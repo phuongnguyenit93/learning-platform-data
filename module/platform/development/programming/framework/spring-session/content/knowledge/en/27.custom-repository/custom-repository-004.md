@@ -1,103 +1,103 @@
-# Đọc không trả về phiên đã hết hạn và xử lý định danh không tồn tại
+# Returning No Expired Sessions on Read and Handling Missing Identifiers
 
-Custom Spring Session repository phải phân biệt rõ dữ liệu session còn hợp lệ, session đã hết hạn và định danh session không tồn tại. Theo contract của Spring Session, thao tác tìm phiên theo ID trả về session khi tìm thấy phiên còn hợp lệ; nếu ID không có bản ghi hoặc phiên đã hết hạn thì kết quả là không có session (thông thường là null). Hai trường hợp này giống nhau đối với request đang cần khôi phục phiên, nhưng có thể khác nhau khi chẩn đoán và dọn dữ liệu.
+A custom Spring Session repository must clearly distinguish valid session data, expired sessions, and nonexistent session identifiers. Under Spring Session's contract, finding a session by ID returns the session when a valid session is found; if the ID has no record or the session has expired, the result is no session (typically `null`). These two cases look the same to a request trying to restore a session, but they can differ for diagnostics and data cleanup.
 
-Một repository đúng không được trả về object session đã hết hạn chỉ vì bản ghi vẫn còn trong Redis hoặc database. TTL/cleanup có thể chạy trễ, key có thể còn tồn tại trong một khoảng ngắn, hoặc một định danh có thể đã bị xóa nhưng vẫn được client gửi lại. Vì vậy, việc kiểm tra hết hạn phải được thực hiện ở đường đọc, không chỉ dựa vào tác vụ dọn dữ liệu nền. Đồng thời, lỗi kết nối datastore phải được phân biệt với kết quả không tìm thấy; nếu biến lỗi hạ tầng thành null, ứng dụng có thể coi người dùng đã đăng xuất và tạo phiên mới mà không nhận ra kho session đang gặp sự cố.
+A proper repository must not return an expired session object merely because its record still exists in Redis or the database. TTL/cleanup can run late, a key can linger briefly, or a deleted identifier can still be sent by a client. Therefore, expiration checks must be performed on the read path rather than relying solely on background cleanup tasks. At the same time, datastore connectivity errors must be distinguished from a not-found result; turning an infrastructure failure into `null` can make the application treat users as logged out and create new sessions without realizing the session store is failing.
 
-## 1. Contract của SessionRepository khi tìm theo ID
+## 1. SessionRepository Contract When Finding by ID
 
-Spring Session định nghĩa repository contract với các thao tác cơ bản:
+Spring Session defines the repository contract with these basic operations:
 
-- Tạo một session mới.
-- Lưu session đã thay đổi.
-- Tìm session theo ID.
-- Xóa session theo ID.
+- Create a new session.
+- Save a modified session.
+- Find a session by ID.
+- Delete a session by ID.
 
-Trong API SessionRepository, phương thức tìm theo ID trả về session nếu repository tìm thấy phiên hợp lệ, và trả về null nếu không tìm thấy. Custom repository cần tuân thủ semantics đó. Không nên ném exception nghiệp vụ chỉ vì client gửi một session ID không còn tồn tại; đây là tình huống bình thường trong vòng đời HTTP.
+In the `SessionRepository` API, the lookup-by-ID method returns the session if the repository finds a valid session, and returns `null` if not found. Custom repositories must follow those semantics. Do not throw a business exception just because a client sends a session ID that no longer exists; that is normal during the HTTP lifecycle.
 
-Một cách diễn giải:
+One way to summarize it:
 
-| Trạng thái trong kho | Kết quả findById |
+| State in Store | findById Result |
 | --- | --- |
-| ID hợp lệ, session chưa hết hạn | Trả về session |
-| Không có bản ghi cho ID | Trả về null |
-| Bản ghi còn tồn tại nhưng session đã hết hạn | Trả về null |
-| Bản ghi hỏng hoặc không deserialize được | Báo lỗi dữ liệu/hạ tầng theo chính sách, không giả thành session hợp lệ |
-| Redis/database không truy cập được | Ném hoặc truyền lỗi repository; không coi là cache miss thông thường |
+| Valid ID, session not expired | Return the session |
+| No record for ID | Return null |
+| Record still exists, but session expired | Return null |
+| Record corrupt or cannot be deserialized | Report data/infrastructure error per policy; do not fake a valid session |
+| Redis/database unreachable | Throw or propagate repository error; do not treat as normal cache miss |
 
-Phân biệt này quan trọng với SessionRepositoryFilter. Filter dùng repository để khôi phục HttpSession từ session ID trong request. Nếu repository trả về null, request được xử lý như không có phiên cũ; khi ứng dụng gọi getSession() thì có thể tạo session mới. Nếu repository trả về một phiên đã hết hạn, filter có thể khôi phục trạng thái xác thực hoặc attributes mà lẽ ra đã bị thu hồi.
+This distinction matters to `SessionRepositoryFilter`. The filter uses the repository to restore `HttpSession` from the request's session ID. If the repository returns `null`, the request proceeds as having no prior session; when the application calls `getSession()`, a new session can be created. If the repository returns an expired session, the filter could restore authentication state or attributes that ought to have been revoked.
 
-## 2. Session ID là định danh opaque
+## 2. Session ID Is an Opaque Identifier
 
-Session ID thường được gửi trong cookie và hoạt động như bearer credential. Client có thể gửi ID cũ, ID bị sửa, ID đã bị thu hồi hoặc một chuỗi không hợp lệ. Repository không nên giả định ID đến từ một client đáng tin cậy.
+Session IDs are normally sent in cookies and act as bearer credentials. Clients can send stale IDs, tampered IDs, revoked IDs, or invalid strings. The repository should never assume an ID comes from a trusted client.
 
-Các nguyên tắc:
+Principles:
 
-- Xem ID là chuỗi opaque; không suy luận user ID, quyền hoặc dữ liệu nghiệp vụ từ nội dung của nó.
-- Kiểm tra định dạng/độ dài tối đa nếu backend cần giới hạn input.
-- Dùng parameterized SQL khi ID được dùng trong truy vấn JDBC.
-- Không nối trực tiếp ID vào đường dẫn file hoặc câu lệnh datastore.
-- Không log session ID đầy đủ; dùng correlation ID hoặc fingerprint an toàn nếu cần điều tra.
-- Không trả lý do chi tiết cho client để tránh tạo oracle giúp dò session.
+- Treat the ID as an opaque string; do not infer user IDs, roles, or business data from its contents.
+- Validate format/maximum length if the backend requires input bounds.
+- Use parameterized SQL when IDs are used in JDBC queries.
+- Never concatenate IDs directly into file paths or datastore statements.
+- Never log full session IDs; use correlation IDs or safe fingerprints if investigation is needed.
+- Do not return detailed reasons to clients to avoid creating an oracle for probing sessions.
 
-ID không hợp lệ về định dạng và ID đúng định dạng nhưng không tồn tại đều nên được xử lý an toàn như không có session ở tầng HTTP. Nếu có chính sách rate limit hoặc phát hiện hành vi dò ID, triển khai ở lớp bảo vệ phù hợp mà không biến miss thông thường thành lỗi server.
+Malformed IDs and well-formed but nonexistent IDs should both be safely treated as no session at the HTTP layer. If you enforce rate limits or ID-probing detection, implement them in an appropriate security layer without turning ordinary misses into server errors.
 
-## 3. Phân biệt không tồn tại với đã hết hạn
+## 3. Distinguishing Nonexistent from Expired
 
-Về mặt request, cả hai trường hợp đều không thể khôi phục session. Tuy nhiên, repository và hệ thống quan sát có thể cần phân biệt:
+From the request's perspective, neither case can restore a session. However, the repository and observability systems may need to distinguish them:
 
-- **Không tồn tại:** chưa từng có record, record đã bị xóa tường minh, hoặc ID sai.
-- **Đã hết hạn:** record có tồn tại nhưng thời hạn idle đã qua.
-- **Bị thu hồi:** record bị xóa do logout, quản trị hoặc sự kiện bảo mật.
-- **Không xác định được:** datastore lỗi, timeout hoặc payload hỏng nên repository chưa thể kết luận.
+- **Nonexistent:** never had a record, record was explicitly deleted, or invalid ID.
+- **Expired:** record existed, but its idle timeout has elapsed.
+- **Revoked:** record was deleted due to logout, admin action, or security event.
+- **Indeterminate:** datastore failed, timed out, or payload was corrupt so the repository could not determine state.
 
-Không cần tiết lộ các lý do này cho trình duyệt. Nhưng log/metric nội bộ có thể ghi số lượng theo nhóm để tìm lỗi TTL, cleanup hoặc logout. Tránh ghi chính session ID hoặc thuộc tính nhạy cảm.
+Do not expose these reasons to the browser. Internal logs/metrics, however, can record counts per category to spot TTL, cleanup, or logout bugs. Avoid logging the session ID itself or sensitive attributes.
 
-Nếu repository chỉ dùng TTL tự động và không giữ metadata cho biết nguyên nhân xóa, có thể không phân biệt được một ID đã hết hạn với ID chưa từng tồn tại. Điều đó không vi phạm contract của findById; quan trọng là cả hai đều không trả session. Chỉ thêm bảng audit/tombstone nếu nghiệp vụ hoặc điều tra bảo mật thực sự cần.
+If a repository only uses automatic TTL and keeps no metadata indicating deletion cause, it may not be able to tell an expired ID apart from one that never existed. That does not violate the `findById` contract; what matters is that neither returns a session. Only add audit/tombstone tables if business or security investigations genuinely require them.
 
-## 4. Xác định thời điểm hết hạn
+## 4. Determining Expiration Time
 
-Session timeout thường là idle timeout. Một session có thời điểm truy cập gần nhất và khoảng không hoạt động tối đa. Thời điểm hết hạn có thể được tính theo công thức:
+Session timeouts are typically idle timeouts. A session has a last accessed time and a maximum inactive interval. Expiration time can be computed using the formula:
 
 ~~~text
 expiresAt = lastAccessedTime + maxInactiveInterval
 expired   = now >= expiresAt
 ~~~
 
-Spring Session Session API cung cấp thông tin thời điểm truy cập, khoảng không hoạt động và phương thức isExpired(). Khi custom repository làm việc với một implementation Session tương thích, nên dùng isExpired() để tuân theo semantics của implementation thay vì tự tạo quy tắc khác nhau giữa các backend.
+Spring Session's `Session` API provides access timestamps, inactive interval, and `isExpired()`. When a custom repository works with a compatible `Session` implementation, use `isExpired()` to match the implementation's semantics rather than inventing diverging rules across backends.
 
-Nếu repository lưu expiresAt riêng, cần bảo đảm giá trị này được tính từ cùng dữ liệu thời gian và được cập nhật đúng khi session được truy cập. Dùng Instant/UTC hoặc một chuẩn thời gian nhất quán; tránh trộn local timezone giữa application node và database. Với hệ thống nhiều node, clock skew có thể làm một node cho rằng session còn hạn trong khi node khác coi đã hết hạn.
+If the repository stores `expiresAt` separately, ensure it is calculated from the same time data and updated accurately when the session is accessed. Use `Instant`/UTC or a consistent time standard; avoid mixing local timezones between application nodes and the database. In multi-node systems, clock skew can make one node think a session is still valid while another considers it expired.
 
-Một số điểm biên cần kiểm thử:
+Boundary cases to test:
 
-- Tại đúng thời điểm hết hạn, session phải được coi là hết hạn theo quy tắc đã chọn.
-- Khoảng timeout bằng 0 thường làm phiên hết hạn ngay; xác minh theo implementation/phiên bản đang dùng.
-- Khoảng timeout âm thường biểu thị không giới hạn idle timeout theo semantics của Session API; không tự biến nó thành một TTL âm trong datastore.
-- Khi session được chạm hợp lệ, lastAccessedTime và expiresAt cần được cập nhật đồng bộ.
-- Thay đổi timeout của session phải cập nhật thời điểm hết hạn được lưu.
+- At the exact expiration timestamp, the session must be treated as expired under the chosen rule.
+- A timeout of 0 usually expires the session immediately; verify against the implementation/version in use.
+- A negative timeout typically represents an unlimited idle timeout under `Session` API semantics; do not blindly pass it as a negative TTL to the datastore.
+- When a session is validly touched, `lastAccessedTime` and `expiresAt` must be updated together.
+- Changing a session's timeout must update the persisted expiration timestamp.
 
-Không dựa vào TTL vật lý duy nhất nếu datastore có thể trì hoãn việc xóa key/row. Kiểm tra logic expiration tại thời điểm đọc vẫn là lớp bảo vệ cuối cùng.
+Do not rely solely on physical TTL if the datastore may delay purging keys/rows. Checking logical expiration at read time remains the final line of defense.
 
-## 5. Logical expiration và physical cleanup
+## 5. Logical Expiration vs. Physical Cleanup
 
-Hết hạn về logic và xóa vật lý là hai việc khác nhau:
+Logical expiration and physical deletion are two distinct concerns:
 
-- **Logical expiration:** từ thời điểm hết hạn, repository không còn được phép trả session cho request.
-- **Physical cleanup:** dữ liệu hết hạn được xóa khỏi Redis/database để giải phóng bộ nhớ và dung lượng.
+- **Logical expiration:** once past expiration, the repository is no longer permitted to return the session to requests.
+- **Physical cleanup:** expired data is deleted from Redis/database to reclaim memory and disk space.
 
-Redis TTL có thể tự xóa key khi hết hạn, nhưng thời điểm key bị loại khỏi bộ nhớ không nên được dùng làm lý do duy nhất để bỏ qua kiểm tra isExpired(). JDBC thường cần query có điều kiện hoặc scheduled cleanup để xóa row cũ; job cleanup có thể chạy theo chu kỳ nên row đã hết hạn vẫn tồn tại trước khi job chạy.
+Redis TTL can delete keys automatically upon expiry, yet the timing of memory eviction should not be used as the sole excuse to skip `isExpired()` checks. JDBC typically requires conditional queries or scheduled cleanup to delete stale rows; cleanup jobs run periodically, so expired rows still exist until the job runs.
 
-Một repository đúng có thể trả null cho session hết hạn ngay cả khi record vẫn còn vật lý. Cleanup nền là tối ưu dung lượng, không phải cơ chế duy nhất bảo đảm request không dùng lại session hết hạn.
+A correct repository may return `null` for an expired session even while the record physically remains. Background cleanup is a storage optimization, not the sole guarantee preventing requests from reusing expired sessions.
 
-## 6. Cài đặt findById theo hướng an toàn
+## 6. Implementing findById Safely
 
-Một custom repository thường có ba bước khi tìm session:
+A custom repository typically follows three steps when finding a session:
 
-1. Xác thực đầu vào ở mức định dạng và giới hạn.
-2. Đọc record từ store; nếu không có record thì trả null.
-3. Deserialize session, kiểm tra hết hạn; nếu đã hết hạn thì không trả về và có thể dọn record theo cách an toàn.
+1. Validate input format and bounds.
+2. Read the record from the store; if absent, return `null`.
+3. Deserialize the session and check expiration; if expired, do not return it and optionally clean up the record safely.
 
-Ví dụ minh họa, trong đó Store và StoredSession là abstraction do ứng dụng tự định nghĩa:
+Illustrative example, where `Store` and `StoredSession` are application-defined abstractions:
 
 ~~~java
 @Override
@@ -121,50 +121,50 @@ public S findById(String id) {
 }
 ~~~
 
-Đây là cấu trúc minh họa, không phải một class có thể sao chép nguyên xi vào mọi dự án. deleteIfUnchanged là thao tác compare-and-delete do custom store triển khai, không phải method chuẩn của SessionRepository. Nếu backend không hỗ trợ version, có thể dùng điều kiện theo expiresAt/lastAccessedTime hoặc để cleanup nền xóa record; tránh xóa mù một record có thể vừa được request khác làm mới.
+This is an illustrative structure, not a class to copy verbatim into every project. `deleteIfUnchanged` is a compare-and-delete operation implemented by a custom store, not a standard `SessionRepository` method. If the backend lacks versioning, you can condition on `expiresAt`/`lastAccessedTime` or leave deletion to background cleanup; avoid blindly deleting a record that another request may have just refreshed.
 
-Điểm quan trọng nhất là kiểm tra hết hạn trước khi trả session. Không trả session trước rồi chỉ phát sự kiện expired hoặc chờ cleanup chạy sau đó.
+The most important point is checking expiration before returning the session. Never return the session first and merely emit an expired event or wait for cleanup later.
 
-## 7. Tránh race giữa đọc session hết hạn và request làm mới
+## 7. Avoiding Races Between Reading an Expired Session and a Refresh Request
 
-Giả sử request A đọc một record mà nó thấy đã hết hạn. Gần như cùng lúc, request B có thể đang làm mới session hợp lệ theo một thao tác được chấp nhận trước thời điểm hết hạn, rồi lưu lại record. Nếu A gọi delete(id) vô điều kiện sau khi B đã ghi phiên mới, A có thể xóa nhầm session vừa được làm mới.
+Suppose Request A reads a record that it sees is expired. Almost simultaneously, Request B may be refreshing a valid session from an operation accepted right before expiration, then saving the record. If A calls unconditional `delete(id)` after B writes the refreshed session, A can accidentally delete the freshly renewed session.
 
-Đây là race giữa kiểm tra expiration và cleanup:
+This is a race between expiration check and cleanup:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant D as Datastore
-    A->>D: Đọc record phiên, version 7
-    Note over A: A đánh giá snapshot là hết hạn
-    B->>D: Lưu phiên được làm mới, version 8
-    B-->>D: Ghi thành công
-    A->>D: Xóa theo ID không điều kiện
-    Note over D: Có thể xóa nhầm version 8
+    A->>D: Read session record, version 7
+    Note over A: A evaluates snapshot as expired
+    B->>D: Save refreshed session, version 8
+    B-->>D: Write succeeds
+    A->>D: Unconditional delete by ID
+    Note over D: May accidentally delete version 8
 ~~~
 
-Các cách giảm rủi ro:
+Ways to reduce this risk:
 
-- Xóa có điều kiện theo version/updatedAt/expiresAt đã đọc.
-- Dùng transaction hoặc compare-and-set của datastore.
-- Dùng câu lệnh DELETE có điều kiện chỉ xóa row vẫn mang giá trị expiry đã quan sát.
-- Không xóa đồng bộ trong findById nếu cleanup không thể thực hiện an toàn; trả null và để tác vụ cleanup xử lý.
+- Conditional delete matching the observed version/`updatedAt`/`expiresAt`.
+- Use datastore transactions or compare-and-set.
+- Use a conditional `DELETE` statement that only deletes rows still holding the observed expiry value.
+- Do not delete synchronously inside `findById` if cleanup cannot be done safely; return `null` and let a cleanup job handle it.
 
-Với Redis, có thể dùng Lua script hoặc thao tác compare-and-delete phù hợp để so sánh version/expiry và xóa trong cùng thao tác nguyên tử. Với JDBC, có thể dùng câu lệnh DELETE có điều kiện theo session ID và timestamp/version, hoặc transaction/locking theo mức cần thiết. Không giả định một chuỗi GET rồi DEL riêng rẽ là nguyên tử.
+With Redis, you can use a Lua script or suitable compare-and-delete operation to compare version/expiry and delete in one atomic step. With JDBC, use a `DELETE` statement conditioned on session ID and timestamp/version, or transactions/locking as needed. Never assume separate `GET` then `DEL` commands are atomic.
 
-## 8. Không để save hồi sinh một session đã hết hạn
+## 8. Do Not Let save Resurrect an Expired Session
 
-Một lỗi khác là repository xóa session hết hạn khi đọc nhưng sau đó một request cũ vẫn gọi save() với object đã tải trước đó. Nếu save() ghi lại object mà không kiểm tra trạng thái, dữ liệu có thể xuất hiện trở lại sau khi logout hoặc expiration.
+Another bug occurs when the repository deletes an expired session on read, yet an older request still calls `save()` with a previously loaded object. If `save()` writes the object back without checking state, data can reappear after logout or expiration.
 
-Custom repository cần xác định rõ semantics của save:
+A custom repository must define `save` semantics clearly:
 
-- Nếu session đã hết hạn theo trạng thái được lưu và không có access hợp lệ làm mới nó, không được ghi nó trở lại như một phiên mới.
-- Nếu request hợp lệ đã cập nhật lastAccessedTime theo lifecycle của Spring Session, việc lưu phải phản ánh thời gian mới và timeout tương ứng.
-- Nếu record đã bị thu hồi hoặc ID đã bị rotate, không được để snapshot cũ tạo lại phiên với ID cũ.
-- Nếu cần ngăn stale write, dùng version/compare-and-set hoặc quy tắc cập nhật có điều kiện.
+- If a session has already expired per its stored state and no valid access refreshed it, never write it back as a live session.
+- If a valid request updated `lastAccessedTime` per Spring Session's lifecycle, saving must reflect the new timestamp and corresponding timeout.
+- If the record was revoked or the ID was rotated, never let a stale snapshot recreate a session under the old ID.
+- If stale writes must be prevented, use versioning/compare-and-set or conditional update rules.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @Override
@@ -179,50 +179,50 @@ public void save(S session) {
 }
 ~~~
 
-Điều kiện deleteIfCurrent ở đây là ví dụ cho custom store; không phải API Spring Session. Một repository thực tế cần xác định cách request touch session và thời điểm save theo Spring Session integration. Không nên tự thêm logic làm mới TTL trong mọi lần gọi findById, vì truy vấn quản trị hoặc tác vụ nền có thể vô tình kéo dài session.
+`deleteIfCurrent` here is a custom store example, not a Spring Session API. A real repository needs to define how requests touch sessions and when saves occur under Spring Session integration. Do not add TTL-refresh logic inside every `findById` call, as admin queries or background tasks might unintentionally extend sessions.
 
-## 9. ID không tồn tại không được tạo session ngầm
+## 9. Missing Identifiers Must Not Implicitly Create Sessions
 
-findById chỉ là thao tác tìm. Nếu ID không tồn tại, repository phải trả null. Không tạo session mới trong findById và không thay thế ID đã gửi bằng một session mới ở bên trong repository.
+`findById` is strictly a lookup operation. If the ID does not exist, the repository must return `null`. Do not create a new session inside `findById` and do not swap the submitted ID for a new session inside the repository.
 
-Việc tạo session thuộc thao tác createSession hoặc do Servlet request gọi getSession() khi cần. Phân tách rõ hai trách nhiệm giúp tránh các lỗi:
+Session creation belongs to `createSession` or to Servlet requests calling `getSession()` when needed. Separating these responsibilities prevents bugs:
 
-- Request chỉ muốn kiểm tra session hiện tại nhưng repository lại tạo phiên mới.
-- ID sai tạo ra nhiều session rác.
-- Client gửi một ID không tồn tại nhưng repository vô tình gắn nó với một phiên mới.
-- Các request không xác thực làm tăng số session và dung lượng store.
+- Requests that only intend to check current session presence accidentally create new sessions.
+- Bad IDs generate junk sessions.
+- A client submits a nonexistent ID and the repository accidentally binds it to a brand-new session.
+- Unauthenticated requests bloat session counts and store capacity.
 
-Trong Servlet API:
+In the Servlet API:
 
-- getSession(false) trả null nếu request không có session hợp lệ.
-- getSession() có thể tạo session mới nếu chưa có session hợp lệ.
+- `getSession(false)` returns `null` if the request has no valid session.
+- `getSession()` may create a new session if no valid session exists yet.
 
-Do đó, controller/filter cần dùng đúng biến thể. Dùng getSession() trong endpoint kiểm tra trạng thái có thể tạo session mới và làm sai kết quả đo. Với Spring Session, request wrapper phối hợp repository để khôi phục hoặc tạo session theo các API này.
+Therefore, controllers/filters must use the appropriate variant. Using `getSession()` in a status-check endpoint can create new sessions and skew metrics. With Spring Session, the request wrapper coordinates with the repository to restore or create sessions per these APIs.
 
-## 10. Xử lý định danh không tồn tại và cookie cũ
+## 10. Handling Nonexistent Identifiers and Stale Cookies
 
-Trình duyệt có thể gửi cookie session ID đã hết hạn hoặc đã bị xóa phía server. Đây là hành vi bình thường: browser không tự biết session record đã bị thu hồi. Ứng dụng cần coi ID đó như không có phiên, đồng thời có thể yêu cầu resolver hết hạn cookie cũ trong response theo integration đang dùng.
+Browsers can send session ID cookies that have expired or been deleted server-side. This is normal behavior: the browser does not automatically know a session record was revoked. The application must treat that ID as having no session, and can instruct the resolver to expire the stale cookie in the response per the active integration.
 
-Không coi cookie có mặt là bằng chứng người dùng đã đăng nhập. Phải khôi phục session từ repository và xác minh trạng thái xác thực. Nếu session không tồn tại, request bảo vệ phải tiếp tục qua quy trình authentication phù hợp; không khôi phục principal từ cookie hoặc dữ liệu client khác.
+Do not treat the presence of a cookie as proof that the user is logged in. Always restore the session from the repository and verify authentication state. If the session does not exist, protected requests must go through the proper authentication flow; never reconstruct a principal from cookies or other client data.
 
-Một số tình huống:
+Several scenarios:
 
-| Request | Hành vi mong đợi |
+| Request | Expected Behavior |
 | --- | --- |
-| Không có cookie session | Không có session; chỉ tạo mới nếu ứng dụng yêu cầu |
-| Có cookie với ID không tồn tại | Không khôi phục session; có thể xóa cookie cũ |
-| Có cookie với ID đã hết hạn | Không khôi phục session; xử lý như không có phiên |
-| Có cookie với ID bị logout/invalidate | Không khôi phục session đã thu hồi |
-| Có cookie hợp lệ | Khôi phục session từ repository |
-| Repository không truy cập được | Báo lỗi hạ tầng; không coi như ID không tồn tại |
+| No session cookie | No session; create one only if the application requests it |
+| Cookie with nonexistent ID | Do not restore session; optionally clear stale cookie |
+| Cookie with expired ID | Do not restore session; treat as no session |
+| Cookie with logged-out/invalidated ID | Do not restore revoked session |
+| Valid cookie | Restore session from repository |
+| Repository unreachable | Report infrastructure error; do not treat as nonexistent ID |
 
-Không tiết lộ cho client rằng ID cụ thể từng tồn tại hay bị thu hồi. Response nên giữ semantics nhất quán để tránh tạo session enumeration oracle.
+Do not reveal to clients whether a specific ID once existed or was revoked. Responses should maintain consistent semantics to avoid creating a session enumeration oracle.
 
-## 11. Phân biệt cache miss với lỗi datastore
+## 11. Distinguishing Cache Misses from Datastore Errors
 
-Đây là một trong những quy tắc quan trọng nhất của custom repository. Kết quả null có nghĩa repository đã thực hiện truy vấn và xác định không có session hợp lệ. Nó không có nghĩa Redis/database đang lỗi nên không thể kiểm tra.
+This is one of the most important rules for a custom repository. Returning `null` means the repository executed the query and confirmed no valid session exists. It does not mean Redis/database is failing and could not be checked.
 
-Ví dụ xử lý sai:
+Incorrect handling example:
 
 ~~~java
 try {
@@ -233,46 +233,46 @@ catch (RuntimeException ex) {
 }
 ~~~
 
-Đoạn mã trên biến mọi lỗi thành session miss. Nếu Redis mất kết nối, mọi request có thể bị xem như chưa đăng nhập; request tiếp theo có thể tạo session mới, làm mất trạng thái và che giấu sự cố. Với endpoint cần authentication, hành vi này có thể dẫn đến fail-open nếu ứng dụng xử lý không đúng.
+This snippet turns every failure into a session miss. If Redis disconnects, every request can be treated as unauthenticated; the next request may create a new session, losing state and hiding the outage. For endpoints requiring authentication, this behavior can even result in fail-open bugs if mishandled by the application.
 
-Hành vi nên có:
+Intended behavior:
 
-- Không có record: trả null.
-- Record hết hạn: trả null.
-- ID sai định dạng: trả null hoặc kết quả miss theo contract và policy.
-- Serialization/data corruption: báo lỗi rõ ràng, ghi metric và xử lý theo error policy.
-- Timeout/connection failure: ném exception repository phù hợp hoặc để tầng tích hợp xử lý lỗi 5xx.
-- Không retry vô hạn trong request thread.
+- No record: return `null`.
+- Expired record: return `null`.
+- Malformed ID: return `null` or a miss result per contract and policy.
+- Serialization/data corruption: report the error clearly, record metrics, and handle per error policy.
+- Timeout/connection failure: throw an appropriate repository exception or let the integration layer return a 5xx error.
+- Do not retry indefinitely on the request thread.
 
-Fail closed có nghĩa request không được tiếp tục như đã xác thực khi không thể xác minh session. Tuy nhiên, cũng không nên âm thầm coi tất cả người dùng đã logout; cần quan sát và trả lỗi dịch vụ phù hợp khi datastore unavailable.
+Fail closed means a request must not proceed as authenticated when the session cannot be verified. Yet you should also not silently treat all users as logged out; observe and return an appropriate service error when the datastore is unavailable.
 
-## 12. Xóa session theo ID phải idempotent
+## 12. Deleting a Session by ID Must Be Idempotent
 
-deleteById thường được gọi khi logout, session fixation hoặc cleanup. Nếu ID không tồn tại hoặc đã bị xóa, thao tác xóa lần nữa nên an toàn và không làm hỏng request chỉ vì không có record.
+`deleteById` is typically called on logout, session fixation rotation, or cleanup. If an ID does not exist or has already been deleted, deleting again must be safe and must not break the request just because no record is present.
 
-Idempotent delete có nghĩa:
+Idempotent delete means:
 
-- Xóa một ID đang tồn tại: session bị xóa.
-- Xóa cùng ID lần thứ hai: không còn gì để xóa, thao tác vẫn hoàn tất an toàn.
-- Xóa ID chưa từng tồn tại: không tạo record và không gây lỗi nghiệp vụ.
-- Xóa ID đã hết hạn: có thể no-op hoặc dọn record vật lý nếu còn.
+- Deleting an existing ID: session is deleted.
+- Deleting the same ID a second time: nothing left to delete, operation still succeeds safely.
+- Deleting an ID that never existed: creates no record and throws no business error.
+- Deleting an expired ID: can no-op or purge any remaining physical record.
 
-Với JDBC, DELETE theo primary key thường trả số hàng bị xóa; số hàng bằng 0 là kết quả hợp lệ. Với Redis, DEL trả 0 nếu key không tồn tại; không nên coi đó là lỗi. Nếu cần xóa index phụ hoặc expiration metadata, thao tác dọn cần nhất quán và có thể retry.
+With JDBC, `DELETE` by primary key usually returns the affected row count; 0 rows affected is a valid outcome. With Redis, `DEL` returns 0 if the key does not exist; do not treat that as an error. If secondary indexes or expiration metadata must be deleted, cleanup must be consistent and retryable.
 
-## 13. Thiết kế lưu expiry trong Redis
+## 13. Designing Expiry Storage in Redis
 
-Một custom Redis repository có thể lưu session data trong key có TTL. Khi tạo/lưu session, repository tính TTL từ maxInactiveInterval và lastAccessedTime hoặc dùng expiresAt được lưu rõ ràng. Khi session được truy cập hợp lệ, thời hạn cần được cập nhật theo lifecycle của session.
+A custom Redis repository can store session data in a key with a TTL. When creating/saving a session, the repository calculates TTL from `maxInactiveInterval` and `lastAccessedTime`, or uses an explicitly stored `expiresAt`. When a session is validly accessed, its lifetime must be updated along the session lifecycle.
 
-Các lưu ý:
+Considerations:
 
-- TTL phải gắn với đúng session key hoặc record tương ứng.
-- Nếu session có nhiều key phụ, cần quy tắc dọn index/metadata.
-- TTL không thay thế kiểm tra isExpired() khi đọc.
-- TTL bằng 0/âm phải được xử lý theo semantics session, không truyền máy móc thành lệnh EXPIRE.
-- Nếu dùng nhiều lệnh để ghi payload và TTL, cần tránh trạng thái payload tồn tại mà không có TTL do lệnh thứ hai thất bại.
-- Dùng transaction/Lua hoặc cách ghi phù hợp nếu cần cập nhật payload và expiration cùng nhau.
+- TTL must be attached to the proper session key or corresponding record.
+- If a session has multiple auxiliary keys, define cleanup rules for indexes/metadata.
+- TTL does not replace checking `isExpired()` on read.
+- Zero/negative TTLs must follow session semantics, not be blindly passed to `EXPIRE`.
+- If multiple commands write payload and TTL, avoid leaving a payload alive without a TTL if the second command fails.
+- Use transactions/Lua or an atomic write approach when updating payload and expiration together.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 session key: app:sessions:{id}
@@ -280,11 +280,11 @@ payload: serialized Session
 ttl: remaining inactivity interval
 ~~~
 
-Không dùng tên key ví dụ như một contract cố định của Spring Session. Key format thực tế thuộc implementation. Không thao tác trực tiếp key nội bộ từ code nghiệp vụ.
+Do not treat the example key name as a fixed Spring Session contract. Actual key formats belong to the implementation. Never manipulate internal keys directly from business code.
 
-## 14. Thiết kế expiry trong JDBC
+## 14. Designing Expiry in JDBC
 
-Với JDBC, record session thường chứa creation time, last access time và max inactive interval. Custom repository có thể tính expiry trong truy vấn:
+With JDBC, session records typically include creation time, last access time, and max inactive interval. A custom repository can compute expiry in the query:
 
 ~~~sql
 SELECT SESSION_ID, CREATION_TIME, LAST_ACCESS_TIME,
@@ -297,7 +297,7 @@ WHERE SESSION_ID = ?
   );
 ~~~
 
-SQL trên chỉ là minh họa vì cách cộng interval và kiểu cột khác nhau giữa PostgreSQL, MySQL, SQL Server và các database khác. Có thể thay bằng cột EXPIRES_AT được cập nhật cùng last access time:
+The SQL above is illustrative because interval addition and column types vary across PostgreSQL, MySQL, SQL Server, and other databases. Alternatively, store an `EXPIRES_AT` column updated alongside last access time:
 
 ~~~sql
 SELECT SESSION_ID, PAYLOAD, EXPIRES_AT, VERSION
@@ -306,7 +306,7 @@ WHERE SESSION_ID = ?
   AND (EXPIRES_AT IS NULL OR EXPIRES_AT > CURRENT_TIMESTAMP);
 ~~~
 
-Nếu query không trả row, repository trả null. Scheduled cleanup có thể xóa các row hết hạn theo batch:
+If the query returns no rows, the repository returns `null`. Scheduled cleanup can purge expired rows in batches:
 
 ~~~sql
 DELETE FROM APP_SESSION
@@ -314,68 +314,68 @@ WHERE EXPIRES_AT IS NOT NULL
   AND EXPIRES_AT <= CURRENT_TIMESTAMP;
 ~~~
 
-Trong hệ thống lớn, cleanup nên chạy theo batch có giới hạn và index phù hợp trên EXPIRES_AT. Không xóa hàng loạt toàn bảng trong mỗi request. Cần bảo đảm timezone/clock và cách cập nhật expiresAt thống nhất giữa các application node.
+In large systems, cleanup should run in bounded batches with an appropriate index on `EXPIRES_AT`. Do not run full-table deletes on every request. Ensure timezone/clock handling and `expiresAt` updates are consistent across application nodes.
 
-## 15. Dùng thời gian nhất quán và tránh clock skew
+## 15. Using Consistent Time and Avoiding Clock Skew
 
-Nếu application node A và B có clock lệch nhau, cùng một session có thể được coi là hết hạn ở node này nhưng còn hạn ở node khác. Có hai hướng:
+If application nodes A and B have skewed clocks, the same session might be treated as expired on one node yet valid on another. There are two approaches:
 
-- Dùng clock đồng bộ bằng NTP và theo dõi độ lệch giữa node.
-- Để datastore/database làm nguồn thời gian cho expiresAt/expiry query nếu thiết kế phù hợp.
+- Use NTP-synchronized clocks and monitor drift across nodes.
+- Let the datastore/database serve as the time source for `expiresAt`/expiry queries when the design allows.
 
-Không trộn Instant từ JVM với timestamp local của database mà không quy định timezone. Ưu tiên UTC và kiểu dữ liệu có semantics rõ ràng. Nếu dùng database current timestamp để lọc, mọi node sẽ dựa vào cùng clock database; nếu dùng application clock, bảo đảm node đồng bộ và có test cho clock skew.
+Do not mix JVM `Instant` values with local database timestamps without explicit timezones. Prefer UTC and data types with unambiguous semantics. If filtering by database current timestamp, all nodes rely on the same database clock; if using application clocks, ensure node synchronization and test for clock skew.
 
-Trong unit test, nên có thể kiểm soát clock hoặc tạo session với timestamp xác định. Tránh chờ thật nhiều phút để kiểm tra timeout; dùng test clock hoặc timeout ngắn có giới hạn và xác minh thời điểm biên.
+In unit tests, make the clock controllable or construct sessions with explicit timestamps. Avoid waiting minutes in real time to test timeouts; use a test clock or short bounded timeouts and verify boundary timestamps.
 
-## 16. Race giữa expiration và refresh
+## 16. Races Between Expiration and Refresh
 
-Một request có thể bắt đầu ngay trước khi session hết hạn. Nếu request được chấp nhận, Spring Session integration có thể cập nhật lastAccessedTime theo lifecycle request. Một tác vụ cleanup chạy đồng thời có thể nhìn thấy giá trị cũ và xóa record trước khi thay đổi mới được lưu.
+A request may begin just before a session expires. If accepted, Spring Session integration may update `lastAccessedTime` as part of the request lifecycle. A concurrent cleanup task might see the old value and delete the record before the update is saved.
 
-Để giảm race:
+To reduce races:
 
-- Xác định điểm linearization của thao tác touch/save.
-- Cập nhật lastAccessedTime và expiresAt trong cùng transaction hoặc thao tác nguyên tử khi có thể.
-- Cleanup chỉ xóa row/key còn hết hạn tại thời điểm xóa, không xóa dựa trên snapshot cũ.
-- Dùng version hoặc compare-and-set nếu request có thể cập nhật đồng thời.
-- Kiểm thử request bắt đầu sát thời điểm expiry và cleanup chạy đồng thời.
+- Define the linearization point of touch/save operations.
+- Update `lastAccessedTime` and `expiresAt` in the same transaction or atomic operation whenever possible.
+- Cleanup must only delete rows/keys still expired at the moment of deletion, not based on a stale snapshot.
+- Use versioning or compare-and-set when requests can update concurrently.
+- Test requests arriving right near expiry concurrently with cleanup runs.
 
-Không kéo dài session chỉ vì một tiến trình background đọc record để báo cáo. Chỉ hoạt động được xem là activity theo chính sách mới làm mới idle timeout.
+Do not extend sessions merely because a background process reads records for reporting. Only activity defined by policy should refresh the idle timeout.
 
-## 17. Xử lý payload hỏng hoặc phiên bản dữ liệu không tương thích
+## 17. Handling Corrupt Payloads or Incompatible Data Versions
 
-Nếu record có nhưng deserialize thất bại, không nên trả một session rỗng rồi tiếp tục như thể người dùng chưa đăng nhập mà không ghi nhận lỗi. Payload hỏng có thể là dấu hiệu serializer không tương thích, deploy lệch phiên bản, dữ liệu bị cắt hoặc lỗi bảo mật.
+If a record exists but deserialization fails, do not return an empty session and proceed as if the user were unauthenticated without recording the error. A corrupt payload may indicate incompatible serializers, mismatched deployment versions, truncated data, or a security issue.
 
-Chính sách cần xác định:
+Policy should define:
 
-- Ghi metric/log về deserialize failure nhưng không ghi payload/session ID.
-- Không trả object session một phần hoặc mặc định authentication.
-- Có thể xóa record hỏng nếu chắc chắn không thể khôi phục, nhưng nên cân nhắc audit/diagnostic trước khi xóa.
-- Trả lỗi phù hợp hoặc yêu cầu xác thực lại theo error policy.
-- Giữ serializer và DTO contract tương thích trong rolling deployment.
+- Record metrics/logs for deserialization failures without logging the payload or session ID.
+- Never return a partial session object or default authentication.
+- Optionally delete corrupt records if confirmed unrecoverable, while considering audit/diagnostics before deletion.
+- Return an appropriate error or require re-authentication per error policy.
+- Keep serializers and DTO contracts compatible across rolling deployments.
 
-Đối với session data quan trọng cho trải nghiệm, có thể lưu dữ liệu nghiệp vụ trong database riêng để có khả năng phục hồi khi session bị xóa hoặc không deserialize được.
+For session data critical to user experience, store business state in a dedicated database so it remains recoverable if a session is deleted or fails to deserialize.
 
-## 18. Kiểm thử contract của custom repository
+## 18. Contract Testing a Custom Repository
 
-Nên viết bộ contract test độc lập cho mọi implementation custom. Cùng một test suite có thể chạy trên Redis store, JDBC store hoặc in-memory store để xác nhận semantics thống nhất.
+Write an independent contract test suite for any custom implementation. The same test suite can run against a Redis store, JDBC store, or in-memory store to confirm uniform semantics.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| findById với ID hợp lệ | Trả đúng session và attributes |
-| findById với ID chưa từng tồn tại | Trả null |
-| findById với ID sai định dạng | Không khôi phục session; không gây lỗi bất ngờ |
-| findById với session đã hết hạn | Trả null ngay cả khi record còn vật lý |
-| findById sau deleteById | Trả null |
-| deleteById hai lần | An toàn, idempotent |
-| save session còn hạn | Lưu và khôi phục được |
-| save session đã hết hạn | Không hồi sinh session đã hết hạn |
-| TTL hết hạn nhưng cleanup chưa chạy | findById vẫn trả null |
-| Store timeout/connection failure | Lỗi hạ tầng được truyền/quan sát, không biến thành null |
-| Payload deserialize lỗi | Lỗi dữ liệu được xử lý theo policy, không trả session giả |
-| Refresh đồng thời cleanup | Không xóa nhầm session vừa được làm mới |
-| Hai node dùng cùng store | Kết quả lookup và expiry nhất quán theo cấu hình |
+| findById with valid ID | Returns the expected session and attributes |
+| findById with ID that never existed | Returns null |
+| findById with malformed ID | Does not restore session; causes no unexpected failure |
+| findById with expired session | Returns null even if record physically exists |
+| findById after deleteById | Returns null |
+| deleteById twice | Safe, idempotent |
+| save unexpired session | Persists and can be restored |
+| save expired session | Does not resurrect expired session |
+| TTL expired but cleanup not yet run | findById still returns null |
+| Store timeout/connection failure | Infrastructure error propagated/observed, not turned into null |
+| Payload deserialization error | Data error handled per policy, no fake session returned |
+| Refresh concurrent with cleanup | Does not accidentally delete freshly refreshed session |
+| Two nodes sharing store | Lookup and expiry results consistent with configuration |
 
-Ví dụ cấu trúc test:
+Example test structure:
 
 ~~~java
 @Test
@@ -391,66 +391,66 @@ void findByIdReturnsNullWhenSessionIsExpired() {
 }
 ~~~
 
-Đây là test minh họa; kiểu session cụ thể và cách đặt thời gian cần khớp implementation đang dùng. Một số repository có thể chuẩn hóa timeout hoặc thời điểm lưu. Để tránh flaky test, dùng Clock có thể điều khiển nếu custom implementation hỗ trợ, hoặc đặt timestamp rõ ràng thay vì sleep.
+This is an illustrative test; concrete session types and timestamp setup must match your implementation. Some repositories normalize timeouts or save timestamps. To avoid flaky tests, use a controllable `Clock` if supported by your custom implementation, or set explicit timestamps instead of sleeping.
 
-## 19. Kiểm thử qua SessionRepositoryFilter và HTTP
+## 19. Testing Through SessionRepositoryFilter and HTTP
 
-Contract test của repository chưa đủ để chứng minh request thực tế xử lý cookie đúng. Cần integration test qua Servlet filter:
+Repository contract tests alone do not prove real requests handle cookies correctly. Run integration tests through the Servlet filter:
 
-1. Gửi request không có cookie tới endpoint chỉ kiểm tra session bằng getSession(false); xác minh không có session mới.
-2. Gửi request tạo session; lấy cookie từ response.
-3. Xóa session trực tiếp qua repository test API hoặc đợi expiry có kiểm soát.
-4. Gửi lại cookie cũ; xác minh request không khôi phục session cũ.
-5. Gọi getSession(false); xác minh trả null nếu ứng dụng không tạo session mới.
-6. Gọi endpoint cần session mới; xác minh ID mới được phát, không tái sử dụng ID cũ.
-7. Mô phỏng datastore unavailable; xác minh ứng dụng không coi lỗi là một miss bình thường.
+1. Send a request without cookies to an endpoint checking session presence via `getSession(false)`; verify no new session is created.
+2. Send a request creating a session; capture the cookie from the response.
+3. Delete the session directly via repository test API or wait for controlled expiry.
+4. Resend the old cookie; verify the request does not restore the old session.
+5. Call `getSession(false)`; verify it returns `null` if the application creates no new session.
+6. Call an endpoint requiring a new session; verify a new ID is issued without reusing the old ID.
+7. Simulate datastore unavailability; verify the application does not treat the error as a normal miss.
 
-Không ghi cookie hoặc session ID đầy đủ ra test report. Có thể kiểm tra cookie jar trong bộ nhớ và chỉ assert rằng ID thay đổi/được xóa mà không in giá trị.
+Do not print full cookies or session IDs into test reports. Inspect an in-memory cookie jar and assert only that IDs changed/were cleared without logging their values.
 
-## 20. Quan sát production
+## 20. Production Observability
 
-Các metric có ích:
+Useful metrics:
 
-- Số lookup hit, miss, expired và invalid-format theo nhóm.
-- Tỷ lệ session hết hạn được phát hiện khi đọc so với cleanup nền.
-- Số lỗi deserialize và lỗi datastore.
-- Latency findById, save và deleteById.
-- Số lần cleanup conditional delete không xóa được do version thay đổi.
-- Số request tạo session mới sau khi cookie cũ không hợp lệ.
-- Chênh lệch giữa số session logic còn hạn và số record vật lý trong store.
+- Counts of lookups broken down by hit, miss, expired, and invalid-format.
+- Ratio of expired sessions caught on read vs. background cleanup.
+- Counts of deserialization errors and datastore errors.
+- Latencies of `findById`, `save`, and `deleteById`.
+- Counts of cleanup conditional deletes skipped due to version changes.
+- Counts of requests creating new sessions after stale/invalid cookies.
+- Drift between logically valid sessions and physical records in the store.
 
-Không đưa session ID hoặc principal nhạy cảm làm metric label vì cardinality cao và rò rỉ thông tin. Ghi nhận node ID, repository type, exception class và correlation ID đã được bảo vệ.
+Do not put session IDs or sensitive principals in metric labels due to high cardinality and information leakage. Record node ID, repository type, exception class, and protected correlation IDs.
 
-Khi thấy nhiều session miss bất thường, phân biệt người dùng gửi cookie cũ với repository unavailable, namespace sai hoặc lỗi serializer. Nếu chỉ theo dõi số lượng null mà không theo dõi lỗi datastore, một sự cố Redis/JDBC có thể bị hiểu nhầm là hàng loạt người dùng đăng xuất.
+When seeing abnormal spikes in session misses, distinguish users sending stale cookies from repository unavailability, misconfigured namespaces, or serializer errors. Tracking only `null` counts without tracking datastore errors can cause a Redis/JDBC outage to be misdiagnosed as mass user logouts.
 
-## 21. Quy trình triển khai custom repository
+## 21. Custom Repository Implementation Workflow
 
-1. Xác định contract findById phải trả session, null hay lỗi ở từng tình huống.
-2. Dùng Session API isExpired() hoặc một quy tắc expiry tương thích và thống nhất.
-3. Thiết kế lưu lastAccessedTime, maxInactiveInterval và expiresAt/TTL.
-4. Kiểm tra expiration ở đường đọc; không phụ thuộc hoàn toàn vào cleanup nền.
-5. Trả null cho ID không tồn tại hoặc session hết hạn.
-6. Phân biệt miss với datastore timeout, serialization failure và lỗi schema.
-7. Làm deleteById idempotent.
-8. Ngăn save stale snapshot làm hồi sinh session đã hết hạn/thu hồi.
-9. Dùng compare-and-delete hoặc transaction để tránh cleanup xóa nhầm phiên vừa refresh.
-10. Viết contract test, HTTP integration test và test race trên đúng backend.
-11. Theo dõi hit/miss/expired/error và bảo vệ session ID trong log.
+1. Define the `findById` contract for returning a session, `null`, or an error in each scenario.
+2. Use the `Session` API's `isExpired()` or a compatible, uniform expiry rule.
+3. Design storage for `lastAccessedTime`, `maxInactiveInterval`, and `expiresAt`/TTL.
+4. Check expiration on the read path; do not depend entirely on background cleanup.
+5. Return `null` for nonexistent IDs or expired sessions.
+6. Distinguish misses from datastore timeouts, serialization failures, and schema errors.
+7. Make `deleteById` idempotent.
+8. Prevent `save` of stale snapshots from resurrecting expired/revoked sessions.
+9. Use compare-and-delete or transactions so cleanup does not accidentally delete freshly refreshed sessions.
+10. Write contract tests, HTTP integration tests, and race tests against the real backend.
+11. Monitor hit/miss/expired/error metrics and protect session IDs in logs.
 
 ## 22. Checklist
 
-- [ ] findById trả null cho ID không tồn tại.
-- [ ] findById trả null cho session đã hết hạn dù record còn vật lý.
-- [ ] Repository không tạo session mới trong thao tác tìm.
-- [ ] Expiration dựa trên lastAccessTime và maxInactiveInterval theo semantics thống nhất.
-- [ ] TTL/cleanup chỉ là physical cleanup; đường đọc vẫn kiểm tra logic expiry.
-- [ ] Clock/timezone nhất quán giữa các application node và datastore.
-- [ ] deleteById an toàn khi ID không tồn tại và có thể gọi lặp.
-- [ ] save không hồi sinh session cũ đã hết hạn hoặc bị thu hồi.
-- [ ] Cleanup không xóa nhầm session vừa được request khác làm mới.
-- [ ] Datastore unavailable không bị biến thành session miss.
-- [ ] Payload hỏng/serializer mismatch được phát hiện và xử lý có kiểm soát.
-- [ ] HTTP test gửi lại cookie cũ và xác minh session không được khôi phục.
-- [ ] Log/metric không làm lộ session ID, cookie hoặc session attributes.
+- [ ] `findById` returns `null` for nonexistent IDs.
+- [ ] `findById` returns `null` for expired sessions even when records physically remain.
+- [ ] The repository does not create new sessions during lookup operations.
+- [ ] Expiration is based on `lastAccessTime` and `maxInactiveInterval` with consistent semantics.
+- [ ] TTL/cleanup handles only physical cleanup; the read path still checks logical expiry.
+- [ ] Clocks/timezones are consistent across application nodes and the datastore.
+- [ ] `deleteById` is safe when IDs do not exist and can be called repeatedly.
+- [ ] `save` does not resurrect old expired or revoked sessions.
+- [ ] Cleanup does not accidentally delete sessions freshly renewed by another request.
+- [ ] Datastore unavailability is not turned into a session miss.
+- [ ] Corrupt payloads/serializer mismatches are detected and handled in a controlled manner.
+- [ ] HTTP tests resend stale cookies and verify sessions are not restored.
+- [ ] Logs/metrics never expose session IDs, cookies, or session attributes.
 
-Custom Spring Session repository phải coi session hết hạn và định danh không tồn tại là hai trường hợp không thể khôi phục, nên findById trả null cho cả hai. Nhưng repository vẫn phải phân biệt chúng với lỗi datastore hoặc dữ liệu hỏng. Kiểm tra expiry ngay khi đọc, dùng cleanup an toàn trước race với refresh, không tạo phiên trong thao tác tìm và không cho save cũ hồi sinh session đã thu hồi. Khi contract này được kiểm thử ở cả tầng repository lẫn HTTP filter, ứng dụng sẽ xử lý cookie cũ và session hết hạn nhất quán trên mọi instance.
+A custom Spring Session repository must treat expired sessions and nonexistent identifiers as two unrecoverable cases, so `findById` returns `null` for both. Yet the repository must still distinguish them from datastore failures or corrupt data. Check expiry on read, protect cleanup against races with refreshes, never create sessions during lookups, and prevent stale saves from resurrecting revoked sessions. When this contract is tested at both the repository layer and the HTTP filter layer, the application will handle stale cookies and expired sessions consistently across every instance.

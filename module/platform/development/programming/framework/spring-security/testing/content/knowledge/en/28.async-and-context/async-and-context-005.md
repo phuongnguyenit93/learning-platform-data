@@ -1,66 +1,66 @@
-# Không rò rỉ người dùng giữa các tác vụ dùng lại cùng worker
+# Preventing User Leakage Across Tasks Reusing the Same Worker
 
-> **Chương:** Bất đồng bộ và ngữ cảnh  
+> **Chapter:** Asynchronous Execution and Context  
 > **Module:** `SPRING_SECURITY_TESTING`  
-> **Mục tiêu:** Kiểm chứng xác thực, phân quyền và tính cô lập danh tính khi ứng dụng chạy nhiều tác vụ trên thread pool hoặc Reactor scheduler. Sử dụng `spring-security-test`, `SecurityContextHolder`, `ReactiveSecurityContextHolder`, `@WithMockUser`, `MockMvc`, `WebTestClient` và các ca được phép/bị từ chối. Chủ đề trọng tâm là **không để authentication của người dùng trước tồn tại trong worker được tái sử dụng cho người dùng sau**.
+> **Goal:** Verify authentication, authorization, and identity isolation when an application runs multiple tasks on a thread pool or Reactor scheduler. Uses `spring-security-test`, `SecurityContextHolder`, `ReactiveSecurityContextHolder`, `@WithMockUser`, `MockMvc`, `WebTestClient`, and allowed/denied cases. The core focus is **never letting a previous user's authentication persist in a worker reused by a later user**.
 
-## 1. Lỗi bảo mật: tác vụ B nhìn thấy danh tính của tác vụ A
+## 1. Security Bug: Task B Sees Task A's Identity
 
-Giả sử ứng dụng có một thread pool chỉ gồm một worker. Alice thực hiện tác vụ tạo báo cáo; ngay sau đó Bob thực hiện tác vụ tương tự. Nếu tác vụ Alice tự gắn `SecurityContext` vào worker nhưng không dọn sạch sau khi hoàn thành, Bob có thể thấy `Authentication` của Alice. Tình huống nguy hiểm hơn là một tác vụ **không có người dùng** được thực thi dưới danh tính của tác vụ trước, dẫn đến đọc sai tenant, ghi audit sai chủ thể hoặc vượt quyền.
+Suppose an application has a thread pool with only a single worker. Alice runs a report-generation task; right afterward, Bob runs a similar task. If Alice's task attaches `SecurityContext` to the worker and fails to clean it up upon completion, Bob can see Alice's `Authentication`. An even more dangerous scenario is an **unauthenticated** task executing under the previous task's identity, leading to cross-tenant reads, wrong audit attribution, or privilege escalation.
 
-Trong ứng dụng có nhiều worker, hiện tượng này dễ bị bỏ sót vì chỉ xuất hiện khi scheduler chọn lại đúng thread chứa ngữ cảnh cũ. Test dùng pool một thread sẽ buộc tái sử dụng worker và làm lỗi hiện ra có tính quyết định.
+In multi-worker applications, this bug is easy to miss because it only surfaces when the scheduler picks the exact thread still holding stale context. Tests using a single-thread pool force worker reuse and expose the bug deterministically.
 
-| Tác vụ | Danh tính mong đợi | Điều nguy hiểm khi worker rò rỉ context |
+| Task | Expected identity | Risk when the worker leaks context |
 | --- | --- | --- |
-| A — xem báo cáo của Alice | `alice` | Worker giữ lại `Authentication(alice)` sau A |
-| B — xem báo cáo của Bob | `bob` | B nhìn thấy `alice` và có thể truy cập dữ liệu Alice |
-| C — tác vụ chưa xác thực | Không có authentication | C kế thừa `alice` hoặc `bob` dù không được cấp quyền |
-| D — tác vụ ném exception | Context được dọn sau lỗi | Worker giữ context nếu thiếu `finally` |
+| A — view Alice's report | `alice` | Worker retains `Authentication(alice)` after A |
+| B — view Bob's report | `bob` | B sees `alice` and may access Alice's data |
+| C — unauthenticated task | No authentication | C inherits `alice` or `bob` despite not being authorized |
+| D — task throwing an exception | Context cleared after failure | Worker retains context if `finally` is missing |
 
-Chỉ kiểm tra “Alice được phép” là chưa đủ. Một bộ test ngăn rò rỉ cần chạy **ít nhất hai danh tính khác nhau và một request/tác vụ không có danh tính trên cùng worker**, sau đó kiểm tra cả dữ liệu trả về lẫn sự vắng mặt của danh tính tồn dư.
+Testing only "Alice is allowed" is not enough. A leak-prevention test suite needs to run **at least two distinct identities and an unauthenticated request/task on the same worker**, then verify both returned data and the absence of leftover identity.
 
-### 1.1. Luồng rò rỉ và luồng an toàn
+### 1.1. Leak Flow vs. Safe Flow
 
 ```mermaid
 flowchart TD
     A["Request Alice"] --> B["Thread pool: worker-1"]
     B --> C["setContext(alice)"]
-    C --> D["Thực thi A"]
-    D --> E{"Có cleanup trong finally?"}
-    E -->|Không| F["worker-1 giữ alice"]
-    F --> G["Request Bob / tác vụ anonymous"]
-    G --> H["Đọc nhầm alice → rò rỉ danh tính"]
-    E -->|Có| I["Xóa hoặc khôi phục context đúng"]
-    I --> J["Tác vụ tiếp theo nhận context riêng"]
+    C --> D["Execute A"]
+    D --> E{"Cleanup in finally?"}
+    E -->|No| F["worker-1 keeps alice"]
+    F --> G["Request Bob / anonymous task"]
+    G --> H["Reads alice by mistake → identity leak"]
+    E -->|Yes| I["Clear or restore context properly"]
+    I --> J["Next task receives its own context"]
 ```
 
-## 2. Hiểu đúng phạm vi của SecurityContextHolder
+## 2. Understanding the Scope of SecurityContextHolder
 
-Spring Security Servlet thường sử dụng `SecurityContextHolder` với chiến lược `MODE_THREADLOCAL`: context gắn với thread, **không gắn tự động với user, HTTP request hay logical task**. Nếu thread được dùng lại, ThreadLocal cũng tồn tại cho đến khi bị xóa hoặc thay đổi.
+Spring Security Servlet normally uses `SecurityContextHolder` with the `MODE_THREADLOCAL` strategy: context is bound to the thread, **not automatically bound to a user, HTTP request, or logical task**. If the thread is reused, the `ThreadLocal` persists until cleared or replaced.
 
-`SecurityContextHolder.getContext()` lấy context của thread hiện tại. `SecurityContextHolder.setContext(context)` đặt một context cho thread hiện tại. `SecurityContextHolder.clearContext()` xóa ngữ cảnh khỏi chiến lược hiện tại. Khi code tự tạo luồng bất đồng bộ, người viết phải kiểm soát cả thao tác truyền và dọn ngữ cảnh, hoặc dùng wrapper của Spring Security.
+`SecurityContextHolder.getContext()` retrieves the current thread's context. `SecurityContextHolder.setContext(context)` sets a context for the current thread. `SecurityContextHolder.clearContext()` clears the context from the current strategy. When code creates asynchronous flows manually, the author must control both propagating and clearing context, or use Spring Security's wrappers.
 
-| Hạ tầng thực thi | Nguồn danh tính thường dùng | Rủi ro / lưu ý |
+| Execution infrastructure | Typical identity source | Risks / notes |
 | --- | --- | --- |
-| Servlet request đồng bộ | `SecurityContextHolder` trong filter chain | Spring Security quản lý lifecycle HTTP; đừng thay đổi context tùy tiện |
-| `ExecutorService` / thread pool tự tạo | Context của từng thread worker | Không tự truyền từ thread submit; dùng lại thread có thể giữ context cũ |
-| `@Async` trên `TaskExecutor` | Thread trong executor của Spring | Cần executor hoặc decorator có cơ chế truyền/cleanup security context |
-| Spring MVC `Callable` | Tích hợp Spring Security với `WebAsyncManager` | Có cơ chế hỗ trợ riêng; không suy rộng sang mọi callback bất đồng bộ |
-| Spring MVC `DeferredResult` với callback bên ngoài | Phụ thuộc thread hoàn tất callback | Không mặc định context được truyền tới thread tự tạo |
-| WebFlux `Mono` / `Flux` | Reactor Context qua `ReactiveSecurityContextHolder` | Context gắn với subscription; đừng dùng ThreadLocal làm nguồn principal |
-| `CompletableFuture`, scheduler hoặc event listener ngoài Reactor | Phụ thuộc cách tổ chức thực thi | Không mặc định `@WithMockUser` hay Reactor Context tự đi qua boundary |
+| Synchronous Servlet request | `SecurityContextHolder` in the filter chain | Spring Security manages the HTTP lifecycle; do not mutate context arbitrarily |
+| Custom `ExecutorService` / thread pool | Each worker thread's context | Not auto-propagated from the submitting thread; thread reuse can retain old context |
+| `@Async` on `TaskExecutor` | Thread in Spring's executor | Needs an executor or decorator with security context propagation/cleanup |
+| Spring MVC `Callable` | Spring Security integration with `WebAsyncManager` | Has dedicated support; do not generalize to all async callbacks |
+| Spring MVC `DeferredResult` with external callback | Depends on the thread completing the callback | Context does not auto-propagate to self-created threads |
+| WebFlux `Mono` / `Flux` | Reactor Context via `ReactiveSecurityContextHolder` | Context is bound to subscription; do not use ThreadLocal as the principal source |
+| `CompletableFuture`, scheduler, or event listener outside Reactor | Depends on execution setup | `@WithMockUser` or Reactor Context does not cross boundaries automatically |
 
-### 2.1. Tại sao MODE_INHERITABLETHREADLOCAL không giải quyết bài toán?
+### 2.1. Why Doesn't MODE_INHERITABLETHREADLOCAL Solve This Problem?
 
-`SecurityContextHolder.MODE_INHERITABLETHREADLOCAL` cho phép **thread con mới tạo** nhận ngữ cảnh từ thread tạo nó ở thời điểm khởi tạo. Điều đó không đồng nghĩa context được chuyển đúng theo **mỗi lần submit task** vào thread pool.
+`SecurityContextHolder.MODE_INHERITABLETHREADLOCAL` allows a **newly created child thread** to receive context from its parent thread at creation time. That does not mean context is transferred accurately for **each task submission** into a thread pool.
 
-Thread pool thường tạo worker một lần và tái sử dụng lâu dài. Worker có thể thừa hưởng ngữ cảnh của người đã kích hoạt việc tạo thread đầu tiên, rồi tiếp tục dùng cho hàng nghìn tác vụ khác. Vì thế không nên bật `MODE_INHERITABLETHREADLOCAL` trên toàn JVM để “sửa” một test `@Async` bị mất danh tính.
+Thread pools typically create workers once and reuse them for a long time. A worker may inherit the context of whichever user happened to trigger initial thread creation, then keep using it for thousands of other tasks. Therefore, do not enable `MODE_INHERITABLETHREADLOCAL` JVM-wide to "fix" an `@Async` test that lost identity.
 
-Không thay đổi `SecurityContextHolder.setStrategyName(...)` trong các test chạy song song: đây là cấu hình toàn cục, có thể khiến test khác bị ảnh hưởng. Cách đúng là **truyền context theo từng task**.
+Do not call `SecurityContextHolder.setStrategyName(...)` in tests running in parallel: it is a global setting and can affect other tests. The right solution is **per-task context propagation**.
 
-## 3. Ví dụ sai: gắn SecurityContext nhưng không dọn
+## 3. Broken Example: Setting SecurityContext Without Cleanup
 
-Đoạn test sau được viết cố ý để tái hiện lỗi. Nó **không phải mẫu nên dùng trong production**:
+The test below is written intentionally to reproduce the bug. It is **not a pattern to use in production**:
 
 ```java
 @Test
@@ -74,7 +74,7 @@ void demonstratesLeakedIdentityOnReusedWorker() throws Exception {
                 new TestingAuthenticationToken(
                     "alice", "N/A", "ROLE_USER"));
             SecurityContextHolder.setContext(context);
-            // Sai: không có finally để dọn context.
+            // Wrong: no finally block to clean up context.
         }).get(2, TimeUnit.SECONDS);
 
         String leakedUser = raw.submit(() ->
@@ -82,10 +82,10 @@ void demonstratesLeakedIdentityOnReusedWorker() throws Exception {
                 .getAuthentication().getName()
         ).get(2, TimeUnit.SECONDS);
 
-        // Bằng chứng LỖI: task sau không truyền identity vẫn thấy Alice.
+        // Proof of BUG: subsequent task without identity still sees Alice.
         assertEquals("alice", leakedUser);
 
-        // Dọn lại môi trường minh họa, tránh để test tự gây ảnh hưởng.
+        // Clean up the demo environment so the test does not pollute others.
         raw.submit(SecurityContextHolder::clearContext)
             .get(2, TimeUnit.SECONDS);
     } finally {
@@ -94,48 +94,48 @@ void demonstratesLeakedIdentityOnReusedWorker() throws Exception {
 }
 ```
 
-Thử nghiệm này xác nhận một **lỗ hổng thiết kế** chứ không phải hành vi mong muốn. Worker vẫn sống sau tác vụ A, do đó `ThreadLocal` vẫn giữ `Authentication(alice)`. Không cần nhiều thread hay race condition để tái hiện.
+This experiment confirms a **design flaw**, not desired behavior. The worker stays alive after task A, so `ThreadLocal` still holds `Authentication(alice)`. You do not need multiple threads or race conditions to reproduce it.
 
-Một lỗi tương tự xảy ra khi code tự viết:
+A similar bug happens when code manually writes:
 
 ```java
 executor.submit(() -> {
     SecurityContextHolder.setContext(capturedContext);
-    doBusinessWork(); // Nếu ném exception, context không được xóa.
+    doBusinessWork(); // If this throws an exception, context is not cleared.
     SecurityContextHolder.clearContext();
 });
 ```
 
-Trong trường hợp này, `clearContext()` không chạy nếu `doBusinessWork()` ném exception. Kể cả với đường thành công, tự đặt context bằng tay có thể vô tình ghi đè một ngữ cảnh đã được quản lý bởi framework. Ưu tiên wrapper truyền context được Spring Security cung cấp.
+In this case, `clearContext()` never runs if `doBusinessWork()` throws an exception. Even on the happy path, setting context by hand can accidentally overwrite a context already managed by the framework. Prefer the propagation wrappers provided by Spring Security.
 
-## 4. Cách đúng cho ExecutorService: truyền context theo từng task
+## 4. Right Approach for ExecutorService: Per-Task Context Propagation
 
-Spring Security có các lớp trong package `org.springframework.security.concurrent` như:
+Spring Security provides classes in `org.springframework.security.concurrent` such as:
 
-- `DelegatingSecurityContextRunnable` và `DelegatingSecurityContextCallable`: gắn một context khi chạy task rồi dọn/khôi phục trạng thái theo cơ chế wrapper.
-- `DelegatingSecurityContextExecutor` và `DelegatingSecurityContextExecutorService`: bọc executor, tạo wrapper cho những task được submit.
-- Các biến thể task executor phục vụ Spring `@Async` trong `org.springframework.security.task`.
+- `DelegatingSecurityContextRunnable` and `DelegatingSecurityContextCallable`: attach a context while running the task, then clear/restore state according to the wrapper's contract.
+- `DelegatingSecurityContextExecutor` and `DelegatingSecurityContextExecutorService`: wrap executors, wrapping submitted tasks automatically.
+- Task executor variants for Spring `@Async` in `org.springframework.security.task`.
 
-Với một executor dùng chung cho nhiều request, dạng **không truyền một SecurityContext cố định vào constructor** thường phù hợp vì context cần được lấy theo từng lần submit:
+For an executor shared across multiple requests, the form **without passing a fixed SecurityContext to the constructor** is usually appropriate because context must be captured per submission:
 
 ```java
 ExecutorService raw = Executors.newSingleThreadExecutor();
 ExecutorService secured =
     new DelegatingSecurityContextExecutorService(raw);
 
-// Submit qua secured để có security context của người gửi task.
+// Submit via secured so the submitter's security context is carried.
 Future<String> future = secured.submit(() ->
     SecurityContextHolder.getContext()
         .getAuthentication().getName());
 ```
 
-Đây là đoạn minh họa, giả định thread submit đã có authentication hợp lệ. Khi thực thi, wrapper áp dụng context của từng task trong worker và bảo đảm cleanup/khôi phục theo hợp đồng của wrapper. Cần quản lý vòng đời và shutdown executor đúng cách.
+This is an illustrative snippet assuming the submitting thread already holds a valid authentication. At runtime, the wrapper applies each task's context on the worker and guarantees cleanup/restoration per the wrapper's contract. Manage the executor lifecycle and shutdown properly.
 
-**Tránh dùng một context cố định chứa Alice** để khởi tạo executor dùng chung cho Alice, Bob và tác vụ anonymous. Dạng constructor nhận `SecurityContext` cố định là phù hợp cho các worker **cố tình chạy bằng một service identity duy nhất**, không phù hợp cho các request mang danh tính khác nhau.
+**Avoid passing a fixed context containing Alice** when creating an executor shared across Alice, Bob, and anonymous tasks. The constructor taking a fixed `SecurityContext` is suited for workers **deliberately running under a single service identity**, not for requests carrying distinct user identities.
 
-### 4.1. Không chia sẻ SecurityContext có thể bị sửa giữa các task
+### 4.1. Do Not Share a Mutable SecurityContext Between Tasks
 
-`SecurityContext` là đối tượng chứa `Authentication` có thể được thay đổi. Việc copy tham chiếu context không có nghĩa tạo một snapshot bất biến của mọi thuộc tính principal. Khi ứng dụng có mã thay đổi authentication, hãy tạo một `SecurityContext` riêng thay vì sửa trực tiếp context có thể đang được sử dụng bởi task khác:
+`SecurityContext` holds an `Authentication` that can be mutated. Copying a context reference does not create an immutable snapshot of all principal attributes. When application code modifies authentication, create a separate `SecurityContext` rather than directly mutating a context that another task may be using:
 
 ```java
 SecurityContext isolated = SecurityContextHolder.createEmptyContext();
@@ -143,13 +143,13 @@ isolated.setAuthentication(authenticationForThisTask);
 SecurityContextHolder.setContext(isolated);
 ```
 
-Đoạn này chỉ minh họa tạo context riêng trên thread nguồn. Vòng đời của thread nguồn phải được giữ đúng (đặt và khôi phục trong `try/finally`) và task nên được submit qua wrapper bảo mật. Không lưu context mutable vào một singleton rồi phát lại cho nhiều tài khoản.
+This snippet only illustrates creating an isolated context on the source thread. The source thread's lifecycle must be preserved properly (set and restored in `try/finally`), and tasks should be submitted through a security wrapper. Do not store a mutable context in a singleton and replay it across accounts.
 
-## 5. Test quyết định: Alice, Bob và anonymous trên cùng một worker
+## 5. Decisive Test: Alice, Bob, and Anonymous on the Same Worker
 
-Thay vì phụ thuộc thứ tự chạy của nhiều phương thức JUnit, hãy kiểm tra cả ba danh tính **trong một phương thức test**. Executor chỉ có một worker giúp xác nhận đúng thread đã được tái sử dụng.
+Instead of relying on execution ordering across multiple JUnit methods, verify all three identities **in a single test method**. A single-worker executor confirms the exact same thread is reused.
 
-### 5.1. Helper dựng danh tính tại thời điểm submit
+### 5.1. Helper to Set Up Identity at Submission Time
 
 ```java
 record Seen(String username, Thread worker) {}
@@ -176,9 +176,9 @@ static <T> T submitAs(String username, Supplier<T> action) {
 }
 ```
 
-`submitAs(...)` chỉ tạo identity trong **thread chạy test** trong thời gian submit task. Nó không tự truyền identity cho worker; nhiệm vụ truyền/cleanup thuộc `DelegatingSecurityContextExecutorService`. Helper dùng `finally` để khôi phục context trước đó của thread test, tránh tác động lên test khác.
+`submitAs(...)` only establishes the identity on the **test thread** while submitting the task. It does not propagate the identity to the worker itself; propagation/cleanup belongs to `DelegatingSecurityContextExecutorService`. The helper uses `finally` to restore the test thread's prior context so other tests are unaffected.
 
-### 5.2. Kiểm tra cùng worker nhưng không chia sẻ principal
+### 5.2. Testing the Same Worker Without Sharing Principals
 
 ```java
 @Test
@@ -220,18 +220,18 @@ void eachSubmissionHasItsOwnIdentity() throws Exception {
 }
 ```
 
-Trong ví dụ, `AsyncContextTest` là tên lớp test chứa helper `observeIdentity()`; thay bằng tên lớp thực tế của bạn, hoặc dùng một method reference phù hợp.
+In this example, `AsyncContextTest` is the test class containing `observeIdentity()`; replace it with your actual class name or an appropriate method reference.
 
-Ý nghĩa của từng assertion:
+What each assertion proves:
 
-1. `assertSame(worker, worker)` chứng minh **cùng một Thread** xử lý nhiều task. Test không thể xanh chỉ vì scheduler tình cờ phân các user cho thread khác nhau.
-2. Alice thấy Alice và Bob thấy Bob: context được gắn theo **từng lần submit**, không khóa cứng một người dùng ở executor.
-3. Anonymous thấy `<none>`: tác vụ không có authentication không được kế thừa người dùng trước.
-4. `rawAfterward` thấy `<none>`: sau wrapper, worker không còn dư context của Alice hoặc Bob. Đây là assertion trực tiếp về **cleanup trong thread pool**, không chỉ về giá trị trả về qua wrapper.
+1. `assertSame(worker, worker)` proves **the exact same Thread** processed multiple tasks. The test cannot pass merely because the scheduler happened to route users to different threads.
+2. Alice sees Alice and Bob sees Bob: context is bound **per submission**, not pinned to one user on the executor.
+3. Anonymous sees `<none>`: an unauthenticated task does not inherit the previous user.
+4. `rawAfterward` sees `<none>`: outside the wrapper, the worker holds no leftover context from Alice or Bob. This is a direct assertion on **thread pool cleanup**, not only on return values through the wrapper.
 
-Với mã production dùng service thật, cần kiểm tra thêm rằng kết quả trả về và quyền truy cập đúng theo chủ thể, thay vì chỉ đọc `Authentication.getName()`. Ví dụ Alice không được xem bản ghi Bob, và một tác vụ anonymous không được gọi endpoint cần đăng nhập.
+In production code using real services, also verify that returned data and access checks match the principal rather than only reading `Authentication.getName()`. For instance, Alice must not view Bob's records, and an anonymous task must not invoke an authenticated endpoint.
 
-### 5.3. Exception không được để lại context
+### 5.3. Exceptions Must Not Leave Context Behind
 
 ```java
 @Test
@@ -262,11 +262,11 @@ void failedTaskStillCleansWorkerContext() throws Exception {
 }
 ```
 
-Test này kiểm tra cơ chế cleanup kể cả khi task ném exception. Có thể bổ sung cancellation, timeout và shutdown theo yêu cầu ứng dụng; việc future bị cancel **không tự thay thế** kiểm tra worker đã được cleanup sau khi tác vụ thực sự kết thúc.
+This test verifies cleanup even when the task throws an exception. Cancellation, timeouts, and shutdown tests can be added per application needs; cancelling a future **does not replace** verifying that the worker is cleaned up once the task actually finishes.
 
-## 6. @Async: phải dùng đúng executor được cấu hình
+## 6. @Async: Must Use the Configured Executor
 
-Một phương thức `@Async` không tự đảm bảo context từ HTTP request được chuyển sang worker pool. Có thể dùng `DelegatingSecurityContextAsyncTaskExecutor` bọc `ThreadPoolTaskExecutor`:
+An `@Async` method does not automatically ensure context from an HTTP request is transferred to the worker pool. You can use `DelegatingSecurityContextAsyncTaskExecutor` wrapping a `ThreadPoolTaskExecutor`:
 
 ```java
 @Configuration
@@ -299,9 +299,9 @@ class AsyncAuditService {
 }
 ```
 
-`DelegatingSecurityContextAsyncTaskExecutor` không cần giữ một `Authentication` cố định. Nó lấy security context từ bên gọi khi task được giao cho executor; wrapper áp dụng context trong worker. `ThreadPoolTaskExecutor` được cấu hình chỉ một worker trong bài học để việc tái sử dụng có thể quan sát rõ.
+`DelegatingSecurityContextAsyncTaskExecutor` does not need to hold a fixed `Authentication`. It captures the caller's security context when the task is handed to the executor; the wrapper applies the context on the worker. `ThreadPoolTaskExecutor` is configured with a single worker in this lesson so reuse is clearly observable.
 
-Test có Spring TestContext:
+Test with Spring TestContext:
 
 ```java
 @SpringBootTest
@@ -323,25 +323,25 @@ class AsyncAuditIT {
 }
 ```
 
-Hai phương thức test chứng minh tính độc lập theo vòng đời TestContext; không dùng thứ tự thực thi JUnit để suy ra rằng method thứ nhất nhất định chạy trước method thứ hai. Phép thử một phương thức ở mục 5 là bằng chứng chặt chẽ hơn về thứ tự Alice → Bob → anonymous trên **cùng worker**.
+The two test methods demonstrate independence across TestContext lifecycles; do not rely on JUnit execution order to assume the first method necessarily runs before the second. The single-method test in section 5 is stronger evidence of Alice → Bob → anonymous order on **the same worker**.
 
-**Lưu ý proxy:** `@Async` được Spring thực thi khi gọi qua bean được quản lý. Lời gọi nội bộ `this.currentUser()` từ cùng instance có thể không đi qua proxy và không bất đồng bộ. Nếu trong test tự `new AsyncAuditService()`, annotation cũng không tự hoạt động.
+**Proxy note:** `@Async` is executed by Spring when called through a managed bean. Internal calls like `this.currentUser()` from the same instance may bypass the proxy and execute synchronously. If a test instantiates `new AsyncAuditService()` directly, the annotation will not activate either.
 
-### 6.1. TaskDecorator tự viết có thay thế được wrapper không?
+### 6.1. Can a Custom TaskDecorator Replace the Wrapper?
 
-`ThreadPoolTaskExecutor` cho phép cấu hình `TaskDecorator`, nhưng decorator dùng để truyền thêm tracing, MDC hoặc context tùy chỉnh chưa chắc truyền đúng `SecurityContext`. Nếu tự viết, tối thiểu phải:
+`ThreadPoolTaskExecutor` allows configuring a `TaskDecorator`, yet a decorator built to propagate tracing, MDC, or custom context may not propagate `SecurityContext` properly. If writing one yourself, at minimum you must:
 
-- Lấy danh tính của **thread submit**, không dùng giá trị cố định của task trước.
-- Áp dụng identity cho worker trong khoảng chạy task.
-- Bảo đảm `finally` dọn hoặc khôi phục context kể cả khi task lỗi.
-- Tránh mang mutable `SecurityContext` chung giữa nhiều tác vụ.
-- Kiểm tra cách decorator và executor wrapper phối hợp, để không áp dụng context hai lần hoặc khôi phục sai.
+- Capture the **submitting thread's** identity, rather than using a fixed value from an earlier task.
+- Apply the identity to the worker for the duration of the task.
+- Ensure `finally` clears or restores context even if the task fails.
+- Avoid sharing a mutable `SecurityContext` across multiple tasks.
+- Check how the decorator and executor wrapper interact so context is not applied twice or restored incorrectly.
 
-Ưu tiên các wrapper sẵn có của Spring Security khi mục tiêu chỉ là truyền security context. Dù dùng decorator hay wrapper, luôn có test mô phỏng worker reuse và exception như mục 5.
+Prefer Spring Security's built-in wrappers when the goal is solely propagating security context. Whether using a decorator or a wrapper, always include tests simulating worker reuse and exceptions as in section 5.
 
-## 7. Spring MVC Callable và DeferredResult có mức hỗ trợ khác nhau
+## 7. Spring MVC Callable and DeferredResult Have Different Levels of Support
 
-Với Servlet MVC, Spring Security tích hợp với xử lý asynchronous `Callable` của Spring MVC. Khi request đi qua filter chain chuẩn (bao gồm cơ chế tích hợp WebAsyncManager), context của request có thể được truyền vào `Callable` được MVC thực thi.
+With Servlet MVC, Spring Security integrates with Spring MVC's asynchronous `Callable` handling. When a request goes through the standard filter chain (including `WebAsyncManager` integration), the request's context can be propagated to the `Callable` executed by MVC.
 
 ```java
 @RestController
@@ -358,7 +358,7 @@ class ServletAsyncController {
 }
 ```
 
-Kiểm thử bằng `MockMvc` cần thực hiện **async dispatch**, không dừng ở request ban đầu:
+Testing with `MockMvc` requires performing **async dispatch**, not stopping at the initial request:
 
 ```java
 @SpringBootTest
@@ -380,13 +380,13 @@ class ServletAsyncIdentityIT {
 }
 ```
 
-Các import tĩnh thường dùng là `SecurityMockMvcRequestPostProcessors.user`, `MockMvcRequestBuilders.get/asyncDispatch`, `MockMvcResultMatchers.request/status/content`.
+Common static imports are `SecurityMockMvcRequestPostProcessors.user`, `MockMvcRequestBuilders.get/asyncDispatch`, and `MockMvcResultMatchers.request/status/content`.
 
-**Không suy rộng cơ chế của Spring MVC `Callable` sang mọi bất đồng bộ.** `DeferredResult` có thể được hoàn tất bởi một thread khác do ứng dụng hoặc hệ thống nhắn tin điều phối; callback này cần context propagation riêng nếu phải thực hiện kiểm tra quyền. Tương tự, một `CompletableFuture.supplyAsync(...)` tự tạo không mặc định sử dụng executor tích hợp Spring Security.
+**Do not generalize Spring MVC `Callable`'s mechanism to all async code.** A `DeferredResult` may be completed by another thread coordinated by the application or a messaging system; that callback needs explicit context propagation if it must perform permission checks. Similarly, a manually created `CompletableFuture.supplyAsync(...)` does not default to using a Spring Security-integrated executor.
 
-## 8. WebFlux: Reactor Context thay đổi phạm vi cách ly
+## 8. WebFlux: Reactor Context Changes the Isolation Scope
 
-Trong WebFlux, Spring Security đặt ngữ cảnh xác thực trong **Reactor Context**, gắn với từng subscription. Việc các publisher được thực thi trên cùng một scheduler worker không có nghĩa phải dùng chung authentication. Đọc danh tính qua:
+In WebFlux, Spring Security places the authentication context in **Reactor Context**, bound to each subscription. Having publishers execute on the same scheduler worker does not mean they share an authentication. Read identity via:
 
 ```java
 Mono<String> currentUser() {
@@ -397,9 +397,9 @@ Mono<String> currentUser() {
 }
 ```
 
-Không dùng `SecurityContextHolder.getContext()` bên trong operator bất đồng bộ để đoán user của request. Reactor Context có thể đi qua `publishOn`/`subscribeOn` trong cùng pipeline, trong khi ThreadLocal không có ngữ nghĩa theo subscription.
+Do not use `SecurityContextHolder.getContext()` inside an async operator to guess the request's user. Reactor Context travels across `publishOn`/`subscribeOn` within the same pipeline, whereas ThreadLocal has no per-subscription semantics.
 
-### 8.1. Test cùng một Reactor scheduler nhưng ba subscription riêng
+### 8.1. Testing the Same Reactor Scheduler with Three Separate Subscriptions
 
 ```java
 @Test
@@ -436,13 +436,13 @@ void reactorContextIsIsolatedAcrossSubscriptions() {
 }
 ```
 
-Test này kiểm tra Reactor Context theo từng subscription. `Schedulers.newSingle(...)` cố ý dùng một worker; `contextWrite(withAuthentication(...))` đặt danh tính theo nhánh pipeline. `identity` không phải biến toàn cục chứa “user hiện tại”; nó là publisher đọc context tại thời điểm subscribe.
+This test verifies Reactor Context per subscription. `Schedulers.newSingle(...)` intentionally uses a single worker; `contextWrite(withAuthentication(...))` attaches identity per pipeline branch. `identity` is not a global variable holding the "current user"; it is a publisher reading context at subscribe time.
 
-Không dùng `Thread.sleep(...)` hoặc dựa vào thread name để suy ra danh tính. Nếu publisher tự tách ra bằng `subscribe()` riêng hoặc đi qua một API callback không biết Reactor Context, cần kiểm tra việc truyền context qua boundary đó.
+Do not use `Thread.sleep(...)` or rely on thread names to infer identity. If a publisher branches off with a separate `subscribe()` or crosses a callback API unaware of Reactor Context, verify context propagation across that boundary.
 
-### 8.2. Kiểm thử HTTP WebFlux bằng WebTestClient
+### 8.2. Testing WebFlux HTTP with WebTestClient
 
-Với application context WebFlux:
+With a WebFlux application context:
 
 ```java
 WebTestClient client =
@@ -452,7 +452,7 @@ WebTestClient client =
         .build();
 ```
 
-Giả sử handler sau đọc `ReactiveSecurityContextHolder` và trả `username`:
+Suppose the following handler reads `ReactiveSecurityContextHolder` and returns `username`:
 
 ```java
 @RestController
@@ -466,7 +466,7 @@ class ReactiveIdentityController {
 }
 ```
 
-Test hai request với principal khác nhau:
+Test two requests with different principals:
 
 ```java
 @Test
@@ -489,77 +489,77 @@ void webFluxRequestsDoNotReuseThePreviousPrincipal() {
 }
 ```
 
-Đoạn test thuộc lớp đã cấu hình `client` và nạp `SecurityWebFilterChain` thực. Với endpoint yêu cầu xác thực, thêm ca anonymous để kỳ vọng `401` hoặc redirect tùy entry point. Nếu ứng dụng dùng `WebTestClient.bindToServer()` qua HTTP thật, annotation `@WithMockUser` trong JUnit và `mockUser()` phía test không tự mang danh tính qua mạng; phải gửi HTTP Basic, cookie phiên hoặc Bearer token thật.
+This test belongs to a class that configures `client` and loads a real `SecurityWebFilterChain`. For endpoints requiring authentication, add an anonymous case expecting `401` or a redirect depending on the entry point. If the app uses `WebTestClient.bindToServer()` over real HTTP, `@WithMockUser` in JUnit and test-side `mockUser()` do not carry identity over the network; send real HTTP Basic credentials, session cookies, or Bearer tokens instead.
 
-### 8.3. Tính cách ly khi xử lý song song
+### 8.3. Isolation Under Concurrent Execution
 
-Test lần lượt Alice rồi Bob kiểm tra tái sử dụng scheduler; nhưng ứng dụng có workload song song nên thêm bài test:
+Testing Alice then Bob sequentially verifies scheduler reuse; however, applications with concurrent workloads should add tests where:
 
-- Hai request A/B chạy đồng thời với hai identities khác nhau, dùng latch/virtual time hoặc publisher được điều phối để buộc đan xen.
-- Response A luôn gắn user A, response B luôn gắn user B; không có cross-tenant read/write.
-- Nếu một pipeline lỗi hoặc bị cancel, pipeline khác tiếp tục có đúng Reactor Context của nó.
-- Các nhánh `flatMap`, `publishOn`, `subscribeOn` hoạt động dưới context đúng khi được compose, không tự `subscribe()` tách khỏi luồng.
+- Two requests A and B run concurrently with different identities, using a latch, virtual time, or coordinated publishers to force interleaving.
+- Response A always reflects user A and response B always reflects user B; no cross-tenant reads or writes occur.
+- If one pipeline errors or is cancelled, the other pipeline continues with its own Reactor Context intact.
+- `flatMap`, `publishOn`, and `subscribeOn` branches run under the right context when composed, without calling detached `subscribe()`.
 
-Không dùng test chỉ dựa vào may rủi timing. Nếu cần xác nhận isolation khi có contention, điều phối publisher/executor bằng các cơ chế đồng bộ test, thay vì trông đợi load máy làm tái hiện lỗi.
+Do not rely on tests that depend on lucky timing. When verifying isolation under contention, coordinate publishers/executors with deterministic test synchronization primitives rather than hoping machine load reproduces a bug.
 
-## 9. JWT, OAuth2/OIDC và SecurityContext không được xem như nhau
+## 9. JWT, OAuth2/OIDC, and SecurityContext Should Not Be Treated as Identical
 
-Tùy cơ chế xác thực, `Authentication.getPrincipal()` có thể là `UserDetails`, `Jwt`, `OAuth2User`, `OidcUser` hoặc một principal custom. Rò rỉ context khi dùng worker pool có thể dẫn đến dùng nhầm token, sai tài khoản nội bộ hoặc lộ tenant.
+Depending on the authentication mechanism, `Authentication.getPrincipal()` can be `UserDetails`, `Jwt`, `OAuth2User`, `OidcUser`, or a custom principal. Context leakage across a worker pool can lead to using the wrong token, wrong internal account, or tenant exposure.
 
-| Loại test | Identity giả lập | Có kiểm tra cách tạo identity thật không? | Điều cần chú ý khi chạy async |
+| Test type | Mocked identity | Does it verify real identity creation? | What to watch in async runs |
 | --- | --- | --- | --- |
-| `@WithMockUser(username = "alice")` | Principal kiểu user và authority do test cấp | Không | Truyền context theo task, cleanup worker |
-| `MockMvc.with(user("alice"))` | Request Servlet có user giả | Không | Giữ filter chain; test `asyncDispatch` nếu dùng MVC Callable |
-| `WebTestClient.mutateWith(mockUser("alice"))` | Principal cho request WebFlux test | Không | Reactor Context theo subscription |
-| `jwt()` hoặc `mockJwt()` | JWT principal/authorities giả lập | Không xác minh chữ ký | Không giữ `JwtAuthenticationToken` của user A cho B |
-| `oauth2Login()`/`oidcLogin()`, `mockOidcLogin()` | OAuth2/OIDC principal đã xác thực giả lập | Không chạy authorization-code callback | Giữ đúng local account, role và token theo từng principal |
-| Bearer JWT ký thật / HTTP Basic login thật | Identity tạo qua filter/decoder/provider thật | Có, trong phạm vi fixture | Kiểm tra identity sau async boundary và không rò qua worker reuse |
+| `@WithMockUser(username = "alice")` | Test-supplied user-style principal and authorities | No | Propagate context per task, clean up worker |
+| `MockMvc.with(user("alice"))` | Servlet request with mock user | No | Keep filter chain; test `asyncDispatch` if using MVC Callable |
+| `WebTestClient.mutateWith(mockUser("alice"))` | Principal for WebFlux test request | No | Reactor Context per subscription |
+| `jwt()` or `mockJwt()` | Mocked JWT principal/authorities | Does not verify signature | Do not retain user A's `JwtAuthenticationToken` for B |
+| `oauth2Login()`/`oidcLogin()`, `mockOidcLogin()` | Mocked authenticated OAuth2/OIDC principal | Does not run authorization-code callback | Keep local account, roles, and tokens isolated per principal |
+| Real signed Bearer JWT / real HTTP Basic login | Identity created via real filter/decoder/provider | Yes, within the fixture scope | Check identity across async boundaries and no leak across worker reuse |
 
-Một test `@WithMockUser` chứng minh service hoạt động với principal đã có; nó không chứng minh JWT/OIDC callback, `UserDetailsService` hoặc password encoder hoạt động. Để chứng minh luồng xác thực HTTP, phải gửi credential/token qua entry point và giữ filter chain/decoder thích hợp.
+A `@WithMockUser` test proves the service works given an existing principal; it does not prove JWT/OIDC callbacks, `UserDetailsService`, or password encoders work. To prove HTTP authentication flows, send credentials/tokens through the entry point and keep the appropriate filter chain/decoder active.
 
-Khi cần truyền **outbound OAuth2 authorized client** sang một tác vụ nền, `SecurityContext` không tự giải quyết việc lưu access token hoặc refresh token. `OAuth2AuthorizedClient` được quản lý theo registration và principal/authorized client store; đừng lấy token A từ một singleton rồi gắn vào request B. Cần test riêng cơ chế lựa chọn authorized client và failure handler.
+When an **outbound OAuth2 authorized client** must be passed to a background task, `SecurityContext` does not automatically solve storing access tokens or refresh tokens. `OAuth2AuthorizedClient` is managed by registration and principal/authorized client store; never pull token A from a singleton and attach it to request B. Write dedicated tests for authorized client selection and failure handlers.
 
-## 10. SecurityContext khác MDC, tenant context và transaction context
+## 10. SecurityContext Differs from MDC, Tenant Context, and Transaction Context
 
-Một số hệ thống có cả MDC logging, tenant ID, trace/span, locale và transaction. Mỗi loại context có cơ chế truyền khác nhau. Việc bọc executor bằng `DelegatingSecurityContextExecutorService` chỉ giải quyết **Spring SecurityContext**; nó không tự bảo đảm MDC, tenant resolver hoặc transaction được truyền đúng.
+Some systems also carry MDC logging, tenant IDs, trace/span data, locale, and transactions. Each context type has its own propagation mechanism. Wrapping an executor with `DelegatingSecurityContextExecutorService` only solves **Spring SecurityContext**; it does not guarantee MDC, tenant resolvers, or transactions propagate properly.
 
-Nguy cơ thường gặp:
+Common hazards:
 
-1. Context bảo mật của Bob đúng, nhưng MDC vẫn ghi `user=alice` từ tác vụ trước.
-2. Authentication đúng người, nhưng `ThreadLocal<TenantId>` chưa được xóa và query sang tenant cũ.
-3. Một interceptor lấy tenant từ MDC thay vì principal đã xác thực nên vô tình dùng dữ liệu không đáng tin cậy.
-4. Task lỗi giữa chừng, cleanup cho SecurityContext có chạy nhưng cleanup cho tenant context không chạy.
+1. Bob's security context is right, yet MDC still logs `user=alice` from the previous task.
+2. Authentication belongs to the right user, yet `ThreadLocal<TenantId>` was not cleared and queries the old tenant.
+3. An interceptor reads the tenant from MDC instead of the authenticated principal, inadvertently trusting untrusted data.
+4. A task fails mid-way; cleanup runs for `SecurityContext` but does not run for the tenant context.
 
-Nếu ứng dụng còn giữ custom ThreadLocal, phải có lifecycle riêng với `try/finally`, tốt hơn là thiết kế nhận tenant từ identity đã xác minh và đưa dữ liệu cần thiết qua tham số bất biến. Kiểm thử isolation cần assert cả principal và tenant ID; bảo mật theo user mà bỏ qua tenant vẫn có thể lộ dữ liệu.
+If the application still keeps custom `ThreadLocal` state, enforce its own `try/finally` lifecycle—or better yet, derive the tenant from the verified identity and pass needed values via immutable parameters. Isolation tests should assert both principal and tenant ID; user-level security that overlooks tenant isolation can still leak data.
 
-### 10.1. Không coi trace ID là định danh bảo mật
+### 10.1. Do Not Treat Trace IDs as Security Identity
 
-Trace ID và correlation ID phục vụ quan sát, không chứng minh quyền. Không sử dụng header trace do client gửi để chọn user hoặc tenant. Danh tính bảo mật phải đến từ `Authentication` đã xác minh và policy authorization đang áp dụng.
+Trace IDs and correlation IDs serve observability, not authorization. Never use client-sent trace headers to select a user or tenant. Security identity must come from verified `Authentication` and active authorization policies.
 
-## 11. Thiết kế bộ test phòng rò rỉ đủ mạnh
+## 11. Designing a Sufficiently Strong Leak-Prevention Test Suite
 
-Một bộ regression test nên bao phủ các trục sau:
+A regression test suite should cover these axes:
 
-| Tình huống | Phải xác nhận |
+| Scenario | Must verify |
 | --- | --- |
-| Alice rồi Bob trên cùng worker | Bob thấy Bob, không thấy Alice |
-| Alice rồi anonymous | Tác vụ anonymous không thừa hưởng authentication |
-| Task ném exception | Context được dọn dù tác vụ thất bại |
-| Task bị cancel | Không còn context sót lại sau khi worker thực sự hoàn tất |
-| Thao tác bị từ chối quyền | Không gọi repository/client gây side effect |
-| Scheduler/task được dùng lại lâu dài | Context không phụ thuộc thứ tự tác vụ |
-| Nhiều request Reactive đan xen | Mỗi subscriber giữ đúng principal |
-| JWT/OIDC có scope/tenant khác nhau | Không dùng token/authorities của người khác |
-| Thread submit ban đầu có user cố định | Không truyền user đó cho task được yêu cầu chạy anonymous |
-| Test cleanup | Shutdown/dispose executor và scheduler, không làm nhiễu test sau |
+| Alice then Bob on the same worker | Bob sees Bob, not Alice |
+| Alice then anonymous | Anonymous task does not inherit authentication |
+| Task throws an exception | Context is cleared despite task failure |
+| Task is cancelled | No leftover context remains once the worker truly completes |
+| Permission-denied operation | No repository/client side effects invoked |
+| Long-lived reused scheduler/task | Context does not depend on task ordering |
+| Interleaved Reactive requests | Each subscriber keeps its own principal |
+| JWT/OIDC with distinct scopes/tenants | Does not use another user's token or authorities |
+| Initial submitting thread has a pinned user | Does not pass that user to a task meant to run anonymously |
+| Test cleanup | Shut down/dispose executors and schedulers without polluting subsequent tests |
 
-Ví dụ một test chặn side effect trong Spring Security Test:
+Example test blocking side effects in Spring Security Test:
 
 ```java
 @Test
 @WithMockUser(username = "alice", roles = "VIEWER")
 void deniedIdentityMustNotWrite() {
-    // Một service @PreAuthorize("hasRole('EDITOR')") được inject từ Spring.
+    // A @PreAuthorize("hasRole('EDITOR')") service injected by Spring.
     StepVerifier.create(documentService.update("doc-7"))
         .expectError(AccessDeniedException.class)
         .verify();
@@ -568,34 +568,34 @@ void deniedIdentityMustNotWrite() {
 }
 ```
 
-Ví dụ trên thuộc bộ test **Reactive Method Security** có `@EnableReactiveMethodSecurity` và `DocumentService` thật, `DocumentGateway` mock. Không phải test cho executor ThreadLocal. Nó bổ sung bằng chứng rằng việc không rò rỉ identity phải đi cùng phân quyền ngăn tác vụ không được phép.
+The example above belongs to a **Reactive Method Security** test suite with `@EnableReactiveMethodSecurity`, a real `DocumentService`, and a mocked `DocumentGateway`. It is not a test for a ThreadLocal executor. It provides complementary proof that preventing identity leaks must pair with authorization blocking unauthorized actions.
 
-### 11.1. Những phép kiểm tra dễ tạo cảm giác an toàn giả
+### 11.1. Checks That Create a False Sense of Security
 
-- **Chỉ chạy một user:** Không thể phát hiện context giữ từ người dùng trước.
-- **Pool nhiều thread nhưng không kiểm tra thread reuse:** Task có thể chạy trên worker khác và che lỗi.
-- **Tất cả test dùng `@WithMockUser("admin")`:** Không chứng minh phân quyền của user thường và anonymous.
-- **Mock luôn `SecurityContextHolder` hoặc service bảo mật:** Test bỏ qua cơ chế propagation/cleanup cần kiểm chứng.
-- **Chỉ assert HTTP 403:** CSRF hoặc matcher khác có thể chặn; chưa chắc context đúng.
-- **Truy cập `SecurityContextHolder` trong Reactive code:** Kết quả phụ thuộc thread, không phản ánh Reactor Context của subscription.
-- **Gọi `Thread.sleep(...)` để tạo race:** Test chập chờn, không đảm bảo worker được tái sử dụng đúng lúc.
-- **Tin rằng context được xóa khi task return:** Chỉ đúng khi có wrapper/lifecycle cleanup thực sự; phải kiểm tra.
+- **Running only one user:** Cannot detect context retained from a prior user.
+- **Multi-threaded pool without checking thread reuse:** Tasks may land on different workers and hide the bug.
+- **Using `@WithMockUser("admin")` in every test:** Fails to verify regular-user and anonymous authorization.
+- **Mocking `SecurityContextHolder` or security services directly:** The test skips the very propagation/cleanup mechanism needing verification.
+- **Asserting only HTTP 403:** CSRF or another matcher could be blocking the request; context may still be wrong.
+- **Reading `SecurityContextHolder` inside Reactive code:** Results depend on the thread and do not reflect the subscription's Reactor Context.
+- **Calling `Thread.sleep(...)` to create races:** Tests become flaky and do not guarantee deterministic worker reuse.
+- **Assuming context clears automatically when a task returns:** Only true if an actual wrapper or cleanup lifecycle runs; verify it explicitly.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-Xây dựng một ứng dụng có chức năng xuất báo cáo bất đồng bộ, quyền `ROLE_REPORTER` và dữ liệu của nhiều tenant. Thực hiện hai biến thể: Servlet dùng `@Async`/executor pool, Reactive dùng `Mono`/`Flux` trên scheduler chia sẻ.
+Build an application with an async report export feature, `ROLE_REPORTER` permissions, and multi-tenant data. Implement two variants: Servlet using `@Async`/executor pool, and Reactive using `Mono`/`Flux` on a shared scheduler.
 
-1. Bắt đầu với một executor một worker, tự `setContext(alice)` nhưng thiếu cleanup; chạy task kế tiếp và chứng minh rò rỉ bằng một assertion trong test minh họa.
-2. Chuyển sang `DelegatingSecurityContextExecutorService` hoặc `DelegatingSecurityContextAsyncTaskExecutor`, không dùng context cố định cho mọi user.
-3. Trong một test, submit Alice → Bob → anonymous trên cùng worker. Assert user đúng và worker thread thật sự được tái sử dụng.
-4. Tạo một task ném exception, rồi submit anonymous để kiểm tra context được xóa sau thất bại.
-5. Với `@Async`, viết test `@WithMockUser` gọi bean qua proxy và một test không có identity; so sánh với việc tự gọi nội bộ `this.method()`.
-6. Với Spring MVC `Callable`, dùng `MockMvc.asyncDispatch` và `SecurityFilterChain` thật. Với callback tự tạo ngoài MVC, thêm propagation rõ ràng.
-7. Với WebFlux, dùng `ReactiveSecurityContextHolder` và `contextWrite(withAuthentication(...))`; chạy hai identities và anonymous trên cùng Reactor scheduler.
-8. Tích hợp `WebTestClient.apply(springSecurity())`, test `mockUser("alice")`/`mockUser("bob")` và một request anonymous; kiểm tra 200/401/403 theo entry point và role matcher.
-9. Nếu có JWT/OAuth2/OIDC, thêm test cho principal đúng kiểu và scope/tenant khác nhau. Giải thích vì sao helper giả lập không chứng minh chữ ký hoặc callback thật.
-10. Bổ sung test lỗi, cancellation, stale tenant/MDC và verify không gọi tác vụ ghi khi không được phép.
+1. Start with a single-worker executor, manually call `setContext(alice)` without cleanup; run the next task and prove the leak with an assertion in a demonstration test.
+2. Switch to `DelegatingSecurityContextExecutorService` or `DelegatingSecurityContextAsyncTaskExecutor`, without using a fixed context across all users.
+3. In a single test, submit Alice → Bob → anonymous on the same worker. Assert the right users and that the worker thread was actually reused.
+4. Create a task that throws an exception, then submit an anonymous task to verify context is cleared after failure.
+5. For `@Async`, write a `@WithMockUser` test calling the bean through the proxy and an unauthenticated test; compare with internal `this.method()` calls.
+6. For Spring MVC `Callable`, use `MockMvc.asyncDispatch` and a real `SecurityFilterChain`. For custom callbacks outside MVC, add explicit propagation.
+7. For WebFlux, use `ReactiveSecurityContextHolder` and `contextWrite(withAuthentication(...))`; run two identities and an anonymous publisher on the same Reactor scheduler.
+8. Wire `WebTestClient.apply(springSecurity())`, test `mockUser("alice")`/`mockUser("bob")` plus an anonymous request; verify 200/401/403 per entry point and role matcher.
+9. If using JWT/OAuth2/OIDC, add tests for the right principal type and differing scopes/tenants. Explain why mock helpers do not prove real signatures or callbacks.
+10. Add tests for errors, cancellation, stale tenant/MDC state, and verify write operations are never called when unauthorized.
 
-**Tiêu chí đạt:** Trong mọi lần dùng lại worker/scheduler, identity của tác vụ hiện tại được lấy từ **ngữ cảnh riêng của tác vụ hoặc subscription**, không từ giá trị còn lại của người dùng trước. Các task sai quyền không tạo side effect; mọi đường thành công, từ chối và lỗi đều có test; test không tự sửa chiến lược SecurityContextHolder toàn JVM.
+**Acceptance criteria:** Across every worker/scheduler reuse, the current task's identity comes from **the task's or subscription's own context**, never from leftover values from a previous user. Unauthorized tasks produce no side effects; all success, denial, and error paths are tested; tests never mutate the JVM-wide `SecurityContextHolder` strategy.
 
-**Ghi nhớ:** `SecurityContextHolder` thường gắn với thread, trong khi thread pool phục vụ nhiều người dùng. Phải **truyền và dọn context theo từng task** bằng cơ chế phù hợp. Trong Reactive, dùng **Reactor Context theo subscription**. Bài test quan trọng nhất không phải “Alice có danh tính đúng”, mà là **Alice → Bob → anonymous trên cùng worker vẫn luôn có danh tính độc lập và không để lại dấu vết**.
+**Takeaway:** `SecurityContextHolder` is typically bound to a thread, while thread pools serve many users. You must **propagate and clean up context per task** with an appropriate mechanism. In Reactive apps, use **per-subscription Reactor Context**. The most important test is not "Alice has the right identity", but **Alice → Bob → anonymous on the same worker always keeps independent identities and leaves no trace behind**.

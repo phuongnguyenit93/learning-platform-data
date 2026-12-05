@@ -1,23 +1,23 @@
-# Quản lý phụ thuộc bằng Spring AI BOM trong Maven và Gradle
+# Dependency Management with the Spring AI BOM in Maven and Gradle
 
-## 1. Vì sao cần quản lý phiên bản trong ứng dụng có bộ nhớ hội thoại?
+## 1. Why Version Management Matters in Conversational Memory Applications
 
-Giả sử bạn đang phát triển một trợ lý chăm sóc khách hàng bằng Spring Boot. Ứng dụng dùng `ChatClient` để gọi mô hình ngôn ngữ, dùng `ChatMemory` để đưa các lượt trao đổi trước vào ngữ cảnh, lưu thông điệp qua `ChatMemoryRepository` và có thể tra cứu ký ức liên quan bằng `VectorStoreChatMemoryAdvisor` kết hợp với Vector Store.
+Suppose you are developing a customer support assistant with Spring Boot. The application uses `ChatClient` to call a language model, uses `ChatMemory` to include previous turns in the context, stores messages via `ChatMemoryRepository`, and may look up relevant memories with `VectorStoreChatMemoryAdvisor` combined with a Vector Store.
 
-Các khả năng này nằm ở nhiều module Spring AI khác nhau. Nếu tự gán phiên bản cho từng thư viện, ta có thể vô tình kết hợp một Chat Model ở phiên bản này với một thư viện memory ở phiên bản khác. Hậu quả có thể là lỗi biên dịch, lỗi thiếu lớp hoặc phương thức lúc khởi động, hay hành vi khó dự đoán.
+These capabilities live across multiple different Spring AI modules. If you assign versions to each library manually, you might accidentally combine a Chat Model from one version with a memory library from another. The consequence can be compilation failures, missing class or method errors at startup, or unpredictable behavior.
 
-**Spring AI BOM (Bill of Materials)** giúp khai báo *một phiên bản phát hành chung* và để công cụ build quản lý các phiên bản module Spring AI tương ứng. Bài học này tập trung vào cách cấu hình cơ chế đó trong **Maven** và **Gradle**, đồng thời chọn đúng các dependency cần thiết cho chủ đề Memory Advisors.
+The **Spring AI BOM (Bill of Materials)** lets you declare *a single shared release version* and let the build tool manage the corresponding Spring AI module versions. This lesson focuses on configuring that mechanism in **Maven** and **Gradle**, while selecting the right dependencies needed for the Memory Advisors topic.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao BOM quản lý phiên bản nhưng không tự thêm thư viện vào ứng dụng.
-- Import `org.springframework.ai:spring-ai-bom` trong `pom.xml`, `build.gradle.kts` và `build.gradle`.
-- Chọn các starter cho Chat Model, lưu bộ nhớ qua JDBC và bộ nhớ ngữ nghĩa qua Vector Store.
-- Kiểm tra phiên bản dependency thực sự được phân giải và xử lý một số lỗi cấu hình thường gặp.
+- Explain why a BOM manages versions without automatically adding libraries to the application.
+- Import `org.springframework.ai:spring-ai-bom` in `pom.xml`, `build.gradle.kts`, and `build.gradle`.
+- Choose starters for Chat Model, JDBC memory persistence, and semantic memory via a Vector Store.
+- Inspect the actually resolved dependency versions and troubleshoot common configuration errors.
 
-## 2. BOM là gì và quản lý đến đâu?
+## 2. What Is a BOM and What Is Its Scope?
 
-BOM là một POM đặc biệt khai báo tập hợp phiên bản khuyến nghị cho các thành phần của cùng một hệ sinh thái. Với Spring AI, tọa độ BOM là:
+A BOM is a special POM that declares a recommended set of versions for components in the same ecosystem. For Spring AI, the BOM coordinates are:
 
 ```text
 groupId    = org.springframework.ai
@@ -25,42 +25,42 @@ artifactId = spring-ai-bom
 version    = 2.1.0
 ```
 
-Trong các ví dụ dưới đây, **Spring AI `2.1.0`** là bản phát hành ổn định ngày 20/11/2026; ví dụ sử dụng **Spring Boot `4.2.0`**, cùng nhánh tương thích được Spring AI 2.1 sử dụng. Khi áp dụng vào dự án khác, hãy đối chiếu bảng tương thích và ghi chú nâng cấp của đúng nhánh Spring AI / Spring Boot đang dùng; đừng chỉ đổi số phiên bản rồi giả định các API đều giữ nguyên.
+In the examples below, **Spring AI `2.1.0`** is the stable release from November 20, 2026; the examples use **Spring Boot `4.2.0`**, the matching compatible branch used by Spring AI 2.1. When applying this to another project, check the compatibility matrix and upgrade notes for the exact Spring AI / Spring Boot branch you are using; do not simply change the version number and assume all APIs remain unchanged.
 
-| Thành phần | Vai trò | Có phải dependency ứng dụng không? |
+| Component | Role | Is It an Application Dependency? |
 | --- | --- | --- |
-| `spring-ai-bom` | Khai báo các phiên bản được quản lý cho hệ sinh thái Spring AI | Không cung cấp trực tiếp Chat Model hay Advisor |
-| `spring-ai-starter-model-openai` | Kéo các thành phần và auto-configuration cần thiết để kết nối mô hình OpenAI | Có, khi chọn OpenAI |
-| `spring-ai-starter-model-chat-memory-repository-jdbc` | Cấu hình repository lưu `ChatMemory` bằng JDBC | Có, nếu dùng hướng `ChatMemoryRepository` cũ |
-| `spring-ai-starter-model-session-jdbc` | Cấu hình Session Memory với JDBC | Có, nếu dùng hướng Session Memory mới |
-| `spring-ai-starter-vector-store-pgvector` | Tích hợp Vector Store dựa trên PostgreSQL/pgvector | Có, nếu chọn PGvector |
+| `spring-ai-bom` | Declares managed versions for the Spring AI ecosystem | Does not directly provide a Chat Model or Advisor |
+| `spring-ai-starter-model-openai` | Pulls in the components and auto-configuration needed to connect to OpenAI models | Yes, when choosing OpenAI |
+| `spring-ai-starter-model-chat-memory-repository-jdbc` | Configures the repository for storing `ChatMemory` with JDBC | Yes, if using the legacy `ChatMemoryRepository` approach |
+| `spring-ai-starter-model-session-jdbc` | Configures Session Memory with JDBC | Yes, if using the new Session Memory approach |
+| `spring-ai-starter-vector-store-pgvector` | Vector Store integration based on PostgreSQL/pgvector | Yes, if choosing PGvector |
 
-Điểm cần phân biệt:
+Key distinctions:
 
-1. **Import BOM** tạo quy tắc về *phiên bản*. Không có nghĩa chương trình đã có OpenAI, JDBC, PostgreSQL hay Vector Store.
-2. **Khai báo dependency** chọn thành phần cần dùng; nếu phiên bản được BOM quản lý thì thường không cần viết `<version>` (Maven) hay `:version` (Gradle).
-3. **Spring Boot và Spring AI có phạm vi quản lý riêng**. Spring Boot parent/BOM quản lý những dependency của Spring Boot; Spring AI BOM quản lý các artifact của Spring AI. Spring AI BOM không thay cho Spring Boot parent, không tự chọn phiên bản Spring Boot và không cấu hình plugin build.
-4. **BOM không đảm bảo mọi thư viện bên thứ ba tương thích tuyệt đối**. Một phiên bản khai báo trực tiếp, một constraint khác hoặc một dependency bắc cầu có thể ảnh hưởng đến kết quả phân giải; cần kiểm tra dependency tree khi có xung đột.
+1. **Importing a BOM** establishes rules about *versions*. It does not mean your program already has OpenAI, JDBC, PostgreSQL, or a Vector Store.
+2. **Declaring a dependency** selects the component to use; if its version is managed by the BOM, you usually do not need to write `<version>` (Maven) or `:version` (Gradle).
+3. **Spring Boot and Spring AI have separate management scopes**. The Spring Boot parent/BOM manages Spring Boot dependencies; the Spring AI BOM manages Spring AI artifacts. The Spring AI BOM does not replace the Spring Boot parent, does not choose the Spring Boot version automatically, and does not configure build plugins.
+4. **A BOM does not guarantee absolute compatibility across all third-party libraries**. A directly declared version, another constraint, or a transitive dependency can affect resolution; inspect the dependency tree whenever conflicts arise.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Spring Boot"] --> B["Spring Boot parent/BOM"]
+    A["Spring Boot Application"] --> B["Spring Boot parent/BOM"]
     A --> C["Spring AI BOM 2.1.0"]
-    A --> D["Các dependency thực sự sử dụng"]
-    C -. "Quản lý phiên bản" .-> D
+    A --> D["Actually Used Dependencies"]
+    C -. "Manages versions" .-> D
     D --> E["Chat Model starter"]
     D --> F["Memory / Session starter"]
-    D --> G["Vector Store starter (tùy chọn)"]
-    B -. "Quản lý phiên bản hệ sinh thái Boot" .-> D
+    D --> G["Vector Store starter (optional)"]
+    B -. "Manages Boot ecosystem versions" .-> D
 ```
 
-## 3. Cấu hình Maven với `spring-ai-bom`
+## 3. Maven Configuration with `spring-ai-bom`
 
-Đối với Maven, import BOM trong `<dependencyManagement>` bằng `<type>pom</type>` và `<scope>import</scope>`. Sau đó khai báo các starter trong `<dependencies>` và **không lặp lại phiên bản Spring AI ở từng starter**.
+For Maven, import the BOM inside `<dependencyManagement>` using `<type>pom</type>` and `<scope>import</scope>`. Then declare the starters inside `<dependencies>` and **do not repeat the Spring AI version on each starter**.
 
-Ví dụ `pom.xml` cho ứng dụng học tập sử dụng OpenAI và lưu bộ nhớ hội thoại bằng JDBC/H2:
+Example `pom.xml` for a learning application using OpenAI and persisting conversation memory with JDBC/H2:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -107,7 +107,7 @@ Ví dụ `pom.xml` cho ứng dụng học tập sử dụng OpenAI và lưu bộ
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-chat-memory-repository-jdbc</artifactId>
         </dependency>
-        <!-- Cơ sở dữ liệu nhúng phục vụ thử nghiệm tại máy cá nhân. -->
+        <!-- Embedded database for local testing on your machine. -->
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
@@ -126,19 +126,19 @@ Ví dụ `pom.xml` cho ứng dụng học tập sử dụng OpenAI và lưu bộ
 </project>
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `spring-ai.version` là một property của dự án, giúp nâng cấp cả nhóm Spring AI tại một vị trí. **BOM là artifact duy nhất trong ví dụ cần ghi phiên bản Spring AI.**
-- `spring-ai-bom` đặt trong `dependencyManagement`, không đặt trực tiếp như một dependency runtime.
-- Hai starter Spring AI không ghi `<version>` vì Maven lấy thông tin từ BOM.
-- `com.h2database:h2` là dependency của cơ sở dữ liệu thử nghiệm; phiên bản của nó được quản lý bởi Spring Boot parent trong ví dụ này, không phải Spring AI BOM.
-- Mã ứng dụng vẫn cần `ChatClient`/Advisor, thuộc tính kết nối và API key phù hợp. BOM chỉ giải quyết phần khai báo phụ thuộc.
+- `spring-ai.version` is a project property that lets you upgrade the entire Spring AI group in one place. **The BOM is the only artifact in this example that needs to specify the Spring AI version.**
+- `spring-ai-bom` is placed in `dependencyManagement`, not added directly as a runtime dependency.
+- The two Spring AI starters omit `<version>` because Maven gets that information from the BOM.
+- `com.h2database:h2` is a dependency for the testing database; its version is managed by the Spring Boot parent in this example, not by the Spring AI BOM.
+- Application code still requires `ChatClient`/Advisors, connection properties, and an appropriate API key. The BOM only handles dependency declarations.
 
-**Nếu không kế thừa `spring-boot-starter-parent`:** một dự án Maven có thể import `org.springframework.boot:spring-boot-dependencies` trong `dependencyManagement` để quản lý dependency của Boot, rồi import Spring AI BOM. Khi đó cần tự quản lý plugin build và kiểm tra các quy tắc ưu tiên nếu nhiều BOM cùng khai báo một artifact.
+**If you do not inherit from `spring-boot-starter-parent`:** a Maven project can import `org.springframework.boot:spring-boot-dependencies` in `dependencyManagement` to manage Boot dependencies, and then import the Spring AI BOM. In that case, you must manage build plugins yourself and check precedence rules if multiple BOMs declare the same artifact.
 
-## 4. Cấu hình Gradle Kotlin DSL (`build.gradle.kts`)
+## 4. Gradle Kotlin DSL Configuration (`build.gradle.kts`)
 
-Gradle hỗ trợ import Maven BOM bằng `platform(...)`. Trong ví dụ Kotlin DSL, import cả Spring Boot BOM và Spring AI BOM để các dependency thuộc hai hệ sinh thái được quản lý rõ ràng.
+Gradle supports importing a Maven BOM via `platform(...)`. In the Kotlin DSL example, import both the Spring Boot BOM and the Spring AI BOM so dependencies from both ecosystems are clearly managed.
 
 ```kotlin
 plugins {
@@ -169,16 +169,16 @@ dependencies {
 }
 ```
 
-Ở đây:
+Here:
 
-- `platform("org.springframework.ai:spring-ai-bom:2.1.0")` đưa những version constraint của BOM vào quá trình Gradle phân giải dependency.
-- `implementation("org.springframework.ai:...")` chọn starter cần thiết mà không gắn phiên bản riêng.
-- `mavenCentral()` đủ để tải các bản phát hành ổn định như `2.1.0`; repository snapshot/milestone chỉ cần khi cố ý dùng bản preview tương ứng.
-- `platform` là cơ chế khuyến nghị/điều phối phiên bản của Gradle; nó **không giống** khóa cưỡng bức tất cả dependency. Chỉ dùng `enforcedPlatform` khi đã hiểu tác động của việc ép phiên bản lên toàn bộ dependency graph, nhất là khi phát triển thư viện cho dự án khác sử dụng.
+- `platform("org.springframework.ai:spring-ai-bom:2.1.0")` brings the BOM's version constraints into Gradle's dependency resolution.
+- `implementation("org.springframework.ai:...")` selects the needed starter without pinning a separate version.
+- `mavenCentral()` is sufficient to download stable releases like `2.1.0`; snapshot/milestone repositories are only required when intentionally using the corresponding preview versions.
+- `platform` is Gradle's recommended/coordinating version mechanism; it is **not the same** as forcefully locking every dependency. Only use `enforcedPlatform` when you understand the impact of forcing versions across the entire dependency graph, especially when building libraries for other projects to consume.
 
-## 5. Cấu hình Gradle Groovy DSL (`build.gradle`)
+## 5. Gradle Groovy DSL Configuration (`build.gradle`)
 
-Nếu dự án sử dụng cú pháp Groovy, ý tưởng vẫn giống Kotlin DSL; chỉ khác cú pháp:
+If the project uses Groovy syntax, the concept is identical to the Kotlin DSL; only the syntax differs:
 
 ```groovy
 plugins {
@@ -209,75 +209,75 @@ dependencies {
 }
 ```
 
-**Đừng dùng đồng thời hai file `build.gradle` và `build.gradle.kts` cho cùng một dự án để thử hai cú pháp**: hãy chọn DSL mà dự án đang sử dụng.
+**Do not keep both `build.gradle` and `build.gradle.kts` in the same project to try both syntaxes**: choose the DSL that the project uses.
 
-## 6. Chọn đúng dependency cho Memory Advisors
+## 6. Choosing the Right Dependencies for Memory Advisors
 
-BOM quản lý phiên bản, còn lựa chọn thư viện phụ thuộc vào kiến trúc lưu và đưa bộ nhớ vào prompt:
+The BOM manages versions, while library selection depends on your architecture for storing and injecting memory into prompts:
 
-| Nhu cầu | Dependency Spring AI cần cân nhắc | Điều cần chuẩn bị |
+| Requirement | Spring AI Dependency to Consider | What to Prepare |
 | --- | --- | --- |
-| Gọi Chat Model OpenAI thông qua `ChatClient` | `spring-ai-starter-model-openai` | API key và cấu hình model |
-| Thử `ChatMemory`/`MessageChatMemoryAdvisor` với repository mặc định | Starter Chat Model phù hợp cùng API memory trên classpath | Chọn conversation ID cho từng hội thoại; dữ liệu bộ nhớ mặc định ở RAM |
-| Lưu `ChatMemoryRepository` trong cơ sở dữ liệu quan hệ | `spring-ai-starter-model-chat-memory-repository-jdbc` | JDBC `DataSource`, cấu trúc bảng và chính sách khởi tạo schema |
-| Dùng Session Memory mới có lưu trữ JDBC | `spring-ai-starter-model-session-jdbc` | `DataSource`, session ID, `SessionService` và Session Advisors |
-| Dùng bộ nhớ ngữ nghĩa với PGvector | `spring-ai-starter-vector-store-pgvector` | PostgreSQL có pgvector, Embedding Model, cấu hình Vector Store và schema |
+| Call OpenAI Chat Model via `ChatClient` | `spring-ai-starter-model-openai` | API key and model configuration |
+| Try `ChatMemory`/`MessageChatMemoryAdvisor` with the default repository | Suitable Chat Model starter plus memory APIs on the classpath | Choose a conversation ID per conversation; default memory data lives in RAM |
+| Persist `ChatMemoryRepository` in a relational database | `spring-ai-starter-model-chat-memory-repository-jdbc` | JDBC `DataSource`, table structure, and schema initialization policy |
+| Use the new Session Memory with JDBC storage | `spring-ai-starter-model-session-jdbc` | `DataSource`, session ID, `SessionService`, and Session Advisors |
+| Use semantic memory with PGvector | `spring-ai-starter-vector-store-pgvector` | PostgreSQL with pgvector, Embedding Model, Vector Store configuration, and schema |
 
-Ví dụ: khi chuyển từ lưu bộ nhớ trong RAM sang JDBC, **giữ nguyên một phiên bản BOM** và thêm đúng starter JDBC; không cần đi tìm một phiên bản riêng cho starter JDBC:
+For example, when switching from RAM storage to JDBC, **keep the same single BOM version** and add the JDBC starter; you do not need to look up a separate version for the JDBC starter:
 
 ```xml
-<!-- Chỉ thêm dependency này vào phần <dependencies> của pom.xml. -->
+<!-- Only add this dependency to the <dependencies> section of pom.xml. -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-model-chat-memory-repository-jdbc</artifactId>
 </dependency>
 ```
 
-Tương đương trong Gradle:
+Equivalent in Gradle:
 
 ```kotlin
 implementation("org.springframework.ai:spring-ai-starter-model-chat-memory-repository-jdbc")
 ```
 
-Với bộ nhớ ngữ nghĩa, có thể thêm PGvector starter (cùng BOM) và một Embedding Model phù hợp. **Vector Store không tự có dữ liệu ký ức chỉ vì được khai báo dependency**: bạn vẫn phải cấu hình kết nối, cơ chế ghi/truy xuất embedding và cách Advisor sử dụng dữ liệu.
+For semantic memory, you can add the PGvector starter (under the same BOM) and an appropriate Embedding Model. **A Vector Store does not automatically contain memory data just because its dependency is declared**: you still need to configure the connection, embedding write/retrieval flow, and how the Advisor uses the data.
 
-### Lưu ý về thay đổi API kể từ Spring AI 2.1
+### Note on API Changes Starting in Spring AI 2.1
 
-**Trong Spring AI 2.1.0, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và các auto-configuration/repository tương ứng đã được đánh dấu deprecated, dự kiến loại bỏ ở 3.0.0.** Các API này vẫn hoạt động trong 2.1, nên phù hợp để đọc hiểu hoặc bảo trì ứng dụng hiện hữu, nhưng với ứng dụng mới nên tìm hiểu **Session Memory** và `SessionMemoryAdvisor`/`SessionTurnAdvisor`. `VectorStoreChatMemoryAdvisor` không nằm trong danh sách deprecated này.
+**In Spring AI 2.1.0, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and their corresponding auto-configurations/repositories were marked deprecated and are scheduled for removal in 3.0.0.** These APIs still work in 2.1, making them suitable for reading, understanding, or maintaining existing applications, but for new applications you should explore **Session Memory** and `SessionMemoryAdvisor`/`SessionTurnAdvisor`. `VectorStoreChatMemoryAdvisor` is not on this deprecation list.
 
-Vì thế, các ví dụ dùng JDBC `ChatMemoryRepository` ở phần trên có mục tiêu **minh họa quản lý dependency cho mạch học ChatMemory/Advisors**. Nếu thiết kế ứng dụng mới theo 2.1, hãy cân nhắc **thay** starter JDBC chat memory bằng:
+Therefore, the JDBC `ChatMemoryRepository` examples above are meant to **illustrate dependency management for the ChatMemory/Advisors learning track**. If designing a new application on 2.1, consider **replacing** the JDBC chat memory starter with:
 
 ```xml
-<!-- Cách chọn Session Memory mới trong Spring AI 2.1 -->
+<!-- How to choose the new Session Memory in Spring AI 2.1 -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-model-session-jdbc</artifactId>
 </dependency>
 ```
 
-hoặc với Gradle:
+or in Gradle:
 
 ```kotlin
 implementation("org.springframework.ai:spring-ai-starter-model-session-jdbc")
 ```
 
-Thao tác này còn đòi hỏi chuyển code quản lý hội thoại sang Session API và các Advisor tương ứng; **đổi dependency một mình chưa phải là quá trình migrate hoàn chỉnh**. Bản 1.x và 2.x cũng có một số tên artifact khác nhau, nên luôn xem hướng dẫn nâng cấp nếu học theo ví dụ cũ.
+This step also requires migrating conversation management code to the Session API and its corresponding Advisors; **changing the dependency alone is not a complete migration**. Versions 1.x and 2.x also have some differing artifact names, so always consult the upgrade guide if studying older examples.
 
-## 7. Kiểm tra kết quả quản lý phụ thuộc
+## 7. Verifying Dependency Management Results
 
-Việc chỉ nhìn vào `pom.xml` hoặc `build.gradle` chưa cho biết chắc chắn phiên bản cuối cùng: cần kiểm tra dependency graph mà công cụ build đã phân giải.
+Looking only at `pom.xml` or `build.gradle` does not confirm the final resolved versions: you need to inspect the dependency graph resolved by the build tool.
 
-**Maven** (chạy tại thư mục chứa `pom.xml`):
+**Maven** (run in the directory containing `pom.xml`):
 
 ```bash
-# Xem phần dependency management và cấu hình có hiệu lực.
+# Inspect effective dependency management and active configuration.
 mvn help:effective-pom
 
-# Liệt kê cây các dependency Spring AI thực sự tham gia build.
+# List the tree of Spring AI dependencies actually participating in the build.
 mvn dependency:tree -Dincludes=org.springframework.ai
 ```
 
-**Gradle** (chạy từ thư mục dự án có Gradle Wrapper):
+**Gradle** (run from the project directory with the Gradle Wrapper):
 
 ```bash
 # macOS/Linux:
@@ -289,54 +289,54 @@ mvn dependency:tree -Dincludes=org.springframework.ai
 .\gradlew.bat dependencyInsight --configuration runtimeClasspath --dependency spring-ai-starter-model-openai
 ```
 
-Đối chiếu kết quả với những điều sau:
+Verify the output against the following:
 
-1. BOM đã được import đúng tọa độ và phiên bản dự kiến.
-2. Các starter Spring AI khai báo trực tiếp được phân giải theo cùng nhánh phiên bản dự kiến, chẳng hạn `2.1.0` trong ví dụ.
-3. Không có dependency nào bị gán phiên bản khác ngoài ý muốn qua khai báo trực tiếp, constraint hoặc thư viện bắc cầu.
-4. Môi trường chạy có đủ `DataSource`/driver khi dùng repository JDBC; dependency graph chỉ kiểm tra thư viện, không thay thế kiểm thử kết nối hay cấu hình runtime.
+1. The BOM has been imported with the expected coordinates and version.
+2. Directly declared Spring AI starters resolve to the same expected version branch, such as `2.1.0` in the example.
+3. No dependency is unexpectedly forced to a different version by a direct declaration, another constraint, or a transitive library.
+4. The runtime environment has a proper `DataSource`/driver when using a JDBC repository; the dependency graph only verifies libraries and does not replace connection or runtime configuration testing.
 
-### Các lỗi thường gặp
+### Common Errors
 
-| Biểu hiện | Nguyên nhân nên kiểm tra trước | Hướng xử lý |
+| Symptom | Causes to Check First | Resolution |
 | --- | --- | --- |
-| Maven báo `'dependencies.dependency.version' is missing` cho starter Spring AI | Chưa import BOM, import sai vị trí hoặc viết sai `groupId`/`artifactId` | Đảm bảo BOM ở `<dependencyManagement>` và starter ở `<dependencies>` |
-| Gradle báo `Could not find org.springframework.ai:...` | Sai phiên bản/artifact hoặc chưa có Maven Central | Đối chiếu tên starter trong tài liệu đúng phiên bản; thêm `mavenCentral()` |
-| Có `NoClassDefFoundError`/`NoSuchMethodError` | Phiên bản module bị pha trộn hoặc API đã đổi khi nâng cấp | Xem dependency tree/`dependencyInsight` và upgrade notes |
-| Hai module Spring AI được phân giải ở các phiên bản không mong muốn | Khai báo `version` trực tiếp, constraint khác hoặc transitive dependency chi phối | Gỡ override không cần thiết, thống nhất BOM, kiểm tra nguyên nhân resolution |
-| Có starter JDBC nhưng không tạo được bảng hoặc không kết nối DB | Chưa cấu hình `DataSource`, driver hay khởi tạo schema | Kiểm tra cấu hình runtime và chiến lược migration/schema, không sửa BOM một cách mù quáng |
+| Maven reports `'dependencies.dependency.version' is missing` for a Spring AI starter | BOM not imported, imported in the wrong place, or typo in `groupId`/`artifactId` | Ensure the BOM is in `<dependencyManagement>` and starters are in `<dependencies>` |
+| Gradle reports `Could not find org.springframework.ai:...` | Wrong version/artifact or missing Maven Central | Check starter names in the docs for the exact version; add `mavenCentral()` |
+| `NoClassDefFoundError`/`NoSuchMethodError` occurs | Mixed module versions or API changed on upgrade | Inspect dependency tree/`dependencyInsight` and upgrade notes |
+| Two Spring AI modules resolve to unintended versions | Direct `version` declaration, another constraint, or transitive dependency taking precedence | Remove unnecessary overrides, align on the BOM, and inspect the resolution cause |
+| JDBC starter is present, but tables are not created or DB connection fails | `DataSource`, driver, or schema initialization not configured | Check runtime configuration and migration/schema strategy instead of blindly editing the BOM |
 
-Không cần thêm repository cho bản Spring AI **GA trên Maven Central**. Với milestone/snapshot, chỉ khai báo kho phát hành phù hợp khi thực sự dùng phiên bản preview; tránh đưa snapshot vào dự án chỉ vì thấy một ví dụ cũ có dòng cấu hình repository.
+You do not need to add extra repositories for Spring AI **GA releases on Maven Central**. For milestones/snapshots, declare the corresponding repository only when genuinely using a preview version; avoid bringing snapshots into a project simply because an old example contains a repository block.
 
-## 8. Quy ước thực tế khi nâng cấp và vận hành
+## 8. Practical Conventions for Upgrades and Operations
 
-Một nhóm làm việc nên tập trung phiên bản Spring AI tại một nơi dễ thấy: `spring-ai.version` trong Maven hoặc biến/convention quản lý phiên bản ở Gradle. Khi nâng cấp, đổi một phiên bản BOM có chủ đích, đọc release/upgrade notes và chạy lại kiểm tra dependency, compile và các luồng hội thoại quan trọng.
+A team should centralize the Spring AI version in one visible place: `spring-ai.version` in Maven, or a version management variable/convention in Gradle. When upgrading, update the single BOM version intentionally, read the release/upgrade notes, and re-run dependency checks, compilation, and critical conversation flows.
 
-Riêng ứng dụng dùng Memory Advisors, cần tách rõ ba nhóm quyết định:
+Specifically for applications using Memory Advisors, separate three groups of decisions clearly:
 
-- **Phiên bản thư viện:** BOM đảm bảo quản lý phiên bản các module Spring AI được chọn.
-- **Hành vi bộ nhớ:** `ChatMemory`/Session Memory, giới hạn cửa sổ thông điệp, thứ tự Advisors và cách truy xuất Vector Store quyết định ngữ cảnh đưa vào prompt, từ đó ảnh hưởng chi phí token và chất lượng câu trả lời.
-- **Vận hành và quyền riêng tư:** quản lý conversation/session ID theo người dùng, thời hạn giữ dữ liệu, quyền truy cập, mã hóa và bí mật API key là trách nhiệm thiết kế ứng dụng. Import BOM không tự thực hiện các chính sách đó.
+- **Library versions:** the BOM ensures consistent versioning across the selected Spring AI modules.
+- **Memory behavior:** `ChatMemory`/Session Memory, message window limits, Advisor ordering, and Vector Store retrieval determine the context injected into prompts, thereby affecting token cost and response quality.
+- **Operations and privacy:** scoping conversation/session IDs per user, data retention periods, access control, encryption, and API key secrecy are application design responsibilities. Importing a BOM does not implement those policies automatically.
 
-Không đưa API key trực tiếp vào `pom.xml`, `build.gradle` hay mã nguồn commit lên repository. Dùng biến môi trường hoặc hệ thống quản lý secrets. Khi mở rộng sang JDBC hay Vector Store, cân nhắc migration cơ sở dữ liệu, quyền truy cập theo tenant và vòng đời xóa dữ liệu hội thoại ngay từ đầu.
+Never put API keys directly in `pom.xml`, `build.gradle`, or source code committed to a repository. Use environment variables or a secret management system. When expanding to JDBC or a Vector Store, consider database migrations, per-tenant access control, and conversation data deletion lifecycles from the start.
 
-## 9. Thực hành
+## 9. Practice
 
-**Bài tập 1 — Maven:** Tạo một ứng dụng Spring Boot `4.2.0`, import `spring-ai-bom:2.1.0` vào `dependencyManagement`, thêm `spring-ai-starter-model-openai` và chạy `mvn dependency:tree -Dincludes=org.springframework.ai`. Xác nhận không phải ghi phiên bản Spring AI ở dependency starter.
+**Exercise 1 — Maven:** Create a Spring Boot `4.2.0` application, import `spring-ai-bom:2.1.0` into `dependencyManagement`, add `spring-ai-starter-model-openai`, and run `mvn dependency:tree -Dincludes=org.springframework.ai`. Confirm that you did not need to specify a Spring AI version on the starter dependency.
 
-**Bài tập 2 — Gradle:** Tạo cấu hình tương đương bằng Kotlin hoặc Groovy DSL; import cả Spring Boot BOM và Spring AI BOM, rồi chạy `dependencyInsight`. Giải thích BOM nào quản lý các dependency Spring AI và BOM nào quản lý H2.
+**Exercise 2 — Gradle:** Create an equivalent configuration using Kotlin or Groovy DSL; import both the Spring Boot BOM and the Spring AI BOM, then run `dependencyInsight`. Explain which BOM manages the Spring AI dependencies and which BOM manages H2.
 
-**Bài tập 3 — Mở rộng bộ nhớ:** Chọn một trong hai hướng: thêm JDBC chat memory starter để nghiên cứu `ChatMemoryRepository` trong hệ thống hiện hữu, hoặc thêm Session JDBC starter để xây dựng theo API mới. Ghi lại lý do chọn, dependency nào thay đổi và vì sao việc import BOM không đồng nghĩa đã có cơ chế lưu/truy xuất hội thoại hoàn chỉnh.
+**Exercise 3 — Expanding Memory:** Choose one of two paths: add the JDBC chat memory starter to study `ChatMemoryRepository` in an existing system, or add the Session JDBC starter to build with the new API. Document why you chose it, which dependencies changed, and why importing the BOM does not mean a complete conversation storage/retrieval mechanism is already in place.
 
-**Tự kiểm tra:** Nếu bạn đã import `spring-ai-bom` nhưng không thể inject một `ChatModel`, nguyên nhân đầu tiên cần kiểm tra là gì? — Hãy xem đã khai báo **starter của nhà cung cấp mô hình** và các thông số kết nối hay chưa; BOM chỉ quản lý phiên bản.
+**Self-check:** If you have imported `spring-ai-bom` but cannot inject a `ChatModel`, what is the first cause to check? — Check whether you have declared the **model provider starter** and connection properties; the BOM only manages versions.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Getting Started và Dependency Management](https://docs.spring.io/spring-ai/reference/getting-started.html)
-- [Spring AI 2.1.0 GA — thông báo phát hành](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)
-- [Spring AI — Chat Memory và thông báo deprecated](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI — Getting Started and Dependency Management](https://docs.spring.io/spring-ai/reference/getting-started.html)
+- [Spring AI 2.1.0 GA — Release Announcement](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)
+- [Spring AI — Chat Memory and Deprecation Notice](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html)
 - [Spring AI — PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
-- [Gradle User Manual — Platforms và Importing a BOM](https://docs.gradle.org/current/userguide/platforms.html)
+- [Gradle User Manual — Platforms and Importing a BOM](https://docs.gradle.org/current/userguide/platforms.html)
 
-> **Ghi nhớ:** BOM thống nhất **phiên bản** cho các module Spring AI được sử dụng; dependency chọn **tính năng**, còn cấu hình và mã ứng dụng xác định **hành vi bộ nhớ hội thoại**. Cả ba phần phải phối hợp đúng để một ứng dụng dùng Memory Advisors hoạt động ổn định.
+> **Remember:** The BOM unifies **versions** for the Spring AI modules in use; dependencies select **features**, while configuration and application code determine **conversational memory behavior**. All three must work together properly for an application using Memory Advisors to run reliably.

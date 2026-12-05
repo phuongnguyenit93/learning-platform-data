@@ -1,11 +1,11 @@
-# Nhận diện API hoặc ví dụ cũ thuộc SDK và Spring Data thế hệ trước
+# Identifying Legacy APIs and Examples From Older SDK and Spring Data Generations
 
-## 1. Đặt vấn đề: ví dụ đúng ở năm trước có thể sai với dependency hôm nay
+## 1. The Problem: Last Year's Correct Example May Break Today's Dependencies
 
-Trong module **SPRING_DATA_COUCHBASE**, ta xây dựng tầng truy cập Couchbase bằng Spring Data, từ document mapping, repository, `CouchbaseTemplate` và SQL++ đến bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive API. Khi đọc một blog, câu trả lời Stack Overflow hoặc source code cũ, dễ thấy những đoạn trông hoàn toàn hợp lý:
+In the **SPRING_DATA_COUCHBASE** module, we build Couchbase data-access layers with Spring Data—from document mapping, repositories, `CouchbaseTemplate`, and SQL++ to buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. When reading a blog post, Stack Overflow answer, or legacy codebase, it is common to run into snippets that look completely reasonable:
 
 ```java
-// Mã lịch sử của Java SDK 2.x, KHÔNG phải API SDK 3.x.
+// Historical Java SDK 2.x code, NOT the SDK 3.x API.
 JsonDocument document = JsonDocument.create(
     "order::1001",
     JsonObject.create().put("state", "READY"));
@@ -14,142 +14,142 @@ bucket.upsert(document);
 JsonDocument loaded = bucket.get("order::1001");
 ```
 
-Hoặc:
+Or:
 
 ```java
-// Mã lịch sử của Spring Data Couchbase 3.x,
-// KHÔNG phải lời khuyên dùng trong Spring Data 4+/5+/6+.
+// Historical Spring Data Couchbase 3.x code,
+// NOT recommended for Spring Data 4+/5+/6+.
 couchbaseTemplate.save(order);
 ```
 
-Cả hai có thể là **ví dụ đúng trong thế hệ thư viện ban đầu**, chứ không phải code có thể dán nguyên vào ứng dụng hiện tại. Đổi một tên class hoặc import chưa đủ: API mới thay đổi nơi đặt operation, kiểu result, xử lý lỗi, reactive engine, cấu hình, repository query và vài semantics dữ liệu.
+Both may have been **completely valid examples in their original library generation**, rather than code you can paste verbatim into a modern application. Renaming one class or import is not enough: newer APIs change where operations live, result types, error handling, the reactive engine, configuration, repository queries, and certain data semantics.
 
-Bài này dạy **cách nhận diện và phân loại nguồn cũ**, không tuyên bố mọi API cũ đều “sai”. Nếu dự án vẫn chạy SDK 2 hoặc Spring Data Couchbase 3, ví dụ đó có thể biên dịch đúng. Ta cần biết **nó thuộc dòng nào**, **ứng dụng thật đang dùng phiên bản nào**, và **có nên/được phép di trú hay không**.
+This lesson teaches **how to identify and classify legacy sources**, rather than claiming every old API is “wrong.” If a project still runs SDK 2 or Spring Data Couchbase 3, those examples may compile fine. You need to know **which generation it belongs to**, **which versions your real app runs**, and **whether/how migrating is appropriate**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Couchbase Server version**, **Java SDK version**, **Spring Data Couchbase version**, **Spring Boot version** và **Spring Data Commons version**.
-2. Nhìn import, dependency, class và method để phán đoán ví dụ thuộc SDK 2.x hay SDK 3.x.
-3. Nhận ra thay đổi của Spring Data Couchbase **3.x → 4.x**, đặc biệt cấu hình, annotations, Template fluent API và repository queries.
-4. Hiểu vì sao SDK 3 chuyển KV sang `Collection`, Query sang `Cluster` và dùng `GetResult`/`MutationResult`.
-5. Phân biệt RxJava 1 cũ của SDK 2 với Reactor `Mono`/`Flux` và `CompletableFuture` trong SDK 3.
-6. Nhận diện Sub-document builders, `N1qlQuery`, Views, Query DSL và counter APIs cũ.
-7. Đọc ví dụ SQL++ bằng cách kiểm keyspace bucket/scope/collection, parameter binding và index/query consistency.
-8. Xác minh API thực sự được hỗ trợ theo **dependency đã resolve**, thay vì đoán từ tài liệu "current".
-9. Lập migration checklist bao gồm mapping, CAS, expiry, durability, auditing, retry và error semantics.
-10. Viết compatibility tests để chứng minh code mới giữ đúng storage contract và business behavior.
+1. Distinguish **Couchbase Server version**, **Java SDK version**, **Spring Data Couchbase version**, **Spring Boot version**, and **Spring Data Commons version**.
+2. Inspect imports, dependencies, classes, and methods to tell SDK 2.x apart from SDK 3.x.
+3. Recognize Spring Data Couchbase **3.x → 4.x** shifts, especially configuration, annotations, fluent Template APIs, and repository queries.
+4. Explain why SDK 3 moved KV to `Collection`, Query to `Cluster`, and introduced `GetResult`/`MutationResult`.
+5. Distinguish SDK 2's legacy RxJava 1 from SDK 3's Reactor `Mono`/`Flux` and `CompletableFuture`.
+6. Identify legacy Sub-document builders, `N1qlQuery`, Views, Query DSL, and counter APIs.
+7. Read SQL++ examples by checking bucket/scope/collection keyspaces, parameter binding, and index/query consistency.
+8. Verify actually supported APIs against **resolved dependencies** rather than guessing from “current” docs.
+9. Build a migration checklist covering mapping, CAS, expiry, durability, auditing, retries, and error semantics.
+10. Write compatibility tests proving new code preserves storage contracts and business behavior.
 
-## 2. Bốn nhãn phiên bản phải đọc tách biệt
+## 2. Four Version Labels That Must Be Read Separately
 
-Từ “Couchbase 4” có thể gây nhầm: có thể là Spring Data Couchbase 4, Couchbase Server 4, một Java SDK version khác hoặc một blog được viết năm 2024.
+The phrase “Couchbase 4” is ambiguous: it could mean Spring Data Couchbase 4, Couchbase Server 4, another Java SDK version, or a blog written in 2024.
 
-| Thành phần | Vai trò | Không tự nói lên điều gì? |
+| Component | Role | What does it NOT tell you? |
 | --- | --- | --- |
-| **Couchbase Server** | Data/Query/Index services, storage, scopes/collections, transaction features | Không cho biết Java SDK/import đang dùng. |
-| **Couchbase Java SDK** | API `Cluster`/`Bucket`/`Collection`, KV, SQL++, reactive/async, serializers, exceptions | Không quyết định mọi Spring Data method. |
-| **Spring Data Couchbase** | Entity mapping, `CouchbaseRepository`, `CouchbaseTemplate`, auditing, query derivation | Không đồng nhất số major với Java SDK hoặc server. |
-| **Spring Boot** | Dependency management, starter, auto configuration, lifecycle và metrics | Không nên suy Spring Data major chỉ từ tên bài viết. |
-| **Spring Data Commons** | Base repository contracts, `@Id`, `@Version`, events, auditing | Không cung cấp trực tiếp Couchbase SDK operations. |
-| **JDK/Project Reactor** | Runtime/cú pháp, `Mono`/`Flux`, scheduling | Không tự chứng minh server hỗ trợ feature mới. |
+| **Couchbase Server** | Data/Query/Index services, storage, scopes/collections, transaction features | Does not tell you which Java SDK/imports are used. |
+| **Couchbase Java SDK** | `Cluster`/`Bucket`/`Collection` APIs, KV, SQL++, reactive/async, serializers, exceptions | Does not dictate every Spring Data method. |
+| **Spring Data Couchbase** | Entity mapping, `CouchbaseRepository`, `CouchbaseTemplate`, auditing, query derivation | Major number does not match Java SDK or server major numbers. |
+| **Spring Boot** | Dependency management, starters, auto-configuration, lifecycle, metrics | Never infer Spring Data major version from an article title alone. |
+| **Spring Data Commons** | Base repository contracts, `@Id`, `@Version`, events, auditing | Does not provide direct Couchbase SDK operations. |
+| **JDK/Project Reactor** | Runtime/syntax, `Mono`/`Flux`, scheduling | Does not prove the server supports new features. |
 
-**Quy tắc:** Một lời khuyên migration chỉ đúng khi biết **bộ phiên bản đang resolve** và khả năng của Couchbase Server trong môi trường triển khai.
+**Rule:** migration advice is valid only when you know **the exact resolved version tuple** and the capabilities of the deployed Couchbase Server.
 
-### 2.1. Mốc lịch sử chắc chắn
+### 2.1. Definite Historical Milestones
 
-- Java SDK **2.x → 3.x** là bước **breaking API**: loại bỏ SDK `Document` wrappers, đưa KV qua `Collection`, thay đổi Query/results/options, chuyển RxJava sang Reactor và đổi environment. Couchbase công bố hướng dẫn migration riêng.
-- Spring Data Couchbase **3.x → 4.x** chuyển underlying Java SDK 2 → 3, làm lại Template theo fluent API, đổi một số annotations/imports, repository query và cấu hình. Có tài liệu migration chính thức.
-- Các bản Spring Data 5.x/6.x tiếp tục phát triển. Không gán bừa rằng một lời gọi mới trong docs 6.x chắc chắn tồn tại ở Spring Data 4.0.
-- Scopes và collections là chức năng server hỗ trợ đầy đủ từ Couchbase Server **7.0**; Java SDK 3 có các abstractions này trước đó. Khi server cũ chưa hỗ trợ collections, dùng `defaultCollection()` tương thích theo hướng dẫn SDK.
+- Java SDK **2.x → 3.x** was a **breaking API overhaul**: removed SDK `Document` wrappers, routed KV through `Collection`, changed Query/results/options, switched RxJava to Reactor, and replaced environments. Couchbase publishes a dedicated migration guide.
+- Spring Data Couchbase **3.x → 4.x** upgraded the underlying Java SDK 2 → 3, redesigned `Template` around a fluent API, and changed several annotations/imports, repository queries, and configurations. Official migration documentation exists.
+- Spring Data 5.x/6.x continued evolving. Never assume a new method shown in 6.x docs exists in Spring Data 4.0.
+- Scopes and collections became full server features in Couchbase Server **7.0**; Java SDK 3 introduced these abstractions beforehand. On older servers lacking collections, use `defaultCollection()` per SDK guidance.
 
-### 2.2. Một ví dụ không có phiên bản là bằng chứng yếu
+### 2.2. An Unversioned Example Is Weak Evidence
 
-Nếu bài viết chỉ ghi “Use Couchbase SDK” nhưng không có `pom.xml`, package imports, Javadoc version và ngày cập nhật, hãy gắn nhãn **UNVERIFIED**. Nhiều method giống tên nhau qua các major nhưng **khác receiver, tham số, kết quả hoặc error semantics**.
+If an article merely says “Use Couchbase SDK” without a `pom.xml`, package imports, Javadoc version, or publish/update date, tag it **UNVERIFIED**. Many methods keep similar names across major versions while **changing receiver, parameters, return types, or error semantics**.
 
-## 3. Luồng nhận diện trước khi thử copy một snippet
+## 3. Identification Workflow Before Copying Any Snippet
 
 ```mermaid
 flowchart TD
-    A["Gặp snippet/blog/Stack Overflow"] --> B["Đọc imports + dependencies + ngày viết"]
-    B --> C{"Có JsonDocument / RxJava / Bucket KV?"}
-    C -->|"Có"| D["Nghi Java SDK 2.x"]
-    C -->|"Không"| E{"Collection + GetResult + Reactor?"}
-    E -->|"Có"| F["Nghi Java SDK 3.x"]
-    E -->|"Không"| G["Chưa đủ dữ kiện: kiểm API/Javadoc"]
-    D --> H["Đối chiếu SDK migration guide"]
-    F --> I["Đối chiếu SDK 3 minor cụ thể"]
+    A["Encounter snippet / blog / Stack Overflow"] --> B["Inspect imports + dependencies + publish date"]
+    B --> C{"Has JsonDocument / RxJava / Bucket KV?"}
+    C -->|"Yes"| D["Suspect Java SDK 2.x"]
+    C -->|"No"| E{"Collection + GetResult + Reactor?"}
+    E -->|"Yes"| F["Suspect Java SDK 3.x"]
+    E -->|"No"| G["Insufficient evidence: check API/Javadoc"]
+    D --> H["Consult SDK migration guide"]
+    F --> I["Check exact SDK 3 minor release"]
     G --> I
-    H --> J["Xác minh Spring Data/Boot resolved versions"]
+    H --> J["Verify resolved Spring Data/Boot versions"]
     I --> J
-    J --> K["Viết adapter + contract tests"]
-    K --> L["Chỉ áp dụng khi tương thích storage + semantics"]
+    J --> K["Build adapter + contract tests"]
+    K --> L["Adopt only once storage + semantics match"]
 ```
 
-Cần tách hai câu hỏi:
+Separate two questions:
 
-1. **Ví dụ được viết cho hệ nào?**
-2. **Dự án đang dùng hệ nào?**
+1. **Which stack was the example written for?**
+2. **Which stack does your project actually run?**
 
-Ngay cả khi cùng major, ví dụ `current` có thể dùng feature mới trong minor release hoặc server feature mà cluster của bạn chưa có.
+Even within the same major version, a `current` example may rely on a minor-release API or server feature your cluster lacks.
 
-## 4. Nhìn package/import: dấu vết có giá trị hơn tên biến
+## 4. Inspect Packages and Imports: More Reliable Than Variable Names
 
-Các tên class dưới đây là **dấu hiệu**, không phải thuật toán phán đoán chắc chắn 100%.
+The class names below are **indicators**, not a 100%-certain heuristic:
 
-| Dấu vết trong mã | Khả năng | Điều cần xác minh |
+| Clue in code | Likely generation | What to verify |
 | --- | --- | --- |
-| `com.couchbase.client.java.document.JsonDocument` | Java SDK 2.x | SDK 3 KV đã bỏ `Document` wrapper. |
-| `com.couchbase.client.java.document.RawJsonDocument` | Java SDK 2.x | SDK 3 dùng `RawJsonTranscoder` khi cần. |
-| `com.couchbase.client.java.env.DefaultCouchbaseEnvironment` | Java SDK 2.x | SDK 3 dùng `ClusterEnvironment`. |
-| `com.couchbase.client.java.query.N1qlQuery` | Java SDK 2.x query API | SDK 3 dùng `cluster.query(statement, options)`. |
-| `com.couchbase.client.java.subdoc.MutateInBuilder` | SDK 2 sub-document builder | SDK 3 dùng danh sách `MutateInSpec`. |
-| `rx.Observable`, `rx.Single`, `rx.Completable` trong code Couchbase | SDK 2 reactive stack | SDK 3 reactive namespace dùng Reactor. |
-| `com.couchbase.client.java.document.json.JsonObject` | Java SDK 2.x | JSON object đã chuyển package khi lên SDK 3. |
-| `com.couchbase.client.java.json.JsonObject` | Java SDK 3.x | Phân biệt với package `document.json` của SDK 2. |
-| `com.couchbase.client.java.kv.GetResult` | Java SDK 3.x | Xác minh receiver `Collection` và imports. |
+| `com.couchbase.client.java.document.JsonDocument` | Java SDK 2.x | SDK 3 KV dropped `Document` wrappers. |
+| `com.couchbase.client.java.document.RawJsonDocument` | Java SDK 2.x | SDK 3 uses `RawJsonTranscoder` when needed. |
+| `com.couchbase.client.java.env.DefaultCouchbaseEnvironment` | Java SDK 2.x | SDK 3 uses `ClusterEnvironment`. |
+| `com.couchbase.client.java.query.N1qlQuery` | Java SDK 2.x query API | SDK 3 uses `cluster.query(statement, options)`. |
+| `com.couchbase.client.java.subdoc.MutateInBuilder` | SDK 2 sub-document builder | SDK 3 uses a list of `MutateInSpec`. |
+| `rx.Observable`, `rx.Single`, `rx.Completable` in Couchbase code | SDK 2 reactive stack | SDK 3 `.reactive()` uses Reactor. |
+| `com.couchbase.client.java.document.json.JsonObject` | Java SDK 2.x | `JsonObject` moved packages in SDK 3. |
+| `com.couchbase.client.java.json.JsonObject` | Java SDK 3.x | Distinguish from SDK 2's `document.json` package. |
+| `com.couchbase.client.java.kv.GetResult` | Java SDK 3.x | Verify `Collection` receiver and imports. |
 | `com.couchbase.client.java.kv.MutateInSpec` | Java SDK 3.x | Sub-document spec API. |
-| `com.couchbase.client.java.env.ClusterEnvironment` | Java SDK 3.x | Đổi environment/options. |
-| `org.springframework.data.couchbase.core.mapping.Document` | Spring Data qua nhiều thế hệ | Không đủ để phân biệt 3.x và 4+. |
-| `org.springframework.data.couchbase.repository.Query` | Spring Data 4+ path của repository `@Query` | Xem imports và module đã resolve. |
-| `org.springframework.data.couchbase.core.query.Query` (annotation cũ) | Spring Data 3.x-style | Annotation đã chuyển package trong migration 4.x. |
+| `com.couchbase.client.java.env.ClusterEnvironment` | Java SDK 3.x | Updated environment/options. |
+| `org.springframework.data.couchbase.core.mapping.Document` | Multiple Spring Data generations | Insufficient alone to distinguish 3.x from 4+. |
+| `org.springframework.data.couchbase.repository.Query` | Spring Data 4+ repository `@Query` path | Check imports and resolved module. |
+| `org.springframework.data.couchbase.core.query.Query` (old annotation) | Spring Data 3.x-style | Annotation moved packages in 4.x migration. |
 
-**Đặc biệt:** `@Id` nằm trong `org.springframework.data.annotation.Id` ở Spring Data hiện đại. `@Field` của Spring Data hiện đại là `org.springframework.data.couchbase.core.mapping.Field`. Một IDE có hai classes trùng tên sẽ dễ auto-import nhầm.
+**Watch out:** in modern Spring Data, `@Id` lives in `org.springframework.data.annotation.Id`, and `@Field` lives in `org.springframework.data.couchbase.core.mapping.Field`. When two classes share a name on a classpath, IDEs easily auto-import the wrong one.
 
-### 4.1. Đừng chỉ grep một từ chung
+### 4.1. Never Just Grep for a Generic Word
 
-Tìm `Cluster`, `Bucket`, `Document` hay `Query` đơn lẻ thường nhiễu. `Bucket` vẫn hợp lệ trong SDK 3 cho quản lý bucket và `bucket.scope/defaultCollection`, `@Document` của Spring Data vẫn tồn tại, và SQL++ có thể vẫn được gọi là N1QL trong tài liệu cũ.
+Searching for `Cluster`, `Bucket`, `Document`, or `Query` alone is noisy. `Bucket` remains valid in SDK 3 for bucket management and `bucket.scope`/`defaultCollection`, Spring Data `@Document` still exists, and SQL++ is still called N1QL in older docs.
 
-Kết hợp **package đầy đủ + receiver type + return type + version metadata** để đưa ra kết luận.
+Combine **full package + receiver type + return type + version metadata** before drawing conclusions.
 
-## 5. Ma trận SDK 2 và SDK 3: thay đổi nơi đặt operations
+## 5. SDK 2 vs. SDK 3 Matrix: Where Operations Moved
 
-| Chức năng | SDK 2.x lịch sử | SDK 3.x |
+| Capability | Historical SDK 2.x | SDK 3.x |
 | --- | --- | --- |
 | KV get/insert/upsert/replace/remove | `Bucket.get/insert/upsert/replace/remove` | `Collection.get/insert/upsert/replace/remove`. |
-| KV tồn tại | `Bucket.exists` | `Collection.exists`. |
-| Replicas | `Bucket.getFromReplica` | `Collection.getAnyReplica` hoặc `getAllReplicas`. |
-| Lock/touch | `Bucket.getAndLock/getAndTouch/touch` | `Collection` methods tương ứng. |
-| Sub-document | `Bucket.lookupIn/mutateIn` builder | `Collection.lookupIn/mutateIn` với spec lists. |
+| KV existence | `Bucket.exists` | `Collection.exists`. |
+| Replicas | `Bucket.getFromReplica` | `Collection.getAnyReplica` or `getAllReplicas`. |
+| Lock/touch | `Bucket.getAndLock/getAndTouch/touch` | Corresponding `Collection` methods. |
+| Sub-document | `Bucket.lookupIn/mutateIn` builders | `Collection.lookupIn/mutateIn` with spec lists. |
 | Binary append/prepend | `Bucket.append/prepend` | `collection.binary().append/prepend`. |
 | KV binary counter | `Bucket.counter` | `collection.binary().increment/decrement`. |
 | SQL++/N1QL | `bucket.query(N1qlQuery...)` | `cluster.query(statement, QueryOptions)`. |
-| Analytics | Bucket-level legacy query | `cluster.analyticsQuery(...)`. |
-| Search | API lịch sử ở bucket | `cluster.searchQuery(...)` (API chi tiết theo version). |
-| Query index management | BucketManager/ClusterManager cũ | `cluster.queryIndexes()` và `QueryIndexManager`. |
-| KV return | `JsonDocument` hoặc `Document` subtype | `GetResult`, `MutationResult`, `ExistsResult`. |
+| Analytics | Legacy bucket-level query | `cluster.analyticsQuery(...)`. |
+| Search | Legacy bucket-level API | `cluster.searchQuery(...)` (check exact API per version). |
+| Query index management | Legacy BucketManager/ClusterManager | `cluster.queryIndexes()` and `QueryIndexManager`. |
+| KV return values | `JsonDocument` or `Document` subtype | `GetResult`, `MutationResult`, `ExistsResult`. |
 | Environment | `CouchbaseEnvironment` / `DefaultCouchbaseEnvironment` | `ClusterEnvironment` / builder. |
-| Reactive | RxJava 1 SDK integration | Reactor `Mono`/`Flux` dưới `.reactive()`. |
-| Async | AsyncBucket/Rx-era APIs | `.async()` với `CompletableFuture`. |
+| Reactive | RxJava 1 SDK integration | Reactor `Mono`/`Flux` under `.reactive()`. |
+| Async | AsyncBucket/Rx-era APIs | `.async()` returning `CompletableFuture`. |
 
-**Cẩn trọng:** Các dòng mô tả vị trí API, **không bảo đảm semantics giống hệt**. Binary counter và JSON path increment là hai mục đích lưu trữ khác nhau; `Collection.defaultCollection()` không tương đương một scope tenant mới.
+**Caution:** these rows map API locations, **not identical semantics**. Binary counters and JSON path increments serve different storage models; `Collection.defaultCollection()` is not equivalent to a new tenant scope.
 
 ## 6. SDK 2: `JsonDocument` → SDK 3: `GetResult`/`MutationResult`
 
-### 6.1. Mã SDK 2.x lịch sử
+### 6.1. Historical SDK 2.x Code
 
 ```java
-// LỊCH SỬ SDK 2.x — chỉ để nhận diện.
+// HISTORICAL SDK 2.x — for recognition only.
 JsonDocument doc = JsonDocument.create(
     "order::1001",
     JsonObject.create().put("state", "READY")
@@ -166,13 +166,13 @@ String state =
 long oldCas = loaded.cas();
 ```
 
-Nhận diện:
+Signatures to spot:
 
 - `JsonDocument.create(id, JsonObject)`.
 - `bucket.upsert(document)`, `bucket.get(id)`.
-- `content()` trả payload, `cas()` nằm trên document wrapper.
+- `content()` returns payload, `cas()` lives on the document wrapper.
 
-### 6.2. SDK 3.x: key là tham số, result riêng
+### 6.2. SDK 3.x: Key as Parameter, Separate Result Objects
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -199,24 +199,24 @@ String state =
 
 long readCas = loaded.cas();
 
-// Cluster/environment lifecycle được framework quản lý trong
-// Spring Boot; ví dụ standalone cần disconnect khi kết thúc.
+// Cluster/environment lifecycle is framework-managed in
+// Spring Boot; standalone examples should disconnect when finished.
 ```
 
-**Không** gọi `saved.content()` như thể `MutationResult` là full document. Trong SDK 3, result type chỉ cung cấp metadata liên quan với operation, ví dụ `cas()`; đọc payload cần `get`/`lookupIn`.
+**Never** try calling `saved.content()` as if `MutationResult` were a full document. In SDK 3, result types return only operation metadata such as `cas()`; reading payloads requires `get` or `lookupIn`.
 
-### 6.3. Thay đổi hành vi ít nhìn thấy
+### 6.3. Less Obvious Behavioral Shifts
 
-- `bucket.defaultCollection()` chọn **_default._default**, không tự chọn `shop.sales.orders`.
-- Result CAS là opaque token; không tăng thủ công.
-- Dùng `JsonObject` thuộc SDK serializer; raw Java SDK không chạy `MappingCouchbaseConverter` của Spring Data.
-- SDK 3 mở bucket theo hướng lazy; lỗi kết nối có thể xuất hiện ở operation đầu thay vì tại `cluster.bucket()`.
-- Đối với production, username/password lấy từ secret manager; không hard-code như ví dụ.
-- Không tự gọi `cluster.disconnect()` trong mỗi repository method.
+- `bucket.defaultCollection()` targets **`_default._default`**, never automatically routing to `shop.sales.orders`.
+- Result CAS is an opaque token; never increment it manually.
+- Uses the SDK's `JsonObject` serializer; raw Java SDK calls do not run Spring Data's `MappingCouchbaseConverter`.
+- SDK 3 opens buckets lazily; connection errors may surface on the first operation rather than at `cluster.bucket()`.
+- In production, load username/password from a secrets manager; never hardcode them as in examples.
+- Never call `cluster.disconnect()` inside each repository method.
 
-## 7. Scopes/Collections: tên giống nhau nhưng có thể trỏ tới dữ liệu khác
+## 7. Scopes/Collections: Same Key Name Can Point to Different Data
 
-SDK 2 thường chỉ dùng keyspace bucket. SDK 3 thể hiện namespace rõ:
+SDK 2 typically exposed only bucket-level keyspaces. SDK 3 makes namespaces explicit:
 
 ```java
 Bucket shop = cluster.bucket("shop");
@@ -225,44 +225,44 @@ Collection orders = shop
     .collection("orders");
 ```
 
-So sánh:
+Compare with:
 
 ```java
 Collection defaultOrders =
     shop.defaultCollection();
 ```
 
-Hai collections **không mặc định là cùng nơi**.
+These two collections are **not the same location by default**.
 
-### 7.1. Bẫy migration quan trọng
+### 7.1. Critical Migration Pitfall
 
-Nếu dữ liệu cũ nằm trong default collection và bạn đổi code sang `scope("sales").collection("orders")`, ứng dụng có thể thấy `DocumentNotFoundException` dù key không mất. Nguyên nhân là **routing changed**, không phải tự động data migration.
+If legacy data lives in the default collection and you change code to `scope("sales").collection("orders")`, the app will see `DocumentNotFoundException` even though keys still exist. The cause is **changed routing**, not automatic data migration.
 
-### 7.2. Khi server chưa có Collections đầy đủ
+### 7.2. When the Server Lacks Full Collections Support
 
-Tài liệu migration SDK ghi feature Collections phổ biến từ Server 7.0. Với cluster cũ không hỗ trợ scope/collection tùy chỉnh, dùng `defaultCollection()` theo hướng dẫn; không tưởng tượng SDK 3 có method scope là server tự tạo namespace.
+SDK migration guides note that Collections became standard in Server 7.0. Against older clusters lacking custom scopes/collections, use `defaultCollection()` per guidance; never assume calling `.scope(...)` in SDK 3 auto-provisions server namespaces.
 
-### 7.3. Một migration keyspace đòi nhiều thứ hơn Java diff
+### 7.3. Keyspace Migration Takes More Than a Java Diff
 
-- Tạo scope/collection qua quản trị/IaC.
-- Phân quyền RBAC tương ứng.
-- Chuyển/dual-write/copy documents theo business policy.
-- Cập nhật indexes và SQL++ keyspace.
-- Thay routing của repository/Template/SDK.
-- Kiểm TTL, CAS, dữ liệu nguyên bản, type hints.
-- Đo query/CRUD và thực hiện rollback plan.
+- Provision scopes/collections via admin tools or IaC.
+- Configure matching RBAC permissions.
+- Copy, dual-write, or migrate documents per business rules.
+- Update indexes and SQL++ keyspaces.
+- Switch Repository, Template, and SDK routing.
+- Verify TTL, CAS, uncorrupted data, and type hints.
+- Measure queries/CRUD and rehearse a rollback plan.
 
-## 8. Old overloaded options → `GetOptions`/`UpsertOptions`
+## 8. Old Overloaded Options → `GetOptions`/`UpsertOptions`
 
-### 8.1. Trước: timeout qua overload
+### 8.1. Before: Timeout Overloads
 
 ```java
-// SDK 2.x lịch sử.
+// Historical SDK 2.x.
 JsonDocument loaded =
     bucket.get("order::1001", 5, TimeUnit.SECONDS);
 ```
 
-### 8.2. Sau: options object và `Duration`
+### 8.2. After: Options Objects and `Duration`
 
 ```java
 import java.time.Duration;
@@ -275,20 +275,20 @@ GetResult loaded = orders.get(
 );
 ```
 
-Các optional params thường được gom vào `Options` thay vì hàng loạt overloads. Khi di trú:
+Optional parameters now live on `*Options` builders instead of combinatorial overloads. When migrating:
 
-1. Kiểm default timeout cũ/mới.
-2. Không nhầm milliseconds, seconds, `Duration`.
-3. Kiểm API hỗ trợ `expiry`, `preserveExpiry`, `durability`, `cas` trên đúng operation.
-4. Giới hạn overall deadline cho requests có SDK retry.
-5. Đừng đặt timeout dài hơn chỉ để mã mới “đỡ lỗi”; quan sát p95/p99 và nguyên nhân.
+1. Compare old and new default timeouts.
+2. Never confuse milliseconds, seconds, and `Duration`.
+3. Verify which exact operations support `expiry`, `preserveExpiry`, `durability`, and `cas`.
+4. Cap overall deadlines when SDK retries are active.
+5. Never just bump timeouts higher to “silence errors”; inspect p95/p99 latency and root causes.
 
 ## 9. CouchbaseEnvironment → ClusterEnvironment
 
-### 9.1. Dấu hiệu code cũ
+### 9.1. Legacy Code Clues
 
 ```java
-// SDK 2.x lịch sử, không copy sang SDK 3.x.
+// Historical SDK 2.x; do not copy to SDK 3.x.
 CouchbaseEnvironment env =
     DefaultCouchbaseEnvironment.builder()
         .kvTimeout(TimeUnit.SECONDS.toMillis(5))
@@ -310,23 +310,23 @@ ClusterEnvironment environment =
         .build();
 ```
 
-Nếu tạo `ClusterEnvironment` riêng, ứng dụng phải quản lý lifecycle theo contract (disconnect cluster rồi shutdown environment); nếu dùng Spring Boot, nên để configuration/beans quản lý resource thay vì tạo environment/cluster mới trong từng call.
+If creating a standalone `ClusterEnvironment`, the app must manage its lifecycle per contract (disconnect cluster, then shut down environment); in Spring Boot, let configuration beans manage shared resources rather than constructing environments or clusters per call.
 
-### 9.3. Mapping không phải 1-1 cho mọi field
+### 9.3. Not Every Field Maps 1-to-1
 
-Các config options của `DefaultCouchbaseEnvironment` (endpoint counts, thread pools, SSL, timeout, retry strategy) có thể đã:
+Config options from `DefaultCouchbaseEnvironment` (endpoint counts, thread pools, SSL, timeouts, retry strategies) may have been:
 
-- Đổi tên.
-- Được chuyển vào `IoConfig`/`TimeoutConfig`/`SecurityConfig`.
-- Có semantics khác.
-- Bị loại bỏ hoàn toàn.
-- Được quản lý bởi SDK mới theo cách khác.
+- Renamed.
+- Moved into `IoConfig`/`TimeoutConfig`/`SecurityConfig`.
+- Given different semantics.
+- Removed entirely.
+- Managed differently by the new SDK core.
 
-Không tự chuyển `.kvEndpoints(x)` thành `.numKvConnections(x)` mà bỏ qua giới hạn connection và behavior. Đọc **bảng Environment Options Reference** của migration guide cho đúng SDK minor.
+Never blindly convert `.kvEndpoints(x)` to `.numKvConnections(x)` ignoring connection limits and behavior. Consult the **Environment Options Reference** table in the migration guide for your exact SDK minor version.
 
-## 10. Authentication: bucket password cũ khác RBAC mới
+## 10. Authentication: Old Bucket Passwords vs. Modern RBAC
 
-SDK 2 hỗ trợ một số cluster cũ với bucket-level password. SDK 3 chỉ hỗ trợ RBAC theo hướng dẫn migration. API kết nối mẫu:
+SDK 2 supported older clusters using bucket-level passwords. SDK 3 supports only RBAC per the migration guide. Connection API:
 
 ```java
 Cluster cluster = Cluster.connect(
@@ -336,52 +336,52 @@ Cluster cluster = Cluster.connect(
 );
 ```
 
-Trong production:
+In production:
 
-- Lưu secret ngoài source code.
-- Phân quyền tối thiểu trên bucket/scope/collection, Query/Index nếu cần.
-- Dùng TLS và credential/certificate đúng policy.
-- Đừng dùng `Administrator` trong application chỉ vì blog cũ dùng.
-- Kiểm backup/restore/bootstrap config; sửa user/password không phải “đổi tên method”.
+- Keep secrets outside source code.
+- Grant least-privilege RBAC across buckets/scopes/collections and Query/Index as needed.
+- Enforce TLS and proper credential/certificate policies.
+- Never use `Administrator` in applications just because an old blog post did.
+- Check backup/restore/bootstrap configs; fixing auth is more than a method rename.
 
-Mã `Cluster.connect("host", "bucket", "bucket-password")` trong tài liệu rất cũ có thể biểu thị auth semantics không còn phù hợp; phải xác định API signatures và cluster version trước khi chạy.
+Very old docs showing `Cluster.connect("host", "bucket", "bucket-password")` reflect obsolete auth semantics; confirm API signatures and cluster versions before running anything.
 
-## 11. Bootstrap trở nên lazy: lỗi có thể xuất hiện muộn hơn
+## 11. Bootstrap Became Lazy: Errors Surface Later
 
-Trong SDK 2, một số lỗi tài nguyên có thể xuất hiện khi open bucket. SDK 3 thay đổi bootstrap để `cluster.bucket("name")` trả handle nhanh, còn network readiness/error được xử lý tại operation thực.
+In SDK 2, certain resource failures appeared right when opening a bucket. SDK 3 made bootstrap lazy so `cluster.bucket("name")` returns a handle immediately while network readiness and errors surface on actual operations.
 
 ```java
-Bucket b = cluster.bucket("shop"); // Không chứng minh keyspace reachable.
+Bucket b = cluster.bucket("shop"); // Does not prove keyspace is reachable.
 Collection c = b.defaultCollection();
-GetResult result = c.get("health::probe"); // Có thể timeout/fail.
+GetResult result = c.get("health::probe"); // May timeout or fail.
 ```
 
-**Không** dùng riêng `bucket(...)` làm health check. Nếu cần readiness, dùng APIs chẩn đoán/ping/waitUntilReady theo SDK version và thiết kế check đúng service/collection.
+**Never** rely on `bucket(...)` alone as a health check. For readiness, use diagnostic/ping/`waitUntilReady` APIs per SDK version and check the exact services and collections required.
 
-### 11.1. Phản ứng với exception cũng thay đổi
+### 11.1. Exception Behavior Also Changed
 
-SDK 3 có `CouchbaseException`/`ErrorContext` và proactive retry. Một lỗi cũ có thể đến nhanh, nay SDK retry đến timeout. Hãy kiểm:
+SDK 3 uses `CouchbaseException`/`ErrorContext` and proactive retries. Errors that previously failed fast may now retry until timeout. Check:
 
-- Loại exception cụ thể, không parse message.
-- `AmbiguousTimeoutException` vs `UnambiguousTimeoutException` với write.
-- CAS mismatch cần đọc lại state.
-- SDK retries đã làm gì; không bọc thêm retry vô hạn ở service.
-- `ErrorContext` có thể chứa document key, SQL statement hoặc endpoint; không log nguyên vào dashboard rộng quyền.
+- Specific exception classes, never parsing message strings.
+- `AmbiguousTimeoutException` vs. `UnambiguousTimeoutException` on writes.
+- CAS mismatches requiring a fresh state read.
+- What the SDK already retried so services don't layer unbounded retries on top.
+- `ErrorContext` can expose document keys, SQL statements, or endpoints; never log it raw to broadly accessible dashboards.
 
-## 12. SDK 2 Sub-document builder → SDK 3 spec lists
+## 12. SDK 2 Sub-Document Builders → SDK 3 Spec Lists
 
-### 12.1. Dạng builder lịch sử
+### 12.1. Historical Builder Style
 
 ```java
-// Java SDK 2.x lịch sử.
+// Historical Java SDK 2.x.
 bucket.mutateIn("order::1001")
     .upsert("shipping.tracking_code", "VN123456")
     .execute();
 ```
 
-Một số biến thể cũ dùng `MutateInBuilder.upsertDocument(true)`, `.insert(...)` và `.execute()`.
+Some older variants also chain `MutateInBuilder.upsertDocument(true)`, `.insert(...)`, and `.execute()`.
 
-### 12.2. Dạng `MutateInSpec` mới
+### 12.2. Modern `MutateInSpec` Style
 
 ```java
 import java.util.List;
@@ -401,36 +401,36 @@ MutateInResult changed = orders.mutateIn(
 long newCas = changed.cas();
 ```
 
-Nếu cần tạo document khi chưa tồn tại (semantics của builder `upsertDocument(true)` cũ), SDK migration guide dùng `MutateInOptions.storeSemantics(StoreSemantics.UPSERT)`; **đây không giống** `MutateInSpec.upsert` trên path.
+When you need to create the document if absent (the old builder `upsertDocument(true)` semantics), the SDK migration guide uses `MutateInOptions.storeSemantics(StoreSemantics.UPSERT)`; **this differs from** `MutateInSpec.upsert` on an inner path.
 
-### 12.3. Hai cách nói "upsert" khác nhau
+### 12.3. Two Distinct Meanings of “Upsert”
 
-- `MutateInSpec.upsert("path", value)`: chèn/sửa một **path bên trong document đã chọn**.
-- `MutateInOptions.storeSemantics(StoreSemantics.UPSERT)`: điều chỉnh hành vi **outer document có tồn tại hay chưa** theo hỗ trợ của operation/server.
+- `MutateInSpec.upsert("path", value)`: inserts or updates a **path inside an existing target document**.
+- `MutateInOptions.storeSemantics(StoreSemantics.UPSERT)`: controls **whether the outer document gets created if missing**, per operation/server support.
 
-Bỏ mất khác biệt này có thể biến một request từng tạo document mới thành `DocumentNotFound`, hoặc vô tình tạo document khi business chỉ cho phép update.
+Confusing these turns requests that used to create missing documents into `DocumentNotFound`, or accidentally creates documents when business rules allow updates only.
 
-### 12.4. Đừng phá atomicity khi di trú
+### 12.4. Do Not Break Atomicity When Migrating
 
-Mọi specs trong **một `mutateIn`** atomic trên cùng document. Nếu chuyển một builder cũ thành ba `mutateIn` riêng, giữa các requests có thể có partial update hoặc concurrency race. Giữ số specs hợp lệ trong giới hạn SDK/server (thông thường tối đa 16), kiểm CAS và error handling.
+All specs inside **one `mutateIn`** execute atomically on that document. Splitting an old builder into three separate `mutateIn` calls introduces partial updates and concurrency races. Keep spec counts within SDK/server limits (typically 16 max), check CAS, and handle errors properly.
 
-## 13. Binary counter khác JSON path increment
+## 13. Binary Counters Differ From JSON Path Increments
 
-Một blog SDK 2 có thể viết:
+An SDK 2 blog might show:
 
 ```java
-// SDK 2.x lịch sử: bucket.counter(...)
-// Counter key-value chuyên dụng, không phải nested JSON field.
+// Historical SDK 2.x: bucket.counter(...)
+// Dedicated binary key-value counter, NOT a nested JSON field.
 ```
 
-SDK 3 đưa các thao tác binary/non-JSON qua:
+SDK 3 groups binary/non-JSON operations under:
 
 ```java
 // SDK 3.x: dedicated binary KV.
 orders.binary().increment(counterKey);
 ```
 
-Nếu mục tiêu là **một trường JSON** như `stats.views`, dùng Sub-document:
+When targeting **a JSON field** such as `stats.views`, use Sub-document:
 
 ```java
 orders.mutateIn(
@@ -441,26 +441,26 @@ orders.mutateIn(
 );
 ```
 
-Hai ví dụ **khác storage representation**: binary counter document khác JSON document có field counter. Đừng thay `bucket.counter(key)` bằng `mutateIn(key,"counter")` nếu key cũ chứa binary counter chứ không phải JSON body; cần data migration/dual-read.
+These two examples use **different storage representations**: a binary counter document is not a JSON document holding a counter field. Never replace `bucket.counter(key)` with `mutateIn(key, "counter")` if the old key holds a binary counter rather than JSON; run a data migration or dual-read instead.
 
-### 13.1. API raw append cũng khác array append
+### 13.1. Raw Append Also Differs From Array Append
 
-`collection.binary().append(...)` nối raw bytes vào document dạng phù hợp; `MutateInSpec.arrayAppend(...)` thêm phần tử **vào JSON array** theo path. Bài viết cũ về “append” có thể chỉ raw string/binary; kiểm class receiver và content type.
+`collection.binary().append(...)` appends raw bytes to an appropriate binary/string document; `MutateInSpec.arrayAppend(...)` appends elements **to a JSON array** at a path. Legacy posts mentioning “append” may mean raw strings/bytes; check the receiver class and content type.
 
-## 14. Raw JSON, serializers và transcoders
+## 14. Raw JSON, Serializers, and Transcoders
 
-SDK 2 dùng các `Document` types để quyết định encoding:
+SDK 2 used `Document` subclasses to pick encodings:
 
-| SDK 2 | Cách xử lý SDK 3 |
+| SDK 2 | SDK 3 handling |
 | --- | --- |
 | `JsonDocument`/`JsonArrayDocument` | Default JSON serialization/transcoding. |
-| `RawJsonDocument` | `RawJsonTranscoder.INSTANCE` cho bytes JSON đã mã hóa. |
-| `StringDocument` | `RawStringTranscoder` khi đúng storage contract. |
+| `RawJsonDocument` | `RawJsonTranscoder.INSTANCE` for pre-encoded JSON bytes. |
+| `StringDocument` | `RawStringTranscoder` when matching storage contracts. |
 | `ByteArrayDocument`/`BinaryDocument` | `RawBinaryTranscoder`. |
-| `SerializableDocument` | `SerializableTranscoder` trong trường hợp tương thích được kiểm tra. |
-| `LegacyDocument` | Bị loại bỏ; không giữ compatibility hack mơ hồ. |
+| `SerializableDocument` | `SerializableTranscoder` in verified compatible cases. |
+| `LegacyDocument` | Removed; do not keep fragile compatibility hacks. |
 
-Ví dụ raw JSON trong SDK 3:
+Raw JSON example in SDK 3:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -478,22 +478,22 @@ orders.upsert(
 );
 ```
 
-**Cảnh báo storage semantics:**
+**Storage semantics warnings:**
 
-- `JsonObject` không đồng nghĩa Spring Data entity converter. `MappingCouchbaseConverter` và `CouchbaseCustomConversions` là một tầng khác.
-- Raw String/Binary/JSON khác content flags; Query/SQL++ trên non-JSON có thể không hoạt động như trước.
-- Đừng serialize `BigDecimal`/`Money`, `Instant`, enum, boolean bằng “cách SDK tự chọn” nếu schema cũ có custom conversion.
-- Khi migrate transcoder, test raw bytes, flags, JSON types và entity readback, không chỉ `upsert` thành công.
-- Raw SDK patch không chạy Spring auditing/callbacks của repository.
+- `JsonObject` is not equivalent to Spring Data's entity converter. `MappingCouchbaseConverter` and `CouchbaseCustomConversions` operate at a different layer.
+- Raw String, Binary, and JSON differ in content flags; SQL++ queries on non-JSON docs may behave differently.
+- Never serialize `BigDecimal`/Money, `Instant`, enums, or booleans via “whatever the SDK picks” if the old schema used custom conversions.
+- When migrating transcoders, test raw bytes, content flags, JSON types, and entity readbacks—not just `upsert` success.
+- Raw SDK patches bypass Spring Data repository auditing and lifecycle callbacks.
 
-## 15. N1QL và SQL++: đổi tên ngôn ngữ chưa phải đổi API
+## 15. N1QL and SQL++: Renaming the Language Is Not the Same as Changing the API
 
-Couchbase gọi query language là **N1QL** trong tài liệu cũ; tài liệu mới dùng tên **SQL++**. Tên mới không có nghĩa câu `SELECT` cũ tự mất hiệu lực. **SDK API thực thi query** mới là chỗ thay đổi lớn.
+Couchbase called the query language **N1QL** in older docs and **SQL++** in newer docs. The name change alone does not invalidate old `SELECT` statements. The **SDK query execution API** is what changed substantially.
 
-### 15.1. SDK 2 query object
+### 15.1. SDK 2 Query Objects
 
 ```java
-// SDK 2.x lịch sử.
+// Historical SDK 2.x.
 N1qlQueryResult result = bucket.query(
     N1qlQuery.simple(
         "SELECT * FROM `shop` LIMIT 10")
@@ -504,9 +504,9 @@ for (N1qlQueryRow row : result) {
 }
 ```
 
-Dấu hiệu: `N1qlQuery`, `N1qlQueryResult`, `N1qlQueryRow`, `bucket.query(...)`.
+Indicators: `N1qlQuery`, `N1qlQueryResult`, `N1qlQueryRow`, `bucket.query(...)`.
 
-### 15.2. SDK 3 Query service tại Cluster
+### 15.2. SDK 3 Query Service on Cluster
 
 ```java
 import com.couchbase.client.java.query.QueryResult;
@@ -533,28 +533,28 @@ for (JsonObject row : result.rowsAsObject()) {
 }
 ```
 
-Khác biệt:
+Differences:
 
-- Query chuyển từ `bucket.query(N1qlQuery...)` sang `cluster.query(sql, options)`.
-- Bind parameters nằm trong `QueryOptions.parameters(...)`.
-- Kết quả có `QueryResult.rowsAsObject()` và `metaData()`.
-- `readonly(true)` dành cho SELECT thực sự chỉ đọc; không gắn vào UPDATE để ép retry.
-- Nếu server hỗ trợ scopes/collections, query xác định keyspace ba cấp; không chỉ thay `FROM bucket` bằng tên mới.
-- SQL++ index và `QueryScanConsistency.REQUEST_PLUS` cần cân nhắc consistency/latency.
+- Queries moved from `bucket.query(N1qlQuery...)` to `cluster.query(sql, options)`.
+- Bind parameters live inside `QueryOptions.parameters(...)`.
+- Results expose `QueryResult.rowsAsObject()` and `metaData()`.
+- `readonly(true)` is strictly for read-only SELECTs; never attach it to UPDATEs to force retries.
+- On servers supporting scopes/collections, specify the three-level keyspace rather than just swapping `FROM bucket` names.
+- Evaluate SQL++ indexes and `QueryScanConsistency.REQUEST_PLUS` for consistency vs. latency trade-offs.
 
-### 15.3. `N1qlQuery.simple` không còn trong SDK 3
+### 15.3. `N1qlQuery.simple` Does Not Exist in SDK 3
 
-Snippet `bucket.query(N1qlQuery.parameterized(...))` không thể được sửa chỉ bằng import `N1qlQueryResult` khác: SDK 3 bỏ kiểu query wrapper đó. Chuyển thành SQL statement string + options; kiểm prepared query `adhoc(...)` nếu có và xác minh named/positional parameters.
+A snippet using `bucket.query(N1qlQuery.parameterized(...))` cannot be fixed by swapping imports to `N1qlQueryResult`: SDK 3 removed that query wrapper altogether. Rewrite it as a SQL statement string + `QueryOptions`, check prepared query `adhoc(...)` settings if used, and verify named/positional parameters.
 
-### 15.4. Query DSL cũ
+### 15.4. Legacy Query DSL
 
-SDK 2 có fluent N1QL Query DSL. Migration guide nêu DSL không được mang sang SDK 3; “migration kit” không chính thức là tài liệu tham khảo **unofficial/unsupported**. Ưu tiên SQL++ statement + parameters được test, không phụ thuộc DSL copy tay thiếu bảo trì.
+SDK 2 offered a fluent N1QL Query DSL. Migration guides note that the DSL was not carried into SDK 3; unofficial “migration kits” are **unsupported reference tools**. Prefer tested SQL++ statements with parameters over hand-copied unmaintained DSLs.
 
-## 16. Query errors: đừng chỉ tìm `finalSuccess()`
+## 16. Query Errors: Do Not Look Only for `finalSuccess()`
 
-Code SDK 2 kiểm `N1qlQueryResult.finalSuccess()` hoặc duyệt `errors()` để biết thất bại. SDK 3 thay behavior, thường ném `CouchbaseException` ở query call hoặc error signal trên reactive stream.
+SDK 2 code checked `N1qlQueryResult.finalSuccess()` or iterated `errors()` to detect failures. SDK 3 changed that behavior, typically throwing `CouchbaseException` on the query call or emitting error signals on reactive streams.
 
-### 16.1. Dấu hiệu mã cũ
+### 16.1. Legacy Code Clues
 
 ```java
 // SDK 2.x-style pseudocode.
@@ -564,7 +564,7 @@ if (!result.finalSuccess()) {
 }
 ```
 
-### 16.2. Mã mới
+### 16.2. Modern Code
 
 ```java
 try {
@@ -577,35 +577,35 @@ try {
 }
 ```
 
-`options`, `sql` và imports được xác lập bên ngoài đoạn minh họa. Không biến Query failure thành `Collections.emptyList()` để giả lập việc “không có rows”: nó che sự cố và sai nghiệp vụ.
+`options`, `sql`, and imports are defined outside the snippet. Never turn a Query failure into `Collections.emptyList()` pretending “zero rows matched”: that masks outages and corrupts business logic.
 
-`ErrorContext` có thể chứa document ID, SQL statement, endpoint hoặc dữ liệu nhạy cảm; không log raw `ex.getMessage()`/`ex.context()` vào dashboard rộng quyền.
+`ErrorContext` may include document IDs, SQL statements, endpoints, or sensitive data; never log raw `ex.getMessage()` or `ex.context()` to broad dashboards.
 
-## 17. Replica read semantics: `getFromReplica` đã tách đôi
+## 17. Replica Read Semantics: `getFromReplica` Split in Two
 
-SDK 2 có `Bucket.getFromReplica` với `ReplicaMode`. SDK 3 dùng:
+SDK 2 offered `Bucket.getFromReplica` with `ReplicaMode`. SDK 3 uses:
 
 ```java
-// Có thể trả kết quả sớm từ active/replica theo API semantics.
+// Returns earliest available result from active or replicas per API semantics.
 var one = orders.getAnyReplica(orderId);
 
-// Thu các kết quả từ nguồn khả dụng để ứng dụng so sánh.
+// Collects results from available sources for application comparison.
 var many = orders.getAllReplicas(orderId);
 ```
 
-Không coi đọc từ replica là mới nhất; replica có thể lag theo consistency/durability. Nếu SDK 2 dùng `ReplicaMode.ALL` để đối chiếu, đổi bừa thành `getAnyReplica` đã **đổi semantics**. Đọc hướng dẫn về `getAllReplicas` và thiết kế aggregation nếu nghiệp vụ cần.
+Never assume replica reads return the latest write; replicas can lag depending on consistency and durability. If SDK 2 code used `ReplicaMode.ALL` to reconcile copies, blindly switching to `getAnyReplica` **changes semantics**. Read the `getAllReplicas` guidance and aggregate explicitly when business logic needs it.
 
-## 18. RxJava 1 của SDK 2 → Reactor của SDK 3
+## 18. SDK 2 RxJava 1 → SDK 3 Reactor
 
-| SDK 2 reactive | SDK 3 reactive | Tương đồng |
+| SDK 2 reactive | SDK 3 reactive | Equivalent |
 | --- | --- | --- |
 | `rx.Observable<T>` | `reactor.core.publisher.Flux<T>` | 0..N values. |
-| `rx.Single<T>` | `reactor.core.publisher.Mono<T>` | Thường 0..1 value. |
+| `rx.Single<T>` | `reactor.core.publisher.Mono<T>` | Typically 0..1 value. |
 | `rx.Completable` | `Mono<Void>` | Completion/error. |
-| `bucket.async()` + Rx APIs | `collection.reactive()` | Reactive SDK mới. |
-| Async thế hệ cũ | `collection.async()` | `CompletableFuture` API. |
+| `bucket.async()` + Rx APIs | `collection.reactive()` | New Reactive SDK. |
+| Legacy async | `collection.async()` | `CompletableFuture` API. |
 
-### 18.1. Code dùng Reactor
+### 18.1. Reactor Code
 
 ```java
 import reactor.core.publisher.Mono;
@@ -619,53 +619,53 @@ Mono<String> state = operation.map(result ->
 );
 ```
 
-**Đừng nhầm:** Spring Data reactive và SDK reactive đều có thể trả `Mono`/`Flux` nhưng không cùng persistence pipeline. Raw `orders.reactive().mutateIn` không tự gọi `@LastModifiedDate` hoặc callbacks của Spring Data.
+**Do not confuse:** Spring Data reactive and SDK reactive both return `Mono`/`Flux`, yet do not share the same persistence pipeline. Raw `orders.reactive().mutateIn` does not automatically update `@LastModifiedDate` or trigger Spring Data callbacks.
 
-### 18.2. Không chỉ đổi kiểu generic
+### 18.2. More Than Changing Generic Types
 
-- Kiểm `Single` → `Mono` có cho phép empty không.
-- Kiểm scheduling, cancellation, backpressure và error propagation.
-- Kiểm cold/lazy subscribe và behavior của `retryWhen`/resubscription.
-- Không gọi `block()` trong WebFlux event loop.
-- Dùng `StepVerifier` test complete/error/cancel.
-- Không retry non-idempotent writes sau ambiguous timeout.
-- `collection.async()` và `collection.reactive()` khác execution model, không dùng thay thế vô điều kiện.
+- Check whether `Single` → `Mono` permits empty signals.
+- Verify scheduling, cancellation, backpressure, and error propagation.
+- Verify cold/lazy subscription and `retryWhen`/resubscription behavior.
+- Never call `block()` on a WebFlux event-loop thread.
+- Use `StepVerifier` to test completion, errors, and cancellation.
+- Never retry non-idempotent writes after ambiguous timeouts.
+- `collection.async()` and `collection.reactive()` differ in execution models and are not unconditionally interchangeable.
 
-## 19. Views: SDK View API khác repository View support
+## 19. Views: SDK View API Differs From Repository View Support
 
-Migration Spring Data Couchbase 4.x ghi **repository support cho Views đã bị loại bỏ**, chuyển queries sang SQL++/N1QL. Nhưng tài liệu migration Java SDK 3 vẫn nêu `bucket.viewQuery(...)` cho View service. Không vì vậy khẳng định Couchbase Server View service hay toàn bộ SDK View API biến mất cùng lúc.
+Spring Data Couchbase 4.x migration notes state **repository support for Views was removed**, shifting queries to SQL++/N1QL. Meanwhile, Java SDK 3 migration docs still describe `bucket.viewQuery(...)` for the View Service. Do not assume Couchbase Server's View Service and every SDK View API vanished at the exact same moment.
 
-### 19.1. Dấu hiệu Spring Data cũ
+### 19.1. Legacy Spring Data Clues
 
 ```java
-// Tên API Spring Data Couchbase 3.x lịch sử.
+// Historical Spring Data Couchbase 3.x API names.
 couchbaseTemplate.findByView(...);
 couchbaseTemplate.findBySpatialView(...);
 ```
 
-Spring Data 4+ dùng `findByQuery`/repository queries hoặc SDK trực tiếp nếu phù hợp. **Không có phép đổi 1-1 cho View semantics**: cần viết lại query, index, sorting, consistency và test dữ liệu.
+Spring Data 4+ uses `findByQuery`, repository queries, or direct SDK calls where appropriate. **There is no 1-to-1 drop-in for View semantics**: rewrite queries, indexes, sorting, consistency, and data tests carefully.
 
-### 19.2. Đừng hứa performance không đổi
+### 19.2. Never Promise Unchanged Performance
 
-View MapReduce/Spatial View và SQL++/GSI có cơ chế index/consistency khác nhau. Đo `EXPLAIN`, query latency, index build, filter semantics và xử lý `MISSING`/`NULL`, không chỉ đổi annotation rồi xem code compile.
+MapReduce/Spatial Views and SQL++/GSI have distinct indexing and consistency mechanics. Measure `EXPLAIN`, query latency, index builds, filter predicates, and `MISSING`/`NULL` handling rather than swapping annotations and stopping once code compiles.
 
-## 20. Spring Data 3.x → 4.x: thay đổi lớn cần thuộc lòng
+## 20. Spring Data 3.x → 4.x: Major Shifts to Memorize
 
-Theo hướng dẫn migration Spring Data Couchbase 3.x → 4.x:
+Per the Spring Data Couchbase 3.x → 4.x migration guide:
 
-1. Underlying Java SDK chuyển **2.x → 3.x**.
-2. XML configuration bị loại bỏ, ưu tiên Java/annotation config.
-3. `AbstractCouchbaseConfiguration` dùng `getConnectionString`, `getUserName`, `getPassword`, `getBucketName` theo RBAC.
-4. `@Id`/`@Field` imports cũ từ SDK chuyển sang Spring Data packages.
-5. Template làm lại thành **fluent API**.
-6. Repository `@Query` đổi package và một số interfaces cũ bị bỏ.
-7. Spring Data repository View support bị bỏ; SQL++/N1QL thành query path chính.
+1. Underlying Java SDK upgraded **2.x → 3.x**.
+2. XML configuration removed in favor of Java/annotation config.
+3. `AbstractCouchbaseConfiguration` uses `getConnectionString`, `getUserName`, `getPassword`, and `getBucketName` for RBAC.
+4. Old `@Id`/`@Field` imports moved from the SDK into Spring Data packages.
+5. `Template` was redesigned into a **fluent API**.
+6. Repository `@Query` changed packages and several older interfaces were removed.
+7. Spring Data repository View support was removed; SQL++/N1QL became the primary query path.
 
-**Hệ quả:** Đừng ép transitive Java SDK 2 vào Spring Data Couchbase 4+ hoặc ngược lại. Spring Boot starter quản lý dependency versions theo release train; kiểm compatibility và dependency resolution trước khi thay major.
+**Consequence:** never force transitive Java SDK 2 onto Spring Data Couchbase 4+ or vice versa. Spring Boot starters align dependency versions by release train; verify compatibility and dependency resolution before crossing major versions.
 
-## 21. Spring Data: annotations `@Id` và `@Field` từ SDK cũ
+## 21. Spring Data: `@Id` and `@Field` Annotations From the Legacy SDK
 
-### 21.1. Imports lịch sử
+### 21.1. Historical Imports
 
 ```java
 // Spring Data Couchbase 3.x-era / SDK 2 imports.
@@ -673,7 +673,7 @@ import com.couchbase.client.java.repository.annotation.Id;
 import com.couchbase.client.java.repository.annotation.Field;
 ```
 
-### 21.2. Imports hiện đại
+### 21.2. Modern Imports
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -682,7 +682,7 @@ import org.springframework.data.couchbase.core.mapping.Document;
 import org.springframework.data.couchbase.core.mapping.Field;
 ```
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 @Document
@@ -702,21 +702,21 @@ class OrderDocument {
 }
 ```
 
-Nếu import sai, Spring Data có thể không nhận diện ID/property name đúng, làm dữ liệu thay `customer_id` thành `customerId` hoặc `@Version` không gắn CAS như mong đợi. Những lỗi như vậy có thể **không xuất hiện khi biên dịch** nhưng gây sai data/query/optimistic locking.
+With the wrong imports, Spring Data may fail to recognize IDs or property names, saving `customerId` instead of `customer_id` or failing to bind `@Version` to CAS. Such bugs can **compile cleanly without warnings** while corrupting data, queries, and optimistic locking.
 
-**Chú ý:** `@Document` trong `org.springframework.data.couchbase.core.mapping.Document` tồn tại qua nhiều thế hệ, không chứng minh version hiện đại.
+**Caution:** `@Document` in `org.springframework.data.couchbase.core.mapping.Document` spans multiple generations and does not prove a modern version.
 
-### 21.3. Test mapping sau đổi imports
+### 21.3. Test Mapping After Updating Imports
 
-1. Repository save entity với `id`.
-2. SDK raw get trả đúng key/body.
-3. Kiểm JSON storage field `customer_id`.
-4. Repository findById roundtrip và query theo field.
-5. Hai writers update qua `@Version`/CAS để phát hiện lost update.
+1. Repository saves an entity with `id`.
+2. SDK raw `get` reads exact key and body.
+3. Verify JSON field `customer_id` in storage.
+4. Repository `findById` round-trips and field queries match.
+5. Two writers update via `@Version`/CAS to verify lost-update protection.
 
-## 22. Spring Data configuration: JavaConfig, RBAC và Boot
+## 22. Spring Data Configuration: JavaConfig, RBAC, and Boot
 
-Spring Data Couchbase 4.x yêu cầu Java/annotation configuration; ví dụ `AbstractCouchbaseConfiguration`:
+Spring Data Couchbase 4.x requires Java/annotation configuration; example `AbstractCouchbaseConfiguration`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -748,44 +748,44 @@ class CouchbaseConfig extends AbstractCouchbaseConfiguration {
 }
 ```
 
-Trong Spring Boot thông thường, starter/auto configuration đã có thể cấu hình các beans tương ứng. Không copy một `AbstractCouchbaseConfiguration` custom song song một cách mù quáng: dễ tạo duplicate `Cluster`/beans, sai metrics, connection lifecycle hoặc routing.
+In typical Spring Boot apps, starters and auto-configuration already wire these beans. Never blindly copy a custom `AbstractCouchbaseConfiguration` alongside Boot auto-config: you risk duplicate `Cluster` beans, broken metrics, connection lifecycle leaks, or misrouted calls.
 
-### 22.1. Những thứ không giải quyết được bằng method rename
+### 22.1. Things Not Solved by Renaming Config Methods
 
-- Secret/credential RBAC thay bucket password.
-- TLS truststore và certificate policy.
-- Scope/collection routing theo tenant/entity.
-- Timeout/retry/SDK environment tuning.
-- Health/readiness và lazy bucket bootstrap.
-- Định nghĩa một `Cluster` shared bean và lifecycle đóng kết nối.
-- Repository/Template mapping và custom conversions.
+- RBAC secrets/credentials replacing bucket passwords.
+- TLS truststores and certificate policies.
+- Scope/collection routing per tenant or entity.
+- Timeout, retry, and SDK environment tuning.
+- Health/readiness checks and lazy bucket bootstrap.
+- Single shared `Cluster` bean and clean shutdown lifecycle.
+- Repository/Template mappings and custom conversions.
 
-### 22.2. Scope/collection trong Spring Data
+### 22.2. Scope/Collection in Spring Data
 
-Server mới có scopes/collections, nhưng `getBucketName` **không tự** đưa mọi entity vào custom collection. Spring Data version phù hợp có các cơ chế `getScopeName`, entity `@Scope`/`@Collection` và fluent operations; kiểm API và behavior theo release đang dùng, không tự tưởng tượng method trong Spring Data 4.0.
+Newer servers support scopes and collections, yet `getBucketName` **does not automatically** route entities to custom collections. Supporting Spring Data versions provide `getScopeName`, `@Scope`/`@Collection`, and fluent operations; check exact APIs and behavior for your release instead of inventing methods on Spring Data 4.0.
 
-## 23. Spring Data Template: `save`/`findByN1QL` cũ → fluent
+## 23. Spring Data Template: Old `save`/`findByN1QL` → Fluent
 
-Theo bảng migration chính thức:
+Per the official migration table:
 
-| Spring Data 3.x | Spring Data 4.x+ | Thay đổi |
+| Spring Data 3.x | Spring Data 4.x+ | Change |
 | --- | --- | --- |
-| `save` | `upsertById` | Fluent upsert theo entity type. |
+| `save` | `upsertById` | Fluent upsert by entity type. |
 | `insert` | `insertById` | Create. |
 | `update` | `replaceById` | Replace existing. |
-| `findById` | `findById` fluent | Entity class ở bước đầu. |
-| `findByN1QL` | `findByQuery` | SQL++ query entity. |
-| `findByN1QLProjection` | `findByQuery` | Điều chỉnh projection. |
-| `queryN1QL` | Raw SDK query | Dùng `Cluster.query`. |
+| `findById` | Fluent `findById` | Entity class supplied upfront. |
+| `findByN1QL` | `findByQuery` | SQL++ entity query. |
+| `findByN1QLProjection` | `findByQuery` | Adjusted projection flow. |
+| `queryN1QL` | Raw SDK query | Use `Cluster.query`. |
 | `exists` | `existsById` | Existence by key. |
 | `remove` | `removeById` | Delete. |
-| `findByView` / `findBySpatialView` | Removed | Thiết kế lại query/index. |
-| `execute` | Raw SDK direct | Xem transactional/conversion boundary. |
+| `findByView` / `findBySpatialView` | Removed | Redesign queries/indexes. |
+| `execute` | Direct raw SDK | Check transactional/conversion boundaries. |
 
-### 23.1. Snippet trước/sau
+### 23.1. Before/After Snippets
 
 ```java
-// Lịch sử Spring Data 3.x:
+// Historical Spring Data 3.x:
 couchbaseTemplate.save(order);
 ```
 
@@ -806,22 +806,22 @@ List<OrderDocument> found = couchbaseTemplate
     .all();
 ```
 
-Một số operations trả entity/null hoặc result khác tùy API; kiểm Javadoc thay vì copy signature 3.x. `Upsert`, `Insert` và `Replace` có **semantics khác nhau**, không đổi bừa để code compile.
+Return types (entity vs. null vs. result wrappers) vary across operations; inspect Javadoc instead of copying 3.x signatures. `Upsert`, `Insert`, and `Replace` have **distinct semantics**—never swap them casually just to satisfy the compiler.
 
-### 23.2. `CouchbaseTemplate` không phải Java SDK
+### 23.2. `CouchbaseTemplate` Is Not the Raw Java SDK
 
-Template biết entity class, converter và mappings. Raw `Collection` không tự chạy custom converters/auditing. Trong ứng dụng hybrid, phải test cùng JSON storage contract. Template `mutateInById` hiện hành chỉ tài liệu hóa các path mutations insert/upsert/replace/remove; không giả định SDK counter/array/lookup/XATTR có wrapper tương đương trong mọi Spring Data version.
+`Template` knows entity classes, converters, and mappings. Raw `Collection` calls do not run custom converters or auditing. In hybrid apps, test against the same JSON storage contract. Current `Template.mutateInById` documents path mutations (insert/upsert/replace/remove); never assume every SDK counter, array, lookup, or XATTR feature has a matching wrapper across all Spring Data versions.
 
-## 24. Repository `@Query` package và interfaces bị loại
+## 24. Repository `@Query` Package and Removed Interfaces
 
-Migration guide:
+Migration guide highlights:
 
-- `org.springframework.data.couchbase.core.query.Query` (annotation cũ) → `org.springframework.data.couchbase.repository.Query`.
-- `ReactiveCouchbaseSortingRepository` bị loại; cân nhắc `ReactiveSortingRepository` hoặc `ReactiveCouchbaseRepository`.
-- `CouchbasePagingAndSortingRepository` bị loại; cân nhắc `PagingAndSortingRepository` hoặc `CouchbaseRepository`.
-- `getCouchbaseOperations()` của repository không còn theo API cũ; inject `CouchbaseTemplate` hoặc `Cluster` qua adapter/service.
+- `org.springframework.data.couchbase.core.query.Query` (old annotation) → `org.springframework.data.couchbase.repository.Query`.
+- `ReactiveCouchbaseSortingRepository` removed; evaluate `ReactiveSortingRepository` or `ReactiveCouchbaseRepository`.
+- `CouchbasePagingAndSortingRepository` removed; evaluate `PagingAndSortingRepository` or `CouchbaseRepository`.
+- Repository `getCouchbaseOperations()` no longer matches the old API; inject `CouchbaseTemplate` or `Cluster` via adapters/services.
 
-### 24.1. Ví dụ hiện đại
+### 24.1. Modern Example
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -835,70 +835,70 @@ interface OrderRepository
 }
 ```
 
-Cú pháp `#{#n1ql.selectEntity}`/positional binds cần đối chiếu với **version và repository query contract cụ thể**; trong nhiều trường hợp chỉ cần derived method `findByState`. Nếu query custom, kiểm tenant scope, index, data type và `MISSING`/`NULL`.
+Verify `#{#n1ql.selectEntity}` and positional bindings against your **exact version and repository query contract**; in many cases a derived method `findByState` is sufficient. For custom queries, verify tenant scoping, indexes, types, and `MISSING`/`NULL`.
 
-### 24.2. Lưu ý Spring Data Commons
+### 24.2. Spring Data Commons Notes
 
-Interfaces CRUD/paging/sorting trong Spring Data Commons đã thay đổi giữa các release trains; thay `extends` mà không test paging/sorting có thể làm method không khả dụng hoặc query behavior khác. Đọc resolved Javadoc, không suy các method từ tên interface.
+CRUD, paging, and sorting interfaces in Spring Data Commons changed across release trains; swapping `extends` without testing paging/sorting can drop methods or alter query behavior. Read the resolved Javadoc rather than guessing methods from interface names.
 
-## 25. Automatic index annotations cũ không nên copy
+## 25. Legacy Automatic Index Annotations Should Not Be Copied
 
-Spring Data migration ghi index-management được thiết kế lại và loại các annotations:
+Spring Data migration guides note index management was redesigned and removed these annotations:
 
 - `@ViewIndexed`.
 - `@N1qlSecondaryIndexed`.
 - `@N1qlPrimaryIndexed`.
 
-Khi gặp chúng trong blog, đó là **dấu hiệu nguồn cũ**. Không tạo primary index trên production chỉ vì test thiếu index. Thiết kế GSI bằng DDL/index migration theo query thực tế, dùng `EXPLAIN` và kiểm build/readiness.
+Seeing them in a blog is a **clear sign of an older source**. Never create primary indexes in production just because a test lacked an index. Design GSIs via DDL/index migrations matching real queries, inspect `EXPLAIN`, and gate on build/readiness.
 
-### 25.1. “Đổi annotation” không đổi server artifact
+### 25.1. “Changing Annotations” Does Not Move Server Artifacts
 
-Một index cũ trên default collection không tự chuyển sang custom collection; một SQL++ query mới không tự có covering index. Cần di trú DDL, RBAC và query plan, không chỉ Java source.
+An old index on the default collection does not automatically cover a custom collection; a new SQL++ query does not automatically gain a covering index. Migrate DDL, RBAC, and query plans—not just Java source files.
 
-## 26. Auditing và lifecycle giữa các thế hệ
+## 26. Auditing and Lifecycle Across Generations
 
-Spring Data có `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`, callbacks và `AuditorAware`/`ReactiveAuditorAware`. Khi đổi repository/Template hoặc raw SDK path:
+Spring Data provides `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`, callbacks, and `AuditorAware`/`ReactiveAuditorAware`. When changing Repository, Template, or raw SDK paths:
 
-- Kiểm `@Version` và CAS.
-- Xác định creation/update detection.
-- Kiểm field JSON names qua `@Field`.
-- Kiểm callback nào thực sự được kích hoạt trên operation mới.
-- So sánh timestamps/actor sau update bằng raw JSON.
-- Không sửa created fields khi chỉ update entity.
-- Không tin raw SDK `mutateIn` tự chạy auditing hay Bean Validation.
+- Verify `@Version` and CAS.
+- Confirm new-entity vs. existing-entity detection.
+- Verify JSON field names via `@Field`.
+- Confirm which callbacks actually fire on the new operation.
+- Compare timestamps and actors in raw JSON after updates.
+- Ensure updates never overwrite creation fields.
+- Never assume raw SDK `mutateIn` triggers auditing or Bean Validation.
 
-Đặc biệt, nếu code SDK 2 cũ dùng `JsonDocument` raw, chuyển thành SDK 3 `collection.upsert(key, JsonObject)` **vẫn là raw SDK**, không biến nó thành Spring Data entity save.
+Specifically, migrating SDK 2 raw `JsonDocument` to SDK 3 `collection.upsert(key, JsonObject)` **remains raw SDK usage**—it does not magically turn into a Spring Data entity save.
 
-## 27. CAS, TTL và durability: dễ compile đúng nhưng sai dữ liệu
+## 27. CAS, TTL, and Durability: Easy to Compile, Easy to Corrupt Data
 
-| Hợp đồng cần giữ | Bẫy migration | Kiểm thử |
+| Contract to preserve | Migration trap | Verification |
 | --- | --- | --- |
-| Key/ID | ID trước nằm trong `JsonDocument`, giờ truyền riêng | Correct ID, key routing. |
-| CAS | Mất optimistic-locking khi đổi replace/save | Stale-write test, `@Version`. |
-| TTL/expiry | Overload time unit cũ vs `Duration`/options mới | Metadata expiry readback. |
-| Preserve expiry | Một update có thể đổi vòng đời document | Test `preserveExpiry(true)` theo SDK/server. |
-| Durability | Legacy `PersistTo`/`ReplicateTo` vs `DurabilityLevel` | Kiểm semantics/topology. |
-| Serializer | SDK document types vs transcoders | JSON types/content flags và entity mapping. |
-| Audit | Repository vs raw SDK path | Created/modified fields. |
-| Type hints | `_class`/`@TypeAlias`/package rename | Subtype materialization. |
-| GSI | Index/keyspace/field path khác | `EXPLAIN`, index state. |
-| Reactive | RxJava→Reactor resubscription | Idempotency và cancellation. |
+| Key/ID | ID used to sit inside `JsonDocument`; now passed separately | Accurate IDs and key routing. |
+| CAS | Dropping optimistic locking when swapping replace/save | Stale-write tests, `@Version`. |
+| TTL/expiry | Legacy time-unit overloads vs. `Duration`/options | Metadata expiry readbacks. |
+| Preserve expiry | Updates inadvertently resetting document lifetimes | Test `preserveExpiry(true)` per SDK/Server. |
+| Durability | Legacy `PersistTo`/`ReplicateTo` vs. `DurabilityLevel` | Verify topology and semantics. |
+| Serializer | SDK document types vs. transcoders | JSON types, content flags, entity mapping. |
+| Auditing | Repository vs. raw SDK paths | Created/modified fields. |
+| Type hints | `_class`/`@TypeAlias`/package renames | Subtype materialization. |
+| GSI | Different indexes, keyspaces, and field paths | `EXPLAIN`, index states. |
+| Reactive | RxJava → Reactor resubscription | Idempotency and cancellation. |
 
-### 27.1. Durability không phải thay enum đơn giản
+### 27.1. Durability Is Not a Simple Enum Rename
 
-Legacy `PersistTo`/`ReplicateTo` và synchronous durability levels như `MAJORITY` hoặc `PERSIST_TO_MAJORITY` có semantics và requirements khác. Xem server compatibility, bucket type, replica/persistence behavior; **không** bỏ durability để test xanh.
+Legacy `PersistTo`/`ReplicateTo` and synchronous durability levels like `MAJORITY` or `PERSIST_TO_MAJORITY` differ in semantics and cluster requirements. Check server compatibility, bucket types, and replication/persistence behavior—**never** drop durability just to make tests pass.
 
-### 27.2. TTL là metadata toàn document
+### 27.2. TTL Is Document-Level Metadata
 
-JSON `expires_at` là application field, không phải server expiry. Không chuyển tự động nó thành `MutateInOptions.expiry(...)` mà không biết retention policy. Cũng không mặc định update một JSON path làm document tự “được gia hạn” TTL.
+A JSON field `expires_at` is an application field, not server expiration. Never convert it automatically into `MutateInOptions.expiry(...)` without confirming retention policies. Likewise, never assume updating a single JSON path automatically “renews” TTL.
 
-## 28. Tìm version thực tế trước khi quyết định “deprecated”
+## 28. Check Resolved Versions Before Calling Anything “Deprecated”
 
-Không nên lấy số version trong một comment, một bài blog hay POM parent do người khác dán làm chân lý. Cần biết **resolved dependency graph của ứng dụng**.
+Never treat version numbers in comments, blog posts, or someone else's parent POM as ground truth. Inspect the **resolved dependency graph of your application**.
 
-### 28.1. Maven: nhìn dependency management và dependency tree
+### 28.1. Maven: Inspect Dependency Management and Dependency Trees
 
-Các câu lệnh để **người học chạy trên dự án của họ** khi được phép:
+Commands for **learners to run in their own projects** when appropriate:
 
 ```bash
 mvn -q dependency:tree \
@@ -915,11 +915,11 @@ mvn -q dependency:tree \
 mvn help:effective-pom
 ```
 
-Kiểm scope, dependency management BOM, exclusions, plugins tạo source, runtime classpath và test classpath. Đừng chỉ `grep` trực tiếp `pom.xml`: Spring Boot parent/BOM hoặc multi-module project có thể quản lý version ở nơi khác.
+Check scopes, BOM dependency management, exclusions, codegen plugins, runtime classpaths, and test classpaths. Never just `grep` `pom.xml`: a Spring Boot parent/BOM or multi-module root may manage versions elsewhere.
 
-**Trong assignment này chỉ tạo bài học, không chạy các lệnh trên**. Chúng là ví dụ cho người học thực hiện ở workspace phù hợp.
+**In this assignment, only author the lesson without running the commands above.** They are examples for learners to execute in an appropriate workspace.
 
-### 28.2. Gradle: xác minh runtime classpath
+### 28.2. Gradle: Verify the Runtime Classpath
 
 ```bash
 ./gradlew dependencies \
@@ -934,27 +934,27 @@ Kiểm scope, dependency management BOM, exclusions, plugins tạo source, runti
   --configuration runtimeClasspath
 ```
 
-Tên `runtimeClasspath` có thể khác cho từng module hoặc custom configurations. Xem chính xác configuration tương ứng ứng dụng được build/deploy.
+Configuration names like `runtimeClasspath` can vary by module or custom configurations. Check the exact configuration packaged and deployed by your app.
 
-### 28.3. Vấn đề dependency conflict
+### 28.3. Dependency Conflict Symptoms
 
-Nếu một module dùng Spring Data Couchbase đời mới nhưng một thư viện khác kéo SDK 2, có thể gặp:
+If one module uses modern Spring Data Couchbase while another pulls in SDK 2, you can hit:
 
-- `NoSuchMethodError` hoặc `ClassNotFoundException` khi runtime.
-- Multiple versions của `core-io`/Reactor.
-- API compile khác với classpath triển khai.
-- Duplicate/shaded classes khó chẩn đoán.
-- Code demo xanh trong IDE nhưng fail ở service build.
+- `NoSuchMethodError` or `ClassNotFoundException` at runtime.
+- Multiple versions of `core-io` or Reactor.
+- Compile-time APIs differing from the deployed classpath.
+- Duplicate or shaded classes hard to diagnose.
+- Demos working in an IDE yet failing in service builds.
 
-Không thêm exclusions tùy ý để “hết warning” trước khi lập compatibility matrix. Spring Boot starter thường quản lý versions tương thích; nếu override, ghi rõ vì sao và kiểm thông báo support.
+Never add arbitrary exclusions just to silence warnings before building a compatibility matrix. Spring Boot starters manage compatible sets; if overriding, document why and verify vendor support notices.
 
-## 29. Xác định version của nguồn tài liệu
+## 29. Tagging Documentation Sources by Version
 
-Mỗi snippet cần đánh dấu các metadata:
+Tag every referenced snippet with metadata:
 
 ```yaml
 source_url: "https://docs.couchbase.com/java-sdk/..."
-source_date: "ngay-truy-cap-hoac-ngay-bai-viet"
+source_date: "access-date-or-article-date"
 sdk_family: "java-sdk"
 sdk_major: "2-or-3-or-unknown"
 spring_data_major: "3-or-4-or-5-or-6-or-unknown"
@@ -963,73 +963,73 @@ status: "legacy | supported | needs-verification"
 risk: "api-only | semantic | data-migration | security"
 ```
 
-Đây là **template ghi chú phân loại trong bài học**, không phải file metadata của module được phép sửa.
+This is a **classification template inside this lesson**, not a module metadata file to edit.
 
-### 29.1. Năm bước xác minh mạnh hơn một câu trả lời web
+### 29.1. Five Verification Steps Stronger Than Any Web Answer
 
-1. Đọc **URL versioned** của tài liệu SDK/Spring Data, không chỉ `current`.
-2. Xem ngày/release branch và ví dụ có imports đủ không.
-3. Xem Javadoc method signature của exact version.
-4. Xem dependency đã resolve (Build Tool/IDE).
-5. Viết compile test và integration/contract test trên cluster test.
+1. Read **versioned URLs** in SDK/Spring Data docs, not only `current`.
+2. Check publish dates, release branches, and whether imports are complete.
+3. Inspect the Javadoc signature for your exact resolved version.
+4. Inspect resolved dependencies in your build tool or IDE.
+5. Write compile tests plus integration/contract tests on a test cluster.
 
-Nếu lời khuyên từ blog mâu thuẫn với Javadoc đã resolve và release notes chính thức, ưu tiên Javadoc/release notes của version đang chạy.
+Whenever a blog contradicts your resolved Javadoc and official release notes, trust the Javadoc and release notes of your running version.
 
-### 29.2. Deprecated khác removed, unsupported khác incompatible
+### 29.2. Deprecated Differs From Removed; Unsupported Differs From Incompatible
 
-| Nhãn | Ý nghĩa | Hành động |
+| Label | Meaning | Action |
 | --- | --- | --- |
-| **Supported** | API có trong version hiện tại và được hỗ trợ | Test behavior theo use case. |
-| **Deprecated** | API còn tồn tại nhưng được khuyên thay | Lập kế hoạch migration, không xóa mù. |
-| **Removed** | API không còn trong target version | Refactor/migration bắt buộc. |
-| **Internal/Volatile** | Không có compatibility commitment tương tự public stable API | Tránh phụ thuộc hoặc pin version rất cẩn trọng. |
-| **Unsupported bridge** | Shim/migration kit không chính thức | Dùng tạm với code review/license/test. |
-| **Server feature unavailable** | Java method có nhưng cluster không hỗ trợ | Chọn default/fallback hoặc upgrade server. |
-| **Unknown** | Thiếu dependency/nguồn đáng tin | Không dán thẳng vào production. |
+| **Supported** | Present and supported in current version | Test behavior per use case. |
+| **Deprecated** | Still present, yet scheduled/advised for replacement | Plan migration; do not delete blindly. |
+| **Removed** | Absent in target version | Refactor/migration mandatory. |
+| **Internal/Volatile** | No public stability compatibility commitment | Avoid depending on it or pin carefully. |
+| **Unsupported bridge** | Unofficial shim or migration kit | Temporary only after code review, license check, and tests. |
+| **Server feature unavailable** | Java method exists, yet cluster lacks support | Use fallback/default or upgrade server. |
+| **Unknown** | Missing reliable version/source info | Never paste straight into production. |
 
-Một method “trông giống API cũ” nhưng vẫn tồn tại ở SDK 3 là **không nhất thiết deprecated**; ví dụ `Bucket` vẫn được dùng cho bucket, views và scope access.
+A method that “looks like an old API” yet remains in SDK 3 is **not automatically deprecated**; for example, `Bucket` is still used for buckets, views, and accessing scopes.
 
-## 30. Checklist phân loại nhanh một snippet cũ
+## 30. Quick Classification Checklist for Legacy Snippets
 
-Đặt một loạt câu hỏi ngắn:
+Ask a quick series of questions:
 
-| Câu hỏi | Nếu “có” |
+| Question | If “yes” |
 | --- | --- |
-| Có `JsonDocument`/`RawJsonDocument`? | Nghi SDK 2, đổi model sang result + transcoder. |
-| Có `DefaultCouchbaseEnvironment`? | Nghi SDK 2 config, xem `ClusterEnvironment`. |
-| Có `bucket.get/upsert(...)` thay vì `collection`? | Nghi SDK 2 KV, kiểm keyspace. |
-| Có `N1qlQuery.simple/parameterized`? | Nghi SDK 2 Query. |
-| Có `MutateInBuilder.execute()`? | Nghi SDK 2 Sub-document. |
-| Có `rx.Observable`/`rx.Single`? | Nghi SDK 2 reactive stack. |
-| Có `bucket.counter`? | Nghi SDK 2 binary counter semantics. |
-| Có `@ViewIndexed`/`@N1qlPrimaryIndexed`? | Nghi Spring Data 3-era automatic indexing. |
-| Có `couchbaseTemplate.save`? | Nghi Spring Data Template 3.x-style. |
-| Có `findByN1QL`/`queryN1QL`? | Nghi Spring Data Template 3.x-style. |
-| Có `ReactiveCouchbaseSortingRepository`? | Spring Data interface cũ. |
-| Có `org.springframework.data.couchbase.core.query.Query` annotation? | Spring Data 3-era import. |
-| Có XML Couchbase configuration? | Nghi Spring Data trước 4.x. |
-| Chỉ có `@Document` hoặc `Bucket`? | Chưa đủ kết luận. |
-| Chỉ có `JsonObject`? | Chưa đủ kết luận; kiểm import/context. |
-| Có `@Version`? | Không đủ kết luận, nhưng phải test CAS. |
+| Uses `JsonDocument`/`RawJsonDocument`? | Likely SDK 2; convert to result + transcoder model. |
+| Uses `DefaultCouchbaseEnvironment`? | Likely SDK 2 config; check `ClusterEnvironment`. |
+| Calls `bucket.get/upsert(...)` instead of `collection`? | Likely SDK 2 KV; verify keyspace. |
+| Uses `N1qlQuery.simple/parameterized`? | Likely SDK 2 Query. |
+| Calls `MutateInBuilder.execute()`? | Likely SDK 2 Sub-document. |
+| Uses `rx.Observable`/`rx.Single`? | Likely SDK 2 reactive stack. |
+| Calls `bucket.counter`? | Likely SDK 2 binary counter semantics. |
+| Has `@ViewIndexed`/`@N1qlPrimaryIndexed`? | Likely Spring Data 3-era automatic indexing. |
+| Calls `couchbaseTemplate.save`? | Likely Spring Data Template 3.x-style. |
+| Calls `findByN1QL`/`queryN1QL`? | Likely Spring Data Template 3.x-style. |
+| Extends `ReactiveCouchbaseSortingRepository`? | Legacy Spring Data interface. |
+| Uses `org.springframework.data.couchbase.core.query.Query` annotation? | Spring Data 3-era import. |
+| Uses XML Couchbase configuration? | Likely Spring Data pre-4.x. |
+| Only shows `@Document` or `Bucket`? | Insufficient evidence alone. |
+| Only shows `JsonObject`? | Insufficient evidence; check imports and context. |
+| Shows `@Version`? | Insufficient for version ID alone, yet must test CAS. |
 
-Đây là **heuristics**, không phải code scanner có thể tự sửa an toàn. Nên gắn **độ tin cậy** và yêu cầu xác minh thay vì một kết luận nhị phân từ grep.
+These are **heuristics**, not an automated refactoring rule. Assign a **confidence level** and verify explicitly rather than jumping to binary conclusions from a grep match.
 
-## 31. Case study: di trú order repository có cả SDK raw
+## 31. Case Study: Migrating an Order Repository Mixed With Raw SDK Calls
 
-Tình huống ban đầu:
+Starting state:
 
-- Spring Boot đời cũ, Spring Data Couchbase 3.x.
-- Java SDK 2.x với `JsonDocument` và `bucket.mutateIn` builder.
-- Entity có `@Field("customer_id")` import từ SDK.
-- Query theo View hoặc `findByN1QL`.
-- Một background worker dùng RxJava.
-- Production bucket chứa documents với `_class`, TTL và một số counters.
+- Older Spring Boot with Spring Data Couchbase 3.x.
+- Java SDK 2.x with `JsonDocument` and `bucket.mutateIn` builders.
+- Entity using `@Field("customer_id")` imported from the SDK.
+- Queries via Views or `findByN1QL`.
+- A background worker using RxJava.
+- Production bucket storing documents with `_class`, TTLs, and a few counters.
 
-Mục tiêu: Spring Data mới hơn và SDK 3 tương thích với server.
+Goal: modern Spring Data and SDK 3 compatible with the server.
 
-### 31.1. Inventory trước code change
+### 31.1. Inventory Before Touching Code
 
-Ghi lại:
+Document:
 
 ```text
 Framework: Spring Boot / Spring Data Couchbase / Commons
@@ -1044,40 +1044,40 @@ Security: RBAC, TLS, tenant boundaries
 Reliability: CAS, durability, timeout, idempotency
 ```
 
-Không thể đặt lịch đổi dependency chính xác nếu không biết cluster và data contract thực tế.
+You cannot schedule dependency swaps safely without knowing the live cluster capabilities and data contracts.
 
-### 31.2. Phân nhóm mức độ rủi ro
+### 31.2. Risk Classification
 
-**API-only refactor:** `JsonDocument` wrapper → `GetResult`, khi content/flags đúng và không đổi serializer semantics.
+**API-only refactor:** `JsonDocument` wrappers → `GetResult`, when content/flags match and serializer semantics stay intact.
 
-**Semantic migration:** `getFromReplica` → `getAnyReplica`/`getAllReplicas`, View → SQL++, Reactor retries, operation bootstrap/error.
+**Semantic migration:** `getFromReplica` → `getAnyReplica`/`getAllReplicas`, View → SQL++, Reactor retries, lazy bootstrap/errors.
 
-**Data migration:** bucket default → custom collection, `@Field` storage name change, custom converter representation, binary counter → JSON field.
+**Data migration:** default bucket → custom collection, `@Field` storage name changes, custom converter formats, binary counters → JSON fields.
 
 **Security/operations migration:** RBAC, TLS, index management, durability, observability.
 
-Chỉ xử lý “API-only” bằng compiler/compiler-assisted refactoring. Các nhóm khác cần test dữ liệu/infra và rollout.
+Only “API-only” changes can rely heavily on compiler-assisted refactoring. The other categories need data/infra tests and staged rollouts.
 
-### 31.3. Đừng đổi mọi thứ một lúc
+### 31.3. Do Not Change Everything at Once
 
-Một thứ tự triển khai giảm rủi ro:
+A risk-reducing order:
 
-1. Chốt compatibility matrix và target versions được hỗ trợ.
-2. Tạo integration tests với old data fixture và API hiện tại.
-3. Chuẩn hóa domain/persistence adapter, tách raw SDK khỏi business logic.
-4. Tạo schema migration có version/CAS cho storage thay đổi.
-5. Nâng Spring Data/SDK dưới dependency management phù hợp.
-6. Chuyển import/methods/template/repository/reactive code.
-7. Chuyển DDL/keyspace và quan sát query plans.
-8. Test transaction/TTL/durability/error/idempotency.
-9. Canary deploy, theo dõi metrics, rollback theo policy.
-10. Xóa legacy compatibility adapter sau khi dữ liệu và clients đã chuyển xong.
+1. Lock the compatibility matrix and supported target versions.
+2. Write integration tests against old data fixtures and current APIs.
+3. Normalize domain/persistence adapters, isolating raw SDK calls from business logic.
+4. Build versioned/CAS schema migrations for any storage changes.
+5. Upgrade Spring Data and SDK under proper dependency management.
+6. Migrate imports, methods, Templates, Repositories, and reactive pipelines.
+7. Update DDL/keyspaces and inspect query plans.
+8. Test transactions, TTL, durability, errors, and idempotency.
+9. Canary deploy, monitor metrics, and keep policy-aligned rollback ready.
+10. Remove legacy compatibility adapters only after data and clients finish transitioning.
 
-## 32. Code migration không phải data migration
+## 32. Code Migration Is Not Data Migration
 
-Đây là điều dễ bị bỏ qua nhất.
+This is the easiest point to overlook.
 
-### 32.1. Một dữ liệu cũ vẫn tồn tại sau SDK upgrade
+### 32.1. Old Data Survives an SDK Upgrade
 
 ```json
 {
@@ -1088,7 +1088,7 @@ Một thứ tự triển khai giảm rủi ro:
 }
 ```
 
-SDK 3 có thể đọc raw JSON này như cũ, nhưng Spring Data entity mới có thể mong:
+SDK 3 can read this raw JSON as before, yet the new Spring Data entity might expect:
 
 ```json
 {
@@ -1103,57 +1103,57 @@ SDK 3 có thể đọc raw JSON này như cũ, nhưng Spring Data entity mới c
 }
 ```
 
-**Không** khẳng định hai documents tương đương nếu chưa xác định timezone/precision, converter tiền và type hint; ví dụ chỉ cho thấy storage representation **có thể** đổi.
+**Never** claim two documents are equivalent without verifying timezone/precision, monetary converters, and type hints; the example shows how storage representations **can** shift.
 
-### 32.2. Quy trình an toàn khi schema đổi
+### 32.2. Safe Workflow When Schemas Change
 
-1. Xác định authoritative representation cho mỗi field.
-2. Tạo fixtures cho từng schema version, null/missing và corrupt cases.
-3. Viết reader hỗ trợ V1/V2 trong giai đoạn chuyển tiếp.
-4. Chuyển dữ liệu theo batch có CAS/transaction khi cần.
-5. Cập nhật `schema_version` cùng các fields trong một mutation atomic nếu cùng document.
-6. Dual-read/compare, metrics và reconciliation.
-7. Đổi writer sang V2 sau khi readers an toàn.
-8. Xây/chuyển indexes và xác minh query path.
-9. Kiểm rollback: writer mới có làm old reader mất khả năng đọc không?
-10. Ngừng fallback V1 khi tỷ lệ old documents gần 0 và đã phê duyệt.
+1. Define the authoritative representation for each field.
+2. Build fixtures for every schema version, null/missing fields, and corrupt cases.
+3. Implement readers supporting V1/V2 during transition.
+4. Migrate data in batches with CAS or transactions as needed.
+5. Update `schema_version` atomically alongside fields inside the same document mutation.
+6. Run dual-reads/comparisons, metrics, and reconciliation.
+7. Switch writers to V2 once readers are proven safe.
+8. Build/switch indexes and verify query paths.
+9. Test rollback: do new writes break old readers?
+10. Retire V1 fallbacks only when legacy docs approach zero and sign-off is granted.
 
-### 32.3. CAS giúp an toàn nhưng không chữa converter sai
+### 32.3. CAS Protects Concurrency, Not Broken Converters
 
-Nếu migration đọc entity bằng converter mới sai giá trị, CAS chỉ đảm bảo write không ghi đè concurrent writer — **không** đảm bảo transformed data đúng. Cần raw JSON fixtures và semantic assertions.
+If migration reads an entity through a buggy new converter, CAS only stops overwriting concurrent writers—it **does not** fix wrong transformed data. Use raw JSON fixtures and semantic assertions.
 
-## 33. Contract test: Spring Data và Java SDK phải cùng nhìn một document
+## 33. Contract Test: Spring Data and Java SDK Must See the Same Document
 
-Một test tích hợp có thể thực hiện:
+An integration test should verify:
 
-1. Repository save `OrderDocument` có `@Id`, `@Field`, `@Version`, auditing.
-2. SDK `Collection.get(id).contentAsObject()` đọc raw body, kiểm `_class`/alias, field names và types.
-3. SDK `lookupIn` đọc nested fields, nhận CAS.
-4. SDK `mutateIn` sửa một field cùng audit fields với CAS.
-5. Repository `findById` đọc lại entity.
-6. SQL++ query xác minh field path/index.
-7. Repository `save(staleEntity)` bị optimistic locking khi `@Version` hoạt động.
-8. Kiểm expiry/durability policy và index visibility.
-9. Kiểm reactive counterpart với `StepVerifier`.
-10. Kiểm secret không bị log khi query/mapping lỗi.
+1. Repository saves `OrderDocument` with `@Id`, `@Field`, `@Version`, and auditing.
+2. SDK `Collection.get(id).contentAsObject()` reads raw JSON and checks `_class`/alias, field names, and types.
+3. SDK `lookupIn` reads nested fields and retrieves CAS.
+4. SDK `mutateIn` updates a field plus audit fields with CAS.
+5. Repository `findById` reloads the entity.
+6. SQL++ queries verify field paths and indexes.
+7. Repository `save(staleEntity)` fails with optimistic locking when `@Version` works.
+8. Verify expiry/durability policies and index visibility.
+9. Test the reactive counterpart with `StepVerifier`.
+10. Verify secrets are never logged on query or mapping failures.
 
-Không chỉ assert `upsert` trả success: code mới có thể ghi sai field path và query/repository không thấy.
+Never assert only `upsert` returning success: new code can write to the wrong field path and become invisible to queries and repositories.
 
-### 33.1. JSON type hints có thể phá migration âm thầm
+### 33.1. JSON Type Hints Can Silently Break Migrations
 
-`_class` có thể lưu tên class đầy đủ; đổi package/class có thể khiến reader cũ không materialize đúng. `@TypeAlias` hoặc custom type key theo Spring Data configuration có thể giảm coupling, nhưng **không** tự sửa mọi document V1. Test subtype readback và xử lý alias migration.
+`_class` may store full class names; renaming packages or classes can prevent old readers from materializing entities. `@TypeAlias` or custom type keys in Spring Data reduce coupling, yet **do not** automatically rewrite V1 documents. Test subtype readbacks and migrate aliases explicitly.
 
-## 34. SQL++ keyspace và index migration
+## 34. SQL++ Keyspace and Index Migration
 
-### 34.1. Từ bucket-level query sang scope/collection
+### 34.1. From Bucket-Level Queries to Scope/Collection
 
-Legacy query có thể dùng:
+Legacy query might look like:
 
 ```sql
 SELECT * FROM `shop` WHERE type = "order";
 ```
 
-Với custom collection, new keyspace có thể là:
+With a custom collection, the new keyspace query becomes:
 
 ```sql
 SELECT META(o).id, o.state
@@ -1161,163 +1161,163 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.state = "READY";
 ```
 
-**Đây là thay đổi data/routing**, không chỉ syntax. Indexes ở default collection không tự index dữ liệu trong custom collection; collection mới có thể rỗng.
+**This is a data/routing change**, not merely syntax. Indexes on the default collection do not index documents inside a custom collection; the new collection may start empty.
 
-### 34.2. Query index nên được quản lý qua migration
+### 34.2. Manage Query Indexes Through Migrations
 
 ```sql
 CREATE INDEX ix_orders_state
 ON `shop`.`sales`.`orders`(state);
 ```
 
-Trong lab, kiểm `EXPLAIN` và index state. Production index DDL cần workflow phê duyệt, không để REST request tự tạo index khi SQL++ báo không tìm thấy.
+In a lab, check `EXPLAIN` and index states. Production index DDL needs formal approval workflows—never let REST endpoints auto-create indexes when SQL++ reports no index available.
 
-### 34.3. Đừng đánh đồng KV consistency với Query consistency
+### 34.3. Do Not Equate KV Consistency With Query Consistency
 
-KV get theo key không cần GSI; SQL++ dùng index có thể chưa thấy ngay mutation mới nếu scan consistency chưa đủ. Khi test read-after-write, dùng `QueryScanConsistency.REQUEST_PLUS` hoặc mutation-state strategy phù hợp và ghi nhận latency. Không đổ lỗi converter khi thực tế là GSI lag, cũng không đổ lỗi GSI khi raw JSON field bị ghi sai.
+KV `get` by key does not need a GSI; SQL++ using an index may not immediately see fresh mutations under weaker scan consistency. When testing read-after-write, use `QueryScanConsistency.REQUEST_PLUS` or mutation-state tokens and record latency. Never blame converters for GSI lag, and never blame GSI when raw JSON fields were written under the wrong names.
 
-## 35. Error handling thay đổi: từ legacy result code sang exception + context
+## 35. Error Handling Shifts: From Legacy Result Codes to Exceptions + Context
 
-SDK 3 dùng typed `CouchbaseException`, `ErrorContext` và proactive retry. Migration không chỉ sửa catch class:
+SDK 3 uses typed `CouchbaseException`, `ErrorContext`, and proactive retries. Migration requires more than swapping catch blocks:
 
-- `DocumentNotFoundException` có thể là trạng thái domain, không phải transient.
-- `CasMismatchException` cần reload/revalidate, không retry cùng CAS.
-- `AmbiguousTimeoutException` trên increment/append cần reconcile, không resend mù.
-- `UnambiguousTimeoutException` có thể retry theo operation safety/deadline.
-- `PathMismatch`/`ParsingFailure` cần sửa schema/query.
-- SDK có thể đã retry trước khi đến application.
-- `ErrorContext` có thể chứa document key/SQL statement; không log raw.
+- `DocumentNotFoundException` may be a domain state rather than a transient error.
+- `CasMismatchException` requires reloading and revalidating—never retrying the same stale CAS.
+- `AmbiguousTimeoutException` on increments or appends requires reconciliation, never blind resends.
+- `UnambiguousTimeoutException` may retry depending on operation idempotency and deadlines.
+- `PathMismatch`/`ParsingFailure` requires fixing schemas or queries.
+- The SDK may have already retried internally before reaching app code.
+- `ErrorContext` may contain document keys or SQL statements; never log it raw.
 
-### 35.1. Đừng dùng `catch (Exception e) { retry(); }` để “hợp SDK 3”
+### 35.1. Never Use `catch (Exception e) { retry(); }` to “Become SDK 3 Compatible”
 
-Một lỗi compiler do API cũ không được giải quyết bằng retry runtime. Ngược lại, khi chuyển từ RxJava sang Reactor, một `retryWhen` mới được thêm bừa có thể tạo double side effect nếu mutation đã commit nhưng response mất.
+Compiler errors from legacy APIs are never solved by runtime retries. Conversely, when moving from RxJava to Reactor, adding a careless `retryWhen` can cause double side effects if a mutation committed before the response dropped.
 
-### 35.2. Tracing/metrics thay đổi theo generation
+### 35.2. Tracing and Metrics Differ Across Generations
 
-SDK 2 có các integrations khác SDK 3. `EventBus`, logger, Micrometer/OpenTelemetry modules và tracing thresholds phải đọc theo đúng SDK version. Không giả định mọi `OpenTracing` hoặc metrics class đời cũ còn dùng nguyên được. Đo p95/p99, retry count, exceptions theo category nhưng tránh document IDs/high-cardinality labels.
+SDK 2 integrations differ from SDK 3. Read `EventBus`, loggers, Micrometer/OpenTelemetry modules, and tracing thresholds for your exact SDK version. Never assume legacy `OpenTracing` or metric classes work unchanged. Track p95/p99 latency, retry counts, and categorized exceptions while avoiding document IDs and high-cardinality labels.
 
-## 36. Những anti-pattern khi dùng tài liệu cũ
+## 36. Anti-Patterns When Reading Legacy Docs
 
-### 36.1. Copy import và ép dependency để code cũ compile
+### 36.1. Copying Imports and Forcing Dependencies to Make Old Code Compile
 
 ```text
-Snippet yêu cầu JsonDocument.
-Project hiện tại dùng Spring Data 6.x / SDK 3.x.
-Developer ép java-client:2.x vào classpath.
+Snippet expects JsonDocument.
+Current project runs Spring Data 6.x / SDK 3.x.
+Developer forces java-client:2.x onto classpath.
 => Dependency conflict, runtime API mismatch.
 ```
 
-Giải pháp là **migrate source code theo target stack**, không đưa SDK 2 quay lại dependency graph chỉ để dùng `JsonDocument`.
+The fix is **migrating source code to match the target stack**, not dragging SDK 2 back onto the classpath just for `JsonDocument`.
 
-### 36.2. Đổi `bucket.get` thành `collection.get` nhưng chọn sai collection
+### 36.2. Changing `bucket.get` to `collection.get` on the Wrong Collection
 
 ```text
 Old: bucket="shop", default collection
 New: bucket="shop", scope="sales", collection="orders"
 ```
 
-Nếu chưa copy data, `DocumentNotFoundException` là hành vi đúng vì keyspace đã đổi. Không tự thêm retry cho tới khi “document xuất hiện”; thực hiện data migration hoặc giữ default collection theo kế hoạch.
+If data hasn't been copied yet, `DocumentNotFoundException` is expected because the keyspace changed. Never add retries hoping “the document shows up”; migrate the data or keep pointing at the default collection per plan.
 
-### 36.3. Bỏ `JsonDocument` nhưng làm mất CAS
+### 36.3. Dropping `JsonDocument` While Losing CAS
 
 ```java
-// Sai nếu read-modify-write cần optimistic locking:
+// Wrong if read-modify-write requires optimistic locking:
 GetResult old = orders.get(id);
 JsonObject state = old.contentAsObject();
 state.put("status", "SHIPPED");
-orders.upsert(id, state); // Có thể ghi đè concurrent writer.
+orders.upsert(id, state); // Can overwrite concurrent writers.
 ```
 
-Nếu business phụ thuộc snapshot, dùng `replace(id, content, options.cas(old.cas()))` hoặc equivalent trong Spring Data `@Version`, có retry sau revalidation.
+When business logic depends on the read snapshot, use `replace(id, content, options.cas(old.cas()))` or Spring Data `@Version`, retrying with full revalidation.
 
-### 36.4. Xem `JsonObject` của SDK và entity converter là một
+### 36.4. Confusing SDK `JsonObject` With Entity Converters
 
-`JsonObject` chỉ phản ánh JSON của SDK; nó không biết mọi `@Field`, `@TypeAlias`, custom conversions hoặc auditing của Spring. Một patch ghi `customerId` có thể tồn tại song song với `customer_id` và repository đọc sai.
+`JsonObject` reflects only raw SDK JSON; it knows nothing of Spring `@Field`, `@TypeAlias`, custom conversions, or auditing. A raw patch writing `customerId` alongside `customer_id` leaves repositories reading the wrong field.
 
-### 36.5. Đổi RxJava `retry` sang Reactor `retryWhen` cho write
+### 36.5. Swapping RxJava `retry` for Reactor `retryWhen` on Writes
 
-Reactor resubscribe upstream; nếu server đã commit một `increment`/`arrayAppend` nhưng client nhận ambiguous timeout, có thể tạo side effects kép. Có operation ID, CAS và reconciliation thay vì generic retry.
+Reactor resubscribes upstream; if the server already committed an `increment` or `arrayAppend` yet the client hit an ambiguous timeout, resubscribing causes duplicate side effects. Use operation IDs, CAS, and reconciliation instead of generic retries.
 
-### 36.6. Bỏ View nhưng không tạo SQL++ index
+### 36.6. Dropping Views Without Creating SQL++ Indexes
 
-Repository `findByView` cũ bị loại; thay bằng `findByQuery` mà quên GSI và query consistency sẽ dẫn đến planning failures hoặc full scan. Cần DDL/readiness/performance tests.
+Removing legacy Repository `findByView` and switching to `findByQuery` without creating GSIs and verifying scan consistency leads to query planning failures or full scans. Test DDL, readiness, and performance.
 
-### 36.7. Chuyển `@Id`, `@Field` nhưng làm đổi schema
+### 36.7. Migrating `@Id`/`@Field` While Silently Changing the Schema
 
-Auto-import sai class hoặc quên field aliases có thể ghi JSON path khác. Phải kiểm raw JSON sau repository save và SQL++ queries dùng đúng field names.
+Wrong auto-imports or dropped field aliases write different JSON paths. Inspect raw JSON after repository saves and verify SQL++ queries target the exact field names.
 
-### 36.8. Dùng `@Version` như schema version
+### 36.8. Using `@Version` as Schema Version
 
-CAS là opaque concurrency token; `schema_version` trong JSON là application field do bạn quản lý. Không thay cả hai bằng một trường `version` duy nhất khi migration.
+CAS is an opaque concurrency token; `schema_version` in JSON is an application-managed field. Never collapse both into a single `version` field during migration.
 
-### 36.9. Đồng nhất Index/Query API trên các SDK minors
+### 36.9. Assuming Index/Query APIs Match Across SDK Minor Releases
 
-Một Java SDK 3.1, 3.7 và 3.13 có thể khác feature availability; Spring Data 4.0, 5.5 và 6.2 cũng không phải cùng API. Chọn Javadoc **exact version**, không copy `current` mà không kiểm.
+Java SDK 3.1, 3.7, and 3.13 differ in feature availability; Spring Data 4.0, 5.5, and 6.2 differ in APIs too. Read Javadoc for your **exact version** rather than copying `current` blindly.
 
-### 36.10. Tạo database client per request
+### 36.10. Creating Database Clients per Request
 
-SDK 3 `Cluster`/`ClusterEnvironment` nên có lifecycle dài, Spring có shared beans. Không tạo `Cluster.connect`/`disconnect` cho mỗi HTTP request để thay cũ. Điều này phá connection pooling, tăng latency và overhead.
+SDK 3 `Cluster` and `ClusterEnvironment` are long-lived resources, managed as shared beans in Spring. Never call `Cluster.connect`/`disconnect` per HTTP request while porting old code—that destroys connection pooling and spikes latency and overhead.
 
-## 37. Bộ integration tests bắt buộc khi migration
+## 37. Mandatory Integration Test Suite During Migration
 
-Tối thiểu, dùng test cluster với server version mục tiêu, keyspaces riêng, các schema fixtures lịch sử, Spring Boot/Data/SDK versions đã resolve.
+At minimum, run against a test cluster matching target server version, dedicated keyspaces, historical schema fixtures, and resolved Spring Boot/Data/SDK versions.
 
-| Case | Dữ liệu/operation | Kỳ vọng |
+| Case | Data/Operation | Expectation |
 | --- | --- | --- |
-| SDK KV | Insert/get/upsert/replace/remove | Key/content/CAS/result đúng. |
-| Keyspace | Default và custom collection | Không đọc nhầm giữa namespaces. |
-| Mapping | `@Id`/`@Field`/`@TypeAlias` | Raw JSON và entity roundtrip khớp. |
-| Custom converter | Money, enums, timestamps | Type/precision/timezone không đổi. |
-| CAS | Two writers race | Stale overwrite bị từ chối. |
-| TTL | Create/update/preserve expiry | Retention không bị thay ngoài policy. |
-| Durability | KV write với yêu cầu rõ | Đáp ứng hoặc trả lỗi đúng, không downgrade. |
-| Sub-document | Multi-spec mutation | Một spec lỗi không commit một phần. |
-| Sub-document | Raw SDK vs Template | Path/metadata/audit tương thích. |
-| SQL++ | Named parameters và WHERE | Query đúng rows, không interpolation. |
-| GSI | Keyspace/index sau migration | `EXPLAIN` có plan phù hợp. |
-| Query consistency | KV write rồi SQL++ read | Tôn trọng scan consistency. |
-| Repository | Derived query + custom `@Query` | Find/count/paging/sorting đúng. |
-| View migration | View output vs SQL++ | Số rows/filter/sort/aggregations khớp. |
-| Reactive | Completion/error/cancellation | `Mono`/`Flux` không block/hang. |
-| Reactive retry | Ambiguous write | Không double increment/append. |
-| Spring auditing | Create/update | Created/modified fields đúng. |
-| Spring error translation | SDK failure vs repository failure | Typed causes/errors phù hợp. |
-| Missing/NULL | JSON schema cũ | Mapping, query/filter không sai. |
-| Security | RBAC restricted user | Chỉ operation được cấp quyền chạy. |
-| Config | TLS/timeout/bootstrap | Readiness/health chính xác. |
-| Index deployment | Not ready/index missing | Không query fail vĩnh viễn khi deploy thành công. |
-| Rollback | Old reader + new writer compatibility | Có hoặc không theo kế hoạch công khai. |
-| Data migration | V1→V2 batch/CAS | Không mất field, không ghi đè changes. |
+| SDK KV | Insert/get/upsert/replace/remove | Key, content, CAS, and results accurate. |
+| Keyspace | Default vs. custom collection | Never reads/writes across namespaces by mistake. |
+| Mapping | `@Id`/`@Field`/`@TypeAlias` | Raw JSON and entity round-trips align. |
+| Custom converter | Money, enums, timestamps | Types, precision, and timezones preserved. |
+| CAS | Two racing writers | Stale overwrite rejected. |
+| TTL | Create/update/preserve expiry | Retention never shifts outside policy. |
+| Durability | KV writes with explicit requirement | Honored or errors cleanly; never silently downgraded. |
+| Sub-document | Multi-spec mutations | One failing spec never commits partially. |
+| Sub-document | Raw SDK vs. Template | Paths, metadata, and auditing compatible. |
+| SQL++ | Named parameters and `WHERE` | Returns exact rows without string interpolation. |
+| GSI | Keyspace/indexes post-migration | `EXPLAIN` shows expected plan. |
+| Query consistency | KV write then SQL++ read | Honors scan consistency. |
+| Repository | Derived queries + custom `@Query` | Find, count, paging, and sorting accurate. |
+| View migration | View output vs. SQL++ | Row counts, filters, sorting, and aggregations match. |
+| Reactive | Completion/error/cancellation | `Mono`/`Flux` never blocks or hangs. |
+| Reactive retry | Ambiguous write | Zero duplicate increments/appends. |
+| Spring auditing | Create/update | Created/modified fields populated accurately. |
+| Spring error translation | SDK failure vs. repository failure | Typed causes/errors preserved. |
+| Missing/NULL | Legacy JSON schemas | Mapping, queries, and filters behave accurately. |
+| Security | RBAC-restricted user | Only permitted operations succeed. |
+| Config | TLS/timeouts/bootstrap | Accurate readiness and health reporting. |
+| Index deployment | Not ready / missing index | Zero permanent query failures on rollout. |
+| Rollback | Old reader + new writer compatibility | Verified or explicitly gated per plan. |
+| Data migration | V1→V2 batch/CAS | Zero dropped fields or overwritten updates. |
 
-### 37.1. Kiểm thử nào cần Couchbase thật?
+### 37.1. Which Tests Require Real Couchbase?
 
-Mock `Cluster`, repository hoặc `Collection` giúp kiểm service mapping/branching nhưng **không** chứng minh:
+Mocking `Cluster`, repositories, or `Collection` tests service branching yet **never proves**:
 
-- JSON field path và type hint được server lưu như mong muốn.
-- CAS thật sự chống concurrent lost updates.
-- TTL/expiry/durability semantics.
-- GSI/index/query consistency.
-- Scope/collection routing và RBAC.
+- JSON field paths and type hints serialize as expected.
+- CAS actually stops concurrent lost updates.
+- Real TTL, expiry, and durability semantics.
+- GSI, indexes, and query scan consistency.
+- Scope/collection routing and RBAC enforcement.
 - Sub-document mutation atomicity.
 
-Cần integration test với Couchbase Server phù hợp. Không chạy destructive integration tests trên production.
+Run integration tests against an appropriate Couchbase Server. Never run destructive integration tests against production.
 
-### 37.2. Những gì cần lưu trong test reports
+### 37.2. What to Archive in Test Reports
 
-- Server version, keyspace và topology.
-- Spring Boot/Data/Commons + SDK resolved versions.
+- Server version, keyspace, and topology.
+- Resolved Spring Boot, Data, Commons, and SDK versions.
 - JDK version.
-- Feature flags/configuration.
-- Source fixture schema version.
-- Result của raw JSON + entity roundtrip.
-- Query plan và perf metrics.
-- Các lỗi known/ambiguous được phân loại.
+- Feature flags and configuration.
+- Source fixture schema versions.
+- Raw JSON + entity round-trip results.
+- Query plans and performance metrics.
+- Classified known/ambiguous failure outcomes.
 
-Không log secrets, raw customer data hoặc connection strings có credential trong artifact kiểm thử.
+Never log secrets, raw customer data, or credentialed connection strings in test artifacts.
 
-## 38. Ví dụ test contract: entity → SDK → repository
+## 38. Contract Test Example: Entity → SDK → Repository
 
-Một entity mẫu cho target Spring Data:
+Sample target Spring Data entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -1344,21 +1344,21 @@ public class OrderDocument {
 }
 ```
 
-Quy trình test (pseudocode dùng API thật):
+Test flow (pseudocode using real APIs):
 
 ```java
-// 1. Repository path lưu entity target.
+// 1. Repository path saves target entity.
 OrderDocument order = new OrderDocument();
-// Set ID, customerId và state trong fixture test.
+// Set ID, customerId, and state in test fixture.
 OrderDocument saved = repository.save(order);
 
-// 2. SDK raw read và assert field name thực tế.
+// 2. SDK raw read asserting actual JSON field names.
 JsonObject raw = orders.get(saved.getId())
     .contentAsObject();
 assert "customer::42".equals(
     raw.getString("customer_id"));
 
-// 3. SDK patch với CAS (sử dụng snapshot mới nếu cần).
+// 3. SDK patch with CAS (fetch fresh snapshot if needed).
 GetResult snapshot = orders.get(saved.getId());
 
 orders.mutateIn(
@@ -1370,7 +1370,7 @@ orders.mutateIn(
         .cas(snapshot.cas())
 );
 
-// 4. Repository đọc lại và assert entity được materialize.
+// 4. Repository reloads and asserts entity materialization.
 OrderDocument actual = repository
     .findById(saved.getId())
     .orElseThrow();
@@ -1378,237 +1378,237 @@ OrderDocument actual = repository
 assert "SHIPPED".equals(actual.getState());
 ```
 
-**Cảnh báo:** Đoạn này là skeleton có constructors/accessors/beans/fixture được cung cấp từ test setup, không phải class độc lập compile-ready. Nó kiểm **storage interoperability**, không tự khẳng định callbacks/auditing được raw SDK gọi. Nếu yêu cầu auditing, bổ sung `modified_at_ms`/`modified_by` trong cùng mutation hoặc giữ entity path.
+**Warning:** this skeleton assumes constructors, accessors, beans, and fixtures from test setup and is not a standalone compilable class. It verifies **storage interoperability**, not that raw SDK calls invoke Spring callbacks or auditing. When auditing is required, update `modified_at_ms`/`modified_by` in the same mutation or route writes through entity paths.
 
-### 38.1. Test stale entity
+### 38.1. Testing Stale Entities
 
-1. Repository đọc entity A và giữ `@Version`.
-2. SDK raw sửa state với CAS mới.
-3. Repository `save(A)` bằng version cũ.
-4. Kỳ vọng optimistic lock failure hoặc behavior đúng contract.
-5. Đọc lại raw document, chứng minh SDK change không bị ghi đè.
+1. Repository reads entity A and captures `@Version`.
+2. Raw SDK updates `state` yielding a new CAS.
+3. Repository calls `save(A)` with the stale version.
+4. Expect an optimistic locking failure or contract-defined handling.
+5. Read raw JSON again and prove the SDK change was not overwritten.
 
-### 38.2. Test Query consistency
+### 38.2. Testing Query Consistency
 
-Sau bước SDK update, query theo `state="SHIPPED"`. Nếu Query service/GSI chưa thấy ngay, thử `REQUEST_PLUS` trong test đọc sau ghi. Đừng nhầm trường hợp này với mapping sai.
+After the SDK update, query for `state="SHIPPED"`. If Query Service/GSI does not see it immediately, pass `REQUEST_PLUS` in read-after-write tests. Never confuse GSI scan lag with broken entity mapping.
 
-## 39. Kế hoạch di trú theo pha có thể rollback
+## 39. Phased Migration Plan With Rollback Readiness
 
-Một lộ trình gợi ý, đặc biệt khi có nhiều services cùng đọc một collection:
+A recommended roadmap, especially when multiple services share a collection:
 
-### Pha A — Inventory và baseline
+### Phase A — Inventory and Baseline
 
-- Liệt kê build/dependency/runtime versions của từng service.
-- Liệt kê mọi snippet/API legacy được sử dụng.
-- Ghi storage schema, keyspace, indexes, TTL/durability và field converter.
-- Chụp baseline metrics p50/p95/p99, errors, query plans, CPU và size.
-- Tạo fixtures V1/V2, test cases cho MISSING/NULL/wrong type.
+- List build, dependency, and runtime versions for every service.
+- List all legacy snippets and APIs in use.
+- Document storage schemas, keyspaces, indexes, TTL/durability, and field converters.
+- Capture p50/p95/p99 latencies, error rates, query plans, CPU, and sizes.
+- Build V1/V2 fixtures plus MISSING/NULL/mistyped edge cases.
 
-### Pha B — Compatibility adapters
+### Phase B — Compatibility Adapters
 
-- Tách domain khỏi `JsonDocument`/SDK-specific results.
-- Tạo persistence ports với method nghiệp vụ, ví dụ `loadOrder`, `markShipped`.
-- Giữ một adapter cho SDK legacy nếu còn cần, một adapter target theo dependency được phép.
-- Tránh trộn SDK 2 và SDK 3 trong **cùng classpath** để đỡ API/class conflicts.
-- Viết contract tests chạy với từng implementation theo phiên bản tương ứng.
+- Decouple domain logic from `JsonDocument` and SDK-specific result types.
+- Define persistence ports with domain methods like `loadOrder` and `markShipped`.
+- Keep one adapter for legacy SDK if still required, and one target adapter aligned with approved dependencies.
+- Avoid mixing SDK 2 and SDK 3 on the **same classpath** to prevent class/API clashes.
+- Write contract tests exercised against each implementation under its respective version.
 
-### Pha C — Storage + infrastructure readiness
+### Phase C — Storage and Infrastructure Readiness
 
-- Tạo target scope/collection và RBAC.
-- Thiết kế index migration/readiness gate.
-- Kiểm target server/SDK compatibility.
-- Nếu schema đổi, triển khai reader hỗ trợ cả version cũ/mới.
-- Chọn data-copy/backfill strategy có checkpoints và CAS.
-- Chọn chính sách dual-read/dual-write nếu thực sự cần, kèm reconciliation.
+- Provision target scopes/collections and RBAC.
+- Establish index migration and readiness gates.
+- Verify target server/SDK compatibility.
+- If schemas change, deploy readers supporting both old and new versions.
+- Choose a copy/backfill strategy with checkpoints and CAS.
+- Adopt dual-read/dual-write only if truly needed, paired with reconciliation.
 
-### Pha D — Refactor code & rollout
+### Phase D — Code Refactoring and Rollout
 
-- Đổi SDK APIs có test, không dùng search-and-replace mù.
-- Đổi Spring Data configuration, imports, repositories và Template.
-- Migrate RxJava pipelines, query names, options.
-- Chạy integration tests và fault injection.
-- Canary một phần traffic, đo error/perf/data divergence.
-- Kiểm operational observability và secret redaction.
+- Update SDK APIs with tests—never via blind search-and-replace.
+- Update Spring Data configs, imports, repositories, and Templates.
+- Migrate RxJava pipelines, query names, and options.
+- Run integration tests and fault injection.
+- Canary a slice of traffic, measuring errors, performance, and data divergence.
+- Verify operational observability and secret redaction.
 
-### Pha E — Finalize và cleanup
+### Phase E — Finalize and Clean Up
 
-- Chuyển writer/reader sang target contract khi đã chứng minh compatibility.
-- Rebuild/cut over indexes, gỡ Views/legacy paths đã ngừng sử dụng.
-- Ngừng dual writes và bỏ compatibility shims có review.
-- Xác minh không còn legacy runtime dependencies.
-- Lưu runbook rollback và thời điểm không thể rollback vì data format changed.
+- Switch writers and readers to the target contract once compatibility is proven.
+- Rebuild/cut over indexes and remove unused Views and legacy paths.
+- Retire dual-writes and review removing compatibility shims.
+- Confirm zero legacy runtime dependencies remain.
+- Archive rollback runbooks and record when data format changes close the rollback window.
 
-### 39.1. Thế nào là rollback thật?
+### 39.1. What Is Real Rollback?
 
-Rollback không chỉ là deploy lại jar cũ. Nếu ứng dụng mới đã ghi documents với `_class` alias khác, field names mới hoặc chuyển từ default collection sang custom collection, old binary có thể **không đọc được dữ liệu mới**. Rollback plan cần data compatibility hoặc forward-fix, không hứa rollback đơn giản.
+Rollback is not merely redeploying an old JAR. If the new app already wrote documents with a new `_class` alias, renamed fields, or moved from the default collection to a custom collection, the old binary may **fail to read new data**. Real rollback plans require data compatibility or forward-fix procedures rather than promising effortless reverts.
 
-## 40. Bài thực hành
+## 40. Hands-On Labs
 
-### Bài 1 — Nhận diện SDK 2 từ imports
+### Lab 1 — Identify SDK 2 From Imports
 
-Cho một snippet chứa `JsonDocument`, `DefaultCouchbaseEnvironment`, `rx.Single` và `bucket.query(N1qlQuery.simple(...))`. Phân loại từng dấu vết, nêu thay thế SDK 3 tương ứng.
+Given a snippet with `JsonDocument`, `DefaultCouchbaseEnvironment`, `rx.Single`, and `bucket.query(N1qlQuery.simple(...))`, classify each clue and name its SDK 3 replacement.
 
-### Bài 2 — Nhận diện không đủ chứng cứ
+### Lab 2 — Identify Insufficient Evidence
 
-Snippet chỉ có `@Document`, `Bucket` và `JsonObject`. Giải thích vì sao không thể kết luận chính xác phiên bản, những imports/dependencies cần xem thêm.
+A snippet contains only `@Document`, `Bucket`, and `JsonObject`. Explain why exact versions cannot be inferred and which imports/dependencies must be inspected next.
 
-### Bài 3 — KV document/result
+### Lab 3 — KV Document/Result
 
-Viết lại SDK 2 `bucket.upsert(JsonDocument)`/`bucket.get` thành SDK 3 `Collection.upsert/get`, assert JSON payload và CAS.
+Rewrite SDK 2 `bucket.upsert(JsonDocument)` / `bucket.get` into SDK 3 `Collection.upsert/get`, asserting JSON payload and CAS.
 
-### Bài 4 — Migrate keyspace có chủ đích
+### Lab 4 — Deliberate Keyspace Migration
 
-Dữ liệu cũ ở default collection. Tạo scope `sales`/collection `orders` trên test cluster; chứng minh việc đổi SDK handle không tự di chuyển documents. Thiết kế copy/migration và rollback.
+Legacy data sits in the default collection. Create scope `sales` / collection `orders` on a test cluster; demonstrate that switching the SDK handle does not move documents automatically. Design copy/migration and rollback steps.
 
-### Bài 5 — Environment và timeout
+### Lab 5 — Environment and Timeouts
 
-Đối chiếu `DefaultCouchbaseEnvironment.kvTimeout(milliseconds)` với `ClusterEnvironment.timeoutConfig(TimeoutConfig.kvTimeout(Duration))`. Test tổng deadline và không hard-code credentials.
+Map `DefaultCouchbaseEnvironment.kvTimeout(milliseconds)` to `ClusterEnvironment.timeoutConfig(TimeoutConfig.kvTimeout(Duration))`. Test overall deadlines without hardcoding credentials.
 
-### Bài 6 — Sub-document builder
+### Lab 6 — Sub-Document Builders
 
-Viết lại `bucket.mutateIn(key).upsert(...).execute()` thành `Collection.mutateIn` với `MutateInSpec` list. Kiểm atomicity và CAS; giải thích `storeSemantics(UPSERT)` khác path upsert.
+Rewrite `bucket.mutateIn(key).upsert(...).execute()` into `Collection.mutateIn` using a `MutateInSpec` list. Test atomicity and CAS; explain how `storeSemantics(UPSERT)` differs from path upsert.
 
-### Bài 7 — Binary vs JSON counter
+### Lab 7 — Binary vs. JSON Counters
 
-Phân biệt `Bucket.counter` cũ, `collection.binary().increment` mới và `MutateInSpec.increment("stats.views",1)`. Tạo hai fixture storage types rồi chứng minh không thể chuyển bừa.
+Distinguish legacy `Bucket.counter`, modern `collection.binary().increment`, and `MutateInSpec.increment("stats.views", 1)`. Build fixtures for both storage formats and show why they cannot be swapped blindly.
 
-### Bài 8 — SQL++ query wrapper
+### Lab 8 — SQL++ Query Wrappers
 
-Đổi `N1qlQuery.parameterized` và `N1qlQueryResult` thành `cluster.query`/`QueryOptions.parameters`/`QueryResult`. Test named params, syntax error và safe error logging.
+Convert `N1qlQuery.parameterized` and `N1qlQueryResult` to `cluster.query` / `QueryOptions.parameters` / `QueryResult`. Test named parameters, syntax errors, and safe error logging.
 
-### Bài 9 — Replica semantics
+### Lab 9 — Replica Semantics
 
-Migrate đoạn `getFromReplica(ReplicaMode.ALL)` sang `getAllReplicas`; giải thích tại sao `getAnyReplica` có thể thay đổi kết quả trong use case quorum/validation.
-
-### Bài 10 — RxJava → Reactor
-
-Chuyển một flow `Observable<LegacyOrder>` sang `Flux<Order>`. Test completion, error, cancellation, scheduling và không block trong WebFlux.
-
-### Bài 11 — Spring Data annotations
-
-Thay `com.couchbase.client.java.repository.annotation.Id/Field` bằng Spring Data imports. Test raw JSON field `customer_id`, `@Version` optimistic locking và entity roundtrip.
-
-### Bài 12 — Fluent Template
-
-Migrate `couchbaseTemplate.save` và `findByN1QL` sang `upsertById` và `findByQuery`. Kiểm insert/replace/upsert semantics, audit và converter.
-
-### Bài 13 — Repository `@Query`
-
-Migrate import `@Query` cũ, dùng derived query hoặc custom SQL++ với index theo field. Test pagination/sorting theo Spring Data Commons target.
-
-### Bài 14 — Views → SQL++
-
-Thiết kế một SQL++ query thay cho Spring Data `findByView`. So sánh filter, sorting, aggregation và index scan consistency; đo performance.
-
-### Bài 15 — Legacy Index annotations
-
-Tìm `@ViewIndexed`/`@N1qlPrimaryIndexed` trong một sample cũ. Thiết kế DDL migrations và readiness checks thay vì copy annotation.
-
-### Bài 16 — TTL/CAS/durability
-
-Tạo fixture với expiry và concurrent writers. Sau khi đổi SDK API, test CAS stale rejected, TTL preservation và requested durability.
-
-### Bài 17 — Converter/time/type hint
-
-Tạo V1 dùng `_class` là class name cũ, timestamp ISO và Money string; V2 dùng alias, epoch millis, object Money. Viết reader/migration có schema version và test equivalence.
-
-### Bài 18 — Reactive retry an toàn
-
-Dùng `StepVerifier` với read-only GET retry; chứng minh không áp generic retry cho `increment`/`arrayAppend` sau ambiguous timeout.
-
-### Bài 19 — Dependency graph
-
-Tạo một POM/Gradle sample có SDK 2 bị transitively kéo vào Spring Data mới; dùng dependency tree/insight để xác định và giải quyết qua compatible BOM thay vì override mù.
-
-### Bài 20 — Rollback rehearsal
-
-Deploy new reader/writer trên test cluster, migrate một batch dữ liệu rồi thử rollback old reader. Viết quy trình xử lý khi old binary không hiểu new fields/type aliases.
-
-## 41. Câu hỏi tự kiểm tra
-
-1. Vì sao không suy phiên bản Spring Data Couchbase chỉ từ tên “Couchbase 4”?
-2. Server version khác Java SDK version như thế nào?
-3. Vì sao Spring Boot BOM ảnh hưởng dependency đã resolve?
-4. Dấu hiệu nào nhận diện Java SDK 2 từ `JsonDocument`?
-5. `JsonObject` đổi package thế nào giữa SDK 2 và 3?
-6. Vì sao `@Document` không xác định chính xác Spring Data generation?
-7. KV API chuyển từ `Bucket` sang lớp nào trong SDK 3?
-8. `defaultCollection()` khác `scope(...).collection(...)` ra sao?
-9. Vì sao thay Collection handle không di chuyển documents?
-10. SDK 3 thay `JsonDocument` bằng kết quả nào với GET?
-11. `MutationResult` có cung cấp full document content không?
-12. Vì sao `RawJsonDocument` cần transcoder phù hợp?
-13. `RawStringTranscoder` và JSON transcoder khác nhau về storage type ra sao?
-14. `CouchbaseEnvironment` đổi thành lớp nào?
-15. `Duration` giúp gì khi thay timeout overload cũ?
-16. SDK 3 lazy bootstrap thay đổi nơi nhận lỗi thế nào?
-17. Vì sao `bucket(...)` không đủ làm readiness check?
-18. Legacy bucket password khác RBAC như thế nào?
-19. `MutateInBuilder.execute` mới được thay bằng API nào?
-20. `MutateInSpec.upsert` khác `StoreSemantics.UPSERT` ở đâu?
-21. Binary counter khác `MutateInSpec.increment` về storage ra sao?
-22. `N1qlQuery.simple` chuyển sang API nào?
-23. Vì sao Query service được gọi tại `Cluster` trong SDK 3?
-24. `QueryResult.rowsAsObject()` khác `N1qlQueryRow` ở đâu?
-25. Query errors được xử lý khác result `finalSuccess()` cũ như thế nào?
-26. SQL++ có nhất thiết là ngôn ngữ khác N1QL không?
-27. `readonly(true)` chỉ phù hợp với nhóm query nào?
-28. `getFromReplica` khác `getAnyReplica`/`getAllReplicas` thế nào?
-29. `rx.Observable` tương ứng kiểu Reactor nào?
-30. `rx.Single` và `Mono` có giống hệt empty/error semantics không?
-31. `CompletableFuture` khác reactive publisher như thế nào?
-32. Vì sao `Mono.retryWhen` có thể nguy hiểm với mutation non-idempotent?
-33. Spring Data 3.x → 4.x thay đổi underlying SDK thế nào?
-34. XML configuration có còn được dùng trong migration Spring Data 4.x không?
-35. `@Id`/`@Field` cần chuyển import nào?
-36. `@Document` import có đổi trong migration 3.x → 4.x không?
-37. Spring Data Template `save` được chuyển sang fluent method nào?
-38. `findByN1QL` chuyển thành gì?
-39. `queryN1QL` có được thay bằng method Template cùng tên không?
-40. Spring Data `@Query` đổi package ra sao?
-41. `ReactiveCouchbaseSortingRepository` nên thay theo hướng nào?
-42. Vì sao repository View support bị bỏ không đồng nghĩa SDK View API bị bỏ?
-43. `@ViewIndexed`/`@N1qlPrimaryIndexed` nói gì về tuổi của snippet?
-44. Vì sao phải tạo GSI/index migrations riêng?
-45. `@Version` tương ứng CAS hay JSON schema version?
-46. Raw SDK có tự chạy Spring auditing/converter không?
-47. Vì sao field alias thay đổi có thể tạo duplicate JSON properties?
-48. CAS có bảo vệ được converter sai không?
-49. TTL option thay đổi có thể gây rủi ro vòng đời document nào?
-50. Durability mới có thể thay legacy `PersistTo`/`ReplicateTo` bằng cách rename 1-1 không?
-51. Cách nào xem đúng resolved Maven/Gradle dependencies?
-52. Vì sao không nên ép SDK 2 vào classpath Spring Data 4+?
-53. Deprecated, removed và unsupported khác nhau thế nào?
-54. Khi nào một snippet có `Bucket` vẫn đúng trong SDK 3?
-55. Vì sao query không thấy row có thể do GSI lag?
-56. Vì sao tests chỉ mock repository không đủ để chứng minh keyspace routing?
-57. Migration from default collection sang custom collection có cần data migration không?
-58. Khi nào dual-read/dual-write trở nên cần thiết?
-59. Vì sao rollback jar không phải lúc nào rollback dữ liệu được?
-60. Một API sample chỉ dẫn “latest” cần được xác minh theo những metadata nào?
-
-## 42. Nguồn chính thức và cách sử dụng
-
-Các tài liệu dưới đây là **nguồn tham chiếu để xác minh**, không thay exact-version Javadoc hoặc resolved dependency graph của dự án:
-
-1. [Couchbase — Migrating Java SDK 2.x Code to 3.x](https://docs.couchbase.com/java-sdk/current/project-docs/migrating-sdk-code-to-3.n.html): bảng API mapping `Bucket`→`Collection`, environment, transcoder, query, replica, RxJava→Reactor.
-2. [Couchbase — Java SDK Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html): Java/JDK/server compatibility và feature support.
-3. [Couchbase — Java SDK Release Notes](https://docs.couchbase.com/java-sdk/current/project-docs/sdk-release-notes.html): version-specific feature additions, breaking/behavior notes.
-4. [Couchbase — Java SDK KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `GetResult`, mutations, CAS, expiration.
-5. [Couchbase — Java SDK Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, atomic specs và errors.
-6. [Couchbase — Java SDK SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `cluster.query`, options, parameters, index/consistency.
-7. [Couchbase — Java SDK Error Handling](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): exceptions, SDK retry, ambiguous timeout, idempotency.
-8. [Couchbase — Java SDK Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transactional operations và callback lifecycle.
-9. [Spring Data Couchbase — Migration from 3.x to 4.x](https://docs.spring.io/spring-data/couchbase/reference/commons/migrating.html): config, annotations, Template, repository, indexes và Views.
-10. [Spring Data Couchbase — Installation and Configuration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html): dependency/Boot compatibility, `AbstractCouchbaseConfiguration`.
-11. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Field`, `@Version` và conversions.
-12. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): fluent entity APIs, sub-document limitations và exception translation.
-13. [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): derived queries, custom query, repository contracts.
-14. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): created/modified fields và auditor contexts.
-15. [Spring Data Commons — Upgrade Notes](https://docs.spring.io/spring-data/couchbase/reference/commons/upgrade.html): release train upgrade, links đến release notes.
-16. [Javadoc — Couchbase SDK 2.7 JsonObject](https://javadoc.io/static/com.couchbase.client/java-client/2.7.23/com/couchbase/client/java/document/json/JsonObject.html): chứng cứ package JSON lịch sử.
-17. [Javadoc — Couchbase SDK 3 JsonObject](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/json/JsonObject.html): package `com.couchbase.client.java.json` hiện hành.
-18. [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): retry/resubscription và error signals.
-19. [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): kiểm thử reactive pipelines.
-
-> **Kết luận:** Khi thấy `JsonDocument`, `DefaultCouchbaseEnvironment`, `N1qlQuery`, `MutateInBuilder`, `rx.Observable`, `couchbaseTemplate.save` hoặc repository View APIs trong một tài liệu, hãy **xác định thế hệ SDK/Spring Data trước khi áp dụng**. Java SDK 2→3 và Spring Data Couchbase 3→4 có nhiều thay đổi lớn về kiến trúc và semantics; một phép rename chưa đủ. Luôn đối chiếu **dependency đã resolve + Javadoc đúng version + Couchbase Server compatibility + raw JSON/storage contract**, sau đó kiểm thử CAS, TTL, durability, auditing, SQL++ index và reactive behavior. Di trú an toàn nghĩa là **dữ liệu và nghiệp vụ vẫn đúng**, không chỉ là mã đã biên dịch.
+Migrate `getFromReplica(ReplicaMode.ALL)` to `getAllReplicas`; explain why substituting `getAnyReplica` alters results in quorum or validation use cases.
+
+### Lab 10 — RxJava → Reactor
+
+Convert an `Observable<LegacyOrder>` flow to `Flux<Order>`. Test completion, errors, cancellation, scheduling, and non-blocking execution in WebFlux.
+
+### Lab 11 — Spring Data Annotations
+
+Replace `com.couchbase.client.java.repository.annotation.Id/Field` with Spring Data imports. Test raw JSON field `customer_id`, `@Version` optimistic locking, and entity round-trips.
+
+### Lab 12 — Fluent Template
+
+Migrate `couchbaseTemplate.save` and `findByN1QL` to `upsertById` and `findByQuery`. Verify insert/replace/upsert semantics, auditing, and converters.
+
+### Lab 13 — Repository `@Query`
+
+Update legacy `@Query` imports, switch to derived queries or custom SQL++ backed by field indexes, and test pagination/sorting under your target Spring Data Commons version.
+
+### Lab 14 — Views → SQL++
+
+Design a SQL++ query replacing Spring Data `findByView`. Compare filters, sorting, aggregations, index scan consistency, and latency.
+
+### Lab 15 — Legacy Index Annotations
+
+Locate `@ViewIndexed` / `@N1qlPrimaryIndexed` in an old sample. Design DDL migrations and readiness gates instead of copying the annotations.
+
+### Lab 16 — TTL/CAS/Durability
+
+Create fixtures with expirations and concurrent writers. After migrating SDK APIs, test stale-CAS rejection, TTL preservation, and requested durability.
+
+### Lab 17 — Converters/Timestamps/Type Hints
+
+Create V1 using a legacy class name in `_class`, ISO timestamps, and string Money; create V2 using an alias, epoch millis, and Money objects. Implement a schema-versioned reader/migration and test equivalence.
+
+### Lab 18 — Safe Reactive Retries
+
+Use `StepVerifier` on read-only GET retries; demonstrate why generic retries must not wrap `increment`/`arrayAppend` after ambiguous timeouts.
+
+### Lab 19 — Dependency Graphs
+
+Create a sample POM/Gradle build where SDK 2 is pulled transitively alongside modern Spring Data; use `dependency:tree` / `dependencyInsight` to locate and resolve it via a compatible BOM rather than blind overrides.
+
+### Lab 20 — Rollback Rehearsal
+
+Deploy new readers/writers on a test cluster, migrate a batch of data, then test rolling back to the old reader. Document the recovery procedure when old binaries cannot read new fields or type aliases.
+
+## 41. Self-Check Questions
+
+1. Why can't you infer the Spring Data Couchbase version from the phrase “Couchbase 4”?
+2. How does the Server version differ from the Java SDK version?
+3. Why does the Spring Boot BOM govern resolved dependencies?
+4. How does `JsonDocument` identify Java SDK 2?
+5. How did `JsonObject`'s package change between SDK 2 and SDK 3?
+6. Why doesn't `@Document` pinpoint a specific Spring Data generation?
+7. Which class replaced `Bucket` for KV APIs in SDK 3?
+8. How does `defaultCollection()` differ from `scope(...).collection(...)`?
+9. Why does changing the `Collection` handle not move documents?
+10. What result type replaced `JsonDocument` for GET in SDK 3?
+11. Does `MutationResult` return the full document content?
+12. Why did `RawJsonDocument` require an explicit transcoder in SDK 3?
+13. How do `RawStringTranscoder` and JSON transcoders differ in storage type?
+14. Which class replaced `CouchbaseEnvironment`?
+15. How does `Duration` improve upon old timeout overloads?
+16. How did SDK 3's lazy bootstrap change where errors surface?
+17. Why is calling `bucket(...)` insufficient as a readiness check?
+18. How do legacy bucket passwords differ from RBAC?
+19. Which API replaced `MutateInBuilder.execute`?
+20. How does `MutateInSpec.upsert` differ from `StoreSemantics.UPSERT`?
+21. How do binary counters differ from `MutateInSpec.increment` in storage?
+22. Which API replaced `N1qlQuery.simple`?
+23. Why is the Query Service invoked on `Cluster` in SDK 3?
+24. How does `QueryResult.rowsAsObject()` differ from `N1qlQueryRow`?
+25. How does modern query error handling differ from checking `finalSuccess()`?
+26. Is SQL++ a completely different language from N1QL?
+27. Which queries are `readonly(true)` strictly intended for?
+28. How does `getFromReplica` differ from `getAnyReplica`/`getAllReplicas`?
+29. Which Reactor type corresponds to `rx.Observable`?
+30. Do `rx.Single` and `Mono` share identical empty/error semantics?
+31. How does `CompletableFuture` differ from a reactive publisher?
+32. Why can `Mono.retryWhen` be dangerous for non-idempotent mutations?
+33. How did Spring Data 3.x → 4.x change the underlying SDK?
+34. Is XML configuration still supported in Spring Data 4.x migrations?
+35. Which imports must `@Id` and `@Field` move to?
+36. Did the `@Document` import change during 3.x → 4.x?
+37. Which fluent method replaced Spring Data Template `save`?
+38. What replaced `findByN1QL`?
+39. Was `queryN1QL` replaced by a identically named Template method?
+40. How did Spring Data's `@Query` annotation change packages?
+41. How should `ReactiveCouchbaseSortingRepository` be replaced?
+42. Why did removing repository View support not immediately eliminate SDK View APIs?
+43. What do `@ViewIndexed` and `@N1qlPrimaryIndexed` tell you about a snippet's age?
+44. Why must GSIs and indexes be managed via separate migrations?
+45. Does `@Version` map to CAS or to JSON schema version?
+46. Does the raw SDK automatically trigger Spring auditing or converters?
+47. How can changing a field alias accidentally produce duplicate JSON properties?
+48. Does CAS protect against a buggy converter?
+49. What document-lifecycle risk comes from changing TTL options?
+50. Can legacy `PersistTo`/`ReplicateTo` be replaced with modern durability by a blind 1-to-1 rename?
+51. How do you inspect the actually resolved Maven/Gradle dependencies?
+52. Why should SDK 2 never be forced onto a Spring Data 4+ classpath?
+53. How do deprecated, removed, and unsupported differ?
+54. When is a snippet using `Bucket` still valid in SDK 3?
+55. Why can missing query rows be caused by GSI lag?
+56. Why are mocked repository tests insufficient to prove keyspace routing?
+57. Does moving from the default collection to a custom collection require data migration?
+58. When do dual-read and dual-write become necessary?
+59. Why can't rolling back a JAR always roll back data?
+60. Which metadata must be verified on any API sample claiming to target “latest”?
+
+## 42. Official Sources and How to Use Them
+
+The links below are **verification references** and never substitute for exact-version Javadoc or your project's resolved dependency graph:
+
+1. [Couchbase — Migrating Java SDK 2.x Code to 3.x](https://docs.couchbase.com/java-sdk/current/project-docs/migrating-sdk-code-to-3.n.html): `Bucket`→`Collection` API mapping, environments, transcoders, queries, replicas, and RxJava→Reactor.
+2. [Couchbase — Java SDK Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html): Java/JDK/server compatibility and feature support.
+3. [Couchbase — Java SDK Release Notes](https://docs.couchbase.com/java-sdk/current/project-docs/sdk-release-notes.html): version-specific additions, breaking changes, and behavioral notes.
+4. [Couchbase — Java SDK KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `GetResult`, mutations, CAS, and expiration.
+5. [Couchbase — Java SDK Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, atomic specs, and errors.
+6. [Couchbase — Java SDK SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `cluster.query`, options, parameters, and index/consistency.
+7. [Couchbase — Java SDK Error Handling](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): exceptions, SDK retries, ambiguous timeouts, and idempotency.
+8. [Couchbase — Java SDK Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transactional operations and callback lifecycles.
+9. [Spring Data Couchbase — Migration from 3.x to 4.x](https://docs.spring.io/spring-data/couchbase/reference/commons/migrating.html): configs, annotations, Templates, repositories, indexes, and Views.
+10. [Spring Data Couchbase — Installation and Configuration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html): dependency/Boot compatibility and `AbstractCouchbaseConfiguration`.
+11. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Field`, `@Version`, and conversions.
+12. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): fluent entity APIs, sub-document limits, and exception translation.
+13. [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): derived queries, custom queries, and repository contracts.
+14. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): created/modified fields and auditor contexts.
+15. [Spring Data Commons — Upgrade Notes](https://docs.spring.io/spring-data/couchbase/reference/commons/upgrade.html): release-train upgrades and release-note links.
+16. [Javadoc — Couchbase SDK 2.7 JsonObject](https://javadoc.io/static/com.couchbase.client/java-client/2.7.23/com/couchbase/client/java/document/json/JsonObject.html): historical JSON package proof.
+17. [Javadoc — Couchbase SDK 3 JsonObject](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/json/JsonObject.html): current `com.couchbase.client.java.json` package.
+18. [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): retries/resubscription and error signals.
+19. [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): testing reactive pipelines.
+
+> **Conclusion:** Whenever you encounter `JsonDocument`, `DefaultCouchbaseEnvironment`, `N1qlQuery`, `MutateInBuilder`, `rx.Observable`, `couchbaseTemplate.save`, or repository View APIs in an article, **identify the SDK/Spring Data generation before applying it**. Java SDK 2→3 and Spring Data Couchbase 3→4 introduced major architectural and semantic shifts; a simple rename is never enough. Always cross-check **resolved dependencies + exact-version Javadoc + Couchbase Server compatibility + raw JSON/storage contracts**, then test CAS, TTL, durability, auditing, SQL++ indexes, and reactive behavior. Safe migration means **data and business invariants stay intact**, not merely that the code compiles.

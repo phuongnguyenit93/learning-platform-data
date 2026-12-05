@@ -1,12 +1,12 @@
-# Cập nhật đồng bộ, bất đồng bộ và kiểm soát thao tác đang diễn ra
+# Synchronous Updates, Asynchronous Updates, and Controlling In-Flight Operations
 
-Sau khi một service instance được provision, platform có thể yêu cầu thay đổi cấu hình của instance đó. Ví dụ, người dùng tăng dung lượng database, đổi tham số backup hoặc chuyển plan từ `standard` sang `high-availability`. Với Spring Cloud Service Broker, thao tác này đi qua endpoint Update Service Instance của Open Service Broker API (OSB API). Broker cần xác định thay đổi có hợp lệ hay không, có thể hoàn tất ngay hay cần xử lý nền, và phải bảo vệ instance khỏi các cập nhật cạnh tranh.
+After a service instance is provisioned, the platform can request configuration changes for that instance. For example, a user increases database storage, changes backup parameters, or switches plans from `standard` to `high-availability`. With Spring Cloud Service Broker, this operation passes through the Update Service Instance endpoint of the Open Service Broker API (OSB API). The broker must determine whether the change is valid, whether it can finish immediately or needs background processing, and must protect the instance from competing updates.
 
-Một request update có thể chỉ thay đổi parameters, thay đổi plan hoặc kết hợp cả hai. Một số thay đổi chỉ cập nhật metadata nội bộ và hoàn tất nhanh; một số khác phải resize volume, di chuyển dữ liệu, tạo replica hoặc thay đổi topology trên Cloud Foundry/Kubernetes. Vì vậy, thiết kế update cần kết hợp hợp đồng OSB API, trạng thái service instance, operation store, idempotency và cơ chế điều phối concurrency.
+An update request may change only parameters, change the plan, or combine both. Some changes merely update internal metadata and complete quickly; others must resize volumes, migrate data, create replicas, or alter topology on Cloud Foundry/Kubernetes. Therefore, update design must bring together the OSB API contract, service instance state, an operation store, idempotency, and concurrency coordination mechanisms.
 
-## 1. Endpoint và nội dung request update
+## 1. Update Request Endpoint and Payload
 
-OSB API sử dụng phương thức `PATCH` cho Update Service Instance:
+The OSB API uses the `PATCH` method for Update Service Instance:
 
 ```http
 PATCH /v2/service_instances/{instance_id}?accepts_incomplete=true HTTP/1.1
@@ -30,50 +30,50 @@ Authorization: Basic <broker-credentials>
 }
 ```
 
-Các thành phần chính:
+Key components:
 
-- `instance_id` trong URL xác định service instance mà platform muốn cập nhật.
-- `service_id` xác định service definition của instance. Broker phải kiểm tra giá trị này khớp với instance đã lưu.
-- `plan_id` có thể được gửi khi platform muốn chọn plan đích. Nếu không có thay đổi plan, platform có thể không cần gửi field này.
-- `parameters` chứa các tham số cấu hình mới theo schema và quy ước của service.
-- `previous_values` có thể cung cấp một số giá trị trước khi cập nhật, giúp broker xử lý tương thích với các platform gửi thông tin này. Đây là dữ liệu ngữ cảnh của request; trạng thái chuẩn của instance vẫn phải được broker đọc từ kho dữ liệu của mình.
-- `accepts_incomplete` cho biết platform có chấp nhận broker xử lý update bất đồng bộ hay không.
+- `instance_id` in the URL identifies the service instance the platform wants to update.
+- `service_id` identifies the instance's service definition. The broker must verify this value matches the stored instance.
+- `plan_id` may be sent when the platform wants to pick a target plan. If there is no plan change, the platform may omit this field.
+- `parameters` contains new configuration parameters per the service's schema and conventions.
+- `previous_values` can provide some pre-update values, helping the broker remain compatible with platforms that send this info. This is request context data; the authoritative instance state must still be read by the broker from its own datastore.
+- `accepts_incomplete` indicates whether the platform accepts asynchronous update processing by the broker.
 
-Không phải request update nào cũng cần thay đổi `plan_id`. Broker cần phân biệt rõ việc cập nhật parameters trong cùng plan với việc chuyển sang plan khác. Cả hai đều phải được kiểm tra theo khả năng thực tế mà broker công bố và triển khai.
+Not every update request needs to change `plan_id`. The broker must clearly distinguish parameter updates within the same plan from transitioning to a different plan. Both must be validated against the real capabilities advertised and implemented by the broker.
 
-## 2. Kiểm tra khả năng cập nhật trước khi thực thi
+## 2. Checking Update Feasibility Before Execution
 
-Trước khi thay đổi tài nguyên, broker cần xác định request có hợp lệ và có thể áp dụng lên trạng thái hiện tại hay không. Một trình tự kiểm tra phổ biến:
+Before altering resources, the broker must determine whether the request is valid and can be applied to the current state. A common check sequence:
 
-1. Xác thực caller và xác định platform instance/tenant scope.
-2. Tìm service instance theo khóa phạm vi, chẳng hạn `(platform_instance_id, service_instance_id)`.
-3. Kiểm tra instance tồn tại, thuộc đúng platform và không ở trạng thái đã deprovision.
-4. Đối chiếu `service_id` trong request với service ID đã lưu.
-5. Nếu request có `plan_id`, kiểm tra service có hỗ trợ plan update và plan đích còn được phép sử dụng.
-6. Validate `parameters` theo schema và chính sách của plan đích.
-7. Kiểm tra instance không có operation xung đột đang chạy.
-8. Xác định update có thể hoàn tất đồng bộ hay cần xử lý bất đồng bộ.
+1. Authenticate the caller and identify the platform instance/tenant scope.
+2. Look up the service instance by scope key, such as `(platform_instance_id, service_instance_id)`.
+3. Verify the instance exists, belongs to the right platform, and is not already deprovisioned.
+4. Match `service_id` in the request against the stored service ID.
+5. If the request includes `plan_id`, verify the service supports plan updates and the target plan is still permitted.
+6. Validate `parameters` against the target plan's schema and policies.
+7. Verify the instance has no conflicting operation currently running.
+8. Determine whether the update can finish synchronously or needs asynchronous processing.
 
-`plan_updateable` trong service definition cho biết broker có hỗ trợ thay đổi plan của instance đã provision hay không. Nếu broker công bố `true`, broker phải thực hiện đúng luồng đổi plan theo OSB API. Nếu chỉ hỗ trợ thay đổi một số parameters trong cùng plan, không được suy ra rằng broker hỗ trợ đổi plan. Năng lực update parameters và năng lực plan update cần được mô hình hóa riêng trong chính sách nội bộ.
+`plan_updateable` in the service definition indicates whether the broker supports changing the plan of a provisioned instance. If the broker advertises `true`, it must properly implement the plan-change flow per the OSB API. If it only supports changing certain parameters within the same plan, do not infer that the broker supports plan changes. Parameter update capability and plan update capability should be modeled separately in internal policy.
 
-Ví dụ kiểm tra:
+Validation examples:
 
-| Tình huống | Hành động của broker |
+| Scenario | Broker action |
 |---|---|
-| Instance không tồn tại trong platform scope | Trả lỗi không tìm thấy instance |
-| `service_id` không khớp instance đã lưu | Từ chối request |
-| Plan đích không tồn tại hoặc đã retired | Từ chối request trước khi thay đổi hạ tầng |
-| Request đổi plan nhưng service không hỗ trợ plan update | Từ chối theo hợp đồng OSB API |
-| Parameters sai schema hoặc vượt quota | Trả lỗi validation, giữ nguyên instance |
-| Instance đang có update/deprovision chưa kết thúc | Áp dụng quy tắc concurrency, không chạy hai thao tác xung đột |
-| Thay đổi hợp lệ và nhanh | Có thể xử lý đồng bộ |
-| Thay đổi hợp lệ nhưng cần chờ hạ tầng | Xử lý async nếu platform chấp nhận |
+| Instance does not exist in platform scope | Return instance not found error |
+| `service_id` mismatches stored instance | Reject request |
+| Target plan does not exist or is retired | Reject request before changing infrastructure |
+| Plan change requested but service does not support plan updates | Reject per OSB API contract |
+| Parameters violate schema or exceed quota | Return validation error; leave instance unchanged |
+| Instance has an unfinished update/deprovision | Apply concurrency rules; do not run two conflicting operations |
+| Valid and fast change | Can process synchronously |
+| Valid change requiring infrastructure wait | Process asynchronously if platform accepts |
 
-## 3. Update đồng bộ
+## 3. Synchronous Updates
 
-Update đồng bộ phù hợp khi broker có thể áp dụng thay đổi trong thời gian ngắn, với dependency phản hồi ổn định. Ví dụ thay đổi một tham số cấu hình trong database đã chạy, cập nhật quota nội bộ hoặc ghi lại cấu hình không cần di chuyển dữ liệu.
+Synchronous updates fit when the broker can apply changes quickly with dependencies responding reliably. Examples include modifying a configuration parameter on a running database, updating internal quotas, or recording configuration without migrating data.
 
-Luồng xử lý:
+Processing flow:
 
 ```mermaid
 sequenceDiagram
@@ -83,17 +83,17 @@ sequenceDiagram
     participant I as Infrastructure
 
     P->>B: PATCH service instance
-    B->>DB: Đọc instance và version
-    B->>B: Validate service, plan và parameters
-    B->>I: Áp dụng thay đổi nhanh
-    I-->>B: Thành công
-    B->>DB: Lưu cấu hình mới và plan hiện tại
+    B->>DB: Read instance and version
+    B->>B: Validate service, plan, and parameters
+    B->>I: Apply fast change
+    I-->>B: Success
+    B->>DB: Save new configuration and current plan
     B-->>P: 200 OK
 ```
 
-Khi hoàn tất thành công, broker trả `200 OK` theo hợp đồng Update Service Instance. Broker chỉ cập nhật bản ghi hiện tại sau khi thao tác hạ tầng thành công hoặc sau khi đã có một transaction/chiến lược đảm bảo tính nhất quán tương đương. Nếu cập nhật hạ tầng thất bại, broker phải giữ trạng thái cũ hoặc ghi nhận rõ trạng thái cần khôi phục; không báo thành công khi thay đổi mới chưa được áp dụng.
+Upon successful completion, the broker returns `200 OK` per the Update Service Instance contract. The broker updates the current record only after the infrastructure operation succeeds or after an equivalent consistency-preserving transaction/strategy. If the infrastructure update fails, the broker must preserve the old state or explicitly record a recovery-needed state; never report success when the new change has not been applied.
 
-Một response thành công có thể chứa object rỗng nếu không có thông tin bổ sung cần trả về:
+A success response can contain an empty JSON object if no extra information needs to be returned:
 
 ```http
 HTTP/1.1 200 OK
@@ -102,20 +102,20 @@ Content-Type: application/json
 {}
 ```
 
-Không nên kéo dài request đồng bộ chỉ để chờ một dependency không có giới hạn thời gian. Thời gian timeout cần được đặt thấp hơn timeout của các lớp trung gian, đồng thời có phương án async khi thao tác có thể kéo dài.
+Do not hold synchronous requests open waiting indefinitely on an unbounded dependency. Timeouts should be set lower than intermediate layer timeouts, alongside an async option whenever operations can take longer.
 
-## 4. Update bất đồng bộ và `accepts_incomplete`
+## 4. Asynchronous Updates and `accepts_incomplete`
 
-Khi update cần resize volume, di chuyển dữ liệu, tạo replica, thay đổi cấu hình cluster hoặc chờ rollout Kubernetes, broker có thể cần xử lý nền. OSB API cho phép platform gửi `accepts_incomplete=true` để chấp nhận khả năng đó.
+When an update requires resizing volumes, migrating data, creating replicas, changing cluster topology, or waiting on a Kubernetes rollout, the broker may need background processing. The OSB API allows the platform to send `accepts_incomplete=true` to accept that capability.
 
-Quy tắc xử lý:
+Processing rules:
 
-- Nếu update hoàn tất đồng bộ, broker trả `200 OK`, kể cả khi request có `accepts_incomplete=true`.
-- Nếu broker không thể hoàn tất đồng bộ và platform không chấp nhận async, broker trả `422 Unprocessable Entity` với mã lỗi `AsyncRequired`.
-- Nếu broker tiếp nhận update bất đồng bộ, broker trả `202 Accepted` và có thể kèm `operation` để platform truy vấn trạng thái.
-- Platform sử dụng endpoint `last_operation` để theo dõi operation cho đến khi `succeeded` hoặc `failed`.
+- If the update finishes synchronously, the broker returns `200 OK`, even when the request includes `accepts_incomplete=true`.
+- If the broker cannot complete synchronously and the platform does not accept async, the broker returns `422 Unprocessable Entity` with error code `AsyncRequired`.
+- If the broker accepts an async update, it returns `202 Accepted` and may include `operation` for the platform to poll status.
+- The platform uses the `last_operation` endpoint to track the operation until `succeeded` or `failed`.
 
-Ví dụ response khi tiếp nhận async:
+Example response when accepting async:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -127,7 +127,7 @@ Retry-After: 5
 }
 ```
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 sequenceDiagram
@@ -139,82 +139,82 @@ sequenceDiagram
     participant I as Infrastructure
 
     P->>B: PATCH instance?accepts_incomplete=true
-    B->>B: Validate và khóa quyền cập nhật
-    B->>DB: Lưu operation + target configuration
-    B->>Q: Phát UpdateRequested
+    B->>B: Validate and claim update lock
+    B->>DB: Save operation + target configuration
+    B->>Q: Emit UpdateRequested
     B-->>P: 202 Accepted + operation
-    Q->>W: Giao operation
+    Q->>W: Deliver operation
     W->>DB: Claim operation
     W->>I: Resize/migrate/rollout
-    I-->>W: Kết quả
-    W->>DB: Commit state và kết quả
+    I-->>W: Result
+    W->>DB: Commit state and result
     P->>B: GET last_operation
-    B->>DB: Đọc trạng thái
+    B->>DB: Read state
     B-->>P: in progress / succeeded / failed
 ```
 
-Operation phải được ghi bền vững trước khi trả `202`. Nếu broker trả response trước khi lưu operation, platform có thể polling một ID không tồn tại. Nếu broker ghi database và publish queue bằng hai thao tác độc lập, cần Transactional Outbox hoặc cơ chế tương đương để tránh operation bị kẹt vì message không được gửi.
+The operation must be durably written before returning `202`. If the broker responds before persisting the operation, the platform may poll an ID that does not exist. If the broker writes to the database and publishes to a queue as two separate actions, use a Transactional Outbox or equivalent mechanism to avoid stuck operations caused by lost messages.
 
-## 5. Theo dõi update bằng `last_operation`
+## 5. Tracking Updates via `last_operation`
 
-Khi response async chứa operation ID, platform dùng endpoint `last_operation` của service instance để truy vấn tiến độ. Request có thể có dạng:
+When an async response contains an operation ID, the platform polls the service instance's `last_operation` endpoint for progress. The request may look like:
 
 ```http
 GET /v2/service_instances/db-prod-17/last_operation?service_id=postgresql-service-v1&plan_id=postgresql-high-availability-v1&operation=update-2026-000145 HTTP/1.1
 X-Broker-API-Version: 2.17
 ```
 
-Broker trả `200 OK` với một trong ba trạng thái OSB:
+The broker returns `200 OK` with one of three OSB states:
 
-| `state` | Ý nghĩa | Ví dụ mô tả |
+| `state` | Meaning | Example description |
 |---|---|---|
-| `in progress` | Update vẫn đang chạy hoặc đang chờ retry | `Đang tạo replica và đồng bộ dữ liệu` |
-| `succeeded` | Thay đổi đã được áp dụng và trạng thái instance đã commit | `Đã chuyển sang plan high-availability` |
-| `failed` | Update kết thúc thất bại | `Không thể giảm dung lượng vì dữ liệu vượt giới hạn plan đích` |
+| `in progress` | Update is still running or awaiting retry | `Creating replica and synchronizing data` |
+| `succeeded` | Changes applied and instance state committed | `Transitioned to high-availability plan` |
+| `failed` | Update terminated in failure | `Cannot reduce capacity because data exceeds target plan limit` |
 
-Ví dụ response:
+Example response:
 
 ```json
 {
   "state": "in progress",
-  "description": "Đang rollout cấu hình mới trên cụm Kubernetes"
+  "description": "Rolling out new configuration on Kubernetes cluster"
 }
 ```
 
-`Retry-After` có thể được dùng để gợi ý thời gian platform chờ trước khi polling lại. Broker nên chọn khoảng thời gian phù hợp với thời gian thực thi dự kiến và tải của operation store. Không nên cập nhật `last_operation` bằng dữ liệu giả chỉ để platform thấy tiến độ thay đổi; trạng thái phải phản ánh tiến trình thực tế.
+`Retry-After` can be used to hint how long the platform should wait before polling again. The broker should choose an interval suited to expected execution time and operation store load. Do not feed synthetic progress into `last_operation` merely to make the platform see changing text; status must reflect real progress.
 
-Nếu broker hỗ trợ nhiều loại operation, bản ghi phải cho biết đây là `UPDATE`, đồng thời giữ plan cũ, plan đích và parameters đích. Khi platform polling, broker xác thực operation thuộc đúng platform và service instance trong URL. Operation ID không phải credential và không thay thế kiểm tra quyền.
+If the broker supports multiple operation types, the record must identify this one as `UPDATE` while preserving old plan, target plan, and target parameters. When the platform polls, the broker verifies the operation belongs to the right platform and service instance in the URL. Operation IDs are not credentials and do not replace authorization checks.
 
-## 6. Kiểm soát thao tác đang diễn ra
+## 6. Controlling In-Flight Operations
 
-Một service instance không nên nhận nhiều thay đổi hạ tầng xung đột cùng lúc. Ví dụ, nếu update đang giảm storage mà deprovision bắt đầu đồng thời, worker có thể vừa di chuyển dữ liệu vừa xóa volume. Hai request update đồng thời cũng có thể ghi đè cấu hình của nhau.
+A service instance should not receive multiple conflicting infrastructure modifications at once. For instance, if an update is shrinking storage while deprovisioning starts concurrently, workers might be migrating data and deleting the volume simultaneously. Two concurrent update requests could also overwrite each other's configurations.
 
-Broker cần định nghĩa chính sách concurrency theo từng instance. Một cách phổ biến là chỉ cho phép một operation thay đổi trạng thái instance tại một thời điểm. Các thao tác đọc như get instance hoặc last operation có thể tiếp tục hoạt động tùy chính sách, nhưng provision/update/deprovision và binding thay đổi tài nguyên cần được điều phối cẩn thận.
+The broker must define a per-instance concurrency policy. A common approach is permitting only one state-mutating operation per instance at a time. Read operations such as get instance or last operation may continue depending on policy, whereas provision/update/deprovision and resource-changing bindings must be carefully coordinated.
 
-### 6.1. Khóa logic theo service instance
+### 6.1. Logical Locking per Service Instance
 
-Khi nhận update, broker có thể claim một khóa theo `(platform_instance_id, service_instance_id)`. Việc claim cần được thực hiện nguyên tử trong database, ví dụ bằng optimistic locking, unique constraint trên operation đang hoạt động hoặc transaction có row-level lock.
+Upon receiving an update, the broker can claim a lock keyed by `(platform_instance_id, service_instance_id)`. Claiming must execute atomically in the database, such as via optimistic locking, a unique constraint on active operations, or a transaction with a row-level lock.
 
-Mô hình operation có thể gồm:
+An operation model can include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `operation_id` | Định danh thao tác do broker tạo |
-| `platform_instance_id` | Phạm vi platform |
-| `service_instance_id` | Instance bị thay đổi |
-| `operation_type` | `UPDATE`, `DEPROVISION`, `PROVISION`... |
-| `old_plan_id` | Plan trước khi update |
-| `target_plan_id` | Plan đích nếu có đổi plan |
-| `target_parameters` | Cấu hình đích đã chuẩn hóa |
-| `state` | Trạng thái operation |
-| `instance_version` | Version instance lúc operation được tạo |
-| `created_at`, `updated_at` | Thời gian phục vụ audit và phục hồi |
+| `operation_id` | Broker-generated operation identifier |
+| `platform_instance_id` | Platform scope |
+| `service_instance_id` | Instance being modified |
+| `operation_type` | `UPDATE`, `DEPROVISION`, `PROVISION`, etc. |
+| `old_plan_id` | Plan before the update |
+| `target_plan_id` | Target plan if changing plans |
+| `target_parameters` | Normalized target configuration |
+| `state` | Operation state |
+| `instance_version` | Instance version when the operation was created |
+| `created_at`, `updated_at` | Timestamps for auditing and recovery |
 
-Một constraint nội bộ có thể ngăn nhiều operation ở trạng thái hoạt động trên cùng instance. Nếu một request mới đến trong lúc operation cũ đang chạy, broker trả lỗi conflict phù hợp với hợp đồng OSB API hoặc áp dụng chính sách retry/reject đã công bố. Không tự xếp hàng một update mới nếu broker chưa định nghĩa rõ thứ tự và ngữ nghĩa của các thay đổi.
+An internal constraint can prevent multiple active operations on the same instance. If a new request arrives while an earlier operation is running, the broker returns a conflict error matching the OSB API contract or applies its advertised retry/reject policy. Do not silently queue a new update unless the broker explicitly defines the ordering and semantics of stacked changes.
 
-### 6.2. Optimistic locking và phát hiện ghi đè
+### 6.2. Optimistic Locking and Overwrite Detection
 
-Với optimistic locking, bảng service instance có trường `version`. Khi bắt đầu update, broker đọc version hiện tại và ghi operation kèm version đó. Khi commit kết quả, broker chỉ cập nhật nếu version chưa đổi:
+With optimistic locking, the service instance table has a `version` column. When starting an update, the broker reads the current version and saves the operation with that version. When committing the outcome, the broker updates only if the version has not changed:
 
 ```sql
 UPDATE service_instance
@@ -227,52 +227,52 @@ WHERE platform_instance_id = :platform_instance_id
   AND version = :expected_version;
 ```
 
-Nếu số dòng được cập nhật bằng 0, một thao tác khác đã thay đổi instance hoặc version không còn hợp lệ. Broker cần kiểm tra lại trạng thái và không ghi đè kết quả mới bằng dữ liệu cũ. Với JPA, có thể dùng `@Version` để triển khai optimistic locking; vẫn cần xử lý `OptimisticLockException` và phối hợp với trạng thái operation.
+If 0 rows are updated, another operation modified the instance or the version is no longer valid. The broker must recheck state and not overwrite newer results with stale data. With JPA, `@Version` can implement optimistic locking; you must still handle `OptimisticLockException` and coordinate with operation state.
 
-### 6.3. Quy tắc khi có operation đang chạy
+### 6.3. Rules When an Operation Is Already Running
 
-Broker nên xác định rõ thao tác nào xung đột:
+The broker should explicitly specify which operations conflict:
 
-| Operation đang chạy | Request mới | Chính sách thường phù hợp |
+| Running operation | New request | Typically appropriate policy |
 |---|---|---|
-| `UPDATE` | Một `UPDATE` khác | Từ chối conflict hoặc yêu cầu chờ operation hiện tại |
-| `UPDATE` | `DEPROVISION` | Chặn hoặc đưa vào quy trình điều phối rõ ràng; không chạy đồng thời |
-| `DEPROVISION` | `UPDATE` | Từ chối vì instance đang được thu hồi |
-| `PROVISION` | `UPDATE` | Chờ provision hoàn tất trước khi update |
-| `BIND` | `UPDATE` | Đánh giá ảnh hưởng đến credentials và endpoint; serialize nếu có thay đổi không tương thích |
-| `UPDATE` | `GET last_operation` | Cho phép đọc trạng thái nếu caller có quyền |
+| `UPDATE` | Another `UPDATE` | Reject with conflict or ask to wait for the current operation |
+| `UPDATE` | `DEPROVISION` | Block or enter an explicit orchestration flow; never run concurrently |
+| `DEPROVISION` | `UPDATE` | Reject because the instance is being deprovisioned |
+| `PROVISION` | `UPDATE` | Wait for provisioning to finish before updating |
+| `BIND` | `UPDATE` | Evaluate impact on credentials and endpoints; serialize if incompatible changes exist |
+| `UPDATE` | `GET last_operation` | Allow status reads if caller is authorized |
 
-Không phải mọi thao tác đều phải khóa toàn bộ instance. Ví dụ một binding độc lập có thể được tạo song song với một thay đổi metadata không ảnh hưởng kết nối. Tuy nhiên, nếu update làm đổi endpoint hoặc credential, broker phải đảm bảo binding cũ không bị trả về thông tin lỗi thời và không tạo binding mới dựa trên cấu hình đang chuyển đổi dở.
+Not every operation has to lock the entire instance. For example, an independent binding could be created alongside a metadata-only change that does not affect connectivity. However, if an update changes endpoints or credentials, the broker must ensure old bindings do not return stale details and no new bindings are created against a half-transitioned configuration.
 
-## 7. Idempotency khi platform gửi lại update
+## 7. Idempotency When the Platform Resends Updates
 
-Platform có thể retry request khi timeout hoặc mất response. Broker cần phân biệt retry của cùng một ý định với một yêu cầu update mới. Request identity, nếu có, chỉ phục vụ đối chiếu request và không nên tự động được xem là idempotency key vì mỗi lần retry có thể có ID khác.
+The platform may retry a request on timeout or lost responses. The broker must distinguish a retry of the same intent from a new update request. Request identity, if present, serves only for request correlation and should not automatically be treated as an idempotency key because each retry may carry a new ID.
 
-Một chiến lược idempotency có thể dựa trên:
+An idempotency strategy can be built from:
 
-- Khóa service instance trong phạm vi platform.
-- Plan hiện tại và plan đích.
-- Parameters sau khi chuẩn hóa.
-- Operation đang hoạt động hoặc operation đã hoàn tất gần nhất.
-- Phiên bản instance và trạng thái hạ tầng.
+- Service instance key within platform scope.
+- Current plan and target plan.
+- Normalized parameters.
+- Active operation or most recently completed operation.
+- Instance version and infrastructure state.
 
-Khi request lặp có cùng dữ liệu và operation trước đó đang chạy, broker có thể trả lại kết quả/operation tương ứng theo quy tắc OSB API và cách framework xử lý. Nếu operation đã thành công và instance đã ở trạng thái đích, broker nên trả kết quả tương thích thay vì thực hiện lại migration. Nếu request mới đưa ra parameters khác, broker cần xác định đây là thay đổi mới và kiểm tra concurrency trước khi thực thi.
+When a duplicate request arrives with identical data while the previous operation is running, the broker can return the corresponding result/operation per OSB API rules and framework handling. If the operation already succeeded and the instance is already in the target state, the broker should return a compatible response instead of re-running the migration. If the new request supplies different parameters, the broker must recognize it as a new change and check concurrency before executing.
 
-Worker cũng phải idempotent. Ví dụ, trước khi tạo replica, worker kiểm tra replica đã được tạo cho operation này chưa; trước khi resize volume, worker truy vấn dung lượng thực tế; trước khi ghi `succeeded`, worker xác nhận hạ tầng đã đạt trạng thái mong muốn. Những kiểm tra này giúp worker tiếp tục an toàn sau crash hoặc khi queue giao message trùng.
+Workers must also be idempotent. For instance, before creating a replica, the worker checks if one was already created for this operation; before resizing a volume, the worker queries actual capacity; before writing `succeeded`, the worker confirms infrastructure reached the desired state. These checks let workers resume safely after crashes or duplicate queue deliveries.
 
-## 8. Triển khai luồng update trong Spring Cloud
+## 8. Implementing the Update Flow in Spring Cloud
 
-Spring Cloud Open Service Broker cung cấp các model request/response và extension point cho thao tác update service instance. Ứng dụng triển khai logic nghiệp vụ trong service xử lý update mà framework gọi từ endpoint OSB. Tùy phiên bản và kiểu ứng dụng, có thể dùng API đồng bộ hoặc reactive/asynchronous; cần đối chiếu dependency thực tế để chọn đúng interface và kiểu trả về.
+Spring Cloud Open Service Broker supplies request/response models and extension points for service instance updates. The application implements business logic inside the update service invoked by the framework from the OSB endpoint. Depending on library version and application style, you may use synchronous or reactive/asynchronous APIs; inspect your actual dependency to choose the exact interfaces and return types.
 
-Nên tách các trách nhiệm:
+Responsibilities should be separated:
 
-- **Update request adapter:** nhận request OSB, lấy instance ID, service ID, plan ID, parameters, previous values và `accepts_incomplete`.
-- **Update validator:** kiểm tra quyền, schema, plan, quota và trạng thái hiện tại.
-- **Update coordinator:** quyết định đồng bộ hay async, claim instance và tạo operation.
-- **Infrastructure updater:** áp dụng resize, migration, thay đổi cấu hình hoặc rollout.
-- **Operation service:** lưu trạng thái, retry, kết quả và phục vụ `last_operation`.
+- **Update request adapter:** receives the OSB request, extracts instance ID, service ID, plan ID, parameters, previous values, and `accepts_incomplete`.
+- **Update validator:** validates authorization, schemas, plans, quotas, and current state.
+- **Update coordinator:** decides sync vs. async, claims the instance, and creates the operation.
+- **Infrastructure updater:** executes resizing, migrations, configuration changes, or rollouts.
+- **Operation service:** persists states, retries, outcomes, and serves `last_operation`.
 
-Ví dụ domain service minh họa:
+Illustrative domain service example:
 
 ```java
 public record UpdateCommand(
@@ -290,7 +290,7 @@ public sealed interface UpdateOutcome {
 }
 ```
 
-Điều phối có thể được viết theo hướng sau:
+Coordination can be structured along these lines:
 
 ```java
 @Service
@@ -327,68 +327,68 @@ public class ServiceInstanceUpdateCoordinator {
 }
 ```
 
-Đây là mô hình domain minh họa, không phải chữ ký interface cố định của Spring Cloud Open Service Broker. Khi tích hợp, adapter phải chuyển `Completed` thành response update đồng bộ, `Accepted` thành `202` cùng operation và `AsyncRequiredException` thành lỗi OSB `422 AsyncRequired`. Việc claim instance và ghi operation cần nằm trong transaction hoặc cơ chế nhất quán tương đương để hai request không cùng vượt qua validator rồi chạy song song.
+This is an illustrative domain model, not fixed interface signatures of Spring Cloud Open Service Broker. During integration, the adapter must map `Completed` to a synchronous update response, `Accepted` to `202` with operation ID, and `AsyncRequiredException` to the OSB `422 AsyncRequired` error. Claiming the instance and writing the operation must sit inside a transaction or equivalent consistency mechanism so two requests cannot both pass the validator and run in parallel.
 
-### 8.1. Ghi operation và outbox trong cùng transaction
+### 8.1. Writing Operation and Outbox in the Same Transaction
 
-Với update bất đồng bộ, broker nên ghi operation, trạng thái instance (ví dụ `UPDATING`) và outbox event trong cùng transaction. Publisher gửi event đến queue sau commit. Worker claim operation, gọi infrastructure updater và chỉ commit `plan_id`, parameters hoặc revision mới khi việc thay đổi đã thành công.
+For asynchronous updates, the broker should write the operation, instance state (such as `UPDATING`), and an outbox event in the same transaction. A publisher dispatches the event to the queue after commit. The worker claims the operation, invokes the infrastructure updater, and commits the new `plan_id`, parameters, or revision only when the change succeeds.
 
-Nếu worker thất bại, operation có thể được retry khi lỗi tạm thời hoặc chuyển `failed` khi lỗi không thể khắc phục. Nếu đã áp dụng một phần thay đổi, broker cần compensation hoặc ghi nhận trạng thái cần can thiệp; không được đơn giản đánh dấu instance vẫn hoàn toàn ở trạng thái cũ nếu hạ tầng đã thay đổi một phần.
+If the worker fails, the operation can be retried on transient errors or transitioned to `failed` on unrecoverable errors. If partial changes were applied, the broker needs compensation or must record a state requiring intervention; never simply mark the instance as still completely in its old state if infrastructure partially changed.
 
-### 8.2. Giữ trạng thái instance nhất quán
+### 8.2. Keeping Instance State Consistent
 
-Có thể dùng các trạng thái nội bộ như `READY`, `UPDATING`, `UPDATE_FAILED`, `DEPROVISIONING` hoặc `DEPROVISIONED`. Đây là trạng thái riêng của broker, không phải các giá trị `state` mà OSB `last_operation` trả về. Khi ánh xạ ra OSB, một operation đang chạy trả `in progress`, hoàn tất trả `succeeded` và thất bại trả `failed`.
+Internal states like `READY`, `UPDATING`, `UPDATE_FAILED`, `DEPROVISIONING`, or `DEPROVISIONED` can be used. These are broker-private states, not the `state` values returned by OSB `last_operation`. When mapping to OSB, a running operation returns `in progress`, completion returns `succeeded`, and failure returns `failed`.
 
-Nếu update thành công, instance chuyển về `READY` với cấu hình đích. Nếu update thất bại nhưng rollback hoàn tất, instance có thể trở về `READY` với cấu hình cũ. Nếu rollback thất bại hoặc trạng thái hạ tầng chưa xác định, instance cần ở trạng thái nội bộ yêu cầu phục hồi; broker nên chặn các thao tác thay đổi xung đột cho đến khi có kết quả rõ ràng.
+If the update succeeds, the instance returns to `READY` with the target configuration. If the update fails and rollback finishes cleanly, the instance can return to `READY` with the old configuration. If rollback fails or infrastructure state is indeterminate, the instance must remain in an internal state requiring recovery; the broker should block conflicting mutation operations until a clear outcome is reached.
 
-## 9. Bảo mật và audit cho update
+## 9. Security and Auditing for Updates
 
-Update có thể làm thay đổi tài nguyên đắt tiền hoặc ảnh hưởng đến dữ liệu production. Broker cần:
+Updates can modify expensive resources or impact production data. The broker must:
 
-- Xác thực caller và kiểm tra quyền trên đúng platform instance và service instance.
-- Validate plan/parameters theo schema; không cho phép người dùng tự chọn field nội bộ như resource ID, tenant scope hoặc trạng thái operation.
-- Kiểm tra quota, capability và chính sách chuyển đổi trước khi gọi control plane.
-- Không ghi secret hoặc password trong request parameters vào log, event queue hoặc error response.
-- Ghi audit ai thực hiện thay đổi khi có originating identity, plan cũ, plan đích, thời điểm và operation ID.
-- Không xem `previous_values` là nguồn dữ liệu đáng tin để cấp quyền hoặc thay thế trạng thái broker đã lưu.
-- Giới hạn endpoint `last_operation` theo quyền sở hữu; operation ID không phải bí mật xác thực.
+- Authenticate callers and verify authorization on the exact platform instance and service instance.
+- Validate plan/parameters against schemas; disallow users from choosing internal fields like resource ID, tenant scope, or operation status.
+- Check quotas, capabilities, and transition policies before calling the control plane.
+- Never write secrets or passwords from request parameters into logs, event queues, or error responses.
+- Audit who requested the change when originating identity is present, along with old plan, target plan, timestamp, and operation ID.
+- Never treat `previous_values` as a trusted source for authorization or as a substitute for stored broker state.
+- Scope the `last_operation` endpoint by ownership; operation IDs are not authentication secrets.
 
-Audit nên giúp trả lời: ai yêu cầu thay đổi, instance nào bị ảnh hưởng, thay đổi từ cấu hình nào sang cấu hình nào, ai/worker nào thực thi và kết quả cuối cùng ra sao. Các trường nhạy cảm cần được mask hoặc loại bỏ.
+Audits should answer: who requested the change, which instance was affected, from which configuration to which configuration, which actor/worker executed it, and what the final outcome was. Sensitive fields must be masked or stripped.
 
-## 10. Kiểm thử update và concurrency
+## 10. Testing Updates and Concurrency
 
-Các kiểm thử tích hợp nên bao phủ:
+Integration tests should cover:
 
-1. Update parameters trong cùng plan hoàn tất đồng bộ và trả `200 OK`.
-2. Update plan hợp lệ khi service công bố `plan_updateable=true`.
-3. Request đổi plan khi khả năng này không được hỗ trợ bị từ chối mà không thay đổi instance.
-4. Update cần migration với `accepts_incomplete=true` trả `202` sau khi operation và outbox được lưu.
-5. Update cần async nhưng thiếu `accepts_incomplete=true` trả `422 AsyncRequired`.
-6. Poll `last_operation` phản ánh đúng `in progress`, `succeeded` và `failed`.
-7. Hai request update đồng thời trên cùng instance không thể cùng commit hoặc chạy migration xung đột.
-8. Update và deprovision đồng thời tuân theo chính sách serialization/conflict đã định nghĩa.
-9. Optimistic locking phát hiện version cũ và không ghi đè cấu hình mới hơn.
-10. Retry cùng một update không tạo nhiều replica, volume hoặc migration.
-11. Worker bị dừng giữa chừng có thể tiếp tục hoặc compensation mà không làm sai trạng thái instance.
-12. Request có `previous_values` cũ vẫn được kiểm tra dựa trên trạng thái broker thực tế.
-13. Caller từ platform khác không thể cập nhật instance hoặc đọc operation ngoài phạm vi của mình.
-14. Secret trong parameters không xuất hiện trong log, message payload hoặc response lỗi.
+1. Parameter update within the same plan completes synchronously and returns `200 OK`.
+2. Valid plan update succeeds when the service advertises `plan_updateable=true`.
+3. Plan change requests when unsupported are rejected without modifying the instance.
+4. Updates requiring migration with `accepts_incomplete=true` return `202` after operation and outbox are saved.
+5. Updates requiring async without `accepts_incomplete=true` return `422 AsyncRequired`.
+6. Polling `last_operation` accurately reflects `in progress`, `succeeded`, and `failed`.
+7. Two concurrent update requests on the same instance cannot both commit or run conflicting migrations.
+8. Concurrent update and deprovision obey defined serialization/conflict policies.
+9. Optimistic locking detects stale versions and does not overwrite newer configurations.
+10. Retrying the same update does not create duplicate replicas, volumes, or migrations.
+11. Workers interrupted midway can resume or compensate without corrupting instance state.
+12. Requests carrying stale `previous_values` are still checked against real broker state.
+13. Callers from another platform cannot update instances or read operations outside their scope.
+14. Secrets in parameters never appear in logs, message payloads, or error responses.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Pitfalls and Remedies
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Remedy |
 |---|---|---|
-| Coi mọi update đều là đổi plan | Từ chối nhầm việc cập nhật parameters | Phân biệt update parameters và plan update |
-| Công bố `plan_updateable=true` nhưng không hỗ trợ PATCH | Platform gửi yêu cầu mà broker không xử lý được | Chỉ công bố capability đã triển khai |
-| Trả `202` khi platform không chấp nhận async | Vi phạm hợp đồng OSB API | Trả `422 AsyncRequired` khi bắt buộc phải chạy nền |
-| Trả `202` trước khi lưu operation | Platform polling không tìm thấy thao tác | Commit operation và outbox trước response |
-| Cho hai update chạy cùng instance | Thay đổi ghi đè hoặc hạ tầng ở trạng thái không nhất quán | Khóa logic, optimistic locking và conflict policy |
-| Commit plan đích trước khi migration xong | Database broker lệch với hạ tầng | Chỉ commit trạng thái đích sau khi xác nhận thành công |
-| Dùng `previous_values` thay dữ liệu lưu | Client có thể gửi giá trị cũ hoặc giả mạo | Đọc trạng thái chuẩn từ instance store |
-| Worker retry không idempotent | Tạo nhiều tài nguyên hoặc áp dụng thay đổi lặp | Tra cứu resource, dùng operation key và kiểm tra trạng thái |
-| Không điều phối update với deprovision | Có thể vừa resize vừa xóa tài nguyên | Serialize thao tác thay đổi xung đột |
-| Trả lỗi kỹ thuật chi tiết ra platform | Lộ topology hoặc thông tin nội bộ | Trả lỗi đã chuẩn hóa, giữ chi tiết trong log bảo vệ |
+| Treating every update as a plan change | Falsely rejects parameter updates | Separate parameter updates from plan updates |
+| Advertising `plan_updateable=true` without supporting PATCH | Platform sends requests the broker cannot handle | Advertise only implemented capabilities |
+| Returning `202` when platform does not accept async | Violates OSB API contract | Return `422 AsyncRequired` when background work is mandatory |
+| Returning `202` before saving operation | Platform polling cannot find the operation | Commit operation and outbox before responding |
+| Letting two updates run on the same instance | Overwritten changes or inconsistent infrastructure | Use logical locks, optimistic locking, and conflict policies |
+| Committing target plan before migration finishes | Broker database drifts from infrastructure | Commit target state only after confirming success |
+| Using `previous_values` instead of stored data | Client may send stale or spoofed values | Read authoritative state from instance store |
+| Non-idempotent worker retries | Creates duplicate resources or repeats changes | Look up resources, use operation keys, and verify state |
+| Not coordinating updates with deprovision | Could resize and delete a resource simultaneously | Serialize conflicting mutating operations |
+| Returning detailed technical errors to platform | Exposes topology or internal details | Return normalized errors; keep details in protected logs |
 
-## 12. Kết luận
+## 12. Conclusion
 
-Update Service Instance cho phép platform thay đổi parameters hoặc plan của tài nguyên đã provision. Broker nên xử lý đồng bộ khi thay đổi ngắn và ổn định; khi cần migration hoặc chờ hạ tầng, chỉ tiếp nhận async nếu platform gửi `accepts_incomplete=true`, lưu operation bền vững rồi trả `202` để platform polling `last_operation`. Mỗi instance cần có cơ chế kiểm soát concurrency, idempotency và version để ngăn update cạnh tranh với update hoặc deprovision. Khi triển khai bằng Spring Cloud Service Broker, hãy tách validation, coordinator, infrastructure updater và operation service; chỉ commit cấu hình đích khi hạ tầng đã đạt trạng thái mong muốn và luôn giữ khả năng phục hồi cho operation đang chạy.
+Update Service Instance allows platforms to modify parameters or plans of provisioned resources. The broker should handle updates synchronously when changes are short and reliable; when migrations or infrastructure waits are needed, accept async only if the platform sends `accepts_incomplete=true`, durably save the operation, and return `202` so the platform can poll `last_operation`. Every instance needs concurrency control, idempotency, and versioning to prevent competing updates or updates racing with deprovisioning. When implementing with Spring Cloud Service Broker, separate validation, coordinator, infrastructure updater, and operation service; commit the target configuration only after infrastructure reaches the desired state, and always preserve recovery capability for in-flight operations.

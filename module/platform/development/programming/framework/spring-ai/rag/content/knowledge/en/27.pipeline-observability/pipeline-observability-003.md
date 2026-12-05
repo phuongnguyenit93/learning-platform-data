@@ -1,241 +1,241 @@
-# Ghi nhận số đoạn ứng viên, đoạn được chọn và trường hợp rỗng
+# Recording Candidate Counts, Selected Counts, and Empty Cases
 
-Trong pipeline Retrieval-Augmented Generation (RAG), việc biết vector store đã trả về bao nhiêu đoạn và context assembler đã chọn bao nhiêu đoạn giúp đội phát triển hiểu chất lượng retrieval, phát hiện bộ lọc quá chặt, nhận ra lỗi reranking và điều tra các câu trả lời không có bằng chứng. Một request có thể yêu cầu `topK = 10` nhưng chỉ nhận được hai chunk; cũng có thể nhận 10 chunk rồi loại cả 10 vì không đủ relevance, sai quyền hoặc vượt ngân sách context. Hai tình huống này đều dẫn đến context rỗng hoặc thiếu, nhưng nguyên nhân và cách xử lý khác nhau.
+In a Retrieval-Augmented Generation (RAG) pipeline, knowing how many segments the vector store returned and how many the context assembler selected helps development teams assess retrieval quality, spot overly strict filters, catch reranking defects, and investigate answers that lack supporting evidence. A request might ask for `topK = 10` and receive only two chunks; or it might receive 10 chunks and discard all 10 due to insufficient relevance, denied permissions, or context budget limits. Both situations lead to an empty or sparse context, yet their root causes and remedies differ.
 
-Vì vậy, cần ghi nhận số lượng ở từng ranh giới của pipeline: số kết quả backend trả về, số ứng viên còn hợp lệ sau kiểm tra quyền, số đoạn được chọn sau deduplication/reranking/threshold, và số đoạn thực sự được serialize vào prompt. Khi số lượng bằng 0, hệ thống phải ghi nhận stage và nguyên nhân cụ thể, đồng thời phân biệt kết quả rỗng hợp lệ với lỗi truy xuất.
+Therefore, counts should be recorded at every pipeline boundary: the number of results returned by the backend, the number of valid candidates remaining after permission checks, the number of segments selected after deduplication/reranking/thresholding, and the number of segments actually serialized into the prompt. When the count reaches 0, the system must record the specific stage and reason while distinguishing valid empty results from retrieval errors.
 
-Spring AI cung cấp observability cho `VectorStore`, `ChatClient`, model và advisor thông qua Micrometer. Các observation có thể ghi thời gian và thuộc tính truy vấn vector, nhưng số đoạn cuối cùng được chọn bởi logic ứng dụng thường cần metric riêng. Bài học này hướng dẫn thiết kế các count metric, empty-result reason, trace và log an toàn cho SPRING_AI_RAG; cách instrument bằng Micrometer; và cách kiểm thử các trường hợp có dữ liệu, không có dữ liệu hoặc bị loại hết.
+Spring AI provides observability for `VectorStore`, `ChatClient`, models, and advisors through Micrometer. Observations can record timing and vector query attributes, but the final count of segments selected by application logic typically requires custom metrics. This lesson explains how to design count metrics, empty-result reasons, traces, and safe logs for SPRING_AI_RAG; how to instrument them with Micrometer; and how to test cases with data, no data, or all candidates filtered out.
 
-## 1. Vì sao phải đếm ở nhiều stage?
+## 1. Why Count at Multiple Stages?
 
-Một pipeline retrieval thường gồm nhiều bước:
+A retrieval pipeline typically consists of multiple steps:
 
-1. Nhận câu hỏi và tạo truy vấn tìm kiếm.
-2. Gọi vector store hoặc retriever với `topK`, threshold và metadata filter.
-3. Nhận các document/chunk ứng viên.
-4. Kiểm tra ACL, tenant, trạng thái và phiên bản.
-5. Loại trùng và loại chunk không hợp lệ.
-6. Rerank hoặc áp dụng ngưỡng relevance.
-7. Chọn số đoạn phù hợp với context budget.
-8. Serialize các đoạn đã chọn vào prompt.
+1. Receive the question and build a search query.
+2. Call the vector store or retriever with `topK`, threshold, and metadata filters.
+3. Receive candidate documents/chunks.
+4. Check ACL, tenant, status, and version.
+5. Deduplicate and discard invalid chunks.
+6. Rerank or apply a relevance threshold.
+7. Select segments that fit the context budget.
+8. Serialize the selected segments into the prompt.
 
-Nếu chỉ ghi `retrievedCount`, hệ thống không biết các đoạn bị loại ở bước nào. Nếu chỉ ghi `selectedCount`, hệ thống không biết retriever có tìm thấy dữ liệu nhưng selection đã loại hết hay không.
+If you only record `retrievedCount`, the system does not know at which step segments were dropped. If you only record `selectedCount`, the system does not know whether the retriever found data that selection subsequently discarded.
 
-Ví dụ một request:
+Example of one request:
 
-| Stage | Số đoạn | Diễn giải |
+| Stage | Segment Count | Interpretation |
 |---|---:|---|
-| Backend trả về | 10 | Vector store trả đủ `topK=10` |
-| Ứng viên sau ACL | 7 | Ba đoạn không thuộc phạm vi truy cập bị loại |
-| Sau deduplication | 5 | Hai đoạn trùng nội dung/nguồn được gộp |
-| Sau reranking/threshold | 3 | Hai đoạn có điểm thấp bị loại |
-| Được chọn | 2 | Một đoạn không vừa context budget |
-| Thực sự đưa vào prompt | 2 | Hai đoạn được serialize thành công |
+| Returned by backend | 10 | Vector store returned the full `topK=10` |
+| Candidates after ACL | 7 | Three segments outside the access scope were removed |
+| After deduplication | 5 | Two segments with duplicate content/source were merged |
+| After reranking/threshold | 3 | Two low-scoring segments were dropped |
+| Selected | 2 | One segment did not fit the context budget |
+| Actually included in prompt | 2 | Two segments were serialized successfully |
 
-Một request khác có thể có kết quả:
+Another request might look like this:
 
-| Stage | Số đoạn | Diễn giải |
+| Stage | Segment Count | Interpretation |
 |---|---:|---|
-| Backend trả về | 0 | Không tìm được ứng viên phù hợp |
-| Ứng viên sau ACL | 0 | Không có dữ liệu để kiểm tra quyền |
-| Được chọn | 0 | Không có context |
+| Returned by backend | 0 | No matching candidates found |
+| Candidates after ACL | 0 | No data to check permissions against |
+| Selected | 0 | No context |
 
-Và một request khác:
+And another request:
 
-| Stage | Số đoạn | Diễn giải |
+| Stage | Segment Count | Interpretation |
 |---|---:|---|
-| Backend trả về | 8 | Có kết quả theo similarity |
-| Ứng viên sau ACL | 8 | Tất cả đều được phép |
-| Sau reranking/threshold | 0 | Không đoạn nào đạt ngưỡng chất lượng |
-| Được chọn | 0 | Context rỗng dù retrieval đã có kết quả |
+| Returned by backend | 8 | Similarity results returned |
+| Candidates after ACL | 8 | All are permitted |
+| After reranking/threshold | 0 | No segment met the quality threshold |
+| Selected | 0 | Context is empty even though retrieval returned results |
 
-Nếu chỉ nhìn số cuối bằng 0, ba tình huống trên trông giống nhau. Instrument theo stage giúp xác định chính xác điểm cần điều tra.
+Looking only at a final count of 0 makes all three situations look identical. Stage-by-stage instrumentation pinpoints the exact boundary to investigate.
 
-## 2. Định nghĩa các số lượng cần ghi nhận
+## 2. Defining the Counts to Record
 
-Nên thống nhất tên và ý nghĩa trước khi tạo metric. Trong bài này dùng các khái niệm:
+Standardize names and meanings before creating metrics. This lesson uses the following definitions:
 
-| Tên | Định nghĩa | Thời điểm ghi |
+| Name | Definition | When Recorded |
 |---|---|---|
-| `backendReturnedCount` | Số document backend trả về sau các filter đã gửi cho backend | Ngay sau vector/keyword search |
-| `candidateCount` | Số ứng viên hợp lệ còn lại sau post-filter ACL và kiểm tra metadata cơ bản | Sau authorization gate |
-| `deduplicatedCount` | Số ứng viên sau khi loại trùng | Sau deduplication |
-| `rerankedCount` | Số ứng viên đã được reranker xử lý hoặc xếp hạng | Sau reranking |
-| `eligibleCount` | Số đoạn vượt threshold/relevance policy | Sau bước lọc chất lượng |
-| `selectedCount` | Số đoạn được chọn để dựng context | Sau selection và context budget |
-| `promptDocumentCount` | Số đoạn thực sự được serialize vào prompt cuối | Ngay trước generation |
+| `backendReturnedCount` | Number of documents returned by the backend after filters pushed to the backend | Immediately after vector/keyword search |
+| `candidateCount` | Number of valid candidates remaining after ACL post-filtering and basic metadata checks | After the authorization gate |
+| `deduplicatedCount` | Number of candidates after deduplication | After deduplication |
+| `rerankedCount` | Number of candidates processed or scored by the reranker | After reranking |
+| `eligibleCount` | Number of segments passing the threshold/relevance policy | After quality filtering |
+| `selectedCount` | Number of segments chosen to build context | After selection and context budget |
+| `promptDocumentCount` | Number of segments actually serialized into the final prompt | Immediately before generation |
 
-`candidateCount` trong các dashboard chất lượng retrieval nên được định nghĩa rõ. Một cách an toàn là dùng số ứng viên còn lại sau ACL, vì đây là tập dữ liệu mà pipeline được phép xử lý tiếp. `backendReturnedCount` có thể được giữ riêng để phát hiện backend trả về dữ liệu trái quyền hoặc filter sai; số này chỉ dùng trong telemetry nội bộ đã kiểm soát và không hiển thị cho caller.
+`candidateCount` on retrieval-quality dashboards should be clearly defined. A safe choice is the number of candidates remaining after ACL, since that is the dataset the pipeline is allowed to process further. `backendReturnedCount` can be kept separate to detect cases where the backend returns unauthorized data or applies filters incorrectly; this count should only appear in access-controlled internal telemetry and never be exposed to callers.
 
-### 2.1. topK không phải số kết quả thực tế
+### 2.1. topK Is Not the Actual Result Count
 
-`topK` là giới hạn trên của số kết quả similarity search, không phải cam kết backend luôn trả đủ số đó. Nếu `topK=10`, kết quả thực tế có thể là 0, 2 hoặc 10 tùy dữ liệu, threshold, filter, trạng thái index và khả năng của backend.
+`topK` is an upper bound on similarity search results, not a guarantee that the backend will always return that many items. With `topK=10`, actual results may be 0, 2, or 10 depending on data, threshold, filters, index state, and backend behavior.
 
-Không được xem `returnedCount < topK` là lỗi mặc định. Chỉ xem đó là tín hiệu cần điều tra khi tỷ lệ hoặc phân bố thay đổi bất thường so với baseline. Ví dụ, một corpus nhỏ có thể thường xuyên trả hai kết quả dù `topK=10`.
+Do not treat `returnedCount < topK` as an automatic error. Treat it as an investigation signal only when the rate or distribution shifts abnormally relative to baseline. For example, a small corpus may routinely return two results even when `topK=10`.
 
-### 2.2. Đếm document, chunk và nguồn tài liệu
+### 2.2. Counting Documents, Chunks, and Source Files
 
-Một `Document` trong Spring AI thường đại diện cho một chunk đã được ingest. Vì vậy, `candidateCount=8` thường có nghĩa tám chunk, không nhất thiết tám tài liệu gốc.
+A `Document` in Spring AI usually represents an ingested chunk. Therefore, `candidateCount=8` typically means eight chunks, not necessarily eight distinct source documents.
 
-Nếu cần hiểu độ đa dạng nguồn, ghi thêm:
+If you need to measure source diversity, also record:
 
-- Số chunk ứng viên.
-- Số `document_id` duy nhất.
-- Số section hoặc page khác nhau nếu metadata có.
-- Số chunk trùng hoặc bị deduplicate.
+- Number of candidate chunks.
+- Number of unique `document_id` values.
+- Number of distinct sections or pages if present in metadata.
+- Number of duplicate or deduplicated chunks.
 
-Không dùng các số này thay thế nhau. Tám chunk từ một file dài có thể cung cấp ít góc nhìn hơn bốn chunk từ bốn nguồn độc lập.
+Do not treat these counts as interchangeable. Eight chunks from a single long file may provide narrower coverage than four chunks from four independent sources.
 
-## 3. Phân biệt empty result với retrieval error
+## 3. Distinguishing Empty Results from Retrieval Errors
 
-Kết quả rỗng là một kết quả nghiệp vụ hợp lệ của tìm kiếm. Lỗi kết nối, timeout, lỗi embedding hoặc lỗi truy vấn là sự cố kỹ thuật. Không gộp chúng thành một trạng thái `EMPTY`.
+An empty result is a valid business outcome of search. Connection failures, timeouts, embedding failures, or query errors are technical incidents. Do not collapse both into a single `EMPTY` status.
 
-| Trạng thái | Ví dụ | Cách ghi nhận |
+| Status | Example | How to Record |
 |---|---|---|
-| `NO_CANDIDATES` | Backend trả danh sách rỗng | Empty result ở stage retrieval |
-| `ALL_DENIED` | Backend trả document nhưng ACL post-filter loại hết | Empty sau authorization; audit nội bộ |
-| `ALL_DUPLICATES_OR_INVALID` | Candidate không còn đoạn hợp lệ sau dedup/validation | Empty sau normalization |
-| `BELOW_THRESHOLD` | Tất cả điểm relevance thấp hơn ngưỡng | Empty sau relevance filter |
-| `CONTEXT_BUDGET` | Không chunk nào vừa ngân sách context còn lại | Empty sau selection |
-| `SERIALIZATION_EMPTY` | Đã chọn đoạn nhưng context builder không tạo được nội dung | Empty trước generation |
-| `RETRIEVAL_ERROR` | Vector store timeout hoặc ném exception | Error, không phải empty result |
-| `RERANKER_ERROR` | Reranker không khả dụng | Error ở stage rerank |
+| `NO_CANDIDATES` | Backend returns an empty list | Empty result at the retrieval stage |
+| `ALL_DENIED` | Backend returns documents but ACL post-filter drops all of them | Empty after authorization; internal audit |
+| `ALL_DUPLICATES_OR_INVALID` | No valid segments remain after dedup/validation | Empty after normalization |
+| `BELOW_THRESHOLD` | All relevance scores fall below the threshold | Empty after relevance filter |
+| `CONTEXT_BUDGET` | No chunk fits the remaining context budget | Empty after selection |
+| `SERIALIZATION_EMPTY` | Segments were selected but the context builder produced no content | Empty before generation |
+| `RETRIEVAL_ERROR` | Vector store times out or throws an exception | Error, not an empty result |
+| `RERANKER_ERROR` | Reranker is unavailable | Error at the rerank stage |
 
-Các reason trên là enum do ứng dụng định nghĩa, không phải enum mặc định của Spring AI. Có thể điều chỉnh theo pipeline thật, nhưng nên giữ số lượng reason hữu hạn để metric không tạo cardinality cao.
+The reasons above are an application-defined enum, not a built-in Spring AI enum. You can adapt them to your actual pipeline, while keeping the set of reasons bounded so metrics do not produce high cardinality.
 
-### 3.1. Trường hợp không có kết quả từ backend
+### 3.1. When the Backend Returns No Results
 
-Backend trả 0 document có thể do:
+A backend returning 0 documents can happen because:
 
-- Kho tri thức không có nội dung liên quan.
-- Người dùng hỏi ngoài phạm vi dữ liệu đã ingest.
-- Metadata filter hoặc tenant scope quá hẹp.
-- Similarity threshold quá cao.
-- `topK` bằng 0 hoặc cấu hình không hợp lệ.
-- Embedding query không phù hợp với embedding đã lưu.
-- Index chưa cập nhật hoặc dữ liệu bị thu hồi.
-- Query transformation làm thay đổi ý định câu hỏi.
+- The knowledge base has no relevant content.
+- The user asked outside the scope of ingested data.
+- Metadata filters or tenant scope are too narrow.
+- The similarity threshold is too high.
+- `topK` is 0 or configuration is invalid.
+- The query embedding does not match stored embeddings.
+- The index is not yet updated or data was revoked.
+- Query transformation altered the intent of the question.
 
-Không thể kết luận nguyên nhân chỉ từ `returnedCount=0`. Cần ghi nhận cấu hình truy vấn và stage outcome ở mức an toàn, sau đó đối chiếu với trace hoặc test dữ liệu.
+You cannot determine the root cause from `returnedCount=0` alone. Record query configuration and stage outcome safely, then correlate with traces or data tests.
 
-### 3.2. Trường hợp có ứng viên nhưng không chọn được đoạn nào
+### 3.2. When Candidates Exist but Nothing Is Selected
 
-Đây là tình huống quan trọng vì retrieval đã tìm được dữ liệu, nhưng pipeline quyết định không dùng. Nguyên nhân có thể là:
+This is a critical case because retrieval found data, yet the pipeline chose not to use it. Causes may include:
 
-- Tất cả chunk bị loại bởi ACL hoặc metadata policy.
-- Chunk trùng nhau sau normalization.
-- Reranker đánh giá thấp tất cả kết quả.
-- Threshold relevance đặt quá cao.
-- Chunk không còn hiệu lực hoặc sai phiên bản.
-- Context budget còn quá ít để đưa bất kỳ chunk nào vào.
-- Context assembler gặp lỗi và bỏ qua toàn bộ đoạn.
+- All chunks were removed by ACL or metadata policy.
+- Chunks became duplicates after normalization.
+- The reranker scored all results poorly.
+- The relevance threshold was set too high.
+- Chunks were expired or had the wrong version.
+- Too little context budget remained to fit any chunk.
+- The context assembler encountered an error and skipped all segments.
 
-Metric cần phân biệt `candidateCount > 0` và `selectedCount = 0`. Nếu không, đội phát triển có thể nhầm lỗi ở selection với lỗi index/retrieval.
+Metrics must distinguish `candidateCount > 0` from `selectedCount = 0`. Otherwise, the engineering team may mistake a selection issue for an index or retrieval failure.
 
-### 3.3. Không có kết quả không đồng nghĩa “không có câu trả lời”
+### 3.3. No Results Does Not Mean "No Answer Exists"
 
-Kết quả rỗng chỉ nói rằng pipeline hiện tại không tìm thấy bằng chứng phù hợp trong phạm vi truy vấn và quyền truy cập đã áp dụng. Nó không chứng minh câu trả lời không tồn tại ở mọi nguồn.
+An empty result only indicates that the current pipeline found no matching evidence within the applied query and access scope. It does not prove an answer does not exist in any source.
 
-Ứng dụng nên phản hồi theo policy:
+The application should respond according to policy:
 
-- Nêu rõ kho tri thức hiện chưa cung cấp đủ bằng chứng.
-- Hỏi lại nếu câu hỏi thiếu đối tượng hoặc phạm vi.
-- Thử một fallback retrieval được kiểm soát nếu có lý do hợp lý, ví dụ hybrid keyword search.
-- Không tự tạo câu trả lời bằng kiến thức tổng quát khi sản phẩm yêu cầu grounded answer.
-- Không tiết lộ rằng có tài liệu bị ACL từ chối nếu sự tồn tại của tài liệu là thông tin nhạy cảm.
+- State clearly that the knowledge base currently lacks sufficient evidence.
+- Ask a clarifying question if the user's question lacks a target or scope.
+- Try a controlled fallback retrieval if justified, such as hybrid keyword search.
+- Do not fabricate an answer from general knowledge when the product requires grounded answers.
+- Do not reveal that documents were denied by ACL if the mere existence of those documents is sensitive information.
 
-## 4. Đo candidate count và selected count
+## 4. Measuring Candidate Count and Selected Count
 
-Nên ghi nhận số lượng ở cấp từng request. Có thể dùng `DistributionSummary` để quan sát phân bố số đoạn trên mỗi request, và `Counter` để đếm số request rỗng theo stage/reason.
+Record counts at the per-request level. Use `DistributionSummary` to observe the distribution of segment counts per request, and `Counter` to count empty requests by stage/reason.
 
-Ví dụ các metric do ứng dụng định nghĩa:
+Examples of application-defined metrics:
 
-| Metric | Loại gợi ý | Giá trị ghi |
+| Metric | Suggested Type | Recorded Value |
 |---|---|---|
-| `rag.retrieval.backend.returned.documents` | Distribution summary | Số document backend trả về mỗi request |
-| `rag.retrieval.candidate.documents` | Distribution summary | Số candidate sau ACL |
-| `rag.retrieval.selected.documents` | Distribution summary | Số đoạn được chọn |
-| `rag.retrieval.prompt.documents` | Distribution summary | Số đoạn thực sự vào prompt |
-| `rag.retrieval.empty` | Counter | Một lần request kết thúc rỗng tại một stage |
-| `rag.retrieval.requests` | Counter | Tổng request retrieval |
-| `rag.retrieval.errors` | Counter | Request gặp lỗi theo stage/error class đã chuẩn hóa |
-| `rag.retrieval.selection.ratio` | Distribution summary | `selectedCount / candidateCount` khi candidate lớn hơn 0 |
-| `rag.retrieval.duration` | Timer | Thời gian retrieval và selection |
+| `rag.retrieval.backend.returned.documents` | Distribution summary | Number of documents returned by backend per request |
+| `rag.retrieval.candidate.documents` | Distribution summary | Number of candidates after ACL |
+| `rag.retrieval.selected.documents` | Distribution summary | Number of selected segments |
+| `rag.retrieval.prompt.documents` | Distribution summary | Number of segments actually placed in prompt |
+| `rag.retrieval.empty` | Counter | One request ending empty at a stage |
+| `rag.retrieval.requests` | Counter | Total retrieval requests |
+| `rag.retrieval.errors` | Counter | Requests failing by normalized stage/error class |
+| `rag.retrieval.selection.ratio` | Distribution summary | `selectedCount / candidateCount` when candidates > 0 |
+| `rag.retrieval.duration` | Timer | Retrieval and selection duration |
 
-Các metric trên là convention của ứng dụng. Spring AI không tự tạo toàn bộ metric candidate/selected theo cách đặt tên này.
+The metrics above are application conventions. Spring AI does not automatically generate all candidate/selected metrics under these names.
 
-### 4.1. Vì sao dùng DistributionSummary cho số lượng theo request?
+### 4.1. Why Use DistributionSummary for Per-Request Counts?
 
-Nếu mỗi request ghi `candidateCount` vào `DistributionSummary`, dashboard có thể quan sát trung bình, tổng và phân bố số chunk trên một request. Điều này khác với một counter tổng số document.
+When each request records `candidateCount` into a `DistributionSummary`, dashboards can inspect the mean, total, and distribution of chunk counts per request. This differs from a counter totaling document counts.
 
-Ví dụ:
+For example:
 
 - Request A: 2 candidates.
 - Request B: 10 candidates.
 - Request C: 0 candidates.
 
-Distribution summary nhận ba sample: 2, 10 và 0. Nếu chỉ tăng counter tổng 12 document, ta không biết đã có ba request và một request rỗng.
+The distribution summary receives three samples: 2, 10, and 0. If you only incremented a total counter by 12 documents, you would not know there were three requests and one empty request.
 
-Nên ghi sample 0 cho request có kết quả rỗng. Nếu bỏ qua sample 0, phân bố chỉ phản ánh request thành công và làm tỷ lệ rỗng khó quan sát.
+Always record sample `0` for empty requests. Skipping `0` samples biases the distribution toward successful requests and makes empty rates harder to observe.
 
-### 4.2. Selection ratio
+### 4.2. Selection Ratio
 
-Có thể tính:
+You can compute:
 
 \[
 \text{selectionRatio} = \frac{\text{selectedCount}}{\text{candidateCount}}
 \]
 
-Chỉ tính khi `candidateCount > 0`. Nếu candidate bằng 0, ratio không xác định; không ghi thành 0 vì sẽ nhầm “không tìm thấy ứng viên” với “tìm thấy ứng viên nhưng loại hết”.
+Compute this only when `candidateCount > 0`. When candidates equal 0, the ratio is undefined; do not record it as 0, or you will confuse "no candidates found" with "candidates found but all dropped."
 
-Selection ratio thấp có thể do threshold, deduplication, ACL hoặc context budget. Nó không tự chứng minh selector hoạt động kém. Cần xem cùng `emptyReason`, candidate distribution, query class và answer quality.
+A low selection ratio may stem from thresholds, deduplication, ACLs, or context budgets. By itself it does not prove the selector is broken. Read it alongside `emptyReason`, candidate distribution, query class, and answer quality.
 
-### 4.3. Empty rate theo stage
+### 4.3. Empty Rate by Stage
 
-Hai tỷ lệ hữu ích:
+Two useful rates:
 
 \[
 \text{retrievalEmptyRate} =
-\frac{\text{requests có candidateCount = 0}}{\text{tổng retrieval requests}}
+\frac{\text{requests with candidateCount = 0}}{\text{total retrieval requests}}
 \]
 
 \[
 \text{selectionEmptyRate} =
-\frac{\text{requests có candidateCount > 0 và selectedCount = 0}}
-{\text{requests có candidateCount > 0}}
+\frac{\text{requests with candidateCount > 0 and selectedCount = 0}}
+{\text{requests with candidateCount > 0}}
 \]
 
-Tách hai tỷ lệ giúp phân biệt vấn đề tìm kiếm với vấn đề lựa chọn. Có thể tính thêm `promptEmptyRate` khi selectedCount lớn hơn 0 nhưng promptDocumentCount bằng 0.
+Separating these two rates distinguishes search issues from selection issues. You can also compute `promptEmptyRate` when `selectedCount` is greater than 0 but `promptDocumentCount` equals 0.
 
-## 5. Metric cardinality và dữ liệu nhạy cảm
+## 5. Metric Cardinality and Sensitive Data
 
-Metric label phải có tập giá trị hữu hạn. Không thêm các giá trị thay đổi theo từng request vào label:
+Metric labels must have a bounded set of values. Never add values that vary per request to labels:
 
-- Raw question hoặc query text.
-- Request ID, trace ID hoặc session ID.
-- User ID, email hoặc tenant ID nếu số lượng tenant không bị giới hạn rõ.
-- Document ID, chunk ID hoặc source URI.
-- Hash query nếu mỗi câu hỏi tạo hash khác nhau.
-- Nội dung lỗi nguyên văn hoặc filter expression chứa dữ liệu riêng tư.
+- Raw question or query text.
+- Request ID, trace ID, or session ID.
+- User ID, email, or tenant ID if the number of tenants is not tightly bounded.
+- Document ID, chunk ID, or source URI.
+- Query hashes if every question produces a different hash.
+- Verbatim error messages or filter expressions containing private data.
 
-Các giá trị này làm tăng cardinality, chi phí lưu trữ và có thể rò rỉ thông tin. Nếu cần correlation, dùng trace/span hoặc log đã kiểm soát; không dùng metric label.
+These values inflate cardinality, raise storage costs, and can leak information. When correlation is needed, use controlled traces/spans or logs; never metric labels.
 
-Những label thường phù hợp hơn:
+More suitable labels include:
 
 - `retriever`: `vector`, `hybrid`, `graph`.
 - `stage`: `retrieval`, `authorization`, `rerank`, `selection`, `prompt`.
-- `reason`: enum hữu hạn như `NO_CANDIDATES`, `BELOW_THRESHOLD`, `CONTEXT_BUDGET`.
+- `reason`: bounded enum such as `NO_CANDIDATES`, `BELOW_THRESHOLD`, `CONTEXT_BUDGET`.
 - `outcome`: `success`, `empty`, `error`.
-- `store`: tên backend hữu hạn như `pgvector`, `neo4j`, `qdrant`.
+- `store`: bounded backend name such as `pgvector`, `neo4j`, `qdrant`.
 - `environment`: `dev`, `staging`, `prod`.
 
-Tenant hoặc group có thể cần trong audit hoặc trace nội bộ nếu policy cho phép, nhưng không nên đưa mặc định vào metric label. Tránh ghi nội dung document trong observation hoặc exception.
+Tenant or group may be needed in internal audits or traces if policy permits, but should not be placed in metric labels by default. Avoid recording document content in observations or exceptions.
 
-## 6. Micrometer instrumentation cho candidate và selected counts
+## 6. Micrometer Instrumentation for Candidate and Selected Counts
 
-Spring Boot Actuator và Micrometer cung cấp `MeterRegistry`, `Counter`, `DistributionSummary` và `Timer`. Có thể tạo meter một lần theo các tag hữu hạn rồi ghi sample ở mỗi request.
+Spring Boot Actuator and Micrometer provide `MeterRegistry`, `Counter`, `DistributionSummary`, and `Timer`. You can register meters with bounded tags and record samples on each request.
 
-Ví dụ component ghi nhận count:
+Example component for recording counts:
 
 ```java
 @Component
@@ -298,11 +298,11 @@ public enum EmptyReason {
 }
 ```
 
-Các tên metric, enum và component là quy ước của ứng dụng. `retriever` và `stage` phải lấy từ enum hoặc allowlist, không lấy trực tiếp từ request. `DistributionSummary.record(0)` ghi nhận sample rỗng để phân bố theo request không bị thiên lệch.
+The metric names, enum, and component are application conventions. `retriever` and `stage` must come from an enum or allowlist, never directly from the request. `DistributionSummary.record(0)` records empty samples so per-request distributions are not skewed.
 
-Trong production, nên cache reference đến `DistributionSummary` thay vì tạo builder cho mọi request nếu số tổ hợp tag lớn; Micrometer registry sẽ trả meter đã đăng ký cho cùng tên và tag set, nhưng tránh tạo vô hạn tag values. Có thể khởi tạo meter trước với các retriever cố định.
+In production, cache references to `DistributionSummary` rather than calling the builder on every request if tag combinations are numerous; the Micrometer registry returns the existing meter for the same name and tag set, yet you must still avoid unbounded tag values. You can pre-register meters for fixed retrievers.
 
-Để xuất meter qua Actuator và Prometheus, ứng dụng thường cần các dependency sau:
+To expose meters via Actuator and Prometheus, applications typically need the following dependencies:
 
 ```xml
 <dependency>
@@ -316,7 +316,7 @@ Trong production, nên cache reference đến `DistributionSummary` thay vì t�
 </dependency>
 ```
 
-Cấu hình ví dụ:
+Example configuration:
 
 ```yaml
 management:
@@ -326,11 +326,11 @@ management:
         include: health,metrics,prometheus
 ```
 
-Chỉ expose endpoint metrics trong mạng quản trị hoặc sau lớp xác thực/ủy quyền phù hợp. Không để endpoint actuator nhạy cảm truy cập công khai chỉ vì cần scrape Prometheus.
+Expose metrics endpoints only inside an administration network or behind proper authentication/authorization. Do not leave sensitive actuator endpoints publicly accessible solely for Prometheus scraping.
 
-### 6.1. Ghi nhận kết quả rỗng ở đúng stage
+### 6.1. Recording Empty Results at the Right Stage
 
-Ví dụ orchestration:
+Orchestration example:
 
 ```java
 List<Document> backendResults = vectorStore.similaritySearch(searchRequest);
@@ -392,57 +392,57 @@ if (promptDocumentCount == 0) {
 return RetrievalOutcome.ready(context, selected);
 ```
 
-`authorizationFilter`, `selector`, `SelectionResult`, `contextAssembler`, `ContextAssemblyResult` và `RetrievalOutcome` là thành phần ứng dụng. `SelectionResult` trả danh sách đã chọn cùng empty reason cụ thể; `ContextAssemblyResult` trả nội dung context và chính danh sách document thực sự được serialize. Nhờ vậy, `promptDocumentCount` không bị tính theo `selected.size()` nếu serializer loại hoặc bỏ một số đoạn. Ví dụ cũng cho thấy `candidateCount` được tính sau ACL, còn `backendReturnedCount` được giữ riêng để kiểm tra filter backend.
+`authorizationFilter`, `selector`, `SelectionResult`, `contextAssembler`, `ContextAssemblyResult`, and `RetrievalOutcome` are application components. `SelectionResult` returns the selected list along with a specific empty reason; `ContextAssemblyResult` returns the assembled context and the exact list of documents actually serialized. As a result, `promptDocumentCount` is not miscounted from `selected.size()` if the serializer drops or skips some segments. The example also shows `candidateCount` computed after ACL, while `backendReturnedCount` is retained separately to verify backend filters.
 
-### 6.2. Không ghi metric hai lần khi retry
+### 6.2. Avoiding Double-Counting Metrics on Retries
 
-Nếu retrieval retry do lỗi tạm thời, cần quyết định metric phản ánh từng attempt hay một logical request. Có thể ghi:
+If retrieval retries on transient errors, decide whether metrics represent individual attempts or a single logical request. You can record:
 
-- `retrieval.attempts`: mỗi lần backend call.
-- `retrieval.requests`: một lần hỏi đáp logic.
-- `candidate.documents`: count cuối cùng được dùng trong request.
-- `retrieval.errors`: số attempt hoặc request lỗi, với tên metric rõ nghĩa.
+- `retrieval.attempts`: each backend call.
+- `retrieval.requests`: one logical Q&A request.
+- `candidate.documents`: the final count used by the request.
+- `retrieval.errors`: failed attempts or failed requests, with unambiguous metric names.
 
-Không cộng candidate count của các attempt vào count cuối mà không phân biệt. Nếu lần đầu trả 10 và lần retry trả 8, kết quả cuối có thể là 8, không phải 18. Trace có thể chứa các span attempt con để điều tra.
+Do not add candidate counts across attempts into the final count without distinguishing them. If the first attempt returns 10 and the retry returns 8, the final result may be 8, not 18. Traces can hold child attempt spans for investigation.
 
-## 7. Spring AI built-in observations cho VectorStore
+## 7. Spring AI Built-In Observations for VectorStore
 
-Spring AI instrument các thao tác vector store thông qua Micrometer Observation. Các operation được quan sát gồm `query`, `add`, `upsert` và `delete`. Observation vector store có tên `db.vector.client.operation` và mang thuộc tính mô tả thao tác, backend và truy vấn.
+Spring AI instruments vector store operations through Micrometer Observation. Observed operations include `query`, `add`, `upsert`, and `delete`. The vector store observation is named `db.vector.client.operation` and carries attributes describing the operation, backend, and query.
 
-Các thuộc tính low-cardinality quan trọng gồm:
+Important low-cardinality attributes include:
 
-| Attribute | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `db.operation.name` | `query`, `add`, `upsert` hoặc `delete` |
-| `db.system` | Backend vector store như `pg_vector`, `neo4j`, `qdrant` |
-| `spring.ai.kind` | Loại component, ở đây là `vector_store` |
+| `db.operation.name` | `query`, `add`, `upsert`, or `delete` |
+| `db.system` | Vector store backend such as `pg_vector`, `neo4j`, `qdrant` |
+| `spring.ai.kind` | Component type, here `vector_store` |
 
-Các thuộc tính high-cardinality có thể có:
+Possible high-cardinality attributes include:
 
-- `db.collection.name` và `db.namespace`.
+- `db.collection.name` and `db.namespace`.
 - `db.search.similarity_metric`.
-- `db.vector.dimension_count` và `db.vector.field_name`.
-- `db.vector.query.content` và `db.vector.query.filter`.
-- `db.vector.query.top_k` và `db.vector.query.similarity_threshold`.
-- `db.vector.query.response.documents` nếu handler/cấu hình bật nội dung response.
+- `db.vector.dimension_count` and `db.vector.field_name`.
+- `db.vector.query.content` and `db.vector.query.filter`.
+- `db.vector.query.top_k` and `db.vector.query.similarity_threshold`.
+- `db.vector.query.response.documents` if handlers/configuration enable response content.
 
-Các key này giúp điều tra request cụ thể trong trace. Không nên đưa high-cardinality attribute vào metric label. Query content, filter expression và response documents có thể chứa dữ liệu nhạy cảm; hãy kiểm soát exporter, sampling và logging. Tài liệu Spring AI nêu response của vector search không được export mặc định vì có thể lớn hoặc chứa dữ liệu riêng tư.
+These keys assist in investigating specific requests in traces. Do not put high-cardinality attributes into metric labels. Query content, filter expressions, and response documents may contain sensitive data; control exporters, sampling, and logging accordingly. Spring AI documentation notes that vector search responses are not exported by default because they can be large or contain private data.
 
-### 7.1. Metric built-in không thay thế candidate/selected metric
+### 7.1. Built-In Metrics Do Not Replace Candidate/Selected Metrics
 
-Spring AI ghi nhận thời gian và operation của vector store. Nó có thể cung cấp `top_k`, similarity threshold và response documents trong observation context, nhưng không biết ứng dụng đã loại trùng, áp dụng business policy, rerank hoặc chọn bao nhiêu đoạn vào prompt cuối.
+Spring AI records vector store timing and operations. It can supply `top_k`, similarity threshold, and response documents in the observation context, yet it has no visibility into how the application deduplicates, enforces business policies, reranks, or selects segments for the final prompt.
 
-Do đó, cần kết hợp:
+Therefore, combine:
 
-- Built-in observation để đo backend query duration, operation và store.
-- Custom application metrics để đo candidate count sau ACL, selected count và prompt document count.
-- Trace correlation để nối vector query với reranker, context assembly và model generation.
+- Built-in observations to measure backend query duration, operation, and store.
+- Custom application metrics to measure candidate count after ACL, selected count, and prompt document count.
+- Trace correlation to link vector queries with rerankers, context assembly, and model generation.
 
-Không suy ra `selectedCount` từ `top_k`. Cũng không suy ra candidate count chính xác từ metric tổng thời gian vector query.
+Do not infer `selectedCount` from `top_k`. Likewise, do not infer exact candidate counts from total vector query duration metrics.
 
-### 7.2. Cẩn trọng với log-query-response
+### 7.2. Being Careful with log-query-response
 
-Spring AI có property:
+Spring AI provides the property:
 
 ```yaml
 spring:
@@ -452,11 +452,11 @@ spring:
         log-query-response: false
 ```
 
-Mặc định `false` giúp tránh ghi nội dung kết quả similarity search vào log. Chỉ bật trong môi trường kiểm thử hoặc điều tra có kiểm soát, với dữ liệu đã được phép, quyền log chặt và thời gian bật ngắn. Không bật rộng trong production chỉ để đếm số đoạn; hãy dùng count metric không chứa document body.
+The default `false` prevents writing similarity search result contents to logs. Only enable it in testing or controlled investigations with approved data, strict log permissions, and a short duration. Do not enable it broadly in production just to count segments; use count metrics without document bodies instead.
 
-## 8. Gắn trace cho từng stage của retrieval
+## 8. Adding Traces for Each Retrieval Stage
 
-Metric cho biết xu hướng tổng thể; trace giúp xem một request cụ thể đã đi qua những bước nào. Một trace có thể có các span:
+Metrics show overall trends; traces reveal which steps an individual request went through. A trace can include the following spans:
 
 ```mermaid
 flowchart TD
@@ -470,11 +470,11 @@ flowchart TD
     H --> I[gen_ai.chat]
 ```
 
-Không nhất thiết mọi pipeline phải tạo đủ span như trên. Hãy instrument những stage cần điều tra và giữ tên ổn định.
+Not every pipeline needs all of these spans. Instrument the stages that require investigation and keep span names stable.
 
-### 8.1. Dùng Observation cho custom stage
+### 8.1. Using Observation for Custom Stages
 
-Spring Boot/Micrometer hỗ trợ tạo custom observation. Ví dụ:
+Spring Boot/Micrometer supports creating custom observations. Example:
 
 ```java
 public <T> T observeSelection(
@@ -491,34 +491,34 @@ public <T> T observeSelection(
 }
 ```
 
-`Observation`, `ObservationRegistry` và `Supplier` là API Micrometer/Spring; `rag.context.selection` và `rag.retriever` là convention của ứng dụng. `retrieverType` phải lấy từ tập giá trị hữu hạn. Nếu cần request ID, có thể thêm vào trace context hoặc log correlation, không thêm làm metric tag.
+`Observation`, `ObservationRegistry`, and `Supplier` are Micrometer/Spring APIs; `rag.context.selection` and `rag.retriever` are application conventions. `retrieverType` must come from a bounded set of values. If a request ID is needed, add it to the trace context or log correlation, not as a metric tag.
 
-### 8.2. Thuộc tính trace nên có
+### 8.2. Recommended Trace Attributes
 
-Các thuộc tính hữu ích nhưng cần kiểm soát:
+Useful attributes that must still be controlled:
 
-- `request.id` hoặc trace ID để liên kết log.
-- `retrieval.strategy`: vector, hybrid hoặc graph.
-- `retrieval.top_k` và threshold.
+- `request.id` or trace ID for log correlation.
+- `retrieval.strategy`: `vector`, `hybrid`, or `graph`.
+- `retrieval.top_k` and threshold.
 - `retrieval.backend_returned_count`.
-- `retrieval.candidate_count` sau ACL.
+- `retrieval.candidate_count` after ACL.
 - `retrieval.selected_count`.
 - `retrieval.prompt_document_count`.
-- `retrieval.empty_stage` và `retrieval.empty_reason`.
+- `retrieval.empty_stage` and `retrieval.empty_reason`.
 - `retrieval.duration_ms`.
-- `retrieval.filter_version` hoặc policy version nếu được phép.
+- `retrieval.filter_version` or policy version if permitted.
 
-Không ghi raw query, document text, access token hoặc URI riêng tư vào span. Với `tenantId`, `userId` và document IDs, chỉ ghi khi có lý do vận hành, được policy cho phép và exporter có ACL phù hợp. Dùng pseudonymous reference hoặc ID nội bộ khi cần correlation.
+Do not record raw queries, document text, access tokens, or private URIs in spans. For `tenantId`, `userId`, and document IDs, record them only when operationally justified, permitted by policy, and protected by exporter ACLs. Use pseudonymous references or internal IDs when correlation is needed.
 
-### 8.3. Giữ span khi kết quả rỗng
+### 8.3. Keeping Spans on Empty Results
 
-Đừng bỏ trace chỉ vì không có document. Empty result là một outcome cần quan sát. Span nên kết thúc thành công về mặt kỹ thuật với thuộc tính `outcome=empty` hoặc event `empty_result`, nếu backend call thành công.
+Do not drop a trace simply because no documents were found. An empty result is an outcome that must be observed. The span should close technically as successful with an attribute `outcome=empty` or event `empty_result` when the backend call itself succeeded.
 
-Nếu vector store timeout, span cần ghi error và exception class đã chuẩn hóa. Không ghi một request timeout thành `NO_CANDIDATES`, vì sẽ làm sai empty rate và che giấu lỗi hạ tầng.
+If the vector store times out, the span must record an error and a normalized exception class. Do not record a timeout request as `NO_CANDIDATES`, as that skews empty rates and masks infrastructure failures.
 
-## 9. Log có cấu trúc cho candidate, selected và empty reason
+## 9. Structured Logs for Candidates, Selected Counts, and Empty Reasons
 
-Log hữu ích khi cần điều tra một request mà metric không đủ chi tiết. Một event có thể ghi:
+Logs are useful when investigating an individual request where metrics lack sufficient detail. An event can log:
 
 ```json
 {
@@ -536,7 +536,7 @@ Log hữu ích khi cần điều tra một request mà metric không đủ chi t
 }
 ```
 
-Với request rỗng:
+For an empty request:
 
 ```json
 {
@@ -554,81 +554,81 @@ Với request rỗng:
 }
 ```
 
-Đây là JSON log schema minh họa. `request_id` dùng cho correlation, không dùng làm metric label. Không ghi document ID, title hoặc body nếu không cần; count và reason thường đủ để phân loại. Nếu cần audit document cụ thể bị từ chối, ghi một security audit event riêng với reference đã được kiểm soát và ACL log riêng.
+This is an illustrative JSON log schema. `request_id` is used for correlation, not as a metric label. Do not log document IDs, titles, or bodies unless necessary; counts and reasons are usually sufficient for triage. If auditing specific denied documents is required, emit a separate security audit event with controlled references and dedicated log ACLs.
 
-### 9.1. Không log candidate content để lấy count
+### 9.1. Do Not Log Candidate Content Just to Obtain Counts
 
-Không cần bật `log-query-response` hoặc ghi toàn bộ `Document` chỉ để biết số lượng. Dùng `list.size()` ở ranh giới stage. Nếu cần debug nội dung, dùng fixture test hoặc snapshot được kiểm soát quyền, không tạo log thường trực trong production.
+There is no need to enable `log-query-response` or log full `Document` objects just to know counts. Use `list.size()` at stage boundaries. When debugging content is necessary, use test fixtures or access-controlled snapshots rather than permanent production logs.
 
-### 9.2. Không log raw filter expression
+### 9.2. Do Not Log Raw Filter Expressions
 
-Filter có thể chứa tenant ID, group, email hoặc thuộc tính nhạy cảm. Ghi `filter_version`, `filter_type` hoặc số điều kiện thay vì toàn bộ expression. Nếu cần điều tra, lưu policy decision trong audit store có quyền riêng.
+Filters can contain tenant IDs, groups, emails, or sensitive attributes. Log `filter_version`, `filter_type`, or condition count instead of the full expression. If investigation is required, store policy decisions in an audit store with dedicated permissions.
 
-## 10. Xử lý trường hợp rỗng trước khi gọi model
+## 10. Handling Empty Cases Before Calling the Model
 
-Khi `selectedCount=0`, ứng dụng cần quyết định rõ có gọi model hay không. Với RAG yêu cầu grounded answer, thường nên trả một response có trạng thái thiếu bằng chứng mà không gửi prompt rỗng cho model.
+When `selectedCount=0`, the application needs an explicit decision on whether to call the model. For RAG requiring grounded answers, it is usually best to return an insufficient-evidence response without sending an empty prompt to the model.
 
-Ví dụ:
+Example:
 
 ```java
 RetrievalOutcome outcome = retrievalPipeline.retrieve(question, accessScope);
 
 if (outcome.selectedDocuments().isEmpty()) {
     return AnswerResponse.insufficient(
-        "Kho tri thức hiện chưa có đủ bằng chứng phù hợp để trả lời câu hỏi."
+        "The knowledge base currently lacks sufficient relevant evidence to answer the question."
     );
 }
 
 return answerGenerator.generate(question, outcome);
 ```
 
-`RetrievalOutcome` và `AnswerResponse` là kiểu ứng dụng. Có sản phẩm cần model tạo câu trả lời giải thích lý do thiếu dữ liệu; nếu vậy, phải dùng prompt rõ ràng không có evidence và yêu cầu abstention. Không để model tự bổ sung kiến thức ngoài kho tri thức nếu policy cấm.
+`RetrievalOutcome` and `AnswerResponse` are application types. Some products need the model to generate a response explaining why data is missing; in that case, use a prompt explicitly stating there is no evidence and enforcing abstention. Do not let the model supplement answers with outside knowledge when policy forbids it.
 
-### 10.1. Fallback có kiểm soát
+### 10.1. Controlled Fallback
 
-Khi vector search rỗng, có thể thử:
+When vector search is empty, you can try:
 
-- Query transformation để làm rõ follow-up.
-- Keyword/full-text search nếu vector search không phù hợp với mã định danh hoặc thuật ngữ chính xác.
-- Hybrid retrieval kết hợp lexical và semantic.
-- Query expansion với giới hạn số truy vấn.
-- Hỏi người dùng làm rõ nếu câu hỏi mơ hồ.
+- Query transformation to clarify follow-up questions.
+- Keyword/full-text search when vector search underperforms on exact identifiers or terms.
+- Hybrid retrieval combining lexical and semantic signals.
+- Query expansion with a cap on the number of sub-queries.
+- Asking the user for clarification when the question is ambiguous.
 
-Mỗi fallback phải giữ cùng AccessScope và ghi riêng candidate count, selected count, empty reason theo strategy. Không bỏ filter ACL hoặc nới quyền chỉ để tìm được kết quả.
+Every fallback must preserve the same `AccessScope` and record candidate count, selected count, and empty reason separately by strategy. Never drop ACL filters or relax permissions just to find results.
 
-### 10.2. Không lặp fallback vô hạn
+### 10.2. Avoiding Infinite Fallback Loops
 
-Giới hạn số lần rewrite, số query con, thời gian và số candidate tổng. Nếu tất cả strategy đều rỗng, trả trạng thái thiếu bằng chứng. Nếu một strategy lỗi kỹ thuật, ghi lỗi riêng và áp dụng fallback theo policy; không coi lỗi là kết quả rỗng.
+Cap rewrite attempts, sub-query counts, elapsed time, and total candidates. If all strategies return empty results, return an insufficient-evidence status. If a strategy hits a technical error, record the error separately and apply policy-defined fallback; do not treat errors as empty results.
 
-## 11. Đọc metric và dashboard
+## 11. Reading Metrics and Dashboards
 
-Một dashboard retrieval nên trả lời được:
+A retrieval dashboard should answer:
 
-- Mỗi request thường nhận bao nhiêu candidate?
-- Bao nhiêu candidate được chọn vào context?
-- Tỷ lệ request không tìm thấy candidate là bao nhiêu?
-- Tỷ lệ request có candidate nhưng selected bằng 0 là bao nhiêu?
-- Empty reason nào tăng sau lần deploy gần nhất?
-- Candidate/selected count thay đổi theo retriever strategy như thế nào?
-- Thời gian vector query, rerank và context assembly có tăng không?
-- PromptDocumentCount có khớp với số document thực tế model nhận không?
+- How many candidates does each request typically receive?
+- How many candidates are selected into the context?
+- What percentage of requests find no candidates?
+- What percentage of requests have candidates yet end up with 0 selected?
+- Which empty reason increased after the latest deployment?
+- How do candidate/selected counts vary by retriever strategy?
+- Are vector query, rerank, and context assembly durations increasing?
+- Does `promptDocumentCount` match the number of documents the model actually receives?
 
-Các panel gợi ý:
+Suggested panels:
 
-| Panel | Metric/biểu đồ | Điều cần quan sát |
+| Panel | Metric/Chart | What to Watch |
 |---|---|---|
-| Candidate distribution | Histogram/percentile của candidate count | Retrieval có thường xuyên trả quá ít hoặc quá nhiều không |
-| Selected distribution | Histogram/percentile của selected count | Context selector có giữ được lượng dữ liệu phù hợp không |
-| Selection ratio | Selected/candidate khi candidate > 0 | Áp lực loại bỏ qua threshold/budget |
-| Empty rate | Tỷ lệ request rỗng theo stage | Phân biệt no match và selection empty |
-| Empty reason | Counter theo reason | Nguyên nhân rỗng phổ biến |
-| Retrieval latency | Timer theo retriever/backend | Backend có chậm hoặc timeout không |
-| Context assembly latency | Timer theo stage | Serialize hoặc budget selection có nghẽn không |
-| Prompt document count | Distribution summary | Số đoạn thực sự gửi model |
+| Candidate distribution | Histogram/percentile of candidate count | Whether retrieval routinely returns too few or too many results |
+| Selected distribution | Histogram/percentile of selected count | Whether context selector retains an appropriate amount of data |
+| Selection ratio | Selected/candidate when candidates > 0 | Filtering pressure from thresholds/budgets |
+| Empty rate | Empty request rate by stage | Distinguishing no-match from empty selection |
+| Empty reason | Counter by reason | Most common causes of empty results |
+| Retrieval latency | Timer by retriever/backend | Whether the backend is slow or timing out |
+| Context assembly latency | Timer by stage | Whether serialization or budget selection is a bottleneck |
+| Prompt document count | Distribution summary | Number of segments actually sent to the model |
 
-### 11.1. Ví dụ truy vấn Prometheus
+### 11.1. Prometheus Query Examples
 
-Với Counter `rag.retrieval.empty`, có thể xem số lần empty theo stage và reason:
+With the `rag.retrieval.empty` Counter, you can inspect empty counts by stage and reason:
 
 ```promql
 sum by (stage, reason) (
@@ -636,7 +636,7 @@ sum by (stage, reason) (
 )
 ```
 
-Tỷ lệ empty request trên tổng request retrieval:
+Empty request rate over total retrieval requests:
 
 ```promql
 sum(rate(rag_retrieval_empty_total{stage="retrieval"}[5m]))
@@ -644,54 +644,54 @@ sum(rate(rag_retrieval_empty_total{stage="retrieval"}[5m]))
 sum(rate(rag_retrieval_requests_total[5m]))
 ```
 
-Tên series Prometheus phụ thuộc meter name và registry naming convention. Hãy kiểm tra `/actuator/prometheus` trên ứng dụng để xác nhận tên cuối cùng. Nếu counter empty có thể tăng nhiều lần trên một request do nhiều stage, cần định nghĩa denominator tương ứng hoặc tạo một counter riêng `rag.retrieval.requests.empty` chỉ tăng một lần cho mỗi logical request rỗng.
+Prometheus series names depend on the meter name and registry naming convention. Check `/actuator/prometheus` on your application to confirm final names. If the empty counter can increment multiple times within a single request across stages, define the matching denominator or create a separate `rag.retrieval.requests.empty` counter that increments at most once per empty logical request.
 
-### 11.2. Không dùng selection ratio như điểm chất lượng
+### 11.2. Do Not Use Selection Ratio as a Quality Score
 
-Selection ratio cao không tự động tốt. Nếu selector giữ tất cả chunk nhiễu, ratio cao nhưng câu trả lời có thể kém. Ratio thấp cũng không luôn xấu nếu reranker loại nhiều chunk không liên quan.
+A high selection ratio is not automatically good. If the selector keeps noisy chunks, the ratio is high while answer quality suffers. A low ratio is not always bad either if the reranker filters out irrelevant chunks.
 
-Đọc ratio cùng:
+Read the ratio alongside:
 
-- Recall@K hoặc relevance labels trên tập đánh giá.
-- Citation coverage và claim support.
-- Answer quality và abstention quality.
+- Recall@K or relevance labels on an evaluation set.
+- Citation coverage and claim support.
+- Answer quality and abstention quality.
 - Empty reason.
-- Context token count và model latency.
+- Context token count and model latency.
 
-Metric count giúp phát hiện thay đổi và khoanh vùng stage; nó không thay thế đánh giá chất lượng nội dung.
+Count metrics detect shifts and isolate stages; they do not replace content quality evaluation.
 
-## 12. Cảnh báo và phát hiện thay đổi bất thường
+## 12. Alerting and Anomaly Detection
 
-Không đặt alert chỉ vì một request rỗng. Một số câu hỏi ngoài phạm vi kho tri thức là bình thường. Alert nên dựa trên tỷ lệ, baseline và thời gian kéo dài.
+Do not alert on a single empty request. Some questions outside the knowledge base scope are expected. Alerts should be based on rates, baselines, and sustained windows.
 
-Các tín hiệu có thể cảnh báo:
+Signals worth alerting on:
 
-- Retrieval empty rate tăng đột ngột sau deployment.
-- Candidate count trung vị giảm mạnh so với baseline.
-- Candidate có nhưng selected bằng 0 tăng cao.
-- `ALL_DENIED` tăng bất thường, có thể do ACL/filter mismatch.
-- `CONTEXT_BUDGET` tăng, có thể do chunk lớn hoặc token budget bị đổi.
-- Backend returned count cao nhưng candidate sau ACL rất thấp, có thể filter backend bị lỗi.
-- Retrieval latency tăng hoặc vector store error tăng.
-- Prompt document count bằng 0 nhưng generation vẫn được gọi ở luồng bắt buộc grounded.
+- Retrieval empty rate surging suddenly after a deployment.
+- Median candidate count dropping sharply compared to baseline.
+- Requests with candidates > 0 but selected = 0 spiking.
+- `ALL_DENIED` rising abnormally, possibly indicating an ACL/filter mismatch.
+- `CONTEXT_BUDGET` rising, possibly due to oversized chunks or a changed token budget.
+- High backend returned count with very low post-ACL candidate count, possibly indicating a broken backend filter.
+- Increasing retrieval latency or rising vector store errors.
+- Prompt document count equal to 0 while generation is still invoked in a strictly grounded flow.
 
-Ví dụ một cảnh báo:
+Example alert:
 
 ```text
-Nếu retrieval empty rate > 35% trong 10 phút
-và cao hơn baseline cùng khung giờ ít nhất 2 lần,
-phát cảnh báo cho đội RAG.
+If retrieval empty rate > 35% over 10 minutes
+and at least 2x higher than the baseline for the same time window,
+send an alert to the RAG team.
 ```
 
-Ngưỡng trên chỉ là ví dụ minh họa. Hãy lấy baseline theo corpus, domain, traffic và loại câu hỏi thực tế. Không đưa tenant ID hoặc user ID vào alert label nếu không có kiểm soát cardinality và quyền truy cập.
+The thresholds above are illustrative examples. Establish baselines based on your actual corpus, domain, traffic, and question types. Do not put tenant IDs or user IDs into alert labels without cardinality and access controls.
 
-## 13. Kiểm thử candidate count, selected count và empty cases
+## 13. Testing Candidate Counts, Selected Counts, and Empty Cases
 
-Test cần kiểm tra số lượng ở từng ranh giới và reason được ghi nhận đúng. Không chỉ kiểm tra câu trả lời cuối.
+Tests must verify counts at each boundary and confirm the right reason is recorded—not merely check the final answer.
 
-### 13.1. Unit test cho metric recorder
+### 13.1. Unit Testing the Metric Recorder
 
-Với `SimpleMeterRegistry`, có thể xác minh sample count và counter:
+With `SimpleMeterRegistry`, you can verify sample counts and counters:
 
 ```java
 @Test
@@ -722,9 +722,9 @@ void recordsZeroCandidateAndSelectedSamples() {
 }
 ```
 
-Test này chứng minh request rỗng vẫn tạo sample count bằng 0. Nếu implementation dùng metric name hoặc base unit khác, điều chỉnh lookup theo meter đã đăng ký.
+This test verifies that an empty request still records a `0` sample count. If your implementation uses different metric names or base units, adjust the lookup to match the registered meters.
 
-### 13.2. Test candidate có nhưng selected rỗng
+### 13.2. Testing Candidates Present but Selected Empty
 
 ```java
 @Test
@@ -745,161 +745,161 @@ void recordsSelectionEmptyWhenCandidatesExist() {
 }
 ```
 
-`pipelineWith`, `candidates`, `selected`, `metricsValue` và `emptyCounter` là test fixture/helper của ứng dụng. Assertion chính là candidate count vẫn bằng 5 trong khi selected count bằng 0 và empty reason thuộc stage selection.
+`pipelineWith`, `candidates`, `selected`, `metricsValue`, and `emptyCounter` are application test fixtures/helpers. The key assertions are that candidate count remains 5 while selected count is 0 and the empty reason belongs to the `selection` stage.
 
-### 13.3. Test phân biệt empty và exception
+### 13.3. Testing Empty vs. Exception Distinction
 
-Tạo hai test riêng:
+Write two separate tests:
 
-- Vector store trả `List.of()`: request có outcome `empty`, tăng empty counter và không tăng retrieval error counter.
-- Vector store ném timeout exception: request có outcome `error`, tăng error counter và không tăng `NO_CANDIDATES`.
+- Vector store returns `List.of()`: the request has outcome `empty`, increments the empty counter, and does not increment the retrieval error counter.
+- Vector store throws a timeout exception: the request has outcome `error`, increments the error counter, and does not increment `NO_CANDIDATES`.
 
-Không bắt exception rồi chuyển thành danh sách rỗng. Làm vậy sẽ khiến dashboard báo kho tri thức không có dữ liệu khi thực tế backend đang hỏng.
+Never catch an exception and turn it into an empty list. Doing so makes dashboards report missing knowledge base data when the backend is actually failing.
 
-### 13.4. Test ACL và count
+### 13.4. Testing ACLs and Counts
 
-Giả sử backend trả 6 document, trong đó 2 document không được phép:
+Suppose the backend returns 6 documents, of which 2 are unauthorized:
 
-| Count | Giá trị mong đợi |
+| Count | Expected Value |
 |---|---:|
 | `backendReturnedCount` | 6 |
-| `candidateCount` sau ACL | 4 |
-| `selectedCount` | Theo selector, ví dụ 3 |
-| `promptDocumentCount` | 3 nếu serialize đủ |
+| `candidateCount` after ACL | 4 |
+| `selectedCount` | Per selector, e.g., 3 |
+| `promptDocumentCount` | 3 if all are serialized |
 
-Test cần chứng minh document trái quyền không vào selector, reranker, context, prompt hoặc citation allowlist. Count backend có thể được ghi nội bộ để chẩn đoán; không trả số lượng tài liệu bị deny cho người dùng nếu điều đó tiết lộ thông tin.
+Tests must prove unauthorized documents never enter the selector, reranker, context, prompt, or citation allowlist. Backend counts can be recorded internally for diagnostics; do not return denied document counts to end users if doing so leaks information.
 
-## 14. Integration test với VectorStore thật
+## 14. Integration Testing with a Real VectorStore
 
-Mock `VectorStore` giúp kiểm tra logic orchestration, nhưng không chứng minh backend áp dụng `topK`, threshold và filter đúng. Integration test nên dùng cùng loại vector store như môi trường triển khai, có thể qua Testcontainers hoặc service test chuyên dụng.
+Mocking `VectorStore` tests orchestration logic, but does not prove the backend applies `topK`, thresholds, and filters accurately. Integration tests should use the same vector store type as production, such as via Testcontainers or a dedicated test service.
 
-Một bộ test cơ bản:
+A baseline test suite:
 
-1. Nạp một nhóm document có nội dung liên quan rõ ràng.
-2. Nạp document không liên quan.
-3. Nạp document thuộc tenant khác.
-4. Query với `topK` cố định và filter tenant.
-5. Ghi `backendReturnedCount` và candidate count sau ACL.
-6. Thay đổi similarity threshold và quan sát số kết quả.
-7. Query từ khóa không có trong corpus và xác nhận empty result.
-8. Kiểm tra `selectedCount` sau reranker/context budget.
-9. Kiểm tra `promptDocumentCount` khớp số đoạn serialize.
-10. Mô phỏng backend timeout và xác nhận outcome là error.
+1. Ingest a group of clearly relevant documents.
+2. Ingest unrelated documents.
+3. Ingest documents belonging to another tenant.
+4. Query with fixed `topK` and tenant filter.
+5. Record `backendReturnedCount` and post-ACL candidate count.
+6. Vary the similarity threshold and observe result counts.
+7. Query for a term absent from the corpus and verify an empty result.
+8. Verify `selectedCount` after reranking/context budget.
+9. Verify `promptDocumentCount` matches serialized segments.
+10. Simulate a backend timeout and verify the outcome is `error`.
 
-Không assert chính xác thứ tự kết quả nếu backend/model embedding có thể thay đổi thứ hạng. Dùng fixture đủ rõ và assertion theo ID/tập kết quả hoặc ngưỡng có biên an toàn. Test integration cần kiểm tra không có document ngoài tenant, không chỉ kiểm tra có document mong đợi.
+Do not assert exact result ordering if the backend or embedding model may vary rankings. Use clear fixtures and assert on IDs, result sets, or thresholds with safe margins. Integration tests must verify the absence of cross-tenant documents, not solely the presence of expected documents.
 
-### 14.1. Kiểm thử thay đổi threshold
+### 14.1. Testing Threshold Changes
 
-Với cùng query và corpus, tăng threshold thường làm số candidate được chấp nhận giảm hoặc giữ nguyên, nhưng hành vi cụ thể tùy metric và semantics của backend. Test nên xác nhận cấu hình threshold được truyền đúng và ghi nhận số thực tế, không giả định mọi backend dùng cùng chiều score.
+Given the same query and corpus, raising the threshold usually reduces or maintains the number of accepted candidates, though exact behavior depends on the backend's similarity metric and semantics. Tests should verify the threshold configuration is passed properly and record actual counts rather than assuming every backend uses the same score direction.
 
-### 14.2. Kiểm thử context budget
+### 14.2. Testing Context Budget
 
-Tạo chunk có kích thước khác nhau và ngân sách token nhỏ. Xác nhận:
+Create chunks of varying sizes and a small token budget. Verify:
 
-- Candidate count không thay đổi chỉ vì context budget.
-- Selected count phản ánh đoạn được chọn theo policy.
-- Prompt document count phản ánh đoạn thực sự serialize.
-- Nếu không chunk nào vừa budget, empty reason là `CONTEXT_BUDGET`.
-- Không cắt bỏ điều kiện hoặc citation metadata mà không ghi nhận.
+- Candidate count does not change solely due to the context budget.
+- Selected count reflects the segments chosen under the policy.
+- Prompt document count reflects the segments actually serialized.
+- If no chunk fits the budget, the empty reason is `CONTEXT_BUDGET`.
+- Conditions or citation metadata are never truncated silently without recording it.
 
-## 15. Theo dõi query transformation và nhiều retriever
+## 15. Tracking Query Transformation and Multiple Retrievers
 
-Trong Conversational RAG hoặc hybrid retrieval, một câu hỏi có thể tạo nhiều query con. Nếu chỉ ghi tổng count, khó biết query nào đóng góp kết quả.
+In Conversational RAG or hybrid retrieval, a single question can spawn multiple sub-queries. Recording only total counts makes it hard to tell which query contributed results.
 
-Nên ghi:
+Record:
 
-- Số query con được tạo.
-- Candidate count theo strategy hoặc query branch.
-- Số candidate duy nhất sau merge.
-- Số chunk trùng giữa các branch.
-- Selected count cuối.
-- Empty reason theo từng branch và kết quả tổng hợp.
+- Number of sub-queries generated.
+- Candidate count by strategy or query branch.
+- Number of unique candidates after merge.
+- Number of duplicate chunks across branches.
+- Final selected count.
+- Empty reason per branch and for the aggregated result.
 
-Ví dụ:
+Example:
 
-| Branch | Candidate count | Ghi chú |
+| Branch | Candidate Count | Notes |
 |---|---:|---|
 | Vector | 6 | Semantic similarity |
 | Keyword | 4 | Exact term/full text |
-| Graph expansion | 3 | Mở rộng từ entity seed |
-| Sau merge/dedup | 9 | Bốn chunk trùng đã được gộp |
-| Selected | 5 | Sau rerank và context budget |
+| Graph expansion | 3 | Expanded from entity seeds |
+| After merge/dedup | 9 | Four duplicate chunks merged |
+| Selected | 5 | After rerank and context budget |
 
-Nếu vector branch rỗng nhưng keyword branch có kết quả, overall request không rỗng. Không ghi overall `NO_CANDIDATES` chỉ vì một branch rỗng. Cần lưu trạng thái branch và trạng thái tổng hợp riêng.
+If the vector branch is empty while the keyword branch returns results, the overall request is not empty. Do not record overall `NO_CANDIDATES` just because one branch is empty. Store branch statuses and the aggregated status separately.
 
-### 15.1. Không cộng candidate count các branch như số unique
+### 15.1. Do Not Add Branch Candidate Counts as Unique Counts
 
-Tổng 6 + 4 + 3 = 13 là số lượt xuất hiện trên các branch, không phải 13 chunk duy nhất. Sau dedup có thể chỉ còn 9. Tên metric cần thể hiện rõ `branch_candidate_count` và `unique_candidate_count` để tránh dashboard hiểu sai.
+The sum `6 + 4 + 3 = 13` is the total number of occurrences across branches, not 13 unique chunks. After deduplication, only 9 may remain. Metric names should clearly distinguish `branch_candidate_count` from `unique_candidate_count` to prevent misreading dashboards.
 
-### 15.2. Ghi nhận branch rỗng
+### 15.2. Recording Empty Branches
 
-Một branch rỗng có thể bình thường. Ví dụ query không có mã định danh chính xác nên keyword search rỗng, nhưng vector search vẫn có kết quả. Chỉ alert khi tỷ lệ empty của branch tăng bất thường hoặc làm overall retrieval rỗng.
+An empty branch can be completely normal. For example, a query with no exact identifier may yield an empty keyword search while vector search still finds results. Alert only when a branch's empty rate spikes abnormally or causes overall retrieval to become empty.
 
-## 16. Các lỗi thường gặp và cách xử lý
+## 16. Common Errors and Remedies
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| `topK=10` nhưng chỉ có 2 kết quả | Corpus nhỏ, filter hoặc threshold giới hạn | Ghi topK và returned count; không coi thiếu topK là lỗi tự động |
-| Candidate có nhưng selected bằng 0 | Threshold, reranker hoặc context budget quá chặt | Ghi empty stage/reason và kiểm tra phân bố score |
-| Empty rate tăng sau deploy | Query transformation, filter, embedding hoặc index thay đổi | So sánh trace và metric trước/sau release |
-| Backend trả nhiều nhưng candidate sau ACL thấp | Metadata ACL/filter không khớp | Kiểm tra filter factory và post-filter; không nới quyền |
-| Prompt rỗng nhưng model vẫn trả lời chắc chắn | Generation được gọi dù không có evidence | Thêm empty gate hoặc prompt abstention rõ ràng |
-| Dashboard không thấy request rỗng | Code bỏ qua `record(0)` | Ghi sample 0 cho mọi request |
-| Selection ratio chia cho 0 | Candidate count bằng 0 | Không tính ratio khi mẫu số bằng 0 |
-| Metric cardinality tăng liên tục | Gắn request/user/document ID làm tag | Chuyển ID sang trace/log có kiểm soát |
-| Log chứa document text | Bật query response logging hoặc log object | Tắt response content logging, chỉ ghi count |
-| Timeout bị tính là empty | Catch exception rồi trả list rỗng | Tách outcome error và empty |
-| Candidate count bị đếm hai lần | Retry hoặc nhiều branch cộng vào count tổng | Phân biệt attempt, branch và logical request |
-| Selected count không khớp prompt | Context assembler loại hoặc cắt thêm chunk | Ghi `promptDocumentCount` sau serialization |
-| Vector branch rỗng làm request hybrid bị đánh dấu empty | Gộp trạng thái branch và overall | Ghi branch outcome và overall outcome riêng |
+| `topK=10` but only 2 results returned | Small corpus, restrictive filter, or threshold | Record `topK` and returned count; do not treat fewer than `topK` as an automatic error |
+| Candidates exist but selected is 0 | Overly strict threshold, reranker, or context budget | Record empty stage/reason and inspect score distribution |
+| Empty rate rises after deployment | Query transformation, filter, embedding, or index changed | Compare traces and metrics before/after release |
+| High backend count but low post-ACL candidates | ACL/filter metadata mismatch | Check filter factory and post-filter; never relax permissions |
+| Empty prompt yet model answers confidently | Generation called without evidence | Add an empty gate or explicit abstention prompt |
+| Dashboard shows no empty requests | Code skips `record(0)` | Record sample `0` for every request |
+| Selection ratio divides by 0 | Candidate count is 0 | Do not compute ratio when denominator is 0 |
+| Metric cardinality grows continuously | Request/user/document IDs used as tags | Move IDs to controlled traces/logs |
+| Logs contain document text | Query response logging enabled or full objects logged | Disable response content logging; log counts only |
+| Timeouts counted as empty | Catching exceptions and returning an empty list | Separate error and empty outcomes |
+| Candidate count double-counted | Retries or multiple branches summed into total count | Separate attempts, branches, and logical requests |
+| Selected count mismatches prompt | Context assembler drops or trims additional chunks | Record `promptDocumentCount` after serialization |
+| Empty vector branch marks hybrid request empty | Conflating branch status with overall status | Record branch outcomes and overall outcome separately |
 
-## 17. Quy trình triển khai đề xuất cho SPRING_AI_RAG
+## 17. Recommended Implementation Workflow for SPRING_AI_RAG
 
-Khi bổ sung observability cho candidate count, selected count và empty cases, thực hiện theo trình tự:
+When adding observability for candidate counts, selected counts, and empty cases, proceed in order:
 
-1. Vẽ lại retrieval pipeline thực tế và đánh dấu các ranh giới đếm.
-2. Thống nhất định nghĩa `backendReturnedCount`, `candidateCount`, `selectedCount` và `promptDocumentCount`.
-3. Phân biệt empty result với exception/timeout.
-4. Xây enum `EmptyReason` hữu hạn theo các stage.
-5. Dùng Micrometer `DistributionSummary` để ghi count theo request, kể cả sample 0.
-6. Dùng Counter cho empty request/reason và retrieval errors.
-7. Tính selection ratio chỉ khi candidate count lớn hơn 0.
-8. Dùng Spring AI built-in vector store observations để đo backend operation; thêm custom observation cho selection/context assembly.
-9. Giữ metric label ở cardinality thấp; không đưa query, user, tenant hoặc document ID vào label.
-10. Ghi log có cấu trúc với count, stage, reason và request correlation ID; không ghi raw document content.
-11. Tạo dashboard cho candidate/selected distribution, empty rate, selection ratio và latency.
-12. Viết unit test cho zero sample, selection empty, ACL filtering và error distinction.
-13. Viết integration test với vector store thật cho threshold, metadata filter và no-match.
-14. Đánh giá baseline trước/sau deployment và đặt alert theo tỷ lệ bất thường.
+1. Diagram the actual retrieval pipeline and mark counting boundaries.
+2. Standardize definitions of `backendReturnedCount`, `candidateCount`, `selectedCount`, and `promptDocumentCount`.
+3. Distinguish empty results from exceptions/timeouts.
+4. Define a bounded `EmptyReason` enum across stages.
+5. Use Micrometer `DistributionSummary` to record per-request counts, including `0` samples.
+6. Use `Counter` for empty requests/reasons and retrieval errors.
+7. Compute selection ratio only when candidate count is greater than 0.
+8. Use Spring AI built-in vector store observations for backend operations; add custom observations for selection/context assembly.
+9. Keep metric labels low-cardinality; never put query, user, tenant, or document IDs in labels.
+10. Write structured logs with counts, stage, reason, and request correlation ID; never log raw document content.
+11. Build dashboards for candidate/selected distributions, empty rate, selection ratio, and latency.
+12. Write unit tests for zero samples, empty selection, ACL filtering, and error distinction.
+13. Write integration tests against a real vector store for thresholds, metadata filters, and no-match cases.
+14. Evaluate pre/post-deployment baselines and set alerts on abnormal rate shifts.
 
-Hãy bắt đầu bằng một retriever và một selector có thể đo được. Sau khi metric ổn định, mở rộng cùng convention cho hybrid, graph hoặc multi-query retrieval. Không tạo nhiều metric gần giống nhau nhưng định nghĩa khác nhau giữa các module.
+Start with one measurable retriever and one selector. Once metrics stabilize, extend the same conventions to hybrid, graph, or multi-query retrieval. Avoid creating multiple similar metrics with conflicting definitions across modules.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercise
 
-Giả sử một request có `topK=10`, backend trả về 8 chunk. Sau ACL còn 6 chunk. Deduplication còn 5. Reranker giữ 3. Context budget chỉ cho phép đưa 2 chunk vào prompt.
+Suppose a request has `topK=10` and the backend returns 8 chunks. After ACL, 6 chunks remain. Deduplication leaves 5. The reranker keeps 3. The context budget allows only 2 chunks into the prompt.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Xác định `backendReturnedCount`, `candidateCount`, `deduplicatedCount`, `rerankedCount`, `selectedCount` và `promptDocumentCount`.
-2. Tạo Micrometer `DistributionSummary` cho candidate và selected count.
-3. Ghi sample 0 khi backend trả danh sách rỗng.
-4. Tạo `EmptyReason` cho `NO_CANDIDATES`, `ALL_DENIED`, `BELOW_THRESHOLD` và `CONTEXT_BUDGET`.
-5. Viết test candidate có 6 nhưng selected bằng 0 do threshold.
-6. Viết test backend timeout và chứng minh nó không tăng empty counter.
-7. Viết test hybrid có vector branch rỗng nhưng keyword branch có kết quả.
-8. Gắn custom observation cho context selection và ghi count vào trace.
-9. Kiểm tra metric không có query text, tenant ID hoặc document ID làm tag.
-10. Tạo dashboard empty rate và selection ratio.
-11. Bổ sung canary trong document và xác nhận log/trace chỉ ghi count, không ghi body.
-12. Đặt alert thử nghiệm khi empty rate tăng bất thường sau một thay đổi threshold.
+1. Determine `backendReturnedCount`, `candidateCount`, `deduplicatedCount`, `rerankedCount`, `selectedCount`, and `promptDocumentCount`.
+2. Create Micrometer `DistributionSummary` meters for candidate and selected counts.
+3. Record sample `0` when the backend returns an empty list.
+4. Create `EmptyReason` values for `NO_CANDIDATES`, `ALL_DENIED`, `BELOW_THRESHOLD`, and `CONTEXT_BUDGET`.
+5. Write a test where 6 candidates exist but 0 are selected due to threshold.
+6. Write a test for a backend timeout and prove it does not increment the empty counter.
+7. Write a hybrid test where the vector branch is empty but the keyword branch returns results.
+8. Attach a custom observation to context selection and record counts in the trace.
+9. Verify metrics have no query text, tenant ID, or document ID as tags.
+10. Build a dashboard for empty rate and selection ratio.
+11. Add a canary string in a document and verify logs/traces record only counts, never the body.
+12. Set up a test alert when the empty rate spikes abnormally after a threshold change.
 
-Bài tập đạt yêu cầu khi dashboard phân biệt được backend không tìm thấy candidate với trường hợp candidate có nhưng bị loại hết; request rỗng được ghi nhận bằng sample 0; timeout được ghi là error; và metric/log không tiết lộ nội dung tài liệu hoặc định danh nhạy cảm.
+The exercise passes when the dashboard distinguishes the backend finding no candidates from candidates being completely filtered out; empty requests are recorded with sample `0`; timeouts are recorded as errors; and metrics/logs never expose document content or sensitive identifiers.
 
-## Kết luận
+## Conclusion
 
-Quan sát retrieval cần ghi nhận số lượng tại nhiều ranh giới. `backendReturnedCount` cho biết backend trả gì, `candidateCount` cho biết bao nhiêu đoạn còn hợp lệ sau ACL, `selectedCount` cho biết selector giữ lại bao nhiêu và `promptDocumentCount` cho biết bao nhiêu đoạn thực sự đến model. Khi số lượng bằng 0, hãy ghi stage và reason; phân biệt no-match, bị ACL loại hết, dưới threshold, hết context budget và lỗi kỹ thuật. Spring AI cung cấp Micrometer observations cho vector store operation, còn metric candidate/selected cần được instrument ở application layer bằng `DistributionSummary`, `Counter` và custom `Observation`. Ghi sample 0, giữ metric label có cardinality thấp và không log document body giúp SPRING_AI_RAG phát hiện retrieval rỗng, điều tra selection và theo dõi pipeline mà vẫn bảo vệ dữ liệu.
+Retrieval observability requires recording counts across multiple boundaries. `backendReturnedCount` shows what the backend returned, `candidateCount` shows how many segments remain valid after ACL, `selectedCount` shows how many the selector retained, and `promptDocumentCount` shows how many actually reached the model. When counts reach 0, record the stage and reason; distinguish no-match, all-denied by ACL, below threshold, exhausted context budget, and technical errors. Spring AI provides Micrometer observations for vector store operations, while candidate/selected metrics must be instrumented at the application layer with `DistributionSummary`, `Counter`, and custom `Observation`s. Recording `0` samples, keeping metric labels low-cardinality, and avoiding document-body logging enable SPRING_AI_RAG to detect empty retrievals, investigate selection behavior, and monitor the pipeline while protecting data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring AI Reference: Metrics](https://docs.spring.io/spring-ai/reference/observability/metrics.html)

@@ -1,29 +1,29 @@
-# Tránh thử lại chồng chéo giữa thư viện và ứng dụng
+# Avoiding Overlapping Retries Between Libraries and Applications
 
-Khi một lời gọi Spring AI thất bại, request có thể được thử lại ở nhiều tầng: provider SDK, HTTP client, adapter của Spring AI, Reactor operator hoặc lớp resilience của ứng dụng. Nếu mỗi tầng tự đặt chính sách retry mà không biết tầng khác cũng đang retry, một thao tác người dùng có thể tạo ra nhiều request tới provider hơn dự kiến. Hệ quả là chi phí tăng, latency kéo dài, rate limit bị kích hoạt và hệ thống càng quá tải khi provider đang gặp sự cố.
+When a Spring AI call fails, the request may be retried across multiple layers: the provider SDK, HTTP client, Spring AI adapter, Reactor operators, or the application's resilience layer. If each layer sets its own retry policy unaware of retries at other layers, a single user action can send far more requests to the provider than intended. The result is higher costs, extended latency, triggered rate limits, and amplified load while the provider is already experiencing issues.
 
-Để tránh tình trạng này, ứng dụng cần xác định rõ tầng nào sở hữu retry cho từng loại lời gọi. Các tầng thấp có thể thực hiện một số phục hồi transport rất hẹp nếu được hiểu rõ, nhưng retry request ở cấp nghiệp vụ nên có một policy có chủ đích: phân loại lỗi, giới hạn số lần, backoff, deadline, idempotency và quan sát được từng attempt.
+To prevent this, the application must clearly designate which layer owns retries for each call type. Lower layers may perform very narrow transport recovery if well understood, whereas business-level request retries should have an intentional policy: error classification, attempt caps, backoff, deadlines, idempotency, and per-attempt observability.
 
-Bài học này phân tích retry chồng chéo trong Spring AI, cách phối hợp provider SDK/HTTP client/Reactor/application, các lỗi nên và không nên retry, cùng cách xử lý streaming, tool calling, timeout và kiểm thử.
+This lesson examines overlapping retries in Spring AI, coordinating provider SDK/HTTP client/Reactor/application layers, which errors should and should not be retried, and how to handle streaming, tool calling, timeouts, and testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các tầng có thể tự retry trong một lời gọi Spring AI.
-- Giải thích vì sao retry lồng nhau làm số request nhân bội.
-- Chọn một tầng sở hữu retry request-level và cấu hình các tầng còn lại phù hợp.
-- Phân loại lỗi tạm thời, lỗi cấu hình và lỗi không thể khắc phục bằng retry.
-- Thiết kế exponential backoff, jitter, giới hạn attempt và xử lý `Retry-After`.
-- Phân biệt timeout từng attempt với deadline toàn request.
-- Bảo vệ các thao tác không idempotent khỏi thực thi lặp.
-- Tránh phát trùng chunk khi retry streaming và tránh lặp side effect của tool.
-- Kết hợp retry với circuit breaker, bulkhead và fallback.
-- Kiểm thử số lần gọi thực tế, thời gian chờ và chi phí phát sinh.
+- Identify the layers that can independently retry during a Spring AI call.
+- Explain why nested retries multiply the number of requests.
+- Select a single layer to own request-level retries and configure the remaining layers appropriately.
+- Classify transient errors, configuration errors, and errors unrecoverable by retrying.
+- Design exponential backoff, jitter, attempt limits, and `Retry-After` handling.
+- Distinguish per-attempt timeouts from whole-request deadlines.
+- Protect non-idempotent operations from repeated execution.
+- Prevent duplicate chunks on streaming retries and repeated tool side effects.
+- Combine retries with circuit breakers, bulkheads, and fallbacks.
+- Test actual call counts, wait durations, and incurred costs.
 
-## 1. Retry có thể xuất hiện ở nhiều tầng
+## 1. Retries Can Occur at Multiple Layers
 
-Một request qua Spring AI có thể đi qua nhiều lớp:
+A request through Spring AI can traverse multiple layers:
 
 ```mermaid
 flowchart TD
@@ -35,108 +35,108 @@ flowchart TD
     F --> G[Model execution]
 ```
 
-Tùy provider starter và cách cấu hình, một hoặc nhiều tầng có thể có retry:
+Depending on the provider starter and configuration, one or more layers may retry:
 
-- **Ứng dụng**: `Retry` của Reactor, Resilience4j Retry, Spring Retry hoặc code tự viết.
-- **Spring AI/provider adapter**: adapter có thể sử dụng SDK hoặc cơ chế phục hồi riêng; hành vi cụ thể phụ thuộc phiên bản và provider.
-- **Provider SDK**: một số SDK có retry cho lỗi mạng, rate limit hoặc server error.
-- **HTTP client**: transport/proxy có thể retry một số request hoặc thao tác kết nối.
-- **Gateway/service mesh**: hạ tầng có thể áp dụng retry ở ngoài tiến trình ứng dụng.
+- **Application**: Reactor `Retry`, Resilience4j Retry, Spring Retry, or custom code.
+- **Spring AI/provider adapter**: the adapter may use an SDK or its own recovery mechanism; exact behavior depends on version and provider.
+- **Provider SDK**: some SDKs retry network failures, rate limits, or server errors.
+- **HTTP client**: the transport/proxy may retry certain requests or connection operations.
+- **Gateway/service mesh**: infrastructure may apply retries outside the application process.
 
-Không giả định Spring AI luôn retry hoặc luôn không retry. Hãy kiểm tra cấu hình thực tế của starter, SDK, HTTP client và hạ tầng đang chạy. Tên một lớp `ChatClient` không cho biết toàn bộ số attempt cuối cùng.
+Never assume Spring AI always retries or never retries. Inspect the actual configuration of your starter, SDK, HTTP client, and running infrastructure. The `ChatClient` class name alone does not reveal the final attempt count.
 
-### Vì sao retry lồng nhau nguy hiểm?
+### Why Are Nested Retries Dangerous?
 
-Giả sử application cho phép tối đa 3 attempt và SDK cũng cho phép tối đa 3 attempt cho mỗi lần gọi SDK. Khi mọi attempt đều thất bại, một thao tác logic từ ứng dụng có thể tạo tối đa 9 request tới provider. Nếu HTTP layer lại có retry, tổng số request có thể tiếp tục nhân lên.
+Suppose the application allows up to 3 attempts and the SDK also allows up to 3 attempts per SDK call. When every attempt fails, a single logical operation from the application can send up to 9 requests to the provider. If the HTTP layer also retries, total request counts continue to multiply.
 
-Khi các tầng có số attempt lần lượt là `a_1`, `a_2`, ..., `a_n`, số request tối đa trong trường hợp xấu có thể tiến gần:
+When layers have attempt limits `a_1`, `a_2`, ..., `a_n`, the worst-case maximum requests can approach:
 
 \[
 N_{requests} = \prod_{i=1}^{n} a_i
 \]
 
-Đây là mô hình worst-case khi mỗi tầng thực sự retry lại toàn bộ thao tác của tầng bên dưới. Hành vi thực tế phụ thuộc loại lỗi, cách SDK/transport phân loại request và việc attempt có được gửi tới provider hay chưa.
+This is the worst-case model when each layer actually retries the entire operation of the layer below it. Real-world behavior depends on the error type, how the SDK/transport classifies requests, and whether an attempt ever reached the provider.
 
-Ví dụ hai tầng, mỗi tầng cho phép 3 attempt tổng cộng:
+Example with two layers, each permitting 3 total attempts:
 
-| Tầng | Attempt tối đa |
+| Layer | Max Attempts |
 |---|---:|
 | Application | 3 |
-| SDK cho mỗi application attempt | 3 |
-| Tổng request tới SDK/provider trong worst case | 9 |
+| SDK per application attempt | 3 |
+| Total requests to SDK/provider in worst case | 9 |
 
-Nếu cấu hình dùng “3 retries” thay vì “3 attempts”, cần nhớ một lần gọi ban đầu cộng thêm ba lần thử lại có thể thành 4 attempt. Đọc rõ ý nghĩa tham số trong thư viện đang dùng.
+If a configuration specifies "3 retries" instead of "3 attempts," remember that one initial call plus three retries equals 4 attempts. Read parameter semantics carefully in the library you use.
 
-## 2. Chọn tầng sở hữu retry
+## 2. Selecting the Layer That Owns Retries
 
-Với retry ở cấp request nghiệp vụ, application service thường có đủ ngữ cảnh để quyết định:
+For business-request-level retries, the application service usually holds enough context to decide:
 
-- Tác vụ có thể thực hiện lại không?
-- Lỗi hiện tại có khả năng tạm thời không?
-- Còn bao nhiêu thời gian trong deadline?
-- Còn ngân sách và quota không?
-- Có cần giữ nguyên provider/model hay được phép fallback?
-- Request trước đã có thể tạo side effect hay chưa?
+- Can this task be retried?
+- Is the current error likely transient?
+- How much time remains before the deadline?
+- Is there remaining budget and quota?
+- Must we keep the same provider/model, or is fallback permitted?
+- Might the prior request have already caused side effects?
 
-Vì vậy, một cách thiết kế dễ kiểm soát là chọn một tầng sở hữu retry request-level, thường là application resilience policy hoặc một lớp gateway dùng chung. Tắt hoặc thu hẹp retry request-level ở các tầng khác nếu cấu hình cho phép và nếu không cần thiết.
+Therefore, an easily controlled design picks one layer to own request-level retries, typically the application resilience policy or a shared gateway layer. Disable or narrow request-level retries in other layers if configurable and unnecessary.
 
-### Trách nhiệm nên được phân định
+### Responsibilities Should Be Partitioned
 
-| Tầng | Trách nhiệm phù hợp | Cần tránh |
+| Layer | Appropriate Responsibility | What to Avoid |
 |---|---|---|
-| Application policy | Quyết định retry theo task, deadline, budget và idempotency | Retry không giới hạn hoặc retry mọi exception |
-| Spring AI/provider adapter | Chuyển đổi request/response và xử lý giao thức theo adapter | Không rõ hành vi retry ẩn khi application cũng retry |
-| Provider SDK | Phục hồi lỗi transport hẹp nếu được cấu hình rõ | SDK retry cộng dồn với application retry ngoài kiểm soát |
-| HTTP client | Kết nối, pool, timeout và lỗi transport | Retry POST đã gửi mà không hiểu semantics/idempotency |
-| Gateway/service mesh | Chính sách hạ tầng được quản trị tập trung | Retry cùng request thêm một lần nữa mà app không biết |
+| Application policy | Decide retries based on task, deadline, budget, and idempotency | Unbounded retries or retrying every exception |
+| Spring AI/provider adapter | Translate requests/responses and handle adapter protocols | Hidden retry behavior while the application also retries |
+| Provider SDK | Narrow transport recovery when explicitly configured | SDK retries stacking uncontrollably with application retries |
+| HTTP client | Connections, pooling, timeouts, and transport errors | Retrying sent POSTs without understanding semantics/idempotency |
+| Gateway/service mesh | Centrally governed infrastructure policies | Retrying the same request again without the app knowing |
 
-Không nhất thiết phải tắt mọi retry ở tầng thấp. Ví dụ, một HTTP client có thể tự phục hồi lỗi kết nối trước khi request được gửi. Nhưng cần phân biệt loại phục hồi đó với việc gửi lại một request đã có thể được provider xử lý.
+You do not always need to disable every low-level retry. For instance, an HTTP client may recover a connection error before any request is sent. However, distinguish that recovery from resending a request the provider might already have processed.
 
-### Lập bản đồ retry trước khi bật policy
+### Map Out Retries Before Enabling a Policy
 
-Trước khi thêm `retryWhen`, `@Retryable` hoặc Resilience4j Retry, hãy ghi lại:
+Before adding `retryWhen`, `@Retryable`, or Resilience4j Retry, document:
 
-1. Tầng nào hiện đang retry?
-2. Retry cho những exception/status nào?
-3. Tham số là số attempt tổng hay số retry bổ sung?
-4. Backoff, jitter và thời gian chờ tối đa là bao nhiêu?
-5. Có tôn trọng `Retry-After` không?
-6. Retry có thể gửi lại request đã tới provider không?
-7. Tổng deadline và số request tối đa của một thao tác là bao nhiêu?
+1. Which layers currently retry?
+2. Which exceptions/statuses are retried?
+3. Does the parameter specify total attempts or additional retries?
+4. What are the backoff, jitter, and maximum wait limits?
+5. Is `Retry-After` honored?
+6. Could a retry resend a request that already reached the provider?
+7. What are the overall deadline and maximum requests for one operation?
 
-Nếu chưa trả lời được những câu hỏi này, không nên thêm một lớp retry khác vào production.
+If you cannot answer these questions yet, do not add another retry layer to production.
 
-## 3. Phân loại lỗi trước khi retry
+## 3. Classifying Errors Before Retrying
 
-Retry chỉ có ích khi lỗi có khả năng tự hết và request có thể được gửi lại an toàn. Không nên dùng một quy tắc chung như “bất kỳ exception nào cũng retry”.
+Retries only help when the error can resolve on its own and the request can be resent safely. Avoid a blanket rule like "retry any exception."
 
-### Lỗi thường có thể retry có điều kiện
+### Errors Often Conditionally Retryable
 
-- Một số lỗi kết nối hoặc reset mạng tạm thời.
-- Một số timeout khi chưa nhận được response hoàn chỉnh.
-- HTTP 429 khi provider yêu cầu giảm tốc độ và có thể cho biết thời gian chờ.
-- Một số HTTP 5xx như 500, 502, 503 hoặc 504 tùy hợp đồng provider.
-- Provider tạm thời unavailable hoặc quá tải.
+- Certain temporary connection errors or network resets.
+- Certain timeouts when no complete response was received.
+- HTTP 429 when the provider asks to slow down and may supply a wait interval.
+- Certain HTTP 5xx such as 500, 502, 503, or 504 depending on provider contract.
+- Temporarily unavailable or overloaded provider.
 
-Ngay cả các lỗi này cũng cần kiểm tra deadline, quota, idempotency và số lần đã thử. Timeout không chứng minh provider chưa xử lý request; có thể model đã chạy xong nhưng response bị mất trên đường về.
+Even for these errors, verify deadline, quota, idempotency, and prior attempt counts. A timeout does not prove the provider never processed the request; the model may have finished while the response was lost in transit.
 
-### Lỗi thường không nên retry nguyên request
+### Errors Usually Not Suitable for Retrying As-Is
 
-| Lỗi | Vì sao không nên retry nguyên trạng |
+| Error | Why You Should Not Retry As-Is |
 |---|---|
-| HTTP 400 / invalid request | Input hoặc options sai; gửi lại giống hệt vẫn lỗi |
-| HTTP 401 / 403 | Credential hoặc quyền sai; retry không sửa được |
-| Model/deployment không tồn tại | Cần sửa cấu hình hoặc model ID |
-| Input vượt context/token limit | Cần rút gọn input hoặc đổi model có context phù hợp |
-| Structured output parse/validation lỗi | Cần sửa prompt, xử lý output hoặc dùng policy repair riêng |
-| Moderation/policy refusal | Không phải lỗi hạ tầng để retry nhằm né quyết định policy |
-| Lỗi nghiệp vụ hoặc dữ liệu không hợp lệ | Cần sửa dữ liệu/quy trình |
+| HTTP 400 / invalid request | Invalid input or options; sending identical payload fails again |
+| HTTP 401 / 403 | Invalid credentials or permissions; retrying cannot fix them |
+| Non-existent model/deployment | Requires fixing configuration or model ID |
+| Input exceeds context/token limit | Requires trimming input or switching to a model with sufficient context |
+| Structured output parse/validation error | Requires fixing prompt, output handling, or using a separate repair policy |
+| Moderation/policy refusal | Not an infrastructure error to bypass via retries |
+| Business or invalid data error | Requires fixing data or workflow |
 
-Một số provider có status code riêng hoặc dùng cùng status cho nhiều tình huống. Hãy phân loại theo error code và tài liệu provider, không chỉ dựa vào status code tổng quát.
+Some providers have proprietary status codes or reuse one status for multiple cases. Classify by provider error codes and documentation, not solely by generic status codes.
 
-### Tạo bộ phân loại lỗi
+### Creating an Error Taxonomy
 
-Có thể gom lỗi provider thành các nhóm ổn định của ứng dụng:
+Group provider errors into stable application categories:
 
 ```java
 public enum ProviderFailureKind {
@@ -154,67 +154,67 @@ public enum ProviderFailureKind {
 }
 ```
 
-Adapter của ứng dụng ánh xạ exception/provider response vào nhóm này. Policy retry chỉ xử lý những nhóm được cho phép. Không để mọi service tự phân tích chuỗi message của exception vì message có thể thay đổi và không phải hợp đồng ổn định.
+The application adapter maps exceptions/provider responses into this enum. The retry policy handles only permitted categories. Do not have every service parse exception message strings, because messages can change and are not a stable contract.
 
-## 4. Exponential backoff và jitter
+## 4. Exponential Backoff and Jitter
 
-Retry liên tục ngay lập tức có thể làm provider đang quá tải càng quá tải. Exponential backoff tăng dần thời gian chờ giữa các attempt:
+Immediate continuous retries can push an overloaded provider deeper into overload. Exponential backoff progressively increases wait durations between attempts:
 
 \[
 d_n = \min(d_{max}, d_0 \times 2^n)
 \]
 
-Trong đó:
+Where:
 
-- `d_0`: thời gian chờ ban đầu.
-- `n`: số lần retry đã thực hiện, bắt đầu từ 0.
-- `d_max`: thời gian chờ tối đa.
+- `d_0`: initial wait duration.
+- `n`: number of retries performed so far, starting at 0.
+- `d_max`: maximum wait duration.
 
 ### Jitter
 
-Nếu nhiều instance cùng retry sau một lỗi diện rộng, chúng có thể đồng loạt gọi lại provider tại cùng thời điểm. Jitter thêm độ ngẫu nhiên vào thời gian chờ để phân tán các request.
+If multiple instances retry after a widespread error, they may call the provider in unison at the exact same instant. Jitter injects randomness into wait times to spread out requests.
 
-Một dạng full jitter phổ biến:
+A common full jitter formulation:
 
 \[
 d_{actual} \sim U(0, d_n)
 \]
 
-Trong đó `U` là phân phối đều. Có nhiều biến thể jitter; chọn cách phù hợp với thư viện và policy hiện tại.
+Where `U` is a uniform distribution. Several jitter variants exist; pick one matching your current library and policy.
 
-### Giới hạn bắt buộc
+### Mandatory Bounds
 
-Retry policy cần có:
+A retry policy needs:
 
-- Số attempt tối đa.
-- Backoff ban đầu và mức trần.
+- Maximum attempts.
+- Initial backoff and ceiling.
 - Jitter.
-- Tổng thời gian tối đa dành cho retry.
-- Deadline toàn request.
-- Bộ lọc loại lỗi được retry.
-- Điều kiện dừng khi request bị cancel.
+- Maximum total time allocated for retries.
+- Whole-request deadline.
+- Filter of retryable error kinds.
+- Stop condition when the request is canceled.
 
-Không dùng backoff để che giấu lỗi cấu hình hoặc provider outage kéo dài. Khi lỗi liên tục, circuit breaker và cảnh báo vận hành phù hợp hơn.
+Do not use backoff to mask configuration errors or prolonged provider outages. During persistent failures, circuit breakers and operational alerts are more appropriate.
 
-## 5. Tôn trọng `Retry-After` và rate limit
+## 5. Respecting `Retry-After` and Rate Limits
 
-Khi provider trả HTTP 429 hoặc một response rate limit khác, header `Retry-After` có thể cho biết thời điểm sớm nhất nên gửi lại. Giá trị có thể là số giây hoặc một HTTP date theo giao thức HTTP.
+When a provider returns HTTP 429 or another rate-limit response, the `Retry-After` header may indicate the earliest time to retry. The value can be an integer number of seconds or an HTTP date per the HTTP protocol.
 
-Policy nên:
+The policy should:
 
-1. Đọc `Retry-After` nếu SDK/adapter expose được.
-2. Chuyển giá trị thành duration hợp lệ.
-3. Kiểm tra duration không vượt quá deadline còn lại.
-4. Nếu không có header, dùng backoff+jitter của ứng dụng.
-5. Không retry nhanh hơn thời gian provider yêu cầu.
+1. Read `Retry-After` if exposed by the SDK/adapter.
+2. Convert the value into a valid duration.
+3. Verify the duration does not exceed the remaining deadline.
+4. If the header is absent, fall back to the application's backoff + jitter.
+5. Never retry sooner than requested by the provider.
 
-Nếu `Retry-After` dài hơn thời gian còn lại của request, nên trả lỗi rate limit hoặc đưa tác vụ vào queue/job thay vì giữ HTTP request mở vô thời hạn.
+If `Retry-After` exceeds the remaining request time, return a rate limit error or move the task to a queue/job instead of keeping an HTTP request open indefinitely.
 
-Không phải SDK nào cũng expose header trực tiếp qua exception. Nếu cần sử dụng header, hãy xác định cách adapter cung cấp response metadata; tránh parse message text không ổn định.
+Not every SDK exposes headers directly on exceptions. If you need header access, inspect how your adapter surfaces response metadata; avoid fragile text message parsing.
 
-## 6. Ví dụ retry ở application với Reactor
+## 6. Application-Layer Retry Example with Reactor
 
-Khi dùng API đồng bộ `ChatClient.call()` trong reactive pipeline, bọc lời gọi bằng `Mono.fromCallable` và chuyển sang scheduler phù hợp. Đặt `Mono.defer` để mỗi lần resubscribe thực sự tạo một lần gọi mới:
+When calling the synchronous `ChatClient.call()` API inside a reactive pipeline, wrap it with `Mono.fromCallable` and offload to an appropriate scheduler. Use `Mono.defer` so every resubscription triggers a fresh call:
 
 ```java
 private Mono<Answer> callProvider(String question) {
@@ -243,27 +243,27 @@ public Mono<Answer> answer(String question) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Retry.backoff(2, ...)` cho phép tối đa hai lần retry bổ sung sau lần gọi đầu, tức tối đa ba attempt ở tầng này.
-- `.timeout(15s)` giới hạn một attempt.
-- `.timeout(35s)` giới hạn tổng thời gian ở phía caller, bao gồm các lần retry và khoảng backoff.
-- `isRetryableFailure(...)` phải dựa trên loại lỗi đã phân loại, không trả `true` cho mọi exception.
-- `callProvider(...)` phải được cấu hình để không cộng thêm một retry request-level không kiểm soát ở SDK/HTTP layer.
+- `Retry.backoff(2, ...)` permits at most two additional retries after the first call, meaning up to three attempts at this layer.
+- `.timeout(15s)` bounds a single attempt.
+- `.timeout(35s)` bounds total caller-side duration, including retries and backoff intervals.
+- `isRetryableFailure(...)` must check classified failure types rather than returning `true` for every exception.
+- `callProvider(...)` must be configured not to add uncontrolled request-level retries at the SDK/HTTP layer.
 
-Đoạn code là ví dụ Reactor; import và API overload cụ thể cần khớp phiên bản Reactor trong dự án. Timeout ở Reactor có thể hủy subscription, nhưng không bảo đảm provider đã dừng generation nếu transport không hỗ trợ cancellation.
+This snippet is a Reactor example; exact imports and API overloads must match the Reactor version in your project. Reactor timeouts cancel the subscription, though they do not guarantee the provider stops generation if the transport does not support cancellation.
 
-### Thứ tự operator có ý nghĩa
+### Operator Order Matters
 
-Trong ví dụ, timeout thứ nhất nằm trước `retryWhen`, nên mỗi attempt có giới hạn riêng. Timeout thứ hai nằm sau `retryWhen`, nên giới hạn tổng pipeline. Nếu chỉ đặt timeout từng attempt mà không có deadline ngoài, nhiều lần retry có thể kéo dài request lâu hơn SLA.
+In the example, the first timeout sits before `retryWhen`, giving each attempt its own limit. The second timeout sits after `retryWhen`, capping the whole pipeline. Setting only per-attempt timeouts without an outer deadline allows multiple retries to stretch a request beyond its SLA.
 
-Nếu dùng `retryWhen` trên publisher đã phát dữ liệu, resubscribe có thể phát lại dữ liệu. Với `Mono` chỉ phát một kết quả sau khi hoàn tất, nguy cơ trùng output xuống caller thường dễ kiểm soát hơn; với `Flux` streaming cần policy riêng.
+If `retryWhen` is placed on a publisher that has already emitted data, resubscribing may replay data. With a `Mono` emitting a single result upon completion, duplicate output risk downstream is easier to control; `Flux` streaming requires a dedicated policy.
 
-## 7. Retry và lời gọi đồng bộ
+## 7. Retries and Synchronous Calls
 
-Với code imperative không dùng Reactor, có thể đặt retry ở một lớp application service hoặc resilience decorator. Điều quan trọng là số attempt, backoff và bộ lọc lỗi phải được cấu hình tại một nơi có thể quan sát.
+For imperative code without Reactor, place retries in an application service or resilience decorator. What matters is configuring attempt counts, backoff, and error filters in one observable location.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 for (int attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -279,222 +279,222 @@ for (int attempt = 1; attempt <= maxAttempts; attempt++) {
 }
 ```
 
-Đây chỉ là minh họa thuật toán, không nên tự viết vòng lặp `sleep` trong request thread production nếu có thư viện resilience phù hợp. Với Spring MVC/servlet, việc chờ backoff chiếm thread xử lý request; cân nhắc async execution hoặc job queue cho tác vụ dài.
+This merely illustrates the algorithm; do not hand-write `sleep` loops on production request threads when a resilience library is available. In Spring MVC/servlet applications, sleeping during backoff ties up request worker threads; consider async execution or job queues for long tasks.
 
-Nếu dùng Resilience4j Retry, Spring Retry hoặc annotation như `@Retryable`, kiểm tra proxy boundary và thứ tự áp dụng với circuit breaker/time limiter. Tránh bọc cùng một method bằng cả annotation retry và `retryWhen` nếu không có chủ đích rõ ràng.
+When using Resilience4j Retry, Spring Retry, or annotations like `@Retryable`, verify proxy boundaries and application order relative to circuit breakers and time limiters. Avoid wrapping the same method in both retry annotations and `retryWhen` unless intentionally designed.
 
-## 8. Timeout, retry và deadline tổng
+## 8. Timeouts, Retries, and Overall Deadlines
 
-Ba khái niệm cần tách biệt:
+Keep three concepts distinct:
 
-- **Connection timeout**: thời gian tối đa để thiết lập kết nối.
-- **Per-attempt timeout**: thời gian tối đa cho một lần gọi provider.
-- **Overall deadline**: tổng thời gian tối đa cho cả thao tác, bao gồm queue wait, retry và backoff.
+- **Connection timeout**: maximum time to establish a connection.
+- **Per-attempt timeout**: maximum time for a single provider call.
+- **Overall deadline**: maximum total time for the entire operation, including queue wait, retries, and backoff.
 
-Ví dụ nếu có ba attempt, mỗi attempt 15 giây và hai khoảng backoff tổng 3 giây, thời gian có thể vượt 48 giây chưa tính queue wait. Nếu SLA chỉ 30 giây, policy phải dừng sớm hơn hoặc giảm số attempt.
+For instance, with three attempts of 15 seconds each plus two backoffs totaling 3 seconds, elapsed time can exceed 48 seconds before counting queue waits. If the SLA is only 30 seconds, the policy must stop earlier or reduce attempts.
 
-Trước mỗi lần retry, cần kiểm tra:
+Before each retry, check:
 
-1. Request còn thời gian trong deadline không?
-2. Có đủ ngân sách cho thêm một lần gọi không?
-3. Lỗi có thực sự retryable không?
-4. Request có thể được gửi lại an toàn không?
-5. Client còn chờ kết quả hay đã cancel?
+1. Does the request still have time before the deadline?
+2. Is there sufficient budget for another call?
+3. Is the error genuinely retryable?
+4. Can the request be resent safely?
+5. Is the client still waiting, or has it canceled?
 
-Không giữ request đồng bộ chờ backoff dài nếu có thể chuyển tác vụ sang job queue và trả trạng thái xử lý.
+Do not hold synchronous requests open for long backoffs when the task can be moved to a job queue returning a processing status.
 
-## 9. Idempotency và nguy cơ request bị thực thi hai lần
+## 9. Idempotency and the Risk of Double Execution
 
-Retry có thể gửi lại request dù provider đã nhận và xử lý request đầu tiên nhưng response bị mất. Với model generation, lần gọi thứ hai có thể tạo output khác và phát sinh chi phí thêm. Không giả định generation là deterministic hoặc provider tự loại bỏ request trùng.
+Retries can resend a request even if the provider received and processed the first request before the response was lost. For model generation, a second call can yield different output and incur extra cost. Never assume generation is deterministic or that the provider automatically deduplicates repeated requests.
 
-### Idempotency key
+### Idempotency Keys
 
-Nếu provider hỗ trợ idempotency key cho endpoint tương ứng, dùng cùng key cho các attempt của cùng một logical operation theo đúng hợp đồng provider. Không tự thêm header tùy ý và cho rằng provider sẽ hiểu.
+If the provider supports idempotency keys for the target endpoint, reuse the same key across attempts of a single logical operation strictly per the provider's contract. Never invent custom headers assuming the provider will honor them.
 
-Nếu provider không hỗ trợ idempotency:
+If the provider does not support idempotency:
 
-- Tạo operation ID ở ứng dụng.
-- Lưu trạng thái request và attempt.
-- Tránh chạy song song nhiều attempt của cùng operation.
-- Chỉ commit kết quả một lần sau khi xác định attempt được chọn.
-- Cho phép người dùng kiểm tra trạng thái nếu timeout khiến kết quả không rõ.
+- Generate an application-level operation ID.
+- Persist request and attempt state.
+- Prevent parallel execution of multiple attempts for the same operation.
+- Commit the outcome only once after selecting the winning attempt.
+- Allow users to check status if a timeout leaves the outcome ambiguous.
 
-### Retry model generation không giống retry đọc dữ liệu
+### Retrying Model Generation Is Not Like Retrying Data Reads
 
-Một GET đọc tài nguyên thường có semantics khác với POST tạo generation. Khi retry generation:
+A GET reading a resource typically has very different semantics from a POST generating completions. When retrying generation:
 
-- Có thể phát sinh thêm chi phí.
-- Có thể tạo nội dung khác.
-- Có thể tiêu thụ quota mới.
-- Có thể lặp tool call hoặc side effect nếu workflow không tách bạch.
+- Extra cost may be incurred.
+- Different content may be generated.
+- Additional quota may be consumed.
+- Tool calls or side effects may repeat if the workflow is not isolated.
 
-Hãy coi mỗi attempt là một lần gọi có thể tính phí cho tới khi provider chứng minh được semantics idempotent.
+Treat each attempt as a potentially billable invocation until the provider guarantees idempotent semantics.
 
-## 10. Retry trong tool calling và workflow nhiều bước
+## 10. Retries in Tool Calling and Multi-Step Workflows
 
-Tool calling có thể gồm nhiều vòng:
+Tool calling can span multiple rounds:
 
-1. Gọi model để yêu cầu tool.
-2. Backend xác thực tool name và arguments.
-3. Backend thực thi tool.
-4. Gửi kết quả tool lại model.
-5. Model tạo câu trả lời cuối.
+1. Call the model to request a tool.
+2. Backend validates the tool name and arguments.
+3. Backend executes the tool.
+4. Send the tool result back to the model.
+5. Model produces the final answer.
 
-Không retry toàn bộ workflow chỉ vì một bước cuối thất bại nếu làm vậy sẽ thực thi lại tool side effect. Ví dụ, tool tạo đơn hàng đã thành công nhưng response bị mất; retry cả workflow có thể tạo đơn hàng thứ hai.
+Do not retry the entire workflow merely because a late step failed if doing so would re-execute tool side effects. For example, an order-creation tool may have succeeded while the response was lost; retrying the whole workflow could create a duplicate order.
 
-Thiết kế phù hợp:
+Proper design:
 
-- Tách model call và tool execution thành các bước có trạng thái.
-- Dùng idempotency key cho tool có side effect.
-- Lưu tool call ID/operation ID và kết quả thực thi.
-- Retry riêng bước có thể retry, không chạy lại các bước đã commit.
-- Xác thực quyền ở backend ở mọi lần thực thi.
-- Có compensation hoặc quy trình xử lý thủ công nếu không thể khôi phục.
+- Separate model calls and tool executions into stateful steps.
+- Use idempotency keys for tools with side effects.
+- Record tool call IDs/operation IDs and execution results.
+- Retry only retryable steps; never re-run already committed steps.
+- Validate backend permissions on every execution.
+- Provide compensation or manual resolution workflows when recovery fails.
 
-Tương tự, trong workflow nhiều model, không nên retry cả chuỗi nếu chỉ một nhánh độc lập gặp lỗi. Có thể retry nhánh đó nếu input và side effect cho phép, rồi tổng hợp lại theo trạng thái workflow.
+Similarly, in multi-model workflows, do not retry an entire chain if only one independent branch fails. Retry that branch if inputs and side effects allow, then aggregate per workflow state.
 
-## 11. Retry trong streaming
+## 11. Retries in Streaming
 
-Retry `Flux` có rủi ro đặc biệt. Nếu stream đã phát một số chunk rồi lỗi, `retryWhen` có thể subscribe lại nguồn và bắt đầu generation mới. Client có thể nhận các chunk đầu tiên hai lần hoặc trộn nội dung từ hai generation khác nhau.
+Retrying a `Flux` carries particular risk. If the stream emitted several chunks before failing, `retryWhen` may resubscribe to the source and initiate a fresh generation. Clients could receive initial chunks twice or see output blended from two different generations.
 
-Ví dụ tình huống:
+Example scenario:
 
 ```text
-Attempt 1: "Spring AI" -> " cung cấp" -> ERROR
-Attempt 2: "Spring AI" -> " hỗ trợ ..." -> COMPLETE
+Attempt 1: "Spring AI" -> " provides" -> ERROR
+Attempt 2: "Spring AI" -> " supports ..." -> COMPLETE
 
-Nếu retry trong suốt, client có thể thấy:
-"Spring AI cung cấpSpring AI hỗ trợ ..."
+If retried transparently, the client might see:
+"Spring AI providesSpring AI supports ..."
 ```
 
-Các lựa chọn:
+Options:
 
-1. **Chỉ retry trước chunk đầu tiên**: nếu chưa phát dữ liệu ra downstream, có thể thử lại theo policy. Cần theo dõi cờ đã phát chunk và chỉ retry khi chưa phát.
-2. **Không retry sau khi stream bắt đầu**: phát trạng thái lỗi rõ ràng và để client quyết định khởi tạo request mới.
-3. **Thiết kế protocol resume**: dùng generation ID, sequence number và cursor nếu backend/provider hỗ trợ tiếp tục cùng một generation. Không giả định API chat streaming hỗ trợ resume.
-4. **Buffer toàn bộ rồi mới trả**: cho phép retry trước khi phát, nhưng mất lợi ích streaming và tăng bộ nhớ/latency.
+1. **Retry only before the first chunk**: if nothing has been sent downstream yet, retry per policy. Track an emitted flag and allow retries only when nothing has been emitted.
+2. **Do not retry after streaming starts**: emit a clear error state and let the client decide to initiate a new request.
+3. **Design a resume protocol**: use generation IDs, sequence numbers, and cursors if the backend/provider supports resuming the exact same generation. Never assume chat streaming APIs support resume.
+4. **Buffer everything before returning**: allows retries prior to emission, at the cost of losing streaming benefits and increasing memory/latency.
 
-Với stream SSE, nên có event báo lỗi/kết thúc theo hợp đồng ứng dụng. Không nối hai generation thành một câu trả lời mà không đánh dấu ranh giới.
+For SSE streams, define error/termination events in the application contract. Never stitch two generations into one answer without marking a boundary.
 
-## 12. Retry, circuit breaker và bulkhead
+## 12. Retries, Circuit Breakers, and Bulkheads
 
-Ba cơ chế có mục đích khác nhau:
+Three mechanisms with distinct purposes:
 
-| Cơ chế | Mục đích | Khi kích hoạt |
+| Mechanism | Purpose | When Triggered |
 |---|---|---|
-| Retry | Thử lại lỗi tạm thời | Một attempt thất bại nhưng có thể phục hồi |
-| Circuit breaker | Ngừng gọi tuyến đang lỗi liên tục | Tỷ lệ lỗi/thời gian vượt ngưỡng trong cửa sổ đo |
-| Bulkhead | Giới hạn tài nguyên dành cho một tuyến | Số request đồng thời đạt giới hạn |
+| Retry | Re-attempt transient errors | A single attempt fails but may recover |
+| Circuit breaker | Stop calling a consistently failing route | Error rate/latency exceeds threshold in measurement window |
+| Bulkhead | Cap resources dedicated to one route | Concurrent requests hit limit |
 
-Circuit breaker không thay thế retry. Khi breaker open, request thường bị từ chối nhanh thay vì tiếp tục retry provider. Bulkhead ngăn một provider chậm chiếm hết thread/connection của hệ thống.
+A circuit breaker does not replace retries. When a breaker is open, requests normally fail fast instead of continuing to retry the provider. A bulkhead prevents one slow provider from exhausting system threads/connections.
 
-### Thứ tự áp dụng
+### Application Order
 
-Thứ tự decorator ảnh hưởng cách đo lỗi và số attempt mà circuit breaker nhìn thấy. Nếu circuit breaker bọc ngoài retry, nó có thể xem toàn bộ logical operation là một lần gọi; nếu retry bọc ngoài breaker, mỗi attempt có thể được breaker ghi nhận riêng. Chọn thứ tự theo mục tiêu đo lường và kiểm tra tài liệu thư viện resilience đang dùng.
+Decorator order determines error accounting and how many attempts the circuit breaker observes. Wrapping retries inside a circuit breaker can count the entire logical operation as one failure; placing retries outside can count each attempt individually. Choose the ordering matching your observability goals and check your resilience library's documentation.
 
-Không để retry tiếp tục gọi một provider khi circuit breaker đã open. Cũng không fallback vô hạn qua nhiều provider; fallback phải có danh sách hữu hạn, capability tương đương và data policy cho phép.
+Never let retries keep calling a provider once its circuit breaker is open. Nor should you fall back endlessly across providers; fallbacks must use a finite list with equivalent capabilities and permitted data policies.
 
-## 13. Retry và fallback không phải một việc
+## 13. Retries and Fallbacks Are Not the Same Thing
 
-Retry thử lại cùng một tuyến/model sau lỗi tạm thời. Fallback chuyển sang tuyến/model khác khi policy cho phép. Hai thao tác có chi phí và rủi ro khác nhau.
+Retries re-attempt the same route/model after a transient failure. Fallbacks switch to a different route/model when policy permits. Both operations carry distinct costs and risks.
 
-Trước khi fallback, xác minh:
+Before falling back, verify:
 
-- Model dự phòng có capability cần thiết.
-- Output contract có thể được xử lý giống nhau.
-- Context limit đủ.
-- Provider/region được phép nhận dữ liệu.
-- Ngân sách còn đủ cho attempt mới.
-- Không lặp side effect từ attempt trước.
+- The backup model has required capabilities.
+- The output contract can be handled identically.
+- Context limits are sufficient.
+- The provider/region is authorized to receive the data.
+- Remaining budget covers the new attempt.
+- Side effects from the previous attempt are not duplicated.
 
-Không fallback từ moderation refusal hoặc lỗi policy sang provider khác chỉ để tìm kết quả được chấp nhận. Không fallback từ lỗi input không hợp lệ mà không sửa input.
+Do not fall back from a moderation refusal or policy error to another provider merely to hunt for an accepted answer. Do not fall back from an invalid input error without fixing the input.
 
-## 14. Quan sát retry và chi phí
+## 14. Observing Retries and Costs
 
-Nên phân biệt logical request với provider attempt. Một logical request có thể có nhiều attempt và nhiều provider.
+Distinguish logical requests from provider attempts. One logical request can involve multiple attempts and multiple providers.
 
-Theo dõi:
+Track:
 
-- Logical operation ID và attempt number.
-- Provider, model và adapter version.
-- Failure kind và HTTP status/error code đã chuẩn hóa.
-- Thời gian mỗi attempt và tổng thời gian.
-- Backoff duration và số lần retry.
-- Retry-After được áp dụng hay không.
-- Token usage/chi phí của từng attempt nếu provider báo.
-- Fallback, circuit breaker state và bulkhead rejection.
-- Kết quả cuối: success, exhausted, cancelled hoặc deadline exceeded.
+- Logical operation ID and attempt number.
+- Provider, model, and adapter version.
+- Normalized failure kind and HTTP status/error code.
+- Duration of each attempt and total duration.
+- Backoff duration and retry count.
+- Whether `Retry-After` was applied.
+- Token usage/cost per attempt if reported by the provider.
+- Fallback usage, circuit breaker state, and bulkhead rejections.
+- Final outcome: success, exhausted, cancelled, or deadline exceeded.
 
-Không ghi API key, Authorization header, raw prompt hoặc signed URL vào log. Tránh dùng operation ID, user ID hoặc prompt làm metric label có cardinality cao; giữ chúng trong log/trace có kiểm soát.
+Do not log API keys, Authorization headers, raw prompts, or signed URLs. Avoid high-cardinality metric labels such as operation IDs, user IDs, or prompts; keep those in controlled logs/traces.
 
-### Tính đúng chi phí
+### Accurate Cost Accounting
 
-Nếu attempt đầu đã được provider xử lý nhưng response timeout, lần retry có thể tạo thêm usage. Chỉ tính chi phí từ response cuối cùng sẽ đánh giá thiếu. Khi provider expose usage theo attempt, ghi nhận từng attempt. Nếu usage không có, đánh dấu unavailable và dùng dữ liệu hóa đơn/provider dashboard để đối soát; không tự suy ra usage thực tế từ số ký tự.
+If the first attempt was processed by the provider before the response timed out, a retry can incur additional usage. Calculating cost solely from the final response undercounts actual spend. When the provider exposes per-attempt usage, record every attempt. If usage is unavailable, mark it unavailable and reconcile against billing/provider dashboards; never infer actual usage from character counts.
 
-## 15. Kiểm thử để phát hiện retry chồng chéo
+## 15. Testing to Detect Overlapping Retries
 
-### Kiểm thử số lần gọi
+### Testing Call Counts
 
-Mock provider client hoặc stub HTTP server để đếm request thực tế. Với một lỗi retryable, xác nhận số request đúng với policy đã chọn. Với lỗi non-retryable, xác nhận chỉ có một attempt ở application layer.
+Mock the provider client or use a stub HTTP server to count actual requests. For a retryable error, assert the request count matches the configured policy. For a non-retryable error, assert only one attempt occurs at the application layer.
 
-Quan trọng là kiểm tra request count tại ranh giới provider/HTTP client, không chỉ đếm số lần method service được gọi. SDK có thể tự retry bên trong một lần gọi method.
+Crucially, assert request counts at the provider/HTTP client boundary rather than merely counting service method invocations. An SDK might retry internally during a single method call.
 
-### Kiểm thử backoff và deadline
+### Testing Backoff and Deadlines
 
-- Xác nhận thời gian chờ tăng theo policy và có jitter trong phạm vi.
-- Xác nhận `Retry-After` được ưu tiên khi provider trả header.
-- Xác nhận không bắt đầu attempt mới nếu deadline không còn đủ.
-- Xác nhận tổng thời gian không vượt deadline theo tolerance của scheduler/test.
-- Dùng virtual time của Reactor khi kiểm thử `retryWhen` để tránh chờ thật.
+- Verify wait intervals grow per policy and jitter stays within bounds.
+- Verify `Retry-After` takes precedence when the provider returns the header.
+- Verify no new attempt starts if insufficient deadline remains.
+- Verify total duration does not exceed the deadline within scheduler/test tolerances.
+- Use Reactor virtual time when testing `retryWhen` to avoid real-time waits.
 
-### Kiểm thử phân loại lỗi
+### Testing Error Classification
 
-Tạo test cho timeout, network error, 429, 5xx, 400, 401/403, model not found, context limit và content refusal. Xác nhận chỉ nhóm được cho phép mới retry.
+Write tests for timeouts, network errors, 429, 5xx, 400, 401/403, model not found, context limits, and content refusals. Verify only permitted categories trigger retries.
 
-### Kiểm thử idempotency và side effect
+### Testing Idempotency and Side Effects
 
-- Cùng operation ID không tạo hai bản ghi hoặc đơn hàng.
-- Tool call đã thành công không bị thực thi lại khi bước model sau đó lỗi.
-- Retry generation không ghi đè kết quả attempt đã được chọn.
-- Cancellation không kích hoạt retry mới.
+- Same operation ID does not create duplicate records or orders.
+- Successful tool calls do not re-execute when a subsequent model step fails.
+- Retried generations do not overwrite an already-selected attempt outcome.
+- Cancellation does not trigger a new retry.
 
-### Kiểm thử streaming
+### Testing Streaming
 
-Giả lập stream phát chunk rồi lỗi. Xác nhận ứng dụng không âm thầm phát lại chunk từ đầu hoặc có protocol đánh dấu generation mới. Kiểm tra retry trước chunk đầu tiên riêng với lỗi sau khi đã phát dữ liệu.
+Simulate a stream emitting chunks and then erroring. Verify the application does not silently replay chunks from the start or that a protocol marks a new generation. Test retries before the first chunk separately from failures after data emission.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Application và SDK cùng retry mà không kiểm kê | Request nhân bội, tăng chi phí | Chọn một owner request-level và kiểm soát retry tầng thấp |
-| Nhầm retries với attempts | Số lần gọi vượt dự tính | Xác định lần gọi đầu có được tính vào tham số không |
-| Retry mọi exception | Lặp lỗi cấu hình và input | Phân loại lỗi theo provider code và semantics |
-| Retry 429 ngay lập tức | Làm provider quá tải hơn | Tôn trọng `Retry-After`, backoff và jitter |
-| Chỉ có per-attempt timeout | Tổng request kéo dài quá SLA | Đặt overall deadline |
-| Retry POST generation mà không xem idempotency | Sinh trùng, tính phí nhiều lần | Theo dõi operation và dùng idempotency nếu provider hỗ trợ |
-| Retry toàn workflow có tool side effect | Thực hiện hành động hai lần | Retry riêng bước và idempotency cho tool |
-| Retry Flux sau khi đã phát chunk | Client nhận nội dung trùng/lẫn generation | Chỉ retry trước emission hoặc thiết kế resume rõ ràng |
-| Fallback sang provider chưa được duyệt | Vi phạm data policy | Kiểm tra provider allowlist và data residency |
-| Không đo attempt riêng | Không thấy chi phí và lỗi ẩn | Ghi logical request cùng từng attempt |
+| Application and SDK both retry unchecked | Requests multiply, costs surge | Pick one request-level owner and bound low-level retries |
+| Confusing retries with attempts | More calls made than intended | Verify whether the initial call counts toward the parameter |
+| Retrying every exception | Repeats configuration and input errors | Classify errors by provider codes and semantics |
+| Retrying 429 immediately | Overloads the provider further | Honor `Retry-After`, backoff, and jitter |
+| Per-attempt timeout only | Total request exceeds SLA | Enforce an overall deadline |
+| Retrying POST generations without idempotency checks | Duplicate outputs, multiple charges | Track operations and use idempotency when provider supports it |
+| Retrying whole workflow with tool side effects | Executes actions twice | Retry individual steps and enforce tool idempotency |
+| Retrying Flux after emitting chunks | Client receives duplicate/mixed generations | Retry only before emission or implement explicit resume |
+| Falling back to unapproved providers | Violates data policy | Enforce provider allowlists and data residency |
+| Not measuring individual attempts | Hidden costs and failures go unseen | Record logical request alongside every attempt |
 
-## 17. Quy trình thiết kế retry cho Spring AI
+## 17. Retry Design Process for Spring AI
 
-Khi triển khai retry cho một tính năng Spring AI, có thể làm theo thứ tự:
+When implementing retries for a Spring AI feature, follow this sequence:
 
-1. Vẽ đường đi request từ application tới provider và liệt kê mọi tầng có retry.
-2. Xác định tầng sở hữu retry request-level.
-3. Tắt hoặc giới hạn retry trùng lặp ở SDK/HTTP/gateway nếu có thể cấu hình.
-4. Chuẩn hóa lỗi provider thành nhóm retryable/non-retryable.
-5. Đặt số attempt tối đa, backoff, jitter và xử lý `Retry-After`.
-6. Đặt timeout từng attempt và deadline tổng.
-7. Xác định idempotency semantics của generation và từng tool/side effect.
-8. Thiết kế riêng retry cho `Mono`/request-response và `Flux`/streaming.
-9. Phối hợp retry với circuit breaker, bulkhead và fallback có giới hạn.
-10. Theo dõi từng attempt, usage, latency, backoff và kết quả cuối.
-11. Kiểm thử số request ở ranh giới provider, non-retryable errors, deadline, idempotency và stream partial output.
+1. Trace the request path from application to provider and inventory every layer that retries.
+2. Designate the single owner of request-level retries.
+3. Disable or bound duplicate retries in SDK/HTTP/gateway layers where configurable.
+4. Normalize provider errors into retryable/non-retryable groups.
+5. Configure max attempts, backoff, jitter, and `Retry-After` handling.
+6. Set per-attempt timeouts and an overall deadline.
+7. Define idempotency semantics for generation and every tool/side effect.
+8. Design separate retry behavior for `Mono`/request-response and `Flux`/streaming.
+9. Coordinate retries with circuit breakers, bulkheads, and bounded fallbacks.
+10. Observe per-attempt metrics, usage, latency, backoff, and final outcomes.
+11. Test request counts at the provider boundary, non-retryable errors, deadlines, idempotency, and partial stream outputs.
 
-## Kết luận
+## Conclusion
 
-Retry chồng chéo xảy ra khi nhiều tầng cùng tự gửi lại một request mà không chia sẻ giới hạn hoặc trách nhiệm. Trong Spring AI, cần kiểm kê hành vi của application, provider adapter, SDK, HTTP client và hạ tầng trước khi thêm retry policy. Chọn một tầng sở hữu retry request-level, phân loại lỗi, giới hạn attempt và thời gian, dùng backoff+jitter, tôn trọng `Retry-After` và đặt deadline tổng.
+Overlapping retries happen when multiple layers independently resend a request without sharing limits or ownership. In Spring AI, inventory the behavior of your application, provider adapter, SDK, HTTP client, and infrastructure before adding a retry policy. Designate one layer to own request-level retries, classify errors, cap attempts and time, apply backoff + jitter, honor `Retry-After`, and set an overall deadline.
 
-Đặc biệt, model generation có thể tốn phí và tạo output khác nhau ở mỗi attempt; tool calling có thể lặp side effect; streaming có thể phát trùng chunk khi resubscribe. Vì vậy, retry phải đi cùng idempotency, trạng thái operation, circuit breaker, observability và kiểm thử số request thực tế. Mục tiêu là phục hồi lỗi tạm thời trong giới hạn có thể dự đoán, không làm một sự cố nhỏ trở thành cơn bão request.
+In particular, model generation can incur cost and produce different output per attempt; tool calling can repeat side effects; streaming can emit duplicate chunks on resubscription. Therefore, retries must pair with idempotency, operation state tracking, circuit breakers, observability, and real request-count tests. The goal is recovering from transient errors within predictable bounds—not turning a minor glitch into a request storm.

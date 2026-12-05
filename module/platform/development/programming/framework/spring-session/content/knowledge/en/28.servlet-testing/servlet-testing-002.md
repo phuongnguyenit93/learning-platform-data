@@ -1,26 +1,26 @@
-# MockMvc với đầy đủ filter Spring Session cần kiểm chứng
+# MockMvc with the Full Spring Session Filter Chain to Verify
 
-MockMvc cho phép kiểm thử ứng dụng Spring MVC mà không cần khởi chạy web server thật. Tuy nhiên, test chỉ gọi controller chưa đủ để chứng minh Spring Session hoạt động đúng. Việc tích hợp session diễn ra qua `SessionRepositoryFilter`, filter bọc request/response và chuyển API `HttpSession` sang repository Spring Session.
+MockMvc lets you test a Spring MVC application without starting a real web server. However, testing only the controller is not enough to prove Spring Session works properly. Session integration happens through `SessionRepositoryFilter`, the filter that wraps the request/response and delegates the `HttpSession` API to the Spring Session repository.
 
-Muốn kiểm chứng session được lưu và tải lại, MockMvc phải chạy với application context và filter chain thực tế của ứng dụng. Test nên gửi request đầu tiên để tạo session, lấy session cookie từ response, rồi gửi cookie đó ở request tiếp theo. Khi repository là Redis hoặc JDBC thật, cách kiểm tra này chứng minh đường đi từ HTTP request qua filter đến kho dữ liệu dùng chung.
+To verify that sessions are saved and reloaded, MockMvc must run with the application's actual application context and filter chain. The test should send a first request to create the session, extract the session cookie from the response, and send that cookie on the next request. When the repository is a real Redis or JDBC store, this verification proves the path from the HTTP request through the filter to the shared datastore.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao MockMvc cần chạy qua `SessionRepositoryFilter`.
-- Chọn `@SpringBootTest` kết hợp `@AutoConfigureMockMvc` khi cần full filter chain.
-- Phân biệt `webAppContextSetup` với `standaloneSetup`.
-- Kiểm tra việc tạo session, phát cookie, tải lại thuộc tính và invalidate.
-- Hiểu giới hạn của `MockHttpSession` khi kiểm tra persistence của Spring Session.
-- Kết hợp Spring Security filter chain và CSRF test support.
-- Xác minh filter order, repository thực tế và giới hạn của MockMvc so với browser test.
+- Explain why MockMvc needs to run through `SessionRepositoryFilter`.
+- Choose `@SpringBootTest` combined with `@AutoConfigureMockMvc` when the full filter chain is needed.
+- Distinguish `webAppContextSetup` from `standaloneSetup`.
+- Verify session creation, cookie issuance, attribute reloading, and invalidation.
+- Understand the limitations of `MockHttpSession` when testing Spring Session persistence.
+- Combine the Spring Security filter chain and CSRF test support.
+- Verify filter order, the real repository, and the limitations of MockMvc compared to browser tests.
 
-## 1. Vì sao phải kiểm thử qua filter?
+## 1. Why test through the filter?
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` là điểm tích hợp chính giữa Servlet container và Spring Session. Filter bọc `HttpServletRequest` và `HttpServletResponse` để các lời gọi `getSession()`, `setAttribute()` hoặc `invalidate()` sử dụng session repository thay cho session cục bộ của container.
+In a Servlet application, `SessionRepositoryFilter` is the primary integration point between the Servlet container and Spring Session. The filter wraps `HttpServletRequest` and `HttpServletResponse` so calls to `getSession()`, `setAttribute()`, or `invalidate()` use the session repository instead of the container's local session.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -29,34 +29,34 @@ sequenceDiagram
     participant C as Spring MVC controller
     participant R as SessionRepository
     participant D as Redis/JDBC
-    T->>F: HTTP request + cookie nếu có
-    F->>R: Tải session theo ID
-    R->>D: Đọc session
-    D-->>R: Dữ liệu phiên
-    R-->>F: Session được quản lý
-    F->>C: Dispatch request đã được bọc
-    C->>C: Đọc hoặc cập nhật HttpSession
+    T->>F: HTTP request + cookie if present
+    F->>R: Load session by ID
+    R->>D: Read session
+    D-->>R: Session data
+    R-->>F: Managed session
+    F->>C: Dispatch wrapped request
+    C->>C: Read or update HttpSession
     C-->>F: Response
-    F->>R: Lưu hoặc xóa session
-    R->>D: Ghi dữ liệu
-    D-->>R: Hoàn tất
-    F-->>T: Response và Set-Cookie nếu cần
+    F->>R: Save or delete session
+    R->>D: Write data
+    D-->>R: Complete
+    F-->>T: Response and Set-Cookie if needed
 ~~~
 
-Nếu test bỏ qua filter, controller vẫn có thể làm việc với `HttpSession` do Mock Servlet API cung cấp. Test có thể pass dù Spring Session repository không hề được gọi. Vì vậy, điều cần chứng minh không chỉ là controller đọc lại được một thuộc tính trong mock request context, mà là request kế tiếp với session cookie có thể tải dữ liệu qua Spring Session.
+If a test bypasses the filter, the controller can still work with the `HttpSession` provided by the Mock Servlet API. The test can pass even if the Spring Session repository is never invoked. Therefore, what needs to be proven is not only that the controller reads back an attribute in a mock request context, but that the next request carrying the session cookie can load the data through Spring Session.
 
-## 2. Các thành phần cần có trong test context
+## 2. Components required in the test context
 
-| Thành phần | Vai trò trong kiểm thử |
+| Component | Role in testing |
 |---|---|
-| Spring MVC application context | Tạo controller, handler mapping, converter và cấu hình web thực tế |
-| `SessionRepositoryFilter` | Chuyển API `HttpSession` sang Spring Session |
-| `SessionRepository` | Lưu/tải session qua Redis, JDBC hoặc repository được cấu hình |
-| `CookieSerializer` | Đọc session ID từ cookie và phát cookie trên response |
-| Spring Security filter chain | Kiểm tra authentication, authorization và CSRF nếu ứng dụng dùng Spring Security |
-| MockMvc | Tạo request và kiểm tra response mà không cần cổng HTTP thật |
+| Spring MVC application context | Creates controllers, handler mappings, converters, and real web configuration |
+| `SessionRepositoryFilter` | Delegates the `HttpSession` API to Spring Session |
+| `SessionRepository` | Saves/loads sessions via Redis, JDBC, or the configured repository |
+| `CookieSerializer` | Reads the session ID from cookies and issues cookies on the response |
+| Spring Security filter chain | Enforces authentication, authorization, and CSRF if the application uses Spring Security |
+| MockMvc | Constructs requests and asserts responses without needing a real HTTP port |
 
-Với Spring Boot, cách phổ biến để đưa các filter trong application context vào MockMvc là:
+With Spring Boot, a common way to wire the filters from the application context into MockMvc is:
 
 ~~~java
 @SpringBootTest
@@ -68,9 +68,9 @@ class SessionMvcIntegrationTest {
 }
 ~~~
 
-`addFilters` mặc định là `true` trong cấu hình `@AutoConfigureMockMvc` của Spring Boot, nhưng ghi rõ giúp ý định test dễ nhận biết khi đọc code. Cấu hình này đăng ký các filter bean trong application context với MockMvc. Hãy kiểm tra cấu hình test không ghi đè bằng `addFilters = false`.
+`addFilters` defaults to `true` in Spring Boot's `@AutoConfigureMockMvc` configuration, but stating it explicitly makes the test's intent clear when reading the code. This configuration registers the filter beans in the application context with MockMvc. Check that test configuration does not override it with `addFilters = false`.
 
-Nếu không dùng Spring Boot, có thể tạo MockMvc từ `WebApplicationContext` và thêm các filter thực tế:
+If you are not using Spring Boot, you can build MockMvc from `WebApplicationContext` and add the real filters:
 
 ~~~java
 import jakarta.servlet.Filter;
@@ -81,28 +81,28 @@ MockMvc mockMvc = MockMvcBuilders
         .build();
 ~~~
 
-Đoạn code minh họa việc thêm filter; `sessionRepositoryFilter` và `springSecurityFilterChain` phải là các đối tượng triển khai Servlet `Filter` lấy từ cấu hình ứng dụng. Bean `SecurityFilterChain` chỉ mô tả cấu hình chuỗi bảo mật, không phải đối tượng truyền trực tiếp vào `addFilters`; trong ứng dụng Spring Security, filter thực tế thường là `FilterChainProxy` được đăng ký dưới tên `springSecurityFilterChain`. Đảm bảo các filter được thêm theo đúng thứ tự mà ứng dụng Servlet sử dụng. Không tạo một `SessionRepositoryFilter` thứ hai nếu context đã có filter thật.
+The code snippet illustrates adding filters; `sessionRepositoryFilter` and `springSecurityFilterChain` must be objects implementing Servlet `Filter` retrieved from the application configuration. A `SecurityFilterChain` bean only describes the security chain configuration and is not passed directly to `addFilters`; in a Spring Security application, the actual filter is usually `FilterChainProxy` registered under the name `springSecurityFilterChain`. Ensure the filters are added in the exact order the Servlet application uses. Do not instantiate a second `SessionRepositoryFilter` if the context already has the real filter.
 
-## 3. Chọn webAppContextSetup hay standaloneSetup?
+## 3. Choosing webAppContextSetup or standaloneSetup?
 
-| Cách dựng MockMvc | Thành phần được nạp | Phù hợp để |
+| How MockMvc is built | Components loaded | Suitable for |
 |---|---|---|
-| `webAppContextSetup(context)` | Dựa trên Spring `WebApplicationContext`; có thể thêm các filter của ứng dụng | Kiểm thử tích hợp MVC, cấu hình session và security |
-| `standaloneSetup(controller)` | Controller và cấu hình MVC tối thiểu do test cung cấp | Unit test nhanh cho controller, mapping hoặc response |
+| `webAppContextSetup(context)` | Based on Spring `WebApplicationContext`; can include the application's filters | Integration testing of MVC, session configuration, and security |
+| `standaloneSetup(controller)` | The controller and minimal MVC configuration supplied by the test | Fast unit tests for controllers, mappings, or responses |
 
-`standaloneSetup` không tự nạp toàn bộ cấu hình Servlet, Spring Session và filter chain của ứng dụng. Nếu dùng cách này mà không thêm đúng filter, test không chứng minh được Spring Session đang lưu session.
+`standaloneSetup` does not automatically load the application's full Servlet, Spring Session, and filter chain configuration. If you use it without adding the proper filters, the test does not prove Spring Session is persisting sessions.
 
-Với mục tiêu kiểm chứng đầy đủ filter Spring Session, ưu tiên `@SpringBootTest` + `@AutoConfigureMockMvc` hoặc `webAppContextSetup` có filter thực tế. Có thể giữ `standaloneSetup` cho test đơn vị khác, nhưng không dùng kết quả của nó để kết luận persistence qua Spring Session đã được xác minh.
+When your goal is to verify the full Spring Session filter chain, prefer `@SpringBootTest` + `@AutoConfigureMockMvc` or `webAppContextSetup` with the real filters. You can keep `standaloneSetup` for other unit tests, but do not use its results to conclude that Spring Session persistence has been verified.
 
-## 4. Dùng repository thực tế trong test
+## 4. Using a real repository in tests
 
-MockMvc chỉ mô phỏng lớp HTTP và Servlet. Để kiểm tra Spring Session, cần cấu hình repository phù hợp:
+MockMvc only simulates the HTTP and Servlet layer. To test Spring Session, you need to configure an appropriate repository:
 
-- JDBC: dùng `spring-session-jdbc`, datasource test và schema Spring Session tương ứng.
-- Redis: dùng `spring-session-data-redis` và Redis test instance.
-- Repository in-memory: hữu ích cho kiểm tra filter wiring nhanh, nhưng không chứng minh dữ liệu tồn tại qua restart hoặc chia sẻ giữa các process.
+- JDBC: use `spring-session-jdbc`, a test datasource, and the corresponding Spring Session schema.
+- Redis: use `spring-session-data-redis` and a test Redis instance.
+- In-memory repository: useful for quickly verifying filter wiring, but does not prove data survives restarts or is shared across processes.
 
-Ví dụ cấu hình test profile với JDBC:
+Example test profile configuration with JDBC:
 
 ~~~yaml
 spring:
@@ -116,17 +116,17 @@ spring:
       initialize-schema: always
 ~~~
 
-Đây là ví dụ cho phiên bản Spring Boot hỗ trợ các property trên và H2 dùng trong test. Cần có JDBC driver H2, `spring-session-jdbc` và starter JDBC. Với production database, integration test quan trọng nên chạy trên cùng loại database hoặc môi trường tương đương để phát hiện khác biệt SQL dialect, schema, transaction và serialization.
+This is an example for a Spring Boot version supporting these properties and H2 in tests. You need the H2 JDBC driver, `spring-session-jdbc`, and the JDBC starter. For production databases, key integration tests should run on the same database type or an equivalent environment to catch SQL dialect, schema, transaction, and serialization differences.
 
-Nếu dùng Redis, test nên kết nối Redis container riêng hoặc dịch vụ Redis test được quản lý theo lifecycle của test. Không trỏ test vào Redis production. Khi test cần xác minh dữ liệu chia sẻ giữa instance, hãy dùng cùng một repository backend cho các application context tương ứng.
+If using Redis, tests should connect to a dedicated Redis container or a test Redis service managed by the test lifecycle. Never point tests at production Redis. When a test needs to verify shared data across instances, use the same repository backend for the corresponding application contexts.
 
-Không chỉ mock `SessionRepository` nếu mục tiêu là kiểm chứng filter-to-store path. Mock có thể hữu ích cho test lỗi hoặc unit test adapter, nhưng không xác minh cookie serializer, mapping session ID, schema hoặc TTL thực tế.
+Do not merely mock `SessionRepository` if the goal is to verify the filter-to-store path. Mocks can be useful for error tests or adapter unit tests, but they do not verify the cookie serializer, session ID mapping, schema, or actual TTL.
 
-Trong ví dụ Servlet, các import có thể dùng `jakarta.servlet.http` với Spring Boot 3/Spring Framework 6; dự án cũ dùng `javax.servlet.http`. Hãy dùng đúng namespace theo dòng Spring Framework của ứng dụng.
+In Servlet examples, imports may use `jakarta.servlet.http` with Spring Boot 3/Spring Framework 6; older projects use `javax.servlet.http`. Use the namespace matching your application's Spring Framework generation.
 
-## 5. Tạo endpoint kiểm thử session
+## 5. Creating a session probe endpoint
 
-Một controller nhỏ có thể cung cấp ba thao tác: ghi thuộc tính, đọc thuộc tính và invalidate session. Trong dự án thực tế, đặt endpoint tương tự trong test fixture hoặc dùng endpoint nghiệp vụ có sẵn; không nhất thiết thêm endpoint debug vào production.
+A small controller can provide three operations: write an attribute, read an attribute, and invalidate the session. In a real project, place a similar endpoint in a test fixture or use an existing business endpoint; you do not necessarily need to add debug endpoints to production.
 
 ~~~java
 @RestController
@@ -167,11 +167,11 @@ class SessionProbeController {
 }
 ~~~
 
-Controller dùng `getSession(false)` khi đọc để không vô tình tạo một phiên mới trong lúc kiểm tra session không tồn tại. Nếu đọc bằng `getSession()` mặc định, request kiểm tra có thể tạo session mới và làm test hiểu nhầm rằng phiên cũ vẫn còn.
+The controller uses `getSession(false)` when reading so it does not accidentally create a new session while checking for a non-existent one. Reading with the default `getSession()` could create a new session on the check request and mislead the test into thinking the old session still exists.
 
-## 6. Kiểm tra tạo session và round-trip qua cookie
+## 6. Testing session creation and round-trip via cookie
 
-Đây là test cốt lõi: request đầu tiên ghi thuộc tính; response trả cookie session; request thứ hai gửi cookie đó và đọc lại giá trị.
+This is the core test: the first request writes an attribute; the response returns a session cookie; the second request sends that cookie and reads back the value.
 
 ~~~java
 @SpringBootTest
@@ -201,51 +201,51 @@ class SessionMvcIntegrationTest {
 }
 ~~~
 
-Ví dụ dùng tên cookie mặc định thường gặp của Spring Session Servlet là `SESSION`. Nếu ứng dụng đổi tên cookie qua `CookieSerializer`, test phải dùng đúng tên đã cấu hình. Với Spring Security bật CSRF, POST cần token hợp lệ; phần tiếp theo trình bày cách bổ sung.
+The example uses the common default cookie name of Spring Session Servlet, `SESSION`. If the application changes the cookie name via `CookieSerializer`, the test must use the configured name. When Spring Security has CSRF enabled, the POST needs a valid token; the next section shows how to add it.
 
-Điểm quan trọng là request thứ hai chỉ mang cookie session ID. Test không truyền lại `MockHttpSession` hay thuộc tính Java từ request trước. Nhờ vậy, session phải được filter tải từ repository.
+The key point is that the second request only carries the session ID cookie. The test does not pass `MockHttpSession` or Java attributes from the previous request. As a result, the session must be loaded from the repository by the filter.
 
-## 7. Vì sao không chỉ dùng MockHttpSession?
+## 7. Why not just use MockHttpSession?
 
-MockMvc hỗ trợ `.session(new MockHttpSession())` để gắn mock session trực tiếp vào request. Cách này tiện cho controller test khi cần đặt sẵn một thuộc tính hoặc giả lập trạng thái Servlet.
+MockMvc supports `.session(new MockHttpSession())` to attach a mock session directly to a request. This is convenient for controller tests when you need to pre-populate an attribute or simulate Servlet state.
 
-Tuy nhiên, nếu mục tiêu là xác minh Spring Session repository, truyền `MockHttpSession` có thể khiến test dựa vào session do mock Servlet request cung cấp. Nó không chứng minh rằng cookie do Spring Session phát ra có thể được dùng để tải dữ liệu từ Redis/JDBC.
+However, if the goal is to verify the Spring Session repository, passing `MockHttpSession` can make the test rely on the session provided by the mock Servlet request. It does not prove that the cookie issued by Spring Session can be used to load data from Redis/JDBC.
 
-Phân biệt:
+Distinction:
 
-| Cách kiểm thử | Điều được kiểm tra |
+| Testing approach | What is verified |
 |---|---|
-| `.session(mockHttpSession)` | Controller xử lý thuộc tính trong mock session được gắn vào request |
-| Request 1 tạo session, lấy `Set-Cookie`, request 2 gửi `.cookie(cookie)` | Đường đi session ID qua filter và repository |
-| Dùng repository test thật | Cả filter path và khả năng lưu trữ của backend được kiểm tra |
+| `.session(mockHttpSession)` | Controller handling of attributes in a mock session attached to the request |
+| Request 1 creates session, extracts `Set-Cookie`, Request 2 sends `.cookie(cookie)` | Session ID path through the filter and repository |
+| Using a real test repository | Both the filter path and the backend's persistence capability are verified |
 
-`MockHttpSession` vẫn hữu ích cho các test controller tập trung vào logic session đơn giản. Chỉ cần không xem nó là bằng chứng thay thế cho round-trip Spring Session.
+`MockHttpSession` remains useful for controller tests focused on simple session logic. Just do not treat it as a substitute proof for a Spring Session round-trip.
 
-## 8. Kiểm tra filter thực sự được áp dụng
+## 8. Verifying the filter is actually applied
 
-Một test round-trip thành công là bằng chứng hành vi tốt hơn việc chỉ kiểm tra bean tồn tại. Có thể bổ sung một số kiểm tra cấu hình:
+A successful round-trip test is stronger behavioral proof than merely checking that a bean exists. You can add several configuration checks:
 
-- Application context có bean `SessionRepositoryFilter` đúng loại.
-- MockMvc được cấu hình với `addFilters = true` hoặc filter được thêm tường minh.
-- Filter chain có `SessionRepositoryFilter` trước các filter cần dùng `HttpSession`, đặc biệt là Spring Security.
-- Response khi tạo session có `Set-Cookie` với tên và thuộc tính đúng.
-- Request tiếp theo gửi cookie và đọc được dữ liệu.
+- The application context contains a `SessionRepositoryFilter` bean of the expected type.
+- MockMvc is configured with `addFilters = true` or filters are explicitly added.
+- The filter chain places `SessionRepositoryFilter` before filters that use `HttpSession`, especially Spring Security.
+- The response when creating a session includes `Set-Cookie` with the right name and attributes.
+- The subsequent request sends the cookie and reads the data.
 
-Không nên chỉ assert rằng một bean filter tồn tại. Filter có thể tồn tại nhưng chưa được đăng ký vào MockMvc, hoặc thứ tự filter không đúng. Kiểm tra end-to-end qua request cookie mới xác minh hành vi tích hợp.
+Do not only assert that a filter bean exists. The filter might exist without being registered in MockMvc, or the filter order might be wrong. Only an end-to-end check via request cookies verifies integration behavior.
 
-### 8.1. Thứ tự filter
+### 8.1. Filter order
 
-`SessionRepositoryFilter` cần chạy trước các filter khác có truy cập `HttpSession`, để những filter đó nhìn thấy session do Spring Session quản lý. Spring Security thường cần session để lưu SecurityContext, áp dụng session fixation protection hoặc thực hiện logout.
+`SessionRepositoryFilter` must run before other filters that access `HttpSession`, so those filters see the session managed by Spring Session. Spring Security typically needs the session to store `SecurityContext`, apply session fixation protection, or perform logout.
 
-Trong ứng dụng Boot, auto-configuration của Spring Session thiết lập thứ tự filter phù hợp. Khi tự dựng MockMvc hoặc thêm filter thủ công, hãy giữ thứ tự tương đương. Nếu thêm security filter trước session filter, một phần request có thể sử dụng session container thay vì repository.
+In a Boot application, Spring Session auto-configuration sets the appropriate filter order. When manually constructing MockMvc or adding filters by hand, maintain the equivalent order. If a security filter is added before the session filter, part of the request may use the container session instead of the repository.
 
-Không thêm filter hai lần. Một filter được đăng ký tự động trong context và đồng thời được thêm thủ công vào MockMvc có thể chạy lặp, tạo hành vi khó dự đoán.
+Do not add the same filter twice. A filter that is auto-registered in the context and also manually added to MockMvc can execute twice, producing unpredictable behavior.
 
-## 9. Kiểm thử khi Spring Security bật CSRF
+## 9. Testing when Spring Security has CSRF enabled
 
-Khi ứng dụng dùng Spring Security, POST có thể bị từ chối nếu thiếu CSRF token. Test phải giữ security filter chain để kiểm tra cấu hình thực tế, đồng thời thêm token hợp lệ cho request dự định thành công.
+When the application uses Spring Security, POST requests can be rejected if a CSRF token is missing. Tests should keep the security filter chain to verify the real configuration while supplying a valid token for requests intended to succeed.
 
-Ví dụ với Spring Security Test:
+Example with Spring Security Test:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -256,7 +256,7 @@ mockMvc.perform(post("/test/session/value")
     .andExpect(status().isOk());
 ~~~
 
-Để kiểm tra CSRF filter đang hoạt động, gửi POST thiếu token:
+To verify the CSRF filter is active, send a POST without a token:
 
 ~~~java
 mockMvc.perform(post("/test/session/value")
@@ -264,40 +264,40 @@ mockMvc.perform(post("/test/session/value")
     .andExpect(status().isForbidden());
 ~~~
 
-Hai ví dụ này giả định endpoint đã được cấu hình quyền truy cập phù hợp và dependency `spring-security-test` có trong test scope. Nếu endpoint yêu cầu authentication, bổ sung user test, ví dụ `.with(user("tester"))` hoặc annotation phù hợp.
+Both examples assume the endpoint has appropriate access rules configured and the `spring-security-test` dependency is in test scope. If the endpoint requires authentication, add a test user, such as `.with(user("tester"))` or the appropriate annotation.
 
-Không tắt CSRF chỉ để test session dễ pass. Nếu ứng dụng xác thực bằng cookie, CSRF là một phần của cấu hình bảo mật cần được kiểm chứng.
+Do not disable CSRF just to make session tests pass easily. If the application authenticates with cookies, CSRF is part of the security configuration that must be verified.
 
-## 10. Kiểm tra invalidate và cookie hết hạn
+## 10. Testing invalidation and expired cookies
 
-Khi logout hoặc gọi `session.invalidate()`, Spring Session cần xóa phiên ở repository. Response cũng thường phát cookie hết hạn để trình duyệt ngừng gửi session ID cũ.
+When logging out or calling `session.invalidate()`, Spring Session must delete the session in the repository. The response also typically issues an expired cookie so the browser stops sending the old session ID.
 
-Test có thể thực hiện:
+A test can perform:
 
-1. Tạo session và lấy cookie.
-2. Gửi POST invalidate với cookie và CSRF token nếu Spring Security bật.
-3. Kiểm tra response status và header `Set-Cookie` theo cookie serializer.
-4. Gửi request đọc với cookie cũ.
-5. Xác minh session không còn thuộc tính cũ; endpoint trả 404 hoặc tạo phiên mới chỉ khi code chủ động yêu cầu.
+1. Create a session and extract the cookie.
+2. Send a POST invalidate request with the cookie and CSRF token if Spring Security is enabled.
+3. Verify the response status and `Set-Cookie` header according to the cookie serializer.
+4. Send a read request with the old cookie.
+5. Verify the session no longer has the old attribute; the endpoint returns 404 or creates a new session only when code explicitly requests one.
 
-Không chỉ assert cookie đã hết hạn. Cookie là trạng thái phía trình duyệt; repository phải xóa hoặc vô hiệu hóa session ở phía server. Một client vẫn có thể gửi lại cookie cũ bằng HTTP client tự viết.
+Do not only assert that the cookie has expired. Cookies are browser-side state; the repository must delete or invalidate the session on the server side. A client can still replay an old cookie using a custom HTTP client.
 
-## 11. Kiểm tra nhiều request và cập nhật session
+## 11. Testing multiple requests and session updates
 
-MockMvc có thể gửi nhiều request liên tiếp với cùng cookie để kiểm tra trạng thái được giữ qua các request:
+MockMvc can send multiple consecutive requests with the same cookie to verify state is preserved across requests:
 
-- Request A ghi `theme=dark`.
-- Request B đọc `theme`.
-- Request C đổi thành `theme=light`.
-- Request D xác nhận giá trị mới.
+- Request A writes `theme=dark`.
+- Request B reads `theme`.
+- Request C changes it to `theme=light`.
+- Request D confirms the new value.
 
-Đối với test cạnh tranh, phát nhiều request song song với cùng cookie và xác minh invariant. MockMvc là API đồng bộ, nhưng có thể được gọi từ nhiều thread trong test. Dù vậy, kiểm tra hành vi production ở nhiều instance vẫn nên dùng server/container và shared store thật.
+For concurrency tests, issue multiple parallel requests with the same cookie and verify invariants. MockMvc is a synchronous API, but it can be invoked from multiple threads in a test. Even so, testing production behavior across multiple instances should still use a real server/container and shared store.
 
-Không giả định `HttpSession` tự cung cấp atomic read-modify-write. Một test có thể chứng minh dữ liệu được lưu và tải lại nhưng không chứng minh bộ đếm hoặc chuỗi kiểm tra-cập nhật là nguyên tử. Với quy tắc nghiệp vụ, test phải kiểm tra cơ chế đồng bộ ở database hoặc Redis.
+Do not assume `HttpSession` itself provides atomic read-modify-write. A test can prove data is saved and reloaded, yet fail to prove a counter or check-then-update sequence is atomic. For business rules, tests must verify synchronization mechanisms at the database or Redis layer.
 
-## 12. Cookie flags và giới hạn của MockMvc
+## 12. Cookie flags and MockMvc limitations
 
-MockMvc có thể kiểm tra header `Set-Cookie` mà ứng dụng phát ra:
+MockMvc can inspect the `Set-Cookie` header emitted by the application:
 
 ~~~java
 mockMvc.perform(post("/test/session/value")
@@ -309,59 +309,59 @@ mockMvc.perform(post("/test/session/value")
             org.hamcrest.Matchers.containsString("HttpOnly")));
 ~~~
 
-Có thể kiểm tra thêm `Secure`, `SameSite`, `Path` và tên cookie theo cấu hình. Tuy nhiên MockMvc không thực thi chính sách cookie của trình duyệt. Nó không quyết định trình duyệt có gửi cookie trong iframe, cross-site POST hoặc điều hướng top-level hay không.
+You can also check `Secure`, `SameSite`, `Path`, and the cookie name per configuration. However, MockMvc does not enforce browser cookie policies. It does not decide whether a browser will send a cookie in an iframe, a cross-site POST, or a top-level navigation.
 
-Vì vậy:
+Therefore:
 
-- MockMvc kiểm tra server phát header cookie đúng.
-- Browser automation kiểm tra trình duyệt lưu và gửi cookie theo `SameSite`, `Secure`, `Domain` và `Path`.
-- Test chạy HTTPS thật hoặc môi trường proxy gần production để kiểm tra `Secure` và forwarded headers.
+- MockMvc verifies that the server emits the right cookie headers.
+- Browser automation verifies that the browser stores and sends cookies according to `SameSite`, `Secure`, `Domain`, and `Path`.
+- Run tests over real HTTPS or a proxy environment close to production to verify `Secure` and forwarded headers.
 
-Không dùng MockMvc để kết luận cookie `SameSite=Lax` đã chặn một request CSRF trong trình duyệt. Đó là hành vi của browser và cần browser test.
+Do not use MockMvc to conclude that a `SameSite=Lax` cookie blocks a CSRF request in a browser. That is browser behavior and requires browser testing.
 
-## 13. Kiểm tra session repository và dữ liệu backend
+## 13. Checking the session repository and backend data
 
-Khi test với JDBC, có thể truy vấn repository hoặc database test để xác nhận session record được tạo và xóa. Tuy nhiên nên ưu tiên kiểm tra qua HTTP round-trip; SQL trực tiếp là kiểm tra bổ sung cho lỗi schema hoặc persistence.
+When testing with JDBC, you can query the repository or test database to confirm session records are created and deleted. However, prefer testing via HTTP round-trips; direct SQL is a supplementary check for schema or persistence errors.
 
-Khi test với Redis, có thể dùng repository API hoặc kiểm tra key trong Redis test instance. Tránh gắn test vào cấu trúc key nội bộ nếu không cần, vì namespace và serialization có thể thay đổi theo phiên bản/cấu hình.
+When testing with Redis, you can use the repository API or inspect keys in the test Redis instance. Avoid coupling tests to internal key structures unless necessary, because namespaces and serialization can change across versions/configurations.
 
-Những gì cần kiểm chứng:
+What to verify:
 
-- Session ID được phát ra và có thể tải lại.
-- Thuộc tính được serialize và deserialize đúng.
-- Timeout/inactivity được áp dụng theo cấu hình.
-- Invalidate xóa hoặc vô hiệu hóa phiên.
-- Lỗi backend được thể hiện rõ thay vì bị hiểu nhầm là session không tồn tại.
-- Hai application context dùng cùng backend có thể đọc cùng phiên.
+- A session ID is issued and can be reloaded.
+- Attributes are serialized and deserialized properly.
+- Timeout/inactivity is applied according to configuration.
+- Invalidation deletes or invalidates the session.
+- Backend errors surface clearly instead of being misinterpreted as a missing session.
+- Two application contexts sharing the same backend can read the same session.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Test controller pass nhưng session không tồn tại trong Redis/JDBC | MockMvc bỏ qua filter hoặc dùng mock session | Bật filter và kiểm tra bằng cookie round-trip |
-| POST trả 403 ngoài dự kiến | Spring Security CSRF filter đang hoạt động nhưng test thiếu token | Dùng `.with(csrf())` cho request hợp lệ; giữ test thiếu token riêng |
-| Response không có cookie session | Controller chưa tạo session, cookie serializer đổi tên hoặc filter không chạy | Kiểm tra endpoint, filter chain và cookie name |
-| Request sau không đọc được thuộc tính | Cookie không được gửi, session chưa được lưu hoặc repository khác nhau | Dùng cookie lấy từ response và xác minh backend |
-| `standaloneSetup` không dùng Spring Session | Test không nạp đầy đủ application context/filter | Dùng `webAppContextSetup` hoặc Spring Boot MockMvc integration |
-| Dùng `.session(MockHttpSession)` rồi kết luận repository hoạt động | Test dựa trên mock Servlet session | Kiểm tra bằng cookie round-trip qua repository thật |
-| Session filter chạy hai lần | Filter vừa auto-register vừa add thủ công | Chỉ đăng ký một lần trong đúng thứ tự |
-| Security filter thấy session khác | Filter order không tương đương production | Đặt `SessionRepositoryFilter` trước filter cần `HttpSession` |
-| Test cookie SameSite pass nhưng browser vẫn gửi khác dự kiến | MockMvc không thực thi browser cookie policy | Chạy browser automation trên trình duyệt mục tiêu |
+| Controller test passes but session does not exist in Redis/JDBC | MockMvc skipped filters or used a mock session | Enable filters and test with a cookie round-trip |
+| POST unexpectedly returns 403 | Spring Security CSRF filter is active but the test lacks a token | Use `.with(csrf())` for valid requests; keep missing-token tests separate |
+| Response has no session cookie | Controller never created a session, cookie serializer renamed it, or filter did not run | Check the endpoint, filter chain, and cookie name |
+| Next request cannot read the attribute | Cookie was not sent, session was not saved, or repositories differ | Use the cookie from the response and verify the backend |
+| `standaloneSetup` does not use Spring Session | Test does not load the full application context/filters | Use `webAppContextSetup` or Spring Boot MockMvc integration |
+| Passed `.session(MockHttpSession)` and concluded repository works | Test relied on the mock Servlet session | Verify with a cookie round-trip through a real repository |
+| Session filter runs twice | Filter was both auto-registered and manually added | Register it only once in the right order |
+| Security filter sees a different session | Filter order does not match production | Place `SessionRepositoryFilter` before filters that need `HttpSession` |
+| SameSite cookie test passes but browsers still behave differently | MockMvc does not enforce browser cookie policies | Run browser automation on target browsers |
 
-## 15. Checklist cho MockMvc với Spring Session
+## 15. Checklist for MockMvc with Spring Session
 
-- [ ] Dùng `@SpringBootTest` và `@AutoConfigureMockMvc(addFilters = true)` khi cần full filter chain.
-- [ ] Nếu dùng `webAppContextSetup`, thêm filter thực tế đúng thứ tự.
-- [ ] Không dùng `standaloneSetup` làm bằng chứng cho session persistence nếu không gắn filter thật.
-- [ ] Dùng repository test phù hợp: JDBC, Redis hoặc in-memory theo mục tiêu.
-- [ ] Request đầu tiên tạo session và trả cookie.
-- [ ] Request tiếp theo gửi cookie đó, không truyền lại `MockHttpSession`.
-- [ ] Kiểm tra thuộc tính được lưu và tải lại.
-- [ ] Kiểm tra invalidate và cookie hết hạn.
-- [ ] Giữ Spring Security filter chain và kiểm thử CSRF token.
-- [ ] Xác minh `SessionRepositoryFilter` đứng trước filter cần dùng `HttpSession`.
-- [ ] Kiểm tra `Set-Cookie` flags nhưng dùng browser test cho hành vi thực tế.
-- [ ] Không gắn test vào cấu trúc key nội bộ của Redis nếu không cần.
-- [ ] Có integration test với backend thật và nhiều instance cho các luồng quan trọng.
+- [ ] Use `@SpringBootTest` and `@AutoConfigureMockMvc(addFilters = true)` when the full filter chain is needed.
+- [ ] If using `webAppContextSetup`, add the real filters in the right order.
+- [ ] Do not use `standaloneSetup` as proof of session persistence without attaching the real filters.
+- [ ] Use an appropriate test repository: JDBC, Redis, or in-memory depending on the goal.
+- [ ] Have the first request create the session and return the cookie.
+- [ ] Have the next request send that cookie without passing `MockHttpSession`.
+- [ ] Verify attributes are saved and reloaded.
+- [ ] Verify invalidation and expired cookies.
+- [ ] Keep the Spring Security filter chain and test CSRF tokens.
+- [ ] Verify `SessionRepositoryFilter` runs before filters that use `HttpSession`.
+- [ ] Check `Set-Cookie` flags, but use browser tests for real browser behavior.
+- [ ] Avoid coupling tests to internal Redis key structures unless needed.
+- [ ] Include integration tests with a real backend and multiple instances for critical flows.
 
-MockMvc chỉ kiểm chứng Spring Session khi request đi qua `SessionRepositoryFilter` và repository được cấu hình trong application context. Hãy tạo session ở request đầu, lấy cookie từ response, gửi cookie ở request tiếp theo và xác minh thuộc tính được tải lại từ repository. Kết hợp filter chain thực tế, Spring Security/CSRF và backend test phù hợp; dùng browser test bổ sung cho chính sách cookie mà MockMvc không mô phỏng.
+MockMvc verifies Spring Session only when requests pass through `SessionRepositoryFilter` and the repository configured in the application context. Create the session on the first request, extract the cookie from the response, send the cookie on the next request, and verify the attribute is reloaded from the repository. Combine the real filter chain, Spring Security/CSRF, and an appropriate test backend; supplement with browser tests for cookie policies that MockMvc does not simulate.

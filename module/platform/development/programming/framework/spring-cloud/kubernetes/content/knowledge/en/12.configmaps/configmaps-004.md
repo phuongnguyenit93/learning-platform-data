@@ -1,14 +1,14 @@
-# Quy tắc chọn ConfigMap theo tên ứng dụng
+# Rules for Selecting ConfigMaps by Application Name
 
-Trong chương **ConfigMap** của **SPRING_CLOUD_KUBERNETES**, tên ứng dụng là một đầu vào để xác định nguồn cấu hình. Nó không phải cơ chế tìm mọi ConfigMap “có vẻ liên quan” đến Pod.
+In the **ConfigMap** chapter of **SPRING_CLOUD_KUBERNETES**, the application name is an input used to identify the configuration source. It is not a mechanism for finding every ConfigMap that "looks related" to a Pod.
 
-Khi sử dụng Spring Cloud Kubernetes để nạp Config Data qua Kubernetes API, ứng dụng cần xác định tên ConfigMap và namespace trước khi lấy dữ liệu để tạo Spring Environment. Hiểu quy tắc này giúp bạn tránh đọc nhầm cấu hình, cấp quyền RBAC quá rộng hoặc bật thêm thành phần theo dõi chỉ để xử lý một lỗi đặt tên.
+When using Spring Cloud Kubernetes to load Config Data via the Kubernetes API, the application must determine the ConfigMap name and namespace before fetching data to populate the Spring Environment. Understanding this rule helps you avoid reading the wrong configuration, granting overly broad RBAC permissions, or enabling extra watcher components just to work around a naming mistake.
 
-Bài học tập trung vào lựa chọn nguồn theo tên. DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher có thể cùng tồn tại trong ứng dụng, nhưng chúng có vai trò riêng; việc khám phá được một Service không chứng minh ứng dụng đã chọn đúng ConfigMap.
+This lesson focuses on selecting sources by name. DiscoveryClient, Spring Cloud LoadBalancer, and Configuration Watcher can coexist in the application, but they have separate roles; discovering a Service does not prove the application selected the right ConfigMap.
 
-## 1. Phạm vi áp dụng của quy tắc
+## 1. Scope of the rule
 
-Các ví dụ chính giả định ứng dụng dùng một bộ phiên bản Spring Boot, Spring Cloud và starter Spring Cloud Kubernetes tương thích, hỗ trợ Config Data với:
+The main examples assume the application uses a compatible set of Spring Boot, Spring Cloud, and Spring Cloud Kubernetes starter versions supporting Config Data with:
 
 ```yaml
 spring:
@@ -16,52 +16,52 @@ spring:
     import: "kubernetes:"
 ```
 
-Dòng import kích hoạt đường nạp tương ứng khi thư viện cần thiết có trên classpath. Tên ứng dụng được dùng trong quá trình lựa chọn nguồn, không thay thế việc cấu hình cơ chế nạp.
+The import line activates the corresponding loading path when the required library is on the classpath. The application name is used during source selection and does not replace configuring the loading mechanism.
 
-Cần phân biệt ba cách sử dụng ConfigMap:
+Distinguish three ways of using ConfigMaps:
 
-| Cách sử dụng | Ai chọn ConfigMap? | Vai trò của tên ứng dụng |
+| Usage method | Who selects the ConfigMap? | Role of the application name |
 | --- | --- | --- |
-| Spring Cloud Kubernetes đọc qua API | Bộ nạp cấu hình dựa trên thuộc tính lựa chọn nguồn | Có thể làm tên nguồn mặc định |
-| Kubernetes mount ConfigMap thành volume | Manifest Pod chỉ định `configMap.name` | Không tự đổi nguồn volume theo `spring.application.name` |
-| Kubernetes đưa dữ liệu vào môi trường container | Manifest chỉ định `configMapKeyRef` hoặc `configMapRef` | Không tự chọn nguồn theo tên ứng dụng |
+| Spring Cloud Kubernetes reads via API | Configuration loader based on source selection properties | Can serve as the default source name |
+| Kubernetes mounts ConfigMap as a volume | Pod manifest specifies `configMap.name` | Does not automatically change volume source based on `spring.application.name` |
+| Kubernetes injects data into container environment | Manifest specifies `configMapKeyRef` or `configMapRef` | Does not automatically select source by application name |
 
-Nếu Pod mount `checkout-settings` nhưng Spring Cloud Kubernetes được cấu hình đọc `checkout-service`, đó là hai đường truy cập khác nhau. Việc mount thành công không làm bộ nạp API tự chuyển sang ConfigMap đã mount.
+If a Pod mounts `checkout-settings` while Spring Cloud Kubernetes is configured to read `checkout-service`, those are two separate access paths. A successful mount does not make the API loader automatically switch to the mounted ConfigMap.
 
-## 2. Quy tắc tên cho một nguồn mặc định
+## 2. Naming rules for a single default source
 
-Trong trường hợp không khai báo danh sách nguồn `spring.cloud.kubernetes.config.sources`, quy tắc tên có thể hiểu theo thứ tự:
+When the `spring.cloud.kubernetes.config.sources` list is not declared, the naming rule can be understood in this order:
 
-1. Nếu đặt `spring.cloud.kubernetes.config.name`, dùng tên cấu hình đó.
-2. Nếu không đặt tên cấu hình riêng, dùng `spring.application.name`.
-3. Nếu tên ứng dụng cũng không được đặt, tên mặc định là `application`.
+1. If `spring.cloud.kubernetes.config.name` is set, use that configured name.
+2. If no specific config name is set, use `spring.application.name`.
+3. If the application name is also unset, the default name is `application`.
 
-Ví dụ:
+Example:
 
-| Cấu hình đầu vào | Tên ConfigMap cơ sở được chọn |
+| Input configuration | Base ConfigMap name selected |
 | --- | --- |
 | `spring.application.name=checkout-service` | `checkout-service` |
-| Tên ứng dụng là `checkout-service`, `spring.cloud.kubernetes.config.name=checkout-settings` | `checkout-settings` |
-| Không đặt tên ứng dụng, không đặt tên nguồn riêng | `application` |
+| Application name is `checkout-service`, `spring.cloud.kubernetes.config.name=checkout-settings` | `checkout-settings` |
+| No application name set, no custom source name set | `application` |
 
-“Tên cơ sở” là tên trước khi xét các nguồn theo profile nếu tính năng đó được bật. Với nhiều nguồn, cần xét từng phần tử của danh sách nguồn thay vì chỉ áp dụng bảng này cho toàn bộ cấu hình.
+"Base name" is the name before considering profile-specific sources if that feature is enabled. With multiple sources, inspect each item in the sources list rather than applying this table to the whole configuration.
 
-Một cách biểu diễn rút gọn:
+A concise representation:
 
 ```text
-Nếu có danh sách sources:
-    xét từng nguồn được khai báo
-Nếu không có danh sách sources:
+If sources list is present:
+    evaluate each declared source
+If sources list is absent:
     config.name
-        hoặc spring.application.name
-        hoặc "application"
+        or spring.application.name
+        or "application"
 ```
 
-Không dựa vào giá trị rỗng để lựa chọn nhánh fallback. Hãy khai báo một tên hợp lệ hoặc bỏ thuộc tính không dùng để ý định rõ ràng.
+Do not rely on empty strings to trigger fallback branches. Declare a valid name or omit unused properties so the intent is clear.
 
-### Tên phải khớp với metadata.name
+### Name must match metadata.name
 
-Với ứng dụng:
+With an application configured as:
 
 ```yaml
 spring:
@@ -78,7 +78,7 @@ spring:
         enabled: false
 ```
 
-ConfigMap tương ứng là:
+The corresponding ConfigMap is:
 
 ```yaml
 apiVersion: v1
@@ -91,17 +91,17 @@ data:
   checkout.currency: "VND"
 ```
 
-Ví dụ tắt nguồn theo profile để minh họa riêng việc chọn một tên cơ sở. Phần Secret được tắt vì bài này chỉ cần ConfigMap.
+The example disables profile-specific sources to illustrate selecting a single base name in isolation. Secrets are disabled because this lesson only needs ConfigMaps.
 
-Ở đây, tên đối tượng cần tìm là `checkout-service`. Các khóa `checkout.request-timeout` và `checkout.currency` là dữ liệu bên trong đối tượng, không phải tên ConfigMap.
+Here, the object name to look up is `checkout-service`. The keys `checkout.request-timeout` and `checkout.currency` are data inside the object, not the ConfigMap name.
 
-Không có quy tắc tự thêm đuôi `-config`, `-settings` hoặc tự chuyển tên Deployment thành tên cấu hình. Nếu muốn đọc `checkout-service-config`, phải khai báo tên đó theo cơ chế lựa chọn nguồn phù hợp.
+There is no rule that automatically appends `-config` or `-settings`, or turns a Deployment name into a config name. To read `checkout-service-config`, you must declare that name using the appropriate source selection mechanism.
 
-## 3. Ghi đè tên nguồn mà vẫn giữ nguyên tên ứng dụng
+## 3. Overriding the source name while keeping the application name unchanged
 
-Tên ứng dụng phục vụ nhiều mục đích trong hệ thống. Không nên đổi `spring.application.name` chỉ để khớp một ConfigMap đã có nếu bạn muốn giữ định danh ứng dụng hiện tại.
+The application name serves multiple purposes across the system. Avoid changing `spring.application.name` just to match an existing ConfigMap if you want to preserve the current application identity.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -119,7 +119,7 @@ spring:
         enabled: false
 ```
 
-Và nguồn:
+And the source:
 
 ```yaml
 apiVersion: v1
@@ -131,18 +131,18 @@ data:
   checkout.request-timeout: "3s"
 ```
 
-Kết quả:
+Result:
 
-- Định danh Spring của ứng dụng vẫn là `checkout-service`.
-- ConfigMap cơ sở cần đọc là `checkout-settings`.
-- Không suy ra rằng ConfigMap `checkout-service` cũng được đọc như một nguồn dự phòng.
-- Nếu `checkout-settings` bị thiếu, cách xử lý phụ thuộc chính sách thiếu nguồn; không tự coi đó là yêu cầu tìm ConfigMap khác.
+- The Spring application identity remains `checkout-service`.
+- The base ConfigMap to read is `checkout-settings`.
+- Do not infer that the `checkout-service` ConfigMap is also read as a fallback source.
+- If `checkout-settings` is missing, behavior depends on the missing-source policy; do not assume it will automatically look up another ConfigMap.
 
-Ghi đè tên nguồn là cách tách quy ước đặt tên ứng dụng khỏi quy ước quản lý cấu hình. Nó cũng giúp việc đổi tên nguồn trở thành một thay đổi rõ ràng trong cấu hình triển khai.
+Overriding the source name decouples application naming conventions from configuration management conventions. It also makes changing the source name an explicit change in deployment configuration.
 
-## 4. Tên Deployment, Service và nhãn không tự thay thế tên ứng dụng
+## 4. Deployment names, Service names, and labels do not replace the application name
 
-Một workload có thể có các tên khác nhau:
+A workload can have several different names:
 
 ```text
 Deployment: checkout-backend
@@ -150,28 +150,28 @@ Service: checkout-api
 Pod: checkout-backend-<replicaset>-<suffix>
 Container: app
 spring.application.name: checkout-service
-ConfigMap được chỉ định: checkout-settings
+Specified ConfigMap: checkout-settings
 ```
 
-Các tên khác nhau này không tạo mâu thuẫn nếu các tham chiếu được cấu hình đúng.
+These differing names do not conflict as long as references are configured properly.
 
-| Tên hoặc nhãn | Chức năng chính | Có tự làm tên ConfigMap theo quy tắc mặc định không? |
+| Name or label | Primary purpose | Automatically becomes ConfigMap name under default rules? |
 | --- | --- | --- |
-| `spring.application.name` | Định danh ứng dụng Spring | Có, khi không ghi đè tên cấu hình và không dùng danh sách nguồn thay thế |
-| `Deployment.metadata.name` | Định danh Deployment | Không |
-| `Service.metadata.name` | Định danh Service và tham gia địa chỉ dịch vụ | Không |
-| Tên Pod | Định danh một Pod | Không |
-| Tên container | Định danh container trong Pod | Không |
-| Nhãn `app: checkout-service` | Phục vụ chọn và tổ chức đối tượng | Không tự tạo lựa chọn theo tên |
-| Tên image | Xác định image chạy | Không |
+| `spring.application.name` | Spring application identity | Yes, when config name is not overridden and no sources list is used |
+| `Deployment.metadata.name` | Deployment identity | No |
+| `Service.metadata.name` | Service identity and service addressing | No |
+| Pod name | Identifies a single Pod | No |
+| Container name | Identifies a container inside a Pod | No |
+| Label `app: checkout-service` | Selecting and organizing objects | Does not automatically drive name-based selection |
+| Image name | Specifies the container image | No |
 
-Spring Cloud Kubernetes có thể hỗ trợ lựa chọn nguồn theo label khi được cấu hình cho cách đó. Đây là một cơ chế lựa chọn khác, không có nghĩa một nhãn `app` bất kỳ sẽ tự được dùng trong cấu hình chọn theo tên.
+Spring Cloud Kubernetes can support label-based source selection when configured for that mode. That is a different selection mechanism; it does not mean any arbitrary `app` label is automatically used in name-based configuration.
 
-Tương tự, DiscoveryClient có thể tìm thấy `checkout-api` hoặc một Service đích, nhưng kết quả discovery không tự sửa tên ConfigMap mà Config Data đang tìm.
+Similarly, DiscoveryClient may find `checkout-api` or a target Service, but discovery results do not automatically change the ConfigMap name that Config Data looks up.
 
-## 5. Khai báo sources khi cần chỉ định nguồn rõ ràng
+## 5. Declaring sources when explicit source specification is needed
 
-Nếu ứng dụng cần nhiều ConfigMap, khai báo danh sách nguồn thay vì cố ghép nhiều tên vào `spring.application.name`.
+If an application needs multiple ConfigMaps, declare a sources list instead of trying to pack multiple names into `spring.application.name`.
 
 ```yaml
 spring:
@@ -192,30 +192,30 @@ spring:
         enabled: false
 ```
 
-Ví dụ thể hiện hai nguồn chủ đích:
+The example specifies two intentional sources:
 
 ```text
 ConfigMap/shop/platform-shared
 ConfigMap/shop/checkout-settings
 ```
 
-Trong danh sách này, mỗi `sources[].name` chỉ định tên của nguồn tương ứng. Không tiếp tục lấy `spring.application.name` để thay thế những tên đã được khai báo rõ.
+In this list, each `sources[].name` specifies the name of its corresponding source. `spring.application.name` is not used to replace explicitly declared names.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- Khai báo đủ tên và namespace trong các ví dụ triển khai cần tính minh bạch.
-- Không để một nguồn trống tên rồi đoán nó sẽ kế thừa từ trường nào; nếu sử dụng giá trị mặc định của từng phần tử, cần kiểm tra hành vi của phiên bản thư viện.
-- Không hiểu `config.name` là một ConfigMap luôn được cộng thêm ngoài danh sách `sources`.
-- Không giả định ứng dụng tự đọc mọi ConfigMap có cùng tiền tố.
-- Phân biệt danh sách nguồn được chọn với quy tắc xử lý khóa trùng sau khi các nguồn được đọc.
+- Declare both name and namespace in deployment examples where transparency is needed.
+- Do not leave a source name blank and guess which field it will inherit from; if relying on per-element defaults, verify the behavior of your library version.
+- Do not assume `config.name` is an extra ConfigMap always appended alongside the `sources` list.
+- Do not assume the application automatically reads every ConfigMap sharing the same prefix.
+- Distinguish selecting the source list from duplicate-key precedence rules after the sources are read.
 
-### Chọn được nguồn chưa quyết định xong giá trị hiệu lực
+### Selecting sources does not finish determining the effective value
 
-Giả sử `platform-shared` và `checkout-settings` cùng chứa `checkout.request-timeout`. Việc biết hai tên nguồn chưa đủ để bỏ qua câu hỏi nguồn nào ghi đè nguồn nào.
+Suppose `platform-shared` and `checkout-settings` both contain `checkout.request-timeout`. Knowing both source names is not enough to skip asking which source overrides which.
 
-Thứ tự xử lý nguồn, nguồn theo profile và các lớp cấu hình khác của Spring Boot đều có thể ảnh hưởng đến giá trị hiệu lực. Với một thuộc tính còn được đặt qua biến môi trường, giá trị từ ConfigMap có thể không phải giá trị cuối cùng.
+Source processing order, profile-specific sources, and other Spring Boot configuration layers can all affect the effective value. If a property is also set via an environment variable, the value from the ConfigMap might not be the final value.
 
-Trong bài thực hành lựa chọn theo tên, nên cho mỗi nguồn những khóa không trùng:
+In exercises practicing name-based selection, give each source non-overlapping keys:
 
 ```text
 platform-shared:
@@ -226,26 +226,26 @@ checkout-settings:
     checkout.currency
 ```
 
-Nhờ vậy, bạn chứng minh được các nguồn đã được đọc mà chưa phải giải quyết đồng thời bài toán ghi đè. Nếu cần ghi đè có chủ đích, thiết kế và kiểm tra riêng quy tắc đó.
+This way, you can prove that the sources were read without simultaneously solving an override puzzle. If intentional overrides are needed, design and test those rules separately.
 
-## 6. Namespace là một phần của địa chỉ nguồn
+## 6. Namespace is part of the source address
 
-Tên ConfigMap chỉ duy nhất trong phạm vi namespace. Hai đối tượng sau là hai nguồn độc lập:
+A ConfigMap name is only unique within a namespace. The following two objects are independent sources:
 
 ```text
 ConfigMap/shop-dev/checkout-service
 ConfigMap/shop-prod/checkout-service
 ```
 
-Do đó, đầu vào để xác định nguồn không chỉ có tên mà là:
+Therefore, the input identifying a source is not just the name, but:
 
 ```text
-loại đối tượng + namespace + metadata.name
+object kind + namespace + metadata.name
 ```
 
-Với các nguồn khai báo tường minh, hãy đọc namespace ngay trên từng nguồn. Với nguồn mặc định, xem `spring.cloud.kubernetes.config.namespace` và cơ chế xác định namespace của client khi không cấu hình trực tiếp. Không mặc định rằng namespace luôn là `default`.
+For explicitly declared sources, read the namespace directly on each source. For the default source, check `spring.cloud.kubernetes.config.namespace` and the client's namespace resolution mechanism when not directly configured. Do not assume the namespace is always `default`.
 
-Ví dụ, cấu hình:
+For example, the configuration:
 
 ```yaml
 spring:
@@ -257,28 +257,28 @@ spring:
         namespace: shop-prod
 ```
 
-xác định ý định đọc nguồn của production trong namespace `shop-prod`, nếu đường import và các điều kiện cần khác đã được cấu hình. Một ConfigMap cùng tên trong `shop-dev` không thay thế đối tượng còn thiếu ở `shop-prod`.
+expresses the intent to read the production source in the `shop-prod` namespace, provided the import path and other prerequisites are configured. A ConfigMap of the same name in `shop-dev` does not substitute for a missing object in `shop-prod`.
 
-### Nguồn khác namespace
+### Cross-namespace sources
 
-Với đường API, ứng dụng có thể được thiết kế để đọc một namespace khác nếu cấu hình client và RBAC cho phép. Đây phải là một lựa chọn chủ đích, có đánh giá phạm vi truy cập.
+With the API approach, an application can be designed to read from another namespace if client configuration and RBAC allow it. This must be an intentional choice with an evaluation of access scope.
 
-Với volume ConfigMap tham chiếu trực tiếp trong Pod, nguồn được tham chiếu theo namespace của Pod. Không áp dụng khả năng đọc chéo namespace qua API cho tham chiếu volume thông thường.
+For a ConfigMap volume referenced directly inside a Pod, the source is referenced within the Pod's namespace. Do not apply API-based cross-namespace reading capabilities to standard Pod volume references.
 
-Không đổi namespace sang nơi có ConfigMap “đang đọc được” chỉ để làm hết lỗi nếu đó là môi trường khác. Trước hết phải xác định đúng nguồn ứng dụng cần sử dụng.
+Do not change the namespace to wherever a "readable" ConfigMap happens to sit just to make errors go away if that belongs to another environment. First, identify the exact source the application is supposed to use.
 
-## 7. Profile có thể mở rộng tập tên cần đọc
+## 7. Profiles can expand the set of names to read
 
-Tên ứng dụng không phải yếu tố duy nhất khi tính năng nguồn theo profile được bật. Spring Cloud Kubernetes có cơ chế xét ConfigMap có hậu tố theo active profile.
+The application name is not the only factor when profile-specific sources are enabled. Spring Cloud Kubernetes has a mechanism to check ConfigMaps suffixed with active profiles.
 
-Ví dụ với tên cơ sở `checkout-service` và profile `prod`:
+Example with base name `checkout-service` and profile `prod`:
 
 ```text
-Nguồn cơ sở:       checkout-service
-Nguồn theo profile: checkout-service-prod
+Base source:             checkout-service
+Profile-specific source: checkout-service-prod
 ```
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 spring:
@@ -297,54 +297,54 @@ spring:
         enabled: false
 ```
 
-Nếu ghi đè tên cơ sở thành `checkout-settings`, nguồn theo profile được xét dựa trên tên cơ sở đó:
+If you override the base name to `checkout-settings`, the profile-specific source is derived from that base name:
 
 ```text
 checkout-settings
 checkout-settings-prod
 ```
 
-Đừng tiếp tục suy ra `checkout-service-prod` chỉ vì tên ứng dụng vẫn là `checkout-service`.
+Do not continue assuming `checkout-service-prod` just because the application name is still `checkout-service`.
 
-Khi nhiều profile cùng hoạt động, tập nguồn có thể mở rộng thêm theo từng profile. Thứ tự ưu tiên giữa các nguồn không nên được suy đoán bằng thứ tự tên trong Kubernetes; cần xét cấu hình nạp và hành vi của phiên bản đang sử dụng.
+When multiple profiles are active, the source set can expand further for each profile. Precedence among sources should not be guessed from name ordering in Kubernetes; examine the loading configuration and the behavior of the version in use.
 
-### Profile không phải namespace
+### A profile is not a namespace
 
-Profile `prod` không tự chuyển namespace từ `shop` sang `shop-prod`. Hai tham số giải quyết hai câu hỏi khác nhau:
+The `prod` profile does not automatically switch the namespace from `shop` to `shop-prod`. The two parameters answer two different questions:
 
-| Tham số | Câu hỏi |
+| Parameter | Question |
 | --- | --- |
-| Namespace | Đọc đối tượng ở phạm vi Kubernetes nào? |
-| Profile | Nạp thêm biến thể cấu hình nào cho ngữ cảnh Spring đang hoạt động? |
+| Namespace | Which Kubernetes scope should objects be read from? |
+| Profile | Which additional configuration variants should be loaded for the active Spring context? |
 
-Cũng không có phép chuyển đổi mặc định từ label `environment: prod` trên Pod thành active profile Spring. Nếu muốn liên kết hai khái niệm, phải cấu hình tường minh trong quy trình triển khai.
+There is also no default conversion from a Pod label `environment: prod` to an active Spring profile. If you want to link the two concepts, configure it explicitly in the deployment pipeline.
 
-### Khi nào nên tắt nguồn theo profile?
+### When should profile-specific sources be disabled?
 
-Đặt `include-profile-specific-sources: false` khi bạn muốn tập tên nguồn chỉ gồm các tên đã lựa chọn, chẳng hạn bài thực hành đang dùng các ConfigMap có tên phiên bản rõ ràng và không có biến thể theo profile.
+Set `include-profile-specific-sources: false` when you want the source name set to consist strictly of the selected names, such as in exercises using explicitly named ConfigMaps without profile variants.
 
-Khi bật lại, cần xem xét thêm:
+When re-enabling it, additionally check:
 
-- Những tên ConfigMap nào có thể được đọc?
-- Các đối tượng đó đã tồn tại chưa?
-- Quyền truy cập có đáp ứng các thao tác của client không?
-- Khi một nguồn theo profile không có, chính sách thiếu nguồn xử lý ra sao?
-- Có khóa nào bị ghi đè ngoài ý định không?
+- Which ConfigMap names might be read?
+- Do those objects already exist?
+- Do access permissions cover the client's operations?
+- When a profile-specific source is absent, how does the missing-source policy behave?
+- Are any keys overridden unintentionally?
 
-Không coi việc thiếu một ConfigMap profile là lý do để tự tìm một tên gần giống khác.
+Do not treat the absence of a profile-specific ConfigMap as a reason to automatically search for another similar-looking name.
 
-## 8. Cung cấp tên ứng dụng đủ sớm
+## 8. Providing the application name early enough
 
-Bộ nạp cần tên nguồn trước khi có thể lấy nội dung ConfigMap. Vì vậy, thông tin định vị nguồn phải có từ cấu hình khởi động đủ sớm.
+The loader needs the source name before it can fetch the ConfigMap content. Therefore, source-locating information must be present early enough in startup configuration.
 
-Những lựa chọn thông dụng gồm:
+Common choices include:
 
-- `application.yml` được đóng gói cùng ứng dụng.
-- Biến môi trường trong manifest triển khai.
-- Tham số dòng lệnh theo quy trình vận hành.
-- Một cấu hình cục bộ đã được nạp ở giai đoạn phù hợp.
+- `application.yml` packaged with the application.
+- Environment variables in the deployment manifest.
+- Command-line arguments per operational procedures.
+- A local configuration loaded at the appropriate stage.
 
-Ví dụ phần môi trường container:
+Example container environment snippet:
 
 ```yaml
 env:
@@ -356,19 +356,19 @@ env:
     value: shop
 ```
 
-Giả sử các lớp cấu hình khác không ghi đè các giá trị này, nguồn cơ sở là `ConfigMap/shop/checkout-settings`.
+Assuming no other configuration layers override these values, the base source is `ConfigMap/shop/checkout-settings`.
 
-Không chỉ đặt `spring.application.name=checkout-service` bên trong ConfigMap `checkout-service` rồi trông chờ bộ nạp biết tìm nó. Trước lần đọc đầu tiên, nội dung đó chưa có để giải quyết bài toán chọn nguồn.
+Do not place `spring.application.name=checkout-service` solely inside the `checkout-service` ConfigMap and expect the loader to know where to find it. Before the first read, that content is not yet available to solve source selection.
 
-Đặt tên trong một bean `@PostConstruct` hoặc `ApplicationRunner` cũng quá muộn để điều khiển lần nạp Config Data đã xảy ra trong startup.
+Setting the name inside a `@PostConstruct` bean or `ApplicationRunner` is also too late to control Config Data loading that already ran during startup.
 
-### Chú ý các lớp ghi đè
+### Watch out for overriding layers
 
-Nếu tệp đóng gói đặt tên ứng dụng là `checkout-service` nhưng manifest đặt `SPRING_APPLICATION_NAME=order-worker`, phải xét giá trị hiệu lực tại giai đoạn lựa chọn nguồn.
+If the packaged file sets the application name to `checkout-service` but the manifest sets `SPRING_APPLICATION_NAME=order-worker`, inspect the effective value at the source-selection stage.
 
-Trong thứ tự cấu hình thông thường của Spring Boot, biến môi trường có thể ghi đè Config Data. Nếu vẫn có `config.name=checkout-settings` được đặt rõ, việc đổi tên ứng dụng không tự đổi tên ConfigMap cơ sở đó.
+In Spring Boot's standard configuration order, environment variables can override Config Data. If `config.name=checkout-settings` is still explicitly set, changing the application name does not automatically change that base ConfigMap name.
 
-Khi chẩn đoán, xem cả ba giá trị hiệu lực:
+When diagnosing, inspect all three effective values:
 
 ```text
 spring.application.name
@@ -376,11 +376,11 @@ spring.cloud.kubernetes.config.name
 spring.cloud.kubernetes.config.sources
 ```
 
-Sau đó xét namespace và profile, thay vì chỉ nhìn một tệp cấu hình trong repository.
+Then check namespace and profiles, rather than looking at only a single configuration file in the repository.
 
-## 9. Tên khóa bên trong không quyết định tên đối tượng
+## 9. Inner key names do not determine the object name
 
-Một ConfigMap có hai lớp thông tin cần phân biệt:
+A ConfigMap has two layers of information to distinguish:
 
 ```yaml
 apiVersion: v1
@@ -394,134 +394,134 @@ data:
       request-timeout: 2s
 ```
 
-Ở đây:
+Here:
 
-- `metadata.name=checkout-settings` là tên đối tượng để lựa chọn nguồn.
-- `application.yaml` là một khóa dữ liệu có nội dung cấu hình.
-- `checkout.request-timeout` là thuộc tính được biểu diễn trong tài liệu YAML.
+- `metadata.name=checkout-settings` is the object name for source selection.
+- `application.yaml` is a data key holding configuration content.
+- `checkout.request-timeout` is a property represented in the YAML document.
 
-Sự xuất hiện của khóa `application.yaml` không làm đối tượng đổi tên thành `application`. Bộ nạp phải chọn đúng ConfigMap trước, rồi mới xử lý dữ liệu của nó theo quy tắc được hỗ trợ.
+The presence of the `application.yaml` key does not rename the object to `application`. The loader must select the right ConfigMap first, then process its data according to supported rules.
 
-Tương tự, đổi một khóa từ `checkout.request-timeout` sang `order.request-timeout` không chuyển lựa chọn nguồn từ `checkout-settings` sang một ConfigMap tên `order`.
+Similarly, changing a key from `checkout.request-timeout` to `order.request-timeout` does not shift source selection from `checkout-settings` to a ConfigMap named `order`.
 
-Khi một thuộc tính không có trong Environment, cần tách hai câu hỏi:
+When a property is missing from Environment, separate two questions:
 
-1. Đã đọc đúng đối tượng ConfigMap chưa?
-2. Nội dung của đối tượng đó có đúng cấu trúc và tên thuộc tính mà ứng dụng cần không?
+1. Was the right ConfigMap object read?
+2. Does that object's content have the right structure and property names expected by the application?
 
-Không sửa tên nguồn liên tục để xử lý một lỗi thực chất nằm ở nội dung hoặc binding.
+Do not keep changing source names to fix what is actually a content or binding issue.
 
-## 10. Quy tắc chọn tên phải đi cùng RBAC
+## 10. Naming rules must go hand in hand with RBAC
 
-Chọn đúng `ConfigMap/shop/checkout-settings` chưa bảo đảm ứng dụng đọc được nguồn. ServiceAccount mà client sử dụng phải được cấp quyền cho các thao tác thực tế.
+Selecting `ConfigMap/shop/checkout-settings` correctly does not guarantee the application can read the source. The ServiceAccount used by the client must be granted permissions for the actual operations performed.
 
-Phân biệt các trường hợp:
+Distinguish these situations:
 
-| Tình huống | Bản chất | Việc nên kiểm tra |
+| Situation | Nature of issue | What to check |
 | --- | --- | --- |
-| ConfigMap không tồn tại ở tên/namespace cần tìm | Không có nguồn tại địa chỉ đã chọn | Manifest tạo nguồn và cấu hình định vị |
-| Client bị từ chối quyền | Danh tính không được phép thực hiện thao tác | ServiceAccount, Role, RoleBinding, phạm vi namespace |
-| Không kết nối được Kubernetes API | Không truy cập được đường đọc nguồn | Cấu hình client, chứng thư, mạng |
-| Đọc nguồn thành công nhưng thiếu khóa | Nguồn tồn tại, dữ liệu không đáp ứng ứng dụng | Tên khóa, cách lưu tài liệu, binding và validation |
+| ConfigMap does not exist at target name/namespace | No source at the selected address | Manifest creating the source and locating configuration |
+| Client receives permission denied | Identity lacks permission for the operation | ServiceAccount, Role, RoleBinding, namespace scope |
+| Cannot connect to Kubernetes API | Unable to reach source reading path | Client config, certificates, networking |
+| Source read succeeds, but key is missing | Source exists; data does not satisfy application | Key names, document format, binding, and validation |
 
-Không cấp quyền đọc mọi Secret để giải quyết lỗi đọc ConfigMap. ConfigMap và Secret là các tài nguyên khác nhau, có mức độ nhạy cảm khác nhau.
+Do not grant permission to read all Secrets to solve a ConfigMap reading error. ConfigMap and Secret are distinct resources with different sensitivity levels.
 
-Khi tập nguồn đã rõ, có thể thiết kế phạm vi truy cập hẹp hơn. Tuy nhiên, biết tên đối tượng không đồng nghĩa thư viện chắc chắn chỉ gọi API `get`. Client hoặc chế độ theo dõi có thể cần `list` hoặc `watch`.
+Once the source set is clear, you can design narrower access scopes. However, knowing the object name does not mean the library will strictly call only the `get` API. The client or watch mode may require `list` or `watch`.
 
-Nếu dùng RBAC giới hạn theo `resourceNames`, cần đối chiếu với thao tác và điều kiện của lời gọi thực tế. Không giả định một quy tắc giới hạn tên tự lọc được mọi lời gọi liệt kê.
+If using RBAC restricted by `resourceNames`, verify against the exact operations and conditions of the actual API calls. Do not assume a name-restricted rule automatically filters every list call.
 
-Khi bật nguồn theo profile, cần đánh giá thêm các tên biến thể trong chính sách quyền. Khi thêm Configuration Watcher, xem riêng danh tính và quyền của thành phần theo dõi thay vì mặc định cấp toàn bộ quyền đó cho ứng dụng.
+When enabling profile-specific sources, evaluate variant names in your permission policy as well. When adding Configuration Watcher, review the watcher component's identity and permissions separately rather than granting all of those permissions to the application by default.
 
-## 11. Thiếu nguồn không có nghĩa tự tìm tên dự phòng khác
+## 11. A missing source does not mean automatically searching for fallback names
 
-Các quy tắc fallback tên dùng để **xác định tên khi chưa khai báo đầu vào**, không phải danh sách thử lần lượt mọi đối tượng đang tồn tại.
+Name fallback rules exist to **determine a name when no input is declared**, not as a retry list trying every existing object in turn.
 
-Ví dụ:
+Example:
 
 ```text
 spring.application.name = checkout-service
 config.name = checkout-settings
 ```
 
-Nếu `checkout-settings` không tồn tại, không nên kỳ vọng bộ nạp sẽ tự chuyển sang `checkout-service`, rồi sang `application`.
+If `checkout-settings` does not exist, do not expect the loader to automatically fall back to `checkout-service`, and then to `application`.
 
-Tương tự, nếu `spring.application.name` đã được đặt, sự tồn tại của một ConfigMap `application` không tự làm nó trở thành nguồn chung luôn được nạp. Muốn dùng nguồn chung, khai báo chủ đích trong `sources` hoặc cơ chế cấu hình thích hợp.
+Likewise, if `spring.application.name` is already set, the existence of a ConfigMap named `application` does not automatically turn it into a shared source that is always loaded. To use a shared source, declare it intentionally in `sources` or an appropriate configuration mechanism.
 
-Hành vi khi thiếu nguồn có thể là bỏ qua, cảnh báo, thử lại hoặc làm startup thất bại tùy tùy chọn và phiên bản. Dù chọn chính sách nào, ứng dụng vẫn cần kiểm tra các thuộc tính bắt buộc.
+Behavior when a source is missing may be ignoring, warning, retrying, or failing startup depending on options and library version. Regardless of the policy chosen, the application still needs to validate required properties.
 
-Không đánh giá việc chọn nguồn chỉ bằng “Pod không crash”. Pod có thể đang chạy bằng giá trị mặc định, biến môi trường hoặc một nguồn khác. Cần có bằng chứng về dữ liệu hiệu lực.
+Do not judge source selection solely by "the Pod didn't crash." The Pod could be running with default values, environment variables, or another source. You need evidence of the effective data.
 
-## 12. Đổi tên nguồn là thay đổi cấu hình khởi động
+## 12. Changing the source name is a startup configuration change
 
-Giả sử phiên bản đầu dùng `checkout-settings-v1` và phiên bản mới cần `checkout-settings-v2`.
+Suppose version one uses `checkout-settings-v1` and a new version needs `checkout-settings-v2`.
 
-Tạo ConfigMap `checkout-settings-v2` không tự chuyển ứng dụng đang chạy sang nguồn mới. Ứng dụng vẫn đang có cấu hình và đồ thị bean được tạo từ lần nạp trước, trừ khi bạn đã thiết kế một cơ chế cập nhật thực sự hỗ trợ việc đổi tập nguồn.
+Creating the `checkout-settings-v2` ConfigMap does not automatically switch a running application to the new source. The application still holds the configuration and bean graph built during the previous load, unless you have designed an update mechanism that genuinely supports changing the source set.
 
-Một quy trình dễ kiểm soát là:
+A controllable workflow is:
 
-1. Tạo nguồn mới với tên và namespace dự định dùng.
-2. Kiểm tra nội dung và quyền truy cập cần thiết.
-3. Cập nhật tên nguồn trong cấu hình khởi động hoặc Pod template.
-4. Rollout để instance mới nạp nguồn mới.
-5. Theo dõi startup và readiness trước khi cho nhận đủ lưu lượng.
-6. Chỉ dọn nguồn cũ khi không còn workload cần nó.
+1. Create the new source with the intended name and namespace.
+2. Verify the content and required access permissions.
+3. Update the source name in startup configuration or the Pod template.
+4. Roll out so new instances load the new source.
+5. Monitor startup and readiness before allowing full traffic.
+6. Clean up the old source only when no workloads still depend on it.
 
-Configuration Watcher không phải cơ chế suy đoán rằng một ConfigMap mới có tiền tố giống nguồn cũ thì phải thay thế nguồn cũ. Việc theo dõi thay đổi và việc chọn tập nguồn là hai trách nhiệm khác nhau.
+Configuration Watcher is not a heuristic mechanism that guesses a new ConfigMap sharing a prefix with the old source should replace the old source. Watching for changes and selecting the source set are two separate responsibilities.
 
-Nếu đổi `spring.application.name` thay vì chỉ đổi `config.name`, cần xem xét cả những thành phần khác đang sử dụng định danh ứng dụng. Việc đổi thuộc tính Spring cũng không tự đổi `metadata.name` của Kubernetes Service hoặc Deployment.
+If you change `spring.application.name` rather than only changing `config.name`, check other components that also use the application identity. Changing a Spring property also does not automatically rename `metadata.name` of a Kubernetes Service or Deployment.
 
-## 13. Bài thực hành: dự đoán nguồn trước khi chạy
+## 13. Practice exercise: predict the source before running
 
-Trong namespace học tập `shop`, chuẩn bị các ConfigMap chỉ chứa dữ liệu không bí mật:
+In the `shop` learning namespace, prepare ConfigMaps containing only non-secret data:
 
-| Tên ConfigMap | Thuộc tính đánh dấu |
+| ConfigMap name | Marker property |
 | --- | --- |
 | `application` | `training.config-origin=fallback-source` |
 | `checkout-service` | `training.config-origin=application-name-source` |
 | `checkout-settings` | `training.config-origin=explicit-name-source` |
 
-Trong các lần thử đầu, tắt nguồn theo profile và không khai báo `sources`. Không đặt `training.config-origin` qua biến môi trường hoặc nguồn ghi đè khác.
+For the first trials, disable profile-specific sources and do not declare `sources`. Do not set `training.config-origin` via environment variables or other overriding sources.
 
-Mỗi lần thay cấu hình định vị, tạo một lần startup mới để quan sát rõ ràng.
+Each time you change the locating configuration, trigger a fresh startup to observe clearly.
 
-| Lần thử | Tên ứng dụng | Tên nguồn riêng | Nguồn cơ sở dự kiến |
+| Trial | Application name | Custom source name | Expected base source |
 | --- | --- | --- | --- |
-| 1 | `checkout-service` | Không đặt | `checkout-service` |
+| 1 | `checkout-service` | Not set | `checkout-service` |
 | 2 | `checkout-service` | `checkout-settings` | `checkout-settings` |
-| 3 | Không đặt | Không đặt | `application` |
-| 4 | `checkout-service` | `missing-settings` | `missing-settings`, không tự chuyển sang đối tượng khác |
+| 3 | Not set | Not set | `application` |
+| 4 | `checkout-service` | `missing-settings` | `missing-settings`, without automatically switching to another object |
 
-Với lần 3, cần bỏ tên ứng dụng ở mọi lớp cấu hình hiệu lực, bao gồm biến môi trường và tham số dòng lệnh. Chỉ xóa một dòng trong tệp đóng gói chưa đủ nếu manifest vẫn đặt giá trị.
+For trial 3, remove the application name from every effective configuration layer, including environment variables and command-line arguments. Deleting one line in the packaged file is not enough if the manifest still sets the value.
 
-Với lần 4, không đoán trước mọi ứng dụng đều dừng theo cùng cách. Quan sát chính sách thiếu nguồn và validation của ứng dụng; điều cần chứng minh là không tự xuất hiện giá trị đánh dấu từ một tên dự phòng khác.
+For trial 4, do not assume every application stops in the same way. Observe the missing-source policy and the application's validation; what needs to be proven is that the marker value from another fallback name does not appear automatically.
 
-### Mở rộng sang sources và profile
+### Extending to sources and profiles
 
-Sau khi xác nhận lựa chọn một nguồn:
+After confirming single-source selection:
 
-- Khai báo hai nguồn `platform-shared` và `checkout-settings` với các khóa đánh dấu khác nhau, chẳng hạn `training.shared-origin` và `training.app-origin`.
-- Xác nhận cả hai khóa có mặt mà không bị một nguồn ghi đè mất bằng chứng.
-- Tạo `checkout-settings-prod`, bật profile `prod` và nguồn theo profile.
-- Kiểm tra tên cơ sở và biến thể đã được xét đúng, đồng thời xem chính sách quyền cho các thao tác phát sinh.
-- Đổi namespace sang một namespace học tập khác để chứng minh rằng cùng tên không có nghĩa cùng đối tượng.
+- Declare two sources `platform-shared` and `checkout-settings` with different marker keys, such as `training.shared-origin` and `training.app-origin`.
+- Confirm both keys are present without one source overriding and hiding the evidence.
+- Create `checkout-settings-prod`, enable the `prod` profile and profile-specific sources.
+- Verify that both the base name and variant were evaluated properly, and check the permission policy for any resulting operations.
+- Switch the namespace to another learning namespace to prove that the same name does not mean the same object.
 
-Khi ghi nhận kết quả, chỉ log các khóa đánh dấu không bí mật. Không xuất toàn bộ Environment vì ứng dụng có thể đồng thời chứa Secret từ những nguồn khác.
+When recording results, log only non-secret marker keys. Do not dump the entire Environment because the application might simultaneously hold Secrets from other sources.
 
-## 14. Quy trình chẩn đoán khi đọc nhầm hoặc không đọc được ConfigMap
+## 14. Diagnostic workflow when reading the wrong ConfigMap or failing to read
 
-Thực hiện theo thứ tự để tránh đổi nhiều yếu tố cùng lúc:
+Follow these steps in order to avoid changing multiple factors at once:
 
-1. **Xác nhận đường nạp:** API Config Data, volume hay biến môi trường?
-2. **Xác nhận cơ chế đã được bật:** starter phù hợp, import và chức năng ConfigMap.
-3. **Xem danh sách nguồn:** nếu có `sources`, đọc từng tên và namespace tường minh.
-4. **Nếu không có danh sách nguồn:** xét `config.name`, rồi `spring.application.name`, rồi mặc định `application`.
-5. **Xét profile:** có biến thể nào được thêm vào tập tên không?
-6. **Chốt địa chỉ nguồn:** loại đối tượng, namespace, tên.
-7. **Kiểm tra quyền và đường truy cập:** dùng đúng danh tính của client.
-8. **Kiểm tra nội dung sau khi chọn nguồn:** khóa có tồn tại và được diễn giải đúng không?
-9. **Kiểm tra giá trị hiệu lực:** có lớp cấu hình khác đang ghi đè không?
-10. **Kiểm tra vòng đời cập nhật:** instance đang chạy đã thực sự nạp lại hoặc được rollout chưa?
+1. **Confirm the loading path:** Config Data API, volume, or environment variable?
+2. **Confirm the mechanism is enabled:** matching starter, import, and ConfigMap feature enabled.
+3. **Inspect the sources list:** if `sources` is present, read every explicit name and namespace.
+4. **If no sources list:** check `config.name`, then `spring.application.name`, then default `application`.
+5. **Check profiles:** are any variants added to the name set?
+6. **Pin down the source address:** object kind, namespace, name.
+7. **Check permissions and access path:** use the client's exact identity.
+8. **Check content after selecting the source:** do the keys exist and get parsed properly?
+9. **Check effective values:** is another configuration layer overriding them?
+10. **Check the update lifecycle:** has the running instance actually reloaded or rolled out?
 
-Nếu nguồn đã đọc thành công nhưng readiness vẫn thất bại, tiếp tục kiểm tra binding, ràng buộc giá trị và tài nguyên phụ thuộc. Không kết luận mọi lỗi sức khỏe Pod đều do tên ConfigMap.
+If the source is read successfully yet readiness still fails, continue checking binding, value constraints, and dependent resources. Do not conclude every Pod health failure is caused by the ConfigMap name.
 
-Quy tắc lựa chọn theo tên giúp tạo một hợp đồng rõ ràng giữa ứng dụng và triển khai: ứng dụng cần những đối tượng nào, ở namespace nào và từ thời điểm nào. Khi hợp đồng đó được khai báo đủ sớm và có thể kiểm tra, bạn chỉ cần bật những tính năng Spring Cloud Kubernetes thực sự phục vụ nhu cầu đọc cấu hình, discovery, cân bằng tải hoặc theo dõi thay đổi của mình.
+Name-based selection rules establish a clear contract between application and deployment: which objects the application needs, in which namespace, and from what point in time. When that contract is declared early enough and is verifiable, you only need to enable the Spring Cloud Kubernetes features that genuinely serve your configuration reading, discovery, load balancing, or change-watching needs.

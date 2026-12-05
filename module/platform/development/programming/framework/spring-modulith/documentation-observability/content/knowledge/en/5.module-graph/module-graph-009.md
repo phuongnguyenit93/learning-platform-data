@@ -1,45 +1,45 @@
-# Vẽ sơ đồ module từ JSON endpoint
+# Drawing Module Diagrams from the JSON Endpoint
 
-## 1. Bài toán: từ metadata của runtime đến hình ảnh kiến trúc
+## 1. Problem: From Runtime Metadata to an Architectural Visual
 
-Trong một ứng dụng Spring Boot tổ chức theo **Spring Modulith**, mỗi *application module* đại diện cho một vùng chức năng có API và ranh giới riêng. Khi một ứng dụng có hàng chục module, việc đọc từng package hay kiểm tra JSON thủ công không đủ trực quan để trả lời: module nào phụ thuộc module nào, điểm kết nối tập trung ở đâu, và quan hệ nào phát sinh qua listener sự kiện?
+In a Spring Boot application organized with **Spring Modulith**, each *application module* represents a functional area with its own API and boundaries. When an application has dozens of modules, reading each package or inspecting JSON manually is not visual enough to answer: which module depends on which, where connections concentrate, and which relationships arise through event listeners?
 
-Spring Modulith cung cấp endpoint `/actuator/modulith` để xuất **cấu trúc module và phụ thuộc ở thời điểm ứng dụng đang chạy** dưới dạng JSON. Từ dữ liệu đó, ta có thể dựng **module graph** bằng Mermaid hoặc Graphviz, đưa vào tài liệu kỹ thuật và so sánh các bản triển khai.
+Spring Modulith provides the `/actuator/modulith` endpoint to export the **module structure and dependencies of the running application** as JSON. From that data, you can build a **module graph** with Mermaid or Graphviz, include it in technical documentation, and compare deployments.
 
-Bài này thuộc nhóm **Module graph** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: dùng Spring Modulith để tài liệu hóa ranh giới application module, hỗ trợ kiểm chứng kiến trúc khi vận hành và kết nối với những tín hiệu như event metrics, traces hoặc context propagation. Sơ đồ JSON trình bày **quan hệ kiến trúc được nhận diện**, không phải nhật ký những lời gọi thực tế. Điều này cần được giữ rõ trong toàn bộ quy trình chuyển đổi.
+This lesson belongs to the **Module graph** group of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: using Spring Modulith to document application module boundaries, support architectural verification at runtime, and connect with signals like event metrics, traces, or context propagation. The JSON diagram presents **detected architectural relationships**, not a log of actual calls. Keep this clear throughout the entire conversion process.
 
-Sau bài học, bạn có thể lấy JSON từ endpoint, xác định đúng chiều cạnh, vẽ một đồ thị bằng tay, viết script sinh Mermaid tự động, xử lý module độc lập và module lồng nhau, rồi xác minh graph không bỏ sót thông tin.
+After this lesson, you will be able to fetch JSON from the endpoint, determine edge directions accurately, draw a graph by hand, write a script to auto-generate Mermaid, handle standalone and nested modules, and verify the graph omits no information.
 
-## 2. Dữ liệu JSON của `/actuator/modulith` có những gì?
+## 2. What Does the JSON Data from `/actuator/modulith` Contain?
 
-Theo schema do Spring Modulith công bố, JSON của endpoint `modulith` là một **object**, trong đó mỗi khóa cấp cao là **tên kỹ thuật của application module**. Giá trị ứng với khóa đó chứa metadata và các phụ thuộc đi ra.
+According to the schema published by Spring Modulith, the JSON from the `modulith` endpoint is an **object** in which each top-level key is the **technical name of an application module**. The value for that key holds metadata and outgoing dependencies.
 
-| Trường trong JSON | Ý nghĩa khi chuyển sang graph |
+| JSON field | Meaning when converting to a graph |
 | --- | --- |
-| Khóa `{moduleName}` | Định danh kỹ thuật của module; được tham chiếu bởi `dependencies.target`. |
-| `displayName` | Tên hiển thị của module, phù hợp làm nhãn nút. |
-| `basePackage` | Package gốc giúp liên kết nút với mã nguồn. |
-| `dependencies[]` | Danh sách phụ thuộc **đi ra** từ module đang xét. |
-| `dependencies[].target` | Khóa của module mà module hiện tại phụ thuộc. |
-| `dependencies[].types[]` | Các loại phụ thuộc, có thể chứa nhiều giá trị. |
-| `parent` (tùy chọn) | Module cha nếu có module lồng nhau. |
-| `nested` (tùy chọn) | Thông tin các module con, dùng để nhóm hình nếu cần. |
+| `{moduleName}` key | Technical identifier of the module; referenced by `dependencies.target`. |
+| `displayName` | Display name of the module, suitable as a node label. |
+| `basePackage` | Base package helping link the node back to source code. |
+| `dependencies[]` | List of **outgoing** dependencies from the module in question. |
+| `dependencies[].target` | Key of the module that the current module depends on. |
+| `dependencies[].types[]` | Dependency types; may contain multiple values. |
+| `parent` (optional) | Parent module if nested modules exist. |
+| `nested` (optional) | Child module info, used for visual grouping if needed. |
 
-Trong `types[]`, ba giá trị được tài liệu hóa là:
+Inside `types[]`, three documented values are:
 
-- `DEFAULT`: phụ thuộc loại tham chiếu kiểu thông thường.
-- `USES_COMPONENT`: phụ thuộc liên quan đến một Spring component/bean.
-- `EVENT_LISTENER`: quan hệ phụ thuộc được nhận diện thông qua listener sự kiện.
+- `DEFAULT`: ordinary type-reference dependency.
+- `USES_COMPONENT`: dependency involving a Spring component/bean.
+- `EVENT_LISTENER`: dependency recognized via an event listener.
 
-**Quy tắc quan trọng nhất:** nếu phần JSON của module `ordering` chứa `{"target":"inventory"}`, cạnh phải đi theo chiều **`ordering → inventory`**. Đó là chiều *module hiện tại phụ thuộc module đích*. Không tự đảo mũi tên theo trực giác về luồng nghiệp vụ.
+**Most important rule:** if the JSON section for the `ordering` module contains `{"target":"inventory"}`, the edge must point in the direction **`ordering → inventory`**. That is the direction *current module depends on target module*. Do not flip arrows based on intuition about business flow.
 
-Ví dụ, `notification` có listener tham chiếu kiểu `OrderPlaced` khai báo ở `ordering`, nên dependency graph có thể vẽ `notification → ordering` mang nhãn `EVENT_LISTENER`. Trong khi đó, luồng phát event nghiệp vụ có thể đi theo chiều `ordering → notification`. Hai sơ đồ có ngữ nghĩa khác nhau.
+For example, `notification` has a listener referencing the `OrderPlaced` type declared in `ordering`, so the dependency graph can draw `notification → ordering` labeled `EVENT_LISTENER`. Meanwhile, the business event emission flow can travel in the `ordering → notification` direction. Both diagrams carry different semantics.
 
-## 3. Bật endpoint và lưu snapshot JSON
+## 3. Enabling the Endpoint and Saving a JSON Snapshot
 
-### 3.1. Khai báo dependency
+### 3.1. Declaring dependencies
 
-Với dự án Gradle Kotlin DSL đã quản lý phiên bản Spring Boot và Spring Modulith tương thích:
+For a Gradle Kotlin DSL project already managing compatible Spring Boot and Spring Modulith versions:
 
 ~~~kotlin
 dependencies {
@@ -48,9 +48,9 @@ dependencies {
 }
 ~~~
 
-Nếu ứng dụng đã dùng `spring-modulith-starter-insight`, hỗ trợ Spring Modulith Actuator đã nằm trong starter tổng hợp nên không cần khai báo lại chỉ để lấy module graph. Trong dự án Maven, có thể dùng hai artifact tương ứng với scope runtime. Cần đồng bộ version theo BOM của dự án.
+If the application already uses `spring-modulith-starter-insight`, Spring Modulith Actuator support is included in that composite starter, so there is no need to redeclare it just to get the module graph. In Maven projects, use the two corresponding artifacts in `runtime` scope. Keep versions synchronized with the project's BOM.
 
-Ví dụ `application.yml` cho môi trường phát triển:
+Example `application.yml` for a development environment:
 
 ~~~yaml
 management:
@@ -60,30 +60,30 @@ management:
         include: "health,modulith"
 ~~~
 
-`health` là Actuator endpoint của Spring Boot; `modulith` là endpoint của Spring Modulith. Việc expose qua HTTP không thay cho cấu hình access và Spring Security; trong production, nên giới hạn truy cập vì dữ liệu chứa thông tin cấu trúc nội bộ của ứng dụng.
+`health` is Spring Boot's Actuator endpoint; `modulith` is Spring Modulith's endpoint. Exposing via HTTP does not replace access configuration and Spring Security; in production, restrict access because the data contains internal structural information of the application.
 
-### 3.2. Lấy dữ liệu
+### 3.2. Fetching the data
 
-Giả sử ứng dụng đang nghe trên `localhost:8080` và management base path là mặc định:
+Assuming the application listens on `localhost:8080` and uses the default management base path:
 
 ~~~bash
 curl --fail --silent --show-error --header "Accept: application/json" \
   --output modulith.json http://localhost:8080/actuator/modulith
 ~~~
 
-Hoặc dùng PowerShell:
+Or using PowerShell:
 
 ~~~powershell
 Invoke-WebRequest -Uri "http://localhost:8080/actuator/modulith" -OutFile "modulith.json"
 ~~~
 
-Với hệ thống có cổng management riêng hoặc `management.endpoints.web.base-path` tùy chỉnh, cần dùng URL tương ứng. Nếu có xác thực, cung cấp thông tin truy cập qua phương thức an toàn; không ghi token trong tài liệu hoặc tệp được commit.
+For systems with a dedicated management port or custom `management.endpoints.web.base-path`, adjust the URL accordingly. If authentication is enabled, provide credentials securely; do not hardcode tokens in documentation or committed files.
 
-Kiểm tra HTTP status trước khi xử lý. Một trang HTML đăng nhập, phản hồi `401/403` hoặc JSON lỗi **không phải payload module graph**.
+Check the HTTP status before processing. An HTML login page, `401/403` response, or error JSON **is not a module graph payload**.
 
-## 4. Ví dụ JSON nhất quán để thực hành
+## 4. A Consistent JSON Example for Practice
 
-Xét ứng dụng bán hàng gồm năm module `inventory`, `notification`, `ordering`, `payment` và `reporting`. Đây là **ví dụ minh họa**, không phải dữ liệu lấy từ một ứng dụng thật:
+Consider an e-commerce application with five modules: `inventory`, `notification`, `ordering`, `payment`, and `reporting`. This is an **illustrative example**, not data captured from a real application:
 
 ~~~json
 {
@@ -129,27 +129,27 @@ Xét ứng dụng bán hàng gồm năm module `inventory`, `notification`, `ord
 }
 ~~~
 
-Từ dữ liệu này, ta xác định:
+From this data, we determine:
 
-1. Có **5 module** vì JSON có 5 khóa cấp cao.
-2. Có **3 cặp dependency có hướng**: `notification → ordering`, `ordering → inventory` và `ordering → payment`.
-3. `ordering → payment` có **2 loại phụ thuộc**; giữ cả hai nhãn, tránh chỉ lấy `types[0]`.
-4. `inventory` và `payment` không có dependency đi ra nhưng vẫn có cạnh đi vào.
-5. `reporting` vừa không có dependency đi ra, vừa không có cạnh đi vào; nó **vẫn phải xuất hiện trên graph**.
+1. There are **5 modules** because the JSON has 5 top-level keys.
+2. There are **3 directed dependency pairs**: `notification → ordering`, `ordering → inventory`, and `ordering → payment`.
+3. `ordering → payment` has **2 dependency types**; keep both labels rather than taking only `types[0]`.
+4. `inventory` and `payment` have no outgoing dependencies, yet still have incoming edges.
+5. `reporting` has neither outgoing dependencies nor incoming edges; it **must still appear on the graph**.
 
-## 5. Vẽ bằng tay bằng Mermaid
+## 5. Drawing by Hand with Mermaid
 
-Ánh xạ đầu vào sang Mermaid theo bảng:
+Map inputs to Mermaid according to the table:
 
-| JSON | Mermaid | Cách hiểu |
+| JSON | Mermaid | Interpretation |
 | --- | --- | --- |
-| Mỗi khóa module | Một nút | Tạo đủ nút trước, kể cả `dependencies: []`. |
-| `displayName` | Nhãn nút | Hiển thị tên dễ đọc. |
-| `dependencies[].target` | Cạnh `source --> target` | `source` là module chứa phần tử dependency hiện tại. |
-| `dependencies[].types[]` | Nhãn trên cạnh | Có thể chứa nhiều loại, nối chúng bằng dấu phẩy. |
-| `parent`/`nested` | Nhóm `subgraph` tùy chọn | Quan hệ phân cấp, không tự tạo cạnh phụ thuộc. |
+| Each module key | A node | Create all nodes first, even those with `dependencies: []`. |
+| `displayName` | Node label | Display a human-readable name. |
+| `dependencies[].target` | Edge `source --> target` | `source` is the module holding the current dependency element. |
+| `dependencies[].types[]` | Label on the edge | May contain multiple types; join them with commas. |
+| `parent`/`nested` | Optional `subgraph` group | Hierarchy relationship; does not automatically create a dependency edge. |
 
-Sơ đồ tương ứng:
+Corresponding diagram:
 
 ~~~mermaid
 flowchart LR
@@ -164,18 +164,18 @@ flowchart LR
     ordering -->|"DEFAULT, USES_COMPONENT"| payment
 ~~~
 
-Đọc mũi tên từ **nguồn sang đích**: `ordering` cần API/kiểu từ `inventory` và `payment`; `notification` có quan hệ listener với `ordering`. `reporting` đứng riêng. Đồ thị này không khẳng định một request cụ thể đã gọi cả `inventory` lẫn `payment`.
+Read arrows from **source to target**: `ordering` needs APIs/types from `inventory` and `payment`; `notification` has a listener relationship with `ordering`. `reporting` stands alone. This graph does not claim a specific request called both `inventory` and `payment`.
 
-Trong sơ đồ nhỏ, ta có thể dùng tên kỹ thuật làm Mermaid ID vì chúng an toàn. Với dữ liệu không kiểm soát được, nên dùng ID được sinh ra như `m0`, `m1` để tránh lỗi do dấu cách hoặc ký tự đặc biệt. `displayName` nên là **nhãn**, không phải khóa để nối cạnh, vì tên hiển thị có thể trùng nhau.
+In small diagrams, technical names can serve as Mermaid IDs because they are safe. For uncontrolled data, use generated IDs such as `m0`, `m1` to avoid syntax errors from spaces or special characters. `displayName` should be the **label**, not the key used to connect edges, because display names can collide.
 
-## 6. Tạo Mermaid tự động từ JSON bằng Node.js
+## 6. Auto-Generating Mermaid from JSON with Node.js
 
-Đối với hệ thống có nhiều module, hãy dùng một script cố định để có thể chạy lại sau mỗi bản phát hành. Mã dưới đây sử dụng **Node.js** và thư viện chuẩn; không cần thư viện parser bên ngoài.
+For systems with many modules, use a repeatable script that can be re-run after each release. The code below uses **Node.js** and its standard library; no external parser library is required.
 
-Tạo `modulith-to-mermaid.cjs` trong **dự án thực hành**:
+Create `modulith-to-mermaid.cjs` in your **practice project**:
 
 ~~~javascript
-// Chạy: node modulith-to-mermaid.cjs modulith.json > module-graph.mmd
+// Run: node modulith-to-mermaid.cjs modulith.json > module-graph.mmd
 const fs = require("node:fs");
 
 if (process.argv.length !== 3) {
@@ -185,22 +185,22 @@ if (process.argv.length !== 3) {
 
 const data = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 if (!data || typeof data !== "object" || Array.isArray(data)) {
-  throw new Error("JSON root phải là object chứa application modules");
+  throw new Error("JSON root must be an object containing application modules");
 }
 
 const names = Object.keys(data).sort();
 if (names.length === 0) {
-  throw new Error("Không có module trong JSON");
+  throw new Error("No modules found in JSON");
 }
 
-// Tránh dùng trực tiếp tên kỹ thuật làm cú pháp Mermaid.
+// Avoid using technical names directly in Mermaid syntax.
 const ids = new Map(names.map((name, index) => [name, "m" + index]));
 const allowedTypes = new Set([
   "DEFAULT", "USES_COMPONENT", "EVENT_LISTENER"
 ]);
 
 function safeLabel(value) {
-  // Giữ chữ Unicode và ký tự đơn giản; loại metacharacter của Mermaid.
+  // Keep Unicode letters and simple characters; strip Mermaid metacharacters.
   return String(value)
     .replace(/[^\p{L}\p{N}\p{M} ._()-]/gu, " ")
     .replace(/\s+/g, " ")
@@ -209,32 +209,32 @@ function safeLabel(value) {
 
 const lines = ["flowchart LR"];
 
-// Khai báo mọi node, kể cả module độc lập.
+// Declare every node, including standalone modules.
 for (const name of names) {
   const module = data[name];
   if (!module || typeof module !== "object" || Array.isArray(module)) {
-    throw new Error("Module không hợp lệ: " + name);
+    throw new Error("Invalid module: " + name);
   }
   if (!Array.isArray(module.dependencies)) {
-    throw new Error("Thiếu mảng dependencies của " + name);
+    throw new Error("Missing dependencies array for " + name);
   }
 
   const label = safeLabel(module.displayName || name) || "Module";
   lines.push('  ' + ids.get(name) + '["' + label + '"]');
 }
 
-// Sinh cạnh từ module hiện tại tới module đích.
+// Generate edges from current module to target module.
 for (const source of names) {
   const byTarget = new Map();
   for (const dep of data[source].dependencies) {
     if (!dep || typeof dep.target !== "string") {
-      throw new Error("Dependency không hợp lệ trong " + source);
+      throw new Error("Invalid dependency in " + source);
     }
     if (!ids.has(dep.target)) {
-      throw new Error("Target không tồn tại: " + source + " -> " + dep.target);
+      throw new Error("Target does not exist: " + source + " -> " + dep.target);
     }
     if (!Array.isArray(dep.types) || dep.types.length === 0) {
-      throw new Error("Thiếu types: " + source + " -> " + dep.target);
+      throw new Error("Missing types: " + source + " -> " + dep.target);
     }
 
     if (!byTarget.has(dep.target)) {
@@ -242,7 +242,7 @@ for (const source of names) {
     }
     for (const type of dep.types) {
       if (!allowedTypes.has(type)) {
-        throw new Error("Dependency type chưa được hỗ trợ: " + type);
+        throw new Error("Unsupported dependency type: " + type);
       }
       byTarget.get(dep.target).add(type);
     }
@@ -259,23 +259,23 @@ for (const source of names) {
 console.log(lines.join("\n"));
 ~~~
 
-Mã nguồn trên có một số điểm đáng chú ý:
+Notable points in the source code above:
 
-- **Validate root và module:** nếu JSON không theo schema đang mong đợi, dừng với thông báo lỗi. Không suy diễn một trang lỗi thành sơ đồ.
-- **Không bỏ module cô lập:** tạo tất cả nút trong vòng lặp đầu tiên, sau đó mới tạo cạnh.
-- **Giữ chiều dependency:** mỗi cạnh được viết dưới dạng ID của `source` đến ID của `dep.target`.
-- **Đối chiếu `target`:** nếu JSON tham chiếu đến module không tồn tại, báo lỗi để người dùng kiểm tra snapshot thay vì vẽ nút không có metadata.
-- **Gộp nhãn types:** một cặp source/target chỉ có một cạnh; các loại quan hệ khác nhau được gom vào một tập rồi sắp xếp.
-- **ID ổn định:** sắp xếp tên kỹ thuật để đầu ra tương đối dễ đọc diff. Không dùng nhãn hiển thị làm khóa.
-- **Bảo vệ cú pháp nhãn:** `safeLabel` loại một số ký tự điều khiển Mermaid. Nếu cần giữ dấu đặc biệt, có thể mở rộng escape theo phiên bản Mermaid; không thay đổi khóa nội bộ khi làm sạch nhãn.
+- **Validate root and modules:** if the JSON does not match the expected schema, fail with an error message. Do not turn an error page into a diagram.
+- **Do not drop isolated modules:** create all nodes in the first loop, then create edges afterward.
+- **Preserve dependency direction:** each edge is written from `source`'s ID to `dep.target`'s ID.
+- **Verify `target`:** if the JSON references a nonexistent module, raise an error so the user inspects the snapshot instead of drawing an unbacked node.
+- **Merge `types` labels:** one source/target pair gets one edge; different relationship types are collected into a set and sorted.
+- **Stable IDs:** sort technical names so output diffs stay relatively readable. Do not use display labels as keys.
+- **Protect label syntax:** `safeLabel` strips certain Mermaid control characters. If special punctuation must be preserved, extend escaping for your Mermaid version; never mutate internal keys while sanitizing labels.
 
-Chạy lệnh:
+Run the command:
 
 ~~~bash
 node modulith-to-mermaid.cjs modulith.json > module-graph.mmd
 ~~~
 
-Với JSON mục 4, nội dung `module-graph.mmd` sẽ là:
+With the JSON from section 4, `module-graph.mmd` will contain:
 
 ~~~mermaid
 flowchart LR
@@ -289,21 +289,21 @@ flowchart LR
   m2 -->|DEFAULT, USES_COMPONENT| m3
 ~~~
 
-Thứ tự và ID nút do script sinh ra không ảnh hưởng đến ngữ nghĩa. Kết quả vẫn là **5 nút, 3 cặp cạnh có hướng, 4 nhãn loại quan hệ** (trong đó một cạnh mang hai loại).
+The node ordering and IDs generated by the script do not affect semantics. The result is still **5 nodes, 3 directed edge pairs, and 4 relationship type labels** (one edge carrying two types).
 
-## 7. Kết xuất đồ thị để chèn vào tài liệu
+## 7. Rendering the Graph for Documentation
 
-Có thể dùng trực tiếp khối code Mermaid trong Markdown hỗ trợ Mermaid. Nếu cần ảnh SVG để gửi kèm tài liệu, dùng Mermaid CLI trong môi trường đã có Node.js và được phép cài công cụ:
+You can embed Mermaid code blocks directly in Markdown flavors that support Mermaid. If you need an SVG image to include with documentation, use the Mermaid CLI in an environment with Node.js and permission to install tools:
 
 ~~~bash
 npx --yes @mermaid-js/mermaid-cli -i module-graph.mmd -o module-graph.svg
 ~~~
 
-Nếu đã cài CLI và lệnh `mmdc` có sẵn, có thể dùng `mmdc -i module-graph.mmd -o module-graph.svg`. Với pipeline CI nên ghim phiên bản Mermaid CLI, vì renderer mới có thể bố trí nút khác dù dữ liệu không thay đổi.
+If the CLI is already installed and `mmdc` is available, run `mmdc -i module-graph.mmd -o module-graph.svg`. In CI pipelines, pin the Mermaid CLI version because newer renderers may arrange nodes differently even when data is unchanged.
 
-Khi sơ đồ chứa package và quan hệ nội bộ nhạy cảm, ưu tiên kết xuất cục bộ hoặc trong CI; tránh tải JSON production lên công cụ online không được đơn vị quản trị cho phép.
+When diagrams contain sensitive packages and internal relationships, prefer rendering locally or in CI; avoid uploading production JSON to online tools not approved by your organization.
 
-Ngoài Mermaid, có thể thể hiện cùng một graph bằng Graphviz DOT:
+Besides Mermaid, the same graph can be expressed in Graphviz DOT:
 
 ~~~dot
 digraph Modules {
@@ -320,13 +320,13 @@ digraph Modules {
 }
 ~~~
 
-Graphviz phù hợp nếu hệ thống đã có công cụ `dot` hoặc cần kiểm soát bố cục chi tiết. Dù dùng định dạng nào, **tập nút/cạnh phải nhất quán với JSON**.
+Graphviz works well if your environment already has `dot` or needs fine-grained layout control. Regardless of format, the **node/edge set must remain consistent with the JSON**.
 
-## 8. Module lồng nhau và sơ đồ nhiều cấp
+## 8. Nested Modules and Multi-Level Diagrams
 
-Một số ứng dụng sử dụng *nested application module*. Schema Spring Modulith có thể có `parent` hoặc `nested` để biểu diễn quan hệ module cha/con.
+Some applications use *nested application modules*. The Spring Modulith schema may include `parent` or `nested` fields to represent parent/child module relationships.
 
-Khi muốn biểu diễn phân cấp trong Mermaid, có thể sử dụng `subgraph`:
+When representing hierarchy in Mermaid, you can use `subgraph`:
 
 ~~~mermaid
 flowchart LR
@@ -338,88 +338,88 @@ flowchart LR
     checkout -->|"USES_COMPONENT"| payment
 ~~~
 
-Ở ví dụ này, `Commerce` là nhóm trực quan. **Quan hệ chứa không phải dependency.** Không tự sinh cạnh `commerce → checkout` hoặc `ordering → checkout` chỉ vì module được lồng vào một nhóm. Muốn xây dựng subgraph tự động, phải kiểm tra cấu trúc thực tế của `parent` và `nested` ở phiên bản Spring Modulith đang dùng.
+In this example, `Commerce` is a visual grouping. **Containment is not a dependency.** Do not automatically generate edges `commerce → checkout` or `ordering → checkout` simply because modules are nested inside a group. To build subgraphs automatically, inspect the actual structure of `parent` and `nested` in your Spring Modulith version.
 
-Script ở mục 6 chủ động dựng **dependency graph phẳng**. Việc chưa nhóm theo `parent` không làm mất những cạnh dependency, nhưng nếu có cấu trúc lồng nhau thì đồ thị chưa thể hiện thông tin phân cấp. Khi mở rộng script, nên giữ riêng hai lớp thông tin: **containment** và **dependency**.
+The script in section 6 intentionally builds a **flat dependency graph**. Not grouping by `parent` does not lose dependency edges, though if a nested structure exists the diagram will not yet show hierarchy information. When extending the script, keep two layers of information separate: **containment** and **dependency**.
 
-Đối với hệ thống có hàng chục module, một graph toàn cục có thể khó đọc. Có thể tạo thêm đồ thị con cho module trọng tâm hoặc lọc cạnh theo `types`. Nếu áp dụng bộ lọc, cần ghi rõ bộ lọc để người đọc không nhầm sơ đồ đã lọc với toàn bộ kiến trúc.
+For systems with dozens of modules, a global graph can become hard to read. You can create subgraphs focused on key modules or filter edges by `types`. If applying a filter, document the filter clearly so readers do not mistake the filtered diagram for the entire architecture.
 
-## 9. Kiểm chứng kết quả và so sánh qua các bản triển khai
+## 9. Verifying Results and Comparing Across Deployments
 
-Một tệp Mermaid render thành công vẫn có thể sai ý nghĩa. Hãy kiểm tra:
+A Mermaid file that renders cleanly can still be semantically wrong. Check:
 
-| Điều cần xác minh | Cách kiểm tra |
+| What to verify | How to check |
 | --- | --- |
-| **Số nút** | Bằng số khóa module cấp cao trong JSON, kể cả module không có cạnh. |
-| **Cạnh có hướng** | Với mỗi `source.dependencies[].target` phải có `source → target`. |
-| **Loại phụ thuộc** | Giữ mọi phần tử `types[]`, không chỉ phần tử đầu tiên. |
-| **Định danh đích** | Mọi `target` phải trỏ đến một module được công bố. |
-| **Quan hệ phân cấp** | Nếu hiển thị `parent`/`nested`, không biến chúng thành dependency giả. |
-| **Nhân bản cùng cặp** | Có thể gộp nhiều loại quan hệ vào một cạnh nếu ghi rõ nhãn. |
-| **Thứ tự đầu ra** | Có thứ tự ổn định để xem diff dễ dàng. |
+| **Node count** | Equals the number of top-level module keys in JSON, including modules with no edges. |
+| **Directed edges** | For every `source.dependencies[].target`, there must be `source → target`. |
+| **Dependency types** | Keep every element in `types[]`, not just the first element. |
+| **Target identifiers** | Every `target` must point to an exposed module. |
+| **Hierarchy relationships** | If rendering `parent`/`nested`, do not turn them into fake dependencies. |
+| **Duplicate pairs** | Multiple relationship types may be combined onto one edge if all labels are preserved. |
+| **Output ordering** | Maintain deterministic ordering for clean diffs. |
 
-Đối với JSON mẫu, đáp án kiểm chứng là **5 nút và 3 cạnh**. Nếu chỉ thấy 4 nút, nhiều khả năng script bỏ `reporting`. Nếu cạnh `notification → ordering` bị đảo chiều, script đã hiểu nhầm event flow với dependency.
+For the sample JSON, the verification answer is **5 nodes and 3 edges**. If only 4 nodes appear, the script likely dropped `reporting`. If the `notification → ordering` edge is reversed, the script confused event flow with dependency.
 
-Để so sánh các bản phát hành, lưu snapshot hợp lệ của endpoint theo phiên bản rồi sinh `module-graph.mmd` cho từng snapshot. So sánh **tập tên module, tập cạnh nguồn/đích và các loại quan hệ** sẽ đáng tin cậy hơn so sánh ảnh SVG theo vị trí pixel; renderer có thể sắp xếp khác mà kiến trúc không đổi.
+To compare releases, save valid endpoint snapshots per version and generate `module-graph.mmd` for each snapshot. Comparing **module name sets, source/target edge sets, and relationship types** is more reliable than pixel-comparing SVG images; renderers may rearrange layouts even when the architecture is unchanged.
 
-Khi graph cho thấy một quan hệ không mong muốn, hãy kiểm tra mã nguồn và sử dụng `ApplicationModules.verify()` trong test/CI để xác định vi phạm phụ thuộc vòng, truy cập vào phần internal hoặc giới hạn dependency đã khai báo. Bản đồ từ Actuator giúp **quan sát cấu trúc** nhưng không thay thế phép **kiểm chứng quy tắc kiến trúc**.
+When a graph reveals an unwanted relationship, inspect the source code and use `ApplicationModules.verify()` in tests/CI to check for dependency cycles, internal access violations, or declared dependency restrictions. The Actuator map helps **observe structure**, but does not replace **architectural rule verification**.
 
-## 10. Sự cố thường gặp
+## 10. Common Troubleshooting Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| `/actuator/modulith` trả 404 | Thiếu Spring Modulith Actuator, chưa expose endpoint, sai cổng/base path hoặc endpoint không có quyền truy cập. | Xem dependency, cấu hình exposure/access và đường dẫn thực tế. |
-| Trả 401/403 | Endpoint có xác thực hoặc phân quyền. | Dùng thông tin truy cập hợp lệ, không tắt bảo mật chỉ để lấy JSON. |
-| Parser không đọc được JSON | Tệp chứa trang HTML đăng nhập hoặc thông báo lỗi. | Kiểm tra HTTP status và nội dung response trước khi chạy script. |
-| Script báo `target` không tồn tại | JSON không đồng nhất, bị sửa hoặc schema khác dự kiến. | So khớp `dependencies[].target` với khóa module cấp cao. |
-| Module có `dependencies: []` không xuất hiện | Chỉ vẽ nút khi duyệt cạnh. | Tạo danh sách nút riêng trước khi sinh cạnh. |
-| Mũi tên bị ngược | Nhầm dependency với luồng sự kiện. | Vẽ module hiện tại → `target`, kể cả `EVENT_LISTENER`. |
-| Thiếu loại quan hệ trên cạnh | Chỉ lấy `types[0]`. | Duyệt và gộp toàn bộ mảng `types[]`. |
-| Renderer Mermaid lỗi | ID hoặc nhãn chứa ký tự đặc biệt, cú pháp sai. | Sinh ID an toàn, kiểm tra escape nhãn và cú pháp phiên bản renderer. |
-| Sơ đồ khác với hình từ `Documenter` | Khác định dạng, bộ lọc, cấu hình nhận diện hoặc version chạy. | Đối chiếu tập dependency dưới cùng điều kiện, không chỉ so hình. |
-| Không tìm thấy lời gọi trong trace dù graph có cạnh | Graph tĩnh không đồng nghĩa request thực sự đi qua cạnh; sampling hoặc context propagation cũng ảnh hưởng trace. | Kiểm tra đường thực thi, instrumentation, tracing backend và cấu hình truyền context. |
+| `/actuator/modulith` returns 404 | Missing Spring Modulith Actuator, endpoint not exposed, wrong port/base path, or access disabled. | Check dependencies, exposure/access configuration, and actual URL path. |
+| Returns 401/403 | Endpoint requires authentication or authorization. | Supply valid credentials; do not disable security just to fetch JSON. |
+| Parser fails to read JSON | File contains an HTML login page or error message. | Check HTTP status and response body before running the script. |
+| Script reports `target` does not exist | Inconsistent JSON, manual edits, or unexpected schema. | Match `dependencies[].target` against top-level module keys. |
+| Module with `dependencies: []` is missing | Nodes drawn only while iterating edges. | Build the full node list separately before generating edges. |
+| Arrow points the wrong way | Confused dependency with event flow. | Draw current module → `target`, even for `EVENT_LISTENER`. |
+| Missing relationship type on an edge | Read only `types[0]`. | Iterate and combine the entire `types[]` array. |
+| Mermaid renderer errors | ID or label contains special characters or invalid syntax. | Generate safe IDs, verify label escaping, and check renderer version syntax. |
+| Diagram differs from `Documenter` output | Different format, filter, detection configuration, or running version. | Compare dependency sets under identical conditions, not just visuals. |
+| No calls found in traces despite graph edge | Static graph does not mean requests actually traverse the edge; sampling or context propagation also affects traces. | Check execution path, instrumentation, tracing backend, and context propagation setup. |
 
-## 11. Quan hệ với `Documenter`, metrics và traces
+## 11. Relationship with `Documenter`, Metrics, and Traces
 
-Spring Modulith có sẵn **`Documenter`** để sinh sơ đồ C4/UML và Module Canvas từ mô hình `ApplicationModules` trong mã nguồn/test. Đó thường là lựa chọn phù hợp khi tạo tài liệu kiến trúc từ source. Còn cách chuyển JSON endpoint thành Mermaid tập trung vào **cấu trúc mà phiên bản ứng dụng đang chạy công bố**, nên hữu ích cho kiểm tra triển khai, snapshot môi trường và công cụ nội bộ.
+Spring Modulith includes **`Documenter`** to generate C4/UML diagrams and Module Canvases from the `ApplicationModules` model in source/tests. That is usually the right choice when generating architectural documentation from source code. Converting the JSON endpoint to Mermaid focuses on **the structure exposed by the running application build**, making it useful for deployment checks, environment snapshots, and internal tooling.
 
-| Nguồn | Câu hỏi trả lời |
+| Source | Question answered |
 | --- | --- |
-| `ApplicationModules` / `Documenter` | Mã nguồn chia module và quan hệ như thế nào? Cần tài liệu kiến trúc gì? |
-| `/actuator/modulith` | Bản chạy hiện tại nhận diện những module và dependency nào? |
-| `ApplicationModules.verify()` | Các quan hệ có tuân thủ những quy tắc kiến trúc được kiểm tra không? |
-| Event metrics | Những sự kiện được instrument được phát với tần suất bao nhiêu? |
-| Traces với context propagation | Request hoặc luồng xử lý được quan sát đã đi qua những chặng nào? |
+| `ApplicationModules` / `Documenter` | How does source code partition modules and relationships? What architectural docs are needed? |
+| `/actuator/modulith` | Which modules and dependencies does the currently running build recognize? |
+| `ApplicationModules.verify()` | Do relationships obey verified architectural rules? |
+| Event metrics | How frequently are instrumented events published? |
+| Traces with context propagation | Which hops did an observed request or processing flow traverse? |
 
-Một cạnh `ordering → inventory` không tự chứng minh mọi request đặt hàng đều gọi inventory. Muốn phân tích một request cụ thể cần trace/log; muốn xem xu hướng cần metrics; muốn xác định phụ thuộc sai cần kiểm thử kiến trúc.
+An `ordering → inventory` edge does not by itself prove every order request calls inventory. To analyze a specific request, use traces/logs; to observe trends, use metrics; to catch invalid dependencies, use architecture tests.
 
-## 12. Bài tập và câu hỏi tự kiểm tra
+## 12. Exercises and Self-Check Questions
 
-**Bài tập 1.** Từ JSON mục 4, vẽ một sơ đồ bằng tay và xác nhận có 5 nút, 3 cạnh. Giải thích tại sao `reporting` vẫn phải xuất hiện.
+**Exercise 1.** From the JSON in section 4, draw a diagram by hand and confirm there are 5 nodes and 3 edges. Explain why `reporting` must still appear.
 
-**Bài tập 2.** Thêm module `audit` với `dependencies: []`. Chạy lại script: phải xuất hiện thêm nút nhưng không có cạnh mới.
+**Exercise 2.** Add an `audit` module with `dependencies: []`. Re-run the script: a new node must appear with no new edges.
 
-**Bài tập 3.** Đổi `ordering.dependencies[0].target` thành `stock` mà không thêm module `stock`. Script phải báo lỗi thay vì vẽ một nút chưa có metadata.
+**Exercise 3.** Change `ordering.dependencies[0].target` to `stock` without adding a `stock` module. The script should raise an error rather than drawing a node without metadata.
 
-**Bài tập 4.** Thêm một phần tử dependency khác từ `ordering` đến `payment` với `types: ["EVENT_LISTENER"]`. Script phải gộp các loại quan hệ vào một cạnh `ordering → payment`, không đảo chiều.
+**Exercise 4.** Add another dependency entry from `ordering` to `payment` with `types: ["EVENT_LISTENER"]`. The script should merge the relationship types onto a single `ordering → payment` edge without reversing direction.
 
-**Bài tập 5.** Lấy hai snapshot từ hai bản triển khai được phép truy cập. Liệt kê node và dependency mới/thay đổi, rồi kiểm tra xem đó là thay đổi dự kiến hay cần điều tra.
+**Exercise 5.** Capture two snapshots from two authorized deployments. List new/changed nodes and dependencies, then verify whether they were expected changes or require investigation.
 
-**Câu hỏi 1:** Vì sao nên dùng khóa module, thay vì `displayName`, để nối cạnh? Vì `displayName` có thể trùng hoặc chứa ký tự khó dùng làm ID; khóa kỹ thuật được tham chiếu trực tiếp bởi `target`.
+**Question 1:** Why use module keys instead of `displayName` to connect edges? Because `displayName` can collide or contain characters unsuitable for IDs; technical keys are referenced directly by `target`.
 
-**Câu hỏi 2:** Vì sao không dùng `EVENT_LISTENER` để suy ra chiều event nghiệp vụ? Vì loại này mô tả quan hệ phụ thuộc mã nguồn do listener, không phải dữ liệu thời gian chạy hay chiều publish một cách đầy đủ.
+**Question 2:** Why not use `EVENT_LISTENER` to infer business event direction? Because this type describes a source-code dependency introduced by a listener, not runtime data or full publication flow.
 
-**Câu hỏi 3:** Có thể biết module nào đang lỗi dựa trên module graph không? Không. Cần thêm health, logs, metrics hoặc traces theo loại sự cố.
+**Question 3:** Can you tell which module is failing based solely on the module graph? No. You also need health checks, logs, metrics, or traces depending on the incident.
 
-**Câu hỏi 4:** Vì sao sinh sơ đồ từ endpoint không thay thế `ApplicationModules.verify()`? Vì sơ đồ chỉ trình bày quan hệ; `verify()` thực thi kiểm tra các quy tắc kiến trúc.
+**Question 4:** Why does generating a diagram from the endpoint not replace `ApplicationModules.verify()`? Because the diagram only presents relationships; `verify()` executes checks against architectural rules.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): endpoint `modulith`, schema JSON và các loại dependency.
-- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): sinh sơ đồ C4/UML và Module Canvas bằng `Documenter`.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và kiểm tra ranh giới.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): expose và bảo vệ endpoint.
-- [Mermaid — Flowcharts](https://mermaid.js.org/syntax/flowchart.html): cú pháp node, cạnh và `subgraph`.
-- [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli): kết xuất Mermaid thành SVG/PNG.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): `modulith` endpoint, JSON schema, and dependency types.
+- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): generating C4/UML diagrams and Module Canvases with `Documenter`.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and boundary checks.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposing and securing endpoints.
+- [Mermaid — Flowcharts](https://mermaid.js.org/syntax/flowchart.html): node, edge, and `subgraph` syntax.
+- [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli): rendering Mermaid into SVG/PNG.
 
-**Ghi nhớ:** khi vẽ module graph từ `/actuator/modulith`, phải bảo toàn **đủ module**, **đúng chiều phụ thuộc** và **toàn bộ các loại quan hệ**. Dùng ID an toàn để sinh sơ đồ ổn định, xem `parent`/`nested` là phân cấp thay vì dependency, và kết hợp với kiến trúc test cùng metrics/traces khi cần đánh giá hệ thống trong vận hành.
+**Remember:** when drawing a module graph from `/actuator/modulith`, preserve **all modules**, **correct dependency directions**, and **all relationship types**. Use safe IDs to produce stable diagrams, treat `parent`/`nested` as hierarchy rather than dependencies, and combine with architecture tests plus metrics/traces when evaluating the system in production.

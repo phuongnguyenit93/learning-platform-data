@@ -1,20 +1,20 @@
-# SQL++ và tên gọi N1QL trong API Spring Data Couchbase
+# SQL++ and the N1QL Name in the Spring Data Couchbase API
 
-> **Mục tiêu:** Phân biệt đúng tên ngôn ngữ truy vấn **SQL++** với tên cũ **N1QL**, nhận diện những API còn mang chữ `n1ql` trong Spring Data Couchbase và viết được truy vấn `@Query` an toàn, có khả năng ánh xạ về document.
+> **Goal:** Properly distinguish the query language name **SQL++** from its legacy name **N1QL**, recognize APIs that still retain `n1ql` in Spring Data Couchbase, and write safe `@Query` queries capable of mapping back to documents.
 
-Trong một ứng dụng Spring Boot dùng Spring Data Couchbase, ta thường lưu đối tượng Java dưới dạng JSON document, tìm theo ID bằng Key/Value API và tìm theo điều kiện bằng Query Service. Ngôn ngữ mà Query Service hiểu hiện được Couchbase gọi là **SQL++**; trước đây, cách triển khai SQL++ của Couchbase mang tên **N1QL** (đọc gần như “nickel”). Vì lý do tương thích, nhiều ví dụ, lớp nội bộ và biểu thức hỗ trợ trong Spring Data Couchbase vẫn giữ tên `N1QL` hoặc `n1ql`.
+In a Spring Boot application using Spring Data Couchbase, we typically store Java objects as JSON documents, look them up by ID using the Key/Value API, and search by conditions using the Query Service. The language understood by the Query Service is now called **SQL++** by Couchbase; previously, Couchbase's implementation of SQL++ was named **N1QL** (pronounced roughly like "nickel"). For compatibility reasons, many examples, internal classes, and helper expressions in Spring Data Couchbase still keep the name `N1QL` or `n1ql`.
 
-Điểm cần nắm ngay: **không có hai ngôn ngữ truy vấn khác nhau để chọn giữa SQL++ và N1QL trong ngữ cảnh này**. Khi gặp `@Query("#{#n1ql.selectEntity} ...")`, ta vẫn đang yêu cầu Couchbase thực thi một truy vấn SQL++.
+The key takeaway right away: **there are not two different query languages to choose between SQL++ and N1QL in this context**. When encountering `@Query("#{#n1ql.selectEntity} ...")`, we are still asking Couchbase to execute a SQL++ query.
 
-## 1. Vì sao Spring Data Couchbase cần ngôn ngữ truy vấn?
+## 1. Why Does Spring Data Couchbase Need a Query Language?
 
-Giả sử ứng dụng bán hàng lưu những document như sau trong collection `products`:
+Suppose an e-commerce application stores documents like the following in the `products` collection:
 
 ```json
 {
   "sku": "KB-100",
   "category": "keyboard",
-  "name": "Bàn phím cơ",
+  "name": "Mechanical keyboard",
   "price": 1250000,
   "specs": {
     "layout": "TKL",
@@ -23,9 +23,9 @@ Giả sử ứng dụng bán hàng lưu những document như sau trong collecti
 }
 ```
 
-Nếu biết khóa document là `product::KB-100`, ta có thể đọc trực tiếp theo ID qua Key/Value API. Nhưng câu hỏi “tìm tất cả sản phẩm thuộc nhóm `keyboard`, giá dưới 2 triệu” cần lọc nhiều document dựa trên nội dung JSON. Đó là vai trò của SQL++.
+If the document key is known to be `product::KB-100`, we can read it directly by ID via the Key/Value API. However, the question "find all products in the `keyboard` category priced under 2 million" requires filtering multiple documents based on their JSON content. That is the role of SQL++.
 
-Ví dụ truy vấn trực tiếp trong Couchbase Query Workbench:
+Example of querying directly in the Couchbase Query Workbench:
 
 ```sql
 SELECT p.sku, p.name, p.price, p.specs.layout AS layout
@@ -35,55 +35,55 @@ WHERE p.category = "keyboard"
 ORDER BY p.price ASC;
 ```
 
-Trong ví dụ, `catalog` là **bucket**, `commerce` là **scope**, `products` là **collection**. Ba thành phần hợp lại thành đường dẫn tới tập document cần truy vấn. Dấu backtick quanh từng tên là cú pháp trích dẫn định danh của SQL++. Các tên này chỉ có tính minh họa; ứng dụng phải dùng đường dẫn đã cấu hình.
+In this example, `catalog` is the **bucket**, `commerce` is the **scope**, and `products` is the **collection**. These three components form the path to the set of documents to query. The backticks around each name are SQL++ identifier quoting syntax. These names are illustrative only; the application must use its configured path.
 
-SQL++ quen thuộc với người biết SQL nhờ các mệnh đề `SELECT`, `FROM`, `WHERE`, `ORDER BY`, `GROUP BY`, đồng thời truy cập được cấu trúc JSON lồng nhau như `p.specs.layout`. Không cần chuyển document sang bảng quan hệ trước khi lọc.
+SQL++ is familiar to those who know SQL thanks to clauses like `SELECT`, `FROM`, `WHERE`, `ORDER BY`, and `GROUP BY`, while also accessing nested JSON structures such as `p.specs.layout`. There is no need to convert documents into relational tables before filtering.
 
-| Cách truy cập | Phù hợp khi | Đặc điểm đáng chú ý |
+| Access Method | Best Suited When | Notable Characteristics |
 | --- | --- | --- |
-| Key/Value | Biết chính xác ID của một document | Thường nhanh và ít tốn tài nguyên hơn truy vấn tìm kiếm |
-| SQL++ qua Query Service | Cần lọc, sắp xếp, tổng hợp hoặc kết hợp nhiều document | Phụ thuộc chỉ mục và có thiết lập scan consistency |
-| Repository/`@Query` của Spring Data | Muốn gọi truy vấn qua phương thức Java và ánh xạ kết quả thành entity | Spring Data tạo hoặc xử lý câu SQL++, rồi chuyển cho Couchbase thực thi |
+| Key/Value | The exact ID of a single document is known | Typically faster and consumes fewer resources than search queries |
+| SQL++ via Query Service | Filtering, sorting, aggregating, or joining multiple documents is needed | Depends on indexes and has scan consistency settings |
+| Spring Data Repository/`@Query` | Wanting to invoke queries via Java methods and map results to entities | Spring Data generates or processes the SQL++ statement, then sends it to Couchbase for execution |
 
-**Lưu ý:** SQL++ dùng **Query Service**; không đồng nghĩa với truy vấn của Analytics Service hay tìm kiếm toàn văn của Search Service. Chọn dịch vụ theo nhu cầu của bài toán.
+**Note:** SQL++ uses the **Query Service**; it is not synonymous with Analytics Service queries or Search Service full-text search. Choose the service according to your problem's requirements.
 
-## 2. SQL++ và N1QL: một ngôn ngữ, hai thế hệ tên gọi
+## 2. SQL++ and N1QL: One Language, Two Generations of Names
 
-| Tên xuất hiện | Ý nghĩa | Đọc như thế nào khi xem code |
+| Appearing Name | Meaning | How to Read It in Code |
 | --- | --- | --- |
-| **SQL++** | Tên hiện dùng trong tài liệu Couchbase cho ngôn ngữ truy vấn JSON | Đây là tên nên dùng khi mô tả chức năng mới |
-| **N1QL** | Tên trước đây của cách triển khai SQL++ của Couchbase | Thường xuất hiện trong bài viết, API hoặc ví dụ cũ |
-| `@Query` | Annotation của Spring Data Couchbase để khai báo truy vấn dạng chuỗi | Phần chuỗi là SQL++, dù JavaDoc còn gọi N1QL |
-| `#n1ql.selectEntity`, `#n1ql.filter` | Các biến SpEL do Spring Data Couchbase cung cấp | **Giữ nguyên chính tả `n1ql`**; không tự đổi thành `#sqlpp` |
-| Các tên như `StringBasedN1qlQueryParser` | Tên lớp nội bộ trong thư viện Spring Data Couchbase | Dấu vết lịch sử của API, không báo hiệu ngôn ngữ khác |
+| **SQL++** | The current name used in Couchbase documentation for the JSON query language | This is the name to use when describing new functionality |
+| **N1QL** | The former name of Couchbase's SQL++ implementation | Often appears in older articles, APIs, or examples |
+| `@Query` | Spring Data Couchbase annotation for declaring string-based queries | The query string is SQL++, even if JavaDoc still refers to N1QL |
+| `#n1ql.selectEntity`, `#n1ql.filter` | SpEL variables provided by Spring Data Couchbase | **Keep the exact spelling `n1ql`**; do not change it to `#sqlpp` |
+| Names like `StringBasedN1qlQueryParser` | Internal class names within the Spring Data Couchbase library | Historical trace of the API, not an indication of a different language |
 
-Ta có thể gặp đường dẫn tài liệu chứa `/n1ql/` nhưng tiêu đề trang ghi “SQL++ for Query”. Tương tự, JavaDoc của `org.springframework.data.couchbase.repository.Query` còn dùng từ “N1QL queries”. Đây là dấu vết đổi tên và tương thích API.
+You may encounter documentation URLs containing `/n1ql/` while the page title reads "SQL++ for Query". Similarly, the JavaDoc for `org.springframework.data.couchbase.repository.Query` still uses the term "N1QL queries". This is an artifact of renaming and API compatibility.
 
-**Quy tắc thực hành:** trong tài liệu và trao đổi kỹ thuật mới, gọi câu truy vấn là **SQL++**; trong mã nguồn, cấu hình hoặc biểu thức SpEL, **giữ đúng tên API `n1ql` mà phiên bản Spring Data Couchbase cung cấp**. Không đổi tên annotation, thuộc tính hay namespace chỉ vì Couchbase đã đổi cách gọi ngôn ngữ.
+**Practical rule:** in new documentation and technical discussions, refer to the query language as **SQL++**; in source code, configuration, or SpEL expressions, **keep the exact `n1ql` API names provided by your version of Spring Data Couchbase**. Do not rename annotations, properties, or namespaces just because Couchbase changed how it refers to the language.
 
-## 3. Đường đi của một truy vấn từ Repository đến Couchbase
+## 3. Path of a Query from Repository to Couchbase
 
 ```mermaid
 flowchart LR
-    A["Phương thức Repository"] --> B["Spring Data tạo / xử lý SQL++"]
+    A["Repository Method"] --> B["Spring Data generates / processes SQL++"]
     B --> C["Couchbase SDK"]
     C --> D["Query Service"]
     D --> E["Index Service"]
     D --> F["Data Service"]
-    D --> G["Các dòng kết quả JSON"]
-    G --> H["Spring Data ánh xạ entity / projection"]
+    D --> G["JSON result rows"]
+    G --> H["Spring Data maps entity / projection"]
 ```
 
-Spring Data có hai cách thường gặp để tạo câu truy vấn:
+Spring Data has two common ways to create queries:
 
-1. **Derived query:** khai báo tên phương thức như `findByCategory(String category)`, thư viện phân tích tên và dựng điều kiện.
-2. **String-based query:** khai báo trực tiếp câu SQL++ qua `@Query`; Spring Data hỗ trợ thêm các biểu thức SpEL, tham số ràng buộc và cơ chế ánh xạ kết quả.
+1. **Derived query:** declare a method name like `findByCategory(String category)`, and the library parses the name and builds the condition.
+2. **String-based query:** declare the SQL++ statement directly via `@Query`; Spring Data provides additional support for SpEL expressions, parameter binding, and result mapping mechanisms.
 
-Nếu truy vấn chỉ lấy document theo khóa ID, Spring Data Couchbase thường dùng đường Key/Value. Nếu lọc theo thuộc tính hoặc tìm nhiều document, thư viện thường tạo truy vấn qua Query Service. Tên phương thức Java không quyết định một cơ chế “N1QL riêng”; cuối cùng, câu SQL++ vẫn được thực thi bởi Couchbase.
+If a query only retrieves a document by its ID key, Spring Data Couchbase usually takes the Key/Value path. If filtering by attributes or searching for multiple documents, the library usually generates a query via the Query Service. The Java method name does not dictate a separate "N1QL mechanism"; ultimately, the SQL++ statement is still executed by Couchbase.
 
-### Ví dụ entity và repository
+### Entity and Repository Example
 
-Giả sử cấu hình kết nối chọn bucket `catalog`. Entity được lưu trong scope `commerce`, collection `products`:
+Suppose the connection configuration selects the bucket `catalog`. The entity is stored in scope `commerce`, collection `products`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -122,7 +122,7 @@ public class Product {
 }
 ```
 
-Repository dưới đây thể hiện **cùng một mục đích nghiệp vụ** theo hai kiểu khai báo:
+The repository below demonstrates **the same business intent** using both declaration styles:
 
 ```java
 import java.util.List;
@@ -132,72 +132,72 @@ import org.springframework.data.couchbase.repository.Query;
 
 public interface ProductRepository extends CouchbaseRepository<Product, String> {
 
-    // Spring Data suy ra điều kiện từ tên phương thức.
+    // Spring Data infers the condition from the method name.
     List<Product> findByCategory(String category);
 
-    // Câu truy vấn do lập trình viên khai báo, với SpEL và tham số có tên.
+    // Developer-declared query, with SpEL and named parameters.
     @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND category = $category")
     List<Product> findByCategorySqlpp(@Param("category") String category);
 }
 ```
 
-Ví dụ gọi:
+Invocation example:
 
 ```java
 List<Product> items = productRepository.findByCategorySqlpp("keyboard");
 ```
 
-Điều kiện `category = $category` không gắn trực tiếp chuỗi `keyboard` vào câu SQL++; Spring Data ràng buộc giá trị tương ứng với `@Param("category")`. Đây là cách phù hợp để truyền dữ liệu người dùng và xử lý giá trị có dấu nháy hay ký tự đặc biệt.
+The condition `category = $category` does not concatenate the string `keyboard` directly into the SQL++ statement; Spring Data binds the value corresponding to `@Param("category")`. This is the appropriate way to pass user input and handle values containing quotes or special characters.
 
-Lưu ý sự phân cấp: tên bucket do cấu hình kết nối quyết định; `@Scope` và `@Collection` chỉ rõ scope/collection của entity. Khi cần chọn collection động hoặc dùng nhiều bucket, phải xem xét quy tắc cấu hình/ghi đè của phiên bản Spring Data đang dùng.
+Note the hierarchy: the bucket name is determined by the connection configuration; `@Scope` and `@Collection` specify the entity's scope/collection. When needing to dynamically select a collection or use multiple buckets, you must consider the configuration/override rules of the Spring Data version in use.
 
-## 4. Giải mã `#{#n1ql...}` trong `@Query`
+## 4. Decoding `#{#n1ql...}` in `@Query`
 
-Ví dụ trọng tâm:
+Core example:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND category = $1")
 List<Product> searchByCategory(String category);
 ```
 
-Ở đây có **ba lớp cú pháp khác nhau**:
+There are **three different syntactic layers** here:
 
-| Thành phần | Được xử lý ở đâu | Vai trò |
+| Component | Where It Is Processed | Role |
 | --- | --- | --- |
-| `@Query("...")` | Spring Data Couchbase | Khai báo nội dung truy vấn trên phương thức Repository |
-| `#{#n1ql.selectEntity}`, `#{#n1ql.filter}` | Spring Expression Language trong Spring Data | Thay thế bằng phần SQL++ dựa trên thông tin entity và cấu hình |
-| `$1` | Cơ chế tham số của truy vấn SQL++ | Nhận giá trị tham số thứ nhất của phương thức Java |
+| `@Query("...")` | Spring Data Couchbase | Declares the query content on the Repository method |
+| `#{#n1ql.selectEntity}`, `#{#n1ql.filter}` | Spring Expression Language inside Spring Data | Substituted with SQL++ fragments based on entity metadata and configuration |
+| `$1` | SQL++ query parameter mechanism | Receives the value of the first Java method parameter |
 
-Những biến `n1ql` thường gặp:
+Common `n1ql` variables:
 
-| Biểu thức | Công dụng |
+| Expression | Purpose |
 | --- | --- |
-| `#{#n1ql.selectEntity}` | Sinh phần `SELECT ... FROM ...` cần thiết để Spring Data ánh xạ **đầy đủ entity**, bao gồm thông tin document ID và CAS |
-| `#{#n1ql.filter}` | Sinh điều kiện phân biệt kiểu entity theo thông tin type discriminator mà Spring Data quản lý |
-| `#{#n1ql.fields}` | Danh sách trường/metadata cần cho ánh xạ entity |
-| `#{#n1ql.bucket}` | Tên bucket tương ứng với entity, đã được trích dẫn phù hợp |
-| `#{#n1ql.scope}`, `#{#n1ql.collection}` | Tên scope và collection được phân giải theo cấu hình/ánh xạ |
+| `#{#n1ql.selectEntity}` | Generates the `SELECT ... FROM ...` clause needed for Spring Data to map **the full entity**, including document ID and CAS metadata |
+| `#{#n1ql.filter}` | Generates the entity type discrimination condition based on the type discriminator information managed by Spring Data |
+| `#{#n1ql.fields}` | List of fields/metadata required for entity mapping |
+| `#{#n1ql.bucket}` | Bucket name corresponding to the entity, properly quoted |
+| `#{#n1ql.scope}`, `#{#n1ql.collection}` | Scope and collection names resolved from configuration/mapping |
 
-Đây là **biểu thức hỗ trợ của Spring Data**: không nên dán nguyên `#{#n1ql.selectEntity}` vào Couchbase Query Workbench rồi mong máy chủ hiểu được. Spring Data phải thay thế nó trước khi gửi truy vấn cho Couchbase.
+These are **Spring Data helper expressions**: do not paste `#{#n1ql.selectEntity}` directly into Couchbase Query Workbench expecting the server to understand it. Spring Data must substitute it before sending the query to Couchbase.
 
-### Vì sao nên giữ `selectEntity` và `filter`?
+### Why Should You Keep `selectEntity` and `filter`?
 
-Khi phương thức trả về `Product`, Spring Data cần đủ dữ liệu để dựng lại document Java: không chỉ các thuộc tính JSON mà còn metadata như ID/CAS. `#{#n1ql.selectEntity}` giúp tạo phần chọn phù hợp với bộ ánh xạ.
+When a method returns `Product`, Spring Data needs enough data to reconstruct the Java document: not only the JSON properties, but also metadata such as ID/CAS. `#{#n1ql.selectEntity}` helps generate the selection clause suited to the mapper.
 
-Ngoài ra, nhiều kiểu entity có thể dùng chung một collection. Spring Data thường gắn thông tin kiểu vào document, ví dụ trường phân biệt kiểu `_class`. `#{#n1ql.filter}` đưa điều kiện lọc kiểu tương ứng vào `WHERE` để tránh lấy lẫn document của entity khác.
+In addition, multiple entity types can share a single collection. Spring Data typically attaches type information to the document, such as a `_class` type discriminator field. `#{#n1ql.filter}` adds the corresponding type filter condition to `WHERE` to avoid accidentally pulling in documents of other entity types.
 
-Vì thế, mẫu phổ biến cho truy vấn trả về **toàn bộ entity** là:
+Therefore, the standard pattern for queries returning **full entities** is:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND category = $1")
 List<Product> findProductsInCategory(String category);
 ```
 
-Không nên tự thay bằng `SELECT *` hoặc `SELECT sku, category` rồi mặc nhiên cho rằng Spring Data sẽ dựng được entity đầy đủ, đúng ID/CAS. Truy vấn lấy ít cột phù hợp hơn với **projection/DTO** hoặc giá trị tổng hợp, nếu ánh xạ và kiểu trả về được định nghĩa phù hợp.
+Do not replace it with `SELECT *` or `SELECT sku, category` and assume Spring Data will build a complete entity with proper ID/CAS. Queries selecting fewer columns are better suited for **projections/DTOs** or aggregate values, provided the mapping and return type are defined appropriately.
 
-### Tham số vị trí và tham số tên
+### Positional and Named Parameters
 
-Hai cách sau có mục đích tương đương:
+The following two approaches serve equivalent purposes:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND category = $1")
@@ -207,13 +207,13 @@ List<Product> byPosition(String category);
 List<Product> byName(@Param("category") String category);
 ```
 
-`$1` là tham số **thứ nhất** trong cú pháp SQL++/Spring Data; `$category` là tên tham số do `@Param` cung cấp. Không trộn tham số vị trí `$1` với tham số tên `$category` trong **cùng một** câu `@Query`. Không nối dữ liệu người dùng thành chuỗi SQL++ bằng phép cộng chuỗi.
+`$1` is the **first** positional parameter in SQL++/Spring Data syntax; `$category` is a named parameter provided by `@Param`. Do not mix positional parameters `$1` with named parameters `$category` in **the same** `@Query` statement. Do not build SQL++ strings from user input via string concatenation.
 
-Tham số dùng cho **giá trị** (ví dụ tên danh mục), không dùng để thay thế tùy ý tên trường, tên bucket hay đoạn cú pháp SQL++. Nếu phải lựa chọn trường sắp xếp động, hãy kiểm tra tên trường theo danh sách cho phép hoặc dùng cơ chế Sort được thư viện hỗ trợ.
+Parameters are for **values** (such as category names), not for arbitrarily substituting field names, bucket names, or SQL++ syntax fragments. If you must choose a sort field dynamically, validate the field name against an allowlist or use the library-supported `Sort` mechanism.
 
-## 5. Phân biệt truy vấn SQL++ thuần với truy vấn có trợ giúp từ Spring Data
+## 5. Distinguishing Pure SQL++ Queries from Spring Data-Assisted Queries
 
-Truy vấn dưới đây được viết bằng **SQL++ thuần** cho Query Workbench, SDK hoặc những API gửi chuỗi SQL++ trực tiếp:
+The query below is written in **pure SQL++** for Query Workbench, the SDK, or APIs that send raw SQL++ strings directly:
 
 ```sql
 SELECT META(p).id AS documentId, p.sku, p.category
@@ -221,29 +221,29 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "keyboard";
 ```
 
-`META(p).id` là ID document do Couchbase quản lý, khác với việc yêu cầu JSON body phải có một trường tên `id`. Kết quả câu truy vấn này là các dòng có `documentId`, `sku` và `category`, chưa chắc khớp cấu trúc một `Product` đầy đủ.
+`META(p).id` is the document ID managed by Couchbase, which is different from requiring the JSON body to contain a field named `id`. The result of this query consists of rows with `documentId`, `sku`, and `category`, which may not match the structure of a full `Product`.
 
-Ngược lại, dạng Repository:
+Conversely, the Repository form:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND category = $1")
 List<Product> findByCategory(String category);
 ```
 
-để Spring Data lựa chọn phần `SELECT/FROM` và điều kiện type discriminator. Cả hai đều tạo câu SQL++ gửi cho Query Service, nhưng **đầu ra mong đợi và trách nhiệm ánh xạ khác nhau**.
+lets Spring Data choose the `SELECT/FROM` clause and type discriminator condition. Both produce a SQL++ statement sent to the Query Service, but **the expected output and mapping responsibilities differ**.
 
-Điều này quan trọng khi chuyển câu truy vấn từ Query Workbench vào `@Query`: câu lệnh chạy được trên máy chủ chưa chắc trả về entity Java đúng nếu thiếu metadata hoặc dùng sai cấu trúc kết quả.
+This matters when moving a query from Query Workbench into `@Query`: a statement that runs on the server may not return valid Java entities if metadata is missing or the result structure does not match.
 
-## 6. Chỉ mục: yêu cầu vận hành của truy vấn SQL++
+## 6. Indexes: Operational Requirement for SQL++ Queries
 
-Tên gọi “N1QL” trong API không thay đổi yêu cầu chỉ mục. Với truy vấn có `WHERE category = ...`, nên tạo **secondary index** phù hợp trên collection thực tế:
+The "N1QL" name in the API does not change indexing requirements. For a query with `WHERE category = ...`, you should create an appropriate **secondary index** on the actual collection:
 
 ```sql
 CREATE INDEX idx_products_category
 ON `catalog`.`commerce`.`products`(category);
 ```
 
-Đối với dữ liệu lớn, thứ tự trường của chỉ mục tổ hợp, điều kiện lọc, thứ tự sắp xếp và độ chọn lọc quyết định khả năng sử dụng chỉ mục. Hãy xem kế hoạch thực thi trước khi tối ưu:
+For large datasets, the field order in a composite index, filter conditions, sort order, and selectivity determine whether an index can be used. Inspect the execution plan before optimizing:
 
 ```sql
 EXPLAIN
@@ -252,19 +252,19 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "keyboard";
 ```
 
-Truy vấn có thể thất bại hoặc có chi phí rất cao nếu thiếu chỉ mục phù hợp. **Primary index** thuận tiện cho khám phá dữ liệu trong môi trường học tập, nhưng không nên là chiến lược mặc định cho đường truy vấn sản phẩm ở production. Đối với ví dụ `@Query` có `#{#n1ql.filter}`, khi thiết kế chỉ mục thực tế cũng cần xét trường phân biệt kiểu (thường là `_class`) cùng các điều kiện tìm kiếm khác.
+Queries can fail or become very expensive without an appropriate index. A **primary index** is convenient for exploring data in a learning environment, but should not be the default strategy for production query paths. For `@Query` examples with `#{#n1ql.filter}`, real-world index design must also account for the type discriminator field (usually `_class`) alongside other search predicates.
 
-Thứ tự kiểm tra khi truy vấn chậm: xác minh đúng bucket/scope/collection; kiểm tra chỉ mục tồn tại và sẵn sàng; chạy `EXPLAIN`; quan sát các bước quét chỉ mục, fetch document và sắp xếp; cuối cùng cân nhắc điều chỉnh chỉ mục và câu truy vấn theo lưu lượng thực tế.
+Checklist order when a query is slow: verify the correct bucket/scope/collection; verify the index exists and is online; run `EXPLAIN`; observe index scan, document fetch, and sort steps; finally consider tuning the index and query for actual traffic.
 
-## 7. Nhất quán truy vấn: đọc ngay sau khi ghi có thể chưa thấy dữ liệu
+## 7. Query Consistency: Read-After-Write May Not See Data Immediately
 
-Couchbase tách Key/Value và Query/Index thành các đường truy cập khác nhau. Một document vừa ghi thành công bằng Key/Value API có thể chưa được chỉ mục SQL++ cập nhật ngay. Bởi vậy:
+Couchbase separates Key/Value and Query/Index into different access paths. A document just written successfully via the Key/Value API may not yet be updated in the SQL++ index. Therefore:
 
-- `findById(id)` có thể đọc document theo khóa, trong khi truy vấn `findByCategory(...)` chưa nhìn thấy document đó tại cùng thời điểm.
-- Chế độ scan consistency thường dùng mặc định cho truy vấn là `NOT_BOUNDED`: ưu tiên tốc độ và chấp nhận chỉ mục có thể chưa bắt kịp ghi mới.
-- `REQUEST_PLUS` yêu cầu truy vấn đợi chỉ mục cập nhật các thay đổi đã có trước yêu cầu; đổi lại độ trễ có thể tăng.
+- `findById(id)` can read the document by key, while a `findByCategory(...)` query might not see that document at the exact same moment.
+- The commonly used default scan consistency mode for queries is `NOT_BOUNDED`: it prioritizes speed and accepts that the index may not yet have caught up with recent writes.
+- `REQUEST_PLUS` instructs the query to wait until the index has processed changes made prior to the request; in return, latency may increase.
 
-Với phương thức cần dữ liệu vừa ghi xuất hiện ngay trong kết quả SQL++, Spring Data Couchbase hỗ trợ cấu hình scan consistency, chẳng hạn:
+For methods where newly written data must appear immediately in SQL++ results, Spring Data Couchbase supports configuring scan consistency, for example:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -275,56 +275,56 @@ import org.springframework.data.couchbase.repository.ScanConsistency;
 List<Product> findFreshByCategory(String category);
 ```
 
-Đây là ví dụ **phần khai báo phương thức** đặt trong một Repository. Cần dùng lựa chọn consistency theo yêu cầu nghiệp vụ và đo độ trễ; `REQUEST_PLUS` không biến một truy vấn bất kỳ thành giao dịch với mức cô lập tuyệt đối.
+This is an example of a **method declaration snippet** placed inside a Repository. Choose consistency based on business requirements and measure latency; `REQUEST_PLUS` does not turn an arbitrary query into a transaction with absolute isolation.
 
-## 8. Đặt SQL++ đúng chỗ trong kiến trúc Spring Data Couchbase
+## 8. Placing SQL++ Properly in Spring Data Couchbase Architecture
 
-| Nhu cầu ứng dụng | Hướng tiếp cận thường phù hợp |
+| Application Need | Typically Suitable Approach |
 | --- | --- |
-| Lấy/cập nhật một sản phẩm bằng ID đã biết | Repository `findById` hoặc thao tác Key/Value qua `CouchbaseTemplate` / SDK |
-| Tìm sản phẩm theo điều kiện nghiệp vụ đơn giản | Derived query của Repository, kèm chỉ mục phù hợp |
-| Điều kiện SQL++ đặc thù, cần chủ động phần `WHERE` | Repository `@Query` với `#n1ql.selectEntity` và `#n1ql.filter` nếu trả về entity |
-| Truy vấn linh hoạt bằng API fluent | `CouchbaseTemplate`, ví dụ đường `findByQuery` |
-| Thực thi SQL++ trực tiếp, cần quyền kiểm soát thấp hơn | API query của Couchbase Java SDK |
-| Luồng dữ liệu bất đồng bộ, không chặn luồng | API reactive của Spring Data Couchbase khi toàn bộ ngăn xếp phù hợp |
+| Retrieve/update a single product by known ID | Repository `findById` or Key/Value operations via `CouchbaseTemplate` / SDK |
+| Find products by simple business conditions | Repository derived query, paired with an appropriate index |
+| Specific SQL++ conditions requiring direct control over `WHERE` | Repository `@Query` with `#n1ql.selectEntity` and `#n1ql.filter` if returning entities |
+| Flexible querying via fluent API | `CouchbaseTemplate`, e.g., the `findByQuery` path |
+| Direct SQL++ execution needing lower-level control | Couchbase Java SDK query API |
+| Asynchronous, non-blocking data streams | Spring Data Couchbase reactive API when the entire stack is suitable |
 
-SQL++ giải quyết việc **tìm và thao tác dữ liệu theo truy vấn**; nó không thay thế các cơ chế khác của Couchbase. **TTL** chi phối thời hạn sống của document; **CAS** hỗ trợ kiểm soát cập nhật đồng thời/optimistic locking; **transactions** đặt ra ranh giới nguyên tử cho một chuỗi thao tác. Khi dùng SQL++ `UPDATE`/`DELETE` trực tiếp qua API thấp hơn, phải cân nhắc riêng quy tắc mapping, version, TTL và giao dịch của ứng dụng thay vì giả định mọi hành vi Repository đều tự động được áp dụng.
+SQL++ solves **query-based data retrieval and manipulation**; it does not replace other Couchbase mechanisms. **TTL** governs document expiration; **CAS** supports concurrency control / optimistic locking; **transactions** establish atomic boundaries for a sequence of operations. When executing SQL++ `UPDATE`/`DELETE` directly through lower-level APIs, you must explicitly account for the application's mapping, versioning, TTL, and transaction rules rather than assuming all Repository behaviors apply automatically.
 
-Tương tự, chuyển từ repository đồng bộ sang **reactive repository** không đổi SQL++ thành ngôn ngữ mới và không xóa bỏ nhu cầu chỉ mục hay vấn đề độ trễ đồng bộ chỉ mục.
+Similarly, switching from a synchronous repository to a **reactive repository** does not turn SQL++ into a different language, nor does it eliminate the need for indexes or index synchronization latency considerations.
 
-## 9. Lỗi dễ gặp khi đọc tài liệu và chuyển ví dụ
+## 9. Common Mistakes When Reading Docs and Adapting Examples
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| “Tài liệu mới nói SQL++ nhưng ví dụ Java dùng `n1ql`” | Spring Data giữ tên API lịch sử | Giữ nguyên `#n1ql.*` trong code; dùng tên SQL++ khi giải thích |
-| Dán `#{#n1ql.selectEntity}` vào Query Workbench thì lỗi | Đây là SpEL do Spring Data xử lý | Chạy SQL++ thuần trong Workbench; để Spring Data phân giải SpEL trong `@Query` |
-| Query Workbench có kết quả nhưng Repository trả về rỗng | `#n1ql.filter` yêu cầu metadata kiểu entity phù hợp, hoặc truy vấn đến sai collection | Kiểm tra document discriminator, mapping, bucket/scope/collection và dữ liệu mẫu |
-| Truy vấn chạy nhưng ánh xạ entity sai/thiếu ID | `SELECT` tự viết thiếu phần metadata/phép chiếu cần thiết | Dùng `#n1ql.selectEntity` cho full entity; thiết kế projection rõ ràng nếu chỉ lấy vài trường |
-| `No index available` hoặc truy vấn chậm | Thiếu chỉ mục, chọn chỉ mục kém hoặc truy vấn sai collection | Tạo secondary index đúng điều kiện; kiểm tra `EXPLAIN` |
-| Vừa lưu document nhưng truy vấn theo thuộc tính chưa thấy | Chỉ mục cập nhật bất đồng bộ dưới `NOT_BOUNDED` | Đánh giá `REQUEST_PLUS` hoặc đọc KV theo ID tùy yêu cầu |
-| Truy vấn bị lỗi khi thay giá trị người dùng chứa dấu nháy | Nối chuỗi truy vấn thủ công | Dùng `$1`/`$name` và ràng buộc tham số |
+| "New docs say SQL++ but Java examples use `n1ql`" | Spring Data retains historical API names | Keep `#n1ql.*` in code; use the name SQL++ when explaining |
+| Pasting `#{#n1ql.selectEntity}` into Query Workbench causes an error | It is SpEL processed by Spring Data | Run pure SQL++ in Workbench; let Spring Data resolve SpEL inside `@Query` |
+| Query Workbench returns results but Repository returns empty | `#n1ql.filter` requires matching entity type metadata, or the query targets the wrong collection | Check document discriminator, mapping, bucket/scope/collection, and sample data |
+| Query runs but entity mapping fails/misses ID | Hand-written `SELECT` lacks required metadata/projection fields | Use `#n1ql.selectEntity` for full entities; design an explicit projection if fetching only a few fields |
+| `No index available` or slow query | Missing index, poor index choice, or querying the wrong collection | Create a secondary index matching predicates; inspect with `EXPLAIN` |
+| Document just saved isn't visible in attribute queries | Index updates asynchronously under `NOT_BOUNDED` | Evaluate `REQUEST_PLUS` or KV read by ID depending on requirements |
+| Query errors out when substituting user input containing quotes | Manual string concatenation | Use `$1`/`$name` and parameter binding |
 
-## 10. Bài thực hành nhỏ
+## 10. Mini Practice Exercise
 
-Xét bài toán thêm API “liệt kê sản phẩm có `category = "mouse"`”:
+Consider the task of adding an API to "list products with `category = "mouse"`":
 
-1. Khai báo entity `Product` và kiểm tra annotation chỉ đúng collection `catalog.commerce.products`.
-2. Dùng `List<Product> findByCategory(String category)`; xác định đây là **derived query** và sẽ cần chỉ mục phù hợp.
-3. Viết lại bằng `@Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND category = $1")`; giải thích vai trò của hai biến SpEL và `$1`.
-4. Tạo secondary index cho `category`; dùng `EXPLAIN` trong Query Workbench với câu **SQL++ thuần** để kiểm tra đường truy cập.
-5. Ghi một document mới, lần lượt thử đọc theo ID và truy vấn theo `category`; quan sát và giải thích sự khác biệt có thể xảy ra dưới `NOT_BOUNDED`.
+1. Declare the `Product` entity and verify annotations point to the collection `catalog.commerce.products`.
+2. Use `List<Product> findByCategory(String category)`; identify this as a **derived query** and note that it will require an appropriate index.
+3. Rewrite it using `@Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND category = $1")`; explain the roles of the two SpEL variables and `$1`.
+4. Create a secondary index for `category`; use `EXPLAIN` in Query Workbench with a **pure SQL++** statement to inspect the access path.
+5. Write a new document, then try reading by ID and querying by `category` in turn; observe and explain the difference that can occur under `NOT_BOUNDED`.
 
-**Tự kiểm tra kiến thức:**
+**Self-Check Questions:**
 
-- Vì sao `#n1ql.selectEntity` vẫn đúng dù tên hiện đại của ngôn ngữ là SQL++? **Vì `n1ql` là tên biến của Spring Data để tương thích API, còn truy vấn gửi đến Couchbase vẫn dùng SQL++.**
-- Vì sao không dùng `SELECT sku, category` cho phương thức trả về `List<Product>` mà không cân nhắc thêm? **Vì phép chiếu này có thể thiếu metadata và các trường mà bộ ánh xạ full entity cần.**
-- Khi nào chỉ mục và scan consistency đáng quan tâm? **Khi truy vấn tìm nhiều document theo điều kiện và khi nghiệp vụ cần quan sát các thay đổi vừa ghi.**
+- Why is `#n1ql.selectEntity` still valid even though the modern name of the language is SQL++? **Because `n1ql` is a Spring Data variable name kept for API compatibility, while the query sent to Couchbase still uses SQL++.**
+- Why shouldn't you use `SELECT sku, category` for a method returning `List<Product>` without further consideration? **Because that projection may lack the metadata and fields required by the full entity mapper.**
+- When do indexes and scan consistency matter? **When queries search multiple documents by predicates and when business logic needs to observe recently written changes.**
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase — Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html): tên ngôn ngữ hiện dùng, nguồn gốc tên N1QL và vai trò Query Service.
-- [Couchbase — SQL++ for Query Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): cú pháp truy vấn JSON và các loại câu lệnh.
-- [Spring Data Couchbase — Couchbase repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, SpEL `#n1ql.*`, tham số và scan consistency.
-- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): ánh xạ bucket/scope/collection.
+- [Couchbase — Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html): current language name, origin of the N1QL name, and role of the Query Service.
+- [Couchbase — SQL++ for Query Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): JSON query syntax and statement types.
+- [Spring Data Couchbase — Couchbase repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, SpEL `#n1ql.*`, parameters, and scan consistency.
+- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): bucket/scope/collection mapping.
 
-**Ghi nhớ:** SQL++ là tên ngôn ngữ truy vấn hiện tại của Couchbase Query Service; N1QL là tên cũ còn hiện diện trong nhiều API Spring Data Couchbase. Hiểu đúng ranh giới giữa **câu SQL++**, **biểu thức SpEL `#n1ql.*`**, **tham số `$...`** và **entity mapping** sẽ giúp viết `@Query` đúng, an toàn và dễ bảo trì.
+**Remember:** SQL++ is the current query language name for the Couchbase Query Service; N1QL is the legacy name still present in many Spring Data Couchbase APIs. Understanding the exact boundary between **SQL++ statements**, **SpEL expressions `#n1ql.*`**, **`$...` parameters**, and **entity mapping** will help you write correct, safe, and maintainable `@Query` methods.

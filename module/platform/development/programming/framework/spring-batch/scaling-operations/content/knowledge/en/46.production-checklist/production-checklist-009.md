@@ -1,24 +1,24 @@
-# Checklist production: Đã thử network và node failure trong Spring Batch chưa?
+# Production Checklist: Have Network and Node Failures Been Tested in Spring Batch?
 
-## 1. Mục tiêu của kiểm thử
+## 1. Testing Objective
 
-Một Spring Batch job xử lý hàng triệu bản ghi có thể chạy đúng trong điều kiện bình thường nhưng thất bại khi **mạng chập chờn, worker mất kết nối, broker chuyển leader, manager bị kill hoặc database tạm thời không truy cập được**. Với workload lớn, nhiều thread, parallel steps, partitioning hay remote chunking, mỗi lỗi này có thể xuất hiện đúng lúc một transaction vừa commit, một message vừa được gửi hoặc một checkpoint chưa kịp lưu.
+A Spring Batch job processing millions of records can run smoothly under normal conditions yet fail when **networks jitter, workers lose connectivity, brokers fail over leaders, managers get killed, or databases become temporarily unreachable**. With large workloads, multiple threads, parallel steps, partitioning, or remote chunking, any of these failures can strike right when a transaction commits, a message is sent, or a checkpoint is about to be saved.
 
-Trong module **`SPRING_BATCH_SCALING_OPERATIONS`**, chương **Checklist production** yêu cầu chứng minh khả năng chịu lỗi dựa trên **kết quả chạy thử có bằng chứng**. Mục “**Đã thử network và node failure**” chỉ được đánh dấu đạt khi hệ thống đã được thử trong các cửa sổ lỗi quan trọng, có thể xác định trạng thái cuối và khôi phục theo runbook mà không mất dữ liệu hoặc tạo side effect nghiệp vụ ngoài ý muốn.
+In the **`SPRING_BATCH_SCALING_OPERATIONS`** module, the **Production Checklist** chapter requires proving fault tolerance based on **evidence-backed test runs**. The item "**Network and node failures tested**" can be marked complete only once the system has been tested across critical failure windows, can determine final state, and can recover per runbook without losing data or creating unintended business side effects.
 
-Mục tiêu cuối cùng là trả lời năm câu hỏi:
+The ultimate goal is answering five questions:
 
-1. Khi một kết nối hoặc node mất đột ngột, **job dừng, retry, chờ hay tiếp tục** theo hợp đồng đã định?
-2. Nếu lỗi xảy ra sau khi **ghi kết quả** nhưng trước khi **acknowledge message/cập nhật metadata**, có xử lý trùng không?
-3. Nếu `JobRepository` còn trạng thái `STARTED` sau khi tiến trình chết, operator khôi phục ra sao?
-4. Mức độ suy giảm throughput, thời gian hồi phục và áp lực lên tài nguyên dùng chung có nằm trong ngưỡng được chấp nhận?
-5. Có đầy đủ log, metric, `JobExecutionId`, `StepExecutionId`, partition/chunk ID và báo cáo đối soát để chứng minh kết quả không?
+1. When a connection or node drops abruptly, does **the job stop, retry, wait, or continue** per the defined contract?
+2. If failure strikes after **writing results** but before **acknowledging the message / updating metadata**, are duplicates prevented?
+3. If `JobRepository` still shows `STARTED` after a process dies, how does the operator recover it?
+4. Do throughput degradation, recovery time, and pressure on shared resources stay within accepted thresholds?
+5. Are logs, metrics, `JobExecutionId`, `StepExecutionId`, partition/chunk IDs, and reconciliation reports complete enough to prove the outcome?
 
-Không nên chỉ chứng minh rằng Kubernetes đã tự tạo pod mới hoặc message đã xuất hiện lại trên queue. **Một node sống lại không đồng nghĩa với một batch job có kết quả nghiệp vụ đúng.**
+Proving that Kubernetes spun up a new pod or that a message reappeared on a queue is not enough. **A restarted node does not equal a batch job with accurate business results.**
 
-## 2. Bản đồ lỗi theo kiến trúc Spring Batch
+## 2. Failure Map by Spring Batch Architecture
 
-Các kiến trúc khác nhau có điểm lỗi khác nhau. Trước khi thực hiện chaos test, cần vẽ luồng của job thật và chỉ rõ ai sở hữu transaction, checkpoint và message acknowledgement.
+Different architectures fail in different places. Before running chaos tests, diagram your actual job flow and pinpoint who owns transactions, checkpoints, and message acknowledgements.
 
 ```mermaid
 flowchart LR
@@ -35,76 +35,76 @@ flowchart LR
     W2 <--> R
 ```
 
-Sơ đồ biểu diễn **remote partitioning**; một số deployment dùng polling trạng thái repository thay cho reply channel. Trong **remote chunking**, manager thường đọc item và gửi chunk dữ liệu tới worker, vì vậy đường truyền giữa manager và broker còn nằm trên luồng dữ liệu chính. Với **multi-threaded step** và **parallel steps**, nhiều luồng cùng JVM chia sẻ rủi ro node chết; các kết nối DB/API vẫn là điểm lỗi bên ngoài.
+This diagram illustrates **remote partitioning**; some deployments poll repository state instead of using a reply channel. In **remote chunking**, the manager typically reads items and ships chunk payloads to workers, placing the manager-to-broker link directly on the primary data path. With **multi-threaded steps** and **parallel steps**, threads inside the same JVM share single-node crash risk while DB/API links remain external failure points.
 
-| Thành phần bị lỗi | Triệu chứng cần thử | Rủi ro thực chất |
+| Failing Component | Symptom to Test | Real Risk |
 |---|---|---|
-| Worker JVM/pod/node | Worker biến mất đang giữa chunk hoặc partition | Chunk bị xử lý lại, partition treo, kết quả đã commit nhưng không có reply |
-| Manager JVM/node | Job mất coordinator trong khi worker vẫn chạy | Trạng thái job còn `STARTED`, nhiều manager cùng cố nhận lại job |
-| Broker hoặc request channel | Request không đến, ack bị mất, reply không về | Giao lại message, timeout giả, trễ hoặc lặp chỉ thị thực thi |
-| `JobRepository` DB | Không ghi được checkpoint, transaction metadata thất bại | Job chưa thể xác định trạng thái mới dù dữ liệu đích có thể đã ghi |
-| Source DB/object storage | Reader timeout, mất phiên hoặc thay đổi snapshot | Bỏ sót item, retry đọc sai vị trí, phân vùng mất ổn định |
-| Output DB | Writer timeout ngay sát commit | Client không biết transaction đã thành công hay chưa; có nguy cơ ghi lặp |
-| API downstream | DNS lỗi, connection reset, 429/503, timeout | Retry storm, side effect từ request đã được downstream áp dụng |
-| Network giữa các zone | Một số worker còn truy cập được DB, số khác không | Partial failure và các trạng thái khó phân biệt hơn mất toàn bộ dịch vụ |
+| Worker JVM/pod/node | Worker vanishes mid-chunk or mid-partition | Chunk reprocessed, stalled partition, results committed with no reply |
+| Manager JVM/node | Job loses its coordinator while workers still run | Job status stays `STARTED`, multiple managers attempt to claim the job |
+| Broker or request channel | Requests lost, ACKs dropped, replies missing | Message redelivery, false timeouts, delayed or duplicate execution directives |
+| `JobRepository` DB | Checkpoint write fails, metadata transaction fails | Job cannot confirm new state even though target data may already be written |
+| Source DB / object storage | Reader timeouts, lost session, mutating snapshot | Skipped items, retries reading wrong offset, unstable partitions |
+| Output DB | Writer times out right at commit | Client does not know whether transaction succeeded; risk of double writes |
+| Downstream API | DNS errors, connection resets, 429/503, timeouts | Retry storms, side effects from requests downstream already applied |
+| Cross-zone network | Some workers reach the DB while others cannot | Partial failures and ambiguous states harder to distinguish than total outages |
 
-**Mất mạng một chiều**, độ trễ rất cao và mạng bị chia cắt (*network partition*) cũng cần thử: chúng có thể tạo tình huống tệ hơn lỗi kết nối bị từ chối ngay, vì manager nghĩ worker đã chết trong khi worker vẫn đang ghi dữ liệu.
+**Asymmetric network loss**, extreme latency, and *network partitions* must also be tested: they can be worse than immediate connection-refused errors, because the manager assumes a worker is dead while the worker continues writing data.
 
-## 3. Định nghĩa đạt trước khi thử: các bất biến phải bảo toàn
+## 3. Define Pass Criteria Before Testing: Invariants to Preserve
 
-Không có một cấu hình retry duy nhất phù hợp mọi job. Hãy định nghĩa trước các bất biến và thước đo chấp nhận cho nghiệp vụ cụ thể.
+No single retry configuration fits every job. Pre-define invariants and acceptance thresholds for your specific business domain.
 
-### 3.1. Tính đúng của dữ liệu
+### 3.1. Data Correctness
 
-Với tập đầu vào cố định, định nghĩa:
+For a fixed input dataset, define:
 
-- `N`: số bản ghi hợp lệ, **duy nhất** dự kiến xử lý.
-- `S`: số bản ghi nghiệp vụ đã được ghi/áp dụng thành công, đếm theo khóa duy nhất.
-- `Q`: số bản ghi được phân loại lỗi và đưa vào quarantine/skip **theo chính sách đã phê duyệt**.
-- `U`: số bản ghi chưa được xử lý/đối soát xong.
+- `N`: number of valid, **unique** records expected to be processed.
+- `S`: number of business records successfully written/applied, counted by unique key.
+- `Q`: number of records classified as errors and routed to quarantine/skip **under an approved policy**.
+- `U`: number of records not yet processed or reconciled.
 
-Điều kiện đóng chiến dịch thành công thường là:
+The completion gate for a successful campaign is typically:
 
 \[
 N = S + Q, \qquad U = 0, \qquad DuplicateSideEffects = 0
 \]
 
-Không cộng trực tiếp `readCount` hoặc `writeCount` của mọi lần `JobExecution`: retry, rollback và restart khiến những counter này **không nhất thiết là số thực thể nghiệp vụ duy nhất**. Thay vào đó, đối soát bằng business key, watermark hoặc manifest đã cố định. `Q` chỉ được chấp nhận nếu nghiệp vụ cho phép skip có bằng chứng; với nghiệp vụ không được mất một giao dịch nào thì `Q` phải bằng 0.
+Never simply sum `readCount` or `writeCount` across `JobExecution` attempts: retries, rollbacks, and restarts mean those counters **do not necessarily equal unique business entities**. Instead, reconcile by business key, watermark, or locked manifest. `Q` is acceptable only when business policy permits audited skips; for domains prohibiting any dropped transaction, `Q` must equal 0.
 
-### 3.2. Tính phục hồi và trạng thái
+### 3.2. Recoverability and State Integrity
 
-Các tiêu chí chấp nhận đề xuất:
+Recommended acceptance criteria:
 
-| Tiêu chí | Điều kiện PASS cần quy định trước test |
+| Criterion | PASS Condition Defined Before Testing |
 |---|---|
-| Không mất dữ liệu | 100% bản ghi trong manifest có trạng thái cuối hoặc lý do tồn đọng minh bạch |
-| Không side effect trùng | Unique business key, version/CAS hoặc idempotency token chứng minh không nhân đôi nghiệp vụ |
-| Restart hợp lệ | Sau recover/restart, partition thất bại được tiếp tục theo checkpoint ổn định; partition đã hoàn tất không bị áp dụng lại ngoài dự kiến |
-| Không job chạy song song ngoài ý muốn | Không có hai active coordinator thực hiện cùng một `JobInstance` nếu hệ thống không cho phép |
-| Lỗi có giới hạn | Retry, backoff, circuit breaker/timeout và DLQ được áp dụng; không có vòng lặp vô hạn |
-| Khả năng quan sát | Tìm được nguyên nhân, node lỗi, `JobExecutionId`, `StepExecutionId`, lỗi đầu tiên, thời điểm phục hồi |
-| RTO và backlog | Hoàn thành khôi phục trong RTO/SLO được thống nhất với nghiệp vụ |
-| Không làm sập tải chính | Pool, CPU, broker lag và latency downstream giữ trong ngưỡng vận hành |
+| Zero data loss | 100% of manifest records have a final status or explicit pending reason |
+| Zero duplicate side effects | Unique business keys, versioning/CAS, or idempotency tokens prove no double application |
+| Valid restarts | After recovery/restart, failed partitions resume from stable checkpoints; completed partitions are not re-applied unexpectedly |
+| No unintended concurrent runs | No two active coordinators execute the same `JobInstance` unless explicitly allowed |
+| Bounded failures | Retries, backoff, circuit breakers/timeouts, and DLQs engage; zero infinite loops |
+| Observability | Root cause, failing node, `JobExecutionId`, `StepExecutionId`, initial error, and recovery timestamp are traceable |
+| RTO and backlog | Recovery completes within business-agreed RTO/SLO |
+| Primary workload protected | Pools, CPU, broker lag, and downstream latency remain within operational bounds |
 
-**RPO/RTO phải do sản phẩm quy định:** với batch tài chính có thể yêu cầu không mất kết quả đã chấp nhận, còn một job phân tích được tái tính từ snapshot có thể chấp nhận chạy lại cả kỳ. Đừng tự gán một ngưỡng chung như “phải hồi phục sau 30 giây” cho mọi hệ thống.
+**RPO/RTO must be set by product/business requirements:** financial batches may allow zero loss of accepted results, whereas an analytics batch recomputable from a snapshot might accept rerunning the period. Never slap a generic threshold like "must recover in 30 seconds" onto every system.
 
-## 4. Chuẩn bị môi trường kiểm thử lỗi
+## 4. Prepare the Fault-Testing Environment
 
-Thử trong staging hoặc môi trường kiểm thử cách ly **có kiến trúc tương đương production** về loại broker, phiên bản ứng dụng, transaction manager, số replica, connection pool, timeout và cấu hình restart. Dữ liệu nên là dữ liệu giả lập/ẩn danh, có checksum và khóa nghiệp vụ để đối soát.
+Test in staging or an isolated test environment **architecturally matching production** in broker type, app version, transaction manager, replica count, connection pools, timeouts, and restart settings. Use synthetic or anonymized data with checksums and business keys for reconciliation.
 
-Trước khi tiêm lỗi, ghi lại:
+Before injecting faults, record:
 
-1. **Version/runtime:** Spring Batch, Spring Framework/Boot, JDK, broker, driver DB, image manager/worker; tránh test một version rồi triển khai version khác.
-2. **Topology:** bao nhiêu manager và worker, ở node/zone nào, queue/topic nào, DB metadata nằm ở đâu, nguồn và đích có replication/failover không.
-3. **Đầu vào bất biến:** snapshot hoặc manifest, số lượng item, range partition, hash của payload mẫu; phân biệt dữ liệu đưa vào test với dữ liệu do tải ngoài sinh ra.
-4. **Cấu hình thời gian:** connect timeout, socket/read timeout, broker heartbeat, transaction timeout, retry count, backoff, poll interval, job timeout, shutdown grace period.
-5. **Mức tải:** số thread, partition, chunk size, `gridSize`, broker prefetch, `DataSource` pool và giới hạn downstream.
-6. **Cơ chế phát hiện lỗi:** alert job `STARTED` quá lâu, stale worker heartbeat, consumer lag, retry exhausted và số record chưa đối soát.
-7. **Điểm phục hồi:** script/runbook để khởi động lại worker, phục hồi kết nối, kiểm tra repository và restart đúng `JobInstance`.
+1. **Versions/runtime:** Spring Batch, Spring Framework/Boot, JDK, broker, DB driver, and manager/worker images; avoid testing one version and deploying another.
+2. **Topology:** manager and worker counts, nodes/zones, queues/topics, metadata DB location, and source/target replication/failover setup.
+3. **Immutable inputs:** snapshot or manifest, item count, partition ranges, sample payload hashes; separate test inputs from background load.
+4. **Timing configuration:** connect timeouts, socket/read timeouts, broker heartbeats, transaction timeouts, retry counts, backoff, poll intervals, job timeouts, and shutdown grace periods.
+5. **Load settings:** thread counts, partitions, chunk size, `gridSize`, broker prefetch, `DataSource` pools, and downstream limits.
+6. **Fault detection:** alerts for long-running `STARTED` jobs, stale worker heartbeats, consumer lag, exhausted retries, and unreconciled records.
+7. **Recovery mechanisms:** scripts/runbooks to restart workers, restore connectivity, inspect repository state, and restart the right `JobInstance`.
 
-Nên chạy tối thiểu một baseline thành công không có lỗi, rồi lặp lại cùng manifest dưới các điều kiện lỗi. Nếu baseline đã không chính xác, kết quả chaos test không có giá trị chứng minh.
+Run at least one clean baseline without faults, then repeat the exact same manifest under fault conditions. If the baseline itself is inaccurate, chaos test results prove nothing.
 
-### Mẫu phiếu kiểm thử
+### Sample Test Record Template
 
 ```yaml
 testId: NET-WORKER-03
@@ -127,38 +127,38 @@ evidence:
 result: PENDING
 ```
 
-Đây là schema minh họa cho báo cáo kiểm thử nội bộ, **không phải** schema YAML cấu hình Spring Batch.
+This is an illustrative schema for internal test reports, **not** a Spring Batch YAML configuration schema.
 
-## 5. Ma trận sự cố tối thiểu phải chạy
+## 5. Minimum Fault Matrix to Execute
 
-Mỗi dòng cần có test ID, cách gây lỗi, thời điểm tiêm lỗi, hành vi kỳ vọng và kết quả đối soát. Các test dưới đây có thể được tự động hóa bằng test harness, Toxiproxy, Chaos Mesh, network policy hoặc failure injection hook. Không chạy lệnh phá kết nối trên production khi chưa có quy trình change được phê duyệt.
+Each row needs a test ID, fault mechanism, injection window, expected behavior, and reconciliation result. These tests can be automated using a test harness, Toxiproxy, Chaos Mesh, network policies, or fault-injection hooks. Never run connection-breaking commands in production without an approved change procedure.
 
-| ID | Kịch bản tiêm lỗi | Chứng minh PASS |
+| ID | Fault Injection Scenario | PASS Proof |
 |---|---|---|
-| N01 | Chặn kết nối **worker → source DB** trước lần đọc đầu | Timeout hữu hạn; retry/backoff hoặc fail rõ; không mất cursor/partition |
-| N02 | Reset kết nối source DB **sau khi đã đọc** nhưng trước checkpoint | Reader restart đọc lại đúng tập dữ liệu, không bỏ sót item |
-| N03 | Chặn **worker → output DB** trước khi transaction commit | Rollback hoặc trạng thái chưa xác nhận được xử lý đúng, không ghi nửa chunk |
-| N04 | Cắt kết nối output DB **đúng lúc commit/ack trả về** | Trạng thái mơ hồ được đối soát bằng business key, không ghi lặp |
-| N05 | Chặn **worker → JobRepository** sau khi side effect nghiệp vụ xong | Phát hiện metadata chưa đồng bộ; recover/restart không nhân đôi dữ liệu |
-| N06 | Chặn **manager ↔ broker** khi phát yêu cầu partition/chunk | Request không bị coi là hoàn tất nếu chưa có xác nhận; hệ thống phục hồi hoặc fail rõ ràng |
-| N07 | Mất **reply/ack** sau khi worker đã hoàn tất | Manager không kết luận sai kết quả chỉ vì mất reply; redelivery không gây side effect trùng |
-| N08 | Tạo độ trễ lớn/packet loss giữa manager và worker | Timeout, retry budget và backpressure có giới hạn; không tràn thread/pool |
-| N09 | Broker restart/failover đúng khi có request chưa ack | Sau broker hồi phục, không mất công việc; xử lý lại có idempotency |
-| N10 | Kill **worker** giữa read/process/write | Chunk chưa commit được xử lý lại; trạng thái và dữ liệu cuối đúng |
-| N11 | Kill **worker** sau commit nhưng trước ack/reply | Một hoặc nhiều lần giao vật lý vẫn chỉ tạo một kết quả nghiệp vụ |
-| N12 | Kill **manager** khi nhiều partition còn `STARTED` | Có runbook xác định execution orphan, khôi phục và restart đúng cách |
-| N13 | Kill **manager** sau khi mọi worker hoàn tất nhưng chưa tổng hợp | Không tạo job/campaign trùng hoặc phát lại tất cả partition vô cớ |
-| N14 | Worker node bị drain/redeploy với graceful shutdown | Trạng thái stop/complete đúng trong grace period, có kế hoạch nếu vượt thời hạn |
-| N15 | Mất một availability zone/nhóm worker | Phần còn lại tiếp tục nếu thiết kế hỗ trợ; failed partition được nhận lại có kiểm soát |
-| N16 | JobRepository DB mất kết nối và hồi phục | Không có trạng thái “thành công giả”; metadata được đối chiếu trước restart |
-| N17 | API downstream chậm hoặc trả 429/503 trên nhiều worker | Retry storm bị chặn bằng jitter, quota, circuit/backpressure; SLA tải chính được giữ |
-| N18 | Network split khiến **worker vẫn chạy** nhưng manager hết thấy heartbeat | Ngăn double ownership/side effect; khi kết nối lại có quy trình hòa giải trạng thái |
+| N01 | Block **worker → source DB** before initial read | Bounded timeout; retry/backoff or explicit fail; no lost cursor/partition |
+| N02 | Reset source DB connection **after read** but before checkpoint | Restarted reader re-reads exact dataset with zero skipped items |
+| N03 | Block **worker → output DB** before transaction commit | Rollback or indeterminate status handled cleanly; no half-committed chunks |
+| N04 | Sever output DB link **right as commit/ack returns** | Ambiguous state reconciled via business key; zero double writes |
+| N05 | Block **worker → JobRepository** after business side effect completes | Desynced metadata detected; recovery/restart creates no duplicates |
+| N06 | Block **manager ↔ broker** while dispatching partitions/chunks | Unconfirmed requests never treated as complete; system recovers or fails cleanly |
+| N07 | Drop **reply/ACK** after worker finishes | Manager does not misread outcome just from missing reply; redelivery causes no duplicate effects |
+| N08 | Inject high latency/packet loss between manager and workers | Bounded timeouts, retry budgets, and backpressure; no thread/pool exhaustion |
+| N09 | Broker restart/failover while requests remain unacked | Zero lost work after broker recovery; reprocessing is idempotent |
+| N10 | Kill **worker** mid-read/process/write | Uncommitted chunk reprocessed; final state and data accurate |
+| N11 | Kill **worker** post-commit but pre-ACK/reply | One or more physical deliveries still yield one logical business result |
+| N12 | Kill **manager** while partitions remain `STARTED` | Runbook detects orphaned execution, recovers state, and restarts properly |
+| N13 | Kill **manager** after all workers finish but before aggregation | No duplicate job/campaign or needless replay of all partitions |
+| N14 | Worker node drained/redeployed with graceful shutdown | Stop/complete state settles cleanly within grace period; fallback plan if exceeded |
+| N15 | Lose an availability zone or worker group | Survivors continue if designed for it; failed partitions reclaimed safely |
+| N16 | `JobRepository` DB disconnects and recovers | No false "success" states; metadata reconciled before restart |
+| N17 | Downstream API slows or returns 429/503 across workers | Retry storm prevented via jitter, quotas, circuit/backpressure; primary SLA holds |
+| N18 | Network split leaves **worker running** while manager loses heartbeat | Prevents dual ownership/side effects; reconciliation workflow handles reconnect |
 
-Chỉ đánh dấu **PASS** khi vừa kiểm tra hành vi của hệ thống **vừa** đối soát dữ liệu cuối. Một test vẫn `FAILED` hoặc không có bằng chứng phải được ghi lại là chưa đạt, không bỏ qua vì sau đó chạy lại bằng tay thành công.
+Mark **PASS** only after verifying both system behavior **and** final data reconciliation. Any test still `FAILED` or lacking evidence must remain failed—never waive it simply because a manual rerun succeeded later.
 
-## 6. Tiêm lỗi đúng thời điểm mới kiểm tra được tính an toàn
+## 6. Precision Timing Exposes Real Safety Bugs
 
-Thử kill ngẫu nhiên một pod là cần thiết nhưng **chưa đủ**. Với batch, các cửa sổ lỗi phụ thuộc transaction và message acknowledgement mới là nơi xuất hiện dữ liệu trùng/mất.
+Randomly killing a pod is necessary but **insufficient**. In batch workloads, failure windows aligned with transactions and message acknowledgements are where missing or duplicate data hides.
 
 ```mermaid
 sequenceDiagram
@@ -167,140 +167,140 @@ sequenceDiagram
     participant W as Worker
     participant D as Output DB
     participant R as JobRepository
-    M->>B: Gửi yêu cầu partition/chunk
-    B->>W: Giao request
-    W->>D: Ghi nghiệp vụ
-    Note over W,D: Điểm A: lỗi trước commit
-    D-->>W: Commit thành công
-    Note over W,D: Điểm B: lỗi sau commit
-    W->>R: Cập nhật metadata/checkpoint
-    Note over W,R: Điểm C: lỗi metadata
-    W-->>B: Ack/reply theo cấu hình
-    Note over W,B: Điểm D: mất ack hoặc reply
-    B-->>M: Trả trạng thái
-    Note over M,B: Điểm E: manager chết trước tổng hợp
+    M->>B: Send partition/chunk request
+    B->>W: Deliver request
+    W->>D: Write business data
+    Note over W,D: Point A: failure before commit
+    D-->>W: Commit succeeded
+    Note over W,D: Point B: failure after commit
+    W->>R: Update metadata/checkpoint
+    Note over W,R: Point C: metadata failure
+    W-->>B: Send ACK/reply per config
+    Note over W,B: Point D: lost ACK or reply
+    B-->>M: Return status
+    Note over M,B: Point E: manager dies before aggregation
 ```
 
-**Điểm A:** transaction chưa commit, dữ liệu cần rollback và được xử lý lại theo chính sách. Nếu có REST call bên ngoài trước commit, side effect của REST vẫn có thể tồn tại và phải được chống trùng.
+**Point A:** transaction has not committed; data rolls back and is reprocessed per policy. If an external REST call fired before commit, that REST side effect may already exist and requires duplicate protection.
 
-**Điểm B:** DB đã commit nhưng ack/reply có thể chưa xảy ra. Sau redelivery, worker **có thể gặp lại cùng bản ghi**. Muốn an toàn, writer cần khóa unique theo nghiệp vụ, upsert có điều kiện, trạng thái/version hợp lệ hoặc outbox.
+**Point B:** DB committed, yet ACK/reply has not occurred. After redelivery, a worker **may encounter the exact same record again**. To stay safe, writers need unique business keys, conditional upserts, state/version guards, or outboxes.
 
-**Điểm C:** `JobRepository` không đồng bộ với tiến độ dữ liệu đích. Khi repository và business DB ở hai nguồn transaction khác nhau, không có bảo đảm atomic giữa chúng nếu hệ thống không thiết kế đặc biệt. Phải đối soát kết quả và checkpoint trước khi recover.
+**Point C:** `JobRepository` falls out of sync with target progress. When the repository and business DB use separate transaction managers, there is no automatic atomicity between them unless explicitly engineered. Reconcile results and checkpoints before recovering.
 
-**Điểm D:** broker có thể giao lại request do ack không về, dù worker đã xử lý thành công. Bản thân ack không chứng minh exactly-once side effect; dedup là trách nhiệm của nghiệp vụ và/hoặc giao thức.
+**Point D:** the broker can redeliver a request because ACK never arrived, even though the worker succeeded. An ACK itself does not prove exactly-once side effects; deduplication belongs to business logic and/or protocol design.
 
-**Điểm E:** worker đã xử lý xong nhưng manager chưa ghi nhận đầy đủ. Khi manager sống lại, không được phát lại vô điều kiện mọi partition/chunk từ đầu.
+**Point E:** workers finished, yet the manager never persisted full aggregation. When the manager recovers, it must not blindly re-dispatch every partition/chunk from scratch.
 
-Muốn tiêm lỗi có tính lặp lại, thêm *test-only fault hook* ở các điểm này hoặc dùng proxy có thể ngắt kết nối theo sự kiện. Hook chỉ được bật trong test profile, không ghi thêm cờ điều khiển nguy hiểm vào production runtime.
+For repeatable timing injection, add *test-only fault hooks* at these points or use a proxy that drops connections on events. Enable hooks strictly in test profiles—never ship dangerous fault-control flags in production runtime.
 
-## 7. Kịch bản node failure: worker biến mất
+## 7. Node Failure Scenario: Worker Disappears
 
-Trong multi-threaded step, một JVM chết khiến toàn bộ thread trong tiến trình đó biến mất. Với remote partitioning, chỉ một số `StepExecution` có thể bị ảnh hưởng; manager và worker khác vẫn hoạt động. Cách phục hồi phụ thuộc trạng thái repository và công nghệ message transport.
+In a multi-threaded step, one dead JVM kills every thread in that process. With remote partitioning, only specific `StepExecution`s may be affected while the manager and sibling workers keep running. Recovery depends on repository state and message transport.
 
-Quy trình thử:
+Test procedure:
 
-1. Tạo manifest 20.000 item có business key duy nhất, nhiều partition đủ để workload vẫn đang chạy khi tiêm lỗi.
-2. Chạy job và ghi `JobExecutionId`, `StepExecutionId`, partition name của worker dự định bị kill.
-3. Gây lỗi ở ba cửa sổ riêng biệt: **trước commit chunk**, **sau commit chunk**, và **sau worker hoàn thành nhưng trước reply/ack**.
-4. Theo dõi manager phát hiện lỗi bằng gì: timeout, reply channel, polling `JobRepository` hay broker redelivery.
-5. Khôi phục worker; nếu job còn ở trạng thái không restart được, thực hiện runbook xử lý execution orphan theo đúng phiên bản.
-6. Đối soát manifest với output unique key, bản ghi skip, outbox và audit. Không chỉ nhìn trạng thái `COMPLETED` của job.
+1. Build a manifest of 20,000 items with unique business keys across enough partitions that work stays active during fault injection.
+2. Start the job and record `JobExecutionId`, `StepExecutionId`, and the partition name of the target worker.
+3. Inject faults in three separate windows: **before chunk commit**, **after chunk commit**, and **after worker completion but before reply/ACK**.
+4. Observe how the manager detects failure: timeout, reply channel, `JobRepository` polling, or broker redelivery.
+5. Restore the worker; if the job stays non-restartable, run your version's orphaned-execution recovery runbook.
+6. Reconcile the manifest against output unique keys, skip logs, outboxes, and audit trails—never inspect `COMPLETED` status alone.
 
-Đối với **remote partitioning**, mỗi worker phải nhận đúng partition context, reader chạy theo range/file/tenant ổn định, và tên partition phải giữ nguyên khi restart cùng `JobInstance`. Với **remote chunking**, cần bảo đảm chunk request có correlation ID và consumer idempotent; manager là nơi đọc dữ liệu, nên manager bị lỗi có thể tác động tới việc chia chunk và checkpoint của reader.
+For **remote partitioning**, each worker must receive the exact partition context, readers must scan deterministic ranges/files/tenants, and partition names must remain identical when restarting the same `JobInstance`. For **remote chunking**, ensure chunk requests carry correlation IDs and idempotent consumers; because the manager reads source items, a manager crash affects chunk splitting and reader checkpoints.
 
-**Không coi “broker giao một message tới một consumer mỗi lần” là bảo đảm nghiệp vụ chỉ thực hiện đúng một lần.** Khi worker chết sau commit, broker có thể redeliver cùng thông điệp và writer phải chịu được điều đó.
+**Never treat "the broker delivers a message to one consumer at a time" as a guarantee of exactly-once business execution.** When a worker dies after committing, the broker can redeliver the same message and the writer must survive it cleanly.
 
-### Ví dụ câu lệnh trên cluster staging
+### Example Staging Cluster Command
 
-Trong Kubernetes, chỉ nhắm đúng pod worker của test job, ghi nhận tên pod thực và thời điểm trước khi thực hiện:
+In Kubernetes, target only the test job's worker pod, logging the exact pod name and timestamp first:
 
 ```bash
-# Chỉ thực hiện trên kube-context và namespace staging đã xác nhận.
+# Only run against confirmed staging kube-context and namespace.
 kubectl --context staging --namespace batch-test get pods -l app=batch-worker
 
-# Thay <worker-pod> bằng tên pod thực tế thuộc workload kiểm thử.
+# Replace <worker-pod> with the actual pod name belonging to the test workload.
 kubectl --context staging --namespace batch-test delete pod <worker-pod> --grace-period=0 --force
 ```
 
-Đây là mẫu thao tác mô phỏng mất node đột ngột trong môi trường cách ly. Cần dùng selector/label và namespace đã kiểm tra; `delete pod` có thể khiến controller tự tạo pod mới. Lệnh này **không tự kiểm chứng dữ liệu đúng** và không mô phỏng mọi kiểu lỗi node vật lý. Để thử rolling/drain graceful, thực hiện test riêng với shutdown hook, termination grace period và thời gian thực tế để commit chunk.
+This simulates abrupt node loss in an isolated environment. Always verify selectors/labels and namespaces; `delete pod` may prompt the controller to spawn a replacement pod. This command **does not verify data accuracy** and does not simulate all physical node failures. To test graceful rolling drains, run separate tests covering shutdown hooks, termination grace periods, and realistic chunk-commit times.
 
-## 8. Kịch bản node failure: manager chết và `JobExecution` bị treo
+## 8. Node Failure Scenario: Manager Dies and `JobExecution` Hangs
 
-Một lần dừng job có kiểm soát khác căn bản với kill đột ngột:
+Controlled job stops differ fundamentally from abrupt kills:
 
-- Với **graceful stop**, `JobOperator.stop(...)` gửi yêu cầu dừng; framework ghi nhận trạng thái khi quyền điều khiển quay lại vùng mã có thể dừng an toàn. Yêu cầu stop không phải ngắt ngay một lời gọi JDBC/HTTP đang treo.
-- Với **JVM crash, OOM hoặc kill cưỡng bức**, framework có thể **không kịp** cập nhật trạng thái `JobExecution`/`StepExecution`; các execution có thể còn `STARTED` dù không còn tiến trình chạy.
+- With **graceful stop**, `JobOperator.stop(...)` sends a stop signal; the framework records stopped state once control returns to a safe stopping point. A stop signal does not instantly interrupt a hung JDBC or HTTP call.
+- With **JVM crashes, OOMs, or forced kills**, the framework may **not have time** to update `JobExecution`/`StepExecution` status; executions can stay `STARTED` with no live process running.
 
-Theo tài liệu Spring Batch 6, `JobOperator` có thao tác **`recover(jobExecution)`** giúp phục hồi execution sau khi tiến trình chết bất thường, trước khi **`restart(...)`** nếu phù hợp. Với Spring Batch 5.x hoặc cấu hình không cung cấp API này, phải theo cơ chế vận hành và hướng dẫn của phiên bản đang dùng; tuyệt đối không tự sửa status bằng SQL chỉ để bỏ chặn restart mà chưa xác định worker còn sống, checkpoint có hợp lệ và dữ liệu đã commit tới đâu.
+Per Spring Batch 6 documentation, `JobOperator` provides **`recover(jobExecution)`** to recover executions after an abnormal process crash before calling **`restart(...)`** when appropriate. In Spring Batch 5.x or configurations lacking this API, follow your deployed version's official operational recovery procedure; never manually alter statuses via SQL just to unblock restart without confirming whether workers are still alive, checkpoints are valid, and how far data committed.
 
-Quy trình trong runbook manager failure:
+Manager-failure runbook steps:
 
-1. Xác thực **không còn manager cũ đang thực thi** cùng job; tránh hai coordinator tranh nhau khởi động lại một `JobInstance`.
-2. Kiểm tra broker và worker còn xử lý không, đặc biệt khi chỉ manager mất network chứ worker vẫn ghi DB.
-3. Lấy trạng thái `JobExecution`, từng `StepExecution`, thời điểm cập nhật cuối, exit message và watermark/manifest.
-4. Đối soát business output với bước cuối đã commit; quyết định recover, restart hay điều tra trước dựa trên tính toàn vẹn.
-5. Dùng `JobOperator.recover(...)`/`restart(...)` **nếu phiên bản và điều kiện cho phép**; theo dõi kết quả qua một lần job execution mới thuộc đúng job instance cần restart.
-6. Kiểm tra không phát sinh thêm partition ngoài manifest và không có duplicate side effect.
+1. Confirm **no old manager instance is still executing** the same job; prevent two coordinators from racing to restart one `JobInstance`.
+2. Check whether brokers and workers are still active—especially if only the manager lost network while workers still write to the DB.
+3. Gather `JobExecution` status, every `StepExecution`, last update timestamps, exit messages, and watermarks/manifests.
+4. Reconcile business output against the last committed step; decide whether to recover, restart, or investigate first based on integrity.
+5. Invoke `JobOperator.recover(...)`/`restart(...)` **when supported by version and state**; track progress through the new `JobExecution` under the target `JobInstance`.
+6. Confirm no extra partitions outside the manifest were created and zero duplicate side effects occurred.
 
-Không dùng job parameter mới chỉ để chạy vượt qua một execution `STARTED` bị treo: làm vậy có thể tạo `JobInstance` mới và xử lý lại toàn bộ dữ liệu trong khi worker cũ vẫn hoạt động.
+Never supply fresh job parameters just to route around a stuck `STARTED` execution: doing so can create a new `JobInstance` and reprocess everything while old workers are still active.
 
-## 9. Kịch bản network failure: broker, repository, nguồn và đích
+## 9. Network Failure Scenarios: Broker, Repository, Source, and Target
 
-### 9.1. Broker disconnect hoặc failover
+### 9.1. Broker Disconnect or Failover
 
-Đo ba mốc: *request chưa publish thành công*, *request đã được broker nhận nhưng chưa được worker ack*, và *worker đã hoàn tất nhưng reply không tới manager*. Với RabbitMQ cần hiểu publisher confirm và consumer ack; với Kafka cần hiểu producer acknowledgment, consumer offset commit và transaction nếu dùng. Mỗi thao tác xác nhận chỉ bảo đảm **một ranh giới cụ thể**, không đồng nghĩa output DB đã commit.
+Measure three boundaries: *request not yet published*, *request accepted by broker but unacked by worker*, and *worker finished but reply never reached manager*. With RabbitMQ, understand publisher confirms and consumer ACKs; with Kafka, understand producer ACKs, consumer offset commits, and transactions if used. Each acknowledgement guards only **one specific boundary**—never proving the output DB committed.
 
-Nếu request/rpc timeout, cần có giới hạn thời gian và cơ chế xác minh trạng thái `StepExecution` trước khi gửi lại. Không tạo vòng lặp dead-letter/replay vô hạn đối với partition/chunk request lỗi. Với remote chunking, message thường chứa dữ liệu chunk; broker cần đáp ứng durability và backpressure theo thiết kế, còn consumer phải an toàn khi nhận lặp.
+On request/RPC timeouts, enforce finite timeouts and check `StepExecution` state before re-dispatching. Never create infinite dead-letter/replay loops for failed partition/chunk requests. In remote chunking, messages carry chunk data; the broker must enforce design durability and backpressure, while consumers must handle redelivery safely.
 
-### 9.2. `JobRepository` không truy cập được
+### 9.2. `JobRepository` Unreachable
 
-`JobRepository` là thành phần quan trọng của restart và điều phối. Khi repository DB ngắt kết nối, worker có thể thất bại lúc tạo/cập nhật `StepExecution`, `ExecutionContext` hoặc trạng thái kết thúc. Không coi business DB đã ghi xong là đủ để báo job hoàn tất.
+`JobRepository` is essential for coordination and restarts. When the repository DB disconnects, workers can fail creating/updating `StepExecution`, `ExecutionContext`, or terminal status. Never treat a finished business DB write as sufficient to mark a job complete.
 
-Kiểm tra transaction boundary, pool connection, timeout và cơ chế phục hồi metadata sau khi DB sống lại. Khi manager và worker dùng chung repository, cần bảo đảm chúng cùng schema và cấu hình tương thích. Hệ thống cần ghi nhận rõ **stale metadata** thay vì hiển thị `COMPLETED` từ trạng thái cache không xác thực.
+Verify transaction boundaries, connection pools, timeouts, and metadata recovery once the DB returns. When manager and workers share a repository, ensure matching schemas and compatible configurations. Surface **stale metadata** explicitly rather than showing `COMPLETED` from unverified cached state.
 
-### 9.3. Network tới source DB hoặc object storage
+### 9.3. Network to Source DB or Object Storage
 
-Một reader có thể đã lấy dữ liệu ra khỏi nguồn nhưng chưa commit chunk, hoặc đã tăng cursor trong bộ nhớ rồi mới ném exception. Khi retry `read()`, reader có thể bỏ qua bản ghi nếu hợp đồng reader không đảm bảo phát lại an toàn. Thử fault giữa hai lần đọc và ngay khi `read()` thất bại; kiểm tra tất cả item bằng business key sau restart.
+A reader may fetch rows from the source before chunk commit, or advance an in-memory cursor before throwing an exception. When retrying `read()`, the reader can skip records if its contract does not guarantee safe replay. Inject faults between reads and right inside `read()` failures; verify every item by business key after restart.
 
-Với object storage, chú ý pre-signed URL hết hạn, object bị thay đổi trong lúc chạy, pagination continuation token và tính ổn định của manifest. Không thay đổi partition range/file list của một `JobInstance` đang restart.
+For object storage, watch for expiring pre-signed URLs, objects mutated mid-run, pagination continuation tokens, and manifest stability. Never change partition ranges or file lists on a restarting `JobInstance`.
 
-### 9.4. Network tới output DB hoặc API
+### 9.4. Network to Output DB or API
 
-Các trường hợp **timeout không rõ kết quả** phải được xử lý bằng quy tắc idempotency. Ví dụ, API thanh toán có thể đã chấp nhận yêu cầu rồi đóng kết nối trước khi trả response; gọi lại không có idempotency key sẽ tạo nguy cơ giao dịch lặp. Với DB, sử dụng unique constraint theo business key, `INSERT ... ON CONFLICT`/upsert có điều kiện hoặc version check tùy quy tắc nghiệp vụ.
+Handle **ambiguous timeouts** with idempotency rules. For instance, a payment API may accept a request and drop the connection before returning the response; retrying without an idempotency key risks double-charging. For DBs, use unique constraints on business keys, conditional `INSERT ... ON CONFLICT`/upserts, or version checks per business rules.
 
-Không đặt HTTP call không thể rollback ngay trước transaction commit rồi cho rằng Spring Batch rollback đủ để hoàn tác tác dụng bên ngoài. Nếu cần phát sự kiện sang broker sau khi ghi DB, cân nhắc **transactional outbox** để có thể retry publish an toàn; consumer vẫn cần dedup.
+Never place a non-rollbackable HTTP call right before transaction commit assuming a Spring Batch rollback undoes external effects. If events must reach a broker after DB writes, consider a **transactional outbox** for safe publish retries; consumers still need deduplication.
 
-## 10. Kiểm thử retry, backoff và bảo vệ tài nguyên
+## 10. Test Retries, Backoff, and Resource Protection
 
-Khả năng chịu lỗi không có nghĩa **retry mãi mãi**. Trong hệ thống partitioning, 20 worker cùng mất kết nối API có thể gây hàng nghìn request retry trong vài giây khi downstream vừa hồi phục.
+Fault tolerance does not mean **retrying forever**. In a partitioned system, 20 workers losing API connectivity together can unleash thousands of retry requests within seconds once downstream recovers.
 
-| Cấu hình | Cần kiểm thử gì | Dấu hiệu bất thường |
+| Configuration | What to Test | Anomaly Signals |
 |---|---|---|
-| Connect/read timeout | Sau bao lâu thread thoát khỏi lời gọi bị treo? | Worker giữ connection vô thời hạn |
-| Retry count và tổng budget | Tối đa bao nhiêu lượt gọi thực tế qua cả step/client/broker? | Retry lồng nhau nhân số request |
-| Exponential backoff + jitter | Worker có phân tán thời điểm gọi lại không? | Nhiều worker retry đồng nhịp |
-| Connection pool | Khi DB mất, thread có chiếm hết connection slot? | Pool wait và saturation làm chậm job khác |
-| Broker prefetch / consumer concurrency | Message tồn đọng có tăng có kiểm soát? | Hàng triệu request được nhận mà không có khả năng xử lý |
-| Circuit breaker / fail-fast | Lỗi hạ tầng kéo dài có dừng đúng lúc? | Retry storm, disk/log/queue tăng vô hạn |
-| DLQ/quarantine | Message vượt ngưỡng có giữ nguyên dấu vết, không lặp vô hạn? | Poison item được gửi lại liên tục |
+| Connect/read timeouts | How quickly does a thread exit a hung call? | Workers hold connections indefinitely |
+| Retry counts and total budget | Max real attempts across step + client + broker? | Nested retries multiply request counts |
+| Exponential backoff + jitter | Do workers stagger retry timestamps? | Workers retry in lockstep |
+| Connection pools | When DB drops, do threads exhaust all pool slots? | Pool waits and saturation slow unrelated jobs |
+| Broker prefetch / consumer concurrency | Does backlog grow within bounds? | Millions of requests fetched without capacity to process |
+| Circuit breakers / fail-fast | Do prolonged outages halt cleanly in time? | Retry storms, unbounded disk/log/queue growth |
+| DLQ / quarantine | Do exhausted items keep audit trails without looping? | Poison messages re-dispatched endlessly |
 
-Ví dụ giả định: 12 partition hoạt động song song, mỗi partition có 1 HTTP client thử tối đa 3 request trong một lần xử lý; step bên ngoài thử tối đa 4 lượt. Nếu cả hai tầng đều kích hoạt, **một item lỗi có thể tạo tới 12 HTTP request**. Vì vậy dashboard cần đo **request thực tới downstream** chứ không chỉ counter retry của Spring Batch.
+Hypothetical example: 12 concurrent partitions each have an HTTP client retrying up to 3 times per call, wrapped by a step retrying up to 4 times. When both layers trigger, **one failing item can generate up to 12 HTTP requests**. Dashboards must therefore track **actual downstream requests**, not just Spring Batch retry counters.
 
-Đặt giới hạn retry theo loại lỗi: timeout/503 có thể retry với backoff; input sai schema, validation fail hoặc lỗi phân quyền xác định nên fail/skip theo quy tắc. Tính toán thời gian retry tối đa và so sánh với batch SLA và thời gian còn lại trước cửa sổ vận hành tiếp theo.
+Bound retries by error class: timeouts/503s may retry with backoff; schema mismatches, validation failures, or deterministic auth errors should fail or skip per rules. Compute worst-case retry duration and compare against the batch SLA and remaining headroom before the next operational window.
 
-## 11. Kiểm tra trạng thái và đối soát bằng SQL
+## 11. Inspect State and Reconcile via SQL
 
-Với Spring Batch sử dụng **JDBC JobRepository** và schema metadata mặc định tương ứng phiên bản, có thể bắt đầu từ truy vấn đọc thông tin sau. Tên bảng/prefix/schema có thể đã được tùy biến; đây là ví dụ để operator điều chỉnh cho môi trường thực.
+For Spring Batch using **JDBC `JobRepository`** and standard metadata schemas, start with inspection queries like these. Table prefixes, schemas, and dialects vary—adapt to your real environment.
 
 ```sql
--- Tất cả execution của một job instance đang điều tra.
+-- All executions of the job instance under investigation.
 SELECT JOB_EXECUTION_ID, JOB_INSTANCE_ID, STATUS, EXIT_CODE,
        START_TIME, END_TIME, LAST_UPDATED
 FROM BATCH_JOB_EXECUTION
 WHERE JOB_INSTANCE_ID = :job_instance_id
 ORDER BY JOB_EXECUTION_ID DESC;
 
--- Các step/partition trong một lần thực thi.
+-- Steps/partitions in a single execution.
 SELECT STEP_EXECUTION_ID, JOB_EXECUTION_ID, STEP_NAME, STATUS,
        READ_COUNT, WRITE_COUNT, COMMIT_COUNT, ROLLBACK_COUNT,
        START_TIME, END_TIME, LAST_UPDATED
@@ -309,110 +309,110 @@ WHERE JOB_EXECUTION_ID = :job_execution_id
 ORDER BY STEP_NAME, STEP_EXECUTION_ID;
 ```
 
-Đừng dựa vào mỗi `STATUS`: `STARTED` sau crash có thể là trạng thái lưu cuối cùng, không phải bằng chứng tiến trình còn sống. Cần kiểm tra worker/process, broker delivery và business output trước khi chọn thao tác recover/restart.
+Do not rely on `STATUS` alone: `STARTED` after a crash can be the last persisted state rather than proof a process is alive. Check worker processes, broker deliveries, and business outputs before choosing recover/restart.
 
-Đối soát đầu ra nên sử dụng bảng nghiệp vụ hoặc outbox có **khóa định danh duy nhất**. Ví dụ PostgreSQL minh họa:
+Output reconciliation should query business tables or outboxes keyed by **unique identifiers**. Illustrative PostgreSQL example:
 
 ```sql
--- Một logical item đã được ghi mấy lần trong kết quả của kỳ chạy?
+-- How many times was a logical item written in this period's output?
 SELECT period_id, business_id, COUNT(*) AS versions
 FROM settlement_result
 WHERE period_id = :period_id
 GROUP BY period_id, business_id
 HAVING COUNT(*) > 1;
 
--- Tổng số thực thể duy nhất đã ghi thành công.
+-- Total unique entities written successfully.
 SELECT COUNT(DISTINCT business_id) AS unique_success
 FROM settlement_result
 WHERE period_id = :period_id AND status = 'SUCCESS';
 ```
 
-`COUNT(*) > 1` chỉ có nghĩa duplicate nếu mô hình dữ liệu quy định mỗi `(period_id, business_id)` phải có đúng một dòng; nếu bảng lưu nhiều version hợp lệ, hãy điều chỉnh câu truy vấn theo khóa nghiệp vụ. Đối soát bổ sung bằng manifest left join sẽ chỉ ra **item bị thiếu**, kể cả khi không có duplicate.
+`COUNT(*) > 1` signals a duplicate only if your data model expects one row per `(period_id, business_id)`; if valid multi-version rows exist, adjust the query to your business key. An additional left-join reconciliation against the manifest reveals **missing items** even when duplicates are zero.
 
-Một số job dùng **resourceless repository** cho bài toán nhẹ. Cơ chế đó không phù hợp để chứng minh restart bền vững sau khi mất node nếu metadata không được lưu. Trong triển khai cần restart/remote partitioning, phải xác nhận repository thật sự persistence và truy cập được từ các worker có liên quan.
+Some lightweight jobs use a **resourceless repository**. That mechanism is unsuitable for proving durable restarts after node loss because metadata is not persisted. For deployments requiring restarts or remote partitioning, confirm the repository is genuinely persistent and reachable by all relevant workers.
 
-## 12. Runbook chuẩn cho từng lần thử lỗi
+## 12. Standard Runbook for Each Fault Test
 
-### Trước khi gây lỗi
+### Before Injecting the Fault
 
-1. Chọn đúng cluster/namespace/tenant kiểm thử; kiểm tra có thể khôi phục dịch vụ và dữ liệu.
-2. Khóa input manifest, job parameters định danh `JobInstance`, số lượng expected, checksum và business key.
-3. Ghi trạng thái các pod, queue/topic lag, connection pool, `JobRepository` và các metric của baseline.
-4. Đặt cửa sổ tiêm lỗi: trước read, trước commit, sau commit, trước reply/ack hoặc trong lúc restart.
-5. Xác định **người quan sát**, cách rollback thay đổi mạng và giới hạn thời gian dừng test nếu ảnh hưởng tới hệ thống khác.
+1. Select the exact test cluster/namespace/tenant; confirm service and data restoration works.
+2. Lock the input manifest, `JobInstance`-identifying parameters, expected counts, checksums, and business keys.
+3. Capture baseline pod states, queue/topic lag, connection pools, `JobRepository`, and baseline metrics.
+4. Choose the fault window: pre-read, pre-commit, post-commit, pre-reply/ACK, or mid-restart.
+5. Assign an **observer**, network rollback steps, and a time limit to abort if unrelated systems are impacted.
 
-### Trong khi gây lỗi
+### During Fault Injection
 
-1. Ghi chính xác timestamp bắt đầu/kết thúc, node/service/connection bị ảnh hưởng, fault type và thời lượng.
-2. Thu thập `JobExecutionId`, `StepExecutionId`, partition/chunk ID, correlation ID, exception và retry count.
-3. Theo dõi trạng thái job, queue backlog, redelivery, throughput và tài nguyên; đánh dấu nếu xuất hiện vòng lặp retry hoặc nhiều coordinator.
-4. Dừng tiêm lỗi theo thời gian kịch bản; không tiếp tục kéo dài chỉ vì chưa nhìn thấy kết quả mong muốn.
+1. Log exact start/end timestamps, impacted node/service/link, fault type, and duration.
+2. Collect `JobExecutionId`, `StepExecutionId`, partition/chunk IDs, correlation IDs, exceptions, and retry counts.
+3. Watch job status, queue backlog, redeliveries, throughput, and resources; flag retry loops or dual coordinators.
+4. End fault injection on schedule—never extend it blindly just because an expected symptom has not appeared yet.
 
-### Sau khi khôi phục kết nối hoặc node
+### After Restoring Connectivity or Nodes
 
-1. Xác nhận mọi dependency cần thiết đã healthy và worker cũ không còn chạy nếu định restart cùng công việc.
-2. Đọc trạng thái repository và kiểm tra business output trước khi quyết định restart.
-3. Recover/restart execution bằng API/runbook phù hợp phiên bản; không tự tạo `JobInstance` mới hoặc sửa DB metadata thủ công để né lỗi.
-4. Theo dõi cho tới trạng thái cuối và chạy đối soát bằng manifest, unique key, số lỗi được phép, checksum và audit.
-5. Lưu bằng chứng, so sánh RTO, throughput, rollback, retry storm và tác động tới workload chính với tiêu chí PASS.
+1. Confirm all needed dependencies are healthy and stale workers are no longer running before restarting the same work.
+2. Inspect repository state and business output before deciding to restart.
+3. Recover/restart the execution using your version's official API/runbook; never spawn a new `JobInstance` or hand-edit DB metadata to bypass failures.
+4. Monitor through terminal completion and reconcile against the manifest, unique keys, allowed error counts, checksums, and audit trails.
+5. Archive evidence and compare RTO, throughput, rollbacks, retry storms, and impact on primary workloads against PASS criteria.
 
-### Mẫu bảng kết quả kiểm thử
+### Sample Test Results Table
 
-| Test ID | Fault window | Kết quả job | Sai lệch dữ liệu | Recovery | Kết luận |
+| Test ID | Fault Window | Job Outcome | Data Drift | Recovery | Conclusion |
 |---|---|---|---|---|---|
-| N10 | Worker chết trước commit | FAILED rồi restart thành công | 0 item mất, 0 side effect trùng | Trong RTO | PASS nếu có evidence |
-| N11 | Worker chết sau commit | Request được giao lại | 0 side effect trùng nhờ idempotency | Trong RTO | PASS nếu có evidence |
-| N12 | Manager chết giữa job | `STARTED` cần điều tra | Chưa đối soát | Chưa recover | **PENDING**, chưa đạt |
+| N10 | Worker killed pre-commit | `FAILED` then restarted cleanly | 0 lost items, 0 duplicate effects | Within RTO | PASS with evidence |
+| N11 | Worker killed post-commit | Request redelivered | 0 duplicate effects via idempotency | Within RTO | PASS with evidence |
+| N12 | Manager killed mid-job | `STARTED` needs investigation | Not yet reconciled | Not yet recovered | **PENDING**, incomplete |
 
-Các dòng trên **minh họa cách ghi nhận**, không phải kết quả đã chạy của hệ thống. Trạng thái `PENDING` phải giữ nguyên cho tới khi có log và đối soát cuối.
+These rows **illustrate record-keeping**, not actual test output from your system. Keep status as `PENDING` until logs and final reconciliation exist.
 
-## 13. Metric, log và alert đủ để điều tra sự cố phân tán
+## 13. Metrics, Logs, and Alerts Sufficient for Distributed Triage
 
-| Nhóm | Thu thập | Dùng để quyết định |
+| Group | Collect | Used to Decide |
 |---|---|---|
-| Job | `jobExecutionId`, status, elapsed time, last update, exit message | Job thật sự chạy hay metadata đã stale? |
-| Step/partition | `stepExecutionId`, partition name, read/write/skip/rollback counts | Phần nào lỗi, có skew hay bỏ sót? |
-| Broker | Publish confirm, consumer ack, redelivery count, queue/topic lag, DLQ | Lỗi giao request, ack hay xử lý? |
-| Worker | Worker ID, pod UID, node, restart count, thread pool, CPU, memory | Worker crash, OOM, bị evict hay chỉ mất mạng? |
-| DB/source/output | Pool saturation, p95/p99 latency, transaction rollback, lock wait | Retry có làm tài nguyên chung nghẽn? |
-| Downstream | HTTP status, latency, timeout, idempotency key, rate limit | Side effect đã xảy ra và có đang bị gọi trùng? |
-| Đối soát | Expected unique IDs, success, quarantine, missing, duplicate | Điều kiện đóng job/campaign đã đạt chưa? |
+| Job | `jobExecutionId`, status, elapsed time, last update, exit message | Is the job running or is metadata stale? |
+| Step/partition | `stepExecutionId`, partition name, read/write/skip/rollback counts | Which part failed; is there skew or skipped work? |
+| Broker | Publish confirms, consumer ACKs, redelivery count, queue/topic lag, DLQ | Did dispatch, ACK, or processing fail? |
+| Worker | Worker ID, pod UID, node, restart count, thread pool, CPU, memory | Did worker crash, OOM, get evicted, or only lose network? |
+| DB/source/output | Pool saturation, p95/p99 latency, transaction rollbacks, lock waits | Are retries saturating shared resources? |
+| Downstream | HTTP status, latency, timeouts, idempotency keys, rate limits | Did side effects occur and are they retried safely? |
+| Reconciliation | Expected unique IDs, success, quarantine, missing, duplicates | Are closure gates for the job/campaign satisfied? |
 
-Nên có một dashboard theo `jobName` và `jobExecutionId`, cho phép drill-down tới partition/worker và correlation ID. Tránh gắn business ID nhạy cảm hoặc hàng triệu partition ID làm label Prometheus có cardinality quá lớn; các định danh chi tiết có thể nằm trong structured log/tracing với quy định bảo mật và retention phù hợp.
+Provide a dashboard keyed by `jobName` and `jobExecutionId` supporting drill-downs to partitions/workers and correlation IDs. Avoid placing sensitive business IDs or millions of partition IDs into high-cardinality Prometheus labels; store granular IDs in structured logs/traces under proper security and retention controls.
 
-Alert gợi ý: `JobExecution` ở `STARTED` nhưng không có hoạt động/heartbeat sau ngưỡng đo được; một partition có thời gian gấp nhiều lần median; retry exhausted tăng mạnh; broker DLQ tăng; pool gần cạn; output reconciliation phát hiện thiếu hoặc duplicate. Ngưỡng cụ thể phải theo SLA và hành vi baseline, không sao chép tùy ý giữa các job.
+Suggested alerts: `JobExecution` stuck in `STARTED` with no progress/heartbeat past threshold; a partition running several multiples slower than median; surging exhausted retries; rising broker DLQ; near-saturated pools; output reconciliation finding missing or duplicate records. Derive concrete thresholds from SLAs and baseline behavior rather than copying numbers across jobs blindly.
 
-## 14. Những anti-pattern khiến test có vẻ PASS nhưng production vẫn hỏng
+## 14. Anti-Patterns That Look Like PASS in Test Yet Break in Production
 
-**Chỉ test pod tự khởi động lại:** Kubernetes replacement không bảo đảm checkpoint an toàn. Cần đối soát output sau khi toàn bộ job hoàn tất.
+**Testing only pod auto-restart:** Kubernetes pod replacement does not guarantee safe checkpoints. Reconcile final output after the entire job finishes.
 
-**Chỉ ngắt kết nối trước khi bắt đầu ghi:** bỏ sót cửa sổ *commit thành công nhưng mất acknowledgement*. Đây là cửa sổ quyết định có nhân đôi side effect hay không.
+**Disconnecting only before writes start:** misses the *committed-but-lost-ACK* window—the exact window deciding whether side effects duplicate.
 
-**Mọi lỗi đều retry vô hạn:** chặn được job `FAILED` nhưng gây retry storm, treo batch và làm quá tải DB/API. Cần timeout, retry budget và điểm chuyển sang fail/quarantine.
+**Infinite retries on all errors:** hides `FAILED` jobs while triggering retry storms, hung batches, and DB/API overload. Enforce timeouts, retry budgets, and fail/quarantine cutoffs.
 
-**Dùng `readCount == writeCount` để kết luận không mất dữ liệu:** khi có skip/filter, restart, rollback, nhiều partition hoặc ghi theo upsert, counter không bằng tập business ID duy nhất.
+**Concluding zero data loss from `readCount == writeCount`:** with skips, filters, restarts, rollbacks, multiple partitions, or upserts, raw counters do not equal unique business IDs.
 
-**Cố ý tạo job parameters mới để tránh execution treo:** có thể tạo thêm `JobInstance` xử lý cùng dữ liệu, khiến cả hai luồng cùng ghi.
+**Creating fresh job parameters to bypass a hung execution:** spawns a parallel `JobInstance` over the same data so both streams write concurrently.
 
-**Tự cập nhật `BATCH_JOB_EXECUTION.STATUS` bằng SQL khi còn worker sống:** manager mới có thể xem đây là job thất bại trong khi worker cũ vẫn tiếp tục ghi. Phải làm rõ quyền sở hữu và trạng thái thực tế trước khi recover.
+**Updating `BATCH_JOB_EXECUTION.STATUS` via SQL while workers are still alive:** a new manager treats the job as failed while old workers continue writing. Verify ownership and live state before recovering.
 
-**Không cố định partition manifest:** restart sau node failure tính lại range theo `MAX(id)` mới có thể làm một phần dữ liệu bị lặp hoặc bỏ sót.
+**Failing to lock the partition manifest:** recomputing ranges from `MAX(id)` after node-failure restarts can duplicate or miss rows.
 
-**Dùng side effect trực tiếp trong `ItemProcessor` mà không có idempotency:** rollback chunk không hoàn tác API đã được gọi; worker redelivery có thể gọi lại.
+**Triggering un-idempotent side effects inside `ItemProcessor`:** chunk rollbacks do not undo external APIs, and worker redelivery will invoke them again.
 
-**Đo một loại failure duy nhất:** network split, slow network, abrupt crash và graceful shutdown cần được thử riêng; chúng tạo ra các trạng thái khác nhau.
+**Testing only one failure mode:** network splits, slow networks, abrupt crashes, and graceful shutdowns must all be tested separately because they produce distinct failure states.
 
-## 15. Tình huống thực hành: 8 worker đối soát đơn hàng
+## 15. Practice Scenario: 8-Worker Order Reconciliation
 
-Hệ thống xử lý 2 triệu đơn hàng mỗi đêm theo remote partitioning: manager phát 32 partition qua RabbitMQ, 8 worker đọc dữ liệu từ PostgreSQL, ghi kết quả vào một database đích khác. Mỗi partition có `ExecutionContext` chứa `fromId`, `toIdExclusive`, kỳ đối soát và tên partition ổn định.
+A nightly remote-partitioning system processes 2 million orders: the manager dispatches 32 partitions over RabbitMQ, and 8 workers read from PostgreSQL and write results to a separate target database. Each partition's `ExecutionContext` carries `fromId`, `toIdExclusive`, settlement period, and a stable partition name.
 
-Thử lần lượt ba tình huống:
+Test three scenarios sequentially:
 
-1. **Worker A bị kill sau 70% partition:** đánh dấu checkpoint cuối, xác định partition nào phải xử lý lại. Xác nhận số order unique không mất.
-2. **Worker B đã commit 100 đơn hàng nhưng mất reply:** broker có thể giao lại yêu cầu; writer dùng unique key `(settlement_date, order_id)` nên không tạo hai kết quả nghiệp vụ. Kiểm tra cả counter duplicate/dedup.
-3. **Manager mất kết nối JobRepository khi worker còn chạy:** không khởi chạy manager khác ngay. Xác minh worker đã thực hiện gì, khôi phục kết nối, đọc `StepExecution`, sau đó mới quyết định recover/restart.
+1. **Worker A killed at 70% through a partition:** check the last checkpoint and which partition needs reprocessing. Confirm zero unique orders are lost.
+2. **Worker B commits 100 orders then loses reply:** the broker may redeliver the request; the writer uses unique key `(settlement_date, order_id)` so no duplicate business rows are created. Verify duplicate/dedup counters too.
+3. **Manager loses `JobRepository` connectivity while workers still run:** do not launch another manager immediately. Inspect what workers already committed, restore connectivity, read `StepExecution`, and only then decide to recover/restart.
 
-Giả sử 2 triệu order đều hợp lệ, tiêu chí đối soát là:
+Assuming all 2 million orders are valid, reconciliation targets are:
 
 ```text
 Input unique orders:          2,000,000
@@ -420,34 +420,34 @@ Output unique results:        2,000,000
 Missing business IDs:                 0
 Unapproved duplicate effects:        0
 Unresolved partition states:         0
-Recovery duration:           <= RTO đã thỏa thuận
+Recovery duration:           <= agreed RTO
 ```
 
-Đây là **kỳ vọng ví dụ**, không phải số liệu chạy thật. Nếu output có đủ 2 triệu ID nhưng 50 API thanh toán đã bị gọi hai lần, chiến dịch vẫn **FAIL** vì nghiệp vụ có duplicate side effect ngoài DB.
+These are **illustrative expectations**, not real run metrics. If the output has all 2 million IDs yet 50 payment API calls fired twice, the campaign still **FAILS** due to duplicate out-of-DB business side effects.
 
-## 16. Checklist sign-off trước khi go-live
+## 16. Pre-Go-Live Sign-Off Checklist
 
-Đánh dấu `[x]` chỉ khi có `testId`, phiên bản, thời điểm, log/metric, người kiểm tra và kết quả đối soát. Nếu một dòng chưa thử, ghi rõ `PENDING` và ảnh hưởng tới quyết định phát hành.
+Check `[x]` only when `testId`, build version, timestamp, logs/metrics, tester, and reconciliation results are attached. If any row remains untested, mark `PENDING` and note its release impact.
 
-- [ ] Đã chụp baseline và manifest/expected output cho cùng workload được kiểm thử.
-- [ ] Đã thử ngắt kết nối source DB, output DB, JobRepository, broker và downstream tại các điểm xử lý khác nhau.
-- [ ] Đã thử worker crash **trước** và **sau** transaction commit, kể cả mất reply/ack.
-- [ ] Đã thử manager crash/không truy cập được repository, bao gồm execution còn `STARTED`.
-- [ ] Đã thử network latency cao, packet loss và split khiến một bên tưởng node kia đã chết.
-- [ ] Đã thử broker failover/redelivery, trường hợp request trùng và việc nhận lại có kiểm soát.
-- [ ] Đã xác nhận retry/backoff, timeout, pool, concurrency và DLQ không tạo retry storm.
-- [ ] Đã kiểm tra partition context, checkpoint và tập dữ liệu không thay đổi khi restart cùng `JobInstance`.
-- [ ] Đã kiểm chứng idempotency của output DB **và** side effect ngoài DB.
-- [ ] Đã thực hiện runbook recover/restart đúng phiên bản Spring Batch và xác minh không có coordinator/worker cũ cùng xử lý.
-- [ ] Đã đối soát toàn bộ business ID, trạng thái quarantine/skip, duplicate và unresolved item.
-- [ ] Đã chứng minh RTO, tải tài nguyên và tác động lên workload chính trong phạm vi đã phê duyệt.
-- [ ] Đã lưu evidence để người khác có thể tái hiện, điều tra và phê duyệt kết quả.
+- [ ] Baseline and manifest/expected output captured for the tested workload.
+- [ ] Disconnects tested for source DB, output DB, `JobRepository`, broker, and downstream across execution phases.
+- [ ] Worker crashes tested **before** and **after** transaction commit, including lost replies/ACKs.
+- [ ] Manager crashes and repository outages tested, including executions left in `STARTED`.
+- [ ] High network latency, packet loss, and splits tested where one side thinks the peer died.
+- [ ] Broker failover/redelivery, duplicate requests, and controlled re-claiming tested.
+- [ ] Retry/backoff, timeouts, pools, concurrency, and DLQ verified not to cause retry storms.
+- [ ] Partition contexts, checkpoints, and datasets verified invariant when restarting the same `JobInstance`.
+- [ ] Idempotency verified for both DB outputs **and** out-of-DB side effects.
+- [ ] Recover/restart runbook executed for your exact Spring Batch version, confirming no stale coordinator/worker overlap.
+- [ ] All business IDs, quarantine/skip states, duplicates, and unresolved items reconciled.
+- [ ] RTO, resource load, and impact on primary workloads proven within approved limits.
+- [ ] Evidence archived so others can reproduce, audit, and sign off on results.
 
-**Kết luận sign-off:** “Đã thử network và node failure” chỉ đạt khi **các lỗi được tiêm có kiểm soát, trạng thái có thể phục hồi, dữ liệu nghiệp vụ được đối soát và thời gian khôi phục nằm trong cam kết**. Retry, restart và hạ tầng HA giúp hệ thống vận hành ổn định hơn, nhưng tính đúng của side effect vẫn cần được chứng minh bằng thiết kế idempotency và kết quả kiểm thử.
+**Sign-off rule:** "Network and node failures tested" passes only when **controlled faults are injected, state recovers cleanly, business data reconciles, and recovery time fits commitments**. Retries, restarts, and HA infrastructure improve resilience, while side-effect correctness still depends on idempotent design and test proof.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): lựa chọn multi-threaded step, remote chunking và partitioning.
-- [Spring Batch — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): graceful stop, recovery sau crash và thao tác với `JobOperator` (kiểm tra theo phiên bản).
-- [Spring Batch — Configuring a Job](https://docs.spring.io/spring-batch/reference/job/configuring-job.html): `JobInstance`, restartability và `JobRepository`.
-- [Spring Batch — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): chunk transaction và xử lý theo item.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): choosing multi-threaded steps, remote chunking, and partitioning.
+- [Spring Batch — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): graceful stops, crash recovery, and `JobOperator` usage (verify by version).
+- [Spring Batch — Configuring a Job](https://docs.spring.io/spring-batch/reference/job/configuring-job.html): `JobInstance`, restartability, and `JobRepository`.
+- [Spring Batch — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): chunk transactions and item-oriented processing.

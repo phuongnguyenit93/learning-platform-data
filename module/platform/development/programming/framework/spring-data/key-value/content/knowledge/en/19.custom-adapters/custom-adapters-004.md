@@ -1,18 +1,18 @@
-# Thực hiện count, getAllOf và deleteAllOf theo keyspace
+# Implementing count, getAllOf, and deleteAllOf by Keyspace
 
-Một `KeyValueAdapter` cần quản lý dữ liệu theo keyspace và ID. Ngoài thao tác đọc/ghi một ID, adapter còn phải cung cấp cách đếm số phần tử, lấy toàn bộ phần tử và xóa toàn bộ một keyspace. Ba thao tác này có phạm vi giống nhau: chúng nhận tên keyspace và làm việc với dữ liệu thuộc keyspace đó.
+A `KeyValueAdapter` must manage data by keyspace and ID. In addition to reading and writing a single ID, the adapter must provide ways to count elements, retrieve all elements, and delete an entire keyspace. These three operations share the same scope: they accept a keyspace name and operate on data belonging to that keyspace.
 
-Trong Spring Data KeyValue, các method quan trọng là:
+In Spring Data KeyValue, the key methods are:
 
-- `count(String keyspace)`: trả về số phần tử trong keyspace.
-- `getAllOf(String keyspace)`: trả về các phần tử trong keyspace.
-- `deleteAllOf(String keyspace)`: xóa toàn bộ phần tử trong keyspace.
+- `count(String keyspace)`: returns the number of elements in the keyspace.
+- `getAllOf(String keyspace)`: returns the elements in the keyspace.
+- `deleteAllOf(String keyspace)`: removes all elements in the keyspace.
 
-Cần phân biệt API cấp adapter với API cấp `KeyValueOperations`. Adapter nhận tên keyspace trực tiếp; template nhận kiểu entity, dùng mapping metadata để phân giải `@KeySpace` và áp dụng quy tắc kiểu đối tượng.
+It is important to distinguish the adapter-level API from the `KeyValueOperations`-level API. The adapter accepts the keyspace name directly; the template accepts the entity type, uses mapping metadata to resolve `@KeySpace`, and applies object-type rules.
 
-## 1. Keyspace là phạm vi của ba thao tác
+## 1. Keyspace Is the Scope of These Three Operations
 
-Giả sử adapter quản lý ba keyspace:
+Suppose an adapter manages three keyspaces:
 
 ~~~text
 catalog
@@ -27,13 +27,13 @@ sessions
 └── s-001 -> Session
 ~~~
 
-Khi gọi `count("catalog")`, adapter đếm hai entry trong keyspace catalog. Khi gọi `getAllOf("catalog")`, adapter trả về các giá trị của hai entry đó. Khi gọi `deleteAllOf("catalog")`, adapter xóa dữ liệu trong catalog, còn customers và sessions vẫn được giữ nguyên.
+When calling `count("catalog")`, the adapter counts two entries in the catalog keyspace. When calling `getAllOf("catalog")`, the adapter returns the values of those two entries. When calling `deleteAllOf("catalog")`, the adapter deletes the data in catalog while customers and sessions remain intact.
 
-Keyspace và ID tạo thành địa chỉ lưu trữ. ID có thể trùng giữa hai keyspace khác nhau, nhưng hai đối tượng trong cùng keyspace cần tuân theo quy tắc định danh để không ghi đè cùng entry.
+Keyspace and ID form the storage address. IDs may overlap across two different keyspaces, whereas two objects in the same keyspace must follow identifier rules so they do not overwrite the same entry.
 
-## 2. Hợp đồng API của KeyValueAdapter
+## 2. The KeyValueAdapter API Contract
 
-Trong API Spring Data KeyValue 4.1, các method có chữ ký chính như sau:
+In the Spring Data KeyValue 4.1 API, the primary method signatures are as follows:
 
 ~~~java
 long count(String keyspace);
@@ -43,21 +43,21 @@ Iterable<Object> getAllOf(String keyspace);
 void deleteAllOf(String keyspace);
 ~~~
 
-Ý nghĩa từng method:
+Meaning of each method:
 
-| Method | Phạm vi | Kết quả |
+| Method | Scope | Result |
 |---|---|---|
-| `count(keyspace)` | Một keyspace | Số entry dưới dạng `long`; keyspace rỗng trả 0 |
-| `getAllOf(keyspace)` | Một keyspace | Iterable các giá trị; không có dữ liệu thì trả collection rỗng |
-| `deleteAllOf(keyspace)` | Một keyspace | Xóa mọi entry thuộc keyspace; không trả về danh sách đã xóa |
+| `count(keyspace)` | One keyspace | Entry count as a `long`; empty keyspace returns 0 |
+| `getAllOf(keyspace)` | One keyspace | Iterable of values; empty collection if no data exists |
+| `deleteAllOf(keyspace)` | One keyspace | Deletes all entries belonging to the keyspace; does not return the deleted list |
 
-Tên tham số `keyspace` không được null. Adapter không nên trả `null` thay cho collection rỗng từ `getAllOf`, vì caller cần phân biệt “keyspace không có dữ liệu” với “thao tác thất bại”.
+The `keyspace` parameter must not be null. The adapter should not return `null` instead of an empty collection from `getAllOf`, because callers need to distinguish "keyspace has no data" from "operation failed".
 
-`getAllOf(String, Class<T>)` là overload mặc định có từ Spring Data KeyValue 2.5. Overload này cho phép yêu cầu kiểu kết quả cụ thể; khi triển khai method cơ bản, adapter vẫn cần cung cấp `getAllOf(String)`.
+`getAllOf(String, Class<T>)` is a default overload available since Spring Data KeyValue 2.5. This overload allows requesting a specific result type; when implementing the basic method, the adapter still needs to provide `getAllOf(String)`.
 
-## 3. Phân biệt adapter API với KeyValueOperations
+## 3. Distinguishing the Adapter API from KeyValueOperations
 
-Ở tầng adapter, ba method nhận tên keyspace:
+At the adapter layer, the three methods take a keyspace name:
 
 ~~~java
 long total = adapter.count("products");
@@ -68,7 +68,7 @@ Iterable<Object> allProducts =
 adapter.deleteAllOf("products");
 ~~~
 
-Ở tầng template, ứng dụng thường thao tác theo kiểu entity:
+At the template layer, the application usually operates by entity type:
 
 ~~~java
 long productCount = operations.count(Product.class);
@@ -79,15 +79,15 @@ Iterable<Product> products =
 operations.delete(Product.class);
 ~~~
 
-Các method cấp `KeyValueOperations` dùng `Class<?>` để phân giải metadata. Khi entity khai báo `@KeySpace`, template sử dụng keyspace tương ứng. Tài liệu API mô tả `count(Class)`, `findAll(Class)` và `delete(Class)` theo các entity có thể gán cho kiểu được yêu cầu.
+`KeyValueOperations`-level methods use `Class<?>` to resolve metadata. When an entity declares `@KeySpace`, the template uses the corresponding keyspace. The API documentation describes `count(Class)`, `findAll(Class)`, and `delete(Class)` in terms of entities assignable to the requested type.
 
-Ngược lại, `KeyValueAdapter.deleteAllOf(String)` nhận đúng một tên keyspace và xóa toàn bộ entry trong keyspace đó. Nếu nhiều loại entity cùng chia sẻ keyspace, gọi trực tiếp adapter có thể xóa dữ liệu của tất cả loại đó. Không nên dùng `deleteAllOf(keyspace)` khi ý định chỉ xóa một subtype trong keyspace chung.
+Conversely, `KeyValueAdapter.deleteAllOf(String)` takes a single keyspace name and deletes all entries in that keyspace. If multiple entity types share the same keyspace, calling the adapter directly can delete data for all of those types. Do not use `deleteAllOf(keyspace)` when the intent is to delete only one subtype in a shared keyspace.
 
-Tương tự, `adapter.count(keyspace)` đếm toàn bộ entry trong keyspace, không nhận tham số kiểu entity. Nếu cần đếm theo kiểu hoặc theo điều kiện, dùng API cấp template phù hợp như `operations.count(Product.class)` hoặc `operations.count(query, Product.class)`.
+Similarly, `adapter.count(keyspace)` counts all entries in the keyspace and does not take an entity type parameter. If you need to count by type or by criteria, use the appropriate template-level API such as `operations.count(Product.class)` or `operations.count(query, Product.class)`.
 
-## 4. Cài đặt count trên Map-backed adapter
+## 4. Implementing count on a Map-Backed Adapter
 
-Một custom adapter có thể lưu từng keyspace bằng một Map lồng nhau:
+A custom adapter can store each keyspace using a nested Map:
 
 ~~~java
 import java.util.Map;
@@ -118,15 +118,15 @@ public class MapBackedAdapter {
 }
 ~~~
 
-Đoạn mã tập trung vào cách tổ chức dữ liệu và method `count`; trong adapter thực tế, class còn phải triển khai các method khác của `KeyValueAdapter` hoặc kế thừa `AbstractKeyValueAdapter` và hoàn thiện các method abstract còn lại.
+This snippet focuses on data organization and the `count` method; in a real adapter, the class must also implement the remaining `KeyValueAdapter` methods or extend `AbstractKeyValueAdapter` and complete the remaining abstract methods.
 
-`count` cần đếm số entry thuộc đúng Map của keyspace được yêu cầu. Không dùng tổng kích thước của Map ngoài cùng, vì số đó là số keyspace chứ không phải số entity. Cũng không cộng dữ liệu từ các keyspace khác.
+`count` must count entries belonging to the exact requested keyspace Map. Do not use the size of the outer Map, because that is the number of keyspaces rather than the number of entities. Also do not include data from other keyspaces.
 
-Nếu backend có lệnh đếm native, hãy tận dụng lệnh đó. Nếu phải duyệt entry để đếm, chi phí tăng theo số phần tử. Tài liệu adapter mô tả kết quả là số đối tượng trong keyspace; độ chính xác và khả năng quan sát cập nhật đồng thời còn phụ thuộc semantics của backend.
+If the backend has a native count command, leverage it. If entries must be scanned to count, the cost grows with the number of elements. The adapter documentation describes the result as the number of objects in the keyspace; accuracy and visibility of concurrent updates depend on backend semantics.
 
-## 5. Cài đặt getAllOf và hợp đồng collection rỗng
+## 5. Implementing getAllOf and the Empty-Collection Contract
 
-Đặt method sau trong cùng adapter có field `keyspaces` ở ví dụ `count`. Với Map-backed store, `getAllOf` lấy các giá trị trong Map của một keyspace:
+Place the following method in the same adapter that owns the `keyspaces` field from the `count` example. For a Map-backed store, `getAllOf` retrieves the values in a single keyspace's Map:
 
 ~~~java
 import java.util.ArrayList;
@@ -147,21 +147,21 @@ public Iterable<Object> getAllOf(String keyspace) {
 }
 ~~~
 
-Một vài điểm cần giữ đúng:
+Key details to preserve:
 
-- Chỉ đọc Map của keyspace được truyền vào.
-- Keyspace chưa từng được tạo hoặc đang rỗng phải trả collection rỗng.
-- Không trả `null` để biểu diễn không có dữ liệu.
-- Không mặc định thứ tự phần tử nếu adapter/backend không cam kết thứ tự.
-- Cần cân nhắc sao chép kết quả để caller không thao tác trực tiếp trên collection nội bộ của store.
+- Read only the Map of the passed keyspace.
+- A keyspace that has never been created or is empty must return an empty collection.
+- Do not return `null` to represent missing data.
+- Do not assume element ordering if the adapter/backend does not guarantee ordering.
+- Consider copying the results so callers do not manipulate the store's internal collection directly.
 
-Ví dụ, `getAllOf("catalog")` không được trả về Customer hoặc Session từ keyspace khác. Nếu một keyspace có nhiều kiểu entity, overload có kiểu `getAllOf(keyspace, Product.class)` có thể được dùng khi cần lọc theo kiểu theo hợp đồng của phiên bản Spring Data đang sử dụng.
+For example, `getAllOf("catalog")` must not return a Customer or Session from another keyspace. If a keyspace contains multiple entity types, the typed overload `getAllOf(keyspace, Product.class)` can be used when type filtering is needed per the contract of the Spring Data version in use.
 
-`getAllOf` trả về toàn bộ giá trị, nên với keyspace lớn nó có thể tiêu thụ nhiều heap và thời gian. Nếu backend hỗ trợ duyệt từng entry, cân nhắc API `entries(keyspace)` trả về `CloseableIterator`; caller phải đóng iterator theo hợp đồng tài nguyên của nó.
+`getAllOf` returns all values, so for large keyspaces it can consume significant heap and time. If the backend supports iterating entry-by-entry, consider the `entries(keyspace)` API returning a `CloseableIterator`; callers must close the iterator per its resource contract.
 
-## 6. Cài đặt deleteAllOf mà không xóa nhầm keyspace
+## 6. Implementing deleteAllOf Without Deleting the Wrong Keyspace
 
-Đặt method sau trong cùng adapter. Với cấu trúc Map lồng nhau, xóa toàn bộ một keyspace có thể được biểu diễn bằng cách loại bỏ Map tương ứng:
+Place the following method in the same adapter. With a nested Map structure, deleting an entire keyspace can be expressed by removing the corresponding Map:
 
 ~~~java
 public void deleteAllOf(String keyspace) {
@@ -171,7 +171,7 @@ public void deleteAllOf(String keyspace) {
 }
 ~~~
 
-Method chỉ loại bỏ keyspace được chỉ định. Ví dụ:
+The method removes only the specified keyspace. Example:
 
 ~~~java
 adapter.deleteAllOf("catalog");
@@ -181,18 +181,18 @@ assertThat(adapter.count("customers")).isEqualTo(2L);
 assertThat(adapter.count("sessions")).isEqualTo(1L);
 ~~~
 
-Ở backend từ xa, cách làm tương đương có thể là xóa namespace, xóa partition hoặc xóa các khóa mang prefix của keyspace. Nếu backend không có thao tác xóa namespace nguyên tử, adapter có thể phải duyệt và xóa theo batch.
+On a remote backend, the equivalent approach may be deleting a namespace, dropping a partition, or deleting keys carrying the keyspace prefix. If the backend lacks an atomic namespace-delete operation, the adapter may need to scan and delete in batches.
 
-Không nhầm `deleteAllOf(keyspace)` với `clear()`:
+Do not confuse `deleteAllOf(keyspace)` with `clear()`:
 
-- `deleteAllOf("catalog")` chỉ xóa một keyspace.
-- `clear()` xóa tất cả dữ liệu mà adapter quản lý.
+- `deleteAllOf("catalog")` deletes only one keyspace.
+- `clear()` deletes all data managed by the adapter.
 
-Nếu thao tác xóa theo batch có thể thất bại giữa chừng, adapter cần xác định và tài liệu hóa hành vi partial failure. Không báo thành công khi backend mới xóa được một phần mà hợp đồng yêu cầu xóa toàn bộ.
+If a batch delete operation can fail partway through, the adapter must define and document partial-failure behavior. Do not report success when the backend has only deleted part of the data while the contract requires deleting all of it.
 
-## 7. Xử lý keyspace có nhiều loại entity
+## 7. Handling Keyspaces with Multiple Entity Types
 
-Một ứng dụng có thể cho nhiều loại entity dùng chung keyspace:
+An application can allow multiple entity types to share a keyspace:
 
 ~~~java
 @KeySpace("catalog")
@@ -210,7 +210,7 @@ class ServicePlan {
 }
 ~~~
 
-Ở cấp adapter:
+At the adapter level:
 
 ~~~java
 long allCatalogEntries = adapter.count("catalog");
@@ -221,9 +221,9 @@ Iterable<Object> allCatalogValues =
 adapter.deleteAllOf("catalog");
 ~~~
 
-Các thao tác trên làm việc với toàn keyspace catalog. `count` đếm cả Product và ServicePlan; `getAllOf` trả các giá trị của cả hai loại; `deleteAllOf` xóa tất cả entry trong catalog.
+These operations work across the entire catalog keyspace. `count` counts both Product and ServicePlan; `getAllOf` returns values of both types; `deleteAllOf` deletes all entries in catalog.
 
-Nếu chỉ muốn thao tác theo kiểu entity, dùng API template có tham số `Class`:
+If you want to operate only on a specific entity type, use the template API taking a `Class` parameter:
 
 ~~~java
 long productsOnly = operations.count(Product.class);
@@ -234,23 +234,23 @@ Iterable<Product> productsOnlyList =
 operations.delete(Product.class);
 ~~~
 
-API template được mô tả là tôn trọng `@KeySpace` và kiểu có thể gán cho entity được yêu cầu. Hãy kiểm thử hành vi này trên phiên bản adapter thực tế, đặc biệt khi có kế thừa entity hoặc nhiều subtype dùng chung keyspace.
+The template API is documented as respecting `@KeySpace` and types assignable to the requested entity. Test this behavior on your actual adapter version, especially when entity inheritance or multiple subtypes share a keyspace.
 
-## 8. Đồng thời và tính nhất quán khi count/getAllOf/deleteAllOf
+## 8. Concurrency and Consistency for count/getAllOf/deleteAllOf
 
-Ba thao tác có thể chạy đồng thời với các thao tác ghi khác. Một adapter phải xác định semantics mà backend cung cấp:
+These three operations can run concurrently with other write operations. An adapter must define the semantics the backend provides:
 
-- `count` trong lúc có ghi/xóa có thể phản ánh một thời điểm quan sát khác nhau tùy backend.
-- `getAllOf` có thể là snapshot hoặc iterator yếu nhất quán; không mặc định nó là snapshot transaction.
-- `deleteAllOf` chạy cùng lúc với `put` có thể để lại entry mới hoặc entry được ghi vào namespace vừa bị thay thế nếu không có phối hợp.
+- `count` during concurrent writes/deletes may reflect different observation points depending on the backend.
+- `getAllOf` may be a snapshot or a weakly consistent iterator; do not assume it is a transactional snapshot.
+- `deleteAllOf` running alongside `put` can leave behind new entries or entries written to a replaced namespace if there is no coordination.
 
-Với Map trong một JVM, `ConcurrentHashMap` bảo vệ các thao tác trên Map, nhưng không tự tạo một transaction bao trùm nhiều thao tác keyspace. Nếu yêu cầu xóa keyspace phải loại bỏ cả các ghi đồng thời, cần khóa theo keyspace hoặc thiết kế một thao tác thay thế namespace có tính nguyên tử; mọi đường ghi phải tuân thủ cùng cơ chế.
+For an in-JVM Map, `ConcurrentHashMap` protects individual Map operations, but does not automatically create a transaction spanning multiple keyspace operations. If deleting a keyspace must exclude concurrent writes as well, synchronize per keyspace or design an atomic namespace-replacement operation; all write paths must follow the same mechanism.
 
-Với backend phân tán, hãy ưu tiên lệnh xóa namespace/partition hoặc transaction/script nguyên tử do backend cung cấp. Khóa trong một JVM không bảo vệ được các instance khác.
+For distributed backends, prefer backend-provided namespace/partition delete commands or atomic transactions/scripts. In-JVM locks do not protect across other instances.
 
-## 9. Kiểm thử hợp đồng ba thao tác
+## 9. Contract-Testing the Three Operations
 
-Bộ test adapter nên kiểm tra đúng keyspace và các trường hợp rỗng. Ví dụ dưới đây dùng `MapKeyValueAdapter` để minh họa hợp đồng; có thể chạy cùng bộ kiểm thử với custom adapter bằng cách thay fixture:
+The adapter test suite should verify keyspace scoping and empty cases. The example below uses `MapKeyValueAdapter` to illustrate the contract; the same test suite can run against a custom adapter by swapping the fixture:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -292,35 +292,34 @@ class KeyspaceBulkOperationsTest {
 }
 ~~~
 
-Các kiểm tra quan trọng khác:
+Other important checks:
 
-1. `count` trả 0 với keyspace rỗng.
-2. `getAllOf` trả collection rỗng, không trả null.
-3. Hai keyspace có cùng ID vẫn độc lập.
-4. `deleteAllOf` không ảnh hưởng keyspace khác.
-5. Gọi `deleteAllOf` với keyspace chưa tồn tại không làm hỏng keyspace khác.
-6. Dữ liệu được ghi đồng thời trong lúc xóa tuân theo semantics đã công bố.
-7. Lỗi backend được truyền/chuyển đổi thành exception phù hợp, không giả làm collection rỗng hoặc count bằng 0.
+1. `count` returns 0 for an empty keyspace.
+2. `getAllOf` returns an empty collection, not null.
+3. Two keyspaces with identical IDs remain independent.
+4. `deleteAllOf` does not affect other keyspaces.
+5. Calling `deleteAllOf` on a non-existent keyspace does not corrupt other keyspaces.
+6. Data written concurrently during deletion follows documented semantics.
+7. Backend errors are propagated/translated into appropriate exceptions, never disguised as an empty collection or zero count.
 
-## 10. Checklist triển khai
+## 10. Implementation Checklist
 
-- [ ] `count(String)` đếm entry trong đúng keyspace và trả `long`.
-- [ ] `getAllOf(String)` trả tất cả giá trị của keyspace.
-- [ ] Keyspace rỗng trả collection rỗng, không trả null.
-- [ ] `deleteAllOf(String)` chỉ xóa keyspace được chỉ định.
-- [ ] Phân biệt `deleteAllOf(keyspace)` với `clear()` toàn adapter.
-- [ ] Không nhầm adapter API theo keyspace với template API theo kiểu entity.
-- [ ] Xác định rõ hành vi khi nhiều subtype dùng chung keyspace.
-- [ ] Đánh giá chi phí đếm, tải toàn bộ và xóa theo batch.
-- [ ] Xác định semantics khi có đọc/ghi đồng thời.
-- [ ] Có contract test cho keyspace rỗng, nhiều keyspace và xóa cô lập.
+- [ ] `count(String)` counts entries in the exact keyspace and returns `long`.
+- [ ] `getAllOf(String)` returns all values of the keyspace.
+- [ ] Empty keyspaces return an empty collection, not null.
+- [ ] `deleteAllOf(String)` deletes only the specified keyspace.
+- [ ] Distinguish `deleteAllOf(keyspace)` from adapter-wide `clear()`.
+- [ ] Do not confuse the keyspace-based adapter API with the entity-type template API.
+- [ ] Explicitly define behavior when multiple subtypes share a keyspace.
+- [ ] Evaluate the cost of counting, loading all items, and batch deletion.
+- [ ] Define semantics under concurrent reads and writes.
+- [ ] Include contract tests for empty keyspaces, multiple keyspaces, and isolated deletion.
 
-`count`, `getAllOf` và `deleteAllOf` là ba thao tác bulk cơ bản mà custom adapter cần thực hiện đúng theo phạm vi keyspace. Khi giữ đúng ranh giới này, template và repository có thể dựa vào adapter để đếm, lấy tập dữ liệu hoặc xóa một vùng lưu trữ mà không ảnh hưởng nhầm đến các keyspace khác.
+`count`, `getAllOf`, and `deleteAllOf` are the three fundamental bulk operations a custom adapter must execute accurately within keyspace boundaries. When these boundaries are respected, templates and repositories can rely on the adapter to count, retrieve datasets, or clear a storage region without accidentally affecting other keyspaces.
 
-## Tài liệu tham khảo
+## References
 
 - [KeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueAdapter.html)
 - [KeyValueOperations API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueOperations.html)
 - [MapKeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/MapKeyValueAdapter.html)
 - [KeyValueTemplate API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueTemplate.html)
-

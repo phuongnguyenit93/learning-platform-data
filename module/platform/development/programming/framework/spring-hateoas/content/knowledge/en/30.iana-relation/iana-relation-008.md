@@ -1,18 +1,18 @@
 # Relation about
 
-Một bài đánh giá sản phẩm có thể được công bố như một resource riêng. Client đọc bài đánh giá cần biết sản phẩm nào là đối tượng được đánh giá. Representation của bài đánh giá có thể chứa link với relation `about` trỏ đến resource sản phẩm. Link này diễn đạt rằng sản phẩm là chủ đề của bài đánh giá.
+A product review can be published as its own resource. A client reading the review needs to know which product is the subject of the review. The review's representation can include a link with the `about` relation pointing to the product resource. This link expresses that the product is the subject of the review.
 
-`about` là một link relation được đăng ký trong IANA Link Relations Registry và được định nghĩa tại RFC 6903. Relation này dùng khi target là chủ đề hoặc đối tượng mà resource context nói đến. Trong Spring HATEOAS, hằng `IanaLinkRelations.ABOUT` giúp tạo link với relation chuẩn mà không phải viết chuỗi `"about"` ở nhiều nơi.
+`about` is a link relation registered in the IANA Link Relations Registry and defined in RFC 6903. This relation is used when the target is the subject or topic that the context resource refers to. In Spring HATEOAS, the `IanaLinkRelations.ABOUT` constant lets you create links with this standard relation without typing `"about"` in multiple places.
 
-## Ý nghĩa của relation about
+## Meaning of the about relation
 
-IANA định nghĩa `about` là quan hệ trỏ đến resource là chủ đề của link context. RFC 6903 minh họa bằng một review có link `about` đến sản phẩm được review. Một context có thể có nhiều chủ đề; khi đó có thể công bố nhiều link cùng relation `about`.
+IANA defines `about` as a relation pointing to a resource that is the subject of the link's context. RFC 6903 illustrates this with a review that has an `about` link to the product being reviewed. A context can have multiple subjects; in that case, multiple links with the `about` relation can be advertised.
 
-Hãy phân biệt ba thành phần của link:
+Distinguish the three components of a link:
 
-- **Context:** resource đang chứa hoặc phát ra link, ví dụ bài đánh giá `review-42`.
-- **Relation:** ý nghĩa quan hệ giữa context và target, ở đây là `about`.
-- **Target:** resource là chủ đề của context, ví dụ sản phẩm `sku-73`.
+- **Context:** the resource containing or emitting the link, such as review `review-42`.
+- **Relation:** the relationship meaning between context and target, here `about`.
+- **Target:** the resource that is the subject of the context, such as product `sku-73`.
 
 ```text
 Review resource (context)
@@ -22,11 +22,11 @@ Review resource (context)
 Product resource (subject / target)
 ```
 
-Điểm cần nhớ là hướng liên kết. Nếu một review nói về một sản phẩm, link `about` được đặt trên representation của review và trỏ đến sản phẩm. Relation này không có nghĩa “resource đích mô tả context”; ý nghĩa đó gần với `describedby`.
+The key point to remember is the link direction. If a review talks about a product, the `about` link is placed on the review's representation and points to the product. This relation does not mean “the target resource describes the context”; that meaning is closer to `describedby`.
 
-## Ví dụ HTTP Link header
+## HTTP Link header example
 
-RFC 6903 minh họa `about` bằng HTTP `Link` header:
+RFC 6903 illustrates `about` using an HTTP `Link` header:
 
 ```http
 HTTP/1.1 200 OK
@@ -36,23 +36,23 @@ Link: <https://shop.example.com/api/products/sku-73>; rel="about"
 {
   "id": "review-42",
   "rating": 5,
-  "comment": "Chất lượng tốt và giao hàng nhanh."
+  "comment": "Good quality and fast delivery."
 }
 ```
 
-Trong ví dụ, context là representation của review; target là resource sản phẩm. Client có thể theo target để tìm hiểu đối tượng mà review đề cập.
+In this example, the context is the review representation; the target is the product resource. The client can follow the target to inspect the subject the review mentions.
 
-RFC 8288 mô hình hóa link như một kết nối có context, relation type, target và các target attributes tùy chọn. `about` xác định ngữ nghĩa của kết nối; URI trong `href` hoặc `Link` header xác định target cụ thể.
+RFC 8288 models a link as a connection with a context, a relation type, a target, and optional target attributes. `about` defines the semantics of the connection; the URI in `href` or the `Link` header identifies the specific target.
 
-## Biểu diễn about trong HAL
+## Representing about in HAL
 
-Với HAL, link relation nằm trong `_links`. Representation của review có thể như sau:
+In HAL, link relations reside in `_links`. A review representation can look like this:
 
 ```json
 {
   "id": "review-42",
   "rating": 5,
-  "comment": "Chất lượng tốt và giao hàng nhanh.",
+  "comment": "Good quality and fast delivery.",
   "_links": {
     "self": {
       "href": "https://shop.example.com/api/reviews/review-42"
@@ -64,18 +64,18 @@ Với HAL, link relation nằm trong `_links`. Representation của review có t
 }
 ```
 
-Ở đây:
+Here:
 
-- `self` trỏ đến chính review.
-- `about` trỏ đến sản phẩm là chủ đề của review.
-- `rating` và `comment` là dữ liệu của review, không phải link relation.
+- `self` points to the review itself.
+- `about` points to the product that is the subject of the review.
+- `rating` and `comment` are review data, not link relations.
 
-Một resource có thể có nhiều chủ đề. HAL cho phép biểu diễn nhiều link cùng relation dưới dạng mảng:
+A resource can have multiple subjects. HAL allows representing multiple links with the same relation as an array:
 
 ```json
 {
   "id": "article-18",
-  "title": "Đánh giá trải nghiệm mua sắm mùa hè",
+  "title": "Summer shopping experience review",
   "_links": {
     "self": {
       "href": "https://shop.example.com/api/articles/article-18"
@@ -92,38 +92,38 @@ Một resource có thể có nhiều chủ đề. HAL cho phép biểu diễn nh
 }
 ```
 
-Hai link `about` cho biết bài viết có hai chủ đề: sản phẩm và chiến dịch. RFC 6903 cho phép nhiều `about` links để chỉ ra nhiều subjects. Client nên xử lý relation có thể xuất hiện dưới dạng một link hoặc nhiều link.
+The two `about` links indicate that the article has two subjects: the product and the campaign. RFC 6903 allows multiple `about` links to indicate multiple subjects. Clients should handle the relation appearing as either a single link or multiple links.
 
-## Phân biệt about với các relation gần nghĩa
+## Distinguishing about from related relations
 
-Không nên dùng `about` cho mọi resource có liên quan. Hãy chọn relation theo ý nghĩa thực tế giữa context và target.
+Do not use `about` for every related resource. Choose the relation according to the actual meaning between context and target.
 
-| Relation | Ý nghĩa | Ví dụ target khi context là một review |
+| Relation | Meaning | Example target when context is a review |
 | --- | --- | --- |
-| `about` | Chủ đề hoặc đối tượng mà context nói đến | Sản phẩm được đánh giá. |
-| `related` | Một resource có liên quan nói chung | Một bài đánh giá khác hoặc nội dung liên quan. |
-| `describedby` | Resource cung cấp thông tin mô tả context | Tài liệu giải thích cấu trúc review hoặc schema. |
-| `profile` | Profile mà representation context tuân theo | Tài liệu profile mô tả semantics của representation review. |
-| `type` | Resource xác định kiểu ngữ nghĩa trừu tượng của context | Tài liệu định nghĩa loại resource `ProductReview`. |
-| `self` | Chính resource context | URI của review hiện tại. |
+| `about` | Subject or topic the context is about | The product being reviewed. |
+| `related` | A generally related resource | Another review or related content. |
+| `describedby` | Resource providing descriptive information about the context | Document explaining the review structure or schema. |
+| `profile` | Profile that the context representation conforms to | Profile document describing the semantics of the review representation. |
+| `type` | Resource identifying the abstract semantic type of the context | Document defining the `ProductReview` resource type. |
+| `self` | The context resource itself | URI of the current review. |
 
-Ví dụ, nếu một bài viết nói về sản phẩm A, link `about` đến sản phẩm A. Nếu link dẫn đến tài liệu hướng dẫn cách đọc cấu trúc bài viết, dùng `describedby`. Nếu link dẫn đến một bài viết khác chỉ vì nội dung có liên quan, `related` phù hợp hơn.
+For example, if an article talks about product A, link with `about` to product A. If a link leads to a document explaining how to interpret the article's structure, use `describedby`. If a link points to another article simply because its content is related, `related` is more appropriate.
 
-## Khi nào nên dùng about?
+## When should about be used?
 
-`about` phù hợp khi client cần khám phá đối tượng hoặc chủ đề mà resource hiện tại đề cập. Một số trường hợp:
+`about` fits when clients need to discover the object or topic that the current resource is about. Some examples:
 
-- Review trỏ đến sản phẩm được đánh giá.
-- Bài viết trỏ đến các chủ đề hoặc thực thể được đề cập.
-- Báo cáo trỏ đến dự án, khách hàng hoặc đơn vị là đối tượng phân tích.
-- Bản tin trỏ đến sự kiện mà nội dung đang nói đến.
-- Biên bản cuộc họp trỏ đến dự án hoặc quyết định được thảo luận.
+- A review pointing to the product being reviewed.
+- An article pointing to the topics or entities discussed.
+- A report pointing to the project, customer, or unit being analyzed.
+- A newsletter pointing to the event its content covers.
+- Meeting minutes pointing to the project or decision discussed.
 
-Không cần thêm `about` chỉ vì hai resource có quan hệ trong database. Hãy hỏi: “Resource hiện tại đang nói về đối tượng nào mà client cần khám phá?” Nếu câu trả lời không rõ ràng, một relation chuyên biệt hoặc `related` có thể diễn đạt đúng hơn.
+Do not add `about` simply because two resources have a database relationship. Ask: “What entity is the current resource actually about that the client needs to discover?” If the answer is unclear, a specialized relation or `related` may express it more accurately.
 
-## Dùng IanaLinkRelations.ABOUT trong Spring HATEOAS
+## Using IanaLinkRelations.ABOUT in Spring HATEOAS
 
-Spring HATEOAS cung cấp `IanaLinkRelations.ABOUT` với kiểu `LinkRelation`. Dùng hằng này để biểu diễn relation chuẩn:
+Spring HATEOAS provides `IanaLinkRelations.ABOUT` of type `LinkRelation`. Use this constant to represent the standard relation:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -155,13 +155,13 @@ class ReviewModelAssembler
 }
 ```
 
-Ví dụ giả định `ReviewView.from(...)` chuyển domain object thành DTO, `Review` có `getProductId()` và `ProductController.one(...)` là endpoint đọc sản phẩm. `methodOn(...)` ghi nhận mapping controller để xây URI; nó không gọi nghiệp vụ của controller.
+This example assumes `ReviewView.from(...)` converts the domain object to a DTO, `Review` has `getProductId()`, and `ProductController.one(...)` is the endpoint for reading a product. `methodOn(...)` captures controller mapping metadata to build the URI; it does not invoke controller business logic.
 
-Đoạn `withRel(IanaLinkRelations.ABOUT)` đặt relation chuẩn `about` lên link trỏ đến sản phẩm. Khi serialize representation bằng HAL, link xuất hiện trong `_links.about`.
+`withRel(IanaLinkRelations.ABOUT)` sets the standard `about` relation on the link pointing to the product. When the representation is serialized as HAL, the link appears in `_links.about`.
 
-## Công bố nhiều chủ đề
+## Advertising multiple subjects
 
-Một resource có thể đề cập nhiều subjects. Có thể thêm nhiều link cùng relation `about` vào model:
+A resource can mention multiple subjects. Multiple links with the `about` relation can be added to the model:
 
 ```java
 model.add(linkTo(methodOn(ProductController.class)
@@ -175,13 +175,13 @@ if (review.getCampaignId() != null) {
 }
 ```
 
-Khi có nhiều link cùng relation, serializer HAL có thể biểu diễn chúng dưới dạng mảng. Nếu association là tùy chọn, chỉ thêm link khi có target hợp lệ. Không tạo `href` rỗng hoặc URI giả để lấp chỗ cho subject chưa xác định.
+When there are multiple links with the same relation, the HAL serializer can represent them as an array. If an association is optional, add the link only when a valid target exists. Do not create an empty `href` or placeholder URI for an unspecified subject.
 
-Không nên dùng nhiều `about` links để mô tả các thao tác khác nhau. Relation này mô tả subjects của context, không phải action. Ví dụ `edit`, `reply` hoặc `cancel` cần relation thể hiện hành động tương ứng.
+Do not use multiple `about` links to describe different operations. This relation describes the subjects of the context, not actions. Actions such as `edit`, `reply`, or `cancel` need relations that represent those operations.
 
-## Tạo link about bằng URI đã biết
+## Creating an about link with a known URI
 
-Nếu target là URI ngoài ứng dụng hoặc URI đã được cung cấp bởi một hệ thống khác, có thể tạo `Link` trực tiếp:
+If the target is an external URI or a URI provided by another system, a `Link` can be created directly:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -195,15 +195,15 @@ model.add(Link.of(
     IanaLinkRelations.ABOUT));
 ```
 
-`Link.of(String, LinkRelation)` tạo link từ URI và relation. Dùng `WebMvcLinkBuilder` khi target là endpoint Spring MVC trong ứng dụng; dùng `Link.of(...)` khi URI đã có sẵn hoặc thuộc một dịch vụ khác. Trong cả hai trường hợp, target phải xác định đúng subject của context.
+`Link.of(String, LinkRelation)` creates a link from a URI and a relation. Use `WebMvcLinkBuilder` when the target is a Spring MVC endpoint inside the application; use `Link.of(...)` when the URI is already known or belongs to another service. In both cases, the target must accurately identify the context's subject.
 
-Nếu URI target đến từ dữ liệu người dùng hoặc hệ thống ngoài, hãy xác thực nguồn và scheme được phép. Không tạo link tùy ý từ chuỗi chưa kiểm tra vì client có thể theo link đến host không mong muốn.
+If the target URI comes from user input or an external system, validate the source and allowed schemes. Do not create links blindly from unvalidated strings, as clients might follow the link to an unintended host.
 
-## About không phải embedded resource
+## About is not an embedded resource
 
-Link `about` chỉ công bố URI của subject. Nó không nhúng representation của subject vào response.
+An `about` link only advertises the subject's URI. It does not embed the subject's representation in the response.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -216,45 +216,45 @@ Ví dụ:
 }
 ```
 
-Client cần theo link nếu muốn lấy representation sản phẩm. Nếu API muốn nhúng một projection của sản phẩm, hãy dùng cấu trúc `_embedded` với relation phù hợp và có thể đồng thời cung cấp link `about` đến canonical product resource.
+The client must follow the link if it wants to retrieve the product representation. If the API wants to embed a projection of the product, use `_embedded` with an appropriate relation and optionally provide an `about` link to the canonical product resource at the same time.
 
-Không nhầm tên relation `about` trong `_links` với embedded relation trong `_embedded`. Hai phần có vai trò khác nhau: `_links` diễn đạt điều hướng và quan hệ; `_embedded` chứa representation của resource liên quan.
+Do not confuse the `about` relation name in `_links` with an embedded relation in `_embedded`. The two sections have different roles: `_links` expresses navigation and relationships; `_embedded` contains representations of related resources.
 
-## About và chiều liên kết
+## About and link direction
 
-Relation `about` có ngữ nghĩa theo hướng context đến subject. Ví dụ:
+The `about` relation has directional semantics from context to subject. Example:
 
 ```text
 Review ──about──> Product
 ```
 
-Không tự động đảo chiều thành:
+Do not automatically reverse it into:
 
 ```text
 Product ──about──> Review
 ```
 
-Trong representation sản phẩm, review có thể là một tài nguyên liên quan hoặc collection reviews. API có thể dùng relation `reviews` hoặc `related` tùy semantics đã công bố. `about` trên sản phẩm chỉ phù hợp nếu review thực sự là chủ đề mà representation sản phẩm nói đến, không chỉ vì review tham chiếu sản phẩm.
+In a product representation, a review may be a related resource or part of a reviews collection. The API can use the `reviews` or `related` relation depending on its published semantics. `about` on a product is only appropriate if a review is genuinely the subject the product representation is about, not merely because the review references the product.
 
-## Bảo mật và khả năng truy cập target
+## Security and target accessibility
 
-Một link `about` có thể tiết lộ chủ đề của resource context. Ví dụ, link từ báo cáo nội bộ đến khách hàng hoặc dự án có thể tiết lộ sự tồn tại của thực thể đó.
+An `about` link can reveal the subject of the context resource. For example, a link from an internal report to a customer or project can disclose the existence of that entity.
 
-Trước khi công bố link, hãy xem xét:
+Before advertising the link, consider:
 
-- Người dùng hiện tại có được phép biết subject này tồn tại không.
-- Target có nằm trong tenant hoặc phạm vi dữ liệu của người dùng không.
-- URI có chứa thông tin nhạy cảm hoặc token truy cập không.
-- Endpoint target có tự thực hiện authorization khi được gọi không.
-- Cache có thể làm lộ link của một người dùng cho người dùng khác không.
+- Whether the current user is allowed to know this subject exists.
+- Whether the target belongs to the user's tenant or data scope.
+- Whether the URI contains sensitive information or access tokens.
+- Whether the target endpoint enforces authorization on its own when called.
+- Whether caching could leak one user's links to another user.
 
-Việc xuất hiện link không cấp quyền truy cập. Client có thể gọi target trực tiếp, vì vậy endpoint target vẫn phải xác thực và phân quyền độc lập. Nếu subject không được phép tiết lộ, hãy bỏ link khỏi representation theo chính sách API.
+The presence of a link does not grant access permission. Clients can call the target directly, so the target endpoint must still authenticate and authorize independently. If a subject must not be disclosed, omit the link from the representation according to API policy.
 
-## Kiểm thử relation about
+## Testing the about relation
 
-Kiểm thử nên xác nhận relation đúng, URI target đúng và số lượng link phản ánh số subject được công bố.
+Tests should verify that the relation is right, the target URI is right, and the number of links reflects the advertised subjects.
 
-### Unit test assembler
+### Unit testing the assembler
 
 ```java
 EntityModel<ReviewView> model = assembler.toModel(review);
@@ -264,9 +264,9 @@ assertThat(model.hasLink(IanaLinkRelations.ABOUT)).isTrue();
 assertThat(model.getLinks(IanaLinkRelations.ABOUT)).hasSize(1);
 ```
 
-Test này giả định review có một product subject. Với review có thêm campaign subject, kiểm tra số link `about` là `2` và xác nhận cả hai target.
+This test assumes the review has one product subject. For a review with an additional campaign subject, assert that the number of `about` links is `2` and verify both targets.
 
-### Kiểm tra HAL response
+### Verifying the HAL response
 
 ```java
 mockMvc.perform(get("/api/reviews/{id}", reviewId)
@@ -278,44 +278,44 @@ mockMvc.perform(get("/api/reviews/{id}", reviewId)
             "/api/products/" + productId)));
 ```
 
-Test này giả định chỉ có một `about` link nên HAL serialize nó thành object. Nếu có nhiều subjects, kiểm tra `_links.about` dưới dạng array và xác nhận từng `href`.
+This test assumes there is only one `about` link so HAL serializes it as an object. When there are multiple subjects, inspect `_links.about` as an array and verify each `href`.
 
-### Kiểm tra nhiều subjects và quyền
+### Testing multiple subjects and permissions
 
-Nên có test cho các trường hợp:
+Tests should cover these cases:
 
-- Review có product và campaign: có hai `about` links.
-- Review không có campaign: chỉ có link đến product.
-- Subject bị ẩn theo quyền: response không công bố link đó.
-- Client gọi target không có quyền: endpoint target từ chối theo chính sách authorization.
-- URI target được tạo đúng khi chạy sau context path hoặc reverse proxy.
+- Review with both a product and a campaign: has two `about` links.
+- Review without a campaign: only has the link to the product.
+- Subject hidden by permissions: response omits that link.
+- Client calls target without permission: target endpoint denies access per authorization policy.
+- Target URI is generated accurately when running behind a context path or reverse proxy.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `about` cho mọi resource có liên quan | Client không phân biệt chủ đề với quan hệ liên quan chung. | Chỉ dùng khi target là subject/topic của context. |
-| Đảo chiều context và target | Link diễn đạt sai resource nào đang nói về resource nào. | Đặt `about` trên resource context và trỏ đến subject. |
-| Dùng `about` để trỏ đến tài liệu schema | Client hiểu nhầm tài liệu mô tả là chủ đề của resource. | Dùng `describedby` cho resource cung cấp mô tả. |
-| Dùng `about` như action link | Client không biết đây là subject hay thao tác cần thực hiện. | Dùng relation hành động phù hợp như `edit` hoặc relation riêng đã công bố. |
-| Cho rằng `about` tự nhúng target | Client không có representation target trong response. | Theo `href` hoặc thêm embedded projection riêng. |
-| Chỉ hỗ trợ một subject | Bỏ sót các chủ đề khác mà context đề cập. | Thêm nhiều link cùng relation `about` khi cần. |
-| Công bố subject nhạy cảm | Response làm lộ quan hệ hoặc dữ liệu ngoài quyền. | Áp dụng authorization trước khi tạo link và tại endpoint đích. |
-| Dùng chuỗi `"about"` rải rác | Dễ sai chính tả hoặc thiếu nhất quán. | Dùng `IanaLinkRelations.ABOUT`. |
+| Using `about` for every related resource | Clients cannot distinguish the subject from general related links. | Only use when the target is the subject/topic of the context. |
+| Reversing context and target | Link misstates which resource is about which. | Place `about` on the context resource and point to the subject. |
+| Using `about` to point to a schema document | Clients mistake descriptive docs for the resource's subject. | Use `describedby` for resources providing descriptions. |
+| Using `about` as an action link | Clients cannot tell whether it is a subject or an operation. | Use an appropriate action relation such as `edit` or a published custom relation. |
+| Assuming `about` automatically embeds the target | Clients do not receive the target representation in the response. | Follow `href` or add a separate embedded projection. |
+| Supporting only a single subject | Misses other topics the context refers to. | Add multiple links with the `about` relation when needed. |
+| Disclosing sensitive subjects | Response leaks relationships or data outside permissions. | Apply authorization before creating links and at the target endpoint. |
+| Scattering the string `"about"` | Prone to typos or inconsistency. | Use `IanaLinkRelations.ABOUT`. |
 
-## Ghi nhớ
+## Key takeaways
 
-- `about` trỏ đến resource là chủ đề hoặc đối tượng của link context.
-- Ngữ nghĩa được định nghĩa trong RFC 6903 và đăng ký trong IANA Link Relations Registry.
-- Với review nói về sản phẩm, context là review và target là sản phẩm.
-- Một context có thể có nhiều subjects; có thể công bố nhiều link cùng relation `about`.
-- Dùng `IanaLinkRelations.ABOUT` và `withRel(...)` trong Spring HATEOAS.
-- `about` khác `related`, `describedby`, `profile`, `type` và `self`.
-- `about` chỉ tạo link, không tự nhúng representation target.
-- Link không cấp quyền truy cập; bảo vệ target và cân nhắc thông tin subject bị tiết lộ.
-- Kiểm thử relation, target URI, nhiều subjects, trường hợp tùy chọn và authorization.
+- `about` points to a resource that is the subject or topic of the link's context.
+- Its semantics are defined in RFC 6903 and registered in the IANA Link Relations Registry.
+- For a review talking about a product, the context is the review and the target is the product.
+- A context can have multiple subjects; multiple links with the `about` relation can be advertised.
+- Use `IanaLinkRelations.ABOUT` and `withRel(...)` in Spring HATEOAS.
+- `about` differs from `related`, `describedby`, `profile`, `type`, and `self`.
+- `about` only creates a link; it does not embed the target representation.
+- A link does not grant access permission; protect the target and evaluate what subject disclosure implies.
+- Test the relation, target URI, multiple subjects, optional cases, and authorization.
 
-## Tài liệu tham khảo
+## References
 
 - [IANA Link Relations Registry – about](https://www.iana.org/assignments/link-relations/link-relations.xhtml)
 - [RFC 6903 – Additional Link Relation Types, Section 2](https://www.rfc-editor.org/rfc/rfc6903.html#section-2)

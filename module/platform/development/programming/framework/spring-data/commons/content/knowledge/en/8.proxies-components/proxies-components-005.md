@@ -1,25 +1,25 @@
-# Thứ tự điều phối khi nhiều thành phần cùng có một phương thức
+# Dispatch Order When Multiple Components Share a Method
 
-Một repository Spring Data có thể được cấu thành từ implementation chuẩn của store, các thành phần mở rộng do module cung cấp và nhiều fragment tùy chỉnh. Khi nhiều thành phần cùng có một phương thức phù hợp, repository proxy phải xác định nơi thực thi lời gọi.
+A Spring Data repository can be composed of the store's standard implementation, module-supplied extension components, and multiple custom fragments. When multiple components provide a matching method, the repository proxy must determine where to execute the call.
 
-Trong cơ chế composition của Spring Data, fragment tùy chỉnh được ưu tiên hơn implementation base và các repository aspect tương ứng. Khi nhiều custom fragment cùng đóng góp một chữ ký phương thức, thứ tự khai báo fragment là một phần quan trọng của hợp đồng điều phối: fragment phù hợp được đặt trước sẽ được chọn trước.
+In Spring Data's composition mechanism, custom fragments take precedence over the base implementation and corresponding repository aspects. When multiple custom fragments contribute the same method signature, fragment declaration order is an important part of the dispatch contract: the matching fragment placed earlier is selected first.
 
-Bài học thuộc chương **Proxy và thành phần**, trình bày cách đọc thứ tự này, tạo ví dụ có thể quan sát và tránh nhầm lẫn giữa chọn implementation với chuỗi interceptor, truy vấn khai báo hoặc quy tắc default method của Java.
+This lesson belongs to the **Proxies and Components** chapter and explains how to read this ordering, construct observable examples, and avoid confusing implementation selection with interceptor chains, declared queries, or Java default method rules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt repository proxy, fragment, implementation base và interceptor bao quanh lời gọi.
-- Dự đoán kết quả khi hai fragment cùng có một phương thức.
-- Giải thích vì sao fragment có thể ghi đè một phương thức CRUD chuẩn.
-- Nhận ra việc chọn một fragment không có nghĩa mọi fragment đều được gọi.
-- Phân biệt trùng implementation của một fragment với trùng phương thức giữa hai fragment.
-- Thiết kế kiểm tra điều phối có ý nghĩa và giữ rõ các giới hạn theo module store.
+- Distinguish the repository proxy, fragments, the base implementation, and interceptors wrapping calls.
+- Predict the outcome when two fragments share a method.
+- Explain why a fragment can override a standard CRUD method.
+- Recognize that selecting a fragment does not mean every fragment gets called.
+- Distinguish multiple implementation candidates for a single fragment from method overlap between two fragments.
+- Design meaningful dispatch tests while keeping store module boundaries clear.
 
-## 2. Một repository không nhất thiết chỉ có một target đơn giản
+## 2. A Repository Does Not Necessarily Have Just One Simple Target
 
-Xét một repository được tạo từ các phần:
+Consider a repository built from these parts:
 
 ```text
 Repository interface
@@ -27,49 +27,49 @@ Repository interface
         v
 Repository proxy
         |
-        +-- xử lý lời gọi và các interceptor liên quan
+        +-- call handling and related interceptors
         |
         v
-Composition của các implementation
+Composition of implementations
         +-- custom fragment A
         +-- custom fragment B
-        +-- thành phần mở rộng của module, nếu có
-        +-- implementation base của store
+        +-- module extension components, if any
+        +-- store base implementation
 ```
 
-Implementation base cung cấp những thao tác chuẩn mà module hỗ trợ. Custom fragment bổ sung hoặc thay thế hành vi cho những phương thức nhất định. Thành phần mở rộng của module có thể cung cấp một nhóm khả năng khác, chẳng hạn executor truy vấn tương ứng khi được cấu hình.
+The base implementation supplies standard operations supported by the module. Custom fragments add or replace behavior for specific methods. Module extension components may supply another group of capabilities, such as a corresponding query executor when configured.
 
-Trong tài liệu Spring Data, có thể gặp thuật ngữ **repository aspect** cho những thành phần khả năng được đưa vào repository. Không nên mặc định thuật ngữ này có cùng vai trò với một Spring AOP advice ghi log hoặc đo thời gian.
+In Spring Data documentation, you may see the term **repository aspect** for capability components brought into a repository. Do not assume this term plays the exact same role as a Spring AOP advice that logs or measures duration.
 
-Cần tách hai câu hỏi:
+Separate two questions:
 
-1. Lời gọi được bao quanh bởi những xử lý nào, chẳng hạn giao dịch hoặc chuyển đổi exception?
-2. Implementation nào thực hiện phương thức mà repository đang điều phối?
+1. Which cross-cutting handlers wrap the call, such as transactions or exception translation?
+2. Which implementation executes the method the repository is dispatching?
 
-Một lời gọi có thể đi qua nhiều interceptor nhưng chỉ chọn một implementation fragment để thực thi phần thân phương thức đó.
+A single call may pass through multiple interceptors while selecting only one implementation fragment to execute that method's body.
 
-## 3. Quy tắc ưu tiên trong composition
+## 3. Precedence Rules in Composition
 
-Với một phương thức được nhận diện là implementation method và có các fragment tùy chỉnh phù hợp, có thể đọc thứ tự như sau:
+For a method recognized as an implementation method with matching custom fragments, the ordering can be read as follows:
 
-| Nhóm | Cách hiểu |
+| Group | Interpretation |
 | --- | --- |
-| Custom fragment | Có ưu tiên cao hơn implementation base và repository aspect tương ứng |
-| Nhiều custom fragment cùng phù hợp | Thứ tự khai báo fragment quyết định fragment được xét trước |
-| Thành phần do module cung cấp | Được phối hợp theo repository factory và composition của module |
-| Implementation base | Cung cấp hành vi chuẩn khi phương thức được định tuyến tới base và không bị custom fragment phù hợp ghi đè |
+| Custom fragment | Takes higher precedence than the base implementation and corresponding repository aspects |
+| Multiple matching custom fragments | Fragment declaration order determines which fragment is evaluated first |
+| Module-supplied components | Coordinated by the module's repository factory and composition |
+| Base implementation | Supplies standard behavior when the method routes to base and is not overridden by a matching custom fragment |
 
-Quy tắc quan trọng nhất cho mã ứng dụng là **custom fragment đứng trước có thể quyết định hành vi khi chữ ký trùng nhau**.
+The most important rule for application code is that **an earlier custom fragment can decide behavior when signatures overlap**.
 
-Đây không phải quy tắc sắp xếp toàn bộ bean trong container theo tên. Cũng không phải một cam kết rằng mọi interceptor, default method và query method đều nằm chung một danh sách có thể đọc bằng thứ tự `extends`.
+This is not a rule that sorts every bean in the container by name. Nor is it a guarantee that every interceptor, default method, and query method sits in a single list readable by `extends` order.
 
-Ví dụ chính trong bài dùng phương thức abstract được thực hiện bởi custom fragments. Điều đó giúp quan sát trực tiếp cơ chế composition.
+The main example in this lesson uses abstract methods implemented by custom fragments. That makes the composition mechanism directly observable.
 
-## 4. Ví dụ: hai fragment cùng có `describe`
+## 4. Example: Two Fragments Both Having `describe`
 
-Giả sử mô hình `Customer` được mapping cho MongoDB và repository dùng `MongoRepository`. Các kiểu public dưới đây đặt trong file riêng, cùng package `example.customer.repository`, trừ mô hình miền được import.
+Assume a `Customer` model is mapped for MongoDB and the repository uses `MongoRepository`. The public types below live in separate files in the same package `example.customer.repository`, except for the imported domain model.
 
-### 4.1. Fragment phục vụ mô tả hiển thị
+### 4.1. Fragment for Display Description
 
 ```java
 package example.customer.repository;
@@ -79,7 +79,7 @@ public interface DisplayDescription {
 }
 ```
 
-Implementation theo quy ước hậu tố `Impl` của fragment:
+Implementation following the fragment `Impl` suffix convention:
 
 ```java
 package example.customer.repository;
@@ -92,7 +92,7 @@ public class DisplayDescriptionImpl implements DisplayDescription {
 }
 ```
 
-### 4.2. Fragment phục vụ mô tả kiểm tra
+### 4.2. Fragment for Audit Description
 
 ```java
 package example.customer.repository;
@@ -115,9 +115,9 @@ public class AuditDescriptionImpl implements AuditDescription {
 }
 ```
 
-Hai phương thức có cùng tên, cùng kiểu tham số và cùng kiểu trả về. Java cho phép repository kế thừa các khai báo abstract tương thích như vậy.
+Both methods share the same name, parameter types, and return type. Java allows a repository to inherit such compatible abstract declarations.
 
-### 4.3. Repository khai báo fragment theo một thứ tự
+### 4.3. Repository Declaring Fragments in a Given Order
 
 ```java
 package example.customer.repository;
@@ -132,25 +132,25 @@ public interface CustomerRepository
 }
 ```
 
-Khi các implementation đã được phát hiện và composition được tạo đúng, lời gọi:
+When implementations are discovered and composition is properly built, the call:
 
 ```java
 String result = repository.describe("c-001");
 ```
 
-có kết quả mong đợi:
+has the expected result:
 
 ```text
 display:c-001
 ```
 
-`DisplayDescription` được khai báo trước `AuditDescription` trong nhóm custom fragment, nên implementation phù hợp của nó được chọn trước.
+`DisplayDescription` is declared before `AuditDescription` in the custom fragment group, so its matching implementation is chosen first.
 
-Việc `MongoRepository` xuất hiện trước trong dòng `extends` không có nghĩa base implementation được ưu tiên trước custom fragment. Cần đọc theo cơ chế composition của Spring Data, không chỉ như một danh sách mọi interface Java được ưu tiên từ trái sang phải.
+`MongoRepository` appearing first in the `extends` clause does not mean the base implementation takes priority over custom fragments. You must read it according to Spring Data's composition mechanism, not just as a flat left-to-right list of every Java interface.
 
-### 4.4. Đổi thứ tự hai fragment
+### 4.4. Swapping the Order of the Two Fragments
 
-Nếu thay phần khai báo của cùng repository bằng:
+If you replace the declaration of the same repository with:
 
 ```java
 public interface CustomerRepository
@@ -160,30 +160,30 @@ public interface CustomerRepository
 }
 ```
 
-thì kết quả mong đợi đổi thành:
+the expected result changes to:
 
 ```text
 audit:c-001
 ```
 
-Đây là phương án thay thế cho khai báo trước, không phải yêu cầu tạo thêm một repository cùng tên.
+This is an alternative to the previous declaration, not a request to create a second repository with the same name.
 
-Thay đổi thứ tự fragment có thể thay đổi hành vi runtime mà không làm lỗi biên dịch. Vì vậy, với chữ ký trùng có chủ đích, thứ tự kế thừa cần được xem như một quyết định thiết kế có ảnh hưởng.
+Changing fragment order can change runtime behavior without causing a compile error. Therefore, with intentional signature overlap, inheritance order should be treated as an impactful design decision.
 
-## 5. Điều kiện để ví dụ thực sự đi qua repository proxy
+## 5. Conditions for the Example to Actually Go Through the Repository Proxy
 
-Việc tự tạo `new DisplayDescriptionImpl()` rồi gọi `describe` chỉ kiểm tra implementation đó. Nó không kiểm tra Spring Data đã phát hiện và sắp xếp fragment như thế nào.
+Instantiating `new DisplayDescriptionImpl()` yourself and calling `describe` only tests that implementation. It does not test how Spring Data discovers and orders fragments.
 
-Để quan sát composition trong một ứng dụng thực hành cần:
+To observe composition in a practical application, you need:
 
-- Store module và bộ dependency tương thích.
-- Domain được mapping phù hợp.
-- Repository scanning được kích hoạt cho package repository.
-- Fragment implementation được nhận diện theo quy ước hoặc cấu hình tương ứng.
-- Hạ tầng store cần thiết để tạo repository.
-- Lời gọi đi qua bean repository do Spring Data cung cấp.
+- The store module and compatible dependency set.
+- Properly mapped domain model.
+- Repository scanning enabled for the repository package.
+- Fragment implementations detected via the corresponding convention or configuration.
+- Store infrastructure needed to create the repository.
+- Calls routed through the repository bean provided by Spring Data.
 
-Một mô hình MongoDB tối thiểu để minh họa metadata:
+A minimal MongoDB model to illustrate metadata:
 
 ```java
 package example.customer.model;
@@ -211,7 +211,7 @@ public class Customer {
 }
 ```
 
-Một cấu hình kích hoạt có thể là:
+An enabling configuration could be:
 
 ```java
 import example.customer.repository.CustomerRepository;
@@ -224,62 +224,62 @@ public class CustomerRepositoriesConfiguration {
 }
 ```
 
-Cấu hình giả định template/client MongoDB phù hợp đã có và lớp cấu hình được context nạp. Phương thức `describe` trong ví dụ trả chuỗi để quan sát điều phối; nó không thực hiện thao tác đọc/ghi document.
+The configuration assumes an appropriate MongoDB template/client is already present and the configuration class is loaded by the context. The `describe` method in the example returns a string to observe dispatch; it performs no document read/write operations.
 
-Nếu dự án đổi hậu tố tìm implementation hoặc đăng ký implementation tường minh, cần bảo đảm các fragment được ghép đúng trước khi phân tích thứ tự gọi.
+If a project changes the implementation lookup suffix or registers implementations explicitly, ensure the fragments are composed properly before analyzing call order.
 
-## 6. Chọn một implementation không có nghĩa gọi cả hai
+## 6. Selecting One Implementation Does Not Mean Calling Both
 
-Ở khai báo `DisplayDescription` trước, luồng khái quát là:
+With `DisplayDescription` declared first, the conceptual flow is:
 
 ```text
 repository.describe("c-001")
-        -> tìm implementation phù hợp theo composition
-        -> chọn DisplayDescriptionImpl.describe
-        -> trả "display:c-001"
+        -> finds matching implementation via composition
+        -> selects DisplayDescriptionImpl.describe
+        -> returns "display:c-001"
 ```
 
-Không mặc định có luồng:
+There is no default flow like:
 
 ```text
 DisplayDescriptionImpl.describe
         -> AuditDescriptionImpl.describe
-        -> ghép hai kết quả
+        -> merges both results
 ```
 
-Fragment thứ hai không tự được gọi để bổ sung tác dụng phụ hoặc kết quả cho cùng một lời gọi.
+The second fragment is not automatically invoked to add side effects or results to the same call.
 
-Điều này quan trọng khi tên fragment tạo cảm giác nó là một bước bắt buộc. Nếu một fragment thực hiện kiểm tra hoặc ghi audit mà nằm sau một fragment khác có cùng chữ ký, không thể dựa vào việc nó được khai báo trong repository để kết luận bước đó luôn chạy.
+This matters when a fragment's name makes it feel like a mandatory step. If a fragment performs validation or audit logging and sits after another fragment with the same signature, you cannot rely on its declaration in the repository to conclude that step always runs.
 
-Nếu nghiệp vụ cần cả mô tả hiển thị và ghi nhận kiểm tra, có thể:
+If the business requirement needs both a display description and audit logging, you can:
 
-- Dùng hai phương thức có tên rõ vai trò, chẳng hạn `describeForDisplay` và `describeForAudit`.
-- Viết service điều phối hai thao tác.
-- Viết một implementation kết hợp có dependency tới các thành phần riêng và gọi chúng tường minh.
-- Dùng advice phù hợp nếu nhu cầu thật sự là hành vi bao quanh lời gọi, với cấu hình và phạm vi rõ ràng.
+- Use two methods with clear role names, such as `describeForDisplay` and `describeForAudit`.
+- Write a service that coordinates both operations.
+- Write a combined implementation with dependencies on the separate components and invoke them explicitly.
+- Use appropriate advice if the requirement is genuinely cross-cutting behavior wrapping calls, with clear configuration and scope.
 
-Chọn giải pháp theo ý nghĩa hành vi, không theo mong muốn tận dụng một xung đột chữ ký.
+Choose a solution based on behavioral semantics, not out of a desire to exploit a signature conflict.
 
-## 7. Không có fallback tự động khi fragment đã được chọn
+## 7. No Automatic Fallback Once a Fragment Is Selected
 
-Một số suy luận dễ sai:
+Some common misconceptions:
 
-| Hành vi của fragment được chọn | Điều không được mặc định |
+| Behavior of selected fragment | What must NOT be assumed |
 | --- | --- |
-| Trả `null` | Proxy sẽ thử fragment tiếp theo |
-| Ném `UnsupportedOperationException` | Proxy sẽ chuyển sang base implementation |
-| Ném lỗi truy cập dữ liệu | Một fragment khác tự thực hiện lại thao tác |
-| Chỉ ghi log rồi trả về | Phần thân base method vẫn sẽ chạy sau đó |
+| Returns `null` | The proxy will try the next fragment |
+| Throws `UnsupportedOperationException` | The proxy will fall back to the base implementation |
+| Throws a data access error | Another fragment automatically retries the operation |
+| Only logs and returns | The base method body will still run afterward |
 
-Khi một implementation phù hợp đã được chọn và thực thi, kết quả hoặc exception của đường thực thi đó được xử lý theo cơ chế repository/proxy. Composition không tự hiểu `null` là “tôi không xử lý được, mời thử thành phần kế tiếp”.
+Once a matching implementation is selected and executed, the result or exception of that execution path is handled by the repository/proxy mechanism. Composition does not interpret `null` as "I could not handle this, please try the next component".
 
-Nếu cần fallback, phải định nghĩa điều kiện và triển khai nó tường minh. Khi fallback có thao tác ghi, còn cần xem một phần công việc đã xảy ra hay chưa để tránh thực hiện lặp ngoài ý muốn.
+If fallback is needed, you must define the condition and implement it explicitly. When a fallback involves write operations, you must also check whether part of the work already occurred to avoid unintended duplicate execution.
 
-Tương tự, không coi thứ tự fragment là một cơ chế thử lại khi lỗi. Retry và lựa chọn implementation là hai quyết định khác nhau.
+Likewise, do not treat fragment order as a retry-on-error mechanism. Retry and implementation selection are two distinct decisions.
 
-## 8. Custom fragment có thể ghi đè phương thức CRUD chuẩn
+## 8. Custom Fragments Can Override Standard CRUD Methods
 
-Một nhu cầu phổ biến là thêm quy tắc quanh thao tác `save`. Fragment có thể khai báo chữ ký tương ứng:
+A common need is adding rules around `save`. A fragment can declare the corresponding signature:
 
 ```java
 public interface CustomizedSave<T> {
@@ -287,7 +287,7 @@ public interface CustomizedSave<T> {
 }
 ```
 
-Repository lựa chọn fragment:
+The repository selects the fragment:
 
 ```java
 import org.springframework.data.mongodb.repository.MongoRepository;
@@ -298,42 +298,42 @@ public interface CustomerRepository
 }
 ```
 
-Trong phương án này cần có implementation của `CustomizedSave` được ghép đúng. Chữ ký `save` phù hợp cho phép custom fragment được ưu tiên hơn phương thức base tương ứng.
+In this approach, an implementation of `CustomizedSave` must be composed properly. The matching `save` signature lets the custom fragment take precedence over the corresponding base method.
 
-Đoạn khai báo chỉ thể hiện hợp đồng và cơ chế ghi đè. Nó chưa cung cấp thuật toán lưu dữ liệu. Implementation phải thực hiện kiểm tra, thao tác persistence và trả kết quả phù hợp với mục tiêu của ứng dụng.
+The declaration snippet only shows the contract and override mechanism. It does not yet provide a data-saving algorithm. The implementation must perform validation, persistence operations, and return results fitting the application's goals.
 
-### 8.1. Khớp phương thức là vấn đề chữ ký, không chỉ tên
+### 8.1. Method Matching Is About Signatures, Not Just Names
 
-Cần đối chiếu:
+You must match:
 
-- Tên phương thức.
-- Danh sách và kiểu tham số.
-- Generic và cách phương thức được ánh xạ trên domain cụ thể.
-- Kiểu trả về tương thích theo quy tắc Java và API repository.
+- Method name.
+- Parameter list and types.
+- Generics and how the method maps onto the concrete domain type.
+- Compatible return type per Java rules and the repository API.
 
-Không đổi thành `save(Object value)` hoặc một phương thức gần giống rồi mặc định nó ghi đè đúng thao tác mà bên gọi dùng. Với generic, cần đặc biệt chú ý erasure, bridge method và chữ ký hợp đồng gốc.
+Do not change it to `save(Object value)` or a similar-looking method and assume it overrides the exact operation callers invoke. With generics, pay close attention to erasure, bridge methods, and the original contract signature.
 
-Dùng `@Override` ở implementation để trình biên dịch hỗ trợ kiểm tra phần implementation. Sau đó vẫn cần xác nhận composition của repository bằng một lời gọi thực tế.
+Use `@Override` in the implementation so the compiler helps verify contract implementation. Afterward, still confirm repository composition with a real invocation.
 
-### 8.2. Ghi đè nghĩa là chịu trách nhiệm về semantics
+### 8.2. Overriding Means Taking Responsibility for Semantics
 
-Nếu custom implementation thay đường lưu, cần đánh giá:
+If a custom implementation replaces the save path, evaluate:
 
-- Cách xác định thực thể mới hoặc đã tồn tại.
-- ID, version và kết quả trả về sau lưu.
-- Callback, auditing và converter liên quan.
-- Giao dịch và cơ chế kiểm soát cập nhật cạnh tranh.
-- Cách xử lý lỗi.
+- How new versus existing entities are distinguished.
+- ID, version, and the returned post-save object.
+- Related callbacks, auditing, and converters.
+- Transactions and optimistic/concurrent update control.
+- Error handling.
 
-Một implementation gọi trực tiếp API store có thể có khác biệt so với base repository. Không nên tự coi nó là bản sao tương đương của mọi hành vi base nếu chưa xác định rõ đường thực thi.
+An implementation calling store APIs directly may behave differently from the base repository. Do not assume it is an identical copy of every base behavior without explicitly verifying the execution path.
 
-Việc ghi đè `save` cũng không mặc định ghi đè `saveAll`, các thao tác cập nhật đặc thù hoặc mọi đường ghi khác. Nếu quy tắc phải áp dụng cho toàn bộ dữ liệu, hãy liệt kê các đường ghi cần được bao phủ.
+Overriding `save` also does not automatically override `saveAll`, specialized update operations, or every other write path. If a rule must apply to all data, list every write path that must be covered.
 
-## 9. Tránh gọi lại cùng proxy để tìm “base method”
+## 9. Avoid Calling Back Into the Same Proxy to Reach the "Base Method"
 
-Giả sử custom fragment xử lý `save` và lại gọi `repository.save(entity)` trên chính bean repository được inject vào nó.
+Suppose a custom fragment handles `save` and calls `repository.save(entity)` on the very same repository bean injected into it.
 
-Luồng có thể trở thành:
+The flow can become:
 
 ```text
 repository.save
@@ -343,210 +343,210 @@ repository.save
                 -> ...
 ```
 
-Đây là quay lại cùng cơ chế điều phối, không phải cách yêu cầu “gọi phần base tiếp theo”. Hậu quả có thể là đệ quy, vấn đề tạo bean hoặc hành vi không mong muốn.
+That re-enters the same dispatch mechanism rather than requesting "call the next base part". The consequences can be recursion, bean creation issues, or unintended behavior.
 
-Nếu cần ủy quyền, hãy dùng dependency có trách nhiệm rõ ràng, chẳng hạn một thành phần persistence riêng hoặc API thao tác store phù hợp. Với JPA có thể liên quan `EntityManager`; với MongoDB có thể liên quan `MongoOperations`. Semantics và giao dịch phải được thiết kế theo store.
+If delegation is needed, use a dependency with clear responsibility, such as a separate persistence component or an appropriate store operation API. With JPA this may involve `EntityManager`; with MongoDB this may involve `MongoOperations`. Semantics and transactions must be designed per store.
 
-Nếu nhu cầu là thay hành vi base cho nhiều repository, có thể cần cơ chế custom repository base class thay vì lắp một chuỗi fragment giả làm cơ chế `super`.
+If the need is to change base behavior across multiple repositories, a custom repository base class mechanism may be preferable to wiring a chain of fragments to mimic `super`.
 
-Cách mở rộng cụ thể phụ thuộc module. Không có một lời gọi “fragment tiếp theo” phổ quát mà chỉ cần gọi lại repository interface là đạt được.
+The exact extension approach depends on the module. There is no universal "next fragment" call achieved merely by calling back into the repository interface.
 
-## 10. Repository aspect khác với interceptor bao quanh lời gọi
+## 10. Repository Aspects Differ from Call-Wrapping Interceptors
 
-Một module có thể cung cấp thành phần thực hiện một nhóm phương thức mở rộng. Trong composition, custom implementation có ưu tiên cao hơn các repository aspect tương ứng, theo cơ chế Spring Data hỗ trợ.
+A module can supply a component implementing a group of extension methods. In composition, custom implementations take higher precedence than corresponding repository aspects, per the mechanism supported by Spring Data.
 
-Trong khi đó, advice giao dịch, exception translation hoặc tracing có thể bao quanh quá trình gọi. Chúng không phải mặc định là các ứng viên thay nhau trả kết quả cho cùng một method trong danh sách fragment.
+Meanwhile, transaction advice, exception translation, or tracing can wrap the invocation. They are not by default competing candidates taking turns returning results for the same method in the fragment list.
 
 ```text
-Advice/interceptor bao quanh lời gọi
-    -> điều phối phương thức
-        -> implementation được chọn
-    <- kết quả hoặc exception
-<- xử lý sau lời gọi nếu cơ chế advice áp dụng
+Advice/interceptor wrapping the call
+    -> method dispatch
+        -> selected implementation
+    <- result or exception
+<- post-call processing if advice mechanism applies
 ```
 
-Do đó:
+Therefore:
 
-- Fragment được chọn không làm mọi interceptor khác tự biến mất.
-- Advice chạy trước không đồng nghĩa implementation fragment của nó có ưu tiên cao hơn.
-- `@Order` trên một thành phần AOP không mặc định thay đổi thứ tự custom fragment theo khai báo repository.
-- Thay đổi fragment cần được kiểm tra cùng cấu hình giao dịch và tài nguyên thực tế khi hành vi có ghi dữ liệu.
+- A selected fragment does not make all other interceptors disappear.
+- An advice running first does not mean its fragment implementation has higher precedence.
+- `@Order` on an AOP component does not automatically alter custom fragment order from the repository declaration.
+- Changes to fragments must be tested alongside actual transaction configuration and resources when the behavior writes data.
 
-Cần xem đúng cơ chế đang được cấu hình trước khi áp dụng một quy tắc thứ tự.
+Inspect the actual configured mechanism before applying any ordering rule.
 
-## 11. Default method và query method có đường xử lý riêng
+## 11. Default Methods and Query Methods Have Separate Handling Paths
 
-### 11.1. Default method trước hết chịu quy tắc Java
+### 11.1. Default Methods Are Subject to Java Rules First
 
-Nếu hai interface không liên quan cung cấp cùng một default method xung đột, Java thường yêu cầu interface hoặc lớp kế thừa giải quyết xung đột bằng một khai báo phù hợp.
+If two unrelated interfaces provide conflicting default methods, Java generally requires the inheriting interface or class to resolve the conflict with an appropriate declaration.
 
-Không thể chờ Spring Data dùng thứ tự fragment để sửa một quan hệ kế thừa mà mã Java chưa biên dịch được.
+You cannot expect Spring Data to use fragment order to fix an inheritance relationship whose Java code does not even compile.
 
-Trong repository proxy, default method có cơ chế xử lý riêng. Không nên coi phần thân default method như một custom fragment implementation được tự xếp theo cùng quy tắc của ví dụ `describe`.
+In a repository proxy, default methods have their own handling mechanism. Do not treat a default method body as a custom fragment implementation automatically ordered by the same rule as the `describe` example.
 
-Nếu muốn hành vi được thay thế qua fragment, một abstract method cùng fragment implementation rõ ràng thường dễ suy luận hơn việc pha trộn nhiều default body và implementation trùng chữ ký.
+If you want behavior to be replaceable via fragments, an abstract method paired with an explicit fragment implementation is usually easier to reason about than mixing multiple default bodies and overlapping implementations.
 
-### 11.2. Derived query và annotation query cần được phân loại đúng
+### 11.2. Derived Queries and Annotated Queries Must Be Classified Properly
 
-Một phương thức chưa có implementation có thể được module xem là query method và xử lý bằng derived query hoặc truy vấn khai báo.
+A method without an implementation can be treated by the module as a query method and handled via a derived query or declared query.
 
-Khi có custom implementation phù hợp, phương thức có thể thuộc đường implementation composition. Nhưng các annotation truy vấn tường minh và metadata của module cũng tham gia việc phân loại và thực thi.
+When a matching custom implementation exists, the method may follow the implementation composition path. Yet explicit query annotations and module metadata also participate in classification and execution.
 
-Không dùng bảng ưu tiên fragment để kết luận mọi phương thức có `@Query` hoặc mọi default method đều luôn bị fragment thay thế. Với trường hợp kết hợp như vậy, phải đối chiếu cơ chế của module và bộ phiên bản đang dùng.
+Do not use the fragment precedence table to conclude every method with `@Query` or every default method is always replaced by a fragment. For such combined cases, check the mechanism of the specific module and version line in use.
 
-Một thiết kế dễ kiểm tra nên chọn rõ: phương thức này do custom implementation chịu trách nhiệm, hay do cơ chế truy vấn chịu trách nhiệm. Tránh gán nhiều ý định điều phối chồng lên cùng một chữ ký khi không có nhu cầu cụ thể.
+An easily testable design chooses clearly: is this method owned by a custom implementation, or by the query mechanism? Avoid assigning multiple overlapping dispatch intents to the same signature without a specific need.
 
-## 12. Hai loại mơ hồ cần xử lý khác nhau
+## 12. Two Kinds of Ambiguity That Require Different Fixes
 
-### 12.1. Hai fragment khác nhau cùng đóng góp phương thức
+### 12.1. Two Different Fragments Contribute the Same Method
 
-Ví dụ `DisplayDescription` và `AuditDescription` đều có `describe(String)`. Đây là vấn đề thứ tự composition giữa hai fragment đã được xác định.
+For example, `DisplayDescription` and `AuditDescription` both have `describe(String)`. This is a composition ordering question between two identified fragments.
 
-Trong phạm vi đó, thứ tự khai báo custom fragment là căn cứ để dự đoán implementation được chọn.
+Within that scope, custom fragment declaration order is the basis for predicting the selected implementation.
 
-### 12.2. Một fragment có nhiều implementation candidate
+### 12.2. One Fragment Has Multiple Implementation Candidates
 
-Ví dụ chỉ có một interface `DisplayDescription`, nhưng có nhiều lớp hoặc bean khiến cơ chế tìm implementation không xác định được candidate mong muốn.
+For example, there is only one interface `DisplayDescription`, yet multiple classes or beans prevent the implementation lookup mechanism from uniquely determining the desired candidate.
 
-Đây là bài toán **phát hiện và gắn implementation cho một fragment**. Cần xem quy ước tên, phạm vi tìm kiếm, bean name và cấu hình đăng ký mà module hỗ trợ.
+This is a problem of **discovering and binding an implementation for a single fragment**. Check naming conventions, scan scope, bean names, and registration configuration supported by the module.
 
-Đổi vị trí `DisplayDescription` trong `extends` không tự nói Spring phải chọn lớp nào trong nhiều implementation của chính nó.
+Changing `DisplayDescription`'s position in `extends` does not tell Spring which of its own multiple implementation classes to pick.
 
-| Câu hỏi | Cơ chế cần xem |
+| Question | Mechanism to inspect |
 | --- | --- |
-| Fragment A dùng implementation nào? | Discovery và đăng ký implementation |
-| Fragment A hay B xử lý method trùng? | Thứ tự composition của fragment |
-| Service nhận repository bean nào? | Injection, qualifier hoặc lựa chọn bean |
-| Advice nào bao quanh lời gọi? | Cấu hình AOP và thứ tự interceptor tương ứng |
+| Which implementation does Fragment A use? | Implementation discovery and registration |
+| Does Fragment A or B handle an overlapping method? | Fragment composition ordering |
+| Which repository bean does a service receive? | Injection, qualifiers, or bean selection |
+| Which advice wraps the call? | AOP configuration and corresponding interceptor ordering |
 
-Phân biệt các câu hỏi này giúp tránh dùng `@Primary` hoặc đổi tên bean để giải một vấn đề thực ra nằm ở thứ tự fragment.
+Distinguishing these questions keeps you from using `@Primary` or renaming beans to solve what is actually a fragment ordering problem.
 
-## 13. Kiểm tra thứ tự điều phối bằng kết quả quan sát được
+## 13. Verifying Dispatch Order with Observable Results
 
-Với ví dụ `describe`, một kiểm tra có ý nghĩa cần lấy bean repository thật và xác nhận kết quả:
+For the `describe` example, a meaningful test obtains the real repository bean and asserts the result:
 
 ```java
 assertEquals("display:c-001", repository.describe("c-001"));
 ```
 
-Lời khẳng định này giả định cấu hình dùng thứ tự `DisplayDescription`, rồi `AuditDescription`. Nếu thiết kế cố ý đổi thứ tự, kỳ vọng phải đổi theo hợp đồng mới.
+This assertion assumes the configuration uses the order `DisplayDescription`, then `AuditDescription`. If the design intentionally swaps the order, the expectation must change to match the new contract.
 
-Nếu cần chứng minh fragment thứ hai không được gọi, có thể cung cấp một cơ chế ghi nhận lời gọi trong fixture kiểm thử, chẳng hạn một recorder được inject. Tránh suy ra từ việc kết quả đúng rằng mọi tác dụng phụ không mong muốn đều chắc chắn vắng mặt.
+If you need to prove the second fragment was not invoked, you can supply a call recorder in the test fixture, such as an injected recorder. Avoid inferring from a correct return value that all unintended side effects are guaranteed absent.
 
-Những tình huống nên cân nhắc theo nhu cầu:
+Scenarios to consider as needed:
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Result to verify |
 | --- | --- |
-| Hai custom fragment trùng method | Implementation được chọn đúng thứ tự đã thiết kế |
-| Fragment đứng trước ném lỗi | Không tự chạy fallback sang fragment sau ngoài hợp đồng |
-| Custom fragment ghi đè `save` | Đường tùy chỉnh thực sự được gọi và semantics ghi đúng |
-| Method thuộc base không bị ghi đè | Hành vi chuẩn vẫn hoạt động phù hợp |
-| Có nhiều implementation candidate | Cấu hình chọn đúng implementation hoặc báo mơ hồ rõ ràng |
-| Có advice hoặc giao dịch liên quan | Hành vi bao quanh và ranh giới tài nguyên vẫn đáp ứng yêu cầu |
+| Two custom fragments share a method | Implementation is selected in the designed order |
+| Preceding fragment throws an error | Does not automatically fall back to the next fragment outside the contract |
+| Custom fragment overrides `save` | Custom path is actually invoked and write semantics are correct |
+| Base method is not overridden | Standard behavior still works properly |
+| Multiple implementation candidates exist | Configuration selects the right implementation or reports ambiguity clearly |
+| Related advice or transactions exist | Wrapping behavior and resource boundaries still meet requirements |
 
-Không chỉ kiểm tra tên lớp proxy hoặc số interface mà proxy triển khai. Những thông tin đó chưa cho biết implementation nào thực hiện lời gọi.
+Do not check only the proxy class name or the number of interfaces the proxy implements. Those details do not reveal which implementation executes the call.
 
-Tương tự, unit test tạo trực tiếp một fragment chỉ xác nhận logic của fragment đó. Nó không thay thế kiểm tra cấu hình composition.
+Similarly, a unit test instantiating a fragment directly only verifies that fragment's logic. It does not replace testing the composition configuration.
 
-## 14. Quy trình chẩn đoán lời gọi đi nhầm thành phần
+## 14. Diagnostic Procedure for Calls Reaching the Wrong Component
 
-### Bước 1: Xác định phương thức bên gọi thực sự sử dụng
+### Step 1: Identify the Exact Method the Caller Invokes
 
-Ghi tên, kiểu tham số, generic và kiểu interface mà nơi gọi nhìn thấy. Phân biệt overload với một method thật sự trùng chữ ký.
+Record the name, parameter types, generics, and interface type visible at the call site. Distinguish overloads from truly matching signatures.
 
-### Bước 2: Liệt kê các thành phần có implementation phù hợp
+### Step 2: List Components with Matching Implementations
 
-Bao gồm custom fragment, base implementation và thành phần mở rộng của module liên quan. Kiểm tra default method hoặc annotation query nếu chúng có mặt.
+Include custom fragments, the base implementation, and related module extension components. Check default methods or query annotations if present.
 
-### Bước 3: Kiểm tra discovery trước khi kiểm tra thứ tự
+### Step 3: Check Discovery Before Checking Order
 
-Xác nhận mỗi fragment đã gắn đúng implementation. Một lớp có tên gần giống nhưng không được ghép vào repository sẽ không tham gia điều phối.
+Verify each fragment is bound to the intended implementation. A class with a similar name that was not composed into the repository will not participate in dispatch.
 
-### Bước 4: Đọc thứ tự khai báo custom fragment
+### Step 4: Read the Custom Fragment Declaration Order
 
-Nếu nhiều fragment cùng phù hợp, xác định fragment nào đứng trước. Xem việc đổi thứ tự có phải thay đổi hành vi có chủ đích không.
+If multiple fragments match, determine which fragment comes first. Check whether changing the order would be an intentional behavioral change.
 
-### Bước 5: Kiểm tra các đường ủy quyền
+### Step 5: Inspect Delegation Paths
 
-Tìm lời gọi quay lại chính repository proxy, fallback được giả định hoặc việc một fragment chỉ ghi log nhưng không thật sự gọi thành phần tiếp theo.
+Look for calls looping back into the same repository proxy, assumed fallbacks, or fragments that only log without actually invoking the next component.
 
-### Bước 6: Kiểm tra kết quả và tác dụng phụ
+### Step 6: Inspect Results and Side Effects
 
-Quan sát kết quả, exception và những thao tác dữ liệu cần thiết. Với ghi dữ liệu, kiểm tra cả giao dịch, version, auditing hoặc callback nếu nghiệp vụ phụ thuộc vào chúng.
+Observe return values, exceptions, and required data operations. For writes, also inspect transactions, versioning, auditing, or callbacks if business logic depends on them.
 
-## 15. Thiết kế để thứ tự có ý nghĩa rõ ràng
+## 15. Designing So Order Has Clear Meaning
 
-Không phải mọi xung đột cần bị loại bỏ. Ghi đè `save` có chủ đích là một ví dụ hợp lệ. Điều cần tránh là xung đột vô tình mang hai ý nghĩa nghiệp vụ khác nhau.
+Not every conflict needs to be eliminated. Intentionally overriding `save` is a valid example. What to avoid is accidental conflict carrying two different business meanings.
 
-Một số lựa chọn:
+Some options:
 
-| Nhu cầu | Thiết kế nên cân nhắc |
+| Need | Design to consider |
 | --- | --- |
-| Thay một thao tác base | Custom fragment có chữ ký phù hợp và implementation đầy đủ |
-| Hai thao tác có ý nghĩa khác nhau | Hai tên method rõ vai trò |
-| Cần chạy nhiều bước theo thứ tự | Service hoặc implementation điều phối tường minh |
-| Cần ghi log/đo thời gian bao quanh | Advice phù hợp với phạm vi và quy tắc rõ ràng |
-| Cần thay base cho nhiều repository | Cơ chế repository base class của module |
-| Chỉ muốn tái sử dụng một vài tiện ích | Thành phần dùng chung được gọi trực tiếp khi phù hợp |
+| Replace a base operation | Custom fragment with matching signature and complete implementation |
+| Two operations with distinct meanings | Two method names with clear roles |
+| Need multiple steps to run in sequence | Service or explicit coordinating implementation |
+| Need wrapping logging/timing | Appropriate advice with clear scope and rules |
+| Need to replace base across many repositories | Module's repository base class mechanism |
+| Only want to reuse a few utilities | Shared component invoked directly where appropriate |
 
-Nếu duy trì chữ ký trùng giữa nhiều fragment, nên ghi rõ lý do ưu tiên và bảo vệ hành vi đó bằng kiểm tra có ý nghĩa. Việc sắp xếp lại một danh sách interface để “đẹp hơn” có thể làm đổi implementation được chọn.
+If you maintain overlapping signatures across multiple fragments, document the reason for precedence and protect that behavior with meaningful tests. Reordering an interface list to make it "look neater" can change which implementation gets selected.
 
-## 16. Tình huống thực hành
+## 16. Practice Scenario
 
-Một repository có `ValidationSave`, `AuditSave` và base CRUD cùng cung cấp `save`. Nhóm kỳ vọng lần lượt kiểm tra, ghi audit rồi lưu dữ liệu chỉ nhờ khai báo cả hai custom fragment.
+A repository has `ValidationSave`, `AuditSave`, and base CRUD all providing `save`. The team expects validation, audit logging, and then saving data to run in sequence merely by declaring both custom fragments.
 
-Theo cơ chế chọn implementation, kỳ vọng này không tự đúng. Fragment phù hợp được ưu tiên có thể xử lý toàn bộ lời gọi, còn fragment sau không được gọi cho cùng method.
+Under implementation selection mechanics, this expectation does not hold automatically. The higher-precedence matching fragment may handle the entire call, while the subsequent fragment is never called for that same method.
 
-Thiết kế cần làm rõ:
+The design must clarify:
 
-1. Bước kiểm tra phải diễn ra trước thao tác nào?
-2. Audit phản ánh ý định ghi, ghi thành công hay giao dịch đã hoàn tất?
-3. Ai thực hiện thao tác persistence thật?
-4. Khi có lỗi, phần nào được rollback hoặc cần xử lý riêng?
-5. Nếu có đường `saveAll` hoặc cập nhật trực tiếp, các quy tắc có còn được áp dụng không?
+1. Which operation must validation precede?
+2. Does auditing reflect write intent, a successful write, or a completed transaction?
+3. Who performs the actual persistence operation?
+4. On error, what gets rolled back or needs separate handling?
+5. If `saveAll` or direct update paths exist, are the rules still enforced?
 
-Có thể đặt các bước trong một implementation điều phối hoặc service thích hợp, dùng các thành phần kiểm tra và audit riêng. Khi đó thứ tự được thể hiện bằng lời gọi tường minh, thay vì phụ thuộc một giả định rằng mọi fragment trùng method sẽ tự chạy nối tiếp.
+You can place the steps in a coordinating implementation or an appropriate service using separate validation and audit components. Then order is expressed via explicit calls, rather than relying on an assumption that all fragments sharing a method automatically chain together.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-### Câu 1
+### Question 1
 
-Hai custom fragment cùng có method abstract `describe(String)`. Fragment A được khai báo trước B. Cả hai có được tự gọi cho một lời gọi repository không?
+Two custom fragments both declare abstract method `describe(String)`. Fragment A is declared before B. Are both automatically called for a single repository invocation?
 
-**Gợi ý trả lời:** Không. Trong composition phù hợp, implementation của fragment được ưu tiên được chọn; thứ tự không tự tạo một pipeline gọi cả A và B.
+**Suggested answer:** No. In a matching composition, the prioritized fragment's implementation is selected; ordering does not automatically build a pipeline calling both A and B.
 
-### Câu 2
+### Question 2
 
-Fragment được chọn trả `null`. Spring Data có mặc định thử fragment tiếp theo không?
+The selected fragment returns `null`. Does Spring Data try the next fragment by default?
 
-**Gợi ý trả lời:** Không. `null` là kết quả của implementation đó, không phải tín hiệu fallback phổ quát.
+**Suggested answer:** No. `null` is that implementation's return value, not a universal fallback signal.
 
-### Câu 3
+### Question 3
 
-Vì sao custom fragment gọi lại `repository.save` không phải cách gọi base `save`?
+Why is calling `repository.save` from a custom fragment not the way to invoke base `save`?
 
-**Gợi ý trả lời:** Lời gọi quay lại cùng proxy và có thể được điều phối tới chính fragment đó, gây đệ quy. Cần một đường ủy quyền được thiết kế rõ ràng.
+**Suggested answer:** The call re-enters the same proxy and may be dispatched back to that very fragment, causing recursion. An explicitly designed delegation path is needed.
 
-### Câu 4
+### Question 4
 
-`@Order` trên một advice có tự thay thứ tự custom fragment trong repository không?
+Does `@Order` on an advice automatically change custom fragment order in a repository?
 
-**Gợi ý trả lời:** Không. Thứ tự advice và thứ tự implementation composition là hai cơ chế khác nhau.
+**Suggested answer:** No. Advice ordering and implementation composition ordering are two separate mechanisms.
 
-### Câu 5
+### Question 5
 
-Một fragment có hai implementation candidate. Đổi thứ tự fragment trong `extends` có giải quyết được việc chọn implementation không?
+A single fragment has two implementation candidates. Does changing the fragment's position in `extends` resolve which implementation is selected?
 
-**Gợi ý trả lời:** Không. Cần sửa discovery hoặc đăng ký implementation cho fragment đó trước; sau đó mới xét thứ tự giữa các fragment.
+**Suggested answer:** No. Fix discovery or implementation registration for that fragment first; only then consider ordering across fragments.
 
-### Câu 6
+### Question 6
 
-Một default method xung đột khiến Java không biên dịch. Có thể chờ repository proxy chọn theo thứ tự fragment không?
+A default method conflict prevents Java from compiling. Can you wait for the repository proxy to pick by fragment order?
 
-**Gợi ý trả lời:** Không. Phải giải quyết quy tắc kế thừa default method của Java trước khi có proxy runtime.
+**Suggested answer:** No. You must satisfy Java's default method inheritance rules before any runtime proxy can exist.
 
-### Câu 7
+### Question 7
 
-Ghi đè `save` có đủ chứng minh mọi đường ghi đều đã được kiểm tra và auditing giống nhau không?
+Is overriding `save` enough to prove all write paths are validated and audited identically?
 
-**Gợi ý trả lời:** Chưa đủ. Phải xác định những đường ghi khác và semantics của implementation được chọn, bao gồm callback, giao dịch và cơ chế của store.
+**Suggested answer:** Not enough. You must identify other write paths and the semantics of the selected implementation, including callbacks, transactions, and store mechanisms.

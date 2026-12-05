@@ -1,24 +1,24 @@
-# Khai báo bean KeyValueAdapter và KeyValueOperations
+# Declaring KeyValueAdapter and KeyValueOperations Beans
 
-Để sử dụng Spring Data KeyValue trong ứng dụng Spring, cần có một adapter thực hiện thao tác lưu trữ và một đối tượng cung cấp API thao tác key–value cho phần còn lại của ứng dụng. `KeyValueAdapter` đảm nhiệm kết nối với kho lưu trữ cụ thể; `KeyValueTemplate` triển khai `KeyValueOperations` và điều phối các thao tác thông qua adapter đó.
+To use Spring Data KeyValue in a Spring application, you need an adapter that performs storage operations and an object that provides the key–value operations API to the rest of the application. `KeyValueAdapter` handles connecting to the concrete data store; `KeyValueTemplate` implements `KeyValueOperations` and coordinates operations through that adapter.
 
-Với kho Map trong bộ nhớ, có thể khai báo `MapKeyValueAdapter` làm bean `KeyValueAdapter`, sau đó tạo `KeyValueTemplate` và công bố nó dưới kiểu `KeyValueOperations`. Cấu hình này cho phép service tiêm interface operations, còn hạ tầng repository có thể dùng cùng template để thao tác với entity.
+With an in-memory Map store, you can declare `MapKeyValueAdapter` as the `KeyValueAdapter` bean, then create a `KeyValueTemplate` and expose it as `KeyValueOperations`. This configuration allows services to inject the operations interface, while the repository infrastructure can use the same template to operate on entities.
 
-## Vai trò của từng bean
+## Role of Each Bean
 
-| Bean hoặc abstraction | Vai trò |
+| Bean or Abstraction | Role |
 |---|---|
-| `KeyValueAdapter` | Giao tiếp với cơ chế lưu trữ cụ thể, nhận các thao tác theo keyspace và key |
-| `MapKeyValueAdapter` | Adapter mẫu lưu dữ liệu trong bộ nhớ của tiến trình |
-| `KeyValueOperations` | Interface mô tả các thao tác key–value mà ứng dụng có thể sử dụng |
-| `KeyValueTemplate` | Triển khai `KeyValueOperations`, kết nối thao tác với adapter và mapping metadata |
-| Repository | Cung cấp API ở mức entity/domain, thường sử dụng hạ tầng KeyValue bên dưới |
+| `KeyValueAdapter` | Interfaces with the specific storage mechanism, receiving operations by keyspace and key |
+| `MapKeyValueAdapter` | Reference adapter that stores data in process memory |
+| `KeyValueOperations` | Interface describing key–value operations available to the application |
+| `KeyValueTemplate` | Implements `KeyValueOperations`, connecting operations with the adapter and mapping metadata |
+| Repository | Provides an entity/domain-level API, typically using the underlying KeyValue infrastructure |
 
-Hai interface quan trọng cần phân biệt là `KeyValueAdapter` và `KeyValueOperations`. Adapter là điểm nối với backend; operations là API mà ứng dụng sử dụng. `KeyValueTemplate` nằm giữa hai phần đó và hiện thực các thao tác theo mô hình Spring Data.
+Two key interfaces to distinguish are `KeyValueAdapter` and `KeyValueOperations`. The adapter is the connection point to the backend; operations is the API used by the application. `KeyValueTemplate` sits between those two parts and implements the operations according to the Spring Data model.
 
-## Cấu hình MapKeyValueAdapter bằng Java configuration
+## Configuring MapKeyValueAdapter with Java Configuration
 
-Ví dụ sau khai báo riêng adapter và template. Cách tách bean giúp Spring quản lý vòng đời của từng thành phần và cho phép các thành phần khác tiêm đúng abstraction mà chúng cần.
+The following example declares the adapter and template separately. Separating the beans lets Spring manage the lifecycle of each component and allows other components to inject the exact abstraction they need.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -43,15 +43,15 @@ public class KeyValueConfiguration {
 }
 ```
 
-Phương thức `keyValueAdapter()` tạo adapter Map. Phương thức `keyValueTemplate(...)` nhận adapter từ Spring container qua tham số phương thức `@Bean`, rồi tạo template sử dụng adapter đó. Bean được công bố dưới kiểu `KeyValueOperations`, vì vậy các service có thể phụ thuộc vào interface thay vì phụ thuộc trực tiếp vào lớp triển khai `KeyValueTemplate`.
+The `keyValueAdapter()` method creates the Map adapter. The `keyValueTemplate(...)` method receives the adapter from the Spring container via a `@Bean` method parameter, then creates a template using that adapter. The bean is exposed under the `KeyValueOperations` type, so services can depend on the interface rather than depending directly on the `KeyValueTemplate` implementation class.
 
-Tên bean `keyValueTemplate` cũng là tên mặc định thường được hạ tầng repository Map tìm kiếm. Khi sử dụng repository Map, cần giữ tên bean theo quy ước mà cấu hình repository đang sử dụng hoặc cấu hình tham chiếu template tương ứng nếu phiên bản hạ tầng cung cấp thuộc tính đó.
+The bean name `keyValueTemplate` is also the default name commonly looked up by the Map repository infrastructure. When using Map repositories, keep the bean name aligned with the convention expected by the repository configuration, or configure the corresponding template reference if your infrastructure version provides that attribute.
 
-Trong Spring, bean có scope mặc định là singleton. Vì vậy, các thành phần trong cùng application context thường dùng chung adapter và template này. Điều đó có nghĩa các repository và service được cấu hình với cùng template sẽ truy cập cùng vùng dữ liệu Map trong tiến trình.
+In Spring, beans have singleton scope by default. Therefore, components in the same application context typically share this adapter and template. That means repositories and services configured with the same template will access the same in-process Map data region.
 
-## Bật Map repositories
+## Enabling Map Repositories
 
-Nếu ứng dụng muốn khai báo repository cho entity, hãy bật cơ chế quét repository Map và giới hạn phạm vi package được quét:
+If the application needs to declare repositories for entities, enable Map repository scanning and restrict the scan package scope:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -63,7 +63,7 @@ public class MapRepositoryConfiguration {
 }
 ```
 
-Trong package được quét, một repository có thể kế thừa `KeyValueRepository`:
+Within the scanned package, a repository can extend `KeyValueRepository`:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -73,7 +73,7 @@ public interface ProductRepository
 }
 ```
 
-Entity cần cung cấp thuộc tính định danh và metadata keyspace phù hợp:
+The entity needs to provide an identifier property and appropriate keyspace metadata:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -87,15 +87,15 @@ public class Product {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Khi repository được khởi tạo, Spring Data sử dụng metadata của entity để xác định kiểu entity, ID và keyspace. Repository gọi vào hạ tầng KeyValue đã được cấu hình, sau đó template chuyển thao tác đến adapter. Cần bảo đảm cấu hình repository và bean template nằm trong cùng application context hoặc được kết nối đúng context.
+When the repository is initialized, Spring Data uses the entity metadata to determine the entity type, ID, and keyspace. The repository calls into the configured KeyValue infrastructure, and the template then delegates operations to the adapter. Ensure that the repository configuration and template bean reside in the same application context or are wired across contexts properly.
 
-## Tiêm KeyValueOperations vào service
+## Injecting KeyValueOperations into a Service
 
-Service nên phụ thuộc vào interface `KeyValueOperations` khi cần thao tác ở mức key–value trực tiếp. Constructor injection giúp thể hiện rõ dependency và thuận tiện cho kiểm thử:
+A service should depend on the `KeyValueOperations` interface when it needs direct key–value operations. Constructor injection makes dependencies explicit and facilitates testing:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -110,17 +110,17 @@ public class KeyValueInspector {
         this.operations = operations;
     }
 
-    // Các thao tác key-value được thực hiện qua operations.
+    // Key-value operations are performed through operations.
 }
 ```
 
-Nếu service chỉ cần thao tác CRUD theo nghiệp vụ, repository thường là dependency phù hợp hơn. Dùng `KeyValueOperations` khi cần API trực tiếp hoặc khi xây dựng thành phần dùng chung không gắn với một repository cụ thể.
+If a service only needs business-level CRUD operations, a repository is usually the better dependency. Use `KeyValueOperations` when you need the direct API or when building a shared component not tied to a specific repository.
 
-Việc tiêm theo interface giảm phụ thuộc vào implementation. Khi thay đổi adapter, service vẫn có thể giữ nguyên nếu backend mới được cấu hình thành công và hỗ trợ ngữ nghĩa thao tác mà service đang sử dụng. Điều này không có nghĩa mọi adapter có cùng khả năng hoặc cùng hành vi khi lỗi.
+Injecting via the interface reduces coupling to the implementation. When switching adapters, the service can remain unchanged if the new backend is configured properly and supports the operation semantics the service relies on. This does not mean all adapters have identical capabilities or identical error behavior.
 
-## Luồng hoạt động khi ứng dụng khởi động và ghi dữ liệu
+## Flow at Startup and During Data Writes
 
-Khi application context khởi tạo, Spring tạo adapter bean, sau đó tạo template bean với adapter làm dependency. Hạ tầng repository được bật sẽ dùng template để tạo các repository tương ứng với entity trong package đã khai báo.
+When the application context initializes, Spring creates the adapter bean, then creates the template bean with the adapter as a dependency. The enabled repository infrastructure uses the template to create repositories corresponding to entities in the declared packages.
 
 ```mermaid
 flowchart TD
@@ -131,54 +131,54 @@ flowchart TD
     E --> F["Service"]
     D --> G["Map repository infrastructure"]
     G --> H["ProductRepository"]
-    F --> I["Thao tác trực tiếp"]
-    H --> J["Thao tác theo entity"]
+    F --> I["Direct operations"]
+    H --> J["Entity-level operations"]
     I --> D
     J --> D
     D --> K["KeyValueAdapter"]
-    K --> L["Map trong bộ nhớ"]
+    K --> L["In-memory Map"]
 ```
 
-Với một lần lưu qua repository, luồng khái quát là:
+For a save through a repository, the general flow is:
 
-1. Service gọi phương thức repository với entity.
-2. Repository sử dụng metadata để xác định entity type, ID và keyspace.
-3. Template điều phối thao tác lưu.
-4. Adapter thực hiện thao tác với kho Map.
+1. The service calls a repository method with the entity.
+2. The repository uses metadata to determine the entity type, ID, and keyspace.
+3. The template coordinates the save operation.
+4. The adapter performs the operation against the Map store.
 
-Nếu service sử dụng `KeyValueOperations` trực tiếp, service gọi API operations thay vì gọi repository; template vẫn là thành phần điều phối thao tác xuống adapter.
+If the service uses `KeyValueOperations` directly, the service calls the operations API instead of calling a repository; the template remains the component coordinating the operation down to the adapter.
 
-## Tách cấu hình theo môi trường
+## Separating Configuration by Environment
 
-Map adapter thuận tiện cho ví dụ, kiểm thử hoặc dữ liệu cục bộ có thể tái tạo. Vì nó giữ dữ liệu trong bộ nhớ của tiến trình, cấu hình này không đáp ứng yêu cầu dữ liệu phải tồn tại sau khi ứng dụng khởi động lại hoặc phải được chia sẻ tự động giữa nhiều instance.
+The Map adapter is convenient for examples, testing, or regenerable local data. Because it keeps data in process memory, this configuration does not meet requirements where data must survive application restarts or be automatically shared across multiple instances.
 
-Khi ứng dụng cần backend khác, hãy đăng ký adapter tương ứng với backend đó và tạo template sử dụng adapter. Các chi tiết như kết nối, xác thực, timeout, serialization, chính sách nhân bản và xác nhận ghi thuộc về adapter/backend cụ thể. Spring Data KeyValue không cung cấp một bộ thuộc tính cấu hình chung có thể thay thế cấu hình riêng của mọi backend.
+When the application needs another backend, register the adapter corresponding to that backend and create a template using that adapter. Details such as connections, authentication, timeouts, serialization, replication policies, and write acknowledgments belong to the specific adapter/backend. Spring Data KeyValue does not provide a single generic set of configuration properties that replaces every backend's own configuration.
 
-Có thể dùng profile để chọn cấu hình bean theo môi trường, nhưng mỗi application context cần có một cấu hình nhất quán giữa adapter, template và repository. Ví dụ, cấu hình local có thể tạo Map adapter; cấu hình triển khai có thể tạo adapter của backend đã chọn. Không nên vô tình nạp đồng thời hai bean `KeyValueOperations` cùng loại mà không xác định rõ thành phần nào được service và repository sử dụng.
+You can use profiles to select bean configurations per environment, but each application context must have a consistent configuration across the adapter, template, and repositories. For example, the local configuration can create a Map adapter; the deployed configuration can create the adapter for the chosen backend. Avoid accidentally loading two `KeyValueOperations` beans of the same type without clearly specifying which component is used by services and repositories.
 
-## Những lỗi cấu hình thường gặp
+## Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không tạo được repository | Chưa bật repository scanning hoặc package cấu hình sai | Kiểm tra `@EnableMapRepositories` và `basePackages` |
-| Không tìm thấy template | Thiếu bean operations hoặc tên bean không theo quy ước của repository infrastructure | Kiểm tra bean `keyValueTemplate` trong application context |
-| Không inject được `KeyValueOperations` | Không có bean phù hợp hoặc có nhiều bean gây mơ hồ | Kiểm tra kiểu và số lượng bean, dùng cấu hình rõ ràng |
-| Repository lưu vào vùng dữ liệu khác service | Repository và service đang dùng template/adapter khác nhau | Kiểm tra dependency graph và cấu hình context |
-| Dữ liệu biến mất sau khi restart | Đang dùng Map adapter trong bộ nhớ | Chọn backend có lưu trữ bền vững nếu nghiệp vụ yêu cầu |
-| Các instance không nhìn thấy dữ liệu của nhau | Mỗi tiến trình có map riêng | Dùng backend chia sẻ được giữa các instance |
+| Repository cannot be created | Repository scanning not enabled or package misconfigured | Check `@EnableMapRepositories` and `basePackages` |
+| Template not found | Missing operations bean or bean name does not follow repository infrastructure convention | Check the `keyValueTemplate` bean in the application context |
+| Unable to inject `KeyValueOperations` | No matching bean or multiple beans causing ambiguity | Check bean types and count; use explicit configuration |
+| Repository writes to a different data region than the service | Repository and service are using different templates/adapters | Check the dependency graph and context configuration |
+| Data disappears after restart | Using the in-memory Map adapter | Choose a backend with durable storage if required by the business domain |
+| Instances do not see each other's data | Each process has its own map | Use a backend shareable across instances |
 
-Khi có nhiều adapter hoặc template, cần xem xét rõ bean nào được dùng bởi từng repository. Một ứng dụng có thể có nhiều kho key–value cho các nhóm dữ liệu khác nhau, nhưng phải cấu hình định tuyến repository và dependency một cách tường minh để tránh đọc ghi nhầm kho.
+When multiple adapters or templates exist, explicitly verify which bean is used by each repository. An application may have multiple key–value stores for different data groups, but repository routing and dependencies must be configured explicitly to avoid reading from or writing to the wrong store.
 
-## Kiểm tra cấu hình
+## Verifying Configuration
 
-Sau khi cấu hình, nên xác minh các điểm sau trong môi trường chạy:
+After configuring, verify the following in the runtime environment:
 
-1. Application context khởi động thành công và có bean `KeyValueAdapter`.
-2. Có đúng bean `KeyValueOperations` mà service dự kiến sử dụng.
-3. Repository được tạo cho package đã bật và có thể được tiêm vào service.
-4. Lưu một entity rồi tìm lại bằng ID để xác nhận repository và template truy cập cùng kho.
-5. Nếu dùng Map adapter, khởi động lại ứng dụng để quan sát dữ liệu trong bộ nhớ được tạo lại; không dùng kết quả của lần chạy trước làm bằng chứng về tính bền vững.
+1. The application context starts successfully and contains the `KeyValueAdapter` bean.
+2. The exact `KeyValueOperations` bean expected by services is present.
+3. Repositories are created for the enabled packages and can be injected into services.
+4. Save an entity and look it up by ID to confirm that the repository and template access the same store.
+5. If using the Map adapter, restart the application to observe that in-memory data is reset; do not use results from a previous run as evidence of durability.
 
-Trong kiểm thử đơn vị, có thể tiêm một implementation `KeyValueOperations` phù hợp hoặc tạo template với adapter kiểm thử. Trong kiểm thử tích hợp, nên khởi tạo application context thực tế để xác nhận quá trình tạo bean, quét repository và kết nối giữa template với adapter.
+In unit tests, you can inject an appropriate `KeyValueOperations` implementation or create a template with a test adapter. In integration tests, start a real application context to verify bean creation, repository scanning, and wiring between the template and adapter.
 
-Khai báo bean đúng giúp Spring Data KeyValue có đủ thành phần để thực hiện thao tác lưu trữ. Việc lựa chọn adapter vẫn phải dựa trên vòng đời dữ liệu, phạm vi chia sẻ, khả năng truy vấn và mức độ bền vững mà ứng dụng yêu cầu.
+Properly declaring these beans equips Spring Data KeyValue with the components needed to perform storage operations. Choosing an adapter must still be based on the data lifecycle, sharing scope, query capabilities, and durability level required by the application.

@@ -1,72 +1,72 @@
-# Phân biệt lưu thông điệp trong queue với sao chép tới nhiều queue
+# Distinguishing Queuing Messages vs. Copying to Multiple Queues
 
-Trong RabbitMQ, **queue** là nơi thông điệp chờ được tiêu thụ; **exchange** quyết định thông điệp được đưa vào queue nào. Hai cơ chế thường bị nhầm lẫn là:
+In RabbitMQ, a **queue** is where messages wait to be consumed; an **exchange** decides which queues receive a message. Two mechanisms are often confused:
 
-- **Một queue có nhiều consumer:** nhiều tiến trình cùng lấy việc từ một hàng đợi. Với mỗi lần giao nhận thành công, một thông điệp được xử lý bởi **một** consumer trong nhóm đó.
-- **Một thông điệp được định tuyến đến nhiều queue:** exchange đưa một bản sao **về mặt logic** của thông điệp vào **mỗi queue khớp binding**. Mỗi queue có vòng đời giao nhận và xác nhận riêng.
+- **One queue with multiple consumers:** multiple processes pull work from a single queue. For each successful delivery, a message is processed by **one** consumer in that group.
+- **One message routed to multiple queues:** the exchange places a **logical** copy of the message into **each queue whose binding matches**. Each queue has its own delivery and acknowledgement lifecycle.
 
-Đây là sự khác nhau giữa mô hình **chia việc (competing consumers)** và **phân phối sự kiện đến nhiều nhóm xử lý (publish/subscribe qua nhiều queue)**. Trong Spring AMQP, ta thường dùng **RabbitTemplate** để publish, **exchange/queue/binding** để thiết kế đường đi và **@RabbitListener** để tiêu thụ.
+This is the difference between the **competing consumers (work-sharing)** pattern and **fan-out event distribution across multiple handler groups (publish/subscribe via multiple queues)**. In Spring AMQP, we typically use **RabbitTemplate** to publish, **exchange/queue/binding** to design routes, and **@RabbitListener** to consume.
 
-## 1. Message đi qua những thành phần nào?
+## 1. Which Components Does a Message Pass Through?
 
-Khi ứng dụng publish theo AMQP 0-9-1, luồng phổ biến là:
+When an application publishes under AMQP 0-9-1, the typical flow is:
 
-1. **Publisher** gửi thông điệp đến một **exchange**, kèm **routing key**.
-2. Exchange xét loại exchange và các **binding** để tìm những queue đích.
-3. Mỗi queue đích giữ một bản sao logic của thông điệp theo chính sách của queue đó.
-4. Consumer nhận thông điệp từ queue; broker theo dõi trạng thái chưa xác nhận (**unacked**) và xử lý **ack/nack**.
+1. **Publisher** sends a message to an **exchange**, accompanied by a **routing key**.
+2. The exchange evaluates its exchange type and **bindings** to find destination queues.
+3. Each destination queue holds a logical copy of the message according to that queue's policy.
+4. Consumers receive messages from the queue; the broker tracks unacknowledged (**unacked**) state and handles **ack/nack**.
 
 ~~~mermaid
 flowchart LR
-    P["Ứng dụng đặt hàng<br/>RabbitTemplate"] -->|"publish: order.created"| E{"Exchange<br/>demo.order.events"}
+    P["Order Application<br/>RabbitTemplate"] -->|"publish: order.created"| E{"Exchange<br/>demo.order.events"}
     E -->|"binding"| Q1[("Queue<br/>demo.billing.order-events")]
     E -->|"binding"| Q2[("Queue<br/>demo.analytics.order-events")]
     Q1 --> L1["Billing<br/>@RabbitListener"]
     Q2 --> L2["Analytics<br/>@RabbitListener"]
 ~~~
 
-Trong sơ đồ, một sự kiện tạo đơn hàng có thể đến **cả Billing lẫn Analytics** vì mỗi chức năng có queue riêng. Điều đó không có nghĩa exchange lưu một bản sự kiện để tất cả listener cùng đọc; exchange **định tuyến tại thời điểm publish**, còn queue giữ thông điệp cho consumer của mình.
+In the diagram, a single order-created event can reach **both Billing and Analytics** because each function has its own queue. This does not mean the exchange stores a single event for all listeners to read together; the exchange **routes at publish time**, while each queue holds messages for its own consumers.
 
-**Các thuật ngữ cần phân biệt:**
+**Terms to distinguish:**
 
-| Thành phần | Vai trò | Điều không nên hiểu nhầm |
+| Component | Role | Common misconception to avoid |
 | --- | --- | --- |
-| Exchange | Quyết định các queue nhận thông điệp qua binding | Không phải kho lưu lịch sử sự kiện để consumer đọc lại tùy ý |
-| Binding | Quy tắc nối exchange với queue; có thể dựa trên routing key | Không phải kết nối trực tiếp từ publisher tới consumer |
-| Queue | Giữ thông điệp đang chờ hoặc đang được giao cho consumer | Không tự sao chép thông điệp cho mọi consumer cùng queue |
-| Consumer | Nhận và xử lý thông điệp từ queue | Mỗi consumer không mặc nhiên nhận mọi thông điệp |
-| Ack | Xác nhận một lần giao nhận đã được xử lý để broker có thể loại thông điệp khỏi queue | Không phải xác nhận rằng tất cả queue khác cũng đã xử lý xong |
+| Exchange | Decides which queues receive a message via bindings | Not an event history log for consumers to replay at will |
+| Binding | Rule connecting an exchange to a queue; may depend on routing key | Not a direct connection from publisher to consumer |
+| Queue | Holds messages waiting for or currently delivered to consumers | Does not automatically copy messages to every consumer on the same queue |
+| Consumer | Receives and processes messages from a queue | Each consumer does not automatically receive every message |
+| Ack | Confirms a delivery has been processed so the broker can remove the message from the queue | Not confirmation that all other queues have also finished processing |
 
-## 2. Một queue, nhiều consumer: chia nhau xử lý
+## 2. One Queue, Multiple Consumers: Sharing the Workload
 
-Giả sử có một queue **payment.jobs** chứa ba thông điệp M1, M2, M3 và ba instance xử lý thanh toán A, B, C đều subscribe queue ấy.
+Suppose there is a queue **payment.jobs** containing three messages M1, M2, M3, and three payment-processing instances A, B, and C all subscribe to that queue.
 
 ~~~text
 Publisher -> Exchange -> [ payment.jobs: M1, M2, M3 ]
                               |       |       |
                          Consumer A   B       C
-                    (cùng cạnh tranh nhận việc)
+                    (competing for work)
 ~~~
 
-Broker có thể giao M1 cho A, M2 cho B và M3 cho C. Nếu có thêm M4, một trong ba consumer sẽ nhận M4 tùy thời điểm sẵn sàng, **prefetch**, số thông điệp chưa ack và cách broker phân phối. Không được giả định chia đều tuyệt đối hoặc round-robin trong mọi điều kiện.
+The broker might deliver M1 to A, M2 to B, and M3 to C. If M4 arrives, one of the three consumers will receive M4 depending on readiness, **prefetch**, the number of unacked messages, and broker dispatch. You must not assume strictly even distribution or round-robin under all conditions.
 
-Điều quan trọng:
+Key points:
 
-- **Mỗi thông điệp trong queue thường chỉ được giao cho một consumer tại một thời điểm.** Tăng số listener/replica trên cùng queue chủ yếu giúp tăng năng lực xử lý.
-- Nếu consumer xác nhận thành công (**ack**), thông điệp tương ứng được loại khỏi queue. Nếu consumer mất kết nối trước khi ack, broker có thể giao lại; lỗi, nack, requeue và dead-letter phụ thuộc cấu hình.
-- **At-least-once** có thể dẫn đến xử lý lại cùng một thông điệp. Vì thế thao tác ghi cơ sở dữ liệu, trừ tiền hoặc gọi API cần thiết kế **idempotent** khi có khả năng redelivery.
-- Một queue vẫn có thể chứa nhiều thông điệp **ready** khi chưa có consumer; các thông điệp đã được giao nhưng chưa ack nằm ở trạng thái **unacked**. Chính sách TTL, giới hạn độ dài và lỗi cũng có thể làm thông điệp rời queue.
+- **Each message in a queue is normally delivered to only one consumer at a time.** Increasing listeners/replicas on the same queue primarily increases processing throughput.
+- If a consumer acknowledges successfully (**ack**), the corresponding message is removed from the queue. If the consumer disconnects before acking, the broker can redeliver; errors, nack, requeue, and dead-lettering depend on configuration.
+- **At-least-once** delivery can cause the same message to be processed again. Therefore, database writes, payment charges, or API calls must be designed to be **idempotent** when redelivery is possible.
+- A queue can still hold many **ready** messages when no consumers are attached; messages that have been delivered but not yet acked are in the **unacked** state. TTL policies, length limits, and errors can also remove messages from a queue.
 
-**Ví dụ:** chạy ba bản sao của dịch vụ tạo thumbnail cùng lắng nghe queue **image.resize**. Mỗi ảnh chỉ cần một worker xử lý, vì vậy một queue chung là phù hợp. Tạo ba consumer **không** làm cùng một ảnh được resize ba lần theo chủ đích.
+**Example:** running three replicas of a thumbnail-generation service all listening on the **image.resize** queue. Each image only needs one worker to process it, so a shared queue is appropriate. Creating three consumers does **not** cause the same image to be resized three times intentionally.
 
-## 3. Một sự kiện, nhiều queue: mỗi nhóm nhận phần của mình
+## 3. One Event, Multiple Queues: Each Group Gets Its Own Copy
 
-Giả sử một đơn hàng vừa được tạo, hai nhóm độc lập đều cần biết:
+Suppose an order has just been created and two independent teams both need to know:
 
-- **Billing** tạo yêu cầu thanh toán.
-- **Analytics** ghi nhận số liệu bán hàng.
+- **Billing** creates a payment request.
+- **Analytics** records sales metrics.
 
-Ta khai báo hai queue, mỗi queue gắn vào exchange sự kiện. Khi publisher gửi **order.created:O-1001**, broker định tuyến tới hai queue:
+We declare two queues, each bound to the event exchange. When the publisher sends **order.created:O-1001**, the broker routes to both queues:
 
 ~~~text
                          +--> [billing.order-events: O-1001] --> Billing
@@ -74,52 +74,52 @@ Publisher --> Exchange --|
                          +--> [analytics.order-events: O-1001] --> Analytics
 ~~~
 
-Kết quả là có **hai bản sao logic trong hai queue**. Billing xử lý xong và ack **không làm mất** bản sao ở queue Analytics. Nếu Analytics tạm dừng, bản sao của nó có thể nằm chờ trong queue riêng, theo chính sách lưu trữ đã cấu hình.
+The result is **two logical copies in two queues**. Billing finishing and acking **does not remove** the copy in the Analytics queue. If Analytics is paused, its copy can wait in its own queue according to the configured retention/storage policy.
 
-Mỗi queue có thể có:
+Each queue can have:
 
-- Số consumer và tốc độ xử lý khác nhau.
-- Lượng thông điệp tồn đọng, thời điểm ack và redelivery khác nhau.
-- Retry, dead-letter exchange/dead-letter queue, TTL, giới hạn dung lượng và chính sách vận hành riêng.
+- Different consumer counts and processing speeds.
+- Different backlog depths, ack timings, and redeliveries.
+- Separate retry, dead-letter exchange/dead-letter queue, TTL, capacity limits, and operational policies.
 
-**Không cần publisher tự gọi publish hai lần.** Publisher gửi một lần đến exchange; topology của broker quyết định có bao nhiêu queue nhận được.
+**The publisher does not need to call publish twice.** The publisher sends once to the exchange; the broker topology decides how many queues receive it.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Tiêu chí | Một queue, nhiều consumer | Nhiều queue cùng nhận một sự kiện |
+| Criterion | One queue, multiple consumers | Multiple queues receiving the same event |
 | --- | --- | --- |
-| Mục tiêu | Chia tải một loại công việc | Cho nhiều nhóm chức năng cùng nhận sự kiện |
-| Số bản sao logic sau định tuyến | Một bản sao trong queue đó | Một bản sao cho mỗi queue khớp |
-| Ai xử lý một message? | Một consumer trong nhóm, khi xử lý thành công | Một consumer **trong mỗi queue** đích |
-| Khi một consumer dừng | Consumer khác cùng queue có thể tiếp tục | Queue của nhóm đó vẫn có thể giữ message, các queue khác hoạt động độc lập |
-| Tăng số consumer | Tăng mức song song của cùng nhóm công việc | Không tạo thêm subscriber độc lập nếu vẫn dùng queue cũ |
-| Tăng số queue và binding | Tạo nhóm nhận mới | Thêm một luồng xử lý riêng; tăng chi phí lưu trữ/vận hành |
-| Phù hợp | Task queue, worker pool, gửi email theo lô | Domain events, tích hợp Billing/Analytics/Notification |
+| Goal | Share workload for one kind of task | Allow multiple functional groups to each receive the event |
+| Logical copies after routing | One copy in that queue | One copy per matching queue |
+| Who processes one message? | One consumer in the group, upon successful processing | One consumer **per destination queue** |
+| When one consumer stops | Other consumers on the same queue can continue | That group's queue can still hold messages; other queues continue independently |
+| Increasing consumer count | Increases parallelism for the same work group | Does not add an independent subscriber if reusing the same queue |
+| Increasing queue and binding count | Creates a new receiving group | Adds an independent processing stream; increases storage/operational cost |
+| Best suited for | Task queues, worker pools, batch email sending | Domain events, Billing/Analytics/Notification integration |
 
-**Quy tắc thiết kế:** muốn **nhiều instance cùng chia việc**, dùng chung queue; muốn **nhiều chức năng độc lập đều nhận một sự kiện**, mỗi chức năng dùng queue riêng và binding phù hợp.
+**Design rule:** if you want **multiple instances to share work**, share a queue; if you want **multiple independent functions to all receive an event**, give each function its own queue and an appropriate binding.
 
-## 4. Exchange nào có thể đưa message tới nhiều queue?
+## 4. Which Exchanges Can Route a Message to Multiple Queues?
 
-Không chỉ **fanout exchange** mới định tuyến một message đến nhiều queue. Cần phân biệt loại exchange với số lượng binding khớp:
+**Fanout exchange** is not the only exchange that can route a message to multiple queues. Distinguish the exchange type from the number of matching bindings:
 
-| Loại exchange | Cách chọn queue | Ví dụ |
+| Exchange type | How queues are selected | Example |
 | --- | --- | --- |
-| **Fanout** | Gửi tới mọi queue đang bind vào exchange; bỏ qua routing key | Một sự kiện cần gửi đến Billing và Analytics |
-| **Direct** | Gửi tới mọi queue có binding key **bằng chính xác** routing key | Hai queue cùng bind key **order.created** thì cả hai đều nhận |
-| **Topic** | Gửi tới mọi queue có mẫu binding khớp routing key; dấu **\*** khớp một từ và **#** khớp không hoặc nhiều từ, phân tách bởi dấu chấm | **order.created** khớp **order.\*** và **order.#** |
-| **Default exchange** | Một direct exchange có tên rỗng; mỗi queue được bind ngầm theo tên queue | Gửi với routing key **billing.order-events** sẽ đến queue có tên đó |
+| **Fanout** | Sends to every queue bound to the exchange; ignores routing key | An event needs to be sent to both Billing and Analytics |
+| **Direct** | Sends to every queue whose binding key **exactly matches** the routing key | Two queues both bound with key **order.created** will both receive it |
+| **Topic** | Sends to every queue whose binding pattern matches the routing key; **\*** matches one word and **#** matches zero or more words, separated by dots | **order.created** matches **order.\*** and **order.#** |
+| **Default exchange** | A direct exchange with an empty name; each queue is implicitly bound by its queue name | Sending with routing key **billing.order-events** reaches the queue with that name |
 
-Ví dụ đối với **direct exchange**, nếu hai queue có binding key **order.created**, một lệnh publish với routing key **order.created** vẫn có thể đưa thông điệp vào cả hai queue. Ngược lại, nếu chỉ một queue có binding khớp, chỉ queue ấy nhận.
+For example, with a **direct exchange**, if two queues both have the binding key **order.created**, a single publish with routing key **order.created** still places the message into both queues. Conversely, if only one queue has a matching binding, only that queue receives it.
 
-RabbitMQ không tạo thêm nhiều bản sao logic **trong cùng một queue** chỉ vì queue đó có nhiều binding cùng khớp một message từ cùng exchange. Tuy nhiên, redelivery và publisher gửi lặp vẫn có thể khiến ứng dụng quan sát các lần xử lý trùng.
+RabbitMQ does not create extra logical copies **inside the same queue** just because that queue has multiple bindings matching one message from the same exchange. However, redeliveries and duplicate publisher sends can still cause an application to observe duplicate processing.
 
-Nếu **không có queue nào khớp**, thông điệp có thể không được giữ lại và có thể bị loại bỏ, trừ khi sử dụng cơ chế như **alternate exchange** hoặc xử lý trả về thông điệp không được route (**publisher returns** với mandatory). Việc exchange tồn tại **không** đồng nghĩa mọi thông điệp publish đều được lưu lại.
+If **no queue matches**, the message may not be retained and may be discarded, unless mechanisms such as an **alternate exchange** or unroutable message handling (**publisher returns** with mandatory) are used. The mere existence of an exchange does **not** mean every published message is stored.
 
-## 5. Thực hành với Spring AMQP: một lần publish, hai queue
+## 5. Hands-On with Spring AMQP: One Publish, Two Queues
 
-Ví dụ dùng một ứng dụng Spring Boot đã thêm dependency **spring-boot-starter-amqp** và RabbitMQ đang chạy. Toàn bộ mã bên dưới dùng chuỗi để làm payload, nhờ đó có thể tập trung vào **routing và queue** mà chưa cần cấu hình JSON converter.
+This example uses a Spring Boot application with the **spring-boot-starter-amqp** dependency and a running RabbitMQ broker. All code below uses strings as payloads so we can focus on **routing and queues** without needing to configure a JSON converter yet.
 
-Với Gradle, khai báo dependency trong ứng dụng Spring Boot:
+With Gradle, declare the dependency in the Spring Boot application:
 
 ~~~groovy
 dependencies {
@@ -127,7 +127,7 @@ dependencies {
 }
 ~~~
 
-Kết nối đến RabbitMQ cục bộ trong **application.yml**:
+Connect to local RabbitMQ in **application.yml**:
 
 ~~~yaml
 spring:
@@ -138,9 +138,9 @@ spring:
     password: guest
 ~~~
 
-Tài khoản **guest** thường chỉ được RabbitMQ cho phép kết nối từ localhost. Với môi trường khác, cung cấp user/password phù hợp thay vì dùng thông tin mẫu.
+The **guest** account is typically allowed by RabbitMQ to connect only from localhost. For other environments, provide an appropriate username/password rather than using the sample credentials.
 
-### Bước 1: Khai báo exchange, hai queue và hai binding
+### Step 1: Declare the Exchange, Two Queues, and Two Bindings
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -191,15 +191,15 @@ public class AmqpTopology {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **demo.order.events** là fanout exchange. Tham số **durable=true** cho phép khai báo exchange bền qua broker restart; **autoDelete=false** không tự xóa khi không còn binding.
-- **demo.billing.order-events** và **demo.analytics.order-events** là hai queue riêng biệt, được khai báo durable.
-- Hai bean **Binding** nối cả hai queue vào cùng exchange. Mỗi queue có thể nhận thông điệp sau một lần publish.
+- **demo.order.events** is a fanout exchange. Setting **durable=true** allows the exchange declaration to survive a broker restart; **autoDelete=false** prevents it from being automatically deleted when no bindings remain.
+- **demo.billing.order-events** and **demo.analytics.order-events** are two separate queues, declared durable.
+- Two **Binding** beans connect both queues to the same exchange. Each queue can receive messages from a single publish.
 
-Tên exchange/queue là hợp đồng giữa producer và các consumer. Trong hệ thống nhiều ứng dụng, mỗi dịch vụ có thể khai báo hoặc quản lý topology tương ứng thay vì đặt mọi listener trong cùng một ứng dụng.
+Exchange and queue names form a contract between the producer and consumers. In a multi-application system, each service can declare or manage its own topology rather than putting every listener inside one application.
 
-### Bước 2: Publisher chỉ gửi một lần qua RabbitTemplate
+### Step 2: Publisher Sends Once via RabbitTemplate
 
 ~~~java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -231,9 +231,9 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Phương thức **convertAndSend(exchange, routingKey, payload, postProcessor)** gửi **một lần** đến **demo.order.events**. Routing key để chuỗi rỗng vì fanout không dùng nó để chọn queue. **PERSISTENT** yêu cầu broker lưu message theo chế độ persistent khi queue hỗ trợ; độ bền thực tế còn phụ thuộc kiểu queue, cấu hình và xác nhận từ broker.
+The **convertAndSend(exchange, routingKey, payload, postProcessor)** method sends **once** to **demo.order.events**. The routing key is left empty because fanout does not use it to select queues. **PERSISTENT** asks the broker to store the message in persistent mode when supported by the queue; actual durability also depends on queue type, configuration, and broker confirms.
 
-### Bước 3: Hai listener tiêu thụ hai queue khác nhau
+### Step 3: Two Listeners Consuming Two Different Queues
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -244,7 +244,7 @@ public class BillingOrderListener {
     @RabbitListener(queues = AmqpTopology.BILLING_QUEUE)
     public void onOrderCreated(String event) {
         System.out.println("[billing] " + event);
-        // Ví dụ: tạo yêu cầu thanh toán, có chống xử lý trùng.
+        // Example: create payment request with duplicate-processing protection.
     }
 }
 ~~~
@@ -258,12 +258,12 @@ public class AnalyticsOrderListener {
     @RabbitListener(queues = AmqpTopology.ANALYTICS_QUEUE)
     public void onOrderCreated(String event) {
         System.out.println("[analytics] " + event);
-        // Ví dụ: cập nhật số liệu, có chống xử lý trùng.
+        // Example: update metrics with duplicate-processing protection.
     }
 }
 ~~~
 
-Để thử ngay khi ứng dụng khởi động, thêm một **CommandLineRunner** vào lớp khởi động Spring Boot:
+To test immediately on application startup, add a **CommandLineRunner** to the Spring Boot main class:
 
 ~~~java
 import org.springframework.boot.CommandLineRunner;
@@ -284,73 +284,73 @@ public class DemoApplication {
 }
 ~~~
 
-Khi RabbitMQ sẵn sàng, topology được khai báo và ứng dụng publish thành công, sẽ có hai dòng log tương tự (thứ tự **không được đảm bảo**):
+Once RabbitMQ is ready, the topology is declared, and the application publishes successfully, two log lines like the following will appear (order is **not guaranteed**):
 
 ~~~text
 [billing] order.created:O-1001
 [analytics] order.created:O-1001
 ~~~
 
-Đó là **hai queue xử lý cùng một sự kiện**. Đừng nhầm với hai listener trên **cùng một queue**: ở trường hợp sau, thông điệp sẽ được giao cho một trong các consumer cạnh tranh của queue đó.
+That is **two queues processing the same event**. Do not confuse this with two listeners on **the same queue**: in the latter case, a message is delivered to only one of the competing consumers on that queue.
 
-### Bước 4: Kiểm chứng sự khác biệt
+### Step 4: Verify the Difference
 
-1. **Giữ hai queue:** publish sự kiện **O-1002**. Mỗi queue nhận một bản sao logic, do đó Billing và Analytics đều có thể xử lý.
-2. **Thêm một instance Analytics dùng cùng tên queue:** publish nhiều sự kiện. Hai instance Analytics chia nhau các thông điệp của **demo.analytics.order-events**; mỗi sự kiện không mặc nhiên chạy ở cả hai instance.
-3. **Dừng riêng consumer Billing nhưng giữ queue và binding:** tiếp tục publish. Những message hợp lệ vẫn có thể đợi ở queue Billing; Analytics tiếp tục xử lý ở queue riêng. Khi Billing chạy lại, nó xử lý phần đang chờ, trừ các message đã hết TTL hoặc bị loại bỏ bởi chính sách khác.
-4. **Bỏ binding Analytics:** các lần publish **mới** sẽ không còn được fanout exchange định tuyến đến queue Analytics. Điều này không tự xóa thông điệp cũ đang có trong queue.
+1. **Keep two queues:** publish event **O-1002**. Each queue receives a logical copy, so both Billing and Analytics can process it.
+2. **Add a second Analytics instance using the same queue name:** publish multiple events. The two Analytics instances share the messages in **demo.analytics.order-events**; each event does not automatically run on both instances.
+3. **Stop only the Billing consumer while keeping its queue and binding:** continue publishing. Valid messages can still wait in the Billing queue; Analytics keeps processing on its own queue. When Billing restarts, it processes the waiting backlog, except for messages whose TTL expired or that were dropped by another policy.
+4. **Remove the Analytics binding:** **new** publishes will no longer be routed by the fanout exchange to the Analytics queue. This does not automatically delete old messages already sitting in the queue.
 
-Trên giao diện RabbitMQ Management, quan sát từng queue qua các chỉ số **Ready**, **Unacked** và **Total**, cùng phần **Bindings** để xem exchange nào đang route đến queue nào. Độ dài queue và số message unacked có thể thay đổi nhanh trong lúc consumer xử lý.
+In the RabbitMQ Management UI, inspect each queue via the **Ready**, **Unacked**, and **Total** metrics, along with **Bindings** to see which exchange routes to which queue. Queue depth and unacked counts can change rapidly while consumers are processing.
 
-## 6. Xác nhận, lưu trữ và retry diễn ra ở cấp nào?
+## 6. At What Level Do Confirmation, Storage, and Retry Occur?
 
-Phân phối tới nhiều queue chỉ giải quyết câu hỏi **ai có cơ hội nhận sự kiện**. Nó không tự bảo đảm sự kiện được xử lý thành công đúng một lần.
+Distributing to multiple queues only answers **who gets a chance to receive the event**. It does not by itself guarantee that the event is processed successfully exactly once.
 
-| Cơ chế | Phạm vi | Ý nghĩa |
+| Mechanism | Scope | Meaning |
 | --- | --- | --- |
-| **Publisher confirm** | Publisher ↔ broker | Broker xác nhận đã xử lý publish theo cơ chế confirm; không chứng minh mọi consumer hoàn thành công việc |
-| **Publisher return** (mandatory) | Publisher ↔ exchange/routing | Cho phép phát hiện thông điệp không được route tới queue trong trường hợp áp dụng |
-| **Consumer ack/nack** | Từng lần giao nhận từ một queue | Broker biết consumer đã xử lý thành công hay cần xử lý lại/loại bỏ/dead-letter theo chính sách |
-| **Durable queue + persistent message** | Lưu trữ tại broker | Cấu hình nền tảng cho việc tồn tại qua restart; vẫn cần xem xét kiểu queue, mức an toàn dữ liệu và xác nhận publish |
-| **Retry / dead-letter** | Theo consumer/queue và policy | Giải quyết lỗi xử lý của từng nhóm độc lập; không tự retry các nhóm khác đã ack |
-| **Idempotency** | Logic nghiệp vụ ở consumer | Chống tác dụng phụ khi một sự kiện được giao lại hoặc publish trùng |
+| **Publisher confirm** | Publisher ↔ broker | Broker confirms it processed the publish under confirm mode; does not prove all consumers finished work |
+| **Publisher return** (mandatory) | Publisher ↔ exchange/routing | Allows detecting messages that could not be routed to any queue when applicable |
+| **Consumer ack/nack** | Each delivery from a queue | Tells the broker whether the consumer succeeded or needs reprocessing/discarding/dead-lettering per policy |
+| **Durable queue + persistent message** | Broker storage | Baseline configuration for surviving restarts; still requires checking queue type, data safety level, and publish confirms |
+| **Retry / dead-letter** | Per consumer/queue and policy | Handles processing failures of each group independently; does not automatically retry other groups that already acked |
+| **Idempotency** | Business logic in consumer | Prevents side effects when an event is redelivered or published twice |
 
-Trong chế độ **AUTO acknowledge** thường dùng với Spring AMQP listener container, khi phương thức listener trả về thành công thì container thực hiện ack; khi ném ngoại lệ, hành vi requeue/reject, retry hay dead-letter phụ thuộc cấu hình và loại ngoại lệ. **AUTO** ở đây khác với chế độ AMQP **autoAck/no-ack**: Spring vẫn điều phối xác nhận sau khi listener xử lý.
+In **AUTO acknowledge** mode commonly used with Spring AMQP listener containers, when the listener method returns normally the container sends an ack; when an exception is thrown, requeue/reject, retry, or dead-letter behavior depends on configuration and exception type. **AUTO** here differs from AMQP **autoAck/no-ack** mode: Spring still coordinates acknowledgement after listener execution.
 
-Ví dụ: Billing xử lý thành công rồi ack, còn Analytics gặp lỗi và được redelivery. Sự kiện có thể được xử lý **nhiều lần tại Analytics** nhưng Billing **không tự nhận lại** chỉ vì Analytics lỗi. Hai queue có trạng thái độc lập. Dù mỗi queue nhận một bản sao, chúng không tạo thành giao dịch nguyên tử xuyên các hệ thống đích.
+For example: Billing succeeds and acks, while Analytics fails and gets redelivered. The event can be processed **multiple times in Analytics** without Billing **automatically re-running** just because Analytics failed. The two queues have independent state. Even though each queue receives a copy, they do not form an atomic transaction across target systems.
 
-**Lưu ý về thứ tự và lịch sử:** hai queue có thể xử lý cùng một sự kiện ở các thời điểm khác nhau; không nên suy luận có thứ tự hoàn tất toàn cục. Queue thông thường cũng không đóng vai trò event log cho subscriber mới: một queue được tạo/bind **sau khi** thông điệp đã publish sẽ không tự nhận lại các thông điệp lịch sử.
+**Note on ordering and history:** two queues can process the same event at different times; do not infer a global completion order. Regular queues also do not act as an event log for late subscribers: a queue created/bound **after** messages were already published will not automatically receive historical messages.
 
-## 7. Các nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-**“Tôi khai báo hai @RabbitListener cùng nghe queue X, sao mỗi listener không thấy đủ mọi message?”** Vì hai listener thuộc cùng nhóm consumer cạnh tranh trên queue X. Nếu hai tính năng cần xử lý độc lập, dùng hai queue khác nhau cùng được route từ exchange.
+**"I declared two @RabbitListener methods listening to queue X; why doesn't each listener see every message?"** Because the two listeners belong to the same competing-consumer group on queue X. If two features need independent processing, use two distinct queues both routed from the exchange.
 
-**“Tôi chỉ dùng direct exchange, vậy không thể gửi tới nhiều queue?”** Có thể. Nếu nhiều queue cùng có binding key khớp routing key, direct exchange đưa message vào tất cả queue đó. Fanout chỉ giúp bỏ qua điều kiện routing key.
+**"I only use a direct exchange, so can't I send to multiple queues?"** You can. If multiple queues share a binding key matching the routing key, a direct exchange puts the message into all of those queues. Fanout simply skips checking the routing key.
 
-**“Tôi gửi vào queue rồi, exchange có lưu bản dự phòng không?”** Với exchange AMQP thông thường, exchange thực hiện routing; chính queue mới giữ message. Muốn lưu bền cần thiết kế queue và message delivery mode phù hợp, kết hợp publisher confirms và giám sát.
+**"I sent to a queue; does the exchange keep a backup copy?"** With standard AMQP exchanges, the exchange performs routing; the queue holds the message. To store durably, design appropriate queue types and message delivery modes combined with publisher confirms and monitoring.
 
-**“Thêm queue mới hôm nay có nhận lại sự kiện ngày hôm qua?”** Không theo mặc định. Binding có hiệu lực cho các lần publish được route khi binding tồn tại, không phải cơ chế replay lịch sử.
+**"Will adding a new queue today receive yesterday's events?"** Not by default. A binding takes effect for publishes routed while the binding exists, not as a historical replay mechanism.
 
-**“Publisher confirm thành công có nghĩa cả Billing và Analytics xử lý xong?”** Không. Xử lý phía consumer cần có ack, idempotency và cơ chế theo dõi kết quả nghiệp vụ riêng.
+**"Does a successful publisher confirm mean both Billing and Analytics finished processing?"** No. Consumer-side processing requires its own acks, idempotency, and business outcome tracking.
 
-**“Tại sao cùng một message ID xuất hiện hai lần ở cùng consumer?”** Có thể do redelivery sau mất kết nối/chưa ack hoặc do publisher gửi lại. Đừng lấy giả định “một queue chỉ có một bản sao tại thời điểm route” làm bảo đảm **exactly once** cho xử lý nghiệp vụ.
+**"Why did the same message ID appear twice in the same consumer?"** Possibly due to redelivery after a disconnect/unacked delivery or because the publisher sent it again. Do not treat the assumption "a queue gets only one copy at routing time" as an **exactly-once** guarantee for business processing.
 
-## 8. Chọn mô hình qua tình huống thực tế
+## 8. Choosing the Right Model via Real-World Scenarios
 
-| Yêu cầu | Topology phù hợp | Lý do |
+| Requirement | Suitable Topology | Reason |
 | --- | --- | --- |
-| 20 worker cùng xử lý danh sách email cần gửi | Một queue email.jobs, nhiều consumer | Mỗi email chỉ cần một worker nhận việc |
-| Khi tạo đơn hàng, Billing, Analytics và Notification đều phải biết | Một exchange sự kiện, ba queue độc lập | Mỗi chức năng cần bản sao logic và vòng đời xử lý riêng |
-| Billing cần chạy nhanh hơn khi tăng tải | Tăng số consumer của queue Billing | Tăng song song mà không tạo sự kiện bổ sung cho Billing |
-| Chỉ một số nhóm nhận các sự kiện order.created, order.cancelled | Direct/topic exchange với binding thích hợp | Chọn tập queue nhận theo routing key |
-| Notification có thể dừng nhưng Analytics vẫn phải chạy | Queue Notification và Analytics tách biệt | Tồn đọng/lỗi của nhóm này không buộc nhóm kia chờ |
+| 20 workers processing a list of emails to send | One `email.jobs` queue, multiple consumers | Each email only needs one worker to handle it |
+| When an order is created, Billing, Analytics, and Notification must all know | One event exchange, three independent queues | Each function needs its own logical copy and processing lifecycle |
+| Billing needs to run faster under higher load | Increase consumer count on the Billing queue | Increases parallelism without generating extra events for Billing |
+| Only certain groups receive `order.created`, `order.cancelled` events | Direct/topic exchange with appropriate bindings | Selects the target queue set by routing key |
+| Notification can pause while Analytics must keep running | Separate Notification and Analytics queues | Backlog/errors in one group do not force the other group to wait |
 
-Khi thiết kế tích hợp bất đồng bộ với **Spring AMQP và RabbitMQ**, hãy trả lời theo thứ tự: **Những nghiệp vụ nào cần nhận sự kiện?** → tạo **queue riêng cho mỗi nhóm xử lý độc lập**. **Mỗi nhóm cần bao nhiêu worker?** → tăng **consumer trên queue của nhóm đó**. Sau cùng, cấu hình exchange/binding, publisher confirms, ack, retry/dead-letter và giám sát theo mức tin cậy mà nghiệp vụ yêu cầu.
+When designing asynchronous integration with **Spring AMQP and RabbitMQ**, answer in order: **Which business capabilities need to receive the event?** → create a **separate queue for each independent processing group**. **How many workers does each group need?** → scale **consumers on that group's queue**. Finally, configure exchanges/bindings, publisher confirms, acks, retry/dead-lettering, and monitoring according to the reliability level the business requires.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Một exchange fanout nối với ba queue, mỗi queue có bốn consumer. Với **một lần publish**, có tối đa bao nhiêu queue nhận bản sao logic? Có bao nhiêu consumer xử lý thành công bản sao đó trên **mỗi queue** trong điều kiện không redelivery?
-2. Hai queue cùng binding key **order.created** trên direct exchange. Publisher gửi routing key **order.created** một lần: queue nào nhận?
-3. Nếu listener Analytics xử lý lỗi nhưng Billing đã ack, Billing có tự chạy lại hay không? Vì sao?
+1. A fanout exchange is bound to three queues, each with four consumers. For **one publish**, at most how many queues receive a logical copy? How many consumers successfully process that copy per **each queue** when there is no redelivery?
+2. Two queues share the binding key **order.created** on a direct exchange. The publisher sends routing key **order.created** once: which queues receive it?
+3. If the Analytics listener throws an error while Billing has already acked, does Billing automatically re-run? Why or why not?
 
-**Đáp án:** (1) Ba queue; thông thường một consumer trên mỗi queue xử lý thành công một bản sao. (2) Cả hai queue. (3) Không; ack và redelivery được quản lý độc lập cho từng queue.
+**Answers:** (1) Three queues; normally one consumer per queue successfully processes one copy. (2) Both queues. (3) No; ack and redelivery are managed independently for each queue.

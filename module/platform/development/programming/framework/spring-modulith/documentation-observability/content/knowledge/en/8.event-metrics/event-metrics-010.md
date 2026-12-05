@@ -1,35 +1,35 @@
-# Khác biệt metric công bố với metric xử lý event
+# Differences between event publication metrics and event processing metrics
 
-Trong một ứng dụng **Spring Boot** dùng **Spring Modulith**, việc ghi nhận “đã công bố 100 sự kiện” không đồng nghĩa “đã xử lý thành công 100 sự kiện”. Một sự kiện có thể không có listener, có nhiều listener, được xử lý bất đồng bộ, gặp lỗi rồi retry, hoặc được một listener nhận nhưng công việc bên ngoài vẫn thất bại. Vì thế, cần tách bạch **metric công bố (publication)** và **metric xử lý (processing/consumer)** ngay từ cách đặt câu hỏi đến cách instrument, tính toán và đọc dashboard.
+In a **Spring Boot** application using **Spring Modulith**, recording “100 events published” does not mean “100 events processed successfully”. An event might have zero listeners, multiple listeners, asynchronous execution, errors followed by retries, or be received by a listener whose external side effect still fails. Therefore, **publication metrics** and **processing/consumer metrics** must be separated from how you ask questions all the way to instrumentation, calculations, and reading dashboards.
 
-Bài thuộc chương **Event metrics** của mô-đun học **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Trong mục tiêu dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác, bài này tập trung vào **mức độ tin cậy của số đếm event**. Các mảnh ghép liên quan gồm **module graph**, **Actuator**, **Event Publication Registry**, **tracing** và **context propagation** để kiểm chứng điều thực sự xảy ra khi hệ thống vận hành.
+This lesson belongs to the **Event metrics** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** learning module. Within the goal of using Spring Modulith to generate application module boundary documentation and observe interactions, this lesson focuses on **how far event counts can be trusted**. Related building blocks include the **module graph**, **Actuator**, **Event Publication Registry**, **tracing**, and **context propagation** to verify what truly happens while the system runs.
 
-> **Phạm vi phiên bản:** Phần lifecycle `PUBLISHED / PROCESSING / COMPLETED / FAILED / RESUBMITTED` áp dụng cho Spring Modulith **từ 2.0**; `ABANDONED` có từ **2.2**. Ví dụ cấu hình giả định dự án dùng Spring Modulith **2.2** cùng phiên bản Spring Boot tương thích và có quản lý phiên bản dependency bằng BOM hoặc dependency management. Với bản cũ hơn, cần đối chiếu đúng tài liệu phiên bản đang dùng.
+> **Version scope:** The lifecycle `PUBLISHED / PROCESSING / COMPLETED / FAILED / RESUBMITTED` applies to Spring Modulith **2.0+**; `ABANDONED` was added in **2.2**. Configuration examples assume a project using Spring Modulith **2.2** with a compatible Spring Boot version and dependency management via a BOM or equivalent. For older releases, verify against the documentation for your version.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nêu chính xác Spring Modulith đo gì bằng `module.events.published` và metric theo từng loại event.
-2. Phân biệt **một lần phát event**, **một publication dành cho một listener**, **một lần listener chạy**, và **một lần listener hoàn tất thành công**.
-3. Giải thích vì sao hai listener nhận cùng một event có thể tạo hai trạng thái xử lý khác nhau dù publication counter chỉ ghi nhận một lần phát.
-4. Hiểu trạng thái publication trong **Event Publication Registry** và ảnh hưởng của lỗi, retry, restart, transaction.
-5. Thiết kế metric xử lý event bằng Micrometer `Counter` và `Timer` với định nghĩa rõ ràng, không nhầm metric tự tạo với metric có sẵn của Modulith.
-6. Đọc các tình huống “publish tăng nhưng xử lý không tăng”, “retry làm attempts tăng”, “số bản ghi completed khác số metric”.
-7. Kết hợp counters, publication registry, logs, module entry spans và module graph để chẩn đoán sự cố event-driven.
+1. State precisely what Spring Modulith measures via `module.events.published` and per-event-type metrics.
+2. Distinguish **one event emission**, **one publication targeting one listener**, **one listener execution attempt**, and **one successful listener completion**.
+3. Explain why two listeners receiving the same event can yield two different processing states even though the publication counter records only one publish.
+4. Understand publication statuses in the **Event Publication Registry** and the impact of failures, retries, restarts, and transactions.
+5. Design event-processing metrics with Micrometer `Counter` and `Timer` using clear definitions, without confusing custom metrics with Modulith's built-in metrics.
+6. Interpret scenarios like “published rises while processing stays flat”, “retries increase attempts”, and “completed record count differs from metrics”.
+7. Combine counters, the publication registry, logs, module entry spans, and the module graph to diagnose event-driven incidents.
 
-## 2. Xác định đúng bốn đơn vị đếm
+## 2. Defining the four counting units accurately
 
-Đây là điểm xuất phát quan trọng nhất:
+This is the most critical starting point:
 
-| Đơn vị | Khi nào tăng/thay đổi? | Nó đại diện cho cái gì? |
+| Unit | When does it increment/change? | What does it represent? |
 | --- | --- | --- |
-| **Event published** | Khi ứng dụng công bố một event thông qua cơ chế được instrument | Một lần **công bố** sự kiện |
-| **Publication record theo listener** | Khi registry đăng ký event cho một listener đích đủ điều kiện | Một **nghĩa vụ giao event cho một listener** |
-| **Listener attempt** | Khi một listener bắt đầu/thực hiện một lần xử lý | Một **lượt thử** xử lý, có thể bao gồm retry |
-| **Listener completion** | Khi cơ chế registry nhận diện listener đã hoàn tất thành công | Một publication đã **hoàn tất theo quy ước registry** |
+| **Event published** | When the application publishes an event through an instrumented path | One event **emission** |
+| **Per-listener publication record** | When the registry registers the event for an eligible target listener | One **obligation to deliver the event to one listener** |
+| **Listener attempt** | When a listener begins/executes a processing run | One processing **attempt**, potentially including retries |
+| **Listener completion** | When the registry mechanism recognizes the listener completed successfully | One publication **completed per registry rules** |
 
-Một event có thể dẫn đến **nhiều publication record** nếu có nhiều listener transactional đủ điều kiện. Một publication record có thể có **nhiều attempt** nếu bị lỗi rồi resubmit. Một attempt có thể thất bại nhưng lần sau thành công; do đó:
+One event can produce **multiple publication records** if multiple eligible transactional listeners exist. One publication record can have **multiple attempts** if it fails and is resubmitted. One attempt may fail while a subsequent attempt succeeds; therefore:
 
 ~~~text
 events_published  ≠  publications_per_listener
@@ -37,14 +37,14 @@ publications_per_listener ≠ listener_attempts
 listener_attempts ≠ successful_completions
 ~~~
 
-Dấu `≠` ở đây biểu thị **các loại đại lượng không mặc nhiên tương đương**, chứ không khẳng định trị số của chúng luôn khác nhau.
+The `≠` symbol here denotes **quantities that are not equivalent by default**, rather than claiming their numeric values must always differ.
 
-### 2.1. Ví dụ ngắn: một event, hai listener
+### 2.1. Short example: one event, two listeners
 
-Hệ thống bán hàng phát `OrderPlaced` để hai application module xử lý:
+An e-commerce system publishes `OrderPlaced` for two application modules to handle:
 
-- `inventory` nhận event để giữ hàng.
-- `notification` nhận event để gửi thông báo.
+- `inventory` receives the event to reserve stock.
+- `notification` receives the event to send an alert.
 
 ~~~mermaid
 flowchart LR
@@ -52,196 +52,196 @@ flowchart LR
     R["Event Publication Registry<br/>2 listener-target publications"]
     I["Inventory listener"]
     N["Notification listener"]
-    M["Publication metric<br/>1 event phát"]
+    M["Publication metric<br/>1 event published"]
     O -->|"publish 1 event"| M
-    O -->|"lưu bản ghi cho từng target<br/>nếu transaction hợp lệ"| R
+    O -->|"persist record per target<br/>if transaction valid"| R
     R --> I
     R --> N
-    I -->|"hoàn tất"| C["COMPLETED"]
-    N -->|"lỗi"| F["FAILED"]
+    I -->|"completed"| C["COMPLETED"]
+    N -->|"error"| F["FAILED"]
     F -->|"resubmit"| N
 ~~~
 
-Sơ đồ minh họa **một event được công bố một lần** và registry có thể lập **hai nghĩa vụ giao event**. Khi `inventory` thành công và `notification` lỗi, metric phát event không tự biến thành “0 sự kiện thành công” hoặc “1 sự kiện xử lý thất bại”.
+The diagram illustrates **one event published once** while the registry can create **two delivery obligations**. When `inventory` succeeds and `notification` fails, the publish metric does not automatically become “0 successful events” or “1 failed processing”.
 
-Nếu publisher ở trong transaction, việc gọi `publishEvent(...)` có thể xảy ra **trước khi transaction commit**. Đếm publication tại điểm công bố không tự chứng minh transaction cuối cùng commit; việc lưu bản ghi vào registry cũng phụ thuộc transaction và công nghệ lưu trữ được cấu hình.
+If the publisher is inside a transaction, calling `publishEvent(...)` can occur **before the transaction commits**. Counting publications at emit time does not by itself prove the transaction ultimately committed; persisting records into the registry also depends on transactions and the configured storage backend.
 
-## 3. Metric công bố event có sẵn của Spring Modulith
+## 3. Built-in Spring Modulith event publication metrics
 
-Tài liệu **Spring Modulith Production-ready Features** mô tả **hai nhóm metric** được đăng ký cho domain event publication:
+**Spring Modulith Production-ready Features** documentation describes **two metric groups** registered for domain event publication:
 
-| Tên metric Micrometer | Loại | Ý nghĩa |
+| Micrometer metric name | Type | Meaning |
 | --- | --- | --- |
-| `module.events.published` | Counter | Tổng hợp các lần **công bố domain event** được nhận diện |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter | Số lần công bố một **loại event cụ thể** gắn với module được nhận diện |
+| `module.events.published` | Counter | Aggregated count of recognized **domain event publications** |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter | Publication count of a **specific event type** tied to a recognized module |
 
-Ví dụ khái niệm: nếu module `orders` công bố `OrderPlaced` ba lần trong một phiên chạy và instrumentation ghi nhận cả ba, counter cho event này tăng thêm ba. Counter **không kiểm tra từng listener đã thành công hay chưa**.
+Conceptual example: if the `orders` module publishes `OrderPlaced` three times in a run and instrumentation captures all three, the counter for this event increments by three. The counter **does not check whether individual listeners succeeded**.
 
-### 3.1. Các tag mặc định
+### 3.1. Default tags
 
-Với metric tổng hợp `module.events.published`, tài liệu liệt kê những khóa **low cardinality**:
+For the aggregated metric `module.events.published`, the documentation lists these **low-cardinality** keys:
 
-| Tag | Ý nghĩa | Ví dụ |
+| Tag | Meaning | Example |
 | --- | --- | --- |
-| `module.event.type` | Loại event được công bố | `OrderPlaced` hoặc tên type được framework ghi nhận |
-| `module.identifier` | Định danh kỹ thuật application module | `orders` |
-| `module.name` | Tên hiển thị module | `Orders` |
+| `module.event.type` | Type of event published | `OrderPlaced` or the type name recorded by the framework |
+| `module.identifier` | Technical identifier of the application module | `orders` |
+| `module.name` | Module display name | `Orders` |
 
-Metric theo từng loại event có những tag module như `module.identifier` và `module.name`. Có thể bổ sung tag cho metric event cụ thể bằng `ModulithEventMetricsCustomizer` nếu cần phân nhóm nghiệp vụ; khi đó phải kiểm soát số lượng giá trị của mỗi tag.
+Per-event-type metrics carry module tags like `module.identifier` and `module.name`. Extra tags can be added to a specific event metric with `ModulithEventMetricsCustomizer` if business grouping is needed; when doing so, control the number of values per tag.
 
-**Không đưa `orderId`, email, UUID của event, user ID, request ID hay dữ liệu người dùng có số lượng giá trị không giới hạn vào metric tag.** Một nhãn giá trị duy nhất trên mỗi event làm tăng mạnh số time series và gây chi phí lưu trữ/thu thập.
+**Never put `orderId`, email, event UUID, user ID, request ID, or unbounded user data into metric tags.** A unique label per event causes time-series counts to explode and drives up storage/collection costs.
 
-### 3.2. Counter trả lời được điều gì?
+### 3.2. What can the counter answer?
 
-Với `module.events.published`, bạn có thể hỏi:
+With `module.events.published`, you can ask:
 
-- Module `orders` đang công bố những loại event nào?
-- Trong 5 phút gần nhất, tốc độ công bố `OrderPlaced` có tăng mạnh không?
-- Tỷ lệ công bố các loại event khác nhau thay đổi ra sao sau một phiên bản mới?
-- Một nghiệp vụ thử nghiệm có đi qua đường publish event hay không?
+- Which event types is the `orders` module publishing?
+- Over the last 5 minutes, did the publication rate of `OrderPlaced` spike sharply?
+- How did publication proportions across different event types shift after a new release?
+- Did a test business flow pass through the event publishing path?
 
-Bạn **không** được suy trực tiếp:
+You **cannot** directly deduce:
 
-- Listener nào đã chạy.
-- Listener nào lỗi, thời lượng xử lý bao nhiêu.
-- Có bao nhiêu event đang nằm trong backlog.
-- Event đã được persist thành công ở mọi nơi.
-- Toàn bộ workflow nghiệp vụ đã hoàn thành.
+- Which listeners executed.
+- Which listener failed, or how long processing took.
+- How many events sit in a backlog.
+- Whether events were durably persisted everywhere.
+- Whether the entire business workflow completed.
 
-Tài liệu Spring Modulith gọi đó là **metric về event publication**, không phải “event-processing success rate”.
+Spring Modulith calls it an **event publication metric**, not an “event-processing success rate”.
 
-### 3.3. Tên Micrometer và tên xuất sang Prometheus
+### 3.3. Micrometer names vs. Prometheus-exported names
 
-Tên metric ở Micrometer thường dùng dấu chấm như `module.events.published`. Khi dùng Prometheus, tên có thể được chuẩn hóa thành `module_events_published_total` hoặc dạng tương đương theo naming convention/exporter.
+Micrometer metric names normally use dots, like `module.events.published`. In Prometheus, names can be normalized to `module_events_published_total` or an equivalent form per naming conventions/exporters.
 
-Vì vậy, khi kiểm tra lab:
+Therefore, when verifying in a lab:
 
-1. Khám phá tên gốc ở `/actuator/metrics`.
-2. Xem các sample thực sự trong `/actuator/prometheus`.
-3. Viết PromQL dựa trên **tên thực tế** của hệ thống, tránh giả định chỉ có một cách chuyển đổi tên.
-4. Nhớ rằng counter có thể reset khi process restart; dùng `rate(...)` hoặc `increase(...)` phù hợp thay vì coi giá trị raw là tổng số toàn lịch sử.
+1. Discover the raw name in `/actuator/metrics`.
+2. Inspect actual samples in `/actuator/prometheus`.
+3. Write PromQL using the **actual names** from your system instead of assuming only one naming transformation exists.
+4. Remember counters can reset on process restart; use `rate(...)` or `increase(...)` appropriately rather than treating raw values as an all-time total.
 
-## 4. Metric xử lý event là gì?
+## 4. What are event processing metrics?
 
-**Metric xử lý** là một nhóm tín hiệu **theo góc nhìn consumer/listener**, thường gồm:
+**Processing metrics** are a group of signals **from the consumer/listener perspective**, typically including:
 
-- **Attempts**: số lần một listener được gọi để xử lý event, kể cả retry.
-- **Failures**: số lượt xử lý ném lỗi hoặc thất bại theo chính sách đã định nghĩa.
-- **Method returns**: số lượt method listener kết thúc bình thường.
-- **Duration**: thời gian một lượt listener xử lý (không tự bao gồm thời gian đợi trong queue).
-- **Completion**: số publication được xác nhận hoàn tất theo quy ước registry.
-- **Lag**: độ trễ từ lúc publish/commit tới lúc listener bắt đầu hoặc hoàn tất, nếu có dữ liệu timestamp và quy ước đo phù hợp.
-- **Outstanding/backlog**: các publication chờ xử lý, đang chạy, thất bại hoặc cần resubmit theo phạm vi registry.
+- **Attempts**: how many times a listener was invoked to handle an event, including retries.
+- **Failures**: how many execution attempts threw errors or failed per defined policy.
+- **Method returns**: how many times the listener method returned normally.
+- **Duration**: elapsed time of one listener execution (excluding queue wait time by default).
+- **Completion**: how many publications were confirmed completed per registry rules.
+- **Lag**: delay from publish/commit until the listener starts or completes, given reliable timestamps and measurement definitions.
+- **Outstanding/backlog**: publications pending, in progress, failed, or needing resubmission within registry scope.
 
-**Điểm cần nhớ:** Trong danh mục metric mặc định được Spring Modulith giới thiệu ở mục **Observability Metrics**, hai loại metric **có sẵn** được nêu là counters **publication**. Không nên tự khẳng định Modulith có sẵn tên metric như `module.events.processed`, `module.events.completed` hay `module.events.failed` chỉ vì ứng dụng đã bật observability.
+**Key takeaway:** In the default metric catalog introduced under Spring Modulith's **Observability Metrics**, the two **built-in** metrics listed are **publication** counters. Do not assume Modulith automatically provides metric names like `module.events.processed`, `module.events.completed`, or `module.events.failed` just because observability is enabled.
 
-Nếu dự án muốn đếm attempt, outcome hoặc thời gian listener, phải **xác minh instrumentation đã tồn tại** ở dự án hoặc tự xây dựng metric phù hợp (ví dụ qua Micrometer `Counter`, `Timer`, `Observation`). Trạng thái completion thật của transactional event còn được quản lý qua **Event Publication Registry**, là một nguồn dữ liệu khác với Micrometer metric.
+If a project needs counts of attempts, outcomes, or listener durations, **verify existing instrumentation** in the project or build appropriate custom metrics (for instance, using Micrometer `Counter`, `Timer`, `Observation`). Actual completion state for transactional events is also managed via the **Event Publication Registry**, which is a separate data source from Micrometer metrics.
 
-### 4.1. So sánh trực tiếp
+### 4.1. Direct comparison
 
-| Tiêu chí | Metric **công bố** | Metric **xử lý** |
+| Criterion | **Publication** metric | **Processing** metric |
 | --- | --- | --- |
-| Vị trí quan sát | Publisher / sự kiện được phát ra | Listener, executor, registry hoặc pipeline consumer |
-| Câu hỏi | “Đã phát bao nhiêu?” | “Đã thử xử lý bao nhiêu, kết quả gì, mất bao lâu?” |
-| Tên mặc định Modulith được tài liệu hóa | `module.events.published` và metric từng event type | Không mặc nhiên có một counter completion chung mang tên cố định |
-| Một event có hai listener | Thường đếm **một publication** tại publisher | Có thể có **hai attempts** hoặc hơn, mỗi listener một lượt |
-| Retry | Không thể dùng metric công bố để suy số lần retry | Attempts có thể tăng thêm cho mỗi retry |
-| Lỗi listener | Publication counter vẫn có thể tăng | Counter outcome/registry thể hiện lỗi tùy instrumentation |
-| Thời gian xử lý | Không có trong publication counter | Cần timer/span cho listener |
-| Backlog | Không đo trực tiếp | Phải lấy từ registry, queue hoặc cơ chế quản lý trạng thái |
+| Observation point | Publisher / emitted event | Listener, executor, registry, or consumer pipeline |
+| Question | “How many were published?” | “How many attempts ran, with what outcome, and how long did it take?” |
+| Documented default Modulith names | `module.events.published` and per-event-type metrics | No single built-in generic completion counter with a fixed name |
+| One event with two listeners | Usually counts **one publication** at the publisher | Can have **two attempts** or more, one per listener |
+| Retry | Cannot use publication metrics to infer retry counts | Attempts can increment on every retry |
+| Listener failure | Publication counter can still increment | Outcome counter/registry reflects failure depending on instrumentation |
+| Processing duration | Not present in publication counters | Requires timer/span on the listener |
+| Backlog | Not measured directly | Must come from registry, queue, or state store |
 
-## 5. Spring Modulith Event Publication Registry bổ sung điều gì?
+## 5. What does the Spring Modulith Event Publication Registry add?
 
-**Event Publication Registry** ghi nhận việc event được phát tới các **transactional event listener** mà registry theo dõi. Mặc định các listener có `@TransactionalEventListener` hoặc meta-annotation phù hợp được đưa vào cơ chế này; `@ApplicationModuleListener` là shortcut phổ biến cho listener transactional và bất đồng bộ.
+The **Event Publication Registry** records events dispatched to **transactional event listeners** tracked by the registry. By default, listeners annotated with `@TransactionalEventListener` or matching meta-annotations participate in this mechanism; `@ApplicationModuleListener` is a common shortcut for transactional and asynchronous listeners.
 
-Khi publish, registry có thể tạo **một bản ghi cho từng listener đích** trong transaction nghiệp vụ nguồn. Listener được bao bởi interceptor cập nhật trạng thái khi bắt đầu và hoàn tất. Khi xử lý lỗi, registry lưu thông tin để phục vụ retry/resubmission tùy phiên bản và cấu hình.
+At publish time, the registry can create **one record per target listener** within the originating business transaction. Listeners are wrapped by an interceptor that updates status on start and completion. On failure, the registry retains metadata for retries/resubmission depending on version and configuration.
 
-Đây là cách theo dõi **đời sống của publication theo listener**, khác với một counter tổng hợp ở phía publisher.
+This tracks **per-listener publication lifecycles**, distinct from an aggregated counter on the publisher side.
 
-### 5.1. Lifecycle trong Spring Modulith 2.x
+### 5.1. Lifecycle in Spring Modulith 2.x
 
-Spring Modulith từ 2.0 định nghĩa các trạng thái; 2.2 bổ sung `ABANDONED`:
+Spring Modulith 2.0+ defines statuses; 2.2 adds `ABANDONED`:
 
-| Status của `EventPublication` | Ý nghĩa |
+| `EventPublication` Status | Meaning |
 | --- | --- |
-| `PUBLISHED` | Publication đã được lưu, đang chờ hoặc sắp được xử lý |
-| `PROCESSING` | Listener đang thực hiện xử lý publication |
-| `COMPLETED` | Listener hoàn tất thành công theo cơ chế completion của registry |
-| `FAILED` | Listener ném exception hoặc publication bị đánh dấu thất bại bởi cơ chế phát hiện stale |
-| `RESUBMITTED` | Publication lỗi đã được đưa lại vào hàng chờ xử lý |
-| `ABANDONED` (2.2+) | Publication bị từ bỏ sau thất bại theo `AbandonPolicy`, không còn được retry theo cơ chế thông thường |
+| `PUBLISHED` | Publication has been persisted and is waiting or about to be processed |
+| `PROCESSING` | Listener is currently executing the publication |
+| `COMPLETED` | Listener finished successfully per the registry's completion mechanism |
+| `FAILED` | Listener threw an exception or publication was marked failed by staleness detection |
+| `RESUBMITTED` | Failed publication was re-queued for processing |
+| `ABANDONED` (2.2+) | Publication was abandoned after failures per `AbandonPolicy`, no longer retried normally |
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PUBLISHED
-    PUBLISHED --> PROCESSING: listener nhận việc
-    PROCESSING --> COMPLETED: hoàn tất
-    PROCESSING --> FAILED: ném lỗi
+    PUBLISHED --> PROCESSING: listener starts work
+    PROCESSING --> COMPLETED: completed
+    PROCESSING --> FAILED: throws error
     FAILED --> RESUBMITTED: resubmit
-    RESUBMITTED --> PROCESSING: thử lại
+    RESUBMITTED --> PROCESSING: retry
     FAILED --> ABANDONED: abandon policy (2.2+)
     COMPLETED --> [*]
     ABANDONED --> [*]
 ~~~
 
-Sơ đồ cho biết **một vòng đời điển hình**; trạng thái stale/crash/recovery có thể tạo thêm các trường hợp khác. Đặc biệt, khi crash xảy ra giữa các lần cập nhật, trạng thái tồn tại trong store có thể khác điều bạn dự đoán từ một log đơn lẻ.
+The diagram shows **a typical lifecycle**; stale/crash/recovery cases can introduce additional transitions. In particular, when a crash happens between updates, persisted state in the store can differ from what a single log line suggests.
 
-### 5.2. Registry theo dõi số lần xử lý và resubmission
+### 5.2. The registry tracks attempt counts and resubmission
 
-Trong 2.x, mỗi publication còn có thông tin:
+In 2.x, each publication also carries:
 
-- `getCompletionAttempts()`: số lần listener được thử gọi, tăng khi chuyển sang `PROCESSING`; có thể vẫn ghi nhận attempt trong trường hợp process crash.
-- `getLastResubmissionDate()`: thời điểm resubmit gần nhất, nếu có.
-- Các API như `IncompleteEventPublications` và `FailedEventPublications` để tìm/resubmit các publication theo trạng thái và chính sách.
+- `getCompletionAttempts()`: number of times listener invocation was attempted, incremented on transition to `PROCESSING`; attempts can still be recorded across process crashes.
+- `getLastResubmissionDate()`: timestamp of the most recent resubmission, if any.
+- APIs such as `IncompleteEventPublications` and `FailedEventPublications` to query/resubmit publications by status and policy.
 
-Những thuộc tính này giúp phân biệt **“một event đã phát một lần”** với **“một listener đã được thử xử lý ba lần”** mà không tự suy từ metric publication.
+These attributes distinguish **“one event published once”** from **“one listener attempted three times”** without guessing from publication metrics.
 
-### 5.3. Vì sao không lấy tổng bản ghi `COMPLETED` làm metric hoàn tất vĩnh viễn?
+### 5.3. Why not use total `COMPLETED` records as a permanent completion metric?
 
-Registry có **completion mode**:
+The registry has a **completion mode**:
 
-- `UPDATE`: mặc định ghi completion timestamp và giữ bản ghi, trừ khi bị dọn dẹp sau đó.
-- `DELETE`: xóa bản ghi sau khi hoàn tất; API liệt kê publication đã hoàn tất không còn thấy những bản ghi này.
-- `ARCHIVE`: chuyển publication hoàn tất sang kho lưu trữ/archived record để vẫn có thể truy vấn theo cơ chế tương ứng.
+- `UPDATE`: default, records a completion timestamp and retains the row unless cleaned up later.
+- `DELETE`: deletes the record upon completion; APIs listing completed publications will no longer see those rows.
+- `ARCHIVE`: moves completed publications to an archive store/record so they remain queryable through the archive mechanism.
 
-Vì thế, số bản ghi `COMPLETED` hiện tại là **ảnh chụp trạng thái theo chính sách lưu trữ**, không phải counter tăng mãi. Nếu cần lịch sử tần suất xử lý, hãy có instrumentation/tổng hợp có kiểm soát, hoặc truy vấn kho lịch sử phù hợp với retention.
+Consequently, the current count of `COMPLETED` rows is a **state snapshot governed by retention policy**, not a monotonically increasing counter. If you need historical processing throughput, add controlled instrumentation/aggregation or query a history store aligned with retention.
 
-## 6. Bảng tình huống: một event, hai listener, một retry
+## 6. Scenario table: one event, two listeners, one retry
 
-Giả sử hệ thống có `inventory` và `notification`, cả hai đều đăng ký transactional listener cho `OrderPlaced`. Publisher gọi `publishEvent(new OrderPlaced(...))` **một lần** trong transaction được commit thành công.
+Suppose the system has `inventory` and `notification`, both registering transactional listeners for `OrderPlaced`. The publisher calls `publishEvent(new OrderPlaced(...))` **once** inside a transaction that commits successfully.
 
-Diễn biến minh họa:
+Illustrative timeline:
 
-| Mốc | Hành động | Registry cho `inventory` | Registry cho `notification` |
+| Step | Action | Registry for `inventory` | Registry for `notification` |
 | --- | --- | --- | --- |
-| T0 | `orders` công bố `OrderPlaced` | `PUBLISHED` | `PUBLISHED` |
-| T1 | Inventory được gọi lần đầu và thành công | `COMPLETED` | `PUBLISHED` |
-| T2 | Notification gọi lần đầu và ném lỗi | `COMPLETED` | `FAILED` |
-| T3 | Notification được resubmit | `COMPLETED` | `RESUBMITTED` |
-| T4 | Notification gọi lần hai, hoàn tất | `COMPLETED` | `COMPLETED` |
+| T0 | `orders` publishes `OrderPlaced` | `PUBLISHED` | `PUBLISHED` |
+| T1 | Inventory invoked first time and succeeds | `COMPLETED` | `PUBLISHED` |
+| T2 | Notification invoked first time and throws | `COMPLETED` | `FAILED` |
+| T3 | Notification is resubmitted | `COMPLETED` | `RESUBMITTED` |
+| T4 | Notification invoked second time and completes | `COMPLETED` | `COMPLETED` |
 
-Giả sử các **custom processing metrics** được instrument theo từng lượt method listener:
+Suppose **custom processing metrics** are instrumented per listener method invocation:
 
-| Đại lượng sau T4 | Giá trị kỳ vọng của ví dụ | Lý do |
+| Quantity after T4 | Expected example value | Reason |
 | --- | ---: | --- |
-| Số lần **publish event gốc** | **1** | Chỉ một lệnh phát `OrderPlaced` của publisher |
-| Publication records được tạo cho listener | **2** | Hai listener transactional đủ điều kiện |
-| Attempts của `inventory` | **1** | Xử lý thành công ngay lần đầu |
-| Attempts của `notification` | **2** | Một lần lỗi, một lần retry thành công |
-| Tổng listener attempts | **3** | 1 + 2 |
-| Lượt listener method kết thúc bình thường | **2** | Inventory lần đầu; Notification lần retry |
-| Lượt listener method ném exception | **1** | Notification lần đầu |
-| Publication cuối cùng ở `COMPLETED` | **2** | Hai nghĩa vụ đã hoàn tất, nếu chưa bị dọn/xóa bản ghi |
+| **Original event publishes** | **1** | Only one `OrderPlaced` publish call by the publisher |
+| Publication records created for listeners | **2** | Two eligible transactional listeners |
+| Attempts by `inventory` | **1** | Succeeded on the first attempt |
+| Attempts by `notification` | **2** | One failure, one successful retry |
+| Total listener attempts | **3** | 1 + 2 |
+| Listener method invocations returning normally | **2** | Inventory first try; Notification retry |
+| Listener method invocations throwing exceptions | **1** | Notification first try |
+| Final publications in `COMPLETED` | **2** | Both obligations completed, assuming rows not purged/deleted |
 
-**Giả định rõ:** Lượt retry ở T3 xử lý lại một **publication đã lưu** mà không tạo thêm một lời gọi `ApplicationEventPublisher.publishEvent(...)` độc lập. Nếu ứng dụng **thật sự publish lại event như event mới**, publication metric có thể tăng thêm. Không suy hành vi của tất cả retry strategies chỉ từ bảng này.
+**Explicit assumption:** The retry at T3 reprocesses an already **persisted publication** without issuing another independent `ApplicationEventPublisher.publishEvent(...)` call. If the application **actually republishes the event as a new event**, the publication metric can increment again. Do not extrapolate the behavior of all retry strategies solely from this table.
 
-**Hệ quả chính:** Đem số “published = 1” chia cho “successful listener calls = 2” để tính success rate là **sai mẫu số**. Một bên đếm **event gốc**, bên kia đếm **lượt xử lý trên nhiều listener**.
+**Key consequence:** Dividing “published = 1” into “successful listener calls = 2” to compute a success rate uses **the wrong denominator**. One side counts **original events**, while the other counts **executions across multiple listeners**.
 
-## 7. Ví dụ Java: publisher và hai consumer
+## 7. Java example: publisher and two consumers
 
-Ví dụ sau minh họa application modules theo package `com.example.shop.orders`, `com.example.shop.inventory` và `com.example.shop.notification`. Phần lưu đơn hàng và kết nối email/DB được rút gọn để tập trung vào vị trí đặt instrumentation.
+The example below illustrates application modules in packages `com.example.shop.orders`, `com.example.shop.inventory`, and `com.example.shop.notification`. Order persistence and email/DB wiring are abbreviated to focus on where instrumentation is placed.
 
-### 7.1. Công bố sự kiện trong module `orders`
+### 7.1. Publishing events in the `orders` module
 
 ~~~java
 // com/example/shop/orders/OrderPlaced.java
@@ -272,17 +272,17 @@ public class OrderService {
 
     @Transactional
     public void placeOrder(UUID orderId) {
-        // Minh họa: lưu đơn hàng trong transaction tại đây.
+        // Illustrative: persist the order inside the transaction here.
         events.publishEvent(new OrderPlaced(orderId));
     }
 }
 ~~~
 
-Với Spring Modulith observability được bật, publication của `OrderPlaced` có thể làm tăng `module.events.published`. Lệnh này **chưa nói listener nào đã chạy**, vì `@ApplicationModuleListener` thường được thực hiện bất đồng bộ sau khi transaction nguồn commit.
+With Spring Modulith observability enabled, publishing `OrderPlaced` can increment `module.events.published`. This statement **does not yet tell you which listeners ran**, because `@ApplicationModuleListener` typically executes asynchronously after the originating transaction commits.
 
-### 7.2. Consumer `inventory` với custom metrics theo từng attempt
+### 7.2. Consumer `inventory` with custom per-attempt metrics
 
-Ví dụ dưới đây cố ý đặt tên metric ứng dụng bắt đầu bằng `shop.` để phân biệt với `module.events.published` **do framework cung cấp**.
+The example below intentionally prefixes application metrics with `shop.` to distinguish them from `module.events.published` **provided by the framework**.
 
 ~~~java
 // com/example/shop/inventory/InventoryListener.java
@@ -316,9 +316,9 @@ class InventoryListener {
             stock.reserve(event.orderId());
         } catch (RuntimeException exception) {
             outcome = "threw";
-            throw exception; // Để registry thấy lỗi và áp dụng chính sách retry.
+            throw exception; // Let the registry observe the error and apply retry policy.
         } finally {
-            // Đếm MỖI lượt gọi method, kể cả lượt retry.
+            // Count EVERY method invocation, including retries.
             Counter.builder("shop.event.listener.attempts")
                     .description("Listener invocation attempts")
                     .tag("listener", "inventory.order-placed")
@@ -326,7 +326,7 @@ class InventoryListener {
                     .register(meters)
                     .increment();
 
-            // Đo thời gian xử lý MỖI lượt gọi method, không gồm thời gian chờ.
+            // Measure execution time of EACH method call, excluding queue wait time.
             Timer.builder("shop.event.listener.duration")
                     .description("Elapsed time inside the listener method")
                     .tag("listener", "inventory.order-placed")
@@ -338,48 +338,48 @@ class InventoryListener {
 }
 ~~~
 
-`StockReservation` là một nghiệp vụ/service trong module inventory với method `reserve(UUID orderId)`; ứng dụng thật cần cung cấp implementation của nó. Bài tập code này minh họa **vị trí đo** chứ không phải một mẫu xử lý tồn kho hoàn chỉnh.
+`StockReservation` is a domain service in the inventory module exposing `reserve(UUID orderId)`; a real app must supply its implementation. This code exercise demonstrates **instrumentation placement** rather than a complete stock-handling pattern.
 
-### 7.3. Định nghĩa chính xác outcome trong ví dụ
+### 7.3. Defining `outcome` precisely in the example
 
-Hai nhãn `outcome=returned` và `outcome=threw` được chọn có chủ đích:
+The two labels `outcome=returned` and `outcome=threw` were chosen deliberately:
 
-- **`returned`**: method `on(...)` kết thúc bình thường ở phần code được instrument.
-- **`threw`**: method `on(...)` ném `RuntimeException` ra ngoài.
+- **`returned`**: `on(...)` finished normally within the instrumented code block.
+- **`threw`**: `on(...)` threw a `RuntimeException` outward.
 
-**`returned` không được mặc định đổi tên thành `COMPLETED` của Event Publication Registry.** Method có thể trả về trước khi interceptor/transaction completion được ghi nhận; cũng có thể còn công việc bất đồng bộ bên ngoài không được chờ. Nếu muốn metric biểu thị **registry completion thành công**, phải instrument tại đúng chỗ cập nhật trạng thái hoặc đo từ nguồn dữ liệu trạng thái được lưu, có xử lý giao dịch và retry chính xác.
+**`returned` must not be renamed by default to the Event Publication Registry's `COMPLETED`.** The method can return before interceptor/transaction completion is persisted; there may also be unawaited external asynchronous work. If you want a metric representing **confirmed registry completion**, instrument at the exact status-update point or measure from the persisted status store, accounting accurately for transactions and retries.
 
-Tương tự, nếu nghiệp vụ bên trong **catch rồi nuốt exception**, instrumentation trên sẽ gắn `returned`, dù có thể có thất bại nghiệp vụ cần được đo riêng. Hãy định nghĩa outcome theo nhu cầu sản phẩm, không chỉ dựa vào exception nếu trạng thái domain có nhiều kết quả khác nhau.
+Similarly, if inner business logic **catches and swallows an exception**, this instrumentation will record `returned` even though a business failure occurred that should be measured separately. Define outcomes around product needs rather than relying solely on exceptions when domain states have multiple outcomes.
 
-### 7.4. Vì sao không chỉ dùng một metric counter?
+### 7.4. Why not use only a counter metric?
 
-`Timer` của Micrometer có `count` và `totalTime`, nên bản thân timer đã có số lần được ghi nhận. Counter `shop.event.listener.attempts` trong ví dụ là **một lựa chọn để minh họa rõ attempts và outcome**; trên production, có thể bỏ counter trùng nghĩa và dùng `Timer.count` nếu cách xuất dữ liệu đã đáp ứng nhu cầu.
+Micrometer's `Timer` already tracks `count` and `totalTime`, so the timer itself records invocation count. The `shop.event.listener.attempts` counter in this example is **an intentional choice to clearly illustrate attempts and outcomes**; in production, you may drop the redundant counter and use `Timer.count` if your export pipeline satisfies your needs.
 
-Cả counter và timer đều là metric **được ứng dụng định nghĩa**, không phải metric event-processing tự động của Spring Modulith.
+Both the counter and timer are **application-defined** metrics, not automatic Spring Modulith event-processing metrics.
 
-## 8. Bật metrics và đọc dữ liệu trong Actuator
+## 8. Enabling metrics and reading data in Actuator
 
-Ví dụ cho ứng dụng Spring Boot có quản lý phiên bản tương thích với Modulith:
+Example for a Spring Boot application managing compatible Modulith versions:
 
 ~~~gradle
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-web'
 
-    // Modulith actuator + observability, bao gồm publication metrics.
+    // Modulith actuator + observability, including publication metrics.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Micrometer registry nếu muốn Prometheus scrape.
+    // Micrometer registry if Prometheus scraping is desired.
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 
-    // Triển khai registry bền vững khi dùng transactional event publication
-    // bằng JDBC; cần datasource và DB được cấu hình cho dự án.
+    // Persistent registry implementation when using transactional event publication
+    // with JDBC; requires configured datasource and DB in the project.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-jdbc'
 }
 ~~~
 
-**Phân biệt dependency:** `spring-modulith-starter-insight` hỗ trợ module Actuator/observability; `spring-modulith-starter-jdbc` thiết lập implementation persistence cho **Event Publication Registry** dùng JDBC, ngoài ra cần data source/transaction manager và cấu hình DB phù hợp. **Metrics không thay thế event registry, và event registry không tự là Prometheus registry.**
+**Distinguishing dependencies:** `spring-modulith-starter-insight` enables Modulith Actuator/observability; `spring-modulith-starter-jdbc` sets up a persistent **Event Publication Registry** backed by JDBC, which also requires a datasource/transaction manager and DB configuration. **Metrics do not replace the event registry, and the event registry is not a Prometheus registry.**
 
-Ví dụ `application.yml` cho lab có Actuator và Prometheus:
+Example `application.yml` for a lab with Actuator and Prometheus:
 
 ~~~yaml
 spring:
@@ -393,136 +393,136 @@ management:
         include: health,info,metrics,prometheus,modulith
 ~~~
 
-Sau khi khởi động và thực sự gọi nghiệp vụ publish event:
+After startup and invoking the business flow that publishes events:
 
 ~~~bash
-# Danh sách tên metric đang có trong Micrometer.
+# List of metric names currently in Micrometer.
 curl -fsS http://localhost:8080/actuator/metrics
 
-# Counter gốc do Spring Modulith công bố.
+# Built-in counter published by Spring Modulith.
 curl -fsS http://localhost:8080/actuator/metrics/module.events.published
 
-# Custom listener attempts, chỉ có sau khi listener đã được gọi.
+# Custom listener attempts, present only after the listener has been invoked.
 curl -fsS http://localhost:8080/actuator/metrics/shop.event.listener.attempts
 
-# Timer do ứng dụng tự instrument cho listener.
+# Application-instrumented timer for the listener.
 curl -fsS http://localhost:8080/actuator/metrics/shop.event.listener.duration
 
-# Kiểm tra tên được xuất sang Prometheus thực tế.
+# Inspect actual names exported to Prometheus.
 curl -fsS http://localhost:8080/actuator/prometheus | grep 'module_events_published'
 curl -fsS http://localhost:8080/actuator/prometheus | grep 'shop_event_listener'
 ~~~
 
-Lưu ý:
+Notes:
 
-1. Nếu metric chưa được đăng ký vì chưa có event/attempt, tên đó có thể chưa hiện trong `/actuator/metrics`.
-2. `/actuator/prometheus` cần registry Prometheus và web exposure phù hợp; `/actuator/metrics` có thể vẫn hoạt động khi không cài Prometheus.
-3. Tên đã được chuẩn hóa của Prometheus, các suffix như `_total` và `_seconds_count` phụ thuộc convention/exporter; hãy quan sát thực tế trước khi viết truy vấn.
-4. Một lần gọi không đồng nghĩa counter đã persist lâu dài: counter thường sống trong process; Prometheus scrape theo chu kỳ và cần lưu trữ ngoài để xem lịch sử.
-5. Với listener bất đồng bộ, phép đo custom có thể xuất hiện **sau** publication metric một khoảng thời gian.
+1. If a metric is not yet registered because no event/attempt has occurred, its name may not appear in `/actuator/metrics`.
+2. `/actuator/prometheus` requires the Prometheus registry and web exposure; `/actuator/metrics` can still work without Prometheus installed.
+3. Normalized Prometheus names and suffixes like `_total` and `_seconds_count` depend on conventions/exporters; inspect live output before writing queries.
+4. One call does not mean counters are durably persisted: counters live in-process; Prometheus scrapes periodically and needs external storage for history.
+5. With asynchronous listeners, custom measurements may appear some time **after** the publication metric.
 
-### 8.1. Ví dụ PromQL cho tốc độ publish và processing
+### 8.1. PromQL examples for publish and processing rates
 
-Tên dưới đây là **minh họa cho cách đặt tên sau khi đã xác minh endpoint Prometheus**:
+The names below **illustrate naming patterns after verifying the Prometheus endpoint**:
 
 ~~~promql
-# Số publication trong cửa sổ 5 phút theo module/event type.
+# Publications in a 5-minute window by module/event type.
 sum by (module_identifier, module_event_type) (
   increase(module_events_published_total[5m])
 )
 ~~~
 
 ~~~promql
-# Tốc độ attempt listener theo outcome trong 5 phút.
+# Listener attempt rate by outcome over 5 minutes.
 sum by (listener, outcome) (
   rate(shop_event_listener_attempts_total[5m])
 )
 ~~~
 
 ~~~promql
-# Thời gian xử lý trung bình trên các attempt được timer ghi nhận.
+# Average processing time across attempts recorded by the timer.
 sum(rate(shop_event_listener_duration_seconds_sum[5m]))
 /
 sum(rate(shop_event_listener_duration_seconds_count[5m]))
 ~~~
 
-**Phép chia cuối** chỉ có ý nghĩa khi mẫu đo đủ và mẫu số khác 0, và phải lọc cùng nhóm listener/outcome nếu muốn một phân tích riêng. Đây là **thời gian bên trong method listener**, không phải độ trễ từ publish đến complete. Nếu muốn p95, cần cấu hình histogram/SLO buckets tương ứng; không thể tự lấy percentile từ trung bình.
+**The final division** is meaningful only with sufficient samples and a non-zero denominator, and should filter by matching listener/outcome groups if isolating one slice. This measures **time inside the listener method**, not end-to-end latency from publish to completion. For p95, configure histogram/SLO buckets accordingly; you cannot derive percentiles from averages.
 
-### 8.2. Các dashboard nên tách riêng
+### 8.2. Dashboards should separate panels clearly
 
-Một dashboard sự kiện hữu ích nên phân biệt:
+A useful event dashboard distinguishes:
 
-| Panel | Nguồn | Đơn vị và cách đọc |
+| Panel | Source | Unit and how to read |
 | --- | --- | --- |
-| Event publications/min | `module.events.published` | Event được phát theo khoảng thời gian |
-| Listener attempts/min | `shop.event.listener.attempts` (custom) | Lượt gọi listener, gồm retry |
-| Listener throw rate | Custom metric `outcome=threw` | Lượt method ném lỗi, không nhất thiết là lỗi cuối cùng của publication |
-| Listener latency p95 | Timer/histogram custom | Độ trễ method listener; không gồm queue lag nếu không instrument |
-| Outstanding publications | Event Publication Registry / truy vấn trạng thái | Snapshot backlog theo trạng thái, không phải Counter |
-| End-to-end publish→complete lag | Đo riêng bằng timestamp publication/completion | Thời gian từ mốc publication đã định nghĩa đến hoàn tất |
-| Module interaction trace | Micrometer Tracing / module entry spans | Một giao dịch cụ thể đi qua các module nào |
+| Event publications/min | `module.events.published` | Events published over a time interval |
+| Listener attempts/min | `shop.event.listener.attempts` (custom) | Listener invocations, including retries |
+| Listener throw rate | Custom metric `outcome=threw` | Method calls throwing exceptions, not necessarily terminal publication failure |
+| Listener latency p95 | Custom timer/histogram | Listener method latency; excludes queue lag unless separately instrumented |
+| Outstanding publications | Event Publication Registry / state query | Backlog snapshot by status, not a Counter |
+| End-to-end publish→complete lag | Dedicated measurement via publication/completion timestamps | Time from defined publication milestone to completion |
+| Module interaction trace | Micrometer Tracing / module entry spans | Which modules a specific transaction traversed |
 
-## 9. Phân biệt metric xử lý với trạng thái registry
+## 9. Distinguishing processing metrics from registry state
 
-Một metric đã ghi `outcome=returned` thường tăng **ngay sau khi method hoàn tất**. Nhưng registry cập nhật publication status theo lifecycle và chiến lược transaction; vì vậy cần tách hai định nghĩa:
+A metric recording `outcome=returned` typically increments **immediately when the method finishes**. However, the registry updates publication status according to its lifecycle and transaction strategy; therefore, separate these two definitions:
 
-- **Method-level metrics:** “Một lần listener chạy xong phần thân method và trả bình thường/ném exception”.
-- **Registry-level completion:** “Một publication dành cho listener đã hoàn tất theo quy tắc commit/completion của registry”.
+- **Method-level metrics:** “One listener invocation completed its method body and returned normally or threw an exception”.
+- **Registry-level completion:** “One publication targeting a listener completed according to the registry's commit/completion rules”.
 
-Khi tính các chỉ số như **completion rate**, mẫu số và cửa sổ thời gian phải được chọn rõ ràng. Không thể lấy:
+When computing figures like **completion rate**, the denominator and time window must be explicitly defined. Never take:
 
 ~~~text
 completed_records_now / all_published_events_since_start
 ~~~
 
-rồi gọi đó là “tỷ lệ thành công” nếu có nhiều listener mỗi event, retry, xóa publication theo `DELETE`, purge lịch sử hoặc event mới đang chờ xử lý.
+and call it a “success rate” when multiple listeners exist per event, retries occur, `DELETE` mode removes completed rows, history is purged, or new events are still in flight.
 
-### 9.1. Một tỷ lệ đúng cần gắn với đơn vị
+### 9.1. An accurate rate requires matching units
 
-Ví dụ bài toán: “Trong một cohort gồm 500 **publication-target** được tạo ở ngày D, bao nhiêu publication-target cuối cùng hoàn tất trong 1 giờ?”
+Example problem: “Out of a cohort of 500 **publication-targets** created on day D, how many publication-targets ultimately reached completion within 1 hour?”
 
-Ta có thể định nghĩa:
+We can define:
 
 \[
 \text{completion rate}_{1h}
 =
-\frac{\text{số publication-target của cohort D đạt COMPLETED trong 1h}}
-{\text{số publication-target hợp lệ của cohort D}}
+\frac{\text{publication-targets from cohort D reaching COMPLETED within 1h}}
+{\text{valid publication-targets in cohort D}}
 \]
 
-Đây là **tỷ lệ theo cohort và từng listener-target**, khác với tỷ lệ `returned` trên mọi attempt trong 1 giờ. Cần dữ liệu lịch sử đủ để biết cohort, completion timestamp và trạng thái cuối cùng; tùy `completion-mode` mà registry hiện tại có hoặc không giữ lại thông tin.
+This is a **cohort-based, per-listener-target rate**, distinct from the ratio of `returned` across all attempts in 1 hour. It requires enough historical data to identify the cohort, completion timestamps, and terminal states; depending on `completion-mode`, the live registry may or may not retain that data.
 
-Nếu bài toán chỉ là “Phần trăm lượt method listener **không ném exception** trong 5 phút”, định nghĩa từ custom metrics lại khác:
+If the question is instead “What percentage of listener method calls **did not throw an exception** over 5 minutes?”, the formula from custom metrics differs:
 
 \[
 \text{method return ratio}
 =
-\frac{\text{attempts gắn outcome=returned}}
-{\text{tất cả attempts được đo}}
+\frac{\text{attempts tagged outcome=returned}}
+{\text{all measured attempts}}
 \]
 
-Cả hai tỷ lệ đều có ích, nhưng chúng đo **hai tầng khác nhau** và không nên mang cùng tên “event success rate”.
+Both ratios are valuable, yet they measure **two different layers** and should not share the same name “event success rate”.
 
-### 9.2. Backlog là đại lượng tại một thời điểm
+### 9.2. Backlog is a point-in-time quantity
 
-Một snapshot có thể đếm số publication đang ở `PUBLISHED`, `PROCESSING`, `FAILED`, `RESUBMITTED` hoặc `ABANDONED` theo yêu cầu vận hành. Đây là **gauge/state count** phù hợp hơn counter, vì số lượng tồn đọng có thể tăng hoặc giảm.
+A snapshot can count publications currently in `PUBLISHED`, `PROCESSING`, `FAILED`, `RESUBMITTED`, or `ABANDONED` per operational needs. This suits a **gauge/state count** better than a counter, because backlog volume can go both up and down.
 
-Registry có cơ chế staleness monitor để chuyển các publication ở trạng thái tồn đọng quá lâu sang `FAILED` theo cấu hình. Điều đó **không nhất thiết tạo ra một lượt listener attempt thất bại mới**. Nếu lấy số lượng `FAILED` làm “số lần exception”, bạn sẽ đếm sai nguyên nhân lỗi.
+The registry includes a staleness monitor that transitions publications stuck too long into `FAILED` per configuration. That **does not necessarily represent a new failed listener attempt**. Treating `FAILED` count as “exception count” misattributes the failure cause.
 
-## 10. Tracing và context propagation bổ sung điều gì?
+## 10. What do tracing and context propagation add?
 
-Metric trả lời các câu hỏi **bao nhiêu lần** và **tốc độ ra sao**. **Module entry spans** giúp xác định **một lần listener cụ thể đã chạy qua đâu và mất bao lâu** nếu tracing được bật.
+Metrics answer **how many times** and **at what rate**. **Module entry spans** help determine **where a specific listener execution ran and how long it took** when tracing is enabled.
 
-Spring Modulith module entry spans có các thuộc tính như:
+Spring Modulith module entry spans carry attributes such as:
 
-| Attribute | Tác dụng khi đọc listener |
+| Attribute | Value when inspecting a listener |
 | --- | --- |
-| `module.identifier` | Listener thuộc application module nào, ví dụ `inventory` |
-| `module.name` | Tên module |
-| `module.invocation-type` | Phân biệt `event listener` với `bean` |
-| `module.method` | Entry method của module được gọi |
+| `module.identifier` | Which application module owns the listener, e.g., `inventory` |
+| `module.name` | Module name |
+| `module.invocation-type` | Distinguishes `event listener` from `bean` |
+| `module.method` | Module entry method invoked |
 
-Ví dụ một workflow:
+Example workflow:
 
 ~~~mermaid
 sequenceDiagram
@@ -531,189 +531,189 @@ sequenceDiagram
     participant R as Publication Registry
     participant I as Inventory
     C->>O: placeOrder()
-    O->>R: publish OrderPlaced / lưu target publication
+    O->>R: publish OrderPlaced / persist target publication
     O-->>C: HTTP response
     R-->>I: dispatch listener (async)
     Note over I: module entry span<br/>invocation-type=event listener
-    I-->>R: complete hoặc fail
+    I-->>R: complete or fail
 ~~~
 
-Không mặc định span của listener thuộc cùng trace với HTTP request: `@ApplicationModuleListener` chạy bất đồng bộ, context có thể không được truyền hoặc được khôi phục sau commit. Spring Boot/Micrometer cần **context propagation** qua executor/transport phù hợp nếu muốn nối ngữ cảnh.
+Do not assume a listener's span shares the same trace as the HTTP request: `@ApplicationModuleListener` runs asynchronously, and context may not propagate or be restored after commit automatically. Spring Boot/Micrometer needs **context propagation** configured across the appropriate executor/transport to link contexts.
 
-**Phân biệt ba điều:**
+**Distinguish three things:**
 
-- Publication metric tăng: event **được phát** ở phía publisher.
-- Listener span xuất hiện: một lượt thực thi **được instrument và lấy mẫu**.
-- Registry publication đạt `COMPLETED`: listener-target **đã được đánh dấu hoàn tất**.
+- Publication metric increments: the event **was published** on the publisher side.
+- Listener span appears: one execution **was instrumented and sampled**.
+- Registry publication reaches `COMPLETED`: the listener-target **was marked completed**.
 
-Ba điều này cung cấp những bằng chứng khác nhau, không điều nào tự thay thế hoàn toàn hai điều còn lại. Sampling có thể làm một listener span không xuất hiện dù listener đã chạy; metrics method và trạng thái registry vẫn có thể cung cấp thông tin độc lập.
+These three provide distinct pieces of evidence; none fully replaces the other two. Sampling can omit a listener span even though the listener ran; method metrics and registry state still provide independent visibility.
 
-## 11. Liên hệ module graph và Actuator
+## 11. Connecting to the module graph and Actuator
 
-**Module graph** của Spring Modulith mô tả phụ thuộc giữa các application module. Một listener ở `inventory` nhận `OrderPlaced` từ `orders` có thể tạo quan hệ dependency kiểu `EVENT_LISTENER` **inventory → orders**, vì `inventory` tham chiếu event type do `orders` công khai.
+Spring Modulith's **module graph** describes dependencies between application modules. A listener in `inventory` receiving `OrderPlaced` from `orders` can produce an `EVENT_LISTENER` dependency **inventory → orders**, because `inventory` references the event type exposed by `orders`.
 
-Ngược lại, **hướng sự kiện khi chạy** là `orders phát → inventory nhận`.
+Conversely, the **runtime event direction** is `orders publishes → inventory receives`.
 
-`GET /actuator/modulith` có thể cho biết module names, base packages và các outgoing dependencies, nhưng không trả số lượt publish/attempt/completion hay trạng thái lịch sử của publication.
+`GET /actuator/modulith` reports module names, base packages, and outgoing dependencies, but does not return publish/attempt/completion counts or historical publication states.
 
-Bởi vậy, khi cần xác minh “module inventory có đăng ký quan hệ event với orders hay không”, dùng module graph/Actuator và code. Khi cần biết “listener đã xử lý event của order này chưa”, dùng registry/logs/traces; không kết luận từ cạnh `EVENT_LISTENER` đơn thuần.
+Therefore, when verifying “has the inventory module registered an event relationship with orders?”, check the module graph/Actuator and code. When asking “did the listener process this order's event?”, inspect the registry/logs/traces; never deduce that from the `EVENT_LISTENER` edge alone.
 
-## 12. Những tình huống chẩn đoán thường gặp
+## 12. Common diagnostic scenarios
 
-| Hiện tượng | Diễn giải có thể có | Bước kiểm tra kế tiếp |
+| Symptom | Possible interpretation | Next diagnostic step |
 | --- | --- | --- |
-| `module.events.published` tăng, listener attempts không tăng | Event chưa đến listener; chưa đủ điều kiện trigger; transaction chưa commit; listener async chưa chạy; custom instrumentation thiếu | Kiểm tra transactional listener, registry status, log, executor, thời gian chờ |
-| Published = 1, attempts = 2 | Có thể một event có 2 listener hoặc một listener retry 2 lần | Tách theo nhãn listener và kiểm tra publication-target/attempt count |
-| Published tăng, `FAILED` trong registry tăng | Có listener ném exception hoặc stale publication bị đánh dấu lỗi | Đọc exception logs và nguyên nhân `FAILED`; đừng quy mọi FAILED cho exception mới |
-| Attempts `threw` tăng, sau đó `returned` cũng tăng | Listener có thể đã retry và hồi phục | Đối chiếu cùng publication ID và trạng thái cuối cùng |
-| `COMPLETED` records giảm dù listener vẫn thành công | Registry dùng `DELETE`, archive hoặc dọn dữ liệu | Kiểm tra completion mode, retention và kho lưu trữ |
-| Published tăng nhưng Prometheus không có metric | Chưa có exporter/registry, endpoint chưa expose, naming khác, scrape bị gián đoạn | Xem `/actuator/metrics` và `/actuator/prometheus` trước, rồi target scrape |
-| Listener method `returned` nhưng business state sai | Lỗi bị catch, side effect bên ngoài thất bại, transaction hoặc outbox chưa hoàn tất | Kiểm tra business invariant, DB commit, downstream acknowledgement |
-| Event được publish trước crash, không thấy listener | Transaction rollback hoặc publication persistence/recovery chưa được cấu hình đúng | Kiểm tra transaction outcome, registry store và cơ chế resubmission |
-| Metric đúng nhưng trace listener không có | Trace chưa bật/sampling bỏ/thiếu context propagation | Kiểm tra tracer/exporter/sampling và async executor |
-| Số events và records khác nhau | Nhiều target listeners hoặc chỉ một tập listener được registry theo dõi | Kiểm tra listener registration và `registry-trigger-annotation` |
+| `module.events.published` rises, listener attempts stay flat | Event has not reached listener; trigger condition unmet; transaction un-committed; async listener queued; missing custom instrumentation | Check transactional listener, registry state, logs, executor, wait time |
+| Published = 1, attempts = 2 | Either one event has 2 listeners or one listener retried twice | Split by listener label and check publication-target/attempt counts |
+| Published rises, `FAILED` in registry rises | A listener threw an exception or a stale publication was marked failed | Read exception logs and `FAILED` cause; do not blame every FAILED on a new exception |
+| `threw` attempts rise, then `returned` also rises | Listener likely retried and recovered | Correlate the same publication ID and terminal state |
+| `COMPLETED` records drop while listeners succeed | Registry uses `DELETE`, archiving, or cleanup | Check completion mode, retention, and archive store |
+| Published rises, Prometheus has no metric | Missing exporter/registry, unexposed endpoint, different naming, broken scrape | Inspect `/actuator/metrics` and `/actuator/prometheus` first, then scrape targets |
+| Listener method `returned`, business state wrong | Swallowed error, external side effect failed, transaction or outbox incomplete | Check business invariants, DB commit, downstream acknowledgements |
+| Event published before crash, listener never seen | Transaction rolled back or publication persistence/recovery misconfigured | Check transaction outcome, registry store, and resubmission setup |
+| Metrics look right, listener traces missing | Tracing disabled/dropped by sampling/broken context propagation | Check tracer/exporter/sampling and async executor |
+| Event count and record count differ | Multiple target listeners or only a subset tracked by registry | Check listener registration and `registry-trigger-annotation` |
 
-### 12.1. Phân biệt lỗi application với lỗi quan sát
+### 12.1. Distinguishing application errors from observability errors
 
-Khi một metric không xuất hiện, có hai nhóm nguyên nhân rất khác nhau:
+When a metric fails to appear, there are two very different root causes:
 
-1. **Nghiệp vụ không tạo ra hành động cần đo**: không publish, listener không chạy, transaction rollback, hoặc chưa có retry.
-2. **Hành động xảy ra nhưng dữ liệu quan sát không đi tới dashboard**: meter chưa được đăng ký, thiếu Micrometer registry, exporter lỗi, Prometheus chưa scrape hoặc tag/tên metric khác dự kiến.
+1. **Business logic did not trigger the measured action**: no publish happened, listener never ran, transaction rolled back, or no retry occurred.
+2. **The action occurred, yet telemetry did not reach the dashboard**: meter not registered, missing Micrometer registry, exporter failure, Prometheus not scraping, or tag/metric names differ from expectations.
 
-Đừng sửa nghiệp vụ chỉ vì một truy vấn dashboard không có kết quả. Kiểm tra từ nguồn dữ liệu gần ứng dụng nhất rồi mới sang exporter/backend.
+Do not change business logic just because a dashboard query returns empty results. Verify from the data source closest to the application first before debugging exporters/backends.
 
-### 12.2. Nên cảnh báo điều gì?
+### 12.2. What should you alert on?
 
-Một số điều kiện cảnh báo hữu ích:
+Useful alert conditions include:
 
-- **Publication rate giảm bất thường** khi lưu lượng nghiệp vụ vẫn bình thường.
-- **Attempt failure rate** của một listener tăng so với ngưỡng ổn định của nó.
-- **Processing duration p95** tăng kéo dài.
-- **Outstanding/FAILED/stale publications** tăng hoặc không giảm theo chu kỳ.
-- **Oldest outstanding age** vượt ngưỡng vận hành.
-- **Retry attempts** của một publication tăng vượt ngưỡng cho phép.
+- **Abnormal drop in publication rate** while business traffic remains normal.
+- **Listener attempt failure rate** rising above its stable baseline.
+- **Processing duration p95** sustained elevation.
+- **Outstanding/FAILED/stale publications** climbing or failing to drain periodically.
+- **Oldest outstanding age** exceeding operational thresholds.
+- **Retry attempts** on a publication exceeding permitted limits.
 
-Không nên chỉ cảnh báo “published > processed trong đúng một phút” mà không tính đến số listeners, độ trễ async, retry và cửa sổ thống kê.
+Avoid naive alerts like “published > processed within one exact minute” without accounting for listener counts, async latency, retries, and statistical windows.
 
-## 13. Thiết kế metric theo nguyên tắc rõ ràng
+## 13. Designing metrics with clear principles
 
-### 13.1. Chọn đơn vị và tên ngay từ đầu
+### 13.1. Choose units and names upfront
 
-Thay vì đặt chung chung `events_processed`, nên xác định:
+Instead of a vague `events_processed`, specify:
 
-| Metric đề xuất (do ứng dụng tự định nghĩa) | Đơn vị | Ngữ nghĩa |
+| Proposed metric (application-defined) | Unit | Semantics |
 | --- | --- | --- |
-| `shop.event.listener.attempts` | Counter | Một lượt method listener được gọi và kết thúc khối được instrument |
-| `shop.event.listener.duration` | Timer | Elapsed time của mỗi lượt method listener |
-| `shop.event.listener.pending` | Gauge nếu có nguồn trạng thái hợp lệ | Số publication-target chưa hoàn tất ở thời điểm quan sát |
-| `shop.event.listener.oldest.pending.age` | Gauge/derived metric | Độ tuổi của publication chưa hoàn tất lâu nhất |
-| `shop.event.listener.completed` | Counter tự tạo nếu có hook tin cậy | Số lần registry xác nhận completion trong thời gian đo |
+| `shop.event.listener.attempts` | Counter | One listener method invocation finishing the instrumented block |
+| `shop.event.listener.duration` | Timer | Elapsed time of each listener method invocation |
+| `shop.event.listener.pending` | Gauge if backed by valid state source | Incomplete publication-targets at observation time |
+| `shop.event.listener.oldest.pending.age` | Gauge/derived metric | Age of the oldest incomplete publication |
+| `shop.event.listener.completed` | Custom counter if reliable hook exists | Registry-confirmed completions during measurement window |
 
-**Không thể dùng `Timer` trong method để tự khẳng định tính chính xác của `shop.event.listener.completed`.** Khi yêu cầu mức chính xác là “registry đã xác nhận completed”, thiết kế phải đo theo trạng thái registry hoặc một transactionally consistent event/hook tương ứng.
+**You cannot use an in-method `Timer` to certify the accuracy of `shop.event.listener.completed`.** When accuracy demands “registry confirmed completed”, instrument against registry state or a transactionally consistent completion event/hook.
 
-### 13.2. Nhãn (tags) nên có cardinality thấp
+### 13.2. Keep tags low-cardinality
 
-Nhãn được khuyến nghị: `event_type` (tập loại event hữu hạn), `listener` (tên cố định), `module` (module ID), `outcome` (enum nhỏ), `attempt_kind` (original/retry nếu có cơ sở xác định).
+Recommended tags: `event_type` (finite event set), `listener` (fixed name), `module` (module ID), `outcome` (small enum), `attempt_kind` (original/retry if reliably distinguishable).
 
-Tránh: `order_id`, `event_id`, `publication_id`, `user_id`, email, URL có token hoặc thông tin khách hàng. Những định danh này có thể đi vào **structured logs** với quy định bảo mật và quyền truy cập phù hợp; không biến chúng thành time-series labels.
+Avoid: `order_id`, `event_id`, `publication_id`, `user_id`, email, URLs with tokens, or customer info. Such identifiers belong in **structured logs** under proper security and access controls; never turn them into time-series labels.
 
-### 13.3. Định nghĩa rõ khi ghi metric
+### 13.3. Define precisely when metrics are recorded
 
-Với mục tiêu “đếm mỗi lần bắt đầu xử lý” thì meter nên increment ngay **đầu** listener; với mục tiêu “đếm mỗi lần kết thúc lượt xử lý” thì increment trong `finally` như ví dụ. Hai cách khác nhau khi process crash. Nếu muốn đếm chính xác các attempts vẫn dang dở sau crash, cần **registry completion attempts** hoặc một nguồn state durable; một in-memory counter trong JVM không giải quyết được.
+If the goal is “count every processing start”, increment right at the **start** of the listener; if “count every completed invocation”, increment inside `finally` as illustrated. Both behave differently on process crashes. To accurately count attempts still interrupted by crashes, use **registry completion attempts** or a durable state source; an in-memory JVM counter cannot solve that.
 
-Tương tự, timer đặt bên trong listener method không bao gồm **queue wait time** từ publish đến listener bắt đầu. Muốn đo processing lag end-to-end cần mốc thời gian publication đáng tin cậy và thời điểm hoàn tất cuối cùng, kèm quy tắc xử lý retry.
+Likewise, a timer placed inside the listener method excludes **queue wait time** from publish to listener start. Measuring end-to-end processing lag requires reliable publication timestamps and final completion timestamps, along with rules for handling retries.
 
-## 14. Bài thực hành
+## 14. Practice exercises
 
-### Bài 1 — Nhận diện đại lượng
+### Exercise 1 — Identifying quantities
 
-Xét ba câu:
+Consider three questions:
 
-1. “Trong 5 phút gần nhất, `orders` công bố bao nhiêu `OrderPlaced`?”
-2. “`inventory` đã thử xử lý `OrderPlaced` bao nhiêu lượt, gồm cả retry?”
-3. “Bao nhiêu publication-target của `notification` đã đạt `COMPLETED`?”
+1. “In the last 5 minutes, how many `OrderPlaced` events did `orders` publish?”
+2. “How many times did `inventory` attempt to process `OrderPlaced`, including retries?”
+3. “How many `notification` publication-targets reached `COMPLETED`?”
 
-Hãy chọn nguồn phù hợp cho từng câu và giải thích vì sao không lấy cùng một counter trả lời cả ba.
+Select the right data source for each question and explain why one counter cannot answer all three.
 
-**Gợi ý:** (1) built-in publication counter; (2) custom attempt metric hoặc registry attempt history; (3) registry/completion instrumentation theo listener target.
+**Hint:** (1) built-in publication counter; (2) custom attempt metric or registry attempt history; (3) per-listener-target registry/completion instrumentation.
 
-### Bài 2 — Tính số đếm khi có fan-out và retry
+### Exercise 2 — Counting with fan-out and retries
 
-Một event `OrderPlaced` được publish một lần và có ba listener `inventory`, `notification`, `billing`. `inventory` thành công lần 1, `notification` thành công lần 2, `billing` lỗi cả 3 lần rồi bị `ABANDONED`. Hãy tính:
+One `OrderPlaced` event is published once and has three listeners: `inventory`, `notification`, `billing`. `inventory` succeeds on try 1, `notification` succeeds on try 2, and `billing` fails all 3 tries and becomes `ABANDONED`. Calculate:
 
-- Số original event published.
-- Số target publications được tạo, giả định cả ba được registry theo dõi.
-- Tổng attempts.
-- Số lượt thành công và thất bại ở **method-level**.
-- Số publication-target hoàn tất và bị abandon ở **registry-level**.
+- Original events published.
+- Target publications created, assuming all three are tracked by the registry.
+- Total attempts.
+- Successes and failures at the **method level**.
+- Completed and abandoned publication-targets at the **registry level**.
 
-**Đáp án định hướng:** 1 publication gốc; 3 target publications; attempts = `1+2+3=6`; method-level thành công 2, thất bại 4; registry-level `COMPLETED=2`, `ABANDONED=1` theo giả định phiên bản 2.2 và chính sách abandon áp dụng.
+**Guided answer:** 1 original publication; 3 target publications; attempts = `1+2+3=6`; method-level 2 successes, 4 failures; registry-level `COMPLETED=2`, `ABANDONED=1` assuming version 2.2 and the applied abandon policy.
 
-### Bài 3 — Instrument listener
+### Exercise 3 — Instrumenting a listener
 
-Tạo một listener `@ApplicationModuleListener` nhận `OrderPlaced`. Dùng Micrometer `Counter` và `Timer` đặt tại vị trí method như mục 7. Chạy ba lượt: thành công, ném lỗi và retry thành công. Đọc `/actuator/metrics`; trình bày sự khác biệt giữa `returned`/`threw` và `COMPLETED`/`FAILED` của registry.
+Create an `@ApplicationModuleListener` receiving `OrderPlaced`. Use Micrometer `Counter` and `Timer` inside the method as in section 7. Run three executions: success, thrown error, and successful retry. Query `/actuator/metrics` and explain the difference between `returned`/`threw` and the registry's `COMPLETED`/`FAILED`.
 
-### Bài 4 — Tách queue lag khỏi processing duration
+### Exercise 4 — Separating queue lag from processing duration
 
-Giả sử:
+Suppose:
 
 ~~~text
-Event được lưu:          10:00:00.000
-Listener bắt đầu:        10:00:03.000
-Listener kết thúc:       10:00:03.200
-Publication completed:  10:00:03.250
+Event persisted:         10:00:00.000
+Listener started:        10:00:03.000
+Listener finished:       10:00:03.200
+Publication completed:   10:00:03.250
 ~~~
 
-Tính:
+Calculate:
 
-1. Thời gian chờ trước khi listener bắt đầu.
-2. Thời gian chạy method listener.
-3. Thời gian từ lưu publication đến registry completion.
+1. Wait time before the listener started.
+2. Execution time of the listener method.
+3. Time from persisting the publication to registry completion.
 
-**Đáp án:** chờ 3.000 ms; method duration 200 ms; end-to-end 3.250 ms. Đây là **ba phép đo khác nhau**, cần chọn đúng mốc để phù hợp mục tiêu phân tích.
+**Answer:** wait time 3,000 ms; method duration 200 ms; end-to-end 3,250 ms. These are **three distinct measurements**; choose the right landmarks for your analytical goal.
 
-### Bài 5 — Chẩn đoán registry và metric khác nhau
+### Exercise 5 — Diagnosing differing registry and metric counts
 
-Ứng dụng dùng `spring.modulith.events.completion-mode=DELETE`. Counter custom `shop.event.listener.attempts{outcome="returned"}` tăng đều, nhưng `CompletedEventPublications` không trả bản ghi. Hãy giải thích vì sao có thể là hành vi đúng, và đề xuất nguồn dữ liệu phù hợp nếu tổ chức cần báo cáo completion theo ngày.
+An application uses `spring.modulith.events.completion-mode=DELETE`. The custom counter `shop.event.listener.attempts{outcome="returned"}` grows steadily, yet `CompletedEventPublications` returns no records. Explain why this can be correct behavior, and propose an appropriate data source if the organization needs daily completion reports.
 
-### Bài 6 — Đối chiếu module graph, metrics và tracing
+### Exercise 6 — Cross-checking module graph, metrics, and tracing
 
-Kiểm tra một luồng `orders → OrderPlaced → inventory`:
+Inspect an `orders → OrderPlaced → inventory` flow:
 
-1. Dùng `/actuator/modulith` xác định dependency listener ở mức module.
-2. Dùng `module.events.published` kiểm tra có publication được ghi nhận.
-3. Dùng custom metrics hoặc registry kiểm tra listener attempts và final status.
-4. Nếu có tracing, tìm module entry span `inventory` và đọc `module.invocation-type=event listener`.
-5. Giải thích trường hợp trace bị sampling bỏ nhưng metrics/registry vẫn có dữ liệu.
+1. Use `/actuator/modulith` to identify the listener dependency at the module level.
+2. Use `module.events.published` to verify publications were recorded.
+3. Use custom metrics or the registry to inspect listener attempts and final status.
+4. If tracing is present, locate the `inventory` module entry span and read `module.invocation-type=event listener`.
+5. Explain a scenario where traces are dropped by sampling while metrics and the registry still hold data.
 
-## 15. Câu hỏi ôn tập
+## 15. Review questions
 
-1. `module.events.published` đo publication hay completion của listener?
-2. Một event có ba listener thì publisher counter có bắt buộc tăng ba không?
-3. Publication record của registry được tạo theo event gốc hay theo từng listener target?
-4. Vì sao retry có thể làm listener attempts tăng nhưng original publication count không tăng?
-5. `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED` và `RESUBMITTED` có ý nghĩa gì?
-6. `ABANDONED` áp dụng từ phiên bản nào và khác `COMPLETED` ra sao?
-7. `getCompletionAttempts()` giúp trả lời câu hỏi gì?
-8. Vì sao `DELETE` completion mode khiến số bản ghi completed hiện tại không đại diện lịch sử success?
-9. Một method listener trả bình thường có luôn bảo đảm registry đã chuyển `COMPLETED` không?
-10. Làm thế nào đo queue lag khác với method execution duration?
-11. Khi Prometheus không có metric, cần kiểm tra những lớp nào trước khi kết luận event không được phát?
-12. Vì sao nên sử dụng low-cardinality tags trên metrics?
-13. Khi nào dùng module entry spans thay vì event publication counter?
-14. Vì sao `EVENT_LISTENER` trên module graph không chứng minh listener đã xử lý thành công?
+1. Does `module.events.published` measure publication or listener completion?
+2. If an event has three listeners, must the publisher counter increment by three?
+3. Are registry publication records created per original event or per target listener?
+4. Why can retries increase listener attempts while original publication count stays unchanged?
+5. What do `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED`, and `RESUBMITTED` mean?
+6. Starting in which version does `ABANDONED` apply, and how does it differ from `COMPLETED`?
+7. What question does `getCompletionAttempts()` help answer?
+8. Why does `DELETE` completion mode prevent current completed record counts from representing historical success?
+9. Does a listener method returning normally always guarantee the registry transitioned to `COMPLETED`?
+10. How is queue lag measured differently from method execution duration?
+11. When Prometheus lacks a metric, which layers should you inspect before concluding no event was published?
+12. Why should metrics stick to low-cardinality tags?
+13. When do you use module entry spans instead of event publication counters?
+14. Why does an `EVENT_LISTENER` edge on the module graph not prove the listener processed successfully?
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-**Metric công bố đếm lần event được phát; metric xử lý đếm công việc của listener theo định nghĩa đã thiết kế.** Trong Spring Modulith, `module.events.published` và metric theo từng event type là các **publication counters có sẵn**; chúng không phải bộ đếm listener success/failure.
+**Publication metrics count emitted events; processing metrics count listener work according to designed definitions.** In Spring Modulith, `module.events.published` and per-event-type metrics are **built-in publication counters**; they are not listener success/failure counters.
 
-Muốn biết xử lý đến đâu, hãy phân biệt **mỗi original event**, **mỗi publication-target** và **mỗi listener attempt**; dùng **Event Publication Registry** để theo dõi lifecycle, attempts, completion, failed/resubmitted/abandoned theo phiên bản, và dùng **Micrometer custom metrics** cho throughput/latency/outcome của listener khi cần. **Tracing** cho biết một lần xử lý cụ thể đã đi qua module nào; **Actuator/module graph** mô tả ranh giới và dependency; **context propagation** giúp nối các span khi xử lý bất đồng bộ.
+To track processing progress, distinguish **each original event**, **each publication-target**, and **each listener attempt**; use the **Event Publication Registry** to track lifecycle, attempts, completion, failed/resubmitted/abandoned states per version, and use **custom Micrometer metrics** for listener throughput/latency/outcomes when needed. **Tracing** reveals which modules a specific execution traversed; **Actuator/module graph** describes boundaries and dependencies; **context propagation** links spans across asynchronous execution and retries.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Spring Modulith — Production-ready Features: Observability Metrics, `module.events.published`](https://docs.spring.io/spring-modulith/reference/production-ready.html).
-- [Spring Modulith — Working with Application Events: `@ApplicationModuleListener` và Event Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html).
+- [Spring Modulith — Working with Application Events: `@ApplicationModuleListener` and Event Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html).
 - [Spring Modulith — EventPublicationRegistry JavaDoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/core/EventPublicationRegistry.html).
-- [Spring Boot — Metrics, Actuator và Micrometer registries](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
-- [Spring Boot — Observability và context propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
-- [Micrometer — Concepts: Counters, Timers và Dimensional Metrics](https://docs.micrometer.io/micrometer/reference/concepts/index.html).
+- [Spring Boot — Metrics, Actuator, and Micrometer registries](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
+- [Spring Boot — Observability and context propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
+- [Micrometer — Concepts: Counters, Timers, and Dimensional Metrics](https://docs.micrometer.io/micrometer/reference/concepts/index.html).

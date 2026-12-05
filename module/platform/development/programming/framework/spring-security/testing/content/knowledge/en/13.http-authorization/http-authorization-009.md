@@ -1,64 +1,64 @@
-# Phát hiện endpoint lọt ra ngoài mọi chuỗi bảo mật
+# Detecting Endpoints That Slip Outside Every Security Chain
 
-## 1. Endpoint tồn tại nhưng không đi qua Spring Security
+## 1. Endpoints That Exist Yet Bypass Spring Security
 
-Một ứng dụng có thể có nhiều `SecurityFilterChain`:
+An application may have multiple `SecurityFilterChain` beans:
 
-- API dùng Bearer JWT tại `/api/**`.
-- Web UI dùng session/form login tại `/web/**`.
-- Endpoint vận hành, file tĩnh, servlet phụ hoặc đường dẫn nội bộ ở các vùng khác.
+- A Bearer JWT API at `/api/**`.
+- A session/form-login Web UI at `/web/**`.
+- Operational endpoints, static files, auxiliary servlets, or internal paths in other areas.
 
-Nếu request không khớp `securityMatcher` của **bất kỳ chain nào**, `FilterChainProxy` không tìm được chain để áp dụng các filter bảo mật đã cấu hình. Request có thể tiếp tục xuống servlet/container mà không được xử lý bởi authentication, authorization, CSRF hoặc security headers của những chain đó. `HttpFirewall` vẫn là một phần của `FilterChainProxy` và có thể từ chối request không hợp lệ; vì vậy, cần diễn đạt chính xác rằng request **không đi qua filter chain bảo mật nào**, không phải mọi thành phần Spring Security đều biến mất.
+If a request matches the `securityMatcher` of **none of the chains**, `FilterChainProxy` finds no chain to apply the configured security filters. The request can continue down to the servlet/container without being processed by authentication, authorization, CSRF, or security headers from those chains. `HttpFirewall` is still part of `FilterChainProxy` and can reject invalid requests; therefore, state accurately that the request **does not pass through any security filter chain**, not that every Spring Security component disappears.
 
-Đây là lỗi cấu hình nguy hiểm vì endpoint vẫn hoạt động bình thường. Một route quản trị hoặc servlet phụ có thể trả `200 OK` cho anonymous chỉ vì đường dẫn của nó không thuộc matcher nào.
+This is a dangerous misconfiguration because the endpoint still functions normally. An administrative route or auxiliary servlet can return `200 OK` to an anonymous caller simply because its path matches no chain matcher.
 
-Trong module **SPRING_SECURITY_TESTING**, chúng ta dùng `spring-security-test` để kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên Servlet/Reactive bằng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Bài này tập trung vào việc **kiểm kê endpoint, phát hiện request không được chain nào nhận và viết test bắt lỗi lọt chain**.
+In the **SPRING_SECURITY_TESTING** module, we use `spring-security-test` to verify authentication, authorization, and HTTP protections on Servlet/Reactive with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC principals. This lesson focuses on **inventorying endpoints, detecting requests accepted by no chain, and writing tests that catch chain-escape bugs**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt request không khớp chain với request khớp chain nhưng không khớp authorization rule.
-- Hiểu vai trò của `FilterChainProxy`, `securityMatcher`, `anyRequest()` và chain fallback.
-- Phân biệt `permitAll()`, `web.ignoring()` và request không có chain khớp.
-- Phát hiện endpoint ở servlet mapping riêng, static resource, Actuator, error/login endpoint hoặc context path khác bị bỏ sót.
-- Dùng MockMvc/WebTestClient kiểm tra cả endpoint dự kiến lẫn endpoint nằm ngoài phạm vi matcher.
-- Bảo đảm request mới hoặc route mới không vô tình trở thành public.
+- Distinguish a request matching no chain from a request matching a chain but matching no authorization rule.
+- Understand the roles of `FilterChainProxy`, `securityMatcher`, `anyRequest()`, and fallback chains.
+- Distinguish `permitAll()`, `web.ignoring()`, and matching no chain at all.
+- Spot missed endpoints in custom servlet mappings, static resources, Actuator, error/login endpoints, or alternative context paths.
+- Use MockMvc/WebTestClient to test both expected endpoints and paths outside matcher scopes.
+- Ensure new requests or routes do not accidentally become public.
 
-## 2. Hai tình huống khác nhau: không có chain và không có rule
+## 2. Two Different Situations: No Chain vs. No Rule
 
-Đây là phân biệt quan trọng nhất:
+This is the single most important distinction:
 
-| Tình huống | Điều gì xảy ra? | Ví dụ |
+| Situation | What happens? | Example |
 | --- | --- | --- |
-| **Có chain khớp, có rule khớp** | Chain chạy; rule authorization đầu tiên khớp quyết định quyền | `/api/orders` vào API chain và cần `SCOPE_orders.read` |
-| **Có chain khớp, không có rule cụ thể** | Fallback `anyRequest()`/`anyExchange()` bên trong chain được áp dụng | API chain có `anyRequest().denyAll()` |
-| **Không có chain nào khớp** | Không có các security filters của chain ứng dụng xử lý request; request tiếp tục xuống downstream | Chain chỉ nhận `/api/**` nhưng request đến `/internal/probe` |
-| **Bị loại khỏi security filters bằng ignoring** | Request được cấu hình bỏ qua các filter bảo mật thông thường | Static path được đưa vào `web.ignoring()` |
+| **Chain matches, rule matches** | Chain runs; first matching authorization rule decides permission | `/api/orders` enters API chain and requires `SCOPE_orders.read` |
+| **Chain matches, no specific rule** | The chain's internal `anyRequest()`/`anyExchange()` fallback applies | API chain has `anyRequest().denyAll()` |
+| **No chain matches** | None of the application chains' security filters run; request continues downstream | Chain accepts only `/api/**`, yet request hits `/internal/probe` |
+| **Excluded from security filters via ignoring** | Request is configured to skip normal security filters | Static path placed in `web.ignoring()` |
 
-`anyRequest().denyAll()` không thể bảo vệ một request nếu request chưa từng vào chain chứa rule đó. Đây là lý do một cấu hình có fallback bên trong API chain vẫn có thể để lọt endpoint nằm ngoài `/api/**`.
+`anyRequest().denyAll()` cannot protect a request if the request never entered the chain containing that rule. That is why a configuration with a fallback inside the API chain can still leak endpoints outside `/api/**`.
 
-### Sơ đồ lựa chọn chain
+### Chain Selection Flow
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B{Chain API matcher khớp?}
-    B -- Có --> C[API SecurityFilterChain]
-    B -- Không --> D{Chain Web matcher khớp?}
-    D -- Có --> E[Web SecurityFilterChain]
-    D -- Không --> F{Fallback chain khớp?}
-    F -- Có --> G[Fallback SecurityFilterChain]
-    F -- Không --> H[Không có chain ứng dụng khớp]
-    C --> I[Authorization rules trong chain]
+    A[HTTP request] --> B{API chain matcher matches?}
+    B -- Yes --> C[API SecurityFilterChain]
+    B -- No --> D{Web chain matcher matches?}
+    D -- Yes --> E[Web SecurityFilterChain]
+    D -- No --> F{Fallback chain matches?}
+    F -- Yes --> G[Fallback SecurityFilterChain]
+    F -- No --> H[No application chain matches]
+    C --> I[Authorization rules in chain]
     E --> I
     G --> I
-    H --> J[Request tiếp tục downstream]
-    I --> K[Cho phép hoặc từ chối]
+    H --> J[Request continues downstream]
+    I --> K[Allow or deny]
 ```
 
-Trong sơ đồ, mỗi request chỉ được xử lý bởi **chain đầu tiên khớp**. Fallback chain phải được sắp sau các chain chuyên biệt và nhận những request còn lại.
+In the diagram, each request is processed only by **the first matching chain**. The fallback chain must be ordered after specialized chains to catch remaining requests.
 
-## 3. Vì sao request không khớp chain có thể lọt qua?
+## 3. Why Can Requests Matching No Chain Slip Through?
 
-Giả sử ứng dụng chỉ khai báo:
+Suppose an application only declares:
 
 ```java
 @Bean
@@ -74,29 +74,29 @@ SecurityFilterChain apiChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Chain này chỉ nhận request trong `/api/**`. Các đường dẫn sau không khớp:
+This chain only accepts requests under `/api/**`. The following paths do not match:
 
-| Request | Có vào API chain? | Nguy cơ nếu không có chain khác |
+| Request | Enters API chain? | Risk if no other chain exists |
 | --- | --- | --- |
-| `GET /api/orders` | Có | Authorization được kiểm tra |
-| `GET /web/profile` | Không | Không có API security filters |
-| `GET /internal/health` | Không | Không có API security filters |
-| `GET /actuator/env` | Không | Endpoint vận hành có thể lọt nếu không được chain khác bảo vệ |
-| `GET /legacy-admin/users` | Không | Servlet/controller phụ có thể không được bảo vệ |
+| `GET /api/orders` | Yes | Authorization is checked |
+| `GET /web/profile` | No | No API security filters |
+| `GET /internal/health` | No | No API security filters |
+| `GET /actuator/env` | No | Operational endpoint may leak unless protected by another chain |
+| `GET /legacy-admin/users` | No | Auxiliary servlet/controller may be unprotected |
 
-`anyRequest().authenticated()` chỉ bao phủ request **đã vào API chain**. Nó không có nghĩa toàn bộ ứng dụng yêu cầu đăng nhập.
+`anyRequest().authenticated()` covers only requests **already inside the API chain**. It does not mean the entire application requires login.
 
-Tình huống này thường xuất hiện khi:
+This situation commonly arises when:
 
-- Thêm chain mới với `securityMatcher("/api/**")` nhưng quên vùng web hoặc endpoint nội bộ.
-- Chuyển controller sang servlet mapping khác như `/legacy/*` hoặc `/mvc/*`.
-- Thêm Actuator, servlet phụ, Jersey/CXF hoặc endpoint do thư viện đăng ký.
-- Thay đổi context path, management port hoặc base path.
-- Dùng nhiều chain nhưng không có chain nhận phần request còn lại.
+- Adding a new chain with `securityMatcher("/api/**")` while forgetting the web area or internal endpoints.
+- Moving a controller to another servlet mapping such as `/legacy/*` or `/mvc/*`.
+- Adding Actuator, auxiliary servlets, Jersey/CXF, or library-registered endpoints.
+- Changing context path, management port, or base path.
+- Using multiple chains without a chain catching remaining requests.
 
-## 4. Thêm fallback chain để đóng mọi request còn lại
+## 4. Adding a Fallback Chain to Close All Remaining Requests
 
-Một giải pháp phổ biến là thêm chain cuối cùng **không khai báo `securityMatcher`**, nên matcher mặc định nhận request còn lại:
+A common solution is adding a final chain **without declaring `securityMatcher`**, so its default matcher catches remaining requests:
 
 ```java
 @Bean
@@ -141,35 +141,35 @@ SecurityFilterChain fallbackChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Kết quả:
+Result:
 
-- `/api/**` đi vào API chain.
-- `/web/**` và `/login` đi vào web chain.
-- Request không khớp hai chain trước đi vào fallback chain và bị từ chối.
+- `/api/**` enters the API chain.
+- `/web/**` and `/login` enter the web chain.
+- Requests matching neither earlier chain enter the fallback chain and are denied.
 
-Fallback chain có `@Order(99)` để được xét sau các chain chuyên biệt. Không đặt chain mặc định ở order đầu vì chain không có `securityMatcher` sẽ nhận gần như mọi request và che các chain phía sau.
+The fallback chain uses `@Order(99)` so it is evaluated after specialized chains. Never place a catch-all default chain first, because a chain with no `securityMatcher` matches virtually every request and shadows later chains.
 
-### Fallback chain không thay thế authorization của các chain chuyên biệt
+### The Fallback Chain Does Not Override Specialized Chains' Authorization
 
-Nếu `/api/orders` vào API chain nhưng thiếu scope, fallback chain **không** được thử tiếp. Request đã được API chain nhận và rule của API chain sẽ quyết định kết quả. Fallback chỉ nhận request mà các chain trước không khớp.
+If `/api/orders` enters the API chain but lacks the scope, the fallback chain is **not** tried next. The request was already claimed by the API chain, and the API chain's rules decide the outcome. The fallback catches only requests that matched no earlier chain.
 
-### Chọn entry point phù hợp
+### Choosing an Appropriate Entry Point
 
-Fallback ở ví dụ dùng HTTP Basic để anonymous request có thể nhận `401` qua authentication entry point. Nếu không cấu hình cơ chế xác thực/entry point, phản hồi cụ thể của anonymous khi bị `denyAll` có thể khác, thường là `403` với entry point mặc định. Người đã xác thực nhưng bị `denyAll` sẽ nhận `403`.
+The fallback in the example configures HTTP Basic so anonymous requests can receive `401` via the authentication entry point. Without an authentication mechanism/entry point configured, the exact anonymous response for `denyAll` may differ—often `403` from the default entry point. Authenticated users hitting `denyAll` receive `403`.
 
-Mục tiêu cốt lõi của fallback là bảo đảm request đi qua một chain và bị áp dụng chính sách mặc định. Không dùng một status duy nhất để suy ra chain selection nếu entry point chưa được xác định.
+The core purpose of the fallback is guaranteeing that requests enter a chain and have the default policy applied. Do not rely on a single status code alone to infer chain selection when entry points are not yet established.
 
-## 5. Phân biệt permitAll, web.ignoring và không có chain
+## 5. Distinguishing permitAll, web.ignoring, and No Matching Chain
 
-Ba cách có vẻ giống nhau vì anonymous có thể truy cập được, nhưng tác động khác nhau:
+All three look similar because anonymous callers can reach the resource, yet their effects differ:
 
-| Cách cấu hình | Request đi qua security filters? | Authorization | Trường hợp sử dụng |
+| Configuration | Passes through security filters? | Authorization | Use case |
 | --- | --- | --- | --- |
-| `permitAll()` | Có | Cho phép tại rule tương ứng | Trang/file tĩnh hoặc endpoint công khai cần giữ security headers và các filter chung |
-| `web.ignoring()` | Bỏ qua các filter bảo mật thông thường của Spring Security cho request khớp | Không chạy authorization rules trong chain | Một số tài nguyên tĩnh thực sự không cần các filter đó |
-| Không chain nào khớp | Không có chain ứng dụng áp dụng | Không có authorization rule của chain để kiểm tra | Thường là lỗ hổng cấu hình ngoài ý muốn |
+| `permitAll()` | Yes | Allowed by that rule | Public pages/static files or public endpoints needing security headers and general filters |
+| `web.ignoring()` | Skips normal Spring Security filters for matching requests | Does not run chain authorization rules | Specific static resources that genuinely do not need those filters |
+| No chain matches | No application chain applies | No chain authorization rules run | Usually an unintended configuration gap |
 
-Ví dụ ưu tiên `permitAll`:
+Example preferring `permitAll`:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -178,7 +178,7 @@ Ví dụ ưu tiên `permitAll`:
     .anyRequest().denyAll())
 ```
 
-Request static vẫn đi qua security chain; các filter như security headers có thể tiếp tục hoạt động. Trong khi đó:
+Static requests still pass through the security chain; filters such as security headers continue to run. By contrast:
 
 ```java
 @Bean
@@ -188,28 +188,28 @@ WebSecurityCustomizer webSecurityCustomizer() {
 }
 ```
 
-`web.ignoring()` cấu hình request bỏ qua các security filters. Không dùng nó như một cách sửa lỗi cho request không khớp chain. Nếu tài nguyên công khai nhưng vẫn cần security headers, logging/audit filter hoặc các biện pháp chung khác, `permitAll` thường phù hợp hơn.
+`web.ignoring()` configures requests to bypass security filters. Never use it as a workaround for requests matching no chain. When a resource is public yet still needs security headers, logging/audit filters, or other baseline protections, `permitAll` is usually better.
 
-**Lưu ý:** `web.ignoring()` là API Servlet. Không sao chép cấu hình đó sang WebFlux; ứng dụng Reactive có `SecurityWebFilterChain` và các `WebFilter` riêng.
+**Note:** `web.ignoring()` is a Servlet API. Do not copy that configuration to WebFlux; Reactive applications have `SecurityWebFilterChain` and their own `WebFilter` instances.
 
-## 6. Kiểm kê mọi điểm vào của ứng dụng
+## 6. Inventorying Every Application Entry Point
 
-Không chỉ kiểm tra controller trong `DispatcherServlet`. Một ứng dụng Spring Boot có thể có nhiều loại endpoint:
+Do not inspect only controllers in `DispatcherServlet`. A Spring Boot application can expose many kinds of endpoints:
 
-| Nhóm endpoint | Ví dụ | Câu hỏi cần xác minh |
+| Endpoint group | Example | Question to verify |
 | --- | --- | --- |
-| Spring MVC controller | `/api/**`, `/web/**` | Có chain nhận toàn bộ path/method cần bảo vệ không? |
-| Static resources | `/assets/**`, `/favicon.ico` | Dùng `permitAll` hay ignoring có chủ đích? |
-| Spring Boot Actuator | `/actuator/health`, `/actuator/env` | Management endpoint có chain và role vận hành phù hợp không? |
-| Login/OAuth2 | `/login`, `/oauth2/authorization/**`, `/login/oauth2/code/**` | Login initiation/callback có nằm trong chain dùng đúng authentication mechanism không? |
-| Servlet mapping riêng | `/legacy/*`, `/mvc/*` | Matcher có xét đúng servlet path/base path không? |
-| Error/forward/async dispatch | `/error`, dispatch nội bộ | Có dispatch nào không được kiểm tra theo chính sách mong muốn không? |
-| Thư viện tích hợp | Jersey, CXF, GraphQL servlet, H2 console | Endpoint được đăng ký ở servlet/filter nào và chain nào bảo vệ? |
-| Management server riêng | Cổng management khác cổng ứng dụng | Security context/chain của management server có được cấu hình và test riêng không? |
+| Spring MVC controllers | `/api/**`, `/web/**` | Does a chain capture every path/method needing protection? |
+| Static resources | `/assets/**`, `/favicon.ico` | Intentionally using `permitAll` or `ignoring`? |
+| Spring Boot Actuator | `/actuator/health`, `/actuator/env` | Do management endpoints have the right chain and operational role? |
+| Login/OAuth2 | `/login`, `/oauth2/authorization/**`, `/login/oauth2/code/**` | Are login initiation/callbacks inside a chain with the right authentication mechanism? |
+| Custom servlet mappings | `/legacy/*`, `/mvc/*` | Do matchers account for the servlet path/base path? |
+| Error/forward/async dispatches | `/error`, internal dispatches | Are any dispatches bypassing intended policy checks? |
+| Integrated libraries | Jersey, CXF, GraphQL servlet, H2 console | Which servlet/filter registers them and which chain protects them? |
+| Separate management server | Management port differing from app port | Are management server security context/chains configured and tested separately? |
 
-### Actuator cần được kiểm tra riêng
+### Actuator Must Be Checked Separately
 
-Nếu Actuator chạy cùng server, có thể dùng matcher chuyên biệt:
+If Actuator runs on the same server, you can use a dedicated matcher:
 
 ```java
 @Bean
@@ -225,17 +225,17 @@ SecurityFilterChain actuatorChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Các endpoint nhạy cảm như `env`, `beans` hoặc `heapdump` không nên được mở chỉ vì `health` cần public. Matcher `EndpointRequest` giúp tránh phụ thuộc cứng vào base path Actuator; vẫn phải xác minh cấu hình exposure và port thực tế.
+Sensitive endpoints like `env`, `beans`, or `heapdump` must not be exposed simply because `health` needs to be public. The `EndpointRequest` matcher avoids hardcoding Actuator's base path; you must still verify actual exposure settings and ports.
 
-Nếu `management.server.port` khác cổng ứng dụng, management server có thể có web context riêng. Test chỉ gọi cổng ứng dụng không chứng minh management endpoint được bảo vệ. Hãy khởi chạy test với management server thực tế, xác định chain/configuration áp dụng ở management context và gọi đúng management port.
+If `management.server.port` differs from the application port, the management server can have its own web context. Tests hitting only the application port do not prove management endpoints are protected. Run tests with the real management server, identify the chains/configuration active in the management context, and call the actual management port.
 
-### Servlet đăng ký ngoài Spring MVC
+### Servlets Registered Outside Spring MVC
 
-Một servlet phụ có thể được đăng ký ở `/legacy/*` trong khi security chain chỉ nhận `/api/**` và `/web/**`. Controller MVC test không nhìn thấy endpoint này. Cần kiểm tra servlet registration, filter mapping và URL pattern của nó; nếu servlet phục vụ dữ liệu nhạy cảm, đưa nó vào chain phù hợp hoặc bảo vệ bằng cơ chế tương đương được kiểm thử.
+An auxiliary servlet might be registered at `/legacy/*` while security chains accept only `/api/**` and `/web/**`. MVC controller tests will not see this endpoint. Inspect servlet registrations, filter mappings, and URL patterns; if the servlet serves sensitive data, include it in an appropriate chain or protect it with an equivalent tested mechanism.
 
-## 7. MockMvc: tái hiện endpoint lọt chain
+## 7. MockMvc: Reproducing an Escaping Endpoint
 
-Giả sử ứng dụng có endpoint:
+Suppose an application has endpoints:
 
 ```java
 @RestController
@@ -248,7 +248,7 @@ class ProbeController {
 }
 ```
 
-Và chỉ có API chain:
+And only an API chain:
 
 ```java
 @Configuration
@@ -265,7 +265,7 @@ class ApiOnlySecurityConfig {
 }
 ```
 
-Test dưới đây là **bài kiểm tra tái hiện lỗi**, không phải cấu hình nên giữ trong ứng dụng:
+The test below is a **bug-reproduction test**, not a configuration to keep in the application:
 
 ```java
 @SpringBootTest
@@ -283,13 +283,13 @@ class UnmatchedEndpointRegressionTest {
 }
 ```
 
-Giả định đây là test application có đúng một chain tùy chỉnh như trên, không có chain khác nhận `/internal/**`. Khi request không khớp chain, các authentication/authorization filters của chain API không được chạy và anonymous có thể tới controller.
+Assume this test application has exactly one custom chain as shown above, with no other chain matching `/internal/**`. Because the request matches no chain, the API chain's authentication/authorization filters do not run and an anonymous user reaches the controller.
 
-Không dùng `@WithMockUser` trong ca tái hiện này: mục tiêu là chứng minh request anonymous không được chain nào xử lý. Nếu test context còn một chain khác từ cấu hình ứng dụng hoặc test slice, kết quả sẽ khác; hãy kiểm tra toàn bộ chain được tạo trong test context.
+Do not use `@WithMockUser` in this reproduction case: the goal is proving an anonymous request is handled by no chain. If the test context contains another chain from application configuration or test slices, the outcome will differ; inspect all chains created in the test context.
 
-## 8. MockMvc: thêm fallback và chứng minh endpoint được bảo vệ
+## 8. MockMvc: Adding a Fallback and Proving the Endpoint Is Protected
 
-Giữ controller, thêm fallback chain:
+Keep the controller and add a fallback chain:
 
 ```java
 @Configuration
@@ -317,7 +317,7 @@ class ApiWithFallbackSecurityConfig {
 }
 ```
 
-Test:
+Tests:
 
 ```java
 @SpringBootTest
@@ -348,13 +348,13 @@ class FallbackChainRegressionTest {
 }
 ```
 
-Vì fallback chain cấu hình HTTP Basic, anonymous request bị yêu cầu xác thực và nhận `401`; principal đã xác thực nhưng không có rule cho `/internal/probe` bị `denyAll` và nhận `403`. Endpoint API vẫn được xử lý bởi chain chuyên biệt.
+Because the fallback chain configures HTTP Basic, anonymous requests are challenged for authentication and receive `401`; authenticated principals with no rule for `/internal/probe` hit `denyAll` and receive `403`. The API endpoint continues to be handled by its dedicated chain.
 
-Nếu ứng dụng dùng entry point khác, status anonymous có thể thay đổi. Điều cần kiểm chứng là request đi qua fallback và không tới controller; có thể xác minh bằng một counter/mock service không được gọi khi bị từ chối.
+If the application uses a different entry point, the anonymous status code may change. What matters is proving the request enters the fallback and never reaches the controller; you can verify this with a counter or mock service that is never invoked when denied.
 
-### Kiểm tra endpoint không tồn tại
+### Testing Nonexistent Endpoints
 
-Một request đến URL không có controller mapping cũng cần được kiểm tra. Nếu không có chain khớp, nó có thể đi thẳng tới routing và nhận `404`. Với fallback `denyAll`, request bị chặn trước MVC routing. Test hai trường hợp giúp phân biệt:
+Requests to URLs with no controller mapping should also be tested. If no chain matches, they may go straight to routing and return `404`. With a `denyAll` fallback, the request is blocked before MVC routing. Testing both cases helps tell them apart:
 
 ```java
 @Test
@@ -365,11 +365,11 @@ void unknownRouteIsDeniedBeforeMvcRouting() throws Exception {
 }
 ```
 
-Test này phải chạy trong context có fallback chain và không có rule cho route đó. `403` chứng minh fallback authorization đã chặn request; nó không chứng minh route tồn tại.
+This test must run in a context with the fallback chain and no rule for that route. `403` proves the fallback authorization blocked the request; it does not prove the route exists.
 
-## 9. Kiểm tra endpoint tĩnh: permitAll vẫn qua chain
+## 9. Testing Static Endpoints: permitAll Still Passes Through the Chain
 
-Giả sử `/assets/app.css` được công khai. Với:
+Suppose `/assets/app.css` is public. With:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -377,7 +377,7 @@ Giả sử `/assets/app.css` được công khai. Với:
     .anyRequest().denyAll())
 ```
 
-Anonymous có thể lấy tài nguyên nhưng request vẫn đi qua security chain. Test có thể xác minh:
+Anonymous users can fetch the resource, yet the request still runs through the security chain. Tests can verify:
 
 ```java
 @Test
@@ -389,13 +389,13 @@ void anonymousCanReadPublicAsset() throws Exception {
 }
 ```
 
-Header minh họa phụ thuộc cấu hình security headers và response thực tế. Nếu test dùng `web.ignoring()`, security header filter có thể không thêm header đó. Không dùng header đơn lẻ để chứng minh chain selection nếu ứng dụng có proxy/filter khác cũng thêm header; hãy kết hợp test authorization và cấu hình filter chain.
+The illustrative header depends on security header configuration and the real response. If a test uses `web.ignoring()`, the security headers filter may not add that header. Never rely on a single header alone to prove chain selection if another proxy/filter also adds headers; combine authorization tests with filter-chain verification.
 
-## 10. WebFlux: endpoint không khớp SecurityWebFilterChain
+## 10. WebFlux: Exchanges Matching No SecurityWebFilterChain
 
-Reactive có cơ chế tương tự qua `WebFilterChainProxy` và các `SecurityWebFilterChain`. Chain đầu tiên có `securityMatcher` khớp exchange được chọn. Nếu không có chain nào khớp, các security web filters trong những chain cấu hình không được áp dụng cho exchange đó.
+Reactive has the equivalent mechanism via `WebFilterChainProxy` and `SecurityWebFilterChain` beans. The first chain whose `securityMatcher` matches the exchange is selected. If no chain matches, the security web filters inside those configured chains are not applied to that exchange.
 
-Ví dụ chỉ bảo vệ API:
+API-only protection example:
 
 ```java
 @Configuration
@@ -414,7 +414,7 @@ class ReactiveApiOnlyConfig {
 }
 ```
 
-Giả sử controller có:
+Suppose the controller has:
 
 ```java
 @RestController
@@ -427,9 +427,9 @@ class ReactiveProbeController {
 }
 ```
 
-Nếu `WebTestClient` được gắn vào application context chỉ có chain API trên, request `/internal/probe` có thể tới controller mà không qua các security filters của chain API. Đây là test tái hiện lỗ hổng cấu hình; trong context khác có fallback hoặc chain auto-config, kết quả sẽ khác.
+If `WebTestClient` is bound to an application context containing only the API chain above, a request to `/internal/probe` can reach the controller without passing through the API chain's security filters. This test reproduces the configuration gap; in another context with a fallback or auto-configured chain, the result will differ.
 
-### Thêm fallback chain trong WebFlux
+### Adding a Fallback Chain in WebFlux
 
 ```java
 @Bean
@@ -443,7 +443,7 @@ SecurityWebFilterChain reactiveFallback(ServerHttpSecurity http) {
 }
 ```
 
-Chain này không khai báo `securityMatcher` nên nhận exchange còn lại. Test với `WebTestClient`:
+This chain declares no `securityMatcher` and catches remaining exchanges. Test with `WebTestClient`:
 
 ```java
 @SpringBootTest
@@ -462,79 +462,79 @@ class ReactiveUnmatchedEndpointTest {
 }
 ```
 
-Test trên giả định fallback chain đã được import/đăng ký cùng API chain. `mockUser` tạo principal cho test authorization; nó không kiểm tra HTTP Basic credentials. Với JWT Resource Server, dùng `mockJwt()` để kiểm tra authority và test decoder/token thật riêng.
+This test assumes the fallback chain is imported/registered alongside the API chain. `mockUser` creates a principal for authorization testing; it does not test HTTP Basic credentials. With a JWT Resource Server, use `mockJwt()` to test authorities and test the real decoder/token separately.
 
-## 11. Kiểm thử bao phủ endpoint bằng ma trận request
+## 11. Testing Endpoint Coverage with a Request Matrix
 
-Một danh sách controller mapping không đủ để chứng minh toàn bộ điểm vào đã được bảo vệ. Hãy lập inventory theo **method + path + servlet/context/management scope**:
+A list of controller mappings is not enough to prove every entry point is protected. Build an inventory by **method + path + servlet/context/management scope**:
 
-| Nhóm | Request mẫu | Chain dự kiến | Kết quả anonymous |
+| Group | Sample request | Expected chain | Anonymous outcome |
 | --- | --- | --- | --- |
 | API orders | `GET /api/orders` | API chain | 401 |
 | API write | `POST /api/orders` | API chain | 401 |
-| Web profile | `GET /web/profile` | Web chain | Redirect login |
-| Login page | `GET /login` | Web chain | Public qua `permitAll` |
-| Static assets | `GET /web/assets/app.css` | Web chain | Public qua `permitAll` |
-| Management | `GET /actuator/health` | Actuator chain hoặc chain được chọn | Theo chính sách health |
-| Unknown path | `GET /internal/probe` | Fallback chain | Bị từ chối |
-| Legacy servlet | `GET /legacy/admin` | Chain nhận servlet path này | Bị yêu cầu xác thực/quyền |
+| Web profile | `GET /web/profile` | Web chain | Login redirect |
+| Login page | `GET /login` | Web chain | Public via `permitAll` |
+| Static assets | `GET /web/assets/app.css` | Web chain | Public via `permitAll` |
+| Management | `GET /actuator/health` | Actuator chain or designated chain | Per health policy |
+| Unknown path | `GET /internal/probe` | Fallback chain | Denied |
+| Legacy servlet | `GET /legacy/admin` | Chain matching this servlet path | Authentication/authority required |
 
-Các status trong bảng là ví dụ theo cơ chế xác thực của từng chain; cần thay bằng hợp đồng thật của ứng dụng. Với login page hoặc health public, xác minh rằng chúng được mở **có chủ đích** trong chain chứ không phải do không có chain nào khớp.
+The statuses in the table are examples matching each chain's authentication mechanism; replace them with your application's actual contract. For the login page or public health endpoint, verify they are opened **intentionally** within a chain rather than because no chain matched.
 
-### Tổ chức test theo vùng
+### Organizing Tests by Area
 
-- **Positive tests:** anonymous được phép gọi endpoint public; user đúng scope/role gọi endpoint bảo vệ thành công.
-- **Negative tests:** anonymous bị chặn ở endpoint yêu cầu đăng nhập; user thiếu quyền bị chặn; request ở vùng chưa được khai báo bị fallback từ chối.
-- **Chain selection tests:** API có Bearer challenge; Web có login redirect; management endpoint được bảo vệ bởi chain/port tương ứng.
-- **Regression tests:** thêm một path mới ngoài các matcher hiện tại và xác minh fallback chặn nó.
+- **Positive tests:** anonymous can call public endpoints; users with the right scope/role succeed on protected endpoints.
+- **Negative tests:** anonymous is blocked from endpoints requiring login; users lacking authority are blocked; requests in undeclared areas are denied by the fallback.
+- **Chain selection tests:** API returns Bearer challenge; Web returns login redirect; management endpoints are protected by the corresponding chain/port.
+- **Regression tests:** add a new path outside current matchers and verify the fallback blocks it.
 
-Không nhất thiết phải tạo một test riêng cho mọi URL nếu có thể dùng parameterized tests; nhưng phải giữ danh sách các cặp method/path quan trọng và ít nhất một ca đại diện cho mỗi vùng servlet/chain.
+You do not need a separate test method for every URL when parameterized tests work; however, maintain a list of critical method/path pairs and at least one representative case per servlet/chain area.
 
-## 12. Những dấu hiệu cho thấy endpoint đã lọt ra ngoài
+## 12. Signs That an Endpoint Has Escaped
 
-| Dấu hiệu | Nguyên nhân cần điều tra |
+| Symptom | Cause to investigate |
 | --- | --- |
-| Anonymous gọi endpoint nội bộ nhận `200` | Không có chain khớp hoặc endpoint bị ignoring/permitAll |
-| Security headers xuất hiện ở API nhưng không xuất hiện ở servlet phụ | Servlet phụ có thể không đi qua security chain |
-| API nhận redirect login thay vì Bearer challenge | Request có thể vào web chain thay vì API chain |
-| Actuator được mở dù API chain đã có `denyAll` | Actuator không khớp API chain; có thể nằm trong management context/port riêng |
-| Static asset công khai nhưng thiếu các filter chung | Có thể đang dùng `web.ignoring()` thay cho `permitAll()` |
-| Endpoint mới hoạt động sau khi deploy mà không có test security | Fallback chain thiếu hoặc chain matcher quá hẹp |
-| Test MockMvc bảo vệ endpoint nhưng production servlet phụ không được bảo vệ | Test chỉ bao phủ DispatcherServlet, chưa bao phủ servlet mapping khác |
+| Anonymous calls internal endpoint and gets `200` | No matching chain, or endpoint is in `ignoring`/`permitAll` |
+| Security headers appear on API yet are absent on an auxiliary servlet | Auxiliary servlet may not run through a security chain |
+| API receives a login redirect instead of a Bearer challenge | Request may enter the web chain instead of the API chain |
+| Actuator is open even though API chain has `denyAll` | Actuator does not match the API chain; may live on a separate management context/port |
+| Static assets are public yet lack general filters | Possibly using `web.ignoring()` instead of `permitAll()` |
+| New endpoint works after deploy with no security tests | Missing fallback chain or chain matcher too narrow |
+| MockMvc test protects endpoint yet production auxiliary servlet is unprotected | Test covers only `DispatcherServlet`, missing another servlet mapping |
 
-### Quy trình điều tra
+### Investigation Steps
 
-1. Gửi request anonymous tới endpoint và ghi lại method, URI, context path, servlet path, port và dispatcher type.
-2. Liệt kê các `SecurityFilterChain` trong application context và thứ tự của chúng.
-3. Kiểm tra `securityMatcher` của từng chain; xác định chain đầu tiên khớp hoặc xác nhận không có chain nào khớp.
-4. Nếu chain đã khớp, kiểm tra matcher authorization và fallback trong chain đó.
-5. Kiểm tra `WebSecurityCustomizer`/`web.ignoring()`, servlet registration, filter mapping, management port và context.
-6. Thêm test hồi quy bằng MockMvc/WebTestClient hoặc test server thật cho đúng điểm vào đó.
+1. Send an anonymous request to the endpoint and record method, URI, context path, servlet path, port, and dispatcher type.
+2. List all `SecurityFilterChain` beans in the application context and their order.
+3. Inspect each chain's `securityMatcher`; determine the first matching chain or confirm no chain matches.
+4. If a chain matches, inspect authorization matchers and fallback inside that chain.
+5. Check `WebSecurityCustomizer`/`web.ignoring()`, servlet registrations, filter mappings, management port, and context.
+6. Add a regression test via MockMvc/WebTestClient or a real server test targeting that exact entry point.
 
-Đừng sửa bằng cách thêm `permitAll()` cho endpoint đang lỗi trước khi biết request đang đi qua chain nào. Điều đó có thể che giấu lỗi chain selection và biến endpoint thành public trong một chain vốn phải bảo vệ nó.
+Never fix a broken endpoint by adding `permitAll()` before knowing which chain the request enters. That can mask a chain-selection bug and turn an endpoint public inside a chain meant to protect it.
 
-## 13. Thực hành: phát hiện và đóng một endpoint bị bỏ sót
+## 13. Practice: Detect and Close an Overlooked Endpoint
 
-Một ứng dụng nội bộ có:
+An internal application has:
 
-| Endpoint | Yêu cầu |
+| Endpoint | Requirement |
 | --- | --- |
-| `/api/**` | Bearer JWT; scope theo từng API |
-| `/web/**` | Session/form login; role theo chức năng |
-| `/actuator/health` | Public có chủ đích |
-| `/actuator/env` | Chỉ role vận hành |
-| `/legacy/admin/**` | Chỉ admin |
-| Mọi request còn lại | Từ chối |
+| `/api/**` | Bearer JWT; scope per API |
+| `/web/**` | Session/form login; role per feature |
+| `/actuator/health` | Intentionally public |
+| `/actuator/env` | Operational role only |
+| `/legacy/admin/**` | Admin only |
+| All remaining requests | Denied |
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Tạo các chain API, Web, Actuator và fallback với `@Order`/`securityMatcher` rõ ràng.
-2. Xác minh login, OAuth2 callback, static resources và servlet phụ thuộc chain nào.
-3. Viết test anonymous cho `/legacy/admin/users` trước khi thêm chain legacy; quan sát hành vi lọt chain trong test tái hiện.
-4. Thêm matcher/chain phù hợp hoặc đưa request vào fallback; chứng minh anonymous và user thường bị từ chối, admin hợp lệ được phép.
-5. Kiểm tra `/actuator/health` được public qua `permitAll` trong chain Actuator; `/actuator/env` yêu cầu role vận hành.
-6. Nếu management server chạy cổng riêng, viết test gọi đúng cổng management thay vì chỉ gọi cổng ứng dụng.
-7. Viết test endpoint lạ `/internal/unlisted` và xác minh fallback chặn request.
-8. Lặp lại ý tưởng trên WebFlux với `SecurityWebFilterChain` và `WebTestClient` nếu ứng dụng có Reactive stack.
+1. Create API, Web, Actuator, and fallback chains with clear `@Order`/`securityMatcher` definitions.
+2. Verify which chain covers login, OAuth2 callbacks, static resources, and auxiliary servlets.
+3. Write an anonymous test for `/legacy/admin/users` before adding the legacy chain; observe the chain-escape behavior in the reproduction test.
+4. Add an appropriate matcher/chain or route the request to the fallback; prove anonymous and regular users are denied while valid admins are allowed.
+5. Verify `/actuator/health` is public via `permitAll` inside the Actuator chain; `/actuator/env` requires the operational role.
+6. If the management server runs on a separate port, write tests calling the real management port rather than only the application port.
+7. Write a test for an unknown endpoint `/internal/unlisted` and verify the fallback blocks the request.
+8. Repeat the approach on WebFlux with `SecurityWebFilterChain` and `WebTestClient` if the application uses the Reactive stack.
 
-**Tiêu chí hoàn thành:** mỗi điểm vào đã kiểm kê đều thuộc một chain bảo mật dự kiến hoặc được bỏ qua một cách có chủ đích; không có endpoint nhạy cảm lọt ra ngoài mọi chain; fallback nhận request còn lại; test anonymous, thiếu quyền và được phép chứng minh đúng chính sách của từng vùng.
+**Completion criteria:** every inventoried entry point belongs to an intended security chain or is intentionally excluded; no sensitive endpoint escapes all chains; the fallback catches remaining requests; and anonymous, unauthorized, and permitted tests verify each area's exact policy.

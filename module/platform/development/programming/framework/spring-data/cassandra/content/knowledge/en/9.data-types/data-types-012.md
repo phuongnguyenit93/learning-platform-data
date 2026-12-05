@@ -1,73 +1,73 @@
-# Độ chính xác số, múi giờ và tương thích dữ liệu khi chuyển đổi
+# Numeric Precision, Time Zones, and Data Compatibility During Conversion
 
-## 1. Vì sao cùng một giá trị có thể thay đổi khi đi qua Cassandra và Java?
+## 1. Why Can a Value Change as It Moves Between Cassandra and Java?
 
-Trong **Spring Data Cassandra**, dữ liệu đi qua nhiều lớp: giá trị nghiệp vụ trong Java, entity mapping, `CassandraTemplate` hoặc repository, **Java Driver**, kiểu dữ liệu CQL của **Apache Cassandra**, rồi trở lại Java và thường được chuyển tiếp thành JSON cho API. Mỗi lớp có thể thực hiện chuyển đổi, cắt độ chính xác hoặc diễn giải giá trị theo múi giờ.
+In **Spring Data Cassandra**, data passes through multiple layers: Java domain values, entity mapping, `CassandraTemplate` or repositories, the **Java Driver**, **Apache Cassandra** CQL data types, and back to Java—often serialized onward as API JSON. Each layer can convert, truncate precision, or interpret values according to a time zone.
 
-Ba nhóm lỗi rất thường gặp là:
+Three very common error categories are:
 
-1. **Số học:** giá tiền `0.1` được xử lý bằng `double`, rồi cộng hoặc so sánh bằng số thập phân chính xác; hoặc một `varint` bị ép về `int` và tràn miền giá trị.
-2. **Thời gian:** client gửi “08:30” theo giờ địa phương nhưng backend ghi như UTC, hoặc một `Instant` có nano giây được lưu bằng `timestamp` chỉ có độ chính xác mili giây.
-3. **Tương thích:** thay kiểu cột hoặc kiểu field Java mà không kiểm tra dữ liệu cũ, scale, timezone, serializer và thứ tự rolling deployment, làm bản ứng dụng cũ và mới đọc khác nhau.
+1. **Arithmetic:** a price of `0.1` is handled as `double`, then added or compared against exact decimal numbers; or a `varint` is narrowed to `int` and overflows.
+2. **Time:** a client sends `"08:30"` in local time yet the backend records it as UTC, or a nanosecond `Instant` is stored in a `timestamp` column with only millisecond precision.
+3. **Compatibility:** changing a column type or Java field type without accounting for legacy rows, scale, time zones, serializers, and rolling deployment order, causing old and new app versions to read values differently.
 
-Mục tiêu của bài là biết **kiểu nào giữ được ý nghĩa nghiệp vụ** và kiểm tra được một giá trị qua chuỗi:
+The goal of this lesson is to know **which types preserve domain meaning** and how to verify a value across the pipeline:
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu đầu vào<br/>JSON / form / sự kiện"] --> B["Java domain<br/>BigDecimal / Instant"]
+    A["Input data<br/>JSON / form / event"] --> B["Java domain<br/>BigDecimal / Instant"]
     B --> C["Spring Data mapping<br/>Repository / CassandraTemplate"]
     C --> D["Java Driver<br/>CQL codecs / bind"]
     D --> E[("Cassandra<br/>decimal / timestamp / date")]
     E --> D
-    D --> F["Dữ liệu trả về<br/>Java / JSON"]
+    D --> F["Returned data<br/>Java / JSON"]
 ```
 
-**Nguyên tắc:** *Chọn kiểu và quy tắc chuyển đổi từ yêu cầu nghiệp vụ trước*, rồi mới ánh xạ sang CQL và Java. Entity mapping không tự bảo đảm độ chính xác và ý nghĩa timezone nếu dữ liệu nguồn hoặc ràng buộc nghiệp vụ mơ hồ.
+**Principle:** *Choose types and conversion rules from business requirements first*, then map them to CQL and Java. Entity mapping alone cannot guarantee precision or time-zone semantics if source data or business rules are ambiguous.
 
-## 2. Bảng ánh xạ nhanh các kiểu CQL quan trọng
+## 2. Quick Reference Mapping for Key CQL Types
 
-Bảng dưới đây mô tả những ánh xạ phổ biến khi sử dụng **Java Driver 4.x** và Spring Data Cassandra tương thích. Spring Data có thể áp dụng conversion bổ sung; hãy kiểm tra phiên bản và các custom converter nếu dự án có cấu hình riêng.
+The table below summarizes common mappings with **Java Driver 4.x** and compatible Spring Data Cassandra versions. Spring Data may apply additional conversions; verify your library version and any custom converters configured in your project.
 
-| Kiểu CQL | Java phù hợp thường dùng | Độ chính xác và miền giá trị | Khi nào chọn / cần tránh |
+| CQL Type | Common Java Type | Precision and Range | When to Choose / Avoid |
 | --- | --- | --- | --- |
-| `tinyint` | `Byte` / `byte` | Số nguyên có dấu 8 bit, −128 đến 127. | Giá trị nguyên rất nhỏ; kiểm tra range khi parse. |
-| `smallint` | `Short` / `short` | Số nguyên có dấu 16 bit. | Mã số/phạm vi nhỏ được định nghĩa rõ. |
-| `int` | `Integer` / `int` | Số nguyên có dấu 32 bit. | Bộ đếm thông thường trong giới hạn 32 bit. |
-| `bigint` | `Long` / `long` | Số nguyên có dấu 64 bit. | Epoch milliseconds nếu hợp đồng lưu dạng số, định danh số lớn, số lượng lớn. |
-| `varint` | `BigInteger` | Số nguyên độ dài biến thiên. | Số nguyên vượt 64 bit; cần tính đến chi phí lưu trữ, truyền và xử lý. |
-| `decimal` | `BigDecimal` | Thập phân dựa trên số nguyên không giới hạn 32/64 bit kèm scale. | Tiền, tỷ giá và phép tính cần thập phân chính xác; vẫn phải quy định scale/rule ở nghiệp vụ. |
-| `float` | `Float` / `float` | Số chấm động nhị phân IEEE 754, 32 bit. | Đo lường chấp nhận sai số; không dùng cho tiền cần đúng đến từng đơn vị nhỏ. |
-| `double` | `Double` / `double` | Số chấm động nhị phân IEEE 754, 64 bit. | Tính toán khoa học/đo đạc chấp nhận sai số; không mặc định là “decimal chính xác hơn”. |
-| `counter` | Giá trị đọc thường là `long` | Counter có cơ chế cập nhật riêng, không phải cột `bigint` thông thường. | Chỉ dùng khi semantics của Cassandra counter thật sự phù hợp; retry có thể ảnh hưởng kết quả. |
-| `timestamp` | `Instant` | Thời điểm tuyệt đối, thường lưu theo mili giây tính từ Unix epoch. | Log, sự kiện, thời điểm thanh toán; không lưu tên múi giờ gốc. |
-| `date` | `LocalDate` | Ngày dương lịch, **không chứa giờ hay múi giờ**. | Ngày sinh, ngày báo cáo, bucket theo ngày nghiệp vụ. |
-| `time` | `LocalTime` | Thời gian trong ngày ở độ phân giải nano giây; **không chứa ngày hay múi giờ**. | Giờ mở cửa hoặc thời gian trong ngày theo quy ước cụ thể. |
-| `duration` | `CqlDuration` của Java Driver | Gồm tháng, ngày và nanosecond; không phải lúc nào cũng có số giây cố định. | Khoảng thời gian lịch; cần quy tắc riêng trước khi đổi sang `Duration`. |
-| `uuid` | `UUID` | Giá trị UUID 128 bit. | Khóa định danh không phụ thuộc timezone hoặc số thập phân. |
-| `timeuuid` | `UUID` (UUID phiên bản 1) | UUID chứa yếu tố thời gian theo định dạng riêng. | Khi cần semantics của timeuuid; **không** thay thế một trường timestamp độc lập nếu cần logic múi giờ. |
+| `tinyint` | `Byte` / `byte` | 8-bit signed integer, −128 to 127. | Very small integers; check bounds when parsing. |
+| `smallint` | `Short` / `short` | 16-bit signed integer. | Small numeric codes/ranges with clear bounds. |
+| `int` | `Integer` / `int` | 32-bit signed integer. | Standard counters within 32-bit limits. |
+| `bigint` | `Long` / `long` | 64-bit signed integer. | Epoch milliseconds when contracts store numbers, large numeric IDs, large quantities. |
+| `varint` | `BigInteger` | Variable-length integer. | Integers beyond 64 bits; account for storage, transfer, and processing overhead. |
+| `decimal` | `BigDecimal` | Decimal backed by an arbitrary-precision integer plus scale. | Money, exchange rates, and exact decimal calculations; still define scale/rounding in domain logic. |
+| `float` | `Float` / `float` | 32-bit IEEE 754 binary floating point. | Measurements tolerating rounding error; never use for money requiring unit-level accuracy. |
+| `double` | `Double` / `double` | 64-bit IEEE 754 binary floating point. | Scientific/sensor calculations tolerating error; do not treat as an "extra-accurate decimal." |
+| `counter` | Read value typically `long` | Counters use dedicated update mechanics, not regular `bigint` columns. | Use only when Cassandra counter semantics truly fit; retries can affect totals. |
+| `timestamp` | `Instant` | Absolute instant, typically stored as milliseconds since Unix epoch. | Logs, events, payment timestamps; does not store original time-zone names. |
+| `date` | `LocalDate` | Calendar date, **with no time of day or time zone**. | Birth dates, report dates, business-day buckets. |
+| `time` | `LocalTime` | Time of day at nanosecond resolution; **with no date or time zone**. | Opening hours or time of day under an explicit convention. |
+| `duration` | Java Driver `CqlDuration` | Months, days, and nanoseconds; not always a fixed number of seconds. | Calendar durations; requires explicit rules before converting to `Duration`. |
+| `uuid` | `UUID` | 128-bit UUID value. | Identifiers independent of time zones or decimals. |
+| `timeuuid` | `UUID` (UUID version 1) | UUID carrying a time component in its own format. | When `timeuuid` semantics are needed; **never** replaces a standalone `timestamp` when time-zone logic is required. |
 
-**Chọn kiểu có chủ đích:** CQL `decimal` là số thập phân chính xác theo biểu diễn, nhưng không giới hạn “hai chữ số sau dấu phẩy” thay cho ứng dụng. CQL `timestamp` lưu một mốc thời gian, nhưng không tự nhớ người dùng chọn `Asia/Ho_Chi_Minh` hay `America/New_York`.
+**Choose types intentionally:** CQL `decimal` represents decimals accurately, yet does not enforce "two digits after the decimal point" on behalf of the application. CQL `timestamp` stores a point in time, yet does not remember whether the user selected `Asia/Ho_Chi_Minh` or `America/New_York`.
 
-### Nullable và primitive trong entity
+### Nullable vs. Primitive Fields in Entities
 
-Nếu một cột Cassandra có thể không có giá trị, nên cân nhắc `Integer`, `Long`, `Double` thay vì primitive `int`, `long`, `double` để diễn đạt sự khác biệt giữa **chưa có dữ liệu** và **giá trị bằng 0**. Lựa chọn constructor/default của entity cần nhất quán với mapping và API.
+If a Cassandra column may have no value, prefer `Integer`, `Long`, or `Double` over primitive `int`, `long`, or `double` to distinguish **absent data** from **zero**. Entity constructors and defaults must stay consistent with mapping and APIs.
 
-Đặc biệt, primary key của một hàng Cassandra không chấp nhận `null`. Không dùng giá trị mặc định như `0` hoặc epoch để “vá” một thành phần khóa còn thiếu; điều đó có thể tạo hoặc đọc **một partition khác**.
+In particular, Cassandra primary keys never accept `null`. Never substitute defaults like `0` or Unix epoch to "patch" a missing key component; doing so creates or reads a **completely different partition**.
 
-## 3. Độ chính xác thập phân: decimal và BigDecimal
+## 3. Decimal Precision: `decimal` and `BigDecimal`
 
-### 3.1. Vì sao double không đại diện chính xác cho mọi số thập phân?
+### 3.1. Why `double` Cannot Represent Every Decimal Exactly
 
-Hệ nhị phân không thể biểu diễn hữu hạn tất cả phân số thập phân. Ví dụ rất quen thuộc:
+Binary floating point cannot represent all decimal fractions finitely. A classic example:
 
 ```java
 double a = 0.1;
 double b = 0.2;
-System.out.println(a + b == 0.3);  // thường là false
+System.out.println(a + b == 0.3);  // typically false
 System.out.println(a + b);         // 0.30000000000000004
 ```
 
-Kết quả này không phải lỗi của Cassandra; nó xuất phát từ biểu diễn `double`. Nếu nghiệp vụ tính giá thanh toán, thuế hoặc tổng tiền, hãy dùng `BigDecimal` và một chính sách scale/rounding đã được định nghĩa.
+This is not a Cassandra bug; it comes from `double` representation. Whenever business logic computes invoice prices, taxes, or totals, use `BigDecimal` with an explicitly defined scale and rounding policy.
 
 ```java
 import java.math.BigDecimal;
@@ -85,24 +85,24 @@ BigDecimal ratio = BigDecimal.ONE
 System.out.println(ratio);                     // 0.3333
 ```
 
-**Khởi tạo từ chuỗi** như `new BigDecimal("0.10")` giúp giữ chính xác giá trị ở đầu vào. `new BigDecimal(0.1)` nhận giá trị nhị phân đã xấp xỉ nên có thể tạo một số thập phân rất dài. `BigDecimal.valueOf(0.1)` dùng biểu diễn chuỗi của số `double` nên thường cho `0.1`, nhưng cũng **không cứu được** độ chính xác đã mất trong các phép tính `double` trước đó.
+**Constructing from strings** like `new BigDecimal("0.10")` preserves the exact input value. `new BigDecimal(0.1)` receives the already-approximated binary value, producing a long decimal fraction. `BigDecimal.valueOf(0.1)` uses the string form of the `double` and typically yields `0.1`, yet **cannot recover** precision already lost in earlier `double` arithmetic.
 
-### 3.2. Precision, scale và rounding là ba khái niệm khác nhau
+### 3.2. Precision, Scale, and Rounding Are Three Distinct Concepts
 
-- **Precision** của `BigDecimal` là số chữ số trong hệ số thập phân (unscaled value), không phải số byte lưu trên đĩa.
-- **Scale** là số chữ số sau dấu phẩy theo biểu diễn thập phân, có thể bằng 0, dương hoặc âm.
-- **Rounding mode** quyết định giá trị nào được chọn nếu kết quả không thể biểu diễn ở scale mong muốn.
+- **Precision** of a `BigDecimal` is the number of digits in its unscaled coefficient, not the number of bytes stored on disk.
+- **Scale** is the number of digits to the right of the decimal point, which may be zero, positive, or negative.
+- **Rounding mode** determines which value is chosen when a result cannot be represented at the target scale.
 
-Ví dụ:
+Examples:
 
-| Giá trị Java | Precision | Scale | Ý nghĩa |
+| Java Value | Precision | Scale | Meaning |
 | --- | ---: | ---: | --- |
-| `new BigDecimal("12.30")` | 4 | 2 | Hai chữ số sau dấu phẩy; giữ số 0 ở cuối biểu diễn. |
-| `new BigDecimal("12.3")` | 3 | 1 | Cùng giá trị số với `12.30`, khác scale Java. |
-| `new BigDecimal("1230")` | 4 | 0 | Số nguyên theo biểu diễn thập phân. |
-| `new BigDecimal("1.235").setScale(2, HALF_EVEN)` | 3 sau làm tròn | 2 | Kết quả `1.24`; quy tắc làm tròn phải công bố. |
+| `new BigDecimal("12.30")` | 4 | 2 | Two decimal places; preserves the trailing zero in representation. |
+| `new BigDecimal("12.3")` | 3 | 1 | Numerically equal to `12.30`, different Java scale. |
+| `new BigDecimal("1230")` | 4 | 0 | Integer in decimal representation. |
+| `new BigDecimal("1.235").setScale(2, HALF_EVEN)` | 3 after rounding | 2 | Yields `1.24`; rounding rules must be explicitly specified. |
 
-**Điểm dễ quên:** `new BigDecimal("12.30").equals(new BigDecimal("12.3"))` trả `false` vì Java xét cả value/scale; `compareTo(...) == 0` trả `true` khi xét giá trị số. Khi đối chiếu giá tiền từ Cassandra với DTO hoặc hệ thống khác, phải xác định cần so **giá trị** hay **định dạng/scale**.
+**Easy to forget:** `new BigDecimal("12.30").equals(new BigDecimal("12.3"))` returns `false` because Java checks both value and scale, whereas `compareTo(...) == 0` returns `true` for numerical equality. When comparing prices from Cassandra against DTOs or external systems, decide whether to compare **numerical value** or **format/scale**.
 
 ```java
 import java.math.BigDecimal;
@@ -117,11 +117,11 @@ boolean sameAmount = persisted.compareTo(valueFromDatabase) == 0; // true
 boolean sameRepresentation = persisted.equals(valueFromDatabase); // false
 ```
 
-Chọn `RoundingMode.HALF_EVEN` trong ví dụ để minh họa cú pháp, **không mặc định áp dụng cho mọi loại tiền, thuế hoặc luật kế toán**. Scale và quy tắc làm tròn phải thống nhất với hợp đồng nghiệp vụ, đơn vị tiền tệ và các bước tính toán.
+`RoundingMode.HALF_EVEN` is chosen here to demonstrate syntax—**do not assume it applies by default to every currency, tax, or accounting rule**. Scale and rounding modes must align with business contracts, currencies, and calculation steps.
 
-### 3.3. CQL decimal giữ giá trị thập phân, ứng dụng vẫn phải đặt quy tắc
+### 3.3. CQL `decimal` Preserves Decimals, Applications Must Still Enforce Rules
 
-Ví dụ bảng:
+Table example:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.invoice_by_id (
@@ -141,30 +141,30 @@ VALUES (
 );
 ```
 
-Java mapping thường dùng `BigDecimal` cho cả ba cột. CQL `decimal` **không tự làm tròn về hai số lẻ**; nếu muốn giá tiền có hai chữ số thập phân, hãy chuẩn hóa/validate trước khi ghi hoặc tại tầng domain.
+Java mapping typically uses `BigDecimal` for all three columns. CQL `decimal` **does not automatically round to two decimal places**; if prices must have two decimal places, normalize and validate them before writing or in the domain layer.
 
-Trong dịch vụ tính toán, nên kiểm tra số âm, giới hạn độ lớn, scale và biểu thức nghiệp vụ; tránh truyền giá trị `Double` vào trường `decimal` rồi coi chuyển đổi tự động là bảo đảm chính xác.
+In calculation services, validate non-negativity, magnitude bounds, scale, and business formulas; avoid passing `Double` into a `decimal` field assuming automatic conversion guarantees accuracy.
 
-## 4. float, double, varint và chuyển đổi số có giới hạn
+## 4. `float`, `double`, `varint`, and Bounded Numeric Conversions
 
-### 4.1. Khi nào chấp nhận số chấm động?
+### 4.1. When Is Floating Point Acceptable?
 
-`float` và `double` thích hợp cho số đo cảm biến, mô phỏng hoặc thuật toán mà **sai số làm tròn có thể chấp nhận**. `double` có nhiều bit hơn `float`, nhưng cả hai vẫn là **xấp xỉ nhị phân**.
+`float` and `double` suit sensor readings, simulations, or algorithms where **rounding error is acceptable**. `double` has more bits than `float`, yet both remain **binary approximations**.
 
 ```java
 float f = 0.1f;
 double d = 0.1d;
 
-System.out.println(f == d); // false: hai biểu diễn xấp xỉ khác nhau
+System.out.println(f == d); // false: two different approximations
 ```
 
-Nếu giá trị đầu vào được đo với sai số thiết bị ±0,1°C, sử dụng `double` có thể hợp lý. Nếu giá trị là **số tiền phải đối soát chính xác từng xu**, dùng `decimal`/`BigDecimal` hoặc đơn vị nguyên nhỏ nhất với giới hạn được định nghĩa.
+If an input sensor has a physical tolerance of ±0.1°C, `double` can be completely reasonable. If a value is a **monetary amount reconciled to the exact cent**, use `decimal`/`BigDecimal` or fixed-bound smallest integer units.
 
-Không chỉ vì `double` có 64 bit mà chuyển từ CQL `decimal` sang `double` là vô hại: có những giá trị hoặc chữ số thập phân không thể biểu diễn chính xác sau khi đổi. Khi xuất sang JSON, phía JavaScript cũng thường dùng số chấm động nhị phân, nên cần thiết kế hợp đồng JSON thận trọng.
+Do not assume converting CQL `decimal` to 64-bit `double` is harmless: certain values and decimal digits cannot be represented exactly afterward. When serializing to JSON, JavaScript clients also default to binary floating-point `Number`, so design JSON contracts carefully.
 
-### 4.2. Chuyển số nguyên: tràn và mất phần lẻ
+### 4.2. Integer Narrowing: Overflow and Fractional Loss
 
-CQL `int` chỉ có miền 32 bit, còn `bigint` có miền 64 bit. CQL `varint` cho phép số nguyên lớn hơn nữa. Ví dụ Java:
+CQL `int` covers 32 bits, while `bigint` covers 64 bits. CQL `varint` allows even larger integers. Java example:
 
 ```java
 import java.math.BigDecimal;
@@ -172,47 +172,47 @@ import java.math.BigInteger;
 
 long total = 3_000_000_000L;
 
-// Sai nếu coi ép kiểu này là chuyển đổi không mất dữ liệu:
+// Wrong if treating this cast as a lossless conversion:
 int truncated = (int) total;
 
-// Đúng hơn: phát hiện tràn ngay tại ranh giới:
-int checked = Math.toIntExact(total); // ném ArithmeticException
+// Better: catch overflow at the boundary immediately:
+int checked = Math.toIntExact(total); // throws ArithmeticException
 
 BigInteger huge = new BigInteger("123456789012345678901234567890");
-long exactLong = huge.longValueExact(); // ném ArithmeticException nếu vượt long
+long exactLong = huge.longValueExact(); // throws ArithmeticException if exceeding long
 
 BigDecimal unitCount = new BigDecimal("42.50");
-int exactCount = unitCount.intValueExact(); // ném ArithmeticException vì có phần lẻ
+int exactCount = unitCount.intValueExact(); // throws ArithmeticException due to fractional part
 ```
 
-Ba lời gọi `...Exact()` trong đoạn ví dụ thể hiện **những tình huống kiểm tra lỗi**; chúng có chủ đích gây exception với dữ liệu minh họa. Nếu chạy thực, hãy bắt exception và trả lỗi validation phù hợp thay vì để giá trị bị cắt ngầm.
+The three `...Exact()` calls illustrate **error-detection cases**; they intentionally throw exceptions on the sample inputs. In real code, catch them and return clear validation errors instead of allowing silent truncation.
 
-Đối với `varint` trong JSON, số nguyên lớn hơn `2^53 - 1` có thể không được biểu diễn chính xác bằng `Number` của JavaScript. Nếu API cần truyền nguyên vẹn ID hoặc số lượng lớn, có thể serialize số dưới dạng **chuỗi thập phân** và công bố rõ schema API.
+For `varint` in JSON, integers larger than `2^53 - 1` cannot be represented accurately by JavaScript `Number`. When an API must transmit large IDs or quantities losslessly, serialize them as **decimal strings** and document that clearly in the API schema.
 
-### 4.3. Counter không phải bigint để đặt giá trị tùy ý
+### 4.3. `counter` Is Not a `bigint` for Arbitrary Assignments
 
-CQL `counter` có cú pháp và semantics cập nhật riêng, thường thao tác bằng cộng/trừ thay vì `INSERT` đặt giá trị như cột số bình thường. Tính đúng đắn khi retry phụ thuộc tính chất thao tác và điều kiện hệ thống: nếu client nhận timeout, việc cộng lại có thể làm kết quả tăng thêm lần nữa.
+CQL `counter` has its own update syntax and semantics, modified via increment/decrement rather than `INSERT` assignments like regular numeric columns. Correctness under retries depends on operation semantics and cluster conditions: on client timeout, retrying an increment can double-count.
 
-Vì vậy, không đổi field `Long` của một entity để thao tác `counter` như cột `bigint` thông thường mà không nghiên cứu các giới hạn của Cassandra counter và cơ chế idempotency của ứng dụng.
+Therefore, never slap a `Long` field on an entity and treat a `counter` column like a normal `bigint` without understanding Cassandra counter constraints and application idempotency.
 
-## 5. timestamp là thời điểm tuyệt đối, không phải múi giờ
+## 5. `timestamp` Is an Absolute Instant, Not a Time Zone
 
-Cassandra `timestamp` đại diện cho **mốc thời gian trên dòng thời gian**, thông thường bằng số mili giây từ Unix epoch. Nó không lưu `ZoneId` hoặc tên vùng địa lý. Với Java Driver 4.x, kiểu tương ứng thường là `java.time.Instant`.
+Cassandra `timestamp` represents a **point on the timeline**, typically stored as milliseconds since the Unix epoch. It does not store a `ZoneId` or region name. With Java Driver 4.x, the standard Java counterpart is `java.time.Instant`.
 
-Ví dụ:
+Example:
 
 ```text
 2026-11-25T08:30:00+07:00
                    |
-                   | cùng một thời điểm
+                   | same instant
                    v
 2026-11-25T01:30:00Z
                    |
                    v
-Cassandra timestamp -> số milliseconds từ Unix epoch
+Cassandra timestamp -> milliseconds since Unix epoch
 ```
 
-Hai chuỗi có offset khác nhau ở trên chỉ **một instant**. Khi đọc từ Cassandra, bạn biết thời điểm xảy ra, **không biết** ban đầu người dùng nhập múi giờ nào. Muốn hiển thị lại theo múi giờ người dùng, ứng dụng phải biết `ZoneId` từ profile hoặc một trường lưu riêng.
+The two strings with different offsets above denote **the exact same instant**. When reading from Cassandra, you know when the event occurred, **not** which time zone the user originally entered. To display it in the user's time zone, the application must get `ZoneId` from a profile or a separately stored column.
 
 ```java
 import java.time.Instant;
@@ -224,16 +224,16 @@ ZonedDateTime hcmTime =
     stored.atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 ZonedDateTime utcTime = stored.atZone(ZoneId.of("UTC"));
 
-// Cùng một Instant, hiển thị giờ địa phương khác nhau.
+// Same Instant, displayed in different local times.
 System.out.println(hcmTime); // 2026-11-25T08:30+07:00[Asia/Ho_Chi_Minh]
 System.out.println(utcTime); // 2026-11-25T01:30Z[UTC]
 ```
 
-**UTC là lựa chọn tốt cho biểu diễn và trao đổi instant**, nhưng không có nghĩa mọi quy tắc nghiệp vụ đều phải tính theo ngày UTC. Ví dụ báo cáo “doanh thu ngày 25/11 tại Việt Nam” cần định nghĩa ngày theo `Asia/Ho_Chi_Minh`; timestamp vẫn lưu một instant không phụ thuộc zone.
+**UTC is ideal for representing and exchanging instants**, yet that does not mean every business rule must compute dates in UTC. For instance, a "November 25 revenue report in Vietnam" must define the day boundary in `Asia/Ho_Chi_Minh`, while `timestamp` still stores a zone-independent instant.
 
-### 5.1. Mất độ chính xác dưới mili giây
+### 5.1. Sub-Millisecond Precision Loss
 
-Java `Instant` có thể giữ phần nano giây, trong khi CQL `timestamp` thông thường chỉ lưu đến **mili giây**. Ví dụ:
+Java `Instant` holds nanoseconds, whereas CQL `timestamp` typically stores only **milliseconds**. Example:
 
 ```java
 import java.time.Instant;
@@ -246,33 +246,33 @@ System.out.println(original);           // ...00.123456789Z
 System.out.println(persistedPrecision); // ...00.123Z
 ```
 
-Khi driver lưu một `Instant` vào `timestamp`, dữ liệu nhỏ hơn mili giây không thể được giữ nguyên. Nếu `timestamp` là một **clustering column**, hai sự kiện có thời điểm khác nhau chỉ vài microsecond có thể bị đưa về **cùng giá trị mili giây**. Nếu primary key chỉ dựa trên timestamp, chúng có thể trở thành cùng một hàng và ghi đè lẫn nhau.
+When the driver writes an `Instant` into `timestamp`, sub-millisecond digits cannot be preserved. If `timestamp` is a **clustering column**, two events separated by only a few microseconds collapse to the **exact same millisecond**. If the primary key relies solely on `timestamp`, they become the same row and overwrite each other.
 
-**Giải pháp thiết kế:** thêm một thành phần khóa đủ phân biệt (ví dụ `event_id uuid`) hoặc chọn một mô hình phù hợp với yêu cầu độ phân giải. Đừng kỳ vọng `Instant` trong Java đảm bảo nano giây được giữ nguyên bởi CQL `timestamp`.
+**Design fix:** include a disambiguating key component (such as `event_id uuid`) or pick a model matching resolution needs. Never expect `Instant` in Java to mean CQL `timestamp` retains nanoseconds.
 
-### 5.2. Timestamp literal và offset
+### 5.2. Timestamp Literals and Offsets
 
-Khi ghi CQL bằng chuỗi, nên dùng timestamp ISO 8601 **có offset rõ ràng**, ví dụ:
+When writing CQL as strings, use ISO 8601 timestamps **with an explicit offset**, e.g.:
 
 ```sql
--- Hai giá trị dưới đây cùng chỉ một thời điểm.
--- Chạy như hai giá trị thay thế, không phải hai hàng độc lập.
+-- The two values below refer to the same point in time.
+-- Run as two alternative values, not two independent rows.
 '2026-11-25T08:30:00.123+07:00'
 '2026-11-25T01:30:00.123Z'
 ```
 
-Các giá trị trên là **minh họa literal**, không phải câu lệnh SQL/CQL độc lập. Trong thực tế hãy bind `Instant` bằng prepared statement, thay vì tự ghép chuỗi timestamp vào CQL. Nếu chuỗi timestamp **không có offset**, công cụ/client có thể diễn giải theo múi giờ mặc định và tạo instant khác; tránh nhập không rõ nguồn gốc timezone.
+These values are **literal illustrations**, not standalone SQL/CQL statements. In production code, bind `Instant` via prepared statements instead of concatenating timestamp strings into CQL. A timestamp string **without an offset** may be parsed using a client's default time zone and yield a completely different instant; never ingest ambiguous timezone-less strings.
 
-## 6. date, time và duration không thể thay thế timestamp
+## 6. `date`, `time`, and `duration` Cannot Substitute for `timestamp`
 
-| Kiểu CQL | Điều nó giữ | Điều nó không giữ | Ví dụ Java |
+| CQL Type | What It Holds | What It Omits | Java Example |
 | --- | --- | --- | --- |
-| `date` | Một ngày lịch (năm-tháng-ngày) | Giờ, offset, zone | `LocalDate.of(2026, 11, 25)` |
-| `time` | Giờ/phút/giây và phần nano giây trong **một ngày** | Ngày, zone, instant | `LocalTime.parse("08:30:00.123456789")` |
-| `timestamp` | Mốc thời gian tuyệt đối đến mili giây | Zone IANA và precision nano đầy đủ | `Instant.parse("2026-11-25T01:30:00Z")` |
-| `duration` | Khoảng lịch gồm tháng/ngày/nanosecond | Một instant bắt đầu/kết thúc cụ thể | `CqlDuration` trong Java Driver |
+| `date` | A calendar date (year-month-day) | Time of day, offset, zone | `LocalDate.of(2026, 11, 25)` |
+| `time` | Hour/minute/second and nanoseconds within **a day** | Date, zone, instant | `LocalTime.parse("08:30:00.123456789")` |
+| `timestamp` | Absolute instant to millisecond precision | IANA zone and full nanosecond precision | `Instant.parse("2026-11-25T01:30:00Z")` |
+| `duration` | Calendar span of months/days/nanoseconds | A specific start or end instant | `CqlDuration` in Java Driver |
 
-**`LocalDate` không phải instant lúc 00:00 UTC.** Nếu cột `date` dùng cho ngày kinh doanh tại thành phố Hồ Chí Minh, giá trị `2026-11-25` chính là ngày đó, không có offset +07:00 lưu bên trong. Khi muốn chuyển thành mốc thời gian, phải chỉ định zone.
+**`LocalDate` is not an instant at 00:00 UTC.** If a `date` column represents a business date in Ho Chi Minh City, `2026-11-25` is simply that calendar date—there is no `+07:00` offset stored inside it. To convert it into an instant, you must supply a time zone.
 
 ```java
 import java.time.Instant;
@@ -289,22 +289,22 @@ Instant openingInstant =
 // openingInstant = 2026-11-25T01:30:00Z
 ```
 
-CQL `time` có thể giữ độ chính xác nano của **giờ trong ngày**, nhưng không vì thế mà CQL `timestamp` cũng có độ chính xác nano. Nếu cần kết hợp `date` và `time` thành một instant, còn phải có **zone/offset** và chính sách xử lý DST.
+CQL `time` retains nanosecond precision for **time of day**, yet that does not give CQL `timestamp` nanosecond precision. Combining `date` and `time` into an instant also requires a **zone/offset** and DST handling policy.
 
-CQL `duration` khác `java.time.Duration` ở trường hợp có **tháng**: “thêm 1 tháng” có thể là 28, 29, 30 hoặc 31 ngày tùy điểm bắt đầu. Không tự chuyển mọi `CqlDuration` thành số mili giây cố định nếu thiếu ngày/zone tham chiếu.
+CQL `duration` differs from `java.time.Duration` when **months** are present: "add 1 month" can mean 28, 29, 30, or 31 days depending on the starting date. Never convert every `CqlDuration` into fixed milliseconds without a reference date and zone.
 
-## 7. Timezone, DST và ngày nghiệp vụ
+## 7. Time Zones, DST, and Business Dates
 
-### 7.1. LocalDateTime không có timezone
+### 7.1. `LocalDateTime` Has No Time Zone
 
-`LocalDateTime` chỉ giữ năm-tháng-ngày-giờ-phút-giây; nó không xác định được một instant nếu chưa có zone hoặc offset. Tránh tự gọi `atZone(ZoneId.systemDefault())` chỉ vì máy chủ đang có timezone mặc định nào đó: điều này có thể thay đổi khi deploy sang container, region hoặc máy khác.
+`LocalDateTime` holds only year-month-day-hour-minute-second; it cannot identify an instant without a zone or offset. Avoid calling `atZone(ZoneId.systemDefault())` simply because a server happens to have a default time zone: that default changes across containers, regions, and hosts.
 
-Khi client gửi một thời điểm, hợp đồng API nên yêu cầu:
+When clients send a point in time, API contracts should require either:
 
-- **Instant hoặc timestamp có offset**, ví dụ `2026-11-25T08:30:00+07:00`; hoặc
-- **Giờ địa phương và ZoneId IANA** (ví dụ `America/New_York`), kèm quy tắc cho thời điểm DST không tồn tại hoặc xuất hiện hai lần.
+- **An `Instant` or timestamp with offset**, such as `2026-11-25T08:30:00+07:00`; or
+- **A local date-time and an IANA `ZoneId`** (e.g., `America/New_York`), paired with explicit rules for nonexistent or ambiguous DST times.
 
-Trường hợp DST kết thúc ở một số vùng có thể làm “01:30” xuất hiện **hai lần**, mỗi lần với offset khác nhau. Trường hợp DST bắt đầu có thể làm một số giờ địa phương **không tồn tại**. Muốn phát hiện mơ hồ, không chỉ dựa vào `LocalDateTime.atZone(...)` rồi mặc định chấp nhận kết quả.
+When DST ends in certain regions, `"01:30"` occurs **twice**, each with a different offset. When DST begins, certain local hours **never exist**. To detect ambiguity, never call `LocalDateTime.atZone(...)` blindly and accept its default choice.
 
 ```java
 import java.time.Instant;
@@ -322,19 +322,19 @@ List<ZoneOffset> validOffsets =
 
 if (validOffsets.size() != 1) {
     throw new IllegalArgumentException(
-        "Giờ địa phương mơ hồ hoặc không tồn tại; yêu cầu offset cụ thể");
+        "Ambiguous or nonexistent local time; explicit offset required");
 }
 
 Instant instant = input.toInstant(validOffsets.get(0));
 ```
 
-Ngày `2026-11-01` ở `America/New_York` là ví dụ thích hợp để nghiên cứu sự lặp giờ khi kết thúc daylight saving time. Trong ví dụ trên, exception là **chủ đích** nhằm minh họa validation; một ứng dụng thật có thể đưa ra lựa chọn offset cho người dùng.
+`2026-11-01` in `America/New_York` is a classic example for studying repeated hours when Daylight Saving Time ends. In the snippet above, throwing an exception is **intentional** to illustrate validation; a real app might prompt the user to select an offset.
 
-### 7.2. Tính ngày bucket từ cùng một ZoneId đã thỏa thuận
+### 7.2. Computing Bucket Dates from the Same Agreed `ZoneId`
 
-Giả sử truy vấn là **“lấy các bản ghi của thiết bị X trong ngày 25/11 theo giờ Việt Nam”**. Bảng được thiết kế theo cặp partition key `(device_id, local_day)`.
+Suppose the query is **"fetch records for device X on November 25 in Vietnam time."** The table uses partition key `(device_id, local_day)`.
 
-Từ một `Instant`, ứng dụng phải tính `local_day` bằng cùng `ZoneId` được dùng cho quy tắc bucket:
+From an `Instant`, the application must derive `local_day` using the exact same `ZoneId` specified by the bucketing rule:
 
 ```java
 import java.time.Instant;
@@ -349,9 +349,9 @@ LocalDate localDay =
 // 2026-11-25
 ```
 
-Nếu ghi tính `local_day` theo UTC nhưng đọc lại query bằng ngày Việt Nam, một số bản ghi gần nửa đêm sẽ nằm ở **sai partition**. Đây là lỗi mô hình dữ liệu, không phải lỗi mà Spring Data repository có thể tự khắc phục.
+If writers compute `local_day` in UTC while readers query using Vietnam's calendar date, records near midnight land in the **wrong partition**. That is a data modeling bug, not something a Spring Data repository can fix automatically.
 
-Để lập ranh giới đọc một ngày theo zone, tạo khoảng `[start, end)`: bắt đầu bao gồm, kết thúc không bao gồm.
+To construct bounds for reading one day in a zone, create a `[start, end)` interval: inclusive start, exclusive end.
 
 ```java
 import java.time.Instant;
@@ -368,13 +368,13 @@ Instant end = day.plusDays(1).atStartOfDay(zone).toInstant();
 // end   = 2026-11-25T17:00:00Z
 ```
 
-**Không cộng cố định 24 giờ để tính ngày tiếp theo cho mọi zone.** Những ngày có chuyển DST có thể kéo dài 23 hoặc 25 giờ; `day.plusDays(1).atStartOfDay(zone)` dùng quy tắc lịch/zone, còn `start.plus(24, HOURS)` có thể đi vào ngày lịch khác kỳ vọng.
+**Never add a fixed 24 hours to compute the next day across arbitrary zones.** DST transition days can be 23 or 25 hours long; `day.plusDays(1).atStartOfDay(zone)` respects calendar/zone rules, whereas `start.plus(24, HOURS)` can land on an unexpected calendar day.
 
-## 8. Ví dụ CQL: kết hợp số chính xác và ngày theo múi giờ
+## 8. CQL Example: Combining Exact Decimals and Time-Zone-Aware Dates
 
-Cùng thiết kế một bảng phục vụ truy vấn “50 số đo mới nhất của thiết bị theo ngày nghiệp vụ” và một bản ghi có giá tiền phải bảo toàn chữ số thập phân.
+Let us design a table serving "a device's 50 latest readings for a business day," where each record carries a billable monetary amount whose decimal digits must be preserved.
 
-Ví dụ keyspace lab:
+Lab keyspace example:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS learning
@@ -384,7 +384,7 @@ WITH replication = {
 };
 ```
 
-Bảng:
+Table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.readings_by_device_day (
@@ -401,15 +401,15 @@ CREATE TABLE IF NOT EXISTS learning.readings_by_device_day (
 ) WITH CLUSTERING ORDER BY (observed_at DESC, reading_id ASC);
 ```
 
-Trong schema:
+In this schema:
 
-- `(device_id, local_day)` là **composite partition key**, cho phép truy vấn một thiết bị trong một ngày đã định nghĩa theo zone.
-- `(observed_at, reading_id)` là clustering key: thời điểm mới trước, và UUID phân biệt các hàng có cùng mili giây.
-- `billable_amount decimal` dùng cho số tiền chính xác, còn `sensor_value double` dùng cho số đo có sai số chấp nhận được.
-- `local_time time` diễn đạt giờ địa phương của bản ghi; `business_zone text` ghi quy tắc vùng thời gian áp dụng khi lập bucket. Chỉ lưu giờ địa phương khi nghiệp vụ thật sự cần; `observed_at` là nguồn thời điểm tuyệt đối.
-- `sample_count int` phải nằm trong miền 32 bit; nếu có thể lớn hơn, chọn `bigint` từ đầu.
+- `(device_id, local_day)` is the **composite partition key**, enabling lookups for one device on a zone-defined date.
+- `(observed_at, reading_id)` is the clustering key: newest first, with UUID disambiguating rows sharing the same millisecond.
+- `billable_amount decimal` stores exact monetary amounts, while `sensor_value double` stores measurements with acceptable tolerance.
+- `local_time time` expresses the record's local time of day; `business_zone text` records the time zone applied for bucketing. Store local time only when business logic truly requires it; `observed_at` remains the source of truth for the absolute instant.
+- `sample_count int` must stay within 32-bit bounds; if it could grow larger, choose `bigint` upfront.
 
-Ghi một hàng với thời điểm UTC và ngày/giờ Việt Nam tương ứng:
+Inserting a row with a UTC instant and its corresponding Vietnam date/time:
 
 ```sql
 INSERT INTO learning.readings_by_device_day (
@@ -429,7 +429,7 @@ INSERT INTO learning.readings_by_device_day (
 );
 ```
 
-Truy vấn theo **đúng composite partition key**:
+Querying using the **full composite partition key**:
 
 ```sql
 SELECT device_id, local_day, observed_at, reading_id,
@@ -441,11 +441,11 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
 LIMIT 50;
 ```
 
-Không cần thêm `ALLOW FILTERING` vì đã xác định đủ partition. Nếu cần đọc nhiều ngày, ứng dụng phải truy vấn các partition tương ứng rồi tổng hợp theo yêu cầu; Cassandra không tự ghép một chuỗi ngày liên tục trong một partition. Khi lượng số đo tăng lớn, phải đo kích thước/hot partition, dùng fetch page size và paging state phù hợp.
+No `ALLOW FILTERING` is needed because the full partition is specified. When reading multiple days, the application must query the corresponding partitions and merge results as needed; Cassandra does not group consecutive days into a single partition automatically. As measurement volume grows, monitor partition sizes and hot partitions, and use appropriate fetch page sizes and paging state.
 
-## 9. Entity mapping với Spring Data Cassandra
+## 9. Entity Mapping with Spring Data Cassandra
 
-Với **Spring Boot 3.x** và starter Spring Data Cassandra, cấu hình ứng dụng có thể là:
+With **Spring Boot 3.x** and the Spring Data Cassandra starter, application configuration may look like:
 
 ```yaml
 spring:
@@ -457,11 +457,11 @@ spring:
     schema-action: NONE
 ```
 
-`schema-action: NONE` giữ cho ứng dụng dùng schema đã chuẩn bị bằng CQL/migration. Khi ứng dụng chạy trong Docker network, `contact-points` phải là địa chỉ service phù hợp; `127.0.0.1` trong ví dụ dành cho ứng dụng chạy trên máy host có ánh xạ cổng.
+`schema-action: NONE` keeps the application using schemas provisioned via CQL/migrations. Inside a Docker network, `contact-points` should point to the appropriate service address; `127.0.0.1` in this example targets an application running on the host with mapped ports.
 
-### 9.1. Composite key chứa LocalDate và Instant
+### 9.1. Composite Key Containing `LocalDate` and `Instant`
 
-Đoạn minh họa sau tập trung vào **ánh xạ kiểu** và **thứ tự khóa**:
+The snippet below focuses on **type mapping** and **key ordering**:
 
 ```java
 import java.io.Serializable;
@@ -499,9 +499,9 @@ public class ReadingKey implements Serializable {
         ordering = Ordering.ASCENDING)
     private UUID readingId;
 
-    // Bổ sung constructor, getters/setters, equals và hashCode.
-    // Khi tạo key, chuẩn hóa observedAt theo độ chính xác mili giây
-    // nếu nghiệp vụ dùng giá trị đó để tìm lại một hàng.
+    // Add constructor, getters/setters, equals, and hashCode.
+    // When creating keys, truncate observedAt to millisecond precision
+    // if the domain uses it to look up a specific row.
 }
 ```
 
@@ -535,30 +535,30 @@ public class ReadingEntity {
     @Column("business_zone")
     private String businessZone;
 
-    // Bổ sung constructor và getters/setters phù hợp.
+    // Add appropriate constructor and getters/setters.
 }
 ```
 
-Đây là **minh họa mapping**, chưa phải class hoàn chỉnh dùng ngay trong production. Khi hoàn thiện phải bảo đảm constructor/accessor, equality của khóa, validation, quy tắc tính `localDay` và `billableAmount`. Repository phù hợp sẽ có dạng `CassandraRepository<ReadingEntity, ReadingKey>`.
+This is a **mapping illustration**, not a complete production-ready class. When completing it, implement constructors/accessors, key equality, validation, and rules for computing `localDay` and `billableAmount`. A matching repository takes the form `CassandraRepository<ReadingEntity, ReadingKey>`.
 
-Tại sao kiểu Java này hợp lý?
+Why do these Java types fit?
 
-| Field Java | CQL | Ý nghĩa |
+| Java Field | CQL | Meaning |
 | --- | --- | --- |
-| `UUID deviceId` | `uuid` | ID thiết bị. |
-| `LocalDate localDay` | `date` | Ngày báo cáo đã tính theo business zone. |
-| `Instant observedAt` | `timestamp` | Instant UTC, nhưng lưu chỉ đến mili giây. |
-| `UUID readingId` | `uuid` | Phân biệt các lần đọc có cùng timestamp mili giây. |
-| `BigDecimal billableAmount` | `decimal` | Số tiền cần độ chính xác thập phân. |
-| `Double sensorValue` | `double` | Số đo chấp nhận sai số nhị phân. |
-| `LocalTime localTime` | `time` | Giờ trong ngày, không tự chỉ ra zone. |
-| `String businessZone` | `text` | ID vùng thời gian IANA theo hợp đồng nghiệp vụ. |
+| `UUID deviceId` | `uuid` | Device ID. |
+| `LocalDate localDay` | `date` | Report date computed in the business zone. |
+| `Instant observedAt` | `timestamp` | UTC instant, stored only to millisecond precision. |
+| `UUID readingId` | `uuid` | Disambiguates readings sharing the same millisecond timestamp. |
+| `BigDecimal billableAmount` | `decimal` | Monetary amount requiring decimal precision. |
+| `Double sensorValue` | `double` | Measurement tolerating binary approximation error. |
+| `LocalTime localTime` | `time` | Time of day; does not indicate a time zone on its own. |
+| `String businessZone` | `text` | IANA time-zone ID per business contract. |
 
-**Quan trọng:** Nếu `LocalDate` hoặc `Instant` cần custom converter trong phiên bản/framework cụ thể, hãy kiểm thử trên phiên bản đang dùng. Không đổi sang `java.util.Date` hoặc `String` một cách máy móc để “sửa” mapping; điều đó có thể làm mất ý nghĩa timezone và validation.
+**Important:** if `LocalDate` or `Instant` requires custom converters in a specific framework version, test on your exact version. Never swap mechanically to `java.util.Date` or `String` to "fix" mapping; that can destroy time-zone semantics and validation.
 
-### 9.2. Dùng CqlSession và prepared statement để kiểm tra dữ liệu
+### 9.2. Using `CqlSession` and Prepared Statements to Verify Data
 
-Ví dụ trực tiếp qua Java Driver; cùng session này có thể được Spring Data sử dụng bên dưới repository và `CassandraTemplate`:
+Direct Java Driver example; the same session can underlie Spring Data repositories and `CassandraTemplate`:
 
 ```java
 import java.time.Instant;
@@ -599,17 +599,17 @@ public final class DeviceReadingQuery {
 }
 ```
 
-Ở đây `day` phải được tính bằng **cùng business zone** khi ghi. Prepared statement bind `UUID`, `LocalDate` và `Instant` theo kiểu, tránh diễn giải timestamp từ chuỗi không có offset. Với request lớn hơn, phải hiểu rằng `LIMIT 50` giới hạn tổng số hàng query, còn `setPageSize(50)` là kích thước trang fetch; không thay chúng bằng `OFFSET` kiểu RDBMS.
+Here `day` must be computed using the **same business zone** used on write. The prepared statement binds `UUID`, `LocalDate`, and `Instant` with strong types, avoiding parsing offsetless timestamp strings. For larger queries, note that `LIMIT 50` caps total rows returned by the query while `setPageSize(50)` sets the fetch page size; never replace them with RDBMS-style `OFFSET`.
 
-Nếu truy vấn chỉ cần 50 hàng mới nhất **trong cả ngày**, có thể bỏ khoảng `observed_at` để dựa vào clustering order. Đặt khoảng chỉ khi nghiệp vụ cần lọc theo mốc thời gian; filter nhiều trên clustering key vẫn phải phù hợp thứ tự khóa và chiến lược partition.
+If a query only needs the 50 newest rows **across the entire day**, omit the `observed_at` range and rely on clustering order. Add range predicates only when filtering by a time window; clustering filters must still align with key order and partitioning strategy.
 
-## 10. Chuyển đổi qua API và các boundary khác
+## 10. Conversions Across APIs and Other Boundaries
 
-Một giá trị có thể đúng trong Cassandra và Java nhưng sai khi truyền qua API hoặc hệ thống khác. Vì vậy cần định nghĩa hợp đồng **end-to-end**.
+A value can be valid in Cassandra and Java yet break when transmitted over an API or passed to another system. Define **end-to-end** contracts.
 
-### 10.1. JSON, số tiền và số nguyên lớn
+### 10.1. JSON, Monetary Amounts, and Large Integers
 
-Ví dụ payload ưu tiên giữ ý nghĩa:
+Example payload preserving semantics:
 
 ```json
 {
@@ -623,159 +623,159 @@ Ví dụ payload ưu tiên giữ ý nghĩa:
 }
 ```
 
-Trong ví dụ API này, `billableAmount` được chuyển thành **chuỗi thập phân** để tránh việc client dùng `Number` IEEE 754 rồi thực hiện tính toán tiền sai. Một API khác có thể dùng JSON number nếu đã xác nhận toàn bộ hệ thống hỗ trợ decimal chính xác hoặc ràng buộc rõ số chữ số/giá trị; điều quan trọng là **hợp đồng thống nhất và có test**.
+In this API example, `billableAmount` is serialized as a **decimal string** to prevent clients from parsing it as an IEEE 754 `Number` and performing inaccurate financial math. Another API might use JSON numbers if every consumer is verified to handle exact decimals or bounded scale/precision; what matters is a **consistent, tested contract**.
 
-Nếu Java dùng `BigInteger` vượt `2^53 - 1`, cũng cần tránh để client JavaScript parse nó như một `Number` thông thường. Với timestamp, định dạng có `Z`/offset rõ ràng để không phụ thuộc timezone mặc định của trình duyệt.
+When Java uses `BigInteger` beyond `2^53 - 1`, likewise prevent JavaScript clients from parsing it as a standard `Number`. Format timestamps with an explicit `Z` or offset so they never depend on a browser's default time zone.
 
-### 10.2. Chuyển đổi DTO sang domain ở đâu?
+### 10.2. Where Should DTO-to-Domain Conversion Happen?
 
-Thường nên có **một bước chuẩn hóa tại ranh giới API/domain**:
+It is best to enforce **a single normalization step at the API/domain boundary**:
 
-1. Parse giá trị thập phân từ chuỗi bằng `BigDecimal`, kiểm tra scale, phạm vi và quy tắc làm tròn.
-2. Parse timestamp từ ISO 8601 có offset hoặc từ một `Instant` do hệ thống nguồn cung cấp.
-3. Nếu nguồn chỉ có giờ địa phương, yêu cầu `ZoneId`/offset đủ thông tin; xử lý rõ DST gap/overlap.
-4. Tính `localDay` nhất quán theo zone của nghiệp vụ.
-5. Chuẩn hóa `observedAt` xuống mili giây **trước khi tạo primary key** nếu cần đọc lại bằng khóa đó; giữ `readingId` để tránh trùng sự kiện cùng mili giây.
-6. Persist qua repository/template với kiểu Java phù hợp; đối chiếu readback sau khi chuyển đổi.
+1. Parse decimal inputs from strings into `BigDecimal`, validating scale, range, and rounding rules.
+2. Parse timestamps from ISO 8601 strings with offsets or from an upstream `Instant`.
+3. If a source provides only local date-time, require a `ZoneId` or offset; handle DST gaps/overlaps explicitly.
+4. Compute `localDay` consistently in the business zone.
+5. Truncate `observedAt` to milliseconds **before constructing the primary key** if rows will be looked up by that key; retain `readingId` to avoid colliding on same-millisecond events.
+6. Persist via repositories/templates with matching Java types; verify round-trip values.
 
-Không nên phân tán logic rounding và timezone sang nhiều controller, listener và mapper có các mặc định khác nhau. Một service hoặc converter theo domain, được kiểm thử, sẽ giảm lỗi khó tái hiện.
+Avoid scattering rounding and time-zone logic across controllers, listeners, and mappers with conflicting defaults. A well-tested domain service or converter eliminates hard-to-reproduce discrepancies.
 
-### 10.3. Không phải phép đổi kiểu nào cũng bảo toàn thông tin
+### 10.3. Not Every Type Conversion Is Lossless
 
-| Chuyển đổi | Rủi ro | Lựa chọn an toàn hơn |
+| Conversion | Risk | Safer Alternative |
 | --- | --- | --- |
-| `decimal -> double` | Mất chữ số thập phân chính xác. | Giữ `BigDecimal`/chuỗi decimal ở ranh giới cần chính xác. |
-| `double -> decimal` | Biểu diễn giá trị nhị phân đã xấp xỉ; không khôi phục số gốc. | Parse decimal từ nguồn gốc chưa bị chuyển sang double, nếu có. |
-| `varint -> bigint/int` | Tràn miền giá trị. | Dùng `longValueExact`/`intValueExact` hoặc kiểm tra range. |
-| `decimal -> int/long` | Mất phần lẻ, có thể tràn. | Chỉ chuyển với `...ValueExact()` sau khi validate nghiệp vụ. |
-| `Instant nanos -> CQL timestamp` | Mất phần nhỏ hơn mili giây. | Chuẩn hóa và dùng ID bổ sung nếu cần phân biệt sự kiện. |
-| `LocalDateTime -> Instant` | Thiếu zone/offset, có thể mơ hồ ở DST. | Yêu cầu `OffsetDateTime` hoặc `LocalDateTime + ZoneId` và chính sách DST. |
-| `CQL date/time -> Instant` | Thiếu ngày hoặc zone. | Kết hợp các thành phần cần thiết và xác nhận múi giờ. |
-| `CqlDuration có tháng -> java.time.Duration` | Không có số giây cố định khi chưa biết ngày bắt đầu. | Giữ `CqlDuration` hoặc xác định ngữ cảnh lịch cụ thể. |
-| `decimal -> JSON number -> JavaScript` | Client có thể tính toán bằng binary float. | Hợp đồng JSON string/minor unit integer với kiểm thử liên nền tảng. |
+| `decimal -> double` | Loses exact decimal digits. | Keep `BigDecimal`/decimal strings across precision-critical boundaries. |
+| `double -> decimal` | Captures an already-approximated binary value; cannot recover original digits. | Parse decimals directly from raw text sources before any `double` conversion. |
+| `varint -> bigint/int` | Value overflow. | Use `longValueExact`/`intValueExact` or explicit bounds checks. |
+| `decimal -> int/long` | Drops fractional digits, risks overflow. | Convert only with `...ValueExact()` after domain validation. |
+| `Instant nanos -> CQL timestamp` | Truncates sub-millisecond digits. | Normalize upfront and include a tie-breaker ID for distinct events. |
+| `LocalDateTime -> Instant` | Lacks zone/offset; ambiguous during DST. | Require `OffsetDateTime` or `LocalDateTime + ZoneId` with a DST policy. |
+| `CQL date/time -> Instant` | Missing date or zone. | Combine required components and specify the time zone. |
+| `CqlDuration with months -> java.time.Duration` | No fixed second count without a start date. | Keep `CqlDuration` or apply an explicit calendar reference. |
+| `decimal -> JSON number -> JavaScript` | Clients may compute with binary floats. | Use decimal strings or minor-unit integers with cross-platform tests. |
 
-## 11. Tương thích dữ liệu khi thay đổi schema hoặc framework
+## 11. Data Compatibility When Changing Schemas or Frameworks
 
-### 11.1. Đổi kiểu Java không đồng nghĩa đổi kiểu cột
+### 11.1. Changing a Java Type Does Not Change the Column Type
 
-Ví dụ cột hiện có là `sensor_value double`, ứng dụng muốn dùng `BigDecimal`. Chỉ đổi field từ `Double` sang `BigDecimal` **không biến dữ liệu cũ thành thập phân chính xác**, và driver/converter có thể từ chối đọc nếu kiểu Java không tương thích CQL. Đồng thời, dữ liệu gốc lưu bằng double đã mất chính xác theo biểu diễn nhị phân.
+Suppose an existing column is `sensor_value double`, and the app wants `BigDecimal`. Changing only the Java field from `Double` to `BigDecimal` **does not turn legacy data into exact decimals**, and drivers/converters may fail reads when Java types conflict with CQL. Moreover, data originally written as `double` has already lost exact decimal precision.
 
-Cassandra có các giới hạn với thay đổi kiểu cột qua `ALTER TABLE`; **không giả định** mọi chuyển đổi sẽ được phép hoặc bảo toàn giá trị. Một phương án migration có kiểm soát là:
+Cassandra restricts changing column types via `ALTER TABLE`; **never assume** every alteration is permitted or value-preserving. A controlled migration plan looks like:
 
-1. Xác định ý nghĩa chính xác của cột mới, scale và dữ liệu nguồn thật có thể dùng để khôi phục hay không.
-2. Tạo **cột mới hoặc bảng mới** với CQL type đích phù hợp, thay vì đổi kiểu trực tiếp có nguy cơ không hỗ trợ.
-3. Triển khai code có thể đọc cả dữ liệu cũ và mới trong giai đoạn chuyển.
-4. Backfill dữ liệu theo quy tắc đã duyệt, có kiểm soát batch, tải và đối soát.
-5. Chuyển đường ghi, đọc và giám sát khi dữ liệu đã đạt tiêu chí.
-6. Sau khi loại bỏ dependency cũ và có phương án phục hồi, mới xóa cấu trúc cũ nếu phù hợp.
+1. Clarify the exact semantics and scale of the new column, and whether raw source records exist to reconstruct exact values.
+2. Create a **new column or new table** with the target CQL type rather than relying on risky in-place type alterations.
+3. Deploy application code capable of reading both old and new data during the transition.
+4. Backfill rows per approved rules with rate limits, load control, and reconciliation checks.
+5. Cut over write and read paths while monitoring data quality metrics.
+6. Drop legacy structures only after eliminating old consumers and verifying rollback readiness.
 
-**Nếu nguồn chỉ còn một số float/double đã làm tròn, không có phép chuyển kiểu nào khôi phục chính xác số thập phân gốc.** Khi nghiệp vụ yêu cầu tính đúng đắn tuyệt đối, cần dữ liệu nguồn, quy tắc bù sai số hoặc quyết định nghiệp vụ rõ ràng.
+**If only rounded `float`/`double` values remain, no type cast can reconstruct the exact original decimal.** When business accuracy is mandatory, consult raw sources, compensation rules, or explicit business decisions.
 
-### 11.2. Thay đổi timezone của bucket có thể đổi partition key
+### 11.2. Changing a Bucket's Time Zone Can Change the Partition Key
 
-Giả sử trước đây ứng dụng tính `local_day` theo UTC; giờ muốn chuyển sang `Asia/Ho_Chi_Minh`. Cùng một instant:
+Suppose an application previously computed `local_day` in UTC and now wants `Asia/Ho_Chi_Minh`. For the same instant:
 
 ```text
 2026-11-24T18:30:00Z
-  -> ngày UTC:             2026-11-24
-  -> ngày Asia/Ho_Chi_Minh: 2026-11-25
+  -> UTC date:              2026-11-24
+  -> Asia/Ho_Chi_Minh date: 2026-11-25
 ```
 
-Nếu `local_day` nằm trong **partition key**, đây là thay đổi định danh partition, **không chỉ là thay cách hiển thị**. Chỉnh logic Java mà không chuyển dữ liệu cũ sẽ khiến truy vấn ngày mới không tìm thấy một phần bản ghi.
+Because `local_day` is part of the **partition key**, this changes partition identity—**not just UI formatting**. Editing Java logic without migrating historical rows causes new-date queries to miss part of the dataset.
 
-Phương án đúng thường gồm: xác định zone quy chuẩn theo thiết bị/nghiệp vụ, tính bucket mới, ghi lại dữ liệu theo primary key mới (và xử lý hàng cũ), triển khai đọc/ghi tương thích trong thời gian chuyển, đối soát số lượng và kiểm tra vùng quanh nửa đêm/DST. Việc chuyển partition key phải xem như **data migration**.
+The proper approach typically involves: confirming the canonical zone per device/domain, recomputing buckets, rewriting rows under the new primary key (and handling old rows), running dual-read/dual-write compatibility during cutover, reconciling counts, and testing midnight/DST boundaries. Partition-key changes must be treated as **full data migrations**.
 
-### 11.3. Rolling deployment và nhiều phiên bản ứng dụng
+### 11.3. Rolling Deployments and Multiple Active Versions
 
-Nếu phiên bản A ghi số tiền với scale 4 còn phiên bản B ép về scale 2, hai phiên bản có thể ghi giá trị khác nhau dưới cùng primary key. Nếu một bản ghi timestamp không offset, phiên bản A dùng `UTC` còn B dùng timezone máy chủ, kết quả cũng khác.
+If version A writes monetary amounts at scale 4 while version B forces scale 2, the two versions write different representations under the same primary key. If one writes offsetless timestamps assuming `UTC` while another uses host time zone, results also diverge.
 
-Trước rolling deployment, cần một hợp đồng chung:
+Before rolling deployments, align on a shared contract:
 
-- Kiểu dữ liệu CQL và Java DTO/domain tương ứng.
-- Quy tắc rounding/scale và cách so sánh giá trị.
-- Mốc thời gian truyền dưới dạng instant/offset, zone dùng cho ngày nghiệp vụ.
-- Giá trị mặc định/null và giới hạn số nguyên.
-- Thứ tự triển khai schema trước code, khả năng đọc dữ liệu cũ, và thời điểm chuyển writer.
-- Tiêu chí readback, so sánh checksum/giá trị và kế hoạch phục hồi.
+- CQL column types and matching Java DTO/domain types.
+- Rounding/scale rules and value comparison semantics.
+- Instant/offset timestamp formats and the canonical zone for business dates.
+- Null/default handling and integer range limits.
+- Deployment order: schema before code, backward-compatible readers, then new writers.
+- Readback verification, checksum/value comparisons, and rollback procedures.
 
-Không dùng `SchemaAction` tự cập nhật bảng trên từng instance để giải quyết migration số và timezone. Schema cần được quản lý bằng migration có thứ tự, nhất là khi nhiều phiên bản ứng dụng cùng chạy.
+Never rely on `SchemaAction` auto-updating tables per instance to handle numeric or time-zone migrations. Manage schemas via ordered migrations, especially when multiple application versions run concurrently.
 
-## 12. Hiệu năng, paging và consistency có liên quan thế nào?
+## 12. How Performance, Paging, and Consistency Relate
 
-Độ chính xác không đứng riêng khỏi mô hình dữ liệu phân tán:
+Accuracy cannot be separated from the distributed data model:
 
-- **Partition key:** nếu dùng `date` bucket theo business zone, mọi writer/reader phải tính cùng zone; sai ngày là **sai partition**, làm query lệch hoặc không tìm thấy dữ liệu.
-- **Clustering key:** `timestamp` có độ phân giải mili giây; thêm `reading_id` để không ghi đè sự kiện cùng millisecond. Chọn clustering order phù hợp truy vấn “mới nhất”.
-- **Kích thước dữ liệu:** `varint` và `decimal` có thể lớn hơn kiểu fixed-width; biểu diễn quá nhiều chữ số không cần thiết làm tăng chi phí lưu trữ/truyền và tính toán.
-- **Paging:** query theo partition và `LIMIT`/page size làm giảm lượng dữ liệu cần lấy mỗi đợt; không có tác dụng chữa lỗi chuyển đổi sai precision hoặc timezone.
-- **Consistency level:** `LOCAL_ONE`, `LOCAL_QUORUM`... chi phối số replica phản hồi, **không** thay đổi quy tắc chuyển `Instant` sang `timestamp` hay `BigDecimal` sang `decimal`.
-- **Retry:** write timeout có thể xuất hiện sau khi một số replica đã ghi; dùng ID ổn định, idempotency và quy tắc timestamp khi retry. Một phép cộng `counter` không tự idempotent.
-- **Truy vấn theo khoảng thời gian:** chuyển ranh giới từ ngày/zone sang instant trước khi bind; dùng khoảng `[start, end)` để không mất hoặc lặp bản ghi ở ranh giới ngày.
-- **Đồng nhất converter:** nếu dự án có custom converter, phải kiểm tra converter có được repository, `CassandraTemplate` và đường CQL trực tiếp dùng nhất quán hay không.
+- **Partition keys:** when bucketing `date` by business zone, every writer and reader must use the exact same zone; wrong dates mean **wrong partitions**, skewing or missing query results.
+- **Clustering keys:** `timestamp` has millisecond resolution; add `reading_id` so same-millisecond events never overwrite one another. Align clustering order with "newest" queries.
+- **Data size:** `varint` and `decimal` can be larger than fixed-width types; excessive unnecessary precision inflates storage, network, and CPU costs.
+- **Paging:** partition-scoped queries with `LIMIT`/page size reduce per-batch transfer; they never fix wrong precision or wrong time-zone conversions.
+- **Consistency levels:** `LOCAL_ONE`, `LOCAL_QUORUM`, etc. govern replica acknowledgments, **not** how `Instant` maps to `timestamp` or `BigDecimal` to `decimal`.
+- **Retries:** write timeouts can happen after replicas already applied writes; use stable IDs, idempotency, and timestamp rules on retry. `counter` increments are not inherently idempotent.
+- **Time-range queries:** convert date/zone boundaries into `Instant`s before binding; use `[start, end)` intervals to avoid dropping or double-counting midnight records.
+- **Converter consistency:** if custom converters exist, verify they apply consistently across repositories, `CassandraTemplate`, and direct CQL paths.
 
-Mỗi khi đổi kiểu dữ liệu hoặc quy tắc thời gian, hãy đánh giá cả **kết quả nghiệp vụ**, **vị trí dữ liệu** và **hiệu năng truy vấn**, thay vì chỉ đảm bảo chương trình Java biên dịch thành công.
+Whenever changing data types or temporal rules, evaluate **business correctness**, **partition placement**, and **query performance** together rather than merely checking that Java compiles.
 
-## 13. Tình huống kiểm thử và xử lý lỗi
+## 13. Testing Scenarios and Error Handling
 
-### 13.1. Ma trận kiểm thử tối thiểu
+### 13.1. Minimum Test Matrix
 
-| Tình huống | Dữ liệu kiểm thử | Kỳ vọng |
+| Scenario | Test Input | Expected Outcome |
 | --- | --- | --- |
-| Số decimal có số 0 cuối | `12.30` và `12.3` | Giá trị số bằng nhau theo `compareTo`; quyết định rõ có cần giữ scale không. |
-| Làm tròn | `1.235` với scale 2 và `HALF_EVEN` | `1.24`; test thêm midpoint khác, số âm và quy tắc tiền thực tế. |
-| Số vượt giới hạn int | `3_000_000_000L` | `Math.toIntExact` ném exception thay vì âm thầm tràn. |
-| BigInteger quá lớn cho long | `123456789012345678901234567890` | `longValueExact` ném exception. |
-| Instant nano sang timestamp | `2026-11-25T01:30:00.123456789Z` | Sau ghi/đọc timestamp chỉ còn độ chính xác mili giây. |
-| Cùng một instant, hai offset | `08:30+07:00` và `01:30Z` | Cùng epoch milliseconds trong Cassandra. |
-| UTC sát nửa đêm so với giờ Việt Nam | `2026-11-24T18:30Z` | Business day ở Việt Nam là `2026-11-25`. |
-| DST overlap | `2026-11-01T01:30` tại New York | Yêu cầu offset cụ thể; không tự đoán một instant. |
-| DST gap | Một local time trong khoảng giờ nhảy DST | Phát hiện giờ không tồn tại; áp dụng chính sách đã định. |
-| Giá trị nullable | `sensor_value` không có dữ liệu | Phân biệt `null` với `0.0` trong DTO và entity. |
-| JSON số nguyên lớn | Giá trị vượt `2^53 - 1` | Client không bị mất chữ số khi gửi/nhận. |
-| Writer/reader khác zone cho bucket | Một instant gần ranh giới ngày | Bắt được sai partition trong integration test. |
+| Decimals with trailing zeros | `12.30` and `12.3` | Numerically equal via `compareTo`; explicitly decide whether scale must be preserved. |
+| Rounding | `1.235` at scale 2 with `HALF_EVEN` | `1.24`; test additional midpoints, negative numbers, and real currency rules. |
+| Integer exceeding `int` bounds | `3_000_000_000L` | `Math.toIntExact` throws an exception instead of silently overflowing. |
+| `BigInteger` too large for `long` | `123456789012345678901234567890` | `longValueExact` throws an exception. |
+| Nanosecond `Instant` to `timestamp` | `2026-11-25T01:30:00.123456789Z` | Round-trip retains only millisecond precision. |
+| Same instant, two offsets | `08:30+07:00` and `01:30Z` | Identical epoch milliseconds in Cassandra. |
+| UTC near midnight vs. Vietnam time | `2026-11-24T18:30Z` | Business date in Vietnam is `2026-11-25`. |
+| DST overlap | `2026-11-01T01:30` in New York | Require explicit offset; never guess an instant. |
+| DST gap | Local time inside skipped spring-forward hour | Detect nonexistent local time; apply defined policy. |
+| Nullable values | Missing `sensor_value` | Distinguish `null` from `0.0` in DTOs and entities. |
+| Large integer JSON | Values exceeding `2^53 - 1` | Clients lose zero digits across serialization/deserialization. |
+| Writer/reader zone mismatch on buckets | Instant near day boundary | Caught as partition mismatch in integration tests. |
 
-### 13.2. Lỗi thường gặp
+### 13.2. Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Giá tiền khác vài phần nhỏ sau tính toán | Dùng float/double hoặc đổi qua JSON number. | Theo dấu dữ liệu đến điểm đầu tiên dùng binary float; giữ decimal/BigDecimal theo hợp đồng. |
-| `BigDecimal.equals` trả `false` dù nhìn cùng giá trị | Khác scale, ví dụ `12.30` và `12.3`. | Dùng `compareTo` khi so **giá trị**, hoặc chuẩn hóa scale khi cần so biểu diễn. |
-| Giá trị âm sau khi chuyển số lớn sang int | Tràn miền do cast thu hẹp. | Dùng `Math.toIntExact` và kiểm tra range. |
-| Không tìm thấy bản ghi theo timestamp key | Nano giây bị cắt khi lưu, hoặc dựng lại timestamp có offset/zone sai. | Đối chiếu epoch milliseconds; ổn định primary key và thêm ID phân biệt. |
-| Bản ghi ở ngày hôm trước/hôm sau | Tính `local_day` bằng UTC thay vì business zone. | Thống nhất zone để ghi/đọc và migration nếu partition key đã sai. |
-| Giờ bị lệch sau deploy sang container | Dùng timezone mặc định của JVM/OS để parse local time. | Parse offset/zone rõ ràng, lưu instant, không phụ thuộc host timezone. |
-| Dữ liệu tháng/ngày DST thiếu hoặc trùng | Cộng 24 giờ cố định hoặc xử lý local time mơ hồ. | Lập khoảng theo `LocalDate.atStartOfDay(zone)` và kiểm tra DST. |
-| Mapping exception khi đổi field Java | CQL type không tương thích với Java type/codec. | Kiểm tra schema và converter, triển khai migration phù hợp. |
-| Số tiền trả API bị đổi chữ số | Client JavaScript parse JSON number bằng double. | Dùng decimal string/minor units và kiểm thử tích hợp client. |
-| CL cao hơn nhưng giá trị vẫn sai | Sai giá trị **trước khi ghi** hoặc lỗi conversion/partition key. | Kiểm tra dữ liệu nguồn, binder/converter; CL không sửa precision/timezone. |
+| Monetary amounts drift by tiny fractions | `float`/`double` used or converted through JSON numbers | Trace back to the first binary float usage; enforce `decimal`/`BigDecimal` contracts. |
+| `BigDecimal.equals` returns `false` despite equal numbers | Scale mismatch, e.g., `12.30` vs. `12.3` | Use `compareTo` for **numeric value**, or normalize scale when comparing representations. |
+| Negative numbers after converting large ints | Overflow from narrowing cast | Use `Math.toIntExact` and explicit bounds validation. |
+| Row lookup by timestamp key misses | Nanoseconds truncated on write, or reconstructed with wrong zone/offset | Match epoch milliseconds; stabilize primary keys with a disambiguating ID. |
+| Records appear on previous/next day | `local_day` computed in UTC instead of business zone | Align write/read zones and migrate rows if partition keys are wrong. |
+| Times shift after container deployment | Parsing local times using JVM/OS default time zone | Parse explicit offsets/zones, store `Instant`, avoid host defaults. |
+| Missing or duplicated records on DST day | Adding fixed 24 hours or ignoring ambiguous local times | Compute intervals with `LocalDate.atStartOfDay(zone)` and check DST rules. |
+| Mapping exception after changing Java field | CQL type incompatible with Java type/codec | Inspect schema and converters; execute proper migration. |
+| API monetary digits change on frontend | JavaScript client parses JSON numbers as `double` | Use decimal strings or minor units with end-to-end integration tests. |
+| Higher CL still returns wrong values | Value corrupted **before write** or wrong converter/partition key | Inspect source data, binders, and converters; CL cannot fix precision or time zones. |
 
-### 13.3. Bài tập hoàn chỉnh
+### 13.3. Complete Practice Exercises
 
-1. Tạo `learning.readings_by_device_day` bằng CQL; chèn bản ghi mẫu, đọc lại bằng `cqlsh` và kiểm tra `billable_amount`, `local_day`, `observed_at`.
-2. Ánh xạ `ReadingKey`/`ReadingEntity`, dùng repository hoặc `CassandraTemplate` ghi lại số tiền `new BigDecimal("125000.75")`.
-3. Ghi một `Instant` có 9 chữ số phần nano, đọc lại từ Cassandra và so sánh với `Instant.ofEpochMilli(original.toEpochMilli())`.
-4. Tạo hai `reading_id` khác nhau nhưng `observed_at` có cùng mili giây sau chuẩn hóa; xác nhận cả hai hàng vẫn có thể tồn tại trong cùng partition.
-5. Tính ngày và ranh giới ngày Việt Nam của `2026-11-24T18:30:00Z`; xác nhận thuộc partition `2026-11-25`.
-6. Thử parse `LocalDateTime` ở giờ chuyển DST tại New York; kiểm tra `getValidOffsets` trả 0, 1 hoặc 2 phần tử tùy thời điểm.
-7. Kiểm tra JSON round-trip của một số `BigInteger` lớn và một `BigDecimal` có phần thập phân dài khi client dùng JavaScript.
-8. Mô tả kế hoạch migration nếu hệ thống trước đây ghi bucket theo UTC nhưng API nay sử dụng ngày địa phương: bảng mới/ghi lại khóa/đối soát/trạng thái rollout.
-9. Thử chuyển một `BigDecimal` có phần lẻ sang `long` bằng `longValueExact`, xử lý lỗi validation thay vì âm thầm cắt.
-10. Quan sát read/write CL nhưng khẳng định nó không điều khiển quy tắc rounding và timezone của giá trị được bind.
+1. Create `learning.readings_by_device_day` in CQL; insert a sample row, read back via `cqlsh`, and verify `billable_amount`, `local_day`, and `observed_at`.
+2. Map `ReadingKey`/`ReadingEntity` and save `new BigDecimal("125000.75")` using a repository or `CassandraTemplate`.
+3. Write an `Instant` with 9 nanosecond digits, read it back from Cassandra, and compare against `Instant.ofEpochMilli(original.toEpochMilli())`.
+4. Insert two rows with different `reading_id`s whose `observed_at` values truncate to the exact same millisecond; confirm both rows coexist in the same partition.
+5. Compute the Vietnam calendar date and `[start, end)` bounds for `2026-11-24T18:30:00Z`; confirm it maps to partition `2026-11-25`.
+6. Parse `LocalDateTime` during a DST transition in New York; observe `getValidOffsets` returning 0, 1, or 2 elements depending on the timestamp.
+7. Test JSON round-trips for a large `BigInteger` and a high-precision `BigDecimal` when consumed by a JavaScript client.
+8. Outline a migration plan if a system previously bucketed partitions in UTC and the API now requires local dates: new table, key rewrite, reconciliation, and rollout order.
+9. Convert a `BigDecimal` with fractional digits to `long` using `longValueExact`, returning a validation error instead of silently truncating.
+10. Observe read/write consistency levels while confirming CL does not control rounding rules or time-zone conversions on bound values.
 
-## 14. Checklist dành cho code review
+## 14. Code Review Checklist
 
-- [ ] Các số tiền và giá trị phải chính xác dùng `decimal`/`BigDecimal`, được xây dựng từ nguồn decimal phù hợp.
-- [ ] Scale, precision/domain và rounding mode có quy tắc nghiệp vụ; đã test ca sát ranh giới.
-- [ ] `float`/`double` chỉ dùng cho đại lượng chấp nhận sai số; không chuyển ngầm decimal chính xác sang float.
-- [ ] Chuyển số nguyên thu hẹp dùng kiểm tra range hoặc các hàm `...Exact()`.
-- [ ] `timestamp` được hiểu là instant độ chính xác mili giây; không lưu timezone hoặc nano đầy đủ.
-- [ ] `date`/`time` không bị nhầm với instant; quy tắc timezone được chỉ định rõ khi kết hợp.
-- [ ] Dữ liệu local datetime có offset hoặc ZoneId và quy tắc xử lý DST gap/overlap.
-- [ ] Bucket ngày trong partition key được tính **nhất quán** giữa writer, reader, backfill và query.
-- [ ] Primary key chứa thành phần chống trùng nếu có nhiều sự kiện trong cùng mili giây.
-- [ ] Spring Data entity converter và CQL type đã được test bằng đọc/ghi thực tế; có phân biệt `null` với giá trị mặc định.
-- [ ] Hợp đồng JSON cho decimal/BigInteger/Instant không làm client mất thông tin.
-- [ ] Migration kiểu số hoặc quy tắc timezone có kế hoạch dữ liệu, kiểm tra tương thích code cũ/mới và kiểm thử hoàn nguyên.
-- [ ] Kiểm tra paging, CL, latency và partition size nhưng không nhầm những yếu tố này với phép chuyển kiểu.
+- [ ] Monetary and precision-critical values use `decimal`/`BigDecimal` built from accurate decimal sources.
+- [ ] Scale, precision/bounds, and rounding modes follow business rules and have boundary tests.
+- [ ] `float`/`double` are restricted to approximate measurements; exact decimals are never silently cast to float.
+- [ ] Narrowing integer conversions use bounds checks or `...Exact()` methods.
+- [ ] `timestamp` is treated as a millisecond-precision instant, without expecting stored time zones or nanoseconds.
+- [ ] `date` and `time` are not confused with instants; time zones are specified explicitly when combining them.
+- [ ] Local date-time inputs include an offset or `ZoneId` plus DST gap/overlap handling.
+- [ ] Partition-key date buckets are computed **consistently** across writers, readers, backfills, and queries.
+- [ ] Primary keys include a disambiguating component when multiple events share the same millisecond.
+- [ ] Spring Data entity converters and CQL types are tested with real reads/writes, distinguishing `null` from defaults.
+- [ ] JSON contracts for `BigDecimal`/`BigInteger`/`Instant` preserve full precision for clients.
+- [ ] Numeric type or time-zone migrations include data backfills, dual-version compatibility checks, and rollback plans.
+- [ ] Paging, CL, latency, and partition sizes are verified without confusing them with type-conversion correctness.
 
-**Kết luận:** Khi xây dựng ứng dụng bằng Spring Data Cassandra, đúng kiểu Java thôi là chưa đủ. Cần giữ nguyên **ý nghĩa và độ chính xác** khi giá trị đi qua CQL, driver, entity và API: dùng `BigDecimal` cho thập phân cần chính xác, coi `timestamp` là instant tới mili giây, định nghĩa zone rõ ràng cho ngày nghiệp vụ, và chủ động kiểm soát mọi phép chuyển đổi có thể làm mất dữ liệu.
+**Conclusion:** When building applications with Spring Data Cassandra, picking the right Java type alone is not enough. You must preserve **semantics and precision** as values flow through CQL, the driver, entities, and APIs: use `BigDecimal` for exact decimals, treat `timestamp` as millisecond instants, define explicit zones for business dates, and guard every potentially lossy conversion.

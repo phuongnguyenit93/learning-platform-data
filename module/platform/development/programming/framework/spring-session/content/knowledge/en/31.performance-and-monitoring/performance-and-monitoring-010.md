@@ -1,43 +1,43 @@
-# Quan sát dữ liệu Redis hoặc JDBC mà không gây tải quét quá lớn
+# Observing Redis or JDBC Data Without Excessive Scan Load
 
-Spring Session lưu session vào kho dùng chung như Redis hoặc JDBC để nhiều instance ứng dụng có thể đọc cùng trạng thái. Khi vận hành, đội ngũ cần biết số lượng session, tốc độ tạo/xóa, TTL, dung lượng, độ trễ đọc/ghi, lỗi kết nối và tình trạng dọn phiên hết hạn. Tuy nhiên, session store thường chứa rất nhiều key hoặc row thay đổi liên tục. Một truy vấn quét toàn bộ keyspace Redis hoặc đọc toàn bộ bảng `SPRING_SESSION` có thể chiếm CPU, I/O, băng thông và connection của chính kho dữ liệu đang phục vụ request người dùng.
+Spring Session stores sessions in a shared store such as Redis or JDBC so multiple application instances can read the same state. In operations, teams need to know session counts, creation/deletion rates, TTLs, storage usage, read/write latency, connection errors, and expired-session cleanup status. However, session stores often hold massive numbers of keys or rows changing continuously. A query that scans the entire Redis keyspace or reads the whole `SPRING_SESSION` table can consume CPU, I/O, bandwidth, and connections from the very data store serving user requests.
 
-Nguyên tắc quan sát an toàn là ưu tiên metrics tổng hợp do Redis/database cung cấp, metrics của ứng dụng và các truy vấn có giới hạn. Chỉ dùng `SCAN` hoặc truy vấn liệt kê theo lô khi thật sự cần kiểm tra mẫu hay điều tra một vấn đề cụ thể. Không dùng một vòng quét đầy đủ lặp lại theo chu kỳ ngắn để làm dashboard đếm session. Việc quan sát cũng phải tránh đọc payload session, vì attributes có thể chứa thông tin cá nhân, trạng thái xác thực hoặc dữ liệu nhạy cảm.
+The safe observability principle is prioritizing aggregated metrics exposed by Redis/databases, application metrics, and bounded queries. Only use `SCAN` or batched listing queries when genuinely necessary for sampling or investigating a specific issue. Never run a full scan on a short recurring cadence to power a session-count dashboard. Observation must also avoid reading session payloads, because attributes can contain personal data, authentication state, or sensitive business information.
 
-Trong `SPRING_SESSION`, bài học này trình bày cách quan sát Redis và JDBC theo từng lớp, cách dùng `INFO`, `SCAN`, thống kê database, index và slow-query metrics, cách đặt ngân sách cho các tác vụ kiểm tra, cùng những lỗi vận hành thường gặp. Mục tiêu là phát hiện xu hướng và bất thường mà không biến hệ thống giám sát thành một nguồn tải mới.
+In `SPRING_SESSION`, this lesson presents how to observe Redis and JDBC layer by layer, how to use `INFO`, `SCAN`, database statistics, indexes, and slow-query metrics, how to budget inspection tasks, and common operational pitfalls. The goal is detecting trends and anomalies without turning the monitoring system into a new source of load.
 
-## 1. Vì sao quét toàn bộ session store nguy hiểm?
+## 1. Why scanning the entire session store is dangerous
 
-Session store khác một bảng danh mục ít thay đổi. Mỗi request đã xác thực có thể đọc session; request thay đổi attributes có thể ghi lại session; hoạt động truy cập có thể cập nhật thời điểm truy cập/TTL; session hết hạn hoặc logout có thể xóa key/row và các index liên quan. Khi số người dùng đồng thời tăng, số thao tác này cũng tăng.
+A session store differs from a rarely changing lookup table. Every authenticated request can read the session; requests modifying attributes can rewrite the session; access activity can update access timestamps/TTLs; expired sessions or logouts can delete keys/rows and related indexes. As concurrent users increase, these operations scale with them.
 
-Một tác vụ giám sát quét tất cả session mỗi vài giây có thể:
+A monitoring task scanning every session every few seconds can:
 
-- Cạnh tranh CPU với lệnh đọc/ghi session của request.
-- Tạo lượng I/O hoặc network traffic lớn giữa monitor và datastore.
-- Làm tăng latency p95/p99 dù ứng dụng không có thêm người dùng.
-- Tăng connection pool pressure ở JDBC hoặc số client/command ở Redis.
-- Tạo nhiều kết quả không nhất quán vì session liên tục được thêm, cập nhật và xóa trong lúc quét.
-- Đọc nhầm dữ liệu nhạy cảm nếu truy vấn lấy toàn bộ attributes hoặc Redis hash.
+- Compete for CPU with request-path session reads and writes.
+- Generate heavy I/O or network traffic between monitor and datastore.
+- Raise p95/p99 latency even when no new users arrived.
+- Increase JDBC connection pool pressure or Redis client/command load.
+- Produce inconsistent results as sessions are continually added, updated, and deleted mid-scan.
+- Accidentally read sensitive data if queries fetch all attributes or Redis hashes.
 
-Đặc biệt, một dashboard cần “số session hiện tại” không nên mặc định triển khai bằng cách liệt kê mọi session ID. Hãy tìm metric tổng hợp, ước lượng từ thống kê datastore hoặc đếm theo luồng sự kiện ứng dụng nếu yêu cầu chính xác và semantics đã được xác định.
+In particular, a dashboard showing "current sessions" should not default to enumerating every session ID. Look for aggregated metrics, estimates from datastore statistics, or counts from application event streams where accuracy requirements and semantics are well-defined.
 
-## 2. Xác định câu hỏi trước khi chọn cách quan sát
+## 2. Identify the question before choosing an observation method
 
-Không phải mọi câu hỏi vận hành đều cần cùng một loại truy vấn:
+Not every operational question requires the same query type:
 
-| Câu hỏi | Dữ liệu nên quan sát | Cách ít gây tải |
+| Question | Data to observe | Low-overhead method |
 |---|---|---|
-| Redis/database có khỏe không? | Availability, connection, CPU, memory, replication, storage | Metrics native của datastore và health check nhẹ |
-| Session store đang tăng nhanh không? | Số key/row ước lượng, creation/deletion rate, memory/table growth | Metrics tổng hợp theo thời gian, không quét từng session |
-| TTL có được thiết lập không? | Số key có expiration, average TTL, expired count, expiry index | Redis `INFO`/metrics hoặc database statistics và truy vấn giới hạn |
-| Session read/save chậm không? | Latency, command/query duration, pool wait, error rate | Application metrics, Redis commandstats/slowlog, DB query statistics |
-| Có nhiều session hết hạn chưa được dọn không? | Expired/cleanup backlog, số row/key quá hạn mẫu | Index trên expiration và batch query có giới hạn |
-| Một user có quá nhiều phiên không? | Principal index hoặc truy vấn theo principal có giới hạn | Truy vấn theo index đã hỗ trợ, chỉ khi có yêu cầu nghiệp vụ |
-| Session cụ thể vì sao lỗi? | Một ID đã được xác định, metadata tối thiểu | Tra cứu một key/row có điều kiện chính xác, không dump payload |
+| Is Redis/the database healthy? | Availability, connections, CPU, memory, replication, storage | Native datastore metrics and lightweight health checks |
+| Is the session store growing fast? | Estimated keys/rows, creation/deletion rates, memory/table growth | Aggregated time-series metrics, without scanning individual sessions |
+| Are TTLs being set? | Keys with expiration, average TTL, expired count, expiry index | Redis `INFO`/metrics or database statistics and bounded queries |
+| Are session reads/saves slow? | Latency, command/query duration, pool waits, error rates | Application metrics, Redis commandstats/slowlog, DB query statistics |
+| Are many expired sessions uncleaned? | Expired/cleanup backlog, sample count of overdue rows/keys | Index on expiration and bounded batch queries |
+| Does one user have too many sessions? | Principal index or bounded principal lookup | Supported index query, only when required by business workflows |
+| Why did a specific session fail? | One identified ID, minimal metadata | Targeted single key/row lookup with exact filter, no payload dump |
 
-Một nguyên tắc thực tế: metrics trả lời xu hướng; tracing/logs giúp định vị request; truy vấn giới hạn hỗ trợ điều tra; full scan chỉ dành cho tác vụ bảo trì có kế hoạch và ngân sách riêng.
+A practical rule: metrics answer trends; tracing/logs pinpoint requests; bounded queries aid investigations; full scans belong only to planned maintenance tasks with dedicated budgets.
 
-## 3. Các lớp quan sát nên kết hợp
+## 3. Layers of observability to combine
 
 ```mermaid
 flowchart TD
@@ -51,18 +51,18 @@ flowchart TD
     G --> D
 ```
 
-Nên quan sát ít nhất bốn lớp:
+Observe at least four layers:
 
-1. **Ứng dụng:** số request cần session, số lần tạo/đọc/lưu/xóa, latency repository, lỗi timeout/serialization và số lần session không tìm thấy.
-2. **Redis hoặc database:** CPU, memory, connections, command/query latency, replication, eviction, I/O và tình trạng storage.
-3. **Spring Session:** namespace/schema, TTL, expiration behavior, repository errors và event processing nếu ứng dụng sử dụng session lifecycle events.
-4. **Hệ thống triển khai:** số application instances, deployment version, network latency, pool saturation và thay đổi cấu hình.
+1. **Application:** requests needing sessions, create/read/save/delete counts, repository latency, timeout/serialization errors, and session-not-found counts.
+2. **Redis or database:** CPU, memory, connections, command/query latency, replication, evictions, I/O, and storage health.
+3. **Spring Session:** namespace/schema, TTL, expiration behavior, repository errors, and event processing if the application uses session lifecycle events.
+4. **Deployment platform:** application instance count, deployment version, network latency, pool saturation, and configuration changes.
 
-Metrics nên có nhãn có cardinality thấp như application, environment, repository type, operation và outcome. Không dùng session ID, user ID, cookie value hoặc principal làm metric label vì số lượng giá trị có thể tăng theo người dùng và làm hệ thống metrics quá tải.
+Metrics should carry low-cardinality labels such as application, environment, repository type, operation, and outcome. Never use session ID, user ID, cookie value, or principal as metric labels because value counts grow with users and can overload the metrics backend.
 
-## 4. Quan sát Redis bằng metrics tổng hợp
+## 4. Observing Redis with aggregated metrics
 
-Redis cung cấp lệnh `INFO` để lấy thống kê theo nhóm. Đây thường là điểm bắt đầu tốt hơn việc liệt kê key:
+Redis provides the `INFO` command to retrieve grouped statistics. This is usually a better starting point than listing keys:
 
 ```text
 INFO server
@@ -74,88 +74,88 @@ INFO commandstats
 INFO replication
 ```
 
-Các nhóm hữu ích:
+Useful sections:
 
-| Nhóm | Thông tin có thể dùng | Câu hỏi vận hành |
+| Section | Usable information | Operational question |
 |---|---|---|
-| `server` | Version, uptime, role liên quan | Redis vừa restart hay thay version? |
-| `clients` | Connected clients, blocked clients | Connection có tăng bất thường hoặc client bị block không? |
-| `memory` | Used memory, peak, fragmentation, eviction-related fields | Session store có gần giới hạn memory không? |
-| `stats` | Total commands, keyspace hits/misses, expired/evicted keys | Cache/session workload thay đổi ra sao? |
-| `keyspace` | Số key, số key có expiration và average TTL theo DB | Keyspace có tăng hoặc TTL coverage thay đổi không? |
-| `commandstats` | Số lần gọi và thời gian CPU theo command | Lệnh nào chiếm nhiều thời gian Redis? |
-| `replication` | Role, replica link, replication offset/lag liên quan | Replica có theo kịp primary không? |
+| `server` | Version, uptime, relevant role | Did Redis recently restart or change version? |
+| `clients` | Connected clients, blocked clients | Are connections spiking abnormally or clients blocking? |
+| `memory` | Used memory, peak, fragmentation, eviction-related fields | Is the session store nearing memory limits? |
+| `stats` | Total commands, keyspace hits/misses, expired/evicted keys | How is the cache/session workload shifting? |
+| `keyspace` | Key count, keys with expiration, and average TTL per DB | Is the keyspace growing or TTL coverage changing? |
+| `commandstats` | Call counts and CPU time per command | Which commands consume the most Redis time? |
+| `replication` | Role, replica link, relevant replication offset/lag | Are replicas keeping up with the primary? |
 
-Các field cụ thể thay đổi theo Redis version và dịch vụ managed. Thu thập theo interval hợp lý, lưu delta/counter rate thay vì chỉ nhìn một giá trị tuyệt đối. Ví dụ `expired_keys` là bộ đếm tích lũy; tốc độ tăng trong một khoảng thời gian hữu ích hơn một con số tổng kể từ lúc server khởi động.
+Specific fields vary by Redis version and managed service. Collect at sensible intervals and track deltas/counter rates rather than looking only at raw cumulative totals. For instance, `expired_keys` is a cumulative counter; its rate of increase over a window is far more useful than a lifetime sum since server startup.
 
-### 4.1. `INFO keyspace` không phải số session chính xác
+### 4.1. `INFO keyspace` is not an exact session count
 
-`INFO keyspace` có thể cho biết số key trong từng logical database và số key có expiration. Nhưng Redis database có thể chứa nhiều loại key khác nhau: session, index, cache hoặc dữ liệu ứng dụng khác. Nếu namespace của Spring Session dùng prefix, tổng key count không tự tách được riêng session records.
+`INFO keyspace` can report key counts per logical database and keys with expirations. However, a Redis database may contain many key types: sessions, indexes, caches, or other application data. Even if Spring Session uses a namespace prefix, total key counts do not automatically isolate session records.
 
-Trong Redis Cluster, phải hiểu số liệu theo từng node/shard. `INFO` từ một node không phải snapshot toàn cluster. Không cộng primary và replica với nhau như thể chúng là hai bản dữ liệu độc lập; replica chứa bản sao của shard. Dùng metrics từ dịch vụ quản lý hoặc thu thập theo primary/shard để tránh đếm trùng.
+In Redis Cluster, interpret metrics per node/shard. `INFO` from one node is not a cluster-wide snapshot. Do not sum primaries and replicas as if they were independent datasets; replicas hold copies of shards. Use managed-service metrics or collect per primary/shard to avoid double-counting.
 
-### 4.2. `DBSIZE` hữu ích nhưng không đếm riêng Spring Session
+### 4.2. `DBSIZE` is useful but does not count Spring Session exclusively
 
-`DBSIZE` trả số key trong database Redis mà node đang phục vụ. Đây là phép đo tổng hợp nhanh cho một database, nhưng:
+`DBSIZE` returns the key count in the Redis database served by that node. It is a fast aggregate gauge for a database, though:
 
-- Nó không lọc theo `redisNamespace` của Spring Session.
-- Nó có thể bao gồm cache và key của ứng dụng khác.
-- Trong Cluster, kết quả phải được diễn giải theo node và topology.
-- Nó không cho biết mỗi key có kích thước bao nhiêu hoặc session nào còn hợp lệ theo logic ứng dụng.
+- It does not filter by Spring Session's `redisNamespace`.
+- It may include caches and keys from other applications.
+- In Cluster mode, results must be interpreted per node and topology.
+- It does not reveal per-key sizes or which sessions remain valid under application logic.
 
-Dùng `DBSIZE` như tín hiệu xu hướng tổng keyspace nếu database được dành riêng cho session. Nếu Redis dùng chung cho nhiều ứng dụng, ghi rõ metric là tổng key của DB, không gắn nhãn sai thành “số Spring Session”.
+Use `DBSIZE` as a total-keyspace trend signal if the database is dedicated to sessions. If Redis is shared across applications, label the metric accurately as total DB keys rather than mislabeling it as "Spring Session count."
 
-## 5. Không dùng `KEYS` trong giám sát định kỳ
+## 5. Never use `KEYS` in periodic monitoring
 
-Lệnh `KEYS pattern` tìm tất cả key phù hợp và có độ phức tạp phụ thuộc tổng số key trong database. Trên keyspace lớn, lệnh có thể giữ Redis bận trong thời gian đáng kể và làm các request khác chậm lại. Vì Redis xử lý command trên event loop của server, một lệnh nặng có thể ảnh hưởng nhiều client cùng lúc.
+The `KEYS pattern` command scans for all matching keys and has complexity proportional to the total keys in the database. On a large keyspace, it can stall Redis noticeably and slow down all other requests. Because Redis executes commands on its server event loop, one heavy command impacts many clients at once.
 
-Ví dụ không nên dùng trong production monitoring:
+Example to avoid in production monitoring:
 
 ```text
 KEYS spring:session:*
 ```
 
-Không đặt lệnh này trong health check, scheduled job, dashboard refresh hoặc actuator endpoint. Nếu cần điều tra một key đã biết, truy vấn chính xác key đó. Nếu cần duyệt keyspace, dùng `SCAN` theo lô và theo ngân sách, hiểu rõ giới hạn của nó.
+Never place this command in health checks, scheduled jobs, dashboard refreshes, or actuator endpoints. To inspect a known key, query that exact key. If you must traverse the keyspace, use bounded batched `SCAN` within a strict budget and understand its limitations.
 
-## 6. Dùng `SCAN` có kiểm soát
+## 6. Using `SCAN` in a controlled manner
 
-`SCAN` trả về cursor để duyệt keyspace theo nhiều bước. Ví dụ:
+`SCAN` returns a cursor to iterate the keyspace incrementally. Example:
 
 ```text
 SCAN 0 MATCH portal:session:* COUNT 200
 ```
 
-Kết quả gồm cursor tiếp theo và một nhóm key. Tiếp tục gọi với cursor mới cho tới khi cursor trả về `0` nếu muốn hoàn tất một vòng duyệt.
+The response contains the next cursor and a batch of keys. Keep calling with the updated cursor until cursor returns `0` if completing a full pass.
 
-Các đặc tính cần nhớ:
+Characteristics to remember:
 
-- `COUNT` là gợi ý số phần tử Redis cố gắng trả về, không phải giới hạn cứng.
-- Một lần gọi có thể trả ít hơn, nhiều hơn hoặc không có key dù cursor chưa về `0`.
-- Một vòng `SCAN` đầy đủ vẫn có tổng chi phí phụ thuộc kích thước keyspace.
-- Key có thể được thêm/xóa trong lúc quét; kết quả có thể chứa trùng lặp và không phải snapshot nhất quán.
-- `MATCH` lọc kết quả theo pattern nhưng không biến toàn bộ scan thành phép tìm kiếm có index.
-- Client phải xử lý cursor đúng và loại trùng nếu cần thống kê gần đúng.
+- `COUNT` is a hint for how many elements Redis aims to scan per step, not a hard limit.
+- A single call can return fewer, more, or zero keys even before the cursor returns to `0`.
+- A full `SCAN` pass still incurs total cost proportional to keyspace size.
+- Keys can be added/deleted during iteration; results may contain duplicates and are not a consistent snapshot.
+- `MATCH` filters output by pattern but does not turn a scan into an indexed lookup.
+- Clients must track cursors properly and deduplicate if estimating counts.
 
-`SCAN` ít gây chặn hơn `KEYS`, nhưng không miễn phí. Không chạy vòng scan liên tục ở tần suất cao chỉ để cập nhật số đếm dashboard.
+`SCAN` is less blocking than `KEYS`, yet not free. Never run continuous scan loops at high frequency just to update dashboard counters.
 
-### 6.1. Chọn COUNT và chu kỳ theo ngân sách
+### 6.1. Choosing COUNT and cadence within a budget
 
-COUNT nhỏ làm mỗi batch nhẹ hơn nhưng có thể cần nhiều lượt gọi hơn; COUNT lớn giảm số vòng round-trip nhưng mỗi lượt có thể trả nhiều dữ liệu hơn. Hãy bắt đầu với batch nhỏ, đo thời gian, bytes nhận về, CPU và ảnh hưởng tới latency request rồi mới điều chỉnh.
+A smaller `COUNT` makes each batch lighter at the cost of more round trips; a larger `COUNT` cuts round trips while returning larger batches per step. Start with small batches, measure duration, received bytes, CPU, and impact on request latency before tuning.
 
-Một tác vụ inventory nên có:
+An inventory job should have:
 
-- Tần suất thấp, chạy theo lịch bảo trì hoặc theo nhu cầu điều tra.
-- Giới hạn thời gian tối đa cho mỗi lần chạy.
-- Giới hạn số key/bytes được xử lý trong một lượt nếu không cần scan toàn bộ.
-- Khoảng nghỉ giữa các batch để nhường tài nguyên cho traffic chính.
-- Cancellation/timeout và metric cho scan duration, scanned keys, returned keys.
-- Tránh chạy đồng thời nhiều bản job từ các application instances.
+- Low frequency, running during maintenance windows or on-demand for investigations.
+- A hard maximum runtime cap per execution.
+- A cap on keys/bytes processed per run when a full scan is not required.
+- Pauses between batches to yield resources to primary traffic.
+- Cancellation/timeouts and metrics for scan duration, scanned keys, and returned keys.
+- Protection against multiple application instances running the job simultaneously.
 
-Nếu mục tiêu chỉ là lấy mẫu, dừng sau số batch hoặc số key đã định trước. Đừng gọi đó là tổng số session; hãy đặt tên là sample hoặc estimate.
+If the goal is merely sampling, stop after a fixed number of batches or keys. Do not label that a total session count; name it a sample or estimate.
 
-### 6.2. Ví dụ vòng scan có giới hạn
+### 6.2. Example bounded scan loop
 
-Pseudocode sau minh họa một tác vụ điều tra chạy theo lô, không phải code production hoàn chỉnh:
+The following pseudocode illustrates a batched investigative task, not complete production code:
 
 ```java
 long cursor = 0L;
@@ -170,25 +170,25 @@ while (cursor != 0L || batches == 0) {
     batches++;
 
     if (batches >= maxBatches) {
-        break; // Kết quả là sample, không phải full inventory.
+        break; // Result is a sample, not a full inventory.
     }
     pauseBriefly();
 }
 ```
 
-API thực tế phụ thuộc Redis client (Lettuce/Jedis) và kiểu cursor. Khi cursor được biểu diễn dưới dạng chuỗi hoặc object, không ép kiểu thành `long` như pseudocode. Không dùng vòng lặp này trong request thread; chạy ở worker/background task có giới hạn tài nguyên và tránh chặn event loop.
+Exact APIs depend on the Redis client (Lettuce/Jedis) and cursor representation. When cursors are represented as strings or objects, do not cast them to `long` like the pseudocode. Never run this loop on a request thread; run it in a resource-bounded background worker and avoid blocking event loops.
 
-### 6.3. Redis Cluster cần scan theo từng primary
+### 6.3. Redis Cluster requires scanning per primary
 
-Trong Redis Cluster, `SCAN` trên một node chỉ duyệt keyspace mà node đó quản lý. Nếu cần inventory toàn cluster, phải dùng cluster-aware client hoặc chạy scan trên từng primary theo topology hiện tại. Không scan cả primary lẫn replica rồi cộng kết quả vì replica là bản sao dữ liệu của primary. Trong lúc resharding/failover, topology có thể đổi; kết quả inventory chỉ là quan sát best-effort.
+In Redis Cluster, `SCAN` on one node iterates only the keyspace managed by that node. For a cluster-wide inventory, use a cluster-aware client or scan each primary according to current topology. Never scan both primaries and replicas and add the counts, because replicas mirror primaries. During resharding or failover, topology can shift; inventory results are best-effort observations.
 
-Với Sentinel, hãy biết client đang truy cập primary nào. Sentinel giúp tìm primary hiện tại; nó không làm `SCAN` tự động trở thành phép duyệt toàn bộ cluster hay toàn bộ replica set.
+With Sentinel, know which primary the client targets. Sentinel locates the current primary; it does not turn `SCAN` into a whole-cluster or whole-replica-set scan automatically.
 
-## 7. Chỉ kiểm tra metadata, không đọc payload session
+## 7. Inspect metadata only; never read session payloads
 
-Spring Session Redis có thể lưu session data và attributes dưới dạng các key/field tùy repository và version. Cấu trúc nội bộ không phải API nghiệp vụ ổn định. Tránh viết monitor phụ thuộc trực tiếp vào tên key, encoding hoặc layout nội bộ nếu không có cam kết tương thích.
+Spring Session Redis may store session data and attributes in keys/fields depending on repository and version. Internal layouts are not stable business APIs. Avoid writing monitors tightly coupled to internal key names, encodings, or layouts without compatibility guarantees.
 
-Khi cần điều tra một key đã xác định, ưu tiên metadata tối thiểu:
+When investigating a known key, stick to minimal metadata:
 
 ```text
 TYPE portal:session:<known-id>
@@ -197,13 +197,13 @@ PTTL portal:session:<known-id>
 MEMORY USAGE portal:session:<known-id>
 ```
 
-Các lệnh trên chỉ là ví dụ nếu biết chính xác key format và kiểu key của repository. Không áp dụng hàng loạt lên mọi key trong một vòng scan. `MEMORY USAGE` có chi phí phụ thuộc cấu trúc key; chỉ lấy mẫu số lượng nhỏ.
+These commands are examples only when you know the exact key format and type for your repository. Do not run them in bulk across every key during a scan. `MEMORY USAGE` has a cost proportional to key structure; sample only small counts.
 
-Tránh `GET`/`HGETALL` hoặc dump toàn bộ session attributes để quan sát. Payload có thể chứa `SecurityContext`, principal, CSRF state, thông tin cá nhân hoặc dữ liệu nghiệp vụ. Log session ID đầy đủ cũng có thể làm lộ bearer credential. Nếu cần correlation, dùng mã đã hash/ẩn danh và chỉ log metadata cần thiết.
+Avoid `GET`/`HGETALL` or dumping full session attributes for monitoring. Payloads can hold `SecurityContext`, principals, CSRF state, personal data, or business data. Logging full session IDs also leaks bearer credentials. If correlation is needed, use a hashed/anonymized identifier and log only minimal metadata.
 
-## 8. Dùng commandstats, slowlog và latency tools
+## 8. Using commandstats, slowlog, and latency tools
 
-Redis có các công cụ quan sát lệnh và latency:
+Redis provides tools for observing commands and latency:
 
 ```text
 INFO commandstats
@@ -211,52 +211,52 @@ SLOWLOG GET 20
 LATENCY LATEST
 ```
 
-- `INFO commandstats` giúp nhận biết command nào được gọi nhiều hoặc tiêu tốn CPU tổng thể.
-- `SLOWLOG GET 20` lấy một số lượng entry giới hạn trong slow log; đặt `slowlog-log-slower-than` và `slowlog-max-len` theo policy vận hành.
-- `LATENCY LATEST` cho biết event latency được Redis ghi nhận theo cấu hình và version.
+- `INFO commandstats` reveals which commands are called most or consume the most aggregate CPU.
+- `SLOWLOG GET 20` fetches a bounded number of slow-log entries; configure `slowlog-log-slower-than` and `slowlog-max-len` per operational policy.
+- `LATENCY LATEST` reports latency events recorded by Redis per configuration and version.
 
-Không gọi các lệnh điều tra này quá thường xuyên. Slowlog có thể chứa command arguments; kiểm tra chính sách redaction và quyền truy cập trước khi chia sẻ log. Không đưa session ID, token hoặc serialized attributes vào ticket/chat vận hành.
+Do not invoke these diagnostic commands too frequently. Slowlogs can capture command arguments; verify redaction policies and access controls before sharing logs. Never paste session IDs, tokens, or serialized attributes into incident tickets or ops chat.
 
-Khi dùng Redis managed service, một số lệnh có thể bị chặn hoặc trả dữ liệu giới hạn. Ưu tiên metrics và dashboard do provider cung cấp nếu chúng có độ chi tiết phù hợp. Không cố vượt qua command restrictions bằng cách tạo tải scan khác.
+On managed Redis services, some commands may be restricted or return limited details. Prefer provider-supplied metrics and dashboards if they offer sufficient granularity. Do not try to work around command restrictions by inventing extra scan load.
 
-## 9. Quan sát TTL và expiration
+## 9. Observing TTL and expiration
 
-Session TTL giúp datastore tự loại bỏ session sau thời gian không hoạt động theo policy. Với Redis, có thể theo dõi:
+Session TTL lets the datastore evict sessions automatically after policy-defined inactivity. In Redis, monitor:
 
-- Số key có expiration trong `INFO keyspace`.
-- `avg_ttl` nếu Redis version cung cấp cho database đó.
-- Delta của `expired_keys` theo thời gian.
-- `evicted_keys` để phân biệt hết hạn tự nhiên với eviction do thiếu memory.
-- Application events/metrics về session expired/deleted nếu ứng dụng đã instrument.
+- Keys with expiration in `INFO keyspace`.
+- `avg_ttl` if your Redis version reports it for that database.
+- Delta of `expired_keys` over time.
+- `evicted_keys` to distinguish natural expiration from memory-pressure eviction.
+- Application events/metrics for session expired/deleted if instrumented.
 
-Không coi `expired_keys` là số phiên người dùng đã logout. Nó là counter key hết hạn ở Redis và có thể gồm key khác ngoài session. Một session có thể gồm nhiều key/index; do đó số key hết hạn không nhất thiết bằng số session hết hạn.
+Never equate `expired_keys` with user logouts. It is a Redis key-expiration counter and may include non-session keys. One session can also involve multiple keys/indexes; thus expired key counts do not necessarily equal expired session counts.
 
-Keyspace notifications có thể hỗ trợ xử lý `SessionExpiredEvent`/`SessionDeletedEvent` tùy cấu hình và repository. Nhưng Pub/Sub notification có thể bị bỏ lỡ khi listener ngắt kết nối; không dùng event count làm nguồn duy nhất để tính số session đang hoạt động hoặc thu hồi quyền. Hãy kết hợp TTL, repository state và metrics ứng dụng.
+Keyspace notifications can drive `SessionExpiredEvent`/`SessionDeletedEvent` depending on configuration and repository. However, Pub/Sub notifications can be missed if listeners disconnect; never use event counts as the sole authority for active session counts or access revocation. Combine TTLs, repository state, and application metrics.
 
-### 9.1. Phân biệt expiration với eviction
+### 9.1. Distinguishing expiration from eviction
 
-`expired_keys` tăng khi key hết hạn theo TTL; `evicted_keys` tăng khi Redis loại key do policy eviction để giải phóng memory. Nếu `evicted_keys` tăng trong session store, người dùng có thể mất session trước idle timeout. Đây là tín hiệu capacity/policy cần điều tra.
+`expired_keys` increments when keys expire by TTL; `evicted_keys` increments when Redis drops keys under its eviction policy to free memory. If `evicted_keys` rises in a session store, users may lose sessions before their idle timeout. That is a capacity/policy incident requiring investigation.
 
-Dashboard nên thể hiện hai counter riêng. Đừng gộp chúng thành “session đã hết hạn”, vì eviction là sự cố memory/policy, còn expiration là lifecycle dự kiến.
+Dashboards should plot both counters separately. Do not merge them under "expired sessions," because eviction is a memory/policy incident whereas expiration is expected lifecycle behavior.
 
-## 10. Quan sát JDBC mà không đọc toàn bộ bảng
+## 10. Observing JDBC without reading entire tables
 
-Spring Session JDBC thường dùng bảng session metadata và bảng attributes, ví dụ `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`. Schema cụ thể phụ thuộc database dialect và phiên bản Spring Session. Bảng metadata thường chứa primary ID, session ID, thời điểm tạo/truy cập, max inactive interval, expiry time và có thể principal name. Bảng attributes lưu payload serialize.
+Spring Session JDBC typically uses a session metadata table and an attributes table, such as `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`. Exact schemas depend on database dialect and Spring Session version. The metadata table usually contains primary ID, session ID, creation/access timestamps, max inactive interval, expiry time, and optionally principal name. The attributes table holds serialized payloads.
 
-Để quan sát, bắt đầu từ database-native statistics thay vì chạy `SELECT *`:
+To observe, start with database-native statistics rather than running `SELECT *`:
 
-- Số row ước lượng và kích thước bảng/index.
-- Số lần sequential scan/index scan.
-- Buffer/cache hit, physical reads và I/O waits.
-- Lock waits, deadlocks và transaction duration.
-- Slow query count và latency theo statement fingerprint.
-- Connection pool active/idle/pending và acquire time.
+- Estimated row counts and table/index sizes.
+- Sequential scan vs. index scan counts.
+- Buffer/cache hits, physical reads, and I/O waits.
+- Lock waits, deadlocks, and transaction durations.
+- Slow query counts and latencies by statement fingerprint.
+- Connection pool active/idle/pending counts and acquire times.
 
-PostgreSQL có các view thống kê như `pg_stat_user_tables`, `pg_stat_user_indexes` và `pg_statio_user_tables`. MySQL có `information_schema.tables` (row estimate với InnoDB có thể không chính xác) và Performance Schema summaries. Các hệ quản trị khác có catalog tương ứng. Dùng số liệu ước lượng cho dashboard xu hướng, không tuyên bố đó là số session chính xác.
+PostgreSQL exposes statistics views like `pg_stat_user_tables`, `pg_stat_user_indexes`, and `pg_statio_user_tables`. MySQL exposes `information_schema.tables` (InnoDB row estimates are approximate) and Performance Schema summaries. Other engines have equivalent catalogs. Use estimates for trend dashboards without claiming them as exact session counts.
 
-### 10.1. Thống kê bảng ước lượng
+### 10.1. Estimated table statistics
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 SELECT
@@ -269,25 +269,25 @@ FROM pg_stat_user_tables
 WHERE relname IN ('spring_session', 'spring_session_attributes');
 ```
 
-`n_live_tup` và `n_dead_tup` là ước lượng từ thống kê, không phải kết quả đếm chính xác từng row. Tên bảng có thể được lưu lowercase tùy cách tạo schema. View thống kê có thể được cập nhật theo chu kỳ và reset theo cấu hình/hoạt động database. Đây là cách quan sát xu hướng mà không phải đọc payload session.
+`n_live_tup` and `n_dead_tup` are statistical estimates, not exact row-by-row counts. Table names may be stored in lowercase depending on how the schema was created. Statistics views update periodically and can be reset per database configuration/maintenance. This lets you observe trends without reading session payloads.
 
-### 10.2. Không chạy COUNT(*) dày đặc trên bảng lớn
+### 10.2. Avoid frequent `COUNT(*)` on large tables
 
-`SELECT COUNT(*) FROM SPRING_SESSION` có thể cần đọc một lượng lớn index entries hoặc rows tùy database, isolation và plan. Nếu bảng lớn và monitor chạy liên tục, chính truy vấn count có thể gây I/O đáng kể.
+`SELECT COUNT(*) FROM SPRING_SESSION` may scan many index entries or table rows depending on engine, isolation level, and query plan. If the table is large and monitoring runs continuously, the count query itself can generate substantial I/O.
 
-Nếu cần con số chính xác cho một báo cáo định kỳ, hãy:
+If an exact figure is required for a periodic report:
 
-- Chạy ngoài giờ cao điểm hoặc với interval dài.
-- Đo execution time và logical/physical reads.
-- Dùng transaction isolation phù hợp và giới hạn thời gian.
-- Không chạy đồng thời từ mọi application instance.
-- So sánh với statistics estimate để xác định có thực sự cần exact count không.
+- Run off-peak or at long intervals.
+- Measure execution time and logical/physical reads.
+- Use appropriate transaction isolation and execution timeouts.
+- Never run concurrently from every application instance.
+- Compare against catalog estimates to confirm whether an exact count is truly necessary.
 
-Dashboard realtime thường chỉ cần xu hướng; số row ước lượng hoặc application counters có thể phù hợp hơn full count mỗi vài giây.
+Real-time dashboards usually only need trends; estimated row counts or application counters fit better than full counts every few seconds.
 
-## 11. Truy vấn JDBC có giới hạn và dùng index
+## 11. Bounded and indexed JDBC queries
 
-Khi điều tra session hết hạn, có thể cần tìm một lượng nhỏ row quá hạn. Nếu schema có index trên `EXPIRY_TIME`, một truy vấn có điều kiện và giới hạn số dòng có thể giảm công việc:
+When investigating expired sessions, you may need to inspect a small sample of overdue rows. If the schema indexes `EXPIRY_TIME`, a filtered query with a row limit minimizes work:
 
 ```sql
 SELECT PRIMARY_ID, EXPIRY_TIME
@@ -297,9 +297,9 @@ ORDER BY EXPIRY_TIME
 FETCH FIRST 100 ROWS ONLY;
 ```
 
-Cú pháp giới hạn dòng khác nhau giữa PostgreSQL, MySQL, Oracle và các database khác (`LIMIT`, `FETCH FIRST`, `TOP`). Ví dụ giả định cột và index tương ứng tồn tại trong schema đang dùng. Chỉ chọn metadata cần thiết; không join sang bảng attributes nếu không cần.
+Row-limiting syntax varies across PostgreSQL, MySQL, Oracle, and other databases (`LIMIT`, `FETCH FIRST`, `TOP`). The example assumes the corresponding columns and index exist in your schema. Select only essential metadata; never join to the attributes table unnecessarily.
 
-Để phân trang inventory, có thể dùng keyset pagination theo primary key thay cho `OFFSET` lớn:
+To paginate an inventory, use keyset pagination on the primary key rather than large `OFFSET` clauses:
 
 ```sql
 SELECT PRIMARY_ID, EXPIRY_TIME
@@ -309,63 +309,63 @@ ORDER BY PRIMARY_ID
 FETCH FIRST 100 ROWS ONLY;
 ```
 
-Keyset pagination tránh phải bỏ qua hàng nghìn/hàng triệu row như `OFFSET` lớn. Tuy nhiên, một vòng duyệt hết bảng vẫn có tổng chi phí O(N), và dữ liệu có thể thay đổi trong khi duyệt. Nếu không cần audit đầy đủ, chỉ lấy mẫu hoặc dừng sau một ngân sách xác định.
+Keyset pagination avoids skipping thousands or millions of rows as large `OFFSET` does. Even so, a full table traversal still has O(N) total cost while data mutates underneath. Unless a full audit is required, sample or stop once a fixed budget is reached.
 
-### 11.1. Kiểm tra index trước khi chạy truy vấn
+### 11.1. Check indexes before running queries
 
-Schema Spring Session chuẩn thường có index phục vụ lookup theo session ID và expiration cleanup; có thể có index principal tùy schema/repository. Không giả định index giống nhau trên mọi database/version. Xem DDL thực tế được triển khai và query plan trước khi thiết kế monitor.
+Standard Spring Session schemas normally include indexes for session ID lookup and expiration cleanup; a principal index may exist depending on schema/repository. Never assume indexes are identical across all databases/versions. Inspect deployed DDL and query plans before designing monitors.
 
-Dùng `EXPLAIN`/plan viewer để xác minh database có dùng index phù hợp. `EXPLAIN ANALYZE` thực thi câu lệnh trên nhiều database; không chạy tùy tiện với query scan lớn trong production. Trước khi thêm index mới, đo write amplification, storage và lock/build cost vì Spring Session có thể ghi session thường xuyên.
+Use `EXPLAIN`/plan viewers to confirm the database uses the intended index. Note that `EXPLAIN ANALYZE` actually executes the statement on many engines; do not run it carelessly on heavy scan queries in production. Before adding any new index, measure write amplification, storage, and lock/build costs because Spring Session writes sessions frequently.
 
-### 11.2. Truy vấn theo principal phải có giới hạn
+### 11.2. Principal queries must be bounded
 
-Nếu ứng dụng dùng indexed repository để tìm session theo principal, truy vấn theo principal có thể hữu ích cho điều tra một tài khoản cụ thể hoặc chức năng quản trị. Tuy nhiên, không chạy một truy vấn riêng cho từng user để dựng dashboard tổng hợp. Hãy dùng index đúng mục đích, giới hạn kết quả, phân trang và yêu cầu quyền quản trị.
+If the application uses an indexed repository to look up sessions by principal, principal queries help investigate a specific account or support admin workflows. However, never run one query per user to build an aggregate dashboard. Use the index for its intended purpose, cap results, paginate, and enforce admin authorization.
 
-Không xuất principal name, email hoặc session ID vào metric labels. Trong log điều tra, giảm thiểu và ẩn danh dữ liệu định danh.
+Never export principal names, emails, or session IDs into metric labels. In investigative logs, minimize and anonymize identifying data.
 
-## 12. Quan sát slow query và connection pool JDBC
+## 12. Observing slow queries and JDBC connection pools
 
-Session save/find/delete là một phần tải database. Theo dõi:
+Session save/find/delete operations form part of database load. Monitor:
 
-- Query latency p50/p95/p99 theo statement fingerprint.
-- Số lần execute và lỗi theo câu lệnh repository.
-- Connection pool active, idle, pending và acquire timeout.
-- Transaction duration, lock wait và deadlock.
-- Database CPU, buffer reads, disk I/O và replication lag nếu có.
-- Kích thước `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES` theo thời gian.
+- Query latency p50/p95/p99 by statement fingerprint.
+- Execution and error counts per repository statement.
+- Connection pool active, idle, pending, and acquire timeouts.
+- Transaction durations, lock waits, and deadlocks.
+- Database CPU, buffer reads, disk I/O, and replication lag if applicable.
+- Sizes of `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES` over time.
 
-Nếu dùng HikariCP, metrics pool có thể cho biết số connection đang dùng và số thread chờ. Không tăng pool size ngay khi thấy pending connections; trước tiên kiểm tra query latency, database capacity và transaction bị giữ lâu. Pool lớn hơn có thể làm database quá tải nhanh hơn.
+With HikariCP, pool metrics show connections in use and waiting threads. Do not immediately raise pool size upon seeing pending connections; first inspect query latency, database capacity, and long-held transactions. A larger pool can overload the database faster.
 
-Slow query log hoặc Performance Schema cần được cấu hình với threshold và retention phù hợp. Không bật log mọi statement kèm parameter nếu parameter có session ID hoặc payload. Dùng statement fingerprint và bind-value redaction.
+Slow query logs or Performance Schema should be configured with sensible thresholds and retention. Never log all statements with bind parameters when parameters contain session IDs or payloads. Use statement fingerprints and bind-value redaction.
 
-## 13. Không đọc bảng attributes để làm dashboard
+## 13. Never read the attributes table for dashboards
 
-`SPRING_SESSION_ATTRIBUTES` có thể chứa serialized object. Truy vấn `SELECT * FROM SPRING_SESSION_ATTRIBUTES` vừa tốn tài nguyên vừa có thể làm lộ dữ liệu. Dashboard thường chỉ cần metadata:
+`SPRING_SESSION_ATTRIBUTES` can contain serialized objects. Running `SELECT * FROM SPRING_SESSION_ATTRIBUTES` wastes resources and risks exposing data. Dashboards typically need only metadata:
 
-- Số row ước lượng.
+- Estimated row count.
 - Table/index size.
-- Insert/update/delete rate.
-- Query latency và I/O.
-- Lỗi serialization/deserialization từ ứng dụng.
+- Insert/update/delete rates.
+- Query latency and I/O.
+- Application serialization/deserialization errors.
 
-Nếu cần điều tra một session cụ thể, trước tiên xác minh quyền truy cập và session ID qua kênh an toàn; chỉ đọc metadata tối thiểu. Không giải serialize payload trong một job giám sát định kỳ.
+If investigating a specific session, first verify authorization and session ID via secure channels; read only minimal metadata. Never deserialize payloads inside a periodic monitoring job.
 
-## 14. Metrics từ ứng dụng Spring
+## 14. Metrics from the Spring application
 
-Metrics từ datastore cho biết Redis/database đang làm gì, nhưng không luôn trả lời Spring Session request path nào bị lỗi. Ứng dụng nên có số liệu tổng hợp cho:
+Datastore metrics tell you what Redis/the database is doing, but not always which Spring Session request path failed. The application should track aggregate metrics for:
 
-- Số request cần khôi phục session và số request không dùng session.
-- Số lần tạo session mới, lưu, invalidate và session-not-found.
-- Latency cho session lookup/save/delete nếu có thể instrument ở repository boundary.
-- Lỗi kết nối, timeout, serialization và repository operation.
-- Số event expired/deleted nhận được nếu ứng dụng xử lý lifecycle event.
-- Số lần refresh TTL/last-access và kích thước payload ước lượng nếu đo được an toàn.
+- Requests restoring sessions vs. requests not using sessions.
+- New session creations, saves, invalidations, and session-not-found outcomes.
+- Latency of session lookup/save/delete if instrumented at the repository boundary.
+- Connection, timeout, serialization, and repository operation errors.
+- Expired/deleted events received if the application handles lifecycle events.
+- TTL/last-access refresh counts and estimated payload sizes if safely measurable.
 
-Không giả định mọi phiên bản Spring Session tự cung cấp toàn bộ metric này. Có thể dùng Micrometer/Observation ở application boundary, datasource/Redis client instrumentation hoặc wrapper có kiểm soát. Nếu tự instrument repository, tránh thay đổi semantics, tránh double-count khi retry và không ghi session content.
+Do not assume every Spring Session version exposes all of these metrics out of the box. You can use Micrometer/Observation at the application boundary, datasource/Redis client instrumentation, or a controlled wrapper. When instrumenting the repository yourself, avoid altering semantics, avoid double-counting on retries, and never record session contents.
 
-### 14.1. Đặt tên metric và tag an toàn
+### 14.1. Naming metrics and safe tags
 
-Ví dụ các metric khái niệm:
+Conceptual metric examples:
 
 ```text
 spring_session_operation_total{operation="find",outcome="success"}
@@ -374,125 +374,125 @@ spring_session_operation_duration_seconds{operation="save"}
 spring_session_lifecycle_total{event="created"}
 ```
 
-Đây là tên minh họa cho custom instrumentation, không khẳng định là tên metric built-in của mọi Spring Session version. Tag nên giới hạn ở application, environment, repository type, operation và outcome. Không thêm `sessionId`, `principal`, `username`, `cookie` hoặc `attributeName` có cardinality cao/nhạy cảm.
+These are illustrative names for custom instrumentation, not a claim that they are built-in metric names across all Spring Session versions. Restrict tags to application, environment, repository type, operation, and outcome. Never add high-cardinality or sensitive tags like `sessionId`, `principal`, `username`, `cookie`, or `attributeName`.
 
-## 15. Dùng event để theo dõi lifecycle nhưng hiểu giới hạn
+## 15. Using events to track lifecycle while understanding limits
 
-Spring Session có thể phát các application events như session created, expired hoặc deleted tùy repository và event listener configuration. Các event hữu ích để:
+Spring Session can emit application events such as session created, expired, or deleted depending on repository and event listener configuration. Events help:
 
-- Đếm xu hướng tạo/xóa session ở tầng ứng dụng.
-- Cập nhật một số index/cache phụ.
-- Ghi nhận hoạt động logout/expiration theo policy.
-- Phát hiện chênh lệch giữa event rate và traffic.
+- Count application-layer session creation/deletion trends.
+- Update secondary indexes or caches.
+- Record logout/expiration activity per policy.
+- Detect divergence between event rates and traffic.
 
-Nhưng event delivery không mặc nhiên là audit log bền vững. Redis keyspace notification dùng Pub/Sub có thể bị bỏ lỡ khi subscriber ngắt kết nối; JDBC cleanup job có thể xóa row theo batch; listener có thể lỗi hoặc bị chậm. Không dùng event counter như số lượng session chính xác nếu không có cơ chế reconciliation.
+However, event delivery is not automatically a durable audit log. Redis keyspace notifications over Pub/Sub can be missed if subscribers disconnect; JDBC cleanup jobs can delete rows in batches; listeners can fail or lag. Never rely on event counters for exact session counts without a reconciliation mechanism.
 
-Nếu event listener thực hiện side effect, xử lý idempotent vì event có thể được phát lại hoặc xử lý nhiều lần tùy cơ chế. Không gọi truy vấn full scan từ mỗi event. Listener nên thực hiện công việc nhỏ hoặc đẩy một message vào pipeline có giới hạn.
+If event listeners perform side effects, make them idempotent because events may be redelivered or processed more than once depending on the mechanism. Never trigger a full scan from an event. Listeners should do minimal work or push a message onto a bounded pipeline.
 
-## 16. Thiết kế chu kỳ thu thập và ngân sách truy vấn
+## 16. Designing collection cadences and query budgets
 
-Chia công việc theo tần suất và chi phí:
+Partition observability work by frequency and cost:
 
-| Loại quan sát | Ví dụ | Chu kỳ gợi ý để bắt đầu | Ghi chú |
-|---|---|---:|---|
-| Metrics native | Redis INFO, DB pool, CPU, memory | 15–60 giây | Điều chỉnh theo chi phí và SLA; dùng exporter nếu có |
-| Application metrics | Session save latency/error rate | 10–60 giây | Thu thập trong ứng dụng, không quét store |
-| Slow query/slowlog | Top command/query chậm | 1–5 phút hoặc on-demand | Giới hạn số entry và retention |
-| Metadata query có index | Số row quá hạn mẫu | 5–15 phút hoặc theo nhu cầu | Giới hạn row và thời gian |
-| SCAN inventory | Kiểm tra key prefix mẫu | On-demand hoặc lịch thưa | Có timeout, max batches và rate limit |
-| Full audit/reconciliation | Đối soát số lượng hoặc dọn dữ liệu | Cửa sổ bảo trì | Chạy một worker, có kế hoạch rollback/stop |
+| Observation type | Example | Suggested starting cadence | Notes |
+|---|---|---|---|
+| Native metrics | Redis INFO, DB pool, CPU, memory | 15–60 seconds | Tune to cost and SLA; use exporters where available |
+| Application metrics | Session save latency/error rate | 10–60 seconds | Collected in-process, without scanning the store |
+| Slow query/slowlog | Top slow commands/queries | 1–5 minutes or on-demand | Cap entry count and retention |
+| Indexed metadata queries | Sample overdue row counts | 5–15 minutes or as needed | Bound rows and execution time |
+| SCAN inventory | Check sample key prefixes | On-demand or infrequent schedule | Enforce timeout, max batches, and rate limit |
+| Full audit/reconciliation | Count reconciliation or data cleanup | Maintenance windows | Run a single worker with rollback/stop plan |
 
-Các chu kỳ trên chỉ là điểm khởi đầu. Cần đo trên kích thước dữ liệu và tải thực tế. Tạo một ngân sách riêng cho monitor: tối đa bao nhiêu command/query mỗi phút, bao nhiêu bytes đọc, thời gian chạy tối đa, số connection và CPU có thể dùng. Dừng tác vụ khi vượt ngân sách hoặc khi latency hệ thống chính tăng.
+These cadences are only starting points. Measure against real data sizes and load. Define an explicit budget for monitoring: maximum commands/queries per minute, bytes read, max execution time, connections, and CPU allowed. Halt monitoring tasks when budgets are exceeded or primary system latency climbs.
 
-Không chạy scheduled scan từ mọi application instance. Nếu có job điều tra định kỳ, chọn một worker leader hoặc một monitoring service riêng; dùng distributed scheduling/lease nếu cần bảo đảm chỉ một tiến trình chạy.
+Never run scheduled scans from every application instance. If a periodic diagnostic job exists, elect a single leader worker or run a dedicated monitoring service; use distributed scheduling/leases when single-runner execution must be guaranteed.
 
-## 17. Tránh tạo tải đột biến khi monitor phục hồi
+## 17. Avoiding load spikes when monitoring recovers
 
-Nếu monitoring service mất kết nối rồi khởi động lại, nhiều job có thể chạy bù cùng lúc. Điều này gây thundering herd. Nên:
+If a monitoring service loses connectivity and restarts, multiple jobs may catch up simultaneously, causing a thundering herd. Mitigations:
 
-- Dùng jitter cho lịch thu thập.
-- Giới hạn concurrency và queue length.
-- Không chạy bù tất cả chu kỳ bị bỏ lỡ nếu dữ liệu cũ không còn hữu ích.
-- Dùng timeout, cancellation và backoff.
-- Tách monitoring credentials khỏi credentials ứng dụng; chỉ cấp quyền đọc cần thiết.
-- Có circuit breaker hoặc tạm dừng scan khi Redis/database đang quá tải.
+- Add jitter to collection schedules.
+- Cap concurrency and queue lengths.
+- Do not backfill every missed interval when stale points are no longer useful.
+- Use timeouts, cancellation, and backoff.
+- Separate monitoring credentials from application credentials; grant read-only least privilege.
+- Use a circuit breaker or pause scans when Redis/the database is overloaded.
 
-Monitor phải fail-open đối với request nghiệp vụ: nếu dashboard không đọc được metrics, request session không nên chờ monitor hoàn tất. Không để health endpoint thực hiện truy vấn đếm toàn bộ session trước khi báo trạng thái ứng dụng.
+Monitoring must fail open with respect to business requests: if a dashboard cannot read metrics, session requests must never block waiting for monitoring. Never make a health endpoint run a full-table session count before reporting application health.
 
-## 18. Dashboard và cảnh báo nên tập trung vào xu hướng
+## 18. Dashboards and alerts should focus on trends
 
-Một dashboard vận hành session có thể chia thành các nhóm:
+An operational session dashboard can be organized into groups:
 
-**Ứng dụng**
-- Session find/save/delete latency p95/p99.
-- Tỷ lệ lỗi repository và timeout.
-- Số session create/invalidate/expired event theo phút.
-- Số request anonymous/đã xác thực theo endpoint group.
+**Application**
+- Session find/save/delete p95/p99 latency.
+- Repository error and timeout rates.
+- Session create/invalidate/expired events per minute.
+- Anonymous vs. authenticated requests by endpoint group.
 
 **Redis**
-- Used memory và memory headroom.
-- Evicted keys, expired keys rate.
+- Used memory and memory headroom.
+- Evicted keys and expired keys rates.
 - Connected/blocked clients.
-- Command latency, slowlog count và commandstats.
-- Replication health/lag và failover events.
-- Keyspace size/expiration count theo database hoặc shard.
+- Command latency, slowlog count, and commandstats.
+- Replication health/lag and failover events.
+- Keyspace size/expiration counts per database or shard.
 
 **JDBC**
-- Session table/index size và row estimate.
-- Query latency và slow statement count.
+- Session table/index sizes and row estimates.
+- Query latency and slow statement counts.
 - Connection pool active/idle/pending.
-- Lock waits/deadlocks và database I/O.
-- Tốc độ insert/update/delete của session tables.
+- Lock waits/deadlocks and database I/O.
+- Insert/update/delete rates on session tables.
 
-Cảnh báo nên dựa vào baseline và SLO: latency tăng kéo dài, error rate vượt ngưỡng, memory headroom giảm nhanh, eviction xuất hiện, connection pool pending kéo dài hoặc expiry cleanup lag tăng. Không đặt một ngưỡng session count chung cho mọi ứng dụng; payload, TTL và traffic pattern khác nhau.
+Alerts should rely on baselines and SLOs: sustained latency rises, error rates breaching thresholds, shrinking memory headroom, evictions appearing, persistent connection pool pending queues, or growing expiry cleanup lag. Never apply a single universal session-count threshold to all applications; payloads, TTLs, and traffic patterns vary.
 
-## 19. Lỗi thường gặp và cách khắc phục
+## 19. Common pitfalls and fixes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Redis latency tăng mỗi khi dashboard refresh | Dashboard chạy `KEYS` hoặc full `SCAN` | Bỏ full scan khỏi chu kỳ ngắn; dùng INFO metrics và sample có giới hạn |
-| Số session hiển thị cao hơn thực tế | Đếm mọi key trong Redis, gồm index/cache hoặc replica | Phân biệt keyspace với session records; đếm đúng namespace và topology |
-| Scan trả key trùng hoặc số đếm dao động | Keyspace thay đổi trong lúc SCAN | Deduplicate nếu cần sample; không coi scan là snapshot chính xác |
-| `SCAN MATCH` vẫn tốn CPU | MATCH không phải index; full iteration vẫn duyệt keyspace | Giảm tần suất, dừng sớm hoặc dùng metrics khác |
-| `expired_keys` không bằng số session hết hạn | Một session có nhiều key; Redis DB có key khác | Gọi đúng tên metric là key expiration count; dùng app events/metrics bổ sung |
-| JDBC dashboard gây I/O cao | COUNT(*)/SELECT * quét bảng lớn | Dùng catalog statistics, query có index và giới hạn dòng |
-| Query quá hạn vẫn chậm | Thiếu index phù hợp hoặc plan không dùng index | Kiểm tra DDL/EXPLAIN; cân nhắc index sau khi đo write overhead |
-| Session attributes lộ trong log | Slow query/command log chứa payload hoặc parameter | Redact, chỉ ghi statement fingerprint và metadata tối thiểu |
-| Pool JDBC pending tăng | Query chậm, transaction dài hoặc pool quá nhỏ | Kiểm tra DB latency/lock trước khi tăng pool |
-| Metrics bị cardinality explosion | Dùng session ID/user ID làm label | Loại tag định danh; aggregate theo operation/outcome |
-| Event count thấp hơn expiration thực tế | Listener mất kết nối hoặc notification không bền vững | Dùng event như tín hiệu, bổ sung reconciliation và TTL metrics |
-| Monitor làm datastore quá tải sau restart | Nhiều job chạy bù đồng thời | Jitter, single worker, concurrency limit và backoff |
+| Redis latency spikes on every dashboard refresh | Dashboard executes `KEYS` or full `SCAN` | Remove full scans from short intervals; use INFO metrics and bounded sampling |
+| Displayed session count exceeds reality | Counting all Redis keys, including indexes/caches or replicas | Separate keyspace from session records; filter namespace and topology |
+| Scan returns duplicates or fluctuating counts | Keyspace mutates during `SCAN` | Deduplicate for samples; never treat scans as exact snapshots |
+| `SCAN MATCH` still consumes high CPU | `MATCH` is not an index; full iteration still walks the keyspace | Lower cadence, stop early, or use other metrics |
+| `expired_keys` does not equal expired sessions | One session has multiple keys; DB holds other keys | Label metric accurately as key expiration count; pair with app events/metrics |
+| JDBC dashboard drives high I/O | `COUNT(*)`/`SELECT *` scanning large tables | Use catalog statistics, indexed queries, and row limits |
+| Overdue queries remain slow | Missing proper index or plan ignores index | Check DDL/EXPLAIN; weigh write overhead before adding indexes |
+| Session attributes leak into logs | Slow query/command logs include payloads or parameters | Redact, logging only statement fingerprints and minimal metadata |
+| JDBC pool pending count climbs | Slow queries, long transactions, or undersized pool | Inspect DB latency/locks before enlarging the pool |
+| Metrics suffer cardinality explosion | Session ID/user ID used as labels | Remove identifying labels; aggregate by operation/outcome |
+| Event counts fall below actual expirations | Disconnected listeners or non-durable notifications | Treat events as signals; add reconciliation and TTL metrics |
+| Monitor overloads datastore after restart | Multiple catch-up jobs fire simultaneously | Add jitter, single-worker coordination, concurrency caps, and backoff |
 
-## 20. Quy trình điều tra an toàn
+## 20. Safe investigation workflow
 
-Khi có báo cáo session store tăng dung lượng hoặc chậm:
+When alerted that the session store is growing or slowing down:
 
-1. Xem application metrics: session find/save latency, error rate, request rate và số instance.
-2. Kiểm tra Redis/database CPU, memory, connection count, I/O và network latency.
-3. Với Redis, đọc `INFO` theo nhóm cần thiết, so sánh counter delta và kiểm tra replication/eviction.
-4. Với JDBC, xem table/index statistics, query latency, pool metrics và slow statements.
-5. Xác định namespace/schema của Spring Session; không suy số session từ tổng key/row nếu kho dùng chung dữ liệu khác.
-6. Nếu cần inventory, dùng SCAN hoặc truy vấn theo index với batch nhỏ, timeout và giới hạn tổng thời gian.
-7. Chỉ lấy metadata của key/row cần điều tra; không dump attributes hoặc security context.
-8. Đối chiếu application events với datastore statistics, hiểu rằng event delivery có thể không đầy đủ.
-9. Ghi nhận chi phí của chính tác vụ giám sát: duration, bytes, command/query count và ảnh hưởng latency.
-10. Dừng hoặc giảm tần suất quan sát nếu nó làm tăng tải hệ thống chính.
+1. Check application metrics: session find/save latency, error rate, request rate, and instance count.
+2. Check Redis/database CPU, memory, connection counts, I/O, and network latency.
+3. For Redis, read relevant `INFO` sections, compare counter deltas, and check replication/evictions.
+4. For JDBC, inspect table/index statistics, query latency, pool metrics, and slow statements.
+5. Verify Spring Session's namespace/schema; never infer session counts from total keys/rows if other data shares the store.
+6. If an inventory is needed, run `SCAN` or indexed queries with small batches, timeouts, and an overall time budget.
+7. Fetch only metadata for the specific keys/rows under investigation; never dump attributes or security contexts.
+8. Reconcile application events against datastore statistics, keeping in mind event delivery may be incomplete.
+9. Track the monitoring task's own cost: duration, bytes, command/query counts, and latency impact.
+10. Stop or throttle observation if it adds load to the primary system.
 
-## 21. Checklist thiết kế monitoring cho Spring Session
+## 21. Monitoring design checklist for Spring Session
 
-- [ ] Dùng native Redis/database metrics trước khi nghĩ tới full scan.
-- [ ] Phân biệt số Redis keys, số session records và số người dùng đang hoạt động.
-- [ ] Không dùng `KEYS` trong production monitoring.
-- [ ] Nếu dùng `SCAN`, có COUNT hint, timeout, batch limit, pause và deduplication phù hợp.
-- [ ] Với Redis Cluster, scan từng primary theo topology; không cộng cả replica.
-- [ ] Với JDBC, ưu tiên catalog statistics, query có index và giới hạn kết quả.
-- [ ] Không chạy COUNT(*) dày đặc trên bảng lớn.
-- [ ] Không đọc toàn bộ session attributes để dựng dashboard.
-- [ ] Thu thập session operation latency/error ở application boundary.
-- [ ] Không dùng session ID, user ID, cookie hoặc principal làm metric labels.
-- [ ] Tách expiration khỏi eviction và event delivery khỏi số lượng session chính xác.
-- [ ] Giới hạn quyền monitoring và bảo vệ slowlog/query logs.
-- [ ] Chạy job scan từ một worker có lịch, concurrency và ngân sách rõ ràng.
-- [ ] Có cảnh báo khi monitor tiêu tốn quá nhiều CPU, I/O, network hoặc connection.
+- [ ] Use native Redis/database metrics before considering any full scan.
+- [ ] Distinguish Redis key counts, session record counts, and active user counts.
+- [ ] Never use `KEYS` in production monitoring.
+- [ ] When using `SCAN`, enforce appropriate COUNT hints, timeouts, batch limits, pauses, and deduplication.
+- [ ] For Redis Cluster, scan per primary according to topology; never add replicas.
+- [ ] For JDBC, prefer catalog statistics, indexed queries, and bounded results.
+- [ ] Avoid running frequent `COUNT(*)` on large tables.
+- [ ] Never read full session attributes to power dashboards.
+- [ ] Collect session operation latency/errors at the application boundary.
+- [ ] Never use session IDs, user IDs, cookies, or principals as metric labels.
+- [ ] Separate expiration from eviction, and event delivery from exact session counts.
+- [ ] Restrict monitoring privileges and protect slowlog/query logs.
+- [ ] Run scan jobs from a single worker with clear schedule, concurrency, and budget limits.
+- [ ] Alert when monitoring itself consumes excessive CPU, I/O, network, or connections.
 
-Quan sát Spring Session an toàn không đòi hỏi phải đọc mọi session. Redis `INFO`, command statistics, database catalog views, query metrics, connection pool metrics và application instrumentation cung cấp phần lớn tín hiệu cần cho dashboard. `SCAN` và truy vấn JDBC theo index chỉ nên dùng theo lô có giới hạn khi cần điều tra. Không dùng `KEYS`, `SELECT *` hoặc count toàn bảng theo chu kỳ ngắn; không dump session attributes hoặc định danh người dùng vào log/metrics. Khi tách rõ metrics tổng hợp, truy vấn chẩn đoán và full audit, đội vận hành có thể phát hiện xu hướng, TTL bất thường và datastore bottleneck mà không làm tăng tải trên chính kho phiên đang phục vụ ứng dụng.
+Observing Spring Session safely does not require reading every session. Redis `INFO`, command statistics, database catalog views, query metrics, connection pool metrics, and application instrumentation supply most signals needed for dashboards. `SCAN` and indexed JDBC queries should only run in bounded batches when investigating. Avoid `KEYS`, `SELECT *`, or full-table counts on short cadences, and never dump session attributes or user identifiers into logs or metrics. By separating aggregated metrics, diagnostic queries, and full audits, operations teams can spot trends, abnormal TTLs, and datastore bottlenecks without adding load to the session store serving the application.

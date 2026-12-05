@@ -1,117 +1,117 @@
-# Giữ riêng cấu hình, dữ liệu và danh tính giữa các ca kiểm thử
+# Keeping Configuration, Data, and Identity Separate Across Test Cases
 
-> **Chương:** Kiểm thử Reactive  
+> **Chapter:** Reactive Testing  
 > **Module:** `SPRING_SECURITY_HTTP_PROTECTION`  
-> **Mục đích:** Bảo đảm các phép thử HTTP protection trong **Spring Security WebFlux** độc lập về cấu hình, dữ liệu, principal, cookie, session và Reactor Context. Từ đó, test CSRF/CORS/headers/CSP/HSTS, HTTP firewall, login/logout, authorization không cho kết quả ngẫu nhiên do ca trước để lại trạng thái.  
-> **Dòng tham chiếu:** Java 17+, Spring Security 6.5/7.x, Spring Framework 6.2/7.x, Spring Boot 3.5/4.x, JUnit Jupiter, Reactor Test và `WebTestClient`. Mọi ví dụ về package/version phải kiểm tra lại theo BOM thực tế của ứng dụng.
+> **Purpose:** Ensure HTTP protection tests in **Spring Security WebFlux** remain independent across configuration, data, principal, cookies, sessions, and Reactor Context. This prevents tests for CSRF/CORS/headers/CSP/HSTS, HTTP firewall, login/logout, and authorization from producing flaky results caused by state left behind by previous test cases.  
+> **Reference baseline:** Java 17+, Spring Security 6.5/7.x, Spring Framework 6.2/7.x, Spring Boot 3.5/4.x, JUnit Jupiter, Reactor Test, and `WebTestClient`. Always verify package and version examples against your application's actual BOM.
 
-## 1. Khi test xanh một mình nhưng đỏ khi chạy toàn bộ suite
+## 1. When tests pass in isolation but fail in the full suite
 
-Hãy tưởng tượng có ba ca kiểm thử:
+Imagine three test cases:
 
 ```text
-Test A: Alice đăng nhập, POST /private/orders, tạo order BOOK-01.
-Test B: Bob gọi GET /private/orders, kỳ vọng không thấy order của Alice.
-Test C: Anonymous gọi GET /private/whoami, kỳ vọng 401.
+Test A: Alice logs in, sends POST /private/orders, creates order BOOK-01.
+Test B: Bob calls GET /private/orders, expecting not to see Alice's order.
+Test C: Anonymous calls GET /private/whoami, expecting 401.
 
-Chạy riêng:
+Run individually:
   A PASS; B PASS; C PASS.
 
-Chạy A → B → C:
-  B thấy BOOK-01 do shared singleton repository không được reset.
-  C nhận "alice" do WebTestClient bị mutate thành client đã auth.
+Run A -> B -> C:
+  B sees BOOK-01 because a shared singleton repository was not reset.
+  C receives "alice" because WebTestClient was mutated into an authenticated client.
 ```
 
-Một bộ kiểm thử như vậy có thể bỏ sót lỗi **tenant isolation**, **authorization** hoặc **session fixation**. Nghiêm trọng hơn, một POST thiếu CSRF có thể vượt qua bài test vì client dùng chung đã bị gắn `csrf()` mutator, hoặc kiểm thử CORS origin lạ vẫn nhận header do configuration test trước làm thay đổi singleton.
+Such a test suite can miss bugs in **tenant isolation**, **authorization**, or **session fixation**. Even worse, a POST without CSRF can pass the test because a shared client already had the `csrf()` mutator attached, or a test for an unknown CORS origin still receives headers because an earlier configuration test modified a singleton.
 
-**Isolation (cô lập ca kiểm thử)** không có nghĩa bắt buộc khởi động lại toàn bộ Spring context trước mọi `@Test`. Nó có nghĩa:
+**Isolation (test case isolation)** does not necessarily mean restarting the entire Spring context before every `@Test`. It means:
 
-- Mỗi ca có **đầu vào, principal và dữ liệu kiểm thử có kiểm soát**.
-- Tác động từ ca trước không thay đổi kết quả ca sau.
-- Không phụ thuộc thứ tự chạy, trừ workflow kịch bản được mô tả **bên trong cùng một test**.
-- Test vừa kiểm tra điều kiện hợp lệ, vừa xác minh **danh tính/dữ liệu không rò** qua đường biên request, session và tenant.
-- Khi chạy song song, các ca không ghi/đọc trạng thái shared có thể làm kết quả sai.
+- Each case has **controlled inputs, principal, and test data**.
+- Effects from an earlier test do not alter the outcome of a subsequent test.
+- There is no execution-order dependency, except for workflow scenarios modeled **within the same test**.
+- Tests verify both valid conditions and **non-leakage of identity/data** across request, session, and tenant boundaries.
+- When running in parallel, test cases do not read or write shared state that can corrupt results.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt scope của `ApplicationContext`, bean singleton, dữ liệu database/cache, `WebSession`, Reactor `Context` và `WebTestClient`.
-2. Chọn `@ActiveProfiles`, `@TestPropertySource`, `@DynamicPropertySource`, `@DirtiesContext` và bean override đúng mục đích.
-3. Viết WebFlux security tests dùng `mockUser()`, `mockJwt()`, `@WithMockUser` hoặc HTTP credentials thật mà không làm principal rò sang request/test khác.
-4. Dựng fixture WebTestClient mới ở mỗi test, có reset test data nhưng vẫn tận dụng Spring TestContext cache an toàn.
-5. Phân tách dữ liệu theo user/tenant/test namespace, bảo vệ session cookie và CSRF token độc lập.
-6. Test `ReactiveSecurityContextHolder` ở mức publisher bằng Reactor `contextWrite`/`StepVerifier`, không dựa vào `SecurityContextHolder` ThreadLocal của Servlet.
-7. Nhận diện giới hạn của rollback `@Transactional` với R2DBC, server chạy cổng thật và hệ thống ngoài.
-8. Tổ chức Testcontainers, Redis/Spring Session, time/clock và external side effects để test ổn định khi CI chạy song song.
-9. Thiết kế ma trận âm/dương để bắt các hành vi sai về authentication, authorization, CSRF, CORS, headers và session.
+1. Distinguish the scopes of `ApplicationContext`, singleton beans, database/cache data, `WebSession`, Reactor `Context`, and `WebTestClient`.
+2. Choose `@ActiveProfiles`, `@TestPropertySource`, `@DynamicPropertySource`, `@DirtiesContext`, and bean overrides for the right purpose.
+3. Write WebFlux security tests using `mockUser()`, `mockJwt()`, `@WithMockUser`, or real HTTP credentials without leaking principals to other requests or tests.
+4. Build a fresh `WebTestClient` fixture per test with reset test data while still safely reusing the Spring TestContext cache.
+5. Partition data by user/tenant/test namespace and keep session cookies and CSRF tokens independent.
+6. Test `ReactiveSecurityContextHolder` at the publisher level with Reactor `contextWrite`/`StepVerifier`, rather than relying on Servlet `SecurityContextHolder` ThreadLocal.
+7. Recognize the limits of `@Transactional` rollback with R2DBC, real-port servers, and external systems.
+8. Organize Testcontainers, Redis/Spring Session, time/clock, and external side effects so tests remain deterministic under parallel CI execution.
+9. Design a positive/negative matrix to catch faulty behavior across authentication, authorization, CSRF, CORS, headers, and sessions.
 
-## 2. Năm ranh giới phải giữ độc lập
+## 2. Five boundaries that must remain independent
 
-| Ranh giới | Trạng thái có thể rò | Phương pháp cô lập | Dấu hiệu kiểm thử sai |
+| Boundary | State that can leak | Isolation approach | Symptom of a broken test |
 | --- | --- | --- | --- |
-| **Cấu hình** | Active profile, SecurityWebFilterChain, CORS origin, HTTP headers, bean override | Test class/context config rõ, `@TestPropertySource`/`@ActiveProfiles`, test context cache hợp lý | Một test làm policy của test sau thay đổi |
-| **Dữ liệu nghiệp vụ** | Singleton map, database rows, R2DBC repo, Redis key, Kafka event | Reset deterministic hoặc unique test namespace/tenant, cleanup có scope | Bob thấy dữ liệu của Alice từ ca khác |
-| **Danh tính** | `Authentication`, role, JWT claims, mock principal | Request-scoped `mutateWith`, `@WithMockUser` có scope rõ, Reactor Context | Anonymous request bị nhận là Alice |
-| **HTTP/browser state** | Cookie `SESSION`/`XSRF-TOKEN`, CSRF header, default Authorization header, request cache | Client/cookie jar riêng, bootstrap mới, không mutate client base dùng chung | POST không token vẫn pass |
-| **Thời gian/hệ thống ngoài** | Redis TTL, message queue, scheduled task, cache, mock invocation, virtual clock | Fake clock, isolated container/topic/key prefix, await deterministic | Suite thỉnh thoảng fail do delayed event |
+| **Configuration** | Active profiles, SecurityWebFilterChain, CORS origins, HTTP headers, bean overrides | Clear test class/context config, `@TestPropertySource`/`@ActiveProfiles`, sensible test context caching | One test alters the security policy of a later test |
+| **Business data** | Singleton map, database rows, R2DBC repo, Redis keys, Kafka events | Deterministic reset or unique test namespace/tenant, scoped cleanup | Bob sees Alice's data from another test case |
+| **Identity** | `Authentication`, roles, JWT claims, mock principal | Request-scoped `mutateWith`, clearly scoped `@WithMockUser`, Reactor Context | Anonymous request is treated as Alice |
+| **HTTP/browser state** | `SESSION`/`XSRF-TOKEN` cookies, CSRF header, default Authorization header, request cache | Separate client/cookie jar, fresh bootstrap, do not mutate shared base client | POST without token still passes |
+| **Time/external systems** | Redis TTL, message queue, scheduled task, cache, mock invocation, virtual clock | Fake clock, isolated container/topic/key prefix, deterministic awaiting | Suite occasionally fails due to delayed events |
 
-Không chỉ “reset một bean” rồi xem như đã cô lập tất cả. Ví dụ reset database nhưng vẫn dùng client có `Authorization: Bearer alice` mặc định thì test anonymous có thể sai. Ngược lại, xây mới WebTestClient mỗi test nhưng tất cả vẫn truy vấn cùng Redis database với prefix `orders:` cũng chưa độc lập về dữ liệu.
+Simply "resetting one bean" does not mean everything is isolated. For instance, resetting the database while still using a client with a default `Authorization: Bearer alice` header can make anonymous tests wrong. Conversely, rebuilding `WebTestClient` in every test while all tests still query the same Redis database with prefix `orders:` is still not data-isolated.
 
-### 2.1. Sơ đồ đời sống một phép thử Reactive
+### 2.1. Lifecycle diagram of a Reactive test
 
 ```text
 JUnit @Test instance
        |
        +-- Spring TestContext cache
-       |    +-- ApplicationContext (có thể dùng lại giữa các tests)
+       |    +-- ApplicationContext (may be reused across tests)
        |    +-- singleton beans / WebFilters / SecurityWebFilterChain
        |
        +-- @BeforeEach
-       |    +-- reset data test-only hoặc cấp namespace duy nhất
-       |    +-- tạo baseline WebTestClient
+       |    +-- reset test-only data or allocate unique namespace
+       |    +-- create baseline WebTestClient
        |
        +-- request #1
-       |    +-- WebTestClient + mockUser("alice") dành riêng request
+       |    +-- WebTestClient + request-specific mockUser("alice")
        |    +-- ServerWebExchange + Reactor Context + WebSession S1
        |
        +-- request #2
-       |    +-- WebTestClient anonymous/bob (không mang state #1)
-       |    +-- ServerWebExchange + Reactor Context/session riêng
+       |    +-- anonymous/bob WebTestClient (carries no state from #1)
+       |    +-- separate ServerWebExchange + Reactor Context/session
        |
        +-- Assertions: status + principal + body + side effects
        |
-       +-- Cleanup/AfterEach (đợi async work hoàn tất)
+       +-- Cleanup/AfterEach (wait for async work to finish)
 ```
 
-**Bất biến quan trọng:** tách biệt *test instance* không đồng nghĩa tách biệt *singleton beans* hoặc *database*. JUnit Jupiter thường tạo một test instance mới cho mỗi method, nhưng Spring có thể cache và tái sử dụng nguyên `ApplicationContext`/singleton bean.
+**Key invariant:** separating the *test instance* does not automatically separate *singleton beans* or the *database*. JUnit Jupiter typically creates a new test instance per method, yet Spring may cache and reuse the same `ApplicationContext`/singleton beans.
 
-### 2.2. Bài này và các bài CSRF/CORS/WebFlux trước khác nhau thế nào?
+### 2.2. How this lesson differs from earlier CSRF/CORS/WebFlux lessons
 
-Một test `POST /orders` thiếu CSRF trả 403 là **hành vi bảo mật riêng của request**. Bài này hỏi thêm: nếu test trước đã POST với `mockUser("alice")` và `csrf()`, test tiếp theo có chắc đang bắt đầu từ **client và dữ liệu sạch** không? Nếu hai WebSessions S1/S2 dùng chung Redis, có thực sự không gửi nhầm `SESSION` cookie? Nếu config CORS thay giữa hai test classes, có đang dùng lại một `ApplicationContext` từ cache theo key cũ không?
+A test verifying that `POST /orders` without CSRF returns 403 tests **request-level security behavior**. This lesson asks an additional question: if an earlier test sent a POST with `mockUser("alice")` and `csrf()`, is the next test guaranteed to start with a **clean client and clean data**? If two WebSessions S1/S2 share Redis, are they truly free from accidentally sending the wrong `SESSION` cookie? If CORS config changes between two test classes, are they mistakenly reusing a cached `ApplicationContext` under an old key?
 
-Mục tiêu không phải lặp lại tất cả chi tiết về CSRF/CORS, mà là tạo **kỷ luật fixture và assertions** để các bài kiểm thử HTTP protection đáng tin cậy.
+The goal is not to repeat every detail of CSRF/CORS, but to establish **fixture and assertion discipline** so HTTP protection tests are trustworthy.
 
-## 3. Ba cấp kiểm thử và giới hạn isolation
+## 3. Three testing tiers and their isolation limits
 
-| Loại | Cấu hình được nạp | Danh tính test | Dữ liệu và trạng thái |
+| Tier | Loaded configuration | Test identity | Data and state |
 | --- | --- | --- | --- |
-| Unit Reactor/Service | Có thể không có Spring context | `ReactiveSecurityContextHolder.withAuthentication(...)` | Dữ liệu object/test instance cục bộ |
-| Mock WebFlux integration | `bindToApplicationContext(context).apply(springSecurity())` | `mockUser`/`mockJwt`, session mock | Spring singleton/context thường shared, request exchange riêng |
-| Full HTTP `RANDOM_PORT` | Server thật và full Spring context | Basic/form/JWT/session **qua HTTP thật** | DB/Redis/container có thể shared giữa tests |
+| Unit Reactor/Service | Possibly no Spring context | `ReactiveSecurityContextHolder.withAuthentication(...)` | Local objects / test-instance data |
+| Mock WebFlux integration | `bindToApplicationContext(context).apply(springSecurity())` | `mockUser`/`mockJwt`, mock session | Spring singleton/context often shared, request exchange is separate |
+| Full HTTP `RANDOM_PORT` | Real server and full Spring context | Basic/form/JWT/session **over real HTTP** | DB/Redis/containers may be shared across tests |
 
-Không dùng `WebTestClient.bindToController` để suy toàn bộ Spring Security WebFilters đã chạy. Ngược lại, `@SpringBootTest` không đồng nghĩa mở cổng TCP; chỉ `webEnvironment=RANDOM_PORT`/`DEFINED_PORT` mới tạo HTTP server ở cấu hình phù hợp.
+Do not use `WebTestClient.bindToController` to infer that the full Spring Security WebFilters ran. Conversely, `@SpringBootTest` does not automatically open a TCP port; only `webEnvironment=RANDOM_PORT`/`DEFINED_PORT` starts an HTTP server in the appropriate configuration.
 
-Một phương án test isolation tốt:
+A sound test isolation strategy:
 
-1. Unit tests cho pure mappers, token parsers và Reactor Context.
-2. Mock WebFlux integration cho rule authorization, CSRF, CORS và header writers — nhanh, độc lập principal theo request.
-3. Live HTTP tests cho session cookie, auth/login/logout, issuer/JWT decoder và persistence.
-4. Browser HTTPS smoke tests cho `SameSite`, CSP, HSTS, cross-origin và reverse proxy.
+1. Unit tests for pure mappers, token parsers, and Reactor Context.
+2. Mock WebFlux integration tests for authorization rules, CSRF, CORS, and header writers — fast, with request-scoped principal isolation.
+3. Live HTTP tests for session cookies, auth/login/logout, issuer/JWT decoder behavior, and persistence.
+4. Browser HTTPS smoke tests for `SameSite`, CSP, HSTS, cross-origin requests, and reverse proxy behavior.
 
-## 4. Phiên bản và dependencies của fixture
+## 4. Fixture versions and dependencies
 
-Ví dụ dùng **Java 17+** và BOM Spring Boot tương thích với Spring Security/Framework đã chọn:
+Examples use **Java 17+** and a Spring Boot BOM compatible with the chosen Spring Security/Framework line:
 
 ```groovy
 dependencies {
@@ -128,7 +128,7 @@ tasks.named('test') {
 }
 ```
 
-Nếu dự án dùng Maven:
+If the project uses Maven:
 
 ```xml
 <dependencies>
@@ -145,7 +145,7 @@ Nếu dự án dùng Maven:
 </dependencies>
 ```
 
-Boot 4 có test starters tổ chức theo stack và một số test annotation đổi package. Các ví dụ `@SpringJUnitConfig` thuần Spring không phụ thuộc Boot; khi dùng `@WebFluxTest` hoặc `@AutoConfigureWebTestClient`, chọn imports đúng dòng Boot và test starter:
+Boot 4 organizes test starters by stack and changes packages for some test annotations. Pure Spring `@SpringJUnitConfig` examples do not depend on Boot; when using `@WebFluxTest` or `@AutoConfigureWebTestClient`, choose imports matching your Boot line and test starter:
 
 ```java
 // Spring Boot 3.x:
@@ -155,9 +155,9 @@ import org.springframework.boot.test.autoconfigure.web.reactive.WebFluxTest;
 // import org.springframework.boot.webflux.test.autoconfigure.WebFluxTest;
 ```
 
-Không copy cả hai imports vào cùng lớp. `spring-security-test` phải cùng dòng phù hợp với `spring-security-web`/`spring-security-config`, tránh việc test helper tồn tại nhưng production API khác.
+Do not copy both imports into the same class. `spring-security-test` must match the same version line as `spring-security-web`/`spring-security-config` so test helpers do not diverge from production APIs.
 
-Để tự kiểm tra dependency của dự án:
+To inspect your project's dependencies:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-security-test --configuration testRuntimeClasspath
@@ -165,13 +165,13 @@ Không copy cả hai imports vào cùng lớp. `spring-security-test` phải cù
 ./mvnw dependency:tree -Dincludes=org.springframework.security
 ```
 
-Trên Windows dùng wrapper `gradlew.bat` hoặc `mvnw.cmd`. Các đoạn lệnh là bài thực hành, không phải kết quả build đã được chạy tại STEP 4.
+On Windows, use the `gradlew.bat` or `mvnw.cmd` wrapper. These commands are for hands-on practice, not build output already executed at STEP 4.
 
-## 5. Dựng fixture WebFlux có dữ liệu theo principal
+## 5. Building a WebFlux fixture with principal-scoped data
 
-Để thấy một request có thể đúng authentication nhưng vẫn đọc nhầm dữ liệu, ta xây controller lấy principal của **chính request**, lưu đơn hàng theo tên user và kiểm tra không có side effect khi request bị từ chối.
+To demonstrate how a request can have valid authentication yet still read the wrong data, we build a controller that reads the **current request's** principal, stores orders by username, and verifies no side effects occur when a request is rejected.
 
-### 5.1. In-memory store dùng chung để cố ý bộc lộ nguy cơ
+### 5.1. Shared in-memory store deliberately exposing the risk
 
 ```java
 package com.example.reactiveisolation;
@@ -206,9 +206,9 @@ public final class InMemoryOrders {
 }
 ```
 
-Store này **là singleton bean** khi được đăng ký trong Spring context, nghĩa là tồn tại qua nhiều `@Test` nếu context được cache. `ConcurrentHashMap` chỉ giúp các thao tác thread-safe ở mức cấu trúc; nó **không** tự reset data hoặc bảo đảm nghiệp vụ đa-tenant. Đừng dùng store này cho production persistence.
+This store **is a singleton bean** when registered in a Spring context, meaning it persists across multiple `@Test` methods whenever the context is cached. `ConcurrentHashMap` only makes operations structurally thread-safe; it does **not** automatically reset data or enforce multi-tenant business logic. Never use this store for production persistence.
 
-### 5.2. Controller thực sự lấy principal từ request
+### 5.2. Controller that actually reads the principal from the request
 
 ```java
 package com.example.reactiveisolation;
@@ -276,11 +276,11 @@ public class IsolationController {
 }
 ```
 
-Ở đây principal là `Mono<Principal>` của **request đang xử lý**. Không lưu `Principal` hoặc `Authentication` vào trường static, singleton field hay `ThreadLocal` dùng lại; làm vậy có thể khiến Alice đọc dữ liệu của Bob khi Reactive chain đổi thread.
+Here the principal is the `Mono<Principal>` of the **request being processed**. Do not store `Principal` or `Authentication` in static fields, singleton fields, or reused `ThreadLocal` variables; doing so can cause Alice to read Bob's data when a Reactive chain switches threads.
 
-`Mono.zip(principal, request)` chỉ thêm đơn nếu cả principal và body được phát, rồi trả 201. Các tests dùng body JSON hợp lệ (ví dụ `{"sku":"BOOK-01"}`). Cần validate payload thật trong production; bài này tập trung vào isolation.
+`Mono.zip(principal, request)` adds an order only if both the principal and the request body emit, then returns 201. The tests send valid JSON payloads (for example `{"sku":"BOOK-01"}`). Real production endpoints must validate payloads; this lesson focuses on isolation.
 
-### 5.3. WebFlux infrastructure và Spring Security chain
+### 5.3. WebFlux infrastructure and Spring Security chain
 
 ```java
 package com.example.reactiveisolation;
@@ -352,18 +352,18 @@ public class IsolationSecurityConfig {
 }
 ```
 
-Chuỗi rule bảo vệ:
+Protection rule chain:
 
-- `/public/**` có thể gọi anonymous.
-- `/private/**` phải có authentication; POST cần **CSRF** theo mặc định.
-- `/admin/**` cần `ROLE_ADMIN`, không chỉ authenticated.
-- Các path khác bị `denyAll()`.
+- `/public/**` can be called anonymously.
+- `/private/**` requires authentication; POST requests require **CSRF** by default.
+- `/admin/**` requires `ROLE_ADMIN`, not merely authenticated status.
+- All other paths are denied via `denyAll()`.
 
-`{noop}` password chỉ dùng cho fixture, **không** dùng production. `@EnableWebFlux` thích hợp context thuần Spring Test; trong Spring Boot app đã auto-config WebFlux, không tùy ý thêm vì có thể thay đổi defaults.
+`{noop}` passwords are for fixtures only, **never** for production. `@EnableWebFlux` fits a plain Spring Test context; in a Spring Boot app that already auto-configures WebFlux, do not add it arbitrarily because doing so can alter defaults.
 
-## 6. Baseline `WebTestClient` mới cho từng test
+## 6. A fresh baseline `WebTestClient` for each test
 
-### 6.1. Test class không sửa client base sau khi tạo
+### 6.1. Test class that never mutates the base client after creation
 
 ```java
 package com.example.reactiveisolation;
@@ -393,10 +393,10 @@ class IsolatedRequestsTest {
 
     @BeforeEach
     void setUp() {
-        // An toàn khi test class chạy tuần tự và chỉ fixture này dùng store.
+        // Safe when test class runs sequentially and only this fixture uses the store.
         orders.clearForTests();
 
-        // Một client baseline không auth, không default cookies/headers.
+        // A baseline client with no auth, no default cookies/headers.
         base = WebTestClient
             .bindToApplicationContext(applicationContext)
             .apply(springSecurity())
@@ -404,26 +404,26 @@ class IsolatedRequestsTest {
             .build();
     }
 
-    // Đặt các @Test thuộc mục 7–9 bên dưới ở class này.
+    // Place the @Test methods from sections 7-9 below inside this class.
 }
 ```
 
-`@BeforeEach` chạy trước mỗi method, nhưng **`ApplicationContext` có thể vẫn được tái sử dụng** từ cache. `orders.clearForTests()` là lựa chọn **chỉ phù hợp** vì fixture singleton được sở hữu bởi test class và suite chạy tuần tự. Nếu hai tests chạy song song hoặc class khác cũng dùng store, lệnh clear giữa chừng có thể xóa dữ liệu của một request còn đang xử lý.
+`@BeforeEach` runs before every method, yet **`ApplicationContext` may still be reused** from cache. `orders.clearForTests()` is **only appropriate** because the singleton fixture is owned by this test class and the suite runs sequentially. If two tests run in parallel or another class also uses the store, clearing mid-flight can wipe data belonging to an in-flight request.
 
-### 6.2. Không ghi đè biến `base` bằng client có principal
+### 6.2. Do not overwrite the `base` variable with a principal-bound client
 
-Mẫu sai:
+Wrong pattern:
 
 ```java
 @Test
 void leakingAuthClientBetweenRequestsIsAnAntiPattern() {
-    // Không khuyến nghị:
+    // Not recommended:
     base = base.mutateWith(mockUser("alice").roles("USER"));
-    // Từ đây base không còn là baseline anonymous.
+    // From here on, base is no longer the anonymous baseline.
 }
 ```
 
-Mẫu trên không nhất thiết rò qua **một test method khác** nếu `@BeforeEach` luôn dựng lại `base`; nhưng nó rò sang **các requests tiếp theo trong chính test** và có thể rò giữa tests nếu `base` là static/shared hoặc setup bị bỏ qua. Chọn:
+The pattern above does not necessarily leak into **another test method** if `@BeforeEach` always rebuilds `base`; however, it leaks into **subsequent requests within the same test** and can leak across tests if `base` is static/shared or setup is skipped. Prefer:
 
 ```java
 WebTestClient alice = base.mutateWith(
@@ -433,23 +433,23 @@ WebTestClient bob = base.mutateWith(
     mockUser("bob").roles("USER")
 );
 
-// base vẫn anonymous; alice/bob được dùng cục bộ.
+// base stays anonymous; alice/bob are used locally.
 ```
 
-Không đẩy `alice`/`bob` vào singleton holder hoặc static field. Các client này chỉ dành cho **mock HTTP testing**; `mockUser` không tạo phiên đăng nhập thật.
+Do not put `alice`/`bob` into a singleton holder or static field. These clients are only for **mock HTTP testing**; `mockUser` does not create a real login session.
 
-### 6.3. Khi nào cần cleanup trong `@AfterEach`?
+### 6.3. When is cleanup in `@AfterEach` needed?
 
-`@BeforeEach` reset để test bắt đầu từ baseline; `@AfterEach` hữu ích để xác nhận không còn tasks/in-flight events và xóa dữ liệu test-owned trước class khác chạy. Nếu cleanup lỗi, suite nên fail rõ thay vì nuốt exception. Với external services:
+`@BeforeEach` resets state so tests start from baseline; `@AfterEach` is useful to ensure no in-flight tasks/events remain and to delete test-owned data before another class runs. If cleanup fails, the suite should fail loudly rather than swallowing exceptions. For external services:
 
-- Chỉ xóa keys/rows có **test namespace** hoặc tenant prefix của ca đó.
-- Không `FLUSHALL` Redis shared dev/staging.
-- Không truncate database không thuộc test container.
-- Không cleanup bằng background `subscribe()` fire-and-forget rồi lập tức kết thúc test.
+- Delete only keys/rows carrying that case's **test namespace** or tenant prefix.
+- Never run `FLUSHALL` on a shared dev/staging Redis instance.
+- Never truncate tables outside a dedicated test container.
+- Never clean up with fire-and-forget background `subscribe()` and immediately exit the test.
 
-## 7. Mỗi HTTP request có một principal rõ ràng
+## 7. Every HTTP request must have an explicit principal
 
-### 7.1. Anonymous không được hưởng quyền của test trước
+### 7.1. Anonymous requests must not inherit privileges from an earlier test
 
 ```java
 @Test
@@ -460,16 +460,16 @@ void anonymousRequestIsNotAliceEvenAfterAliceRequest() {
         .expectStatus().isOk()
         .expectBody(String.class).isEqualTo("alice");
 
-    // Cùng test nhưng dùng baseline chưa mutate.
+    // Same test, using the unmutated baseline client.
     base.get().uri("/private/whoami")
         .exchange()
         .expectStatus().isUnauthorized();
 }
 ```
 
-Đây là **negative control** cực kỳ quan trọng. Chỉ assert Alice trả 200 không chứng minh identity isolation; ca anonymous chạy ngay sau Alice mới phát hiện client/default header/session bị dùng lại.
+This is a crucial **negative control**. Asserting only that Alice gets 200 does not prove identity isolation; running an anonymous request right after Alice detects reused clients, default headers, or shared sessions.
 
-### 7.2. Alice và Bob không đọc lẫn principal
+### 7.2. Alice and Bob must not see each other's principals
 
 ```java
 @Test
@@ -491,9 +491,9 @@ void aliceAndBobSeeDifferentNamesWithoutClientLeakage() {
 }
 ```
 
-Với application khác sử dụng custom principal type hoặc OAuth2 claim `sub`, không thay bằng username đơn giản rồi nghĩ rằng đã test toàn bộ tenant policy. Nhưng cơ chế **request-scoped identity** vẫn giống nhau.
+In another application using a custom principal type or OAuth2 `sub` claim, do not substitute a simple username and assume the entire tenant policy is tested. Still, the **request-scoped identity** mechanism remains the same.
 
-### 7.3. Quyền ADMIN không rò sang USER/anonymous
+### 7.3. ADMIN privileges must not leak to USER or anonymous
 
 ```java
 @Test
@@ -514,24 +514,24 @@ void roleForOneRequestDoesNotElevateAnother() {
 }
 ```
 
-Với fixture HTTP Basic-only ở mục 5, mặc định anonymous protected request trả 401; khi dùng form login có thể trả 302. **Dùng status theo authentication entry point đã cấu hình**, không assert 401 cho mọi ứng dụng.
+With the HTTP Basic-only fixture in section 5, an anonymous protected request returns 401 by default; with form login it may return 302. **Assert status codes according to the configured authentication entry point**, rather than assuming 401 for every application.
 
-### 7.4. Không dùng `@WithMockUser` lớp-level mặc định nếu cần tests anonymous
+### 7.4. Do not use a class-level `@WithMockUser` default if anonymous tests are needed
 
-Một lớp test có:
+A test class annotated with:
 
 ```java
 @WithMockUser(username = "alice")
 class AllAuthenticatedTests { /* ... */ }
 ```
 
-sẽ đưa authentication mặc định vào **mọi test** nếu listeners áp dụng. Điều này làm test “anonymous” trong lớp có thể âm thầm được coi là Alice. Đối với các suites bảo mật cần nhiều danh tính, ưu tiên annotation **theo method** hoặc request-specific `mutateWith`.
+injects default authentication into **every test** when test listeners apply. This can cause an "anonymous" test in that class to silently run as Alice. For security suites requiring multiple identities, prefer **method-level** annotations or request-specific `mutateWith`.
 
-Nếu cần class-level default thật sự, `@WithAnonymousUser` trên method có thể override theo Spring Security Test. Với Reactive method-security publisher, listeners phải tích hợp `ReactorContextTestExecutionListener` theo Spring Test support; không suy annotation chạy qua live HTTP network.
+If a class-level default is genuinely needed, `@WithAnonymousUser` on a method can override it per Spring Security Test. For Reactive method-security publishers, listeners must include `ReactorContextTestExecutionListener` per Spring Test support; do not assume the annotation propagates over a live HTTP network call.
 
-## 8. Dữ liệu theo user: kiểm thử cả kho dữ liệu lẫn quyền truy cập
+## 8. Per-user data: test both the data store and access control
 
-### 8.1. Alice tạo dữ liệu, Bob không thấy dữ liệu của Alice
+### 8.1. Alice creates data, Bob does not see Alice's data
 
 ```java
 import org.springframework.http.MediaType;
@@ -566,9 +566,9 @@ void ordersAreScopedToAuthenticatedOwner() {
 }
 ```
 
-Nhận xét: Bob không thấy `BOOK-01` chứng minh controller lấy dữ liệu theo principal, **không** chứng minh mọi IDOR đã bị chặn. Trong production, còn phải test endpoint dạng `GET /orders/{id}`/`DELETE /orders/{id}` không cho Bob thao tác lên ID của Alice.
+Note: Bob not seeing `BOOK-01` proves the controller filters data by principal, **not** that all IDOR vulnerabilities are blocked. In production, you must also test endpoints like `GET /orders/{id}` and `DELETE /orders/{id}` to ensure Bob cannot act on Alice's resource ID.
 
-### 8.2. POST thiếu CSRF không được tạo dữ liệu
+### 8.2. A POST missing CSRF must not create data
 
 ```java
 @Test
@@ -584,21 +584,21 @@ void forbiddenPostDoesNotPolluteNextTestData() {
 }
 ```
 
-Test riêng POST hợp lệ không đủ. Cần kiểm tra **side effect count bằng 0** khi CSRF/authorization từ chối; nếu repository/queue vẫn có dữ liệu thì filter order hoặc business transaction boundary có vấn đề.
+Testing only valid POSTs is insufficient. Always verify **zero side effects** when CSRF or authorization rejects a request; if rows or queue messages still appear, filter ordering or business transaction boundaries are broken.
 
-### 8.3. Dữ liệu còn lại từ test trước là false positive/false negative
+### 8.3. Leftover data from earlier tests causes false positives and false negatives
 
-Nếu bỏ `orders.clearForTests()`, một test trước tạo `BOOK-01` có thể khiến:
+If `orders.clearForTests()` were omitted, an earlier test creating `BOOK-01` could make:
 
 ```java
 assertEquals(1, orders.totalCount());
 ```
 
-“xanh” ngay cả khi handler của test hiện tại **không hề tạo order**. Ngược lại, test kỳ vọng store rỗng có thể đỏ do một test không liên quan. Vì thế điều kiện chuẩn là **baseline rõ ràng**, không chỉ “một giá trị cuối trông hợp lý”.
+pass even when the current test's handler **never created an order**. Conversely, a test expecting an empty store could fail because of an unrelated earlier test. Therefore, the prerequisite is a **clean explicit baseline**, not merely "an end count that looks plausible."
 
-### 8.4. Tốt hơn reset global: dữ liệu có namespace theo ca
+### 8.4. Better than global reset: per-case namespaced data
 
-Khi tests cần chạy song song, tránh mọi ca dùng cùng key `alice` trong cùng singleton store. Hướng cải tiến:
+When tests must run in parallel, avoid having every test share the `alice` key in a shared singleton store. An improved approach:
 
 ```text
 test-run=run-21, test-case=case-A, tenant=tenant-A
@@ -608,13 +608,13 @@ test-run=run-21, test-case=case-B, tenant=tenant-B
 key: test:run-21:case-B:orders:tenant-B:alice
 ```
 
-Tạo namespace từ `UUID.randomUUID()` hoặc một tên ổn định duy nhất cho mỗi method/test run. **Không chỉ đổi mock username** nếu application authorization vẫn dùng tenant từ JWT claim/header khác; namespace phải đi qua query/persistence boundary thật.
+Generate the namespace from `UUID.randomUUID()` or a unique deterministic name per test method/run. **Do not merely change the mock username** if application authorization derives the tenant from a JWT claim or another header; the namespace must flow through the real query and persistence boundary.
 
-## 9. `WebTestClient` không phải cookie jar hay session tự động an toàn
+## 9. `WebTestClient` is not an automatically safe cookie jar or session
 
-### 9.1. Đừng mutate baseline bằng `defaultHeader` hoặc `defaultCookie`
+### 9.1. Do not mutate the baseline with `defaultHeader` or `defaultCookie`
 
-Một lỗi khó phát hiện:
+A subtle mistake:
 
 ```java
 @Test
@@ -624,57 +624,57 @@ void unsafeClientMutationExample() {
         .defaultCookie("SESSION", "alice-session")
         .build();
 
-    // alice dùng riêng cho test có chủ đích.
-    // KHÔNG ghi "base = alice" hoặc lưu client vào biến static.
+    // alice is strictly for this intended test.
+    // DO NOT assign "base = alice" or store the client in a static field.
 }
 ```
 
-Trong Java, `mutate()` tạo builder cho client mới, nhưng **nếu bạn thay biến `base` hoặc dùng cùng client đã cấu hình default headers** thì request tiếp theo sẽ tự mang Authorization/cookie ngoài ý muốn.
+In Java, `mutate()` creates a builder for a new client, yet **if you overwrite `base` or reuse a client configured with default headers**, subsequent requests automatically send unintended Authorization or Cookie headers.
 
-Mẫu tốt:
+Good pattern:
 
 ```java
 WebTestClient authenticated = base.mutate()
     .defaultHeader("Authorization", "Bearer scoped-fixture-token")
     .build();
 
-// anonymous vẫn dùng base:
+// anonymous still uses base:
 base.get().uri("/private/whoami") /* ... */;
 ```
 
-Đoạn trên chỉ minh họa **cách giới hạn scope cấu hình client**, chưa khẳng định Bearer token giả sẽ authenticate. Fixture ở mục 5 dùng HTTP Basic, nên một Bearer header tự đặt không làm user authenticated; dùng `mockUser()` cho mock request hoặc credentials thật qua HTTP khi phù hợp.
+This snippet illustrates **how to scope client configuration**, not that a fake Bearer token will authenticate. The fixture in section 5 uses HTTP Basic, so a manually set Bearer header does not authenticate a user; use `mockUser()` for mock requests or real credentials over HTTP when appropriate.
 
-### 9.2. Các yếu tố có thể ở “default” mà test không để ý
+### 9.2. Things that can sit in "defaults" unnoticed by a test
 
-| Nơi cấu hình | Giá trị nguy hiểm nếu dùng lại | Cách an toàn |
+| Configuration site | Dangerous value if reused | Safe alternative |
 | --- | --- | --- |
-| `WebTestClient.defaultHeader(...)` | `Authorization`, `Origin`, `X-CSRF-TOKEN` | Tạo local client riêng cho một scenario |
-| `WebTestClient.defaultCookie(...)` | `SESSION`, `XSRF-TOKEN` | Session fixture/cookie jar riêng |
-| Client filters | Tự thêm Basic/Bearer credentials | Không gắn vào baseline anonymous |
-| `mutateWith(mockUser())` | Principal hoặc roles test | Gọi trên `base` và giữ local returned client |
-| `mutateWith(csrf())` | Request được giả lập là có CSRF hợp lệ | Chỉ áp vào positive control tương ứng |
-| `mutateWith(mockJwt())` | JWT claims/scopes giả lập | Không dùng để test chữ ký/expiry JWT |
-| Shared cookie store/custom client | Session trước được tự gửi | Reset/đổi client, tạo browser contexts riêng |
+| `WebTestClient.defaultHeader(...)` | `Authorization`, `Origin`, `X-CSRF-TOKEN` | Build a local client scoped to one scenario |
+| `WebTestClient.defaultCookie(...)` | `SESSION`, `XSRF-TOKEN` | Separate session fixture/cookie jar |
+| Client filters | Automatically attach Basic/Bearer credentials | Never attach to the anonymous baseline |
+| `mutateWith(mockUser())` | Test principal or roles | Call on `base` and keep returned client local |
+| `mutateWith(csrf())` | Request mocked as having valid CSRF | Apply only to matching positive controls |
+| `mutateWith(mockJwt())` | Mocked JWT claims/scopes | Do not use to test JWT signature/expiry |
+| Shared cookie store/custom client | Previous session auto-sent | Reset/swap client, create separate browser contexts |
 
-Không nên xem việc tạo WebTestClient mới **tự động xóa state server-side**. Nó chỉ giảm khả năng rò default config/cookie phía client; dữ liệu trong Redis/DB/WebSession store vẫn tồn tại nếu không cleanup/invalidate đúng.
+Do not assume creating a new `WebTestClient` **automatically clears server-side state**. It only reduces client-side default config/cookie leakage; data in Redis, databases, or `WebSession` stores remains until properly cleaned up or invalidated.
 
-### 9.3. Auth principal không tự biến thành WebSession authentication thật
+### 9.3. A mock auth principal does not become a real WebSession authentication
 
-`SecurityMockServerConfigurers.mockUser(...)` gắn authentication vào **mock ServerWebExchange**. Nó không chạy:
+`SecurityMockServerConfigurers.mockUser(...)` attaches authentication to the **mock ServerWebExchange**. It does not run:
 
-- HTTP Basic password verification qua provider,
-- Form login success handler/session fixation,
-- JWT signature/issuer/audience decoder,
-- OAuth2 authorization-code grant,
-- Browser cookie acceptance.
+- HTTP Basic password verification through an authentication provider,
+- Form login success handlers or session fixation protection,
+- JWT signature/issuer/audience decoder checks,
+- OAuth2 authorization-code grants,
+- Browser cookie acceptance rules.
 
-Vì vậy test identity isolation bằng `mockUser` rất phù hợp cho **authorization behavior**, nhưng test login/logout session lifecycle cần HTTP requests và session cookie thật.
+Thus `mockUser` identity isolation is great for **authorization behavior**, whereas login/logout session lifecycle tests require real HTTP requests and session cookies.
 
-## 10. CSRF token và session cookie giữa hai ca không được trộn
+## 10. CSRF tokens and session cookies must never mix across test cases
 
-### 10.1. Mỗi bootstrap là cặp session/token gắn nhau
+### 10.1. Each bootstrap yields a bound session/token pair
 
-Ở WebFlux, `WebSessionServerCsrfTokenRepository` là lựa chọn mặc định phổ biến. Một endpoint GET đọc `Mono<CsrfToken>` từ `ServerWebExchange` và thực sự consume publisher có thể cấp expected token trong WebSession:
+In WebFlux, `WebSessionServerCsrfTokenRepository` is the common default. A GET endpoint that reads `Mono<CsrfToken>` from `ServerWebExchange` and actually subscribes to the publisher issues the expected token into the `WebSession`:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -701,7 +701,7 @@ public Mono<ResponseEntity<CsrfEnvelope>> csrf(
 }
 ```
 
-**Đoạn này là phần thêm vào một `@RestController` phù hợp**, không phải method top-level Java. Để test round-trip, thêm endpoint vào fixture trong một test variant. Trong context WebSession repository mặc định, cookie session thường có tên `SESSION`, nhưng Spring Session/custom resolver có thể đổi.
+**This snippet belongs inside a suitable `@RestController`**, not as a top-level Java method. To test round-trips, add the endpoint to the fixture in a test variant. With the default WebSession repository context, the session cookie is usually named `SESSION`, though Spring Session or custom resolvers can change it.
 
 ### 10.2. Request #1: bootstrap S1/token1, request #2: bootstrap S2/token2
 
@@ -735,9 +735,9 @@ BrowserSession freshSession(WebTestClient anonymousClient) {
 }
 ```
 
-Với **mock WebTestClient baseline không có default cookies**, mỗi `freshSession(base)` không truyền cookie của lần trước nên tạo session độc lập nếu token lần đó được generate/save. Nếu dùng HTTP client có cookie jar tự động, phải tạo jar/context riêng hoặc xóa cookie store trước bootstrap thứ hai.
+With a **baseline mock `WebTestClient` having no default cookies**, each `freshSession(base)` call sends no prior cookie and therefore creates an independent session once the token is generated and saved. If using an HTTP client with an automatic cookie jar, create a separate jar/context or clear the cookie store before the second bootstrap.
 
-### 10.3. S1/T1 không được dùng để xác thực request CSRF của S2
+### 10.3. S1/T1 must not authorize a CSRF request for S2
 
 ```java
 @Test
@@ -751,7 +751,7 @@ void csrfTokensMustNotCrossWebSessions() {
     WebTestClient alice = base.mutateWith(
         mockUser("alice").roles("USER"));
 
-    // Không dùng csrf() helper: kiểm repo/handler thật.
+    // Do not use the csrf() helper: test the real repo/handler.
     alice.post().uri("/private/orders")
         .cookie(b.cookieName(), b.cookieValue())
         .header(a.headerName(), a.csrfToken())
@@ -764,9 +764,9 @@ void csrfTokensMustNotCrossWebSessions() {
 }
 ```
 
-Đây là test của **WebSession repository**. Nếu app dùng `CookieServerCsrfTokenRepository`, expected token được đọc từ CSRF cookie và **không mặc nhiên ràng buộc với server-side WebSession** giống WebSession repo; đừng áp invariant sai cho repository khác.
+This tests the **WebSession repository**. If the app uses `CookieServerCsrfTokenRepository`, the expected token is read from the CSRF cookie and is **not bound by default to a server-side WebSession** the way WebSession repo is; do not apply the wrong invariant to a different repository.
 
-### 10.4. Positive control cùng session
+### 10.4. Positive control within the same session
 
 ```java
 @Test
@@ -786,41 +786,41 @@ void matchingCookieAndCsrfTokenAreAccepted() {
 }
 ```
 
-Giữ **cùng hostname/scheme/path policy** trong app thực; ở mock request có thể truyền cookie dù browser sẽ không gửi nó vì `Secure/SameSite/Domain/Path`. Do đó vẫn cần HTTPS browser tests.
+Preserve **the real application's hostname/scheme/path policy**; mock requests can attach cookies that real browsers would withhold due to `Secure/SameSite/Domain/Path`. HTTPS browser tests are therefore still essential.
 
-### 10.5. Token của hai GET có thể khác vì XOR/BREACH masking
+### 10.5. Tokens across two GETs may differ because of XOR/BREACH masking
 
-Spring Security 6.x/7.x WebFlux mặc định có thể dùng `XorServerCsrfTokenRequestAttributeHandler`, khiến token exposed có randomness ngay cả khi expected raw token trong cùng WebSession không đổi. **Không** assert hai giá trị exposed token “phải bằng nhau” để chứng minh session isolation.
+Spring Security 6.x/7.x WebFlux defaults to `XorServerCsrfTokenRequestAttributeHandler`, adding randomness to the exposed token even when the underlying raw expected token in the same WebSession has not changed. **Do not** assert that two exposed token values "must be equal" to prove session isolation.
 
-Kiểm tra đúng:
+Proper checks:
 
-- S1 và S2 là hai session IDs khác nhau trong fixture.
-- Token S1 dùng với cookie S2 bị chặn.
-- Token S2 dùng với cookie S2 được đi tiếp.
-- Không có order bị ghi ở ca negative.
+- S1 and S2 have distinct session IDs in the fixture.
+- S1's token paired with S2's cookie is rejected.
+- S2's token paired with S2's cookie succeeds.
+- Zero orders are written in the negative case.
 
-Khi dùng cookie-based SPA token, kiểm tra raw cookie và masked/header handler riêng. Không tắt CSRF để làm các tests qua.
+When using cookie-based SPA tokens, verify the raw cookie and the masked/header handler separately. Never disable CSRF just to make tests pass.
 
-## 11. `ApplicationContext` được cache — nguồn rò cấu hình âm thầm
+## 11. Cached `ApplicationContext` — a silent source of configuration leaks
 
-Spring TestContext Framework **cache `ApplicationContext` giữa các tests và classes có context configuration key tương đương**. Cache là một static cache trong cùng JVM/test suite; nó giúp giảm thời gian nạp WebFlux/Security beans nhưng cũng giữ các **singleton state** chưa được reset.
+The Spring TestContext Framework **caches `ApplicationContext` instances across tests and classes sharing equivalent context configuration keys**. This static cache within the JVM/test suite reduces startup overhead for WebFlux/Security beans, while preserving **unreset singleton state**.
 
-### 11.1. Những thành phần của context cache key
+### 11.1. Components of the context cache key
 
-Theo Spring Framework TestContext reference, khóa cache có thể dựa trên:
+Per the Spring Framework TestContext reference, the cache key can depend on:
 
-- `@ContextConfiguration` classes/locations, initializers, loader.
+- `@ContextConfiguration` classes/locations, initializers, and loader.
 - `@ActiveProfiles`.
 - `@TestPropertySource` properties/locations.
-- `@DynamicPropertySource` và context customizers.
-- Bean override như `@MockitoBean`/`@MockitoSpyBean`.
-- Context hierarchy, parent và resource base path.
+- `@DynamicPropertySource` and context customizers.
+- Bean overrides such as `@MockitoBean`/`@MockitoSpyBean`.
+- Context hierarchy, parent, and resource base path.
 
-Do đó, **hai lớp cùng config** có thể chia sẻ context/singleton; **hai lớp có profiles/test properties khác** thường tạo context khác theo cache key. Không giả định “mỗi class có một context mới”, cũng không giả định “@DirtiesContext ở lớp A luôn chỉ ảnh hưởng A”.
+Consequently, **two classes with identical config** may share one context/singletons; **two classes with differing profiles/test properties** typically get separate contexts based on cache key. Do not assume "every class gets a fresh context," nor assume "`@DirtiesContext` on class A always affects only class A."
 
-### 11.2. Cache context ≠ cache HTTP request
+### 11.2. Context cache != HTTP request cache
 
-`WebTestClient.bindToApplicationContext(context)` dựng request/response mock cho từng exchange; những exchange đó độc lập, nhưng context chứa:
+`WebTestClient.bindToApplicationContext(context)` builds fresh mock request/response objects per exchange; those exchanges are isolated, yet the context holds:
 
 ```text
 SecurityWebFilterChain / HandlerMapping
@@ -831,11 +831,11 @@ ObjectMapper / validation / config beans
 ConnectionFactory / WebSession manager
 ```
 
-Nếu `InMemoryOrders` giữ dữ liệu test A, test B thấy dữ liệu đó dù exchange/client hoàn toàn mới. Đây là **rò dữ liệu qua bean singleton**, không phải principal leak.
+If `InMemoryOrders` still holds test A's data, test B sees that data even with a brand-new exchange and client. That is a **data leak via a singleton bean**, not a principal leak.
 
-### 11.3. Khi nào dùng `@DirtiesContext`?
+### 11.3. When should `@DirtiesContext` be used?
 
-`@DirtiesContext` đánh dấu context đã bị “dirty”; Spring đóng và loại nó khỏi cache, để test tiếp theo với cùng config load context mới:
+`@DirtiesContext` marks the context as dirty; Spring closes and evicts it from cache so subsequent tests with the same config load a fresh context:
 
 ```java
 import org.springframework.test.annotation.DirtiesContext;
@@ -847,42 +847,42 @@ import org.springframework.test.annotation.DirtiesContext;
     IsolationSecurityConfig.class
 })
 class ContextMutatingTests {
-    // Chỉ dùng cho case thật sự thay đổi global bean state/config.
+    // Use only for cases that genuinely mutate global bean state/config.
 }
 ```
 
-Tuy nhiên đây thường là **phương án sau cùng**, vì reload context tốn thời gian và làm parallel tests phức tạp. Thay vì `@DirtiesContext` để xóa vài order rows, ưu tiên cleanup đúng scope hoặc cấp store/namespace riêng.
+However, this is usually a **last resort**, because reloading contexts slows down the suite and complicates parallel test runs. Rather than using `@DirtiesContext` to wipe a few order rows, prefer scoped cleanup or per-test stores/namespaces.
 
-### 11.4. Không lạm dụng `@DirtiesContext`
+### 11.4. Do not overuse `@DirtiesContext`
 
-| Điều muốn cô lập | Cách ưu tiên | Cần `@DirtiesContext`? |
+| What you want to isolate | Preferred approach | Need `@DirtiesContext`? |
 | --- | --- | --- |
-| Một list dữ liệu trong singleton fixture | `clearForTests()` ở suite tuần tự hoặc per-test namespace | Không thường xuyên |
-| Data rows trong test DB | Cleanup có scope, schema/DB riêng | Không |
-| Một HTTP session cookie | Browser/client mới, invalidate session test-owned | Không |
-| Mock invocation history | Reset/clear mock theo supported lifecycle | Không |
-| Thay đổi bean definition/critical singleton policy giữa tests | Test context khác hoặc reload context | Có thể |
-| Mỗi test cần thật sự boot một config khác | `@TestPropertySource`/`@ActiveProfiles` theo class | Thường không |
+| A list of data in a singleton fixture | `clearForTests()` in sequential suite or per-test namespace | Rarely |
+| Data rows in a test DB | Scoped cleanup, dedicated schema/DB | No |
+| An HTTP session cookie | Fresh browser/client, invalidate test-owned session | No |
+| Mock invocation history | Reset/clear mocks per supported lifecycle | No |
+| Changing bean definitions or critical singleton policy between tests | Separate test context or context reload | Possibly |
+| Each test truly needing different booted configuration | Class-level `@TestPropertySource`/`@ActiveProfiles` | Usually not |
 
-Đừng dùng `@DirtiesContext` để “chữa” một flaky test do queue message đến chậm hoặc database chưa cleanup: context mới **không xóa** state trong external Kafka/Redis/Postgres.
+Never use `@DirtiesContext` to "fix" a flaky test caused by delayed queue messages or uncleaned database state: a fresh context **does not wipe** state in external Kafka, Redis, or Postgres.
 
-### 11.5. Chẩn đoán context cache hit/miss
+### 11.5. Diagnosing context cache hits and misses
 
-Có thể bật log Spring TestContext cache:
+You can enable Spring TestContext cache logging:
 
 ```properties
 logging.level.org.springframework.test.context.cache=DEBUG
 ```
 
-Hoặc cấu hình logger tương đương trong test. Mục tiêu: quan sát context hit/miss/reload, không in credentials/properties nhạy cảm. Cache mặc định có giới hạn, và khi vượt giới hạn có LRU eviction; context đang bị close trong test parallel có thể gây lỗi “context no longer active”.
+Or configure the equivalent logger in tests. Goal: observe context hits/misses/reloads without logging sensitive credentials or properties. The cache has a default size limit and uses LRU eviction when exceeded; closing an in-use context during parallel execution can trigger "context no longer active" errors.
 
-Nếu suite khởi động lại context hàng trăm lần, kiểm tra có tạo `@TestPropertySource`/`@MockitoBean` khác nhau tùy từng method/class hay lạm dụng `@DirtiesContext` không.
+If your suite restarts the context hundreds of times, check whether per-class/per-method `@TestPropertySource`/`@MockitoBean` differences or excessive `@DirtiesContext` usage are defeating caching.
 
-## 12. Cô lập cấu hình qua profile và property sources
+## 12. Isolating configuration via profiles and property sources
 
-### 12.1. Đừng thay JVM system properties trong mỗi `@Test`
+### 12.1. Do not mutate JVM system properties per `@Test`
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```java
 @Test
@@ -891,17 +891,17 @@ void changingGlobalPropertyIsUnsafe() {
         "app.cors.allowed-origin",
         "https://temporary.example"
     );
-    // Context có thể đã được tạo; test khác cùng JVM thấy property.
+    // The context may already exist; other tests in the same JVM see this property.
 }
 ```
 
-`System.setProperty` là trạng thái **process-wide**. Một context đã được khởi tạo có thể không tự rebuild các beans đã bind config, trong khi code gọi `Environment.getProperty()` động lại thấy giá trị mới, dẫn đến các nguồn truth không nhất quán. Parallel tests càng dễ gặp race.
+`System.setProperty` mutates **process-wide** state. An already initialized context might not rebuild config-bound beans, while code dynamically querying `Environment.getProperty()` sees the new value, creating inconsistent sources of truth. Parallel tests face immediate race conditions.
 
-**Thay thế:** sử dụng properties theo **test class/context** bằng `@TestPropertySource` hoặc `@SpringBootTest(properties=...)`, không mutate một JVM-global value giữa các methods.
+**Alternative:** configure properties per **test class/context** using `@TestPropertySource` or `@SpringBootTest(properties=...)`, never mutating JVM-global properties between methods.
 
-### 12.2. Hai test classes có policy khác nhau
+### 12.2. Two test classes with distinct policies
 
-Ví dụ hai test classes độc lập:
+Example of two independent test classes:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -949,11 +949,11 @@ class CompatibilityPolicyPropertiesTest {
 }
 ```
 
-Hai properties khác nhau tham gia **cache key**, nên được phép có hai contexts khác nhau. Nhưng **fixture `IsolationSecurityConfig` chưa dùng `app.security.mode` để đổi Security behavior**: những tests trên chứng minh property source isolation, không chứng minh rule CORS/CSRF đổi theo property.
+Differing properties participate in the **cache key**, giving each class its own context. However, **the `IsolationSecurityConfig` fixture does not yet read `app.security.mode` to change Security behavior**: the tests above verify property source isolation, not that CORS/CSRF rules adapt to the property.
 
-Để test policy behavior, một bean như `CorsConfigurationSource`/`SecurityWebFilterChain` phải thực sự đọc property (ví dụ qua `@Value`, `@ConfigurationProperties`) và có requests âm/dương. Đừng dùng một assertion `Environment.getProperty()` rồi suy app đã áp dụng policy.
+To test policy behavior, a bean such as `CorsConfigurationSource` or `SecurityWebFilterChain` must actually read the property (e.g., via `@Value` or `@ConfigurationProperties`) and be exercised with positive and negative requests. Never conclude the app enforces a policy just because `Environment.getProperty()` returns a string.
 
-### 12.3. `@ActiveProfiles` tách môi trường nhưng không xóa DB
+### 12.3. `@ActiveProfiles` isolates environment wiring, not the database
 
 ```java
 import org.springframework.test.context.ActiveProfiles;
@@ -964,15 +964,15 @@ import org.springframework.test.context.ActiveProfiles;
     IsolationSecurityConfig.class
 })
 class SecurityTestProfileTests {
-    // Dùng đúng test profile được khai báo cho context.
+    // Uses the test profile declared specifically for this context.
 }
 ```
 
-`@ActiveProfiles("security-test")` ảnh hưởng environment/bean selection/context cache key. Nó **không** tự tạo database mới, vô hiệu Redis cũ hay xóa static mocks. Nếu test profile vẫn trỏ tới Redis/database production hoặc shared staging thì isolation bị hỏng nghiêm trọng.
+`@ActiveProfiles("security-test")` affects the environment, bean selection, and context cache key. It does **not** automatically provision a fresh database, invalidate old Redis entries, or clear static mocks. If the test profile still points at production or shared staging Redis/databases, isolation is severely broken.
 
-### 12.4. Kiểm thử default Security chain không bị bean profile khác thay thế
+### 12.4. Verify the default Security chain is not replaced by another profile bean
 
-Khi có nhiều `SecurityWebFilterChain` dưới `@Profile` hoặc `@ConditionalOnProperty`, hãy test:
+When multiple `SecurityWebFilterChain` beans exist under `@Profile` or `@ConditionalOnProperty`, test each explicitly:
 
 ```text
 Profile security-test:
@@ -981,24 +981,24 @@ Profile security-test:
   POST /private/orders no CSRF   -> 403
 
 Profile browser:
-  GET protected anonymous       -> 302 /login nếu form login
+  GET protected anonymous       -> 302 /login if form login
   POST state-changing no CSRF    -> 403
 
 Profile api:
-  GET /api/** without Bearer      -> 401 (không redirect login)
+  GET /api/** without Bearer      -> 401 (no login redirect)
 ```
 
-Chỉ test profile/env string chưa đủ: cần request-level assertions để phát hiện một chain test vô tình `permitAll()` hoặc `csrf.disable()`.
+Checking profile/environment strings alone is insufficient: request-level assertions are required to catch a test chain accidentally enabling `permitAll()` or `csrf.disable()`.
 
-### 12.5. Không đặt secrets thật trong `@TestPropertySource`
+### 12.5. Do not put real secrets in `@TestPropertySource`
 
-Tránh đặt database password, OAuth2 client secret, JWT private key hoặc production credentials trực tiếp trong test code. Ưu tiên Testcontainers ephemeral credentials/test-only issuer, CI secret injection có scope giới hạn và redaction. **Test isolation không phải lý do để bỏ bảo vệ secrets**.
+Avoid placing real database passwords, OAuth2 client secrets, JWT private keys, or production credentials directly in test code. Prefer ephemeral Testcontainers credentials, test-only issuers, narrowly scoped CI secret injection, and log redaction. **Test isolation is never an excuse to relax secret hygiene.**
 
-## 13. `@DynamicPropertySource`, container ports và context cache
+## 13. `@DynamicPropertySource`, container ports, and the context cache
 
-### 13.1. Khi nào dùng dynamic properties?
+### 13.1. When to use dynamic properties
 
-Với PostgreSQL/Redis/Testcontainers, hostname và mapped port chỉ được biết khi container đã chạy. Spring Framework hỗ trợ `@DynamicPropertySource` static method đăng ký Suppliers để context lấy giá trị:
+For PostgreSQL, Redis, and Testcontainers, hostnames and mapped ports are only known once containers start. Spring Framework provides a static `@DynamicPropertySource` method to register property suppliers for the context:
 
 ```java
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -1011,11 +1011,11 @@ static void configureDynamicProperties(
 }
 ```
 
-`server` ở đây là một **test fixture object có lifecycle được quản lý**; không phải Spring class có sẵn. Method `@DynamicPropertySource` phải static và nhận đúng một `DynamicPropertyRegistry`. Không đổi giá trị external server đang chạy giữa test classes trong khi cache còn dùng cùng context.
+Here `server` is a **lifecycle-managed test fixture object**, not a built-in Spring class. A `@DynamicPropertySource` method must be static and accept a single `DynamicPropertyRegistry`. Do not change the running external server's values across test classes while the cache reuses the same context.
 
-### 13.2. Ví dụ PostgreSQLContainer + R2DBC
+### 13.2. Example: `PostgreSQLContainer` + R2DBC
 
-Khi dự án có dependencies Testcontainers, R2DBC PostgreSQL driver và Spring Data R2DBC:
+When your project includes Testcontainers, the R2DBC PostgreSQL driver, and Spring Data R2DBC:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1053,38 +1053,38 @@ class IsolatedR2dbcIntegrationTest {
 
     @Test
     void runAgainstDedicatedTestDatabase() {
-        // Bổ sung R2DBC repository integration tests + cleanup.
+        // Add R2DBC repository integration tests + cleanup.
     }
 }
 ```
 
-Đây là **template** yêu cầu app có R2DBC schema migrations, config datasource và Testcontainers dependencies, không phải một standalone test tự đầy đủ khi copy vào dự án bất kỳ. Container DB chỉ dùng test, không connect dữ liệu thật. Testcontainers có thể start/stop static container ở phạm vi class; muốn shared reusable container trên nhiều classes, cần quản lý lifecycle tương ứng và context cache semantics kỹ càng.
+This is a **template** requiring R2DBC schema migrations, datasource config, and Testcontainers dependencies in the app, not a self-contained standalone test for arbitrary projects. The container DB is for tests only and never connects to real data. Testcontainers can start/stop a static container at class scope; sharing a reusable container across multiple classes requires careful lifecycle and context-cache coordination.
 
-### 13.3. Cạm bẫy: context cached nhưng container port đã thay
+### 13.3. Pitfall: cached context pointing at an obsolete container port
 
-`@DynamicPropertySource` participates trong test context configuration, nhưng nếu hai subclasses kế thừa cùng method và **giá trị dynamic supplier thay đổi** giữa chúng, context cache có thể dùng lại beans chứa giá trị cũ. Spring reference khuyến nghị có thể cần `@DirtiesContext` trong **trường hợp đặc biệt** này để rebuild context với dynamic properties mới.
+`@DynamicPropertySource` participates in test context configuration, yet if two subclasses inherit the same method and the **dynamic supplier value changes** between them, the context cache can reuse beans holding stale values. The Spring reference notes that `@DirtiesContext` may be necessary in this **specific scenario** to rebuild the context with the updated dynamic properties.
 
-Giải pháp ưu tiên: quản lý container lifecycle **cùng hoặc dài hơn** lifecycle của context sử dụng nó; không đóng container rồi tiếp tục dùng context cached trỏ về mapped port không tồn tại.
+Preferred solution: keep the container lifecycle **equal to or longer than** the lifecycle of any context using it; never stop a container while a cached context still points to its defunct mapped port.
 
 ### 13.4. Dynamic property precedence
 
-Dynamic properties có precedence cao hơn `@TestPropertySource` trong Spring TestContext. Nếu `@TestPropertySource` ghi URL A nhưng `@DynamicPropertySource` ghi URL B, bean có thể lấy B. Khi debug “test trỏ nhầm DB”, kiểm tra:
+Dynamic properties take precedence over `@TestPropertySource` in Spring TestContext. If `@TestPropertySource` specifies URL A while `@DynamicPropertySource` specifies URL B, beans can receive B. When debugging "test hits the wrong DB," check:
 
 1. Dynamic registry suppliers.
 2. Active profiles.
 3. Test property sources.
-4. Context reuse và container lifecycle.
-5. Spring Boot `@ServiceConnection`/connection details nếu đã dùng.
+4. Context reuse and container lifecycle.
+5. Spring Boot `@ServiceConnection`/connection details if used.
 
-Không in password hoặc full connection string có credentials vào report/CI logs.
+Never print passwords or full credential-bearing connection strings in test reports or CI logs.
 
-## 14. Bean overrides và mock invocation state
+## 14. Bean overrides and mock invocation state
 
-### 14.1. Mock bean cũng là một bean trong context
+### 14.1. A mock bean is still a bean in the context
 
-Spring Framework 6.2+ cung cấp `@MockitoBean`/`@MockitoSpyBean` dưới `org.springframework.test.context.bean.override.mockito`. Spring Boot 3.x có `@MockBean`/`@SpyBean` (dòng cũ; đã deprecated trong những bản mới). Dòng Boot 4 ưu tiên APIs Spring Framework phù hợp.
+Spring Framework 6.2+ provides `@MockitoBean` and `@MockitoSpyBean` under `org.springframework.test.context.bean.override.mockito`. Spring Boot 3.x had `@MockBean` and `@SpyBean` (legacy line; deprecated in newer releases). Boot 4 prefers the corresponding Spring Framework APIs.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -1097,66 +1097,66 @@ class ServiceUsingMockTest {
 
     @Test
     void auditCanBeStubbedPerTest() {
-        // Stub/verify qua Mockito, không dùng shared static mock.
+        // Stub/verify with Mockito, avoiding shared static mocks.
     }
 }
 ```
 
-`ExternalAuditGateway` và `SomeServiceConfig` ở đây là **interfaces/config do dự án định nghĩa**, không phải Spring APIs; ví dụ chỉ minh họa annotation scope. Tùy TestContext/Spring version, Mockito mock có lifecycle reset được quản lý theo mặc định hoặc cấu hình; hãy xác minh reset mode và đừng phụ thuộc vào mock invocation từ method trước.
+`ExternalAuditGateway` and `SomeServiceConfig` here are **project-defined interfaces/configuration**, not Spring APIs; the snippet simply demonstrates annotation scope. Depending on the TestContext/Spring version, Mockito mocks follow default or configured reset lifecycles; verify the reset mode and never depend on mock invocations left over from an earlier method.
 
-### 14.2. Dữ liệu mock stubbing và invocation history là hai thứ
+### 14.2. Stubbing and invocation history are two separate states
 
-Nếu test A:
+If test A runs:
 
 ```java
 when(gateway.check("alice")).thenReturn(true);
 verify(gateway).check("alice");
 ```
 
-test B có thể sai nếu một mock shared còn stubbing/invocations từ A. Với mock có framework-managed reset, dùng lifecycle mặc định/`MockReset` theo version; với plain Mockito mocks test-local, tạo lại mỗi test. Không gọi `reset(...)` bừa bãi trong production code hoặc giữa lúc một async call còn đang chạy.
+test B can break if a shared mock retains A's stubbing or invocation records. For mocks with framework-managed reset, rely on the version's default lifecycle/`MockReset`; for test-local plain Mockito mocks, recreate them per test. Do not call `reset(...)` indiscriminately in production code or while an asynchronous call is still in flight.
 
-### 14.3. Không biến mọi dependency thành mock
+### 14.3. Do not turn every dependency into a mock
 
-Một integration test CSRF/CORS/headers cần **Security WebFilters thật**; nếu mock `ServerSecurityContextRepository`, `ServerCsrfTokenRepository` hoặc `SecurityWebFilterChain` quá sâu, bài test có thể pass vì bạn đã bypass chính lớp cần đo. Mock outbound HTTP/notification gateway có thể phù hợp, nhưng auth/authorization/storage boundary cần xác định rõ đâu là đối tượng kiểm chứng.
+An integration test for CSRF/CORS/headers needs the **real Security WebFilters**; mocking `ServerSecurityContextRepository`, `ServerCsrfTokenRepository`, or `SecurityWebFilterChain` too deeply lets tests pass by bypassing the very layer under test. Mocking outbound HTTP/notification gateways can be appropriate, whereas authentication/authorization/storage boundaries must remain clearly defined as the subject under verification.
 
-### 14.4. Context cache key thay đổi khi bean override khác
+### 14.4. The context cache key changes when bean overrides differ
 
-Một class có `@MockitoBean ExternalAuditGateway` và class không override bean thường tạo context configuration khác, tránh dùng chung context quá mức. Tuy nhiên **cùng một override config** giữa hai classes có thể vẫn chia sẻ context/mock lifecycle được quản lý. Đừng dựa vào việc “test class mới” để mặc định mock là object mới nếu không kiểm chứng.
+A class with `@MockitoBean ExternalAuditGateway` and a class without overrides normally produce distinct context configurations, preventing accidental context sharing. Still, **identical override configurations** across two classes can share a context and managed mock lifecycle. Never assume "a new test class" guarantees a fresh mock instance without checking.
 
-## 15. R2DBC, transactions và dọn dữ liệu đúng phạm vi
+## 15. R2DBC, transactions, and properly scoped data cleanup
 
-### 15.1. Không mặc định `@Transactional` sẽ rollback mọi WebFlux request
+### 15.1. Do not assume `@Transactional` rolls back every WebFlux request
 
-Spring TestContext test-managed `@Transactional` truyền thống dựa vào `PlatformTransactionManager` và thread-bound test transactions. Trong Reactive, R2DBC thường dùng `ReactiveTransactionManager`/`TransactionalOperator` cùng **Reactor Context**, và HTTP requests qua `RANDOM_PORT` chạy ở server threads/transaction boundaries khác.
+Traditional Spring TestContext test-managed `@Transactional` relies on `PlatformTransactionManager` and thread-bound test transactions. In Reactive stacks, R2DBC normally uses `ReactiveTransactionManager`/`TransactionalOperator` backed by **Reactor Context**, and HTTP requests over `RANDOM_PORT` execute on server threads and separate transaction boundaries.
 
-Vì vậy:
+Therefore:
 
 ```java
 @Transactional
 @Test
 void naiveAssumption() {
-    // Gọi live HTTP server POST /orders
-    // Không được mặc định mọi R2DBC write trong server request
-    // sẽ tự rollback khi JUnit method này kết thúc.
+    // Call live HTTP server POST /orders
+    // Never assume R2DBC writes inside the server request
+    // will automatically roll back when this JUnit method ends.
 }
 ```
 
-Test-managed JDBC rollback **không phải** cơ chế dọn tất cả dữ liệu ngoài HTTP request của server. Nếu app dùng R2DBC, Kafka, Redis hoặc background tasks, rollback của test thread cũng không xóa những side effects ấy.
+Test-managed JDBC rollback is **not** a cleanup mechanism for server-side HTTP work. If the application writes to R2DBC, Kafka, Redis, or background tasks, test-thread rollbacks leave those side effects intact.
 
-### 15.2. Hai chiến lược cleanup phổ biến
+### 15.2. Common cleanup strategies
 
-| Chiến lược | Ưu điểm | Nguy cơ | Khi nào dùng |
+| Strategy | Pros | Risks | When to use |
 | --- | --- | --- | --- |
-| Dedicated test DB/schema + reset theo test | Dễ assert baseline bằng SQL | Không song song an toàn nếu reset toàn schema | Suite tuần tự, environment ephemeral |
-| Unique test namespace/tenant/owner + cleanup có điều kiện | Song song tốt hơn, ít ảnh hưởng test khác | Cần thiết kế query scope và cleanup mạnh | Integration/parallel/CI |
-| Container riêng mỗi test class | Infrastructure độc lập hơn | Chi phí tài nguyên/startup | Các bài test cần DB topology/config khác |
-| TransactionalOperator cho một reactive publisher | Test business transaction logic | Không tự ôm HTTP server, Redis và queue | Unit/service reactive tests |
+| Dedicated test DB/schema + per-test reset | Easy SQL baseline assertions | Unsafe in parallel if full schema is wiped | Sequential suites, ephemeral environments |
+| Unique test namespace/tenant/owner + scoped cleanup | Parallel-friendly, minimal cross-test impact | Requires disciplined query scoping and cleanup | Integration/parallel/CI runs |
+| Dedicated container per test class | Stronger infrastructure isolation | Higher resource/startup cost | Tests requiring distinct DB topologies/configs |
+| `TransactionalOperator` for a reactive publisher | Tests business transaction logic | Does not cover HTTP server, Redis, or queues | Unit/service reactive tests |
 
-**Quan trọng:** không truncate bảng dữ liệu production/staging; mọi cleanup phải chạy trên database test chuyên dụng và xác minh database identity/URL trước khi xóa.
+**Important:** never truncate production or staging tables; run all cleanup strictly against dedicated test databases and verify the database identity/URL before deleting anything.
 
-### 15.3. Ví dụ data namespace + cleanup R2DBC
+### 15.3. Example: data namespace + R2DBC cleanup
 
-Trong một test class **có table `orders(test_run, owner, sku)` và `DatabaseClient` được inject**:
+Inside a test class **with table `orders(test_run, owner, sku)` and an injected `DatabaseClient`**:
 
 ```java
 import java.util.UUID;
@@ -1176,7 +1176,7 @@ class ScopedOrdersIntegrationTest {
 
     @AfterEach
     void removeOwnedRows() {
-        // block() ở JUnit cleanup, KHÔNG ở WebFlux event loop.
+        // block() in JUnit cleanup is fine, NEVER on a WebFlux event loop.
         db.sql("DELETE FROM orders WHERE test_run = :run")
             .bind("run", testRun)
             .fetch()
@@ -1187,13 +1187,13 @@ class ScopedOrdersIntegrationTest {
 }
 ```
 
-Đây là **fragment** của integration test, không phải standalone class đầy đủ `@SpringBootTest`/schema. Mọi test data created phải mang cột `test_run` tương ứng và truy vấn phải lọc theo đó. Nếu server endpoint không nhận namespace nhưng test chỉ lưu UUID ở JUnit field, cleanup sẽ không tìm đúng rows; cần truyền metadata qua **test-authorized** API/payload/tenant context rồi đảm bảo không expose như bypass trong production.
+This is an integration test **fragment**, not a complete standalone class with `@SpringBootTest`/schema setup. All created test data must carry the matching `test_run` column and queries must filter by it. If the server endpoint does not accept the namespace and the test merely keeps the UUID in a JUnit field, cleanup will not match the persisted rows; pass the metadata via a **test-authorized** API/payload/tenant context and ensure it cannot act as a bypass in production.
 
-Không cho người dùng production tự chọn tenant ID bất kỳ chỉ vì test cần namespace: tenant phải được ràng buộc với authenticated principal/claims ở server.
+Never let production users pick an arbitrary tenant ID simply because tests need namespacing: tenants must be bound on the server to authenticated principals/claims.
 
-### 15.4. Thử thất bại giữa transaction
+### 15.4. Testing mid-transaction failures
 
-Một test reactive service có thể dùng `TransactionalOperator`:
+A reactive service test can use `TransactionalOperator`:
 
 ```java
 Mono<Void> operation = transactionalOperator
@@ -1209,30 +1209,30 @@ StepVerifier.create(operation)
     .verify();
 ```
 
-Ở đây `transactionalOperator` và `repository` là beans/fixtures **cần khai báo** trong test app. Với R2DBC driver/transaction manager hỗ trợ và cùng reactive transaction, có thể kiểm rằng order không được commit sau error. Nhưng event đã gửi tới Kafka trước error hoặc Redis key ghi ngoài transaction **không được rollback tự động**; cần outbox/idempotency/compensation và tests riêng.
+Here `transactionalOperator` and `repository` are beans/fixtures **declared** in the test application. With a supporting R2DBC driver and transaction manager within the same reactive transaction, you can verify the order is not committed after the error. However, events sent to Kafka before the failure or Redis keys written outside the transaction are **not automatically rolled back**; test outbox/idempotency/compensation mechanisms separately.
 
-### 15.5. Test không nên tự tạo “sự thật” bằng cleanup
+### 15.5. Tests must not hide bugs behind cleanup
 
-Nếu handler sai vô tình ghi data dưới owner Bob, cleanup `DELETE WHERE test_run=:run` có thể xóa bằng chứng sau test. Vì vậy phải **assert trước khi cleanup**:
+If a buggy handler accidentally writes data owned by Bob, `DELETE WHERE test_run=:run` could erase the evidence after the test. Always **assert before cleanup**:
 
-- Alice thấy dữ liệu của Alice.
-- Bob không nhìn thấy/không sửa được dữ liệu Alice.
-- Tổng row count/owner IDs đúng.
-- Request bị 403/401 không sinh rows.
-- Không có dữ liệu ngoài namespace test bị sửa.
+- Alice sees Alice's data.
+- Bob cannot read or modify Alice's data.
+- Total row count and owner IDs match expectations.
+- Requests rejected with 403/401 write zero rows.
+- No data outside the test namespace is modified.
 
-Cleanup là cơ chế bảo vệ môi trường, **không** thay assertions security.
+Cleanup protects the test environment; it **never** replaces security assertions.
 
-## 16. Redis, WebSession và CSRF token là state của server
+## 16. Redis, WebSession, and CSRF tokens are server-side state
 
-### 16.1. Redis store khác với local cookie jar
+### 16.1. A Redis store differs from a local cookie jar
 
-Một browser test có thể tạo:
+A browser test may produce:
 
 ```text
 Browser A:
   SESSION=sess-a
-  XSRF-TOKEN=raw-token-a  (nếu cookie repository)
+  XSRF-TOKEN=raw-token-a  (if cookie repository)
 
 Browser B:
   SESSION=sess-b
@@ -1243,76 +1243,76 @@ Redis:
   spring:session:sessions:<sess-b>
 ```
 
-Tạo hai WebTestClient chỉ cô lập **client-side cookies**; nó không tự xóa Redis session records hoặc đảm bảo A/B được sinh từ độc lập. Ngược lại, nếu dùng shared cookie jar, A/B có thể vô tình cùng `SESSION` dù mỗi object WebTestClient trông như một client khác.
+Creating two `WebTestClient` instances isolates only **client-side cookies**; it does not delete Redis session records or guarantee A and B were issued independently. Conversely, sharing a cookie jar lets A and B accidentally reuse the same `SESSION` even when each `WebTestClient` variable looks distinct.
 
-### 16.2. WebSession repository và cookie CSRF repository có semantics khác
+### 16.2. WebSession repository vs. Cookie CSRF repository semantics
 
-| CSRF repository | Expected token nằm ở đâu? | Isolation test cần gì? |
+| CSRF repository | Where does the expected token live? | What does the isolation test need? |
 | --- | --- | --- |
-| `WebSessionServerCsrfTokenRepository` | WebSession server-side | Session S1/T1 và S2/T2 riêng; POST T1/S2 bị từ chối |
-| `CookieServerCsrfTokenRepository` | CSRF cookie trên request | Cookie/header phải match; không mặc định token mật mã gắn với WebSession |
+| `WebSessionServerCsrfTokenRepository` | Server-side WebSession | Separate sessions S1/T1 and S2/T2; POST with T1/S2 must be rejected |
+| `CookieServerCsrfTokenRepository` | CSRF cookie on the request | Cookie and header must match; do not assume cryptographic binding to WebSession |
 
-Với session-authenticated SPA, **authentication cookie** phải giữ `HttpOnly/Secure/SameSite` phù hợp. Cookie `XSRF-TOKEN` chỉ đặt `HttpOnly=false` khi JavaScript thực sự cần đọc nó, không tắt `HttpOnly` của session auth cookie để test dễ hơn.
+In a session-authenticated SPA, the **authentication cookie** must retain appropriate `HttpOnly/Secure/SameSite` flags. Only set `HttpOnly=false` on the `XSRF-TOKEN` cookie when JavaScript genuinely needs to read it; never disable `HttpOnly` on the auth session cookie just to simplify tests.
 
-### 16.3. Session expiration không tương đương logout
+### 16.3. Session expiration is not identical to logout
 
-`WebSession.invalidate()` làm mất session, còn idle timeout phụ thuộc `WebSessionStore`/Redis TTL. Logout handler có thể xóa `SecurityContext`, CSRF token và/hoặc invalidate WebSession theo config. Các tests cần tách:
+`WebSession.invalidate()` invalidates the session explicitly, whereas idle timeout depends on `WebSessionStore`/Redis TTL. A logout handler may clear `SecurityContext`, CSRF tokens, and/or invalidate the `WebSession` per configuration. Separate tests should verify:
 
-- S1/T1 hợp lệ khi session còn sống.
-- S1/T1 cũ bị từ chối sau explicit invalidation.
-- S1/T1 cũ bị từ chối sau **expiration thật**.
-- Session/authentication không được tái sử dụng sau logout nếu policy yêu cầu.
+- S1/T1 works while the session is active.
+- Stale S1/T1 is rejected after explicit invalidation.
+- Stale S1/T1 is rejected after **actual expiration**.
+- Neither session nor authentication can be reused after logout per policy.
 
-Không lấy một POST không gửi session cookie làm bằng chứng TTL đã hết. Cần store/time control hoặc staging timeout nhỏ có kiểm tra.
+Never treat a POST that omits the session cookie as proof that TTL expired. Use controllable time/stores or verified short test timeouts.
 
-### 16.4. Không dùng Redis `FLUSHDB`/`FLUSHALL` trên store shared
+### 16.4. Never run Redis `FLUSHDB`/`FLUSHALL` on shared stores
 
-Nếu mỗi test có key prefix `it:<runId>:<caseId>:`, có thể cleanup **chỉ những keys prefix được cấp** và chờ publisher hoàn thành. Tuy nhiên Redis Spring Session keys có thể gồm indexed/set/expiration indexes do framework quản lý; xóa một vài key thô theo prefix không tương đương invalidate session đúng API.
+If each test uses key prefix `it:<runId>:<caseId>:`, it can delete **only its allocated prefix keys** and await publisher completion. However, Spring Session Redis entries often include index, set, and expiration keys managed by the framework; raw prefix deletion is not equivalent to proper API invalidation.
 
-Ưu tiên **dedicated Redis container/database** cho integration suite, hoặc dùng `WebSession.invalidate()`/Spring Session repository APIs hợp lệ để xóa test-owned sessions. Không xóa toàn Redis instance có thể chứa dữ liệu của các test families/người dùng khác.
+Prefer a **dedicated Redis container/database** for the integration suite, or use `WebSession.invalidate()` / Spring Session repository APIs to clean up test-owned sessions. Never wipe an entire Redis instance shared by other test families or users.
 
-### 16.5. Đừng để scheduled cleanup chạy sau khi test kết thúc
+### 16.5. Never let scheduled cleanup run after the test finishes
 
-Trong WebFlux:
+In WebFlux:
 
 ```java
 // Anti-pattern: fire-and-forget cleanup
 redis.delete(key).subscribe();
-// @AfterEach return ngay, test sau có thể vẫn thấy key.
+// @AfterEach returns immediately; the next test may still see the key.
 ```
 
-Nên:
+Instead:
 
 ```java
-// Test teardown được phép block ngoài event loop:
+// Test teardown is allowed to block outside the event loop:
 redis.delete(key).then().block();
 ```
 
-`redis` là test-owned `ReactiveStringRedisTemplate`/reactive Redis API phù hợp (đoạn fragment). Nếu cleanup là một multi-key transactional operation hoặc có retry, phải await toàn bộ. Đừng gọi `block()` trong production WebFlux request handler; rule ở đây dành cho setup/teardown JUnit thread.
+`redis` here represents a test-owned `ReactiveStringRedisTemplate` or appropriate reactive Redis API (fragment). If cleanup involves multi-key transactions or retries, await the full completion. Never call `block()` inside a production WebFlux request handler; that rule applies strictly to JUnit setup/teardown threads.
 
-## 17. Reactor Context: danh tính thuộc **subscription**, không thuộc thread
+## 17. Reactor Context: identity belongs to the **subscription**, not the thread
 
-### 17.1. Vì sao `SecurityContextHolder` ThreadLocal dễ sai ở Reactive?
+### 17.1. Why Servlet `SecurityContextHolder` ThreadLocal breaks in Reactive code
 
-Trong Servlet, một request thường gắn với một thread trong phần lớn vòng đời. Trong Reactor, publisher có thể chuyển scheduler/thread giữa các operators; reactive method security dùng `ReactiveSecurityContextHolder` và **Reactor Context**.
+In Servlets, a request usually remains on one thread for most of its lifecycle. In Reactor, publishers can hop schedulers and threads between operators; reactive method security uses `ReactiveSecurityContextHolder` and **Reactor Context**.
 
 ```text
 subscribe request Alice
     |
     +-- Context{Authentication=Alice}
-    +-- publishOn(boundedElastic) -> thread khác
-    +-- Service đọc Reactor Context -> Alice
+    +-- publishOn(boundedElastic) -> different thread
+    +-- Service reads Reactor Context -> Alice
 
 subscribe request Bob
     |
     +-- Context{Authentication=Bob}
-    +-- filter/flatMap -> thread có thể tái sử dụng
-    +-- Service đọc Reactor Context -> Bob
+    +-- filter/flatMap -> thread may be reused
+    +-- Service reads Reactor Context -> Bob
 ```
 
-Không lưu request principal trong `static Authentication currentUser` hoặc lấy `SecurityContextHolder.getContext()` trong mọi Reactor operator rồi giả định sẽ là user hiện tại.
+Never store the request principal in `static Authentication currentUser`, nor read `SecurityContextHolder.getContext()` inside Reactor operators assuming it holds the current user.
 
-### 17.2. Test hai subscriptions dùng cùng publisher nhưng khác context
+### 17.2. Testing two subscriptions on the same publisher with different contexts
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1351,9 +1351,9 @@ void identityDoesNotLeakBetweenReactorSubscriptions() {
 }
 ```
 
-`ReactiveSecurityContextHolder.withAuthentication(...)` tạo **Reactor Context** cho subscription, không thay một global user cho JVM. Đây là test rất phù hợp để phát hiện một service tự lưu `Authentication` vào biến static/instance cache.
+`ReactiveSecurityContextHolder.withAuthentication(...)` attaches a **Reactor Context** to that subscription without altering any JVM-global user. This test is ideal for catching services that cache `Authentication` in a static or instance field.
 
-### 17.3. Context propagation qua scheduler
+### 17.3. Context propagation across scheduler hops
 
 ```java
 @Test
@@ -1375,32 +1375,32 @@ void authenticationSurvivesReactorSchedulerHop() {
 }
 ```
 
-Khi dùng operators Reactor chuẩn, context được truyền theo subscription. Nhưng tự khởi tạo một `CompletableFuture`/`new Thread`, subscribe lồng hoặc gọi blocking library ngoài pipeline có thể mất context nếu chưa thiết kế context propagation rõ ràng.
+When using standard Reactor operators, context flows with the subscription. However, manually spawning a `CompletableFuture`/`new Thread`, nested subscribing, or calling blocking libraries outside the pipeline can lose context unless propagation is explicitly engineered.
 
-### 17.4. Đừng gọi `subscribe()` tay để “giữ danh tính”
+### 17.4. Never call manual `subscribe()` to "keep identity"
 
 ```java
-// Anti-pattern trong controller/service:
+// Anti-pattern inside controller/service:
 audit.logForCurrentUser().subscribe();
 return Mono.just("ok");
 ```
 
-Fire-and-forget tạo một subscription độc lập, có thể mất context/lifecycle/error handling và chạy sau test kết thúc. Hãy compose:
+Fire-and-forget creates an independent subscription that can lose context, lifecycle tracking, and error handling, and keep running after the test finishes. Compose instead:
 
 ```java
 return audit.logForCurrentUser()
     .thenReturn("ok");
 ```
 
-Các code fragments giả định `audit` là reactive service đã được inject và trả `Mono<Void>`. Nếu cần gửi background event, đưa vào queue/outbox có contract và test side effects/identity rõ, không dựa vào context ngẫu nhiên của thread thực thi.
+These fragments assume `audit` is an injected reactive service returning `Mono<Void>`. If background dispatch is needed, enqueue into an outbox or queue with an explicit contract and test side effects and identity directly rather than relying on incidental thread context.
 
-## 18. `@WithMockUser` với Reactive Method Security
+## 18. `@WithMockUser` with Reactive Method Security
 
-### 18.1. Khác biệt giữa test HTTP WebFilter và test service method
+### 18.1. Difference between testing HTTP WebFilters and service methods
 
-`mockUser()` trên `WebTestClient` hợp với HTTP request tests. Với một service method `@PreAuthorize` trả `Mono`/`Flux`, Spring Security Test hỗ trợ `@WithMockUser` khi TestContext/listeners được cấu hình đúng cho Reactive.
+`mockUser()` on `WebTestClient` fits HTTP request tests. For a `@PreAuthorize` service method returning `Mono`/`Flux`, Spring Security Test supports `@WithMockUser` when TestContext and listeners are configured properly for Reactive execution.
 
-Tài liệu `reactive/test/method` chính thức minh họa:
+The official `reactive/test/method` documentation illustrates:
 
 ```java
 package com.example.reactiveisolation;
@@ -1435,9 +1435,9 @@ public class ReactiveMethodIsolationConfig {
 }
 ```
 
-`@PreAuthorize` nằm trên Spring-managed bean có proxy method security, không phải object tự `new` trong test. Phương thức trả `Mono<String>` để framework dùng Reactor Context.
+`@PreAuthorize` lives on a Spring-managed bean wrapped by a method-security proxy, not on an object instantiated via `new` inside the test. The method returns `Mono<String>` so the framework uses Reactor Context.
 
-### 18.2. Ba identities trong ba test methods độc lập
+### 18.2. Three identities in three independent test methods
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1477,30 +1477,30 @@ class AdminReportServiceTests {
 }
 ```
 
-Spring Security TestContext support dùng test listeners để đưa authentication vào test method và Reactor Context cho reactive method security. Các tests độc lập về identity; **không tự ghi vào `SecurityContextHolder` static rồi giữ qua method khác**.
+Spring Security TestContext support uses test listeners to populate authentication for the test method and Reactor Context for reactive method security. Each test is identity-isolated; **never write directly to static `SecurityContextHolder` and let it linger across methods**.
 
-### 18.3. `@WithMockUser` không phải production identity lookup
+### 18.3. `@WithMockUser` is not a real identity lookup
 
-Annotation không xác thực mật khẩu thật, kiểm JWT signature/issuer/audience, hay thực hiện OAuth2 grant. Nếu service đọc custom principal type, test bằng `@WithUserDetails`/`@WithSecurityContext` custom factory hoặc chính mock authentication mà service kỳ vọng. Chỉ test `@PreAuthorize("hasRole('ADMIN')")` không chứng minh toàn auth pipeline.
+The annotation does not verify passwords, check JWT signatures/issuer/audience, or execute OAuth2 grants. If a service reads a custom principal type, test with `@WithUserDetails`, a custom `@WithSecurityContext` factory, or the exact mock authentication expected by the service. Testing `@PreAuthorize("hasRole('ADMIN')")` alone does not verify the full authentication pipeline.
 
-### 18.4. Tách từng test khi đổi role
+### 18.4. Split tests when switching roles
 
-Không làm:
+Avoid:
 
 ```java
-// Không khuyến nghị:
+// Not recommended:
 SecurityContextHolder.getContext()
     .setAuthentication(adminAuth);
-// Sau đó test user/anonymous trong cùng thread mà không cleanup.
+// Then testing user/anonymous on the same thread without cleanup.
 ```
 
-Trong Reactive code, điều này còn sai về mô hình Context. Với direct publisher tests, dùng `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))`; với HTTP tests, dùng `mutateWith(mockUser(...))`; với annotation tests, để TestContext listeners dọn context theo lifecycle.
+In Reactive code, this also mismatches the Context model. Use `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` in direct publisher tests, `mutateWith(mockUser(...))` in HTTP tests, and TestContext listeners in annotation-based tests so lifecycle cleanup happens automatically.
 
-## 19. JWT/OAuth2: mock principal riêng nhưng vẫn phải test token thật
+## 19. JWT/OAuth2: mock principals separately, yet still test real tokens
 
-### 19.1. `mockJwt()` tạo token giả cho authorization tests
+### 19.1. `mockJwt()` creates synthetic tokens for authorization tests
 
-Spring Security Test hỗ trợ `mockJwt()` trong WebFlux:
+Spring Security Test supports `mockJwt()` in WebFlux:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -1520,11 +1520,11 @@ void aliceJwtScopeDoesNotGrantAdminAuthority() {
 }
 ```
 
-**Đây là fragment dành cho một **API Resource Server chain** có JWT/security rules tương ứng**, không chạy trong fixture HTTP Basic của mục 5. Route `/api/admin/report` phải tồn tại và yêu cầu authority admin; JWT Resource Server dependencies/chain phải được khai báo trong test context. `mockJwt()` tự tạo `JwtAuthenticationToken`, không cần token thật có chữ ký hợp lệ.
+**This fragment targets an API Resource Server chain** with matching JWT/security rules and does not run in the HTTP Basic fixture from section 5. Route `/api/admin/report` must exist and require an admin authority, and JWT Resource Server dependencies/chain must be configured in the test context. `mockJwt()` builds a `JwtAuthenticationToken` directly without needing a validly signed real token.
 
-### 19.2. Tách identities, claims và authorities
+### 19.2. Separate identities, claims, and authorities
 
-JWT test có thể có cùng `sub` nhưng khác `tenant_id` hoặc authorities. Ví dụ:
+Test JWTs may share the same `sub` while differing in `tenant_id` or authorities. For example:
 
 ```text
 JWT A: sub=alice, tenant_id=T1, authorities=[SCOPE_orders:read]
@@ -1532,46 +1532,46 @@ JWT B: sub=alice, tenant_id=T2, authorities=[SCOPE_orders:read]
 JWT C: sub=bob,   tenant_id=T1, authorities=[SCOPE_orders:write]
 ```
 
-Nếu service luôn tra cứu orders bằng username nhưng bỏ qua tenant claim, test A/B có thể lộ dữ liệu xuyên tenant dù principal không đổi. Viết **cross-tenant negative tests** theo domain model; đừng xem `mockJwt().authorities(...)` đơn lẻ là bằng chứng tenant isolation.
+If a service always queries orders by username while ignoring the tenant claim, tests A and B can leak data across tenants even though the principal name is unchanged. Write **cross-tenant negative tests** matching your domain model; never treat `mockJwt().authorities(...)` alone as proof of tenant isolation.
 
-### 19.3. `mockJwt()` bypass signature/expiry validation
+### 19.3. `mockJwt()` bypasses signature and expiry validation
 
-| Mục tiêu | Nên dùng |
+| Goal | What to use |
 | --- | --- |
-| Rule `hasAuthority("SCOPE_orders:read")` | `mockJwt()` với authority phù hợp |
-| Service mapping `sub`/`tenant_id` sang owner | `mockJwt()` và negative cross-tenant tests |
-| JWT signature sai, `iss`/`aud` sai, `exp` hết hạn | HTTP request với signed token thật và `ReactiveJwtDecoder` được cấu hình |
-| OAuth2/OIDC principal/claims trên method/controller | `mockOAuth2Login()`/`mockOidcLogin()` |
-| Redirect/login/logout session lifecycle | Authentication thật qua HTTP, cookie jar/IdP test fixture |
+| `hasAuthority("SCOPE_orders:read")` rule | `mockJwt()` with the matching authority |
+| Service mapping `sub`/`tenant_id` to owner | `mockJwt()` plus negative cross-tenant tests |
+| Invalid JWT signature, bad `iss`/`aud`, expired `exp` | Real HTTP request with a signed test token and configured `ReactiveJwtDecoder` |
+| OAuth2/OIDC principal/claims in controller/method | `mockOAuth2Login()`/`mockOidcLogin()` |
+| Redirect/login/logout session lifecycle | Real authentication over HTTP with separate cookie jars/IdP test fixture |
 
-`mockJwt()` có thể nhận các claim như `exp` “đã hết” nhưng vẫn được đưa vào SecurityContext vì test helper **không thực thi decoder validation**. Đây không phải lỗi Spring, mà là giới hạn có chủ đích của mock API.
+`mockJwt()` accepts claims such as an "expired" `exp` and still populates the `SecurityContext` because the test helper **does not invoke decoder validation**. That is not a Spring bug—it is an intentional boundary of the mock API.
 
-### 19.4. `mockOAuth2Login()`, `mockOidcLogin()` không phải login flow thật
+### 19.4. `mockOAuth2Login()` and `mockOidcLogin()` are not real login flows
 
-Các mutators OAuth2/OIDC đưa `OAuth2AuthenticationToken`/principal attributes vào mock exchange. Dùng để test controller đọc `@AuthenticationPrincipal` hoặc authorization theo authorities. Không dùng nó để kết luận:
+These mutators place `OAuth2AuthenticationToken`/principal attributes into the mock exchange. Use them to test controllers inspecting `@AuthenticationPrincipal` or authority-based rules. Never use them to conclude:
 
-- Authorization code + PKCE được kiểm đúng.
-- Callback `state`/`nonce` được validate.
-- Refresh token rotation xảy ra.
-- Session fixation protection và logout thực thi.
+- Authorization code + PKCE checks work properly.
+- Callback `state`/`nonce` validation executes.
+- Refresh token rotation occurs.
+- Session fixation protection and logout execute.
 
-Những assertions phải có integration/E2E với test authorization server và HTTP clients mang state riêng. Không chia sẻ OAuth2 authorized-client repository/token cache giữa test identities nếu mục tiêu là phát hiện tài khoản bị lẫn.
+Those assertions require integration/E2E tests against a test authorization server using separate stateful HTTP clients. Never share an OAuth2 authorized-client repository or token cache across test identities when verifying accounts do not cross-contaminate.
 
-## 20. Chạy test song song không phải lúc nào cũng an toàn
+## 20. Running tests in parallel is not always safe
 
-### 20.1. Khi nào **không** bật parallel?
+### 20.1. When **not** to enable parallel execution
 
-Tài liệu Spring TestContext về parallel execution cảnh báo không nên chạy song song khi tests:
+Spring TestContext parallel execution documentation warns against running tests in parallel when they:
 
-- Dùng `@DirtiesContext`.
-- Dùng `@MockitoBean`/`@MockitoSpyBean` hoặc Boot `@MockBean`/`@SpyBean` có shared lifecycle.
-- Có `@TestMethodOrder` thiết kế phụ thuộc thứ tự.
-- Sửa state shared: database, message broker, filesystem, Redis/cache.
-- Có context cache eviction hoặc side effects khiến context khác bị đóng giữa chừng.
+- Use `@DirtiesContext`.
+- Use `@MockitoBean`/`@MockitoSpyBean` or Boot `@MockBean`/`@SpyBean` with shared lifecycles.
+- Use `@TestMethodOrder` implying sequential dependence.
+- Mutate shared state: databases, message brokers, filesystems, Redis/caches.
+- Trigger context cache eviction or side effects that close another test's active context.
 
-Không coi `ConcurrentHashMap`/`CopyOnWriteArrayList` là lý do đủ để parallel mọi test: một `clearForTests()` có thể xóa data của test khác ngay khi đang chạy.
+Never treat `ConcurrentHashMap` or `CopyOnWriteArrayList` as sufficient justification to parallelize everything: one `clearForTests()` call can wipe another running test's data mid-flight.
 
-### 20.2. Giới hạn test class về cùng một thread
+### 20.2. Restrict a test class to the same thread
 
 ```java
 import org.junit.jupiter.api.parallel.Execution;
@@ -1583,15 +1583,15 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
     IsolationSecurityConfig.class
 })
 class SequentialIsolationTests {
-    // Các methods trong class không thực thi song song.
+    // Methods in this class will not execute concurrently.
 }
 ```
 
-`SAME_THREAD` không bảo đảm **các test classes khác** hoặc **JVM forks khác** không cùng dùng một Redis/DB/store. Đó là lựa chọn giảm race cục bộ, không phải giải pháp isolation toàn CI.
+`SAME_THREAD` does not stop **other test classes** or **other JVM forks** from touching the same Redis/DB/store. It reduces local race risk, not CI-wide resource isolation.
 
-### 20.3. JUnit `@ResourceLock` trong cùng JVM
+### 20.3. JUnit `@ResourceLock` within the same JVM
 
-Nếu một nhóm tests bắt buộc dùng tài nguyên độc quyền:
+When a group of tests needs exclusive access to a resource:
 
 ```java
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
@@ -1601,22 +1601,22 @@ import org.junit.jupiter.api.parallel.ResourceLock;
     value = "shared-test-redis",
     mode = ResourceAccessMode.READ_WRITE)
 class RedisStatefulTests {
-    // Các tests tương thích phải cùng dùng khóa resource này.
+    // Competing tests must share this exact resource lock key.
 }
 ```
 
-Resource lock giúp quản lý concurrency do JUnit Jupiter trong cùng execution engine, **không** khóa một Redis instance cho các Gradle/Maven workers, containers CI khác hoặc ứng dụng bên ngoài. Nếu suite tách nhiều JVM, dùng namespaces/db độc lập hoặc tổ chức một lock/lease có phạm vi thực tế.
+Resource locks coordinate JUnit Jupiter concurrency within a single execution engine; they do **not** lock a Redis instance across separate Gradle/Maven worker processes, CI containers, or external processes. When suites fork multiple JVMs, use separate namespaces/DBs or a lock/lease scoped to that cross-process boundary.
 
-### 20.4. Test order không được dùng để mang state
+### 20.4. Test order must never carry state
 
 ```text
-Sai:
+Wrong:
   test1_loginAlice
   test2_createOrderAlice
   test3_logoutAlice
   test4_expectAnonymous
 
-Đúng:
+Right:
   @Test oneCompleteLoginCreateLogoutScenario()
     - create isolated client/session
     - login + bootstrap token
@@ -1625,34 +1625,34 @@ Sai:
     - assert old session rejected
 ```
 
-Một **workflow integration** gồm nhiều requests trong **một test** là hợp lý; nhiều test methods dựa vào status/data của nhau là brittle. Khi JUnit reorder/retry/shard suite, mọi assumptions ngầm sẽ vỡ.
+Modeling a multi-request **workflow integration** inside **one test** makes sense; splitting coupled steps across ordered test methods is brittle. Any JUnit test reordering, retry, or CI sharding breaks those hidden assumptions.
 
-### 20.5. CI test retry không được che flaky security tests
+### 20.5. CI test retries must never mask flaky security tests
 
-Nếu test S1/T1 vs S2/T2 đôi lúc pass/đôi lúc fail, đừng chỉ thêm retry. Cần kiểm:
+If an S1/T1 vs. S2/T2 test occasionally passes and occasionally fails, do not paper over it with retries. Investigate:
 
-1. Cookie jar có dùng lại `SESSION` không?
-2. Redis session keys shared giữa tests?
-3. `@BeforeEach` clear data có trùng lúc request khác xử lý?
-4. Reactor async side effect có hoàn thành trước assertion không?
-5. Có mock `csrf()` hoặc principal default bị dùng chung?
-6. Context có bị `@DirtiesContext` của test khác đóng?
+1. Is a cookie jar reusing `SESSION`?
+2. Are Redis session keys shared across tests?
+3. Does `@BeforeEach` data clearing overlap another running request?
+4. Do Reactor async side effects finish before assertions run?
+5. Is a mock `csrf()` or default principal being shared?
+6. Is another test's `@DirtiesContext` closing the active context?
 
-Một test authorization “ngẫu nhiên pass” là dấu hiệu đáng điều tra, không đơn thuần là bất tiện CI.
+An authorization test that "randomly passes" warrants immediate investigation, not dismissal as minor CI noise.
 
-## 21. Đồng hồ, scheduler, cache TTL và công việc bất đồng bộ
+## 21. Clocks, schedulers, cache TTLs, and asynchronous work
 
-### 21.1. Thời gian thực cũng là state chia sẻ
+### 21.1. Wall-clock time is also shared state
 
-Những tests về session expiration, HSTS max-age, JWT expiry, cache timeout, CSRF token lifecycle hoặc scheduled logout có thể fail vì **đồng hồ thật** thay đổi. Nếu test dùng `Thread.sleep(1000)` rồi mong token vừa hết hạn, nó phụ thuộc tải CPU, CI host và scheduler.
+Tests for session expiration, HSTS max-age, JWT expiry, cache timeouts, CSRF token lifecycles, or scheduled logout can fail because **real wall-clock time** shifts. Relying on `Thread.sleep(1000)` to expire a token ties test correctness to CPU load, CI host speed, and scheduler timing.
 
-Mục tiêu là tách:
+Separate three categories of time:
 
-- **Thời gian ứng dụng:** injected `java.time.Clock` cho logic business/token expiry có thể kiểm soát.
-- **Reactor timers:** `Mono.delay`/`Flux.interval` có thể dùng `StepVerifier.withVirtualTime`.
-- **Thời gian hệ thống ngoài:** Redis TTL, DB TTL, OAuth2 provider expiry và browser HSTS có đồng hồ/lifecycle riêng; không tự bị thay bởi Reactor virtual time.
+- **Application time:** inject `java.time.Clock` for controllable business/token expiry logic.
+- **Reactor timers:** `Mono.delay`/`Flux.interval` can use `StepVerifier.withVirtualTime`.
+- **External system time:** Redis TTL, DB TTL, OAuth2 provider expiry, and browser HSTS run on their own clocks/lifecycles and are unaffected by Reactor virtual time.
 
-### 21.2. Inject `Clock` thay vì gọi `Instant.now()` khắp service
+### 21.2. Inject `Clock` instead of calling `Instant.now()` across services
 
 ```java
 import java.time.Clock;
@@ -1672,9 +1672,9 @@ class FixedClockTestConfig {
 }
 ```
 
-Service nên nhận `Clock` qua constructor và dùng `Instant.now(clock)`. Không ghi đè một **static mutable clock toàn suite** để điều khiển thời gian cho các ca khác nhau; tạo clock per test/context hoặc thử logic thuần Java với một object local.
+Services should accept `Clock` via constructor injection and call `Instant.now(clock)`. Never mutate a **suite-wide static mutable clock** to control time across different cases; provide a per-test/context clock or test pure Java logic with a local clock object.
 
-### 21.3. Reactor virtual time áp cho publisher timer
+### 21.3. Reactor virtual time applies to publisher timers
 
 ```java
 import java.time.Duration;
@@ -1694,13 +1694,13 @@ void reactorDelayDoesNotNeedRealSleep() {
 }
 ```
 
-Phải **tạo publisher trong Supplier của `withVirtualTime`** khi cần scheduler ảo; nếu publisher/timer đã capture scheduler ngoài, test có thể vẫn dùng thời gian thực.
+You must **construct the publisher inside the `withVirtualTime` Supplier** so it binds the virtual scheduler; if a publisher or timer already captured an external scheduler earlier, the test may still wait in real time.
 
-Đoạn test này **không** kiểm Redis TTL, Spring Session store expiration hoặc browser HSTS memory. Các hệ thống ấy cần fake clock/test store phù hợp hoặc time-controlled staging, không giả định virtual scheduler áp lên mọi external service.
+This test does **not** exercise Redis TTL, Spring Session store expiration, or browser HSTS caches. Those external systems require dedicated fake-clock/test-store setups or time-controlled staging environments rather than assuming Reactor virtual schedulers govern external services.
 
-### 21.4. Đợi mọi side effect hoàn thành trước khi teardown
+### 21.4. Await all side effects before teardown
 
-Một reactive service:
+A reactive service returning:
 
 ```java
 return repository.save(order)
@@ -1708,22 +1708,22 @@ return repository.save(order)
     .thenReturn(order.id());
 ```
 
-cho phép test subscribe/await cả hai bước theo sequence. Ngược lại:
+allows tests to subscribe and await both steps deterministically. By contrast:
 
 ```java
 repository.save(order).subscribe();
 return Mono.just(order.id());
 ```
 
-tạo fire-and-forget publisher; test có thể kết thúc, cleanup rows, rồi publisher bất đồng bộ vẫn ghi dữ liệu trở lại. Đây là nguyên nhân điển hình của test contamination. Không dùng `Thread.sleep` để che race; sửa composition/ownership của publisher.
+spawns a fire-and-forget publisher; the test can finish, clean up rows, and then have the background publisher write stale data back. This is a classic source of test contamination. Never mask races with `Thread.sleep`; fix publisher composition and ownership.
 
-## 22. Live HTTP: mock identities không đi qua TCP
+## 22. Live HTTP: mock identities do not traverse TCP
 
-### 22.1. `@SpringBootTest(RANDOM_PORT)` cần credentials thật
+### 22.1. `@SpringBootTest(RANDOM_PORT)` requires real credentials
 
-`@WithMockUser` trên thread chạy JUnit hay `WebTestClient.mutateWith(mockUser())` cho mock exchange **không gửi authentication qua TCP**. Để kiểm tra HTTP Basic chính xác, request phải có header Basic.
+`@WithMockUser` on the JUnit thread or `WebTestClient.mutateWith(mockUser())` on a mock exchange **does not send authentication over TCP**. To test HTTP Basic properly against a live server, requests must include a Basic auth header.
 
-Ví dụ với Spring Boot test application đã chứa `IsolationController`/`IsolationSecurityConfig`/`IsolationWebConfig` (hoặc beans tương đương):
+Example with a Spring Boot test application containing `IsolationController`, `IsolationSecurityConfig`, and `IsolationWebConfig` (or equivalent beans):
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1762,11 +1762,11 @@ class LiveHttpIdentityIsolationTest {
 }
 ```
 
-`@AutoConfigureWebTestClient` import trên dùng **Boot 3.5**; Boot 4 thay bằng `org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient`. Đừng dùng password fixture trong production hoặc đặt credentials thật vào CI log.
+The `@AutoConfigureWebTestClient` import above applies to **Boot 3.5**; Boot 4 uses `org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient`. Never use fixture passwords in production or print real credentials into CI logs.
 
-### 22.2. HTTP client có cookie jar cần cách ly theo “browser”
+### 22.2. HTTP clients with cookie jars must isolate per "browser"
 
-Đối với form login/sessions, mô hình đúng:
+For form login and sessions, the right model is:
 
 ```text
 Browser A client/context/cookie jar:
@@ -1776,20 +1776,20 @@ Browser B client/context/cookie jar:
   GET /login -> POST login Bob   -> SESSION=S2
 
 Anonymous C:
-  Không có Authorization, không có SESSION cookie
+  No Authorization header, no SESSION cookie
 ```
 
-Với một WebTestClient được tùy biến `defaultCookie("SESSION", S1)`, request của Bob hoặc anonymous có thể đang gửi **session của Alice** dù đang cố set mock principal khác. Vì vậy test HTTP live nên sử dụng client/browser contexts độc lập và kiểm tra:
+With a `WebTestClient` carrying `defaultCookie("SESSION", S1)`, Bob's or anonymous requests could send **Alice's session** even when trying to attach another mock principal. Live HTTP tests should therefore use isolated client/browser contexts and verify:
 
-1. Cookie SESSION của hai clients khác nhau khi login/session strategy yêu cầu.
-2. A không đọc resource B dù biết resource ID.
-3. B không logout session A ngoài ý muốn.
-4. Old-cookie replay sau logout không authenticated theo policy.
-5. CSRF token/cookie thuộc session phù hợp.
+1. The two clients obtain distinct `SESSION` cookies when login/session policies require it.
+2. A cannot read B's resource even when knowing the resource ID.
+3. B cannot unintentionally log out A's session.
+4. Replaying an old cookie after logout fails authentication per policy.
+5. CSRF tokens/cookies belong to the matching session.
 
-### 22.3. Signed JWT phải được kiểm riêng
+### 22.3. Signed JWTs must be verified separately
 
-Một live Resource Server test dùng Bearer token thật từ test issuer hoặc ký bằng test private key, gửi:
+A live Resource Server test uses a real Bearer token from a test issuer or signed with a test private key:
 
 ```java
 http.get().uri("/api/orders")
@@ -1798,26 +1798,26 @@ http.get().uri("/api/orders")
     .expectStatus().isOk();
 ```
 
-`signedTokenForAlice` là **test-generated JWT** với `iss`/`aud`/`exp` và signature phù hợp decoder của test app, không phải string bất kỳ. Negative cases gồm token Alice dùng sai tenant, signature bị sửa, issuer không tin, token hết hạn và scope thiếu.
+`signedTokenForAlice` is a **test-generated JWT** carrying `iss`/`aud`/`exp` and a signature accepted by the test app's decoder, not an arbitrary string. Negative cases include Alice's token used against the wrong tenant, tampered signatures, untrusted issuers, expired tokens, and insufficient scopes.
 
-Test `mockJwt()` không xác nhận những negative decoder cases; live tests mới đi qua logic xác thực của server.
+`mockJwt()` tests do not exercise these negative decoder failures; live tests route through the server's real validation pipeline.
 
-### 22.4. Test cookies trong browser cần môi trường HTTPS thật
+### 22.4. Cookie tests in browsers require real HTTPS environments
 
-`WebTestClient` có thể gửi cookie `Secure` trong mock HTTP request nếu bạn cấu hình thủ công, trong khi browser thực có thể không gửi nó trên HTTP. Browser E2E kiểm:
+`WebTestClient` lets you attach a `Secure` cookie manually in a mock HTTP test, whereas a real browser withholds it over plain HTTP. Browser E2E tests verify:
 
-- `HttpOnly` session cookie không đọc được bằng JavaScript.
-- `Secure` yêu cầu HTTPS.
-- `SameSite` phù hợp same-site/cross-site navigation và API fetch.
-- Cookie `Path`/`Domain` match URL public sau proxy rewrite.
-- CSP `connect-src` và CORS cho SPA fetch hoạt động, không bị chặn trước backend.
-- HSTS/CSP trên đúng HTML/public HTTPS owner.
+- `HttpOnly` session cookies cannot be read from JavaScript.
+- `Secure` requires HTTPS.
+- `SameSite` fits same-site/cross-site navigation and API fetches.
+- Cookie `Path`/`Domain` match the public URL after reverse-proxy rewrites.
+- CSP `connect-src` and CORS allow SPA fetches rather than blocking before reaching the backend.
+- HSTS/CSP are set by the proper HTML/public HTTPS owner.
 
-Không gộp browser cookie rules với việc `mockUser()` pass; đó là hai lớp kiểm chứng khác nhau.
+Never equate passing `mockUser()` tests with verified browser cookie rules; they validate different layers.
 
-## 23. Nhiều `SecurityWebFilterChain` không được gây rò chính sách
+## 23. Multiple `SecurityWebFilterChain` beans must not leak policy
 
-### 23.1. Một context có thể có nhiều chains theo path
+### 23.1. A context can host multiple path-scoped chains
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1837,7 +1837,7 @@ SecurityWebFilterChain api(ServerHttpSecurity http) {
             .anyExchange().authenticated())
         .oauth2ResourceServer(oauth2 -> oauth2
             .jwt(Customizer.withDefaults()))
-        // Chỉ miễn CSRF nếu API thực sự Bearer-only.
+        // Disable CSRF only if the API is strictly Bearer-only.
         .csrf(csrf -> csrf.disable())
         .build();
 }
@@ -1855,369 +1855,369 @@ SecurityWebFilterChain browser(ServerHttpSecurity http) {
 }
 ```
 
-Đây là **biến thể thay thế** `IsolationSecurityConfig` một chain, không nạp song song trong cùng fixture không có chủ đích. Resource Server cần dependency/`ReactiveJwtDecoder` thực hoặc phù hợp test support.
+This is an **alternative variant** replacing the single-chain `IsolationSecurityConfig`, not meant to be loaded alongside it unintentionally in the same fixture. The Resource Server chain requires the appropriate dependencies and a real or test-compatible `ReactiveJwtDecoder`.
 
-### 23.2. Rule isolation cần test cả URL sát đường biên matcher
+### 23.2. Rule isolation must test URLs right along matcher boundaries
 
-| Request | Chain dự kiến | Isolation assertion |
+| Request | Expected chain | Isolation assertion |
 | --- | --- | --- |
-| `GET /api/orders` anonymous | API Bearer | 401, không redirect HTML login |
-| `GET /api/orders` signed JWT Alice | API Bearer | Dữ liệu đúng Alice/tenant |
-| `GET /api/orders` JWT Bob | API Bearer | Không thấy dữ liệu Alice |
-| `GET /private/whoami` anonymous | Browser | Redirect login nếu form login |
-| `POST /private/orders` session auth, thiếu CSRF | Browser | 403, không side effect |
-| `GET /api-v2/orders` | Không match `/api/**` | Phải review fallback, không cho bypass |
-| `OPTIONS /api/orders` có preflight | Global/chain CORS | Không cần cookie auth cho preflight |
+| `GET /api/orders` anonymous | API Bearer | 401, no HTML login redirect |
+| `GET /api/orders` signed JWT Alice | API Bearer | Only Alice/tenant data |
+| `GET /api/orders` JWT Bob | API Bearer | Does not see Alice's data |
+| `GET /private/whoami` anonymous | Browser | Redirects to login when form login enabled |
+| `POST /private/orders` session auth, missing CSRF | Browser | 403, zero side effects |
+| `GET /api-v2/orders` | Does not match `/api/**` | Fallback must be reviewed, never allow bypass |
+| `OPTIONS /api/orders` with preflight | Global/chain CORS | Does not require auth cookie for preflight |
 
-Nếu API matcher vô tình đổi thành `/**`, browser routes có thể bị đưa vào Bearer-only chain với CSRF disabled; test browser POST không token sẽ phát hiện regression. Nếu `/api-v2/**` lọt sang browser fallback, API có thể trả 302 `/login` thay 401, và frontend bị CORS/HTML redirect bất ngờ.
+If the API matcher is accidentally broadened to `/**`, browser routes fall into the Bearer-only chain with CSRF disabled; a browser POST test without a CSRF token catches that regression. If `/api-v2/**` falls through to the browser chain, the API returns 302 `/login` instead of 401, breaking frontends with unexpected CORS/HTML redirects.
 
-### 23.3. Profile configs phải gắn với đúng test class
+### 23.3. Profile configs must stay bound to the right test classes
 
-Không dùng cùng static `SecurityWebFilterChain` và thay flags giữa tests. Với form login, Bearer-only hoặc CORS variants, khai báo **separate test classes/configuration keys** hoặc một application context có chains đúng matcher và chỉ sửa request inputs. Không gọi `http.build()` lại tùy tiện trên shared `ServerHttpSecurity` bean trong mỗi `@Test` để thay policy runtime.
+Do not share one static `SecurityWebFilterChain` and toggle flags between tests. For form login, Bearer-only, or CORS variants, define **separate test classes/configuration keys** or one application context with properly matched chains and vary only request inputs. Never rebuild `http.build()` inside every `@Test` on a shared `ServerHttpSecurity` bean to alter policy at runtime.
 
-### 23.4. CORS và security headers cũng là cấu hình dùng chung
+### 23.4. CORS and security headers are shared configuration too
 
-Một `CorsConfigurationSource`/`HttpHeaderWriter` singleton mutable bị sửa trong test có thể khiến test sau thấy origin lạ được chấp nhận hoặc CSP bị nới:
+A mutable singleton `CorsConfigurationSource` or `HttpHeaderWriter` altered during one test can cause a subsequent test to accept an untrusted origin or loosen CSP:
 
 ```text
 Test A: mutate allowedOrigins -> ["https://attacker.test"]
-Test B: test CORS default -> bất ngờ attacker Origin được chấp nhận
+Test B: test default CORS -> attacker Origin is unexpectedly accepted
 ```
 
-Tốt hơn tạo chính sách immutable qua config riêng, test contexts khác nhau và request-level positive/negative controls. Đừng sửa danh sách live CORS config trong một test rồi trông chờ `@AfterEach` khôi phục an toàn dưới parallel execution.
+Create immutable policies via separate configs, distinct test contexts, and request-level positive/negative controls. Never mutate live CORS configuration lists inside a test expecting `@AfterEach` to restore them safely under parallel execution.
 
-## 24. Runbook: 22 lỗi isolation hay gặp trong Reactive tests
+## 24. Runbook: 22 common isolation failures in Reactive tests
 
-### Lỗi A — Một test pass riêng, fail khi chạy sau một test tạo order
+### Issue A — A test passes alone, fails after an order-creating test
 
-**Nghi vấn:** singleton `InMemoryOrders`/repository dùng chung, DB rows chưa cleanup, hoặc Reactor publisher trước đó ghi muộn.
+**Suspects:** shared `InMemoryOrders`/repository singleton, uncleaned DB rows, or an earlier Reactor publisher writing late.
 
-**Xác minh:** ghi assert baseline trước test; dùng per-test namespace; đợi mọi publisher hoàn tất; kiểm tra context cache reuse. Không sửa bằng `@TestMethodOrder` để ép test “đúng thứ tự”.
+**Check:** assert clean baseline before the test; use per-test namespaces; await all publishers; inspect context cache reuse. Do not fix by forcing execution order with `@TestMethodOrder`.
 
-### Lỗi B — Anonymous request bất ngờ được xem là Alice
+### Issue B — Anonymous request is unexpectedly recognized as Alice
 
-**Nghi vấn:** `WebTestClient` bị mutate thành client Alice và tái sử dụng, `defaultHeader Authorization` hoặc `defaultCookie SESSION` còn sót, class-level `@WithMockUser` đang áp mọi test, hoặc server-side cookie jar dùng chung.
+**Suspects:** `WebTestClient` mutated to Alice and reused, leftover `defaultHeader Authorization` or `defaultCookie SESSION`, class-level `@WithMockUser` applying everywhere, or a shared server-side cookie jar.
 
-**Xác minh:** chạy sequence Alice → anonymous trên **base client mới**; inspect default headers/cookies; dùng `@WithAnonymousUser` khi class-level annotation là chủ đích; test live HTTP không credentials phải 401/302 theo chain.
+**Check:** run Alice -> anonymous in sequence on a **fresh base client**; inspect default headers/cookies; use `@WithAnonymousUser` when class-level defaults are intentional; test unauthenticated live HTTP requests for 401/302 per chain.
 
-### Lỗi C — USER có quyền ADMIN sau test trước đó
+### Issue C — USER retains ADMIN privileges after a previous test
 
-**Nghi vấn:** static `Authentication`, mutable shared authentication object, mock principal default, hoặc test chỉ kiểm ADMIN positive.
+**Suspects:** static `Authentication`, mutable shared authentication object, default mock principal, or tests checking only the ADMIN positive path.
 
-**Xác minh:** cùng test có ADMIN 200, USER 403, anonymous 401/redirect. Đọc authentication từ Reactor Context/request thay vì static/ThreadLocal.
+**Check:** verify ADMIN 200, USER 403, and anonymous 401/redirect in the same test. Read authentication from Reactor Context/request rather than static/ThreadLocal state.
 
-### Lỗi D — `@WithMockUser` không có tác dụng khi gọi server thật
+### Issue D — `@WithMockUser` has no effect against a real server
 
-**Giải thích:** annotation/mutator thiết lập mock context ở test client, không gửi credentials qua TCP tới thread/server. Với `RANDOM_PORT`, dùng HTTP Basic, Bearer thật hoặc form session cookie.
+**Explanation:** the annotation/mutator sets mock context in the test client and sends no credentials over TCP to server threads. With `RANDOM_PORT`, send real HTTP Basic, Bearer tokens, or form session cookies.
 
-### Lỗi E — `mockJwt()` chấp nhận token hết hạn trong test
+### Issue E — `mockJwt()` accepts an expired token in tests
 
-**Giải thích:** `mockJwt()` tạo `JwtAuthenticationToken` giả để test authorization, không chạy `ReactiveJwtDecoder` signature/expiry/issuer validation.
+**Explanation:** `mockJwt()` constructs a synthetic `JwtAuthenticationToken` for authorization tests without running `ReactiveJwtDecoder` signature, expiry, or issuer validation.
 
-**Xác minh:** tách mock authorization tests khỏi HTTP decoder tests với signed/expired/tampered JWT thật trong test issuer.
+**Check:** separate mock authorization tests from live HTTP decoder tests using real signed, expired, and tampered JWTs against a test issuer.
 
-### Lỗi F — Bob thấy đơn của Alice dù mock principal đúng
+### Issue F — Bob sees Alice's orders despite having the right mock principal
 
-**Nghi vấn:** repository query lọc sai `owner`/`tenant_id`, controller dùng static currentUser hoặc cache key không chứa tenant, hay data có sẵn từ test trước.
+**Suspects:** repository query fails to filter by `owner`/`tenant_id`, controller reads a static `currentUser`, cache keys omit the tenant, or data survived from a prior test.
 
-**Xác minh:** tạo order Alice; query Bob phải rỗng; thử Bob truy cập ID trực tiếp và assert 403/404 theo policy; test cross-tenant cùng `sub` khác claim tenant.
+**Check:** create Alice's order; confirm Bob's list is empty; have Bob request Alice's ID directly and assert 403/404 per policy; test cross-tenant access with the same `sub` and different tenant claims.
 
-### Lỗi G — POST thiếu CSRF vẫn thành công
+### Issue G — POST without CSRF still succeeds
 
-**Nghi vấn:** test client dùng chung đã gắn `csrf()`, browser chain CSRF bị disable hoặc sai securityMatcher.
+**Suspects:** shared test client already has `csrf()` applied, CSRF is disabled on the browser chain, or `securityMatcher` routed the path incorrectly.
 
-**Xác minh:** POST với principal nhưng **không** `csrf()` nhận 403 và không side effect; sau đó positive POST với `csrf()` hoặc actual token/cookie hợp lệ. Không dùng một mock helper để test repository lifecycle.
+**Check:** send a POST with a principal and **without** `csrf()` and expect 403 with zero side effects; follow with a positive POST using `csrf()` or a valid real token/cookie. Never rely on the mock helper to test repository lifecycles.
 
-### Lỗi H — S1/T1 dùng với S2 vẫn pass trong test WebSession repo
+### Issue H — S1/T1 still passes with S2 in a WebSession repo test
 
-**Nghi vấn:** hai bootstrap requests có cùng cookie jar/S1, test helper `csrf()` đã bypass, selected chain sai hoặc repository thực không phải WebSession.
+**Suspects:** the two bootstrap requests shared the same cookie jar/S1, the `csrf()` test helper bypassed validation, the wrong chain matched, or the configured repository is not actually WebSession-backed.
 
-**Xác minh:** S1/S2 session IDs khác; POST S2/T1 bị từ chối, POST S2/T2 pass; kiểm tra raw-vs-XOR handler và repo variant.
+**Check:** verify S1 and S2 have different session IDs; assert POST S2/T1 is rejected and POST S2/T2 passes; inspect raw-vs-XOR handlers and repository wiring.
 
-### Lỗi I — Reset store trong `@BeforeEach` nhưng vẫn flaky dưới parallel
+### Issue I — Resetting the store in `@BeforeEach` still flakes under parallel runs
 
-**Nguyên nhân:** test A đang xử lý trong Reactor và test B gọi `clearForTests()` giữa chừng. Thread-safe map không bảo vệ tính độc lập của dữ liệu.
+**Cause:** test A is mid-flight inside Reactor while test B calls `clearForTests()`. A thread-safe map does not guarantee logical data isolation.
 
-**Xử lý:** chạy tuần tự suite shared-state hoặc chuyển sang per-test namespace/containers. Không chỉ thay `HashMap` thành `ConcurrentHashMap` rồi kết luận đã hết race.
+**Fix:** run shared-state suites sequentially or migrate to per-test namespaces/containers. Do not merely swap `HashMap` for `ConcurrentHashMap` and assume races are gone.
 
-### Lỗi J — Test DB có row còn lại sau rollback
+### Issue J — Test DB still has leftover rows after rollback
 
-**Nguyên nhân:** test-managed JDBC `@Transactional` không bao trùm R2DBC request chạy trong server/transaction khác, hoặc event được ghi ngoài transaction.
+**Cause:** test-managed JDBC `@Transactional` does not wrap R2DBC queries executed on separate server threads/transactions, or events were emitted outside the transaction.
 
-**Xử lý:** dedicated test DB, namespace/cleanup đúng scope, test `TransactionalOperator` ở service boundary, xác minh commit/rollback và external side effects độc lập.
+**Fix:** use a dedicated test DB, scoped namespaces and cleanup, test `TransactionalOperator` at the service boundary, and verify commits, rollbacks, and external side effects independently.
 
-### Lỗi K — Đổi `System.setProperty` nhưng Security behavior không đổi
+### Issue K — Changing `System.setProperty` does not change Security behavior
 
-**Nguyên nhân:** `SecurityWebFilterChain`/`CorsConfiguration` đã được tạo khi context khởi động. Environment property mutable không nhất thiết rebind beans tự động.
+**Cause:** `SecurityWebFilterChain`/`CorsConfiguration` were already instantiated when the context started. Mutable environment properties do not automatically rebuild beans.
 
-**Xử lý:** dùng `@TestPropertySource`/`@ActiveProfiles` theo class/context, test request behavior; không mutate JVM global property giữa methods.
+**Fix:** use class/context-scoped `@TestPropertySource`/`@ActiveProfiles` and test real request behavior; never mutate JVM-global properties between methods.
 
-### Lỗi L — Container đã đổi port nhưng context vẫn kết nối port cũ
+### Issue L — Container switched ports while context connects to the old port
 
-**Nguyên nhân:** cached Spring context chứa R2DBC/Redis connection settings từ `@DynamicPropertySource` trước đó, container bị stop/restart hoặc subclass dùng dynamic properties khác.
+**Cause:** a cached Spring context retained R2DBC/Redis settings from an earlier `@DynamicPropertySource`, the container stopped/restarted, or subclasses varied dynamic suppliers.
 
-**Xử lý:** align container lifecycle với context, tránh đổi suppliers giữa subclasses; cân nhắc `@DirtiesContext` khi dynamic values khác bắt buộc theo Spring reference.
+**Fix:** align container lifetimes with context lifetimes, avoid changing suppliers across subclasses, and consider `@DirtiesContext` when distinct dynamic values are required per Spring reference.
 
-### Lỗi M — `@DirtiesContext` không xóa dữ liệu Redis/Kafka
+### Issue M — `@DirtiesContext` does not clear Redis or Kafka data
 
-**Giải thích:** annotation chỉ đóng/evict Spring `ApplicationContext`. External services vẫn giữ state.
+**Explanation:** the annotation only closes and evicts the Spring `ApplicationContext`. External services retain their state.
 
-**Xử lý:** cleanup theo test-owned resource, namespace/topic/schema riêng hoặc container riêng; không `FLUSHALL` trên shared Redis.
+**Fix:** clean up strictly test-owned resources via dedicated namespaces/topics/schemas or dedicated containers; never run `FLUSHALL` against a shared Redis.
 
-### Lỗi N — Test service mất principal sau `publishOn`
+### Issue N — Test service loses its principal after `publishOn`
 
-**Nguyên nhân:** service dùng `SecurityContextHolder` ThreadLocal hoặc tự tách publisher thành `subscribe()`/CompletableFuture mà không thiết kế context propagation.
+**Cause:** the service uses `SecurityContextHolder` ThreadLocal or breaks context propagation via manual `subscribe()` or `CompletableFuture`.
 
-**Xử lý:** `ReactiveSecurityContextHolder.getContext()` trong reactive pipeline; dùng `contextWrite(withAuthentication(...))` ở unit tests và verify qua scheduler hop.
+**Fix:** read `ReactiveSecurityContextHolder.getContext()` in the reactive pipeline; use `contextWrite(withAuthentication(...))` in unit tests and test across scheduler hops.
 
-### Lỗi O — Service log audit chạy sau khi test đã cleanup
+### Issue O — Service audit logging executes after test cleanup already ran
 
-**Nguyên nhân:** fire-and-forget `subscribe()`, test dùng sleep tùy ý hoặc mock/Redis teardown trước khi publisher hoàn thành.
+**Cause:** fire-and-forget `subscribe()`, arbitrary sleeps in tests, or tearing down mocks/Redis before the publisher completes.
 
-**Xử lý:** compose `Mono`/`Flux` và await bằng `StepVerifier`/terminal operator trong JUnit; với external queues, đợi acknowledgment và cleanup theo namespace.
+**Fix:** compose `Mono`/`Flux` chains and await completion with `StepVerifier` or terminal operators in JUnit; for external queues, await acknowledgments and clean up by namespace.
 
-### Lỗi P — Tests mock dùng chung một `@MockitoBean` có invocation history bất ngờ
+### Issue P — Mock tests sharing a `@MockitoBean` observe unexpected invocation history
 
-**Nguyên nhân:** mock lifecycle/reset mode không như test giả định, hoặc test song song cùng gọi một mock.
+**Cause:** the mock lifecycle/reset mode does not match test expectations, or concurrent tests invoke the same mock simultaneously.
 
-**Xử lý:** kiểm tra Spring Framework/Boot version và mock reset strategy; dùng local mocks/isolated context khi cần, tránh parallel tests shared mock.
+**Fix:** check your Spring Framework/Boot version and mock reset strategy; prefer local mocks or isolated contexts when needed, and avoid parallelizing tests over shared mocks.
 
-### Lỗi Q — Timeout/session-expiration test xanh nhưng production không hết hạn
+### Issue Q — Timeout/session-expiration test passes while production fails to expire
 
-**Nguyên nhân:** `StepVerifier.withVirtualTime` chỉ kiểm soát Reactor schedulers phù hợp, không chi phối Redis TTL/DB expiry hoặc browser HSTS clock.
+**Cause:** `StepVerifier.withVirtualTime` controls eligible Reactor schedulers only, not Redis TTL, DB expiry, or browser HSTS clocks.
 
-**Xử lý:** test logic với injected `Clock`, Redis/session expiration với test store/TTL thật, browser behavior với HTTPS staging.
+**Fix:** test time logic with an injected `Clock`, Redis/session expiration against real test stores/TTLs, and browser policies in HTTPS staging.
 
-### Lỗi R — TestContext báo “context no longer active” khi parallel
+### Issue R — TestContext throws "context no longer active" in parallel runs
 
-**Nguyên nhân:** context cache bị `@DirtiesContext`/LRU eviction trong luồng khác, hoặc quá nhiều cache keys khác nhau khiến context đóng bất ngờ.
+**Cause:** `@DirtiesContext` or LRU eviction closed a cached context from another thread, or too many cache key variants triggered unexpected context shutdowns.
 
-**Xử lý:** xem `org.springframework.test.context.cache=DEBUG`; giảm `@DirtiesContext`/context variants; tắt parallel với các class không phù hợp theo Spring guidelines.
+**Fix:** inspect `org.springframework.test.context.cache=DEBUG`; reduce `@DirtiesContext` and context permutations; disable parallel execution for incompatible classes per Spring guidelines.
 
-### Lỗi S — `@WebFluxTest` pass nhưng full app dùng chain khác
+### Issue S — `@WebFluxTest` passes while the full app enforces a different chain
 
-**Nguyên nhân:** slice chưa import custom `SecurityWebFilterChain`/CorsWebFilter/CSRF repository, hoặc bean override đã thay test wiring.
+**Cause:** the slice did not import the custom `SecurityWebFilterChain`/`CorsWebFilter`/CSRF repository, or a bean override altered test wiring.
 
-**Xử lý:** assert chain behavior trên mock context đầy đủ và `@SpringBootTest`; thêm test HTTP live cho auth/cookie flows; không mock mọi security filters.
+**Fix:** assert chain behavior against a full mock context and `@SpringBootTest`; add live HTTP tests for auth/cookie flows; avoid mocking away core security filters.
 
-### Lỗi T — Anonymous API trả 302 thay vì 401
+### Issue T — Anonymous API calls return 302 instead of 401
 
-**Nguyên nhân:** API path không match Bearer chain, rơi vào browser form-login fallback, hoặc test profile config sai.
+**Cause:** the API path did not match the Bearer chain and fell back to browser form login, or test profile config was miswired.
 
-**Xử lý:** test `/api/**`/`/api-v2/**` với request anonymous, xác nhận selected chain; Bearer-only API trả 401/`WWW-Authenticate`, browser route 302 khi đã cấu hình form-login.
+**Fix:** test `/api/**` and `/api-v2/**` anonymously to confirm chain selection; Bearer-only APIs return 401/`WWW-Authenticate`, while browser routes return 302 when form login is active.
 
-### Lỗi U — CORS preflight đôi lúc 401 sau khi test khác sửa allowlist
+### Issue U — CORS preflight intermittently returns 401 after another test edits the allowlist
 
-**Nguyên nhân:** `CorsConfiguration` singleton mutable bị test khác chỉnh, filter order/profile khác, gateway sở hữu CORS trong một env nhưng không trong env khác.
+**Cause:** a mutable singleton `CorsConfiguration` was edited by another test, filter ordering/profiles differed, or an API gateway owns CORS in one environment but not another.
 
-**Xử lý:** policy immutable/per-context; OPTIONS + Origin + Access-Control-Request-Method positive/negative controls; không chia sẻ mutable CORS config. Preflight thường không mang auth cookie.
+**Fix:** keep CORS policies immutable per context; add positive/negative `OPTIONS` + `Origin` + `Access-Control-Request-Method` controls; never share mutable CORS configs. Preflights normally carry no auth cookies.
 
-### Lỗi V — Browser E2E có cookie Alice trong context của Bob
+### Issue V — Browser E2E sees Alice's cookies inside Bob's context
 
-**Nguyên nhân:** Playwright/Selenium tests dùng chung browser context/storage state hoặc cookie jar profile, hoặc frontend tự cache Authorization trong local storage shared.
+**Cause:** Playwright/Selenium tests reuse a browser context, storage state, or cookie jar profile, or frontend code caches Authorization headers in shared local storage.
 
-**Xử lý:** mỗi identity dùng browser context/incognito profile/storage riêng, reset service worker/local/session storage theo test ownership và logout/invalidate sessions. Test UI và API phải xác minh data access chứ không chỉ hiển thị tên user.
+**Fix:** assign each identity a clean browser context/incognito profile/storage state, clear service workers and local/session storage per test owner, and explicitly log out/invalidate sessions. Both UI and API tests must verify data access, not merely the displayed username.
 
-## 25. Ma trận regression cho các ranh giới cô lập
+## 25. Regression matrix for isolation boundaries
 
-| ID | Ca thử | Kỳ vọng |
+| ID | Test case | Expected result |
 | --- | --- | --- |
 | I01 | Alice `GET /private/whoami` | 200, body Alice |
-| I02 | Alice xong, anonymous cùng baseline | 401/redirect theo chain, không còn Alice |
+| I02 | After Alice, anonymous on same baseline | 401/redirect per chain, never Alice |
 | I03 | Bob `GET /private/whoami` | 200, body Bob |
 | I04 | ADMIN `GET /admin/count` | 200 |
 | I05 | USER `GET /admin/count` | 403 |
 | I06 | Anonymous `GET /admin/count` | 401/redirect |
-| I07 | Alice POST hợp lệ + mock CSRF | 201, owner Alice |
-| I08 | Bob list sau I07 trong cùng test | Không thấy data Alice |
-| I09 | Bob truy cập ID resource Alice | 403/404 theo domain policy |
-| I10 | Alice POST thiếu CSRF | 403, zero side effect |
-| I11 | Client có default Authorization Alice | Chỉ request của client ấy có auth |
-| I12 | Baseline client sau mutated client | Không có default auth/cookie |
-| I13 | WebSession S1/T1 positive | Được chấp nhận |
+| I07 | Alice valid POST + mock CSRF | 201, owner Alice |
+| I08 | Bob lists orders after I07 in same test | Alice's data hidden |
+| I09 | Bob accesses Alice's resource ID | 403/404 per domain policy |
+| I10 | Alice POST without CSRF | 403, zero side effects |
+| I11 | Client with default Alice Authorization | Only requests via that client are authenticated |
+| I12 | Baseline client after mutated client | No default auth/cookies |
+| I13 | WebSession S1/T1 positive | Accepted |
 | I14 | WebSession S2/T1 negative | 403 |
-| I15 | WebSession S2/T2 positive | Được chấp nhận |
-| I16 | Old session/token sau invalidate/logout | Không được dùng trái policy |
-| I17 | Cookie CSRF repo raw/header | Đúng theo configured request handler |
+| I15 | WebSession S2/T2 positive | Accepted |
+| I16 | Stale session/token after invalidation/logout | Rejected per policy |
+| I17 | Cookie CSRF repo raw/header | Matches configured request handler |
 | I18 | Reactive Context Alice subscription | Alice |
-| I19 | Cùng publisher với Bob subscription | Bob, không Alice |
-| I20 | Không có Reactor auth context | Anonymous/default |
-| I21 | `publishOn` với Reactor context | Vẫn đúng principal |
+| I19 | Same publisher with Bob subscription | Bob, not Alice |
+| I20 | Missing Reactor auth context | Anonymous/default |
+| I21 | `publishOn` with Reactor context | Principal preserved |
 | I22 | `@WithMockUser(USER)` method security | 403/AccessDenied |
-| I23 | `@WithMockUser(ADMIN)` method security | Pass |
-| I24 | JWT mock với wrong scope | 403 |
-| I25 | JWT mock với wrong tenant | Không đọc cross-tenant data |
-| I26 | Live JWT signature/issuer/expiry invalid | 401 theo decoder |
-| I27 | Profile strict vs compatibility | Cấu hình/response theo context riêng |
-| I28 | `@TestPropertySource` khác nhau | Environment keys tách đúng |
-| I29 | `@DynamicPropertySource` container port | URL đúng container còn sống |
-| I30 | Cached context singleton data | Có reset/namespace trước mỗi test |
-| I31 | Mock override stubbing/history | Không ảnh hưởng ca sau |
-| I32 | R2DBC cleanup scoped by testRun | Không xóa dữ liệu test khác |
-| I33 | Redis keys/sessions per test | Không lẫn keys hoặc cookie jars |
-| I34 | Reactor virtual time | Timer test không ngủ thời gian thực |
-| I35 | Redis TTL expiry thật | Không suy từ virtual time |
-| I36 | Parallel tests với shared store | Không chạy song song hoặc có namespace |
-| I37 | Context cache eviction/DirtiesContext | Không đóng context đang dùng |
-| I38 | Browser contexts Alice/Bob | Cookies/storage tách biệt |
-| I39 | Multi-chain API `/api/**` | Bearer policy, không form-login fallback |
-| I40 | Multi-chain browser `/private/**` | Session/CSRF policy còn bảo vệ |
-| I41 | CORS preflight không cookie | Policy quyết định trước authentication |
-| I42 | CSP/HSTS ở public HTML/HTTPS owner | Headers đúng, không rò policy test |
+| I23 | `@WithMockUser(ADMIN)` method security | Passes |
+| I24 | Mock JWT with wrong scope | 403 |
+| I25 | Mock JWT with wrong tenant | Cannot read cross-tenant data |
+| I26 | Live JWT invalid signature/issuer/expiry | 401 per decoder |
+| I27 | Strict vs. compatibility profile | Config/response matches each context |
+| I28 | Distinct `@TestPropertySource` | Environment keys properly isolated |
+| I29 | `@DynamicPropertySource` container port | URL targets live container |
+| I30 | Cached context singleton data | Reset or namespaced before each test |
+| I31 | Mock override stubbing/history | Does not affect subsequent cases |
+| I32 | R2DBC cleanup scoped by `testRun` | Leaves other tests' data untouched |
+| I33 | Per-test Redis keys/sessions | No mixed keys or cookie jars |
+| I34 | Reactor virtual time | Timer tests do not sleep in real time |
+| I35 | Real Redis TTL expiry | Not inferred from virtual time |
+| I36 | Parallel tests with shared store | Not run concurrently or fully namespaced |
+| I37 | Context cache eviction/DirtiesContext | Never closes an active context |
+| I38 | Alice/Bob browser contexts | Cookies and storage separated |
+| I39 | Multi-chain API `/api/**` | Bearer policy, no form-login fallback |
+| I40 | Multi-chain browser `/private/**` | Session/CSRF policy stays enforced |
+| I41 | CORS preflight without cookies | Policy decides before authentication |
+| I42 | CSP/HSTS on public HTML/HTTPS owner | Headers valid, no test policy leakage |
 
-### 25.1. Bộ assertions tối thiểu cho mỗi security-sensitive endpoint
+### 25.1. Minimum assertion set per security-sensitive endpoint
 
-Không chỉ test “người có quyền thành công”. Đối với một endpoint, nên có:
+Do not test only "authorized user succeeds." Every endpoint should cover:
 
-1. **Positive identity**: owner/user hợp lệ được quyền.
-2. **Negative identity**: user khác không được đọc/ghi dữ liệu.
-3. **Negative authority**: user thiếu role/scope bị từ chối.
-4. **Anonymous**: không có auth thì 401/redirect theo chain.
-5. **CSRF**: nếu cookie-backed browser state-changing request, thiếu token bị 403; có token đúng được tiếp tục.
-6. **Data side effect**: request bị từ chối không tạo/sửa dữ liệu.
-7. **Configuration**: policy/chain expected được nạp, không bị test profile khác nới lỏng.
-8. **Repeatability**: chạy test một mình, toàn suite, đảo thứ tự/shard và parallel khi phù hợp cho cùng kết quả.
+1. **Positive identity**: valid owner/user is granted access.
+2. **Negative identity**: another user cannot read or write the data.
+3. **Negative authority**: user lacking required role/scope is denied.
+4. **Anonymous**: unauthenticated call returns 401/redirect per chain.
+5. **CSRF**: for cookie-backed browser state-changing requests, missing token gets 403; valid token proceeds.
+6. **Data side effects**: rejected requests create or modify zero data.
+7. **Configuration**: expected policy/chain is active, never relaxed by another test profile.
+8. **Repeatability**: passing in isolation, full suite, reversed order/sharding, and parallel runs when parallel-safe.
 
-### 25.2. Tại sao không cần mọi hàng trong mọi test class?
+### 25.2. Why not run every row in every test class?
 
-Một unit Reactor Context không cần start Redis; một `@WebFluxTest` authorization không nên ép kiểm HSTS TLS public; một end-to-end browser test không kiểm tất cả JWT signature edge cases bằng mock token. **Chọn lớp test đúng threat model**, nhưng bao phủ đủ các ranh giới để tránh lỗ hổng do mỗi suite chỉ giả lập nơi khác đã kiểm.
+A Reactor Context unit test does not need Redis running; an authorization `@WebFluxTest` should not be forced to check public TLS HSTS; a browser E2E test should not test every JWT signature edge case with mock tokens. **Match the test tier to the threat model**, while covering enough across boundaries so gaps never slip through between suites that each assume another suite checked them.
 
-## 26. Bài tập thực hành
+## 26. Hands-on exercises
 
-### Bài 1 — Tái hiện test contamination từ singleton bean
+### Exercise 1 — Reproduce test contamination from a singleton bean
 
-Dựng fixture `IsolationWebConfig`/`IsolationSecurityConfig`/`IsolationController`. Tạo một test POST order Alice và một test kỳ vọng store rỗng. Bỏ `orders.clearForTests()`, chạy từng method riêng và cả suite, nhận diện kết quả phụ thuộc thứ tự. Khôi phục reset hoặc per-test namespace; giải thích vì sao test instance mới không tạo singleton bean mới khi context cached.
+Set up the `IsolationWebConfig`/`IsolationSecurityConfig`/`IsolationController` fixture. Write one test that POSTs Alice's order and another test expecting an empty store. Remove `orders.clearForTests()`, run methods individually and as a suite, and observe order-dependent results. Restore the reset or add per-test namespaces, and explain why a new test instance does not yield a fresh singleton bean when the context is cached.
 
-### Bài 2 — Principal tách biệt ở cùng một WebTestClient baseline
+### Exercise 2 — Separate principals on a single baseline `WebTestClient`
 
-Viết một `@Test` gọi GET `/private/whoami` theo thứ tự Alice → anonymous → Bob → anonymous, sử dụng `base.mutateWith(mockUser(...))` chỉ với request cần auth. Kiểm response đúng từng principal. Sau đó cố tình đổi `base = base.mutateWith(mockUser("alice"))` và quan sát test anonymous bị ảnh hưởng như thế nào.
+Write one `@Test` calling GET `/private/whoami` in order Alice -> anonymous -> Bob -> anonymous, applying `base.mutateWith(mockUser(...))` only per authenticated request. Verify each response principal. Then deliberately assign `base = base.mutateWith(mockUser("alice"))` and observe how the anonymous call is affected.
 
-### Bài 3 — Role isolation
+### Exercise 3 — Role isolation
 
-Gọi `GET /admin/count` bằng ADMIN, USER, anonymous. Assert tương ứng 200, 403, 401 (với HTTP Basic fixture), rồi thử đổi chain sang form login để hiểu vì sao anonymous có thể 302. Không sửa expected chỉ để xanh mà bỏ qua loại authentication entry point.
+Call `GET /admin/count` as ADMIN, USER, and anonymous. Assert 200, 403, and 401 respectively (with the HTTP Basic fixture), then switch the chain to form login to observe why anonymous returns 302. Never tweak expected status codes just to turn tests green while ignoring the configured authentication entry point.
 
-### Bài 4 — Tách dữ liệu Alice/Bob
+### Exercise 4 — Isolating Alice and Bob's data
 
-Alice POST order `BOOK-01` với CSRF hợp lệ; Bob GET list phải rỗng. Thêm endpoint `GET /private/orders/{id}` chỉ chủ sở hữu được xem, thử Bob dùng trực tiếp ID của Alice và assert 403/404 theo policy. Vì sao lọc list theo principal chưa đủ chống IDOR?
+Alice POSTs order `BOOK-01` with valid CSRF; Bob's GET list must be empty. Add `GET /private/orders/{id}` restricted to the owner, then have Bob call Alice's ID directly and assert 403/404 per policy. Why is filtering list endpoints by principal insufficient against IDOR?
 
-### Bài 5 — Không để `csrf()` từ ca trước che mất lỗi
+### Exercise 5 — Prevent an earlier `csrf()` from hiding missing-token bugs
 
-Trong một test, tạo local client `aliceWithCsrf` và baseline client `aliceNoCsrf`. POST cùng payload: một request 201, request còn lại 403; kiểm totalCount chỉ tăng một lần. Không mutate field `base` thành client đã có `csrf()`.
+In one test, create a local `aliceWithCsrf` client and a baseline `aliceNoCsrf` client. POST the same payload with both: one returns 201 and the other 403; verify `totalCount` increments only once. Never mutate field `base` into a client with `csrf()` baked in.
 
-### Bài 6 — Hai WebSessions và actual token round-trip
+### Exercise 6 — Two WebSessions and real token round-trip
 
-Bổ sung `GET /public/csrf` vào controller variant, sử dụng WebSession repository. Bootstrap S1/T1 và S2/T2 bằng hai cookie jars độc lập, thử S2/T1 bị chặn, S2/T2 được phép. Sau khi logout/invalidate S1, replay token cũ không được xử lý. Không dùng `mutateWith(csrf())` trong actual-token suite.
+Add `GET /public/csrf` to a controller variant using the WebSession repository. Bootstrap S1/T1 and S2/T2 via two independent cookie jars, verify S2/T1 is blocked, and verify S2/T2 succeeds. After logging out or invalidating S1, verify replaying the old token is rejected. Never use `mutateWith(csrf())` in the real-token suite.
 
-### Bài 7 — Ranh giới raw cookie vs XOR
+### Exercise 7 — Raw cookie vs. XOR boundary
 
-Thay WebSession repo bằng `CookieServerCsrfTokenRepository` trong test context riêng. Phân biệt raw `XSRF-TOKEN` cookie với exposed masked token và `ServerCsrfTokenRequestHandler`. Viết test thiếu header/sai header/đúng header, không gán sai contract server-side WebSession binding cho cookie repo.
+Swap the WebSession repo for `CookieServerCsrfTokenRepository` in a dedicated test context. Distinguish the raw `XSRF-TOKEN` cookie from the exposed masked token and `ServerCsrfTokenRequestHandler`. Test missing header, invalid header, and valid header without projecting WebSession server-side binding invariants onto the cookie repo.
 
-### Bài 8 — Context cache với hai `@TestPropertySource`
+### Exercise 8 — Context caching with two `@TestPropertySource` configs
 
-Viết hai classes có `app.security.mode=strict` và `compatibility`, assert Environment mỗi class; bổ sung custom Security config thật sự đọc mode, rồi kiểm HTTP behavior khác nhau. Bật cache DEBUG để thấy context hit/miss. Không dùng `System.setProperty` giữa methods.
+Write two classes specifying `app.security.mode=strict` and `compatibility`, asserting `Environment` in each; add custom Security config that actually reads the mode and verify differing HTTP behavior. Enable cache `DEBUG` logging to observe hits and misses. Never call `System.setProperty` between methods.
 
-### Bài 9 — Dynamic container property và R2DBC
+### Exercise 9 — Dynamic container properties and R2DBC
 
-Khởi tạo một dedicated PostgreSQL Testcontainer, đăng ký `spring.r2dbc.url`/credentials bằng `@DynamicPropertySource`. Chạy tests với hai `testRun` UUID khác nhau, cleanup chỉ rows của run mình. Cố tình đóng container trước khi cached context hoàn thành và mô tả vì sao connection pool vẫn trỏ tới old port.
+Start a dedicated PostgreSQL Testcontainer and register `spring.r2dbc.url`/credentials via `@DynamicPropertySource`. Run tests under two distinct `testRun` UUIDs, cleaning up only each run's own rows. Deliberately stop the container before the cached context finishes and explain why the connection pool still targets the old port.
 
-### Bài 10 — Reactive authentication trong hai subscriptions
+### Exercise 10 — Reactive authentication across two subscriptions
 
-Sử dụng cùng `Mono<String> whoami` đọc `ReactiveSecurityContextHolder.getContext()`. Một subscription dùng Alice, một dùng Bob, một anonymous; kiểm kết quả tương ứng. Thêm `publishOn(Schedulers.parallel())`. Vì sao một static `Authentication` field là sai ngay cả khi test chạy tuần tự?
+Use a single `Mono<String> whoami` reading `ReactiveSecurityContextHolder.getContext()`. Subscribe once as Alice, once as Bob, and once anonymously, asserting each output. Add `publishOn(Schedulers.parallel())`. Why is a static `Authentication` field broken even under sequential execution?
 
-### Bài 11 — Method security với `@WithMockUser`
+### Exercise 11 — Method security with `@WithMockUser`
 
-Viết `AdminReportService` có `@PreAuthorize("hasRole('ADMIN')")` và `@EnableReactiveMethodSecurity`. Test anonymous/USER bị denied, ADMIN pass với `StepVerifier`. Thêm test với custom principal hoặc `@WithUserDetails` nếu service phụ thuộc loại principal riêng. Không dùng `@WithMockUser` để chứng minh JWT signature verification.
+Implement `AdminReportService` with `@PreAuthorize("hasRole('ADMIN')")` and `@EnableReactiveMethodSecurity`. Verify anonymous and USER are denied while ADMIN passes via `StepVerifier`. Add tests using a custom principal or `@WithUserDetails` if your service inspects a custom principal type. Never use `@WithMockUser` as evidence of JWT signature validation.
 
-### Bài 12 — JWT scope, issuer và tenant
+### Exercise 12 — JWT scope, issuer, and tenant
 
-Dùng `mockJwt()` để test SCOPE reader vs writer và claim `tenant_id`. Sau đó dùng `RANDOM_PORT` và test issuer/decoder thật để gửi JWT đúng chữ ký, chữ ký sai, issuer sai và token hết hạn. Giải thích vì sao một mock JWT có claim `exp` cũ vẫn có thể pass mock test.
+Use `mockJwt()` to verify reader vs. writer scopes and `tenant_id` claims. Then run with `RANDOM_PORT` and a real test issuer/decoder sending valid signed JWTs, tampered signatures, wrong issuers, and expired tokens. Explain why a mock JWT carrying an old `exp` claim can still pass a mock test.
 
-### Bài 13 — Parallel test race
+### Exercise 13 — Parallel test race
 
-Cho hai tests cùng sử dụng `InMemoryOrders` singleton và mỗi `@BeforeEach` gọi `clearForTests()`. Bật parallel JUnit trong **dedicated test branch** và tái hiện race (nếu có). Sửa bằng namespace/case-owned keys hoặc `@Execution(SAME_THREAD)` khi suite thực sự dùng resource độc quyền. Nêu rõ SAME_THREAD không khóa Redis cho JVM khác.
+Run two tests sharing the `InMemoryOrders` singleton with `@BeforeEach` calling `clearForTests()`. Enable JUnit parallel execution on a **dedicated test branch** to reproduce the race. Fix it with namespaced/case-owned keys or `@Execution(SAME_THREAD)` when the suite requires exclusive resources. Explain why `SAME_THREAD` does not lock Redis across other JVMs.
 
-### Bài 14 — Virtual time không thay Redis TTL
+### Exercise 14 — Virtual time does not expire Redis TTL
 
-Viết `StepVerifier.withVirtualTime` cho `Mono.delay(Duration.ofHours(1))`. Sau đó thử session Redis TTL thật trong một dedicated Redis test container và so sánh: virtual time của Reactor có làm Redis key expire ngay không? Thiết kế test session timeout phù hợp thay vì `Thread.sleep` tùy ý.
+Write a `StepVerifier.withVirtualTime` test for `Mono.delay(Duration.ofHours(1))`. Next, test a real Redis session TTL inside a dedicated Redis test container and compare: does Reactor virtual time expire the Redis key immediately? Design an appropriate session timeout test rather than relying on arbitrary `Thread.sleep` calls.
 
-### Bài 15 — Browser contexts độc lập
+### Exercise 15 — Independent browser contexts
 
-Trong staging HTTPS, tạo hai browser contexts A/B với storage tách biệt. Login Alice/Bob bằng credentials test, POST với CSRF token đúng, thử GET order người khác theo direct resource ID, logout A rồi kiểm B không bị ảnh hưởng. Quan sát cookie `Secure/SameSite/HttpOnly`/CORS/CSP và redaction artifacts.
+Against HTTPS staging, create two browser contexts A and B with separate storage. Log in Alice and Bob with test credentials, POST with valid CSRF tokens, attempt GET on the other user's resource by direct ID, log out A, and confirm B remains unaffected. Inspect `Secure/SameSite/HttpOnly` cookies, CORS/CSP, and redacted test artifacts.
 
-### Bài 16 — API chain và browser fallback
+### Exercise 16 — API chain and browser fallback
 
-Tạo `/api/**` Bearer-only chain và browser form-login fallback. Kiểm anonymous API 401, browser 302, browser POST thiếu CSRF 403, request `/api-v2/**` không lọt sai chain. Đánh giá rủi ro nếu API matcher bị đổi thành `/**`.
+Configure a Bearer-only `/api/**` chain and a browser form-login fallback. Verify anonymous API returns 401, browser returns 302, browser POST without CSRF returns 403, and `/api-v2/**` does not route into the wrong chain. Assess the risk if the API matcher were changed to `/**`.
 
-### Bài 17 — CI sharding và trạng thái shared
+### Exercise 17 — CI sharding and shared state
 
-Chạy cùng suite trên hai Gradle workers/JVM forks trỏ đến một Redis/container. Thiết kế `runId` + `testId` key prefix và cleanup scope, hoặc mỗi worker một Redis instance. Đo context cache hits và tài nguyên còn tồn sau suite; chứng minh không còn stale sessions/rows/queued events.
+Run the same suite across two Gradle workers or JVM forks targeting a single Redis/container. Design a `runId` + `testId` key prefix and cleanup scope, or allocate one Redis instance per worker. Measure context cache hits and leftover resources after the run to verify zero stale sessions, rows, or queued events remain.
 
-## 27. Checklist trước khi đưa bộ Reactive Security tests vào CI
+## 27. Checklist before adding the Reactive Security test suite to CI
 
-- [ ] Mỗi test có **baseline rõ ràng**, không dựa vào kết quả/test data của method trước.
-- [ ] Biết `ApplicationContext` có thể được cache và chia sẻ singleton beans giữa test classes.
-- [ ] Có phương án cô lập dữ liệu của singleton fixture: reset **tuần tự** hoặc per-test namespace.
-- [ ] Không giữ principal, CSRF token, session cookie hay client auth mặc định trong static fields.
-- [ ] `WebTestClient` baseline không mang Authorization/cookie/CSRF test mutators.
-- [ ] `mockUser()`/`mockJwt()` chỉ gắn vào test request/local client cần thiết.
-- [ ] Anonymous negative control chạy sau authenticated requests và vẫn bị từ chối.
-- [ ] Có tests ADMIN/USER/anonymous và role/scope khác nhau.
-- [ ] Tenant/owner filtering được test cả list lẫn direct resource ID.
-- [ ] Side effect count/rows/events bằng 0 khi CSRF hoặc authorization từ chối.
-- [ ] Phân biệt mock `csrf()` success với actual WebSession/cookie/CSRF token round-trip.
-- [ ] S1/T1 và S2/T2 thực sự dùng khác session IDs/cookie jars khi test WebSession repo.
-- [ ] Không gán token session-binding invariant cho Cookie CSRF repository mặc định.
-- [ ] Không đọc `Authentication` từ một static field hoặc ThreadLocal trong Reactive pipeline.
-- [ ] Direct reactive publisher tests dùng `ReactiveSecurityContextHolder`/`contextWrite`/`StepVerifier`.
-- [ ] Method security tests có `@EnableReactiveMethodSecurity` và test annotations/listeners phù hợp.
-- [ ] `@WithMockUser` ở class-level không vô tình áp vào anonymous tests.
-- [ ] `mockJwt()`/`mockOAuth2Login()` không được dùng để kết luận signature, expiry hay OAuth2 grant flow thật.
-- [ ] HTTP server live tests gửi credentials/cookies/tokens qua request thực, không chỉ mock context.
-- [ ] `@TestPropertySource`/`@ActiveProfiles` dùng theo test class/context, không mutate System properties theo method.
-- [ ] Khi test config khác nhau, Security/CORS/Header beans **thực sự đọc** properties và được test behavior.
-- [ ] `@DynamicPropertySource` suppliers khớp container lifecycle và giá trị test hiện hành.
-- [ ] `@DirtiesContext` chỉ dùng khi context thật sự dirty; không dùng nó thay external data cleanup.
-- [ ] Bean overrides (`@MockitoBean`/`@MockBean`) được quản lý reset/lifecycle đúng version.
-- [ ] Không chạy parallel tests share state/`@DirtiesContext`/mock bean nếu không có bảo vệ phù hợp.
-- [ ] JUnit resource lock được hiểu là **trong JVM/execution engine**, không áp CI forks khác.
-- [ ] R2DBC external HTTP writes không bị mặc định coi là rollback bởi JUnit `@Transactional`.
-- [ ] Data cleanup chỉ xóa test-owned DB rows/Redis keys; không đụng production/dev shared DB.
-- [ ] Không dùng Redis `FLUSHALL` hoặc truncate toàn DB không được dành riêng cho suite.
-- [ ] Mọi asynchronous publisher/cleanup đều được await trước khi test hoàn thành.
-- [ ] Không fire-and-forget `subscribe()` trong handler chỉ để test qua.
-- [ ] `Clock`/Reactor virtual time dùng đúng scope; không coi nó là Redis/browser/system clock.
-- [ ] Browser contexts/cookie jars/storages Alice/Bob/anonymous tách biệt.
-- [ ] CORS origin/method/header policy không bị mutate bởi một test khác.
-- [ ] CSP/HSTS và Security headers được test trên đúng HTML/public HTTPS owner.
-- [ ] Multi-chain path matcher có tests boundary API vs browser; CSRF browser không bị nới khi API đổi.
-- [ ] Suite pass khi chạy từng test, chạy toàn bộ, lặp lại, đảo thứ tự/shard và parallel **nếu được thiết kế cho parallel**.
-- [ ] Logs/CI artifacts không ghi raw session IDs, CSRF tokens, JWTs, passwords hoặc secrets.
+- [ ] Every test starts from a **clear baseline**, independent of prior methods' outcomes or data.
+- [ ] Team accounts for `ApplicationContext` caching and shared singleton beans across test classes.
+- [ ] Singleton fixture data has an isolation plan: **sequential** reset or per-test namespaces.
+- [ ] Principals, CSRF tokens, session cookies, and default auth clients are never stored in static fields.
+- [ ] The baseline `WebTestClient` carries no Authorization headers, cookies, or CSRF test mutators.
+- [ ] `mockUser()`/`mockJwt()` attach only to specific requests or local clients needing them.
+- [ ] Anonymous negative controls run immediately after authenticated calls and are still rejected.
+- [ ] Coverage includes ADMIN, USER, anonymous, and distinct roles/scopes.
+- [ ] Tenant/owner filtering is tested across both list endpoints and direct resource ID access.
+- [ ] Side effect counts, DB rows, and events remain zero when CSRF or authorization denies a request.
+- [ ] Tests distinguish mock `csrf()` success from real WebSession/cookie/CSRF token round-trips.
+- [ ] S1/T1 and S2/T2 use genuinely distinct session IDs/cookie jars when testing the WebSession repo.
+- [ ] Server-side session-binding invariants are not mistakenly asserted on default Cookie CSRF repositories.
+- [ ] `Authentication` is never read from static fields or ThreadLocals inside Reactive pipelines.
+- [ ] Direct reactive publisher tests use `ReactiveSecurityContextHolder`/`contextWrite`/`StepVerifier`.
+- [ ] Method security tests configure `@EnableReactiveMethodSecurity` and compatible listeners/annotations.
+- [ ] Class-level `@WithMockUser` never leaks silently into anonymous tests.
+- [ ] `mockJwt()`/`mockOAuth2Login()` are not used to validate signatures, expiry, or real OAuth2 grant flows.
+- [ ] Live HTTP server tests pass real credentials, cookies, and tokens over actual requests rather than mock contexts.
+- [ ] `@TestPropertySource`/`@ActiveProfiles` are scoped per test class/context; System properties are never mutated per method.
+- [ ] Across config variants, Security/CORS/Header beans **actually read** those properties and undergo behavioral tests.
+- [ ] `@DynamicPropertySource` suppliers align with container lifetimes and active test settings.
+- [ ] `@DirtiesContext` is used only when a context is genuinely dirty, never as a substitute for external cleanup.
+- [ ] Bean overrides (`@MockitoBean`/`@MockBean`) follow version-appropriate reset/lifecycle rules.
+- [ ] Parallel execution is disabled for tests sharing state, using `@DirtiesContext`, or sharing mocks without protection.
+- [ ] JUnit resource locks are recognized as **JVM/execution-engine scoped**, not protective across separate CI forks.
+- [ ] External R2DBC HTTP writes are not assumed to roll back via JUnit `@Transactional`.
+- [ ] Cleanup removes only test-owned DB rows and Redis keys, never touching shared production/dev databases.
+- [ ] Redis `FLUSHALL` and full-DB truncation are never executed outside suite-dedicated instances.
+- [ ] All asynchronous publishers and cleanup steps are awaited before test exit.
+- [ ] Handlers never call fire-and-forget `subscribe()` just to make a test pass.
+- [ ] `Clock` and Reactor virtual time are applied within their valid scope, never mistaken for Redis/browser/system clocks.
+- [ ] Alice, Bob, and anonymous browser contexts/cookie jars/storages stay separated.
+- [ ] CORS origin/method/header policies are never mutated by other tests.
+- [ ] CSP/HSTS and Security headers are verified on the right HTML/public HTTPS owner.
+- [ ] Multi-chain path matchers have boundary tests separating API vs. browser so browser CSRF is never weakened when API rules change.
+- [ ] The suite passes when run individually, as a whole, repeatedly, in reversed/sharded order, and in parallel **when designed for parallelism**.
+- [ ] Logs and CI artifacts never print raw session IDs, CSRF tokens, JWTs, passwords, or secrets.
 
-## 28. Tài liệu tham khảo chính thức
+## 28. Official reference documentation
 
 1. [Spring Security — WebTestClient Security Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html) — `bindToApplicationContext`, `apply(springSecurity())`, security mock configurers.
 2. [Spring Security — Reactive Testing Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html) — `@WithMockUser`, `mockUser()`, authentication test scope.
-3. [Spring Security — Reactive Testing OAuth2/JWT](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html) — `mockJwt`, OAuth2/OIDC test support và test authorization không verify JWT signature.
-4. [Spring Security — Reactive Testing with CSRF](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html) — `csrf()` mock helper và phạm vi sử dụng.
-5. [Spring Security — Reactive Method Security Tests](https://docs.spring.io/spring-security/reference/reactive/test/method.html) — `@WithMockUser`/`StepVerifier` cho `@PreAuthorize` reactive service.
-6. [Spring Security — Enable Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html) — Reactor `Context` và `ReactiveSecurityContextHolder`.
+3. [Spring Security — Reactive Testing OAuth2/JWT](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html) — `mockJwt`, OAuth2/OIDC test support, and authorization testing without JWT signature verification.
+4. [Spring Security — Reactive Testing with CSRF](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html) — `csrf()` mock helper and usage boundaries.
+5. [Spring Security — Reactive Method Security Tests](https://docs.spring.io/spring-security/reference/reactive/test/method.html) — `@WithMockUser`/`StepVerifier` for `@PreAuthorize` reactive services.
+6. [Spring Security — Enable Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html) — Reactor `Context` and `ReactiveSecurityContextHolder`.
 7. [Spring Security API — ReactiveSecurityContextHolder](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/core/context/ReactiveSecurityContextHolder.html) — `getContext`, `withAuthentication`, `clearContext`.
 8. [Spring Security API — SecurityMockServerConfigurers](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/test/web/reactive/server/SecurityMockServerConfigurers.html) — `mockUser`, `mockJwt`, `mockOAuth2Login`, `csrf`.
-9. [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html) — WebSession vs cookie repository, token handler và session lifecycle.
-10. [Spring Security — WebFlux Security Configuration](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `SecurityWebFilterChain`, chain matchers, multi-chain.
-11. [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html) — context cache key, LRU, `@DirtiesContext` và hit/miss logging.
-12. [Spring Framework — @DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html) — khi nào evict/rebuild context.
-13. [Spring Framework — Test Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/property-sources.html) — `@TestPropertySource` và property precedence.
-14. [Spring Framework — Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html) — `@DynamicPropertySource`, container properties và subclass caching.
-15. [Spring Framework — Parallel Test Execution](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/parallel-test-execution.html) — shared state, `@DirtiesContext`, mock bean và concurrency cautions.
-16. [Spring Framework — Transaction Management for Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html) — test-managed transactions và rollback boundaries.
-17. [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html) — mock/live clients, response assertions và test scope.
+9. [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html) — WebSession vs. cookie repository, token handlers, and session lifecycle.
+10. [Spring Security — WebFlux Security Configuration](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `SecurityWebFilterChain`, chain matchers, multi-chain setups.
+11. [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html) — context cache keys, LRU eviction, `@DirtiesContext`, and hit/miss logging.
+12. [Spring Framework — @DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html) — when to evict and rebuild the context.
+13. [Spring Framework — Test Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/property-sources.html) — `@TestPropertySource` and property precedence.
+14. [Spring Framework — Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html) — `@DynamicPropertySource`, container properties, and subclass caching.
+15. [Spring Framework — Parallel Test Execution](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/parallel-test-execution.html) — shared state, `@DirtiesContext`, mock beans, and concurrency cautions.
+16. [Spring Framework — Transaction Management for Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html) — test-managed transactions and rollback boundaries.
+17. [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html) — mock/live clients, response assertions, and test scope.
 18. [Spring Framework — Mockito Bean Overrides](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/bean-overriding.html) — Spring 6.2+ bean overriding and lifecycle.
 19. [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html) — `@WebFluxTest`, `@SpringBootTest`, profiles/test infrastructure, version-specific annotations.
-20. [Testcontainers — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/) — test containers lifecycle, `@Container` và resource isolation.
-21. [Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html) — `StepVerifier`, virtual time và deterministic reactive tests.
-22. [JUnit Jupiter — Parallel Execution](https://docs.junit.org/current/user-guide/#writing-tests-parallel-execution) — `@Execution`, `@ResourceLock` và lifecycle.
-23. [OWASP — Cross-Site Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) — CSRF token/session requirements.
-24. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — deny by default, object-level/tenant authorization, test negative paths.
+20. [Testcontainers — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/) — test container lifecycle, `@Container`, and resource isolation.
+21. [Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html) — `StepVerifier`, virtual time, and deterministic reactive tests.
+22. [JUnit Jupiter — Parallel Execution](https://docs.junit.org/current/user-guide/#writing-tests-parallel-execution) — `@Execution`, `@ResourceLock`, and lifecycle.
+23. [OWASP — Cross-Site Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) — CSRF token and session requirements.
+24. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — deny by default, object-level/tenant authorization, negative path testing.
 
-**Câu hỏi tự đánh giá:** Vì sao JUnit tạo một object test mới nhưng một singleton Spring vẫn có data từ test trước? Khi nào nên `@DirtiesContext` thay vì reset store? Một `WebTestClient` gắn `mockUser("alice")` có ảnh hưởng baseline client hay không nếu bạn thay biến shared? Vì sao anonymous test cần chạy ngay sau authenticated request? `@WithMockUser` khác login/JWT signature validation thật thế nào? Vì sao `mockJwt()` không chứng minh issuer/expiry? Một `Mono` đọc `ReactiveSecurityContextHolder` nhận Alice ở subscription đầu nhưng Bob ở subscription tiếp theo cần bảo đảm điều gì? Tại sao `@Transactional` trên JUnit test không tự rollback R2DBC write của HTTP server riêng? `@DynamicPropertySource` và context cache có thể chỉ vào container port cũ khi nào? Vì sao virtual time không làm Redis TTL hết hạn? Và nếu một bài test security chỉ fail khi chạy song song, bạn sẽ xác định rò config, data, identity, cookie hay async side effects theo thứ tự nào?
+**Self-assessment questions:** Why does a singleton Spring bean still hold data from an earlier test even though JUnit creates a new test object? When should you use `@DirtiesContext` instead of resetting a store? Does a `WebTestClient` with `mockUser("alice")` affect the baseline client if you reassign the shared variable? Why should an anonymous test run right after an authenticated request? How does `@WithMockUser` differ from real login or JWT signature validation? Why doesn't `mockJwt()` prove issuer or expiry validation? What must a `Mono` reading `ReactiveSecurityContextHolder` guarantee when it receives Alice on the first subscription and Bob on the next? Why doesn't `@Transactional` on a JUnit test automatically roll back R2DBC writes performed by a separate HTTP server? When can `@DynamicPropertySource` and the context cache keep pointing at an old container port? Why doesn't Reactor virtual time expire a Redis TTL? And if a security test fails only under parallel execution, in what order would you check for config, data, identity, cookie, or async side-effect leakage?

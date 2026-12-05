@@ -1,17 +1,17 @@
-# Giảm fixture dư thừa làm test khó đọc
+# Reducing Redundant Fixtures That Obscure Tests
 
-> **Chương:** Test data  
-> **Phạm vi:** `SPRING_MODULITH_VERIFICATION_TESTING` — rèn kỹ năng kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc module; thực hành `@ApplicationModuleTest`, event, database, integration tests và CI quality gate để ngăn phụ thuộc sai, hồi quy.
+> **Chapter:** Test data  
+> **Scope:** `SPRING_MODULITH_VERIFICATION_TESTING` — hone skills for verifying Spring Modulith architectural boundaries with `ApplicationModules` and module dependency rules; practice `@ApplicationModuleTest`, event, database, integration tests, and CI quality gates to prevent illegal dependencies and regressions.
 
-## 1. Nhìn một test và biết ngay điều gì đang được chứng minh
+## 1. Glance at a Test and Know Immediately What Is Being Proven
 
-**Yêu cầu nghiệp vụ:** Nếu không đủ hàng, `orders` không được lưu đơn và không được phát `OrderPlaced`.
+**Business requirement:** When stock is insufficient, `orders` must not save the order and must not publish `OrderPlaced`.
 
-Một test có thể PASS nhưng vẫn khó đọc vì `Given` chứa rất nhiều thứ không ảnh hưởng kết quả:
+A test can PASS yet still be hard to read because `Given` sets up many things that have zero impact on the outcome:
 
 ```java
-// Anti-pattern: pseudocode minh họa cách setup quá mức;
-// các helper ở đây không phải public API của ví dụ bên dưới.
+// Anti-pattern: pseudocode illustrating excessive setup;
+// these helpers are not part of the public API in the examples below.
 @Test
 void outOfStockDoesNotPlaceOrder() {
     var customer = aCustomer()
@@ -38,59 +38,59 @@ void outOfStockDoesNotPlaceOrder() {
 }
 ```
 
-Để hiểu assertion cuối, người đọc phải lướt qua customer, shipping, campaign, payment và 20 orders. Chưa rõ **thiếu hàng** là nguyên nhân từ chối, hay một fixture phụ đã khiến hành động không chạy; cũng chưa có assertion rằng event không phát.
+To understand the final assertion, a reader must wade through customer, shipping, campaign, payment, and 20 orders. It is unclear whether **insufficient stock** caused the rejection or some extra fixture prevented execution; there is also no assertion that no event was published.
 
-Phiên bản gọn hơn có thể nói đúng hợp đồng trong một màn hình:
+A leaner version expresses the exact contract on one screen:
 
 ```text
-Given: StockAvailability báo hết hàng cho SKU-001
-When:  đặt 2 đơn vị SKU-001, orderId = ID của scenario
-Then:  OUT_OF_STOCK; không gọi writer; không publish OrderPlaced
+Given: StockAvailability reports out of stock for SKU-001
+When:  place 2 units of SKU-001, orderId = scenario ID
+Then:  OUT_OF_STOCK; writer not called; OrderPlaced not published
 ```
 
-**Giảm fixture dư thừa không phải “càng ít dòng càng tốt”.** Mục tiêu là mỗi dữ liệu trong `Given` phải có lý do để tồn tại và liên hệ trực tiếp với hành động hoặc assertion. Một test có ba rows đối chứng có thể **tốt hơn** test chỉ một row nếu ba rows mới bắt được lỗi query thiếu filter.
+**Reducing redundant fixtures does not mean "as few lines as possible".** The goal is that every piece of data in `Given` has a reason to exist and ties directly to the action or assertions. A test with three contrast rows can be **better** than one with a single row if three rows are what catch a missing query filter.
 
-## 2. Xác định “dữ liệu tối thiểu nhưng đủ phân biệt đúng–sai”
+## 2. Defining "Minimal Data That Still Distinguishes Right from Wrong"
 
-Trước khi viết factory, lập bảng vai trò cho dữ liệu cần tạo:
+Before writing a factory, build a role table for the data to prepare:
 
-| Dữ liệu | Có phục vụ test hết hàng? | Quyết định |
+| Data | Serves the out-of-stock test? | Decision |
 | --- | --- | --- |
-| `orderId` | Có: liên kết lệnh và hệ quả quan sát | Giữ, cấp một lần |
-| `sku` và `quantity` | Có: input của stock check | Giữ |
-| Kết quả `StockAvailability=false` | Có: nguyên nhân chính của nhánh fail | Giữ, làm rõ bằng tên |
-| Writer nhận lệnh lưu? | Có: kiểm không có side effect | Local spy hoặc mock |
-| Event publisher có publish? | Có: kiểm không có event | Local spy hoặc `PublishedEvents` |
-| Customer address/loyalty | Không, nếu service không dùng trong đường này | Bỏ |
-| Payment method/campaign | Không, nếu không được gọi | Bỏ |
-| 20 orders khác trong database | Không, nếu test chỉ cần kiểm writer không gọi | Bỏ |
-| Spring/DB container | Không cần cho unit test điều kiện hết hàng | Để dành integration test |
+| `orderId` | Yes: links the command and observable outcomes | Keep; allocate once |
+| `sku` and `quantity` | Yes: inputs to the stock check | Keep |
+| `StockAvailability=false` result | Yes: primary cause of the failure branch | Keep; name clearly |
+| Did writer receive a save call? | Yes: checks absence of side effects | Local spy or mock |
+| Did event publisher emit? | Yes: checks absence of events | Local spy or `PublishedEvents` |
+| Customer address/loyalty | No, if the service never touches them on this path | Drop |
+| Payment method/campaign | No, if never invoked | Drop |
+| 20 other orders in database | No, if the test only checks the writer was not called | Drop |
+| Spring/DB container | Unnecessary for an out-of-stock unit test | Save for integration tests |
 
-### 2.1. Bốn phép hỏi cho mỗi dòng setup
+### 2.1. Four Questions for Every Setup Line
 
-1. **Nguyên nhân:** Nếu xóa dòng này, branch `When` có thay đổi ý nghĩa không?
-2. **Quan sát:** Có assertion nào sẽ phát hiện việc dữ liệu này sai không?
-3. **Quyền sở hữu:** Dữ liệu thuộc scenario này hay đang kéo state từ test khác?
-4. **Tầng:** Đang kiểm business decision, wiring của `@ApplicationModuleTest` hay persistence/integration?
+1. **Cause:** If you delete this line, does the `When` branch change meaning?
+2. **Observation:** Would any assertion catch this data being wrong?
+3. **Ownership:** Does this data belong to this scenario, or is it dragging state from another test?
+4. **Tier:** Are you testing a business decision, `@ApplicationModuleTest` wiring, or persistence/integration?
 
-Nếu không trả lời được câu hỏi nào cho một fixture, nhiều khả năng đó là dữ liệu không cần thiết hoặc test đang thiếu assertion.
+If you cannot answer any of those questions for a fixture, it is likely unnecessary noise or the test is missing an assertion.
 
-### 2.2. “Tối thiểu” có hai chiều
+### 2.2. "Minimal" Has Two Dimensions
 
-| Tối thiểu về số lượng | Tối thiểu về ý nghĩa |
+| Minimal in quantity | Minimal in meaning |
 | --- | --- |
-| Không tạo object/row không cần | Giữ dữ liệu **đối chứng** có khả năng phát hiện implementation sai |
-| Không dựng cả graph customer/payment cho test stock | Giữ stock=false và kiểm không save/event |
-| Không seed 30 orders cho query filtering | Vẫn cần ít nhất một row được chọn và các rows phải bị loại |
-| Không khởi động broker cho unit event mapper | Với listener retry thật, phải dùng broker/database cần thiết |
+| Do not create unneeded objects/rows | Keep **contrast** data capable of catching broken implementations |
+| Do not build a customer/payment graph for a stock test | Keep `stock=false` and assert no save/event |
+| Do not seed 30 orders for query filtering | Still keep at least one matching row and excluded rows |
+| Do not boot a broker for an event-mapper unit test | For real listener retries, use the required broker/database |
 
-Đừng biến một test dễ đọc thành một test **không thể FAIL trước bug**. Định nghĩa một “đối thủ” cụ thể: *nếu developer quên kiểm tồn kho / bỏ WHERE status / publish event khi reject thì test có đỏ không?*
+Never turn a readable test into a test **incapable of FAILING on bugs**. Define a concrete "adversary": *if a developer forgets the stock check / drops `WHERE status` / publishes the event upon rejection, will this test turn red?*
 
-## 3. Mô hình Java nhỏ để test không cần cả hệ sinh thái fixture
+## 3. A Small Java Model So Tests Need Not Spin Up an Entire Ecosystem
 
-Ví dụ thống nhất: `orders` là module chịu trách nhiệm đặt đơn; nó hỏi tồn kho qua public API của `inventory`, lưu order bằng port của chính module và publish `OrderPlaced`. Các file được trình bày tách theo package, không cần entity graph hay database để test quyết định “hết hàng”.
+Consistent example: `orders` owns order placement; it queries stock through `inventory`'s public API, saves orders via its own module port, and publishes `OrderPlaced`. Files are separated by package without needing an entity graph or database to test the "out of stock" decision.
 
-### 3.1. Contract của `inventory`
+### 3.1. `inventory` Contract
 
 `src/main/java/com/example/shop/inventory/StockAvailability.java`:
 
@@ -102,9 +102,9 @@ public interface StockAvailability {
 }
 ```
 
-Ở integration runtime, module `inventory` phải có implementation cho interface này. Unit/module test có thể cung cấp stub qua public API, **không** import `inventory.internal` để seed dữ liệu.
+At integration runtime, `inventory` provides an implementation of this interface. Unit/module tests supply stubs through the public API, **never** importing `inventory.internal` to seed data.
 
-### 3.2. Command và event của `orders`
+### 3.2. `orders` Command and Event
 
 `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
 
@@ -135,9 +135,9 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, String sku, int quantity) {}
 ```
 
-Event có ba fields cần thiết cho use case minh họa; không tự đưa address, payment hoặc inventory internal model vào chỉ để fixture “thật hơn”.
+The event carries the three fields needed for the illustrative use case; avoid stuffing addresses, payments, or internal inventory models in just to make fixtures "more realistic".
 
-### 3.3. Port và service của `orders`
+### 3.3. `orders` Port and Service
 
 `src/main/java/com/example/shop/orders/OrderWriter.java`:
 
@@ -191,11 +191,11 @@ public class OrderPlacementService {
 }
 ```
 
-Đây là service dạy học để cô lập **điều kiện, write và event**. Nó chưa cam kết atomicity giữa DB và event, idempotency hay transaction/retry. Các rủi ro đó cần integration test riêng, không cần lôi vào fixture của **unit test hết hàng**.
+This teaching service isolates **the stock check, write, and event**. It does not yet promise DB/event atomicity, idempotency, or transactions/retries. Those risks belong in dedicated integration tests, never dragged into **an out-of-stock unit test's fixtures**.
 
-## 4. JUnit: viết `Given` ngắn mà vẫn assert đủ hành vi
+## 4. JUnit: Writing a Short `Given` While Asserting Full Behavior
 
-Một unit test thuần không cần `@SpringBootTest` hoặc Testcontainers nếu collaborators của service được tạo ngay trong method.
+A pure unit test needs neither `@SpringBootTest` nor Testcontainers when service collaborators are constructed right inside the method.
 
 `src/test/java/com/example/shop/orders/OrderPlacementServiceTest.java`:
 
@@ -263,21 +263,21 @@ class OrderPlacementServiceTest {
 }
 ```
 
-**Điều đã được tối giản:** Không cần customer entity, shipping graph, payment gateway, SQL seed hoặc application context. `savedIds` và `published` là recorder **local trong từng method**, nên không cần reset toàn cục và không rò sang test khác.
+**What was simplified:** No customer entity, shipping graph, payment gateway, SQL seed, or application context. `savedIds` and `published` are **method-local** recorders, needing no global resets and leaking nothing to other tests.
 
-**Điều vẫn được giữ:** Một command cụ thể, kết quả stock cần thiết và assertions cho cả hai side effects. Nếu refactor production bỏ kiểm tồn kho, test `outOfStockDoesNotWriteOrPublish` sẽ FAIL. Nếu quên publish ở nhánh thành công, test thứ hai sẽ FAIL.
+**What was preserved:** A concrete command, the required stock outcome, and assertions on both side effects. If production refactoring drops the stock check, `outOfStockDoesNotWriteOrPublish` FAILS. If the success path forgets to publish, the second test FAILS.
 
-### 4.1. Khi nào cần Mockito?
+### 4.1. When Do You Need Mockito?
 
-Mockito có giá trị nếu bạn phải kiểm **chính xác tương tác** với một collaborator phức tạp (ví dụ repository nhận aggregate với nhiều fields), hoặc muốn `verifyNoInteractions(...)`. Nhưng dùng bốn `@Mock` không cần thiết chỉ vì mọi unit test “phải có mock”.
+Mockito earns its keep when you must verify **exact interactions** with a complex collaborator (such as a repository receiving a multi-field aggregate) or want `verifyNoInteractions(...)`. Do not add four `@Mock` fields needlessly just because every unit test "must use mocks".
 
-Trong ví dụ, hai `List` local thể hiện rõ “không ghi/không phát”. Nếu nâng service để truyền một aggregate phức tạp, một `ArgumentCaptor` có thể sáng sủa hơn tự định nghĩa recording fake nhiều dòng. Chọn cách nào giúp người đọc biết **điều gì quan trọng** trong vòng vài giây, không chọn theo số dòng ngắn nhất.
+In this example, two local `List`s clearly express "not written / not published". If the service grows to pass a rich aggregate, an `ArgumentCaptor` can be cleaner than writing a multi-line recording fake. Pick whichever lets a reader grasp **what matters** in seconds, not whichever has the fewest lines.
 
-## 5. Dùng factory khi nó giảm lặp **mà không giấu biến quan trọng**
+## 5. Use Factories When They Cut Repetition **Without Hiding Key Variables**
 
-Khi hàng chục tests lặp lại constructor `PlaceOrderCommand`, một helper nhỏ có thể đáng giá. Nhưng builder kiểu “mọi thứ tùy chọn” đôi khi chỉ chuyển một fixture dài sang một file dài hơn, khiến tests không còn nhìn thấy các giả định mặc định.
+When dozens of tests repeat the `PlaceOrderCommand` constructor, a small helper pays off. Yet an "everything optional" builder sometimes just moves a long fixture into an even longer file, hiding default assumptions from tests.
 
-### 5.1. Factory nhỏ với default được đặt tên
+### 5.1. Small Factory with Named Defaults
 
 `src/test/java/com/example/shop/orders/OrderCommands.java`:
 
@@ -302,46 +302,46 @@ final class OrderCommands {
 }
 ```
 
-Điểm quan trọng: `standard()` có tên thể hiện dữ liệu hợp lệ; `withQuantity(...)` chỉ mở một biến mà tests thực sự thay đổi. Mỗi invocation tạo **command mới có ID riêng**, không dùng một `static mutable Order`. Vì `PlaceOrderCommand` là record có validation, helper không tạo tình trạng bất hợp lệ một cách im lặng.
+Key points: `standard()` conveys valid data by name; `withQuantity(...)` exposes only the variable tests actually vary. Every invocation builds a **fresh command with its own ID**, never a `static mutable Order`. Because `PlaceOrderCommand` is a validating record, the helper cannot silently construct invalid state.
 
-Ví dụ tập trung vào nhánh theo số lượng hàng:
+Example focusing on a quantity-driven branch:
 
 ```java
 @Test
 void stockCheckSeesRequestedQuantity() {
     PlaceOrderCommand command = OrderCommands.withQuantity(5);
-    // Tạo một stock fake theo scope method và kiểm quantity=5
-    // khi gọi OrderPlacementService.place(command).
+    // Create a method-scoped stock fake and verify quantity=5
+    // when calling OrderPlacementService.place(command).
 }
 ```
 
-Đây là fragment mô tả điểm thay đổi chính, không phải một test behavior hoàn chỉnh. Khi dùng factory trong test thật, vẫn cần `When` và `Then` kiểm service. Nếu một test chỉ viết `OrderCommands.standard()` mà không dùng output, factory chẳng giúp chứng minh gì.
+This fragment highlights the varying parameter, not a complete behavioral test. In a real test using the factory, keep `When` and `Then` exercising the service. If a test just calls `OrderCommands.standard()` without using its output meaningfully, the factory helps nothing.
 
-### 5.2. Với một test duy nhất, constructor trực tiếp có thể rõ hơn
+### 5.2. For a One-Off Test, Direct Constructors Can Be Clearer
 
 ```java
 PlaceOrderCommand command = new PlaceOrderCommand(
         UUID.randomUUID(), "SKU-BACKORDER", 4);
 ```
 
-Không cần tạo builder `anOrder().withSku(...).withQuantity(...).build()` chỉ để bọc một constructor ba tham số. Một helper tốt cần được **nhiều test tái dùng với cùng một ý nghĩa** hoặc che đúng phần setup rườm rà nhưng ổn định (ví dụ dữ liệu hợp lệ của một aggregate nhiều invariant).
+There is no need to write `anOrder().withSku(...).withQuantity(...).build()` just to wrap a three-argument constructor. A good helper should be **reused across multiple tests with a shared meaning** or encapsulate genuinely verbose yet stable setup (such as valid data for an invariant-heavy aggregate).
 
-### 5.3. Object Mother, builder và `@BeforeEach`: chọn theo tín hiệu
+### 5.3. Object Mother, Builder, and `@BeforeEach`: Choose by Signal
 
-| Công cụ | Nên dùng | Dấu hiệu dùng quá mức |
+| Tool | Use when | Sign of overuse |
 | --- | --- | --- |
-| Named factory như `standard()` | Nhiều tests cùng một baseline hợp lệ | Đặt tên chung chung `createDefault()`, mặc định không rõ |
-| Builder với `with...` | Nhiều fields bắt buộc, mỗi test đổi vài fields khác nhau | Builder có hàng chục cờ, tạo trạng thái vô nghĩa |
-| Object Mother | Những biến thể nghiệp vụ lặp: `paidOrder()`, `cancelledOrder()` | Mother tạo toàn bộ entity graph cho mọi test |
-| `@BeforeEach` | Hạ tầng nhẹ cần mới mỗi method | Chuẩn bị 8 objects mà chỉ 1/3 tests dùng |
-| Parameterized test | Cùng hành vi, nhiều giá trị biên có nghĩa | Gộp scenarios khác nguyên nhân vào một test tên mơ hồ |
-| Test fixture file JSON/SQL | Cần payload/schema lịch sử chính xác | Mỗi test load một snapshot đồ sộ không dùng |
+| Named factory like `standard()` | Many tests share one valid baseline | Generic name `createDefault()` with opaque defaults |
+| Builder with `with...` | Many required fields where tests tweak a few each | Builder has dozens of flags producing nonsensical states |
+| Object Mother | Repeating domain variants: `paidOrder()`, `cancelledOrder()` | Mother builds the entire entity graph for every test |
+| `@BeforeEach` | Lightweight collaborators needed fresh per method | Preparing 8 objects when only 1 of 3 tests uses them |
+| Parameterized test | Same behavior across meaningful boundary values | Packing unrelated failure causes into one vaguely named test |
+| JSON/SQL test fixture files | Exact historical payloads/schemas needed | Every test loads a massive unused snapshot |
 
-Không sửa API production để chứa `@Builder` hoặc constructor chỉ phục vụ test khi một test-only factory là đủ. Ngược lại, nếu setup nhiều dòng vì domain thật sự có invariant phức tạp, cần cân nhắc liệu public domain API đã cung cấp cách tạo aggregate hợp lệ và dễ dùng chưa.
+Never pollute production APIs with `@Builder` or test-only constructors when a test-only factory suffices. Conversely, if test setup balloons because the domain truly has complex invariants, check whether the public domain API offers an ergonomic way to build valid aggregates.
 
-### 5.4. Negative case không nhất thiết qua happy-path builder
+### 5.4. Negative Cases Do Not Have to Go Through Happy-Path Builders
 
-Constructor `PlaceOrderCommand` từ chối quantity không dương. Để kiểm rule đó, tạo input sai **ngay tại ranh giới validation**:
+`PlaceOrderCommand`'s constructor rejects non-positive quantities. To test that rule, supply bad input **right at the validation boundary**:
 
 ```java
 package com.example.shop.orders;
@@ -364,15 +364,15 @@ class OrderCommandValidationTest {
 }
 ```
 
-Không tạo một builder “unsafe” rồi dùng reflection để xuyên qua record validation. Nếu cần kiểm cách database xử lý quantity 0 do dữ liệu legacy, đó là một **persistence/legacy scenario riêng** với SQL fixture thích hợp.
+Never build an "unsafe" builder using reflection to punch past record validation. When testing how a database handles legacy `quantity = 0` rows, treat that as a **separate persistence/legacy scenario** with an appropriate SQL fixture.
 
-## 6. Database fixture: bớt rows, nhưng giữ đủ **negative controls**
+## 6. Database Fixtures: Fewer Rows, Yet Keep Enough **Negative Controls**
 
-Một anti-pattern khác là seed hàng chục orders/customer/payment records để kiểm một query đơn giản. Với câu hỏi “liệt kê đơn `PLACED` của khách A”, một bộ dữ liệu **ba rows** thường đủ để phát hiện cả hai loại lỗi: bỏ filter trạng thái và bỏ filter khách hàng.
+Another anti-pattern is seeding dozens of orders/customers/payment records just to test a simple query. For "list `PLACED` orders of customer A", **three rows** typically catch both bugs: dropping the status filter and dropping the customer filter.
 
-### 6.1. Production query và schema minh họa
+### 6.1. Illustrative Production Query and Schema
 
-Giả sử migration thật của module `orders` có bảng:
+Suppose `orders`'s real migration defines:
 
 ```sql
 CREATE TABLE order_projection (
@@ -414,19 +414,19 @@ public class OrderReadService {
 }
 ```
 
-Ví dụ cố ý không cần `Customer` entity hoặc payment/shipping tables. Trong domain thật, chọn query/service và dữ liệu hợp lệ theo migrations của chính dự án; đừng tạo bảng test khác schema production chỉ để minh họa.
+The example intentionally omits a `Customer` entity or payment/shipping tables. In a real domain, pick queries/services and valid rows matching your project's own migrations rather than inventing a test table differing from production.
 
-### 6.2. Ba rows có ba vai trò khác nhau
+### 6.2. Three Rows Serving Three Distinct Roles
 
-| Row | Customer | Status | Vì sao cần? |
+| Row | Customer | Status | Why needed? |
 | --- | --- | --- | --- |
-| `A1` | `CUSTOMER_A` | `PLACED` | **Positive control**: phải được trả về |
-| `A2` | `CUSTOMER_A` | `CANCELLED` | **Negative control** cho filter status |
-| `B1` | `CUSTOMER_B` | `PLACED` | **Negative control** cho filter customer |
+| `A1` | `CUSTOMER_A` | `PLACED` | **Positive control**: must be returned |
+| `A2` | `CUSTOMER_A` | `CANCELLED` | **Negative control** for status filter |
+| `B1` | `CUSTOMER_B` | `PLACED` | **Negative control** for customer filter |
 
-Nếu chỉ có một row `A1`, query sai `SELECT id FROM order_projection` hoặc query quên `status` đều có thể PASS. Không cần thêm 30 rows vì chúng không mang một vai trò đối chứng mới.
+With only row `A1`, a buggy `SELECT id FROM order_projection` or a query forgetting `status` still PASSES. Adding 30 extra rows adds no new discriminating role.
 
-### 6.3. Spring/JDBC integration test với data đúng scope
+### 6.3. Scoped Spring/JDBC Integration Test
 
 `src/test/java/com/example/shop/orders/OrderReadServiceTest.java`:
 
@@ -483,22 +483,22 @@ class OrderReadServiceTest {
 }
 ```
 
-**Giới hạn của ví dụ:** Project phải cấu hình `DataSource`/JDBC, database driver và migration tạo `order_projection`; các dependencies của full `@SpringBootTest` phải thỏa mãn. Test không cần SQL “seed cả thế giới”. `finally` giúp cleanup đúng ba IDs, nhưng khi database bị mất kết nối hoặc process bị dừng, môi trường test vẫn cần cơ chế tái khởi tạo. Tránh dùng một bảng/schema production thực làm test target.
+**Scope limitations:** the project must configure `DataSource`/JDBC, a DB driver, and the migration creating `order_projection`; all dependencies of a full `@SpringBootTest` must be satisfied. The test needs no "seed the world" SQL. `finally` cleans up those exact three IDs, though if the DB disconnects or the process is killed, the test environment still needs clean reinitialization. Never target a real production table/schema.
 
-### 6.4. Kiểm fixture không bị lẫn nghĩa
+### 6.4. Confirm Trimmed Fixtures Retain Discriminating Power
 
-Khi refactor bỏ hàng chục rows, giữ ít nhất một negative control cho **mỗi nhánh WHERE quan trọng**. Đổi code query thử thành chỉ `WHERE status = 'PLACED'`; row `B1` phải làm test FAIL. Đổi thành chỉ `WHERE customer_id = ?`; row `A2` phải làm test FAIL. Hai phép thử này giúp bảo đảm việc tối giản **không làm test trở nên dễ qua**.
+When trimming dozens of rows, keep at least one negative control for **each critical `WHERE` predicate**. Temporarily change the query to only `WHERE status = 'PLACED'`; row `B1` must FAIL the test. Change it to only `WHERE customer_id = ?`; row `A2` must FAIL the test. These two checks verify simplification **did not make the test easy to fool**.
 
-## 7. `@ApplicationModuleTest`: giữ đủ wiring, bỏ business data không liên quan
+## 7. `@ApplicationModuleTest`: Keep Necessary Wiring, Drop Unrelated Business Data
 
-Khi chuyển từ unit test sang Spring Modulith module test, setup thường phình ra vì người viết cố tạo cả database customer/product/inventory và payment để một service có thể boot. Với test **hợp đồng `OrderPlaced`**, chỉ cần:
+When moving from unit tests to Spring Modulith module tests, setup often bloats because authors try to populate customer/product/inventory and payment tables just so a service boots. To test the **`OrderPlaced` contract**, you need only:
 
-1. Bean `OrderPlacementService` thật.
-2. Một `StockAvailability` có kết quả được kiểm soát.
-3. Một `OrderWriter` phù hợp mục tiêu, có thể no-op vì **không** kiểm persistence ở test này.
-4. Event được Spring thu thập bằng `PublishedEvents`.
+1. The real `OrderPlacementService` bean.
+2. A controlled `StockAvailability`.
+3. A goal-appropriate `OrderWriter`, which may be a no-op since persistence is **not** under test here.
+4. Events collected by Spring via `PublishedEvents`.
 
-### 7.1. Test config gọn và không giữ state giữa scenarios
+### 7.1. Lean Test Config Holding No Cross-Scenario State
 
 `src/test/java/com/example/shop/orders/OrderModuleEventsTest.java`:
 
@@ -534,7 +534,7 @@ class OrderModuleEventsTest {
         @Bean
         @Primary
         OrderWriter orderWriter() {
-            // No-op chỉ vì test này KHÔNG kiểm persistence.
+            // No-op solely because this test does NOT verify persistence.
             return (id, sku, quantity) -> {};
         }
     }
@@ -561,35 +561,35 @@ class OrderModuleEventsTest {
 }
 ```
 
-**Điểm sáng của fixture:** Không cần `Customer` entity, payment method, fulfillment graph, hay 20 existing orders. `@TestConfiguration` cung cấp chỉ các collaborators cần cho đường hành vi đang kiểm.
+**Why this fixture shines:** No `Customer` entity, payment method, fulfillment graph, or 20 existing orders. `@TestConfiguration` supplies only the collaborators needed by the behavioral path under test.
 
-**Giới hạn kỹ thuật cần nhớ:**
+**Technical caveats to remember:**
 
-- `@ApplicationModuleTest` bootstrap application context của module. Các beans **khác** trong module, ví dụ `OrderReadService` dùng `JdbcTemplate`, vẫn có thể yêu cầu test database hoặc bean replacement phù hợp. Annotation không tự bảo đảm context độc lập khỏi mọi infrastructure.
-- `@Primary` giải quyết ưu tiên injection theo type khi có nhiều bean candidates, nhưng không xử lý trùng **bean name** hoặc mọi custom qualifier. Tùy Spring Boot version và wiring, có thể phải dùng test bean replacement đúng cơ chế project.
-- `PublishedEvents` cho thấy có **ít nhất một** `OrderPlaced` phù hợp. `anySatisfy` không chứng minh *exactly one*. Nếu contract cần đúng số event, thêm assertion số lượng theo API `PublishedEvents` của phiên bản đang dùng.
-- No-op writer phù hợp với **event contract test**; nó **không** chứng minh transaction, row đã commit hay event publication registry. Tách một DB integration test thật khi mục tiêu cần persistence.
+- `@ApplicationModuleTest` bootstraps the module's application context. **Other** beans inside the module — such as `OrderReadService` injecting `JdbcTemplate` — may still require a test database or matching bean replacements. The annotation does not automatically isolate a context from all infrastructure.
+- `@Primary` resolves injection by type when multiple candidates exist, yet does not resolve **bean name** collisions or every custom qualifier. Depending on Spring Boot version and wiring, use your project's supported bean-replacement mechanism.
+- `PublishedEvents` proves **at least one** matching `OrderPlaced` exists; `anySatisfy` does not prove *exactly one*. If the contract requires an exact count, add a count assertion using your Spring Modulith version's `PublishedEvents` API.
+- A no-op writer suits **event contract tests**; it does **not** prove transactions, committed rows, or the event publication registry. Write a separate real DB integration test when persistence is the goal.
 
-### 7.2. Tách setup theo ranh giới thay vì một “super fixture”
+### 7.2. Split Setup by Boundary Instead of One "Super Fixture"
 
-| Mục tiêu | Data cần | Không cần chỉ vì “cho giống production” |
+| Goal | Data required | What NOT to add just "to look like production" |
 | --- | --- | --- |
-| Unit: hết hàng | Command, stock=false, write/event recorders | Spring context, DB, payment |
-| Module: event contract | Command, stock=true, writer stub, `PublishedEvents` | Customer graph, outbox/broker |
-| DB: query filter | A1/A2/B1, IDs/cleanup | Hàng trăm orders, images, shipping |
-| Event listener retry | Cùng eventId/payload qua 2 deliveries, receipt/effect | Hai eventIds random giả làm duplicate |
-| Transaction rollback | Các rows nằm trong **cùng transaction**, fault tại bước cần test | Full application data dump |
-| Structural `verify()` | Code/module metadata | **Không cần business fixture** |
+| Unit: out of stock | Command, `stock=false`, write/event recorders | Spring context, DB, payment |
+| Module: event contract | Command, `stock=true`, writer stub, `PublishedEvents` | Customer graph, outbox/broker |
+| DB: query filter | A1/A2/B1, IDs/cleanup | Hundreds of orders, images, shipping |
+| Event listener retry | Same `eventId`/payload across 2 deliveries, receipt/effect | Two random event IDs faking a duplicate |
+| Transaction rollback | Rows inside **one transaction**, fault at target step | Full application data dump |
+| Structural `verify()` | Code/module metadata | **Zero business fixtures needed** |
 
-Nếu bạn phải dựng cả hệ thống để kiểm một logic nhỏ, trước hết hỏi: “Đây có đúng là integration boundary cần kiểm không?” Nếu không, chuyển về unit test hoặc module test được cấu hình gọn hơn.
+Whenever you find yourself building the whole system to test one small rule, ask first: "Is this truly the integration boundary I mean to test?" If not, drop down to a unit test or a leaner module test.
 
-## 8. Những lúc fixture nhiều dữ liệu là **cần thiết**
+## 8. When Richer Fixtures Are **Genuinely Necessary**
 
-Việc loại bỏ fixture chỉ vì nó dài có thể làm mất test fidelity. Mỗi dataset nên tương ứng với **một rủi ro cụ thể**.
+Deleting fixtures merely because they look long can destroy test fidelity. Every dataset should map to a **concrete risk**.
 
-### 8.1. Event redelivery: hai deliveries nhưng một logical event
+### 8.1. Event Redelivery: Two Deliveries, One Logical Event
 
-Một fixture riêng cho hệ thống **có eventId trong hợp đồng** nên giữ nguyên event identity nhưng không buộc dùng cùng Java object. Ví dụ JUnit độc lập chỉ kiểm fixture semantics:
+A dedicated fixture for systems **carrying `eventId` in their contract** must keep event identity constant without forcing identical Java object references. Standalone JUnit check of fixture semantics:
 
 ```java
 package com.example.shop.orders;
@@ -621,49 +621,49 @@ class DuplicateDeliveryFixtureTest {
 }
 ```
 
-`IdentifiedOrderEvent` minh họa một **event contract khác** với `OrderPlaced` đơn giản ở mục 3. Test ở đây chỉ xác nhận **hai fixture instances mô tả cùng event**; consumer integration test còn cần giao hai lần, kiểm receipt và đúng **một committed effect**. Đừng rút gọn đến mức biến hai logical events thành một phép so mơ hồ theo `orderId` hoặc dùng hai random event IDs để giả lập redelivery.
+`IdentifiedOrderEvent` illustrates a **different event contract** from the simpler `OrderPlaced` in Section 3. This test confirms only that **two fixture instances model the same event**; consumer integration tests still need two deliveries, receipt checks, and **one committed effect**. Never over-simplify by merging two logical events into a vague `orderId` comparison or faking redelivery with two random event IDs.
 
-### 8.2. Transaction rollback: cần dữ liệu ở **hai điểm ghi**
+### 8.2. Transaction Rollback: Data at **Two Write Points**
 
-Nếu use case là “ghi order và outbox atomic”, fixture tối thiểu có thể gồm một order identity, một event identity và một fault tại bước ghi thứ hai. Test phải assert **0 committed order/0 committed outbox** sau rollback, rồi 1/1 sau retry thành công. Một test chỉ assert exception là chưa đủ.
+When the use case is "atomic order and outbox writes", minimal fixtures still include an order identity, an event identity, and a fault on the second write. Tests must assert **0 committed orders / 0 committed outbox rows** after rollback, then 1/1 after a successful retry. Asserting only the exception is insufficient.
 
-Không cần thêm marketing campaign, contact address, loyalty history nếu chúng không tham gia transaction cần chứng minh.
+Do not drag in marketing campaigns, contact addresses, or loyalty histories if they never participate in the transaction being proven.
 
-### 8.3. Query có nhiều predicate: giữ từng negative control
+### 8.3. Multi-Predicate Queries: Keep Every Negative Control
 
-Test `placedOrderIdsFor(customerA)` có ba rows là có chủ đích: A1 positive, A2 negative status, B1 negative customer. Xóa A2 để “giảm fixture” khiến bug quên status filter có thể lọt qua. Xóa B1 làm điều tương tự với customer filter.
+`placedOrderIdsFor(customerA)` intentionally has three rows: A1 positive, A2 negative status, B1 negative customer. Deleting A2 "to shrink the fixture" lets a missing status filter slip past. Deleting B1 does the same for the customer filter.
 
-Quy tắc tốt: **mỗi row phải có vai trò được đặt tên; đừng loại row chỉ vì nó không được trả về**. Chính row “không được trả về” có thể tạo ra khả năng phân biệt behavior đúng–sai.
+Sound rule: **every row must have a named role; never delete a row solely because it is not returned**. Often the "not returned" row is precisely what distinguishes right from wrong behavior.
 
-### 8.4. Schema compatibility: giữ fixture lịch sử riêng
+### 8.4. Schema Compatibility: Keep Historical Fixtures Separate
 
-Khi public event/schema V2 thêm field, một V1 payload cố ý thiếu field có thể cần giữ để kiểm migration/upcaster. Không tự cập nhật **mọi** fixture thành V2 rồi vô tình xóa kiểm thử dữ liệu cũ.
+When a V2 public event/schema adds a field, keep a V1 payload intentionally omitting that field to test migrations/upcasters. Never blindly upgrade **every** fixture to V2 and erase legacy compatibility coverage.
 
-Phân biệt:
+Distinguish:
 
-- **Fixture happy path V2:** đủ fields theo contract hiện tại.
-- **Fixture V1 lịch sử:** chỉ dùng trong compatibility/migration test có tên rõ.
-- **Fixture lỗi:** dữ liệu cố ý vi phạm một constraint cụ thể.
+- **V2 happy-path fixtures:** complete per the current contract.
+- **Historical V1 fixtures:** used strictly in clearly named compatibility/migration tests.
+- **Invalid fixtures:** data intentionally violating a specific constraint.
 
-Cả ba có thể nhiều hơn một fixture, nhưng mỗi cái tồn tại vì một **thất bại có ý nghĩa** mà nó cần phát hiện.
+Keeping all three means more than one fixture, yet each exists for a **meaningful failure** it is responsible for catching.
 
-## 9. Refactor fixture mà không làm yếu khả năng phát hiện lỗi
+## 9. Refactoring Fixtures Without Weakening Bug Detection
 
-Đừng bắt đầu bằng việc xóa 60 dòng setup và chạy thử xem suite có xanh không. Một quy trình có thể review được gồm năm bước:
+Never start by deleting 60 lines of setup and running tests just to see if the suite stays green. Follow a reviewable five-step workflow:
 
-### Bước 1 — Ghi rõ `Given–When–Then` và bug cần bắt
+### Step 1 — State `Given–When–Then` and the Target Bug Clearly
 
-Ví dụ test hết hàng:
+Example out-of-stock test:
 
 ```text
-Bug mục tiêu:
-  Khi StockAvailability.hasStock(...) = false,
-  service vẫn gọi OrderWriter hoặc publish OrderPlaced.
+Target bug:
+  When StockAvailability.hasStock(...) = false,
+  the service still calls OrderWriter or publishes OrderPlaced.
 
-Given thực sự cần:
+Given genuinely needed:
   command(sku=SKU-001, qty=2)
   stock=false
-  write/event recorders rỗng
+  empty write/event recorders
 
 Then:
   OUT_OF_STOCK
@@ -671,37 +671,37 @@ Then:
   OrderPlaced publications = 0
 ```
 
-Nếu một fixture field không nằm trong đường kiểm này, đánh dấu nó là **candidate to remove**.
+Any fixture field outside this verification path becomes a **candidate for removal**.
 
-### Bước 2 — Chia setup thành cần thiết, đối chứng và nhiễu
+### Step 2 — Sort Setup into Required, Contrast, and Noise
 
-| Nhóm | Hành động |
+| Category | Action |
 | --- | --- |
-| Điều kiện bắt buộc để chạy | Giữ, đặt tên thể hiện nghĩa |
-| Dữ liệu đối chứng để bắt bug | Giữ dù không được dùng trong expected result |
-| State bị tạo chỉ vì shared `@BeforeEach` | Chuyển vào test thật sự sử dụng hoặc factory riêng |
-| Dữ liệu ở module khác, chỉ được seed qua `internal` | Thiết kế stub/public API hoặc integration harness đúng phạm vi |
-| Static mutable fixture | Tạo mới theo method, không reset shared toàn cục |
+| Required preconditions to execute | Keep; name meaningfully |
+| Contrast data to catch bugs | Keep even when absent from expected output |
+| State created solely by a shared `@BeforeEach` | Move into the tests that actually need it or a dedicated factory |
+| External-module data seeded via `internal` | Replace with public API stubs or properly scoped integration harnesses |
+| Static mutable fixtures | Instantiate fresh per method; drop global resets |
 
-### Bước 3 — Loại dần, không đổi contract cùng lúc
+### Step 3 — Remove Gradually Without Changing Contracts Simultaneously
 
-Refactor test trong một thay đổi nhỏ:
+Refactor tests in focused steps:
 
-1. Giữ cùng tên test, hành vi và assertions quan trọng.
-2. Xóa hoặc thay bằng local stub từng fixture không tham gia test.
-3. Sau mỗi nhóm thay đổi, xem test có còn FAIL nếu bug mục tiêu được tạo ra không.
-4. Không thêm production default/`@NamedInterface` chỉ để fixture cũ chạy.
-5. Nếu cần sửa production behavior, tách thành commit/tác vụ khác để dễ review.
+1. Keep the same test names, behaviors, and key assertions.
+2. Delete or replace with local stubs one uninvolved fixture at a time.
+3. After each batch, confirm the test still FAILS if the target bug is injected.
+4. Never add production defaults/`@NamedInterface` exemptions just to keep old fixtures running.
+5. If production behavior needs changes, split into a separate commit/task for cleaner review.
 
-### Bước 4 — Thử một lỗi âm tính có chủ đích
+### Step 4 — Inject an Intentional Negative Probe
 
-Trên nhánh thử, trong `OrderPlacementService.place` bỏ điều kiện kiểm stock; unit test hết hàng **phải FAIL**. Trong `OrderReadService` bỏ `status = 'PLACED'`; DB test ba rows **phải FAIL**. Khôi phục code đúng trước merge.
+On a test branch, remove the stock check inside `OrderPlacementService.place`; the out-of-stock unit test **must FAIL**. In `OrderReadService`, remove `status = 'PLACED'`; the three-row DB test **must FAIL**. Revert to clean code before merging.
 
-Đây là negative probe để xác nhận fixture sau khi rút gọn vẫn có **sức phân biệt**. Nó không thay thế một bộ mutation tests đầy đủ, nhưng rất hữu ích khi refactor setup lớn.
+This negative probe confirms the trimmed fixtures retain **discriminating power**. It does not replace full mutation testing, yet is invaluable when refactoring heavy test setups.
 
-### Bước 5 — Review tên và phạm vi helper
+### Step 5 — Review Helper Names and Scope
 
-Một test tốt nên đọc gần như câu nghiệp vụ:
+A good test reads nearly like a business sentence:
 
 ```text
 outOfStockDoesNotWriteOrPublish
@@ -710,16 +710,16 @@ outOfStockDoesNotWriteOrPublish
   Then:   OUT_OF_STOCK, no write, no publish
 ```
 
-Đổi tên `createAllDependenciesForOrderTest()` thành `orderWithStockUnavailable()` chưa đủ nếu helper bên trong vẫn dựng DB, payment, shipping và customer graph mà test không dùng. Cần xem **thực sự helper khởi tạo những gì**, không chỉ đổi nhãn.
+Renaming `createAllDependenciesForOrderTest()` to `orderWithStockUnavailable()` accomplishes nothing if the helper inside still builds DB, payment, shipping, and customer graphs the test ignores. Inspect **what the helper actually initializes**, not just its name.
 
-## 10. Quality gate: sau khi làm gọn, test phải vẫn được chạy và vẫn bắt lỗi
+## 10. Quality Gate: After Trimming, Tests Must Still Run and Catch Bugs
 
-Một đợt làm gọn fixture chỉ thành công khi có **hai bằng chứng độc lập**:
+A fixture-cleanup effort succeeds only with **two independent proofs**:
 
-1. **Behavioral tests** vẫn chứng minh nguyên nhân–hệ quả, bao gồm unit, module, event và database ở đúng tầng.
-2. **Architectural verification** vẫn bảo vệ module dependencies, không bị bỏ qua vì test mới dùng fake hoặc test fixtures nằm ở package khác.
+1. **Behavioral tests** still prove cause and effect across unit, module, event, and database layers at the right tiers.
+2. **Architectural verification** still enforces module boundaries without being bypassed because tests switched to fakes or moved fixtures into another package.
 
-### 10.1. Structural test không cần dữ liệu nghiệp vụ
+### 10.1. Structural Tests Need Zero Business Data
 
 `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
@@ -738,142 +738,142 @@ class ModuleArchitectureTest {
 }
 ```
 
-Không seed SQL, mock `StockAvailability` hay tạo `OrderCommands` cho test này. Nó phân tích các application modules và dependency rules, không chạy use case đặt hàng. Nếu `orders` import `inventory.internal` trái policy, `verify()` cần báo lỗi ngay cả khi unit/module tests đều PASS.
+Seed no SQL, mock no `StockAvailability`, and build no `OrderCommands` for this test. It analyzes application modules and dependency rules rather than executing order-placement use cases. If `orders` imports `inventory.internal` against policy, `verify()` must fail even when unit/module tests PASS.
 
-Không biến fixture nhỏ đi bằng cách nới `@ApplicationModule(allowedDependencies = ...)`, công bố thêm `@NamedInterface` cho package `internal` hoặc cho phép module khác dùng internal repository. Sửa test setup qua **public API** hoặc test harness đúng phạm vi; giữ structural gate độc lập.
+Never "shrink" fixtures by relaxing `@ApplicationModule(allowedDependencies = ...)`, exposing `internal` packages via `@NamedInterface`, or letting modules touch internal repositories. Fix test setups via **public APIs** or properly scoped test harnesses; keep the structural gate independent.
 
-### 10.2. Lệnh build minh họa
+### 10.2. Illustrative Build Commands
 
-Với Maven Wrapper và JUnit Platform/Surefire được cấu hình:
+With Maven Wrapper and configured JUnit Platform/Surefire:
 
 ```bash
-# Kiểm chắc structural test được khám phá.
+# Confirm structural test is discovered.
 ./mvnw -B -Dtest=ModuleArchitectureTest test
 
-# Chạy vòng đời tests đã nối trong build.
+# Run the configured test lifecycle in the build.
 ./mvnw -B verify
 ```
 
-Với Gradle Wrapper và `useJUnitPlatform()`:
+With Gradle Wrapper and `useJUnitPlatform()`:
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 ./gradlew check
 ```
 
-Đây là **hai lựa chọn theo build tool**, không yêu cầu chạy cả hai. Maven `verify` không tự chạy mọi class `*IT` nếu chưa cấu hình Failsafe; Gradle `check` không tự bao gồm custom `integrationTest` task nếu chưa nối vào task graph. Kiểm test report và cấu hình subproject thật trước khi kết luận.
+These are **two build-tool options**, not a requirement to run both. Maven `verify` does not automatically run `*IT` classes unless Failsafe is configured; Gradle `check` does not automatically run custom `integrationTest` tasks unless wired into the task graph. Inspect test reports and real subproject configs before concluding.
 
-### 10.3. Một ma trận kiểm tra sau refactor
+### 10.3. Post-Refactor Verification Matrix
 
-| Test | Đầu vào tối thiểu | Bug cố ý phải khiến FAIL |
+| Test | Minimal input | Intentional bug that MUST fail it |
 | --- | --- | --- |
-| `outOfStockDoesNotWriteOrPublish` | Command + stock=false + 2 recorders | Bỏ check stock |
-| `availableStockWritesAndPublishesForThisOrder` | Command + stock=true + 2 recorders | Bỏ publish hoặc save |
-| `filtersBothStatusAndCustomer` | 3 rows A1/A2/B1 | Bỏ status filter hoặc customer filter |
-| `publishesOrderIdentityWithoutUnrelatedFixture` | Command + bean stubs + `PublishedEvents` | Event có sai ID/SKU/quantity |
-| `moduleDependenciesRemainValid` | Không có business fixture | Import `inventory.internal` trái quy tắc |
+| `outOfStockDoesNotWriteOrPublish` | Command + `stock=false` + 2 recorders | Removing stock check |
+| `availableStockWritesAndPublishesForThisOrder` | Command + `stock=true` + 2 recorders | Skipping publish or save |
+| `filtersBothStatusAndCustomer` | 3 rows A1/A2/B1 | Dropping status filter or customer filter |
+| `publishesOrderIdentityWithoutUnrelatedFixture` | Command + bean stubs + `PublishedEvents` | Event carries wrong ID/SKU/quantity |
+| `moduleDependenciesRemainValid` | Zero business fixtures | Illegal import of `inventory.internal` |
 
-Nếu sau khi làm gọn một test luôn PASS cả khi tạo lỗi mục tiêu, việc refactor đã vô tình loại bỏ dữ liệu đối chứng hoặc assertion then chốt.
+If after trimming, a test still PASSES even when its target bug is introduced, refactoring accidentally stripped vital contrast data or a key assertion.
 
-### 10.4. Đọc CI output: “ít setup” không có nghĩa “ít tests”
+### 10.4. Reading CI Output: "Less Setup" Never Means "Fewer Tests"
 
-Trước khi merge, kiểm:
+Before merging, confirm:
 
-- `ModuleArchitectureTest` và behavioral tests xuất hiện trong JUnit report với **số tests executed lớn hơn 0**.
-- Unit tests không trở thành `@Disabled` hoặc “green” do test discovery filter sai.
-- Module event test có Spring context hợp lệ; không bị thay bằng một test chỉ assert object fixture do chính test tạo.
-- DB test chạy với schema migrations thực, không phải in-memory list/fake tự định nghĩa.
-- Test suite không vô tình dùng cùng `orderId`/DB rows từ shared state khi chạy parallel.
-- Exit code của test failures được phản ánh vào required CI check.
+- `ModuleArchitectureTest` and behavioral tests appear in JUnit reports with **executed tests > 0**.
+- Unit tests did not turn `@Disabled` or go "green" via broken discovery filters.
+- Module event tests boot a valid Spring context rather than degenerating into assertions on self-constructed fixture objects.
+- DB tests run against real schema migrations, not hand-rolled in-memory fake lists.
+- Test suites never collide on shared `orderId`s or DB rows under parallel execution.
+- Test-failure exit codes propagate into required CI checks.
 
-Không dùng `-DskipTests`, `-x test`, `ignoreFailures`, CI `continue-on-error: true` hoặc shell `|| true` để né một test khó boot do fixture quá lớn. Nếu cần giảm chi phí suite, chuyển đúng test không cần DB về unit tier; giữ integration tests bảo vệ transaction/schema trong gate thích hợp.
+Never use `-DskipTests`, `-x test`, `ignoreFailures`, CI `continue-on-error: true`, or shell `|| true` to dodge a test that is painful to boot due to bloated fixtures. To cut suite cost, move tests that need no DB down to the unit tier while keeping integration tests guarding transactions/schemas in the right gate.
 
-### 10.5. Khi full suite FAIL nhưng test riêng PASS
+### 10.5. When Full Suites FAIL While Isolated Tests PASS
 
-Đừng kết luận test cần thêm fixture. Hãy tìm:
+Do not assume the test needs *more* fixtures. Search for:
 
-- `@BeforeEach` hoặc `static` fixture có mutable state dùng chung.
-- Spring `ApplicationContext` cache và singleton fake lưu dữ liệu qua methods.
-- Database rows/queue/event publication còn sót từ scenario khác.
-- IDs cố định giữa nhiều integration tests trên cùng schema.
-- Cleanup xóa dữ liệu của test khác, hoặc asynchronous listener xử lý sau khi test đã kết thúc.
+- `@BeforeEach` or `static` fixtures holding shared mutable state.
+- Spring `ApplicationContext` caches and singleton fakes retaining data across methods.
+- Database rows, queues, or event publications left behind by another scenario.
+- Hardcoded IDs shared across integration tests on the same schema.
+- Cleanup deleting another test's data, or async listeners finishing after a test ends.
 
-**Hướng sửa vẫn bám chủ đề:** Tạo state đúng **phạm vi test**, dùng ID riêng, cleanup chính xác và xóa setup không liên quan. Đừng thêm hàng chục rows chỉ để “ổn định” một test bị nhiễu bởi shared state.
+**The fix stays true to our theme:** create state scoped strictly to **each test**, use unique IDs, clean up accurately, and strip unrelated setup. Never add dozens of rows just to "stabilize" a test polluted by shared state.
 
-## 11. Bài thực hành và checklist: xóa fixture nào, giữ fixture nào?
+## 11. Hands-On Exercise and Checklist: What to Delete, What to Keep?
 
-**Đề bài:** Bộ test `orders` đang dùng một helper `fullCheckoutFixture()`, mỗi lần tạo customer, billing profile, shipping address, inventory snapshot, campaign, payment gateway, 20 orders và event recorder. Nó được dùng cho ba tests: hết hàng, event được phát và lọc trạng thái đơn.
+**Prompt:** The `orders` test suite uses a `fullCheckoutFixture()` helper that creates a customer, billing profile, shipping address, inventory snapshot, campaign, payment gateway, 20 orders, and an event recorder every time. It is used by three tests: out-of-stock, published event, and order status filtering.
 
-### Phần A — Viết lại ý định test
+### Part A — Rewrite the Test Intent
 
-Đặt tên ba scenarios:
+Name the three scenarios:
 
-1. `outOfStockDoesNotWriteOrPublish` — kiểm decision + side effects.
-2. `publishesOrderIdentityWithoutUnrelatedFixture` — kiểm event contract ở `@ApplicationModuleTest`.
-3. `filtersBothStatusAndCustomer` — kiểm query DB.
+1. `outOfStockDoesNotWriteOrPublish` — checks decision + side effects.
+2. `publishesOrderIdentityWithoutUnrelatedFixture` — checks event contract in `@ApplicationModuleTest`.
+3. `filtersBothStatusAndCustomer` — checks DB query.
 
-Viết `Given–When–Then` trong tối đa vài dòng cho **mỗi** scenario; gạch chân dữ liệu nào liên quan tới nhánh cần kiểm.
+Write a short `Given–When–Then` (a few lines max) for **each** scenario; underline which data actually drives the branch under test.
 
-### Phần B — Tách fixture theo test tier
+### Part B — Separate Fixtures by Test Tier
 
-1. Đối với unit test, thay `fullCheckoutFixture()` bằng `PlaceOrderCommand` và hai recorder cục bộ.
-2. Đối với module test, dùng một test configuration cung cấp `StockAvailability` và `OrderWriter` phù hợp; quan sát `PublishedEvents`.
-3. Đối với DB query, giữ **đúng ba rows**: positive A1 và hai negative controls A2/B1.
-4. Không đưa SQL setup vào unit test và không dùng no-op repository làm bằng chứng persistence.
-5. Không tạo helper dùng chung nếu constructor ngắn hơn và chỉ xuất hiện một lần.
+1. For the unit test, replace `fullCheckoutFixture()` with `PlaceOrderCommand` and two local recorders.
+2. For the module test, use a test configuration supplying `StockAvailability` and `OrderWriter`; observe `PublishedEvents`.
+3. For the DB query, keep **exactly three rows**: positive A1 and two negative controls A2/B1.
+4. Never put SQL setup inside unit tests, and never treat a no-op repository as proof of persistence.
+5. Never build a shared helper if a direct constructor is shorter and appears only once.
 
-### Phần C — Chứng minh fixture sau refactor vẫn có sức bắt lỗi
+### Part C — Prove Refactored Fixtures Still Catch Bugs
 
-| Thao tác thử trên nhánh tạm | Test phải chuyển sang FAIL | Lý do |
+| Probe edit on a temporary branch | Test that MUST turn FAIL | Reason |
 | --- | --- | --- |
-| Bỏ nhánh từ chối khi stock=false | Unit hết hàng | Test kiểm throw và không có side effects |
-| Bỏ `publisher.publishEvent(event)` | Unit happy path + module event | Hai tests kiểm thực sự có event |
-| Bỏ `status='PLACED'` khỏi SQL | DB query test | Row `A2` lộ bug |
-| Bỏ `customer_id = ?` khỏi SQL | DB query test | Row `B1` lộ bug |
-| Import `inventory.internal` từ `orders` | Architectural test | Module dependency trái contract |
+| Remove rejection branch when `stock=false` | Out-of-stock unit test | Test asserts exception and zero side effects |
+| Remove `publisher.publishEvent(event)` | Happy-path unit + module event tests | Both verify real event publication |
+| Remove `status='PLACED'` from SQL | DB query test | Row `A2` exposes the bug |
+| Remove `customer_id = ?` from SQL | DB query test | Row `B1` exposes the bug |
+| Import `inventory.internal` from `orders` | Architectural test | Module dependency violates contract |
 
-Khôi phục source code đúng sau mỗi negative probe. Nếu test vẫn PASS, cần bổ sung đúng **assertion hoặc đối chứng bị thiếu**, không phục hồi toàn bộ fixture cồng kềnh.
+Restore clean source code after each negative probe. If a test still PASSES, add the **missing assertion or contrast row**, rather than restoring the bloated fixture.
 
-### Phần D — Review chi phí và độ rõ
+### Part D — Review Cost and Clarity
 
-Ghi lại **trước và sau** cho mỗi test:
+Record **before and after** for each test:
 
-- Số objects/DB rows tạo ra trong `Given`.
-- Số fields mà người đọc phải hiểu trước khi thấy `When`.
-- Số resources bên ngoài test sử dụng (DB, broker, HTTP, file).
-- Số assertions gắn trực tiếp với bug mục tiêu.
-- Negative probes có chuyển test sang FAIL không?
-- Tests có còn chạy độc lập và trong full suite/CI không?
+- Number of objects/DB rows created in `Given`.
+- Number of fields a reader must parse before reaching `When`.
+- Number of external resources used (DB, broker, HTTP, files).
+- Number of assertions tied directly to the target bug.
+- Whether negative probes flip tests to FAIL.
+- Whether tests run cleanly both standalone and in the full suite/CI.
 
-Không cần đặt KPI “mỗi test tối đa 10 dòng”. Một test DB với ba rows, migrations và cleanup dài hơn unit test nhưng hợp lý vì đang kiểm một rủi ro khác.
+Skip arbitrary KPIs like "max 10 lines per test". A DB test with three rows, migrations, and cleanup is longer than a unit test — and rightfully so because it guards a different risk.
 
-### Checklist review fixture
+### Fixture Review Checklist
 
-- [ ] Tên test cho biết một hành vi hoặc một điều kiện lỗi cụ thể.
-- [ ] Mỗi object/row trong `Given` có vai trò: input, điều kiện hoặc đối chứng.
-- [ ] Có thể xóa dữ liệu không liên quan mà assertion/behavior không thay đổi.
-- [ ] Những **negative controls** cần để bắt bug không bị xóa chỉ vì “không được trả về”.
-- [ ] Unit test không boot Spring/DB khi collaborator local đã đủ.
-- [ ] `@ApplicationModuleTest` chỉ dùng bean/data cần cho event contract, không giả làm DB integration.
-- [ ] `PublishedEvents` quan sát sự kiện thật và kiểm các field quan trọng.
-- [ ] DB test dùng migrations/schema thật, dữ liệu tối thiểu và cleanup đúng ID.
-- [ ] Factory dùng tên gắn nghiệp vụ, không che default khó thấy hay tạo mutable shared fixture.
-- [ ] Negative input được tạo ở tầng cần kiểm, không xuyên validation bằng reflection.
-- [ ] Event redelivery/rollback/legacy data giữ những biến thể **có lý do cụ thể**, không giản lược sai semantics.
-- [ ] Test không seed module khác qua `internal` chỉ để tiện setup.
-- [ ] `ApplicationModules.verify()` chạy độc lập và không bị suppress.
-- [ ] Negative probes chứng minh ít nhất những bug mục tiêu làm suite FAIL.
-- [ ] CI reports xác nhận các tests cần thiết đã được thực thi, không skip hoặc nuốt lỗi.
+- [ ] Test names state a specific behavior or failure condition.
+- [ ] Every object/row in `Given` has a clear role: input, condition, or contrast control.
+- [ ] Unrelated data can be deleted without changing behavior or assertions.
+- [ ] **Negative controls** needed to catch bugs are never removed merely because they are "not returned".
+- [ ] Unit tests never boot Spring/DB when local collaborators suffice.
+- [ ] `@ApplicationModuleTest` uses only beans/data needed for event contracts without pretending to be DB integration.
+- [ ] `PublishedEvents` observes real events and checks key fields.
+- [ ] DB tests use real migrations/schemas, minimal rows, and ID-scoped cleanup.
+- [ ] Factories carry domain-meaningful names without hiding surprising defaults or sharing mutable state.
+- [ ] Negative inputs are supplied at the target layer, never punching past validation via reflection.
+- [ ] Event redelivery/rollback/legacy variants keep **purposeful** differences without oversimplifying semantics.
+- [ ] Tests never seed another module through `internal` solely for setup convenience.
+- [ ] `ApplicationModules.verify()` executes independently and is never suppressed.
+- [ ] Negative probes confirm target bugs fail the suite.
+- [ ] CI reports prove required tests executed without skips or swallowed errors.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Tại sao một test có ít rows hơn lại có thể **yếu hơn** nếu bỏ negative control?
-2. Với test hết hàng, những fixture nào ngoài command, stock result và side-effect observation là cần thiết?
-3. `@BeforeEach` tạo customer/payment graph cho mọi method có hại gì nếu chỉ một method dùng?
-4. Khi nào dùng named factory; khi nào constructor trực tiếp dễ đọc hơn?
-5. Vì sao một `@ApplicationModuleTest` dùng writer no-op không thể chứng minh DB row đã commit?
-6. Nếu test query chỉ có row `PLACED` của customer A, những implementation sai nào vẫn có thể PASS?
-7. Khi refactor fixture, tạo negative probe nào để chứng minh test còn bắt được việc quên publish event?
-8. Vì sao structural `ApplicationModules.verify()` không cần một `Order` fixture nào?
+1. Why can a test with fewer rows become **weaker** if a negative control is dropped?
+2. For an out-of-stock test, which fixtures beyond the command, stock outcome, and side-effect observation are actually needed?
+3. Why is `@BeforeEach` building a full customer/payment graph harmful when only one test method uses it?
+4. When should you use a named factory, and when is a direct constructor more readable?
+5. Why can an `@ApplicationModuleTest` using a no-op writer never prove DB rows committed?
+6. If a query test seeds only a `PLACED` row for customer A, which broken implementations still PASS?
+7. After refactoring fixtures, what negative probe proves the test still catches forgotten event publication?
+8. Why does structural `ApplicationModules.verify()` need zero `Order` fixtures?
 
-**Ghi nhớ:** Giảm fixture dư thừa là **loại bỏ dữ liệu không giúp giải thích hành vi hoặc phân biệt đúng–sai**, chứ không phải cắt bớt mọi object và assertion. Unit tests chỉ cần đúng collaborators; `@ApplicationModuleTest` chỉ cần đúng wiring/event contract; DB tests giữ những rows đối chứng cần thiết. Sau refactor, hãy thử những lỗi mục tiêu, chạy `ApplicationModules.verify()` và kiểm JUnit/CI reports để chắc bộ test **dễ đọc hơn mà không yếu đi**.
+**Key Takeaway:** Reducing redundant fixtures means **stripping data that neither explains behavior nor distinguishes right from wrong**, not blindly deleting objects and assertions. Unit tests need only local collaborators; `@ApplicationModuleTest` needs only wiring/event contracts; DB tests keep necessary contrast rows. After refactoring, inject target bugs, run `ApplicationModules.verify()`, and inspect JUnit/CI reports to ensure the suite became **easier to read without growing weaker**.

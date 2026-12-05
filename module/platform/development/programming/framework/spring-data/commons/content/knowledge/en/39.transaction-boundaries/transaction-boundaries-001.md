@@ -1,44 +1,44 @@
-# Hợp đồng repository và cấu hình giao dịch do từng store cung cấp
+# Repository Contracts and Store-Provided Transaction Configuration
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Ranh giới giao dịch** của Spring Data Commons, câu hỏi đầu tiên cần trả lời là: khi gọi một repository, những bảo đảm nào đến từ hợp đồng chung và những bảo đảm nào phụ thuộc kho dữ liệu?
+In the **Transaction Boundaries** chapter of Spring Data Commons, the first question to answer is: when calling a repository, which guarantees come from the common contract and which guarantees depend on the data store?
 
-Một lời gọi `save` thành công chưa đủ để kết luận rằng nhiều thay đổi đã được commit cùng nhau. Một interface kế thừa `CrudRepository` cũng chưa cho biết ứng dụng đang dùng transaction manager nào.
+A successful `save` call is not enough to conclude that multiple changes have been committed together. An interface extending `CrudRepository` also does not tell you which transaction manager the application is using.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt abstraction repository của Commons với cơ chế giao dịch của module store.
-- Xác định phạm vi nguyên tử của một use case có nhiều thao tác dữ liệu.
-- Đặt ranh giới giao dịch ở lớp phù hợp và chọn đúng transaction manager.
-- Giải thích giới hạn của các thuộc tính như `readOnly`, isolation và propagation.
-- Nhận diện các suy luận sai khi chuyển giữa JPA, JDBC, MongoDB và R2DBC.
+- Distinguish the Commons repository abstraction from the store module's transaction mechanism.
+- Determine the atomic scope of a use case with multiple data operations.
+- Place transaction boundaries at the appropriate layer and select the right transaction manager.
+- Explain the limits of attributes such as `readOnly`, isolation, and propagation.
+- Identify false assumptions when switching between JPA, JDBC, MongoDB, and R2DBC.
 
-Bài tập trung vào hợp đồng và cấu hình. Ví dụ JPA chỉ minh họa một store cụ thể; không dùng hành vi riêng của JPA làm quy tắc cho tất cả Spring Data.
+This lesson focuses on contracts and configuration. The JPA examples only illustrate one specific store; do not treat JPA-specific behavior as a rule for all of Spring Data.
 
-## 1. Bốn lớp trách nhiệm cần phân biệt
+## 1. Four Layers of Responsibility to Distinguish
 
-Một ứng dụng Spring Data thường có các lớp trách nhiệm sau:
+A Spring Data application typically has the following layers of responsibility:
 
-| Lớp | Cung cấp điều gì? | Không thể tự suy ra điều gì? |
+| Layer | What does it provide? | What cannot be inferred automatically? |
 |---|---|---|
-| Spring Data Commons | Interface repository, metadata và các abstraction dùng chung | Mọi store đều có cùng mô hình giao dịch |
-| Module store | Implementation repository, mapping và tích hợp truy cập dữ liệu | Mọi thao tác của ứng dụng cùng tham gia một transaction |
-| Spring transaction infrastructure | Cơ chế mở, tham gia, commit, rollback và áp dụng thuộc tính giao dịch | Backend hỗ trợ mọi isolation hoặc propagation được khai báo |
-| Driver và hệ thống lưu trữ | Khả năng thực thi, khóa, mức nhất quán và atomicity thực tế | Các tài nguyên ngoài backend cùng được commit |
+| Spring Data Commons | Repository interfaces, metadata, and shared abstractions | That every store has the same transaction model |
+| Store module | Repository implementations, mapping, and data access integration | That all application operations participate in the same transaction |
+| Spring transaction infrastructure | Mechanisms to open, join, commit, rollback, and apply transaction attributes | That the backend supports every declared isolation or propagation level |
+| Driver and storage system | Execution capabilities, locking, consistency levels, and actual atomicity | That resources outside the backend are committed together |
 
-Ví dụ, `CrudRepository<T, ID>` định nghĩa các phương thức CRUD. Khi ứng dụng dùng Spring Data JPA, implementation cụ thể làm việc thông qua JPA. Khi dùng một module khác, cách mapping và thực thi đến từ module đó.
+For example, `CrudRepository<T, ID>` defines CRUD methods. When an application uses Spring Data JPA, the concrete implementation works through JPA. When using another module, the mapping and execution come from that module.
 
-Do đó, cần đọc hợp đồng theo hai chiều:
+Therefore, a contract must be read in two dimensions:
 
-1. **Hợp đồng API:** phương thức nhận gì, trả gì, biểu diễn không tìm thấy hoặc lỗi như thế nào?
-2. **Hợp đồng thực thi:** phương thức chạy trong giao dịch nào, trên tài nguyên nào, với những khả năng mà store thực sự hỗ trợ?
+1. **API contract:** what the method accepts, what it returns, and how not-found results or errors are represented.
+2. **Execution contract:** which transaction the method runs in, on which resource, and with what capabilities the store actually supports.
 
-Cùng tên `save` không đồng nghĩa cùng chiến lược ghi, cùng thời điểm gửi lệnh hay cùng phạm vi giao dịch.
+Having the same name `save` does not mean having the same write strategy, command dispatch timing, or transaction scope.
 
-## 2. Hợp đồng CRUD không thay thế hợp đồng giao dịch
+## 2. CRUD Contracts Do Not Replace Transaction Contracts
 
-Xét interface chung:
+Consider the generic interface:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -48,119 +48,119 @@ public interface CustomerRepository
 }
 ```
 
-Interface này mô tả cách ứng dụng gọi repository. Nó chưa mô tả đầy đủ cách cấu hình persistence, transaction manager, isolation hoặc kết nối tới backend.
+This interface describes how the application calls the repository. It does not fully describe how persistence, the transaction manager, isolation, or backend connections are configured.
 
-Một số phân biệt quan trọng:
+Some important distinctions:
 
-| Phương thức hoặc hành vi | Ý nghĩa ở mức sử dụng repository | Kết luận cần tránh |
+| Method or behavior | Meaning at the repository usage level | Conclusion to avoid |
 |---|---|---|
-| `save(entity)` | Lưu entity và trả về instance kết quả | Giá trị trả về chứng minh transaction ngoài đã commit |
-| `saveAll(entities)` | Lưu các entity được truyền vào theo hợp đồng repository | Mọi store đều thực hiện cả tập trong một transaction duy nhất |
-| `findById(id)` | Tìm entity theo ID, có thể không có kết quả | Entity sẽ không bị thay đổi bởi giao dịch khác sau lần đọc |
-| `deleteById(id)` | Yêu cầu xóa theo hợp đồng implementation | Mọi thay đổi ngoài database được rollback theo |
-| Ném lỗi truy cập dữ liệu | Báo thao tác không hoàn tất như mong muốn | Tất cả tài nguyên mà use case đã chạm tới đều được hoàn tác |
+| `save(entity)` | Persists the entity and returns the resulting instance | That the return value proves the outer transaction has committed |
+| `saveAll(entities)` | Persists the passed entities according to the repository contract | That every store executes the entire batch in a single transaction |
+| `findById(id)` | Looks up an entity by ID, possibly returning empty | That the entity cannot be modified by another transaction after the read |
+| `deleteById(id)` | Requests deletion per the implementation contract | That changes outside the database are rolled back along with it |
+| Throwing a data access exception | Signals that the operation did not complete as expected | That all resources touched by the use case have been rolled back |
 
-Hãy dùng instance do `save` trả về nếu còn cần thao tác với kết quả lưu. Implementation có thể trả về instance khác hoặc kết quả đã chứa giá trị được sinh khi lưu.
+Use the instance returned by `save` if you still need to work with the saved result. The implementation may return a different instance or a result containing values generated during persistence.
 
-Ví dụ:
+For example:
 
 ```java
 Customer saved = customers.save(draft);
 return saved.getId();
 ```
 
-Ngay cả trong ví dụ này, việc có ID vẫn không thay thế việc xác nhận giao dịch đã commit. Một transaction bao ngoài còn có thể bị rollback sau khi đoạn mã trên chạy.
+Even in this example, having an ID does not replace confirming that the transaction has committed. An enclosing transaction could still be rolled back after the code above executes.
 
-### Không đồng nhất save, flush và commit
+### Do Not Conflate save, flush, and commit
 
-Với JPA, một thay đổi có thể được theo dõi trong persistence context trước khi câu lệnh tương ứng được gửi tới database. Flush đồng bộ thay đổi với database trong giao dịch hiện tại; commit là bước kết thúc giao dịch thành công.
+In JPA, a change can be tracked in the persistence context before the corresponding statement is sent to the database. Flushing synchronizes changes with the database within the current transaction; committing is the step that ends the transaction successfully.
 
-Vì vậy:
+Therefore:
 
-- `save` không có nghĩa là giao dịch ngoài đã kết thúc.
-- Flush không đồng nghĩa commit.
-- Một lỗi ràng buộc có thể xuất hiện ở thời điểm flush hoặc commit.
-- Flush thành công vẫn có thể bị rollback bởi lỗi xảy ra sau đó.
+- `save` does not mean the outer transaction has ended.
+- Flush is not synonymous with commit.
+- A constraint violation error may surface at flush time or commit time.
+- A successful flush can still be rolled back by an error that occurs afterward.
 
-Những khái niệm như persistence context và flush ở đây là ngữ cảnh JPA. Không áp đặt chúng lên một store không có mô hình đó.
+Concepts like persistence context and flush here are JPA-specific. Do not impose them on a store that does not have that model.
 
-## 3. Từ lời gọi repository đến ranh giới nghiệp vụ
+## 3. From Repository Calls to Business Boundaries
 
-Giả sử một chức năng thực hiện:
+Suppose a feature performs:
 
-1. Cập nhật thông tin khách hàng.
-2. Ghi lịch sử thay đổi vào cùng database.
-3. Trả kết quả cho người gọi.
+1. Updating customer information.
+2. Writing a change history record to the same database.
+3. Returning the result to the caller.
 
-Nếu từng thao tác chạy trong giao dịch riêng, hệ thống có thể rơi vào trạng thái đã sửa khách hàng nhưng chưa ghi lịch sử.
-
-```text
-Không có giao dịch bao quanh toàn bộ use case:
-
-save(customer)    -> giao dịch A commit
-save(changeLog)   -> giao dịch B lỗi
-
-Kết quả có thể xảy ra:
-customer đã đổi, changeLog chưa được ghi
-```
-
-Một ranh giới giao dịch bao ngoài, khi hai repository dùng chung tài nguyên và manager phù hợp, cho phép hai thay đổi cùng thành công hoặc cùng rollback.
+If each operation runs in its own transaction, the system can end up in a state where the customer was modified but the history was not written.
 
 ```text
-Service bắt đầu giao dịch A
-    |
-    +-- đọc customer
-    +-- cập nhật customer
-    +-- ghi changeLog
-    |
-Service kết thúc
-    +-- thành công: commit A
-    +-- lỗi cần rollback: rollback A
+Without a transaction enclosing the entire use case:
+
+save(customer)    -> transaction A commits
+save(changeLog)   -> transaction B fails
+
+Possible outcome:
+customer changed, changeLog not written
 ```
 
-Ranh giới đúng thường tương ứng một invariant nghiệp vụ cần giữ. Chẳng hạn: “mỗi lần đổi tên khách hàng phải có bản ghi lịch sử trong cùng database”.
+An enclosing transaction boundary, when both repositories share the same resource and use an appropriate manager, allows both changes to succeed together or roll back together.
 
-Không nên mở rộng transaction chỉ vì một controller gọi nhiều phương thức. Những thao tác độc lập có thể không cần chung một ranh giới, còn một use case gọi nhiều repository có thể cần một transaction ở service.
+```text
+Service starts transaction A
+    |
+    +-- read customer
+    +-- update customer
+    +-- write changeLog
+    |
+Service ends
+    +-- success: commit A
+    +-- error requiring rollback: rollback A
+```
 
-## 4. Ranh giới ở service và giao dịch của từng phương thức repository
+The right boundary usually corresponds to a business invariant that must be preserved. For example: "every customer name change must have a history record in the same database."
 
-Cần phân biệt hai trường hợp:
+Do not widen a transaction merely because a controller calls multiple methods. Independent operations may not need a shared boundary, whereas a use case calling multiple repositories may need one transaction at the service layer.
 
-### 4.1. Chỉ có giao dịch ở phương thức repository
+## 4. Service Boundaries and Per-Method Repository Transactions
 
-Một store có thể cấu hình các phương thức repository để tự mở hoặc tham gia giao dịch. Khi không có giao dịch bên ngoài, mỗi lời gọi có thể là một ranh giới riêng.
+Two cases must be distinguished:
 
-Ví dụ, với cấu hình JPA repository thông thường, các phương thức CRUD được kế thừa có cấu hình giao dịch từ implementation repository cơ sở; các thao tác đọc thường có thuộc tính `readOnly`, còn các thao tác ghi có cấu hình giao dịch ghi.
+### 4.1. Transactions Only on Repository Methods
 
-Đây là hành vi của Spring Data JPA và cấu hình của nó, không phải một cam kết giao dịch áp dụng cho mọi implementation của `CrudRepository`.
+A store can configure repository methods to start or join a transaction on their own. When there is no outer transaction, each call can be its own separate boundary.
 
-### 4.2. Có giao dịch ở service bao ngoài
+For example, with typical JPA repository configuration, inherited CRUD methods get their transaction configuration from the base repository implementation; read operations usually have the `readOnly` attribute, while write operations have write transaction configuration.
 
-Khi service đã mở một giao dịch và các repository tham gia giao dịch đó, các thao tác thuộc cùng ranh giới bên ngoài.
+This is the behavior of Spring Data JPA and its configuration, not a transactional guarantee that applies to every `CrudRepository` implementation.
 
-Trong cấu hình propagation `REQUIRED` thông thường:
+### 4.2. With an Enclosing Service Transaction
 
-- Nếu chưa có giao dịch phù hợp, bắt đầu một giao dịch.
-- Nếu đã có giao dịch phù hợp, tham gia giao dịch hiện tại.
-- Phương thức repository trả về chưa làm giao dịch của service kết thúc.
+When the service has already started a transaction and the repositories join that transaction, the operations belong to the same outer boundary.
 
-Những thuộc tính của ranh giới đã được mở bên ngoài chi phối giao dịch đang diễn ra. Không mặc định một phương thức đọc có `readOnly = true` sẽ biến giao dịch ghi đang bao ngoài thành giao dịch chỉ đọc.
+Under standard `REQUIRED` propagation configuration:
 
-Nếu muốn từ chối các thuộc tính không tương thích khi tham gia giao dịch sẵn có, cần xem khả năng kiểm tra và cấu hình của transaction manager đang dùng.
+- If no suitable transaction exists yet, start a new one.
+- If a suitable transaction already exists, join the current one.
+- Returning from a repository method does not end the service's transaction.
 
-## 5. Ví dụ JPA: cập nhật và ghi lịch sử trong cùng giao dịch
+The attributes of the already-opened outer boundary govern the ongoing transaction. Do not assume that a read method with `readOnly = true` turns an enclosing write transaction into a read-only transaction.
 
-Giả định ứng dụng đã có:
+If you want incompatible attributes to be rejected when joining an existing transaction, check the validation capabilities and configuration of the transaction manager in use.
 
-- Entity JPA `Customer` với ID kiểu `Long` và phương thức `rename(String)`.
-- Entity JPA `CustomerChange` với constructor nhận ID khách hàng và tên mới.
-- Hai entity được quản lý bởi cùng `EntityManagerFactory`.
-- Một transaction manager tên `customerTx` quản lý persistence unit đó.
-- Mapping và schema tương ứng đã được cấu hình.
+## 5. JPA Example: Updating and Recording History in the Same Transaction
 
-Các đoạn mã sau tập trung vào hợp đồng repository và ranh giới service; chúng không phải toàn bộ cấu hình của một ứng dụng chạy độc lập.
+Assume the application already has:
 
-### 5.1. Hai repository cùng một store
+- A JPA entity `Customer` with a `Long` ID and a `rename(String)` method.
+- A JPA entity `CustomerChange` with a constructor accepting the customer ID and the new name.
+- Both entities managed by the same `EntityManagerFactory`.
+- A transaction manager named `customerTx` managing that persistence unit.
+- Corresponding mappings and schema already configured.
+
+The following snippets focus on repository contracts and service boundaries; they are not the complete configuration of a standalone runnable application.
+
+### 5.1. Two Repositories for the Same Store
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -178,9 +178,9 @@ public interface CustomerChangeRepository
 }
 ```
 
-Dùng `JpaRepository` ở đây để làm rõ store của ví dụ. Không cần chuyển mọi repository Commons trong ứng dụng thành JPA.
+`JpaRepository` is used here to make the example's store explicit. You do not need to convert every Commons repository in an application to JPA.
 
-### 5.2. Service xác định phạm vi nguyên tử
+### 5.2. Service Defining the Atomic Scope
 
 ```java
 import org.springframework.stereotype.Service;
@@ -223,24 +223,24 @@ public class CustomerService {
 }
 ```
 
-Khi lời gọi đi qua transactional proxy phù hợp:
+When the call passes through the appropriate transactional proxy:
 
-1. `customerTx` mở hoặc tham gia giao dịch.
-2. Hai repository làm việc với persistence unit tương ứng.
-3. Nếu ghi lịch sử phát sinh lỗi khiến transaction phải rollback, thay đổi khách hàng trong cùng giao dịch cũng rollback.
-4. Nếu phương thức kết thúc bình thường và không có trạng thái rollback-only, transaction có thể được commit ở ranh giới thích hợp.
+1. `customerTx` starts or joins a transaction.
+2. Both repositories operate against the corresponding persistence unit.
+3. If writing the history throws an error that causes the transaction to roll back, the customer change in the same transaction also rolls back.
+4. If the method completes normally and is not marked rollback-only, the transaction can be committed at the appropriate boundary.
 
-Nếu service đang tham gia một giao dịch ngoài, thời điểm commit nằm ở ranh giới ngoài đó.
+If the service is joining an outer transaction, the commit point lies at that outer boundary.
 
-Trong JPA, entity được quản lý có thể được đồng bộ bằng dirty checking mà không cần gọi `save` lần nữa. Ví dụ vẫn gọi `save` để minh họa hợp đồng repository và việc sử dụng giá trị trả về. Không suy rằng các store khác có dirty checking giống JPA.
+In JPA, a managed entity can be synchronized via dirty checking without calling `save` again. The example still calls `save` to illustrate the repository contract and using the return value. Do not assume that other stores have dirty checking like JPA.
 
-Ví dụ cũng không đảm bảo chống mọi xung đột cập nhật đồng thời. Nếu nghiệp vụ cần phát hiện lost update, cần cơ chế như optimistic locking với `@Version` ở store hỗ trợ hoặc chiến lược khóa phù hợp.
+The example also does not guarantee protection against all concurrent update conflicts. If the business logic needs to detect lost updates, you need a mechanism such as optimistic locking with `@Version` in a supporting store or an appropriate locking strategy.
 
-## 6. Cấu hình phải nối repository với đúng tài nguyên
+## 6. Configuration Must Wire Repositories to the Right Resource
 
-Tên transaction manager chỉ có ý nghĩa khi bean đó thực sự quản lý tài nguyên mà repository sử dụng.
+A transaction manager name only matters if that bean actually manages the resource that the repositories use.
 
-Ví dụ cấu hình tường minh cho một nhóm JPA repository:
+Example explicit configuration for a group of JPA repositories:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -271,11 +271,11 @@ public class CustomerPersistenceConfig {
 }
 ```
 
-Ví dụ giả định bean `customerEmf` đã được khai báo, các entity được scan đúng và hạ tầng JPA đã sẵn sàng.
+The example assumes the `customerEmf` bean is already declared, entities are scanned properly, and JPA infrastructure is ready.
 
-Trong dự án Spring Boot, một phần hạ tầng có thể được auto-configuration cung cấp. Không sao chép thêm cấu hình trùng lặp nếu ứng dụng đã có cấu hình tương đương.
+In a Spring Boot project, part of the infrastructure may be provided by auto-configuration. Do not duplicate configuration if the application already has an equivalent setup.
 
-Cần kiểm tra chuỗi liên kết:
+Verify the wiring chain:
 
 ```text
 CustomerService
@@ -288,57 +288,57 @@ customerTx
 customerEmf
             |
             v
-DataSource của nhóm customer
+DataSource of the customer group
             ^
             |
-CustomerRepository và CustomerChangeRepository
+CustomerRepository and CustomerChangeRepository
 ```
 
-Các tên bean trên chỉ là ví dụ. Trong hệ thống có nhiều database, việc khai báo đúng tên nhưng nối nhầm `EntityManagerFactory` vẫn dẫn tới ranh giới giao dịch sai.
+The bean names above are just examples. In a multi-database system, declaring the right name while wiring the wrong `EntityManagerFactory` still leads to a broken transaction boundary.
 
-## 7. Mỗi store có cơ chế và giới hạn riêng
+## 7. Each Store Has Its Own Mechanisms and Limits
 
-Bảng sau dùng để định hướng việc chọn hạ tầng, không thay thế việc kiểm tra cấu hình cụ thể của ứng dụng.
+The table below serves as a guide for selecting infrastructure, not a replacement for inspecting the specific application configuration.
 
-| Store hoặc mô hình | Hạ tầng giao dịch thường gặp | Điều phải xác minh |
+| Store or model | Common transaction infrastructure | What must be verified |
 |---|---|---|
-| Spring Data JPA | `JpaTransactionManager` với `EntityManagerFactory`; có thể có hạ tầng JTA khi phù hợp | Persistence unit, datasource, flush, khóa và ranh giới giao dịch |
-| Spring Data JDBC | Transaction manager JDBC, chẳng hạn `JdbcTransactionManager`, với `DataSource` | Repository thực sự dùng datasource nào, các bước cập nhật aggregate có nằm trong giao dịch hay không |
-| Spring Data R2DBC | `R2dbcTransactionManager` với `ConnectionFactory` | Reactive pipeline có nằm trong transaction context và cùng factory hay không |
-| Spring Data MongoDB | `MongoTransactionManager` hoặc `ReactiveMongoTransactionManager` theo mô hình truy cập | Cấu hình session, topology và khả năng giao dịch của MongoDB |
-| Store khác | Tích hợp riêng của module hoặc backend | Có hỗ trợ giao dịch không, phạm vi atomicity và các thuộc tính được hỗ trợ |
+| Spring Data JPA | `JpaTransactionManager` with `EntityManagerFactory`; possibly JTA infrastructure when appropriate | Persistence unit, datasource, flush, locking, and transaction boundaries |
+| Spring Data JDBC | JDBC transaction manager, such as `JdbcTransactionManager`, with `DataSource` | Which datasource the repository actually uses, and whether aggregate update steps are within the transaction |
+| Spring Data R2DBC | `R2dbcTransactionManager` with `ConnectionFactory` | Whether the reactive pipeline runs inside the transaction context and uses the same factory |
+| Spring Data MongoDB | `MongoTransactionManager` or `ReactiveMongoTransactionManager` depending on the access model | Session configuration, topology, and MongoDB transaction capabilities |
+| Other stores | Module- or backend-specific integration | Whether transactions are supported, the scope of atomicity, and supported attributes |
 
-Không thể thay `JpaTransactionManager` bằng một manager bất kỳ chỉ vì các repository đều có phương thức `save`.
+You cannot replace `JpaTransactionManager` with an arbitrary manager just because all repositories have a `save` method.
 
-### Atomicity một bản ghi không phải giao dịch nhiều bản ghi
+### Single-Record Atomicity Is Not Multi-Record Transactions
 
-MongoDB có các bảo đảm atomicity ở mức document, nhưng điều đó không tự biến một chuỗi thay đổi nhiều document thành một transaction.
+MongoDB provides atomicity guarantees at the document level, but that does not automatically turn a sequence of multi-document changes into a transaction.
 
-Tương tự, một store có thao tác cập nhật nguyên tử cho một key hoặc một aggregate không có nghĩa là mọi repository trong ứng dụng cùng tham gia một giao dịch nhiều tài nguyên.
+Similarly, a store having an atomic update operation for one key or one aggregate does not mean every repository in the application participates together in a multi-resource transaction.
 
-Khi backend chỉ bảo đảm nguyên tử trong phạm vi hẹp hơn invariant nghiệp vụ, cần:
+When the backend only guarantees atomicity within a narrower scope than the business invariant, you should:
 
-1. Điều chỉnh mô hình dữ liệu nếu phù hợp.
-2. Dùng cơ chế giao dịch mà backend thực sự hỗ trợ.
-3. Hoặc thiết kế quy trình chấp nhận nhiều bước với cơ chế nhất quán riêng.
+1. Adjust the data model if appropriate.
+2. Use a transaction mechanism that the backend actually supports.
+3. Or design a multi-step workflow with its own consistency mechanism.
 
-Không thể bổ sung một năng lực backend chưa có bằng cách chỉ thêm annotation.
+You cannot add a missing backend capability merely by adding annotations.
 
-## 8. Derived query, query khai báo và fragment cần được xét riêng
+## 8. Derived Queries, Declared Queries, and Fragments Must Be Examined Separately
 
-Spring Data có nhiều cách cung cấp phương thức repository:
+Spring Data provides several ways to supply repository methods:
 
-- Phương thức CRUD được kế thừa.
-- Derived query như `findByEmail`.
-- Query khai báo bằng annotation của store.
-- Phương thức mặc định trên interface.
-- Repository fragment với implementation tùy biến.
+- Inherited CRUD methods.
+- Derived queries such as `findByEmail`.
+- Queries declared with store annotations.
+- Default methods on the interface.
+- Repository fragments with custom implementations.
 
-Không suy rằng tất cả những cách trên tự nhận cùng một cấu hình giao dịch.
+Do not assume that all of these automatically receive the same transaction configuration.
 
-Với Spring Data JPA, các query method tự khai báo không mặc nhiên nhận cấu hình giao dịch của toàn bộ các phương thức CRUD cơ sở. Nếu cần ranh giới giao dịch, hãy cấu hình ở service hoặc tại phương thức/interface thích hợp.
+In Spring Data JPA, user-declared query methods do not automatically inherit the transaction configuration of all base CRUD methods. If a transaction boundary is needed, configure it at the service or on the appropriate method/interface.
 
-Ví dụ một phương thức đọc được khai báo rõ:
+Example of an explicitly declared read method:
 
 ```java
 import java.util.Optional;
@@ -356,69 +356,69 @@ public interface CustomerLookupRepository
 }
 ```
 
-Đoạn mã giả định entity có property `email` và nhóm repository dùng đúng cấu hình JPA đã nêu.
+The snippet assumes the entity has an `email` property and the repository group uses the JPA configuration mentioned earlier.
 
-Một thao tác query ghi của JPA có thể cần `@Modifying` để biểu diễn cách thực thi query. `@Modifying` không thay thế ranh giới giao dịch.
+A JPA modifying query operation may require `@Modifying` to describe how the query is executed. `@Modifying` does not replace a transaction boundary.
 
-Với fragment tùy biến, cần xem implementation sử dụng `EntityManager`, template, driver hoặc kết nối nào. Một fragment tự tạo kết nối độc lập có thể không tham gia giao dịch mà service đang mở.
+With custom fragments, check which `EntityManager`, template, driver, or connection the implementation uses. A fragment that creates an independent connection may not join the transaction opened by the service.
 
-Nếu query cần dùng transaction đã có ở service, không bắt buộc lặp lại annotation ở mọi repository method. Mục tiêu là hợp đồng rõ ràng, không phải tăng số lượng annotation.
+If a query is meant to use the transaction already opened by the service, you do not have to repeat the annotation on every repository method. The goal is a clear contract, not increasing the number of annotations.
 
-## 9. Hiểu đúng các thuộc tính giao dịch
+## 9. Understanding Transaction Attributes Correctly
 
-### 9.1. readOnly là tín hiệu cấu hình, không phải cơ chế phân quyền
+### 9.1. readOnly Is a Configuration Hint, Not an Authorization Mechanism
 
-`readOnly = true` thể hiện ý định đọc và có thể được transaction manager, provider hoặc driver sử dụng để tối ưu hay áp dụng chế độ phù hợp.
+`readOnly = true` expresses read intent and may be used by the transaction manager, provider, or driver to optimize or apply an appropriate mode.
 
-Không dùng thuộc tính này làm bằng chứng rằng:
+Do not use this attribute as proof that:
 
-- Mọi backend sẽ chặn mọi lệnh ghi.
-- Mọi query luôn đọc cùng một snapshot.
-- Người gọi không có quyền ghi dữ liệu.
-- Kết quả không thể thay đổi giữa hai lần đọc.
+- Every backend will block all write commands.
+- Every query always reads the same snapshot.
+- The caller does not have permission to write data.
+- Results cannot change between two reads.
 
-Cơ chế phân quyền, snapshot và mức nhất quán cần cấu hình riêng theo hệ thống.
+Authorization, snapshots, and consistency levels must be configured separately according to the system.
 
-Đặc biệt, không đặt một giao dịch chỉ đọc bao ngoài một use case ghi rồi trông chờ annotation ở phương thức ghi bên trong tự sửa mọi thuộc tính của giao dịch đang tồn tại.
+In particular, do not place a read-only transaction around a write use case and expect an annotation on an inner write method to automatically alter every attribute of the existing transaction.
 
-### 9.2. Isolation phụ thuộc transaction manager và backend
+### 9.2. Isolation Depends on the Transaction Manager and Backend
 
-Các isolation level mô tả những mức bảo vệ trước một số hiện tượng đọc và ghi đồng thời. Không phải backend nào cũng hỗ trợ đầy đủ các mức mà API cho phép khai báo.
+Isolation levels describe levels of protection against certain concurrent read and write anomalies. Not every backend supports all levels that the API allows declaring.
 
-Việc chọn isolation còn cần xét:
+Choosing an isolation level also requires considering:
 
-- Hiện tượng cạnh tranh thực sự cần ngăn chặn.
-- Cách backend hiện thực isolation đó.
-- Chi phí khóa, xung đột hoặc retry.
-- Khả năng áp dụng thuộc tính khi tham gia một giao dịch đã tồn tại.
+- Which concurrency anomalies actually need to be prevented.
+- How the backend implements that isolation level.
+- The cost of locking, contention, or retries.
+- Whether the attribute applies when joining an existing transaction.
 
-Hai lần `findById` trong cùng service không tự chứng minh rằng dữ liệu không thể thay đổi giữa hai lần đọc. Cần xét giao dịch và isolation thực tế.
+Two `findById` calls in the same service do not by themselves prove that data cannot change between the two reads. You must examine the actual transaction and isolation level.
 
-### 9.3. Propagation xác định quan hệ với giao dịch hiện tại
+### 9.3. Propagation Defines the Relationship to the Current Transaction
 
-| Lựa chọn | Ý nghĩa khái quát | Điểm cần chú ý |
+| Option | General meaning | Points to watch out for |
 |---|---|---|
-| `REQUIRED` | Tham gia giao dịch hiện tại hoặc tạo mới | Các bước có thể cùng chịu quyết định rollback |
-| `REQUIRES_NEW` | Chạy trong một giao dịch độc lập mới, với hạ tầng hỗ trợ | Commit riêng có thể tồn tại dù giao dịch ngoài rollback; có thêm nhu cầu tài nguyên |
-| `NESTED` | Thực thi lồng với savepoint khi manager và tài nguyên hỗ trợ | Không đồng nghĩa một giao dịch độc lập như `REQUIRES_NEW` |
+| `REQUIRED` | Joins the current transaction or creates a new one | Steps may share the same rollback decision |
+| `REQUIRES_NEW` | Runs in a new independent transaction, with supporting infrastructure | Its own commit can persist even if the outer transaction rolls back; requires additional resources |
+| `NESTED` | Executes nested with a savepoint when supported by the manager and resource | Not synonymous with an independent transaction like `REQUIRES_NEW` |
 
-Không dùng `REQUIRES_NEW` chỉ để “chắc chắn dữ liệu được lưu”. Việc lưu một phần độc lập có thể phá invariant của use case.
+Do not use `REQUIRES_NEW` merely to "make sure the data is saved." Saving a part independently can break the use case's invariant.
 
-Cũng không mặc định mọi transaction manager hỗ trợ savepoint hoặc giao dịch lồng theo cùng cách.
+Also, do not assume every transaction manager supports savepoints or nested transactions in the same way.
 
-### 9.4. Timeout không phải cam kết về mọi hoạt động trong phương thức
+### 9.4. Timeout Is Not a Guarantee for Everything Inside the Method
 
-Một timeout giao dịch được áp dụng theo khả năng của manager và tài nguyên tham gia. Nó không phải cơ chế bảo đảm rằng mọi phép tính, lời gọi HTTP hoặc tác vụ ngoài database đều tự dừng đúng thời hạn đó.
+A transaction timeout is enforced according to the capabilities of the manager and participating resources. It is not a mechanism that guarantees all computations, HTTP calls, or tasks outside the database will stop right at that deadline.
 
-Giữ transaction ngắn và chỉ chứa các bước cần chia sẻ ranh giới dữ liệu thường giúp giảm thời gian giữ tài nguyên.
+Keeping transactions short and including only the steps that need to share a data boundary generally helps reduce resource hold time.
 
-## 10. Điều kiện để annotation thực sự có hiệu lực
+## 10. Conditions for Annotations to Actually Take Effect
 
-Khi dùng cơ chế proxy thông thường, `@Transactional` có tác dụng khi lời gọi được hạ tầng giao dịch của Spring chặn và xử lý.
+When using standard proxy mechanisms, `@Transactional` takes effect when the call is intercepted and handled by Spring's transaction infrastructure.
 
-Các trường hợp dễ bỏ sót:
+Commonly overlooked cases:
 
-### Gọi nội bộ trong cùng instance
+### Self-Invocation Within the Same Instance
 
 ```java
 public void importCustomers() {
@@ -427,53 +427,53 @@ public void importCustomers() {
 
 @Transactional
 public void renameOne() {
-    // thao tác dữ liệu
+    // data operations
 }
 ```
 
-Lời gọi `this.renameOne()` không đi qua proxy bên ngoài trong proxy mode thông thường. Vì vậy không nên dựa vào annotation đó để mở một giao dịch mới cho từng lần gọi nội bộ.
+The `this.renameOne()` call does not go through the outer proxy in standard proxy mode. Therefore, you should not rely on that annotation to open a new transaction for each internal call.
 
-Có thể đặt ranh giới ở phương thức được gọi từ bên ngoài hoặc tách trách nhiệm sang một bean khác khi thật sự cần ranh giới riêng.
+You can place the boundary on the externally called method or extract the responsibility into another bean when a separate boundary is genuinely needed.
 
-### Tự khởi tạo đối tượng
+### Manual Object Instantiation
 
 ```java
 CustomerService service =
         new CustomerService(customers, changes);
 ```
 
-Đối tượng được tạo như trên không tự trở thành bean có transactional proxy. Việc inject repository vào nó không đủ để kích hoạt annotation trên service.
+An object created like this does not automatically become a bean with a transactional proxy. Injecting repositories into it is not enough to activate annotations on the service.
 
-### Chọn sai manager
+### Choosing the Wrong Manager
 
-Một annotation chọn manager quản lý datasource A không tự bao phủ repository dùng datasource B.
+An annotation selecting a manager that manages datasource A does not automatically cover a repository using datasource B.
 
-### Tách công việc sang luồng hoặc pipeline khác
+### Offloading Work to Another Thread or Pipeline
 
-Giao dịch imperative thường gắn tài nguyên với luồng thực thi. Tự khởi tạo thread hoặc gửi công việc sang executor không tự truyền đầy đủ transaction hiện tại sang công việc đó.
+Imperative transactions typically bind resources to the execution thread. Spawning a thread manually or submitting work to an executor does not automatically propagate the current transaction to that work.
 
-Reactive transaction sử dụng context của reactive pipeline. Không dùng hiểu biết về thread-bound transaction để suy ra hành vi của reactive transaction.
+Reactive transactions use the reactive pipeline's context. Do not use knowledge of thread-bound transactions to infer how reactive transactions behave.
 
-Những trường hợp này cần được xem cùng với kiểu proxy, kiểu phương thức và cấu hình thực tế; annotation trên mã nguồn mới chỉ thể hiện ý định.
+These cases must be evaluated alongside proxy mode, method signatures, and actual configuration; annotations in source code only express intent.
 
-## 11. Rollback phải được hiểu theo quy tắc thực tế
+## 11. Rollback Must Be Understood by Actual Rules
 
-Với cấu hình mặc định quen thuộc của `@Transactional` trong Spring, `RuntimeException` và `Error` là các loại lỗi dẫn tới rollback; checked exception không mặc nhiên có cùng quy tắc. Cấu hình ở ứng dụng hoặc annotation có thể thay đổi hành vi đó.
+Under Spring's familiar default `@Transactional` configuration, `RuntimeException` and `Error` are the error types that trigger rollback; checked exceptions do not follow the same rule by default. Application or annotation configuration can change that behavior.
 
-Ví dụ chỉ định checked exception cần rollback:
+Example specifying a checked exception that triggers rollback:
 
 ```java
 @Transactional(
         transactionManager = "customerTx",
         rollbackFor = CustomerImportException.class)
 public void importCustomers() throws CustomerImportException {
-    // đọc, kiểm tra và ghi dữ liệu
+    // read, validate, and write data
 }
 ```
 
-Đoạn mã giả định `CustomerImportException` là exception do ứng dụng định nghĩa.
+The snippet assumes `CustomerImportException` is an application-defined exception.
 
-Cũng cần phân biệt lỗi có đi qua ranh giới giao dịch hay không:
+You also need to distinguish whether the exception crosses the transaction boundary:
 
 ```java
 @Transactional(transactionManager = "customerTx")
@@ -481,22 +481,22 @@ public void updateCustomer() {
     try {
         performUpdate();
     } catch (RuntimeException ex) {
-        // Chỉ ghi log rồi tiếp tục trả về bình thường.
+        // Only log the error and continue returning normally.
     }
 }
 ```
 
-Nếu bắt lỗi rồi trả về bình thường, transaction interceptor ở ranh giới ngoài có thể không quan sát được lỗi đó. Ngược lại, một thao tác bên trong có thể đã đánh dấu giao dịch rollback-only, khiến giao dịch vẫn không thể commit dù lỗi bị bắt.
+If the error is caught and the method returns normally, the transaction interceptor at the outer boundary may not observe that error. Conversely, an inner operation may have already marked the transaction as rollback-only, causing the transaction to fail to commit even though the exception was caught.
 
-Vì vậy, không thể kết luận rằng “bắt exception thì commit được” hoặc “mọi exception đều tự rollback”. Phải xem loại lỗi, quy tắc rollback và trạng thái transaction.
+Therefore, you cannot conclude that "catching an exception lets it commit" or "every exception automatically rolls back." You must examine the exception type, rollback rules, and transaction state.
 
-Không dùng giá trị trả về như `false` hoặc `Optional.empty()` để kỳ vọng hạ tầng tự hiểu đó là yêu cầu rollback.
+Do not use return values such as `false` or `Optional.empty()` expecting the infrastructure to automatically treat them as rollback requests.
 
-## 12. Repository reactive: giao dịch phải bao đúng pipeline
+## 12. Reactive Repositories: Transactions Must Enclose the Right Pipeline
 
-Tên phương thức không quyết định mô hình thực thi. Với reactive repository, giá trị trả về thường là `Mono` hoặc `Flux`; công việc thường được thực thi khi có subscription.
+Method names do not determine the execution model. With reactive repositories, return types are typically `Mono` or `Flux`; work is usually executed upon subscription.
 
-Một ví dụ khái niệm dùng `TransactionalOperator`:
+A conceptual example using `TransactionalOperator`:
 
 ```java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -541,133 +541,133 @@ public class ReactiveCustomerService {
 }
 ```
 
-Ví dụ giả định các repository và operator đã được cấu hình với cùng hạ tầng reactive có hỗ trợ transaction, chẳng hạn R2DBC và `R2dbcTransactionManager`.
+The example assumes the repositories and operator are configured with the same transaction-capable reactive infrastructure, such as R2DBC and `R2dbcTransactionManager`.
 
-Các thao tác phụ thuộc nhau được nối vào một pipeline. Không tự gọi `subscribe()` trong service để chạy phần ghi lịch sử rồi trả một publisher khác, vì công việc đó có thể bị tách khỏi vòng đời giao dịch mong muốn.
+Dependent operations are chained into a single pipeline. Do not call `subscribe()` directly inside the service to run the history write while returning a different publisher, because that work can become detached from the intended transaction lifecycle.
 
-Ngoài ra:
+In addition:
 
-- Tạo publisher chưa có nghĩa là dữ liệu đã commit.
-- Subscription hoặc retry lại có thể thực thi lại công việc.
-- Không tự dùng một JDBC/JPA transaction manager để quản lý I/O R2DBC.
-- Chuyển sang coroutine bằng adapter không tự chọn transaction manager hay tạo ranh giới mới.
+- Creating a publisher does not mean the data has been committed.
+- Re-subscribing or retrying may re-execute the work.
+- Do not use a JDBC/JPA transaction manager to manage R2DBC I/O.
+- Converting to coroutines via adapters does not automatically choose a transaction manager or create a new boundary.
 
-Khả năng sử dụng annotation cho phương thức reactive hoặc coroutine cần phù hợp với kiểu phương thức, transaction manager và tích hợp của framework đang dùng.
+The ability to use annotations on reactive or coroutine methods must match the method signature, transaction manager, and integration of the framework in use.
 
-## 13. Nhiều repository không đồng nghĩa nhiều tài nguyên được commit cùng nhau
+## 13. Multiple Repositories Do Not Mean Multiple Resources Commit Together
 
-Hai repository cùng thuộc Spring Data vẫn có thể sử dụng:
+Two repositories both belonging to Spring Data can still use:
 
-- Hai datasource độc lập.
-- Hai persistence unit.
-- Một database quan hệ và một MongoDB.
-- Một database và một hệ thống tìm kiếm.
-- Một database và một dịch vụ HTTP ngoài hệ thống.
+- Two independent datasources.
+- Two persistence units.
+- One relational database and one MongoDB.
+- One database and one search engine.
+- One database and one external HTTP service.
 
-Một local transaction manager chỉ quản lý phạm vi tài nguyên của nó. Đặt `@Transactional` lên service không tự tạo một giao dịch phân tán cho toàn bộ các hệ thống này.
+A local transaction manager only manages the scope of its own resource. Placing `@Transactional` on a service does not automatically create a distributed transaction across all of these systems.
 
-Ví dụ:
+For example:
 
 ```text
-Giao dịch database A:
-    cập nhật customer
-    gọi HTTP gửi thông báo
-    lỗi khi ghi changeLog
-    rollback database A
+Database A transaction:
+    update customer
+    make HTTP call to send notification
+    error while writing changeLog
+    roll back database A
 
-HTTP đã gửi thành công:
-    không được database A tự hoàn tác
+HTTP already sent successfully:
+    not automatically undone by database A
 ```
 
-Nếu cần đưa sự kiện ra ngoài sau thay đổi dữ liệu, có thể xem xét:
+If you need to emit events externally after data changes, consider:
 
-- Lưu dữ liệu nghiệp vụ và bản ghi outbox trong cùng một database transaction.
-- Có thành phần xử lý outbox và cơ chế retry.
-- Thiết kế consumer hoặc tác vụ bên ngoài chịu được thông điệp lặp.
+- Storing business data and an outbox record in the same database transaction.
+- Having an outbox processor component and a retry mechanism.
+- Designing consumers or external tasks to tolerate duplicate messages.
 
-Outbox không tự cung cấp bảo đảm đúng một lần trên toàn bộ hệ thống. Nó tạo một điểm ghi nhận bền vững trong phạm vi transaction mà database có thể bảo đảm.
+Outbox does not by itself provide end-to-end exactly-once guarantees across the entire system. It creates a durable record within the transaction scope that the database can guarantee.
 
-Một callback sau commit giúp sắp xếp thời điểm xử lý, nhưng riêng việc có callback không tạo ra hàng đợi bền vững khi tiến trình dừng đột ngột.
+An after-commit callback helps order processing timing, but having a callback alone does not create a durable queue if the process crashes unexpectedly.
 
-## 14. Các abstraction Commons khác không mở rộng atomicity
+## 14. Other Commons Abstractions Do Not Extend Atomicity
 
-Những tính năng quen thuộc của Commons vẫn phải được đặt trong khả năng của store:
+Familiar Commons features still operate within the store's capabilities:
 
-| Abstraction hoặc tính năng | Liên hệ với giao dịch |
+| Abstraction or feature | Relationship to transactions |
 |---|---|
-| Derived query | Tạo phương thức truy vấn thuận tiện; không tự chọn isolation nghiệp vụ |
-| Projection | Điều chỉnh hình dạng dữ liệu trả về; không tự tạo snapshot chung |
-| `Pageable`, `Page`, `Slice`, `Sort` | Biểu diễn yêu cầu và kết quả truy xuất; không bảo đảm nhiều query cùng thấy một trạng thái |
-| Query by Example | Mô tả điều kiện từ ví dụ; không khóa entity chỉ vì dùng example |
-| Auditing | Gán metadata như người và thời điểm tạo/sửa theo tích hợp store; không phải chứng từ commit độc lập |
-| Repository fragment | Mở rộng hành vi; cần kiểm tra tài nguyên và giao dịch của phần tùy biến |
-| Metadata repository/entity | Mô tả cấu trúc và loại domain; không chứng minh backend hỗ trợ multi-record transaction |
+| Derived query | Provides convenient query methods; does not choose business isolation automatically |
+| Projection | Shapes the returned data; does not automatically create a shared snapshot |
+| `Pageable`, `Page`, `Slice`, `Sort` | Represent retrieval requests and results; do not guarantee multiple queries see the same state |
+| Query by Example | Describes conditions from an example; does not lock entities just by using an example |
+| Auditing | Sets metadata such as creator/modifier and timestamps per store integration; not an independent commit receipt |
+| Repository fragment | Extends behavior; requires checking the resources and transactions of the custom code |
+| Repository/entity metadata | Describes structure and domain types; does not prove the backend supports multi-record transactions |
 
-Chẳng hạn, một kết quả `Page` có thể cần query lấy dữ liệu và query đếm. Nếu cần hai phần phản ánh một trạng thái dữ liệu nhất quán, phải xét cách thực thi, giao dịch và isolation; bản thân kiểu `Page` không cung cấp bảo đảm đó.
+For instance, a `Page` result may require a data query and a count query. If both parts must reflect a consistent data state, you must examine execution, transactions, and isolation; the `Page` type itself provides no such guarantee.
 
-Tương tự, thấy property `lastModifiedDate` đã được gán trong object không có nghĩa là thay đổi đã commit. Object trong bộ nhớ và trạng thái đã commit của database là hai điều cần phân biệt.
+Similarly, seeing that `lastModifiedDate` has been populated on an object does not mean the change has committed. An in-memory object and committed database state are two things that must be kept distinct.
 
-## 15. Cách đọc hợp đồng của một repository trong dự án
+## 15. How to Read a Repository's Contract in a Project
 
-Khi cần xác định một use case có được bảo vệ đúng hay không, hãy lần theo các câu hỏi sau:
+When you need to determine whether a use case is properly protected, trace through the following questions:
 
-1. Repository thuộc module store nào?
-2. Implementation hoặc fragment thực sự dùng tài nguyên nào?
-3. Phương thức đang được gọi là CRUD kế thừa hay query tùy biến?
-4. Giao dịch bắt đầu ở service, repository hay qua API lập trình?
-5. Lời gọi có đi qua hạ tầng giao dịch phù hợp không?
-6. Transaction manager được chọn là bean nào và quản lý tài nguyên nào?
-7. Các thao tác cần nguyên tử có cùng tham gia phạm vi đó không?
-8. Store hỗ trợ những thuộc tính isolation, propagation, timeout nào?
-9. Lỗi nào cần rollback và quy tắc đang cấu hình có đáp ứng không?
-10. Có tác vụ ngoài transaction, lời gọi HTTP hoặc công việc bị tách vòng đời không?
+1. Which store module does the repository belong to?
+2. Which resource does the implementation or fragment actually use?
+3. Is the method being called an inherited CRUD method or a custom query?
+4. Does the transaction start at the service, repository, or via a programmatic API?
+5. Does the call pass through the appropriate transaction infrastructure?
+6. Which bean is selected as the transaction manager and which resource does it manage?
+7. Do the operations requiring atomicity participate in that same scope?
+8. Which isolation, propagation, and timeout attributes does the store support?
+9. Which errors should trigger rollback and do the configured rules satisfy them?
+10. Are there non-transactional tasks, HTTP calls, or work with a detached lifecycle?
 
-Các câu hỏi này giúp chuyển từ suy luận theo tên interface sang xác định hợp đồng thực thi cụ thể.
+These questions help shift from inferring based on interface names to determining the concrete execution contract.
 
-Không cần ghi lại mọi chi tiết driver trong API nghiệp vụ. Chỉ cần tài liệu hóa rõ những bảo đảm mà người gọi dựa vào, chẳng hạn:
+You do not need to document every driver detail in a business API. Simply document clearly the guarantees callers rely on, such as:
 
-> Đổi tên khách hàng và ghi lịch sử được thực hiện trong cùng giao dịch của database customer. Gửi thông báo là quy trình riêng, có retry.
+> Renaming a customer and recording history are performed in the same customer database transaction. Sending notifications is a separate process with retries.
 
-Mô tả như vậy chính xác hơn câu “service có transactional nên mọi thứ luôn đồng bộ”.
+Such a description is more accurate than saying "the service is transactional so everything is always consistent."
 
-## 16. Chẩn đoán các hiểu nhầm thường gặp
+## 16. Diagnosing Common Misconceptions
 
-| Hiện tượng hoặc nhận định | Điều cần kiểm tra |
+| Symptom or assumption | What to check |
 |---|---|
-| `save` trả kết quả nhưng cuối cùng không có bản ghi | Transaction ngoài có rollback hoặc commit thất bại không? |
-| Một bước đã lưu dù bước sau lỗi | Có giao dịch riêng, `REQUIRES_NEW` hoặc tài nguyên khác không? |
-| Có annotation nhưng không thấy giao dịch | Bean có do Spring quản lý, lời gọi có qua proxy và manager có đúng không? |
-| Query method mới có hành vi khác CRUD kế thừa | Query tự khai báo đã được cấu hình giao dịch phù hợp chưa? |
-| Giao dịch ngoài chỉ đọc nhưng bên trong muốn ghi | Phương thức ghi có đang tham gia giao dịch chỉ đọc đã tồn tại không? |
-| Bắt exception nhưng commit vẫn thất bại | Giao dịch đã bị đánh dấu rollback-only chưa? |
-| Hai repository không rollback cùng nhau | Chúng có cùng tài nguyên và transaction manager không? |
-| Reactive service chưa truy vấn gì | Pipeline đã có subscription và chứa đầy đủ công việc chưa? |
-| Metadata auditing đã đổi nhưng database chưa đổi | Đang quan sát object trong bộ nhớ hay dữ liệu đã commit? |
-| Trang dữ liệu và tổng số không khớp khi có cập nhật đồng thời | Query dữ liệu và query đếm có cùng bảo đảm nhất quán mong muốn không? |
+| `save` returned a result but no record exists in the end | Did the outer transaction roll back or fail to commit? |
+| One step was saved even though a later step failed | Is there a separate transaction, `REQUIRES_NEW`, or a different resource? |
+| Annotation is present but no transaction is observed | Is the bean Spring-managed, does the call go through the proxy, and is the manager correct? |
+| A new query method behaves differently from inherited CRUD | Is the user-declared query configured with the appropriate transaction settings? |
+| Outer transaction is read-only but inner code wants to write | Is the write method joining an existing read-only transaction? |
+| Exception was caught but commit still failed | Was the transaction already marked rollback-only? |
+| Two repositories do not roll back together | Do they share the same resource and transaction manager? |
+| Reactive service executes no queries | Does the pipeline have a subscription and contain all the work? |
+| Auditing metadata changed but database did not | Are you inspecting the in-memory object or committed data? |
+| Page data and total count mismatch under concurrent updates | Do the data query and count query share the desired consistency guarantee? |
 
-Chẩn đoán cần bắt đầu từ ranh giới và tài nguyên cụ thể. Thêm annotation vào mọi phương thức thường làm cấu hình khó hiểu hơn nếu chưa xác định được nguyên nhân.
+Diagnosis must start from specific boundaries and resources. Adding annotations to every method often makes configuration harder to understand if the root cause has not been identified.
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-Chọn một store mà môi trường học tập đã cấu hình hỗ trợ giao dịch. Với ví dụ JPA ở trên:
+Choose a store whose test/learning environment is configured to support transactions. With the JPA example above:
 
-1. Tạo hai entity và repository cho khách hàng cùng lịch sử thay đổi.
-2. Cấu hình chúng dùng chung persistence unit và transaction manager.
-3. Viết service đổi tên rồi ghi lịch sử trong cùng ranh giới.
-4. Tạo tình huống bước ghi lịch sử thất bại và quan sát dữ liệu sau khi giao dịch kết thúc.
-5. Đối chiếu với cách gọi hai bước độc lập, không có giao dịch service bao ngoài.
-6. Thêm một query method tự khai báo và xác định ranh giới giao dịch mà nó sử dụng.
-7. Mô tả điều gì thay đổi nếu lịch sử được chuyển sang một database khác.
-8. Giải thích vì sao gửi HTTP trong service không tự rollback theo database.
+1. Create two entities and repositories for customer and change history.
+2. Configure them to share the same persistence unit and transaction manager.
+3. Write a service that renames and then records history within the same boundary.
+4. Simulate a failure in the history-writing step and observe the data after the transaction ends.
+5. Contrast this with calling the two steps independently without an enclosing service transaction.
+6. Add a custom-declared query method and identify which transaction boundary it uses.
+7. Describe what changes if history is moved to a different database.
+8. Explain why an HTTP call inside the service does not automatically roll back with the database.
 
-Khi kiểm tra rollback trong môi trường thật, hãy đọc lại dữ liệu sau khi giao dịch cần kiểm tra đã kết thúc, bằng một phạm vi đọc phù hợp. Không chỉ quan sát các object còn nằm trong persistence context.
+When verifying rollback in a real environment, re-read the data after the transaction under test has ended, using an appropriate read scope. Do not merely inspect objects still sitting in the persistence context.
 
-Nếu có transaction bao ngoài do hạ tầng kiểm thử tạo ra, cần tính đến nó khi diễn giải thời điểm commit và rollback. Một kiểm tra chỉ gọi mock repository không xác minh được sự tham gia của tài nguyên thật vào transaction.
+If there is an enclosing transaction created by the test infrastructure, account for it when interpreting commit and rollback timing. A test that only calls a mock repository cannot verify real resource participation in a transaction.
 
-## 18. Những điều cần nắm vững
+## 18. Key Takeaways
 
-Hợp đồng repository của Spring Data Commons giúp ứng dụng diễn đạt thao tác dữ liệu theo một mô hình chung. Bảo đảm giao dịch đến từ sự phối hợp giữa module store, transaction manager, driver và backend.
+Spring Data Commons repository contracts let applications express data operations in a unified model. Transaction guarantees come from the coordination between the store module, transaction manager, driver, and backend.
 
-Một ranh giới đúng phải bao phủ các thao tác cần giữ cùng invariant, sử dụng đúng tài nguyên và tồn tại trong vòng đời thực thi thực tế. Kiểu `CrudRepository`, từ khóa `save` hay annotation `@Transactional` đứng riêng lẻ đều chưa mô tả đủ bảo đảm đó.
+A proper boundary must cover the operations that preserve the same invariant, use the right resources, and exist within the actual execution lifecycle. `CrudRepository`, the `save` method name, or the `@Transactional` annotation alone does not fully describe that guarantee.
 
-Khi chuyển store hoặc thay mô hình imperative bằng reactive/coroutine, cần xác nhận lại hợp đồng giao dịch thay vì chỉ giữ nguyên tên phương thức.
+When switching stores or replacing an imperative model with reactive/coroutines, re-verify the transaction contract rather than merely keeping the same method names.

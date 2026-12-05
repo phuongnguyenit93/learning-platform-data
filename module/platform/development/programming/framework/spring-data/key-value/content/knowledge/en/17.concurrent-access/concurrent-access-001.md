@@ -1,21 +1,21 @@
-# An toàn luồng của Map và an toàn luồng của đối tượng được lưu
+# Thread Safety of Map vs. Thread Safety of Stored Objects
 
-## Bối cảnh
+## Background
 
-Spring Data KeyValue có thể dùng Map trong bộ nhớ làm nơi lưu trữ cho entity. Trong ứng dụng Spring Boot, nhiều request thường được xử lý đồng thời trên nhiều thread. Vì vậy, cần hiểu rõ hai vấn đề khác nhau: cấu trúc Map có an toàn khi nhiều thread cùng đọc/ghi hay không, và những object được lưu làm value có an toàn khi nhiều thread cùng truy cập hay không.
+Spring Data KeyValue can use an in-memory Map as storage for entities. In a Spring Boot application, multiple requests are often handled concurrently across multiple threads. Therefore, it is necessary to clearly understand two distinct issues: whether the Map structure is safe when multiple threads read/write simultaneously, and whether the objects stored as values are safe when accessed concurrently by multiple threads.
 
-Một Map thread-safe giúp bảo vệ các thao tác trên cấu trúc ánh xạ key/value theo hợp đồng của implementation. Điều đó không tự làm cho object được lưu bên trong trở nên thread-safe. Nếu value là một object mutable, hai thread vẫn có thể cùng lấy một tham chiếu rồi sửa field hoặc collection bên trong gây race condition.
+A thread-safe Map protects operations on the key/value mapping structure according to the implementation's contract. That does not automatically make the objects stored inside thread-safe. If the value is a mutable object, two threads can still obtain the same reference and modify its fields or internal collections, causing a race condition.
 
-Module `SPRING_DATA_KEY_VALUE` thực hành entity, keyspace, `KeyValueTemplate`, repository và Map adapter. Bài này phân biệt an toàn luồng của container với an toàn luồng của value, phân tích giới hạn của `ConcurrentHashMap`, rủi ro khi dùng Map tùy chỉnh và cách tổ chức cập nhật đồng thời.
+The `SPRING_DATA_KEY_VALUE` module covers entities, keyspaces, `KeyValueTemplate`, repositories, and Map adapters. This lesson distinguishes container thread safety from value thread safety, analyzes the limits of `ConcurrentHashMap`, the risks of using custom Maps, and how to organize concurrent updates.
 
-## 1. Hai lớp an toàn luồng cần xem xét
+## 1. Two Layers of Thread Safety to Consider
 
-Khi lưu một entity, có ít nhất hai lớp trạng thái:
+When storing an entity, there are at least two layers of state:
 
-1. **Container:** Map quản lý quan hệ giữa keyspace, key và value. Cần bảo đảm nhiều thread có thể thêm, đọc, thay thế hoặc xóa entry mà không làm hỏng cấu trúc Map.
-2. **Value:** object được tham chiếu bởi entry. Cần bảo đảm các field và cấu trúc con của object không bị đọc/ghi đồng thời theo cách gây race condition.
+1. **Container:** The Map that manages the relationship between keyspace, key, and value. It must ensure multiple threads can insert, read, replace, or delete entries without corrupting the Map structure.
+2. **Value:** The object referenced by the entry. It must ensure the object's fields and sub-structures are not concurrently read/written in a way that causes race conditions.
 
-Ví dụ, một keyspace `customers` có key `customer-42` trỏ tới object `Customer`:
+For example, a `customers` keyspace has key `customer-42` pointing to a `Customer` object:
 
 ```text
 Map / keyspace "customers"
@@ -27,21 +27,21 @@ Map / keyspace "customers"
                            └── tags: List<String>
 ```
 
-Map có thể an toàn khi thread A thay entry `customer-42`, nhưng điều đó không có nghĩa thread B có thể đồng thời gọi `customer.getTags().add(...)` trên cùng object một cách an toàn.
+The Map may be safe when thread A replaces entry `customer-42`, but that does not mean thread B can safely call `customer.getTags().add(...)` concurrently on the same object.
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ biện pháp |
+| Layer | Question to answer | Example measures |
 | --- | --- | --- |
-| Map container | Cấu trúc key/value có được bảo vệ khi nhiều thread thao tác? | `ConcurrentHashMap`, đồng bộ hóa hoặc store có concurrency guarantee |
-| Stored object | Field và collection bên trong value có thể bị sửa đồng thời không? | Immutable value, defensive copy, lock hoặc cấu trúc concurrent phù hợp |
-| Quy trình nghiệp vụ | Nhiều thao tác đọc/ghi có cần nguyên tử như một đơn vị không? | Atomic operation của backend, transaction hoặc lock có phạm vi phù hợp |
+| Map container | Is the key/value structure protected when multiple threads operate on it? | `ConcurrentHashMap`, synchronization, or a store with concurrency guarantees |
+| Stored object | Can fields and collections inside the value be modified concurrently? | Immutable value, defensive copy, lock, or appropriate concurrent structure |
+| Business workflow | Do multiple read/write operations need to be atomic as a single unit? | Backend atomic operation, transaction, or appropriately scoped lock |
 
-Ba lớp này có liên quan nhưng không thay thế cho nhau. Dùng `ConcurrentHashMap` chỉ giải quyết một phần của bài toán.
+These three layers are related but do not replace one another. Using `ConcurrentHashMap` only solves part of the problem.
 
-## 2. MapKeyValueAdapter và Map được sử dụng
+## 2. MapKeyValueAdapter and the Underlying Map
 
-`MapKeyValueAdapter` cung cấp adapter để Spring Data KeyValue làm việc với Map trong bộ nhớ. Cấu hình mặc định của adapter sử dụng cấu trúc Map hỗ trợ truy cập đồng thời; các cấu hình hoặc constructor nhận store tùy chỉnh có thể thay đổi implementation thực tế.
+`MapKeyValueAdapter` provides an adapter for Spring Data KeyValue to work with an in-memory Map. The adapter's default configuration uses a Map structure that supports concurrent access; configurations or constructors accepting a custom store can change the actual implementation.
 
-Về mặt khái niệm, store tổ chức dữ liệu theo keyspace, mỗi keyspace chứa các cặp key/value:
+Conceptually, the store organizes data by keyspace, with each keyspace containing key/value pairs:
 
 ```text
 Store
@@ -50,28 +50,28 @@ Store
     └── "customer-43" -> Customer
 ```
 
-Nếu store có Map ngoài để chứa keyspace và Map bên trong để chứa entity, cả hai tầng đều phải được xem xét. Một Map ngoài thread-safe không tự làm cho Map con thread-safe. Ví dụ, outer `ConcurrentHashMap<String, Map<Object, Object>>` chứa inner `HashMap` vẫn có thể gặp lỗi nếu nhiều thread cùng sửa một keyspace.
+If the store has an outer Map to hold keyspaces and inner Maps to hold entities, both levels must be considered. A thread-safe outer Map does not automatically make inner Maps thread-safe. For example, an outer `ConcurrentHashMap<String, Map<Object, Object>>` containing an inner `HashMap` can still fail if multiple threads modify the same keyspace simultaneously.
 
-Khi dùng adapter mặc định, hãy giữ cấu hình đơn giản nếu không có lý do thay đổi. Khi truyền store tùy chỉnh, kiểm tra implementation của từng Map được adapter sử dụng và bảo đảm nó đáp ứng concurrency model của ứng dụng.
+When using the default adapter, keep the configuration simple unless there is a reason to change it. When passing a custom store, check the implementation of every Map used by the adapter and ensure it satisfies the application's concurrency model.
 
-## 3. ConcurrentHashMap bảo vệ điều gì?
+## 3. What Does ConcurrentHashMap Protect?
 
-`ConcurrentHashMap` được thiết kế cho truy cập đồng thời. Nhiều thread có thể đọc và cập nhật các mapping mà không cần khóa toàn bộ Map ở phía caller cho từng thao tác thông thường.
+`ConcurrentHashMap` is designed for concurrent access. Multiple threads can read and update mappings without locking the entire Map on the caller side for each normal operation.
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-- Các thao tác như `get`, `put`, `remove` và `containsKey` được triển khai để dùng an toàn khi có nhiều thread truy cập đồng thời.
-- Một thao tác cập nhật mapping tại một key được thực hiện theo hợp đồng đồng thời của Map; các thread không nhìn thấy cấu trúc Map ở trạng thái bị hỏng do cập nhật thông thường.
-- Việc ghi một value vào `ConcurrentHashMap` và sau đó đọc mapping đó qua Map tạo quan hệ visibility theo memory consistency guarantee của lớp này đối với các thao tác trước khi đặt value.
-- `ConcurrentHashMap` không cho phép key hoặc value là `null`.
-- Iterator và view của nó có tính chất weakly consistent; chúng có thể quan sát một phần thay đổi diễn ra đồng thời và không phải snapshot bất biến của toàn Map.
-- Map không bảo đảm thứ tự duyệt theo thứ tự chèn.
+- Operations such as `get`, `put`, `remove`, and `containsKey` are implemented to be safe when accessed concurrently by multiple threads.
+- An operation updating a mapping at a key executes according to the Map's concurrency contract; threads do not observe a corrupted Map structure from normal updates.
+- Writing a value into `ConcurrentHashMap` and subsequently reading that mapping through the Map establishes a visibility relationship according to the class's memory consistency guarantees for actions prior to placing the value.
+- `ConcurrentHashMap` does not allow `null` keys or `null` values.
+- Its iterators and views are weakly consistent; they may reflect some concurrent modifications and are not an immutable snapshot of the entire Map.
+- The Map does not guarantee iteration order based on insertion order.
 
-Những bảo đảm này áp dụng cho cấu trúc mapping. Chúng không khóa object mutable được đặt làm value sau khi `put` hoàn tất.
+These guarantees apply to the mapping structure. They do not lock a mutable object placed as a value after `put` completes.
 
-## 4. Map thread-safe không làm value thread-safe
+## 4. A Thread-Safe Map Does Not Make Values Thread-Safe
 
-Giả sử entity có trạng thái mutable:
+Suppose an entity has mutable state:
 
 ```java
 import java.util.ArrayList;
@@ -110,7 +110,7 @@ public class Customer {
 }
 ```
 
-Hai thread có thể cùng đọc entity theo key:
+Two threads may concurrently read the entity by key:
 
 ```java
 Customer first = operations.findById("customer-42", Customer.class)
@@ -120,20 +120,20 @@ Customer second = operations.findById("customer-42", Customer.class)
         .orElseThrow();
 ```
 
-Nếu adapter trả về cùng một object instance được giữ trong Map, `first` và `second` có thể cùng tham chiếu tới một object. Khi đó:
+If the adapter returns the same object instance held in the Map, `first` and `second` may reference the exact same object. In that case:
 
-- Thread A gọi `first.setEmail(...)`.
-- Thread B đồng thời gọi `second.setEmail(...)`.
-- Thread A thêm tag vào `first.getTags()`.
-- Thread B đồng thời xóa hoặc duyệt `second.getTags()`.
+- Thread A calls `first.setEmail(...)`.
+- Thread B concurrently calls `second.setEmail(...)`.
+- Thread A adds a tag to `first.getTags()`.
+- Thread B concurrently removes or iterates over `second.getTags()`.
 
-Các thao tác trên field và `ArrayList` không tự được bảo vệ bởi `ConcurrentHashMap`. Có thể xảy ra lost update, đọc trạng thái không nhất quán hoặc `ConcurrentModificationException` khi duyệt collection đồng thời với sửa đổi.
+Operations on fields and `ArrayList` are not automatically protected by `ConcurrentHashMap`. Lost updates, inconsistent reads, or `ConcurrentModificationException` when iterating over the collection concurrently with modifications can occur.
 
-Ngoài ra, việc cùng một entity được đọc ra dưới dạng tham chiếu mutable có nghĩa caller có thể sửa object ngay cả khi không gọi `operations.update(...)`. Tùy adapter, thay đổi trực tiếp trên object đã lưu có thể làm trạng thái quan sát được thay đổi mà không qua một thao tác ghi template rõ ràng. Đây là lý do cần quy định ownership và cách cập nhật value.
+Furthermore, reading the same entity as a mutable reference means callers can modify the object even without calling `operations.update(...)`. Depending on the adapter, direct mutations on a stored object can change observable state without going through an explicit template write operation. This is why ownership and update rules for values must be defined.
 
-## 5. Race condition khi đọc rồi sửa object
+## 5. Race Conditions When Reading and Modifying Objects
 
-Một lỗi thường gặp là lấy object mutable từ store rồi cập nhật trực tiếp:
+A common mistake is retrieving a mutable object from the store and updating it directly:
 
 ```java
 public void addTag(String customerId, String tag) {
@@ -145,31 +145,31 @@ public void addTag(String customerId, String tag) {
 }
 ```
 
-Nếu hai request cùng thêm tag, cả hai có thể cùng lấy một tham chiếu và sửa `ArrayList` đồng thời. `ArrayList` không hỗ trợ concurrent mutation. Kể cả khi đổi sang collection thread-safe, nghiệp vụ vẫn cần xác định có cho phép tag trùng hay không và thứ tự cập nhật được xử lý thế nào.
+If two requests add a tag at the same time, both can obtain the same reference and mutate `ArrayList` concurrently. `ArrayList` does not support concurrent mutation. Even if switched to a thread-safe collection, business logic still needs to determine whether duplicate tags are allowed and how update ordering is handled.
 
-Một vấn đề khác là read-modify-write:
+Another issue is read-modify-write:
 
-1. Thread A đọc số dư là 100.
-2. Thread B đọc số dư là 100.
-3. Thread A tính 110 rồi ghi.
-4. Thread B tính 120 rồi ghi.
+1. Thread A reads a balance of 100.
+2. Thread B reads a balance of 100.
+3. Thread A computes 110 and writes it.
+4. Thread B computes 120 and writes it.
 
-Kết quả cuối có thể là 120 thay vì 130. Mỗi lần `put` có thể an toàn riêng lẻ, nhưng chuỗi đọc, tính toán và ghi không phải một thao tác nguyên tử.
+The final result can be 120 instead of 130. Each individual `put` may be safe on its own, but the read, compute, and write sequence is not an atomic operation.
 
-## 6. HashMap và các Map tùy chỉnh
+## 6. HashMap and Custom Maps
 
-Không phải mọi implementation của `Map` đều thread-safe:
+Not every `Map` implementation is thread-safe:
 
-| Implementation | An toàn khi nhiều thread cùng đọc/ghi? | Lưu ý |
+| Implementation | Safe for concurrent multi-thread read/write? | Notes |
 | --- | --- | --- |
-| `ConcurrentHashMap` | Có, cho các thao tác được API hỗ trợ | Không bảo vệ trạng thái mutable của value và không làm chuỗi nhiều thao tác thành transaction |
-| `HashMap` | Không | Cần đồng bộ hóa bên ngoài nếu có ghi đồng thời |
-| `LinkedHashMap` | Không | Duy trì thứ tự duyệt nhưng không tự an toàn luồng |
-| `TreeMap` | Không | Có thứ tự key; cần đồng bộ hóa nếu truy cập đồng thời có ghi |
-| `Collections.synchronizedMap(...)` | Các thao tác đơn lẻ được đồng bộ qua wrapper | Khi duyệt collection/view cần đồng bộ trên chính wrapper theo hợp đồng JDK |
-| `ConcurrentSkipListMap` | Có | Hỗ trợ truy cập đồng thời và duy trì thứ tự key, nhưng vẫn không bảo vệ mutable value |
+| `ConcurrentHashMap` | Yes, for operations supported by the API | Does not protect mutable value state and does not turn multi-step sequences into transactions |
+| `HashMap` | No | Requires external synchronization if concurrent writes occur |
+| `LinkedHashMap` | No | Preserves iteration order but is not inherently thread-safe |
+| `TreeMap` | No | Maintains key ordering; requires synchronization if concurrent access includes writes |
+| `Collections.synchronizedMap(...)` | Individual operations are synchronized via the wrapper | Iterating over collections/views requires synchronizing on the wrapper itself per the JDK contract |
+| `ConcurrentSkipListMap` | Yes | Supports concurrent access and maintains key ordering, but still does not protect mutable values |
 
-Ví dụ truyền `HashMap` làm store tùy chỉnh:
+Example of passing a `HashMap` as a custom store:
 
 ```java
 import java.util.Map;
@@ -183,15 +183,15 @@ MapKeyValueAdapter adapter = new MapKeyValueAdapter(store);
 KeyValueOperations operations = new KeyValueTemplate(adapter);
 ```
 
-Đoạn cấu hình này không tự tạo thread safety. Nếu ứng dụng web xử lý nhiều request đồng thời, nhiều thread có thể cùng ghi vào Map và Map con. Việc dùng `HashMap` chỉ phù hợp khi truy cập được giới hạn trong một luồng hoặc có cơ chế đồng bộ hóa bao trùm đúng các thao tác.
+This configuration does not provide thread safety on its own. If a web application handles multiple requests concurrently, multiple threads may write to the Map and inner Maps simultaneously. Using `HashMap` is only appropriate when access is confined to a single thread or when a synchronization mechanism properly covers all operations.
 
-Nếu dùng `Collections.synchronizedMap`, phải bảo đảm mọi truy cập đi qua wrapper đó. Giữ lại một tham chiếu tới Map gốc rồi truy cập trực tiếp sẽ bỏ qua đồng bộ hóa của wrapper. Ngoài ra, wrapper ở Map ngoài không tự đồng bộ Map con.
+If using `Collections.synchronizedMap`, you must ensure all access goes through that wrapper. Retaining a reference to the underlying Map and accessing it directly bypasses the wrapper's synchronization. Additionally, wrapping the outer Map does not automatically synchronize inner Maps.
 
-## 7. Immutable value giúp giảm rủi ro
+## 7. Immutable Values Reduce Risk
 
-Một cách thiết kế an toàn hơn là lưu value bất biến. Thay vì sửa field của object đã lưu, tạo một object mới chứa trạng thái sau cập nhật rồi thay mapping tại key.
+A safer design is storing immutable values. Instead of mutating fields of a stored object, create a new object containing the updated state and replace the mapping at the key.
 
-Ví dụ dùng Java record:
+Example using a Java record:
 
 ```java
 import java.util.List;
@@ -220,9 +220,9 @@ public record Customer(
 }
 ```
 
-`List.copyOf` tạo danh sách không thể thay đổi thông qua tham chiếu trả về. `withEmail` và `withTag` tạo một value mới thay vì sửa object hiện tại.
+`List.copyOf` creates an unmodifiable list through the returned reference. `withEmail` and `withTag` create a new value instead of mutating the current object.
 
-Service có thể ghi value mới:
+The service can write the new value:
 
 ```java
 public Customer changeEmail(String id, String newEmail) {
@@ -234,13 +234,13 @@ public Customer changeEmail(String id, String newEmail) {
 }
 ```
 
-Immutable value ngăn caller thay đổi trực tiếp các field sau khi object được tạo. Tuy nhiên, cách này chưa tự giải quyết lost update nếu hai thread cùng đọc một phiên bản cũ rồi lần lượt ghi object mới. Thread ghi sau vẫn có thể ghi đè thay đổi của thread trước.
+Immutable values prevent callers from directly changing fields after the object is created. However, this approach alone does not solve lost updates if two threads read the same old version and sequentially write new objects. The later write can still overwrite the earlier thread's changes.
 
-Để immutable thực sự, mọi object con cũng cần bất biến hoặc được sao chép phòng vệ. Một record chứa `List` mutable mà không copy vẫn có thể bị thay đổi từ bên ngoài.
+To be truly immutable, all nested objects must also be immutable or defensively copied. A record containing a mutable `List` without copying can still be modified from the outside.
 
-## 8. Đồng bộ hóa quy trình cập nhật
+## 8. Synchronizing the Update Workflow
 
-Nếu ứng dụng chạy trong một JVM và cần bảo vệ một quy trình read-modify-write, có thể dùng lock ở tầng service. Ví dụ đơn giản dùng một monitor chung:
+If the application runs within a single JVM and needs to protect a read-modify-write workflow, locking can be applied at the service layer. A simple example using a shared monitor:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -265,15 +265,15 @@ public class CustomerService {
 }
 ```
 
-Ví dụ dùng `synchronized` trên method để minh họa việc bao trùm cả đọc và ghi bằng cùng một monitor của service instance. Nó làm mọi lời gọi method này trên cùng instance được tuần tự hóa, kể cả khi chúng cập nhật các ID khác nhau.
+The example uses `synchronized` on the method to illustrate covering both read and write with the same monitor of the service instance. It serializes all calls to this method on the same instance, even when updating different IDs.
 
-Đây chỉ là biện pháp trong một JVM và trên cùng service instance. Nó không phối hợp giữa nhiều instance ứng dụng, process hoặc máy chủ. Nếu ứng dụng chạy nhiều replica, mỗi instance có monitor riêng và vẫn có thể ghi đè dữ liệu của nhau.
+This is only a measure within one JVM and on the same service instance. It does not coordinate across multiple application instances, processes, or servers. If the application runs multiple replicas, each instance has its own monitor and can still overwrite each other's data.
 
-Trong hệ thống lớn, có thể dùng khóa theo ID để giảm tranh chấp giữa các khách hàng khác nhau. Việc quản lý vòng đời khóa theo ID cần cẩn thận để tránh rò rỉ bộ nhớ. Với nhiều instance, cần primitive atomic, optimistic locking, transaction hoặc distributed lock do backend hỗ trợ.
+In larger systems, per-ID locking can be used to reduce contention between different customers. Managing the lifecycle of per-ID locks requires care to avoid memory leaks. With multiple instances, atomic primitives, optimistic locking, transactions, or backend-supported distributed locks are needed.
 
-## 9. Atomic operation và giới hạn của KeyValueTemplate
+## 9. Atomic Operations and KeyValueTemplate Limitations
 
-`ConcurrentHashMap` cung cấp các phương thức như `compute`, `computeIfPresent` và `merge` để cập nhật một mapping theo thao tác nguyên tử ở cấp một key. Ví dụ Java thuần:
+`ConcurrentHashMap` provides methods such as `compute`, `computeIfPresent`, and `merge` to update a mapping atomically at the single-key level. Plain Java example:
 
 ```java
 ConcurrentMap<String, Integer> counters = new ConcurrentHashMap<>();
@@ -282,61 +282,61 @@ counters.compute("customer-42", (key, current) ->
         current == null ? 1 : current + 1);
 ```
 
-Đoạn mã này cho thấy cách cập nhật một giá trị số trong một `ConcurrentMap`. Tuy nhiên, `KeyValueOperations`/`KeyValueTemplate` không cung cấp một API chung tương đương `compute` cho mọi adapter. Không thể gọi `compute` thông qua repository rồi mặc định nó sẽ cập nhật nguyên tử.
+This snippet shows how to update a numeric value in a `ConcurrentMap`. However, `KeyValueOperations`/`KeyValueTemplate` does not provide a generic `compute` equivalent across all adapters. You cannot call `compute` through a repository and assume it updates atomically.
 
-Hàm remapping truyền cho `compute` nên ngắn và không thực hiện thêm thao tác cập nhật lồng nhau trên cùng Map. Không gọi dịch vụ bên ngoài hoặc thực hiện I/O chậm bên trong hàm này vì thao tác cập nhật key đang được đồng bộ theo cơ chế của Map.
+The remapping function passed to `compute` should be short and must not perform nested update operations on the same Map. Do not call external services or perform slow I/O inside this function because the key update operation is synchronized according to the Map's mechanism.
 
-Nếu nghiệp vụ cần atomic update cho một key, có thể:
+If business logic requires atomic updates for a key, you can:
 
-- Mở rộng adapter để cung cấp thao tác atomic theo khả năng của backing store.
-- Dùng API native của backend nếu backend hỗ trợ compare-and-set hoặc update có điều kiện.
-- Dùng transaction/optimistic locking nếu adapter và backend thực sự hỗ trợ.
-- Đồng bộ hóa ở service khi phạm vi triển khai chỉ có một JVM và giới hạn đó được chấp nhận.
+- Extend the adapter to expose atomic operations according to the backing store's capabilities.
+- Use the backend's native API if the backend supports compare-and-set or conditional updates.
+- Use transactions/optimistic locking if the adapter and backend actually support them.
+- Synchronize at the service layer when deployment scope is strictly a single JVM and that limitation is acceptable.
 
-Không nên truy cập Map nội bộ bằng cách ép kiểu adapter hoặc giữ một tham chiếu store không được công bố chỉ để gọi `compute`. Cách đó tạo phụ thuộc vào implementation nội bộ và có thể phá vỡ abstraction của Spring Data.
+You should not access the internal Map by casting the adapter or holding an unpublished store reference just to call `compute`. Doing so creates a dependency on internal implementation details and can break Spring Data's abstraction.
 
-## 10. Visibility và safe publication
+## 10. Visibility and Safe Publication
 
-Thread safety không chỉ là tránh hai lần ghi cùng lúc; thread đọc còn cần nhìn thấy trạng thái đã được thread ghi công bố.
+Thread safety is not only about avoiding simultaneous writes; reading threads must also see the state published by writing threads.
 
-Với `ConcurrentHashMap`, thao tác đặt value và thao tác đọc mapping tương ứng có memory consistency guarantee: hành động của thread ghi trước khi đặt object vào Map có quan hệ happens-before với hành động đọc thành công mapping đó ở thread khác. Điều này hỗ trợ safe publication của trạng thái được thiết lập trước khi object được đưa vào Map.
+With `ConcurrentHashMap`, placing a value and reading the corresponding mapping have memory consistency guarantees: actions by the writing thread prior to putting the object into the Map have a happens-before relationship with a successful read of that mapping in another thread. This supports safe publication of state initialized before the object is placed into the Map.
 
-Nhưng sau khi object đã được đặt vào Map, nếu thread A tiếp tục thay đổi field mutable mà không dùng synchronization/volatile hoặc cơ chế phối hợp phù hợp, thread B không tự động có bảo đảm nhìn thấy thay đổi mới nhất. Việc Map thread-safe không tạo happens-before cho mọi lần sửa field sau đó.
+However, once the object has been placed into the Map, if thread A continues modifying mutable fields without synchronization/volatile or an appropriate coordination mechanism, thread B is not automatically guaranteed to see the latest changes. A thread-safe Map does not establish a happens-before relationship for every subsequent field mutation.
 
-Immutable value giảm đáng kể vấn đề này vì trạng thái không đổi sau khi công bố. Khi cần cập nhật, tạo object mới rồi thay mapping qua một thao tác Map có bảo đảm visibility. Nếu nhiều cập nhật cạnh tranh, vẫn cần atomic coordination để tránh lost update.
+Immutable values significantly reduce this problem because state does not change after publication. When an update is needed, create a new object and replace the mapping through a Map operation with visibility guarantees. If multiple updates compete, atomic coordination is still required to avoid lost updates.
 
-## 11. Collection lồng bên trong entity
+## 11. Nested Collections Inside Entities
 
-Một entity có thể chứa `List`, `Set` hoặc `Map` làm thuộc tính. Cần xem xét riêng cấu trúc con đó:
+An entity may contain a `List`, `Set`, or `Map` as a property. Those nested structures must be evaluated separately:
 
-| Kiểu dữ liệu bên trong | Rủi ro khi chia sẻ giữa thread | Hướng xử lý |
+| Internal data type | Risk when shared across threads | Recommended approach |
 | --- | --- | --- |
-| `ArrayList` | Không an toàn khi có sửa đổi đồng thời | Immutable copy hoặc đồng bộ hóa |
-| `HashSet` | Không an toàn khi có thêm/xóa đồng thời | Immutable set hoặc concurrent set phù hợp |
-| `HashMap` | Không an toàn khi có ghi đồng thời | Immutable map hoặc concurrent map |
-| `ConcurrentHashMap` | Cấu trúc map con có concurrent guarantee | Vẫn cần quy tắc cho value mutable và thao tác nhiều bước |
-| `CopyOnWriteArrayList` | Phù hợp nhiều đọc, ít ghi | Mỗi lần ghi tạo bản sao; chi phí cao nếu ghi thường xuyên |
+| `ArrayList` | Unsafe under concurrent modification | Immutable copy or synchronization |
+| `HashSet` | Unsafe under concurrent add/remove | Immutable set or appropriate concurrent set |
+| `HashMap` | Unsafe under concurrent writes | Immutable map or concurrent map |
+| `ConcurrentHashMap` | Sub-map structure has concurrency guarantees | Still requires rules for mutable values and multi-step operations |
+| `CopyOnWriteArrayList` | Suitable for read-heavy, write-rare workloads | Every write creates a copy; high overhead if writes are frequent |
 
-Đừng thay tất cả collection bằng concurrent collection một cách máy móc. Hãy chọn theo tỷ lệ đọc/ghi, kích thước, yêu cầu thứ tự và semantics nghiệp vụ. Với nhiều entity, việc chia sẻ collection mutable giữa các entity còn tạo thêm ranh giới đồng bộ khó kiểm soát.
+Do not mechanically replace all collections with concurrent collections. Choose based on read/write ratio, size, ordering requirements, and business semantics. With multiple entities, sharing a mutable collection across entities also creates hard-to-control synchronization boundaries.
 
-## 12. Những điều ConcurrentHashMap không bảo đảm
+## 12. What ConcurrentHashMap Does Not Guarantee
 
-| Kỳ vọng | Có được bảo đảm chỉ nhờ ConcurrentHashMap? | Giải thích |
+| Expectation | Guaranteed by ConcurrentHashMap alone? | Explanation |
 | --- | --- | --- |
-| Map không hỏng cấu trúc khi nhiều thread put/get | Có | Đây là mục tiêu của concurrent map |
-| Mutable entity an toàn khi hai thread cùng sửa | Không | Field và collection của entity cần cơ chế riêng |
-| Đọc-sửa-ghi là một thao tác nguyên tử | Không | Mỗi lời gọi riêng an toàn không có nghĩa chuỗi thao tác an toàn |
-| Hai key được cập nhật như một transaction | Không | Map không cung cấp transaction nhiều key |
-| Thứ tự duyệt ổn định | Không | ConcurrentHashMap không bảo đảm thứ tự duyệt |
-| Dữ liệu tồn tại sau restart | Không | Map nằm trong heap của tiến trình |
-| Dữ liệu đồng bộ giữa nhiều instance | Không | Mỗi tiến trình có vùng nhớ riêng |
-| Event hoặc listener được thực thi đúng một lần | Không | Đây là vấn đề delivery/application event, không phải guarantee của Map |
+| Map structure does not corrupt under concurrent multi-thread put/get | Yes | This is the goal of a concurrent map |
+| Mutable entity is safe when modified concurrently by two threads | No | Entity fields and collections require their own mechanisms |
+| Read-modify-write is an atomic operation | No | Individual calls being safe does not mean the sequence of operations is safe |
+| Two keys are updated as a single transaction | No | Map does not provide multi-key transactions |
+| Stable iteration order | No | ConcurrentHashMap does not guarantee iteration order |
+| Data survives restarts | No | The Map resides in the process heap |
+| Data is synchronized across multiple instances | No | Each process has its own memory space |
+| Events or listeners execute exactly once | No | This is a delivery/application event concern, not a Map guarantee |
 
-## 13. Kiểm thử truy cập đồng thời
+## 13. Testing Concurrent Access
 
-Kiểm thử concurrency nên tập trung vào invariant nghiệp vụ thay vì chỉ xác nhận chương trình không ném exception. Ví dụ, nếu nhiều thread tăng một bộ đếm, tổng cuối phải bằng số lần tăng khi thao tác được bảo vệ đúng.
+Concurrency testing should focus on business invariants rather than merely confirming the program does not throw exceptions. For example, if multiple threads increment a counter, the final sum must equal the total number of increments when operations are properly protected.
 
-Với một `ConcurrentMap` thuần, có thể kiểm thử atomic update bằng `compute`:
+With a plain `ConcurrentMap`, atomic updates with `compute` can be tested as follows:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -390,38 +390,38 @@ class ConcurrentMapTest {
 }
 ```
 
-Đây là test minh họa cho `ConcurrentHashMap.compute`, không phải test `KeyValueTemplate` hay `MapKeyValueAdapter`. Khi kiểm thử adapter, cần viết test tích hợp riêng cho hành vi thực tế của adapter và service. Trong bộ kiểm thử thực tế, nên dùng `awaitTermination` có timeout và xử lý lỗi từ `Future` thay vì chờ vô hạn.
+This is an illustrative test for `ConcurrentHashMap.compute`, not a test of `KeyValueTemplate` or `MapKeyValueAdapter`. When testing adapters, separate integration tests should be written for the actual behavior of the adapter and service. In real test suites, use `awaitTermination` with a timeout and handle errors from `Future` rather than waiting indefinitely.
 
-Các tình huống đáng kiểm thử trong ứng dụng:
+Scenarios worth testing in an application:
 
-- Nhiều thread cùng cập nhật một key.
-- Nhiều thread cập nhật các key khác nhau.
-- Một thread xóa trong khi thread khác ghi cùng key.
-- Nhiều thread sửa collection lồng bên trong entity.
-- Hai lần read-modify-write cùng bắt đầu từ một version cũ.
-- Service lock chỉ bảo vệ một instance hay backend có primitive phối hợp nhiều instance.
+- Multiple threads updating the same key simultaneously.
+- Multiple threads updating different keys.
+- One thread deleting while another thread writes the same key.
+- Multiple threads modifying nested collections inside an entity.
+- Two read-modify-write cycles starting from the same old version.
+- Whether service locks protect only a single instance or the backend provides multi-instance coordination primitives.
 
-## 14. Hướng dẫn chọn chiến lược
+## 14. Strategy Selection Guide
 
-| Tình huống | Hướng xử lý phù hợp |
+| Scenario | Appropriate approach |
 | --- | --- |
-| Nhiều request đọc/ghi Map trong một tiến trình | Dùng concurrent Map mặc định hoặc store có concurrency guarantee |
-| Entity chủ yếu đọc, ít thay đổi | Ưu tiên immutable value và thay object khi cập nhật |
-| Entity có collection mutable | Copy phòng vệ hoặc đồng bộ hóa collection theo quy tắc rõ ràng |
-| Nhiều thread cập nhật cùng một key | Atomic operation, lock theo key hoặc cơ chế version/transaction được hỗ trợ |
-| Custom store dùng HashMap | Chỉ dùng khi có kiểm soát đơn luồng hoặc đồng bộ hóa bao phủ mọi truy cập |
-| Ứng dụng chạy nhiều instance | Dùng backend chia sẻ và cơ chế atomic/transaction/lock phù hợp; lock JVM không đủ |
-| Cần dữ liệu bền vững | Chọn backend có persistence; đổi Map implementation không giải quyết durability |
+| Multiple requests reading/writing the Map in a single process | Use the default concurrent Map or a store with concurrency guarantees |
+| Mostly-read, rarely-changed entities | Prefer immutable values and replace the object on update |
+| Entities with mutable collections | Defensive copy or synchronize collections according to clear rules |
+| Multiple threads updating the same key | Atomic operations, per-key locks, or supported versioning/transactions |
+| Custom store using HashMap | Use only with single-threaded control or synchronization covering all access |
+| Application running multiple instances | Use a shared backend and appropriate atomic/transaction/lock mechanisms; JVM locks are insufficient |
+| Durable data required | Choose a backend with persistence; changing the Map implementation does not solve durability |
 
-Trước khi triển khai, hãy xác định ai được phép sửa value, object có được chia sẻ qua nhiều service hay không, cập nhật cần nguyên tử ở phạm vi nào và ứng dụng chạy một hay nhiều instance.
+Before implementing, determine who is allowed to modify values, whether objects are shared across multiple services, at what scope updates must be atomic, and whether the application runs on one or multiple instances.
 
-## Kết luận
+## Conclusion
 
-An toàn luồng của Map và an toàn luồng của object được lưu là hai vấn đề riêng. `ConcurrentHashMap` giúp bảo vệ thao tác trên cấu trúc key/value và hỗ trợ visibility khi công bố mapping, nhưng không khóa field hoặc collection mutable bên trong entity. `HashMap`, `LinkedHashMap` và `TreeMap` không tự an toàn khi nhiều thread cùng ghi; custom store phải được chọn và đồng bộ ở mọi tầng Map mà adapter sử dụng.
+Thread safety of the Map and thread safety of stored objects are two separate concerns. `ConcurrentHashMap` protects operations on the key/value structure and supports visibility when publishing mappings, but it does not lock mutable fields or collections inside an entity. `HashMap`, `LinkedHashMap`, and `TreeMap` are not automatically safe under concurrent multi-thread writes; custom stores must be selected and synchronized across every Map layer used by the adapter.
 
-Thiết kế value bất biến, sao chép phòng vệ và phối hợp cập nhật ở đúng phạm vi giúp giảm race condition. Khi cần read-modify-write nguyên tử, phải dùng atomic primitive, transaction, versioning hoặc lock mà adapter/backend thực sự hỗ trợ. Không suy luận rằng một Map concurrent biến toàn bộ repository operation, entity graph hay quy trình nghiệp vụ thành thread-safe.
+Designing immutable values, defensive copying, and coordinating updates at the right scope help reduce race conditions. When atomic read-modify-write is required, you must use atomic primitives, transactions, versioning, or locks that the adapter/backend actually supports. Do not assume that a concurrent Map makes all repository operations, entity graphs, or business workflows thread-safe.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE — ConcurrentHashMap API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
 - [Java SE — Map API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html)

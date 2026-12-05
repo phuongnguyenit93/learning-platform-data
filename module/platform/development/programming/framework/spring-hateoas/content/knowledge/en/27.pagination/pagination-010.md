@@ -1,18 +1,18 @@
-# Pagination trong client
+# Pagination in Clients
 
-Khi một REST API trả về collection lớn, server thường chia dữ liệu thành nhiều trang. Client cần đọc trang hiện tại, hiển thị dữ liệu và chuyển tới trang kế tiếp hoặc quay lại trang trước. Với Spring HATEOAS, response phân trang có thể được biểu diễn bằng HAL và chứa các link điều hướng như **first**, **prev**, **self**, **next** và **last**.
+When a REST API returns a large collection, the server usually splits the data into multiple pages. The client needs to read the current page, display the data, and move to the next page or go back to the previous page. With Spring HATEOAS, paginated responses can be represented in HAL and include navigation links such as **first**, **prev**, **self**, **next**, and **last**.
 
-Nguyên tắc quan trọng ở phía client là điều hướng theo link mà server công bố. Client không nên tự ghép query parameter page, size hoặc sort để đoán URL trang tiếp theo. Server có thể đổi cách đánh số trang, giới hạn kích thước, thêm filter, dùng cursor hoặc thay cấu trúc route; link hypermedia giúp client tiếp tục làm việc mà không phải biết các chi tiết đó.
+A key principle on the client side is navigating via the links published by the server. Clients should not assemble `page`, `size`, or `sort` query parameters themselves to guess the next page URL. The server may change page numbering, cap sizes, add filters, switch to cursors, or alter route structures; hypermedia links let clients keep working without knowing those details.
 
-## Một trang dữ liệu trong HAL
+## A Page of Data in HAL
 
-Spring HATEOAS dùng **PagedModel** để biểu diễn một trang collection. Khi serialize thành HAL JSON, response thường có ba phần:
+Spring HATEOAS uses **PagedModel** to represent a collection page. When serialized as HAL JSON, a response typically has three parts:
 
-- **_embedded** chứa các phần tử của trang hiện tại.
-- **_links** chứa các link điều hướng tới collection hoặc các trang liên quan.
-- **page** chứa metadata như kích thước trang, số phần tử tổng cộng, số trang và chỉ số trang hiện tại.
+- **_embedded** contains the elements of the current page.
+- **_links** contains navigation links to the collection or related pages.
+- **page** contains metadata such as page size, total elements, total pages, and current page index.
 
-Ví dụ response của API đơn hàng:
+Example order API response:
 
 ~~~json
 {
@@ -64,81 +64,81 @@ Ví dụ response của API đơn hàng:
 }
 ~~~
 
-Ví dụ giả định trang hiện tại là trang thứ hai theo cách đếm dành cho người dùng, tương ứng chỉ số 1 trong metadata Spring Data mặc định. Server có thể không trả tất cả relation trong mọi response. Ví dụ, trang đầu thường không có prev; trang cuối thường không có next. first và last cũng có thể được cấu hình để chỉ xuất hiện khi có prev/next.
+This example assumes the current page is the second page in human-friendly counting, corresponding to index 1 in default Spring Data metadata. The server might not return every relation in every response. For instance, the first page typically lacks `prev`; the last page typically lacks `next`. `first` and `last` can also be configured to appear only when `prev`/`next` are present.
 
-## Link điều hướng và metadata có vai trò khác nhau
+## Navigation Links and Metadata Serve Different Roles
 
-Metadata giúp client hiển thị thông tin về trang hiện tại. Link cho biết client có thể đi đâu tiếp theo.
+Metadata helps clients display information about the current page. Links tell clients where they can go next.
 
-| Thành phần | Ý nghĩa | Cách client sử dụng |
+| Component | Meaning | How Clients Use It |
 | --- | --- | --- |
-| page.size | Kích thước trang được trả về | Hiển thị hoặc ghi nhận số phần tử tối đa mỗi trang |
-| page.totalElements | Tổng số phần tử mà server báo cáo | Hiển thị tổng số kết quả nếu có |
-| page.totalPages | Tổng số trang theo metadata | Hiển thị số trang hoặc thanh tiến trình |
-| page.number | Chỉ số trang hiện tại | Hiển thị vị trí trang |
-| _links.first | Trang đầu | Điều hướng về đầu collection |
-| _links.prev | Trang trước | Quay lại trang liền trước |
-| _links.self | Trang hiện tại | Tải lại đúng view hiện tại |
-| _links.next | Trang tiếp theo | Tiếp tục đọc dữ liệu |
-| _links.last | Trang cuối | Điều hướng tới cuối collection |
+| page.size | Returned page size | Display or record the maximum elements per page |
+| page.totalElements | Total elements reported by the server | Display total result count if available |
+| page.totalPages | Total pages per metadata | Display page count or progress indicator |
+| page.number | Current page index | Display page position |
+| _links.first | First page | Navigate to the beginning of the collection |
+| _links.prev | Previous page | Go back to the immediately preceding page |
+| _links.self | Current page | Reload the exact current view |
+| _links.next | Next page | Continue reading data |
+| _links.last | Last page | Navigate to the end of the collection |
 
-Với Spring Data, page number mặc định bắt đầu từ 0. Giao diện có thể hiển thị trang đầu là 1 bằng cách cộng 1 khi trình bày, nhưng không nên tự dùng con số hiển thị đó để tạo URL. Cấu hình server có thể thay đổi cách phân giải tham số pageable; link do server tạo phản ánh cấu hình thực tế.
+With Spring Data, page numbers start at 0 by default. A UI can display the first page as 1 by adding 1 when rendering, but should never use that display number to build URLs itself. Server configuration can alter how pageable parameters are resolved; links generated by the server reflect the actual configuration.
 
-Không suy ra rằng có trang tiếp theo chỉ vì page.number nhỏ hơn page.totalPages - 1. Hãy kiểm tra sự hiện diện của relation next. Tương tự, không tự tạo link prev bằng cách trừ 1 vào page number; hãy dùng link prev nếu server công bố.
+Do not infer that a next page exists merely because `page.number` is less than `page.totalPages - 1`. Check for the presence of the `next` relation. Similarly, do not construct a `prev` link yourself by subtracting 1 from the page number; use the `prev` link if the server publishes it.
 
-## Quy trình điều hướng phía client
+## Client-Side Navigation Flow
 
-Một client đọc toàn bộ collection theo trang thường thực hiện các bước:
+A client reading an entire collection page by page typically follows these steps:
 
-1. Gửi GET tới entry point hoặc URI collection ban đầu với Accept phù hợp, ví dụ application/hal+json.
-2. Đọc các phần tử trong _embedded và xử lý dữ liệu của trang hiện tại.
-3. Tìm relation next trong _links.
-4. Nếu next tồn tại, gửi GET tới href của link đó và xử lý trang mới.
-5. Lặp lại cho tới khi response không còn link next.
+1. Send a GET request to the entry point or initial collection URI with an appropriate `Accept` header, such as `application/hal+json`.
+2. Read the elements inside `_embedded` and process the current page's data.
+3. Look for the `next` relation in `_links`.
+4. If `next` exists, send a GET request to that link's `href` and process the new page.
+5. Repeat until the response no longer contains a `next` link.
 
-Nếu client chỉ cần một trang, có thể dừng ngay sau bước 2. Nếu người dùng bấm nút Next, client chỉ cần theo link next của trang đang hiển thị. Nút Previous tương tự sử dụng link prev.
+If the client only needs one page, it can stop right after step 2. When a user clicks the Next button, the client simply follows the `next` link of the currently displayed page. The Previous button similarly uses the `prev` link.
 
 ~~~text
 GET collection entry point
           |
           v
-    Đọc trang hiện tại
+    Read current page
           |
           v
-    Xử lý các phần tử
+    Process elements
           |
           v
-    Có link rel=next?
+   Has link rel=next?
        /       \
-     Có         Không
-      |           |
-      v           v
-  GET href     Kết thúc
-  của next
+     Yes        No
+      |          |
+      v          v
+  GET href      End
+  of next
       |
-      +------> Đọc trang mới
+      +------> Read new page
 ~~~
 
-Điều kiện dừng là không có link next. Client không cần biết tổng số trang, không cần đoán trang cuối và không cần dựa vào việc trang hiện tại có ít phần tử hơn page.size.
+The stopping condition is the absence of a `next` link. The client does not need to know total page counts, does not need to guess the last page, and does not rely on the current page having fewer elements than `page.size`.
 
-## Vì sao không tự tạo page và size?
+## Why Not Construct page and size Yourself?
 
-Giả sử client nhận trang đầu tại /orders?page=0&size=20. Nếu client tự tăng page lên 1 để tạo trang kế tiếp, nó đang phụ thuộc vào nhiều giả định:
+Suppose a client receives the first page at `/orders?page=0&size=20`. If the client increments `page` to 1 itself to build the next page request, it is relying on many assumptions:
 
-- API dùng tên query parameter page và size.
-- Chỉ số trang bắt đầu từ 0.
-- Server dùng offset pagination.
-- Kích thước trang được giữ nguyên.
-- Các filter và sort hiện tại phải được sao chép chính xác.
-- URI không có prefix, version hoặc cursor riêng.
+- The API uses query parameter names `page` and `size`.
+- Page indexes start at 0.
+- The server uses offset pagination.
+- The page size stays the same.
+- Current filters and sorting must be copied accurately.
+- The URI has no custom prefix, version, or cursor.
 
-Các giả định này có thể sai khi API thay đổi. Link next có thể chứa query parameter bổ sung, token cursor, đường dẫn mới hoặc host khác. Theo link giúp client tôn trọng hợp đồng mà server công bố.
+These assumptions can break when the API changes. A `next` link may include extra query parameters, a cursor token, a new path, or a different host. Following links keeps the client compliant with the server's published contract.
 
-Metadata vẫn hữu ích để hiển thị trạng thái, nhưng không phải nguồn để tự dựng URI. Nếu API dùng cursor pagination, metadata có thể không có totalPages; client vẫn tiếp tục được bằng link next.
+Metadata remains useful for displaying status, but it is not a source for constructing URIs manually. If the API uses cursor pagination, metadata might omit `totalPages`; the client can still advance using the `next` link.
 
-## Đọc PagedModel bằng RestTemplate
+## Reading PagedModel with RestTemplate
 
-Spring HATEOAS cung cấp **HypermediaRestTemplateConfigurer** để đăng ký message converter hỗ trợ media type hypermedia. Khi đã cấu hình, RestTemplate có thể deserialize HAL response thành PagedModel và giữ lại các link.
+Spring HATEOAS provides **HypermediaRestTemplateConfigurer** to register message converters supporting hypermedia media types. Once configured, `RestTemplate` can deserialize HAL responses into `PagedModel` while preserving links.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -157,7 +157,7 @@ class ClientConfiguration {
 }
 ~~~
 
-Nếu dùng Spring Boot, tài liệu Spring Boot khuyến nghị tạo RestTemplate qua RestTemplateBuilder. Có thể đăng ký converter hypermedia bằng RestTemplateCustomizer thay vì tự quản lý một RestTemplate dùng chung:
+When using Spring Boot, Spring Boot documentation recommends creating `RestTemplate` via `RestTemplateBuilder`. You can register hypermedia converters using `RestTemplateCustomizer` rather than managing a shared `RestTemplate` directly:
 
 ~~~java
 import org.springframework.boot.web.client.RestTemplateCustomizer;
@@ -172,9 +172,9 @@ RestTemplateCustomizer hypermediaRestTemplateCustomizer(
 }
 ~~~
 
-Ví dụ cấu hình trên dành cho ứng dụng Spring Boot. Nếu tự cấu hình Spring không dùng Boot, có thể dùng bean RestTemplate ở ví dụ trước. Trong cả hai trường hợp, hãy bảo đảm client dùng đúng instance đã được đăng ký hypermedia converter.
+The configuration snippet above is for a Spring Boot application. If configuring Spring manually without Boot, use the `RestTemplate` bean from the previous example. In either case, make sure the client uses the exact instance registered with hypermedia converters.
 
-Để đọc generic collection, dùng TypeReferences.PagedModelType. Kiểu này giữ thông tin kiểu phần tử khi Java runtime bị type erasure:
+To read generic collections, use `TypeReferences.PagedModelType`. This type preserves element type information across Java runtime type erasure:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -184,17 +184,17 @@ private static final TypeReferences.PagedModelType<EntityModel<OrderRepresentati
     ORDER_PAGE_TYPE = new TypeReferences.PagedModelType<>() {};
 ~~~
 
-OrderRepresentation là DTO phía client dùng để đọc phần dữ liệu của một đơn hàng. Ví dụ:
+`OrderRepresentation` is the client-side DTO used to read an order's data payload. Example:
 
 ~~~java
 public record OrderRepresentation(String id, String status) {}
 ~~~
 
-Trong ứng dụng thực tế, DTO này cần khớp với những trường client quan tâm trong representation.
+In a real application, this DTO must match the fields the client cares about in the representation.
 
-## Tải một trang và theo link next
+## Loading a Page and Following the next Link
 
-Ví dụ client tải lần lượt tất cả các trang đơn hàng:
+Example client fetching all order pages sequentially:
 
 ~~~java
 import java.net.URI;
@@ -299,15 +299,15 @@ class OrderPageClient {
 }
 ~~~
 
-Đoạn code dùng link next từ PagedModel. Link có thể chứa URI tuyệt đối hoặc tương đối; pageUri.resolve(...) biến URI tương đối thành URI có thể gọi được dựa trên trang hiện tại. Set visited giúp phát hiện server vô tình tạo vòng lặp link khiến client tải mãi một trang. Giới hạn maxPages bảo vệ tiến trình đồng bộ khỏi một chuỗi link quá dài. Hàm assertSameOrigin là chính sách ví dụ để tránh gửi lại cùng credential sang host khác; nếu API được thiết kế để chuyển sang nhiều origin, hãy thay bằng allowlist và cơ chế xác thực riêng cho từng origin.
+This snippet follows the `next` link from `PagedModel`. Links can contain absolute or relative URIs; `pageUri.resolve(...)` turns a relative URI into a callable URI relative to the current page. The `visited` set catches servers accidentally creating link cycles that would keep the client fetching the same page forever. The `maxPages` cap protects synchronization jobs from excessively long link chains. `assertSameOrigin` is an example policy to avoid resending the same credentials to another host; if the API is designed to transition across multiple origins, replace it with an allow-list and per-origin authentication.
 
-Ví dụ lược bỏ phần xác thực, timeout và xử lý lỗi để tập trung vào luồng phân trang. Nếu API yêu cầu bearer token, client có thể thêm Authorization vào HttpHeaders. Khi theo link, chỉ chuyển thông tin xác thực tới origin được tin cậy; không gửi token cho host khác một cách tự động.
+This example omits authentication, timeouts, and error handling to focus on the pagination loop. If the API requires a bearer token, the client can add `Authorization` to `HttpHeaders`. When following links, only forward credentials to trusted origins; never send tokens automatically to other hosts.
 
-Nếu client chỉ tải một trang, không cần vòng lặp. Gọi một lần exchange(...), xử lý page.getContent() và sử dụng getNextLink() hoặc getPreviousLink() khi người dùng yêu cầu điều hướng.
+If the client only loads one page, no loop is needed. Perform a single `exchange(...)` call, process `page.getContent()`, and use `getNextLink()` or `getPreviousLink()` when the user triggers navigation.
 
-## Dùng Traverson để khám phá relation
+## Using Traverson to Discover Relations
 
-**Traverson** là API client-side của Spring HATEOAS để đi theo các link relation. Nó nhận URI entry point và media type, sau đó tìm relation cần theo trong representation:
+**Traverson** is Spring HATEOAS's client-side API for traversing link relations. It takes an entry point URI and media type, then locates the target relation inside representations:
 
 ~~~java
 import java.net.URI;
@@ -330,13 +330,13 @@ PagedModel<EntityModel<OrderRepresentation>> firstPage =
     traverson.follow("orders").toObject(pageType);
 ~~~
 
-Traverson gọi entry point, phát hiện relation orders và tải representation collection. Client có thể xử lý firstPage.getContent() rồi đọc firstPage.getNextLink(). Traverson cũng hỗ trợ follow nhiều relation liên tiếp, tùy chỉnh header và mở rộng URI template parameter. Với vòng lặp nhiều trang, client có thể lấy next link từ PagedModel hiện tại rồi tải href đó bằng HTTP client đã cấu hình hypermedia.
+Traverson calls the entry point, discovers the `orders` relation, and loads the collection representation. The client can process `firstPage.getContent()` and inspect `firstPage.getNextLink()`. Traverson also supports following multiple consecutive relations, customizing headers, and expanding URI template parameters. For multi-page loops, the client can extract the `next` link from the current `PagedModel` and fetch that `href` using a hypermedia-configured HTTP client.
 
-Không nhầm việc follow một chuỗi relation với việc tự động tải toàn bộ trang. Mỗi lần chuyển relation là một lần gọi HTTP để khám phá resource tiếp theo. Client vẫn cần quyết định khi nào tiếp tục, khi nào dừng và xử lý dữ liệu trang ra sao.
+Do not confuse following a relation chain with automatically loading every page. Each relation hop is an HTTP call to discover the next resource. The client still decides when to continue, when to stop, and how to process page data.
 
-## Dùng WebClient trong ứng dụng reactive
+## Using WebClient in Reactive Applications
 
-Với client reactive, Spring HATEOAS cung cấp HypermediaWebClientConfigurer để đăng ký decoder và encoder cho các hypermedia media type:
+For reactive clients, Spring HATEOAS provides `HypermediaWebClientConfigurer` to register decoders and encoders for hypermedia media types:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -354,7 +354,7 @@ class ReactiveClientConfiguration {
 }
 ~~~
 
-Sau khi cấu hình, client có thể tải một trang thành PagedModel trong Mono:
+Once configured, the client can load a page into a `PagedModel` inside a `Mono`:
 
 ~~~java
 import java.net.URI;
@@ -387,11 +387,11 @@ class ReactiveOrderPageClient {
 }
 ~~~
 
-Khi Mono phát ra PagedModel, client xử lý getContent() và đọc getNextLink() giống cách làm với RestTemplate. Hãy resolve URI tương đối theo URI của trang hiện tại trước khi gọi loadPage cho trang tiếp theo. Có thể kết hợp các lần tải bằng toán tử Reactor, nhưng cần giữ cả URI hiện tại và page model trong luồng để resolve link chính xác.
+When the `Mono` emits `PagedModel`, the client processes `getContent()` and reads `getNextLink()` just as with `RestTemplate`. Resolve relative URIs against the current page's URI before calling `loadPage` for the next page. You can chain page loads with Reactor operators, keeping both the current URI and the page model in the stream to resolve links accurately.
 
-## Điều hướng trang trước và trang đầu/cuối
+## Navigating to Previous, First, and Last Pages
 
-Khi người dùng quay lại trang trước, đọc link previous từ PagedModel:
+When a user goes back to the previous page, read the previous link from `PagedModel`:
 
 ~~~java
 import java.net.URI;
@@ -405,9 +405,9 @@ URI previousPageUri = page.getPreviousLink()
     .orElse(null);
 ~~~
 
-Đoạn code giả định currentPageUri là URI của trang đang hiển thị.
+This snippet assumes `currentPageUri` is the URI of the currently displayed page.
 
-Trong API HAL, relation thường được serialize dưới tên prev; API Java của PagedModel cung cấp phương thức getPreviousLink(). Tương tự, client có thể tìm first hoặc last trong danh sách links nếu server công bố chúng:
+In HAL APIs, the relation is typically serialized under the name `prev`; `PagedModel`'s Java API provides the `getPreviousLink()` method. Similarly, clients can look up `first` or `last` in links if the server exposes them:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -416,13 +416,13 @@ page.getLink(IanaLinkRelations.FIRST);
 page.getLink(IanaLinkRelations.LAST);
 ~~~
 
-first và last không phải lúc nào cũng có mặt. PagedResourcesAssembler có cấu hình force first/last relation; mặc định chúng chỉ xuất hiện cùng với prev/next. Client nên kiểm tra link trước khi bật nút tương ứng.
+`first` and `last` are not always present. `PagedResourcesAssembler` has a configuration option to force first/last relations; by default they appear only alongside `prev`/`next`. Clients should check link availability before enabling corresponding UI buttons.
 
-Nếu server không công bố prev ở trang đầu hoặc next ở trang cuối, client nên vô hiệu hóa nút điều hướng tương ứng. Không tự tạo link dựa trên metadata.
+If the server omits `prev` on the first page or `next` on the last page, the client should disable the corresponding navigation control. Do not synthesize links from metadata.
 
-## Hiển thị metadata cho người dùng
+## Displaying Metadata to Users
 
-Client có thể dùng page metadata để hiển thị thông tin:
+Clients can use page metadata to display information:
 
 ~~~java
 PagedModel.PageMetadata metadata = page.getMetadata();
@@ -435,13 +435,13 @@ if (metadata != null) {
 }
 ~~~
 
-Trong ví dụ, số trang được cộng 1 chỉ để hiển thị cho người dùng. URI tiếp theo vẫn lấy từ link next. Metadata có thể không tồn tại trong một số representation hoặc loại collection khác; client cần kiểm tra null trước khi sử dụng.
+In this example, 1 is added to the page number solely for user display. The next URI is still taken from the `next` link. Metadata may be absent in certain representations or collection types; clients must check for null before reading it.
 
-Tổng số phần tử và tổng số trang có thể tốn chi phí tính toán ở server. Một API có thể chọn dạng slice hoặc cursor để chỉ công bố next/prev mà không cung cấp tổng số. Giao diện khi đó có thể hiển thị nút Next/Previous thay vì số trang cuối.
+Total elements and total pages can be expensive for the server to compute. An API may adopt a slice or cursor style to expose only `next`/`prev` without providing totals. The UI can then render Next/Previous buttons without a final page number.
 
-## Giữ filter và sort khi chuyển trang
+## Preserving Filters and Sorting Across Pages
 
-Khi người dùng lọc đơn hàng theo trạng thái và sắp xếp theo ngày tạo, server có thể trả link next đã chứa đầy đủ tham số:
+When a user filters orders by status and sorts by creation date, the server can return a `next` link already containing all parameters:
 
 ~~~json
 {
@@ -456,55 +456,55 @@ Khi người dùng lọc đơn hàng theo trạng thái và sắp xếp theo ng�
 }
 ~~~
 
-Client không cần tự sao chép status, sort, page hoặc size. Theo href next sẽ giữ các điều kiện mà server đưa vào link. Điều này đặc biệt quan trọng khi có nhiều filter, tham số lặp, encoding hoặc tên tham số tùy chỉnh.
+The client does not need to manually copy `status`, `sort`, `page`, or `size`. Following `next`'s `href` preserves the conditions the server placed in the link. This is especially important when there are multiple filters, repeated parameters, URL encoding, or custom parameter names.
 
-Khi người dùng thay đổi filter hoặc sort, client nên bắt đầu lại từ link collection/search phù hợp với tiêu chí mới. Không tiếp tục theo next link của bộ lọc cũ vì link đó đại diện cho một truy vấn khác.
+When the user changes filters or sorting, the client should start over from the collection/search link matching the new criteria. Do not keep following the old filter's `next` link because that link represents a different query.
 
-## Offset pagination và cursor pagination
+## Offset Pagination vs. Cursor Pagination
 
-Client không nên giả định mọi API dùng số trang:
+Clients should not assume every API uses page numbers:
 
-| Kiểu phân trang | Link next có thể chứa | Điều client cần làm |
+| Pagination Style | What the next Link May Contain | What the Client Should Do |
 | --- | --- | --- |
-| Page/offset | page, size, sort và filter | Theo href mà server trả |
-| Cursor/keyset | cursor hoặc token tiếp tục | Giữ nguyên token trong link |
-| Slice | next/prev nhưng không nhất thiết có tổng số | Dừng khi không còn next |
-| Phân trang tùy chỉnh | URI hoặc query parameter riêng | Xem link là nguồn điều hướng |
+| Page/offset | page, size, sort, and filters | Follow the `href` returned by the server |
+| Cursor/keyset | cursor or continuation token | Keep the token in the link intact |
+| Slice | next/prev without necessarily having totals | Stop when `next` is absent |
+| Custom pagination | Custom URI or query parameters | Treat links as the source of navigation |
 
-Với cursor pagination, token thường là dữ liệu opaque. Client không nên giải mã, sửa hoặc tự tạo token. Server chịu trách nhiệm tạo token tiếp tục và cung cấp URI tương ứng.
+With cursor pagination, tokens are usually opaque data. Clients should not decode, modify, or fabricate tokens. The server is responsible for generating continuation tokens and providing the corresponding URIs.
 
-Offset pagination có thể gặp hiện tượng phần tử bị lặp hoặc bỏ sót khi dữ liệu thay đổi giữa các request. Ví dụ, một đơn hàng mới được chèn vào đầu danh sách sau khi client đã đọc trang đầu, làm vị trí các phần tử phía sau dịch chuyển. Nếu API cần duyệt dữ liệu ổn định trong thời gian dài, server có thể dùng cursor/keyset pagination hoặc snapshot semantics.
+Offset pagination can experience duplicate or skipped elements when data changes between requests. For instance, a new order inserted at the top of the list after the client read the first page shifts subsequent elements downward. If an API requires stable long-running traversal, the server can use cursor/keyset pagination or snapshot semantics.
 
-Ngay cả khi server dùng cursor, client vẫn theo next link theo cùng một thuật toán. Đây là lợi ích của việc điều hướng theo hypermedia.
+Even when the server uses cursors, the client still follows `next` links using the exact same algorithm. That is the benefit of hypermedia-driven navigation.
 
-## Xử lý lỗi và trạng thái dữ liệu thay đổi
+## Handling Errors and Changing Data State
 
-Một link next được trả ở thời điểm trước có thể không còn sử dụng được khi client gửi request sau đó. Dữ liệu có thể đã thay đổi, quyền có thể bị thu hồi hoặc cursor có thể hết hạn.
+A `next` link returned earlier might no longer be usable when the client sends a request later. Data may have changed, permissions may have been revoked, or a cursor may have expired.
 
-Các trường hợp client cần xử lý:
+Cases clients need to handle:
 
-- **401 Unauthorized:** token hết hạn hoặc thiếu xác thực; làm mới thông tin xác thực theo chính sách rồi thử lại có giới hạn.
-- **403 Forbidden:** người dùng không còn quyền; dừng điều hướng và hiển thị trạng thái phù hợp.
-- **404 Not Found hoặc 410 Gone:** trang/cursor không còn hợp lệ; tải lại collection entry point nếu nghiệp vụ cho phép.
-- **429 Too Many Requests:** tôn trọng Retry-After nếu server gửi và giới hạn tốc độ gọi.
-- **5xx:** có thể retry GET với backoff và giới hạn số lần thử.
-- **Link next bị lặp:** phát hiện URI đã truy cập và dừng để tránh vòng lặp vô hạn.
+- **401 Unauthorized:** token expired or authentication missing; refresh credentials per policy and retry with limits.
+- **403 Forbidden:** user no longer has permission; stop navigating and display an appropriate status.
+- **404 Not Found or 410 Gone:** page/cursor is no longer valid; reload from the collection entry point if business rules allow.
+- **429 Too Many Requests:** honor `Retry-After` if sent by the server and throttle request rate.
+- **5xx:** GET requests may be retried with backoff and a capped retry count.
+- **Repeated next link:** detect previously visited URIs and stop to avoid infinite loops.
 
-GET là phương thức an toàn và idempotent theo ngữ nghĩa HTTP, nên có thể retry trong những điều kiện phù hợp. Tuy nhiên, retry phải có giới hạn và cần tôn trọng rate limit của server.
+GET is safe and idempotent under HTTP semantics, so it can be retried under appropriate conditions. However, retries must be bounded and respect server rate limits.
 
-Không giả định totalElements hoặc totalPages luôn bất biến trong suốt quá trình duyệt. Nếu dữ liệu thay đổi, metadata của trang sau có thể khác metadata của trang trước. Với giao diện, hãy cập nhật theo response mới nhất thay vì giữ một tổng số cũ như sự thật tuyệt đối.
+Do not assume `totalElements` or `totalPages` remain immutable throughout a traversal. If data changes, a later page's metadata can differ from an earlier page's metadata. In the UI, update displays from the latest response rather than treating an old total count as absolute truth.
 
-## Bảo mật khi theo link
+## Security When Following Links
 
-Client thường gửi cookie hoặc bearer token khi gọi API. Khi server trả link tuyệt đối tới một origin khác, không nên tự động chuyển tiếp credential sang host mới. Hãy xác định origin được tin cậy hoặc dùng cơ chế xác thực riêng cho từng dịch vụ.
+Clients often send cookies or bearer tokens when calling an API. When a server returns an absolute link pointing to another origin, do not automatically forward credentials to the new host. Define trusted origins or use separate authentication mechanisms per service.
 
-Nếu API nằm sau reverse proxy, link có thể dùng host công khai hoặc URI tương đối. Client nên xử lý cả hai dạng bằng cách resolve URI tương đối theo URI của response hiện tại. Không nối chuỗi URL thủ công vì dễ sai khi có context path hoặc encoding.
+If the API sits behind a reverse proxy, links may use a public host or relative URIs. Clients should handle both forms by resolving relative URIs against the current response's URI. Never concatenate URL strings manually, as that breaks easily with context paths or encoding.
 
-Client cũng nên đặt timeout, giới hạn số trang tối đa cho một lần đồng bộ và giới hạn tổng dữ liệu cần tải. Một API có thể có hàng triệu phần tử; việc theo next liên tục không đồng nghĩa client nên tải toàn bộ trong một request nghiệp vụ.
+Clients should also enforce timeouts, maximum page limits per sync run, and total downloaded data caps. An API may hold millions of elements; following `next` continuously does not mean a client should download everything in a single business operation.
 
-## Kiểm thử client pagination
+## Testing Client Pagination
 
-Kiểm thử nên xác nhận client thực sự theo link next mà server trả về. Một test dùng MockRestServiceServer có thể chuẩn bị hai response HAL:
+Tests should verify that the client actually follows the `next` link returned by the server. A test using `MockRestServiceServer` can stub two HAL responses:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -541,41 +541,41 @@ void followsNextLinkUntilThereIsNoNextPage() {
 }
 ~~~
 
-FIRST_PAGE_HAL là fixture HAL có hai đơn hàng và link next trỏ tới URI cursor ở trên. LAST_PAGE_HAL có hai đơn hàng nhưng không có relation next. Test xác nhận client thực hiện đúng hai request và dừng sau trang cuối. Các fixture cần có cấu trúc _embedded.orders và _links phù hợp với DTO/model mà client deserialize.
+`FIRST_PAGE_HAL` is a HAL fixture with two orders and a `next` link pointing to the cursor URI above. `LAST_PAGE_HAL` has two orders and no `next` relation. The test verifies that the client executes exactly two requests and stops after the last page. The fixtures must have `_embedded.orders` and `_links` structures matching the DTO/model deserialized by the client.
 
-Đoạn test là phần thân của một test class; restTemplate và client phải dùng cùng một RestTemplate đã cấu hình hypermedia converter. FIRST_PAGE_HAL và LAST_PAGE_HAL là các hằng String chứa response HAL của hai trang.
+This test snippet is the body of a test method in a test class; `restTemplate` and `client` must share the same `RestTemplate` configured with hypermedia converters. `FIRST_PAGE_HAL` and `LAST_PAGE_HAL` are `String` constants containing the HAL responses for the two pages.
 
-Ngoài test luồng thành công, nên kiểm thử:
+Beyond the happy path, test:
 
-- Trang đầu không có prev.
-- Trang cuối không có next.
-- Collection rỗng không làm client lặp vô hạn.
-- Link tương đối được resolve đúng theo URI trang hiện tại.
-- Filter và sort được giữ nguyên trong next href.
-- Link next lặp lại URI đã truy cập sẽ làm client dừng hoặc báo lỗi.
-- HTTP 401, 403, 404, 429 và 5xx được xử lý theo chính sách retry.
-- Client không gửi credential tới origin ngoài danh sách tin cậy.
+- First page has no `prev`.
+- Last page has no `next`.
+- Empty collections do not send the client into an infinite loop.
+- Relative links resolve accurately against the current page URI.
+- Filters and sorting are preserved in `next` `href`.
+- A `next` link repeating an already visited URI causes the client to stop or raise an error.
+- HTTP 401, 403, 404, 429, and 5xx are handled according to retry policy.
+- The client does not send credentials to origins outside the trusted list.
 
-Nếu dùng WebClient trong ứng dụng reactive, Spring HATEOAS cung cấp HypermediaWebClientConfigurer để đăng ký encoder/decoder cho các hypermedia media type. Khi test WebTestClient, cũng cần áp dụng HypermediaWebTestClientConfigurer để deserialize representation model.
+When using `WebClient` in reactive applications, Spring HATEOAS provides `HypermediaWebClientConfigurer` to register encoders/decoders for hypermedia media types. When testing with `WebTestClient`, also apply `HypermediaWebTestClientConfigurer` to deserialize representation models.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Tự tăng page:** client tự tạo page + 1 và phụ thuộc cấu trúc query của server.
-- **Dùng totalPages để dừng:** metadata có thể không có hoặc không phản ánh link điều hướng thực tế; hãy dừng khi thiếu next.
-- **Giả định first/last luôn có:** server có thể chỉ công bố prev/next tùy trạng thái và cấu hình.
-- **Bỏ query filter:** client tự tạo URI mới và làm mất điều kiện lọc/sắp xếp.
-- **Không resolve URI tương đối:** link hợp lệ nhưng client không tạo được URI tuyệt đối để gửi request.
-- **Lặp trang vô hạn:** client không phát hiện server trả lại URI đã truy cập.
-- **Nhầm page number hiển thị với page index:** giao diện đếm từ 1 trong khi Spring Data mặc định đếm từ 0.
-- **Chuyển token xác thực sang host khác:** có thể làm lộ credential.
-- **Giả định dữ liệu không đổi:** offset pagination có thể lặp hoặc bỏ sót phần tử khi collection biến động.
-- **Deserialize collection bằng raw List:** client mất metadata và links của PagedModel.
+- **Manually incrementing page:** client constructs `page + 1` itself and becomes coupled to the server's query structure.
+- **Using totalPages to stop:** metadata may be absent or fail to match actual navigation links; stop when `next` is missing.
+- **Assuming first/last are always present:** the server may expose only `prev`/`next` depending on state and configuration.
+- **Dropping query filters:** client builds a new URI itself and loses filter/sort criteria.
+- **Not resolving relative URIs:** link is valid, yet the client fails to build an absolute URI to send the request.
+- **Infinite page loop:** client fails to detect when the server returns an already visited URI.
+- **Confusing displayed page number with page index:** UI counts from 1 while Spring Data defaults to 0.
+- **Forwarding auth tokens to another host:** risks leaking credentials.
+- **Assuming data never changes:** offset pagination can duplicate or skip items when a collection mutates.
+- **Deserializing collections as raw List:** client loses `PagedModel` metadata and links.
 
-Pagination phía client trong Spring HATEOAS dựa trên việc đọc representation, xử lý các phần tử hiện tại và theo relation next/prev do server công bố. Dùng PagedModel để đọc metadata và link, RestTemplate hoặc WebClient đã cấu hình hypermedia để tải trang, và Traverson để khám phá relation từ entry point. Khi client không tự dựng URL và dừng theo sự hiện diện của link next, nó có thể làm việc với nhiều chiến lược phân trang mà không phụ thuộc vào chi tiết triển khai phía server.
+Client-side pagination in Spring HATEOAS relies on reading the representation, processing the current elements, and following `next`/`prev` relations published by the server. Use `PagedModel` to read metadata and links, a hypermedia-configured `RestTemplate` or `WebClient` to fetch pages, and `Traverson` to discover relations from an entry point. When clients avoid assembling URLs themselves and stop based on the presence of the `next` link, they can work across multiple pagination strategies without depending on server implementation details.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS – Client-side Support và Traverson](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client-side)
+- [Spring HATEOAS – Client-side Support and Traverson](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client-side)
 - [Spring HATEOAS API – PagedModel](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/PagedModel.html)
 - [Spring HATEOAS API – Traverson](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/Traverson.html)
 - [Spring HATEOAS API – HypermediaRestTemplateConfigurer](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/config/HypermediaRestTemplateConfigurer.html)

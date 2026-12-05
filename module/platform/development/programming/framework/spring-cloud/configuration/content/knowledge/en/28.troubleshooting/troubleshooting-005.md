@@ -1,34 +1,34 @@
-# Cấu hình chưa cập nhật vì bản sao Git hoặc chu kỳ refresh-rate
+# Configuration Not Updating Due to Git Local Copy or `refresh-rate` Interval
 
-Khi một thay đổi đã được merge vào Git nhưng ứng dụng vẫn đọc giá trị cũ, nguyên nhân có thể nằm ở một trong ba nơi: Git remote chưa được Config Server fetch, bản sao Git cục bộ của Config Server chưa chuyển sang revision mới, hoặc Config Client chưa tải và áp dụng lại Environment. Chỉ gọi endpoint refresh ở client không bảo đảm Config Server đã lấy commit mới nhất từ remote.
+When a change has already been merged into Git yet the application still reads the old value, the cause may lie in one of three places: Config Server has not fetched the Git remote yet, Config Server's local Git working copy has not switched to the new revision, or Config Client has not reloaded and reapplied its Environment. Calling the refresh endpoint on the client alone does not guarantee Config Server has pulled the latest commit from the remote.
 
-Spring Cloud Config Server dùng một local working copy làm cache cho Git backend. Thuộc tính `spring.cloud.config.server.git.refresh-rate` quyết định tần suất server kiểm tra cập nhật remote. Nếu server đang giữ bản sao cũ, Git remote tạm thời không truy cập được, hoặc client yêu cầu nhầm label, server có thể trả về cấu hình cũ dù request thành công.
+Spring Cloud Config Server uses a local working copy as a cache for the Git backend. The `spring.cloud.config.server.git.refresh-rate` property controls how often the server checks the remote for updates. If the server is holding an older copy, the Git remote is temporarily unreachable, or the client requests the wrong label, the server can still return stale configuration even when the request succeeds.
 
-Bài học này hướng dẫn cách phân biệt các tình huống đó, kiểm tra revision ở từng chặng, xử lý working copy bị lệch, cấu hình refresh-rate và thiết lập webhook để cập nhật nhanh sau commit. Bạn cũng sẽ biết khi nào cần refresh client, khi nào cần làm mới Git repository và cách tránh mất cấu hình khi Config Server khởi động lại.
+This lesson explains how to distinguish those scenarios, inspect revisions at each stage, handle a drifted working copy, configure `refresh-rate`, and set up webhooks for faster updates after commits. You will also learn when to refresh clients, when to refresh the Git repository, and how to avoid losing configuration when Config Server restarts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Truy vết một commit từ Git remote đến Config Server và Config Client.
-- Giải thích local clone, working copy và cache refresh-rate.
-- Phân biệt refresh-rate bằng 0, số dương và số âm.
-- Nhận biết Config Server đang phục vụ revision cũ khi Git remote gặp sự cố.
-- Kiểm tra application, profile, label và branch được yêu cầu.
-- Xử lý local working copy bị dirty bằng force-pull một cách an toàn.
-- Phát hiện branch đã bị xóa nhưng vẫn tồn tại trong local clone.
-- Dùng webhook /monitor để rút ngắn thời gian chờ refresh-rate.
-- Phân biệt thông báo refresh với thao tác fetch Git.
-- Đối soát revision ở mọi Config Server replica và client.
+- Trace a commit from the Git remote to Config Server and Config Client.
+- Explain local clones, working copies, and the `refresh-rate` cache.
+- Distinguish between a `refresh-rate` of `0`, a positive value, and a negative value.
+- Recognize when Config Server is serving an old revision during a Git remote outage.
+- Check the requested application, profile, label, and branch.
+- Safely handle a dirty local working copy using `force-pull`.
+- Detect deleted branches that still linger in the local clone.
+- Use the `/monitor` webhook to shorten `refresh-rate` wait times.
+- Distinguish refresh notifications from Git fetch operations.
+- Reconcile revisions across all Config Server replicas and clients.
 
-## 1. Đường đi từ commit đến giá trị ứng dụng
+## 1. Path From Commit to Application Value
 
-Một thay đổi cấu hình cần đi qua nhiều bước trước khi xuất hiện trong ứng dụng:
+A configuration change goes through several steps before appearing in the application:
 
-1. Developer hoặc pipeline commit và push thay đổi lên Git remote.
-2. Config Server nhận request lấy cấu hình cho application, profile và label.
-3. Git backend kiểm tra local working copy và quyết định có fetch remote hay không.
-4. Config Server đọc các file phù hợp, tạo Environment và trả về client.
-5. Config Client nạp lại property sources.
-6. Các bean cần refresh được rebind hoặc tạo lại theo cơ chế Spring Cloud.
+1. A developer or pipeline commits and pushes the change to the Git remote.
+2. Config Server receives a configuration request for an application, profile, and label.
+3. The Git backend checks the local working copy and decides whether to fetch from the remote.
+4. Config Server reads the matching files, builds an Environment, and returns it to the client.
+5. Config Client reloads property sources.
+6. Refreshable beans are rebound or recreated according to Spring Cloud's mechanism.
 
 ~~~mermaid
 sequenceDiagram
@@ -41,40 +41,40 @@ sequenceDiagram
 
     Dev->>Git: Commit + push revision R2
     Client->>Server: GET /order-service/prod/main
-    Server->>Local: Kiểm tra refresh-rate và working copy
-    alt Đến thời điểm fetch
+    Server->>Local: Check refresh-rate and working copy
+    alt Time to fetch
         Local->>Git: Fetch remote
         Git-->>Local: Revision R2
-        Local->>Local: Checkout / cập nhật branch
-    else Chưa đến thời điểm fetch
-        Note over Local,Git: Tiếp tục dùng revision R1
+        Local->>Local: Checkout / update branch
+    else Not yet time to fetch
+        Note over Local,Git: Continue using revision R1
     end
     Local-->>Server: Property files + revision
     Server-->>Client: Environment
     Client->>Bean: Refresh / rebind
 ~~~
 
-Điểm dễ nhầm là refresh ở client và fetch ở server là hai thao tác riêng:
+A common point of confusion is that client refresh and server fetch are two separate operations:
 
-- `POST /actuator/refresh` yêu cầu Config Client lấy lại cấu hình từ Config Server và làm mới các thành phần được hỗ trợ.
-- `POST /actuator/busrefresh` gửi yêu cầu refresh đến các client qua Spring Cloud Bus.
-- Git fetch là thao tác của Config Server với Git remote, theo chính sách refresh của repository.
-- Webhook `/monitor` có thể làm hết hiệu lực thời gian chờ refresh-rate của repository phù hợp, rồi thông báo ứng dụng cần refresh.
+- `POST /actuator/refresh` tells Config Client to re-fetch configuration from Config Server and refresh supported components.
+- `POST /actuator/busrefresh` sends a refresh request to clients over Spring Cloud Bus.
+- Git fetch is an operation between Config Server and the Git remote, governed by the repository's refresh policy.
+- The `/monitor` webhook can expire the `refresh-rate` window for the matching repository, then notify applications to refresh.
 
-Nếu Config Server vẫn đang giữ revision R1, client refresh thành công vẫn có thể nhận R1. Vì vậy, hãy xác minh revision tại server trước khi điều tra bean ở client.
+If Config Server is still holding revision R1, a successful client refresh will still receive R1. Therefore, verify the revision at the server before investigating beans on the client.
 
-## 2. Config Server dùng local working copy
+## 2. Config Server Uses a Local Working Copy
 
-Với Git backend, Config Server clone repository từ remote về filesystem và đọc cấu hình từ bản sao cục bộ. Local working copy là cache do mỗi Config Server quản lý; nó giúp server không phải đọc file trực tiếp qua Git protocol trong mọi thao tác.
+With a Git backend, Config Server clones the repository from the remote to the filesystem and reads configuration from that local copy. The local working copy is a cache managed by each Config Server instance; it prevents the server from reading files directly over the Git protocol on every operation.
 
-Ngoại lệ là Git URI dùng tiền tố `file:`. Với kiểu URI này, Config Server làm việc trực tiếp trên repository cục bộ và không tạo clone riêng. Khi triển khai nhiều Config Server replica, cần bảo đảm chúng truy cập đúng repository dùng chung trên filesystem; không áp dụng giả định về local clone riêng cho cấu hình `file:`.
+An exception is a Git URI with the `file:` prefix. With that URI scheme, Config Server operates directly on the local repository and does not create a separate clone. When deploying multiple Config Server replicas, ensure they access the intended shared repository on the filesystem; assumptions about per-instance local clones do not apply to `file:` configurations.
 
-Theo mặc định, Config Server clone repository khi có request cấu hình đầu tiên (lazy clone), thay vì clone ngay lúc startup. Điều này có hai hệ quả:
+By default, Config Server clones the repository on the first configuration request (lazy clone), rather than cloning at startup. This has two consequences:
 
-- Config Server có thể khởi động dù Git URI sai hoặc Git remote đang không truy cập được. Lỗi chỉ lộ ra khi request đầu tiên cần repository.
-- Sau khi clone thành công, server có thể tiếp tục phục vụ dữ liệu từ local working copy nếu Git remote tạm thời mất kết nối.
+- Config Server can start up even if the Git URI is wrong or the Git remote is unreachable. The error only surfaces when the first request needs the repository.
+- After a successful clone, the server can keep serving data from the local working copy if the Git remote temporarily loses connectivity.
 
-Có thể bật clone-on-start:
+You can enable `clone-on-start`:
 
 ~~~yaml
 spring:
@@ -86,21 +86,21 @@ spring:
           clone-on-start: true
 ~~~
 
-Với nhiều repository được chọn bằng pattern, có thể đặt clone-on-start riêng cho repository cần kiểm tra sớm. Khi bật, Config Server clone repository trong lúc khởi động và fail-fast nếu nguồn cấu hình không hợp lệ hoặc không truy cập được.
+When multiple repositories are selected by patterns, you can set `clone-on-start` individually on repositories that require early verification. When enabled, Config Server clones the repository during startup and fails fast if the configuration source is invalid or unreachable.
 
-Clone-on-start giúp phát hiện lỗi sớm; nó không tự bảo đảm mọi lần fetch sau đó đều thành công hoặc mọi replica đều cùng revision.
+`clone-on-start` catches errors early; it does not automatically guarantee that every subsequent fetch will succeed or that all replicas hold the same revision.
 
-## 3. Hiểu đúng refresh-rate
+## 3. Understand `refresh-rate` Properly
 
-Thuộc tính `spring.cloud.config.server.git.refresh-rate` có đơn vị giây và điều khiển tần suất Config Server fetch cập nhật từ Git remote.
+`spring.cloud.config.server.git.refresh-rate` is specified in seconds and controls how often Config Server fetches updates from the Git remote.
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `0` (mặc định) | Fetch cập nhật từ Git mỗi khi có request cấu hình phù hợp |
-| Số dương, ví dụ `60` | Chỉ fetch khi đã qua khoảng thời gian tối thiểu kể từ lần refresh gần nhất |
-| Số âm | Không refresh repository từ remote |
+| `0` (default) | Fetches updates from Git on every matching configuration request |
+| Positive number, e.g. `60` | Fetches only if the minimum interval since the last refresh has elapsed |
+| Negative number | Does not refresh the repository from the remote |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -112,60 +112,60 @@ spring:
           refresh-rate: 60
 ~~~
 
-Với giá trị 60, nếu Config Server vừa fetch repository thì các request tiếp theo trong khoảng 60 giây có thể tiếp tục đọc local working copy hiện tại. Khi khoảng thời gian đã qua, một request cấu hình tiếp theo có thể kích hoạt lần fetch mới.
+With a value of `60`, if Config Server just fetched the repository, subsequent requests within 60 seconds can continue reading the current local working copy. Once the interval has passed, a subsequent configuration request can trigger a new fetch.
 
-Refresh-rate dương giúp giảm số lần truy cập Git khi nhiều client cùng khởi động hoặc liên tục yêu cầu cấu hình. Đổi lại, commit mới có thể chưa xuất hiện trong local working copy cho đến lần fetch kế tiếp.
+A positive `refresh-rate` reduces Git access frequency when many clients start up together or poll configuration repeatedly. In exchange, new commits may not appear in the local working copy until the next fetch.
 
-Giá trị âm tắt việc refresh từ remote. Webhook có thể gửi thông báo refresh cho client, nhưng không thể làm cho repository fetch khi refresh-rate âm vẫn đang vô hiệu hóa fetch. Nếu muốn webhook rút ngắn khoảng chờ, dùng refresh-rate bằng 0 hoặc một giá trị dương phù hợp.
+A negative value disables refreshing from the remote. Webhooks can still send refresh notifications to clients, but cannot force the repository to fetch while a negative `refresh-rate` keeps fetching disabled. If you want webhooks to shorten the wait window, use `refresh-rate` `0` or an appropriate positive number.
 
-### Ví dụ với refresh-rate 60 giây
+### Example With a 60-Second `refresh-rate`
 
-Giả sử Config Server fetch commit R10 lúc 10:00:00, rồi Git remote nhận commit R11 lúc 10:00:15.
+Suppose Config Server fetches commit R10 at 10:00:00, and the Git remote receives commit R11 at 10:00:15.
 
-- Client gọi Config Server lúc 10:00:20: server có thể trả R10 vì chưa hết khoảng refresh-rate.
-- Client gọi lại lúc 10:00:45: server vẫn có thể trả R10.
-- Request đầu tiên sau khi hết khoảng thời gian có thể kích hoạt fetch và nhận R11.
-- Các client tiếp theo đọc local working copy đã cập nhật.
+- Client calls Config Server at 10:00:20: the server may return R10 because the `refresh-rate` window has not expired.
+- Client calls again at 10:00:45: the server may still return R10.
+- The first request after the interval expires can trigger a fetch and receive R11.
+- Subsequent clients read the updated local working copy.
 
-Đây là thời gian tối thiểu giữa các lần refresh theo request, không phải cam kết rằng một scheduler nền sẽ fetch đúng từng giây. Hãy quan sát thời điểm fetch thực tế và revision thay vì chỉ nhìn giá trị cấu hình.
+This is a minimum interval between request-driven refreshes, not a guarantee that a background scheduler fetches every exact second. Observe actual fetch timestamps and revisions rather than looking only at configuration values.
 
-## 4. Vì sao HTTP 200 vẫn có thể trả cấu hình cũ?
+## 4. Why HTTP 200 Can Still Return Stale Configuration
 
-Nếu Git remote mất kết nối sau khi Config Server đã clone repository thành công, server vẫn có thể phục vụ các file trong local working copy. Client nhận HTTP response hợp lệ, nhưng nội dung có thể thuộc revision cuối cùng fetch thành công.
+If the Git remote loses connectivity after Config Server has already cloned the repository successfully, the server can still serve files from its local working copy. Clients receive a valid HTTP response, yet the content may belong to the last successfully fetched revision.
 
-Với refresh-rate dương, các lần thử fetch khi remote không khả dụng có thể thất bại mà không làm request hiện tại thất bại. Local working copy giữ nguyên revision cũ. Khi Git remote phục hồi, lần fetch kế tiếp mới có thể cập nhật bản sao.
+With a positive `refresh-rate`, fetch attempts while the remote is unavailable may fail without failing the current request. The local working copy retains the old revision. Only when the Git remote recovers can the next fetch update the copy.
 
-Có hai tình huống cần phân biệt:
+Distinguish between these situations:
 
-| Trạng thái Config Server | Git remote | Kết quả có thể xảy ra |
+| Config Server State | Git Remote | Possible Outcome |
 |---|---|---|
-| Đã clone thành công | Tạm thời không truy cập được | Server tiếp tục trả dữ liệu từ local working copy |
-| Chưa có local clone | Không truy cập được | Request cấu hình lỗi vì server không thể clone repository |
-| Đã clone, refresh-rate dương | Remote có commit mới nhưng chưa đến lần fetch tiếp theo | Server trả revision cũ |
-| Đã clone, refresh-rate âm | Remote có commit mới | Server tiếp tục dùng bản sao cũ cho đến khi có biện pháp vận hành khác |
-| Đã clone, remote phục hồi | Request tiếp theo đến thời điểm fetch | Server có thể cập nhật local working copy |
+| Already cloned | Temporarily unreachable | Server continues serving data from the local working copy |
+| No local clone yet | Unreachable | Configuration requests fail because the server cannot clone the repository |
+| Cloned, positive `refresh-rate` | Remote has a new commit, next fetch not due yet | Server returns the old revision |
+| Cloned, negative `refresh-rate` | Remote has a new commit | Server continues using the old copy until another operational action is taken |
+| Cloned, remote recovers | Next request reaches fetch window | Server can update the local working copy |
 
-Nếu Config Server không có bản sao cục bộ và Git remote đang down, server trả lỗi. Trong trường hợp đó, Config Client thường giữ cấu hình hiện tại vì không nhận được Environment mới. Đừng xóa local clone hoặc restart đồng loạt Config Server khi Git remote đang lỗi nếu các ứng dụng cần tiếp tục lấy cấu hình.
+If Config Server has no local copy and the Git remote is down, the server returns an error. In that situation, Config Client usually keeps its existing configuration because it did not receive a new Environment. Do not delete local clones or restart all Config Server instances simultaneously while the Git remote is failing if applications still need to fetch configuration.
 
-## 5. Kiểm tra revision server đang phục vụ
+## 5. Check Which Revision the Server Is Serving
 
-Khi nghi ngờ cấu hình bị cũ, hãy kiểm tra endpoint Config Server trực tiếp, tránh chỉ quan sát giá trị ở ứng dụng.
+When stale configuration is suspected, inspect the Config Server endpoint directly instead of only observing values in the application.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl -sS http://localhost:8888/order-service/prod/main
 ~~~
 
-Response Environment có thể chứa:
+The Environment response may include:
 
-- `name`: application được yêu cầu.
-- `profiles`: profile được áp dụng.
-- `label`: label được yêu cầu.
-- `version`: revision của repository khi backend cung cấp.
-- `propertySources`: các nguồn property và giá trị được nạp.
+- `name`: requested application.
+- `profiles`: applied profiles.
+- `label`: requested label.
+- `version`: repository revision when provided by the backend.
+- `propertySources`: loaded property sources and values.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~json
 {
@@ -184,21 +184,21 @@ Ví dụ rút gọn:
 }
 ~~~
 
-So sánh `version` với commit SHA mà pipeline vừa push. Nếu server trả revision cũ, vấn đề nằm ở repository/label/fetch hoặc replica đang nhận request. Nếu server trả revision mới nhưng ứng dụng vẫn dùng giá trị cũ, tiếp tục kiểm tra client refresh và property precedence.
+Compare `version` with the commit SHA the pipeline just pushed. If the server returns an old revision, the problem lies in the repository/label/fetch or the replica handling the request. If the server returns the new revision while the application still uses the old value, proceed to inspect client refresh and property precedence.
 
-Không mở endpoint cấu hình ra công khai chỉ để debug. Response có thể chứa thông tin nhạy cảm; dùng xác thực, mạng quản trị và che secret khi lưu kết quả kiểm tra.
+Do not expose config endpoints publicly just for debugging. Responses may contain sensitive data; use authentication, management networks, and mask secrets when saving verification outputs.
 
-## 6. Kiểm tra application, profile và label
+## 6. Check Application, Profile, and Label
 
-Một cấu hình đúng commit vẫn có thể không xuất hiện nếu client yêu cầu sai context.
+Configuration in the right commit can still be absent if the client requests the wrong context.
 
-Config Server phân giải repository theo ba tham số:
+Config Server resolves the repository using three parameters:
 
-- `application`: thường lấy từ `spring.application.name` của client.
-- `profile`: lấy từ `spring.profiles.active`.
-- `label`: nhãn Git như branch, tag hoặc commit ID.
+- `application`: usually taken from the client's `spring.application.name`.
+- `profile`: taken from `spring.profiles.active`.
+- `label`: Git label such as branch, tag, or commit ID.
 
-Ví dụ client:
+Client example:
 
 ~~~yaml
 spring:
@@ -211,30 +211,30 @@ spring:
       label: main
 ~~~
 
-Hãy kiểm tra request thực tế có đúng là `order-service/prod/main` hay không. Một client vẫn đang chạy profile `staging` sẽ không tự đọc file `order-service-prod.yml`.
+Check that the actual request is `order-service/prod/main`. A client still running the `staging` profile will not read `order-service-prod.yml` automatically.
 
-Git backend mặc định dùng label `main`. Nếu không tìm thấy branch `main`, Config Server có thể thử branch `master`. Có thể tắt fallback này bằng `spring.cloud.config.server.git.try-master-branch=false` để tránh server âm thầm đọc một branch khác với mong đợi.
+The Git backend defaults to label `main`. If the `main` branch is not found, Config Server may try the `master` branch. You can disable this fallback with `spring.cloud.config.server.git.try-master-branch=false` to prevent the server from silently reading an unexpected branch.
 
-Nếu branch hoặc tag có dấu `/`, label trong URL cần mã hóa dấu slash bằng chuỗi `(_)`. Ví dụ branch `release/2026` được biểu diễn trong URL thành `release(_)2026`.
+If a branch or tag contains `/`, the label in the URL must encode the slash as `(_)`. For example, branch `release/2026` is represented in the URL as `release(_)2026`.
 
-Ngoài ra, kiểm tra:
+Also verify:
 
-- Branch/tag/commit có tồn tại trên remote hay không.
-- Client có đang ghim commit SHA hoặc tag cũ trong `spring.cloud.config.label` hay không.
-- Git backend có chọn repository khác qua `repos` và pattern application/profile hay không.
-- `search-paths` có trỏ tới thư mục chứa file cấu hình hay không.
-- File có tên phù hợp như `application.yml`, `order-service.yml`, `application-prod.yml` hoặc `order-service-prod.yml` hay không.
-- Profile nào đang có độ ưu tiên cao hơn khi có nhiều profile cùng hoạt động.
+- Whether the branch/tag/commit exists on the remote.
+- Whether the client is pinning an old commit SHA or tag in `spring.cloud.config.label`.
+- Whether the Git backend selects a different repository via `repos` and application/profile patterns.
+- Whether `search-paths` points to the directory containing the config files.
+- Whether files follow expected names such as `application.yml`, `order-service.yml`, `application-prod.yml`, or `order-service-prod.yml`.
+- Which profile has higher precedence when multiple profiles are active.
 
-Một request nhiều label có thể gặp lỗi ở một label và làm toàn request lỗi. Nếu dùng nhiều label để fallback, hãy kiểm tra hành vi `continue-on-multiple-label-failure` theo phiên bản và backend đang chạy.
+A multi-label request can fail on one label and fail the entire request. If using multiple labels for fallback, verify `continue-on-multiple-label-failure` behavior for the version and backend in use.
 
-## 7. Branch đã xóa nhưng local clone vẫn còn
+## 7. Branch Deleted on Remote but Still Present in Local Clone
 
-Config Server có thể giữ branch đã checkout trong local clone. Khi branch bị xóa trên Git remote, local branch đó có thể vẫn tồn tại và tiếp tục được yêu cầu bằng label cũ.
+Config Server may retain checked-out branches in its local clone. When a branch is deleted on the Git remote, that local branch may still exist and continue to be served if requested by the old label.
 
-Mặc định `deleteUntrackedBranches` là `false`. Vì vậy, branch đã bị xóa trên remote có thể còn trong local repository cho đến khi server restart hoặc khi cơ chế dọn branch được bật.
+By default, `deleteUntrackedBranches` is `false`. Consequently, a branch deleted on the remote can remain in the local repository until the server restarts or branch cleanup is enabled.
 
-Nếu cần đồng bộ branch local với remote, có thể cấu hình:
+If you need local branches synchronized with the remote, you can configure:
 
 ~~~yaml
 spring:
@@ -246,15 +246,15 @@ spring:
           delete-untracked-branches: true
 ~~~
 
-Thuộc tính này khiến Config Server xóa các branch local không còn được theo dõi từ remote khi fetch. Hãy cân nhắc trước khi bật, đặc biệt nếu quy trình phát hành còn tham chiếu đến branch tạm hoặc branch đã xóa có chủ ý.
+This property tells Config Server to delete local branches no longer tracked by the remote during fetch. Think carefully before enabling it, especially if release workflows still reference temporary or intentionally deleted branches.
 
-Nếu client yêu cầu label đã bị xóa, hãy kiểm tra cả remote và local working copy. Không kết luận rằng Git remote còn branch chỉ vì Config Server vẫn trả dữ liệu cho label đó.
+If a client requests a deleted label, check both the remote and the local working copy. Do not conclude the branch still exists on the Git remote merely because Config Server still returns data for that label.
 
-## 8. Local working copy bị dirty hoặc lệch khỏi remote
+## 8. Local Working Copy Is Dirty or Drifted From Remote
 
-Config Server cần local working copy ở trạng thái có thể cập nhật từ remote. Nếu file trong clone bị sửa thủ công, process khác thay đổi thư mục hoặc thao tác Git trước đó để lại conflict, JGit có thể không pull được nội dung mới.
+Config Server requires the local working copy to be in a state that can be updated from the remote. If files inside the clone were edited manually, another process modified the directory, or a prior Git operation left conflicts, JGit may fail to pull new content.
 
-Thuộc tính `force-pull` có thể buộc Config Server lấy trạng thái remote và reset local working copy khi bản sao bị dirty:
+`force-pull` can force Config Server to pull the remote state and reset a dirty local working copy:
 
 ~~~yaml
 spring:
@@ -266,23 +266,23 @@ spring:
           force-pull: true
 ~~~
 
-`force-pull` có tác động phá hủy thay đổi cục bộ: Config Server bỏ các sửa đổi local và reset working copy để khớp remote khi fetch. Chỉ bật khi local clone được xem là cache có thể tái tạo và không có dữ liệu thủ công cần giữ.
+`force-pull` destructively discards local changes: Config Server throws away local modifications and resets the working copy to match the remote on fetch. Enable it only when the local clone is treated as a disposable cache with no manual data to preserve.
 
-Trước khi bật, hãy kiểm tra:
+Before enabling it, check:
 
-- Ai hoặc process nào đã sửa local clone.
-- Có file untracked hoặc modified nào trong working tree.
-- Có thao tác vận hành nào đang dùng cùng thư mục.
-- Local clone có được xem là cache tạm hay đang chứa dữ liệu cần bảo toàn.
-- Cấu hình `force-pull` ở repository cụ thể nào nếu dùng nhiều Git repositories.
+- Who or which process modified the local clone.
+- Whether any untracked or modified files exist in the working tree.
+- Whether any operational scripts are using the same directory.
+- Whether the local clone is treated as a temporary cache or holds data that must be preserved.
+- Which specific repository entry needs `force-pull` when multiple Git repositories are configured.
 
-Không dùng force-pull để che lỗi Git credential, lỗi network hoặc sai label. Thuộc tính này xử lý local copy bị dirty; nó không làm Git remote sẵn sàng hơn.
+Do not use `force-pull` to hide Git credential failures, network errors, or wrong labels. This property handles a dirty local copy; it does not make the Git remote any more available.
 
-## 9. Kiểm tra thư mục lưu local clone
+## 9. Inspect the Local Clone Storage Directory
 
-Git và SVN working copies được lưu trên filesystem. Mặc định, Config Server có thể đặt chúng trong system temporary directory với tiền tố `config-repo-`. Hệ điều hành hoặc cơ chế dọn dẹp temp có thể xóa thư mục này và khiến Config Server mất bản sao cục bộ.
+Git and SVN working copies are stored on the filesystem. By default, Config Server may place them in the system temporary directory with the prefix `config-repo-`. The OS or temp cleanup jobs may delete this directory, causing Config Server to lose its local copy.
 
-Có thể cấu hình một thư mục ổn định:
+You can configure a stable directory:
 
 ~~~yaml
 spring:
@@ -295,29 +295,29 @@ spring:
           clone-on-start: true
 ~~~
 
-Thư mục phải tồn tại hoặc có thể được tạo bởi process, và user chạy Config Server cần quyền đọc/ghi phù hợp. Không đặt basedir trong thư mục tạm có thể bị dọn tự động.
+The directory must exist or be creatable by the process, and the user running Config Server needs appropriate read/write permissions. Do not place `basedir` inside a temporary directory that may be purged automatically.
 
-Trong môi trường container:
+In container environments:
 
-- Xác định thư mục clone có tồn tại qua lần restart hay không.
-- Kiểm tra volume mount và quyền sở hữu filesystem.
-- Đảm bảo mỗi Config Server replica có working copy nhất quán với remote.
-- Không giả định replica A fetch thành công nghĩa là replica B đã fetch.
-- Theo dõi revision và thời điểm fetch theo từng instance.
-- Nếu dùng storage tạm của container, dự tính rằng restart có thể tạo local clone mới và cần truy cập Git remote.
+- Verify whether the clone directory persists across restarts.
+- Check volume mounts and filesystem ownership.
+- Ensure every Config Server replica has a working copy consistent with the remote.
+- Do not assume replica A fetching successfully means replica B has fetched.
+- Track revisions and fetch timestamps per instance.
+- If using ephemeral container storage, account for the fact that restarts create a fresh local clone and require Git remote connectivity.
 
-Không để các Config Server replica ghi vào cùng một working directory mutable nếu chưa thiết kế cơ chế chia sẻ an toàn. Mỗi replica cần có bản sao mà nó có thể cập nhật độc lập hoặc dùng kiến trúc repository phù hợp với mô hình triển khai.
+Do not let multiple Config Server replicas write to the same mutable working directory unless a safe sharing design is in place. Each replica needs a copy it can update independently, or a repository architecture tailored to the deployment model.
 
-## 10. Dùng webhook để cập nhật sớm sau commit
+## 10. Use Webhooks to Update Promptly After Commits
 
-Spring Cloud Config Monitor có thể nhận webhook từ Git provider. Khi thêm dependency `spring-cloud-config-monitor` và bật Spring Cloud Bus ở Config Server, endpoint `/monitor` được kích hoạt.
+Spring Cloud Config Monitor can receive webhooks from Git providers. When you add the `spring-cloud-config-monitor` dependency and enable Spring Cloud Bus on Config Server, the `/monitor` endpoint is activated.
 
-Webhook có thể làm hai việc:
+The webhook can do two things:
 
-1. Xác định ứng dụng có thể bị ảnh hưởng bởi các file đã thay đổi.
-2. Nếu payload nhận diện được Git repository đã cấu hình, làm hết hiệu lực thời gian refresh-rate của repository đó để lần request cấu hình tiếp theo fetch commit mới.
+1. Identify applications potentially affected by the changed files.
+2. If the payload matches a configured Git repository, expire that repository's `refresh-rate` window so the next configuration request fetches the new commit.
 
-Sau đó Config Server phát `RefreshRemoteApplicationEvent` đến client phù hợp. Event không mang toàn bộ file cấu hình; client sẽ gọi Config Server để lấy Environment mới.
+Config Server then publishes a `RefreshRemoteApplicationEvent` to the appropriate clients. The event does not carry the full config files; clients call Config Server to retrieve the new Environment.
 
 ~~~mermaid
 sequenceDiagram
@@ -327,43 +327,43 @@ sequenceDiagram
     participant Bus as Spring Cloud Bus
     participant Client as Config Client
 
-    Git->>Monitor: Webhook sau push
-    Monitor->>Repo: Nhận diện repository URL
+    Git->>Monitor: Webhook after push
+    Monitor->>Repo: Identify repository URL
     Monitor->>Repo: Expire refresh-rate window
     Monitor->>Bus: Publish refresh event
     Bus-->>Client: RefreshRemoteApplicationEvent
-    Client->>Monitor: GET cấu hình từ Config Server
-    Monitor->>Repo: Fetch nếu refresh window đã hết hiệu lực
-    Repo-->>Monitor: Revision mới
-    Monitor-->>Client: Environment mới
-    Client->>Client: Rebind / refresh bean
+    Client->>Monitor: GET configuration from Config Server
+    Monitor->>Repo: Fetch since refresh window expired
+    Repo-->>Monitor: New revision
+    Monitor-->>Client: New Environment
+    Client->>Client: Rebind / refresh beans
 ~~~
 
-Để event được truyền qua Bus, Spring Cloud Bus cần được kích hoạt ở cả Config Server và ứng dụng client. Nếu Bus không có, Config Monitor có thể dùng HTTP notifier khi có `DiscoveryClient` phù hợp trên classpath; notifier sẽ gọi refresh endpoint của từng instance.
+For events to be delivered over the Bus, Spring Cloud Bus must be enabled on both Config Server and client applications. Without Bus, Config Monitor can use an HTTP notifier when a suitable `DiscoveryClient` is on the classpath; the notifier calls each instance's refresh endpoint.
 
-### Webhook phải nhận diện đúng repository
+### Webhook Must Match the Exact Repository
 
-Với webhook payload có repository URL khớp repository đã cấu hình, Config Server có thể expire refresh-rate của repository đó. Việc so khớp dựa trên host và repository path; protocol, credentials, SSH username và port được bỏ qua trong quá trình so sánh.
+When a webhook payload contains a repository URL matching a configured repository, Config Server can expire that repository's `refresh-rate`. Matching is based on host and repository path; protocol, credentials, SSH username, and port are ignored during comparison.
 
-Nếu webhook không có repository URL phù hợp, Config Server vẫn có thể gửi thông báo refresh cho ứng dụng nhưng không expire refresh interval. Điều này có nghĩa client có thể nhận event, gọi Config Server và vẫn nhận bản sao cũ nếu refresh-rate chưa hết hạn.
+If the webhook lacks a matching repository URL, Config Server can still send refresh notifications to applications without expiring the refresh interval. That means clients may receive the event, call Config Server, and still get the old copy if `refresh-rate` has not expired.
 
-Một `POST /monitor` thủ công với form body `path=order-service` có thể gửi thông báo cho ứng dụng phù hợp, nhưng không có repository URL để expire refresh-rate. Đừng nhầm thao tác broadcast event với thao tác buộc Git fetch.
+A manual `POST /monitor` with form body `path=order-service` can notify matching applications, but it has no repository URL to expire `refresh-rate`. Do not confuse broadcasting a refresh event with forcing a Git fetch.
 
-### Bảo vệ webhook
+### Securing the Webhook
 
-Config Server hỗ trợ xác minh webhook secret theo provider. Nếu không cấu hình secret cho provider, request webhook từ provider đó bị từ chối. Hãy cấu hình secret đúng cơ chế chữ ký của GitHub, GitLab, Bitbucket, Gitea, Gogs hoặc Gitee.
+Config Server supports webhook secret verification per provider. If no secret is configured for a provider, webhook requests from that provider are rejected. Configure the secret matching the signature mechanism of GitHub, GitLab, Bitbucket, Gitea, Gogs, or Gitee.
 
-Không tắt webhook validation chỉ để khắc phục HTTP 403. Kiểm tra header chữ ký, secret, raw request body và thời gian hệ thống theo cơ chế provider. Endpoint `/monitor` có thể kích hoạt refresh diện rộng nên phải được bảo vệ.
+Do not disable webhook validation just to fix HTTP 403. Check the signature header, secret, raw request body, and system clock according to your provider's mechanism. Because `/monitor` can trigger wide-ranging refreshes, it must be secured.
 
-## 11. Path notification, ignored paths và giới hạn số file
+## 11. Path Notifications, `ignored-paths`, and File Limits
 
-Config Monitor mặc định xác định ứng dụng bị ảnh hưởng dựa trên đường dẫn file trong webhook:
+By default, Config Monitor identifies affected applications from file paths in the webhook:
 
-- File `order-service.properties` nhắm đến ứng dụng `order-service`.
-- File `application.properties` có thể ảnh hưởng tất cả ứng dụng.
-- Có thể tùy biến logic phân tích đường dẫn bằng `PropertyPathNotificationExtractor`.
+- File `order-service.properties` targets the `order-service` application.
+- File `application.properties` can affect all applications.
+- Path parsing logic can be customized with `PropertyPathNotificationExtractor`.
 
-Nếu repository chứa tài liệu, script hoặc file không liên quan đến cấu hình, có thể bỏ qua bằng regex:
+If the repository contains documentation, scripts, or files unrelated to configuration, ignore them with regex patterns:
 
 ~~~yaml
 spring:
@@ -376,9 +376,9 @@ spring:
             - "scripts/.*"
 ~~~
 
-Mỗi regex được áp dụng với toàn bộ đường dẫn file trong webhook. Những path bị bỏ qua không được dùng để xác định ứng dụng cần refresh.
+Each regex is matched against the full file path in the webhook. Ignored paths are not used to identify applications needing a refresh.
 
-Mặc định, Config Server xử lý tối đa 20 path từ một notification. Có thể tăng bằng:
+By default, Config Server processes at most 20 paths from a single notification. You can increase this limit:
 
 ~~~yaml
 spring:
@@ -389,26 +389,26 @@ spring:
           max-paths: 50
 ~~~
 
-Nếu một push thay đổi nhiều hơn giới hạn, các path còn lại không được xử lý và warning được ghi log. Khi nhiều file cấu hình được cập nhật cùng lúc, hãy kiểm tra log monitor và cân nhắc `max-paths` phù hợp.
+If a push modifies more files than the limit, remaining paths are not processed and a warning is logged. When many config files are updated at once, inspect monitor logs and consider an appropriate `max-paths`.
 
-## 12. Phân biệt các endpoint refresh
+## 12. Distinguish Refresh Endpoints
 
-| Endpoint | Nơi gọi | Tác dụng |
+| Endpoint | Where it is called | Effect |
 |---|---|---|
-| `POST /actuator/refresh` | Một Config Client | Tải lại cấu hình từ Config Server và refresh các thành phần được hỗ trợ |
-| `POST /actuator/busrefresh` | Một ứng dụng có Spring Cloud Bus | Phát sự kiện refresh đến các client trong Bus |
-| `POST /monitor` | Config Server | Nhận thông báo thay đổi từ Git provider hoặc path notification |
-| `GET /{application}/{profile}/{label}` | Config Server | Trả Environment cho application/profile/label; Git fetch phụ thuộc repository state và refresh-rate |
+| `POST /actuator/refresh` | A Config Client | Reloads configuration from Config Server and refreshes supported components |
+| `POST /actuator/busrefresh` | An application with Spring Cloud Bus | Broadcasts a refresh event to clients on the Bus |
+| `POST /monitor` | Config Server | Receives change notifications from a Git provider or path notification |
+| `GET /{application}/{profile}/{label}` | Config Server | Returns Environment for application/profile/label; Git fetch depends on repository state and `refresh-rate` |
 
-Ví dụ refresh một client:
+Example refreshing one client:
 
 ~~~bash
 curl -X POST http://order-service:8080/actuator/refresh
 ~~~
 
-Lệnh này làm client gọi lại Config Server. Nếu Config Server trả local working copy cũ, client vẫn có thể nhận cấu hình cũ.
+This command makes the client call Config Server again. If Config Server returns a stale local working copy, the client will still receive old configuration.
 
-Ví dụ gửi path notification:
+Example sending a path notification:
 
 ~~~bash
 curl -X POST http://config-server:8888/monitor \
@@ -416,80 +416,80 @@ curl -X POST http://config-server:8888/monitor \
   --data-urlencode "path=order-service"
 ~~~
 
-Path notification có thể thông báo cho `order-service` refresh nhưng không expire refresh-rate của Git repository vì request không mang repository URL. Để lấy commit mới ngay khi refresh-rate dương chưa hết hạn, ưu tiên webhook provider có payload repository URL được nhận diện chính xác hoặc thiết kế một cơ chế vận hành riêng để cập nhật repository cache.
+Path notifications can tell `order-service` to refresh, but do not expire the Git repository's `refresh-rate` because the request carries no repository URL. To fetch new commits immediately while a positive `refresh-rate` has not expired, prefer a provider webhook with a properly recognized repository URL or design a dedicated operational mechanism to refresh the repository cache.
 
-## 13. Nhiều Config Server replica có thể lệch revision
+## 13. Multiple Config Server Replicas Can Drift in Revision
 
-Mỗi Config Server replica có thể giữ local clone riêng. Khi một replica fetch thành công còn replica khác bị lỗi network hoặc chưa đến thời điểm refresh-rate, load balancer có thể đưa client tới một server đang phục vụ revision cũ.
+Each Config Server replica may maintain its own local clone. When one replica fetches successfully while another hits a network error or has not reached its `refresh-rate` window, the load balancer may route clients to a server serving an older revision.
 
-Ví dụ:
+Example:
 
-| Config Server | Local revision | Fetch gần nhất | Kết quả |
+| Config Server | Local revision | Last fetch | Status |
 |---|---|---|---|
-| config-0 | `a81d201` | 10:05:12 | Đã cập nhật |
-| config-1 | `9bc120a` | 09:58:41 | Đang cũ |
-| config-2 | `a81d201` | 10:05:10 | Đã cập nhật |
+| config-0 | `a81d201` | 10:05:12 | Up to date |
+| config-1 | `9bc120a` | 09:58:41 | Stale |
+| config-2 | `a81d201` | 10:05:10 | Up to date |
 
-Trong tình huống này, gọi endpoint nhiều lần có thể cho kết quả khác nhau tùy replica nhận request. Khi chẩn đoán, hãy gọi từng replica trực tiếp hoặc ghi nhận instance ID trong response/log để biết server nào trả dữ liệu.
+In this scenario, calling the endpoint multiple times may return different results depending on which replica handles each request. During investigation, call each replica directly or log instance IDs in responses/logs to identify which server served the data.
 
-Đối với mỗi replica, cần theo dõi:
+For each replica, track:
 
-- Revision hiện tại của local working copy.
-- Thời điểm fetch thành công gần nhất.
-- Lỗi fetch gần nhất.
-- `refresh-rate` đang áp dụng.
-- Git remote và label thực tế.
-- Tình trạng basedir và filesystem.
-- Webhook có tới đúng Config Server instance hoặc được xử lý bởi cơ chế dùng chung hay không.
+- Current revision of the local working copy.
+- Timestamp of the most recent successful fetch.
+- Most recent fetch error.
+- Effective `refresh-rate`.
+- Actual Git remote and label.
+- Status of `basedir` and filesystem.
+- Whether webhooks reach the right Config Server instance or are handled through a shared mechanism.
 
-Nếu dùng nhiều repository theo application pattern, kiểm tra request được route tới đúng repository definition. Một replica có thể đang chạy cấu hình server khác hoặc pattern khác với các replica còn lại.
+If using multiple repositories by application pattern, verify the request routes to the intended repository definition. One replica might be running different server configuration or patterns from the rest.
 
-## 14. Quy trình chẩn đoán từng bước
+## 14. Step-by-Step Diagnostic Procedure
 
-Khi ứng dụng chưa nhận cấu hình mới, đi theo thứ tự dưới đây.
+When an application has not picked up new configuration, follow this order.
 
-### Bước 1: Xác nhận commit trên Git remote
+### Step 1: Confirm the Commit on the Git Remote
 
-Kiểm tra branch, tag hoặc commit mà pipeline đã push. Xác minh file thực sự nằm trong repository, đúng thư mục, đúng tên và đúng profile.
+Check the branch, tag, or commit pushed by the pipeline. Verify the file actually exists in the repository, in the right directory, with the right name and profile.
 
-Không chỉ nhìn trạng thái pipeline thành công. Đối chiếu commit SHA và file diff.
+Do not look only at pipeline green status. Compare the commit SHA and file diff.
 
-### Bước 2: Xác nhận Config Client yêu cầu đúng context
+### Step 2: Confirm Config Client Requests the Right Context
 
-Kiểm tra:
+Check:
 
 - `spring.application.name`.
 - `spring.profiles.active`.
 - `spring.cloud.config.label`.
 - Config Server URI.
-- Branch/tag/commit mà label đại diện.
+- Branch/tag/commit represented by the label.
 
-Gọi trực tiếp Config Server bằng application/profile/label đang dùng.
+Call Config Server directly using the exact application/profile/label in use.
 
-### Bước 3: So revision trong response Config Server
+### Step 3: Compare Revision in Config Server Response
 
-Đọc trường `version` nếu backend trả về. So sánh với commit SHA mong muốn.
+Read the `version` field if the backend returns it. Compare it against the expected commit SHA.
 
-- Nếu version cũ: điều tra local clone, refresh-rate, remote fetch hoặc label.
-- Nếu version mới: điều tra client refresh và property binding.
+- If `version` is old: investigate local clone, `refresh-rate`, remote fetch, or label.
+- If `version` is new: investigate client refresh and property binding.
 
-### Bước 4: Kiểm tra refresh-rate
+### Step 4: Check `refresh-rate`
 
-Đọc cấu hình server thực tế, không chỉ file YAML dự định deploy. Xác định refresh-rate bằng 0, số dương hay số âm. Nếu là số dương, tính thời gian từ lần refresh gần nhất và kiểm tra có request nào đến sau khi khoảng thời gian hết chưa.
+Inspect the actual running server configuration, not just the YAML file intended for deployment. Determine whether `refresh-rate` is `0`, positive, or negative. If positive, calculate time elapsed since the last refresh and verify whether any request arrived after the interval expired.
 
-### Bước 5: Kiểm tra Git remote access
+### Step 5: Check Git Remote Access
 
-Từ môi trường Config Server, xác minh DNS, TLS, credential, SSH host key, firewall và quyền đọc repository. Kiểm tra log JGit/Config Server quanh thời điểm request.
+From the Config Server runtime environment, verify DNS, TLS, credentials, SSH host keys, firewalls, and repository read permissions. Inspect JGit/Config Server logs around the request timestamp.
 
-Nếu remote down nhưng local clone còn, server có thể trả dữ liệu cũ. Nếu không có local clone, request có thể lỗi.
+If the remote is down while a local clone remains, the server may serve stale data. If no local clone exists, requests may error out.
 
-### Bước 6: Kiểm tra local working copy
+### Step 6: Inspect the Local Working Copy
 
-Xác minh basedir có tồn tại, process có quyền ghi, filesystem không đầy và working tree có sạch không. Kiểm tra branch local, remote tracking refs và HEAD commit.
+Verify `basedir` exists, the process has write access, the filesystem is not full, and the working tree is clean. Check local branches, remote tracking refs, and the HEAD commit.
 
-Nếu working copy dirty, xác định nguyên nhân trước khi dùng force-pull. Nếu branch đã bị xóa remote nhưng còn local, kiểm tra `deleteUntrackedBranches`.
+If the working copy is dirty, identify why before using `force-pull`. If a branch was deleted remotely yet still exists locally, check `deleteUntrackedBranches`.
 
-Trên máy hoặc container đang chạy Config Server, có thể dùng các lệnh chỉ đọc sau khi đã xác định đúng thư mục working copy:
+On the machine or container running Config Server, you can run these read-only commands once you identify the exact working copy directory:
 
 ~~~bash
 git -C "<working-copy>" rev-parse HEAD
@@ -499,45 +499,45 @@ git -C "<working-copy>" remote -v
 git ls-remote "<remote-url>" refs/heads/main
 ~~~
 
-So sánh commit local từ `rev-parse HEAD` với commit remote từ `ls-remote`. `status --short` giúp phát hiện file modified, untracked hoặc conflict có thể ngăn pull. Dùng đúng danh tính Git mà Config Server sử dụng khi kiểm tra remote; không chèn token vào URL hoặc lưu credential trong shell history. Đường dẫn `<working-copy>` phụ thuộc `basedir` và cách Config Server tạo clone, vì vậy hãy xác định từ cấu hình/runtime thực tế.
+Compare the local commit from `rev-parse HEAD` with the remote commit from `ls-remote`. `status --short` helps reveal modified, untracked, or conflicted files that could block pulls. Use the exact Git identity Config Server uses when querying the remote; never embed tokens in URLs or leave credentials in shell history. The `<working-copy>` path depends on `basedir` and how Config Server creates clones, so determine it from actual runtime configuration.
 
-### Bước 7: Kiểm tra webhook hoặc refresh event
+### Step 7: Check Webhooks or Refresh Events
 
-Nếu dùng `/monitor`, kiểm tra:
+If using `/monitor`, check:
 
-- Dependency `spring-cloud-config-monitor` có trên Config Server.
-- Bus đã bật ở Config Server và client, hoặc HTTP notifier có DiscoveryClient.
-- Webhook URL đúng.
-- Secret/signature hợp lệ.
-- Payload có repository URL khớp remote đã cấu hình.
-- Path không bị `ignored-paths` loại bỏ.
-- Số path không vượt `max-paths`.
-- Log có cho thấy event được gửi và client nhận hay không.
+- `spring-cloud-config-monitor` dependency is present on Config Server.
+- Bus is enabled on both Config Server and clients, or HTTP notifier has a `DiscoveryClient`.
+- Webhook URL is right.
+- Secret/signature is valid.
+- Payload includes a repository URL matching the configured remote.
+- Paths are not excluded by `ignored-paths`.
+- Path count does not exceed `max-paths`.
+- Logs confirm events are published and received by clients.
 
-### Bước 8: Xác nhận client đã áp dụng
+### Step 8: Confirm Client Applied the Update
 
-Nếu Config Server trả revision mới, gọi refresh client và kiểm tra response. Xác minh property source mới đã vào Environment, bean cần refresh có cơ chế rebind/refresh phù hợp và không có property source local ưu tiên cao hơn ghi đè giá trị.
+If Config Server returns the new revision, call client refresh and inspect the response. Verify the new property source entered the Environment, refreshable beans use an appropriate rebind/refresh mechanism, and no higher-precedence local property source overrides the value.
 
-## 15. Bảng triệu chứng và nguyên nhân
+## 15. Symptom and Cause Table
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Git remote có commit mới nhưng Config Server trả version cũ | Refresh-rate dương chưa hết khoảng hoặc refresh-rate âm | Kiểm tra refresh-rate và thời điểm fetch |
-| Webhook gửi event nhưng client vẫn nhận config cũ | Webhook không khớp repository URL nên không expire refresh-rate | Kiểm tra payload URL và log monitor |
-| POST /monitor trả thành công nhưng không thấy Git fetch | Path notification chỉ broadcast, không expire refresh-rate | Dùng provider webhook có repository URL |
-| Config Server trả 200 dù Git remote down | Local working copy vẫn tồn tại | So version với commit mong muốn |
-| Request cấu hình lỗi sau khi Config Server restart | Lazy clone cần Git remote nhưng remote không khả dụng | Kiểm tra clone-on-start, basedir và Git connectivity |
-| Một số request mới, một số request cũ | Các replica có local clone ở revision khác nhau | Gọi từng replica và so HEAD |
-| Branch đã xóa vẫn trả cấu hình | Local branch cũ còn trong clone | Kiểm tra deleteUntrackedBranches |
-| Branch main không có nhưng server trả dữ liệu master | Cơ chế fallback branch mặc định | Kiểm tra default-label và try-master-branch |
-| Label có slash không tìm thấy | URL chưa mã hóa slash theo quy tắc (_) | Kiểm tra request label |
-| Fetch không cập nhật working copy | Local working tree dirty hoặc conflict | Kiểm tra Git status và force-pull |
-| Config Server trả version mới nhưng app vẫn cũ | Client chưa refresh hoặc bean không hỗ trợ refresh | Kiểm tra /actuator/refresh, property source và bean scope |
-| Config Monitor không nhận webhook | Sai URL, signature, secret hoặc firewall | Kiểm tra HTTP status, header và monitor logs |
+| Git remote has new commit but Config Server returns old `version` | Positive `refresh-rate` window has not elapsed or `refresh-rate` is negative | Check `refresh-rate` and fetch timestamps |
+| Webhook sends event yet client still receives old config | Webhook does not match repository URL so `refresh-rate` is not expired | Check payload URL and monitor logs |
+| `POST /monitor` succeeds yet no Git fetch occurs | Path notification only broadcasts; it does not expire `refresh-rate` | Use provider webhook with repository URL |
+| Config Server returns 200 even though Git remote is down | Local working copy still exists | Compare `version` against expected commit |
+| Config requests fail after Config Server restart | Lazy clone needs Git remote but remote is unavailable | Check `clone-on-start`, `basedir`, and Git connectivity |
+| Some requests return new config, others return old config | Replicas hold local clones at different revisions | Call each replica directly and compare HEAD |
+| Deleted branch still returns configuration | Old local branch remains in clone | Check `deleteUntrackedBranches` |
+| No `main` branch exists yet server returns `master` data | Default branch fallback behavior | Check `default-label` and `try-master-branch` |
+| Label containing slash is not found | URL did not encode slash with `(_)` rule | Check request label |
+| Fetch fails to update working copy | Dirty local working tree or conflicts | Check Git status and `force-pull` |
+| Config Server returns new version yet app stays old | Client did not refresh or bean does not support refresh | Check `/actuator/refresh`, property sources, and bean scope |
+| Config Monitor does not receive webhooks | Wrong URL, signature, secret, or firewall | Check HTTP status, headers, and monitor logs |
 
-## 16. Cấu hình tham khảo cho production
+## 16. Production Reference Configuration
 
-Ví dụ sau đặt một refresh window 30 giây, clone repository lúc startup và dùng basedir ổn định:
+The following example sets a 30-second refresh window, clones the repository at startup, and uses a stable `basedir`:
 
 ~~~yaml
 spring:
@@ -555,79 +555,79 @@ spring:
           timeout: 5
 ~~~
 
-Các lựa chọn cần cân nhắc:
+Options to weigh:
 
-- `refresh-rate: 30`: giảm số lần fetch nhưng tạo độ trễ cập nhật tối đa theo chu kỳ nếu không có webhook hợp lệ.
-- `clone-on-start: true`: phát hiện lỗi repository ngay lúc startup.
-- `basedir`: tránh phụ thuộc system temp directory.
-- `default-label`: xác định branch mặc định rõ ràng.
-- `try-master-branch: false`: tránh fallback ngoài ý muốn.
-- `delete-untracked-branches: true`: dọn branch đã xóa khỏi remote khi fetch.
-- `timeout`: giới hạn thời gian chờ thiết lập kết nối Git.
+- `refresh-rate: 30`: reduces fetch frequency while introducing up to one interval of update delay without a valid webhook.
+- `clone-on-start: true`: detects repository errors immediately at startup.
+- `basedir`: avoids depending on the system temporary directory.
+- `default-label`: defines the default branch explicitly.
+- `try-master-branch: false`: avoids unintended fallback.
+- `delete-untracked-branches: true`: prunes branches deleted from the remote during fetch.
+- `timeout`: caps wait time when establishing Git connections.
 
-Không thêm `force-pull: true` theo mặc định nếu chưa xác nhận local working copy chỉ là cache có thể tái tạo. Nếu bật, thay đổi cục bộ sẽ bị bỏ khi fetch.
+Do not add `force-pull: true` by default unless you have confirmed the local working copy is purely a disposable cache. When enabled, local changes are discarded on fetch.
 
-Với webhook, cấu hình `spring-cloud-config-monitor`, Bus ở cả server/client và webhook secret theo provider. Hãy kiểm tra payload thực tế có repository URL để refresh window được expire.
+For webhooks, configure `spring-cloud-config-monitor`, Bus on both server and clients, and per-provider webhook secrets. Verify actual payloads include the repository URL so the refresh window expires.
 
-## 17. Thực hành mô phỏng lỗi stale configuration
+## 17. Practice Simulating Stale Configuration Issues
 
-Tạo môi trường staging với một Git repository, một Config Server và một Config Client.
+Set up a staging environment with one Git repository, one Config Server, and one Config Client.
 
-1. Tạo branch `main`, thêm `order-service-prod.yml` với `feature.limit: 100`, rồi push.
-2. Khởi động Config Server với `clone-on-start: true`, `refresh-rate: 60` và basedir ổn định.
-3. Gọi `/order-service/prod/main`; ghi nhận `version` và `feature.limit`.
-4. Thay giá trị thành 200, commit và push lên Git remote.
-5. Gọi Config Server ngay sau commit. Quan sát local working copy và xác định response còn R1 hay đã lên R2.
-6. Gọi lại sau khi refresh-rate hết khoảng; xác minh revision được cập nhật.
-7. Thử `POST /actuator/refresh` trên client trước khi server fetch được commit mới; xác minh client vẫn nhận giá trị cũ.
-8. Cấu hình webhook Git provider, bật monitor và Bus ở cả server/client. Push R3 rồi kiểm tra webhook có expire refresh-rate và client nhận refresh event.
-9. Gửi path-only notification tới `/monitor`; quan sát event có thể được phát nhưng refresh window của repository không bị expire.
-10. Ngắt Git remote sau khi local clone đã tồn tại; xác minh server tiếp tục trả revision cuối cùng.
-11. Restart Config Server khi remote vẫn down; quan sát hành vi lazy clone và request lỗi.
-12. Tạo một thay đổi thủ công trong local working copy test; thử fetch khi dirty, sau đó kiểm tra tác động của `force-pull`.
-13. Xóa một branch trên remote nhưng vẫn yêu cầu label đó; kiểm tra local branch còn tồn tại và thử `delete-untracked-branches`.
-14. Chạy hai Config Server replica; tạo tình huống một replica fetch được và replica còn lại không fetch được. So sánh revision từng replica.
+1. Create branch `main`, add `order-service-prod.yml` with `feature.limit: 100`, and push.
+2. Start Config Server with `clone-on-start: true`, `refresh-rate: 60`, and a stable `basedir`.
+3. Call `/order-service/prod/main`; record `version` and `feature.limit`.
+4. Change the value to `200`, commit, and push to the Git remote.
+5. Call Config Server immediately after committing. Inspect the local working copy and verify whether the response is still R1 or already R2.
+6. Call again after the `refresh-rate` interval expires; verify the revision updates.
+7. Try `POST /actuator/refresh` on the client before the server fetches the new commit; verify the client still receives the old value.
+8. Configure a Git provider webhook, enable monitor and Bus on both server and client. Push R3 and verify the webhook expires `refresh-rate` and the client receives the refresh event.
+9. Send a path-only notification to `/monitor`; observe that an event may be published without expiring the repository's refresh window.
+10. Disconnect the Git remote after the local clone exists; verify the server continues returning the last revision.
+11. Restart Config Server while the remote is still down; observe lazy clone behavior and request failures.
+12. Introduce a manual change in the test local working copy; try fetching while dirty, then observe the effect of `force-pull`.
+13. Delete a branch on the remote while still requesting that label; verify the local branch persists and test `delete-untracked-branches`.
+14. Run two Config Server replicas; create a scenario where one replica fetches successfully and the other fails to fetch. Compare revisions per replica.
 
-Ghi lại commit SHA, local revision, Config Server instance, refresh-rate, thời điểm fetch, webhook status, event ID và client value. Chỉ đánh dấu thử nghiệm thành công khi biết rõ giá trị cũ hoặc mới đến từ chặng nào.
+Record commit SHAs, local revisions, Config Server instances, `refresh-rate`, fetch timestamps, webhook status, event IDs, and client values. Mark each experiment complete only when you know exactly which stage produced the old or new value.
 
-## 18. Checklist production
+## 18. Production Checklist
 
-- Xác nhận Git remote có commit mong muốn và branch/tag tồn tại.
-- Kiểm tra client đang yêu cầu đúng application, profile và label.
-- So sánh `version` trong response Config Server với commit SHA mong muốn.
-- Biết rõ refresh-rate là 0, số dương hay số âm.
-- Theo dõi local working copy của từng Config Server replica.
-- Dùng basedir ổn định, không phụ thuộc system temp directory.
-- Bật clone-on-start cho repository cần fail-fast.
-- Kiểm tra Git credential, TLS/SSH host verification và quyền đọc.
-- Dùng force-pull chỉ khi local clone là cache có thể tái tạo.
-- Cân nhắc delete-untracked-branches nếu branch remote bị xóa vẫn còn trong clone.
-- Kiểm tra default-label và fallback main/master.
-- Nếu dùng webhook, xác minh repository URL được nhận diện và refresh-rate window được expire.
-- Bảo vệ /monitor bằng webhook secret.
-- Kiểm tra ignored-paths, max-paths và Bus/HTTP notifier.
-- Phân biệt POST client refresh với Git fetch tại server.
-- Sau khi server trả revision mới, xác nhận client đã nạp và bean đã áp dụng.
-- Không xóa local clone hoặc restart toàn bộ server khi Git remote đang down nếu chưa có phương án phục hồi.
+- Confirm the Git remote has the expected commit and the branch/tag exists.
+- Verify the client requests the exact application, profile, and label.
+- Compare `version` in the Config Server response against the expected commit SHA.
+- Know explicitly whether `refresh-rate` is `0`, positive, or negative.
+- Monitor the local working copy of every Config Server replica.
+- Use a stable `basedir` instead of relying on the system temporary directory.
+- Enable `clone-on-start` for repositories requiring fail-fast behavior.
+- Verify Git credentials, TLS/SSH host verification, and read permissions.
+- Use `force-pull` only when the local clone is a disposable cache.
+- Consider `delete-untracked-branches` if deleted remote branches linger in clones.
+- Verify `default-label` and `main`/`master` fallback behavior.
+- If using webhooks, verify repository URLs are matched and `refresh-rate` windows expire.
+- Secure `/monitor` with webhook secrets.
+- Verify `ignored-paths`, `max-paths`, and Bus/HTTP notifiers.
+- Distinguish `POST` client refresh from server-side Git fetch.
+- After the server returns the new revision, confirm the client loaded it and beans applied it.
+- Do not delete local clones or restart all servers while the Git remote is down without a recovery plan.
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-1. Vì sao Config Server có thể trả HTTP 200 nhưng cấu hình vẫn thuộc commit cũ?
-2. refresh-rate bằng 0, số dương và số âm có hành vi khác nhau thế nào?
-3. Vì sao POST /actuator/refresh không bảo đảm Git remote đã được fetch?
-4. Khi Git remote down sau khi clone thành công, Config Server có thể tiếp tục phục vụ dữ liệu nào?
-5. Điều gì xảy ra khi Config Server restart trong lúc Git remote down và local clone không còn?
-6. force-pull xử lý trường hợp nào và có thể làm mất dữ liệu gì?
-7. Vì sao branch đã xóa trên remote vẫn có thể được yêu cầu bằng label cũ?
-8. delete-untracked-branches giúp xử lý tình huống nào?
-9. Webhook có repository URL khác path-only notification ở điểm nào liên quan đến refresh-rate?
-10. Vì sao các Config Server replica có thể trả các revision khác nhau?
-11. Làm thế nào xác định ứng dụng đang yêu cầu sai profile hoặc label?
-12. Khi Config Server trả revision mới nhưng client vẫn dùng giá trị cũ, cần kiểm tra những gì?
+1. Why can Config Server return HTTP 200 while the configuration still belongs to an older commit?
+2. How do `refresh-rate` values of `0`, positive, and negative behave differently?
+3. Why does `POST /actuator/refresh` not guarantee the Git remote has been fetched?
+4. When the Git remote goes down after a successful clone, what data can Config Server continue serving?
+5. What happens when Config Server restarts while the Git remote is down and the local clone is gone?
+6. Which scenario does `force-pull` address and what data can it discard?
+7. Why can a branch already deleted on the remote still be served when requested by its old label?
+8. Which situation does `delete-untracked-branches` help resolve?
+9. How does a webhook with a repository URL differ from a path-only notification with respect to `refresh-rate`?
+10. Why can different Config Server replicas return different revisions?
+11. How do you determine whether an application is requesting the wrong profile or label?
+12. When Config Server returns the new revision yet the client still uses the old value, what should you check?
 
-Hãy thực hiện bài lab staging và ghi lại kết quả cho từng tình huống. Đặc biệt, so sánh ba trạng thái: Git remote đã có commit mới, Config Server local working copy đã cập nhật, và Config Client đã áp dụng property mới. Khi ba mốc này được kiểm tra độc lập, bạn có thể xác định chính xác nơi cấu hình đang bị chậm và chọn biện pháp phục hồi phù hợp.
+Run through the staging lab and record the outcome for each scenario. In particular, compare three states: the Git remote having the new commit, Config Server's local working copy being updated, and Config Client applying the new property. When these three checkpoints are verified independently, you can pinpoint exactly where configuration updates are stalling and pick the right remediation.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
 - [Spring Cloud Config — Push Notifications and Spring Cloud Bus](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html)
@@ -636,4 +636,3 @@ Hãy thực hiện bài lab staging và ghi lại kết quả cho từng tình h
 - [Spring Cloud Config — Health Indicator](https://docs.spring.io/spring-cloud-config/reference/server/health-indicator.html)
 - [Spring Cloud Config — Client Refresh and Config Data](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Cloud Bus — Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html)
-

@@ -1,27 +1,27 @@
-# Giới hạn chi tiết sức khỏe công khai
+# Limiting Publicly Exposed Health Details
 
-Endpoint sức khỏe giúp Kubernetes và hệ thống giám sát biết ứng dụng có thể tiếp tục phục vụ hay không. Tuy nhiên, một phản hồi health quá chi tiết cũng có thể tiết lộ tên Pod, namespace, địa chỉ nội bộ, loại cơ sở dữ liệu, đường dẫn đĩa hoặc thông báo lỗi kết nối. Người gọi công khai thường chỉ cần một tín hiệu trạng thái, trong khi đội vận hành cần một kênh chẩn đoán được kiểm soát.
+Health endpoints tell Kubernetes and monitoring systems whether an application can keep serving. However, an overly detailed health response can also leak Pod names, namespaces, internal addresses, database types, disk paths, or connection error messages. Public callers typically only need a status signal, whereas operations teams need a controlled diagnostic channel.
 
-Bài học thuộc chương **Actuator và sức khỏe** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là giới hạn dữ liệu health đưa ra ngoài mà vẫn giữ đúng hành vi probe, mã HTTP và khả năng điều tra sự cố của ứng dụng Spring chạy trên Kubernetes.
+This lesson belongs to the **Actuator and Health** chapter of the **SPRING_CLOUD_KUBERNETES** module. Its goal is to limit externally exposed health data while preserving probe behavior, HTTP status codes, and troubleshooting capability for Spring applications running on Kubernetes.
 
-## 1. Xác định thông tin nào được phép công khai
+## 1. Determine Which Information May Be Made Public
 
-Trước khi viết cấu hình, cần định nghĩa người nhận và mục đích của từng đường health.
+Before writing configuration, define the audience and purpose of each health path.
 
-| Người gọi | Nhu cầu | Dữ liệu nên nhận |
+| Caller | Need | Data It Should Receive |
 | --- | --- | --- |
-| Bộ kiểm tra trạng thái công khai | Biết đường phục vụ được chọn có sẵn sàng không | Trạng thái và mã HTTP theo hợp đồng đã định nghĩa |
-| Kubelet | Thực hiện liveness/readiness/startup probe | Tín hiệu phù hợp với loại probe; không cần topology hoặc credential |
-| Công cụ giám sát được cấp quyền | Nhận biết thành phần gây suy giảm | Các thành phần được chọn và chi tiết đã giới hạn |
-| Người vận hành điều tra sự cố | Kết hợp health với log, metric và sự kiện | Thông tin chẩn đoán qua kênh có xác thực, phân quyền và phạm vi mạng phù hợp |
+| Public status checker | Know whether the chosen serving path is ready | Status and HTTP code per the defined contract |
+| Kubelet | Execute liveness/readiness/startup probes | Signal matching the probe type; no topology or credentials needed |
+| Authorized monitoring tool | Identify the degraded component | Selected components and bounded details |
+| Operator investigating an incident | Correlate health with logs, metrics, and events | Diagnostics over an authenticated, authorized, and network-scoped channel |
 
-Không có yêu cầu mặc định rằng toàn bộ `/actuator/**` phải được mở ra Internet để kubelet đọc health. Kubelet có thể gọi Pod trực tiếp, còn đường public và đường vận hành có thể được định tuyến riêng.
+There is no default requirement to open all of `/actuator/**` to the Internet so kubelet can read health. Kubelet can reach Pods directly, while public paths and operational paths can be routed separately.
 
-Trong bài, “công khai” nghĩa là người gọi không có quyền chẩn đoán vẫn truy cập được. Một endpoint nằm trong cluster nhưng mọi Pod đều có thể gọi cũng cần được xét theo mức độ tin cậy thực tế, không chỉ theo tên Service.
+In this lesson, "public" means reachable by callers without diagnostic privileges. An endpoint inside the cluster that every Pod can reach also needs evaluation based on actual trust boundaries, not just its Service name.
 
-### Ba lớp thông tin trong phản hồi
+### Three Layers of Information in a Response
 
-Xét cấu trúc minh họa sau; tên trường trong từng `details` phụ thuộc indicator thực tế:
+Consider the following illustrative structure; field names inside each `details` map depend on the actual indicator:
 
 ```json
 {
@@ -39,43 +39,43 @@ Xét cấu trúc minh họa sau; tên trường trong từng `details` phụ thu
       "status": "DOWN",
       "details": {
         "endpoint": "https://partner.internal.example",
-        "error": "Thông báo lỗi kết nối nội bộ"
+        "error": "Internal connection error message"
       }
     }
   }
 }
 ```
 
-Có ba quyết định khác nhau:
+There are three distinct decisions:
 
-1. Cho phép công khai `status` tổng hợp hay không.
-2. Cho phép liệt kê `components` và trạng thái của từng thành phần hay không.
-3. Cho phép xem `details` của mỗi thành phần hay không.
+1. Whether to expose the aggregated `status`.
+2. Whether to list `components` and each component's status.
+3. Whether to show `details` for each component.
 
-Chỉ xóa `error` vẫn có thể để lộ kiến trúc qua tên component. Chỉ ẩn body ở giao diện frontend không ngăn người dùng gọi trực tiếp endpoint. [Cấu trúc phản hồi health của Spring Boot](https://docs.spring.io/spring-boot/3.5/api/rest/actuator/health.html).
+Removing only `error` can still leak architecture through component names. Hiding the body only in a frontend UI does not stop users from calling the endpoint directly. [Spring Boot Health Response Structure](https://docs.spring.io/spring-boot/3.5/api/rest/actuator/health.html).
 
-## 2. Hiểu đúng các lớp cấu hình bảo vệ
+## 2. Understand the Protective Configuration Layers Properly
 
-Các ví dụ được đối chiếu với Spring Boot dòng 3.5 và Spring Cloud Kubernetes dòng 3.3. Khi áp dụng, dùng BOM và dependency tương thích của dự án; không suy rằng package Java hoặc mọi mặc định giữ nguyên giữa các major version.
+The examples align with Spring Boot 3.5 and Spring Cloud Kubernetes 3.3. When applying them, use your project's compatible BOM and dependencies; do not assume Java packages or all defaults remain unchanged across major versions.
 
-| Cấu hình/cơ chế | Điều nó kiểm soát | Điều không được suy ra |
+| Config / Mechanism | What It Controls | What Must Not Be Inferred |
 | --- | --- | --- |
-| `management.endpoints.web.exposure.include` | Endpoint nào được đưa ra HTTP | Không quyết định ai được đọc từng endpoint |
-| `management.endpoint.health.show-details` | Khi nào hiển thị chi tiết health | Không thay thế quy tắc truy cập HTTP |
-| `management.endpoint.health.show-components` | Khi nào hiển thị cây thành phần | Không thay đổi việc thành phần có được kiểm tra hay không |
-| `management.endpoint.health.roles` | Role nào được xem dữ liệu với chế độ `when-authorized` | Không tự bắt mọi request health phải đăng nhập |
-| Spring Security | Quyền truy cập theo request và danh tính | Không tự làm sạch dữ liệu mà custom indicator tạo ra |
-| Ingress, firewall, NetworkPolicy | Đường truy cập và nguồn mạng | Không tự thiết lập role trong Spring Security |
+| `management.endpoints.web.exposure.include` | Which endpoints are exposed over HTTP | Does not decide who may read each endpoint |
+| `management.endpoint.health.show-details` | When health details are displayed | Does not replace HTTP access rules |
+| `management.endpoint.health.show-components` | When the component tree is displayed | Does not alter whether components are checked |
+| `management.endpoint.health.roles` | Which roles may see data in `when-authorized` mode | Does not require login for all health requests by itself |
+| Spring Security | Request-level authorization by identity | Does not sanitize data produced by custom indicators |
+| Ingress, firewall, NetworkPolicy | Access path and network origin | Does not establish roles in Spring Security |
 
-Hai thuộc tính hiển thị có các lựa chọn `never`, `when-authorized`, `always`. Nếu không đặt `show-components`, Spring Boot dùng thiết lập `show-details` tương ứng. Đặt rõ cả hai giúp chính sách dễ kiểm tra khi có nhiều lớp cấu hình. [Thuộc tính health của Spring Boot](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html#appendix.application-properties.actuator).
+The two visibility properties accept `never`, `when-authorized`, and `always`. If `show-components` is unset, Spring Boot falls back to the corresponding `show-details` setting. Setting both explicitly makes policies easier to audit across configuration layers. [Spring Boot Health Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html#appendix.application-properties.actuator).
 
-Điểm dễ nhầm nhất của `when-authorized`: nếu không cấu hình `roles`, mọi người dùng đã xác thực đều được xem theo chính sách đó. Một tài khoản người dùng nghiệp vụ thông thường không nên mặc nhiên có quyền chẩn đoán hạ tầng. Cần chỉ định role phù hợp và cấu hình cơ chế xác thực tạo đúng authority. [Chính sách hiển thị thông tin health](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health).
+The easiest trap with `when-authorized`: if `roles` is omitted, any authenticated user can view data under that policy. An ordinary business user account should not implicitly have infrastructure diagnostic privileges. Specify appropriate roles and configure authentication to emit the matching authorities. [Health Information Visibility Policy](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health).
 
-Ngược lại, đặt `roles` không biến `show-details: always` thành chế độ có phân quyền. Muốn role quyết định việc hiển thị, cần dùng `when-authorized` cùng quy tắc HTTP phù hợp.
+Conversely, setting `roles` does not turn `show-details: always` into an authorized-only mode. To gate visibility by role, pair `when-authorized` with matching HTTP security rules.
 
-## 3. Cấu hình tối thiểu khi chỉ cần trạng thái
+## 3. Minimal Configuration When Only Status Is Needed
 
-Nếu không cần cung cấp chi tiết health qua HTTP cho bất kỳ người gọi nào, cấu hình khởi đầu có thể là:
+If no caller needs health details over HTTP, a minimal starting configuration can look like:
 
 ```yaml
 management:
@@ -89,9 +89,9 @@ management:
       show-components: never
 ```
 
-Đây là cấu hình về exposure và nội dung. Dự án vẫn cần quyết định endpoint health được cho phép đọc trong chuỗi bảo mật nào. Không bổ sung `include: "*"` chỉ để sửa một lỗi probe không truy cập được.
+This configures exposure and payload content. Your project still needs to decide which security chain permits reading health endpoints. Do not add `include: "*"` just to fix an unreachable probe error.
 
-Phản hồi ở một đường health không có metadata bổ sung có thể đơn giản như sau:
+A health path response with no extra metadata can be as simple as:
 
 ```json
 {
@@ -99,7 +99,7 @@ Phản hồi ở một đường health không có metadata bổ sung có thể 
 }
 ```
 
-Khi health thay đổi, trạng thái vẫn phải phản ánh đúng kết quả:
+When health changes, status must still reflect the real result:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -108,15 +108,15 @@ Content-Type: application/json
 {"status":"DOWN"}
 ```
 
-Việc ẩn chi tiết không làm indicator ngừng chạy, không loại nó khỏi phép tổng hợp và không biến một kết quả `DOWN` thành `UP`. Theo ánh xạ mặc định, `DOWN` và `OUT_OF_SERVICE` trả HTTP 503. Không đổi tất cả kết quả thành 200 để làm endpoint trông ít thông tin hơn, vì probe và giám sát có thể hiểu sai. [Ánh xạ health status sang HTTP](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health.writing-custom-health-indicators).
+Hiding details does not stop indicators from running, does not exclude them from aggregation, and does not turn `DOWN` into `UP`. Under default mappings, `DOWN` and `OUT_OF_SERVICE` return HTTP 503. Do not remap all results to 200 to make the endpoint look less informative, as probes and monitors can misinterpret it. [Mapping Health Status to HTTP](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health.writing-custom-health-indicators).
 
-Cũng không cam kết root `/actuator/health` luôn chỉ có một trường `status`: khi có health group, response có thể có metadata như tên group. Nếu hợp đồng public yêu cầu một tập trường hẹp và ổn định, chọn đường group cụ thể, giới hạn route và kiểm tra body thực tế. `show-components` và `show-details` không phải bộ lọc tùy ý cho mọi trường metadata.
+Nor is the root `/actuator/health` guaranteed to contain only a single `status` field: when health groups exist, the response may include metadata such as group names. If a public contract requires a narrow, stable field set, pick a dedicated group path, restrict routes, and verify the actual response body. `show-components` and `show-details` are not arbitrary filters over every metadata field.
 
-## 4. Tách health công khai và nhóm chẩn đoán
+## 4. Separating Public Health and Diagnostic Groups
 
-Khi đội vận hành cần chi tiết, có thể chia nhóm thay vì bật `always` trên toàn bộ health endpoint. Ví dụ dưới đây thay thế cấu hình tối thiểu ở mục 3 bằng một cấu hình hoàn chỉnh hơn.
+When operators need details, split into groups instead of enabling `always` across the entire health endpoint. The example below replaces the minimal configuration in section 3 with a fuller setup.
 
-Giả định ứng dụng Servlet có Actuator, Spring Security, cổng chính `8080`, base path mặc định `/actuator`, không có context path và không tách management port. Các contributor `ping`, `diskSpace` mặc định chưa bị tắt; `readinessState` được cung cấp khi bật probes.
+Assume a Servlet application with Actuator, Spring Security, main port `8080`, default base path `/actuator`, no context path, and no separate management port. Default `ping` and `diskSpace` contributors are not disabled; `readinessState` is provided when probes are enabled.
 
 ```yaml
 server:
@@ -147,45 +147,45 @@ management:
           roles: HEALTH_DETAILS
 ```
 
-Ý nghĩa của từng đường:
+Purpose of each path:
 
-| Đường | Nội dung dự kiến | Hợp đồng sử dụng |
+| Path | Expected Content | Usage Contract |
 | --- | --- | --- |
-| `/actuator/health/public` | Trạng thái nhóm `public`, không có cây component/chi tiết | Kiểm tra public theo readiness state đã chọn |
-| `/actuator/health/liveness` | Nhóm liveness, kế thừa chính sách ẩn chi tiết | Kubelet liveness probe |
-| `/actuator/health/readiness` | Nhóm readiness, kế thừa chính sách ẩn chi tiết | Kubelet readiness probe |
-| `/actuator/health/internal` | Thành phần được chọn và chi tiết khi đủ quyền | Chẩn đoán nội bộ |
-| `/actuator/health` | Health tổng hợp của hệ thống | Không mở public trong ví dụ bảo mật ở mục 5 |
+| `/actuator/health/public` | Status of `public` group, no component tree or details | Public check based on selected readiness state |
+| `/actuator/health/liveness` | Liveness group, inherits hidden-details policy | Kubelet liveness probe |
+| `/actuator/health/readiness` | Readiness group, inherits hidden-details policy | Kubelet readiness probe |
+| `/actuator/health/internal` | Selected components and details when authorized | Internal diagnostics |
+| `/actuator/health` | Overall system health | Not exposed publicly in section 5's security example |
 
-Nhóm `public` trong ví dụ chỉ phản ánh `readinessState`, không khẳng định mọi dependency đều khỏe. Nếu cần kiểm tra thêm một dependency trước khi nhận lưu lượng, cần quyết định rõ nó thuộc nhóm phục vụ nào. Không thêm cơ sở dữ liệu vào liveness chỉ để người ngoài biết rằng nó đang lỗi.
+In this example, the `public` group reflects only `readinessState`; it does not assert every dependency is healthy. If another dependency must be checked before accepting traffic, explicitly decide which serving group it belongs in. Do not add the database to liveness just so external callers can see it is failing.
 
-Group mặc định kế thừa cấu hình health và có thể ghi đè chính sách hiển thị/role. Spring Boot còn kiểm tra contributor được tham chiếu có tồn tại khi khởi động. Nếu `diskSpace` đã bị tắt, sửa danh sách theo contributor thực có; không tắt kiểm tra membership để che lỗi tên hoặc dependency. [Health groups](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health.groups).
+Groups inherit default health settings and can override visibility/role policies. Spring Boot also validates at startup that referenced contributors exist. If `diskSpace` is disabled, update the list to match real contributors; do not disable membership validation to mask typos or missing dependencies. [Health groups](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health.groups).
 
-Tắt discovery page chỉ làm giảm khả năng liệt kê các liên kết Actuator, không chặn URL mà người gọi đã biết. Nhóm có tên `internal` cũng chưa được bảo vệ cho đến khi có quy tắc truy cập tương ứng.
+Disabling the discovery page only reduces listing Actuator links; it does not block URLs callers already know. Nor is a group named `internal` protected until matching access rules are enforced.
 
-### Đưa thông tin Kubernetes vào đúng nhóm
+### Placing Kubernetes Info in the Right Group
 
-Pod Health Indicator của Spring Cloud Kubernetes có thể đưa ra tên/IP Pod, namespace, ServiceAccount, tên/IP node và thông tin ứng dụng đang ở trong hay ngoài Kubernetes. Đây là dữ liệu hữu ích khi điều tra, nhưng không cần cho response công khai. [Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
+Spring Cloud Kubernetes' Pod Health Indicator can expose Pod name/IP, namespace, ServiceAccount, node name/IP, and whether the app is inside or outside Kubernetes. This is useful during investigations, but unnecessary in public responses. [Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
 
-Nếu contributor `kubernetes` thực sự có trong ứng dụng và cần cho chẩn đoán, có thể đổi danh sách của nhóm `internal` thành:
+If the `kubernetes` contributor is truly present in the application and needed for diagnostics, you can update the `internal` group list to:
 
 ```yaml
 include: ping,diskSpace,kubernetes
 ```
 
-Dòng này là giá trị thay cho `management.endpoint.health.group.internal.include`, không phải một manifest độc lập. Giữ chính sách hiển thị và role của nhóm như cũ. Tránh dùng `include: "*"` theo thói quen nếu muốn mọi contributor mới phải được xét trước khi công bố cho nhóm vận hành.
+This line replaces `management.endpoint.health.group.internal.include`, not a standalone manifest. Keep the group's visibility and role policies intact. Avoid habitually using `include: "*"` if every new contributor should be reviewed before exposing it to operations.
 
-Nếu không cần contributor đó, có thể tắt riêng:
+If you do not need that contributor, disable it separately:
 
 ```properties
 management.health.kubernetes.enabled=false
 ```
 
-Tắt contributor khác với việc ẩn dữ liệu: nó loại một nguồn thông tin khỏi health và có thể ảnh hưởng phép tổng hợp/nhóm đang tham chiếu. Nó không phải công tắc tắt toàn bộ Spring Cloud Kubernetes hay bằng chứng DiscoveryClient/Watcher đã ngừng hoạt động.
+Disabling a contributor differs from hiding data: it removes an information source from health and can affect aggregation or groups referencing it. It is not a master switch to turn off all of Spring Cloud Kubernetes, nor proof that DiscoveryClient/Watcher stopped running.
 
-## 5. Áp dụng quyền HTTP một cách rõ ràng
+## 5. Enforcing HTTP Authorization Explicitly
 
-Cấu hình sau là ví dụ hoàn chỉnh cho quy tắc request trong một ứng dụng Servlet nhỏ. Nó dùng đúng các URL của mục 4: GET của nhóm public và probe được phép đọc; nhóm internal yêu cầu role; các đường Actuator khác bị từ chối; request nghiệp vụ còn lại cần xác thực.
+The following configuration is a complete example of request rules in a small Servlet application. It uses the exact URLs from section 4: GET on public and probe groups is allowed; internal requires a role; other Actuator paths are denied; remaining business requests require authentication.
 
 ```java
 package com.example.orders.security;
@@ -224,19 +224,19 @@ public class SecurityConfiguration {
 }
 ```
 
-Ví dụ giả định dự án đã có nguồn tài khoản hoặc authentication provider phù hợp. Nó không tạo người dùng, không lưu mật khẩu và không tự cấp role. HTTP Basic giúp minh họa trên máy local; khi truyền credential qua mạng, cần TLS và cơ chế truy cập được phê duyệt cho môi trường triển khai. Nếu dự án dùng OAuth2/JWT hoặc nhiều filter chain, tích hợp chính sách này vào cấu hình hiện có thay vì thêm một chain cạnh tranh không rõ thứ tự.
+The example assumes your project already has a suitable user store or authentication provider. It does not create users, store passwords, or grant roles automatically. HTTP Basic illustrates local testing; when sending credentials over a network, use TLS and an approved authentication mechanism for your deployment environment. If your project uses OAuth2/JWT or multiple filter chains, integrate this policy into the existing configuration instead of adding a competing chain with unclear ordering.
 
-Với quy ước role mặc định, `hasRole("HEALTH_DETAILS")` kiểm tra authority `ROLE_HEALTH_DETAILS`. Khai báo `roles: HEALTH_DETAILS` trong health group cũng phải được ánh xạ đúng theo security context của ứng dụng. Một scope tên gần giống hoặc một claim JWT chưa được chuyển thành authority không tự đáp ứng điều kiện đó. [Quy tắc phân quyền request của Spring Security 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/authorize-http-requests.html).
+Under default role conventions, `hasRole("HEALTH_DETAILS")` checks for the `ROLE_HEALTH_DETAILS` authority. Declaring `roles: HEALTH_DETAILS` in the health group must also map properly within the application's security context. A similarly named scope or an unmapped JWT claim will not satisfy that check automatically. [Spring Security 6.5 Request Authorization Rules](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/authorize-http-requests.html).
 
-Thứ tự rule có ý nghĩa: các đường cụ thể cần được xét trước rule từ chối Actuator. Không đặt `/actuator/health/**` thành `permitAll` trước rule internal, vì request internal có thể khớp rule rộng trước. Với cấu hình minh họa, GET trực tiếp tới `/actuator/health/kubernetes` cũng không được mở chỉ vì biết tên component.
+Rule ordering matters: specific paths must come before the Actuator catch-all denial. Do not place `/actuator/health/**` with `permitAll` before the internal rule, or internal requests will match the broader rule first. Under the illustrative config, a direct GET to `/actuator/health/kubernetes` is not opened merely because a caller knows the component name.
 
-Khi tự khai báo `SecurityFilterChain`, Spring Boot nhường việc thiết lập quyền HTTP cho cấu hình của bạn. Vì vậy cần giữ quy tắc cho cả endpoint quản trị và phần ứng dụng còn lại. Code trên chỉ minh họa Servlet; WebFlux cần `SecurityWebFilterChain` và API cấu hình tương ứng, không dùng nguyên lớp này. [Bảo mật Actuator](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.security).
+When declaring your own `SecurityFilterChain`, Spring Boot delegates HTTP security rules to your configuration. Thus, retain rules for both administrative endpoints and the rest of the application. The code above illustrates Servlet only; WebFlux requires `SecurityWebFilterChain` and its corresponding API rather than reusing this class verbatim. [Securing Actuator](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.security).
 
-Nhóm public dùng `never`, nên ngay cả người vận hành đã đăng nhập cũng không nhận chi tiết tại URL public. Người đó phải dùng đường internal. Đây là khác biệt quan trọng với cách dùng `when-authorized` trên cùng một endpoint công khai: cách sau có thể trả body khác nhau theo danh tính và đòi hỏi kiểm soát cache/proxy tương ứng.
+Because the `public` group uses `never`, even logged-in operators will not see details at the public URL. They must use the internal path. That is an important difference from using `when-authorized` on a single public endpoint: the latter can return different bodies per identity and requires careful cache/proxy controls.
 
-## 6. Giữ probe hoạt động mà không cung cấp chi tiết
+## 6. Keeping Probes Functional Without Exposing Details
 
-Kubelet không cần biết tên node, dung lượng đĩa hoặc thông báo exception để thực hiện HTTP probe. Trong cấu hình ví dụ, nó gọi các nhóm probe đã được phép truy cập bằng GET:
+Kubelet does not need node names, disk space, or exception messages to run HTTP probes. In the example configuration, it calls the probe groups permitted for GET:
 
 ```yaml
 livenessProbe:
@@ -253,21 +253,21 @@ readinessProbe:
   timeoutSeconds: 2
 ```
 
-Đây là phần đặt trong cấu hình container, không phải một Deployment độc lập. Các thời gian chỉ là giá trị minh họa; ứng dụng khởi động chậm cần ngân sách khởi động phù hợp, có thể qua startup probe.
+This belongs inside container configuration, not a standalone Deployment. Intervals are illustrative; slow-starting applications need an appropriate startup budget, such as via a startup probe.
 
-Probe phải nhận kết quả sức khỏe thật, không bị chuyển tới trang đăng nhập hoặc trả 401/403 do thiếu credential. Kubernetes đánh giá HTTP probe dựa trên kết quả HTTP; cung cấp nhiều trường JSON không làm phép kiểm tra đáng tin cậy hơn. [Cấu hình HTTP probe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Probes must receive real health outcomes, not a redirect to a login page or 401/403 from missing credentials. Kubernetes evaluates HTTP probes by HTTP status; returning extra JSON fields does not make checks more reliable. [Configuring HTTP Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Nếu tách management port hoặc đổi base path, cập nhật URL, cổng và matcher tương ứng. Khi đưa thêm `/livez`, `/readyz` ra cổng ứng dụng, chúng cũng là đường health cần áp dụng chính sách nội dung và quyền. Không chỉ kiểm tra URL mà Ingress đang quảng bá. [Cổng và base path quản trị](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html).
+If you separate the management port or change the base path, update URLs, ports, and security matchers accordingly. When exposing `/livez` and `/readyz` on the application port, they are also health paths subject to payload and access policies. Do not test only the URL advertised by Ingress. [Management Port and Base Path](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html).
 
-Về định tuyến, chỉ công bố route chính xác cần thiết, chẳng hạn `/actuator/health/public`. Các đường probe có thể chỉ cần kubelet truy cập; đường internal nên nằm sau kênh vận hành có giới hạn nguồn và xác thực. Tránh route public kiểu `/actuator` với prefix quá rộng nếu không có nhu cầu.
+In routing, expose only the exact route required, such as `/actuator/health/public`. Probe paths may only need kubelet access; internal paths should sit behind an operational channel with source restrictions and authentication. Avoid overly broad public prefixes like `/actuator` unless needed.
 
-Kubernetes RBAC quyết định quyền truy cập Kubernetes API, chẳng hạn quyền đọc ConfigMap/Secret. Nó không tự phân quyền HTTP `/actuator/health/internal`. Việc kubelet đang kiểm tra Pod hoặc người gọi sở hữu ServiceAccount không tự tạo role `HEALTH_DETAILS` trong Spring Security. [Phạm vi Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Kubernetes RBAC governs Kubernetes API access, such as reading ConfigMaps/Secrets. It does not authorize HTTP `/actuator/health/internal`. Kubelet probing a Pod or a caller possessing a ServiceAccount does not automatically grant `HEALTH_DETAILS` in Spring Security. [Kubernetes RBAC Scope](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 7. Giới hạn dữ liệu ngay tại nguồn tạo health
+## 7. Limit Data Right at the Health Source
 
-Chính sách hiển thị là một lớp bảo vệ, nhưng dữ liệu nhạy cảm vẫn không nên được đưa tùy tiện vào `Health.details`. Khi đổi profile, bổ sung nhóm hoặc cấp quyền mới, dữ liệu đó có thể được xuất ra ở nơi khác.
+Visibility policies are one layer of defense, yet sensitive data should still never be placed carelessly into `Health.details`. When profiles change, groups are added, or new roles are granted, that data can surface elsewhere.
 
-Ví dụ cần tránh khi `exception` hoặc URL có thể chứa dữ liệu nhạy cảm:
+Example to avoid when `exception` or URLs may carry sensitive data:
 
 ```java
 return Health.down(exception)
@@ -276,9 +276,9 @@ return Health.down(exception)
         .build();
 ```
 
-Không xem chuỗi exception là dữ liệu đã được làm sạch. Nó có thể mang hostname nội bộ, đường dẫn, tham số kết nối hoặc nội dung trả về từ hệ thống khác. Các đối tượng cấu hình cũng có thể chứa Secret, token hoặc thông tin tài khoản.
+Do not treat exception messages as sanitized data. They can contain internal hostnames, file paths, connection parameters, or payloads returned by external systems. Configuration objects can also contain Secrets, tokens, or account credentials.
 
-Một kết quả giới hạn hơn có thể là:
+A more bounded result might look like:
 
 ```java
 return Health.down()
@@ -286,50 +286,50 @@ return Health.down()
         .build();
 ```
 
-Mã lý do do ứng dụng kiểm soát giúp vận hành phân loại lỗi mà không công bố payload gốc. Chi tiết sâu hơn có thể được đối chiếu qua log đã có chính sách che dữ liệu và quyền truy cập phù hợp; không chuyển nguyên thông tin bí mật từ health sang log rồi coi là đã giải quyết.
+Application-controlled reason codes help operations categorize faults without leaking raw payloads. Deeper diagnostics can be cross-referenced in logs configured with masking policies and restricted access; do not simply move raw secrets from health into logs and consider the problem solved.
 
-Các nguyên tắc khi viết custom indicator:
+Principles when writing custom indicators:
 
-- Chỉ đưa ra các trường cần thiết cho quyết định vận hành đã xác định.
-- Không thêm mật khẩu, token, private key, nội dung Secret hoặc toàn bộ map ConfigMap.
-- Không mặc định mọi URL là an toàn; user info và query string có thể chứa credential.
-- Giữ danh sách reason hữu hạn, tránh đưa thông báo lỗi nguyên văn thành tên trạng thái hoặc nhãn metric.
-- Không để một lần kiểm tra công khai kích hoạt thao tác chậm, ghi dữ liệu hoặc tải lớn không cần thiết.
+- Include only fields needed for the defined operational decision.
+- Never include passwords, tokens, private keys, Secret contents, or full ConfigMap maps.
+- Do not assume all URLs are safe; userinfo and query strings can hold credentials.
+- Keep reason codes bounded; avoid turning verbatim error messages into state names or metric labels.
+- Never let a public check trigger slow operations, writes, or unnecessary heavy load.
 
-Đặt `show-details: never` cũng không tự làm sạch controller tùy chỉnh, handler lỗi hoặc gateway response. Nếu tự viết `/health` rồi serialize một đối tượng lấy từ Actuator bằng code nội bộ, phải kiểm tra riêng chính sách của đường đó; không suy rằng cơ chế hiển thị HTTP chuẩn sẽ tự được áp dụng.
+Setting `show-details: never` also does not sanitize custom controllers, error handlers, or gateway responses. If you build a custom `/health` controller that serializes Actuator objects yourself, verify that endpoint's policy separately; do not assume standard HTTP visibility rules apply automatically.
 
-## 8. Kiểm tra mọi đường có thể làm lộ thông tin
+## 8. Check Every Path That Could Leak Information
 
-Để giới hạn health công khai, cần kiểm tra cả các đường lân cận:
+To restrict public health exposure, inspect adjacent surfaces too:
 
-| Bề mặt | Ví dụ cần xem lại |
+| Surface | Examples to Review |
 | --- | --- |
-| Root và health group | `/actuator/health`, `/actuator/health/public`, `/actuator/health/internal` |
-| Component và component lồng nhau | `/actuator/health/kubernetes`, các đường con của nhóm internal |
-| Đường health bổ sung | `/livez`, `/readyz`, alias do proxy hoặc ứng dụng tự tạo |
-| Các endpoint khác | `/actuator/info`, `env`, `configprops`, `metrics`, `prometheus` nếu được expose |
-| Đường truy cập mạng khác | Ingress, DNS Service, Pod IP, management port, port-forward |
-| Dữ liệu được sao chép | Log, trang trạng thái, dashboard, cache/proxy response |
+| Root and health groups | `/actuator/health`, `/actuator/health/public`, `/actuator/health/internal` |
+| Components and nested components | `/actuator/health/kubernetes`, subpaths of the internal group |
+| Additional health paths | `/livez`, `/readyz`, custom proxy or app aliases |
+| Other endpoints | `/actuator/info`, `env`, `configprops`, `metrics`, `prometheus` if exposed |
+| Other network paths | Ingress, Service DNS, Pod IP, management port, port-forward |
+| Copied data | Logs, status pages, dashboards, cached/proxied responses |
 
-Spring Cloud Kubernetes còn có `InfoContributor` có thể thêm thông tin Pod vào endpoint `info`. Ẩn chi tiết `health` không tự ẩn thông tin đã được công bố tại `info`. Có thể không expose endpoint này hoặc tắt contributor riêng khi không cần:
+Spring Cloud Kubernetes also includes an `InfoContributor` that can append Pod information to the `info` endpoint. Hiding `health` details does not automatically hide information published at `info`. You can omit exposing that endpoint or disable the contributor individually when unneeded:
 
 ```properties
 management.info.kubernetes.enabled=false
 ```
 
-[Info Contributor của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/info-contributor.html).
+[Spring Cloud Kubernetes Info Contributor](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/info-contributor.html).
 
-Tương tự, cơ chế che giá trị của `env`/`configprops` không phải bảo đảm chung rằng mọi custom health detail đã được che. Mỗi endpoint cần có chính sách exposure, quyền và dữ liệu phù hợp.
+Similarly, value sanitization on `env`/`configprops` is not a universal guarantee that custom health details are masked. Each endpoint requires appropriate exposure, authorization, and data policies.
 
-Nếu một URL có thể trả chi tiết theo danh tính, reverse proxy/CDN không được chia sẻ response có quyền cho người gọi không có quyền. Tránh cache dùng chung response chẩn đoán và kiểm tra header/chính sách cache thực tế. Đặt TTL không thay thế việc phân biệt quyền truy cập.
+If a URL can return identity-dependent details, reverse proxies/CDNs must never serve privileged responses to unprivileged callers. Avoid shared caches on diagnostic responses and check actual cache headers/policies. Setting a TTL does not substitute for access separation.
 
-Khi ConfigMap, profile hoặc biến môi trường ghi đè cấu hình, hãy kiểm tra giá trị hiệu lực và kết quả của từng replica. Sửa một file cấu hình hoặc nhìn một Pod trả đúng chưa chứng minh các Pod còn lại đã áp dụng. Cũng không mặc định mọi thuộc tính management sẽ tự đổi ngay khi Configuration Watcher phát refresh; cần dùng cơ chế cập nhật/restart phù hợp và xác minh kết quả.
+When ConfigMaps, profiles, or environment variables override configuration, verify effective values and output on every replica. Editing a config file or seeing one Pod respond right does not prove the rest applied it. Nor should you assume every management property updates automatically when Configuration Watcher sends a refresh; use the appropriate update/restart mechanism and verify results.
 
-## 9. Thực hành xác minh bằng ma trận quyền
+## 9. Practice Verification Using an Authorization Matrix
 
-Chuẩn bị một ứng dụng dùng cấu hình nhóm và bảo mật ở mục 4–5. Giả sử nguồn xác thực đã cung cấp hai người dùng thử nghiệm: `reader` không có role chẩn đoán và `ops` có `ROLE_HEALTH_DETAILS`. Không dùng mật khẩu mẫu cố định trong manifest hoặc câu lệnh.
+Prepare an application using the group and security configuration from sections 4–5. Suppose your authentication source defines two test users: `reader` without the diagnostic role and `ops` with `ROLE_HEALTH_DETAILS`. Do not hardcode sample passwords in manifests or shell commands.
 
-Trên máy local, có thể dùng `curl.exe` của Windows; với hệ thống khác dùng `curl` tương ứng:
+Locally, use `curl.exe` on Windows or `curl` on other systems:
 
 ```shell
 curl.exe -i http://localhost:8080/actuator/health/public
@@ -342,62 +342,62 @@ curl.exe -i --user ops http://localhost:8080/actuator/health/public
 curl.exe -i http://localhost:8080/actuator/health/kubernetes
 ```
 
-Khi chỉ cung cấp tên người dùng, `curl` yêu cầu nhập mật khẩu; không đặt credential thật trong lịch sử lệnh hoặc URL. Các lệnh dùng HTTP ở đây dành cho localhost; khi kiểm tra qua mạng dùng kênh bảo mật đã thiết kế.
+Providing only the username makes `curl` prompt for a password; avoid storing real credentials in command history or URLs. The HTTP commands here target localhost; when testing over a network, use the designed secure channel.
 
-| Phép kiểm tra với cấu hình minh họa | Kết quả cần xác minh |
+| Check Under Illustrative Config | Expected Outcome to Verify |
 | --- | --- |
-| Anonymous gọi group public | Được đọc trạng thái; không có `components` hoặc `details` |
-| `ops` gọi group public | Vẫn không có component/chi tiết, vì group public dùng `never` |
-| Anonymous gọi internal | Bị từ chối; với HTTP Basic minh họa thường là 401 |
-| `reader` có credential hợp lệ gọi internal | Bị từ chối do thiếu role, thường là 403 |
-| `ops` gọi internal | Được đọc các contributor đã chọn và chi tiết mà chúng thực sự cung cấp |
-| Anonymous gọi component trực tiếp | Không đọc được trạng thái/chi tiết của component đó |
-| Kubelet gọi liveness/readiness | Nhận kết quả health thật, không nhận trang đăng nhập |
-| Ứng dụng hoặc group đang không sẵn sàng | Mã trạng thái phải đúng với health và mapping; không mặc định luôn 200 |
+| Anonymous calls `public` group | Status readable; no `components` or `details` |
+| `ops` calls `public` group | Still no components/details, because `public` uses `never` |
+| Anonymous calls `internal` | Rejected; with illustrative HTTP Basic typically 401 |
+| `reader` with valid credentials calls `internal` | Rejected due to missing role, typically 403 |
+| `ops` calls `internal` | Can read selected contributors and whatever details they provide |
+| Anonymous calls component directly | Cannot read status or details of that component |
+| Kubelet calls liveness/readiness | Receives real health result, not a login page |
+| App or group is unready/down | HTTP status matches health and mapping; do not assume always 200 |
 
-Không chỉ tìm chuỗi `details` ở cấp JSON ngoài cùng; cây component có thể lồng nhau. Với response public, kiểm tra toàn bộ body, mã HTTP, redirect và header. Đừng kết luận đã ẩn dữ liệu chỉ vì endpoint trả 401 trong lúc bạn dùng sai credential: cần kiểm tra cả request hợp lệ có và không có role.
+Do not just search for the string `details` at the top JSON level; component trees can be nested. For public responses, inspect the entire body, HTTP code, redirects, and headers. Do not conclude data is hidden simply because the endpoint returned 401 when you used invalid credentials: test valid requests both with and without the role.
 
-Lặp lại phép kiểm tra qua đường public thực tế và đường quản trị được cấp quyền. Nếu dùng port-forward để kiểm tra một Pod, kết quả đó chứng minh hành vi tại Pod được chọn, không chứng minh route Ingress hoặc mọi replica đều giống nhau.
+Repeat checks over the actual public route and the authorized administrative path. Using port-forward to test a single Pod proves behavior on that Pod, not that Ingress routes or all replicas behave identically.
 
-## 10. Giữ giới hạn cả trong trạng thái lỗi
+## 10. Keep Limits Enforced During Error States Too
 
-Một response `UP` ngắn chưa đủ chứng minh chính sách an toàn. Cần thử tình huống có lỗi kiểm soát được trong môi trường thử nghiệm, vì indicator thường chỉ thêm `details.error` khi thất bại.
+A brief `UP` response is not enough to prove a policy is safe. Test controlled failure scenarios in a test environment, since indicators often add `details.error` only when failing.
 
-Ví dụ kế hoạch xác minh:
+Sample verification plan:
 
-1. Ghi nhận response public khi ứng dụng đã sẵn sàng.
-2. Tạo một tình huống lỗi an toàn ở contributor thuộc nhóm đang kiểm tra.
-3. Xác nhận trạng thái và HTTP mapping thay đổi đúng, nhưng body công khai không bổ sung hostname, stack trace, URL hoặc credential.
-4. Xác nhận người không có quyền vẫn không đọc được nhóm internal hay component path.
-5. Xác nhận người vận hành nhận đủ tín hiệu cần thiết qua kênh được cấp quyền.
-6. Phục hồi dependency và xác nhận endpoint trở lại đúng trạng thái.
+1. Record the public response while the application is ready.
+2. Induce a safe fault in a contributor belonging to the group under test.
+3. Verify that status and HTTP mapping update properly, while the public body adds no hostnames, stack traces, URLs, or credentials.
+4. Verify unauthorized callers still cannot read the internal group or component paths.
+5. Verify operators receive sufficient signals over the authorized channel.
+6. Recover the dependency and confirm endpoints return to the expected state.
 
-Không làm hỏng dependency production chỉ để kiểm tra định dạng health. Có thể dùng indicator thử nghiệm hoặc môi trường biệt lập. Nếu contributor lỗi không thuộc nhóm `public`, việc public vẫn `UP` có thể đúng với hợp đồng nhóm; phải giải thích rõ điều đó, không sửa body để giả lập kết quả mong muốn.
+Do not break production dependencies just to test health formatting. Use a test indicator or an isolated environment. If the failing contributor does not belong to the `public` group, `public` remaining `UP` can match the group contract; document that clearly rather than altering bodies to fake expected output.
 
-Các lỗi cấu hình thường gặp:
+Common configuration mistakes:
 
-| Dấu hiệu | Nguyên nhân cần xem xét | Điều chỉnh phù hợp |
+| Symptom | Cause to Inspect | Appropriate Fix |
 | --- | --- | --- |
-| Không thấy details nhưng vẫn thấy tên database/cache | `show-components` còn cho phép | Đặt chính sách component rõ ràng và kiểm tra group override |
-| Tài khoản nghiệp vụ xem được chẩn đoán | `when-authorized` không có role cụ thể hoặc rule quá rộng | Xác định role và ánh xạ authority, hạn chế đường internal |
-| Public group lộ chi tiết sau đổi profile | Giá trị group bị ghi đè | Kiểm tra cấu hình hiệu lực và mọi replica |
-| Probe trả 401/403 | Rule HTTP chặn đường probe | Cho phép đúng GET của nhóm probe, giữ nội dung tối thiểu |
-| Root health ít dữ liệu nhưng `info` vẫn lộ Pod | Endpoint khác có contributor riêng | Xem lại exposure và contributor của từng endpoint |
-| Health public bị thay bằng trang HTML | Gateway rewrite, redirect hoặc handler lỗi | Kiểm tra đường thực tế tới ứng dụng và chuỗi bảo mật |
-| Đã chặn Ingress nhưng Pod khác vẫn xem được chi tiết | Listener/Service còn truy cập được, thiếu quyền HTTP | Áp dụng phân quyền tại ứng dụng và giới hạn nguồn mạng cần thiết |
-| Internal có role đúng nhưng vẫn chỉ thấy trạng thái | Chính sách group vẫn `never` hoặc authority không được nhận diện như dự kiến | Kiểm tra đồng thời quyền request và điều kiện hiển thị |
+| Details hidden yet database/cache names still shown | `show-components` still permitted | Set explicit component policy and check group overrides |
+| Business account can view diagnostics | `when-authorized` lacks specific `roles` or rules are too broad | Specify roles, map authorities, and restrict internal path |
+| `public` group leaks details after profile switch | Group settings overridden | Check effective config across every replica |
+| Probe returns 401/403 | HTTP rule blocks probe paths | Permit GET on probe groups while keeping payload minimal |
+| Root health is sparse yet `info` still leaks Pod info | Another endpoint has its own contributor | Audit exposure and contributors per endpoint |
+| Public health replaced by HTML page | Gateway rewrite, redirect, or error handler | Inspect actual path to app and security chain |
+| Ingress blocked yet other Pods still read details | Listener/Service still reachable without HTTP auth | Enforce app-level authorization and restrict network sources |
+| `internal` caller has right role yet sees status only | Group policy still `never` or authority not mapped as expected | Verify both request auth and visibility conditions |
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercise
 
-Với một dịch vụ Spring Cloud Kubernetes chạy hai replica, hãy viết chính sách và xác minh các yêu cầu sau:
+For a Spring Cloud Kubernetes service running two replicas, write the policy and verify the following requirements:
 
-1. Người dùng public chỉ đọc group phản ánh hợp đồng sẵn sàng đã chọn, không thấy topology hoặc chi tiết lỗi.
-2. Kubelet tiếp tục thực hiện probe mà không cần dùng tài khoản vận hành.
-3. Chỉ danh tính có role được chỉ định mới truy cập nhóm chẩn đoán.
-4. Thông tin Kubernetes chỉ được đưa vào nhóm nội bộ khi contributor có thật và có nhu cầu sử dụng.
-5. Một lỗi dependency trong môi trường thử nghiệm không làm response public lộ thêm thông tin.
-6. Cả hai replica đều áp dụng cùng chính sách sau khi triển khai cấu hình.
+1. Public callers can read only the group reflecting the chosen readiness contract, seeing no topology or error details.
+2. Kubelet continues running probes without using operational accounts.
+3. Only identities carrying the designated role can access the diagnostic group.
+4. Kubernetes metadata is included in the internal group only when the contributor truly exists and is needed.
+5. A dependency failure in the test environment causes no extra information to leak in the public response.
+6. Both replicas enforce the exact same policy after configuration rollout.
 
-Phần giải thích cần nêu rõ sự khác nhau giữa “không cho truy cập endpoint”, “cho truy cập nhưng chỉ trả trạng thái”, “ẩn cây thành phần” và “không tạo contributor”. Đồng thời chỉ ra nguồn xác thực, role/authority, đường mạng và nơi người vận hành lấy thông tin khi sự cố xảy ra.
+Your explanation should clearly distinguish "denying endpoint access", "permitting access returning status only", "hiding the component tree", and "not registering the contributor". Also identify the authentication source, role/authority, network path, and where operators gather information during incidents.
 
-Một triển khai phù hợp bắt đầu bằng dữ liệu công khai tối thiểu, giữ nguyên ý nghĩa health và chỉ mở kênh chẩn đoán khi có nhu cầu cụ thể. Việc dùng DiscoveryClient, ConfigMap/Secret, Spring Cloud LoadBalancer hay Configuration Watcher không làm tăng nhu cầu công bố chi tiết hạ tầng cho mọi người gọi.
+A sound deployment starts with minimal public data, preserves accurate health semantics, and opens diagnostic channels only for concrete operational needs. Using DiscoveryClient, ConfigMap/Secret, Spring Cloud LoadBalancer, or Configuration Watcher does not increase any reason to broadcast infrastructure details to arbitrary callers.

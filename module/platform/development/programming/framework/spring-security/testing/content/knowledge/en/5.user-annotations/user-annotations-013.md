@@ -1,69 +1,69 @@
-# Giới hạn của annotation người dùng đối với đăng nhập, mật khẩu và token thật
+# Limitations of User Annotations for Real Login, Passwords, and Tokens
 
-## 1. Annotation người dùng kiểm tra được điều gì?
+## 1. What Can User Annotations Actually Test?
 
-Trong kiểm thử Spring Security, các annotation như `@WithMockUser`, `@WithUserDetails`, `@WithAnonymousUser` và annotation tùy chỉnh dựa trên `@WithSecurityContext` giúp chuẩn bị một danh tính để kiểm tra quy tắc phân quyền. Chúng rất hữu ích khi cần trả lời câu hỏi: **nếu request đang mang danh tính và authorities này, endpoint có cho phép truy cập không?**
+In Spring Security testing, annotations such as `@WithMockUser`, `@WithUserDetails`, `@WithAnonymousUser`, and custom annotations built with `@WithSecurityContext` prepare an identity for testing authorization rules. They are very helpful when answering the question: **if a request carries this identity and these authorities, does the endpoint allow access?**
 
-Tuy nhiên, dựng sẵn một `SecurityContext` không đồng nghĩa với việc đã kiểm tra quy trình đăng nhập. Annotation không tự gửi mật khẩu qua HTTP, không gọi `AuthenticationManager` để xác minh mật khẩu và không xác minh chữ ký của access token JWT. Nếu chỉ dùng annotation mà kết luận đăng nhập, mật khẩu hoặc token thật hoạt động chính xác, phạm vi kiểm thử đã bị hiểu rộng hơn những gì test thực sự chứng minh.
+However, pre-populating a `SecurityContext` is not the same as testing the login workflow. Annotations do not submit passwords over HTTP, do not invoke `AuthenticationManager` to verify passwords, and do not validate the signature of a JWT access token. Concluding from annotation-based tests alone that login, passwords, or real tokens work properly overstates what those tests actually prove.
 
-Bài học thuộc chương **Annotation người dùng** của module **SPRING_SECURITY_TESTING**. Module hướng dẫn kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Người học sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối.
+This lesson belongs to the **User Annotations** chapter of the **SPRING_SECURITY_TESTING** module. The module teaches how to verify authentication, authorization, and real HTTP protection with `spring-security-test` on Servlet and Reactive applications. Learners use `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and allowed or denied test cases.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm thử authentication (xác thực) với authorization (phân quyền).
-- Nêu chính xác giới hạn của `@WithMockUser`, `@WithUserDetails` và `@WithSecurityContext`.
-- Chọn cách gửi credential qua HTTP để kiểm tra `AuthenticationManager`, `AuthenticationProvider` và `PasswordEncoder`.
-- Hiểu vì sao `jwt()`, `mockJwt()`, `oauth2Login()` và `oidcLogin()` không chứng minh token hoặc luồng đăng nhập thật đã được xác minh.
-- Thiết kế test riêng cho CSRF, HTTP Basic, form login, JWT Resource Server và OAuth2/OIDC.
-- Áp dụng cách phân chia phạm vi tương tự trên `MockMvc` và `WebTestClient`.
+- Distinguish authentication testing from authorization testing.
+- State the exact limitations of `@WithMockUser`, `@WithUserDetails`, and `@WithSecurityContext`.
+- Choose how to submit credentials over HTTP to test `AuthenticationManager`, `AuthenticationProvider`, and `PasswordEncoder`.
+- Understand why `jwt()`, `mockJwt()`, `oauth2Login()`, and `oidcLogin()` do not prove real tokens or login flows were verified.
+- Design dedicated tests for CSRF, HTTP Basic, form login, JWT Resource Server, and OAuth2/OIDC.
+- Apply the same boundary separation across `MockMvc` and `WebTestClient`.
 
-## 2. Authentication và authorization là hai câu hỏi khác nhau
+## 2. Authentication and Authorization Are Two Different Questions
 
-**Authentication** xác định danh tính của bên gửi request. Ví dụ:
+**Authentication** establishes who sent the request. For example:
 
-- Username và password có hợp lệ không?
-- Tài khoản có bị khóa hoặc vô hiệu hóa không?
-- JWT có chữ ký, issuer, audience và thời hạn hợp lệ không?
-- OAuth2/OIDC authorization response có được xử lý đúng không?
+- Are the username and password valid?
+- Is the account locked or disabled?
+- Does the JWT have a valid signature, issuer, audience, and expiration?
+- Is the OAuth2/OIDC authorization response handled properly?
 
-**Authorization** quyết định danh tính đã được xác lập có được phép thực hiện hành động hay không:
+**Authorization** decides whether an established identity is allowed to perform an action:
 
-- Người có `ROLE_ADMIN` có được truy cập `/admin` không?
-- Người có `SCOPE_reports.read` có được đọc báo cáo không?
-- Người dùng của tenant A có được xem dữ liệu tenant B không?
+- Is a user with `ROLE_ADMIN` allowed to access `/admin`?
+- Is a caller with `SCOPE_reports.read` allowed to read reports?
+- Is a user from tenant A allowed to view tenant B's data?
 
-Sơ đồ tổng quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
     A["HTTP request / credential"] --> B["Authentication"]
-    B --> C{"Danh tính hợp lệ?"}
-    C -->|Không| D["AuthenticationEntryPoint / lỗi xác thực"]
-    C -->|Có| E["Authentication + authorities"]
+    B --> C{"Valid identity?"}
+    C -->|No| D["AuthenticationEntryPoint / auth error"]
+    C -->|Yes| E["Authentication + authorities"]
     E --> F["Authorization"]
-    F --> G{"Đủ quyền?"}
-    G -->|Không| H["AccessDeniedHandler / 403"]
-    G -->|Có| I["Controller / endpoint"]
+    F --> G{"Sufficient permission?"}
+    G -->|No| H["AccessDeniedHandler / 403"]
+    G -->|Yes| I["Controller / endpoint"]
 ```
 
-Các annotation người dùng thường đặt test ở giữa hai bước: chúng tạo sẵn `Authentication` và authorities để test tập trung vào authorization. Khi đó test có thể bỏ qua cơ chế xác thực credential đầu vào.
+User annotations typically place tests between these two steps: they pre-build an `Authentication` and authorities so the test focuses on authorization. In doing so, the test can bypass incoming credential verification.
 
-| Câu hỏi | Loại kiểm thử |
+| Question | Test Type |
 | --- | --- |
-| Mật khẩu sai có bị từ chối không? | Authentication |
-| Password hash được kiểm tra bằng đúng `PasswordEncoder` không? | Authentication |
-| Token hết hạn có bị từ chối không? | Authentication/token validation |
-| Người có `ROLE_ADMIN` được phép gọi endpoint không? | Authorization |
-| Người có `SCOPE_reports.read` bị từ chối khi gọi API ghi không? | Authorization |
-| Anonymous nhận phản hồi theo entry point nào? | Authentication entry point và HTTP security integration |
+| Is a wrong password rejected? | Authentication |
+| Is the password hash checked with the right `PasswordEncoder`? | Authentication |
+| Is an expired token rejected? | Authentication / token validation |
+| Is a user with `ROLE_ADMIN` permitted to call an endpoint? | Authorization |
+| Is a caller with `SCOPE_reports.read` denied on a write API? | Authorization |
+| What response does an anonymous guest get from the entry point? | Authentication entry point and HTTP security integration |
 
-Một test có thể kiểm tra cả hai giai đoạn, nhưng cần biết fixture của test có tạo sẵn danh tính hay gửi credential/token để hệ thống tự xác thực.
+A test can cover both stages, but you must be clear whether the test fixture pre-populates an identity or sends credentials/tokens for the system to authenticate itself.
 
-## 3. Giới hạn của từng annotation người dùng
+## 3. Limitations of Each User Annotation
 
 ### 3.1. `@WithMockUser`
 
-`@WithMockUser` yêu cầu Spring Security Test tạo một `SecurityContext` có `UsernamePasswordAuthenticationToken` đã xác thực và principal mặc định kiểu `org.springframework.security.core.userdetails.User`.
+`@WithMockUser` instructs Spring Security Test to create a `SecurityContext` containing an authenticated `UsernamePasswordAuthenticationToken` and a default principal of type `org.springframework.security.core.userdetails.User`.
 
 ```java
 @Test
@@ -74,20 +74,20 @@ void adminCanReadAdminEndpoint() throws Exception {
 }
 ```
 
-Test này chứng minh rằng danh tính giả lập `mai` với authority `ROLE_ADMIN` được phép qua chính sách endpoint đang được áp dụng. Nó **không** chứng minh:
+This test proves that a mock identity `mai` with authority `ROLE_ADMIN` passes the active endpoint policy. It **does not** prove:
 
-- Người dùng `mai` tồn tại trong database.
-- Mật khẩu người dùng là đúng.
-- `PasswordEncoder` được gọi hoặc so khớp thành công.
-- Form login hoặc HTTP Basic filter xử lý credential đúng.
-- Tài khoản disabled/locked được kiểm tra đúng qua authentication provider.
-- Token hoặc cookie phiên thật được phát hành.
+- That user `mai` exists in the database.
+- That the user's password is correct.
+- That `PasswordEncoder` was called or matched successfully.
+- That form login or the HTTP Basic filter handles credentials properly.
+- That disabled/locked accounts are checked properly by the authentication provider.
+- That a real token or session cookie was issued.
 
-Thuộc tính `password` của `@WithMockUser` chỉ là dữ liệu của principal giả lập; nó không phải mật khẩu được gửi đến `AuthenticationManager`.
+`@WithMockUser`'s `password` attribute is merely data on the mock principal; it is not a password sent to `AuthenticationManager`.
 
 ### 3.2. `@WithUserDetails`
 
-`@WithUserDetails` gọi `UserDetailsService.loadUserByUsername(username)` để lấy đối tượng `UserDetails` từ ApplicationContext:
+`@WithUserDetails` invokes `UserDetailsService.loadUserByUsername(username)` to retrieve a `UserDetails` object from the `ApplicationContext`:
 
 ```java
 @Test
@@ -96,28 +96,28 @@ Thuộc tính `password` của `@WithMockUser` chỉ là dữ liệu của princ
     userDetailsServiceBeanName = "accountDetailsService"
 )
 void loadedUserCanReadAccount() {
-    // Dùng principal và authorities do service trả về.
+    // Uses principal and authorities returned by the service.
 }
 ```
 
-Nó có thể kiểm tra:
+It can verify:
 
-- Bean `UserDetailsService` được phân giải đúng.
-- Username được tải từ nguồn dữ liệu mà service sử dụng.
-- Principal tùy chỉnh và authorities được ánh xạ đúng.
-- Quy tắc authorization cho danh tính đã tải.
+- That the `UserDetailsService` bean resolves properly.
+- That the username is loaded from the service's data source.
+- That custom principals and authorities are mapped accurately.
+- Authorization rules for the loaded identity.
 
-Nhưng factory tạo security context trực tiếp từ `UserDetails`; nó không thực hiện đăng nhập qua `AuthenticationManager` hoặc `AuthenticationProvider`. Vì vậy, test không chứng minh mật khẩu được xác minh, `PasswordEncoder.matches` chạy, hay các trạng thái locked/disabled bị từ chối như trong luồng đăng nhập.
+However, the factory builds the security context directly from `UserDetails`; it does not log in via `AuthenticationManager` or `AuthenticationProvider`. Therefore, the test does not prove passwords are verified, `PasswordEncoder.matches` runs, or locked/disabled states are rejected as in a real login flow.
 
 ### 3.3. `@WithAnonymousUser`
 
-`@WithAnonymousUser` tạo một `AnonymousAuthenticationToken` để kiểm tra hành vi của danh tính ẩn danh. Nó hữu ích khi test một phương thức trong lớp đang có `@WithMockUser` mặc định.
+`@WithAnonymousUser` creates an `AnonymousAuthenticationToken` to test anonymous identity behavior. It is useful when testing a method inside a class that has a default `@WithMockUser`.
 
-Tuy nhiên, annotation này vẫn dựng một authentication giả. Nó không chứng minh request HTTP thực sự không có cookie phiên, Basic credentials hoặc Bearer token. Muốn kiểm tra entry point khi không gửi credential, cần gửi request không có credential qua filter chain thực tế.
+Nevertheless, this annotation still installs a mock authentication object. It does not prove an HTTP request actually lacked a session cookie, Basic credentials, or a Bearer token. To test how the entry point reacts when no credentials are sent, send a request without credentials through the real filter chain.
 
-### 3.4. `@WithSecurityContext` và annotation tổng hợp
+### 3.4. `@WithSecurityContext` and Composed Annotations
 
-Factory tùy chỉnh thường tạo `Authentication` và đặt vào `SecurityContext`:
+Custom factories typically build an `Authentication` and place it into `SecurityContext`:
 
 ```java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -125,30 +125,30 @@ context.setAuthentication(authentication);
 return context;
 ```
 
-Đây là cách kiểm soát principal, authorities hoặc token giả lập. Nó không tự chạy quy trình xác thực. Annotation tổng hợp từ `@WithMockUser` hoặc `@WithUserDetails` cũng giữ nguyên giới hạn của annotation nền mà nó bao bọc.
+This is a way to control the mocked principal, authorities, or token. It does not run the authentication workflow on its own. Composed annotations built from `@WithMockUser` or `@WithUserDetails` also inherit the exact limitations of the underlying annotation they wrap.
 
-## 4. Bảng so sánh phạm vi kiểm thử
+## 4. Test Scope Comparison Table
 
-| Công cụ | Tạo hoặc nạp danh tính | Có kiểm tra credential/token thật? | Mục tiêu chính |
+| Tool | Creates or Loads Identity | Checks Real Credentials/Tokens? | Primary Goal |
 | --- | --- | --- | --- |
-| `@WithMockUser` | Tạo principal `User` giả | Không | Authorization |
-| `@WithAnonymousUser` | Tạo anonymous token | Không | Anonymous authorization/entry point trong context test |
-| `@WithUserDetails` | Gọi `UserDetailsService` | Không kiểm tra password | Principal, authorities và authorization |
-| `@WithSecurityContext` | Factory tạo authentication tùy chỉnh | Không, trừ khi factory chủ động tích hợp một cơ chế khác | Context tùy chỉnh |
-| `user(customUserDetails)` của MockMvc | Gắn `UserDetails` vào request test | Không | Authorization với principal cụ thể |
-| `jwt()` / `mockJwt()` | Tạo JWT authentication giả | Không xác minh chữ ký JWT | Authorization với principal JWT |
-| `oauth2Login()` / `oidcLogin()` | Tạo OAuth2/OIDC authentication giả | Không chạy authorization code flow thật | Authorization với OAuth2/OIDC principal |
-| HTTP Basic header qua filter chain | Gửi username/password | Có, nếu cấu hình provider thật | Authentication và authorization |
-| Form login request qua filter chain | Gửi username/password tới login endpoint | Có, nếu cấu hình provider thật | Authentication và authorization |
-| Bearer token với JwtDecoder thật | Gửi JWT để Resource Server xử lý | Có | Token validation và authorization |
+| `@WithMockUser` | Creates mock `User` principal | No | Authorization |
+| `@WithAnonymousUser` | Creates anonymous token | No | Anonymous authorization / entry point in test context |
+| `@WithUserDetails` | Calls `UserDetailsService` | Does not check passwords | Principal, authorities, and authorization |
+| `@WithSecurityContext` | Factory builds custom authentication | No, unless the factory deliberately invokes another mechanism | Custom context |
+| `MockMvc`'s `user(customUserDetails)` | Attaches `UserDetails` to test request | No | Authorization with a specific principal |
+| `jwt()` / `mockJwt()` | Creates mock JWT authentication | Does not verify JWT signature | Authorization with a JWT principal |
+| `oauth2Login()` / `oidcLogin()` | Creates mock OAuth2/OIDC authentication | Does not run real authorization code flow | Authorization with an OAuth2/OIDC principal |
+| HTTP Basic header through filter chain | Sends username/password | Yes, if real provider is configured | Authentication and authorization |
+| Form login request through filter chain | Submits username/password to login endpoint | Yes, if real provider is configured | Authentication and authorization |
+| Bearer token with real `JwtDecoder` | Sends JWT for Resource Server processing | Yes | Token validation and authorization |
 
-Chọn công cụ theo câu hỏi cần trả lời. Một test authorization không cần lặp lại toàn bộ luồng đăng nhập ở mọi phương thức; nhưng module cũng cần test riêng cho authentication để tránh bỏ sót lỗi ở provider hoặc token decoder.
+Choose the tool according to the question you need to answer. An authorization test does not need to repeat the entire login flow in every method; however, the module also needs separate authentication tests so bugs in providers or token decoders do not slip through.
 
-## 5. Kiểm tra mật khẩu thật bằng HTTP Basic và MockMvc
+## 5. Testing Real Passwords with HTTP Basic and `MockMvc`
 
-Để xác minh password, request phải đi qua authentication filter và provider sử dụng `PasswordEncoder`. Ví dụ dưới đây cấu hình một người dùng trong bộ nhớ với BCrypt; request HTTP Basic gửi username/password qua header.
+To verify passwords, the request must pass through an authentication filter and provider using a `PasswordEncoder`. The example below configures an in-memory user with BCrypt; HTTP Basic requests send username/password in the header.
 
-### 5.1. Cấu hình xác thực
+### 5.1. Authentication Configuration
 
 ```java
 @Configuration
@@ -193,7 +193,7 @@ class BasicAuthTestConfig {
 }
 ```
 
-### 5.2. Endpoint và test
+### 5.2. Endpoint and Tests
 
 ```java
 @RestController
@@ -240,7 +240,7 @@ class HttpBasicAuthenticationTest {
 }
 ```
 
-Các static import chính:
+Key static imports:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -251,13 +251,13 @@ import static org.springframework.security.test.web.servlet.result
         .SecurityMockMvcResultMatchers.unauthenticated;
 ```
 
-Test dùng `httpBasic("mai", "correct-password")` để gửi credential qua HTTP Basic filter. Khi request được xử lý, `DaoAuthenticationProvider` tải người dùng và so khớp password bằng `BCryptPasswordEncoder`. Test sai mật khẩu phải bị từ chối. Đây là phạm vi kiểm thử authentication mà `@WithMockUser` không bao phủ.
+The test uses `httpBasic("mai", "correct-password")` to send credentials through the HTTP Basic filter. When the request is processed, `DaoAuthenticationProvider` loads the user and matches the password with `BCryptPasswordEncoder`. Wrong-password tests must be rejected. This is the authentication testing scope that `@WithMockUser` does not cover.
 
-Ví dụ sử dụng user in-memory để minh họa. Trong ứng dụng thực tế, hãy nạp `UserDetailsService`, `PasswordEncoder` và provider đúng như cấu hình production vào test context; không đưa mật khẩu production hoặc bí mật dùng chung vào mã kiểm thử.
+This example uses an in-memory user for illustration. In a real application, load your production-matching `UserDetailsService`, `PasswordEncoder`, and provider into the test context; never put production passwords or shared secrets into test code.
 
-## 6. Kiểm tra form login bằng MockMvc
+## 6. Testing Form Login with `MockMvc`
 
-Nếu ứng dụng sử dụng form login, Spring Security Test cung cấp request builder `formLogin()`. Request này gửi dữ liệu đăng nhập qua endpoint xử lý form login và đi qua cấu hình authentication của ứng dụng:
+If the application uses form login, Spring Security Test provides the `formLogin()` request builder. This request submits login data to the form login processing endpoint and passes through the application's authentication configuration:
 
 ```java
 @Test
@@ -286,34 +286,34 @@ import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestBuilders.formLogin;
 ```
 
-`formLogin()` mặc định dùng URL và tham số phổ biến của Spring Security form login. Nếu ứng dụng đổi login processing URL hoặc tên trường username/password, cần cấu hình builder cho khớp. Kết quả redirect phụ thuộc success/failure handler; hãy kiểm tra cả redirect URL nếu đó là hành vi quan trọng.
+By default, `formLogin()` uses Spring Security form login's standard URL and parameter names. If the application customizes the login processing URL or username/password field names, configure the builder to match. Redirect outcomes depend on the success/failure handler; assert on the redirect URL as well when that behavior matters.
 
-Nếu ứng dụng có endpoint đăng nhập JSON tùy chỉnh, dùng `MockMvc` gửi đúng HTTP method, content type và payload mà endpoint yêu cầu. Điều quan trọng là request phải đi qua chính authentication flow đang được ứng dụng sử dụng.
+If the application has a custom JSON login endpoint, use `MockMvc` to send the exact HTTP method, content type, and payload the endpoint expects. The key is that the request must traverse the actual authentication flow used by the application.
 
-## 7. Vì sao @WithUserDetails không kiểm tra mật khẩu?
+## 7. Why Doesn't `@WithUserDetails` Check Passwords?
 
-`@WithUserDetails` gọi:
+`@WithUserDetails` calls:
 
 ```java
 UserDetails user = userDetailsService.loadUserByUsername("mai");
 ```
 
-Sau đó factory tạo authentication đã xác thực từ đối tượng trả về. Nó không có password đầu vào của request để so khớp, cũng không gọi `AuthenticationManager.authenticate(...)`. Do đó, kể cả `UserDetails` chứa password hash, test không chứng minh hash đó hợp lệ.
+The factory then creates an authenticated token directly from the returned object. It has no incoming request password to compare against, nor does it call `AuthenticationManager.authenticate(...)`. Consequently, even if `UserDetails` contains a password hash, the test does not prove that hash is valid.
 
-| Trường hợp | `@WithUserDetails` | HTTP Basic/form login qua provider |
+| Aspect | `@WithUserDetails` | HTTP Basic / Form Login via Provider |
 | --- | --- | --- |
-| Tải username từ UserDetailsService | Có | Có |
-| Sử dụng authorities từ UserDetails | Có | Có |
-| Kiểm tra password đầu vào | Không | Có |
-| Gọi PasswordEncoder để so khớp | Không | Có, nếu provider được cấu hình |
-| Kiểm tra account locked/disabled trong luồng authentication | Không đầy đủ | Có, theo provider và cấu hình |
-| Tạo authentication để test authorization | Có | Có, sau khi xác thực thành công |
+| Loads username from `UserDetailsService` | Yes | Yes |
+| Uses authorities from `UserDetails` | Yes | Yes |
+| Checks input password | No | Yes |
+| Calls `PasswordEncoder` to match | No | Yes, if provider is configured |
+| Checks locked/disabled accounts in auth flow | Not fully | Yes, per provider and config |
+| Creates authentication for authorization testing | Yes | Yes, after successful authentication |
 
-Nếu muốn kiểm tra password hash được lưu đúng, có thể viết unit test cho mapper/service hoặc test authentication qua provider. Không cần kiểm tra mật khẩu thật ở mọi test controller; hãy đặt test ở đúng tầng để tránh lặp lại và giữ test dễ bảo trì.
+If you want to verify password hashes are stored properly, write unit tests for your mapper/service or authentication tests through the provider. You do not need to test real passwords on every controller test; put each test at the right layer to avoid duplication and keep tests maintainable.
 
-## 8. Giới hạn của JWT helper
+## 8. Limitations of JWT Helpers
 
-Với Resource Server, helper `jwt()` của MockMvc và `mockJwt()` của WebTestClient tạo một JWT authentication giả lập. Ví dụ:
+For Resource Servers, `MockMvc`'s `jwt()` and `WebTestClient`'s `mockJwt()` helpers create a mock JWT authentication. Example:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -324,29 +324,29 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Helper có thể tạo principal `Jwt` và authorities theo converter của test helper hoặc authority được chỉ định. Nó giúp kiểm tra:
+The helper can create a `Jwt` principal and authorities via the test helper's converter or explicitly specified authorities. It helps verify:
 
-- Controller nhận principal JWT đúng kiểu.
-- Quy tắc `hasAuthority("SCOPE_reports.read")` cho phép hoặc từ chối.
-- Mapping claim được ứng dụng sử dụng ở tầng authorization (nếu test chủ động tích hợp converter tương ứng).
+- That the controller receives the proper `Jwt` principal type.
+- That `hasAuthority("SCOPE_reports.read")` permits or denies access.
+- Claim mappings used by the application at the authorization layer (if the test explicitly integrates the corresponding converter).
 
-Nhưng request post-processor `jwt()` **không chứng minh Bearer token thật đã được giải mã và xác minh**. Nó không kiểm tra chữ ký token nhận từ header, issuer, audience, thời hạn, key rotation hoặc lỗi từ nhà cung cấp khóa.
+However, the `jwt()` request post-processor **does not prove a real Bearer token was decoded and verified**. It does not check signatures on tokens received from headers, issuer, audience, expiration, key rotation, or key-provider errors.
 
-### Phân biệt mock JWT với token được xác minh
+### Distinguishing Mock JWTs from Verified Tokens
 
-| Mục tiêu | Cách kiểm thử |
+| Goal | How to Test |
 | --- | --- |
-| Quy tắc authorization với một JWT đã được xem là hợp lệ | `jwt()` / `mockJwt()` |
-| Bộ chuyển đổi claim thành authority | Test converter trực tiếp với `Jwt` fixture |
-| Chữ ký JWT hợp lệ/không hợp lệ | Test `JwtDecoder` với token đã ký và khóa kiểm thử |
-| Issuer, audience, expiry, not-before | Test validator/decoder và Resource Server |
-| Bearer header đi qua filter chain | Integration test gửi header `Authorization: Bearer ...` với decoder thật |
+| Authorization rules assuming an already-valid JWT | `jwt()` / `mockJwt()` |
+| Claim-to-authority converter | Test converter directly with a `Jwt` fixture |
+| Valid/invalid JWT signatures | Test `JwtDecoder` with signed tokens and test keys |
+| Issuer, audience, expiry, not-before | Test validators/decoders and Resource Server |
+| Bearer header passing through filter chain | Integration test sending `Authorization: Bearer ...` header with a real decoder |
 
-Để kiểm tra decoder, hãy tạo token ký bằng khóa test, cấu hình decoder và validators như production, rồi gửi token qua request. Token giả lập từ `jwt()` không đi qua cùng quá trình xác minh.
+To test the decoder, generate tokens signed with test keys, configure the decoder and validators just like production, and send the token on a request. Mock tokens from `jwt()` do not go through that same verification pipeline.
 
-## 9. Giới hạn của OAuth2 Login và OIDC helper
+## 9. Limitations of OAuth2 Login and OIDC Helpers
 
-`oauth2Login()` và `oidcLogin()` tạo authentication/principal giả lập để kiểm tra phần ứng dụng sử dụng OAuth2 hoặc OIDC user:
+`oauth2Login()` and `oidcLogin()` build mock authentications/principals to test application code that consumes OAuth2 or OIDC users:
 
 ```java
 mockMvc.perform(get("/profile")
@@ -358,27 +358,27 @@ mockMvc.perform(get("/profile")
     .andExpect(status().isOk());
 ```
 
-Các helper này hữu ích để kiểm tra:
+These helpers are useful for testing:
 
-- Controller đọc đúng `OAuth2User` hoặc `OidcUser`.
-- Mapping authorities và claims được sử dụng đúng.
-- Quy tắc authorization cho danh tính OAuth2/OIDC.
+- That controllers read `OAuth2User` or `OidcUser` properly.
+- That authority and claim mappings are used properly.
+- Authorization rules for OAuth2/OIDC identities.
 
-Chúng **không** thực hiện authorization code flow với Identity Provider thật. Chúng không chứng minh redirect URI, state, nonce, code exchange, client secret, token endpoint, ID token signature hoặc issuer validation hoạt động.
+They **do not** perform an authorization code flow against a real Identity Provider. They do not prove that redirect URIs, state, nonce, code exchange, client secrets, token endpoints, ID token signatures, or issuer validation work.
 
-| Phạm vi | Helper | Test bổ sung khi cần xác minh thật |
+| Scope | Helper | Additional Test When Real Verification Is Needed |
 | --- | --- | --- |
-| Controller dùng OAuth2 principal | `oauth2Login()` | Test controller/security policy |
-| Controller dùng OIDC principal | `oidcLogin()` | Test controller/security policy |
-| Redirect tới Identity Provider | Integration test với mock/test IdP | Kiểm tra redirect URI, state và authorization request |
-| Trao đổi authorization code | Test OAuth2 client với token endpoint giả lập hoặc test IdP | Kiểm tra request token và xử lý lỗi |
-| Xác minh ID token | Test decoder/validator hoặc IdP test | Chữ ký, issuer, audience, expiry, nonce |
+| Controller using OAuth2 principal | `oauth2Login()` | Controller / security policy tests |
+| Controller using OIDC principal | `oidcLogin()` | Controller / security policy tests |
+| Redirect to Identity Provider | Integration test with mock/test IdP | Verify redirect URI, state, and authorization request |
+| Authorization code exchange | Test OAuth2 client with mock token endpoint or test IdP | Verify token requests and error handling |
+| ID token verification | Test decoder/validator or test IdP | Signature, issuer, audience, expiry, nonce |
 
-Khi hệ thống cần bảo đảm tích hợp với nhà cung cấp danh tính, cần một lớp kiểm thử tích hợp riêng. Không gửi thông tin đăng nhập production tới test; sử dụng IdP sandbox hoặc máy chủ giả lập có dữ liệu và khóa riêng cho test.
+When the system needs guarantees about integration with an identity provider, a separate integration testing layer is needed. Never send production credentials in tests; use a sandbox IdP or mock server with dedicated test data and keys.
 
-## 10. Anonymous và request không có credential
+## 10. Anonymous Users vs. Requests Without Credentials
 
-`@WithAnonymousUser` tạo anonymous token trong test context. Nó hữu ích để kiểm tra authorization dành cho khách, nhưng không giống hoàn toàn với request HTTP không có credential:
+`@WithAnonymousUser` creates an anonymous token in the test context. It is useful for testing guest authorization, yet is not identical to an HTTP request carrying no credentials:
 
 ```java
 @Test
@@ -389,7 +389,7 @@ void anonymousCannotAccessPrivateEndpoint() throws Exception {
 }
 ```
 
-Muốn xác minh authentication entry point xử lý request thiếu credential, có thể gửi request không gắn annotation:
+To verify that the authentication entry point handles requests lacking credentials, send a request without attaching any annotation:
 
 ```java
 @Test
@@ -399,11 +399,11 @@ void requestWithoutAuthorizationHeaderIsRejected() throws Exception {
 }
 ```
 
-Trong cấu hình HTTP Basic, request không có header tới endpoint cần đăng nhập thường nhận `401`. Với form login, ứng dụng có thể chuyển hướng `302`. Một anonymous token được thiết lập bởi annotation có thể được nạp vào context test, nên không nên dùng annotation để khẳng định không có header, cookie hoặc credential nào được gửi.
+In an HTTP Basic setup, a request without an authorization header to an authenticated endpoint typically receives `401`. With form login, the application may redirect with `302`. An anonymous token set up by the annotation gets loaded into the test context, so do not use the annotation to assert that no header, cookie, or credential was sent.
 
-## 11. CSRF cũng có phạm vi riêng
+## 11. CSRF Also Has Its Own Scope
 
-`@WithMockUser` chỉ chuẩn bị danh tính; nó không tạo CSRF token cho request thay đổi trạng thái. Với MockMvc, helper `csrf()` tạo token hợp lệ để test tập trung vào authorization:
+`@WithMockUser` only prepares an identity; it does not generate a CSRF token for state-changing requests. With `MockMvc`, the `csrf()` helper supplies a valid token so the test can focus on authorization:
 
 ```java
 mockMvc.perform(post("/transfer")
@@ -412,7 +412,7 @@ mockMvc.perform(post("/transfer")
     .andExpect(status().isOk());
 ```
 
-Có thể kiểm tra request thiếu hoặc sai token:
+You can test requests missing or presenting an invalid token:
 
 ```java
 mockMvc.perform(post("/transfer")
@@ -425,13 +425,13 @@ mockMvc.perform(post("/transfer")
     .andExpect(status().isForbidden());
 ```
 
-Các ca này kiểm tra CSRF filter chấp nhận hoặc từ chối token được test helper cung cấp. Nếu muốn kiểm tra toàn bộ cách ứng dụng phát hành, lưu và gửi CSRF token (ví dụ cookie/header), cần mô phỏng cả chu trình request lấy token và request gửi token như client thật.
+These cases test that the CSRF filter accepts or rejects tokens supplied by the test helper. If you want to test the full way your application issues, stores, and submits CSRF tokens (such as cookie/header flows), simulate the full cycle of fetching a token and submitting it like a real client.
 
-Với WebFlux, dùng `SecurityMockServerConfigurers.csrf()` và cấu hình `WebTestClient` tương ứng. Không dùng nhầm request post-processor của MockMvc.
+For WebFlux, use `SecurityMockServerConfigurers.csrf()` and configure `WebTestClient` accordingly. Do not mistakenly use `MockMvc` request post-processors.
 
-## 12. WebFlux: mô phỏng user khác với HTTP Basic thật
+## 12. WebFlux: Mocking Users vs. Real HTTP Basic
 
-Trong ứng dụng Reactive, `mockUser()` hoặc `mockJwt()` của `WebTestClient` thiết lập authentication giả lập để kiểm tra authorization:
+In Reactive applications, `WebTestClient`'s `mockUser()` or `mockJwt()` sets up mock authentication to test authorization:
 
 ```java
 webTestClient
@@ -442,7 +442,7 @@ webTestClient
     .expectStatus().isOk();
 ```
 
-Đây không phải là kiểm tra password. Muốn kiểm tra HTTP Basic thực, gửi header Basic vào request để Reactive authentication manager xử lý:
+This is not password verification. To test real HTTP Basic, send a Basic header on the request so the Reactive authentication manager processes it:
 
 ```java
 webTestClient.get()
@@ -454,79 +454,79 @@ webTestClient.get()
     .expectStatus().isOk();
 ```
 
-Test này cần cấu hình `ReactiveUserDetailsService` hoặc nguồn user tương ứng, `ReactiveAuthenticationManager`/provider và `PasswordEncoder` thật của test context. Request sai mật khẩu phải bị từ chối theo entry point của ứng dụng.
+This test requires configuring `ReactiveUserDetailsService` (or the corresponding user source), `ReactiveAuthenticationManager`/provider, and a real `PasswordEncoder` in the test context. Requests with wrong passwords must be rejected per the application's entry point.
 
-Nếu ứng dụng chỉ dùng `ReactiveUserDetailsService`, không thể dùng `@WithUserDetails` đồng bộ để chứng minh reactive lookup. Hãy test service reactive và luồng authentication Reactive riêng. Dù dùng helper hay gửi header thật, kiểm tra qua `WebTestClient` để bảo đảm ngữ cảnh được truyền đúng trong Reactor Context.
+If the application uses only `ReactiveUserDetailsService`, synchronous `@WithUserDetails` cannot prove reactive lookup. Test the reactive service and Reactive authentication flow separately. Whether using helpers or sending real headers, verify via `WebTestClient` to ensure the context propagates properly through the Reactor Context.
 
-## 13. Ma trận chọn công cụ theo mục tiêu
+## 13. Tool Selection Matrix by Goal
 
-| Mục tiêu | Công cụ phù hợp | Tránh kết luận sai |
+| Goal | Appropriate Tool | False Conclusion to Avoid |
 | --- | --- | --- |
-| Quyền của user đã xác thực | `@WithMockUser` | Không kết luận password đúng |
-| Authorities/principal từ UserDetailsService | `@WithUserDetails` | Không kết luận AuthenticationProvider đã chạy |
-| Khách ẩn danh trong context | `@WithAnonymousUser` | Không kết luận request không có credential |
-| Principal đặc thù | `@WithSecurityContext` hoặc request user post-processor | Không kết luận cơ chế tạo principal production hoạt động |
-| Password/HTTP Basic | `httpBasic(...)` qua MockMvc hoặc Basic header qua WebTestClient | Không dùng annotation để thay credential |
-| Form login | `formLogin()` qua MockMvc hoặc request login thực tế | Không chỉ kiểm tra controller sau khi đã mock user |
-| JWT authorization | `jwt()` / `mockJwt()` | Không kết luận chữ ký/issuer/audience đã được xác minh |
-| JWT validation | Decoder/validator thật với token ký test | Không chỉ dùng token mock |
-| OAuth2/OIDC principal | `oauth2Login()` / `oidcLogin()` | Không kết luận authorization code flow đã chạy |
-| CSRF | `csrf()`, invalid/missing token và chu trình token thực tế | Không nhầm lỗi CSRF với thiếu authority |
-| Reactive authorization | `mockUser()`, `mockJwt()` + WebTestClient | Không kết luận reactive authentication manager đã kiểm tra credential |
+| Permissions of an authenticated user | `@WithMockUser` | Do not conclude the password is valid |
+| Authorities/principal from `UserDetailsService` | `@WithUserDetails` | Do not conclude `AuthenticationProvider` ran |
+| Anonymous guest in context | `@WithAnonymousUser` | Do not conclude the request sent no credentials |
+| Custom principal | `@WithSecurityContext` or request `user` post-processor | Do not conclude production principal creation works |
+| Passwords / HTTP Basic | `httpBasic(...)` via `MockMvc` or Basic header via `WebTestClient` | Do not use annotations to replace credentials |
+| Form login | `formLogin()` via `MockMvc` or real login request | Do not only test controllers after mocking a user |
+| JWT authorization | `jwt()` / `mockJwt()` | Do not conclude signature/issuer/audience were verified |
+| JWT validation | Real decoder/validator with test-signed tokens | Do not rely solely on mock tokens |
+| OAuth2/OIDC principal | `oauth2Login()` / `oidcLogin()` | Do not conclude the authorization code flow ran |
+| CSRF | `csrf()`, invalid/missing tokens, and real token lifecycle | Do not confuse CSRF errors with missing authorities |
+| Reactive authorization | `mockUser()`, `mockJwt()` + `WebTestClient` | Do not conclude the reactive authentication manager checked credentials |
 
-## 14. Lỗi thường gặp khi diễn giải kết quả test
+## 14. Common Mistakes When Interpreting Test Results
 
-| Nhận định sai | Vì sao sai | Cách diễn giải đúng |
+| Misinterpretation | Why It Is Wrong | Accurate Interpretation |
 | --- | --- | --- |
-| Test `@WithMockUser` trả 200 nghĩa là đăng nhập thành công | Authentication được tạo sẵn, không kiểm tra credential | Test chứng minh quyền của danh tính giả lập |
-| `@WithUserDetails` chứng minh mật khẩu đúng | Factory chỉ gọi `loadUserByUsername` | Test chứng minh user được tải và authorities được dùng |
-| JWT helper chứng minh token hợp lệ | Helper tạo `JwtAuthenticationToken` giả | Test chỉ kiểm tra authorization với JWT giả |
-| `oidcLogin()` chứng minh IdP hoạt động | Không chạy authorization code flow | Test principal/claims; cần IdP test cho flow |
-| `@WithAnonymousUser` tương đương request trống | Annotation tạo anonymous token | Gửi request không credential để kiểm tra entry point |
-| POST bị 403 nghĩa là thiếu role | Có thể bị CSRF filter chặn trước | Gửi CSRF hợp lệ khi đo riêng authorization |
-| UserDetails có `enabled=false` mà annotation vẫn tạo context là provider hoạt động sai | Annotation không chạy toàn bộ authentication checks | Test trạng thái tài khoản qua AuthenticationProvider |
-| Test helper làm token hợp lệ nhưng production decoder lỗi là mâu thuẫn | Hai test đi qua đường xử lý khác nhau | Bổ sung test decoder và Resource Server integration |
+| Passing `@WithMockUser` test returning 200 means login works | Authentication was pre-built without checking credentials | The test proves authorization for a mock identity |
+| `@WithUserDetails` proves the password is correct | Factory only calls `loadUserByUsername` | The test proves the user loads and its authorities apply |
+| JWT helper proves the token is valid | Helper creates a mock `JwtAuthenticationToken` | The test only verifies authorization with a mock JWT |
+| `oidcLogin()` proves the IdP integration works | Does not execute authorization code flow | Tests principal/claims; needs a test IdP for the flow |
+| `@WithAnonymousUser` is identical to an empty request | Annotation creates an anonymous token | Send a credential-free request to test the entry point |
+| POST returning 403 means a missing role | May have been blocked earlier by the CSRF filter | Send valid CSRF when measuring authorization alone |
+| `UserDetails` with `enabled=false` still creating a context means the provider is broken | Annotation skips full authentication checks | Test account status handling through `AuthenticationProvider` |
+| Helper test passes yet production decoder fails looks contradictory | Both tests took different execution paths | Add decoder and Resource Server integration tests |
 
-Một test tốt cần nêu rõ **đường đi của danh tính**: danh tính được annotation tạo, service tải, request post-processor gắn vào request, hay credential/token đi qua filter và provider. Đây là căn cứ để xác định test đang bảo vệ phần nào của hệ thống.
+A well-written test makes the **identity's path** explicit: whether the identity was created by an annotation, loaded by a service, attached by a request post-processor, or authenticated from credentials/tokens through filters and providers. That determines which part of the system the test actually protects.
 
-## 15. Gợi ý tổ chức bộ kiểm thử nhiều tầng
+## 15. Suggested Multi-Layered Test Suite Organization
 
-Một bộ kiểm thử Spring Security cân bằng thường chia thành các nhóm:
+A balanced Spring Security test suite typically splits into these groups:
 
-1. **Authorization tests:** dùng `@WithMockUser`, `@WithUserDetails`, `@WithAnonymousUser` để bao phủ ma trận role, authority, tenant và các endpoint được phép/bị từ chối.
-2. **Authentication tests:** gửi HTTP Basic hoặc form login qua `MockMvc`/request HTTP để kiểm tra password, account status, provider và entry point.
-3. **Token tests:** kiểm tra JWT decoder, claim converter, issuer/audience/expiry và Bearer filter với token ký bằng khóa test.
-4. **OAuth2/OIDC integration tests:** dùng IdP sandbox hoặc mock server để kiểm tra redirect, state, nonce, code exchange và ID token validation.
-5. **CSRF tests:** kiểm tra token thiếu, sai và hợp lệ; nếu cần, kiểm tra cách client lấy và gửi token.
-6. **Reactive tests:** kiểm tra cả authorization qua configurer lẫn authentication manager/service reactive bằng request HTTP thực.
+1. **Authorization tests:** use `@WithMockUser`, `@WithUserDetails`, and `@WithAnonymousUser` to cover role, authority, tenant matrices, and allowed/denied endpoints.
+2. **Authentication tests:** send HTTP Basic or form login via `MockMvc`/HTTP requests to test passwords, account status, providers, and entry points.
+3. **Token tests:** test the JWT decoder, claim converter, issuer/audience/expiry, and Bearer filter using tokens signed with test keys.
+4. **OAuth2/OIDC integration tests:** use a sandbox IdP or mock server to verify redirects, state, nonce, code exchange, and ID token validation.
+5. **CSRF tests:** test missing, invalid, and valid tokens; when needed, verify how clients obtain and submit tokens.
+6. **Reactive tests:** verify both authorization via configurers and reactive authentication manager/service flows using real HTTP requests.
 
-Không cần lặp lại mọi kiểm tra ở mọi endpoint. Hãy kiểm tra authentication mechanism ở tầng phù hợp, rồi dùng annotation để bao phủ ma trận authorization rộng hơn. Điều này giúp test chạy nhanh mà vẫn bảo vệ được các ranh giới quan trọng.
+You do not need to repeat every check on every endpoint. Test the authentication mechanism at its proper layer, then use annotations to cover the broader authorization matrix. This keeps tests fast while protecting critical boundaries.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Một ứng dụng báo cáo có:
+A reporting application has:
 
-- HTTP Basic cho API nội bộ.
-- `GET /reports` yêu cầu `SCOPE_reports.read`.
-- `POST /reports/publish` yêu cầu `SCOPE_reports.write` và CSRF.
-- Resource Server nhận JWT với claim `scope`.
+- HTTP Basic for internal APIs.
+- `GET /reports` requiring `SCOPE_reports.read`.
+- `POST /reports/publish` requiring `SCOPE_reports.write` and CSRF.
+- A Resource Server accepting JWTs with a `scope` claim.
 
-Hãy viết các test sau:
+Write the following tests:
 
-1. Dùng `@WithMockUser(authorities = "SCOPE_reports.read")` xác minh GET được phép; giải thích vì sao test không kiểm tra token.
-2. Dùng `@WithMockUser(authorities = "SCOPE_reports.read")` gọi POST với CSRF hợp lệ; xác nhận bị từ chối vì thiếu scope ghi.
-3. Dùng `httpBasic("mai", "correct-password")` qua MockMvc cho endpoint cần đăng nhập; thêm ca password sai.
-4. Viết ca `formLogin()` nếu ứng dụng dùng form login và xác minh success/failure handler.
-5. Dùng `jwt()` để test authority từ scope; sau đó viết test riêng cho converter claim.
-6. Tạo token ký bằng khóa kiểm thử và gửi Bearer header qua Resource Server có decoder thật; kiểm tra token sai chữ ký hoặc hết hạn bị từ chối.
-7. Dùng `oidcLogin()` để kiểm tra controller đọc claim; ghi rõ test này không thực hiện authorization code flow.
-8. Viết request không có Authorization header và phân biệt phản hồi của HTTP Basic với form login.
-9. Trên WebFlux, dùng `mockUser()` cho authorization và gửi Basic header thật cho authentication; so sánh hai đường đi.
+1. Use `@WithMockUser(authorities = "SCOPE_reports.read")` to verify GET is permitted; explain why this test does not check tokens.
+2. Use `@WithMockUser(authorities = "SCOPE_reports.read")` to call POST with valid CSRF; confirm it is denied for lacking the write scope.
+3. Use `httpBasic("mai", "correct-password")` via `MockMvc` on an authenticated endpoint; add a wrong-password test case.
+4. Write `formLogin()` cases if the application uses form login and verify success/failure handlers.
+5. Use `jwt()` to test scope-based authorities; then write a dedicated test for the claim converter.
+6. Generate a token signed with a test key and send a Bearer header through the Resource Server with a real decoder; verify invalid signatures or expired tokens are rejected.
+7. Use `oidcLogin()` to test a controller reading claims; document clearly that this test does not execute the authorization code flow.
+8. Send a request without an `Authorization` header and contrast HTTP Basic's response with form login's response.
+9. On WebFlux, use `mockUser()` for authorization and send a real Basic header for authentication; compare both execution paths.
 
-**Câu hỏi tự kiểm tra:** Nếu test `@WithMockUser(username = "mai", password = "wrong")` vẫn trả `200`, có phải PasswordEncoder chấp nhận mật khẩu sai không? **Không.** Password trong annotation không được gửi tới provider để xác minh. Muốn kiểm tra mật khẩu sai, hãy gửi credential sai qua HTTP Basic hoặc form login được cấu hình trong ứng dụng.
+**Self-check question:** If `@WithMockUser(username = "mai", password = "wrong")` still returns `200`, did `PasswordEncoder` accept the wrong password? **No.** The password on the annotation is never sent to a provider for verification. To test a wrong password, submit invalid credentials through HTTP Basic or form login configured in the application.
 
-## 17. Ghi nhớ
+## 17. Takeaway
 
-Các annotation người dùng chủ yếu **dựng sẵn danh tính và SecurityContext để kiểm tra authorization**. `@WithMockUser` không kiểm tra mật khẩu; `@WithUserDetails` tải `UserDetails` nhưng không gọi AuthenticationManager; `@WithAnonymousUser` tạo anonymous token; `@WithSecurityContext` dùng factory tự tạo context. JWT/OAuth2/OIDC helpers cũng mô phỏng authentication/principal chứ không thay thế việc xác minh chữ ký, issuer, audience, nonce hay authorization code flow.
+User annotations primarily **pre-build an identity and `SecurityContext` to test authorization**. `@WithMockUser` does not check passwords; `@WithUserDetails` loads `UserDetails` without calling `AuthenticationManager`; `@WithAnonymousUser` creates an anonymous token; `@WithSecurityContext` uses a custom factory to build a context. JWT/OAuth2/OIDC helpers likewise mock authentications/principals and do not replace verifying signatures, issuers, audiences, nonces, or authorization code flows.
 
-Khi cần kiểm tra đăng nhập, mật khẩu hoặc token thật, hãy gửi credential/token qua filter chain và dùng provider, password encoder, decoder hoặc IdP test tương ứng. Khi cần kiểm tra quyền trên danh tính đã được xác lập, annotation là công cụ phù hợp. Phân biệt rõ hai phạm vi này giúp kết quả test có ý nghĩa và không tạo cảm giác an toàn sai.
+When you need to test real login, passwords, or tokens, send credentials/tokens through the filter chain and exercise the real provider, password encoder, decoder, or test IdP. When you need to test permissions for an already-established identity, annotations are the right tool. Keeping these two scopes distinct ensures test results stay meaningful and prevents a false sense of security.

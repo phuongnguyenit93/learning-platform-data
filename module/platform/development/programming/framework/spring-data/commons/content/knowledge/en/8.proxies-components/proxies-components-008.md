@@ -1,97 +1,97 @@
-# Đọc stack trace để nhận diện bước đang xử lý lời gọi repository
+# Reading Stack Traces to Identify the Stage Handling a Repository Call
 
-Một lỗi truy cập dữ liệu có thể đi qua repository proxy, interceptor, cơ chế query, implementation, provider, driver và transaction manager. Vì vậy, một stack trace dài chưa có nghĩa tất cả những tầng xuất hiện đều có lỗi.
+A data-access error can pass through the repository proxy, interceptors, query mechanism, implementation, provider, driver, and transaction manager. Thus, a long stack trace does not mean every layer appearing in it has a bug.
 
-Mục tiêu khi đọc trace là xác định **operation nào đang thực hiện, lỗi được phát hiện ở giai đoạn nào và bằng chứng nào chỉ ra nguyên nhân cần kiểm tra**. Tên lớp framework là dấu mốc của đường gọi, không phải kết luận tự động về nơi phải sửa mã.
+The goal when reading a trace is to determine **which operation was executing, at which stage the error was detected, and what evidence points to the root cause to inspect**. Framework class names are landmarks along the call path, not an automatic conclusion about where code needs to change.
 
-Trong chương **Proxy và thành phần** của module `SPRING_DATA_COMMONS`, bài này hướng dẫn đọc trace theo các vai trò dùng chung của Spring Data, rồi nối chúng với hành vi của từng store.
+In the **Proxies and Components** chapter of the `SPRING_DATA_COMMONS` module, this lesson teaches you how to read traces according to Spring Data's shared roles and connect them to each store's behavior.
 
-## 1. Hai chiều đọc một stack trace
+## 1. Two Directions to Read a Stack Trace
 
-Với một exception Java đồng bộ thông thường, trace ghi lại các frame tại thời điểm throwable được tạo. Các frame phía trên gần nơi exception được ghi nhận hơn; các frame phía dưới thể hiện những lời gọi dẫn tới đó.
+For a typical synchronous Java exception, the trace records stack frames at the moment the throwable is created. Frames near the top are closer to where the exception was recorded; frames further down show the calls leading there.
 
-Có hai cách đọc bổ sung cho nhau:
+There are two complementary ways to read it:
 
-| Mục tiêu | Cách đọc |
+| Goal | How to read |
 | --- | --- |
-| Xác định exception và nguyên nhân | Đọc thông báo ngoài cùng, rồi lần theo các phần `Caused by` |
-| Hiểu đường gọi ứng dụng | Tìm frame ứng dụng rồi đi theo các frame liên quan về phía điểm phát sinh lỗi |
+| Identify the exception and root cause | Read the outermost message, then follow each `Caused by` section |
+| Understand the application call path | Locate application frames, then follow related frames toward the failure site |
 
-Ví dụ khái quát:
+Conceptual example:
 
 ```text
-DataAccessException: thao tác truy cập dữ liệu thất bại
-    at lớp chuyển đổi exception của Spring
+DataAccessException: data access operation failed
+    at Spring exception translation class
     ...
     at CustomerService.search(...)
-Caused by: exception của provider
-    at các frame thực thi của provider
+Caused by: provider exception
+    at provider execution frames
     ...
-Caused by: exception của driver
-    at các frame giao tiếp với store
+Caused by: driver exception
+    at store communication frames
     ...
 ```
 
-Đây là sơ đồ minh họa, không phải một log cụ thể.
+This is an illustrative diagram, not a concrete log output.
 
-### 1.1. Hiểu các ký hiệu của Java
+### 1.1. Understanding Java's Trace Markers
 
-| Thành phần | Ý nghĩa khi đọc |
+| Element | Meaning when reading |
 | --- | --- |
-| `Caused by` | Một throwable được giữ làm nguyên nhân của throwable khác |
-| `Suppressed` | Exception đi kèm bị giữ lại, chẳng hạn trong quá trình đóng tài nguyên |
-| `... N more` | Một đoạn đuôi frame chung đã được lược bớt trong cách in trace |
-| `Unknown Source` hoặc thiếu số dòng | Không có đầy đủ thông tin nguồn tương ứng để hiển thị |
-| Các frame reflection/proxy | Cơ chế gọi gián tiếp, chưa phải bằng chứng lỗi của reflection/proxy |
+| `Caused by` | A throwable retained as the cause of another throwable |
+| `Suppressed` | An accompanying exception retained, such as during resource closing |
+| `... N more` | A trailing segment of shared frames elided in the trace printout |
+| `Unknown Source` or missing line numbers | Corresponding source metadata is unavailable for display |
+| Reflection/proxy frames | Indirect invocation mechanism, not proof of a bug in reflection/proxy |
 
-Throwable có thể có cả cause và suppressed exception. Một suppressed exception không mặc định là nguyên nhân sâu nhất của lỗi chính. [Java SE 17 — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html)
+A Throwable can have both a cause and suppressed exceptions. A suppressed exception is not by default the deepest root cause of the primary failure. [Java SE 17 — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html)
 
-Trong các ví dụ của bài, dấu `...` đứng riêng là phần được người viết chủ động rút gọn. Nó khác với ý nghĩa chính xác của `... N more` trong output do Java in.
+In the examples in this lesson, a standalone `...` marks sections intentionally omitted by the author. That differs from the exact meaning of `... N more` printed by Java.
 
-### 1.2. Không chỉ đọc dòng cuối
+### 1.2. Do Not Read Only the Last Line
 
-Cause sâu nhất thường chứa dữ kiện quan trọng, nhưng chưa chắc chứa toàn bộ bối cảnh. Vẫn cần giữ operation, exception ngoài và frame ứng dụng.
+The deepest cause often holds crucial facts, yet it may not contain the full context. Still keep track of the operation, outer exception, and application frames.
 
-Một lỗi trước đó có thể đã bị bắt hoặc chỉ được ghi ở log khác. Chẳng hạn, exception báo rollback-only khi commit có thể là hệ quả của một lỗi xảy ra sớm hơn mà trace hiện tại không chứa đầy đủ.
+An earlier error may have been caught or logged only in another log entry. For example, an exception reporting rollback-only at commit time can be the consequence of an earlier error not fully captured in the current trace.
 
-## 2. Bản đồ các giai đoạn của repository
+## 2. Map of Repository Stages
 
-Phân biệt ít nhất hai luồng: tạo repository và xử lý lời gọi sau khi repository đã được tạo.
+Distinguish at least two flows: creating the repository and handling calls after the repository is created.
 
 ```mermaid
 flowchart TD
-    A["Khởi tạo hoặc khởi tạo muộn repository"] --> B["Đọc metadata, ghép thành phần, chuẩn bị query"]
-    B --> C["Tạo repository proxy"]
-    C --> D["Ứng dụng gọi repository method"]
-    D --> E["Proxy và advice phù hợp"]
-    E --> F["Query execution hoặc implementation/default method"]
-    F --> G["API store, provider hoặc driver"]
-    G --> H["Xử lý và ánh xạ kết quả"]
-    H --> I["Hoàn tất transaction khi đến ranh giới"]
+    A["Eager or deferred repository initialization"] --> B["Read metadata, compose components, prepare queries"]
+    B --> C["Create repository proxy"]
+    C --> D["Application invokes repository method"]
+    D --> E["Proxy and applicable advice"]
+    E --> F["Query execution or implementation/default method"]
+    F --> G["Store API, provider, or driver"]
+    G --> H["Process and map results"]
+    H --> I["Complete transaction at boundary"]
 ```
 
-Sơ đồ thể hiện trách nhiệm khái quát. Một operation có thể phát sinh lỗi trước khi tới store hoặc khi transaction kết thúc. Một số công việc được thực hiện sớm ở bootstrap, một số được trì hoãn tới lần sử dụng.
+The diagram shows high-level responsibilities. An operation can fail before reaching the store or when the transaction ends. Some work happens early at bootstrap, while some is deferred until first use.
 
-### Bảng nhận diện nhanh
+### Quick Identification Table
 
-| Nhóm frame thường gặp | Giai đoạn cần nghĩ tới |
+| Common frame group | Stage to consider |
 | --- | --- |
-| `RepositoryFactoryBeanSupport`, `RepositoryFactorySupport.getRepository` | Tạo hoặc khởi tạo repository |
-| `QueryExecutorMethodInterceptor.lookupQuery` | Chuẩn bị query cho method |
-| `PropertyPath`, `PartTree`, `PartTreeJpaQuery.<init>` | Phân tích tên method và thuộc tính cho derived query |
-| `JdkDynamicAopProxy`, `ReflectiveMethodInvocation` | Đi qua proxy/advice |
-| `QueryExecutorMethodInterceptor.doInvoke` | Định tuyến hoặc thực thi nhánh query |
-| `ImplementationMethodExecutionInterceptor`, `RepositoryComposition` | Gọi implementation cơ sở hoặc fragment |
-| `SimpleJpaRepository`, `SimpleMongoRepository` | Triển khai repository của module tương ứng |
-| `EntityManager`, `MongoTemplate`, driver | Đường truy cập store cụ thể |
-| Converter, entity instantiator, projection processing | Chuyển dữ liệu thành dạng kết quả |
-| `JpaTransactionManager.doCommit` hoặc manager tương ứng | Hoàn tất giao dịch |
+| `RepositoryFactoryBeanSupport`, `RepositoryFactorySupport.getRepository` | Repository creation or initialization |
+| `QueryExecutorMethodInterceptor.lookupQuery` | Preparing query for the method |
+| `PropertyPath`, `PartTree`, `PartTreeJpaQuery.<init>` | Parsing method name and properties for a derived query |
+| `JdkDynamicAopProxy`, `ReflectiveMethodInvocation` | Passing through proxy/advice |
+| `QueryExecutorMethodInterceptor.doInvoke` | Routing or executing the query branch |
+| `ImplementationMethodExecutionInterceptor`, `RepositoryComposition` | Invoking base implementation or fragment |
+| `SimpleJpaRepository`, `SimpleMongoRepository` | Corresponding module repository implementation |
+| `EntityManager`, `MongoTemplate`, driver | Concrete store access path |
+| Converters, entity instantiators, projection processing | Transforming data into result shape |
+| `JpaTransactionManager.doCommit` or corresponding manager | Completing transaction |
 
-Các tên nội bộ có thể đổi theo phiên bản. Bài sử dụng một số tên trong mã nguồn Spring Data 3.5.0 làm mốc minh họa; khi đọc lỗi thực tế phải đối chiếu phiên bản dependency của dự án.
+Internal class names may change across versions. This lesson uses several names from Spring Data 3.5.0 source code as illustrative landmarks; when reading real errors, verify against your project's dependency versions.
 
-## 3. Nhận diện proxy mà không quy lỗi cho proxy
+## 3. Recognizing Proxies Without Blaming the Proxy
 
-Một trace có thể chứa:
+A trace may contain:
 
 ```text
 at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(...)
@@ -100,35 +100,35 @@ at jdk.proxyN.$ProxyX.findByEmail(...)
 at com.example.customer.CustomerService.search(...)
 ```
 
-`jdk.proxyN.$ProxyX` là tên đại diện trong ví dụ. Tên runtime thực tế không cố định.
+`jdk.proxyN.$ProxyX` is a placeholder name in the example. Actual runtime names are not fixed.
 
-Những frame này cho thấy lời gọi đi qua một proxy và chuỗi interceptor. Chúng chưa chỉ ra query sai, kết nối hỏng hoặc factory chọn sai store.
+These frames show the call passed through a proxy and an interceptor chain. They do not yet indicate a bad query, a broken connection, or a factory selecting the wrong store.
 
-Spring AOP sử dụng proxy để áp dụng advice trước khi chuyển tiếp tới target. Self-invocation trên target có ngữ nghĩa khác với lời gọi đi qua proxy. [Spring Framework — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/7.0/core/aop/proxying.html)
+Spring AOP uses proxies to apply advice before forwarding to the target. Self-invocation on the target has different semantics from calls going through the proxy. [Spring Framework — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/7.0/core/aop/proxying.html)
 
-### 3.1. Một trace có thể chứa nhiều proxy
+### 3.1. One Trace Can Contain Multiple Proxies
 
-Service có thể có transaction proxy, repository có proxy riêng, dependency khác lại có advice của nó.
+A service may have a transaction proxy, the repository has its own proxy, and another dependency has its own advice.
 
-Nhiều lần xuất hiện `proceed` là điều bình thường trong mô hình này. Không coi riêng số lượng frame proxy là bằng chứng có đệ quy.
+Seeing `proceed` appear multiple times is normal in this model. Do not treat the sheer count of proxy frames as proof of recursion.
 
-Muốn nghi ngờ vòng lặp, hãy tìm chuỗi method ứng dụng và repository lặp có cấu trúc, đặc biệt khi một custom method gọi trở lại chính method trên cùng proxy.
+To suspect a loop, look for structured repetition of application and repository methods, especially when a custom method calls back into the exact same method on the same proxy.
 
-### 3.2. Tên proxy không xác nhận store
+### 3.2. Proxy Names Do Not Confirm the Store
 
-JPA và MongoDB có thể cùng dùng các cơ chế proxy của Spring. Tên `$Proxy...` chưa phân biệt chúng.
+JPA and MongoDB can both use Spring's proxy mechanisms. A `$Proxy...` name does not distinguish between them.
 
-Frame `SimpleJpaRepository` hoặc `MongoTemplate` cho bằng chứng cụ thể hơn về đoạn đường thực thi đang quan sát. Dù vậy, tên lớp module chưa xác định được database, schema hoặc collection thực tế nếu cấu hình có nhiều tài nguyên.
+Frames like `SimpleJpaRepository` or `MongoTemplate` give stronger evidence of the execution path under observation. Even then, module class names alone cannot pinpoint the exact database, schema, or collection when the configuration holds multiple resources.
 
-### 3.3. Frame framework là điểm đi qua
+### 3.3. Framework Frames Are Waypoints
 
-Khi lỗi bắt nguồn từ một tham số không hợp lệ, frame đầu tiên có thể nằm trong một lớp kiểm tra của framework. Việc cần sửa có thể nằm ở nơi ứng dụng tạo và truyền tham số đó.
+When an error originates from an invalid argument, the top frame may sit inside a framework validation class. What needs fixing may be where the application constructs and passes that argument.
 
-Hãy nối frame kiểm tra với hợp đồng method và frame ứng dụng đã gọi nó.
+Connect the validation frame to the method contract and the application frame that called it.
 
-## 4. Ví dụ 1: lỗi khi chuẩn bị derived query
+## 4. Example 1: Error While Preparing a Derived Query
 
-Giả sử domain `Customer` có ID `Long` và thuộc tính `email` kiểu `String`. Repository có một lỗi gõ tên thuộc tính:
+Suppose domain `Customer` has a `Long` ID and a `String` property `email`. The repository has a typo in the property name:
 
 ```java
 import java.util.List;
@@ -141,20 +141,20 @@ public interface CustomerRepository
 }
 ```
 
-Java có thể biên dịch tên method này, nhưng metadata domain không có thuộc tính `eamil` để tạo query theo ý định.
+Java compiles this method name, yet domain metadata has no property `eamil` to build the intended query.
 
-Trace minh họa rút gọn:
+Abbreviated illustrative trace:
 
 ```text
-BeanCreationException: không tạo được customerRepository
+BeanCreationException: could not create customerRepository
     ...
-Caused by: QueryCreationException: không tạo được query cho findByEamil
+Caused by: QueryCreationException: could not create query for findByEamil
     at QueryExecutorMethodInterceptor.lookupQuery(...)
     at QueryExecutorMethodInterceptor.mapMethodsToQuery(...)
     at QueryExecutorMethodInterceptor.<init>(...)
     at RepositoryFactorySupport.getRepository(...)
     ...
-Caused by: PropertyReferenceException: không tìm được eamil trên Customer
+Caused by: PropertyReferenceException: could not find eamil on Customer
     at PropertyPath.<init>(...)
     at PropertyPath.from(...)
     ...
@@ -163,51 +163,51 @@ Caused by: PropertyReferenceException: không tìm được eamil trên Customer
     ...
 ```
 
-Các thông báo đã được diễn đạt lại và tên lớp được rút gọn để tập trung vào cấu trúc.
+Messages have been paraphrased and class names shortened to focus on structure.
 
-### Cách đọc
+### How to Read It
 
-1. Exception ngoài cho biết không tạo được repository bean.
-2. `lookupQuery` và `mapMethodsToQuery` chỉ ra quá trình chuẩn bị query.
-3. `PropertyPath` cùng `PartTree` chỉ ra việc phân tích thuộc tính từ tên method.
-4. Thông tin `eamil` và `Customer` cho biết đối tượng cần đối chiếu.
-5. Hành động tiếp theo là kiểm tra tên thuộc tính và ý định của method.
+1. The outer exception indicates the repository bean could not be created.
+2. `lookupQuery` and `mapMethodsToQuery` point to query preparation.
+3. `PropertyPath` alongside `PartTree` points to property parsing from the method name.
+4. `eamil` and `Customer` identify what to cross-check.
+5. The next step is verifying the property name and the method's intent.
 
-Trong mã nguồn Commons 3.5.0, `QueryExecutorMethodInterceptor` chuẩn bị các query method và gọi query lookup strategy; lỗi lúc này có thể được bao thành `QueryCreationException`. [QueryExecutorMethodInterceptor 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/core/support/QueryExecutorMethodInterceptor.java)
+In Commons 3.5.0 source, `QueryExecutorMethodInterceptor` prepares query methods and invokes the query lookup strategy; errors at this step can be wrapped as `QueryCreationException`. [QueryExecutorMethodInterceptor 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/core/support/QueryExecutorMethodInterceptor.java)
 
-`PartTreeJpaQuery` là một dấu mốc theo JPA cho việc tạo truy vấn từ cây phân tích method. [PartTreeJpaQuery 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/PartTreeJpaQuery.java)
+`PartTreeJpaQuery` is a JPA landmark for building a query from the parsed method tree. [PartTreeJpaQuery 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/PartTreeJpaQuery.java)
 
-### Giới hạn của kết luận
+### Limits of the Conclusion
 
-Trace này chưa chứng minh database đã nhận query hoặc kết nối đã thành công. Nó có thể thất bại khi chuẩn bị cấu trúc truy vấn.
+This trace does not prove the database received a query or that a connection succeeded. It can fail purely while preparing the query structure.
 
-Không sửa lỗi này bằng cách tạo index hoặc đổi connection pool trước khi đối chiếu thuộc tính.
+Do not try to fix this error by creating an index or changing connection pools before checking the property name.
 
-Nếu method vốn được định nghĩa là custom fragment, cần kiểm tra implementation đã được ghép chưa. Một fragment không được phát hiện có thể làm method bị xử lý theo nhánh khác với ý định.
+If the method was originally intended as a custom fragment, check whether the implementation was composed. An undiscovered fragment can cause the method to be processed along an unintended branch.
 
-### Bootstrap sớm và khởi tạo muộn
+### Eager Bootstrap vs. Deferred Initialization
 
-Lỗi tương tự có thể xuất hiện lúc ứng dụng khởi động hoặc ở lần sử dụng đầu tiên nếu repository được khởi tạo muộn.
+The same error can appear at application startup or on first use if the repository initializes lazily.
 
-Vì vậy, thời điểm người dùng nhìn thấy exception và giai đoạn nội bộ gây lỗi là hai thông tin cần đối chiếu riêng.
+Therefore, when the user sees the exception and which internal stage caused the error are two distinct pieces of information to align.
 
-## 5. Ví dụ 2: query đã đi tới đường thực thi JPA
+## 5. Example 2: Query Reached the JPA Execution Path
 
-Với repository có method hợp lệ:
+With a repository having a valid method:
 
 ```java
 List<Customer> findByEmail(String email);
 ```
 
-ứng dụng có thể gặp lỗi ở lúc chạy query, chẳng hạn schema không đúng với mapping hoặc native query tham chiếu đối tượng không tồn tại.
+the application can hit an error at query runtime, such as a schema mismatch with mapping or a native query referencing a nonexistent object.
 
-Trace minh họa:
+Illustrative trace:
 
 ```text
-InvalidDataAccessResourceUsageException: lỗi thực thi query
-    at ...lớp dịch exception của JPA/Spring...
+InvalidDataAccessResourceUsageException: query execution error
+    at ...JPA/Spring exception translation class...
     ...
-Caused by: SQLGrammarException: store không xử lý được statement
+Caused by: SQLGrammarException: store could not process statement
     ...
     at AbstractJpaQuery.execute(...)
     ...
@@ -216,46 +216,46 @@ Caused by: SQLGrammarException: store không xử lý được statement
     ...
     at jdk.proxyN.$ProxyX.findByEmail(...)
     at com.example.customer.CustomerService.search(...)
-Caused by: SQLException: đối tượng lưu trữ được tham chiếu không tồn tại
+Caused by: SQLException: referenced storage object does not exist
     at ...driver...
     ...
 ```
 
-Các loại exception cụ thể phụ thuộc provider và driver. Một lỗi có tên liên quan SQL grammar vẫn cần đọc thông báo chi tiết, mã lỗi và dữ kiện từ database.
+Exact exception types depend on the provider and driver. An error whose name mentions SQL grammar still requires reading the detailed message, error code, and database facts.
 
-### Cách đọc
+### How to Read It
 
-| Dấu mốc | Điều có thể suy ra |
+| Landmark | What can be inferred |
 | --- | --- |
-| `CustomerService.search` | Điểm ứng dụng gọi operation |
-| `QueryExecutorMethodInterceptor.doInvoke` | Lời gọi đi qua cơ chế query method |
-| `AbstractJpaQuery.execute` | Đang thực thi một repository query theo JPA |
-| Exception provider/driver trong cause chain | Có dữ kiện để kiểm tra hành vi tầng lưu trữ |
+| `CustomerService.search` | Application call site invoking the operation |
+| `QueryExecutorMethodInterceptor.doInvoke` | Call passed through the query method mechanism |
+| `AbstractJpaQuery.execute` | Executing a repository query via JPA |
+| Provider/driver exception in cause chain | Facts available to inspect storage-layer behavior |
 
-`AbstractJpaQuery` thực hiện vai trò query theo JPA và xử lý kết quả trong đường thực thi tương ứng. [AbstractJpaQuery 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/AbstractJpaQuery.java)
+`AbstractJpaQuery` fulfills the JPA query role and handles results in its corresponding execution path. [AbstractJpaQuery 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/AbstractJpaQuery.java)
 
-### Không yêu cầu mọi query phải qua `SimpleJpaRepository`
+### Not Every Query Has to Pass Through `SimpleJpaRepository`
 
-Một derived query hoặc declared query có đường thực thi riêng. Không thấy `SimpleJpaRepository.findByEmail` là bình thường, vì triển khai cơ sở không cần có method Java mang đúng tên query của ứng dụng.
+A derived query or declared query has its own execution path. Not seeing `SimpleJpaRepository.findByEmail` is normal, because the base implementation does not need a Java method matching every application query name.
 
-Ngược lại, `QueryExecutorMethodInterceptor` cũng có thể xuất hiện trên đường chuyển tiếp một lời gọi không được nó thực thi như query. Cần đọc method và frame tiếp theo, thay vì chỉ thấy tên interceptor rồi kết luận.
+Conversely, `QueryExecutorMethodInterceptor` can also appear while forwarding a call that it does not itself execute as a query. Read the method and subsequent frames rather than jumping to conclusions from the interceptor name alone.
 
-### Query nội dung và count query
+### Content Query and Count Query
 
-Một lời gọi trả `Page` có thể phát sinh query lấy nội dung và query đếm. Nếu nội dung đã đọc được nhưng count thất bại, lỗi vẫn xuất phát từ cùng một lời gọi repository của ứng dụng.
+A call returning `Page` can trigger both a content query and a count query. If reading content succeeded yet counting failed, the error still originates from that same application repository call.
 
-Frame liên quan paged execution là manh mối; muốn phân biệt chắc query nào lỗi, cần đối chiếu SQL/query log hoặc thông tin quan sát phù hợp của store.
+Frames related to paged execution are a clue; to tell for certain which query failed, check SQL/query logs or store-specific diagnostic output.
 
-## 6. Ví dụ 3: method đang đi vào custom fragment
+## 6. Example 3: Method Is Routing to a Custom Fragment
 
-Giả sử repository công bố `countActiveCustomers()` qua một fragment do ứng dụng viết. Implementation gặp lỗi trong logic kiểm tra cấu hình.
+Suppose the repository exposes `countActiveCustomers()` through an application-written fragment. The implementation fails in configuration validation logic.
 
-Trace minh họa:
+Illustrative trace:
 
 ```text
-IllegalStateException: thiếu cấu hình thống kê
+IllegalStateException: missing statistics configuration
     at com.example.customer.CustomerStatisticsImpl.countActiveCustomers(...)
-    ...các frame gọi method...
+    ...method invocation frames...
     at RepositoryComposition$RepositoryFragments.invoke(...)
     at RepositoryComposition.invoke(...)
     at RepositoryFactorySupport$ImplementationMethodExecutionInterceptor.invoke(...)
@@ -264,30 +264,30 @@ IllegalStateException: thiếu cấu hình thống kê
     at com.example.customer.CustomerReportService.createReport(...)
 ```
 
-### Cách đọc
+### How to Read It
 
-- Có frame implementation của ứng dụng ngay gần điểm phát sinh exception.
-- `RepositoryComposition` cho thấy lời gọi được định tuyến qua các phần triển khai.
-- `ImplementationMethodExecutionInterceptor` là đường gọi implementation trong proxy.
-- Thông báo lỗi hiện tại nói về cấu hình ứng dụng, chưa chỉ ra lỗi query hoặc database.
+- An application implementation frame sits right next to where the exception arose.
+- `RepositoryComposition` shows the call was routed across implementation parts.
+- `ImplementationMethodExecutionInterceptor` is the proxy's implementation invocation path.
+- The current error message describes application configuration, not a query or database error.
 
-Trong factory của Commons 3.5.0, interceptor thực thi implementation chuyển lời gọi đến composition; composition chọn fragment phù hợp để gọi. [RepositoryFactorySupport 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/core/support/RepositoryFactorySupport.java), [RepositoryComposition 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/core/support/RepositoryComposition.java)
+In the Commons 3.5.0 factory, the implementation-execution interceptor delegates the call to composition; composition selects the matching fragment to invoke. [RepositoryFactorySupport 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/core/support/RepositoryFactorySupport.java), [RepositoryComposition 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/core/support/RepositoryComposition.java)
 
-### Nếu stack lặp cùng method custom
+### If the Stack Repeats the Same Custom Method
 
-Một implementation có thể vô tình gọi lại chính repository method mà nó đang xử lý. Khi đó, chuỗi method ứng dụng, proxy và composition có thể lặp nhiều lần.
+An implementation might accidentally call back into the very repository method it is handling. In that case, the chain of application, proxy, and composition frames can repeat many times.
 
-Cần kiểm tra delegation và dependency của fragment. Không diễn giải mọi frame `RepositoryComposition` lặp trong một trace thành lỗi của composition; lồng nhiều lời gọi hợp lệ cũng có thể tạo các đoạn framework giống nhau.
+Inspect delegation and fragment dependencies. Do not interpret every repeated `RepositoryComposition` frame in a trace as a bug in composition; valid nested calls can also produce similar framework segments.
 
-### Nếu chỉ có frame CRUD cơ sở
+### If Only Base CRUD Frames Appear
 
-Một lời gọi `save` hoặc `findById` có thể đi tới triển khai cơ sở như `SimpleJpaRepository`. Hãy đối chiếu chữ ký được gọi và khả năng có custom fragment ghi đè.
+A `save` or `findById` call can route to a base implementation such as `SimpleJpaRepository`. Verify the invoked signature and whether a custom fragment overrides it.
 
-Không mặc định method mang tên CRUD chắc chắn luôn đi qua implementation mặc định nếu ứng dụng đã tùy biến nó.
+Do not assume a method carrying a CRUD name always runs through the default implementation if the application customized it.
 
-## 7. Default method và các frame phản chiếu
+## 7. Default Methods and Reflection Frames
 
-Repository có thể có thân method Java trên interface:
+A repository can have a Java method body on the interface:
 
 ```java
 default boolean hasActiveCustomers() {
@@ -295,49 +295,49 @@ default boolean hasActiveCustomers() {
 }
 ```
 
-Một lỗi ở method được gọi tiếp có thể đi qua default method và interceptor tương ứng. Trong Commons, `DefaultMethodInvokingMethodInterceptor` tham gia gọi default method trên các proxy phù hợp. [DefaultMethodInvokingMethodInterceptor 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/projection/DefaultMethodInvokingMethodInterceptor.java)
+An error in the delegated method can pass through the default method and its corresponding interceptor. In Commons, `DefaultMethodInvokingMethodInterceptor` participates in invoking default methods on compatible proxies. [DefaultMethodInvokingMethodInterceptor 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/projection/DefaultMethodInvokingMethodInterceptor.java)
 
-### Phân biệt các lớp liên quan
+### Distinguishing Related Layers
 
-| Frame | Vai trò cần xem xét |
+| Frame | Role to inspect |
 | --- | --- |
-| `DefaultMethodInvokingMethodInterceptor` | Đang hỗ trợ gọi method có thân default |
-| `java.lang.reflect.Method.invoke` hoặc frame reflection tương đương | Method được gọi gián tiếp |
-| Frame `MethodHandle` | Cơ chế gọi method ở tầng JVM/framework |
-| Method ứng dụng hoặc implementation phía trên | Nơi cần tìm hành vi thực tế dẫn tới lỗi |
+| `DefaultMethodInvokingMethodInterceptor` | Supporting invocation of a method with a default body |
+| `java.lang.reflect.Method.invoke` or equivalent reflection frame | Method invoked indirectly |
+| `MethodHandle` frames | Method invocation mechanism at the JVM/framework layer |
+| Application or implementation method higher up | Where to look for the actual behavior leading to the error |
 
-Reflection frame không thay thế nguyên nhân nằm trong target method. Khi có wrapper như `InvocationTargetException`, đọc cause hoặc target exception theo cấu trúc được giữ lại.
+Reflection frames do not replace the cause inside the target method. When a wrapper such as `InvocationTargetException` appears, inspect the retained cause or target exception.
 
-Một số tầng framework tháo wrapper trước khi truyền tiếp. Vì vậy, không bắt buộc mọi lỗi qua reflection đều phải hiện cùng một lớp wrapper trong trace cuối.
+Some framework layers unwrap exceptions before rethrowing. Therefore, not every error passing through reflection must show the exact same wrapper class in the final trace.
 
-## 8. Ánh xạ kết quả có thể thất bại sau khi query đã chạy
+## 8. Result Mapping Can Fail After the Query Has Already Run
 
-Một lỗi đọc dữ liệu không phải lúc nào cũng do statement bị database từ chối. Query có thể đã trả dữ liệu, nhưng bước chuyển thành domain object hoặc projection gặp lỗi.
+A data-read error is not always caused by the database rejecting a statement. The query may have returned data, yet the step converting it into domain objects or projections failed.
 
-Những dấu mốc có thể gặp:
+Landmarks you might see:
 
-| Dấu mốc | Câu hỏi tiếp theo |
+| Landmark | Next question |
 | --- | --- |
-| `MappingMongoConverter.read` | Document và kiểu Java có phù hợp với mapping không? |
-| Entity instantiator hoặc constructor domain | Constructor được chọn có nhận được giá trị hợp lệ không? |
-| Projection/result processing | Kiểu kết quả của method có phù hợp với dữ liệu được trả không? |
-| Converter hoặc conversion service | Có chuyển được giá trị nguồn sang kiểu đích không? |
-| Constructor DTO của ứng dụng | Logic kiểm tra trong constructor có ném exception không? |
+| `MappingMongoConverter.read` | Do the document and Java type match the mapping? |
+| Entity instantiator or domain constructor | Did the chosen constructor receive valid values? |
+| Projection/result processing | Does the method's result type match the returned data? |
+| Converter or conversion service | Can the source value be converted to the target type? |
+| Application DTO constructor | Did validation logic inside the constructor throw an exception? |
 
-Ví dụ, một DTO tự từ chối một trường bắt buộc. Nếu trace chỉ ra constructor DTO ném exception trong quá trình materialize kết quả, cần kiểm tra cả dữ liệu và hợp đồng của DTO.
+For instance, a DTO may reject a missing required field on its own. If the trace shows the DTO constructor throwing during result materialization, check both the data and the DTO contract.
 
-### Giới hạn cần giữ
+### Boundaries to Keep in Mind
 
-- Có frame converter chưa có nghĩa query sai cú pháp.
-- Có kết quả từ store chưa có nghĩa query đã trả đúng dữ liệu theo nghiệp vụ.
-- JPA thường giao nhiều công việc materialize entity cho provider; các module có mapping riêng có thể thể hiện lớp khác trong trace.
-- Không dùng một tên exception duy nhất để suy ra toàn bộ trạng thái dữ liệu.
+- Seeing a converter frame does not mean the query has invalid syntax.
+- Receiving results from the store does not mean the query returned the right business data.
+- JPA delegates much entity materialization work to the provider; modules with their own mapping may show different classes in the trace.
+- Do not use a single exception name to infer the entire state of the data.
 
-Muốn xác nhận, đối chiếu kiểu trả về repository, mapping, dữ liệu mẫu và operation cụ thể đang được chuyển đổi.
+To verify, compare the repository return type, mapping, sample data, and the specific operation undergoing conversion.
 
-## 9. Ví dụ 4: lỗi xuất hiện ở flush hoặc commit
+## 9. Example 4: Error Appearing at Flush or Commit
 
-Xét service có ranh giới giao dịch:
+Consider a service with a transaction boundary:
 
 ```java
 @Transactional
@@ -346,12 +346,12 @@ public Customer createCustomer(String email) {
 }
 ```
 
-Giả định constructor và mapping `Customer` phù hợp với ví dụ, transaction được áp dụng qua proxy và `save` tham gia transaction đó.
+Assume `Customer`'s constructor and mapping fit the example, transactions apply via proxy, and `save` joins that transaction.
 
-Dữ liệu có thể chỉ vi phạm ràng buộc khi provider đồng bộ thay đổi hoặc commit. Lược đồ frame có thể chứa:
+Data may violate a constraint only when the provider flushes changes or commits. The frame outline might contain:
 
 ```text
-...exception cùng cause liên quan lỗi commit...
+...exception with cause related to commit error...
     at JpaTransactionManager.doCommit(...)
     at AbstractPlatformTransactionManager.processCommit(...)
     at AbstractPlatformTransactionManager.commit(...)
@@ -359,251 +359,251 @@ Dữ liệu có thể chỉ vi phạm ràng buộc khi provider đồng bộ tha
     at TransactionAspectSupport.invokeWithinTransaction(...)
     at TransactionInterceptor.invoke(...)
     ...
-    at ...proxy của service.createCustomer(...)
+    at ...proxy of service.createCustomer(...)
     at com.example.customer.ImportRunner.run(...)
-Caused by: ...exception của provider hoặc store...
+Caused by: ...provider or store exception...
     ...
 ```
 
-Đây là lược đồ vai trò, không quy định một exception ngoài cố định cho mọi lỗi commit.
+This is an outline of roles, not a fixed outer exception prescribed for every commit failure.
 
-### 9.1. Thân service có thể đã kết thúc
+### 9.1. The Service Body May Have Already Returned
 
-Khi transaction advice commit sau khi target method trả về, frame thân `createCustomer` có thể không còn xuất hiện trong phần stack tại thời điểm lỗi commit được ghi nhận.
+When transaction advice commits after the target method returns, the frame for `createCustomer`'s body might no longer appear on the stack when the commit error is recorded.
 
-Điều đó không chứng minh `save` chưa từng được gọi. Cần nối điểm commit với operation và transaction đã tạo các thay đổi đang chờ.
+That does not prove `save` was never called. Connect the commit site with the operation and transaction that produced the pending changes.
 
-`JpaTransactionManager` quản lý transaction cho một JPA `EntityManagerFactory`, nên các frame của nó là bằng chứng về ranh giới giao dịch JPA đang được xử lý. [JpaTransactionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/JpaTransactionManager.html)
+`JpaTransactionManager` manages transactions for a JPA `EntityManagerFactory`, so its frames are evidence of the JPA transaction boundary being processed. [JpaTransactionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/JpaTransactionManager.html)
 
-### 9.2. Flush và commit khác nhau
+### 9.2. Flush and Commit Differ
 
-Flush đồng bộ thay đổi của persistence context xuống database; commit hoàn tất transaction theo hạ tầng tương ứng.
+Flush synchronizes persistence context changes down to the database; commit completes the transaction via the corresponding infrastructure.
 
-Một lỗi có thể xuất hiện ở flush sớm hoặc ở commit. Ngay cả khi đã flush thành công, transaction chưa nhất thiết kết thúc thành công.
+An error can appear at an early flush or at commit. Even after a successful flush, the transaction is not guaranteed to complete successfully.
 
-Không bắt buộc trace lỗi ghi luôn chứa `SimpleJpaRepository.save`. Với lỗi bị phát hiện muộn, điểm gọi save có thể đã rời stack đồng bộ hiện tại.
+An error trace for a write does not always contain `SimpleJpaRepository.save`. For late-detected errors, the `save` call site may have already left the current synchronous call stack.
 
-### 9.3. TransactionInterceptor chưa chứng minh mọi điều về giao dịch
+### 9.3. TransactionInterceptor Does Not Prove Everything About the Transaction
 
-Frame này cho thấy lời gọi đi qua transaction advice. Muốn xác nhận manager nào, tài nguyên nào hoặc transaction nào được tham gia, cần thêm cấu hình và thông tin quan sát tương ứng.
+This frame shows the call passed through transaction advice. To verify which manager, which resource, or which transaction was joined, check the corresponding configuration and diagnostic details.
 
-Không có một frame như mong đợi cũng chưa đủ kết luận không có giao dịch: trace có thể bị rút gọn, operation có thể tham gia transaction ngoài hoặc dùng một mô hình quản lý khác.
+Missing an expected frame is also insufficient to conclude there is no transaction: the trace may be abbreviated, the operation may participate in an outer transaction, or it may use another management model.
 
-### 9.4. UnexpectedRollbackException cần đọc bối cảnh trước đó
+### 9.4. UnexpectedRollbackException Requires Reading Earlier Context
 
-Nếu transaction đã bị đánh dấu rollback-only, caller có thể nhận exception lúc cố commit. Lỗi ban đầu có thể đã được bắt và ghi ở một đoạn log trước, không còn hiện đầy đủ trong cause chain sau cùng.
+If a transaction was marked rollback-only, the caller may receive an exception when attempting to commit. The original error may have been caught and logged in an earlier log entry, no longer appearing completely in the final cause chain.
 
-Hãy tìm các log cùng request/job/transaction context và kiểm tra chỗ bắt exception. Không coi exception ngoài ở commit luôn là nguyên nhân đầu tiên của sự cố.
+Search logs sharing the same request/job/transaction context and check exception catch blocks. Do not treat the outer commit exception as always being the initial root cause of the incident.
 
-## 10. Lớp dịch exception giải thích lớp bọc ngoài
+## 10. Exception Translation Explains the Outer Wrapper
 
-Spring có hệ thống `DataAccessException` để diễn tả các nhóm lỗi truy cập dữ liệu theo cách dùng chung. Một lỗi provider có thể được chuyển sang exception của Spring khi tích hợp phù hợp.
+Spring has the `DataAccessException` hierarchy to express data-access error categories in a shared way. A provider error can be converted into a Spring exception when appropriate integration is active.
 
-`PersistenceExceptionTranslationInterceptor` là một interceptor thực hiện việc dịch runtime exception qua translator khi điều kiện áp dụng được đáp ứng. [PersistenceExceptionTranslationInterceptor API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/support/PersistenceExceptionTranslationInterceptor.html)
+`PersistenceExceptionTranslationInterceptor` is an interceptor that translates runtime exceptions through a translator when applicable conditions are met. [PersistenceExceptionTranslationInterceptor API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/support/PersistenceExceptionTranslationInterceptor.html)
 
-### Cách đọc hai lớp thông tin
+### Reading Both Layers of Information
 
-| Thông tin | Công dụng |
+| Information | Purpose |
 | --- | --- |
-| Exception Spring bên ngoài | Nhận diện nhóm lỗi ở hợp đồng ứng dụng |
-| Cause provider/driver | Tìm mã lỗi, ràng buộc, query hoặc tình trạng store cụ thể |
+| Outer Spring exception | Identifies error category in the application contract |
+| Provider/driver cause | Finds specific error code, constraint, query, or store status |
 
-Ví dụ `DataIntegrityViolationException` gợi ý vi phạm tính toàn vẹn dữ liệu. Để biết đó là unique, foreign key, nullability hay một trường hợp khác, cần đọc thêm cause và thông tin store.
+For example, `DataIntegrityViolationException` points to a data integrity violation. To know whether it is a unique key, foreign key, nullability, or another case, read the cause and store details.
 
-Một frame translator thường là nơi tạo exception dùng chung. Nó chưa tự là nơi tạo dữ liệu sai.
+A translator frame is usually where the shared exception is created. It is not by itself where bad data was produced.
 
-### Không coi mọi exception đều được dịch
+### Do Not Assume Every Exception Is Translated
 
-Lỗi kiểm tra nghiệp vụ trong custom fragment, lỗi lập trình hoặc một exception không thuộc cơ chế được cấu hình có thể đi ra theo kiểu khác.
+Business validation errors in a custom fragment, programming bugs, or exceptions outside the configured mechanism can emerge un-translated.
 
-Không thêm code bắt rộng chỉ để chuyển mọi lỗi thành “không tìm thấy dữ liệu”. Kết quả rỗng hợp lệ và một operation thất bại phải còn phân biệt được ở tầng gọi.
+Do not add broad catch blocks just to turn every error into "data not found". Valid empty results and failed operations must remain distinguishable at the calling layer.
 
-## 11. Cần điều chỉnh cách đọc theo store và mô hình thực thi
+## 11. Adjusting Your Reading by Store and Execution Model
 
 ### 11.1. JPA
 
-Các tên như `SimpleJpaRepository`, `AbstractJpaQuery`, `EntityManager`, lớp provider và JDBC driver giúp khoanh vùng đường JPA.
+Names such as `SimpleJpaRepository`, `AbstractJpaQuery`, `EntityManager`, provider classes, and the JDBC driver help isolate the JPA path.
 
-Cần phân biệt tạo query, chạy query, materialize kết quả, flush và commit. Một lỗi dưới JDBC driver không có nghĩa interface repository phải đổi; một lỗi property parsing cũng chưa cho thấy JDBC đã được dùng.
+Distinguish query creation, query execution, result materialization, flush, and commit. An error deep in the JDBC driver does not mean the repository interface must change; a property parsing error also does not show JDBC was ever used.
 
-### 11.2. MongoDB và các module có template/mapping riêng
+### 11.2. MongoDB and Modules with Dedicated Templates/Mapping
 
-Các frame như `SimpleMongoRepository`, `MongoTemplate`, mapping converter và MongoDB driver chỉ ra các trách nhiệm tương ứng.
+Frames such as `SimpleMongoRepository`, `MongoTemplate`, mapping converters, and the MongoDB driver indicate corresponding responsibilities.
 
-Không tìm `JpaTransactionManager` hoặc SQL exception trong mọi lỗi repository MongoDB. Transaction, mapping và mã lỗi phải được giải thích theo công nghệ đang chạy.
+Do not look for `JpaTransactionManager` or SQL exceptions in every MongoDB repository failure. Transactions, mapping, and error codes must be interpreted for the running technology.
 
-Một exception thuộc hệ thống Spring Data dùng chung vẫn có thể chứa nguyên nhân theo một store cụ thể.
+An exception from Spring Data's shared hierarchy can still carry a cause specific to an individual store.
 
-### 11.3. Reactive và bất đồng bộ
+### 11.3. Reactive and Asynchronous
 
-Trong luồng reactive, stack tại thời điểm lỗi có thể phản ánh thread đang xử lý tín hiệu thay vì toàn bộ đường Java đã xây pipeline.
+In reactive flows, the stack at error time may reflect the thread processing signals rather than the full Java call path that assembled the pipeline.
 
-Một method repository trả publisher chưa đồng nghĩa operation lưu trữ đã hoàn thành. Cần phân biệt assembly, subscription và thực thi.
+A repository method returning a publisher does not mean the storage operation has finished. Distinguish assembly, subscription, and execution.
 
-Reactor có các cơ chế traceback và checkpoint để bổ sung ngữ cảnh. Có thể đặt một checkpoint có ý nghĩa gần operation cần theo dõi:
+Reactor provides traceback and checkpoint mechanisms to add context. You can place a meaningful checkpoint near the operation to trace:
 
 ```java
 return reactiveRepository.findByActiveTrue()
         .checkpoint("customer-find-active");
 ```
 
-Đây là mảnh pipeline minh họa, giả định repository reactive có method tương ứng. Checkpoint hỗ trợ đọc đường lỗi; nó không tạo giao dịch hoặc sửa query. [Reactor — Debugging Reactor](https://projectreactor.io/docs/core/release/reference/debugging.html)
+This is an illustrative pipeline snippet assuming the reactive repository has that method. Checkpoints aid trace reading; they do not create transactions or fix queries. [Reactor — Debugging Reactor](https://projectreactor.io/docs/core/release/reference/debugging.html)
 
-Khi thấy suppressed assembly information, cần đọc nó theo vai trò traceback của Reactor. Không tự chuyển mọi suppressed exception thành nguyên nhân chính.
+When seeing suppressed assembly information, read it according to Reactor's traceback role. Do not treat every suppressed exception as the primary root cause.
 
-## 12. Một quy trình đọc trace có thể lặp lại
+## 12. A Repeatable Trace-Reading Procedure
 
-### Bước 1: giữ operation và bối cảnh
+### Step 1: Preserve the Operation and Context
 
-Ghi nhận repository/method, thời điểm lỗi, request hoặc job liên quan, phiên bản module/provider và profile đang chạy.
+Record the repository/method, timing of the error, related request or job, module/provider versions, and active profile.
 
-Với cùng một method, lỗi tạo query lúc bootstrap và lỗi query runtime có bước xử lý khác nhau.
+For the same method, a query-creation error at bootstrap and a runtime query error have different handling paths.
 
-### Bước 2: đọc exception ngoài cùng
+### Step 2: Read the Outermost Exception
 
-Xác định ứng dụng đang thấy lỗi tạo bean, lỗi truy cập dữ liệu, lỗi transaction hay lỗi nghiệp vụ.
+Identify whether the application sees a bean creation error, data-access error, transaction error, or business error.
 
-Không dừng ở lớp ngoài, nhưng cũng không bỏ mất thông tin operation mà lớp ngoài cung cấp.
+Do not stop at the outer layer, yet do not discard the operation context the outer layer provides.
 
-### Bước 3: lần theo cause chain
+### Step 3: Follow the Cause Chain
 
-Đọc thông báo từng cause và nhận diện lớp nào thêm bối cảnh. Chú ý suppressed exception và những frame chung bị lược bỏ.
+Read each cause message and identify which class adds context. Watch for suppressed exceptions and elided common frames.
 
-Giữ nguyên trace đầy đủ khi thu thập dữ liệu ban đầu, rồi mới tạo bản rút gọn cho phân tích.
+Keep the full trace during initial data collection before creating an abbreviated excerpt for analysis.
 
-### Bước 4: tìm frame ứng dụng gần lỗi
+### Step 4: Locate Application Frames Near the Error
 
-Tìm lớp service, custom implementation, converter hoặc DTO của ứng dụng có liên quan.
+Look for relevant application service, custom implementation, converter, or DTO classes.
 
-Một frame ứng dụng gần exception có thể chỉ rõ nơi dữ liệu được kiểm tra hoặc tạo ra. Một frame ứng dụng ở phía caller giúp xác định use case đang kích hoạt đường gọi.
+An application frame near the exception can pinpoint where data was validated or constructed. An application frame on the caller side identifies which use case triggered the path.
 
-### Bước 5: gắn các frame với giai đoạn
+### Step 5: Map Frames to Stages
 
-Dùng bản đồ: factory, query creation, proxy, query execution, composition, store, mapping, transaction.
+Use the map: factory, query creation, proxy, query execution, composition, store, mapping, transaction.
 
-Không cần hiểu mọi frame reflection để biết lỗi đang ở bước phân tích property hay commit.
+You do not need to understand every reflection frame to know whether the error happened during property parsing or commit.
 
-### Bước 6: nêu giả thuyết cùng bằng chứng
+### Step 6: State a Hypothesis with Evidence
 
-Ví dụ:
+Example:
 
 ```text
 Operation: CustomerRepository.findByEamil
-Giai đoạn: chuẩn bị derived query
-Bằng chứng: QueryCreationException, PropertyReferenceException,
-           PropertyPath và PartTreeJpaQuery constructor
-Điểm đối chiếu: thuộc tính email của Customer và ý định custom/query
-Phạm vi kết luận: chưa xác nhận query đã được gửi đến database
+Stage: derived query preparation
+Evidence: QueryCreationException, PropertyReferenceException,
+          PropertyPath and PartTreeJpaQuery constructor
+Cross-check: Customer's email property and custom/query intent
+Conclusion scope: not yet confirmed that query was sent to database
 ```
 
-Đây là ghi chép chẩn đoán minh họa, không phải kết quả đo từ một application context cụ thể.
+This is an illustrative diagnostic note, not measured output from a specific application context.
 
-### Bước 7: chọn phép kiểm tra nhỏ phù hợp
+### Step 7: Pick a Small, Targeted Check
 
-| Giả thuyết | Kiểm tra tiếp theo |
+| Hypothesis | Next check |
 | --- | --- |
-| Sai property trong derived query | Đối chiếu tên method với persistent properties |
-| Custom fragment chưa được ghép | Đối chiếu interface, implementation, discovery và composition |
-| Query thực thi với schema sai | Đối chiếu query, schema và tài nguyên đang dùng |
-| Không chuyển được kết quả | Đối chiếu dữ liệu nguồn, kiểu trả về và converter/constructor |
-| Lỗi ràng buộc khi commit | Đối chiếu thay đổi trong transaction và constraint cụ thể |
-| Rollback-only do lỗi trước | Tìm log trước cùng bối cảnh và chỗ bắt exception |
-| Thiếu dấu mốc trong reactive | Bổ sung ngữ cảnh pipeline/checkpoint phù hợp |
+| Wrong property in derived query | Compare method name against persistent properties |
+| Custom fragment not composed | Check interface, implementation, discovery, and composition |
+| Query executed against wrong schema | Check query, schema, and active resources |
+| Cannot convert result | Check source data, return type, and converter/constructor |
+| Constraint error at commit | Check changes in transaction and specific constraint |
+| Rollback-only from earlier error | Search earlier logs with same context and exception catch blocks |
+| Missing landmarks in reactive | Add appropriate pipeline/checkpoint context |
 
-Mỗi phép kiểm tra nên giải quyết một điểm chưa rõ. Tránh thay đồng thời mapping, query, transaction và version dependency khi chưa có bằng chứng nối chúng với lỗi.
+Each check should resolve one open question. Avoid changing mappings, queries, transactions, and dependency versions simultaneously without evidence linking them to the error.
 
-## 13. Thu thập trace và dùng debugger đúng chỗ
+## 13. Collecting Traces and Using the Debugger Effectively
 
-### 13.1. Giữ throwable khi logging
+### 13.1. Keep the Throwable When Logging
 
-Chỉ ghi `exception.getMessage()` làm mất phần lớn thông tin frame, cause và suppressed exception.
+Logging only `exception.getMessage()` discards most frame, cause, and suppressed exception details.
 
-Tại một biên xử lý phù hợp, truyền cả throwable cho logger theo API đang dùng. Giữ tên operation và thông tin tương quan cần thiết để nối các log trước và sau lỗi.
+At an appropriate handling boundary, pass the full throwable to the logger per the logging API in use. Keep the operation name and correlation info needed to link logs before and after the failure.
 
-Tránh để mọi tầng cùng log một exception rồi ném tiếp, tạo ra nhiều bản sao khó phân biệt của cùng sự cố.
+Avoid logging the same exception at every layer and rethrowing, creating confusing duplicate logs of the same incident.
 
-### 13.2. Đối chiếu đúng source với binary
+### 13.2. Match Source Code to Binaries Accurately
 
-Số dòng và method nội bộ phụ thuộc phiên bản. Khi IDE gắn source sai với JAR runtime, vị trí debugger có thể gây hiểu nhầm.
+Line numbers and internal methods depend on versions. When an IDE attaches mismatched sources to runtime JARs, debugger locations can mislead you.
 
-Kiểm tra dependency đã resolve và version provider/driver thực tế. Không so sánh một trace của dự án với một source nhánh khác rồi kết luận framework đi sai đường.
+Verify resolved dependencies and actual provider/driver versions. Do not compare a project trace against source from a different branch and conclude the framework took the wrong path.
 
-### 13.3. Đặt breakpoint theo giai đoạn đã nghi ngờ
+### 13.3. Place Breakpoints at the Suspected Stage
 
-Có thể chọn điểm quan sát trong môi trường thực hành:
+You can pick observation points in hands-on debugging:
 
-| Điểm | Câu hỏi cần giải quyết |
+| Point | Question to resolve |
 | --- | --- |
-| Service trước lời gọi repository | Method và giá trị đầu vào theo kiểu Java là gì? |
-| Custom implementation | Lời gọi có đi vào fragment dự kiến không? |
-| Query lookup/creation | Method được nhận diện và tạo query như thế nào? |
-| Repository query execution | Query nào đang chạy và kiểu kết quả mong muốn là gì? |
-| Converter hoặc DTO constructor | Giá trị nào không chuyển được hoặc bị từ chối? |
-| Transaction completion | Exception xuất hiện khi flush/commit hay trước đó? |
+| Service before repository call | What are the method and input values in Java types? |
+| Custom implementation | Did the call reach the expected fragment? |
+| Query lookup/creation | How was the method recognized and query built? |
+| Repository query execution | Which query is running and what result type is expected? |
+| Converter or DTO constructor | Which value failed conversion or was rejected? |
+| Transaction completion | Did the exception appear at flush/commit or earlier? |
 
-Không dùng breakpoint ở mọi frame proxy ngay từ đầu. Chọn frame theo câu hỏi cụ thể giúp giữ việc chẩn đoán có mục tiêu.
+Do not put breakpoints on every proxy frame right away. Choosing frames by concrete question keeps diagnosis focused.
 
-### 13.4. Kiểm tra transaction bằng hành vi
+### 13.4. Verify Transactions by Behavior
 
-Với mô hình proxy thông thường, gọi nội bộ một method service qua `this` không tạo lần đi qua transaction proxy như lời gọi từ bean khác.
+With standard proxy models, calling a service method internally via `this` does not traverse the transaction proxy the way a call from another bean does.
 
-Nếu nghi advice không áp dụng, xem nguồn gốc đối tượng và đường gọi, rồi kiểm tra transaction/rollback trong tình huống có kiểm soát. Đọc annotation trên source chưa đủ chứng minh hiệu lực runtime. [Spring Framework — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
+If you suspect advice is not applying, inspect object provenance and call path, then test transaction/rollback behavior in a controlled scenario. Reading annotations in source code does not prove runtime effect. [Spring Framework — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
 
-Không suy self-invocation chỉ từ việc thiếu một tên frame trong trace đã bị rút gọn.
+Do not infer self-invocation solely from a missing frame name in an abbreviated trace.
 
-## 14. Các kết luận dễ vượt quá bằng chứng
+## 14. Conclusions That Easily Outrun the Evidence
 
-| Nhận định vội | Cách đọc có căn cứ hơn |
+| Hasty claim | Better-grounded reading |
 | --- | --- |
-| “Nhiều frame Spring nên lỗi của Spring” | Xác định cause, operation và frame ứng dụng liên quan |
-| “Thấy QueryExecutorMethodInterceptor là query đã tới database” | Kiểm tra đang ở lookup/creation hay runtime execution và các frame tiếp theo |
-| “Không có SimpleJpaRepository nên repository không chạy” | Query method hoặc fragment có thể dùng đường thực thi khác |
-| “Lỗi xảy ra lúc gọi save nên statement ghi chạy ngay tại đó” | Phân biệt save, flush và commit |
-| “Có TransactionInterceptor nên mọi thao tác thuộc cùng một transaction đúng store” | Cần manager, tài nguyên, propagation và ranh giới thực tế |
-| “Không thấy TransactionInterceptor nên chắc không có giao dịch” | Kiểm tra trace đầy đủ và mô hình quản lý transaction |
-| “Cause sâu nhất luôn đủ giải thích sự cố” | Giữ cả operation, wrapper và log trước đó khi cần |
-| “Có converter trong trace nên database bị sai” | Đối chiếu mapping, dữ liệu và kiểu kết quả trước |
-| “Tên proxy xác nhận module” | Tìm implementation/module cụ thể và kiểm tra tài nguyên |
-| “Trace reactive là lịch sử đầy đủ của method Java” | Xét assembly, subscription, tín hiệu lỗi và traceback bổ sung |
+| "Lots of Spring frames, so it's a Spring bug" | Identify cause, operation, and relevant application frames |
+| "Saw QueryExecutorMethodInterceptor, so the query reached the database" | Check whether it is in lookup/creation or runtime execution and inspect following frames |
+| "No SimpleJpaRepository, so the repository isn't running" | Query methods or fragments can use different execution paths |
+| "Error happened when calling save, so the write statement ran right there" | Distinguish save, flush, and commit |
+| "TransactionInterceptor is present, so everything shares one proper store transaction" | Verify manager, resources, propagation, and actual boundaries |
+| "No TransactionInterceptor seen, so there's definitely no transaction" | Check the full trace and transaction management model |
+| "The deepest cause always explains the whole incident" | Keep operation, wrappers, and earlier logs when needed |
+| "Converter appears in trace, so the database is corrupted" | Check mapping, data, and result type first |
+| "Proxy name confirms the module" | Locate specific implementation/module and verify resources |
+| "Reactive trace is the complete history of the Java method" | Consider assembly, subscription, error signals, and added tracebacks |
 
-Một stack trace là bằng chứng về đường thực thi tại các thời điểm throwable được ghi nhận. Nó không tự cung cấp toàn bộ lịch sử thay đổi dữ liệu, tài nguyên hoặc các operation đã hoàn tất trước đó.
+A stack trace is evidence of the execution path at the moment a throwable is recorded. It does not automatically provide the entire history of data changes, resources, or previously completed operations.
 
-## 15. Bài tập đọc trace
+## 15. Trace-Reading Exercises
 
-### Tình huống A: PropertyReferenceException
+### Scenario A: PropertyReferenceException
 
-Trace có `QueryCreationException`, `PropertyPath` và `PartTreeJpaQuery.<init>` cho method `findByEamil`.
+The trace shows `QueryCreationException`, `PropertyPath`, and `PartTreeJpaQuery.<init>` for method `findByEamil`.
 
-**Nhận diện:** giai đoạn chuẩn bị derived query. Kiểm tra tên thuộc tính và việc method có thực sự phải là custom fragment hay không. Chưa có căn cứ kết luận query đã chạy ở database.
+**Diagnosis:** derived query preparation stage. Verify the property name and whether the method was actually meant to be a custom fragment. There is no basis yet to conclude a query ran in the database.
 
-### Tình huống B: custom implementation ném lỗi
+### Scenario B: Custom Implementation Throws an Error
 
-Trace có `CustomerStatisticsImpl.countActiveCustomers` phía trên `RepositoryComposition.invoke`.
+The trace shows `CustomerStatisticsImpl.countActiveCustomers` above `RepositoryComposition.invoke`.
 
-**Nhận diện:** method đã đi đến implementation custom trong đường composition. Bắt đầu từ thông báo và logic của implementation, rồi kiểm tra các dependency mà nó dùng.
+**Diagnosis:** the method reached the custom implementation via composition. Start from the implementation's message and logic, then inspect the dependencies it uses.
 
-### Tình huống C: converter/constructor thất bại
+### Scenario C: Converter/Constructor Fails
 
-Query có dữ liệu, nhưng trace đi vào converter và constructor DTO ném exception.
+The query returned data, yet the trace enters a converter and a DTO constructor throws an exception.
 
-**Nhận diện:** bước tạo dạng kết quả đang gặp lỗi. Đối chiếu dữ liệu thực tế, kiểu trả về và điều kiện constructor; không chỉ sửa cú pháp query.
+**Diagnosis:** the result-shaping step is failing. Check actual data, return type, and constructor preconditions; do not only tweak query syntax.
 
-### Tình huống D: exception tại JpaTransactionManager.doCommit
+### Scenario D: Exception at JpaTransactionManager.doCommit
 
-Một log cuối thân service đã in, sau đó caller nhận lỗi ở commit.
+A log at the end of the service body already printed, and then the caller receives a commit error.
 
-**Nhận diện:** transaction completion có thể phát hiện lỗi sau khi target method trả về. Xác định các thay đổi trong transaction và nguyên nhân provider/store được giữ trong trace.
+**Diagnosis:** transaction completion can detect errors after the target method returns. Identify changes made within the transaction and the provider/store cause retained in the trace.
 
-### Tình huống E: rollback-only nhưng thiếu nguyên nhân ban đầu
+### Scenario E: rollback-only Missing the Original Cause
 
-Trace sau cùng báo không thể commit vì transaction đã bị đánh dấu rollback-only.
+The final trace reports inability to commit because the transaction was marked rollback-only.
 
-**Nhận diện:** cần tìm lỗi trước cùng bối cảnh, nhất là nơi exception đã bị bắt. Trace commit hiện tại có thể chưa chứa đủ nguyên nhân đầu tiên.
+**Diagnosis:** search for the earlier error in the same context, especially where an exception was caught. The current commit trace may no longer hold the full initial root cause.
 
-### Tình huống F: reactive có nhiều frame operator
+### Scenario F: Reactive with Many Operator Frames
 
-Repository trả publisher, lỗi xuất hiện trên thread xử lý tín hiệu và không có đầy đủ frame service đã tạo pipeline.
+The repository returns a publisher, the error occurs on a signal-processing thread, and frames of the service that built the pipeline are missing.
 
-**Nhận diện:** đọc traceback/checkpoint và phân biệt assembly với execution. Không coi việc thiếu frame service đồng bộ là bằng chứng service chưa tham gia xây luồng.
+**Diagnosis:** read traceback/checkpoints and distinguish assembly from execution. Do not treat missing synchronous service frames as proof the service did not participate in building the flow.
 
-Khi đọc trace repository, hãy nối exception với operation, vai trò của các frame và khả năng của store đang dùng. Kết luận tốt nêu được giai đoạn đã xác định, bằng chứng hỗ trợ và phép kiểm tra tiếp theo để thu hẹp nguyên nhân.
+When reading repository traces, connect the exception to the operation, the role of the frames, and the capabilities of the active store. A strong conclusion states the identified stage, supporting evidence, and the next check to narrow down the root cause.

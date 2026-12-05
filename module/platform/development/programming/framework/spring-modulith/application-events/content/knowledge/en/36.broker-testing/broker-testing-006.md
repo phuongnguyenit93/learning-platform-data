@@ -1,73 +1,73 @@
-# Kiểm thử retry route
+# Retry Route Testing
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Khi event được chuyển qua Kafka hoặc broker khác, lỗi xử lý có thể khiến message đi qua nhiều tuyến: topic chính, một hoặc nhiều retry topic rồi đến dead-letter topic (DLT). **Kiểm thử retry route** xác minh message được chuyển đúng tuyến theo loại lỗi, số lần thử, backoff và chính sách phục hồi.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events allow Spring Modulith modules to communicate through business events, reducing direct dependencies and protecting module boundaries. When events are forwarded through Kafka or another broker, processing failures can send a message through multiple routes: the main topic, one or more retry topics, and finally a dead-letter topic (DLT). **Retry route testing** verifies that messages are routed accurately according to exception type, attempt count, backoff, and recovery policy.
 
-Một test retry route cần chứng minh cả đường đi của message và kết quả nghiệp vụ. Việc listener ném exception hoặc bộ đếm retry tăng chưa đủ; cần xác nhận message xuất hiện ở topic dự kiến, metadata được giữ đúng, consumer cuối cùng xử lý hoặc chuyển DLT theo policy, và side effect không bị lặp.
+A retry route test must prove both the message path and the business outcome. Checking that a listener throws an exception or that a retry counter increments is not enough; you must confirm the message appears on the expected topic, metadata is preserved properly, the consumer eventually processes or routes to the DLT per policy, and side effects are not duplicated.
 
-## 1. Retry route là gì?
+## 1. What is a retry route?
 
-Retry route là đường đi của một message sau khi consumer xử lý thất bại. Tùy cơ chế retry, broker có thể giữ message ở topic ban đầu để thử lại hoặc chuyển message sang các topic retry có thời gian chờ khác nhau.
+A retry route is the path a message takes after a consumer fails to process it. Depending on the retry mechanism, the broker may keep the message on the original topic to retry or forward it to retry topics with different wait delays.
 
-Một tuyến non-blocking retry điển hình:
+A typical non-blocking retry route:
 
 ~~~mermaid
 flowchart LR
-    A[orders] --> B{Listener xử lý}
-    B -->|Thành công| C[Commit offset]
-    B -->|Lỗi tạm thời| D[orders-retry-1s]
+    A[orders] --> B{Listener processes}
+    B -->|Success| C[Commit offset]
+    B -->|Transient error| D[orders-retry-1s]
     D --> E[orders-retry-5s]
     E --> F[orders-retry-30s]
-    F --> G{Thử lại thành công?}
-    G -->|Có| C
-    G -->|Không| H[orders-dlt]
-    B -->|Lỗi không retry| H
+    F --> G{Retry succeeded?}
+    G -->|Yes| C
+    G -->|No| H[orders-dlt]
+    B -->|Non-retryable error| H
 ~~~
 
-Các tên topic trong sơ đồ chỉ minh họa. Tên thực tế phụ thuộc naming strategy và cấu hình của ứng dụng.
+The topic names in the diagram are illustrative. Actual names depend on the application's naming strategy and configuration.
 
-Route cần thể hiện được:
+The route should make clear:
 
-- Event bắt đầu từ topic nào và được consumer group nào nhận.
-- Exception nào được xem là retryable.
-- Retry được chuyển sang topic hoặc tuyến nào.
-- Số lần thử và khoảng chờ ở mỗi bước.
-- Khi nào message được đưa vào DLT.
-- Metadata nào được giữ để điều tra và replay.
+- Which topic the event starts on and which consumer group receives it.
+- Which exceptions are considered retryable.
+- Which retry topic or route failures are forwarded to.
+- The number of attempts and wait interval at each step.
+- When a message is sent to the DLT.
+- What metadata is preserved for investigation and replay.
 
-## 2. Phân biệt blocking retry và retry topic
+## 2. Distinguishing blocking retry from retry topics
 
-Spring Kafka hỗ trợ nhiều cách retry. Hai kiểu phổ biến có hành vi route khác nhau:
+Spring Kafka supports several retry approaches. Two common styles have different routing behavior:
 
-| Cơ chế | Cách xử lý | Hành vi route |
+| Mechanism | How it works | Routing behavior |
 | --- | --- | --- |
-| Blocking retry với DefaultErrorHandler | Consumer thử lại cùng record trong luồng xử lý, thường có backoff. | Record tiếp tục được xử lý tại partition/topic ban đầu; sau khi hết retry có thể được recover hoặc gửi DLT. |
-| Non-blocking retry với RetryableTopic | Record lỗi được publish sang retry topic phù hợp với khoảng chờ; listener nhận lại từ retry topic. | Message đi qua các retry topic rồi DLT nếu không thành công. |
+| Blocking retry with `DefaultErrorHandler` | Consumer retries the same record in the processing thread, typically with backoff. | The record remains on the original partition/topic; after retries are exhausted, it can be recovered or sent to a DLT. |
+| Non-blocking retry with `@RetryableTopic` | Failed records are published to an appropriate retry topic with a delay; listeners consume from the retry topic. | The message traverses retry topics and then the DLT if still unsuccessful. |
 
-Blocking retry có thể giữ partition không tiến lên trong lúc chờ, ảnh hưởng các record phía sau cùng partition. Retry topic cho phép consumer tiếp tục xử lý record khác trên topic chính, nhưng thứ tự xử lý tổng thể có thể thay đổi vì record đang retry được xử lý muộn hơn.
+Blocking retry can pause progress on the partition while waiting, affecting subsequent records on the same partition. Retry topics allow the consumer to continue processing other records on the main topic, though overall processing order may change because retried records are processed later.
 
-Không nên dùng một test chung để khẳng định cả hai cơ chế. Test blocking retry cần kiểm tra số lần invocation, backoff và hành vi recover của error handler. Test retry topic cần kiểm tra topic đích, chuyển tuyến giữa các retry stage và DLT.
+Do not use a single generic test to assert both mechanisms. Blocking retry tests should verify invocation counts, backoff, and error handler recovery behavior. Retry topic tests should verify target topics, routing across retry stages, and the DLT.
 
-## 3. Thiết kế route theo loại exception
+## 3. Designing routes by exception type
 
-Route phải phản ánh ý nghĩa của lỗi. Ví dụ:
+Routes should reflect the meaning of each failure. For example:
 
-| Loại lỗi | Retry? | Tuyến mong đợi |
+| Failure type | Retry? | Expected route |
 | --- | --- | --- |
-| Timeout dependency tạm thời | Có, nếu thao tác an toàn khi lặp | Retry topic với backoff tăng dần |
-| HTTP 429/rate limit | Có, theo Retry-After hoặc policy | Retry topic có khoảng chờ phù hợp |
-| Database connection tạm lỗi | Có giới hạn | Retry topic hoặc blocking retry |
-| Payload sai schema | Không | DLT/quarantine ngay hoặc sau bước kiểm tra phù hợp |
-| Vi phạm quy tắc nghiệp vụ | Thường không | Event kết quả nghiệp vụ hoặc DLT tùy hợp đồng |
-| Lỗi lập trình không xác định | Không nên retry mù quáng | DLT và cảnh báo |
-| Hết retry budget | Không tiếp tục tự động | DLT hoặc trạng thái cần can thiệp |
+| Temporary dependency timeout | Yes, if the operation is safe to repeat | Retry topic with increasing backoff |
+| HTTP 429 / rate limit | Yes, per `Retry-After` or policy | Retry topic with an appropriate delay |
+| Temporary database connection failure | Bounded | Retry topic or blocking retry |
+| Schema-invalid payload | No | DLT/quarantine immediately or after appropriate validation |
+| Business rule violation | Usually no | Business outcome event or DLT depending on contract |
+| Unknown programming bug | Should not retry blindly | DLT and alert |
+| Exhausted retry budget | Do not continue automatically | DLT or state requiring intervention |
 
-Một lỗi nghiệp vụ hợp lệ như hàng không đủ không nhất thiết là lỗi consume. Handler nên phát event kết quả như InventoryUnavailable nếu đó là một nhánh nghiệp vụ bình thường. DLT dành cho message không thể xử lý theo hợp đồng hoặc lỗi kỹ thuật đã hết chính sách phục hồi.
+A valid business failure such as insufficient stock is not necessarily a consumption failure. The handler should publish a business outcome event such as `InventoryUnavailable` if that is a normal business branch. The DLT is meant for messages that violate the contract or technical failures that have exhausted recovery policy.
 
-Khi phân loại exception, cần xét cả cause chain và hợp đồng của dependency. Một SocketTimeoutException có thể xảy ra trước khi request được gửi hoặc sau khi hệ thống đích đã thực hiện side effect. Trường hợp thứ hai cần đối soát trước khi gửi lại.
+When classifying exceptions, inspect both the cause chain and the dependency's contract. A `SocketTimeoutException` might occur before the request was sent or after the target system already executed the side effect. The latter case requires reconciliation before resending.
 
-## 4. Cấu hình retry topic bằng Spring Kafka
+## 4. Configuring retry topics with Spring Kafka
 
-Với non-blocking retry, Spring Kafka cung cấp annotation RetryableTopic để tạo tuyến retry và DLT. Ví dụ:
+For non-blocking retries, Spring Kafka provides the `@RetryableTopic` annotation to establish retry routes and a DLT. Example:
 
 ~~~java
 @Component
@@ -99,13 +99,13 @@ class OrderConsumer {
 }
 ~~~
 
-Ví dụ minh họa cấu hình retry topic; các thuộc tính annotation và cách khai báo DLT cần đối chiếu với phiên bản Spring Kafka của ứng dụng. Với cấu hình attempts, hãy xác minh cách phiên bản đang dùng tính tổng số lần giao, bao gồm hay không bao gồm lần xử lý đầu tiên, trước khi viết assertion.
+This example illustrates retry topic configuration; annotation attributes and DLT declarations must be checked against your application's Spring Kafka version. For `attempts`, verify how your version counts total deliveries—whether it includes or excludes the initial attempt—before writing assertions.
 
-Trong test, không chỉ kiểm tra annotation có mặt. Cần chứng minh một exception thuộc include đi vào retry route, exception thuộc exclude không bị thử lại theo policy và record hết số lần thử đi đến DLT.
+In tests, do not merely verify that the annotation is present. Prove that an `include` exception enters the retry route, an `exclude` exception is not retried per policy, and a record that exhausts all attempts lands in the DLT.
 
-## 5. Blocking retry với DefaultErrorHandler
+## 5. Blocking retry with `DefaultErrorHandler`
 
-Với blocking retry, DefaultErrorHandler có thể kết hợp BackOff và DeadLetterPublishingRecoverer. Ví dụ khái quát:
+For blocking retries, `DefaultErrorHandler` can combine `BackOff` and `DeadLetterPublishingRecoverer`. Conceptual example:
 
 ~~~java
 @Bean
@@ -127,39 +127,39 @@ DefaultErrorHandler kafkaErrorHandler(
 }
 ~~~
 
-Trong ví dụ, retryable exception được thử lại theo BackOff; lỗi không retryable được chuyển thẳng đến recoverer. Số lần retry và cách tính tổng invocation phải được xác nhận theo API/version đang dùng. Không dùng test của retry topic để kiểm tra cấu hình này vì record không đi qua các retry topic.
+In this example, retryable exceptions are retried according to `BackOff`; non-retryable errors go straight to the recoverer. Retry counts and how total invocations are calculated must be verified against the API/version in use. Do not use retry-topic assertions to test this configuration because records do not traverse retry topics.
 
-## 6. Kiểm thử topology của retry route
+## 6. Testing retry route topology
 
-Trước khi gửi message, xác định topology mong đợi:
+Before sending messages, define the expected topology:
 
-- Topic chính.
-- Các retry topic và thứ tự của chúng.
+- Main topic.
+- Retry topics and their order.
 - DLT.
-- Partition count và replication phù hợp.
-- Consumer group xử lý từng tuyến.
-- Listener hoặc recoverer chịu trách nhiệm ở từng topic.
+- Appropriate partition count and replication.
+- Consumer groups processing each route.
+- Listeners or recoverers responsible for each topic.
 
-Topic name có thể được tạo theo suffixing strategy hoặc cấu hình custom. Test nên lấy tên từ cấu hình hoặc khai báo topology cố định cho môi trường test, tránh phụ thuộc vào một tên suffix tự suy đoán.
+Topic names may be generated via a suffixing strategy or custom configuration. Tests should read names from configuration or declare fixed test-environment topology instead of guessing suffixes.
 
-Với retry topic, partition count cần tương thích với yêu cầu định tuyến key và tải. Nếu topic retry có số partition khác topic chính, record có thể không còn giữ được partition mapping như mong muốn. Hãy kiểm thử key và partition thực tế nếu nghiệp vụ phụ thuộc vào thứ tự theo key.
+With retry topics, partition counts should be compatible with key routing and load requirements. If a retry topic has a different partition count than the main topic, records may not preserve the expected partition mapping. Test actual keys and partitions if business logic depends on per-key ordering.
 
-## 7. Chọn broker cho test
+## 7. Choosing a broker for tests
 
-Có hai lựa chọn thường dùng:
+There are two common options:
 
-| Môi trường | Phù hợp với |
+| Environment | Best suited for |
 | --- | --- |
-| Embedded Kafka từ spring-kafka-test | Test route, header, retry stage, DLT và consumer group trong suite nhanh. |
-| Kafka qua Testcontainers | Test gần production hơn về broker image, listener configuration, security, replication và broker behavior. |
+| Embedded Kafka from `spring-kafka-test` | Testing routes, headers, retry stages, DLT, and consumer groups in a fast suite. |
+| Kafka via Testcontainers | Testing closer to production for broker image, listener config, security, replication, and broker behavior. |
 
-Embedded Kafka giúp test không cần broker bên ngoài và phù hợp để xác minh logic route. Testcontainers phù hợp khi cần kiểm tra cấu hình broker thật hơn, chẳng hạn SASL/TLS, ACL hoặc hành vi liên quan phiên bản Kafka.
+Embedded Kafka lets tests run without an external broker and works well for verifying routing logic. Testcontainers is better when you need to verify real broker configuration such as SASL/TLS, ACLs, or Kafka-version-specific behavior.
 
-Không nên thay broker bằng mock hoàn toàn khi mục tiêu test là xác minh record thực sự được publish sang retry topic hoặc DLT. Mock có thể kiểm tra listener gọi recoverer, nhưng không xác minh serialization, topic tồn tại, partition, header hoặc broker acknowledgement.
+Do not replace the broker completely with mocks when the test goal is verifying that records are actually published to a retry topic or DLT. Mocks can verify that a listener calls a recoverer, but they cannot verify serialization, topic existence, partitions, headers, or broker acknowledgement.
 
-## 8. Cấu trúc integration test với Embedded Kafka
+## 8. Structuring integration tests with Embedded Kafka
 
-Một test có thể khởi chạy broker nhúng và Spring context:
+A test can start an embedded broker and Spring context:
 
 ~~~java
 @SpringBootTest
@@ -175,20 +175,20 @@ class OrderRetryRouteTest {
 
     @Test
     void routesTransientFailureThroughRetryTopic() {
-        // Gửi event có key riêng cho test.
-        // Chờ consumer retry nhận event và xử lý thành công.
-        // Xác minh số lần thử và side effect chỉ xảy ra một lần.
+        // Send an event with a test-specific key.
+        // Wait for the retry consumer to receive the event and succeed.
+        // Verify attempt count and that the side effect occurred only once.
     }
 }
 ~~~
 
-Đây là skeleton minh họa. Cần cấu hình bootstrap servers, serializer/deserializer, group ID và retry topic topology theo phiên bản Spring Kafka. Nếu retry topics được tự tạo, chờ topology sẵn sàng trước khi gửi event; nếu khai báo topic tường minh, bảo đảm tất cả topic cần thiết có đủ partition.
+This is an illustrative skeleton. You must configure bootstrap servers, serializer/deserializer, group ID, and retry topic topology matching your Spring Kafka version. If retry topics are auto-created, wait for topology readiness before sending events; if topics are declared explicitly, ensure every required topic has enough partitions.
 
-Trong một số phiên bản, EmbeddedKafka cung cấp broker address qua property riêng; Spring Boot cần được cấu hình dùng đúng address đó. Không giả định broker nhúng tự động dùng đúng bootstrap servers của application nếu chưa cấu hình.
+In some versions, `@EmbeddedKafka` exposes the broker address through a specific property; Spring Boot must be configured to use that address. Do not assume an embedded broker automatically wires into the application's bootstrap servers without configuration.
 
-## 9. Gửi message và chờ route một cách xác định
+## 9. Sending messages and waiting deterministically for routing
 
-Test nên gửi record với key và eventId riêng, đợi broker xác nhận send rồi mới bắt đầu assertion:
+Tests should send a record with a dedicated key and `eventId`, wait for the broker to confirm the send, and only then start assertions:
 
 ~~~java
 SendResult<String, OrderConfirmed> result =
@@ -205,9 +205,9 @@ assertThat(result.getRecordMetadata().topic())
     .isEqualTo("orders");
 ~~~
 
-Đoạn code minh họa cần thay record constructor theo event contract thực tế. Việc send hoàn tất chỉ xác nhận producer nhận được kết quả gửi theo cấu hình broker; nó chưa chứng minh listener đã xử lý xong hoặc message đã đi qua retry route.
+In the illustrative snippet, replace the record constructor with your actual event contract. Send completion only confirms the producer received the send result per broker configuration; it does not prove the listener finished processing or the message went through the retry route.
 
-Để chờ kết quả, dùng Awaitility hoặc cơ chế đồng bộ trong test:
+To wait for outcomes, use Awaitility or synchronization primitives in tests:
 
 ~~~java
 await()
@@ -220,20 +220,20 @@ await()
     );
 ~~~
 
-Không dùng Thread.sleep cố định để giả định retry đã chạy xong. Thời gian scheduling, rebalance và tốc độ broker có thể thay đổi giữa local và CI.
+Do not use fixed `Thread.sleep` calls to assume retries have finished. Scheduling, rebalancing, and broker speed vary between local machines and CI.
 
-## 10. Kiểm thử route khi lỗi tạm thời rồi thành công
+## 10. Testing routes that fail transiently and then succeed
 
-Kịch bản quan trọng nhất là listener thất bại một vài lần vì lỗi tạm thời rồi xử lý thành công:
+The most important scenario is a listener failing a few times due to a transient error and then succeeding:
 
-1. Gửi event vào topic chính.
-2. Test fixture làm lần xử lý đầu tiên ném TransientInventoryException.
-3. Xác minh record được chuyển đến retry topic theo backoff.
-4. Lần xử lý sau thành công.
-5. Xác minh projection hoặc side effect cuối cùng tồn tại.
-6. Xác minh event không bị đưa vào DLT.
+1. Send an event to the main topic.
+2. A test fixture causes the first attempt(s) to throw `TransientInventoryException`.
+3. Verify the record is forwarded to the retry topic according to backoff.
+4. The subsequent attempt succeeds.
+5. Verify the final projection or side effect exists.
+6. Verify the event was not sent to the DLT.
 
-Có thể dùng một test collaborator thread-safe để điều khiển số lần lỗi:
+You can use a thread-safe test collaborator to control failure counts:
 
 ~~~java
 class RetryFailurePlan {
@@ -250,27 +250,27 @@ class RetryFailurePlan {
 }
 ~~~
 
-Trong integration test, collaborator phải được inject vào listener thật. Không mock Kafka consumer hoặc retry infrastructure. Chỉ thay dependency nghiệp vụ gây lỗi để test điều khiển được kết quả.
+In integration tests, the collaborator must be injected into the real listener. Do not mock the Kafka consumer or retry infrastructure. Only replace the failing business dependency so the test can control the outcome.
 
-Assert số lần invocation, topic retry đã nhận record và kết quả nghiệp vụ cuối. Nếu nhiều retry stage được cấu hình, kiểm tra record đi qua đúng stage theo policy thay vì chỉ xác nhận listener được gọi nhiều lần.
+Assert the invocation count, which retry topics received the record, and the final business result. If multiple retry stages are configured, verify the record traversed the expected stages per policy rather than only checking that the listener was called multiple times.
 
-## 11. Kiểm thử lỗi không retry
+## 11. Testing non-retryable failures
 
-Với lỗi không retryable, message cần đi theo tuyến được cấu hình, thường là DLT hoặc quarantine ngay:
+For non-retryable errors, the message must follow the configured path, typically going straight to the DLT or quarantine:
 
-- Gửi một event có payload hợp lệ về mặt serialization nhưng vi phạm event contract hoặc gây InvalidOrderEventException.
-- Xác minh listener không đi qua retry stages dành cho lỗi tạm thời.
-- Xác minh record xuất hiện ở DLT theo policy.
-- Xác minh metadata ghi lại topic gốc, exception và thời điểm lỗi.
-- Xác minh handler nghiệp vụ không tạo side effect một phần.
+- Send an event with serialization-valid payload that violates the event contract or triggers `InvalidOrderEventException`.
+- Verify the listener skips retry stages meant for transient failures.
+- Verify the record appears on the DLT per policy.
+- Verify metadata records the original topic, exception, and failure timestamp.
+- Verify the business handler creates no partial side effects.
 
-Đừng chỉ kiểm tra DLT có một record. Cần xác minh record đó chính là event vừa gửi bằng eventId/key, không phải record cũ còn lại từ test khác.
+Do not merely check that the DLT contains a record. Verify that the record is the exact event just sent by checking `eventId`/key, not a leftover record from another test.
 
-Nếu lỗi là kết quả nghiệp vụ bình thường, test nên xác minh event kết quả nghiệp vụ được phát và DLT không nhận record. Đây là cách phân biệt xử lý nghiệp vụ với lỗi kỹ thuật.
+If the failure is a normal business outcome, tests should verify the business outcome event was published and the DLT received no record. This distinguishes business handling from technical failures.
 
-## 12. Kiểm thử hết retry budget và DLT
+## 12. Testing exhausted retry budgets and the DLT
 
-Khi mọi lần thử đều thất bại, record phải đến DLT sau khi retry budget cạn:
+When all attempts fail, the record must reach the DLT once the retry budget is exhausted:
 
 ~~~mermaid
 sequenceDiagram
@@ -288,230 +288,230 @@ sequenceDiagram
     C-->>D: Retry budget exhausted
 ~~~
 
-Test cần xác minh:
+Tests must verify:
 
-- Số lần xử lý tổng thể theo semantics của cấu hình.
-- Không có retry stage ngoài dự kiến.
-- DLT nhận đúng một record cho eventId.
-- Không còn record cùng eventId trong retry topic đang chờ xử lý.
-- DLT handler ghi nhận trạng thái điều tra hoặc phát cảnh báo theo thiết kế.
-- Publication/offset của từng tuyến được commit theo semantics của listener container.
+- Total processing attempts match the configured semantics.
+- No unexpected retry stages occur.
+- The DLT receives exactly one record for that `eventId`.
+- No record with the same `eventId` remains pending in retry topics.
+- The DLT handler records investigation state or emits alerts as designed.
+- Publications/offsets on each route are committed according to listener container semantics.
 
-Nếu DLT handler cũng thất bại, cần xác định policy cho lỗi DLT: retry, giữ record, dừng consumer hay chuyển sang quy trình vận hành. Không giả định DLT là nơi message tự động an toàn và không thể lỗi.
+If the DLT handler itself fails, define a policy for DLT errors: retry, retain the record, pause the consumer, or escalate to operations. Do not assume the DLT is a place where messages are automatically safe and cannot fail.
 
-## 13. Kiểm tra header và metadata trên mỗi route
+## 13. Verifying headers and metadata on each route
 
-Khi message đi qua retry topic, broker record thường mang metadata phục vụ retry và điều tra. Tùy Spring Kafka version, các header có thể thể hiện:
+When a message traverses retry topics, broker records typically carry metadata for retry tracking and investigation. Depending on Spring Kafka version, headers can expose:
 
-- Topic gốc.
-- Partition và offset gốc.
-- Timestamp của lần gửi ban đầu.
-- Exception class và message gần nhất.
-- Thông tin delivery attempt hoặc retry destination.
-- Key và các header nghiệp vụ của producer.
+- Original topic.
+- Original partition and offset.
+- Original send timestamp.
+- Most recent exception class and message.
+- Delivery attempt or retry destination information.
+- Key and producer business headers.
 
-Test nên kiểm tra metadata qua API/header contract của phiên bản đang dùng. Không hardcode tên header nội bộ nếu thư viện cung cấp constant hoặc abstraction công khai. Nếu cần tương thích nhiều phiên bản, viết adapter test đọc metadata theo API đã được khóa trong dependency.
+Tests should inspect metadata through the API/header contract of the version in use. Do not hardcode internal header names if the library provides public constants or abstractions. If cross-version compatibility is needed, write a test adapter that reads metadata using the dependency-locked API.
 
-Các assertion hữu ích:
+Useful assertions:
 
-| Thuộc tính | Điều cần xác minh |
+| Attribute | What to verify |
 | --- | --- |
-| Event ID | Giữ nguyên qua retry và DLT. |
-| Key | Không bị mất hoặc thay đổi ngoài ý muốn. |
-| Original topic | Có thể truy ra topic ban đầu. |
-| Retry attempt | Tăng đúng theo từng lần giao. |
-| Exception metadata | Ghi đúng loại lỗi cuối hoặc lỗi đã cấu hình. |
-| Correlation ID | Được giữ để nối trace và log. |
-| Timestamp | Phân biệt thời điểm phát ban đầu và thời điểm retry. |
+| Event ID | Preserved across retries and DLT. |
+| Key | Not lost or altered unexpectedly. |
+| Original topic | Traceable back to the initial topic. |
+| Retry attempt | Increments properly per delivery. |
+| Exception metadata | Records the last or configured exception type accurately. |
+| Correlation ID | Preserved to link traces and logs. |
+| Timestamp | Distinguishes original publish time from retry time. |
 
-Tránh đưa stack trace quá dài hoặc payload nhạy cảm vào header. Header có giới hạn kích thước thực tế và có thể được sao chép qua nhiều topic.
+Avoid putting overly large stack traces or sensitive payloads into headers. Headers have practical size limits and get copied across multiple topics.
 
-## 14. Kiểm thử key, partition và thứ tự
+## 14. Testing keys, partitions, and ordering
 
-Kafka chỉ bảo đảm thứ tự trong một partition. Nếu route retry chuyển record sang topic khác, thứ tự giữa record đang retry và record mới trên topic chính có thể thay đổi. Đây là đặc tính quan trọng của non-blocking retry.
+Kafka only guarantees ordering within a single partition. When a retry route moves a record to another topic, ordering between the retrying record and newer records on the main topic can change. This is a core property of non-blocking retries.
 
-Ví dụ:
+Example:
 
-1. Event OrderUpdated version 4 bị lỗi và được chuyển sang retry topic.
-2. Event OrderUpdated version 5 tiếp tục được xử lý trên topic chính.
-3. Version 5 có thể hoàn tất trước version 4.
+1. Event `OrderUpdated` version 4 fails and moves to a retry topic.
+2. Event `OrderUpdated` version 5 continues processing on the main topic.
+3. Version 5 may finish before version 4.
 
-Nếu projection ghi đè theo thứ tự đến, dữ liệu có thể lùi về version 4 khi retry hoàn tất. Consumer cần kiểm tra aggregateVersion hoặc sequence và bỏ qua event cũ.
+If a projection overwrites blindly in arrival order, data can regress to version 4 when the retry succeeds. Consumers must check `aggregateVersion` or sequence numbers and ignore stale events.
 
-Test nên gửi nhiều event cùng key, cố tình làm event đầu retry và xác minh:
+Tests should send multiple events with the same key, intentionally make the first event retry, and verify:
 
-- Key được giữ đúng qua route.
-- Partition mapping phù hợp với topology đã cấu hình.
-- Test không giả định thứ tự hoàn tất giữa main topic và retry topic.
-- Projection không bị lùi version.
-- Các event cùng aggregate được xử lý theo policy nghiệp vụ.
+- Keys are preserved across routes.
+- Partition mapping matches configured topology.
+- The test does not assume completion order between the main topic and retry topics.
+- Projections do not regress in version.
+- Events for the same aggregate are handled according to business policy.
 
-Nếu nghiệp vụ bắt buộc strict ordering, hãy cân nhắc blocking retry hoặc thiết kế serialization theo aggregate key; non-blocking retry topic có thể không đáp ứng thứ tự toàn cục.
+If strict ordering is mandatory for business logic, consider blocking retries or serialized processing by aggregate key; non-blocking retry topics may not satisfy global ordering.
 
-## 15. Kiểm thử route tùy chỉnh theo exception hoặc destination
+## 15. Testing custom routes by exception or destination
 
-Một hệ thống có thể định tuyến DLT khác nhau tùy loại exception, tenant hoặc nhóm nghiệp vụ. Ví dụ lỗi dữ liệu có thể vào orders-invalid.dlt, lỗi dependency vào orders-transient.dlt.
+A system may route to different DLTs depending on exception type, tenant, or business domain. For example, data errors might go to `orders-invalid.dlt` while dependency errors go to `orders-transient.dlt`.
 
-Khi có custom destination resolver, test nên bao phủ:
+When a custom destination resolver exists, tests should cover:
 
-- Mỗi exception category được ánh xạ đúng destination.
-- Exception lạ có fallback route rõ ràng.
-- Không tạo topic name từ payload không tin cậy mà không validate.
-- DLT destination tồn tại và có đủ partition.
-- ACL của consumer/producer cho phép publish đến đúng topic đích.
-- Metadata gốc được giữ qua custom route.
+- Each exception category maps to the right destination.
+- Unknown exceptions have a clear fallback route.
+- Topic names are not constructed from untrusted payloads without validation.
+- The DLT destination exists and has enough partitions.
+- Consumer/producer ACLs permit publishing to the target topic.
+- Original metadata is preserved across custom routes.
 
-Không nên chỉ unit test resolver. Cần ít nhất một integration test xác minh record thực sự được publish vào destination do resolver chọn.
+Do not unit test the resolver alone. Include at least one integration test verifying records are actually published to the destination chosen by the resolver.
 
-## 16. Kiểm thử idempotency khi route retry
+## 16. Testing idempotency on retry routes
 
-Retry có nghĩa một event có thể được xử lý nhiều lần. Một lần xử lý có thể đã commit side effect rồi consumer gặp lỗi trước khi offset hoặc publication được xác nhận. Vì vậy, handler phải idempotent.
+Retries mean an event may be processed multiple times. One attempt may commit side effects and then fail before the offset or publication is confirmed. Therefore, handlers must be idempotent.
 
-Các cách thường dùng:
+Common techniques:
 
-- Giữ eventId ổn định qua main, retry và DLT.
-- Lưu eventId đã xử lý trong inbox cùng transaction với side effect.
-- Dùng unique constraint theo business key/eventId.
-- Dùng idempotency key ổn định khi gọi hệ thống ngoài.
-- Kiểm tra aggregate version để không áp dụng event cũ.
+- Keep `eventId` stable across main, retry, and DLT topics.
+- Store processed `eventId` values in an inbox within the same transaction as side effects.
+- Use unique constraints on business keys/`eventId`.
+- Pass a stable idempotency key when calling external systems.
+- Check aggregate version so stale events are not applied.
 
-Test nên xác minh một event có thể được giao nhiều lần nhưng chỉ tạo một reservation, một payment capture hoặc một bản ghi projection theo semantics nghiệp vụ. Không chỉ đếm số lần listener được gọi; cần kiểm tra số side effect bền vững.
+Tests should verify that an event delivered multiple times still produces only one reservation, one payment capture, or one projection record per business semantics. Do not merely count listener invocations; assert durable side effects.
 
-## 17. Kiểm thử DLT và replay
+## 17. Testing DLT and replay
 
-DLT là nơi lưu record không thể tiếp tục retry tự động. Một quy trình vận hành có thể sửa dữ liệu, khắc phục dependency rồi replay record về topic chính hoặc một topic phục hồi riêng.
+The DLT holds records that cannot continue automatic retries. An operational workflow may fix data or restore dependencies and then replay records back to the main topic or a dedicated recovery topic.
 
-Test replay cần xác minh:
+Replay tests must verify:
 
-1. Record DLT giữ eventId, key và metadata gốc.
-2. Replay dùng chính sách rõ ràng và có audit.
-3. Event được đưa về đúng topic/route.
-4. Handler idempotent nên replay không nhân đôi side effect đã commit.
-5. Nếu lỗi vẫn còn, record lại đi theo retry route hoặc DLT theo policy.
-6. Không replay vô hạn mà không có giới hạn hoặc trạng thái điều tra.
+1. DLT records retain `eventId`, key, and original metadata.
+2. Replay follows an explicit, audited policy.
+3. Events are routed back to the right topic/route.
+4. Handlers are idempotent so replay does not duplicate already-committed side effects.
+5. If the failure persists, the record follows the retry route or DLT again per policy.
+6. Replay is bounded and tracks investigation state rather than looping endlessly.
 
-Không tự động replay toàn bộ DLT sau khi deploy. Một phần record có thể là dữ liệu không hợp lệ hoặc lỗi nghiệp vụ không thể sửa bằng code mới.
+Do not automatically replay the entire DLT after every deployment. Some records may represent invalid data or business rules that new code cannot fix.
 
-## 18. Cô lập test broker và dữ liệu
+## 18. Isolating broker tests and data
 
-Test retry route dễ bị nhiễm trạng thái từ lần chạy trước nếu dùng topic và group ID cố định. Hãy:
+Retry route tests easily suffer from leftover state when using fixed topic and group IDs. Do the following:
 
-- Dùng topic riêng hoặc prefix duy nhất cho test run.
-- Dùng consumer group ID riêng cho test.
-- Tạo eventId/key duy nhất.
-- Đọc đúng record theo eventId thay vì lấy record đầu tiên trong topic.
-- Khởi tạo offset ở vị trí phù hợp, thường là earliest cho topic mới.
-- Chờ consumer group và retry topology sẵn sàng trước khi gửi.
-- Dừng consumer test và dọn topic/container sau khi listener hoàn tất.
+- Use dedicated topics or a unique prefix per test run.
+- Use dedicated consumer group IDs for tests.
+- Generate unique `eventId`/keys.
+- Read matching records by `eventId` rather than grabbing the first record on the topic.
+- Initialize offsets appropriately, usually `earliest` for fresh topics.
+- Wait for consumer groups and retry topology readiness before sending.
+- Stop test consumers and clean up topics/containers after listeners finish.
 
-Nếu dùng Embedded Kafka với context cache, bảo đảm broker lifecycle tương thích với Spring ApplicationContext. Nếu dùng Testcontainers, không để test class dừng container trong khi context khác còn giữ kết nối.
+If using Embedded Kafka with context caching, ensure broker lifecycle matches the Spring `ApplicationContext`. If using Testcontainers, do not let a test class stop a container while another cached context still holds connections.
 
-Không xóa hoặc reset topic dùng chung khi test khác đang chạy song song. Nếu cần parallel execution, tách topic/group theo worker hoặc dùng broker/container riêng.
+Do not delete or reset shared topics while other tests run in parallel. If parallel execution is needed, isolate topics/groups per worker or use separate brokers/containers.
 
-## 19. Embedded Kafka và Testcontainers: chọn cách nào?
+## 19. Embedded Kafka vs. Testcontainers: which to choose?
 
-| Tiêu chí | Embedded Kafka | Kafka Testcontainers |
+| Criterion | Embedded Kafka | Kafka Testcontainers |
 | --- | --- | --- |
-| Tốc độ suite | Thường nhanh hơn và tích hợp trực tiếp với Spring test. | Chậm hơn do khởi động container. |
-| Route retry cơ bản | Phù hợp để kiểm tra retry topics và DLT. | Phù hợp. |
-| Cấu hình broker production-like | Có giới hạn theo broker test. | Có thể dùng image/version gần production. |
-| SASL/TLS/ACL | Tùy khả năng cấu hình test broker. | Phù hợp hơn khi cần xác minh cấu hình thực. |
-| Replication và nhiều broker | Không phải lựa chọn mặc định. | Có thể dựng topology nhiều broker nếu cần. |
-| CI | Cần Java và test dependency. | Cần Docker/container runtime. |
+| Suite speed | Usually faster and directly integrated with Spring tests. | Slower due to container startup. |
+| Basic retry routing | Suitable for testing retry topics and DLT. | Suitable. |
+| Production-like broker config | Limited by embedded test broker. | Can use production-like images/versions. |
+| SASL/TLS/ACLs | Limited to test broker capabilities. | Better suited when real config verification is needed. |
+| Replication and multi-broker | Not the default option. | Can stand up multi-broker topologies if needed. |
+| CI | Requires Java and test dependencies. | Requires Docker/container runtime. |
 
-Có thể dùng Embedded Kafka cho test route thường xuyên và một số integration test Testcontainers cho security, broker version hoặc replication. Không cần dùng cluster lớn cho mọi test nếu mục tiêu chỉ là kiểm tra exception routing.
+You can use Embedded Kafka for frequent route tests and a focused set of Testcontainers integration tests for security, broker versions, or replication. You do not need a large cluster for every test when the goal is only verifying exception routing.
 
-## 20. Kiểm thử retry route không flaky
+## 20. Keeping retry route tests non-flaky
 
-Retry route phụ thuộc scheduler, broker và consumer thread. Test sẽ dễ flaky nếu assertion dựa trên thời gian cứng hoặc dùng chung topic.
+Retry routes depend on schedulers, brokers, and consumer threads. Tests become flaky if assertions rely on hardcoded timings or shared topics.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng backoff ngắn trong profile test nhưng vẫn giữ thứ tự các stage.
-- Dùng Awaitility với timeout tổng thể hữu hạn.
-- Đợi record theo eventId và topic cụ thể.
-- Không giả định chính xác thời điểm record được giao; kiểm tra nó không đến trước ngưỡng tối thiểu chỉ khi test đó thực sự cần xác minh delay.
-- Dùng AtomicInteger hoặc fixture thread-safe cho failure plan.
-- Không dùng Thread.sleep để đồng bộ test.
-- Đặt timeout đủ rộng cho CI nhưng không kéo dài vô hạn.
-- Sau khi đạt assertion, chờ các listener liên quan kết thúc trước cleanup.
+- Use short backoffs in the test profile while preserving stage ordering.
+- Use Awaitility with a finite overall timeout.
+- Wait for records by specific `eventId` and topic.
+- Do not assume exact delivery timestamps; only assert a record did not arrive before a minimum threshold when the test specifically verifies delay.
+- Use `AtomicInteger` or thread-safe fixtures for failure plans.
+- Do not use `Thread.sleep` for test synchronization.
+- Set timeouts wide enough for CI without hanging indefinitely.
+- After assertions succeed, wait for related listeners to finish before cleanup.
 
-Nếu cần xác minh backoff, kiểm tra khoảng thời gian quan sát được trong biên dung sai thay vì đòi timestamp chính xác đến mili giây. Đồng hồ CI và tải broker có thể làm thời điểm giao dao động.
+If verifying backoff, check observed elapsed intervals within a tolerance margin rather than demanding millisecond precision. CI clocks and broker load can cause delivery timing jitter.
 
-## 21. Kiểm thử retry route với transaction
+## 21. Testing retry routes with transactions
 
-Nếu consumer dùng Kafka transaction hoặc listener cập nhật database trong transaction, cần kiểm tra cả route và commit semantics:
+If consumers use Kafka transactions or listeners update a database within transactions, test both routing and commit semantics:
 
-- Khi xử lý thành công, offset và side effect được commit theo cấu hình.
-- Khi handler rollback, record được retry hoặc chuyển route theo error handler.
-- Khi publish sang retry topic thất bại, record gốc không bị mất theo semantics đã cấu hình.
-- Khi publish DLT thất bại, recovery không âm thầm đánh dấu message đã xử lý.
-- Khi listener đã commit side effect nhưng offset commit lỗi, redelivery không tạo side effect trùng.
+- On success, offsets and side effects commit according to configuration.
+- When the handler rolls back, the record is retried or routed per error handler.
+- When publishing to a retry topic fails, the original record is not lost under configured semantics.
+- When publishing to the DLT fails, recovery does not silently mark the message as processed.
+- When the listener committed side effects but offset commit failed, redelivery does not create duplicate side effects.
 
-Không giả định transaction database và Kafka tự động là một transaction phân tán duy nhất. Nếu dùng Kafka transaction, transaction manager và container cần được cấu hình phù hợp; nếu ghi database và publish Kafka, cần outbox hoặc cơ chế phối hợp tương ứng.
+Do not assume a database transaction and Kafka automatically form a single distributed transaction. If using Kafka transactions, the transaction manager and container must be configured appropriately; if writing to a database and publishing to Kafka, use an outbox or equivalent coordination mechanism.
 
-## 22. Kiểm thử lỗi của chính retry route
+## 22. Testing failures of the retry route itself
 
-Retry infrastructure cũng có thể thất bại. Nên kiểm tra các tình huống:
+Retry infrastructure can fail too. Test these scenarios:
 
-| Lỗi | Điều cần xác minh |
+| Failure | What to verify |
 | --- | --- |
-| Retry topic không tồn tại | Provisioning hoặc auto-creation thất bại được phát hiện rõ. |
-| Không có quyền publish retry topic | Error được log/alert; record không bị xem là đã xử lý thành công. |
-| Broker tạm mất kết nối | Producer retry hoặc container recovery theo policy. |
-| DLT publish thất bại | Record được giữ/recover theo error handler; không mất im lặng. |
-| Deserializer lỗi trên retry topic | DLT/quarantine nhận metadata đủ để điều tra. |
-| Retry consumer không chạy | Backlog/lag của retry topic được quan sát và cảnh báo. |
-| Rebalance giữa lúc retry | Record có thể được giao lại nhưng không lặp side effect. |
-| DLT handler thất bại | Có chính sách retry hoặc can thiệp riêng cho DLT. |
+| Retry topic missing | Provisioning or auto-creation failure is clearly detected. |
+| Lacking permission to publish to retry topic | Error is logged/alerted; record is not treated as successfully processed. |
+| Temporary broker disconnect | Producer retries or container recovers per policy. |
+| DLT publish failure | Record is retained/recovered per error handler; not silently dropped. |
+| Deserializer failure on retry topic | DLT/quarantine captures enough metadata for investigation. |
+| Retry consumer not running | Retry topic backlog/lag is observed and alerted. |
+| Rebalance mid-retry | Record may be redelivered without duplicating side effects. |
+| DLT handler failure | Dedicated retry or intervention policy exists for the DLT. |
 
-Test các lỗi hạ tầng này thường cần broker integration test và một số test điều khiển producer/consumer. Không nên cố tạo mọi lỗi trong từng test route cơ bản; chọn scenario đại diện để suite vẫn ổn định.
+Testing these infrastructure faults typically requires broker integration tests plus controlled producer/consumer tests. Do not try to inject every fault into every basic route test; pick representative scenarios so the suite stays stable.
 
-## 23. Quan sát retry route trong test và production
+## 23. Observing retry routes in tests and production
 
-Để debug route, ghi nhận các trường:
+To debug routes, log/record these fields:
 
-- eventId và correlationId.
-- Topic hiện tại và topic gốc.
-- Consumer group và partition/offset.
-- Retry attempt và thời điểm giao.
-- Exception category và exception type.
-- Destination tiếp theo hoặc DLT.
-- Kết quả side effect và idempotency decision.
+- `eventId` and `correlationId`.
+- Current topic and original topic.
+- Consumer group and partition/offset.
+- Retry attempt and delivery timestamp.
+- Exception category and exception type.
+- Next destination or DLT.
+- Side-effect outcome and idempotency decision.
 
-Metrics nên theo dõi số record ở từng retry topic, consumer lag, số record vào DLT, tỷ lệ retry thành công và tuổi của record cũ nhất. Một retry topic có backlog tăng liên tục có thể cho thấy backoff quá dài, consumer thiếu năng lực hoặc dependency chưa phục hồi.
+Metrics should track record counts per retry topic, consumer lag, DLT entries, retry success rate, and age of the oldest record. A retry topic with a continuously growing backlog can indicate overly long backoff, under-provisioned consumers, or an unrecovered dependency.
 
-Không ghi toàn bộ payload nhạy cảm hoặc secret vào log. Khi điều tra, dùng eventId để tra metadata và record trong hệ thống có quyền truy cập.
+Do not log full sensitive payloads or secrets. During investigations, use `eventId` to look up metadata and records in systems with proper access control.
 
-## 24. Những lỗi thường gặp khi kiểm thử retry route
+## 24. Common mistakes when testing retry routes
 
-| Lỗi test | Hậu quả | Cách sửa |
+| Test mistake | Consequence | How to fix |
 | --- | --- | --- |
-| Chỉ verify listener invocation | Không chứng minh record đi đúng topic. | Đọc record từ retry topic/DLT bằng consumer test. |
-| Dùng sleep cố định | Test flaky khi broker/CI chậm. | Chờ điều kiện với timeout hữu hạn. |
-| Dùng topic/group cố định cho nhiều test song song | Đọc nhầm record hoặc tranh chấp offset. | Namespace topic/group theo test run. |
-| Không phân biệt blocking và non-blocking retry | Assertion route sai cơ chế. | Viết test riêng cho từng error handler. |
-| Chỉ kiểm tra DLT có record | Có thể là record cũ hoặc event khác. | Assert eventId, key và metadata. |
-| Không kiểm tra exception classification | Lỗi nghiệp vụ bị retry vô hạn. | Test retryable và non-retryable riêng. |
-| Giả định thứ tự toàn cục qua retry topic | Test fail hoặc projection lùi state. | Kiểm tra version/key và ordering contract. |
-| Không kiểm tra side effect | Retry có thể tạo duplicate. | Assert inbox/unique constraint và kết quả bền vững. |
-| Bỏ qua lỗi publish retry/DLT | Message có thể mất hoặc bị xác nhận sai. | Test recovery của producer/recoverer. |
+| Only verifying listener invocations | Does not prove records reached the right topic. | Read records from retry topics/DLT with a test consumer. |
+| Using fixed sleeps | Flaky tests when broker/CI slows down. | Wait for conditions with finite timeouts. |
+| Sharing fixed topics/groups across parallel tests | Reading wrong records or offset contention. | Namespace topics/groups per test run. |
+| Conflating blocking and non-blocking retry | Assertions target the wrong routing mechanism. | Write separate tests for each error handler style. |
+| Checking only that DLT has a record | Could be a stale record or another event. | Assert `eventId`, key, and metadata. |
+| Skipping exception classification tests | Business errors retry endlessly. | Test retryable and non-retryable exceptions separately. |
+| Assuming global order across retry topics | Tests fail or projections regress state. | Verify version/key handling and ordering contracts. |
+| Skipping side-effect assertions | Retries may create duplicates. | Assert inbox/unique constraints and durable outcomes. |
+| Ignoring retry/DLT publish failures | Messages can be lost or falsely confirmed. | Test producer/recoverer failure recovery. |
 
-## 25. Checklist kiểm thử retry route
+## 25. Retry route testing checklist
 
-- Xác định rõ đang kiểm thử blocking retry hay non-blocking retry topic.
-- Khai báo topology topic chính, retry topic và DLT rõ ràng.
-- Test exception retryable, non-retryable và lỗi hết retry budget.
-- Xác minh route bằng record thực từ broker, không chỉ mock invocation.
-- Kiểm tra attempts, backoff và semantics tổng số lần giao theo version.
-- Kiểm tra eventId, key, original topic, exception metadata và correlation ID.
-- Kiểm tra partition mapping và ordering khi nghiệp vụ phụ thuộc key.
-- Dùng Embedded Kafka hoặc Testcontainers phù hợp mục tiêu test.
-- Dùng topic/group/event ID riêng để cô lập test.
-- Chờ route bằng điều kiện có timeout; tránh sleep cố định.
-- Xác minh DLT và quy trình replay có idempotency.
-- Kiểm tra retry/DLT publish failure và consumer lag.
-- Xác minh transaction/offset commit không làm mất record hoặc lặp side effect.
-- Theo dõi retry backlog, DLT volume và tuổi record trong production.
+- Clarify whether you are testing blocking retries or non-blocking retry topics.
+- Declare main topic, retry topic, and DLT topologies explicitly.
+- Test retryable exceptions, non-retryable exceptions, and exhausted retry budgets.
+- Verify routes using real broker records, not only mock invocations.
+- Verify attempts, backoff, and version-specific total delivery count semantics.
+- Verify `eventId`, key, original topic, exception metadata, and correlation ID.
+- Verify partition mapping and ordering when business logic depends on keys.
+- Use Embedded Kafka or Testcontainers suited to the test goal.
+- Use dedicated topics, groups, and event IDs to isolate tests.
+- Wait for routing using bounded conditions; avoid fixed sleeps.
+- Verify DLT and idempotent replay procedures.
+- Test retry/DLT publish failures and monitor consumer lag.
+- Verify transactions/offset commits neither drop records nor duplicate side effects.
+- Monitor retry backlog, DLT volume, and record age in production.
 
-Kiểm thử retry route cần chứng minh message đi đúng tuyến theo exception và retry policy, giữ nguyên metadata cần thiết và kết thúc ở trạng thái nghiệp vụ an toàn. Khi test sử dụng broker thật hoặc broker nhúng, chờ theo điều kiện, cô lập topic/group và kiểm tra cả DLT lẫn side effect, hệ thống có thể phát hiện sớm lỗi định tuyến, retry vô hạn, mất message và xử lý trùng trước khi đưa event pipeline vào vận hành.
+Retry route testing must prove that messages follow the right path based on exception and retry policy, retain necessary metadata, and end in a safe business state. When tests use a real or embedded broker, wait on bounded conditions, isolate topics/groups, and verify both the DLT and durable side effects, systems catch routing bugs, infinite retries, message loss, and duplicate processing early before deploying the event pipeline.

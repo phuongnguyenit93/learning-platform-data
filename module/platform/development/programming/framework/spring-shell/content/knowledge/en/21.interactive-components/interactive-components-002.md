@@ -1,60 +1,60 @@
-# Vòng đời nhập liệu, ngữ cảnh và hiển thị của một thành phần
+# Input Lifecycle, Context, and Rendering of a Component
 
-## 1. Thành phần tương tác không chỉ là một câu hỏi
+## 1. An interactive component is more than just a question
 
-Trong Spring Shell 3.x, một interactive component đảm nhận một tác vụ nhập liệu cụ thể như nhập văn bản, chọn đường dẫn, xác nhận yes/no hoặc chọn một hay nhiều phần tử trong danh sách. Component điều khiển vòng lặp nhận phím, giữ trạng thái nhập, cập nhật ngữ cảnh và hiển thị giao diện trong lúc người dùng thao tác.
+In Spring Shell 3.x, an interactive component handles a specific input task such as entering text, selecting a path, confirming yes/no, or choosing one or multiple items from a list. The component controls the key-reading loop, maintains input state, updates the context, and renders the UI while the user interacts.
 
-Các component dựng sẵn thường đi theo một vòng đời chung:
+Built-in components generally follow a common lifecycle:
 
-1. Bắt đầu vòng lặp nhận input.
-2. Tạo hoặc cập nhật context riêng của component.
-3. Render trạng thái hiện tại trong khi người dùng nhập hoặc di chuyển lựa chọn.
-4. Kết thúc vòng lặp khi thao tác hoàn tất.
-5. Render trạng thái cuối cùng của component.
+1. Start the input reading loop.
+2. Create or update the component's own context.
+3. Render the current state while the user types or moves the selection.
+4. End the loop when the action completes.
+5. Render the component's final state.
 
-Nhờ tách input, context và rendering, ứng dụng có thể thay đổi cách hiển thị mà không phải viết lại toàn bộ logic đọc phím. Component cũng có thể được chạy độc lập trong một command hoặc được kết hợp thành nhiều bước bằng `ComponentFlow`.
+By separating input, context, and rendering, an application can change how things are displayed without rewriting all the key-reading logic. A component can also be run standalone in a command or combined into multiple steps using `ComponentFlow`.
 
-## 2. Các component thường dùng trong Spring Shell 3.x
+## 2. Commonly used components in Spring Shell 3.x
 
-Spring Shell 3.x cung cấp những component phục vụ các kiểu tương tác phổ biến:
+Spring Shell 3.x provides components serving common interaction patterns:
 
-| Component | Mục đích | Kết quả thường nhận được |
+| Component | Purpose | Typical Result |
 |---|---|---|
-| `StringInput` | Nhập một chuỗi văn bản, có thể che ký tự nhạy cảm | `String` |
-| `PathInput` | Nhập và chọn đường dẫn tệp hoặc thư mục | `Path` |
-| `ConfirmationInput` | Xác nhận một câu hỏi yes/no | `Boolean` |
-| `SingleItemSelector` | Chọn một phần tử từ danh sách | Giá trị của phần tử được chọn |
-| `MultiItemSelector` | Chọn nhiều phần tử từ danh sách | Danh sách giá trị được chọn |
+| `StringInput` | Enter a text string, optionally masking sensitive characters | `String` |
+| `PathInput` | Enter and select a file or directory path | `Path` |
+| `ConfirmationInput` | Confirm a yes/no question | `Boolean` |
+| `SingleItemSelector` | Select a single item from a list | Value of the selected item |
+| `MultiItemSelector` | Select multiple items from a list | List of selected values |
 
-Các component có context chuyên biệt. Ví dụ, `StringInputContext` có dữ liệu về input, giá trị mặc định, kết quả và message; selector context có thêm trạng thái các phần tử và vị trí con trỏ.
+Components have specialized contexts. For example, `StringInputContext` holds data about the input, default value, result, and message; a selector context additionally holds item states and the cursor position.
 
-## 3. Vòng đời của một component
+## 3. Lifecycle of a component
 
-Một component được chạy thông qua phương thức `run(...)`. Với component văn bản, tham số đầu vào thường là context rỗng được tạo bởi `StringInputContext.empty()` hoặc `PathInputContext.empty()`.
+A component is executed via the `run(...)` method. For text components, the input parameter is typically an empty context created by `StringInputContext.empty()` or `PathInputContext.empty()`.
 
-Ở cấp API, `AbstractComponent` cung cấp `run(ComponentContext<?>)` để chạy logic và trả về context đã cập nhật. Component cụ thể triển khai phần xử lý nội bộ và đọc input. Các hook `addPreRunHandler(...)` và `addPostRunHandler(...)` cho phép thực hiện công việc trước và sau lần chạy component.
+At the API level, `AbstractComponent` provides `run(ComponentContext<?>)` to execute the logic and return the updated context. Specific components implement the internal handling and input reading. The `addPreRunHandler(...)` and `addPostRunHandler(...)` hooks allow running work before and after the component execution.
 
 ~~~mermaid
 flowchart TD
-    A[Tạo component và cấu hình] --> B[Tạo context ban đầu]
+    A[Create component and configure] --> B[Create initial context]
     B --> C[Pre-run handler]
-    C --> D[Vòng lặp đọc phím]
-    D --> E[Cập nhật context]
-    E --> F[Render trạng thái đang nhập]
-    F --> G{Đã hoàn tất?}
-    G -->|Chưa| D
-    G -->|Rồi| H[Component kết thúc]
+    C --> D[Key-reading loop]
+    D --> E[Update context]
+    E --> F[Render active input state]
+    F --> G{Completed?}
+    G -->|No| D
+    G -->|Yes| H[Component finishes]
     H --> I[Post-run handler]
-    H --> J[Render trạng thái cuối]
-    I --> K[Trả context đã cập nhật]
+    H --> J[Render final state]
+    I --> K[Return updated context]
     J --> K
 ~~~
 
-Sơ đồ mô tả vòng đời ở mức khái niệm. Chi tiết đọc phím và render phụ thuộc loại component. Điều cần nhớ là `run(...)` trả lại context mang kết quả; ứng dụng nên đọc kết quả từ context sau khi component chạy xong.
+The diagram describes the lifecycle at a conceptual level. Key-reading and rendering details depend on the component type. The important thing to remember is that `run(...)` returns the context carrying the result; the application should read the result from the context after the component finishes running.
 
-## 4. Ví dụ: chạy StringInput độc lập
+## 4. Example: running StringInput standalone
 
-Ví dụ sau dùng `StringInput` để hỏi tên dự án. Component nhận terminal, tên trường, giá trị mặc định, `ResourceLoader` và `TemplateExecutor` để có thể nạp template giao diện.
+The following example uses `StringInput` to ask for a project name. The component receives the terminal, field name, default value, `ResourceLoader`, and `TemplateExecutor` so it can load the UI template.
 
 ~~~java
 package com.example.cli;
@@ -85,100 +85,100 @@ public class ProjectCommands implements ResourceLoaderAware {
         this.resourceLoader = resourceLoader;
     }
 
-    @ShellMethod(key = "project ask-name", value = "Nhập tên dự án")
+    @ShellMethod(key = "project ask-name", value = "Enter project name")
     public String askProjectName() {
         StringInput component = new StringInput(
-                terminal, "Tên dự án", "demo-project");
+                terminal, "Project name", "demo-project");
 
         component.setResourceLoader(resourceLoader);
         component.setTemplateExecutor(templateExecutor);
 
         StringInputContext context = component.run(StringInputContext.empty());
-        return "Tên dự án đã chọn: " + context.getResultValue();
+        return "Selected project name: " + context.getResultValue();
     }
 }
 ~~~
 
-Khi người dùng gọi `project ask-name`, component hiển thị lời nhắc, nhận chuỗi nhập và trả `StringInputContext`. `getResultValue()` lấy giá trị đã được chấp nhận. Nếu nghiệp vụ yêu cầu chuỗi không được rỗng, hãy kiểm tra giá trị sau khi component trả context và hiển thị lại yêu cầu phù hợp trước khi tiếp tục.
+When the user invokes `project ask-name`, the component displays the prompt, reads the input string, and returns `StringInputContext`. `getResultValue()` retrieves the accepted value. If business rules require a non-empty string, validate the value after the component returns the context and display an appropriate re-prompt before proceeding.
 
-Ví dụ dùng `ResourceLoaderAware` để nhận `ResourceLoader` từ Spring. Trong một component khác, có thể inject `ResourceLoader` trực tiếp qua constructor nếu ứng dụng cung cấp bean đó. `Terminal` và `TemplateExecutor` là hạ tầng cần thiết cho việc đọc input và render component.
+The example uses `ResourceLoaderAware` to receive `ResourceLoader` from Spring. In another component, `ResourceLoader` can be injected directly via the constructor if the application provides that bean. `Terminal` and `TemplateExecutor` are the required infrastructure for reading input and rendering the component.
 
-## 5. Context giữ trạng thái của component
+## 5. Context holds component state
 
-`ComponentContext` là hợp đồng context cơ sở. Nó cung cấp một vùng key/value để component giữ dữ liệu chung, đồng thời cho phép mỗi loại component bổ sung thuộc tính riêng.
+`ComponentContext` is the base context contract. It provides a key/value store for the component to hold common data, while allowing each component type to add its own attributes.
 
-Các thao tác thường dùng:
+Common operations:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `ComponentContext.empty()` | Tạo context ban đầu rỗng. |
-| `get(key)` | Lấy giá trị theo khóa. |
-| `get(key, type)` | Lấy giá trị và yêu cầu ép sang kiểu chỉ định. |
-| `put(key, value)` | Đưa dữ liệu vào context. |
-| `containsKey(key)` | Kiểm tra context có khóa hay chưa. |
-| `stream()` | Duyệt các cặp key/value. |
-| `toTemplateModel()` | Chuyển dữ liệu context thành map để đưa vào template. |
-| `getTerminalWidth()` | Lấy chiều rộng terminal nếu đã được thiết lập. |
+| `ComponentContext.empty()` | Creates an initially empty context. |
+| `get(key)` | Retrieves a value by key. |
+| `get(key, type)` | Retrieves a value and requests casting to the specified type. |
+| `put(key, value)` | Puts data into the context. |
+| `containsKey(key)` | Checks whether the context has a key. |
+| `stream()` | Iterates over key/value pairs. |
+| `toTemplateModel()` | Converts context data into a map to pass to a template. |
+| `getTerminalWidth()` | Gets the terminal width if it has been set. |
 
-Context chuyên biệt còn có các thuộc tính riêng:
+Specialized contexts also have their own properties:
 
-**Text component context** như `StringInputContext` và `PathInputContext:
+**Text component context** such as `StringInputContext` and `PathInputContext:
 
-- `name`: tên hoặc tiêu đề của component.
-- `input`: nội dung người dùng đang nhập.
-- `resultValue`: giá trị sau khi component hoàn tất.
-- `message`: thông điệp hiển thị kèm component.
-- `messageLevel`: mức thông điệp `INFO`, `WARN` hoặc `ERROR`.
+- `name`: the name or title of the component.
+- `input`: the content the user is currently typing.
+- `resultValue`: the value after the component completes.
+- `message`: the message displayed alongside the component.
+- `messageLevel`: the message level `INFO`, `WARN`, or `ERROR`.
 
 **Selector component context**:
 
-- `name`: tiêu đề danh sách.
-- `input`: nội dung tìm kiếm hoặc lọc danh sách.
-- `itemStates`: trạng thái của toàn bộ phần tử.
-- `itemStateView`: danh sách phần tử đang được hiển thị.
-- `isResult`: cho biết component đang ở chế độ hiển thị kết quả.
-- `cursorRow`: vị trí con trỏ hiện tại trong danh sách.
+- `name`: the list title.
+- `input`: the search or filter content for the list.
+- `itemStates`: the states of all items.
+- `itemStateView`: the list of items currently being displayed.
+- `isResult`: indicates whether the component is in result display mode.
+- `cursorRow`: the current cursor position in the list.
 
-Context giúp renderer biết cần hiển thị gì ở mỗi thời điểm. Ví dụ, khi người dùng đang nhập, renderer có thể hiển thị `input`; sau khi hoàn tất, renderer dùng `resultValue`.
+The context tells the renderer what needs to be displayed at each moment. For example, while the user is typing, the renderer can display `input`; after completion, the renderer uses `resultValue`.
 
-## 6. Message và mức thông báo trong context
+## 6. Message and message level in the context
 
-Text component context cho phép đặt message và mức độ của message. Điều này hữu ích khi cần hướng dẫn người dùng hoặc phản hồi lỗi ngay tại vị trí nhập liệu.
+Text component contexts allow setting a message and its severity level. This is useful when you need to guide the user or give error feedback right at the input prompt.
 
-Đoạn mã sau bổ sung hook cho component ở phần 4. Cần import `AbstractTextComponent`:
+The snippet below adds a hook to the component in section 4. You need to import `AbstractTextComponent`:
 
 ~~~java
 import org.springframework.shell.component.support.AbstractTextComponent;
 
 component.addPreRunHandler(context -> {
-    context.setMessage("Nhập tên ngắn, không chứa khoảng trắng ở đầu hoặc cuối",
+    context.setMessage("Enter a short name without leading or trailing spaces",
             AbstractTextComponent.TextComponentContext.MessageLevel.INFO);
 });
 ~~~
 
-`addPreRunHandler(...)` và `addPostRunHandler(...)` nhận một `Consumer` của context tương ứng. Có thể dùng handler để chuẩn bị tên, message hoặc dữ liệu phụ trước khi chạy, rồi kiểm tra kết quả hoặc ghi nhận trạng thái sau khi component kết thúc.
+`addPreRunHandler(...)` and `addPostRunHandler(...)` accept a `Consumer` of the corresponding context. You can use handlers to prepare the name, message, or auxiliary data before running, then inspect the result or record state after the component finishes.
 
-Nếu cần phân loại thông điệp, dùng `MessageLevel.INFO`, `MessageLevel.WARN` hoặc `MessageLevel.ERROR`. Renderer mặc định có thể sử dụng các thuộc tính này để chọn cách trình bày phù hợp.
+If you need to categorize messages, use `MessageLevel.INFO`, `MessageLevel.WARN`, or `MessageLevel.ERROR`. The default renderer can use these attributes to choose appropriate presentation styling.
 
-Không nên dùng message làm nơi lưu dữ liệu nghiệp vụ. Hãy đọc giá trị từ `resultValue` hoặc các khóa trong context; message chỉ phục vụ giao tiếp với người dùng.
+Do not use `message` as a place to store business data. Read values from `resultValue` or context keys; `message` is strictly for communicating with the user.
 
-## 7. Pre-run và post-run handler
+## 7. Pre-run and post-run handlers
 
-`AbstractComponent` cung cấp hai hook:
+`AbstractComponent` provides two hooks:
 
-- `addPreRunHandler(handler)`: đăng ký xử lý trước khi component bắt đầu phần nhập liệu.
-- `addPostRunHandler(handler)`: đăng ký xử lý sau khi component hoàn tất phần chạy.
+- `addPreRunHandler(handler)`: registers processing before the component begins the input phase.
+- `addPostRunHandler(handler)`: registers processing after the component completes its execution.
 
-Ví dụ:
+Example:
 
-Đây là phần trích minh họa cách gắn handler; `auditService` là service của ứng dụng và cần được inject vào command:
+This excerpt illustrates how to attach handlers; `auditService` is an application service and needs to be injected into the command:
 
 ~~~java
-StringInput component = new StringInput(terminal, "Tên workspace", "default");
+StringInput component = new StringInput(terminal, "Workspace name", "default");
 
 component.addPreRunHandler(context -> {
-    context.setName("Workspace cần sử dụng");
-    context.setMessage("Có thể nhấn Enter để dùng giá trị mặc định");
+    context.setName("Workspace to use");
+    context.setMessage("You can press Enter to use the default value");
 });
 
 component.addPostRunHandler(context -> {
@@ -189,37 +189,37 @@ component.addPostRunHandler(context -> {
 StringInputContext context = component.run(StringInputContext.empty());
 ~~~
 
-Pre-run handler phù hợp để chuẩn bị context trước khi hiển thị. Post-run handler phù hợp để ghi nhận kết quả, cập nhật trạng thái hoặc thực hiện xử lý sau khi input đã hoàn tất.
+Pre-run handlers are suited for preparing the context before rendering. Post-run handlers are suited for recording results, updating state, or performing post-input work.
 
-Handler nhận context có kiểu cụ thể, vì vậy có thể gọi các phương thức như `getInput()`, `setMessage()` hoặc `getResultValue()` mà không cần tự ép kiểu từ `Map`.
+Handlers receive a strongly typed context, so you can call methods such as `getInput()`, `setMessage()`, or `getResultValue()` without manually casting from a `Map`.
 
-Nếu post-run handler cần dùng kết quả cho nghiệp vụ chính, hãy cân nhắc xử lý sau lời gọi `run(...)` để luồng điều khiển thể hiện rõ ràng. Handler không nên chứa logic nghiệp vụ lớn hoặc thao tác mạng kéo dài khiến component khó kiểm thử.
+If a post-run handler needs to use the result for core business logic, consider processing it after the `run(...)` call so the control flow stays clear. Handlers should not contain large business logic or long-running network operations that make the component hard to test.
 
-## 8. Hiển thị component bằng template
+## 8. Rendering a component with a template
 
-Spring Shell hỗ trợ hai cách render component:
+Spring Shell supports two ways to render a component:
 
-1. Dùng template dựa trên ANTLR StringTemplate.
-2. Tự viết renderer bằng Java.
+1. Using a template based on ANTLR StringTemplate.
+2. Writing a custom renderer in Java.
 
-Template phù hợp khi chỉ cần thay đổi nhẹ bố cục có sẵn hoặc muốn tách phần trình bày khỏi code. Các template built-in nằm trong classpath dưới `org/springframework/shell/component`.
+Templates are suitable when you only need minor layout adjustments to existing UI or want to separate presentation from code. Built-in templates reside on the classpath under `org/springframework/shell/component`.
 
-`AbstractComponent` có các API liên quan đến template:
+`AbstractComponent` provides template-related APIs:
 
-- `setResourceLoader(...)`: cung cấp cơ chế tìm và nạp resource.
-- `setTemplateExecutor(...)`: cung cấp bộ thực thi template.
-- `setTemplateLocation(...)`: chọn vị trí template cho component.
-- `renderTemplateResource(attributes)`: render template với map thuộc tính.
+- `setResourceLoader(...)`: provides the mechanism to locate and load resources.
+- `setTemplateExecutor(...)`: provides the template execution engine.
+- `setTemplateLocation(...)`: selects the template location for the component.
+- `renderTemplateResource(attributes)`: renders a template with an attribute map.
 
-Context có thể chuyển thành template model bằng `toTemplateModel()`. Nhờ vậy, template có thể đọc `name`, `input`, `resultValue`, `message` và các thuộc tính riêng của component.
+The context can be converted into a template model using `toTemplateModel()`. As a result, templates can read `name`, `input`, `resultValue`, `message`, and component-specific attributes.
 
-Khi tùy chỉnh template, hãy giữ các biến context cần thiết để thể hiện cả trạng thái đang nhập lẫn trạng thái kết quả. Nếu chỉ render `resultValue`, người dùng có thể không thấy nội dung đang gõ trong lúc component chạy.
+When customizing a template, keep the context variables needed to display both the active input state and the result state. If only `resultValue` is rendered, the user may not see what they are typing while the component is running.
 
-## 9. Hiển thị component bằng renderer Java
+## 9. Rendering a component with a Java renderer
 
-Nếu cần bố cục phức tạp hoặc quy tắc hiển thị đặc biệt, có thể đặt renderer bằng `setRenderer(...)`. Renderer là một `Function` nhận context và trả về danh sách `AttributedString`.
+If you need complex layouts or special display rules, you can set a renderer with `setRenderer(...)`. A renderer is a `Function` that takes a context and returns a list of `AttributedString`.
 
-Ví dụ renderer cho `StringInput`:
+Example renderer for `StringInput`:
 
 ~~~java
 import java.util.List;
@@ -242,7 +242,7 @@ Function<StringInputContext, List<AttributedString>> renderer = context -> {
         line.append(context.getInput());
     }
     else {
-        line.append("[Mặc định: " + context.getDefaultValue() + "]");
+        line.append("[Default: " + context.getDefaultValue() + "]");
     }
 
     return List.of(line.toAttributedString());
@@ -251,17 +251,17 @@ Function<StringInputContext, List<AttributedString>> renderer = context -> {
 component.setRenderer(renderer);
 ~~~
 
-Renderer kiểm tra ba tình huống:
+The renderer handles three scenarios:
 
-- Nếu đã có `resultValue`, hiển thị kết quả cuối.
-- Nếu chưa hoàn tất nhưng có `input`, hiển thị nội dung người dùng đang gõ.
-- Nếu chưa có input, hiển thị giá trị mặc định để người dùng biết có thể chấp nhận giá trị nào.
+- If `resultValue` is present, display the final result.
+- If not finished yet but `input` has text, display what the user is currently typing.
+- If there is no input yet, display the default value so the user knows what value can be accepted.
 
-`AttributedString` hỗ trợ style terminal như màu sắc và thuộc tính chữ. Có thể trả nhiều dòng bằng cách trả nhiều phần tử trong danh sách. Renderer nên chỉ chuyển context thành nội dung hiển thị; không thực hiện cập nhật dữ liệu hoặc gọi service nghiệp vụ.
+`AttributedString` supports terminal styling such as colors and text attributes. Multiple lines can be returned by including multiple elements in the list. A renderer should only transform the context into display content; it must not mutate data or call business services.
 
-## 10. Điều khiển việc in kết quả cuối
+## 10. Controlling final result printing
 
-`AbstractComponent.setPrintResults(boolean)` điều khiển việc component có tự in phần kết quả ra console hay không. Mặc định giá trị là `true`.
+`AbstractComponent.setPrintResults(boolean)` controls whether the component automatically prints the result section to the console. The default value is `true`.
 
 ~~~java
 component.setPrintResults(false);
@@ -269,17 +269,17 @@ StringInputContext context = component.run(StringInputContext.empty());
 String value = context.getResultValue();
 ~~~
 
-Đặt `false` khi ứng dụng muốn tự quyết định cách trình bày kết quả sau khi component chạy xong, chẳng hạn gom nhiều giá trị vào một bảng hoặc in một thông báo tổng hợp. Việc tắt in kết quả không làm mất dữ liệu trong context; ứng dụng vẫn đọc được `resultValue`.
+Set it to `false` when the application wants to decide how to present results after the component finishes, such as combining multiple values into a table or printing a summary message. Turning off result printing does not lose data in the context; the application can still read `resultValue`.
 
-Không nên tắt kết quả nếu command không có phần output thay thế, vì người dùng có thể không nhận được tín hiệu rằng thao tác nhập đã hoàn tất.
+Do not disable result printing unless the command provides alternative output, because otherwise the user may not receive visual confirmation that the input operation completed.
 
-## 11. Kết hợp nhiều component bằng ComponentFlow
+## 11. Combining multiple components with ComponentFlow
 
-Khi cần hỏi nhiều thông tin liên tiếp, có thể tạo từng component riêng lẻ. Tuy nhiên, việc quản lý thứ tự và kết quả sẽ trở nên dài dòng. `ComponentFlow` kết nối nhiều component thành một luồng tương tác.
+When you need to ask for several pieces of information sequentially, you can create each component individually. However, managing order and results becomes verbose. `ComponentFlow` connects multiple components into an interactive flow.
 
-Spring Shell cung cấp `ComponentFlow.Builder`, có thể inject từ Spring context. Nên dùng `clone().reset()` trước khi khai báo flow mới để tạo builder riêng, không mang cấu hình từ lần sử dụng trước.
+Spring Shell provides `ComponentFlow.Builder`, which can be injected from the Spring context. You should use `clone().reset()` before declaring a new flow to get a fresh builder that carries no configuration from previous uses.
 
-Ví dụ wizard tạo workspace:
+Example workspace creation wizard:
 
 ~~~java
 package com.example.cli;
@@ -305,7 +305,7 @@ public class WorkspaceCommands {
         this.workspaceService = workspaceService;
     }
 
-    @ShellMethod(key = "workspace setup", value = "Tạo workspace qua các bước tương tác")
+    @ShellMethod(key = "workspace setup", value = "Create a workspace through interactive steps")
     public String setup() {
         List<SelectItem> types = List.of(
                 SelectItem.of("Service project", "service"),
@@ -314,15 +314,15 @@ public class WorkspaceCommands {
         ComponentFlow flow = componentFlowBuilder.clone()
                 .reset()
                 .withStringInput("name")
-                    .name("Tên workspace")
+                    .name("Workspace name")
                     .defaultValue("my-workspace")
                     .and()
                 .withSingleItemSelector("type")
-                    .name("Loại dự án")
+                    .name("Project type")
                     .selectItems(types)
                     .and()
                 .withConfirmationInput("confirm")
-                    .name("Tạo workspace với thông tin vừa chọn?")
+                    .name("Create workspace with the selected details?")
                     .defaultValue(true)
                     .and()
                 .build();
@@ -334,39 +334,39 @@ public class WorkspaceCommands {
         Boolean confirmed = result.getContext().get("confirm", Boolean.class);
 
         if (!Boolean.TRUE.equals(confirmed)) {
-            return "Đã hủy tạo workspace";
+            return "Workspace creation cancelled";
         }
 
         workspaceService.create(name, type);
-        return "Đã tạo workspace " + name;
+        return "Created workspace " + name;
     }
 }
 ~~~
 
-`WorkspaceService` là service nghiệp vụ của ứng dụng ví dụ. Ví dụ cho thấy ba component có ID lần lượt là `name`, `type` và `confirm`. Theo mặc định, flow lưu kết quả component vào context dùng ID làm key; có thể đọc lại qua `ComponentFlowResult.getContext()`.
+`WorkspaceService` is the example application's business service. The example shows three components with IDs `name`, `type`, and `confirm`, respectively. By default, the flow stores component results in the context using the ID as the key; they can be read back via `ComponentFlowResult.getContext()`.
 
-Các điểm quan trọng:
+Key points:
 
-- `ComponentFlow.Builder` tạo flow bằng chuỗi lời gọi builder.
-- `withStringInput`, `withSingleItemSelector` và `withConfirmationInput` thêm các bước nhập liệu.
-- `name(...)` đặt tiêu đề hiển thị của mỗi bước.
-- `defaultValue(...)` đặt giá trị ban đầu.
-- `and()` quay lại builder cha để khai báo component tiếp theo.
-- `build()` tạo flow; `run()` thực thi và trả kết quả.
+- `ComponentFlow.Builder` constructs the flow using chained builder calls.
+- `withStringInput`, `withSingleItemSelector`, and `withConfirmationInput` add input steps.
+- `name(...)` sets the display title of each step.
+- `defaultValue(...)` sets the initial value.
+- `and()` returns to the parent builder to declare the next component.
+- `build()` creates the flow; `run()` executes it and returns the result.
 
-Thứ tự thực thi mặc định là thứ tự component được thêm vào builder. Flow giúp gom các context kết quả và trả về một `ComponentContext` chung để command xử lý sau khi người dùng hoàn tất.
+The default execution order is the order in which components are added to the builder. The flow aggregates the resulting contexts and returns a shared `ComponentContext` for the command to process once the user finishes.
 
-## 12. Chia nhánh luồng bằng next(...)
+## 12. Branching the flow with next(...)
 
-Không phải wizard nào cũng cần chạy tất cả các bước. Với `next(...)`, component có thể quyết định ID của component tiếp theo dựa trên kết quả hiện tại.
+Not every wizard needs to run every step. With `next(...)`, a component can decide the ID of the next component based on the current result.
 
-Ví dụ, người dùng chọn loại workspace rồi chỉ nhập thông tin riêng của loại đó:
+For example, the user selects a workspace type and then only enters details specific to that type:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withSingleItemSelector("type")
-            .name("Loại workspace")
+            .name("Workspace type")
             .selectItems(List.of(
                     SelectItem.of("Service project", "service"),
                     SelectItem.of("Library project", "library")))
@@ -376,102 +376,102 @@ ComponentFlow flow = componentFlowBuilder.clone()
                     .orElse(null))
             .and()
         .withStringInput("serviceDetails")
-            .name("Tên module service")
+            .name("Service module name")
             .next(context -> null)
             .and()
         .withStringInput("libraryDetails")
-            .name("Tên artifact library")
+            .name("Library artifact name")
             .next(context -> null)
             .and()
         .build();
 ~~~
 
-Hàm `next(...)` trả về ID của component cần chạy tiếp. Nếu trả về `null` hoặc ID không tồn tại trong flow, flow dừng tại đó. Điều này cho phép tạo wizard có nhánh mà không cần tự viết vòng lặp điều khiển bên ngoài.
+The `next(...)` function returns the ID of the component to run next. If it returns `null` or an ID that does not exist in the flow, the flow stops there. This makes it possible to build branching wizards without writing an external control loop manually.
 
-Với flow có nhánh, hãy đặt ID component rõ ràng và kiểm tra các đường đi có thể xảy ra. Nếu selector có thể không trả kết quả, xử lý `Optional` trước khi gọi `get()` để tránh `NoSuchElementException`.
+For branching flows, give components clear IDs and verify all possible paths. If a selector might not return a result, handle `Optional` before calling `get()` to avoid `NoSuchElementException`.
 
-## 13. preHandler, postHandler và storeResult trong flow
+## 13. preHandler, postHandler, and storeResult in a flow
 
-Các spec của `ComponentFlow.Builder` hỗ trợ hook riêng cho từng component:
+The specs on `ComponentFlow.Builder` support per-component hooks:
 
-- `preHandler(...)`: chạy xử lý trước khi component bắt đầu.
-- `postHandler(...)`: chạy xử lý sau khi component hoàn tất.
-- `storeResult(boolean)`: bật hoặc tắt việc tự lưu kết quả vào context chung của flow.
-- `next(...)`: xác định component tiếp theo.
-- `renderer(...)` hoặc `template(...)`: tùy chỉnh cách hiển thị component.
+- `preHandler(...)`: runs processing before the component starts.
+- `postHandler(...)`: runs processing after the component completes.
+- `storeResult(boolean)`: enables or disables automatically storing the result into the shared flow context.
+- `next(...)`: determines the next component.
+- `renderer(...)` or `template(...)`: customizes how the component is displayed.
 
-Ví dụ:
+Example:
 
-Đoạn mã minh họa dùng `auditService` được inject vào command:
+This snippet illustrates using `auditService` injected into the command:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withStringInput("email")
-            .name("Email quản trị")
+            .name("Admin email")
             .preHandler(context -> context.setMessage(
-                    "Dùng địa chỉ email có thể nhận thông báo"))
+                    "Use an email address that can receive notifications"))
             .postHandler(context -> auditService.recordInput("email"))
             .storeResult(true)
             .and()
         .build();
 ~~~
 
-`storeResult(true)` là mặc định của các spec flow. Khi tắt lưu kết quả, component vẫn có context riêng sau khi chạy, nhưng không tự thêm kết quả vào context tổng hợp của flow theo ID. Hãy bật lưu kết quả nếu command cần đọc giá trị đó qua `ComponentFlowResult.getContext()`. Với `StringInputSpec` trong Spring Shell 3.x, tính bắt buộc không được cấu hình bằng `required()`; hãy kiểm tra giá trị nhận được trước khi gọi service nghiệp vụ.
+`storeResult(true)` is the default for flow specs. When result storage is disabled, the component still has its own context after running, but it does not automatically add the result to the aggregated flow context by ID. Keep result storage enabled if the command needs to read that value via `ComponentFlowResult.getContext()`. With `StringInputSpec` in Spring Shell 3.x, whether a field is required is not configured via `required()`; validate the received value before calling the business service.
 
-Không nên đặt thao tác ghi dữ liệu quan trọng vào `preHandler` hoặc `postHandler` chỉ vì đây là hook tiện lợi. Hãy dùng chúng cho chuẩn bị context, message, logging nhẹ hoặc điều chỉnh giao diện; nghiệp vụ chính nên được thực hiện sau khi flow trả kết quả và command đã xác nhận dữ liệu cần thiết.
+Do not put critical data-writing operations into `preHandler` or `postHandler` merely because they are convenient hooks. Use them for context preparation, messages, lightweight logging, or UI adjustments; core business logic should execute after the flow returns its result and the command has validated the required data.
 
-## 14. Khi nào dùng component độc lập và khi nào dùng ComponentFlow?
+## 14. When to use standalone components vs. ComponentFlow
 
-| Tình huống | Lựa chọn phù hợp |
+| Scenario | Appropriate Choice |
 |---|---|
-| Chỉ hỏi một chuỗi hoặc một đường dẫn | Chạy trực tiếp `StringInput` hoặc `PathInput`. |
-| Cần một xác nhận trước thao tác | `ConfirmationInput` độc lập. |
-| Cần chọn một hoặc nhiều mục | `SingleItemSelector` hoặc `MultiItemSelector`. |
-| Cần hỏi nhiều trường theo thứ tự | `ComponentFlow`. |
-| Có nhánh phụ thuộc lựa chọn trước | `ComponentFlow` với `next(...)`. |
-| Cần tái sử dụng context và kết quả giữa các bước | `ComponentFlow` với `storeResult(true)`. |
+| Only asking for one string or one path | Run `StringInput` or `PathInput` directly. |
+| Needing one confirmation before an operation | Standalone `ConfirmationInput`. |
+| Needing to select one or multiple items | `SingleItemSelector` or `MultiItemSelector`. |
+| Needing to ask multiple fields in order | `ComponentFlow`. |
+| Having branches dependent on a prior choice | `ComponentFlow` with `next(...)`. |
+| Needing to reuse context and results across steps | `ComponentFlow` with `storeResult(true)`. |
 
-Component độc lập cho phép kiểm soát trực tiếp một bước. Flow phù hợp hơn khi nhiều bước có quan hệ với nhau và command cần nhận một context kết quả thống nhất.
+Standalone components give direct control over a single step. A flow is a better fit when multiple steps are related and the command needs to receive a unified result context.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-**Không đọc được giá trị sau khi nhập:** hãy dùng context trả về từ `component.run(...)`, hoặc `ComponentFlowResult.getContext()` sau khi `flow.run()` hoàn tất. Không đọc context ban đầu vì nó chưa chứa kết quả.
+**Unable to read the value after input:** use the context returned by `component.run(...)`, or `ComponentFlowResult.getContext()` after `flow.run()` completes. Do not read the initial context because it does not contain the result yet.
 
-**Flow không lưu kết quả:** kiểm tra `storeResult(false)` có được cấu hình hay không. Với flow, ID truyền vào `withStringInput("name")` hoặc selector chính là key mặc định dùng để lưu kết quả.
+**Flow does not store results:** check whether `storeResult(false)` was configured. In a flow, the ID passed to `withStringInput("name")` or a selector is the default key used to store the result.
 
-**Template không được nạp:** kiểm tra `ResourceLoader`, `TemplateExecutor` và `templateLocation`. Nếu dùng renderer Java, xác nhận renderer trả về danh sách `AttributedString` không null.
+**Template fails to load:** check `ResourceLoader`, `TemplateExecutor`, and `templateLocation`. If using a Java renderer, confirm the renderer returns a non-null list of `AttributedString`.
 
-**Không thấy kết quả cuối:** kiểm tra `setPrintResults(false)`. Khi tắt tùy chọn này, command phải tự hiển thị kết quả phù hợp.
+**Final result is not visible:** check `setPrintResults(false)`. When this option is disabled, the command must display appropriate output itself.
 
-**Message không xuất hiện:** kiểm tra context đã được cập nhật trước khi render và template/renderer có đọc `message` cùng `messageLevel` hay không.
+**Message does not appear:** verify that the context was updated before rendering and that the template/renderer reads `message` and `messageLevel`.
 
-**Flow đi nhầm nhánh:** kiểm tra ID trả về từ `next(...)` có trùng chính xác với ID đã khai báo ở builder không. Giá trị `null` hoặc ID không tồn tại làm flow dừng.
+**Flow takes the wrong branch:** check that the ID returned from `next(...)` matches the exact ID declared in the builder. A `null` value or nonexistent ID terminates the flow.
 
-**Builder mang cấu hình từ flow trước:** tạo builder mới bằng `componentFlowBuilder.clone().reset()` trước khi khai báo flow khác.
+**Builder carries configuration from a previous flow:** create a fresh builder with `componentFlowBuilder.clone().reset()` before declaring another flow.
 
-## 16. Kiểm thử vòng đời và hiển thị
+## 16. Testing lifecycle and rendering
 
-Kiểm thử không nên chỉ xác nhận giá trị cuối. Hãy kiểm tra cả các giai đoạn và dữ liệu context:
+Tests should not only assert the final value. Verify the stages and context data as well:
 
-1. Component nhận context ban đầu rỗng và trả context đã cập nhật.
-2. Pre-run handler được gọi trước phần nhập liệu và có thể thiết lập message hoặc tên hiển thị.
-3. Post-run handler nhận được kết quả đã hoàn tất.
-4. Renderer hiển thị input trong lúc nhập và `resultValue` ở trạng thái cuối.
-5. Message cùng `messageLevel` được phản ánh đúng trong output.
-6. `setPrintResults(false)` không làm mất giá trị trong context.
-7. Flow chạy theo thứ tự builder khi không có `next(...)`.
-8. Flow đi đúng nhánh và dừng đúng lúc khi `next(...)` trả `null`.
-9. Kết quả được lưu theo ID khi `storeResult(true)`.
-10. Template và renderer hoạt động với kích thước terminal khác nhau.
+1. The component receives an initially empty context and returns an updated context.
+2. Pre-run handlers are called before the input phase and can set the message or display name.
+3. Post-run handlers receive the completed result.
+4. The renderer displays `input` while typing and `resultValue` in the final state.
+5. `message` and `messageLevel` are accurately reflected in the output.
+6. `setPrintResults(false)` does not lose the value in the context.
+7. The flow executes in builder order when `next(...)` is absent.
+8. The flow follows the right branch and stops cleanly when `next(...)` returns `null`.
+9. Results are saved under the step ID when `storeResult(true)`.
+10. Templates and renderers work across different terminal widths.
 
-Nên kiểm thử tương tác thực tế trong terminal hoặc pseudo-terminal khi cần xác nhận hành vi phím, di chuyển selector và cách render. Unit test context/renderer hữu ích để xác nhận logic dữ liệu và hiển thị, nhưng không thay thế kiểm thử terminal cho vòng lặp nhập liệu.
+You should perform real interactive testing in a terminal or pseudo-terminal when verifying key behavior, selector navigation, and rendering. Context/renderer unit tests are useful for verifying data and display logic, but they do not replace terminal testing for the input loop.
 
-## Kết luận
+## Conclusion
 
-Một interactive component trong Spring Shell 3.x có vòng đời gồm nhận input, cập nhật context, render trạng thái đang chạy, hoàn tất và render kết quả cuối. `ComponentContext` giữ dữ liệu chung và các trường chuyên biệt như `input`, `resultValue`, `message` hoặc trạng thái selector. `AbstractComponent` cung cấp pre-run/post-run handler, renderer, template và tùy chọn in kết quả. Khi cần kết hợp nhiều bước, `ComponentFlow` điều khiển thứ tự, lưu kết quả theo ID và hỗ trợ rẽ nhánh qua `next(...)`. Hiểu rõ ba phần vòng đời, context và rendering giúp component dễ tùy chỉnh, kiểm thử và tái sử dụng.
+An interactive component in Spring Shell 3.x has a lifecycle consisting of receiving input, updating context, rendering the active state, completing, and rendering the final result. `ComponentContext` holds common data and specialized fields such as `input`, `resultValue`, `message`, or selector state. `AbstractComponent` provides pre-run/post-run handlers, renderers, templates, and result printing options. When multiple steps need to be combined, `ComponentFlow` manages ordering, stores results by ID, and supports branching via `next(...)`. Understanding these three pillars—lifecycle, context, and rendering—makes components easy to customize, test, and reuse.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 – Flow Components](https://docs.spring.io/spring-shell/reference/3.4/components/ui/)
 - [Spring Shell 3.4 – Flow](https://docs.spring.io/spring-shell/reference/3.4/components/flow/index.html)

@@ -1,39 +1,39 @@
-# Script dừng, tiếp tục hoặc trả mã thoát khác dự kiến
+# Scripts Stop, Continue, or Return Unexpected Exit Codes
 
-Khi chạy Spring Shell CLI trong một script, ba kết quả cần kiểm tra riêng là: command có được thực thi không, các dòng tiếp theo có tiếp tục chạy không, và tiến trình Java trả mã thoát nào cho hệ điều hành. Một command có thể báo lỗi trên terminal nhưng tiến trình vẫn trả mã thành công; ngược lại, script có thể dừng đúng lúc nhưng mã thoát bị một lệnh sau đó ghi đè.
+When running a Spring Shell CLI inside a script, three separate outcomes must be verified: whether the command executed, whether subsequent lines kept running, and which exit code the Java process returned to the operating system. A command can print an error in the terminal yet exit with a success code; conversely, a script can stop at the right time yet have its exit code overwritten by a later command.
 
-Để tìm nguyên nhân, hãy xác định lớp đang quyết định kết quả:
+To locate the root cause, identify which layer determines the outcome:
 
-1. Spring Shell chọn runner nào và đọc command/script ra sao.
-2. Command trả trạng thái nào hoặc ném exception nào.
-3. Spring Boot chuyển lỗi thành mã thoát của tiến trình JVM như thế nào.
-4. Bash, PowerShell hoặc Windows Command Prompt nhận và truyền mã thoát đó cho bước tiếp theo ra sao.
+1. Which runner Spring Shell selects and how it reads the command or script.
+2. What status a command returns or what exception it throws.
+3. How Spring Boot maps failures into the JVM process exit code.
+4. How Bash, PowerShell, or Windows Command Prompt captures and propagates that exit code to subsequent steps.
 
-## 1. Phân biệt ba loại trạng thái
+## 1. Distinguish Three Layers of Status
 
-Không phải mọi thông báo lỗi đều có nghĩa là tiến trình đã thất bại. Hãy phân biệt:
+Not every error message means the process failed. Distinguish:
 
-| Lớp | Giá trị cần xem | Ý nghĩa |
+| Layer | Value to Inspect | Meaning |
 |---|---|---|
-| Command Spring Shell | Kết quả command hoặc `ExitStatus` | Command nghiệp vụ chạy thành công, lỗi cú pháp hay lỗi thực thi |
-| Script/runner Spring Shell | Dòng tiếp theo có được chạy, runner có ném exception hay không | Cách nhiều command được điều phối |
-| Tiến trình JVM | Process exit code | Mã mà hệ điều hành và chương trình gọi nhận được |
+| Spring Shell command | Command result or `ExitStatus` | Whether the business command succeeded, failed syntax, or failed execution |
+| Spring Shell script/runner | Whether subsequent lines run, whether the runner throws | How multiple commands are orchestrated |
+| JVM process | Process exit code | Status code received by the OS and calling program |
 
-Quy ước phổ biến của hệ điều hành là mã `0` biểu thị thành công, mã khác `0` biểu thị thất bại. Một dòng log `ERROR` không tự động làm mã tiến trình khác `0`; chương trình phải chuyển lỗi thành exit status và runner phải đưa trạng thái đó ra ngoài tiến trình.
+By OS convention, `0` represents success and non-zero represents failure. An `ERROR` log line does not automatically make the process exit code non-zero; the application must translate the failure into an exit status and the runner must propagate it out of the process.
 
-Ví dụ, command có thể in `Project not found` rồi trả về bình thường. Nếu nó không ném exception hoặc trả trạng thái lỗi theo hợp đồng của runner, tiến trình vẫn có thể kết thúc với mã thành công.
+For example, a command may print `Project not found` and return normally. Unless it throws an exception or returns an error status per the runner's contract, the process can still terminate with a success exit code.
 
-## 2. Xác định đúng Spring Shell runner theo phiên bản
+## 2. Identify the Spring Shell Runner by Version
 
-Spring Shell có các runner cho interactive, non-interactive và script. Quy tắc chọn runner thay đổi giữa các phiên bản:
+Spring Shell has runners for interactive, non-interactive, and script modes. Runner selection rules changed across versions:
 
-| Phiên bản | Mặc định | Cách chạy command/script |
+| Version | Default | How Commands/Scripts Run |
 |---|---|---|
-| 3.2.x | Các runner interactive, non-interactive và script được bật mặc định | Có thể chạy REPL, command theo arguments hoặc script runner |
-| 3.3.x–3.4.x | Chỉ `NonInteractiveShellRunner` được bật mặc định | Bật `spring.shell.interactive.enabled` hoặc `spring.shell.script.enabled` nếu cần runner tương ứng |
-| 4.0.x | Interactive mode được bật mặc định, kể cả khi có command-line arguments | Đặt `spring.shell.interactive.enabled=false` để chạy arguments hoặc script bằng non-interactive runner |
+| 3.2.x | Interactive, non-interactive, and script runners are enabled by default | Can run REPL, argument commands, or script runner |
+| 3.3.x–3.4.x | Only `NonInteractiveShellRunner` is enabled by default | Enable `spring.shell.interactive.enabled` or `spring.shell.script.enabled` when needed |
+| 4.0.x | Interactive mode is enabled by default, even when command-line arguments are passed | Set `spring.shell.interactive.enabled=false` to execute arguments or scripts via the non-interactive runner |
 
-Với Spring Shell 3.3.x và 3.4.x, có thể bật interactive và script runner trong `application.yml`:
+For Spring Shell 3.3.x and 3.4.x, enable interactive and script runners in `application.yml`:
 
 ~~~yaml
 spring:
@@ -44,9 +44,9 @@ spring:
       enabled: true
 ~~~
 
-Nếu chỉ muốn chạy command được truyền sau tên JAR, dùng `NonInteractiveShellRunner`. Nếu muốn truyền file cho `ScriptShellRunner` trong dòng 3.x, bật `spring.shell.script.enabled` và truyền đối số bắt đầu bằng ký tự `@`.
+If you only want to run commands passed after the JAR name, use `NonInteractiveShellRunner`. If passing a file to `ScriptShellRunner` in 3.x, enable `spring.shell.script.enabled` and pass an argument beginning with `@`.
 
-Với Spring Shell 4, cấu hình non-interactive:
+For Spring Shell 4, configure non-interactive mode:
 
 ~~~yaml
 spring:
@@ -55,104 +55,104 @@ spring:
       enabled: false
 ~~~
 
-Khi đó, `NonInteractiveShellRunner` có thể chạy một command hoặc một script file được chỉ định bằng tiền tố `@`. Nếu không tắt interactive mode, ứng dụng có thể mở REPL và chờ input thay vì chạy command rồi kết thúc.
+Then `NonInteractiveShellRunner` can run a single command or a script file prefixed with `@`. Without disabling interactive mode, the application can open a REPL and wait for input instead of running the command and exiting.
 
-Đừng suy luận runner chỉ từ việc lệnh có arguments. Kiểm tra `spring.shell.interactive.enabled`, `spring.shell.script.enabled` và phiên bản Spring Shell thực tế trong runtime.
+Do not infer the active runner solely from whether arguments were passed. Check `spring.shell.interactive.enabled`, `spring.shell.script.enabled`, and the actual Spring Shell version at runtime.
 
-## 3. Phân biệt script command với @file runner
+## 3. Distinguish the script Command from the @file Runner
 
-Spring Shell có hai cách phổ biến để đọc nhiều command từ file. Chúng có cú pháp và vòng đời khác nhau.
+Spring Shell offers two common ways to read multiple commands from a file. They differ in syntax and lifecycle.
 
-### Dùng command script --file
+### Using the script --file Command
 
-Built-in `script` command đọc một file và thực thi các command theo thứ tự, mỗi dòng một command:
+The built-in `script` command reads a file and executes commands sequentially, one command per line:
 
 ~~~text
 script --file /absolute/path/to/deploy.shell
 ~~~
 
-Ví dụ file `deploy.shell`:
+Example `deploy.shell` file:
 
 ~~~text
-// Chuẩn bị môi trường
+// Prepare environment
 login --profile production
 project validate --all
 project deploy --name api
 report export --format json --output build/report.json
 ~~~
 
-Trong tài liệu Spring Shell 4.0.4, `script --file` chấp nhận đường dẫn tuyệt đối hoặc resource reference như `classpath:` và `file:`:
+In Spring Shell 4.0.4 documentation, `script --file` accepts absolute paths or resource references such as `classpath:` and `file:`:
 
 ~~~text
 script --file classpath:scripts/deploy.shell
 script --file file:/opt/admin-cli/deploy.shell
 ~~~
 
-Dòng comment bắt đầu bằng `//` được bỏ qua. Mỗi command phải nằm trên một dòng và dùng đúng cú pháp parser của Spring Shell.
+Comment lines beginning with `//` are skipped. Each command must sit on a single line and use valid Spring Shell parser syntax.
 
-### Dùng @file với runner
+### Using @file with a Runner
 
-Trong Spring Shell 3.3.x–3.4.x, `ScriptShellRunner` tìm các process arguments bắt đầu bằng `@` và xem phần còn lại là đường dẫn file script:
-
-~~~bash
-java --disable-@files -jar target/admin-cli.jar @deploy.shell
-~~~
-
-Với Spring Shell 3.x, bảo đảm `spring.shell.script.enabled=true`. Với Spring Shell 4, `NonInteractiveShellRunner` hỗ trợ chạy một script file bằng tiền tố `@` khi non-interactive mode được bật:
+In Spring Shell 3.3.x–3.4.x, `ScriptShellRunner` looks for process arguments starting with `@` and treats the remainder as the script file path:
 
 ~~~bash
 java --disable-@files -jar target/admin-cli.jar @deploy.shell
 ~~~
 
-`--disable-@files` là tùy chọn của Java launcher. Java cũng dùng cú pháp `@file` cho argument file của chính JVM; tùy chọn này ngăn Java mở rộng `@deploy.shell` trước khi Spring Shell nhận được đối số. Đặt nó trước `-jar`.
+In Spring Shell 3.x, ensure `spring.shell.script.enabled=true`. In Spring Shell 4, `NonInteractiveShellRunner` supports running a `@`-prefixed script file when non-interactive mode is enabled:
 
-### Không nhầm hai cách gọi
+~~~bash
+java --disable-@files -jar target/admin-cli.jar @deploy.shell
+~~~
 
-| Cách gọi | Ai đọc file | Mục đích |
+`--disable-@files` is a Java launcher flag. Java also uses `@file` syntax for JVM argument files; this flag prevents Java from expanding `@deploy.shell` before Spring Shell receives the argument. Place it before `-jar`.
+
+### Do Not Confuse the Two Invocation Forms
+
+| Invocation | Who Reads the File | Purpose |
 |---|---|---|
-| `script --file deploy.shell` | Built-in `script` command | Chạy file từ một phiên shell đang hoạt động |
-| `java ... -jar app.jar @deploy.shell` | `ScriptShellRunner` trong 3.x hoặc `NonInteractiveShellRunner` trong 4.x | Chạy script ở chế độ non-interactive rồi kết thúc |
+| `script --file deploy.shell` | Built-in `script` command | Run a file from within an active shell session |
+| `java ... -jar app.jar @deploy.shell` | `ScriptShellRunner` in 3.x or `NonInteractiveShellRunner` in 4.x | Run a script non-interactively and exit |
 
-Nếu lệnh `script` báo không tồn tại, hãy kiểm tra built-in command có được đóng gói/đăng ký hay không. Nếu `@file` không chạy, hãy kiểm tra runner và property theo đúng phiên bản.
+If the `script` command reports not found, check whether built-in commands are packaged/registered. If `@file` fails to run, check the runner and properties for your exact version.
 
-## 4. Hiểu hành vi dừng hoặc tiếp tục sau lỗi
+## 4. Understand Stop-or-Continue Behavior After Errors
 
-Tài liệu Spring Shell mô tả script được thực thi tuần tự theo từng dòng, nhưng không nên suy rộng điều đó thành một cam kết tương đương `set -e` của Bash cho mọi phiên bản và mọi loại lỗi.
+Spring Shell documentation states that scripts run sequentially line by line, but do not generalize that into a guarantee equivalent to Bash `set -e` across every version and error type.
 
-Có ít nhất ba trường hợp khác nhau:
+At least three distinct cases exist:
 
-1. Command chạy thành công và trả trạng thái `0`: script có thể chuyển sang dòng tiếp theo.
-2. Command chạy nhưng trả trạng thái lỗi hoặc ném exception: runner có thể dừng quá trình script và trả lỗi.
-3. Parser không thể phân tích một dòng, hoặc file script không thể mở/đọc: runner có thể xử lý khác với lỗi phát sinh trong thân command.
+1. Command succeeds and returns status `0`: the script proceeds to the next line.
+2. Command runs yet returns an error status or throws an exception: the runner may halt script execution and report failure.
+3. The parser fails to parse a line, or the script file cannot be opened/read: the runner may handle this differently from exceptions thrown inside command bodies.
 
-Vì hành vi phụ thuộc phiên bản và runner, hãy kiểm thử bằng một file có command đánh dấu trước lỗi, command lỗi và command đánh dấu sau lỗi. Không dựa vào một dòng log để kết luận dòng sau đã chạy hay chưa.
+Because behavior depends on version and runner, test using a file containing a pre-error marker command, a failing command, and a post-error marker command. Do not rely on a single log line to assume whether subsequent lines executed.
 
-### Tạo script kiểm tra thứ tự
+### Create an Ordering Probe Script
 
-Đăng ký ba command test đơn giản:
+Register three simple test commands:
 
 ~~~java
 @ShellComponent
 class ScriptProbeCommands {
 
-    @ShellMethod("Đánh dấu trước lỗi")
+    @ShellMethod("Marker before failure")
     public String probeBefore() {
         return "PROBE_BEFORE";
     }
 
-    @ShellMethod("Tạo lỗi có chủ đích")
+    @ShellMethod("Intentionally fail")
     public void probeFail() {
         throw new IllegalStateException("PROBE_FAILURE");
     }
 
-    @ShellMethod("Đánh dấu sau lỗi")
+    @ShellMethod("Marker after failure")
     public String probeAfter() {
         return "PROBE_AFTER";
     }
 }
 ~~~
 
-Tạo file `probe.shell`:
+Create `probe.shell`:
 
 ~~~text
 probe-before
@@ -160,39 +160,39 @@ probe-fail
 probe-after
 ~~~
 
-Chạy script bằng đúng runner của phiên bản đang dùng. Sau đó kiểm tra:
+Run the script using your version's exact runner. Then verify:
 
-- Có thấy `PROBE_BEFORE` không?
-- Có thấy thông báo `PROBE_FAILURE` không?
-- Có thấy `PROBE_AFTER` không?
-- Process exit code là bao nhiêu?
+- Does `PROBE_BEFORE` appear?
+- Does `PROBE_FAILURE` appear?
+- Does `PROBE_AFTER` appear?
+- What is the process exit code?
 
-Lặp lại với một dòng command không tồn tại hoặc sai cú pháp. Kết quả giúp phân biệt lỗi parser với exception do command ném ra.
+Repeat with a nonexistent command or syntax error line. The results separate parser errors from exceptions thrown by commands.
 
-### Quyết định chính sách tiếp tục
+### Decide on a Continuation Policy
 
-Một workflow có thể cần một trong hai chính sách:
+A workflow typically needs one of two policies:
 
-| Chính sách | Hành vi mong muốn | Cách triển khai |
+| Policy | Desired Behavior | How to Implement |
 |---|---|---|
-| Fail-fast | Dừng ngay khi command đầu tiên thất bại | Kiểm tra exit status sau từng command; không chạy bước tiếp theo khi mã khác `0` |
-| Continue-and-report | Tiếp tục các bước độc lập, tổng hợp lỗi ở cuối | Bọc từng bước, lưu mã lỗi và trả một mã tổng hợp khác `0` nếu có lỗi |
+| Fail-fast | Stop immediately on the first failed command | Check exit status after each command; skip next step on non-zero |
+| Continue-and-report | Continue independent steps, summarize failures at the end | Wrap each step, record error codes, and return a non-zero aggregate code if any failed |
 
-Nếu built-in script runner không cung cấp chính sách đúng với yêu cầu vận hành, hãy điều phối từng command từ Bash/PowerShell hoặc tạo một command orchestration riêng. Khi cần tiếp tục, chỉ tiếp tục các bước độc lập và ghi nhận mọi lỗi; không bỏ qua lỗi rồi trả `0`.
+If the built-in script runner does not provide the policy required by operations, orchestrate each command from Bash/PowerShell or write a dedicated orchestration command. When continuing after failures, continue only independent steps and record every error; never swallow errors and exit `0`.
 
-## 5. Các lỗi mã thoát theo phiên bản Spring Shell
+## 5. Exit Code Behavior Across Spring Shell Versions
 
 ### Spring Shell 3.4.x
 
-Tài liệu 3.4 mô tả mã mặc định:
+The 3.4 docs specify default exit codes:
 
-| Trường hợp | Mã mặc định |
+| Case | Default Code |
 |---|---:|
-| Lỗi phân tích option/command | `2` |
-| Lỗi tổng quát | `1` |
-| Thành công | `0` |
+| Option/command parsing error | `2` |
+| General error | `1` |
+| Success | `0` |
 
-Với command registration, có thể cấu hình ánh xạ exception sang exit code bằng `withExitCode()`:
+With programmatic command registration, you can map exceptions to exit codes via `withExitCode()`:
 
 ~~~java
 CommandRegistration.builder()
@@ -204,48 +204,48 @@ CommandRegistration.builder()
         .build();
 ~~~
 
-Tài liệu 3.4 ghi chú mã thoát không thể tùy chỉnh bằng annotation-based configuration. Nếu command dùng annotation, hãy kiểm tra cách xử lý exception đang dùng và kiểm thử process exit code thật thay vì giả định mapping trong builder tự áp dụng.
+The 3.4 documentation notes that exit codes cannot be customized via annotation-based configuration. If commands use annotations, inspect your active exception-handling mechanism and test real process exit codes rather than assuming builder mappings apply automatically.
 
 ### Spring Shell 4.x
 
-Trong mô hình command mới, command trả về `ExitStatus` hoặc ném exception. `ExitStatus` chứa mã và mô tả:
+In the new command model, commands return `ExitStatus` or throw an exception. `ExitStatus` holds a code and description:
 
 ~~~java
 return new ExitStatus(4, "Project was not found");
 ~~~
 
-`ExitStatusExceptionMapper` có thể chuyển exception thành trạng thái command. Khi chạy non-interactive, runner chuyển lỗi thực thi thành exception chứa mã để Spring Boot xử lý ở cấp ứng dụng.
+`ExitStatusExceptionMapper` can translate exceptions into command statuses. In non-interactive runs, the runner wraps execution errors into an exception carrying the code so Spring Boot handles it at the application level.
 
-Phân biệt `ExitStatus` của command với process exit code. Nếu script hoặc CI cần mã thoát của JVM, hãy kiểm tra tiến trình thực tế bằng `Process.waitFor()` hoặc `$LASTEXITCODE`.
+Distinguish a command's `ExitStatus` from the OS process exit code. When scripts or CI depend on the JVM exit code, verify the real process via `Process.waitFor()` or `$LASTEXITCODE`.
 
-### Lưu ý quan trọng với Spring Shell 4.0.4
+### Important Note for Spring Shell 4.0.4
 
-Spring Shell 4.0.2 đã sửa lỗi tổng quát khiến non-interactive runner luôn trả `0` ngay cả khi command thất bại. Tuy nhiên, ở Spring Shell 4.0.4 vẫn có issue #1391 đang mở về mã thoát khi command không parse được.
+Spring Shell 4.0.2 fixed the general bug where the non-interactive runner always returned `0` even when a command failed. However, in Spring Shell 4.0.4 issue #1391 remains open regarding exit codes when a command fails to parse.
 
-Theo xác nhận của maintainer trong issue:
+As confirmed by maintainers in that issue:
 
-- Khi parser ném exception, runner ghi log rồi trả về mà không ném lỗi lên Spring Boot.
-- Với `@file`, vòng lặp script dừng ở dòng parse lỗi.
-- Vì runner kết thúc bình thường, tiến trình có thể trả `0` dù script chưa chạy hết.
-- File script không tồn tại, không mở được hoặc không đọc được cũng có thể rơi vào tình huống trả `0`.
-- Built-in `script` command cũng ủy quyền việc chạy từng dòng cho non-interactive runner; do đó lỗi parse có thể bị bỏ qua và kết quả script vẫn là thành công trong phiên bản bị ảnh hưởng.
+- When the parser throws an exception, the runner logs it and returns without propagating an error to Spring Boot.
+- With `@file`, the script loop stops at the line that failed to parse.
+- Because the runner returns normally, the process can exit `0` even though the script did not finish.
+- Missing, unopenable, or unreadable script files can similarly result in exit code `0`.
+- The built-in `script` command also delegates line-by-line execution to the non-interactive runner; parse errors may therefore be ignored and the script still report success in affected versions.
 
-PR #1393 đề xuất chuyển các lỗi này thành `CommandExecutionException` để trả mã khác `0`, nhưng PR vẫn ở trạng thái Open và chưa được triển khai trong bản phát hành 4.0.4. Vì vậy, hãy kiểm thử lỗi parser, file thiếu và lỗi đọc file trên đúng phiên bản đang triển khai. Nếu cần bảo đảm CI không báo thành công giả, dùng wrapper kiểm tra trước file, xác thực command và bổ sung bước kiểm tra kết quả sau khi chạy.
+PR #1393 proposed wrapping these failures in `CommandExecutionException` to produce a non-zero exit code, but that PR remained Open and unmerged in 4.0.4. Therefore, test parse errors, missing files, and unreadable files on your exact target release. To ensure CI never treats a failed run as green, use a wrapper that pre-checks the file, validates commands, and inspects output afterward.
 
-## 6. Chẩn đoán khi script dừng sớm
+## 6. Diagnosing When a Script Stops Early
 
-Khi một file chỉ chạy đến một dòng rồi kết thúc, kiểm tra theo thứ tự:
+When a file executes up to one line and terminates, check in order:
 
-1. Xác nhận runner đã được bật. Với Spring Shell 3.3.x–3.4.x, kiểm tra `spring.shell.script.enabled`; với 4.x, kiểm tra `spring.shell.interactive.enabled=false` khi chạy `@file`.
-2. Xác nhận file đúng đường dẫn, có quyền đọc và dùng encoding phù hợp.
-3. Kiểm tra dòng ngay trước vị trí dừng có exception hoặc lỗi parser không.
-4. Kiểm tra dòng comment có bắt đầu bằng `//` ở đầu dòng hay không.
-5. Kiểm tra option, dấu nháy và giá trị có khoảng trắng.
-6. Thử chạy riêng command gây lỗi với cùng arguments.
-7. Chạy lại script có command đánh dấu trước/sau lỗi để xác định chính xác dòng tiếp theo có được thực thi.
-8. Kiểm tra version Spring Shell và release notes để tìm bug đã được sửa hoặc issue còn mở.
+1. Confirm the runner is enabled. For Spring Shell 3.3.x–3.4.x, check `spring.shell.script.enabled`; for 4.x, check `spring.shell.interactive.enabled=false` when running `@file`.
+2. Confirm the file path is valid, readable, and uses the expected encoding.
+3. Check the line immediately before the stop point for exceptions or parser errors.
+4. Check whether comment lines start with `//` at the beginning of the line.
+5. Inspect options, quotes, and values containing spaces.
+6. Run the failing command standalone with the same arguments.
+7. Re-run the script with pre/post marker commands to verify exactly whether the next line executes.
+8. Check your Spring Shell version and release notes for fixed bugs or open issues.
 
-Với Spring Shell 4, có thể bật debug mode khi điều tra:
+In Spring Shell 4, you can enable debug mode while investigating:
 
 ~~~yaml
 spring:
@@ -254,19 +254,19 @@ spring:
       enabled: true
 ~~~
 
-Debug mode giúp hiển thị stack trace cho lỗi thực thi trong interactive mode. Với script non-interactive, vẫn cần kiểm tra log runner và process exit code.
+Debug mode prints stack traces for execution errors in interactive mode. For non-interactive scripts, still inspect runner logs and the process exit code.
 
-## 7. Chẩn đoán khi script tiếp tục dù command lỗi
+## 7. Diagnosing When a Script Continues Despite Command Errors
 
-Nếu các dòng sau vẫn chạy sau một command lỗi:
+If later lines continue executing after a failed command:
 
-- Kiểm tra command có thực sự trả trạng thái lỗi hoặc ném exception hay chỉ in thông báo rồi kết thúc bình thường.
-- Kiểm tra script runner có bắt exception và tiếp tục hay không.
-- Phân biệt lỗi command với lỗi parser; hai loại có thể đi qua nhánh xử lý khác nhau.
-- Không giả định `script --file` có hành vi giống `set -e` của Bash.
-- Nếu chính sách là fail-fast, chạy từng command qua wrapper có kiểm tra mã trả về.
+- Check whether the command actually returned an error status or threw an exception, rather than merely printing an error string and returning normally.
+- Check whether the script runner catches exceptions and continues.
+- Separate command errors from parser errors; they may follow different code paths.
+- Never assume `script --file` behaves like Bash `set -e`.
+- If fail-fast is required, execute each command through a wrapper that checks return codes.
 
-Một cách an toàn là đặt mỗi bước trong một process riêng:
+One safe pattern is running each step in its own process:
 
 ~~~bash
 run_step() {
@@ -287,11 +287,11 @@ run_step "project deploy" --name api || exit $?
 run_step "report export" --format json --output build/report.json || exit $?
 ~~~
 
-Wrapper này làm chính sách fail-fast rõ ràng: bước tiếp theo chỉ chạy khi bước trước trả `0`. Cách này phù hợp khi mỗi command có thể chạy độc lập. Nếu các bước cần chia sẻ trạng thái trong cùng một Spring context, hãy dùng một command orchestration hoặc một script runner có kiểm soát thay vì khởi động lại JVM cho từng bước. Nếu muốn tiếp tục sau lỗi, lưu mã lỗi và tổng hợp ở cuối thay vì dùng `|| true` để bỏ qua mọi thất bại.
+This wrapper makes fail-fast explicit: the next step runs only if the previous step exited `0`. This works well when each command is self-contained. If steps must share state inside one Spring context, use a dedicated orchestration command or a controlled script runner instead of restarting the JVM per step. If you want to continue after errors, record error codes and summarize at the end instead of swallowing failures with `|| true`.
 
-## 8. Bash: giữ đúng exit status
+## 8. Bash: Preserving Exit Status Properly
 
-Trong Bash, `$?` chứa trạng thái của command vừa chạy. Hãy lưu nó ngay sau command cần kiểm tra:
+In Bash, `$?` holds the exit status of the most recently executed command. Capture it immediately after the command under test:
 
 ~~~bash
 java -jar target/admin-cli.jar @deploy.shell
@@ -305,9 +305,9 @@ fi
 echo "Deploy completed"
 ~~~
 
-Nếu chạy lệnh tiếp theo trước khi lưu `$?`, mã thoát ban đầu bị ghi đè. Ví dụ `java -jar ...; echo done` thường trả mã của `echo`, không phải mã của Java.
+Running another command before saving `$?` overwrites the original exit code. For instance, `java -jar ...; echo done` returns `echo`'s exit code, not Java's.
 
-Có thể dùng cấu trúc điều kiện để kiểm tra mà không phụ thuộc vào `set -e`:
+You can use an `if` statement to check without relying on `set -e`:
 
 ~~~bash
 if java -jar target/admin-cli.jar project deploy --name api; then
@@ -319,11 +319,11 @@ else
 fi
 ~~~
 
-### Dùng set -e và pipefail đúng cách
+### Using set -e and pipefail Properly
 
-`set -e` yêu cầu Bash thoát khi một command hoặc pipeline thất bại trong nhiều ngữ cảnh, nhưng có các ngoại lệ như điều kiện `if`, danh sách `&&`/`||`, vòng lặp và một số vị trí trong pipeline. Vì vậy, không xem `set -e` là cơ chế bắt mọi lỗi.
+`set -e` causes Bash to exit when a command or pipeline fails in many contexts, but exceptions exist such as `if` conditions, `&&`/`||` lists, loops, and certain pipeline positions. Therefore, do not treat `set -e` as catching every error.
 
-`pipefail` thay đổi mã của pipeline để lỗi từ thành phần trước không bị che bởi thành phần cuối:
+`pipefail` changes pipeline exit status so an upstream failure is not masked by the last command in the pipe:
 
 ~~~bash
 set -euo pipefail
@@ -332,7 +332,7 @@ java -jar target/admin-cli.jar report export --format json |
   tee build/report.json
 ~~~
 
-Không có `pipefail`, pipeline có thể trả `0` nếu `tee` thành công dù Java thất bại. Khi cần đọc mã riêng của từng phần pipeline, lưu `PIPESTATUS` ngay sau pipeline:
+Without `pipefail`, the pipeline can return `0` if `tee` succeeds even when Java failed. When you need individual exit codes from each stage, save `PIPESTATUS` immediately after the pipeline:
 
 ~~~bash
 java -jar target/admin-cli.jar report export --format json |
@@ -349,11 +349,11 @@ if [ "$tee_rc" -ne 0 ]; then
 fi
 ~~~
 
-Lưu ý: với `set -e`, pipeline thất bại có thể làm shell thoát trước khi các dòng đọc `PIPESTATUS` chạy. Trong trường hợp cần kiểm tra từng mã, đặt pipeline trong `if` hoặc chủ động tắt `errexit` cho đoạn đó rồi kiểm tra tường minh.
+Note: with `set -e`, a failing pipeline may cause the shell to exit before the lines reading `PIPESTATUS` run. When inspecting individual stage codes, place the pipeline inside `if` or temporarily disable `errexit` for that block and check explicitly.
 
-## 9. PowerShell: dùng LASTEXITCODE cho chương trình native
+## 9. PowerShell: Using LASTEXITCODE for Native Programs
 
-Khi PowerShell gọi `java.exe`, mã thoát nằm trong `$LASTEXITCODE`. Mặc định, mã khác `0` không tự tạo exception để `catch` bắt được:
+When PowerShell invokes `java.exe`, the exit code is stored in `$LASTEXITCODE`. By default, a non-zero exit code does not raise a terminating exception for `catch`:
 
 ~~~powershell
 & java -jar "target/admin-cli.jar" "@deploy.shell"
@@ -367,13 +367,13 @@ if ($rc -ne 0) {
 Write-Output "Deploy completed"
 ~~~
 
-`$?` chỉ cho biết thao tác gần nhất thành công hay thất bại; `$LASTEXITCODE` giữ số cụ thể của chương trình native. Nếu cần báo cáo mã lỗi chính xác, hãy đọc `$LASTEXITCODE` ngay sau lệnh Java.
+`$?` only indicates whether the previous operation succeeded or failed; `$LASTEXITCODE` holds the exact integer code from the native program. To report accurate error codes, read `$LASTEXITCODE` right after the Java command.
 
-PowerShell 7.4 có `$PSNativeCommandUseErrorActionPreference`. Khi bật cùng `$ErrorActionPreference = 'Stop'`, native command trả mã khác `0` có thể trở thành lỗi PowerShell để `try/catch` xử lý. Tuy nhiên, kiểm tra tường minh `$LASTEXITCODE` vẫn dễ đọc và tương thích hơn giữa Windows PowerShell 5.1 và PowerShell 7.x.
+PowerShell 7.4 adds `$PSNativeCommandUseErrorActionPreference`. When enabled alongside `$ErrorActionPreference = 'Stop'`, non-zero native exit codes become PowerShell errors that `try/catch` can catch. Even so, checking `$LASTEXITCODE` explicitly remains more readable and portable across Windows PowerShell 5.1 and PowerShell 7.x.
 
-## 10. Windows Command Prompt: kiểm tra ERRORLEVEL
+## 10. Windows Command Prompt: Checking ERRORLEVEL
 
-Trong file `.bat` hoặc `.cmd`, kiểm tra `ERRORLEVEL` ngay sau chương trình Java:
+In `.bat` or `.cmd` scripts, check `ERRORLEVEL` immediately after running Java:
 
 ~~~bat
 @echo off
@@ -384,30 +384,30 @@ if not "%rc%"=="0" exit /b %rc%
 echo Deploy completed
 ~~~
 
-Có thể dùng:
+You can also write:
 
 ~~~bat
 if errorlevel 1 exit /b %ERRORLEVEL%
 ~~~
 
-`if errorlevel N` có nghĩa là điều kiện đúng khi mã trả về bằng hoặc lớn hơn `N`, không phải chỉ bằng `N`. Nếu cần so sánh chính xác một mã cụ thể, dùng phép so sánh chuỗi như ví dụ `if not "%rc%"=="0"`.
+`if errorlevel N` evaluates true whenever the exit code is greater than or equal to `N`, not strictly equal to `N`. When matching a specific code exactly, use string comparison as in `if not "%rc%"=="0"`.
 
-Trong một khối lệnh đặt trong ngoặc, `%ERRORLEVEL%` có thể được mở rộng trước khi các dòng trong khối chạy. Khi cần giá trị thay đổi bên trong khối, dùng delayed expansion với `!ERRORLEVEL!` hoặc tách lệnh kiểm tra ra ngoài khối.
+Inside a parenthesized block, `%ERRORLEVEL%` is expanded before any line in the block runs. When reading updated values inside a block, use delayed expansion with `!ERRORLEVEL!` or move the check outside the block.
 
-## 11. Phân biệt exit code của Java với mã của script cha
+## 11. Distinguishing Java's Exit Code from the Parent Script's Code
 
-Một số ví dụ gây mất mã lỗi:
+Common patterns that lose exit codes:
 
-| Cách viết | Vấn đề |
+| Pattern | Problem |
 |---|---|
-| `java -jar app.jar; echo done` trong Bash | Mã cuối cùng là của `echo` |
-| `java -jar app.jar \| tee output.log` không có `pipefail` | Pipeline có thể trả mã `0` từ `tee` |
-| Gọi Java trong PowerShell rồi chỉ kiểm tra `$?` | Không giữ số mã cụ thể như `$LASTEXITCODE` |
-| Chạy Java trong batch rồi chạy `echo` trước khi đọc `ERRORLEVEL` | Mã có thể bị lệnh sau ghi đè |
-| `try/catch` trong PowerShell nhưng không kiểm tra `$LASTEXITCODE` | Native program trả mã khác `0` không mặc định kích hoạt `catch` |
-| `|| true` sau lệnh Java | Chủ động biến thất bại thành thành công cho shell gọi |
+| `java -jar app.jar; echo done` in Bash | Final code belongs to `echo` |
+| `java -jar app.jar \| tee output.log` without `pipefail` | Pipeline may return `0` from `tee` |
+| Calling Java in PowerShell and checking only `$?` | Lacks the exact numeric code in `$LASTEXITCODE` |
+| Running Java in batch then running `echo` before reading `ERRORLEVEL` | Code may be overwritten by the subsequent command |
+| `try/catch` in PowerShell without checking `$LASTEXITCODE` | Non-zero native exit codes do not trigger `catch` by default |
+| `|| true` after Java command | Intentionally turns failure into success for the calling shell |
 
-Nếu cần ghi log sau khi chạy mà vẫn giữ mã:
+If you need to log after running while preserving the exit code:
 
 ~~~bash
 java -jar target/admin-cli.jar @deploy.shell
@@ -416,11 +416,11 @@ printf 'Spring Shell exit code: %s\n' "$rc" >&2
 exit "$rc"
 ~~~
 
-Không đặt `exit 0` ở cuối wrapper nếu command trước đó có thể thất bại.
+Do not place `exit 0` at the end of a wrapper if an earlier command can fail.
 
-## 12. Kiểm tra bằng ProcessBuilder
+## 12. Verifying with ProcessBuilder
 
-Để xác nhận mã tiến trình độc lập với terminal đang dùng, chạy JAR trong một tiến trình con:
+To verify process exit codes independently of any interactive terminal, launch the JAR in a subprocess:
 
 ~~~java
 import java.nio.file.Files;
@@ -456,59 +456,59 @@ if (exitCode != 0) {
 }
 ~~~
 
-Ví dụ dùng `redirectErrorStream(true)` để gộp stdout và stderr vào file, tránh để buffer của tiến trình con đầy khi chương trình chạy lâu. Nếu cần kiểm tra hai luồng riêng, redirect stdout và stderr ra hai file khác nhau.
+This example uses `redirectErrorStream(true)` to merge stdout and stderr into a file, preventing child process pipe buffers from filling up during long runs. If you need to inspect the two streams separately, redirect stdout and stderr to two separate files.
 
-Tạo các bài test cho ít nhất bốn trường hợp: command hợp lệ, command ném exception, command sai cú pháp và script file không tồn tại. Mỗi test nên xác nhận cả output lẫn `exitCode`.
+Write tests covering at least four cases: valid commands, command throwing an exception, malformed command syntax, and nonexistent script file. Each test should assert both output and `exitCode`.
 
-## 13. Ma trận chẩn đoán nhanh
+## 13. Quick Diagnostic Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| Ứng dụng mở REPL thay vì chạy script | Runner interactive đang bật | Kiểm tra `spring.shell.interactive.enabled` |
-| `@file` bị bỏ qua trong Spring Shell 3.4 | `ScriptShellRunner` chưa bật | Kiểm tra `spring.shell.script.enabled=true` |
-| Java đọc file `@deploy.shell` trước Spring Shell | Java launcher mở rộng argument file | Thêm `--disable-@files` trước `-jar` |
-| Command đầu chạy nhưng script dừng ở command tiếp theo | Exception, lỗi parser hoặc file input có dòng không hợp lệ | Chạy riêng dòng lỗi và kiểm tra log |
-| Script tiếp tục sau command lỗi | Runner hoặc script policy đang tiếp tục; command có thể chỉ in lỗi | Dùng probe command và kiểm tra `ExitStatus`/exception |
-| Script dừng nhưng process trả `0` | Lỗi parser/file bị ghi log rồi kết thúc bình thường | Kiểm tra Spring Shell 4.0.4 issue #1391 |
-| Mọi command lỗi đều trả `0` ở 4.0.0–4.0.1 | Bug non-interactive runner | Nâng tối thiểu lên 4.0.2 và kiểm thử lại |
-| Dòng comment làm script dừng | Bug xử lý comment ở một số bản 4.0.x đầu | Nâng bản và kiểm tra release notes; comment phải bắt đầu bằng `//` |
-| Command lỗi nhưng Bash script vẫn báo thành công | `$?` bị ghi đè hoặc pipeline che mã | Lưu mã ngay; dùng `pipefail` khi cần |
-| PowerShell không vào catch | Native exit code không phải PowerShell terminating error | Kiểm tra `$LASTEXITCODE` |
-| Batch chạy bước tiếp dù Java thất bại | Chưa kiểm tra `ERRORLEVEL` | Lưu mã và `exit /b` khi khác `0` |
-| Script trả mã của lệnh cuối thay vì lỗi đầu tiên | Wrapper không lưu mã lỗi trước đó | Lưu mã đầu tiên thất bại và trả lại ở cuối |
+| App opens REPL instead of running script | Interactive runner is enabled | Check `spring.shell.interactive.enabled` |
+| `@file` ignored in Spring Shell 3.4 | `ScriptShellRunner` not enabled | Check `spring.shell.script.enabled=true` |
+| Java reads `@deploy.shell` before Spring Shell | Java launcher expands argument file | Add `--disable-@files` before `-jar` |
+| First command runs but script stops at next command | Exception, parser error, or invalid line in file | Run the failing line standalone and check logs |
+| Script continues after failed command | Runner/script policy continues; command may only print text | Use probe commands and check `ExitStatus`/exceptions |
+| Script stops yet process exits `0` | Parser/file error logged then returned normally | Check Spring Shell 4.0.4 issue #1391 |
+| All failed commands return `0` in 4.0.0–4.0.1 | Non-interactive runner bug | Upgrade to at least 4.0.2 and retest |
+| Comment line stops script | Comment handling bug in early 4.0.x | Upgrade version and check release notes; comments must begin with `//` |
+| Command fails yet Bash script reports success | `$?` overwritten or pipeline masks code | Capture code immediately; use `pipefail` where needed |
+| PowerShell misses catch block | Native exit code is not a PowerShell terminating error | Inspect `$LASTEXITCODE` |
+| Batch continues despite Java failure | `ERRORLEVEL` not checked | Save code and `exit /b` on non-zero |
+| Script returns last command's code instead of first error | Wrapper did not preserve earlier failure code | Store first failing code and exit with it at the end |
 
-## 14. Lưu ý phiên bản và release notes
+## 14. Version Notes and Release Notes
 
-Khi chẩn đoán mã thoát, ghi lại chính xác phiên bản Spring Shell:
+When diagnosing exit codes, record the exact Spring Shell version:
 
-- Spring Shell 3.3.x: chỉ `NonInteractiveShellRunner` bật mặc định; `ScriptShellRunner` cần được bật bằng `spring.shell.script.enabled`.
-- Spring Shell 3.4.x: mã mặc định trong tài liệu là `2` cho lỗi parse option, `1` cho lỗi tổng quát và `0` cho thành công.
-- Spring Shell 4.0.0–4.0.1: có lỗi khiến non-interactive runner luôn trả `0` trong một số trường hợp.
-- Spring Shell 4.0.2: đã sửa lỗi tổng quát về exit code luôn bằng `0` và một số lỗi khi chạy script.
-- Spring Shell 4.0.4: đã bổ sung hỗ trợ classpath reference cho built-in `script` command; issue #1391 về parse error và script file không đọc được vẫn được ghi nhận là Open, PR #1393 chưa được triển khai.
+- Spring Shell 3.3.x: only `NonInteractiveShellRunner` is enabled by default; `ScriptShellRunner` must be enabled with `spring.shell.script.enabled`.
+- Spring Shell 3.4.x: documented defaults are `2` for option parse errors, `1` for general errors, and `0` for success.
+- Spring Shell 4.0.0–4.0.1: contained a bug where the non-interactive runner always returned `0` in certain cases.
+- Spring Shell 4.0.2: fixed the general always-`0` exit code bug and several script execution bugs.
+- Spring Shell 4.0.4: added classpath reference support for the built-in `script` command; issue #1391 regarding parse errors and unreadable script files remains Open, with PR #1393 not yet merged.
 
-Nếu kết quả khác tài liệu, hãy tái hiện trên đúng patch version đang chạy và kiểm tra release notes/issue tracker trước khi thêm workaround.
+If actual behavior differs from documentation, reproduce on your exact running patch version and consult release notes/issue trackers before writing workarounds.
 
-## 15. Checklist vận hành script
+## 15. Script Operations Checklist
 
-Trước khi đưa script vào CI hoặc cron, kiểm tra:
+Before placing a script into CI or cron, verify:
 
-1. Phiên bản Spring Shell và runner được chọn đã được xác định rõ.
-2. Script runner được bật đúng property theo phiên bản.
-3. File script tồn tại, đọc được và đường dẫn không bị nhầm với Java argument file.
-4. Script dùng cú pháp một command mỗi dòng và comment `//` đúng vị trí.
-5. Command có lỗi cú pháp và lỗi thực thi đã được thử riêng.
-6. Đã kiểm tra script có dừng hay tiếp tục sau từng loại lỗi.
-7. Exit code của tiến trình được kiểm tra, không chỉ đọc log.
-8. Bash lưu `$?` ngay; pipeline dùng `pipefail` khi cần.
-9. PowerShell kiểm tra `$LASTEXITCODE`.
-10. Batch kiểm tra `ERRORLEVEL` trước khi chạy lệnh tiếp theo.
-11. Wrapper không ghi đè mã lỗi bằng một lệnh log hoặc `exit 0`.
-12. CI có test cho command sai cú pháp và file script không tồn tại.
+1. Spring Shell version and active runner are explicitly known.
+2. Script runner is enabled with the right property for your version.
+3. Script file exists, is readable, and is not mistaken for a Java argument file.
+4. Script uses one-command-per-line syntax with `//` comments properly placed.
+5. Both syntax errors and runtime execution failures have been tested individually.
+6. Verified whether the script stops or continues after each type of error.
+7. Process exit code is checked, not only log output.
+8. Bash captures `$?` immediately; pipelines use `pipefail` where appropriate.
+9. PowerShell checks `$LASTEXITCODE`.
+10. Batch checks `ERRORLEVEL` before executing any subsequent command.
+11. Wrappers do not overwrite failure codes with a logging statement or `exit 0`.
+12. CI includes tests for malformed commands and missing script files.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Tạo script `release.shell` với các bước:
+Create a `release.shell` script with these steps:
 
 ~~~text
 project validate --all
@@ -517,23 +517,23 @@ project publish --repository internal
 report release --format json --output build/release.json
 ~~~
 
-Thực hiện:
+Complete the following:
 
-1. Chạy script bằng `script --file` trong phiên interactive.
-2. Chạy script bằng `@release.shell` ở non-interactive mode.
-3. Cố ý nhập sai tên command ở dòng thứ hai.
-4. Cố ý làm command `project publish` ném exception.
-5. Ghi nhận dòng nào đã chạy, dòng nào bị bỏ qua và process exit code.
-6. Chạy lại trong Bash, PowerShell hoặc `cmd.exe` và xác nhận wrapper truyền đúng mã lỗi.
-7. Tạo một wrapper fail-fast và một wrapper continue-and-report.
-8. Kiểm thử trường hợp file script không tồn tại.
-9. Lặp lại trên đúng phiên bản Spring Shell mà ứng dụng triển khai.
+1. Run the script using `script --file` inside an interactive session.
+2. Run the script using `@release.shell` in non-interactive mode.
+3. Intentionally misspell the command name on the second line.
+4. Intentionally make `project publish` throw an exception.
+5. Record which lines ran, which lines were skipped, and the process exit code.
+6. Re-run in Bash, PowerShell, or `cmd.exe` and confirm the wrapper propagates the error code properly.
+7. Build one fail-fast wrapper and one continue-and-report wrapper.
+8. Test the missing script file scenario.
+9. Repeat on the exact Spring Shell version your application deploys.
 
-Sau bài tập, hãy giải thích được vì sao command log lỗi, script dừng và process exit code `0` có thể cùng xảy ra; đồng thời nêu cách ngăn CI nhận nhầm một lần chạy thất bại là thành công.
+After completing this exercise, you should be able to explain why a command logs an error, the script stops, and the process still exits `0`, as well as how to prevent CI from misreporting a failed run as a success.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Execution và Shell Runners](https://docs.spring.io/spring-shell/reference/3.3/execution.html)
+- [Spring Shell 3.3 – Execution and Shell Runners](https://docs.spring.io/spring-shell/reference/3.3/execution.html)
 - [Spring Shell 3.4 – Exit Code Mappings](https://docs.spring.io/spring-shell/reference/3.4/commands/exceptionhandling/mappings.html)
 - [Spring Shell 3.4 API – Script](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/standard/commands/Script.html)
 - [Spring Shell 3.4 API – ScriptShellRunner](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/ScriptShellRunner.html)

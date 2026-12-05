@@ -1,37 +1,37 @@
-# Thiết kế kế hoạch nâng cấp gói và luân chuyển credentials không gián đoạn
+# Designing a Zero-Downtime Plan Upgrade and Credential Rotation Plan
 
-## Bài toán capstone
+## Capstone Problem Statement
 
-Bạn vận hành một Spring Cloud Service Broker cung cấp PostgreSQL cho nhiều ứng dụng. Một nhóm khách hàng đang dùng plan `standard` và cần nâng cấp lên `ha` để có standby, backup tốt hơn và khả năng phục hồi cao hơn. Cùng đợt đó, chính sách bảo mật yêu cầu luân chuyển credentials của các binding đang hoạt động.
+You operate a Spring Cloud Service Broker providing PostgreSQL for multiple applications. A group of customers is currently on the `standard` plan and needs to upgrade to `ha` for standby, better backups, and higher resilience. During the same window, security policy requires rotating credentials for active bindings.
 
-Yêu cầu của bài thực hành:
+Practice exercise requirements:
 
-- Giữ nguyên service instance và binding identity mà platform đang quản lý.
-- Nâng cấp plan theo hợp đồng Open Service Broker API (OSB API), kiểm tra khả năng update và xử lý bất đồng bộ khi cần.
-- Chuyển dữ liệu/cấu hình sang hạ tầng đích mà không làm mất mapping provider.
-- Cấp credentials mới, phân phối đến consumer, xác nhận consumer đã chuyển rồi mới thu hồi credentials cũ.
-- Duy trì khả năng kết nối trong suốt quá trình cutover, có rollback hoặc roll-forward rõ ràng.
-- Không tạo database, role hoặc binding trùng khi request được retry hoặc worker restart.
-- Có audit, metrics, kiểm thử failure injection và tiêu chí hoàn tất.
+- Preserve the service instance and binding identities managed by the platform.
+- Upgrade the plan according to the Open Service Broker API (OSB API) contract, verifying update capability and handling asynchronous execution when needed.
+- Migrate data/configuration to the target infrastructure without losing provider mappings.
+- Issue new credentials, distribute them to consumers, confirm consumers have switched over, and only then revoke old credentials.
+- Maintain connectivity throughout cutover, with clear rollback or roll-forward paths.
+- Never create duplicate databases, roles, or bindings when requests are retried or workers restart.
+- Include auditing, metrics, failure-injection testing, and completion criteria.
 
-Đây là thiết kế mẫu cho module `SPRING_CLOUD_SERVICE_BROKER`, không phải cam kết rằng mọi provider hoặc platform đều hỗ trợ rotation nóng. Zero downtime chỉ khả thi khi provider cho phép credentials cũ và mới cùng tồn tại trong một khoảng thời gian, ứng dụng có thể chuyển cấu hình an toàn, và platform có cách phân phối binding update phù hợp. Nếu một điều kiện không đáp ứng, cần thiết kế maintenance window với gián đoạn được giới hạn và thông báo rõ.
+This is a reference design for the `SPRING_CLOUD_SERVICE_BROKER` module, not a guarantee that every provider or platform supports hot rotation. Zero downtime is feasible only when the provider allows old and new credentials to coexist for an overlap window, applications can swap configurations safely, and the platform provides an appropriate way to distribute binding updates. If any condition is unmet, design a maintenance window with bounded disruption and clear communication.
 
-## Phân biệt ba loại nâng cấp
+## Distinguishing Three Types of Upgrades
 
-Trước khi lập kế hoạch, hãy xác định đang thay đổi lớp nào. Một đợt release có thể kết hợp nhiều lớp nhưng phải theo dõi trạng thái riêng.
+Before planning, identify which layer is changing. A release may combine multiple layers, but their states must be tracked separately.
 
-| Loại thay đổi | Ví dụ | Cách quản lý |
+| Change Type | Example | Management Approach |
 |---|---|---|
-| Broker software upgrade | Nâng Spring Boot hoặc Spring Cloud Open Service Broker. | Schema compatibility, rolling deployment, API version và backward compatibility. |
-| Service plan upgrade | `standard` sang `ha`, tăng quota hoặc thêm standby. | OSB update request, `plan_updateable`, plan transition policy và provider workflow. |
-| Provider engine/platform upgrade | PostgreSQL major version, cluster topology hoặc storage backend. | Backup, replication, data migration, validation và provider cutover. |
-| Credential rotation | Đổi password, user, certificate hoặc token của binding. | Credential versioning, overlap, consumer rollout và revoke. |
+| Broker software upgrade | Upgrading Spring Boot or Spring Cloud Open Service Broker. | Schema compatibility, rolling deployments, API versions, and backward compatibility. |
+| Service plan upgrade | `standard` to `ha`, increasing quota or adding standby. | OSB update request, `plan_updateable`, plan transition policy, and provider workflow. |
+| Provider engine/platform upgrade | PostgreSQL major version, cluster topology, or storage backend. | Backups, replication, data migration, validation, and provider cutover. |
+| Credential rotation | Rotating binding password, user, certificate, or token. | Credential versioning, overlap, consumer rollout, and revocation. |
 
-Không dùng một `PATCH` plan update để che giấu việc broker software cần deploy; cũng không coi credential rotation là hệ quả tự động của plan upgrade. Tách operation giúp xác định bước nào thất bại, có thể retry hay cần compensation.
+Do not use a `PATCH` plan update to mask a broker software deployment; likewise, do not treat credential rotation as an automatic side effect of a plan upgrade. Separating operations helps pinpoint which step failed and whether it can be retried or requires compensation.
 
-## Kiến trúc mục tiêu
+## Target Architecture
 
-Thiết kế dùng một service instance identity ổn định, một operation coordinator và các adapter tách biệt cho provider, database và secret manager.
+The design uses a stable service instance identity, an operation coordinator, and separate adapters for the provider, database, and secret manager.
 
 ```mermaid
 flowchart TD
@@ -47,64 +47,64 @@ flowchart TD
     APP -->|"Credential v2"| PROVIDER
 ```
 
-Các thành phần có trách nhiệm:
+Responsible components:
 
-- **OSB API layer:** validate request, xác định version, trả response đồng bộ hoặc `202 Accepted` theo hợp đồng.
-- **Upgrade coordinator:** điều phối plan transition, precheck, data migration, cutover và rollback/roll-forward.
-- **Rotation coordinator:** quản lý credential version theo từng binding và theo dõi trạng thái consumer rollout.
-- **Operation ledger:** lưu checkpoint, idempotency key, provider job ID và state transition.
-- **Transactional outbox:** bảo đảm operation và job được ghi cùng transaction trước khi worker xử lý.
-- **Provider adapter:** tạo standby/cluster, thay đổi plan, tạo role/credential và kiểm tra provider state.
-- **Secret manager adapter:** tạo version mới, quản lý ACL, reference và rotation metadata.
+- **OSB API layer:** validates requests, checks versions, and returns synchronous responses or `202 Accepted` per contract.
+- **Upgrade coordinator:** orchestrates plan transitions, prechecks, data migration, cutover, and rollback/roll-forward.
+- **Rotation coordinator:** manages credential versions per binding and tracks consumer rollout state.
+- **Operation ledger:** records checkpoints, idempotency keys, provider job IDs, and state transitions.
+- **Transactional outbox:** ensures operations and jobs are written in the same transaction before workers process them.
+- **Provider adapter:** provisions standby/clusters, changes plans, creates roles/credentials, and inspects provider state.
+- **Secret manager adapter:** creates new versions and manages ACLs, references, and rotation metadata.
 
-Không để API handler tự thực hiện toàn bộ workflow dài trong một HTTP request. Với operation dài, lưu operation trước rồi để worker tiếp tục; platform polling `last_operation`.
+Never let an API handler execute an entire long-running workflow inside a single HTTP request. For long operations, persist the operation first and let workers continue; the platform polls `last_operation`.
 
-## Giữ ổn định identity và contract OSB
+## Preserving Identity and the OSB Contract
 
-Service instance đang tồn tại có `instance_id`, `service_id`, `plan_id` và provider resource mapping. Khi nâng plan:
+An existing service instance has `instance_id`, `service_id`, `plan_id`, and a provider resource mapping. When upgrading a plan:
 
-- Giữ nguyên `instance_id` để platform tiếp tục quản lý cùng một instance.
-- Không tái sử dụng service/plan ID cho một offering có ngữ nghĩa khác.
-- Chỉ đổi plan ID khi broker thực sự hỗ trợ transition đó.
-- Lưu `previous_values` và request fingerprint để kiểm tra trạng thái trước khi update.
-- Giữ provider resource ID cũ trong ledger cho đến khi cutover được xác nhận.
-- Dùng operation ID và idempotency key ổn định trong mọi lần retry.
+- Keep `instance_id` unchanged so the platform continues managing the exact same instance.
+- Never reuse a service/plan ID for an offering with different semantics.
+- Change the plan ID only when the broker genuinely supports that transition.
+- Persist `previous_values` and the request fingerprint to validate state before updating.
+- Keep the old provider resource ID in the ledger until cutover is confirmed.
+- Use a stable operation ID and idempotency key across all retries.
 
-Catalog cần công bố đúng capability. `plan_updateable` cho biết service/plan hỗ trợ cập nhật plan nói chung; nó không có nghĩa mọi cặp plan đều được phép. Broker vẫn phải kiểm tra ma trận chuyển đổi cụ thể. Nếu plan không thể nâng cấp tại chỗ, trả lỗi theo OSB contract trước side effect hoặc thiết kế workflow thay thế đã được tài liệu hóa.
+The catalog must advertise accurate capabilities. `plan_updateable` indicates the service/plan supports plan updates in general; it does not mean every pair of plans is permitted. The broker must still validate the specific transition matrix. If a plan cannot upgrade in place, return an error per the OSB contract before side effects or design a documented alternative workflow.
 
-Nếu broker hỗ trợ binding rotation, chỉ công bố capability `binding_rotatable` khi platform integration và provider adapter thực sự thực hiện được quy trình rotation an toàn. Cờ này không tự động cập nhật cấu hình trong process consumer; ứng dụng vẫn cần nhận, nạp và xác minh credential mới.
+If the broker supports binding rotation, advertise `binding_rotatable` only when the platform integration and provider adapter can genuinely execute a safe rotation workflow. That flag does not automatically update configuration inside running consumer processes; applications still need to receive, reload, and verify the new credentials.
 
-## Lập ma trận tương thích trước khi nâng plan
+## Building a Compatibility Matrix Before Upgrading Plans
 
-Không bắt đầu migration khi chưa biết khác biệt giữa plan hiện tại và plan đích.
+Never begin a migration without knowing the differences between the current plan and target plan.
 
-| Hạng mục | `standard` hiện tại | `ha` mục tiêu | Cần xác minh |
+| Item | Current `standard` | Target `ha` | To Verify |
 |---|---|---|---|
-| PostgreSQL version | 14.x | 14.x hoặc 16.x | Có phải major version upgrade không? |
-| Topology | Một primary | Primary + standby | Replication mode và failover behavior. |
-| Storage | 100 GB | 200 GB | Provider có hỗ trợ tăng online không? |
-| Backup | Daily | PITR + retention dài hơn | Backup có được restore thử không? |
-| Endpoint | `db-01.internal` | Endpoint ổn định hoặc proxy | Có thể giữ DNS/VIP để consumer không đổi URL không? |
-| Connection quota | 100 | 300 | Tổng connection từ mọi app replica có phù hợp không? |
-| Credential policy | Một binding user | User/credential có thể overlap | Provider có cho phép hai user hoặc hai credential cùng hoạt động không? |
-| SLA | Best effort | HA target | Có cần failover drill và health check không? |
+| PostgreSQL version | 14.x | 14.x or 16.x | Is a major version upgrade involved? |
+| Topology | Single primary | Primary + standby | Replication mode and failover behavior. |
+| Storage | 100 GB | 200 GB | Does the provider support online expansion? |
+| Backup | Daily | PITR + longer retention | Have backups been restore-tested? |
+| Endpoint | `db-01.internal` | Stable endpoint or proxy | Can DNS/VIP be preserved so consumers do not change URLs? |
+| Connection quota | 100 | 300 | Does total connections across all app replicas fit? |
+| Credential policy | Single binding user | Overlapping users/credentials | Does the provider allow two users or two credentials active together? |
+| SLA | Best effort | HA target | Are failover drills and health checks required? |
 
-Nếu plan upgrade chỉ thêm standby và tăng storage, có thể không cần đổi database major version. Tránh gộp thay đổi engine version vào cùng cutover nếu không cần thiết; mỗi thay đổi tăng thêm một nguồn rủi ro.
+If the plan upgrade only adds standby and increases storage, changing the database major version may not be necessary. Avoid bundling an engine version change into the same cutover unless required; each extra change adds another source of risk.
 
-### Ma trận transition
+### Transition Matrix
 
-| Plan hiện tại | Plan đích | Chính sách | Kết quả |
+| Current Plan | Target Plan | Policy | Result |
 |---|---|---|---|
-| `standard` | `ha` | Cho phép upgrade | Chạy precheck và workflow nâng cấp. |
-| `ha` | `standard` | Không cho downgrade tự động | Trả lỗi update phù hợp trước provider call. |
-| `standard` | `archive` | Khác loại engine, cần migration riêng | Chỉ cho phép qua workflow được hỗ trợ. |
-| `ha` | `ha` | Cùng plan, chỉ update tham số | Validate parameters và apply update. |
+| `standard` | `ha` | Upgrade allowed | Run prechecks and upgrade workflow. |
+| `ha` | `standard` | Automatic downgrade disallowed | Return appropriate update error before provider calls. |
+| `standard` | `archive` | Different engine type, requires separate migration | Permitted only via supported workflow. |
+| `ha` | `ha` | Same plan, parameter update only | Validate parameters and apply update. |
 
-## Thiết kế operation và state machine
+## Designing Operations and State Machines
 
-Nâng plan và rotation có thể chạy nối tiếp hoặc song song theo chính sách, nhưng phải có operation riêng và checkpoint riêng. Không dùng một boolean `upgrading=true` để đại diện cho mọi giai đoạn.
+Plan upgrades and rotations may run sequentially or in parallel per policy, but each must have its own operation and checkpoints. Never use a single boolean `upgrading=true` to represent all stages.
 
-### Plan upgrade operation
+### Plan Upgrade Operation
 
 ```text
 PENDING
@@ -122,18 +122,18 @@ Any non-terminal state
   -> RECONCILIATION_REQUIRED
 ```
 
-| State | Điều kiện vào | Việc worker thực hiện |
+| State | Entry Condition | Worker Actions |
 |---|---|---|
-| `PRECHECK` | Request hợp lệ và operation đã persist. | Kiểm tra plan transition, quota, backup, provider health và binding dependencies. |
-| `PREPARING_TARGET` | Precheck đạt. | Tạo standby/cluster đích, storage hoặc network cần thiết. |
-| `COPYING_DATA` | Target sẵn sàng. | Replicate dữ liệu, theo dõi lag và đồng bộ schema/config. |
-| `VERIFYING_TARGET` | Replication gần hội tụ. | Kiểm tra row count, checksum/consistency phù hợp, extension, role và query smoke test. |
-| `CUTOVER_PENDING` | Target đạt điều kiện. | Chờ lock/fencing và xác nhận không có operation xung đột. |
-| `CUTOVER` | Được phép chuyển traffic. | Chuyển endpoint/VIP/proxy hoặc promote target, cập nhật mapping. |
-| `SUCCEEDED` | Endpoint mới hoạt động và mapping đã persist. | Hoàn tất operation, giữ old resource trong rollback window. |
-| `RECONCILIATION_REQUIRED` | Provider outcome không xác định. | Tra cứu provider, không tạo target hoặc cutover trùng. |
+| `PRECHECK` | Valid request and operation persisted. | Validate plan transition, quota, backups, provider health, and binding dependencies. |
+| `PREPARING_TARGET` | Prechecks pass. | Create target standby/cluster, storage, or required networking. |
+| `COPYING_DATA` | Target is ready. | Replicate data, monitor lag, and synchronize schemas/configurations. |
+| `VERIFYING_TARGET` | Replication near convergence. | Verify row counts, appropriate checksum/consistency checks, extensions, roles, and query smoke tests. |
+| `CUTOVER_PENDING` | Target meets criteria. | Wait for locks/fencing and verify no conflicting operations exist. |
+| `CUTOVER` | Traffic switch authorized. | Switch endpoint/VIP/proxy or promote target, and update mapping. |
+| `SUCCEEDED` | New endpoint works and mapping persisted. | Complete operation, retain old resource within rollback window. |
+| `RECONCILIATION_REQUIRED` | Provider outcome undetermined. | Query provider without creating duplicate targets or cutovers. |
 
-### Binding rotation operation
+### Binding Rotation Operation
 
 ```text
 ACTIVE_OLD
@@ -150,26 +150,26 @@ Failure after revoke
   -> RECOVERY_REQUIRED
 ```
 
-Rotation state phải theo từng `binding_id`. Một instance có thể có nhiều consumer; không được thu hồi credential cũ của tất cả binding chỉ vì một app đã xác nhận chuyển thành công.
+Rotation state must be tracked per `binding_id`. One instance may have multiple consumers; never revoke old credentials for all bindings just because one app confirmed switching over.
 
-## Giai đoạn 1: Precheck và đóng băng thay đổi xung đột
+## Phase 1: Prechecks and Freezing Conflicting Changes
 
-Trước khi tạo tài nguyên mới, coordinator cần xác minh:
+Before creating new resources, the coordinator must verify:
 
-1. Instance tồn tại, state cho phép update và không có operation mutation xung đột.
-2. `previous_values.plan_id` khớp plan hiện tại trong broker ledger.
-3. Plan đích thuộc cùng service offering và transition được cho phép.
-4. Provider có quota, capacity và API cần thiết.
-5. Backup gần nhất hợp lệ và đã có restore evidence.
-6. Replication/data migration có thể chạy với version hiện tại.
-7. Mọi binding đang hoạt động đã được liệt kê và consumer reference còn hợp lệ.
-8. Provider cho phép credential overlap hoặc có chiến lược dual-user.
-9. Secret manager và KMS sẵn sàng, ACL cho consumer/runtime đúng.
-10. Có cutover window, rollback criteria và người chịu trách nhiệm.
+1. The instance exists, its state permits updates, and no conflicting mutation operation exists.
+2. `previous_values.plan_id` matches the current plan in the broker ledger.
+3. The target plan belongs to the same service offering and the transition is allowed.
+4. The provider has required quota, capacity, and API availability.
+5. The latest backup is valid and has restore evidence.
+6. Replication/data migration can run on the current version.
+7. All active bindings are inventoried and consumer references remain valid.
+8. The provider permits credential overlap or a dual-user strategy exists.
+9. The secret manager and KMS are ready, with accurate ACLs for consumers/runtime.
+10. A cutover window, rollback criteria, and responsible owners are defined.
 
-Dùng optimistic concurrency hoặc resource lock để ngăn hai update cùng instance chạy đồng thời. Nếu phát hiện operation đang chạy, trả `ConcurrencyError` theo OSB contract khi điều kiện áp dụng; không bắt đầu provider side effect.
+Use optimistic concurrency or resource locks to prevent two updates on the same instance from running concurrently. If an in-flight operation is detected, return `ConcurrencyError` per the OSB contract when applicable; do not start provider side effects.
 
-### Ví dụ request update plan bất đồng bộ
+### Example Async Plan Update Request
 
 ```http
 PATCH /v2/service_instances/inst-orders-001?accepts_incomplete=true HTTP/1.1
@@ -192,7 +192,7 @@ X-Broker-API-Version: 2.17
 }
 ```
 
-Đây là request minh họa; các field và parameters phải khớp catalog/service contract thực tế. Khi thao tác cần thời gian dài và platform cho phép async, broker ghi operation/outbox bền vững rồi trả:
+This is an illustrative request; fields and parameters must match the actual catalog/service contract. When the operation takes long and the platform accepts async, the broker persists the operation/outbox durably and returns:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -205,75 +205,75 @@ Content-Type: application/json
 }
 ```
 
-Nếu request không có `accepts_incomplete=true` nhưng broker chỉ hỗ trợ async cho thao tác đó, xử lý theo error contract `AsyncRequired` trước khi tạo side effect.
+If the request omits `accepts_incomplete=true` while the broker only supports async for that operation, handle it per the `AsyncRequired` error contract before creating side effects.
 
-## Giai đoạn 2: Chuẩn bị target và di chuyển dữ liệu
+## Phase 2: Preparing the Target and Migrating Data
 
-Với nâng cấp topology hoặc provider engine, ưu tiên mô hình blue-green khi provider hỗ trợ:
+For topology or provider engine upgrades, prefer a blue-green model when supported by the provider:
 
-1. Giữ database cũ là **blue/source** và tiếp tục phục vụ traffic.
-2. Tạo database/cluster mới là **green/target** theo plan đích.
-3. Cấu hình network, TLS, backup, monitoring và provider role cần thiết.
-4. Khởi tạo target từ snapshot hoặc backup nhất quán.
-5. Thiết lập replication/CDC từ source sang target.
-6. Theo dõi replication lag, transaction backlog và lỗi apply.
-7. Đồng bộ schema, extension, collation, timezone và cấu hình cần thiết.
-8. Chạy read-only validation trên target.
+1. Keep the old database as **blue/source** and continue serving traffic.
+2. Provision the new database/cluster as **green/target** under the target plan.
+3. Configure networking, TLS, backups, monitoring, and required provider roles.
+4. Initialize the target from a consistent snapshot or backup.
+5. Establish replication/CDC from source to target.
+6. Monitor replication lag, transaction backlogs, and apply errors.
+7. Synchronize schemas, extensions, collations, timezones, and required configurations.
+8. Run read-only validation against the target.
 
-Nếu chỉ tăng storage hoặc bật standby trong cùng provider resource, có thể dùng thao tác in-place theo provider. Nhưng phải xác định rõ thao tác có thể rollback hay không. Một số thay đổi storage không thể thu nhỏ lại; một số thay đổi engine có thể yêu cầu downtime.
+If only expanding storage or enabling standby within the same provider resource, an in-place provider operation may be used. However, clearly establish whether the operation can be rolled back. Some storage expansions cannot shrink; some engine changes may require downtime.
 
-### Expand-contract cho schema ứng dụng
+### Expand-Contract for Application Schemas
 
-Nếu plan mới yêu cầu thay đổi schema database mà ứng dụng sử dụng, triển khai theo expand-contract:
+If the new plan requires database schema changes used by applications, deploy using expand-contract:
 
-- Expand: thêm cột/bảng/index tương thích với code cũ.
-- Deploy code có thể đọc cả schema cũ và mới.
-- Backfill dữ liệu theo batch có checkpoint.
-- Chuyển reader/writer sang schema mới.
-- Contract: xóa field cũ sau khi mọi consumer đã chuyển và rollback window kết thúc.
+- Expand: add columns/tables/indexes compatible with old code.
+- Deploy code capable of reading both old and new schemas.
+- Backfill data in checkpointed batches.
+- Switch readers/writers to the new schema.
+- Contract: drop old fields after all consumers have migrated and the rollback window ends.
 
-Không thực hiện migration phá hủy trước khi toàn bộ ứng dụng tương thích. Nếu broker quản lý nhiều consumer không thể deploy đồng thời, phải giữ backward compatibility lâu hơn.
+Never execute destructive migrations before all applications are compatible. If the broker serves multiple consumers that cannot deploy simultaneously, maintain backward compatibility longer.
 
-### Tiêu chí target sẵn sàng
+### Target Readiness Criteria
 
-| Kiểm tra | Tiêu chí ví dụ |
+| Check | Example Criterion |
 |---|---|
-| Replication lag | Dưới ngưỡng đã thống nhất và tiếp tục giảm. |
-| Data consistency | Snapshot/checksum hoặc đối chiếu nghiệp vụ đạt. |
-| Schema | Version, extension và migration level đúng. |
-| Access | Provider roles và grants cần thiết tồn tại. |
-| TLS | Certificate, hostname và trust chain hợp lệ. |
-| Performance | Query latency và connection capacity đáp ứng mục tiêu. |
-| Backup | Target có backup/restore path được xác minh. |
-| Observability | Metrics/log/alert của target đã hoạt động. |
+| Replication lag | Below agreed threshold and continuing to decrease. |
+| Data consistency | Snapshot/checksum or business reconciliation passes. |
+| Schema | Versions, extensions, and migration levels match. |
+| Access | Required provider roles and grants exist. |
+| TLS | Certificates, hostnames, and trust chains are valid. |
+| Performance | Query latency and connection capacity meet targets. |
+| Backup | Target has a verified backup/restore path. |
+| Observability | Target metrics/logs/alerts are active. |
 
-Không cutover chỉ vì provider báo resource `AVAILABLE`; cần kiểm tra dữ liệu và khả năng phục vụ thực tế.
+Do not cut over simply because the provider reports the resource `AVAILABLE`; verify actual data and serving readiness.
 
-## Giai đoạn 3: Tạo credentials mới theo mô hình overlap
+## Phase 3: Generating New Credentials with an Overlap Model
 
-Mục tiêu là để credentials cũ và mới cùng hoạt động trong một khoảng thời gian đủ cho consumer chuyển đổi. Có hai mẫu thường dùng.
+The goal is for old and new credentials to work concurrently long enough for consumers to switch. Two patterns are common.
 
-### Mẫu A: Hai user/role song song
+### Pattern A: Two Parallel Users/Roles
 
-Nếu provider không cho phép hai password cùng hợp lệ cho một user, tạo user mới:
+If the provider does not allow two valid passwords for one user, create a new user:
 
-| Thời điểm | User cũ | User mới | Consumer |
+| Stage | Old User | New User | Consumer |
 |---|---|---|---|
-| Trước rotation | Active | Chưa có | Dùng user cũ. |
-| Sau create | Active | Active | Vẫn dùng user cũ. |
-| Publish v2 | Active | Active | Bắt đầu chuyển sang user mới. |
-| Verify | Active | Active | Kết nối mới thành công trên mọi replica. |
-| Revoke old | Disabled | Active | Chỉ dùng user mới. |
+| Before rotation | Active | Does not exist | Uses old user. |
+| After create | Active | Active | Still uses old user. |
+| Publish v2 | Active | Active | Begins switching to new user. |
+| Verify | Active | Active | New connections succeed across all replicas. |
+| Revoke old | Disabled | Active | Uses only new user. |
 
-Hai user cần có quyền tương đương nhưng theo nguyên tắc least privilege. Với PostgreSQL, có thể tạo role/login riêng cho mỗi binding và cấp đúng quyền trên database/schema. Không chia sẻ một superuser giữa các ứng dụng.
+Both users must hold equivalent permissions following least privilege. With PostgreSQL, create dedicated roles/logins per binding and grant exact database/schema privileges. Never share a superuser across applications.
 
-### Mẫu B: Hai version credential của cùng provider identity
+### Pattern B: Two Credential Versions for the Same Provider Identity
 
-Nếu provider hỗ trợ nhiều credential/token/certificate đồng thời cho cùng identity, tạo version mới mà không vô hiệu hóa version cũ. Lưu metadata version và thời hạn overlap. Xác minh provider thực sự chấp nhận cả hai trong cùng thời gian; không giả định API `rotate` giữ credential cũ nếu tài liệu provider không cam kết.
+If the provider supports multiple concurrent credentials/tokens/certificates for the same identity, create a new version without invalidating the old version. Record version metadata and overlap expiration. Verify the provider genuinely accepts both simultaneously; never assume a `rotate` API retains the old credential unless provider documentation guarantees it.
 
-### Lưu secret version mới
+### Persisting the New Secret Version
 
-Secret manager có thể lưu theo version:
+The secret manager can store versions:
 
 ```text
 secret reference: broker/bindings/bind-101/credentials
@@ -281,7 +281,7 @@ version v1: active-old
 version v2: active-new
 ```
 
-Broker ledger lưu reference/version, không lưu password:
+The broker ledger stores references/versions, never passwords:
 
 ```text
 binding_id: bind-101
@@ -290,91 +290,91 @@ credential_pending_version: v2
 rotation_state: NEW_SECRET_PUBLISHED
 ```
 
-Không chuyển `credential_active_version` sang v2 trước khi secret mới tồn tại, ACL đúng và consumer có cách nhận version đó. Có thể giữ cả v1/v2 trong secret manager trong suốt overlap.
+Never flip `credential_active_version` to v2 before the new secret exists, ACLs are in place, and consumers have a path to receive that version. Keep both v1/v2 in the secret manager throughout the overlap window.
 
-## Giai đoạn 4: Phân phối credential mới đến consumer
+## Phase 4: Distributing New Credentials to Consumers
 
-Credential rotation chỉ hoàn tất khi consumer thực sự dùng được credential mới. Secret đã được ghi vào secret manager chưa đủ.
+Credential rotation is complete only when consumers actually use the new credentials. Writing the secret to the secret manager alone is not enough.
 
 ### Cloud Foundry
 
-Cloud Foundry thường cung cấp binding credentials qua `VCAP_SERVICES`. Việc cập nhật dữ liệu binding và việc process app nạp biến môi trường là hai việc riêng. Tùy phiên bản Cloud Foundry và service broker integration, platform có thể hỗ trợ flow rotation khác nhau; không giả định mọi thay đổi trong broker tự cập nhật môi trường của process đang chạy.
+Cloud Foundry typically delivers binding credentials via `VCAP_SERVICES`. Updating binding data and having an app process reload environment variables are two separate steps. Depending on the Cloud Foundry version and service broker integration, the platform may support different rotation flows; never assume broker-side updates automatically refresh a running process's environment.
 
-Kế hoạch triển khai cần:
+The rollout plan must:
 
-1. Xác minh platform có hỗ trợ binding rotation cho service/plan và broker đã công bố capability tương ứng hay chưa.
-2. Xác định thao tác nào cập nhật binding data và cách app process nhận dữ liệu mới.
-3. Dùng rolling restart/restage theo workflow platform nếu cần nạp lại environment.
-4. Giữ đủ app instances khỏe mạnh trong khi thay thế từng process.
-5. Chờ readiness và kiểm tra kết nối thật bằng credential v2 trước khi chuyển sang instance tiếp theo.
+1. Verify whether the platform supports binding rotation for the service/plan and whether the broker advertised the corresponding capability.
+2. Identify which action updates binding data and how app processes pick up new data.
+3. Use rolling restarts/restages per platform workflow if environment variables must be reloaded.
+4. Keep enough healthy app instances running while replacing each process.
+5. Wait for readiness and verify live connections using credential v2 before advancing to the next instance.
 
-Nếu platform không có cơ chế refresh binding không gián đoạn, ứng dụng phải hỗ trợ rollout với nhiều instance và provider phải giữ credential cũ hợp lệ trong suốt thời gian chuyển. Với app chỉ có một instance hoặc không có readiness/rolling replacement, không thể cam kết zero downtime bằng cách đổi `VCAP_SERVICES` đơn thuần.
+If the platform lacks a zero-disruption binding refresh mechanism, the application must support multi-instance rollouts and the provider must keep the old credential valid throughout the transition. For single-instance apps or apps lacking readiness/rolling replacement, zero downtime cannot be promised merely by changing `VCAP_SERVICES`.
 
 ### Kubernetes
 
-Với integration ghi credentials vào Kubernetes Secret:
+For integrations writing credentials into Kubernetes Secrets:
 
-- Nếu Pod dùng Secret qua environment variable, giá trị trong process không tự cập nhật; cần rollout Pod mới.
-- Nếu Pod mount Secret volume, nội dung file được cập nhật eventual theo cơ chế Kubernetes, nhưng ứng dụng phải đọc lại file và thay connection pool an toàn.
-- Nếu dùng `subPath`, không dựa vào cập nhật Secret tự động cho file mount đó.
-- Nếu Secret được quản lý bởi external secret controller, xác minh sync status, refresh interval và secret version ở nguồn.
+- If a Pod reads the Secret via environment variables, values inside the process do not auto-update; a new Pod rollout is required.
+- If a Pod mounts a Secret volume, file contents update eventually via Kubernetes mechanics, yet the application must reload the file and swap connection pools safely.
+- If `subPath` is used, do not rely on automatic Secret updates for that mounted file.
+- If Secrets are managed by an external secrets controller, verify sync status, refresh intervals, and the secret version at the source.
 
-Rolling update cần có nhiều replica, readiness probe và PodDisruptionBudget phù hợp. Mỗi Pod mới phải tạo connection pool bằng credential v2, chạy smoke query rồi mới nhận traffic. Giữ Pod cũ hoạt động cho đến khi Pod mới healthy.
+Rolling updates require multiple replicas, readiness probes, and an appropriate PodDisruptionBudget. Each new Pod must build its connection pool with credential v2 and pass a smoke query before receiving traffic. Keep old Pods running until new Pods are healthy.
 
-### Consumer phải hỗ trợ chuyển credentials
+### Consumers Must Support Switching Credentials
 
-Ứng dụng consumer nên có một cơ chế chuyển connection pool:
+Consumer applications should implement a connection pool switching mechanism:
 
-1. Đọc credential version mới.
-2. Tạo pool mới và mở thử connection.
-3. Chạy health query hoặc kiểm tra quyền tối thiểu.
-4. Chuyển traffic/DAO sang pool mới.
-5. Drain pool cũ để transaction đang chạy hoàn tất.
-6. Đóng pool cũ.
-7. Gửi tín hiệu xác nhận version mới đã được sử dụng nếu integration có kênh acknowledgment.
+1. Read the new credential version.
+2. Create a new pool and open test connections.
+3. Run a health query or least-privilege permission check.
+4. Route traffic/DAOs to the new pool.
+5. Drain the old pool so in-flight transactions finish.
+6. Close the old pool.
+7. Emit an acknowledgment signal confirming the new version is active if the integration provides an ack channel.
 
-Nếu ứng dụng chỉ đọc credential khi startup, cần rolling restart thay cho hot reload. Không thay password trên provider trước rồi mới tìm cách cập nhật pool; điều đó sẽ làm connection mới thất bại.
+If an application reads credentials only at startup, perform a rolling restart instead of hot reloading. Never change the password at the provider first and figure out pool updates afterward; doing so will break new connections.
 
-## Giai đoạn 5: Xác minh consumer và thu hồi credentials cũ
+## Phase 5: Verifying Consumers and Revoking Old Credentials
 
-Không thu hồi v1 chỉ vì một health check thành công. Cần kiểm tra tất cả consumer và replica thuộc binding:
+Never revoke v1 merely because a single health check succeeded. Verify all consumers and replicas attached to the binding:
 
-- Mọi Pod/CF process đã nhận version v2.
-- Kết nối mới bằng v2 thành công.
-- Query/operation cần thiết hoạt động với quyền tối thiểu.
-- Connection pool cũ đã drain hoặc hết session.
-- Không còn traffic/connection sử dụng user hoặc certificate cũ trong khoảng quan sát.
-- Secret reference và binding ledger đều ghi nhận v2 là active.
-- Có audit event xác nhận người/operation khởi tạo rotation.
+- Every Pod/CF process has received version v2.
+- New connections using v2 succeed.
+- Required queries/operations succeed under least privilege.
+- Old connection pools have drained or closed their sessions.
+- No traffic/connections use the old user or certificate during an observation window.
+- Both the secret reference and binding ledger record v2 as active.
+- An audit event records the actor/operation that initiated rotation.
 
-Sau khi đạt điều kiện:
+Once conditions are met:
 
-1. Chuyển ledger `credential_active_version=v2`.
-2. Đánh dấu rotation operation thành công.
-3. Thu hồi v1 tại provider.
-4. Xóa hoặc disable secret version cũ theo retention/security policy.
-5. Kiểm tra provider không còn session/credential cũ.
+1. Switch ledger `credential_active_version=v2`.
+2. Mark the rotation operation succeeded.
+3. Revoke v1 at the provider.
+4. Delete or disable the old secret version per retention/security policy.
+5. Verify no old sessions/credentials remain on the provider.
 
-Nếu phát hiện consumer vẫn dùng v1, hoãn revoke và tìm replica/worker chưa cập nhật. Đặt deadline overlap để tránh giữ credentials cũ vô thời hạn, nhưng deadline phải đủ dài cho rollout và có escalation khi quá hạn.
+If any consumer is still using v1, defer revocation and locate the un-updated replica/worker. Set an overlap deadline so old credentials are not retained indefinitely, while making the deadline generous enough for rollouts and backed by escalation if exceeded.
 
-## Giai đoạn 6: Cutover plan và endpoint
+## Phase 6: Cutting Over the Plan and Endpoint
 
-Sau khi target đã đồng bộ và credentials mới sẵn sàng, thực hiện cutover theo một trình tự có thể quan sát:
+Once the target is synchronized and new credentials are ready, execute cutover in an observable sequence:
 
-1. Giảm hoặc dừng các write ngắn hạn nếu provider yêu cầu consistency window.
-2. Chờ replication lag về ngưỡng đã định.
-3. Fence operation khác đang thay đổi cùng instance.
-4. Chuyển endpoint ổn định (proxy/VIP/DNS) sang target hoặc promote target theo provider workflow.
-5. Cập nhật provider resource mapping và plan ID trong một transaction broker.
-6. Kiểm tra kết nối bằng consumer credential v2.
-7. Mở lại write và theo dõi lỗi/latency.
-8. Giữ source cũ read-only hoặc ở trạng thái rollback-ready trong cửa sổ đã định.
+1. Throttle or briefly pause writes if the provider requires a consistency window.
+2. Wait for replication lag to reach the defined threshold.
+3. Fence any other operations mutating the same instance.
+4. Switch the stable endpoint (proxy/VIP/DNS) to the target or promote the target per provider workflow.
+5. Update the provider resource mapping and plan ID inside a single broker transaction.
+6. Verify connectivity using consumer credential v2.
+7. Re-enable writes and monitor errors/latency.
+8. Keep the old source read-only or rollback-ready for a defined window.
 
-Nếu endpoint thay đổi, broker phải phân phối endpoint mới tới tất cả binding liên quan. Một endpoint ổn định qua proxy/DNS giúp giảm số consumer phải cập nhật, nhưng TTL, connection pool và DNS cache vẫn cần được tính đến. Không đổi DNS và thu hồi source ngay lập tức.
+If the endpoint changes, the broker must distribute the new endpoint to all associated bindings. A stable endpoint via proxy/DNS reduces the number of consumers requiring updates, though TTLs, connection pools, and DNS caches must still be accounted for. Never flip DNS and immediately decommission the source.
 
-## Mẫu request/response và operation tracking
+## Request/Response Examples and Operation Tracking
 
-Khi plan update là bất đồng bộ, broker trả operation ID:
+When a plan update is asynchronous, the broker returns an operation ID:
 
 ```json
 {
@@ -389,31 +389,31 @@ GET /v2/service_instances/inst-orders-001/last_operation?operation=upgrade-op-90
 X-Broker-API-Version: 2.17
 ```
 
-Trong lúc chuẩn bị target:
+While preparing the target:
 
 ```json
 {
   "state": "in progress",
-  "description": "Đang đồng bộ dữ liệu sang plan ha."
+  "description": "Synchronizing data to ha plan."
 }
 ```
 
-Khi hoàn tất:
+Upon completion:
 
 ```json
 {
   "state": "succeeded",
-  "description": "Instance đã chuyển sang plan ha."
+  "description": "Instance has transitioned to ha plan."
 }
 ```
 
-Nếu update thất bại, broker cần phản ánh chính xác instance còn usable hay không và cùng request có thể retry hay không bằng các trường OSB API phù hợp cho update failure (`instance_usable`, `update_repeatable`). Không đưa hai trường này vào response cho operation không thuộc phạm vi đặc tả.
+If an update fails, the broker must accurately report whether the instance remains usable and whether the same request can be retried using the appropriate OSB API fields for update failures (`instance_usable`, `update_repeatable`). Do not include these two fields in responses for operations outside the specification's scope.
 
-Rotation có thể là workflow nội bộ hoặc được platform kích hoạt qua capability/extension được hỗ trợ. Không tự tạo endpoint OSB không chuẩn rồi giả định mọi platform hiểu nó. Hợp đồng rotation phải được thống nhất giữa broker, platform integration và consumer.
+Rotation may be an internal workflow or triggered by the platform via supported capabilities/extensions. Do not invent non-standard OSB endpoints and assume every platform understands them. The rotation contract must be aligned across the broker, platform integration, and consumers.
 
-## Operation ledger, idempotency và concurrency
+## Operation Ledger, Idempotency, and Concurrency
 
-Mỗi lần nâng plan hoặc rotation phải có operation ID riêng. Một bảng nội bộ có thể lưu:
+Every plan upgrade or rotation must have its own operation ID. An internal table can store:
 
 ```text
 broker_operation
@@ -438,62 +438,62 @@ created_at
 updated_at
 ```
 
-Các bất biến:
+Invariants:
 
-- Retry cùng operation dùng lại idempotency key.
-- Một instance không chạy hai plan update xung đột cùng lúc.
-- Rotation của hai binding khác nhau có thể chạy song song nếu provider quota cho phép; cùng một binding phải được serialize.
-- Worker phải claim operation bằng lease và fencing token.
-- Queue redelivery kiểm tra operation terminal trước khi gọi provider.
-- Provider result và broker mapping phải được persist trước khi đánh dấu thành công.
-- Operation không rõ kết quả chuyển sang reconciliation, không tạo key mới.
+- Retries of the same operation reuse the idempotency key.
+- One instance cannot run two conflicting plan updates simultaneously.
+- Rotations for two different bindings may run in parallel if provider quotas allow; the same binding must be serialized.
+- Workers must claim operations using leases and fencing tokens.
+- Queue redelivery checks terminal operation state before calling the provider.
+- Provider results and broker mappings must be persisted before marking success.
+- Operations with unknown outcomes transition to reconciliation rather than generating a new key.
 
-Dùng transactional outbox để commit operation cùng job. Không giữ transaction database mở trong lúc chờ provider. Các bước provider có side effect phải có checkpoint và compensation policy.
+Use a transactional outbox to commit operations alongside jobs. Never hold a database transaction open while waiting on the provider. Provider steps with side effects require checkpoints and compensation policies.
 
-## Kế hoạch rollback và điểm không thể quay lại
+## Rollback Plan and Points of No Return
 
-### Rollback plan upgrade
+### Plan Upgrade Rollback
 
-Trước cutover, rollback thường đơn giản hơn vì source vẫn là primary. Sau cutover, target có thể đã nhận write mới; không thể chỉ chuyển endpoint về source cũ nếu dữ liệu đã diverge.
+Before cutover, rollback is simpler because the source remains primary. After cutover, the target may have accepted new writes; you cannot simply point the endpoint back to the old source once data has diverged.
 
-| Giai đoạn | Rollback |
+| Stage | Rollback |
 |---|---|
-| Precheck/preparing target | Xóa target phụ nếu chắc chắn chưa nhận dữ liệu/traffic cần giữ. |
-| Copying data | Dừng replication và cleanup target; source vẫn phục vụ. |
-| Verifying target | Giữ source primary; sửa lỗi target hoặc hủy upgrade. |
-| Cutover chưa nhận write mới | Có thể chuyển endpoint về source nếu provider xác nhận an toàn. |
-| Target đã nhận write | Cần reverse replication/restore/roll-forward; không rollback DNS đơn thuần. |
-| Old resource đã xóa | Phục hồi từ backup hoặc roll-forward; có thể không còn rollback nhanh. |
+| Precheck/preparing target | Delete the secondary target if certain it received no data/traffic worth keeping. |
+| Copying data | Stop replication and clean up target; source keeps serving. |
+| Verifying target | Keep source primary; fix target issues or cancel upgrade. |
+| Cutover with no new writes | May point endpoint back to source if provider confirms safety. |
+| Target has accepted writes | Requires reverse replication/restore/roll-forward; never do a naive DNS rollback. |
+| Old resource deleted | Restore from backup or roll-forward; fast rollback may no longer be possible. |
 
-### Rollback credential rotation
+### Credential Rotation Rollback
 
-Trước khi revoke v1, nếu v2 lỗi có thể chuyển consumer về v1 và sửa v2. Sau khi v1 đã bị revoke, rollback chỉ khả thi nếu provider cho phép tạo lại credential cũ hoặc tạo version thay thế. Không giả định secret value cũ có thể được khôi phục từ hash hoặc provider.
+Before revoking v1, if v2 fails, consumers can switch back to v1 while v2 is fixed. After v1 is revoked, rollback is possible only if the provider allows recreating the old credential or issuing a replacement version. Never assume an old secret value can be recovered from hashes or the provider.
 
-Vì vậy, điểm không thể quay lại thường là:
+Therefore, points of no return are typically:
 
-- Provider đã promote target và nhận write mới mà không còn replication ngược.
-- Credential cũ đã bị revoke và provider không cho tái kích hoạt.
-- Source resource đã bị xóa sau rollback window.
-- Schema contract đã xóa field mà phiên bản app cũ cần.
+- The provider promoted the target and accepted new writes without reverse replication.
+- The old credential was revoked and the provider disallows reactivation.
+- The source resource was deleted after the rollback window.
+- A schema contract dropped fields required by an older application version.
 
-Trước các điểm này, yêu cầu precondition và approval rõ ràng. Sau điểm này, ưu tiên roll-forward và reconciliation.
+Before these points, enforce explicit preconditions and approvals. Past these points, prioritize roll-forward and reconciliation.
 
-## Kế hoạch triển khai theo giai đoạn
+## Phased Rollout Plan
 
-| Giai đoạn | Công việc | Điều kiện hoàn tất |
+| Phase | Work | Completion Criterion |
 |---|---|---|
-| 0. Discover | Inventory instance, plan, binding, consumer, provider resource và secret version. | Không còn binding/consumer chưa xác định. |
-| 1. Precheck | Kiểm tra transition, quota, backup, provider overlap và app rollout. | Tất cả precondition đạt. |
-| 2. Prepare | Tạo target, standby, replication và credential v2. | Target và v2 sẵn sàng, source/v1 vẫn hoạt động. |
-| 3. Verify | Kiểm tra data consistency, TLS, grants, query và consumer readiness. | Test đạt, replication lag trong ngưỡng. |
-| 4. Publish | Phân phối endpoint/credential v2 đến từng consumer. | Tất cả consumer có thể dùng v2. |
-| 5. Cutover | Chuyển endpoint/plan mapping và traffic. | Traffic hoạt động trên target, broker ledger đã persist. |
-| 6. Stabilize | Theo dõi error/latency, drain old sessions. | Không còn consumer dùng endpoint/v1 cũ. |
-| 7. Revoke | Thu hồi v1 và cleanup source theo retention. | Không còn dependency cũ; audit hoàn tất. |
+| 0. Discover | Inventory instances, plans, bindings, consumers, provider resources, and secret versions. | No unidentified bindings/consumers remain. |
+| 1. Precheck | Check transitions, quotas, backups, provider overlap, and app rollouts. | All preconditions pass. |
+| 2. Prepare | Create target, standby, replication, and credential v2. | Target and v2 ready; source/v1 still active. |
+| 3. Verify | Verify data consistency, TLS, grants, queries, and consumer readiness. | Tests pass, replication lag within threshold. |
+| 4. Publish | Distribute endpoint/credential v2 to every consumer. | All consumers can use v2. |
+| 5. Cutover | Switch endpoint/plan mapping and traffic. | Traffic runs on target, broker ledger persisted. |
+| 6. Stabilize | Monitor errors/latency, drain old sessions. | No consumers use old endpoint/v1. |
+| 7. Revoke | Revoke v1 and clean up source per retention. | No old dependencies remain; audit complete. |
 
-Nếu plan upgrade và rotation được chạy song song, cần có dependency graph. Ví dụ credential v2 có thể được tạo trên target trước cutover, nhưng consumer chỉ chuyển endpoint/credential cùng một thời điểm. Tránh trường hợp app dùng username v2 nhưng endpoint vẫn trỏ source không có user đó, hoặc app dùng endpoint target nhưng credential chưa được cấp quyền.
+If plan upgrade and rotation run in parallel, maintain a dependency graph. For example, credential v2 can be created on the target prior to cutover, while consumers switch endpoints and credentials together at one coordinated moment. Avoid scenarios where an app uses username v2 while the endpoint still points to the source lacking that user, or uses the target endpoint before credentials have been granted permissions.
 
-## Ví dụ dependency graph
+## Example Dependency Graph
 
 ```mermaid
 flowchart TD
@@ -512,106 +512,106 @@ flowchart TD
     H -->|"Cutover failure"| Z["Rollback if no new writes; otherwise reconcile"]
 ```
 
-## Kiểm thử trước production
+## Pre-Production Testing
 
-### Functional tests
+### Functional Tests
 
-- `standard` → `ha` được chấp nhận; transition không hỗ trợ bị từ chối trước provider call.
-- `previous_values` không khớp state hiện tại trả conflict phù hợp.
-- `accepts_incomplete=true` tạo operation bền vững và trả `202`.
-- Platform polling nhận `in progress`, `succeeded` hoặc `failed` đúng trạng thái.
-- Service/plan capability trong catalog khớp handler thật.
-- Binding giữ đúng `binding_id`, consumer reference và secret version.
+- `standard` → `ha` is accepted; unsupported transitions are rejected before provider calls.
+- `previous_values` mismatching current state returns an appropriate conflict.
+- `accepts_incomplete=true` creates a durable operation and returns `202`.
+- Platform polling accurately receives `in progress`, `succeeded`, or `failed`.
+- Service/plan capabilities in the catalog match real handlers.
+- Bindings preserve exact `binding_id`, consumer references, and secret versions.
 
-### Credential rotation tests
+### Credential Rotation Tests
 
-- Tạo v2 không làm v1 mất hiệu lực trong overlap window.
-- Mỗi app replica nhận được v2 và mở được connection.
-- Consumer chuyển pool mà không đóng session cũ quá sớm.
-- Revoke v1 chỉ diễn ra sau khi tất cả consumer xác nhận.
-- Rotation retry không tạo nhiều user/role hoặc secret version rác.
-- Unbind sau rotation thu hồi cả credential hiện hành và tài nguyên phụ thuộc theo policy.
+- Creating v2 does not invalidate v1 during the overlap window.
+- Every app replica receives v2 and opens connections successfully.
+- Consumers switch pools without prematurely closing active sessions.
+- Revoking v1 occurs only after all consumers confirm.
+- Rotation retries do not create orphaned users/roles or junk secret versions.
+- Unbinding after rotation revokes both the active credential and dependent resources per policy.
 
-### Failure injection
+### Failure Injection
 
-| Điểm chèn lỗi | Kết quả mong đợi |
+| Injection Point | Expected Outcome |
 |---|---|
-| Worker chết sau khi tạo target | Retry nhận ra target qua idempotency/marker, không tạo target thứ hai. |
-| Replication lag không giảm | Không cutover; source vẫn phục vụ. |
-| KMS/secret manager không truy cập được | Không publish reference chưa đọc được. |
-| Một app replica không nhận v2 | Giữ v1 active, dừng revoke và điều tra replica. |
-| Provider từ chối credential v2 | Chuyển consumer về v1 hoặc giữ nguyên, không cắt v1. |
-| Cutover timeout | Tra cứu provider endpoint/primary state trước khi retry. |
-| Broker DB lỗi sau provider cutover | Reconcile provider state và persist mapping; không tạo resource mới. |
-| Worker chạy trùng | Lease/fencing và idempotency ngăn side effect trùng. |
-| Revoke v1 thất bại | Rotation có thể đã hoạt động nhưng chưa cleanup; giữ operation ở trạng thái cleanup pending. |
+| Worker dies after creating target | Retry recognizes target via idempotency/markers without creating a second target. |
+| Replication lag stops decreasing | Do not cut over; source continues serving. |
+| KMS/secret manager unreachable | Do not publish unreadable references. |
+| One app replica fails to receive v2 | Keep v1 active, halt revocation, and investigate the replica. |
+| Provider rejects credential v2 | Revert consumers to v1 or hold steady; do not cut v1. |
+| Cutover timeout | Look up provider endpoint/primary state before retrying. |
+| Broker DB error after provider cutover | Reconcile provider state and persist mapping; create no new resource. |
+| Duplicate worker execution | Leases/fencing and idempotency prevent duplicate side effects. |
+| Revoking v1 fails | Rotation may already be active but uncleaned; keep operation in cleanup-pending state. |
 
-### Load and compatibility tests
+### Load and Compatibility Tests
 
-- Nhiều binding rotation đồng thời nhưng không vượt provider quota.
-- Rolling restart không làm tất cả app replica mất kết nối cùng lúc.
-- API version platform gửi tương thích với broker.
-- Phiên bản broker cũ và mới cùng đọc schema trong expand-contract window.
-- DB connection pool và provider connection quota đủ cho overlap period, khi cả source/target và v1/v2 cùng tồn tại.
+- Multiple concurrent binding rotations stay within provider quotas.
+- Rolling restarts do not disconnect all app replicas simultaneously.
+- Platform-sent API versions remain compatible with the broker.
+- Old and new broker versions both read the schema during the expand-contract window.
+- DB connection pools and provider connection quotas suffice for the overlap period when both source/target and v1/v2 coexist.
 
-## Observability và tiêu chí hoàn tất
+## Observability and Completion Criteria
 
-Theo dõi:
+Monitor:
 
-- Số instance theo plan cũ/mới và state upgrade.
-- Operation age, checkpoint, retry count và reconciliation backlog.
-- Replication lag, failover status và target health.
-- Số binding theo credential version.
-- Số consumer đã xác nhận v2, số consumer còn v1.
-- Authentication failure, connection error, TLS error và provider 429/5xx.
-- Active sessions theo user cũ/mới.
-- Thời gian từ publish v2 đến consumer verification.
-- Thời gian overlap và số lần rollback/roll-forward.
+- Instance counts by old/new plan and upgrade state.
+- Operation age, checkpoints, retry counts, and reconciliation backlog.
+- Replication lag, failover status, and target health.
+- Binding counts by credential version.
+- Consumers that confirmed v2 vs. consumers still on v1.
+- Authentication failures, connection errors, TLS errors, and provider 429/5xx responses.
+- Active sessions by old/new user.
+- Duration from publishing v2 to consumer verification.
+- Overlap duration and rollback/roll-forward counts.
 
-Không dùng password/token hoặc full connection string làm log/metric label. Dùng operation ID, binding ID, secret version và provider request ID đã được kiểm soát.
+Never use passwords/tokens or full connection strings as log/metric labels. Use controlled operation IDs, binding IDs, secret versions, and provider request IDs.
 
-Chỉ đánh dấu capstone hoàn tất khi:
+Mark the capstone complete only when:
 
-1. Instance vẫn có cùng identity và plan ID hiện tại là plan đích.
-2. Provider resource mới được xác minh healthy và dữ liệu nhất quán.
-3. Endpoint ứng dụng dùng là endpoint đã cutover.
-4. Tất cả binding active có credential version hợp lệ.
-5. Mọi consumer/replica đã chuyển sang credential mới.
-6. Không còn connection/session dùng credential cũ trong thời gian quan sát đã chọn.
-7. Credential cũ đã được revoke và secret cũ được retire theo policy.
-8. Operation ledger, provider mapping, audit và metrics nhất quán.
-9. Rollback window đã kết thúc hoặc source cũ được giữ theo quyết định vận hành.
+1. The instance retains the same identity and its current plan ID is the target plan.
+2. The new provider resource is verified healthy and data is consistent.
+3. Applications use the cut-over endpoint.
+4. All active bindings hold valid credential versions.
+5. All consumers/replicas have switched to the new credentials.
+6. No connections/sessions use old credentials during the chosen observation window.
+7. Old credentials are revoked and old secrets retired per policy.
+8. Operation ledger, provider mappings, audits, and metrics are consistent.
+9. The rollback window has ended or the old source is retained per operational decision.
 
-## Deliverables của bài thực hành
+## Practice Deliverables
 
-Người học cần tạo các tài liệu và bằng chứng sau trong môi trường thực hành của mình:
+Learners must produce the following documents and evidence in their practice environment:
 
-- Plan transition matrix và danh sách capability OSB cần công bố.
-- Sơ đồ blue-green/replication và dependency graph.
-- Runbook precheck, cutover, rollback và roll-forward.
-- State machine cho upgrade operation và binding rotation.
-- Inventory instance/binding/consumer/provider resource và secret reference (không chứa secret value).
-- Test evidence cho credential overlap, consumer rollout và revoke.
-- Failure-injection report và reconciliation result.
-- Dashboard/metric snapshot cho replication lag, operation progress và credential version adoption.
-- Audit record xác nhận thời điểm cutover và revoke.
+- Plan transition matrix and list of OSB capabilities to advertise.
+- Blue-green/replication diagram and dependency graph.
+- Runbooks for precheck, cutover, rollback, and roll-forward.
+- State machines for upgrade operations and binding rotations.
+- Inventory of instances/bindings/consumers/provider resources and secret references (without secret values).
+- Test evidence for credential overlap, consumer rollout, and revocation.
+- Failure-injection report and reconciliation results.
+- Dashboard/metric snapshots for replication lag, operation progress, and credential version adoption.
+- Audit records confirming cutover and revocation timestamps.
 
-## Checklist vận hành cuối cùng
+## Final Operational Checklist
 
-1. Plan transition được hỗ trợ và catalog flags đúng.
-2. Instance/binding identity không thay đổi ngoài hợp đồng.
-3. Backup/restore đã diễn tập và source vẫn rollback-ready.
-4. Target đã đồng bộ và vượt qua validation.
-5. Provider hỗ trợ overlap credentials hoặc đã có dual-user strategy.
-6. Secret v2 được lưu an toàn và ACL đúng.
-7. Consumer rollout có readiness và không thay mọi replica cùng lúc.
-8. Tất cả consumer đã xác nhận kết nối bằng v2.
-9. Endpoint/plan mapping được cutover trong một bước có fencing.
-10. V1 chỉ bị revoke sau khi không còn consumer sử dụng.
-11. Retry và worker restart không tạo tài nguyên/credential trùng.
-12. Rollback/roll-forward có điều kiện và điểm không thể quay lại.
-13. Audit, metrics và reconciliation xác nhận trạng thái cuối.
+1. Plan transitions are supported and catalog flags are accurate.
+2. Instance/binding identities do not change outside contract rules.
+3. Backups/restores are rehearsed and the source remains rollback-ready.
+4. The target is synchronized and passes validation.
+5. The provider supports overlapping credentials or a dual-user strategy exists.
+6. Secret v2 is stored safely with proper ACLs.
+7. Consumer rollouts use readiness checks and do not replace all replicas simultaneously.
+8. All consumers have verified connectivity using v2.
+9. Endpoint/plan mapping is cut over in a single fenced step.
+10. V1 is revoked only after zero consumers remain on it.
+11. Retries and worker restarts create no duplicate resources/credentials.
+12. Rollback/roll-forward conditions and points of no return are explicit.
+13. Audits, metrics, and reconciliation confirm final state.
 
-## Kết luận
+## Conclusion
 
-Nâng cấp plan và luân chuyển credentials không gián đoạn là hai workflow có liên quan nhưng cần state machine và checkpoint riêng. Giữ instance/binding identity ổn định, chuẩn bị target theo blue-green, đồng bộ dữ liệu trước cutover, tạo credential mới có overlap, phân phối và xác minh ở từng consumer, rồi mới chuyển endpoint và thu hồi credential cũ. Với Spring Cloud Service Broker, OSB API điều phối update/binding lifecycle, còn provider adapter, secret manager và consumer rollout quyết định việc chuyển đổi có thực sự an toàn. Chỉ gọi là zero downtime khi mọi consumer duy trì được kết nối trong toàn bộ overlap và cutover; nếu platform hoặc provider không hỗ trợ điều đó, hãy công bố maintenance window và giới hạn gián đoạn thay vì hứa một khả năng không có.
+Zero-downtime plan upgrades and credential rotation are related workflows that require separate state machines and checkpoints. Keep instance/binding identities stable, prepare the target via blue-green, synchronize data before cutover, create new credentials with an overlap window, distribute and verify across every consumer, and only then switch endpoints and revoke old credentials. With Spring Cloud Service Broker, the OSB API coordinates the update/binding lifecycle, while the provider adapter, secret manager, and consumer rollout determine whether the transition is truly safe. Call it zero-downtime only when every consumer maintains connectivity throughout overlap and cutover; if the platform or provider cannot support that, publish a maintenance window and bound disruption instead of promising an impossible capability.

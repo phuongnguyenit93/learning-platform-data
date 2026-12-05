@@ -1,13 +1,13 @@
-# Test data cho duplicate event
+# Test Data for Duplicate Events
 
-> **Chương:** Test data  
-> **Phạm vi:** `SPRING_MODULITH_VERIFICATION_TESTING` — rèn kỹ năng kiểm chứng ranh giới ứng dụng Spring Modulith bằng `ApplicationModules` và các quy tắc phụ thuộc giữa module; thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và CI quality gate để ngăn phụ thuộc sai, hồi quy.
+> **Chapter:** Test data  
+> **Scope:** `SPRING_MODULITH_VERIFICATION_TESTING` — hone skills for verifying Spring Modulith application boundaries with `ApplicationModules` and inter-module dependency rules; practice `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent illegal dependencies and regressions.
 
-## 1. Tình huống: một sự kiện được giao hai lần, nhưng không phải hai lần đặt hàng
+## 1. The Scenario: One Event Delivered Twice, Not Two Orders Placed
 
-Module `orders` phát một sự kiện `OrderPlaced` để module `billing` tạo bút toán cho đơn hàng. `billing` xử lý thành công nhưng phản hồi xác nhận bị mất trước khi tầng giao nhận ghi nhận kết quả. Hạ tầng thử giao lại **chính sự kiện cũ**. Nếu `billing` không nhận diện được lần giao lại, nó có thể tạo hai bút toán cho cùng một sự kiện.
+The `orders` module emits an `OrderPlaced` event so `billing` can record a ledger entry for the order. `billing` processes it successfully, but the acknowledgment is lost before the delivery layer records completion. Infrastructure retries delivering **the exact same event**. If `billing` fails to recognize the redelivery, it can create two billing entries for one event.
 
-Một log minh họa:
+An illustrative log:
 
 ```text
 09:00:00 orders: committed OrderPlaced(eventId=E1, orderId=O1)
@@ -17,35 +17,35 @@ Một log minh họa:
 Expected: one committed billing effect, not two
 ```
 
-Vấn đề không nằm ở việc event object có được Java cấp phát lại hay không. Một message có thể trải qua serialization, network, broker, retry và deserialization, sinh ra các Java instances khác nhau nhưng vẫn mô tả **cùng một logical event**.
+The issue is not whether Java reallocated the event object. A message can pass through serialization, network, broker, retry, and deserialization — producing different Java instances that still represent **the exact same logical event**.
 
-**Điểm trọng tâm của bài:** Test data cho duplicate event phải làm rõ *điều gì trùng*, *điều gì không trùng*, *trạng thái consumer trước lần nhận*, và *side effect nào được phép xuất hiện sau hai hoặc nhiều lần giao*.
+**Core takeaway of this lesson:** test data for duplicate events must make clear *what duplicates*, *what does not*, *the consumer's state prior to receipt*, and *which side effects are allowed after two or more deliveries*.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt **redelivery cùng event**, **payload conflict cùng event ID**, **event khác của cùng entity**, **business duplicate** và **duplicate giữa hai consumer scopes**.
-2. Tạo fixture có `eventId`, `orderId`, `correlationId`, payload và `occurredAt` ổn định; không dùng hai random IDs để giả lập redelivery.
-3. Viết JUnit tests cho delivery lần đầu, lần hai, nhiều lần, nhận trùng sau restart, ID collision và một event mới.
-4. Kiểm đúng số **delivery attempts** và số **committed business effects**, không chỉ kiểm exception hoặc một collection fake.
-5. Thiết kế receipt/inbox có unique constraint, transaction và payload-consistency policy; kiểm concurrency và crash recovery trên database thật.
-6. Sử dụng `@ApplicationModuleTest` với `PublishedEvents` để kiểm producer, phân biệt với kiểm consumer, listener và database commit.
-7. Giữ test data theo quyền sở hữu module và kết hợp `ApplicationModules.verify()` với CI quality gate.
+1. Distinguish **redelivery of the same event**, **payload conflict with the same event ID**, **a different event for the same entity**, **business duplicates**, and **duplicates across two consumer scopes**.
+2. Build fixtures with stable `eventId`, `orderId`, `correlationId`, payload, and `occurredAt`; never use two random IDs to simulate redelivery.
+3. Write JUnit tests for first delivery, second delivery, repeated redeliveries, duplicates after restart, ID collisions, and a new event.
+4. Assert exact counts of **delivery attempts** and **committed business effects**, not merely exceptions or a fake collection.
+5. Design receipts/inboxes with unique constraints, transactions, and payload-consistency policies; test concurrency and crash recovery on a real database.
+6. Use `@ApplicationModuleTest` with `PublishedEvents` to test producers, distinguishing it from testing consumers, listeners, and DB commits.
+7. Keep test data aligned with module ownership and combine `ApplicationModules.verify()` with CI quality gates.
 
-## 2. Trước tiên phân loại các dạng “duplicate”
+## 2. First Classify the Types of "Duplicate"
 
-Từ “duplicate” dễ gây ngộ nhận vì hai events có thể trùng một số field nhưng **không** phải cùng logical occurrence.
+The word "duplicate" easily misleads because two events can share fields without representing the same logical occurrence.
 
-| Trường hợp | `eventId` | `orderId` | Payload / ý nghĩa | Có phải redelivery? |
+| Case | `eventId` | `orderId` | Payload / meaning | Is it redelivery? |
 | --- | --- | --- | --- | --- |
-| **Giao lại cùng event** | `E1 = E1` | `O1 = O1` | Cùng semantic payload | **Có** |
-| **ID collision / payload conflict** | `E1 = E1` | Có thể cùng | Payload khác nhau, ví dụ quantity 2 → 5 | **Không phải duplicate hợp lệ**; cần policy |
-| **Event khác của cùng đơn** | `E1 != E2` | `O1 = O1` | `OrderPlaced` và `OrderCancelled` | Không |
-| **Hai `OrderPlaced` khác ID cho cùng đơn** | `E1 != E2` | `O1 = O1` | Có thể là business duplicate | **Không** theo khóa eventId |
-| **Hai events cùng workflow** | `E1 != E2` | Có thể khác | Cùng `correlationId` | Không |
-| **Cùng event cho hai consumers** | `E1 = E1` | `O1 = O1` | Một event, hai trách nhiệm xử lý | Không được bỏ consumer thứ hai |
-| **Hai broker envelopes** | Transport ID có thể khác | Như event nguồn | Có thể cùng `E1` | Phải nhìn **domain event ID**, không đoán theo envelope |
+| **Redelivery of the same event** | `E1 = E1` | `O1 = O1` | Same semantic payload | **Yes** |
+| **ID collision / payload conflict** | `E1 = E1` | May match | Different payload, e.g., quantity 2 → 5 | **Not a valid duplicate**; needs policy |
+| **Different event for same order** | `E1 != E2` | `O1 = O1` | `OrderPlaced` vs. `OrderCancelled` | No |
+| **Two `OrderPlaced` with different IDs for same order** | `E1 != E2` | `O1 = O1` | Potential business duplicate | **No** under `eventId` key |
+| **Two events in same workflow** | `E1 != E2` | May differ | Same `correlationId` | No |
+| **Same event for two consumers** | `E1 = E1` | `O1 = O1` | One event, two processing responsibilities | Must not skip the second consumer |
+| **Two broker envelopes** | Transport ID may differ | Same as source event | May carry same `E1` | Inspect **domain event ID**, not envelope |
 
-### 2.1. Mô hình identity
+### 2.1. Identity Model
 
 ```text
 Entity: Order O1
@@ -63,15 +63,15 @@ Delivery attempt #1:
 Delivery attempt #2:
   domain event E1 / same semantic payload
 
-Logical event khác, ví dụ OrderCancelled:
+Different logical event, e.g. OrderCancelled:
   eventId E2
   orderId O1
-  correlationId có thể C1
+  correlationId possibly C1
 ```
 
-**Entity ID** nhận diện đơn hàng, **event ID** nhận diện một sự kiện cụ thể, **correlation ID** nối một workflow, còn **delivery/transport ID** thuộc cơ chế truyền. Không dùng `orderId` hoặc `correlationId` làm khóa dedup *cho mọi loại event*; như vậy có thể loại bỏ event hợp lệ khác cùng đơn/luồng.
+**Entity ID** identifies the order, **event ID** identifies one specific event occurrence, **correlation ID** ties a workflow together, and **delivery/transport ID** belongs to transport mechanics. Never use `orderId` or `correlationId` as a universal dedup key *across all event types*; doing so can drop other legitimate events for the same order/flow.
 
-### 2.2. Sơ đồ một event được giao hai lần
+### 2.2. Diagram of One Event Delivered Twice
 
 ```mermaid
 flowchart LR
@@ -81,95 +81,95 @@ flowchart LR
     D1 --> B["billing: consumer"]
     D2 --> B
     B --> R{"Receipt billing,E1?"}
-    R -->|"Chưa có"| X["Ghi receipt + effect trong 1 TX"]
-    R -->|"Đã có, payload khớp"| N["Bỏ qua effect lặp"]
-    R -->|"Cùng ID, payload khác"| C["Conflict / quarantine policy"]
+    R -->|"Absent"| X["Write receipt + effect in 1 TX"]
+    R -->|"Exists, payload matches"| N["Skip duplicate effect"]
+    R -->|"Same ID, payload differs"| C["Conflict / quarantine policy"]
 ```
 
-Sơ đồ là mô hình khái niệm. Trong implementation dùng database unique key, bước **claim receipt** nên là thao tác ghi atomic để tránh hai threads cùng quan sát “chưa có” rồi cùng thực hiện effect.
+This diagram is a conceptual model. In implementations backed by a database unique key, the **claim receipt** step should be an atomic write so two threads never both observe "absent" and both execute the effect.
 
-## 3. Hợp đồng Given–When–Then cho duplicate event
+## 3. Given–When–Then Contract for Duplicate Events
 
-Một test consumer đúng cần cụ thể hơn “gửi hai event giống nhau”.
+A proper consumer test needs more specificity than "send two identical events":
 
 ```text
 ID: EVT-DUP-001
-Mục tiêu:
-  Billing áp dụng đúng một bút toán cho một OrderPlaced
-  dù event được giao lại.
+Goal:
+  Billing applies exactly one ledger entry for one OrderPlaced
+  even when the event is redelivered.
 
 Given:
   Event E1 (eventId=E1, orderId=O1, sku=SKU-001,
             quantity=2, correlationId=C1, occurredAt=T1)
-  Chưa có receipt (consumer=billing, eventId=E1)
-  Chưa có billing entry cho E1
+  No receipt exists for (consumer=billing, eventId=E1)
+  No billing entry exists for E1
 
 When:
-  Deliver event E1 lần thứ nhất
-  Deliver chính event E1 lần thứ hai
+  Deliver event E1 the first time
+  Deliver the exact same event E1 the second time
 
 Then:
-  Có 2 delivery attempts được thực hiện bởi test
-  Có 1 receipt (billing,E1) đã commit
-  Có 1 business effect/entry cho E1 đã commit
-  Không thay đổi semantic payload của E1 ở lần hai
+  2 delivery attempts were performed by the test
+  1 committed receipt (billing,E1) exists
+  1 committed business effect/entry for E1 exists
+  E1's semantic payload was unchanged on the second delivery
 ```
 
-Test phải có **dữ liệu và assertions** để phân biệt ba implementation:
+Tests must provide **data and assertions** distinguishing three implementations:
 
-1. **Đúng:** nhận hai lần, ghi một effect.
-2. **Sai:** nhận hai lần, ghi hai effects.
-3. **Sai:** nhận hai lần nhưng không ghi effect nào.
+1. **Right:** receives twice, records one effect.
+2. **Wrong:** receives twice, records two effects.
+3. **Wrong:** receives twice yet records zero effects.
 
-Chỉ assert “số effect ≤ 1” sẽ cho trường hợp (3) PASS giả. Chỉ assert “sau lần hai không throw” sẽ cho cả ba trường hợp PASS. Nên assert **đúng một** committed effect khi nghiệp vụ yêu cầu.
+Asserting only "effect count ≤ 1" lets case (3) falsely PASS. Asserting only "second call does not throw" lets all three cases PASS. Assert **exactly one** committed effect when required by business rules.
 
-### 3.1. Ma trận tối thiểu cho các scenario khác nhau
+### 3.1. Minimal Matrix for Different Scenarios
 
-| Scenario | Test data Given | When | Kết quả mong muốn |
+| Scenario | Given test data | When | Expected outcome |
 | --- | --- | --- | --- |
-| D-01 First delivery | `E1` chưa xử lý | Nhận `E1` | 1 receipt, 1 effect |
-| D-02 Duplicate delivery | `E1` chưa xử lý | Nhận `E1` hai lần | 1 receipt, 1 effect |
-| D-03 Many redeliveries | `E1` chưa xử lý | Nhận cùng `E1` 5 lần | Vẫn 1 effect |
-| D-04 Duplicate after restart | Receipt `E1` đã commit trong DB | Consumer instance mới nhận `E1` | Không ghi thêm |
-| D-05 Conflicting duplicate | Receipt `E1` ghi payload `P1` | Nhận cùng `E1`, payload `P2 != P1` | Reject/flag theo contract |
-| D-06 Same order, different event | `E1` đã xử lý | Nhận `E2 != E1` liên quan `O1` | Không bỏ nhầm do trùng orderId |
-| D-07 Two consumer scopes | Receipt `billing,E1` đã có, `analytics,E1` chưa | `analytics` nhận `E1` | `analytics` vẫn được xử lý |
-| D-08 First delivery fails | Lỗi trước commit của receipt/effect | Retry `E1` | Có thể xử lý lại, cuối cùng 1 effect |
-| D-09 Concurrent duplicate | Receipt `E1` chưa có | Hai threads/instances nhận cùng `E1` | DB unique/transaction giữ 1 effect |
-| D-10 Malformed payload | `E_BAD` thiếu field/sai rule | Nhận event lỗi | Không ghi effect, xử lý poison event theo policy |
-| D-11 Business duplicate | `OrderPlaced(E1,O1)` đã thành công | Nhận `OrderPlaced(E2,O1)` | Bảo vệ bằng business uniqueness **ngoài** event dedup |
+| D-01 First delivery | `E1` unprocessed | Receive `E1` | 1 receipt, 1 effect |
+| D-02 Duplicate delivery | `E1` unprocessed | Receive `E1` twice | 1 receipt, 1 effect |
+| D-03 Many redeliveries | `E1` unprocessed | Receive same `E1` 5 times | Still 1 effect |
+| D-04 Duplicate after restart | Receipt `E1` already committed in DB | New consumer instance receives `E1` | No extra write |
+| D-05 Conflicting duplicate | Receipt `E1` records payload `P1` | Receive same `E1`, payload `P2 != P1` | Reject/flag per contract |
+| D-06 Same order, different event | `E1` already processed | Receive `E2 != E1` related to `O1` | Not dropped due to matching `orderId` |
+| D-07 Two consumer scopes | Receipt `billing,E1` exists; `analytics,E1` absent | `analytics` receives `E1` | `analytics` still processes it |
+| D-08 First delivery fails | Failure before receipt/effect commits | Retry `E1` | Reprocessable; ultimately 1 effect |
+| D-09 Concurrent duplicate | Receipt `E1` absent | Two threads/instances receive `E1` | DB unique/transaction keeps 1 effect |
+| D-10 Malformed payload | `E_BAD` missing field/violating rule | Receive bad event | Zero effects; poison handling per policy |
+| D-11 Business duplicate | `OrderPlaced(E1,O1)` already succeeded | Receive `OrderPlaced(E2,O1)` | Protected by business uniqueness **beyond** event dedup |
 
-Không cần đưa 11 ca vào cùng một bài test. Tách mỗi scenario theo **một nguyên nhân có thể thất bại** để báo cáo CI giúp xác định chính xác lớp bảo vệ nào bị hỏng.
+There is no need to cram all 11 cases into a single test. Split each scenario by **one plausible failure cause** so CI reports pinpoint which layer of protection broke.
 
-## 4. Dữ liệu nào phải giống và dữ liệu nào phải khác?
+## 4. Which Data Must Stay Identical and Which May Differ?
 
-Với **cùng một logical event được redeliver**, nên giữ ổn định:
+For **redelivery of the same logical event**, keep stable:
 
 - `eventId`.
-- `orderId` và các domain identifiers liên quan.
-- `sku`, `quantity` và những trường nghiệp vụ bất biến của event.
-- `correlationId` và `occurredAt` theo event contract.
-- Schema/version hoặc một representation tương đương được định nghĩa rõ trong hệ thống.
+- `orderId` and related domain identifiers.
+- `sku`, `quantity`, and immutable business fields of the event.
+- `correlationId` and `occurredAt` per the event contract.
+- Schema/version or a clearly defined equivalent representation.
 
-Những thứ **có thể khác** giữa hai deliveries:
+What **may differ** between two deliveries:
 
-- Java object identity sau deserialize (`firstDelivery != secondDelivery` theo tham chiếu).
-- Broker delivery tag, envelope metadata hoặc số lần thử.
-- Thời điểm **nhận** event tại consumer, retry count và logging context.
+- Java object identity after deserialization (`firstDelivery != secondDelivery` by reference).
+- Broker delivery tag, envelope metadata, or attempt count.
+- **Receipt** timestamp at the consumer, retry counter, and logging context.
 
-**Không dùng thời gian nhận lại làm `occurredAt` mới**. Nếu nghiệp vụ cần sửa dữ liệu cũ, đó thường là **sự kiện mới** (correction event) với event ID mới và quan hệ nhân quả rõ, không thay payload của event cũ rồi gọi là retry.
+**Never replace `occurredAt` with the redelivery time.** If business rules need to correct old data, that is normally a **new event** (a correction event) with a new event ID and explicit causation, rather than mutating the old event's payload and calling it a retry.
 
-### 4.1. Hai giả thuyết cần được test riêng
+### 4.1. Two Hypotheses Requiring Separate Tests
 
-> **Event-level dedup:** Cùng `(consumerName,eventId)` không tạo business effect thứ hai.
+> **Event-level dedup:** Same `(consumerName, eventId)` never produces a second business effect.
 
-> **Business-level uniqueness:** Cùng một đơn chỉ có một bút toán đặt hàng theo hợp đồng `billing`, ngay cả nếu hệ thống lỗi phát hai `OrderPlaced` với **hai eventId khác nhau**.
+> **Business-level uniqueness:** One order receives at most one placement entry under `billing`'s contract, even if a buggy producer emits two `OrderPlaced` events with **two different `eventId`s**.
 
-Giả thuyết thứ hai không tự suy ra từ giả thuyết thứ nhất. Test D-11 cần một business unique key/aggregate state guard riêng; đừng tuyên bố inbox event ID đủ chống mọi double charge.
+The second hypothesis does not follow automatically from the first. Test D-11 requires a dedicated business unique key/aggregate guard; never claim an event-ID inbox alone prevents every double charge.
 
-## 5. Cấu trúc Spring Modulith minh họa
+## 5. Illustrative Spring Modulith Structure
 
-Giả sử Spring Boot root package là `com.example.shop`:
+Suppose the Spring Boot root package is `com.example.shop`:
 
 ```text
 src/main/java/com/example/shop/
@@ -195,11 +195,11 @@ src/test/java/com/example/shop/
     └── BillingDuplicateEventConcurrencyTest.java
 ```
 
-Theo cơ chế nhận diện application module thông thường, `orders`, `billing` và `inventory` là các module từ package con trực tiếp của root. Kiểm thử `billing` dùng kiểu sự kiện **được công bố** `orders.OrderPlaced`; không import `orders.internal.OrderJpaRepository` để seed state. Test dữ liệu của `billing` thuộc `billing`; test tích hợp xuyên module cần setup theo API hoặc hạ tầng test có ownership rõ ràng.
+Under standard application module detection, `orders`, `billing`, and `inventory` are modules from direct subpackages of the root. Testing `billing` uses the **published** event type `orders.OrderPlaced`; never import `orders.internal.OrderJpaRepository` to seed state. Test data for `billing` belongs to `billing`; cross-module integration tests set up via APIs or test infrastructure with clear ownership.
 
-Các lớp, bảng và giới hạn nghiệp vụ trong bài là **ví dụ tự chứa**, không phải thành phần Spring Modulith tự sinh. Dự án thực có thể dùng Spring Modulith Event Publication Registry, outbox/inbox framework, broker hoặc persistence strategy khác; phải kiểm đường đi production thực.
+The classes, tables, and business limits in this lesson are **self-contained examples**, not components auto-generated by Spring Modulith. Real projects may use Spring Modulith's Event Publication Registry, an outbox/inbox framework, a broker, or another persistence strategy; test the real production path.
 
-### 5.1. Event contract của module `orders`
+### 5.1. Event Contract of the `orders` Module
 
 `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
@@ -230,11 +230,11 @@ public record OrderPlaced(
 }
 ```
 
-Event là immutable record với `UUID`, `String`, `int`, `Instant` (các field đều có tính bất biến phù hợp). `equals(...)` của record so các components nên hai instances có cùng payload được xem là bằng nhau về giá trị.
+The event is an immutable record of `UUID`, `String`, `int`, and `Instant` (all suitably immutable fields). The record's `equals(...)` compares components, so two instances with identical payloads are value-equal.
 
-Ví dụ có constructor validation để ngăn event không hợp lệ trong code Java. Các payload lỗi do JSON deserialization, schema evolution, legacy input hoặc dữ liệu hỏng phải được kiểm ở adapter/consumer boundary phù hợp: nếu constructor đã từ chối, không “bẻ” constructor bằng reflection để đưa object sai vào test happy path.
+The example validates in its constructor to forbid invalid events in Java code. Malformed payloads from JSON deserialization, schema evolution, legacy inputs, or corrupted data must be tested at the appropriate adapter/consumer boundary: if the constructor rejects them, never "crack" the constructor with reflection just to inject bad objects into a happy-path test.
 
-## 6. Tạo fixture duplicate event **có chủ đích**
+## 6. Building **Intentional** Duplicate-Event Fixtures
 
 `src/test/java/com/example/shop/billing/DuplicateEventFixtures.java`:
 
@@ -267,12 +267,12 @@ final class DuplicateEventFixtures {
     }
 
     static OrderPlaced redelivery() {
-        // Instance mới, vẫn là SAME logical event.
+        // New instance, still the SAME logical event.
         return firstDelivery();
     }
 
     static OrderPlaced conflictingPayload() {
-        // Cùng eventId nhưng payload nghiệp vụ KHÁC.
+        // Same eventId but DIFFERENT business payload.
         return new OrderPlaced(
             EVENT_ID, ORDER_ID, CORRELATION_ID,
             "SKU-001", 5, OCCURRED_AT);
@@ -286,9 +286,9 @@ final class DuplicateEventFixtures {
 }
 ```
 
-Hàm `redelivery()` trả về **object khác** nhưng cùng event ID, order ID, correlation ID, payload và occurredAt. `conflictingPayload()` vẫn hợp lệ theo constructor nhưng mang nội dung không giống event trước — thích hợp để kiểm xung đột identity. `differentEventSameOrder()` giữ order ID nhưng tạo một logical event ID mới.
+`redelivery()` returns a **different object** with identical event ID, order ID, correlation ID, payload, and `occurredAt`. `conflictingPayload()` remains constructor-valid yet carries content differing from the earlier event — ideal for testing identity conflicts. `differentEventSameOrder()` keeps the order ID while minting a new logical event ID.
 
-### 6.1. Chứng minh fixture thật sự biểu diễn duplicate
+### 6.1. Proving the Fixture Genuinely Represents a Duplicate
 
 ```java
 package com.example.shop.billing;
@@ -321,43 +321,43 @@ class DuplicateEventFixtureTest {
 }
 ```
 
-Đây mới chỉ là test **fixture semantics**, chưa kiểm consumer hoặc effect. Không dừng ở `assertEquals(first, retry)` rồi kết luận hệ thống đã xử lý duplicate an toàn.
+This tests only **fixture semantics**, not consumers or effects. Never stop at `assertEquals(first, retry)` and conclude the system handles duplicates safely.
 
-### 6.2. Khi nào dùng ID cố định, khi nào dùng ID riêng?
+### 6.2. When to Use Fixed IDs vs. Dedicated IDs
 
-| Tầng test | ID test-data | Vì sao |
+| Test tier | Test-data ID | Why |
 | --- | --- | --- |
-| Unit test độc lập | UUID constants có tên | Dễ đọc và tái hiện; không có DB collision |
-| Unit test duplicate | Cùng EVENT_ID trong một method | Kiểm đúng logic redelivery |
-| DB integration test chạy song song | Cấp UUID riêng cho **mỗi scenario** | Tránh va chạm receipt/ledger rows |
-| DB duplicate test | Cấp E1 một lần, dùng lại trong hai calls | Cần chạm unique constraint đúng |
-| Business duplicate test | E1 và E2 **khác nhau**, orderId giống | Tách event dedup với business uniqueness |
-| Consumer scopes | Cùng eventId, consumerName khác | Mỗi consumer có thể xử lý riêng |
+| Isolated unit test | Named UUID constants | Readable and reproducible; zero DB collisions |
+| Unit duplicate test | Same `EVENT_ID` within one method | Exercises redelivery logic cleanly |
+| Parallel DB integration test | Fresh UUID per **scenario** | Prevents receipt/ledger row collisions |
+| DB duplicate test | Allocate `E1` once, reuse across two calls | Must hit the exact unique constraint |
+| Business duplicate test | **Distinct** `E1` and `E2`, same `orderId` | Separates event dedup from business uniqueness |
+| Consumer scopes | Same `eventId`, distinct `consumerName` | Allows each consumer to process independently |
 
-Đừng dùng một `static final EVENT_ID` cho toàn bộ integration suite rồi ghi vào cùng bảng `processed_events`. Hai tests độc lập có thể vô tình làm nhau FAIL/PASS giả vì dữ liệu đã tồn tại; nếu cần deterministic IDs, phải cô lập schema/transaction hoặc cấp ID theo scenario.
+Never share a single `static final EVENT_ID` across an entire integration suite writing into the same `processed_events` table. Independent tests can accidentally cause false FAILS or false PASSES via pre-existing rows; if deterministic IDs are needed, isolate schemas/transactions or derive per-scenario IDs.
 
-## 7. Hai cấp kiểm thử: unit semantics và DB atomicity
+## 7. Two Testing Tiers: Unit Semantics vs. DB Atomicity
 
-Trong unit test, có thể dùng một fake receipt/effect mới cho mỗi method để chứng minh logic đầu vào và các assertion mong muốn. Nhưng một fake `HashMap` không chứng minh cạnh tranh hai consumers, crash recovery hay transaction rollback.
+In unit tests, you can instantiate a fresh fake receipt/effect store per method to prove input logic and expected assertions. Yet a fake `HashMap` proves nothing about two competing consumers, crash recovery, or transaction rollback.
 
-Phân cấp:
+Breakdown:
 
-| Loại test | Điều chứng minh | Điều chưa chứng minh |
+| Test type | What it proves | What it does NOT prove |
 | --- | --- | --- |
-| Fixture unit test | Hai deliveries mô tả cùng logical event | Consumer xử lý đúng |
-| Consumer unit test | Khi cùng event đến hai lần, fake ghi một effect theo logic test | Unique constraint, race safety, durability |
-| `@ApplicationModuleTest` producer | Service/bean publish event với identity/payload đúng | Consumer xử lý xong, DB commit |
-| DB integration test consumer | Receipt/effect đúng một lần qua transactions | Broker ack/retry thực |
-| Broker/Modulith listener integration | Redelivery và callback thực ở runtime | Mọi service ngoài DB có exactly-once |
-| Structural test `verify()` | Module dependencies/API đúng | Idempotency runtime |
+| Fixture unit test | Two deliveries model the same logical event | Consumer processes properly |
+| Consumer unit test | When the same event arrives twice, fake records one effect per test logic | Unique constraints, race safety, durability |
+| `@ApplicationModuleTest` producer | Service/bean publishes event with right identity/payload | Consumer finished processing; DB committed |
+| Consumer DB integration test | Exactly one receipt/effect across transactions | Real broker acks/retries |
+| Broker/Modulith listener integration | Real runtime redelivery and callbacks | External non-DB services are exactly-once |
+| Structural test `verify()` | Module dependencies/APIs are valid | Runtime idempotency |
 
-**Không đánh đồng** “đúng một event được publish” với “event được publish đúng một lần trên network”. Trong mô hình giao nhận at-least-once, một logical event có thể được giao nhiều lần nhưng business effect phải idempotent theo contract.
+**Never equate** "exactly one event published" with "event delivered exactly once over the network". Under at-least-once delivery, one logical event may be delivered multiple times while business effects remain idempotent per contract.
 
-## 8. Consumer unit test: fake mới cho từng scenario
+## 8. Consumer Unit Test: A Fresh Fake per Scenario
 
-### 8.1. Port mô tả effect được áp dụng một lần
+### 8.1. Port Modeling Once-Only Effects
 
-Trong module `billing`:
+In `billing`:
 
 ```java
 package com.example.shop.billing;
@@ -382,9 +382,9 @@ final class BillingEventHandler {
 }
 ```
 
-`BillingEffects.applyOnce` là **hợp đồng của port**. Đoạn code trên không tự thực hiện dedup — implementation persistence phải chịu trách nhiệm. Test double sau đây mô phỏng hợp đồng cho unit test, **không phải giải pháp production**.
+`BillingEffects.applyOnce` is the **port contract**. The code above performs no dedup itself — the persistence implementation is responsible. The test double below simulates that contract for unit tests, **not as a production solution**.
 
-### 8.2. Recording fake nhận diện eventId và payload
+### 8.2. Recording Fake Checking `eventId` and Payload
 
 ```java
 package com.example.shop.billing;
@@ -462,27 +462,27 @@ class BillingDuplicateEventUnitTest {
 }
 ```
 
-**Bằng chứng trong unit test:** hai hoặc năm lần `handle(...)` đều được gọi, nhưng số business effects là 1. Một test chỉ kiểm list không tăng sau lần hai mà không kiểm lần đầu đã xử lý có thể cho **zero-effect bug** PASS.
+**Evidence in unit tests:** `handle(...)` is called two or five times, yet business effects equal 1. A test that only checks the list did not grow after the second call without checking the first call processed could let a **zero-effect bug** PASS.
 
-### 8.3. Unit fake không bảo vệ multi-thread/độ bền
+### 8.3. Unit Fakes Do Not Protect Multi-Threading or Durability
 
-`HashMap` và `ArrayList` trên không thread-safe; receipt và effect cũng không nằm trong transaction. Nếu process crash sau khi đưa eventId vào map nhưng trước `billedOrderIds.add(...)`, fake có thể đánh dấu event đã xử lý dù effect chưa được ghi. Do đó:
+`HashMap` and `ArrayList` above are not thread-safe; receipts and effects do not share a transaction. If a process crashes after inserting `eventId` into the map and before `billedOrderIds.add(...)`, the fake would treat the event as processed even though no effect was recorded. Therefore:
 
-- **Unit test** chứng minh cách chúng ta diễn đạt duplicate scenario và expectations.
-- **Integration test** phải xác minh implementation thật của `BillingEffects` hoặc consumer với database, unique constraint, rollback, retry.
-- Không gọi fake in-memory là “exactly-once production”.
+- **Unit tests** verify how we express duplicate scenarios and expectations.
+- **Integration tests** must verify the real `BillingEffects`/consumer implementation with a database, unique constraints, rollbacks, and retries.
+- Never label an in-memory fake "production exactly-once".
 
-### 8.4. Hai event IDs khác nhau cho cùng đơn
+### 8.4. Two Different Event IDs for the Same Order
 
-Với `differentEventSameOrder()`, fake trên xem event thứ hai là **mới** và sẽ ghi effect lần hai. Đây là điều đúng ở **event-level key** nhưng có thể sai với chính sách “một bút toán đặt hàng cho mỗi order”. Nếu nghiệp vụ chỉ cho phép một bút toán cho mỗi đơn, cần một bảo vệ **business key** riêng, ví dụ unique `order_id` hoặc `(order_id, charge_type)`, rồi test D-11.
+With `differentEventSameOrder()`, the fake above treats the second event as **new** and records a second effect. That is right for an **event-level key**, yet may violate a "one placement billing entry per order" policy. If the domain allows only one entry per order, enforce a separate **business key** guard — such as unique `order_id` or `(order_id, charge_type)` — and test D-11.
 
-Không sửa fake thành dedup mọi event bằng `orderId` mà không xét loại event: làm thế dễ khiến một event hủy/hoàn tiền hợp lệ bị loại nhầm.
+Never modify the fake to dedup every event by `orderId` regardless of event type: doing so would wrongly drop legitimate cancellation/refund events.
 
-## 9. Thiết kế dữ liệu database cho duplicate event
+## 9. Database Data Design for Duplicate Events
 
-Một consumer thật có thể chạy trên nhiều processes, bị restart, hoặc cùng lúc nhận hai bản giao của event. Vì vậy, receipt/inbox phải bền vững nếu hợp đồng yêu cầu idempotent effect sau crash.
+A real consumer may run across multiple processes, restart mid-flight, or receive two deliveries concurrently. Consequently, receipts/inboxes must be durable if the contract requires idempotent effects across crashes.
 
-Ví dụ schema PostgreSQL thuộc **module `billing`**:
+Illustrative PostgreSQL schema owned by the **`billing` module**:
 
 ```sql
 CREATE TABLE billing_processed_events (
@@ -505,11 +505,11 @@ CREATE TABLE billing_entries (
 );
 ```
 
-Giả định migrations của ứng dụng tạo các bảng này trong database test. Không tạo schema giả không tương thích production chỉ để test “xanh”. Nếu dự án sử dụng một inbox framework hoặc cơ chế chống trùng đã có, cần kiểm chính implementation và migration thật của nó.
+Assume application migrations create these tables in the test database. Never craft a fake schema incompatible with production just to get tests "green". If your project already uses an inbox framework or deduplication mechanism, test its real implementation and migrations.
 
-### 9.1. Vì sao unique key là `(consumer_name, event_id)`?
+### 9.1. Why Is the Unique Key `(consumer_name, event_id)`?
 
-Một sự kiện `E1` có thể được nhận bởi `billing` và `analytics`. Hai consumers có trách nhiệm khác nhau; receipt của `billing,E1` không được khiến `analytics` coi `E1` đã xử lý.
+An event `E1` may be consumed by both `billing` and `analytics`. The two consumers have distinct responsibilities; a receipt for `billing,E1` must not cause `analytics` to treat `E1` as already handled.
 
 ```text
 processed events:
@@ -517,26 +517,26 @@ processed events:
 consumer_name | event_id | status
 --------------+----------+-----------------
 billing       | E1       | processed
-analytics     | E1       | chưa có receipt
+analytics     | E1       | no receipt yet
 
-analytics nhận E1:
-  => được phép xử lý lần đầu trong scope analytics.
+analytics receives E1:
+  => allowed to process for the first time in analytics scope.
 ```
 
-Nếu business policy yêu cầu chỉ một bút toán cho một order, `billing_entries` cần **business constraint riêng** như `UNIQUE(order_id)` hoặc `UNIQUE(order_id, entry_type)`, tùy nghiệp vụ. Unique `source_event_id` chỉ ngăn hai lần áp dụng **cùng event ID**. Không gộp business uniqueness và event dedup thành một khái niệm.
+If business policy requires only one ledger entry per order, `billing_entries` needs a **separate business constraint** such as `UNIQUE(order_id)` or `UNIQUE(order_id, entry_type)` depending on the domain. Unique `source_event_id` only prevents applying **the same event ID** twice. Never merge business uniqueness and event dedup into a single concept.
 
-### 9.2. Receipt phải đủ thông tin để phát hiện payload conflict
+### 9.2. Receipts Must Retain Enough Data to Catch Payload Conflicts
 
-Schema trên cố ý lưu `order_id`, `correlation_id`, `sku`, `quantity`, `occurred_at` bên cạnh `event_id`. Khi sự kiện cùng ID đến lại, consumer có thể so sánh **payload đã xử lý** với payload mới:
+The schema above intentionally stores `order_id`, `correlation_id`, `sku`, `quantity`, and `occurredAt` alongside `event_id`. When an event with the same ID arrives again, the consumer can compare the **processed payload** against the incoming payload:
 
-- Nếu khớp: một redelivery hợp lệ, không ghi effect lần nữa.
-- Nếu không khớp: event ID bị tái sử dụng sai hoặc payload bị sửa; báo conflict theo policy.
+- If identical: valid redelivery; do not record the effect again.
+- If different: event ID was improperly reused or payload was mutated; raise a conflict per policy.
 
-Trong hệ thống dùng JSON/Avro/Protobuf và schema evolution, có thể lưu canonical payload digest, event version hoặc trường business cần thiết. Cần định nghĩa **canonicalization**, timezone/precision và tương thích schema rõ; không tùy tiện so hash của chuỗi JSON với thứ tự field không ổn định rồi kết luận là xung đột.
+In systems using JSON/Avro/Protobuf with schema evolution, store a canonical payload digest, event version, or essential business fields. Explicitly define **canonicalization**, timezone/precision, and schema compatibility; never compare raw JSON hashes with unstable field order and call it a conflict.
 
-### 9.3. Số delivery attempts và số rows khác nhau
+### 9.3. Delivery Attempts vs. Row Counts Differ
 
-Đối với D-02, một test cần khẳng định:
+For D-02, a test must assert:
 
 ```text
 Number of calls to consumer   = 2
@@ -544,11 +544,11 @@ Committed receipt count       = 1
 Committed billing entry count = 1
 ```
 
-Receipt đại diện cho **event đã xử lý thành công** theo consumer scope, không phải log của mọi delivery attempt. Muốn điều tra số lần giao thực tế, có thể ghi metric/log hoặc audit attempts riêng, nhưng đừng yêu cầu hai receipt rows cho một event chỉ vì nó được giao hai lần.
+A receipt represents **one successfully processed event** per consumer scope, not a log of every delivery attempt. To inspect actual delivery counts, emit metrics/logs or audit attempts separately rather than expecting two receipt rows merely because an event was delivered twice.
 
-## 10. Consumer production: claim receipt và effect trong cùng transaction
+## 10. Production Consumer: Claim Receipt and Apply Effect in One Transaction
 
-Đây là một implementation JDBC minh họa, dùng PostgreSQL `ON CONFLICT DO NOTHING` để claim event một cách atomic. `BillingEventConsumer` thuộc package root `billing` và chỉ tham chiếu **public event contract** `orders.OrderPlaced`.
+Here is an illustrative JDBC implementation using PostgreSQL `ON CONFLICT DO NOTHING` to claim events atomically. `BillingEventConsumer` lives in `billing`'s root package and references only the **public event contract** `orders.OrderPlaced`.
 
 `src/main/java/com/example/shop/billing/BillingEventConsumer.java`:
 
@@ -619,10 +619,10 @@ public class BillingEventConsumer {
                 throw new IllegalStateException(
                     "Conflicting payload for an existing eventId");
             }
-            return; // Redelivery hợp lệ: không tạo effect thứ hai.
+            return; // Valid redelivery: do not create a second effect.
         }
 
-        // Receipt claim và effect nằm trong CÙNG transaction.
+        // Receipt claim and effect share the SAME transaction.
         jdbc.update(
             "INSERT INTO billing_entries "
                 + "(entry_id, order_id, source_event_id, quantity) "
@@ -647,7 +647,7 @@ public class BillingEventConsumer {
 }
 ```
 
-### 10.1. Đường đi hai lần giao
+### 10.1. Flow Across Two Deliveries
 
 ```text
 First delivery E1:
@@ -666,20 +666,20 @@ Second delivery E1, changed payload:
   throw exception / hand off to error policy
 ```
 
-**Điều kiện giao dịch:** Method phải được gọi qua Spring-managed proxy, hai bảng dùng cùng database/transaction manager, lỗi unchecked sẽ rollback theo quy tắc Spring mặc định. `ON CONFLICT` cùng unique key giúp hai workers không thể đồng thời **commit hai receipt cùng khóa**. Cơ chế xử lý contention, isolation level và retry khi deadlock/serialization failure vẫn cần integration test trên database thực tế.
+**Transaction requirements:** the method must be called via a Spring-managed proxy, both tables must share the same database/transaction manager, and unchecked exceptions roll back per Spring's defaults. `ON CONFLICT` plus the unique key prevent two concurrent workers from both **committing two receipts for the same key**. Contention handling, isolation levels, and retries on deadlock/serialization failures still require integration tests on a real database.
 
-### 10.2. Bốn giới hạn cần nêu rõ
+### 10.2. Four Explicit Limitations
 
-1. **Không phải exactly-once delivery.** Broker vẫn có thể giao nhiều lần; mô hình đạt hiệu ứng idempotent trong phạm vi database được kiểm.
-2. **Không thay thế business uniqueness.** Hai `OrderPlaced` khác eventId nhưng cùng orderId vẫn có thể ghi hai entries nếu bảng không có business constraint.
-3. **Chưa xử lý external side effect.** Nếu thay insert DB bằng HTTP call đến payment gateway, DB transaction không làm HTTP atomic. Cần idempotency key ở hệ thống ngoài, outbox/saga hoặc thiết kế tương ứng.
-4. **Chưa mô tả broker wiring.** Method `on` là consumer service; `@ApplicationModuleListener`, `@TransactionalEventListener` hoặc adapter message broker là lựa chọn tích hợp riêng. Test ở mục sau gọi consumer service thật để xác nhận receipt/effect.
+1. **Not exactly-once delivery.** Brokers can still deliver repeatedly; this design achieves idempotent effects within the database under test.
+2. **Does not replace business uniqueness.** Two `OrderPlaced` events with different `eventId`s and the same `orderId` still write two entries unless a business constraint exists.
+3. **Does not handle external side effects.** If the DB insert becomes an HTTP call to a payment gateway, a DB transaction does not make HTTP atomic. Use external idempotency keys, outbox/sagas, or equivalent designs.
+4. **Does not wire the broker.** `on` is a consumer service method; `@ApplicationModuleListener`, `@TransactionalEventListener`, or message-broker adapters are separate integration choices. The tests below invoke the real consumer service to verify receipts and effects.
 
-Ngoài ra, so sánh `Instant` cần tương thích precision của cột DB/driver. Fixture dùng thời điểm nguyên giây để tránh sai khác nano/microsecond ở ví dụ; trong dự án thật, chọn chuẩn thời gian và payload normalization chính xác.
+Additionally, comparing `Instant` values must align with DB column/driver precision. Fixtures here use whole seconds to avoid nanosecond/microsecond mismatches; in real projects, establish exact time precision and payload normalization standards.
 
-## 11. Integration test: giao hai lần, DB chỉ ghi một effect
+## 11. Integration Test: Deliver Twice, DB Records One Effect
 
-Để chứng minh đúng cơ chế production, cần gọi bean Spring thật và query database sau khi các transaction kết thúc. Ví dụ dùng PostgreSQL qua `DataSource`/JDBC và migrations, không gắn `@Transactional` lên **test method**.
+To prove the real production mechanism, invoke the Spring bean and query the database after each transaction completes. Example using PostgreSQL via `DataSource`/JDBC and migrations, with **no `@Transactional` on the test method**.
 
 `src/test/java/com/example/shop/billing/BillingDuplicateEventDbTest.java`:
 
@@ -783,23 +783,23 @@ class BillingDuplicateEventDbTest {
 }
 ```
 
-**Vì sao không tạo `event(eventId,orderId)` hai lần?** Hàm `event(...)` trong ví dụ tự sinh `correlationId` mới ở mỗi lần gọi. Nếu dùng nó hai lần, payload sẽ khác và consumer đúng sẽ báo conflict! Vì vậy test tạo `original` **một lần**, sau đó sao chép các field nguyên vẹn sang `duplicate`. Đây là một chi tiết thiết kế fixture rất quan trọng.
+**Why not call `event(eventId, orderId)` twice?** The `event(...)` helper generates a fresh `correlationId` on each call. Calling it twice would produce differing payloads and cause a conforming consumer to report a conflict! Instead, the test builds `original` **once**, then copies every field intact into `duplicate`. That is a crucial fixture-design detail.
 
-Một cách khác là đổi helper thành `event(eventId,orderId,correlationId)` và truyền cùng correlation ở cả hai calls. Cả hai cách đều hợp lệ nếu giữ identity/payload nhất quán.
+Alternatively, change the helper to `event(eventId, orderId, correlationId)` and pass the same correlation ID in both calls. Either approach works as long as identity and payload remain consistent.
 
-### 11.1. Lưu ý về Spring context
+### 11.1. Notes on the Spring Context
 
-`@SpringBootTest` khởi tạo context theo ứng dụng thật. Nếu hệ thống có các beans khác cần `StockQuery`, các collaborators ngoài scope test phải được cung cấp bằng test configuration/infra phù hợp; không giả định ví dụ sẽ tự chạy trên mọi project. Nếu chỉ cần module `billing` và database của nó, cân nhắc `@ApplicationModuleTest` với mức bootstrap phù hợp cùng test beans, miễn nó thực sự tải được transaction/persistence cần kiểm.
+`@SpringBootTest` boots the real application context. If other beans in the system require `StockQuery`, external collaborators outside test scope must be supplied via suitable test configuration/infrastructure; never assume the snippet runs unmodified in every project. If you only need the `billing` module and its database, consider `@ApplicationModuleTest` with an appropriate bootstrap mode and test beans, provided it loads the transactions and persistence under test.
 
-### 11.2. Lưu ý về cleanup
+### 11.2. Notes on Cleanup
 
-`eventId` được tạo **riêng cho test**, giảm collision khi có DB chung. Cleanup xóa các rows có ID đó, theo thứ tự effect trước receipt. Với failure khiến connection/transaction bị abort, cleanup có thể phải chạy trong transaction khác; `finally` không thay thế isolation của database test environment. Không xóa toàn bảng khi test khác chạy song song.
+`eventId` is allocated **per test**, reducing collisions on shared DBs. Cleanup deletes rows matching that ID, ordered effect before receipt. When a failure aborts a connection/transaction, cleanup may need a fresh transaction; `finally` does not replace proper database test isolation. Never truncate whole tables while other tests run concurrently.
 
-## 12. Test conflict: cùng eventId nhưng payload bị sửa
+## 12. Conflict Testing: Same `eventId` with Altered Payload
 
-D-05 cần **một receipt đã commit với P1**, sau đó nhận `eventId` cũ nhưng `quantity` hoặc `sku` khác. Đừng tạo payload invalid do constructor từ chối ngay; mục tiêu là **consumer phát hiện mismatch với dữ liệu đã xử lý**, không phải constructor validation.
+D-05 requires **one committed receipt for P1**, followed by the same `eventId` with a different `quantity` or `sku`. Do not pass a malformed payload that the constructor rejects upfront; the goal is **the consumer catching a mismatch against previously processed data**, not constructor validation.
 
-Một phương thức bổ sung vào `BillingDuplicateEventDbTest`:
+An additional method for `BillingDuplicateEventDbTest`:
 
 ```java
 @Test
@@ -830,26 +830,26 @@ void sameEventIdWithDifferentQuantityIsNotSilentDuplicate() {
 }
 ```
 
-Trong ví dụ này, consumer từ chối payload conflict bằng `IllegalStateException`. Production cần định nghĩa sẽ log/quarantine/dead-letter, retry có kiểm soát hay mở incident; không nên khiến một sự kiện có payload sai retry vô hạn mà không có terminal policy.
+In this example, the consumer rejects payload conflicts with `IllegalStateException`. Production systems must define whether to log/quarantine/dead-letter, perform controlled retries, or open an incident; never let a conflicting payload spin in an infinite retry loop with no terminal policy.
 
-### 12.1. Schema evolution có thể khiến payload representation khác
+### 12.1. Schema Evolution Can Alter Payload Representation
 
-Không phải mọi thay đổi bytes đều là semantic conflict. Ví dụ một event version mới thêm field optional không ảnh hưởng semantics. Nếu consumer lưu payload hash:
+Not every byte-level difference is a semantic conflict. A newer event version might add an optional field without changing meaning. If a consumer stores payload hashes:
 
-- Chuẩn hóa (canonicalize) fields/format theo version contract.
-- Xác định trường nào tạo identity của logical event và trường nào có thể thay đổi ở transport envelope.
-- Không tự thay `occurredAt` khi giao lại.
-- Viết test cho cả **same semantic payload, different envelope** và **real semantic conflict**.
+- Canonicalize fields/formats according to the version contract.
+- Identify which fields define logical event identity versus transport-envelope metadata.
+- Never alter `occurredAt` on redelivery.
+- Write tests for both **same semantic payload, different envelope** and **true semantic conflict**.
 
-Trong bài này, `OrderPlaced` dùng immutable Java record và so fields trực tiếp để tránh nhập nhằng.
+In this lesson, `OrderPlaced` uses an immutable Java record and direct field comparisons to avoid ambiguity.
 
-## 13. Test scope của receipt: cùng eventId, hai consumers
+## 13. Testing Receipt Scope: Same `eventId`, Two Consumers
 
-D-07 cần test rằng `analytics` không bị chặn bởi receipt của `billing`. Với primary key `(consumer_name,event_id)`, hai consumer scopes là hai keys khác nhau:
+D-07 tests that `analytics` is not blocked by `billing`'s receipt. With primary key `(consumer_name, event_id)`, the two consumer scopes form distinct keys:
 
 ```text
 Given:
-  receipt billing,E1  = committed
+  receipt billing,E1   = committed
   receipt analytics,E1 = absent
 
 When:
@@ -861,74 +861,74 @@ Then:
   billing effect is not duplicated
 ```
 
-Một integration test thực cần chạy **hai consumer implementations** với cùng event, mỗi consumer có receipt namespace được xác định. Không chứng minh điều này bằng cách chỉ thay hardcoded consumer name trong assertions mà không gọi consumer thứ hai.
+A real integration test should run **two consumer implementations** on the same event, each with its own consumer namespace. Never "prove" this simply by changing a hardcoded consumer name inside assertions without invoking the second consumer.
 
-Ngược lại, một service **billing** có hai instances không được dùng hai consumer names khác nhau cho cùng trách nhiệm xử lý; nếu mỗi instance tự nhận tên `billing-instance-1`/`billing-instance-2`, cùng event có thể được claim hai lần và business effect bị nhân đôi. Consumer name trong khóa nên đại diện cho **logical consumer trách nhiệm**, không phải instance ID.
+Conversely, two instances of the **same `billing` service** must never use different consumer names for the same responsibility; if instances use `billing-instance-1`/`billing-instance-2`, the same event gets claimed twice and business effects duplicate. The consumer name in the key must represent the **logical consumer responsibility**, not an instance ID.
 
-## 14. Business duplicate: cùng đơn, hai eventId khác nhau
+## 14. Business Duplicates: Same Order, Two Distinct `eventId`s
 
-D-11 giả định ứng dụng có yêu cầu **mỗi đơn chỉ được tạo một bút toán đặt hàng**. Một bug ở producer có thể phát:
+D-11 assumes the application enforces **at most one placement billing entry per order**. A producer bug might emit:
 
 ```text
 OrderPlaced(eventId=E1, orderId=O1, quantity=2)
 OrderPlaced(eventId=E2, orderId=O1, quantity=2)
-                     ^ E2 khác E1
+                     ^ E2 differs from E1
 ```
 
-Event-level dedup xem đây là **hai logical events** và có thể ghi hai receipts/effects. Muốn bảo vệ business invariant, `billing` cần rule riêng (ví dụ unique `order_id` với nghiệp vụ chỉ có một bút toán đặt hàng cho đơn).
+Event-level dedup views these as **two logical events** and records two receipts/effects. To guard the business invariant, `billing` needs its own rule (for example, unique `order_id` when an order has only one placement billing entry).
 
-Schema ví dụ nếu phù hợp hợp đồng:
+Example schema if matching the contract:
 
 ```sql
 ALTER TABLE billing_entries
 ADD CONSTRAINT uq_billing_one_placement_per_order UNIQUE (order_id);
 ```
 
-**Đây không phải constraint nên thêm vô điều kiện.** Nếu `billing_entries` lưu nhiều loại bút toán cho một đơn (đặt cọc, trả thêm, hoàn tiền), unique `order_id` toàn bảng sẽ sai nghiệp vụ; có thể cần `entry_type` và key `(order_id,entry_type)` hoặc một aggregate policy khác.
+**Do not add this constraint blindly.** If `billing_entries` records multiple entry types per order (deposit, supplemental charge, refund), a blanket unique `order_id` breaks valid business flows; you may need `entry_type` and `(order_id, entry_type)` or an aggregate-level policy instead.
 
-### 14.1. Cần hai bộ dữ liệu khác nhau cho hai lỗi
+### 14.1. Two Distinct Datasets for Two Distinct Bugs
 
-| Test | Input | Rủi ro muốn phát hiện | Bảo vệ |
+| Test | Input | Risk to catch | Protection |
 | --- | --- | --- | --- |
-| Redelivery | `E1` hai lần | Broker/relay giao lại | Receipt unique theo eventId |
-| Business duplicate | `E1` và `E2` với cùng `O1` | Producer tạo hai occurrences hoặc command xử lý hai lần | Business constraint/idempotency theo order/request |
+| Redelivery | `E1` twice | Broker/relay redelivery | Unique receipt by `eventId` |
+| Business duplicate | `E1` and `E2` with same `O1` | Producer emits two occurrences or processes command twice | Business constraint/idempotency by order/request |
 
-Đừng thay đổi `eventId` trong duplicate-delivery test để “có nhiều data hơn”: như vậy đã đổi câu hỏi kiểm thử. Cũng đừng chặn mọi `E2` của cùng order nếu đó là một event loại khác có hiệu ứng hợp lệ.
+Never change `eventId` in a duplicate-delivery test "to have more varied data": that changes the question under test. Nor should you block every `E2` for the same order if it is a different event type with valid effects.
 
-### 14.2. Kết quả DB test phải phản ánh policy
+### 14.2. DB Test Results Must Reflect Policy
 
-Nếu unique business key chặn `E2`, transaction của consumer phải rollback receipt `E2` cùng bút toán thất bại. Không để receipt `E2` ở trạng thái “đã xử lý” nếu thực tế business effect chưa hoàn thành. Sau đó xử lý/đánh dấu lỗi trùng nghiệp vụ theo policy; việc retry `E2` vô hạn vì unique conflict permanent sẽ không giải quyết được nguyên nhân.
+If a unique business key rejects `E2`, the consumer transaction must roll back receipt `E2` along with the failed entry. Never leave receipt `E2` marked "processed" if the business effect never succeeded. Then handle/flag the business-duplicate error per policy; endlessly retrying `E2` against a permanent unique conflict will never resolve the root cause.
 
-## 15. Fault ở giữa consumer: receipt không được commit một mình
+## 15. Mid-Consumer Fault: Receipts Must Never Commit Alone
 
-D-08 kiểm một failure path khác với duplicate thành công:
+D-08 checks a different failure path from successful deduplication:
 
 ```text
 Given:
   billing_processed_events[billing,E8] = absent
   billing_entries[source_event_id=E8] = absent
-  Một lỗi được kích hoạt SAU khi claim receipt
-  và TRƯỚC khi business effect commit
+  A failure is triggered AFTER claiming the receipt
+  and BEFORE committing the business effect
 
 When:
   consumer.on(E8) -> exception
 
-Then (sau rollback):
+Then (after rollback):
   billing_processed_events[billing,E8] = absent
   billing_entries[source_event_id=E8] = absent
 
-Khi điều kiện tạm thời đã được khắc phục:
-  deliver chính E8 với payload cũ
+Once the transient condition clears:
+  redeliver the EXACT SAME E8 with original payload
 
 Then:
-  có 1 receipt và 1 effect
+  1 receipt and 1 effect exist
 ```
 
-Trong schema minh họa, `billing_entries.quantity` có constraint **1 đến 10**, trong khi `OrderPlaced` constructor chỉ yêu cầu quantity dương. Có thể sử dụng một event `quantity = 11` để làm test **DB constraint failure sau claim receipt**:
+In the illustrative schema, `billing_entries.quantity` enforces **1 to 10**, while `OrderPlaced`'s constructor only requires positive quantity. An event with `quantity = 11` can exercise a **DB constraint failure after claiming the receipt**:
 
 ```java
-// Phương thức bổ sung trong BillingDuplicateEventDbTest.
-// Thêm import org.springframework.dao.DataIntegrityViolationException.
+// Additional test method inside BillingDuplicateEventDbTest.
+// Add import org.springframework.dao.DataIntegrityViolationException.
 
 @Test
 void failedEffectWriteAlsoRollsBackReceipt() {
@@ -950,24 +950,24 @@ void failedEffectWriteAlsoRollsBackReceipt() {
 }
 ```
 
-Với `quantity = 11`, receipt insert qua `billing_processed_events` có thể thành công vì constraint của bảng receipt chỉ yêu cầu `quantity > 0`. Bước insert `billing_entries` sau đó gặp `CHECK(quantity BETWEEN 1 AND 10)`, làm transaction rollback **cả receipt**. Đảm bảo trong project thật test xác định lỗi đến từ đúng constraint, không phải một lỗi unrelated.
+With `quantity = 11`, inserting into `billing_processed_events` succeeds because the receipt table only checks `quantity > 0`. Inserting into `billing_entries` then violates `CHECK(quantity BETWEEN 1 AND 10)`, rolling back **both writes including the receipt**. In real projects, verify the failure stems from the intended constraint rather than an unrelated error.
 
-**Giới hạn:** Đây là *permanent validation/integrity fault*, **không nên retry vô hạn với cùng payload 11**. Muốn kiểm “lỗi lần đầu, retry thành công”, cần **fault injection tạm thời** ở billing-write port hoặc điều kiện DB transient có kiểm soát. Khi fault đã được gỡ, giao lại **chính event E8 và payload không đổi**, rồi assert một receipt/effect. Không sửa `quantity = 11` thành 2 trên cùng eventId để “làm retry thành công”: đó là một payload conflict, không phải redelivery hợp lệ.
+**Limitation:** this is a *permanent validation/integrity fault*, **not something to retry forever with payload 11**. To test "first attempt fails, retry succeeds", inject a **transient fault** in a billing-write port or controlled transient DB condition. Once the fault clears, redeliver **the exact same `E8` with unchanged payload** and assert one receipt/effect. Never mutate `quantity = 11` to 2 under the same `eventId` to "make retry pass": that is a payload conflict, not valid redelivery.
 
-### 15.1. Lỗi ở receipt và lỗi ở effect khác nhau
+### 15.1. Receipt Failures vs. Effect Failures Differ
 
-| Điểm thất bại | Receipt đã bắt đầu ghi? | Cần rollback gì? |
+| Failure point | Receipt write started? | What must roll back? |
 | --- | --- | --- |
-| Reject invalid payload trước SQL | Chưa | Không effect, không receipt |
-| Claim receipt gặp DB lỗi | Có thử ghi | Không effect, không partial receipt |
-| Claim thành công, ghi billing entry lỗi | Đã insert trong transaction | **Rollback cả receipt và effect** |
-| Business effect commit, ack bị mất | Receipt/effect đã commit | Redelivery đọc receipt, **không ghi lần hai** |
+| Invalid payload rejected before SQL | No | No effect, no receipt |
+| Receipt claim hits DB error | Attempted | No effect, no partial receipt |
+| Claim succeeds, billing entry fails | Inserted in transaction | **Roll back both receipt and effect** |
+| Business effect commits, ack lost | Receipt/effect committed | Redelivery reads receipt; **no second write** |
 
-Một test chỉ assert exception có thể bỏ sót bug receipt đã commit sớm. Cần query database sau khi transaction kết thúc, từ một transaction/connection hợp lệ.
+A test asserting only the exception can miss an early-committed receipt bug. Query the database after the transaction ends, from a valid transaction/connection.
 
-## 16. Concurrent duplicate: hai consumers cùng claim một event
+## 16. Concurrent Duplicates: Two Consumers Racing to Claim One Event
 
-Hai lời gọi tuần tự không đủ chứng minh chống duplicate khi có nhiều worker instances:
+Two sequential calls are not enough to prove duplicate safety when multiple worker instances run:
 
 ```text
 Thread A: receives E9, attempts receipt claim
@@ -978,9 +978,9 @@ Expected with DB unique + atomic transaction:
   exactly one billing entry for E9
 ```
 
-### 16.1. Mẫu test concurrency
+### 16.1. Concurrency Test Pattern
 
-Đoạn sau là **một test method bổ sung trong `BillingDuplicateEventDbTest`**. Thêm imports từ `java.util.concurrent` và `java.util.concurrent.Callable` theo IDE:
+The snippet below is an **additional test method inside `BillingDuplicateEventDbTest`**. Add `java.util.concurrent` and `java.util.concurrent.Callable` imports via your IDE:
 
 ```java
 @Test
@@ -1017,26 +1017,26 @@ void concurrentRedeliveryCreatesOneCommittedEffect() throws Exception {
 }
 ```
 
-Đây là một **integration test có chủ đích**, không chỉ unit test với `HashSet`. Để chạy ổn định:
+This is a **deliberate integration test**, not a unit test with a `HashSet`. For stability:
 
-- Có ít nhất hai database connections khả dụng khi hai threads xử lý đồng thời.
-- Không gắn transaction bao ngoài test method.
-- Hai tasks gọi bean consumer qua Spring proxy để mỗi thread có transaction riêng.
-- Unique constraint/transaction isolation được cung cấp bởi DB thật.
-- Sử dụng timeout hữu hạn để phát hiện deadlock hoặc contention không hoàn tất.
-- Bảo đảm test database/connection pool và các scenario khác không gây nhiễu.
+- Ensure at least two database connections are available when two threads execute concurrently.
+- Do not wrap the test method in an outer transaction.
+- Both tasks invoke the consumer bean via the Spring proxy so each thread runs in its own transaction.
+- Unique constraints/transaction isolation are backed by a real DB.
+- Use finite timeouts to detect deadlocks or stalled contention.
+- Ensure the test database/connection pool and other scenarios do not interfere.
 
-Hai tasks được cho phép bắt đầu gần nhau, nhưng `CountDownLatch` không bảo đảm chúng đã dừng **đúng cùng SQL statement**. Với kiểm tra race sâu hơn, có thể inject synchronization hooks tại điểm claim receipt, đo SQL contention hoặc dùng DB test infrastructure chuyên dụng. Kết quả PASS của test này là bằng chứng tốt cho luồng đó, không phải chứng minh toán học về mọi scheduling.
+Both tasks launch nearly simultaneously, though `CountDownLatch` does not guarantee both pause **on the exact same SQL statement**. For deeper race testing, inject synchronization hooks at the receipt-claim boundary, measure SQL contention, or use dedicated DB test tooling. Passing this test provides solid evidence for that execution path, not a mathematical proof across every possible schedule.
 
-### 16.2. Nếu một worker thất bại vì serialization/deadlock?
+### 16.2. What If One Worker Fails with Serialization/Deadlock?
 
-Ở một số isolation levels và DBs, transaction cạnh tranh có thể nhận serialization failure/deadlock và cần retry có giới hạn. Khi đó test phải phản ánh **chính sách retryable exception** thực tế; không tự nuốt mọi exception trong `Callable` để luôn báo PASS. Trạng thái cuối vẫn phải bảo vệ đúng một committed effect và không có receipt giả.
+Under certain isolation levels and DB engines, competing transactions can hit serialization failures/deadlocks and require bounded retries. When applicable, tests must reflect the **actual retryable-exception policy** rather than swallowing every exception inside `Callable` just to report PASS. Final state must still preserve exactly one committed effect and no spurious receipts.
 
-## 17. Producer trong `@ApplicationModuleTest`: kiểm event nào được publish?
+## 17. Producer in `@ApplicationModuleTest`: Verifying Which Events Are Published
 
-Consumer tests D-02/D-09 tập trung vào **giao lại cùng event**. Producer test ở `orders` lại phải kiểm **mỗi hành động nghiệp vụ hợp lệ tạo event với identity/payload theo hợp đồng**. `@ApplicationModuleTest` và `PublishedEvents` giúp quan sát event qua Spring trong phạm vi module.
+Consumer tests D-02/D-09 focus on **redelivery of the same event**. Producer tests in `orders` must verify that **each valid business action emits an event with contract-compliant identity and payload**. `@ApplicationModuleTest` and `PublishedEvents` observe Spring-published events within module scope.
 
-### 17.1. Một emitter minh họa trong module `orders`
+### 17.1. An Illustrative Emitter in `orders`
 
 `src/main/java/com/example/shop/orders/OrderEventEmitter.java`:
 
@@ -1061,9 +1061,9 @@ public class OrderEventEmitter {
 }
 ```
 
-Emitter là **adapter đơn giản minh họa cơ chế Spring publish**. Nó không tự chống gọi hai lần, không đảm bảo DB outbox/transaction, không kiểm một command đã xử lý đúng. Khi cần kiểm producer nghiệp vụ, hãy gọi **service/command handler thật** thay vì chỉ emitter pass-through.
+This emitter is a **simple adapter illustrating Spring event publication**. It does not prevent calling `emit` twice, guarantee DB outbox/transactions, or verify command handling. When testing a real business producer, invoke the **real service/command handler** rather than a pass-through emitter alone.
 
-### 17.2. Quan sát sự kiện bằng `PublishedEvents`
+### 17.2. Observing Events with `PublishedEvents`
 
 `src/test/java/com/example/shop/orders/OrderEventProducerModuleTest.java`:
 
@@ -1110,56 +1110,56 @@ class OrderEventProducerModuleTest {
 }
 ```
 
-Test này xác nhận emitter đã phát một event **phù hợp** với input. `anySatisfy` không chứng minh **chính xác một** event; nếu requirement là đúng một lần publish mỗi business action, hãy thêm phép đếm bằng API `PublishedEvents` tương thích phiên bản Spring Modulith. Quan trọng hơn, phải thay emitter call bằng **hành vi production tạo event** để phát hiện lỗi producer phát lặp.
+This test confirms the emitter published an event **matching** the input. `anySatisfy` does not prove **exactly one** event; if the contract demands exactly one publication per business action, add a count check using the `PublishedEvents` API matching your Spring Modulith version. More importantly, replace the direct emitter call with **real production event-producing behavior** to catch duplicate-emitting producer bugs.
 
-### 17.3. Phân biệt publish, delivery và committed effect
+### 17.3. Distinguish Publication, Delivery, and Committed Effect
 
-| Tầng | Evidence | Không được suy luận quá |
+| Layer | Evidence | Do not over-infer |
 | --- | --- | --- |
-| Service publish vào Spring | `PublishedEvents` thấy event | Chưa chứng minh broker đã giao |
-| Outbox/registry commit | Row publication bền vững | Chưa chứng minh consumer đã xử lý |
-| Broker redelivery | Cùng event ID được giao lại | Chưa chứng minh consumer idempotent |
-| Consumer commit | Receipt + business effect đúng một | Không chứng minh broker chỉ giao một lần |
+| Service publishes to Spring | `PublishedEvents` sees the event | Does not prove the broker delivered it |
+| Outbox/registry commit | Durable publication row | Does not prove consumers processed it |
+| Broker redelivery | Same event ID delivered again | Does not prove the consumer is idempotent |
+| Consumer commit | Exactly one receipt + business effect | Does not prove the broker delivered only once |
 
-Spring Modulith có `@ApplicationModuleListener` và event publication support cho xử lý module event. Hành vi after-commit, async và retry tùy cấu hình/phiên bản. Test listener phải chạy đúng transaction lifecycle, chờ side effect bằng điều kiện quan sát được thay vì đoán bằng `Thread.sleep(100)`.
+Spring Modulith provides `@ApplicationModuleListener` and event publication support for module event handling. After-commit, async, and retry behavior depend on configuration/version. Listener tests must run under real transaction lifecycles and wait on observable side effects rather than guessing with `Thread.sleep(100)`.
 
-### 17.4. Rollback nguồn và duplicate delivery không giống nhau
+### 17.4. Source Rollback and Duplicate Delivery Are Not the Same
 
-Nếu transaction nguồn rollback, event chưa commit có thể không được listener after-commit xử lý. Nếu source transaction đã **commit** mà ack bị mất, listener/relay có thể nhận lại cùng event. Hai test có dữ liệu khác:
+If the source transaction rolls back, uncommitted events are not processed by after-commit listeners. If the source transaction **committed** and the ack was lost, listeners/relays can receive the same event again. The two tests require different data:
 
-- **Rollback test:** không có committed outbox/side effect sau lỗi.
-- **Redelivery test:** có logical event `E1` đã commit, giao lại `E1`; effect chỉ xuất hiện một lần.
+- **Rollback test:** zero committed outbox/side effects after failure.
+- **Redelivery test:** committed logical event `E1`, redeliver `E1`; effect appears once.
 
-`PublishedEvents` ở module test có thể ghi nhận event đã publish trong quá trình xử lý, không chứng minh nó đã được commit hoặc delivered. Vì vậy không dùng `PublishedEvents` làm assertion duy nhất cho R-08 hoặc D-09.
+`PublishedEvents` in a module test records events published during processing, without proving they committed or reached consumers. Never use `PublishedEvents` as the sole assertion for R-08 or D-09.
 
-## 18. Test fixture cho event invalid, ordering và schema evolution
+## 18. Test Fixtures for Invalid Events, Ordering, and Schema Evolution
 
-Để một bộ duplicate-event tests có ý nghĩa, cần phân biệt lỗi dữ liệu đầu vào với lỗi giao lặp:
+For a duplicate-event test suite to stay clear, separate bad-input errors from redelivery errors:
 
-| Case | Fixture | Assertion phù hợp |
+| Case | Fixture | Appropriate assertion |
 | --- | --- | --- |
-| Event malformed JSON | Payload chuỗi sai format cho adapter | Deserialization/validation từ chối; không business effect |
-| Thiếu `eventId` | Payload null/missing ID | Adapter/constructor từ chối; không receipt |
-| Quantity ≤ 0 | Event vi phạm domain contract | Validation fail; không receipt |
-| Trùng `eventId` với payload mới | Hai events riêng đều parse hợp lệ | Consumer phát hiện ID conflict |
-| Hai event IDs khác cùng order | `E1 != E2` | Không coi là redelivery; kiểm business invariant |
-| Out-of-order versions | Version 4 rồi 3 cho cùng aggregate | Chính sách version/sequence, không dựa vào UUID |
-| Event cùng semantic payload nhưng envelope mới | Event ID/payload cũ; metadata transport khác | Dedup theo event identity, không theo envelope ID |
-| Event schema version mới | Fields optional/version được canonicalize | Tương thích theo contract; không false conflict |
+| Malformed JSON event | Malformed string payload for adapter | Deserialization/validation rejects; zero business effects |
+| Missing `eventId` | Null/missing ID payload | Adapter/constructor rejects; zero receipts |
+| Quantity ≤ 0 | Event violating domain contract | Validation fails; zero receipts |
+| Duplicate `eventId` with new payload | Two separately valid parsed events | Consumer catches ID conflict |
+| Two distinct event IDs for same order | `E1 != E2` | Not treated as redelivery; check business invariants |
+| Out-of-order versions | Version 4 then 3 for same aggregate | Version/sequence policy, never UUID ordering |
+| Same semantic payload, new envelope | Old event ID/payload; different transport metadata | Dedup by event identity, not envelope ID |
+| Newer event schema version | Canonicalized optional/version fields | Compatible per contract; no false conflicts |
 
-Event ID không mã hóa thứ tự theo mặc định; nếu cần xử lý ordering, nên dùng aggregate version/sequence rõ. Một trường hợp “E2 có UUID lớn hơn E1” không đủ chứng minh E2 xảy ra sau E1.
+Event IDs do not encode ordering by default; when ordering matters, use explicit aggregate versions/sequences. An assumption like "E2 has a larger UUID than E1" never proves E2 occurred after E1.
 
-### 18.1. Không dùng mutable shared event fixture
+### 18.1. Never Use Shared Mutable Event Fixtures
 
-`OrderPlaced` trong bài là record với components bất biến nên phù hợp để copy giá trị. Nếu event có `List<MutableLineItem>` hay `Map<String,Object>`, hai deliveries có thể chia sẻ tham chiếu mutable và test A sửa dữ liệu của test B. Khi đó cần immutable snapshot/deep copy của semantic payload; test redelivery phải giữ **giá trị giống**, không nhất thiết giữ cùng Java object.
+`OrderPlaced` in this lesson is a record with immutable components, making value copying safe. If an event contains a `List<MutableLineItem>` or `Map<String, Object>`, two deliveries could share mutable references and Test A could mutate Test B's data. Use immutable snapshots/deep copies of semantic payloads; redelivery tests must preserve **identical values**, not necessarily the same Java object reference.
 
-### 18.2. Không tạo fixture dữ liệu production thật
+### 18.2. Never Use Real Production Data in Fixtures
 
-Không lấy nguyên payload sự kiện khách hàng, token hoặc payment information thật từ production dump rồi commit vào repository. Dùng ID giả và dữ liệu được tổng hợp hoặc đã khử nhận dạng; chỉ đưa những fields cần thiết để phân biệt duplicate, conflict, retry và business uniqueness.
+Never copy real customer event payloads, tokens, or payment details from production dumps into repository commits. Use synthetic IDs and synthesized or anonymized data containing only the fields needed to distinguish duplicates, conflicts, retries, and business uniqueness.
 
-## 19. Cổng kiến trúc Spring Modulith là hàng rào độc lập
+## 19. Spring Modulith Architectural Gate Is an Independent Safeguard
 
-Đối với module `SPRING_MODULITH_VERIFICATION_TESTING`, việc kiểm duplicate event thuộc **behavioral/integration verification**. Nó không thay thế structural verification của Spring Modulith.
+Within `SPRING_MODULITH_VERIFICATION_TESTING`, duplicate-event testing belongs to **behavioral/integration verification**. It does not replace Spring Modulith structural verification.
 
 `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
@@ -1178,27 +1178,27 @@ class ModuleArchitectureTest {
 }
 ```
 
-Đối với cấu trúc minh họa:
+In our illustrative structure:
 
-- `billing` tham chiếu `orders.OrderPlaced` như **hợp đồng public event** nếu dependency policy cho phép.
-- `billing` **không** truy cập `orders.internal.OrderJpaRepository` để đọc state hoặc “dọn duplicate”.
-- `orders` chỉ gọi API `inventory.StockQuery`, không truy cập `inventory.internal.StockJpaRepository`.
-- `billing_processed_events` và `billing_entries` thuộc sở hữu `billing`; `orders` không ghi trực tiếp dữ liệu nội bộ của `billing`.
+- `billing` references `orders.OrderPlaced` as a **published public event contract** when dependency policy permits.
+- `billing` **never** accesses `orders.internal.OrderJpaRepository` to read state or "clean up duplicates".
+- `orders` calls only `inventory.StockQuery`, never touching `inventory.internal.StockJpaRepository`.
+- `billing_processed_events` and `billing_entries` belong to `billing`; `orders` never writes directly into `billing`'s internal data.
 
-`ApplicationModules.verify()` không cần seed một event hay row database nào. Nó kiểm các dependency/module API theo model `ApplicationModules`; không thể chứng minh consumer dedup đúng khi broker giao E1 hai lần.
+`ApplicationModules.verify()` needs zero seeded events or database rows. It inspects module dependencies/APIs under the `ApplicationModules` model; it cannot prove a consumer dedups properly when a broker delivers `E1` twice.
 
-### 19.1. Một negative architectural probe
+### 19.1. A Negative Architectural Probe
 
-Trên nhánh thử nghiệm riêng, cho production code `billing` import một kiểu `public` trong `orders.internal`. Trong cấu hình module mặc định phù hợp, Java vẫn có thể compile, nhưng `ApplicationModules.verify()` phải báo vi phạm và CI quality gate FAIL.
+On a separate test branch, make `billing` production code import a `public` type in `orders.internal`. Under default module settings, Java may still compile while `ApplicationModules.verify()` must report a violation and fail the CI quality gate.
 
-Khôi phục code bằng public `OrderPlaced` event contract trước khi merge. Đây là **architectural negative probe**, khác với duplicate-event negative test: test D-02 phải **PASS** khi consumer chống trùng đúng; còn phép thử import trái module phải khiến **structural test FAIL**.
+Restore the code to use the public `OrderPlaced` event contract before merging. This is an **architectural negative probe**, distinct from duplicate-event negative tests: test D-02 must **PASS** when the consumer dedups properly, whereas an illegal cross-module import must make the **structural test FAIL**.
 
-## 20. Đưa duplicate-event tests vào CI quality gate
+## 20. Integrating Duplicate-Event Tests into the CI Quality Gate
 
-Một CI gate đáng tin cần hai nhóm bằng chứng:
+A trustworthy CI gate requires two categories of evidence:
 
-1. **Structural:** ranh giới module không bị vi phạm.
-2. **Behavioral/integration:** producer phát event theo contract và consumer xử lý duplicate/redelivery đúng với database, transaction và concurrency cần thiết.
+1. **Structural:** module boundaries remain intact.
+2. **Behavioral/integration:** producers emit contract-compliant events and consumers handle duplicates/redeliveries properly with the required database, transactions, and concurrency.
 
 ```mermaid
 flowchart TD
@@ -1216,199 +1216,199 @@ flowchart TD
     FAULT -->|"FAIL"| RED
 ```
 
-### 20.1. Maven/Gradle: chạy đúng nhóm test
+### 20.1. Maven/Gradle: Running the Right Test Groups
 
-Với Maven Wrapper và Surefire/JUnit Platform được cấu hình:
+With Maven Wrapper and configured Surefire/JUnit Platform:
 
 ```bash
-# Chạy structural test riêng để xác nhận discovery.
+# Run structural test separately to confirm discovery.
 ./mvnw -B -Dtest=ModuleArchitectureTest test
 
-# Chạy vòng đời kiểm chứng theo cấu hình của dự án.
+# Run project's configured verification lifecycle.
 ./mvnw -B verify
 ```
 
-Với Gradle Wrapper và `useJUnitPlatform()` trên task `test`:
+With Gradle Wrapper and `useJUnitPlatform()` on the `test` task:
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 ./gradlew check
 ```
 
-Đây là hai lựa chọn theo build tool đang dùng, không cần chạy cả hai. Maven `verify` chỉ bao gồm các `*IT` nếu Failsafe/lifecycle được cấu hình; Gradle `check` cần nối custom `integrationTest` hoặc các task kiểm DB/broker vào dependency graph thì mới chạy. Trong multi-project build, chọn đúng project chứa test.
+These are two alternatives by build tool; you do not need to run both. Maven `verify` includes `*IT` tests only when Failsafe/lifecycle is configured; Gradle `check` runs custom `integrationTest` or DB/broker tasks only when wired into its task graph. In multi-project builds, target the right subproject containing the tests.
 
-### 20.2. Báo cáo và bằng chứng cần kiểm
+### 20.2. Reports and Evidence to Inspect
 
-| Test class/nhóm | Evidence |
+| Test class/group | Evidence |
 | --- | --- |
-| `ModuleArchitectureTest` | `verify()` chạy, phát hiện đúng modules, không skipped |
-| `DuplicateEventFixtureTest` | Cùng event ID/payload cho redelivery, khác ID cho event mới |
-| `BillingDuplicateEventUnitTest` | Hai/năm deliveries → một effect trong fake mới |
-| `OrderEventProducerModuleTest` | Event được publish với ID/payload tương ứng |
-| `BillingDuplicateEventDbTest` | Receipt + effect commit một lần qua hai transactions |
-| Conflict/rollback test | Payload đổi bị phát hiện; receipt rollback khi effect thất bại |
-| Concurrency test | Hai workers tranh chấp cùng event, kết quả committed đúng một |
-| Broker/listener integration nếu có | Thực sự có redelivery/ack và side effect như hợp đồng |
+| `ModuleArchitectureTest` | `verify()` ran, detected right modules, not skipped |
+| `DuplicateEventFixtureTest` | Same event ID/payload for redelivery; distinct ID for new event |
+| `BillingDuplicateEventUnitTest` | Two/five deliveries → one effect in fresh fake |
+| `OrderEventProducerModuleTest` | Event published with matching ID/payload |
+| `BillingDuplicateEventDbTest` | Receipt + effect commit once across two transactions |
+| Conflict/rollback tests | Altered payload caught; receipt rolls back when effect fails |
+| Concurrency test | Two workers racing on same event commit exactly one effect |
+| Broker/listener integration (if applicable) | Real redelivery/ack and side effects match contract |
 
-Với Maven, xem `target/surefire-reports` và `target/failsafe-reports` nếu Failsafe có cấu hình. Với Gradle, xem `build/test-results/<task>`, `build/reports/tests/<task>` theo task/subproject.
+On Maven, inspect `target/surefire-reports` and `target/failsafe-reports` if Failsafe is configured. On Gradle, inspect `build/test-results/<task>` and `build/reports/tests/<task>` per task/subproject.
 
-Một build xanh nhưng thiếu `BillingDuplicateEventDbTest` trong report **không** chứng minh DB dedup đã được kiểm. Tránh `-DskipTests`, Gradle `-x test`, `ignoreFailures`, `continue-on-error: true` hoặc shell nuốt exit code. Các job quan trọng phải là **required checks** trong chính sách merge.
+A green build missing `BillingDuplicateEventDbTest` from its reports **does not** prove DB dedup was tested. Avoid `-DskipTests`, Gradle `-x test`, `ignoreFailures`, `continue-on-error: true`, or shell commands swallowing exit codes. Critical jobs must be **required checks** in merge policies.
 
-### 20.3. Không biến test flakiness thành “cho phép FAIL”
+### 20.3. Never Turn Flakiness into "Allow Failure"
 
-Nếu concurrency/broker test chập chờn:
+If concurrency/broker tests are flaky:
 
-- Xác định collision fixture IDs, receipt tồn dư, thiếu cleanup, connection pool thiếu, listener chậm hoặc transaction isolation.
-- Thêm đồng bộ hóa test hợp lệ và timeout hữu hạn, không thêm sleep cố định rồi cho rằng đã sửa.
-- Ghi ID của event và consumer scope, attempt number, expected/actual committed effects.
-- Nếu hạ tầng cần chạy tuần tự vì tài nguyên độc quyền, ghi rõ giới hạn và tách job tương ứng.
-- Không dùng kết quả ngẫu nhiên “PASS một lần” làm bằng chứng thay cho assertions đúng và isolation.
+- Check for colliding fixture IDs, leftover receipts, missing cleanup, exhausted connection pools, slow listeners, or transaction isolation issues.
+- Add proper test synchronization and finite timeouts instead of adding fixed sleeps and calling it fixed.
+- Log test event IDs, consumer scopes, attempt numbers, and expected vs. actual committed effects.
+- If infrastructure requires sequential runs for an exclusive resource, document the constraint and isolate that job.
+- Never treat an occasional "passed once" run as proof in place of solid assertions and isolation.
 
-### 20.4. Khi cần kiểm tự động theo thời gian
+### 20.4. Scheduling Heavy Suites Over Time
 
-Với một pipeline chạy thường xuyên, các trường hợp duplicate/redelivery/concurrency có giá trị để đưa vào nightly/integration suite **nếu hạ tầng đắt**. Tuy vậy, những test tối thiểu bắt lỗi idempotency quan trọng nên thuộc gate bắt buộc trước merge; không đẩy toàn bộ khả năng phát hiện duplicate sang một job không ảnh hưởng quyết định merge.
+In active pipelines, expensive duplicate/redelivery/concurrency suites can be valuable in nightly/integration runs **when infrastructure is costly**. Even then, minimal tests catching critical idempotency regressions must remain in the required pre-merge gate; never offload all duplicate detection onto a non-blocking job.
 
-## 21. Những sai lầm thường gặp với duplicate-event fixtures
+## 21. Common Mistakes with Duplicate-Event Fixtures
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why it is dangerous | Fix |
 | --- | --- | --- |
-| Hai lần giao dùng hai `UUID.randomUUID()` cho eventId | Không vào nhánh duplicate | Tạo event một lần, redeliver cùng eventId |
-| Giữ eventId nhưng mỗi lần tạo correlation/time khác | Consumer đúng báo payload conflict | Copy toàn bộ semantic payload cũ |
-| So `firstDelivery == secondDelivery` | Hai objects sau deserialize khác tham chiếu | So event ID và semantic payload |
-| Dùng orderId để dedup mọi loại event | Bỏ nhầm event hợp lệ khác cùng đơn | Dedup theo event ID + consumer scope; business rule riêng |
-| Dùng correlationId làm khóa duy nhất của event | Nhiều events cùng workflow bị bỏ nhầm | Correlation cho tracing, không mặc định cho dedup |
-| Test chỉ assert “không throw” | Double charge vẫn PASS | Assert đúng một committed effect |
-| Test chỉ assert “không quá một entry” | Consumer không xử lý lần đầu vẫn PASS | Assert **chính xác một** effect sau deliveries |
-| Receipt được ghi trước effect trong transaction khác | Crash có thể để receipt giả | Receipt + effect atomic |
-| Fake `HashSet` được xem là giải pháp production | Mất state khi restart/race multi-instance | DB unique/inbox + transaction |
-| Receipt conflict bị nuốt im lặng | Che thay đổi payload trái contract | Detect/report/quarantine theo policy |
-| Test duplicate dùng receipt có sẵn từ scenario trước | Test PASS giả do dữ liệu tồn dư | Mỗi test có receipt namespace/ID riêng |
-| `Thread.sleep(100)` sau publish | Chưa chắc listener đã commit | Chờ điều kiện quan sát được theo ID |
-| Chỉ dùng `PublishedEvents` để kết luận exactly-once billing | Publication khác consumer commit | Có DB/consumer integration test |
-| Dùng H2 suy ra PostgreSQL locking luôn tương đương | Concurrency/SQL semantics có thể khác | Test trên DB engine phù hợp |
-| `@Transactional` trên test ôm toàn hai deliveries | Cả hai chưa commit như production | Mỗi consumer call có transaction service riêng |
-| Xóa toàn bảng receipts trong cleanup | Có thể phá tests song song | Xóa theo `consumer_name` và `eventId` |
-| Đặt business `UNIQUE(order_id)` không xét refund/partial charge | Chặn giao dịch hợp lệ | Dùng business key đúng domain |
-| CI build xanh nhưng test DB bị skip | Không có bằng chứng dedup thật | Sửa discovery/task và required check |
+| Two deliveries call `UUID.randomUUID()` for `eventId` | Never enters duplicate branch | Build event once; redeliver same `eventId` |
+| Keeps `eventId` yet mints fresh correlation/timestamp | Conforming consumer flags payload conflict | Copy entire original semantic payload |
+| Compares `firstDelivery == secondDelivery` | Deserialized objects have distinct references | Compare event ID and semantic payload |
+| Dedups all event types by `orderId` | Drops legitimate sibling events on the same order | Dedup by event ID + consumer scope; enforce business rules separately |
+| Uses `correlationId` as unique event key | Drops distinct events in the same workflow | Use correlation for tracing, not dedup by default |
+| Test asserts only "does not throw" | Double billing still PASSES | Assert exactly one committed effect |
+| Test asserts only "at most one entry" | Consumer doing nothing on first delivery still PASSES | Assert **exactly one** effect after deliveries |
+| Receipt written before effect in separate transaction | Crash leaves a phantom receipt | Make receipt + effect atomic |
+| Fake `HashSet` treated as production solution | Loses state on restart/multi-instance races | Durable DB unique/inbox + transaction |
+| Receipt conflicts silently swallowed | Masks contract-violating payload mutations | Detect/report/quarantine per policy |
+| Duplicate test reuses pre-existing receipt from earlier scenario | False PASS from leftover rows | Dedicated receipt namespace/ID per test |
+| `Thread.sleep(100)` after publish | Listener may not have committed yet | Wait on observable condition by ID |
+| Using `PublishedEvents` alone to claim exactly-once billing | Publication differs from consumer commit | Write DB/consumer integration tests |
+| Using H2 to infer PostgreSQL locking parity | Concurrency/SQL semantics differ | Test on a matching DB engine |
+| `@Transactional` on test wraps both deliveries | Neither commits as in production | Give each consumer call its own service transaction |
+| Cleanup truncates entire receipts table | Breaks parallel tests | Delete by `consumer_name` and `eventId` |
+| Blanket `UNIQUE(order_id)` ignoring refunds/partial charges | Blocks legitimate transactions | Use domain-accurate business keys |
+| CI green while DB tests were skipped | Zero proof of real dedup | Fix discovery/tasks and required checks |
 
-## 22. Hướng dẫn chẩn đoán khi duplicate test FAIL
+## 22. Diagnostic Guide When Duplicate Tests FAIL
 
-Ví dụ một build báo `expected 1 but was 2` ở bảng `billing_entries`. Đừng lập tức sửa test bằng cách xóa một row sau khi nhận sự kiện.
+Suppose a build reports `expected 1 but was 2` in `billing_entries`. Do not "fix" the test by deleting a row after receiving the event.
 
-### 22.1. Quy trình sáu bước
+### 22.1. Six-Step Triage Process
 
-1. **Xác định event identity:** hai deliveries có đúng cùng `eventId` không? Có phải đang tạo hai logical events?
-2. **So semantic payload:** `orderId`, `correlationId`, `sku`, `quantity`, `occurredAt` có giống nhau không?
-3. **Kiểm trạng thái ban đầu:** receipt/effect của `eventId` có sẵn từ test khác không? Test có query đúng consumer scope không?
-4. **Kiểm transaction:** receipt và effect có nằm trong cùng transaction không? Lời gọi có qua Spring-managed proxy không?
-5. **Kiểm concurrency và DB:** unique index có thật trên schema CI? Isolation, migration và connection pool có phù hợp không?
-6. **Kiểm test runner:** test integration/broker có chạy, lỗi có được truyền lên CI, có timeout/async side effect không?
+1. **Verify event identity:** do both deliveries share the exact same `eventId`, or were two logical events created?
+2. **Compare semantic payloads:** do `orderId`, `correlationId`, `sku`, `quantity`, and `occurredAt` match?
+3. **Check initial state:** did receipts/effects for `eventId` already exist from another test? Is the test querying the right consumer scope?
+4. **Check transactions:** do receipt and effect share the same transaction? Do calls go through a Spring-managed proxy?
+5. **Check concurrency and DB:** does the unique index exist on CI's schema? Are isolation, migrations, and pool size adequate?
+6. **Check test runner:** did integration/broker tests actually execute, propagate errors to CI, and respect timeouts/async side effects?
 
-### 22.2. Bảng chẩn đoán nhanh
+### 22.2. Quick Diagnosis Table
 
-| Triệu chứng | Khả năng cao | Kiểm gì? |
+| Symptom | Likely culprit | What to check? |
 | --- | --- | --- |
-| Nhận cùng `E1` nhưng ghi hai effects | Dedup lookup-then-insert bị race; không unique; sai scope | Unique constraint và transaction |
-| Consumer bỏ qua event mới `E2` | Dedup theo orderId/correlation | Khóa dedup thực sự dùng field nào |
-| Duplicate bị báo conflict | Fixture thay timestamp/correlation hoặc payload | Copy dữ liệu đã commit, không tạo lại |
-| Test D-02 PASS nhưng restart lại ghi kép | Receipt chỉ ở RAM | Durability sau process restart |
-| Có receipt, không có billing entry | Commit receipt trước effect | Atomicity, rollback test D-08 |
-| D-09 FAIL chỉ trên CI | Race, pool, DB isolation hoặc row cũ | Logs SQL, transactions, ID isolation |
-| Hai consumers khác nhau dùng chung receipt | Sai consumer namespace | Composite key `(consumer_name,event_id)` |
-| Test producer thấy event nhưng consumer không chạy | Chưa commit, listener async, dependency context | Tách publish/after-commit/effect tests |
-| Duplicate test lỗi unique `order_id` | Đang thử business duplicate, không phải event redelivery | Kiểm E1/E2 và policy từng layer |
-| JUnit không có DB test trong report | Cấu hình Failsafe/Gradle task sai | Test discovery và required job |
+| Same `E1` produces two effects | Lookup-then-insert race; missing unique key; wrong scope | Unique constraints and transactions |
+| Consumer drops new event `E2` | Deduped by `orderId`/correlation | Which field the dedup key actually uses |
+| Duplicate flagged as conflict | Fixture altered timestamp/correlation or payload | Copy committed data instead of regenerating |
+| D-02 PASSES yet restarts double-bill | Receipts live only in RAM | Durability across process restarts |
+| Receipt exists, billing entry missing | Receipt committed ahead of effect | Atomicity; rollback test D-08 |
+| D-09 FAILS only on CI | Race, pool exhaustion, DB isolation, or stale rows | SQL logs, transactions, ID isolation |
+| Two different consumers share receipts | Wrong consumer namespace | Composite key `(consumer_name, event_id)` |
+| Producer test sees event yet consumer never runs | Uncommitted TX, async listener, context wiring | Separate publish/after-commit/effect tests |
+| Duplicate test hits unique `order_id` error | Actually testing business duplicate, not redelivery | Check `E1`/`E2` and per-layer policy |
+| JUnit reports lack DB tests | Misconfigured Failsafe/Gradle task | Test discovery and required jobs |
 
-### 22.3. Những tín hiệu nên đưa vào test report
+### 22.3. Signals to Include in Test Reports
 
-Trong failure message/log có kiểm soát, nên có:
+In controlled failure messages/logs, include:
 
-- Tên scenario (`D-02`, `D-05`, `D-09`), commit và test runner.
-- `eventId`, `orderId` và logical consumer scope bằng **test IDs giả**.
-- Thứ tự delivery attempts và trạng thái đã commit sau mỗi bước.
-- Số receipt/effect expected vs actual, tên DB constraint nếu vi phạm.
-- Nếu conflict: trường semantic nào khác, không cần log payload nhạy cảm đầy đủ.
+- Scenario name (`D-02`, `D-05`, `D-09`), commit, and test runner.
+- Synthetic **test IDs** for `eventId`, `orderId`, and logical consumer scope.
+- Order of delivery attempts and committed state after each step.
+- Expected vs. actual receipt/effect counts, plus violated DB constraint name if any.
+- On conflict: which semantic field differed, without dumping sensitive full payloads.
 
-Không log thông tin khách hàng thật, token, dữ liệu thanh toán hoặc secrets vào CI artifacts.
+Never log real customer info, tokens, payment details, or secrets into CI artifacts.
 
-## 23. Bài thực hành: chứng minh một event không tạo hai business effects
+## 23. Hands-On Exercise: Proving One Event Never Creates Two Business Effects
 
-**Bối cảnh:** Spring Boot application `ShopApplication` có `orders` công bố `OrderPlaced`; `billing` sở hữu receipts và ledger. Thực hành theo Maven hoặc Gradle mà project đang dùng.
+**Context:** Spring Boot app `ShopApplication` where `orders` publishes `OrderPlaced` and `billing` owns receipts and ledger entries. Practice with Maven or Gradle per your project.
 
-### Phần A — Thiết kế fixture matrix
+### Part A — Design the Fixture Matrix
 
-1. Xác định rõ semantics của `eventId`, `orderId`, `correlationId`, `occurredAt`.
-2. Tạo `firstDelivery()` và `redelivery()` cùng ID/payload nhưng khác Java instance.
-3. Tạo `conflictingPayload()` cùng eventId nhưng quantity khác.
-4. Tạo `differentEventSameOrder()` với eventId khác nhưng orderId giống.
-5. Viết Given–When–Then và expected effect count cho D-01, D-02, D-05, D-06, D-11.
+1. Document exact semantics for `eventId`, `orderId`, `correlationId`, and `occurredAt`.
+2. Build `firstDelivery()` and `redelivery()` with identical ID/payload yet distinct Java instances.
+3. Build `conflictingPayload()` with the same `eventId` and different quantity.
+4. Build `differentEventSameOrder()` with a different `eventId` and the same `orderId`.
+5. Write `Given–When–Then` and expected effect counts for D-01, D-02, D-05, D-06, and D-11.
 
-### Phần B — Unit duplicate tests
+### Part B — Unit Duplicate Tests
 
-1. Viết `BillingEventHandler` với port `BillingEffects.applyOnce(...)`.
-2. Dùng `RecordingEffects` mới trong **mỗi** JUnit method.
-3. Nhận cùng event hai lần, assert một effect.
-4. Nhận cùng event năm lần, assert vẫn một effect.
-5. Nhận cùng event ID nhưng quantity khác, assert conflict và không thêm effect.
-6. Đánh dấu rõ đây là unit fake, chưa chứng minh concurrency/DB durability.
+1. Implement `BillingEventHandler` with the `BillingEffects.applyOnce(...)` port.
+2. Instantiate a fresh `RecordingEffects` inside **each** JUnit method.
+3. Deliver the same event twice; assert one effect.
+4. Deliver the same event five times; assert still one effect.
+5. Deliver the same event ID with a different quantity; assert conflict and no additional effect.
+6. Document clearly that this is a unit fake and does not prove concurrency or DB durability.
 
-### Phần C — Database integration
+### Part C — Database Integration
 
-1. Tạo migration `billing_processed_events` có khóa `(consumer_name,event_id)` và `billing_entries` theo contract.
-2. Viết `BillingEventConsumer` có `@Transactional`, claim receipt qua unique insert, ghi effect cùng transaction.
-3. Giao cùng `E1` hai lần với Spring-managed bean, assert một receipt và một entry.
-4. Test payload conflict sau khi receipt đầu commit, assert receipt và entry giữ nguyên.
-5. Tạo fault **sau receipt claim**; assert rollback cả receipt/effect.
-6. Nếu cần, bổ sung unique business key và test `E1 != E2` cùng `orderId` theo nghiệp vụ.
+1. Create migrations for `billing_processed_events` keyed by `(consumer_name, event_id)` and `billing_entries` per contract.
+2. Implement `@Transactional` `BillingEventConsumer`, claiming receipts via unique insert and writing effects in the same transaction.
+3. Deliver the same `E1` twice to the Spring-managed bean; assert one receipt and one entry.
+4. Test payload conflict after the first receipt commits; assert receipt and entry remain unchanged.
+5. Inject a fault **after receipt claim**; assert both receipt and effect roll back.
+6. If applicable, add a unique business key and test `E1 != E2` with the same `orderId` per business policy.
 
-### Phần D — Concurrency và two-consumer scope
+### Part D — Concurrency and Two-Consumer Scope
 
-1. Giao cùng `E9` đồng thời từ hai worker threads với database test.
-2. Kiểm không có hai committed effects và không nuốt lỗi transaction không mong muốn.
-3. Chạy với database engine, isolation level và connection pool phù hợp.
-4. Tạo `billing` và `analytics` như hai logical consumer scopes; kiểm mỗi scope có receipt riêng.
-5. Không đặt consumer name theo hostname/instance ID, tránh mỗi instance xử lý trùng event.
+1. Deliver the same `E9` concurrently from two worker threads against the test DB.
+2. Verify zero duplicate committed effects and no swallowed unexpected transaction errors.
+3. Run with a matching DB engine, isolation level, and connection pool.
+4. Create `billing` and `analytics` as two logical consumer scopes; verify each scope keeps its own receipt.
+5. Never name consumers after hostnames/instance IDs, preventing multiple instances from double-processing.
 
-### Phần E — Spring Modulith và quality gate
+### Part E — Spring Modulith and Quality Gate
 
-1. Viết `@ApplicationModuleTest` của `orders`; gọi producer thật và dùng `PublishedEvents` kiểm event identity/payload.
-2. Viết test listener sau commit nếu ứng dụng dùng `@ApplicationModuleListener` hoặc broker; đợi side effect theo `eventId`.
-3. Chạy `ApplicationModules.of(ShopApplication.class).verify()` trong JUnit; bảo đảm `billing` không import `orders.internal`.
-4. Trên nhánh thử, tạo dependency trái module boundary để xác nhận architectural test và CI FAIL; khôi phục.
-5. Chạy full unit/module/event/DB/concurrency suite, đọc test reports và xác nhận các required checks PASS.
+1. Write an `@ApplicationModuleTest` for `orders`; invoke the real producer and verify event identity/payload with `PublishedEvents`.
+2. Write an after-commit listener test if using `@ApplicationModuleListener` or a broker; wait for side effects by `eventId`.
+3. Run `ApplicationModules.of(ShopApplication.class).verify()` in JUnit; verify `billing` does not import `orders.internal`.
+4. On a test branch, add an illegal cross-boundary dependency to confirm both the architectural test and CI FAIL; revert afterward.
+5. Run the full unit/module/event/DB/concurrency suite, inspect test reports, and confirm required checks PASS.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Mỗi duplicate scenario có định nghĩa logical event, consumer scope và expected effect count rõ ràng.
-- [ ] Redelivery dùng **cùng eventId và semantic payload**; không sinh correlation/time mới.
-- [ ] Event khác của cùng entity dùng eventId khác, không bị nhầm với delivery trùng.
-- [ ] Test kiểm **đúng một** effect sau hai/nhiều deliveries, không chỉ “không throw”.
-- [ ] Một receipt riêng theo `(consumer_name,event_id)` và unique constraint bền vững.
-- [ ] Receipt và business effect được ghi trong cùng transaction nếu nằm cùng DB.
-- [ ] Test conflict phát hiện same ID/different payload; retry không sửa âm thầm event đã commit.
-- [ ] Test failure path chứng minh receipt rollback nếu business effect thất bại.
-- [ ] Concurrency test dùng database thật, kiểm tranh chấp hai workers và timeout hữu hạn.
-- [ ] Business duplicate với `E1 != E2` được bảo vệ bằng rule riêng khi cần.
-- [ ] `@ApplicationModuleTest`/`PublishedEvents` không bị đánh đồng với committed consumer effect.
-- [ ] Test data, IDs, receipts và cleanup cô lập giữa các scenarios; không dùng production PII.
-- [ ] `ApplicationModules.verify()`, unit/module/integration tests đều được CI thực thi và lỗi được phản ánh vào required check.
+- [ ] Every duplicate scenario defines logical event, consumer scope, and expected effect count.
+- [ ] Redelivery uses **the exact same `eventId` and semantic payload** without minting new correlation/timestamps.
+- [ ] Distinct events for the same entity carry distinct `eventId`s and are not confused with redeliveries.
+- [ ] Tests assert **exactly one** effect after two/many deliveries, not merely "no exception".
+- [ ] Separate receipts keyed by `(consumer_name, event_id)` with durable unique constraints.
+- [ ] Receipts and business effects share one transaction within the same DB.
+- [ ] Conflict tests catch same-ID/different-payload mismatches; retries never silently alter committed events.
+- [ ] Failure-path tests prove receipts roll back if business effects fail.
+- [ ] Concurrency tests use a real DB, two competing workers, and finite timeouts.
+- [ ] Business duplicates with `E1 != E2` are guarded by dedicated rules when needed.
+- [ ] `@ApplicationModuleTest`/`PublishedEvents` is never equated with committed consumer effects.
+- [ ] Test data, IDs, receipts, and cleanup are isolated across scenarios without production PII.
+- [ ] `ApplicationModules.verify()` and unit/module/integration suites run in CI, surfacing failures to required checks.
 
-## 24. Câu hỏi tự đánh giá
+## 24. Self-Check Questions
 
-1. Hai `OrderPlaced` có cùng orderId nhưng eventId khác nhau có nhất thiết là duplicate delivery không?
-2. Khi broker gửi lại một logical event, các field nào phải giữ nguyên và field nào có thể là metadata mới của delivery?
-3. Vì sao `UUID.randomUUID()` hai lần khiến test “duplicate event” có thể kiểm sai scenario?
-4. `assertEquals(firstDelivery, secondDelivery)` đủ chứng minh consumer idempotency chưa? Vì sao?
-5. Tại sao assert “số effect không quá một” yếu hơn assert “đúng một effect”?
-6. Vì sao receipt unique theo `(consumer_name,event_id)` tốt hơn khóa chỉ `event_id` khi nhiều logical consumers xử lý cùng một event?
-7. Hai instances của cùng consumer có nên dùng hai `consumer_name` khác nhau để claim receipt không?
-8. Khi eventId trùng nhưng quantity bị đổi, vì sao không nên lặng lẽ xem là redelivery hợp lệ?
-9. Nếu receipt commit trước business effect rồi process crash, lần retry có nguy cơ gì?
-10. Vì sao một `HashMap`/`HashSet` fake không chứng minh chống duplicate sau restart hoặc trên hai instances?
-11. Khi kiểm concurrency, một `CountDownLatch` và hai DB transactions mang lại bằng chứng gì mà test tuần tự không có?
-12. Business uniqueness (một bút toán mỗi order) khác event-level dedup (một effect mỗi eventId) ở điểm nào?
-13. `PublishedEvents` chứng minh được điều gì về producer, và điều gì cần integration test để xác nhận?
-14. Tại sao `ApplicationModules.verify()` PASS không chứng minh consumer xử lý redelivery đúng?
-15. Nếu CI BUILD SUCCESS nhưng `BillingDuplicateEventDbTest` không có trong report, quality gate còn thiếu điều gì?
+1. Are two `OrderPlaced` events with the same `orderId` and different `eventId`s necessarily a duplicate delivery?
+2. When a broker redelivers a logical event, which fields must remain unchanged and which may be fresh delivery metadata?
+3. Why does calling `UUID.randomUUID()` twice make a "duplicate event" test check the wrong scenario?
+4. Is `assertEquals(firstDelivery, secondDelivery)` enough by itself to prove consumer idempotency? Why or why not?
+5. Why is asserting "at most one effect" weaker than asserting "exactly one effect"?
+6. Why is a receipt keyed uniquely on `(consumer_name, event_id)` better than keying solely on `event_id` when multiple logical consumers process the same event?
+7. Should two instances of the same consumer use two different `consumer_name`s to claim receipts?
+8. When `eventId` matches yet `quantity` changed, why must it not be silently treated as a valid redelivery?
+9. If a receipt commits ahead of the business effect and the process crashes, what risk arises on retry?
+10. Why does a fake `HashMap`/`HashSet` fail to prove duplicate protection across restarts or multiple instances?
+11. When testing concurrency, what evidence do a `CountDownLatch` and two DB transactions provide that sequential tests cannot?
+12. How does business uniqueness (one entry per order) differ from event-level deduplication (one effect per `eventId`)?
+13. What does `PublishedEvents` prove about a producer, and what requires integration tests to confirm?
+14. Why does `ApplicationModules.verify()` PASSING not prove consumers handle redeliveries properly?
+15. If CI reports `BUILD SUCCESS` while `BillingDuplicateEventDbTest` is missing from reports, what is missing from the quality gate?
 
-**Ghi nhớ:** Test data cho **duplicate event** phải mô tả **cùng một logical event được giao nhiều lần**, không chỉ hai object hoặc hai event cùng order. Giữ nguyên event ID và semantic payload qua redelivery, phân biệt payload conflict và business duplicate, kiểm **chính xác một committed effect** cùng receipt bền vững theo consumer scope, và kiểm failure/concurrency trên database thật. Trong Spring Modulith, kết hợp `@ApplicationModuleTest`/`PublishedEvents` cho hợp đồng producer, event/DB integration tests cho idempotent consumer, `ApplicationModules.verify()` cho ranh giới tĩnh và CI required checks để chống hồi quy.
+**Key Takeaway:** Test data for **duplicate events** must model **the exact same logical event delivered multiple times**, not merely two objects or two events on the same order. Preserve event ID and semantic payload across redeliveries, distinguish payload conflicts from business duplicates, verify **exactly one committed effect** alongside durable consumer-scoped receipts, and test failure/concurrency paths on a real database. In Spring Modulith, combine `@ApplicationModuleTest`/`PublishedEvents` for producer contracts, event/DB integration tests for idempotent consumers, `ApplicationModules.verify()` for static boundaries, and CI required checks to prevent regressions.

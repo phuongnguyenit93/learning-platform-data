@@ -1,42 +1,42 @@
-# Chuyển dữ liệu sang scope, collection hoặc bucket mới
+# Moving Data to a New Scope, Collection, or Bucket
 
-Trong chương **Tiến hóa và di trú** của **SPRING_DATA_COUCHBASE**, không phải mọi thay đổi dữ liệu đều là đổi một vài trường JSON. Khi hệ thống tăng trưởng, cần phân tách miền nghiệp vụ, cải thiện phân quyền, thay đổi chính sách TTL, bố trí tài nguyên hoặc tổ chức lại cách truy vấn, nhóm phát triển có thể muốn chuyển document từ **bucket, scope hoặc collection hiện tại sang keyspace mới**.
+In the **Evolution and Migration** chapter of **SPRING_DATA_COUCHBASE**, not every data change is just modifying a few JSON fields. As a system grows, teams may want to split business domains, tighten access control, change TTL policies, adjust resource isolation, or reorganize queries by moving documents from an **existing bucket, scope, or collection into a new keyspace**.
 
-Ví dụ, dữ liệu khách hàng đang nằm tại `appdata.crm.customers`; kiến trúc mới muốn các thông tin hồ sơ nằm ở `appdata.identity.profiles`. Di chuyển như vậy tác động đến **danh tính document, Repository/Template mapping, chỉ mục SQL++, quyền RBAC, TTL, ứng dụng đang ghi, khả năng rollback và phương pháp kiểm chứng**. Copy vài nghìn JSON sang collection mới chưa có nghĩa ứng dụng có thể chuyển đọc/ghi an toàn.
+For example, customer data currently lives in `appdata.crm.customers`; the new architecture wants profile information in `appdata.identity.profiles`. Such a move affects **document identity, Repository/Template mapping, SQL++ indexes, RBAC permissions, TTLs, active writers, rollback options, and verification methods**. Copying thousands of JSON documents to a new collection does not by itself mean the application can safely switch reads and writes over.
 
-Đây là một bài học thực hành về **lập kế hoạch và triển khai di trú keyspace** trong Couchbase, kết hợp kiến thức Spring Data Couchbase về document mapping, Repository, `CouchbaseTemplate`, SQL++, CAS, TTL, transaction và reactive APIs. Bài phân biệt rõ:
+This is a practical lesson on **planning and executing keyspace migrations** in Couchbase, combining Spring Data Couchbase knowledge across document mapping, Repositories, `CouchbaseTemplate`, SQL++, CAS, TTL, transactions, and reactive APIs. It distinguishes:
 
-- **Initial copy/backfill:** tạo các document tương ứng ở đích.
-- **Catch-up/synchronization:** xử lý tạo mới, sửa và xóa xảy ra trong lúc copy.
-- **Cutover:** chuyển quyền sở hữu đường đọc/ghi sang đích, xác minh kết quả.
-- **Rollback hoặc forward recovery:** quay lại/khắc phục mà không làm mất các write hợp lệ sau cutover.
-- **Contract/decommission:** loại bỏ source chỉ khi hết nhu cầu rollback và có bằng chứng đầy đủ.
+- **Initial copy/backfill:** creating corresponding documents in the target.
+- **Catch-up/synchronization:** handling creates, updates, and deletes occurring during the copy.
+- **Cutover:** transferring read/write ownership to the target and verifying results.
+- **Rollback or forward recovery:** reverting or fixing issues without losing valid post-cutover writes.
+- **Contract/decommission:** removing the source only once rollback is no longer needed and full evidence exists.
 
-**Nguyên tắc quan trọng:** Cùng một string `@Id` ở hai collection khác nhau **không phải cùng document**. Hai lời gọi ghi độc lập vào nguồn và đích cũng **không tự là một atomic transaction**.
+**Core principle:** the same `@Id` string in two different collections **is not the same document**. Two independent write calls to source and target **do not automatically form an atomic transaction**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác biệt giữa **bucket, scope, collection** và định danh document thực tế theo keyspace.
-2. Phân tích lý do di chuyển dữ liệu: phân quyền, tổ chức domain, TTL, index, retention, workload isolation và vận hành.
-3. Chọn giữa **di trú trong cùng bucket**, **sang bucket khác**, **trong cùng cluster** hoặc **sang cluster khác**.
-4. Kiểm kê dữ liệu và metadata trước khi chuyển, gồm `_class`/type alias, CAS, expiration, index và RBAC.
-5. Chuẩn bị target keyspace và Spring Data mapping sao cho Repository/Template/SDK không ghi nhầm.
-6. Phân biệt **copy an toàn khi đóng băng write** với **online migration** có cập nhật đồng thời.
-7. Viết copy theo KV bằng **insert-only** và xử lý idempotency/key collision có chủ đích.
-8. Bảo vệ payload và các invariant khi chuyển đổi key pattern hoặc JSON shape.
-9. Giải thích vì sao **CAS nguồn không thể dùng như CAS đích**, và làm gì khi source thay đổi trong lúc copy.
-10. Thiết kế inventory, manifest, checkpoint, retry queue và tiến độ theo unique keys.
-11. Xử lý **create/update/delete/expiry** trong catch-up, tránh document “ma” ở target.
-12. Hiểu điều kiện và giới hạn của dual-write, transaction cùng cluster, XDCR/change stream và outbox.
-13. Xây **read-routing, write-owner, canary và feature flag** để cutover có kiểm soát.
-14. Kiểm thử mapping Spring Data, SQL++ indexes, TTL, tenant isolation, consistency và concurrency.
-15. Thiết kế rollback trước và sau cutover, backup/restore rehearsal, RPO/RTO và quy trình dọn nguồn.
+1. Explain the difference between **bucket, scope, collection**, and true document identity by keyspace.
+2. Analyze reasons for moving data: authorization, domain boundaries, TTLs, indexes, retention, workload isolation, and operations.
+3. Choose among **same-bucket migration**, **cross-bucket migration**, **same-cluster**, or **cross-cluster migration**.
+4. Inventory data and metadata beforehand, including `_class`/type aliases, CAS, expiration, indexes, and RBAC.
+5. Prepare the target keyspace and Spring Data mappings so Repository/Template/SDK code never writes to the wrong place.
+6. Distinguish **safe frozen-write copies** from **online migrations** with concurrent updates.
+7. Implement **insert-only** KV copies and handle idempotency and key collisions intentionally.
+8. Protect payloads and invariants when changing key patterns or JSON shapes.
+9. Explain why **source CAS cannot be used as target CAS**, and what to do when the source changes during copying.
+10. Design inventory, manifests, checkpoints, retry queues, and unique-key progress tracking.
+11. Handle **creates/updates/deletes/expiries** during catch-up, avoiding “ghost” documents in the target.
+12. Understand conditions and limitations of dual-writes, same-cluster transactions, XDCR/change streams, and outboxes.
+13. Build **read routing, write ownership, canaries, and feature flags** for controlled cutovers.
+14. Test Spring Data mapping, SQL++ indexes, TTL, tenant isolation, consistency, and concurrency.
+15. Design pre- and post-cutover rollbacks, backup/restore rehearsals, RPO/RTO, and source cleanup procedures.
 
-## 2. Bài toán xuyên suốt: chuyển customer sang hồ sơ định danh
+## 2. Running Example: Moving Customers to Identity Profiles
 
-Hệ thống cũ lưu:
+The legacy system stores:
 
 ```text
 Cluster: couchbase-prod
@@ -47,7 +47,7 @@ Collection: customers
 Document key: customer::tenant-a::C001
 ```
 
-Ví dụ document:
+Sample document:
 
 ```json
 {
@@ -65,7 +65,7 @@ Ví dụ document:
 }
 ```
 
-Thiết kế mới muốn:
+The new design wants:
 
 ```text
 Cluster: couchbase-prod
@@ -76,7 +76,7 @@ Collection: profiles
 Document key: profile::tenant-a::C001
 ```
 
-Document đích ở phiên bản mới:
+Target document in the new version:
 
 ```json
 {
@@ -95,16 +95,16 @@ Document đích ở phiên bản mới:
 }
 ```
 
-**Đây là tình huống chuyển keyspace kèm thay đổi projection.** Trường `loyaltyPoints` không còn nằm trong profile đích; nếu nghiệp vụ còn dùng điểm tích lũy, phải xác định **source of truth khác** hoặc tiếp tục duy trì trường đó ở một aggregate riêng. Không được âm thầm bỏ một field rồi tuyên bố chuyển toàn bộ dữ liệu thành công.
+**This is a keyspace move combined with a projection change.** `loyaltyPoints` is no longer present in the target profile; if the business still uses loyalty points, you must identify **another source of truth** or maintain that field in a separate aggregate. Never silently drop a field and claim all data was migrated successfully.
 
-Để học dễ kiểm chứng, bài sử dụng hai phương án:
+To make verification clear, this lesson uses two modes:
 
-- **Phương án A — copy cùng key/cùng JSON:** dùng để minh họa chuyển collection an toàn với dữ liệu tĩnh.
-- **Phương án B — đổi key và shape:** dùng cho refactor domain; cần mapping, canonical comparison và kế hoạch ownership riêng.
+- **Option A — copy with identical key and identical JSON:** illustrates safe collection migration on static data.
+- **Option B — change key and shape:** models domain refactoring; requires mapping, canonical comparisons, and an explicit ownership plan.
 
-## 3. Bucket, scope và collection có ý nghĩa gì?
+## 3. What Do Bucket, Scope, and Collection Mean?
 
-Couchbase tổ chức dữ liệu theo phân cấp:
+Couchbase organizes data hierarchically:
 
 ```text
 Cluster
@@ -114,119 +114,119 @@ Cluster
         Document key -> JSON / binary value + metadata
 ```
 
-| Thành phần | Vai trò khái quát | Tác động khi di trú |
+| Component | High-level role | Migration impact |
 | --- | --- | --- |
-| **Bucket** | Không gian dữ liệu với các lựa chọn lưu trữ/tài nguyên/chính sách cấp bucket | Có thể thay topology, quota, durability/expiry defaults, replication và kế hoạch vận hành |
-| **Scope** | Nhóm collections theo miền nghiệp vụ/khả năng phân quyền | Cần đổi mapping, RBAC và tên truy vấn |
-| **Collection** | Không gian khóa độc lập chứa documents | Cần đổi keyspace và kiểm tra index/TTL/metadata |
-| **Document key** | ID duy nhất trong collection | Không là duy nhất xuyên mọi collection |
-| **CAS** | Token của một phiên bản document | Không phải ID ổn định để mang sang target |
-| **Expiration** | Metadata quy định thời điểm document hết hạn | Có thể bị mất/thay đổi khi copy nếu không chủ động xử lý |
+| **Bucket** | Data space with bucket-level storage/resource/policy settings | Can change topology, quotas, durability/expiry defaults, replication, and ops plans |
+| **Scope** | Groups collections by business domain and RBAC boundary | Requires updating mappings, RBAC, and query targets |
+| **Collection** | Independent keyspace holding documents | Requires keyspace changes and checking indexes/TTLs/metadata |
+| **Document key** | Unique ID within a collection | Not unique across collections |
+| **CAS** | Version token for a single document revision | Not a stable ID to carry over to the target |
+| **Expiration** | Metadata defining when a document expires | Can be lost or altered on copy unless handled explicitly |
 
-Định danh thực tế của dữ liệu là:
+The true identity of a record is:
 
 \[
 (\text{bucket},\ \text{scope},\ \text{collection},\ \text{documentKey}).
 \]
 
-Do đó:
+Therefore:
 
 ```text
 appdata.crm.customers / customer::tenant-a::C001
 appdata.identity.profiles / customer::tenant-a::C001
 ```
 
-là **hai document khác nhau** dù phần key giống hệt.
+are **two distinct documents** even though their key strings are identical.
 
-### 3.1. Không nhầm chuyển collection với đổi schema
+### 3.1. Do Not Confuse Moving Collections With Changing Schemas
 
-- **Đổi schema tại chỗ:** document giữ nguyên keyspace, thay JSON.
-- **Chuyển keyspace:** target collection/bucket khác, có thể giữ nguyên JSON.
-- **Chuyển key + schema:** vừa đổi identity vừa đổi nội dung.
-- **Split aggregate:** một document nguồn thành nhiều documents đích.
-- **Merge aggregate:** nhiều nguồn thành một target.
+- **In-place schema change:** document keeps the same keyspace, JSON changes.
+- **Keyspace move:** different target collection/bucket; JSON may stay identical.
+- **Key + schema change:** changes both identity and content.
+- **Split aggregate:** one source document becomes multiple target documents.
+- **Merge aggregate:** multiple sources combine into one target.
 
-Mức độ phức tạp tăng đáng kể từ copy 1:1 sang split/merge; không dùng cùng một script đơn giản cho mọi loại.
+Complexity rises sharply from a 1:1 copy to splits/merges; never use the same simplistic script for all of them.
 
-## 4. Lý do chuyển dữ liệu và tiêu chí thành công
+## 4. Reasons to Move Data and Success Criteria
 
-Không nên di chuyển chỉ vì “scope mới trông sạch hơn”. Phải có mục tiêu cụ thể:
+Never migrate merely because “a new scope looks cleaner.” Require concrete goals:
 
-| Mục tiêu | Ví dụ | Chứng cứ thành công |
+| Goal | Example | Proof of success |
 | --- | --- | --- |
-| Phân chia domain | CRM và identity có lifecycle khác | Mỗi service chỉ sửa aggregate mà nó sở hữu |
-| RBAC tốt hơn | Customer API không cần quyền trên payment data | Quyền được kiểm chứng bằng negative tests |
-| Chính sách retention | Profile giữ lâu, sessions có TTL | Expiry/retention phù hợp sau copy |
-| Chỉ mục riêng | Profile query theo displayName | Index mới phục vụ đúng query plan |
-| Tách workload | Một bucket mới có quota khác | Latency, memory, disk, backpressure trong SLO |
-| Thay key pattern | Từ ID ngắn sang key chứa tenant | Không collision, không rò dữ liệu xuyên tenant |
-| Chuẩn hóa mô hình | `profile` riêng khỏi loyalty | Mọi field có source of truth rõ |
-| Chuẩn bị thay service | Read/write cutover sang module mới | Canaries + reconciliation pass, rollback plan đạt |
+| Domain separation | CRM and identity have distinct lifecycles | Each service mutates only its owned aggregates |
+| Tighter RBAC | Customer API needs no access to payment data | Permissions verified with negative tests |
+| Retention policies | Profiles persist long-term; sessions have TTLs | Post-copy expiry/retention matches policy |
+| Dedicated indexes | Profiles queried by `displayName` | New indexes serve the expected query plans |
+| Workload isolation | A new bucket has separate quotas | Latency, memory, disk, backpressure within SLOs |
+| Key pattern change | Short IDs to tenant-prefixed keys | Zero collisions, zero cross-tenant leakage |
+| Model normalization | `profile` separated from loyalty | Every field has a clear source of truth |
+| Service replacement prep | Read/write cutover to new module | Canaries + reconciliation pass, rollback plan verified |
 
-**Định nghĩa “done” bằng dữ liệu và hành vi ứng dụng**, không bằng số row đã insert ở target.
+**Define “done” by data integrity and application behavior**, not by how many rows were inserted into the target.
 
-## 5. Ba chiến lược thay đổi keyspace
+## 5. Keyspace Migration Patterns
 
-| Kiểu di trú | Ví dụ | Điểm cần đánh giá |
+| Migration type | Example | Key considerations |
 | --- | --- | --- |
-| **Collection → collection cùng scope** | `crm.customers` → `crm.customers_v2` | Mapping, indexes, RBAC, TTL, read routing |
-| **Scope → scope cùng bucket** | `crm.customers` → `identity.profiles` | Domain boundary, type discriminator, quyền và ownership |
-| **Bucket → bucket trong cùng cluster** | `appdata` → `identitydata` | Tài nguyên, quota, expiry defaults, durability, transaction support theo version |
-| **Bucket/collection → cluster khác** | Cluster A → Cluster B | Network, replication/capture, consistency, cutover và disaster recovery |
-| **Một collection → nhiều collections** | Customer → profile + preferences | Multi-document invariant, duplicate, partial copy |
-| **Nhiều collections → một collection** | Profile + contact → person | Collision, precedence, data lineage |
+| **Collection → collection (same scope)** | `crm.customers` → `crm.customers_v2` | Mappings, indexes, RBAC, TTL, read routing |
+| **Scope → scope (same bucket)** | `crm.customers` → `identity.profiles` | Domain boundaries, type discriminators, permissions, ownership |
+| **Bucket → bucket (same cluster)** | `appdata` → `identitydata` | Resources, quotas, expiry defaults, durability, transaction support per version |
+| **Bucket/collection → another cluster** | Cluster A → Cluster B | Networking, replication/capture, consistency, cutover, disaster recovery |
+| **One collection → many collections** | Customer → profile + preferences | Multi-document invariants, duplicates, partial copies |
+| **Many collections → one collection** | Profile + contact → person | Collisions, precedence, data lineage |
 
-Điểm tách biệt quan trọng: **cùng cluster không mặc định nghĩa là mọi API Spring Data cùng dùng được một transaction xuyên các keyspace**. Cần kiểm tra khả năng của Couchbase Server, SDK và Spring Data integration đúng phiên bản, scope/collection/bucket configuration và loại operation.
+An important distinction: **being on the same cluster does not automatically mean every Spring Data API supports a single transaction spanning arbitrary keyspaces**. Verify exact capabilities across your Couchbase Server, SDK, and Spring Data versions, bucket/scope/collection setup, and operation types.
 
-## 6. Phương án offline hay online?
+## 6. Offline or Online?
 
-### 6.1. Offline/maintenance window
+### 6.1. Offline / Maintenance Window
 
-Dừng tất cả writer có liên quan, lấy backup, copy source → target, verify rồi cutover.
+Stop all relevant writers, take a backup, copy source → target, verify, and cut over.
 
-**Ưu điểm:** ít race, dễ lập luận nhất quán, rollback trước khi mở write mới đơn giản hơn.
+**Pros:** fewer races, simpler consistency reasoning, simpler rollback before opening new writes.
 
-**Giới hạn:** có downtime hoặc queue backlog; TTL có thể tiếp tục trôi qua; phải xác minh **tất cả** writer thực sự dừng, kể cả background jobs, message consumers và admin scripts.
+**Limitations:** downtime or queued backlogs; TTLs continue ticking; you must verify **all** writers truly stopped, including background jobs, message consumers, and admin scripts.
 
-### 6.2. Online migration
+### 6.2. Online Migration
 
-Ứng dụng vẫn phục vụ reads/writes trong lúc copy. Cần cơ chế:
+Applications keep serving reads/writes during the copy. Requires:
 
-- Reader tương thích source/target.
-- Initial copy có checkpoint.
-- Bắt kịp **create, update, delete, expiration**.
-- Đảm bảo writer không ghi sai source hoặc target khi cutover.
-- Một **write barrier, quiesce ngắn hoặc change-stream position** đủ để xác nhận cuối.
-- Reconciliation/monitoring dài hơn một lần copy.
+- Source/target-compatible readers.
+- Checkpointed initial copy.
+- Catch-up for **creates, updates, deletes, and expirations**.
+- Guards preventing writers from hitting the wrong source or target at cutover.
+- A **write barrier, brief quiesce, or change-stream position** sufficient for final verification.
+- Longer reconciliation and monitoring than a one-shot copy.
 
-### 6.3. Chọn theo yêu cầu
+### 6.3. Choosing Based on Requirements
 
-Nếu dữ liệu có giá trị nghiệp vụ cao, số lượng không quá lớn và downtime được phép, **offline thường an toàn hơn** một thiết kế online phức tạp chưa kiểm chứng. Với hệ thống bắt buộc online, chỉ chấp nhận khi **có nguồn sự thật, đồng bộ delta và rollback logic được diễn tập**.
+For high-value business data of manageable size where downtime is acceptable, **offline is usually safer** than an unproven complex online setup. When online is mandatory, proceed only with **a defined source of truth, delta sync, and rehearsed rollback logic**.
 
-## 7. Kiểm kê trước migration: data và metadata
+## 7. Pre-Migration Inventory: Data and Metadata
 
-Bảng kiểm kê cần ít nhất:
+Your inventory should capture at least:
 
-1. **Source locator:** cluster, bucket, scope, collection chính xác.
-2. **Target locator:** tên keyspace, version, capacity, dự kiến TTL.
-3. **Key patterns:** prefix, tenant, độ dài, ký tự đặc biệt, nguy cơ collision.
-4. **Document types:** `docType`, Spring Data `_class` hoặc type alias nếu dùng.
-5. **Schema versions:** thiếu field, null, sai kiểu, future version, nested JSON.
-6. **Dữ liệu phi JSON:** binary/string/serialized formats không thể mặc định `contentAsObject()`.
-7. **CAS và expiration:** metadata nguồn, chính sách target cho mỗi loại dữ liệu.
-8. **Indexes:** primary/secondary indexes, query/FTS/analytics phụ thuộc keyspace.
+1. **Source locator:** exact cluster, bucket, scope, collection.
+2. **Target locator:** keyspace name, version, capacity, expected TTL.
+3. **Key patterns:** prefixes, tenants, lengths, special characters, collision risks.
+4. **Document types:** `docType`, Spring Data `_class` or type aliases if used.
+5. **Schema versions:** missing fields, nulls, wrong types, future versions, nested JSON.
+6. **Non-JSON payloads:** binary/string/serialized entries where `contentAsObject()` cannot be assumed.
+7. **CAS and expiration:** source metadata and target retention policy per data class.
+8. **Indexes:** primary/secondary indexes, queries, FTS, or analytics tied to the keyspace.
 9. **Access control:** RBAC, service accounts, multi-tenant boundaries.
-10. **Workload:** read/write QPS, hot keys, batch/concurrency limit, p95/p99.
-11. **Domain relations:** các key tham chiếu qua collection, linked IDs, counters/ledger.
-12. **Replication/backup:** backup repository, XDCR/streaming nếu có, restore drill.
-13. **Các writer khác:** API pods, scheduled jobs, stream consumers, data import tools.
-14. **Retention/compliance:** archive, delete requests, cách xử lý PII trong lab.
+10. **Workload:** read/write QPS, hot keys, batch/concurrency limits, p95/p99 latency.
+11. **Domain relations:** cross-collection references, linked IDs, counters/ledgers.
+12. **Replication/backup:** backup repos, XDCR/streaming if present, restore drills.
+13. **Other writers:** API pods, scheduled jobs, stream consumers, import tools.
+14. **Retention/compliance:** archives, deletion requests, PII handling in lab environments.
 
-Một điểm kiểm kê thường bị bỏ sót là **document cùng key nhưng thuộc nhiều types** trong collection cũ. Nếu target key mapping chỉ dùng customerId, chúng có thể va vào cùng một key.
+An often-missed inventory item is **documents with colliding IDs across multiple types** in an old collection. If the target key mapper uses only `customerId`, they can collide on the same target key.
 
-## 8. Query inventory theo source keyspace
+## 8. Inventory Queries on the Source Keyspace
 
-Ví dụ số document theo `docType` và `schemaVersion`:
+Example counting documents by `docType` and `schemaVersion`:
 
 ```sql
 SELECT IFMISSINGORNULL(c.docType, "MISSING") AS typeLabel,
@@ -237,7 +237,7 @@ GROUP BY IFMISSINGORNULL(c.docType, "MISSING"),
          IFMISSINGORNULL(c.schemaVersion, "MISSING");
 ```
 
-Query lấy một tập candidate:
+Query fetching a batch of candidates:
 
 ```sql
 SELECT RAW META(c).id
@@ -247,52 +247,52 @@ ORDER BY META(c).id
 LIMIT $batchSize;
 ```
 
-**Không mặc định** có index phù hợp. Cần `EXPLAIN` và xây index theo kế hoạch được duyệt, chẳng hạn index có `docType` để hỗ trợ lọc.
+**Do not assume** a suitable index already exists. Run `EXPLAIN` and build approved indexes—such as an index on `docType` to support filtering.
 
-### 8.1. Cảnh báo về query đếm
+### 8.1. Caveats on Counting Queries
 
-- Query lọc `docType="customer"` bỏ sót document thiếu discriminator.
-- Secondary index có thể cập nhật trễ; scan consistency là **thuộc tính query**, không tạo snapshot bất biến xuyên mọi query.
-- Một query báo `n=100000` không chứng minh 100000 keys đó còn tồn tại lúc copy.
-- SQL++ với `REQUEST_PLUS` không tự tạo transaction hoặc global write barrier.
-- Không dùng `COUNT(*)` không nhất quán giữa các thời điểm làm bằng chứng một-to-one nếu live writes vẫn chạy.
+- Queries filtering `docType="customer"` miss documents lacking the discriminator.
+- Secondary indexes can lag; scan consistency is a **per-query property**, not an immutable cross-query snapshot.
+- Seeing `n=100000` does not prove all 100,000 keys still exist when copying runs.
+- SQL++ with `REQUEST_PLUS` does not create a transaction or global write barrier.
+- Never use inconsistent `COUNT(*)` checks taken at different times as proof of 1-to-1 parity while live writes continue.
 
-## 9. Chuẩn bị target: không chỉ tạo collection rỗng
+## 9. Preparing the Target: More Than Creating an Empty Collection
 
-Trước khi copy:
+Before copying:
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Questions to answer |
 | --- | --- |
-| Bucket | Dung lượng RAM/disk, replication, durability, quota, maxTTL có tương thích? |
-| Scope/collection | Đã được tạo, đúng tên/case, scope RBAC đúng? |
-| Default/max TTL | Expiry nào được giữ, expiry nào thay đổi theo chính sách? |
-| Indexes | Các query v2 chạy bằng index/plan nào? |
-| Type metadata | Spring Data `_class`/type aliases ở source/target có tương thích? |
-| Security | App v2 có quyền tối thiểu; app v1 có còn quyền ghi target không? |
-| Network | SDK kết nối target cluster/bucket theo topology/DNS/TLS như thế nào? |
-| Capacity | Target đủ resource cho copy + live traffic + index build không? |
-| Backups | Target mới đã nằm trong policy backup/restore chưa? |
-| Monitoring | Có baseline p95/p99, error rate, disk/replica health? |
+| Bucket | Are RAM/disk quotas, replicas, durability, and maxTTL compatible? |
+| Scope/collection | Created with exact name/case and proper scope RBAC? |
+| Default/max TTL | Which expiries stay preserved vs. changed by policy? |
+| Indexes | Which indexes and plans serve v2 queries? |
+| Type metadata | Are Spring Data `_class`/type aliases compatible between source and target? |
+| Security | Does app v2 have least privilege; are app v1 writes blocked on target? |
+| Network | How does the SDK connect to target cluster/bucket topology/DNS/TLS? |
+| Capacity | Can the target handle copy traffic + live traffic + index builds? |
+| Backups | Is the new target enrolled in backup/restore policies? |
+| Monitoring | Are p95/p99, error rate, and disk/replica health baselines ready? |
 
-Không để migration worker **tự tạo bucket/collection ngoài ý muốn** nếu cấu hình sai. Đây là bước thay đổi hạ tầng cần có review, naming convention, least privilege và khả năng hủy bỏ.
+Never allow migration workers to **auto-create buckets or collections** on misconfiguration. Infrastructure creation requires review, naming standards, least privilege, and reversibility.
 
-### 9.1. Ví dụ quản lý scope/collection
+### 9.1. Scope/Collection Management Example
 
-Với Couchbase Server/SQL++ hỗ trợ collection management, có thể thấy cú pháp quản trị dạng:
+On Couchbase Server/SQL++ versions supporting collection DDL, administrative syntax may look like:
 
 ```sql
--- Minh họa cú pháp DDL; thực hiện bằng quyền quản trị
--- và kiểm tra phiên bản Couchbase Server trước khi dùng.
+-- Illustrative DDL syntax; execute with admin privileges
+-- and verify your Couchbase Server version before running.
 CREATE SCOPE `appdata`.`identity`;
 
 CREATE COLLECTION `appdata`.`identity`.`profiles`;
 ```
 
-Nếu đã có scope/collection, không chạy DDL create lặp mà thiếu kiểm tra. Việc **tạo bucket mới** và cấu hình RAM/replica/TTL là tác vụ quản trị riêng; không nên coi nó là một câu SQL++ mutation cùng transaction dữ liệu.
+If the scope/collection already exists, do not blindly re-run creation DDL without checks. **Creating a new bucket** and configuring RAM, replicas, and TTL is a separate administrative task—never treat it as part of a data-mutation SQL++ transaction.
 
-### 9.2. Chỉ mục target khác source
+### 9.2. Target Indexes Differ From Source Indexes
 
-Ví dụ reader v2 tìm hồ sơ theo tenant/status:
+For example, v2 readers look up profiles by tenant and status:
 
 ```sql
 CREATE INDEX ix_profiles_tenant_status
@@ -302,11 +302,11 @@ ON `appdata`.`identity`.`profiles` (
 );
 ```
 
-Xác minh index online/build complete và plan của query trước cutover. Một index của `crm.customers` **không tự áp dụng** lên `identity.profiles`.
+Confirm the index is online/built and check query plans before cutover. An index on `crm.customers` **does not apply** to `identity.profiles`.
 
-## 10. Spring Data Couchbase: Mapping phải đổi có chủ đích
+## 10. Spring Data Couchbase: Mappings Must Change Deliberately
 
-Entity cũ:
+Old entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -332,11 +332,11 @@ public class CustomerDocument {
     @Version
     private Long version;
 
-    // Constructor, getter, setter theo domain.
+    // Constructors, getters, setters per domain.
 }
 ```
 
-Entity đích:
+Target entity:
 
 ```java
 @Document
@@ -368,29 +368,29 @@ public interface ProfileRepository
 }
 ```
 
-**Lưu ý:** annotation định tuyến entity phải được kiểm chứng theo Spring Data version và bucket configuration. Scope/collection được gắn trên entity **không tự tạo** target infrastructure, indexes, RBAC hoặc backup policy.
+**Note:** entity-routing annotations must be verified against your Spring Data version and bucket configuration. `@Scope` and `@Collection` annotations on an entity **do not automatically provision** target infrastructure, indexes, RBAC, or backup policies.
 
-### 10.1. Đổi bucket khó hơn đổi collection
+### 10.1. Changing Buckets Is Harder Than Changing Collections
 
-Một cấu hình Spring Data thường có bucket mặc định gắn với `CouchbaseTemplate`/repository infrastructure. Không chỉ thay `@Scope` và `@Collection` rồi giả định repository lập tức đổi sang bucket khác.
+A Spring Data configuration typically binds a default bucket to `CouchbaseTemplate`/repository infrastructure. Do not merely swap `@Scope` and `@Collection` and assume a repository switches to another bucket.
 
-Khi target ở bucket mới, phải quyết định tạo template/repository configuration nào quản lý bucket nào, quản lý bean names thế nào, và cách tránh truy cập nhầm. Nếu có **nhiều clusters**, vấn đề transaction và client lifecycle còn phức tạp hơn.
+When the target lives in a new bucket, explicitly configure which `CouchbaseTemplate`/repository beans manage which bucket, how bean names are separated, and how accidental cross-bucket access is prevented. Across **multiple clusters**, transaction scope and client lifecycles add even more complexity.
 
-### 10.2. Metadata `_class`/type alias
+### 10.2. `_class` / Type Alias Metadata
 
-Spring Data Couchbase có thể sử dụng metadata type-discriminator để ánh xạ entity và phục vụ một số truy vấn. Raw KV copy từ `CustomerDocument` sang target dành cho `ProfileDocument` có thể mang **type metadata cũ**.
+Spring Data Couchbase may use type-discriminator metadata for entity mapping and certain queries. A raw KV copy from `CustomerDocument` into a target intended for `ProfileDocument` can carry **stale type metadata**.
 
-Vì vậy:
+Therefore:
 
-- Kiểm tra document thực tế có `_class`/type alias hay không theo configuration.
-- Thử Repository v2 đọc target sau copy, không chỉ `SDK collection.get`.
-- Với transform sang class mới, định nghĩa policy metadata thay vì copy bừa.
-- Derived query/`@Query` có thể thêm điều kiện type; kiểm thử với dữ liệu thật.
-- Không dùng một raw JSON đã copy làm bằng chứng Spring Data mapping v2 hoạt động.
+- Inspect actual documents for `_class`/type aliases per configuration.
+- Test v2 Repositories reading from the target after copying, not just `SDK collection.get`.
+- When transforming to a new entity class, define an explicit metadata policy instead of copying blindly.
+- Derived queries and `@Query` methods may inject type filters; test on real data.
+- Never treat a raw copied JSON document as proof that Spring Data v2 mapping works.
 
-## 11. SDK locator: mở đúng collection nguồn và đích
+## 11. SDK Locators: Opening the Right Source and Target Collections
 
-Nếu nguồn/đích trong cùng bucket:
+When source and target are in the same bucket:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -405,7 +405,7 @@ Collection target = cluster.bucket("appdata")
         .collection("profiles");
 ```
 
-Nếu target là bucket khác:
+When the target is in a different bucket:
 
 ```java
 Collection target = cluster.bucket("identitydata")
@@ -413,17 +413,17 @@ Collection target = cluster.bucket("identitydata")
         .collection("profiles");
 ```
 
-Nếu target là **cluster khác**, dùng client connection/credentials/TLS và cấu hình độc lập phù hợp; không truyền nhầm một `Collection` của cluster nguồn vào lời gọi nhắm cluster đích.
+When the target is on a **different cluster**, use independent client connections, credentials, TLS settings, and lifecycle management; never pass a `Collection` from the source cluster into calls meant for the target cluster.
 
-### 11.1. Đừng dựa vào tên key
+### 11.1. Never Rely on Key Names Alone
 
-Cùng `customer::tenant-a::C001` tồn tại ở cả source và target. Chỉ nhìn key trong log mà không kèm keyspace có thể khiến operator nghĩ dữ liệu đã được chuyển, trong khi application vẫn đọc source.
+The same `customer::tenant-a::C001` can exist in both source and target. Logging only the key without its keyspace can mislead operators into thinking data moved while the app still reads the source.
 
-Nên log định danh keyspace và một key/correlation ID đã được ẩn danh theo chính sách.
+Log both the keyspace identifier and a policy-compliant anonymized key or correlation ID.
 
-## 12. Chiến lược identity: giữ key hay đổi key?
+## 12. Identity Strategy: Keep the Key or Change the Key?
 
-### 12.1. Giữ nguyên key
+### 12.1. Keeping the Same Key
 
 ```text
 Source:
@@ -433,9 +433,9 @@ Target:
   appdata.identity.profiles / customer::tenant-a::C001
 ```
 
-Ưu điểm: không cần rewrite tham chiếu theo key, thuận tiện so sánh 1:1. Nhược điểm: tên key có thể phản ánh domain cũ.
+Pros: no key references need rewriting; straightforward 1:1 comparisons. Cons: key prefixes may still reflect the legacy domain.
 
-### 12.2. Đổi key có thể có lợi về domain
+### 12.2. Changing the Key for Domain Clarity
 
 ```text
 customer::tenant-a::C001
@@ -443,24 +443,24 @@ customer::tenant-a::C001
 profile::tenant-a::C001
 ```
 
-Khi đổi key, cần quy tắc mapping **injective trên phạm vi được chuyển**: hai source khác nhau không được map vào cùng target trừ khi **merge có chủ đích**.
+When renaming keys, the mapping rule must be **injective across the migrated scope**: two distinct source keys must never map to the same target key unless performing an **intentional merge**.
 
-### 12.3. Ví dụ collision
+### 12.3. Collision Example
 
 ```text
 Source:
   customer::tenant-a::C001
   customer::tenant-b::C001
 
-Sai target key:
+Wrong target key:
   profile::C001
 ```
 
-Hai tenant đè nhau nếu thiếu tenant trong target key. Không coi “ghi sau cùng thắng” là migration.
+Two tenants overwrite each other if the tenant segment is omitted from the target key. Never treat “last writer wins” as a migration strategy.
 
-### 12.4. Lưu mapping khi cần hỗ trợ links/rollback
+### 12.4. Persist Mappings When Supporting Links or Rollback
 
-Với đổi ID phức tạp, có thể có bảng mapping durable:
+For complex ID transformations, maintain a durable mapping table:
 
 ```json
 {
@@ -473,22 +473,22 @@ Với đổi ID phức tạp, có thể có bảng mapping durable:
 }
 ```
 
-Không đặt mapping làm source of truth duy nhất mà quên audit/backup. Bảo vệ mapping khỏi collision và xử lý duplicate bằng key/unique constraint theo mô hình.
+Do not treat the mapping table as the sole source of truth without audits and backups. Guard mappings against collisions and enforce uniqueness via keys or constraints per model.
 
-## 13. Copy cùng key/cùng JSON khi tất cả writer đã dừng
+## 13. Same-Key/Same-JSON Copy When All Writers Are Stopped
 
-Đây là kịch bản **đơn giản nhất** để giải thích tính đúng của copy:
+This is the **simplest** scenario to prove copy correctness:
 
 ```text
-Tiền điều kiện:
-  - Source writers được quiesce.
-  - Source/target keyspaces đã xác minh.
-  - Chỉ copy JSON documents không expiration.
-  - Không đổi shape, không đổi key.
-  - Target trống hoặc existing payload được xác minh trùng.
+Preconditions:
+  - Source writers are quiesced.
+  - Source/target keyspaces are verified.
+  - Copying JSON-only documents with no expiration.
+  - No shape changes, no key changes.
+  - Target is empty or existing payloads match identically.
 ```
 
-Mã SDK minh họa:
+Illustrative SDK code:
 
 ```java
 package com.example.migration;
@@ -518,8 +518,8 @@ public final class FrozenCollectionCopier {
     public CopyOutcome copyOne(String key) {
         GetResult read = source.get(key);
 
-        // Chỉ dùng cho JSON trong phạm vi bài tập;
-        // dữ liệu nguồn đã tạm dừng ghi và không có TTL.
+        // Use only for JSON within this exercise's scope;
+        // source writes are paused and documents carry no TTL.
         JsonObject body = JsonObject.fromJson(
                 read.contentAsObject().toString());
 
@@ -532,7 +532,7 @@ public final class FrozenCollectionCopier {
 
             if (!existing.equals(body)) {
                 throw new IllegalStateException(
-                        "Target key tồn tại với payload khác: " + key);
+                        "Target key exists with different payload: " + key);
             }
 
             return CopyOutcome.ALREADY_MATCHING;
@@ -541,28 +541,28 @@ public final class FrozenCollectionCopier {
 }
 ```
 
-**Giới hạn bắt buộc đọc:**
+**Mandatory caveats:**
 
-- Mẫu này **chỉ an toàn cho JSON không có TTL, source đã đóng băng writes, copy 1:1**.
-- `insert` là insert-only, không ghi đè target đang có dữ liệu khác.
-- `JsonObject.equals` được dùng để minh họa đối chiếu shape cùng kiểu; khi transform schema hoặc dùng serializer khác, phải có **canonical comparison** đúng domain.
-- Nếu `target.insert` timeout hoặc client mất acknowledgement, không được mặc định target chưa ghi. Hãy lookup và so payload/id trước retry.
-- `read.cas()` của source **không được mang sang target làm CAS**.
-- Việc copy JSON **không chuyển được mọi metadata** như TTL, CAS, durability history hay cấu hình index.
-- Dữ liệu non-JSON cần chiến lược riêng, không dùng `contentAsObject()`.
-- Code là ví dụ về thao tác một key, chưa có inventory, checkpoint, retry, backup, read routing hoặc rollback.
+- This pattern is **safe only for TTL-free JSON, frozen source writes, and 1:1 copies**.
+- `insert` is insert-only; it never overwrites differing target data.
+- `JsonObject.equals` illustrates exact same-type comparison; when transforming schemas or using different serializers, implement a domain-accurate **canonical comparison**.
+- If `target.insert` times out or loses acknowledgment, never assume the write did not apply. Look up and compare payload/ID before retrying.
+- Source `read.cas()` **must never be passed to the target as CAS**.
+- Copying JSON **does not copy all metadata** such as TTL, CAS, durability history, or index definitions.
+- Non-JSON payloads need dedicated handling; never call `contentAsObject()`.
+- This snippet demonstrates a single-key operation—it lacks inventory, checkpoints, retries, backups, read routing, and rollback.
 
-### 13.1. Vì sao không dùng upsert vô điều kiện?
+### 13.1. Why Not Use Unconditional Upsert?
 
 ```java
 target.upsert(key, body);
 ```
 
-Nếu target đã được writer mới cập nhật, một bản copy stale có thể **ghi đè dữ liệu hợp lệ**. Bởi vậy đường initial copy thường dùng **insert-only**; thay đổi đã tồn tại được phân loại và đưa vào reconciliation theo revision/conflict policy.
+If a newer writer already updated the target, a stale copy can **overwrite valid data**. That is why initial copy paths typically use **insert-only**; existing differences are classified and routed to reconciliation under revision/conflict rules.
 
-## 14. Chuyển đổi key + schema phải có converter riêng
+## 14. Key + Schema Transformations Require a Dedicated Converter
 
-Khi đích là `profile` thay vì `customer`, cần converter thuần:
+When the target is `profile` instead of `customer`, build a pure converter:
 
 ```text
 Input:
@@ -572,7 +572,7 @@ Output:
   targetKey + target JSON + mapping policy version
 ```
 
-Mẫu pseudocode:
+Pseudocode sketch:
 
 ```java
 public record CopyPlan(
@@ -584,102 +584,102 @@ public record CopyPlan(
 
 CopyPlan transformCustomer(String sourceKey, JsonObject source) {
     // Pseudocode:
-    // 1. Kiểm tra docType, tenantId, schema, customerId.
+    // 1. Validate docType, tenantId, schema, customerId.
     // 2. targetKey = profile::<tenantId>::<customerId>.
-    // 3. Chuyển displayName/contact theo quy tắc đã duyệt.
-    // 4. Điều chỉnh type-discriminator theo Spring Data target.
-    // 5. Không âm thầm bỏ dữ liệu chưa có owner mới.
-    // 6. Trả CopyPlan deterministic, không gọi DB/HTTP.
+    // 3. Map displayName/contact per approved rules.
+    // 4. Adjust type discriminator for target Spring Data mapping.
+    // 5. Never silently drop data lacking a new owner.
+    // 6. Return deterministic CopyPlan with no DB/HTTP calls.
     throw new UnsupportedOperationException(
-            "Bổ sung mapping đã được kiểm chứng");
+            "Implement verified mapping");
 }
 ```
 
-### 14.1. Không có phép chuyển tự động mọi field
+### 14.1. Not Every Field Moves Automatically
 
-Nếu source có `loyaltyPoints` nhưng target chỉ phục vụ identity, phải quyết định:
+If the source contains `loyaltyPoints` while the target serves only identity, decide explicitly:
 
-- Điểm tiếp tục ở `crm.customers`? Nếu source sắp bị xóa, phương án này không hợp lệ.
-- Điểm chuyển sang `loyalty.accounts` bằng migration khác?
-- Điểm là projection của ledger cần rebuild?
-- Trong thời gian chuyển tiếp, ứng dụng đọc điểm ở đâu?
+- Do points stay in `crm.customers`? If the source will be deleted, that is invalid.
+- Do points move to `loyalty.accounts` via a separate migration?
+- Are points a ledger projection that should be rebuilt?
+- During transition, where does the application read points from?
 
-Một migration chỉ copy profile có thể thành công về **profile**, nhưng không hoàn tất việc xóa source nếu `loyaltyPoints` chưa có chỗ lưu hợp lệ.
+A migration that only copies profiles may succeed for **profiles**, yet cannot authorize deleting the source until `loyaltyPoints` has a valid home.
 
-### 14.2. Converter idempotent và deterministic
+### 14.2. Idempotent and Deterministic Converters
 
-Với cùng một snapshot source hợp lệ, việc chuyển đổi lại phải cho **cùng target key và cùng payload**. Không sinh UUID hoặc timestamp ngẫu nhiên trong converter. Nếu cần `migratedAt`, nên xác định semantics của run/job metadata riêng, tránh làm payload khác nhau mỗi retry.
+Given the same valid source snapshot, re-running conversion must yield the **exact same target key and payload**. Never generate random UUIDs or wall-clock timestamps inside the converter. If `migratedAt` is desired, isolate it as run/job metadata with clear semantics rather than changing payload hashes on every retry.
 
-## 15. CAS nguồn và CAS đích: không thể mang qua như một token
+## 15. Source CAS vs. Target CAS: Never Carry Over the Token
 
-CAS là metadata/version token do Couchbase quản lý tại document và keyspace tương ứng. Khi `target.insert` tạo document mới, target nhận **CAS mới**.
+CAS is a version token managed by Couchbase per document and keyspace. When `target.insert` creates a new document, the target receives a **brand-new CAS**.
 
-| Mục đích | Dùng token nào? |
+| Purpose | Which token to use? |
 | --- | --- |
-| Thay source document nếu chưa bị writer khác sửa | `sourceGetResult.cas()` trên **source keyspace** |
-| Thay target document nếu chưa bị writer đích sửa | `targetGetResult.cas()` trên **target keyspace** |
-| Ghi nhận source snapshot đã copy | Lưu source CAS như **opaque evidence/metadata**, không làm target CAS |
-| So thứ tự các business events | Dùng **revision/sequence do nghiệp vụ định nghĩa**, không sort CAS |
-| Chống copy stale overwrite | Insert-only hoặc target CAS + source version/order policy |
-| Phát hiện source vừa thay đổi | Re-read source, so CAS/shape theo policy và lên lịch catch-up |
+| Update source doc if unmodified by others | `sourceGetResult.cas()` on **source keyspace** |
+| Update target doc if unmodified by target writers | `targetGetResult.cas()` on **target keyspace** |
+| Record which source snapshot was copied | Store source CAS as **opaque evidence/metadata**, never as target CAS |
+| Order business events | Use **business-defined revisions/sequences**, never sort CAS |
+| Prevent stale copy overwrites | Insert-only or target CAS + source version/order policy |
+| Detect source changes mid-copy | Re-read source, compare CAS/shape per policy, schedule catch-up |
 
-**Không copy CAS nguồn vào trường `@Version` của entity đích** với kỳ vọng optimistic locking tiếp tục đúng. Khi migration tạo entity đích, Spring Data version mapping phải được khởi tạo theo operation/target semantics.
+**Never copy source CAS into the target entity's `@Version` field** expecting optimistic locking to work. When migration creates target entities, Spring Data version mapping must initialize per target operation semantics.
 
-## 16. TTL và expiration khi chuyển keyspace
+## 16. TTL and Expiration Across Keyspace Moves
 
-Một document có TTL trong `crm.customers` có thể cần giữ nguyên thời điểm hết hạn khi sang `identity.profiles`, hoặc đổi retention theo **chính sách mới được phê duyệt**.
+A document carrying a TTL in `crm.customers` may need to keep its original expiration time in `identity.profiles`, or adopt a new retention policy under an **approved decision**.
 
-Không chỉ copy JSON: TTL thường nằm ở **metadata document**, không nhất thiết là field JSON.
+Copying JSON alone is not enough: TTL lives in **document metadata**, not necessarily inside a JSON field.
 
-### 16.1. Ba chính sách cần phân biệt
+### 16.1. Three Policies to Distinguish
 
-| Chính sách | Ý nghĩa |
+| Policy | Meaning |
 | --- | --- |
-| **Preserve absolute expiry** | Target hết hạn gần cùng thời điểm source (theo hỗ trợ phiên bản và độ phân giải) |
-| **Recalculate relative TTL** | Target nhận một thời hạn mới tính từ cutover |
-| **No expiry** | Target tồn tại đến khi bị xóa bằng workflow khác |
+| **Preserve absolute expiry** | Target expires around the same wall-clock time as source (per version support and resolution) |
+| **Recalculate relative TTL** | Target receives a fresh duration starting from copy/cutover |
+| **No expiry** | Target persists until explicitly deleted by another workflow |
 
-Đây là **thay đổi hợp đồng retention**, không phải tùy chọn kỹ thuật vô hại.
+This is a **retention-contract change**, not a harmless technical toggle.
 
-### 16.2. Luồng copy một document có expiry
+### 16.2. Flow for Copying a Document With Expiry
 
 ```text
 source KV get(key, request expiry metadata)
-  -> đọc payload + expiry theo API/version
-  -> nếu source đã hết hạn/được xóa: áp dụng delete policy
-  -> chuyển đổi payload
-  -> target insert với expiration phù hợp, nếu API hỗ trợ
+  -> read payload + expiry per API/version
+  -> if source expired/deleted: apply delete policy
+  -> transform payload
+  -> target insert with appropriate expiration if supported by API
   -> readback target expiry + payload
-  -> ghi status VERIFIED
+  -> record VERIFIED status
 ```
 
-Trong Java SDK, khả năng lấy expiry metadata (ví dụ get options yêu cầu include expiry), và cách đặt expiry theo `Duration` hoặc thời điểm tuyệt đối phụ thuộc phiên bản. **Đừng chỉ copy `JsonObject` rồi coi TTL đã bảo toàn.**
+In the Java SDK, fetching expiry metadata (e.g., via `GetOptions` requesting expiry) and setting expiry as a `Duration` or absolute instant depend on your exact SDK version. **Never copy only `JsonObject` and assume TTL was preserved.**
 
-### 16.3. Bucket/collection expiry defaults có thể khác
+### 16.3. Bucket/Collection Expiry Defaults May Differ
 
-Khi chuyển sang bucket mới, cấu hình maxTTL/defaults có thể khiến target:
+When moving to a new bucket, `maxTTL` or default expiry settings can cause the target to:
 
-- Hết hạn sớm hơn source.
-- Không hết hạn khi source có TTL.
-- Bị giới hạn TTL theo chính sách target.
-- Không đáp ứng retention pháp lý hoặc security policy.
+- Expire earlier than the source.
+- Never expire even though the source had a TTL.
+- Be clamped by target bucket/collection TTL limits.
+- Violate legal retention or security deletion policies.
 
-Test expiration thực tế theo đúng version/cấu hình, không chỉ so một field `expiresAt` trong JSON.
+Test actual expirations against your deployed version and configuration, rather than checking only an `expiresAt` field inside JSON.
 
-### 16.4. Expiry trong lúc migration
+### 16.4. Expiration During Migration
 
-Source document có thể hết hạn sau khi được scan nhưng trước khi copy. Nếu target vẫn được insert từ snapshot cũ, bạn có thể **hồi sinh dữ liệu đã hết hạn**. Cần rule về dữ liệu hết hạn, delete propagation và timestamp consistency.
+A source document can expire after discovery but before copy. If the target is still inserted from a stale snapshot, you can **resurrect expired data**. Establish explicit rules for expired documents, delete propagation, and timestamp checks.
 
-## 17. Initial copy: inventory trước, mutation sau
+## 17. Initial Copy: Inventory First, Mutate Second
 
-Một workflow phổ biến:
+A typical workflow:
 
 ```mermaid
 flowchart TD
-    A["Preflight source/target/backup"] --> B["Create manifest candidate keys"]
+    A["Preflight source/target/backup"] --> B["Create manifest of candidate keys"]
     B --> C["Read source KV by key"]
     C --> D{"Exists and valid?"}
-    D -->|"No"| E["NOT_FOUND / quarantine by policy"]
+    D -->|"No"| E["NOT_FOUND / quarantine per policy"]
     D -->|"Yes"| F["Map key and JSON"]
     F --> G["Target insert-only"]
     G --> H{"Outcome"}
@@ -692,17 +692,17 @@ flowchart TD
     L --> M["Advance safe checkpoint"]
 ```
 
-### 17.1. Scan trước không đóng băng dữ liệu
+### 17.1. Scanning Early Does Not Freeze Data
 
-Nếu tạo manifest lúc 09:00 và copy lúc 10:00, source có thể đã thay đổi. Manifest chỉ cung cấp **danh sách candidate**, không chứng minh value lúc 09:00 vẫn đúng hoặc mọi key tạo sau 09:00 được bao phủ.
+If you build the manifest at 09:00 and copy at 10:00, the source can change in between. The manifest provides only a **candidate list**; it does not guarantee 09:00 values remain current or that keys created after 09:00 are included.
 
-### 17.2. Phải có readback
+### 17.2. Readback Verification Is Required
 
-Việc `target.insert` trả thành công là bằng chứng operation được xác nhận, nhưng vẫn phải kiểm chứng mapping/schema/invariants trên target trước khi tuyên bố migration xong. Đặc biệt khi payload transform, người dùng ứng dụng có thể gặp lỗi dù SDK KV read vẫn thành công.
+`target.insert` returning successfully confirms the KV operation committed, yet you still must verify target mappings, schemas, and invariants before declaring completion. Especially after schema transforms, application code may fail even when raw SDK KV reads succeed.
 
-## 18. Worklist, checkpoint và tiến độ có thể chạy lại
+## 18. Re-Runnable Worklists, Checkpoints, and Progress
 
-Mỗi source key tương ứng một task identity ổn định:
+Each source key maps to a stable task identity:
 
 ```json
 {
@@ -722,42 +722,42 @@ Mỗi source key tương ứng một task identity ổn định:
 
 Task states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `PENDING` | Chưa xử lý |
-| `CLAIMED` | Worker đang làm; có lease |
-| `COPIED` | Mutation target đã được xác nhận |
-| `MATCHED_EXISTING` | Target đã có đúng payload và policy cho phép |
-| `RETRY_LATER` | Conflict/timeout/hạ tầng cần xử lý lại |
-| `SOURCE_GONE` | Source bị xóa/expire; cần delete policy |
-| `COLLISION` | Target key/payload không tương thích |
-| `QUARANTINED` | Dữ liệu nguồn không thể chuyển an toàn |
-| `VERIFIED` | Đã kiểm chứng target/mapping/invariant |
-| `FAILED_PERMANENT` | Dừng/điều tra theo go-no-go policy |
+| `PENDING` | Not yet processed |
+| `CLAIMED` | Held by a worker with a lease |
+| `COPIED` | Target mutation confirmed |
+| `MATCHED_EXISTING` | Target already holds matching payload and policy permits |
+| `RETRY_LATER` | Conflict/timeout/infra issue requiring retry |
+| `SOURCE_GONE` | Source deleted/expired; needs delete policy |
+| `COLLISION` | Incompatible existing target key/payload |
+| `QUARANTINED` | Source data cannot be safely migrated |
+| `VERIFIED` | Target/mapping/invariants verified |
+| `FAILED_PERMANENT` | Stop/investigate per go/no-go policy |
 
-**Không coi `COPIED` là `VERIFIED`**. Và khi source biến mất, cần xác định delete hợp lệ hay lỗi đọc sai keyspace.
+**Never treat `COPIED` as `VERIFIED`.** And when a source vanishes, distinguish legitimate deletion from reading the wrong keyspace.
 
-### 18.1. Crash sau insert trước task ACK
+### 18.1. Crash After Insert Before Task ACK
 
 ```text
 T1  Source read -> valid
 T2  Target insert -> success
 T3  Process crash
-T4  Task vẫn PENDING
+T4  Task remains PENDING
 T5  Restart -> target exists
-T6  So target với expected mapping
-T7  Nếu trùng: VERIFIED, không insert/upsert lại
+T6  Compare target against expected mapping
+T7  If matching: VERIFIED, do not re-insert/upsert
 ```
 
-Đây là mô hình **at-least-once processing + idempotency**, tương tự backfill trong cùng collection.
+This follows **at-least-once processing + idempotency**, just like in-collection backfills.
 
-### 18.2. Checkpoint không đi qua task bị mất
+### 18.2. Never Advance Checkpoints Past Lost Tasks
 
-Nếu C101 thành công, C102 lỗi transient và C103 thành công, trước khi cursor vượt C103 phải **persist C102 vào retry queue**. Nếu lưu cursor trước khi lưu retry task, job có thể bỏ sót vĩnh viễn.
+If C101 succeeds, C102 hits a transient failure, and C103 succeeds, before advancing the cursor past C103 you must **persist C102 to the retry queue**. Advancing the cursor before persisting the retry task risks skipping C102 permanently.
 
-## 19. Tiến độ: copy, verify và delta phải được tách
+## 19. Progress: Separate Copy, Verification, and Delta Lag
 
-Một báo cáo tiến độ nên có:
+A transparent progress report includes:
 
 ```text
 Run: customer-to-profile / run-20261125-a
@@ -775,24 +775,24 @@ Delta lag: UNKNOWN
 Cutover eligibility: NOT READY
 ```
 
-Các số **chỉ minh họa**; không cố cộng các tập giao nhau thành một tổng thiếu định nghĩa. Trong báo cáo thật, định nghĩa category là **snapshot hiện tại của task state** hay **cumulative event counter**, và tránh đếm lặp task replay.
+These numbers are **illustrative only**; never add overlapping buckets into an ill-defined total. In real reports, state clearly whether each metric reflects **current task-state snapshots** or **cumulative event counters**, and avoid double-counting task replays.
 
-### 19.1. “100% copied” chưa đủ
+### 19.1. “100% Copied” Is Not Enough
 
-Nếu đã copy hết manifest nhưng:
+Even if the entire manifest is copied, if:
 
-- Source nhận thêm 20.000 updates.
-- Delete events chưa propagate.
-- Target index chưa sẵn.
-- App mapping v2 lỗi vì `_class`.
-- Legacy writers vẫn ghi source.
-- Rollback target không còn khả thi.
+- The source received 20,000 additional updates.
+- Delete events have not propagated.
+- Target indexes are not ready.
+- App v2 mapping fails due to `_class`.
+- Legacy writers still write to the source.
+- Rollback targets are unviable.
 
-thì migration **chưa đủ điều kiện cutover**.
+then the migration is **not eligible for cutover**.
 
-## 20. Online migration: phải quyết định source of truth
+## 20. Online Migration: Establish the Source of Truth
 
-Một sơ đồ ownership:
+Ownership flow:
 
 ```mermaid
 flowchart LR
@@ -803,52 +803,52 @@ flowchart LR
     R -.-> T
 ```
 
-Trong pha copy, **source thường là nguồn sự thật**. Điều này có nghĩa:
+During the copy phase, **the source is usually the source of truth**, meaning:
 
-- Write được ứng dụng xác nhận chủ yếu ở source theo hợp đồng cũ.
-- Target có thể tạm trễ.
-- Chỉ dùng target để shadow read/canary có kiểm soát.
-- Chênh lệch không được “sửa” bằng target overwriting source nếu chưa có chính sách conflict.
-- Cutover phải có **điểm chuyển ownership**.
+- Application writes commit primarily to the source under the existing contract.
+- The target may temporarily lag.
+- Use the target only for controlled shadow reads or canaries.
+- Discrepancies are never “fixed” by letting the target overwrite the source without a conflict policy.
+- Cutover requires an **explicit ownership handoff point**.
 
-Nếu cả source và target đều được phép nhận writes độc lập không có protocol đồng bộ, bạn đã tạo ra **hai nguồn sự thật cạnh tranh**.
+If both source and target accept independent writes without a synchronization protocol, you have created **two competing sources of truth**.
 
-## 21. Online catch-up cần bao gồm create, update, delete
+## 21. Online Catch-Up Must Include Creates, Updates, and Deletes
 
-Nhiều script chỉ làm:
+Many naive scripts only do:
 
 ```text
 SELECT keys WHERE schemaVersion=1
 COPY documents
 ```
 
-Điều này bỏ qua:
+That misses:
 
-- **Create:** document mới sinh sau manifest.
-- **Update:** document đã copy nhưng source thay đổi.
-- **Delete:** document ở source bị xóa, target còn bản copy.
-- **Expiry:** source hết hạn, target tiếp tục tồn tại.
-- **Key rename/move:** source key cũ bị bỏ, target key mới cần tạo.
-- **Merge/split changes:** aggregate chuyển đổi, target phải được tính lại.
-- **Event ordering:** update cũ tới sau update mới.
+- **Creates:** new documents written after manifest creation.
+- **Updates:** already-copied documents modified in the source.
+- **Deletes:** documents deleted from the source yet still lingering in the target.
+- **Expiries:** source expired while target stayed alive.
+- **Key renames/moves:** old source key retired, new target key needed.
+- **Merge/split changes:** transformed aggregates requiring target recomputation.
+- **Event ordering:** older updates arriving after newer updates.
 
-### 21.1. Ví dụ ghost document
+### 21.1. Ghost Document Example
 
 ```text
 09:00 Copy C001 source -> target.
-09:10 User xóa C001 ở source.
-09:20 Target vẫn còn C001.
-09:30 Read cutover sang target.
-=> User thấy dữ liệu lẽ ra đã bị xóa.
+09:10 User deletes C001 in source.
+09:20 Target still holds C001.
+09:30 Reads cut over to target.
+=> User sees data that should have been deleted.
 ```
 
-Một lần count bằng nhau trước 09:10 không chứng minh sự an toàn ở 09:30.
+Equal document counts recorded before 09:10 prove nothing about safety at 09:30.
 
-### 21.2. Tombstone và delete intent
+### 21.2. Tombstones and Delete Intent
 
-Nếu có change stream/outbox, delete cần event hoặc tombstone có ID/sequence đủ để target biết **key nào phải xóa**. Một “source get not found” từ scan cũng có thể do TTL/network/permission/keyspace sai, nên không được map mọi lỗi thành delete.
+With change streams or outboxes, deletes require an event or tombstone carrying enough ID/sequence metadata for the target to know **which key to delete**. A “source get not found” during scanning could also stem from TTL, network issues, permissions, or wrong keyspace—never blindly map every missing read to a target delete.
 
-### 21.3. Delete có thể đến trễ và đảo thứ tự
+### 21.3. Deletes Can Arrive Late or Out of Order
 
 ```text
 E1: update C001 to revision 12
@@ -856,65 +856,65 @@ E2: delete C001 revision 13
 E3: retry update revision 12 (late)
 ```
 
-Nếu áp E3 sau E2 không có revision guard, target có thể **hồi sinh** C001. Dùng **business revision/sequence** và policy tombstone/retention thay vì sort CAS.
+Applying E3 after E2 without a revision guard can **resurrect** C001 in the target. Use **business revisions/sequences** and tombstone/retention policies rather than sorting CAS tokens.
 
-## 22. Chọn cơ chế đồng bộ delta
+## 22. Choosing a Delta Synchronization Mechanism
 
-| Cơ chế | Khi nào hữu ích | Giới hạn chính |
+| Mechanism | When useful | Key limitations |
 | --- | --- | --- |
-| **Quiesce writers + final KV scan** | Downtime ngắn chấp nhận được | Cần dừng mọi writer; có thể tốn thời gian |
-| **Application dual-write** | Có kiểm soát mọi writer | Hai KV operations độc lập có thể commit một bên |
-| **Transactional dual-write trong phạm vi hỗ trợ** | Cả hai documents cùng transaction Couchbase hỗ trợ | Phụ thuộc version/API/keyspaces; không dùng cho toàn campaign |
-| **Transactional outbox + worker** | Cần ghi intent update rồi propagate | At-least-once, cần idempotent consumer và ordering |
-| **DCP/change stream/CDC tooling** | Tốc độ mutation cao, cần copy delta | Cần đúng connector/version, checkpoint, delete/expiry handling |
-| **XDCR/replication** | Di chuyển/đồng bộ giữa clusters/buckets trong phạm vi được hỗ trợ | Khả năng scope/collection mapping, filtering, conflicts và topology cần kiểm chứng |
-| **Shadow read + reconcile** | Kiểm thử target mà chưa chuyển traffic | Không tự đồng bộ writes |
+| **Quiesce writers + final KV scan** | Short downtime acceptable | Requires stopping all writers; can take time |
+| **Application dual-write** | All writers under your control | Two independent KV calls can partially commit |
+| **Supported transactional dual-write** | Both docs fit one supported Couchbase transaction | Depends on version/API/keyspaces; not for whole campaigns |
+| **Transactional outbox + worker** | Record update intent atomically, propagate async | At-least-once; requires idempotent consumers and ordering |
+| **DCP/change stream/CDC tooling** | High mutation rates requiring delta streaming | Requires right connector/version, checkpoints, delete/expiry handling |
+| **XDCR/replication** | Cross-cluster/bucket sync where supported | Verify scope/collection mapping, filtering, conflicts, topology |
+| **Shadow read + reconcile** | Testing target prior to shifting traffic | Does not synchronize writes itself |
 
-Không khẳng định **XDCR có thể map mọi collection ở mọi version** hoặc **CDC cung cấp một event đúng một lần**. Kiểm tra phạm vi tính năng, checkpoint, order, delete/expiry, RBAC và sự kiện failover theo sản phẩm/version cụ thể.
+Never claim **XDCR maps every collection on every version** or that **CDC delivers every event exactly once**. Verify feature scope, checkpointing, ordering, delete/expiry semantics, RBAC, and failover behavior for your exact versions.
 
-### 22.1. Transactional dual-write có phải giải pháp mặc định?
+### 22.1. Is Transactional Dual-Write the Default Solution?
 
-Không. Ngay cả khi SDK phiên bản đang dùng hỗ trợ transaction trên những collections/buckets liên quan trong **cùng Couchbase deployment**, bạn còn phải:
+No. Even when your SDK version supports transactions across the relevant buckets/collections in the **same Couchbase deployment**, you still must:
 
-- Kiểm tra cả hai operation thực sự dùng cùng `ctx`.
-- Đánh giá số document, conflict, TTL và transaction expiration.
-- Xem xét ứng dụng cũ không biết target.
-- Bảo đảm rollback/read owner.
-- Thiết kế backfill/verification ngoài phạm vi transaction của một request.
+- Verify both operations actually execute through the same `ctx`.
+- Assess document counts, contention, TTLs, and transaction expiration.
+- Account for legacy apps unaware of the target.
+- Safeguard rollback and read ownership.
+- Design backfill and verification outside single-request transactions.
 
-Đừng giả định Spring Data `@Transactional` tự chọn một manager có thể quản lý mọi template/bucket/cluster.
+Never assume Spring Data `@Transactional` automatically picks a manager spanning arbitrary templates, buckets, or clusters.
 
-## 23. Vì sao `save(source)` rồi `save(target)` không atomic?
+## 23. Why `save(source)` Followed by `save(target)` Is Not Atomic
 
 ```java
 sourceRepository.save(customer);
 targetRepository.save(profile);
 ```
 
-Nếu hai lời gọi độc lập:
+With two independent calls:
 
-1. Source commit, target fail → target stale.
-2. Target commit, source fail → target có trạng thái không tương ứng.
-3. App crash giữa hai lần → delta mất.
-4. Source/target cùng thành công, HTTP response mất → client retry.
-5. Hai writers khác nhau ghi ngược thứ tự → target regression.
+1. Source commits, target fails → target goes stale.
+2. Target commits, source fails → target reflects an uncommitted state.
+3. App crashes in between → delta lost.
+4. Both succeed, HTTP response drops → client retries.
+5. Two concurrent writers land in reverse order → target regresses.
 
-Ngay cả khi đặt hai lời gọi trong một method có `@Transactional`, chỉ được công bố atomicity nếu **transaction manager và các operations thực tế** hỗ trợ đúng transaction context trên hai keyspace và đã kiểm chứng bằng forced-abort integration test.
+Even inside a `@Transactional` method, claim atomicity only if your **transaction manager and actual operations** truly join the same transaction context across both keyspaces and you verified it with forced-abort integration tests.
 
-### 23.1. Callback SDK cũng không tự bảo vệ operation thường
+### 23.1. SDK Transaction Callbacks Do Not Auto-Enroll Plain Operations
 
 ```java
 cluster.transactions().run(ctx -> {
-    // Transaction-aware operations qua ctx...
-    target.upsert(targetKey, payload); // KV thường, ngoài ctx.
+    // Transaction-aware operations via ctx...
+    target.upsert(targetKey, payload); // Plain KV outside ctx.
 });
 ```
 
-`target.upsert` như trên **không tự tham gia transaction** chỉ vì nó nằm trong lambda.
+`target.upsert` above **does not join the transaction** merely by sitting inside the lambda.
 
-## 24. Đồng bộ delta bằng outbox: một mẫu dễ đối soát hơn
+## 24. Outbox-Based Delta Sync: Easier to Reconcile
 
-Trong pha còn giữ source làm source of truth, ứng dụng có thể ghi:
+While the source remains the source of truth, the application can write:
 
 ```text
 Couchbase source transaction:
@@ -923,54 +923,54 @@ Couchbase source transaction:
 COMMIT
 ```
 
-Relay chuyển event tới migration consumer. Consumer:
+A relay delivers events to the migration consumer. The consumer:
 
-1. Nhận event ID/revision ổn định.
-2. Đọc nguồn sự thật hoặc payload snapshot theo contract.
-3. Transform sang target model.
-4. Kiểm tra target revision hiện tại.
-5. Apply nếu event mới hơn trạng thái đã áp dụng.
-6. Ghi inbox/checkpoint bền và ACK theo thiết kế.
-7. Nếu event bị redeliver, không apply lại business change.
+1. Receives a stable event ID and revision.
+2. Reads the source of truth or payload snapshot per contract.
+3. Transforms into the target model.
+4. Checks the target's current revision.
+5. Applies the update only if the event is newer than the applied state.
+6. Persists durable inbox/checkpoint state and ACKs as designed.
+7. On redelivery, skips re-applying the business change.
 
-**Outbox ghi intent trong cùng transaction nguồn** giúp không mất ý định phát thay đổi sau commit, nhưng **consumer → target là một boundary khác**: vẫn cần idempotency/revision guard và có thể chấp nhận eventual consistency.
+**Recording intent in the source transaction via an outbox** prevents losing post-commit notifications, yet **consumer → target is a separate boundary**: it still needs idempotency/revision guards and exhibits eventual consistency.
 
-### 24.1. Không dùng CAS token làm revision tăng dần
+### 24.1. Never Treat CAS Tokens as Monotonic Revisions
 
-CAS có thể thay đổi mỗi mutation, nhưng không dùng numeric comparison của CAS như timestamp/revision để sắp thứ tự nghiệp vụ. Nếu cần chống event đến chậm, dùng `aggregateRevision`/`eventSequence` do ứng dụng quản lý hoặc một cơ chế ordering tương đương có hợp đồng rõ.
+CAS changes on every mutation, yet never numerically compare CAS tokens as timestamps or business revisions to order updates. To reject stale events, maintain an application-managed `aggregateRevision`/`eventSequence` or an equivalent explicitly contracted ordering mechanism.
 
-### 24.2. Consumer crash sau target write trước ACK
+### 24.2. Consumer Crash After Target Write Before ACK
 
-Sự kiện có thể được giao lại. Đường consumer phải đọc/so target revision hoặc marker để không áp dụng sai hoặc gửi sự kiện ngoài hai lần.
+The event may be redelivered. The consumer path must inspect the target's revision or marker so it neither regresses state nor emits external side effects twice.
 
-## 25. Concurrent copy: copy từ source có thể stale ngay khi đọc
+## 25. Concurrent Copy: Source Snapshots Can Turn Stale Immediately
 
 Timeline:
 
 ```text
-T1 Migration đọc source C001: points=120, CAS=A
-T2 API cập nhật source C001: points=200, CAS=B
-T3 Migration insert target C001: points=120
-T4 Không có catch-up
+T1 Migration reads source C001: points=120, CAS=A
+T2 API updates source C001: points=200, CAS=B
+T3 Migration inserts target C001: points=120
+T4 No catch-up runs
 T5 Cutover
-=> Target mất update hợp lệ.
+=> Target loses a valid update.
 ```
 
-### 25.1. Cách kiểm tra sau initial copy
+### 25.1. Checking After Initial Copy
 
-Có thể re-read source và so với snapshot đã copy để phát hiện drift; nếu khác, đưa vào catch-up. Tuy nhiên còn **race giữa lần re-read cuối và cutover**, nên hệ thống online phải có cơ chế **write barrier hoặc delta stream có checkpoint cuối**.
+You can re-read the source and compare against the copied snapshot to detect drift, queuing diffs for catch-up. However, a **race still exists between the final re-read and cutover**, so online migrations need a **write barrier or a final checkpointed delta stream**.
 
-### 25.2. Không ghi đè target mới bằng snapshot cũ
+### 25.2. Never Overwrite a Newer Target With an Old Snapshot
 
-Nếu một target writer đã áp version mới, một retry initial copy không được `upsert` payload cũ. Dùng insert-only trong pha initial copy, và **delta apply có điều kiện** theo revision/owner policy.
+If a target writer already applied a newer revision, an initial-copy retry must never `upsert` an old payload. Use insert-only during initial copy and **conditional delta application** governed by revision/ownership rules.
 
-### 25.3. Không khóa source CAS để “giữ trạng thái”
+### 25.3. Never Hold Source CAS as a “State Lock”
 
-CAS là điều kiện ghi, **không phải mutex giữ source document đứng yên** cho tới khi target copy. Nếu cần snapshot nhất quán hơn, chọn quiesce, transaction theo aggregate khi hỗ trợ, hoặc change capture/reconciliation.
+CAS is a write guard, **not a mutex freezing the source document** until the target copy finishes. When tighter snapshot consistency is required, use write quiescing, aggregate-scoped transactions where supported, or change capture plus reconciliation.
 
-## 26. Kịch bản split một document thành nhiều documents
+## 26. Splitting One Document Into Multiple Documents
 
-Từ:
+From:
 
 ```json
 {
@@ -982,7 +982,7 @@ Từ:
 }
 ```
 
-sang:
+to:
 
 ```text
 identity.profiles:
@@ -992,7 +992,7 @@ identity.preferences:
   preference::tenant-a::C001
 ```
 
-Nếu API cần cả hai documents cùng tồn tại để trả một customer hợp lệ, một work item phải định nghĩa invariant:
+If the API requires both documents to exist together for a valid customer, each work item must uphold the invariant:
 
 \[
 \text{profileExists}(C001)
@@ -1000,119 +1000,119 @@ Nếu API cần cả hai documents cùng tồn tại để trả một customer 
 \text{preferenceExists}(C001)
 \]
 
-trong các trạng thái đã xác nhận của migration/cutover, trừ khi policy cho phép partial state.
+across all verified migration/cutover states, unless policy permits partial states.
 
-### 26.1. Transaction theo aggregate
+### 26.1. Per-Aggregate Transactions
 
-Nếu server/SDK và keyspaces tương thích, có thể dùng **một transaction cho một customer** để insert profile + preference + marker. Không dùng một transaction cho 150.000 customers.
+Where server, SDK, and keyspaces support it, use **one transaction per customer** to insert profile + preference + marker. Never put 150,000 customers into one transaction.
 
-### 26.2. Nếu không có transaction phù hợp
+### 26.2. Without Suitable Transactions
 
-Thiết kế marker `MIGRATING`/`READY`, idempotent writes, workflow recovery, read filtering và reconciliation. Không công bố aggregate ready cho reader mới khi mới có một nửa document.
+Design `MIGRATING`/`READY` state markers, idempotent writes, workflow recovery, read filtering, and reconciliation. Never expose an aggregate as ready to new readers when only half its documents exist.
 
-### 26.3. Merge cũng cần chính sách collision
+### 26.3. Merges Also Need Collision Policies
 
-Nếu hai sources cùng đóng góp vào một target, định nghĩa precedence, consistency, stale update và trạng thái thiếu nguồn. **Không lấy last writer wins mặc định** cho dữ liệu có invariant nghiệp vụ.
+When two sources feed one target, define precedence, consistency rules, stale-update guards, and missing-source behavior. **Never default to last-writer-wins** on data carrying business invariants.
 
-## 27. Read routing: ở giai đoạn nào đọc source, ở giai đoạn nào đọc target?
+## 27. Read Routing: When to Read Source vs. Target
 
-Một mô hình rõ ràng:
+A clear progression:
 
-| Pha | Write owner | Read owner | Target làm gì? |
+| Phase | Write owner | Read owner | Target activity |
 | --- | --- | --- | --- |
-| `PREPARE` | Source | Source | Tạo hạ tầng/index |
-| `INITIAL_COPY` | Source | Source | Nhận copy, shadow verification |
-| `CATCH_UP` | Source | Source | Theo dõi/replay delta |
-| `SHADOW_READ` | Source | Source (target so sánh ngầm) | Đo parity/mapping |
-| `CANARY_READ` | Source | Chọn lọc target cho canary | Đo lỗi/latency, rollback read |
-| `WRITE_CUTOVER` | Target theo gate | Target | Trở thành nguồn sự thật |
-| `STABILIZE` | Target | Target | Theo dõi drift/rollback decision |
-| `CONTRACT` | Target | Target | Archive/dọn source khi được duyệt |
+| `PREPARE` | Source | Source | Provision infra/indexes |
+| `INITIAL_COPY` | Source | Source | Receive copies, shadow verification |
+| `CATCH_UP` | Source | Source | Tail/replay deltas |
+| `SHADOW_READ` | Source | Source (target compared silently) | Measure parity/mapping |
+| `CANARY_READ` | Source | Selective target for canary | Measure errors/latency, test read rollback |
+| `WRITE_CUTOVER` | Target behind gate | Target | Becomes source of truth |
+| `STABILIZE` | Target | Target | Monitor drift/rollback readiness |
+| `CONTRACT` | Target | Target | Archive/clean source when approved |
 
-Thứ tự tùy loại migration. Ví dụ **read từ target trước write cutover** chỉ an toàn khi target có độ mới đáp ứng hợp đồng sản phẩm; không bật canary read nếu delta lag chưa được kiểm soát.
+Order depends on migration specifics. For instance, **reading from the target before write cutover** is safe only if target freshness meets product SLAs; never enable canary reads while delta lag is unmeasured.
 
-### 27.1. Không để người dùng tự chọn kho dữ liệu
+### 27.1. Never Let Clients Pick the Data Store
 
-Feature flag routing phải dựa trên tenant/user cohort/request policy do server kiểm soát, không tin một header tự khai khiến người dùng vượt tenant boundary hoặc đọc dữ liệu chưa được verify.
+Routing feature flags must evaluate server-controlled tenant/user cohorts or request policies—never trust a client-supplied header that could bypass tenant isolation or read unverified data.
 
-### 27.2. Read fallback có thể che lỗi
+### 27.2. Read Fallbacks Can Mask Missing Data
 
-Mẫu `target.get()` lỗi thì `source.get()` fallback có thể giúp uptime nhưng **che target thiếu dữ liệu**. Nếu dùng fallback trong chuyển tiếp, cần đo rõ fallback rate và không tự tuyên bố target hoàn chỉnh.
+A pattern where `target.get()` falls back to `source.get()` helps availability yet **hides missing target records**. If used during transition, monitor fallback rates closely and never declare the target complete while fallbacks still fire.
 
-## 28. Write cutover: cần một điểm chuyển ownership có thể kiểm chứng
+## 28. Write Cutover: Require a Verifiable Ownership Handoff
 
-Cutover không chỉ là thay bean repository:
+Cutover is more than swapping a repository bean:
 
 ```text
-Bước 1: Ngăn source writers mới đi vào (barrier/lease/route policy).
-Bước 2: Chờ các source writes in-flight đạt outcome rõ ràng.
-Bước 3: Áp toàn bộ delta đã xác nhận tới target.
-Bước 4: Verify parities/invariants/key mapping/index readiness.
-Bước 5: Đổi write owner sang target cho cohort được duyệt.
-Bước 6: Theo dõi và chặn writes cũ trái phép.
-Bước 7: Chuyển read owner theo policy.
+Step 1: Block new source writers from entering (barrier/lease/routing policy).
+Step 2: Drain in-flight source writes to clear outcomes.
+Step 3: Apply all confirmed deltas to the target.
+Step 4: Verify parity, invariants, key mappings, and index readiness.
+Step 5: Switch write ownership to target for the approved cohort.
+Step 6: Monitor for and block unauthorized legacy writes.
+Step 7: Shift read ownership per policy.
 ```
 
-### 28.1. Những nguồn write dễ bị bỏ sót
+### 28.1. Write Sources Commonly Forgotten
 
-- HTTP API cũ vẫn chạy một số pods.
-- Scheduled job/batch import.
+- Old HTTP API pods still running during rollout.
+- Scheduled jobs and batch imports.
 - Kafka/RabbitMQ consumers.
-- Admin dashboard/script.
-- Webhook processor.
-- Retry queue đang gửi lại commands.
-- Cache write-through không được cập nhật route.
-- Event replay hoặc outbox dispatcher.
-- Service khác dùng SDK trực tiếp không qua Repository.
+- Admin dashboards and scripts.
+- Webhook processors.
+- Retry queues replaying older commands.
+- Write-through caches with un-updated routes.
+- Event replay or outbox dispatchers.
+- Neighboring services calling the SDK directly instead of via Repositories.
 
-Nếu một legacy writer còn tiếp tục sửa source, target có thể drift ngay sau cutover.
+If even one legacy writer keeps mutating the source, the target can drift immediately after cutover.
 
-### 28.2. Write owner nên có cơ chế cưỡng chế
+### 28.2. Enforce Write Ownership Mechanically
 
-Chỉ thống nhất qua một tài liệu chưa đủ. Có thể dùng config/feature flag có version, tách RBAC để writer cũ không còn quyền sửa, hoặc gateway route cùng monitoring. Nhưng thay đổi RBAC đột ngột phải tính in-flight failures/retry.
+A shared document agreement alone is fragile. Use versioned config/feature flags, tighten RBAC so old writers lose write permissions on source, or enforce gateway routing plus monitoring. When revoking RBAC abruptly, account for in-flight failures and retries.
 
-## 29. Cutover giữa hai buckets hoặc hai clusters khó hơn
+## 29. Cutover Across Two Buckets or Two Clusters Is Harder
 
-Chuyển collection cùng bucket thường cho phép tận dụng client/cluster connection đang có. Với bucket mới hoặc cluster mới cần thêm:
+Moving collections within the same bucket usually reuses existing client and cluster connections. Moving to a new bucket or cluster adds:
 
-- Bucket/config có thể khác quota/replicas/TTL/durability.
-- Default bucket Spring Data và template/repository bean configuration phải đổi rõ.
-- Network/TLS, credentials, timeouts và topology connectivity phải kiểm chứng.
-- RBAC, scope/collection roles và index permissions khác.
-- Không mặc định cross-cluster ACID; **không có Couchbase transaction thông thường xuyên hai clusters độc lập** để gộp commit.
-- Replication/XDCR hoặc change-stream có thể có độ trễ và conflict semantics riêng.
-- Cutover routing có thể cần DNS/connection pool và thời gian làm ấm.
-- Disaster-recovery/backup của target phải được cấu hình trước khi source bị loại.
+- Different bucket quotas, replicas, TTLs, and durability settings.
+- Explicit reconfiguration of Spring Data default buckets and template/repository beans.
+- Separate network/TLS, credentials, timeouts, and topology validation.
+- Distinct RBAC, scope/collection roles, and index permissions.
+- No default cross-cluster ACID; **there is no standard Couchbase transaction spanning two independent clusters** to commit both atomically.
+- XDCR/replication or change streams introduce distinct lag and conflict semantics.
+- Cutover routing may require DNS updates, connection pools, and warm-up time.
+- Target backup/DR policies must be active before retiring the source.
 
-Không dùng một giả định “SDK hỗ trợ transaction nhiều document” để suy “SDK hỗ trợ ACID xuyên mọi cluster”.
+Never extrapolate “the SDK supports multi-document transactions” into “the SDK gives ACID across multiple clusters.”
 
-## 30. Kiểm chứng payload: so dữ liệu theo contract, không chỉ số lượng
+## 30. Payload Verification: Check Contracts, Not Just Counts
 
-Hai collections có cùng `COUNT(*)` nhưng dữ liệu vẫn có thể lệch:
+Two collections can share identical `COUNT(*)` values while holding different records:
 
 ```text
 Source keys: C001, C002, C003
 Target keys: C001, C002, C999
-Count: 3 ở cả hai bên
-=> C003 mất, C999 dư.
+Count: 3 on both sides
+=> C003 is missing, C999 is extra.
 ```
 
-Các lớp verification:
+Verification layers:
 
-1. **Key coverage:** mapping sourceKey → targetKey đủ và không collision.
-2. **Type/schema:** target `docType`, version, type metadata hợp lệ.
-3. **Business fields:** tenant, status, displayName, email và references đúng.
-4. **Field lineage:** field cũ có nơi đến hoặc chính sách giữ/xóa.
-5. **TTL/retention:** expiration tuân thủ hợp đồng.
-6. **Delete parity:** keys đã xóa không còn bị target hồi sinh.
-7. **Live deltas:** source revision đã được áp đến target.
-8. **Spring Data integration:** Repository/Template của ứng dụng mới đọc và query đúng.
-9. **Indexes:** query plan/latency hợp lý, query consistency được hiểu.
-10. **Security:** tenant và RBAC không vượt quyền.
+1. **Key coverage:** sourceKey → targetKey mapping complete with zero collisions.
+2. **Type/schema:** valid target `docType`, version, and type metadata.
+3. **Business fields:** tenant, status, displayName, email, and references match.
+4. **Field lineage:** every old field has an explicit destination or retention/removal policy.
+5. **TTL/retention:** expirations follow contract.
+6. **Delete parity:** deleted source keys are not resurrected in the target.
+7. **Live deltas:** latest source revisions reached the target.
+8. **Spring Data integration:** new app Repositories and Templates read and query accurately.
+9. **Indexes:** reasonable query plans and latency, with scan consistency understood.
+10. **Security:** tenant boundaries and RBAC enforced.
 
-### 30.1. Hash nên dựa trên canonical projection
+### 30.1. Base Hashes on a Canonical Projection
 
-Nếu source và target có shape khác nhau, so raw bytes hay `JsonObject.toString()` có thể không có ý nghĩa. Tạo một projection chuẩn:
+When source and target have different JSON shapes, comparing raw bytes or `JsonObject.toString()` is meaningless. Define a canonical projection:
 
 ```text
 CanonicalCustomerView {
@@ -1124,11 +1124,11 @@ CanonicalCustomerView {
 }
 ```
 
-Từ source v1 và target v2 đều chuyển về view này, serialize theo **quy tắc thứ tự key, kiểu số, Unicode và null** xác định rồi so digest/value. Có thể cần deep comparison trực tiếp để chẩn đoán khác biệt.
+Project both source v1 and target v2 into this view, serialize under **deterministic key ordering, numeric formatting, Unicode, and null rules**, then compare digests or values. Deep field-by-field comparison helps diagnose mismatches.
 
-**Không bỏ trường nghiệp vụ quan trọng khỏi projection chỉ để parity test pass.**
+**Never omit critical business fields from the projection just to make parity checks pass.**
 
-## 31. SQL++ kiểm tra target cần index riêng
+## 31. Target SQL++ Verification Requires Dedicated Indexes
 
 Query:
 
@@ -1142,7 +1142,7 @@ WHERE p.tenantId = $tenantId
   AND p.status = "ACTIVE";
 ```
 
-Index gợi ý:
+Suggested index:
 
 ```sql
 CREATE INDEX ix_profiles_tenant_status_name
@@ -1153,85 +1153,85 @@ ON `appdata`.`identity`.`profiles` (
 );
 ```
 
-Với collection khác, các index của source không được dùng tự động. Nếu target index chưa sẵn, SDK KV `get` vẫn có thể đọc key, trong khi Repository derived query/`@Query` dùng SQL++ bị lỗi hoặc chậm.
+In a different collection, source indexes are not reused automatically. If target indexes are missing, SDK KV `get` still works while Repository derived queries and `@Query` methods fail or scan slowly.
 
-### 31.1. Spring Data query có thể lọc theo discriminator
+### 31.1. Spring Data Queries May Filter by Discriminator
 
-Nếu target vẫn chứa `_class` của entity cũ, những query do Spring Data sinh ra có thể có điều kiện type không phù hợp. Cần test query bằng **Repository thực tế**, không chỉ chạy SQL++ do con người viết rồi coi đã xong.
+If the target still holds `_class` from the old entity, Spring Data generated queries may emit mismatched type predicates. Test queries through **actual Repositories**, rather than running hand-written SQL++ and calling it done.
 
-### 31.2. Không dựa vào index để phát hiện deletion ngay lập tức
+### 31.2. Do Not Rely on Indexes to Detect Immediate Deletions
 
-Index lag có thể khiến một key đã xóa còn xuất hiện hoặc một key mới chưa xuất hiện theo scan consistency. Đối với một `documentKey` cụ thể, dùng KV read và reconciliation phù hợp để xác minh.
+Index lag can leave a deleted key visible or hide a newly inserted key depending on scan consistency. For specific `documentKey` checks, use KV reads and proper reconciliation.
 
-## 32. Bảo mật và tenant isolation khi đổi keyspace
+## 32. Security and Tenant Isolation When Changing Keyspaces
 
-Một mục tiêu chuyển scope thường là RBAC tốt hơn, nhưng migration worker có thể cần quyền rộng ở cả hai bên.
+Tighter RBAC is often a primary motivation for changing scopes, yet migration workers may need elevated access on both sides.
 
-Cần kiểm tra:
+Verify:
 
-- Account của migration chỉ có quyền cần thiết trên source/target và metadata tương ứng.
-- Reader v2 không có quyền quá mức trên source sau cutover.
-- Cùng customerId ở hai tenants không bị map vào cùng targetKey.
-- Payload `tenantId` và key pattern phải phù hợp.
-- Query `WHERE tenantId = ...` không thay thế authorization; dữ liệu tenant phải được phân tách theo contract.
-- Backup và manifest/quarantine có chứa PII, cần mã hóa/quyền/retention phù hợp.
-- Log chỉ lưu key/correlation đã xử lý theo chính sách, không dump email/JSON toàn bộ.
-- Nếu chuyển dữ liệu sang bucket/cluster ở khu vực khác, kiểm tra residency/compliance.
+- Migration service accounts hold least-privilege access for source, target, and tracking metadata.
+- Post-cutover v2 readers do not retain unnecessary privileges on the source.
+- Identical `customerId` values across two tenants never map to the same `targetKey`.
+- Payload `tenantId` matches the key pattern.
+- `WHERE tenantId = ...` never replaces authorization; enforce tenant separation by contract.
+- Backups, manifests, and quarantine stores contain PII—apply proper encryption, RBAC, and retention.
+- Logs record only policy-approved keys/correlation IDs, never dumping emails or full JSON.
+- If moving data to buckets/clusters in another region, verify data-residency compliance.
 
-### 32.1. Quarantine mismatch giữa key và body
+### 32.1. Quarantine Key/Body Tenant Mismatches
 
 ```text
 Key:  customer::tenant-a::C001
 Body: tenantId = tenant-b
 ```
 
-Không tự quyết “lấy tenant theo key” và ghi sang target. Đây có thể là lỗi dữ liệu hoặc security incident; đưa vào quarantine và kiểm tra source-of-truth.
+Never assume “trust the key's tenant” and copy into the target. Treat this as data corruption or a security incident; quarantine and inspect the source of truth.
 
-## 33. Tốc độ copy: không đánh đổi SLO production
+## 33. Copy Speed: Never Trade Away Production SLOs
 
-Phần lớn migration có thể dùng KV reads/writes theo key. Tuy nhiên copy khối lượng lớn có thể tạo:
+Most migrations rely on key-based KV reads/writes. High-volume copies can still cause:
 
-- Data Service latency tăng.
-- Index build/query service saturation.
-- CAS conflicts với live writers.
-- Disk usage/compaction tăng.
-- Network băng thông/egress tăng khi đổi cluster.
+- Increased Data Service latency.
+- Index build or Query Service saturation.
+- CAS conflicts with live writers.
+- Rising disk utilization and compaction load.
+- Increased network bandwidth/egress across clusters.
 - Target memory/cache pressure.
-- Retry storm khi timeout.
-- Backup/replication backlog.
+- Timeout-induced retry storms.
+- Backup/replication backlogs.
 
-### 33.1. Giới hạn concurrency
+### 33.1. Bound Concurrency
 
-Không `collectList()` hàng triệu keys hoặc mở `CompletableFuture` cho mọi key không giới hạn. Dùng batch size, concurrency và backpressure đã đo.
+Never `collectList()` millions of keys or launch unbounded `CompletableFuture` tasks per key. Use measured batch sizes, concurrency limits, and backpressure.
 
-### 33.2. Theo dõi những gì?
+### 33.2. What to Monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `migration_candidate_keys` | Unique keys thuộc manifest |
-| `migration_copied_unique` | Keys đã có target write xác nhận |
-| `migration_verified_unique` | Keys đã pass parity/invariant |
-| `migration_collision_total` | Target key tồn tại với payload sai |
-| `migration_source_gone_total` | Source mất do delete/TTL |
-| `migration_delta_lag` | Độ trễ chưa áp các thay đổi mới |
-| `migration_duplicate_tasks_total` | Replay công việc |
-| `migration_kv_timeouts_total` | Tải/network issues |
-| `migration_target_error_rate` | Lỗi ở target |
+| `migration_candidate_keys` | Unique keys in manifest |
+| `migration_copied_unique` | Keys with confirmed target writes |
+| `migration_verified_unique` | Keys passing parity/invariants |
+| `migration_collision_total` | Target keys existing with mismatched payloads |
+| `migration_source_gone_total` | Sources lost to deletes/TTLs |
+| `migration_delta_lag` | Unapplied change lag |
+| `migration_duplicate_tasks_total` | Replayed work items |
+| `migration_kv_timeouts_total` | Load/network timeouts |
+| `migration_target_error_rate` | Target-side error rate |
 | `migration_cas_conflicts_total` | Writer contention |
-| `migration_index_ready` | Query readiness |
-| `migration_parity_mismatches` | Dữ liệu không tương ứng |
-| `migration_legacy_writes_detected` | Writer cũ còn hoạt động sau barrier |
-| `migration_backup_age` | Độ cũ của bản backup |
-| `migration_rollback_readiness` | Đã test đường rollback hay chưa |
+| `migration_index_ready` | Target query readiness |
+| `migration_parity_mismatches` | Data mismatches |
+| `migration_legacy_writes_detected` | Old writers active past barrier |
+| `migration_backup_age` | Age of latest backup |
+| `migration_rollback_readiness` | Whether rollback path is tested |
 
-**Đếm attempts khác đếm unique successful keys.** Một key được copy retry 5 lần không phải 5 hồ sơ đã được chuyển.
+**Counting attempts differs from counting unique migrated keys.** Retrying one key 5 times is not 5 migrated profiles.
 
-## 34. Reactive API: streaming và kiểm soát độ đồng thời
+## 34. Reactive API: Streaming With Controlled Concurrency
 
-Ứng dụng reactive có thể xử lý candidate keys bằng Publisher:
+Reactive apps can stream candidate keys through a bounded-concurrency `flatMap`:
 
 ```java
-Flux<String> keys = discoverSourceKeys(); // Phân trang có kiểm soát.
+Flux<String> keys = discoverSourceKeys(); // Controlled pagination.
 
 int concurrency = 8;
 
@@ -1243,35 +1243,35 @@ return keys.flatMap(
         concurrency);
 ```
 
-Đây là **pseudocode cấu trúc**; helpers cần triển khai, và `CopyOutcome` là type của ứng dụng.
+**This is structural pseudocode**; helpers must be implemented properly and `CopyOutcome` is an application type.
 
-- `flatMap` có concurrency, cần đo áp lực trên cả source/target.
-- `concatMap` phù hợp khi cần giữ thứ tự tuần tự theo key/task.
-- `retryWhen` có thể resubscribe toàn Publisher; copy phải idempotent.
-- `timeout`/cancellation không chứng minh target insert chưa xảy ra.
-- Không tự `subscribe()` ở nhánh mutation con; làm vậy tách lifecycle/error tracking.
-- Không `collectList()` mọi document vào RAM.
-- `Mono.when(copyA,copyB)` **không tự tạo atomic transaction** giữa các collections.
+- `flatMap` drives concurrent mutations—measure pressure on both source and target.
+- Use `concatMap` when strict ordering by key/task is required.
+- `retryWhen` can resubscribe the entire Publisher; copies must be idempotent.
+- Timeouts/cancellations do not prove target insert did not occur.
+- Never call `subscribe()` inside sub-branches and detach lifecycle/error tracking.
+- Never `collectList()` all documents into RAM.
+- `Mono.when(copyA, copyB)` **does not create an atomic transaction** across collections.
 
-### 34.1. Transaction operator khác streaming copy
+### 34.1. Transaction Operators vs. Streaming Copies
 
-`CouchbaseTransactionalOperator` chỉ bao bọc các reactive operations **được Spring Data transaction integration hỗ trợ trong cùng scope**, không biến toàn bộ nhiều giờ copy thành một transaction. Dùng transaction ngắn cho **aggregate nhỏ** nếu cần atomicity; còn campaign tổng thể vẫn cần checkpoint, retry, verification và backup.
+`CouchbaseTransactionalOperator` wraps reactive operations **supported by Spring Data transaction integration within the same scope**; it does not turn a multi-hour copy into one giant transaction. Use short transactions for **small aggregates** when atomicity is needed, while the overall campaign still relies on checkpoints, retries, verification, and backups.
 
-## 35. Kiểm thử 1: target cùng key/cùng payload trong offline mode
+## 35. Test 1: Same-Key/Same-Payload Copy in Offline Mode
 
 Fixture:
 
 ```text
 Source appdata.crm.customers:
-  customer::tenant-a::C001 (JSON không TTL)
+  customer::tenant-a::C001 (JSON without TTL)
 
 Target appdata.identity.profiles:
-  trống
+  empty
 
-Không có writer đồng thời.
+No concurrent writers.
 ```
 
-Test JUnit 5 minh họa:
+Illustrative JUnit 5 test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1298,9 +1298,9 @@ void copyFrozenDocumentIsRepeatable() {
 }
 ```
 
-Test này chỉ chứng minh **repeatability của đoạn copy 1:1** trong fixture. Nó không chứng minh migration online, TTL, Spring Data mapping hoặc key transform đúng.
+This test proves only **repeatability of a 1:1 copy** on this fixture. It does not prove online migration, TTL handling, Spring Data mapping, or key transformation correctness.
 
-## 36. Kiểm thử 2: target key collision
+## 36. Test 2: Target Key Collisions
 
 Fixture:
 
@@ -1312,83 +1312,83 @@ Target:
   customer::tenant-a::C001 -> name=B
 ```
 
-Kỳ vọng:
+Expectations:
 
-- `target.insert` thất bại vì key đã tồn tại.
-- Code kiểm tra payload và **báo collision**.
-- Không `upsert` để ép name=B thành A hoặc ngược lại.
-- Work item chuyển `COLLISION`/`QUARANTINED` để điều tra.
-- Nếu cùng key do hai tenant bị map nhầm, báo lỗi bảo mật/dữ liệu.
+- `target.insert` fails because the key already exists.
+- Code inspects the payload and **reports a collision**.
+- Never `upsert` to force `name=B` into `A` or vice versa.
+- Work item transitions to `COLLISION`/`QUARANTINED` for investigation.
+- If two tenants collided on the same key, raise a security/data error.
 
-### 36.1. Đổi key có thể collision dù source keys khác
+### 36.1. Key Renames Can Collide Even When Source Keys Differ
 
-`customer::tenant-a::C001` và `customer::tenant-b::C001` không được cùng biến thành `profile::C001`. Test canonical key mapper trực tiếp bằng unit/property-based tests.
+`customer::tenant-a::C001` and `customer::tenant-b::C001` must never map to `profile::C001`. Test canonical key mappers directly with unit and property-based tests.
 
-## 37. Kiểm thử 3: source thay đổi sau copy
+## 37. Test 3: Source Mutates After Copy
 
-Mô phỏng:
+Simulation:
 
-1. Source `C001` có `displayName=A`.
-2. Initial copy target từ A.
-3. App cập nhật source thành `displayName=B`.
-4. Bật cơ chế delta catch-up.
-5. Target phải trở thành B theo mapping/revision policy.
-6. Retry event cũ A sau khi B đã áp dụng không được đưa target về A.
-7. So parity và verify read path qua Spring Data Repository v2.
+1. Source `C001` has `displayName=A`.
+2. Initial copy writes `A` to target.
+3. App updates source to `displayName=B`.
+4. Run delta catch-up.
+5. Target must reflect `B` per mapping and revision rules.
+6. Replaying an older event `A` after `B` applied must never revert target to `A`.
+7. Check parity and verify reads via the v2 Spring Data Repository.
 
-**Không thể pass test này nếu chỉ có một vòng initial copy.**
+**A single initial-copy pass cannot pass this test.**
 
-## 38. Kiểm thử 4: delete và TTL không được hồi sinh document
+## 38. Test 4: Deletes and TTLs Never Resurrect Documents
 
 Case A — delete:
 
 ```text
-C001 copy xong -> source delete C001 -> delta delete target.
+C001 copied -> source deletes C001 -> delta deletes target.
 ```
 
 Case B — expiry:
 
 ```text
-C002 nguồn có TTL còn ngắn -> target phải giữ
-đúng expiration policy -> source hết hạn -> target
-không được hiển thị C002 trái hợp đồng.
+Source C002 has short remaining TTL -> target follows
+approved expiration policy -> source expires -> target
+must not surface C002 in violation of contract.
 ```
 
-Test thêm:
+Additional tests:
 
-- Delete đến trước một update cũ.
-- Delete bị redeliver.
-- Source get not found vì sai keyspace/permission phải được phân biệt với delete hợp lệ.
-- Copy đang chạy khi source expire.
-- Target retention khác source theo policy đã duyệt; nếu khác, kiểm tra khác biệt này có chủ đích.
+- Delete arriving ahead of a stale update.
+- Redelivered delete event.
+- Distinguishing “source get not found” caused by wrong keyspace/permissions from a real deletion.
+- Copy running concurrently as the source expires.
+- Target retention differing from source per approved policy; verify intentional behavior.
 
-**Lưu ý:** Hệ thống không có delete stream hoặc write quiesce ổn định **không thể khẳng định không có ghost documents chỉ bằng một lần query**.
+**Note:** Without a delete stream or a stable write quiesce, **a single query cannot prove zero ghost documents exist**.
 
-## 39. Kiểm thử 5: crash sau target insert trước checkpoint
+## 39. Test 5: Crash After Target Insert Before Checkpoint
 
 ```text
-Input: C001..C100, target trống.
-Worker đã insert C037.
-Process crash trước ghi task C037 = VERIFIED.
-Restart cùng runId.
+Input: C001..C100, empty target.
+Worker inserted C037.
+Process crashes before marking task C037 = VERIFIED.
+Restart with the same runId.
 ```
 
-Kỳ vọng:
+Expectations:
 
-- C037 được xử lý lại theo `target exists`.
-- Payload khớp → mark terminal/verified, không ghi đè.
-- C038..C100 tiếp tục được xử lý.
-- Không tăng business effect hay sinh target key khác.
-- Unique verified count là 100 khi mọi key hợp lệ, không phải 101 vì replay C037.
-- Nếu target insert timeout và chưa rõ outcome, readback/compare trước retry.
+- C037 is reprocessed via the `target exists` path.
+- Payload matches → mark terminal/verified without overwriting.
+- C038..C100 continue processing.
+- No extra business side effects or duplicate target keys created.
+- Unique verified count equals 100 when all keys are valid, not 101 due to replaying C037.
+- If `target.insert` timed out with ambiguous outcome, read back and compare before retrying.
 
-### 39.1. Checkpoint trước write là lỗi khác
+### 39.1. Checkpointing Before Writing Is a Different Bug
 
-Nếu cursor vượt C037 trước khi insert, crash có thể bỏ sót vĩnh viễn. Chỉ advance cursor khi mọi key trước đó đã **terminal hoặc có retry record bền**.
+If the cursor advances past C037 before inserting, a crash can skip C037 forever. Advance the cursor only once every preceding key is **terminal or backed by a durable retry record**.
 
-## 40. Kiểm thử 6: Spring Data mapping và query
+## 40. Test 6: Spring Data Mapping and Queries
 
-Sau khi raw copy/mapping:
+After raw copy/mapping:
 
 ```java
 @Test
@@ -1403,290 +1403,290 @@ void profileRepositoryCanReadMigratedDocument() {
 }
 ```
 
-Đây là **test fragment**: `ProfileDocument` cần bổ sung getters/setters và fixture được chuyển bằng converter v2 tương ứng.
+This is a **test fragment**: `ProfileDocument` needs getters/setters and the fixture must be transformed by the corresponding v2 converter.
 
-Cần test thêm:
+Also test:
 
-- `@Scope`/`@Collection` trỏ đúng target.
-- Bean Repository thật dùng bucket mong muốn.
-- Type metadata/`_class`/alias tương thích.
-- Derived query/`@Query` hoạt động trên target index.
-- Source Repository không tự đọc target chỉ vì cùng key string.
-- `@Version` của target phản ánh CAS target theo mapping.
-- Reactive Repository/Template nếu ứng dụng dùng WebFlux.
-- App rollback candidate đọc/ghi dữ liệu target/nguồn theo contract đã xác nhận.
+- `@Scope`/`@Collection` route to the exact target.
+- Actual Repository beans connect to the intended bucket.
+- Type metadata/`_class`/aliases are compatible.
+- Derived queries and `@Query` work on target indexes.
+- Source Repositories do not accidentally read the target merely due to matching key strings.
+- Target `@Version` reflects target CAS per mapping.
+- Reactive Repositories/Templates if using WebFlux.
+- Rollback candidate apps reading/writing target or source per verified contract.
 
-## 41. Kiểm thử 7: cross-bucket/cluster cutover
+## 41. Test 7: Cross-Bucket/Cluster Cutover
 
-Trên cluster lab có dữ liệu cô lập:
+On an isolated lab cluster:
 
-1. Tạo bucket/scope/collection target theo cấu hình test.
-2. Kiểm tra RBAC/SDK connectivity cho cả source và target.
-3. Copy initial data với limit/rate.
-4. Gửi updates và deletes trong lúc copy; replay delta.
-5. Thực hiện write barrier/ownership switch mô phỏng.
-6. Thử Repository/Template v2 sau cutover.
-7. Gây lỗi mạng với **target test** và quan sát outcome; không giả định failed HTTP = failed KV.
-8. Kiểm tra retry cùng key không tạo duplicate.
-9. Thực hiện rollback read khi chưa có target-exclusive writes.
-10. Sau khi có target-exclusive writes, chỉ cho rollback nếu có **reverse sync/reconciliation hoặc policy chấp nhận** đã kiểm chứng.
+1. Create target bucket/scope/collection matching test config.
+2. Verify RBAC and SDK connectivity for both source and target.
+3. Copy initial data with rate limits.
+4. Issue live updates and deletes mid-copy; replay deltas.
+5. Execute a simulated write barrier and ownership switch.
+6. Exercise v2 Repositories/Templates post-cutover.
+7. Inject network failures against the **test target** and inspect outcomes; never assume failed HTTP = failed KV.
+8. Verify retries on the same key create no duplicates.
+9. Test read rollback prior to target-exclusive writes.
+10. After target-exclusive writes occur, permit rollback only with verified **reverse sync/reconciliation or an accepted policy**.
 
-Không ngắt cluster production để thử rollback/failover.
+Never bring down a production cluster to rehearse rollbacks or failovers.
 
-## 42. Rollback trước cutover: tương đối đơn giản, nhưng vẫn cần kiểm chứng
+## 42. Pre-Cutover Rollback: Simpler, Yet Still Needs Verification
 
-Trước khi đổi write owner, source vẫn nhận mọi write và là source of truth. Nếu target shadow copy sai:
+Before switching write ownership, the source still receives every write and remains the source of truth. If target shadow copies are flawed:
 
-- Dừng migration worker/relay.
-- Giữ application đọc/ghi source.
-- Điều tra target mà không xóa source.
-- Sửa converter/key mapping/index và rebuild target nếu cần.
-- Chạy lại copy/catch-up.
-- Verify trước khi chuyển tiếp.
+- Stop migration workers and relays.
+- Keep applications reading and writing the source.
+- Inspect the target without deleting the source.
+- Fix converters, key mappings, or indexes and rebuild the target if necessary.
+- Re-run copy and catch-up.
+- Re-verify before advancing.
 
-**Không xóa source** trước khi cutover và trong rollback window. Nguồn là chốt an toàn nếu target mới chưa nhận write độc quyền.
+**Never delete the source** before cutover or during the rollback window. The source is your safety net while the target has not received exclusive writes.
 
-## 43. Rollback sau cutover: nguồn có thể đã stale
+## 43. Post-Cutover Rollback: Source May Already Be Stale
 
 Timeline:
 
 ```text
-09:00 Source là write owner.
-09:30 Cutover sang target.
-09:40 Target nhận update hợp lệ C001 -> B.
-09:50 Phát hiện lỗi profile query, định rollback read/write về source.
+09:00 Source is write owner.
+09:30 Cutover to target.
+09:40 Target receives valid update C001 -> B.
+09:50 Profile query bug detected; team considers rolling reads/writes back to source.
 ```
 
-Nếu source vẫn giữ `C001=A`, rollback binary/source route sẽ khiến người dùng **mất update B**.
+If the source still holds `C001=A`, flipping traffic back to the source causes users to **lose update B**.
 
-Các lựa chọn:
+Options:
 
-1. **Forward fix:** sửa target query/index/mapper, giữ target làm write owner.
-2. **Rollback read only:** chỉ khi có fallback dữ liệu đáp ứng độ mới; write vẫn target.
-3. **Reverse synchronization:** truyền delta target → source, đối soát thứ tự/deletes/TTL.
-4. **Maintenance window + reconcile:** dừng target writes, copy delta ngược, verify rồi chuyển owner về source.
-5. **Restore có chọn lọc:** khi lỗi dữ liệu cụ thể, tránh đè các update hợp lệ.
+1. **Forward fix:** fix the target query, index, or mapper while keeping target as write owner.
+2. **Read-only rollback:** only when fallback data satisfies freshness guarantees; writes stay on target.
+3. **Reverse synchronization:** stream deltas target → source while reconciling ordering, deletes, and TTLs.
+4. **Maintenance window + reconciliation:** pause target writes, copy reverse deltas, verify, then restore ownership to source.
+5. **Selective restore:** for localized corruption, avoid overwriting valid writes.
 
-Rollback không phải thao tác “đổi một config flag” nếu target đã có writes mới.
+Rollback is not “flip a config flag” once the target holds new exclusive writes.
 
-### 43.1. Tránh đồng bộ hai chiều không có ownership
+### 43.1. Avoid Unowned Bidirectional Sync
 
-Nếu cùng lúc source và target được cập nhật độc lập, bạn phải có conflict resolution domain-specific, revision lineage và sự kiện delete phù hợp. Không bật dual-write hai chiều chỉ để “dễ rollback” khi chưa chứng minh consistency.
+If both source and target accept independent writes simultaneously, you need domain-specific conflict resolution, revision lineage, and proper delete events. Never enable bidirectional dual-writes merely to “make rollback easy” without proving consistency.
 
-## 44. Backup/restore và RPO/RTO trước khi chuyển
+## 44. Backup/Restore and RPO/RTO Before Switching
 
-Trước migration:
+Before migration:
 
-- Có bản backup source với timestamp, scope, tool/version và manifest rõ.
-- Target backup policy đã được thiết lập.
-- Đã restore rehearsal trên lab cô lập.
-- Đã đo RTO thực tế gồm provision, restore, indexes, test ứng dụng và cutover.
-- Đã biết RPO cho phép mất bao nhiêu write gần nhất.
-- Đã có cơ chế xử lý writes phát sinh sau backup.
-- Đã xác định liệu metadata scopes/collections/index/RBAC/TTL có được restore theo version/tool hay cần dựng riêng.
-- Không coi JSON export hoặc XDCR replica là backup lịch sử đầy đủ khi chưa có chứng cứ.
+- Have a source backup with clear timestamp, scope, tool/version, and manifest.
+- Target backup policy is configured.
+- Restore rehearsed in an isolated lab.
+- Real RTO measured, covering provisioning, restore, index builds, app smoke tests, and cutover.
+- RPO defined for how many recent writes could be lost in a worst-case restore.
+- Plan documented for handling writes occurring after backup time.
+- Verified whether scopes, collections, indexes, RBAC, and TTLs restore automatically via your tool/version or must be recreated separately.
+- Never treat JSON exports or XDCR replicas as complete point-in-time backups without proof.
 
-### 44.1. Vì sao restore từ backup có thể làm mất dữ liệu hợp lệ?
+### 44.1. Why Can Restoring From Backup Lose Valid Data?
 
-Backup lúc 09:00, user đổi profile lúc 10:00, migration sai lúc 10:15. Full restore về 09:00 có thể làm mất update 10:00. **Selective repair, forward fix hoặc replay từ journal đáng tin** có thể phù hợp hơn, tùy độ rộng corruption và mục tiêu RPO/RTO.
+Backup taken at 09:00, user updates profile at 10:00, migration corrupts data at 10:15. A full restore to 09:00 can wipe out the 10:00 update. **Selective repair, forward fixes, or replaying from a trusted journal** may be preferable depending on corruption scope and RPO/RTO targets.
 
-### 44.2. Không đổi CAS sau restore bằng cách copy token
+### 44.2. Never Carry Old CAS Tokens Over a Restore
 
-CAS sau restore/copy là metadata của document được tạo lại. Các updater phải **đọc CAS hiện tại**, không dùng token lưu từ trước restore hoặc từ collection khác.
+CAS after a restore or copy belongs to the recreated document. Updaters must **read current CAS** rather than reusing tokens saved prior to restore or from another collection.
 
-## 45. Những dấu hiệu phải dừng migration
+## 45. Signals to Stop Migration
 
-Ngưỡng chính xác tùy baseline/SLO, nhưng cần STOP/PAUSE khi:
+Exact thresholds depend on your baseline and SLOs, yet STOP/PAUSE immediately when:
 
-- Có target key collision không giải thích được.
-- Document chuyển nhầm tenant/keyspace.
-- Field quan trọng như trạng thái, tiền, quyền, số dư bị mất.
-- Source deletion không propagate trong thời gian vượt policy.
-- CAS/revision conflicts tăng không kiểm soát.
-- Target expiry bị thay đổi sai so với retention contract.
-- App mapping v2 lỗi, source fallback tăng.
-- Target index/RBAC chưa sẵn sàng.
-- Legacy source writes còn xuất hiện sau write barrier.
-- Outbox/change stream checkpoint không tiến hoặc delta lag tăng.
-- Backup/restore rehearsal chưa đạt yêu cầu.
-- Target capacity hoặc production p99 bị ảnh hưởng nghiêm trọng.
-- Chưa rõ cách rollback sau khi có target-exclusive writes.
+- Unexplained target key collisions occur.
+- Documents land in the wrong tenant or keyspace.
+- Critical fields like status, money, permissions, or balances disappear.
+- Source deletions fail to propagate within policy windows.
+- CAS or revision conflicts spike uncontrollably.
+- Target expirations diverge from the retention contract.
+- App v2 mapping fails or source fallbacks climb.
+- Target indexes or RBAC are not ready.
+- Legacy source writes continue after the write barrier.
+- Outbox/change-stream checkpoints stall or delta lag grows.
+- Backup/restore drills fail to pass.
+- Target capacity or production p99 latency degrades severely.
+- No tested rollback plan exists once target-exclusive writes start.
 
-Không “retry tiếp cho hết lỗi” khi lỗi là **mismatch dữ liệu hoặc cấu hình**, không phải transient network failure.
+Never “keep retrying until errors go away” when errors stem from **data or configuration mismatches** rather than transient network blips.
 
-## 46. Ma trận sự cố và hành động
+## 46. Incident and Action Matrix
 
-| Quan sát | Khả năng nguyên nhân | Xử lý phù hợp |
+| Observation | Likely cause | Appropriate response |
 | --- | --- | --- |
-| `target.insert` báo duplicate | Target có key cùng tên | So canonical payload; không overwrite |
-| Target dữ liệu cũ sau source update | Thiếu catch-up/revision guard | Đồng bộ delta, xác minh ordering |
-| Target còn document đã xóa | Thiếu tombstone/delete propagation | Reconcile, xử lý delete an toàn |
-| Source get not found | Delete/TTL hoặc sai keyspace | Phân loại theo evidence, không tự upsert |
-| Target TTL mất | Copy JSON thiếu expiration metadata | Kiểm tra policy và repair trên test trước |
-| Target query trả 0 nhưng KV tồn tại | Index/scan consistency/type metadata | EXPLAIN, RBAC, `_class`, query |
-| App v2 đọc nhầm source | Bean/annotation bucket/scope sai | Kiểm tra DI/template mapping |
-| Repository v2 không parse document | Shape/type alias không phù hợp | Converter + mapping tests |
-| Copy xong nhưng count target ít hơn | Quarantine/NULL/TTL/delete/index lag | So manifest unique keys + outcomes |
-| Hai tenants cùng target key | Key mapper bỏ tenant | Dừng; data-security review |
-| App write source sau cutover | Legacy writer chưa bị chặn | Ownership enforcement/catch-up |
-| Timeout trong insert | Acknowledgement có thể mất | Đọc lại target và so expected |
-| Checkpoint đi qua failed key | Retry task chưa persist | Sửa cursor semantics, re-scan |
-| Rollback khiến update biến mất | Source stale sau cutover | Reverse sync/forward fix |
-| Multi-bucket transaction không hoạt động | API/version/manager không hỗ trợ | Kiểm tra contract, chọn workflow khác |
-| XDCR không map theo mong đợi | Version/filter/namespace khác | Kiểm tra công cụ & dữ liệu lab |
-| Data Service tăng latency | Copy quá tải/concurrency cao | Rate limit/pause |
-| Restore không có index/RBAC | Phạm vi tool/metadata chưa đủ | Recreate theo runbook, verify |
+| `target.insert` reports duplicate | Target already holds key | Compare canonical payload; do not overwrite |
+| Target has stale data after source update | Missing catch-up/revision guard | Sync deltas, verify ordering |
+| Target retains deleted document | Missing tombstone/delete propagation | Reconcile and delete safely |
+| Source get not found | Delete/TTL or wrong keyspace | Classify by evidence; never auto-upsert |
+| Target TTL lost | JSON copy omitted expiration metadata | Check policy and fix in test first |
+| Target query returns 0 while KV exists | Index/scan consistency/type metadata | Inspect EXPLAIN, RBAC, `_class`, query |
+| App v2 reads source by mistake | Wrong bucket/scope bean or annotation | Check DI and template mapping |
+| Repository v2 fails to parse docs | Mismatched shape or type alias | Converter + mapping tests |
+| Copy finishes with lower target count | Quarantines/NULL/TTL/deletes/index lag | Reconcile manifest unique keys + outcomes |
+| Two tenants share target key | Key mapper dropped tenant | Stop immediately; data-security review |
+| App writes source post-cutover | Legacy writer not blocked | Enforce ownership / catch-up |
+| Timeout during insert | Acknowledgment lost | Read back target and compare expected |
+| Checkpoint skipped failed key | Retry task not persisted | Fix cursor logic and rescan |
+| Rollback loses updates | Source stale post-cutover | Reverse sync or forward fix |
+| Multi-bucket transaction fails | Unsupported API/version/manager | Check contract; pick another workflow |
+| XDCR maps unexpectedly | Version/filter/namespace mismatch | Verify tool behavior and lab data |
+| Data Service latency spikes | Excessive copy concurrency | Rate-limit or pause |
+| Restore lacks indexes/RBAC | Tool/metadata scope incomplete | Recreate via runbook and verify |
 
-## 47. Checklist trước production
+## 47. Pre-Production Checklist
 
-### 47.1. Data và architecture
+### 47.1. Data and Architecture
 
-- [ ] Đã chọn rõ source/target cluster, bucket, scope, collection và key pattern.
-- [ ] Đã phân loại copy 1:1 hay transform/split/merge.
-- [ ] Mọi field nghiệp vụ có source of truth ở kiến trúc mới.
-- [ ] Key mapper không collision, tenant isolation đúng.
-- [ ] Có inventory document types, missing/invalid schema, TTL và custom fields.
-- [ ] Metadata `_class`/type alias/`@Version` đã kiểm thử.
-- [ ] Target capacity, RBAC, indexes, TTL và backup policy đã sẵn sàng.
+- [ ] Source/target cluster, bucket, scope, collection, and key patterns explicitly chosen.
+- [ ] Classified as 1:1 copy vs. transform/split/merge.
+- [ ] Every business field has an owner in the new architecture.
+- [ ] Key mapper proven collision-free with strict tenant isolation.
+- [ ] Inventory covers document types, missing/invalid schemas, TTLs, and custom fields.
+- [ ] `_class`/type alias/`@Version` metadata tested.
+- [ ] Target capacity, RBAC, indexes, TTLs, and backup policies ready.
 
-### 47.2. Copy và catch-up
+### 47.2. Copy and Catch-Up
 
-- [ ] Initial copy dùng insert-only/conditional write; không upsert stale payload.
-- [ ] Worklist/checkpoint/retry queue durable và idempotent.
-- [ ] Progress tách copied, verified, retry, collision và delta lag.
-- [ ] Có chiến lược tạo mới/sửa/xóa/expiry trong lúc online migration.
-- [ ] Có ordering/revision guard chống late events.
-- [ ] Có readback và parity/invariant checks trên target.
-- [ ] Nếu dùng transaction, support/context/boundary đã được test.
-- [ ] Có rate limit, kill switch và stop criteria.
+- [ ] Initial copy uses insert-only/conditional writes; never upserts stale payloads.
+- [ ] Worklist, checkpoints, and retry queue are durable and idempotent.
+- [ ] Progress separates copied, verified, retries, collisions, and delta lag.
+- [ ] Strategy handles creates, updates, deletes, and expiries during online migration.
+- [ ] Ordering/revision guards block late events.
+- [ ] Target readback and parity/invariant checks implemented.
+- [ ] If using transactions, support, context, and boundaries are tested.
+- [ ] Rate limits, kill switches, and stop criteria configured.
 
-### 47.3. Cutover và rollback
+### 47.3. Cutover and Rollback
 
-- [ ] Reader v2 đã chạy trên target với canary/shadow tests.
-- [ ] Writer ownership và in-flight requests đã được kiểm soát.
-- [ ] Delta lag đạt yêu cầu trước gate.
-- [ ] Có bằng chứng legacy writer bị chặn hoặc nâng cấp.
-- [ ] Đã thử rollback **trước** và **sau** target-exclusive writes.
-- [ ] Đã xác định restore RPO/RTO và cách giữ writes sau backup.
-- [ ] Source chưa được xóa trong rollback window.
-- [ ] Có incident owner, verification evidence và phê duyệt go/no-go.
+- [ ] v2 readers tested against target via canary/shadow reads.
+- [ ] Write ownership and in-flight requests controlled.
+- [ ] Delta lag within threshold before gate.
+- [ ] Proof that legacy writers are blocked or upgraded.
+- [ ] Rollback tested both **before** and **after** target-exclusive writes.
+- [ ] Restore RPO/RTO and post-backup write preservation plan defined.
+- [ ] Source preserved throughout the rollback window.
+- [ ] Incident owner, verification evidence, and go/no-go approval recorded.
 
-## 48. Bài thực hành
+## 48. Hands-On Labs
 
-Chuẩn bị hai collection Couchbase **thử nghiệm**, không dùng dữ liệu cá nhân production:
+Prepare two **test** Couchbase collections without production personal data:
 
 ```text
 source = appdata.crm.customers
 target = appdata.identity.profiles
 ```
 
-**Bài 1 — Keyspace identity.** Tạo cùng key ở hai collection; chứng minh đây là hai document độc lập.
+**Lab 1 — Keyspace identity.** Create the same key in both collections; prove they are two independent documents.
 
-**Bài 2 — Inventory.** Viết SQL++ query đếm document type/version, tính cả trường MISSING.
+**Lab 2 — Inventory.** Write SQL++ queries counting document types/versions, including MISSING fields.
 
-**Bài 3 — Target setup.** Tạo scope/collection và index phù hợp, kiểm tra RBAC bằng tài khoản ít quyền.
+**Lab 3 — Target setup.** Create the target scope/collection and indexes; test RBAC with a least-privilege account.
 
-**Bài 4 — Spring mapping.** Tạo `CustomerRepository` và `ProfileRepository`; verify repository thực sự đọc đúng collection.
+**Lab 4 — Spring mapping.** Build `CustomerRepository` and `ProfileRepository`; verify each reads its actual collection.
 
-**Bài 5 — Copy offline.** Dừng writers, copy một tập JSON không TTL bằng `insert`, đọc lại và so payload.
+**Lab 5 — Offline copy.** Stop writers, copy a batch of TTL-free JSON docs via `insert`, read back, and compare payloads.
 
-**Bài 6 — Replay.** Chạy lại copy lần hai; những key đã trùng payload phải được ghi nhận MATCHED, không overwrite.
+**Lab 6 — Replay.** Run the copy a second time; keys with matching payloads must report MATCHED without overwriting.
 
-**Bài 7 — Collision.** Target có same key nhưng payload khác; job dừng key và quarantine.
+**Lab 7 — Collision.** Populate target with the same key and a different payload; job stops on that key and quarantines it.
 
-**Bài 8 — Rename key.** Đổi `customer::<tenant>::<id>` thành `profile::<tenant>::<id>`; test không collision giữa tenants.
+**Lab 8 — Key rename.** Transform `customer::<tenant>::<id>` to `profile::<tenant>::<id>`; test zero collisions across tenants.
 
-**Bài 9 — Type metadata.** Raw copy từ class cũ rồi thử Repository v2; xử lý đúng `_class`/alias theo converter.
+**Lab 9 — Type metadata.** Copy raw JSON from the old class and read with v2 Repository; handle `_class`/aliases cleanly per converter.
 
-**Bài 10 — TTL.** Copy document có expiry; kiểm tra expiration trước/sau và target maxTTL policy.
+**Lab 10 — TTL.** Copy documents with expirations; check pre/post expirations and target `maxTTL` policies.
 
-**Bài 11 — Source update.** Copy xong, sửa source; dùng catch-up để target đạt revision mới.
+**Lab 11 — Source update.** After copying, edit the source; run catch-up so the target reaches the new revision.
 
-**Bài 12 — Delete.** Xóa source sau copy, apply tombstone; target không còn ghost.
+**Lab 12 — Delete.** Delete from source after copy and apply tombstones; verify no ghosts remain in target.
 
-**Bài 13 — Out-of-order.** Gửi delete revision 13 rồi update revision 12; không hồi sinh document.
+**Lab 13 — Out-of-order.** Deliver delete revision 13 followed by update revision 12; ensure the document is not resurrected.
 
-**Bài 14 — Worklist.** Tạo task/manifest, mô phỏng crash sau target insert trước checkpoint, resume an toàn.
+**Lab 14 — Worklist.** Create tasks/manifest, simulate a crash after target insert before checkpointing, and resume safely.
 
-**Bài 15 — Online writes.** Cho source writer chạy trong khi copy; đo delta lag và cách đồng bộ.
+**Lab 15 — Online writes.** Keep a source writer active during copy; measure delta lag and sync strategy.
 
-**Bài 16 — Read canary.** Cho một cohort đọc target, so response/hashes với source theo canonical projection.
+**Lab 16 — Read canary.** Route a cohort to read the target; compare responses/hashes with the source via canonical projection.
 
-**Bài 17 — Indexes.** Tạo index riêng trên target, dùng `EXPLAIN` và query từ Repository.
+**Lab 17 — Indexes.** Build target indexes, inspect `EXPLAIN`, and query through the Repository.
 
-**Bài 18 — Reactive copy.** Dùng `flatMap` concurrency giới hạn; xử lý retry mà không tự subscribe nhánh mutation.
+**Lab 18 — Reactive copy.** Use bounded-concurrency `flatMap`; handle retries without calling `subscribe()` in mutation branches.
 
-**Bài 19 — Split aggregate.** Tách customer thành profile và preference docs; xác định transaction boundary hoặc marker/state machine.
+**Lab 19 — Split aggregate.** Split customer into profile and preference documents; establish transaction boundaries or marker/state machines.
 
-**Bài 20 — Cross-bucket.** Chuyển vào bucket khác trong lab; thử cấu hình Template/Repository/permissions độc lập.
+**Lab 20 — Cross-bucket.** Move into another bucket in the lab; test separate Template/Repository/RBAC configurations.
 
-**Bài 21 — Write barrier.** Mô phỏng chuyển quyền ghi từ source sang target; kiểm tra legacy writer không ghi source sau đó.
+**Lab 21 — Write barrier.** Simulate switching write ownership from source to target; confirm legacy writers stop hitting the source.
 
-**Bài 22 — Rollback.** Sau khi target nhận update mới, thử rollback về source và chỉ ra dữ liệu sẽ mất nếu không reverse sync.
+**Lab 22 — Rollback.** After target receives new writes, attempt rolling back to source and show which updates would be lost without reverse sync.
 
-**Bài 23 — Backup.** Restore backup vào lab, kiểm tra các collections và dữ liệu mới sau backup bằng reconciliation.
+**Lab 23 — Backup.** Restore a backup into the lab and reconcile collections plus post-backup data.
 
-**Bài 24 — Incident drill.** Giả lập key collision/TTL mismatch; dừng migration, đối soát và đưa ra quyết định repair/cutover.
+**Lab 24 — Incident drill.** Simulate a key collision or TTL mismatch; pause migration, reconcile, and make a repair/cutover call.
 
-Chỉ chạy fault injection, làm rơi mạng, thay RBAC hoặc xóa collection trên **môi trường thử nghiệm có thể reset**.
+Run fault injections, network drops, RBAC swaps, or collection drops strictly in **resettable test environments**.
 
-## 49. Câu hỏi tự kiểm tra
+## 49. Self-Check Questions
 
-1. Vì sao cùng một document key ở hai collections không đại diện cho cùng một document?
-2. Bucket, scope và collection có những loại cấu hình/vận hành nào cần xem xét khi chuyển?
-3. Copy JSON khác với chuyển CAS, TTL và index như thế nào?
-4. Đổi `@Collection` có tự tạo collection mới không?
-5. Đổi `@Scope`/`@Collection` có đủ khi chuyển **bucket** không?
-6. Spring Data type discriminator/`_class` có thể ảnh hưởng đường đọc target ra sao?
-7. Vì sao KV read thành công không chứng minh Repository query target thành công?
-8. Khi nào nên giữ key cũ, khi nào nên đổi key pattern?
-9. Hai source keys khác nhau có thể collision sau transform thế nào?
-10. Vì sao target initial copy nên dùng insert-only thay vì upsert không điều kiện?
-11. Source CAS có thể được dùng như CAS target không?
-12. Dùng CAS token nguồn để so thứ tự event delta có đúng không?
-13. Làm sao giữ hoặc thay TTL theo policy trong khi copy?
-14. Source document hết hạn sau scan có thể gây ghost ở target không?
-15. Vì sao inventory manifest không phải snapshot value toàn database?
-16. Checkpoint phải ghi trước hay sau khi operation đạt outcome rõ?
-17. Nếu worker crash sau insert trước task ACK, retry cần làm gì?
-18. Thế nào là `COPIED` khác `VERIFIED`?
-19. Vì sao progress 100% copied chưa đủ để cutover?
-20. Online migration phải xử lý những loại delta nào?
-21. Nếu chỉ đồng bộ update mà không đồng bộ delete, hậu quả là gì?
-22. Vì sao một update cũ tới sau delete có thể làm document hồi sinh?
-23. Cần loại revision/sequence nào để kiểm soát ordering?
-24. XDCR hoặc DCP/CDC có mặc định đáp ứng mọi scope/collection mapping không?
-25. Dual-write hai KV calls độc lập có atomic không?
-26. `@Transactional` trên service có tự gộp hai bucket/cluster không?
-27. `collection.upsert` trong SDK transaction callback có tự tham gia transaction không?
-28. Transactional outbox giải quyết vấn đề gì và không giải quyết điều gì?
-29. “Source of truth” cần thay đổi khi nào trong cutover?
-30. Những writer nào dễ bị quên khi chuyển quyền ghi?
-31. Read fallback từ target về source có thể che dấu lỗi nào?
-32. SQL++ `REQUEST_PLUS` có tạo consistent snapshot của mọi bước migration không?
-33. Index source có dùng được ở target khác collection không?
-34. Làm sao kiểm chứng tenant isolation trong target?
-35. Vì sao count bằng nhau không chứng minh key coverage?
-36. Canonical projection có vai trò gì khi JSON shape source/target khác nhau?
-37. CAS có giúp ngăn một writer v1 xóa field v2 khi ghi full JSON có CAS mới không?
-38. Vì sao bucket/cluster mới cần kiểm tra capacity/RBAC/TLS?
-39. Reactive `flatMap` và `retryWhen` ảnh hưởng migration ra sao?
-40. Khi nào nên dùng multi-document transaction cho một aggregate?
-41. Vì sao không mở một transaction cho toàn bộ campaign nhiều giờ?
-42. Trước cutover, rollback khác sau write cutover ở đâu?
-43. Vì sao rollback binary không đủ nếu source đã stale?
-44. Backup có bảo đảm giữ mọi write sau thời điểm sao lưu không?
-45. Những stop criteria nào phải ngăn production cutover?
-46. Khi nào mới có thể xóa source collection hoặc bỏ quyền source writer?
-47. Test nào chứng minh target không hồi sinh document đã delete/expire?
-48. Những bằng chứng nào cần lưu để phát hành quyết định GO?
+1. Why do identical document keys in two collections not represent the same document?
+2. Which bucket, scope, and collection configuration/operational properties must be reviewed before moving?
+3. How does copying JSON differ from migrating CAS, TTL, and indexes?
+4. Does changing `@Collection` automatically create the new collection?
+5. Is changing `@Scope`/`@Collection` enough when moving across **buckets**?
+6. How can Spring Data type discriminators/`_class` affect target read paths?
+7. Why does a successful KV read not prove target Repository queries succeed?
+8. When should you keep old keys vs. change the key pattern?
+9. How can two different source keys collide after transformation?
+10. Why should target initial copy use insert-only instead of unconditional upsert?
+11. Can source CAS be used as target CAS?
+12. Is using source CAS tokens to order delta events valid?
+13. How do you preserve or adjust TTL per policy during copying?
+14. Can a source document expiring after scanning create a ghost in the target?
+15. Why is an inventory manifest not a value snapshot of the whole database?
+16. Should checkpoints be saved before or after an operation reaches a clear outcome?
+17. If a worker crashes after insert before task ACK, what should a retry do?
+18. How does `COPIED` differ from `VERIFIED`?
+19. Why is 100% copied progress insufficient for cutover?
+20. Which delta types must an online migration handle?
+21. If you sync updates without syncing deletes, what happens?
+22. Why can a stale update arriving after a delete resurrect a document?
+23. What kind of revision/sequence is required to enforce ordering?
+24. Do XDCR or DCP/CDC automatically support every scope/collection mapping?
+25. Is dual-writing with two independent KV calls atomic?
+26. Does `@Transactional` on a service method automatically span two buckets or clusters?
+27. Does `collection.upsert` inside an SDK transaction callback automatically join the transaction?
+28. What does a transactional outbox solve, and what does it not solve?
+29. When must the “source of truth” shift during cutover?
+30. Which writers are commonly forgotten during write-ownership handoff?
+31. Which bugs can read fallbacks from target to source hide?
+32. Does SQL++ `REQUEST_PLUS` create a consistent snapshot across all migration steps?
+33. Do source indexes apply to a target in a different collection?
+34. How do you verify tenant isolation in the target?
+35. Why do equal counts not prove key coverage?
+36. What role does a canonical projection play when source and target JSON shapes differ?
+37. Does CAS stop a v1 writer from dropping v2 fields when saving full JSON with a fresh CAS?
+38. Why do new buckets or clusters require capacity, RBAC, and TLS verification?
+39. How do reactive `flatMap` and `retryWhen` impact migration behavior?
+40. When should a multi-document transaction be used for an aggregate?
+41. Why should you never open one transaction for an entire multi-hour campaign?
+42. How does pre-cutover rollback differ from post-write-cutover rollback?
+43. Why is a binary rollback insufficient if the source has gone stale?
+44. Do backups automatically capture writes occurring after backup time?
+45. Which stop criteria must block production cutover?
+46. When is it safe to delete the source collection or revoke source writer permissions?
+47. Which tests prove the target never resurrects deleted or expired documents?
+48. What evidence must be archived before approving a GO cutover decision?
 
-## 50. Ghi nhớ
+## 50. Takeaways
 
-**Chuyển dữ liệu sang scope, collection hoặc bucket mới là thay đổi về ranh giới lưu trữ và sở hữu dữ liệu**, không chỉ là copy JSON. Một document được xác định bởi **bucket + scope + collection + key**; CAS, TTL, type metadata, index và quyền truy cập phải được xem riêng khi target thay đổi.
+**Moving data to a new scope, collection, or bucket changes storage boundaries and data ownership**, not just JSON files. A document is defined by **bucket + scope + collection + key**; CAS, TTL, type metadata, indexes, and access controls must each be handled explicitly when the target changes.
 
-**Initial copy không đủ cho online migration.** Cần checkpoint/replay an toàn, source/target key mapping không collision, chính sách insert-only/conditional write, đồng bộ create–update–delete–expiry, revision guard chống event trễ và final verification. Cùng `@Id` hoặc cùng số lượng document không chứng minh source và target tương đương.
+**Initial copying is not enough for online migrations.** You need crash-safe checkpoint/replay, collision-free source-to-target key mappings, insert-only/conditional write policies, synchronized creates–updates–deletes–expiries, revision guards against late events, and final verification. Identical `@Id` strings or matching document counts never prove source and target equivalence.
 
-**Cutover là điểm chuyển source of truth.** Trước cutover, source còn đáng tin và rollback dễ hơn; sau khi target nhận các write độc quyền, source có thể stale, nên rollback đòi reverse sync hoặc một quyết định forward fix có kiểm chứng. Không xóa source trong rollback window và không mặc định `@Transactional`/XDCR/Reactive APIs tự cung cấp atomicity xuyên những ranh giới không được hỗ trợ.
+**Cutover is the point where the source of truth transfers.** Before cutover, the source remains authoritative and rollback is simpler; once the target takes exclusive writes, the source turns stale, meaning rollback requires reverse synchronization or a verified forward fix. Never delete the source inside the rollback window, and never assume `@Transactional`, XDCR, or Reactive APIs provide atomicity across unsupported boundaries.
 
-Cuối cùng, chỉ công bố migration hoàn thành khi có **integration tests trên Couchbase thật**, gồm target collision, mapping Spring Data, TTL, readback parity, live updates, delete/tombstones, crash giữa insert và checkpoint, write barrier, rollback sau cutover và backup/restore rehearsal. Một migration an toàn là migration **không làm mất cập nhật hợp lệ, không lộ dữ liệu xuyên tenant, có thể chạy lại và có đường phục hồi khi hệ thống gián đoạn**.
+Finally, declare migration complete only after **integration tests on real Couchbase**: target collisions, Spring Data mapping, TTL preservation, readback parity, live updates, deletes/tombstones, crashes between insert and checkpoint, write barriers, post-cutover rollbacks, and backup/restore rehearsals. A safe migration is one that **never drops valid updates, never leaks data across tenants, is re-runnable, and has a tested recovery path when disruptions occur**.

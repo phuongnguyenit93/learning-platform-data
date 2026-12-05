@@ -1,64 +1,64 @@
-# Repository, lớp tích hợp web và nguồn sinh định danh phiên
+# Repositories, the Web Integration Layer, and Session ID Generation
 
-Spring Session tách việc quản lý phiên thành ba phần có trách nhiệm riêng: **repository tạo và lưu đối tượng phiên**, **lớp tích hợp Servlet đưa phiên đó vào API `HttpSession` của ứng dụng**, và **bộ phân giải định danh phiên trao đổi session ID giữa trình duyệt với máy chủ**. Hiểu đúng ranh giới này giúp cấu hình Redis hoặc JDBC mà không phải thay đổi mã controller, đồng thời tránh nhầm lẫn giữa nơi lưu phiên và nơi truyền định danh phiên.
+Spring Session separates session management into three components with distinct responsibilities: **the repository that creates and persists session objects**, **the Servlet integration layer that exposes those sessions through the application's `HttpSession` API**, and **the session ID resolver that exchanges the session ID between browser and server**. Understanding this boundary properly lets you configure Redis or JDBC without rewriting controller code, while avoiding confusion between where sessions are stored and how session identifiers are transmitted.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Trong ứng dụng Spring MVC dùng Servlet, controller thường gọi `request.getSession()` hoặc nhận `HttpSession` qua tham số. Spring Session giữ nguyên cách lập trình này bằng cách đặt một filter ở trước phần còn lại của chuỗi xử lý request. Filter tìm session ID trong request, tải phiên từ repository, rồi cung cấp một đối tượng tương thích với `HttpSession` cho mã ứng dụng.
+In a Servlet-based Spring MVC application, controllers typically call `request.getSession()` or receive `HttpSession` as a parameter. Spring Session preserves this programming model by placing a filter ahead of the rest of the request-processing chain. The filter extracts the session ID from the request, loads the session from the repository, and supplies an `HttpSession`-compatible object to application code.
 
 ```mermaid
 flowchart TD
-    C[Trình duyệt hoặc API client] -->|Cookie hoặc header chứa session ID| F[SessionRepositoryFilter]
-    F --> R[HttpSessionIdResolver<br/>đọc ID từ request]
+    C[Browser or API client] -->|Cookie or header containing session ID| F[SessionRepositoryFilter]
+    F --> R[HttpSessionIdResolver<br/>reads ID from request]
     R -->|session ID| S[SessionRepository]
-    S -->|Session hoặc không tìm thấy| F
+    S -->|Session or not found| F
     F --> H[HttpServletRequest / HttpSession wrapper]
     H --> SEC[Spring Security filter chain]
-    SEC --> CTRL[Controller và service]
+    SEC --> CTRL[Controllers and services]
     CTRL --> H
     H --> F
-    F -->|save session khi hoàn tất request| S
-    F -->|đặt hoặc hết hạn cookie/header| R
+    F -->|save session on request completion| S
+    F -->|set or expire cookie/header| R
     R --> C
 ```
 
-Ba câu hỏi cần được trả lời riêng:
+Three questions must be answered separately:
 
-1. **Phiên được tạo và lưu ở đâu?** `SessionRepository` chịu trách nhiệm tạo, tìm, lưu và xóa đối tượng `Session`.
-2. **API Servlet nhận phiên bằng cách nào?** `SessionRepositoryFilter` kết nối repository với `HttpServletRequest`, `HttpServletResponse` và `HttpSession`.
-3. **Máy chủ biết ID nào thuộc request hiện tại bằng cách nào?** `HttpSessionIdResolver` đọc ID từ cookie hoặc header và ghi ID trở lại response khi cần.
+1. **Where are sessions created and stored?** `SessionRepository` is responsible for creating, finding, saving, and deleting `Session` objects.
+2. **How does the Servlet API obtain the session?** `SessionRepositoryFilter` bridges the repository with `HttpServletRequest`, `HttpServletResponse`, and `HttpSession`.
+3. **How does the server know which ID belongs to the current request?** `HttpSessionIdResolver` reads the ID from a cookie or header and writes the ID back to the response when needed.
 
-Repository không quyết định trình duyệt gửi ID bằng cookie hay header. Resolver cũng không lưu dữ liệu phiên. Filter điều phối hai thành phần đó và làm cho ứng dụng Servlet sử dụng phiên qua API quen thuộc.
+The repository does not decide whether the browser sends the ID via a cookie or a header. Nor does the resolver store session data. The filter coordinates those two components and lets the Servlet application use sessions through the familiar API.
 
-## 2. Abstraction `Session` và `SessionRepository`
+## 2. The `Session` and `SessionRepository` Abstractions
 
-Spring Session định nghĩa API độc lập với kho lưu trữ. Hai abstraction cơ bản là `Session` và `SessionRepository` trong package `org.springframework.session`.
+Spring Session defines a store-independent API. The two foundational abstractions are `Session` and `SessionRepository` in the `org.springframework.session` package.
 
 ### `Session`
 
-`Session` mô tả trạng thái của một phiên mà không phụ thuộc Redis, JDBC hay bộ nhớ cục bộ. Một đối tượng phiên cung cấp các thông tin và thao tác chính:
+`Session` describes a session's state independently of Redis, JDBC, or local memory. A session object provides these core fields and operations:
 
-- Định danh phiên thông qua `getId()`.
-- Thời điểm tạo và thời điểm truy cập gần nhất.
-- Khoảng không hoạt động tối đa (maximum inactive interval) và khả năng xác định phiên đã hết hạn.
-- Đọc, ghi, liệt kê và xóa các attribute bằng tên.
+- The session identifier via `getId()`.
+- Creation timestamp and last accessed timestamp.
+- Maximum inactive interval and ability to determine whether the session has expired.
+- Reading, writing, listing, and removing attributes by name.
 
-Các attribute là dữ liệu ứng dụng gắn với phiên, ví dụ mã bản nháp hoặc bước hiện tại của một quy trình. Repository lưu metadata của phiên cùng các attribute này theo cách triển khai của nó. Ứng dụng nên giữ attribute nhỏ, dễ tuần tự hóa và không đưa entity lớn hoặc thông tin bí mật không cần thiết vào phiên.
+Attributes are application data bound to the session, such as a draft ID or the current step of a workflow. The repository persists the session's metadata along with these attributes according to its implementation. Applications should keep attributes small and easy to serialize, and avoid putting large entities or unnecessary secrets into sessions.
 
 ### `SessionRepository<S extends Session>`
 
-`SessionRepository` là hợp đồng lưu trữ tổng quát. Các thao tác cốt lõi gồm:
+`SessionRepository` is the generic storage contract. Its core operations are:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `createSession()` | Tạo một đối tượng phiên mới với định danh mới và cấu hình thời hạn mặc định của repository |
-| `save(session)` | Lưu trạng thái phiên vào kho lưu trữ |
-| `findById(id)` | Tìm phiên theo ID; trả về `null` khi không có phiên còn hiệu lực tương ứng |
-| `deleteById(id)` | Xóa phiên theo ID |
+| `createSession()` | Creates a new session object with a fresh identifier and the repository's default expiration settings |
+| `save(session)` | Persists session state to the data store |
+| `findById(id)` | Looks up a session by ID; returns `null` when no valid session matches |
+| `deleteById(id)` | Deletes a session by ID |
 
-Tham số kiểu `S` cho phép mỗi repository sử dụng kiểu triển khai `Session` phù hợp. Mã ứng dụng tích hợp Servlet thường không cần gọi trực tiếp các phương thức này vì `SessionRepositoryFilter` thực hiện việc tải và lưu phiên. API trực tiếp hữu ích khi xây dựng hạ tầng riêng, công cụ quản trị hoặc kiểm thử repository.
+The type parameter `S` allows each repository to use an appropriate `Session` implementation class. Servlet-integrated application code usually does not call these methods directly because `SessionRepositoryFilter` handles loading and saving sessions. The direct API is useful when building custom infrastructure, administrative tools, or repository tests.
 
-Ví dụ dưới đây minh họa vòng đời qua API repository. Kiểu `S` được quyết định bởi repository được inject; ví dụ không giả định mọi kho lưu trữ đều dùng cùng một lớp session cụ thể.
+The example below illustrates the lifecycle through the repository API. The type `S` is determined by the injected repository; the example does not assume every store uses the same concrete session class.
 
 ```java
 import org.springframework.session.Session;
@@ -71,7 +71,7 @@ public class TemporaryFlowStore {
         session.setAttribute("flow.step", "ADDRESS");
         session.setAttribute("flow.reference", "draft-4821");
 
-        // Khi gọi API repository trực tiếp, ứng dụng chủ động lưu thay đổi.
+        // When calling the repository API directly, the application explicitly saves changes.
         repository.save(session);
         return session.getId();
     }
@@ -88,45 +88,45 @@ public class TemporaryFlowStore {
 }
 ```
 
-Trong ứng dụng web, không nên tự gọi `save` sau mỗi `setAttribute` khi đang thao tác qua `HttpSession` được filter quản lý. Filter theo dõi phiên trong request và lưu thay đổi theo cơ chế tích hợp của Spring Session. Quy tắc gọi `save` ở ví dụ trên áp dụng cho trường hợp dùng trực tiếp `SessionRepository`.
+In a web application, do not manually call `save` after every `setAttribute` when working through a filter-managed `HttpSession`. The filter tracks the session during the request and saves changes via Spring Session's integration mechanism. The rule to call `save` in the example above applies when using `SessionRepository` directly.
 
-## 3. Các loại repository thường gặp
+## 3. Common Repository Types
 
-### Repository trong bộ nhớ
+### In-Memory Repository
 
-`MapSessionRepository` lưu session trong một map ở bộ nhớ của tiến trình. Nó hữu ích cho thử nghiệm, ví dụ nhỏ hoặc môi trường phát triển không cần dữ liệu dùng chung. Mỗi instance ứng dụng có map riêng; khởi động lại tiến trình làm mất các phiên đang lưu. Vì vậy, map repository không đáp ứng yêu cầu chia sẻ session giữa nhiều instance trong môi trường production.
+`MapSessionRepository` stores sessions in an in-process memory map. It is useful for testing, small examples, or development environments where shared data is not needed. Each application instance has its own map; restarting the process loses stored sessions. Therefore, a map repository does not satisfy multi-instance session sharing in production.
 
-### Repository dùng Redis
+### Redis Repository
 
-Spring Session cung cấp repository dựa trên Redis. Các session được lưu trong Redis để nhiều instance ứng dụng có thể đọc cùng trạng thái khi chúng dùng chung cấu hình kết nối và namespace phù hợp. Tùy phiên bản và cấu hình, có các biến thể repository hỗ trợ lập chỉ mục để tìm phiên theo thuộc tính, chẳng hạn principal name.
+Spring Session provides Redis-backed repositories. Sessions are stored in Redis so multiple application instances can read the same state when sharing compatible connection settings and namespaces. Depending on version and configuration, repository variants support indexing to look up sessions by attributes such as principal name.
 
-Redis phù hợp khi cần truy cập nhanh và có hạ tầng Redis được vận hành riêng. Cần thiết kế TTL, dung lượng, chính sách eviction, bảo mật kết nối, khả năng dự phòng và giám sát. Redis là kho lưu session; cookie hoặc header của client vẫn chỉ mang session ID.
+Redis is a good fit when fast access is needed and Redis infrastructure is operated cleanly. You must plan TTLs, capacity, eviction policies, connection security, redundancy, and monitoring. Redis is the session store; the client's cookie or header still carries only the session ID.
 
-### Repository dùng JDBC
+### JDBC Repository
 
-Spring Session có repository dựa trên JDBC để lưu phiên trong cơ sở dữ liệu quan hệ. Cách này có thể phù hợp khi tổ chức muốn dùng hạ tầng cơ sở dữ liệu hiện có hoặc cần vận hành session trong cùng hệ sinh thái quản trị dữ liệu. Đổi lại, cần quản lý schema, chỉ mục, truy vấn dọn phiên hết hạn, tải đọc/ghi và ảnh hưởng lên cơ sở dữ liệu.
+Spring Session provides a JDBC-backed repository to store sessions in a relational database. This can fit when an organization wants to leverage existing database infrastructure or operate sessions inside the same data governance ecosystem. In return, you must manage the schema, indexes, expired-session cleanup queries, read/write load, and database impact.
 
-### Repository có hỗ trợ chỉ mục
+### Indexed Repositories
 
-Một số repository triển khai `FindByIndexNameSessionRepository`, mở rộng hợp đồng cơ bản để tìm các phiên theo tên và giá trị chỉ mục. Trường hợp thường gặp là tìm các phiên gắn với một người dùng đã xác thực bằng chỉ mục principal name. Khả năng này hữu ích cho quản lý phiên đăng nhập, ví dụ hiển thị hoặc giới hạn các phiên của cùng một tài khoản.
+Some repositories implement `FindByIndexNameSessionRepository`, extending the basic contract to look up sessions by index name and value. A common case is finding sessions associated with an authenticated user via the principal name index. This capability is helpful for login session management, such as displaying or limiting concurrent sessions for the same account.
 
-Không phải mọi repository đều hỗ trợ mọi loại chỉ mục. Hãy kiểm tra implementation đang sử dụng và cách nó lấy principal name. Việc truy vấn theo chỉ mục cần dữ liệu chỉ mục được tạo và duy trì đúng; không nên giả định có thể tìm mọi attribute tùy ý bằng một truy vấn miễn phí.
+Not every repository supports every kind of index. Check the implementation in use and how it extracts the principal name. Indexed lookups require index data to be built and maintained properly; do not assume you can search arbitrary attributes for free.
 
-| Repository | Nơi lưu | Dùng phù hợp khi | Điểm cần lưu ý |
+| Repository | Storage Location | Best Used When | Things to Watch |
 |---|---|---|---|
-| `MapSessionRepository` | Bộ nhớ tiến trình | Phát triển và kiểm thử | Không chia sẻ giữa instance, mất dữ liệu khi tiến trình dừng |
-| Redis-backed repository | Redis dùng chung | Nhiều instance cần truy cập session nhanh | TTL, eviction, dung lượng, kết nối và khả năng dự phòng |
-| JDBC-backed repository | Cơ sở dữ liệu quan hệ | Muốn dùng hạ tầng SQL hiện có | Schema, chỉ mục, dọn dữ liệu và tải đọc/ghi |
+| `MapSessionRepository` | Process memory | Development and testing | Not shared across instances; data lost on process stop |
+| Redis-backed repository | Shared Redis | Multiple instances needing fast session access | TTL, eviction, memory capacity, connections, and failover |
+| JDBC-backed repository | Relational database | Preferring existing SQL infrastructure | Schema, indexes, cleanup jobs, and read/write load |
 
-Chọn repository theo yêu cầu vận hành và vòng đời dữ liệu. Đổi repository không đòi hỏi controller chuyển sang API riêng của Redis hoặc JDBC; mục tiêu của abstraction là giữ phần lớn mã ứng dụng độc lập với implementation lưu trữ.
+Choose a repository based on operational requirements and data lifecycle needs. Switching repositories does not require controllers to adopt Redis- or JDBC-specific APIs; the goal of the abstraction is to keep most application code independent of the storage implementation.
 
-## 4. `SessionRepositoryFilter`: lớp tích hợp Servlet
+## 4. `SessionRepositoryFilter`: The Servlet Integration Layer
 
-`SessionRepositoryFilter` là cầu nối giữa Spring Session và Servlet API. Trong cấu hình Spring Session cho Servlet, filter này được đăng ký dưới tên bean chuẩn `springSessionRepositoryFilter`.
+`SessionRepositoryFilter` bridges Spring Session and the Servlet API. In Spring Session Servlet configuration, this filter is registered under the standard bean name `springSessionRepositoryFilter`.
 
-Ở đầu request, filter dùng resolver để lấy các session ID từ request. Với ID tìm được, filter gọi repository để tải session. Sau đó filter bọc request và response để các lời gọi Servlet như `getSession()`, `getSession(false)`, `setAttribute()` hoặc `invalidate()` làm việc với session do Spring Session quản lý.
+At the beginning of a request, the filter uses the resolver to extract session IDs from the request. For a discovered ID, the filter calls the repository to load the session. It then wraps the request and response so Servlet calls like `getSession()`, `getSession(false)`, `setAttribute()`, or `invalidate()` operate on the Spring Session-managed session.
 
-Trong quá trình xử lý, controller và service tiếp tục sử dụng `HttpSession` như bình thường:
+During request processing, controllers and services continue using `HttpSession` as usual:
 
 ```java
 import jakarta.servlet.http.HttpSession;
@@ -140,32 +140,32 @@ class WizardController {
         Integer current = (Integer) session.getAttribute("wizard.step");
         int next = current == null ? 1 : current + 1;
         session.setAttribute("wizard.step", next);
-        return "Đã chuyển đến bước " + next;
+        return "Moved to step " + next;
     }
 }
 ```
 
-Khi request kết thúc và response được hoàn tất, filter lưu các thay đổi phiên theo cơ chế của repository. Nếu một phiên mới được tạo, resolver ghi định danh vào response. Khi phiên bị invalidate, resolver được yêu cầu hết hạn định danh phía client. Nhờ vậy controller không cần tự đọc cookie, tự truy vấn Redis hoặc tự ghi bản ghi session vào JDBC.
+When the request ends and the response is finalized, the filter persists session changes according to the repository's mechanism. If a new session was created, the resolver writes its identifier to the response. When a session is invalidated, the resolver is asked to expire the client-side identifier. Consequently, controllers never need to parse cookies, query Redis, or write JDBC session rows themselves.
 
-Filter phải chạy trước những filter cần đọc session. Đặc biệt, `SessionRepositoryFilter` cần đứng trước Spring Security filter chain để `SecurityContext` được tải và lưu qua session Spring Session đúng cách. Các annotation cấu hình như `@EnableRedisHttpSession` hoặc `@EnableJdbcHttpSession` thường tạo hạ tầng filter/repository cần thiết; không đăng ký thêm một filter trùng lặp nếu cấu hình đã tạo filter đó.
+The filter must run before filters that read the session. In particular, `SessionRepositoryFilter` needs to run ahead of the Spring Security filter chain so `SecurityContext` is loaded and saved through the Spring Session properly. Configuration annotations such as `@EnableRedisHttpSession` or `@EnableJdbcHttpSession` normally set up the necessary filter/repository infrastructure; avoid registering a duplicate filter manually if configuration already creates one.
 
-Tên package Servlet phụ thuộc phiên bản nền tảng. Spring Session 3.x dùng Jakarta Servlet (`jakarta.servlet`); các thế hệ cũ hơn thuộc hệ `javax.servlet`. Cần đồng bộ phiên bản Spring Session với Spring Boot, Spring Framework và container Servlet của ứng dụng.
+The Servlet package name depends on the platform version. Spring Session 3.x uses Jakarta Servlet (`jakarta.servlet`); older generations belong to `javax.servlet`. Keep your Spring Session version aligned with Spring Boot, Spring Framework, and the application's Servlet container.
 
-## 5. `HttpSessionIdResolver`: cách trao đổi session ID
+## 5. `HttpSessionIdResolver`: Exchanging Session IDs
 
-`HttpSessionIdResolver` định nghĩa cách Spring Session đọc và ghi session ID ở biên HTTP. Hợp đồng của resolver có ba thao tác:
+`HttpSessionIdResolver` defines how Spring Session reads and writes the session ID at the HTTP boundary. The resolver contract has three operations:
 
-- `resolveSessionIds(request)`: đọc danh sách ID phiên từ request hiện tại.
-- `setSessionId(request, response, sessionId)`: gửi ID phiên về client khi cần tạo hoặc thay đổi định danh.
-- `expireSession(request, response)`: yêu cầu client xóa hoặc hết hạn định danh phiên đang giữ.
+- `resolveSessionIds(request)`: reads the list of session IDs from the current request.
+- `setSessionId(request, response, sessionId)`: sends the session ID back to the client when creating or rotating an identifier.
+- `expireSession(request, response)`: instructs the client to clear or expire the held session identifier.
 
-Resolver chỉ xử lý việc trao đổi định danh. Nó không tạo đối tượng `Session`, không quyết định TTL của repository và không lưu attribute. Những việc đó thuộc repository và filter.
+The resolver handles only identifier transport. It does not create `Session` objects, determine repository TTLs, or store attributes. Those belong to the repository and the filter.
 
-### Cookie resolver
+### Cookie Resolver
 
-`CookieHttpSessionIdResolver` là lựa chọn phổ biến cho trình duyệt. Nó đọc session ID từ cookie và ghi cookie vào response. Cookie là một giá trị tham chiếu đến phiên phía máy chủ; không nên đưa dữ liệu nghiệp vụ hoặc thông tin xác thực tùy ý vào cookie session.
+`CookieHttpSessionIdResolver` is the common choice for browsers. It reads the session ID from a cookie and writes the cookie to the response. A cookie is a reference value pointing to a server-side session; never place arbitrary business data or authentication secrets inside the session cookie.
 
-Cookie được tuần tự hóa bởi `CookieSerializer`. `DefaultCookieSerializer` cho phép cấu hình tên cookie, path, domain, thuộc tính `HttpOnly`, `Secure`, `SameSite` và thời hạn cookie phía trình duyệt. Ví dụ cấu hình:
+Cookies are serialized by `CookieSerializer`. `DefaultCookieSerializer` lets you configure cookie name, path, domain, `HttpOnly`, `Secure`, `SameSite`, and browser-side cookie lifetime. Example configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -194,13 +194,13 @@ class SessionCookieConfiguration {
 }
 ```
 
-Trong mã sản phẩm, có thể khai báo biến trực tiếp là `DefaultCookieSerializer` để không cần ép kiểu. `Secure=true` yêu cầu trình duyệt chỉ gửi cookie qua HTTPS; môi trường phát triển chạy HTTP cần cấu hình phù hợp với cách chạy thực tế. Nếu ứng dụng nằm sau reverse proxy, phải cấu hình nhận diện HTTPS từ proxy một cách tin cậy để cookie không bị phát hành sai thuộc tính.
+In production code, you can declare the bean variable directly as `DefaultCookieSerializer` if appropriate to avoid extra wiring. `Secure=true` instructs browsers to send the cookie only over HTTPS; HTTP development environments must be configured according to how they actually run. If the application sits behind a reverse proxy, configure trusted HTTPS proxy detection so cookies are not issued with wrong attributes.
 
-`HttpOnly` ngăn JavaScript đọc cookie qua API trình duyệt thông thường, `Secure` giới hạn cookie trên kết nối bảo mật và `SameSite` giúp kiểm soát việc gửi cookie trong ngữ cảnh site khác. Các thuộc tính này bổ trợ cho TLS, CSRF protection, chính sách domain/path và kiểm soát truy cập; không thay thế các biện pháp bảo mật còn lại.
+`HttpOnly` prevents JavaScript from reading cookies via standard browser APIs, `Secure` restricts cookies to encrypted connections, and `SameSite` helps control cookie transmission in cross-site contexts. These attributes complement TLS, CSRF protection, domain/path policies, and access control; they do not replace the remaining security controls.
 
-### Header resolver
+### Header Resolver
 
-Với client không dựa vào cơ chế cookie tự động của trình duyệt, có thể dùng `HeaderHttpSessionIdResolver` để trao đổi ID qua HTTP header. Ví dụ resolver tích hợp sẵn cho header `x-auth-token`:
+For clients that do not rely on automatic browser cookies, you can use `HeaderHttpSessionIdResolver` to exchange IDs over HTTP headers. Example built-in resolver for the `x-auth-token` header:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -213,46 +213,46 @@ HttpSessionIdResolver httpSessionIdResolver() {
 }
 ```
 
-Client phải đọc ID từ response header và gửi lại trong header tương ứng ở request sau. Cách này thường phù hợp với ứng dụng native hoặc API client có thể chủ động quản lý header. Trình duyệt không tự động gửi một header tùy chỉnh như gửi cookie, nên frontend phải quản lý vòng đời ID rõ ràng.
+Clients must read the ID from the response header and send it back in the matching header on subsequent requests. This approach generally fits native apps or API clients that manage headers explicitly. Browsers do not automatically attach a custom header the way they attach cookies, so frontends must manage the ID lifecycle explicitly.
 
-Header resolver không biến session ID thành access token có thể công khai. Session ID vẫn là thông tin mang quyền sử dụng phiên: phải truyền qua TLS, tránh ghi vào log, analytics hoặc URL, và phải xóa ở client khi đăng xuất. Việc dùng header cũng không tự giải quyết xác thực, phân quyền, CORS hay CSRF; cần đánh giá toàn bộ mô hình bảo mật của ứng dụng.
+Using a header resolver does not turn a session ID into a publicly sharable token. The session ID remains an authority-bearing credential: transmit it over TLS, keep it out of logs, analytics, and URLs, and clear it on the client upon logout. Using a header also does not automatically solve authentication, authorization, CORS, or CSRF; evaluate the full application security model.
 
-### Resolver tùy chỉnh
+### Custom Resolvers
 
-Ứng dụng có thể triển khai `HttpSessionIdResolver` khi cần một định dạng cookie hoặc header riêng. Khi đó cần xử lý nhất quán cả ba thao tác: đọc ID, phát hành ID và hết hạn ID. Một resolver chỉ đọc được ID nhưng không xóa được cookie/header cũ có thể khiến client liên tục gửi lại định danh không còn hợp lệ. Không nên tự viết resolver nếu cookie hoặc header resolver có sẵn đáp ứng yêu cầu.
+An application can implement `HttpSessionIdResolver` when a custom cookie or header format is required. In that case, handle all three operations consistently: reading IDs, issuing IDs, and expiring IDs. A resolver that reads IDs without clearing stale cookies/headers can leave clients repeatedly sending invalid identifiers. Avoid writing a custom resolver if built-in cookie or header resolvers meet your needs.
 
-## 6. Nguồn sinh session ID và vòng đời định danh
+## 6. Session ID Generation and Identifier Lifecycle
 
-Session ID được tạo khi repository tạo một phiên mới. Cụ thể, `createSession()` trả về đối tượng `Session` mới với ID do implementation phiên/repository quản lý. Ví dụ `MapSession` sử dụng định danh ngẫu nhiên theo mặc định. Repository lưu phiên dưới ID đó và filter dùng ID để tìm lại phiên ở request sau.
+Session IDs are generated when the repository creates a new session. Specifically, `createSession()` returns a new `Session` object with an ID managed by the session/repository implementation. For example, `MapSession` uses a random identifier by default. The repository stores the session under that ID, and the filter uses the ID to retrieve the session on subsequent requests.
 
-Đây là luồng trách nhiệm:
+Here is the flow of responsibilities:
 
-1. Ứng dụng hoặc Servlet API yêu cầu tạo session.
-2. `SessionRepositoryFilter` yêu cầu repository tạo session mới.
-3. Repository trả về `Session` có ID mới.
-4. Resolver ghi ID vào cookie hoặc header trong response.
-5. Client gửi lại ID ở request kế tiếp.
-6. Resolver trích ID, filter gọi `findById(id)` để tải phiên.
+1. The application or Servlet API requests session creation.
+2. `SessionRepositoryFilter` asks the repository to create a new session.
+3. The repository returns a `Session` with a new ID.
+4. The resolver writes the ID into a cookie or header in the response.
+5. The client sends the ID back on the next request.
+6. The resolver extracts the ID, and the filter calls `findById(id)` to load the session.
 
-**Resolver không phải nguồn sinh ID.** `CookieHttpSessionIdResolver` và `HeaderHttpSessionIdResolver` chỉ vận chuyển ID qua HTTP. `CookieSerializer` định dạng cookie, không tạo ra ID. Việc tự tạo một chuỗi dễ đoán trong controller hoặc lấy ID từ tên người dùng sẽ phá vỡ tính khó đoán và có thể gây chiếm quyền phiên.
+**The resolver is not the source of IDs.** `CookieHttpSessionIdResolver` and `HeaderHttpSessionIdResolver` merely transport the ID over HTTP. `CookieSerializer` formats cookies; it does not generate IDs. Generating a predictable string in a controller or deriving an ID from a username breaks unpredictability and enables session hijacking.
 
-Session ID cần duy nhất và khó đoán để người khác không thể suy ra hoặc thử lần lượt ID của người dùng khác. Coi ID như một bearer secret: người nắm được ID có thể có khả năng tiếp tục phiên tương ứng nếu các lớp bảo vệ khác không ngăn cản. Không gửi ID qua query string, không đưa vào liên kết, không ghi đầy đủ vào log và không chia sẻ ID giữa người dùng.
+Session IDs must be unique and unpredictable so attackers cannot guess or enumerate another user's ID. Treat the ID as a bearer secret: anyone holding the ID may be able to resume that session unless other protections block it. Never send IDs in query strings, put them in links, log them in full, or share IDs across users.
 
-### Thay đổi ID sau xác thực
+### Rotating the ID After Authentication
 
-Sau khi người dùng đăng nhập hoặc thay đổi mức quyền, ứng dụng cần chống session fixation. Spring Security cung cấp chiến lược bảo vệ session fixation; tùy chiến lược, ID hiện tại có thể được thay đổi hoặc session được tạo mới và các attribute hợp lệ được chuyển sang. Spring Session tích hợp với Servlet API để thao tác thay đổi ID được phản ánh vào repository và resolver.
+After a user logs in or changes privilege levels, the application must defend against session fixation. Spring Security provides session fixation protection strategies; depending on the strategy, the current ID may be rotated or a new session created with valid attributes migrated over. Spring Session integrates with the Servlet API so ID-rotation operations propagate to both the repository and the resolver.
 
-Không lưu session ID vào hồ sơ người dùng hoặc dùng nó làm định danh nghiệp vụ ổn định. ID có thể thay đổi trong quá trình xác thực và biến mất khi session hết hạn hoặc đăng xuất. Khi cần nhận diện người dùng, dùng principal/user ID của tầng xác thực và nghiệp vụ.
+Do not store the session ID in a user profile or treat it as a stable business identifier. The ID can change during authentication and vanishes when the session expires or logs out. To identify users, use the principal/user ID from the authentication and business layers.
 
-### Hết hạn và đăng xuất
+### Expiration and Logout
 
-Khi session hết hạn hoặc bị xóa, `findById` có thể không tìm thấy phiên. Ứng dụng cần xử lý trường hợp đó như trạng thái bình thường: yêu cầu đăng nhập lại hoặc khôi phục quy trình từ dữ liệu nghiệp vụ đã lưu. Khi đăng xuất, cần invalidate/xóa session theo cơ chế tích hợp và để resolver hết hạn cookie hoặc xóa định danh ở client. Xóa cookie phía trình duyệt mà không xóa phiên phía repository có thể để lại dữ liệu cho đến khi TTL dọn dẹp; ngược lại, xóa phiên phía repository nhưng giữ cookie cũ sẽ khiến request sau gửi ID không còn hiệu lực.
+When a session expires or is deleted, `findById` may not find a session. Applications should treat that as a normal state: prompt for re-authentication or restore workflows from saved business data. On logout, invalidate/delete the session via the integration mechanism and let the resolver expire the cookie or clear the client-side identifier. Clearing the browser cookie without deleting the repository session leaves data behind until TTL cleanup; conversely, deleting the repository session while keeping an old cookie causes the next request to send an invalid ID.
 
-TTL của repository và tuổi thọ cookie là hai cấu hình liên quan nhưng khác nhau. TTL quyết định phiên phía máy chủ còn được giữ bao lâu; tuổi thọ cookie quyết định trình duyệt giữ định danh bao lâu. Cookie hết hạn không nhất thiết xóa ngay dữ liệu phiên phía máy chủ, và dữ liệu phiên phía máy chủ hết hạn sẽ làm cookie còn lại trở thành tham chiếu không hợp lệ.
+Repository TTL and cookie lifetime are two related but separate settings. TTL determines how long the server retains the session; cookie lifetime determines how long the browser keeps the identifier. An expired cookie does not immediately delete server-side session data, and expired server-side session data turns any remaining cookie into an invalid reference.
 
-## 7. Cấu hình tích hợp với repository
+## 7. Configuring Repository Integration
 
-Với Redis, cấu hình Servlet thường bật repository thông qua `@EnableRedisHttpSession`. `RedisConnectionFactory` phải được cung cấp bởi cấu hình Spring hoặc Spring Boot. Ví dụ sau cho thấy cấu hình session timeout và resolver cookie có thể được kết hợp:
+With Redis, Servlet configuration typically enables the repository via `@EnableRedisHttpSession`. A `RedisConnectionFactory` must be supplied by Spring or Spring Boot configuration. The example below shows how session timeout and a cookie resolver can be combined:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -261,48 +261,48 @@ import org.springframework.session.data.redis.config.annotation.web.http.EnableR
 @Configuration
 @EnableRedisHttpSession(maxInactiveIntervalInSeconds = 1800)
 class RedisSessionConfiguration {
-    // RedisConnectionFactory được cung cấp bởi cấu hình ứng dụng.
-    // HttpSessionIdResolver có thể được khai báo riêng như ví dụ cookie ở trên.
+    // RedisConnectionFactory is provided by application configuration.
+    // HttpSessionIdResolver can be declared separately as in the cookie example above.
 }
 ```
 
-Với JDBC, có thể dùng `@EnableJdbcHttpSession` và cung cấp `DataSource` cùng schema Spring Session phù hợp. Cả hai kiểu cấu hình đều tạo hạ tầng để filter kết nối Servlet API với repository. Tên annotation và thuộc tính cấu hình cần khớp phiên bản Spring Session đang dùng.
+With JDBC, you can use `@EnableJdbcHttpSession` and supply a `DataSource` along with the matching Spring Session schema. Both configuration styles build the infrastructure so the filter connects the Servlet API to the repository. Annotation names and configuration attributes must match the Spring Session version in use.
 
-Trong Spring Boot, starter và auto-configuration có thể tự cấu hình một phần hạ tầng. Hãy xác định rõ ai chịu trách nhiệm đăng ký repository, filter và resolver. Tránh vừa bật cơ chế auto-configuration vừa tự đăng ký filter hoặc bean resolver trùng tên/khác thứ tự, vì có thể dẫn đến filter chạy hai lần hoặc resolver không được chọn như mong đợi.
+In Spring Boot, starters and auto-configuration may configure part of this infrastructure automatically. Make it explicit who owns registering the repository, filter, and resolver. Avoid enabling auto-configuration while also manually registering duplicate filter or resolver beans with conflicting names or orders, as that can cause the filter to run twice or the wrong resolver to be picked.
 
-## 8. Những lỗi tích hợp thường gặp
+## 8. Common Integration Mistakes
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Request nào cũng tạo session mới | Client không gửi lại cookie/header, domain/path không khớp hoặc resolver đọc sai tên | Kiểm tra request/response header trong môi trường thử nghiệm và cấu hình resolver |
-| Controller không thấy session đã tạo ở request trước | Filter chưa đăng ký, chạy sai thứ tự hoặc các instance dùng repository khác nhau | Kiểm tra `SessionRepositoryFilter`, filter order, cookie và cấu hình kho dùng chung |
-| Spring Security không giữ trạng thái đăng nhập | Session filter chạy sau Security filter chain hoặc session bị mất | Đảm bảo repository filter chạy trước Security và kiểm tra repository/ID resolver |
-| Cookie không được trình duyệt gửi qua request | `Secure`, `SameSite`, domain, path hoặc HTTPS proxy cấu hình không phù hợp | Kiểm tra thuộc tính cookie thực tế và scheme của request |
-| Logout xong client vẫn gửi ID cũ | Resolver không hết hạn cookie/header hoặc frontend chưa xóa header lưu trữ | Kiểm tra `expireSession` và phản hồi logout |
-| Một số ID không tải được sau triển khai | Phiên hết TTL, repository bị dọn hoặc dữ liệu không tương thích | Kiểm tra TTL, log repository và thay đổi phiên bản dữ liệu session |
+| Every request creates a new session | Client fails to send back the cookie/header, domain/path mismatch, or resolver reads the wrong name | Inspect request/response headers in a test environment and verify resolver configuration |
+| Controller does not see the session created on the previous request | Filter not registered, wrong filter order, or instances using different repositories | Check `SessionRepositoryFilter`, filter order, cookies, and shared store config |
+| Spring Security does not retain login state | Session filter runs after the Security filter chain or session is lost | Ensure the repository filter runs before Security and check repository/ID resolver |
+| Browser does not send cookie with requests | Misconfigured `Secure`, `SameSite`, domain, path, or HTTPS proxy settings | Inspect actual cookie attributes and request scheme |
+| Client keeps sending old ID after logout | Resolver fails to expire cookie/header or frontend did not clear stored header | Check `expireSession` and logout response |
+| Some IDs fail to load after deployment | Sessions hit TTL, repository was cleared, or data is incompatible | Check TTLs, repository logs, and session data version changes |
 
-Khi điều tra, ghi nhận tên cookie/header và trạng thái xử lý nhưng che giá trị session ID. ID là bí mật truy cập phiên, không phải dữ liệu chẩn đoán vô hại.
+When investigating, log cookie/header names and processing statuses while masking session ID values. The ID is a session access secret, not harmless diagnostic data.
 
-## 9. Kiểm thử ranh giới giữa filter, resolver và repository
+## 9. Testing the Boundary Between Filter, Resolver, and Repository
 
-Một bài kiểm thử tích hợp nên xác minh cả đường đi của ID và dữ liệu phiên:
+An integration test should verify both ID transport and session data:
 
-1. Gửi request đầu tiên không có session ID và gọi `getSession()`; xác nhận response phát hành cookie hoặc header theo resolver đã cấu hình.
-2. Gửi request tiếp theo với đúng cookie/header; xác nhận filter tải lại cùng session và controller đọc được attribute đã lưu.
-3. Cập nhật attribute; gửi request sau nữa và xác nhận thay đổi được giữ trong repository.
-4. Invalidate session hoặc đăng xuất; xác nhận resolver hết hạn định danh phía client và repository không còn trả phiên cũ.
-5. Dùng cùng ID qua hai instance được cấu hình cùng repository; xác nhận instance thứ hai đọc được phiên đã tạo ở instance thứ nhất.
-6. Thử ID không hợp lệ hoặc đã hết hạn; xác nhận ứng dụng xử lý như phiên không tồn tại và không rò rỉ thông tin nội bộ.
+1. Send the first request without a session ID and call `getSession()`; confirm the response issues a cookie or header per the configured resolver.
+2. Send a subsequent request with that cookie/header; confirm the filter reloads the same session and the controller reads the stored attribute.
+3. Update the attribute; send another request and confirm the change persisted in the repository.
+4. Invalidate the session or log out; confirm the resolver expires the client-side identifier and the repository stops returning the old session.
+5. Use the same ID across two instances configured with the same repository; confirm the second instance reads the session created on the first.
+6. Try an invalid or expired ID; confirm the application handles it as a missing session and leaks no internal details.
 
-Trong unit test, có thể kiểm thử riêng resolver với request/response giả lập và repository với implementation phù hợp. Trong integration test, nên đưa `SessionRepositoryFilter` thực vào chuỗi Servlet để phát hiện lỗi thứ tự filter, cookie, header và lưu phiên. Với Redis hoặc JDBC, môi trường kiểm thử cần có kho tương ứng hoặc một môi trường thay thế được cấu hình rõ ràng; `MapSessionRepository` không chứng minh được hành vi chia sẻ giữa nhiều instance.
+In unit tests, you can test resolvers separately with mock requests/responses and repositories with appropriate implementations. In integration tests, include the real `SessionRepositoryFilter` in the Servlet chain to catch filter-order, cookie, header, and persistence bugs. For Redis or JDBC, the test environment needs a matching store or a clearly configured test container; `MapSessionRepository` cannot prove multi-instance sharing behavior.
 
-## 10. Nguyên tắc thiết kế
+## 10. Design Principles
 
-- Dùng `SessionRepository` làm abstraction lưu trữ; chọn Redis, JDBC hoặc map theo yêu cầu vận hành.
-- Để `SessionRepositoryFilter` tích hợp repository với Servlet API và giữ mã controller sử dụng `HttpSession`.
-- Chọn `HttpSessionIdResolver` theo cách client trao đổi ID: cookie cho trình duyệt thông thường, header khi client quản lý header một cách chủ động.
-- Để repository/implementation tạo ID; không tự tạo ID dễ đoán và không coi ID là định danh người dùng.
-- Đặt filter trước Spring Security, cấu hình cookie an toàn và đồng bộ TTL phía máy chủ với trải nghiệm phía client.
-- Kiểm thử đầy đủ tạo, tải, lưu, thay ID, hết hạn và đăng xuất; khi vận hành nhiều instance, xác nhận chúng dùng cùng repository và cùng cách phân giải ID.
+- Use `SessionRepository` as the storage abstraction; choose Redis, JDBC, or map based on operational requirements.
+- Let `SessionRepositoryFilter` integrate the repository with the Servlet API and keep controller code using `HttpSession`.
+- Choose `HttpSessionIdResolver` according to how clients exchange IDs: cookies for standard browsers, headers when clients actively manage headers.
+- Let the repository/implementation generate IDs; never invent predictable IDs or treat IDs as user identifiers.
+- Place the filter ahead of Spring Security, configure secure cookies, and align server-side TTLs with client experience.
+- Thoroughly test creation, loading, saving, ID rotation, expiration, and logout; when running multiple instances, confirm they share the same repository and ID resolution rules.
 
-Khi các lớp được cấu hình đúng, ứng dụng Servlet chỉ cần thao tác với `HttpSession`, repository chịu trách nhiệm về dữ liệu phiên, filter kết nối hai phía và resolver quản lý việc trao đổi session ID. Phân tách rõ bốn vai trò này giúp ứng dụng Spring Session dễ thay đổi kho lưu trữ, dễ kiểm thử và vận hành ổn định khi chạy trên nhiều instance.
+When these layers are configured cleanly, the Servlet application only needs to work with `HttpSession`, the repository owns session data, the filter connects both sides, and the resolver manages session ID exchange. Separating these four roles cleanly makes a Spring Session application easy to switch storage backends for, easy to test, and reliable when running across multiple instances.

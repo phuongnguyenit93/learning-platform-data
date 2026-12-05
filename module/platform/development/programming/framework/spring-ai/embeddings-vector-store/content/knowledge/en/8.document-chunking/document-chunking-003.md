@@ -1,22 +1,22 @@
-# Cơ chế chia văn bản và các tùy chọn của TokenTextSplitter
+# Text Splitting Mechanics and TokenTextSplitter Options
 
-Trước khi lưu tài liệu vào `VectorStore`, ứng dụng RAG thường chia nội dung dài thành các đoạn nhỏ gọi là chunk. Kích thước và ranh giới của chunk ảnh hưởng trực tiếp đến embedding, chất lượng tìm kiếm, khả năng cung cấp đủ ngữ cảnh cho LLM và chi phí lưu trữ. Chunk quá lớn có thể gom nhiều chủ đề vào cùng một vector; chunk quá nhỏ có thể tách rời điều kiện, chủ thể hoặc kết luận khỏi phần giải thích cần thiết.
+Before storing documents in a `VectorStore`, RAG applications usually divide long content into smaller segments called chunks. Chunk size and boundaries directly affect embeddings, search quality, the ability to provide sufficient context to an LLM, and storage costs. Chunks that are too large can pack multiple topics into a single vector; chunks that are too small can separate conditions, subjects, or conclusions from the necessary explanation.
 
-Spring AI cung cấp `TokenTextSplitter` để chia `Document` theo số token mục tiêu, đồng thời cố gắng kết thúc chunk tại dấu câu phù hợp. Lớp này là một `DocumentTransformer`, vì vậy có thể áp dụng trực tiếp lên danh sách `Document` trong ETL pipeline. Bài học này giải thích thuật toán, từng tham số builder, cách tùy chỉnh cho tiếng Việt và cách đánh giá kết quả trước khi đưa chunk vào `VectorStore`.
+Spring AI provides `TokenTextSplitter` to split a `Document` by a target token count while attempting to end chunks at appropriate punctuation marks. This class is a `DocumentTransformer`, so it can be applied directly to a `List<Document>` in an ETL pipeline. This lesson explains the algorithm, each builder parameter, how to customize it for Vietnamese, and how to evaluate results before writing chunks to a `VectorStore`.
 
-## 1. Vì sao cần chia tài liệu thành chunk?
+## 1. Why Split Documents Into Chunks?
 
-Một tài liệu PDF hoặc trang web có thể chứa nhiều chủ đề, điều kiện và ví dụ. Nếu tạo một embedding cho toàn bộ tài liệu, vector đó phải đại diện cho tất cả nội dung cùng lúc. Một câu hỏi cụ thể có thể chỉ liên quan đến một phần rất nhỏ, khiến vector toàn tài liệu không thể hiện rõ chủ đề cần tìm.
+A PDF document or web page can contain multiple topics, conditions, and examples. If you generate a single embedding for the entire document, that vector must represent all content simultaneously. A specific question might relate only to a tiny portion, preventing the document-level vector from clearly representing the target topic.
 
-Chunking tạo ra các đơn vị nhỏ hơn để mỗi embedding đại diện cho một đoạn nội dung tập trung hơn. Khi người dùng hỏi, vector search có thể trả về đoạn liên quan thay vì phải đưa toàn bộ tài liệu vào context.
+Chunking creates smaller units so that each embedding represents a more focused passage of content. When a user asks a question, vector search can return the relevant passage instead of loading the entire document into context.
 
 ```mermaid
 flowchart TD
-    A[Document nguồn dài] --> B[TokenTextSplitter]
-    B --> C1[Chunk 1: khái niệm]
-    B --> C2[Chunk 2: điều kiện]
-    B --> C3[Chunk 3: ví dụ]
-    B --> C4[Chunk 4: ngoại lệ]
+    A[Long source Document] --> B[TokenTextSplitter]
+    B --> C1[Chunk 1: concept]
+    B --> C2[Chunk 2: conditions]
+    B --> C3[Chunk 3: example]
+    B --> C4[Chunk 4: exceptions]
     C1 --> E[EmbeddingModel]
     C2 --> E
     C3 --> E
@@ -24,81 +24,81 @@ flowchart TD
     E --> F[(VectorStore)]
 ```
 
-Một chunk tốt cần giữ được ý nghĩa khi được đọc độc lập. Ví dụ, nếu câu “Điều kiện này chỉ áp dụng khi tài khoản đã xác minh” bị tách khỏi đoạn trước vốn mô tả điều kiện nào đang được nói đến, chunk mới có thể trở nên mơ hồ. Vì vậy, kích thước token chỉ là một ràng buộc; ranh giới câu, đoạn, heading và cấu trúc nghiệp vụ cũng cần được xem xét.
+A good chunk must remain meaningful when read on its own. For example, if the sentence “This condition only applies when the account is verified” is separated from the preceding paragraph that defines which condition is being discussed, the new chunk can become ambiguous. Therefore, token size is only one constraint; sentence, paragraph, heading, and domain structure boundaries must also be considered.
 
-## 2. TokenTextSplitter nằm ở đâu trong ETL pipeline?
+## 2. Where Does TokenTextSplitter Fit in the ETL Pipeline?
 
-Spring AI mô hình hóa quy trình xử lý tài liệu theo ba nhóm thành phần:
+Spring AI models document processing around three component groups:
 
-- `DocumentReader` đọc nguồn và tạo `Document`.
-- `DocumentTransformer` làm sạch, bổ sung metadata hoặc chia tài liệu thành các đơn vị nhỏ hơn.
-- `DocumentWriter` ghi kết quả vào nơi lưu trữ, chẳng hạn `VectorStore`.
+- `DocumentReader` reads sources and creates `Document` instances.
+- `DocumentTransformer` cleans text, enriches metadata, or splits documents into smaller units.
+- `DocumentWriter` writes results to a destination store, such as a `VectorStore`.
 
-`TokenTextSplitter` thuộc nhóm transformer. Nó nhận danh sách `Document` và trả về danh sách `Document` mới tương ứng với các chunk. Sau đó, ứng dụng mới gửi danh sách chunk vào vector store để tạo embedding và lập chỉ mục.
+`TokenTextSplitter` belongs to the transformer group. It accepts a list of `Document` instances and returns a new list of `Document` instances corresponding to the chunks. The application then sends the chunk list to the vector store for embedding generation and indexing.
 
 ```mermaid
 flowchart LR
     A[PDF / HTML / Text] --> B[DocumentReader]
-    B --> C[Document nguồn]
+    B --> C[Source Document]
     C --> D[TokenTextSplitter]
-    D --> E[Danh sách chunk]
+    D --> E[Chunk list]
     E --> F[EmbeddingModel]
     F --> G[VectorStore]
 ```
 
-`TokenTextSplitter` không gọi LLM để tóm tắt và cũng không dùng embedding similarity để tìm điểm cắt. Nó đếm token, chia theo cửa sổ token và cố gắng điều chỉnh điểm kết thúc theo các dấu câu được cấu hình. Đây là bộ chia theo token có hỗ trợ dấu câu, không phải semantic chunker.
+`TokenTextSplitter` does not call an LLM for summarization, nor does it use embedding similarity to locate split points. It counts tokens, slices by a token window, and tries to adjust the end boundary to configured punctuation marks. It is a punctuation-aware token splitter, not a semantic chunker.
 
-## 3. Cách TokenTextSplitter chia văn bản
+## 3. How TokenTextSplitter Splits Text
 
-Trong Spring AI 2.x, nên tạo splitter bằng `TokenTextSplitter.builder()`. Các constructor cũ đã deprecated và được thay bằng builder.
+In Spring AI 2.x, create the splitter using `TokenTextSplitter.builder()`. Older constructors have been deprecated and replaced by the builder.
 
-Về cơ bản, quá trình xử lý diễn ra theo các bước:
+Conceptually, processing follows these steps:
 
-1. Lấy nội dung text của `Document` và mã hóa thành token theo `encodingType`.
-2. Lấy một cửa sổ tối đa theo `chunkSize` token.
-3. Nếu toàn bộ văn bản dài hơn `chunkSize`, splitter tìm dấu câu phù hợp ở phần cuối cửa sổ, với điều kiện điểm cắt đạt `minChunkSizeChars`.
-4. Nếu tìm được điểm cắt, chunk được kết thúc tại dấu câu đó; nếu không, splitter dùng ranh giới token đã tính.
-5. Nội dung chunk được trim và xử lý separator theo `keepSeparator`.
-6. Chunk chỉ được đưa vào kết quả nếu độ dài đạt `minChunkLengthToEmbed`.
-7. Chunk tiếp theo bắt đầu tại vị trí tiếp nối chunk trước, hoặc lùi lại một số token theo `chunkOverlap` nếu có overlap.
-8. Quá trình tiếp tục đến hết nội dung hoặc đạt `maxNumChunks`. Phần văn bản còn lại được thêm nếu đủ độ dài tối thiểu.
+1. Read the `Document` text content and encode it into tokens using `encodingType`.
+2. Take a window of up to `chunkSize` tokens.
+3. If the remaining text is longer than `chunkSize`, the splitter looks for a suitable punctuation mark near the end of the window, provided the split point meets `minChunkSizeChars`.
+4. If a split point is found, the chunk ends at that punctuation mark; otherwise, the splitter uses the computed token boundary.
+5. The chunk content is trimmed and separators are handled according to `keepSeparator`.
+6. The chunk is included in the output only if its length meets `minChunkLengthToEmbed`.
+7. The next chunk begins immediately after the previous chunk, or steps back by `chunkOverlap` tokens if overlap is configured.
+8. Processing continues until the end of the content or until `maxNumChunks` is reached. Any remaining text is appended if it meets the minimum length.
 
-Có hai điểm cần hiểu đúng:
+Two details are important to understand accurately:
 
-- Dấu câu chỉ được dùng để điều chỉnh ranh giới khi văn bản vượt `chunkSize`. Văn bản có số token bằng hoặc nhỏ hơn `chunkSize` được giữ thành một chunk, không bị chia nhỏ chỉ vì có nhiều dấu chấm hoặc dấu xuống dòng.
-- Điểm cắt theo dấu câu là một heuristic. Splitter không hiểu quan hệ chủ thể, điều kiện, heading hay ý nghĩa nghiệp vụ như con người. Nếu không tìm được dấu câu phù hợp, nó vẫn có thể cắt ở ranh giới token.
+- Punctuation is used to adjust boundaries only when the text exceeds `chunkSize`. Text whose token count is less than or equal to `chunkSize` is kept as a single chunk rather than being split simply because it contains periods or newlines.
+- Punctuation-based splitting is a heuristic. The splitter does not understand subjects, conditions, headings, or business meaning the way a human does. If no suitable punctuation mark is found, it can still cut at a token boundary.
 
-## 4. Các tham số của TokenTextSplitter
+## 4. TokenTextSplitter Parameters
 
-Các giá trị mặc định dưới đây theo tài liệu Spring AI 2.1.x:
+The default values below are based on Spring AI 2.1.x documentation:
 
-| Tham số builder | Mặc định | Đơn vị | Ý nghĩa |
+| Builder Parameter | Default | Unit | Meaning |
 |---|---:|---|---|
-| `withEncodingType(...)` | `CL100K_BASE` | Encoding | Bộ mã hóa token dùng để đếm token |
-| `withChunkSize(...)` | `800` | Token | Kích thước mục tiêu của mỗi chunk |
-| `withChunkOverlap(...)` | `0` | Token | Số token cuối chunk trước được lặp lại ở đầu chunk sau |
-| `withMinChunkSizeChars(...)` | `350` | Ký tự | Độ dài tối thiểu trước khi splitter cân nhắc điểm cắt theo dấu câu |
-| `withMinChunkLengthToEmbed(...)` | `5` | Ký tự | Độ dài tối thiểu để giữ chunk trong kết quả |
-| `withMaxNumChunks(...)` | `10000` | Chunk | Số chunk tối đa tạo ra từ một nội dung |
-| `withKeepSeparator(...)` | `true` | Boolean | Có giữ separator như newline trong chunk hay không |
-| `withPunctuationMarks(...)` | `.`, `?`, `!`, newline | Ký tự | Các dấu được xem là điểm kết thúc có thể dùng để điều chỉnh chunk |
+| `withEncodingType(...)` | `CL100K_BASE` | Encoding | Token encoder used to count tokens |
+| `withChunkSize(...)` | `800` | Tokens | Target size for each chunk |
+| `withChunkOverlap(...)` | `0` | Tokens | Number of trailing tokens from the previous chunk repeated at the start of the next |
+| `withMinChunkSizeChars(...)` | `350` | Characters | Minimum length before the splitter considers punctuation-based split points |
+| `withMinChunkLengthToEmbed(...)` | `5` | Characters | Minimum length required to retain a chunk in the output |
+| `withMaxNumChunks(...)` | `10000` | Chunks | Maximum number of chunks generated from one input |
+| `withKeepSeparator(...)` | `true` | Boolean | Whether to preserve separators such as newlines in the chunk |
+| `withPunctuationMarks(...)` | `.`, `?`, `!`, newline | Characters | Characters treated as candidate ending points for adjusting chunks |
 
-Các tham số có đơn vị khác nhau. `chunkSize` và `chunkOverlap` được tính bằng token; `minChunkSizeChars` và `minChunkLengthToEmbed` được tính bằng ký tự. Không được diễn giải `minChunkSizeChars=350` thành 350 token hoặc `chunkSize=800` thành 800 ký tự.
+The parameters use different units. `chunkSize` and `chunkOverlap` are measured in tokens; `minChunkSizeChars` and `minChunkLengthToEmbed` are measured in characters. Do not interpret `minChunkSizeChars=350` as 350 tokens or `chunkSize=800` as 800 characters.
 
-### 4.1. `chunkSize`: kích thước token mục tiêu
+### 4.1. `chunkSize`: Target Token Size
 
-`chunkSize` đặt kích thước tối đa mục tiêu cho cửa sổ token trước khi splitter tìm điểm kết thúc phù hợp. Mặc định là 800 token. Chunk thực tế có thể ngắn hơn vì splitter điều chỉnh về dấu câu gần cuối cửa sổ.
+`chunkSize` sets the maximum target token window before the splitter searches for a suitable ending point. The default is 800 tokens. Actual chunks may be shorter because the splitter snaps to punctuation near the end of the window.
 
-Chunk nhỏ thường tập trung vào một ý và dễ khớp với câu hỏi cụ thể, nhưng có thể thiếu ngữ cảnh nếu câu trả lời phụ thuộc nhiều đoạn. Chunk lớn giữ được nhiều quan hệ trong cùng một đoạn, nhưng embedding có thể bị pha trộn nhiều chủ đề và context gửi cho LLM có thể chứa nhiều nội dung phụ.
+Smaller chunks typically focus on a single idea and match specific questions well, but may lack context if the answer spans multiple paragraphs. Larger chunks keep more relationships within the same passage, though embeddings may blend multiple topics and LLM context may include extra tangential content.
 
-Không có một `chunkSize` tối ưu cho mọi loại tài liệu. Có thể bắt đầu với giá trị mặc định 800 token, sau đó thử các mức nhỏ hơn hoặc lớn hơn trên tập câu hỏi đánh giá. Với tài liệu có nhiều điều khoản ngắn, có thể cần chunk nhỏ hơn; với tài liệu kỹ thuật có đoạn giải thích dài và nhiều điều kiện liên kết, chunk lớn hơn có thể giữ được ngữ cảnh tốt hơn.
+There is no single optimal `chunkSize` for all document types. You can start with the default 800 tokens, then test smaller or larger values on an evaluation question set. Documents with many short clauses may require smaller chunks; technical documents with long explanations and interconnected conditions may retain better context with larger chunks.
 
-### 4.2. `chunkOverlap`: phần nội dung lặp giữa các chunk
+### 4.2. `chunkOverlap`: Repeated Content Between Chunks
 
-Mặc định overlap bằng 0. Khi đặt overlap, chunk tiếp theo bắt đầu sớm hơn vị trí kết thúc chunk trước một số token đã cấu hình. Ví dụ:
+By default, overlap is 0. When overlap is configured, the next chunk starts earlier than the end of the previous chunk by the configured number of tokens. For example:
 
 ```text
-Văn bản token:  [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]
+Token stream:   [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]
 
 chunkSize=8, chunkOverlap=2
 Chunk 1:        [1 2 3 4 5 6 7 8]
@@ -106,53 +106,53 @@ Chunk 2:                      [7 8 9 10 11 12 13 14]
 Chunk 3:                                            [13 14 15]
 ```
 
-Overlap giúp giữ một phần ngữ cảnh quanh ranh giới. Nếu câu hoặc điều kiện bị cắt ở cuối chunk trước, phần lặp có thể giúp chunk sau chứa đủ thông tin để truy xuất độc lập. Trong ví dụ, token 7 và 8 xuất hiện ở cả hai chunk đầu.
+Overlap helps preserve partial context around boundaries. If a sentence or condition is split at the end of the previous chunk, the repeated portion can help the next chunk hold enough information for independent retrieval. In this example, tokens 7 and 8 appear in both of the first two chunks.
 
-Overlap cũng làm tăng số token phải embedding, số bản ghi lưu trữ và khả năng trả về các chunk gần như trùng nhau. Overlap phải không âm và nhỏ hơn `chunkSize`; giá trị quá lớn khiến nhiều nội dung bị lặp lại mà không tăng đáng kể độ bao phủ ngữ nghĩa. Nên bắt đầu với overlap nhỏ, chỉ tăng khi tập đánh giá cho thấy ranh giới chunk làm mất ngữ cảnh.
+Overlap also increases the number of tokens to embed, storage record count, and the likelihood of returning near-duplicate chunks. Overlap must be non-negative and smaller than `chunkSize`; overly large values repeat substantial content without meaningfully improving semantic coverage. Start with a small overlap and increase it only when evaluation shows that chunk boundaries are causing context loss.
 
-Tính năng overlap được bổ sung trong Spring AI 2.1.0. Khi dùng nhánh cũ hơn, hãy kiểm tra API của đúng phiên bản trước khi gọi `withChunkOverlap(...)`.
+Overlap support was added in Spring AI 2.1.0. When working on an older branch, verify the exact version's API before calling `withChunkOverlap(...)`.
 
-### 4.3. `minChunkSizeChars`: điều kiện tìm điểm cắt dấu câu
+### 4.3. `minChunkSizeChars`: Condition for Punctuation Cut Points
 
-Splitter chỉ cân nhắc điểm cắt theo dấu câu sau khi phần chunk đã đạt số ký tự tối thiểu này. Giá trị mặc định là 350 ký tự. Tham số này giúp tránh cắt quá sớm ở một dấu câu xuất hiện ngay đầu cửa sổ token.
+The splitter only considers a punctuation-based cut point after the chunk reaches this minimum character length. The default is 350 characters. This prevents cutting too early at a punctuation mark near the start of a token window.
 
-Ví dụ, nếu `minChunkSizeChars` là 350, dấu chấm xuất hiện ở ký tự thứ 120 sẽ không được chọn làm điểm kết thúc theo quy tắc này. Splitter tiếp tục tìm dấu phù hợp ở phần sau; nếu không có, nó có thể dùng ranh giới token.
+For example, if `minChunkSizeChars` is 350, a period appearing at character 120 will not be selected as the end point under this rule. The splitter continues looking for a suitable punctuation mark later in the window; if none exists, it can fall back to the token boundary.
 
-Tham số này không quy định độ dài tối thiểu cuối cùng của mọi chunk. Nó chỉ ảnh hưởng đến việc chọn dấu câu trong quá trình điều chỉnh ranh giới.
+This parameter does not enforce a final minimum length on every chunk. It only affects punctuation selection during boundary adjustment.
 
-### 4.4. `minChunkLengthToEmbed`: loại chunk quá ngắn
+### 4.4. `minChunkLengthToEmbed`: Filtering Overly Short Chunks
 
-Giá trị mặc định là 5 ký tự. Chunk sau khi tách và xử lý separator phải dài hơn ngưỡng này mới được đưa vào kết quả theo logic hiện hành.
+The default is 5 characters. After splitting and separator handling, a chunk must exceed this length threshold to be included in the output under the current logic.
 
-Tham số này giúp tránh tạo vector cho các mảnh quá ngắn như một dấu câu, ký hiệu hoặc dòng tiêu đề rỗng. Tuy nhiên, cần cân nhắc với dữ liệu có nội dung ngắn nhưng có ý nghĩa, chẳng hạn mã trạng thái, mã sản phẩm hoặc câu trả lời FAQ ngắn. Nếu đặt ngưỡng quá cao, những đơn vị thông tin hợp lệ có thể bị loại.
+This parameter helps avoid generating vectors for tiny fragments such as a stray punctuation mark, symbol, or blank header line. However, consider datasets with short yet meaningful content, such as status codes, product SKUs, or brief FAQ answers. Setting this threshold too high can discard valid information units.
 
-### 4.5. `maxNumChunks`: giới hạn số chunk
+### 4.5. `maxNumChunks`: Chunk Count Limit
 
-Mặc định là 10.000 chunk cho một nội dung đầu vào. Giới hạn này bảo vệ ứng dụng khỏi tài liệu cực lớn tạo ra quá nhiều bản ghi. Nếu đạt giới hạn, phần nội dung phía sau có thể chưa được xử lý. Pipeline nên theo dõi số chunk đầu ra và cảnh báo khi chạm ngưỡng, thay vì coi kết quả luôn bao phủ toàn bộ nguồn.
+The default is 10,000 chunks per input content. This limit protects the application from massive documents generating too many records. If the limit is reached, trailing content may remain unprocessed. Pipelines should monitor output chunk counts and alert when hitting the limit instead of assuming full source coverage.
 
-Nếu tài liệu có thể vượt ngưỡng, nên xử lý theo trang, chương hoặc đơn vị nguồn trước khi gọi splitter. Điều này vừa giảm áp lực bộ nhớ vừa giúp lưu vị trí nguồn chính xác hơn.
+If a document might exceed the threshold, pre-process by page, chapter, or source unit before calling the splitter. This reduces memory pressure and preserves more accurate source location metadata.
 
-### 4.6. `keepSeparator`: giữ separator
+### 4.6. `keepSeparator`: Preserving Separators
 
-Giá trị mặc định là `true`. Separator như newline có thể chứa thông tin cấu trúc: ranh giới đoạn, dòng danh sách hoặc phần trình bày. Giữ separator giúp chunk dễ đọc và tránh dính các dòng với nhau.
+The default is `true`. Separators such as newlines can carry structural information: paragraph breaks, list items, or formatting boundaries. Keeping separators keeps chunks readable and prevents lines from running together.
 
-Khi đặt `false`, splitter có thể loại separator được xử lý trong quá trình chia. Điều này có thể hữu ích với một số nguồn nhiều newline thừa, nhưng cũng có thể làm mất dấu hiệu cấu trúc. Hãy so sánh nội dung thực tế của chunk trước khi chọn.
+When set to `false`, the splitter may strip separators processed during splitting. This can be useful for sources with excessive newlines, though it may erase structural cues. Compare actual chunk outputs before choosing.
 
-### 4.7. `encodingType`: chọn tokenizer encoding
+### 4.7. `encodingType`: Choosing the Tokenizer Encoding
 
-Mặc định là `CL100K_BASE`; Spring AI hỗ trợ các encoding như `CL100K_BASE`, `P50K_BASE` và `O200K_BASE`. Encoding quyết định cách văn bản được chuyển thành token để tính kích thước chunk.
+The default is `CL100K_BASE`; Spring AI supports encodings such as `CL100K_BASE`, `P50K_BASE`, and `O200K_BASE`. The encoding determines how text is converted into tokens when computing chunk size.
 
-Nên chọn encoding gần với tokenizer của embedding model đang dùng. Nếu chọn encoding không phù hợp, `chunkSize` vẫn giới hạn theo tokenizer của splitter nhưng số token mà provider thực tế tính có thể khác. Vì vậy, cần để lại khoảng dự phòng và kiểm tra với model thật. Với provider không dùng các encoding được hỗ trợ sẵn, cân nhắc một splitter tùy chỉnh hoặc kiểm tra token count ở tầng provider trước khi gửi.
+Choose an encoding close to the tokenizer used by your embedding model. If you select a mismatched encoding, `chunkSize` still caps size according to the splitter's tokenizer, but the token count calculated by the actual provider may differ. Leave safety headroom and test against the real model. For providers that do not use the built-in encodings, consider a custom splitter or check token counts at the provider layer before sending.
 
-### 4.8. `punctuationMarks`: tùy chỉnh điểm kết thúc
+### 4.8. `punctuationMarks`: Customizing Ending Punctuation
 
-Mặc định splitter sử dụng dấu chấm, dấu hỏi, dấu chấm than và newline. Với tài liệu tiếng Việt, có thể bổ sung dấu chấm phẩy hoặc dấu hai chấm khi chúng thường biểu thị ranh giới phù hợp trong corpus. Với tài liệu tiếng Trung hoặc Nhật, có thể thêm dấu câu tương ứng như `。`, `？`, `！`.
+By default, the splitter uses periods, question marks, exclamation marks, and newlines. For Vietnamese documents, you can add semicolons or colons when they commonly mark appropriate boundaries in your corpus. For Chinese or Japanese documents, you can add corresponding punctuation such as `。`, `？`, and `！`.
 
-Không nên thêm quá nhiều ký tự tùy tiện. Một dấu phẩy thường không phải điểm kết thúc ý; nếu dùng dấu phẩy làm ranh giới, splitter có thể tạo chunk thiếu chủ ngữ hoặc điều kiện. Tài liệu kỹ thuật có thể cần giữ nguyên biểu thức, danh sách tham số hoặc đoạn code, nên cần đánh giá dấu câu theo loại nguồn.
+Do not add characters indiscriminately. A comma usually does not end a complete thought; using commas as split boundaries can produce chunks missing their subject or conditions. Technical documents may also need to keep expressions, parameter lists, or code intact, so evaluate punctuation choices per source type.
 
-## 5. Cấu hình TokenTextSplitter bằng builder
+## 5. Configuring TokenTextSplitter With the Builder
 
-Ví dụ sau cấu hình splitter với chunk 800 token, không overlap và các mặc định được viết rõ để nhóm phát triển có thể review:
+The following example configures a splitter with 800-token chunks, no overlap, and explicit defaults so the development team can review them easily:
 
 ```java
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
@@ -171,7 +171,7 @@ public class ChunkingConfiguration {
 }
 ```
 
-Trong ứng dụng Spring, có thể đăng ký splitter như một bean để dùng chung trong ingestion service:
+In a Spring application, you can register the splitter as a bean for shared use in an ingestion service:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -195,11 +195,11 @@ public class DocumentChunkingConfig {
 }
 ```
 
-Giá trị 700/80 trong ví dụ là cấu hình minh họa để thử nghiệm, không phải preset phù hợp cho mọi dự án. Overlap 80 token cần được tính vào ngân sách chunk và chi phí embedding.
+The 700/80 values in this example are an illustrative configuration for experimentation, not a universal preset for every project. An 80-token overlap must be factored into your chunk budget and embedding costs.
 
-## 6. Tùy chỉnh encoding và dấu câu cho tiếng Việt
+## 6. Customizing Encoding and Punctuation for Vietnamese
 
-Ví dụ dưới đây dùng `O200K_BASE` và thêm một số dấu câu thường gặp trong tài liệu tiếng Việt:
+The example below uses `O200K_BASE` and adds punctuation marks commonly found in Vietnamese documents:
 
 ```java
 import java.util.List;
@@ -223,13 +223,13 @@ public class VietnameseChunkingConfiguration {
 }
 ```
 
-`O200K_BASE` chỉ là lựa chọn minh họa. Nếu embedding provider dùng tokenizer khác, cần kiểm tra lại cách đếm token thực tế. Tiếng Việt có dấu và từ ghép có thể được tokenizer tách thành số token khác với số từ nhìn thấy; không nên dùng số từ hoặc số ký tự để suy ra token count.
+`O200K_BASE` is only an illustrative choice. If your embedding provider uses a different tokenizer, verify actual token counting. Vietnamese diacritics and compound words may be split by a tokenizer into a different number of tokens than visible word count; do not infer token count from word count or character count.
 
-Với tài liệu tiếng Việt, dấu chấm, hỏi, than và newline thường đủ để bắt đầu. Dấu hai chấm và chấm phẩy nên được thêm khi dữ liệu thực tế cho thấy chúng tạo ra ranh giới có ý nghĩa. Nếu tài liệu có nhiều bảng, danh sách, mã nguồn hoặc heading, hãy cân nhắc xử lý cấu trúc trước khi áp dụng token splitter.
+For Vietnamese documents, periods, question marks, exclamation marks, and newlines are usually enough to start. Colons and semicolons should be added only when real data shows they mark meaningful boundaries. If documents contain many tables, lists, source code, or headings, consider structural preprocessing before applying a token splitter.
 
-## 7. Áp dụng splitter lên Document và đưa vào VectorStore
+## 7. Applying the Splitter to Documents and Writing to VectorStore
 
-`TokenTextSplitter` triển khai `DocumentTransformer` và `Function<List<Document>, List<Document>>`. Có thể gọi `apply(...)` để biến danh sách tài liệu nguồn thành danh sách chunk.
+`TokenTextSplitter` implements `DocumentTransformer` and `Function<List<Document>, List<Document>>`. You can call `apply(...)` to transform a list of source documents into a list of chunks.
 
 ```java
 import java.util.List;
@@ -268,7 +268,7 @@ public class KnowledgeIngestionService {
         List<Document> chunks = splitter.apply(List.of(source));
         if (chunks.isEmpty()) {
             throw new IllegalStateException(
-                "Không tạo được chunk hợp lệ từ tài liệu " + sourceId
+                "No valid chunks were produced from document " + sourceId
             );
         }
 
@@ -277,118 +277,118 @@ public class KnowledgeIngestionService {
 }
 ```
 
-`VectorStore.add(...)` tiếp nhận danh sách chunk và dùng embedding model được cấu hình trong vector store để tạo vector rồi lưu bản ghi. Ví dụ này minh họa luồng tối thiểu; hệ thống thật nên tạo `Document.id` ổn định cho từng chunk, ghi nhận `chunk_index`, tổng số chunk, vị trí nguồn và phiên bản chunking.
+`VectorStore.add(...)` accepts the chunk list and uses the vector store's configured embedding model to generate vectors and persist records. This example illustrates a minimal flow; a production system should assign a stable `Document.id` to each chunk and record `chunk_index`, total chunk count, source location, and chunking version.
 
-### Metadata được kế thừa như thế nào?
+### How Is Metadata Inherited?
 
-Spring AI `TokenTextSplitter` giữ metadata của `Document` nguồn và sao chép metadata đó sang các chunk được tạo ra. Điều này giúp `source_id`, `language` hoặc `document_version` tiếp tục có mặt sau khi chia.
+Spring AI's `TokenTextSplitter` preserves the source `Document` metadata and copies it to each generated chunk. This ensures fields such as `source_id`, `language`, or `document_version` remain present after splitting.
 
-Tuy nhiên, metadata được sao chép không đồng nghĩa mọi trường vị trí đều tự chính xác. Nếu `Document` nguồn đại diện cho cả một PDF nhiều trang, tất cả chunk có thể kế thừa cùng khoảng trang. Nếu cần citation chính xác, phải chia theo trang trước hoặc bổ sung logic xác định trang/mục tương ứng cho từng chunk.
+However, copied metadata does not mean every location field automatically stays accurate. If a source `Document` represents an entire multi-page PDF, all chunks may inherit the same page range. If exact citations are required, split by page first or add logic to resolve the exact page/section for each chunk.
 
-Ngoài ra, `chunk_index` và `chunk_count` không tự được tạo như một schema nghiệp vụ hoàn chỉnh cho mọi ứng dụng. Hãy bổ sung sau khi có danh sách chunk, đồng thời kiểm tra splitter hoặc transformer ở phiên bản đang dùng có giữ `Document.id` và content formatter theo đúng yêu cầu hay không.
+Additionally, `chunk_index` and `chunk_count` are not automatically populated as a complete business schema for every application. Add them after obtaining the chunk list, and verify whether your version's splitter or transformer preserves `Document.id` and content formatters as required.
 
-## 8. Chọn chunk size và overlap theo loại dữ liệu
+## 8. Choosing Chunk Size and Overlap by Data Type
 
-Chunking cần được điều chỉnh theo cấu trúc và cách người dùng đặt câu hỏi. Bảng sau là gợi ý thử nghiệm ban đầu, không phải thông số cố định:
+Chunking should be tuned according to document structure and how users ask questions. The following table offers initial experimentation guidelines, not fixed settings:
 
-| Loại dữ liệu | Hướng thử nghiệm | Điều cần quan sát |
+| Data Type | Starting Direction | What to Watch |
 |---|---|---|
-| FAQ, câu trả lời ngắn | Chunk nhỏ, overlap thấp hoặc bằng 0 | Không gộp nhiều câu trả lời độc lập vào một vector |
-| Chính sách, quy định | Giữ trọn điều khoản và ngoại lệ; overlap nhỏ khi điều kiện kéo dài qua ranh giới | Chunk có đủ chủ thể, điều kiện và ngoại lệ |
-| Tài liệu kỹ thuật | Giữ đoạn giải thích, heading và code block cùng nhau khi có thể | Không tách tên tham số khỏi phần giải thích hoặc ví dụ |
-| Hướng dẫn dài theo bước | Cân nhắc chunk theo heading trước, sau đó giới hạn token | Các bước không bị mất thứ tự và tiền điều kiện |
-| Transcript hoặc hội thoại | Giữ speaker, timestamp và ranh giới lượt nói | Không trộn nhiều người nói hoặc chủ đề không liên quan |
+| FAQs, short answers | Small chunks, low or zero overlap | Avoid merging multiple independent answers into one vector |
+| Policies, regulations | Keep full clauses and exceptions together; small overlap when conditions cross boundaries | Chunks retain subject, conditions, and exceptions |
+| Technical documentation | Keep explanations, headings, and code blocks together when possible | Do not separate parameter names from descriptions or examples |
+| Long step-by-step guides | Consider splitting by heading first, then capping tokens | Steps do not lose order or preconditions |
+| Transcripts or conversations | Preserve speaker, timestamp, and turn boundaries | Do not mix unrelated speakers or topics |
 
-### Khi chunk quá nhỏ
+### When Chunks Are Too Small
 
-- Một câu có thể bị tách thành các mảnh không còn đủ chủ ngữ hoặc đối tượng.
-- Điều kiện và ngoại lệ có thể nằm ở chunk khác.
-- Một câu hỏi cần nhiều bước giải thích có thể phải lấy quá nhiều chunk để tái dựng ngữ cảnh.
-- Số vector tăng, làm tăng chi phí embedding và lưu trữ.
+- A sentence may be split into fragments lacking a clear subject or object.
+- Conditions and exceptions may end up in different chunks.
+- A question requiring multi-step explanation may have to retrieve too many chunks to reconstruct context.
+- Vector count increases, raising embedding and storage costs.
 
-### Khi chunk quá lớn
+### When Chunks Are Too Large
 
-- Một vector phải đại diện cho nhiều chủ đề cùng lúc.
-- Tìm kiếm có thể trả đoạn dài chứa nhiều nội dung không liên quan.
-- Context đưa vào LLM tăng, làm tăng token và độ trễ.
-- Một phần bằng chứng cụ thể khó được định vị trong đoạn lớn.
+- A single vector must represent multiple topics simultaneously.
+- Search may return long passages containing substantial irrelevant content.
+- Context sent to the LLM grows, increasing token usage and latency.
+- Specific evidence becomes harder to pinpoint inside a large block.
 
-### Khi overlap quá lớn
+### When Overlap Is Too Large
 
-- Nhiều chunk lặp lại gần như cùng nội dung.
-- Search có thể trả nhiều kết quả trùng ý, làm giảm độ đa dạng của context.
-- Số token được embedding và dung lượng index tăng.
-- Cần loại trùng hoặc giới hạn kết quả theo nguồn để tránh lặp bằng chứng.
+- Many chunks repeat nearly identical content.
+- Search may return redundant results, reducing context diversity.
+- Embedded token volume and index storage grow.
+- Deduplication or per-source result limits become necessary to avoid repeating evidence.
 
-Nên đo cả chất lượng retrieval lẫn chất lượng câu trả lời. Chỉ nhìn vào độ dài chunk hoặc số lượng chunk không thể kết luận cấu hình tốt.
+Measure both retrieval quality and answer quality. Looking solely at chunk length or chunk count cannot establish that a configuration is good.
 
-## 9. Những giới hạn cần biết của TokenTextSplitter
+## 9. Known Limitations of TokenTextSplitter
 
-`TokenTextSplitter` phù hợp khi cần kiểm soát kích thước token và có văn bản tương đối tuyến tính. Tuy nhiên, có những trường hợp cần xử lý cấu trúc trước hoặc dùng chiến lược khác:
+`TokenTextSplitter` works well when you need token size control on relatively linear prose. However, certain cases require structural preprocessing or a different strategy:
 
-1. **Bảng biểu:** cắt giữa các hàng hoặc cột có thể làm mất quan hệ giữa giá trị và tiêu đề. Nên chuyển bảng thành dạng text có cấu trúc hoặc chia theo nhóm hàng trước.
-2. **Code block:** dấu chấm, dấu chấm phẩy và newline có thể là cú pháp chứ không phải ranh giới ngữ nghĩa. Cân nhắc parser theo ngôn ngữ hoặc giữ code block nguyên vẹn.
-3. **Tài liệu phân cấp:** splitter không tự hiểu heading cấp 1, 2, 3. Có thể chia theo heading trước, sau đó áp dụng token splitter cho từng mục.
-4. **Tài liệu đa trang:** metadata trang được kế thừa từ document nguồn; cần định vị lại nếu chunk vượt ranh giới trang.
-5. **Ngôn ngữ và tokenizer:** encoding mặc định không bảo đảm đếm đúng token của mọi provider. Cần xác nhận bằng tokenizer thực tế hoặc dành khoảng dự phòng.
-6. **Nội dung nhỏ:** văn bản không vượt `chunkSize` sẽ không được chia theo dấu câu, dù có nhiều câu. Nếu muốn mỗi câu thành một document, cần splitter theo câu riêng.
-7. **Giới hạn `maxNumChunks`:** tài liệu cực dài có thể bị dừng trước khi xử lý hết. Cần theo dõi số chunk và chia nguồn thành các đơn vị nhỏ hơn.
+1. **Tables:** cutting across rows or columns can break the relationship between values and headers. Convert tables into structured text or split by row groups beforehand.
+2. **Code blocks:** periods, semicolons, and newlines represent syntax rather than prose boundaries. Consider a language-aware parser or keeping code blocks intact.
+3. **Hierarchical documents:** the splitter does not inherently understand level 1, 2, or 3 headings. Split by headings first, then apply the token splitter per section.
+4. **Multi-page documents:** page metadata is inherited from the source document; re-locate page bounds if a chunk crosses a page boundary.
+5. **Languages and tokenizers:** the default encoding is not guaranteed to match token counts across all providers. Validate with the real tokenizer or reserve headroom.
+6. **Small inputs:** text that does not exceed `chunkSize` will not be split on punctuation even if it contains multiple sentences. If you want each sentence as its own document, use a dedicated sentence splitter.
+7. **The `maxNumChunks` limit:** extremely long documents may stop before being fully processed. Monitor chunk counts and divide oversized sources into smaller units first.
 
-Nếu yêu cầu chia theo cấu trúc hoặc ý nghĩa phức tạp, có thể kết hợp nhiều transformer: parser theo định dạng, chia theo heading/section, sau đó dùng `TokenTextSplitter` để bảo đảm kích thước token. Với semantic chunking, ứng dụng cần một chiến lược khác có thể đánh giá độ tương đồng giữa các câu hoặc đoạn; `TokenTextSplitter` không thực hiện phép đánh giá đó.
+When complex structural or semantic splitting is required, combine multiple transformers: a format-specific parser, heading/section splitting, and then `TokenTextSplitter` to enforce token limits. For semantic chunking, the application needs a separate strategy capable of evaluating similarity across sentences or paragraphs; `TokenTextSplitter` does not perform that calculation.
 
-## 10. Kiểm tra kết quả chunking
+## 10. Inspecting Chunking Results
 
-Sau khi gọi `apply`, không nên lập chỉ mục ngay mà không quan sát kết quả. Có thể ghi nhận các thống kê sau:
+After calling `apply`, do not index immediately without inspecting the output. Record statistics such as:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Số chunk trên mỗi document | Phát hiện tài liệu tạo quá nhiều hoặc quá ít chunk |
-| Số token trung bình, nhỏ nhất và lớn nhất | Xác nhận kích thước thực tế gần với mục tiêu |
-| Tỷ lệ chunk bị loại do quá ngắn | Phát hiện nội dung bị mất bởi `minChunkLengthToEmbed` |
-| Tỷ lệ tài liệu chạm `maxNumChunks` | Phát hiện nguy cơ nội dung chưa được xử lý hết |
-| Tỷ lệ overlap và nội dung trùng lặp | Đánh giá chi phí và độ đa dạng kết quả |
-| Metadata completeness | Đảm bảo source, page, section, language và version còn trên từng chunk |
+| Chunks per document | Detect documents producing too many or too few chunks |
+| Average, min, and max token count | Confirm actual sizes align with targets |
+| Rate of dropped short chunks | Detect content lost due to `minChunkLengthToEmbed` |
+| Rate of documents hitting `maxNumChunks` | Detect risk of truncated processing |
+| Overlap ratio and duplicated content | Assess cost and result diversity |
+| Metadata completeness | Ensure source, page, section, language, and version remain on each chunk |
 
-Nên lấy mẫu chunk đầu, giữa và cuối của mỗi loại tài liệu để đọc thủ công. Kiểm tra chunk có mở đầu rõ ràng, giữ trọn điều kiện, không bắt đầu bằng đại từ thiếu tham chiếu và không kết thúc giữa một danh sách hoặc câu quan trọng.
+Sample chunks from the beginning, middle, and end of each document type for manual inspection. Verify that chunks start clearly, preserve conditions intact, do not begin with dangling pronouns, and do not end mid-list or mid-critical-sentence.
 
-Sau đó chạy tập truy vấn tham chiếu để so sánh các cấu hình. Các chỉ số có thể dùng gồm Recall@K, Precision@K, MRR hoặc nDCG cho retrieval; đồng thời đánh giá câu trả lời có đủ bằng chứng và có trích dẫn đúng nguồn hay không. Theo dõi thêm số token context, độ trễ và chi phí embedding trên mỗi tài liệu.
+Then run a reference query set to compare configurations. Metrics can include Recall@K, Precision@K, MRR, or nDCG for retrieval, while also evaluating whether generated answers have sufficient evidence and accurate source citations. Also track context tokens, latency, and embedding cost per document.
 
-## 11. Ví dụ so sánh cấu hình
+## 11. Configuration Comparison Example
 
-Giả sử một tài liệu hướng dẫn có 6.000 token. Có thể thử ba cấu hình để xem tác động:
+Suppose a guide is 6,000 tokens long. You can test three configurations to observe the trade-offs:
 
-| Cấu hình | `chunkSize` | `chunkOverlap` | Số chunk dự kiến | Đánh đổi |
+| Configuration | `chunkSize` | `chunkOverlap` | Expected Chunk Count | Trade-off |
 |---|---:|---:|---|---|
-| A | 400 | 0 | Nhiều hơn | Đoạn tập trung, ít context ở ranh giới |
-| B | 800 | 0 | Ít hơn | Giữ được đoạn dài, có thể mất liên kết ở ranh giới |
-| C | 800 | 80 | Nhiều hơn B | Giữ context quanh ranh giới, tăng token lặp |
+| A | 400 | 0 | More | Focused passages, less boundary context |
+| B | 800 | 0 | Fewer | Preserves longer passages, may lose continuity at boundaries |
+| C | 800 | 80 | More than B | Preserves boundary context, increases repeated tokens |
 
-Số chunk thực tế không thể tính chính xác chỉ bằng phép chia 6.000 cho `chunkSize`, vì splitter điều chỉnh ranh giới theo dấu câu, loại chunk ngắn và giới hạn số chunk. Bảng trên chỉ thể hiện xu hướng tương đối.
+Actual chunk counts cannot be calculated accurately by simply dividing 6,000 by `chunkSize`, because the splitter adjusts boundaries to punctuation, drops short chunks, and enforces the chunk cap. The table above only illustrates relative trends.
 
-Khi đánh giá, giữ nguyên tập câu hỏi, embedding model, vector store, topK và các điều kiện filter giữa các lần thử. Chỉ thay cấu hình chunking để có thể quy kết thay đổi chất lượng retrieval cho đúng nguyên nhân. Khi chọn được cấu hình, ghi lại phiên bản chunking để có thể tái tạo index về sau.
+During evaluation, hold the query set, embedding model, vector store, `topK`, and filter conditions constant across runs. Change only the chunking configuration so that retrieval quality shifts can be attributed to the right cause. Once a configuration is chosen, record the chunking version so the index can be reproduced later.
 
-## 12. Checklist trước khi đưa chunk vào VectorStore
+## 12. Pre-VectorStore Chunking Checklist
 
-- [ ] Đã xác định loại tài liệu và cấu trúc cần giữ trước khi chia.
-- [ ] Đã chọn encoding gần với tokenizer của embedding model.
-- [ ] `chunkSize` nằm trong giới hạn input của model và có khoảng dự phòng.
-- [ ] `chunkOverlap` nhỏ hơn `chunkSize` và có lý do rõ ràng.
-- [ ] Hiểu đúng đơn vị token của `chunkSize`/`chunkOverlap` và đơn vị ký tự của hai tham số min.
-- [ ] Dấu câu phù hợp với ngôn ngữ và loại nội dung.
-- [ ] `keepSeparator` không làm mất cấu trúc cần thiết.
-- [ ] Không có chunk rỗng hoặc chunk quá ngắn ngoài dự kiến.
-- [ ] Không có tài liệu chạm `maxNumChunks` mà không được cảnh báo.
-- [ ] Metadata nguồn được kế thừa; metadata vị trí được cập nhật chính xác theo từng chunk.
-- [ ] Đã kiểm tra mẫu chunk đầu, giữa và cuối bằng mắt.
-- [ ] Đã đánh giá Recall@K/Precision@K hoặc các chỉ số retrieval trên tập truy vấn đại diện.
-- [ ] Đã đo số vector, chi phí embedding, dung lượng index và token context.
-- [ ] Đã lưu cấu hình và phiên bản chunking để tái lập ingestion.
+- [ ] Identified document types and structural elements to preserve before splitting.
+- [ ] Selected an encoding close to the embedding model's tokenizer.
+- [ ] `chunkSize` fits within model input limits with safety headroom.
+- [ ] `chunkOverlap` is smaller than `chunkSize` and has a clear rationale.
+- [ ] Properly distinguish token units for `chunkSize`/`chunkOverlap` from character units for the two `min*` parameters.
+- [ ] Punctuation marks match the language and content type.
+- [ ] `keepSeparator` does not strip necessary structure.
+- [ ] No unexpected empty or overly short chunks.
+- [ ] No documents silently hitting `maxNumChunks` without alerts.
+- [ ] Source metadata inherited; location metadata updated accurately per chunk.
+- [ ] Visually inspected sample chunks from the start, middle, and end.
+- [ ] Evaluated Recall@K/Precision@K or other retrieval metrics on a representative query set.
+- [ ] Measured vector count, embedding cost, index size, and context tokens.
+- [ ] Recorded configuration and chunking version for reproducible ingestion.
 
-`TokenTextSplitter` cung cấp một cách chuẩn hóa để chia tài liệu theo ngân sách token và điều chỉnh ranh giới bằng dấu câu. Kết quả tốt phụ thuộc vào việc chọn đúng encoding, chunk size, overlap và quy tắc separator cho dữ liệu thực tế. Hãy xem chunking là một phần của chất lượng retrieval: đọc kết quả, đo bằng tập truy vấn và chỉ sau đó mới lập chỉ mục hàng loạt.
+`TokenTextSplitter` provides a standardized way to split documents by a token budget while adjusting boundaries at punctuation marks. Good results depend on choosing the right encoding, chunk size, overlap, and separator rules for your actual data. Treat chunking as part of retrieval quality: inspect outputs, measure on a query set, and only then run bulk indexing.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring AI — ETL Pipeline và TokenTextSplitter](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): thuật toán, builder, tham số, encoding, punctuation, overlap và metadata preservation.
-- [Spring AI 2.1.0 GA — thông báo phát hành](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): bổ sung chunk overlap cho `TokenTextSplitter` trong dòng 2.1.
-- [TokenTextSplitter API — Spring AI 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/transformer/splitter/TokenTextSplitter.html): builder và API của lớp chia token.
-- [TextSplitter API — Spring AI 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/transformer/splitter/TextSplitter.html): `DocumentTransformer`, `apply` và `split`.
+- [Spring AI — ETL Pipeline and TokenTextSplitter](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): algorithm, builder, parameters, encoding, punctuation, overlap, and metadata preservation.
+- [Spring AI 2.1.0 GA — Release Announcement](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): adds chunk overlap to `TokenTextSplitter` in the 2.1 line.
+- [TokenTextSplitter API — Spring AI 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/transformer/splitter/TokenTextSplitter.html): builder and API for the token splitter class.
+- [TextSplitter API — Spring AI 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/transformer/splitter/TextSplitter.html): `DocumentTransformer`, `apply`, and `split`.

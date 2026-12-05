@@ -1,37 +1,37 @@
-# Kiểm tra cycle bằng verify trước test hành vi
+# Checking for Cycles with verify() Before Behavioral Tests
 
-Một ứng dụng Spring Boot có thể **biên dịch**, khởi động `ApplicationContext` thành công và vượt qua nhiều unit test nhưng vẫn chứa **phụ thuộc vòng giữa các application module**. Chẳng hạn `orders` gọi trực tiếp một API của `inventory`, trong khi `inventory` lại nhận một sự kiện có type do `orders` công bố. Mỗi lời gọi riêng lẻ có vẻ hợp lý; khi ghép thành đồ thị, ta có vòng `orders → inventory → orders`.
+A Spring Boot application can **compile**, boot `ApplicationContext` cleanly, and pass many unit tests while still containing **dependency cycles between application modules**. For instance, `orders` directly calls an `inventory` API, while `inventory` listens to an event whose type is published by `orders`. Each individual link looks reasonable; combined into a graph, they form an `orders → inventory → orders` cycle.
 
-Spring Modulith giúp phát hiện vấn đề này bằng mô hình `ApplicationModules` và phép kiểm chứng `verify()`. Với một chương trình kiểm thử có nhiều mức, nên **kiểm tra tính hợp lệ của cấu trúc module trước khi dùng các test hành vi rộng hơn làm bằng chứng hoàn thành**. Nếu kiến trúc đã có vòng, một suite `@ApplicationModuleTest` xanh vẫn không thể biến vòng đó thành hợp lệ.
+Spring Modulith helps detect this problem with the `ApplicationModules` model and its `verify()` check. In a multi-layered testing strategy, you should **verify structural validity of the module graph before treating broader behavioral tests as proof of completion**. If the architecture already contains a cycle, a green `@ApplicationModuleTest` suite still cannot make that cycle valid.
 
-Bài thuộc chương **Module boundaries** của **SPRING_MODULITH_VERIFICATION_TESTING**. Trọng tâm là kiểm chứng ranh giới của ứng dụng Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc, sau đó thực hành `@ApplicationModuleTest`, kiểm thử event, database và tích hợp, kết hợp **CI quality gate** để phát hiện phụ thuộc sai và hồi quy sớm.
+This lesson belongs to the **Module boundaries** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The focus is verifying Spring Modulith application boundaries with `ApplicationModules` and dependency rules, then practicing `@ApplicationModuleTest`, event, database, and integration testing, paired with a **CI quality gate** to catch invalid dependencies and regressions early.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận biết **module dependency cycle** và phân biệt nó với vòng gọi hàm, circular bean injection hoặc cycle giữa project build.
-2. Vẽ đúng chiều dependency dựa trên **module chứa mã dùng type → module sở hữu type**.
-3. Dùng `ApplicationModules.of(ShopApplication.class).verify()` làm **architecture test fail-fast**.
-4. Giải thích vì sao kiểm thử cấu trúc nên có kết quả rõ ràng **trước khi kết luận từ test hành vi**, dù JUnit không đảm bảo thứ tự chạy test method.
-5. Phân tích cycle ngay cả khi hai phía dùng **public API** hoặc event contract hợp lệ.
-6. Thiết kế lại phụ thuộc để phá vòng mà không mở package `internal` hay nới `allowedDependencies` vô tội vạ.
-7. Tạo producer và consumer tests với `@ApplicationModuleTest`, `PublishedEvents` và các assertion cụ thể.
-8. Bổ sung kiểm thử transaction, database, idempotency và hệ thống khi hợp đồng runtime cần.
-9. Cấu hình một **CI architecture gate** ngăn merge trước khi những rủi ro lớn hơn bị che bởi hành vi test xanh.
-10. Ghi nhận bằng chứng đúng phạm vi: **structure PASS** khác với **behavior PASS** và **integration PASS**.
+1. Identify a **module dependency cycle** and distinguish it from call recursion, circular bean injection, or build-project cycles.
+2. Draw dependency directions accurately based on **module containing code using type → module owning type**.
+3. Use `ApplicationModules.of(ShopApplication.class).verify()` as a **fail-fast architecture test**.
+4. Explain why structural verification should give a clear result **before drawing conclusions from behavioral tests**, even though JUnit does not guarantee test method ordering.
+5. Analyze cycles even when both sides use valid **public APIs** or event contracts.
+6. Redesign dependencies to break cycles without opening `internal` packages or widening `allowedDependencies` indiscriminately.
+7. Write producer and consumer tests with `@ApplicationModuleTest`, `PublishedEvents`, and concrete assertions.
+8. Add transaction, database, idempotency, and system tests when runtime contracts require them.
+9. Configure a **CI architecture gate** that blocks merges before bigger risks are masked by green behavioral tests.
+10. Record evidence accurately by scope: **structure PASS** differs from **behavior PASS** and **integration PASS**.
 
-## 2. Phụ thuộc vòng là gì?
+## 2. What Is a Dependency Cycle?
 
-Một dependency được biểu diễn bằng mũi tên:
+A dependency is depicted by an arrow:
 
 ```text
 Module A ---> Module B
 
-Đọc là: code thuộc A tham chiếu một type/API do B sở hữu.
+Read as: code in A references a type/API owned by B.
 ```
 
-Một **dependency cycle** xuất hiện khi có đường đi từ một module quay lại chính nó qua một hay nhiều module khác:
+A **dependency cycle** occurs when there is a directed path from a module back to itself through one or more other modules:
 
 ```text
 A -> B -> A
@@ -39,81 +39,81 @@ A -> B -> A
 A -> B -> C -> A
 ```
 
-Nếu bỏ qua chiều mũi tên hoặc chỉ nhìn số module liên quan, rất dễ kết luận sai. Đặc biệt, một **luồng sự kiện runtime** từ A sang B không nhất thiết tạo type dependency A → B.
+Ignoring arrow direction or merely counting involved modules easily leads to wrong conclusions. In particular, a **runtime event flow** from A to B does not necessarily create a type dependency A → B.
 
-### 2.1. Vì sao cycle nguy hiểm trong modular monolith?
+### 2.1. Why Are Cycles Dangerous in a Modular Monolith?
 
-Một chu trình khiến các module khó tiến hóa độc lập:
+A cycle makes modules hard to evolve independently:
 
-- Thay hợp đồng A có thể buộc B sửa, rồi thay B lại ảnh hưởng A.
-- Việc tách module thành dịch vụ độc lập về sau khó hơn.
-- Test B dễ phải nạp A, trong khi A lại yêu cầu B, làm giảm lợi ích của `@ApplicationModuleTest`.
-- Quyền sở hữu nghiệp vụ bị mơ hồ: không rõ ai là producer, ai quyết định kết quả.
-- Đội ngũ có xu hướng thêm nhiều API trung gian và mock để “làm test xanh” mà không giảm coupling thực.
-- Đồ thị khó lý giải khi xuất hiện vòng bắc cầu A → B → C → A.
+- Changing A's contract can force edits in B, which in turn bounce back onto A.
+- Extracting a module into an independent service later becomes harder.
+- Testing B tends to pull in A while A pulls in B, eroding `@ApplicationModuleTest` benefits.
+- Business ownership blurs: it becomes unclear who produces and who decides outcomes.
+- Teams tend to pile up intermediary APIs and mocks to "make tests pass" without reducing true coupling.
+- Graphs become hard to reason about when transitive cycles like A → B → C → A appear.
 
-**Không có nghĩa:** cứ xuất hiện một chu trình giữa các method gọi trong cùng module là vi phạm. Ở đây ta đang nói về **chu trình giữa các application module được Spring Modulith nhận diện**.
+**Not implied:** a call cycle between methods inside the same module is not what this rule flags. Here we are talking about **cycles between application modules detected by Spring Modulith**.
 
-### 2.2. Vòng trực tiếp và vòng bắc cầu
+### 2.2. Direct Cycles and Transitive Cycles
 
 ```mermaid
 flowchart LR
-    subgraph Direct["Vòng trực tiếp"]
+    subgraph Direct["Direct cycle"]
         A1["orders"] --> B1["inventory"]
         B1 --> A1
     end
-    subgraph Transitive["Vòng bắc cầu"]
+    subgraph Transitive["Transitive cycle"]
         A2["orders"] --> B2["pricing"]
         B2 --> C2["discounts"]
         C2 --> A2
     end
 ```
 
-Trong cả hai trường hợp, **đường đi có hướng quay về module ban đầu**. Dù từng API được khai báo `public`, đồ thị vẫn có cycle.
+In both cases, **a directed path leads back to the starting module**. Even if every API is declared `public`, the graph remains cyclic.
 
-## 3. Phân biệt bốn loại cycle dễ nhầm
+## 3. Distinguishing Four Easily Confused Kinds of Cycles
 
-| Loại vòng | Thành phần tham gia | Ví dụ | Bằng chứng cần dùng |
+| Cycle Type | Participating Elements | Example | Required Evidence |
 |---|---|---|---|
-| **Application module dependency cycle** | Module và type dependency | `orders → inventory → orders` | `ApplicationModules.verify()` |
-| **Spring bean dependency cycle** | Bean/constructor injection | `OrderService` inject `InventoryService` và ngược lại | Spring context bootstrap; phân tích bean graph |
-| **Runtime call cycle** | Chuỗi method/event khi chạy | Handler A kích hoạt handler B rồi B gọi lại A | Test hành vi, trace, kiểm soát recursion/loop |
-| **Build/module cycle** | Maven/Gradle modules hoặc JPMS requires | Project `orders` depends `inventory` và ngược lại | Build system/compiler/module tooling |
+| **Application module dependency cycle** | Modules and type dependencies | `orders → inventory → orders` | `ApplicationModules.verify()` |
+| **Spring bean dependency cycle** | Bean/constructor injection | `OrderService` injects `InventoryService` and vice versa | Spring context bootstrap; bean graph analysis |
+| **Runtime call cycle** | Runtime method/event chain | Handler A triggers handler B and B calls back into A | Behavioral tests, traces, recursion/loop controls |
+| **Build/module cycle** | Maven/Gradle modules or JPMS requires | Project `orders` depends on `inventory` and vice versa | Build system/compiler/module tooling |
 
-Bốn loại có thể liên quan nhưng **không tương đương**.
+The four types can relate yet **are not equivalent**.
 
-### 3.1. Kiến trúc có cycle trong khi Spring context vẫn khởi động
+### 3.1. Architecture Has a Cycle While Spring Context Still Boots
 
-Giả sử `orders.OrderSubmission` inject `inventory.ReservationQuery`. Ở chiều ngược lại, `inventory.internal.OnOrderSubmitted` chỉ import **event type** `orders.events.OrderSubmitted`, không inject bean `OrderSubmission`.
+Suppose `orders.OrderSubmission` injects `inventory.ReservationQuery`. Conversely, `inventory.internal.OnOrderSubmitted` imports only the **event type** `orders.events.OrderSubmitted` without injecting the `OrderSubmission` bean.
 
-Đồ thị module:
+Module graph:
 
 ```text
 orders -> inventory
 inventory -> orders
 ```
 
-Nhưng bean graph có thể vẫn không có hai bean constructor-inject nhau. Spring có thể boot bình thường; `ApplicationModules.verify()` vẫn cần báo vi phạm module cycle nếu mô hình nhận diện đúng.
+Yet the bean graph may have no two beans constructor-injecting each other. Spring can boot normally; `ApplicationModules.verify()` must still report a module cycle if the model detects the modules properly.
 
-### 3.2. Bean cycle không phải lúc nào cũng là module cycle
+### 3.2. Bean Cycles Are Not Always Module Cycles
 
-Hai bean trong **cùng** package application module có thể inject nhau và gây lỗi Spring, nhưng không tạo vòng giữa **hai application module** khác nhau. Architecture test module và Spring context test cần bảo vệ những rủi ro riêng.
+Two beans in the **same** application module package can inject each other and fail Spring startup without forming a cycle between **two distinct application modules**. Module architecture tests and Spring context tests protect separate risks.
 
-### 3.3. Runtime event loop có thể không xuất hiện trong type graph đơn giản
+### 3.3. Runtime Event Loops May Not Appear in Simple Type Graphs
 
-Một listener có thể phát lại cùng event theo cấu hình hoặc dữ liệu khiến chuỗi xử lý lặp vô hạn. Ngay cả khi module graph hợp lệ, runtime loop vẫn cần behavioral/integration test và quan sát thực thi.
+A listener may re-emit the same event based on configuration or data, causing an infinite loop. Even when the module graph is valid, runtime loops still require behavioral/integration tests and runtime observation.
 
-**Kết luận:** bắt đầu bằng `verify()` để bảo vệ **module boundary**, rồi dùng test hành vi và tích hợp bảo vệ runtime. Không dùng một loại test để suy diễn đã kiểm tra tất cả loại vòng.
+**Conclusion:** start with `verify()` to protect **module boundaries**, then use behavioral and integration tests to protect runtime behavior. Never use one test kind to infer all cycle types have been checked.
 
-## 4. Ví dụ xuyên suốt: orders và inventory
+## 4. Running Example: orders and inventory
 
-Giả sử một ứng dụng Spring Boot bán hàng có:
+Suppose a retail Spring Boot application has:
 
-- `orders`: tiếp nhận yêu cầu đặt hàng.
-- `inventory`: ghi nhận yêu cầu kiểm tra/đặt giữ hàng.
-- `notifications`: có thể thông báo về đơn hàng, nhưng không cần tham gia trực tiếp vào ví dụ cycle.
+- `orders`: accepts order requests.
+- `inventory`: records inventory check/reservation requests.
+- `notifications`: may notify about orders, though not directly needed in the cycle snippet.
 
-Cấu trúc sau sẽ được dùng cho **phiên bản đã sửa hợp lệ**:
+The layout below will be used for **the valid refactored version**:
 
 ```text
 com.acme.shop
@@ -124,7 +124,7 @@ com.acme.shop
 │   │   ├── package-info.java
 │   │   └── OrderSubmitted.java
 │   └── internal
-│       └── OrderRepository.java           # giả định chưa triển khai
+│       └── OrderRepository.java           # hypothetical, unimplemented
 ├── inventory
 │   ├── package-info.java
 │   ├── ReservationStatus.java
@@ -134,12 +134,12 @@ com.acme.shop
 └── notifications
     ├── package-info.java
     └── internal
-        └── OnOrderSubmitted.java           # tùy chọn
+        └── OnOrderSubmitted.java           # optional
 ```
 
-Phần **cố tình có cycle** ở mục tiếp theo là **mã mô tả lỗi để thực hành**, không ghép đồng thời với cấu trúc hợp lệ cuối bài.
+The **intentionally cyclic** code in the next section is **error-illustration code for practice**, not meant to coexist with the valid final structure.
 
-### 4.1. ShopApplication nằm tại package gốc
+### 4.1. ShopApplication in the Root Package
 
 ```java
 package com.acme.shop;
@@ -156,11 +156,11 @@ public class ShopApplication {
 }
 ```
 
-Với cách nhận diện module **mặc định**, các package con trực tiếp của package gốc thường được coi là application module. Nếu dự án có cơ chế nhận diện hoặc tên module tùy biến, **phải kiểm tra mô hình thực tế** trước khi kết luận.
+Under **default** module detection, direct subpackages of the root package are typically treated as application modules. If a project uses custom detection or module naming, **verify the actual detected model** before drawing conclusions.
 
-## 5. Tạo cycle có chủ đích: hai chiều phụ thuộc đều có lý do
+## 5. Creating an Intentional Cycle: Both Directions Have Reasons
 
-Ban đầu developer muốn `orders` biết ngay tồn kho có cho phép tiếp nhận đơn hay không. Họ tạo API công khai tại `inventory`:
+Initially, a developer wants `orders` to know immediately whether stock allows accepting an order. They create a public API in `inventory`:
 
 ```java
 package com.acme.shop.inventory;
@@ -172,7 +172,7 @@ public interface ReservationQuery {
 }
 ```
 
-Sau đó `orders` sử dụng:
+Then `orders` uses it:
 
 ```java
 package com.acme.shop.orders;
@@ -180,7 +180,7 @@ package com.acme.shop.orders;
 import com.acme.shop.inventory.ReservationQuery;
 import java.util.UUID;
 
-// Fragment cố tình minh họa cạnh orders -> inventory.
+// Fragment intentionally illustrating the orders -> inventory edge.
 class OrderEligibilityCheck {
 
     private final ReservationQuery inventory;
@@ -195,11 +195,11 @@ class OrderEligibilityCheck {
 }
 ```
 
-Đến đây, ta có cạnh **`orders → inventory`**. Cạnh này không nhất thiết sai nếu API công khai, policy cho phép, và chưa có chiều phụ thuộc ngược.
+At this point we have edge **`orders → inventory`**. That edge is not necessarily wrong if the API is public, policy allows it, and no reverse dependency exists yet.
 
-### 5.1. Inventory bắt đầu xử lý event của orders
+### 5.1. Inventory Begins Handling Events from orders
 
-Một thời gian sau, inventory bổ sung listener:
+Later, inventory adds a listener:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -213,14 +213,14 @@ class OnOrderSubmitted {
 
     @EventListener
     void on(OrderSubmitted event) {
-        // Xử lý nghiệp vụ của inventory ở đây.
+        // Inventory business handling goes here.
     }
 }
 ```
 
-Listener import `orders.events.OrderSubmitted`, nghĩa là có thêm cạnh **`inventory → orders`** về mặt Java type dependency.
+The listener imports `orders.events.OrderSubmitted`, adding edge **`inventory → orders`** in Java type dependencies.
 
-### 5.2. Đồ thị tổng hợp
+### 5.2. Combined Graph
 
 ```mermaid
 flowchart LR
@@ -228,21 +228,21 @@ flowchart LR
     Inventory -->|"OrderSubmitted"| Orders
 ```
 
-Đây là **cycle**. Đáng lưu ý:
+This is a **cycle**. Notably:
 
-- `ReservationQuery` có thể là public API hợp lệ của inventory.
-- `OrderSubmitted` có thể là named interface công khai của orders.
-- Cả hai dependency có thể biên dịch.
-- Spring có thể vẫn tạo context nếu không có vòng bean constructor-injection.
+- `ReservationQuery` may be a valid public API of inventory.
+- `OrderSubmitted` may be a valid published named interface of orders.
+- Both dependencies compile.
+- Spring may still build the context if there is no constructor-injection bean cycle.
 
-**Nhưng public API hợp lệ ở từng cạnh không làm vòng module hợp lệ.** `verify()` phải được chạy để phát hiện cấu trúc này trước khi nhóm chấp nhận các test hành vi là đủ bằng chứng.
+**Yet valid public APIs on individual edges do not make a module cycle valid.** `verify()` must be run to detect this structure before the team treats behavioral tests as sufficient proof.
 
-## 6. Đừng chữa cycle bằng cách chỉ mở allowedDependencies
+## 6. Do Not Fix Cycles by Merely Opening allowedDependencies
 
-Một nhóm có thể thử khai báo hai phía:
+A team might try declaring both sides:
 
 ```java
-// orders/package-info.java (CỐ TÌNH SAI về cấu trúc tổng thể)
+// orders/package-info.java (INTENTIONALLY WRONG structurally)
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = "inventory"
 )
@@ -250,29 +250,29 @@ package com.acme.shop.orders;
 ```
 
 ```java
-// inventory/package-info.java (CỐ TÌNH SAI về cấu trúc tổng thể)
+// inventory/package-info.java (INTENTIONALLY WRONG structurally)
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = "orders::events"
 )
 package com.acme.shop.inventory;
 ```
 
-Hai annotation này có thể làm những **cạnh đơn lẻ** nằm trong whitelist tương ứng. Tuy nhiên `orders → inventory → orders` vẫn là cycle.
+These two annotations may put **individual edges** on their respective allowlists. Yet `orders → inventory → orders` remains a cycle.
 
-### 6.1. Những cách sửa giả
+### 6.1. Fake Fixes
 
-- Chuyển mọi class sang `public` rồi cho cả hai bên import.
-- Thêm cả hai module vào `allowedDependencies` của nhau.
-- Dùng `@NamedInterface` cho package implementation để giấu lỗi internal-access.
-- Dùng `@MockBean`/`@MockitoBean` cho collaborator vòng nhằm làm test khởi động.
-- Đổi `@ApplicationModuleTest` sang `ALL_DEPENDENCIES`.
-- Xóa architecture test trong CI để suite không còn đỏ.
+- Making every class `public` and letting both sides import freely.
+- Adding both modules to each other's `allowedDependencies`.
+- Putting `@NamedInterface` on implementation packages to hide internal-access errors.
+- Using `@MockBean`/`@MockitoBean` on cyclic collaborators so tests boot.
+- Switching `@ApplicationModuleTest` to `ALL_DEPENDENCIES`.
+- Deleting the architecture test from CI so the suite stops turning red.
 
-Những cách này **không thay đổi đồ thị type dependency có hướng** hoặc có thể còn làm ranh giới yếu hơn. Cần refactor trách nhiệm và chiều giao tiếp, không chỉ chỉnh metadata/test setup.
+None of these **changes the directed type dependency graph**, and some weaken boundaries further. You must refactor responsibilities and communication direction, not just tweak metadata or test setup.
 
-## 7. Kiểm chứng cycle bằng ApplicationModules.verify()
+## 7. Verifying Cycles with ApplicationModules.verify()
 
-Đặt architecture test ở package gốc, ví dụ `com.acme.shop`:
+Place the architecture test in the root package, e.g., `com.acme.shop`:
 
 ```java
 package com.acme.shop;
@@ -289,26 +289,26 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` dựng mô hình application module từ ứng dụng. `verify()` kiểm chứng các quy tắc kiến trúc được Spring Modulith hỗ trợ, thông thường bao gồm:
+`ApplicationModules.of(ShopApplication.class)` builds the application module model from the app. `verify()` checks architectural rules supported by Spring Modulith, typically including:
 
-1. Không tồn tại **module dependency cycle**.
-2. Module không sử dụng API **nội bộ** của module khác.
-3. Các quan hệ được kiểm tra phải tuân thủ `@ApplicationModule(allowedDependencies = ...)` nếu có.
-4. Các quy tắc bổ sung áp dụng theo cấu hình/thư viện đang sử dụng.
+1. No **module dependency cycles**.
+2. Modules do not use **internal** APIs of other modules.
+3. Checked relationships obey `@ApplicationModule(allowedDependencies = ...)` where declared.
+4. Additional rules applied per active configuration/libraries.
 
-Đối với code cố tình có vòng ở mục 5, **kỳ vọng architecture test thất bại**, không phụ thuộc chuyện các JUnit behavior test của `OrderEligibilityCheck` có xanh hay không.
+For the intentionally cyclic code in Section 5, **expect the architecture test to fail**, regardless of whether JUnit behavioral tests for `OrderEligibilityCheck` pass.
 
-### 7.1. Không cần khởi động toàn bộ ứng dụng để kiểm tra đồ thị
+### 7.1. No Need to Boot the Whole Application to Check the Graph
 
-Kiến trúc test dùng `ApplicationModules` phân tích mô hình module/code. Nó không cần gọi `SpringApplication.run(...)` để chứng minh relation giữa module.
+Architecture tests using `ApplicationModules` analyze the module/code model. They do not need to call `SpringApplication.run(...)` to prove inter-module relationships.
 
-Điều này khiến nó phù hợp làm một trong những **kiểm tra nhanh, báo lỗi sớm** trong build/CI.
+That makes them ideal as a **fast, early-failing check** in builds and CI.
 
-### 7.2. Verify xanh chưa chắc phạm vi nhận diện đã đúng
+### 7.2. Green verify() Does Not Guarantee Detection Scope Was Right
 
-Nếu `ShopApplication` đặt sai package hoặc dự án có cấu hình nhận diện module khác mặc định, mô hình được dựng có thể không chứa các module bạn mong đợi. Khi đó một kết quả xanh cần được kiểm tra phạm vi.
+If `ShopApplication` is in the wrong package or the project customizes module detection, the constructed model may omit modules you expected. In that case, a green result needs scope verification.
 
-Ví dụ thêm bài kiểm tra module discovery:
+For example, add a module discovery test:
 
 ```java
 package com.acme.shop;
@@ -332,102 +332,102 @@ class ModuleDiscoveryTests {
 }
 ```
 
-Đây là ví dụ khi cả ba package có mặt trong source và được nhận diện theo tên mặc định. Nếu module notifications chưa tạo hoặc nhóm dùng tên module tùy chỉnh, **phải điều chỉnh assertions để khớp thực tế**.
+This example assumes all three packages exist in source and are detected under default names. If notifications has not been created yet or the team uses custom module names, **adjust assertions to match reality**.
 
-### 7.3. Không chỉ kiểm tra tên file hoặc một import
+### 7.3. Do Not Check Just File Names or One Import
 
-Một import `java` chưa được sử dụng có thể không tồn tại như type reference có ý nghĩa trong mã đã biên dịch. Để tạo một test âm tính có chủ đích, hãy thêm field, constructor parameter, method signature hoặc lời gọi thật dẫn tới type thuộc module khác.
+An unused Java `import` may not exist as a meaningful type reference in compiled code. To create an intentional negative test, add a real field, constructor parameter, method signature, or call referencing a type in another module.
 
-**Đừng đánh giá kiến trúc chỉ bằng việc đếm dòng `import`.** Quan trọng là dependency mà `ApplicationModules` thực sự phân tích được.
+**Do not judge architecture merely by counting `import` lines.** What matters is the dependency `ApplicationModules` actually analyzes.
 
-## 8. “Kiểm tra verify trước test hành vi” nên hiểu đúng thế nào?
+## 8. What Does "Verify Before Behavioral Tests" Properly Mean?
 
-Tiêu đề bài nhấn mạnh một **thứ tự bằng chứng**, không bắt buộc mọi JUnit method phải chạy tuần tự.
+The lesson title emphasizes an **order of evidence**, not a mandate that every JUnit method run sequentially.
 
 ```mermaid
 flowchart TD
-    CHANGE["Thay đổi mã nguồn / pull request"] --> DISCOVERY["Nhận diện module kỳ vọng"]
+    CHANGE["Code change / pull request"] --> DISCOVERY["Detect expected modules"]
     DISCOVERY --> VERIFY["ApplicationModules.verify()"]
-    VERIFY --> CHOICE{"Đồ thị module đạt?"}
-    CHOICE -->|Không| REFACTOR["Phân tích cycle và sửa dependency"]
+    VERIFY --> CHOICE{"Module graph passes?"}
+    CHOICE -->|No| REFACTOR["Analyze cycle and fix dependency"]
     REFACTOR --> VERIFY
-    CHOICE -->|Có| MODULE["Unit + @ApplicationModuleTest"]
+    CHOICE -->|Yes| MODULE["Unit + @ApplicationModuleTest"]
     MODULE --> EVENT["Producer/consumer event tests"]
     EVENT --> DB["DB/transaction/integration tests"]
-    DB --> SYSTEM["Selected system/API regression"]
-    SYSTEM --> GATE["Quality gate trên commit mới nhất"]
+    DB --> SYS["Selected system/API regression"]
+    SYS --> GATE["Quality gate on latest commit"]
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Nếu module graph sai, cần sửa ranh giới **trước khi kết luận** rằng test hành vi xanh chứng minh hệ thống đạt yêu cầu.
-- Có thể chạy architecture test **trước các test tốn kém** để fail-fast.
-- Có thể chạy các job độc lập **song song** nhằm tối ưu CI; điều quan trọng là **merge yêu cầu tất cả gate bắt buộc đều đạt**.
-- Không dựa vào thứ tự của các `@Test` trong cùng class hoặc nhiều class JUnit. Mặc định runner có thể chạy và sắp xếp test theo cách khác.
+- If the module graph is broken, fix boundaries **before concluding** that green behavioral tests prove the system meets requirements.
+- You can run architecture tests **before expensive tests** to fail fast.
+- Independent jobs can run **in parallel** to optimize CI; what matters is **merges require every mandatory gate to pass**.
+- Never rely on execution order of `@Test` methods within a class or across JUnit classes. Runners may execute and order tests differently by default.
 
-### 8.1. Vì sao nên ưu tiên architecture gate?
+### 8.1. Why Prioritize the Architecture Gate?
 
-Một dependency cycle có thể tồn tại dù use case tạm vẫn chạy. Nếu nhóm chạy integration tests tốn nhiều phút trước khi phát hiện vi phạm cấu trúc dễ xác định, họ mất thời gian và dễ quy lỗi sai lớp.
+A dependency cycle can exist while a use case temporarily appears to work. If a team runs multi-minute integration tests before noticing an easily detectable structural violation, they waste time and risk blaming the wrong layer.
 
-Architecture gate sớm giúp:
+An early architecture gate helps:
 
-1. Phát hiện lỗi phụ thuộc ngay sau thay đổi code.
-2. Chỉ rõ đây là vấn đề **module design**, không phải database hoặc event runtime.
-3. Giảm chi phí test rộng khi kiến trúc đã fail.
-4. Bảo vệ quyết định chia module theo thời gian.
+1. Catch dependency mistakes right after code changes.
+2. Pinpoint that the issue is **module design**, not databases or event runtime.
+3. Avoid wide test costs when architecture has already failed.
+4. Preserve modular boundaries over time.
 
-Nhưng sau khi `verify()` đạt, **không được dừng tại đó**. Hành vi, transaction và data correctness vẫn phải có bằng chứng riêng.
+Still, once `verify()` passes, **never stop there**. Behavior, transactions, and data correctness still require dedicated evidence.
 
-## 9. Đọc và xử lý một báo cáo cycle
+## 9. Reading and Resolving a Cycle Report
 
-Khi `verify()` thất bại, đừng sửa bằng cách đổi annotation ngay. Cần tái dựng đồ thị chính xác.
+When `verify()` fails, do not jump straight to tweaking annotations. Reconstruct the graph accurately.
 
-### 9.1. Câu hỏi điều tra
+### 9.1. Investigation Questions
 
-- **Module nguồn** của mỗi cạnh là module nào?
-- **Type đích** nằm trong module nào?
-- Type đích có phải public module API hoặc named interface không?
-- Cạnh được tạo từ constructor/field/method/annotation/event type nào?
-- Có một **đường đi ngược** đã tồn tại từ module đích về module nguồn không?
-- Cạnh nào được thêm gần đây nhất?
-- Nếu bỏ một cạnh, trách nhiệm nghiệp vụ nào sẽ cần đường giao tiếp mới?
+- Which module is the **source** of each edge?
+- Which module contains the **target type**?
+- Is the target type a public module API or named interface?
+- Which constructor/field/method/annotation/event type creates the edge?
+- Does a **reverse path** already exist from target module back to source module?
+- Which edge was added most recently?
+- If one edge is removed, which business responsibility needs a new communication path?
 
-### 9.2. Ví dụ bảng điều tra
+### 9.2. Example Investigation Table
 
-| Cạnh | Nguồn tạo type dependency | Chỗ cần xem lại |
+| Edge | Source of Type Dependency | What to Revisit |
 |---|---|---|
-| `orders → inventory` | `OrderEligibilityCheck` dùng `ReservationQuery` | Orders có cần hỏi tồn kho đồng bộ ngay không? |
-| `inventory → orders` | `OnOrderSubmitted` dùng `OrderSubmitted` | Inventory có nên tiêu thụ sự kiện do orders công bố không? |
-| Vòng `orders → inventory → orders` | Tổng hợp hai cạnh | Có thể chọn một chiều giao tiếp khác hoặc một nơi điều phối không? |
+| `orders → inventory` | `OrderEligibilityCheck` uses `ReservationQuery` | Must orders ask inventory synchronously right now? |
+| `inventory → orders` | `OnOrderSubmitted` uses `OrderSubmitted` | Should inventory consume an event published by orders? |
+| Cycle `orders → inventory → orders` | Combined edges | Can we pick a single communication direction or an orchestrating place? |
 
-Nếu cả hai cạnh có giá trị nghiệp vụ, câu trả lời **không nhất thiết xóa tính năng**. Ta cần đổi ownership, thời điểm tương tác hoặc nơi đặt hợp đồng để phá vòng module.
+If both edges carry business value, the answer **is not necessarily deleting a feature**. We adjust ownership, interaction timing, or contract placement to break the module cycle.
 
-### 9.3. Ba dạng kết quả cần phân biệt
+### 9.3. Three Outcomes to Distinguish
 
-| Kết quả | Diễn giải đúng | Việc tiếp theo |
+| Outcome | Correct Interpretation | Next Action |
 |---|---|---|
-| `verify()` đỏ vì cycle | Mô hình có vòng dependency | Sửa đồ thị trước khi chấp nhận kiến trúc |
-| `verify()` đỏ vì internal access | Module xuyên vào implementation module khác | Thiết kế public API/named interface phù hợp |
-| `verify()` xanh | Những quy tắc kiến trúc được kiểm tra hiện đạt | Chạy test hành vi/sự kiện/database theo rủi ro |
+| `verify()` red due to cycle | Model contains dependency cycle | Fix the graph before accepting the architecture |
+| `verify()` red due to internal access | Module reaches into another module's implementation | Design an appropriate public API/named interface |
+| `verify()` green | Checked architectural rules currently pass | Run behavioral/event/database tests matching risks |
 
-Không dùng một câu “build xanh” để thay thế việc biết **loại lỗi nào đã được test nào kiểm tra**.
+Never let "the build is green" substitute for knowing **which failure class was checked by which test**.
 
-## 10. Cách gỡ cycle: chọn chiều hợp đồng đúng nghiệp vụ
+## 10. How to Break a Cycle: Pick the Domain-Aligned Contract Direction
 
-Không có một cách phá vòng cho mọi hệ thống. Trong tình huống ở mục 5, hãy xét yêu cầu thực sự.
+There is no single cycle-breaking recipe for all systems. In Section 5's scenario, examine the true requirements.
 
-### 10.1. Trường hợp A: orders cần kết quả tức thì từ inventory
+### 10.1. Case A: orders Needs an Immediate Answer from inventory
 
-Nếu quy tắc là “chỉ xác nhận đơn khi tồn kho đã giữ thành công”, gọi API đồng bộ **có thể** là lựa chọn đúng.
+If the rule is "confirm an order only once stock has been reserved," a synchronous API call **can** be the right choice.
 
-Khi đó ta có thể giữ `orders → inventory` bằng public API, nhưng phải thiết kế sao cho inventory **không phụ thuộc type của orders** trong cùng hướng ngược lại. Ví dụ:
+Then we may keep `orders → inventory` through a public API, while ensuring inventory **does not depend on orders types** in the reverse direction. For example:
 
-- Inventory cung cấp API đồng bộ trả kết quả reservation.
-- Orders gọi API đó và tự quyết định có tiếp nhận yêu cầu không.
-- Inventory không import `OrderSubmitted` của orders để xử lý thêm cùng tác dụng.
-- Các phản ứng ngoài luồng có thể chuyển sang module khác hoặc contract khác tùy ownership.
+- Inventory provides a synchronous API returning reservation outcome.
+- Orders calls that API and decides whether to accept the request.
+- Inventory does not import orders's `OrderSubmitted` to perform the same side effect redundantly.
+- Side reactions can move to another module or contract depending on ownership.
 
-Đồ thị:
+Graph:
 
 ```mermaid
 flowchart LR
@@ -435,41 +435,41 @@ flowchart LR
     Notifications["notifications"] --> Events["orders::events"]
 ```
 
-**Lưu ý:** chuyển event phụ vào notifications không tự giải quyết mọi use case. Nếu inventory cần nhận event sau đó vì một nghiệp vụ riêng, phải xem liệu hợp đồng ấy thật sự đòi hỏi type dependency ngược hay nên được tái thiết kế.
+**Note:** pushing auxiliary events to notifications does not automatically solve every use case. If inventory legitimately needs an event later for a separate domain concern, evaluate whether that contract really needs a reverse type dependency or should be redesigned.
 
-### 10.2. Trường hợp B: orders chỉ thông báo yêu cầu đã được tiếp nhận
+### 10.2. Case B: orders Only Announces the Request Was Accepted
 
-Nếu không cần chờ inventory trả kết quả trước response, có thể bỏ cạnh `orders → inventory` và chỉ publish event `OrderSubmitted`. Inventory nhận event với dependency `inventory → orders::events`.
+If waiting for inventory before responding is unnecessary, drop the `orders → inventory` edge and simply publish `OrderSubmitted`. Inventory receives the event with dependency `inventory → orders::events`.
 
 ```mermaid
 flowchart LR
     Inventory["inventory"] --> Events["orders::events"]
-    Orders["orders"] -.->|"publish contract của chính mình"| Events
+    Orders["orders"] -.->|"publishes its own contract"| Events
 ```
 
-Đồ thị không còn cạnh orders → inventory, nên không hình thành vòng giữa hai module này.
+The graph no longer has an `orders → inventory` edge, so no cycle forms between these two modules.
 
-Hệ quả nghiệp vụ: inventory có thể xử lý muộn hơn. API của orders không được nói “đã giữ hàng xong” chỉ vì producer publish event thành công.
+Business consequence: inventory may process later. Orders's API must not claim "stock is reserved" simply because the producer published the event.
 
-### 10.3. Trường hợp C: cần phối hợp nhiều bước có phản hồi
+### 10.3. Case C: Multi-Step Coordination with Feedback
 
-Nếu quá trình gồm accept order → reserve stock → authorize payment → confirm order với nhiều trạng thái và phản hồi, hãy cân nhắc một **module điều phối quy trình** có trách nhiệm rõ, thay vì để mọi module gọi lẫn nhau.
+If the process involves accept order → reserve stock → authorize payment → confirm order across multiple states and replies, consider an **orchestrating process module** with clear responsibility rather than letting every module call every other.
 
-Một module workflow/orchestrator có thể phụ thuộc vào các API công khai theo một hướng hợp lệ và lưu trạng thái tiến trình. Tuy nhiên, nếu các module lại import kiểu của orchestrator để báo kết quả, có thể xuất hiện chu trình mới. Phải thiết kế hợp đồng, event owner và chiều dependency **toàn cục**, không chỉ đặt tên mới cho một module.
+A workflow/orchestrator module can depend on public APIs in one clean direction and track progress state. However, if modules import orchestrator types to report outcomes, a new cycle can arise. Design contracts, event owners, and dependency directions **globally**, rather than merely adding a newly named module.
 
-### 10.4. Trường hợp D: hợp đồng trung lập
+### 10.4. Case D: Neutral Contracts
 
-Trong một số kiến trúc, các event/value contract ổn định có thể nằm ở một **module hợp đồng riêng** để nhiều module phụ thuộc một chiều. Phương án này hữu ích khi ownership và bounded context phù hợp.
+In some architectures, stable event/value contracts can reside in a **separate contract module** so multiple modules depend one-way. This helps when ownership and bounded contexts align.
 
-Nhưng tránh biến `shared` hoặc `contracts` thành nơi chứa mọi domain entity, repository và service: đây là một cách khác tạo coupling lớn dù module graph có thể trông ít vòng hơn.
+However, avoid turning `shared` or `contracts` into a home for every domain entity, repository, and service: that creates heavy coupling even if the module graph looks less cyclic.
 
-## 11. Thiết kế hợp lệ sau refactor: event contract của orders
+## 11. Valid Design After Refactoring: orders's Event Contract
 
-Phần này triển khai **trường hợp B** (orders publish, inventory xử lý). Không ghép các fragment cycle ở mục 5 vào cùng code production.
+This section implements **Case B** (orders publishes, inventory handles). Do not mix Section 5's cyclic fragments into production code.
 
-### 11.1. Công bố named event interface
+### 11.1. Exposing the Named Event Interface
 
-Đặt file `orders/events/package-info.java`:
+Create `orders/events/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
@@ -490,9 +490,9 @@ public record OrderSubmitted(
 ) {}
 ```
 
-`OrderSubmitted` là **event contract**. Trong demo, nó diễn đạt việc một yêu cầu đã qua validation đầu vào và được publish, **không** khẳng định đơn hàng đã lưu hoặc kho đã giữ xong.
+`OrderSubmitted` is the **event contract**. In the demo, it signifies a request passed input validation and was published, **not** that the order was persisted or stock was reserved.
 
-### 11.2. Inventory chỉ được phép dùng orders::events
+### 11.2. Inventory Is Restricted to orders::events
 
 File `inventory/package-info.java`:
 
@@ -503,9 +503,9 @@ File `inventory/package-info.java`:
 package com.acme.shop.inventory;
 ```
 
-Metadata này giới hạn dependency của inventory vào named interface `events` của orders. Nó không cấp quyền cho inventory gọi `orders.internal.OrderRepository` hoặc `orders.OrderSubmission`.
+This metadata constrains inventory's dependency to orders's named interface `events`. It grants no permission for inventory to call `orders.internal.OrderRepository` or `orders.OrderSubmission`.
 
-Nếu `notifications` cũng tiêu thụ event, file `notifications/package-info.java` có thể tương tự:
+If `notifications` also consumes the event, `notifications/package-info.java` can look similar:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -514,20 +514,20 @@ Nếu `notifications` cũng tiêu thụ event, file `notifications/package-info.
 package com.acme.shop.notifications;
 ```
 
-Việc một consumer mới phụ thuộc `orders::events` không buộc `orders` import consumer đó.
+A new consumer depending on `orders::events` does not force `orders` to import that consumer.
 
-### 11.3. Không phải event tự loại bỏ mọi cycle
+### 11.3. Events Do Not Automatically Eliminate All Cycles
 
-Nếu sau đó orders bắt đầu tiêu thụ event do inventory công bố:
+If orders later begins consuming an event published by inventory:
 
 ```text
 inventory -> orders::events
 orders    -> inventory::events
 ```
 
-thì vòng **có thể tái xuất hiện**. Việc sử dụng cả hai phía là named interface không miễn trừ quy tắc chống module cycle.
+then a cycle **can reappear**. Both sides being named interfaces grants no exemption from the module cycle rule.
 
-## 12. Producer hợp lệ: OrderSubmission không phụ thuộc inventory
+## 12. Valid Producer: OrderSubmission Depends Nothing on inventory
 
 File `orders/OrderSubmission.java`:
 
@@ -564,18 +564,18 @@ public class OrderSubmission {
 }
 ```
 
-Bằng cách này:
+In this way:
 
-- `OrderSubmission` import event type của **chính module orders**.
-- `ApplicationEventPublisher` là API Spring Framework.
-- Không có type dependency từ orders sang inventory.
-- Inventory có thể thay đổi listener implementation mà không buộc orders sửa mã.
+- `OrderSubmission` imports an event type owned by **the orders module itself**.
+- `ApplicationEventPublisher` is a Spring Framework API.
+- There is no type dependency from orders to inventory.
+- Inventory can change its listener implementation without forcing changes in orders.
 
-**Giới hạn rõ ràng:** use case demo chưa có database, transaction, reservation hay thanh toán. Vì vậy `submit(...)` chỉ chứng minh yêu cầu đã được kiểm tra và event được publish; ID trả về chưa phải bằng chứng về trạng thái bền vững.
+**Explicit limit:** this demo use case has no database, transaction, reservation, or payment. Hence `submit(...)` proves only that the request was validated and the event published; the returned ID is not proof of durable state.
 
-## 13. Consumer hợp lệ: inventory dùng named interface
+## 13. Valid Consumer: inventory Uses the Named Interface
 
-Để có một kết quả quan sát được trong test, inventory công bố API đọc:
+To expose an observable outcome for tests, inventory publishes a read API:
 
 ```java
 package com.acme.shop.inventory;
@@ -587,7 +587,7 @@ public interface ReservationStatus {
 }
 ```
 
-Implementation in-memory trong `inventory/internal/ReservationProjection.java`:
+In-memory implementation in `inventory/internal/ReservationProjection.java`:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -615,7 +615,7 @@ class ReservationProjection implements ReservationStatus {
 }
 ```
 
-Listener trong `inventory/internal/OnOrderSubmitted.java`:
+Listener in `inventory/internal/OnOrderSubmitted.java`:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -640,17 +640,17 @@ class OnOrderSubmitted {
 }
 ```
 
-Dependency thực sự:
+Actual dependencies:
 
-- `inventory.internal.OnOrderSubmitted` dùng `orders.events.OrderSubmitted`.
-- Vì `orders.events` được công bố qua `@NamedInterface("events")` và inventory có `allowedDependencies = "orders::events"`, cạnh này có chủ đích.
-- Inventory không inject `orders.OrderSubmission` và không đọc repository orders.
+- `inventory.internal.OnOrderSubmitted` uses `orders.events.OrderSubmitted`.
+- Since `orders.events` is exposed via `@NamedInterface("events")` and inventory declares `allowedDependencies = "orders::events"`, this edge is intentional.
+- Inventory neither injects `orders.OrderSubmission` nor reads orders's repository.
 
-`ReservationProjection` **chỉ ghi nhận ID trong JVM**. Nó chưa quản lý stock count, không tạo một reservation bền vững, không bảo đảm idempotency khi restart. Những vấn đề đó cần database test và thiết kế production riêng.
+`ReservationProjection` **only records IDs in the JVM**. It does not manage stock counts, create durable reservations, or guarantee idempotency across restarts. Those require database tests and dedicated production design.
 
-## 14. Chạy lại verify và kiểm tra graph sau refactor
+## 14. Re-Running verify and Checking the Graph After Refactoring
 
-Architecture test vẫn giữ nguyên:
+The architecture test remains unchanged:
 
 ```java
 package com.acme.shop;
@@ -667,19 +667,19 @@ class ModuleArchitectureTests {
 }
 ```
 
-Giờ đồ thị chính chỉ còn:
+Now the main graph has only:
 
 ```text
 inventory -> orders::events
 
-# Không còn dependency type orders -> inventory.
+# No type dependency orders -> inventory remains.
 ```
 
-Kỳ vọng `verify()` thành công **nếu không có các vi phạm kiến trúc khác trong ứng dụng**.
+Expect `verify()` to succeed **assuming no other architectural violations exist in the application**.
 
-### 14.1. Kiểm chứng scope của module model
+### 14.1. Verifying Module Model Scope
 
-Ngoài verify, hãy xác nhận `orders` và `inventory` đều được nhận diện:
+In addition to `verify()`, confirm both `orders` and `inventory` are detected:
 
 ```java
 @Test
@@ -692,41 +692,41 @@ void expectedModulesAreDiscovered() {
 }
 ```
 
-Đoạn trên là **test fragment** cần đặt trong class JUnit có import `ApplicationModules`, `assertThat` và `@Test`; có thể dùng `ModuleDiscoveryTests` ở mục 7.2.
+The snippet above is a **test fragment** belonging inside a JUnit class importing `ApplicationModules`, `assertThat`, and `@Test`; you can use `ModuleDiscoveryTests` from Section 7.2.
 
-Nếu mô hình module không phản ánh đúng các phần cần kiểm tra, cần sửa cấu hình nhận diện trước khi tin tưởng kết quả pass.
+If the module model does not reflect the intended parts, fix detection configuration before trusting a passing result.
 
-### 14.2. Không cho phép một cycle mới lẻn vào sau này
+### 14.2. Prevent a New Cycle from Sneaking Back In Later
 
-Khi một developer đề xuất cho orders truy cập `inventory.ReservationStatus` để đọc projection, hãy đánh giá:
+When a developer proposes having orders call `inventory.ReservationStatus` to read the projection, evaluate:
 
-- Gọi đó có thật sự cần trong use case hiện tại không?
-- Cạnh `orders → inventory` có tạo vòng với `inventory → orders::events` không?
-- Có thể cho một module bên ngoài điều phối truy vấn trạng thái không?
-- Có nên đưa trạng thái phù hợp vào API ở nơi sở hữu quy trình?
-- Nếu cần phản hồi, hợp đồng event/type sẽ được đặt ở đâu để không tạo cycle?
+- Is that call truly required in the current use case?
+- Does `orders → inventory` form a cycle with `inventory → orders::events`?
+- Could an external module orchestrate status queries instead?
+- Should the relevant status live on an API in the process-owning module?
+- If a reply is needed, where should the event/type contract live to stay acyclic?
 
-**Không** thêm một public API rồi mặc định chiều dependency là hợp lệ; phải chạy lại `verify()` với đồ thị đầy đủ.
+**Never** add a public API and assume the dependency direction is fine; re-run `verify()` over the full graph.
 
-## 15. Sau verify: unit test và @ApplicationModuleTest khác gì?
+## 15. After verify: How Unit Tests and @ApplicationModuleTest Differ
 
-`verify()` trả lời: **Đồ thị phụ thuộc có hợp lệ không?**
+`verify()` answers: **Is the dependency graph valid?**
 
-Behavior test trả lời: **Module có làm đúng việc không?**
+Behavioral tests answer: **Does the module do the right thing?**
 
-| Loại kiểm chứng | Cần Spring context? | Bằng chứng |
+| Verification Kind | Needs Spring Context? | Evidence |
 |---|---|---|
-| `ApplicationModules.verify()` | Không cần boot toàn bộ context | Quan hệ module, public/internal API, dependency policy |
-| Unit test JUnit/Mockito | Thường không | Logic một class với collaborator giả lập |
-| `@ApplicationModuleTest` | Có, trong phạm vi module | Bean wiring và hành vi module đang test |
-| Event producer test | Có thể dùng `PublishedEvents` | Số lượng/type/payload sự kiện phát |
-| Consumer module test | Có context consumer phù hợp | Listener phản ứng với input event |
-| Database/transaction integration | Có hạ tầng dữ liệu thích hợp | Commit, constraint, idempotency và dữ liệu cuối |
-| System/API test | Có ứng dụng và các thành phần liên quan | Luồng người dùng xuyên lớp |
+| `ApplicationModules.verify()` | No full context boot needed | Module relationships, public/internal APIs, dependency policy |
+| JUnit/Mockito unit test | Usually no | Single-class logic with simulated collaborators |
+| `@ApplicationModuleTest` | Yes, scoped to module | Bean wiring and behavior of module under test |
+| Event producer test | Can use `PublishedEvents` | Count/type/payload of published events |
+| Consumer module test | Appropriate consumer context | Listener reaction to input event |
+| Database/transaction integration | Appropriate data infrastructure | Commits, constraints, idempotency, and final data |
+| System/API test | App and relevant components | End-to-end user flows |
 
-Hai loại kiểm tra có thể đều được viết bằng JUnit, nhưng **câu hỏi kiểm chứng khác nhau**. Không coi “toàn bộ test JUnit pass” là bằng chứng cycle đã được kiểm tra nếu trong suite không có architecture test đúng phạm vi.
+Both kinds may be written in JUnit, yet **they ask different verification questions**. Never treat "all JUnit tests pass" as proof that cycles were checked if the suite lacks a properly scoped architecture test.
 
-## 16. Producer module test sau khi graph hợp lệ
+## 16. Producer Module Tests Once the Graph Is Valid
 
 File `orders/OrderSubmissionModuleTests.java`:
 
@@ -787,32 +787,32 @@ class OrderSubmissionModuleTests {
 }
 ```
 
-Bài test này xác minh:
+This test verifies:
 
-- `OrderSubmission` là bean hoạt động trong module orders.
-- Một input hợp lệ tạo đúng **một** event với payload mong đợi.
-- Input không hợp lệ bị từ chối và **không** tạo `OrderSubmitted`.
+- `OrderSubmission` is an active bean in the orders module.
+- A valid input creates exactly **one** event with the expected payload.
+- Invalid inputs are rejected and **do not** emit `OrderSubmitted`.
 
-### 16.1. Vì sao không cần inventory trong test producer?
+### 16.1. Why Doesn't the Producer Test Need inventory?
 
-Bởi producer sau refactor **không phụ thuộc inventory**. Mục tiêu test là hành vi **phát event** của orders, không phải xử lý downstream.
+Because after refactoring, the producer **does not depend on inventory**. The test's target is orders's **event-publishing** behavior, not downstream handling.
 
-`@ApplicationModuleTest` mặc định ở `STANDALONE` tập trung vào module đang test. Inventory consumer không nhất thiết nằm trong context này; việc listener không chạy không làm producer test thiếu bằng chứng cho mục tiêu của nó.
+`@ApplicationModuleTest` defaults to `STANDALONE`, focusing on the module under test. Inventory consumers need not be in this context; the listener not running does not deprive the producer test of evidence for its goal.
 
-### 16.2. Không suy diễn quá phạm vi
+### 16.2. Do Not Over-Claim Beyond Scope
 
-Producer test xanh **không** chứng minh:
+A passing producer test does **not** prove:
 
-- Inventory nhận event.
-- Reservation đã lưu.
-- Event được xử lý lại sau lỗi.
-- Producer đã commit transaction.
-- Database có đơn hàng.
-- Mọi configuration sản xuất đã đúng.
+- Inventory received the event.
+- A reservation was saved.
+- Events are reprocessed after failure.
+- The producer committed a transaction.
+- The database contains an order.
+- All production configuration is valid.
 
-Chỉ ghi nhận những gì assertion thực sự quan sát.
+Record only what assertions actually observe.
 
-## 17. Consumer module test: kiểm chứng phản ứng độc lập
+## 17. Consumer Module Test: Verifying Reactions Independently
 
 File `inventory/InventoryModuleTests.java`:
 
@@ -847,36 +847,36 @@ class InventoryModuleTests {
 }
 ```
 
-Test này tự phát một **event hợp đồng** làm đầu vào và quan sát kết quả của inventory. Không cần gọi producer `OrderSubmission.submit(...)` để chứng minh consumer xử lý event type phù hợp.
+This test emits a **contract event** directly as input and observes inventory's outcome. There is no need to call producer `OrderSubmission.submit(...)` to prove the consumer handles matching event types.
 
-Trong ví dụ dùng `@EventListener` và Spring event multicaster đồng bộ mặc định, projection có thể được kiểm tra ngay sau khi publish. Nếu listener async hoặc after-commit, cách chờ và transaction test cần thay đổi.
+In the example using `@EventListener` and Spring's default synchronous event multicaster, the projection can be checked right after publishing. If the listener is async or after-commit, waiting mechanisms and transaction tests must change.
 
-### 17.1. Bằng chứng phía producer và consumer bổ sung nhau
+### 17.1. Producer and Consumer Evidence Complement Each Other
 
 ```mermaid
 flowchart LR
     P["Producer test:<br/>PublishedEvents"] --> Contract["OrderSubmitted<br/>event contract"]
     Contract --> C["Consumer test:<br/>ReservationStatus"]
-    C --> D["DB test nếu cần:<br/>trạng thái sau commit"]
+    C --> D["DB test if needed:<br/>post-commit state"]
 ```
 
-- **Published:** producer phát event đúng.
-- **Handled:** consumer xử lý event đầu vào đúng.
-- **Committed:** dữ liệu được lưu đúng sau transaction.
+- **Published:** producer emits the right event.
+- **Handled:** consumer handles the incoming event properly.
+- **Committed:** data is persisted accurately after the transaction.
 
-Ba cấp bằng chứng không thể thay thế nhau. Đặc biệt, nếu dự án dùng in-memory projection như demo, consumer test chỉ chứng minh **logic trong JVM** chứ không chứng minh persistence.
+The three levels of evidence cannot substitute for one another. Specifically, if a project uses an in-memory projection as in the demo, consumer tests prove only **in-JVM logic**, not persistence.
 
-## 18. BootstrapMode không sửa được cycle
+## 18. BootstrapMode Cannot Fix a Cycle
 
-`@ApplicationModuleTest` có các chế độ:
+`@ApplicationModuleTest` provides these modes:
 
-| Mode | Module được nạp trong test | Khi nào phù hợp |
+| Mode | Modules Loaded in Test | When Suitable |
 |---|---|---|
-| `STANDALONE` (mặc định) | Module đang kiểm thử | Kiểm tra hành vi nội bộ và producer/consumer hợp đồng |
-| `DIRECT_DEPENDENCIES` | Module đang test và dependency trực tiếp | Khi cần bean thật của module phụ thuộc hợp lệ |
-| `ALL_DEPENDENCIES` | Module đang test và các dependency bắc cầu | Khi cần phối hợp nhiều tầng dependency hợp lệ |
+| `STANDALONE` (default) | Module under test | Testing internal behavior and producer/consumer contracts |
+| `DIRECT_DEPENDENCIES` | Module under test and direct dependencies | When real beans from valid dependency modules are needed |
+| `ALL_DEPENDENCIES` | Module under test and transitive dependencies | When collaborating across multiple valid dependency tiers |
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -886,31 +886,31 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
     mode = BootstrapMode.DIRECT_DEPENDENCIES
 )
 class InventoryWithDeclaredDependenciesTests {
-    // Viết test phối hợp nếu cần dùng bean thật từ dependency.
+    // Write collaboration tests when real beans from dependencies are needed.
 }
 ```
 
-**Điểm bắt buộc nhớ:** mode xác định phạm vi Spring TestContext. Nó **không** thay đổi dependency đã biên dịch trong production code. Nếu đồ thị `orders → inventory → orders` có cycle, chọn `ALL_DEPENDENCIES` hay mock bean không làm `verify()` xanh đúng nghĩa.
+**Essential takeaway:** the mode determines Spring TestContext scope. It **does not** alter compiled dependencies in production code. If the `orders → inventory → orders` graph has a cycle, choosing `ALL_DEPENDENCIES` or mocking beans will not make `verify()` pass legitimately.
 
-### 18.1. Thiếu bean không đồng nghĩa có cycle
+### 18.1. A Missing Bean Does Not Mean There Is a Cycle
 
-Trong `STANDALONE`, một module có thể thiếu bean từ dependency hợp lệ. Đó là vấn đề **test fixture/bean wiring**, không tự động là module dependency cycle.
+In `STANDALONE`, a module may lack a bean from a valid dependency. That is a **test fixture/bean wiring** issue, not automatically a module dependency cycle.
 
-Hướng xử lý:
+Resolution path:
 
-1. Xác minh relation bằng `verify()`.
-2. Xác định bean thuộc module nào.
-3. Chọn mock/fake collaborator ngoài module nếu chỉ test logic.
-4. Chọn mode rộng hơn nếu mục tiêu là collaboration với bean thật.
-5. Nếu bean thật cần database/properties, cấu hình integration test phù hợp.
+1. Verify relationships with `verify()`.
+2. Identify which module owns the bean.
+3. Choose a mock/fake external collaborator if testing logic alone.
+4. Pick a wider mode if testing collaboration with real beans.
+5. If real beans need databases/properties, configure matching integration tests.
 
-Đừng sử dụng việc mở rộng context như cách thay thế kiểm chứng kiến trúc.
+Never use widening context scope as a substitute for architectural verification.
 
-## 19. Event-based refactor vẫn cần test transaction
+## 19. Event-Based Refactoring Still Requires Transaction Tests
 
-Trong production, `orders` thường lưu đơn hoặc thay đổi trạng thái trước khi inventory phản ứng. Khi đó event phải có **ngữ nghĩa thời điểm** rõ.
+In production, `orders` typically saves an order or changes state before inventory reacts. Then the event must have clear **timing semantics**.
 
-Ví dụ một fragment minh họa producer có transaction:
+Fragment illustrating a transactional producer:
 
 ```java
 @Service
@@ -941,29 +941,29 @@ class PersistedOrderSubmission {
 }
 ```
 
-**Đây là fragment, không phải class có thể biên dịch độc lập:** `Order`, `OrderRepository`, imports và hạ tầng JPA phải được cài đặt cho dự án thực.
+**This is a fragment, not a standalone compilable class:** `Order`, `OrderRepository`, imports, and JPA infrastructure must be implemented for a real project.
 
-### 19.1. @EventListener và listener sau commit khác nhau
+### 19.1. @EventListener and After-Commit Listeners Differ
 
-| Cơ chế | Ngữ nghĩa thường gặp | Rủi ro cần test |
+| Mechanism | Typical Semantics | Risks to Test |
 |---|---|---|
-| `@EventListener` với multicaster đồng bộ mặc định | Gọi khi `publishEvent` được thực thi | Side effect có thể xảy ra trước commit; lỗi listener ảnh hưởng call chain |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Phản ứng sau commit của transaction liên quan | Không chạy như mong đợi khi producer thiếu transaction; test transaction rollback |
-| `@ApplicationModuleListener` | Mẫu listener của Modulith cho xử lý theo transaction, thường async sau commit | Chờ xử lý, recovery và idempotency theo cấu hình |
+| `@EventListener` with default synchronous multicaster | Invoked when `publishEvent` runs | Side effects may happen before commit; listener exceptions affect call chain |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Reacts after associated transaction commits | May not run as expected if producer lacks a transaction; test rollbacks |
+| `@ApplicationModuleListener` | Modulith listener pattern for transactional, typically async after-commit handling | Waiting for processing, recovery, and idempotency per configuration |
 
-Khi chuyển sang cơ chế sau commit/bất đồng bộ, **producer test PublishedEvents xanh không đủ**. Cần test đường đi qua commit thật, listener và dữ liệu cuối.
+When switching to after-commit/async mechanisms, **a green PublishedEvents producer test is not enough**. You must test the path across real commits, listeners, and final data.
 
-### 19.2. Đừng giả định event tự thực hiện đảm bảo exactly-once
+### 19.2. Never Assume Events Automatically Guarantee Exactly-Once
 
-Event publication registry của Spring Modulith có thể hỗ trợ theo dõi publication chưa hoàn tất khi được cấu hình phù hợp, nhưng cơ chế xử lý lại luôn đặt ra khả năng consumer **nhận trùng hoặc tác dụng phụ xảy ra lặp**.
+Spring Modulith's event publication registry can help track incomplete publications when configured appropriately, yet retry mechanisms always introduce the possibility that a consumer **receives duplicates or executes side effects repeatedly**.
 
-Khi tác dụng quan trọng, hãy dùng khóa idempotency, database constraint hoặc cơ chế tương đương và test lỗi/concurrency. Không xem một annotation listener là bằng chứng “chỉ thực hiện một lần”.
+When side effects matter, use idempotency keys, database constraints, or equivalent mechanisms, and test failures/concurrency. Never treat a listener annotation as proof of "executes once only."
 
-## 20. Kiểm thử database và idempotency sau khi gỡ cycle
+## 20. Testing Database and Idempotency After Breaking the Cycle
 
-Giả sử inventory lưu reservation thật. Một sự kiện `OrderSubmitted` có thể bị xử lý nhiều lần khi retry hoặc replay.
+Suppose inventory saves real reservations. An `OrderSubmitted` event may be processed multiple times during retries or replays.
 
-Bảng dữ liệu minh họa:
+Illustrative table:
 
 ```sql
 CREATE TABLE inventory_reservation (
@@ -976,36 +976,36 @@ CREATE TABLE inventory_reservation (
 );
 ```
 
-Schema giả định **một reservation trên mỗi order**. Nếu đơn có nhiều dòng hàng, thiết kế khóa cần phân biệt dòng hoặc request riêng. Không sao chép schema minh họa vào production khi domain khác.
+This schema assumes **one reservation per order**. If orders contain multiple line items, keys must distinguish lines or individual requests. Do not copy this illustrative schema into production when domain rules differ.
 
-### 20.1. Test quan trọng cần assert đúng kết quả
+### 20.1. Critical Tests Must Assert the Right Outcomes
 
-| Rủi ro | Test cần thiết | Assertion có ý nghĩa |
+| Risk | Required Test | Meaningful Assertion |
 |---|---|---|
-| Duplicate event | Consumer/database integration | Một tác dụng bền vững theo khóa idempotency |
-| Race giữa hai consumer | Concurrency test | Không tạo hai reservation trái hợp đồng |
-| Producer rollback | Transaction/event integration | Không có reservation khi event không nên được xử lý |
-| Consumer lỗi sau producer commit | Recovery/retry integration | Kết quả có thể hoàn tất theo chính sách, không mất hoặc lặp tác dụng |
-| Migration sai | Schema/repository integration | Constraint và mapping hoạt động đúng |
-| Event payload sai | Producer + consumer contract | ID/quantity được hiểu và xử lý đúng |
+| Duplicate event | Consumer/database integration | One durable side effect per idempotency key |
+| Race between two consumers | Concurrency test | Never creates two conflicting reservations |
+| Producer rollback | Transaction/event integration | No reservation when event should not process |
+| Consumer failure after producer commit | Recovery/retry integration | Outcome completes per policy without loss or duplication |
+| Bad migration | Schema/repository integration | Constraints and mappings work properly |
+| Wrong event payload | Producer + consumer contracts | ID/quantity understood and handled accurately |
 
-**Testcontainers** có thể cung cấp PostgreSQL hoặc DB tương ứng cho integration test, nhưng container tự khởi động không đủ. Test phải kích hoạt hành vi và quan sát trạng thái **sau transaction**.
+**Testcontainers** can supply PostgreSQL or matching databases for integration tests, yet starting a container alone is insufficient. Tests must trigger behavior and observe state **after transactions**.
 
-### 20.2. Test @Transactional có thể che điều cần chứng minh
+### 20.2. @Transactional Tests Can Hide What Needs Proving
 
-Trong Spring Test, test được đánh dấu `@Transactional` thường có transaction bao ngoài và rollback khi kết thúc. Nếu listener cần `AFTER_COMMIT`, test có thể không đạt đúng điểm kích hoạt production.
+In Spring Test, tests marked `@Transactional` typically run inside an outer transaction rolled back on completion. If a listener needs `AFTER_COMMIT`, the test may fail to reach the production trigger point.
 
-Muốn chứng minh after-commit:
+To prove after-commit behavior:
 
-- Xác định transaction của producer và của test.
-- Kích hoạt đường đi production qua commit thực.
-- Chờ listener bằng điều kiện quan sát được nếu bất đồng bộ.
-- Đọc lại dữ liệu ngoài transaction chưa commit.
-- Thêm ca rollback và ca nhận lặp.
+- Clarify producer and test transactions.
+- Drive the production path across a real commit.
+- Wait on an observable condition for the listener if asynchronous.
+- Read data outside uncommitted transactions.
+- Include rollback and duplicate-delivery cases.
 
-### 20.3. Scenario và cách chờ kết quả bất đồng bộ
+### 20.3. Scenario and Waiting for Asynchronous Outcomes
 
-`Scenario` của Spring Modulith Test có thể giúp diễn đạt việc kích hoạt rồi chờ event hoặc trạng thái cụ thể. Một ví dụ **định hướng** với các class domain giả định:
+Spring Modulith Test's `Scenario` helps express triggering an action and waiting for specific events or states. A **directional** example with hypothetical domain classes:
 
 ```java
 @Autowired Scenario scenario;
@@ -1023,20 +1023,20 @@ void observesReservationResult() {
 }
 ```
 
-Đây **không phải test copy-paste chạy ngay**: cần định nghĩa `ReservationRecorded`, listener phát event kết quả, transaction setup và API tương thích phiên bản Spring Modulith. Nó minh họa nguyên tắc **chờ bằng điều kiện**, không dùng `Thread.sleep(...)` cố định rồi suy đoán consumer đã hoàn tất.
+This is **not a copy-paste runnable test**: you must define `ReservationRecorded`, the result-emitting listener, transaction setup, and API matching your Spring Modulith version. It illustrates the principle of **conditional waiting**, rather than using fixed `Thread.sleep(...)` calls and guessing the consumer finished.
 
-Ngay cả khi event kết quả đến, nếu nghiệp vụ cần bằng chứng **database commit**, hãy assert thêm trạng thái dữ liệu sau commit.
+Even when an outcome event arrives, if the business needs proof of **database commit**, assert persisted data state post-commit as well.
 
-## 21. Trường hợp khó: vòng khi hai module cùng dùng event phản hồi
+## 21. Tricky Case: Cycles When Two Modules Exchange Reply Events
 
-Một lỗi phổ biến là nghĩ: “Ta thay mọi lời gọi trực tiếp bằng event thì không thể có cycle”.
+A common mistake is thinking: "We replaced all direct calls with events, so cycles are impossible."
 
-Giả sử:
+Suppose:
 
-- Inventory nhận `orders::events.OrderSubmitted`.
-- Orders nhận `inventory::events.StockReserved`.
+- Inventory receives `orders::events.OrderSubmitted`.
+- Orders receives `inventory::events.StockReserved`.
 
-Khi mỗi listener tham chiếu type event của module kia, đồ thị type dependency:
+When each listener references the other module's event type, the type dependency graph is:
 
 ```mermaid
 flowchart LR
@@ -1044,117 +1044,117 @@ flowchart LR
     Orders -->|"StockReserved"| Inventory
 ```
 
-Đây vẫn là cycle giữa **application module**, dù runtime dùng event.
+This is still a cycle between **application modules**, even though runtime uses events.
 
-### 21.1. Đặt câu hỏi thiết kế trước khi refactor
+### 21.1. Ask Design Questions Before Refactoring
 
-- Event phản hồi có thật sự cần được orders **import** không?
-- Module nào là owner của quy trình đặt hàng và trạng thái cuối?
-- Một module điều phối riêng có giúp tạo dependency một chiều rõ ràng không?
-- Có nên công bố event/value contract trong một module trung lập, ổn định?
-- Những transaction và trạng thái nào phải được quản lý độc lập?
-- Thay đổi module graph có còn phù hợp với bounded context không?
+- Does orders truly need to **import** the reply event?
+- Which module owns the ordering workflow and final status?
+- Would a dedicated orchestrator module establish clear one-way dependencies?
+- Should event/value contracts live in a neutral, stable contract module?
+- Which transactions and states must be managed independently?
+- Does the updated module graph still align with bounded contexts?
 
-**Không có quy tắc “mọi event phải nằm ở một shared module”**. Chuyển hợp đồng sang nơi trung lập có trade-off về ownership; hãy dùng khi nó cải thiện kiến trúc thật, không chỉ để làm analyzer xanh.
+**There is no rule that "all events must live in a shared module."** Moving contracts to a neutral place carries ownership trade-offs; use it when it genuinely improves architecture, not just to turn the analyzer green.
 
-### 21.2. Kiểm tra lại toàn bộ sau khi chọn phương án
+### 21.2. Re-Check Everything After Picking an Approach
 
-Khi thiết kế lại event hai chiều:
+When redesigning bidirectional events:
 
-1. Vẽ type dependency graph mới.
-2. Xác định public API và named interface cho từng edge.
-3. Chạy `ApplicationModules.verify()` để kiểm tra cycle.
-4. Viết producer và consumer tests cho các hợp đồng mới.
-5. Thêm transaction/DB integration nếu trạng thái cuối phụ thuộc vào nhiều bước.
-6. Tạo regression case trên CI để ngăn vòng quay lại.
+1. Draw the new type dependency graph.
+2. Identify public APIs and named interfaces for every edge.
+3. Run `ApplicationModules.verify()` to check for cycles.
+4. Write producer and consumer tests for the new contracts.
+5. Add transaction/DB integration tests if final state spans multiple steps.
+6. Add a CI regression test to prevent cycles from returning.
 
-## 22. Tạo phép thử âm tính cho verify
+## 22. Creating a Negative Test for verify()
 
-Để **chứng minh architecture gate có hiệu lực**, không chỉ xem test pass một lần.
+To **prove the architecture gate works**, do not rely on seeing the test pass once.
 
-### 22.1. Quy trình red–green
+### 22.1. Red–Green Workflow
 
-1. Trên một nhánh thử nghiệm, giữ bản hợp lệ `inventory → orders::events`.
-2. Tạo thêm một type reference từ `orders` tới public API `inventory.ReservationStatus`.
-3. Nếu `orders` có `allowedDependencies`, chỉ trong nhánh thử nghiệm đặt policy sao cho lỗi **cycle** có thể được quan sát độc lập với lỗi whitelist.
-4. Chạy `ModuleArchitectureTests`: kỳ vọng thất bại vì `orders → inventory → orders`.
-5. Đọc thông tin vi phạm để xác định cạnh nào tạo chu trình.
-6. Gỡ dependency ngược; giữ chỉ event producer và consumer.
-7. Chạy lại `verify()`: kỳ vọng đạt nếu không có vi phạm khác.
-8. Lưu kết quả thử nghiệm như một bằng chứng rằng quality gate nhạy với vòng module.
+1. On a test branch, keep the valid `inventory → orders::events` setup.
+2. Add a type reference from `orders` to public API `inventory.ReservationStatus`.
+3. If `orders` has `allowedDependencies`, temporarily adjust policy on that test branch only so the **cycle** error can be observed independently of an allowlist error.
+4. Run `ModuleArchitectureTests`: expect failure due to `orders → inventory → orders`.
+5. Read the violation report to see which edges form the cycle.
+6. Remove the reverse dependency, keeping only event producer and consumer.
+7. Re-run `verify()`: expect pass assuming no other violations exist.
+8. Save the test result as evidence that the quality gate is sensitive to module cycles.
 
-Bước 3 không có nghĩa được nới policy trên nhánh chính. Nó chỉ giúp **phân tách nguyên nhân** khi muốn kiểm tra đặc biệt rằng bộ phát hiện cycle hoạt động, thay vì báo lỗi whitelist trước.
+Step 3 never means loosening policies on the main branch. It solely **isolates causes** when specifically testing that cycle detection works rather than hitting an allowlist failure first.
 
-### 22.2. Tránh test sai bằng import thừa
+### 22.2. Avoid Broken Negative Tests Using Unused Imports
 
-Ví dụ một class chỉ có:
+For example, a class containing only:
 
 ```java
 import com.acme.shop.inventory.ReservationStatus;
 ```
 
-nhưng không dùng type đó có thể không sinh một dependency đủ để bộ phân tích nhận diện. Tạo field/constructor/method thật trong class được biên dịch để phép thử có ý nghĩa.
+without using that type may not emit a dependency strong enough for the analyzer to detect. Add a real field/constructor/method in a compiled class so the check is meaningful.
 
-### 22.3. Vì sao không để code vi phạm ở main branch?
+### 22.3. Why Never Leave Violating Code on the Main Branch?
 
-Nếu để class cố tình sai trong production, architecture gate phải đỏ vĩnh viễn. Bài học đúng là **thử âm tính tạm thời để xác minh detector**, hoàn nguyên rồi bảo đảm gate xanh. Đừng biến vi phạm thử nghiệm thành dữ liệu test cố định trong source production.
+Leaving intentionally broken classes in production forces the architecture gate permanently red. The right practice is **temporary negative testing to verify the detector**, then reverting and keeping the gate green. Never turn negative test violations into permanent fixtures in production sources.
 
-## 23. CI quality gate: architecture trước, behavior sau
+## 23. CI Quality Gate: Architecture First, Behavior Second
 
-Trong CI, có thể tách một job hoặc bước nhanh để chạy architecture verification trước những integration test tốn kém.
+In CI, you can isolate a fast job or step to run architecture verification before expensive integration tests.
 
 ```mermaid
 flowchart TD
     PR["Pull request / commit"] --> ARCH["Job A: module discovery + verify()"]
     ARCH --> PASS{"Architecture PASS?"}
-    PASS -->|Không| FIX["Chặn merge, sửa cycle/API"]
-    PASS -->|Có| MODULE["Job B: unit + @ApplicationModuleTest"]
+    PASS -->|No| FIX["Block merge, fix cycle/API"]
+    PASS -->|Yes| MODULE["Job B: unit + @ApplicationModuleTest"]
     MODULE --> EVENT["Job C: event, DB, transaction integration"]
     EVENT --> SYS["Selected system/API tests"]
-    SYS --> GATE{"Required checks đều đạt?"}
-    GATE -->|Có| MERGE["Có thể review/merge"]
-    GATE -->|Không| FIX
+    SYS --> GATE{"All required checks pass?"}
+    GATE -->|Yes| REVIEW["Eligible for review/merge"]
+    GATE -->|No| FIX
 ```
 
-**Điều quan trọng:** đây là thứ tự **cổng chất lượng**, không phải quy định phải sắp xếp tất cả JUnit methods. Job có thể chạy song song nếu nhóm muốn tối ưu thời gian, nhưng **merge không được diễn ra nếu architecture gate hoặc behavior/integration gate bắt buộc đang đỏ**.
+**Key point:** this is **quality-gate ordering**, not a rule forcing all JUnit methods into sequential order. Jobs can run in parallel if the team wants speed, provided **merges are blocked whenever required architecture or behavioral/integration gates fail**.
 
-### 23.1. Lệnh ví dụ với Maven Wrapper
+### 23.1. Example Commands with Maven Wrapper
 
-Giả sử dự án cấu hình `ModuleArchitectureTests` là JUnit 5 test chạy qua Maven Surefire:
+Assuming `ModuleArchitectureTests` is configured as a JUnit 5 test run by Maven Surefire:
 
 ```bash
-# Kiểm tra kiến trúc trước, trong một bước CI riêng.
+# Check architecture first in a dedicated CI step.
 ./mvnw -Dtest=ModuleArchitectureTests test
 
-# Chạy suite đầy đủ theo những phase/plugin đã cấu hình.
+# Run the full suite per configured phases/plugins.
 ./mvnw verify
 ```
 
-Lưu ý:
+Notes:
 
-- `-Dtest=...` chọn test theo cấu hình plugin; cần kiểm tra tên class/package thực.
-- `verify` không tự bảo đảm mọi integration test đã chạy nếu dự án tách profile, Failsafe hoặc task khác.
-- Pipeline cần cấu hình JDK, Docker/Testcontainers và tài nguyên thử nghiệm phù hợp.
-- Không xóa hoặc skip `ModuleArchitectureTests` chỉ để vượt pipeline.
+- `-Dtest=...` selects tests according to plugin configuration; verify actual class/package names.
+- `verify` does not automatically guarantee all integration tests ran if the project splits profiles, Failsafe, or tasks.
+- The pipeline needs matching JDK, Docker/Testcontainers, and test resources.
+- Never delete or skip `ModuleArchitectureTests` just to get a pipeline green.
 
-### 23.2. Lệnh tương ứng với Gradle
+### 23.2. Corresponding Gradle Commands
 
-Ví dụ khi task `test` đã được cấu hình:
+Example when the `test` task is configured:
 
 ```bash
-# Kiểm tra architecture test cụ thể.
+# Run the specific architecture test.
 ./gradlew test --tests "com.acme.shop.ModuleArchitectureTests"
 
-# Suite được gán cho task test.
+# Suite assigned to the test task.
 ./gradlew test
 ```
 
-Nếu dự án có task riêng như `integrationTest`, CI phải gọi thêm task đó theo quy định của nhóm. Không coi `test` xanh là bằng chứng tất cả kiểm thử đã chạy.
+If the project defines separate tasks such as `integrationTest`, CI must run those tasks per team policy. Never treat green `test` as proof that all tests ran.
 
-### 23.3. Một ví dụ pipeline theo logic gate
+### 23.3. Pipeline Fragment Illustrating Gate Logic
 
 ```yaml
-# Trích đoạn minh họa ý tưởng CI, không phải workflow đầy đủ.
+# Snippet illustrating the CI concept, not a complete workflow.
 jobs:
   architecture:
     steps:
@@ -1166,196 +1166,196 @@ jobs:
       - run: ./mvnw verify
 ```
 
-YAML ở trên **chỉ là fragment minh họa**: workflow chạy thực tế cần cấu hình event trigger, runner, checkout source, Java toolchain, quyền truy cập, cache và những thành phần hạ tầng được dùng. Ngoài ra cần đặt **required checks** trong thiết lập merge/branch protection tương ứng.
+The YAML above **is only an illustrative fragment**: a real runnable workflow needs triggers, runners, source checkout, Java toolchain, permissions, caching, and required infrastructure. Also configure **required checks** in branch protection/merge rules.
 
-### 23.4. Không để “xanh giả”
+### 23.4. Avoid "False Green"
 
-Một build có thể xanh nhưng chưa bảo vệ module cycle khi:
+A build can pass without guarding module cycles when:
 
-- Architecture test không được discovery hoặc đã bị exclude.
-- Maven/Gradle không chạy task chứa test.
-- Test bị `@Disabled`.
-- Mô hình module thiếu `orders` hoặc `inventory`.
-- CI đang dùng kết quả của một commit khác.
-- Quy tắc merge không yêu cầu architecture job PASS.
-- Chỉ chạy unit test với mock và bỏ qua `verify()`.
+- The architecture test wasn't discovered or was excluded.
+- Maven/Gradle skipped running the task containing the test.
+- The test was marked `@Disabled`.
+- The module model omitted `orders` or `inventory`.
+- CI evaluated results from a different commit.
+- Merge rules do not require the architecture job to PASS.
+- Only unit tests with mocks ran while `verify()` was skipped.
 
-Hãy kiểm tra **test report, số test chạy, số skipped, tên test và commit SHA** thay vì chỉ nhìn dòng `BUILD SUCCESS`.
+Check **test reports, executed counts, skipped counts, test names, and commit SHA** rather than trusting a `BUILD SUCCESS` line alone.
 
-## 24. Ma trận truy vết rủi ro → phép kiểm chứng
+## 24. Risk → Verification Traceability Matrix
 
-| ID | Hợp đồng/rủi ro | Test cần có | Khi vi phạm, điều gì phải đỏ? |
+| ID | Contract / Risk | Required Test | On Violation, What Must Turn Red? |
 |---|---|---|---|
-| ARCH-01 | Graph không có module cycle | `ModuleArchitectureTests` | Thêm cạnh `orders → inventory` vào chiều ngược hiện có |
-| ARCH-02 | Không truy cập package nội bộ | `verify()` | Tham chiếu `inventory.internal.*` từ orders |
-| ARCH-03 | Chỉ phụ thuộc named interface được phép | `verify()` + `allowedDependencies` | Inventory dùng API orders ngoài `orders::events` |
-| DISC-01 | Module mong đợi đều được nhận diện | `ModuleDiscoveryTests` | Mất hoặc đổi cách nhận diện module |
-| ORD-01 | Input không hợp lệ bị từ chối | `OrderSubmissionModuleTests` | Quantity = 0 được chấp nhận |
-| ORD-02 | Event đúng type và payload | `PublishedEvents` | Sai orderId/productId/quantity hoặc publish lặp |
-| INV-01 | Listener xử lý `OrderSubmitted` | `InventoryModuleTests` | Không có kết quả tại `ReservationStatus` |
-| INV-02 | Duplicate không tạo tác dụng bền vững sai | Consumer/database integration | Hai reservation/trừ tồn kho hai lần |
-| TX-01 | Không xử lý sau producer rollback nếu hợp đồng yêu cầu | Transaction/event integration | Side effect xuất hiện dù producer rollback |
-| SYS-01 | API báo đúng trạng thái | System/API test | HTTP báo “đã giữ hàng” khi consumer chưa hoàn tất |
-| CI-01 | Architecture gate bắt buộc trên revision hiện tại | CI reports/required checks | Gate đỏ/skip ngoài kế hoạch nhưng vẫn được merge |
+| ARCH-01 | Graph has no module cycles | `ModuleArchitectureTests` | Adding `orders → inventory` against existing reverse edge |
+| ARCH-02 | No internal package access | `verify()` | Reference `inventory.internal.*` from orders |
+| ARCH-03 | Only depend on permitted named interfaces | `verify()` + `allowedDependencies` | Inventory uses orders API outside `orders::events` |
+| DISC-01 | Expected modules are detected | `ModuleDiscoveryTests` | Missing module or broken module detection |
+| ORD-01 | Invalid input rejected | `OrderSubmissionModuleTests` | Quantity = 0 accepted |
+| ORD-02 | Event has right type and payload | `PublishedEvents` | Wrong orderId/productId/quantity or duplicate publish |
+| INV-01 | Listener handles `OrderSubmitted` | `InventoryModuleTests` | No outcome on `ReservationStatus` |
+| INV-02 | Duplicates cause no wrong durable effect | Consumer/database integration | Two reservations or double stock deduction |
+| TX-01 | No processing after producer rollback if contract forbids | Transaction/event integration | Side effect appears despite producer rollback |
+| SYS-01 | API reports accurate status | System/API test | HTTP reports "reserved" before consumer completes |
+| CI-01 | Architecture gate required on current revision | CI reports/required checks | Gate fails/skips unexpectedly yet merge is allowed |
 
-Đây là **ma trận thiết kế bài kiểm chứng**, không phải báo cáo rằng các test đã chạy trên hệ thống thật. Khi áp dụng, điền tên test, revision, môi trường và kết quả thực.
+This is a **verification design matrix**, not a report that tests already ran on a live system. When applying it, fill in real test names, revisions, environment, and actual results.
 
-## 25. Những ngộ nhận thường gặp
+## 25. Common Misconceptions
 
-### “Spring Boot khởi động thành công nghĩa là không có module cycle”
+### "Spring Boot starts cleanly, so there is no module cycle"
 
-Sai. Spring bean graph và application module type graph khác nhau. Một dependency cycle ở cấp module có thể không tạo circular constructor injection.
+False. The Spring bean graph and the application module type graph differ. A module-level dependency cycle can exist without creating circular constructor injection.
 
-### “Unit test của cả hai module đều xanh nên cycle không quan trọng”
+### "Unit tests for both modules pass, so the cycle doesn't matter"
 
-Sai. Unit test kiểm tra logic trong phạm vi đã mock. Nó không tự thực thi quy tắc no-cycle của Spring Modulith.
+False. Unit tests check logic within mocked boundaries. They do not enforce Spring Modulith's no-cycle rule automatically.
 
-### “Hai API đều public, vậy dependency hai chiều hợp lệ”
+### "Both APIs are public, so bidirectional dependency is valid"
 
-Sai. Public visibility và `allowedDependencies` không thay thế quy tắc chống vòng của đồ thị module.
+False. Public visibility and allowlists are separate conditions; they do not override the module graph's acyclic rule.
 
-### “Dùng event sẽ tự động loại bỏ cycle”
+### "Using events automatically eliminates cycles"
 
-Sai. Nếu mỗi module tiêu thụ event type của module kia, ta vẫn có type dependencies hai chiều.
+False. If each module consumes the other's event type, bidirectional type dependencies still exist.
 
-### “Đổi sang ALL_DEPENDENCIES sẽ làm verify xanh”
+### "Switching to ALL_DEPENDENCIES makes verify() pass"
 
-Sai. Bootstrap mode chọn module được nạp vào TestContext; không sửa mã nguồn và không thay đổi quan hệ type trong production.
+False. Bootstrap mode chooses which modules load into TestContext; it does not alter source code or production type relationships.
 
-### “Bắt buộc JUnit architecture test chạy trước mọi behavior test method”
+### "Force the JUnit architecture test to run before every behavioral test method"
 
-Không cần và không nên phụ thuộc vào thứ tự method. Hãy tổ chức **CI stage/required check** hoặc một trình tự tác vụ build có chủ đích. Mục tiêu là fail-fast và không chấp nhận behavior PASS nếu architecture FAIL.
+Unnecessary and unwise to depend on method order. Instead use a **CI stage/required check** or deliberate build task ordering. The goal is failing fast and never accepting behavioral PASS when architecture FAILS.
 
-### “verify() xanh là đủ để phát hành”
+### "Green verify() is enough to release"
 
-Sai. `verify()` không chứng minh sự kiện được publish đúng, consumer commit dữ liệu đúng hoặc hệ thống xử lý retry/idempotency.
+False. `verify()` does not prove events publish properly, consumers commit data cleanly, or retries/idempotency work.
 
-### “Test producer thấy event thì inventory chắc chắn hoàn tất”
+### "Producer test sees the event, so inventory definitely finished"
 
-Sai. `PublishedEvents` chứng minh sự kiện đã phát trong test. Listener có thể chưa nạp, chạy async hoặc thất bại; cần consumer/integration test.
+False. `PublishedEvents` proves the event was emitted in the test. Listeners might be absent, async, or failing; consumer/integration tests are required.
 
-### “Một test có hai lần gửi event và đọc boolean true chứng minh idempotency”
+### "A test sending an event twice and reading boolean true proves idempotency"
 
-Không đủ. Hai side effects sai vẫn có thể khiến boolean true. Cần assert số record hoặc biến đổi dữ liệu bền vững, kể cả concurrency nếu quan trọng.
+Insufficient. Two buggy side effects can still leave a boolean `true`. Assert row counts or durable data state changes, including concurrency where critical.
 
-## 26. Bài tập thực hành: phát hiện rồi gỡ cycle
+## 26. Hands-On Exercise: Detecting and Breaking a Cycle
 
-**Bối cảnh:** ứng dụng Spring Boot với `orders`, `inventory` và `notifications`. Nhiệm vụ là tạo một cycle có kiểm soát, chứng minh `verify()` bắt được, sau đó refactor và kiểm thử hành vi.
+**Context:** Spring Boot application with `orders`, `inventory`, and `notifications`. The mission is to build a controlled cycle, prove `verify()` catches it, then refactor and test behavior.
 
-### Phần A — Vẽ đồ thị
+### Part A — Draw the Graph
 
-1. Tạo `ShopApplication` tại `com.acme.shop`.
-2. Tạo public API `inventory.ReservationQuery`.
-3. Cho class `orders.OrderEligibilityCheck` dùng API đó.
-4. Tạo `orders.events.OrderSubmitted` và công bố `@NamedInterface("events")`.
-5. Tạo listener `inventory.internal.OnOrderSubmitted` dùng `OrderSubmitted`.
-6. Vẽ graph và giải thích vì sao có cycle dù API có thể là public.
+1. Create `ShopApplication` at `com.acme.shop`.
+2. Create public API `inventory.ReservationQuery`.
+3. Have `orders.OrderEligibilityCheck` use that API.
+4. Create `orders.events.OrderSubmitted` and expose `@NamedInterface("events")`.
+5. Create listener `inventory.internal.OnOrderSubmitted` using `OrderSubmitted`.
+6. Draw the graph and explain why a cycle exists even though APIs may be public.
 
-### Phần B — Architecture test trước
+### Part B — Architecture Test First
 
-1. Viết `ModuleArchitectureTests` gọi `ApplicationModules.of(ShopApplication.class).verify()`.
-2. Viết `ModuleDiscoveryTests` xác nhận module được nhận diện đúng.
-3. Chạy architecture test với code cố tình có vòng; ghi loại lỗi và các cạnh liên quan.
-4. Xác định vì sao test logic của `OrderEligibilityCheck` có thể vẫn xanh.
-5. Không nới policy hoặc làm lộ repository nội bộ chỉ để loại bỏ cycle.
+1. Write `ModuleArchitectureTests` calling `ApplicationModules.of(ShopApplication.class).verify()`.
+2. Write `ModuleDiscoveryTests` confirming expected modules are detected.
+3. Run the architecture test on the intentionally cyclic code; note the violation type and edges involved.
+4. Identify why `OrderEligibilityCheck` logic tests can still pass.
+5. Do not loosen policies or expose internal repositories just to remove the cycle.
 
-### Phần C — Refactor theo nghiệp vụ
+### Part C — Refactor Around Business Needs
 
-1. Chọn một trong hai giả định rõ ràng: **cần kết quả tồn kho ngay** hoặc **chỉ cần thông báo yêu cầu**.
-2. Nếu cần ngay: giữ public sync API một chiều và bỏ type dependency ngược từ inventory tới orders, hoặc thiết kế orchestration khác phù hợp.
-3. Nếu không cần ngay: bỏ direct call `orders → inventory`; dùng `OrderSubmission` publish `OrderSubmitted`.
-4. Giới hạn inventory với `allowedDependencies = "orders::events"`.
-5. Vẽ lại graph và chạy `verify()` đến khi không còn cycle/vi phạm khác.
+1. Choose one explicit assumption: **immediate stock answer needed** or **only request notification needed**.
+2. If immediate: keep a one-way public sync API and remove the reverse type dependency from inventory to orders, or design suitable orchestration.
+3. If not immediate: drop the direct `orders → inventory` call; use `OrderSubmission` to publish `OrderSubmitted`.
+4. Constrain inventory with `allowedDependencies = "orders::events"`.
+5. Redraw the graph and run `verify()` until zero cycles or violations remain.
 
-### Phần D — Kiểm thử hành vi sau verify
+### Part D — Behavioral Testing After verify
 
-1. Viết `@ApplicationModuleTest` cho orders.
-2. Dùng `PublishedEvents` assert một `OrderSubmitted` đúng payload.
-3. Viết negative test quantity ≤ 0 phải bị từ chối và không publish event.
-4. Viết test cho inventory, phát event đầu vào và assert `ReservationStatus.received(orderId)`.
-5. Ghi giới hạn của projection in-memory.
-6. Giải thích vì sao producer test không cần nạp consumer ở mode STANDALONE.
+1. Write `@ApplicationModuleTest` for orders.
+2. Use `PublishedEvents` to assert one `OrderSubmitted` with matching payload.
+3. Write a negative test where quantity ≤ 0 must reject and emit no event.
+4. Write a test for inventory, publish the input event, and assert `ReservationStatus.received(orderId)`.
+5. Document limits of the in-memory projection.
+6. Explain why the producer test does not need to load the consumer in `STANDALONE` mode.
 
-### Phần E — Transaction và tích hợp
+### Part E — Transactions and Integration
 
-1. Nếu triển khai persistence thật, thêm producer transaction và event listener sau commit.
-2. Dùng database integration test có commit/rollback phù hợp.
-3. Kiểm tra event trùng và idempotency bằng dữ liệu bền vững.
-4. Với listener async, dùng cơ chế chờ điều kiện/event kết quả thay vì sleep cố định.
-5. Nếu dùng Testcontainers, xác minh schema/constraint, không chỉ container khởi động.
+1. If implementing real persistence, add producer transactions and after-commit event listeners.
+2. Use database integration tests with proper commit/rollback boundaries.
+3. Test duplicate events and idempotency against durable data.
+4. For async listeners, wait on observable conditions/outcome events instead of fixed sleeps.
+5. If using Testcontainers, verify schemas/constraints, not merely container startup.
 
-### Phần F — CI quality gate
+### Part F — CI Quality Gate
 
-1. Tạo architecture CI step/job bắt buộc.
-2. Cho unit/module test chạy sau architecture PASS hoặc tạo các required checks độc lập.
-3. Tạo lại cycle trên nhánh thử nghiệm; architecture job phải đỏ.
-4. Gây sai event payload; producer module test phải đỏ.
-5. Gây mất consumer handling; consumer test phải đỏ.
-6. Hoàn nguyên, xác nhận các check PASS trên revision mới nhất.
-7. Ghi báo cáo: commit, số module nhận diện, test count/skipped, loại lỗi đã tạo và giới hạn còn lại.
+1. Create a mandatory architecture CI step/job.
+2. Run unit/module tests after architecture PASS or configure independent required checks.
+3. Reintroduce the cycle on a test branch; the architecture job must turn red.
+4. Break the event payload; the producer module test must turn red.
+5. Drop consumer handling; the consumer test must turn red.
+6. Revert and verify all checks PASS on the latest revision.
+7. Record report: commit, detected module count, test/skipped counts, introduced faults, and remaining limits.
 
-**Tiêu chí đạt:** bạn có thể trình bày một đồ thị phụ thuộc có vòng, chứng minh `verify()` phát hiện nó, thiết kế lại thành graph hợp lệ mà vẫn đáp ứng nghiệp vụ và không nhầm kết quả kiến trúc với hành vi hay transaction.
+**Completion criteria:** you can present a cyclic dependency graph, prove `verify()` catches it, redesign it into a valid graph satisfying business needs, and avoid confusing architectural results with behavioral or transactional guarantees.
 
-## 27. Câu hỏi ôn tập
+## 27. Review Questions
 
-**1. Module dependency cycle là gì?**
+**1. What is a module dependency cycle?**
 
-Là một đường đi có hướng qua các application module quay về module ban đầu, chẳng hạn `orders → inventory → orders`.
+A directed path through application modules returning to the starting module, such as `orders → inventory → orders`.
 
-**2. Vì sao Spring Boot có thể khởi động dù module graph có cycle?**
+**2. Why can Spring Boot boot even when the module graph has a cycle?**
 
-Vì Spring bean injection graph không giống đồ thị type dependency cấp application module; hai loại vòng có thể tồn tại độc lập.
+Because the Spring bean injection graph differs from the application-module type dependency graph; both cycle types can exist independently.
 
-**3. Phép kiểm chứng cốt lõi cho module cycle là gì?**
+**3. What is the core verification for module cycles?**
 
-`ApplicationModules.of(ShopApplication.class).verify()` với mô hình module được nhận diện đúng.
+`ApplicationModules.of(ShopApplication.class).verify()` against a properly detected module model.
 
-**4. Có nên dựa vào thứ tự `@Test` của JUnit để bảo đảm architecture test chạy đầu tiên không?**
+**4. Should you rely on JUnit `@Test` ordering to guarantee architecture tests run first?**
 
-Không. Nên tổ chức CI gate hoặc task build fail-fast có chủ đích; merge yêu cầu architecture check PASS.
+No. Use a deliberate CI gate or fail-fast build task; merges must require the architecture check to PASS.
 
-**5. Nếu hai cạnh đều dùng public API, cycle có được phép không?**
+**5. If both edges use public APIs, is a cycle permitted?**
 
-Không mặc định. Public API và whitelist là điều kiện khác; cycle vẫn là vi phạm cấu trúc cần xử lý.
+Not by default. Public APIs and allowlists are separate rules; cycles remain structural violations to resolve.
 
-**6. Thêm `@NamedInterface` cho hai event ngược chiều có luôn phá cycle không?**
+**6. Does adding `@NamedInterface` to two opposing events always break a cycle?**
 
-Không. Nếu hai module vẫn import event type của nhau, type graph vẫn có vòng.
+No. If both modules still import each other's event types, the type graph remains cyclic.
 
-**7. Bỏ direct call và chỉ publish event mang lại thay đổi gì trong ví dụ?**
+**7. What changes in our example when dropping direct calls and only publishing events?**
 
-Nó bỏ cạnh type dependency `orders → inventory`, trong khi inventory tiếp tục dùng `orders::events` để nhận event.
+It removes the `orders → inventory` type dependency edge, while inventory continues using `orders::events` to receive events.
 
-**8. `verify()` xanh có chứng minh inventory đã giữ hàng đúng chưa?**
+**8. Does a green `verify()` prove inventory reserved stock accurately?**
 
-Không. Cần consumer và database/transaction tests cho hành vi runtime.
+No. Consumer and database/transaction tests are required for runtime behavior.
 
-**9. Vì sao phải kiểm tra module discovery?**
+**9. Why must module discovery be checked?**
 
-Vì một kết quả `verify()` trên mô hình không chứa module cần bảo vệ có thể không phản ánh đúng phạm vi ứng dụng.
+Because a `verify()` run on a model missing modules meant to be protected may not reflect the true application scope.
 
-**10. Nếu `@ApplicationModuleTest` STANDALONE thiếu bean dependency, có chứng minh có cycle không?**
+**10. If `@ApplicationModuleTest` STANDALONE lacks a dependency bean, does that prove a cycle?**
 
-Không. Đó có thể là vấn đề bootstrap scope. Phải phân tích type graph bằng `verify()` riêng.
+No. It may simply be a bootstrap-scope issue. Analyze the type graph separately with `verify()`.
 
-**11. Vì sao `PublishedEvents` không đủ cho listener after-commit?**
+**11. Why is `PublishedEvents` insufficient for after-commit listeners?**
 
-Nó quan sát event được phát, không tự chứng minh producer commit, listener chạy sau commit hoặc dữ liệu consumer được lưu đúng.
+It observes emitted events; it does not prove the producer committed, the listener executed after commit, or consumer data persisted cleanly.
 
-**12. Một test boolean `received(orderId) == true` sau hai lần event có chứng minh idempotency bền vững không?**
+**12. Does a boolean test `received(orderId) == true` after two events prove durable idempotency?**
 
-Không. Cần kiểm tra tác dụng thật trên database hoặc trạng thái nghiệp vụ có thể xác nhận số lần xử lý, kể cả cạnh tranh khi cần.
+No. You must assert real effects on the database or business state capable of verifying processing count, including concurrency where needed.
 
-**13. Cách nào phù hợp khi nghiệp vụ buộc trả kết quả reservation ngay?**
+**13. What approach fits when the domain requires an immediate reservation answer?**
 
-Một public API đồng bộ theo chiều phụ thuộc hợp lệ hoặc một workflow điều phối rõ ràng có thể phù hợp hơn fire-and-forget event.
+A synchronous public API along a valid dependency direction or explicit workflow orchestration may fit better than fire-and-forget events.
 
-**14. Tại sao CI phải kiểm chứng cả architecture và behavior?**
+**14. Why must CI verify both architecture and behavior?**
 
-Vì có thể behavior tests xanh nhưng graph sai, hoặc graph đúng nhưng logic/event/transaction sai. Các check bảo vệ những hợp đồng khác nhau.
+Because behavioral tests can pass while the graph is broken, or the graph can hold while logic/events/transactions fail. Each check protects different contracts.
 
-## Kết luận
+## Conclusion
 
-**Kiểm tra cycle bằng `verify()` trước test hành vi** nghĩa là coi tính hợp lệ của **module dependency graph** là một quality gate độc lập, được xác nhận trước khi chấp nhận kết quả của những lớp kiểm thử rộng hơn. `ApplicationModules.verify()` giúp phát hiện module dependency cycle, truy cập API nội bộ và quan hệ không tuân thủ `allowedDependencies` trong phạm vi mô hình được nhận diện.
+**Checking for cycles with `verify()` before behavioral tests** means treating the validity of the **module dependency graph** as an independent quality gate confirmed before accepting results from broader test layers. `ApplicationModules.verify()` catches module dependency cycles, internal API access, and relationships violating `allowedDependencies` within the detected model.
 
-Sau khi gỡ vòng bằng việc thiết kế lại trách nhiệm, public API, named interface hoặc chiều giao tiếp, hãy tiếp tục dùng `@ApplicationModuleTest` và `PublishedEvents` cho producer, consumer tests cho listener, database/transaction integration tests cho trạng thái bền vững và **CI required checks** để chặn hồi quy. **Architecture PASS không đồng nghĩa Behavior PASS; Behavior PASS cũng không thay thế Integration PASS.** Chính chuỗi bằng chứng này giúp modular monolith giữ được ranh giới rõ ràng khi ứng dụng Spring Boot phát triển.
+After breaking cycles by redesigning responsibilities, public APIs, named interfaces, or communication directions, continue using `@ApplicationModuleTest` and `PublishedEvents` for producers, consumer tests for listeners, database/transaction integration tests for durable state, and **CI required checks** to stop regressions. **Architecture PASS does not mean Behavior PASS; Behavior PASS does not replace Integration PASS.** This chain of evidence keeps modular monolith boundaries crisp as the Spring Boot application grows.

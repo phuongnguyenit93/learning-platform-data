@@ -1,25 +1,25 @@
-# Page.empty, trang cuối, trang vượt phạm vi và dữ liệu thay đổi giữa các lần đọc
+# Page.empty, Last Page, Out-of-Range Pages, and Data Changing Between Reads
 
-Một `Page` có nội dung rỗng chưa đủ để kết luận toàn bộ truy vấn không có kết quả. Có thể tập dữ liệu thật sự rỗng, caller yêu cầu một trang quá xa, hoặc dữ liệu đã bị xóa kể từ lần đọc trước. Nếu thay mọi kết quả rỗng bằng `Page.empty(...)`, ứng dụng có thể làm mất tổng số đã biết và khiến giao diện hiểu sai trạng thái hiện tại.
+A `Page` with empty content is not enough to conclude the entire query has no results. The dataset might truly be empty, the caller might have requested a page too far ahead, or data might have been deleted since the previous read. If every empty result is replaced with `Page.empty(...)`, the application can lose the known total count and mislead the UI about the current state.
 
-Bài học thuộc chương **Phân trang** của **SPRING_DATA_COMMONS**. Mục tiêu là đọc đúng nội dung cùng metadata của `Page`, dùng factory rỗng đúng ý nghĩa, phân biệt trang cuối với trang vượt phạm vi và thiết kế hành vi rõ ràng khi dữ liệu thay đổi giữa các lần đọc.
+This lesson belongs to the **Pagination** chapter of **SPRING_DATA_COMMONS**. Its goal is to read `Page` content and metadata accurately, use empty factories with the right semantics, distinguish the last page from out-of-range pages, and design clear behavior when data changes between reads.
 
-## 1. Phân biệt bốn trạng thái
+## 1. Distinguishing Four States
 
-| Trạng thái | Nội dung trang | Tổng số có thể có | Ý nghĩa |
+| State | Page content | Possible total | Meaning |
 | --- | --- | --- | --- |
-| Tập kết quả không có entity phù hợp | Rỗng | `0` | Không có dữ liệu cho bộ lọc đang xét |
-| Trang cuối có dữ liệu | Có thể đủ size hoặc ít hơn size | Dương | Đây là phần cuối của tập kết quả theo metadata |
-| Trang vượt phạm vi dữ liệu | Rỗng | Có thể vẫn dương | Có dữ liệu, nhưng không nằm ở vị trí caller yêu cầu |
-| Truy vấn không thực hiện thành công | Không có một kết quả thành công để diễn giải | Không được tự gán là `0` | Lỗi phải được xử lý theo hợp đồng ứng dụng |
+| Result set has no matching entities | Empty | `0` | No data matches the filter under consideration |
+| Last page with data | May equal size or be less than size | Positive | This is the final portion of the result set per metadata |
+| Out-of-range page | Empty | Can still be positive | Data exists, just not at the position the caller requested |
+| Query did not succeed | No successful result to interpret | Must not be set to `0` | Errors must be handled per the application contract |
 
-Không nên biến bốn trạng thái này thành cùng một thông báo “chưa có dữ liệu”. Chúng có nguyên nhân và cách tiếp tục khác nhau.
+Do not collapse these four states into the same "no data yet" message. They have different causes and different ways forward.
 
-Một chỉ số trang âm hoặc page size bằng không lại là vấn đề cấu trúc yêu cầu, khác với một chỉ số không âm vượt cuối tập dữ liệu. `PageRequest` không cần biết tổng số để từ chối đầu vào âm; ngược lại, nó không tự biết tổng để chuyển mọi yêu cầu quá xa về trang cuối.
+A negative page index or zero page size is a request structure issue, distinct from a non-negative index exceeding the end of the dataset. `PageRequest` does not need to know the total count to reject negative inputs; conversely, it does not know the total on its own to move far-ahead requests back to the last page.
 
-## 2. Nội dung và metadata phải được đọc cùng nhau
+## 2. Content and Metadata Must Be Read Together
 
-Các thông tin quan trọng:
+Key members:
 
 ```java
 page.getContent();
@@ -34,42 +34,42 @@ page.hasNext();
 page.isLast();
 ```
 
-| Thông tin | Câu hỏi được trả lời |
+| Information | Question answered |
 | --- | --- |
-| `getNumberOfElements()` | Trang hiện tại có bao nhiêu phần tử thực tế? |
-| `getSize()` | Kích thước trang theo yêu cầu là bao nhiêu? |
-| `getNumber()` | Chỉ số trang hiện tại là gì? |
-| `getTotalElements()` | Metadata cho biết toàn bộ truy vấn có bao nhiêu kết quả? |
-| `getTotalPages()` | Metadata tương ứng có bao nhiêu trang? |
-| `hasContent()` / `isEmpty()` | Nội dung phần hiện tại có rỗng không? |
-| `hasNext()` / `isLast()` | Theo hợp đồng trang hiện tại, có phần tiếp theo không? |
+| `getNumberOfElements()` | How many actual elements are on the current page? |
+| `getSize()` | What is the requested page size? |
+| `getNumber()` | What is the current page index? |
+| `getTotalElements()` | How many total results does metadata report for the whole query? |
+| `getTotalPages()` | How many total pages does the corresponding metadata report? |
+| `hasContent()` / `isEmpty()` | Is the current slice's content empty? |
+| `hasNext()` / `isLast()` | Per the current page contract, is there a next slice? |
 
-`getNumberOfElements()` bằng `0` không bắt buộc `getTotalElements()` cũng bằng `0`.
+`getNumberOfElements()` equaling `0` does not require `getTotalElements()` to also equal `0`.
 
-Tương tự, `isLast()` không tự khẳng định “đây là trang cuối có dữ liệu hợp lệ”. Một trang rỗng ở vị trí vượt cuối cũng có thể không có trang tiếp theo và được báo là last theo metadata của `PageImpl`.
+Similarly, `isLast()` does not by itself confirm "this is the last page with valid data". An empty page at an out-of-bounds position can also have no next page and be reported as last per `PageImpl` metadata.
 
-## 3. Page.empty tạo ra điều gì?
+## 3. What Does Page.empty Create?
 
-Commons cung cấp hai factory:
+Commons provides two factories:
 
 ```java
 Page<PurchaseOrder> noRequest = Page.empty();
 Page<PurchaseOrder> withRequest = Page.empty(pageable);
 ```
 
-Chúng tạo một kết quả rỗng, không chạy truy vấn và không tự đếm dữ liệu trong store.
+They create an empty result without running a query and without counting data in the store.
 
 ### 3.1. Page.empty()
 
-Dạng không tham số tạo trang rỗng gắn với một yêu cầu không phân trang. Nó không bảo toàn page index, page size hoặc sort của một yêu cầu phân trang mà caller đã gửi trước đó.
+The no-argument form creates an empty page associated with an unpaged request. It does not preserve the page index, page size, or sort of a paged request the caller previously sent.
 
-Nếu đang xây dựng phản hồi cho một request cụ thể, việc bỏ metadata request có thể làm ứng dụng khó phân biệt trang nào đã được yêu cầu.
+When building a response for a specific request, dropping request metadata can make it hard for the application to tell which page was requested.
 
 ### 3.2. Page.empty(pageable)
 
-Dạng có `Pageable` bảo toàn thông tin request tương ứng, đồng thời tạo nội dung rỗng với tổng số bằng `0`.
+The form with `Pageable` preserves the corresponding request information while producing empty content with a total of `0`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -85,23 +85,23 @@ Pageable request = PageRequest.of(
 Page<PurchaseOrder> empty = Page.empty(request);
 ```
 
-Với `PageImpl` có phân trang trong ví dụ:
+With the paged `PageImpl` in this example:
 
 ```text
-Nội dung             = rỗng
-Chỉ số trang         = 3
-Kích thước yêu cầu   = 10
-Tổng số phần tử      = 0
-Tổng số trang        = 0
+Content              = empty
+Page index           = 3
+Requested size       = 10
+Total elements       = 0
+Total pages          = 0
 ```
 
-Factory này không có nghĩa “chỉ trang 3 không có dữ liệu, còn toàn bộ truy vấn có thể vẫn có 23 entity”. Nó đang biểu đạt một tổng bằng không.
+This factory does not mean "only page 3 has no data, while the whole query might still have 23 entities". It expresses a total of zero.
 
-Không dùng riêng một quy tắc về `getTotalPages()` để nhận diện mọi dạng kết quả rỗng, đặc biệt khi trộn cả unpaged và paged. Hãy đọc nội dung, tổng số và bối cảnh request; dạng không phân trang không có cùng ý nghĩa chỉ số/kích thước như một request đã phân trang.
+Do not rely on a single rule on `getTotalPages()` to identify every form of empty result, especially when mixing unpaged and paged results. Read content, total, and request context; an unpaged form does not have the same index/size semantics as a paged request.
 
-### 3.3. Khi nào có thể dùng factory rỗng?
+### 3.3. When Can the Empty Factory Be Used?
 
-Một trường hợp hợp lý là ứng dụng đã biết chắc truy vấn logic không thể có kết quả. Ví dụ truy vấn bị giới hạn bởi một tập candidate id đầy đủ, và tập này không có phần tử:
+A reasonable case is when the application already knows for certain the logical query cannot have results. For example, the query is constrained by a complete set of candidate ids, and that set has no elements:
 
 ```java
 if (candidateIds.isEmpty()) {
@@ -109,41 +109,41 @@ if (candidateIds.isEmpty()) {
 }
 ```
 
-Điều này chỉ đúng nếu nghiệp vụ định nghĩa tập candidate rỗng là “không có ứng viên phù hợp”. Nếu một bộ lọc rỗng có ý nghĩa “không áp dụng lọc”, không được dùng cùng nhánh đó.
+This is only valid if business rules define an empty candidate set as "no matching candidates". If an empty filter means "do not apply filter", do not take that same branch.
 
-Không dùng `Page.empty()` như một cách biểu đạt lỗi kết nối, một query chưa được thực hiện hoặc một tổng số mà ứng dụng chưa biết.
+Do not use `Page.empty()` to represent a connection error, an unexecuted query, or a total that the application does not yet know.
 
-## 4. Trang cuối có thể ngắn hoặc đầy
+## 4. The Last Page Can Be Short or Full
 
-Giả sử truy vấn có `23` entity và size bằng `10`, dữ liệu ổn định:
+Suppose the query has `23` entities and size equals `10`, with stable data:
 
-| Page index | Offset | Số phần tử nội dung | Tổng số | Tổng trang | `isLast()` theo PageImpl |
+| Page index | Offset | Content elements | Total elements | Total pages | `isLast()` per PageImpl |
 | --- | --- | --- | --- | --- | --- |
 | `0` | `0` | `10` | `23` | `3` | `false` |
 | `1` | `10` | `10` | `23` | `3` | `false` |
 | `2` | `20` | `3` | `23` | `3` | `true` |
 | `3` | `30` | `0` | `23` | `3` | `true` |
 
-Page index bắt đầu từ `0`. Trang cuối **có dữ liệu** trong ví dụ là index `2`, còn index `3` đã vượt phạm vi dữ liệu.
+Page index starts from `0`. The last page **with data** in the example is index `2`, whereas index `3` is already beyond the data range.
 
-Nếu tổng bằng `20`, trang cuối index `1` có đủ `10` phần tử. Do đó:
+If the total equals `20`, the last page at index `1` has all `10` elements. Therefore:
 
 ```text
-Nội dung ngắn hơn size có thể là dấu hiệu phần cuối trong một query đơn giản.
-Nội dung đủ size không chứng minh vẫn còn phần tiếp theo.
+Content shorter than size can be an end-of-results signal in a simple query.
+Content equal to size does not prove a next slice exists.
 ```
 
-Với `Page`, dùng metadata như `hasNext()` cho hợp đồng điều hướng thay vì tự đặt:
+With `Page`, use metadata like `hasNext()` for the navigation contract instead of writing:
 
 ```java
 boolean hasNext = page.getNumberOfElements() == page.getSize();
 ```
 
-Biểu thức trên sai ở trường hợp tổng vừa chia hết cho size.
+That expression is wrong when the total happens to be divisible by size.
 
-## 5. Trang vượt phạm vi không đồng nghĩa tổng bằng không
+## 5. An Out-of-Range Page Does Not Mean Total Equals Zero
 
-Giả sử request index `3`, size `10`, còn toàn bộ truy vấn có `23` entity. Một kết quả mô tả tình huống đó có thể được xây dựng như sau:
+Suppose the request has index `3`, size `10`, while the whole query has `23` entities. A result describing that situation can be constructed as:
 
 ```java
 import java.util.List;
@@ -156,26 +156,26 @@ Page<PurchaseOrder> outside = new PageImpl<>(
         23L);
 ```
 
-Đoạn này minh họa dữ liệu metadata đã biết, không thay thế việc truy vấn store để xác định tổng.
+This snippet illustrates known metadata and does not replace querying the store to determine the total.
 
-So sánh:
+Comparison:
 
-| Giá trị | `Page.empty(request)` | Trang rỗng với tổng `23` |
+| Value | `Page.empty(request)` | Empty page with total `23` |
 | --- | --- | --- |
-| Nội dung | Rỗng | Rỗng |
+| Content | Empty | Empty |
 | Page index | `3` | `3` |
 | Size | `10` | `10` |
 | Total elements | `0` | `23` |
-| Total pages trong ví dụ paged | `0` | `3` |
-| Có thể nói toàn bộ tập không có kết quả? | Factory đang công bố tổng bằng `0` | Không |
+| Total pages in paged example | `0` | `3` |
+| Can we say the whole set has no results? | Factory is declaring total equals `0` | No |
 
-Vì vậy không nên thay kết quả repository bằng factory rỗng chỉ vì nội dung rỗng:
+Therefore, do not replace a repository result with an empty factory merely because its content is empty:
 
 ```java
 Page<PurchaseOrder> result = repository.findByTenantIdAndStatus(
         tenantId, status, pageable);
 
-// Làm mất tổng số và metadata kết quả đã có.
+// Loses the total count and existing result metadata.
 if (result.isEmpty()) {
     return Page.empty(pageable);
 }
@@ -183,45 +183,45 @@ if (result.isEmpty()) {
 return result;
 ```
 
-Nếu không có một lý do nghiệp vụ khác, hãy trả hoặc chuyển đổi chính `Page` đã nhận. Muốn map entity sang DTO, dùng `map(...)` của container để giữ metadata thay vì tự dựng một trang rỗng mới.
+Unless there is another business reason, return or transform the `Page` already received. To map entities to DTOs, use the container's `map(...)` to preserve metadata instead of building a new empty page.
 
-## 6. isLast, isFirst và hasPrevious không xác nhận trang có dữ liệu
+## 6. isLast, isFirst, and hasPrevious Do Not Confirm a Page Has Data
 
-Với trang index `3`, tổng trang `3` trong ví dụ vượt phạm vi:
+For page index `3`, total pages `3` in the out-of-range example:
 
-- Nội dung rỗng.
-- `isLast()` có thể là true vì không còn trang sau theo cách tính của `PageImpl`.
-- `isFirst()` là false vì index không bằng `0`.
-- `hasPrevious()` có thể là true vì vẫn có một chỉ số trước index hiện tại.
+- Content is empty.
+- `isLast()` can be true because there is no next page according to `PageImpl`'s calculation.
+- `isFirst()` is false because index does not equal `0`.
+- `hasPrevious()` can be true because there is still an index prior to the current index.
 
-Các cờ điều hướng phản ánh quan hệ vị trí và metadata. Chúng không thay thế kiểm tra nội dung hay một chính sách hợp lệ hóa số trang của ứng dụng.
+Navigation flags reflect positional relationships and metadata. They do not replace content checks or an application page-number validation policy.
 
-Đặc biệt, nếu caller yêu cầu index `100` trong một tập chỉ có ba trang, có previous không có nghĩa index `99` sẽ chứa dữ liệu.
+In particular, if the caller requests index `100` in a set with only three pages, having a previous page does not mean index `99` will contain data.
 
-### Đừng gọi nextPageable vô điều kiện
+### Do Not Call nextPageable Unconditionally
 
-Khi không còn trang tiếp theo, `nextPageable()` có thể biểu đạt không có một yêu cầu phân trang tiếp theo bằng giá trị unpaged theo hợp đồng của implementation. Không dùng nó một cách mù quáng làm request kế tiếp rồi vô tình đổi sang truy vấn không phân trang.
+When there is no next page, `nextPageable()` can represent the absence of a next paged request with an unpaged value per the implementation's contract. Do not blindly use it as the next request and accidentally switch to an unpaged query.
 
-Vòng duyệt cần xem cờ tiếp tục:
+Traversal loops must check the continuation flag:
 
 ```java
 if (page.hasNext()) {
     Pageable next = page.nextPageable();
-    // Dùng next nếu ứng dụng cần lấy trang tiếp theo.
+    // Use next if the application needs to fetch the next page.
 }
 ```
 
-Cũng cần phân biệt `page.nextPageable()` với việc tự tạo `pageable.next()`. Một yêu cầu trang có thể tạo chỉ số tiếp theo mà không biết dữ liệu còn hay không.
+Also distinguish `page.nextPageable()` from manually creating `pageable.next()`. A page request can construct the next index without knowing whether data remains.
 
-## 7. Nhận diện trang ngoài phạm vi dựa trên metadata đã biết
+## 7. Identifying Out-of-Range Pages from Known Metadata
 
-Trong một kết quả paged có tổng dương và metadata nhất quán tại thời điểm quan sát, index hợp lệ có dữ liệu nằm trong:
+In a paged result with a positive total and consistent metadata at the time of observation, valid indices with data lie within:
 
 ```text
-0 đến totalPages - 1
+0 to totalPages - 1
 ```
 
-Có thể viết một helper phục vụ quyết định ứng dụng:
+You can write a helper for application decisions:
 
 ```java
 static boolean beyondKnownRange(Page<?> page) {
@@ -233,31 +233,31 @@ static boolean beyondKnownRange(Page<?> page) {
 }
 ```
 
-Tên “known range” nhấn mạnh đây là kết luận theo metadata hiện có, không phải một bảo đảm về snapshot vĩnh viễn.
+The name "known range" emphasizes this is a conclusion based on currently available metadata, not a guarantee of a permanent snapshot.
 
-### Khi tổng bằng không
+### When Total Equals Zero
 
-Nếu tổng là `0`, không có một trang có dữ liệu để tính `totalPages - 1`. Nhiều ứng dụng chọn hiển thị trạng thái không có kết quả ở vị trí đầu thay vì tạo một chỉ số âm.
+If the total is `0`, there is no page with data for computing `totalPages - 1`. Many applications choose to display the no-results state at the first position instead of computing a negative index.
 
-Nếu request ban đầu có index lớn hơn không, ứng dụng có thể reset hiển thị về đầu theo hợp đồng đã chọn. Nhưng không được dùng `PageRequest.of(-1, size)` từ một phép tính trang cuối không kiểm tra trường hợp tổng bằng không.
+If the initial request had an index greater than zero, the application may reset the display to the beginning per its chosen contract. However, never use `PageRequest.of(-1, size)` from a last-page calculation that failed to check the zero-total case.
 
-Cũng không dùng factory `Page.empty(request)` như một cách phát hiện tổng thật. Tổng bằng không mà factory công bố chỉ đáng tin khi ứng dụng có cơ sở logic để tạo kết quả đó.
+Also do not use the `Page.empty(request)` factory as a way of discovering a real total. A zero total declared by that factory is only trustworthy when the application has a logical basis for constructing that result.
 
-## 8. Chọn chính sách ứng dụng cho request quá xa
+## 8. Choosing an Application Policy for Far-Ahead Requests
 
-Commons không quyết định giao diện phải phản ứng thế nào khi request vượt phạm vi dữ liệu. Có thể chọn một trong những hợp đồng rõ ràng:
+Commons does not dictate how the interface must react when a request exceeds the data range. You can pick one of these explicit contracts:
 
-| Chính sách | Hành vi | Điều cần giữ rõ |
+| Policy | Behavior | What to keep clear |
 | --- | --- | --- |
-| Trả nội dung rỗng tại index đã yêu cầu | Giữ metadata tổng và request hiện tại | Caller hiểu đây không nhất thiết là toàn bộ tập rỗng |
-| Điều hướng về một trang còn phù hợp | Tính lại hoặc đọc lại trang đã chọn | Phản hồi cho biết vị trí thực tế, tránh giả vờ đó vẫn là index cũ |
-| Báo request ngoài phạm vi theo hợp đồng API | Không trả một trang dữ liệu bình thường | Phân biệt với đầu vào âm, lỗi store và không có kết quả |
+| Return empty content at requested index | Preserve total metadata and current request | Caller understands this does not necessarily mean an empty entire set |
+| Navigate back to a suitable page | Recompute or re-read the selected page | Response states actual position, avoiding pretending it is still the old index |
+| Report out-of-range request per API contract | Do not return a normal data page | Distinguish from negative input, store errors, and no-results |
 
-Không có một lựa chọn đúng cho mọi sản phẩm. Một giao diện người dùng vừa xóa phần tử cuối có thể muốn quay về trang trước; một API cần giữ nguyên request có thể trả trang rỗng cùng tổng số.
+There is no single right choice for every product. A UI that just deleted the last item may want to step back to the previous page; an API that needs to preserve the exact request may return an empty page with total count.
 
-### Tạo request cho trang cuối đã biết
+### Creating a Request for the Last Known Page
 
-Ví dụ helper, không thực hiện truy vấn:
+Helper example, does not execute a query:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -277,13 +277,13 @@ static Pageable lastKnownPageRequest(Page<?> page) {
 }
 ```
 
-Cần giữ nguyên filter và sort khi đọc lại theo request mới. Không chỉ giữ size rồi làm mất khóa phụ sắp xếp hoặc tenant/trạng thái của truy vấn ban đầu.
+Preserve the same filters and sort when re-reading with the new request. Do not keep only size and drop the sort tie-breaker or the original query's tenant/status predicates.
 
-Nếu dữ liệu tiếp tục thay đổi, request cho trang cuối vừa tính vẫn có thể trở nên quá xa trước lúc chạy. Một chính sách đọc lại nên có giới hạn rõ ràng, chẳng hạn tối đa một lần điều chỉnh trong một request, thay vì lặp không giới hạn cho tới khi tìm thấy dữ liệu.
+If data keeps changing, the newly calculated last-page request could still become out of bounds before running. A re-read policy should have an explicit bound, such as at most one adjustment per request, rather than looping indefinitely until data is found.
 
-## 9. Ví dụ repository và thứ tự xác định
+## 9. Repository Example and Deterministic Ordering
 
-Giả sử `PurchaseOrder` có `id`, `tenantId`, `status`, `createdAt`; trong đó id là định danh duy nhất và createdAt không null. Ví dụ chính dùng **Spring Data JPA** với entity và hạ tầng đã được cấu hình phù hợp:
+Suppose `PurchaseOrder` has `id`, `tenantId`, `status`, `createdAt`, where `id` is a unique identifier and `createdAt` is non-null. The main example uses **Spring Data JPA** with appropriately configured entity and infrastructure:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -300,7 +300,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-`OrderStatus` là enum nghiệp vụ, ví dụ gồm `NEW`, `PAID`, `CANCELLED`. Caller truyền sort:
+`OrderStatus` is a business enum, for example `NEW`, `PAID`, `CANCELLED`. Caller passes sort:
 
 ```java
 Sort order = Sort.by(
@@ -310,152 +310,152 @@ Sort order = Sort.by(
 Pageable request = PageRequest.of(2, 10, order);
 ```
 
-Khóa phụ id giúp các entity cùng thời điểm có thứ tự tương đối rõ ràng trên dữ liệu không đổi. Nó không tự giữ snapshot giữa các request hoặc giữa query nội dung và query đếm.
+The secondary key `id` gives entities sharing the same timestamp a clear relative order on unchanged data. It does not hold a snapshot across requests or between the content query and count query.
 
-Các tên sort là thuộc tính Java theo mapping, không phải tên cột SQL được chép tùy ý. Khả năng áp dụng sort, paging và count vẫn cần được xem theo module và loại truy vấn đang dùng.
+Sort names are mapped Java properties, not arbitrary SQL column names. Whether sort, paging, and count apply as expected still depends on the module and query type in use.
 
-## 10. Xóa dữ liệu có thể làm trang cuối biến mất
+## 10. Deleting Data Can Make the Last Page Disappear
 
-Giả sử trước đó có `23` entity, size `10`, trang cuối là index `2` với ba entity.
+Suppose previously there were `23` entities, size `10`, and the last page was index `2` with three entities.
 
-Caller xóa ba entity đó rồi đọc lại index `2`. Nếu hiện tại chỉ còn `20` entity:
+The caller deletes those three entities and re-reads index `2`. If only `20` entities now remain:
 
 ```text
-Index yêu cầu      = 2
-Offset             = 20
-Nội dung           = rỗng
-Tổng hiện tại      = 20
-Tổng trang         = 2
-Trang cuối có dữ liệu = index 1
+Requested index      = 2
+Offset               = 20
+Content              = empty
+Current total        = 20
+Total pages          = 2
+Last page with data  = index 1
 ```
 
-Kết quả này không chứng minh filter không có dữ liệu; nó phản ánh một vị trí đã trở nên quá xa sau khi xóa.
+This result does not prove the filter has no data; it reflects a position that has become out of bounds after deletion.
 
-Một giao diện có thể quay về index `1`, nhưng phải dựa trên trạng thái hiện tại, không chỉ giảm index theo một giả định rằng mỗi lần chỉ mất đúng một trang. Nếu nhiều thao tác đồng thời làm tập dữ liệu giảm mạnh, lùi một trang vẫn có thể chưa đủ.
+A UI can navigate back to index `1`, but must base that on the current state rather than merely decrementing the index assuming exactly one page was lost. If concurrent operations shrink the dataset sharply, stepping back one page may still not be enough.
 
-Nếu toàn bộ dữ liệu phù hợp bị xóa, tổng trở thành `0`; lúc đó không tồn tại một “trang cuối có dữ liệu” để quay tới. Cần xử lý trạng thái rỗng toàn tập riêng.
+If all matching data is deleted, total becomes `0`; at that point there is no "last page with data" to return to. Handle the empty-set state separately.
 
-## 11. Insert, delete và update có thể làm dịch chuyển nội dung
+## 11. Inserts, Deletes, and Updates Can Shift Content
 
-### 11.1. Insert trước offset làm lặp phần tử
+### 11.1. Inserting Before the Offset Causes Duplicate Elements
 
-Giả sử dữ liệu theo thứ tự đang dùng là:
+Suppose the data in the current ordering is:
 
 ```text
 A, B, C, D, E, F
 ```
 
-Page size bằng `2`, trang đầu trả `A, B`. Một entity `X` được thêm vào trước chúng:
+Page size equals `2`; the first page returns `A, B`. An entity `X` is inserted ahead of them:
 
 ```text
 X, A, B, C, D, E, F
 ```
 
-Trang index `1` bỏ qua hai vị trí rồi trả `B, C`. Caller thấy lại `B`.
+Page index `1` skips two positions and returns `B, C`. The caller sees `B` again.
 
-### 11.2. Delete trước offset làm bỏ qua phần tử
+### 11.2. Deleting Before the Offset Skips Elements
 
-Từ tập ban đầu, caller đọc `A, B`, sau đó `A` bị xóa:
+From the initial set, the caller reads `A, B`, and then `A` is deleted:
 
 ```text
 B, C, D, E, F
 ```
 
-Trang index `1` theo offset `2` trả `D, E`. Entity `C` có thể bị bỏ qua trong lượt duyệt đó.
+Page index `1` at offset `2` returns `D, E`. Entity `C` can be skipped during that traversal.
 
-### 11.3. Update khóa sort hoặc filter làm entity di chuyển
+### 11.3. Updating a Sort Key or Filter Moves Entities
 
-Một entity thay đổi `createdAt`, điểm xếp hạng hoặc trạng thái có thể chuyển vị trí hoặc ra/vào tập kết quả. Tổng số không đổi cũng không chứng minh nội dung giữa các trang không đổi.
+An entity changing `createdAt`, ranking score, or status can shift positions or enter/leave the result set. An unchanged total count also does not prove content across pages stayed unchanged.
 
-Do đó cần tách ba yêu cầu:
+Therefore, separate three requirements:
 
-| Yêu cầu | Cơ chế liên quan |
+| Requirement | Related mechanism |
 | --- | --- |
-| Phân định entity bằng nhau trên sort chính | Bộ khóa sort đầy đủ |
-| Tiếp tục từ một mốc thay vì offset | Keyset/scrolling nếu module hỗ trợ |
-| Duyệt cùng một phiên bản tập dữ liệu | Snapshot, transaction hoặc mốc chốt phù hợp với store |
+| Disambiguating entities equal on primary sort | Complete set of sort keys |
+| Resuming from a marker instead of offset | Keyset/scrolling if supported by module |
+| Traversing the same dataset version | Snapshot, transaction, or fixed watermark suitable for the store |
 
-Keyset có thể tránh một số dịch chuyển do offset, nhưng không tự tạo snapshot khi giá trị khóa hoặc filter thay đổi. `Page.empty` cũng không giải quyết bất kỳ bài toán nhất quán nào trong bảng này.
+Keyset can prevent some offset-induced shifts, but does not automatically create a snapshot when key values or filters change. `Page.empty` also does not solve any consistency problem in this table.
 
-## 12. Nội dung và count có thể được đọc ở hai thời điểm
+## 12. Content and Count Can Be Read at Different Moments
 
-Để trả `Page`, module có thể thực hiện truy vấn nội dung và một phép đếm riêng. Trong một số trường hợp framework có thể suy ra tổng mà không chạy count, nên không nên mặc định lúc nào cũng có hai câu truy vấn.
+To return `Page`, the module may run a content query and a separate count. In some cases the framework can deduce the total without running count, so never assume there are always two queries.
 
-Khi nội dung và count là hai lần đọc, dữ liệu có thể đổi giữa chúng. Ví dụ nội dung lấy được một số entity cuối, rồi các entity bị xóa trước khi count chạy; metadata có thể không phản ánh chính xác cùng một trạng thái với nội dung.
+When content and count are two separate reads, data can change between them. For example, content fetches some trailing entities, and then those entities are deleted before count runs; metadata may not reflect the exact same state as content.
 
-`PageImpl` có cơ chế điều chỉnh tổng trong một số trường hợp nội dung trang cuối không khớp tổng được cung cấp. Điều đó giúp giảm một số bất nhất hình thức, nhưng không:
+`PageImpl` has a mechanism to adjust the total in certain situations where last-page content mismatches the supplied total. That reduces some formal inconsistencies, but does not:
 
-- Chạy lại truy vấn để xác minh dữ liệu.
-- Tạo một snapshot chung.
-- Chứng minh query đếm có đúng predicate.
-- Sửa một thiết kế pagination sai trên join hoặc grouping.
+- Re-run queries to verify data.
+- Create a shared snapshot.
+- Prove the count query has the exact right predicate.
+- Fix a broken pagination design over joins or grouping.
 
-Không dùng constructor `PageImpl` như một công cụ kiểm chứng tổng số. Nếu tự dựng page, ứng dụng phải cung cấp metadata có cơ sở và hiểu các quy tắc của implementation.
+Do not use the `PageImpl` constructor as a total-verification tool. If constructing pages manually, the application must provide substantiated metadata and understand the implementation's rules.
 
-### Count đúng đơn vị cũng quan trọng
+### Counting the Right Unit Also Matters
 
-Một join có thể tạo nhiều dòng cho cùng entity gốc. Count cần phản ánh đơn vị mà UI đang hiển thị. Tổng số sai do query không tương đương phải được sửa ở query/mapping, không chỉ giải thích là “dữ liệu có thể đổi”.
+A join can generate multiple rows for the same root entity. Count must reflect the unit the UI displays. Wrong totals caused by non-equivalent queries must be fixed in the query/mapping, not dismissed as "data may change".
 
-## 13. Giữ thông tin khi map hoặc lọc kết quả
+## 13. Preserving Information When Mapping or Filtering Results
 
-Để đổi entity sang DTO, có thể dùng:
+To convert entities to DTOs, you can use:
 
 ```java
 Page<OrderSummary> summaries = page.map(this::toSummary);
 ```
 
-Giả định `toSummary` chuyển từng phần tử theo hợp đồng. Việc map giữ vai trò container và metadata liên quan, kể cả khi nội dung rỗng nhưng tổng số vẫn dương vì request quá xa.
+Assuming `toSummary` converts each element per contract. Mapping preserves the container's role and related metadata, even when content is empty while total remains positive due to a far-ahead request.
 
-Ngược lại, lọc bớt nội dung của một trang ở Java có thể làm trang rỗng mà toàn bộ truy vấn vẫn có dữ liệu:
+Conversely, filtering out page content in Java can make a page empty while the whole query still has data:
 
 ```text
-Store trả 10 entity
-    -> service bỏ cả 10 do một điều kiện bổ sung
-    -> nội dung sau lọc rỗng
+Store returns 10 entities
+    -> service drops all 10 due to an additional condition
+    -> filtered content is empty
 ```
 
-Không vì vậy mà tổng của truy vấn gốc trở thành `0`. Nếu điều kiện là một phần của bộ lọc nghiệp vụ cần phân trang, nên đưa nó vào cơ chế truy vấn thích hợp. Nếu cố ý post-filter, hợp đồng ứng dụng phải nói rõ metadata đang đếm tập nào.
+That does not make the original query's total become `0`. If the condition is part of the business filter being paginated, move it into the appropriate query mechanism. If intentionally post-filtering, the application contract must clarify which set the metadata is counting.
 
-Projection cũng không tự sửa count hoặc tạo dữ liệu thay thế khi thiếu entity. Auditing ghi metadata không tự đóng băng dữ liệu để các trang sau dùng chung phiên bản.
+Projections also do not automatically fix counts or synthesize data when entities are missing. Auditing metadata does not automatically freeze data so later pages share the same version.
 
-## 14. Phân biệt vượt phạm vi dữ liệu với giới hạn kỹ thuật của store
+## 14. Distinguishing Out-of-Data-Range from Store Technical Limits
 
-Một request có index rất lớn có thể rơi vào những tình huống khác nhau:
+A request with a very large index can fall into different situations:
 
-| Tình huống | Cách hiểu |
+| Situation | How to interpret |
 | --- | --- |
-| Query hợp lệ, store thực hiện được, offset nằm sau kết quả cuối | Có thể nhận trang rỗng với tổng số đã biết |
-| Offset vượt khả năng biểu đạt của provider/driver | Có thể bị từ chối trước hoặc trong thực thi |
-| Backend có giới hạn truy cập sâu | Có thể phát lỗi theo API store |
-| SQL, count query hoặc mapping sai | Đây là lỗi truy vấn, không phải trang rỗng hợp lệ |
-| Kết nối hoặc quyền truy cập lỗi | Không có cơ sở kết luận tổng bằng không |
+| Valid query, store can execute, offset lies past last result | Can receive an empty page with a known total |
+| Offset exceeds representable range of provider/driver | May be rejected before or during execution |
+| Backend has a deep-access limit | May throw an error per store API |
+| Broken SQL, count query, or mapping | This is a query error, not a valid empty page |
+| Connection or access permission failure | No basis to conclude total equals zero |
 
-Không bắt mọi lỗi rồi trả `Page.empty(pageable)`. Làm vậy biến “không đọc được dữ liệu” thành “đã đọc thành công và không có entity”.
+Do not catch every error and return `Page.empty(pageable)`. Doing so turns "unable to read data" into "read succeeded with zero entities".
 
-Commons cung cấp abstraction `Page`/`Pageable`, nhưng hành vi query, giới hạn offset và mức nhất quán phụ thuộc module, provider, driver và store. Một reactive repository cũng không tự hỗ trợ `Mono<Page<T>>` chỉ vì Commons có `Page`; phải xác nhận hình dạng kết quả theo module.
+Commons provides the `Page`/`Pageable` abstraction, while query behavior, offset limits, and consistency levels depend on the module, provider, driver, and store. Nor does a reactive repository automatically support `Mono<Page<T>>` just because Commons has `Page`; confirm supported result shapes per module.
 
-Nếu caller không cần tổng, có thể xem xét `Slice` hoặc `Window` theo khả năng store. Tuy nhiên, thay kiểu kết quả không tự giải quyết mọi vấn đề concurrent update hoặc contract ngoài phạm vi.
+If callers do not need the total, consider `Slice` or `Window` per store capabilities. However, changing the return type does not automatically solve concurrent update issues or out-of-range contracts.
 
-## 15. Kiểm thử các ranh giới quan trọng
+## 15. Testing Important Boundaries
 
-### 15.1. Tổng bằng không và tổng chia hết cho size
+### 15.1. Zero Total and Totals Divisible by Size
 
-Với `PageImpl` có phân trang size bằng `10`, dữ liệu ổn định:
+With paged `PageImpl` of size `10`, stable data:
 
-| Tổng số | Tổng trang | Index trang cuối có dữ liệu | Số phần tử trang cuối có dữ liệu |
+| Total count | Total pages | Index of last page with data | Element count of last page with data |
 | --- | --- | --- | --- |
-| `0` | `0` | Không có | Không có |
+| `0` | `0` | None | None |
 | `1` | `1` | `0` | `1` |
 | `10` | `1` | `0` | `10` |
 | `11` | `2` | `1` | `1` |
 | `20` | `2` | `1` | `10` |
 | `23` | `3` | `2` | `3` |
 
-Các trường hợp `10` và `20` làm lộ lỗi tự suy `hasNext` chỉ từ việc nội dung đủ size.
+Cases `10` and `20` expose bugs that infer `hasNext` solely from content filling the page size.
 
-### 15.2. Factory rỗng và trang vượt phạm vi
+### 15.2. Empty Factory and Out-of-Range Page
 
-Ví dụ kiểm tra hợp đồng minh họa với JUnit, giả định đã có `request` index `3`, size `10`:
+Illustrative contract check with JUnit, assuming `request` at index `3`, size `10`:
 
 ```java
 Page<String> syntheticEmpty = Page.empty(request);
@@ -471,60 +471,60 @@ assertEquals(3, outside.getTotalPages());
 assertTrue(outside.isLast());
 ```
 
-Kiểm tra này làm rõ vì sao nội dung rỗng và cờ last chưa đủ để kết luận toàn bộ tập rỗng.
+This check clarifies why empty content and the last flag are insufficient to conclude the whole set is empty.
 
-### 15.3. Kiểm tra tích hợp với repository thật
+### 15.3. Integration Checks with a Real Repository
 
-Fixture và thao tác nên bao gồm:
+Fixtures and operations should cover:
 
-- Không có entity phù hợp: trang đầu rỗng và tổng đúng.
-- Trang cuối ngắn và trang cuối đầy: metadata tiếp tục đúng.
-- Request sau trang cuối: nội dung rỗng nhưng giữ tổng dương nếu query/count xác định được tổng đó.
-- Entity trùng khóa sort chính: khóa phụ phân định đúng thứ tự.
-- Entity sai tenant/trạng thái: không lọt vào nội dung hoặc count.
-- Xóa phần tử cuối rồi đọc lại index cũ: chính sách điều chỉnh trang đúng.
-- Đọc hai trang với insert/delete giữa chúng: hành vi phù hợp yêu cầu nhất quán đã công bố.
-- Lỗi query/store: không bị đổi thành một trang thành công tổng bằng không.
+- No matching entities: empty first page and accurate total.
+- Short last page and full last page: metadata remains accurate.
+- Request past the last page: empty content while preserving positive total if query/count determines it.
+- Entities sharing primary sort key: tie-breaker key disambiguates order accurately.
+- Entities with wrong tenant/status: do not leak into content or count.
+- Deleting trailing elements then re-reading old index: page adjustment policy works properly.
+- Reading two pages with inserts/deletes in between: behavior matches declared consistency requirements.
+- Query/store errors: not turned into a successful page with total zero.
 
-Nếu kiểm tra một kịch bản concurrency, cần điều khiển rõ thời điểm thay đổi và các ranh giới transaction. Một test fixture tĩnh không thể chứng minh hệ thống có snapshot xuyên nhiều request.
+If testing a concurrency scenario, explicitly control mutation timing and transaction boundaries. A static test fixture cannot prove the system maintains a snapshot across multiple requests.
 
-## 16. Bài tập phân tích
+## 16. Analysis Exercises
 
-### Bài 1: Hai page cùng rỗng nhưng khác nghĩa
+### Exercise 1: Two Empty Pages with Different Meanings
 
-Request index `3`, size `10`. Kết quả thứ nhất là `Page.empty(request)`, kết quả thứ hai có nội dung rỗng và tổng `23`.
+Request index `3`, size `10`. The first result is `Page.empty(request)`; the second result has empty content and total `23`.
 
-**Phân tích:** kết quả đầu công bố tổng bằng không. Kết quả sau nói tập dữ liệu có ba trang nhưng caller đang yêu cầu index nằm sau chúng. Không nên thay kết quả sau bằng kết quả đầu chỉ để chuẩn hóa nội dung rỗng.
+**Analysis:** The first result declares a total of zero. The second says the dataset has three pages while the caller requested an index past them. Do not replace the latter with the former just to normalize empty content.
 
-### Bài 2: Trang cuối đủ size
+### Exercise 2: Full-Size Last Page
 
-Tổng số là `20`, page size `10`. Caller đọc index `1` và nhận mười entity.
+Total is `20`, page size `10`. The caller reads index `1` and receives ten entities.
 
-**Phân tích:** đây vẫn là trang cuối. Không dùng `content.size() == pageSize` làm bằng chứng còn trang sau.
+**Analysis:** This is still the last page. Do not use `content.size() == pageSize` as proof of a following page.
 
-### Bài 3: Xóa hết nội dung của trang cuối
+### Exercise 3: Deleting All Content of the Last Page
 
-Tổng từ `23` giảm xuống `20` sau khi xóa ba entity cuối. Caller giữ index `2`.
+Total drops from `23` to `20` after deleting the last three entities. The caller keeps index `2`.
 
-**Phân tích:** index đó có thể trả rỗng dù tập còn hai mươi entity. Ứng dụng có thể giữ phản hồi rỗng cùng metadata hoặc điều hướng lại theo chính sách, nhưng không được kết luận toàn bộ filter không có kết quả.
+**Analysis:** That index may return empty even though twenty entities remain in the set. The application may keep the empty response with metadata or redirect per policy, but must not conclude the entire filter has no results.
 
-### Bài 4: Vì sao id tie-breaker vẫn có lặp?
+### Exercise 4: Why Does an Id Tie-Breaker Still Produce Duplicates?
 
-Hai trang dùng cùng sort đầy đủ, nhưng một entity mới được chèn trước offset giữa hai lần đọc.
+Two pages use the same full sort, yet a new entity is inserted before the offset between the two reads.
 
-**Phân tích:** bộ khóa đủ phân định không ngăn dịch chuyển vị trí. Cần đánh giá cách tiếp tục và mức nhất quán, không chỉ cấu trúc sort.
+**Analysis:** A sufficiently disambiguating key set does not prevent positional shifts. Continuation strategy and consistency level must be evaluated, not just sort structure.
 
-### Bài 5: Fallback khi lỗi kết nối
+### Exercise 5: Fallback on Connection Error
 
-Một service bắt mọi exception từ repository và trả `Page.empty(pageable)` để giao diện không hiện lỗi.
+A service catches every repository exception and returns `Page.empty(pageable)` so the UI does not show an error.
 
-**Phân tích:** service đã công bố một kết quả thành công tổng bằng không mà không có bằng chứng. Cần giữ hoặc chuyển đổi đường lỗi theo hợp đồng ứng dụng, tách nó khỏi trạng thái không có dữ liệu.
+**Analysis:** The service reported a successful zero-total result without evidence. Preserve or translate the error path per the application contract, keeping it separate from the no-data state.
 
-## 17. Các điểm cần nhớ
+## 17. Key Takeaways
 
-- `Page.empty(pageable)` giữ request nhưng công bố nội dung rỗng và tổng bằng không; nó không tự tra cứu tổng trong store.
-- Trang rỗng có thể là một request vượt phạm vi trong khi tập kết quả vẫn có dữ liệu.
-- Trang cuối có thể đầy size; `isLast()` cũng không tự chứng minh đó là trang cuối có nội dung hợp lệ.
-- Chính sách giữ trang rỗng, điều hướng lại hoặc báo ngoài phạm vi thuộc hợp đồng ứng dụng và phải giữ đúng metadata.
-- Insert, delete, update và query count ở thời điểm khác nhau có thể làm trạng thái trang thay đổi; sort đầy đủ không tạo snapshot.
-- Mapping DTO, projection, giới hạn store và xử lý lỗi cần giữ sự khác biệt giữa không có dữ liệu, không ở đúng trang và không đọc được dữ liệu.
+- `Page.empty(pageable)` preserves the request while declaring empty content and total zero; it does not look up the total in the store.
+- An empty page may be an out-of-range request while the result set still contains data.
+- The last page can be full-size; `isLast()` also does not prove on its own that it is the last page with valid content.
+- Policies for keeping an empty page, redirecting, or reporting out-of-range belong to the application contract and must preserve accurate metadata.
+- Inserts, deletes, updates, and count queries running at different times can change page state; a full sort does not create a snapshot.
+- DTO mapping, projections, store limits, and error handling must maintain the distinction between no data, wrong page, and inability to read data.

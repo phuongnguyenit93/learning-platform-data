@@ -1,58 +1,58 @@
-# Timeout và phát hiện worker chết trong Spring Batch phân tán
+# Timeouts and Dead Worker Detection in Distributed Spring Batch
 
-Khi một Spring Batch job xử lý hàng triệu bản ghi qua nhiều worker, manager có thể **không nhận được reply** trong nhiều phút dù request đã được giao. Điều đó có nghĩa worker đã chết, đang xử lý partition nặng, bị CPU throttling, kẹt database, mất mạng hay chỉ mất riêng đường reply? Nếu hệ thống coi mọi timeout là “worker chết” và lập tức giao lại cùng việc, **hai worker có thể cùng tác động lên một tập dữ liệu**. Nếu không đặt giới hạn chờ, manager lại có thể mắc kẹt mãi khi worker đã mất.
+When a Spring Batch job processes millions of records across multiple workers, the manager may **receive no reply** for many minutes even after dispatching requests. Does that mean a worker died, is processing a heavy partition, is throttled on CPU, is blocked on the database, lost network connectivity, or only lost its reply path? If the system treats every timeout as "worker dead" and immediately re-dispatches the same work, **two workers can mutate the same dataset concurrently**. Conversely, with no wait limit, the manager can stall indefinitely when a worker truly vanishes.
 
-Bài thuộc chương **Failover** của module `SPRING_BATCH_SCALING_OPERATIONS`: mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning, remote partitioning và remote chunking, đồng thời đo nút thắt, giữ thread safety, retry/restart và vận hành dựa trên tài nguyên thực tế. Chủ đề **“Timeout và phát hiện worker chết”** yêu cầu thiết kế được quy trình **phát hiện — xác minh — cô lập — phục hồi — đối soát**, chứ không chỉ đặt một giá trị timeout.
+This lesson belongs to the **Failover** chapter of module `SPRING_BATCH_SCALING_OPERATIONS`: scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, remote partitioning, and remote chunking while measuring bottlenecks, preserving thread safety, managing retry/restart, and operating within real resource limits. The topic **"Timeouts and Dead Worker Detection"** requires designing a **detect — verify — isolate — recover — reconcile** workflow, rather than just picking a timeout number.
 
-Các ví dụ tập trung **Spring Batch Integration 5.2.x**, Java 17+, Spring Framework 6.x, RabbitMQ và PostgreSQL. Những cơ chế **heartbeat nghiệp vụ, lease, fencing, detector/dispatcher** trong bài là thành phần **ứng dụng tự thiết kế**, không phải một công tắc có sẵn của Spring Batch. Các giá trị thời gian và SQL được nêu nhằm giải thích, cần thử với độ trễ, phiên bản và hạ tầng thực tế.
+Examples center on **Spring Batch Integration 5.2.x**, Java 17+, Spring Framework 6.x, RabbitMQ, and PostgreSQL. Mechanisms such as **application business heartbeats, leases, fencing, and detectors/dispatchers** here are **application-designed components**, not built-in Spring Batch switches. Time values and SQL snippets are illustrative and must be validated against actual latencies, versions, and infrastructure.
 
-## 1. “Worker chết” thực ra là những trạng thái khác nhau
+## 1. "Dead Worker" Actually Covers Several Distinct States
 
-| Hiện tượng quan sát | Process còn sống? | Công việc có thể đang tiến triển? | Kết luận đúng |
+| Observed Symptom | Process Still Alive? | Might Work Still Be Progressing? | Accurate Conclusion |
 | --- | --- | --- | --- |
-| JVM bị `SIGKILL`/`OOMKilled` | Không | Không trên JVM đó; commit trước crash vẫn tồn tại | Worker process đã chết; phải đối soát phần việc còn lại |
-| JVM còn sống, thread bị deadlock | Có | Có thể không | Liveness process không đủ chứng minh work progress |
-| GC stop-the-world kéo dài | Có | Đang tạm dừng | Heartbeat có thể trễ; tránh false positive |
-| Broker connection mất | Có thể | Worker có thể vẫn đang commit DB | Manager mất liên lạc, **không chứng minh worker đã dừng** |
-| Reply queue bị lỗi, request channel vẫn hoạt động | Có | Có thể đã hoàn thành | Mất reply không đồng nghĩa mất business write |
-| Partition rất lớn hoặc chờ DB lock | Có | Có thể chậm/đứng | Phải phân biệt slow với stuck bằng progress |
-| Không có worker consumer, request nằm trong queue | Có thể không có process nào | Chưa xử lý request mới | Kiểm broker ready/consumer, không cần suy từ job status |
-| Worker đã `COMPLETED`, manager vẫn đợi | Có thể đã ngừng | Kết quả có thể đã lưu | Đối chiếu repository và reply routing |
+| JVM killed via `SIGKILL`/`OOMKilled` | No | Not on that JVM; pre-crash commits persist | Worker process died; reconcile remaining work |
+| JVM alive, threads deadlocked | Yes | Likely no | Process liveness alone never proves work progress |
+| Long stop-the-world GC pause | Yes | Temporarily paused | Heartbeats may lag; avoid false positives |
+| Broker connection lost | Possibly | Worker may still be committing to DB | Manager lost contact; **does not prove worker stopped** |
+| Reply queue failed while request channel works | Yes | Possibly already finished | Lost reply does not mean lost business write |
+| Very large partition or waiting on DB lock | Yes | Potentially slow or stalled | Must distinguish slow vs. stuck via progress |
+| Zero worker consumers; requests sit in queue | Likely no process running | New requests unprocessed | Inspect broker ready/consumer counts rather than inferring from job status |
+| Worker reached `COMPLETED`; manager still waits | Possibly exited | Outcomes may already be saved | Reconcile repository and reply routing |
 
-**Nguyên tắc:** một dấu hiệu timeout cho biết **không nhận được điều mong đợi trong khoảng thời gian cho phép**, không tự chứng minh nguyên nhân hoặc tác dụng nghiệp vụ đã/ chưa commit.
+**Principle:** a timeout signal tells you **something expected did not arrive within the allowed window**; it never by itself proves the root cause or whether business effects committed.
 
-## 2. Phân biệt năm lớp tín hiệu về worker
+## 2. Five Signal Layers About a Worker
 
 ```mermaid
 flowchart TD
-    P["Process liveness: JVM / pod còn chạy?"] --> C["Connectivity: còn kết nối broker, DB, API?"]
-    C --> W["Work progress: partition/chunk có tiến triển?"]
-    W --> O["Business outcome: đã commit đúng chưa?"]
-    O --> R["Manager có ghi nhận kết quả?"]
+    P["Process liveness: JVM / pod still running?"] --> C["Connectivity: broker, DB, API paths healthy?"]
+    C --> W["Work progress: partition/chunk making progress?"]
+    W --> O["Business outcome: committed accurately?"]
+    O --> R["Has manager recorded the result?"]
 ```
 
-1. **Process liveness:** PID/pod/process/heartbeat OS còn tồn tại, health endpoint trả lời.
-2. **Connectivity:** đường broker, database, HTTP, DNS và reply path có hoạt động.
-3. **Work progress:** worker có cập nhật số item/chunk đã commit hoặc mốc tiến độ gần đây.
-4. **Business outcome:** dữ liệu đã commit, external side effect đã xảy ra hay chưa.
-5. **Acknowledgement:** `StepExecution`/`ChunkResponse`/manager nhận được trạng thái cuối.
+1. **Process liveness:** PID/pod/process/OS heartbeat exists; health endpoint responds.
+2. **Connectivity:** broker, database, HTTP, DNS, and reply paths work.
+3. **Work progress:** worker updates committed item/chunk counts or recent progress milestones.
+4. **Business outcome:** whether data committed and external side effects occurred.
+5. **Acknowledgement:** `StepExecution`/`ChunkResponse`/manager received terminal status.
 
-Một worker có thể qua kiểm tra liveness nhưng **không tạo tiến độ**, hoặc đã commit xong mà **manager không thấy reply**. Vì thế nên tách riêng **cảnh báo nghi ngờ** với **quyết định thu hồi công việc**.
+A worker can pass liveness probes while making **zero progress**, or finish committing while the **manager never sees the reply**. Separate **suspicion alerts** from **work-revocation decisions**.
 
-## 3. Remote partitioning và remote chunking khác nhau ở điểm nào?
+## 3. How Remote Partitioning and Remote Chunking Differ
 
-| Đặc tính | Remote partitioning | Remote chunking |
+| Characteristic | Remote Partitioning | Remote Chunking |
 | --- | --- | --- |
-| Đơn vị dispatch | Một `StepExecutionRequest` cho partition | Một `ChunkRequest` chứa item của chunk |
-| Ai đọc dữ liệu? | Worker `ItemReader` theo `ExecutionContext` | Manager đọc item, worker xử lý phần được gửi |
-| State bền vững chính | Child `StepExecution`/`ExecutionContext` trên `JobRepository` | Manager `StepExecution`/reader checkpoint và giao thức chunk reply |
-| Cách manager chờ | Reply aggregation hoặc polling `JobRepository` | `ChunkResponse` được manager xử lý |
-| Worker chết giữa việc | Partition cần được khôi phục theo metadata | Request chunk có thể redeliver; manager có thể chờ reply |
-| Điều cần đối chiếu | `stepExecutionId`, partition key, status, checkpoint | `jobId`, `sequence`, pending chunks, business idempotency |
+| Dispatched unit | One `StepExecutionRequest` per partition | One `ChunkRequest` holding chunk items |
+| Who reads source data? | Worker `ItemReader` using `ExecutionContext` | Manager reads items; worker processes received chunk |
+| Primary durable state | Child `StepExecution`/`ExecutionContext` in `JobRepository` | Manager `StepExecution`/reader checkpoint and chunk reply protocol |
+| How manager waits | Reply aggregation or `JobRepository` polling | `ChunkResponse`s processed by manager |
+| Worker dies mid-work | Partition recovers via metadata | Chunk request may redeliver; manager may await reply |
+| What to reconcile | `stepExecutionId`, partition key, status, checkpoint | `jobId`, `sequence`, pending chunks, business idempotency |
 
-Ở remote partitioning, worker xử lý **một step execution**; ở remote chunking, worker thường **không có một child `StepExecution` riêng cho mỗi chunk**. Không dùng “đã thấy 0 reply của chunk” để suy trực tiếp “có 0 step execution được commit” hoặc ngược lại.
+In remote partitioning, a worker runs **a step execution**; in remote chunking, workers generally **do not get a separate child `StepExecution` per chunk**. Never equate "saw 0 chunk replies" directly with "0 step executions committed" or vice versa.
 
-## 4. Một sơ đồ các cửa sổ timeout
+## 4. Diagram of Timeout Windows
 
 ```mermaid
 sequenceDiagram
@@ -61,49 +61,49 @@ sequenceDiagram
     participant W as Worker
     participant DB as Business DB
     participant JR as JobRepository
-    M->>Q: Gửi request
+    M->>Q: Send request
     Q->>W: Deliver request
-    W->>DB: Commit một số chunk
-    W->>JR: Cập nhật checkpoint (khi phù hợp)
-    Note over W: Worker chậm / mất mạng / crash?
-    Note over M: Hết reply timeout
-    M-->>M: Chỉ mới biết "chưa có reply"
-    alt Worker còn chạy
-        W->>DB: Tiếp tục commit
-        Note over M,W: Phát lại ngay có nguy cơ chạy trùng
-    else Worker thật sự chết
-        Note over Q: Unacked request có thể redeliver
-        Note over M: Cần recovery sau đối soát
+    W->>DB: Commit several chunks
+    W->>JR: Update checkpoint (when applicable)
+    Note over W: Worker slow / network lost / crashed?
+    Note over M: Reply timeout expires
+    M-->>M: Knows only "no reply yet"
+    alt Worker still running
+        W->>DB: Continues committing
+        Note over M,W: Immediate resend risks duplicate execution
+    else Worker truly dead
+        Note over Q: Unacked request may redeliver
+        Note over M: Needs recovery after reconciliation
     end
 ```
 
-Quan trọng nhất là **thời gian nhận reply**, **thời gian commit** và **thời gian nhận ACK** có thể khác nhau. Giao dịch giữa broker và database thường **không atomic** nếu không có thiết kế giao dịch phân tán riêng.
+Crucially, **reply arrival time**, **commit time**, and **ACK time** can all differ. Broker and database operations are normally **non-atomic** unless governed by explicit distributed transaction design.
 
-## 5. Bảy loại timeout không được nhầm lẫn
+## 5. Seven Timeouts That Must Not Be Confused
 
-| Timeout / detector | Bắt đầu tính từ | Nó nói được điều gì? | Nó không bảo đảm điều gì? |
+| Timeout / Detector | Starts Counting From | What It Tells You | What It Does Not Guarantee |
 | --- | --- | --- | --- |
-| Broker publisher confirm timeout | Publish request | Broker chưa xác nhận kịp | Request chắc chắn không vào queue |
-| Consumer delivery/ACK timeout | Broker giao message, chờ ACK | Delivery chưa được ACK trong thời gian cho phép | Business DB chưa commit |
-| Broker heartbeat/TCP idle detection | Kết nối không trao đổi frame/traffic | Connection có thể không còn khỏe | Business thread có tiến triển |
-| Repository polling timeout | Manager chờ child `StepExecution` đạt điều kiện kết thúc | Kết quả chưa đạt trong thời gian đợi | Worker đã chết và có thể giao lại an toàn |
-| Reply receive timeout | Manager đợi reply message | Không có reply trong kỳ chờ | Worker chưa gửi/commit business output |
-| HTTP/JDBC acquire/connect/read timeout | Chờ pool, kết nối, response | Một loại I/O không hoàn tất đúng hạn | Toàn step đã dừng |
-| Business deadline/lease | Một operation được phép chạy trong khoảng/thời hạn logic | Việc đã quá SLA/lease nếu detector đúng | Worker cũ đã bị vô hiệu hóa ngoài hệ thống |
+| Broker publisher confirm timeout | Request publish | Broker did not confirm in time | That request definitely never entered the queue |
+| Consumer delivery/ACK timeout | Broker delivers message, awaits ACK | Delivery wasn't ACKed within limit | That business DB didn't commit |
+| Broker heartbeat / TCP idle detection | No frames/traffic on connection | Connection may no longer be healthy | Whether business threads make progress |
+| Repository polling timeout | Manager waits for child `StepExecution`s to reach terminal state | Outcomes not reached within wait window | That worker died and reassignment is safe |
+| Reply receive timeout | Manager waits for reply message | No reply arrived in wait window | That worker didn't commit/send output |
+| HTTP/JDBC acquire/connect/read timeout | Waiting on pool, socket, or response | One I/O call didn't finish in time | That the whole step stopped |
+| Business deadline / lease | Logical time window for an operation | SLA or lease exceeded if detector is accurate | That the old worker was blocked externally |
 
-Đặt timeout quá ngắn sẽ gây **false failure**, timeout vô hạn làm tăng **MTTD (mean time to detect)** và kéo dài job. Cấu hình phải dựa trên **worst plausible latency + tải + hoạt động của runtime**, không dựa trên “mỗi HTTP call trung bình 100 ms”.
+Setting timeouts too short triggers **false failures**; infinite timeouts inflate **MTTD (mean time to detect)** and stall jobs. Calibrate settings from **worst plausible latency + load + runtime behavior**, never from "each HTTP call averages 100 ms."
 
-## 6. Spring Batch remote partitioning: repository polling timeout
+## 6. Spring Batch Remote Partitioning: Repository Polling Timeout
 
-Trong Spring Batch Integration 5.2, `MessageChannelPartitionHandler` có:
+In Spring Batch Integration 5.2, `MessageChannelPartitionHandler` provides:
 
-- `setPollInterval(long)`: khoảng cách giữa các lần manager hỏi `JobRepository`, đơn vị **milli giây**; mặc định khoảng **10 giây**.
-- `setTimeout(long)`: thời gian chờ **khi dùng repository polling**, đơn vị **milli giây**; mặc định **-1 (không timeout ở cơ chế này)**.
-- `setJobExplorer(...)`: hỗ trợ truy cập metadata của worker.
+- `setPollInterval(long)`: interval between manager polls of `JobRepository`, in **milliseconds**; defaults to roughly **10 seconds**.
+- `setTimeout(long)`: wait limit **when using repository polling**, in **milliseconds**; defaults to **-1 (no timeout in this mechanism)**.
+- `setJobExplorer(...)`: reads worker metadata.
 
-Các thông số này **không tự gửi tín hiệu kill** tới worker và **không làm trạng thái `STARTED` tự trở thành `FAILED`**. Khi timeout, cần đánh giá tình trạng manager step và worker theo cách framework/ứng dụng xử lý exception.
+These parameters **never send a kill signal** to workers and **never turn `STARTED` into `FAILED` automatically**. Upon timeout, evaluate manager step and worker state per how the framework/application handles exceptions.
 
-### 6.1. Ví dụ cấu hình manager step bằng builder Spring Batch 5.2
+### 6.1. Manager Step Configuration Example with Spring Batch 5.2 Builder
 
 ```java
 import org.springframework.batch.core.Step;
@@ -138,31 +138,31 @@ class InvoicePartitionManagerConfig {
 }
 ```
 
-Ví dụ **chọn repository polling** bằng cách **không khai báo input reply channel**; các bean `Partitioner`, broker-backed `partitionRequests`, worker step và infrastructure phải được cấu hình riêng. Giá trị 5 giây và 15 phút **chỉ minh họa**; thời gian partition thật có thể lớn hơn nhiều.
+This example **selects repository polling** by **omitting an input reply channel**; `Partitioner`, broker-backed `partitionRequests`, worker step, and infrastructure beans must be defined separately. The 5-second and 15-minute numbers are **purely illustrative**; real partition runtimes can be far longer.
 
-**Giới hạn kỹ thuật:** `gridSize(12)` gợi ý số partition cho partitioner, **không phải 12 process/threads**. Timeout trong builder là **thời gian chờ repository polling**, không phải socket, JDBC hay heartbeat timeout. Đừng dùng cùng tên `timeout` ở các tầng mà không ghi rõ mục đích.
+**Technical boundary:** `gridSize(12)` hints partition count to the partitioner, **not 12 processes/threads**. The builder's timeout is **repository polling wait time**, not socket, JDBC, or heartbeat timeout. Never reuse the word `timeout` across layers without stating its exact scope.
 
-### 6.2. Manager dùng reply aggregation
+### 6.2. Manager Using Reply Aggregation
 
-Khi cấu hình `inputChannel(...)` để nhận reply, việc chờ chịu ảnh hưởng của **MessagingTemplate/gateway receive timeout và aggregator**, không phải mặc nhiên `.timeout(...)` của repository polling. Javadoc lưu ý reply timeout phải đủ dài cho remote step hoàn thành. Một partition có thể chạy 40 phút; dùng receive timeout 30 giây sẽ gây alarm sai nếu không thiết kế protocol bất đồng bộ và theo dõi state.
+When configuring `inputChannel(...)` to receive replies, waiting is governed by the **`MessagingTemplate`/gateway receive timeout and aggregator**, not automatically by repository polling `.timeout(...)`. The Javadoc notes that reply timeouts must exceed remote step completion time. A partition might run 40 minutes; a 30-second receive timeout causes false alarms unless you use an asynchronous protocol with explicit state tracking.
 
-Reply aggregator có thể giữ correlation/pending state trong process manager. Sau manager crash, **reply cũ có thể không còn đúng với state trong RAM của manager mới**. Cần durable reply transport, routing và reconciliation, hoặc dùng repository polling nếu phù hợp.
+Reply aggregators can store correlation/pending state inside the manager process. After a manager crash, **old replies may no longer match the in-RAM state of the new manager**. Use durable reply transport, routing, and reconciliation—or repository polling where appropriate.
 
-## 7. Spring Batch remote chunking: maxWaitTimeouts khác với deadline
+## 7. Spring Batch Remote Chunking: `maxWaitTimeouts` Differs from a Deadline
 
-Ở remote chunking Spring Batch 5.2, `RemoteChunkingManagerStepBuilder.maxWaitTimeouts(int)` cấu hình số lần đợi nhận kết quả **không null** khi manager kết thúc step còn pending requests. Giá trị này là **bội số trên receive timeout** được thiết lập riêng trên `MessagingTemplate/gateway` (mặc định số lần đợi trong writer là **40**).
+In Spring Batch 5.2 remote chunking, `RemoteChunkingManagerStepBuilder.maxWaitTimeouts(int)` configures how many times the manager polls for **non-null** results when finishing the step with pending requests. It acts as a **multiplier on the receive timeout** configured separately on the `MessagingTemplate`/gateway (writer default wait count is **40**).
 
-Ví dụ minh họa:
+Illustrative calculation:
 
 ```text
 Gateway receive timeout:       5000 ms
 maxWaitTimeouts:                  24
-Kỳ chờ trống liên tiếp tối đa ≈ 24 × 5 s = 120 s
+Max consecutive empty wait ≈ 24 × 5 s = 120 s
 ```
 
-Đây là **trực giác sizing của cơ chế wait**, không phải cam kết overall wall-clock deadline cho toàn job. Những lần nhận được reply, độ trễ broker, khâu gửi, xử lý message, số pending requests và implementation có thể làm thời gian thực khác. Không đặt `maxWaitTimeouts=24` rồi tuyên bố worker sẽ tự bị hủy đúng sau 120 giây.
+This is **sizing intuition for the wait loop**, not a strict end-to-end wall-clock job deadline. Interleaved replies, broker latency, send/receive delays, message processing, pending counts, and implementation details vary total elapsed time. Never set `maxWaitTimeouts=24` and claim workers are automatically cancelled at 120 seconds.
 
-### 7.1. Ví dụ manager step sử dụng remote chunking
+### 7.1. Remote Chunking Manager Step Example
 
 ```java
 import org.springframework.batch.core.Step;
@@ -195,69 +195,69 @@ Step invoiceRemoteChunkManager(
 }
 ```
 
-`Invoice` là DTO minh họa, và method trên được đặt trong class `@Configuration`; project thật cần reader, channels, broker adapters, serializer và worker. **Lưu ý**: builder trên minh họa cấu hình số lần đợi nhưng chưa cấu hình gateway `receiveTimeout` minh họa 5 giây; phải cấu hình `MessagingTemplate` riêng nếu cần giới hạn cụ thể và kiểm tra behavior thực tế trong integration test.
+`Invoice` is an illustrative DTO, and the `@Bean` method sits inside a `@Configuration` class; a real project needs reader, channels, broker adapters, serializers, and workers. **Note:** the builder above sets the retry wait count without configuring the illustrative 5-second gateway `receiveTimeout`; configure `MessagingTemplate` separately if explicit bounds are needed and verify behavior in integration tests.
 
-`maxWaitTimeouts` không thay thế broker dead-letter, consumer ACK hay idempotent writer. Một chunk đã commit ở worker nhưng mất reply vẫn có thể được giao lại sau recovery.
+`maxWaitTimeouts` does not replace broker dead-lettering, consumer ACKs, or idempotent writers. A chunk committed by a worker whose reply was lost can still redeliver after recovery.
 
-## 8. Broker heartbeat không đo tiến độ xử lý item
+## 8. Broker Heartbeats Do Not Measure Item Processing Progress
 
-Với RabbitMQ, protocol heartbeat giúp phát hiện **kết nối TCP không còn phản hồi** trong thời gian thỏa thuận. Heartbeat có thể được phát bởi I/O/connection thread trong lúc business thread của worker bị kẹt ở SQL hoặc xử lý hàng triệu records.
+In RabbitMQ, protocol heartbeats detect **an unresponsive TCP connection** within a negotiated interval. Heartbeats can continue firing from the I/O/connection thread while the worker's business thread is stuck in SQL or crunching millions of records.
 
-Do đó:
+Therefore:
 
-- **Heartbeat OK**: kết nối broker còn hoạt động; **không khẳng định** processor đang tiến triển.
-- **Heartbeat timeout**: nghi ngờ connection đã mất; **không chứng minh** transaction DB của worker đã bị rollback.
-- **Consumer ACK nhận được**: broker nhận tín hiệu xử lý delivery; **không có nghĩa** manager đã nhận `StepExecution`/`ChunkResponse`.
-- **Message còn unacked**: chưa ACK delivery đó; có thể đang xử lý rất lâu hoặc consumer kẹt.
+- **Heartbeat OK**: broker socket is alive; **does not assert** the processor is making progress.
+- **Heartbeat timeout**: suspects connection loss; **does not prove** the worker's DB transaction rolled back.
+- **Consumer ACK received**: broker recorded delivery completion; **does not mean** manager received `StepExecution`/`ChunkResponse`.
+- **Message still unacked**: delivery not ACKed yet; may be legitimately slow or stalled.
 
-Theo RabbitMQ, nếu manual ACK và channel/connection đóng trước ACK, delivery chưa ACK sẽ được **requeue/redeliver**, sau khi broker phát hiện connection bị đóng. Độ trễ phát hiện không phải bằng 0; khi network partition, hai phía có thể nhận định khác nhau trong một khoảng thời gian.
+Per RabbitMQ semantics, with manual ACKs, if a channel/connection closes before ACK, unACKed deliveries are **requeued/redelivered** once the broker detects closure. Detection lag is non-zero; during a network partition, both sides can disagree temporarily.
 
-**Đừng dùng heartbeat liên kết TCP như worker-progress heartbeat.** Nếu muốn phát hiện một business step không tiến triển, xây signal tiến độ riêng.
+**Never treat TCP link heartbeats as worker-progress heartbeats.** If you want to catch a stalled business step, emit a dedicated progress signal.
 
-## 9. Consumer acknowledgement timeout: tránh giết nhầm partition dài
+## 9. Consumer Acknowledgement Timeouts: Avoid Killing Long Partitions
 
-Một số broker/queue configuration có giới hạn delivery acknowledgement timeout. Nếu một request remote partitioning được xử lý hàng chục phút trước khi container listener ACK, deadline ACK của broker có thể đến trước khi step hoàn thành; broker có thể đóng consumer channel hoặc redeliver theo chính sách.
+Some broker/queue configs enforce a delivery acknowledgement timeout. If a remote partitioning request takes tens of minutes before the container listener ACKs, the broker's ACK deadline can expire mid-step, closing the consumer channel or redelivering per policy.
 
-Thiết kế phải trả lời:
+Your design must answer:
 
-1. Một `StepExecutionRequest` có thể giữ consumer delivery **unacked trong bao lâu**?
-2. Listener container đang dùng ACK mode nào (`AUTO`/`MANUAL`/`NONE` tùy adapter)?
-3. Khi lỗi xử lý, request được **requeue, reject, hay DLQ**? Có retry budget không?
-4. Khi worker gửi reply xong nhưng ACK chưa được broker xác nhận, request có được redeliver không?
-5. Có idempotency và metadata guard nào khi cùng `StepExecutionRequest` được giao lại không?
+1. How long can a `StepExecutionRequest` keep a consumer delivery **unacked**?
+2. Which ACK mode does the listener container use (`AUTO`/`MANUAL`/`NONE` depending on adapter)?
+3. On processing failure, is the request **requeued, rejected, or sent to DLQ**? Is there a retry budget?
+4. If the worker sends a reply yet the ACK fails to reach the broker, will the request redeliver?
+5. What idempotency and metadata guards run if the same `StepExecutionRequest` redelivers?
 
-**Không có một timeout broker “chuẩn” cho mọi partition.** Tính theo duration thực tế, broker version và chính sách ACK của client. ACK tự động ngay khi giao delivery có thể gây **mất request khi worker chết trước xử lý**; manual ACK sau commit giảm rủi ro mất delivery nhưng không loại bỏ duplicate.
+**No single broker timeout fits every partition.** Base limits on actual partition duration, broker version, and client ACK policies. Auto-ACKing on delivery risks **losing requests if the worker dies before processing**; manual post-commit ACKs cut delivery loss without eliminating duplicates.
 
-## 10. Failure detector nên trả về “nghi ngờ”, không tự phát lệnh chạy lại
+## 10. Failure Detectors Should Return "Suspect," Not Auto-Trigger Reruns
 
-Trong hệ phân tán, giữa “worker chậm” và “worker đã chết” có thể không phân biệt tuyệt đối chỉ từ timeout. Một detector vững nên kết hợp **nhiều tín hiệu**:
+In distributed systems, "slow worker" and "dead worker" cannot always be cleanly separated by timeout alone. A solid detector combines **multiple signals**:
 
 ```mermaid
 flowchart TD
-    T["Request/partition vượt SLA chờ"] --> L{"Process/pod còn sống?"}
-    L -- "Không" --> M["Tra JobRepository + broker + business output"]
-    L -- "Có / không rõ" --> H{"Heartbeat ứng dụng và progress còn mới?"}
-    H -- "Có tiến triển" --> W["Giữ ownership, cảnh báo slow, theo dõi"]
-    H -- "Heartbeat OK, progress đứng" --> S["Nghi stuck: thread dump, DB locks, GC, CPU"]
-    H -- "Mất heartbeat" --> N["Nghi disconnect/crash: xác minh nhiều nguồn"]
-    M --> F["Cô lập owner cũ và đối soát trước recovery"]
+    T["Request/partition exceeds wait SLA"] --> L{"Process/pod alive?"}
+    L -- "No" --> M["Check JobRepository + broker + business outputs"]
+    L -- "Yes / unclear" --> H{"App heartbeat and progress recent?"}
+    H -- "Progressing" --> W["Keep ownership, warn slow, monitor"]
+    H -- "Heartbeat OK, progress stalled" --> S["Suspect stuck: thread dump, DB locks, GC, CPU"]
+    H -- "Heartbeat lost" --> N["Suspect disconnect/crash: verify multiple sources"]
+    M --> F["Isolate old owner and reconcile before recovery"]
     S --> F
     N --> F
-    F --> R{"Execution có thể restart an toàn?"}
-    R -- "Chưa" --> O["Tiếp tục điều tra / drain / fencing"]
-    R -- "Có" --> J["Restart theo JobRepository + idempotency"]
+    F --> R{"Is execution safe to restart?"}
+    R -- "Not yet" --> O["Keep investigating / drain / fence"]
+    R -- "Yes" --> J["Restart via JobRepository + idempotency"]
 ```
 
-**Cấm đồng nhất** một alarm “no progress for 60s” với câu lệnh “gửi lại mọi partition sau 60s”. Trước khi giao lại, phải giải quyết quyền sở hữu của worker cũ và kết quả đã commit.
+**Never equate** a "no progress for 60s" alarm with "resend every partition after 60s." Resolve old worker ownership and committed results before reassigning.
 
-## 11. Heartbeat ứng dụng: hai loại nhịp tim
+## 11. Application Heartbeats: Two Distinct Timestamps
 
-Một thiết kế quan sát tốt dùng **hai timestamp**:
+Strong observability tracks **two timestamps**:
 
-- `lastSeenAt`: thời điểm process/worker agent còn có thể gửi tín hiệu.
-- `lastProgressAt`: thời điểm gần nhất có **bằng chứng tiến triển hợp lệ**, ví dụ chunk commit, checkpoint hoặc offset nghiệp vụ tăng.
+- `lastSeenAt`: last time the process/worker agent emitted a liveness signal.
+- `lastProgressAt`: latest time with **valid progress evidence**, such as a chunk commit, checkpoint, or advancing business offset.
 
-Ví dụ:
+Example:
 
 ```text
 workerId=worker-04
@@ -270,15 +270,15 @@ committedChunks=27
 status=RUNNING
 ```
 
-Trường hợp trên cho thấy **worker process vẫn báo sống**, nhưng **5 phút 20 giây chưa có progress**, không đủ kết luận đã chết. Có thể phần việc hiện tại là một transaction 8 phút; hoặc worker bị kẹt database.
+This snapshot shows **the worker process is still reporting alive**, yet **5 minutes 20 seconds passed with no progress**—insufficient to declare it dead. It might be executing an 8-minute transaction, or blocked on a DB lock.
 
-**Tuyệt đối không giả lập progress bằng cách tăng counter mỗi lần heartbeat:** như vậy worker deadlock sẽ trông như vẫn xử lý. Ngược lại, một reader chỉ ghi checkpoint sau khi commit chunk không có progress giữa chu kỳ dài là bình thường; đặt ngưỡng phù hợp `chunk duration`.
+**Never fake progress by incrementing a counter on every heartbeat tick:** a deadlocked worker would look healthy. Conversely, a reader committing checkpoints only per chunk naturally shows zero progress mid-long-chunk; calibrate thresholds to chunk duration.
 
-### 11.1. Heartbeat không phải checkpoint Spring Batch
+### 11.1. Heartbeats Are Not Spring Batch Checkpoints
 
-`StepExecution`/`ExecutionContext` được quản lý theo vòng đời batch, các transaction/checkpoint có semantics riêng. Việc tùy tiện cập nhật metadata như `BATCH_STEP_EXECUTION.STATUS`/`LAST_UPDATED` ngoài framework để “heartbeat” dễ phá cơ chế restart.
+`StepExecution`/`ExecutionContext` follow the batch lifecycle with specific transaction/checkpoint semantics. Updating metadata columns like `BATCH_STEP_EXECUTION.STATUS`/`LAST_UPDATED` out-of-band to mimic heartbeats can break restarts.
 
-Nếu cần heartbeat riêng, lưu vào **bảng/metric độc lập** hoặc service monitoring:
+If dedicated heartbeats are needed, write to an **independent table/metric** or monitoring service:
 
 ```text
 worker_health(worker_id, instance_id, last_seen_at, lifecycle_state)
@@ -286,11 +286,11 @@ partition_progress(job_execution_id, step_execution_id,
                    owner_id, last_committed_at, committed_chunks)
 ```
 
-Đây là **schema ứng dụng**, không phải bảng mặc định của Spring Batch. Nếu heartbeat DB phụ thuộc cùng connection pool đã bão hòa vì processor, heartbeat trễ cũng có thể là **DB starvation**, không phải JVM chết. Monitoring cần biết giới hạn đó.
+This is an **application schema**, not built-in Spring Batch tables. If the heartbeat DB shares a connection pool already saturated by processors, delayed heartbeats can signal **DB starvation** rather than JVM death. Monitoring must account for that coupling.
 
-## 12. Lease, ownership và fencing: timeout phải đi kèm quyền ghi
+## 12. Leases, Ownership, and Fencing: Timeouts Must Pair with Write Authority
 
-Một **lease** ghi rằng worker A có quyền xử lý partition P **tới một thời điểm**; nó có thể hết hạn nếu A không gia hạn được. Nhưng **lease expiry không làm A chết**. Có thể A vừa hết thời gian do mất mạng, vẫn đang ghi DB; B nhận quyền mới rồi cũng ghi cùng partition. Đây là **split-brain**.
+A **lease** states that Worker A holds permission to process partition P **until a given timestamp**; it expires if A fails to renew. Yet **lease expiry does not kill A**. A might expire due to a network blip while still writing to the DB; B acquires the new lease and writes to the same partition—causing **split-brain**.
 
 ```mermaid
 sequenceDiagram
@@ -299,21 +299,21 @@ sequenceDiagram
     participant B as Worker B
     participant DB as Business DB
     A->>L: Claim partition07, generation=8
-    L-->>A: OK, lease tới 10:05
-    Note over A: Mạng chậm / GC pause
-    B->>L: Sau 10:05, claim generation=9
-    L-->>B: OK, owner mới
-    A->>DB: Muốn commit với generation=8
-    DB-->>A: Fencing reject nếu được tích hợp
-    B->>DB: Commit với generation=9
-    DB-->>B: Thành công
+    L-->>A: OK, lease until 10:05
+    Note over A: Slow network / GC pause
+    B->>L: After 10:05, claim generation=9
+    L-->>B: OK, new owner
+    A->>DB: Attempt commit with generation=8
+    DB-->>A: Fencing rejects if integrated
+    B->>DB: Commit with generation=9
+    DB-->>B: Success
 ```
 
-**Fencing token** (ví dụ số `generation` tăng đơn điệu) cho phép **tầng ghi dữ liệu** từ chối thao tác của owner cũ. Nếu chỉ kiểm token trong bảng lease **sau khi đã gọi API thanh toán**, kết quả ngoài DB của A có thể đã xảy ra; cần downstream idempotency/fencing hoặc mô hình giao dịch và bù trừ phù hợp.
+A **fencing token** (such as a monotonically increasing `generation` number) enables the **write layer** to reject operations from deposed owners. Checking tokens in the lease table only **after already calling a payment API** still allows A's external effect; pair with downstream idempotency/fencing or proper transaction/compensation models.
 
-### 12.1. Schema minh họa cho lease store
+### 12.1. Illustrative Lease Store Schema
 
-PostgreSQL, **bảng do ứng dụng tự tạo**, không thay thế `BATCH_STEP_EXECUTION`:
+PostgreSQL, **application-owned table**, not a replacement for `BATCH_STEP_EXECUTION`:
 
 ```sql
 CREATE TABLE partition_lease (
@@ -329,11 +329,11 @@ CREATE TABLE partition_lease (
 );
 ```
 
-Ở đây `job_instance_key` phải được lấy từ **identity logic ổn định** (chẳng hạn `JobInstanceId` hoặc snapshot+partition scope đã được quản lý). Đừng dùng mỗi tên partition khi nhiều JobInstances chạy đồng thời, vì `partition00` có thể xuất hiện ở nhiều ngày xử lý.
+Here `job_instance_key` must derive from **stable logical identity** (e.g., `JobInstanceId` or a managed snapshot+partition scope). Never key solely by partition name when multiple `JobInstance`s run concurrently, since `partition00` repeats across dates.
 
-### 12.2. Claim khi lease đã hết và tăng fencing token
+### 12.2. Claiming an Expired Lease and Incrementing the Fencing Token
 
-Giả định row lease đã được tạo trước:
+Assuming the lease row already exists:
 
 ```sql
 UPDATE partition_lease
@@ -347,11 +347,11 @@ UPDATE partition_lease
 RETURNING generation, lease_until;
 ```
 
-Nếu cập nhật **1 row**, owner đã giành được lease mới theo điều kiện DB. Nếu **0 row**, có thể owner hiện tại còn lease hoặc key không tồn tại; không cố gửi request để chạy song song. Trong production, phải bao gồm race khi tạo row, unique constraint, transaction isolation và chính sách lease expiration.
+If **1 row** updates, the caller claimed the new lease under DB atomicity. If **0 rows**, an active owner still holds the lease or the key doesn't exist; do not force concurrent execution. Production code must also cover row-creation races, unique constraints, transaction isolation, and expiration policies.
 
-**Giải thích thời gian:** `clock_timestamp()` ở PostgreSQL dùng đồng hồ DB server; hạn chế lệ thuộc clock lệch giữa Pods. Tuy nhiên, clock DB vẫn chịu điều chỉnh hệ thống và leap/timekeeping; thiết kế cần test NTP/clock anomalies. Không tạo/so sánh `lease_until` bằng đồng hồ của từng worker nếu chúng có skew lớn.
+**Time caveat:** PostgreSQL `clock_timestamp()` uses the DB server's clock, avoiding pod-to-pod clock skew. Still, DB clocks can experience OS adjustments or timekeeping anomalies; test NTP/clock edge cases. Never compute or compare `lease_until` using individual worker clocks if significant skew exists.
 
-### 12.3. Gia hạn lease chỉ khi còn đúng owner + version
+### 12.3. Renewing a Lease Only for the Valid Owner + Generation
 
 ```sql
 UPDATE partition_lease
@@ -365,103 +365,103 @@ UPDATE partition_lease
 RETURNING generation;
 ```
 
-Worker phải xử lý tình huống **0 rows updated** như tín hiệu **mất quyền sở hữu**: ngừng nhận việc mới, cố gắng dừng xử lý tại ranh giới an toàn và **không tiếp tục ghi side effect** nếu không còn fencing hợp lệ.
+A worker observing **0 rows updated** must treat it as **lost ownership**: stop taking new work, stop processing cleanly at a safe boundary, and **never write further side effects** without valid fencing.
 
-Chỉ cập nhật `last_progress_at` và `committed_chunks` sau khi có **bằng chứng commit**; không tăng mỗi lần renew. Nếu business DB khác lease DB, việc báo progress có thể bị mất dù business commit đã xong; log/timer và reconciliation phải chịu được eventual consistency.
+Update `last_progress_at` and `committed_chunks` only after **commit confirmation**—never bump them on every renewal. If the business DB is separate from the lease DB, progress reports may lag or drop despite business commits; logs, timers, and reconciliation must tolerate eventual consistency.
 
-### 12.4. Lease là thiết kế bổ sung, không thay thế framework restart
+### 12.4. Leases Supplement, Never Replace, Framework Restarts
 
-Spring Batch restart partition cần `JobRepository`, `StepExecution` và checkpoint. **Không tạo hai `JobExecution` đồng thời cho cùng `JobInstance`** chỉ vì một lease do ứng dụng tạo đã hết. Fencing giúp giới hạn side effect nhưng không làm một step execution đang ghi `STARTED` trở nên restartable hợp lệ.
+Spring Batch partition restarts rely on `JobRepository`, `StepExecution`, and checkpoints. **Never launch two concurrent `JobExecution`s for the same `JobInstance`** solely because an application lease expired. Fencing limits side effects, yet does not turn a `STARTED` step execution into a valid framework-restartable state by itself.
 
-## 13. Mô hình trạng thái detector nên có nhiều mức
+## 13. Detector State Models Should Be Multi-Tiered
 
-Một state machine vận hành có thể định nghĩa:
+An operational state machine might define:
 
 ```text
 HEALTHY
-  -> SLOW              khi latency vượt budget nhưng còn progress
-  -> SUSPECT           khi mất signal hoặc progress quá ngưỡng
-  -> INVESTIGATING     khi liveness / broker / metadata mâu thuẫn
-  -> ISOLATING         khi cần fencing/drain worker cũ
-  -> CONFIRMED_LOST    khi đã xác minh không còn owner hợp lệ
-  -> RECOVERING        khi orchestration cho restart/redelivery có kiểm soát
-  -> RECONCILED        khi outcome được đối soát
+  -> SLOW              latency exceeds budget while progress continues
+  -> SUSPECT           signal lost or progress stalled past threshold
+  -> INVESTIGATING     liveness / broker / metadata disagree
+  -> ISOLATING         old worker needs fencing/draining
+  -> CONFIRMED_LOST    verified no valid owner remains
+  -> RECOVERING        orchestration executes controlled restart/redelivery
+  -> RECONCILED        outcomes verified
 ```
 
-Đây là **mô hình ứng dụng/runbook**, không phải `BatchStatus` của Spring Batch. Không tự thêm các giá trị `SUSPECT` hay `RECOVERING` vào cột `BATCH_STEP_EXECUTION.STATUS`. Giữ detector state ở monitoring/incident store riêng.
+This is an **application/runbook model**, not Spring Batch's `BatchStatus`. Never insert `SUSPECT` or `RECOVERING` into `BATCH_STEP_EXECUTION.STATUS`. Keep detector states in a dedicated monitoring/incident store.
 
-### Tại sao cần bước SUSPECT?
+### Why Include a `SUSPECT` Stage?
 
-Với mạng bất đồng bộ, “không nhận tín hiệu” chỉ đủ để nghi ngờ. Ví dụ stop-the-world GC 50 giây có thể làm heartbeat miss liên tiếp nhưng sau đó worker tiếp tục commit bình thường. Nếu detector lập tức cấp partition cho B, hệ thống tạo conflict dù A vẫn đang chạy.
+Over asynchronous networks, "missing a signal" only justifies suspicion. A 50-second stop-the-world GC pause can miss consecutive heartbeats before the worker resumes committing normally. If the detector hands the partition to B immediately, conflict ensues even while A runs fine.
 
-**Quy tắc thu hồi:** tách riêng (1) **đánh dấu suspect/alert** và (2) **fence owner cũ/cho phép owner mới**. Bước hai đòi các precondition mạnh hơn và dữ liệu idempotent.
+**Revocation rule:** separate (1) **flagging `SUSPECT`/alerting** from (2) **fencing old owner and authorizing new owner**. Step 2 demands stronger preconditions and idempotent data handling.
 
-## 14. Chọn heartbeat interval và deadline theo số liệu thực
+## 14. Choosing Heartbeat Intervals and Deadlines from Real Metrics
 
-Giả sử mục tiêu phát hiện JVM chết trong khoảng vài phút. Một thiết kế minh họa:
+Suppose the target is detecting a dead JVM within a few minutes. Illustrative design:
 
 ```text
 Heartbeat interval       H = 15 s
-Miss threshold           N = 4 lần
-Heartbeat suspicion      khoảng N × H = 60 s
+Miss threshold           N = 4 misses
+Heartbeat suspicion      approx N × H = 60 s
 Lease TTL                L = 150 s
-P99 commit chunk         P = 80 s
-Observed GC pause P99.9  G = 12 s
+P99 chunk commit         P = 80 s
+Observed P99.9 GC pause  G = 12 s
 Network/DB jitter budget J = 20 s
 ```
 
-Các ngưỡng trong ví dụ **không bảo đảm** phát hiện đúng sau đúng 60 giây: scheduling drift, mất kết nối và monitoring sampling làm detection latency thay đổi. `L` phải đủ headroom cho các trễ renew hợp lý, nhưng cũng không được dài tới mức owner chết và công việc bị giữ quá lâu.
+These thresholds **do not guarantee** exact 60-second detection: scheduling drift, disconnects, and scrape intervals vary detection latency. `L` must allow headroom for legitimate renewal delays without holding stalled work excessively long when an owner dies.
 
-**Không có công thức duy nhất** như `L = P + G + J` vì heartbeat có thể chạy trên thread riêng hay chung với business transaction. Thay vào đó, đo các độ trễ thực:
+**No single formula** like `L = P + G + J` fits all setups because heartbeats may run on a separate thread or share business transactions. Instead, measure real latencies:
 
-- Heartbeat send/receive latency p95/p99/p99.9.
-- GC stop-the-world, CPU throttling và container pause.
-- DB pool acquire time, broker reconnect và network partitions.
-- Chunk commit p95/p99, thời gian tối đa hợp lý của partition.
-- Tần suất false positive và time-to-recover sau kill thực.
+- Heartbeat send/receive p95/p99/p99.9 latency.
+- Stop-the-world GC pauses, CPU throttling, and container pauses.
+- DB pool acquire wait, broker reconnects, and network partitions.
+- Chunk commit p95/p99 and reasonable max partition runtime.
+- False-positive frequency and post-kill MTTR.
 
-Đặt ngưỡng **cho từng loại workload**. Partition đọc file 2 TB có thể chạy hàng giờ nhưng vẫn commit chunk mỗi 20 giây; partition chạy một stored procedure 25 phút có thể không có progress chunk trong suốt 25 phút. Một progress timeout 60 giây **không thể áp cho cả hai**.
+Set thresholds **per workload class**. A partition reading a 2 TB file may run for hours while committing chunks every 20 seconds; a partition running a 25-minute stored procedure shows zero chunk progress for 25 minutes. A 60-second progress timeout **cannot apply to both**.
 
-### 14.1. Timeout không phải SLA business deadline
+### 14.1. Timeouts Are Not Business SLA Deadlines
 
-Một job có SLA kết thúc trước 06:00 không đồng nghĩa mọi partition phải trả lời trong 60 giây. Cần tách:
+A job with an SLA to finish before 06:00 does not imply every partition must reply within 60 seconds. Separate:
 
 ```text
-Network/transport deadline:  chờ một hoạt động I/O
-Worker heartbeat deadline:   nghi ngờ process không phản hồi
-Progress stall threshold:    nghi ngờ không còn tiến triển
-Partition max duration:      ngân sách vận hành cho một partition
-Job SLA/deadline:            cam kết với hệ thống nghiệp vụ
+Network/transport deadline:  waiting on one I/O operation
+Worker heartbeat deadline:   suspecting unresponsive process
+Progress stall threshold:    suspecting zero forward progress
+Partition max duration:      operational budget for one partition
+Job SLA/deadline:            commitment to downstream business
 ```
 
-Khi vượt SLA, quyết định **stop/alert/escalate** có thể khác **kill/reassign**. Dừng job theo `JobOperator.stop(...)` là cooperative, không hứa dừng ngay giữa developer code hoặc remote API call.
+Upon SLA breach, **stop/alert/escalate** differs from **kill/reassign**. `JobOperator.stop(...)` is cooperative and does not instantly abort custom user code or blocking remote API calls.
 
-## 15. False positive: worker còn sống nhưng bị coi là chết
+## 15. False Positives: Worker Alive Yet Flagged Dead
 
-Các nguồn phổ biến:
+Common causes:
 
-| Tình huống | Vì sao detector báo nhầm? | Biện pháp |
+| Scenario | Why Detector Misclassifies | Mitigation |
 | --- | --- | --- |
-| Stop-the-world GC | Timers và heartbeat thread tạm dừng | Đo GC pause tail, tăng grace phù hợp |
-| Kubernetes CPU throttling | Không được cấp đủ CPU time | Đo `cpu.stat`, budget heartbeat/CPU |
-| DB connection pool cạn | Heartbeat DB không lấy được connection | Tách health signal, giám sát pool pending |
-| Broker mạng chập chờn | Reply/heartbeat không tới manager | Broker metrics và process health độc lập |
-| Worker commit chunk lớn | `lastProgressAt` cũ dù business đang làm | Threshold theo p99 chunk duration, tránh retry sớm |
-| Clock skew | So timestamp từ hai host không đồng bộ | Dùng DB server time/monotonic elapsed khi có thể |
-| Manager overloaded | Manager không kịp poll reply | Theo dõi manager CPU/GC/queue trước khi đổ lỗi worker |
-| Stale monitoring cache | Dashboard cập nhật chậm | So raw timestamps và độ trễ scraping |
+| Stop-the-world GC | Timers and heartbeat threads pause | Measure GC pause tails, size grace window accordingly |
+| Kubernetes CPU throttling | Insufficient CPU time slice | Track `cpu.stat`, budget heartbeat and CPU |
+| DB connection pool exhausted | DB heartbeat cannot acquire connection | Decouple health signals, monitor pool waits |
+| Flaky broker network | Replies/heartbeats fail to reach manager | Independent broker metrics and process health |
+| Large chunk commits | `lastProgressAt` ages while work proceeds | Size threshold to p99 chunk duration; avoid premature retries |
+| Clock skew | Comparing timestamps from unsynchronized hosts | Prefer DB server time or monotonic elapsed durations |
+| Overloaded manager | Manager falls behind polling replies | Check manager CPU/GC/queues before blaming workers |
+| Stale monitoring cache | Dashboards lag behind real events | Compare raw timestamps and scrape lag |
 
-Đối với manager có timeout vì quá tải riêng, việc tăng worker không giải quyết nguyên nhân. Nếu manager reply channel bị nghẽn, worker vẫn có thể hoàn thành nhưng manager báo thiếu reply.
+When the manager times out due to its own overload, adding workers won't fix the root cause. If the manager's reply channel backs up, workers may finish cleanly while the manager reports missing replies.
 
-## 16. Liveness, readiness và startup probes trên Kubernetes
+## 16. Liveness, Readiness, and Startup Probes on Kubernetes
 
-Kubernetes phân biệt:
+Kubernetes distinguishes:
 
-- **`startupProbe`:** ứng dụng đã khởi tạo đủ để bắt đầu kiểm tra liveness/readiness chưa.
-- **`livenessProbe`:** process có nên **bị restart** khi không còn hoạt động khỏe mạnh theo tiêu chí ứng dụng.
-- **`readinessProbe`:** process có sẵn sàng **nhận traffic qua Service** hay chưa.
+- **`startupProbe`:** whether the app finished initializing before liveness/readiness checks start.
+- **`livenessProbe`:** whether the process should **be restarted** when unhealthy by application criteria.
+- **`readinessProbe`:** whether the process is ready to **receive traffic via a Service**.
 
-Ví dụ **Pod container có HTTP health endpoints**:
+Example **Pod container with HTTP health endpoints**:
 
 ```yaml
 startupProbe:
@@ -488,34 +488,34 @@ readinessProbe:
   failureThreshold: 3
 ```
 
-Đây là **đoạn cấu hình** giả định Spring Boot Actuator đã bật probe endpoints và worker có HTTP server. Với worker chỉ chạy consumer không mở HTTP port, cần health check phù hợp process (hoặc thiết kế thêm HTTP management endpoint). Các giá trị chỉ để minh họa, phải benchmark khi container startup/GC chậm.
+This **configuration snippet** assumes Spring Boot Actuator probe endpoints are enabled and workers expose an HTTP server. Headless consumer workers without an HTTP port require a process-appropriate probe (or a dedicated HTTP management endpoint). Values are illustrative; benchmark under slow startup or GC.
 
-### 16.1. Readiness false có dừng broker consumer không?
+### 16.1. Does `readiness=false` Stop a Broker Consumer?
 
-**Không mặc nhiên.** Kubernetes readiness có thể ngừng định tuyến traffic **qua Service EndpointSlices**, nhưng RabbitMQ listener chủ động kết nối tới broker **không tự dừng consume** chỉ vì Pod bị đánh dấu `NotReady`. Nếu cần drain consumer, ứng dụng phải điều khiển `MessageListenerContainer`/consumer registration và ACK/ownership theo lifecycle riêng.
+**Not automatically.** Kubernetes readiness stops routing traffic **via Service EndpointSlices**, yet a RabbitMQ listener maintaining an outbound connection to the broker **does not stop consuming** simply because its Pod turns `NotReady`. To drain consumers, the application must explicitly control `MessageListenerContainer`/consumer registration and ACK/ownership lifecycle.
 
-### 16.2. Tránh liveness probe phụ thuộc hệ thống ngoài
+### 16.2. Avoid External-Dependency Liveness Probes
 
-Nếu liveness endpoint gọi DB/broker rồi trả fail mỗi khi DB tạm mất mạng, Kubernetes có thể restart **mọi worker đồng loạt**, tạo reconnect storm và làm outage nặng hơn. Thông thường, liveness chỉ kiểm những điều cho biết process cần restart; dependency readiness hoặc health riêng sẽ phù hợp hơn. Probes không thay thế business progress monitoring.
+If a liveness endpoint queries the DB/broker and fails whenever the DB has a brief network blip, Kubernetes can restart **every worker simultaneously**, triggering a reconnect storm and worsening the outage. Liveness should reflect conditions requiring a process restart; keep external dependencies in readiness or dedicated health checks. Probes never replace business progress monitoring.
 
-Một `livenessProbe` trả 200 trong khi worker deadlock ở thread business vẫn là **false negative**; cần watchdog/progress detection riêng nếu muốn phát hiện stuck processing.
+A `livenessProbe` returning 200 while business threads are deadlocked is a **false negative**; add dedicated watchdog/progress detection to catch stuck processing.
 
-## 17. Graceful shutdown và rolling deployment
+## 17. Graceful Shutdown and Rolling Deployments
 
-Để giảm duplicate khi scale down/redeploy worker:
+To minimize duplicates during scale-downs or redeployments:
 
-1. Chuyển instance sang trạng thái **DRAINING**, không nhận request mới.
-2. Ngừng/suspend listener theo API container, không chỉ đánh dấu Kubernetes readiness false.
-3. Chờ các partition/chunk đang xử lý tới **điểm commit an toàn** trong ngân sách `terminationGracePeriodSeconds`.
-4. Trả ACK/reply đúng khi đã đáp ứng điều kiện của broker và business.
-5. Giải phóng resources (`ItemStream.close`, DB/HTTP pools), ghi trạng thái lifecycle.
-6. Nếu vượt grace và bị kill, chấp nhận khả năng redelivery; **idempotency** phải chịu được.
+1. Transition the instance to **DRAINING**, stopping new requests.
+2. Stop/suspend listeners via container APIs—not just flipping Kubernetes readiness false.
+3. Wait for active partitions/chunks to reach a **safe commit point** within `terminationGracePeriodSeconds`.
+4. Send ACKs/replies cleanly once broker and business conditions are met.
+5. Release resources (`ItemStream.close`, DB/HTTP pools) and record lifecycle state.
+6. If grace expires and the process gets killed, expect redelivery; **idempotency** must hold.
 
-**Không bảo đảm** `@PreDestroy`/`ItemStream.close` sẽ chạy khi kernel `SIGKILL` hoặc process bị OOM kill. Hơn nữa, một worker đang chạy step 40 phút không thể “gracefully drain” hoàn toàn nếu platform chỉ cho 30 giây; phải chọn chiến lược checkpoint/stop/resume tương ứng.
+There is **no guarantee** `@PreDestroy`/`ItemStream.close` executes on kernel `SIGKILL` or OOM kills. Moreover, a worker mid-way through a 40-minute step cannot "gracefully drain" within a 30-second grace period; design matching checkpoint/stop/resume strategies.
 
-## 18. Quan sát metadata JobRepository mà không nhầm là heartbeat
+## 18. Observing `JobRepository` Metadata Without Mistaking It for a Heartbeat
 
-Các bảng mặc định thường gồm `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION` và `BATCH_STEP_EXECUTION_CONTEXT`. Để đọc trạng thái:
+Default tables typically include `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION`, and `BATCH_STEP_EXECUTION_CONTEXT`. To inspect state:
 
 ```sql
 SELECT JOB_EXECUTION_ID, JOB_INSTANCE_ID,
@@ -533,13 +533,13 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Các query là **read-only** và giả định schema tên bảng chuẩn. Khi remote partitioning, child steps có thể mang tên như `invoiceWorker:partition07`; `ExecutionContext` giữ dải input/snapshot và checkpoint.
+These queries are **read-only** and assume default table names. In remote partitioning, child steps carry names like `invoiceWorker:partition07`; `ExecutionContext` stores input bounds/snapshot and checkpoints.
 
-**Quan sát quan trọng:** `BatchStatus.STARTED` có thể còn sau JVM chết mà không kịp cập nhật trạng thái. `WRITE_COUNT`/`COMMIT_COUNT` phản ánh metadata của lần execution, không thể thay thế việc đối soát external side effect. Trường timestamp metadata không phải heartbeat 1 giây/lần; nó được cập nhật theo lifecycle/commit nên một step còn hoạt động có thể không có `LAST_UPDATED` mới theo kỳ vọng.
+**Key observation:** `BatchStatus.STARTED` can linger after a JVM dies without updating status. `WRITE_COUNT`/`COMMIT_COUNT` reflect execution metadata and cannot substitute for reconciling external side effects. Metadata timestamps are not 1-second heartbeats; they update at lifecycle/commit points, so an active step may not refresh `LAST_UPDATED` as frequently as expected.
 
-### 18.1. Dùng JobExplorer cho recovery dashboard
+### 18.1. Using `JobExplorer` for a Recovery Dashboard
 
-Ví dụ Java đọc execution:
+Java snippet reading execution state:
 
 ```java
 import org.springframework.batch.core.JobExecution;
@@ -569,21 +569,21 @@ public final class BatchExecutionInspector {
 }
 ```
 
-`JobExplorer` đọc metadata theo snapshot thời điểm query; không phải live control channel và không tự “ping” worker. Một manager không nhận được `ChunkResponse` cần kiểm cả broker/in-memory pending state, vì remote chunking không tạo child `StepExecution` cho từng request.
+`JobExplorer` reads a metadata snapshot at query time; it is not a live control channel and never "pings" workers. A manager missing `ChunkResponse`s must inspect broker and in-memory pending state, because remote chunking does not create child `StepExecution`s per request.
 
-## 19. Khi worker chết thật, Spring Batch restart bằng cách nào?
+## 19. When a Worker Truly Dies, How Does Spring Batch Restart?
 
-Spring Batch phân biệt:
+Spring Batch distinguishes:
 
-- **`JobInstance`:** tên job + identifying `JobParameters`.
-- **`JobExecution`:** lần thử chạy một `JobInstance`; restart hợp lệ có thể tạo execution mới.
-- **`StepExecution`:** lần thực thi step; trong remote partitioning có execution cho từng partition.
+- **`JobInstance`:** job name + identifying `JobParameters`.
+- **`JobExecution`:** one run attempt of a `JobInstance`; valid restarts create a new execution.
+- **`StepExecution`:** a step execution; remote partitioning tracks one per partition.
 
-Nếu worker process crash bất ngờ, repository **không tự biết process đã chết**, nên metadata có thể còn `STARTED`. Tài liệu Spring Batch lưu ý tình huống này cần **quyết định vận hành/manual reconciliation** về việc execution nên coi là `FAILED` hay `ABANDONED`; chỉ đánh dấu `FAILED` khi thực sự được phép restart và restart data hợp lệ.
+If a worker process crashes abruptly, the repository **does not automatically know the process died**, leaving metadata `STARTED`. Spring Batch documentation notes this requires **an operational/manual reconciliation decision** on whether to mark the execution `FAILED` or `ABANDONED`; mark `FAILED` only when restart is genuinely authorized and restart data is valid.
 
-**Không tùy tiện chạy SQL `UPDATE BATCH_STEP_EXECUTION SET STATUS='FAILED'` hoặc tự cho manager mới chạy khi owner cũ còn sống.** Nếu quy trình khẩn cấp cần can thiệp metadata do execution mồ côi, phải có runbook được phê duyệt, xác nhận liveness/ownership, backup/audit, kiểm consistency giữa các bảng và follow-up; đây không phải phản ứng tự động cho mọi timeout.
+**Never run ad-hoc `UPDATE BATCH_STEP_EXECUTION SET STATUS='FAILED'` or spin up a new manager while the old owner lives.** If an emergency procedure must update metadata for an orphan execution, follow an approved runbook with liveness/ownership checks, backups/audits, cross-table consistency verification, and follow-up—never treat it as an automated reaction to timeouts.
 
-Với execution đã ở trạng thái `FAILED` hoặc `STOPPED`, có thể dùng `JobOperator.restart(...)` khi job restartable và metadata hợp lệ:
+For executions already in `FAILED` or `STOPPED`, invoke `JobOperator.restart(...)` when restartable and metadata is valid:
 
 ```java
 import org.springframework.batch.core.launch.JobOperator;
@@ -597,112 +597,112 @@ public final class ControlledRestartService {
 
     public Long restartAfterOperatorApproval(long failedExecutionId)
             throws Exception {
-        // Caller đã xác minh worker/manager cũ dừng hoặc bị fencing,
-        // input snapshot và restart context còn hợp lệ.
+        // Caller has verified old worker/manager stopped or is fenced,
+        // and input snapshot + restart context remain valid.
         return operator.restart(failedExecutionId);
     }
 }
 ```
 
-Method không tự điều tra liveness và không xử lý `STARTED` mồ côi. `JobOperator.stop(...)` là cơ chế yêu cầu dừng có tính **cooperative**, không tương đương force-kill từ bên ngoài. Restart Kubernetes Pod không tự thực hiện restart `JobInstance`.
+This method neither checks liveness nor resolves orphan `STARTED` states. `JobOperator.stop(...)` is a **cooperative** stop request, not an external force-kill. Restarting a Kubernetes Pod does not automatically restart a `JobInstance`.
 
-## 20. Khi manager chết nhưng worker vẫn sống
+## 20. When the Manager Dies While Workers Remain Alive
 
-Không nhận được phản hồi từ worker có thể do **manager chết** trước khi đọc reply hoặc mất connection reply channel:
+Missing replies from a worker can happen because **the manager died** before reading replies or lost its reply channel connection:
 
 ```text
-T0 manager publish request partition07
-T1 worker nhận và bắt đầu
-T2 manager JVM crash, mất pending reply state trong RAM
-T3 worker tiếp tục commit chunk
-T4 worker COMPLETED, reply được publish
-T5 manager mới lên, không còn state chờ cũ
+T0 manager publishes partition07 request
+T1 worker receives and starts
+T2 manager JVM crashes, losing pending reply state in RAM
+T3 worker keeps committing chunks
+T4 worker COMPLETED, reply published
+T5 new manager starts without old wait state
 ```
 
-Tình huống này không nên được giải quyết bằng “manager mới gửi lại partition07 ngay”. Với remote partitioning, **repository polling** có thể dùng trạng thái `StepExecution` đã commit để hỗ trợ reconciliation, nhưng nó **không tự phát lại request chưa từng gửi** khi manager crash giữa dispatch. Với reply aggregation, phải giải quyết routing/ownership/pending correlation của lần execution cũ.
+Never resolve this by having "the new manager immediately resend partition07." In remote partitioning, **repository polling** can leverage committed `StepExecution` state during reconciliation, though it **does not automatically re-send never-published requests** if the manager died mid-dispatch. With reply aggregation, resolve routing, ownership, and pending correlations from the prior run.
 
-Nếu một `JobExecution` cũ vẫn có worker đang chạy, restart job ngay có thể tạo hai luồng ghi vào cùng input. Cần biết quyền sở hữu, chờ/drain hoặc fence worker cũ; chỉ sau đó mới chọn đường restart hợp lệ.
+If an old `JobExecution` still has live workers, restarting immediately risks two streams writing the same input. Determine ownership, wait/drain, or fence old workers before choosing a valid restart path.
 
-## 21. Định tuyến reply để tránh false timeout
+## 21. Reply Routing to Avoid False Timeouts
 
-Nếu nhiều manager instance cùng nghe **một queue reply** theo competing-consumer semantics, reply dành cho A có thể bị giao cho B. Khi B bỏ qua/ACK, A tiếp tục đợi và báo worker “mất tích” dù worker đã `COMPLETED`.
+If multiple manager instances listen on **one shared reply queue** as competing consumers, replies meant for A can be delivered to B. When B drops/ACKs them, A keeps waiting and flags the worker "missing" even though the worker hit `COMPLETED`.
 
-Thiết kế cần đảm bảo:
+Ensure the design provides:
 
-- Reply đến đúng manager/`JobExecution` hoặc một router/aggregator dùng chung có correlation chính xác.
-- `jobExecutionId`/`stepExecutionId` (partitioning) hoặc `jobId`/`sequence` (chunking) được kiểm tra theo protocol.
-- Reply stale, duplicate và out-of-order không làm manager tăng kết quả hai lần.
-- Reply đã nhận vào `QueueChannel` **trong RAM** nhưng chưa được manager xử lý có đường recovery khi JVM chết; durability của broker queue **không tự bao phủ** ACK boundary vào memory channel.
+- Replies routed to the right manager/`JobExecution`, or a shared router/aggregator with exact correlation.
+- Protocol validation of `jobExecutionId`/`stepExecutionId` (partitioning) or `jobId`/`sequence` (chunking).
+- Stale, duplicate, and out-of-order replies never double-counting outcomes.
+- Recovery if replies were received into an **in-RAM** `QueueChannel` before the manager JVM crashed; broker queue durability **does not cover** ACKs into in-memory channels.
 
-**Lỗi reply routing là lỗi transport/correlation**, không phải worker chết. Đặt alert riêng cho `unmatched_reply`, `stale_reply`, `duplicate_reply` và `manager_pending_without_worker_activity`.
+**Reply routing bugs are transport/correlation bugs**, not dead workers. Alert separately on `unmatched_reply`, `stale_reply`, `duplicate_reply`, and `manager_pending_without_worker_activity`.
 
-## 22. Phân biệt timeout do tài nguyên với failure thật
+## 22. Distinguishing Resource-Induced Timeouts from Real Failures
 
-Một worker quá tải có thể trả reply chậm dù vẫn đang làm việc hợp lệ:
+An overloaded worker may reply slowly while still performing valid work:
 
-| Tài nguyên | Điều có thể xảy ra | Nguồn kiểm |
+| Resource | What Can Happen | Where to Check |
 | --- | --- | --- |
-| CPU quota container | Thread và GC bị throttled | `cpu.stat`, CPU usage, GC pauses |
-| Heap/memory | GC kéo dài hoặc kernel OOM kill | Heap metrics, `memory.events`, pod restarts |
-| JDBC pool | Reader/writer chờ connection, transaction lâu | Active/idle/pending, DB locks |
-| HTTP pool/upstream | Processor chờ lease, response timeout | Leased/pending, HTTP p99, 429/503 |
-| Broker prefetch | Consumer giữ nhiều request chưa ACK | Ready/unacked, consumer count |
-| Database locks | Partition block mà liveness vẫn OK | Lock waits, SQL duration |
-| File I/O/FD | Reader rất chậm hoặc `EMFILE` | I/O wait, `/proc/PID/fd`, disk space |
+| Container CPU quota | Threads and GC get throttled | `cpu.stat`, CPU usage, GC pauses |
+| Heap / memory | Long GC pauses or kernel OOM kills | Heap metrics, `memory.events`, pod restarts |
+| JDBC pool | Reader/writer wait on connections; long TXs | Active/idle/pending counts, DB locks |
+| HTTP pool / upstream | Processor waits on leases; response timeouts | Leased/pending, HTTP p99, 429/503 |
+| Broker prefetch | Consumer hoards many unACKed requests | Ready/unacked counts, consumer count |
+| Database locks | Partition blocks while liveness stays OK | Lock waits, SQL duration |
+| File I/O / FDs | Very slow reader or `EMFILE` | I/O wait, `/proc/PID/fd`, disk space |
 
-Nếu chỉ tăng timeout để che pool congestion, hệ thống sẽ **phát hiện worker chết chậm hơn** mà throughput không cải thiện. Cần đo **nút thắt thực** rồi điều chỉnh concurrency, pool, chunk size, timeout và job SLA cùng nhau.
+Simply raising timeouts to mask pool congestion **slows down dead-worker detection** without improving throughput. Measure the **true bottleneck**, then tune concurrency, pools, chunk sizes, timeouts, and job SLAs together.
 
-## 23. Sizing timeout theo workload và số worker
+## 23. Sizing Timeouts to Workload and Worker Count
 
-Giả sử 24 partitions, 6 worker instances, mỗi worker xử lý tối đa 2 partition đồng thời. Concurrency danh nghĩa là:
+Suppose 24 partitions, 6 worker instances, each running at most 2 concurrent partitions. Nominal concurrency is:
 
 ```text
 active partitions <= 6 × 2 = 12
 partitions total  = 24
-completion waves  ≈ ceil(24 / 12) = 2 (nếu mọi partition đều cân bằng)
+completion waves  ≈ ceil(24 / 12) = 2 (assuming balanced partitions)
 ```
 
-Nếu mỗi partition **trung bình 8 phút** nhưng `p99=25 phút` vì skew/DB locks, repository polling timeout 10 phút sẽ báo failure **đối với một số partition hợp lệ**. Cần xét p99/p99.9, queue wait và tail latency. Timeout quá lớn (ví dụ 24 giờ) lại làm chậm phát hiện worker chết thật.
+If partitions **average 8 minutes** yet **`p99 = 25 minutes`** due to skew or DB locks, a 10-minute repository polling timeout flags failures on **valid slow partitions**. Account for p99/p99.9, queue wait, and tail latency. Excessively huge timeouts (e.g., 24 hours) delay catching genuinely dead workers.
 
-Một phân tách có ích:
+A helpful separation:
 
-1. **Soft SLA warning:** partition vượt p95 duration, chỉ cảnh báo.
-2. **Progress suspicion:** không có chunk commit sau ngưỡng theo workload.
-3. **Connectivity/liveness suspicion:** không heartbeat/process health trong nhiều kỳ.
-4. **Hard operational deadline:** bắt đầu runbook cô lập và quyết định dừng/restart.
+1. **Soft SLA warning:** partition exceeds p95 duration; alert only.
+2. **Progress suspicion:** zero chunk commits beyond workload-calibrated threshold.
+3. **Connectivity/liveness suspicion:** missing heartbeat/process health for multiple intervals.
+4. **Hard operational deadline:** trigger isolation runbook and stop/restart decision.
 
-Đừng cấu hình **cùng một timeout** cho partition ETL 2 phút và partition ML 2 giờ. Nếu workload phân bố lệch, xem lại **partition sizing/skew**, không chỉ tăng ngưỡng chờ.
+Never configure **the exact same timeout** for a 2-minute ETL partition and a 2-hour ML partition. If work skews heavily, fix **partition sizing/skew** rather than merely stretching timeouts.
 
-## 24. Quy trình failover an toàn: xác minh trước khi giao lại
+## 24. Safe Failover Workflow: Verify Before Reassigning
 
 ```mermaid
 flowchart TD
-    A["Alarm: reply/progress timeout"] --> B["Thu bằng chứng 4 nguồn"]
+    A["Alarm: reply/progress timeout"] --> B["Gather evidence from 4 sources"]
     B --> P["Process/pod health"]
     B --> Q["Broker ready/unacked/reply/DLQ"]
     B --> J["JobRepository + context"]
     B --> D["Business DB/external effects"]
-    P --> C{"Worker cũ còn có quyền ghi?"}
+    P --> C{"Could old worker still write?"}
     Q --> C
     J --> C
     D --> C
-    C -- "Có / không rõ" --> X["Không dispatch trùng; điều tra, drain/fence"]
-    C -- "Không và đã xác minh" --> Y{"Execution/restart context hợp lệ?"}
+    C -- "Yes / unclear" --> X["No duplicate dispatch; investigate, drain/fence"]
+    C -- "No, verified" --> Y{"Execution/restart context valid?"}
     X --> Y
-    Y -- "Chưa" --> Z["Escalate/manual reconciliation có kiểm soát"]
-    Y -- "Có" --> R["Redelivery/restart qua orchestration phù hợp"]
-    R --> V["Đối soát output, trạng thái và pending messages"]
+    Y -- "Not yet" --> Z["Escalate / controlled manual reconciliation"]
+    Y -- "Yes" --> R["Redelivery/restart via right orchestration"]
+    R --> V["Reconcile outputs, statuses, and pending messages"]
 ```
 
-**Không có một nút “failover safe” áp dụng cho mọi workload.** Nếu worker đã commit một số chunk vào DB nhưng chưa reply, replay có thể an toàn nhờ idempotent writer; nếu đã gọi payment API không có idempotency, cần điều tra kết quả hoặc bù trừ trước khi quyết định thử lại.
+**No single "failover-safe" button fits all workloads.** If a worker committed several chunks to DB without replying, replay may be safe via an idempotent writer; if it called a non-idempotent payment API, investigate or compensate before retrying.
 
-## 25. Idempotency: hậu phương của mọi timeout và redelivery
+## 25. Idempotency: The Backbone Behind Every Timeout and Redelivery
 
-Giả sử request xử lý hóa đơn `invoiceId=9107`. Worker A ghi xong vào DB rồi crash trước khi gửi reply; broker đưa request đến worker B. Việc B xử lý lại là **kỳ vọng trong at-least-once delivery**, không phải một bug broker.
+Suppose a request processes `invoiceId=9107`. Worker A writes to the DB and crashes before sending a reply; the broker delivers the request to Worker B. B reprocessing it is **expected under at-least-once delivery**, not a broker bug.
 
-### 25.1. Ghi kết quả theo khóa nghiệp vụ duy nhất
+### 25.1. Writing Results by Unique Business Key
 
-Minh họa PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE normalized_invoice (
@@ -719,78 +719,78 @@ DO UPDATE
   SET normalized_amount = EXCLUDED.normalized_amount;
 ```
 
-Ví dụ chỉ idempotent theo **kết quả xác định**: cùng snapshot và input luôn cho normalized amount như nhau. Nếu thao tác là cộng tiền hoặc kích hoạt payment, phải dùng idempotency key/conditional update hoặc downstream contract riêng, không coi một upsert bất kỳ là đủ.
+This example is idempotent only for **deterministic computation**: identical snapshot and input always yield the same normalized amount. If the operation credits balances or triggers payments, enforce idempotency keys, conditional updates, or downstream contracts rather than treating any upsert as sufficient.
 
-### 25.2. Nếu request là POST tới hệ thống ngoài
+### 25.2. When the Request Is a POST to an External System
 
 ```text
 T1  POST /charge?operationKey=invoice9107:pay:v1
-T2  Server charge thành công
-T3  Mất reply / timeout
-T4  Worker B retry cùng operationKey
+T2  Server completes charge
+T3  Reply lost / timeout
+T4  Worker B retries with identical operationKey
 ```
 
-Hệ thống đích phải **tôn trọng cùng operation key** và trả hoặc truy vấn được outcome đã xử lý. UUID ngẫu nhiên mới cho mỗi retry làm mất tác dụng dedupe. Khi API không có idempotency, cần outbox, reconciliation và business compensation; timeout không được biến thành “charge lại vô điều kiện”.
+The target system must **honor the exact operation key** and return or allow querying the processed outcome. Minting a fresh random UUID per retry defeats deduplication. When an API lacks idempotency, rely on outboxes, reconciliation, and business compensation—never turn timeouts into "unconditionally re-charge."
 
-### 25.3. Tầng giao vận và tầng nghiệp vụ
+### 25.3. Transport Layer vs. Business Layer
 
 ```text
-At-least-once dispatch + dedupe nghiệp vụ
-    => có thể đạt effectively-once outcome phù hợp domain
+At-least-once dispatch + business deduplication
+    => achieves domain-appropriate effectively-once outcomes
 
-ACK broker / JobRepository status
-    != chứng minh exactly-once external side effect
+Broker ACK / JobRepository status
+    != proof of exactly-once external side effects
 ```
 
-Thiết kế response correlation và idempotency **độc lập**: một chunk reply trùng có thể là kết quả của request đã được xử lý đúng; không cộng business summary lần hai chỉ vì có hai message.
+Design response correlation and idempotency **independently**: a duplicate chunk reply may reflect an already-processed request; never double-count business summaries just because two messages arrived.
 
-## 26. Runbook khi manager báo “worker timeout”
+## 26. Runbook When Manager Reports "Worker Timeout"
 
-### Bước 1 — Khoanh vùng chính xác
+### Step 1 — Scope Accurately
 
-Lấy `jobInstanceId`, `jobExecutionId`, `stepExecutionId` hoặc `chunk jobId/sequence`, worker/pod instance, queue, request send time, reply deadline, thời gian last heartbeat/progress và phiên bản deployment. Ghi rõ loại timeout: **repository polling, reply receive, broker heartbeat, consumer ACK, HTTP/JDBC hay business SLA**.
+Collect `jobInstanceId`, `jobExecutionId`, `stepExecutionId` (or chunk `jobId`/`sequence`), worker/pod instance, queue, request send time, reply deadline, last heartbeat/progress timestamps, and deployment version. Specify the timeout type: **repository polling, reply receive, broker heartbeat, consumer ACK, HTTP/JDBC, or business SLA**.
 
-### Bước 2 — Xác định worker có còn sống
+### Step 2 — Check Whether the Worker Is Alive
 
-Kiểm pod status/last termination reason, process liveness, container restart count, heartbeat app, broker connection/consumer count và metrics CPU/GC. Với process sống nhưng tiến độ đứng, thu thread dump, DB locks và pool pending nếu có quyền.
+Inspect pod status and last termination reason, process liveness, container restart count, app heartbeats, broker connections/consumer counts, and CPU/GC metrics. For a live process with stalled progress, capture thread dumps, DB locks, and pool waits if permitted.
 
-### Bước 3 — Đối chiếu broker
+### Step 3 — Reconcile the Broker
 
-Kiểm ready/unacked, redelivery, DLQ, consumer connectivity, publisher confirm và reply queue. **Queue trống không chứng minh request đã xử lý**: message có thể chưa từng publish hoặc đã được ACK mà business chưa xong.
+Inspect ready/unacked counts, redeliveries, DLQs, consumer connectivity, publisher confirms, and reply queues. **An empty queue does not prove requests finished**: messages may never have been published or may have been ACKed before business completion.
 
-### Bước 4 — Đối chiếu JobRepository
+### Step 4 — Reconcile `JobRepository`
 
-Đọc trạng thái và checkpoint của các `StepExecution` liên quan. Không dùng `STARTED` làm heartbeat; không tự đổi trạng thái để ép restart. Nếu remote chunking, tra manager step và pending chunk correlation, không tìm child partition StepExecution vốn không tồn tại theo mô hình ấy.
+Read statuses and checkpoints of relevant `StepExecution`s. Do not treat `STARTED` as a heartbeat; do not mutate statuses to force restarts. For remote chunking, inspect the manager step and pending chunk correlations rather than searching for non-existent child partition `StepExecution`s.
 
-### Bước 5 — Đối chiếu dữ liệu nghiệp vụ
+### Step 5 — Reconcile Business Data
 
-So business IDs/snapshot, số row và tổng/checksum, operation idempotency keys cùng side effects bên ngoài. Phân biệt chunk commit thành công với manager chưa nhận reply.
+Cross-check business IDs/snapshots, row counts and sums/checksums, operation idempotency keys, and external side effects. Distinguish chunks committed without replies from uncommitted work.
 
-### Bước 6 — Cô lập và quyết định
+### Step 6 — Isolate and Decide
 
-Nếu worker cũ có thể còn chạy, **không dispatch trùng**. Thực hiện drain/fence/ownership xác minh. Nếu worker thật sự chết, xử lý redelivery hoặc restart framework hợp lệ với checkpoint và dedupe; giữ partition naming/ranges ổn định.
+If the old worker might still be running, **do not double-dispatch**. Drain, fence, and establish ownership first. If the worker is truly dead, proceed with redelivery or valid framework restarts using checkpoints and dedup—keeping partition names and ranges intact.
 
-### Bước 7 — Theo dõi và đóng incident
+### Step 7 — Monitor and Close Incident
 
-Theo dõi job đến trạng thái cuối, đối soát **không thiếu/trùng**, kiểm stale replies, unacked messages và nguyên nhân timeout đã được khắc phục. Ghi lại MTTD, MTTR, false positive và tác động tới SLA.
+Track the job through completion, reconcile **zero missing/duplicate records**, verify stale replies and unacked messages, and confirm the timeout root cause was fixed. Record MTTD, MTTR, false positives, and SLA impact.
 
-## 27. Ma trận quyết định nhanh cho operator
+## 27. Quick Operator Decision Matrix
 
-| Kết quả kiểm tra | Hành động ưu tiên | Không nên làm |
+| Inspection Finding | Preferred Action | What Not to Do |
 | --- | --- | --- |
-| No reply, worker còn commit đều | Cảnh báo slow, tiếp tục theo dõi | Restart cùng partition lập tức |
-| No progress, process sống, DB lock đang đợi | Chẩn đoán SQL/DB, budget timeout | Gắn nhãn DEAD rồi requeue |
-| Worker OOMKilled, request unacked | Đối soát, chờ broker redelivery/restart phù hợp | Cho rằng DB đã rollback mọi side effect |
-| Worker `COMPLETED`, reply mất | Kiểm repository, reply queue/routing | Chạy lại side effect không dedupe |
-| Manager chết, worker còn hoạt động | Fencing manager mới, xác định owner | Launch JobInstance mới cùng input không kiểm |
-| Broker heartbeat mất, pod còn sống | Kiểm network/heartbeat/channel, DB activity | Kết luận worker JVM đã chết |
-| Lease hết, worker cũ chưa xác nhận dừng | Fencing tại business store, điều tra | Chỉ dựa vào TTL để cho B ghi |
-| Job execution `STARTED` mồ côi | Manual recovery có kiểm soát | Tự SQL sửa một field tùy ý |
-| Queue DLQ có poison message | Phân tích lỗi schema, quarantine/replay có kiểm | Requeue vô hạn tạo retry storm |
+| No reply, worker still committing steadily | Warn slow, continue monitoring | Restart same partition immediately |
+| No progress, live process, waiting on DB lock | Diagnose SQL/DB, adjust timeout budget | Label DEAD and requeue |
+| Worker `OOMKilled`, request unacked | Reconcile, await safe redelivery/restart | Assume DB rolled back all side effects |
+| Worker `COMPLETED`, reply lost | Inspect repository, reply queue/routing | Rerun side effects without dedup |
+| Manager died, worker still running | Fence new manager, establish ownership | Launch new `JobInstance` on same input unchecked |
+| Broker heartbeat lost, pod alive | Check network/heartbeat/channel and DB activity | Conclude worker JVM died |
+| Lease expired, old worker not confirmed stopped | Fence at business store, investigate | Rely on TTL alone to let B write |
+| Orphan `STARTED` job execution | Controlled manual recovery | Arbitrarily SQL-update a single field |
+| Queue DLQ holds poison message | Analyze schema error, controlled quarantine/replay | Infinite requeue causing retry storm |
 
-## 28. Logging, tracing và các metric cần có
+## 28. Required Logging, Tracing, and Metrics
 
-Để điều tra timeout, mỗi event nên có identity có thể nối xuyên manager/broker/worker:
+To debug timeouts, every event should carry IDs linkable across manager, broker, and worker:
 
 ```text
 event=partition_dispatched
@@ -814,146 +814,146 @@ status=COMPLETED
 correlationId=req-15107
 ```
 
-Đây là **convention log do ứng dụng tự đặt**, không phải log Spring Batch xuất mặc định theo các trường trên. Không ghi token, PII hoặc raw request chứa dữ liệu nhạy cảm. Log IDs chi tiết; metric tags nên dùng **nhãn cardinality thấp** để không tạo hàng triệu time series.
+This is an **application-defined log convention**, not default Spring Batch logs with these exact fields. Never log tokens, PII, or raw sensitive request payloads. Put granular IDs in logs; keep metric labels **low-cardinality** to avoid creating millions of time series.
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `worker_heartbeat_age_seconds` p95/max | Phát hiện mất tín hiệu sống |
-| `partition_progress_age_seconds` p95/max | Nhận diện xử lý đứng bất thường |
-| `worker_suspect_count` và false positive | Đánh giá chất lượng detector |
-| `partition_duration_seconds` p50/p95/p99 | Chọn timeout theo workload |
-| `manager_pending_replies`/oldest age | Tìm reply channel bottleneck |
-| `broker_ready/unacked/redelivered/DLQ` | Tìm vấn đề message transport |
-| `job_step_status_counts`, commit/rollback | Quan sát batch state |
-| `lease_claim_conflicts`/lost generations | Theo dõi split-brain/fencing |
-| `CPU throttling/GC/DB pool pending` | Giải thích false timeout do resource |
-| `business_duplicate_suppressed` | Theo dõi idempotency thật |
-| `MTTD/MTTR` và reconciliation drift | Đánh giá vận hành failover |
+| `worker_heartbeat_age_seconds` p95/max | Detect lost liveness signals |
+| `partition_progress_age_seconds` p95/max | Spot abnormally stalled processing |
+| `worker_suspect_count` and false positives | Measure detector accuracy |
+| `partition_duration_seconds` p50/p95/p99 | Size timeouts to workload |
+| `manager_pending_replies` / oldest age | Locate reply-channel bottlenecks |
+| `broker_ready/unacked/redelivered/DLQ` | Spot transport issues |
+| `job_step_status_counts`, commits/rollbacks | Track batch state |
+| `lease_claim_conflicts` / lost generations | Track split-brain and fencing |
+| `CPU throttling/GC/DB pool pending` | Explain resource-induced false timeouts |
+| `business_duplicate_suppressed` | Measure real idempotency hits |
+| `MTTD/MTTR` and reconciliation drift | Evaluate failover operations |
 
-**Không dựa vào một chỉ số đơn độc** như `lastSeenAt` để tự xóa partition. Cần correlated timeline, clock synchronization, và biết scrape interval/lag của monitoring.
+**Never rely on one isolated metric** such as `lastSeenAt` to automatically kill partitions. Use correlated timelines, synchronized clocks, and awareness of monitoring scrape lags.
 
-## 29. Failure injection: thử cả chậm lẫn chết thật
+## 29. Failure Injection: Test Both Slowness and Real Crashes
 
-Một hệ thống không kiểm thử timeout dưới lỗi thực sẽ dễ **chạy tốt ở happy path nhưng xử lý trùng sau failover**. Hãy dùng broker/DB test, input snapshot cố định và nhiều worker; không giả lập mất mạng/kill trên production.
+A system not tested for timeouts under real faults tends to **pass happy paths yet duplicate writes on failover**. Use a test broker/DB, fixed input snapshot, and multiple workers; never simulate network cuts or kills on production.
 
-1. **Worker bị kill trước khi nhận request:** bảo đảm broker giữ/redeliver request theo ACK/durability policy.
-2. **Worker crash giữa transaction:** DB rollback phần chưa commit; checkpoint và business output còn nhất quán.
-3. **Crash sau commit, trước ACK/reply:** request được giao lại nhưng business operation không lặp.
-4. **Worker GC pause dài:** manager phát cảnh báo slow/suspect, không giao việc trùng khi worker còn owner.
-5. **CPU throttling:** giảm CPU limit worker test, đo heartbeat latency, chunk p99 và false positives.
-6. **DB lock 5 phút:** liveness vẫn OK, progress đứng; detector phân loại stuck/slow thay vì dead.
-7. **Cắt broker network của worker:** heartbeat mất nhưng worker process và transaction có thể còn chạy; fencing ngăn double write.
-8. **Manager crash trước reply:** worker hoàn tất, manager hồi phục đúng theo repository/reply strategy.
-9. **Reply queue delay hoặc drop trong test:** manager không nhận reply đúng hạn, không suy business write chưa commit.
-10. **Reply trùng/stale/out-of-order:** không cộng completion count hai lần hoặc ghép nhầm JobExecution.
-11. **Lease expiry khi worker cũ còn sống:** owner mới có generation lớn hơn; business store từ chối stale writer.
-12. **Two managers split-brain:** không cho hai manager điều phối đồng thời cùng JobInstance.
-13. **Consumer ACK timeout với partition dài:** kiểm broker/lifecycle behavior và khả năng redelivery an toàn.
-14. **Poison message DLQ:** retry hữu hạn, không tạo vòng lặp requeue liên tục.
-15. **Scale down worker giữa chunk:** thử drain, terminationGracePeriodSeconds và kill sau grace.
-16. **Restart JobInstance lỗi:** giữ identifying params, partition key/snapshot và business idempotency.
-17. **Tăng concurrency 2/4/8/16:** xem throughput, DB locks, broker backlog và timeout false positive.
-18. **Long-run stress:** theo dõi MTTR/false positives trong nhiều giờ, phát hiện heartbeat bị starvation khi pool bão hòa.
+1. **Worker killed before receiving request:** confirm broker retains/redelivers per ACK/durability policy.
+2. **Worker crashes mid-transaction:** DB rolls back uncommitted work; checkpoints and outputs remain consistent.
+3. **Crash after commit, before ACK/reply:** request redelivers, yet business operations do not repeat.
+4. **Long worker GC pause:** manager raises slow/suspect alert without duplicate-dispatching while worker still owns work.
+5. **CPU throttling:** lower test worker CPU limit; measure heartbeat latency, chunk p99, and false positives.
+6. **5-minute DB lock:** liveness stays OK while progress stalls; detector classifies stuck/slow rather than dead.
+7. **Cut worker's broker network:** heartbeats drop while worker process and transactions may keep running; fencing stops double writes.
+8. **Manager crashes before reply:** worker finishes; manager recovers cleanly per repository/reply strategy.
+9. **Delayed or dropped reply queue in test:** manager misses reply deadline without assuming business writes rolled back.
+10. **Duplicate/stale/out-of-order replies:** completion counts do not double-increment or cross `JobExecution`s.
+11. **Lease expiry while old worker stays alive:** new owner holds higher generation; business store rejects stale writer.
+12. **Two split-brain managers:** two managers cannot coordinate the same `JobInstance` concurrently.
+13. **Consumer ACK timeout on long partition:** inspect broker/lifecycle behavior and safe redelivery.
+14. **Poison message DLQ:** bounded retries without infinite requeue loops.
+15. **Scale down worker mid-chunk:** test draining, `terminationGracePeriodSeconds`, and post-grace kill.
+16. **Restart failed `JobInstance`:** preserve identifying params, partition keys/snapshot, and business idempotency.
+17. **Scale concurrency 2/4/8/16:** observe throughput, DB locks, broker backlog, and timeout false positives.
+18. **Long-run stress:** track MTTR/false positives over hours; detect heartbeat starvation under pool saturation.
 
-### Bảng mẫu ghi kết quả
+### Sample Test Result Matrix
 
-| Test | Worker alive? | Reply đến? | Business commit? | Có fencing? | Kết quả kỳ vọng |
+| Test | Worker Alive? | Reply Arrives? | Business Commit? | Fencing Active? | Expected Outcome |
 | --- | --- | --- | --- | --- | --- |
-| A: worker chậm | Có | Trễ | Có tiến triển | Không đổi owner | Không dispatch trùng |
-| B: process kill | Không | Không | Một phần có thể đã commit | Owner được giải quyết | Restart/redelivery an toàn |
-| C: mất reply | Có | Không | Có | Không đổi owner | Reconcile trước rerun |
-| D: lease expiry | Có thể | Không rõ | Có thể | Bắt buộc | Không hai owner cùng commit |
-| E: manager crash | Worker có thể sống | Không rõ | Có thể | Theo runbook | Không mất/nhân đôi kết quả |
+| A: slow worker | Yes | Late | Making progress | Ownership unchanged | No duplicate dispatch |
+| B: process kill | No | No | Partial commits possible | Ownership resolved | Safe restart/redelivery |
+| C: lost reply | Yes | No | Yes | Ownership unchanged | Reconcile before rerun |
+| D: lease expiry | Possibly | Unknown | Possibly | Mandatory | Never two concurrent committing owners |
+| E: manager crash | Workers may live | Unknown | Possibly | Per runbook | Zero lost or duplicated results |
 
-**Không điền số liệu giả** vào bảng: đây là test plan. Nên ghi thêm timeseries, thread dumps và business reconciliation của mỗi case.
+**Never fabricate fake numbers** in this matrix—this is a test plan. Record time series, thread dumps, and business reconciliation per run.
 
-### Các bất biến dữ liệu cần giữ
+### Data Invariants to Preserve
 
 ```text
-Input unique business IDs                 = 100.000
-Output unique business IDs                = 100.000
+Input unique business IDs                 = 100,000
+Output unique business IDs                = 100,000
 Missing IDs                               = 0
 Duplicate committed business operations   = 0
 Unexpected partition overlap              = 0
-Unreconciled stale request/replies        = 0 theo chính sách
-Final JobExecution status                 = COMPLETED sau recovery hợp lệ
+Unreconciled stale requests/replies       = 0 per policy
+Final JobExecution status                 = COMPLETED after valid recovery
 ```
 
-Một request có thể được broker **giao nhiều lần**; invariant là **business outcome không sai**. Đối với tiền và aggregate, kiểm thêm tổng/checksum theo snapshot và version, không chỉ số row.
+A request may be **delivered multiple times** by the broker; the invariant is **exact business outcomes**. For money and aggregates, check snapshot- and version-scoped sums/checksums as well, not row counts alone.
 
-## 30. Những sai lầm phổ biến
+## 30. Common Pitfalls
 
-| Sai lầm | Vì sao nguy hiểm? | Cách làm đúng |
+| Pitfall | Why It Is Dangerous | Right Approach |
 | --- | --- | --- |
-| “Không có reply = worker đã chết” | Reply queue/correlation có thể hỏng | Đối chiếu process, broker, repository, business |
-| “Broker heartbeat OK = job có tiến độ” | I/O thread còn sống nhưng processor kẹt | Heartbeat + progress độc lập |
-| “`StepExecution.STARTED` chứng minh worker còn chạy” | Crash không cập nhật repository | Process evidence + metadata |
-| “Timeout polling là lệnh kill step” | Timeout giới hạn đợi, không hủy remote worker | Stop/fence/restart qua orchestration |
-| “`maxWaitTimeouts` là job deadline đúng từng giây” | Là số chu kỳ chờ reply, có nhiều delay khác | Đo end-to-end và threshold theo contract |
-| “Lease hết = worker cũ không thể ghi” | Worker cũ có thể còn chạy | Fencing token + idempotency |
-| “Readiness false sẽ dừng RabbitMQ consumer” | Service routing khác broker listener | Điều khiển listener/drain riêng |
-| “Tăng timeout là chữa mọi lỗi” | Chỉ che DB/HTTP/CPU bottleneck | Đo nguyên nhân, sizing đúng |
-| “Restart Pod là restart Spring Batch job” | Không tự tạo JobExecution hợp lệ | Kiểm JobRepository/JobOperator |
-| “Sửa `BATCH_*` bằng một SQL là an toàn” | Dễ phá checkpoint và tạo split-brain | Manual reconciliation có kiểm soát |
-| “Consumer ACK chứng minh DB commit” | Broker và DB khác transaction | Business idempotency + reconcile |
-| “Mỗi retry sinh một UUID mới để dedupe” | Không còn là cùng operation | Key ổn định theo nghiệp vụ |
-| “Chỉ dùng trung bình chunk duration để chọn timeout” | Tail/skew khiến false positive | Đo p95/p99, GC, network, queue |
-| “Một reply trùng nghĩa là hai business commits” | Giao vận có thể redeliver | Correlation, idempotency và outcome |
-| “Monitor mọi item ID bằng metric labels” | Cardinality nổ khi workload lớn | IDs trong logs/traces; metrics tổng hợp |
+| "No reply = worker dead" | Reply queue or correlation may be broken | Check process, broker, repository, and business store |
+| "Broker heartbeat OK = job progressing" | I/O thread lives while processor is blocked | Separate heartbeat and progress signals |
+| "`StepExecution.STARTED` proves worker runs" | Crashes leave repository un-updated | Combine process evidence and metadata |
+| "Polling timeout kills the step" | Timeout stops waiting; does not kill remote worker | Stop/fence/restart via orchestration |
+| "`maxWaitTimeouts` is an exact-second job deadline" | It counts reply wait cycles amid variable delays | Measure end-to-end and set contract thresholds |
+| "Lease expired = old worker can't write" | Old worker may keep running | Fencing tokens + idempotency |
+| "`readiness=false` stops RabbitMQ consumers" | Service routing differs from broker listeners | Explicitly drain/stop listeners |
+| "Raising timeouts fixes all errors" | Merely hides DB/HTTP/CPU bottlenecks | Measure root causes and size properly |
+| "Restarting Pod restarts Spring Batch job" | Does not create a valid `JobExecution` | Inspect `JobRepository` / `JobOperator` |
+| "Editing `BATCH_*` via SQL is safe" | Breaks checkpoints and invites split-brain | Controlled manual reconciliation |
+| "Consumer ACK proves DB commit" | Broker and DB run separate transactions | Business idempotency + reconciliation |
+| "Generate a fresh UUID per retry to dedup" | Stops representing the same operation | Stable business-derived key |
+| "Pick timeouts from mean chunk duration" | Tail latency/skew triggers false positives | Measure p95/p99, GC, network, and queues |
+| "Duplicate reply means two business commits" | Transport can redeliver replies | Correlation, idempotency, and outcome checks |
+| "Tag metrics with every item ID" | Cardinality explodes on large workloads | Put IDs in logs/traces; aggregate metrics |
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**Câu 1.** Manager repository polling hết timeout sau 15 phút. Có thể khẳng định partition worker chết không?
+**Q1.** Manager repository polling times out after 15 minutes. Can we conclude the partition worker died?
 
-**Đáp án:** Không. Timeout chỉ cho biết worker chưa đạt trạng thái kết thúc theo kỳ vọng của polling. Có thể bị chậm, mất metadata update hoặc manager/DB quá tải.
+**Answer:** No. Timeout only shows the worker hasn't reached a terminal state within the polling budget. It may be slow, missing metadata updates, or blocked behind an overloaded manager/DB.
 
-**Câu 2.** Worker trả heartbeat RabbitMQ đều nhưng không có `COMMIT_COUNT` mới trong 10 phút. Có mâu thuẫn không?
+**Q2.** A worker sends steady RabbitMQ heartbeats yet shows zero new `COMMIT_COUNT` for 10 minutes. Is that contradictory?
 
-**Đáp án:** Không. Broker connection có thể khỏe trong khi business thread đợi DB lock hoặc chạy chunk dài. Cần progress signal và workload-tail threshold.
+**Answer:** No. The broker socket can stay healthy while the business thread waits on a DB lock or processes a long chunk. You need independent progress signals and tail-calibrated thresholds.
 
-**Câu 3.** `MessageChannelPartitionHandler.timeout(...)` dùng cho repository polling hay tất cả reply-channel waits?
+**Q3.** Does `MessageChannelPartitionHandler.timeout(...)` govern repository polling or all reply-channel waits?
 
-**Đáp án:** Theo Spring Batch 5.2 Javadoc, đây là thời gian chờ **khi dùng repository polling**; reply channel dùng gateway/aggregator timeout riêng.
+**Answer:** Per Spring Batch 5.2 Javadoc, it sets the wait timeout **when using repository polling**; reply channels use separate gateway/aggregator timeouts.
 
-**Câu 4.** Remote chunking `receiveTimeout=5s`, `maxWaitTimeouts=24`. Có thể khẳng định job bị cancel đúng sau 120 giây không?
+**Q4.** Remote chunking uses `receiveTimeout=5s` and `maxWaitTimeouts=24`. Will the job definitely cancel at 120 seconds?
 
-**Đáp án:** Không. Đây là ngân sách các lần chờ kết quả trong phần đợi pending replies, không phải wall-clock deadline end-to-end hoặc lệnh kill worker.
+**Answer:** No. That is a budget of empty wait cycles while draining pending replies—not an end-to-end wall-clock deadline or worker kill switch.
 
-**Câu 5.** Worker A lease hết lúc 10:05, B claim lúc 10:06, nhưng A vẫn gọi API. Lease expiry tự ngăn duplicate chưa?
+**Q5.** Worker A's lease expires at 10:05, B claims at 10:06, yet A keeps calling an API. Did lease expiry prevent duplicates?
 
-**Đáp án:** Chưa. Cần fencing được áp dụng ở tầng side effect hoặc idempotency key tại downstream, ngoài việc cập nhật ownership ở lease store.
+**Answer:** No. You need fencing enforced at the side-effect layer or downstream idempotency keys in addition to lease store updates.
 
-**Câu 6.** Vì sao `readinessProbe` fail chưa chắc làm một RabbitMQ listener ngừng consume?
+**Q6.** Why doesn't a failing `readinessProbe` necessarily stop a RabbitMQ listener from consuming?
 
-**Đáp án:** Readiness điều khiển routing qua Kubernetes Service; broker consumer là kết nối chủ động khác và cần cơ chế drain/stop listener riêng.
+**Answer:** Readiness controls Kubernetes Service routing; broker consumers open outbound connections and require explicit listener drain/stop logic.
 
-**Câu 7.** Sau `kill -9`, repository vẫn thấy job `STARTED`. Có nên gọi `JobOperator.restart` ngay?
+**Q7.** After `kill -9`, the repository still shows `STARTED`. Should we call `JobOperator.restart` immediately?
 
-**Đáp án:** Không. Phải xác minh process/worker cũ đã dừng, side effects/checkpoint và trạng thái repository; execution mồ côi có thể cần thủ tục reconciliation có kiểm soát trước khi framework cho restart.
+**Answer:** No. Verify old workers/processes stopped, inspect side effects/checkpoints, and check repository state; orphan executions may require controlled reconciliation before the framework permits restart.
 
-**Câu 8.** Worker commit thành công rồi crash trước ACK. Broker redeliver. Có phải broker sai?
+**Q8.** Worker commits cleanly then crashes before ACK. Broker redelivers. Is the broker broken?
 
-**Đáp án:** Không. Đây là cửa sổ lỗi bình thường của at-least-once delivery; worker phải chống side effect trùng.
+**Answer:** No. That is the standard failure window of at-least-once delivery; workers must suppress duplicate side effects.
 
-**Câu 9.** Worker hoạt động chậm vì CPU throttling; nên tăng heartbeat threshold lên một giờ không?
+**Q9.** A worker runs slowly due to CPU throttling; should we raise the heartbeat threshold to one hour?
 
-**Đáp án:** Không nên làm ngay. Cần đo CPU quota, tail latency, GC, chunk duration, phân biệt soft warning với hard recovery; điều chỉnh tài nguyên hoặc concurrency để giảm nguyên nhân.
+**Answer:** Not right away. Measure CPU quotas, tail latency, GC, and chunk durations; separate soft warnings from hard recovery and tune resources or concurrency to fix the cause.
 
-**Câu 10.** Khi nào có thể kết luận một lần failover thành công?
+**Q10.** When can a failover be declared successful?
 
-**Đáp án:** Khi trạng thái job/restart hợp lệ, không còn pending request/reply chưa đối soát theo policy, và business output **không thiếu, không trùng**, bao gồm side effects ngoài DB.
+**Answer:** When job/restart state is valid, zero policy-unreconciled pending requests/replies remain, and business outputs show **zero missing and zero duplicate records**, including external non-DB side effects.
 
-## 32. Tài liệu đối chiếu
+## 32. Reference Documentation
 
-- [Spring Batch 5.2 — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/sub-elements.html): remote partitioning, reply aggregation và repository polling.
+- [Spring Batch 5.2 — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/sub-elements.html): remote partitioning, reply aggregation, and repository polling.
 - [Spring Batch 5.2 — MessageChannelPartitionHandler API](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/integration/partition/MessageChannelPartitionHandler.html): `setPollInterval`, `setTimeout`, `setMessagingOperations`.
-- [Spring Batch 5.2 — RemotePartitioningManagerStepBuilder API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/partition/RemotePartitioningManagerStepBuilder.html): cấu hình partition manager.
+- [Spring Batch 5.2 — RemotePartitioningManagerStepBuilder API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/partition/RemotePartitioningManagerStepBuilder.html): configuring partition managers.
 - [Spring Batch 5.2 — RemoteChunkingManagerStepBuilder API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingManagerStepBuilder.html): `maxWaitTimeouts`, `inputChannel`, `throttleLimit`.
-- [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): `JobExplorer`, `JobOperator`, `stop` và metadata mồ côi sau process crash.
-- [Spring Batch 5.2 — JobOperator API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): quy tắc `restart`/`stop`.
-- [RabbitMQ — Heartbeats and TCP Keepalives](https://www.rabbitmq.com/docs/heartbeats): phát hiện connection không còn hoạt động.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): redelivery khi mất channel, ACK/NACK và publisher confirms.
-- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): chức năng và rủi ro cấu hình probes.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): partitioning, remote chunking và thread-safety khi scale.
+- [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): `JobExplorer`, `JobOperator`, `stop`, and orphan metadata after process crashes.
+- [Spring Batch 5.2 — JobOperator API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): `restart`/`stop` rules.
+- [RabbitMQ — Heartbeats and TCP Keepalives](https://www.rabbitmq.com/docs/heartbeats): detecting dead connections.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): channel-loss redelivery, ACK/NACK, and publisher confirms.
+- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): probe roles and misconfiguration risks.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): partitioning, remote chunking, and scaling thread safety.
 
-**Ghi nhớ:** **Timeout là dấu hiệu cần kiểm tra, không phải bằng chứng worker chết.** Remote partitioning có `StepExecution`/repository polling hoặc reply aggregation; remote chunking có các `ChunkRequest/ChunkResponse` pending và logic chờ riêng. Một thiết kế failover an toàn phải phân biệt **process liveness — connectivity — business progress — ownership — committed outcome**, có timeout phù hợp với latency thật, tránh false positive qua heartbeat/monitoring, dùng **lease + fencing + idempotency** khi cần, và chỉ restart sau khi đối soát metadata, broker và side effects. Thành công không phải manager nhận được reply nhanh, mà là **không mất việc, không ghi trùng và trạng thái job có thể phục hồi đúng**.
+**Key takeaway:** **A timeout is a signal to investigate, not proof that a worker died.** Remote partitioning uses `StepExecution`/repository polling or reply aggregation; remote chunking manages pending `ChunkRequest`/`ChunkResponse` flows and distinct wait mechanics. Safe failover separates **process liveness — connectivity — business progress — ownership — committed outcomes**, calibrates timeouts to real latency, avoids false positives via heartbeats/monitoring, applies **leases + fencing + idempotency** where needed, and restarts only after reconciling metadata, broker state, and side effects. Success is not the manager getting a fast reply—it is **zero lost work, zero duplicate writes, and cleanly recoverable job state**.

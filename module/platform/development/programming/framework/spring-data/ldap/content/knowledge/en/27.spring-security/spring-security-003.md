@@ -1,47 +1,47 @@
-# Bind trực tiếp theo mẫu DN và tìm DN rồi bind
+# Direct Bind by DN Pattern vs. User Search Then Bind
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **LDAP bind authentication** là gì và vì sao Spring Security không cần đọc mật khẩu của người dùng để xác thực bằng bind.
-2. Phân biệt hai chiến lược **xây DN trực tiếp từ mẫu** và **tìm entry để lấy DN rồi bind**.
-3. Cấu hình `LdapBindAuthenticationManagerFactory`, `setUserDnPatterns(...)`, `setUserSearchBase(...)` và `setUserSearchFilter(...)` với `ContextSource` phù hợp.
-4. Xác định vai trò của **base DN**, **RDN**, `uid`, `cn`, `objectClass`, tài khoản tìm kiếm và tài khoản người dùng.
-5. Đánh giá đánh đổi về độ trễ, khả năng áp dụng, quyền truy cập, lỗi dữ liệu trùng và an toàn LDAP filter.
-6. Viết kế hoạch kiểm thử xác thực đúng/sai, tìm DN, TLS, account bị hạn chế và phân quyền sau xác thực.
+1. Explain what **LDAP bind authentication** is and why Spring Security does not need to read the user's password to authenticate via bind.
+2. Distinguish between the two strategies: **building the DN directly from a pattern** and **searching for an entry to get the DN and then binding**.
+3. Configure `LdapBindAuthenticationManagerFactory`, `setUserDnPatterns(...)`, `setUserSearchBase(...)`, and `setUserSearchFilter(...)` with an appropriate `ContextSource`.
+4. Identify the roles of **base DN**, **RDN**, `uid`, `cn`, `objectClass`, the search account, and the user account.
+5. Evaluate trade-offs in latency, applicability, access permissions, duplicate data errors, and LDAP filter safety.
+6. Write a test plan covering valid/invalid authentication, DN lookup, TLS, restricted accounts, and post-authentication authorization.
 
-Bài nằm trong chương **Spring Security** của module `SPRING_DATA_LDAP`. Module hướng đến truy cập LDAP bằng repository và ánh xạ entry thành object Java, hiểu DN, schema, `LdapTemplate`, CRUD, filter an toàn, kết nối được bảo vệ và kiểm thử với directory. Spring Security phụ trách **xác thực và phân quyền** ở phía ứng dụng, đồng thời có thể dùng cùng dịch vụ LDAP với Spring Data LDAP.
+This lesson belongs to the **Spring Security** chapter of the `SPRING_DATA_LDAP` module. The module focuses on accessing LDAP with repositories and mapping entries to Java objects, understanding DNs, schemas, `LdapTemplate`, CRUD, safe filters, secured connections, and testing against a directory. Spring Security handles **authentication and authorization** on the application side and can share the same LDAP service as Spring Data LDAP.
 
-## 1. Hai cách tìm DN, cùng một cơ chế xác thực
+## 1. Two Ways to Locate a DN, One Authentication Mechanism
 
-Một người dùng nhập tên đăng nhập `an.nguyen` và mật khẩu vào ứng dụng. LDAP server thường lưu account tại DN đầy đủ như:
+A user enters the username `an.nguyen` and a password into the application. An LDAP server typically stores the account at a full DN such as:
 
 ```text
 uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Để yêu cầu LDAP kiểm tra mật khẩu bằng **bind**, client cần danh tính phù hợp, thường là DN của entry người dùng. Nhưng username mà người dùng nhập không phải lúc nào cũng là DN.
+To ask LDAP to verify the password via **bind**, the client needs an appropriate identity—usually the user entry's DN. However, the username entered by the user is not always a DN.
 
-Spring Security cung cấp hai chiến lược xác định DN trước khi bind:
+Spring Security provides two strategies for resolving the DN before binding:
 
-- **Mẫu DN (DN pattern):** từ username và cấu trúc cây đã biết, trực tiếp xây DN, ví dụ `uid={0},ou=people`.
-- **Tìm DN rồi bind (user search):** tìm entry bằng LDAP filter, lấy DN của kết quả, sau đó bind bằng chính DN này và mật khẩu được cung cấp.
+- **DN pattern:** directly constructs the DN from the username and known tree structure, e.g., `uid={0},ou=people`.
+- **Search then bind (user search):** searches for an entry using an LDAP filter, extracts the resulting DN, and then binds with that DN and the supplied password.
 
-**Cả hai đều dùng bind của LDAP server để xác thực mật khẩu.** Chúng khác nhau ở **cách xác định DN**, không phải ở việc chọn giữa bind và password comparison. Spring Security cũng có chiến lược so sánh mật khẩu riêng (`PasswordComparisonAuthenticator`), nhưng đó là chủ đề khác.
+**Both use the LDAP server's bind operation to authenticate the password.** They differ in **how the DN is resolved**, not in choosing between bind and password comparison. Spring Security also has a separate password comparison strategy (`PasswordComparisonAuthenticator`), which is a different topic.
 
-| Tiêu chí | Bind theo mẫu DN | Tìm DN rồi bind |
+| Criterion | Bind by DN pattern | Search then bind |
 | --- | --- | --- |
-| Cách có DN | Ghép username vào mẫu DN cấu hình | LDAP search trả entry và DN |
-| Search để tìm user | Thông thường không cần | Có |
-| Cấu trúc directory phù hợp | Người dùng ở vị trí có quy luật cố định | Người dùng phân bố ở nhiều nhánh hoặc login name không nằm trong RDN |
-| Input chính | Username + password | Username + password, cùng filter và search base |
-| Phụ thuộc tài khoản tìm kiếm | Thường không cần cho việc xác định DN | Cần quyền tìm/đọc entry, có thể bằng service account hoặc anonymous search khi server cho phép |
-| Chi phí điển hình | Ít một lượt search | Thêm lượt search trước bind |
-| Rủi ro cấu hình | Sai mẫu, sai RDN, sai nhánh | Sai filter/base/scope, thiếu quyền, không có hoặc nhiều entry khớp |
-| Kết quả xác thực mật khẩu | LDAP bind bằng DN người dùng | LDAP bind bằng DN vừa tìm được |
+| How the DN is obtained | Substitutes username into configured DN pattern | LDAP search returns the entry and its DN |
+| Search to locate user | Typically not needed | Yes |
+| Suitable directory structure | Users placed in predictable, fixed locations | Users distributed across multiple branches, or login name is not in the RDN |
+| Primary inputs | Username + password | Username + password, plus filter and search base |
+| Search account dependency | Usually not required for resolving the DN | Requires search/read permission on entries, via a service account or anonymous search if allowed by the server |
+| Typical cost | One fewer search round-trip | Adds a search round-trip before the bind |
+| Configuration risks | Wrong pattern, wrong RDN, wrong branch | Wrong filter/base/scope, insufficient permissions, zero or multiple matching entries |
+| Password verification outcome | LDAP bind with user DN | LDAP bind with the discovered DN |
 
-### Ví dụ cây thư mục
+### Directory Tree Example
 
 ```text
 dc=example,dc=org
@@ -54,75 +54,75 @@ dc=example,dc=org
     └── uid=ldap-reader
 ```
 
-Nếu ứng dụng chỉ xác thực người dùng trong `ou=people` và RDN luôn là `uid`, mẫu DN đơn giản hoạt động tốt. Nếu cả `ou=people` và `ou=contractors` đều chứa người dùng được phép đăng nhập, một truy vấn tìm DN trong phạm vi phù hợp sẽ linh hoạt hơn.
+If the application only authenticates users inside `ou=people` and the RDN is always `uid`, a simple DN pattern works well. If both `ou=people` and `ou=contractors` contain users allowed to log in, a DN search within an appropriate scope is more flexible.
 
-> **Phân biệt:** `uid=an.nguyen` là **RDN**; `ou=people` là nhánh cha; `dc=example,dc=org` là **base DN** của ví dụ; toàn bộ chuỗi `uid=an.nguyen,ou=people,dc=example,dc=org` là DN đầy đủ. Attribute `uid` là dữ liệu LDAP; DN là tên định vị entry trong cây thư mục.
+> **Distinction:** `uid=an.nguyen` is the **RDN**; `ou=people` is the parent branch; `dc=example,dc=org` is the **base DN** of the example; the entire string `uid=an.nguyen,ou=people,dc=example,dc=org` is the full DN. The `uid` attribute is LDAP data; the DN is the name locating the entry in the directory tree.
 
-## 2. Bind authentication là gì?
+## 2. What Is Bind Authentication?
 
-Trong **simple bind** trên một kênh LDAP được bảo vệ phù hợp, ứng dụng gửi danh tính người dùng và mật khẩu tới directory server. Server đánh giá danh tính, thông tin xác thực và chính sách tài khoản; kết quả là bind thành công hoặc thất bại.
+In a **simple bind** over a properly secured LDAP channel, the application sends the user identity and password to the directory server. The server evaluates the identity, credentials, and account policy; the result is either bind success or failure.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Spring Security
     participant D as LDAP server
     U->>A: username + password
-    A->>A: Xác định DN (mẫu hoặc search)
-    A->>D: Bind với user DN + password
-    alt Thành công
-        D-->>A: Bind thành công
-        A-->>U: Authentication đã xác thực
-    else Thất bại
-        D-->>A: Lỗi xác thực
-        A-->>U: Đăng nhập bị từ chối
+    A->>A: Resolve DN (pattern or search)
+    A->>D: Bind with user DN + password
+    alt Success
+        D-->>A: Bind succeeded
+        A-->>U: Authenticated Authentication
+    else Failure
+        D-->>A: Authentication error
+        A-->>U: Login rejected
     end
 ```
 
-Điểm cốt lõi:
+Core takeaways:
 
-1. **Ứng dụng không cần truy xuất `userPassword`** từ LDAP rồi so sánh với input. LDAP server thực hiện xác thực theo chính sách của nó.
-2. Cần **TLS được xác minh** (LDAPS hoặc StartTLS cấu hình đúng) để bảo vệ thông tin xác thực khi truyền qua mạng.
-3. Bind thành công xác nhận danh tính LDAP theo cơ chế đang dùng, nhưng **không tự trao quyền truy cập mọi API**. Authorization, nhóm, vai trò và chính sách ứng dụng vẫn phải được áp dụng.
-4. Không phải mọi lỗi đều là “mật khẩu sai”: sai DN, entry không tồn tại, tài khoản bị hạn chế, lỗi mạng, TLS hoặc LDAP server đều có thể làm đăng nhập thất bại.
+1. **The application does not need to fetch `userPassword`** from LDAP and compare it against input. The LDAP server performs authentication according to its own policies.
+2. **Verified TLS** (properly configured LDAPS or StartTLS) is required to protect credentials in transit over the network.
+3. A successful bind confirms the LDAP identity under the active mechanism, but **does not automatically grant access to every API**. Authorization, groups, roles, and application policies must still be enforced.
+4. Not every failure is "wrong password": a bad DN, missing entry, restricted account, network issue, TLS error, or LDAP server failure can also cause login to fail.
 
-Spring Security có `LdapAuthenticator` và implementation `BindAuthenticator`. Framework dùng chúng bên trong `AuthenticationProvider`/`AuthenticationManager` để làm việc với hệ thống xác thực của Spring Security.
+Spring Security includes `LdapAuthenticator` and its `BindAuthenticator` implementation. The framework uses them inside an `AuthenticationProvider`/`AuthenticationManager` to integrate with Spring Security's authentication system.
 
-## 3. Chiến lược A — bind trực tiếp theo mẫu DN
+## 3. Strategy A — Direct Bind by DN Pattern
 
-Giả sử mọi nhân viên đều ở:
+Suppose all employees live under:
 
 ```text
 ou=people,dc=example,dc=org
 ```
 
-và mỗi người có RDN theo dạng `uid=<loginId>`. Mẫu DN tương đối với base có thể là:
+and each person has an RDN formatted as `uid=<loginId>`. The DN pattern relative to the base can be:
 
 ```text
 uid={0},ou=people
 ```
 
-`{0}` được Spring Security thay bằng username khi xác thực. Với `an.nguyen`, DN tương ứng là:
+`{0}` is replaced by Spring Security with the username during authentication. For `an.nguyen`, the resulting DN is:
 
 ```text
 uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-**Luồng thực thi:**
+**Execution flow:**
 
 ```mermaid
 flowchart TD
-    A["Username: an.nguyen"] --> B["Mẫu: uid={0},ou=people"]
+    A["Username: an.nguyen"] --> B["Pattern: uid={0},ou=people"]
     B --> C["DN: uid=an.nguyen,ou=people,..."]
-    C --> D["Bind bằng DN + mật khẩu"]
-    D --> E{"Directory chấp nhận?"}
-    E -->|Có| F["Xác thực thành công"]
-    E -->|Không| G["Xác thực thất bại"]
+    C --> D["Bind with DN + password"]
+    D --> E{"Directory accepts?"}
+    E -->|Yes| F["Authentication succeeded"]
+    E -->|No| G["Authentication failed"]
 ```
 
-### 3.1. Ví dụ cấu hình Spring Security
+### 3.1. Spring Security Configuration Example
 
-Giả sử ứng dụng đã có bean `BaseLdapPathContextSource` trỏ đến `dc=example,dc=org`. Có thể khai báo `AuthenticationManager` dùng **DN pattern** như sau:
+Assuming the application already has a `BaseLdapPathContextSource` bean pointing to `dc=example,dc=org`, you can declare an `AuthenticationManager` using a **DN pattern** as follows:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -147,48 +147,48 @@ public class PatternBindSecurityConfig {
 }
 ```
 
-Đây là API cấu hình `LdapBindAuthenticationManagerFactory` được tài liệu Spring Security sử dụng. Lựa chọn này chỉ đúng khi **quy luật tạo DN** phù hợp directory thực tế.
+This is the `LdapBindAuthenticationManagerFactory` configuration API used in Spring Security documentation. This choice is only valid when the **DN naming rule** matches the actual directory.
 
-Trong ví dụ:
+In the example:
 
-- `setUserDnPatterns(...)` nhận mẫu **DN tương đối với base của context source**.
-- `{0}` đại diện username trong yêu cầu xác thực.
-- `createAuthenticationManager()` tạo thành phần Spring Security để xác thực; cách gắn nó với HTTP Basic, form login hoặc cơ chế khác được cấu hình ở tầng Security filter chain của ứng dụng.
-- Có thể có nhiều mẫu DN khi directory có vài vị trí cố định, nhưng phải thiết kế thứ tự và chính sách xử lý rõ ràng. Đừng mặc định hỗ trợ nhiều mẫu là giải pháp tốt cho một directory nhiều nhánh biến động.
+- `setUserDnPatterns(...)` accepts patterns representing **DNs relative to the context source's base**.
+- `{0}` represents the username in the authentication request.
+- `createAuthenticationManager()` builds the Spring Security component for authentication; how it connects to HTTP Basic, form login, or another mechanism is configured in the application's Security filter chain layer.
+- Multiple DN patterns can be supplied when a directory has a few fixed locations, provided the ordering and handling policy are clear. Do not assume multiple patterns are a good fit for a directory with many shifting branches.
 
-### 3.2. Khi nào mẫu DN phù hợp?
+### 3.2. When Is a DN Pattern Suitable?
 
-Mẫu DN thích hợp nếu:
+A DN pattern is suitable when:
 
-- Tất cả user có quy ước DN ổn định, ví dụ luôn là `uid=<loginId>,ou=people`.
-- Không cần tra cứu theo email, mã nhân sự hoặc một alias khác với RDN.
-- Các entry nằm trong một hoặc vài nhánh được kiểm soát.
-- Username có chính sách chuẩn hóa và ánh xạ nhất quán với RDN.
+- All users follow a stable DN convention, such as always `uid=<loginId>,ou=people`.
+- There is no need to look up by email, employee ID, or an alias other than the RDN.
+- Entries reside in one or a few controlled branches.
+- Usernames follow a normalization policy and map consistently to the RDN.
 
-**Ví dụ mẫu DN không phù hợp:**
+**Example where a DN pattern is unsuitable:**
 
 ```text
 cn=An Nguyen,ou=engineering,ou=people,dc=example,dc=org
 cn=Lan Tran,ou=sales,ou=people,dc=example,dc=org
 ```
 
-Nếu login name vẫn là `an.nguyen` hoặc `lan.tran`, không thể suy ra chính xác DN của họ bằng mẫu `uid={0},ou=people`. Chuyển sang chiến lược tìm DN sẽ hợp lý hơn.
+If the login names are still `an.nguyen` or `lan.tran`, their DNs cannot be derived accurately from `uid={0},ou=people`. Switching to the DN search strategy makes more sense.
 
-### 3.3. Giới hạn và rủi ro
+### 3.3. Limitations and Risks
 
-- **Đổi chỗ entry** (move sang OU khác) có thể khiến mẫu cũ không còn đúng.
-- **RDN không phải username**: entry có DN bắt đầu bằng `cn=...` dù attribute `uid` vẫn tồn tại.
-- **DN có ký tự đặc biệt**: DN tuân cú pháp RFC 4514; phải dùng khả năng xử lý DN của framework và kiểm soát input, không tự nối chuỗi `"uid=" + username + ",ou=people"` để đưa vào JNDI.
-- **DN đúng chưa đủ:** mật khẩu phải được directory chấp nhận và account phải đáp ứng chính sách đăng nhập.
-- **Không có search** nên không phát hiện trước các trường hợp username trùng ở nhiều nhánh; mẫu chỉ trỏ đến vị trí đã quy định.
+- **Moving entries** (into another OU) can break the old pattern.
+- **RDN is not the username**: an entry's DN starts with `cn=...` even though the `uid` attribute still exists.
+- **Special characters in DNs**: DNs follow RFC 4514 syntax; use the framework's DN handling and input validation—never concatenate strings like `"uid=" + username + ",ou=people"` into JNDI.
+- **A valid DN is not enough:** the password must be accepted by the directory and the account must satisfy login policies.
+- **Without search**, duplicate usernames across multiple branches are not detected upfront; the pattern only targets the specified location.
 
-Tính toán DN trực tiếp có thể tiết kiệm một lượt search, nhưng mức độ nhanh hơn còn phụ thuộc DNS, TCP/TLS, pooling, directory và thiết lập bind. Nên đo độ trễ thực tế khi chọn cấu hình.
+Computing the DN directly can save one search round-trip, though how much faster it is depends on DNS, TCP/TLS, pooling, directory load, and bind setup. Measure real latency when choosing a configuration.
 
-## 4. Chiến lược B — tìm DN rồi bind
+## 4. Strategy B — Search for DN Then Bind
 
-Khi username không đủ để xây DN hoặc người dùng ở nhiều nhánh, Spring Security có thể **tìm entry bằng LDAP filter** trước khi bind.
+When the username is not enough to construct the DN or users reside across multiple branches, Spring Security can **search for the entry using an LDAP filter** before binding.
 
-Ví dụ với username `an.nguyen`:
+Example with username `an.nguyen`:
 
 ```text
 Search base: ou=people
@@ -196,13 +196,13 @@ Filter:      (uid={0})
 Username:    an.nguyen
 ```
 
-Search sử dụng base DN của `ContextSource` kết hợp với `ou=people`, tương đương tìm dưới:
+The search combines the `ContextSource`'s base DN with `ou=people`, effectively searching under:
 
 ```text
 ou=people,dc=example,dc=org
 ```
 
-Nếu tìm được entry:
+If an entry is found:
 
 ```ldif
 dn: cn=An Nguyen,ou=engineering,ou=people,dc=example,dc=org
@@ -215,35 +215,35 @@ cn: An Nguyen
 sn: Nguyen
 ```
 
-Framework lấy **DN thực của entry** và dùng DN đó để thử bind bằng mật khẩu người dùng.
+The framework takes the **entry's actual DN** and uses that DN to attempt a bind with the user's password.
 
-### 4.1. Luồng tìm DN rồi bind
+### 4.1. Search-Then-Bind Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Spring Security
     participant D as LDAP directory
     U->>A: loginId + password
-    A->>D: Bind/search context (service account nếu cấu hình)
-    D-->>A: Cho phép search theo ACL
-    A->>D: Search dưới ou=people với (uid=loginId)
-    D-->>A: Entry cùng DN thực
-    A->>D: Bind bằng DN thực + password người dùng
-    D-->>A: Kết quả xác thực
-    A-->>U: Cho phép hoặc từ chối đăng nhập
+    A->>D: Bind/search context (service account if configured)
+    D-->>A: Search allowed per ACL
+    A->>D: Search under ou=people with (uid=loginId)
+    D-->>A: Entry with actual DN
+    A->>D: Bind with actual DN + user password
+    D-->>A: Authentication result
+    A-->>U: Allow or deny login
 ```
 
-**Không được nhầm hai danh tính:**
+**Never confuse the two identities:**
 
-- **Service account / manager DN** được dùng để tìm người dùng, nếu directory yêu cầu quyền search.
-- **User DN vừa tìm được** được dùng trong bước bind để xác thực mật khẩu của chính người dùng đăng nhập.
+- **Service account / manager DN** is used to search for the user, if the directory requires search permissions.
+- **Discovered user DN** is used in the bind step to authenticate the logging-in user's password.
 
-Việc service account tìm được entry **không xác nhận password của người dùng**. Chỉ bind bằng danh tính và mật khẩu người dùng mới kiểm tra thông tin xác thực trong chiến lược này.
+Having the service account locate an entry **does not verify the user's password**. Only binding with the user's identity and password verifies credentials in this strategy.
 
-### 4.2. Ví dụ cấu hình Spring Security
+### 4.2. Spring Security Configuration Example
 
-Thay thế bean `AuthenticationManager` của chiến lược A bằng một cấu hình sử dụng user search:
+Replace the `AuthenticationManager` bean from Strategy A with a configuration that uses user search:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -270,18 +270,18 @@ public class SearchBindSecurityConfig {
 }
 ```
 
-Ở đây:
+Here:
 
-- `setUserSearchBase("ou=people")` giới hạn nhánh tìm user. Nếu cấu hình base là `dc=example,dc=org`, vùng tìm bắt đầu dưới `ou=people,dc=example,dc=org`.
-- `setUserSearchFilter("(uid={0})")` tìm theo attribute LDAP `uid`; `{0}` là placeholder cho username.
-- DN từ **entry tìm thấy** được sử dụng cho bước xác thực tiếp theo; vì vậy cách này vẫn hoạt động nếu RDN là `cn=...` hoặc người dùng nằm ở OU con.
-- Bộ lọc cần được framework xử lý tham số/escaping theo cơ chế hỗ trợ; không tự nối username vào chuỗi filter thô.
+- `setUserSearchBase("ou=people")` narrows the user search branch. If the configured base is `dc=example,dc=org`, searching starts under `ou=people,dc=example,dc=org`.
+- `setUserSearchFilter("(uid={0})")` searches by the LDAP `uid` attribute; `{0}` is the username placeholder.
+- The DN from the **found entry** is used for the subsequent authentication step, so this still works when the RDN is `cn=...` or the user lives in a sub-OU.
+- The filter relies on the framework's parameter/escaping handling; never concatenate the username into a raw filter string.
 
-Hai class cấu hình mẫu trên là **hai lựa chọn thay thế**. Không đăng ký cả hai bean `AuthenticationManager` cùng một tên trong ứng dụng; chọn chiến lược đúng với directory và chỉ tạo bean tương ứng.
+The two sample configuration classes above are **mutually exclusive alternatives**. Do not register both `AuthenticationManager` beans under the same name in the application; pick the strategy matching your directory and define only that bean.
 
-### 4.3. Cấu hình ContextSource dành cho user search
+### 4.3. Configuring a ContextSource for User Search
 
-Khi directory không cho phép tìm người dùng ở chế độ anonymous, ứng dụng cần tài khoản đọc hạn chế để thực hiện bước tìm DN. Ví dụ bean context source có cấu hình tách URL/base:
+When the directory disallows anonymous user searches, the application needs a restricted read account to perform the DN lookup step. Example context source bean with separated URL/base configuration:
 
 ```java
 import java.util.List;
@@ -313,7 +313,7 @@ public class SecurityLdapContextConfig {
 }
 ```
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 app:
@@ -324,21 +324,21 @@ app:
     reader-password: ${LDAP_READER_PASSWORD}
 ```
 
-Lưu ý:
+Notes:
 
-1. Với constructor `DefaultSpringSecurityContextSource(List<String>, String)`, phần URL **không chứa base DN**; `baseDn` được truyền qua tham số riêng. Đừng ghép base hai lần.
-2. `reader-dn` là account dùng để tra cứu, không phải DN của user đang đăng nhập. Chỉ cấp quyền **search** và đọc các attribute tối thiểu cần thiết.
-3. `reader-password` phải được quản lý bằng môi trường/secret manager và không ghi vào log.
-4. Bean này có thể được chia sẻ với các thành phần cần cùng directory, nhưng **Spring Data LDAP repository và Spring Security LDAP authentication không tự động là một bean/hợp đồng giống nhau**. Kiểm tra cách wiring context source của từng tầng.
-5. Trong trường hợp chỉ dùng DN pattern, việc khai báo service account để tìm user thường không cần thiết; có thể tạo context source mà không thiết lập reader DN/password nếu server/luồng phù hợp.
+1. With the `DefaultSpringSecurityContextSource(List<String>, String)` constructor, the URL portion **must not include the base DN**; `baseDn` is passed as a separate parameter. Do not append the base twice.
+2. `reader-dn` is the lookup account, not the logging-in user's DN. Grant only **search** permissions and read access to the minimal required attributes.
+3. `reader-password` must be managed via environment variables or a secret manager and never written to logs.
+4. This bean can be shared with components using the same directory, but **Spring Data LDAP repositories and Spring Security LDAP authentication do not automatically form the same bean/contract**. Verify how each layer wires its context source.
+5. When using only a DN pattern, declaring a service account for user lookup is generally unnecessary; a context source can be created without setting a reader DN/password if the server and flow allow it.
 
-Nếu dùng Spring Boot LDAP auto-configuration, cần đối chiếu với các property `spring.ldap.*` và bean đã được Boot tạo trước khi tự khai báo thêm context source, tránh xung đột nhiều bean hoặc khác base DN.
+If using Spring Boot LDAP auto-configuration, check `spring.ldap.*` properties and any beans Boot already creates before defining an extra context source, to avoid multiple conflicting beans or mismatched base DNs.
 
-## 5. Khi nào search tốt hơn pattern?
+## 5. When Is Search Better Than a Pattern?
 
-### 5.1. Một account nhưng nhiều cách tổ chức DN
+### 5.1. One Account Model, Multiple DN Organizations
 
-Xét các entry:
+Consider these entries:
 
 ```text
 uid=an.nguyen,ou=employees,dc=example,dc=org
@@ -346,13 +346,13 @@ cn=Lan Tran,ou=engineering,ou=people,dc=example,dc=org
 cn=Minh Le,ou=contractors,dc=example,dc=org
 ```
 
-Nếu cả ba entry đều có attribute `uid` tương ứng, có thể chọn search base đủ rộng và filter `(uid={0})`. Tuy vậy **phạm vi rộng hơn làm tăng khối lượng search và có thể chạm chính sách bảo mật**.
+If all three entries have the matching `uid` attribute, you can choose a sufficiently broad search base and the filter `(uid={0})`. However, **a broader scope increases search workload and can touch security boundaries**.
 
-Không nên tùy ý đặt search base ở gốc toàn directory nếu chỉ một nhánh cần được phép đăng nhập. Hãy xác định **phạm vi người dùng hợp lệ**, index và ACL. Nếu cần nhiều vùng khác nhau, cân nhắc tổ chức cây, nhiều nguồn xác thực có chủ đích hoặc một quy ước tìm user thống nhất.
+Do not arbitrarily set the search base to the root of the entire directory when only one branch should be permitted to log in. Define the **valid user scope**, indexes, and ACLs. If multiple distinct areas are needed, consider tree organization, intentional multiple authentication sources, or a unified user-lookup convention.
 
-### 5.2. Đăng nhập theo email hoặc alias
+### 5.2. Logging In with Email or Alias
 
-Một người dùng có thể có:
+A user might have:
 
 ```ldif
 dn: cn=An Nguyen,ou=people,dc=example,dc=org
@@ -363,33 +363,33 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-Nếu ứng dụng cho phép đăng nhập bằng email, mẫu DN `uid={0},ou=people` không suy ra DN từ email. Một cấu hình search theo `mail` có thể phù hợp nếu server cho phép:
+If the application permits login by email, the DN pattern `uid={0},ou=people` cannot derive the DN from the email. Searching by `mail` can work if the server supports it:
 
 ```java
 factory.setUserSearchBase("ou=people");
 factory.setUserSearchFilter("(mail={0})");
 ```
 
-Trước khi sử dụng email làm định danh đăng nhập, phải xác định **tính duy nhất** trong phạm vi search. `mail` có thể đa trị hoặc được chia sẻ; không nên tự chọn entry đầu tiên khi filter trả nhiều kết quả.
+Before using email as a login identifier, confirm **uniqueness** within the search scope. `mail` can be multi-valued or shared; never silently pick the first entry if the filter returns multiple results.
 
-### 5.3. Đánh đổi hiệu năng
+### 5.3. Performance Trade-Offs
 
-| Yếu tố | DN pattern | Search rồi bind |
+| Factor | DN pattern | Search then bind |
 | --- | --- | --- |
-| Số thao tác LDAP để định vị user | Không cần search riêng | Thêm search |
-| Phụ thuộc index của `uid`/`mail` | Ít hơn trong bước định vị | Đáng kể khi số entry lớn |
-| Linh hoạt khi OU thay đổi | Thấp | Cao hơn nếu search base vẫn bao phủ |
-| Phân quyền cần thiết để định vị | Không cần quyền tìm entry riêng trong trường hợp đơn giản | Cần quyền search của reader/anonymous |
-| Bề mặt lỗi bổ sung | Mẫu DN/RDN không đúng | Query, filter, ACL, không tìm thấy hoặc trùng entry |
-| Độ trễ thực tế | Phụ thuộc connect/TLS/bind | Phụ thuộc connect/TLS/search/bind/response |
+| LDAP operations to locate user | No separate search needed | Adds a search |
+| Reliance on `uid`/`mail` indexes | Lower during the locate step | Significant when entry count is large |
+| Flexibility when OUs change | Low | Higher if the search base still covers them |
+| Permissions needed to locate user | No separate entry-search permission needed in simple cases | Requires search permission for reader/anonymous |
+| Additional failure surface | Wrong DN/RDN pattern | Query, filter, ACL, missing entry, or duplicate entries |
+| Real-world latency | Depends on connect/TLS/bind | Depends on connect/TLS/search/bind/response |
 
-Không thể kết luận “pattern luôn nhanh hơn” chỉ từ số thao tác. Connection pool, TLS, chỉ mục, vị trí LDAP server, referral và độ rộng search base có thể làm thay đổi kết quả. Đo p50/p95 và tỷ lệ lỗi trong môi trường tương tự production trước khi tối ưu.
+You cannot conclude "pattern is always faster" purely from operation count. Connection pooling, TLS, indexing, LDAP server locality, referrals, and search base breadth can all shift results. Measure p50/p95 latency and error rates in a production-like environment before optimizing.
 
-## 6. Điểm dễ nhầm: LDAP bind, Spring Data LDAP và authorization
+## 6. Common Confusion: LDAP Bind, Spring Data LDAP, and Authorization
 
-### 6.1. Bind khác repository query
+### 6.1. Bind Is Different from a Repository Query
 
-Spring Data LDAP có thể cung cấp:
+Spring Data LDAP might provide:
 
 ```java
 public interface PersonRepository
@@ -399,15 +399,15 @@ public interface PersonRepository
 }
 ```
 
-Đây là API **truy vấn entry** theo attribute đã ánh xạ. Nó không có chức năng mặc định xác nhận mật khẩu user theo LDAP bind.
+This is an API for **querying entries** by mapped attributes. It has no built-in functionality to verify a user's password via LDAP bind.
 
-Một thiết kế rủi ro là đọc `userPassword` qua repository rồi tự so sánh. Với LDAP bind, password thường không được trả về cho client; cách lưu và kiểm tra mật khẩu thuộc chính sách directory. Spring Security đã có cơ chế bind đúng mục đích này.
+A risky design is reading `userPassword` through a repository and comparing it manually. With LDAP bind, passwords are typically never returned to the client; how passwords are stored and verified belongs to the directory's policy. Spring Security already provides the proper bind mechanism for this purpose.
 
-### 6.2. Authenticated khác authorized
+### 6.2. Authenticated Is Different from Authorized
 
-Một bind thành công xác nhận credentials theo LDAP, nhưng quyền vào API như `/admin` cần được xác định riêng. Spring Security có `LdapAuthoritiesPopulator` để lấy group/authority; thành viên nhóm có thể được lưu ở entry `groupOfNames` dưới `ou=groups` với attribute `member` chứa DN.
+A successful bind confirms credentials with LDAP, but permissions for APIs such as `/admin` must be determined separately. Spring Security offers `LdapAuthoritiesPopulator` to load groups/authorities; group memberships might be stored in `groupOfNames` entries under `ou=groups` with `member` attributes holding DNs.
 
-Ví dụ:
+Example:
 
 ```ldif
 dn: cn=report-readers,ou=groups,dc=example,dc=org
@@ -417,71 +417,71 @@ cn: report-readers
 member: uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Quy tắc nhóm thực tế phụ thuộc schema, server, search base và ACL. Một số directory có thuộc tính vận hành `memberOf`, nhưng không nên giả định mọi server đều tự cung cấp nó.
+Actual group rules depend on schema, server, search base, and ACLs. Some directories provide an operational `memberOf` attribute, though you should not assume every server provides it automatically.
 
-**Cả hai chiến lược pattern/search đều cần thiết kế authorization độc lập.** Việc bind thành công không tự động mang lại `ROLE_ADMIN`.
+**Both the pattern and search strategies require independent authorization design.** A successful bind does not automatically grant `ROLE_ADMIN`.
 
-### 6.3. Active Directory có thể có quy ước riêng
+### 6.3. Active Directory May Have Different Conventions
 
-Một số triển khai Active Directory sử dụng User Principal Name như `an.nguyen@example.org`, thay vì DN trong yêu cầu bind. Spring Security cung cấp provider dành riêng cho một số kiểu tích hợp AD, ví dụ `ActiveDirectoryLdapAuthenticationProvider`.
+Some Active Directory deployments use a User Principal Name like `an.nguyen@example.org` instead of a DN in the bind request. Spring Security provides dedicated providers for certain AD integration styles, such as `ActiveDirectoryLdapAuthenticationProvider`.
 
-Vì vậy ví dụ pattern và search trong bài áp dụng cho mô hình LDAP DN phổ biến; nếu tích hợp Active Directory, cần kiểm tra login name, domain, referral và chính sách tài khoản theo hệ thống thực tế.
+Accordingly, the pattern and search examples in this lesson apply to common LDAP DN models; when integrating with Active Directory, check login names, domains, referrals, and account policies in your target environment.
 
-## 7. Bảo mật: DN, filter, credentials và TLS
+## 7. Security: DNs, Filters, Credentials, and TLS
 
-### 7.1. Dùng đúng placeholder và escaping
+### 7.1. Using Proper Placeholders and Escaping
 
-Có hai ngữ cảnh cần phân biệt:
+Two contexts must be distinguished:
 
-| Ngữ cảnh | Ví dụ | Rủi ro nếu tự nối chuỗi |
+| Context | Example | Risk if concatenated manually |
 | --- | --- | --- |
-| **DN/RDN** | `uid={0},ou=people` | Ký tự đặc biệt của DN có thể làm sai ý nghĩa tên |
-| **LDAP filter** | `(uid={0})` | Các ký tự `*`, `(`, `)`, `\` và null có cú pháp đặc biệt trong filter |
+| **DN/RDN** | `uid={0},ou=people` | DN special characters can alter the meaning of the name |
+| **LDAP filter** | `(uid={0})` | Characters `*`, `(`, `)`, `\`, and null have special meaning in filters |
 
-**DN escaping và filter escaping là hai quy tắc khác nhau.** Không dùng một hàm escape tùy tiện cho cả hai. Ưu tiên cơ chế sinh DN và thay tham số do Spring Security/Spring LDAP cung cấp; không tự tạo raw filter hoặc raw DN từ dữ liệu chưa được kiểm soát.
+**DN escaping and filter escaping follow two different rulesets.** Never reuse an arbitrary escape function for both. Prefer the DN construction and parameter substitution provided by Spring Security/Spring LDAP; never build raw filters or raw DNs from untrusted input.
 
-Đối với giá trị username do client gửi, hãy thiết kế chính sách độ dài, định dạng và chuẩn hóa rõ ràng. Chẳng hạn, login ID chỉ cho phép một tập ký tự được định nghĩa trước nếu chính sách tổ chức yêu cầu. Không tự biến email thành DN mà bỏ qua ký tự đặc biệt.
+For client-supplied usernames, define clear length, format, and normalization policies. For instance, allow only a predefined character set for login IDs if organizational policy permits. Never turn an email into a DN directly while ignoring special characters.
 
-### 7.2. Mật khẩu và bind an toàn
+### 7.2. Passwords and Secure Binds
 
-- Chỉ gửi credentials qua **LDAPS** hoặc **StartTLS** đã được thương lượng và xác minh chứng chỉ; không tắt hostname verification.
-- Không ghi password vào log, tracing span, metrics tag, exception detail hoặc query parameter URL.
-- Từ chối mật khẩu rỗng theo chính sách ứng dụng và kiểm thử điều này, vì directory có thể có hành vi anonymous/unauthenticated bind đặc thù.
-- Service account dùng để tìm DN có quyền tối thiểu và mật khẩu được quản lý qua secret store.
-- Các phiên bind người dùng phải được đóng/giải phóng phù hợp; không chia sẻ nhầm context đã xác thực của user khác.
-- Khi login thất bại, trả thông báo phù hợp như “Thông tin đăng nhập không hợp lệ” để hạn chế tiết lộ user có tồn tại hay không; vẫn cần telemetry nội bộ để phân biệt lỗi dịch vụ và lỗi credentials.
+- Send credentials only over **LDAPS** or **StartTLS** with negotiated TLS and certificate verification; never disable hostname verification.
+- Never write passwords to logs, tracing spans, metrics tags, exception details, or URL query parameters.
+- Reject empty passwords per application policy and test this behavior, as directories can have specific anonymous/unauthenticated bind behavior.
+- Give the service account used for DN lookup least-privilege permissions and manage its password via a secret store.
+- Ensure user bind contexts are properly closed/released; never accidentally share another user's authenticated context.
+- On login failure, return an appropriate message such as "Invalid credentials" to limit user enumeration, while keeping internal telemetry to distinguish service errors from credential errors.
 
-### 7.3. Chính sách tài khoản thuộc directory
+### 7.3. Directory-Enforced Account Policies
 
-Directory có thể áp dụng khóa tài khoản, hết hạn mật khẩu, yêu cầu đổi mật khẩu, thời gian cho phép đăng nhập hoặc các control riêng. Spring Security phải xử lý đúng tín hiệu có thể nhận được từ LDAP server; **không suy rằng bind thành công là đủ** để bỏ qua chính sách nghiệp vụ như tài khoản nội bộ bị vô hiệu hóa.
+Directories may enforce account lockouts, password expiration, forced password changes, allowed login hours, or custom controls. Spring Security must properly handle signals returned by the LDAP server; **never assume a successful bind is enough** to bypass business policies such as an internally disabled account.
 
-Trong ứng dụng có yêu cầu bảo mật cao, cần giới hạn tần suất đăng nhập, dùng MFA khi phù hợp và quản lý session/token sau khi xác thực.
+In applications with strict security requirements, apply login rate limiting, use MFA where appropriate, and manage sessions/tokens after authentication.
 
-## 8. Xử lý các tình huống không tìm thấy hoặc trùng người dùng
+## 8. Handling User Not Found or Duplicate User Cases
 
-### 8.1. Không tìm thấy entry
+### 8.1. No Entry Found
 
-Với DN pattern, việc bind sai vì DN giả định không tồn tại có thể được biểu diễn chung với thất bại xác thực; framework không nhất thiết cần search riêng để tìm user.
+With a DN pattern, a failed bind because the assumed DN does not exist may surface alongside general authentication failure; the framework does not necessarily perform a separate search to locate the user.
 
-Với search rồi bind, có thể có bước search không khớp entry nào trước khi mật khẩu được thử. API công khai vẫn nên dùng thông báo đăng nhập thất bại phù hợp; log nội bộ ghi loại nguyên nhân **không kèm thông tin bí mật**.
+With search then bind, the search step may match no entry before the password is ever tried. Public APIs should still return a generic login-failure response; internal logs record the failure category **without secret data**.
 
-### 8.2. Nhiều entry khớp cùng filter
+### 8.2. Multiple Entries Matching the Same Filter
 
-Search filter `(uid={0})` có thể trả nhiều entry nếu directory không cưỡng chế uniqueness trong phạm vi. Một chiến lược xác thực an toàn không nên **âm thầm lấy entry đầu tiên** rồi bind.
+A search filter `(uid={0})` can return multiple entries if the directory does not enforce uniqueness across the search scope. A secure authentication strategy must never **silently pick the first entry** and bind.
 
-Khi gặp nhiều entry, cần điều tra chính sách đặt tên, search base, schema, đồng bộ dữ liệu và quy tắc duy nhất. Spring Security LDAP user search yêu cầu kết quả định danh phù hợp; test tình huống trùng để biết loại lỗi/ngoại lệ cụ thể của phiên bản đang dùng.
+When encountering multiple entries, investigate naming conventions, search base, schema, data synchronization, and uniqueness constraints. Spring Security LDAP user search expects an unambiguous single result; test duplicate scenarios to observe the exact error/exception thrown by your version.
 
-### 8.3. Search và bind dùng danh tính khác nhau
+### 8.3. Search and Bind Use Different Identities
 
-Một dịch vụ LDAP có thể cho reader tìm `uid` nhưng không cho đọc mọi attribute nhạy cảm. Khi bind thành công với user, tập attribute đọc được còn có thể thay đổi theo quyền của người dùng đó.
+An LDAP service might allow a reader account to search `uid` while blocking access to sensitive attributes. Once bound as the user, the readable attribute set may also change according to that user's permissions.
 
-Vì vậy đừng suy rằng `ContextSource` dùng cho search có thể đọc tất cả thuộc tính, hay bind của user có thể xem mọi group. Khi cần thông tin nhóm cho authorization, cấu hình `LdapAuthoritiesPopulator` theo đúng quyền và schema.
+Therefore, do not assume the `ContextSource` used for searching can read all attributes, or that a user bind can view all groups. When group information is needed for authorization, configure `LdapAuthoritiesPopulator` in line with actual permissions and schema.
 
-## 9. Kiểm thử tích hợp với LDAP directory
+## 9. Integration Testing with an LDAP Directory
 
-Unit test cho logic controller hoặc service có thể mock `AuthenticationManager`, nhưng **không thể chứng minh** DN pattern, LDAP filter, TLS, bind hay ACL trên server thực sự hoạt động. Với tích hợp Spring Security LDAP, nên chuẩn bị directory kiểm thử có dữ liệu giả và schema phù hợp.
+Unit tests for controller or service logic can mock `AuthenticationManager`, but they **cannot prove** that the DN pattern, LDAP filter, TLS, bind, or server ACLs actually work. For Spring Security LDAP integration, set up a test directory with dummy data and matching schema.
 
-### 9.1. Fixture minh họa
+### 9.1. Illustrative Fixture
 
 ```ldif
 dn: dc=example,dc=org
@@ -509,29 +509,29 @@ objectClass: organizationalUnit
 ou: service
 ```
 
-Bộ LDIF chỉ minh họa **cấu trúc entry**, chưa chứa mật khẩu/test account có thể đăng nhập ngay. Cần cấp password giả và cấu hình reader DN, nhóm, ACL, TLS theo cơ chế của LDAP test server. Không sao chép credential production vào fixture.
+This LDIF set only illustrates **entry structure**; it does not yet include passwords or test accounts ready for immediate login. Provide dummy passwords and configure the reader DN, groups, ACLs, and TLS according to your LDAP test server. Never copy production credentials into fixtures.
 
-Nếu cần kiểm tra ưu điểm của search, tạo thêm entry có `uid=lan.tran` nhưng DN dùng `cn=Lan Tran,ou=people,...`, đảm bảo entry hợp lệ theo schema và quy tắc đặt tên.
+To test the advantage of searching, add an entry with `uid=lan.tran` whose DN uses `cn=Lan Tran,ou=people,...`, ensuring the entry is valid per schema and naming rules.
 
-### 9.2. Ma trận kiểm thử
+### 9.2. Test Matrix
 
-| Tình huống | DN pattern | Search rồi bind |
+| Scenario | DN pattern | Search then bind |
 | --- | --- | --- |
-| User dưới đúng `ou=people`, mật khẩu đúng | Thành công nếu DN khớp mẫu | Thành công nếu search tìm đúng DN |
-| Mật khẩu sai | Từ chối | Tìm được DN nhưng bind thất bại |
-| Username không tồn tại | Từ chối | Không tìm được DN |
-| User có RDN `cn=...` thay vì `uid=...` | Mẫu `uid={0}` thường thất bại | Có thể thành công với filter `uid` |
-| User chuyển OU | Mẫu cũ có thể thất bại | Thành công nếu search base còn bao phủ |
-| Search account không được phép đọc `uid` | Ít ảnh hưởng đến bước xây DN | Có thể không tìm thấy entry hoặc bị từ chối |
-| Nhiều entry cùng `uid` | Mẫu chỉ định một vị trí | Phải xử lý trùng/không rõ danh tính |
-| Input có ký tự đặc biệt | Xác minh DN handling | Xác minh filter parameter/escaping |
-| TLS certificate không tin cậy | Kết nối phải thất bại an toàn | Kết nối phải thất bại an toàn |
-| Password rỗng | Từ chối | Từ chối |
-| LDAP không khả dụng | Lỗi hệ thống cần phân loại | Lỗi hệ thống cần phân loại |
+| User directly under `ou=people`, right password | Succeeds if DN matches pattern | Succeeds if search finds right DN |
+| Wrong password | Rejected | DN found, but bind fails |
+| Non-existent username | Rejected | DN not found |
+| User with RDN `cn=...` instead of `uid=...` | Pattern `uid={0}` typically fails | Can succeed with `uid` filter |
+| User moved to another OU | Old pattern can fail | Succeeds if search base still covers it |
+| Search account cannot read `uid` | Little impact on DN construction | May not find entry or be denied |
+| Multiple entries with same `uid` | Pattern targets one specific path | Must handle duplicate/ambiguous identity |
+| Input with special characters | Verify DN handling | Verify filter parameter/escaping |
+| Untrusted TLS certificate | Connection must fail safely | Connection must fail safely |
+| Empty password | Rejected | Rejected |
+| LDAP unavailable | System error requiring classification | System error requiring classification |
 
-### 9.3. Kiểm tra phần xác thực độc lập với web layer
+### 9.3. Testing Authentication Independently from the Web Layer
 
-Trong test với directory đã seed và `AuthenticationManager` cấu hình theo một trong hai cách, có thể gửi token:
+In a test with a seeded directory and `AuthenticationManager` configured via either strategy, you can submit a token:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -545,45 +545,45 @@ Authentication result = authenticationManager.authenticate(
     )
 );
 
-// Với tài khoản và mật khẩu đúng trong test directory:
+// With a valid account and password in the test directory:
 boolean authenticated = result.isAuthenticated();
 ```
 
-Ví dụ có chủ ý **không đưa mật khẩu thật**. Test cần assert `authenticated` và kiểm tra tên principal/authorities theo hợp đồng ứng dụng; test mật khẩu sai cần assert loại ngoại lệ xác thực phù hợp. Đây là **integration test** vì có LDAP server, không phải unit test với `AuthenticationManager` mock.
+This example intentionally **omits a real password**. Tests should assert `authenticated` and check the principal name/authorities against the application contract; wrong-password tests should assert the expected authentication exception type. This is an **integration test** because it uses an LDAP server, not a unit test with a mocked `AuthenticationManager`.
 
-Sau đó kiểm thử thêm đường đi HTTP (form login, HTTP Basic hoặc API sử dụng provider) để bảo đảm filter chain thực sự dùng `AuthenticationManager` được cấu hình. Có bean `AuthenticationManager` nhưng không tích hợp đúng vào HTTP security không tự bảo đảm endpoint đã được bảo vệ.
+Follow up by testing the HTTP path (form login, HTTP Basic, or an API using the provider) to verify the filter chain actually uses the configured `AuthenticationManager`. Having an `AuthenticationManager` bean that is not properly wired into HTTP security does not protect endpoints.
 
-### 9.4. Những chỉ số nên theo dõi
+### 9.4. Metrics Worth Tracking
 
-Không cần ghi dữ liệu nhạy cảm để quan sát đăng nhập. Các metric hữu ích gồm:
+Observing logins does not require recording sensitive data. Useful metrics include:
 
-- Số lần xác thực thành công/thất bại theo **loại kết quả cố định**.
-- Thời gian `authentication_e2e` từ lúc nhận yêu cầu đến kết quả.
-- Với search strategy: thời gian tìm DN và số trường hợp không tìm thấy/trùng entry.
-- Tỷ lệ timeout/kết nối lỗi LDAP và tình trạng TLS/connection pool.
-- Tỷ lệ thất bại sau khi deployment hoặc thay đổi directory layout.
+- Successful/failed authentication counts grouped by **fixed result category**.
+- `authentication_e2e` duration from request arrival to result.
+- For the search strategy: DN lookup duration and counts of missing/duplicate entries.
+- LDAP timeout/connection error rates and TLS/connection pool health.
+- Failure rates after deployments or directory layout changes.
 
-Đừng đặt `uid`, DN đầy đủ hoặc email vào tag của metrics: vừa làm số series tăng mạnh, vừa có thể tiết lộ danh tính người dùng.
+Never put `uid`, full DNs, or email addresses into metric tags: it explodes series cardinality and can leak user identities.
 
-## 10. Lỗi cấu hình thường gặp
+## 10. Common Configuration Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| DN pattern đúng với một số user, sai với user khác | User ở OU khác hoặc RDN không dùng `uid` | Kiểm tra DN thực và quy ước đặt tên; cân nhắc user search |
-| Mẫu `uid={0},ou=people` không tìm được user | Base DN của context source khác dự kiến | Đối chiếu base DN và full DN; tránh ghép base lặp |
-| Search không ra kết quả | Sai `userSearchBase`, filter, quyền của reader hoặc attribute | Thử tìm trong LDAP test bằng reader account |
-| Search trả nhiều user | `uid`/`mail` không duy nhất trong phạm vi | Thu hẹp phạm vi hoặc cưỡng chế uniqueness, không chọn ngẫu nhiên |
-| Bind thất bại dù search có entry | Mật khẩu sai, DN không hợp lệ, account bị khóa/hạn chế hoặc TLS/network lỗi | Phân loại kết quả bind và xem log server đã bảo vệ |
-| `AuthenticationManager` không được HTTP layer sử dụng | Security filter chain wiring thiếu hoặc cấu hình nhiều manager | Viết integration test qua endpoint |
-| Có bind thành công nhưng `ROLE_ADMIN` trống | Chưa cấu hình group/authority mapping hoặc không đủ quyền đọc nhóm | Kiểm tra `LdapAuthoritiesPopulator`, schema `member`/`memberOf` và ACL |
-| LDAP filter chứa raw input | Tự ghép chuỗi filter | Dùng placeholder/parameter của framework và test ký tự đặc biệt |
-| Dùng LDAPS nhưng SSL handshake lỗi | CA, hostname/truststore hoặc TLS version sai | Xem cấu hình chứng chỉ; không tắt xác minh TLS |
-| Test chạy xanh với mock nhưng server thật lỗi | Unit test không kiểm tra LDAP DN/filter/schema | Thêm integration test có directory thật |
-| Dùng `LdapRepository` để so mật khẩu | Nhầm dữ liệu entry với xác thực bind | Dùng Spring Security LDAP bind provider đúng mục đích |
+| DN pattern works for some users, fails for others | Users live in other OUs or RDNs do not use `uid` | Check actual DNs and naming conventions; consider user search |
+| Pattern `uid={0},ou=people` cannot find user | Context source base DN differs from expected | Compare base DN and full DN; avoid duplicating the base |
+| Search returns no results | Wrong `userSearchBase`, filter, reader permissions, or attribute | Test searching in test LDAP with the reader account |
+| Search returns multiple users | `uid`/`mail` not unique within scope | Narrow scope or enforce uniqueness; never pick randomly |
+| Bind fails despite search finding entry | Wrong password, invalid DN, locked/restricted account, or TLS/network error | Classify bind error and check secured server logs |
+| `AuthenticationManager` unused by HTTP layer | Missing filter chain wiring or multiple managers configured | Write an integration test through the endpoint |
+| Bind succeeds but `ROLE_ADMIN` is missing | Group/authority mapping unconfigured or insufficient group read permissions | Check `LdapAuthoritiesPopulator`, `member`/`memberOf` schema, and ACLs |
+| LDAP filter contains raw input | Manual filter string concatenation | Use framework placeholders/parameters and test special characters |
+| LDAPS enabled but SSL handshake fails | Wrong CA, hostname/truststore, or TLS version | Inspect certificate configuration; never disable TLS verification |
+| Mock tests pass green, real server fails | Unit tests do not exercise LDAP DN/filter/schema | Add integration tests with a real directory |
+| Using `LdapRepository` to compare passwords | Confusing entry data with bind authentication | Use Spring Security's LDAP bind provider as intended |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercise
 
-Giả định directory có hai người:
+Suppose a directory contains two people:
 
 ```text
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
@@ -593,37 +593,37 @@ dn: cn=Lan Tran,ou=people,dc=example,dc=org
 uid: lan.tran
 ```
 
-Ứng dụng dùng `dc=example,dc=org` làm base DN.
+The application uses `dc=example,dc=org` as its base DN.
 
-**Câu 1.** Với mẫu `uid={0},ou=people`, người dùng nào có DN phù hợp? Vì sao?
+**Question 1.** With the pattern `uid={0},ou=people`, which user has a matching DN? Why?
 
-**Câu 2.** Nếu dùng search filter `(uid={0})` dưới `ou=people`, vì sao có thể tìm được cả hai entry?
+**Question 2.** If using search filter `(uid={0})` under `ou=people`, why can both entries be found?
 
-**Câu 3.** Search bằng reader account thành công có chứng minh mật khẩu user đúng không?
+**Question 3.** Does a successful search with the reader account prove that the user's password is correct?
 
-**Câu 4.** Khi người dùng nhập password sai, có nên trả “User tồn tại nhưng password sai” cho client không?
+**Question 4.** When a user enters an incorrect password, should the application return "User exists, wrong password" to the client?
 
-**Câu 5.** Một directory có 200.000 người dùng, login name được lưu trong `uid` nhưng phân tán ở nhiều OU. Nên đánh giá những yếu tố nào trước khi chọn search rồi bind?
+**Question 5.** A directory has 200,000 users whose login names are stored in `uid` across many OUs. What factors should be evaluated before choosing search then bind?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **`an.nguyen`** có DN phù hợp vì entry dùng RDN `uid=an.nguyen` dưới `ou=people`. Người dùng `lan.tran` có RDN `cn=Lan Tran` nên mẫu `uid=lan.tran,...` không trỏ đúng entry.
-2. Filter dùng **giá trị attribute `uid`**, không yêu cầu DN bắt đầu bằng `uid=...`; nếu hai entry đều nằm trong search scope và reader có quyền, cả hai có thể được tìm thấy.
-3. **Không.** Reader account chỉ tìm được DN; bước bind bằng user DN và password mới xác thực thông tin người dùng.
-4. Thông thường không; cung cấp thông báo thất bại phù hợp để hạn chế liệt kê tài khoản. Log nội bộ chỉ nên ghi loại lỗi cần chẩn đoán và được bảo vệ.
-5. Search base/scope, index cho `uid`, tính duy nhất, quyền service account, TLS, timeout, connection pool, tỷ lệ lỗi, số lượt search, các OU hợp lệ và độ trễ p95/p99.
+1. **`an.nguyen`** has a matching DN because the entry uses the RDN `uid=an.nguyen` under `ou=people`. User `lan.tran` has the RDN `cn=Lan Tran`, so the pattern `uid=lan.tran,...` does not point to the right entry.
+2. The filter queries the **`uid` attribute value** rather than requiring the DN to start with `uid=...`; if both entries are within the search scope and the reader has permission, both can be found.
+3. **No.** The reader account only locates the DN; the subsequent bind using the user DN and password is what authenticates the user's credentials.
+4. Usually no; return an appropriate failure message to limit account enumeration. Internal logs should record only the diagnostic error category and be protected.
+5. Search base/scope, indexing on `uid`, uniqueness, service account permissions, TLS, timeouts, connection pooling, error rates, search volume, valid OUs, and p95/p99 latency.
 
-## 12. Ghi nhớ cốt lõi
+## 12. Key Takeaways
 
-**Bind theo mẫu DN** phù hợp khi có thể suy ra chính xác DN từ username và một cấu trúc directory ổn định. **Tìm DN rồi bind** phù hợp khi DN không thể suy ra trực tiếp, người dùng nằm ở nhiều OU hoặc login name là một attribute như `uid`/`mail` không phải RDN.
+**Bind by DN pattern** fits when the DN can be derived accurately from the username and a stable directory structure. **Search then bind** fits when the DN cannot be derived directly, users span multiple OUs, or the login name is an attribute like `uid`/`mail` that is not the RDN.
 
-Điểm quan trọng nhất: **hai lựa chọn khác nhau ở bước xác định DN; cả hai dùng bind để xác thực user**. Trong ứng dụng Spring Data LDAP, repository/`LdapTemplate` vẫn phục vụ truy cập dữ liệu entry; xác thực mật khẩu thuộc Spring Security LDAP. Tính chính xác còn phụ thuộc schema, DN, filter, ACL, TLS, trạng thái tài khoản và kiểm thử với directory thực tế.
+Most importantly: **the two options differ in how the DN is resolved; both use bind to authenticate the user**. In a Spring Data LDAP application, repositories/`LdapTemplate` still handle entry data access; password authentication belongs to Spring Security LDAP. Correctness also depends on schema, DNs, filters, ACLs, TLS, account status, and testing against a real directory.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — bind authentication theo DN pattern hoặc user search, và phân quyền.
+1. [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — bind authentication via DN pattern or user search, and authorization.
 2. [Spring Security — AbstractLdapAuthenticationManagerFactory API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/ldap/AbstractLdapAuthenticationManagerFactory.html) — `setUserDnPatterns`, `setUserSearchFilter`, `setUserSearchBase`.
-3. [Spring Security — DefaultSpringSecurityContextSource API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/DefaultSpringSecurityContextSource.html) — constructor, base DN và nguồn kết nối.
-4. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — context source, LDAP queries và kiểm thử LDAP.
+3. [Spring Security — DefaultSpringSecurityContextSource API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/DefaultSpringSecurityContextSource.html) — constructors, base DN, and connection sources.
+4. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — context sources, LDAP queries, and LDAP testing.
 5. [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html).
-6. [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) và [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html).
+6. [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) and [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html).

@@ -1,14 +1,14 @@
-# Quản lý metadata khi đổi tên package
+# Managing Metadata When Renaming Packages
 
-Trong Spring Modulith, package không chỉ là nơi đặt class. Cấu trúc package còn giúp framework nhận diện application module, xác định package nào là API và kiểm tra dependency giữa các module. Các annotation đặt trong `package-info.java` bổ sung metadata cho những ranh giới đó.
+In Spring Modulith, packages are not just places to put classes. Package structure also helps the framework recognize application modules, determine which packages are APIs, and verify dependencies between modules. Annotations placed in `package-info.java` supply metadata for those boundaries.
 
-Khi đổi tên hoặc di chuyển package, cần cập nhật cả cấu trúc mã nguồn lẫn metadata gắn với package. Một refactor chỉ đổi đường dẫn thư mục hoặc package declaration có thể khiến annotation không còn gắn với package dự kiến, module identifier thay đổi hoặc các khai báo dependency dạng chuỗi trở nên lỗi thời.
+When renaming or moving a package, you need to update both the source code structure and the metadata attached to the package. A refactoring that only changes the directory path or package declaration can leave annotations detached from the intended package, change the module identifier, or make string-based dependency declarations outdated.
 
-Bài này tập trung vào cách giữ metadata nhất quán khi đổi tên package của một application module hoặc một package con trong module.
+This lesson focuses on keeping metadata consistent when renaming an application module's package or a subpackage within a module.
 
-## 1. Package metadata được lưu ở đâu?
+## 1. Where Is Package Metadata Stored?
 
-Java cho phép khai báo annotation và Javadoc ở cấp package thông qua file `package-info.java`. File này thường nằm ngay trong thư mục tương ứng với package:
+Java allows declaring annotations and Javadoc at the package level through `package-info.java`. This file usually lives directly in the directory corresponding to the package:
 
 ~~~text
 src/main/java
@@ -22,7 +22,7 @@ src/main/java
                 └── spi
 ~~~
 
-Ví dụ `package-info.java` của module `inventory`:
+Example `package-info.java` for the `inventory` module:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -32,66 +32,66 @@ Ví dụ `package-info.java` của module `inventory`:
 package com.acme.shop.inventory;
 ~~~
 
-Annotation `@ApplicationModule` gắn metadata module vào package `com.acme.shop.inventory`. Trong đó:
+The `@ApplicationModule` annotation attaches module metadata to the `com.acme.shop.inventory` package. Here:
 
-- `displayName` là tên dễ đọc dùng khi mô tả module.
-- `allowedDependencies` khai báo các module hoặc named interface mà module được phép phụ thuộc.
-- Các thuộc tính khác của annotation có thể mô tả identifier hoặc loại module tùy theo cấu hình và phiên bản Spring Modulith đang dùng.
+- `displayName` is the human-readable name used when describing the module.
+- `allowedDependencies` declares the modules or named interfaces this module is permitted to depend on.
+- Other attributes of the annotation can describe the identifier or module type depending on the configuration and Spring Modulith version in use.
 
-Một package con có thể có `package-info.java` riêng để công bố named interface:
+A subpackage can have its own `package-info.java` to expose a named interface:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ~~~
 
-File `package-info.java` là một phần của mã nguồn Java. Package declaration trong file phải khớp với package mà file đại diện. Khi đổi tên package, hãy di chuyển file này cùng package và cập nhật dòng `package`.
+`package-info.java` is part of the Java source code. The package declaration in the file must match the package the file represents. When renaming a package, move this file with the package and update the `package` line.
 
-## 2. Metadata và tên package có quan hệ như thế nào?
+## 2. How Do Metadata and Package Names Relate?
 
-Không phải mọi metadata đều phụ thuộc trực tiếp vào tên package. Cần phân biệt các loại tên:
+Not all metadata depends directly on the package name. Distinguish between the different kinds of names:
 
-| Thành phần | Ví dụ | Ý nghĩa khi đổi package |
+| Component | Example | Meaning When Renaming a Package |
 | --- | --- | --- |
-| Base package | `com.acme.shop.inventory` | Thay đổi khi module được di chuyển hoặc đổi tên package gốc |
-| Module identifier mặc định | `inventory` | Có thể thay đổi nếu tên module được suy ra từ tên package |
-| Explicit module identifier | `id = "inventory"` | Giữ ổn định nếu không chủ động đổi giá trị |
-| Display name | `Inventory` | Không tự đổi theo package |
-| Named interface name | `spi` | Giữ ổn định nếu vẫn khai báo cùng tên tường minh |
-| Java fully qualified class name | `com.acme.shop.inventory.InventoryManagement` | Thay đổi khi class chuyển package |
-| Dependency declaration | `inventory::spi` | Thay đổi nếu module identifier hoặc named interface name thay đổi |
+| Base package | `com.acme.shop.inventory` | Changes when the module is moved or its root package is renamed |
+| Default module identifier | `inventory` | May change if the module name is derived from the package name |
+| Explicit module identifier | `id = "inventory"` | Remains stable unless actively changed |
+| Display name | `Inventory` | Does not change automatically with the package |
+| Named interface name | `spi` | Remains stable if the same explicit name is still declared |
+| Java fully qualified class name | `com.acme.shop.inventory.InventoryManagement` | Changes when the class moves to a different package |
+| Dependency declaration | `inventory::spi` | Changes if the module identifier or named interface name changes |
 
-Điểm quan trọng là package path, module identifier và display name là ba khái niệm riêng. Đổi package không nhất thiết phải đổi identifier hoặc tên hiển thị, nhưng nếu identifier được suy ra từ package thì cần đánh giá ảnh hưởng đến những module đang phụ thuộc.
+The key point is that package path, module identifier, and display name are three separate concepts. Renaming a package does not necessarily require changing the identifier or display name, but if the identifier is derived from the package, you must assess the impact on depending modules.
 
-## 3. Trước khi đổi tên package, xác định phạm vi refactor
+## 3. Before Renaming a Package, Identify the Refactoring Scope
 
-Hãy xác định package nào đang được đổi:
+Identify which package is being changed:
 
-1. **Đổi base package của module:** ví dụ `com.acme.shop.inventory` thành `com.acme.platform.stock`.
-2. **Đổi package con nội bộ:** ví dụ `inventory.internal.persistence` thành `inventory.storage`.
-3. **Di chuyển package con có named interface:** ví dụ `inventory.spi` thành `inventory.integration`.
+1. **Renaming the module's base package:** e.g., `com.acme.shop.inventory` to `com.acme.platform.stock`.
+2. **Renaming an internal subpackage:** e.g., `inventory.internal.persistence` to `inventory.storage`.
+3. **Moving a subpackage with a named interface:** e.g., `inventory.spi` to `inventory.integration`.
 
-Ba trường hợp này có ảnh hưởng khác nhau. Đổi base package có thể tác động đến cách Spring Modulith nhận diện module và module identifier mặc định. Đổi package con nội bộ chủ yếu tác động đến class name, import và cấu hình tham chiếu đến package đó. Đổi package con có named interface còn cần giữ hoặc cập nhật tên giao diện mà module tiêu thụ đang dùng.
+These three cases have different impacts. Changing the base package can affect how Spring Modulith detects the module and its default module identifier. Changing an internal subpackage mainly affects class names, imports, and configurations referencing that package. Moving a subpackage with a named interface also requires keeping or updating the interface name used by consuming modules.
 
-Trước khi refactor, ghi nhận:
+Before refactoring, record:
 
-- Base package hiện tại của module.
-- `@ApplicationModule` đang khai báo trong `package-info.java`.
-- Các `@NamedInterface` trên package con.
-- Những `allowedDependencies` ở module cung cấp và module sử dụng.
-- Các package name được khai báo dưới dạng chuỗi trong cấu hình ứng dụng.
+- The module's current base package.
+- `@ApplicationModule` currently declared in `package-info.java`.
+- Any `@NamedInterface` annotations on subpackages.
+- `allowedDependencies` on providing and consuming modules.
+- Package names declared as strings in application configuration.
 
-Việc này giúp xác định phần metadata cần được giữ nguyên và phần cần đổi theo thiết kế mới.
+This helps identify which metadata should remain unchanged and which needs to change according to the new design.
 
-## 4. Đổi base package nhưng giữ module identifier
+## 4. Changing the Base Package While Keeping the Module Identifier
 
-Giả sử module hiện có package:
+Suppose the module currently has package:
 
 ~~~text
 com.acme.shop.inventory
 ~~~
 
-và `package-info.java`:
+and `package-info.java`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -101,7 +101,7 @@ và `package-info.java`:
 package com.acme.shop.inventory;
 ~~~
 
-Nhóm quyết định chuyển module sang namespace `com.acme.platform.stock`. Nếu muốn tên logic của module tiếp tục là `inventory`, có thể khai báo identifier tường minh:
+The team decides to move the module to the `com.acme.platform.stock` namespace. If you want the module's logical name to remain `inventory`, you can declare an explicit identifier:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -112,20 +112,20 @@ Nhóm quyết định chuyển module sang namespace `com.acme.platform.stock`. 
 package com.acme.platform.stock;
 ~~~
 
-Khi đó:
+Then:
 
-- Base package mới là `com.acme.platform.stock`.
-- Module identifier được giữ là `inventory`.
-- Display name vẫn là `Inventory`.
-- Dependency từ module khác có thể tiếp tục dùng `inventory` nếu các điều kiện khác của hợp đồng không thay đổi.
+- The new base package is `com.acme.platform.stock`.
+- The module identifier is kept as `inventory`.
+- The display name remains `Inventory`.
+- Dependencies from other modules can continue using `inventory` provided other contract conditions have not changed.
 
-`id` tách định danh logic của module khỏi tên package. Cách này hữu ích khi tổ chức muốn sắp xếp lại namespace Java mà không muốn đổi tên module mà các module khác đang tham chiếu.
+`id` decouples the module's logical identity from the package name. This is useful when an organization wants to reorganize Java namespaces without changing the module name referenced by other modules.
 
-Nếu không khai báo identifier tường minh, Spring Modulith có thể dùng tên module dựa trên package. Khi tên package hoặc vị trí module thay đổi, identifier được suy ra cũng có thể thay đổi. Hãy kiểm tra identifier thực tế sau refactor thay vì giả định nó vẫn như cũ.
+If no explicit identifier is declared, Spring Modulith may derive the module name from the package. When the package name or module location changes, the derived identifier may change too. Verify the actual identifier after refactoring rather than assuming it stayed the same.
 
-## 5. Nếu module identifier thay đổi, cập nhật dependency ở phía sử dụng
+## 5. If the Module Identifier Changes, Update Dependencies on the Consumer Side
 
-Giả sử trước khi refactor, module `order` được phép phụ thuộc vào named interface `spi` của module `inventory`:
+Suppose before refactoring, the `order` module was permitted to depend on the `spi` named interface of the `inventory` module:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -134,7 +134,7 @@ Giả sử trước khi refactor, module `order` được phép phụ thuộc v�
 package com.acme.shop.order;
 ~~~
 
-Nếu module đích được đổi identifier từ `inventory` thành `stock`, khai báo của module sử dụng cần được cập nhật:
+If the target module's identifier changes from `inventory` to `stock`, the consuming module's declaration needs to be updated:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -143,112 +143,112 @@ Nếu module đích được đổi identifier từ `inventory` thành `stock`, 
 package com.acme.shop.order;
 ~~~
 
-Chuỗi `inventory::spi` gồm hai phần:
+The string `inventory::spi` has two parts:
 
-- `inventory` là module identifier.
-- `spi` là tên named interface được công bố bởi module đó.
+- `inventory` is the module identifier.
+- `spi` is the named interface name exposed by that module.
 
-Vì vậy, hãy kiểm tra cả hai phần. Đổi tên module identifier nhưng quên cập nhật `allowedDependencies` có thể làm kiểm chứng kiến trúc thất bại hoặc khiến cấu hình không còn mô tả đúng hợp đồng dự định.
+Therefore, check both parts. Renaming a module identifier while forgetting to update `allowedDependencies` can cause architecture verification to fail or leave the configuration no longer describing the intended contract.
 
-Một module có thể được nhiều module khác sử dụng. Khi identifier thay đổi, hãy tìm tất cả khai báo dependency trỏ đến identifier cũ, không chỉ sửa module gần nhất trong luồng nghiệp vụ.
+One module can be used by many other modules. When an identifier changes, search for all dependency declarations pointing to the old identifier, not just the nearest module in the business flow.
 
-## 6. Giữ named interface ổn định khi di chuyển package con
+## 6. Keeping Named Interfaces Stable When Moving Subpackages
 
-Giả sử package `inventory.spi` đang được công bố như sau:
+Suppose the `inventory.spi` package is currently exposed as follows:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ~~~
 
-Module `order` sử dụng named interface bằng dependency `inventory::spi`.
+The `order` module uses the named interface via the `inventory::spi` dependency.
 
-Nhóm muốn di chuyển package sang `inventory.integration`. Có thể giữ tên giao diện `spi` nếu hợp đồng logic vẫn là SPI cũ:
+The team wants to move the package to `inventory.integration`. You can keep the interface name `spi` if the logical contract is still the existing SPI:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.integration;
 ~~~
 
-Khi đó package path đổi, nhưng tên named interface vẫn là `spi`. Module sử dụng tiếp tục tham chiếu `inventory::spi`, miễn là module identifier cũng được giữ nguyên.
+Then the package path changes, while the named interface name remains `spi`. Consuming modules continue referencing `inventory::spi`, provided the module identifier is also preserved.
 
-Nếu mục đích thiết kế thay đổi và nhóm muốn đổi tên giao diện thành `integration`, hãy cập nhật annotation:
+If the design intent changes and the team wants to rename the interface to `integration`, update the annotation:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("integration")
 package com.acme.shop.inventory.integration;
 ~~~
 
-Sau đó cập nhật dependency của module sử dụng từ `inventory::spi` thành `inventory::integration`.
+Then update the consuming module's dependency from `inventory::spi` to `inventory::integration`.
 
-Tên tường minh trong `@NamedInterface("...")` giúp nhóm kiểm soát tên hợp đồng độc lập với package path. Hãy chọn tên phản ánh vai trò của giao diện và chỉ đổi tên khi muốn thay đổi hợp đồng logic đó.
+An explicit name in `@NamedInterface("...")` lets the team control the contract name independently of the package path. Choose a name that reflects the interface's role and only rename it when you intend to change that logical contract.
 
-## 7. Những tham chiếu dạng chuỗi cần rà soát
+## 7. String-Based References to Review
 
-Refactor package thường cập nhật được import và package declaration. Các giá trị tên package được lưu dưới dạng chuỗi có thể không được IDE tự động thay đổi.
+Package refactoring usually updates imports and package declarations. Package names stored as string literals might not be updated automatically by the IDE.
 
-Hãy rà soát các vị trí sau:
+Review the following places:
 
-| Vị trí | Ví dụ | Cần làm gì? |
+| Location | Example | What to Do |
 | --- | --- | --- |
-| `@Modulithic` | `additionalPackages = "com.acme.fulfillment"` | Cập nhật nếu package gốc được di chuyển |
-| `@ApplicationModule` | `allowedDependencies = "inventory::spi"` | Cập nhật nếu module identifier hoặc named interface name thay đổi |
-| `@NamedInterface` | `@NamedInterface("spi")` | Giữ nguyên nếu tên hợp đồng vẫn là `spi`; đổi nếu chủ ý đổi tên |
-| Spring scan configuration | `basePackages = "com.acme.shop.inventory"` | Cập nhật package path |
-| JPA hoặc repository scan | `packages = "com.acme.shop.inventory.persistence"` | Cập nhật package path |
-| Test và tài liệu tùy chỉnh | Chuỗi fully qualified package | Cập nhật theo cấu trúc mới |
+| `@Modulithic` | `additionalPackages = "com.acme.fulfillment"` | Update if the base package moved |
+| `@ApplicationModule` | `allowedDependencies = "inventory::spi"` | Update if the module identifier or named interface name changed |
+| `@NamedInterface` | `@NamedInterface("spi")` | Keep as-is if the contract name is still `spi`; change if intentionally renaming |
+| Spring scan configuration | `basePackages = "com.acme.shop.inventory"` | Update the package path |
+| JPA or repository scan | `packages = "com.acme.shop.inventory.persistence"` | Update the package path |
+| Custom tests and documentation | Fully qualified package strings | Update to match the new structure |
 
-Đặc biệt, `additionalPackages` của `@Modulithic` là các tên package được khai báo dưới dạng chuỗi. Nếu package gốc được di chuyển mà chuỗi này không được cập nhật, Spring Modulith có thể không phát hiện module ở vị trí mới như dự định.
+In particular, `additionalPackages` on `@Modulithic` takes package names declared as strings. If the base package moves and this string is not updated, Spring Modulith might not detect the module at the new location as intended.
 
-`allowedDependencies` lại dùng module identifier và named interface identifier, không phải Java fully qualified package name. Không thay chuỗi này bằng package path chỉ vì package đã đổi tên.
+`allowedDependencies`, on the other hand, uses module identifiers and named interface identifiers, not Java fully qualified package names. Do not replace this string with a package path merely because the package was renamed.
 
-## 8. Quy trình refactor package có kiểm soát
+## 8. Controlled Package Refactoring Workflow
 
-Có thể thực hiện theo trình tự sau:
+You can follow this sequence:
 
-### Bước 1: Chụp lại metadata hiện tại
+### Step 1: Snapshot Current Metadata
 
-Ghi nhận nội dung `package-info.java` ở base package và các package con có named interface. Xác định module identifier hiện tại và các dependency được khai báo.
+Record the contents of `package-info.java` at the base package and subpackages with named interfaces. Identify the current module identifier and declared dependencies.
 
-### Bước 2: Quyết định identifier sau khi đổi package
+### Step 2: Decide the Post-Rename Identifier
 
-Chọn một trong hai hướng:
+Choose one of two directions:
 
-- Giữ module identifier hiện tại bằng `@ApplicationModule(id = "...")` nếu package mới chỉ là thay đổi tổ chức mã nguồn.
-- Đổi identifier nếu tên module logic cũng cần thay đổi, sau đó chuẩn bị cập nhật tất cả module tiêu thụ.
+- Keep the current module identifier via `@ApplicationModule(id = "...")` if the new package is only a source organization change.
+- Change the identifier if the logical module name also needs to change, then prepare to update all consuming modules.
 
-Không dùng `displayName` để thay thế identifier. `displayName` phục vụ cách hiển thị, còn identifier được dùng trong mô hình và khai báo dependency.
+Do not use `displayName` as a substitute for the identifier. `displayName` is for presentation, while the identifier is used in the model and dependency declarations.
 
-### Bước 3: Di chuyển package và `package-info.java`
+### Step 3: Move the Package and `package-info.java`
 
-Dùng chức năng refactor package của IDE hoặc công cụ refactor tương đương để di chuyển source file. Kiểm tra `package-info.java` đã nằm ở đúng thư mục mới và dòng `package` đã đổi theo package path mới.
+Use your IDE's package refactoring feature or an equivalent refactoring tool to move source files. Verify that `package-info.java` is in the new directory and that the `package` line changed to the new package path.
 
-Nếu package cũ có `@ApplicationModule`, annotation phải tiếp tục gắn với base package mới. Nếu package con có `@NamedInterface`, hãy di chuyển file metadata đó cùng package và giữ hoặc đổi tên giao diện theo quyết định ở bước trước.
+If the old package had `@ApplicationModule`, the annotation must continue to be attached to the new base package. If a subpackage had `@NamedInterface`, move that metadata file with the package and keep or rename the interface according to the decision in the previous step.
 
-### Bước 4: Cập nhật các tham chiếu
+### Step 4: Update References
 
-Rà soát import, fully qualified class name, component scan, repository scan, `additionalPackages`, `allowedDependencies` và các cấu hình khác có lưu tên package hoặc identifier dưới dạng chuỗi.
+Review imports, fully qualified class names, component scans, repository scans, `additionalPackages`, `allowedDependencies`, and other configurations storing package names or identifiers as strings.
 
-Phân loại từng giá trị trước khi sửa:
+Classify each value before editing:
 
-- Package path cần đổi theo Java package mới.
-- Module identifier chỉ đổi khi tên logic của module thay đổi hoặc identifier mặc định bị thay đổi.
-- Named interface name chỉ đổi khi hợp đồng được đổi tên.
-- Display name chỉ đổi khi muốn đổi cách hiển thị.
+- Package paths must change to the new Java package.
+- Module identifiers only change when the module's logical name changes or the default identifier changed.
+- Named interface names only change when the contract is renamed.
+- Display names only change when you want to change how the module is presented.
 
-### Bước 5: Kiểm tra package metadata
+### Step 5: Inspect Package Metadata
 
-Mở từng `package-info.java` liên quan và xác nhận:
+Open each relevant `package-info.java` and confirm:
 
-- Dòng `package` khớp với đường dẫn source.
-- `@ApplicationModule` vẫn nằm trên base package dự kiến.
-- `@NamedInterface` vẫn nằm trên package được công bố.
-- Các thuộc tính identifier và dependency phản ánh đúng tên module/giao diện mới.
-- Javadoc cấp package vẫn mô tả đúng trách nhiệm hiện tại.
+- The `package` line matches the source path.
+- `@ApplicationModule` is still on the expected base package.
+- `@NamedInterface` is still on the exposed package.
+- Identifier and dependency attributes reflect the right new module/interface names.
+- Package-level Javadoc still accurately describes current responsibilities.
 
-### Bước 6: Kiểm chứng mô hình module
+### Step 6: Verify the Module Model
 
-Tạo mô hình từ lớp ứng dụng và chạy kiểm tra:
+Build the model from the application class and run verification:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -263,49 +263,49 @@ class ModularityTests {
 }
 ~~~
 
-Kiểm tra này giúp phát hiện module không được nhận diện như dự kiến, dependency đến package nội bộ, dependency không được cho phép và các vi phạm ranh giới khác.
+This check catches modules not recognized as expected, dependencies on internal packages, disallowed dependencies, and other boundary violations.
 
-### Bước 7: Tạo lại tài liệu module
+### Step 7: Regenerate Module Documentation
 
-Nếu dự án sinh Application Module Canvas hoặc tài liệu kiến trúc từ Spring Modulith, hãy tạo lại sau refactor. So sánh base package, module identifier, named interface và dependency được hiển thị để phát hiện metadata cũ còn sót lại.
+If the project generates an Application Module Canvas or architectural documentation from Spring Modulith, regenerate it after refactoring. Compare the displayed base packages, module identifiers, named interfaces, and dependencies to spot any leftover old metadata.
 
-## 9. Những lỗi thường gặp khi đổi tên package
+## 9. Common Mistakes When Renaming Packages
 
-**Di chuyển class nhưng để `package-info.java` ở vị trí cũ.** Annotation cấp package tiếp tục gắn với package cũ hoặc không còn mô tả package mới. Hãy di chuyển và cập nhật file metadata cùng package.
+**Moving classes while leaving `package-info.java` in the old location.** Package-level annotations stay attached to the old package or no longer describe the new package. Move and update the metadata file together with the package.
 
-**Chỉ sửa import mà quên package declaration.** Import của class khác có thể đã được cập nhật, nhưng `package-info.java` vẫn khai báo package cũ. Kiểm tra cả đường dẫn file lẫn dòng `package`.
+**Updating only imports while forgetting the package declaration.** Imports in other classes may have been updated, yet `package-info.java` still declares the old package. Check both the file path and the `package` line.
 
-**Đổi package và vô tình đổi module identifier.** Nếu identifier được suy ra từ tên package, thay đổi package có thể ảnh hưởng đến dependency của module khác. Dùng identifier tường minh khi cần giữ tên logic ổn định.
+**Renaming a package and unintentionally changing the module identifier.** If the identifier is derived from the package name, changing the package can break other modules' dependencies. Use an explicit identifier when you need to keep the logical name stable.
 
-**Đổi `displayName` với kỳ vọng sửa dependency.** `displayName` là tên hiển thị. Dependency dùng module identifier và named interface identifier.
+**Changing `displayName` expecting to fix dependencies.** `displayName` is a display name. Dependencies use module identifiers and named interface identifiers.
 
-**Cập nhật package path trong `allowedDependencies`.** Chuỗi `allowedDependencies` tham chiếu module identifier, có thể kèm named interface bằng cú pháp `module::interface`. Nó không phải nơi khai báo Java package.
+**Putting a package path into `allowedDependencies`.** Strings in `allowedDependencies` reference module identifiers, optionally with a named interface using the `module::interface` syntax. It is not a place for Java package declarations.
 
-**Đổi tên package con nhưng bỏ quên tên named interface.** Nếu hợp đồng được đổi tên, các module sử dụng cần cập nhật dependency đến tên giao diện mới. Nếu chỉ di chuyển package và giữ tên giao diện tường minh, dependency có thể giữ nguyên.
+**Renaming a subpackage while forgetting the named interface name.** If the contract is renamed, consuming modules need to update their dependencies to the new interface name. If only the package moves and the explicit interface name stays the same, dependencies can remain unchanged.
 
-**Tin rằng IDE tự sửa mọi chuỗi cấu hình.** Công cụ refactor thường xử lý package declaration và import tốt hơn các giá trị chuỗi trong annotation hoặc cấu hình. Hãy rà soát các tham chiếu dạng chuỗi bằng tìm kiếm trong source được phép.
+**Assuming the IDE automatically fixes every configuration string.** Refactoring tools generally handle package declarations and imports better than string values inside annotations or configuration. Search across the codebase for string-based references.
 
-## 10. Checklist trước khi kết thúc refactor
+## 10. Pre-Completion Refactoring Checklist
 
-- [ ] Xác định rõ đang đổi base package, package con nội bộ hay package có named interface.
-- [ ] Di chuyển `package-info.java` cùng package và cập nhật package declaration.
-- [ ] Xác nhận `@ApplicationModule` vẫn gắn với base package mới.
-- [ ] Quyết định giữ hay đổi module identifier; dùng `id` tường minh khi cần ổn định tên logic.
-- [ ] Xác nhận `displayName` vẫn phù hợp với tên module mới.
-- [ ] Kiểm tra các `@NamedInterface` và tên giao diện được module khác sử dụng.
-- [ ] Cập nhật `allowedDependencies` nếu module identifier hoặc named interface name thay đổi.
-- [ ] Cập nhật `@Modulithic(additionalPackages = ...)` nếu package gốc được khai báo bằng chuỗi và đã di chuyển.
-- [ ] Rà soát các cấu hình scan, import và fully qualified class name có chứa package cũ.
-- [ ] Chạy `ApplicationModules.of(ShopApplication.class).verify()`.
-- [ ] Sinh lại Application Module Canvas hoặc tài liệu kiến trúc nếu dự án sử dụng.
+- [ ] Clearly identified whether changing a base package, an internal subpackage, or a package with a named interface.
+- [ ] Moved `package-info.java` with the package and updated the package declaration.
+- [ ] Confirmed `@ApplicationModule` still attaches to the new base package.
+- [ ] Decided whether to keep or change the module identifier; used explicit `id` when logical name stability is needed.
+- [ ] Confirmed `displayName` still fits the new module name.
+- [ ] Checked `@NamedInterface` annotations and interface names used by other modules.
+- [ ] Updated `allowedDependencies` if the module identifier or named interface name changed.
+- [ ] Updated `@Modulithic(additionalPackages = ...)` if the base package was declared as a string and moved.
+- [ ] Reviewed scan configurations, imports, and fully qualified class names containing the old package.
+- [ ] Ran `ApplicationModules.of(ShopApplication.class).verify()`.
+- [ ] Regenerated Application Module Canvas or architectural documentation if used by the project.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Đổi tên package trong một ứng dụng Spring Modulith là thay đổi cả cấu trúc mã nguồn và metadata mô tả ranh giới module. Hãy di chuyển `package-info.java` cùng package, cập nhật package declaration và kiểm tra lại các annotation `@ApplicationModule` cùng `@NamedInterface`.
+Renaming a package in a Spring Modulith application changes both source code structure and the metadata describing module boundaries. Move `package-info.java` with the package, update the package declaration, and re-verify `@ApplicationModule` and `@NamedInterface` annotations.
 
-Phân biệt package path với module identifier, named interface name và display name trước khi sửa các khai báo dạng chuỗi. Nếu chỉ muốn sắp xếp lại namespace Java, có thể giữ module identifier bằng `@ApplicationModule(id = "...")`. Nếu identifier hoặc tên giao diện thay đổi, cập nhật dependency ở tất cả module sử dụng. Cuối cùng, dùng `ApplicationModules.verify()` và tạo lại tài liệu module để xác nhận metadata sau refactor phản ánh đúng cấu trúc mới.
+Distinguish package paths from module identifiers, named interface names, and display names before editing string-based declarations. If you only want to reorganize Java namespaces, you can preserve the module identifier using `@ApplicationModule(id = "...")`. If the identifier or interface name changes, update dependencies across all consuming modules. Finally, use `ApplicationModules.verify()` and regenerate module documentation to confirm post-refactor metadata accurately reflects the new structure.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

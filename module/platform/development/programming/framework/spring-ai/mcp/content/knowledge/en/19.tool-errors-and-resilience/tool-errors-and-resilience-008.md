@@ -1,35 +1,35 @@
-# Áp dụng circuit breaker, bulkhead và giới hạn đồng thời
+# Applying Circuit Breakers, Bulkheads, and Concurrency Limits
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong **Spring AI MCP** (`SPRING_AI_MCP`), một ứng dụng dùng `ChatClient` có thể cho mô hình gọi tools trên MCP Servers, đọc resources hoặc lấy prompts qua cùng một giao thức. Tuy nhiên, một lời gọi tool phải đi qua nhiều tầng: model chọn tool, Spring AI tool callback chuyển lời gọi tới MCP Client, transport STDIO/Streamable HTTP giao tiếp với server, rồi handler thực thi logic nghiệp vụ và trả kết quả. **Chỉ cần một tầng chậm hoặc lỗi liên tục**, toàn bộ luồng hội thoại có thể bị kéo dài, tràn hàng đợi, cạn thread/connection và gây hiệu ứng dây chuyền sang những tools vốn vẫn hoạt động bình thường.
+In **Spring AI MCP** (`SPRING_AI_MCP`), an application using `ChatClient` lets the model invoke tools on MCP Servers, read resources, or fetch prompts over a unified protocol. However, a single tool call crosses many layers: the model selects a tool, Spring AI tool callbacks forward the call to the MCP Client, STDIO/Streamable HTTP transports communicate with the server, and the handler runs business logic and returns results. **If even one layer stalls or fails repeatedly**, the entire conversation flow can drag out, overflow queues, exhaust threads/connections, and cascade into other healthy tools.
 
-Trong chương **Xử lý lỗi và tăng độ tin cậy khi gọi công cụ**, bài này tập trung vào ba cơ chế phối hợp:
+In the **Tool Error Handling and Resilience** chapter, this lesson focuses on three coordinated mechanisms:
 
-- **Circuit breaker (bộ ngắt mạch):** ngừng gửi lời gọi mới tới một downstream đang có tỷ lệ lỗi hoặc độ trễ bất thường; kiểm tra khả năng hồi phục bằng một số lời gọi giới hạn.
-- **Bulkhead (vách ngăn tài nguyên):** ngăn một server/tool chậm chiếm hết thread, kết nối, slot xử lý hoặc hàng đợi của các server/tool khác.
-- **Concurrency limit (giới hạn đồng thời):** ấn định số request/tool calls đang xử lý cùng lúc; phối hợp với timeout, deadline, rate limit và chính sách admission.
+- **Circuit breaker:** stops sending new calls to a downstream showing abnormal failure rates or latency; probes recovery with a bounded number of calls.
+- **Bulkhead:** prevents a slow server/tool from consuming all threads, connections, execution slots, or queues needed by other servers/tools.
+- **Concurrency limit:** caps the number of simultaneously active requests/tool calls; coordinates with timeouts, deadlines, rate limits, and admission policies.
 
-**Bài toán ví dụ:** Trợ lý CSKH kết nối hai MCP Servers: `catalog-mcp` để tra cứu sản phẩm và `orders-mcp` để đọc đơn hàng hoặc tạo yêu cầu trả hàng. Khi `orders-mcp` chậm 20 giây, 50 người dùng cùng hỏi trạng thái đơn có thể làm nghẽn toàn bộ ứng dụng. Mục tiêu là giới hạn `orders-mcp` chỉ có tối đa 8 calls đồng thời, nhanh chóng từ chối phần vượt tải, mở circuit khi server lỗi kéo dài và **không ảnh hưởng** luồng tìm sản phẩm ở `catalog-mcp`.
+**Example problem:** A Customer Support assistant connects to two MCP Servers: `catalog-mcp` for product lookups and `orders-mcp` for reading orders or creating return requests. When `orders-mcp` slows down to 20 seconds, 50 users querying order status simultaneously can jam the entire application. The goal is to cap `orders-mcp` at 8 concurrent calls, fail fast on excess load, trip the circuit when the server fails persistently, and **leave product lookups on `catalog-mcp` unaffected**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại lỗi MCP **transport, JSON-RPC, tool-level, authorization và nghiệp vụ** trước khi chọn chính sách resilience.
-2. Mô tả chính xác trạng thái `CLOSED`, `OPEN`, `HALF_OPEN` của circuit breaker.
-3. Áp dụng **semaphore bulkhead**, nhận diện khi nào nên dùng thread-pool bulkhead và đặt hạn mức theo connection/tool.
-4. Thiết kế **deadline, timeout, concurrency budget, queue/backpressure và retry** để không khuếch đại tải.
-5. Xây một adapter Spring AI MCP Client kết hợp **Resilience4j** và mapping lỗi an toàn.
-6. Bảo vệ cả synchronous `McpSyncClient` lẫn asynchronous `McpAsyncClient`, hiểu rủi ro blocking trên WebFlux.
-7. Không retry mù các tools có **side effects**; kiểm idempotency và trạng thái giao dịch.
-8. Thiết kế degraded mode, fallback có nguồn, telemetry, stress/chaos tests và runbook vận hành.
+1. Classify MCP **transport, JSON-RPC, tool-level, authorization, and business** errors before selecting resilience policies.
+2. Describe the exact `CLOSED`, `OPEN`, and `HALF_OPEN` states of a circuit breaker.
+3. Apply **semaphore bulkheads**, recognize when thread-pool bulkheads are needed, and set limits per connection/tool.
+4. Design **deadlines, timeouts, concurrency budgets, queues/backpressure, and retries** without amplifying load.
+5. Build a Spring AI MCP Client adapter combining **Resilience4j** with safe error mapping.
+6. Protect both synchronous `McpSyncClient` and asynchronous `McpAsyncClient`, understanding blocking risks on WebFlux.
+7. Never blindly retry tools with **side effects**; enforce idempotency and transaction state checks.
+8. Design degraded modes, grounded fallbacks, telemetry, stress/chaos tests, and operational runbooks.
 
-> **Lưu ý phiên bản:** Cách Spring AI MCP starter tạo `McpSyncClient`/`McpAsyncClient`, cách tạo `ToolCallbackProvider`, kiểu exception MCP Java SDK và tích hợp Resilience4j có thể khác giữa các bản. Những ví dụ dùng API Resilience4j phổ biến và lớp gateway **do ứng dụng tự định nghĩa**; không khẳng định Spring AI tự kích hoạt circuit breaker/bulkhead chỉ vì dependency hoặc YAML tồn tại. Các con số về thời hạn/ngưỡng là **ví dụ kỹ thuật để thực hành**, phải hiệu chỉnh bằng SLO và số đo hệ thống thật.
+> **Version note:** How Spring AI MCP starters construct `McpSyncClient`/`McpAsyncClient`, build `ToolCallbackProvider`, define MCP Java SDK exception types, and integrate Resilience4j can vary across releases. Examples use standard Resilience4j APIs and **application-defined** gateway classes; do not assume Spring AI automatically activates circuit breakers/bulkheads just because dependencies or YAML exist. Thresholds and durations are **illustrative engineering parameters** that must be tuned using real SLOs and telemetry.
 
-## 1. Resilience nằm ở đâu trong một lời gọi MCP?
+## 1. Where Does Resilience Sit in an MCP Call?
 
 ~~~mermaid
 flowchart LR
-    User["Người dùng"] --> Chat["ChatClient / Model"]
+    User["User"] --> Chat["ChatClient / Model"]
     Chat --> Callback["ToolCallback"]
     Callback --> Authorize["Policy / authorization"]
     Authorize --> Admission["Concurrency limit / bulkhead"]
@@ -41,61 +41,61 @@ flowchart LR
     Server --> Backend["DB / external APIs"]
 ~~~
 
-Đây là **kiến trúc ứng dụng gợi ý**, không phải thứ tự decorator bắt buộc của một thư viện. Điều quan trọng là các guard được đặt **trước khi tiêu tốn downstream resources**, còn server vẫn kiểm authorization và nghiệp vụ độc lập.
+This is a **recommended application architecture**, not a mandatory decorator order imposed by one library. What matters is placing guards **before consuming downstream resources**, while the server independently enforces authorization and business rules.
 
-### 1.1. Hai nơi nên có kiểm soát
+### 1.1. Two Places Where Controls Should Live
 
-**Ở phía MCP Client / ứng dụng Spring AI:**
+**On the MCP Client / Spring AI application side:**
 
-- Chọn đúng connection/server và xác minh tool được phép.
-- Giới hạn số calls được khởi tạo bởi một user/session/model request.
-- Dùng bulkhead/circuit breaker riêng cho các nhóm phụ thuộc.
-- Đặt timeout/deadline, phân loại lỗi và quyết định degraded mode.
-- Không để model tự tăng số lần tool calls vô hạn.
+- Select the right connection/server and verify the tool is permitted.
+- Cap calls initiated per user, session, or model request.
+- Isolate distinct dependency groups with separate bulkheads/circuit breakers.
+- Enforce timeouts/deadlines, classify errors, and trigger degraded modes.
+- Prevent the model from looping indefinitely on tool calls.
 
-**Ở MCP Server:**
+**On the MCP Server side:**
 
-- Kiểm quyền mỗi `tools/call`, không tin model arguments.
-- Đặt giới hạn số requests trong tiến trình, DB pool và downstream APIs.
-- Bảo vệ stateful tools bằng transaction/idempotency.
-- Bounded queue, file/process/network quotas tùy loại tool.
-- Trả lỗi rõ khi bận, không giữ vô hạn tasks sau khi client timeout.
+- Authorize every `tools/call`; never trust model-supplied arguments.
+- Cap in-process concurrency, DB pools, and downstream API calls.
+- Protect stateful tools with transactions and idempotency.
+- Enforce bounded queues and file/process/network quotas per tool category.
+- Return clear errors when busy, avoiding unbounded background work after client timeouts.
 
-Chỉ đặt breaker ở client mà không giới hạn backend có thể khiến server quá tải bởi **các clients khác**. Chỉ đặt giới hạn ở server mà client vẫn tạo hàng nghìn concurrent requests có thể khiến ứng dụng AI cạn thread hoặc backlog.
+Putting breakers only on the client without protecting the backend still lets **other clients** overload the server. Putting limits only on the server while a client spawns thousands of concurrent calls can exhaust threads or backlogs inside the AI host.
 
-### 1.2. Khác nhau giữa concurrency limit và rate limit
+### 1.2. Difference Between Concurrency Limits and Rate Limits
 
-| Kiểm soát | Đo gì? | Ví dụ |
+| Control | What It Measures | Example |
 | --- | --- | --- |
-| **Concurrency limit** | Số calls đang chạy **cùng lúc** | Tối đa 8 MCP calls tới `orders-mcp` |
-| **Rate limiter** | Số calls được chấp nhận trong **một khoảng thời gian** | Tối đa 60 tool calls/phút/actor |
-| **Circuit breaker** | Trạng thái sức khỏe downstream dựa trên tỷ lệ lỗi/chậm | Tạm dừng calls khi lỗi trên 50% |
-| **Timeout** | Thời gian chờ một operation | Không đợi `resources/read` quá 3 giây |
-| **Retry** | Có thử lại khi lỗi tạm thời? | Tối đa 1 retry với read-only tool |
-| **Bulkhead** | Cô lập tài nguyên của nhóm operations | `orders-mcp` bận không làm `catalog-mcp` nghẽn |
+| **Concurrency limit** | Calls executing **simultaneously** | Max 8 active MCP calls to `orders-mcp` |
+| **Rate limiter** | Calls admitted per **time window** | Max 60 tool calls/minute/actor |
+| **Circuit breaker** | Downstream health based on error/slow-call rates | Pause calls when failures exceed 50% |
+| **Timeout** | Wait limit for one operation | Do not wait on `resources/read` past 3 seconds |
+| **Retry** | Whether to re-attempt transient failures | Max 1 retry on read-only tools |
+| **Bulkhead** | Resource isolation across operation groups | Busy `orders-mcp` does not stall `catalog-mcp` |
 
-Rate limit **không tự giới hạn concurrency**: nếu mỗi request kéo dài 20 giây, chỉ 10 requests/giây đã có thể tạo khoảng 200 lời gọi đang chạy. Ngược lại, concurrency cap 8 **không ngăn một actor gửi liên tục hàng nghìn requests ngắn**; đó là bài toán rate limit/quota.
+Rate limits **do not automatically bound concurrency**: if each request takes 20 seconds, just 10 requests/second can build up ~200 in-flight calls. Conversely, a concurrency cap of 8 **does not stop one actor from firing thousands of short sequential requests**; that requires rate limits and quotas.
 
-## 2. Trước khi bật breaker, phải phân loại lỗi
+## 2. Classify Errors Before Enabling a Breaker
 
-MCP dùng JSON-RPC, nhưng **lỗi giao thức khác lỗi của tool**. Không thể đếm mọi `isError: true` hoặc HTTP 403 như “MCP Server đang chết” rồi mở breaker.
+MCP uses JSON-RPC, yet **protocol errors differ from tool errors**. Never count every `isError: true` or HTTP 403 as "the MCP Server is dead" and trip the breaker.
 
-| Nhóm | Dấu hiệu | Có nên tính vào circuit breaker hạ tầng? |
+| Category | Indicator | Should Count Toward Infra Circuit Breaker? |
 | --- | --- | --- |
-| **Transport failure** | EOF, connection reset, HTTP 502/503, server process chết | **Thường có**, khi phản ánh downstream không khả dụng |
-| **Timeout/downstream quá chậm** | Quá deadline, connection/read timeout | **Thường có**, tùy chính sách slow-call |
-| **JSON-RPC protocol/compatibility** | Version/method mismatch, malformed response | Có thể tính **lỗi contract** và alert; không tự retry vô hạn |
-| **Unknown tool/schema mismatch** | `tools/call` gọi tên không tồn tại, arguments không hợp lệ | **Thường không** phải dấu hiệu server quá tải |
-| **Authentication/authorization** | HTTP 401/403, tool không được phép | **Không**; sửa token, scope hoặc policy |
-| **Business rule denied** | Không thể hoàn tiền, đơn không đủ điều kiện | **Không** |
-| **Tool result báo lỗi** | `CallToolResult.isError == true` | **Phải phân loại**; không mặc định mọi tool error đều là infra |
-| **Local client bug** | Null pointer trong adapter, mapping sai | **Không**; cần sửa code và alert |
-| **Overload do chính bulkhead** | `BulkheadFullException` | **Không** nên làm breaker cho server mở sai |
-| **Breaker đã OPEN** | `CallNotPermittedException` | **Không** tính là một downstream failure mới |
+| **Transport failure** | EOF, connection reset, HTTP 502/503, crashed server process | **Usually yes**, when reflecting downstream unavailability |
+| **Timeout / slow downstream** | Deadline exceeded, connect/read timeout | **Usually yes**, per slow-call policy |
+| **JSON-RPC protocol / compatibility** | Version/method mismatch, malformed response | May count as **contract error** and alert; never retry infinitely |
+| **Unknown tool / schema mismatch** | `tools/call` invokes non-existent name, invalid arguments | **Usually not** a sign of server overload |
+| **Authentication / authorization** | HTTP 401/403, disallowed tool | **No**; fix tokens, scopes, or policies |
+| **Business rule denied** | Refund disallowed, ineligible order | **No** |
+| **Tool result error** | `CallToolResult.isError == true` | **Must classify**; never assume all tool errors are infra |
+| **Local client bug** | Null pointer in adapter, bad mapping | **No**; fix code and alert |
+| **Bulkhead overload** | `BulkheadFullException` | **Must not** trip the server's breaker falsely |
+| **Breaker already `OPEN`** | `CallNotPermittedException` | **Must not** record as a new downstream failure |
 
-### 2.1. MCP tool-level error khác JSON-RPC error
+### 2.1. MCP Tool-Level Errors Differ from JSON-RPC Errors
 
-Ví dụ tool chạy được nhưng nghiệp vụ từ chối:
+Example where the tool executed yet business rules rejected it:
 
 ~~~json
 {
@@ -105,7 +105,7 @@ Ví dụ tool chạy được nhưng nghiệp vụ từ chối:
     "content": [
       {
         "type": "text",
-        "text": "Đơn hàng không đủ điều kiện trả hàng."
+        "text": "Order is not eligible for return."
       }
     ],
     "isError": true
@@ -113,11 +113,11 @@ Ví dụ tool chạy được nhưng nghiệp vụ từ chối:
 }
 ~~~
 
-Đây **không nhất thiết** là transport failure. Một breaker đếm lỗi này như hạ tầng có thể tự mở đúng lúc server đang khỏe và đang từ chối các yêu cầu trái quy tắc.
+This is **not necessarily** a transport failure. A breaker counting this as an infrastructure fault can trip open while the server is completely healthy and properly rejecting invalid requests.
 
-Ngược lại, request có thể thất bại trước khi có `CallToolResult` do MCP Server không mở được STDIO process hoặc kết nối HTTP không thành công.
+Conversely, a request can fail before any `CallToolResult` exists because the MCP Server failed to spawn a STDIO process or establish an HTTP connection.
 
-### 2.2. Định nghĩa error taxonomy trong ứng dụng
+### 2.2. Defining an Error Taxonomy in the Application
 
 ~~~text
 INFRA_UNAVAILABLE:
@@ -142,11 +142,11 @@ LOCAL_CIRCUIT_OPEN:
   call rejected before downstream execution
 ~~~
 
-Danh sách này là **taxonomy nội bộ gợi ý**, không phải bộ mã lỗi chuẩn MCP. Tầng adapter MCP Java SDK nên chuyển exceptions/response thực thành các nhóm nhất quán. Bên trong `ToolCallback`/`ChatClient`, trả thông điệp an toàn cho người dùng/model; không tiết lộ token, stack trace hay thông tin nội bộ của server.
+This list is a **suggested internal taxonomy**, not standard MCP error codes. Your MCP Java SDK adapter layer should map actual exceptions and responses into consistent groups. Inside `ToolCallback`/`ChatClient`, return safe messages to users/models without leaking tokens, stack traces, or internal server details.
 
-## 3. Circuit breaker: trạng thái và quyết định nhận call
+## 3. Circuit Breakers: States and Admission Decisions
 
-Circuit breaker được dùng khi một downstream **liên tục thất bại hoặc quá chậm**, để tránh tiếp tục đẩy tải vào phần đang không khỏe.
+A circuit breaker kicks in when a downstream **consistently fails or slows down**, avoiding piling more load onto an unhealthy dependency.
 
 ~~~mermaid
 stateDiagram-v2
@@ -157,15 +157,15 @@ stateDiagram-v2
     HALF_OPEN --> OPEN: probe calls fail configured criteria
 ~~~
 
-| Trạng thái | Hành vi | Điểm cần nhớ |
+| State | Behavior | Key Notes |
 | --- | --- | --- |
-| **CLOSED** | Cho phép các calls; theo dõi thất bại/độ trễ | Không có nghĩa server chắc chắn khỏe |
-| **OPEN** | Từ chối calls nhanh, không đến downstream | Người dùng nhận degraded mode nhanh hơn timeout dài |
-| **HALF_OPEN** | Cho phép **một số nhỏ** calls thử phục hồi | Không mở toàn bộ traffic cùng lúc |
+| **CLOSED** | Admits calls; tracks failures/latency | Does not guarantee the server is healthy |
+| **OPEN** | Fails fast without calling downstream | Users get fast degraded responses instead of long timeouts |
+| **HALF_OPEN** | Admits **a small number** of probe calls | Avoids unleashing full traffic all at once |
 
-Một số thư viện có trạng thái đặc biệt như `DISABLED`, `FORCED_OPEN`, `METRICS_ONLY`. Đây là **tính năng của implementation**, không phải trạng thái giao thức MCP.
+Some libraries also offer special states like `DISABLED`, `FORCED_OPEN`, and `METRICS_ONLY`. Those are **implementation features**, not MCP protocol states.
 
-### 3.1. Ngưỡng minh họa
+### 3.1. Illustrative Thresholds
 
 ~~~text
 slidingWindowSize = 20 calls
@@ -177,30 +177,30 @@ waitDurationInOpenState = 30 seconds
 permittedCallsInHalfOpenState = 2
 ~~~
 
-Đây **không phải** cấu hình mặc định Spring AI hoặc khuyến nghị dùng nguyên xi trên production. Ví dụ, trong cửa sổ đã đủ 10 calls, nếu 6 calls bị tính là failure (60%) thì breaker có thể chuyển sang OPEN; nếu 8/10 calls vượt ngưỡng slow-call (80%) cũng có thể mở. Những điều kiện này chỉ áp dụng theo cách implementation tính cửa sổ, loại failure và slow calls.
+These are **not** Spring AI defaults or copy-paste production recommendations. For example, once the window reaches 10 calls, 6 recorded failures (60%) can trip the breaker `OPEN`; 8/10 calls exceeding the slow-call threshold (80%) can also trip it. Exact triggers depend on how your library computes windows, failures, and slow calls.
 
-### 3.2. Lưu ý về lưu lượng thấp
+### 3.2. Watch Out for Low Traffic Volumes
 
-Nếu một tool chỉ được gọi một lần mỗi giờ, cấu hình `minimumNumberOfCalls=20` có thể khiến breaker **gần như không bao giờ mở**. Nếu đặt ngưỡng quá thấp, chỉ một lỗi DNS thoáng qua đã làm cắt toàn bộ traffic. Nên chọn sliding window **theo số calls hoặc theo thời gian** dựa trên lưu lượng thực tế.
+If a tool runs once an hour, `minimumNumberOfCalls=20` can mean the breaker **almost never opens**. Conversely, setting thresholds too low lets one transient DNS blip cut off all traffic. Choose count-based or time-based sliding windows matched to actual call volume.
 
-### 3.3. Breaker không thay timeout và bulkhead
+### 3.3. Breakers Do Not Replace Timeouts and Bulkheads
 
-Breaker phát hiện sự cố dựa trên dữ liệu đã ghi nhận. Trước khi đủ bằng chứng, nhiều requests vẫn có thể đang treo. Vì vậy:
+Breakers react based on recorded outcomes. Before enough samples accumulate, many requests can already hang. Therefore:
 
-- **Timeout/deadline** giới hạn thời gian chờ.
-- **Bulkhead** giới hạn số calls đồng thời.
-- **Circuit breaker** ngăn thêm lưu lượng sau khi phát hiện lỗi.
-- **Rate limiter** kiểm tốc độ calls được nhận.
+- **Timeouts/deadlines** bound wait duration.
+- **Bulkheads** bound concurrent calls.
+- **Circuit breakers** shed new traffic after detecting faults.
+- **Rate limiters** bound admission rate.
 
-Ba cơ chế đầu thường được dùng **cùng nhau**, không chọn một để thay thế tất cả.
+The first three are normally used **together** rather than picking one to replace the others.
 
-### 3.4. Probe HALF_OPEN phải an toàn
+### 3.4. `HALF_OPEN` Probes Must Be Safe
 
-Khi breaker cho phép một số calls thử lại, **không chủ động tạo một giao dịch tài chính hoặc xóa dữ liệu chỉ để thăm dò server**. Chọn endpoint kiểm tra nhẹ, read-only nếu có và nếu nó thực sự phản ánh trạng thái dependency. Nếu tool ghi là lời gọi nghiệp vụ đầu tiên sau khi phục hồi, nó vẫn phải chịu authorization, confirmation, idempotency, timeout và chính sách side effect như bình thường.
+When a breaker admits probe calls, **never trigger a financial transaction or delete data just to probe server health**. Prefer lightweight read-only checks if available and truly reflective of dependency health. If a write tool happens to be the first live call upon recovery, it must still undergo normal authorization, confirmation, idempotency, timeout, and side-effect controls.
 
-## 4. Bulkhead: cô lập kết nối chậm khỏi phần còn lại
+## 4. Bulkheads: Isolating Slow Connections from Everything Else
 
-Bulkhead xuất phát từ ý tưởng chia vách ngăn để một khoang bị sự cố không làm tràn cả con tàu. Trong ứng dụng MCP, mỗi nhóm phụ thuộc có thể được cấp **một ngân sách tài nguyên riêng**.
+Bulkheads borrow from ship compartments so one flooded hull section does not sink the entire vessel. In an MCP application, each dependency group receives **its own resource budget**.
 
 ~~~text
                        SPRING AI APPLICATION
@@ -213,73 +213,73 @@ Bulkhead xuất phát từ ý tưởng chia vách ngăn để một khoang bị 
      catalog-mcp          orders-mcp        billing-mcp
 ~~~
 
-Khi `orders-mcp` chậm, **tối đa 8** calls được phép hoạt động trong bulkhead tương ứng; lời gọi thứ 9 có thể bị từ chối tức thì hoặc chờ trong thời gian có giới hạn. Phần còn lại của ứng dụng vẫn còn capacity cho catalog/billing.
+When `orders-mcp` slows down, **at most 8** calls run inside its bulkhead; the 9th call fails fast or waits briefly. The rest of the application keeps full capacity for catalog and billing.
 
-### 4.1. Semaphore bulkhead
+### 4.1. Semaphore Bulkheads
 
-**Semaphore bulkhead** giới hạn số lời gọi đồng thời mà không tự sinh thêm executor cho từng request. Nó phù hợp khi ứng dụng đã có thread management phù hợp, nhất là với một số synchronous gateways.
+A **semaphore bulkhead** limits concurrent calls without spawning a dedicated executor per request. It fits applications with existing thread management, especially synchronous gateways.
 
-Tham số chính:
+Key parameters:
 
-- `maxConcurrentCalls`: số permits tối đa.
-- `maxWaitDuration`: chờ permit bao lâu trước khi từ chối.
-- Tên bulkhead: nên gắn với **connection/dependency group**, không tạo mới cho mỗi call.
+- `maxConcurrentCalls`: maximum permits.
+- `maxWaitDuration`: how long to wait for a permit before rejecting.
+- Bulkhead name: tie to a **connection/dependency group**, never recreate per call.
 
-Nếu đặt `maxWaitDuration=0`, khi full sẽ **fail fast**. Nếu cho phép chờ, phải đảm bảo thời gian chờ cũng được tính vào **end-to-end deadline**. Không để 100 callers xếp hàng vô hạn chờ 8 permits.
+Setting `maxWaitDuration=0` enables **fail-fast** when full. If waiting is allowed, ensure wait time counts against the **end-to-end deadline**. Never let 100 callers queue unboundedly for 8 permits.
 
-### 4.2. Thread-pool bulkhead
+### 4.2. Thread-Pool Bulkheads
 
-**Thread-pool bulkhead** cung cấp executor/queue riêng để cô lập các **blocking operations**. Khi dùng:
+A **thread-pool bulkhead** supplies an isolated executor and bounded queue to contain **blocking operations**. When using one:
 
-- Đặt số threads và queue capacity hữu hạn.
-- Bảo đảm tasks bị timeout/hủy được dọn đúng mức mà API có thể thực hiện.
-- Không coi một future bị cancel là downstream side effect đã bị rollback.
-- Chọn executor không xung đột với Reactor event loop.
+- Set finite thread counts and queue capacities.
+- Ensure timed-out/cancelled tasks clean up as much as APIs permit.
+- Never assume cancelling a future rolled back downstream side effects.
+- Pick an executor that does not starve or clash with the Reactor event loop.
 
-Với `McpAsyncClient` đã non-blocking và dùng Reactor, **không mặc định phải tạo thread pool** cho từng MCP connection; hãy dùng reactive bulkhead/backpressure thích hợp trước, trừ khi có một đoạn blocking thực sự cần tách.
+With non-blocking `McpAsyncClient` on Reactor, **do not create a thread pool per MCP connection by default**; use reactive bulkheads/backpressure first unless isolating genuinely blocking work.
 
-### 4.3. Một bulkhead cho toàn bộ server hay mỗi tool?
+### 4.3. One Bulkhead per Server or per Tool?
 
-| Cấp giới hạn | Bảo vệ điều gì? | Rủi ro nếu chỉ dùng cấp này |
+| Limit Scope | What It Protects | Risk If Used Alone |
 | --- | --- | --- |
-| **Toàn ứng dụng** | Tổng thread/memory/admission | Một server chậm vẫn có thể chiếm toàn bộ slots |
-| **Mỗi MCP connection** | Cô lập servers | Một tool rất nặng có thể chiếm hết server quota |
-| **Mỗi tool loại nặng** | Ngăn report/export chiếm tài nguyên của reads | Nhiều tools vẫn cộng lại vượt năng lực server |
-| **Mỗi actor/tenant** | Công bằng, tránh một actor chiếm nhiều slots | Tổng số actors vẫn có thể gây quá tải |
-| **Mỗi model request** | Tránh model fan-out không kiểm soát | Tổng requests vẫn có thể vượt quota chung |
+| **Application-wide** | Total threads/memory/admission | One slow server can consume every slot |
+| **Per MCP connection** | Isolates servers | One heavy tool can consume the server's entire quota |
+| **Per heavy tool** | Stops reports/exports from starving reads | Multiple tools combined can still exceed server capacity |
+| **Per actor/tenant** | Fairness; stops one noisy actor | Combined actors can still overload dependencies |
+| **Per model request** | Bounds uncontrolled model fan-out | Aggregate requests can still exceed shared quotas |
 
-Thiết kế thực tế thường kết hợp **global cap + per-connection cap + per-expensive-tool cap + actor quota**. Thứ tự acquire, thời hạn giữ permits và release khi cancel phải rõ để tránh deadlock hoặc leak permits.
+Production systems commonly layer **global caps + per-connection caps + per-expensive-tool caps + actor quotas**. Keep permit acquisition order deterministic, release in `finally`/termination hooks, and avoid holding permits while waiting on user confirmation.
 
-## 5. Tính giới hạn đồng thời từ tải và thời gian xử lý
+## 5. Calculating Concurrency Limits from Load and Latency
 
-Một ước lượng hữu ích là **Little's Law** (khi giả định hệ thống ở trạng thái ổn định):
+A handy estimate is **Little's Law** (assuming steady state):
 
 \[
 L \approx \lambda W
 \]
 
-Trong đó `L` là số lời gọi đang hoạt động trung bình, `λ` là số lời gọi/giây và `W` là thời gian xử lý trung bình tính bằng giây.
+where `L` is average active calls, `λ` is arrival rate in calls/second, and `W` is average processing duration in seconds.
 
-Ví dụ `orders-mcp` nhận trung bình 4 calls/giây, mỗi call mất 2 giây thì có khoảng **8 calls đồng thời** trung bình. Khi thời gian xử lý tăng lên 10 giây mà arrival rate giữ nguyên, số calls đang hoạt động có thể tăng lên khoảng **40** nếu không hạn chế.
+For instance, if `orders-mcp` receives 4 calls/second averaging 2 seconds each, average concurrency is **8 active calls**. If latency jumps to 10 seconds at the same arrival rate, active calls climb toward **40** unless capped.
 
-### 5.1. Fan-out từ model làm tải tăng nhanh
+### 5.1. Model Fan-Out Multiplies Load Quickly
 
-Một user request không nhất thiết tương đương một MCP call:
+One user request does not always equal one MCP call:
 
 ~~~text
-10 người dùng đồng thời
+10 concurrent users
   × 3 parallel tool calls / model turn
   × 2 model-tool rounds
-  = tối đa 60 tool calls được tạo trong vòng xử lý
+  = up to 60 tool calls generated across turns
 ~~~
 
-Đây là **phép tính số lời gọi**, không có nghĩa cả 60 calls luôn đồng thời. Nhưng nếu model/adapter cho phép chạy song song mỗi round, số request đang hoạt động vẫn có thể vượt dự toán đơn giản theo số người dùng.
+That counts **total calls**, not necessarily 60 simultaneous ones. Still, if the model/adapter executes parallel tool calls per round, concurrency can easily exceed naive user-count estimates.
 
-### 5.2. Chọn cap có ý nghĩa
+### 5.2. Picking Meaningful Caps
 
-Giả sử backend có **DB connection pool 16**, một MCP call tiêu tốn một DB connection trong phần lớn thời gian. Không nên cấu hình `maxConcurrentCalls=100` chỉ vì Spring AI client có thể tạo 100 futures.
+Suppose the backend has a **16-connection DB pool**, and each MCP call holds a DB connection most of the time. Never set `maxConcurrentCalls=100` simply because the Spring AI client can allocate 100 futures.
 
-Một chính sách thử nghiệm:
+An experimental policy:
 
 ~~~text
 orders-mcp:
@@ -295,19 +295,19 @@ catalog-mcp:
   separate bulkhead = 12
 ~~~
 
-Ngân sách này chỉ mang tính minh họa. **Độ rộng concurrency phù hợp phải dựa trên p95/p99 latency, CPU/DB saturation, arrival rate, backpressure và SLO thực tế**.
+These budgets are illustrative only. **True concurrency limits must come from p95/p99 latencies, CPU/DB saturation, arrival rates, backpressure, and real SLOs.**
 
-### 5.3. Không đồng nghĩa 8 MCP calls = 8 OS threads
+### 5.3. 8 MCP Calls Does Not Equal 8 OS Threads
 
-Trong luồng async/non-blocking, một server có thể xử lý 8 calls trên số threads khác 8. **Concurrency** đo số operations đang active, còn thread count đo tài nguyên thực thi. Với blocking calls, mỗi operation đang chờ I/O thường giữ một thread. Thiết kế phải phù hợp execution model.
+In async/non-blocking flows, 8 active calls may run on fewer or different threads. **Concurrency** measures active in-flight operations, while thread count measures execution workers. In blocking calls, each I/O-bound operation typically pins a thread. Match guards to your execution model.
 
-### 5.4. Queue length là một phần latency
+### 5.4. Queue Wait Time Is Part of Latency
 
-Nếu chờ permit 5 giây rồi gửi một tool call có timeout 10 giây, user đã chờ **tới 15 giây** chưa tính model generation. Vì thế deadline cần bao gồm **admission wait + downstream call + retry + serialization**. Hệ thống nên ưu tiên chặn sớm thay vì để người dùng chờ hàng đợi vô hạn.
+Waiting 5 seconds for a permit followed by a 10-second tool timeout means the user waited **up to 15 seconds** before model synthesis even starts. Deadlines must cover **admission wait + downstream call + retries + serialization**. Prefer failing fast over endless queueing.
 
-## 6. Chọn khóa guard: connection, tool và actor
+## 6. Choosing Guard Keys: Connection, Tool, and Actor
 
-Một hệ thống Spring AI có nhiều MCP Servers cần định danh dependency đáng tin:
+A Spring AI host with multiple MCP Servers needs reliable dependency identifiers:
 
 ~~~text
 Connection: catalog
@@ -319,9 +319,9 @@ Connection: orders
   tools: get_order_status, create_return_request, export_report
 ~~~
 
-**Connection name** do client/config quản lý; **serverInfo.name** là nhãn server tự công bố; **tool name** là tên trong `tools/list`. Không dùng mỗi chuỗi `search` hoặc `serverInfo.name` làm khóa guard bảo mật.
+**Connection name** is managed by client config; **`serverInfo.name`** is self-reported by the server; **tool name** comes from `tools/list`. Never use bare strings like `search` or `serverInfo.name` as security guard keys.
 
-### 6.1. Chính sách đặt tên minh họa
+### 6.1. Illustrative Naming Policy
 
 ~~~text
 Circuit breaker key:
@@ -337,33 +337,33 @@ Tenant/actor admission key:
   authenticatedTenantId + actorId + connectionId
 ~~~
 
-Đây là **khóa ứng dụng tự quản lý**, không phải metadata MCP wire protocol. Nếu connection trỏ tới **endpoint mới**, cần reset/re-evaluate status và catalog/version; không để breaker state của server cũ tự động trở thành bằng chứng server mới đang lỗi hoặc khỏe.
+These are **application-managed keys**, not MCP wire metadata. If a connection switches to a **new endpoint**, reset/re-evaluate guard state and catalogs/versions; never let an old server's breaker state claim a brand-new server is healthy or broken.
 
-### 6.2. Chọn cùng hay khác circuit breaker cho các tools?
+### 6.2. Shared vs. Separate Circuit Breakers Across Tools?
 
-- Nếu nhiều tools dùng cùng tiến trình, transport hoặc backend và có **failure mode chung**, một breaker theo connection có thể hợp lý.
-- Nếu tool `export_report` phụ thuộc engine riêng hay nặng hơn hẳn `get_order_status`, breaker theo operation/backend có thể tránh ảnh hưởng lời gọi đọc.
-- Không chia một breaker giữa **sandbox** và **production**, hoặc giữa hai server có cùng `serverInfo.name` nhưng khác endpoint.
-- Với read/write tools chung server, chính sách fallback/retry khác nhau; **có thể cần guards khác** dù cùng connection.
+- When tools share a process, transport, or backend with a **shared failure mode**, a per-connection breaker often makes sense.
+- When `export_report` hits a separate engine or is far heavier than `get_order_status`, an operation/backend-scoped breaker protects fast reads.
+- Never share one breaker across **sandbox** and **production**, or two distinct endpoints sharing the same `serverInfo.name`.
+- Read and write tools on the same server have different fallback/retry rules and **may need distinct guards** despite sharing a connection.
 
-Không tạo mới breaker và bulkhead **mỗi lần gọi tool**: cửa sổ thống kê sẽ luôn rỗng, concurrency permits không giới hạn trên các instances riêng. Dùng **shared, bounded registries** theo nhóm dependency đã biết.
+Never instantiate a new breaker or bulkhead **on every tool call**: rolling windows stay empty and concurrency limits vanish across isolated instances. Use **shared, bounded registries** keyed by known dependencies.
 
-### 6.3. Tránh registry bùng nổ
+### 6.3. Avoid Registry Explosion
 
-Không dùng `orderId`, email, requestId hoặc tenant tùy ý làm **tên circuit breaker instance mới** nếu lưu lượng cao. Điều đó tạo vô hạn objects/metrics tags và memory leak. Actor/tenant quotas có thể đặt ở **rate limiter/admission registry có TTL/quota capacity**, còn breaker thường nên theo tập dependencies nhỏ, ổn định.
+Never use `orderId`, email, `requestId`, or arbitrary tenants as **new circuit breaker instance names** under high traffic. That spawns unbounded objects, metric cardinality explosions, and memory leaks. Place actor/tenant quotas inside **TTL/capacity-bounded rate limiters or admission registries**, keeping circuit breakers on a small, fixed set of dependencies.
 
-## 7. Kết nối và dependency Spring Boot
+## 7. Spring Boot Wiring and Dependencies
 
-Ví dụ Maven với Spring AI BOM và Resilience4j versions được quản lý **phù hợp dự án**:
+Illustrative Maven setup with compatible project-managed Spring AI BOM and Resilience4j versions:
 
 ~~~xml
-<!-- Spring AI MCP Client starter; cần BOM Spring AI tương thích -->
+<!-- Spring AI MCP Client starter; requires compatible Spring AI BOM -->
 <dependency>
   <groupId>org.springframework.ai</groupId>
   <artifactId>spring-ai-starter-mcp-client</artifactId>
 </dependency>
 
-<!-- Resilience4j APIs cho circuit breaker và semaphore bulkhead -->
+<!-- Resilience4j APIs for circuit breaker and semaphore bulkhead -->
 <dependency>
   <groupId>io.github.resilience4j</groupId>
   <artifactId>resilience4j-circuitbreaker</artifactId>
@@ -374,9 +374,9 @@ Ví dụ Maven với Spring AI BOM và Resilience4j versions được quản lý
 </dependency>
 ~~~
 
-Nếu dùng Spring Boot auto-config của Resilience4j/Micrometer, cần **starter/dependencies phù hợp với Boot 3/Boot 4** và phiên bản thư viện. Một số cấu hình Resilience4j YAML chỉ được bind khi dùng starter thích hợp; chỉ thêm modules API nêu trên **không tự tạo Spring annotations/aspects hoặc tự gắn guards vào MCP calls**.
+If using Resilience4j/Micrometer Spring Boot auto-configuration, match **the starter/dependencies to Boot 3 / Boot 4** and library versions. Some Resilience4j YAML bindings activate only with the corresponding starter; adding only the core API artifacts above **does not auto-enable Spring annotations/aspects or automatically wrap MCP calls**.
 
-### 7.1. Cấu hình MCP connection
+### 7.1. MCP Connection Configuration
 
 ~~~yaml
 spring:
@@ -394,9 +394,9 @@ spring:
               url: https://catalog-mcp.example.test/mcp
 ~~~
 
-`example.test` chỉ là địa chỉ giả. `request-timeout` và nhóm `streamable-http` phụ thuộc bản Spring AI starter; xác minh thực tế giá trị timeout có áp dụng cho lời gọi đang dùng không. HTTP connection pooling, authentication và TLS vẫn cần cấu hình ở tầng transport.
+`example.test` is a placeholder address. `request-timeout` and `streamable-http` keys depend on your Spring AI starter release; verify timeouts actually take effect on live calls. HTTP pooling, authentication, and TLS still require transport-level configuration.
 
-### 7.2. Cấu hình policy tách khỏi transport
+### 7.2. Separating Policy Config from Transport
 
 ~~~yaml
 app:
@@ -416,11 +416,11 @@ app:
         max-wait: 0ms
 ~~~
 
-**`app.mcp.resilience.*` là property namespace tự định nghĩa**, không phải cấu hình mặc định của Spring AI hay Resilience4j. Dự án phải bind/validate và tạo guards từ nó. Không đưa YAML custom vào production rồi tuyên bố đã có bulkhead nếu chưa có code wiring.
+**`app.mcp.resilience.*` is a custom application namespace**, not a built-in Spring AI or Resilience4j property set. Your project must bind, validate, and construct guards from it. Never drop custom YAML into production and claim bulkheads are active without code wiring it up.
 
-## 8. Khởi tạo Resilience4j CircuitBreaker và Bulkhead
+## 8. Initializing Resilience4j `CircuitBreaker` and `Bulkhead`
 
-Ví dụ bean configuration cho **một** MCP dependency. Ngưỡng minh họa:
+Bean configuration example for **one** MCP dependency. Illustrative thresholds:
 
 ~~~java
 import io.github.resilience4j.bulkhead.Bulkhead;
@@ -462,29 +462,29 @@ public class OrdersResilienceConfiguration {
 }
 ~~~
 
-Ở ví dụ này `RemoteMcpUnavailableException` và `RemoteMcpTimeoutException` là **exception types do ứng dụng tự định nghĩa trong adapter**, không thuộc MCP Java SDK. Phải định nghĩa/map chúng từ lỗi thật ở version đang dùng. `recordException` chủ động không coi business errors hay local bulkhead rejections là lỗi sức khỏe downstream; hãy kiểm semantics cụ thể của version Resilience4j và test những exception subclasses cần ghi nhận.
+In this example, `RemoteMcpUnavailableException` and `RemoteMcpTimeoutException` are **application-defined exception types in your adapter**, not MCP Java SDK classes. Define and map them from real exceptions in your pinned release. `recordException` deliberately excludes business errors and local bulkhead rejections from downstream health tracking; verify your Resilience4j version's semantics and test the exception subclasses recorded.
 
-**Đặt guard làm singleton/shared beans** để lưu window counters và permits trên tất cả lời gọi tới dependency. Đối với nhiều connections, dùng một factory/registry có giới hạn và khóa connection đáng tin.
+**Register guards as singleton/shared beans** so sliding windows and permits aggregate across all calls to that dependency. For multiple connections, use a bounded factory/registry keyed by trusted connection names.
 
-### 8.1. Không đánh đồng Spring AI MCP starter với Resilience4j
+### 8.1. Do Not Equate the Spring AI MCP Starter with Resilience4j
 
-Spring AI MCP Client quản lý kết nối MCP và có thể tích hợp tool callbacks. Resilience4j cung cấp guard cho callable/publisher của **ứng dụng**. Bạn phải **bọc đúng invocation boundary** — thường ở adapter/tool callback handler hoặc service gọi `McpSyncClient.callTool(...)`. Chỉ bọc một `ChatClient.prompt().call()` chung chung có thể khiến breaker trộn lẫn lỗi model provider với lỗi MCP Server, gây chẩn đoán sai.
+The Spring AI MCP Client manages MCP connections and integrates tool callbacks. Resilience4j guards **application** callables or publishers. You must **wrap the right invocation boundary**—typically the adapter/tool-callback handler or service calling `McpSyncClient.callTool(...)`. Wrapping only a broad `ChatClient.prompt().call()` mixes model provider failures with MCP Server failures, muddying diagnostics.
 
-### 8.2. Khi nào nên dùng annotation Resilience4j?
+### 8.2. When to Use Resilience4j Annotations?
 
-Một số starter Resilience4j cung cấp `@CircuitBreaker`, `@Bulkhead` và Spring aspects theo version. Điều đó thuận tiện nhưng cần kiểm:
+Some Resilience4j starters offer `@CircuitBreaker`, `@Bulkhead`, and Spring aspects depending on version. While convenient, verify:
 
-- Method thực sự được gọi **qua Spring proxy**, không self-invocation.
-- Cùng bean có thể bị MCP SDK annotation scanner gọi qua đường bypass proxy.
-- Thứ tự các aspects và cách đếm exceptions đúng policy.
-- Bulkhead instance không bị tạo lại theo từng method call.
-- Reactive vs synchronous return type được xử lý đúng.
+- Methods are actually invoked **through a Spring proxy**, avoiding self-invocation.
+- MCP SDK annotation scanners do not invoke the same bean directly, bypassing proxies.
+- Aspect ordering and exception counting align with policy.
+- Bulkhead instances are not recreated per method invocation.
+- Reactive vs. synchronous return types are handled properly.
 
-Với MCP handlers cần điều phối nhiều server/tool và làm rõ lỗi, **decorators hoặc explicit gateway thường dễ kiểm chứng hơn**. Không giả định annotation đã có hiệu lực chỉ vì code compile.
+For MCP handlers coordinating multiple servers/tools with explicit error classification, **decorators or explicit gateways are usually easier to verify**. Never assume annotations are active merely because the code compiles.
 
-## 9. Java gateway: bảo vệ một MCP tool đồng bộ
+## 9. Java Gateway: Guarding a Synchronous MCP Tool
 
-Tạo một **application port** tách khỏi MCP SDK, để có thể kiểm soát error taxonomy và thay transport mà không sửa toàn bộ business service:
+Define an **application port** decoupled from the MCP SDK so you can control the error taxonomy and swap transports without rewriting business services:
 
 ~~~java
 enum ToolOutcomeCategory {
@@ -532,9 +532,9 @@ class RemoteMcpTimeoutException
 }
 ~~~
 
-`ToolOutcome` đại diện cho kết quả đã được chuyển sang domain contract. Các category `BUSINESS_ERROR`, `LOCAL_BUSY` và `UNAVAILABLE` **không được đánh đồng**; kết quả business error không ném exception hạ tầng. Phần transport adapter dùng `McpSyncClient` và phân biệt transport/timeout/protocol exception theo SDK. Các kiểu package-private trong snippet có thể đặt trong cùng một tệp Java minh họa, hoặc tách thành các tệp riêng trong dự án.
+`ToolOutcome` represents the domain-translated result. `BUSINESS_ERROR`, `LOCAL_BUSY`, and `UNAVAILABLE` **must never be conflated**; business errors never throw infrastructure exceptions. The transport adapter wraps `McpSyncClient` and classifies transport/timeout/protocol exceptions per SDK. Package-private types here can live in one illustrative file or separate files in a project.
 
-### 9.1. Phối hợp bulkhead ngoài, circuit breaker bên trong
+### 9.1. Composing Outer Bulkhead and Inner Circuit Breaker
 
 ~~~java
 import io.github.resilience4j.bulkhead.Bulkhead;
@@ -567,7 +567,7 @@ public class GuardedOrdersToolService {
     public ToolOutcome getOrderStatus(
             TrustedActor actor, String orderId) {
 
-        // Quyền được xác minh trước khi tiêu tốn slot downstream.
+        // Permissions verified before consuming downstream slots.
         policy.requireCanReadOrder(actor, orderId);
 
         Supplier<ToolOutcome> guarded =
@@ -581,22 +581,22 @@ public class GuardedOrdersToolService {
             return guarded.get();
         } catch (BulkheadFullException overloaded) {
             return ToolOutcome.busy(
-                    "Hệ thống tra cứu đơn đang bận; vui lòng thử lại.");
+                    "Order lookup is currently busy; please try again.");
         } catch (CallNotPermittedException open) {
             return ToolOutcome.unavailable(
-                    "Dịch vụ tra cứu đơn tạm không khả dụng.");
+                    "Order lookup service is temporarily unavailable.");
         }
     }
 }
 ~~~
 
-`TrustedActor` và `OrdersAccessPolicy` là **application types tự định nghĩa**, cần được triển khai bằng identity đã xác thực và business authorization. `policy.requireCanReadOrder` chỉ là một bước ở client; **MCP Server vẫn phải kiểm lại scope, actor/tenant/order** ở mỗi `tools/call`.
+`TrustedActor` and `OrdersAccessPolicy` are **application-defined types** backed by verified identity and business authorization. `policy.requireCanReadOrder` is only a client-side check; **the MCP Server must still re-verify scope, actor, tenant, and order** on every `tools/call`.
 
-**Vì sao bulkhead nằm ngoài breaker trong ví dụ?** Khi hết permits, `BulkheadFullException` phát sinh **bên ngoài** circuit breaker supplier, nên lỗi quá tải **tại client** không bị ghi nhầm là một failure do MCP Server. Khi breaker OPEN, một slot bulkhead có thể được lấy và trả lại gần như ngay; chi phí đó cần được đo, nhưng không làm ghi nhận lỗi hạ tầng giả.
+**Why is the bulkhead outside the breaker here?** When permits run out, `BulkheadFullException` is thrown **outside** the circuit breaker supplier, so **client-side** overload is not misrecorded as an MCP Server failure. When the breaker is `OPEN`, a bulkhead permit is acquired and released almost instantly; measure that overhead, knowing it will not record bogus infrastructure faults.
 
-Trong triển khai hoàn chỉnh cần thêm handler cho `RemoteMcpUnavailableException`/`RemoteMcpTimeoutException` với safe error mapping, deadline và telemetry. **Không nuốt những lỗi này và trả business success**; cho breaker ghi failure thật rồi tầng trên quyết định fallback theo policy.
+A complete implementation must also catch `RemoteMcpUnavailableException`/`RemoteMcpTimeoutException` with safe error mapping, deadlines, and telemetry. **Never swallow those errors and return business success**; let the breaker record real failures while the upper layer chooses policy-compliant fallbacks.
 
-### 9.2. MCP adapter minh họa
+### 9.2. Illustrative MCP Adapter
 
 ~~~java
 import io.modelcontextprotocol.client.McpSyncClient;
@@ -633,28 +633,28 @@ public class SyncOrdersMcpAdapter implements OrdersMcpTransportPort {
         // to the real MCP SDK content blocks and application schema.
         if (Boolean.TRUE.equals(result.isError())) {
             return ToolOutcome.businessError(
-                    "Không thể tra cứu đơn theo điều kiện hiện tại.");
+                    "Unable to look up order under current conditions.");
         }
-        return ToolOutcome.ok("Tra cứu hoàn thành.");
+        return ToolOutcome.ok("Lookup completed.");
     }
 }
 ~~~
 
-**Đặc biệt quan trọng:** đoạn adapter trên **chưa hoàn thành** bước parse content và map exceptions; phần `throw failure` chỉ làm rõ vị trí cần bổ sung classifier. Nếu triển khai nguyên xi, breaker **có thể không ghi lỗi** vì `recordException` chỉ nhận các custom exception types; vì vậy **bắt buộc hiện thực mapping chính xác trước khi dùng ở production**. Không dùng ví dụ như bằng chứng đã có compile-ready adapter hoặc error categorization hoàn chỉnh.
+**Crucially:** this adapter **omits** full content parsing and exception mapping; `throw failure` merely marks where your classifier belongs. Deployed verbatim, the breaker **would not record failures** because `recordException` expects your custom exception types—so **implement exact exception mapping before production use**. Never treat this snippet as a compile-ready adapter or complete error classifier.
 
-Nếu response có `isError: true` nhưng dữ liệu mô tả lỗi hạ tầng ở tầng tool backend, cần một **hợp đồng lỗi có cấu trúc** và policy tin cậy để phân biệt. Không chỉ tìm từ “timeout” trong text do model/server trả rồi quyết định retry.
+If a response sets `isError: true` while describing a backend infrastructure failure, use a **structured error contract** and trusted policy to distinguish it. Never grep for `"timeout"` in model/server prose to trigger retries.
 
-### 9.3. Decorator không phải security boundary
+### 9.3. Decorators Are Not a Security Boundary
 
-Breaker/bulkhead chỉ điều tiết tải. Một client độc hại có thể gọi trực tiếp MCP Server không qua gateway; server vẫn phải kiểm authorization, rate limits và side effects. Không dùng `CallNotPermittedException` làm lý do bỏ kiểm người dùng trong những endpoints khác.
+Breakers and bulkheads only shape load. A malicious client could call the MCP Server directly, bypassing the gateway; the server must still enforce authorization, rate limits, and side-effect guards. Never let `CallNotPermittedException` skip user verification on alternate paths.
 
-## 10. Bất đồng bộ và reactive: McpAsyncClient
+## 10. Async and Reactive: `McpAsyncClient`
 
-Nếu Spring AI MCP Client cấu hình `type: ASYNC` và SDK dùng Reactor, API gọi tool có thể trả `Mono<McpSchema.CallToolResult>`. Guard phải áp dụng **trên publisher/subscription thực**, không chỉ lúc tạo `Mono`.
+When Spring AI MCP Client uses `type: ASYNC` and Reactor, tool calls can return `Mono<McpSchema.CallToolResult>`. Apply guards **to the live publisher/subscription**, not merely when building the `Mono`.
 
-### 10.1. Ví dụ Reactor với resilience4j-reactor
+### 10.1. Reactor Example with `resilience4j-reactor`
 
-Nếu project đã thêm đúng artifact `resilience4j-reactor` tương thích:
+When your project includes a compatible `resilience4j-reactor` artifact:
 
 ~~~java
 import io.github.resilience4j.bulkhead.Bulkhead;
@@ -694,9 +694,9 @@ public final class ReactiveOrdersAdapter {
 }
 ~~~
 
-Ví dụ minh họa **thứ tự operators**: bulkhead đặt ngoài circuit breaker để local overload rejection không thành downstream failure, còn timeout ở trong breaker để timeout được ghi nhận. Phải kiểm **semantics reactive bulkhead của Resilience4j version hiện dùng**, cách giải phóng permits khi cancel và các types SDK thực. Đây không phải lời khẳng định đã chạy với một BOM cụ thể.
+This illustrates **operator ordering**: outer bulkhead so local overload rejections never become downstream failures, and inner timeout inside the circuit breaker so timeouts are recorded. Verify **reactive bulkhead semantics in your Resilience4j version**, permit release on cancellation, and exact SDK types. This snippet does not claim verified execution against a specific BOM.
 
-### 10.2. Giới hạn fan-out bằng Reactor
+### 10.2. Bounding Fan-Out with Reactor
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -712,31 +712,31 @@ public Flux<ToolOutcome> readOrders(
 }
 ~~~
 
-`flatMap(..., 4)` giới hạn số inner publishers có thể được subscribe đồng thời **trong batch này**, nhưng **không giới hạn toàn ứng dụng**, không chống các users khác nhau tạo thêm batches và không bảo đảm downstream operations dừng tức thời sau cancellation. Phải kết hợp với shared bulkhead ở cấp connection/server.
+`flatMap(..., 4)` caps inner subscriptions **within this single batch**, yet **does not enforce a global application cap**, does not stop concurrent users from launching overlapping batches, and does not guarantee downstream stops immediately on cancellation. Combine with shared connection/server bulkheads.
 
-### 10.3. Không `block()` trên WebFlux event loop
+### 10.3. Never `block()` on the WebFlux Event Loop
 
 ~~~java
-// ANTI-PATTERN trên event loop:
+// ANTI-PATTERN on the event loop:
 // return asyncClient.callTool(request).block();
 ~~~
 
-`block()` có thể gây nghẽn event loop. Nếu backend API thực sự blocking, cách tách nó sang một **bounded executor/scheduler** phải được tính trong concurrency budget. `boundedElastic` có bounded resources nhưng không thay thế per-connection semaphore, timeout và business idempotency.
+`block()` can stall the event loop. If a backend API is genuinely blocking, offload it to a **bounded executor/scheduler** accounted for inside the concurrency budget. `boundedElastic` bounds threads yet does not replace per-connection semaphores, timeouts, or business idempotency.
 
-### 10.4. Cancellation không bảo đảm server rollback
+### 10.4. Cancellation Does Not Guarantee Server Rollback
 
-Khi `Mono.timeout` phát signal timeout và cancel upstream subscription, **MCP Server có thể đã bắt đầu nghiệp vụ**. Cần phân biệt:
+When `Mono.timeout` fires and cancels the upstream subscription, the **MCP Server may already have started business logic**. Separate four distinct steps:
 
-- Client ngừng chờ một kết quả.
-- Transport thực sự đóng/hủy một request.
-- MCP Server nhận/tuân thủ cancellation.
-- Backend transaction có thể đã commit hay chưa.
+- Client stops awaiting a result.
+- Transport actually closes/cancels a request.
+- MCP Server receives and honors cancellation.
+- Backend transaction may or may not have committed.
 
-Không xem bất cứ bước nào trong bốn bước trên là bằng chứng tự động cho những bước sau. Với write tools cần idempotency/job status/reconciliation.
+Never treat any earlier step as automatic proof of later steps. Write tools require idempotency, job status, and reconciliation.
 
-## 11. Deadline và timeout: không xếp chồng thiếu kiểm soát
+## 11. Deadlines and Timeouts: Avoid Uncontrolled Stacking
 
-Một yêu cầu ChatClient thường có nhiều thời hạn:
+A `ChatClient` request typically has layered budgets:
 
 ~~~text
 User request deadline: 15 seconds total
@@ -747,79 +747,79 @@ User request deadline: 15 seconds total
   Safety margin: remaining budget
 ~~~
 
-Các con số chỉ là minh họa. Nếu tool vẫn có timeout 10 giây khi user deadline còn 2 giây, kết quả dù thành công cũng không kịp trả. **Ngân sách tool cần nhận remaining deadline của request**, thay vì mỗi tầng tự thêm thời gian không giới hạn.
+Numbers are illustrative. Allowing a 10-second tool call when only 2 seconds remain on the user deadline wastes work—the answer would arrive too late anyway. **Tool budgets must receive the request's remaining deadline** rather than stacking independent timeouts at every layer.
 
-### 11.1. Các cấp timeout khác nhau
+### 11.1. Distinct Timeout Levels
 
-| Cấp | Bao gồm | Khi vượt |
+| Level | Covers | On Expiration |
 | --- | --- | --- |
-| Connection establishment | DNS/TLS/process startup/initialize | Lỗi khởi tạo/connection |
-| Transport request | Gửi `tools/call` và chờ MCP response | Timeout/protocol exception |
-| Tool-specific deadline | Giới hạn đúng tool nghiệp vụ | Hủy chờ, xử lý trạng thái không chắc chắn |
-| Bulkhead wait | Chờ slot | Local rejection/deadline exceeded |
-| End-to-end ChatClient | Model + tools + trả lời | Thông báo lỗi/timeout tổng thể |
+| Connection establishment | DNS/TLS/process startup/initialize | Initialization/connection failure |
+| Transport request | Sending `tools/call` and awaiting MCP response | Timeout/protocol exception |
+| Tool-specific deadline | Bounds specific business tool | Stop waiting; handle uncertain state |
+| Bulkhead wait | Waiting for a permit | Local rejection / deadline exceeded |
+| End-to-end `ChatClient` | Model + tools + reply | Overall timeout/error response |
 
-Không nên đặt connection startup/initialize và mỗi tool call vào cùng một **breaker window không phân loại**, bởi lifecycle/capability lỗi có thể đòi xử lý khác.
+Do not lump connection startup/`initialize` and individual tool calls into one **unclassified breaker window**, as lifecycle/capability errors often require different remediation.
 
-### 11.2. Một lần timeout không đồng nghĩa server quá tải
+### 11.2. One Timeout Does Not Automatically Mean Server Overload
 
-Timeout có thể do:
+Timeouts can stem from:
 
-- Network partition.
-- MCP Server quá tải.
-- Backend database chậm.
-- Model tool adapter giữ thread không phù hợp.
-- Client đặt deadline quá ngắn so với operation hợp lệ.
-- Kết nối STDIO bị chặn vì stdout/stderr không được consume đúng.
+- Network partitions.
+- MCP Server overload.
+- Slow backend databases.
+- Model/tool adapters starving threads.
+- Client setting a deadline shorter than a valid operation needs.
+- STDIO streams wedged because stdout/stderr were not drained properly.
 
-Breaker có thể xem timeout là failure, nhưng telemetry cần đo **thời gian tại từng tầng** để không “chữa” bằng cách mở circuit rộng hơn khi lỗi thật là client threading hoặc log stream.
+Breakers may count timeouts as failures, yet telemetry must measure **per-hop durations** so you do not "fix" client threading or STDIO pipe bugs by widening circuit breakers.
 
-## 12. Retry: chọn vị trí và loại tool trước khi thử lại
+## 12. Retries: Pick the Boundary and Tool Type Before Retrying
 
-Retry giúp phục hồi sau lỗi tạm thời nhưng cũng có thể **khuếch đại tải** lên MCP Server đang yếu. Với model tool-calling, thêm retry tự động còn làm **tăng chi phí và số side effects** ngoài ý định.
+Retries recover from transient blips, yet can **amplify load** onto a struggling MCP Server. In model tool-calling, automatic retries can also **inflate cost and unintended side effects**.
 
-### 12.1. Chính sách theo thao tác
+### 12.1. Policy by Operation Type
 
-| Loại tool | Retry tự động | Điều kiện |
+| Tool Type | Auto-Retry | Conditions |
 | --- | --- | --- |
-| `get_order_status` (read-only) | Có thể, tối đa nhỏ | Lỗi transport tạm thời, remaining deadline, backoff/jitter |
-| `search_catalog` (read-only) | Có thể | Có giới hạn rate/concurrency, không làm quá tải |
-| `resources/read` | Có thể | URL/URI và version cố định, không vượt freshness policy |
-| `create_return_request` | **Không retry mù** | Cần server-side idempotency và kiểm trạng thái |
-| `approve_refund` | Mặc định **không retry tự động** | Approval, idempotency, settlement reconciliation |
-| `send_email` | Chỉ với deduplication | Message/job ID đáng tin |
+| `get_order_status` (read-only) | Possible, small cap | Transient transport error, remaining deadline, backoff/jitter |
+| `search_catalog` (read-only) | Possible | Rate/concurrency limits enforced; no overload |
+| `resources/read` | Possible | Fixed URI/version within freshness policy |
+| `create_return_request` | **Never blindly retry** | Requires server-side idempotency and status checks |
+| `approve_refund` | **No auto-retry** by default | Approval, idempotency, settlement reconciliation |
+| `send_email` | Only with deduplication | Trusted message/job ID |
 
-**Một tool không được chứng minh read-only** chỉ vì description ghi “tra cứu”. Khi tool có side effects dù nhỏ, hãy xem xét timeout/duplicate execution và compensating actions.
+**A tool is not proven read-only** just because its description says `"look up"`. Whenever a tool causes even minor side effects, analyze timeout/duplicate risks and compensating actions.
 
-### 12.2. Chọn thứ tự retry và breaker
+### 12.2. Choosing Retry and Breaker Order
 
-Hai phương án thường gặp có tác động khác nhau:
+Two common orders behave differently:
 
 ~~~text
 Bulkhead -> CircuitBreaker -> Retry -> MCP call
-  Breaker thường quan sát kết quả cuối của một logical operation,
-  bao gồm các retries bên trong nếu decorator hoạt động theo thứ tự này.
+  The breaker usually sees the final result of one logical operation,
+  absorbing inner retries if decorators compose this way.
 
 Bulkhead -> Retry -> CircuitBreaker -> MCP call
-  Breaker có thể quan sát từng attempt, tăng counts nhanh hơn.
+  The breaker observes every attempt, tripping faster.
 ~~~
 
-Không có thứ tự tuyệt đối đúng trong mọi hệ thống. **Cần định nghĩa bạn muốn breaker đo attempts hay logical calls**, đảm bảo bulkhead bảo vệ toàn chuỗi retry và local queue failure không bị đếm như lỗi remote. Với retries cần:
+No single order fits every system. **Decide explicitly whether the breaker should count raw attempts or logical calls**, ensure the bulkhead covers the full retry chain, and keep local queue rejections out of remote fault counts. For retries:
 
-- Chỉ retry loại lỗi **transient, có thể phục hồi**.
-- Exponential backoff và jitter, giới hạn lần thử.
-- Tôn trọng deadline tổng.
-- Cân nhắc `Retry-After` khi remote HTTP/protocol thực sự hỗ trợ.
-- Không retry 401/403, business validation hay schema mismatch.
-- Không retry OPEN breaker bằng vòng lặp vô hạn.
+- Retry only **transient, recoverable** errors.
+- Use exponential backoff and jitter with capped attempts.
+- Honor the overall deadline.
+- Respect `Retry-After` when remote HTTP/protocol provides it.
+- Never retry `401`/`403`, business validation, or schema mismatches.
+- Never spin-retry against an `OPEN` breaker.
 
-### 12.3. Retry storm
+### 12.3. Retry Storms
 
-Nếu 100 clients cùng gọi một server đang chậm và mỗi client tự retry 3 lần, có thể biến 100 calls thành **400 attempts** (1 lần đầu + 3 retries). Khi backend vốn quá tải, điều này càng làm tăng latency và failure rate.
+If 100 clients call a slow server and each retries 3 times, 100 calls turn into **400 attempts** (1 initial + 3 retries). When the backend is already saturated, latency and failure rates spike further.
 
-Hạn chế retries bằng **budget theo dependency**, rate limit và breaker. Không ghép một retry của MCP Client với retry của HTTP transport và retry ở domain service mà không thống kê tổng số attempts.
+Contain retries using **per-dependency retry budgets**, rate limits, and breakers. Never stack an MCP Client retry on top of HTTP transport retries and domain-service retries without accounting for total attempts.
 
-### 12.4. Idempotency cho write tools
+### 12.4. Idempotency for Write Tools
 
 ~~~mermaid
 sequenceDiagram
@@ -836,62 +836,62 @@ sequenceDiagram
     S-->>C: Same logical result, no duplicate
 ~~~
 
-Idempotency record phải được ràng buộc với **actor, tenant, operation và normalized payload**; cùng key nhưng payload khác phải bị từ chối. Không dựa vào một key do model tạo để xác minh quyền. Với hệ phân tán, kiểm transaction/outbox/reconciliation trước khi báo “thất bại chắc chắn”.
+Idempotency records must bind **actor, tenant, operation, and normalized payload**; same key with a different payload must be rejected. Never rely on a model-generated key to prove authorization. In distributed workflows, verify transactions/outboxes/reconciliation before declaring `"definitely failed"`.
 
-## 13. Khi circuit OPEN hoặc bulkhead FULL, trả lời thế nào?
+## 13. How to Respond When the Circuit Is `OPEN` or Bulkhead Is `FULL`
 
-Hai trường hợp đều không nên gửi thêm downstream call, nhưng nguyên nhân khác nhau:
+Neither case should send another downstream call, yet their causes differ:
 
-| Trạng thái | Nguyên nhân | Hành vi phù hợp |
+| State | Cause | Appropriate Behavior |
 | --- | --- | --- |
-| `CircuitBreaker OPEN` | Dependency bị nghi không khỏe | Không gọi; báo tạm không khả dụng hoặc dùng fallback được phê duyệt |
-| `Bulkhead FULL` | Đã hết slot cục bộ | Fail fast hoặc chờ rất ngắn, có thể báo quá tải |
-| Deadline sắp hết | User request không còn đủ thời gian | Không xếp thêm call; dừng/giảm tác vụ |
-| Authorization denied | Người dùng không có quyền | Từ chối, **không** fallback qua server khác |
-| Backend business error | Quy tắc nghiệp vụ không cho phép | Trả nguyên nhân an toàn; không retry/fallback tự ý |
+| `CircuitBreaker OPEN` | Dependency suspected unhealthy | Do not call; report temporarily unavailable or use approved fallback |
+| `Bulkhead FULL` | Local concurrency slots exhausted | Fail fast or brief wait; report system busy |
+| Deadline nearly expired | User request lacks time | Admit no new calls; stop or degrade gracefully |
+| Authorization denied | User lacks permission | Deny; **never** fall back to another server |
+| Backend business error | Disallowed by business rules | Return safe reason; never auto-retry or swap fallback |
 
-### 13.1. Fallback với read-only tool
+### 13.1. Fallbacks for Read-Only Tools
 
-Với `get_product` hoặc chính sách công khai, một **cached snapshot** có thể được dùng khi nguồn chính bị lỗi **nếu**:
+For `get_product` or public policies, a **cached snapshot** may be served when the primary source fails **provided**:
 
-1. Cache được lấy từ nguồn đã xác minh.
-2. Còn trong TTL/freshness theo nghiệp vụ.
-3. Được phép cho actor/tenant hiện tại.
-4. Câu trả lời nêu rõ dữ liệu là snapshot và thời điểm/phiên bản nguồn.
-5. Không dùng cache vượt quyền hoặc cố lấp khoảng trống bằng tri thức model không kiểm chứng.
+1. The cache came from a verified source.
+2. It remains within business TTL/freshness limits.
+3. Access is authorized for the current actor/tenant.
+4. The reply explicitly notes the data is a snapshot with its timestamp/version.
+5. You never bypass permissions via cache or fill gaps with unverified model memory.
 
-### 13.2. Fallback với write tool
+### 13.2. Fallbacks for Write Tools
 
-Với `approve_refund` hoặc `create_return_request`, **không mặc định ghi vào một server khác** hay trả “đã hoàn tất” nếu circuit OPEN. Phải trả trạng thái **chưa thực thi/không xác minh được**, hoặc ghi request vào một **durable queue** chỉ khi quy trình đã cho phép, có idempotency, confirmation và cơ chế đối soát.
+For `approve_refund` or `create_return_request`, **never silently write to a different server** or claim `"completed"` when the circuit is `OPEN`. Return **not executed / unverified**, or enqueue onto a **durable queue** only when explicitly permitted by workflow design with idempotency, confirmation, and reconciliation.
 
-### 13.3. Không biến resilience thành bypass quyền
+### 13.3. Never Turn Resilience into a Permission Bypass
 
-Nếu orders MCP trả HTTP 403, không được:
+If orders MCP returns HTTP 403, never:
 
-- Thử lại bằng service account có quyền cao hơn.
-- Chuyển sang một connection khác có tool trùng tên để “đi đường vòng”.
-- Dùng cache của tenant khác vì backend hiện không đọc được.
-- Để model tự khẳng định nghiệp vụ đã xảy ra.
+- Retry using a higher-privileged service account.
+- Fail over to another connection exposing an identically named tool to "route around it".
+- Serve another tenant's cache because the backend is unreachable.
+- Let the model claim the business action happened.
 
-**Availability không được ưu tiên bằng cách phá authorization.**
+**Availability must never override authorization.**
 
-### 13.4. ChatClient nên được biết tình trạng thiếu dữ liệu
+### 13.4. Keeping `ChatClient` Honest About Missing Data
 
-Một thông điệp ứng dụng có thể là:
+An application-level message might be:
 
 ~~~text
-Hệ thống tra cứu đơn đang quá tải nên chưa thể xác minh trạng thái
-đơn hàng lúc này. Không có dữ liệu mới để kết luận giao hàng hoặc
-hoàn tiền. Vui lòng thử lại sau.
+Order lookup is currently overloaded, so we cannot verify your order
+status right now. No live data is available to confirm delivery or
+refunds. Please try again shortly.
 ~~~
 
-Đây là **degraded mode có tính trung thực**, khác với việc model đoán trạng thái đơn để tạo cảm giác hội thoại không bị gián đoạn.
+This is **truthful degraded mode**, unlike letting the model guess order statuses to keep the chat sounding smooth.
 
-## 14. Thiết kế quyền và concurrency cho nhiều người dùng
+## 14. Multi-User Permissions and Concurrency Design
 
-Giới hạn theo connection bảo vệ downstream, nhưng một actor gửi quá nhiều requests vẫn có thể chiếm toàn bộ permits.
+Per-connection limits protect downstream dependencies, yet one noisy actor sending bursts can still starve all permits for others.
 
-### 14.1. Admission policy nhiều tầng
+### 14.1. Multi-Layer Admission Policy
 
 ~~~mermaid
 flowchart TD
@@ -904,66 +904,66 @@ flowchart TD
     CB --> MCP["MCP Client -> Server"]
 ~~~
 
-**Tất cả giới hạn phải có bounded wait hoặc fail-fast** để không xây thêm hàng đợi bên ngoài. Nếu dùng nhiều semaphores, acquire theo một thứ tự cố định, release trong `finally`/termination hooks và tránh giữ slot trong khi chờ user confirmation.
+**Every limit should fail fast or enforce bounded waits** so external queues never grow silently. When acquiring multiple semaphores, acquire in a fixed global order, release in `finally`/termination hooks, and avoid holding slots while waiting for user confirmation.
 
-### 14.2. Quota riêng cho tool tốn tài nguyên
+### 14.2. Dedicated Quotas for Resource-Heavy Tools
 
-Ví dụ server `orders-mcp` hỗ trợ `get_order_status` và `export_report`. Nếu `export_report` chạy 2 phút, không để 8 report calls chiếm hết 8 server slots rồi làm `get_order_status` không có capacity.
+Suppose `orders-mcp` exposes both `get_order_status` and `export_report`. If `export_report` takes 2 minutes, never allow 8 report exports to occupy all 8 server slots and starve `get_order_status`.
 
-Chọn chiến lược:
+Strategies:
 
-- Report tool có bulkhead riêng tối đa 2 calls.
-- Read tool có phần capacity riêng hoặc priority queue được thiết kế minh bạch.
-- Dùng background job + status tool thay vì giữ MCP request mở rất lâu.
-- Không đảm bảo “ưu tiên” bằng cách cho read operations bypass hoàn toàn server global cap.
+- Give report tools their own bulkhead capped at 2 calls.
+- Carve out dedicated capacity or an explicit priority queue for reads.
+- Move exports to background jobs + status tools rather than holding MCP calls open for minutes.
+- Never grant "priority" by letting reads bypass the server's global safety cap entirely.
 
-### 14.3. Concurrency xuyên nhiều instances
+### 14.3. Concurrency Across Multiple Instances
 
-Một semaphore trong JVM với cap 8 **chỉ giới hạn một instance**. Nếu deploy 5 replicas, hệ thống có thể tạo đến 40 MCP calls đồng thời. Cần tính:
+An in-JVM semaphore capped at 8 **bounds only one instance**. Deploying 5 replicas allows up to 40 simultaneous MCP calls. Calculate:
 
 ~~~text
 effectiveMaximum = perInstanceLimit × numberOfInstances
 ~~~
 
-Nếu backend chỉ chịu tối đa 20 calls, cần giảm per-instance cap hoặc dùng **distributed admission/rate controls**/backend throttling. Distributed semaphore có thêm rủi ro lock lease, network partitions và fairness; không dùng một giải pháp phức tạp nếu server-side concurrency cap đã giải quyết được.
+If the backend handles at most 20 calls, lower per-instance caps or use **distributed admission/rate controls** and backend throttling. Distributed semaphores introduce lease, partition, and fairness complexity—avoid heavy machinery when server-side concurrency caps suffice.
 
-### 14.4. Fairness và starvation
+### 14.4. Fairness and Starvation
 
-Semaphore không tự bảo đảm công bằng tuyệt đối theo actor hoặc tenant. Một nhóm tạo calls liên tục có thể chiếm permits trước nhóm khác. Cần:
+Semaphores alone do not guarantee fairness across actors or tenants. One busy group can monopolize permits. Add:
 
 - Per-actor quotas.
-- Bounded queue/admission với thứ tự ưu tiên rõ.
-- Giới hạn thời gian giữ permit.
-- Hạn chế model tool loops.
-- Backpressure khi client/server bị quá tải.
+- Bounded admission queues with explicit priority rules.
+- Maximum permit hold durations.
+- Caps on model tool-call loops.
+- Backpressure when clients or servers saturate.
 
-Đừng để actor có quyền cao chiếm toàn bộ downstream chỉ vì request của họ được xếp ưu tiên vô hạn.
+Never let a high-privilege actor starve downstream for everyone via unbounded priority queueing.
 
-## 15. Hệ thống quan sát: đo cái gì để biết guard hoạt động?
+## 15. Observability: What to Measure to Prove Guards Work
 
-Không thể điều chỉnh circuit breaker và bulkhead bằng cảm tính. Cần telemetry theo **MCP connection/tool** và lỗi đúng lớp.
+Circuit breakers and bulkheads cannot be tuned by guesswork. Collect telemetry per **MCP connection/tool** and exact error layer.
 
-### 15.1. Metrics cần thu thập
+### 15.1. Metrics to Collect
 
-| Metric/nhóm | Mục đích |
+| Metric / Group | Purpose |
 | --- | --- |
-| Calls successful/failed theo error class | Phân biệt infra vs auth/business |
-| Circuit breaker state/transitions | Biết OPEN/HALF_OPEN/CLOSED và thời điểm |
-| Circuit breaker not-permitted calls | Bao nhiêu calls bị từ chối do OPEN |
-| Bulkhead available permits | Capacity còn lại |
-| Bulkhead rejected/wait count | Mức quá tải tại client |
-| MCP request latency p50/p95/p99 | SLO và slow-call thresholds |
-| Active in-flight calls | Concurrency thực tế theo connection/tool |
-| Timeout/cancellation/unknown outcome | Điều tra lỗi và side effects |
-| Retry attempts per logical call | Phát hiện retry amplification |
-| Fallback/cache hit và freshness | Biết degradation có đáng tin |
-| Backend CPU/DB pool/queue length | Tìm capacity bottleneck thật |
+| Calls succeeded/failed by error class | Separates infra faults from auth/business errors |
+| Circuit breaker state/transitions | Tracks `OPEN`/`HALF_OPEN`/`CLOSED` and timestamps |
+| Circuit breaker not-permitted calls | Counts calls rejected while `OPEN` |
+| Bulkhead available permits | Remaining local capacity |
+| Bulkhead rejected/wait counts | Client-side overload pressure |
+| MCP request latency p50/p95/p99 | Validates SLOs and slow-call thresholds |
+| Active in-flight calls | Live concurrency per connection/tool |
+| Timeouts/cancellations/unknown outcomes | Guides incident investigation and side-effect audits |
+| Retry attempts per logical call | Detects retry amplification |
+| Fallback/cache hits and freshness | Evaluates reliability of degraded responses |
+| Backend CPU/DB pool/queue depth | Pinpoints true capacity bottlenecks |
 
-Resilience4j có event publishers/Micrometer integration tùy version. Các metric names có thể khác giữa library versions; **không viết dashboard dựa trên tên metric bịa ra** mà chưa xác minh registry thực tế.
+Resilience4j exposes event publishers and Micrometer bindings depending on version. Exact metric names vary across library versions; **never build dashboards around guessed metric names** without checking your live registry.
 
-### 15.2. Logging an toàn
+### 15.2. Safe Logging
 
-Ví dụ trường log **không chứa PII**:
+Example **PII-free** log fields:
 
 ~~~text
 connectionId = orders
@@ -977,11 +977,11 @@ attempt = 1
 durationMs = 2
 ~~~
 
-Ghi correlation ID từ user request tới MCP call, nhưng không log bearer token, nguyên vẹn tool arguments chứa order IDs/PII, prompts, tool results hoặc credentials. Với STDIO, application logs của server không được làm hỏng stdout dành cho MCP JSON-RPC.
+Propagate correlation IDs from the user request through MCP calls, while keeping bearer tokens, raw tool arguments holding order IDs/PII, prompts, tool results, and credentials out of logs. Over STDIO, server logs must never corrupt stdout reserved for MCP JSON-RPC.
 
-### 15.3. Kết hợp logs và tracing
+### 15.3. Combining Logs and Distributed Tracing
 
-Một trace nên tách các spans:
+A trace should separate spans:
 
 ~~~text
 HTTP user request
@@ -995,126 +995,126 @@ HTTP user request
   -> result-to-model
 ~~~
 
-Khi latency tăng, trace có thể chỉ ra **đang chờ permit** hay **thực sự chờ server**. Không gắn nhãn “MCP Server slow” khi request chưa hề được gửi ra ngoài.
+When latency spikes, traces reveal whether requests spent time **waiting for a permit** or **waiting on the server**. Never label an incident `"MCP Server slow"` if the request never even left the host.
 
-## 16. Tuning và runbook vận hành
+## 16. Tuning and Operational Runbook
 
-### 16.1. Bắt đầu từ số đo và SLO
+### 16.1. Start from Measurements and SLOs
 
-Một quy trình hiệu chỉnh:
+A practical tuning process:
 
-1. Xác định SLO user request và thời gian dành cho tool.
-2. Đo p50/p95/p99 của từng connection/tool khi server khỏe.
-3. Đo capacity/backend saturation, ví dụ DB pool/CPU.
-4. Chọn concurrency cap nhỏ hơn hoặc phù hợp capacity thực.
-5. Chọn timeout dựa trên độ trễ hợp lệ và remaining request deadline.
-6. Chọn breaker window/ngưỡng với đủ samples, không quá nhạy.
-7. Test lỗi 503, latency spike, network partition và reconnect.
-8. Quan sát false OPEN, bulkhead rejection, p95 end-to-end.
-9. Hiệu chỉnh dần và ghi rõ lý do/chủ sở hữu cấu hình.
+1. Define the user request SLO and time budget allocated to tools.
+2. Measure healthy p50/p95/p99 per connection and tool.
+3. Measure backend capacity and saturation points (e.g., DB pool, CPU).
+4. Set concurrency caps at or below true backend capacity.
+5. Set timeouts from valid latencies and remaining request deadlines.
+6. Size breaker windows and thresholds with enough samples to avoid hair-trigger trips.
+7. Test HTTP 503s, latency spikes, network partitions, and reconnects.
+8. Watch for false `OPEN` trips, bulkhead rejections, and end-to-end p95.
+9. Iterate gradually and document owners and rationale for every threshold.
 
-### 16.2. Không mở breaker bằng thao tác thủ công tùy tiện
+### 16.2. Never Manually Force Breakers Carelessly
 
-Resilience4j có API chuyển trạng thái cưỡng bức, nhưng cần kiểm soát:
+Resilience4j offers APIs to force state transitions, yet control them strictly:
 
-- Ai được phép ép OPEN/CLOSED?
-- Có cảnh báo/audit khi đổi cấu hình?
-- Khi nào khôi phục theo tự động?
-- Có gây gửi đột biến traffic lên downstream?
+- Who is authorized to force `OPEN`/`CLOSED`?
+- Are manual overrides audited and alerted?
+- When does automatic recovery resume?
+- Could forcing state unleash a traffic spike onto an unhealthy downstream?
 
-**Force CLOSED** khi server vẫn đang lỗi có thể làm bão requests quay lại. Khi server hồi phục, half-open probes và gradual recovery thường an toàn hơn.
+**Forcing `CLOSED`** while the server is still failing can unleash a stampede. Prefer natural `HALF_OPEN` probes and gradual recovery.
 
-### 16.3. Khi nào không nên dùng breaker?
+### 16.3. When Should You Skip a Circuit Breaker?
 
-- Tool được gọi rất hiếm, không đủ mẫu để thống kê.
-- Tool là action quan trọng với đặc thù không thể thăm dò an toàn, cần job workflow riêng.
-- Failure chủ yếu là **validation/authorization**, không phải downstream health.
-- Server đã có admission/queue/retry policy phức tạp, dễ tạo chồng chéo khó hiểu nếu thêm breaker ở client.
+- Rarely called tools lacking enough statistical samples.
+- Critical actions that cannot be probed safely and belong in dedicated job workflows.
+- Failures dominated by **validation/authorization** rather than downstream health.
+- Servers already protected by complex admission/queue/retry layers where client-side breakers create confusing interactions.
 
-Không áp dụng resilience pattern chỉ vì thư viện hỗ trợ; mục đích là **cô lập sự cố và bảo vệ trải nghiệm người dùng** theo failure modes thật.
+Never add resilience patterns just because a library exists; use them to **isolate faults and protect UX** against real failure modes.
 
-## 17. Các lỗi cấu hình và vận hành thường gặp
+## 17. Common Configuration and Operational Mistakes
 
-| Triệu chứng | Nguyên nhân | Khắc phục |
+| Symptom | Root Cause | Fix |
 | --- | --- | --- |
-| Breaker không bao giờ OPEN | Tạo instance mới mỗi call hoặc ít samples | Dùng shared registry, chỉnh window/min calls |
-| Breaker OPEN khi business validation lỗi | Đếm mọi `isError` thành infra failure | Tách error taxonomy, ignore business errors |
-| Breaker OPEN vì bulkhead full | Decorator ordering sai | Bulkhead ngoài circuit hoặc exclude local rejection |
-| Server vẫn nhận rất nhiều calls khi chậm | Chỉ dùng breaker, thiếu bulkhead | Thêm concurrency cap/deadline |
-| Bulkhead cap=8 nhưng 5 replicas gửi 40 calls | Cap chỉ trong mỗi JVM | Tính tổng instances và backend cap |
-| ChatClient treo lâu khi bulkhead đầy | Wait queue không giới hạn/deadline không tính | Bounded wait/fail-fast |
-| Tool call timeout nhưng vẫn ghi dữ liệu | Client cancellation không rollback server | Idempotency, query job status, reconcile |
-| Có HTTP 401/403 nhưng retry liên tục | Retry policy không phân loại | Không retry auth/authorization failures |
-| `CallToolResult.isError` bị xem là success hoàn toàn | Chỉ xem HTTP/JSON-RPC status | Phân loại tool-level outcome |
-| STDIO server lỗi và tự restart liên tục | Process/transport lifecycle không kiểm soát | Restart backoff và giới hạn thử |
-| Model trả lời bịa khi breaker OPEN | Degraded mode không có policy | Fail closed hoặc dùng cache hợp lệ có nguồn |
-| Tool `export_report` làm nghẽn reads | Chỉ có server bulkhead chung | Bulkhead riêng report/priority budget |
-| Semaphore permit không được trả | Code acquire/release thiếu `finally` hoặc cancellation | Dùng decorator và test cleanup |
-| Thread pool tăng vô hạn | Unbounded executor/queue | Cấu hình max threads/queue, reject policy |
-| Reactive chain có `block()` trên event loop | Mismatched execution model | Async API, bounded scheduler cho blocking |
-| Metrics chứa orderId/token | Tags/logs high-cardinality hoặc PII | Dùng low-cardinality fields, redaction |
-| Half-open probe gây hoàn tiền | Dùng write tool như health check | Không tự chạy side-effect probes |
-| Tool lỗi schema nhưng đổi server dự phòng | Fallback trái policy | Không cross-server auth bypass |
-| Breaker cũ áp vào endpoint mới | Connection key tái dùng sau deploy | Reset/revalidate guard generation |
-| Retry nối tầng gây bão tải | Nhiều layers retry không thống nhất | Per-request attempt budget và jitter |
+| Breaker never opens | Recreated per call or sample window too large | Use shared registry; tune window/min calls |
+| Breaker opens on business validation errors | Every `isError` counted as infra fault | Separate error taxonomy; ignore business errors |
+| Breaker opens when bulkhead fills | Wrong decorator order | Put bulkhead outside breaker or exclude local rejections |
+| Server still receives floods when slow | Only breaker used, no bulkhead | Add concurrency caps and deadlines |
+| Bulkhead cap=8 yet 5 replicas send 40 calls | Cap is per-JVM only | Account for replica count vs. backend capacity |
+| `ChatClient` hangs when bulkhead is full | Unbounded wait queue / ignored deadline | Use bounded wait or fail fast |
+| Tool times out yet still writes data | Client cancel does not roll back server | Enforce idempotency, job status, reconciliation |
+| HTTP 401/403 triggers repeated retries | Retry policy lacks classification | Never retry auth/authorization errors |
+| `CallToolResult.isError` treated as full success | Checking only HTTP/JSON-RPC status | Classify tool-level outcomes |
+| STDIO server crashes and loops restarts | Uncontrolled process/transport lifecycle | Add restart backoff and retry caps |
+| Model fabricates answers when breaker is `OPEN` | No degraded-mode policy | Fail closed or use valid, attributed cache |
+| `export_report` starves fast reads | Single shared server bulkhead | Separate report bulkhead / priority budget |
+| Semaphore permits leak | Missing `finally` or cancel cleanup | Use decorators and test cleanup paths |
+| Thread pool grows unboundedly | Unbounded executor/queue | Set max threads/queues and rejection policy |
+| Reactive chain calls `block()` on event loop | Execution model mismatch | Stay async; offload blocking to bounded scheduler |
+| Metrics contain `orderId`/tokens | High-cardinality or PII tags/logs | Use low-cardinality fields and redaction |
+| Half-open probe triggers a refund | Write tool used as health probe | Never auto-run side-effecting probes |
+| Schema error fails over to backup server | Policy-violating fallback | Never bypass auth/contracts across servers |
+| Old breaker state applied to new endpoint | Connection key reused across deploy | Reset/revalidate guard generation |
+| Stacked retries trigger load storm | Uncoordinated multi-layer retries | Enforce single attempt budget and jitter |
 
-### 17.1. Quy trình chẩn đoán khi có sự cố
+### 17.1. Incident Diagnosis Checklist
 
 ~~~text
-1. Có xác thực/quyền và đúng MCP connection/tool không?
-2. Request được nhận vào admission hay bị bulkhead từ chối?
-3. Circuit breaker đang CLOSED / OPEN / HALF_OPEN?
-4. Request đã được gửi tới MCP transport chưa?
-5. Lỗi là network/protocol, business/isError hay auth?
-6. Tool đã có side effect hay outcome chưa rõ?
-7. Có retry/fallback tự động ở tầng khác không?
-8. Backend health, queue, CPU, DB pool như thế nào?
-9. Sau hồi phục, catalog/connection/session cần refresh không?
-10. Có bằng chứng test SLO và failure isolation sau khi chỉnh không?
+1. Are auth/permissions valid and is the right MCP connection/tool targeted?
+2. Was the request admitted or rejected by the bulkhead?
+3. Is the circuit breaker CLOSED, OPEN, or HALF_OPEN?
+4. Did the request actually reach the MCP transport?
+5. Is the failure network/protocol, business/isError, or auth?
+6. Did the tool cause side effects, or is the outcome unknown?
+7. Are retries or fallbacks firing automatically at another layer?
+8. What are backend health, queue depths, CPU, and DB pools doing?
+9. After recovery, do catalogs, connections, or sessions need refreshing?
+10. Do tests verify SLOs and fault isolation after tuning?
 ~~~
 
-Không chỉ tăng timeout để “sửa” mọi lỗi. Nếu database đã quá tải, tăng timeout có thể làm giữ permits/threads lâu hơn và khiến tình hình xấu thêm.
+Never blindly bump timeouts to "fix" errors. If the database is already saturated, longer timeouts hold permits and threads even longer, worsening the outage.
 
-## 18. Ma trận kiểm thử circuit breaker, bulkhead và concurrency
+## 18. Test Matrix for Circuit Breakers, Bulkheads, and Concurrency
 
-| Test ID | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| R01 | 10 calls khỏe, breaker CLOSED | Không chặn; metrics đúng |
-| R02 | Failure rate vượt ngưỡng sau minimum calls | Breaker OPEN |
-| R03 | BREAKER OPEN, client gọi thêm | Fail fast, không gửi MCP request |
-| R04 | Hết open interval | Một số probes HALF_OPEN được cho phép |
-| R05 | Probes thành công | Breaker CLOSED theo config |
-| R06 | Probes thất bại | Breaker OPEN lại |
-| R07 | Tool business `isError=true` | Không tự ghi như infra failure |
-| R08 | HTTP 401/403 | Không retry hoặc làm breaker OPEN |
-| R09 | Lỗi timeout thực | Được phân loại thành infra failure nếu policy |
-| R10 | Local `BulkheadFullException` | Không tính là remote server failure |
-| R11 | 8 concurrent calls, cap 8 | Không quá 8 đang active trên instance |
-| R12 | Call thứ 9, zero wait | Bị từ chối nhanh |
-| R13 | Một call kết thúc/cancel | Permit được giải phóng |
-| R14 | Orders MCP chậm, Catalog khỏe | Catalog requests vẫn phục vụ |
-| R15 | `export_report` cap 2, reads cap khác | Report không chiếm toàn bộ capacity |
-| R16 | 5 app replicas | Tổng effective concurrency được tính đúng |
-| R17 | 100 callers đồng thời | Không mở unbounded queues/threads |
-| R18 | Retry read-only với một lỗi 503 tạm | Attempts và jitter trong budget |
-| R19 | 401/403/schema failure | Không retry |
-| R20 | Write tool timeout sau commit | Không tạo duplicate khi cùng idempotency key |
-| R21 | Write tool thiếu idempotency | Không tự retry |
-| R22 | Client deadline còn 1 giây | Không xếp call 5 giây |
-| R23 | Reactive `Mono.timeout` | Signal timeout, cleanup guard theo contract |
-| R24 | WebFlux event loop | Không `block()` |
-| R25 | `McpAsyncClient` multiple subscriptions | Không vượt shared bulkhead |
-| R26 | Model tool fan-out vượt budget | Admission chặn phù hợp |
-| R27 | Same tool name ở hai MCP servers | Guard/routing đúng connection |
-| R28 | Breaker HALF_OPEN với write tool | Không chạy probe có side effect tùy tạo |
-| R29 | Cache fallback hết hạn | Không dùng dữ liệu cũ như hiện hành |
-| R30 | Cache tenant A, request tenant B | Không leak fallback |
-| R31 | Forced breaker transition | Audit, operator access được kiểm |
-| R32 | SDK/Spring AI upgrade | Bean/exception mapping/decorators còn hiệu lực |
+| R01 | 10 healthy calls, breaker `CLOSED` | None blocked; metrics accurate |
+| R02 | Failure rate exceeds threshold after min calls | Breaker trips `OPEN` |
+| R03 | Breaker `OPEN`, client sends more calls | Fails fast; zero MCP requests sent |
+| R04 | Open wait interval elapses | Limited `HALF_OPEN` probes admitted |
+| R05 | Probes succeed | Breaker returns to `CLOSED` per config |
+| R06 | Probes fail | Breaker trips `OPEN` again |
+| R07 | Tool business `isError=true` | Not recorded as an infra failure |
+| R08 | HTTP 401/403 | Neither retried nor trips breaker `OPEN` |
+| R09 | Real timeout error | Classified as infra failure per policy |
+| R10 | Local `BulkheadFullException` | Never counted as remote server failure |
+| R11 | 8 concurrent calls, cap 8 | At most 8 active per instance |
+| R12 | 9th call with zero wait | Rejected fast |
+| R13 | Call finishes or cancels | Permit released cleanly |
+| R14 | Orders MCP slow, Catalog healthy | Catalog requests stay fast |
+| R15 | `export_report` capped at 2, reads separate | Reports cannot starve reads |
+| R16 | 5 app replicas | Total effective concurrency accounted for |
+| R17 | 100 concurrent callers | No unbounded queues or thread growth |
+| R18 | Read-only retry on transient 503 | Attempts and jitter stay within budget |
+| R19 | 401/403/schema failure | Zero retries |
+| R20 | Write tool times out post-commit | Zero duplicates with same idempotency key |
+| R21 | Write tool lacks idempotency | Never auto-retried |
+| R22 | Client deadline has 1s left | Does not enqueue a 5s call |
+| R23 | Reactive `Mono.timeout` | Emits timeout and cleans up guards per contract |
+| R24 | WebFlux event loop | Zero `block()` calls |
+| R25 | `McpAsyncClient` multiple subscriptions | Respects shared bulkhead |
+| R26 | Model tool fan-out exceeds budget | Admission rejects excess calls |
+| R27 | Identical tool names on two MCP servers | Guards/routing stay scoped per connection |
+| R28 | Breaker `HALF_OPEN` on write tool | Never invents side-effecting probes |
+| R29 | Expired fallback cache | Never served as live state |
+| R30 | Tenant A cache, Tenant B request | Zero cross-tenant fallback leakage |
+| R31 | Forced breaker transition | Audited and operator-authorized |
+| R32 | SDK / Spring AI upgrade | Bean wiring, error mapping, and decorators stay intact |
 
-### 18.1. Unit test breaker bằng fake gateway
+### 18.1. Unit Testing the Breaker with a Fake Gateway
 
-Một test có thể dùng `OrdersMcpTransportPort` fake ném `RemoteMcpUnavailableException` trên N lần gọi đầu, sau đó trả `ToolOutcome.ok(...)`. Khởi tạo breaker window/minCalls nhỏ cho test, không chờ 30 giây thực. **Không dùng sleep dài để test state transition** nếu có thể dùng clock/transition API được thư viện hỗ trợ.
+A test can use a fake `OrdersMcpTransportPort` throwing `RemoteMcpUnavailableException` for the first N calls before returning `ToolOutcome.ok(...)`. Configure small test windows/minCalls rather than waiting 30 real seconds. **Avoid long sleeps to test state transitions** when the library provides clock or transition APIs.
 
 ~~~text
 Given:
@@ -1131,41 +1131,41 @@ Then:
   fake gateway invocation count does not increase
 ~~~
 
-Đây là **test specification**, không phải JUnit code cụ thể. Test thêm business exception và local bulkhead rejection để chắc chắn **không bị đếm nhầm**.
+This is a **test specification**, not concrete JUnit code. Also test business exceptions and local bulkhead rejections to confirm they are **never miscounted**.
 
-### 18.2. Integration test với hai MCP Servers
+### 18.2. Integration Testing with Two MCP Servers
 
-Chuẩn bị hai server fixtures:
+Prepare two server fixtures:
 
-- `orders-mcp` có tool giả `get_order_status` cố tình chậm/lỗi 503 hoặc kết nối bị đóng.
-- `catalog-mcp` có tool `get_product` trả nhanh, ổn định.
+- `orders-mcp` exposing a mock `get_order_status` that deliberately stalls, returns 503, or drops connections.
+- `catalog-mcp` exposing a fast, stable `get_product`.
 
-Chạy ứng dụng Spring AI MCP Client và mô phỏng nhiều ChatClient tool calls. Kiểm số active calls tới orders không vượt cap 8; catalog vẫn trả lời trong SLO. Không chỉ kiểm HTTP response của ChatClient; **đo thực tế số tool requests tới từng server**.
+Run the Spring AI MCP Client application and simulate concurrent `ChatClient` tool calls. Assert active calls to orders never exceed cap 8 while catalog stays within its SLO. Do not inspect only HTTP replies from `ChatClient`—**count actual tool requests hitting each server**.
 
-### 18.3. Chaos tests
+### 18.3. Chaos Tests
 
-| Tác động có kiểm soát | Điều muốn chứng minh |
+| Controlled Fault | What It Proves |
 | --- | --- |
-| Tắt MCP Server STDIO giữa call | EOF/timeout được phân loại, process cleanup ổn |
-| Đóng HTTP connection hoặc đổi DNS | Downstream failure, breaker phản ứng |
-| Trả HTTP 503 liên tục | Breaker OPEN sau đủ mẫu, không retry storm |
-| Server trả `isError=true` do nghiệp vụ | Breaker không mở sai |
-| Tăng latency lên 10 giây | Bulkhead giới hạn active calls và slow-call detection |
-| Cắt client request khi server đang ghi | Reconciliation/idempotency đảm bảo không lặp |
-| Chuyển server version và tool schema | Không coi lỗi contract là lỗi capacity đơn thuần |
-| Ứng dụng restart khi breaker OPEN | State init/reset theo policy, không tin cache cũ |
+| Kill STDIO MCP Server mid-call | EOF/timeout classified accurately; clean process cleanup |
+| Drop HTTP connection or break DNS | Downstream fault detected; breaker responds |
+| Return continuous HTTP 503 | Breaker trips `OPEN` after enough samples; no retry storm |
+| Server returns business `isError=true` | Breaker does not trip falsely |
+| Inject 10-second latency | Bulkhead caps active calls and slow-call detection triggers |
+| Abort client request during server write | Reconciliation/idempotency prevents duplicates |
+| Upgrade server version and tool schema | Contract errors not confused with capacity faults |
+| Restart application while breaker is `OPEN` | State initializes cleanly per policy without stale trust |
 
-Chỉ thực hiện chaos tests trong môi trường được phép, dùng dữ liệu giả và tools không gây side effects thực. Không cố ý làm quá tải hệ thống production để kiểm circuit breaker.
+Run chaos tests only in authorized test environments with synthetic data and non-destructive tools. Never deliberately overload production just to test a circuit breaker.
 
-## 19. Bài thực hành: Resilience4j bảo vệ orders-mcp
+## 19. Hands-On Lab: Protecting `orders-mcp` with Resilience4j
 
-**Đề bài:** Tạo một Spring AI application có hai MCP Clients kết nối `orders-mcp` và `catalog-mcp`. Expose `get_order_status` cho ChatClient qua một application adapter được bảo vệ bởi **Resilience4j CircuitBreaker** và **Semaphore Bulkhead**. Khi orders gặp sự cố, catalog vẫn phản hồi; các lỗi nghiệp vụ không bị ghi là lỗi hạ tầng.
+**Assignment:** Build a Spring AI application with two MCP Clients connected to `orders-mcp` and `catalog-mcp`. Expose `get_order_status` to `ChatClient` through an application adapter guarded by a **Resilience4j `CircuitBreaker`** and **Semaphore `Bulkhead`**. When orders degrades, catalog keeps serving; business errors are never logged as infrastructure faults.
 
-### Bước 1. Khóa versions và xác định kết nối
+### Step 1. Lock Versions and Verify Connectivity
 
-Chọn Spring AI/MCP Java SDK, Java runtime, Spring Boot và Resilience4j tương thích. Cấu hình hai MCP connections thật trong môi trường test. Xác minh `initialize`, `tools/list` và `tools/call` trước khi thêm guards để phân biệt lỗi transport với lỗi cấu hình.
+Select compatible Spring AI / MCP Java SDK, Java runtime, Spring Boot, and Resilience4j versions. Configure two real test MCP connections. Verify `initialize`, `tools/list`, and `tools/call` before adding guards so transport faults stay distinct from configuration errors.
 
-### Bước 2. Định nghĩa error taxonomy
+### Step 2. Define the Error Taxonomy
 
 ~~~text
 Orders tool get_order_status:
@@ -1177,76 +1177,76 @@ Orders tool get_order_status:
   CIRCUIT_OPEN -> breaker rejected
 ~~~
 
-Map các loại exceptions **thật** của SDK sang taxonomy trong `OrdersMcpTransportPort`. Test mapping riêng trước khi đo breaker.
+Map **real** SDK exceptions into this taxonomy inside `OrdersMcpTransportPort`. Unit-test mapping before measuring breaker behavior.
 
-### Bước 3. Tạo shared guards
+### Step 3. Create Shared Guards
 
-- Circuit breaker: window 20, minimum 10, failure threshold 50%, wait open 30 giây.
+- Circuit breaker: window 20, minimum 10, failure threshold 50%, open wait 30s.
 - Bulkhead: 8 concurrent calls, `maxWaitDuration=0`.
-- Tool deadline: ví dụ 5 giây, phải nằm trong user request deadline.
-- Read-only retry: tối đa 1 lần, có jitter và overall retry budget.
-- Không retry `create_return_request`/`approve_refund` tự động.
+- Tool deadline: e.g., 5s, bounded inside the user request deadline.
+- Read-only retry: max 1 attempt with jitter and overall retry budget.
+- Zero auto-retries on `create_return_request` / `approve_refund`.
 
-**Tham số chỉ dùng trong bài thực hành**; phải điều chỉnh sau khi đo p95/p99 thật.
+**These values are for lab use only**; recalibrate using real p95/p99 measurements.
 
-### Bước 4. Gắn vào adapter trước MCP Client
+### Step 4. Wire Guards at the Adapter Before the MCP Client
 
-Sử dụng `GuardedOrdersToolService` ở mục 9 và implement `OrdersMcpTransportPort` để gọi đúng `McpSyncClient` của connection orders. Không đặt guards lên toàn bộ `ChatClient` nếu muốn tách lỗi model provider và lỗi MCP.
+Use `GuardedOrdersToolService` from Section 9 and implement `OrdersMcpTransportPort` calling the orders `McpSyncClient`. Never wrap the entire `ChatClient` if you want to separate model provider faults from MCP faults.
 
-Nếu Spring AI tool callback provider tự expose raw MCP tools, đảm bảo ChatClient sử dụng **guarded callbacks** theo version SDK thay vì vô tình vẫn sử dụng callback thô không có bulkhead.
+If a Spring AI `ToolCallbackProvider` exposes raw MCP tools automatically, ensure `ChatClient` uses **guarded callbacks** per your SDK version rather than accidentally invoking unguarded raw callbacks.
 
-### Bước 5. Mô phỏng quá tải
+### Step 5. Simulate Overload
 
-Gửi 16 read-only requests đồng thời tới `orders-mcp` chậm, đặt cap 8. Xác nhận:
+Send 16 concurrent read-only requests to a slow `orders-mcp` with cap 8. Verify:
 
-1. Số calls tới downstream không vượt 8 trên **một app instance**.
-2. Phần vượt cap bị từ chối nhanh, không xếp queue vô hạn.
-3. Catalog MCP vẫn phục vụ song song.
-4. Metrics có số lần bulkhead rejected và available permits.
-5. Không có credentials/arguments nhạy cảm trong logs.
+1. Concurrent downstream calls never exceed 8 per **app instance**.
+2. Excess calls reject fast without unbounded queuing.
+3. Catalog MCP keeps serving smoothly in parallel.
+4. Metrics record bulkhead rejections and available permits.
+5. Zero sensitive credentials or arguments appear in logs.
 
-### Bước 6. Mô phỏng breaker OPEN và phục hồi
+### Step 6. Simulate Breaker `OPEN` and Recovery
 
-Tạo đủ remote failures/slow calls theo test config. Xác nhận breaker OPEN; các calls sau đó bị từ chối **mà không gửi request xuống orders server**. Khi khoảng open kết thúc, kiểm số calls HALF_OPEN được giới hạn và sau khi server phục hồi breaker đóng lại.
+Inject enough remote failures/slow calls per test config. Verify the breaker opens and subsequent calls fail fast **without hitting the orders server**. After the wait interval elapses, verify bounded `HALF_OPEN` probes and automatic closure once the server recovers.
 
-### Bước 7. Thử business errors và write tools
+### Step 7. Test Business Errors and Write Tools
 
-- Gọi một order không tồn tại (tool `isError=true`) → breaker không mở do business rule.
-- Gọi với thiếu quyền → server từ chối; không retry bằng credential khác.
-- Giả lập lỗi transport sau khi `create_return_request` đã commit → hệ thống không tự tạo duplicate.
-- Nếu cần fallback dùng cache, gắn freshness/tenant scope và thông báo nguồn rõ.
+- Query a non-existent order (tool `isError=true`) → breaker stays `CLOSED` despite business errors.
+- Call without sufficient permissions → server denies; zero credential switching/retries.
+- Simulate a transport failure after `create_return_request` commits → system avoids duplicates.
+- If using cached fallbacks, attach freshness/tenant checks and clear source attribution.
 
-### Bước 8. Báo cáo thực nghiệm
+### Step 8. Experimental Report
 
-| Tiêu chí | Bằng chứng cần thu |
+| Criterion | Evidence to Collect |
 | --- | --- |
-| Spring AI/MCP SDK/Resilience4j versions | Version đã khóa |
-| `orders-mcp`, `catalog-mcp` routing | Đúng connections và tool schema |
+| Spring AI / MCP SDK / Resilience4j versions | Pinned versions |
+| `orders-mcp`, `catalog-mcp` routing | Exact connections and tool schemas |
 | Bulkhead max concurrency | Observed active calls ≤ 8/app instance |
-| Rejected calls và response time | Số đo trước/sau |
-| Circuit state transitions | CLOSED → OPEN → HALF_OPEN → CLOSED |
-| Classification của `isError` | Business errors không làm OPEN sai |
-| p50/p95/p99 latency | Trước/sau guard và chaos |
-| Retry attempts | Không vượt budget |
-| Side-effect handling | Không tạo duplicates khi timeout |
-| Catalog availability | Không bị nghẽn khi orders lỗi |
-| Logs/metrics | Không chứa tokens hoặc PII |
+| Rejected calls and response times | Before/after measurements |
+| Circuit state transitions | `CLOSED` → `OPEN` → `HALF_OPEN` → `CLOSED` |
+| `isError` classification | Business errors do not falsely trip `OPEN` |
+| p50/p95/p99 latency | Before/after guards and chaos |
+| Retry attempts | Within budget |
+| Side-effect handling | Zero duplicates on timeout |
+| Catalog availability | Unaffected during orders outage |
+| Logs/metrics | Zero tokens or PII leaked |
 
-**Tiêu chí hoàn thành:** hệ thống giới hạn số MCP calls đang chạy, ngăn một server chậm làm cạn nguồn lực chung, circuit breaker mở/phục hồi theo lỗi **hạ tầng thực**, giữ nguyên kiểm quyền và tính đúng đắn nghiệp vụ, đồng thời trả lời trung thực khi downstream không sẵn sàng.
+**Completion criteria:** the system caps concurrent MCP calls, stops one slow server from exhausting shared resources, trips/recovers breakers strictly on **real infrastructure faults**, preserves authorization and business correctness, and responds honestly when dependencies degrade.
 
-## 20. Tổng kết
+## 20. Summary
 
-- **Circuit breaker** phát hiện downstream liên tục lỗi hoặc chậm và từ chối các calls mới; không thay thế timeout và bulkhead.
-- **Semaphore bulkhead** hạn chế số calls đồng thời; **thread-pool bulkhead** hữu ích cho blocking operations cần executor riêng; không cho queue tăng vô hạn.
-- **Giới hạn đồng thời khác rate limit**. Khi có nhiều users, tool fan-out và nhiều replicas, phải tính capacity tổng cùng actor/tenant quotas.
-- **Phân loại lỗi trước khi ghi vào breaker**: transport/timeouts thường có thể được tính, nhưng business validation, 401/403, `isError` nghiệp vụ và local rejection không nên bị tính như server hỏng.
-- **Đặt guards tại đúng MCP invocation boundary**, không mặc định có sẵn chỉ vì Spring AI starter, Resilience4j dependency, annotation hoặc YAML được khai báo.
-- **Dùng shared breaker/bulkhead theo connection/dependency**, không tạo mỗi call và không dùng user-supplied ID làm instance name vô hạn.
-- **Synchronous và reactive cần chiến lược khác nhau**: tránh `block()` trên WebFlux event loop, dùng reactive operators và giới hạn subscription/concurrency toàn hệ thống.
-- **Deadline gồm toàn bộ vòng đời**: chờ slot, MCP call, retry và model response. Timeout của client không bảo đảm backend đã rollback.
-- **Không retry mù write tools**; với side effects cần idempotency, confirmation và reconciliation; HALF_OPEN không được tạo giao dịch giả để thăm dò.
-- **Fallback phải an toàn, có nguồn và đúng quyền**: không dùng cache hết hạn/khác tenant hoặc chuyển sang server khác nhằm vượt authorization.
-- **Đo metrics, tracing và chaos tests** để chọn ngưỡng phù hợp, tránh false OPEN và retry storms.
-- **Kiểm thử từ ChatClient → guarded callback → MCP Client → server → backend state** là bằng chứng guards thật sự có hiệu lực.
+- **Circuit breakers** detect persistent downstream errors or slowness and shed new calls; they do not replace timeouts or bulkheads.
+- **Semaphore bulkheads** cap concurrent calls; **thread-pool bulkheads** isolate blocking operations needing separate executors; never allow unbounded queues.
+- **Concurrency limits differ from rate limits.** Across multiple users, tool fan-out, and multiple replicas, calculate aggregate capacity alongside actor/tenant quotas.
+- **Classify errors before feeding breakers**: transport failures and timeouts usually count, while business validation, 401/403, business `isError`, and local rejections must not masquerade as broken servers.
+- **Place guards at the exact MCP invocation boundary**—never assume they exist automatically just from adding Spring AI starters, Resilience4j dependencies, annotations, or YAML.
+- **Share breakers and bulkheads per connection/dependency**, never instantiating them per call or keying them on unbounded user-supplied IDs.
+- **Synchronous and reactive paths need different tactics**: avoid `block()` on WebFlux event loops, use reactive operators, and cap system-wide subscriptions/concurrency.
+- **Deadlines span the whole lifecycle**: permit wait, MCP call, retries, and model response. Client timeouts never prove backend rollback.
+- **Never blindly retry write tools**; side effects require idempotency, confirmation, and reconciliation, and `HALF_OPEN` must never invent fake mutations as probes.
+- **Fallbacks must be safe, attributed, and authorized**: never serve expired or cross-tenant caches or fail over to another server to bypass authorization.
+- **Telemetry, tracing, and chaos tests** calibrate real thresholds and prevent false `OPEN` trips and retry storms.
+- **End-to-end tests from `ChatClient` → guarded callback → MCP Client → server → backend state** prove guards truly work.
 
-**Tài liệu tham khảo để đối chiếu phiên bản:** MCP Specification (Tools, Transports, Lifecycle) — https://modelcontextprotocol.io/specification; Spring AI MCP Client — https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html; Spring AI Tool Calling — https://docs.spring.io/spring-ai/reference/api/tools.html; MCP Java SDK — https://github.com/modelcontextprotocol/java-sdk; Resilience4j CircuitBreaker — https://resilience4j.readme.io/docs/circuitbreaker; Resilience4j Bulkhead — https://resilience4j.readme.io/docs/bulkhead; Resilience4j Reactor — https://resilience4j.readme.io/docs/getting-started-1; Reactor reference — https://projectreactor.io/docs/core/release/reference/. Khi triển khai, xác minh đúng APIs, bean wiring, policy và test toàn luồng trên bộ phiên bản Spring AI/MCP Java SDK/Resilience4j đang chạy.
+**Reference docs for version verification:** MCP Specification (Tools, Transports, Lifecycle) — https://modelcontextprotocol.io/specification; Spring AI MCP Client — https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html; Spring AI Tool Calling — https://docs.spring.io/spring-ai/reference/api/tools.html; MCP Java SDK — https://github.com/modelcontextprotocol/java-sdk; Resilience4j CircuitBreaker — https://resilience4j.readme.io/docs/circuitbreaker; Resilience4j Bulkhead — https://resilience4j.readme.io/docs/bulkhead; Resilience4j Reactor — https://resilience4j.readme.io/docs/getting-started-1; Reactor reference — https://projectreactor.io/docs/core/release/reference/. When implementing, verify exact APIs, bean wiring, and policies with end-to-end tests on your active Spring AI / MCP Java SDK / Resilience4j versions.

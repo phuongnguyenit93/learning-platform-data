@@ -1,89 +1,89 @@
-# Phân biệt 401, 403 và lỗi từ chối yêu cầu ở firewall
+# Distinguishing 401, 403, and Firewall Request Rejection Errors
 
-> **Chương:** Chẩn đoán lỗi  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Error Diagnostics  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive stacks, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Ba phản hồi trông giống nhau nhưng có thể đến từ ba tầng khác nhau
+## 1. Three Similar-Looking Responses That Can Come from Three Different Layers
 
-Một ứng dụng Spring Boot có API `/admin/report`. Người dùng gửi request rồi thấy:
+A Spring Boot application has an `/admin/report` API. A user sends a request and sees:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 ~~~
 
-hoặc:
+or:
 
 ~~~http
 HTTP/1.1 403 Forbidden
 ~~~
 
-Một request khác chứa URL không bình thường có thể nhận:
+Another request containing an unusual URL might receive:
 
 ~~~http
 HTTP/1.1 400 Bad Request
 ~~~
 
-Ba kết quả này **không chỉ khác nhau về con số**:
+These three outcomes **do not differ merely in their status numbers**:
 
-- **401 Unauthorized** thường thể hiện client chưa cung cấp bằng chứng xác thực hợp lệ để truy cập tài nguyên, và có cơ chế thử xác thực theo HTTP.
-- **403 Forbidden** thường thể hiện server hiểu request nhưng từ chối cấp quyền hoặc một lớp kiểm soát khác từ chối thao tác.
-- **Request bị HTTP firewall từ chối** thường nghĩa là dạng request bị coi là không hợp lệ/không an toàn **trước bước đánh giá authorization thông thường**. HTTP status cuối cùng có thể là 400, 403 hoặc giá trị khác tùy tầng và cấu hình xử lý ngoại lệ; không được nhận diện firewall chỉ bằng status.
+- **401 Unauthorized** typically indicates that the client has not provided valid authentication credentials to access the resource, and includes an HTTP authentication challenge mechanism.
+- **403 Forbidden** typically indicates that the server understood the request but refuses to grant access, or another control layer rejected the operation.
+- **A request rejected by the HTTP firewall** usually means the shape of the request is considered invalid or unsafe **before normal authorization evaluation**. The final HTTP status can be 400, 403, or another value depending on the layer and exception handling configuration; do not identify firewall rejections by status code alone.
 
-Trong thực tế, 403 còn xuất hiện từ **CSRF**, **CORS**, reverse proxy/WAF hoặc code nghiệp vụ. Một trang web có thể báo lỗi CSP hay CORS mà **backend thậm chí không nhận request**. Vì vậy kỹ năng chẩn đoán quan trọng là xác định **tầng đã từ chối**, không đơn thuần diễn giải mã HTTP.
+In practice, 403 also appears from **CSRF**, **CORS**, a reverse proxy/WAF, or business code. A web page may report a CSP or CORS error without the **backend even receiving the request**. Therefore, the key diagnostic skill is identifying **which layer rejected the request**, rather than merely interpreting the HTTP status code.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích 401, 403 theo ngữ nghĩa HTTP và cách Spring Security chọn `AuthenticationEntryPoint`/`AccessDeniedHandler`.
-2. Phân biệt `AuthenticationException`, `AccessDeniedException`, CSRF và `RequestRejectedException` của HTTP firewall trên Servlet.
-3. Tìm bằng chứng HTTP/log để biết lỗi đến từ Spring Security, container, reverse proxy/WAF, CORS hay trình duyệt.
-4. Tái hiện an toàn bằng `curl`, MockMvc và WebTestClient, bao gồm request anonymous, user thiếu quyền, token không hợp lệ và CSRF.
-5. Áp dụng cách suy luận tương ứng ở Spring Security **Servlet** và **Reactive/WebFlux** mà không nhầm hai bộ filter.
-6. Khắc phục lỗi cấu hình với thay đổi tối thiểu, **không tắt firewall, CSRF, CORS hoặc authorization để làm request trả 200**.
+1. Explain 401 and 403 according to HTTP semantics and how Spring Security selects `AuthenticationEntryPoint`/`AccessDeniedHandler`.
+2. Distinguish `AuthenticationException`, `AccessDeniedException`, CSRF, and HTTP firewall `RequestRejectedException` on Servlet.
+3. Find HTTP/log evidence to determine whether an error comes from Spring Security, the container, reverse proxy/WAF, CORS, or the browser.
+4. Safely reproduce issues using `curl`, MockMvc, and WebTestClient, including anonymous requests, insufficient user permissions, invalid tokens, and CSRF.
+5. Apply corresponding reasoning in Spring Security **Servlet** and **Reactive/WebFlux** without confusing the two filter stacks.
+6. Fix configuration errors with minimal changes, **without disabling the firewall, CSRF, CORS, or authorization just to make a request return 200**.
 
-## 2. Bắt đầu từ đường đi của request, không bắt đầu từ status
+## 2. Start from the Request Path, Not the Status Code
 
-Một request có thể bị từ chối trước khi controller chạy:
+A request can be rejected before the controller ever runs:
 
 ~~~mermaid
 flowchart TD
-    A[Browser hoặc HTTP client] --> B[CDN / WAF / Reverse proxy]
+    A[Browser or HTTP client] --> B[CDN / WAF / Reverse proxy]
     B --> C[Web server / Servlet container]
     C --> D[Spring Security FilterChainProxy]
-    D --> E{HTTP firewall chấp nhận request?}
-    E -- Không --> F[RequestRejectedException / xử lý request bị từ chối]
-    E -- Có --> G[Security filters: CORS, CSRF, auth, authorization...]
-    G --> H{Đã đủ xác thực?}
-    H -- Chưa --> I[AuthenticationEntryPoint: có thể 401 hoặc redirect]
-    H -- Rồi --> J{Đủ quyền?}
-    J -- Không --> K[AccessDeniedHandler: thường 403]
-    J -- Có --> L[Controller / Business logic]
-    L --> M[Response thành công hoặc lỗi nghiệp vụ]
-    B --> N[Proxy/WAF cũng có thể tự từ chối]
-    C --> O[Container cũng có thể tự từ chối]
+    D --> E{HTTP firewall accepts request?}
+    E -- No --> F[RequestRejectedException / rejected request handling]
+    E -- Yes --> G[Security filters: CORS, CSRF, auth, authorization...]
+    G --> H{Sufficiently authenticated?}
+    H -- No --> I[AuthenticationEntryPoint: possibly 401 or redirect]
+    H -- Yes --> J{Sufficient permissions?}
+    J -- No --> K[AccessDeniedHandler: usually 403]
+    J -- Yes --> L[Controller / Business logic]
+    L --> M[Success response or business error]
+    B --> N[Proxy/WAF can also reject directly]
+    C --> O[Container can also reject directly]
 ~~~
 
-Sơ đồ thể hiện **ý tưởng phân tầng**, không phải thứ tự chính xác của mọi filter trong mọi cấu hình. Ví dụ CSRF hoặc CORS có thể từ chối trước khi request tới bước authorization; một authentication filter có thể tự gọi entry point; HTTP firewall được tích hợp trong `FilterChainProxy` Servlet ở điểm xử lý request trước khi chọn chain bảo mật.
+This diagram illustrates **the layered concept**, not the exact ordering of every filter in every configuration. For example, CSRF or CORS may reject before a request reaches authorization; an authentication filter may invoke the entry point itself; the HTTP firewall is integrated into the Servlet `FilterChainProxy` at the request-handling point before selecting a security chain.
 
-| Tầng | Cơ chế có thể từ chối | Dấu hiệu đáng tìm |
+| Layer | Possible Rejection Mechanism | Signs to Look For |
 |---|---|---|
-| Browser | CSP, mixed content, CORS ở khía cạnh đọc response | Console/DevTools, request có thể không tới server |
-| CDN/proxy/WAF | Block rule, giới hạn URI/header, rate limit, auth ở gateway | Response có dấu hiệu edge, trace ID, log proxy |
-| Servlet container / HTTP server | URL hoặc header sai cú pháp, quá dài, kích thước vượt giới hạn | Access/error log container, có thể không tới Spring |
-| Spring HTTP firewall | `StrictHttpFirewall`, `RequestRejectedException` | Log firewall/`FilterChainProxy`, handler request rejection |
-| Spring Security authentication | Thiếu/sai credentials, session/token hết hạn | Authentication entry point, `WWW-Authenticate`/redirect |
-| Spring Security authorization | Đã xác thực nhưng thiếu authority/role | AccessDeniedHandler, security decision |
-| Spring Security CSRF/CORS | Token CSRF không hợp lệ, preflight/origin bị từ chối | CSRF/CORS log, status thường 403 |
-| Controller/service | Lỗi quy tắc nghiệp vụ, `ResponseStatusException`, custom handler | Handler/controller đã chạy, application log |
+| Browser | CSP, mixed content, CORS on the response-reading side | Console/DevTools; request may never reach the server |
+| CDN/proxy/WAF | Block rules, URI/header limits, rate limits, gateway auth | Response with edge indicators, trace ID, proxy logs |
+| Servlet container / HTTP server | Malformed or oversized URL or header, size limit exceeded | Container access/error logs; may never reach Spring |
+| Spring HTTP firewall | `StrictHttpFirewall`, `RequestRejectedException` | Firewall/`FilterChainProxy` logs, request rejection handler |
+| Spring Security authentication | Missing/invalid credentials, expired session/token | Authentication entry point, `WWW-Authenticate`/redirect |
+| Spring Security authorization | Authenticated but missing authority/role | AccessDeniedHandler, security decision |
+| Spring Security CSRF/CORS | Invalid CSRF token, rejected preflight/origin | CSRF/CORS logs, status usually 403 |
+| Controller/service | Business rule error, `ResponseStatusException`, custom handler | Handler/controller executed, application logs |
 
-**Hỏi câu này trước:** Request đã đi đến đâu? Nếu request bị firewall hoặc container từ chối, không có lý do để tìm một dòng `@PreAuthorize` trong controller trước tiên.
+**Ask this question first:** How far did the request get? If the request was rejected by the firewall or container, there is no reason to start looking for a `@PreAuthorize` annotation in a controller first.
 
-## 3. 401 Unauthorized: xác thực chưa đủ hoặc không hợp lệ
+## 3. 401 Unauthorized: Missing or Invalid Authentication
 
-Theo HTTP, phản hồi **401 Unauthorized** dùng cho request thiếu thông tin xác thực hợp lệ đối với tài nguyên được bảo vệ. Với authentication scheme HTTP phù hợp, response 401 đi kèm header **`WWW-Authenticate`** để chỉ ra cách client có thể xác thực.
+According to HTTP, a **401 Unauthorized** response is used for requests lacking valid authentication credentials for a protected resource. With an appropriate HTTP authentication scheme, the 401 response includes a **`WWW-Authenticate`** header indicating how the client can authenticate.
 
-Ví dụ HTTP Basic:
+HTTP Basic example:
 
 ~~~http
 GET /admin/report HTTP/1.1
@@ -97,39 +97,39 @@ HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Basic realm="Realm"
 ~~~
 
-Realm và cách trình bày thực tế phụ thuộc cấu hình. Không nên dùng giá trị ví dụ để khẳng định mọi Spring Security API đều trả chính xác cùng chuỗi challenge.
+The realm and actual formatting depend on configuration. Do not use example values to assert that every Spring Security API returns the exact same challenge string.
 
-### Những nguyên nhân 401 thường gặp
+### Common Causes of 401
 
-- Client chưa gửi `Authorization` hoặc cookie/session cần thiết.
-- Credential HTTP Basic không hợp lệ.
-- Bearer token không có, sai định dạng, hết hạn, chữ ký sai hoặc không được tài nguyên chấp nhận.
-- API yêu cầu xác thực nhưng browser đang có session hết hạn.
-- Authentication không được thiết lập vào security context đúng cho request.
+- The client did not send the required `Authorization` header or cookie/session.
+- HTTP Basic credentials are invalid.
+- Bearer token is missing, malformed, expired, has an invalid signature, or is not accepted for the resource.
+- The API requires authentication while the browser has an expired session.
+- Authentication was not populated into the proper security context for the request.
 
-Với Bearer token, response có thể là:
+With a Bearer token, the response might be:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer error="invalid_token"
 ~~~
 
-Nhưng các tham số challenge tùy trường hợp và cấu hình. Không được suy từ 401 rằng token nhất định đã hết hạn; cần xem nguyên nhân xác thực thực tế.
+However, challenge parameters depend on the scenario and configuration. Do not infer from 401 alone that a token has definitely expired; inspect the actual authentication cause.
 
-### 401 không giống trạng thái “user chưa đăng nhập” trong mọi giao diện
+### 401 Is Not Always Equal to "User Not Logged In" in Every Interface
 
-Ứng dụng web dùng **form login** có thể redirect đến trang đăng nhập thay vì trả 401:
+A web application using **form login** may redirect to the login page instead of returning 401:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /login
 ~~~
 
-Với ứng dụng API dùng HTTP Basic hoặc Bearer resource server, 401 phổ biến hơn. Ngoài ra, một cấu hình custom entry point hoặc ứng dụng pre-auth có thể dùng 403 cho việc chưa được xác thực. Vì vậy **status không đủ để khẳng định user đang anonymous hay đã đăng nhập**.
+For API applications using HTTP Basic or a Bearer resource server, 401 is more common. Additionally, a custom entry point configuration or pre-auth application might return 403 for unauthenticated requests. Therefore, **status alone is not enough to confirm whether a user is anonymous or logged in**.
 
-## 4. 403 Forbidden: không được phép thực hiện request
+## 4. 403 Forbidden: Not Permitted to Execute the Request
 
-Một request đã được xác thực nhưng thiếu quyền có thể nhận:
+An authenticated request that lacks sufficient permissions may receive:
 
 ~~~http
 GET /admin/report HTTP/1.1
@@ -141,7 +141,7 @@ Authorization: Basic <credentials-redacted>
 HTTP/1.1 403 Forbidden
 ~~~
 
-Trong Spring Security, tình huống tiêu biểu là user có một số authority nhưng resource yêu cầu authority khác:
+In Spring Security, a typical situation is that the user holds certain authorities while the resource requires a different authority:
 
 ~~~text
 User: alice
@@ -150,140 +150,140 @@ Endpoint /admin/report: requires ROLE_ADMIN
 => Access denied
 ~~~
 
-**Tuy nhiên, 403 không đồng nghĩa chắc chắn “đã login nhưng thiếu ROLE_ADMIN”.** Những lý do khác:
+**However, 403 does not automatically mean "logged in but missing ROLE_ADMIN".** Other reasons include:
 
-- POST/PUT/PATCH/DELETE không có CSRF token hợp lệ khi CSRF protection áp dụng.
-- CORS preflight bị cấu hình server từ chối.
-- Bearer token hợp lệ nhưng không đủ scope cho API.
-- WAF/proxy từ chối một URL hoặc IP theo rule.
-- Application code chủ động trả 403.
-- Request chưa được xác thực nhưng entry point/custom handler của hệ thống chọn phản hồi 403.
+- POST/PUT/PATCH/DELETE without a valid CSRF token when CSRF protection applies.
+- CORS preflight rejected by server configuration.
+- Bearer token is valid but lacks the required scope for the API.
+- WAF/proxy rejects a URL or IP based on a rule.
+- Application code explicitly returns 403.
+- Request is unauthenticated, but the system's entry point/custom handler chooses to respond with 403.
 
-Với OAuth 2.0 Bearer resource server, trường hợp token hợp lệ nhưng thiếu scope có thể trả:
+With an OAuth 2.0 Bearer resource server, a valid token lacking scope may return:
 
 ~~~http
 HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer error="insufficient_scope"
 ~~~
 
-Không phải mọi ứng dụng đều bật cách xuất challenge như ví dụ. Cần phân biệt **invalid token → thường 401** với **token hợp lệ nhưng không đủ quyền/scope → thường 403**, rồi kiểm tra thông tin authentication thực tế trong Spring Security.
+Not every application enables emitting challenges like this example. Distinguish **invalid token → usually 401** from **valid token without sufficient permission/scope → usually 403**, then inspect the actual authentication information in Spring Security.
 
-### Role và authority không phải chuỗi giống hệt nhau
+### Role and Authority Are Not Identical Strings
 
-Ví dụ:
+For example:
 
 ~~~java
 .requestMatchers("/admin/**").hasRole("ADMIN")
 ~~~
 
-Trong cấu hình mặc định, `hasRole("ADMIN")` yêu cầu authority tương ứng `ROLE_ADMIN`. Còn:
+In the default configuration, `hasRole("ADMIN")` requires the corresponding authority `ROLE_ADMIN`. Whereas:
 
 ~~~java
 .requestMatchers("/reports/**").hasAuthority("SCOPE_reports.read")
 ~~~
 
-kiểm tra một authority có tên chính xác là `SCOPE_reports.read`. Nếu JWT converter, role prefix hoặc mapping claim không đúng, user có thể đăng nhập thành công nhưng vẫn nhận 403. Hãy xem **authority thực tế đã được cấp**, không chỉ nội dung token hoặc vai trò hiển thị trong giao diện.
+checks for an authority named literally `SCOPE_reports.read`. If the JWT converter, role prefix, or claim mapping is wrong, a user may log in successfully yet still receive 403. Look at the **actual granted authorities**, not just the raw token contents or the role displayed in the UI.
 
-## 5. AuthenticationEntryPoint, AccessDeniedHandler và ExceptionTranslationFilter
+## 5. AuthenticationEntryPoint, AccessDeniedHandler, and ExceptionTranslationFilter
 
-Ở **Spring Security Servlet**, `ExceptionTranslationFilter` là một thành phần quan trọng giúp chuyển các ngoại lệ bảo mật ở phần tiếp theo của filter chain thành phản hồi HTTP hoặc chuyển hướng.
+In **Spring Security Servlet**, `ExceptionTranslationFilter` is a key component that translates security exceptions thrown later in the filter chain into HTTP responses or redirects.
 
-| Tình huống | Cơ chế xử lý thông thường | Kết quả phổ biến |
+| Scenario | Typical Handling Mechanism | Common Outcome |
 |---|---|---|
-| `AuthenticationException` | `AuthenticationEntryPoint` được cấu hình | HTTP Basic/Bearer thường 401; form login thường 302 |
-| `AccessDeniedException` với user đã xác thực đầy đủ | `AccessDeniedHandler` | Thường 403 |
-| `AccessDeniedException` nhưng authentication đang anonymous hoặc một số trạng thái remember-me | Có thể khởi động lại authentication qua entry point | 401/302/giá trị cấu hình |
-| CSRF token thiếu/sai | CSRF filter có thể dùng access-denied handling của nó | Thường 403 |
-| `RequestRejectedException` từ HTTP firewall | Cơ chế xử lý request rejection tại `FilterChainProxy`/container | Thường 400 ở cấu hình hiện đại, nhưng cần xác minh |
+| `AuthenticationException` | Configured `AuthenticationEntryPoint` | HTTP Basic/Bearer usually 401; form login usually 302 |
+| `AccessDeniedException` with fully authenticated user | `AccessDeniedHandler` | Usually 403 |
+| `AccessDeniedException` while authentication is anonymous or certain remember-me states | May commence authentication via entry point | 401/302/configured value |
+| Missing/invalid CSRF token | CSRF filter may use its access-denied handling | Usually 403 |
+| `RequestRejectedException` from HTTP firewall | Request rejection handling at `FilterChainProxy`/container | Usually 400 in modern configurations, but verify |
 
-**Không phải tất cả ngoại lệ trong hệ thống đều đi qua `ExceptionTranslationFilter`.** Chẳng hạn, firewall có thể từ chối request trước khi security filters xử lý, CORS/CSRF có đường xử lý riêng, và một lỗi ở proxy/container xảy ra trước Spring Security.
+**Not all exceptions in the system pass through `ExceptionTranslationFilter`.** For instance, the firewall may reject a request before security filters run, CORS/CSRF have their own handling paths, and an error at the proxy/container occurs before Spring Security.
 
-### Ví dụ luồng authentication/authorization
+### Example Authentication/Authorization Flow
 
 ~~~mermaid
 flowchart TD
-    A[Request hợp lệ tới vùng bảo vệ] --> B{Có authentication hợp lệ?}
-    B -- Không --> C[AuthenticationEntryPoint]
-    C --> D[401 Basic/Bearer hoặc 302 login, tùy cấu hình]
-    B -- Có --> E{Đáp ứng quyền yêu cầu?}
-    E -- Không --> F[AccessDeniedHandler]
-    F --> G[Thông thường 403]
-    E -- Có --> H[Controller]
+    A[Valid request reaches protected area] --> B{Valid authentication present?}
+    B -- No --> C[AuthenticationEntryPoint]
+    C --> D[401 Basic/Bearer or 302 login, depending on config]
+    B -- Yes --> E{Meets required permissions?}
+    E -- No --> F[AccessDeniedHandler]
+    F --> G[Usually 403]
+    E -- Yes --> H[Controller]
 ~~~
 
-Đây là **mô hình kết quả thường thấy**, không phải công thức “mọi anonymous đều 401, mọi authenticated đều 403”. Trạng thái `Authentication`, cách xác thực và entry point được cấu hình có thể làm kết quả khác.
+This is **the commonly observed outcome model**, not an absolute rule that "every anonymous request is 401 and every authenticated request is 403". The `Authentication` state, authentication mechanism, and configured entry point can change the outcome.
 
-## 6. HTTP firewall: từ chối request trước khi xét role
+## 6. HTTP Firewall: Rejecting Requests Before Checking Roles
 
-Trong **Servlet stack**, Spring Security thường dùng `StrictHttpFirewall` qua `FilterChainProxy` để áp dụng những giới hạn lên request trước khi request được chuyển qua các security filters.
+In the **Servlet stack**, Spring Security typically uses `StrictHttpFirewall` via `FilterChainProxy` to enforce constraints on incoming requests before passing them through the security filters.
 
-Một số đặc điểm request có thể bị từ chối, tùy cấu hình và phiên bản:
+Some request characteristics that may be rejected, depending on configuration and version:
 
-- URL không được chuẩn hóa như các thành phần đường dẫn bất thường.
-- Dấu `;`/path parameter hoặc dạng URL encoding bị chính sách firewall xem là không chấp nhận.
-- Encoded slash/backslash hoặc các ký tự không được cho phép.
-- HTTP method không nằm trong danh sách chấp nhận hoặc có cách viết không hợp lệ.
-- Tên/giá trị header hoặc tham số không thỏa kiểm tra hợp lệ.
-- Dấu điều khiển hoặc dạng yêu cầu mà container/proxy cũng có thể từ chối ở tầng trước.
+- Non-normalized URLs such as unusual path segments.
+- Semicolons `;`/path parameters or URL encoding forms deemed unacceptable by firewall policy.
+- Encoded slashes/backslashes or disallowed characters.
+- HTTP methods not on the allowed list or written invalidly.
+- Header names/values or parameters failing validation checks.
+- Control characters or request shapes that the container/proxy might also reject at an earlier layer.
 
-Đây là **giới hạn dạng request**, khác với việc request có user hợp lệ và authority phù hợp hay không. Firewall không cần kiểm tra `ROLE_ADMIN` để từ chối một URL không được phép.
+These are **request shape restrictions**, distinct from whether the request carries a valid user and appropriate authorities. The firewall does not need to check `ROLE_ADMIN` to reject a disallowed URL.
 
-### RequestRejectedException là tín hiệu kỹ thuật quan trọng
+### RequestRejectedException Is a Key Technical Signal
 
-Một thông điệp chẩn đoán minh họa:
+An illustrative diagnostic message:
 
 ~~~text
 org.springframework.security.web.firewall.RequestRejectedException:
 The request was rejected because the URL was not normalized
 ~~~
 
-Tên và lời nhắn cụ thể thay đổi theo loại lỗi và phiên bản. Nếu log có `RequestRejectedException`, hãy kiểm tra path/header/method thực nhận, cách container/proxy chuẩn hóa request và cấu hình firewall. Đừng sửa `authorizeHttpRequests` hoặc thêm authority nếu request chưa đi tới bước authorization.
+The exact class name and message vary by error type and version. If logs contain `RequestRejectedException`, inspect the actual received path/headers/method, how the container/proxy normalizes requests, and the firewall configuration. Do not modify `authorizeHttpRequests` or add authorities if the request never even reached authorization.
 
-### HTTP status của firewall không phải lúc nào là 403
+### Firewall HTTP Status Is Not Always 403
 
-Trong nhiều cấu hình Spring Security Servlet hiện đại, request bị từ chối được chuyển cho một `RequestRejectedHandler` trả **HTTP 400**. Ứng dụng, phiên bản Spring Security, container, proxy hoặc handler tùy biến có thể dẫn đến status khác.
+In many modern Spring Security Servlet configurations, rejected requests are passed to a `RequestRejectedHandler` that returns **HTTP 400**. Application setup, Spring Security version, container, proxy, or custom handlers can produce a different status.
 
-Một số hệ thống có thể ghi lỗi 500 nếu ngoại lệ không được xử lý như mong đợi; WAF có thể trả 403 cho một request tương tự trước khi nó tới Spring.
+Some systems may log a 500 error if the exception is not handled as expected; a WAF might return 403 for a similar request before it reaches Spring.
 
-Vì thế:
+Therefore:
 
-> **Dấu hiệu nhận diện firewall đáng tin là vị trí/tác nhân từ chối và log hoặc handler request rejection, không phải chỉ con số 400/403.**
+> **A reliable indicator of firewall rejection is the rejection point/actor and logs or request rejection handler, not merely the number 400 or 403.**
 
-### Không tắt StrictHttpFirewall chỉ để sửa URL lỗi
+### Do Not Disable StrictHttpFirewall Just to Fix a Failing URL
 
-Một cách khắc phục sai thường thấy là mở toàn bộ dấu chấm phẩy, URL encoding hoặc ký tự mà firewall mặc định chặn, trong khi nguyên nhân thực là proxy rewrite sai hoặc client gửi URL chưa chuẩn hóa.
+A common anti-pattern is allowing all semicolons, URL encodings, or characters blocked by the default firewall when the actual cause is a misconfigured proxy rewrite or a client sending non-normalized URLs.
 
-Trước khi điều chỉnh firewall, hãy:
+Before adjusting the firewall:
 
-1. Xác định **giá trị request gốc** và URL mà Spring thực sự nhận.
-2. Tìm tầng đầu tiên làm thay đổi hoặc từ chối URL.
-3. Xem đường dẫn được ứng dụng yêu cầu có thể biểu diễn bằng URL chuẩn, path variable hoặc query parameter phù hợp không.
-4. Nếu thật sự có nhu cầu cho phép một dạng request, đánh giá rủi ro path matching, authorization, proxy/container và có test hồi quy bảo mật trước khi thay đổi cấu hình.
+1. Determine the **original request values** and the URL that Spring actually receives.
+2. Find the first layer that alters or rejects the URL.
+3. Check whether the path required by the application can be expressed using a canonical URL, path variable, or proper query parameter.
+4. If there is a genuine need to allow a specific request shape, evaluate risks across path matching, authorization, and proxy/container, and write security regression tests before changing configuration.
 
-Một ngoại lệ firewall quá rộng có thể tạo **sự khác nhau về cách hiểu URL** giữa container, proxy và Spring Security, làm suy yếu việc khớp security rule.
+An overly broad firewall exception can create **URL interpretation discrepancies** between the container, proxy, and Spring Security, weakening security rule matching.
 
-## 7. So sánh các tình huống bằng ma trận
+## 7. Scenario Comparison Matrix
 
-| Request/tình trạng | Kết quả thường thấy | Lớp cần điều tra đầu tiên |
+| Request/Condition | Typical Outcome | First Layer to Investigate |
 |---|---|---|
-| GET tài nguyên bảo vệ, không có credentials, dùng HTTP Basic | 401 + Basic challenge | Authentication entry point |
-| GET tài nguyên bảo vệ, Bearer token không hợp lệ | Thường 401 | Authentication/decoder/entry point |
-| GET với user có `ROLE_USER`, endpoint yêu cầu `ROLE_ADMIN` | Thường 403 | Authorization + authorities |
-| POST cùng origin, user có quyền nhưng thiếu CSRF token | Thường 403 | CSRF filter |
-| Browser preflight OPTIONS gửi origin không được phép | Có thể 403 | CORS processor |
-| Request path bị StrictHttpFirewall từ chối | Thường 400, có thể khác | HTTP firewall + rejection handler |
-| URL hoặc header sai cú pháp bị container từ chối | Có thể 400/431 hoặc khác | Container/gateway |
-| WAF rule chặn một request | Thường 403 hoặc mã do WAF cấu hình | CDN/proxy/WAF |
-| CSP `connect-src` chặn `fetch` ở browser | Không nhất thiết có response từ backend | Browser Console/Network |
-| Browser nhận API response nhưng CORS không cho đọc | JS có thể thất bại dù server đã xử lý HTTP | CORS/browser và API response |
-| Form login yêu cầu xác thực | Có thể 302 tới login | Authentication entry point |
-| Controller tự trả `ResponseStatusException(FORBIDDEN)` | 403 | Controller/service |
+| GET protected resource, no credentials, using HTTP Basic | 401 + Basic challenge | Authentication entry point |
+| GET protected resource, invalid Bearer token | Usually 401 | Authentication/decoder/entry point |
+| GET by user with `ROLE_USER`, endpoint requires `ROLE_ADMIN` | Usually 403 | Authorization + authorities |
+| Same-origin POST, authorized user but missing CSRF token | Usually 403 | CSRF filter |
+| Browser OPTIONS preflight sends disallowed origin | May be 403 | CORS processor |
+| Request path rejected by StrictHttpFirewall | Usually 400, may vary | HTTP firewall + rejection handler |
+| Malformed URL or header rejected by container | May be 400/431 or other | Container/gateway |
+| WAF rule blocks a request | Usually 403 or WAF-configured code | CDN/proxy/WAF |
+| Browser CSP `connect-src` blocks `fetch` | Not necessarily any response from backend | Browser Console/Network |
+| Browser receives API response but CORS forbids reading | JS may fail even though server processed HTTP | CORS/browser and API response |
+| Form login requires authentication | May 302 to login | Authentication entry point |
+| Controller explicitly throws `ResponseStatusException(FORBIDDEN)` | 403 | Controller/service |
 
-**Một dòng 403 trong Network không thể thay thế việc định vị filter hoặc tầng đã trả 403.** Hai response cùng status có thể đòi hỏi cách sửa hoàn toàn khác.
+**A 403 line in the Network tab cannot replace pinpointing which filter or layer returned 403.** Two responses with the same status code may require completely different fixes.
 
-## 8. CORS và preflight: 403 không nhất thiết là authorization
+## 8. CORS and Preflight: A 403 Is Not Necessarily Authorization
 
-Browser có thể gửi preflight:
+A browser may send a preflight request:
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -292,95 +292,95 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-Nếu backend không có CORS configuration cho origin, method hoặc header tương ứng, CORS processor có thể từ chối, ví dụ trả 403 hoặc thông báo:
+If the backend lacks a CORS configuration for the corresponding origin, method, or headers, the CORS processor may reject it, for example returning 403 or a message like:
 
 ~~~text
 Invalid CORS request
 ~~~
 
-Đây **không phải** bằng chứng user thiếu `ROLE_ADMIN`. Ngược lại, preflight thành công không đồng nghĩa request POST thật đã được authenticated hoặc có đủ CSRF token.
+This is **not** evidence that the user lacks `ROLE_ADMIN`. Conversely, a successful preflight does not mean the actual POST request is authenticated or carries a valid CSRF token.
 
-### Một lỗi dẫn đến hai hiện tượng
+### One Error Leading to Two Symptoms
 
-Ứng dụng có thể cấu hình:
+An application might behave as follows:
 
 ~~~text
-Browser -> OPTIONS preflight -> 403 từ CORS
-Browser -> không gửi POST thật
+Browser -> OPTIONS preflight -> 403 from CORS
+Browser -> does not send the actual POST
 ~~~
 
-Developer chỉ nhìn backend “không thấy POST” rồi đi sửa JWT hoặc authorization, nhưng nguyên nhân là preflight bị từ chối.
+A developer sees "no POST on the backend" and starts modifying JWT or authorization logic, when the root cause is the rejected preflight.
 
-Khi debug:
+When debugging:
 
-1. Kiểm tra `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers` của preflight.
-2. Xác minh CORS config nằm ở **API nhận request**, được tích hợp đúng vào Spring Security chain.
-3. Xác định response preflight từ Spring, gateway hay container.
-4. Không cấp `Access-Control-Allow-Origin: *` bừa bãi, đặc biệt cho luồng credentials.
-5. Sau khi preflight đạt, kiểm tra authentication, CSRF và authorization của **request thực**.
+1. Check `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers` on the preflight request.
+2. Verify that CORS configuration resides on **the API receiving the request** and is properly integrated into the Spring Security chain.
+3. Determine whether the preflight response comes from Spring, a gateway, or the container.
+4. Do not indiscriminately grant `Access-Control-Allow-Origin: *`, especially for credentialed flows.
+5. Once preflight succeeds, inspect authentication, CSRF, and authorization on the **actual request**.
 
-Việc cho qua mọi `OPTIONS` bằng một authorization rule không tự tạo CORS headers đúng. CORS và authorization là hai trách nhiệm liên quan nhưng độc lập.
+Permitting all `OPTIONS` requests via an authorization rule does not automatically generate valid CORS headers. CORS and authorization are related but independent responsibilities.
 
-## 9. CSRF: một 403 với user đã đăng nhập và đủ quyền
+## 9. CSRF: A 403 for a Logged-In and Authorized User
 
-Xét form thay đổi dữ liệu:
+Consider a state-changing form:
 
 ~~~html
 <form method="post" action="/admin/report">
-  <button type="submit">Tạo báo cáo</button>
+  <button type="submit">Generate Report</button>
 </form>
 ~~~
 
-Trong ứng dụng dùng session cookie và CSRF protection, request POST thường cần token CSRF hợp lệ. User có thể có `ROLE_ADMIN` nhưng POST vẫn nhận 403 nếu thiếu token.
+In an application using session cookies and CSRF protection, a POST request typically requires a valid CSRF token. A user may have `ROLE_ADMIN` and still receive 403 on POST if the token is missing.
 
-**Điểm dễ nhầm:** GET `/admin/report` thành công, POST cùng URL bị 403 **không tự chứng minh** rule authorization khác nhau. POST có thể bị `CsrfFilter` từ chối trước khi controller chạy.
+**Common pitfall:** GET `/admin/report` succeeding while POST to the same URL returns 403 **does not automatically prove** different authorization rules. The POST may have been rejected by `CsrfFilter` before the controller ran.
 
-Khi dùng Thymeleaf và form, cần bảo đảm token CSRF được chèn/đưa vào theo cách Spring Security và template integration của ứng dụng hỗ trợ. Với JavaScript gọi API, cần biết token được lấy và gửi bằng header/field nào; không nên tắt CSRF toàn hệ thống chỉ vì request AJAX trả 403.
+When using Thymeleaf and forms, ensure the CSRF token is injected/included via the template integration supported by Spring Security and the application. For JavaScript API calls, check which header/field carries the token and how it is obtained; do not disable CSRF globally just because an AJAX request returns 403.
 
-### Cùng mã 403, hai nguyên nhân khác nhau
+### Same 403 Code, Two Different Causes
 
 ~~~text
 GET /admin/report + ROLE_USER
-  -> 403 vì không đủ ROLE_ADMIN
+  -> 403 because of missing ROLE_ADMIN
 
-POST /admin/report + ROLE_ADMIN + thiếu CSRF token
-  -> 403 vì CSRF protection
+POST /admin/report + ROLE_ADMIN + missing CSRF token
+  -> 403 because of CSRF protection
 ~~~
 
-Cách khắc phục tình huống đầu là kiểm tra quyền và mapping role. Tình huống thứ hai là bổ sung CSRF token vào request hợp lệ. **Không** khắc phục cả hai bằng cách đổi endpoint thành `permitAll()`.
+The fix for the first scenario is checking permissions and role mapping. The fix for the second is attaching the CSRF token to valid requests. **Do not** fix either by changing the endpoint to `permitAll()`.
 
-## 10. Browser CSP, mixed content và CORS có thể khiến “request bị từ chối” mà không có 401/403
+## 10. Browser CSP, Mixed Content, and CORS Can Cause "Request Rejected" Without 401/403
 
-Ví dụ frontend HTML trả:
+For example, the frontend HTML returns:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; connect-src 'self'
 ~~~
 
-JavaScript thử:
+JavaScript attempts:
 
 ~~~javascript
 fetch("https://api.example.net/orders")
   .catch(error => console.error(error));
 ~~~
 
-Nếu API không thuộc `connect-src` của tài liệu, browser có thể từ chối kết nối **trước khi server API nhận request**. JavaScript thường thấy lỗi kiểu `TypeError: Failed to fetch`, còn Console có thông báo CSP violation. Không có lý do để tìm 401/403 trong API log nếu request không hề tới backend.
+If the API is not allowed by the document's `connect-src`, the browser may block the connection **before the API server receives the request**. JavaScript typically sees an error like `TypeError: Failed to fetch`, while the Console shows a CSP violation. There is no reason to search API logs for 401/403 if the request never reached the backend.
 
-Ngược lại, một request cross-origin có thể thực sự được server xử lý và trả HTTP 200/401/403, nhưng browser không cho JavaScript đọc response vì **CORS**. UI vẫn có thể báo “network error”; HTTP status ở tab Network và exception JavaScript không nhất thiết tương đương.
+Conversely, a cross-origin request may actually be processed by the server and return HTTP 200/401/403, yet the browser prevents JavaScript from reading the response due to **CORS**. The UI might still report a "network error"; the HTTP status in the Network tab and the JavaScript exception do not necessarily align.
 
-Trang HTTPS cố tải HTTP hoặc WebSocket `ws:` còn có thể bị browser chặn vì mixed content/TLS. Đây không phải kết quả từ `AuthorizationManager`.
+An HTTPS page attempting to load HTTP or `ws:` WebSocket resources may also be blocked by the browser due to mixed content/TLS. This is not an outcome from `AuthorizationManager`.
 
-| Quan sát | Hướng xác minh |
+| Observation | Verification Direction |
 |---|---|
-| Console nêu `Content Security Policy: connect-src` | Xem CSP trên **response HTML**, không chỉ response API |
-| Console nêu `CORS policy` | Xem origin, preflight và CORS response headers của API |
-| Console nêu `Mixed Content` | Xem scheme HTTPS/WSS và cấu hình TLS |
-| Network có HTTP 401/403 thật | Đối chiếu server/proxy logs và security filters |
-| Network không có request thật tới API | Tìm blocker ở browser hoặc bước trước khi gửi |
+| Console mentions `Content Security Policy: connect-src` | Check CSP on the **HTML response**, not just the API response |
+| Console mentions `CORS policy` | Check origin, preflight, and API CORS response headers |
+| Console mentions `Mixed Content` | Check HTTPS/WSS schemes and TLS configuration |
+| Network tab shows a real HTTP 401/403 | Correlate server/proxy logs and security filters |
+| Network tab shows no actual request reaching the API | Look for blockers in the browser or pre-send step |
 
-## 11. Reverse proxy, gateway và WAF: người trả 403 có thể không phải Spring
+## 11. Reverse Proxy, Gateway, and WAF: The 403 Responder May Not Be Spring
 
-Kiến trúc thường gặp:
+A common architecture:
 
 ~~~mermaid
 flowchart LR
@@ -390,100 +390,100 @@ flowchart LR
     S --> C[Controller]
 ~~~
 
-Ví dụ WAF chặn một request do rule chống bot hoặc kiểm tra URL, rồi tự trả:
+For example, a WAF blocks a request due to an anti-bot rule or URL inspection, and directly returns:
 
 ~~~http
 HTTP/1.1 403 Forbidden
 Content-Type: text/html
 ~~~
 
-Request đó có thể **chưa đến container Spring**. Spring Security log không có `AccessDeniedException`, controller không có trace và việc nới role không thay đổi kết quả.
+That request may **never reach the Spring container**. Spring Security logs have no `AccessDeniedException`, the controller has no trace, and loosening roles will not change the outcome.
 
-Những dấu hiệu giúp định vị:
+Clues that help locate the source:
 
-- Header/body/error page mang dấu hiệu gateway, CDN hoặc WAF.
-- Trace/request ID xuất hiện ở proxy nhưng không xuất hiện ở ứng dụng.
-- Đường gọi thẳng origin trong môi trường kiểm soát được cho kết quả khác đường public.
-- Chỉ một số vùng edge, user-agent, IP hoặc method gặp lỗi.
-- Proxy chuẩn hóa/giải mã URL khác container khiến firewall hoặc route matching thay đổi.
+- Headers/body/error pages bearing gateway, CDN, or WAF signatures.
+- Trace/request ID appears at the proxy but does not appear in the application.
+- Calling the origin directly in a controlled environment yields a different result than the public path.
+- Only certain edge regions, user-agents, IPs, or HTTP methods fail.
+- Proxy normalizes/decodes URLs differently from the container, altering firewall or route matching behavior.
 
-**Không chỉ dựa vào các header được nêu tên để quy nguồn gốc**, vì một gateway có thể thêm header vào cả response từ ứng dụng. Cần đối chiếu access log, trace và cấu hình cụ thể của từng tầng.
+**Do not rely solely on named headers to attribute origin**, because a gateway may also add headers to responses coming from the application. Correlate access logs, traces, and the specific configuration of each layer.
 
-### Sự khác nhau về URL normalization
+### Differences in URL Normalization
 
-Một URL có đường dẫn lặp, dấu chấm phẩy hoặc encoding đặc biệt có thể:
+A URL with repeated slashes, semicolons, or special encoding may:
 
-1. Bị proxy/WAF từ chối ngay.
-2. Được proxy rewrite thành đường dẫn khác.
-3. Được container từ chối.
-4. Đi đến Spring Security rồi bị `StrictHttpFirewall` từ chối.
+1. Be rejected immediately by the proxy/WAF.
+2. Be rewritten by the proxy into a different path.
+3. Be rejected by the container.
+4. Reach Spring Security and be rejected by `StrictHttpFirewall`.
 
-Nếu không ghi lại **request thực nhận tại từng tầng**, một nhóm có thể nhầm đây là lỗi route `@RequestMapping` hoặc method security. Không nên vô hiệu kiểm tra normalization ở firewall chỉ vì proxy đang gửi URL không chuẩn.
+Without recording the **actual request received at each layer**, a team might mistake this for a `@RequestMapping` routing bug or method security issue. Do not disable normalization checks in the firewall just because a proxy is forwarding non-canonical URLs.
 
-## 12. Quy trình chẩn đoán sáu câu hỏi
+## 12. Six-Question Diagnostic Workflow
 
-Khi nhận một ticket “API trả 401/403”, hãy hỏi theo thứ tự:
+When receiving a ticket saying "API returns 401/403", ask in order:
 
-1. **HTTP response có thật không?** Browser Console báo CORS/CSP/mixed content hay Network hiển thị một response 401/403 từ server?
-2. **Response do tầng nào sinh?** CDN/WAF, proxy, container, firewall, security filter hay controller? Có trace ID/log tương ứng không?
-3. **Request nào thất bại?** Method, URL, query, headers cần thiết, `Origin`, cookies, auth scheme, CSRF token? Đã ẩn dữ liệu nhạy cảm chưa?
-4. **Authentication state là gì?** Anonymous, session hợp lệ, Basic credentials, Bearer token, remember-me, authenticated principal? Có challenge/redirect không?
-5. **Authorization/CSRF/CORS nào áp dụng?** Endpoint đòi role/authority/scope gì, POST có CSRF token chưa, preflight có đúng origin/method/headers không?
-6. **Khác biệt theo môi trường?** Direct origin so với public proxy, Servlet so với WebFlux, security chain nào, phiên bản config nào?
+1. **Is there an actual HTTP response?** Does the Browser Console report CORS/CSP/mixed content, or does the Network tab show a 401/403 response from a server?
+2. **Which layer generated the response?** CDN/WAF, proxy, container, firewall, security filter, or controller? Are there corresponding trace IDs/logs?
+3. **Which request failed?** Method, URL, query, required headers, `Origin`, cookies, auth scheme, CSRF token? Has sensitive data been redacted?
+4. **What is the authentication state?** Anonymous, valid session, Basic credentials, Bearer token, remember-me, authenticated principal? Is there a challenge/redirect?
+5. **Which authorization/CSRF/CORS rules apply?** What role/authority/scope does the endpoint require, does POST include a CSRF token, and does preflight match allowed origin/method/headers?
+6. **What differs across environments?** Direct origin vs. public proxy, Servlet vs. WebFlux, which security chain, which configuration version?
 
-Đừng thay đổi nhiều lớp cùng lúc. Chọn **một giả thuyết**, tạo ca tái hiện, lưu bằng chứng, sửa tối thiểu và kiểm thử hồi quy.
+Do not change multiple layers at once. Pick **one hypothesis**, build a reproduction case, save evidence, apply a minimal fix, and run regression tests.
 
-### Sơ đồ quyết định nhanh
+### Quick Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A[Quan sát lỗi ở client] --> B{Có HTTP response 401/403/400?}
-    B -- Không --> C[Kiểm tra CSP, CORS, mixed content, DNS/TLS]
-    B -- Có --> D{Request tới Spring app không?}
-    D -- Không --> E[Kiểm tra CDN/WAF, proxy, container]
-    D -- Có --> F{Có RequestRejectedException/firewall log?}
-    F -- Có --> G[Điều tra URI/method/header và normalization]
-    F -- Không --> H{Có CSRF hoặc CORS rejection?}
-    H -- Có --> I[Kiểm tra token hoặc preflight]
-    H -- Không --> J{Authentication hợp lệ?}
-    J -- Không --> K[Entry point, 401 hoặc redirect tùy scheme]
-    J -- Có --> L{Đủ quyền?}
-    L -- Không --> M[AccessDeniedHandler, thường 403]
-    L -- Có --> N[Kiểm tra controller/business handler]
+    A[Observe error on client] --> B{HTTP 401/403/400 response present?}
+    B -- No --> C[Check CSP, CORS, mixed content, DNS/TLS]
+    B -- Yes --> D{Did request reach Spring app?}
+    D -- No --> E[Check CDN/WAF, proxy, container]
+    D -- Yes --> F{RequestRejectedException or firewall log?}
+    F -- Yes --> G[Investigate URI/method/header and normalization]
+    F -- No --> H{CSRF or CORS rejection?}
+    H -- Yes --> I[Check token or preflight]
+    H -- No --> J{Valid authentication?}
+    J -- No --> K[Entry point, 401 or redirect by scheme]
+    J -- Yes --> L{Sufficient permissions?}
+    L -- No --> M[AccessDeniedHandler, usually 403]
+    L -- Yes --> N[Check controller/business handler]
 ~~~
 
-Sơ đồ là **heuristic điều tra**, không phải khẳng định request chỉ có thể qua đúng một nhánh. Ví dụ một authentication entry point custom có thể trả 403, hoặc một controller có thể chủ động trả 401; cần xác nhận bằng log và response thực.
+This diagram is an **investigative heuristic**, not an assertion that a request can only follow one branch. For example, a custom authentication entry point might return 403, or a controller might explicitly return 401; always confirm with logs and actual responses.
 
-## 13. Tái hiện bằng HTTP client: có phương pháp, không làm lộ credentials
+## 13. Reproducing with an HTTP Client: Methodically, Without Leaking Credentials
 
-Ví dụ giả định ứng dụng lab chạy tại `http://localhost:8080`, có route `/admin/report` bảo vệ bằng HTTP Basic và `ROLE_ADMIN`. Những lệnh dưới đây **không phải yêu cầu phải chạy trong STEP 4**; khi thực hành, chỉ gọi hệ thống bạn có quyền kiểm thử.
+Assume a lab application runs at `http://localhost:8080`, with `/admin/report` protected by HTTP Basic and `ROLE_ADMIN`. The commands below **are not required to be run in STEP 4**; when practicing, only call systems you are authorized to test.
 
-### 13.1. Request không có xác thực
+### 13.1. Unauthenticated Request
 
 ~~~bash
 curl -i http://localhost:8080/admin/report
 ~~~
 
-Với HTTP Basic được bật và route yêu cầu authenticated, phản hồi thường là:
+With HTTP Basic enabled and the route requiring authentication, the response is typically:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Basic realm="Realm"
 ~~~
 
-Nếu thay vì 401 bạn nhận 302 đến `/login`, ứng dụng có thể dùng entry point của form login. Nếu nhận 403, kiểm tra một entry point khác hoặc lớp bảo vệ đi trước; **đừng sửa cấu hình cho tới khi biết ai trả status**.
+If you receive 302 to `/login` instead of 401, the application may be using a form-login entry point. If you receive 403, check for another entry point or an earlier protection layer; **do not change configuration until you know what returned the status**.
 
-### 13.2. Request đã xác thực nhưng thiếu quyền
+### 13.2. Authenticated Request with Insufficient Permissions
 
 ~~~bash
 curl -i -u analyst http://localhost:8080/admin/report
 ~~~
 
-Lệnh dùng `-u analyst` để chương trình hỏi password thay vì đặt mật khẩu trong command line. Giả sử backend có user `analyst` với `ROLE_USER` và credential hợp lệ; phản hồi thường là 403 vì không có `ROLE_ADMIN`.
+This command uses `-u analyst` so the client prompts for the password rather than placing a password on the command line. Assuming the backend has user `analyst` with `ROLE_USER` and valid credentials, the response is typically 403 because `ROLE_ADMIN` is missing.
 
-**Không** dán bearer token, session cookie hoặc mật khẩu thật vào ticket, tài liệu hoặc log. Nếu buộc phải dùng client test, lưu secret trong cơ chế quản lý bí mật/biến môi trường phù hợp và che khi chia sẻ output.
+**Do not** paste bearer tokens, session cookies, or real passwords into tickets, documentation, or logs. If a test client must be used, store secrets in an appropriate secrets manager/environment variable and redact them when sharing output.
 
-### 13.3. Kiểm tra preflight CORS riêng
+### 13.3. Testing CORS Preflight Separately
 
 ~~~bash
 curl -i -X OPTIONS http://localhost:8080/api/orders \
@@ -492,47 +492,47 @@ curl -i -X OPTIONS http://localhost:8080/api/orders \
   -H 'Access-Control-Request-Headers: authorization,content-type'
 ~~~
 
-Đây là mô phỏng preflight. Response cần được so với **CORS configuration đã chủ đích**, bao gồm origin, method và request headers. Một response 403 kiểu `Invalid CORS request` chỉ ra hướng điều tra khác với GET admin trả 403 vì thiếu role.
+This simulates a preflight request. Compare the response against the **intended CORS configuration**, including origin, method, and request headers. A 403 response like `Invalid CORS request` points to a different investigation path than an admin GET returning 403 for a missing role.
 
-Trên Windows PowerShell, `curl` có thể là alias tùy môi trường; dùng chương trình `curl.exe` trực tiếp nếu cần thao tác bằng cú pháp command line như trên. Các ví dụ dùng cú pháp thông dụng của `curl` trong shell POSIX; có thể cần điều chỉnh cách escape/quote khi chạy trong PowerShell.
+On Windows PowerShell, `curl` may be an alias depending on the environment; invoke `curl.exe` directly when using command-line syntax as shown above. The examples use standard POSIX shell `curl` syntax; quoting/escaping may need adjustment when running in PowerShell.
 
-### 13.4. Kiểm tra dạng URL bị firewall từ chối
+### 13.4. Testing a URL Shape Rejected by the Firewall
 
 ~~~bash
 curl --path-as-is -i 'http://localhost:8080/api//orders'
 ~~~
 
-`--path-as-is` giúp kiểm tra một URL mang đặc điểm đường dẫn bất thường mà HTTP client có thể chuẩn hóa ở những tình huống khác. Tuy nhiên, proxy/container vẫn có thể tự chuẩn hóa hoặc từ chối trước Spring.
+`--path-as-is` lets you test a URL with unusual path characteristics that an HTTP client might otherwise normalize. However, a proxy/container may still normalize or reject it before Spring.
 
-Nếu kết quả là 400, cần **log firewall hoặc trace đường đi request** để chứng minh nguyên nhân. Nếu 404, có thể request đã đi tới routing. Nếu 403, cũng không đủ kết luận đã đi qua firewall hay authorization.
+If the result is 400, you need **firewall logs or request-path traces** to prove the cause. If 404, the request may have reached routing. If 403, that alone is insufficient to conclude whether it passed through the firewall or authorization.
 
-Để test một trường hợp dấu chấm phẩy chỉ ở môi trường lab:
+To test a semicolon case strictly in a lab environment:
 
 ~~~bash
 curl --path-as-is -i 'http://localhost:8080/api;test=1/orders'
 ~~~
 
-Đừng dùng URL lạ để thử tải vào hệ thống ngoài quyền kiểm soát. Các ví dụ này chỉ hỗ trợ **diagnostics có kiểm soát**, không thay thế unit test của firewall và test qua proxy thực tế.
+Do not probe systems outside your control with unusual URLs. These examples only support **controlled diagnostics** and do not replace firewall unit tests or testing through the actual proxy.
 
-### 13.5. So sánh public path và origin
+### 13.5. Comparing Public Path and Origin
 
-Nếu staging có reverse proxy:
+If staging has a reverse proxy:
 
 ~~~bash
 curl -i https://staging.example.net/admin/report
 ~~~
 
-và nếu có quyền gọi trực tiếp upstream:
+and if you are authorized to call the upstream directly:
 
 ~~~bash
 curl -i http://localhost:8080/admin/report
 ~~~
 
-Hãy so sánh status, `WWW-Authenticate`, `Location`, response body, trace ID và log tương ứng. **Không suy rằng hai request thật sự giống nhau** nếu `Host`, scheme, cookie, route hoặc auth header khác; lập một bảng so sánh trước khi kết luận gateway là nguyên nhân.
+Compare status, `WWW-Authenticate`, `Location`, response body, trace ID, and corresponding logs. **Do not assume the two requests are truly identical** if `Host`, scheme, cookies, route, or auth headers differ; build a comparison table before blaming the gateway.
 
-## 14. Spring Security Servlet: cấu hình mẫu để phân biệt 401 và 403
+## 14. Spring Security Servlet: Sample Configuration to Distinguish 401 and 403
 
-Giả sử ứng dụng Spring MVC sử dụng HTTP Basic cho vùng API lab và có authority theo role:
+Assume a Spring MVC application uses HTTP Basic for the lab API area and role-based authorities:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -553,16 +553,16 @@ public class DemoSecurityConfig {
             .anyRequest().authenticated()
         );
 
-        // Dùng HTTP Basic để 401 có challenge dễ kiểm tra.
+        // Use HTTP Basic so 401 has an easy-to-inspect challenge.
         http.httpBasic(Customizer.withDefaults());
 
-        // Giữ CSRF protection mặc định. Không disable chỉ để test 403.
+        // Keep default CSRF protection. Do not disable just to test 403.
         return http.build();
     }
 }
 ~~~
 
-Ví dụ controller có cả GET và POST để kiểm tra trường hợp CSRF:
+Example controller with both GET and POST to test the CSRF scenario:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -585,32 +585,32 @@ public class DemoReportController {
 }
 ~~~
 
-Giả sử user có `ROLE_USER` và user khác có `ROLE_ADMIN` được định nghĩa trong môi trường test, ta có thể dự đoán:
+Assuming a user with `ROLE_USER` and another with `ROLE_ADMIN` are defined in the test environment, we can predict:
 
-| Request | Authentication | CSRF | Kết quả |
+| Request | Authentication | CSRF | Outcome |
 |---|---|---|---|
-| GET `/admin/report` | Anonymous | Không cần cho GET thông thường | Thường 401 (HTTP Basic) |
-| GET `/admin/report` | Authenticated, `ROLE_USER` | Không cần | 403 |
-| GET `/admin/report` | Authenticated, `ROLE_ADMIN` | Không cần | 200 |
-| POST `/admin/report` | Authenticated, `ROLE_ADMIN` | **Thiếu** token khi CSRF áp dụng | 403 |
-| POST `/admin/report` | Authenticated, `ROLE_ADMIN` | Token hợp lệ | 204 theo controller |
+| GET `/admin/report` | Anonymous | Not needed for standard GET | Usually 401 (HTTP Basic) |
+| GET `/admin/report` | Authenticated, `ROLE_USER` | Not needed | 403 |
+| GET `/admin/report` | Authenticated, `ROLE_ADMIN` | Not needed | 200 |
+| POST `/admin/report` | Authenticated, `ROLE_ADMIN` | **Missing** token when CSRF applies | 403 |
+| POST `/admin/report` | Authenticated, `ROLE_ADMIN` | Valid token | 204 per controller |
 
-**Lưu ý:** code security config trên không tạo user/password trong database; MockMvc có thể mô phỏng authentication qua `spring-security-test`. Để gọi thật bằng `curl` có HTTP Basic, backend phải có cấu hình user/credentials hợp lệ. Mã 401/403 trong bảng là kết quả dự kiến **khi đúng cấu hình ví dụ**, không phải quy tắc áp cho mọi project.
+**Note:** the security config code above does not create users/passwords in a database; MockMvc can simulate authentication via `spring-security-test`. To make real `curl` calls with HTTP Basic, the backend must configure valid users/credentials. The 401/403 codes in the table are expected outcomes **under this example configuration**, not a universal rule for every project.
 
-### Không dùng permitAll để chữa AccessDeniedException tùy tiện
+### Do Not Use permitAll Arbitrarily to Fix AccessDeniedException
 
-Một cách sửa sai:
+An incorrect fix:
 
 ~~~java
-// Sai về nguyên tắc nếu endpoint cần chỉ ADMIN mới được truy cập.
+// Wrong in principle if the endpoint must only be accessible to ADMIN.
 .requestMatchers("/admin/**").permitAll()
 ~~~
 
-Cách này có thể làm 403 biến mất bằng cách **xóa ranh giới authorization**, nhưng không sửa lỗi mapping roles/authorities. Hãy kiểm tra user thực tế có `ROLE_ADMIN` hay không, đường dẫn có khớp matcher mong muốn không, và method security như `@PreAuthorize` có đặt yêu cầu khác không.
+This makes the 403 disappear by **removing the authorization boundary**, without fixing role/authority mapping issues. Check whether the user actually holds `ROLE_ADMIN`, whether the path matches the intended matcher, and whether method security such as `@PreAuthorize` imposes another requirement.
 
-## 15. Kiểm thử Servlet với MockMvc: tách ba đường từ chối
+## 15. Testing Servlet with MockMvc: Isolating Three Rejection Paths
 
-Giả sử test dùng `spring-security-test` và Spring Security filters được tích hợp vào MockMvc.
+Assume tests use `spring-security-test` with Spring Security filters integrated into MockMvc.
 
 ### 15.1. Anonymous → 401
 
@@ -622,7 +622,7 @@ mockMvc.perform(get("/admin/report"))
     .andExpect(status().isUnauthorized());
 ~~~
 
-Khi API dùng HTTP Basic và entry point mặc định phù hợp, có thể kiểm tra thêm header challenge:
+When the API uses HTTP Basic and the appropriate default entry point, you can also verify the challenge header:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -635,9 +635,9 @@ mockMvc.perform(get("/admin/report"))
     ));
 ~~~
 
-Nếu dự án dùng form login, bài test 401 này cần được thay bằng phép kiểm tra redirect theo cấu hình, **không ép form login trả 401 chỉ để khớp một ví dụ**.
+If the project uses form login, replace this 401 test with a redirect assertion matching your configuration; **do not force form login to return 401 just to match an example**.
 
-### 15.2. Đã login nhưng thiếu role → 403
+### 15.2. Logged In but Missing Role → 403
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -648,9 +648,9 @@ mockMvc.perform(get("/admin/report")
     .andExpect(status().isForbidden());
 ~~~
 
-`roles("USER")` thiết lập authority theo quy tắc role mặc định, tương ứng `ROLE_USER`. Đây là phép thử authorization, không phải phép kiểm tra tính đúng đắn của mật khẩu.
+`roles("USER")` sets the authority following the default role convention, corresponding to `ROLE_USER`. This tests authorization, not password verification.
 
-### 15.3. Có đúng role nhưng POST thiếu CSRF token → 403
+### 15.3. Correct Role but POST Missing CSRF Token → 403
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -667,13 +667,13 @@ mockMvc.perform(post("/admin/report")
     .andExpect(status().isNoContent());
 ~~~
 
-Việc `with(csrf())` giúp test có CSRF token phù hợp theo cơ chế của `spring-security-test`. Hai request chỉ khác token, còn authentication và route như nhau; điều này làm bằng chứng về CSRF mạnh hơn một lần POST nhận 403 không có đối chứng.
+Using `with(csrf())` supplies a valid CSRF token via `spring-security-test`. The two requests differ only in the token, while authentication and route remain identical; this makes the CSRF evidence much stronger than a single uncompared POST returning 403.
 
-Nếu application dùng một CSRF repository hoặc custom request handler khác mặc định, test cần cấu hình tương thích. Không suy rằng `with(csrf())` tự kiểm thử toàn bộ đường truyền token từ browser cookie/template.
+If the application uses a non-default CSRF repository or custom request handler, the test must be configured accordingly. Do not assume `with(csrf())` automatically tests the entire browser cookie/template token delivery pipeline.
 
-### 15.4. Test firewall khác test response handler
+### 15.4. Firewall Tests Differ from Response Handler Tests
 
-Có thể unit-test trực tiếp `StrictHttpFirewall`:
+You can unit-test `StrictHttpFirewall` directly:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -701,17 +701,17 @@ class FirewallBehaviorTest {
 }
 ~~~
 
-Test này kiểm tra **điều kiện firewall từ chối**. Nó không chứng minh HTTP response cuối cùng trả 400 hay 403, vì test không đi qua `RequestRejectedHandler`, servlet container hoặc proxy. Muốn xác nhận status, cần một integration test qua cấu hình hoàn chỉnh và phiên bản Spring Security mà dự án dùng.
+This test verifies the **firewall rejection condition**. It does not prove whether the final HTTP response returns 400 or 403, because it bypasses `RequestRejectedHandler`, the servlet container, and any proxy. To verify the status code, run an integration test against your project's full configuration and Spring Security version.
 
-**Không sửa firewall để unit test này PASS bằng cách mở toàn bộ semicolon.** Nếu ứng dụng hợp lệ cần path parameter, phải đánh giá yêu cầu nghiệp vụ và những sự khác nhau giữa container, proxy, path matching trước.
+**Do not modify the firewall to make this unit test pass by allowing all semicolons.** If the application legitimately requires path parameters, first evaluate business requirements and discrepancies across the container, proxy, and path matching.
 
-## 16. Reactive/WebFlux: cùng ý nghĩa 401/403, khác bộ filter
+## 16. Reactive/WebFlux: Same 401/403 Semantics, Different Filter Stack
 
-Spring Security Reactive dùng `SecurityWebFilterChain` thay vì `SecurityFilterChain` Servlet. Cơ chế tương ứng có thể gồm `AuthenticationWebFilter`, `ExceptionTranslationWebFilter`, `AuthorizationWebFilter`, `ServerAuthenticationEntryPoint` và `ServerAccessDeniedHandler`.
+Spring Security Reactive uses `SecurityWebFilterChain` instead of Servlet's `SecurityFilterChain`. Corresponding components may include `AuthenticationWebFilter`, `ExceptionTranslationWebFilter`, `AuthorizationWebFilter`, `ServerAuthenticationEntryPoint`, and `ServerAccessDeniedHandler`.
 
-**Không mang nguyên class Servlet như `ExceptionTranslationFilter`, `StrictHttpFirewall`, `HttpServletRequest` sang cấu hình WebFlux.** Các tầng xử lý request, exception và HTTP server ở Reactive có API và đường đi khác nhau.
+**Do not copy Servlet classes like `ExceptionTranslationFilter`, `StrictHttpFirewall`, or `HttpServletRequest` into a WebFlux configuration.** Request handling, exception handling, and the HTTP server in Reactive have different APIs and execution paths.
 
-### 16.1. Cấu hình WebFlux
+### 16.1. WebFlux Configuration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -732,13 +732,13 @@ public class ReactiveDemoSecurityConfig {
         );
 
         http.httpBasic(Customizer.withDefaults());
-        // CSRF có trách nhiệm riêng, không tắt để che lỗi POST.
+        // CSRF is a separate responsibility; do not disable it to mask POST errors.
         return http.build();
     }
 }
 ~~~
 
-Ví dụ controller WebFlux:
+Example WebFlux controller:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -762,9 +762,9 @@ public class ReactiveReportController {
 }
 ~~~
 
-### 16.2. Kiểm thử WebTestClient
+### 16.2. Testing with WebTestClient
 
-Với test đã tích hợp Spring Security:
+With Spring Security integrated into the test:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -772,27 +772,27 @@ import static org.springframework.security.test.web.reactive.server
 import static org.springframework.security.test.web.reactive.server
     .SecurityMockServerConfigurers.csrf;
 
-// Không có authentication, dùng HTTP Basic: thường 401.
+// No authentication, using HTTP Basic: usually 401.
 webTestClient.get()
     .uri("/admin/report")
     .exchange()
     .expectStatus().isUnauthorized();
 
-// Có USER nhưng thiếu ADMIN: 403.
+// Has USER but lacks ADMIN: 403.
 webTestClient.mutateWith(mockUser("analyst").roles("USER"))
     .get()
     .uri("/admin/report")
     .exchange()
     .expectStatus().isForbidden();
 
-// Có ADMIN nhưng thiếu CSRF khi POST: 403.
+// Has ADMIN but missing CSRF on POST: 403.
 webTestClient.mutateWith(mockUser("admin").roles("ADMIN"))
     .post()
     .uri("/admin/report")
     .exchange()
     .expectStatus().isForbidden();
 
-// Có ADMIN và token CSRF hợp lệ: controller trả 204.
+// Has ADMIN and valid CSRF token: controller returns 204.
 webTestClient.mutateWith(mockUser("admin").roles("ADMIN"))
     .mutateWith(csrf())
     .post()
@@ -801,92 +801,92 @@ webTestClient.mutateWith(mockUser("admin").roles("ADMIN"))
     .expectStatus().isNoContent();
 ~~~
 
-Các helper cần dependency `spring-security-test` và cấu hình WebTestClient phù hợp với Spring Security. Mỗi test giả định route tồn tại và các thành phần authentication/CSRF tương ứng với config trên.
+These helpers require the `spring-security-test` dependency and a WebTestClient setup configured with Spring Security. Each test assumes the route exists and authentication/CSRF components match the configuration above.
 
-### 16.3. Firewall trong Reactive: đừng đồng nhất với Servlet
+### 16.3. Firewall in Reactive: Do Not Equate with Servlet
 
-Nếu WebFlux nhận một đường dẫn bất thường, request có thể bị từ chối ở HTTP server, proxy hoặc cơ chế firewall/validation dành cho WebFlux tùy phiên bản và cấu hình. Điều tra cần dựa vào **WebFlux security logs**, request thực nhận, exception thực tế và response, thay vì trông đợi luôn có `org.springframework.security.web.firewall.RequestRejectedException` của Servlet.
+If WebFlux receives an unusual path, the request may be rejected by the HTTP server, proxy, or WebFlux firewall/validation mechanisms depending on the version and configuration. Investigation should rely on **WebFlux security logs**, the actual received request, the actual exception, and the response, rather than always expecting Servlet's `org.springframework.security.web.firewall.RequestRejectedException`.
 
-Các ví dụ `StrictHttpFirewall`/`HttpFirewall` ở mục 6 và 15 áp dụng cho Servlet. Khi dùng Reactive, tham khảo API firewall phù hợp với phiên bản Spring Security đang sử dụng, và kiểm thử từ HTTP server thật nếu mục tiêu là URL encoding/normalization. Một test WebTestClient mock handler chưa chắc đi qua cùng đường parsing như Netty hoặc reverse proxy của production.
+The `StrictHttpFirewall`/`HttpFirewall` examples in sections 6 and 15 apply to Servlet. When using Reactive, consult the firewall API appropriate for your Spring Security version and test through a real HTTP server if your focus is URL encoding/normalization. A mocked WebTestClient handler test may not traverse the same parsing path as Netty or a production reverse proxy.
 
-## 17. Log và quan sát: bằng chứng nào nên lưu, cái gì không nên lưu?
+## 17. Logging and Observability: What Evidence to Keep and What Never to Log
 
-Để phân biệt tầng xử lý, có thể bật log có chọn lọc **trên môi trường phát triển/staging có quyền kiểm soát**:
+To distinguish handling layers, you can selectively enable logs **in a controlled development/staging environment**:
 
 ~~~properties
-# Chỉ dùng trong môi trường chẩn đoán có kiểm soát.
+# Use only in a controlled diagnostic environment.
 logging.level.org.springframework.security=DEBUG
 logging.level.org.springframework.security.web.FilterChainProxy=DEBUG
 logging.level.org.springframework.security.web.firewall=DEBUG
 ~~~
 
-Muốn quan sát sâu hơn trong thời gian ngắn có thể cần mức TRACE ở component cụ thể, nhưng phải cân nhắc chi phí và dữ liệu nhạy cảm. **Không bật DEBUG/TRACE toàn hệ thống lâu dài trong production** chỉ để tìm một 403.
+For deeper short-term inspection, TRACE level on a specific component may be needed, weighing overhead and sensitive data exposure. **Do not leave DEBUG/TRACE enabled system-wide in production** just to hunt down a 403.
 
-### Cần thu thập gì?
+### What to Collect
 
-| Bằng chứng | Giá trị chẩn đoán |
+| Evidence | Diagnostic Value |
 |---|---|
-| Timestamp + request/correlation ID | Ghép request qua CDN, proxy và Spring |
-| HTTP method, route/path đã chuẩn hóa và path gốc nếu có thể thu an toàn | Tìm lỗi firewall/path matching |
-| Status, `WWW-Authenticate`, `Location` | Phân biệt entry point/redirect |
-| Loại principal/authentication, không phải secret | Xác định anonymous vs authenticated |
-| Authority/scope cần thiết và authority thực tế đã cấp, theo chính sách log an toàn | Tìm nguyên nhân authorization 403 |
-| `CsrfException` hoặc thông tin CSRF validation không chứa token | Nhận diện POST 403 vì CSRF |
-| CORS origin/method/header được cho phép hay không | Nhận diện preflight rejection |
-| `RequestRejectedException` và loại vi phạm firewall | Nhận diện request bị từ chối trước authorization |
-| Upstream status và edge trace | Nhận diện WAF/proxy/container |
-| Browser Console/Network (đã che dữ liệu nhạy cảm) | Phân biệt CSP/CORS/mixed content |
+| Timestamp + request/correlation ID | Correlates requests across CDN, proxy, and Spring |
+| HTTP method, normalized route/path, and original path if safely capturable | Finds firewall/path matching errors |
+| Status, `WWW-Authenticate`, `Location` | Distinguishes entry point/redirect |
+| Principal/authentication type, not secrets | Identifies anonymous vs. authenticated |
+| Required authority/scope and actual granted authorities, per safe logging policy | Finds authorization 403 causes |
+| `CsrfException` or CSRF validation details without the token | Identifies POST 403 due to CSRF |
+| Whether CORS origin/method/headers were permitted | Identifies preflight rejection |
+| `RequestRejectedException` and firewall violation type | Identifies requests rejected before authorization |
+| Upstream status and edge trace | Identifies WAF/proxy/container |
+| Browser Console/Network (with sensitive data redacted) | Distinguishes CSP/CORS/mixed content |
 
-### Tuyệt đối tránh đưa vào log/chia sẻ
+### Strictly Avoid Logging or Sharing
 
-- Mật khẩu HTTP Basic, bearer token/JWT gốc, session cookie, CSRF token đầy đủ.
-- Request/response body chứa thông tin cá nhân, dữ liệu tài chính hoặc bí mật.
-- Query string chứa token, API key hoặc dữ liệu nhạy cảm.
-- Stack trace/DEBUG output chưa xử lý khi gửi ra kênh công khai.
+- HTTP Basic passwords, raw bearer tokens/JWTs, session cookies, full CSRF tokens.
+- Request/response bodies containing personal information, financial data, or secrets.
+- Query strings containing tokens, API keys, or sensitive data.
+- Unsanitized stack traces/DEBUG output when posting to public channels.
 
-Thông điệp lỗi trả cho client nên có **mức thông tin vừa đủ**; chi tiết nội bộ phục vụ chẩn đoán nằm trong hệ thống log bảo vệ theo quyền truy cập.
+Error messages returned to the client should expose **just enough information**; internal diagnostic details belong in access-controlled logging systems.
 
-### Nếu không thấy Spring Security log
+### If Spring Security Logs Are Missing
 
-Không thấy log authentication/authorization có thể vì request:
+Absence of authentication/authorization logs may mean the request:
 
-1. Bị browser chặn trước khi gửi.
-2. Bị CDN/WAF/proxy/container từ chối.
-3. Đi vào một ứng dụng/service hoặc security chain khác dự kiến.
-4. Bị firewall xử lý ở một bước trước các log bạn đang quan sát.
-5. Không có log phù hợp do mức logging hoặc correlation chưa đúng.
+1. Was blocked by the browser before sending.
+2. Was rejected by the CDN/WAF/proxy/container.
+3. Entered a different application/service or security chain than expected.
+4. Was handled by the firewall at an earlier step than the logs you are watching.
+5. Produced no matching logs due to log level or correlation mismatch.
 
-Đừng kết luận “Spring Security không chạy” chỉ vì không thấy một thông điệp DEBUG cụ thể.
+Do not conclude "Spring Security is not running" simply because a specific DEBUG message is absent.
 
-## 18. Nhiều SecurityFilterChain, matcher và method security
+## 18. Multiple SecurityFilterChains, Matchers, and Method Security
 
-Một ứng dụng có thể có **hai chuỗi bảo mật**:
+An application may have **two security chains**:
 
 ~~~text
 SecurityFilterChain A: /api/** → OAuth2 Resource Server/Bearer
-SecurityFilterChain B: phần còn lại → Form login/Session
+SecurityFilterChain B: everything else → Form login/Session
 ~~~
 
-Trong Servlet, `FilterChainProxy` lựa chọn chain phù hợp theo cơ chế matcher và thứ tự. Một request đi vào **chain khác dự kiến** có thể dẫn tới:
+In Servlet, `FilterChainProxy` selects the matching chain based on matchers and order. A request entering **an unintended chain** can cause:
 
-- API trả 302 sang trang đăng nhập thay vì 401 Bearer.
-- Route HTML bị yêu cầu token Bearer thay vì session.
-- CSRF áp dụng khác với thiết kế endpoint API.
-- Authorization rule trong chain dự kiến hoàn toàn không được sử dụng.
+- An API returning 302 to a login page instead of 401 Bearer.
+- An HTML route demanding a Bearer token instead of a session.
+- CSRF behaving differently from the API endpoint design.
+- Authorization rules in the intended chain being completely bypassed.
 
-### Điều tra theo thứ tự
+### Investigate in Order
 
-1. Xác định URL thực nhận sau mọi context path, proxy rewrite và URL normalization.
-2. Xem chain nào được chọn, điều kiện `securityMatcher` và thứ tự `@Order`.
-3. Xem `authorizeHttpRequests`/`authorizeExchange` trong chain ấy.
-4. Xem auth scheme/entry point và CSRF/CORS của chain.
-5. Nếu request qua được web authorization, kiểm tra method security tại service/controller.
+1. Determine the actual received URL after all context paths, proxy rewrites, and URL normalization.
+2. Check which chain was selected, `securityMatcher` conditions, and `@Order`.
+3. Check `authorizeHttpRequests`/`authorizeExchange` inside that chain.
+4. Check the chain's auth scheme/entry point and CSRF/CORS settings.
+5. If the request passes web authorization, check method security on the service/controller.
 
-**Đừng chỉ tìm rule `requestMatchers("/admin/**")`** nếu ứng dụng có `securityMatcher("/api/**")` trên một chain khác. Một request `/admin/report` có thể không đi qua chain bạn đang đọc.
+**Do not look only for `requestMatchers("/admin/**")`** if the application defines `securityMatcher("/api/**")` on a separate chain. An `/admin/report` request may not even enter the chain you are reading.
 
-### Method security có thể tạo thêm 403
+### Method Security Can Produce Additional 403s
 
-Ví dụ:
+For example:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -897,54 +897,54 @@ public String readReport() {
 }
 ~~~
 
-Ngay cả khi HTTP matcher chỉ yêu cầu `authenticated()`, method này có thể từ chối user thiếu authority. Cần phân biệt 403 phát sinh tại URL authorization với 403 do method security hoặc code nghiệp vụ.
+Even if the HTTP matcher only requires `authenticated()`, this method can deny a user lacking the authority. Distinguish a 403 raised at URL authorization from a 403 caused by method security or business code.
 
-Nếu bạn thay rule HTTP thành `permitAll()` nhưng method vẫn cần scope, việc đó không giúp user thiếu scope truy cập hợp lệ và lại có thể mở rộng bề mặt không mong muốn trước lời gọi method.
+If you change the HTTP rule to `permitAll()` while the method still requires a scope, that neither enables an unauthorized user to access it legitimately nor avoids unintentionally widening exposure before the method call.
 
-## 19. Session hết hạn, remember-me và các trường hợp 401/403 không trực giác
+## 19. Expired Sessions, Remember-Me, and Counterintuitive 401/403 Cases
 
-Với ứng dụng dùng cookie session:
+For applications using session cookies:
 
 ~~~text
-Lúc đầu:
-  Browser có session hợp lệ và ROLE_ADMIN
+Initially:
+  Browser has valid session and ROLE_ADMIN
   GET /admin/report -> 200
 
-Một thời gian sau:
-  Session hết hạn
-  GET /admin/report -> 302 /login hoặc 401, tùy entry point
+Later:
+  Session expires
+  GET /admin/report -> 302 /login or 401, depending on entry point
 ~~~
 
-Nếu frontend JavaScript mặc định coi mọi lỗi là “thiếu quyền”, nó có thể hiển thị thông báo sai: session đã hết hạn thực chất là **cần xác thực lại**, không phải role bị thu hồi.
+If JavaScript frontend code treats every error as "insufficient permissions", it may display the wrong message: an expired session actually means **re-authentication is required**, not that a role was revoked.
 
-Tình huống khác: user vừa đăng nhập, có authority nhưng POST bị 403 vì CSRF token được lấy từ phiên trước. Trong môi trường nhiều tab hoặc sau khi đổi session, frontend có thể đang giữ token CSRF cũ.
+Another scenario: a user just logged in and holds the right authority, yet POST returns 403 because the CSRF token came from a previous session. In multi-tab setups or after session rotation, the frontend may still be holding a stale CSRF token.
 
-### Những câu hỏi cần xác minh
+### Questions to Verify
 
-- Cookie session có được gửi cùng request không? Các thuộc tính `Secure`, `HttpOnly`, `SameSite`, Path và Domain có phù hợp?
-- Browser truy cập HTTPS qua proxy nhưng backend nghĩ request là HTTP? Trust proxy/forwarded headers có cấu hình đúng không?
-- Authentication trong security context thuộc request nào, có bị thay qua async/reactive pipeline không?
-- Cơ chế remember-me có được coi là đủ cho thao tác nhạy cảm hay cần xác thực lại?
-- Sau login/logout/đổi session, frontend đã cập nhật CSRF token tương ứng chưa?
-- API sử dụng Bearer token độc lập với cookie session hay đang trộn hai cơ chế?
+- Is the session cookie sent with the request? Are `Secure`, `HttpOnly`, `SameSite`, Path, and Domain attributes appropriate?
+- Is the browser accessing HTTPS through a proxy while the backend thinks the request is HTTP? Are trusted proxy/forwarded headers configured properly?
+- Which request does the authentication in the security context belong to, and was it dropped across an async/reactive pipeline?
+- Is remember-me authentication considered sufficient for sensitive operations, or is full re-authentication required?
+- After login/logout/session change, has the frontend updated its CSRF token accordingly?
+- Does the API use a Bearer token independently of session cookies, or are the two mechanisms accidentally mixed?
 
-**Không sửa bằng cách kéo dài session vô hạn, cho phép cookie không an toàn hoặc bỏ xác thực lại**. Hãy xác định đúng vòng đời session/token và thiết kế UX phù hợp cho trường hợp cần đăng nhập lại.
+**Do not fix this by extending session lifetimes indefinitely, allowing insecure cookies, or skipping re-authentication.** Define the session/token lifecycle properly and design appropriate UX for re-login flows.
 
-## 20. Handler tùy biến: mã status không còn phản ánh đường mặc định
+## 20. Custom Handlers: Status Codes May No Longer Reflect Default Paths
 
-Spring Security cho phép tùy biến cách phản hồi:
+Spring Security lets you customize how responses are produced:
 
-- `AuthenticationEntryPoint` quyết định cách bắt đầu authentication khi cần.
-- `AccessDeniedHandler` xử lý tình huống từ chối quyền.
-- Cơ chế request rejection của HTTP firewall xử lý các request bị từ chối.
-- CORS/CSRF có thể có đường xử lý riêng.
-- `@ControllerAdvice`, exception handler hoặc gateway có thể tạo/mapping lỗi ở tầng khác.
+- `AuthenticationEntryPoint` decides how to commence authentication when needed.
+- `AccessDeniedHandler` handles access-denied situations.
+- HTTP firewall request rejection handling processes rejected requests.
+- CORS/CSRF may have separate handling paths.
+- `@ControllerAdvice`, exception handlers, or gateways can generate/remap errors at another layer.
 
-Một ứng dụng có thể chủ động biến một lỗi authentication thành 403 hoặc trả JSON chuẩn riêng. Vì vậy log “Access denied” không đủ khẳng định response luôn là 403; cần nhìn **handler thực sự được gọi** và status cuối.
+An application might deliberately convert an authentication failure into 403 or return custom standardized JSON. Therefore, an "Access denied" log alone does not prove the response is always 403; inspect **which handler was actually invoked** and the final status code.
 
-### Thiết kế response nhất quán nhưng vẫn giữ ngữ nghĩa
+### Designing Consistent Responses While Preserving Semantics
 
-Một API có thể dùng body lỗi chung:
+An API might use a common error body:
 
 ~~~json
 {
@@ -955,127 +955,127 @@ Một API có thể dùng body lỗi chung:
 }
 ~~~
 
-Ví dụ này chỉ minh họa định dạng lỗi có cấu trúc. Không bắt buộc mọi API phải dùng URL `type` này; trong production nó cần là định danh loại lỗi do hệ thống sở hữu, không phải giá trị sao chép ngẫu nhiên.
+This example only illustrates a structured error format. Not every API must use this `type` URL; in production it should be an error-type identifier owned by your system rather than a randomly copied value.
 
-Khi thiết kế error response:
+When designing error responses:
 
-1. Giữ ngữ nghĩa 401 cho yêu cầu cần xác thực và 403 cho yêu cầu không được phép nếu đó là kết quả đúng của hệ thống.
-2. Giữ challenge `WWW-Authenticate` phù hợp cho HTTP authentication scheme.
-3. Không tiết lộ mật khẩu, token, policy nội bộ hoặc chi tiết quyền nhạy cảm trong body lỗi.
-4. Dùng request ID để đối chiếu server logs thay vì đưa stack trace cho client.
-5. Không ghép CSRF, firewall, CORS và authorization thành một “access denied” mơ hồ trong log nội bộ.
+1. Preserve 401 semantics for requests requiring authentication and 403 for forbidden requests whenever those reflect the true system outcome.
+2. Keep the appropriate `WWW-Authenticate` challenge for HTTP authentication schemes.
+3. Do not expose passwords, tokens, internal policies, or sensitive permission details in error bodies.
+4. Use a request ID to correlate server logs instead of returning stack traces to the client.
+5. Do not lump CSRF, firewall, CORS, and authorization into a single vague "access denied" entry in internal logs.
 
-### Khi nào một 403 có thể là quyết định chủ đích?
+### When Can a 403 Be an Intentional Design Choice?
 
-Một dịch vụ có thể dùng 403 để không tiết lộ chi tiết tình trạng tài nguyên hoặc do chính sách xác thực đặc thù. Việc chọn status phải được review theo HTTP semantics và yêu cầu bảo mật, chứ không nên để mỗi controller tự đổi mã tùy hứng.
+A service may return 403 to avoid disclosing resource state details or due to a specific authentication policy. Choosing status codes should be reviewed against HTTP semantics and security requirements, rather than letting individual controllers swap codes arbitrarily.
 
-Một số API chọn 404 cho tài nguyên người dùng không có quyền biết tới; khi đó **404 cũng không tự chứng minh route không tồn tại**. Trình tự chẩn đoán vẫn phải dựa vào log và nơi sinh response.
+Some APIs choose 404 for resources a user is not authorized to know exist; in that case, **404 does not by itself prove the route does not exist**. Diagnostic order must still rely on logs and where the response originated.
 
-## 21. Ba kịch bản điều tra trọn vẹn
+## 21. Three Complete Investigation Scenarios
 
-### Kịch bản A — 401 từ API Bearer, không phải thiếu role
+### Scenario A — 401 from Bearer API, Not a Missing Role
 
-**Hiện tượng:** frontend gọi `GET /api/me` và nhận 401; nhóm phát triển nghi ngờ API yêu cầu authority sai.
+**Symptom:** frontend calls `GET /api/me` and receives 401; the development team suspects the API requires the wrong authority.
 
-**Bằng chứng cần tìm:**
+**Evidence to find:**
 
-1. Response có `WWW-Authenticate: Bearer` hoặc challenge tương ứng không?
-2. Request có gửi token tới đúng origin/path không?
-3. Token có hết hạn, sai issuer/audience hoặc bị decoder từ chối không?
-4. Authentication thành công và security context đã có principal chưa?
+1. Does the response have `WWW-Authenticate: Bearer` or a corresponding challenge?
+2. Did the request send the token to the right origin/path?
+3. Was the token expired, carrying wrong issuer/audience, or rejected by the decoder?
+4. Did authentication succeed and did the security context receive a principal?
 
-**Kết luận mẫu:** nếu token bị từ chối trước khi có authentication, sửa mapping role chưa có ý nghĩa. Cần khắc phục vòng đời/token configuration/credentials trước, rồi mới thử authorization.
+**Sample conclusion:** if the token is rejected before authentication is established, changing role mappings accomplishes nothing. Fix the token lifecycle/configuration/credentials first, then test authorization.
 
-### Kịch bản B — Cùng user GET 200, POST 403
+### Scenario B — Same User Gets GET 200, POST 403
 
-**Hiện tượng:** admin xem được báo cáo nhưng bấm “Tạo báo cáo” nhận 403.
+**Symptom:** an admin can view the report, but clicking "Generate Report" returns 403.
 
-**Kiểm tra:**
+**Checks:**
 
-1. POST có đi đúng route và đúng security chain không?
-2. Có CSRF token hợp lệ trong header/field theo cấu hình không?
-3. Request POST có bị preflight CORS từ chối trước khi gửi không?
-4. Khi thêm token CSRF hợp lệ trong **môi trường test**, kết quả có chuyển thành 204/200 theo controller không?
-5. Có method-level authorization riêng cho POST không?
+1. Does the POST hit the right route and the right security chain?
+2. Is a valid CSRF token present in the configured header/field?
+3. Was the POST rejected by CORS preflight before being sent?
+4. When adding a valid CSRF token in a **test environment**, does the result turn into 204/200 per controller?
+5. Is there separate method-level authorization on the POST handler?
 
-**Kết luận mẫu:** nếu POST với token hợp lệ thành công còn POST không token bị 403, nguyên nhân là CSRF, không phải user thiếu `ROLE_ADMIN`. Giữ CSRF protection và sửa cách frontend nhận/gửi token.
+**Sample conclusion:** if POST with a valid token succeeds while POST without a token returns 403, the cause is CSRF, not a missing `ROLE_ADMIN`. Keep CSRF protection and fix how the frontend obtains/sends the token.
 
-### Kịch bản C — URL bình thường 200, URL có semicolon nhận 400
+### Scenario C — Normal URL Returns 200, Semicolon URL Returns 400
 
-**Hiện tượng:** `GET /api/orders` thành công nhưng `GET /api;test=1/orders` trả 400.
+**Symptom:** `GET /api/orders` succeeds, while `GET /api;test=1/orders` returns 400.
 
-**Kiểm tra:**
+**Checks:**
 
-1. Response do proxy/container hay Spring trả?
-2. Log có `RequestRejectedException` không?
-3. URL gốc và URL tới Spring có giữ nguyên phần semicolon không?
-4. Firewall có dùng `StrictHttpFirewall` mặc định hay custom?
-5. Client có thể biểu diễn tham số bằng query string hoặc path variable an toàn hơn không?
+1. Did the proxy/container or Spring return the response?
+2. Do logs contain `RequestRejectedException`?
+3. Do the original URL and the URL reaching Spring preserve the semicolon segment?
+4. Does the firewall use default `StrictHttpFirewall` or a custom one?
+5. Can the client express the parameter more safely using a query string or path variable?
 
-**Kết luận mẫu:** nếu test firewall và log xác nhận URL bị từ chối trước authorization, cấp thêm `ROLE_ADMIN` không thể sửa lỗi. Chọn URL canonical hoặc thiết kế lại request; mọi thay đổi firewall cần security review.
+**Sample conclusion:** if firewall tests and logs confirm the URL was rejected before authorization, granting `ROLE_ADMIN` cannot fix the error. Switch to a canonical URL or redesign the request; any firewall change requires a security review.
 
-## 22. Bài thực hành tổng hợp
+## 22. Comprehensive Practice Lab
 
-**Bối cảnh:** Xây dựng một ứng dụng Spring Boot lab có các route:
+**Context:** Build a lab Spring Boot application with the following routes:
 
 ~~~text
-GET  /public/ping      công khai
-GET  /admin/report     yêu cầu ROLE_ADMIN
-POST /admin/report     yêu cầu ROLE_ADMIN và CSRF token phù hợp
-GET  /api/orders       dữ liệu thử nghiệm
+GET  /public/ping      public
+GET  /admin/report     requires ROLE_ADMIN
+POST /admin/report     requires ROLE_ADMIN and a valid CSRF token
+GET  /api/orders       test data
 ~~~
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Cấu hình Servlet SecurityFilterChain dùng HTTP Basic, giới hạn `/admin/**` bằng `hasRole("ADMIN")` và giữ CSRF protection.
-2. Tạo ca GET admin **không authentication**; xác nhận 401 và HTTP Basic challenge.
-3. Tạo ca GET với `ROLE_USER`; xác nhận 403 và đối chiếu authorization rule.
-4. Tạo ca GET với `ROLE_ADMIN`; xác nhận controller hoạt động.
-5. Thử POST với `ROLE_ADMIN` nhưng **không có CSRF token**; xác nhận 403. Thêm token trong test, xác nhận controller trả 204.
-6. Gọi một URL bất thường qua `curl --path-as-is` trong môi trường lab. Tìm log hoặc unit test `StrictHttpFirewall` để biết có `RequestRejectedException` không; đừng kết luận chỉ từ HTTP 400.
-7. Thử preflight với `Origin` không được phép. Quan sát điểm từ chối của CORS và phân biệt với 403 từ authorization.
-8. Tạo một HTML test có CSP `connect-src 'self'`, gọi API từ origin khác, quan sát browser có chặn trước khi gửi hay không.
-9. Thêm reverse proxy/WAF giả lập; so sánh response trực tiếp origin và qua public hostname khi rule gateway từ chối.
-10. Chuyển các ca 401, 403 do role, 403 do CSRF sang **WebFlux/WebTestClient**, không dùng Servlet firewall class trong WebFlux.
-11. Nếu có nhiều security chain, tạo ca đi nhầm chain và giải thích vì sao API có thể nhận redirect 302 thay vì 401.
-12. Lập bảng kết quả nêu method/path, authentication state, CSRF/CORS, layer từ chối, HTTP status, log chứng minh và giải pháp nhỏ nhất.
+1. Configure a Servlet `SecurityFilterChain` using HTTP Basic, restrict `/admin/**` with `hasRole("ADMIN")`, and keep CSRF protection enabled.
+2. Create an admin GET case **without authentication**; verify 401 and the HTTP Basic challenge.
+3. Create a GET case with `ROLE_USER`; verify 403 and trace it to the authorization rule.
+4. Create a GET case with `ROLE_ADMIN`; verify the controller works.
+5. Try POST with `ROLE_ADMIN` but **without a CSRF token**; verify 403. Add the token in the test and verify the controller returns 204.
+6. Send an unusual URL via `curl --path-as-is` in the lab environment. Check logs or unit-test `StrictHttpFirewall` to see if `RequestRejectedException` occurs; do not conclude from HTTP 400 alone.
+7. Try a preflight request with a disallowed `Origin`. Observe where CORS rejects it and distinguish it from an authorization 403.
+8. Create a test HTML page with CSP `connect-src 'self'`, call an API on another origin, and observe whether the browser blocks it before sending.
+9. Add a simulated reverse proxy/WAF; compare direct origin responses vs. public hostname responses when a gateway rule rejects the request.
+10. Port the 401, role-based 403, and CSRF-based 403 cases to **WebFlux/WebTestClient**, without using Servlet firewall classes in WebFlux.
+11. If multiple security chains exist, create a case that hits the wrong chain and explain why an API might receive a 302 redirect instead of 401.
+12. Build a results table listing method/path, authentication state, CSRF/CORS, rejecting layer, HTTP status, proving logs, and the minimal fix.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao HTTP 401 thường đi với `WWW-Authenticate`? Một form-login app có thể trả gì thay 401?
-2. HTTP 403 có luôn nghĩa người dùng đã đăng nhập và thiếu role không?
-3. Khi user authenticated thiếu `ROLE_ADMIN`, thành phần nào thường xử lý authorization failure?
-4. `ExceptionTranslationFilter` có xử lý mọi lỗi HTTP firewall trước filter chain không?
-5. Vì sao cần tìm `RequestRejectedException` hoặc điểm từ chối thay vì chỉ nhìn status 400?
-6. Một 403 `Invalid CORS request` khác một 403 do `AccessDeniedHandler` ở điểm nào?
-7. Vì sao admin gửi GET thành công nhưng POST vẫn có thể bị 403?
-8. HTTP firewall từ chối semicolon hoặc path không chuẩn nhằm hạn chế loại vấn đề gì?
-9. Vì sao không nên thêm wildcard hoặc tắt `StrictHttpFirewall` để làm request thành công?
-10. Khi browser báo lỗi CSP, Spring API có nhất thiết nhận được request không?
-11. Tại sao proxy/WAF có thể trả 403 mà Spring Security không có log access denied?
-12. `hasRole("ADMIN")` thường tương ứng authority gì trong cấu hình mặc định?
-13. Sự khác biệt giữa `SecurityFilterChain` Servlet và `SecurityWebFilterChain` Reactive ảnh hưởng bài test như thế nào?
-14. Vì sao request nhận 302 login có thể là lỗi entry point/chain không phù hợp với API?
-15. Bằng chứng nào cho phép bạn phân biệt 403 do CSRF với 403 do thiếu quyền?
-16. Khi custom handler trả status khác mặc định, nên dựa vào thông tin gì để xác định nguyên nhân?
+1. Why does HTTP 401 typically include `WWW-Authenticate`? What might a form-login app return instead of 401?
+2. Does HTTP 403 always mean the user is logged in and missing a role?
+3. When an authenticated user lacks `ROLE_ADMIN`, which component typically handles the authorization failure?
+4. Does `ExceptionTranslationFilter` handle every HTTP firewall error occurring before the filter chain?
+5. Why should you look for `RequestRejectedException` or the rejection point instead of looking only at status 400?
+6. How does a 403 `Invalid CORS request` differ from a 403 produced by `AccessDeniedHandler`?
+7. Why might an admin succeed with GET yet still get 403 on POST?
+8. What kinds of issues is the HTTP firewall trying to mitigate by rejecting semicolons or non-canonical paths?
+9. Why should you not add wildcards or disable `StrictHttpFirewall` just to make a request succeed?
+10. When the browser reports a CSP error, did the Spring API necessarily receive the request?
+11. Why can a proxy/WAF return 403 with no access-denied log in Spring Security?
+12. What authority does `hasRole("ADMIN")` typically correspond to in the default configuration?
+13. How does the difference between Servlet `SecurityFilterChain` and Reactive `SecurityWebFilterChain` affect tests?
+14. Why can a request receiving a 302 login redirect indicate a mismatched entry point/chain for an API?
+15. What evidence lets you distinguish a CSRF 403 from a missing-permission 403?
+16. When a custom handler returns a non-default status code, what information should you rely on to determine the cause?
 
-## 23. Bảng tra cứu nhanh khi xử lý sự cố
+## 23. Quick Troubleshooting Reference Table
 
-| Hỏi gì trước? | Dấu hiệu ưu tiên | Hướng xử lý |
+| What to Ask First? | Priority Signal | Remediation Direction |
 |---|---|---|
-| Có request thật tới server không? | Browser Console/Network | CSP, mixed content, CORS hoặc mạng |
-| 401 do đâu? | Challenge, entry point, authentication failure | Kiểm tra credentials/session/token |
-| 403 do authorization? | Authentication hợp lệ, denied authority/scope | Kiểm tra role/authority và rule |
-| 403 do CSRF? | Mutating method, token thiếu/sai, CSRF log | Sửa cơ chế truyền token |
-| 403 do CORS? | OPTIONS preflight, `Invalid CORS request` | Sửa CORS tại API |
-| 403 do proxy/WAF? | Edge response/traces, thiếu app log | Kiểm tra gateway rule |
-| 400 do HTTP firewall? | `RequestRejectedException`, URI/method/header lạ | Chuẩn hóa client/proxy; review firewall |
-| Có redirect 302? | `Location: /login`, entry point form | Xác minh auth scheme và chain |
-| Servlet và Reactive khác gì? | Filter/exception handler, HTTP server khác | Dùng đúng API/test cho stack |
-| Sửa xong đã an toàn? | Regression test + log + browser | Giữ CSRF/CORS/firewall/session |
+| Did a real request reach the server? | Browser Console/Network | CSP, mixed content, CORS, or networking |
+| Where did 401 come from? | Challenge, entry point, authentication failure | Check credentials/session/token |
+| Is 403 from authorization? | Valid authentication, denied authority/scope | Check roles/authorities and rules |
+| Is 403 from CSRF? | Mutating method, missing/wrong token, CSRF log | Fix token transmission mechanism |
+| Is 403 from CORS? | OPTIONS preflight, `Invalid CORS request` | Fix CORS configuration on the API |
+| Is 403 from proxy/WAF? | Edge response/traces, missing app logs | Check gateway rules |
+| Is 400 from HTTP firewall? | `RequestRejectedException`, unusual URI/method/header | Normalize client/proxy; review firewall |
+| Is there a 302 redirect? | `Location: /login`, form entry point | Verify auth scheme and chain |
+| How do Servlet and Reactive differ? | Different filter/exception handlers and HTTP server | Use the right API/tests for the stack |
+| Is the fix still safe? | Regression tests + logs + browser | Keep CSRF/CORS/firewall/session intact |
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-**401 chủ yếu nói về xác thực; 403 chủ yếu nói về việc không được phép; HTTP firewall từ chối request vì hình dạng request không được chấp nhận, có thể trước khi authorization được đánh giá.** Trong Spring Security Servlet, các thành phần quan trọng là `AuthenticationEntryPoint`, `AccessDeniedHandler`, `ExceptionTranslationFilter`, `StrictHttpFirewall` và `RequestRejectedHandler`. Một 403 có thể là CSRF, CORS hoặc proxy/WAF; một request bị firewall chặn thường xuất hiện ở 400 trong nhiều cấu hình nhưng không có status cố định cho mọi tầng.
+**401 is primarily about authentication; 403 is primarily about lack of permission; HTTP firewall rejects requests due to unacceptable request shape, potentially before authorization is ever evaluated.** In Spring Security Servlet, key components are `AuthenticationEntryPoint`, `AccessDeniedHandler`, `ExceptionTranslationFilter`, `StrictHttpFirewall`, and `RequestRejectedHandler`. A 403 can be CSRF, CORS, or proxy/WAF; a firewall-blocked request frequently surfaces as 400 in many setups, though there is no single fixed status across all layers.
 
-Hãy tìm **điểm từ chối**, authentication state, authority, token CSRF, preflight, path/header thực nhận và log từ proxy/container/Spring. Tái hiện bằng request được kiểm soát, MockMvc/WebTestClient và browser, rồi sửa **đúng lớp**. Cách chẩn đoán này bảo vệ các lớp phòng vệ HTTP trong `SPRING_SECURITY_HTTP_PROTECTION`: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session phải tiếp tục phối hợp, chứ không bị tắt để che một mã lỗi.
+Locate **the rejection point**, authentication state, authorities, CSRF token, preflight, actual received path/headers, and logs from proxy/container/Spring. Reproduce with controlled requests, MockMvc/WebTestClient, and the browser, then fix **the right layer**. This diagnostic approach preserves all HTTP defense layers in `SPRING_SECURITY_HTTP_PROTECTION`: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection must continue working together rather than being disabled to hide an error code.

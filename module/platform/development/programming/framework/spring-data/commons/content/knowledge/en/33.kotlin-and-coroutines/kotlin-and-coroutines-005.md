@@ -1,47 +1,47 @@
-# CoroutineCrudRepository và CoroutineSortingRepository
+# CoroutineCrudRepository and CoroutineSortingRepository
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Kotlin và coroutine** của module **Spring Data Commons**, bài này hướng dẫn khai báo repository theo kiểu Kotlin coroutine để thực hiện CRUD và sắp xếp dữ liệu.
+In the **Kotlin and Coroutines** chapter of the **Spring Data Commons** module, this lesson guides declaring repositories in the Kotlin coroutine style for CRUD and data sorting.
 
-Sau bài học, bạn cần làm được các việc sau:
+After this lesson, you should be able to:
 
-- Kết hợp đúng hai interface CRUD và sorting.
-- Chọn giữa hàm `suspend`, giá trị nullable và `Flow`.
-- Gọi repository từ service mà không dùng `runBlocking` để chờ I/O.
-- Thu thập Flow đúng thời điểm và hiểu tác động của việc thu thập lại.
-- Giữ rõ khả năng truy vấn, transaction và kiểm soát cạnh tranh của store.
-- Kiểm tra dữ liệu sau lưu, trường hợp không tìm thấy và kết quả của Flow.
+- Combine CRUD and sorting interfaces properly.
+- Choose between `suspend` functions, nullable values, and `Flow`.
+- Call repositories from services without using `runBlocking` to await I/O.
+- Collect a Flow at the right time and understand the impact of re-collection.
+- Keep the store's query capabilities, transactions, and concurrency control clear.
+- Verify data after saving, not-found cases, and Flow results.
 
-Ví dụ chính dùng R2DBC để lưu sách. Các abstraction repository thuộc Commons; kết nối, mapping và thực thi truy vấn thuộc mô-đun lưu trữ.
+The main example uses R2DBC to persist books. Repository abstractions belong to Commons; connection management, mapping, and query execution belong to the storage module.
 
-## 2. Điều kiện để repository coroutine hoạt động
+## 2. Requirements for Coroutine Repositories to Work
 
-Các import cần nhận diện:
+Imports to recognize:
 
 ~~~kotlin
 import org.springframework.data.repository.kotlin.CoroutineCrudRepository
 import org.springframework.data.repository.kotlin.CoroutineSortingRepository
 ~~~
 
-Repository coroutine được xây trên hạ tầng repository reactive của mô-đun hỗ trợ. Thêm một interface vào classpath không tự biến mọi driver hoặc repository đồng bộ thành đường truy cập non-blocking.
+Coroutine repositories are built on the reactive repository infrastructure of a supporting module. Adding an interface to the classpath does not automatically turn every driver or synchronous repository into a non-blocking access path.
 
-Cần có:
+Required components:
 
-- Mô-đun và driver reactive phù hợp với store đã chọn.
-- Hạ tầng mapping, repository scanning và kết nối.
-- Kotlin cùng các thư viện coroutine tương thích.
-- Các cầu nối `kotlinx-coroutines-core`, `kotlinx-coroutines-reactive`, `kotlinx-coroutines-reactor` theo yêu cầu tích hợp.
+- A reactive module and driver suitable for the chosen store.
+- Mapping infrastructure, repository scanning, and connections.
+- Kotlin along with compatible coroutine libraries.
+- Bridges such as `kotlinx-coroutines-core`, `kotlinx-coroutines-reactive`, and `kotlinx-coroutines-reactor` per integration requirements.
 
-Tài liệu Commons cũng lưu ý repository coroutine được nhận diện khi kế thừa `CoroutineCrudRepository`. Ví dụ trong bài giữ interface này trong cây kế thừa.
+Commons documentation also notes that coroutine repositories are recognized when extending `CoroutineCrudRepository`. The examples in this lesson keep this interface in the inheritance hierarchy.
 
-Xem [Spring Data Commons: Coroutines](https://docs.spring.io/spring-data/commons/reference/kotlin/coroutines.html).
+See [Spring Data Commons: Coroutines](https://docs.spring.io/spring-data/commons/reference/kotlin/coroutines.html).
 
-Ví dụ R2DBC cần driver R2DBC, không chỉ một JDBC datasource. Nếu một lời gọi JDBC blocking được đặt trong hàm `suspend`, từ khóa đó không làm driver đổi cơ chế I/O.
+The R2DBC example needs an R2DBC driver, not merely a JDBC datasource. If a blocking JDBC call is placed inside a `suspend` function, that keyword does not change the driver's I/O mechanism.
 
-## 3. Kết hợp CRUD và sorting tường minh
+## 3. Explicitly Combining CRUD and Sorting
 
-Repository có cả hai nhóm chức năng:
+A repository with both sets of capabilities:
 
 ~~~kotlin
 interface BookRepository :
@@ -49,13 +49,13 @@ interface BookRepository :
     CoroutineSortingRepository<Book, Long>
 ~~~
 
-`Book` là domain type; `Long` là kiểu id dùng khi truy vấn.
+`Book` is the domain type; `Long` is the ID type used in queries.
 
-Từ Spring Data 3.0, sorting repository không còn tự kế thừa CRUD repository tương ứng. Vì vậy, chỉ extends `CoroutineSortingRepository` không cung cấp toàn bộ các method `save`, `findById` hoặc `deleteById`.
+Since Spring Data 3.0, sorting repositories no longer automatically extend the corresponding CRUD repository. Therefore, extending only `CoroutineSortingRepository` does not provide `save`, `findById`, or `deleteById`.
 
-Xem [Spring Data Commons: Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
+See [Spring Data Commons: Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
 
-Khi nhiều repository cùng dùng tổ hợp này, có thể tạo base interface:
+When multiple repositories share this combination, you can create a base interface:
 
 ~~~kotlin
 import org.springframework.data.repository.NoRepositoryBean
@@ -68,92 +68,92 @@ interface CoroutineCrudAndSortRepository<T : Any, ID : Any> :
     CoroutineSortingRepository<T, ID>
 ~~~
 
-Sau đó repository cụ thể kế thừa base này:
+Then concrete repositories extend this base:
 
 ~~~kotlin
 interface BookRepository :
     CoroutineCrudAndSortRepository<Book, Long>
 ~~~
 
-Chỉ chọn một cách khai báo BookRepository. `@NoRepositoryBean` dành cho base còn tham số generic, ngăn việc tạo một repository bean chưa có domain type cụ thể.
+Choose only one way to declare `BookRepository`. `@NoRepositoryBean` is for base interfaces with generic parameters, preventing the creation of a repository bean without a concrete domain type.
 
-Không ghép thêm `CrudRepository` đồng bộ vào cùng interface chỉ để có CRUD. Cách kết hợp đó có thể tạo các method cùng tên nhưng hợp đồng thực thi và kiểu trả về không tương thích.
+Do not mix synchronous `CrudRepository` into the same interface just to get CRUD methods. That combination can introduce same-named methods with incompatible execution contracts and return types.
 
-## 4. suspend, nullable và Flow diễn đạt những gì?
+## 4. What Do suspend, Nullable, and Flow Express?
 
-### 4.1. suspend nhận một kết quả mà không cần tự subscribe
+### 4.1. suspend Awaits a Single Result Without Manual Subscription
 
 ~~~kotlin
 suspend fun load(id: Long): Book?
 ~~~
 
-Caller phải ở một ngữ cảnh cho phép gọi hàm suspending. Hàm có thể tạm dừng trong lúc chờ kết quả mà không giữ thread chỉ để chờ theo cách blocking, nếu đường I/O bên dưới hỗ trợ điều đó.
+The caller must be in a context that permits calling suspending functions. The function can suspend while awaiting the result without holding a thread blocked, provided the underlying I/O path supports it.
 
-`suspend` không tự khởi tạo một thread, không tự chạy song song và không bảo đảm thân hàm hoàn toàn non-blocking. Một đoạn xử lý blocking được gọi bên trong vẫn cần được nhận diện và xử lý theo thiết kế của ứng dụng.
+`suspend` does not spawn a thread by itself, does not run things in parallel automatically, and does not guarantee the function body is completely non-blocking. Any blocking work called inside must still be identified and handled by the application design.
 
-### 4.2. Nullable biểu đạt nhánh không có dữ liệu
+### 4.2. Nullable Expresses the No-Data Branch
 
-`findById` trả `T?`. Với BookRepository, caller nhận `Book?`:
+`findById` returns `T?`. With `BookRepository`, the caller receives `Book?`:
 
 ~~~kotlin
 val book: Book? = books.findById(id)
 ~~~
 
-Không tìm thấy có thể là kết quả `null` hợp lệ. Lỗi kết nối lại là exception; không nên gom hai tình huống thành một.
+Not found can be a valid `null` result. A connection failure, by contrast, is an exception; do not collapse the two situations into one.
 
-### 4.3. Flow biểu đạt nhiều kết quả
+### 4.3. Flow Expresses Multiple Results
 
 ~~~kotlin
 fun activeBooks(): Flow<Book>
 ~~~
 
-Hàm có thể trả về một Flow ngay, còn dữ liệu được lấy khi caller tương tác với Flow, thường qua terminal operator như `collect` hoặc `toList`.
+The function can return a `Flow` immediately, while data is fetched when the caller interacts with the `Flow`, typically via a terminal operator like `collect` or `toList`.
 
-Với hình dạng này, không cần thêm `suspend` chỉ để trả một Flow. Caller vẫn cần coroutine khi thực hiện terminal operator suspending.
+With this shape, there is no need to add `suspend` just to return a `Flow`. The caller still needs a coroutine when invoking a suspending terminal operator.
 
-Một bảng đối chiếu về ý nghĩa:
+A semantic comparison table:
 
-| Reactive | Coroutine tương ứng về kết quả |
+| Reactive | Coroutine Equivalent for Results |
 | --- | --- |
-| `Mono<T>` có thể rỗng | `suspend fun ...: T?` |
-| `Mono<T>` bắt buộc có giá trị | `suspend fun ...: T` |
+| `Mono<T>` that may be empty | `suspend fun ...: T?` |
+| `Mono<T>` requiring a value | `suspend fun ...: T` |
 | `Mono<Void>` | `suspend fun ...: Unit` |
 | `Flux<T>` | `fun ...: Flow<T>` |
 
-Bảng là cách đọc hợp đồng, không phải chỉ dẫn đổi tên mọi method một cách máy móc. Chữ ký repository và khả năng của mô-đun vẫn quyết định cách dùng thực tế.
+This table is a guide to reading contracts, not an instruction to mechanically rename every method. Repository signatures and module capabilities still determine actual usage.
 
-## 5. Các method CRUD cần nắm
+## 5. CRUD Methods to Know
 
-Các chữ ký tiêu biểu của `CoroutineCrudRepository<T, ID>`:
+Representative signatures of `CoroutineCrudRepository<T, ID>`:
 
-| Method | Kết quả và cách thực thi |
+| Method | Result and Execution |
 | --- | --- |
-| `suspend fun <S : T> save(entity: S): T` | Một entity sau lưu |
-| `fun <S : T> saveAll(entities: Iterable<S>): Flow<S>` | Luồng entity sau lưu |
-| `fun <S : T> saveAll(entityStream: Flow<S>): Flow<S>` | Nhận nguồn Flow để lưu |
-| `suspend fun findById(id: ID): T?` | Entity hoặc null |
-| `suspend fun existsById(id: ID): Boolean` | Có hoặc không tồn tại |
-| `fun findAll(): Flow<T>` | Luồng entity |
-| `fun findAllById(ids: Iterable<ID>): Flow<T>` | Các entity tìm thấy |
-| `suspend fun count(): Long` | Số lượng |
-| `suspend fun deleteById(id: ID)` | Hoàn tất không trả dữ liệu |
-| `suspend fun delete(entity: T)` | Xóa entity theo hợp đồng store |
+| `suspend fun <S : T> save(entity: S): T` | One saved entity |
+| `fun <S : T> saveAll(entities: Iterable<S>): Flow<S>` | Stream of saved entities |
+| `fun <S : T> saveAll(entityStream: Flow<S>): Flow<S>` | Accepts a Flow source to save |
+| `suspend fun findById(id: ID): T?` | Entity or null |
+| `suspend fun existsById(id: ID): Boolean` | Exists or not |
+| `fun findAll(): Flow<T>` | Stream of entities |
+| `fun findAllById(ids: Iterable<ID>): Flow<T>` | Matching entities |
+| `suspend fun count(): Long` | Count |
+| `suspend fun deleteById(id: ID)` | Completes without returning data |
+| `suspend fun delete(entity: T)` | Deletes entity per store contract |
 
-Xem [CoroutineCrudRepository, nhánh 3.5.x](https://github.com/spring-projects/spring-data-commons/blob/3.5.x/src/main/kotlin/org/springframework/data/repository/kotlin/CoroutineCrudRepository.kt).
+See [CoroutineCrudRepository, 3.5.x branch](https://github.com/spring-projects/spring-data-commons/blob/3.5.x/src/main/kotlin/org/springframework/data/repository/kotlin/CoroutineCrudRepository.kt).
 
-Một chi tiết dễ nhầm là chữ ký `save` ở đây trả về `T`, còn `saveAll` giữ kiểu phần tử `S` trong Flow. Không sao chép giả định về generic từ một CRUD interface khác.
+An easily missed detail is that `save` returns `T`, while `saveAll` preserves element type `S` in the Flow. Do not copy generic assumptions from another CRUD interface.
 
-Luôn dùng kết quả trả về từ `save` cho bước tiếp theo. Store có thể trả một instance đã có id, version hoặc metadata mới.
+Always use the result returned from `save` for subsequent steps. The store may return an instance populated with a new ID, version, or metadata.
 
-Các overload khác cần được tra theo phiên bản đang dùng. Đặc biệt:
+Other overloads should be checked against the version in use. In particular:
 
-- `findAllById` không hứa giữ thứ tự id đầu vào và có thể thiếu các id không tồn tại.
-- `deleteById` không trả số dòng xóa; một id không tìm thấy không mặc nhiên là lỗi.
-- Lỗi optimistic locking phụ thuộc việc model và store có áp dụng version tương ứng.
+- `findAllById` does not promise to preserve input ID order and may omit nonexistent IDs.
+- `deleteById` does not return a deleted row count; a missing ID is not automatically an error.
+- Optimistic locking errors depend on whether the model and store apply a corresponding version.
 
-## 6. Ví dụ R2DBC: model và repository
+## 6. R2DBC Example: Model and Repository
 
-### 6.1. Model bất biến
+### 6.1. Immutable Model
 
 ~~~kotlin
 package com.example.coroutinebooks
@@ -174,13 +174,13 @@ data class Book(
 )
 ~~~
 
-`id` nullable cho phép biểu diễn entity mới chưa được database cấp id. Điều này khác với kiểu id của repository: các lời gọi tìm theo id vẫn dùng `Long`.
+A nullable `id` represents a new entity not yet assigned an ID by the database. This differs from the repository's ID type: lookup calls by ID still use `Long`.
 
-`version` phục vụ optimistic locking trong đường lưu R2DBC được cấu hình phù hợp. Khi dùng `copy` để sửa title, cần giữ id và version hiện tại.
+`version` enables optimistic locking in a properly configured R2DBC save path. When using `copy` to edit the title, keep the current `id` and `version`.
 
-### 6.2. Schema minh họa
+### 6.2. Illustrative Schema
 
-Với PostgreSQL, một schema tương ứng có thể là:
+For PostgreSQL, a matching schema might be:
 
 ~~~sql
 CREATE TABLE books (
@@ -192,11 +192,11 @@ CREATE TABLE books (
 );
 ~~~
 
-Đây là SQL cho ví dụ PostgreSQL, không phải schema dùng nguyên vẹn cho mọi database. Ứng dụng vẫn cần cơ chế tạo schema và cấu hình R2DBC riêng.
+This is SQL for the PostgreSQL example, not a schema usable verbatim on every database. The application still needs its own schema creation mechanism and R2DBC configuration.
 
-Ràng buộc unique cho `sku` nằm ở database để giữ tính duy nhất ngay cả khi nhiều request tạo sách đồng thời.
+The unique constraint on `sku` lives in the database to enforce uniqueness even when concurrent requests create books simultaneously.
 
-### 6.3. Repository cụ thể
+### 6.3. Concrete Repository
 
 ~~~kotlin
 package com.example.coroutinebooks
@@ -219,13 +219,13 @@ interface BookRepository :
 }
 ~~~
 
-`findBySku` dùng nullable cho trường hợp không tìm thấy. Schema giữ sku duy nhất, phù hợp kỳ vọng tối đa một kết quả.
+`findBySku` uses a nullable return for the not-found case. The schema keeps `sku` unique, matching the expectation of at most one result.
 
-`findByActive` là derived query nhận Sort của ví dụ R2DBC. Không cần tự viết implementation nếu query method được mô-đun hỗ trợ.
+`findByActive` is a derived query accepting `Sort` in the R2DBC example. No manual implementation is needed when the query method is supported by the module.
 
-Ứng dụng cần ConnectionFactory, entity template và repository scanning tương ứng. Tài liệu [Spring Data Relational: Coroutines](https://docs.spring.io/spring-data/relational/reference/kotlin/coroutines.html) mô tả cơ chế tích hợp coroutine trên hạ tầng reactive.
+The application requires a `ConnectionFactory`, entity template, and repository scanning. The documentation [Spring Data Relational: Coroutines](https://docs.spring.io/spring-data/relational/reference/kotlin/coroutines.html) describes coroutine integration on reactive infrastructure.
 
-## 7. Service gọi repository theo cách tuần tự
+## 7. Service Calling the Repository Sequentially
 
 ~~~kotlin
 package com.example.coroutinebooks
@@ -298,25 +298,25 @@ class BookService(
 }
 ~~~
 
-Các lời gọi `suspend` trong `rename` được viết tuần tự: đọc xong mới tạo bản sao và lưu. Không cần `subscribe`, `block` hoặc một lần `launch` riêng để thực hiện từng thao tác.
+The `suspend` calls in `rename` are written sequentially: read first, then copy and save. No `subscribe`, `block`, or separate `launch` is needed for each operation.
 
-Caller nhận entity sau lưu, bao gồm version được cập nhật nếu store áp dụng version. Không trả ngay bản `copy` chưa xác nhận lưu.
+The caller receives the entity after saving, including the updated version if the store applies versioning. Do not immediately return the unsaved `copy`.
 
-`requireBook` chuyển một nhánh null hợp lệ ở tầng repository thành lỗi nghiệp vụ của service. Không dùng `!!` để tạo một lỗi thiếu ngữ nghĩa.
+`requireBook` turns a valid null branch at the repository layer into a service business error. Do not use `!!` to generate a semantically poor error.
 
-Không cần kiểm tra `existsBySku` trước mỗi insert chỉ để thay cho ràng buộc unique. Hai request vẫn có thể cùng nhìn thấy kết quả “chưa có”; database constraint mới là nơi giữ quy tắc trong ví dụ.
+There is no need to check `existsBySku` before every insert as a replacement for a unique constraint. Two requests could still both observe "does not exist"; the database constraint is what enforces the rule in the example.
 
-## 8. Flow chỉ thực hiện công việc khi được thu thập theo nguồn đó
+## 8. Flow Performs Work Only When Collected from That Source
 
-### 8.1. Trả Flow chưa phải đã lấy dữ liệu
+### 8.1. Returning a Flow Does Not Mean Data Has Been Fetched
 
-Trong một hàm suspending:
+Inside a suspending function:
 
 ~~~kotlin
 val stream = service.activeBooks()
 ~~~
 
-Dòng này nhận một Flow. Để dùng dữ liệu:
+This line receives a `Flow`. To consume the data:
 
 ~~~kotlin
 import kotlinx.coroutines.flow.collect
@@ -326,7 +326,7 @@ stream.collect { book ->
 }
 ~~~
 
-Hoặc, với tập kết quả đã được giới hạn phù hợp:
+Or, for a suitably bounded result set:
 
 ~~~kotlin
 import kotlinx.coroutines.flow.toList
@@ -334,28 +334,28 @@ import kotlinx.coroutines.flow.toList
 val result: List<Book> = stream.toList()
 ~~~
 
-`toList` giữ toàn bộ phần tử đã thu thập trong bộ nhớ. Không dùng nó vô điều kiện cho một tập dữ liệu rất lớn hoặc nguồn không kết thúc.
+`toList` holds all collected elements in memory. Do not use it unconditionally for very large datasets or unbounded sources.
 
-Flow hỗ trợ phối hợp nhịp xử lý bằng suspension. Tuy nhiên, chi phí database, buffering và việc ứng dụng tự gom dữ liệu vẫn cần được xem xét.
+Flow supports backpressure coordination via suspension. However, database cost, buffering, and in-app accumulation must still be evaluated.
 
-Xem [Kotlin: Flow API](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/-flow/).
+See [Kotlin: Flow API](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/-flow/).
 
-### 8.2. save và saveAll có hình dạng thực thi khác nhau
+### 8.2. save and saveAll Have Different Execution Shapes
 
 ~~~kotlin
 val saved: Book = books.save(newBook)
 ~~~
 
-Đây là lời gọi suspending lấy kết quả lưu. Không cần collect cho kết quả Book.
+This is a suspending call yielding the saved result. No collection is needed for the `Book` result.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~kotlin
 val savedStream: Flow<Book> =
     books.saveAll(newBooks)
 ~~~
 
-Caller đang nhận một Flow. Để chờ toàn bộ thao tác từ nguồn này:
+The caller receives a `Flow`. To await all operations from this source:
 
 ~~~kotlin
 savedStream.collect { savedBook ->
@@ -363,19 +363,19 @@ savedStream.collect { savedBook ->
 }
 ~~~
 
-Nếu không cần xử lý từng kết quả, vẫn cần terminal operation để thực thi và chờ nguồn hoàn tất theo hợp đồng của nó.
+Even if individual results do not need processing, a terminal operator is still required to execute and await completion according to its contract.
 
-### 8.3. Thu thập lại có thể thực hiện lại công việc
+### 8.3. Re-Collecting Can Re-Execute Work
 
-Với nguồn repository cold thông thường, collect lại có thể thực thi lại truy vấn hoặc thao tác ghi. Không coi một biến Flow như một List đã lấy sẵn dữ liệu.
+With a typical cold repository source, re-collecting can re-execute the query or write operation. Do not treat a `Flow` variable as an already-fetched `List`.
 
-Đặc biệt, collect lại một nguồn `saveAll` chứa entity mới chưa có id có thể gây một lượt ghi khác hoặc lỗi unique, tùy dữ liệu và store.
+In particular, re-collecting a `saveAll` source containing new entities without IDs may cause another write pass or unique constraint error, depending on data and store.
 
-Bản thân kiểu `Flow` không khẳng định mọi nguồn đều cold. `SharedFlow`, `StateFlow` hoặc nguồn được chia sẻ có vòng đời khác. Cần hiểu nguồn cụ thể đang dùng.
+The `Flow` type itself does not guarantee every source is cold. `SharedFlow`, `StateFlow`, or shared sources have different lifecycles. Understand the specific source in use.
 
-### 8.4. map có thể gọi hàm suspend
+### 8.4. map Can Call Suspend Functions
 
-Một lựa chọn xử lý tập ứng viên đã có:
+An option for processing an existing set of candidates:
 
 ~~~kotlin
 import kotlinx.coroutines.flow.Flow
@@ -389,21 +389,21 @@ val savedInSequence: Flow<Book> =
         }
 ~~~
 
-`candidates` là một tập Book hữu hạn. Lambda của Flow map cho phép gọi hàm suspending, nên không cần đổi sang một chuỗi Mono chỉ để lưu một phần tử.
+`candidates` is a finite collection of `Book`s. Flow's `map` lambda allows calling suspending functions, so there is no need to convert to a chain of `Mono`s just to save each element.
 
-Đây là một phương án thay cho đường lưu nhiều phần tử khác, không phải bước cần chạy thêm sau `saveAll`. Theo cách ghép tuần tự này, nó chưa tạo một transaction chung cho toàn bộ tập.
+This is an alternative to another multi-item save path, not an extra step to run after `saveAll`. Composed sequentially this way, it does not establish a single shared transaction across the entire batch.
 
-## 9. CoroutineSortingRepository cung cấp sorting, không tự cung cấp Page
+## 9. CoroutineSortingRepository Provides Sorting, Not Page
 
-Hợp đồng chính là:
+The primary contract is:
 
 ~~~kotlin
 fun findAll(sort: Sort): Flow<T>
 ~~~
 
-Xem [CoroutineSortingRepository, nhánh 3.5.x](https://github.com/spring-projects/spring-data-commons/blob/3.5.x/src/main/kotlin/org/springframework/data/repository/kotlin/CoroutineSortingRepository.kt).
+See [CoroutineSortingRepository, 3.5.x branch](https://github.com/spring-projects/spring-data-commons/blob/3.5.x/src/main/kotlin/org/springframework/data/repository/kotlin/CoroutineSortingRepository.kt).
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 val ordered: Flow<Book> = books.findAll(
@@ -414,11 +414,11 @@ val ordered: Flow<Book> = books.findAll(
 )
 ~~~
 
-Dùng tên property của model cho Sort. Store chịu trách nhiệm mapping và thực thi việc sắp xếp.
+Use the model's property names for `Sort`. The store is responsible for mapping and executing the sort.
 
-Tiêu chí id phụ giúp phân biệt các sách cùng title. Nó không biến dữ liệu đang thay đổi thành một snapshot cố định qua nhiều request.
+The secondary `id` criterion distinguishes books with identical titles. It does not turn changing data into a fixed snapshot across multiple requests.
 
-### 9.1. Phân biệt sorting ở store với sorting sau khi đọc
+### 9.1. Distinguishing Store-Level Sorting from Post-Read Sorting
 
 ~~~kotlin
 val sortedInMemory =
@@ -427,9 +427,9 @@ val sortedInMemory =
         .sortedBy { it.title }
 ~~~
 
-Đoạn này đọc và gom dữ liệu rồi mới sắp xếp tại ứng dụng. Nó khác về nơi thực thi và chi phí so với `books.findAll(sort)`.
+This snippet reads and gathers all data first, then sorts in the application. It differs in execution location and cost from `books.findAll(sort)`.
 
-### 9.2. take không phải hợp đồng giới hạn query tại database
+### 9.2. take Is Not a Database Query Limit Contract
 
 ~~~kotlin
 import kotlinx.coroutines.flow.take
@@ -438,21 +438,21 @@ val firstTwenty =
     books.findAll(sort).take(20)
 ~~~
 
-`take` giới hạn phần tử được thu thập tiếp và có thể hủy upstream khi đủ. Không suy ra query database chắc chắn đã được chuyển thành một limit tối ưu.
+`take` limits downstream collected elements and can cancel upstream once satisfied. Do not assume the database query was definitely rewritten into an optimal limit.
 
-Nếu cần query giới hạn hoặc phân trang, dùng query method hoặc API mà mô-đun và phiên bản đang dùng hỗ trợ.
+When bounded queries or pagination are required, use query methods or APIs supported by the module and version in use.
 
-### 9.3. Không có sẵn findAll(Pageable) từ sorting interface
+### 9.3. No Built-In findAll(Pageable) on the Sorting Interface
 
-Chỉ extends `CoroutineSortingRepository` không tự cung cấp một `Page<Book>`, tổng số trang hoặc một overload `findAll(Pageable)`.
+Extending only `CoroutineSortingRepository` does not automatically provide a `Page<Book>`, total page count, or a `findAll(Pageable)` overload.
 
-Muốn trả dữ liệu trang và tổng số lượng, cần thiết kế thêm cách lấy dữ liệu, count và quy tắc nhất quán. Hai lần đọc riêng có thể quan sát trạng thái khác nhau nếu dữ liệu đang thay đổi.
+To return page data and total counts, design how data, counts, and consistency rules are retrieved. Two separate reads can observe different states if data is concurrently changing.
 
-## 10. Coroutine không tự tạo transaction nghiệp vụ
+## 10. Coroutines Do Not Automatically Create Business Transactions
 
-Hai lần gọi `save` liên tiếp có thể là hai thao tác riêng nếu không có transaction phù hợp.
+Two consecutive `save` calls can be two separate operations without an appropriate transaction.
 
-Với R2DBC và một `TransactionalOperator` đã được tạo từ đúng reactive transaction manager, có thể dùng extension `executeAndAwait`:
+With R2DBC and a `TransactionalOperator` created from the proper reactive transaction manager, you can use the `executeAndAwait` extension:
 
 ~~~kotlin
 import org.springframework.transaction.reactive.TransactionalOperator
@@ -483,35 +483,35 @@ class BookBatchService(
 }
 ~~~
 
-Ví dụ cần được dùng như một thành phần đã inject đúng repository và operator. Để quản lý cùng transaction R2DBC, manager và hai thao tác phải dùng cùng hạ tầng tài nguyên phù hợp.
+The example must be used as a component injected with the proper repository and operator. To manage the same R2DBC transaction, the manager and both operations must share the same underlying resource infrastructure.
 
-Không bắt exception rồi trả thành công ngay trong block nếu chính sách yêu cầu rollback. Đồng thời, phải kiểm tra kết quả với database thật để chứng minh cả hai thay đổi cùng commit hoặc rollback.
+Do not catch exceptions and return success inside the block if the policy requires rollback. Also test against a real database to prove both changes commit or roll back together.
 
-Spring có các extension transaction cho hàm suspending và Flow. Xem [Spring Framework: Coroutines and Transactions](https://docs.spring.io/spring-framework/reference/languages/kotlin/coroutines.html#coroutines.transactions).
+Spring provides transaction extensions for suspending functions and Flow. See [Spring Framework: Coroutines and Transactions](https://docs.spring.io/spring-framework/reference/languages/kotlin/coroutines.html#coroutines.transactions).
 
-Transaction không thay thế optimistic locking hoặc quy tắc isolation. Nó cũng không tự bao phủ một lời gọi HTTP hay một store khác.
+Transactions do not replace optimistic locking or isolation rules. Nor do they automatically span an HTTP call or another store.
 
-Nếu chọn transaction bằng annotation thay cho operator, cần kiểm tra hạ tầng proxy, manager, hỗ trợ coroutine và quy tắc mở class/method của cấu hình Kotlin. Không mặc định một annotation trên bất kỳ object nào cũng được thực thi.
+If choosing declarative `@Transactional` instead of the operator, verify proxy infrastructure, transaction manager, coroutine support, and Kotlin's open-class/method configuration rules. Do not assume an annotation on any object automatically takes effect.
 
-## 11. Giữ vòng đời coroutine và lỗi rõ ràng
+## 11. Keeping Coroutine Lifecycles and Errors Clear
 
-### 11.1. Không dùng runBlocking để nối service suspend
+### 11.1. Do Not Use runBlocking to Bridge Suspend Services
 
-Một service coroutine nên gọi trực tiếp repository suspending. `runBlocking` giữ thread chờ hoàn tất và không phải cầu nối cần thêm vào giữa các hàm `suspend`.
+A coroutine service should call suspending repositories directly. `runBlocking` holds a thread waiting for completion and is not a bridge to insert between `suspend` functions.
 
-Tương tự, `Dispatchers.IO` không phải yêu cầu mặc định cho một repository đã dùng driver reactive. Thay dispatcher cũng không thay đổi bản chất của một driver blocking.
+Similarly, `Dispatchers.IO` is not a default requirement for a repository already using a reactive driver. Changing dispatchers also does not change the nature of a blocking driver.
 
-### 11.2. Không tách công việc ghi ra khỏi caller ngoài ý muốn
+### 11.2. Do Not Unintentionally Detach Write Work from the Caller
 
-Nếu service dùng một scope toàn cục để `launch` việc lưu rồi trả về, caller có thể không chờ được kết quả lưu hoặc không nhận đúng lỗi.
+If a service uses a global scope to `launch` a save and immediately returns, the caller may fail to await the save result or receive errors properly.
 
-Giữ công việc trong vòng đời request hoặc scope do ứng dụng quản lý phù hợp. Nếu cần song song hóa, phải xác định tài nguyên, giới hạn concurrency và cách caller chờ các tác vụ.
+Keep work within the request lifecycle or an appropriately application-managed scope. If parallelization is needed, determine resources, concurrency limits, and how the caller awaits the tasks.
 
-Viết hai lời gọi `suspend` nối tiếp không tự làm chúng chạy đồng thời. Ngược lại, tạo thêm coroutine cũng không tự làm nhiều lệnh database cùng connection trở nên hợp lệ.
+Writing two sequential `suspend` calls does not make them run concurrently. Conversely, spawning extra coroutines does not automatically make multiple database commands on the same connection valid.
 
-### 11.3. Không đổi mọi exception thành null
+### 11.3. Do Not Turn Every Exception into Null
 
-Một mẫu dễ che lỗi:
+An error-hiding pattern to watch out for:
 
 ~~~kotlin
 suspend fun findQuietly(id: Long): Book? =
@@ -520,23 +520,23 @@ suspend fun findQuietly(id: Long): Book? =
     }.getOrNull()
 ~~~
 
-Lỗi kết nối hoặc cancellation có thể bị nhìn như không có sách. Chỉ chuyển đổi lỗi theo loại và hợp đồng rõ ràng.
+Connection errors or cancellation can appear as "book not found." Convert errors only by explicit type and contract.
 
-Khi tự viết catch rộng trong coroutine, cần giữ ngữ nghĩa cancellation thay vì nuốt `CancellationException` rồi tiếp tục coi tác vụ thành công.
+When writing a broad catch inside a coroutine, preserve cancellation semantics rather than swallowing `CancellationException` and treating the task as succeeded.
 
-### 11.4. Thu thập Flow phải diễn ra trong phạm vi cần thiết
+### 11.4. Flow Collection Must Happen in the Necessary Scope
 
-Một transaction hoặc security context có thể phụ thuộc ngữ cảnh thực thi. Không tự tạo một scope tách rời để collect Flow rồi mặc định nó giữ toàn bộ ngữ cảnh caller.
+A transaction or security context can depend on the execution context. Do not spin up a detached scope to collect a Flow and assume it preserves the entire caller context.
 
-Đặc biệt, một hàm tạo Flow xong rồi kết thúc chưa có nghĩa mọi công việc của Flow đã được thực hiện trong khoảng thời gian hàm đó chạy.
+In particular, a function that constructs a Flow and returns does not mean the Flow's work was already executed during that function call.
 
-## 12. Kiểm tra repository bằng runTest và readback
+## 12. Testing Repositories with runTest and Readback
 
-Các ví dụ kiểm tra dùng `kotlinx-coroutines-test` cùng thư viện assertion Kotlin và JUnit phù hợp. `runTest` tạo môi trường chạy coroutine cho test; nó không biến I/O database thật thành thời gian ảo.
+Testing examples use `kotlinx-coroutines-test` with appropriate Kotlin and JUnit assertion libraries. `runTest` provides a coroutine test environment; it does not turn real database I/O into virtual time.
 
-Xem [Kotlin: runTest API](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/run-test.html).
+See [Kotlin: runTest API](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/run-test.html).
 
-Snippet sau đặt trong test class đã được cấu hình inject một BookRepository thật cho database kiểm tra:
+The following snippet belongs in a test class configured to inject a real `BookRepository` against a test database:
 
 ~~~kotlin
 import java.util.UUID
@@ -574,9 +574,9 @@ fun savesReadsAndDeletesBook() = runTest {
 }
 ~~~
 
-Test chứng minh kết quả lưu có id, đọc lại đúng dữ liệu và id đã xóa cho nhánh null. Nó không dựa vào object đầu vào để kết luận việc lưu thành công.
+The test verifies the saved result has an ID, re-reading yields accurate data, and the deleted ID takes the null branch. It does not rely on the input object to conclude the save succeeded.
 
-Một test kiểm tra Flow cần thực sự thu thập nguồn:
+A test verifying a Flow must actually collect the source:
 
 ~~~kotlin
 import kotlinx.coroutines.flow.toList
@@ -590,48 +590,48 @@ val actual = books.findByActive(
 ).toList()
 ~~~
 
-Để assert danh sách chính xác, dùng fixture và phạm vi dữ liệu test được cô lập; đừng dựa vào mọi sách trong một database dùng chung.
+To assert exact lists, use isolated fixtures and test data scopes; do not rely on all books in a shared database.
 
-Các tình huống cần kiểm tra theo yêu cầu ứng dụng:
+Scenarios to test per application requirements:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Id không tồn tại | `findById` trả null |
-| Lưu entity mới | Dùng instance trả về để lấy id/version |
-| Sku đã tồn tại | Ràng buộc unique tạo lỗi phù hợp |
-| Chỉ tạo Flow mà chưa collect | Không coi đó là thao tác đã hoàn tất |
-| Collect Flow ghi nhiều lần | Hiểu và kiểm soát tác động thực thi lại |
-| Nhiều title trùng nhau | Sort có tiêu chí phụ theo yêu cầu |
-| Phiên bản đã cũ | Optimistic locking được store áp dụng |
-| Lần ghi sau trong transaction thất bại | Lần ghi trước không giữ thay đổi của transaction lỗi |
-| Coroutine bị hủy | Caller và tài nguyên phản ứng theo đúng hợp đồng |
+| Nonexistent ID | `findById` returns null |
+| Saving a new entity | Use returned instance to obtain ID/version |
+| Existing SKU | Unique constraint produces appropriate error |
+| Creating Flow without collecting | Do not treat as a completed operation |
+| Collecting a write Flow multiple times | Understand and control re-execution impact |
+| Duplicate titles | Sort includes secondary tiebreaker criterion |
+| Stale version | Optimistic locking is enforced by the store |
+| Later write in transaction fails | Earlier write does not retain changes from failed transaction |
+| Coroutine cancelled | Caller and resources respond per contract |
 
-Mock repository hữu ích cho logic null/error của service, nhưng không chứng minh factory đã nhận diện repository coroutine hoặc query chạy đúng trên store.
+Mocking a repository is helpful for service null/error logic, but does not prove the factory recognized the coroutine repository or that queries execute properly against the store.
 
-## 13. Lỗi thường gặp và bài thực hành
+## 13. Common Errors and Practice Exercise
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Không tạo được repository bean | Mô-đun hỗ trợ, dependency coroutine, scanner và cây kế thừa |
-| Thiếu method save | Chỉ kế thừa sorting |
-| Gọi save từ hàm thường bị lỗi biên dịch | Chưa ở hàm suspend hoặc coroutine phù hợp |
-| SaveAll không tạo dữ liệu như mong đợi | Nguồn Flow có được collect và chờ hoàn tất không |
-| Null gây lỗi khó hiểu | Caller dùng `!!` thay cho xử lý nhánh không tìm thấy |
-| Tốn nhiều bộ nhớ | Gom toàn bộ bằng `toList` hoặc sort sau khi đọc hết |
-| Service trả trước khi ghi xong | Tác vụ bị tách bằng scope hoặc launch không được chờ |
-| Lỗi database bị nhìn thành không có dữ liệu | Catch quá rộng hoặc `getOrNull` che lỗi |
-| Không có Page hay tổng số trang | Nhầm sorting repository với API phân trang đầy đủ |
-| Có hai lần ghi nhưng chỉ một lần rollback | Thiếu transaction chung hoặc sai tài nguyên |
+| Repository bean cannot be created | Supporting module, coroutine dependencies, scanner, and inheritance hierarchy |
+| Missing `save` method | Only extended sorting interface |
+| Calling `save` from regular function fails to compile | Not inside a `suspend` function or suitable coroutine |
+| `saveAll` does not persist expected data | Whether the Flow source was collected and awaited to completion |
+| Confusing null errors | Caller used `!!` instead of handling not-found branch |
+| High memory usage | Gathering all items via `toList` or sorting after reading everything |
+| Service returns before write finishes | Task detached via scope or unawaited launch |
+| Database error treated as missing data | Overly broad catch or `getOrNull` hiding errors |
+| No `Page` or total pages | Confusing sorting repository with full pagination API |
+| Two writes but only one rolls back | Missing shared transaction or mismatched resource |
 
-Thực hành hoàn thiện một repository sách:
+Practice building a complete book repository:
 
-1. Tạo model có id và một mã nghiệp vụ duy nhất.
-2. Khai báo repository có cả CRUD và sorting.
-3. Viết hàm tạo, tìm bắt buộc có dữ liệu và đổi tên bằng `suspend`.
-4. Trả `Flow` cho truy vấn nhiều dòng có sorting.
-5. Kiểm tra sự khác biệt giữa tạo Flow và collect.
-6. Đọc lại dữ liệu sau lưu bằng id trả về.
-7. Kiểm tra transaction cho một đơn vị công việc gồm nhiều lần ghi.
-8. Giải thích khả năng và giới hạn của store đã chọn.
+1. Create a model with an ID and a unique business key.
+2. Declare a repository with both CRUD and sorting.
+3. Write `suspend` functions to create, require-by-ID, and rename.
+4. Return a `Flow` for a sorted multi-row query.
+5. Verify the difference between constructing a `Flow` and collecting it.
+6. Re-read data after saving using the returned ID.
+7. Test a transaction for a unit of work containing multiple writes.
+8. Explain the capabilities and limitations of the chosen store.
 
-Bài thực hành đạt yêu cầu khi bạn phân biệt được **hàm suspending trả kết quả**, **Flow chờ thu thập**, **nhánh nullable**, **sorting tại store** và **ranh giới transaction**, đồng thời dùng readback để chứng minh dữ liệu thực sự được lưu.
+The practice exercise is successful when you can distinguish **suspending functions returning results**, **Flows awaiting collection**, **nullable branches**, **store-level sorting**, and **transaction boundaries**, while using readback to prove data was actually persisted.

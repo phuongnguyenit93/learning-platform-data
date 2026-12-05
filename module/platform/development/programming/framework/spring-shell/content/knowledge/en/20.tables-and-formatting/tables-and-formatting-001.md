@@ -1,71 +1,71 @@
-# Khi nào dùng bảng văn bản cho kết quả CLI
+# When to Use Text Tables for CLI Output
 
-Một command CLI thường trả về danh sách bản ghi, trạng thái tác vụ hoặc kết quả truy vấn. Bảng văn bản là cách trình bày phù hợp khi người dùng cần so sánh nhiều bản ghi có cùng các trường, chẳng hạn mã dự án, tên, trạng thái và thời điểm cập nhật. Các cột thẳng hàng giúp mắt quét dữ liệu nhanh và nhận ra khác biệt giữa các dòng.
+A CLI command often returns a list of records, task statuses, or query results. A text table is an appropriate presentation when users need to compare multiple records that share the same fields, such as project ID, name, status, and update timestamp. Aligned columns help the eye scan data quickly and spot differences between rows.
 
-Tuy nhiên, bảng không phải định dạng tốt cho mọi kết quả. Một giá trị đơn, đoạn mô tả dài, cấu trúc lồng nhau hoặc dữ liệu cần chuyển tiếp cho chương trình khác thường phù hợp hơn với văn bản ngắn, dạng khóa-giá trị, JSON hoặc CSV. Hãy chọn cách hiển thị theo người đọc và mục đích sử dụng đầu ra.
+However, a table is not a good format for every result. A single value, a long descriptive paragraph, nested structures, or data meant to be piped to another program are usually better suited to short text, key-value pairs, JSON, or CSV. Choose the display format based on the reader and the intended use of the output.
 
-## 1. Bảng văn bản giải quyết vấn đề gì?
+## 1. What Problems Do Text Tables Solve?
 
-Bảng văn bản đặt các bản ghi cùng cấu trúc thành hàng và các thuộc tính thành cột. Người dùng có thể:
+Text tables arrange records with the same structure into rows and attributes into columns. Users can:
 
-- Quét nhanh danh sách và tìm bản ghi theo mã hoặc tên.
-- So sánh các trường cùng loại giữa nhiều bản ghi.
-- Nhận biết trạng thái, số lượng, thời gian hoặc mức độ khác nhau.
-- Đọc kết quả ngay trong terminal mà không cần mở công cụ khác.
+- Quickly scan a list and find a record by ID or name.
+- Compare fields of the same type across multiple records.
+- Recognize differences in status, quantity, time, or severity.
+- Read results directly in the terminal without opening another tool.
 
-Ví dụ, command `project list` có thể hiển thị:
+For example, the `project list` command can display:
 
 ```text
-+------+-----------+------------+---------------------+
-| ID   | Dự án     | Trạng thái | Cập nhật            |
-+------+-----------+------------+---------------------+
-| P101 | catalog   | READY      | 2026-11-26 09:10:00 |
-| P102 | checkout  | BUILDING   | 2026-11-26 09:12:30 |
-| P103 | inventory | FAILED     | 2026-11-26 09:14:05 |
-+------+-----------+------------+---------------------+
-3 dự án
++------+-----------+----------+---------------------+
+| ID   | Project   | Status   | Updated             |
++------+-----------+----------+---------------------+
+| P101 | catalog   | READY    | 2026-11-26 09:10:00 |
+| P102 | checkout  | BUILDING | 2026-11-26 09:12:30 |
+| P103 | inventory | FAILED   | 2026-11-26 09:14:05 |
++------+-----------+----------+---------------------+
+3 projects
 ```
 
-Mỗi hàng là một dự án; mỗi cột giữ cùng một ý nghĩa cho tất cả hàng. Người vận hành có thể nhìn cột Trạng thái để tìm dự án lỗi mà không phải đọc ba đoạn mô tả riêng biệt.
+Each row is a project; each column keeps the same meaning across all rows. An operator can glance at the Status column to find failing projects without reading three separate descriptive paragraphs.
 
-## 2. Khi nào nên chọn bảng?
+## 2. When Should You Choose a Table?
 
-Dùng bảng khi phần lớn các điều kiện sau đúng:
+Use a table when most of the following conditions hold:
 
-1. Kết quả có nhiều bản ghi cùng một cấu trúc.
-2. Người đọc cần so sánh các thuộc tính theo hàng hoặc theo cột.
-3. Số cột có thể giữ ở mức vừa phải.
-4. Nội dung từng ô ngắn hoặc có thể rút gọn mà không làm mất ý nghĩa.
-5. Người đọc chủ yếu xem kết quả trực tiếp trong terminal.
+1. The result contains multiple records with the same structure.
+2. The reader needs to compare attributes across rows or down columns.
+3. The number of columns can be kept moderate.
+4. Each cell's content is short or can be truncated without losing meaning.
+5. The reader primarily views the output directly in a terminal.
 
-Các tình huống thường phù hợp:
+Commonly suitable scenarios:
 
-| Command | Dữ liệu | Vì sao bảng hữu ích |
+| Command | Data | Why a table helps |
 | --- | --- | --- |
-| `user list` | ID, tên, vai trò, trạng thái | Dễ so sánh tài khoản và tìm trạng thái |
-| `job list` | Mã job, loại, trạng thái, thời gian bắt đầu | Dễ nhận biết job đang chạy hoặc thất bại |
-| `project list` | Mã, tên, nhánh, phiên bản build | Các bản ghi có cùng trường |
-| `cache stats` | Tên cache, số entry, hit rate, dung lượng | Dễ so sánh chỉ số giữa các cache |
-| `config profiles` | Profile, nguồn cấu hình, trạng thái kích hoạt | Dễ nhìn profile nào đang bật |
-| `test results` | Tên nhóm, passed, failed, skipped, duration | Dễ so sánh kết quả kiểm thử |
+| `user list` | ID, name, role, status | Easy to compare accounts and find statuses |
+| `job list` | Job ID, type, status, start time | Easy to spot running or failed jobs |
+| `project list` | ID, name, branch, build version | Records share the same fields |
+| `cache stats` | Cache name, entry count, hit rate, size | Easy to compare metrics across caches |
+| `config profiles` | Profile, config source, active status | Easy to see which profile is active |
+| `test results` | Suite name, passed, failed, skipped, duration | Easy to compare test results |
 
-Bảng đặc biệt có ích cho danh sách có thứ tự hoặc kết quả tổng hợp. Nếu người dùng cần tìm một dòng cụ thể, hãy sắp xếp theo trường hữu ích như tên, thời gian hoặc trạng thái; đừng dựa vào thứ tự tình cờ từ database.
+Tables are especially useful for ordered lists or aggregated results. If users need to locate a specific row, sort by a useful field such as name, time, or status; do not rely on an accidental database order.
 
-## 3. Khi nào không nên dùng bảng?
+## 3. When Should You Avoid a Table?
 
-Không chọn bảng chỉ vì dữ liệu có thể chia thành nhiều trường. Hãy dùng cách trình bày khác khi cấu trúc bảng làm kết quả khó đọc hơn:
+Do not choose a table just because data can be split into multiple fields. Use a different presentation when a table structure makes the output harder to read:
 
-| Tình huống | Cách trình bày phù hợp hơn | Lý do |
+| Scenario | Better presentation | Reason |
 | --- | --- | --- |
-| Một kết quả đơn như `Build thành công` | Một câu ngắn | Không có nhiều hàng để so sánh |
-| Một cấu hình có vài thuộc tính | Dạng khóa-giá trị | Mỗi thuộc tính có thể có giá trị dài và khác kiểu |
-| Đoạn log hoặc mô tả nhiều dòng | Văn bản nhiều dòng | Không nên ép văn bản tự do vào ô bảng |
-| JSON lồng nhau hoặc object phức tạp | JSON có thụt lề | Giữ được cấu trúc và quan hệ lồng nhau |
-| Dữ liệu cần pipe sang `jq`, `awk` hoặc chương trình khác | JSON hoặc CSV | Bảng có viền và khoảng trắng không phải giao thức dữ liệu |
-| Hàng nghìn bản ghi | Phân trang, lọc hoặc xuất tệp | In toàn bộ bảng làm terminal khó sử dụng |
-| Quá nhiều cột hoặc giá trị rất dài | Chọn cột, hiển thị chi tiết theo ID | Bảng bị tràn chiều rộng hoặc phải xuống dòng quá nhiều |
+| A single result such as `Build succeeded` | A short sentence | There are not multiple rows to compare |
+| A configuration with a few attributes | Key-value format | Each attribute may have a long value and a different type |
+| Log snippets or multi-line descriptions | Multi-line text | Free-form text should not be forced into table cells |
+| Nested JSON or complex objects | Indented JSON | Preserves structure and nested relationships |
+| Data to be piped into `jq`, `awk`, or another program | JSON or CSV | Bordered tables with padding whitespace are not a data protocol |
+| Thousands of records | Pagination, filtering, or file export | Printing the entire table makes the terminal hard to use |
+| Too many columns or very long values | Column selection, detail view by ID | The table overflows width or wraps excessively |
 
-Ví dụ, command `system status` trả một đối tượng đơn thường dễ đọc hơn ở dạng:
+For example, a `system status` command returning a single object is usually easier to read in this form:
 
 ```text
 Application : inventory-api
@@ -75,27 +75,27 @@ Health      : UP
 Uptime      : 3 days, 4 hours
 ```
 
-Nếu trả một thông báo đơn giản, hãy dùng câu trực tiếp:
+If returning a simple message, use a direct sentence:
 
 ```text
-Đã tạo bản backup backup-2026-11-26.zip
+Created backup archive backup-2026-11-26.zip
 ```
 
-Không tạo một bảng chỉ có một hàng dữ liệu và hai cột nếu cách trình bày khóa-giá trị hoặc câu thông báo dễ hiểu hơn.
+Do not build a table with just one data row and two columns when a key-value layout or plain sentence is clearer.
 
-## 4. Chọn bảng, khóa-giá trị, JSON hay CSV
+## 4. Choosing Table, Key-Value, JSON, or CSV
 
-Các định dạng phục vụ những người đọc khác nhau:
+Different formats serve different readers:
 
-| Định dạng | Người đọc chính | Điểm mạnh | Hạn chế |
+| Format | Primary reader | Strengths | Limitations |
 | --- | --- | --- | --- |
-| Bảng văn bản | Người vận hành terminal | Dễ quét và so sánh bản ghi | Không phù hợp để parse tự động |
-| Khóa-giá trị | Người đọc một cấu hình hoặc một đối tượng | Dễ đọc trường có giá trị dài | So sánh nhiều bản ghi kém trực quan |
-| JSON | Chương trình, script, API và người cần cấu trúc đầy đủ | Giữ kiểu dữ liệu và cấu trúc lồng nhau | Dài hơn và khó quét bằng mắt nếu nhiều trường |
-| CSV | Spreadsheet và công cụ xử lý bảng | Dễ nhập vào Excel hoặc công cụ dữ liệu | Không biểu diễn tốt cấu trúc lồng nhau; cần xử lý dấu phẩy và dấu nháy |
-| Văn bản thuần | Người đọc thông báo hoặc log | Gọn, dễ ghi log và tìm kiếm | Khó so sánh các bản ghi cùng cấu trúc |
+| Text table | Terminal operators | Easy to scan and compare records | Not suitable for automated parsing |
+| Key-value | Readers of a single config or object | Easy to read fields with long values | Less intuitive for comparing many records |
+| JSON | Programs, scripts, APIs, and users needing full structure | Preserves data types and nested structure | Verbose and harder to scan visually with many fields |
+| CSV | Spreadsheets and data tools | Easy to import into Excel or data tools | Does not represent nested structures well; requires comma and quote escaping |
+| Plain text | Readers of messages or logs | Compact, easy to log and search | Hard to compare structured records |
 
-Nếu command vừa phục vụ người dùng terminal vừa phục vụ automation, hãy hỗ trợ một option định dạng rõ ràng, ví dụ:
+If a command serves both terminal users and automation, support an explicit format option, for example:
 
 ```text
 project list --format table
@@ -103,15 +103,15 @@ project list --format json
 project list --format csv
 ```
 
-Có thể đặt `table` làm mặc định khi chạy tương tác và yêu cầu người gọi automation chỉ định `json` hoặc `csv`. Dù chọn mặc định nào, định dạng phải được công bố trong help và giữ ổn định để script không phải đoán.
+You can set `table` as the default for interactive runs and ask automation callers to specify `json` or `csv`. Whatever default you choose, document the formats in help output and keep them stable so scripts do not have to guess.
 
-Đừng dùng bảng có viền như định dạng truyền dữ liệu. Khoảng trắng có thể thay đổi theo độ rộng terminal, nội dung và phiên bản formatter; ANSI color hoặc ký tự Unicode cũng có thể làm chương trình đọc đầu ra thất bại.
+Do not use bordered tables as a data interchange format. Whitespace can change depending on terminal width, content, and formatter version; ANSI colors or Unicode characters can also break downstream parsers.
 
-## 5. Chọn cột có giá trị cho người đọc
+## 5. Choosing Columns That Add Value for Readers
 
-Một bảng tốt chỉ giữ những cột hỗ trợ quyết định hoặc thao tác tiếp theo. Với `project list`, các cột `ID`, `Tên`, `Trạng thái` và `Cập nhật` có thể đủ. Những trường như mô tả dài, cấu hình chi tiết, stack trace và nội dung file nên được xem bằng command khác.
+A good table keeps only the columns that support the next decision or action. For `project list`, the columns `ID`, `Name`, `Status`, and `Updated` may be enough. Fields like long descriptions, detailed configurations, stack traces, and file contents should be viewed with another command.
 
-Ví dụ:
+For example:
 
 ```text
 project list
@@ -119,58 +119,58 @@ project show --id P103
 project logs --id P103
 ```
 
-`project list` cho cái nhìn tổng quan; `project show` cung cấp thông tin chi tiết; `project logs` trả nội dung dài. Cách phân chia này giúp bảng không phải chứa toàn bộ dữ liệu của domain.
+`project list` gives an overview; `project show` provides detailed information; `project logs` returns long content. This separation keeps the table from having to hold the entire domain model.
 
-Khi chọn cột:
+When choosing columns:
 
-- Đưa định danh dễ dùng lên đầu để người đọc có thể gọi command chi tiết.
-- Đặt tên cột ngắn nhưng đủ nghĩa; tránh các tên nội bộ khó hiểu.
-- Dùng một cột cho một khái niệm; không gộp nhiều giá trị không liên quan vào cùng ô.
-- Đưa trạng thái hoặc kết quả quan trọng vào vị trí dễ quét.
-- Giữ thứ tự cột ổn định giữa các lần gọi command.
-- Không hiển thị dữ liệu nhạy cảm như token, mật khẩu hoặc khóa bí mật.
+- Put easy-to-use identifiers first so readers can pass them to detail commands.
+- Use short but meaningful column headers; avoid obscure internal names.
+- Use one column for one concept; do not combine unrelated values into the same cell.
+- Place status or key outcomes in an easy-to-scan position.
+- Keep column order consistent across command invocations.
+- Never display sensitive data such as tokens, passwords, or secret keys.
 
-Nếu có nhiều thuộc tính, hãy cung cấp option chọn cột hoặc một command chi tiết. Tránh thêm cột chỉ vì thuộc tính đó có sẵn trong entity.
+If there are many attributes, provide a column-selection option or a detail command. Avoid adding a column merely because the property exists on the entity.
 
-## 6. Giữ bảng vừa với chiều rộng terminal
+## 6. Keeping Tables Within Terminal Width
 
-Terminal có chiều rộng hữu hạn. Một bảng có 12 cột, mỗi cột dài 30 ký tự, thường không thể đọc được trên cửa sổ terminal thông thường. Spring Shell có cơ chế tính kích thước cột, wrap nội dung và căn chỉnh; `Table` nhận chiều rộng khả dụng khi render.
+A terminal has finite width. A table with 12 columns, each 30 characters wide, is usually unreadable in a standard terminal window. Spring Shell includes mechanisms for column sizing, content wrapping, and alignment; `Table.render` takes the available width when rendering.
 
-Nên áp dụng các quy tắc:
+Follow these guidelines:
 
-- Giới hạn số cột hiển thị mặc định.
-- Đặt chiều rộng hợp lý cho ID, trạng thái, số lượng và thời gian.
-- Rút gọn mô tả dài bằng dấu ba chấm khi có thể truy cập đầy đủ qua command chi tiết.
-- Wrap văn bản chỉ khi các dòng tiếp tục vẫn dễ xác định thuộc ô nào.
-- Không để URL, hash hoặc chuỗi không có điểm ngắt làm bảng nở quá rộng.
-- Kiểm thử ở terminal hẹp và rộng, ví dụ 80 và 120 cột.
+- Limit the number of columns shown by default.
+- Set sensible widths for IDs, statuses, counts, and timestamps.
+- Truncate long descriptions with an ellipsis when full details are accessible via a detail command.
+- Wrap text only when continuation lines remain clearly identifiable as belonging to the same cell.
+- Do not let URLs, hashes, or unbreakable strings expand the table excessively.
+- Test on both narrow and wide terminals, such as 80 and 120 columns.
 
-`TableBuilder` của Spring Shell cung cấp các chiến lược sizing và wrapping. Mặc định, formatter chuyển giá trị bằng `toString()`, sizing tận dụng chiều rộng có sẵn và có thể chia dòng tại khoảng trắng, text wrapper wrap theo dấu cách, còn aligner căn trái. Nếu dữ liệu chứa chuỗi dài không có khoảng trắng, mặc định này có thể không tạo được bảng gọn; hãy rút gọn dữ liệu hoặc cấu hình sizing/wrapper phù hợp.
+Spring Shell's `TableBuilder` provides sizing and wrapping strategies. By default, the formatter converts values with `toString()`, sizing uses the available width and can split lines on whitespace, the text wrapper wraps at spaces, and the aligner left-aligns text. If data contains long strings without spaces, these defaults may fail to produce a compact table; truncate the data or configure an appropriate sizer and wrapper.
 
-Đừng cắt ID, trạng thái hoặc số liệu theo cách làm mất khả năng nhận diện. Nếu phải rút gọn một giá trị, giữ phần đủ phân biệt và cung cấp command xem đầy đủ.
+Do not truncate IDs, statuses, or metrics in a way that destroys identifiability. If a value must be shortened, keep enough to distinguish it and provide a command to inspect the full value.
 
-## 7. Căn chỉnh và định dạng từng loại dữ liệu
+## 7. Aligning and Formatting Each Data Type
 
-Các cột có kiểu dữ liệu khác nhau nên có cách hiển thị khác nhau:
+Columns with different data types should be presented differently:
 
-| Kiểu dữ liệu | Cách trình bày gợi ý |
+| Data type | Recommended presentation |
 | --- | --- |
-| Tên, mô tả ngắn | Căn trái |
-| Số lượng, phần trăm, dung lượng | Căn phải hoặc căn theo dấu thập phân |
-| Ngày giờ | Dùng một định dạng thống nhất, nêu múi giờ khi cần |
-| Boolean | Dùng nhãn rõ như `Có/Không` hoặc `Enabled/Disabled` |
-| Enum trạng thái | Dùng nhãn ngắn, nhất quán và không phụ thuộc màu |
-| Giá trị thiếu | Dùng dấu `-` hoặc `Chưa có`; phân biệt với số 0 |
+| Names, short descriptions | Left-aligned |
+| Counts, percentages, sizes | Right-aligned or decimal-aligned |
+| Dates and times | Use one consistent format, specifying time zone when needed |
+| Booleans | Use clear labels such as `Yes/No` or `Enabled/Disabled` |
+| Status enums | Use short, consistent, color-independent labels |
+| Missing values | Use `-` or `N/A`; distinguish from `0` |
 
-Không nên chỉ dùng màu để truyền trạng thái. Người dùng có thể chạy terminal không hỗ trợ màu, lưu output vào file hoặc đọc bằng công cụ hỗ trợ. Hãy hiển thị `FAILED`, `READY`, `DISABLED` hoặc nhãn tương đương bằng chữ; màu chỉ là tín hiệu bổ sung.
+Do not rely on color alone to convey status. Users may run a terminal without color support, redirect output to a file, or use assistive tools. Display `FAILED`, `READY`, `DISABLED`, or equivalent text labels; color should only be a supplemental signal.
 
-Đối với ngày giờ, chọn một múi giờ và định dạng rõ ràng. Nếu các bản ghi đến từ nhiều vùng, hiển thị offset hoặc chuẩn hóa về UTC để tránh so sánh nhầm. Với số liệu, công bố đơn vị ngay trong tiêu đề hoặc giá trị, chẳng hạn `Dung lượng (MB)` và `Thời gian (ms)`.
+For dates and times, pick one clear time zone and format. If records come from multiple regions, show the offset or normalize to UTC to avoid misinterpretation. For numeric metrics, state the unit in the header or value, such as `Size (MB)` and `Duration (ms)`.
 
-## 8. Tạo bảng với Spring Shell 4.x
+## 8. Building Tables with Spring Shell 4.x
 
-Spring Shell 4.x cung cấp `TableModel`, `ArrayTableModel`, `BeanListTableModel`, `TableBuilder` và `Table`. `TableModel` mô tả số hàng, số cột và giá trị ở từng ô; `TableBuilder` áp dụng formatter, sizing, wrapping, alignment và đường viền; `Table.render(totalAvailableWidth)` tạo chuỗi kết quả.
+Spring Shell 4.x provides `TableModel`, `ArrayTableModel`, `BeanListTableModel`, `TableBuilder`, and `Table`. `TableModel` describes the number of rows, number of columns, and value in each cell; `TableBuilder` applies formatters, sizing, wrapping, alignment, and borders; `Table.render(totalAvailableWidth)` produces the rendered string.
 
-Ví dụ sau tạo bảng dự án. Hàng đầu tiên trong mảng là tiêu đề:
+The following example builds a projects table. The first row in the array is the header:
 
 ```java
 import org.springframework.shell.jline.tui.table.ArrayTableModel;
@@ -184,10 +184,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class ProjectCommands {
 
-    @Command(name = "project list", description = "Liệt kê dự án.")
+    @Command(name = "project list", description = "List projects.")
     public String list() {
         Object[][] rows = {
-            {"ID", "Tên", "Trạng thái", "Dung lượng"},
+            {"ID", "Name", "Status", "Size"},
             {"P101", "catalog", "READY", "12 MB"},
             {"P102", "checkout", "BUILDING", "18 MB"},
             {"P103", "inventory", "FAILED", "9 MB"}
@@ -203,11 +203,11 @@ public class ProjectCommands {
 }
 ```
 
-Trong ví dụ, `ArrayTableModel` nhận mảng theo thứ tự hàng. `addHeaderBorder` tạo đường viền ngoài và nhấn mạnh hàng đầu tiên. `oldschool` dùng ký tự ASCII đơn giản, phù hợp với terminal có hỗ trợ Unicode hạn chế. Nếu terminal hiển thị box-drawing characters tốt, có thể chọn `BorderStyle.fancy_light` để có đường viền Unicode.
+In this example, `ArrayTableModel` accepts a row-major array. `addHeaderBorder` draws an outer border and emphasizes the first row. `oldschool` uses plain ASCII characters, suitable for terminals with limited Unicode support. If the terminal renders box-drawing characters reliably, you can choose `BorderStyle.fancy_light` for Unicode borders.
 
-Chiều rộng `100` trong ví dụ là giá trị minh họa. Trong ứng dụng thực tế, hãy lấy chiều rộng terminal hoặc giới hạn theo cấu hình của ứng dụng rồi truyền vào `render`. Nếu command có thể chạy trong môi trường không có terminal thật, hãy chọn chiều rộng fallback và kiểm thử output ở chế độ non-interactive.
+The width `100` in the example is illustrative. In a real application, obtain the terminal width or a configured cap and pass it to `render`. If the command can run in environments without a real terminal, choose a fallback width and test output in non-interactive mode.
 
-Khi dữ liệu là danh sách bean, `BeanListTableModel` cho phép chọn những property cần hiển thị và thứ tự của chúng. Điều này hữu ích khi entity có nhiều thuộc tính nhưng bảng chỉ nên đưa ra một số cột:
+When data is a list of beans, `BeanListTableModel` lets you select which properties to display and in what order. This is useful when an entity has many attributes but the table should show only a few columns:
 
 ```java
 import org.springframework.shell.jline.tui.table.BeanListTableModel;
@@ -221,13 +221,13 @@ TableModel model = new BeanListTableModel<>(
 );
 ```
 
-Chỉ chọn những property có ý nghĩa với người đọc. Không đưa toàn bộ field của entity vào bảng theo mặc định.
+Select only properties that are meaningful to the reader. Do not include every entity field in the table by default.
 
-## 9. Khác biệt package của API bảng giữa 3.x và 4.x
+## 9. Table API Package Differences Between 3.x and 4.x
 
-API bảng có thay đổi package khi nâng cấp:
+The table API changed packages across major versions:
 
-| Thành phần | Spring Shell 3.x | Spring Shell 4.x |
+| Component | Spring Shell 3.x | Spring Shell 4.x |
 | --- | --- | --- |
 | `Table` | `org.springframework.shell.table.Table` | `org.springframework.shell.jline.tui.table.Table` |
 | `TableModel` | `org.springframework.shell.table.TableModel` | `org.springframework.shell.jline.tui.table.TableModel` |
@@ -236,27 +236,27 @@ API bảng có thay đổi package khi nâng cấp:
 | `TableBuilder` | `org.springframework.shell.table.TableBuilder` | `org.springframework.shell.jline.tui.table.TableBuilder` |
 | `BorderStyle` | `org.springframework.shell.table.BorderStyle` | `org.springframework.shell.jline.tui.table.BorderStyle` |
 
-Với Spring Shell 3.3/3.4, các lớp trên thuộc package `org.springframework.shell.table`. Với Spring Shell 4.x, chúng chuyển sang package `org.springframework.shell.jline.tui.table`. Khi nâng cấp, cập nhật import và kiểm tra dependency cung cấp phần JLine/TUI tương ứng; không trộn các lớp table từ hai package trong cùng một đoạn code.
+In Spring Shell 3.3/3.4, these classes belong to `org.springframework.shell.table`. In Spring Shell 4.x, they moved to `org.springframework.shell.jline.tui.table`. When upgrading, update imports and check the dependency providing the JLine/TUI module; do not mix table classes from both packages in the same code.
 
-Phần lựa chọn nội dung cột, độ rộng, dữ liệu rút gọn và định dạng cho người đọc vẫn là quyết định thiết kế của command, bất kể dùng package 3.x hay 4.x.
+Choosing column contents, widths, truncation, and human-friendly formatting remains a command design decision regardless of whether you use the 3.x or 4.x package.
 
-## 10. Bảng rỗng, phân trang và kết quả lớn
+## 10. Empty Tables, Pagination, and Large Results
 
-Một bảng không có hàng dữ liệu không nên chỉ in tiêu đề và đường viền. Hãy hiển thị trạng thái rỗng có ý nghĩa:
+A table with zero data rows should not print just headers and borders. Display a meaningful empty state:
 
 ```text
-Không tìm thấy dự án phù hợp với bộ lọc hiện tại.
+No projects matched the current filter.
 ```
 
-Với danh sách lớn, đừng tải và render mọi bản ghi chỉ để tạo bảng. Cung cấp:
+For large lists, do not load and render every record just to build a table. Provide:
 
-- `--limit` để giới hạn số hàng.
-- `--page` hoặc `--offset` để xem trang tiếp theo.
-- `--sort` để sắp xếp theo trường được hỗ trợ.
-- `--filter` để giảm số bản ghi cần đọc.
-- `--format json` hoặc `--format csv` để xuất toàn bộ dữ liệu khi cần.
+- `--limit` to cap the number of rows.
+- `--page` or `--offset` to view subsequent pages.
+- `--sort` to sort by a supported field.
+- `--filter` to narrow down the records to read.
+- `--format json` or `--format csv` to export full datasets when needed.
 
-Ví dụ:
+For example:
 
 ```text
 project list --status FAILED --limit 20
@@ -264,24 +264,24 @@ project list --sort updatedAt --direction desc --limit 20
 project list --format csv
 ```
 
-Khi có phân trang, hiển thị tổng số bản ghi hoặc vị trí trang nếu backend cung cấp thông tin đó. Đừng tự tính tổng bằng cách tải tất cả dữ liệu nếu điều đó làm command chậm hoặc tốn bộ nhớ.
+When pagination is used, display the total record count or page position if the backend provides it. Do not compute totals by loading all records if doing so slows down the command or consumes excessive memory.
 
-## 11. Bảo đảm bảng không làm hỏng automation
+## 11. Ensuring Tables Do Not Break Automation
 
-Output dạng bảng hướng đến con người. Nếu một script gọi command rồi phân tích output bằng cách tách cột theo dấu `|`, việc thay đổi độ rộng, border, màu hoặc nội dung sẽ làm script dễ hỏng.
+Tabular output is meant for humans. If a script invokes a command and parses the output by splitting columns on `|`, changes in width, borders, colors, or cell content will easily break the script.
 
-Đối với command được dùng trong CI/CD hoặc script:
+For commands used in CI/CD or scripts:
 
-- Giữ một định dạng máy đọc được như JSON hoặc CSV.
-- Công bố option định dạng và schema đầu ra.
-- Không trộn thông báo tiến trình vào stdout nếu stdout được dùng làm dữ liệu.
-- Đưa thông báo chẩn đoán ra stderr hoặc logger theo quy ước của ứng dụng.
-- Giữ tên trường, thứ tự cột CSV, kiểu dữ liệu và cách biểu diễn null ổn định.
-- Kiểm thử output bằng dữ liệu có dấu phẩy, dấu nháy, newline, Unicode và giá trị null.
+- Provide a machine-readable format such as JSON or CSV.
+- Document format options and the output schema.
+- Do not mix progress messages into stdout when stdout carries structured data.
+- Send diagnostics to stderr or a logger according to the application's conventions.
+- Keep field names, CSV column order, data types, and null representation stable.
+- Test output with data containing commas, quotes, newlines, Unicode, and null values.
 
-CSV phải được escape đúng quy tắc: trường chứa dấu phẩy, dấu nháy hoặc xuống dòng cần được đặt trong dấu nháy kép và dấu nháy kép bên trong phải được nhân đôi. JSON nên giữ số và boolean dưới đúng kiểu thay vì chuyển tất cả thành chuỗi.
+CSV must be properly escaped: fields containing commas, quotes, or newlines need to be enclosed in double quotes, with internal double quotes doubled. JSON should preserve numbers and booleans with their native types instead of converting everything to strings.
 
-Một lựa chọn tốt là dùng cùng một nguồn dữ liệu domain rồi có các renderer riêng:
+A good approach is to share the same domain data source and use separate renderers:
 
 ```java
 return switch (format) {
@@ -289,28 +289,28 @@ return switch (format) {
     case "json" -> renderJson(projects);
     case "csv" -> renderCsv(projects);
     default -> throw new IllegalArgumentException(
-            "Format phải là table, json hoặc csv"
+            "Format must be table, json, or csv"
     );
 };
 ```
 
-Đây là pseudocode minh họa cách phân nhánh renderer; phần serialize JSON/CSV cần dùng thư viện và quy tắc escape phù hợp. Không nên lấy bảng đã render rồi cố chuyển ngược thành JSON hoặc CSV.
+This pseudocode illustrates renderer branching; JSON/CSV serialization should use an appropriate library and escaping rules. Never take a rendered table and try to parse it back into JSON or CSV.
 
-## 12. Kiểm thử khả năng đọc của bảng
+## 12. Testing Table Readability
 
-Kiểm thử output không chỉ xác nhận command trả về đúng số hàng. Hãy kiểm tra cả cách bảng hiển thị khi nội dung thay đổi:
+Output tests should do more than verify that a command returns the right number of rows. Also test how the table renders when content varies:
 
-- Danh sách không có hàng.
-- Một hàng và nhiều hàng.
-- Tên dài, ID dài hoặc chuỗi không có khoảng trắng.
-- Giá trị null, số 0 và chuỗi rỗng.
-- Tiếng Việt có dấu và ký tự Unicode.
-- Terminal hẹp và rộng.
-- Trạng thái được biểu diễn bằng chữ khi tắt màu.
-- Dữ liệu có chứa ký tự đặc biệt khi xuất CSV/JSON.
-- Bảng có nhiều bản ghi nhưng chỉ render số hàng đã giới hạn.
+- Empty list with zero rows.
+- One row and multiple rows.
+- Long names, long IDs, or strings without spaces.
+- Null values, `0`, and empty strings.
+- Accented Vietnamese characters and Unicode characters.
+- Narrow and wide terminals.
+- Text-based status representation when color is disabled.
+- Data containing special characters in CSV/JSON export.
+- Tables with many underlying records rendering only the limited number of rows.
 
-Spring Shell cung cấp cấu hình terminal width cho `@ShellTest`; có thể đặt các chiều rộng khác nhau để phát hiện bảng bị tràn hoặc wrap khó đọc. Ví dụ:
+Spring Shell provides terminal width configuration for `@ShellTest`; you can set different widths to catch overflowing tables or unreadable wrapping. For example:
 
 ```java
 @ShellTest(properties = {
@@ -318,28 +318,28 @@ Spring Shell cung cấp cấu hình terminal width cho `@ShellTest`; có thể �
     "spring.shell.test.terminal-height=24"
 })
 class ProjectCommandsTests {
-    // Kiểm tra output của command ở terminal rộng 80 cột.
+    // Verify command output in an 80-column terminal.
 }
 ```
 
-Ngoài kiểm thử tự động, hãy xem output thực tế trên terminal Windows, macOS hoặc Linux mà ứng dụng hỗ trợ. Cách terminal tính độ rộng ký tự Unicode và hiển thị box-drawing có thể khác nhau.
+Beyond automated tests, inspect actual output on the Windows, macOS, or Linux terminals your application supports. Terminal emulators can differ in how they measure Unicode character widths and render box-drawing characters.
 
-## 13. Checklist chọn bảng văn bản
+## 13. Text Table Checklist
 
-- Dùng bảng khi có nhiều bản ghi đồng cấu trúc và người dùng cần so sánh.
-- Chọn số cột vừa phải, có tên ngắn và dễ hiểu.
-- Đưa ID lên vị trí dễ tìm để command chi tiết có thể dùng lại.
-- Giữ thứ tự cột và cách biểu diễn trạng thái ổn định.
-- Căn chỉnh số liệu, đơn vị và ngày giờ nhất quán.
-- Không dựa vào màu sắc duy nhất để truyền trạng thái.
-- Kiểm soát chiều rộng, wrap và rút gọn nội dung dài.
-- Hiển thị thông báo rõ ràng khi không có dữ liệu.
-- Phân trang hoặc lọc dữ liệu lớn trước khi render.
-- Dùng JSON/CSV cho đầu ra máy đọc được.
-- Tách renderer table khỏi dữ liệu nghiệp vụ.
-- Kiểm thử Unicode, terminal width, output rỗng và chế độ automation.
+- Use a table when there are multiple identically structured records that users need to compare.
+- Choose a moderate number of columns with short, clear headers.
+- Place IDs in an easy-to-find position so detail commands can reuse them.
+- Keep column order and status representations stable.
+- Align numbers, units, and timestamps consistently.
+- Do not rely on color alone to convey status.
+- Control width, wrapping, and truncation of long content.
+- Display a clear message when there is no data.
+- Paginate or filter large datasets before rendering.
+- Use JSON/CSV for machine-readable output.
+- Separate table renderers from business data.
+- Test Unicode, terminal width, empty output, and automation modes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell — Project features](https://spring.io/projects/spring-shell/)
 - [Spring Shell 3.3 — Table package](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/package-summary.html)

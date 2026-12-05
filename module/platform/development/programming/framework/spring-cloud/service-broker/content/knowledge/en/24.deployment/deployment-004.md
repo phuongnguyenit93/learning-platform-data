@@ -1,12 +1,12 @@
-# Vận hành nhiều bản sao với trạng thái dùng chung
+# Operating Multiple Replicas with Shared State
 
-Service broker thường phải phục vụ nhiều platform request cùng lúc và duy trì các operation có thể kéo dài từ vài giây tới vài phút. Khi tải tăng hoặc cần khả năng chịu lỗi, broker có thể chạy nhiều bản sao (replica) phía sau load balancer. Để mô hình này hoạt động đúng, mọi replica phải nhìn thấy cùng trạng thái service instance, binding, operation và tài nguyên provider. Một request có thể đến replica A, lần retry đến replica B, còn worker xử lý operation lại chạy trên replica C.
+A service broker often has to serve multiple platform requests simultaneously and maintain operations that can last from several seconds to several minutes. When load increases or fault tolerance is needed, the broker can run multiple replicas behind a load balancer. For this model to work properly, every replica must see the same state for service instances, bindings, operations, and provider resources. One request might arrive at replica A, a retry at replica B, while the worker processing the operation runs on replica C.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, triển khai nhiều bản sao đòi hỏi tách trạng thái bền vững khỏi bộ nhớ của process, dùng database/queue dùng chung, điều phối worker an toàn và giữ idempotency xuyên suốt. Spring Cloud Open Service Broker cung cấp các abstraction để xử lý OSB API, nhưng ứng dụng vẫn phải thiết kế persistence, concurrency, provider integration, health check và rollout phù hợp. Chỉ tăng số Pod hoặc JVM không tự làm cho broker trở thành hệ thống multi-replica an toàn.
+With `SPRING_CLOUD_SERVICE_BROKER`, multi-replica deployment requires decoupling durable state from process memory, using a shared database/queue, coordinating workers safely, and maintaining idempotency end-to-end. Spring Cloud Open Service Broker provides abstractions for handling the OSB API, yet the application still must design appropriate persistence, concurrency, provider integration, health checks, and rollouts. Simply increasing the number of Pods or JVMs does not automatically make a broker a safe multi-replica system.
 
-## 1. Kiến trúc nhiều replica
+## 1. Multi-Replica Architecture
 
-Một mô hình triển khai phổ biến gồm load balancer, nhiều broker instance, kho trạng thái dùng chung và hệ thống provider bên ngoài:
+A common deployment model includes a load balancer, multiple broker instances, a shared state store, and external provider systems:
 
 ```mermaid
 flowchart TB
@@ -30,50 +30,50 @@ flowchart TB
     W2 --> DB
 ```
 
-Mỗi replica có thể nhận HTTP request và xử lý logic stateless. Trạng thái dài hạn được lưu trong database dùng chung; công việc bất đồng bộ được ghi qua outbox hoặc queue bền vững. Worker có thể chạy cùng process với HTTP server hoặc ở deployment riêng, nhưng phải dùng chung operation store và tuân thủ cơ chế claim/lease.
+Each replica can receive HTTP requests and execute stateless logic. Long-lived state is persisted in the shared database; asynchronous work is recorded via an outbox or durable queue. Workers can run in the same process as the HTTP server or in a separate deployment, but they must share the operation store and obey the claim/lease mechanism.
 
-Các thành phần cần được phân biệt:
+Components to distinguish:
 
-- **Broker replica:** một process/JVM/Pod chạy cùng phiên bản ứng dụng và phục vụ request.
-- **Load balancer:** phân phối request tới replica healthy; không phải nơi lưu trạng thái nghiệp vụ.
-- **Shared database:** nguồn sự thật cho instance, binding, operation, idempotency và external resource mapping.
-- **Queue/outbox:** lưu công việc cần thực hiện và cho phép worker tiếp tục sau restart.
-- **Provider:** hệ thống bên ngoài tạo hoặc thu hồi tài nguyên thật.
-- **Configuration/secret store:** cung cấp cùng cấu hình và credential phù hợp cho các replica.
+- **Broker replica:** a process/JVM/Pod running the same application version and serving requests.
+- **Load balancer:** distributes requests to healthy replicas; not a store for business state.
+- **Shared database:** the source of truth for instances, bindings, operations, idempotency, and external resource mappings.
+- **Queue/outbox:** stores work to be executed and allows workers to resume after restarts.
+- **Provider:** the external system that creates or reclaims real resources.
+- **Configuration/secret store:** supplies consistent configuration and matching credentials to all replicas.
 
-## 2. Vì sao trạng thái không được nằm trong memory của một replica?
+## 2. Why State Must Not Live in a Single Replica's Memory
 
-Giả sử platform gửi `PUT /v2/service_instances/instance-123` tới replica A. A lưu trạng thái `PROVISIONING` trong một `HashMap` và trả `202 Accepted`. Khi platform polling `last_operation`, load balancer có thể chuyển request tới replica B. B không có dữ liệu trong memory nên trả instance/operation không tồn tại.
+Suppose the platform sends `PUT /v2/service_instances/instance-123` to replica A. A stores `PROVISIONING` state in a `HashMap` and returns `202 Accepted`. When the platform polls `last_operation`, the load balancer may route the request to replica B. B has no data in memory and returns that the instance/operation does not exist.
 
-Ngay cả khi bật sticky session để platform thường xuyên tới A, hệ thống vẫn lỗi khi A restart, bị thay thế hoặc health check loại khỏi load balancer. Sticky session chỉ điều khiển định tuyến, không cung cấp persistence hoặc high availability cho state.
+Even if sticky sessions are enabled so the platform usually hits A, the system still fails when A restarts, is replaced, or is removed from the load balancer by health checks. Sticky sessions only control routing; they do not provide persistence or high availability for state.
 
-Không lưu các dữ liệu nghiệp vụ sau chỉ trong memory:
+Do not store the following business data in memory only:
 
-- Service instance và lifecycle state.
-- Binding, consumer identity và secret reference.
-- Operation ID, operation state, retry count và next retry time.
-- Provider external resource ID và ownership metadata.
-- Idempotency key/fingerprint và kết quả cần phục hồi sau retry.
-- Outbox event chưa publish hoặc worker claim/lease cần phục hồi.
+- Service instances and lifecycle state.
+- Bindings, consumer identities, and secret references.
+- Operation IDs, operation states, retry counts, and next retry times.
+- Provider external resource IDs and ownership metadata.
+- Idempotency keys/fingerprints and results needed for retry recovery.
+- Unpublished outbox events or worker claims/leases needed for recovery.
 
-Memory vẫn hữu ích cho cache catalog, connection pool hoặc dữ liệu tạm có thể tái tạo. Cache cần TTL/refresh và không được là nguồn sự thật cho quyền truy cập hay lifecycle. Khi một cache miss xảy ra, replica phải có thể đọc lại dữ liệu từ shared store.
+Memory remains useful for catalog caches, connection pools, or reproducible temporary data. Caches must have a TTL/refresh policy and must never be the source of truth for access control or lifecycle state. When a cache miss occurs, a replica must be able to read the data back from the shared store.
 
-## 3. Shared database là nguồn sự thật
+## 3. Shared Database as the Source of Truth
 
-Tất cả replica cần kết nối tới cùng một logical database hoặc một cụm database cung cấp consistency phù hợp. Database có thể là PostgreSQL, MySQL hoặc hệ quản trị được ứng dụng hỗ trợ; điều quan trọng là mọi replica nhìn thấy cùng dữ liệu đã commit và cùng ràng buộc unique/transaction semantics.
+All replicas must connect to the same logical database or a database cluster providing appropriate consistency. The database can be PostgreSQL, MySQL, or another RDBMS supported by the application; what matters is that every replica sees the same committed data and the same unique constraints/transaction semantics.
 
-Các nhóm dữ liệu thường cần dùng chung:
+Data groups typically shared:
 
-| Nhóm dữ liệu | Nội dung cần lưu |
+| Data Group | Contents to Store |
 |---|---|
 | `service_instance` | Instance ID, service/plan, tenant context, desired/observed state, external resource mapping. |
-| `service_binding` | Binding ID, instance ID, consumer, state, secret reference và provider credential identity. |
-| `operation` | Operation ID, instance/binding, type, state, progress, retry metadata và lỗi đã chuẩn hóa. |
-| `idempotency_record` | Scope/key, request fingerprint, operation ID và kết quả có thể replay an toàn. |
-| `outbox_event` | Event chưa publish, event ID, operation ID, payload không chứa secret và timestamp. |
-| `worker_lease` (nếu tách bảng) | Worker owner, lease expiry, attempt/version và thời điểm claim. |
+| `service_binding` | Binding ID, instance ID, consumer, state, secret reference, and provider credential identity. |
+| `operation` | Operation ID, instance/binding, type, state, progress, retry metadata, and normalized errors. |
+| `idempotency_record` | Scope/key, request fingerprint, operation ID, and safely replayable result. |
+| `outbox_event` | Unpublished events, event ID, operation ID, secret-free payload, and timestamp. |
+| `worker_lease` (if separate table) | Worker owner, lease expiry, attempt/version, and claim timestamp. |
 
-Ví dụ schema rút gọn:
+Abbreviated schema example:
 
 ```sql
 CREATE TABLE broker_operation (
@@ -94,41 +94,41 @@ CREATE INDEX ix_operation_due
     ON broker_operation(state, next_retry_at);
 ```
 
-Đây là schema minh họa. Cần bổ sung foreign key, index, uniqueness và retention theo mô hình dữ liệu thực tế. Không tạo một operation table mới trong mỗi replica hoặc dùng local embedded database riêng cho từng Pod.
+This is an illustrative schema. Add foreign keys, indexes, uniqueness constraints, and retention policies according to your actual data model. Do not create a separate operation table per replica or use a local embedded database per Pod.
 
-### Database consistency và failover
+### Database Consistency and Failover
 
-Các replica cần kết nối tới endpoint database có failover phù hợp. Nếu dùng read replica, không đọc operation ngay sau khi ghi từ một replica đọc có replication lag nếu OSB polling cần thấy trạng thái mới tức thì. Có thể đọc từ primary cho các truy vấn read-after-write hoặc dùng consistency strategy phù hợp.
+Replicas must connect to a database endpoint with appropriate failover. If using read replicas, do not read an operation immediately after writing from a read replica with replication lag if OSB polling must observe the new state right away. Read from the primary for read-after-write queries or use an appropriate consistency strategy.
 
-Database failover có thể làm connection cũ bị đóng. Connection pool cần phát hiện connection lỗi và tạo connection mới; ứng dụng phải xử lý transaction rollback/unknown commit theo cách an toàn. Không giả định một câu lệnh đã gửi tới database chắc chắn chưa commit chỉ vì client nhận exception.
+Database failover can close existing connections. Connection pools must detect broken connections and open new ones; the application must handle transaction rollbacks/indeterminate commits safely. Never assume a statement sent to the database definitely did not commit merely because the client received an exception.
 
-## 4. Stateless HTTP replica
+## 4. Stateless HTTP Replicas
 
-HTTP layer nên có thể phục vụ cùng request trên bất kỳ replica nào. Điều này đòi hỏi:
+The HTTP layer should be able to serve the same request on any replica. This requires:
 
-- Không giữ operation state chỉ trong object field hoặc local map.
-- Không phụ thuộc session affinity để tìm instance/binding.
-- Lưu dữ liệu cần thiết trước khi trả response cho platform.
-- Dùng request ID/correlation ID cho trace, nhưng không dùng nó thay thế khóa nghiệp vụ.
-- Mỗi replica dùng cùng contract, auth policy và configuration version tương thích.
-- Mọi response được dựng từ database/operation store hoặc kết quả đã được xác định an toàn.
+- Not keeping operation state solely in object fields or local maps.
+- Not relying on session affinity to locate instances/bindings.
+- Persisting required data before returning a response to the platform.
+- Using request IDs/correlation IDs for tracing, not as substitutes for business keys.
+- Every replica running the same contract, auth policy, and compatible configuration version.
+- Every response being built from the database/operation store or safely confirmed results.
 
-Một service có thể dùng Spring MVC hoặc WebFlux. Dù stack nào, các instance đều phải đọc/ghi shared store. Với reactive stack, repository và transaction manager phải tương thích reactive nếu cần transaction R2DBC; không trộn JDBC blocking vào event loop. Với MVC, vẫn cần transaction ngắn và không giữ connection trong lúc chờ provider HTTP.
+A service can use Spring MVC or WebFlux. Regardless of the stack, instances must read/write the shared store. With a reactive stack, repositories and transaction managers must be reactive-compatible if R2DBC transactions are needed; never mix blocking JDBC onto the event loop. With MVC, keep transactions short and do not hold database connections open while waiting on provider HTTP calls.
 
-## 5. Worker nhiều replica và cơ chế claim operation
+## 5. Multi-Replica Workers and Operation Claiming
 
-Nếu tất cả replica đều chạy scheduler quét operation `PENDING`, nhiều replica có thể cùng chọn một operation và gọi provider đồng thời. Broker cần cơ chế claim nguyên tử để một worker sở hữu operation trong một khoảng thời gian.
+If every replica runs a scheduler scanning `PENDING` operations, multiple replicas may pick the same operation and call the provider concurrently. The broker needs an atomic claim mechanism so one worker owns the operation for a bounded period.
 
-Một quy trình claim:
+A claim workflow:
 
-1. Worker tìm operation đến hạn.
-2. Trong transaction ngắn, cập nhật state/lease nếu operation chưa được claim hoặc lease cũ đã hết hạn.
-3. Chỉ worker cập nhật thành công đúng một record mới được xử lý.
-4. Commit transaction rồi mới gọi provider.
-5. Sau khi có kết quả, mở transaction khác để lưu state và external ID.
-6. Nếu worker chết, lease hết hạn để worker khác có thể tiếp tục.
+1. A worker finds an operation that is due.
+2. In a short transaction, it updates the state/lease if the operation is unclaimed or its previous lease has expired.
+3. Only the worker that successfully updates exactly one record proceeds to process it.
+4. Commit the transaction before calling the provider.
+5. After getting the result, open another transaction to save state and external IDs.
+6. If the worker dies, the lease expires so another worker can resume.
 
-Ví dụ SQL dùng conditional update:
+SQL example using a conditional update:
 
 ```sql
 UPDATE broker_operation
@@ -142,13 +142,13 @@ WHERE operation_id = :operation_id
   AND (lease_until IS NULL OR lease_until < CURRENT_TIMESTAMP);
 ```
 
-Worker chỉ xử lý khi số dòng cập nhật là `1`. Nếu là `0`, operation đã được worker khác claim hoặc không còn ở trạng thái hợp lệ. Tùy database, có thể dùng `SELECT ... FOR UPDATE SKIP LOCKED`, optimistic locking hoặc queue visibility timeout để triển khai cùng ý tưởng.
+The worker proceeds only if the updated row count is `1`. If it is `0`, the operation was already claimed by another worker or is no longer in a valid state. Depending on the database, you can implement the same idea with `SELECT ... FOR UPDATE SKIP LOCKED`, optimistic locking, or queue visibility timeouts.
 
-Không giữ row lock hoặc database transaction mở trong lúc gọi provider. Lease cũng không thay thế idempotency: worker cũ có thể vẫn chạy sau khi lease hết hạn do network call chưa dừng. Provider call phải dùng idempotency key hoặc có cách lookup/reconcile.
+Do not hold row locks or open database transactions while calling the provider. Leases also do not replace idempotency: an old worker may still be running after its lease expires due to an in-flight network call. Provider calls must use idempotency keys or support lookup/reconciliation.
 
-## 6. Outbox và queue dùng chung
+## 6. Shared Outbox and Queue
 
-Nếu broker cần đẩy công việc async, ghi instance/operation và outbox event trong cùng transaction database. Một dispatcher hoặc worker đọc outbox và phát message. Điều này tránh tình huống database commit nhưng queue publish bị mất.
+If the broker needs to dispatch asynchronous work, write the instance/operation and outbox event in the same database transaction. A dispatcher or worker reads the outbox and publishes messages. This prevents the scenario where the database commits but queue publishing is lost.
 
 ```mermaid
 sequenceDiagram
@@ -171,23 +171,23 @@ sequenceDiagram
     W->>DB: Save result + operation state
 ```
 
-Queue thường cung cấp delivery at-least-once. Một event có thể được phát lại nếu dispatcher chết sau publish nhưng trước khi đánh dấu `published`. Worker cần deduplicate theo event/operation ID và kiểm tra trạng thái trước side effect. Không tuyên bố exactly-once chỉ vì đã dùng queue.
+Queues typically provide at-least-once delivery. An event may be redelivered if the dispatcher dies after publishing but before marking it `published`. Workers must deduplicate by event/operation ID and verify state before executing side effects. Do not claim exactly-once semantics solely because a queue is used.
 
-Nếu dùng database làm queue đơn giản, cần index cho các operation đến hạn, giới hạn batch size và cơ chế claim không tranh chấp. Khi tải tăng, có thể chuyển sang message broker riêng nhưng vẫn giữ outbox hoặc một cơ chế đảm bảo không mất job giữa DB và queue.
+If using the database as a simple queue, add indexes for due operations, bound batch sizes, and use a contention-free claim mechanism. As load grows, you can move to a dedicated message broker while preserving the outbox or a guarantee against losing jobs between the DB and queue.
 
-## 7. Idempotency xuyên suốt các replica
+## 7. Idempotency Across Replicas
 
-Một platform request có thể tới replica A và retry tới B. Hai replica phải nhận diện đó là cùng một nghiệp vụ logic:
+A platform request may hit replica A and a retry may hit replica B. Both replicas must recognize it as the same logical operation:
 
-- Dùng `instance_id` làm định danh ổn định cho service instance.
-- Dùng `binding_id` làm định danh ổn định cho binding.
-- Lưu unique constraint trên instance/binding ID theo scope phù hợp.
-- Lưu operation ID và fingerprint request đã chấp nhận.
-- Tạo provider idempotency key ổn định từ operation logic, không tạo key mới mỗi lần retry.
-- Khi cùng ID nhưng fingerprint khác, trả conflict theo policy; không ghi đè record.
-- Khi kết quả provider chưa rõ, lookup/reconcile trước khi tạo side effect lần nữa.
+- Use `instance_id` as the stable identifier for a service instance.
+- Use `binding_id` as the stable identifier for a binding.
+- Enforce unique constraints on instance/binding IDs within the appropriate scope.
+- Persist the operation ID and the fingerprint of the accepted request.
+- Derive a stable provider idempotency key from the logical operation, rather than generating a new key on every retry.
+- When the same ID arrives with a different fingerprint, return a conflict per policy; do not overwrite the record.
+- When the provider outcome is unknown, look up/reconcile before executing side effects again.
 
-Ví dụ hai request đồng thời:
+Example of two concurrent requests:
 
 ```text
 Platform -> Replica A: PUT instance-123
@@ -196,57 +196,57 @@ Platform -> Replica B: retry PUT instance-123
 Replica A -> Shared DB: INSERT instance-123 (unique key)
 Replica B -> Shared DB: INSERT instance-123 (duplicate key)
 
-Replica A: tạo operation op-456 + outbox
-Replica B: đọc lại instance/operation đã tồn tại
+Replica A: creates operation op-456 + outbox
+Replica B: reads existing instance/operation
 
-Provider: chỉ nhận một logical create nhờ idempotency key
+Provider: receives only one logical create thanks to idempotency key
 ```
 
-Không dùng synchronized block hoặc `ConcurrentHashMap` làm khóa phân tán. Các cấu trúc đó chỉ phối hợp thread trong một JVM và không ngăn replica khác thực hiện cùng thao tác.
+Do not use synchronized blocks or `ConcurrentHashMap` as distributed locks. Those constructs only coordinate threads within a single JVM and do not prevent another replica from performing the same action.
 
-## 8. Operation polling phải đọc shared state
+## 8. Operation Polling Must Read Shared State
 
-OSB API có thể yêu cầu platform polling `last_operation` sau khi broker trả `202 Accepted`. Bất kỳ replica nào nhận GET cũng phải đọc cùng operation record.
+The OSB API may require the platform to poll `last_operation` after the broker returns `202 Accepted`. Any replica receiving the GET must read the same operation record.
 
-Các nguyên tắc:
+Principles:
 
-- Operation ID được lưu trước khi trả response async.
-- Operation state, description an toàn và retry metadata được commit vào shared database.
-- GET `last_operation` chỉ đọc trạng thái; không khởi chạy lại provider work.
-- Polling nhiều lần không làm tăng attempt count hoặc tạo side effect.
-- Replica mới khởi động có thể tiếp tục trả đúng state của operation cũ.
-- Nếu dùng cache, phải invalidation/TTL và không để cache stale che giấu trạng thái đã hoàn tất.
+- The operation ID is persisted before returning the async response.
+- Operation state, safe descriptions, and retry metadata are committed to the shared database.
+- GET `last_operation` only reads state; it must not re-trigger provider work.
+- Repeated polling must not increment attempt counts or create side effects.
+- Newly started replicas can immediately return the accurate state of older operations.
+- If using a cache, configure invalidation/TTL and ensure stale cache entries never mask completed states.
 
-Khi operation chuyển `SUCCEEDED` hoặc `FAILED`, mọi replica phải nhìn thấy kết quả sau commit theo consistency contract. Nếu dùng read replica có lag, polling nên đọc primary hoặc có cơ chế read-your-writes.
+When an operation transitions to `SUCCEEDED` or `FAILED`, all replicas must see the post-commit result under the consistency contract. If using read replicas with lag, polling should read from the primary or use a read-your-writes mechanism.
 
-## 9. Configuration và secret phải nhất quán
+## 9. Configuration and Secrets Must Be Consistent
 
-Các replica cần cùng cấu hình logic nhưng không nhất thiết cùng mọi giá trị runtime. Ví dụ endpoint provider, broker API version, database schema version và policy cần tương thích; `POD_NAME`, hostname hoặc worker ID phải khác nhau.
+Replicas need the same logical configuration, though not necessarily every identical runtime value. For instance, provider endpoints, broker API version, database schema version, and policies must be compatible; `POD_NAME`, hostnames, or worker IDs must differ.
 
-Nhóm cấu hình nên được quản lý tập trung:
+Configuration groups that should be centrally managed:
 
-| Cấu hình | Cách quản lý |
+| Setting | How to Manage |
 |---|---|
-| Database URL/pool | Config theo môi trường, endpoint HA và pool size có giới hạn. |
-| Broker authentication | Secret manager/Kubernetes Secret/VCAP services theo nền tảng. |
-| Provider credential | Workload identity hoặc secret store, quyền tối thiểu. |
-| Encryption key | KMS/secret manager; mọi replica cần truy cập key version còn hiệu lực. |
-| OSB/catalog configuration | Versioned configuration, rollout đồng bộ và kiểm tra tương thích. |
-| Worker identity | ID riêng theo replica/process để audit và lease ownership. |
+| Database URL/pool | Environment-specific config, HA endpoint, and bounded pool size. |
+| Broker authentication | Secret manager/Kubernetes Secret/VCAP services depending on platform. |
+| Provider credentials | Workload identity or secret store with least privilege. |
+| Encryption keys | KMS/secret manager; every replica must have access to active key versions. |
+| OSB/catalog configuration | Versioned configuration, synchronized rollout, and compatibility checks. |
+| Worker identity | Unique per-replica/process ID for auditing and lease ownership. |
 
-Không hardcode password trong image hoặc commit vào `application.yml`. Nếu binding credential được mã hóa trong database, mọi replica cần truy cập cùng key material hoặc KMS key alias để giải mã; key rotation phải có giai đoạn tương thích với dữ liệu cũ.
+Do not hardcode passwords in images or commit them into `application.yml`. If binding credentials are encrypted in the database, all replicas must access the same key material or KMS key alias to decrypt them; key rotation must include a compatibility period for older data.
 
-## 10. Load balancing, readiness và liveness
+## 10. Load Balancing, Readiness, and Liveness
 
-Load balancer chỉ nên gửi traffic tới replica đã khởi tạo đủ dependency cần thiết để phục vụ request. Cần phân biệt:
+The load balancer should send traffic only to replicas that have initialized all dependencies required to serve requests. Distinguish between:
 
-- **Liveness:** process còn hoạt động và có thể tiếp tục chạy; lỗi provider tạm thời không nhất thiết phải làm liveness fail.
-- **Readiness:** replica có thể nhận traffic; ví dụ application context đã sẵn sàng, cấu hình hợp lệ và database có thể truy cập theo policy.
-- **Startup probe:** dành thời gian cho ứng dụng khởi động hoặc migration/initialization trước khi liveness bắt đầu.
+- **Liveness:** whether the process is still alive and can keep running; transient provider errors do not necessarily require liveness to fail.
+- **Readiness:** whether the replica can accept traffic; for example, the application context is ready, configuration is valid, and the database is reachable per policy.
+- **Startup probe:** gives the application time for startup or initialization/migrations before liveness begins.
 
-Không đưa mọi dependency vào liveness. Nếu provider tạm thời down mà liveness fail, orchestrator có thể restart tất cả replica liên tục và làm sự cố nặng hơn. Readiness có thể phản ánh database không truy cập được, nhưng cần tránh flapping quá nhanh; dùng timeout, threshold và grace period phù hợp.
+Do not include every dependency in liveness. If a provider goes down temporarily and liveness fails, the orchestrator can continuously restart all replicas and worsen the incident. Readiness can reflect database unreachability, but avoid rapid flapping; use suitable timeouts, thresholds, and grace periods.
 
-Ví dụ cấu hình Spring Boot Actuator và Kubernetes probe:
+Example Spring Boot Actuator and Kubernetes probe configuration:
 
 ```yaml
 management:
@@ -285,172 +285,172 @@ spec:
         periodSeconds: 5
 ```
 
-Đây là ví dụ cấu hình; endpoint health và property phụ thuộc Spring Boot version, security chain và management port. Chỉ expose health endpoint tối thiểu tới mạng probe, bảo vệ các endpoint actuator còn lại.
+This is a sample configuration; exact health endpoints and properties depend on the Spring Boot version, security chain, and management port. Expose only minimal health endpoints to the probe network, and secure the remaining actuator endpoints.
 
-## 11. Graceful shutdown và xử lý worker đang chạy
+## 11. Graceful Shutdown and Handling In-Flight Workers
 
-Khi deploy phiên bản mới hoặc scale down, replica có thể nhận SIGTERM. Nếu process dừng ngay trong lúc xử lý provider call, operation có thể ở trạng thái `RUNNING` mà chưa ghi kết quả.
+When deploying a new version or scaling down, a replica may receive SIGTERM. If the process stops immediately while executing a provider call, the operation may remain in `RUNNING` state without a recorded result.
 
-Ứng dụng nên:
+The application should:
 
-1. Ngừng nhận request mới khi bắt đầu shutdown theo cơ chế server/orchestrator.
-2. Ngừng claim operation mới.
-3. Cho request đang chạy thời gian hoàn tất trong shutdown grace period.
-4. Commit state/result đã xác nhận trước khi đóng connection pool.
-5. Nếu worker không thể hoàn tất, để lease hết hạn và operation có thể được worker khác tiếp quản.
-6. Khi worker mới tiếp quản, kiểm tra provider state/idempotency trước side effect.
+1. Stop accepting new requests when shutdown begins per the server/orchestrator mechanism.
+2. Stop claiming new operations.
+3. Give in-flight requests time to finish within the shutdown grace period.
+4. Commit confirmed states/results before closing connection pools.
+5. If a worker cannot finish, let its lease expire so another worker can take over the operation.
+6. When a new worker takes over, inspect provider state/idempotency before executing side effects.
 
-Không đánh dấu operation `FAILED` chỉ vì JVM bị dừng. Nếu chưa biết provider đã thực hiện side effect hay chưa, lưu trạng thái có thể đối soát (`UNKNOWN`/`RECONCILIATION_REQUIRED`) hoặc để lease hết hạn theo thiết kế.
+Do not mark an operation `FAILED` solely because the JVM was stopped. If it is unknown whether the provider already executed side effects, store a reconcilable state (`UNKNOWN`/`RECONCILIATION_REQUIRED`) or allow the lease to expire by design.
 
-## 12. Scale HTTP replica và worker độc lập
+## 12. Scaling HTTP Replicas and Workers Independently
 
-HTTP request và provider background work có tải khác nhau. Có thể chạy cùng một deployment hoặc tách thành hai workload:
+HTTP requests and provider background work have different load profiles. They can run in the same deployment or be split into two workloads:
 
-| Mô hình | Ưu điểm | Điều kiện |
+| Model | Advantages | Conditions |
 |---|---|---|
-| Cùng replica chạy API và worker | Đơn giản, ít thành phần | Phải giới hạn worker concurrency để không làm nghẽn request. |
-| API deployment riêng, worker deployment riêng | Scale độc lập theo request và backlog | Dùng chung DB/queue, schema và operation contract. |
-| Worker theo loại provider/operation | Cô lập quota và timeout provider | Routing job và quyền credential phải được kiểm soát. |
+| Same replica runs API and worker | Simple, fewer moving parts | Must bound worker concurrency so requests are not starved. |
+| Separate API deployment and worker deployment | Independent scaling by request rate and backlog | Share DB/queue, schema, and operation contract. |
+| Workers split by provider/operation type | Isolates provider quotas and timeouts | Job routing and credential permissions must be controlled. |
 
-Nếu tách worker, API replica vẫn ghi operation/outbox; worker replica xử lý queue. Không để mỗi API Pod tự giữ một scheduler in-memory không có coordination.
+If splitting workers out, API replicas still write operations/outbox records; worker replicas consume the queue. Do not let each API Pod run an uncoordinated in-memory scheduler.
 
-### Concurrency và provider quota
+### Concurrency and Provider Quotas
 
-Scale worker quá nhanh có thể vượt quota provider, tăng rate limit hoặc tạo connection pressure. Cần giới hạn:
+Scaling workers too aggressively can exceed provider quotas, trigger rate limits, or create connection pressure. Bound:
 
-- Số operation đồng thời toàn hệ thống.
-- Số operation đồng thời theo provider account/region.
-- Số request theo tenant/service plan.
-- Timeout, retry budget và backoff.
-- Kích thước connection pool và queue consumer concurrency.
+- Total concurrent operations system-wide.
+- Concurrent operations per provider account/region.
+- Requests per tenant/service plan.
+- Timeouts, retry budgets, and backoff.
+- Connection pool sizes and queue consumer concurrency.
 
-Có thể dùng semaphore phân tán, queue partition hoặc quota store để điều phối giới hạn toàn hệ thống. Semaphore trong JVM chỉ giới hạn một replica; nếu dùng local limit, tổng concurrency sẽ tăng theo số replica.
+You can use distributed semaphores, queue partitions, or quota stores to enforce global limits. An in-JVM semaphore only limits a single replica; using local limits alone causes total concurrency to grow linearly with replica count.
 
-## 13. Rolling deployment và tương thích schema
+## 13. Rolling Deployments and Schema Compatibility
 
-Khi chạy rolling update, phiên bản cũ và mới có thể cùng hoạt động trong một khoảng thời gian. Chúng cùng đọc/ghi shared database nên schema migration phải tương thích ngược trong thời gian rollout.
+During a rolling update, old and new versions may run concurrently for a window of time. Because they read/write the same shared database, schema migrations must remain backward-compatible throughout the rollout.
 
-Chiến lược expand-contract:
+Expand-contract strategy:
 
-1. **Expand:** thêm cột/bảng/index nullable hoặc tương thích với code cũ.
-2. Deploy phiên bản mới có thể đọc cả schema cũ và mới.
-3. Backfill dữ liệu nếu cần bằng job có kiểm soát.
-4. Chuyển write path sang schema mới khi mọi replica tương thích.
-5. **Contract:** chỉ xóa cột/field cũ sau khi không còn replica hoặc worker cũ sử dụng.
+1. **Expand:** add nullable columns/tables/indexes compatible with existing code.
+2. Deploy the new version capable of reading both old and new schemas.
+3. Backfill data if needed via a controlled job.
+4. Switch the write path to the new schema once all replicas are compatible.
+5. **Contract:** drop old columns/fields only after no old replica or worker uses them anymore.
 
-Không deploy một migration phá vỡ schema rồi mới cập nhật replica nếu rolling deployment cho phép hai version chạy song song. Dùng Flyway/Liquibase hoặc công cụ migration tương ứng với một quy trình rõ ràng; tránh để mọi replica cùng chạy migration không được điều phối nếu công cụ/thiết kế không hỗ trợ.
+Do not deploy a breaking schema migration before updating replicas if the rolling deployment allows two versions to run side by side. Use Flyway/Liquibase or a migration tool with a clear workflow; avoid letting all replicas run uncoordinated migrations simultaneously if the tool/design does not support it.
 
-Operation payload và outbox event cũng cần versioning. Worker phiên bản mới có thể nhận event cũ còn trong queue; hãy duy trì backward compatibility hoặc có bước chuyển đổi payload.
+Operation payloads and outbox events also require versioning. New workers may receive older events still sitting in the queue; maintain backward compatibility or include a payload migration step.
 
-## 14. Blue-green và rollback
+## 14. Blue-Green Deployments and Rollbacks
 
-Blue-green deployment chạy song song môi trường cũ và mới, sau đó chuyển traffic khi kiểm tra đạt. Với service broker, cần chú ý cả HTTP traffic lẫn worker:
+A blue-green deployment runs old and new environments in parallel and shifts traffic once checks pass. For a service broker, watch both HTTP traffic and workers:
 
-- Không để blue và green cùng xử lý một operation mà không có claim/idempotency.
-- Cả hai phiên bản phải tương thích với shared database và message schema trong giai đoạn chuyển tiếp.
-- Nếu đổi provider API behavior hoặc credential format, cần migration và rollout theo thứ tự.
-- Khi rollback code, schema vẫn phải tương thích với phiên bản cũ.
-- Không rollback một thay đổi đã tạo side effect provider mà không có reconciliation/compensation phù hợp.
+- Do not allow blue and green to process the same operation without claiming/idempotency.
+- Both versions must be compatible with the shared database and message schemas during the transition.
+- If changing provider API behavior or credential formats, sequence migrations and rollouts carefully.
+- On code rollback, the schema must remain compatible with the older version.
+- Do not roll back a change that already created provider side effects without appropriate reconciliation/compensation.
 
-Rollback binary không thể tự khôi phục database/provider state đã thay đổi. Cần phân biệt rollback deployment với rollback nghiệp vụ.
+Rolling back a binary cannot automatically undo database or provider state changes. Distinguish deployment rollbacks from business/state rollbacks.
 
-## 15. Observability trên nhiều replica
+## 15. Observability Across Multiple Replicas
 
-Log và metric cần giúp xác định replica nào xử lý request nhưng vẫn truy vết được cùng một operation qua các replica.
+Logs and metrics must identify which replica handled a request while still tracing a single operation across replicas.
 
-Log có cấu trúc nên chứa:
+Structured logs should contain:
 
-- `service_instance_id` hoặc `binding_id` khi phù hợp.
-- `operation_id` và correlation/trace ID.
-- `replica_id`/Pod name và worker ID.
-- Operation type, state transition, attempt count.
-- Provider request ID và external resource ID đã được kiểm soát.
-- Thời gian xử lý, error category và retry decision.
+- `service_instance_id` or `binding_id` when appropriate.
+- `operation_id` and correlation/trace ID.
+- `replica_id`/Pod name and worker ID.
+- Operation type, state transitions, and attempt count.
+- Sanitized provider request ID and external resource ID.
+- Duration, error category, and retry decision.
 
-Không log password, token, Authorization header, raw binding credentials hoặc provider response có secret. Không dùng instance ID/operation ID làm metric label không giới hạn vì cardinality lớn; dùng log/trace cho định danh chi tiết.
+Do not log passwords, tokens, Authorization headers, raw binding credentials, or provider responses containing secrets. Do not use unbounded instance IDs/operation IDs as metric labels due to high cardinality; use logs/traces for detailed identifiers.
 
-Metric cần theo dõi:
+Metrics to monitor:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| HTTP request rate/latency/error | Đánh giá tải và chất lượng API. |
-| Active operations by state | Phát hiện backlog hoặc operation bị kẹt. |
-| Outbox/queue backlog and age | Theo dõi độ trễ dispatch/worker. |
-| Worker lease expiry/reclaim | Phát hiện worker chết hoặc xử lý quá lâu. |
-| Provider latency/rate-limit/error | Theo dõi phụ thuộc hạ tầng. |
-| Database pool active/idle/wait | Phát hiện connection exhaustion. |
-| Readiness transitions/restarts | Phát hiện replica không ổn định. |
-| Reconciliation and idempotency conflicts | Phát hiện trạng thái lệch hoặc request xung đột. |
+| HTTP request rate/latency/errors | Evaluate load and API quality. |
+| Active operations by state | Detect backlogs or stuck operations. |
+| Outbox/queue backlog and age | Monitor dispatch/worker lag. |
+| Worker lease expiry/reclaim | Detect dead workers or overly slow processing. |
+| Provider latency/rate-limits/errors | Monitor infrastructure dependencies. |
+| Database pool active/idle/wait | Detect connection exhaustion. |
+| Readiness transitions/restarts | Detect unstable replicas. |
+| Reconciliation and idempotency conflicts | Detect state drift or conflicting requests. |
 
-Dashboard nên phân biệt lỗi do một replica với lỗi toàn hệ thống, provider outage và database outage. Nếu mọi replica cùng lỗi database, restart từng Pod không giải quyết nguyên nhân gốc.
+Dashboards should distinguish single-replica errors from system-wide failures, provider outages, and database outages. If every replica fails on the database, restarting individual Pods will not fix the root cause.
 
-## 16. Kiểm soát database connection pool
+## 16. Controlling Database Connection Pools
 
-Mỗi replica thường có connection pool riêng. Nếu có `N` replica và mỗi pool cho phép `M` connection, tổng số connection tiềm năng gần `N × M`, chưa tính worker, migration và tác vụ quản trị.
+Each replica usually maintains its own connection pool. With `N` replicas and `M` max connections per pool, potential total connections approach `N × M`, excluding workers, migrations, and administrative tasks.
 
-Ví dụ, 6 replica với pool tối đa 20 connection có thể tạo tới 120 connection. Nếu database chỉ chịu được 80 connection cho broker, scale out sẽ gây lỗi dù từng replica chạy ổn khi đứng riêng.
+For example, 6 replicas with a max pool size of 20 can open up to 120 connections. If the database only allows 80 connections for the broker, scaling out will fail even though each replica works fine in isolation.
 
-Hãy:
+Be sure to:
 
-- Tính tổng connection budget cho toàn deployment.
-- Giới hạn pool theo số replica tối đa và tải thực tế.
-- Đặt connection timeout và validation phù hợp.
-- Giữ transaction ngắn; không giữ connection khi gọi provider HTTP.
-- Theo dõi active, idle, pending và timeout.
-- Chừa capacity cho migration, failover và tác vụ vận hành.
-- Dùng pooler nếu kiến trúc/database cần, nhưng kiểm tra transaction/connection semantics.
+- Calculate the total connection budget for the entire deployment.
+- Cap pool size based on maximum replica count and real load.
+- Set appropriate connection timeouts and validation.
+- Keep transactions short; do not hold connections while calling provider HTTP APIs.
+- Monitor active, idle, pending, and timed-out connections.
+- Reserve capacity for migrations, failovers, and operational tasks.
+- Use a pooler if the architecture/database requires one, while verifying transaction/connection semantics.
 
-## 17. Tích hợp Cloud Foundry và Kubernetes
+## 17. Cloud Foundry and Kubernetes Integration
 
 ### Cloud Foundry
 
-Một broker registration trỏ tới endpoint logic của broker. Khi broker chạy nhiều instance sau router/load balancer, mọi instance cần dùng chung database, operation store, provider configuration và broker authentication policy. Không dựa vào việc platform gọi lại đúng một application instance sau retry hoặc polling.
+A broker registration points to the broker's logical endpoint. When the broker runs multiple instances behind the router/load balancer, all instances must share the same database, operation store, provider configuration, and broker authentication policy. Do not rely on the platform hitting the exact same application instance on retries or polling.
 
-Nếu dùng VCAP services hoặc binding môi trường để cấp database/credential cho broker app, mỗi instance cần nhận cùng logical service binding và quyền truy cập phù hợp. Cần xác minh cách platform scale app instances, health check và rolling restart trong foundation đang dùng.
+If using VCAP services or environment bindings to supply database/credentials to the broker app, each instance must receive the same logical service binding and appropriate permissions. Verify how the platform scales app instances, performs health checks, and executes rolling restarts in your foundation.
 
 ### Kubernetes
 
-Deployment có thể chạy nhiều Pod và Service/Ingress phân phối request. Readiness probe loại Pod chưa sẵn sàng khỏi endpoint; liveness probe kiểm tra process. Dùng PersistentVolume cho database riêng chỉ khi kiến trúc thực sự yêu cầu; trong nhiều triển khai broker, database là dịch vụ managed bên ngoài cluster.
+A Deployment can run multiple Pods, and a Service/Ingress distributes requests. Readiness probes remove unready Pods from endpoints; liveness probes check the process. Use PersistentVolumes for a dedicated database only when the architecture truly calls for it; in many broker deployments, the database is a managed service outside the cluster.
 
-Worker có thể là Deployment riêng với replica count và autoscaling theo queue backlog. Nếu dùng CronJob hoặc scheduled task cho reconciliation, cần bảo đảm không chạy đồng thời không kiểm soát; dùng distributed lock/lease hoặc job idempotent.
+Workers can be a separate Deployment with its own replica count and autoscaling driven by queue backlog. If using a CronJob or scheduled task for reconciliation, ensure runs cannot overlap uncontrollably; use distributed locks/leases or idempotent jobs.
 
-Pod disruption budget, termination grace period và rolling update strategy có thể giảm gián đoạn, nhưng không thay thế durable operation state và graceful shutdown trong ứng dụng.
+Pod disruption budgets, termination grace periods, and rolling update strategies reduce disruption, but they do not replace durable operation state and graceful shutdown inside the application.
 
-## 18. Kiểm thử triển khai nhiều replica
+## 18. Testing a Multi-Replica Deployment
 
-Unit test không đủ để chứng minh shared state hoạt động giữa các process. Cần có integration/load/failure test phù hợp:
+Unit tests are not enough to prove shared state works across processes. Run proper integration, load, and failure tests:
 
-1. Gửi provision tới replica A, polling `last_operation` qua replica B; B phải thấy cùng operation.
-2. Gửi hai request cùng `instance_id` đồng thời tới hai replica; chỉ một logical resource được tạo.
-3. Hai worker cùng nhìn thấy một operation; chỉ một worker claim thành công.
-4. Dừng worker sau provider success nhưng trước DB commit; worker khác reconcile cùng resource thay vì tạo mới.
-5. Restart một replica khi operation đang chạy; replica khác tiếp tục phục vụ request/polling.
-6. Database failover làm connection cũ mất; application pool phục hồi và không tạo side effect trùng.
-7. Queue/outbox phát event lặp; consumer deduplicate theo operation/event ID.
-8. Rolling deploy có hai phiên bản cùng chạy; schema và event payload vẫn tương thích.
-9. Scale worker lên; provider quota và database connection budget không bị vượt.
-10. Readiness fail trên một Pod; load balancer ngừng gửi traffic tới Pod đó.
-11. Graceful shutdown ngừng claim job mới và để lease phục hồi job bị dở.
-12. Credential rotation có hiệu lực trên mọi replica và không làm lộ secret.
+1. Send a provision request to replica A and poll `last_operation` through replica B; B must see the same operation.
+2. Send two concurrent requests with the same `instance_id` to two replicas; only one logical resource is created.
+3. Two workers see the same operation simultaneously; only one worker claims it successfully.
+4. Stop a worker after provider success but before DB commit; another worker reconciles the existing resource instead of creating a new one.
+5. Restart a replica while an operation is running; other replicas continue serving requests/polling.
+6. Database failover drops old connections; the application pool recovers without creating duplicate side effects.
+7. The queue/outbox delivers duplicate events; consumers deduplicate by operation/event ID.
+8. During a rolling deploy with two versions running concurrently, schemas and event payloads remain compatible.
+9. Scale workers up; provider quotas and the database connection budget are not exceeded.
+10. Readiness fails on one Pod; the load balancer stops sending traffic to that Pod.
+11. Graceful shutdown stops claiming new jobs and allows leases to recover interrupted jobs.
+12. Credential rotation takes effect across all replicas without exposing secrets.
 
-Nên dùng database/queue test instance và provider fake có thể mô phỏng timeout sau side effect. Kiểm tra số lượng resource thực sự được tạo, trạng thái database và log/metric; chỉ kiểm tra HTTP 200/202 là chưa đủ.
+Use test database/queue instances and a fake provider capable of simulating timeouts after side effects. Verify the actual count of created resources, database state, and logs/metrics; checking only HTTP 200/202 is insufficient.
 
-## 19. Checklist trước khi scale out
+## 19. Pre-Scale-Out Checklist
 
-- Mọi replica dùng chung logical database và operation store.
-- Không lưu instance, binding hoặc operation state chỉ trong memory/session.
-- Instance ID, binding ID, operation ID và provider idempotency key ổn định qua replica.
-- Unique constraint và optimistic locking bảo vệ request cạnh tranh.
-- Worker claim operation bằng lease/queue/lock có coordination dùng chung.
-- Outbox và consumer xử lý at-least-once, không giả định exactly-once.
-- `last_operation` đọc shared state và không tạo side effect.
-- Provider quota và worker concurrency có giới hạn toàn hệ thống.
-- Cấu hình, broker credential, provider secret và encryption key nhất quán/được rotate an toàn.
-- Readiness/liveness được tách đúng; health check không tạo restart storm.
-- Graceful shutdown và lease recovery xử lý operation đang chạy.
-- Database pool được tính theo tổng số replica.
-- Migration và outbox payload tương thích trong rolling/blue-green deployment.
-- Log/trace liên kết operation qua replica nhưng không chứa secret.
-- Có integration test cho multi-replica, concurrency, failover, retry và rollout.
+- All replicas share the same logical database and operation store.
+- Instance, binding, and operation states are never stored solely in memory/sessions.
+- Instance IDs, binding IDs, operation IDs, and provider idempotency keys are stable across replicas.
+- Unique constraints and optimistic locking protect concurrent requests.
+- Workers claim operations via shared, coordinated leases/queues/locks.
+- Outbox and consumers handle at-least-once delivery without assuming exactly-once.
+- `last_operation` reads shared state and triggers no side effects.
+- Provider quotas and worker concurrency have system-wide limits.
+- Configuration, broker credentials, provider secrets, and encryption keys are consistent and rotated safely.
+- Readiness/liveness are properly separated; health checks do not cause restart storms.
+- Graceful shutdown and lease recovery handle in-flight operations.
+- Database pools are sized for the total replica count.
+- Migrations and outbox payloads are compatible across rolling/blue-green deployments.
+- Logs/traces correlate operations across replicas without containing secrets.
+- Integration tests cover multi-replica behavior, concurrency, failover, retries, and rollouts.
 
-Vận hành nhiều bản sao chỉ an toàn khi các replica là những worker stateless trên cùng một trạng thái bền vững. Hãy lưu instance, binding và operation trong shared database; dùng outbox/queue cùng claim lease cho background work; giữ idempotency xuyên request và provider; rồi triển khai health check, graceful shutdown, pool sizing và migration tương thích. Khi đó platform có thể gửi request hoặc polling tới bất kỳ replica healthy nào mà broker vẫn trả kết quả nhất quán và phục hồi được sau khi một process bị dừng.
+Operating multiple replicas is safe only when replicas act as stateless workers over a single durable state store. Store instances, bindings, and operations in a shared database; use an outbox/queue with claim leases for background work; preserve idempotency across requests and providers; and implement health checks, graceful shutdown, pool sizing, and compatible migrations. The platform can then send requests or poll any healthy replica while the broker returns consistent results and recovers cleanly after a process stops.

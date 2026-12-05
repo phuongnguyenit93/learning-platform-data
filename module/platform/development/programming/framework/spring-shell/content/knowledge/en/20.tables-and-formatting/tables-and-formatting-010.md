@@ -1,62 +1,62 @@
-# Giới hạn số dòng để không làm terminal hoặc bộ kiểm thử quá tải
+# Limiting Row Counts to Avoid Overwhelming the Terminal or Test Suite
 
-Một command liệt kê dữ liệu có thể trả về hàng nghìn bản ghi. Nếu in toàn bộ kết quả vào terminal, người dùng khó tìm thông tin cần thiết, output bị đẩy khỏi vùng scrollback và thời gian render tăng lên. Nếu command được gọi qua `ShellTestClient`, toàn bộ nội dung màn hình cũng được giữ lại để kiểm tra, khiến test chậm và tốn bộ nhớ khi dữ liệu quá lớn.
+A listing command can return thousands of records. Printing the entire result to the terminal makes it hard for users to find what they need, pushes output out of the scrollback buffer, and slows down rendering. When the command is invoked via `ShellTestClient`, the entire screen content is also buffered for assertions, making tests slow and memory-heavy when datasets are large.
 
-Giải pháp là giới hạn dữ liệu ngay từ truy vấn, hiển thị theo trang và nói rõ còn bao nhiêu kết quả hoặc cách xem phần tiếp theo. Chỉ giới hạn số dòng sau khi đã tải toàn bộ dữ liệu không giải quyết được chi phí truy vấn và bộ nhớ. Với dữ liệu lớn, cần phân trang ở repository/database hoặc xuất ra file theo luồng riêng.
+The solution is to limit data at the query layer, display results page by page, and clearly state how many results remain or how to view the next slice. Truncating rows only after loading the entire dataset does not eliminate query and memory costs. For large datasets, paginate at the repository/database level or stream output to a file via a separate flow.
 
-## Vì sao phải giới hạn output?
+## Why Limit Output?
 
-Một bảng có 5 cột và 2.000 dòng có thể tạo ra hàng chục nghìn dòng terminal khi nội dung ô bị wrap. Điều đó ảnh hưởng cả người dùng lẫn ứng dụng:
+A table with 5 columns and 2,000 rows can generate tens of thousands of terminal lines once cell content wraps. That impacts both users and the application:
 
-- Người dùng phải cuộn qua quá nhiều output để tìm một bản ghi.
-- Prompt và kết quả command trước bị đẩy xa khỏi vùng dễ quan sát.
-- Terminal emulator phải xử lý nhiều ký tự, đường viền, màu và wrapping.
-- Test phải capture và giữ một lượng output lớn dù chỉ cần xác minh một vài dòng.
-- Log của CI/CD phình to, làm khó việc tìm lỗi và có thể chạm giới hạn lưu trữ.
-- Nếu service tải tất cả bản ghi trước khi cắt bớt, database, heap và mạng vẫn phải chịu chi phí của toàn bộ tập dữ liệu.
+- Users have to scroll through excessive output to find a single record.
+- The prompt and prior command outputs get pushed far out of view.
+- The terminal emulator must process large volumes of characters, borders, colors, and wrapping.
+- Tests must capture and retain massive output even when asserting only a few lines.
+- CI/CD logs bloat, making failures harder to diagnose and risking storage limits.
+- If the service loads every record before slicing, the database, heap, and network still pay the cost of the full dataset.
 
-Giới hạn output là một phần của hợp đồng CLI. Người dùng cần biết command đang hiển thị bao nhiêu bản ghi, cách lấy trang kế tiếp và cách xuất toàn bộ dữ liệu khi thật sự cần.
+Output limits are part of the CLI contract. Users need to know how many records are shown, how to fetch the next page, and how to export the full dataset when truly necessary.
 
-## Phân biệt số dòng, chiều cao terminal và kích thước output
+## Distinguishing Row Count, Terminal Height, and Output Size
 
-Ba giới hạn này có liên quan nhưng không giống nhau:
+These three limits are related but distinct:
 
-| Khái niệm | Đơn vị | Điều được kiểm soát |
+| Concept | Unit | What is controlled |
 |---|---|---|
-| Số bản ghi hiển thị | Rows | Số mục dữ liệu trong bảng |
-| Chiều cao terminal | Terminal lines | Số dòng có thể nhìn thấy trong viewport hiện tại |
-| Kích thước output | Characters/bytes | Lượng dữ liệu được tạo, ghi, capture hoặc lưu |
+| Displayed records | Rows | Number of data items in the table |
+| Terminal height | Terminal lines | Number of lines visible in the current viewport |
+| Output size | Characters/bytes | Volume of data generated, written, captured, or stored |
 
-Một bản ghi có mô tả dài có thể wrap thành nhiều dòng. Vì vậy, 10 bản ghi không nhất thiết chỉ chiếm 10 dòng terminal. Ngược lại, terminal cao 24 dòng không có nghĩa command tự động chỉ được in 24 dòng; terminal có thể có scrollback dài hơn viewport.
+One record with a long description can wrap across many lines. Therefore, 10 records do not necessarily occupy only 10 terminal lines. Conversely, a 24-line terminal does not mean a command is automatically capped at 24 lines; terminals usually have scrollback larger than the viewport.
 
-Spring Shell `Table.render(totalAvailableWidth)` nhận chiều rộng khả dụng để tính kích thước và wrapping của bảng. API này không nhận giới hạn chiều cao hoặc số dòng dữ liệu. `TableModel` cung cấp `getRowCount()`, `getColumnCount()` và `getValue(...)`; số dòng thực tế phụ thuộc dữ liệu trong model. Do đó, hãy giới hạn danh sách trước khi tạo `TableModel` và render bảng.
+Spring Shell's `Table.render(totalAvailableWidth)` accepts available width to compute table sizing and wrapping. This API does not take a height or data-row limit. `TableModel` supplies `getRowCount()`, `getColumnCount()`, and `getValue(...)`; the actual row count depends on the model's data. Therefore, limit the list before constructing `TableModel` and rendering the table.
 
-## Chọn giới hạn mặc định và giới hạn tối đa
+## Choosing Default and Maximum Limits
 
-Một command list nên có:
+A list command should have:
 
-- Kích thước trang mặc định nhỏ, đủ để người dùng quét nhanh.
-- Giới hạn tối đa do ứng dụng kiểm soát.
-- Cách chuyển sang trang tiếp theo hoặc trang trước.
-- Thông báo rõ khi còn kết quả.
-- Một command export riêng nếu người dùng cần toàn bộ dữ liệu.
+- A small default page size that users can scan quickly.
+- An application-enforced hard maximum.
+- A way to navigate to the next or previous page.
+- A clear notice when more results exist.
+- A dedicated export command if users need the full dataset.
 
-Ví dụ chính sách cho command `customer-list`:
+Example policy for a `customer-list` command:
 
-| Tham số | Giá trị ví dụ | Ý nghĩa |
+| Parameter | Example value | Meaning |
 |---|---:|---|
-| `--page` | `0` | Trang đầu tiên, đánh số từ 0 trong API |
-| `--size` | `10` | Mặc định hiển thị 10 bản ghi |
-| Giới hạn `--size` | `50` | Từ chối yêu cầu lớn hơn 50 |
-| `hasNext` | `true/false` | Cho biết còn trang kế tiếp |
+| `--page` | `0` | First page, zero-indexed in the API |
+| `--size` | `10` | Displays 10 records by default |
+| `--size` limit | `50` | Rejects requests larger than 50 |
+| `hasNext` | `true/false` | Indicates whether a next page exists |
 
-Các con số trên là chính sách minh họa, không phải giới hạn cố định của Spring Shell. Hãy chọn giá trị dựa trên độ rộng cột, chiều cao terminal mục tiêu, độ dài nội dung và thời gian truy vấn. Bảng có nhiều cột hoặc ô thường xuyên wrap nên có trang nhỏ hơn.
+These numbers illustrate a policy, not fixed Spring Shell limits. Choose values based on column widths, target terminal height, content length, and query latency. Tables with many columns or frequently wrapping cells should use smaller pages.
 
-Không nên âm thầm đổi `--size=5000` thành 50 mà không báo cho người dùng. Có thể từ chối bằng validation hoặc hiển thị rõ kích thước hiệu lực. Ví dụ dưới đây dùng `@Max(50)` để từ chối yêu cầu vượt giới hạn.
+Do not silently clamp `--size=5000` down to 50 without telling the user. Either reject it via validation or clearly report the effective page size. The example below uses `@Max(50)` to reject out-of-bounds requests.
 
-## Phân trang tại tầng truy vấn
+## Paginating at the Query Layer
 
-Hãy để database hoặc repository chỉ trả về một trang. Với Spring Data, có thể dùng `Pageable` và `Slice`:
+Let the database or repository return only a single page. With Spring Data, you can use `Pageable` and `Slice`:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -83,7 +83,7 @@ class CustomerQueryService {
 }
 ```
 
-Repository khai báo một truy vấn có phân trang:
+The repository declares a paginated query:
 
 ```java
 import org.springframework.data.domain.Slice;
@@ -96,29 +96,29 @@ interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-`CustomerRow` có thể là projection hoặc DTO chứa các cột cần hiển thị, ví dụ `id`, `name`, `status`. Truy vấn cần có thứ tự ổn định như `id ASC`; nếu không có sort ổn định, các trang có thể trùng hoặc bỏ sót bản ghi khi dữ liệu thay đổi.
+`CustomerRow` can be a projection or DTO holding the columns to display, such as `id`, `name`, and `status`. The query needs a deterministic order such as `id ASC`; without stable sorting, pages can duplicate or skip records as data changes.
 
-### Vì sao dùng Slice thay vì lấy tất cả rồi subList?
+### Why Use Slice Instead of Fetching All and Calling subList?
 
-Đoạn code sau chỉ giới hạn phần hiển thị, nhưng đã tải toàn bộ dữ liệu trước đó:
+The following snippet limits only the displayed slice, after having already loaded all data:
 
 ```java
-// Không nên với tập dữ liệu lớn.
+// Avoid for large datasets.
 List<Customer> all = repository.findAll();
 List<Customer> visible = all.subList(0, Math.min(10, all.size()));
 ```
 
-Nó vẫn tốn bộ nhớ theo tổng số bản ghi, có thể tải quan hệ không cần thiết và tạo áp lực lên database/network.
+It still consumes memory proportional to the total record count, may load unnecessary associations, and puts load on the database and network.
 
-Với `Slice`, Spring Data chỉ lấy lượng dữ liệu cần cho trang và xác định có trang tiếp theo hay không. `Page` cũng cung cấp tổng số bản ghi và số trang, nhưng thường cần thêm count query. Nếu command chỉ cần biết còn dữ liệu hay không, `Slice` thường phù hợp hơn.
+With `Slice`, Spring Data fetches only enough rows for the page plus one check to determine whether a next page exists. `Page` also provides total record and page counts, though it typically requires an extra count query. When a command only needs to know whether more data exists, `Slice` is often a better fit.
 
-Nếu không dùng Spring Data, hãy thực hiện giới hạn tương đương trong truy vấn SQL, JDBC hoặc API nguồn dữ liệu. Không gọi `findAll()` rồi mới cắt list ở command.
+If you are not using Spring Data, apply equivalent limits in SQL, JDBC, or the upstream data source API. Never call `findAll()` and slice the list inside the command.
 
-## Command Spring Shell hiển thị một trang
+## Spring Shell Command Displaying a Single Page
 
-Ví dụ sau dùng Spring Shell 4.x annotation model. Command giới hạn kích thước trang bằng Bean Validation, lấy một `Slice` từ service và chỉ render những bản ghi của trang hiện tại.
+The following example uses the Spring Shell 4.x annotation model. The command constrains page size with Bean Validation, fetches a `Slice` from the service, and renders only the current page's records.
 
-Ví dụ giả định ứng dụng đã có Bean Validation provider và Spring Shell validation support được cấu hình để các constraint trên tham số command được thực thi.
+The example assumes a Bean Validation provider and Spring Shell validation support are configured so constraints on command parameters are enforced.
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -139,7 +139,7 @@ class CustomerCommands {
         this.customerQueryService = customerQueryService;
     }
 
-    @Command(name = "customer-list", description = "Liệt kê khách hàng theo trang")
+    @Command(name = "customer-list", description = "List customers by page")
     public void list(
             @Option(longName = "page", defaultValue = "0")
             @Min(0) int page,
@@ -150,10 +150,10 @@ class CustomerCommands {
         Slice<CustomerRow> result = customerQueryService.findPage(page, size);
         var writer = context.outputWriter();
 
-        writer.printf("Trang %d: hiển thị %d bản ghi%s%n",
+        writer.printf("Page %d: showing %d records%s%n",
                 page + 1,
                 result.getNumberOfElements(),
-                result.hasNext() ? " — còn dữ liệu, dùng --page " + (page + 1) : "");
+                result.hasNext() ? " — more available, use --page " + (page + 1) : "");
 
         for (CustomerRow row : result.getContent()) {
             writer.printf("%-12s %-28s %-12s%n",
@@ -173,13 +173,13 @@ class CustomerCommands {
 }
 ```
 
-Trong ví dụ, `page` bắt đầu từ 0 nhưng thông báo hiển thị cho người dùng bắt đầu từ 1. `size` mặc định là 10 và không vượt quá 50. `hasNext()` cho biết có trang tiếp theo mà không cần tải toàn bộ danh sách.
+In this example, `page` is 0-indexed, whereas the user-facing message starts at 1. `size` defaults to 10 and cannot exceed 50. `hasNext()` tells whether a next page exists without loading the full list.
 
-`shorten()` chỉ rút gọn phần tên để hạn chế một ô chiếm quá nhiều chiều ngang. Trong ứng dụng cần hỗ trợ Unicode rộng hoặc ký tự kết hợp, nên dùng bộ tính display width phù hợp terminal thay vì xem `String.length()` là số cột hiển thị chính xác.
+`shorten()` truncates only the name so one cell cannot take excessive horizontal space. In applications supporting wide Unicode or combining characters, use a terminal-aware display width utility instead of treating `String.length()` as exact display columns.
 
-## Render Table từ dữ liệu đã giới hạn
+## Rendering a Table from Limited Data
 
-Nếu dùng table renderer của Spring Shell, hãy tạo model từ `result.getContent()` sau khi truy vấn đã phân trang. Ví dụ dưới đây dùng API Spring Shell 4.x:
+When using Spring Shell's table renderer, build the model from `result.getContent()` after the paginated query. The example below uses the Spring Shell 4.x API:
 
 ```java
 import java.util.List;
@@ -215,7 +215,7 @@ class CustomerTableRenderer {
 }
 ```
 
-Command có thể render bảng với một ngân sách chiều rộng đã xác định bởi adapter hoặc cấu hình ứng dụng:
+The command can render the table with a width budget determined by an adapter or application configuration:
 
 ```java
 Table table = new CustomerTableRenderer().renderCustomerTable(result.getContent());
@@ -223,23 +223,23 @@ context.outputWriter().println(table.render(100));
 context.outputWriter().flush();
 ```
 
-Giá trị `100` là chiều rộng minh họa. Ứng dụng có thể lấy chiều rộng terminal qua thành phần terminal/presentation phù hợp với cấu hình đang dùng. Điều quan trọng với giới hạn số dòng là model chỉ nhận `result.getContent()`, không nhận toàn bộ dữ liệu.
+The value `100` is an illustrative width. Applications can obtain terminal width through the terminal/presentation component matching their setup. What matters for row limiting is that the model receives only `result.getContent()`, never the full dataset.
 
-Trong Spring Shell 3.x, table API nằm trong package `org.springframework.shell.table`. Trong Spring Shell 4.x, table API chuyển sang `org.springframework.shell.jline.tui.table`. Cần dùng package đúng phiên bản; nguyên tắc phân trang trước khi tạo `TableModel` không thay đổi.
+In Spring Shell 3.x, the table API lives in `org.springframework.shell.table`. In Spring Shell 4.x, it moved to `org.springframework.shell.jline.tui.table`. Use the package matching your version; the principle of paginating before constructing `TableModel` remains unchanged.
 
-## Thông báo phần dữ liệu chưa hiển thị
+## Indicating Unshown Data
 
-Không nên cắt bớt kết quả một cách im lặng. Người dùng cần biết:
+Never truncate results silently. Users need to know:
 
-- Có bao nhiêu bản ghi đang được hiển thị.
-- Có trang tiếp theo hay không.
-- Cú pháp để xem trang tiếp theo.
-- Cách lấy toàn bộ dữ liệu nếu nghiệp vụ cho phép.
+- How many records are currently displayed.
+- Whether a next page exists.
+- The exact command syntax to view the next page.
+- How to retrieve the full dataset if business rules permit.
 
-Ví dụ output:
+Example output:
 
 ```text
-Trang 1: hiển thị 10 bản ghi — còn dữ liệu, dùng --page 1
+Page 1: showing 10 records — more available, use --page 1
 
 ID           NAME                         STATUS
 C001         Lan Nguyen                   ACTIVE
@@ -247,59 +247,59 @@ C002         Minh Tran                    ACTIVE
 ...
 ```
 
-Nếu dùng `Page` và đã có tổng số, có thể hiển thị `Đang xem 1–10 trên 1.284 bản ghi`. Nếu dùng `Slice`, có thể chỉ nói `còn dữ liệu` để tránh count query. Không ghi tổng số ước lượng như một con số chính xác.
+If using `Page` and a total count is available, you can show `Showing 1–10 of 1,284 records`. If using `Slice`, stating `more available` avoids an extra count query. Never present an estimated total as an exact count.
 
-Khi không còn trang tiếp theo:
+When no next page remains:
 
 ```text
-Trang 4: hiển thị 6 bản ghi — đã đến cuối danh sách.
+Page 4: showing 6 records — end of list.
 ```
 
-Với kết quả rỗng, thông báo rõ `Không tìm thấy bản ghi phù hợp` thay vì in bảng trống không giải thích.
+For empty results, clearly report `No matching records found` rather than printing an unexplained empty table.
 
-## Chọn phân trang theo số trang hay cursor
+## Choosing Page-Number vs. Cursor Pagination
 
-Offset/page phù hợp với tập dữ liệu vừa phải và giao diện cần điều hướng tới trang cụ thể. Với tập dữ liệu rất lớn hoặc thay đổi liên tục, cursor/keyset pagination thường ổn định và hiệu quả hơn.
+Offset/page pagination suits moderate datasets and interfaces where users jump to specific pages. For very large or rapidly changing datasets, cursor/keyset pagination is usually more stable and efficient.
 
-| Cách phân trang | Cách hoạt động | Phù hợp khi |
+| Pagination style | How it works | Best when |
 |---|---|---|
-| Offset/page | `page=3`, `size=10`; truy vấn bỏ qua 30 dòng rồi lấy 10 | Danh sách vừa phải, người dùng cần nhảy tới trang |
-| Cursor/keyset | Gửi khóa cuối trang trước, ví dụ `after-id=C010`, rồi lấy các ID lớn hơn | Dữ liệu lớn, cập nhật thường xuyên, cần duyệt tuần tự |
-| Stream/export | Đọc tuần tự theo batch và ghi ra file | Người dùng cần toàn bộ dữ liệu, không cần xem trên terminal |
+| Offset/page | `page=3`, `size=10`; query skips 30 rows and takes 10 | Moderate lists where users jump to specific pages |
+| Cursor/keyset | Sends last key from previous page, e.g., `after-id=C010`, and fetches higher IDs | Large datasets, frequent updates, sequential browsing |
+| Stream/export | Reads sequentially in batches and writes to a file | Users need the entire dataset without viewing it in the terminal |
 
-Offset lớn có thể làm database phải bỏ qua nhiều bản ghi. Với cursor, dùng một khóa sắp xếp duy nhất hoặc tổ hợp khóa ổn định để không bỏ sót khi nhiều bản ghi có cùng giá trị sort. Cursor nên được tạo/kiểm tra ở service, không tin dữ liệu cursor tùy ý từ người dùng nếu nó có thể làm lộ phạm vi truy vấn.
+Large offsets can force the database to scan and discard many rows. With cursors, use a unique sort key or stable composite key so rows are not skipped when multiple records share the same sort value. Cursors should be generated and validated on the service side; do not trust arbitrary user-supplied cursor payloads if they could expose query scope.
 
-## Giới hạn độ dài từng ô và tổng output
+## Limiting Individual Cell Length and Total Output
 
-Giới hạn số bản ghi là cần thiết nhưng chưa đủ. Một bản ghi có thể chứa mô tả nhiều kilobyte hoặc xuống dòng. Hãy cân nhắc thêm:
+Limiting record count is necessary but not sufficient. A single record might hold a multi-kilobyte description or embedded newlines. Also consider:
 
-- Giới hạn độ dài hiển thị cho từng cột.
-- Chuẩn hóa hoặc escape newline/tab trong ô để không làm vỡ cấu trúc bảng.
-- Chỉ chọn các cột cần thiết, không tải toàn bộ entity và quan hệ.
-- Giới hạn tổng số ký tự hoặc byte khi command tạo output máy đọc.
-- Đưa nội dung dài sang một command `show` riêng để người dùng xem chi tiết từng bản ghi.
+- Capping display length per column.
+- Normalizing or escaping newlines and tabs in cells so they do not break table structure.
+- Selecting only necessary columns instead of loading full entities and relationships.
+- Bounding total characters or bytes when commands emit machine-readable output.
+- Moving long content to a separate `show` command so users can inspect individual records.
 
-Ví dụ, `customer-list` hiển thị ID, tên và trạng thái; người dùng gọi `customer-show --id C001` để xem địa chỉ, ghi chú và lịch sử dài. Cách này giữ bảng tổng quan gọn và tránh lặp nội dung lớn ở mọi dòng.
+For example, `customer-list` shows ID, name, and status; users run `customer-show --id C001` to inspect full addresses, notes, and history. This keeps summary tables compact and avoids repeating bulky data on every row.
 
-Nếu dữ liệu có newline, tab hoặc ANSI control characters do người dùng nhập, cần escape hoặc loại bỏ theo quy tắc hiển thị. Không để nội dung tự do làm chèn dòng giả, phá bảng hoặc tạo terminal control sequence ngoài ý muốn.
+If data contains user-entered newlines, tabs, or ANSI control characters, escape or strip them according to display rules. Never let free-form content inject fake rows, break table framing, or emit unintended terminal control sequences.
 
-## Khi cần toàn bộ dữ liệu: dùng export thay vì in hết ra terminal
+## When Full Data Is Needed: Export Instead of Printing Everything
 
-Nếu người dùng cần 100.000 bản ghi, terminal không phải đích phù hợp. Cung cấp command export riêng:
+If users need 100,000 records, the terminal is not the right destination. Provide a dedicated export command:
 
 ```text
 customer-export --format csv --output customers.csv
 ```
 
-Export nên đọc dữ liệu theo batch/cursor và ghi tuần tự ra file. Không gom toàn bộ dữ liệu thành một `List` hoặc một `String` lớn nếu không cần thiết. Hãy đóng writer/stream ở đúng nơi sở hữu tài nguyên, xử lý lỗi ghi file và báo số bản ghi đã xuất.
+Exports should read data in batches or via cursors and write sequentially to the file. Do not accumulate the entire dataset into a single `List` or giant `String` unnecessarily. Close writers/streams cleanly where the resource is owned, handle write errors, and report the exported record count.
 
-Nếu export thất bại giữa chừng, không báo `Xuất thành công`. Có thể ghi file tạm rồi đổi tên sau khi hoàn tất để tránh người dùng nhầm file một phần là file hoàn chỉnh. Với file lớn, nên ghi rõ vị trí file và trạng thái cuối cùng.
+If an export fails mid-way, never report `Export succeeded`. Consider writing to a temporary file and renaming it after completion so users never mistake a partial file for a complete one. For large files, state the file path and final status clearly.
 
-## Giới hạn output trong bộ kiểm thử Spring Shell
+## Bounding Output in the Spring Shell Test Suite
 
-Spring Shell test support mô phỏng terminal để command có thể được gọi như người dùng nhập. Trong Spring Shell 3.4.x, terminal giả lập mặc định rộng 80 cột và cao 24 dòng. Có thể đổi bằng `spring.shell.test.terminal-width`, `spring.shell.test.terminal-height` hoặc thuộc tính `terminalWidth`/`terminalHeight` của `@ShellTest`.
+Spring Shell test support emulates a terminal so commands can be invoked as a user would type them. In Spring Shell 3.4.x, the emulated terminal defaults to 80 columns wide by 24 lines high. You can adjust this with `spring.shell.test.terminal-width`, `spring.shell.test.terminal-height`, or the `terminalWidth`/`terminalHeight` attributes on `@ShellTest`.
 
-Ví dụ test với terminal 80x24:
+Example test with an 80x24 terminal:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -321,7 +321,7 @@ class CustomerListCommandTests {
         ShellScreen screen = client.sendCommand("customer-list --page=0 --size=10");
 
         assertThat(screen.lines())
-                .anyMatch(line -> line.contains("hiển thị 10 bản ghi"));
+                .anyMatch(line -> line.contains("showing 10 records"));
         assertThat(screen.lines())
                 .anyMatch(line -> line.contains("C001"));
         assertThat(screen.lines())
@@ -330,85 +330,85 @@ class CustomerListCommandTests {
 }
 ```
 
-`ShellTestClient.sendCommand()` trả về `ShellScreen`; `ShellScreen.lines()` cung cấp các dòng đang được kiểm tra. Test trên dùng fixture có ít nhất 11 khách hàng và xác nhận trang đầu chỉ hiển thị 10 bản ghi. Nên có test riêng cho trang tiếp theo, trang cuối và kết quả rỗng.
+`ShellTestClient.sendCommand()` returns a `ShellScreen`; `ShellScreen.lines()` exposes the rendered lines under test. This test uses a fixture with at least 11 customers and verifies the first page displays only 10 records. Include separate tests for the next page, the last page, and empty results.
 
-### Không dùng hàng nghìn dòng trong mọi ShellTest
+### Avoid Putting Thousands of Rows into Every ShellTest
 
-Một test tích hợp nên dùng fixture nhỏ và có chủ đích. Không cần tạo 100.000 dòng chỉ để xác nhận command áp dụng `size=10`. Hãy kiểm tra service nhận đúng `Pageable` hoặc repository chỉ trả về đúng số bản ghi, rồi kiểm tra một integration test có kích thước vừa đủ.
+Integration tests should use small, purposeful fixtures. There is no need to seed 100,000 rows just to verify that a command applies `size=10`. Verify that the service receives the expected `Pageable` or the repository returns only the requested row count, paired with a modestly sized integration test.
 
-Các test hiệu năng hoặc tải dữ liệu lớn nên chạy riêng, có giới hạn thời gian và bộ nhớ rõ ràng. Không dùng `ShellTestClient` làm benchmark cho việc render hàng trăm nghìn dòng; mục tiêu của nó là kiểm tra tương tác command và output trong terminal giả lập.
+Performance or large-dataset tests should run separately with explicit time and memory budgets. Do not use `ShellTestClient` as a benchmark for rendering hundreds of thousands of lines; its purpose is verifying command interaction and output in an emulated terminal.
 
-### Kiểm tra nhiều kích thước terminal
+### Testing Multiple Terminal Sizes
 
-Một bảng vừa với 120 cột có thể wrap mạnh ở 80 cột. Hãy kiểm tra ít nhất terminal hẹp và terminal tiêu chuẩn:
+A table that fits 120 columns can wrap heavily at 80 columns. Test at least a narrow terminal and a standard terminal:
 
 ```java
 @ShellTest(terminalWidth = 60, terminalHeight = 18)
 class NarrowTerminalTests {
-    // Xác nhận cột quan trọng vẫn đọc được và output không vượt chính sách.
+    // Verify critical columns remain readable and output obeys limits.
 }
 ```
 
-Chiều cao 24 dòng là kích thước terminal giả lập mặc định trong tài liệu Spring Shell 3.4.x, không phải giới hạn số dòng mà mọi command phải tuân theo. Test có thể đặt chiều cao khác để mô phỏng người dùng, nhưng command vẫn cần chính sách pagination riêng.
+A height of 24 lines is the default emulated terminal size in Spring Shell 3.4.x documentation, not a strict line-count cap every command must obey. Tests can specify different heights to simulate users, while commands still need their own pagination policies.
 
-## Các kiểm thử cần có
+## Tests to Include
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Không truyền `--page`/`--size` | Dùng trang 0 và kích thước mặc định |
-| `--size` bằng 0 hoặc âm | Validation từ chối trước khi truy vấn |
-| `--size` lớn hơn mức tối đa | Validation từ chối hoặc áp dụng chính sách có thông báo rõ |
-| Trang đầu có trang tiếp theo | Summary hướng dẫn page tiếp theo |
-| Trang cuối | Không báo còn dữ liệu |
-| Trang vượt quá cuối | Output rỗng với thông báo rõ |
-| Tập dữ liệu rỗng | Không render bảng gây hiểu nhầm |
-| Một ô có nội dung rất dài | Cell được rút gọn/wrap theo chính sách |
-| Dữ liệu có newline/tab | Bảng không bị vỡ cấu trúc |
-| Dataset lớn | Repository chỉ lấy page/cursor, không gọi `findAll()` |
-| Terminal hẹp | Nội dung quan trọng vẫn đọc được |
-| ShellTest output | Screen chỉ chứa số dòng theo chính sách |
-| Export lớn | Dữ liệu được stream/batch và file hoàn tất mới được công bố |
+| Omitting `--page`/`--size` | Uses page 0 and default size |
+| `--size` equal to 0 or negative | Validation rejects before querying |
+| `--size` above maximum | Validation rejects or applies policy with a clear notice |
+| First page with next page | Summary guides how to fetch the next page |
+| Last page | Does not claim more data exists |
+| Page beyond last page | Empty output with a clear message |
+| Empty dataset | Does not render a misleading table |
+| Cell with very long content | Cell is truncated/wrapped per policy |
+| Data with newlines/tabs | Table structure does not break |
+| Large dataset | Repository fetches only page/cursor, never calls `findAll()` |
+| Narrow terminal | Critical content remains readable |
+| ShellTest output | Screen contains only the policy-bounded line count |
+| Large export | Data is streamed/batched and file is announced only on completion |
 
-Nên kiểm tra cả số bản ghi được truy vấn và số bản ghi được render. Nếu chỉ kiểm tra output, service vẫn có thể đang tải toàn bộ database rồi mới cắt list.
+Verify both the number of records queried and the number of records rendered. Testing output alone can still hide a service loading the whole database before slicing the list.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Terminal in hàng nghìn dòng | Command lấy toàn bộ dữ liệu và render trực tiếp | Phân trang với `page`/`size` hoặc cursor |
-| Heap vẫn tăng dù chỉ in 10 dòng | Gọi `findAll()` rồi `subList()` | Đẩy giới hạn xuống repository/database |
-| Test chạy chậm hoặc giữ output rất lớn | Fixture và command tạo quá nhiều dòng trong ShellTestClient | Dùng fixture nhỏ, kiểm tra paging riêng, chạy performance test độc lập |
-| Bảng vẫn dài dù số row ít | Ô có nội dung dài hoặc nhiều newline | Rút gọn cell, escape newline và giới hạn cột |
-| Người dùng nghĩ dữ liệu đã đầy đủ | Cắt output nhưng không thông báo | In số dòng hiển thị và hướng dẫn trang tiếp theo/export |
-| Trang bị trùng hoặc thiếu bản ghi | Sort không ổn định hoặc dữ liệu thay đổi giữa các lần gọi | Dùng sort key duy nhất; cân nhắc cursor/keyset pagination |
-| Trang sâu truy vấn chậm | Offset quá lớn | Chuyển sang cursor/keyset hoặc export theo batch |
-| Table renderer vẫn render tất cả dòng | Giới hạn width bị hiểu nhầm là giới hạn row | Giới hạn model data trước khi gọi `render(width)` |
-| Test pass ở 120 cột nhưng vỡ ở máy người dùng | Chỉ kiểm tra một kích thước terminal | Test thêm width/height hẹp và kiểm tra wrap |
-| Export tạo file một phần nhưng báo thành công | Không kiểm tra lỗi ghi hoặc công bố file quá sớm | Ghi file tạm, xác minh hoàn tất rồi đổi tên |
+| Terminal prints thousands of lines | Command fetches all data and renders directly | Paginate with `page`/`size` or cursor |
+| Heap grows even when printing 10 lines | Calling `findAll()` followed by `subList()` | Push limits down to repository/database |
+| Tests run slowly or buffer huge output | Fixtures and command generate too many lines in ShellTestClient | Use small fixtures, test paging separately, isolate performance tests |
+| Table stays tall despite few rows | Cells have long content or embedded newlines | Truncate cells, escape newlines, and limit columns |
+| Users think output is complete | Output is truncated without notice | Print shown record count and next-page/export instructions |
+| Pages duplicate or skip records | Unstable sort order or data mutates between calls | Sort by a unique key; consider cursor/keyset pagination |
+| Deep pages query slowly | Large offset | Switch to cursor/keyset or batch export |
+| Table renderer still renders all rows | Width limit mistaken for row limit | Limit model data before calling `render(width)` |
+| Tests pass at 120 columns but break on user machines | Only tested one terminal width | Add narrow width/height tests and check wrapping |
+| Export writes partial file yet reports success | Missing write-error checks or publishing file too early | Write to a temp file, verify completion, then rename |
 
-## Quy trình triển khai
+## Implementation Workflow
 
-1. Xác định command chỉ để xem nhanh hay cần xuất toàn bộ dữ liệu.
-2. Chọn page size mặc định và hard maximum dựa trên chiều cao terminal, số cột và độ dài ô.
-3. Validate page/size; không âm thầm nhận một giới hạn quá lớn.
-4. Thực hiện pagination tại repository/database hoặc API nguồn dữ liệu.
-5. Dùng thứ tự ổn định; chọn cursor/keyset nếu offset lớn hoặc dữ liệu thay đổi thường xuyên.
-6. Chỉ tạo `TableModel` từ trang dữ liệu đã giới hạn.
-7. In summary về số dòng và trạng thái còn dữ liệu; cung cấp cú pháp xem trang kế tiếp.
-8. Giới hạn độ dài ô và escape nội dung có thể phá cấu trúc bảng.
-9. Dùng command export riêng để stream toàn bộ dữ liệu ra file.
-10. Kiểm thử page boundary, hard maximum, output line count, terminal dimensions và truy vấn dữ liệu thực sự có giới hạn.
+1. Decide whether the command is for quick inspection or full-dataset export.
+2. Pick default and hard-maximum page sizes based on terminal height, column count, and cell length.
+3. Validate page/size; never silently accept an oversized limit.
+4. Implement pagination at the repository/database or upstream API layer.
+5. Use deterministic sorting; choose cursor/keyset if offsets grow large or data changes frequently.
+6. Construct `TableModel` only from the limited page of data.
+7. Print a summary of row count and remaining-data state; show the syntax for the next page.
+8. Bound cell lengths and escape content that could break table layout.
+9. Provide a separate export command to stream full datasets to a file.
+10. Test page boundaries, hard maximums, output line counts, terminal dimensions, and actual query limits.
 
-Giới hạn số dòng ở tầng truy vấn, model và output giúp command giữ được tốc độ, terminal dễ đọc và test có kích thước ổn định. Người dùng vẫn có thể tiếp cận toàn bộ dữ liệu qua pagination hoặc export mà không phải tải và in toàn bộ kết quả trong một lần.
+Limiting row counts at the query, model, and output layers keeps commands fast, terminals readable, and tests predictably sized. Users can still reach the entire dataset via pagination or export without loading and printing everything at once.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.3 API — Table](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html): `Table.render(int totalAvailableWidth)` nhận chiều rộng khả dụng để render.
-- [Spring Shell 4.0.3 API — TableModel](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModel.html): hợp đồng `getRowCount()`, `getColumnCount()` và `getValue(...)`.
-- [Spring Shell 4.0.3 API — ArrayTableModel](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/ArrayTableModel.html): table model được tạo từ mảng hai chiều theo hàng.
-- [Spring Shell 4.0.3 API — TableBuilder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html): cấu hình formatter, sizing, wrapping và alignment cho bảng.
-- [Spring Shell 3.4.3 API — TableModel](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/table/TableModel.html): hợp đồng table model trong package 3.x.
-- [Spring Shell 3.4 — Testing Settings](https://docs.spring.io/spring-shell/reference/3.4/testing/settings.html): terminal giả lập mặc định 80x24 và cách cấu hình width/height trong test.
-- [Spring Shell 4.0.3 API — ShellTestClient](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html): gửi command và nhận output màn hình trong test.
-- [Spring Shell 4.0.3 API — ShellScreen](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellScreen.html): truy cập các dòng output qua `lines()`.
-- [Spring Shell — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html): ghi output qua `CommandContext.outputWriter()` và flush writer.
+- [Spring Shell 4.0.3 API — Table](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html): `Table.render(int totalAvailableWidth)` accepts available width for rendering.
+- [Spring Shell 4.0.3 API — TableModel](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModel.html): contract for `getRowCount()`, `getColumnCount()`, and `getValue(...)`.
+- [Spring Shell 4.0.3 API — ArrayTableModel](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/ArrayTableModel.html): table model built from a row-major two-dimensional array.
+- [Spring Shell 4.0.3 API — TableBuilder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html): configuring formatters, sizing, wrapping, and alignment for tables.
+- [Spring Shell 3.4.3 API — TableModel](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/table/TableModel.html): table model contract in the 3.x package.
+- [Spring Shell 3.4 — Testing Settings](https://docs.spring.io/spring-shell/reference/3.4/testing/settings.html): default 80x24 emulated terminal and configuring width/height in tests.
+- [Spring Shell 4.0.3 API — ShellTestClient](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html): sending commands and capturing screen output in tests.
+- [Spring Shell 4.0.3 API — ShellScreen](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellScreen.html): accessing output lines via `lines()`.
+- [Spring Shell — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html): writing output via `CommandContext.outputWriter()` and flushing the writer.

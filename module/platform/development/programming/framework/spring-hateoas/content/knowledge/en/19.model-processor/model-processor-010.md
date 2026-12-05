@@ -1,42 +1,42 @@
-# Kiểm thử processor
+# Testing Processors
 
-Trong Spring HATEOAS, `RepresentationModelProcessor<T>` cho phép bổ sung hoặc điều chỉnh một representation sau khi controller hoặc assembler đã tạo xong model. Processor thường dùng cho những liên kết cần được bổ sung xuyên nhiều luồng, chẳng hạn link thanh toán cho đơn hàng đang chờ thanh toán hoặc link hỗ trợ theo ngữ cảnh người dùng. Kiểm thử processor cần xác nhận logic xử lý model, điều kiện thêm link và việc Spring tự động áp dụng processor trước khi response được tuần tự hóa.
+In Spring HATEOAS, `RepresentationModelProcessor<T>` lets you enrich or adjust a representation after the controller or assembler has finished building the model. Processors are typically used for links that need to be added across multiple flows, such as a payment link for orders awaiting payment or a support link based on user context. Testing a processor requires verifying its model-processing logic, its link-addition conditions, and that Spring automatically applies the processor before the response is serialized.
 
-`RepresentationModelProcessor<T>` có một phương thức `process(T model)` và trả về model sau xử lý. Kiểu generic `T` xác định loại representation mà processor nhắm tới, ví dụ `EntityModel<OrderResponse>` hoặc `CollectionModel<EntityModel<OrderResponse>>`. Spring HATEOAS phân tích kiểu này để chọn processor phù hợp khi xử lý giá trị trả về từ controller Spring MVC.
+`RepresentationModelProcessor<T>` defines a single method `process(T model)` and returns the processed model. The generic type `T` specifies the representation type the processor targets, such as `EntityModel<OrderResponse>` or `CollectionModel<EntityModel<OrderResponse>>`. Spring HATEOAS inspects this type to select matching processors when handling return values from Spring MVC controllers.
 
-## Processor khác assembler như thế nào?
+## How Does a Processor Differ from an Assembler?
 
-Assembler tạo representation từ đối tượng nghiệp vụ. Processor nhận representation đã được tạo và điều chỉnh thêm. Hai thành phần có thể cùng tham gia vào một response nhưng giải quyết hai trách nhiệm khác nhau.
+An assembler builds a representation from a domain object. A processor receives an already-created representation and adjusts it further. Both components can participate in the same response, yet they handle distinct responsibilities.
 
-| Thành phần | Thời điểm | Trách nhiệm | Ví dụ |
+| Component | Timing | Responsibility | Example |
 |---|---|---|---|
-| `RepresentationModelAssembler` | Khi chuyển domain object thành model | Tạo content và các link cốt lõi của tài nguyên | `Order` thành `EntityModel<OrderResponse>` với `self`, `customer` |
-| `RepresentationModelProcessor` | Sau khi model được tạo | Bổ sung hoặc điều chỉnh thông tin hypermedia theo mối quan tâm dùng chung | Thêm link `payment` cho đơn hàng đang chờ thanh toán |
+| `RepresentationModelAssembler` | When converting a domain object into a model | Creates content and core resource links | `Order` into `EntityModel<OrderResponse>` with `self`, `customer` |
+| `RepresentationModelProcessor` | After the model has been created | Adds or adjusts hypermedia info for shared concerns | Adding a `payment` link for orders awaiting payment |
 
-Ví dụ, `OrderController` và `OrderModelAssembler` chỉ cần hiểu về đơn hàng. Một processor riêng có thể bổ sung link thanh toán mà không buộc phần xử lý đơn hàng phải phụ thuộc trực tiếp vào `PaymentController`.
+For example, `OrderController` and `OrderModelAssembler` only need to know about orders. A separate processor can add the payment link without forcing order-handling code to depend directly on `PaymentController`.
 
-Processor nên tập trung vào việc điều chỉnh representation. Tránh biến nó thành nơi thực hiện thao tác ghi dữ liệu hoặc điều phối quy trình nghiệp vụ. Nếu link phụ thuộc capability hoặc quyền người dùng, processor có thể nhận thông tin từ một service chuyên trách; endpoint đích vẫn phải kiểm tra quyền khi client gửi request.
+A processor should focus on adjusting the representation. Avoid turning it into a place for write operations or business workflow orchestration. If a link depends on capabilities or user permissions, the processor can receive that decision from a dedicated service; the target endpoint must still enforce permissions when the client sends a request.
 
-## Cách Spring áp dụng processor
+## How Spring Applies Processors
 
-Một processor được đăng ký thành Spring bean, chẳng hạn bằng `@Component` hoặc `@Bean`. Với Spring MVC, cơ chế xử lý giá trị trả về sẽ tìm processor có kiểu generic phù hợp với `RepresentationModel` mà controller trả về, gọi `process(...)`, rồi chuyển model đã xử lý cho bước ghi HTTP response.
+A processor is registered as a Spring bean, for example via `@Component` or `@Bean`. With Spring MVC, return-value handling locates processors whose generic type matches the `RepresentationModel` returned by the controller, invokes `process(...)`, and passes the processed model to the HTTP response writing step.
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B[Controller gọi service / assembler]
-    B --> C[EntityModel hoặc CollectionModel]
-    C --> D[Spring tìm RepresentationModelProcessor phù hợp]
+    A[HTTP request] --> B[Controller calls service / assembler]
+    B --> C[EntityModel or CollectionModel]
+    C --> D[Spring finds matching RepresentationModelProcessor]
     D --> E[process(model)]
-    E --> F[RepresentationModel đã xử lý]
+    E --> F[Processed RepresentationModel]
     F --> G[HTTP message converter]
     G --> H[HAL JSON response]
 ```
 
-Điểm quan trọng khi kiểm thử là gọi trực tiếp `processor.process(model)` chỉ kiểm tra logic bên trong processor. Nó không xác nhận processor đã được đăng ký thành bean hoặc Spring MVC đã tự động gọi processor. Muốn xác nhận toàn bộ luồng, cần có kiểm thử tích hợp gọi endpoint thực tế.
+A key testing point is that calling `processor.process(model)` directly only tests the logic inside the processor. It does not prove the processor is registered as a bean or that Spring MVC automatically invokes it. To verify the entire flow, you need an integration test calling an actual endpoint.
 
-## Ví dụ processor thêm link thanh toán
+## Example Processor Adding a Payment Link
 
-Giả sử API trả đơn hàng với trạng thái và ID:
+Suppose the API returns an order with status and ID:
 
 ```java
 import java.util.UUID;
@@ -50,7 +50,7 @@ public enum OrderStatus {
 public record OrderResponse(UUID id, OrderStatus status) {}
 ```
 
-Processor chỉ thêm link `payment` khi đơn hàng đang chờ thanh toán. Nó cũng kiểm tra relation đã có để tránh thêm trùng link nếu model đã được xử lý trước đó:
+The processor only adds the `payment` link when the order is awaiting payment. It also checks for the existing relation to avoid adding duplicate links if the model was processed previously:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -77,11 +77,11 @@ public class PaymentLinkProcessor
 }
 ```
 
-Processor có kiểu `RepresentationModelProcessor<EntityModel<OrderResponse>>`, nên nó nhắm tới representation `EntityModel<OrderResponse>`. Nó không xử lý một DTO bất kỳ hoặc `EntityModel<CustomerResponse>`. Điều kiện trạng thái giúp link chỉ xuất hiện khi khả năng thanh toán được công bố. Việc kiểm tra `hasLink("payment")` giúp xử lý lặp lại an toàn hơn.
+The processor has type `RepresentationModelProcessor<EntityModel<OrderResponse>>`, so it targets `EntityModel<OrderResponse>` representations. It does not process an arbitrary DTO or `EntityModel<CustomerResponse>`. The status condition ensures the link only appears when payment capability is advertised. Checking `hasLink("payment")` makes repeated processing safer.
 
-## Unit test cho phương thức process()
+## Unit Testing the process() Method
 
-Unit test nên kiểm tra từng nhánh logic bằng cách tạo model trực tiếp rồi gọi `process(...)`. Không cần khởi động Spring context nếu processor không phụ thuộc bean khác.
+Unit tests should verify each logic branch by creating a model directly and calling `process(...)`. There is no need to start a Spring context if the processor has no bean dependencies.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -125,13 +125,13 @@ class PaymentLinkProcessorTest {
 }
 ```
 
-Hai test kiểm tra trường hợp link phải xuất hiện và trường hợp link phải vắng mặt. Có thể bổ sung test khi model đã có link `payment` để xác nhận processor không thêm relation trùng. Nếu processor nhận một collaborator như `PaymentCapabilityService`, hãy mock collaborator và kiểm tra processor sử dụng kết quả capability đúng cách.
+These two tests verify the case where the link must appear and the case where it must be absent. You can add a test where the model already has a `payment` link to confirm the processor does not add a duplicate relation. If the processor takes a collaborator such as `PaymentCapabilityService`, mock the collaborator and verify the processor uses the capability result properly.
 
-Unit test này không xác nhận cơ chế generic dispatch của Spring. Nó chỉ xác nhận rằng khi được gọi với một model, processor xử lý model đó đúng.
+This unit test does not verify Spring's generic dispatch mechanism. It only verifies that when called with a model, the processor handles that model correctly.
 
-## Kiểm thử Spring MVC tự động gọi processor
+## Testing Automatic Spring MVC Processor Invocation
 
-Để xác nhận processor được đăng ký và áp dụng tự động, tạo một controller trả `EntityModel<OrderResponse>`:
+To confirm the processor is registered and automatically applied, create a controller returning `EntityModel<OrderResponse>`:
 
 ```java
 import java.util.UUID;
@@ -159,7 +159,7 @@ public class OrderController {
 }
 ```
 
-Vì `PaymentLinkProcessor` là `@Component`, Spring Boot sẽ đăng ký bean khi package của nó được component scan. Kiểm thử tích hợp bằng MockMvc xác nhận link được thêm vào response HAL:
+Because `PaymentLinkProcessor` is annotated with `@Component`, Spring Boot registers the bean when its package is component-scanned. An integration test using MockMvc confirms the link is added to the HAL response:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -199,11 +199,11 @@ class PaymentLinkProcessorMvcTest {
 }
 ```
 
-Test này đi qua Spring MVC return-value handling và HTTP message converter. Nếu unit test `process(...)` thành công nhưng assertion `_links.payment` trong MockMvc thất bại, hãy kiểm tra processor có phải Spring bean không, generic type có khớp kiểu model controller trả về không và cấu hình Spring HATEOAS có được nạp trong test context không.
+This test exercises Spring MVC return-value handling and the HTTP message converter. If the `process(...)` unit test passes while the `_links.payment` assertion in MockMvc fails, check whether the processor is a Spring bean, whether the generic type matches the model returned by the controller, and whether Spring HATEOAS configuration is loaded in the test context.
 
-## Kiểm thử processor cho loại model khác
+## Testing Processors for Other Model Types
 
-Processor có thể nhắm tới `CollectionModel` thay vì `EntityModel`. Ví dụ, processor cấp collection thêm link tìm kiếm vào danh sách đơn hàng:
+A processor can target `CollectionModel` instead of `EntityModel`. For example, a collection-level processor adds a search link to the order list:
 
 ```java
 import org.springframework.hateoas.CollectionModel;
@@ -228,9 +228,9 @@ public class OrderCollectionProcessor implements
 }
 ```
 
-Khi collection có phần tử, cơ chế dispatch có thể phân tích kiểu của các phần tử để xác định processor phù hợp. Nhưng với collection rỗng, Java type erasure khiến runtime không thể suy ra đầy đủ kiểu phần tử chỉ từ nội dung collection. Theo mặc định, processor nhắm tới collection có thể không được gọi cho một `CollectionModel` rỗng.
+When a collection has elements, the dispatch mechanism can inspect element types to determine matching processors. With an empty collection, however, Java type erasure prevents the runtime from inferring the full element type solely from collection contents. By default, a collection-targeting processor may not be invoked for an empty `CollectionModel`.
 
-Để cung cấp kiểu phần tử dự phòng, tạo collection rỗng cùng `fallbackType`:
+To provide a fallback element type, create the empty collection with `fallbackType`:
 
 ```java
 import org.springframework.core.ParameterizedTypeReference;
@@ -244,13 +244,13 @@ CollectionModel<EntityModel<OrderResponse>> emptyOrders =
                 );
 ```
 
-Hoặc với collection chứa một kiểu phần tử đơn giản, dùng `CollectionModel.empty(OrderModel.class)` hoặc `withFallbackType(OrderModel.class)`. Khi test processor cho collection, cần có ít nhất một trường hợp collection rỗng để phát hiện lỗi dispatch do thiếu thông tin kiểu.
+Or for a collection holding a simple element type, use `CollectionModel.empty(OrderModel.class)` or `withFallbackType(OrderModel.class)`. When testing a collection processor, include at least one empty-collection test case to catch dispatch failures caused by missing type information.
 
-## Kiểm thử processor cho collection rỗng
+## Testing Processors for Empty Collections
 
-Unit test gọi trực tiếp `process(...)` vẫn có thể thành công dù Spring không tự chọn processor cho collection rỗng. Vì vậy, nên có một test tích hợp trả collection rỗng qua controller và xác nhận link do processor thêm vẫn xuất hiện.
+A unit test calling `process(...)` directly can still pass even when Spring fails to select the processor for an empty collection. Therefore, add an integration test that returns an empty collection through the controller and verifies the processor-added link still appears.
 
-Ví dụ phương thức controller:
+Example controller method:
 
 ```java
 @GetMapping
@@ -262,7 +262,7 @@ public CollectionModel<EntityModel<OrderResponse>> all() {
 }
 ```
 
-Trong MockMvc, gọi `GET /api/orders` với `Accept: application/hal+json` và xác nhận:
+In MockMvc, invoke `GET /api/orders` with `Accept: application/hal+json` and assert:
 
 ```java
 mockMvc.perform(get("/api/orders").accept(MediaTypes.HAL_JSON))
@@ -270,68 +270,68 @@ mockMvc.perform(get("/api/orders").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._links.search.href").value("/api/orders/search"));
 ```
 
-Test này kiểm tra đồng thời việc giữ fallback type, generic matching, đăng ký processor và HAL serialization. Nếu bỏ `withFallbackType(...)`, processor có thể không được gọi cho collection rỗng dù test gọi trực tiếp `process(...)` vẫn pass.
+This test verifies fallback type retention, generic matching, processor registration, and HAL serialization all at once. If you omit `withFallbackType(...)`, the processor may not be invoked for the empty collection even though a direct `process(...)` test still passes.
 
-## Kiểm thử nhiều processor và tính ổn định
+## Testing Multiple Processors and Stability
 
-Một ứng dụng có thể có nhiều processor cùng nhắm tới một loại representation, ví dụ processor thêm link thanh toán và processor thêm link hỗ trợ. Khi đó, kiểm thử nên xác nhận response cuối có đủ các relation cần thiết và không có link ngoài điều kiện.
+An application can have multiple processors targeting the same representation type, such as one processor adding a payment link and another adding a support link. In that case, tests should verify the final response contains all required relations and no out-of-condition links.
 
-Nếu một processor phụ thuộc vào thay đổi của processor khác, tránh dựa vào thứ tự ngầm định. Hãy thiết kế các processor độc lập hoặc gom logic có thứ tự bắt buộc vào một thành phần có trách nhiệm rõ ràng. Khi dự án chủ động cấu hình thứ tự bean, hãy kiểm tra hành vi thực tế trong integration test thay vì chỉ kiểm tra từng `process(...)` riêng lẻ.
+If one processor depends on changes made by another processor, avoid relying on implicit ordering. Design processors to be independent or consolidate strictly ordered logic into a single component with a clear responsibility. When a project explicitly configures bean ordering, verify actual behavior in an integration test rather than testing each `process(...)` in isolation.
 
-Processor nên có tính lặp an toàn (idempotent) khi có thể: chạy lại không tạo thêm link trùng hoặc làm thay đổi response ngoài dự kiến. Có thể kiểm tra điều này bằng cách gọi `process(...)` hai lần trên cùng model và xác nhận mỗi relation chỉ có một link theo hợp đồng.
+Processors should be idempotent whenever possible: running them again should not create duplicate links or alter the response unexpectedly. You can verify this by calling `process(...)` twice on the same model and confirming each relation has only one link per contract.
 
-## Kiểm thử processor có phụ thuộc service hoặc quyền
+## Testing Processors That Depend on Services or Permissions
 
-Spring HATEOAS cho phép processor dùng service để quyết định thêm, bỏ hoặc điều chỉnh link dựa trên trạng thái hoặc ngữ cảnh người dùng. Khi đó, unit test nên mock dependency và kiểm tra cả nhánh cho phép lẫn nhánh từ chối.
+Spring HATEOAS allows a processor to use a service to decide whether to add, omit, or adjust links based on state or user context. In that case, unit tests should mock the dependency and test both allow and deny branches.
 
-Ví dụ về cách kiểm tra:
+Testing matrix example:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Service xác nhận đơn hàng có thể thanh toán | Có link `payment` |
-| Service xác nhận đơn hàng đã thanh toán | Không có link `payment` |
-| Người dùng không có quyền thanh toán | Không công bố link `payment` |
-| Service lỗi | Lỗi được xử lý theo chính sách ứng dụng, không âm thầm tạo link sai |
+| Service confirms order can be paid | `payment` link is present |
+| Service confirms order is already paid | `payment` link is absent |
+| User lacks permission to pay | `payment` link is not advertised |
+| Service fails | Error is handled per application policy without silently creating an invalid link |
 
-Không gọi hệ thống ngoài hoặc database thật trong unit test processor. Dùng mock hoặc fake collaborator để kiểm tra quyết định biểu diễn. Với integration test, chỉ bật những thành phần cần thiết và dùng dữ liệu test có thể kiểm soát.
+Do not call external systems or a real database in processor unit tests. Use mocks or fake collaborators to verify presentation decisions. For integration tests, enable only the required components and use controlled test data.
 
-## Processor trong Spring Data REST
+## Processors in Spring Data REST
 
-Nếu ứng dụng dùng Spring Data REST, `RepresentationModelProcessor<EntityModel<T>>` còn là extension point để điều chỉnh representation của entity do repository exporter tạo ra. Spring Data REST tự phát hiện các bean processor phù hợp và gọi chúng khi tạo representation cho entity tương ứng.
+If an application uses Spring Data REST, `RepresentationModelProcessor<EntityModel<T>>` also serves as an extension point to customize entity representations produced by repository exporters. Spring Data REST automatically detects matching processor beans and invokes them when building representations for the corresponding entity.
 
-Đường đi này khác với controller Spring MVC tự viết. Vì vậy, nếu processor được dùng cho endpoint repository export, hãy kiểm thử endpoint Spring Data REST thực tế. Test một controller tự viết không chứng minh repository exporter cũng đang áp dụng processor đúng như mong đợi.
+This code path differs from a hand-written Spring MVC controller. Therefore, if a processor is used for repository-exported endpoints, test the actual Spring Data REST endpoint. Testing a custom controller does not prove the repository exporter is applying the processor as expected.
 
-## Những lỗi thường gặp khi kiểm thử processor
+## Common Mistakes When Testing Processors
 
-| Lỗi | Vì sao xảy ra | Cách xử lý |
+| Mistake | Why It Happens | How to Fix |
 |---|---|---|
-| Chỉ gọi `process()` trong unit test | Chưa kiểm tra Spring có tự gọi processor hay không | Bổ sung MockMvc integration test |
-| Processor không được đăng ký thành bean | Spring không phát hiện processor | Dùng `@Component` hoặc khai báo `@Bean` |
-| Generic type không khớp | Processor không được chọn cho model trả về | Khai báo đúng `RepresentationModelProcessor<EntityModel<...>>` hoặc kiểu collection tương ứng |
-| Test collection chỉ có phần tử | Không phát hiện lỗi dispatch của collection rỗng | Kiểm thử empty collection và dùng `withFallbackType(...)` |
-| Chỉ kiểm tra link tồn tại | `href` có thể sai hoặc relation không đúng | Kiểm tra cả relation và URI |
-| Processor thêm link không điều kiện | Client thấy thao tác không phù hợp trạng thái | Kiểm thử trạng thái cho phép và không cho phép |
-| Processor tạo link trùng khi chạy lại | Response có nhiều link cùng relation | Kiểm tra link đã tồn tại và test tính idempotent |
-| Test controller tự viết thay cho Spring Data REST | Không kiểm tra đúng pipeline exporter | Gọi endpoint repository export trong test riêng |
+| Only calling `process()` in unit tests | Fails to test whether Spring automatically calls the processor | Add MockMvc integration tests |
+| Processor is not registered as a bean | Spring does not detect the processor | Use `@Component` or declare a `@Bean` |
+| Generic type mismatch | Processor is not selected for the returned model | Declare the exact `RepresentationModelProcessor<EntityModel<...>>` or matching collection type |
+| Testing only non-empty collections | Fails to catch dispatch failure on empty collections | Test empty collections and use `withFallbackType(...)` |
+| Checking only that a link exists | `href` may be wrong or the relation incorrect | Assert both the relation and the URI |
+| Processor adds links unconditionally | Clients see operations invalid for the current state | Test both allowed and disallowed states |
+| Processor creates duplicate links when re-run | Response contains multiple links for the same relation | Check for existing links and test idempotency |
+| Testing a hand-written controller instead of Spring Data REST | Fails to test the exporter pipeline | Call the repository-exported endpoint in dedicated tests |
 
-## Checklist kiểm thử processor
+## Processor Testing Checklist
 
-1. Kiểm thử trực tiếp `process(model)` với từng trạng thái quan trọng.
-2. Xác nhận content và các link cũ được giữ nguyên nếu processor chỉ có nhiệm vụ bổ sung link.
-3. Xác nhận link mới có đúng relation và `href`.
-4. Kiểm tra processor không thêm link khi điều kiện nghiệp vụ hoặc quyền không cho phép.
-5. Đăng ký processor thành Spring bean và kiểm thử controller bằng MockMvc.
-6. Kiểm tra response được tuần tự hóa theo media type hypermedia đã chọn.
-7. Nếu xử lý `CollectionModel`, kiểm thử collection có phần tử và collection rỗng với fallback type.
-8. Nếu có nhiều processor hoặc Spring Data REST, kiểm thử đúng pipeline tích hợp đang sử dụng.
+1. Test `process(model)` directly for each significant state.
+2. Verify content and existing links remain intact when the processor's job is only to add links.
+3. Verify the new link has the expected relation and `href`.
+4. Verify the processor does not add the link when business conditions or permissions disallow it.
+5. Register the processor as a Spring bean and test the controller with MockMvc.
+6. Verify the response is serialized in the selected hypermedia media type.
+7. When handling `CollectionModel`, test both non-empty collections and empty collections with a fallback type.
+8. When multiple processors or Spring Data REST are involved, test the exact integration pipeline in use.
 
-## Kết luận
+## Conclusion
 
-`RepresentationModelProcessor` giúp điều chỉnh representation sau khi assembler đã tạo model, đặc biệt phù hợp với các link cần bổ sung xuyên nhiều controller hoặc theo ngữ cảnh dùng chung. Kiểm thử đầy đủ cần kết hợp unit test cho `process(...)` và integration test để xác nhận Spring tự động áp dụng processor, generic type được khớp và response HAL chứa đúng link. Với `CollectionModel` rỗng, hãy cung cấp fallback type để cơ chế dispatch có đủ thông tin nhận diện processor.
+`RepresentationModelProcessor` helps adjust a representation after the assembler has built the model, making it especially suitable for links added across multiple controllers or shared contexts. Thorough testing combines unit tests for `process(...)` with integration tests confirming Spring automatically applies the processor, matches the generic type, and includes the right links in the HAL response. For an empty `CollectionModel`, supply a fallback type so the dispatch mechanism has enough information to identify the processor.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference – Representation Model Processors](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.representation-model-processors): cách đăng ký và áp dụng processor, xử lý collection rỗng.
-- [RepresentationModelProcessor API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelProcessor.html): hợp đồng `process(T model)`.
-- [CollectionModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/CollectionModel.html): `empty(...)` và `withFallbackType(...)`.
-- [Spring Data REST – Customizing JSON Output](https://docs.spring.io/spring-data/rest/reference/customizing/customizing-json-output.html): tích hợp processor với repository exporter.
+- [Spring HATEOAS Reference – Representation Model Processors](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.representation-model-processors): how to register and apply processors, and handling empty collections.
+- [RepresentationModelProcessor API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelProcessor.html): contract for `process(T model)`.
+- [CollectionModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/CollectionModel.html): `empty(...)` and `withFallbackType(...)`.
+- [Spring Data REST – Customizing JSON Output](https://docs.spring.io/spring-data/rest/reference/customizing/customizing-json-output.html): processor integration with repository exporters.

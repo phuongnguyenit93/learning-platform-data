@@ -1,27 +1,27 @@
-# Chỉ định bảng đích và kiểu kết quả ánh xạ
+# Specifying the Target Table and Mapped Result Type
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **bảng Cassandra thực sự được truy vấn** với **kiểu Java dùng để ánh xạ kết quả**, dù hai thông tin thường được suy ra từ cùng một entity.
-- Dùng `@Table`, `@Column`, `@PrimaryKey` và `CassandraTemplate.select(…)` để đọc đúng bảng, đúng kiểu trong trường hợp thông thường.
-- Sử dụng fluent API `query(DomainType.class).inTable("...").as(ResultType.class).matching(query).all()` khi cần chỉ định tường minh bảng và kiểu kết quả.
-- Lựa chọn kết quả là **entity đầy đủ**, **interface projection**, **DTO** hoặc xử lý trực tiếp row/statement tùy nhu cầu.
-- Hiểu khi nào `select(String cql, Class<T>)` đọc một bảng do câu CQL chỉ định, còn `Class<T>` chủ yếu phục vụ ánh xạ kết quả.
-- Viết truy vấn CQL đúng partition key/clustering key, giới hạn số cột, kiểm soát paging và nhận diện sai lệch schema, alias và tên cột.
-- Tránh nhầm lẫn giữa việc thay đổi bảng đích, kết quả ánh xạ và ranh giới nhất quán của nhiều bảng được nhân bản theo truy vấn.
+- Distinguish the **actual Cassandra table being queried** from the **Java type used to map results**, even though both are often derived from the same entity.
+- Use `@Table`, `@Column`, `@PrimaryKey`, and `CassandraTemplate.select(…)` to read the right table and type in standard cases.
+- Use the fluent API `query(DomainType.class).inTable("...").as(ResultType.class).matching(query).all()` when you need to specify the table and result type explicitly.
+- Choose between **full entities**, **interface projections**, **DTOs**, or raw row/statement handling depending on your needs.
+- Understand how `select(String cql, Class<T>)` reads the table specified by the CQL query while `Class<T>` primarily governs result mapping.
+- Write CQL queries with valid partition/clustering keys, restrict columns, control paging, and diagnose schema, alias, and column-name mismatches.
+- Avoid confusing changing the target table, result mapping, and consistency boundaries across multiple denormalized query tables.
 
-Bài thuộc chương **CassandraTemplate** của **SPRING_DATA_CASSANDRA**: sử dụng Spring Data Cassandra để thao tác Apache Cassandra qua entity mapping, repository, `CassandraTemplate` và CQL. Trong Cassandra, thiết kế bảng theo **đường truy vấn**, partition key, consistency level, paging và kích thước partition là những yếu tố quyết định. Template hỗ trợ biểu đạt các thao tác đó bằng Java, nhưng không biến một truy vấn trái với cấu trúc khóa thành truy vấn hiệu quả.
+This lesson belongs to the **CassandraTemplate** chapter of **SPRING_DATA_CASSANDRA**: using Spring Data Cassandra to interact with Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL. In Cassandra, designing tables around **query paths**, partition keys, consistency levels, paging, and partition size are decisive factors. The template helps express those operations in Java, yet cannot turn a query violating key structure into an efficient one.
 
-## 1. Bảng đích và kiểu kết quả là hai quyết định khác nhau
+## 1. Target Table and Result Type Are Two Independent Decisions
 
-Hãy tưởng tượng dịch vụ đơn hàng có hai màn hình:
+Imagine an order service with two screens:
 
-1. Xem chi tiết đơn theo `order_id`.
-2. Xem 20 đơn gần nhất của một khách hàng trong một tháng.
+1. View order details by `order_id`.
+2. View a customer's 20 most recent orders in a month.
 
-Để phục vụ hai đường đọc, ứng dụng có thể có hai bảng vật lý:
+To serve both read paths, the application may maintain two physical tables:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -46,42 +46,42 @@ CREATE TABLE orders_by_customer_month (
 );
 ~~~
 
-Cùng một đơn hàng có thể xuất hiện trong hai bảng, vì Cassandra thường **nhân bản dữ liệu theo mô hình đọc**. Nếu chỉ cần giao diện danh sách đơn, ứng dụng không nhất thiết tải đầy đủ object nghiệp vụ từ bảng chi tiết.
+The same order can appear in both tables because Cassandra commonly **duplicates data across read models**. If you only need the order list UI, the application does not necessarily have to load the full business object from the details table.
 
-Một request có hai câu hỏi độc lập:
+A request involves two independent questions:
 
-| Câu hỏi | Được quyết định bởi | Ví dụ |
+| Question | Determined By | Example |
 | --- | --- | --- |
-| **Đọc từ bảng nào?** | `FROM` của CQL, `@Table` của domain class, hoặc fluent `inTable` | `orders_by_customer_month` |
-| **Ánh xạ các row trả về thành kiểu Java nào?** | `Class<T>` của phương thức `select` hoặc fluent `as` | `OrderByCustomerMonth`, `OrderListItem` |
+| **Which table to read from?** | CQL `FROM`, `@Table` on the domain class, or fluent `inTable` | `orders_by_customer_month` |
+| **Which Java type to map returned rows into?** | `Class<T>` on `select`, or fluent `as` | `OrderByCustomerMonth`, `OrderListItem` |
 
-Hai câu hỏi có thể trùng đáp án về ý tưởng: ta thường đọc bảng `orders_by_id` và nhận một entity `OrderById`. Nhưng khi viết dashboard, export hay endpoint đọc danh sách, **bảng nguồn vẫn như cũ**, trong khi kiểu kết quả có thể là DTO ít trường hơn.
+Conceptually, both questions often share an answer: we usually read `orders_by_id` and receive an `OrderById` entity. Yet when building dashboards, exports, or list endpoints, **the source table stays the same**, while the result type can be a narrower DTO.
 
-### 1.1. Luồng xử lý
+### 1.1. Processing Flow
 
 ~~~mermaid
 flowchart TD
-    A["Service cần danh sách đơn"] --> B["Chọn bảng: orders_by_customer_month"]
-    B --> C["Xây điều kiện theo partition key"]
+    A["Service needs order list"] --> B["Choose table: orders_by_customer_month"]
+    B --> C["Build conditions by partition key"]
     C --> D["CassandraTemplate / CQL"]
     D --> E["Cassandra Java Driver"]
-    E --> F["Rows từ bảng vật lý"]
+    E --> F["Rows from physical table"]
     F --> G["MappingCassandraConverter"]
     G --> H["OrderByCustomerMonth"]
     G --> I["OrderListItem DTO"]
     G --> J["OrderListProjection interface"]
 ~~~
 
-- **Bảng nguồn** quyết định CQL được thực thi và những cột thực sự tồn tại.
-- **Domain type** giúp Spring Data biết metadata bảng, tên cột, primary key và cách chuyển tên property trong tiêu chí truy vấn.
-- **Kiểu kết quả** giúp converter xây dựng entity/DTO hoặc projection từ những cột đã trả về.
-- **Cassandra Java Driver** giải mã CQL type và thực thi câu lệnh; nó không tự hiểu nghiệp vụ quan hệ như JPA.
+- **Source table** determines the CQL executed and which columns actually exist.
+- **Domain type** tells Spring Data the table metadata, column names, primary key, and how to translate property names in query criteria.
+- **Result type** guides the converter when constructing entities, DTOs, or projections from the returned columns.
+- **Cassandra Java Driver** decodes CQL types and executes statements; it has no built-in relational ORM semantics like JPA.
 
-Spring Data Cassandra dùng `MappingCassandraConverter` theo mặc định để đọc row thành object Java. Cấu hình converter/type codec phù hợp vẫn cần thiết nếu kiểu domain đặc biệt không có chuyển đổi mặc định.
+Spring Data Cassandra uses `MappingCassandraConverter` by default to materialize rows into Java objects. Registering custom converters/type codecs is still required if specialized domain types lack default conversions.
 
-## 2. Trường hợp đơn giản: @Table quyết định bảng
+## 2. The Simple Case: @Table Determines the Table
 
-Nếu một Java class đại diện trực tiếp cho một bảng:
+When a Java class directly represents a table:
 
 ~~~java
 import java.math.BigDecimal;
@@ -112,11 +112,11 @@ public class OrderById {
     public OrderById() {
     }
 
-    // Constructors, getters và setters còn lại...
+    // Remaining constructors, getters, and setters...
 }
 ~~~
 
-`@Table("orders_by_id")` là metadata về bảng cho các operation dựa trên `OrderById.class`. Khi ứng dụng đọc theo ID:
+`@Table("orders_by_id")` provides table metadata for operations using `OrderById.class`. When reading by ID:
 
 ~~~java
 import java.util.UUID;
@@ -136,9 +136,9 @@ public class OrderReader {
 }
 ~~~
 
-CassandraTemplate có thể suy bảng `orders_by_id` từ `@Table`; kiểu `OrderById.class` cũng là kiểu nhận kết quả. `selectOneById` trả về object hoặc `null` nếu không có row, theo hợp đồng API/version. Lớp service cần chuyển thành `Optional`, ngoại lệ hoặc HTTP 404 theo nhu cầu.
+`CassandraTemplate` infers `orders_by_id` from `@Table`; `OrderById.class` also acts as the result type. `selectOneById` returns the object or `null` when no row exists, per the API/version contract. The service layer should translate that to `Optional`, an exception, or HTTP 404 as appropriate.
 
-Nếu cần điều kiện thay vì trực tiếp theo ID:
+When conditions are needed instead of direct ID lookup:
 
 ~~~java
 import static org.springframework.data.cassandra.core.query.Criteria.where;
@@ -151,11 +151,11 @@ Query q = query(where("order_id").is(orderId));
 OrderById order = template.selectOne(q, OrderById.class);
 ~~~
 
-Vẫn có hai quyết định: bảng là `orders_by_id` theo entity, và kiểu trả về là `OrderById`. `@Column("order_id")` hay `@PrimaryKey("order_id")` giúp chuyển giữa tên property `orderId` và tên cột `order_id`.
+There are still two decisions: the table is `orders_by_id` via the entity, and the return type is `OrderById`. `@Column("order_id")` or `@PrimaryKey("order_id")` maps between the Java property `orderId` and the CQL column `order_id`.
 
-### 2.1. getTableName để kiểm tra metadata
+### 2.1. getTableName to Inspect Metadata
 
-Khi nghi ngờ bảng được chọn không đúng, bạn có thể kiểm tra metadata:
+When suspecting the wrong table is being targeted, inspect the metadata:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -164,17 +164,17 @@ CqlIdentifier tableName = template.getTableName(OrderById.class);
 System.out.println(tableName.asCql(true));
 ~~~
 
-`getTableName(Class<?>)` trả về một `CqlIdentifier` của driver, có xử lý đúng quy tắc định danh CQL. Kiểm tra này giúp xác minh tên bảng trong mapping; nó **không xác minh bảng đó thực sự tồn tại trên cluster**. Kiểm tra schema riêng trong `cqlsh` hoặc metadata của Cassandra.
+`getTableName(Class<?>)` returns a driver `CqlIdentifier` handling CQL identifier quoting rules properly. This verifies the mapped table name; it **does not verify that the table actually exists on the cluster**. Verify the schema separately in `cqlsh` or Cassandra system metadata.
 
-### 2.2. @Table không tạo bảng khi ứng dụng đọc
+### 2.2. @Table Does Not Create Tables on Reads
 
-Nếu `@Table("orders_by_id")` tồn tại trong Java nhưng bảng CQL chưa được tạo hoặc tên không khớp, lời gọi select có thể thất bại với lỗi schema. Annotation không tự tạo keyspace/bảng trừ khi ứng dụng đã được cấu hình quản lý schema tương ứng. Với production, thường tạo schema bằng migration được kiểm soát.
+If `@Table("orders_by_id")` exists in Java while the CQL table has not been created or names mismatch, `select` calls will fail with a schema error. The annotation does not auto-create keyspaces or tables unless the application is configured with schema management actions. In production, schemas are typically managed through controlled migrations.
 
-Nếu đổi `@Table` trong Java từ `orders_by_id` sang `orders_archive`, dữ liệu cũ **không tự di chuyển** sang bảng mới. Chỉ đường đọc/ghi dựa vào mapping thay đổi; phải có quy trình di chuyển dữ liệu nếu cần.
+Changing `@Table` in Java from `orders_by_id` to `orders_archive` **does not migrate existing data** to the new table. Only the mapping-based read/write target changes; a dedicated data migration process is required if needed.
 
-## 3. Bảng có khóa ghép: domain type mô tả đường truy cập
+## 3. Composite-Key Tables: Domain Type Describes the Access Path
 
-Bảng `orders_by_customer_month` có partition key ghép `(customer_id, month_bucket)` và clustering columns `created_at, order_id`. Để minh họa việc ánh xạ DTO về sau, ví dụ chọn khai báo các thành phần khóa **trực tiếp trên entity**. Nhờ vậy, `orderId` và `createdAt` là các property cấp cao nhất của domain type.
+`orders_by_customer_month` has composite partition key `(customer_id, month_bucket)` and clustering columns `created_at, order_id`. To keep later DTO projection examples clean, this example declares key components **directly on the entity**, making `orderId` and `createdAt` top-level properties of the domain type.
 
 ~~~java
 import java.math.BigDecimal;
@@ -229,13 +229,13 @@ public class OrderByCustomerMonth {
     public OrderByCustomerMonth() {
     }
 
-    // Constructors, getters và setters còn lại...
+    // Remaining constructors, getters, and setters...
 }
 ~~~
 
-**Lưu ý:** Spring Data Cassandra cũng hỗ trợ `@PrimaryKeyClass` và `@PrimaryKey` với khóa nhúng, nhưng khi đó tên property của khóa nằm dưới một object trung gian. Nếu dùng khóa nhúng cùng projection/DTO, phải xác minh cách framework xử lý property path và cột được chọn. Ở đây, entity dùng khóa trực tiếp để phần `as(OrderListItem.class)` ở dưới có các property tương ứng rõ ràng. Đoạn mã Java lược bỏ getters/setters và constructor phục vụ mapping để tập trung vào cấu trúc khóa.
+**Note:** Spring Data Cassandra also supports `@PrimaryKeyClass` and `@PrimaryKey` with embedded key objects, in which case key property names sit beneath an intermediate object. If combining embedded keys with projections/DTOs, verify how your framework version resolves property paths and selected columns. Here, the entity declares key fields directly so `as(OrderListItem.class)` below has straightforward matching properties. Getters/setters and mapping constructors are omitted to highlight key structure.
 
-Truy vấn “20 đơn mới nhất của khách trong tháng”:
+Querying "a customer's 20 newest orders in a month":
 
 ~~~java
 Query q = query(where("customer_id").is(customerId))
@@ -246,19 +246,19 @@ List<OrderByCustomerMonth> items =
     template.select(q, OrderByCustomerMonth.class);
 ~~~
 
-Ở đây:
+Here:
 
-- `OrderByCustomerMonth.class` quy định **bảng theo `@Table`** và **kiểu kết quả**.
-- `where("customer_id")` + `where("month_bucket")` xác định đầy đủ partition key.
-- `limit(20)` giới hạn số hàng trả về trong CQL; không phải số trang của API.
-- `WITH CLUSTERING ORDER BY (created_at DESC, ...)` cho phép lấy đơn mới nhất **trong partition** trước theo thứ tự khai báo.
-- Nếu cần danh sách liên tục qua hai tháng, ứng dụng phải biết đọc các bucket tương ứng và ghép kết quả; Cassandra không tự ORDER BY toàn cụm.
+- `OrderByCustomerMonth.class` specifies **the table via `@Table`** and **the result type**.
+- `where("customer_id")` + `where("month_bucket")` supplies the complete partition key.
+- `limit(20)` caps the rows returned by CQL; it is not an API page number.
+- `WITH CLUSTERING ORDER BY (created_at DESC, ...)` returns the newest orders **within the partition** first per the schema ordering.
+- To return a continuous list across two months, the application must query the corresponding buckets and merge results; Cassandra does not perform cluster-wide `ORDER BY`.
 
-## 4. Khi muốn chọn bảng tường minh: fluent inTable(…)
+## 4. Choosing the Table Explicitly: Fluent inTable(…)
 
-`CassandraTemplate` cũng cung cấp **fluent API** để tách biệt bảng truy vấn khỏi domain type.
+`CassandraTemplate` also provides a **fluent API** to decouple the queried table from the domain type.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -288,17 +288,17 @@ public class CustomerOrderReader {
 }
 ~~~
 
-API `query(DomainType.class)` bắt đầu bằng **kiểu domain**, sau đó:
+The `query(DomainType.class)` API starts with the **domain type**, then:
 
-1. `inTable("orders_by_customer_month")` **ghi đè tên bảng vật lý** mà thao tác sẽ đọc.
-2. `matching(q)` đưa điều kiện và tùy chọn truy vấn vào operation.
-3. `all()` thực thi, trả một danh sách object theo kiểu hiện hành.
+1. `inTable("orders_by_customer_month")` **overrides the physical table name** read by the operation.
+2. `matching(q)` applies query criteria and options to the operation.
+3. `all()` executes and returns a list of objects of the active result type.
 
-Trong trường hợp ví dụ, `inTable` lặp lại cùng tên bảng trong `@Table` nhằm minh họa cú pháp. Khi class đã có annotation đúng, **không bắt buộc** gọi `inTable`.
+In this example, `inTable` repeats the same name as `@Table` purely to demonstrate syntax. When the class already has the right annotation, calling `inTable` is **optional**.
 
-### 4.1. Khi nào inTable thực sự hữu ích?
+### 4.1. When Is inTable Truly Useful?
 
-Giả sử cùng một layout dữ liệu tồn tại ở hai bảng có schema tương thích:
+Suppose the exact same data layout exists in two tables with compatible schemas:
 
 ~~~sql
 CREATE TABLE orders_by_customer_month_archive (
@@ -315,7 +315,7 @@ CREATE TABLE orders_by_customer_month_archive (
 );
 ~~~
 
-Chúng có **cùng tên cột, kiểu và khóa**, nhưng đường vận hành/lưu trữ khác nhau. Khi service muốn đọc archive:
+They share **identical column names, types, and keys**, while differing in operational lifecycle or storage tier. When the service reads archived orders:
 
 ~~~java
 List<OrderByCustomerMonth> archived =
@@ -325,13 +325,13 @@ List<OrderByCustomerMonth> archived =
         .all();
 ~~~
 
-Bảng `orders_by_customer_month_archive` là **đích thật của CQL**, còn metadata `OrderByCustomerMonth.class` vẫn được dùng để chuyển tên property và đọc kết quả. Cách dùng này chỉ hợp lý khi hai schema thực sự tương thích. Nếu bảng archive khác loại khóa, tên cột hoặc kiểu CQL, cần tạo domain mapping riêng hoặc điều chỉnh câu lệnh/projection đúng thực tế.
+`orders_by_customer_month_archive` is the **actual CQL target**, while `OrderByCustomerMonth.class` metadata still translates property names and decodes results. This works cleanly only when the two schemas are genuinely compatible. If the archive table differs in key structure, column names, or CQL types, define a separate domain mapping or adjust statements/projections accordingly.
 
-Không nên dùng `inTable` như cách ngẫu nhiên chọn một bảng bất kỳ rồi mong converter tự sửa sai mọi khác biệt schema.
+Never use `inTable` to point at an arbitrary table and expect the converter to paper over schema mismatches.
 
-### 4.2. inTable nhận String hoặc CqlIdentifier
+### 4.2. inTable Accepts String or CqlIdentifier
 
-Fluent API có overload với chuỗi và với `com.datastax.oss.driver.api.core.CqlIdentifier`:
+The fluent API has overloads accepting `String` and `com.datastax.oss.driver.api.core.CqlIdentifier`:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -346,31 +346,31 @@ List<OrderByCustomerMonth> archived =
         .all();
 ~~~
 
-`CqlIdentifier` giúp xử lý cú pháp định danh CQL, đặc biệt khi schema dùng identifier có chữ hoa hoặc dấu ngoặc kép. Ví dụ tên `"OrderArchive"` **có phân biệt chữ hoa** khác với `orderarchive` do Cassandra chuẩn hóa định danh không quoted.
+`CqlIdentifier` handles CQL identifier syntax properly, especially when schemas use uppercase or quoted identifiers. For instance, `"OrderArchive"` is **case-sensitive** and distinct from `orderarchive` because Cassandra lowercases unquoted identifiers.
 
-Tên bảng không phải tham số có thể bind bằng dấu `?` như giá trị `customer_id`. Nếu bảng được chọn theo cấu hình động, hãy dùng **allowlist** các bảng đã được provision và kiểm tra quyền, thay vì nối trực tiếp tên do người dùng gửi vào câu CQL.
+Table names are not bind parameters like `?` values for `customer_id`. If a table is selected dynamically from configuration, use an **allowlist** of provisioned tables and enforce authorization rather than feeding user-supplied strings into CQL.
 
-### 4.3. Hạn chế của chọn bảng động
+### 4.3. Limitations of Dynamic Table Selection
 
-Cassandra vốn thiết kế bảng theo access pattern. Tự tạo một bảng mới cho mỗi khách hàng hoặc chọn bảng bằng HTTP parameter thường kéo theo:
+Cassandra models tables around access patterns. Creating a separate table per customer or picking tables via HTTP parameters commonly leads to:
 
-- Schema proliferation, tăng chi phí metadata và vận hành.
-- Khó áp dụng migration/repair/backup/retention đồng nhất.
-- Khó xác minh partition key và paging của mọi bảng.
-- Nguy cơ đọc nhầm dữ liệu giữa tenant nếu routing hoặc phân quyền sai.
+- Schema proliferation, inflating metadata and operational overhead.
+- Difficulty applying consistent migrations, repairs, backups, and retention.
+- Difficulty verifying partition keys and paging across every table.
+- Risk of cross-tenant data exposure if routing or authorization slips.
 
-Nếu nhiều tenant dùng **cùng** access pattern, đa số trường hợp nên cân nhắc `tenant_id` trong partition key hoặc kiến trúc tenant isolation có chủ đích, không mặc định “mỗi tenant một bảng”.
+When tenants share **the same** access pattern, in most cases include `tenant_id` in the partition key or use an intentional tenant-isolation architecture rather than defaulting to "one table per tenant."
 
-## 5. Kiểu kết quả khác kiểu domain: fluent as(…)
+## 5. Result Type Differing from Domain Type: Fluent as(…)
 
-Một màn hình danh sách có thể chỉ cần bốn trường:
+A list screen might need only four fields:
 
 - `order_id`
 - `created_at`
 - `status`
 - `total_amount`
 
-Ta không cần trả toàn bộ entity có nhiều trường nội bộ. Fluent template hỗ trợ:
+We do not need to return full entities carrying internal fields. The fluent template supports:
 
 ~~~java
 List<OrderListItem> items =
@@ -381,19 +381,19 @@ List<OrderListItem> items =
         .all();
 ~~~
 
-**Ý nghĩa rất quan trọng:**
+**Critical semantics:**
 
-- `query(OrderByCustomerMonth.class)` giữ **domain type**, nơi Spring Data lấy mapping của bảng và property để dựng CQL.
-- `inTable(...)` chọn **bảng vật lý**.
-- `as(OrderListItem.class)` chọn **kiểu Java của kết quả**.
-- `matching(q)` giữ điều kiện query.
-- `all()` bắt đầu thực thi và trả `List<OrderListItem>`.
+- `query(OrderByCustomerMonth.class)` sets the **domain type**, from which Spring Data reads table/property mappings to build CQL.
+- `inTable(...)` selects the **physical table**.
+- `as(OrderListItem.class)` selects the **Java result type**.
+- `matching(q)` supplies query criteria.
+- `all()` executes the query and returns `List<OrderListItem>`.
 
-Thứ tự gọi trên là cú pháp hợp lệ của fluent API. Có thể bỏ `inTable` nếu đúng bảng đã được xác định bằng `@Table`.
+The call order above follows valid fluent API chaining. `inTable` can be omitted if `@Table` already points to the right table.
 
-### 5.1. DTO dạng record
+### 5.1. Record-Based DTOs
 
-Với Java/Spring Data hỗ trợ record-based projection, một DTO có thể được viết:
+With Java/Spring Data versions supporting record projections, a DTO can be written as:
 
 ~~~java
 import java.math.BigDecimal;
@@ -409,15 +409,15 @@ public record OrderListItem(
 }
 ~~~
 
-Mục tiêu là một object chỉ có đúng các field màn hình dùng. Tên component và tên property của domain cần khớp theo cơ chế mapping; ví dụ `orderId` của domain được map tới cột `order_id`, `totalAmount` map tới `total_amount`.
+The goal is an object containing strictly the fields used by the UI. Component names must align with domain property names via the mapping mechanism—for example, `orderId` maps to column `order_id`, and `totalAmount` maps to `total_amount`.
 
-Khi dùng DTO có constructor, Spring Data dựa trên metadata/parameter names để biết trường cần đọc. Hãy đảm bảo dự án giữ thông tin tên tham số biên dịch (khi cần) hoặc dùng annotation constructor phù hợp, đồng thời kiểm tra khả năng project sang record trong **phiên bản Spring Data Cassandra** đang chạy.
+For constructor-based DTOs, Spring Data relies on metadata/parameter names to identify which fields to read. Ensure your build retains parameter name metadata (when needed) or uses appropriate constructor annotations, and verify record projection support in your **Spring Data Cassandra version**.
 
-Với DTO class có nhiều constructor, cần giúp framework chọn constructor bằng `@PersistenceCreator` khi thích hợp. Nếu DTO chứa logic tùy biến phức tạp, nên tách bước mapping trong service để dễ kiểm soát.
+For DTO classes with multiple constructors, help the framework select the right constructor with `@PersistenceCreator` where appropriate. If DTO construction involves complex transformation logic, keep a separate mapping step in the service for clarity.
 
-### 5.2. Interface projection
+### 5.2. Interface Projections
 
-Có thể dùng interface đóng (closed projection):
+You can use a closed interface projection:
 
 ~~~java
 import java.math.BigDecimal;
@@ -432,7 +432,7 @@ public interface OrderListView {
 }
 ~~~
 
-Và truy vấn:
+And query:
 
 ~~~java
 List<OrderListView> views =
@@ -442,25 +442,25 @@ List<OrderListView> views =
         .all();
 ~~~
 
-Spring Data có thể tạo projection proxy cho interface, ánh xạ getter tới các thuộc tính được hỗ trợ của domain. Với **closed projection** (getter khớp property), framework có cơ sở để tối ưu các cột cần đọc. Với **open projection** dùng SpEL/`@Value`, framework có thể phải tải nhiều dữ liệu hơn vì biểu thức có thể truy cập thuộc tính ngoài danh sách getter.
+Spring Data can create a projection proxy implementing the interface, mapping getters to supported domain properties. With **closed projections** (getters matching domain properties), the framework has metadata to optimize selected columns. With **open projections** using SpEL/`@Value`, the framework may need to fetch more columns because expressions can reference properties outside the getter list.
 
-Không nên xem projection là tính năng “tự động giảm network payload trong mọi trường hợp”. Cần xác minh CQL được phát sinh và những cột thật sự được chọn. Một số cấu hình `Query`, converter hoặc projection type có thể khiến select lấy đủ tất cả cột.
+Do not treat projections as "automatic network payload reduction in all cases." Inspect the generated CQL and which columns are actually selected. Certain `Query` configurations, converters, or projection types can still cause all columns to be selected.
 
-### 5.3. Bảng nguồn, domain type và result type độc lập ra sao?
+### 5.3. How Independent Are Source Table, Domain Type, and Result Type?
 
-| Trường hợp | Cấu hình | Kết quả |
+| Case | Configuration | Result |
 | --- | --- | --- |
-| Đọc entity theo annotation | `operations.query(OrderById.class).all()` | Bảng theo `@Table("orders_by_id")`, trả `OrderById` |
-| Ghi đè bảng tương thích | `query(OrderByCustomerMonth.class).inTable("..._archive").all()` | Đọc archive, trả `OrderByCustomerMonth` |
-| Chỉ đổi kiểu trả về | `query(OrderByCustomerMonth.class).as(OrderListItem.class).all()` | Đọc bảng mặc định, trả DTO |
-| Ghi đè cả hai | `query(OrderByCustomerMonth.class).inTable("..._archive").as(OrderListItem.class).all()` | Đọc archive, trả DTO |
-| CQL tường minh | `select("SELECT ... FROM ...", OrderListItem.class)` | `FROM` trong CQL quyết định bảng, class quyết định mapping |
+| Read entity via annotation | `operations.query(OrderById.class).all()` | Table from `@Table("orders_by_id")`, returns `OrderById` |
+| Override with compatible table | `query(OrderByCustomerMonth.class).inTable("..._archive").all()` | Reads archive, returns `OrderByCustomerMonth` |
+| Change only return type | `query(OrderByCustomerMonth.class).as(OrderListItem.class).all()` | Reads default table, returns DTO |
+| Override both | `query(OrderByCustomerMonth.class).inTable("..._archive").as(OrderListItem.class).all()` | Reads archive, returns DTO |
+| Explicit CQL | `select("SELECT ... FROM ...", OrderListItem.class)` | CQL `FROM` determines table; class determines mapping |
 
-Điểm cuối đặc biệt quan trọng: **`select(String cql, Class<T>)` không lấy `@Table` của `T` để thay thế `FROM` đã ghi trong chuỗi CQL.** Nó thực thi query do bạn đưa vào rồi ánh xạ các row sang kiểu `T`.
+The last point is especially important: **`select(String cql, Class<T>)` does not take `@Table` from `T` to replace the `FROM` clause in your CQL string.** It executes the query you provide and maps returned rows into `T`.
 
-## 6. select(Query, Class<T>) và select(String CQL, Class<T>) khác gì?
+## 6. How Do select(Query, Class<T>) and select(String CQL, Class<T>) Differ?
 
-`CassandraTemplate` cung cấp nhiều overload:
+`CassandraTemplate` offers multiple overloads:
 
 ~~~java
 List<OrderById> a =
@@ -473,11 +473,11 @@ List<OrderListItem> c =
     template.select(cqlString, OrderListItem.class);
 ~~~
 
-**Overload nhận `Query`** dùng metadata của `entityClass` để sinh CQL và suy bảng. Nếu bạn truyền `OrderListItem.class` chỉ để muốn kết quả là DTO nhưng DTO không map bảng đúng, framework có thể suy bảng/column không đúng mục tiêu. Đây là lý do cần fluent API `query(Domain.class).as(Dto.class)` khi muốn tách hai trách nhiệm.
+**The overload taking `Query`** uses `entityClass` metadata to generate CQL and infer the table. If you pass `OrderListItem.class` solely wanting a DTO result when that DTO does not properly map the table, the framework may infer the wrong table or columns. That is why the fluent API `query(Domain.class).as(Dto.class)` exists when separating those two responsibilities.
 
-**Overload nhận `String cql`** đã có `SELECT ... FROM ...`. Bảng vật lý lấy từ chuỗi CQL; `entityClass` nói cách chuyển row thành Java type. Không nên viết câu CQL bằng nối chuỗi các giá trị người dùng vì dễ gây lỗi cú pháp/bảo mật và bỏ qua lợi ích prepared statements.
+**The overload taking `String cql`** already includes `SELECT ... FROM ...`. The physical table comes from the CQL string; `entityClass` specifies how to map rows to Java types. Never build CQL strings by concatenating user values, as that introduces syntax/injection risks and bypasses prepared statement reuse.
 
-### 6.1. Ví dụ dùng Statement có binding thay cho nối chuỗi
+### 6.1. Using Bound Statements Instead of String Concatenation
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
@@ -495,40 +495,40 @@ List<OrderListItem> items =
     template.select(stmt, OrderListItem.class);
 ~~~
 
-Ví dụ này dùng driver `SimpleStatement` với bound values; kiểu Java `OrderListItem` nhận dữ liệu từ các cột của CQL. Hãy kiểm tra rằng DTO có cơ chế ánh xạ phù hợp tên cột/constructor theo version Spring Data.
+This example uses a driver `SimpleStatement` with bound values; `OrderListItem` receives the selected CQL columns. Ensure the DTO supports matching column names/constructors in your Spring Data version.
 
-Đối với câu CQL lặp lại liên tục, prepared statement/bound statement là đường dùng phổ biến. `CassandraTemplate` cũng có cơ chế sử dụng prepared statement tùy cách API được cấu hình; khi cần kiểm soát trực tiếp execution profile, consistency và paging state, bạn có thể chọn `CqlSession` với prepared/bound statements phù hợp.
+For frequently repeated CQL queries, prepared/bound statements are standard. `CassandraTemplate` also supports prepared statements depending on API configuration; when direct control over execution profiles, consistency, and paging state is required, use `CqlSession` with prepared/bound statements.
 
-### 6.2. Các lỗi khi dùng CQL tường minh
+### 6.2. Pitfalls When Using Explicit CQL
 
 ~~~java
-// Không nên: FROM của CQL đã là bảng danh sách,
-// nhưng DTO được thiết kế cho các cột không tồn tại trong bảng này.
+// Avoid: CQL FROM targets the list table,
+// yet the DTO expects columns that do not exist in this table.
 template.select(
     "SELECT * FROM orders_by_customer_month WHERE ...",
     PaymentDetails.class
 );
 ~~~
 
-Nếu `PaymentDetails` có field bắt buộc `paymentProvider` hoặc constructor yêu cầu cột không có trong bảng nguồn, mapping có thể báo lỗi hoặc tạo object thiếu thông tin tùy cách chuyển đổi. **DTO không tạo ra cột không có trong Cassandra.**
+If `PaymentDetails` has a required `paymentProvider` field or constructor parameter absent from the source table, mapping may fail or leave fields missing depending on conversion rules. **A DTO cannot conjure columns that do not exist in Cassandra.**
 
-Không đặt `SELECT *` cho một DTO rất nhỏ rồi nghĩ chắc chắn tiết kiệm băng thông. Nếu muốn kiểm soát payload, chọn các cột cần thiết trong CQL hoặc xác minh cơ chế chọn cột khi dùng projection.
+Do not write `SELECT *` for a tiny DTO and assume network bandwidth is automatically saved. To control payload size, list only needed columns in CQL or verify column selection when using projections.
 
-## 7. Ánh xạ tên cột: @Column, camelCase và alias
+## 7. Column Name Mapping: @Column, camelCase, and Aliases
 
-Trong ví dụ, Java dùng:
+In our example, Java uses:
 
 ~~~text
 orderId      createdAt      totalAmount
 ~~~
 
-Trong CQL dùng:
+While CQL uses:
 
 ~~~text
 order_id     created_at     total_amount
 ~~~
 
-`@Column("...")` giúp quy định ánh xạ tường minh:
+`@Column("...")` defines explicit mapping:
 
 ~~~java
 @Column("order_id")
@@ -541,11 +541,11 @@ private Instant createdAt;
 private BigDecimal totalAmount;
 ~~~
 
-Khi không có annotation, Spring Data có các quy ước đặt tên tùy naming strategy. Với hệ thống cần tương thích nhiều bản migration/schema, khai báo tường minh giúp giảm sự phụ thuộc vào default naming.
+Without annotations, Spring Data applies naming conventions according to its naming strategy. In systems maintaining compatibility across migrations/schemas, explicit annotations reduce reliance on default naming rules.
 
-### 7.1. Alias trong CQL phải phù hợp với kiểu kết quả
+### 7.1. CQL Aliases Must Match the Result Type
 
-Giả sử truy vấn trực tiếp:
+Consider a direct query:
 
 ~~~sql
 SELECT
@@ -559,7 +559,7 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Các cột trả về có tên như schema, converter có thể map chúng theo metadata property/column. Nếu query có alias khác thường:
+Returned columns use the schema names, so the converter maps them using property/column metadata. If a query uses custom aliases:
 
 ~~~sql
 SELECT
@@ -570,32 +570,32 @@ WHERE customer_id = ?
   AND month_bucket = ?;
 ~~~
 
-thì DTO/projection cần khớp tên `id`, `state` hoặc có mapping tường minh tương ứng. Không giả định `OrderListItem.orderId` sẽ tự đọc alias `id` nếu converter không biết quy tắc đó.
+the DTO/projection must match `id` and `state` or have explicit mapping annotations. Do not assume `OrderListItem.orderId` will automatically read alias `id` if the converter has no rule for it.
 
-Đặc biệt, kết quả của hàm hoặc phép tính CQL có thể trả tên cột tổng hợp. Khi cần ánh xạ vào DTO, nên **đặt alias rõ ràng** và kiểm tra kiểu CQL của expression. Những query kiểu aggregation, function result hoặc vector similarity càng cần chú ý phần này.
+In particular, CQL function calls or computations may return synthetic column names. When mapping into a DTO, **specify explicit aliases** and check the expression's CQL type—especially for aggregations, function results, or vector similarity queries.
 
-### 7.2. Không tự suy từ case khi dùng quoted identifier
+### 7.2. Never Guess Case with Quoted Identifiers
 
-Cassandra chuẩn hóa identifier không quoted về chữ thường. Tên quoted như `"OrderEvents"` hoặc `"orderId"` có phân biệt chữ hoa/chữ thường. Khi bảng được tạo với quoted identifier, `@Table`, `@Column`, `inTable(CqlIdentifier)` và CQL trực tiếp cần cùng quy ước.
+Cassandra lowercases unquoted identifiers. Quoted names like `"OrderEvents"` or `"orderId"` are case-sensitive. When tables are created with quoted identifiers, `@Table`, `@Column`, `inTable(CqlIdentifier)`, and raw CQL must follow the exact same convention.
 
-Tránh tạo schema có tên khó đoán/khác kiểu chữ nếu không có yêu cầu bắt buộc. Khi cần tương tác với schema sẵn có, dùng `CqlIdentifier` để tránh tự ghép cặp dấu ngoặc kép một cách sai sót.
+Avoid creating schemas with mixed-case quoted names unless required. When interacting with existing schemas, use `CqlIdentifier` instead of manually concatenating quotes incorrectly.
 
-## 8. Chọn result type nào cho mỗi đường đọc?
+## 8. Which Result Type Should You Choose for Each Read Path?
 
-### 8.1. Entity đầy đủ
+### 8.1. Full Entity
 
-Chọn entity khi logic nghiệp vụ cần toàn bộ fields của row hoặc muốn thao tác mapping thống nhất:
+Choose the entity when business logic needs all row fields or uniform entity mapping:
 
 ~~~java
 OrderById order =
     template.selectOneById(orderId, OrderById.class);
 ~~~
 
-Ưu điểm: sử dụng toàn bộ metadata entity, thuận tiện cho truy cập theo key. Nhược điểm: nếu endpoint chỉ dùng 2–3 trường thì dễ lấy thừa dữ liệu khi query dùng `SELECT *`.
+Advantages: leverages full entity metadata and convenient key access. Drawbacks: if an endpoint needs only 2–3 fields, `SELECT *` fetches excess data.
 
-### 8.2. Closed interface projection
+### 8.2. Closed Interface Projection
 
-Chọn projection khi chỉ cần vài getter:
+Choose a projection when you only need a few getters:
 
 ~~~java
 List<OrderListView> views =
@@ -605,11 +605,11 @@ List<OrderListView> views =
         .all();
 ~~~
 
-Ưu điểm: API ở tầng read model gọn, có khả năng tối ưu cột. Nhược điểm: proxy và mapping cần được kiểm chứng; nested/open projection có hạn chế khác với DTO thường.
+Advantages: concise read-model API with potential column optimization. Drawbacks: proxy and mapping behavior must be verified; nested/open projections carry different constraints than plain DTOs.
 
-### 8.3. DTO dạng class/record
+### 8.3. Class/Record DTO
 
-Chọn DTO khi muốn một cấu trúc trả về rõ ràng, dễ serialize:
+Choose a DTO when you want a clear, easily serializable return contract:
 
 ~~~java
 List<OrderListItem> items =
@@ -619,11 +619,11 @@ List<OrderListItem> items =
         .all();
 ~~~
 
-Ưu điểm: hợp đồng trả về rõ, không lộ entity nội bộ. Nhược điểm: constructor/property names/field aliases cần map đúng, có thể cần custom conversion với những kiểu phức tạp.
+Advantages: explicit response contract without exposing internal entities. Drawbacks: constructors/property names/aliases must align, and complex types may need custom conversions.
 
-### 8.4. Raw Row hoặc CqlSession
+### 8.4. Raw Row or CqlSession
 
-Khi truy vấn trả nhiều expression/aggregate khó map, hoặc cần điều khiển driver chính xác:
+When queries return complex expressions/aggregates or require exact driver control:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -642,102 +642,102 @@ String status = row == null
     : row.getString("status");
 ~~~
 
-Đây là hướng chủ động xử lý kết quả driver, hữu ích khi không cần full entity converter. Tuy nhiên, việc phải tự đọc type, xử lý null, bind, paging và exception có thể làm mã rải rác. Nên giữ các thao tác kiểu này trong một adapter/repository chuyên biệt, đồng thời tái sử dụng `CqlSession` do Spring quản lý.
+This gives direct control over driver results without needing full entity converters. However, manual type extraction, null handling, binding, paging, and error handling can scatter boilerplate. Keep these calls inside a dedicated adapter/repository and reuse the Spring-managed `CqlSession`.
 
-| Kết quả | Khi nên dùng | Điều cần kiểm tra |
+| Result Type | When to Use | What to Verify |
 | --- | --- | --- |
-| Entity | CRUD/read theo key và domain rõ ràng | `@Table`/`@PrimaryKey`/`@Column` khớp schema |
-| Interface projection | View nhỏ, getter theo domain | Getter, column selection, open/closed projection |
-| DTO | API/report có contract ổn định | Constructor, alias, converter, phiên bản Spring Data |
-| Raw `Row` | Truy vấn đặc thù và kiểm soát driver | Null, CQL type, bind và lỗi |
+| Entity | Keyed CRUD/reads and clear domain model | `@Table`/`@PrimaryKey`/`@Column` match schema |
+| Interface projection | Small view, domain-aligned getters | Getters, column selection, open vs. closed projection |
+| DTO | API/reports with stable contracts | Constructors, aliases, converters, Spring Data version |
+| Raw `Row` | Specialized queries and direct driver control | Nulls, CQL types, binding, and error handling |
 
-## 9. selectOne, first, one, all và kết quả rỗng
+## 9. selectOne, first, one, all, and Empty Results
 
-Các API kết thúc query có khác biệt về mục tiêu:
+Terminal query methods differ in intent:
 
-| API | Kết quả mong đợi | Điều nên nhớ |
+| API | Expected Result | Keep in Mind |
 | --- | --- | --- |
-| `template.select(query, Entity.class)` | `List<Entity>` | Có thể nhiều row; không dùng vô hạn nếu partition lớn |
-| `template.selectOne(query, Entity.class)` | Một object hoặc null | Query nên ràng buộc để lấy tối đa một row |
-| `operations.query(Type.class).matching(q).all()` | Danh sách | Thực thi khi gọi `all()` |
-| `...first()` | Row đầu tiên nếu có | Cần hiểu thứ tự clustering của bảng |
-| `...one()` | Một kết quả theo hợp đồng API | Cần bảo đảm query thật sự chỉ trả số row phù hợp |
-| `...stream()` | Luồng row được chuyển đổi | Quản lý vòng đời và tải nhiều page hợp lý |
+| `template.select(query, Entity.class)` | `List<Entity>` | May return many rows; never unbounded on large partitions |
+| `template.selectOne(query, Entity.class)` | One object or null | Query should be constrained to match at most one row |
+| `operations.query(Type.class).matching(q).all()` | List | Executes when `all()` is called |
+| `...first()` | First row if present | Depends on the table's clustering order |
+| `...one()` | Single result per API contract | Ensure the query actually returns at most one row |
+| `...stream()` | Stream of mapped rows | Manage stream lifecycle and multi-page loading carefully |
 
-Sự khác nhau giữa `first()` và `one()` có ý nghĩa khi query trả nhiều hàng: nếu cần lấy dòng đầu theo clustering order thì `first()` phù hợp hơn, còn `one()` biểu đạt kỳ vọng một kết quả duy nhất. Tránh xem `one()` như một cách tối ưu hóa truy vấn vốn trả hàng nghìn row.
+The difference between `first()` and `one()` matters when a query matches multiple rows: `first()` fits taking the leading row in clustering order, whereas `one()` asserts expectation of a unique result. Never treat `one()` as an optimization for a query that matches thousands of rows.
 
-### 9.1. selectOne không thay thế điều kiện khóa
+### 9.1. selectOne Does Not Replace Key Conditions
 
-Ví dụ muốn đọc chi tiết đơn theo `order_id` từ `orders_by_id`:
+To read order details by `order_id` from `orders_by_id`:
 
 ~~~sql
 SELECT * FROM orders_by_id WHERE order_id = ?;
 ~~~
 
-Câu này hợp partition key, trả tối đa một row về mặt schema. Nhưng câu:
+This supplies the partition key and returns at most one row by schema. By contrast:
 
 ~~~sql
 SELECT * FROM orders_by_customer_month
 WHERE customer_id = ? AND month_bucket = ?;
 ~~~
 
-có thể trả nhiều row. Nếu gọi `selectOne` mà không giới hạn hoặc không xác định row cần lấy, đó là lỗi thiết kế truy vấn. Nếu yêu cầu “đơn mới nhất”, hãy dùng clustering order với `LIMIT 1`, rồi lấy dòng đầu một cách tường minh.
+can return many rows. Calling `selectOne` without limiting or pinpointing a row is a query design bug. If you want the "newest order," use clustering order with `LIMIT 1` and fetch the first row explicitly.
 
-## 10. Chọn bảng đúng phải đi đôi với chọn partition key đúng
+## 10. Choosing the Right Table Must Go Hand-in-Hand with the Right Partition Key
 
-Hai bảng được xây để phục vụ truy vấn khác nhau:
+Two tables exist for different queries:
 
 ~~~sql
--- Chi tiết theo ID:
+-- Details by ID:
 SELECT * FROM orders_by_id
 WHERE order_id = ?;
 
--- Danh sách theo khách/tháng:
+-- List by customer/month:
 SELECT * FROM orders_by_customer_month
 WHERE customer_id = ?
   AND month_bucket = ?
 LIMIT 20;
 ~~~
 
-Lỗi thường gặp khi dùng template:
+Common mistake with templates:
 
 ~~~java
-// Đúng cú pháp Java nhưng CQL sẽ không có partition key đủ:
+// Valid Java syntax, yet generated CQL lacks the full partition key:
 Query q = query(where("status").is("PAID"));
 
 List<OrderByCustomerMonth> orders =
     template.select(q, OrderByCustomerMonth.class);
 ~~~
 
-Trường `status` không thuộc partition key/clustering key của bảng `orders_by_customer_month` trong schema ví dụ. Cassandra có thể từ chối query hoặc cần giải pháp index/filtering phù hợp; không nên mặc định dùng `ALLOW FILTERING` để ép toàn bảng. Thay `OrderByCustomerMonth.class` bằng một DTO cũng **không sửa được access pattern**.
+In our example schema, `status` is neither a partition key nor a clustering key of `orders_by_customer_month`. Cassandra may reject the query or require an index/filtering solution; do not default to `ALLOW FILTERING` to scan the table. Swapping `OrderByCustomerMonth.class` for a DTO also **cannot fix the access pattern**.
 
-Nếu sản phẩm cần “đơn đã PAID trong cửa hàng hôm nay”, nên xem xét bảng theo `(store_id, status, day_bucket)` với clustering theo thời gian, cùng cơ chế đồng bộ những bản sao dữ liệu. Template chỉ chọn và đọc bảng đã có; mô hình khóa vẫn do bạn quyết định.
+If the product needs "today's `PAID` orders in a store," design a table keyed by `(store_id, status, day_bucket)` clustered by time, along with synchronization for duplicated records. The template only targets and reads existing tables; key design remains your responsibility.
 
-### 10.1. Bảng khác có thể mang dữ liệu không đồng bộ
+### 10.1. Different Tables May Hold Out-of-Sync Data
 
-Giả sử lệnh ghi trạng thái `PAID` đã thành công trong `orders_by_id`, nhưng projector chưa cập nhật `orders_by_customer_month`. Khi đọc bằng `CassandraTemplate`:
+Suppose writing `PAID` succeeded in `orders_by_id`, while the projector has not yet updated `orders_by_customer_month`. Reading via `CassandraTemplate`:
 
 ~~~text
 select(orders_by_id)              -> status = PAID
 select(orders_by_customer_month)  -> status = CREATED
 ~~~
 
-Đây có thể là **projection lag giữa hai bảng**. Chọn `LOCAL_QUORUM` cho cả hai thao tác không có nghĩa Cassandra tự bảo đảm chúng chứa cùng một snapshot nghiệp vụ. Replication theo node là vấn đề khác với đồng bộ read model cấp ứng dụng.
+This is **projection lag between two tables**. Choosing `LOCAL_QUORUM` for both operations does not mean Cassandra automatically keeps them at the exact same business snapshot. Node replication is separate from application-level read-model synchronization.
 
-Hệ thống cần xác định:
+The system must define:
 
-- Bảng nào là nguồn sự thật cho từng trường.
-- Đường đồng bộ nào cập nhật các bảng phục vụ truy vấn.
-- Độ trễ được chấp nhận cho màn hình danh sách.
-- Cách chống retry/event sai thứ tự và quy trình đối soát.
+- Which table is the source of truth for each field.
+- Which synchronization pipeline updates query tables.
+- What lag is acceptable on list screens.
+- How to prevent out-of-order retries/events and run reconciliation.
 
-`inTable` không tự giải quyết dữ liệu sai lệch nếu hai bảng vật lý khác trạng thái.
+`inTable` cannot resolve inconsistent state when two physical tables hold different data.
 
-## 11. Column projection giúp giảm dữ liệu đọc ra
+## 11. Column Projection Reduces Returned Data
 
-Giả sử bảng có 25 cột, nhưng endpoint danh sách dùng bốn cột. Việc chỉ đổi kiểu trả về thành DTO **có thể** giúp Spring Data tối ưu column selection tùy projection và cơ chế chuyển đổi; tuy nhiên phải kiểm chứng câu CQL thực tế.
+Suppose a table has 25 columns while a list endpoint uses four. Switching the return type to a DTO **may** let Spring Data optimize column selection depending on the projection and converter; always inspect the actual CQL generated.
 
-CQL tường minh dễ nhìn nhất:
+Explicit CQL is easiest to verify:
 
 ~~~sql
 SELECT order_id, created_at, status, total_amount
@@ -747,79 +747,79 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-So với `SELECT *`, câu này chỉ trả những cột được liệt kê. Đối với row rộng hoặc cột UDT/collection lớn, giảm dữ liệu trả về có thể tiết kiệm network, bộ nhớ và chi phí giải mã.
+Compared to `SELECT *`, this returns only the listed columns. For wide rows or large UDT/collection columns, narrowing selected columns saves network bandwidth, memory, and decoding cost.
 
-Trong Spring Data Cassandra, `Query` hỗ trợ cấu hình cột được chọn; các phiên bản mới còn có cơ chế projection function của `StatementFactory`. Ví dụ một lựa chọn cần kiểm chứng:
+In Spring Data Cassandra, `Query` supports configuring selected columns; newer versions also provide projection functions on `StatementFactory`. Illustrative placeholder to verify per version:
 
 ~~~java
-// Khái niệm: chỉ chọn các cột API cần, và ánh xạ vào DTO.
-// Cú pháp Query.select(Columns...) / Query.columns(...)
-// phụ thuộc phiên bản Spring Data Cassandra được dùng.
+// Concept: select only the columns needed by the API, and map to DTO.
+// Syntax such as Query.select(Columns...) / Query.columns(...)
+// depends on the Spring Data Cassandra version in use.
 ~~~
 
-Nếu cần tránh phụ thuộc version, dùng `SimpleStatement` với `SELECT` tường minh và `template.select(statement, OrderListItem.class)` như phần 6.1.
+To avoid version-specific behavior, use `SimpleStatement` with explicit `SELECT` columns and `template.select(statement, OrderListItem.class)` as shown in Section 6.1.
 
-**Không suy rằng DTO luôn làm Cassandra đọc ít cột**, cũng không suy rằng giảm field trong HTTP response có tác dụng giảm CQL network payload. Mọi tối ưu hóa cần đo từ câu CQL được phát sinh, byte trả về và latency.
+**Never assume a DTO automatically makes Cassandra read fewer columns**, nor assume trimming fields in an HTTP response shrinks the CQL network payload. Verify optimizations by inspecting generated CQL, bytes returned, and latency.
 
-## 12. Paging và giới hạn khi ánh xạ kết quả
+## 12. Paging and Limits When Mapping Results
 
-Cassandra không phù hợp với phân trang offset không giới hạn kiểu `OFFSET 100000 LIMIT 20`. Driver thường sử dụng **paging state** để tiếp tục một query hợp lệ.
+Cassandra is unsuitable for unbounded offset pagination like `OFFSET 100000 LIMIT 20`. The driver uses **paging state** to resume a valid query.
 
-Phân biệt:
+Distinguish:
 
-- `LIMIT 20` trong CQL: giới hạn tổng số row của truy vấn đó.
-- **Page size** của driver: số row mục tiêu mỗi lần fetch mạng.
-- **Paging state**: token để tiếp tục query theo ngữ cảnh cũ.
-- **API cursor**: hợp đồng ứng dụng cung cấp cho client, có thể chứa/đại diện paging state và thông tin bucket.
+- `LIMIT 20` in CQL: caps total rows returned by that query.
+- Driver **page size**: target row count per network fetch.
+- **Paging state**: token to resume the query in its original context.
+- **API cursor**: application contract exposed to clients, which may wrap paging state and bucket details.
 
-`CassandraTemplate` hỗ trợ `slice(query, Entity.class)` và `CassandraPageRequest` để làm việc với paging theo phiên bản Spring Data. Ví dụ mang tính định hướng:
+`CassandraTemplate` supports `slice(query, Entity.class)` and `CassandraPageRequest` for paging depending on the Spring Data version. Directional illustration:
 
 ~~~java
-// Query q đã chứa điều kiện partition key.
-// Hãy thiết lập CassandraPageRequest/paging state theo API của
-// phiên bản Spring Data Cassandra đang chạy, rồi:
+// Query q already contains partition key predicates.
+// Configure CassandraPageRequest/paging state using the API
+// of your running Spring Data Cassandra version, then:
 Slice<OrderByCustomerMonth> page =
     template.slice(q, OrderByCustomerMonth.class);
 ~~~
 
-Mã trên nhấn mạnh điểm kết thúc `slice(Query, Class)`; phần tạo page request phụ thuộc contract của hệ thống và version API nên phải đối chiếu trước khi triển khai. Không dùng PageRequest có offset tùy ý rồi mong Cassandra hỗ trợ truy cập trang 10.000 bằng cách nhảy trực tiếp.
+This snippet highlights the `slice(Query, Class)` terminal call; creating the page request depends on your system contract and API version, so verify before implementing. Never pass an arbitrary `PageRequest` offset expecting Cassandra to jump directly to page 10,000.
 
-### 12.1. Khi kết quả là DTO hay projection
+### 12.1. When Results Are DTOs or Projections
 
-Với màn hình chỉ cần `OrderListItem`, có thể dùng fluent `as(OrderListItem.class)` cho truy vấn danh sách nhỏ. Với paging/streaming lớn, xem API slice/stream mà version Spring Data hỗ trợ cho loại kết quả đã chọn; cần đo việc row được ánh xạ và bộ nhớ sử dụng.
+For screens needing only `OrderListItem`, you can use fluent `as(OrderListItem.class)` for small list queries. For large paging/streaming, check which slice/stream APIs your Spring Data version supports for the chosen result type, and measure mapped row overhead and memory usage.
 
-Đừng lấy toàn bộ dữ liệu thành `List<OrderByCustomerMonth>` rồi chuyển hàng triệu object thành DTO tại controller. Tối ưu cần bắt đầu từ **giới hạn query, partition key và cột dữ liệu**.
+Do not load millions of rows into `List<OrderByCustomerMonth>` only to convert them to DTOs in a controller. Optimization starts with **query limits, partition keys, and projected columns**.
 
-### 12.2. Phân trang xuyên bucket
+### 12.2. Paging Across Buckets
 
-Nếu một khách có dữ liệu của tháng 11, 10 và 09, Cassandra không có một paging state tự sắp xếp ba partition thành một danh sách chung. Ứng dụng phải thiết kế cách đi qua từng bucket theo thứ tự, hoặc merge dữ liệu nhiều partition với giới hạn đồng thời, và tạo cursor chứa ngữ cảnh.
+If a customer has orders in November, October, and September, Cassandra has no single paging state that sorts across all three partitions as one unified list. The application must walk buckets in order or merge multiple partitions under bounded concurrency, encoding context into the cursor.
 
-Khi dữ liệu tiếp tục được ghi trong lúc phân trang, có thể xảy ra việc bản ghi mới chen vào đầu danh sách. Nên xác định hợp đồng API về snapshot thời điểm bắt đầu duyệt, độ trễ projection và cách chống hiển thị trùng/thiếu khi client xem nhiều trang.
+When new writes continue during pagination, newly inserted rows may appear at the top of the list. Define an API contract for browse start timestamps, projection lag, and duplicate/gap handling when users page through results.
 
-## 13. Kiểm soát kiểu mapping: UUID, Instant, BigDecimal và UDT
+## 13. Controlling Type Mapping: UUID, Instant, BigDecimal, and UDTs
 
-Tên cột khớp chưa đủ; kiểu CQL và Java cũng phải tương thích.
+Matching column names is not enough; CQL and Java types must also be compatible.
 
-| CQL | Java thường dùng | Lưu ý |
+| CQL | Common Java Type | Notes |
 | --- | --- | --- |
-| `uuid` | `UUID` | Không nhầm với `timeuuid` khi schema yêu cầu UUID version 1 |
-| `timestamp` | `Instant` | Cassandra lưu theo mili giây; mất phần nano nhỏ hơn mili giây |
-| `decimal` | `BigDecimal` | Phù hợp số tiền có precision; domain phải quy định scale |
-| `text` | `String` | Chuỗi UTF-8 |
-| `set<text>` | `Set<String>` | Giới hạn kích thước collection, không dùng như event log vô hạn |
-| `frozen<shipping_address>` | Class có `@UserDefinedType` / `UdtValue` | Cần metadata UDT và converter phù hợp |
+| `uuid` | `UUID` | Do not confuse with `timeuuid` when schema requires UUIDv1 |
+| `timestamp` | `Instant` | Cassandra stores milliseconds; sub-millisecond nanoseconds are lost |
+| `decimal` | `BigDecimal` | Suitable for precise monetary amounts; domain must govern scale |
+| `text` | `String` | UTF-8 string |
+| `set<text>` | `Set<String>` | Bound collection size; never use as an unbounded event log |
+| `frozen<shipping_address>` | `@UserDefinedType` class / `UdtValue` | Requires UDT metadata and matching converter |
 
-Nếu DTO có constructor đòi `Instant createdAt` nhưng CQL trả `created_at` dưới một alias khác chưa được mapping, kết quả có thể lỗi hoặc null tùy loại đối tượng. Nếu DTO dùng `Double totalAmount` nhưng CQL là `decimal`, dễ sai precision tiền tệ. Đừng “chữa” bằng cast thiếu kiểm soát; hãy chọn kiểu domain đúng và converter phù hợp.
+If a DTO constructor requires `Instant createdAt` while CQL returns `created_at` under an unmapped alias, mapping may fail or produce nulls depending on the target type. If a DTO uses `Double totalAmount` for CQL `decimal`, monetary precision errors can occur. Never "fix" this with unchecked casts; pick the right domain types and converters.
 
-### 13.1. Custom converter
+### 13.1. Custom Converters
 
-Nếu ứng dụng có `Money` hoặc `OrderId` là value object, phải định nghĩa cách chuyển đổi với các kiểu Java Driver hỗ trợ. Ví dụ `OrderId` có thể chuyển qua `UUID`, `Money` qua `BigDecimal` theo contract.
+If the application defines value objects like `Money` or `OrderId`, register conversions to types supported by the Java Driver—for example, `OrderId` to `UUID` and `Money` to `BigDecimal` per contract.
 
-`@Table` và `as(...)` không tự tạo codec mới. Converter/codec phải được đăng ký đúng phạm vi, và có test round-trip theo schema thực tế. Khác với JPA, Spring Data Cassandra không tự khởi tạo quan hệ foreign key/cascade giữa nhiều bảng đọc.
+`@Table` and `as(...)` do not automatically create new codecs. Converters/codecs must be registered in the proper scope and tested round-trip against the actual schema. Unlike JPA, Spring Data Cassandra does not manage foreign-key/cascade relationships across read tables.
 
-## 14. Đường đọc bằng fluent template có thể tái sử dụng
+## 14. Reusable Fluent Template Read Paths
 
-Một thiết kế service gọn cho nhiều endpoint:
+A clean service design serving multiple endpoints:
 
 ~~~java
 import java.util.List;
@@ -871,9 +871,9 @@ public class CustomerOrderReadService {
 }
 ~~~
 
-Điểm khác nhau nằm ở **bảng đích**. Cả hai phương thức vẫn dùng cùng domain metadata `OrderByCustomerMonth.class` và cùng DTO `OrderListItem.class`. Cách này phù hợp nếu schema archive và schema hiện hành tương thích hoàn toàn với các trường query và projection.
+The difference lies in the **target table**. Both methods share the same domain metadata `OrderByCustomerMonth.class` and DTO `OrderListItem.class`. This works cleanly as long as the archive schema remains fully compatible with the queried and projected fields.
 
-Trong production, có thể giảm lặp code bằng một phương thức private nhận enum bảng đã allowlist:
+In production, reduce duplication with a private helper accepting an allowlisted table enum:
 
 ~~~java
 enum OrderReadTable {
@@ -888,44 +888,44 @@ enum OrderReadTable {
 }
 ~~~
 
-Không lấy tên bảng tùy ý từ HTTP header rồi dùng trong `inTable`. Việc routing sang archive cũng cần kiểm tra permission và thời hạn dữ liệu, nhất là nếu bảng chứa thông tin nhiều tenant.
+Never accept arbitrary table names from HTTP headers and pass them to `inTable`. Routing to archive tables must also verify permissions and retention boundaries, especially in multi-tenant tables.
 
-## 15. Những lỗi phổ biến và cách chẩn đoán
+## 15. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Query chạy vào bảng sai | `@Table` không khớp mong muốn hoặc quên `inTable` | Kiểm tra `getTableName(Domain.class)`, CQL thực thi và tên bảng thật |
-| Fluent query trả sai kiểu | `as(...)` thiếu hoặc DTO/projection không tương thích | Phân biệt `query(Domain)` và `as(Result)`, kiểm tra fields/constructor |
-| Dùng `select(Query, Dto.class)` bị tìm sai bảng | Kiểu DTO bị dùng để suy nguồn CQL | Sử dụng `query(Domain.class).as(Dto.class)` hoặc CQL tường minh |
-| DTO có field null bất ngờ | Thiếu cột trong SELECT, alias khác, converter chưa đăng ký | Kiểm tra danh sách cột và mapping |
-| Lỗi type conversion | CQL type và Java type không phù hợp | Kiểm tra schema, `@CassandraType` và converters/codecs |
-| Bảng archive không đọc được bằng domain cũ | Schema archive khác primary key/cột/kiểu | Tạo domain riêng hoặc sửa truy vấn/migration; không ép mapping |
-| Query thiếu partition key | Bảng được thiết kế theo khóa khác | Thiết kế bảng đúng access pattern và truyền đủ khóa |
-| `ALLOW FILTERING` làm chậm khi dữ liệu lớn | Quét/lọc nhiều partition | Thiết kế read model mới, tối ưu CQL, đo tải |
-| `SELECT *` trả quá nhiều dữ liệu | Bảng có payload rộng và projection không giảm cột | Chỉ rõ cột trong CQL, xác minh projection function |
-| `one()` trên query nhiều dòng | Không bảo đảm duy nhất kết quả | Dùng query theo đủ key hoặc `first()`/`LIMIT 1` đúng ngữ nghĩa |
-| Paging trang sau thiếu/trùng | Token/bucket bị dùng sai hoặc có ghi đồng thời | Cursor gắn với query, quy tắc snapshot và khóa ổn định |
-| Đọc hai bảng khác trạng thái | Projection lag hoặc write path chưa đồng bộ | Kiểm tra nguồn sự thật, revision, retry và đối soát |
-| Identifier viết hoa gây lỗi | CQL quoted/unquoted khác nhau | Dùng `CqlIdentifier` và thống nhất quy tắc đặt tên |
+| Query hits wrong table | `@Table` mismatch or forgot `inTable` | Check `getTableName(Domain.class)`, executed CQL, and real table names |
+| Fluent query returns wrong type | Missing `as(...)` or incompatible DTO/projection | Separate `query(Domain)` from `as(Result)`; inspect fields/constructors |
+| `select(Query, Dto.class)` queries wrong table | DTO class was used to infer CQL source | Use `query(Domain.class).as(Dto.class)` or explicit CQL |
+| DTO has unexpected null fields | Missing column in SELECT, mismatched alias, unregistered converter | Inspect selected column list and mappings |
+| Type conversion failure | CQL type and Java type incompatible | Verify schema, `@CassandraType`, and converters/codecs |
+| Archive table unreadable with old domain | Archive schema changed primary key/columns/types | Create a separate domain class or fix query/migration; do not force mapping |
+| Query missing partition key | Table is keyed differently | Design table for access pattern and pass complete keys |
+| `ALLOW FILTERING` slows down at scale | Scanning/filtering across many partitions | Design a new read model, optimize CQL, benchmark load |
+| `SELECT *` returns excessive data | Wide table payload and projection did not prune columns | Specify columns explicitly in CQL and verify projection behavior |
+| `one()` on multi-row query | Uniqueness not guaranteed | Query by full key or use `first()`/`LIMIT 1` properly |
+| Paginated pages drop or duplicate rows | Token/bucket misused or concurrent writes occurred | Tie cursors to queries, define snapshot rules, use stable keys |
+| Two tables return conflicting states | Projection lag or unsynced write path | Check source of truth, revisions, retries, and reconciliation |
+| Uppercase identifier causes errors | CQL quoted vs. unquoted naming differences | Use `CqlIdentifier` and consistent naming conventions |
 
-### 15.1. Cách kiểm tra nhanh theo lớp
+### 15.1. Quick Layer-by-Layer Inspection
 
-1. **Schema:** `DESCRIBE TABLE` hoặc `system_schema.columns` để xác nhận bảng, primary key, tên/kiểu cột.
-2. **Mapping:** `getTableName(Domain.class)`, `@Table`, `@Column` và constructor/getter DTO.
-3. **CQL:** Đọc câu lệnh thật của template, điều kiện partition key, `SELECT` columns và `LIMIT`.
-4. **Driver:** Kiểm tra consistency, timeout, page size và các lỗi server/driver.
-5. **Nghiệp vụ:** Xác minh đúng bảng nguồn sự thật, độ trễ đồng bộ với read model và những người ghi cạnh tranh.
-6. **Hiệu năng:** Đo p95/p99, kích thước partition, số rows/page, payload, tombstone và hotspot.
+1. **Schema:** `DESCRIBE TABLE` or `system_schema.columns` to confirm table, primary key, column names/types.
+2. **Mapping:** `getTableName(Domain.class)`, `@Table`, `@Column`, and DTO constructors/getters.
+3. **CQL:** inspect actual template statements, partition key conditions, `SELECT` columns, and `LIMIT`.
+4. **Driver:** check consistency, timeouts, page size, and server/driver errors.
+5. **Business logic:** verify source-of-truth table, read-model sync lag, and concurrent writers.
+6. **Performance:** measure p95/p99 latency, partition sizes, rows/page, payloads, tombstones, and hotspots.
 
-## 16. Thực hành: cùng một bảng, ba kiểu trả về
+## 16. Practice: One Table, Three Return Types
 
-Bối cảnh: một màn hình của khách hàng cần hiển thị danh sách đơn; cùng dữ liệu có thể được truy vấn từ bảng hiện hành hoặc archive. API cần ba chế độ:
+Context: a customer screen displays an order list; the same layout can be queried from either the current table or the archive. The API supports three modes:
 
-- Chế độ quản trị: xem entity đầy đủ để điều tra.
-- Chế độ khách hàng: xem DTO bốn trường.
-- Chế độ API nội bộ: xem interface projection.
+- Admin mode: full entity for investigation.
+- Customer mode: four-field DTO.
+- Internal API mode: interface projection.
 
-### 16.1. Chuẩn bị schema
+### 16.1. Preparing the Schema
 
 ~~~sql
 CREATE TABLE orders_by_customer_month (
@@ -942,16 +942,16 @@ CREATE TABLE orders_by_customer_month (
 );
 ~~~
 
-Ứng dụng dùng entity `OrderByCustomerMonth` có các trường khóa được khai báo trực tiếp như phần 3.
+The application uses the `OrderByCustomerMonth` entity with key fields declared directly as in Section 3.
 
-### 16.2. Ba cách đọc
+### 16.2. Three Ways to Read
 
 ~~~java
 Query q = query(where("customer_id").is(customerId))
     .and(where("month_bucket").is("2026-11"))
     .limit(20);
 
-// 1. Entity đầy đủ:
+// 1. Full entity:
 List<OrderByCustomerMonth> fullRows =
     ops.query(OrderByCustomerMonth.class)
         .matching(q)
@@ -972,11 +972,11 @@ List<OrderListView> simpleViews =
         .all();
 ~~~
 
-Cả ba đường đọc đều dùng **một bảng** và cùng partition key. Chúng khác nhau ở kiểu Java nhận kết quả. Nếu kiểm chứng cho thấy DTO chỉ cần vài cột, có thể tối ưu phần select columns theo cơ chế projection/CQL phù hợp với phiên bản Spring Data.
+All three read paths target **one table** with the same partition key, differing only in the Java result type. If verification shows the DTO needs only a few columns, optimize selected columns via the projection/CQL mechanism supported by your Spring Data version.
 
-### 16.3. Ghi đè bảng tương thích
+### 16.3. Overriding with a Compatible Table
 
-Giả sử schema `orders_by_customer_month_archive` đã tồn tại và giống bảng chính:
+Assuming `orders_by_customer_month_archive` already exists with the same structure:
 
 ~~~java
 List<OrderListItem> history =
@@ -987,82 +987,82 @@ List<OrderListItem> history =
         .all();
 ~~~
 
-Hãy kiểm chứng CQL thật sự có `FROM orders_by_customer_month_archive`. Nếu bảng archive không chứa tháng đó, kết quả rỗng là bình thường; một projection không tự tạo dữ liệu.
+Verify the actual CQL has `FROM orders_by_customer_month_archive`. If the archive table has no data for that month, an empty result is expected; projections do not fabricate data.
 
-### 16.4. Kiểm thử mapping và truy vấn
+### 16.4. Testing Mapping and Queries
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected Result |
 | --- | --- |
-| Domain có `@Table("orders_by_customer_month")` | `query(Domain).all()` đọc đúng bảng |
-| Thêm `inTable("orders_by_customer_month_archive")` | CQL đọc archive |
-| Thêm `as(OrderListItem.class)` | Trả DTO, giữ domain cho query |
-| DTO chỉ có vài trường | Chỉ những trường hợp lệ được map; kiểm tra SELECT columns |
-| DTO dùng alias sai | Lỗi/thiếu dữ liệu được phát hiện, cần sửa mapping |
-| Thiếu `month_bucket` trong điều kiện | Truy vấn không phù hợp partition key ghép |
-| Query trả nhiều hàng nhưng gọi `one()` | Phải xử lý theo contract số kết quả |
-| Bảng archive thay tên `total_amount` | Mapping cũ không còn phù hợp |
-| Dữ liệu giữa bảng chính/archive lệch | Phải xác định quy tắc đồng bộ, không phải lỗi `as` |
-| Đọc xuyên nhiều tháng bằng một paging state | Không được giả định sắp xếp/phân trang hợp lệ qua nhiều partition |
+| Domain has `@Table("orders_by_customer_month")` | `query(Domain).all()` reads the right table |
+| Added `inTable("orders_by_customer_month_archive")` | CQL queries the archive table |
+| Added `as(OrderListItem.class)` | Returns DTO while keeping domain for query building |
+| Narrow DTO with a few fields | Only valid fields map; verify SELECT columns |
+| DTO uses wrong alias | Errors/missing data caught; fix mapping |
+| Missing `month_bucket` in conditions | Query violates composite partition key |
+| Query returns multiple rows while calling `one()` | Must enforce result-count contract |
+| Archive table renames `total_amount` | Old mapping no longer fits |
+| Main/archive data diverges | Define sync rules; not an `as` bug |
+| Reading across months with one paging state | Never assume valid ordering/paging across partitions |
 
-### 16.5. Các câu hỏi suy luận
+### 16.5. Reasoning Questions
 
-**Câu 1.** `template.select(query, OrderById.class)` lấy tên bảng từ đâu nếu query không chứa `FROM`?
+**Question 1.** Where does `template.select(query, OrderById.class)` get the table name if `query` has no `FROM` clause?
 
-*Gợi ý:* Từ mapping của `OrderById.class`, thường là `@Table("orders_by_id")`.
+*Hint:* From the mapping of `OrderById.class`, typically `@Table("orders_by_id")`.
 
-**Câu 2.** Vì sao `query(OrderByCustomerMonth.class).as(OrderListItem.class)` an toàn hơn `select(query, OrderListItem.class)` khi DTO không có `@Table`?
+**Question 2.** Why is `query(OrderByCustomerMonth.class).as(OrderListItem.class)` safer than `select(query, OrderListItem.class)` when the DTO lacks `@Table`?
 
-*Gợi ý:* Fluent API giữ domain type để sinh CQL và dùng result type chỉ để map row.
+*Hint:* The fluent API preserves the domain type for CQL generation and uses the result type strictly for row mapping.
 
-**Câu 3.** `inTable("orders_archive")` có làm Java entity tự di chuyển dữ liệu từ bảng hiện hành sang archive không?
+**Question 3.** Does `inTable("orders_archive")` cause the Java entity to migrate data from the active table to the archive?
 
-*Gợi ý:* Không; chỉ thay bảng trong thao tác CQL, không thay dữ liệu/schema.
+*Hint:* No; it only switches the target table in the CQL operation, without modifying data or schema.
 
-**Câu 4.** Một DTO chỉ có hai trường nhưng query dùng `SELECT *`. Có chắc payload mạng nhỏ hơn không?
+**Question 4.** A DTO has only two fields while the query runs `SELECT *`. Is network payload guaranteed to be smaller?
 
-*Gợi ý:* Không; cần kiểm chứng cột thực sự được chọn hoặc dùng select columns tường minh.
+*Hint:* No; verify which columns are actually selected or specify columns explicitly.
 
-**Câu 5.** Tại sao `as(AnotherDto.class)` không thể giúp query `WHERE status = ?` chạy hiệu quả trên bảng partition theo `customer_id, month_bucket`?
+**Question 5.** Why can't `as(AnotherDto.class)` make `WHERE status = ?` run efficiently on a table partitioned by `customer_id, month_bucket`?
 
-*Gợi ý:* Result mapping không thay schema/partition key.
+*Hint:* Result mapping does not alter the schema or partition key.
 
-**Câu 6.** `LOCAL_QUORUM` khi đọc hai bảng có bảo đảm hai bảng cùng revision nghiệp vụ không?
+**Question 6.** Does `LOCAL_QUORUM` when reading two tables guarantee both tables hold the same business revision?
 
-*Gợi ý:* Không; replication consistency khác với tiến độ đồng bộ read model.
+*Hint:* No; replica consistency is independent of read-model synchronization lag.
 
-**Câu 7.** Khi dùng một tên bảng động từ client, rủi ro nào xuất hiện?
+**Question 7.** What risks arise when taking a dynamic table name from a client?
 
-*Gợi ý:* Bảng không thuộc allowlist, sai schema, phân quyền tenant, lộ dữ liệu hoặc schema proliferation.
+*Hint:* Non-allowlisted tables, schema mismatches, tenant authorization bypasses, data leaks, or schema proliferation.
 
-**Câu 8.** Khi dùng `inTable` với `CqlIdentifier` cần chú ý điều gì?
+**Question 8.** What should you watch out for when calling `inTable` with `CqlIdentifier`?
 
-*Gợi ý:* Quy tắc quoted/unquoted và chữ hoa/thường của CQL identifiers.
+*Hint:* Quoted/unquoted rules and case sensitivity of CQL identifiers.
 
-## 17. Checklist trước khi dùng trong production
+## 17. Pre-Production Checklist
 
-- Xác định **bảng nguồn** theo access pattern: tra cứu ID, danh sách theo khách/tháng, theo trạng thái/cửa hàng, hay loại khác.
-- Đảm bảo entity `@Table` và các annotation khóa khớp schema CQL thật; không tin rằng annotation tự migration.
-- Nếu bảng khác tên: sử dụng fluent `inTable` hoặc CQL `FROM` tường minh, và xác nhận schema tương thích.
-- Nếu kiểu kết quả khác entity: sử dụng fluent `as` với domain type đúng; DTO/projection khớp các cột được trả.
-- Chọn đúng Java type: UUID/timeuuid, timestamp/Instant, decimal/BigDecimal, UDT/collection/converter.
-- Tránh `SELECT *` khi payload quá rộng; xác minh những cột thực sự được truy vấn.
-- Ràng buộc partition key đầy đủ; thiết kế clustering order theo trang/list cần đọc.
-- Dùng `LIMIT`, page size và paging state đúng ngữ nghĩa; không tự áp offset kiểu RDBMS.
-- Tái sử dụng `CassandraTemplate`/`CqlSession` do Spring quản lý; tránh tạo session mới mỗi request.
-- Không nhận tên bảng tùy ý từ bên ngoài; quản lý allowlist, quyền truy cập và version schema.
-- Đo latency p95/p99, timeout, consistency, partition size, tombstone, số page và kích thước response.
-- Phân biệt lỗi mapping với lỗi đồng bộ dữ liệu ở nhiều bảng; có quy trình retry, revision và đối soát read model.
+- Identify the **source table** per access pattern: ID lookup, customer/month list, status/store view, or other.
+- Ensure entity `@Table` and key annotations match the real CQL schema; never rely on annotations as migrations.
+- When targeting a differently named table, use fluent `inTable` or explicit CQL `FROM` and confirm schema compatibility.
+- When returning a different type than the entity, use fluent `as` with the proper domain type; align DTO/projection with returned columns.
+- Pick matching Java types: UUID/timeuuid, timestamp/Instant, decimal/BigDecimal, UDTs/collections/converters.
+- Avoid `SELECT *` on wide payloads; verify which columns are actually queried.
+- Enforce complete partition keys; align clustering order with the list/page ordering required.
+- Use `LIMIT`, page size, and paging state properly; never apply RDBMS-style offsets.
+- Reuse Spring-managed `CassandraTemplate`/`CqlSession`; avoid creating new sessions per request.
+- Never accept arbitrary external table names; enforce allowlists, access control, and schema versioning.
+- Measure p95/p99 latency, timeouts, consistency, partition size, tombstones, page counts, and response sizes.
+- Separate mapping bugs from multi-table sync lag; establish retry, revision, and read-model reconciliation processes.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — Persisting Entities / CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): thao tác `select`, fluent template, `inTable`, `as`, projection và ánh xạ row.
-- [Spring Data Cassandra — CassandraOperations API](https://docs.spring.io/spring-data/cassandra/reference/api/java/org/springframework/data/cassandra/core/CassandraOperations.html): chữ ký các overload select/selectOne/slice và `getTableName`.
-- [Spring Data Cassandra — ExecutableSelectOperation API](https://docs.spring.io/spring-data/cassandra/reference/api/java/org/springframework/data/cassandra/core/ExecutableSelectOperation.html): contract chọn domain type, table và result type.
-- [Spring Data Cassandra — Projections](https://docs.spring.io/spring-data/cassandra/reference/repositories/projections.html): interface projection, DTO, constructors và cơ chế tối ưu cột.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): cấu trúc primary key, giới hạn WHERE/ORDER BY và truy vấn theo partition.
+- [Spring Data Cassandra — Persisting Entities / CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): `select` operations, fluent template, `inTable`, `as`, projections, and row mapping.
+- [Spring Data Cassandra — CassandraOperations API](https://docs.spring.io/spring-data/cassandra/reference/api/java/org/springframework/data/cassandra/core/CassandraOperations.html): signatures for `select`/`selectOne`/`slice` overloads and `getTableName`.
+- [Spring Data Cassandra — ExecutableSelectOperation API](https://docs.spring.io/spring-data/cassandra/reference/api/java/org/springframework/data/cassandra/core/ExecutableSelectOperation.html): contract for selecting domain type, table, and result type.
+- [Spring Data Cassandra — Projections](https://docs.spring.io/spring-data/cassandra/reference/repositories/projections.html): interface projections, DTOs, constructors, and column optimization mechanics.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): primary key structure, `WHERE`/`ORDER BY` constraints, and partition queries.
 
-## Kết luận
+## Conclusion
 
-Trong **CassandraTemplate**, **bảng đích** và **kiểu kết quả ánh xạ** là hai quyết định riêng. Đường phổ biến `select(Query, Entity.class)` sử dụng metadata entity để suy bảng và chuyển row; khi yêu cầu phức tạp hơn, fluent API `query(Domain.class).inTable("...").as(Result.class).matching(query).all()` cho phép nói rõ từng phần. CQL trực tiếp với `SELECT ... FROM ...` cũng có thể chỉ định bảng, còn `Class<T>` trong `select(statement, Class<T>)` điều khiển cách ánh xạ kết quả.
+In **CassandraTemplate**, **target table** and **mapped result type** are two separate decisions. The common path `select(Query, Entity.class)` uses entity metadata to infer both table and row conversion; for greater flexibility, the fluent API `query(Domain.class).inTable("...").as(Result.class).matching(query).all()` lets you state each explicitly. Direct CQL with `SELECT ... FROM ...` can also specify the table while `Class<T>` in `select(statement, Class<T>)` controls result mapping.
 
-Nhưng việc chọn đúng bảng và DTO mới chỉ là điều kiện ban đầu. Cassandra vẫn yêu cầu truy vấn hợp partition key/clustering key, giới hạn page và kích thước partition, kiểm soát consistency và xử lý đồng bộ các bảng denormalized. Khi thiết kế đúng từ access pattern, dùng entity/DTO/projection phù hợp và kiểm tra CQL thực tế, bạn có thể tận dụng `CassandraTemplate` để viết đường đọc rõ ràng, hiệu quả và dễ bảo trì.
+Picking the right table and DTO is only the starting point. Cassandra still requires queries aligned with partition/clustering keys, bounded pages and partitions, controlled consistency, and synchronization across denormalized tables. When you start from access patterns, pair appropriate entities/DTOs/projections, and inspect real CQL, `CassandraTemplate` enables clean, efficient, and maintainable read paths.

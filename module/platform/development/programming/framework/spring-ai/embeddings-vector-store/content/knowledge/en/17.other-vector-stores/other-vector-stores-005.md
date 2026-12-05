@@ -1,109 +1,109 @@
-# Pinecone với chỉ mục và phạm vi dữ liệu do dịch vụ quản lý
+# Pinecone with Service-Managed Indexes and Data Scopes
 
-Pinecone là dịch vụ vector database được vận hành trên cloud. Ứng dụng tạo embeddings bằng **EmbeddingModel**, gửi các **Document** cùng metadata tới Pinecone và thực hiện tìm kiếm tương đồng trên index đã được tạo trước. Dịch vụ Pinecone quản lý hạ tầng, khả năng phục vụ index và các namespace; ứng dụng quản lý cấu hình kết nối, cách phân vùng dữ liệu, định danh tài liệu và quy tắc truy cập.
+Pinecone is a cloud-managed vector database service. An application generates embeddings using an **EmbeddingModel**, sends **Document**s with metadata to Pinecone, and executes similarity searches against a pre-created index. The Pinecone service manages infrastructure, index availability, and namespaces; the application manages connection settings, data partitioning, document identifiers, and access rules.
 
-Trong Spring AI, **PineconeVectorStore** đưa Pinecone vào abstraction **VectorStore**. Ứng dụng có thể thêm Document, tìm kiếm tương đồng và lọc metadata qua API chung. Tuy nhiên, việc tạo index, chọn cloud/region, cấu hình dimension và metric là công việc ở vòng đời dịch vụ Pinecone. Namespace xác định phạm vi dữ liệu mà một thao tác truy xuất hoặc ghi dữ liệu nhắm tới.
+In Spring AI, **PineconeVectorStore** integrates Pinecone into the **VectorStore** abstraction. Applications can add `Document`s, perform similarity search, and filter metadata through a unified API. However, creating indexes, choosing cloud/region, and configuring dimensions and metrics belong to the Pinecone service lifecycle. Namespaces define the data scope targeted by a read or write operation.
 
-Với **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, cần phân biệt rõ ba lớp: index là cấu trúc vector do Pinecone phục vụ; namespace là phân vùng logic bên trong index; Document ID và metadata nhận diện từng bản ghi. Thiết kế đúng ba lớp này giúp ứng dụng tránh truy vấn nhầm namespace, giới hạn dữ liệu theo tenant và vận hành việc cập nhật, xóa, chuyển phiên bản có kiểm soát.
+For **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, clearly distinguish three layers: an index is the vector structure served by Pinecone; a namespace is a logical partition within an index; `Document` IDs and metadata identify individual records. Designing these three layers properly helps applications avoid querying the wrong namespace, isolate tenant data, and manage updates, deletions, and version transitions cleanly.
 
-## 1. Pinecone trong kiến trúc Spring AI
+## 1. Pinecone in Spring AI Architecture
 
-Pinecone là vector database dạng dịch vụ. Ứng dụng không phải tự cài đặt và vận hành một cụm database vector; thay vào đó, ứng dụng kết nối đến project và index do Pinecone cung cấp thông qua API key và tên index.
+Pinecone is a vector database as a service. Applications do not install or operate a vector database cluster themselves; instead, they connect to a Pinecone-hosted project and index using an API key and index name.
 
-Một luồng ingestion và retrieval điển hình:
+A typical ingestion and retrieval flow:
 
 ~~~mermaid
 flowchart TD
-    A["Tài liệu nguồn"] --> B["Chunking và tạo Document"]
+    A["Source Documents"] --> B["Chunking and Document Creation"]
     B --> C["EmbeddingModel"]
     C --> D["PineconeVectorStore"]
     B --> D
     D --> E["Pinecone Index"]
     E --> F["Namespace"]
-    Q["Câu hỏi người dùng"] --> M["EmbeddingModel"]
-    M --> S["Vector truy vấn"]
+    Q["User Question"] --> M["EmbeddingModel"]
+    M --> S["Query Vector"]
     S --> D
     D --> F
-    F --> R["Document gần nhất"]
+    F --> R["Closest Documents"]
 ~~~
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| EmbeddingModel | Chuyển nội dung tài liệu và câu hỏi thành vector |
-| PineconeVectorStore | Chuyển Document và thao tác VectorStore sang API Pinecone |
-| Pinecone index | Lưu và tìm kiếm vector theo schema, dimension và metric đã khai báo |
-| Namespace | Cô lập tập bản ghi trong cùng index |
-| Document ID | Nhận diện bản ghi để cập nhật hoặc xóa |
-| Metadata | Lưu thuộc tính để lọc, truy nguồn và áp dụng quy tắc nghiệp vụ |
-| Ứng dụng Spring | Xác thực người dùng, chọn namespace, kiểm soát ingestion và xử lý kết quả |
+| `EmbeddingModel` | Converts document contents and queries into vectors |
+| `PineconeVectorStore` | Translates `Document`s and `VectorStore` operations into Pinecone API calls |
+| Pinecone index | Stores and searches vectors according to declared schema, dimensions, and metric |
+| Namespace | Isolates groups of records within the same index |
+| `Document` ID | Identifies records for updates or deletions |
+| Metadata | Stores attributes for filtering, source attribution, and business rules |
+| Spring application | Authenticates users, selects namespaces, controls ingestion, and processes results |
 
-Spring AI quản lý tích hợp ở data plane thông qua PineconeVectorStore. Việc tạo, cấu hình, kiểm tra trạng thái và xóa index thuộc control plane của Pinecone, thường được thực hiện qua Pinecone Console hoặc API quản trị của dịch vụ.
+Spring AI handles integration on the data plane via `PineconeVectorStore`. Creating, configuring, checking status, and deleting indexes belong to Pinecone's control plane, typically performed through the Pinecone Console or service administration APIs.
 
-## 2. Index và namespace là hai cấp quản lý khác nhau
+## 2. Indexes and Namespaces Are Two Distinct Management Levels
 
 ### 2.1. Index
 
-Index là tài nguyên vector mà Pinecone cung cấp để lưu và truy xuất dữ liệu. Khi tạo index, cần xác định cấu hình phù hợp với embeddings mà ứng dụng sẽ sử dụng, bao gồm:
+An index is the vector resource provisioned by Pinecone to store and retrieve data. When creating an index, configure settings matching the embeddings your application will use, including:
 
-- Tên index.
-- Kiểu vector và schema được hỗ trợ bởi loại index.
-- Số chiều của vector.
-- Metric dùng để đo khoảng cách hoặc tương đồng.
-- Mô hình triển khai, cloud provider và region đối với serverless index.
-- Các thiết lập capacity, deletion protection hoặc chính sách vận hành nếu loại index hỗ trợ.
+- Index name.
+- Vector type and schema supported by the index type.
+- Vector dimensions.
+- Metric used to measure distance or similarity.
+- Deployment model, cloud provider, and region for serverless indexes.
+- Capacity settings, deletion protection, or operational policies if supported by the index type.
 
-Dimension của index phải khớp với vector do EmbeddingModel tạo ra. Metric phải phù hợp với cách model được huấn luyện và đánh giá. Không thể đổi dimension hoặc metric tùy ý chỉ bằng cách thay application properties trong Spring Boot; thay đổi schema có thể cần tạo index mới và nạp lại embeddings.
+Index dimensions must match the vectors produced by `EmbeddingModel`. The metric must align with how the model was trained and evaluated. You cannot arbitrarily change dimensions or metrics merely by editing Spring Boot application properties; schema changes may require creating a new index and re-ingesting embeddings.
 
 ### 2.2. Namespace
 
-Namespace là phân vùng logic bên trong một index. Các bản ghi thuộc namespace khác nhau được cô lập trong các thao tác truy vấn thông thường: truy vấn một namespace không tự động trả về bản ghi của namespace khác.
+A namespace is a logical partition within an index. Records in different namespaces are isolated in standard query operations: querying one namespace does not automatically return records from another namespace.
 
-Các cách dùng phổ biến:
+Common usage patterns:
 
-- Tách dữ liệu theo tenant hoặc khách hàng.
-- Tách knowledge base theo sản phẩm hoặc nghiệp vụ.
-- Tách môi trường staging và production.
-- Tách dữ liệu theo ngôn ngữ hoặc phiên bản.
-- Tách tập dữ liệu thử nghiệm và dữ liệu đang phục vụ.
+- Separating data by tenant or customer.
+- Separating knowledge bases by product or business domain.
+- Separating staging and production environments.
+- Separating data by language or version.
+- Separating experimental datasets from serving datasets.
 
-Namespace không tạo ra một index độc lập. Các namespace vẫn thuộc cùng index và dùng chung cấu hình schema cấp index. Nếu hai nhóm dữ liệu cần dimension, metric hoặc cấu hình index khác nhau, cần xem xét hai index riêng thay vì chỉ tạo hai namespace.
+Namespaces do not create separate indexes. All namespaces still belong to the same index and share index-level schema settings. If two datasets require different dimensions, metrics, or index configurations, consider two separate indexes rather than two namespaces.
 
-### 2.3. Chọn index hay namespace để phân vùng?
+### 2.3. Choosing an Index vs. a Namespace for Partitioning?
 
-| Nhu cầu | Cách tổ chức thường phù hợp |
+| Requirement | Typically Appropriate Organization |
 |---|---|
-| Cùng model, dimension và metric; chỉ khác tenant | Một index, nhiều namespace |
-| Cùng cấu hình vector; tách knowledge base | Một index, namespace theo knowledge base hoặc tenant-kb |
-| Khác model hoặc dimension | Index riêng |
-| Khác metric hoặc schema vector | Index riêng |
-| Cần tách môi trường vận hành | Index riêng hoặc project riêng tùy yêu cầu |
-| Cần kiểm soát vòng đời và backup độc lập | Cân nhắc index hoặc project riêng |
+| Same model, dimensions, and metric; differing only by tenant | Single index, multiple namespaces |
+| Same vector config; separating knowledge bases | Single index, namespace per knowledge base or tenant-kb |
+| Different model or dimensions | Separate index |
+| Different metric or vector schema | Separate index |
+| Need operational environment isolation | Separate index or separate project depending on requirements |
+| Need independent lifecycle and backup control | Consider separate index or project |
 
-Không nên tạo một index cho từng người dùng nếu số lượng người dùng lớn và tất cả dùng chung schema. Namespace thường phù hợp hơn cho phân vùng dữ liệu logic. Ngược lại, namespace không thay thế ranh giới hạ tầng hoặc quyền quản trị nếu yêu cầu cách ly đòi hỏi tài nguyên riêng.
+Do not create one index per user if user counts are large and everyone shares the same schema. Namespaces are usually better suited for logical data partitioning. Conversely, namespaces do not replace infrastructure boundaries or administrative isolation when strict separation demands dedicated resources.
 
-## 3. Quản lý index ở phía dịch vụ Pinecone
+## 3. Managing Indexes on the Pinecone Service
 
-### 3.1. Chuẩn bị project và API key
+### 3.1. Preparing a Project and API Key
 
-Trước khi cấu hình Spring AI, cần có:
+Before configuring Spring AI, you need:
 
-1. Pinecone account và project.
-2. API key có quyền cần thiết cho index mà ứng dụng sử dụng.
-3. Index đã được tạo và sẵn sàng nhận dữ liệu.
-4. Tên index và namespace dự kiến.
-5. EmbeddingModel cùng dimension đầu ra đã xác nhận.
+1. A Pinecone account and project.
+2. An API key with required permissions for the target index.
+3. A provisioned index ready to accept data.
+4. Expected index name and namespace.
+5. Confirmed `EmbeddingModel` and output dimensions.
 
-API key là thông tin xác thực để ứng dụng gọi dịch vụ. Nên lưu trong secret manager hoặc biến môi trường của môi trường triển khai. Không commit key vào source code, file cấu hình dùng chung hoặc log.
+The API key authenticates your application to the service. Store it in a secret manager or deployment environment variables. Never commit keys into source code, shared configuration files, or logs.
 
-### 3.2. Chọn dimension và metric
+### 3.2. Choosing Dimensions and Metric
 
-Dimension phải khớp vector thực tế. Ví dụ, nếu EmbeddingModel trả về 1.536 phần tử thì vector field của index phải được tạo với dimension tương ứng. Không suy ra dimension từ tên model nếu provider có tùy chọn thay đổi kích thước đầu ra; hãy xác nhận bằng cấu hình model và một phép kiểm tra thực tế.
+Dimensions must match actual vectors. For example, if `EmbeddingModel` returns 1,536 elements, the index vector field must be created with matching dimensions. Do not infer dimensions from a model name if the provider supports configurable output sizes; confirm via model configuration and an actual test call.
 
-Metric thường gặp gồm cosine, Euclidean và dot product. Chọn metric theo khuyến nghị của model và kết quả đánh giá retrieval. Không so sánh trực tiếp score giữa index có metric hoặc model khác nhau nếu chưa hiệu chuẩn.
+Common metrics include cosine, Euclidean, and dot product. Choose a metric based on model recommendations and retrieval evaluation results. Never compare raw scores across indexes using different metrics or models without calibration.
 
-Ví dụ minh họa một serverless vector index dùng dense vector 1.536 chiều và cosine:
+Illustrative example of a serverless vector index using 1,536-dimensional dense vectors and cosine similarity:
 
 ~~~text
 Index name: support-knowledge
@@ -115,51 +115,51 @@ Cloud: AWS
 Region: us-east-1
 ~~~
 
-Đây chỉ là cấu hình minh họa. Cloud và region phải được chọn theo nơi ứng dụng chạy, yêu cầu độ trễ, chính sách dữ liệu và các region Pinecone hỗ trợ cho project.
+This is only an illustrative configuration. Cloud and region must be selected according to where your application runs, latency requirements, data policies, and regions supported by Pinecone for your project.
 
-### 3.3. Chờ index sẵn sàng trước khi kết nối ứng dụng
+### 3.3. Waiting for the Index to Be Ready Before Connecting
 
-Tạo index là thao tác quản trị có thể mất thời gian. Sau khi yêu cầu tạo được chấp nhận, cần kiểm tra trạng thái index cho đến khi dịch vụ báo sẵn sàng. Không nên khởi chạy ingestion ngay khi chỉ mới có tên index trong cấu hình.
+Index creation is a control-plane operation that can take time. After the creation request is accepted, check index status until the service reports ready. Do not start ingestion immediately just because the index name exists in configuration.
 
-Một quy trình provisioning nên:
+A provisioning workflow should:
 
-- Tạo index qua Pinecone Console hoặc API quản trị.
-- Chờ trạng thái ready.
-- Đọc lại cấu hình dimension, metric, deployment và endpoint/host theo hướng dẫn dịch vụ.
-- Kiểm tra API key có quyền truy cập index.
-- Chạy một thao tác kết nối hoặc kiểm tra nhẹ trước khi mở ingestion.
+- Create the index via the Pinecone Console or admin API.
+- Wait for the `ready` status.
+- Read back the dimensions, metric, deployment, and endpoint/host settings per service guidance.
+- Verify the API key has access to the index.
+- Run a lightweight connection or smoke check before starting ingestion.
 
-Spring AI Pinecone starter yêu cầu index đã được tạo. Cấu hình PineconeVectorStore xác định cách kết nối đến index, không phải thay thế quy trình quản trị vòng đời index.
+Spring AI's Pinecone starter expects the index to already exist. `PineconeVectorStore` configuration specifies how to connect to the index; it does not replace index lifecycle management.
 
-### 3.4. Serverless và capacity
+### 3.4. Serverless and Capacity
 
-Với serverless index, Pinecone quản lý việc cấp phát hạ tầng, khả năng mở rộng và tính sẵn sàng theo mô hình dịch vụ. Chi phí thường gắn với dung lượng lưu trữ và hoạt động truy vấn/ghi theo chính sách hiện hành của dịch vụ.
+With serverless indexes, Pinecone manages infrastructure provisioning, scaling, and availability under a service model. Costs typically tie to storage volume and read/write operations under current service pricing policies.
 
-Một số loại index hoặc gói dịch vụ có thể cung cấp các tùy chọn capacity khác nhau. Cần xem tài liệu và bảng giá tại thời điểm triển khai để chọn chế độ phù hợp. Không nên đưa thông số capacity cố định từ một môi trường thử nghiệm vào production mà chưa đo tải.
+Some index types or service plans offer different capacity options. Consult documentation and pricing at deployment time to select the right mode. Do not carry fixed capacity parameters from a test environment straight into production without load testing.
 
-### 3.5. Bảo vệ và xóa index
+### 3.5. Protecting and Deleting Indexes
 
-Index chứa dữ liệu đã embedding và metadata. Xóa index có thể loại bỏ toàn bộ dữ liệu trong index, ảnh hưởng đến mọi namespace thuộc index đó. Vì vậy:
+An index holds embedded data and metadata. Deleting an index permanently removes all data inside it, affecting every namespace within that index. Therefore:
 
-- Giới hạn quyền quản trị index.
-- Bật deletion protection nếu dịch vụ và quy trình vận hành hỗ trợ.
-- Xác nhận project, index name và môi trường trước thao tác xóa.
-- Có quy trình backup/restore hoặc tái tạo embeddings khi cần.
-- Không cho endpoint nghiệp vụ thông thường quyền xóa index.
+- Restrict index administrative permissions.
+- Enable deletion protection if supported by your service tier and operations workflow.
+- Confirm project, index name, and environment before deleting.
+- Maintain backup/restore procedures or the ability to regenerate embeddings when needed.
+- Never grant standard business endpoints permissions to delete indexes.
 
-Xóa một namespace hoặc các vector trong namespace là thao tác khác với xóa toàn bộ index. Cần chọn đúng phạm vi trước khi thực hiện.
+Deleting a namespace or vectors within a namespace is a different operation from deleting an entire index. Always verify the exact scope before executing.
 
-## 4. Namespace và phạm vi dữ liệu
+## 4. Namespaces and Data Scoping
 
-### 4.1. Namespace mặc định
+### 4.1. The Default Namespace
 
-Pinecone có namespace mặc định với tên rỗng. Nếu thao tác ghi không chỉ định namespace, dữ liệu được ghi vào namespace mặc định. Nếu truy vấn cũng không chỉ định namespace, truy vấn sẽ tìm trong namespace mặc định.
+Pinecone has a default namespace with an empty name. If a write omits a namespace, data goes into the default namespace. If a query also omits a namespace, it searches the default namespace.
 
-Một lỗi phổ biến là ghi dữ liệu vào namespace có tên nhưng truy vấn lại dùng namespace mặc định. Lời gọi truy vấn vẫn có thể thành công về mặt kỹ thuật nhưng trả về danh sách rỗng. Khi gặp tình huống này, cần kiểm tra namespace được dùng ở cả ingestion và retrieval trước khi kết luận dữ liệu chưa được nạp.
+A common mistake is writing data to a named namespace while querying the default namespace. The query call succeeds technically yet returns an empty list. When this occurs, check the namespace configured for both ingestion and retrieval before concluding data is missing.
 
-### 4.2. Tên namespace phải được quản lý nhất quán
+### 4.2. Namespace Names Must Be Managed Consistently
 
-Ứng dụng nên có một quy tắc tạo namespace ổn định, ví dụ:
+Applications should follow a deterministic naming convention, such as:
 
 ~~~text
 tenant-acme-support
@@ -168,44 +168,44 @@ tenant-contoso-support
 staging-support
 ~~~
 
-Không nên tạo namespace bằng cách nối trực tiếp chuỗi tùy ý từ request. Hãy kiểm tra tenant hoặc knowledge base thuộc quyền người dùng, sau đó ánh xạ sang tên namespace đã được server quản lý.
+Do not build namespace names by concatenating arbitrary request strings. Verify which tenant or knowledge base the user is authorized to access, then map to a server-managed namespace name.
 
-Tên namespace cần tuân thủ giới hạn và quy tắc ký tự của Pinecone. Dùng một hàm chuẩn hóa tập trung để tránh các biến thể như chữ hoa/chữ thường, khoảng trắng hoặc ký tự không hợp lệ làm ứng dụng ghi và đọc vào hai namespace khác nhau.
+Namespace names must comply with Pinecone's length and character rules. Use a centralized normalization function so case differences, whitespace, or invalid characters do not cause reads and writes to target two different namespaces.
 
-### 4.3. Namespace không thay thế xác thực và phân quyền
+### 4.3. Namespaces Do Not Replace Authentication and Authorization
 
-Namespace tạo ranh giới dữ liệu ở cấp truy vấn của Pinecone, nhưng ứng dụng vẫn phải xác thực người gọi và quyết định họ được dùng namespace nào. Không để client tự gửi namespace bất kỳ rồi chuyển thẳng vào Pinecone.
+Namespaces establish a query-level data boundary in Pinecone, yet the application must still authenticate callers and determine which namespaces they may use. Never let clients submit an arbitrary namespace and forward it straight to Pinecone.
 
-Quy trình đúng:
+Proper flow:
 
-1. Xác thực người dùng.
-2. Lấy tenant và quyền từ security context.
-3. Xác định knowledge base mà người dùng được truy cập.
-4. Ánh xạ sang namespace phía server.
-5. Thực hiện truy vấn với namespace đó.
-6. Ghi nhận namespace đã dùng trong audit/log theo chính sách dữ liệu.
+1. Authenticate the user.
+2. Extract tenant and permissions from the security context.
+3. Determine which knowledge bases the user can access.
+4. Map to the namespace on the server side.
+5. Execute the query against that namespace.
+6. Log the accessed namespace for audit trails per data policy.
 
-Nếu cần cách ly ở cấp project, API key hoặc hạ tầng, hãy dùng cơ chế tương ứng của Pinecone và nền tảng triển khai. Không xem namespace là cơ chế IAM độc lập.
+If isolation is required at the project, API key, or infrastructure level, use the corresponding mechanisms provided by Pinecone and your deployment platform. Never treat namespaces as a standalone IAM mechanism.
 
-### 4.4. Truy vấn nhiều namespace
+### 4.4. Querying Multiple Namespaces
 
-Một truy vấn thông thường nhắm đến một namespace. Nếu ứng dụng cần tìm trên nhiều namespace, phải chủ động gửi truy vấn đến từng namespace hoặc dùng khả năng truy vấn nhiều namespace của native Pinecone client nếu phiên bản SDK hỗ trợ.
+A standard query targets one namespace. If the application must search across multiple namespaces, explicitly query each namespace or use multi-namespace query features of the native Pinecone client if supported by your SDK version.
 
-Khi hợp nhất kết quả từ nhiều namespace:
+When merging results from multiple namespaces:
 
-- Giữ namespace nguồn trong metadata của kết quả.
-- Loại trùng theo định danh tài liệu phù hợp.
-- Xử lý score theo metric và cách xếp hạng tương ứng.
-- Áp dụng quyền truy cập cho từng namespace trước khi truy vấn.
-- Giới hạn số namespace để kiểm soát độ trễ và chi phí.
+- Retain the source namespace in result metadata.
+- Deduplicate using an appropriate document identifier.
+- Handle scores consistently with the metric and ranking strategy.
+- Enforce access permissions for each namespace prior to querying.
+- Bound the number of namespaces queried to control latency and cost.
 
-Không giả định VectorStore abstraction tự động tìm trên mọi namespace. Cấu hình namespace của PineconeVectorStore thường xác định phạm vi mặc định của instance; truy vấn đa namespace cần một thiết kế riêng.
+Do not assume the `VectorStore` abstraction searches across all namespaces automatically. `PineconeVectorStore`'s configured namespace generally sets the instance's default scope; cross-namespace search requires dedicated design.
 
-## 5. Cấu hình PineconeVectorStore trong Spring AI
+## 5. Configuring PineconeVectorStore in Spring AI
 
 ### 5.1. Dependency
 
-Với Spring Boot auto-configuration trong Spring AI 2.1.0, sử dụng starter:
+For Spring Boot auto-configuration in Spring AI 2.1.0, use the starter:
 
 ~~~xml
 <dependency>
@@ -214,11 +214,11 @@ Với Spring Boot auto-configuration trong Spring AI 2.1.0, sử dụng starter:
 </dependency>
 ~~~
 
-Ứng dụng cũng cần một implementation của **EmbeddingModel** và dependency/model starter tương ứng. Sử dụng Spring AI BOM để quản lý phiên bản các artifact tương thích.
+The application also requires an **EmbeddingModel** implementation and its corresponding model starter/dependency. Use the Spring AI BOM to manage compatible artifact versions.
 
-### 5.2. Cấu hình application.yml
+### 5.2. Configuring application.yml
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -233,22 +233,22 @@ spring:
         server-side-timeout: 20s
 ~~~
 
-Các thuộc tính chính:
+Key properties:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| api-key | API key dùng để kết nối Pinecone |
-| index-name | Tên index đã được tạo trong project |
-| namespace | Namespace mặc định mà PineconeVectorStore sử dụng |
-| content-field-name | Metadata field dùng để lưu nội dung văn bản gốc; mặc định là document_content |
-| distance-metadata-field-name | Metadata field dùng để lưu distance; mặc định là distance |
-| server-side-timeout | Timeout cho thao tác phía dịch vụ theo cấu hình adapter |
+| `api-key` | API key used to connect to Pinecone |
+| `index-name` | Name of the pre-created index in the project |
+| `namespace` | Default namespace used by `PineconeVectorStore` |
+| `content-field-name` | Metadata field storing original text content; defaults to `document_content` |
+| `distance-metadata-field-name` | Metadata field storing distance; defaults to `distance` |
+| `server-side-timeout` | Timeout for service-side operations as configured by the adapter |
 
-Không đưa API key thật vào file cấu hình được commit. Có thể dùng biến môi trường, secret manager hoặc cơ chế cấu hình bảo mật của nền tảng triển khai.
+Never put real API keys into committed configuration files. Use environment variables, a secret manager, or your deployment platform's secure configuration mechanism.
 
-### 5.3. Tạo bean PineconeVectorStore thủ công
+### 5.3. Creating a PineconeVectorStore Bean Manually
 
-Nếu cần cấu hình tường minh, có thể dùng builder:
+If explicit configuration is needed, use the builder:
 
 ~~~java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -272,11 +272,11 @@ public class PineconeVectorStoreConfiguration {
 }
 ~~~
 
-Ví dụ dùng một namespace cố định cho bean. Với ứng dụng nhiều tenant, không nên tạo một bean có namespace do client tùy ý điều khiển. Có thể dùng cấu hình và factory phía server cho các namespace đã được cấp quyền, hoặc dùng native client khi cần thao tác động theo namespace.
+This example uses a fixed namespace for the bean. In multi-tenant applications, never instantiate a bean whose namespace is controlled arbitrarily by clients. Use a server-side factory and configuration for authorized namespaces, or use the native client when dynamic per-operation namespaces are needed.
 
-### 5.4. Dùng VectorStore để thêm và tìm kiếm
+### 5.4. Using VectorStore to Add and Search
 
-Sau khi PineconeVectorStore được cấu hình, service nghiệp vụ có thể sử dụng abstraction chung:
+Once `PineconeVectorStore` is configured, business services can use the common abstraction:
 
 ~~~java
 import java.util.List;
@@ -299,7 +299,7 @@ public class SupportKnowledgeService {
     public void ingest() {
         List<Document> documents = List.of(
                 new Document(
-                        "Khách hàng có thể yêu cầu hoàn tiền trong vòng 30 ngày.",
+                        "Customers may request a refund within 30 days.",
                         Map.of(
                                 "source_id", "refund-policy",
                                 "language", "vi",
@@ -307,7 +307,7 @@ public class SupportKnowledgeService {
                         )
                 ),
                 new Document(
-                        "Yêu cầu hỗ trợ cần có mã đơn hàng và thông tin liên hệ.",
+                        "Support requests require an order ID and contact details.",
                         Map.of(
                                 "source_id", "support-guide",
                                 "language", "vi",
@@ -330,17 +330,17 @@ public class SupportKnowledgeService {
 }
 ~~~
 
-PineconeVectorStore dùng EmbeddingModel để tạo vector cho Document khi ghi và cho truy vấn khi tìm kiếm. Index phải có dimension tương ứng với model; namespace của bean xác định nơi các thao tác được thực hiện.
+`PineconeVectorStore` uses `EmbeddingModel` to compute vectors for `Document`s on write and for queries on search. The index dimensions must match the model; the bean's namespace determines where operations take place.
 
-## 6. Metadata và lọc trong namespace
+## 6. Metadata and Filtering Within a Namespace
 
-Namespace phân chia dữ liệu ở cấp rộng. Metadata filter cho phép giới hạn bản ghi bên trong namespace theo thuộc tính chi tiết hơn, chẳng hạn source ID, loại tài liệu, ngôn ngữ hoặc trạng thái.
+Namespaces partition data at a coarse level. Metadata filters restrict records within a namespace by finer-grained attributes such as source ID, document type, language, or status.
 
-Ví dụ tìm trong namespace đã cấu hình và chỉ lấy tài liệu tiếng Việt thuộc nhóm policy:
+Example searching within the configured namespace for Vietnamese policy documents only:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-        .query("Điều kiện hoàn tiền cho khách hàng là gì?")
+        .query("What are the customer refund eligibility conditions?")
         .topK(5)
         .filterExpression("language == 'vi' && category == 'policy'")
         .build();
@@ -348,7 +348,7 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Spring AI chuyển metadata filter portable sang biểu thức filter tương ứng của Pinecone. Có thể dùng biểu thức chuỗi hoặc **FilterExpressionBuilder**:
+Spring AI translates portable metadata filters into Pinecone's corresponding filter expressions. You can use string expressions or **FilterExpressionBuilder**:
 
 ~~~java
 import org.springframework.ai.vectorstore.filter.Filter;
@@ -361,17 +361,17 @@ Filter.Expression filter = b.and(
 ).build();
 ~~~
 
-Các trường metadata cần được lưu với kiểu dữ liệu nhất quán. Nếu muốn filter theo một thuộc tính, hãy kiểm tra chính sách indexing metadata của index/namespace và khả năng hỗ trợ filter của adapter. Không nên giả định mọi metadata field đều có cùng chi phí hoặc cách lập chỉ mục.
+Metadata fields must be stored with consistent data types. To filter by an attribute, check the index/namespace metadata indexing policy and the adapter's filter support. Do not assume all metadata fields have identical indexing behavior or cost.
 
-Metadata filter không thay thế namespace. Namespace xác định partition được truy vấn; metadata filter tiếp tục thu hẹp bản ghi trong partition đó. Với dữ liệu nhiều tenant, tenant scope nên được xác định ở phía server và phải được áp dụng trong mọi đường truy vấn.
+Metadata filters do not replace namespaces. A namespace determines which partition is queried; metadata filters further narrow records inside that partition. For multi-tenant data, tenant scope should be resolved server-side and enforced across every query path.
 
-## 7. Quản lý ID, cập nhật và xóa Document
+## 7. Managing IDs, Updates, and Document Deletions
 
-### 7.1. Dùng ID ổn định
+### 7.1. Using Deterministic IDs
 
-Mỗi Document trong Pinecone cần một định danh để cập nhật hoặc xóa. Nếu ứng dụng tạo ID ngẫu nhiên mỗi lần ingestion, việc nạp lại cùng tài liệu có thể tạo nhiều bản ghi trùng.
+Every `Document` in Pinecone requires an identifier for updates or deletions. If an application generates random IDs on every ingestion run, re-ingesting the same document creates duplicate records.
 
-Nên xây dựng ID ổn định từ định danh nguồn và chunk, ví dụ:
+Construct deterministic IDs from source identifier and chunk, for example:
 
 ~~~text
 refund-policy-v3-chunk-0001
@@ -379,46 +379,46 @@ refund-policy-v3-chunk-0002
 support-guide-v2-chunk-0001
 ~~~
 
-ID phải duy nhất trong namespace theo quy ước ứng dụng. Nếu cùng ID được ghi lại trong cùng namespace, thao tác upsert của Pinecone cập nhật bản ghi tương ứng. Cần giữ quan hệ source ID với chunk ID trong manifest để có thể xóa toàn bộ chunk của một tài liệu.
+IDs must be unique within a namespace per application convention. Writing the same ID again within the same namespace updates the corresponding record via Pinecone upsert semantics. Maintain a manifest mapping source IDs to chunk IDs so all chunks of a document can be deleted together.
 
-### 7.2. Cập nhật tài liệu
+### 7.2. Updating Documents
 
-Khi tài liệu nguồn thay đổi:
+When a source document changes:
 
-1. Tạo version mới của tài liệu.
-2. Chia chunk và tạo ID ổn định cho version đó.
-3. Tạo embeddings bằng cùng model và cấu hình tương thích với index.
-4. Ghi các chunk vào namespace được quản lý.
-5. Xác minh số lượng và khả năng truy xuất.
-6. Chuyển trạng thái version cũ theo chính sách.
-7. Xóa chunk cũ khi đã đủ điều kiện.
+1. Create a new version of the document.
+2. Split into chunks and generate deterministic IDs for that version.
+3. Generate embeddings using the same model and settings compatible with the index.
+4. Write the chunks into the managed namespace.
+5. Verify record counts and retrievability.
+6. Transition the old version's status per policy.
+7. Delete old chunks once safe to remove.
 
-Nếu thay model hoặc dimension, không chỉ cập nhật nội dung trong cùng index. Cần đánh giá việc tạo index mới vì vector thuộc các không gian biểu diễn khác nhau không nên bị trộn lẫn.
+When changing models or dimensions, do not merely overwrite content in the same index. Plan a new index instead, because vectors from different representation spaces must not be mixed.
 
-### 7.3. Xóa theo ID
+### 7.3. Deleting by ID
 
-VectorStore abstraction cung cấp thao tác xóa theo danh sách Document ID. Với PineconeVectorStore, ID được xóa trong namespace đã cấu hình cho store. Cần lấy đúng ID từ manifest và xác minh namespace trước khi gửi yêu cầu.
+The `VectorStore` abstraction provides deletion by a list of `Document` IDs. With `PineconeVectorStore`, IDs are deleted within the store's configured namespace. Look up exact IDs from your manifest and confirm the namespace before sending delete requests.
 
-Không dùng source ID để thay cho chunk ID nếu một tài liệu đã được chia thành nhiều Document. Nếu muốn xóa tất cả vector trong một namespace, đây là thao tác quản trị rộng hơn; cần dùng API phù hợp của Pinecone và kiểm tra kỹ namespace đích.
+Never pass a source ID in place of chunk IDs when a document was split into multiple `Document`s. Deleting all vectors in a namespace is a broader administrative operation; use the appropriate Pinecone API and double-check the target namespace.
 
-### 7.4. Xóa namespace hoặc index
+### 7.4. Deleting a Namespace or Index
 
-Các phạm vi xóa có mức ảnh hưởng khác nhau:
+Deletion scopes carry different blast radii:
 
-| Thao tác | Phạm vi |
+| Operation | Scope |
 |---|---|
-| Xóa Document theo ID | Một hoặc một nhóm bản ghi |
-| Xóa toàn bộ vector trong namespace | Tất cả bản ghi trong namespace được chọn |
-| Xóa namespace | Namespace và dữ liệu thuộc namespace theo API Pinecone |
-| Xóa index | Toàn bộ dữ liệu và namespace thuộc index |
+| Delete `Document` by ID | One or a specific group of records |
+| Delete all vectors in a namespace | All records in the selected namespace |
+| Delete namespace | The namespace and its data per Pinecone API |
+| Delete index | All data and all namespaces belonging to the index |
 
-Ứng dụng nghiệp vụ thường chỉ nên cho phép xóa Document hoặc version theo quy trình đã kiểm soát. Xóa namespace và index nên thuộc quy trình quản trị riêng, có xác nhận môi trường, audit và quyền cao hơn.
+Business applications should generally permit only controlled `Document` or version deletions. Deleting namespaces and indexes should belong to a dedicated administrative workflow with environment confirmation, auditing, and elevated privileges.
 
-## 8. Quản lý nhiều tenant và nhiều môi trường
+## 8. Managing Multiple Tenants and Environments
 
-### 8.1. Chọn mô hình namespace
+### 8.1. Choosing a Namespace Model
 
-Với một index dùng chung cho nhiều tenant, có thể tạo namespace theo tenant:
+With a single index shared across tenants, you can create one namespace per tenant:
 
 ~~~text
 support-index
@@ -427,7 +427,7 @@ support-index
   └── tenant-northwind
 ~~~
 
-Nếu mỗi tenant có nhiều knowledge base, có thể dùng namespace theo tổ hợp tenant và knowledge base:
+If each tenant owns multiple knowledge bases, use namespaces combining tenant and knowledge base:
 
 ~~~text
 tenant-acme-support
@@ -435,71 +435,71 @@ tenant-acme-product
 tenant-contoso-support
 ~~~
 
-Chọn cách đặt tên sao cho:
+Choose naming conventions so that:
 
-- Không bị trùng giữa các tenant.
-- Có thể ánh xạ ngược về tenant/knowledge base trong hệ thống quản lý.
-- Tuân thủ quy tắc tên namespace của Pinecone.
-- Không chứa thông tin cá nhân hoặc bí mật trong tên.
-- Không tạo quá nhiều namespace không cần thiết.
+- Names never collide across tenants.
+- Names map cleanly back to tenants/knowledge bases in your management system.
+- Names comply with Pinecone namespace naming rules.
+- Names never expose personal data or secrets.
+- Unnecessary namespace proliferation is avoided.
 
-### 8.2. Tách staging và production
+### 8.2. Separating Staging and Production
 
-Không nên để dữ liệu thử nghiệm và dữ liệu production cùng namespace. Có thể dùng index riêng hoặc namespace riêng tùy yêu cầu cách ly, quyền quản trị và vòng đời. Nếu cần tách credential hoặc chính sách mạng, project riêng có thể phù hợp hơn.
+Never place test data and production data in the same namespace. Use separate indexes or separate namespaces depending on isolation, administrative access, and lifecycle requirements. If separate credentials or network policies are required, separate projects may be more appropriate.
 
-### 8.3. Không tìm trên mọi namespace một cách ngầm định
+### 8.3. Never Search Across All Namespaces Implicitly
 
-Pinecone không tự động tìm xuyên mọi namespace trong một truy vấn thông thường. Nếu ứng dụng cần tìm nhiều phạm vi, phải xác định danh sách namespace có quyền, thực hiện các truy vấn tương ứng và hợp nhất kết quả. Không được dùng một truy vấn đa namespace để bỏ qua kiểm tra quyền.
+Pinecone does not automatically search across all namespaces in a standard query. If an application needs to search multiple scopes, resolve the authorized list of namespaces, execute the corresponding queries, and merge the results. Never use multi-namespace querying to bypass authorization checks.
 
-## 9. Vận hành và quan sát Pinecone
+## 9. Operating and Monitoring Pinecone
 
-### 9.1. Theo dõi index và namespace
+### 9.1. Monitoring Indexes and Namespaces
 
-Nên theo dõi:
+Track:
 
-- Trạng thái sẵn sàng của index.
-- Số vector theo namespace.
-- Dung lượng dữ liệu và mức sử dụng theo thông tin dịch vụ cung cấp.
-- Tỷ lệ lỗi khi upsert, query và delete.
-- Độ trễ truy vấn và thời gian timeout.
-- Tỷ lệ truy vấn không có kết quả.
-- Mức tăng dữ liệu và chi phí theo từng index/namespace nếu báo cáo dịch vụ hỗ trợ.
+- Index readiness status.
+- Vector count per namespace.
+- Storage usage and consumption metrics reported by the service.
+- Error rates for upserts, queries, and deletes.
+- Query latency and timeouts.
+- Empty-result query rates.
+- Data growth and costs per index/namespace where service reporting supports it.
 
-Khi truy vấn trả về rỗng dù biết dữ liệu tồn tại, kiểm tra namespace trước tiên. Việc ghi vào namespace có tên nhưng đọc ở namespace mặc định là lỗi cấu hình dễ gặp và có thể không tạo exception.
+When queries return empty even though data is known to exist, check namespaces first. Writing to a named namespace while reading from the default namespace is a common misconfiguration that often produces no exception.
 
-### 9.2. Timeout và retry
+### 9.2. Timeouts and Retries
 
-Pinecone là dịch vụ từ xa nên request có thể gặp timeout, lỗi mạng hoặc giới hạn tải. Cần:
+Because Pinecone is a remote service, requests can encounter timeouts, network errors, or rate/load limits. You should:
 
-- Cấu hình timeout phù hợp với SLA.
-- Retry có backoff cho lỗi tạm thời và giới hạn số lần thử.
-- Dùng ID ổn định để hỗ trợ ghi lại an toàn khi upsert.
-- Phân biệt timeout chưa rõ kết quả với lỗi chắc chắn thất bại.
-- Không retry vô hạn với lỗi xác thực, cấu hình index hoặc schema.
-- Ghi request ID, operation, index và namespace để truy vết.
+- Configure timeouts aligned with your SLA.
+- Retry transient errors with backoff and a bounded retry count.
+- Use deterministic IDs to make upsert retries idempotent.
+- Distinguish ambiguous timeouts from definitive failures.
+- Never retry authentication, index configuration, or schema errors indefinitely.
+- Log request ID, operation, index, and namespace for traceability.
 
-Không nên log API key hoặc nội dung tài liệu nhạy cảm. Với yêu cầu xóa, cần xác minh trạng thái khi client timeout vì dịch vụ có thể đã thực hiện thao tác nhưng phản hồi không đến được ứng dụng.
+Never log API keys or sensitive document content. For delete requests, verify status after a client timeout, since the service may have completed the deletion even though the response never reached the application.
 
-### 9.3. Quản lý thay đổi index
+### 9.3. Managing Index Changes
 
-Index là tài nguyên do dịch vụ quản lý. Khi đổi model, dimension hoặc metric, nên tạo index mới và chuyển dữ liệu theo từng bước:
+Indexes are service-managed resources. When changing models, dimensions, or metrics, create a new index and migrate data step by step:
 
-1. Ghi lại cấu hình index cũ.
-2. Tạo index mới với dimension, metric và deployment đã xác nhận.
-3. Backfill Document và embeddings vào index mới.
-4. So sánh số lượng bản ghi, namespace và chất lượng retrieval.
-5. Chạy thử với truy vấn đại diện.
-6. Chuyển cấu hình ứng dụng sang index mới.
-7. Theo dõi sau chuyển đổi và giữ phương án rollback.
-8. Xóa index cũ sau thời gian lưu giữ và phê duyệt phù hợp.
+1. Record the old index configuration.
+2. Create the new index with verified dimensions, metric, and deployment settings.
+3. Backfill `Document`s and embeddings into the new index.
+4. Compare record counts, namespaces, and retrieval quality.
+5. Validate against representative queries.
+6. Switch application configuration to the new index.
+7. Monitor post-cutover and keep a rollback path open.
+8. Delete the old index after the retention period and proper approval.
 
-Không thay index name trong cấu hình ứng dụng trước khi index mới sẵn sàng. Nếu ứng dụng có nhiều instance, cần quản lý thời điểm chuyển cấu hình để tránh một phần traffic ghi vào index cũ và phần khác đọc index mới.
+Never update the index name in application configuration before the new index is ready. When running multiple application instances, coordinate cutover timing so some traffic does not write to the old index while other instances read from the new index.
 
-## 10. Truy cập tính năng Pinecone riêng qua native client
+## 10. Accessing Pinecone-Specific Features via the Native Client
 
-**VectorStore** abstraction giúp ứng dụng dùng chung các thao tác add, similarity search và delete. Một số thao tác quản trị hoặc tính năng đặc thù của Pinecone có thể không được biểu diễn đầy đủ trong interface chung.
+The **VectorStore** abstraction provides portable add, similarity search, and delete operations. Certain Pinecone administrative operations or service-specific features may not be fully represented in the common interface.
 
-PineconeVectorStore cung cấp phương thức **getNativeClient()** để truy cập Pinecone client nền tảng khi cần. Ví dụ:
+`PineconeVectorStore` provides **getNativeClient()** to access the underlying Pinecone client when needed. Example:
 
 ~~~java
 import java.util.Optional;
@@ -521,13 +521,13 @@ public class PineconeAdministration {
 }
 ~~~
 
-Đây là ví dụ lấy client; API quản trị cụ thể phụ thuộc phiên bản Pinecone Java SDK được Spring AI sử dụng. Dùng native client khi cần tính năng Pinecone riêng, nhưng nên đặt trong một adapter/service quản trị riêng để phần nghiệp vụ thông thường vẫn dùng VectorStore abstraction.
+This illustrates retrieving the client; exact administrative APIs depend on the Pinecone Java SDK version bundled by Spring AI. Use the native client when Pinecone-specific capabilities are needed, but wrap it inside a dedicated adapter/admin service so standard business logic continues using the `VectorStore` abstraction.
 
-Không nên đưa native client ra controller hoặc cho phép request của người dùng gọi trực tiếp thao tác quản trị index. Các thao tác như tạo index, xóa namespace hoặc thay đổi capacity cần quyền riêng và audit.
+Never expose the native client to controllers or allow user requests to invoke index administration operations directly. Operations like creating indexes, deleting namespaces, or altering capacity require dedicated permissions and auditing.
 
-## 11. Ví dụ cấu trúc service quản lý phạm vi dữ liệu
+## 11. Example Service Structure for Data Scope Management
 
-Một ứng dụng có thể tách việc xác định phạm vi khỏi logic tìm kiếm:
+An application can separate scope resolution from search logic:
 
 ~~~java
 public record KnowledgeScope(
@@ -545,9 +545,9 @@ public interface ScopedVectorStoreFactory {
 }
 ~~~
 
-Factory phía server ánh xạ scope đã xác thực sang PineconeVectorStore được cấu hình cho namespace tương ứng. Factory cần tái sử dụng instance theo namespace thay vì tạo client mới cho từng request.
+A server-side factory maps the authenticated scope to a `PineconeVectorStore` configured for the corresponding namespace. The factory should reuse instances per namespace rather than creating a new client on every request.
 
-Ví dụ service nghiệp vụ:
+Business service example:
 
 ~~~java
 import java.util.List;
@@ -584,56 +584,56 @@ public class ScopedKnowledgeService {
 }
 ~~~
 
-Ví dụ nhấn mạnh việc lấy scope từ phía server. Factory chịu trách nhiệm kiểm tra quyền, ánh xạ scope sang namespace và trả về store đã được cấu hình đúng. Cách này tránh lỗi tạo biến namespace nhưng vẫn gọi một bean đang trỏ tới namespace cố định khác.
+This example highlights resolving scope on the server side. The factory enforces authorization, maps the scope to a namespace, and returns an appropriately configured store. This avoids the mistake of constructing a namespace variable while still invoking a bean pinned to a different fixed namespace.
 
-Nếu ứng dụng cần chọn namespace động theo request, có hai hướng:
+When an application must pick namespaces dynamically per request, two options exist:
 
-- Dùng factory phía server lấy PineconeVectorStore đã cấu hình cho namespace được phép, với cache và vòng đời bean được quản lý cẩn thận.
-- Dùng native Pinecone client qua một adapter riêng để truyền namespace tường minh trong từng thao tác.
+- Use a server-side factory that returns a cached `PineconeVectorStore` configured for the authorized namespace, carefully managing caching and bean lifecycle.
+- Use the native Pinecone client through a dedicated adapter to pass the namespace explicitly on each operation.
 
-Không tạo một vector store mới cho mỗi request mà không kiểm soát connection, client và bộ nhớ. Cũng không để người dùng truyền namespace trực tiếp mà không kiểm tra quyền.
+Never instantiate a new vector store on every request without managing connections, clients, and memory. Likewise, never accept a client-supplied namespace without authorization checks.
 
-## 12. Lỗi thường gặp
+## 12. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Kết nối thất bại | API key sai hoặc thiếu quyền | Kiểm tra secret, project và quyền của key |
-| Index không tồn tại | Sai index name hoặc chưa provisioning | Kiểm tra tên và trạng thái index trong Pinecone |
-| Ghi thành công nhưng search trả rỗng | Ghi và đọc ở namespace khác nhau | Kiểm tra namespace của cả hai thao tác |
-| Lỗi dimension | Index và EmbeddingModel không cùng số chiều | Xác nhận vector thực tế và tạo index phù hợp |
-| Kết quả không liên quan | Metric không phù hợp hoặc model không nhất quán | Kiểm tra embedding profile và đánh giá retrieval |
-| Metadata filter không hoạt động | Sai tên key, kiểu dữ liệu hoặc metadata indexing policy | Chuẩn hóa metadata schema và kiểm tra adapter |
-| Xóa nhầm dữ liệu | Chọn sai namespace hoặc dùng selector quá rộng | Xác thực scope, source ID và version trước khi xóa |
-| Dữ liệu trùng sau ingestion lại | Document ID không ổn định | Tạo ID theo source/version/chunk và lưu manifest |
-| Timeout khi upsert hoặc delete | Lỗi mạng hoặc dịch vụ xử lý chậm | Retry có giới hạn, xác minh kết quả và ghi tiến độ |
-| Không tìm thấy trên nhiều namespace | VectorStore chỉ truy vấn namespace được cấu hình | Truy vấn từng namespace có quyền rồi hợp nhất kết quả |
+| Connection failed | Invalid API key or insufficient permissions | Check secret, project, and key permissions |
+| Index does not exist | Wrong index name or not yet provisioned | Verify index name and status in Pinecone |
+| Write succeeded but search returns empty | Writing and reading in different namespaces | Verify the namespace used by both operations |
+| Dimension error | Index and `EmbeddingModel` differ in dimensions | Verify actual vector dimensions and recreate matching index |
+| Irrelevant results | Wrong metric or inconsistent models | Check embedding profile and evaluate retrieval |
+| Metadata filter ineffective | Wrong key name, data type, or metadata indexing policy | Standardize metadata schema and check adapter |
+| Wrong data deleted | Wrong namespace or overly broad selector | Verify scope, source ID, and version before deleting |
+| Duplicate data after re-ingestion | Non-deterministic `Document` IDs | Generate IDs from source/version/chunk and keep a manifest |
+| Timeout during upsert or delete | Network issue or slow service processing | Retry with bounds, verify outcome, and log progress |
+| Missing results across namespaces | `VectorStore` queries only its configured namespace | Query each authorized namespace and merge results |
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- Tạo Pinecone project và API key có quyền tối thiểu cần thiết.
-- Provision index trước khi cấu hình PineconeVectorStore.
-- Xác nhận dimension và metric khớp với EmbeddingModel.
-- Chọn cloud, region và loại index theo vị trí ứng dụng cùng yêu cầu vận hành.
-- Chờ index sẵn sàng trước ingestion.
-- Quy định namespace theo tenant/knowledge base/environment.
-- Dùng cùng namespace khi ghi, tìm kiếm và xóa.
-- Xác định namespace ở server sau khi kiểm tra quyền.
-- Lưu Document ID ổn định và manifest source-to-chunk.
-- Chuẩn hóa metadata field và kiểm tra khả năng filter.
-- Cấu hình API key qua secret management.
-- Theo dõi trạng thái index, vector count, latency, lỗi và chi phí.
-- Dùng quy trình migration khi đổi dimension, metric hoặc model.
-- Giới hạn quyền và audit cho thao tác xóa namespace/index.
+- Create a Pinecone project and an API key with least-privilege permissions.
+- Provision the index before configuring `PineconeVectorStore`.
+- Confirm dimensions and metric match `EmbeddingModel`.
+- Choose cloud, region, and index type based on application location and operational needs.
+- Wait for the index to become ready before starting ingestion.
+- Standardize namespace naming by tenant/knowledge base/environment.
+- Use the exact same namespace across writes, searches, and deletions.
+- Resolve namespaces server-side after checking permissions.
+- Maintain deterministic `Document` IDs and a source-to-chunk manifest.
+- Standardize metadata fields and test filter behavior.
+- Supply the API key via secret management.
+- Monitor index status, vector counts, latency, errors, and cost.
+- Follow a migration workflow when changing dimensions, metrics, or models.
+- Restrict permissions and audit namespace/index deletion operations.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Pinecone cung cấp vector database được quản lý trên cloud; ứng dụng Spring AI kết nối đến index đã được provisioning thông qua **PineconeVectorStore**. Index xác định schema, dimension, metric và nơi dịch vụ vận hành dữ liệu. Namespace chia index thành các phạm vi logic, thường dùng để tách tenant, knowledge base, môi trường hoặc phiên bản.
+Pinecone provides a cloud-managed vector database; Spring AI applications connect to a provisioned index through **PineconeVectorStore**. The index defines the schema, dimensions, metric, and where the service operates your data. Namespaces divide an index into logical scopes, typically used to isolate tenants, knowledge bases, environments, or versions.
 
-Spring AI cung cấp starter và cấu hình cho API key, index name, namespace cùng các trường metadata. Sau khi cấu hình, ứng dụng có thể thêm Document, tìm kiếm tương đồng và dùng metadata filter qua VectorStore abstraction. Các thao tác quản trị index và tính năng Pinecone đặc thù có thể cần Console hoặc native client.
+Spring AI supplies a starter and configuration properties for the API key, index name, namespace, and metadata fields. Once configured, applications can add `Document`s, perform similarity search, and apply metadata filters through the `VectorStore` abstraction. Index administration and Pinecone-specific capabilities may still require the Pinecone Console or the native client.
 
-Thiết kế quan trọng nhất là quản lý index ở vòng đời dịch vụ, quản lý namespace ở phía server và dùng cùng phạm vi cho ingestion, retrieval, update và deletion. Khi kết hợp ID ổn định, metadata nhất quán, phân quyền rõ ràng và giám sát trạng thái dịch vụ, ứng dụng có thể khai thác Pinecone như một vector store có khả năng mở rộng mà vẫn kiểm soát được phạm vi dữ liệu.
+The key architectural principle is managing indexes in the service lifecycle, resolving namespaces on the server side, and keeping scopes consistent across ingestion, retrieval, updates, and deletions. By combining deterministic IDs, consistent metadata, clear authorization boundaries, and service monitoring, applications can leverage Pinecone as a scalable vector store while retaining strict control over data scope.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Pinecone Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/pinecone.html)
 - [Pinecone – Working with serverless indexes](https://sdk.pinecone.io/python/how-to/indexes/serverless.html)

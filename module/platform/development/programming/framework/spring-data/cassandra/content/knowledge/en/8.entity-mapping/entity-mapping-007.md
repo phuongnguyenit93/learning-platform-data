@@ -1,53 +1,53 @@
-# @Transient và @ReadOnlyProperty
+# @Transient and @ReadOnlyProperty
 
-Khi ánh xạ **entity** với bảng **Apache Cassandra** bằng **Spring Data Cassandra**, không phải thuộc tính Java nào cũng cần đọc và ghi xuống CQL. Hai annotation dễ bị nhầm lẫn là **`@Transient`** và **`@ReadOnlyProperty`**: cả hai đều giúp tránh ghi một thuộc tính qua cơ chế mapping, nhưng **chỉ một trong hai còn được ánh xạ khi đọc dữ liệu từ Cassandra**.
+When mapping an **entity** to an **Apache Cassandra** table with **Spring Data Cassandra**, not every Java property needs to be both read from and written to CQL. Two annotations that are easily confused are **`@Transient`** and **`@ReadOnlyProperty`**: both prevent a property from being written through entity mapping, yet **only one of them is still mapped when reading data from Cassandra**.
 
-Bài thuộc chương **Ánh xạ entity** của module **SPRING_DATA_CASSANDRA**. Sau khi học, bạn có thể phân biệt hai annotation, lựa chọn đúng cho các trường tính toán hoặc trường do quy trình khác quản lý, hiểu tác động tới repository, `CassandraTemplate`, CQL, schema và paging, đồng thời tránh những lỗi phát sinh trong mô hình dữ liệu phân tán.
+This lesson belongs to the **Entity Mapping** chapter of the **SPRING_DATA_CASSANDRA** module. After learning it, you will be able to distinguish the two annotations, pick the right one for computed fields or fields owned by another process, understand their impact on repositories, `CassandraTemplate`, CQL, schemas, and paging, and avoid pitfalls in distributed data models.
 
-## 1. Phân biệt trong một bảng
+## 1. Side-by-Side Comparison
 
-| Tiêu chí | `@Transient` | `@ReadOnlyProperty` |
+| Criterion | `@Transient` | `@ReadOnlyProperty` |
 | --- | --- | --- |
-| Được Spring Data xem là thuộc tính lưu trữ để ánh xạ từ Cassandra? | **Không** | **Có**, thuộc tính vẫn tham gia mapping khi đọc |
-| Đọc giá trị cột từ kết quả CQL vào entity? | **Không** | **Có**, nếu cột phù hợp có mặt trong kết quả và mapping hợp lệ |
-| Có trong câu `INSERT`/`UPDATE` được sinh cho entity? | **Không** | **Không** |
-| Có cần cột tương ứng trong bảng Cassandra? | Không, vì trường bị loại khỏi mapping | Có, nếu muốn đọc giá trị từ cột đó |
-| Thường dùng cho | Trạng thái giao diện, cache tạm, giá trị tính toán chỉ dùng trong Java | Cột được service khác, batch, job hoặc câu CQL riêng ghi và entity hiện tại chỉ đọc |
-| Có tự bảo vệ cột khỏi mọi thao tác ghi CQL? | Không áp dụng | **Không**: annotation chỉ giới hạn đường ghi do entity mapping quản lý |
+| Treated by Spring Data as a persistent property mapped from Cassandra? | **No** | **Yes**, the property still participates in read mapping |
+| Reads column value from CQL results into the entity? | **No** | **Yes**, if the matching column is present in the result and mapping is valid |
+| Included in generated `INSERT`/`UPDATE` statements for the entity? | **No** | **No** |
+| Requires a corresponding column in the Cassandra table? | No, because the field is excluded from mapping | Yes, if you want to read values from that column |
+| Typical use cases | UI state, temporary caches, computed values used only in Java | Columns written by another service, batch job, or separate CQL statement that this entity only reads |
+| Automatically protects the column from all CQL writes? | Not applicable | **No**: the annotation only restricts writes managed by entity mapping |
 
-**Quy tắc chọn nhanh:** nếu một thuộc tính **không phải dữ liệu lưu trữ trong bảng**, dùng `@Transient`. Nếu nó **là cột thực trong Cassandra**, ứng dụng cần đọc nhưng **không muốn repository/template ghi đè** khi lưu entity, dùng `@ReadOnlyProperty`.
+**Quick rule of thumb:** if a property is **not stored in the table**, use `@Transient`. If it **is a real column in Cassandra** that the application needs to read without having **repositories/templates overwrite it** on entity save, use `@ReadOnlyProperty`.
 
-Hai annotation này thuộc **Spring Data Commons**:
+Both annotations belong to **Spring Data Commons**:
 
 ~~~java
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.annotation.ReadOnlyProperty;
 ~~~
 
-Không nhầm `@Transient` của Spring Data với `jakarta.persistence.Transient` trong JPA hoặc từ khóa `transient` của Java. Chúng thuộc các cơ chế khác nhau; khi làm việc với Spring Data Cassandra, nên dùng annotation `org.springframework.data.annotation.Transient`.
+Do not confuse Spring Data's `@Transient` with `jakarta.persistence.Transient` from JPA or Java's `transient` keyword. They belong to different mechanisms; when working with Spring Data Cassandra, use `org.springframework.data.annotation.Transient`.
 
-## 2. Ví dụ nghiệp vụ: đơn hàng và điểm đánh giá rủi ro
+## 2. Business Example: Orders and Risk Assessment Score
 
-Giả sử ứng dụng bán hàng dùng Cassandra để lưu **đơn hàng theo khách hàng và ngày**. Service đặt hàng chịu trách nhiệm ghi `amount` và `status`. Một service phân tích độc lập xử lý bất đồng bộ và ghi `risk_level`, ví dụ `LOW` hoặc `HIGH`. Giao diện còn cần `display_label` ghép từ các thông tin đã đọc, nhưng nhãn này không cần lưu xuống Cassandra.
+Suppose an e-commerce application uses Cassandra to store **orders by customer and day**. The Order Service is responsible for writing `amount` and `status`. A separate analytics service runs asynchronously and writes `risk_level`, such as `LOW` or `HIGH`. The UI also needs a `display_label` formatted from the loaded values, though that label does not need to be stored in Cassandra.
 
-Phân quyền sở hữu dữ liệu:
+Data ownership split:
 
 ~~~text
-Order Service ──ghi──> amount, status
+Order Service ──writes──> amount, status
                         |
                         v
              Cassandra: orders_by_customer_day
                         ^
                         |
-Risk Service ──ghi──> risk_level
+Risk Service ──writes──> risk_level
 
-Order Reader ──đọc──> status + risk_level
+Order Reader ──reads──> status + risk_level
                         |
                         v
-              displayLabel chỉ tồn tại trong Java
+              displayLabel only exists in Java
 ~~~
 
-Schema CQL ví dụ:
+Example CQL schema:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS commerce_ks
@@ -68,13 +68,13 @@ CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id DESC);
 ~~~
 
-`(customer_id, order_day)` là **partition key tổng hợp**; `placed_at` và `order_id` là **clustering columns**. Ví dụ dùng tên datacenter `dc1` và RF = 3 để minh họa; cluster thực tế phải có topology phù hợp. Không dùng RF = 3 trên môi trường chỉ có một node để suy ra rằng ba replica đang tồn tại.
+`(customer_id, order_day)` is the **composite partition key**; `placed_at` and `order_id` are **clustering columns**. This example uses datacenter name `dc1` and RF = 3 for illustration; a real cluster must have a matching topology. Do not use RF = 3 in a single-node environment and assume three replicas exist.
 
-Bảng có cột `risk_level` vì ta **muốn đọc** giá trị thật từ Cassandra. Bảng **không có cột `display_label`**, vì đó là giá trị tính toán tạm thời của ứng dụng. Đây là điểm phân biệt quan trọng khi thiết kế entity.
+The table includes `risk_level` because we **want to read** its real value from Cassandra. The table **does not have a `display_label` column**, because it is a transient application-computed value. That is a crucial distinction when designing entities.
 
-## 3. Ánh xạ entity với cả hai annotation
+## 3. Mapping the Entity with Both Annotations
 
-Một ví dụ Java rút gọn:
+A concise Java example:
 
 ~~~java
 import java.io.Serializable;
@@ -114,7 +114,7 @@ public class OrderKey implements Serializable {
                       ordering = Ordering.DESCENDING)
     private UUID orderId;
 
-    // Bổ sung constructor, getter/setter, equals/hashCode phù hợp.
+    // Add appropriate constructors, getters/setters, and equals/hashCode.
 }
 
 @Table("orders_by_customer_day")
@@ -129,12 +129,12 @@ public class OrderRow {
     @Column("status")
     private String status;
 
-    // Cột có thật, do Risk Service quản lý.
+    // Real column, managed by Risk Service.
     @ReadOnlyProperty
     @Column("risk_level")
     private String riskLevel;
 
-    // Chỉ phục vụ ứng dụng: không có cột display_label.
+    // Application-only: no display_label column.
     @Transient
     private String displayLabel;
 
@@ -143,23 +143,23 @@ public class OrderRow {
                 + (riskLevel == null ? "" : " / risk=" + riskLevel);
     }
 
-    // Bổ sung constructor/getter/setter phù hợp cơ chế mapping.
+    // Add constructors/getters/setters matching the mapping strategy.
 }
 ~~~
 
-Ví dụ giả định ứng dụng đang kết nối đến keyspace `commerce_ks`. Đoạn mã minh họa metadata và quan hệ read/write; để biên dịch cần đặt `OrderKey` và `OrderRow` vào các file/class phù hợp, bổ sung constructor/accessor và triển khai giá trị khóa theo nguyên tắc Java/Spring Data đang dùng.
+This example assumes the application connects to the `commerce_ks` keyspace. The snippet illustrates metadata and read/write behavior; to compile, place `OrderKey` and `OrderRow` into appropriate files/classes, add constructors/accessors, and implement key values according to your Java/Spring Data conventions.
 
-Ba nhóm thuộc tính trong `OrderRow`:
+Three property groups in `OrderRow`:
 
-1. **Thông thường:** `amount`, `status` được ánh xạ để đọc và ghi qua entity.
-2. **Chỉ đọc qua entity:** `riskLevel` có ánh xạ cột `risk_level`, nhưng Spring Data Cassandra **không đưa cột này vào câu insert/update được sinh từ entity**.
-3. **Không tham gia mapping:** `displayLabel` không được đọc từ CQL, cũng không được ghi xuống Cassandra. Phương thức `refreshDisplayLabel()` là logic Java và **không tự chạy khi entity được materialize**, trừ khi ứng dụng chủ động gọi.
+1. **Regular:** `amount` and `status` are mapped for both reading and writing through the entity.
+2. **Read-only via entity:** `riskLevel` maps to column `risk_level`, but Spring Data Cassandra **omits this column from entity-generated insert/update statements**.
+3. **Excluded from mapping:** `displayLabel` is neither read from CQL nor written to Cassandra. `refreshDisplayLabel()` is pure Java logic and **does not run automatically when the entity is materialized**, unless the application explicitly calls it.
 
-Trong nhiều ứng dụng, `displayLabel` thậm chí nên được tính trực tiếp bằng getter hoặc ở lớp DTO/view model để tránh giữ state có nguy cơ cũ. Ở đây trường `@Transient` được giữ lại để minh họa đúng hành vi mapping.
+In many applications, `displayLabel` is even better computed directly via a getter or in a DTO/view model to avoid holding potentially stale state. Here the `@Transient` field is retained to illustrate the exact mapping behavior.
 
-## 4. Hành vi khi ghi qua repository hoặc CassandraTemplate
+## 4. Behavior When Writing via Repository or CassandraTemplate
 
-Repository đồng bộ:
+Synchronous repository:
 
 ~~~java
 public interface OrderRepository
@@ -167,7 +167,7 @@ public interface OrderRepository
 }
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
 order.setStatus("PAID");
@@ -177,17 +177,17 @@ order.setDisplayLabel("Paid / risk=HIGH");
 orderRepository.save(order);
 ~~~
 
-**Điều gì xảy ra?**
+**What happens?**
 
-- `status` là thuộc tính thường: giá trị `PAID` **có thể được đưa vào câu ghi entity** tương ứng.
-- `riskLevel` được đánh dấu `@ReadOnlyProperty`: giá trị `HIGH` vừa set trên object **không được đưa vào entity-bound INSERT/UPDATE**.
-- `displayLabel` được đánh dấu `@Transient`: không tham gia ánh xạ hoặc ghi dữ liệu.
+- `status` is a regular property: the value `PAID` **is included in the corresponding entity write statement**.
+- `riskLevel` is annotated with `@ReadOnlyProperty`: the `HIGH` value just set on the object **is omitted from entity-bound INSERT/UPDATE statements**.
+- `displayLabel` is annotated with `@Transient`: it does not participate in mapping or persistence.
 
-Vì vậy, **chỉ thay đổi `riskLevel` trên object rồi gọi `save()` không cập nhật cột `risk_level` của bảng**. Tương tự, `save()` không đảm bảo khởi tạo lại giá trị `riskLevel` mới từ Cassandra sau khi ghi; object Java có thể đang giữ giá trị do người dùng set, trong khi database có giá trị khác.
+Therefore, **simply changing `riskLevel` on the object and calling `save()` will not update the `risk_level` column in the table**. Likewise, `save()` does not refresh `riskLevel` from Cassandra after writing; the Java object may still hold the caller-set value while the database holds something else.
 
-Với `CassandraTemplate`, các thao tác ghi **dựa trên mapped entity** cũng tôn trọng metadata read-only/transient. Tuy nhiên các API viết CQL trực tiếp hoặc những statement tự xây dựng **không bị annotation tự động kiểm soát**.
+With `CassandraTemplate`, write operations **based on mapped entities** also honor read-only/transient metadata. However, direct CQL APIs or manually constructed statements **are not automatically constrained by entity annotations**.
 
-Ví dụ service Risk có thể cập nhật cột bằng một câu CQL rõ ràng:
+For example, the Risk Service can update the column using an explicit CQL statement:
 
 ~~~sql
 UPDATE commerce_ks.orders_by_customer_day
@@ -198,13 +198,13 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-Lưu ý truy vấn cập nhật dùng **đầy đủ primary key** trong bảng minh họa. Đây là một đường ghi CQL riêng; `@ReadOnlyProperty` trong entity của Order Service không cản trở service khác thực hiện câu lệnh đó. Muốn kiểm soát quyền ghi thực sự, cần **phân quyền CQL, quản lý credential và giới hạn API** thay vì chỉ dựa vào annotation Java.
+Note that the update query uses the **full primary key** of the example table. This is a separate CQL write path; `@ReadOnlyProperty` in the Order Service's entity does not stop another service from running that statement. To enforce true write permissions, rely on **CQL authorization, credential management, and API boundaries** rather than Java annotations alone.
 
-**Lưu ý về upsert và ghi đè:** Cassandra có ngữ nghĩa upsert, sử dụng timestamp để phân giải nhiều ghi. Việc đặt `@ReadOnlyProperty` giúp đường ghi entity tránh chủ động gửi cột do service khác sở hữu, nhưng không tự tạo ra transaction liên service hay đảm bảo mọi trường khác không bị ghi đè khi có cập nhật đồng thời.
+**Note on upserts and overwrites:** Cassandra has upsert semantics, using timestamps to resolve concurrent writes. Adding `@ReadOnlyProperty` keeps an entity write path from actively sending a column owned by another service, but it does not create a cross-service transaction or guarantee other fields won't be overwritten during concurrent updates.
 
-## 5. Hành vi khi đọc từ Cassandra
+## 5. Behavior When Reading from Cassandra
 
-Giả sử câu CQL dưới đây đọc đúng một hàng (các dấu `?` là tham số):
+Suppose the CQL query below reads a single row (`?` marks bound parameters):
 
 ~~~sql
 SELECT customer_id, order_day, placed_at, order_id,
@@ -216,42 +216,42 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-Khi Spring Data Cassandra mapping kết quả vào `OrderRow`:
+When Spring Data Cassandra maps the result into `OrderRow`:
 
-- `key`, `amount`, `status` được đọc từ các cột tương ứng.
-- `riskLevel` có thể nhận giá trị `risk_level` của hàng, ví dụ `HIGH`.
-- `displayLabel` **không** được đọc từ CQL. Với object mới được materialize và không có gán bổ sung, nó thường giữ giá trị mặc định (`null`).
+- `key`, `amount`, and `status` are populated from their corresponding columns.
+- `riskLevel` receives the row's `risk_level` value, such as `HIGH`.
+- `displayLabel` is **not** read from CQL. On a newly materialized object with no extra assignment, it typically retains its default value (`null`).
 
-Ứng dụng có thể tính nhãn sau khi đọc:
+The application can compute the label after reading:
 
 ~~~java
 OrderRow order = orderRepository.findById(orderKey)
         .orElseThrow();
 
-// riskLevel được mapping từ risk_level nếu cột có trong kết quả.
+// riskLevel is mapped from risk_level if the column is in the result.
 order.refreshDisplayLabel();
 String label = order.getDisplayLabel();
 ~~~
 
-Hai điều kiện khi đọc `@ReadOnlyProperty`:
+Two requirements when reading `@ReadOnlyProperty`:
 
-1. **Cột phải tồn tại trong schema**, nếu ứng dụng kỳ vọng query đọc cột đó. Chỉ thêm `@ReadOnlyProperty` vào entity không tạo giá trị và không tự sửa bảng đã có.
-2. **Query phải trả về cột đó.** Nếu truy vấn dùng projection và không chọn `risk_level`, giá trị `riskLevel` không tự xuất hiện trong entity. Đừng suy ra rằng bất kỳ câu `SELECT` nào cũng tải đủ mọi cột.
+1. **The column must exist in the schema** if the application expects queries to read it. Adding `@ReadOnlyProperty` to an entity neither populates values nor modifies an existing table.
+2. **The query must return that column.** If a query uses a projection that omits `risk_level`, `riskLevel` will not magically appear in the entity. Do not assume every `SELECT` fetches all columns.
 
-Nếu service Risk chưa từng ghi `risk_level` cho đơn hàng, trường trong Java có thể là `null`. Cassandra không tự tính mức rủi ro từ annotation. Cần xử lý trạng thái “chưa có kết quả đánh giá” theo nghiệp vụ.
+If the Risk Service has not yet written `risk_level` for an order, the Java field will be `null`. Cassandra does not compute risk levels from annotations. Handle the "assessment pending" state in business logic.
 
-## 6. `@Transient` là loại khỏi persistence, không phải cơ chế ẩn dữ liệu API
+## 6. `@Transient` Excludes from Persistence, Not an API Redaction Mechanism
 
-Trong Spring Data Cassandra, `@Transient` cho biết một thuộc tính **không được mapper coi là cột persistent**. Đây là quyết định ở tầng ORM/ODM mapping, không phải chính sách serialize JSON hay bảo mật.
+In Spring Data Cassandra, `@Transient` tells the mapper that a property **is not a persistent column**. This is an ORM/ODM mapping decision, not a JSON serialization or security policy.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transient
 private String internalUiHint;
 ~~~
 
-Trường này không được Cassandra converter đọc/ghi như một cột. Nhưng nếu có getter công khai:
+This field is neither read nor written as a column by Cassandra converters. Yet if it has a public getter:
 
 ~~~java
 public String getInternalUiHint() {
@@ -259,57 +259,57 @@ public String getInternalUiHint() {
 }
 ~~~
 
-thì một JSON serializer như Jackson **vẫn có thể đưa nó vào response API**, tùy cách cấu hình serializer. Nếu cần che giấu trong JSON, hãy xử lý riêng bằng DTO, `@JsonIgnore` hoặc quy tắc serialization phù hợp. Không dùng `@Transient` với kỳ vọng tự ngăn lộ dữ liệu qua HTTP response.
+a JSON serializer like Jackson **can still include it in API responses**, depending on serializer configuration. To hide fields from JSON, handle it separately with DTOs, `@JsonIgnore`, or serialization rules. Never use `@Transient` expecting it to automatically strip sensitive data from HTTP responses.
 
-Tương tự, annotation **không làm một đối tượng Java trở thành bất biến**. Code vẫn có thể gán giá trị `displayLabel`, và giá trị đó vẫn tồn tại trong bộ nhớ cho tới khi object thay đổi hoặc bị hủy.
+Likewise, the annotation **does not make a Java object immutable**. Code can still assign `displayLabel`, and that value stays in memory until changed or garbage-collected.
 
-### `@Transient` khác từ khóa Java `transient` thế nào?
+### How Does `@Transient` Differ from Java's `transient` Keyword?
 
 ~~~java
-// Hướng dẫn Spring Data mapping:
+// Instructs Spring Data mapping:
 @Transient
 private String derivedLabel;
 
-// Phục vụ Java Serialization, không nên coi là tương đương:
+// For Java Serialization; should not be treated as equivalent:
 private transient String serializationHint;
 ~~~
 
-Từ khóa `transient` thuộc cơ chế Java Serialization. Spring Data có quy tắc mapping riêng và tài liệu Spring Data Cassandra khuyên dùng **annotation `@Transient`** để loại một property khỏi persistence. Nếu một trường vừa cần loại khỏi Cassandra vừa cần loại khỏi JSON hoặc Java Serialization, hãy cấu hình **riêng từng cơ chế**.
+The `transient` keyword belongs to Java Serialization. Spring Data follows its own mapping rules, and Spring Data Cassandra documentation recommends the **`@Transient` annotation** to exclude a property from persistence. If a field must be excluded from Cassandra as well as JSON or Java Serialization, configure **each mechanism separately**.
 
-### Constructor và property không persistent
+### Constructors and Non-Persistent Properties
 
-Spring Data cần tạo object và gán những thuộc tính được đọc từ CQL. Không nên đặt một thuộc tính `@Transient` thành **tham số bắt buộc** mà persistence constructor phải lấy từ Cassandra: converter không có giá trị cột để materialize nó. Với entity bất biến, thiết kế constructor/factory và default value rõ ràng, hoặc tính trạng thái tạm ở phương thức/DTO thay vì yêu cầu converter cung cấp một cột không tồn tại.
+Spring Data needs to instantiate objects and bind properties read from CQL. Avoid making a `@Transient` property a **required parameter** that a persistence constructor expects from Cassandra: the converter has no column value to materialize it. For immutable entities, design constructors/factories and default values clearly, or compute transient state via methods/DTOs instead of requiring a converter to supply a non-existent column.
 
-Đối với `@ReadOnlyProperty`, property **vẫn được ánh xạ để đọc**, do đó kiểu dữ liệu, tên cột và cách khởi tạo object cần tương thích dữ liệu CQL thực tế.
+For `@ReadOnlyProperty`, the property **is still mapped for reads**, so its data type, column name, and object instantiation must match actual CQL data.
 
-## 7. `@ReadOnlyProperty` là đọc được, nhưng không phải column “tự sinh”
+## 7. `@ReadOnlyProperty` Is Readable, Not a "Computed" Column
 
-Trong một số cơ sở dữ liệu quan hệ, developer quen với trường do database trigger hoặc computed column tự tạo. Với Cassandra, **không nên giả định có cơ chế tự sinh kiểu đó** chỉ vì thêm `@ReadOnlyProperty`.
+In some relational databases, developers are used to fields populated automatically by database triggers or computed columns. In Cassandra, **do not assume such auto-generation exists** simply because you added `@ReadOnlyProperty`.
 
-Nguồn của giá trị read-only phải được xác định rõ:
+The source of a read-only value must be explicitly defined:
 
-| Nguồn dữ liệu | Có phù hợp với `@ReadOnlyProperty`? | Lưu ý |
+| Data Source | Suitable for `@ReadOnlyProperty`? | Notes |
 | --- | --- | --- |
-| Service khác ghi cùng cột CQL | Có | Cần phối hợp lifecycle, consistency và quyền ghi |
-| Batch job tính và ghi giá trị | Có | Có thể đọc giá trị cũ/trống trước khi job hoàn thành |
-| Dữ liệu từ materialized view hoặc bảng đọc riêng | Tùy thiết kế | View/bảng phải có schema và mapping tương thích; không tự JOIN khi đọc |
-| Getter Java tính từ các field khác | Thường dùng phương thức hoặc `@Transient` | Không cần tạo cột chỉ để mang giá trị có thể tính cục bộ |
-| Field do cùng repository cần ghi khi save | **Không nên** | `@ReadOnlyProperty` khiến mapped insert/update bỏ qua field |
+| Another service writing the same CQL column | Yes | Must coordinate lifecycle, consistency, and write permissions |
+| Batch job computing and writing the value | Yes | May read stale/empty values before the job finishes |
+| Data from a materialized view or separate read table | Depends on design | View/table must have compatible schema and mapping; no automatic JOINs on read |
+| Java getter computed from other fields | Usually a method or `@Transient` | No need to add a column just for locally derivable values |
+| Field that the same repository needs to write on save | **Not recommended** | `@ReadOnlyProperty` causes mapped inserts/updates to skip the field |
 
-Trong Cassandra, **đọc được cột** còn phụ thuộc vào consistency level, trạng thái replica và thời điểm writer cập nhật. Ví dụ Order Service ghi `status=PAID` rồi Risk Service mới ghi `risk_level=HIGH` sau vài giây. Query đọc giữa hai bước có thể thấy `status` mới nhưng `risk_level` chưa có hoặc còn cũ.
+In Cassandra, **reading a column** also depends on consistency level, replica state, and when the writer performed its update. For example, Order Service writes `status=PAID`, and Risk Service writes `risk_level=HIGH` a few seconds later. A read between the two steps may observe the new `status` while `risk_level` is still missing or stale.
 
-`@ReadOnlyProperty` không giải quyết tính nhất quán giữa nhiều service; cần định nghĩa hợp đồng nghiệp vụ, trạng thái “pending”, thời điểm hoàn tất và lựa chọn consistency/đường xử lý phù hợp.
+`@ReadOnlyProperty` does not solve cross-service consistency; define business contracts, "pending" states, completion timing, and appropriate consistency/processing paths.
 
-## 8. Chọn đúng annotation để không lệch schema
+## 8. Choosing the Right Annotation to Avoid Schema Drift
 
-Giả sử cột `risk_level` đã có thật trong Cassandra. Nếu nhầm dùng:
+Suppose column `risk_level` truly exists in Cassandra. If you mistakenly use:
 
 ~~~java
 @Transient
 private String riskLevel;
 ~~~
 
-thì entity **không đọc** `risk_level`, cho dù dữ liệu vẫn tồn tại trong bảng. Dùng `@ReadOnlyProperty` kết hợp tên cột là lựa chọn phù hợp hơn nếu mục tiêu đọc nhưng không ghi:
+the entity **will not read** `risk_level`, even though the data sits in the table. Using `@ReadOnlyProperty` paired with the column name is the right choice when the goal is read-without-write:
 
 ~~~java
 @ReadOnlyProperty
@@ -317,7 +317,7 @@ thì entity **không đọc** `risk_level`, cho dù dữ liệu vẫn tồn tạ
 private String riskLevel;
 ~~~
 
-Ngược lại, nếu thêm:
+Conversely, if you add:
 
 ~~~java
 @ReadOnlyProperty
@@ -325,29 +325,29 @@ Ngược lại, nếu thêm:
 private String displayLabel;
 ~~~
 
-trong khi bảng **không có `display_label`**, mapping không thể tự tạo nhãn từ `status`. Một câu query/statement chọn cột không tồn tại có thể bị Cassandra từ chối. Nếu muốn nhãn hiển thị, hãy dùng tính toán Java hoặc DTO; nếu thực sự muốn lưu nhãn, phải thiết kế cột và writer đúng nghĩa.
+when the table **has no `display_label` column**, the mapper cannot synthesize a label from `status`. A query/statement selecting a non-existent column will be rejected by Cassandra. If you only want a display label, compute it in Java or a DTO; if you truly want to store the label, design a proper column and writer.
 
-**Schema action không phải migration an toàn.** Thêm/đổi annotation không mặc nhiên làm bảng đã tồn tại thay đổi. Với production, nên quản lý schema bằng CQL migration được review, không mặc định cho ứng dụng recreate bảng để sửa lỗi mapping.
+**Schema action is not a safe migration tool.** Adding or changing annotations does not automatically alter existing tables. For production, manage schemas via reviewed CQL migrations rather than letting the application recreate tables to patch mapping mismatches.
 
-## 9. Tác động tới khóa, truy vấn và hiệu năng
+## 9. Impact on Keys, Queries, and Performance
 
-Hai annotation này chỉ áp dụng cho **lựa chọn property mapping**; chúng không thay đổi cơ chế partition hoặc thứ tự clustering trong Cassandra.
+These two annotations only affect **property mapping selection**; they do not change partitioning or clustering order in Cassandra.
 
-Trong ví dụ:
+In our example:
 
 ~~~sql
 PRIMARY KEY ((customer_id, order_day), placed_at, order_id)
 ~~~
 
-Vì thế:
+Therefore:
 
-- Truy vấn lịch sử theo một khách hàng/ngày vẫn cần `customer_id` và `order_day` để xác định partition.
-- `risk_level` là cột thường. Đánh dấu `@ReadOnlyProperty` **không tạo index** và không làm truy vấn `WHERE risk_level = 'HIGH'` trở thành truy vấn định tuyến theo partition.
-- `displayLabel` được đánh dấu `@Transient`; nó **không tồn tại trong CQL**, nên không dùng `WHERE display_label ...` hoặc `ORDER BY display_label` ở Cassandra.
-- Khi đọc nhiều hàng, cột `risk_level` vẫn có thể làm tăng dữ liệu truyền qua mạng. Nếu không cần, cân nhắc query/projection chỉ lấy các cột phục vụ use case.
-- Paging bằng paging state và `LIMIT` vẫn cần thiết khi partition có nhiều hàng; chọn annotation không giải quyết partition quá lớn, tombstone hoặc hot partition.
+- Querying a customer's daily history still requires `customer_id` and `order_day` to locate the partition.
+- `risk_level` is a regular column. Marking it `@ReadOnlyProperty` **does not create an index** and does not make `WHERE risk_level = 'HIGH'` a partition-routed query.
+- `displayLabel` is marked `@Transient`; it **does not exist in CQL**, so you cannot use `WHERE display_label ...` or `ORDER BY display_label` in Cassandra.
+- When reading many rows, `risk_level` still adds to network payload size. If unused in a particular view, consider a query/projection selecting only the needed columns.
+- Paging with paging state and `LIMIT` is still required when partitions hold many rows; annotation choices do not fix oversized partitions, tombstones, or hot partitions.
 
-Ví dụ truy vấn theo partition đầy đủ và giới hạn số kết quả:
+Example query with full partition key and row limit:
 
 ~~~sql
 SELECT customer_id, order_day, placed_at, order_id,
@@ -358,24 +358,24 @@ WHERE customer_id = ?
 LIMIT 30;
 ~~~
 
-Với reactive repository hoặc `ReactiveCassandraTemplate`, kết quả có thể được bọc trong `Flux`/`Mono`, nhưng **quy tắc mapping `@Transient` và `@ReadOnlyProperty` không vì vậy mà đổi**. Tương tự, reactive I/O không biến truy vấn thiếu partition key thành truy vấn nhanh.
+With reactive repositories or `ReactiveCassandraTemplate`, results may be wrapped in `Flux`/`Mono`, yet **the mapping rules of `@Transient` and `@ReadOnlyProperty` remain unchanged**. Likewise, reactive I/O does not make a query missing its partition key fast.
 
-## 10. Ba tình huống thực hành
+## 10. Three Practical Scenarios
 
-### Tình huống A — Trường dùng riêng cho giao diện
+### Scenario A — UI-Only Derived Field
 
-Giao diện cần hiển thị `"PAID / 250.000 đ"`, được tính từ `status` và `amount`.
+The UI needs to display `"PAID / 250.00 USD"`, formatted from `status` and `amount`.
 
 ~~~java
 @Transient
 private String formattedSummary;
 ~~~
 
-Chọn `@Transient` nếu đây là trạng thái lưu tạm trên entity; hoặc tốt hơn, tạo getter tính trực tiếp/DTO dành cho API. Không cần thêm cột vào Cassandra chỉ để hỗ trợ trình bày dữ liệu.
+Choose `@Transient` if this is temporary state stored on the entity; or even better, use a computed getter or an API-specific DTO. There is no reason to add a Cassandra column solely for presentation.
 
-### Tình huống B — Kết quả phân tích do service khác ghi
+### Scenario B — Analytics Output Written by Another Service
 
-Risk Service có trách nhiệm ghi giá trị `risk_level`. Order Service chỉ đọc để hiển thị, không được ghi đè khi save `OrderRow`.
+The Risk Service is responsible for writing `risk_level`. The Order Service only reads it for display and must not overwrite it when saving `OrderRow`.
 
 ~~~java
 @ReadOnlyProperty
@@ -383,30 +383,30 @@ Risk Service có trách nhiệm ghi giá trị `risk_level`. Order Service chỉ
 private String riskLevel;
 ~~~
 
-Chọn `@ReadOnlyProperty`. Nếu muốn ngăn quyền update từ Order Service ở cấp cơ sở dữ liệu, vẫn phải thiết kế kiểm soát credential/quyền và API; annotation **không thay thế cơ chế bảo mật**.
+Choose `@ReadOnlyProperty`. If you also want to block updates from the Order Service at the database level, enforce credentials/roles and API boundaries; annotations **do not replace security controls**.
 
-### Tình huống C — Entity nhận một trường debug tạm
+### Scenario C — Temporary Debug Field on an Entity
 
-Trong lúc xử lý request, code gán một ghi chú debug lên object, nhưng không muốn trường này xuất hiện trong CQL:
+During request handling, code attaches a debug note to the object, and it must never appear in CQL:
 
 ~~~java
 @Transient
 private String debugNote;
 ~~~
 
-Lưu ý `debugNote` có thể xuất hiện trong JSON response nếu serializer nhìn thấy getter; xử lý hợp đồng API và dữ liệu nhạy cảm tách biệt với Cassandra mapping.
+Note that `debugNote` may still appear in JSON responses if a serializer sees its getter; manage API contracts and sensitive data separately from Cassandra mapping.
 
-## 11. Kiểm thử hành vi thực tế bằng CQL và Java
+## 11. Verifying Real Behavior with CQL and Java
 
-Với môi trường học tập có dữ liệu thử, có thể thực hiện các bước sau:
+In a lab environment with test data, you can run through these steps:
 
-1. Tạo bảng ví dụ và dùng CQL ghi một đơn hàng hợp lệ, có `risk_level='LOW'`. Các giá trị UUID và timestamp phải là literal hợp lệ hoặc tham số đã bind.
-2. Đọc entity qua repository bằng đầy đủ primary key; xác minh `riskLevel` nhận `LOW` còn `displayLabel` chưa được tự tính.
-3. Gán `riskLevel='HIGH'` và `displayLabel='test'` trong Java, rồi gọi `repository.save(order)`.
-4. Đọc **lại từ Cassandra** bằng một session/query khác hoặc làm mới entity; xác minh `risk_level` không đổi chỉ vì lần save ở bước 3, trong khi `displayLabel` không có cột lưu trữ.
-5. Dùng CQL tường minh từ writer có thẩm quyền cập nhật `risk_level='HIGH'`, sau đó đọc lại entity để xác minh giá trị mới được mapping.
+1. Create the example table and use CQL to insert a valid order with `risk_level='LOW'`. UUID and timestamp values must be valid literals or bound parameters.
+2. Read the entity through the repository using the full primary key; verify `riskLevel` receives `LOW` while `displayLabel` has not been computed automatically.
+3. Set `riskLevel='HIGH'` and `displayLabel='test'` in Java, then call `repository.save(order)`.
+4. Read **again from Cassandra** via another session/query or a fresh entity fetch; verify `risk_level` did not change from step 3's save, while `displayLabel` has no storage column.
+5. Use an explicit CQL statement from an authorized writer to update `risk_level='HIGH'`, then re-read the entity to confirm the new value maps properly.
 
-Để quan sát dữ liệu trực tiếp:
+To inspect data directly:
 
 ~~~sql
 SELECT status, risk_level
@@ -417,47 +417,47 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-Nếu không thấy giá trị mới ngay, kiểm tra **thời điểm ghi, consistency level, replica, câu CQL thực tế và đường đọc** trước khi kết luận mapping sai. Đừng dùng `SELECT COUNT(*)` hoặc quét toàn bộ cluster để kiểm thử một thuộc tính đơn lẻ.
+If the new value does not appear immediately, check **write timing, consistency level, replicas, the actual CQL statement, and the read path** before blaming the mapping. Never run `SELECT COUNT(*)` or scan the whole cluster just to test a single property.
 
-Khi kiểm tra câu ghi do Spring Data phát sinh, nên bật logging CQL có kiểm soát ở môi trường thử nghiệm. Tránh ghi trực tiếp thông tin nhạy cảm hoặc payload cá nhân vào log production.
+When inspecting write statements generated by Spring Data, enable controlled CQL logging in test environments. Avoid logging sensitive values or personal payloads in production logs.
 
-### Những nhầm lẫn thường gặp
+### Common Misconceptions
 
-| Nhầm lẫn | Hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Hai annotation đều không ghi nên tương đương.” | `@Transient` **không mapping đọc**; `@ReadOnlyProperty` vẫn mapping **đọc**, bỏ qua ở mapped write. |
-| “`@ReadOnlyProperty` tự tính giá trị của cột.” | Nó không tính giá trị; cần có writer và cột CQL thật. |
-| “Đánh dấu read-only nghĩa là tất cả service không thể ghi.” | CQL thủ công và service khác vẫn có thể ghi; cần quyền ở tầng hệ thống. |
-| “`@Transient` tự ẩn thuộc tính khỏi REST JSON.” | Annotation này điều khiển persistence mapping, không phải serialization API. |
-| “Thêm field mới vào entity thì Cassandra tự tạo cột.” | Schema phải được quản lý riêng; bảng tồn tại không được migration tự động an toàn chỉ bằng sửa annotation. |
-| “Read-only property giúp truy vấn theo cột đó nhanh hơn.” | Annotation không tạo partition key hoặc index. |
-| “Gọi `save()` làm mới mọi giá trị database-managed.” | `save()` không mặc định re-read entity; muốn cập nhật giá trị Java phải đọc lại. |
-| “Property không có cột vẫn dùng được trong persistence constructor.” | Converter không có dữ liệu CQL cho một transient property; tránh phụ thuộc vào nó như tham số bắt buộc. |
+| "Both annotations skip writes, so they are equivalent." | `@Transient` **does not map on read**; `@ReadOnlyProperty` still maps **on read**, while skipping mapped writes. |
+| "`@ReadOnlyProperty` computes the column value automatically." | It computes nothing; a real writer and CQL column are required. |
+| "Marking read-only prevents every service from writing." | Manual CQL and other services can still write; database permissions are needed. |
+| "`@Transient` hides the property from REST JSON." | It controls persistence mapping, not API serialization. |
+| "Adding a new field to an entity makes Cassandra add the column." | Schemas must be managed separately; existing tables are not safely migrated via annotation edits. |
+| "Read-only properties make queries on that column faster." | Annotations do not create partition keys or indexes. |
+| "Calling `save()` refreshes all database-managed values." | `save()` does not re-read the entity by default; re-read explicitly to refresh Java state. |
+| "A non-persistent property still works as a required persistence constructor parameter." | Converters have no CQL data for a transient property; avoid requiring it as a constructor parameter. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Entity có trường `taxPreview` chỉ được tính từ `amount` để hiển thị, Cassandra không có cột này. Chọn annotation nào?
+**Question 1.** An entity has a `taxPreview` field computed solely from `amount` for display, and Cassandra has no such column. Which annotation do you choose?
 
-**Đáp án:** `@Transient` (hoặc tính trực tiếp qua method/DTO nếu không cần lưu trạng thái trên entity).
+**Answer:** `@Transient` (or compute directly via a method/DTO if no state needs to live on the entity).
 
-**Câu 2.** Cassandra có cột `review_result` do job đêm ghi; service hiện tại muốn đọc nhưng không ghi đè khi `save()`. Chọn annotation nào?
+**Question 2.** Cassandra has a `review_result` column written by a nightly job; the current service wants to read it without overwriting it on `save()`. Which annotation do you choose?
 
-**Đáp án:** `@ReadOnlyProperty` cùng `@Column("review_result")` để ánh xạ đúng tên cột.
+**Answer:** `@ReadOnlyProperty` together with `@Column("review_result")` to map the exact column name.
 
-**Câu 3.** Gán `reviewResult = "PASS"` rồi gọi `repository.save(entity)` có cập nhật cột `review_result` không?
+**Question 3.** Does setting `reviewResult = "PASS"` and calling `repository.save(entity)` update the `review_result` column?
 
-**Đáp án:** Không thông qua mapped insert/update của Spring Data Cassandra khi thuộc tính có `@ReadOnlyProperty`.
+**Answer:** No, not through Spring Data Cassandra's mapped insert/update when the property has `@ReadOnlyProperty`.
 
-**Câu 4.** Thêm `@Transient` vào `riskLevel` trong khi Cassandra có `risk_level`. `SELECT *` trả về cột đó có khiến Spring Data set vào trường không?
+**Question 4.** Suppose `@Transient` is placed on `riskLevel` while Cassandra has `risk_level`. Will a `SELECT *` returning that column populate the field in Spring Data?
 
-**Đáp án:** Không. Trường đã bị loại khỏi persistent mapping.
+**Answer:** No. The field is excluded from persistent mapping.
 
-**Câu 5.** `@ReadOnlyProperty` có cho phép truy vấn `WHERE risk_level = 'HIGH'` hiệu quả trên mọi partition không?
+**Question 5.** Does `@ReadOnlyProperty` make `WHERE risk_level = 'HIGH'` efficient across all partitions?
 
-**Đáp án:** Không. Khả năng truy vấn phụ thuộc cấu trúc partition key, clustering key, index và workload của Cassandra; annotation chỉ tác động đến mapping.
+**Answer:** No. Query efficiency depends on partition key structure, clustering keys, indexes, and Cassandra workload; the annotation only affects mapping.
 
 ---
 
-**Tài liệu tham khảo:** [Spring Data Cassandra — Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html), phần Mapping Annotations (mô tả `@Transient` và `@ReadOnlyProperty`); [Spring Data Commons — `ReadOnlyProperty`](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/ReadOnlyProperty.html). Khi dự án dùng phiên bản khác, kiểm tra API/reference đúng phiên bản trước khi vận dụng.
+**References:** [Spring Data Cassandra — Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html), Mapping Annotations section (describing `@Transient` and `@ReadOnlyProperty`); [Spring Data Commons — `ReadOnlyProperty`](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/ReadOnlyProperty.html). When your project uses a different version, verify the matching API/reference documentation before applying.
 
-**Ghi nhớ:** `@Transient` loại thuộc tính khỏi quá trình ánh xạ **đọc và ghi** với Cassandra; `@ReadOnlyProperty` giữ thuộc tính để **đọc**, nhưng loại nó khỏi câu `INSERT`/`UPDATE` được tạo từ entity. Cả hai không thay đổi schema, partition key, consistency hay các câu CQL thủ công. Chọn đúng annotation giúp thể hiện rõ quyền sở hữu dữ liệu giữa các service và tránh ghi đè ngoài ý muốn trong ứng dụng Spring Data Cassandra.
+**Key takeaway:** `@Transient` excludes a property from both **reading and writing** in Cassandra mapping; `@ReadOnlyProperty` keeps the property for **reading**, while excluding it from entity-generated `INSERT`/`UPDATE` statements. Neither alters the schema, partition key, consistency, or manual CQL statements. Choosing the right annotation clarifies data ownership across services and prevents unintended overwrites in Spring Data Cassandra applications.

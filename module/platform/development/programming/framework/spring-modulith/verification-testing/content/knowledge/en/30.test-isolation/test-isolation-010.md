@@ -1,94 +1,94 @@
-# Phát hiện test phụ thuộc thứ tự trong Spring Modulith
+# Detecting Order-Dependent Tests in Spring Modulith
 
-## 1. Dấu hiệu cần bắt: test B chỉ lỗi khi chạy sau test A
+## 1. Signal to Catch: Test B Fails Only When Run After Test A
 
-**Dấu hiệu mạnh nhất** của *order-dependent test* là cùng một test B, cùng cấu hình, chạy một mình thì PASS nhưng chạy sau một test A thì FAIL (hoặc ngược lại). A được gọi là **polluter** nếu nó để lại trạng thái ảnh hưởng tới B; B là **victim** nếu assertion hoặc setup của B bị trạng thái đó tác động.
+**The strongest signal** of an *order-dependent test* is the exact same test B, with identical configuration, PASSING when run alone yet FAILING when run after a test A (or vice versa). A is called the **polluter** if it leaves behind state affecting B; B is the **victim** if B's assertions or setup are impacted by that state.
 
-Một ví dụ trong Spring Modulith:
+An example in Spring Modulith:
 
 ```text
 1. Test A: PaymentCaptured(eventId=E-A, transactionId=TX-001)
-   -> listener xử lý, static idempotency cache giữ TX-001.
+   -> listener processes it, static idempotency cache stores TX-001.
 
-2. Test B: tạo order mới, dùng lại transactionId=TX-001.
-   -> listener bỏ qua event vì tưởng đã xử lý.
-   -> B chờ PAID rồi timeout.
+2. Test B: creates a new order, reuses transactionId=TX-001.
+   -> listener skips the event thinking it was already handled.
+   -> B waits for PAID and times out.
 
 Run B alone                 -> PASS
-Run A rồi B trong cùng JVM  -> FAIL
-Run B rồi A                 -> B PASS
+Run A then B in same JVM    -> FAIL
+Run B then A                -> B PASS
 ```
 
-Không phải mọi lỗi “chạy cả suite mới fail” đều do thứ tự. Lỗi chỉ xuất hiện khi chạy **đồng thời** có thể là race; lỗi phụ thuộc giờ hiện tại có thể là time-sensitive; lỗi xuất hiện trên CI có thể là khác database hoặc broker. Bài học này đi thẳng vào **cách phân biệt, tái hiện, xác định test gây nhiễm và sửa bằng bằng chứng**.
+Not every "fails only in the full suite" bug is order-dependent. Failures occurring only under **concurrent** execution may be races; failures tied to wall-clock time may be time-sensitive; failures appearing on CI may stem from a different database or broker. This lesson goes straight into **how to distinguish, reproduce, pinpoint the polluting test, and fix with evidence**.
 
-Nó thuộc chương **Test isolation** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`: kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, quy tắc phụ thuộc module; dùng `@ApplicationModuleTest` để thử event, database và tích hợp, đồng thời có quality gate CI chống phụ thuộc sai và hồi quy.
+It belongs to the **Test isolation** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` unit: verifying architectural boundaries with `ApplicationModules` and module dependency rules; using `@ApplicationModuleTest` to test events, databases, and integrations, while enforcing CI quality gates against invalid dependencies and regressions.
 
-**Đầu ra mong muốn:** sau khi thực hiện quy trình dưới đây, bạn có thể ghi lại một ca tái hiện kiểu **A → B = FAIL, B đơn lẻ = PASS**, chỉ ra nguồn trạng thái tồn dư (JVM/context/DB/registry/broker), sửa đúng owner và chứng minh B không còn phụ thuộc thứ tự.
+**Expected outcome:** after following the workflow below, you can document a minimal reproduction such as **A → B = FAIL, B alone = PASS**, pinpoint the leftover state source (JVM/context/DB/registry/broker), fix the right owner, and prove B is no longer order-dependent.
 
-## 2. Phân loại trước khi bật random order
+## 2. Classify Before Turning On Random Ordering
 
-| Quan sát | Khả năng cần kiểm tra | Phép thử phân biệt |
+| Observation | Possibility to Check | Distinguishing Probe |
 | --- | --- | --- |
-| B FAIL khi A chạy trước; B PASS khi chạy riêng | **Order dependency** do state còn sót hoặc setup ngầm | Chạy A→B và B→A **tuần tự**, cùng môi trường |
-| A và B đều PASS tuần tự nhưng FAIL concurrent | Race, shared resource, cleanup đè nhau | Giữ nguyên input, bật/tắt parallel riêng |
-| Thất bại gần midnight hoặc deadline | Clock/timezone/TTL | Inject clock cố định và kiểm tra boundary |
-| FAIL sau khi restart app dù không còn test A | Dữ liệu DB/broker/registry bền vững | Dùng schema/topic/queue/registry mới |
-| Chỉ FAIL trên một CI runner | Endpoint, profile, pool size, timing | Ghi cấu hình không nhạy cảm và resource metrics |
-| B PASS nhờ bản ghi của A, dù handler B không chạy | **Order-dependent false positive** | Assert baseline và correlation ID của B |
-| FAIL khi test method order thay nhưng class order giữ nguyên | Shared static/test instance/singleton trong class | Randomize method order, giữ parallel OFF |
-| FAIL khi class order thay nhưng methods không đổi | Context cache, static state, DB/broker xuyên classes | Randomize class order, giữ parallel OFF |
+| B FAILS when A runs first; B PASSES alone | **Order dependency** due to leftover state or implicit setup | Run A→B and B→A **sequentially** in the same environment |
+| A and B both PASS sequentially yet FAIL concurrently | Race, shared resource, overlapping cleanup | Keep inputs fixed, toggle parallel execution separately |
+| Fails near midnight or deadlines | Clock/timezone/TTL | Inject fixed clock and test boundaries |
+| FAILS after app restart even without test A | Durable DB/broker/registry data | Use fresh schema/topic/queue/registry |
+| FAILS only on one CI runner | Endpoint, profile, pool size, timing | Log non-sensitive config and resource metrics |
+| B PASSES thanks to A's record, even when B's handler didn't run | **Order-dependent false positive** | Assert B's baseline and correlation ID |
+| FAILS when test method order changes while class order stays fixed | Shared static/test instance/singleton within class | Randomize method order, keep parallel OFF |
+| FAILS when class order changes while methods stay unchanged | Context cache, static state, DB/broker across classes | Randomize class order, keep parallel OFF |
 
-**Quy tắc chẩn đoán:** đầu tiên bật **đảo thứ tự tuần tự**, không bật parallel đồng thời. Nếu thay cả order lẫn parallelism, rất khó phân biệt state leakage với data race.
+**Diagnostic rule:** first enable **sequential randomized ordering**, without enabling parallelism at the same time. Changing both order and parallelism simultaneously makes it very hard to tell state leakage apart from data races.
 
-## 3. Quy trình phát hiện trong 6 lượt chạy
+## 3. Six-Run Detection Workflow
 
-Một cách làm có thể lặp lại, không dựa vào cảm giác:
+A repeatable approach, not guesswork:
 
-1. **Run 1 – B đơn lẻ trên môi trường chuẩn:** xác nhận B PASS. Dùng test database/broker đã định nghĩa scope rõ, không lén dùng dữ liệu từ run trước.
-2. **Run 2 – toàn class/suite tuần tự:** giữ cùng profile, không đổi parallelism. Ghi test đứng ngay trước B và điểm mà B thất bại.
-3. **Run 3 – đảo/random thứ tự method:** chạy một vài seed, mỗi lượt ghi seed, kết quả và thứ tự thực tế.
-4. **Run 4 – đảo/random thứ tự class:** giữ JVM fork = 1 để hạn chế thay đổi scope; tiếp tục ghi seed và thực tế scheduling.
-5. **Run 5 – thu nhỏ cặp gây lỗi:** kiểm tra A→B, B→A và B riêng, sau đó loại dần test không cần thiết.
-6. **Run 6 – sau khi sửa:** chạy lại seed đã từng fail, ít nhất một seed mới, toàn suite và parallel **như một phép kiểm tra khác**.
+1. **Run 1 – B alone in a clean standard environment:** confirm B PASSES. Use a clearly scoped test database/broker without accidentally reading leftover data from an earlier run.
+2. **Run 2 – Full class/suite sequentially:** keep the same profile with parallelism off. Record the test running right before B and where B fails.
+3. **Run 3 – Shuffle/randomize method order:** run several seeds, recording seed, result, and actual order each time.
+4. **Run 4 – Shuffle/randomize class order:** keep JVM fork = 1 to limit scope changes; continue recording seeds and actual scheduling.
+5. **Run 5 – Minimize the failing pair:** test A→B, B→A, and B alone, then trim irrelevant tests.
+6. **Run 6 – After the fix:** rerun the previously failing seed, at least one new seed, the full suite, and parallel execution **as a separate verification**.
 
 ```mermaid
 flowchart TD
-    S["B fail trong full suite"] --> B["Chạy B đơn lẻ"]
-    B --> P{"B có pass?"}
-    P -->|"Không"| X["Sửa lỗi tự thân / môi trường của B trước"]
-    P -->|"Có"| SEQ["Chạy suite tuần tự và random order"]
-    SEQ --> F{"Có thứ tự gây fail lặp lại?"}
-    F -->|"Có"| ISO["Thu nhỏ A → B và xác định polluter"]
-    F -->|"Chưa"| CONC["Tách kiểm tra parallel/timing/infra"]
-    ISO --> R["Xác định state còn sót và owner"]
-    R --> FIX["Sửa fixture/lifecycle/isolation"]
-    FIX --> V["Chạy lại seed gây fail + suite + parallel"]
+    S["B fails in full suite"] --> B["Run B alone"]
+    B --> P{"Does B pass?"}
+    P -->|"No"| X["Fix B's own bug / environment first"]
+    P -->|"Yes"| SEQ["Run suite sequentially and in random order"]
+    SEQ --> F{"Repeatable failing order?"}
+    F -->|"Yes"| ISO["Minimize A -> B and identify polluter"]
+    F -->|"Not yet"| CONC["Test parallel/timing/infra separately"]
+    ISO --> R["Identify leftover state and owner"]
+    R --> FIX["Fix fixture/lifecycle/isolation"]
+    FIX --> V["Rerun failing seed + suite + parallel"]
 ```
 
-### 3.1. Vì sao “B PASS đơn lẻ” chưa đủ để kết luận?
+### 3.1. Why "B PASSES Alone" Is Not Enough to Conclude?
 
-Nếu môi trường của lần chạy đơn lẻ là database mới nhưng suite dùng database cũ, bạn đã thay **hai biến**: thứ tự và state môi trường. Muốn chứng minh order dependency, phải kiểm soát hoặc ghi rõ những yếu tố còn lại: JVM/process, schema, active profile, Testcontainers scope, event registry và broker namespace.
+If the isolated run used a fresh database while the suite used an old database, you changed **two variables**: order and environment state. To prove an order dependency, control or record the remaining factors: JVM/process, schema, active profile, Testcontainers scope, event registry, and broker namespace.
 
-Đồng thời, một test có thể **pass sai** khi chạy sau A. Ví dụ B chỉ kiểm tra “có một payment thành công”, và payment của A vẫn còn. Vì vậy hãy kiểm tra cả **độ độc lập của oracle**, không chỉ số lần fail.
+At the same time, a test can **pass falsely** when run after A. For example, B only checks "there is a successful payment," and A's payment is still there. Therefore check **oracle independence** too, not just failure counts.
 
-### 3.2. Bảng ghi bằng chứng ngắn gọn
+### 3.2. Concise Evidence Log Table
 
-| Run | Cấu hình | Thứ tự liên quan | Kết quả B | Ghi chú |
+| Run | Configuration | Relevant Order | B Result | Notes |
 | --- | --- | --- | --- | --- |
-| R1 | Tuần tự, DB sạch, 1 fork | B | PASS | Baseline |
-| R2 | Tuần tự, cùng điều kiện | A→B | FAIL | B chờ event E-B nhưng không đổi state |
-| R3 | Tuần tự, cùng điều kiện | B→A | PASS | Hướng phụ thuộc |
-| R4 | Tuần tự, cùng điều kiện | C→A→B | FAIL | C có thể không liên quan |
-| R5 | Tuần tự, cùng điều kiện | C→B | PASS | Nghi A là polluter |
-| R6 | Sau sửa | A→B | PASS | Cần kiểm tra invariant, không chỉ PASS |
+| R1 | Sequential, clean DB, 1 fork | B | PASS | Baseline |
+| R2 | Sequential, same conditions | A→B | FAIL | B awaited event E-B, state never changed |
+| R3 | Sequential, same conditions | B→A | PASS | Direction of dependency |
+| R4 | Sequential, same conditions | C→A→B | FAIL | C may be unrelated |
+| R5 | Sequential, same conditions | C→B | PASS | Suspect A is the polluter |
+| R6 | After fix | A→B | PASS | Must verify invariants, not just PASS |
 
-Bảng là **mẫu chẩn đoán**; hãy thay bằng kết quả thực tế. Khi thiếu bằng chứng A→B, đừng gắn nhãn nguyên nhân là A chỉ vì log cho thấy nó đứng ngay trước B.
+This table is a **diagnostic template**; replace it with actual results. Without A→B evidence, never blame A solely because logs show it ran right before B.
 
-## 4. Bật random order trong JUnit Jupiter, giữ parallel tắt
+## 4. Enabling Random Order in JUnit Jupiter While Keeping Parallel Off
 
-JUnit Jupiter có `MethodOrderer.Random` và `ClassOrderer.Random`. Chúng hữu ích để phát hiện test ngầm dựa vào thứ tự mà không cần sửa annotation cho từng method.
+JUnit Jupiter provides `MethodOrderer.Random` and `ClassOrderer.Random`. They are useful for exposing implicit order dependencies without editing annotations on every method.
 
-Ví dụ file cấu hình JUnit Platform:
+Example JUnit Platform config file:
 
 ```properties
 # src/test/resources/junit-platform.properties
@@ -98,26 +98,26 @@ junit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer$Random
 junit.jupiter.execution.order.random.seed=20261126
 ```
 
-**Trong ví dụ**, seed là giá trị cố định nhằm tái hiện thứ tự ngẫu nhiên tương ứng với điều kiện run. Thử một seed khác để phát hiện những trường hợp khác.
+**In the example**, the seed is a fixed value to reproduce the matching random order for those run conditions. Try different seeds to uncover other cases.
 
-Cần hiểu đúng:
+Understand these caveats accurately:
 
-- Annotation `@TestMethodOrder(...)` trên một class có thể ghi đè method orderer mặc định.
-- Class orderer liên quan đến cách Jupiter sắp xếp descriptors trong phạm vi nó quản lý; không bảo đảm thứ tự toàn bộ bài test từ mọi engine, plugin hoặc Gradle worker.
-- Một seed không cố định lịch của **thread `@Async`, DB lock, broker consumer hoặc CI job**.
-- Nếu có nhiều JVM forks, mỗi worker có class loader/context riêng; thứ tự tổng thể không được bảo đảm chỉ bằng seed của JUnit.
-- Với một số phiên bản JUnit, các cấu hình và khả năng áp dụng orderer cần kiểm tra theo tài liệu phiên bản dự án; không suy từ thứ tự source file.
+- `@TestMethodOrder(...)` on a class can override the default method orderer.
+- Class orderers govern how Jupiter orders descriptors within its managed scope; they do not enforce global ordering across every engine, plugin, or Gradle worker.
+- A seed does not freeze scheduling of **`@Async` threads, DB locks, broker consumers, or CI jobs**.
+- With multiple JVM forks, each worker has its own class loader/context; global ordering is not guaranteed by JUnit's seed alone.
+- For specific JUnit versions, check configuration and orderer applicability against your project's version docs; never infer ordering from source file layout.
 
-### 4.1. Ví dụ cấu hình qua Gradle không sửa code test
+### 4.1. Gradle Configuration Example Without Modifying Test Code
 
-Groovy DSL minh họa:
+Illustrative Groovy DSL:
 
 ```groovy
 tasks.named('test', Test) {
     useJUnitPlatform()
 
-    // Giai đoạn truy tìm order dependency: chỉ một test JVM,
-    // không chạy JUnit methods/classes song song.
+    // Phase for hunting order dependencies: one test JVM only,
+    // no parallel JUnit methods/classes.
     maxParallelForks = 1
 
     systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
@@ -131,7 +131,7 @@ tasks.named('test', Test) {
 }
 ```
 
-Đây là **cấu hình để người học áp dụng**, bài học không sửa `build.gradle`. Một vài lệnh chạy thử:
+This is a **configuration for learners to apply**; this lesson does not modify `build.gradle`. A few sample commands:
 
 ```bash
 ./gradlew test --rerun-tasks -PorderSeed=20261126
@@ -139,19 +139,19 @@ tasks.named('test', Test) {
 ./gradlew test --rerun-tasks -PorderSeed=9173
 ```
 
-`--rerun-tasks` giúp không bị Gradle task up-to-date bỏ qua lượt thử. Nếu dự án tổ chức integration tests thành task riêng, cần áp dụng cấu hình random/seed và chạy **đúng task chứa test nghi vấn**; `test` không mặc nhiên bao phủ mọi suite.
+`--rerun-tasks` prevents Gradle's up-to-date check from skipping the trial. If the project puts integration tests in a separate task, apply the random/seed configuration and run **the exact task containing the suspected test**; `test` does not automatically cover every suite.
 
-**Lưu lại cả seed và cấu hình thực tế.** Nếu thử nhiều seed trên shared database mà không reset/cô lập state giữa các lượt, một lượt mới có thể bị ô nhiễm bởi lượt trước, làm kết luận sai.
+**Record both the seed and actual configuration.** If you test multiple seeds against a shared database without resetting/isolating state between runs, a new run can be polluted by the prior one, skewing conclusions.
 
-### 4.2. Vì sao một seed chạy PASS không chứng minh độc lập?
+### 4.2. Why One Passing Seed Does Not Prove Independence?
 
-Seed chỉ đưa ra một (hoặc một số) thứ tự trong phạm vi scheduler. Với 30 test, không thể kỳ vọng ba seed bao phủ mọi cặp order. Random order là **công cụ phát hiện**, không phải bằng chứng hình thức rằng test đã độc lập.
+A seed tests only one (or a few) orderings within the scheduler's scope. With 30 tests, three seeds cannot cover every pair ordering. Random ordering is a **detection tool**, not formal proof that tests are independent.
 
-Khi phát hiện lỗi, chuyển từ random sweep sang **ca tái hiện tối thiểu có điều kiện rõ**, rồi sửa nguyên nhân.
+Once a failure is found, switch from random sweeps to a **minimal reproduction with explicit conditions**, then fix the root cause.
 
-## 5. Ca tái hiện nhỏ nhất: static state khiến B phụ thuộc A
+## 5. Minimal Reproduction: Static State Making B Depend on A
 
-Đây là đoạn test cố ý có lỗi để người học nhìn thấy hướng phụ thuộc. Nó **không được giữ trong CI sản xuất** sau bài tập.
+This test intentionally contains a bug so learners can observe the direction of dependency. It **must not be kept in production CI** after the exercise.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -168,7 +168,7 @@ import org.junit.jupiter.api.MethodOrderer;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class OrderDependencyReproductionTests {
 
-    // Anti-pattern: mutable state xuyên test methods trong cùng JVM.
+    // Anti-pattern: mutable state across test methods in the same JVM.
     static final Set<String> processedTransactions =
             ConcurrentHashMap.newKeySet();
 
@@ -181,7 +181,7 @@ class OrderDependencyReproductionTests {
     @Test
     @Order(2)
     void b_assumesAnEmptyTransactionRegistry() {
-        assertThat(processedTransactions).isEmpty(); // FAIL sau A.
+        assertThat(processedTransactions).isEmpty(); // FAILS after A.
     }
 
     @AfterAll
@@ -191,17 +191,17 @@ class OrderDependencyReproductionTests {
 }
 ```
 
-Kết quả:
+Results:
 
-- Chạy B **một mình** trong trạng thái ban đầu sạch: PASS.
-- Chạy cả class với A trước B: B FAIL.
-- Chạy B trước A trong cùng môi trường ban đầu sạch: B PASS.
+- Run B **alone** from a clean starting state: PASS.
+- Run the whole class with A before B: B FAILS.
+- Run B before A in the same clean starting environment: B PASSES.
 
-`@Order` ở đây **chỉ để tái hiện lỗi một cách có kiểm soát**. Giữ annotation này như “cách chữa” sẽ chỉ che nguyên nhân phụ thuộc. Một listener production dùng static set có thể còn gây lỗi nặng hơn: nếu transaction DB rollback sau khi ID đã được thêm vào set, lần xử lý lại có thể bị bỏ qua sai; nhiều JVM lại không chia sẻ set nên idempotency không đáng tin.
+`@Order` here is **only for reproducing the bug reproducibly**. Keeping that annotation as a "fix" merely hides the dependency cause. A production listener using a static set causes even worse bugs: if the DB transaction rolls back after adding the ID to the set, retries are wrongly skipped; multiple JVMs do not share the set, so idempotency breaks.
 
-### 5.1. Sửa đúng phạm vi test
+### 5.1. Fix at the Right Test Scope
 
-Nếu đây chỉ là recorder dành cho unit test, tạo state mới cho mỗi instance hoặc mỗi method:
+If this is merely a unit-test recorder, create fresh state per instance or per method:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -228,53 +228,53 @@ class IndependentRecorderTests {
 }
 ```
 
-Tất cả input và oracle thuộc đúng method. Không cần order annotation và không cần shared cleanup.
+All inputs and oracles belong to the exact method. No order annotations and no shared cleanup are needed.
 
-**Nếu state nằm trong Spring singleton listener hoặc database**, việc tạo instance test class mới **không giải quyết**. Lúc đó phải sửa owner của state: sử dụng idempotency key bền/transactional ở module sở hữu, giả test-scoped đúng cách, hoặc có cơ chế cleanup/cô lập thật.
+**If the state lives in a Spring singleton listener or database**, creating fresh test class instances **does not fix it**. Then you must fix the state's owner: use durable/transactional idempotency keys in the owning module, properly test-scoped fakes, or real cleanup/isolation mechanisms.
 
-## 6. Tìm polluter khi full suite có hàng trăm test
+## 6. Finding the Polluter When the Full Suite Has Hundreds of Tests
 
-Sau khi có một run thất bại, dùng nguyên tắc **delta debugging**. Không đọc ngay toàn bộ code rồi phỏng đoán hàng chục biến.
+After observing a failing run, apply **delta debugging**. Do not jump straight to reading the entire codebase and guessing dozens of variables.
 
-Giả sử thứ tự gây lỗi là:
+Suppose the failing sequence is:
 
 ```text
 T01, T02, T03, T04, T05, T06, T07, B(FAIL)
 ```
 
-Mục tiêu: tìm tập tối thiểu đứng trước B vẫn làm B fail.
+Goal: find the minimal subset preceding B that still makes B fail.
 
-1. Giữ B và **một nửa các test tiền nhiệm**: thử `T01..T04 → B`.
-2. Nếu B vẫn fail, tập nghi vấn nằm trong nhóm đó; nếu B pass, thử `T05..T07 → B`.
-3. Tiếp tục chia nhỏ tới khi được một polluter A hoặc một tổ hợp như `A + C → B`.
-4. Chạy lại **cặp/tổ hợp** với cùng context/database lifecycle đã gây lỗi.
-5. Đảo hướng `B→A`, chạy B riêng, và lưu bằng chứng quan sát source state.
+1. Keep B and **half of the preceding tests**: try `T01..T04 → B`.
+2. If B still fails, the culprit sits in that group; if B passes, try `T05..T07 → B`.
+3. Keep bisecting until you isolate one polluter A or a combination like `A + C → B`.
+4. Rerun the **pair/combination** under the exact same context/database lifecycle that caused the failure.
+5. Reverse to `B→A`, run B alone, and capture evidence of the state source.
 
-### 6.1. Vì sao “test đứng ngay trước B” chưa chắc là polluter?
+### 6.1. Why "The Test Right Before B" Is Not Always the Polluter?
 
-Một test A ở đầu suite có thể thay system property hoặc để incomplete publication trong registry. Nhiều test khác chạy qua nhưng không bị ảnh hưởng. Tới B mới đọc property hoặc khởi động resubmission thì lỗi bộc lộ.
+A test A early in the suite can mutate a system property or leave an incomplete publication in the registry. Many intermediate tests pass unaffected. Only when B reads that property or starts resubmission does the failure surface.
 
-Đó là **polluter không liền kề**. Vì vậy hãy thu nhỏ toàn bộ tập tiền nhiệm, không chỉ xem test cuối.
+That is a **non-adjacent polluter**. Hence bisect the entire preceding set, rather than inspecting only the immediately preceding test.
 
-### 6.2. Khi test A và C phối hợp gây lỗi
+### 6.2. When Tests A and C Together Cause the Failure
 
-Có trường hợp A tạo dữ liệu, C bật retry worker, B mới bị ảnh hưởng. A đơn lẻ trước B có thể PASS, C đơn lẻ trước B cũng PASS, nhưng A→C→B FAIL.
+Sometimes A creates data, C starts a retry worker, and only then is B affected. A alone before B may PASS, and C alone before B may PASS, yet A→C→B FAILS.
 
-Delta debugging đơn giản có thể không tìm thấy polluter đơn lẻ. Khi một nửa không tái hiện được, thử **tổ hợp**, giữ điều kiện context/DB restart đúng. Ghi rõ kết quả là interaction-induced order dependency thay vì gán tội một class.
+Simple delta debugging may not find a single polluter. When neither half reproduces the failure, test **combinations**, preserving the right context/DB restart conditions. Document it as an interaction-induced order dependency rather than blaming a single class.
 
-### 6.3. Không dùng CLI selection làm cam kết thứ tự tuyệt đối
+### 6.3. Do Not Use CLI Selection as an Absolute Ordering Guarantee
 
 ```bash
 ./gradlew test --tests "com.example.shop.orders.PaymentEventTests"
 ```
 
-Lệnh trên chọn tập test theo pattern, **không phải** công cụ buộc các methods/classes chạy theo thứ tự người viết pattern. Với ca A→B cần chứng minh, bạn có thể dùng một **test tái hiện chuyên biệt** gọi các bước public/setup của A và B theo trình tự trong cùng method, hoặc một test class chẩn đoán có `@TestMethodOrder` tạm thời.
+The command above filters tests by pattern; it is **not** a tool to force methods/classes to execute in the pattern's written order. For an A→B reproduction proof, use a **dedicated reproduction test** invoking A's and B's public/setup steps sequentially inside one method, or a temporary diagnostic test class with `@TestMethodOrder`.
 
-**Tránh gọi trực tiếp method mang `@Test` của class khác** để “ép thứ tự”: cách đó bỏ qua lifecycle của JUnit, Spring test injection, extensions và transaction handling. Trích phần stimulus/fixture thành helper hoặc dùng integration harness riêng.
+**Avoid directly calling another class's `@Test` method** to "force order": doing so bypasses JUnit lifecycles, Spring test injection, extensions, and transaction handling. Extract stimuli/fixtures into helpers or use a dedicated integration harness.
 
-## 7. Quan sát baseline để bắt test PASS giả
+## 7. Observing the Baseline to Catch Falsely PASSING Tests
 
-Order dependency không chỉ gây FAIL. Một test có thể PASS vì được hưởng kết quả của test trước.
+Order dependencies do not only cause FAILURES. A test can PASS by benefiting from a previous test's outcome.
 
 Anti-pattern:
 
@@ -285,15 +285,15 @@ void paymentWasCaptured() {
 }
 ```
 
-Nếu test A đã tạo một order `PAID`, bài B sẽ xanh ngay cả khi listener B không chạy.
+If test A already created a `PAID` order, test B turns green even if B's listener never runs.
 
-Tốt hơn, mỗi test tự chứng minh ba mốc:
+Better, each test proves three milestones on its own:
 
 ```text
 Baseline:
-  orderId=O-B mới, status=AWAITING_PAYMENT
+  fresh orderId=O-B, status=AWAITING_PAYMENT
   processedEventId=null
-  publication của eventId=E-B chưa có (nếu test registry)
+  no publication for eventId=E-B yet (if testing registry)
 
 Stimulus:
   PaymentCaptured(E-B, O-B, transactionId=TX-B)
@@ -302,29 +302,29 @@ Outcome:
   status=PAID
   processedEventId=E-B
   transactionId=TX-B
-  amount/invariant đúng, sau commit
+  accurate amount/invariants, after commit
 ```
 
-### 7.1. Quy tắc cho oracle
+### 7.1. Rules for Oracles
 
-| Oracle yếu | Vấn đề | Oracle mạnh |
+| Weak Oracle | Problem | Strong Oracle |
 | --- | --- | --- |
-| `findAll().anyMatch(PAID)` | Nhặt row của A | Query bằng `orderId` của B |
-| `events.size() > 0` | Event recorder còn dữ liệu cũ | Lọc event type + `eventId`/`orderId` |
-| `countIncomplete() == 1` | Publication từ scenario trước | Query đúng event + listener target |
-| `topic có record` | Record cũ trên broker | Message correlation ID + payload |
-| `cache.contains("TX-001")` | Shared key từ A | Key mới hoặc event ID có phạm vi rõ |
-| `assertNotChanged()` ngay sau publish | Listener có thể chưa chạy | Chờ terminal/completion signal trước assertion âm |
+| `findAll().anyMatch(PAID)` | Picks up A's row | Query by B's `orderId` |
+| `events.size() > 0` | Event recorder holds old data | Filter by event type + `eventId`/`orderId` |
+| `countIncomplete() == 1` | Publication from prior scenario | Query exact event + listener target |
+| `topic has record` | Old record on broker | Message correlation ID + payload |
+| `cache.contains("TX-001")` | Shared key from A | Fresh key or clearly scoped event ID |
+| `assertNotChanged()` right after publish | Listener may not have run yet | Wait for terminal/completion signal before negative assertions |
 
-Trong kiểm thử Spring Modulith, **không cần truy cập trực tiếp repository nội bộ module khác** để làm oracle mạnh: module sở hữu dữ liệu có thể cung cấp public query API hoặc test infrastructure đúng scope.
+In Spring Modulith testing, **there is no need to access another module's internal repository directly** to build a strong oracle: the data-owning module can provide a public query API or appropriately scoped test infrastructure.
 
-## 8. Ví dụ `@ApplicationModuleTest` phát hiện state dùng lại
+## 8. `@ApplicationModuleTest` Example Catching Reused State
 
-Một scenario cụ thể trong module `orders`: nhận `PaymentCaptured` của `payments` và ghi nhận thanh toán. Test phải pass khi chạy độc lập cũng như sau mọi test có event tương tự.
+A concrete scenario in the `orders` module: receive `PaymentCaptured` from `payments` and record payment. The test must pass both standalone and after any test with similar events.
 
-### 8.1. Contract ứng dụng ví dụ
+### 8.1. Example Application Contract
 
-Các class/record sau là **API minh họa do ứng dụng tự định nghĩa**, không phải class Spring Modulith cung cấp.
+The following classes/records are **illustrative application-defined APIs**, not classes provided by Spring Modulith.
 
 ```java
 // File: com/example/shop/payments/events/PaymentCaptured.java
@@ -401,9 +401,9 @@ interface OrderFixture {
 }
 ```
 
-`OrderFixture` phải được dự án triển khai và đăng ký vào test context, với **transaction ghi hoàn tất trước khi trả về**. Một `saveAndFlush(...)` nằm trong transaction vẫn mở chưa chứng minh dữ liệu đã visible với listener ở thread khác.
+`OrderFixture` must be implemented by the project and registered in the test context, with its **write transaction completing before returning**. A `saveAndFlush(...)` inside an open transaction does not prove data is visible to a listener on another thread.
 
-### 8.2. Test không phụ thuộc thứ tự
+### 8.2. Order-Independent Test
 
 ```java
 package com.example.shop.orders;
@@ -433,7 +433,7 @@ class PaymentCapturedScenarioTests {
         UUID eventId = UUID.randomUUID();
         String transactionId = "TX-" + eventId;
 
-        // Quan sát ngay dữ liệu B, trước khi phát event B.
+        // Immediately observe B's data before publishing B's event.
         OrderPaymentSnapshot baseline =
                 orders.paymentOf(orderId).orElseThrow();
 
@@ -465,190 +465,190 @@ class PaymentCapturedScenarioTests {
 }
 ```
 
-Điều kiện chạy ví dụ: listener consumer thật và query adapter đã được bootstrap trong module test; fixture bean và transaction manager được cấu hình; event contract công khai có thể được module `orders` phụ thuộc hợp lệ. `Scenario.publish(...)` phải kích hoạt đường listener tương thích; với `@TransactionalEventListener(AFTER_COMMIT)` cần bảo đảm publisher transaction thực sự commit.
+Requirements to run the example: the real consumer listener and query adapter are bootstrapped in the module test; the fixture bean and transaction manager are configured; the `orders` module is permitted to depend on the public event contract. `Scenario.publish(...)` must trigger a compatible listener path; with `@TransactionalEventListener(AFTER_COMMIT)`, ensure the publisher transaction genuinely commits.
 
-**Ba bằng chứng chống phụ thuộc thứ tự** ở đây là:
+**Three safeguards against order dependency** here:
 
-1. Fixture **tạo và commit order mới**; không dùng ID cố định của test khác.
-2. Baseline **chưa PAID và chưa có processedEventId**; không thể pass nhờ dữ liệu cũ.
-3. Predicate chờ trạng thái đích **của đúng eventId, transactionId, amount**; không chỉ chờ `status == PAID` trên bất kỳ row.
+1. The fixture **creates and commits a new order**; no fixed ID from another test is used.
+2. The baseline **is not `PAID` and has no `processedEventId`**; it cannot pass from leftover data.
+3. The predicate waits for the target state **matching the exact `eventId`, `transactionId`, and `amount`**, not just `status == PAID` on any row.
 
-Đây là test **hành vi business state**, chưa phải test durability của Event Publication Registry hoặc broker acknowledgement; hai thứ ấy cần test integration riêng.
+This tests **business state behavior**, not durability of the Event Publication Registry or broker acknowledgements; those two require dedicated integration tests.
 
-### 8.3. Test logic đã độc lập, nhưng fixture có thể vẫn gây nhiễm
+### 8.3. Test Logic Is Independent, Yet the Fixture Can Still Pollute
 
-Nếu `createAwaitingPaymentAndCommit(...)` tự gọi `deleteAll()` trước khi tạo order, hai test concurrent có thể xóa dữ liệu của nhau. Nếu fixture dùng cùng payment account hoặc SKU toàn cục, order ID riêng vẫn chưa đủ.
+If `createAwaitingPaymentAndCommit(...)` calls `deleteAll()` before creating an order, two concurrent tests can wipe each other's data. If the fixture uses the same global payment account or SKU, distinct order IDs are still not enough.
 
-Trong bài order-dependency, hãy kiểm tra **fixture implementation, cleanup hook và owner DB** trước khi kết luận chỉ test assertion là nguyên nhân.
+When investigating order dependencies, inspect **fixture implementations, cleanup hooks, and DB owners** before assuming only test assertions are at fault.
 
-## 9. Nguồn order dependency số 1: static và singleton state
+## 9. Order-Dependency Source #1: Static and Singleton State
 
-Những dạng gây nhiễm phổ biến nhất:
+Most common forms of pollution:
 
-| Dạng trạng thái | Test A làm gì? | Test B bị gì? |
+| State Form | What Does Test A Do? | What Happens to Test B? |
 | --- | --- | --- |
-| `static Set<eventId>` | A lưu một ID đã xử lý | B bỏ qua event nếu ID trùng |
-| `static AtomicInteger` | A tăng counter | B kiểm tra số lần gọi = 1 nhưng nhận 2 |
-| `static Random(42)` | A lấy vài số | B sinh input khác khi chạy sau A |
-| `static AdjustableClock` | A tiến clock qua deadline | B nhìn thấy thời điểm đã quá hạn |
-| `static ThreadLocal` | Worker A không remove tenant | Worker B đọc tenant cũ khi cùng thread |
-| Spring singleton fake | A thêm event, không dọn | B đọc recorder chứa event A |
-| Mock bean reuse | A thay stubbing/call history | B có outcome sai hoặc verify sai |
-| Static mock scope | A quên close hoặc chặn method không đúng thread | B nhận behavior đã stub |
-| Global config | A gọi `System.setProperty` hoặc `Locale.setDefault` | B khởi tạo bean/format sai |
+| `static Set<eventId>` | A stores a processed ID | B skips event if ID collides |
+| `static AtomicInteger` | A increments counter | B expects call count = 1, gets 2 |
+| `static Random(42)` | A draws several numbers | B generates different inputs after A |
+| `static AdjustableClock` | A advances clock past deadline | B sees time already expired |
+| `static ThreadLocal` | Worker A forgets to remove tenant | Worker B reads stale tenant on reused thread |
+| Spring singleton fake | A appends event without cleaning | B reads recorder containing A's event |
+| Reused mock bean | A alters stubbing/call history | B gets wrong outcome or wrong verify |
+| Static mock scope | A forgets to close or intercepts wrong thread | B receives stubbed behavior |
+| Global config | A calls `System.setProperty` or `Locale.setDefault` | B initializes beans or formats wrongly |
 
-### 9.1. `@DirtiesContext` không xóa static field
+### 9.1. `@DirtiesContext` Does Not Clear Static Fields
 
-`@DirtiesContext` yêu cầu Spring TestContext loại context khỏi cache. Nó **không** clear Java static cache, không rollback transaction đã commit và không xóa Kafka topic/queue. Nếu B được chữa tạm bằng `@DirtiesContext`, phải đo xem state nào thực sự đã được reset; đừng coi đó là bằng chứng root cause.
+`@DirtiesContext` tells Spring TestContext to evict the context from the cache. It **does not** clear Java static caches, roll back committed transactions, or delete Kafka topics/queues. If B is temporarily "fixed" with `@DirtiesContext`, measure which state actually got reset; never treat it as proof of root cause.
 
-### 9.2. Spring singleton là trường hợp khác static
+### 9.2. Spring Singletons Are Different from `static`
 
-Hai test classes có cùng `@ApplicationModuleTest` configuration có thể reuse một `ApplicationContext`. Một recorder bean không static nhưng là singleton vẫn có thể giữ state qua classes.
+Two test classes with the same `@ApplicationModuleTest` configuration can reuse one `ApplicationContext`. A non-static recorder bean that is a singleton can still retain state across classes.
 
-Cách sửa ưu tiên:
+Preferred fixes:
 
-- Fake/recorder chỉ chứa dữ liệu keyed by event ID và không dùng global counts.
-- Mỗi scenario có fixture/resource ownership rõ.
-- Test context configuration tách riêng khi bean graph khác hoặc fake có lifecycle không thể reset an toàn.
-- Hoặc loại bỏ fake có state nếu chỉ cần `PublishedEvents`/public API.
-- Nếu reset, bảo đảm không có callback async nào còn ghi và không có test khác đang dùng cùng bean.
+- Fakes/recorders store only data keyed by event ID and avoid global counts.
+- Each scenario has clear fixture/resource ownership.
+- Separate test context configurations when bean graphs differ or fakes lack a safe reset lifecycle.
+- Or remove stateful fakes when `PublishedEvents`/public APIs suffice.
+- If resetting, ensure no async callbacks are still writing and no other tests are using the same bean.
 
-Một test B pass sau khi dùng `@DirtiesContext` có thể giúp khoanh vùng **context-scoped state**, nhưng không đủ kết luận root cause nếu việc đóng context còn làm dừng executor/listener.
+Test B passing after adding `@DirtiesContext` helps narrow down **context-scoped state**, though it is insufficient to conclude root cause if closing the context also stopped executors/listeners.
 
-## 10. Nguồn order dependency số 2: dữ liệu database và transaction
+## 10. Order-Dependency Source #2: Database Data and Transactions
 
-Một lỗi điển hình:
+A classic bug:
 
 ```text
-A: @BeforeAll seed order=ORDER-1
-A: test chuyển ORDER-1 thành PAID
-B: test cũng expect ORDER-1 có status AWAITING_PAYMENT
-B: FAIL nếu chạy sau A; PASS khi DB sạch
+A: @BeforeAll seeds order=ORDER-1
+A: test transitions ORDER-1 to PAID
+B: test also expects ORDER-1 to have status AWAITING_PAYMENT
+B: FAILS if run after A; PASSES on a clean DB
 ```
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Test-managed transaction:** với `@Transactional` ở test, thường rollback sau method, nhưng không mặc nhiên bao phủ transaction của listener ở thread khác.
-- **Fixture transaction:** nếu fixture dùng `REQUIRES_NEW` và commit, dữ liệu tồn tại sau method trừ khi được cleanup.
-- **Listener transaction:** có thể commit business state độc lập với test rollback.
-- **Persistence context của reader:** có thể giữ snapshot/entity cũ; assertion cần một cách đọc fresh theo hợp đồng.
-- **DB-generated timestamps/IDs:** có thể khác mỗi run; test không nên dựa vào global sequence = 1.
+- **Test-managed transaction:** with `@Transactional` on the test, usually rolls back after the method, yet does not cover listener transactions on other threads.
+- **Fixture transaction:** if the fixture uses `REQUIRES_NEW` and commits, data persists after the method unless cleaned up.
+- **Listener transaction:** can commit business state independently of test rollback.
+- **Reader persistence context:** can retain stale snapshots/entities; assertions need a fresh read per contract.
+- **DB-generated timestamps/IDs:** can vary each run; tests should not rely on global sequence = 1.
 
-### 10.1. Một bẫy with after-commit listeners
+### 10.1. A Trap with After-Commit Listeners
 
-Nếu A phát event trong transaction được commit, listener `@TransactionalEventListener(phase = AFTER_COMMIT)` có thể chạy bất đồng bộ và ghi DB sau khi A đã trả về. B bắt đầu ngay sau A và thấy side effect trễ.
+If A emits an event inside a committed transaction, a `@TransactionalEventListener(phase = AFTER_COMMIT)` listener can run asynchronously and write to the DB after A has already returned. B starts right after A and sees A's delayed side effect.
 
-Nếu test B fail khi A chạy trước **dù JUnit parallel đã tắt**, đừng vội kết luận chỉ do static state: **background work của A có thể còn chạy**. Cần trace:
+If test B fails when A runs before it **even with JUnit parallelism turned off**, do not jump to blaming static state alone: **A's background work may still be running**. Trace:
 
 ```text
 A publishes event
-A publisher transaction COMMIT
+A publisher transaction COMMITS
 A test method returns
 B test starts
-A listener COMMIT occurs after B baseline
+A listener COMMIT occurs after B's baseline
 ```
 
-Khắc phục bằng điểm đồng bộ completion của A, ownership dữ liệu riêng và cleanup sau khi quiescent. `Thread.sleep(...)` cố định không chứng minh các task đã hoàn tất.
+Fix with an explicit completion sync point for A, isolated data ownership, and cleanup after quiescence. Fixed `Thread.sleep(...)` does not prove tasks finished.
 
-### 10.2. Không cleanup toàn bảng trong test suite dùng chung
+### 10.2. Never Clean Whole Tables in a Shared Test Suite
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```sql
--- Sai nếu database dùng chung hoặc test worker còn chạy:
+-- Wrong when the database is shared or test workers are still running:
 TRUNCATE TABLE orders CASCADE;
 ```
 
-Nếu B chạy sau A thì nhận DB sạch và PASS, nhưng nếu có task của A còn chạy, B vẫn có thể nhiễm lại. Khi chạy parallel, việc xóa toàn bảng còn phá test khác.
+If B runs after A it sees a clean DB and PASSES, yet if an A task is still running, B can still be polluted again. Under parallel execution, wiping the whole table breaks other tests.
 
-Giải pháp: fixture theo ID mới, cleanup theo owner/namespace và chờ worker tương ứng; hoặc dùng database/schema/container riêng cho nhóm cần full reset.
+Solution: fixtures with fresh IDs, cleanup by owner/namespace waiting on matching workers; or dedicated databases/schemas/containers for groups needing full resets.
 
-## 11. Nguồn order dependency số 3: Event Publication Registry
+## 11. Order-Dependency Source #3: Event Publication Registry
 
-Spring Modulith có Event Publication Registry để tracking publication tới listener target theo provider/cấu hình. Một event có thể có nhiều publication; trạng thái incomplete có thể được xử lý lại.
+Spring Modulith provides the Event Publication Registry to track publications to listener targets per provider/configuration. One event can spawn multiple publications; incomplete entries can be reprocessed.
 
-Kịch bản A→B:
+Scenario A→B:
 
 ```text
 A:
-  publish PaymentCaptured E-A
-  listener orders fail có chủ đích
-  registry giữ incomplete publication E-A / target orders
+  publishes PaymentCaptured E-A
+  orders listener intentionally fails
+  registry retains incomplete publication E-A / target orders
 
 B:
-  khởi động context hoặc chạy job resubmission
-  E-A được retry khi B đang kiểm tra E-B
-  B thấy side effect cũ, lock, duplicate hoặc unexpected event
+  starts context or runs resubmission job
+  E-A is retried while B is checking E-B
+  B observes old side effects, locks, duplicates, or unexpected events
 ```
 
-### 11.1. Cách kiểm chứng đây là nguồn nhiễm
+### 11.1. How to Verify This Is the Source of Pollution
 
-1. Xác định **registry provider và nơi lưu** mà A/B thật sự dùng.
-2. Ghi correlation ID của A/B và listener target.
-3. Sau A, trước B, quan sát incomplete publications **của A** theo provider/test probe phù hợp.
-4. Chạy B với resubmission có kiểm soát để xác nhận publication A được xử lý trong khoảng B.
-5. Lặp lại B với **registry database/schema riêng**, giữ các yếu tố khác tương đương.
-6. Khi B không còn nhiễm, sửa chiến lược isolation/retry/cleanup và kiểm chứng lại A→B.
+1. Identify the actual **registry provider and storage** used by A and B.
+2. Record correlation IDs of A/B and listener targets.
+3. After A and before B, inspect incomplete publications **belonging to A** via an appropriate provider/test probe.
+4. Run B with controlled resubmission to confirm A's publication is processed during B's window.
+5. Repeat B with a **separate registry database/schema**, holding everything else constant.
+6. Once B is no longer polluted, fix the isolation/retry/cleanup strategy and re-verify A→B.
 
-**Không** suy rằng registry đã sạch chỉ vì `PublishedEvents` của B không thấy E-A. `PublishedEvents` và durable Event Publication Registry là hai cơ chế khác nhau. Cũng không giả định một completed publication luôn còn row: retention khác nhau theo provider.
+**Never** infer the registry is clean merely because B's `PublishedEvents` does not see E-A. `PublishedEvents` and the durable Event Publication Registry are two distinct mechanisms. Nor should you assume completed publications always leave rows: retention varies by provider.
 
-### 11.2. Điều không được làm
+### 11.2. What Not to Do
 
-Không xóa toàn bộ publication registry trước mỗi test bằng một câu SQL cứng nếu backend/worker còn dùng chung. Nếu bài test recovery cố ý giữ incomplete publication qua restart, phải giữ nó **trong hai pha cùng scenario**, không để rò sang một scenario độc lập.
+Do not wipe the entire publication registry before every test with a hard SQL statement if backends/workers are shared. When a recovery test intentionally keeps an incomplete publication across restarts, keep it **within the two phases of that scenario**, never letting it leak into an independent scenario.
 
-## 12. Nguồn order dependency số 4: broker, executor và subscriptions
+## 12. Order-Dependency Source #4: Brokers, Executors, and Subscriptions
 
-| Resource | Dấu hiệu phụ thuộc thứ tự | Phép chứng minh |
+| Resource | Order-Dependency Symptom | Proof |
 | --- | --- | --- |
-| `@Async` executor | B chờ lâu hơn sau A, task của A còn trong queue | Trace event IDs, worker start/end, queue depth |
-| Listener đăng ký thủ công | B nhận hai callback sau A | Ghi registration owner, unregister đúng handle |
-| Reactor subscription | B nhận event từ subscriber của A | Giữ `Disposable` của A và dispose trước B |
-| Kafka topic/group | B không đọc được event vì offset cũ; hoặc đọc event của A | So group ID, topic, committed offset, correlation |
-| RabbitMQ queue | B consume message A bị requeue | So queue, ack/nack, message correlation |
-| Retry/DLT/DLQ | Poison message của A còn tồn tại | Isolate retry queue/topic và quan sát đúng message |
-| Testcontainers | Context B giữ kết nối tới container của A đã dừng | So lifecycle container và cached context/client |
+| `@Async` executor | B waits longer after A; A's tasks remain queued | Trace event IDs, worker start/end, queue depth |
+| Manually registered listener | B receives two callbacks after A | Record registration owners, unregister exact handle |
+| Reactor subscription | B receives events from A's subscriber | Keep A's `Disposable` and dispose before B |
+| Kafka topic/group | B misses events due to stale offset, or reads A's events | Compare group ID, topic, committed offset, correlation |
+| RabbitMQ queue | B consumes A's requeued message | Compare queue, ack/nack, message correlation |
+| Retry/DLT/DLQ | A's poison message remains | Isolate retry queues/topics and inspect exact message |
+| Testcontainers | B's context holds connection to A's stopped container | Compare container lifecycle and cached context/clients |
 
-### 12.1. Kafka: group offset là state liên test
+### 12.1. Kafka: Group Offsets Are Cross-Test State
 
-Một nhóm consumer Kafka có committed offsets. Nếu A và B dùng cùng group ID, B có thể bắt đầu từ offset đã được A commit hoặc cạnh tranh partition. `auto.offset.reset=earliest` không tự đưa group có offset hợp lệ về đầu topic.
+A Kafka consumer group stores committed offsets. If A and B share a group ID, B may start from the offset committed by A or contend for partitions. `auto.offset.reset=earliest` does not rewind a group that already has a valid offset.
 
-Để test outbound message, dùng observer group riêng, kiểm soát assignment/offset trước publish, lọc theo event ID. Khi cần tách mạnh, dùng topic namespace riêng cho class/suite. Không giả định đổi group sẽ tự ngăn message của A tồn tại trên **cùng topic**.
+To test outbound messages, use a dedicated observer group, ensure assignment/offsets before publishing, and filter by event ID. When strong separation is needed, use a dedicated topic namespace per class/suite. Never assume changing the group prevents A's messages from sitting on **the same topic**.
 
-### 12.2. RabbitMQ: không để message A bị giao lại cho B
+### 12.2. RabbitMQ: Prevent A's Messages from Being Redelivered to B
 
-Một durable queue có thể giữ message chưa ack từ A; consumer B start thì nhận lại. Nếu test muốn xác minh business consumer, cho nó dùng queue thuộc đúng integration environment rồi kiểm tra state qua public API. Một observer khác trên cùng queue sẽ cạnh tranh nhận message, không phải quan sát bản sao.
+A durable queue can hold unacked messages from A; when B's consumer starts, it receives them. If a test verifies the business consumer, attach it to a queue in the test's own integration environment and inspect state via public APIs. Another observer on the same queue competes for messages rather than receiving a copy.
 
-### 12.3. `@DirtiesContext` và static `@Container` không phải reset broker
+### 12.3. `@DirtiesContext` and `static @Container` Do Not Reset Brokers
 
-Mở context mới vẫn có thể dùng broker cũ; hủy context không xóa Kafka offsets hay RabbitMQ queue. Ngược lại, một Testcontainers `static @Container` class-scoped có thể bị dừng sau class A, trong khi cached context của B vẫn dùng endpoint đó. Cần phối hợp lifecycle context/container chứ không chỉ gắn `@DirtiesContext` vào mọi class.
+Opening a fresh context can still connect to an old broker; closing a context does not erase Kafka offsets or RabbitMQ queues. Conversely, a class-scoped Testcontainers `static @Container` can stop after class A while B's cached context still points to its endpoint. Align context/container lifecycles rather than slapping `@DirtiesContext` onto every class.
 
-## 13. Cấu hình, clock và random cũng gây phụ thuộc thứ tự
+## 13. Configuration, Clocks, and Randomness Also Cause Order Dependencies
 
-Một số lỗi không nằm trong event/DB:
+Some bugs live outside events and DBs:
 
-- A gọi `System.setProperty("shop.feature.enabled", "false")` rồi không restore; B đọc property hoặc khởi tạo bean theo flag đó.
-- A thay `TimeZone.setDefault(...)`; B so ngày, deadline hoặc serialization khác.
-- A tiến một singleton `AdjustableClock` sang ngày hôm sau; B bị coi là quá hạn.
-- A dùng một `static Random(42)` lấy n số; B nhận một chuỗi random khác tùy số lần A đã gọi.
-- A sửa mock/stub bean được context cache; B nhìn thấy behavior của A.
+- A calls `System.setProperty("shop.feature.enabled", "false")` and forgets to restore; B reads that property or builds beans with that flag.
+- A changes `TimeZone.setDefault(...)`; B evaluates dates, deadlines, or serialization differently.
+- A advances a singleton `AdjustableClock` to the next day; B is treated as expired.
+- A draws *n* numbers from a `static Random(42)`; B receives a shifted random sequence depending on how many times A called it.
+- A mutates a mock/stub bean in a cached context; B observes A's behavior.
 
-### 13.1. Test property khác system property
+### 13.1. Test Properties Differ from System Properties
 
-Với Spring tests, ưu tiên `@TestPropertySource`/`@ActiveProfiles` hoặc `@DynamicPropertySource` cho những thuộc tính thuộc context. Không dùng `System.setProperty(...)` giữa methods để trông chờ một bean `@ConfigurationProperties` đã bind tự cập nhật.
+In Spring tests, prefer `@TestPropertySource`/`@ActiveProfiles` or `@DynamicPropertySource` for context-bound properties. Never call `System.setProperty(...)` between methods expecting an already-bound `@ConfigurationProperties` bean to refresh automatically.
 
-Nếu bắt buộc kiểm thử code legacy đọc system property, cô lập trong test JVM/process hoặc chạy tuần tự thật, lưu giá trị cũ và restore trong `finally`. Restore vẫn không loại bỏ race với thread khác trong lúc property tạm được thay.
+If forced to test legacy code reading system properties, isolate in a test JVM/process or run truly sequentially, saving the old value and restoring in `finally`. Even restoring does not eliminate races with other threads during the temporary change.
 
-### 13.2. Đồng hồ cố định không làm timestamp thành ID duy nhất
+### 13.2. Fixed Clocks Do Not Make Timestamps Unique IDs
 
-Nếu ID được tạo từ `clock.instant().toEpochMilli()`, hai tests cùng `Clock.fixed(...)` có thể tạo ID giống nhau. Dùng UUID hoặc một ID generator có hợp đồng uniqueness đúng; trong test dùng lại chính ID fixture trả về để giữ oracle xác định.
+If IDs come from `clock.instant().toEpochMilli()`, two tests sharing `Clock.fixed(...)` generate identical IDs. Use UUIDs or an ID generator with proper uniqueness contracts; inside tests, reuse the exact ID returned by the fixture to keep oracles deterministic.
 
-**Deterministic input** và **independent identity** là hai yêu cầu khác nhau: test có thể cố định thời gian/seed nhưng vẫn phải tránh collision với scenario khác.
+**Deterministic inputs** and **independent identity** are two separate requirements: a test can fix time/seeds while still avoiding collisions with other scenarios.
 
-## 14. Chỉ đảo thứ tự chưa đủ: phải giữ ranh giới module đúng
+## 14. Shuffling Order Is Not Enough: Preserve Module Boundaries
 
-Để tránh lỗi setup, đôi khi người viết test import thẳng repository `internal` của module khác rồi tự seed dữ liệu. Điều này vừa phá ranh giới kiến trúc vừa khiến nhiều test cùng sửa dữ liệu mà không đi qua invariant của module sở hữu.
+To avoid setup failures, test authors sometimes import another module's `internal` repository directly and seed data manually. This breaks architectural boundaries and lets multiple tests mutate data while bypassing the owning module's invariants.
 
-Ví dụ module `payments` công bố event contract qua named interface:
+For example, `payments` exposes its event contract via a named interface:
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -656,7 +656,7 @@ Ví dụ module `payments` công bố event contract qua named interface:
 package com.example.shop.payments.events;
 ```
 
-Module `orders` nhận contract:
+The `orders` module consumes the contract:
 
 ```java
 // File: com/example/shop/orders/package-info.java
@@ -665,7 +665,7 @@ Module `orders` nhận contract:
 package com.example.shop.orders;
 ```
 
-Test kiến trúc:
+Architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -680,62 +680,62 @@ class ModuleBoundaryVerificationTests {
 }
 ```
 
-`ShopApplication` là Spring Boot application class minh họa. Các tên module/named interface phải khớp cấu trúc ứng dụng thật. `ApplicationModules.verify()` phát hiện dependency sai; nó **không tự phát hiện test order dependency**, nên cần cả architecture gate lẫn suite-order gate.
+`ShopApplication` is an illustrative Spring Boot application class. Module and named interface names must match the real application structure. `ApplicationModules.verify()` detects invalid dependencies; it **does not automatically detect test order dependencies**, so you need both an architecture gate and a suite-order gate.
 
-## 15. Một bộ kiểm chứng sau khi sửa order dependency
+## 15. Verification Suite After Fixing an Order Dependency
 
-Sau khi tìm ra A pollute B, không dừng ở việc B chạy xanh một lần. Cần chứng minh:
+After finding that A pollutes B, do not stop once B passes once. Prove:
 
-| Check | Câu hỏi |
+| Check | Question |
 | --- | --- |
-| **B một mình** | B tự tạo đủ baseline và không cần A setup? |
-| **A→B tuần tự** | B còn bị state của A tác động không? |
-| **B→A tuần tự** | A có bất ngờ phụ thuộc B không? |
-| **A→C→B** | Một test trung gian có thể kích hoạt retry/context lifecycle làm tái nhiễm không? |
-| **Random method order** | Nhiều seed từng fail và seed mới có PASS không? |
-| **Random class order** | Cross-class context/DB/registry vẫn an toàn? |
-| **Parallel suite** | Nếu chạy đồng thời được hỗ trợ, có race mới không? |
-| **Full integration job** | Database/broker thật và cleanup không để pending? |
-| **Architecture verification** | Có phải sửa lỗi bằng import trái module boundary không? |
+| **B alone** | Does B create its complete baseline without needing A's setup? |
+| **A→B sequential** | Is B unaffected by A's leftover state? |
+| **B→A sequential** | Does A unexpectedly depend on B? |
+| **A→C→B** | Can an intermediate test trigger retries/context lifecycles that re-pollute? |
+| **Random method order** | Do previously failing seeds and new seeds PASS? |
+| **Random class order** | Are cross-class contexts/DBs/registries safe? |
+| **Parallel suite** | If concurrency is supported, do any new races appear? |
+| **Full integration job** | Do real DBs/brokers and cleanup leave zero pending residue? |
+| **Architecture verification** | Was the fix achieved without breaking module boundaries? |
 
-### 15.1. Kiểm chứng “không phụ thuộc” bằng invariant, không chỉ màu xanh
+### 15.1. Verify "Independence" via Invariants, Not Just Green Builds
 
-Khi B pass, vẫn đối chiếu:
+When B passes, still check:
 
-- Event B được publish đúng type/payload; cần dùng `PublishedEvents` nếu hợp đồng test là producer publication.
-- Order B sau commit có `processedEventId = E-B` và `transactionId = TX-B`.
-- Không có receipt/ledger side effect trùng đối với cùng logical event.
-- Registry không còn outstanding publication **của B** nếu bài đang kiểm tra registry completion và retention policy cho phép quan sát.
-- Không có message của A bị tính vào assertion của B.
-- Cleanup không xóa dữ liệu hoặc đóng listener dùng chung ngoài ownership của B.
+- Event B is published with the right type/payload; use `PublishedEvents` when producer publication is the contract.
+- Order B after commit has `processedEventId = E-B` and `transactionId = TX-B`.
+- No duplicate receipt/ledger side effects occur for the same logical event.
+- No outstanding registry publications remain **for B** if testing registry completion and retention policy allows inspection.
+- None of A's messages are counted in B's assertions.
+- Cleanup deletes no data and closes no shared listeners outside B's ownership.
 
-Một test xanh nhờ A để lại state là **lỗi kiểm thử**, dù CI không hiển thị stack trace.
+A test passing because A left state behind is a **test defect**, even when CI prints no stack trace.
 
-## 16. CI quality gate: vừa dò order, vừa dò race
+## 16. CI Quality Gate: Detecting Both Order Dependencies and Races
 
-Nên tách **hai phép kiểm** để thông tin lỗi không trộn lẫn:
+Separate **two checks** so failure signals are not muddled:
 
-### Gate A — Sequential randomized order
+### Gate A — Sequential Randomized Order
 
 - JUnit parallel OFF.
-- Gradle forks = 1 trong nhóm đang dò.
-- Chạy suite với những seed được ghi vào report; tối thiểu replay seed từng phát hiện lỗi.
-- Mỗi lượt có môi trường fixture/DB/registry/broker được cô lập hoặc reset **đúng phạm vi**.
-- Khi fail, log test order, seed, polluter-victim candidates, correlation IDs và state cuối.
+- Gradle forks = 1 for the probing group.
+- Run the suite with seeds logged in the report; at minimum replay seeds that previously failed.
+- Each run uses an **appropriately scoped** isolated or reset fixture/DB/registry/broker environment.
+- On failure, log test order, seed, polluter-victim candidates, correlation IDs, and final state.
 
-### Gate B — Parallel isolation
+### Gate B — Parallel Isolation
 
-- Bật JUnit parallel cho nhóm test đủ điều kiện, giới hạn thread và resource usage.
-- Nếu tăng Gradle forks, hiểu rằng JUnit `@ResourceLock` không khóa được test ở JVM khác.
-- Test nào mutate global configuration hoặc dùng cùng registry/broker topology mà chưa tách được cần môi trường riêng hoặc chạy tuần tự.
-- Kiểm tra DB pool/locks, async executor queue, consumer lag, context cache và cleanup races.
-- Một test có seed PASS ở Gate A vẫn có thể FAIL ở Gate B vì race; phân loại riêng.
+- Enable JUnit parallel for eligible test groups, bounding threads and resource usage.
+- If increasing Gradle forks, remember JUnit `@ResourceLock` does not lock tests in another JVM.
+- Tests mutating global config or sharing un-partitionable registry/broker topologies need dedicated environments or sequential runs.
+- Monitor DB pools/locks, async executor queues, consumer lag, context cache, and cleanup races.
+- A test passing all seeds in Gate A can still FAIL Gate B due to races; classify separately.
 
-**Không dùng test retries làm cơ chế mặc định biến FAIL thành PASS.** Retry hữu ích để thu thêm bằng chứng nhưng phải giữ được seed, execution configuration và failure trace, đồng thời có issue/root cause nếu flakiness tồn tại.
+**Never use test retries as a default mechanism to turn FAIL into PASS.** Retries are useful for gathering extra evidence, provided seeds, execution configs, and failure traces are preserved and root-cause issues are filed for flakiness.
 
-### 16.1. Artifact chẩn đoán khi Gate A fail
+### 16.1. Diagnostic Artifact When Gate A Fails
 
-Ví dụ nội dung log gọn, không chứa dữ liệu thật:
+Example concise log without real sensitive data:
 
 ```text
 suite: spring-modulith-module-tests
@@ -755,65 +755,65 @@ registryOutstandingForOtherEvent: E-A / orders-target
 nextAction: reproduce with isolated registry storage
 ```
 
-**Không kết luận nguồn registry chỉ từ log mẫu.** Trong một vụ việc thực, cần xác minh bằng provider/query và so sánh khi cô lập storage. Không dump toàn bộ environment/credentials hoặc payment payload nhạy cảm để điều tra.
+**Do not conclude the registry root cause solely from a sample log.** In a real incident, verify via provider/queries and compare under isolated storage. Never dump full environments/credentials or sensitive payment payloads to investigate.
 
-## 17. Bài thực hành theo tiến trình phát hiện
+## 17. Hands-on Exercises Following the Detection Workflow
 
-**Bài A — tái hiện phụ thuộc:** chạy class `OrderDependencyReproductionTests` ở mục 5; xác nhận B PASS khi chạy riêng, nhưng FAIL sau A. Bỏ `@Order` và randomize seed để xem triệu chứng xuất hiện theo thứ tự được chọn. Sau đó sửa sang state local.
+**Exercise A — Reproduce dependency:** Run `OrderDependencyReproductionTests` from Section 5; confirm B PASSES alone yet FAILS after A. Remove `@Order` and randomize seeds to see the symptom appear under specific orderings. Then fix with local state.
 
-**Bài B — tìm polluter trong 8 tests:** chuẩn bị 7 tests không liên quan và một A có side effect. Chạy B sau mọi test, rồi chia đôi tập tiền nhiệm để tìm cặp tối thiểu. Ghi lại cả các lần thử không tái hiện.
+**Exercise B — Find the polluter among 8 tests:** Prepare 7 unrelated tests and one A with side effects. Run B after all tests, then bisect the preceding set to isolate the minimal pair. Document non-reproducing trials too.
 
-**Bài C — false positive:** viết B chỉ assert `findAnyPaidOrder().isPresent()`; cho A tạo một order `PAID`. Quan sát B PASS sai. Sửa thành baseline + event ID + query đúng aggregate.
+**Exercise C — False positives:** Write B asserting only `findAnyPaidOrder().isPresent()`; have A create a `PAID` order. Observe B PASS falsely. Fix with baseline + event ID + aggregate-specific query.
 
-**Bài D — context cache:** tạo test recorder bean singleton; A ghi một event, B kiểm tra tổng events. Chạy đảo thứ tự class. Thay oracle bằng ID scoped hoặc test fixture thực sự cô lập, không mặc định gắn `@DirtiesContext`.
+**Exercise D — Context cache:** Create a singleton test recorder bean; A records an event, B checks total event count. Run classes in reversed order. Replace the oracle with ID-scoped lookups or truly isolated fixtures rather than defaulting to `@DirtiesContext`.
 
-**Bài E — database transaction:** A có fixture `REQUIRES_NEW` commit nhưng không dọn; B dùng lại business key. Xác minh B lỗi sau A. Sửa bằng key/namespace riêng và cleanup sau completion.
+**Exercise E — Database transactions:** A has a `REQUIRES_NEW` committed fixture without cleanup; B reuses the business key. Confirm B fails after A. Fix with distinct keys/namespaces and post-completion cleanup.
 
-**Bài F — async tail:** A publish event, chờ state sớm rồi kết thúc trước khi listener gửi event tiếp. B bắt đầu và quan sát side effect muộn của A. Bổ sung completion signal để cleanup đúng mốc.
+**Exercise F — Async tails:** A emits an event, waits for an early state, and returns before its listener sends a follow-up event. B starts and observes A's late side effect. Add a completion signal so cleanup runs at the right checkpoint.
 
-**Bài G — Event Publication Registry:** A tạo incomplete publication có chủ đích trong database test riêng; B kích hoạt resubmission. Kiểm tra publication A có gây ảnh hưởng B không. Tách registry storage hoặc resubmission scope; không purge toàn registry chung.
+**Exercise G — Event Publication Registry:** Have A leave an intentional incomplete publication in a dedicated test DB; B enables resubmission. Verify whether A's publication affects B. Separate registry storage or resubmission scopes; never purge a shared registry.
 
-**Bài H — Kafka/RabbitMQ:** A để message chưa consume/ack hoặc committed group offset; B dùng lại queue/group. Chạy B riêng và A→B. Sửa bằng topic/queue/group namespace và correlation ID đúng.
+**Exercise H — Kafka/RabbitMQ:** A leaves unconsumed/unacked messages or committed group offsets; B reuses the queue/group. Run B alone and A→B. Fix with topic/queue/group namespaces and proper correlation IDs.
 
-**Bài I — config/clock:** A mutate `System.setProperty` hoặc adjustable clock singleton; B đọc outcome khác. Sửa bằng `@TestPropertySource` hoặc clock per-test và kiểm tra cả seed random order.
+**Exercise I — Config/clocks:** A mutates `System.setProperty` or an adjustable clock singleton; B observes a different outcome. Fix with `@TestPropertySource` or per-test clocks and check across random-order seeds.
 
-**Bài J — Gate A/B:** chạy sequential random-order với seed cố định rồi bật parallel ở một job khác. Ghi rõ trường hợp nào là **order dependency**, trường hợp nào là **concurrency race**, không trộn kết luận.
+**Exercise J — Gate A/B:** Run sequential random-order with fixed seeds, then run parallel in a separate job. Document which bugs are **order dependencies** vs. **concurrency races**, without mixing conclusions.
 
-**Bài K — kiến trúc:** thêm `ApplicationModules.verify()` vào CI. Tạo thử dependency trái `payments::events` trong nhánh học tập, chứng minh architecture gate phát hiện; hoàn nguyên trước khi kết thúc.
+**Exercise K — Architecture:** Add `ApplicationModules.verify()` to CI. Try adding a dependency violating `payments::events` on a learning branch, verify the architecture gate catches it, and revert before finishing.
 
-## 18. Checklist chốt nguyên nhân
+## 18. Root-Cause Closure Checklist
 
-Trước khi đóng một lỗi test phụ thuộc thứ tự, xác nhận:
+Before closing an order-dependent test bug, verify:
 
-- [ ] Có ít nhất một ca tái hiện **A→B FAIL, B đơn lẻ PASS** dưới điều kiện kiểm soát được.
-- [ ] Đã chạy **tuần tự** để loại ảnh hưởng của việc đồng thời ngoài ý định.
-- [ ] Đã lưu JUnit random seed và thứ tự quan sát thực tế.
-- [ ] Nếu không có polluter đơn lẻ, đã xem xét tổ hợp A+C→B.
-- [ ] B tự tạo baseline, dữ liệu fixture đã commit và không dựa vào test khác.
-- [ ] Event/aggregate/transaction IDs của B là riêng và oracle lọc theo đúng ID.
-- [ ] Không có static/singleton fake/mock/config state rò qua context/JVM.
-- [ ] Không có async listener từ A còn thay state khi B bắt đầu.
-- [ ] Database, registry và broker có ownership/cleanup theo scope phù hợp.
-- [ ] Không dùng global `deleteAll()/TRUNCATE` để che lỗi.
-- [ ] Sau sửa, seed gây fail cũ và nhiều order mới đều PASS với invariant đúng.
-- [ ] Parallel suite được kiểm tra **riêng** để phát hiện race.
-- [ ] `ApplicationModules.verify()` vẫn PASS; không sửa bằng cách phá module boundary.
+- [ ] There is at least one controlled reproduction showing **A→B FAIL, B alone PASS**.
+- [ ] Executed **sequentially** to rule out unintended concurrency.
+- [ ] Saved the JUnit random seed and actual observed order.
+- [ ] If no single polluter exists, evaluated combinations like A+C→B.
+- [ ] B creates its own baseline with committed fixtures, independent of other tests.
+- [ ] B's event/aggregate/transaction IDs are distinct and oracles filter by those exact IDs.
+- [ ] No static/singleton fake/mock/config state leaks across context/JVM.
+- [ ] No async listener from A still mutates state when B starts.
+- [ ] Databases, registries, and brokers have appropriate scoped ownership/cleanup.
+- [ ] No global `deleteAll()/TRUNCATE` is used to hide bugs.
+- [ ] After fixing, the previously failing seed and multiple new orderings all PASS with valid invariants.
+- [ ] Parallel suites are tested **separately** to catch races.
+- [ ] `ApplicationModules.verify()` still PASSES; never fix by breaking module boundaries.
 
-## 19. Kết luận và tài liệu tham khảo
+## 19. Conclusion and References
 
-**Phát hiện test phụ thuộc thứ tự** là quá trình chứng minh rằng một test cần trạng thái do test khác để lại, hoặc bị trạng thái đó phá hỏng. Cách thực tế nhất là **randomize thứ tự nhưng tắt parallel, lưu seed, thu nhỏ A→B, tìm state còn sót ở đúng tầng, sửa ownership và chạy lại cả seed lỗi lẫn suite**.
+**Detecting order-dependent tests** is the process of proving a test requires state left by another test, or is broken by that state. The most practical workflow is **randomizing order with parallelism disabled, saving the seed, minimizing A→B, locating leftover state at the right layer, fixing ownership, and rerunning both the failing seed and the suite**.
 
-Trong Spring Modulith, nơi cần soi kỹ nhất là **Spring TestContext cache, listener/event async, fixture transaction đã commit, Event Publication Registry, database/broker bền vững và oracle không lọc event ID**. `@ApplicationModuleTest` cùng `Scenario` hỗ trợ kiểm tra trạng thái nghiệp vụ đúng thời điểm; `ApplicationModules.verify()` bảo vệ ranh giới module. Chỉ khi cả hai loại kiểm chứng cùng đúng, CI quality gate mới phản ánh độ tin cậy của ứng dụng.
+In Spring Modulith, inspect most closely **Spring TestContext caches, async listeners/events, committed fixture transactions, the Event Publication Registry, durable databases/brokers, and oracles that fail to filter by event ID**. `@ApplicationModuleTest` with `Scenario` helps verify business state at the right moment; `ApplicationModules.verify()` protects module boundaries. Only when both kinds of checks succeed together does a CI quality gate truly reflect application reliability.
 
-Tài liệu tham khảo:
+References:
 
-- [JUnit 5 User Guide — Test Execution Order](https://junit.org/junit5/docs/current/user-guide/#writing-tests-test-execution-order): method/class orderers và random seed.
-- [JUnit 5 User Guide — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution): phân biệt order với parallel tests, resource locks.
-- [Spring Framework — TestContext Parallel Test Execution](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/parallel-test-execution.html): giới hạn khi chạy Spring tests đồng thời.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): reuse context giữa classes.
-- [Spring Framework — Test-managed Transactions](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): rollback/commit và listener ngoài transaction.
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và `PublishedEvents`.
-- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event listener và Event Publication Registry.
+- [JUnit 5 User Guide — Test Execution Order](https://junit.org/junit5/docs/current/user-guide/#writing-tests-test-execution-order): method/class orderers and random seeds.
+- [JUnit 5 User Guide — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution): distinguishing ordering from parallel tests, resource locks.
+- [Spring Framework — TestContext Parallel Test Execution](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/parallel-test-execution.html): limits when running Spring tests concurrently.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): context reuse across classes.
+- [Spring Framework — Test-managed Transactions](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): rollback/commit and out-of-transaction listeners.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and `PublishedEvents`.
+- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event listeners and the Event Publication Registry.
 - [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()`.
-- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): test filtering, workers và rerun.
-- [Testcontainers for Java](https://java.testcontainers.org/): cô lập hạ tầng DB/broker cho integration tests.
+- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): test filtering, workers, and reruns.
+- [Testcontainers for Java](https://java.testcontainers.org/): isolating DB/broker infrastructure for integration tests.

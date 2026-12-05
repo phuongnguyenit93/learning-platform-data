@@ -1,99 +1,99 @@
-# Tránh lưu dữ liệu nghiệp vụ hoặc dữ liệu lớn trong ConfigMap
+# Avoiding Storing Business Data or Large Payloads in ConfigMaps
 
-Trong module **SPRING_CLOUD_KUBERNETES**, ConfigMap giúp đưa cấu hình vào ứng dụng Spring chạy trên Kubernetes. Tuy nhiên, khả năng chứa chuỗi, YAML hoặc JSON không biến ConfigMap thành cơ sở dữ liệu hay kho tệp. Bài thuộc chương **Thiết kế cấu hình**, tập trung vào việc xác định ranh giới này và chọn cách tích hợp phù hợp.
+In the **SPRING_CLOUD_KUBERNETES** module, ConfigMaps deliver configuration into Spring applications running on Kubernetes. However, the ability to hold strings, YAML, or JSON does not turn a ConfigMap into a database or file repository. This lesson belongs to the **Configuration Design** chapter and focuses on defining that boundary and choosing the right integration approach.
 
-Một thiết kế dễ vận hành thường giữ trong ConfigMap những thông số nhỏ, có ý nghĩa cấu hình: địa chỉ dịch vụ, timeout, kích thước lô xử lý, hoặc tham chiếu đến một bộ dữ liệu đã phát hành. Đơn hàng, hồ sơ khách hàng, tồn kho, ảnh sản phẩm và bộ dữ liệu lớn cần một nơi lưu trữ phục vụ đúng vòng đời của chúng.
+An operable design typically keeps small parameters with configuration semantics in a ConfigMap: service addresses, timeouts, processing batch sizes, or references to a released dataset. Orders, customer profiles, inventory counts, product images, and large datasets need storage suited to their own lifecycles.
 
-Ví dụ xuyên suốt là `catalog-service` trong namespace `commerce-staging`. Dịch vụ đọc thông tin sản phẩm từ cơ sở dữ liệu và dùng một tệp phân loại sản phẩm được phát hành theo phiên bản. ConfigMap chỉ mô tả cách truy cập và phiên bản cần dùng; nội dung danh mục không được nhúng vào ConfigMap.
+The running example is `catalog-service` in the `commerce-staging` namespace. The service reads product information from a database and uses a product taxonomy file released by version. The ConfigMap describes only how to access it and which version to use; the catalog contents are not embedded in the ConfigMap.
 
-## 1. Phân biệt cấu hình với dữ liệu mà ứng dụng xử lý
+## 1. Distinguishing Configuration from Data Processed by the Application
 
-Không thể phân loại chỉ bằng tên khóa hoặc định dạng tệp. Một giá trị có tên `settings.json` vẫn có thể chứa hàng nghìn bản ghi nghiệp vụ; ngược lại, một tài liệu YAML nhỏ có thể chỉ mô tả vài tham số kết nối.
+You cannot classify purely by key name or file format. A value named `settings.json` can still contain thousands of business records; conversely, a small YAML document may describe only a few connection parameters.
 
-Hãy xét ai tạo dữ liệu, ai thay đổi nó, ứng dụng đọc nó để làm gì và những bảo đảm nào cần có khi cập nhật.
+Examine who creates the data, who modifies it, why the application reads it, and what guarantees updates require.
 
-| Tiêu chí | Thường là cấu hình | Thường là dữ liệu nghiệp vụ |
+| Criterion | Usually Configuration | Usually Business Data |
 | --- | --- | --- |
-| Vai trò | Điều khiển cách ứng dụng chạy | Là đối tượng ứng dụng tạo, xử lý hoặc truy vấn |
-| Chủ thể cập nhật | Đội phát triển, vận hành hoặc quy trình phát hành cấu hình | Người dùng, hệ thống nghiệp vụ hoặc luồng tích hợp |
-| Cách thay đổi | Thay đổi có kiểm soát theo môi trường hoặc đợt phát hành | Ghi thêm, sửa, xóa theo giao dịch hoặc sự kiện |
-| Nhu cầu đọc | Đọc một nhóm thông số nhỏ | Tìm kiếm, lọc, phân trang, tổng hợp hoặc đọc theo định danh |
-| Bảo đảm thường cần | Kiểm tra kiểu dữ liệu, phiên bản cấu hình, khả năng rollback | Ràng buộc dữ liệu, giao dịch, lịch sử, quyền theo đối tượng |
+| Role | Controls how the application runs | Objects the application creates, processes, or queries |
+| Updater | Development, operations, or configuration release workflow | Users, business systems, or integration flows |
+| Change pattern | Controlled changes per environment or release wave | Append, edit, delete per transaction or event |
+| Read pattern | Read a small set of parameters | Search, filter, paginate, aggregate, or look up by ID |
+| Typical guarantees needed | Data type validation, configuration versioning, rollback capability | Data constraints, transactions, history, object-level permissions |
 
-Các ví dụ cụ thể:
+Concrete examples:
 
-| Giá trị | Hướng thiết kế |
+| Value | Design Direction |
 | --- | --- |
-| Timeout gọi dịch vụ kho là `2s` | ConfigMap |
-| Số bản ghi tối đa trong một lô xử lý là `200` | ConfigMap; đây là tham số của thuật toán |
-| Danh sách 50.000 mã sản phẩm trong lô hiện tại | Kho dữ liệu hoặc hàng đợi phục vụ tác vụ |
-| Địa chỉ JDBC không chứa credential | Có thể đặt trong ConfigMap |
-| Mật khẩu kết nối cơ sở dữ liệu | Secret hoặc hệ thống quản lý bí mật phù hợp |
-| Số dư, tồn kho, trạng thái đơn hàng | Cơ sở dữ liệu hoặc dịch vụ nghiệp vụ sở hữu dữ liệu |
-| URI và phiên bản của tệp phân loại | ConfigMap |
-| Nội dung tệp phân loại hàng chục MiB | Object storage, dịch vụ tệp hoặc volume phù hợp |
-| Danh sách ngắn mã quốc gia được phép phục vụ | Có thể là cấu hình nếu nhỏ và được quản trị như cấu hình |
+| Inventory service call timeout of `2s` | ConfigMap |
+| Maximum records per processing batch of `200` | ConfigMap; this is an algorithm parameter |
+| List of 50,000 product SKUs in the current batch | Datastore or queue serving the job |
+| JDBC URL containing no credentials | Can live in a ConfigMap |
+| Database connection password | Secret or appropriate secret management system |
+| Account balance, inventory, order status | Database or business service owning the data |
+| URI and version of the taxonomy file | ConfigMap |
+| Tens of MiB taxonomy file payload | Object storage, file service, or appropriate volume |
+| Short list of allowed country codes to serve | Can be configuration if small and governed as configuration |
 
-Không phải mọi quy tắc nghiệp vụ đều phải rời ConfigMap. Một công tắc bật tính năng hoặc một ngưỡng nhỏ có thể phù hợp nếu quyền thay đổi, cách kiểm tra và phạm vi tác động đã rõ. Khi cần người dùng nghiệp vụ tự chỉnh nhiều bản ghi, hiệu lực theo thời gian, phê duyệt, lịch sử và truy vấn, nên xem xét một dịch vụ quản lý quy tắc hoặc cơ sở dữ liệu.
+Not every business rule must leave ConfigMaps. A feature toggle or a small threshold can fit if modification permissions, validation, and blast radius are clear. When business users need to edit many records themselves, with effective date windows, approvals, audit history, and querying, consider a rule-management service or database.
 
-Một câu hỏi hữu ích là: **nếu tách ứng dụng khỏi Kubernetes, thông tin này vẫn cần tồn tại như dữ liệu của hệ thống hay chỉ cần được cung cấp như tham số triển khai?** Đây là dấu hiệu để xem xét, không phải phép phân loại tuyệt đối.
+A useful question is: **if you detached the application from Kubernetes, would this information still need to exist as system data, or only be supplied as deployment parameters?** That is a heuristic to inspect, not an absolute classifier.
 
-## 2. Giới hạn dung lượng là giới hạn cứng, không phải mục tiêu sử dụng
+## 2. Size Limits Are Hard Limits, Not Usage Targets
 
-Kubernetes giới hạn dữ liệu trong một ConfigMap ở mức **1 MiB**, tức 1.048.576 byte. Tài liệu Kubernetes nêu rõ ConfigMap không được thiết kế để chứa các khối dữ liệu lớn và gợi ý volume, cơ sở dữ liệu hoặc dịch vụ tệp cho nhu cầu lớn hơn. [Tài liệu ConfigMap của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/)
+Kubernetes limits the data in a single ConfigMap to **1 MiB**, i.e., 1,048,576 bytes. Kubernetes documentation explicitly states that ConfigMaps are not designed to hold large chunks of data and recommends volumes, databases, or file services for larger needs. [Kubernetes ConfigMap documentation](https://kubernetes.io/docs/concepts/configuration/configmap/)
 
-Có ba điểm cần phân biệt:
+Three points must be distinguished:
 
-- Kích thước theo byte khác số ký tự. Nội dung tiếng Việt hoặc ký tự Unicode có thể chiếm nhiều byte khi mã hóa UTF-8.
-- `binaryData` cho phép biểu diễn dữ liệu nhị phân; nó không cấp thêm một hạn mức độc lập để vượt giới hạn ConfigMap.
-- Một payload được Kubernetes chấp nhận vẫn có thể không phù hợp về mục đích sử dụng.
+- Size in bytes differs from character count. Vietnamese content or Unicode characters can occupy multiple bytes in UTF-8 encoding.
+- `binaryData` lets you represent binary data; it does not grant a separate quota to exceed the ConfigMap limit.
+- A payload accepted by Kubernetes may still be inappropriate for its intended use.
 
-Đội dự án có thể chọn một ngân sách nhỏ hơn, chẳng hạn yêu cầu xem xét lại khi một ConfigMap cấu hình vượt 32 KiB. Đây là **quy ước nội bộ minh họa**, không phải ngưỡng hiệu năng hay giới hạn do Kubernetes công bố. Ngưỡng nên dựa vào kiểu cấu hình, số ứng dụng, tần suất thay đổi và cách phân phối thực tế.
+A project team may choose a smaller budget—for example, requiring a review whenever a configuration ConfigMap exceeds 32 KiB. That is an **illustrative internal convention**, not a performance cliff or limit published by Kubernetes. Thresholds should reflect configuration style, application count, change frequency, and actual distribution method.
 
-Một danh sách 5 KiB chứa dữ liệu cá nhân vẫn không nên được đưa vào ConfigMap chỉ vì nó nhỏ. Một tệp cấu hình hợp lệ 80 KiB cũng chưa đủ để kết luận thiết kế sai: cần xem nội dung, cách cập nhật và nhu cầu bảo mật.
+A 5 KiB list containing personal data still does not belong in a ConfigMap merely because it is small. A valid 80 KiB configuration file also is not automatically a bad design: examine its contents, update cadence, and security needs.
 
-## 3. Điều gì xảy ra khi dùng ConfigMap làm nơi chứa dữ liệu?
+## 3. What Happens When Using a ConfigMap as a Data Store?
 
-### 3.1. Luồng nghiệp vụ bị gắn vào hoạt động của Kubernetes API
+### 3.1. Business Flows Become Coupled to Kubernetes API Operations
 
-Giả sử mỗi lần thay đổi giá của một sản phẩm, hệ thống lại cập nhật ConfigMap. Khi đó, thao tác nghiệp vụ phải phụ thuộc vào quyền sửa tài nguyên Kubernetes và đường đi qua Kubernetes API.
+Suppose every time a product's price changes, the system updates a ConfigMap. Business operations then depend on Kubernetes resource-modification permissions and pass through the Kubernetes API.
 
-Một thiết kế như vậy kéo theo các vấn đề phải tự giải quyết:
+Such a design forces you to solve these problems yourself:
 
-- Ai được sửa dữ liệu, ai được sửa thông số triển khai?
-- Làm sao ngăn hai người cùng cập nhật rồi ghi đè thay đổi của nhau?
-- Truy vấn một sản phẩm theo mã bằng cách nào?
-- Ghi nhận lịch sử giá và thời điểm hiệu lực ở đâu?
-- Khôi phục cấu hình có vô tình khôi phục cả dữ liệu nghiệp vụ cũ không?
+- Who may edit business data versus deployment parameters?
+- How do you prevent two people from editing concurrently and overwriting each other's changes?
+- How do you query one product by SKU?
+- Where are price history and effective timestamps recorded?
+- Does rolling back configuration accidentally roll back older business data too?
 
-Kubernetes có cơ chế kiểm soát cập nhật đối tượng, nhưng điều đó không cung cấp sẵn mô hình giao dịch và truy vấn phù hợp cho danh mục sản phẩm. Không nên bắt ứng dụng tự xây các bảo đảm nghiệp vụ này trên một tài nguyên cấu hình.
+Kubernetes provides object update concurrency control, yet that does not provide a transaction and query model suited to a product catalog. Do not force the application to build those business guarantees on top of a configuration resource.
 
-### 3.2. Một thay đổi nhỏ có thể kéo theo xử lý một payload lớn
+### 3.2. A Small Change Can Trigger Reprocessing a Large Payload
 
-Khi nhiều consumer theo dõi cùng một đối tượng, việc cập nhật có thể dẫn tới truyền, đọc lại, giải mã và xử lý lại dữ liệu ở nhiều nơi. Chi phí thực tế phụ thuộc cách watch, cache, mount và refresh; không thể suy ra số request API chỉ bằng số Pod.
+When many consumers watch the same object, an update can cause transmitting, re-reading, decoding, and reprocessing data in many places. Actual cost depends on watching, caching, mounting, and refresh mechanics; API request counts cannot be inferred solely from Pod count.
 
-Có thể dùng phép tính đơn giản để hình dung **lượng dữ liệu mà consumer phải xử lý**, không phải để dự đoán chính xác tải mạng của cluster:
+A simple calculation helps visualize **how much data consumers must reprocess**, not to predict exact cluster network load:
 
 ```text
-payload cấu hình:              400 KiB
-consumer phải xử lý lại:        30
-số lần cập nhật trong một giờ:  60
+configuration payload:          400 KiB
+consumers that must reprocess:  30
+updates per hour:               60
 
-khối lượng xử lý giả định:
-400 × 30 × 60 = 720.000 KiB mỗi giờ
+hypothetical processing volume:
+400 × 30 × 60 = 720,000 KiB per hour
 ```
 
-Nếu chỉ sửa một bản ghi mà phải phân tích lại cả danh mục, ConfigMap đã bắt đầu hoạt động như cơ chế đồng bộ dữ liệu thô. Việc chuyển payload sang một tệp nhị phân hoặc nén chuỗi không giải quyết nguyên nhân đó.
+If editing one record requires reparsing the entire catalog, the ConfigMap has begun acting as a raw data synchronization mechanism. Moving the payload into a binary file or compressing strings does not solve that root cause.
 
-### 3.3. Quản lý cấu hình và quản lý dữ liệu có vòng đời khác nhau
+### 3.3. Configuration Management and Data Management Have Different Lifecycles
 
-Một ứng dụng thường cần rollback phiên bản cấu hình khi triển khai lỗi. Với dữ liệu nghiệp vụ, rollback có thể mang nghĩa khác: không thể xóa đơn hàng mới phát sinh chỉ để quay lại một timeout cũ.
+An application often needs to roll back its configuration version after a bad deployment. For business data, rollback means something else: you cannot delete newly created orders just to revert to an older timeout.
 
-Khi trộn hai loại thông tin trong một ConfigMap, thao tác vốn nhằm phục hồi ứng dụng có nguy cơ tác động đến dữ liệu cần được bảo toàn. Tách nơi lưu trữ giúp xác định rõ đối tượng nào được rollback và quy trình nào chịu trách nhiệm khôi phục dữ liệu.
+Mixing both kinds of information inside one ConfigMap risks having application recovery actions affect data that must be preserved. Separating storage clarifies which objects get rolled back and which processes own data recovery.
 
-## 4. Nhận diện một thiết kế sai trước khi ConfigMap chạm giới hạn
+## 4. Spotting a Bad Design Before the ConfigMap Hits Limits
 
-Ví dụ dưới đây là **phản ví dụ**. Chỉ có hai sản phẩm để dễ đọc, nhưng thiết kế giả định danh sách này sẽ tăng theo hoạt động kinh doanh:
+The example below is a **counter-example**. It shows only two products for readability, yet the design assumes this list grows with business activity:
 
 ```yaml
 apiVersion: v1
@@ -107,76 +107,76 @@ data:
       request-timeout: 2s
       products:
         - id: P1001
-          name: Ban phim
+          name: Keyboard
           price: 490000
           available-quantity: 18
         - id: P1002
-          name: Chuot
+          name: Mouse
           price: 250000
           available-quantity: 42
 ```
 
-Vấn đề không nằm ở việc YAML có parse được hay Spring có bind được vào `List<Product>` hay không. `products` chứa các thực thể cần cập nhật và truy vấn; `price` và `available-quantity` có vòng đời nghiệp vụ riêng.
+The issue is not whether YAML parses or Spring binds into `List<Product>`. `products` contains entities needing updates and queries; `price` and `available-quantity` have their own business lifecycles.
 
-Nếu đoạn này được đọc như một nguồn thuộc tính Spring, dữ liệu còn bị đưa vào cơ chế nạp cấu hình. Thay đổi tồn kho có thể trở thành thay đổi nguồn cấu hình của ứng dụng.
+If this snippet is read as a Spring property source, business data is also pulled into configuration loading. Inventory changes become application configuration source changes.
 
-Cách sửa hợp lý là giữ lại `catalog.request-timeout`, chuyển sản phẩm sang kho dữ liệu và để service đọc qua repository hoặc API. Với tồn kho do dịch vụ khác sở hữu, `catalog-service` cần dùng hợp đồng của dịch vụ đó thay vì sao chép danh sách vào ConfigMap.
+The sensible fix is keeping `catalog.request-timeout`, moving products to a datastore, and having the service read via a repository or API. For inventory owned by another service, `catalog-service` should consume that service's contract rather than copying the list into a ConfigMap.
 
-Các dấu hiệu khác cần xem xét:
+Other warning signs to inspect:
 
-| Dấu hiệu | Câu hỏi cần đặt ra |
+| Symptom | Question to Ask |
 | --- | --- |
-| Khóa có dạng `customer-123`, `order-456` | Đang dùng mỗi khóa như một bản ghi? |
-| ConfigMap được sửa mỗi vài giây | Đây là cập nhật cấu hình hay luồng sự kiện? |
-| Người vận hành thường xuyên phải tăng số lượng ConfigMap để chứa thêm dữ liệu | Đang chia nhỏ kho dữ liệu để né giới hạn? |
-| Ứng dụng cần đọc toàn bộ payload rồi lọc theo ID | Tại sao không dùng truy vấn của kho dữ liệu? |
-| Cần lưu nhiều phiên bản có thời điểm hiệu lực nghiệp vụ | Có cần mô hình phiên bản dữ liệu riêng? |
-| Có nội dung khách hàng, credential hoặc dữ liệu cần hạn chế truy cập | ConfigMap có đáp ứng mô hình bảo vệ dữ liệu đó không? |
+| Keys shaped like `customer-123`, `order-456` | Is each key being used as a record? |
+| ConfigMap edited every few seconds | Is this a configuration update or an event stream? |
+| Operators repeatedly create extra ConfigMaps to hold more data | Are you sharding a datastore to dodge object limits? |
+| Application must read the whole payload then filter by ID | Why not use datastore queries? |
+| Need multiple versions with business effective dates | Do you need a dedicated data versioning model? |
+| Contains customer content, credentials, or access-restricted data | Does ConfigMap satisfy that data protection model? |
 
-## 5. Chọn nơi lưu trữ theo nhu cầu thực tế
+## 5. Choosing Storage Based on Actual Requirements
 
-| Loại thông tin | Nơi thường phù hợp | ConfigMap còn giữ gì? |
+| Kind of Information | Usually Appropriate Location | What Remains in the ConfigMap? |
 | --- | --- | --- |
-| Sản phẩm, đơn hàng, tồn kho | Cơ sở dữ liệu hoặc dịch vụ nghiệp vụ | Địa chỉ kết nối, timeout, tên schema nếu phù hợp |
-| Ảnh, báo cáo xuất, tệp nhập lớn | Object storage hoặc dịch vụ tệp | Endpoint, bucket hoặc URI không chứa bí mật |
-| Bộ từ điển, taxonomy, mô hình được phát hành theo phiên bản | Kho artifact, object storage hoặc volume phù hợp | Phiên bản, vị trí, checksum và giới hạn tải |
-| Chỉ mục hoặc dữ liệu tạm có thể tái tạo | Bộ nhớ đệm hoặc kho chuyên dụng | Chính sách cache và tham số kết nối |
-| Trạng thái tác vụ, tiến độ xử lý | Cơ sở dữ liệu, hàng đợi hoặc hệ thống điều phối tác vụ | Tham số xử lý và tên tài nguyên liên quan |
-| Tệp cần truy cập qua filesystem dùng chung | PersistentVolume khi workload cần cách truy cập đó | Đường dẫn và thông số ứng dụng |
-| Tham số nhỏ, thay đổi cùng quy trình triển khai | ConfigMap | Chính nội dung cấu hình |
+| Products, orders, inventory | Database or business service | Connection address, timeouts, schema name if applicable |
+| Images, exported reports, large imports | Object storage or file service | Non-secret endpoint, bucket, or URI |
+| Dictionaries, taxonomies, versioned models | Artifact repository, object storage, or suitable volume | Version, location, checksum, and load limits |
+| Indexes or rebuildable temporary data | Cache or dedicated store | Cache policy and connection parameters |
+| Job state, processing progress | Database, queue, or job orchestration system | Processing parameters and related resource names |
+| Files needing shared filesystem access | PersistentVolume when workloads need that access model | Paths and application parameters |
+| Small parameters changing with the deployment workflow | ConfigMap | The configuration content itself |
 
-Không phải cứ đưa dữ liệu ra ngoài là cần triển khai thêm một sản phẩm. Dùng lại cơ sở dữ liệu hoặc object storage đã có thường đơn giản hơn vận hành một hệ thống mới. Nếu một tệp nhỏ thực sự gắn chặt với phiên bản chương trình và hiếm thay đổi, đóng gói nó trong image cũng có thể phù hợp; khi đó thay đổi tệp đồng nghĩa phát hành image mới.
+Moving data outside does not automatically require deploying a brand-new product. Reusing an existing database or object storage is often simpler than operating a new system. If a small file is truly tied to a program version and rarely changes, packaging it inside the image can also work; changing the file then means releasing a new image.
 
-Volume cung cấp một cách đưa dữ liệu vào filesystem. Nó không tự mang lại giao dịch, truy vấn theo đối tượng, lịch sử sửa đổi hay khả năng ghi đồng thời đúng cho mọi loại dữ liệu.
+A volume provides a way to project data onto a filesystem. It does not by itself deliver transactions, per-object queries, edit history, or concurrent write semantics suited to every data type.
 
-## 6. Giữ trong ConfigMap một mô tả nhỏ về dữ liệu ngoài
+## 6. Keeping Only a Small Descriptor of External Data in the ConfigMap
 
-Với tệp phân loại lớn, có thể tách thành hai hợp đồng:
+For a large taxonomy file, split into two contracts:
 
-1. **Hợp đồng cấu hình:** ứng dụng phải dùng bộ dữ liệu nào, tải ở đâu và giới hạn xử lý ra sao.
-2. **Hợp đồng dữ liệu:** định dạng tệp, phiên bản schema, nội dung, checksum và quy tắc phát hành.
+1. **Configuration contract:** which dataset the application must use, where to fetch it, and processing limits.
+2. **Data contract:** file format, schema version, contents, checksum, and release rules.
 
 ```mermaid
 flowchart LR
-    CM["ConfigMap nhỏ: URI, phiên bản, checksum, giới hạn"] --> CFG["Cấu hình của catalog-service"]
-    CFG --> LOAD["Bộ nạp dữ liệu có kiểm soát"]
-    STORE["Object storage: tệp taxonomy theo phiên bản"] --> LOAD
-    LOAD --> SNAP["Snapshot đã kiểm tra"]
-    SNAP --> APP["Xử lý yêu cầu"]
-    DB["Cơ sở dữ liệu sản phẩm"] --> APP
+    CM["Small ConfigMap: URI, version, checksum, limits"] --> CFG["Configuration of catalog-service"]
+    CFG --> LOAD["Controlled data loader"]
+    STORE["Object storage: versioned taxonomy file"] --> LOAD
+    LOAD --> SNAP["Validated snapshot"]
+    SNAP --> APP["Request handling"]
+    DB["Product database"] --> APP
 ```
 
-Tham chiếu nên trỏ tới một phiên bản xác định. Một URI như `taxonomy/latest.json` có thể đổi nội dung mà không đổi ConfigMap, khiến khó xác định dữ liệu nào đã được sử dụng trong một lần triển khai. URI có phiên bản và checksum giúp phát hiện sự khác biệt đó.
+The reference should point to an identified version. A URI like `taxonomy/latest.json` can change content without changing the ConfigMap, making it hard to tell which data was used by a deployment. Versioned URIs and checksums detect such discrepancies.
 
-Chỉ có một tên đường dẫn mang số phiên bản chưa bảo đảm nội dung bất biến. Kho lưu trữ và quy trình phát hành phải thực sự ngăn ghi đè phiên bản đã công bố, hoặc consumer phải kiểm tra được nội dung bằng checksum đáng tin cậy.
+Having a version number in the path alone does not guarantee immutable contents. The storage repository and release workflow must actually prevent overwriting published versions, or consumers must verify contents against a trusted checksum.
 
-Không đặt access token, mật khẩu hoặc URL chứa credential trong ConfigMap. Với kho riêng tư, thiết kế xác thực riêng bằng cơ chế danh tính workload hoặc bí mật được quản lý phù hợp. ConfigMap chỉ chứa phần tham chiếu không nhạy cảm.
+Never put access tokens, passwords, or credential-bearing URLs in a ConfigMap. For private repositories, design separate authentication via workload identity or properly managed secrets. The ConfigMap holds only the non-sensitive reference.
 
-## 7. Ví dụ cấu hình nhỏ và cách nạp vào Spring
+## 7. Small Configuration Example and Loading into Spring
 
-Ví dụ dùng file YAML được mount vào Pod và `spring.config.import` của Spring Boot. Cách này minh họa việc đưa cấu hình vào Spring mà không yêu cầu Java phải gọi Kubernetes API.
+The example uses a YAML file mounted into the Pod and Spring Boot's `spring.config.import`. This illustrates delivering configuration into Spring without requiring Java to call the Kubernetes API.
 
-Namespace `commerce-staging` được giả định đã tồn tại. URI, image và checksum dưới đây là giá trị mẫu cần thay bằng tài nguyên của môi trường thực hành. Chuỗi checksum giữ chỗ cố ý không hợp lệ để ứng dụng không sử dụng nhầm một giá trị kiểm tra giả.
+Namespace `commerce-staging` is assumed to exist. The URI, image, and checksum below are sample values to replace with resources from your practice environment. The placeholder checksum string is intentionally invalid so the application will not mistakenly accept a fake test value.
 
 ```yaml
 apiVersion: v1
@@ -197,14 +197,14 @@ data:
       dataset:
         uri: https://artifacts.example.com/catalog/taxonomy/2026-11-01/taxonomy.json
         version: "2026-11-01"
-        sha256: "<SHA256_THUC_TE_GOM_64_KY_TU_HEX>"
+        sha256: "<ACTUAL_SHA256_WITH_64_HEX_CHARACTERS>"
         max-download-size: 16MB
         download-timeout: 15s
 ```
 
-Các thuộc tính dưới `catalog.dataset` do ứng dụng tự định nghĩa. Kubernetes và Spring Cloud Kubernetes không tự tải tệp hoặc kiểm tra checksum chỉ vì những thuộc tính này tồn tại.
+The properties under `catalog.dataset` are application-defined. Kubernetes and Spring Cloud Kubernetes do not automatically download files or verify checksums just because these properties exist.
 
-Một Deployment minh họa cách mount:
+An illustrative Deployment showing how to mount it:
 
 ```yaml
 apiVersion: apps/v1
@@ -242,17 +242,17 @@ spec:
                 path: application.yaml
 ```
 
-Spring Boot hỗ trợ import trực tiếp file YAML bên ngoài bằng `spring.config.import`. Ở đây không dùng tiền tố `optional:`, vì thiếu cấu hình bắt buộc phải được phát hiện khi khởi động. [Cơ chế externalized configuration của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html)
+Spring Boot supports directly importing external YAML files via `spring.config.import`. The `optional:` prefix is omitted here because missing mandatory configuration must be caught at startup. [Spring Boot externalized configuration mechanism](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 
-`immutable: true` phù hợp với cách phát hành cấu hình theo phiên bản của ví dụ: cần thay nội dung thì tạo ConfigMap mới và đổi tham chiếu của Deployment. Nó không khiến dữ liệu ngoài URI trở thành bất biến.
+`immutable: true` aligns with the example's versioned configuration release model: to change contents, create a new ConfigMap and update the Deployment reference. It does not make the external data at the URI immutable.
 
-Manifest tập trung vào việc nạp cấu hình, chưa phải bộ triển khai hoàn chỉnh có xác thực tới kho artifact, probe và chính sách tài nguyên. Image thực hành phải chứa ứng dụng có bộ nạp tương ứng; địa chỉ `example.com` không cung cấp sẵn một taxonomy để tải.
+The manifest focuses on configuration loading and is not yet a complete deployment with artifact-repo authentication, probes, and resource policies. Your practice image must include an application with the corresponding loader; `example.com` does not host a downloadable taxonomy.
 
-Đặt `automountServiceAccountToken: false` vì mẫu này không sử dụng Kubernetes API từ tiến trình Java. Nếu cùng ứng dụng bật DiscoveryClient hoặc tính năng khác cần API, phải thiết kế lại danh tính và quyền cho tính năng đó. Việc nạp file đã mount không yêu cầu cấp Role đọc ConfigMap cho service account của ứng dụng.
+`automountServiceAccountToken: false` is set because this sample does not call the Kubernetes API from the Java process. If the same application enables DiscoveryClient or another API-requiring feature, redesign identity and permissions for that feature. Loading mounted files does not require granting the application's ServiceAccount a Role to read ConfigMaps.
 
-## 8. Bind mô tả dữ liệu thay vì bind cả danh mục sản phẩm
+## 8. Binding the Data Descriptor Instead of Binding the Whole Product Catalog
 
-Với Java 17 trở lên và Spring Boot 3.x, có thể biểu diễn phần cấu hình bằng một record nhỏ. Ví dụ sau minh họa kiểm tra descriptor; chưa triển khai client HTTP hoặc parser taxonomy.
+With Java 17 or later and Spring Boot 3.x, you can represent the configuration with a small record. The example below validates the descriptor; it does not yet implement an HTTP client or taxonomy parser.
 
 ```java
 package com.example.catalog;
@@ -301,7 +301,7 @@ public record DatasetProperties(
 }
 ```
 
-Đăng ký kiểu cấu hình trong ứng dụng:
+Register the configuration type in the application:
 
 ```java
 package com.example.catalog;
@@ -319,155 +319,155 @@ public class CatalogApplication {
 }
 ```
 
-Cách bind này giữ nguồn cấu hình nhỏ và có kiểu dữ liệu rõ ràng. Nó không tạo sẵn `DatasetLoader`, không tải URI và không kiểm tra nội dung tệp. Ứng dụng cần một thành phần riêng nhận `DatasetProperties` rồi thực hiện các bước đó.
+This binding keeps the configuration source small and strongly typed. It does not create a `DatasetLoader`, download the URI, or inspect file contents. The application needs a separate component that accepts `DatasetProperties` and executes those steps.
 
-Checksum hợp lệ về cú pháp chưa đủ để xác thực nội dung. Bộ nạp phải tính checksum của byte thực tế và so sánh với giá trị mong đợi. Mô hình tin cậy cũng cần rõ: nếu một chủ thể sửa được cả URI lẫn checksum, checksum không ngăn chủ thể đó thay dữ liệu.
+A syntactically valid checksum is not enough to authenticate contents. The loader must compute the checksum of the actual bytes and compare it against the expected value. The trust model must also be clear: if an actor can alter both the URI and the checksum, the checksum does not stop that actor from swapping the data.
 
-## 9. Thiết kế vòng đời nạp dữ liệu ngoài
+## 9. Designing the External Data Loading Lifecycle
 
-Việc đưa payload ra khỏi ConfigMap giải quyết đúng ranh giới lưu trữ, nhưng ứng dụng vẫn phải xử lý tải xuống, kiểm tra và chuyển phiên bản.
+Moving payloads out of ConfigMaps establishes the right storage boundary, yet the application still must handle downloading, validation, and version switching.
 
-Một quy trình tham khảo:
+A reference workflow:
 
-1. Đọc descriptor và kiểm tra các tham số bắt buộc.
-2. Tải artifact tới vị trí tạm với timeout và giới hạn số byte thực nhận.
-3. Kiểm tra checksum, định dạng, phiên bản schema và các ràng buộc cần thiết.
-4. Dựng snapshot hoặc chỉ mục mới, không sửa dần snapshot đang phục vụ.
-5. Công bố phiên bản mới bằng cơ chế chuyển trạng thái có kiểm soát.
-6. Ghi nhận phiên bản đã dùng và dọn dữ liệu tạm hoặc phiên bản cũ theo chính sách.
+1. Read the descriptor and validate required parameters.
+2. Download the artifact to a staging location with a timeout and a cap on bytes actually received.
+3. Verify checksum, format, schema version, and required constraints.
+4. Build the new snapshot or index without mutating the actively served snapshot in place.
+5. Publish the new version through a controlled state transition.
+6. Record the active version and clean up temporary data or expired versions per policy.
 
 ```text
-Descriptor hợp lệ
+Valid descriptor
         |
         v
-Tải bản mới vào vùng tạm
+Download new version to staging area
         |
         v
-Kiểm tra kích thước + checksum + schema
+Verify size + checksum + schema
         |
-        +-- thất bại --> không công bố bản mới
-        |
-        v
-Dựng snapshot hoàn chỉnh
+        +-- failure --> do not publish new version
         |
         v
-Chuyển consumer sang snapshot mới
+Build complete snapshot
+        |
+        v
+Switch consumers to new snapshot
 ```
 
-Không chỉ tin vào `Content-Length`. Giới hạn tải phải được kiểm soát trong quá trình đọc; nếu có giải nén, cần giới hạn cả dữ liệu sau giải nén. Tránh đọc toàn bộ một tệp lớn thành `String` rồi mới kiểm tra kích thước.
+Do not trust `Content-Length` alone. Download limits must be enforced while reading the stream; if decompressing, cap the decompressed byte count too. Avoid reading an entire large file into a `String` before checking size.
 
-Checksum nên được tính trên đúng biểu diễn đã quy ước, chẳng hạn byte của artifact tải xuống. Không để bên phát hành tính trên tệp nén nhưng consumer lại so sánh với nội dung đã giải nén mà không có hợp đồng rõ ràng.
+Checksums should be computed over the exact agreed representation—for instance, the downloaded artifact bytes. Do not let publishers hash a compressed file while consumers hash decompressed content without an explicit contract.
 
-Chuyển một tham chiếu snapshot trong bộ nhớ chỉ giải quyết trạng thái bên trong một tiến trình. Nó không tạo giao dịch giữa các Pod, không đồng bộ cơ sở dữ liệu và không bảo đảm mọi request trong cluster cùng dùng một phiên bản. Nếu nghiệp vụ yêu cầu tính nhất quán đó, phải thiết kế thêm cách định tuyến theo phiên bản, gắn phiên bản vào yêu cầu hoặc phối hợp phát hành ở tầng ứng dụng.
+Swapping a snapshot reference in memory updates state within a single process only. It creates no cross-Pod transaction, synchronizes no database, and does not guarantee every request across the cluster sees the same version. If the business requires cluster-wide consistency, design versioned routing, version tags on requests, or application-layer release coordination.
 
-Với dữ liệu lớn hơn đáng kể so với bộ nhớ Pod, cân nhắc đọc theo luồng, truy vấn từ dịch vụ dữ liệu, dùng chỉ mục trên đĩa hoặc cache có giới hạn. Không chuyển một vấn đề quá tải ConfigMap thành một vấn đề hết bộ nhớ Java.
+For datasets substantially larger than Pod memory, consider streaming reads, querying a data service, disk-backed indexes, or bounded caches. Do not turn a ConfigMap bloat problem into a Java out-of-memory problem.
 
-### Xử lý khi kho dữ liệu tạm thời không sẵn sàng
+### Handling Temporary Unavailability of the Data Repository
 
-Cần quyết định riêng cho hai thời điểm:
+Decide separately for two moments in time:
 
-| Tình huống | Hướng xử lý có thể chọn |
+| Situation | Candidate Handling Strategy |
 | --- | --- |
-| Lần khởi động đầu, chưa có dữ liệu bắt buộc | Chưa nhận traffic hoặc dừng khởi động với lỗi rõ ràng |
-| Tải phiên bản mới thất bại, vẫn còn bản cũ được phép dùng | Tiếp tục phục vụ bản cũ và báo lỗi cập nhật |
-| Bản cũ đã hết thời hạn nghiệp vụ cho phép | Ngừng chức năng liên quan hoặc không nhận traffic phù hợp phạm vi ảnh hưởng |
-| Artifact sai checksum hoặc sai schema | Từ chối công bố bản đó; không lặng lẽ bỏ qua kiểm tra |
+| Initial startup, mandatory data unavailable | Do not receive traffic yet, or fail startup with a clear error |
+| New version download fails, old allowed version still exists | Continue serving old version and report update failure |
+| Old version exceeded its allowed business validity window | Disable the affected capability or stop taking traffic matching impact scope |
+| Artifact fails checksum or schema check | Reject publishing that version; never silently skip verification |
 
-Không mặc định rằng dùng dữ liệu cũ luôn an toàn. Tệp phân loại sản phẩm và dữ liệu quyết định giá hoặc quyền truy cập có thể có yêu cầu về độ mới rất khác nhau.
+Do not assume serving stale data is always safe. A product taxonomy file and data governing pricing or access rights can have very different freshness requirements.
 
-Nếu tải dữ liệu là công việc bắt buộc trước khi phục vụ, readiness cần phản ánh khả năng đó. Liveness dùng để phát hiện tình trạng cần khởi động lại tiến trình; không nên biến mọi lần kho artifact mất kết nối thành lý do restart hàng loạt. Startup probe có thể cho ứng dụng thời gian khởi tạo dài hơn trước khi áp dụng các probe còn lại. [Tài liệu probe của Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
+If loading data is mandatory before serving, readiness must reflect that state. Liveness exists to detect process states requiring restart; do not turn every artifact-store connection hiccup into mass restarts. Startup probes can grant longer initialization time before remaining probes take over. [Kubernetes probes documentation](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
 
-Probe không tự biết snapshot taxonomy đã hợp lệ. Ứng dụng phải cung cấp trạng thái phù hợp, thay vì chỉ kiểm tra cổng HTTP đã mở.
+Probes do not inherently know whether a taxonomy snapshot is valid. The application must expose an appropriate health signal rather than just checking whether the HTTP port is open.
 
-## 10. Vai trò thực sự của Spring Cloud Kubernetes
+## 10. The Actual Role of Spring Cloud Kubernetes
 
-Spring Cloud Kubernetes có thể giúp ứng dụng tìm dịch vụ và lấy cấu hình từ Kubernetes. Các khả năng đó không biến Kubernetes thành kho dữ liệu nghiệp vụ.
+Spring Cloud Kubernetes helps applications discover services and pull configuration from Kubernetes. Those capabilities do not make Kubernetes a business datastore.
 
-| Thành phần hoặc cách tích hợp | Vai trò trong thiết kế này |
+| Component or Integration Style | Role in This Design |
 | --- | --- |
-| ConfigMap PropertySource | Đưa cấu hình nhỏ vào môi trường thuộc tính Spring khi chọn đọc qua API |
-| ConfigMap mount + Spring Boot import file | Nạp cấu hình từ filesystem; phù hợp nếu không cần ứng dụng gọi API để đọc cấu hình |
-| DiscoveryClient | Tìm instance của dịch vụ khi ứng dụng thật sự cần cơ chế discovery đó |
-| Spring Cloud LoadBalancer | Chọn instance đích theo cách tích hợp được cấu hình |
-| Configuration Watcher | Phát hiện thay đổi nguồn được theo dõi và kích hoạt luồng refresh tương ứng |
-| Client cơ sở dữ liệu hoặc object storage | Đọc, ghi hoặc tải dữ liệu qua giao thức của kho dữ liệu |
+| ConfigMap PropertySource | Places small configuration into Spring's property environment when reading via API |
+| ConfigMap mount + Spring Boot file import | Loads configuration from filesystem; suited when apps do not need API calls for config |
+| DiscoveryClient | Finds service instances when the application genuinely needs that discovery mechanism |
+| Spring Cloud LoadBalancer | Picks target instances per configured integration |
+| Configuration Watcher | Detects watched source changes and triggers the corresponding refresh flow |
+| Database or object storage client | Reads, writes, or downloads data via the datastore's native protocol |
 
-Tài liệu ConfigMap PropertySource mô tả việc dùng cặp khóa–giá trị hoặc file `application.yaml` bên trong ConfigMap làm cấu hình của Spring. Đó là lý do cần chọn lọc nội dung nguồn, thay vì đưa cả bộ dữ liệu vào rồi mong cơ chế binding xử lý như một repository. [ConfigMap PropertySource của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html)
+The ConfigMap PropertySource documentation describes using key–value pairs or an `application.yaml` file inside a ConfigMap as Spring configuration. That is why source contents must be curated rather than dumping entire datasets in and expecting binding to behave like a repository. [Spring Cloud Kubernetes ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html)
 
-Chỉ bật những khả năng phục vụ một nhu cầu cụ thể. Với ví dụ nạp file đã mount, không cần thêm API loader chỉ để đọc lại cùng cấu hình. Nếu truy cập dịch vụ dữ liệu qua Kubernetes Service DNS đã đáp ứng yêu cầu, việc thêm DiscoveryClient và LoadBalancer cần có lý do riêng, như cần lựa chọn instance ở phía client.
+Enable only capabilities serving a concrete need. For the mounted-file example, do not add an API loader just to re-read the same configuration. If accessing the data service over Kubernetes Service DNS already suffices, adding DiscoveryClient and LoadBalancer requires a dedicated justification, such as client-side instance selection.
 
-Nếu chọn API loader, kiểm tra quyền đọc nguồn cấu hình theo client và phiên bản Spring Cloud Kubernetes đang dùng. Nếu triển khai Configuration Watcher, quyền của controller cần được thiết kế riêng với quyền của ứng dụng. Không cấp quyền ghi ConfigMap cho ứng dụng chỉ để nó cập nhật danh mục sản phẩm.
+If choosing the API loader, verify config source read permissions against the client and Spring Cloud Kubernetes version in use. If deploying Configuration Watcher, design the controller's permissions separately from application permissions. Never grant ConfigMap write permissions to an application just so it can update a product catalog.
 
-### Configuration Watcher không thay thế cơ chế đồng bộ dữ liệu
+### Configuration Watcher Does Not Replace Data Synchronization
 
-File mount được cập nhật không có nghĩa Spring tự nạp lại trạng thái ứng dụng. Configuration Watcher cung cấp cơ chế kích hoạt refresh cho ứng dụng Spring Cloud; luồng dùng file còn phải tính tới độ trễ cập nhật volume. [Tài liệu Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html)
+Mounted files updating on disk does not mean Spring refreshes application state automatically. Configuration Watcher provides a trigger mechanism to refresh Spring Cloud applications; file-based flows must still account for volume update propagation latency. [Configuration Watcher documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html)
 
-Ngay cả khi descriptor mới đã vào `Environment`, vẫn cần bộ nạp tải và kiểm tra artifact mới. Refresh thuộc tính không tự:
+Even once a new descriptor reaches the `Environment`, a loader still must fetch and validate the new artifact. Refreshing properties does not automatically:
 
-- Tải tệp ngoài một cách có giới hạn.
-- Xác thực checksum và tính tương thích schema.
-- Chuyển snapshot nghiệp vụ an toàn.
-- Bảo đảm tất cả Pod cập nhật cùng thời điểm.
-- Khôi phục phiên bản dữ liệu ngoài khi ứng dụng rollback.
+- Download external files with bounded size/time limits.
+- Validate checksums and schema compatibility.
+- Swap business snapshots safely.
+- Guarantee all Pods update simultaneously.
+- Restore external data versions when an application rolls back.
 
-Không dùng mỗi lần thay đổi một sản phẩm làm sự kiện refresh cấu hình. Nếu cần đồng bộ dữ liệu gần thời gian thực, hãy thiết kế API dữ liệu, luồng sự kiện hoặc chiến lược đọc/cache phù hợp.
+Do not treat every single-product edit as a configuration refresh event. If you need near-real-time data sync, design a data API, event stream, or appropriate read/cache strategy.
 
-## 11. Cập nhật và rollback theo phiên bản rõ ràng
+## 11. Explicit Version-Based Updates and Rollbacks
 
-Ví dụ đã chọn ConfigMap bất biến và rollout Pod. Quy trình cập nhật taxonomy có thể là:
+The example uses immutable ConfigMaps and Pod rollouts. A taxonomy update workflow can be:
 
-1. Phát hành artifact mới, ví dụ `taxonomy/2026-12-01/taxonomy.json`.
-2. Kiểm tra nội dung, tính checksum và xác nhận artifact truy cập được từ môi trường triển khai.
-3. Tạo ConfigMap mới, ví dụ `catalog-runtime-v4`, tham chiếu đúng artifact và checksum đó.
-4. Đổi `spec.template.spec.volumes[].configMap.name` của Deployment sang ConfigMap mới.
-5. Theo dõi rollout và xác nhận từng Pod công bố đúng phiên bản dữ liệu đã nạp.
-6. Giữ bản cấu hình và artifact trước đó trong thời hạn cần cho rollback.
+1. Publish a new artifact, such as `taxonomy/2026-12-01/taxonomy.json`.
+2. Validate contents, compute checksum, and verify the artifact is reachable from the deployment environment.
+3. Create a new ConfigMap, such as `catalog-runtime-v4`, referencing that exact artifact and checksum.
+4. Change the Deployment's `spec.template.spec.volumes[].configMap.name` to the new ConfigMap.
+5. Monitor the rollout and verify each Pod reports the expected loaded data version.
+6. Retain previous configuration and artifact versions for as long as rollback requires.
 
-Việc đổi tham chiếu trong Pod template làm Deployment tạo đợt rollout mới. Ngược lại, sửa nội dung một ConfigMap có tên giữ nguyên không tự làm Deployment thay Pod chỉ vì dữ liệu trong ConfigMap thay đổi.
+Changing the reference in the Pod template causes the Deployment to create a new rollout. Conversely, editing the contents of a same-named ConfigMap does not cause a Deployment to replace Pods merely because ConfigMap data changed.
 
-Trong khoảng rolling update, Pod cũ và Pod mới có thể cùng tồn tại. Trước khi phát hành, phải xác định hai phiên bản taxonomy có được phép phục vụ song song hay không. Nếu không được phép, cần chiến lược chuyển traffic hoặc tương thích dữ liệu cụ thể.
+During a rolling update, old and new Pods can coexist. Before releasing, determine whether two taxonomy versions are allowed to serve side by side. If not, design a specific traffic-switching or data-compatibility strategy.
 
-Rollback descriptor về `2026-11-01` chỉ có tác dụng khi artifact cũ còn tồn tại và code đang chạy đọc được phiên bản schema đó. Rollback Deployment cũng không khôi phục các bản ghi sản phẩm đã thay đổi trong cơ sở dữ liệu.
+Rolling back the descriptor to `2026-11-01` works only if the old artifact still exists and the running code can parse that schema version. A Deployment rollback also does not revert product records changed in the database.
 
-Với cơ chế refresh tại chỗ thay vì rollout, cần bổ sung xác nhận tải thành công, timeout chuyển phiên bản và trạng thái phiên bản đang hoạt động trên từng instance. Đừng đánh dấu thành công chỉ vì API đã chấp nhận thay đổi ConfigMap.
+If using in-place refresh instead of rollout, add download-success verification, version-switch timeouts, and per-instance active version reporting. Do not mark a change successful just because the API accepted the ConfigMap update.
 
-## 12. Những cách né giới hạn nhưng giữ nguyên vấn đề
+## 12. Workarounds That Dodge Limits While Keeping the Problem
 
-| Cách làm | Vì sao chưa giải quyết đúng nhu cầu? |
+| Approach | Why It Fails to Solve the Real Need |
 | --- | --- |
-| Chia danh mục thành hàng trăm ConfigMap | Vẫn đưa dữ liệu nghiệp vụ qua Kubernetes API; còn phải ghép dữ liệu và quản lý phiên bản giữa nhiều đối tượng |
-| Nén JSON rồi lưu vào `binaryData` | Giảm số byte có thể không giải quyết được vòng đời dữ liệu, việc giải nén và nhu cầu truy vấn |
-| Base64 toàn bộ tệp rồi lưu trong `data` | Base64 là mã hóa biểu diễn, thường tăng dung lượng; không tạo bảo mật |
-| Dùng Secret thay ConfigMap cho một tệp lớn | Secret phục vụ dữ liệu bí mật và cũng có giới hạn kích thước; không phải kho tệp lớn |
-| Ghi dữ liệu khách hàng vào annotation hoặc label | Metadata không phải nơi lưu payload nghiệp vụ và còn có các ràng buộc riêng |
-| Tạo một custom resource cho từng bản ghi sản phẩm | Có thể phù hợp với tài nguyên do operator quản lý, nhưng không mặc nhiên thay thế cơ sở dữ liệu nghiệp vụ |
-| Cho mọi Pod quyền sửa ConfigMap | Mở rộng quyền Kubernetes mà vẫn chưa có mô hình giao dịch nghiệp vụ thích hợp |
-| Dùng một khóa JSON duy nhất để giảm số khóa | Tổng payload và nhu cầu phân tích lại dữ liệu vẫn còn |
+| Split catalog across hundreds of ConfigMaps | Still pushes business data through the Kubernetes API; also forces reassembly and multi-object versioning |
+| Compress JSON and store in `binaryData` | Reducing bytes still leaves data lifecycle, decompression, and query needs unsolved |
+| Base64-encode an entire file into `data` | Base64 is a text encoding that increases size; provides zero security |
+| Use a Secret instead of a ConfigMap for a large file | Secrets are for confidential data and share the size limit; not a large-file store |
+| Put customer data into annotations or labels | Metadata is not for business payloads and imposes stricter limits |
+| Create one custom resource per product record | May suit operator-managed resources, yet does not replace a business database by default |
+| Grant every Pod permission to edit ConfigMaps | Widens Kubernetes privileges without a proper business transaction model |
+| Pack into a single JSON key to reduce key count | Total payload and full-reparse overhead remain |
 
-Tách nhiều ConfigMap vẫn có ích khi phân chia cấu hình theo ứng dụng hoặc trách nhiệm rõ ràng. Điều cần tránh là chia một bộ dữ liệu lớn thành nhiều phần chỉ để vượt giới hạn một đối tượng, rồi coi đó là giải pháp lưu trữ lâu dài.
+Splitting into multiple ConfigMaps remains useful when partitioning configuration cleanly by application or responsibility. What to avoid is sharding a large dataset solely to stay under single-object size limits and treating that as long-term storage.
 
-Secret có giới hạn riêng ở mức 1 MiB cho một Secret. Việc đổi loại tài nguyên không loại bỏ nhu cầu chọn kho lưu trữ phù hợp. [Tài liệu giới hạn Secret của Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/#size-limit)
+Secrets carry their own 1 MiB per-Secret limit. Switching resource kind does not eliminate the need to choose an appropriate datastore. [Kubernetes Secret size limit documentation](https://kubernetes.io/docs/concepts/configuration/secret/#size-limit)
 
-## 13. Quan sát đúng thứ cần biết
+## 13. Observing What Actually Matters
 
-Khi có sự cố, cần biết phiên bản cấu hình và phiên bản dữ liệu mà ứng dụng thực sự đang dùng. Không chỉ kiểm tra ConfigMap mới đã được tạo.
+During an incident, you need to know which configuration version and data version the application is actually running—not merely verify that the new ConfigMap was created.
 
-Các thông tin vận hành nên cân nhắc:
+Operational signals to consider:
 
-| Thông tin | Giúp trả lời |
+| Information | Helps Answer |
 | --- | --- |
-| Tên ConfigMap mà Pod tham chiếu | Pod được triển khai với descriptor nào? |
-| Phiên bản dữ liệu đang hoạt động | Ứng dụng đã chuyển sang bản mới hay vẫn dùng bản cũ? |
-| Thời điểm tải thành công gần nhất | Dữ liệu đã bao lâu chưa được cập nhật thành công? |
-| Số byte tải và thời gian tải | Payload có tăng bất thường hoặc kho tệp có chậm không? |
-| Lỗi checksum, schema hoặc timeout | Vì sao bản mới bị từ chối? |
-| Trạng thái readiness của từng Pod | Instance nào có thể phục vụ đúng yêu cầu? |
+| ConfigMap name referenced by the Pod | Which descriptor was the Pod deployed with? |
+| Active data version | Has the application switched to the new version or stayed on the old one? |
+| Timestamp of last successful load | How long since data was last updated successfully? |
+| Downloaded bytes and download duration | Did payload size spike unexpectedly or did the artifact store slow down? |
+| Checksum, schema, or timeout errors | Why was the new version rejected? |
+| Per-Pod readiness status | Which instances can validly serve requests? |
 
-Có thể dùng log có cấu trúc cho mã phiên bản và nguyên nhân lỗi; dùng metric cho thời gian tải, số lần thất bại và kích thước tải. Không đưa URI tùy ý, mã bản ghi hoặc phiên bản phát sinh liên tục thành label metric nếu điều đó làm số chuỗi thời gian tăng không kiểm soát.
+Use structured logs for version codes and failure reasons; use metrics for load duration, failure counts, and payload size. Avoid putting arbitrary URIs, record IDs, or unboundedly generated versions into metric labels if doing so causes unbounded time-series cardinality growth.
 
-Không log toàn bộ dữ liệu tải xuống hoặc toàn bộ cấu hình chỉ để chứng minh ứng dụng đã đọc được. Một bản tóm tắt gồm phiên bản, checksum, kích thước và kết quả kiểm tra thường hữu ích hơn.
+Do not log the entire downloaded dataset or entire configuration merely to prove the application read it. A summary with version, checksum, size, and validation outcome is far more useful.
 
-Các lệnh sau chỉ là minh họa quan sát sau khi triển khai, không phải thao tác mà bài này đã thực thi:
+The commands below illustrate post-deployment observation only and were not executed in this lesson:
 
 ```shell
 kubectl -n commerce-staging get configmap catalog-runtime-v3
@@ -476,11 +476,11 @@ kubectl -n commerce-staging get pods -l app.kubernetes.io/name=catalog-service
 kubectl -n commerce-staging rollout status deployment/catalog-service
 ```
 
-Trạng thái rollout thành công chỉ phản ánh các điều kiện mà Deployment và Pod đã khai báo. Nếu readiness không gắn với việc nạp taxonomy, rollout thành công vẫn chưa chứng minh taxonomy hợp lệ đã sẵn sàng.
+Rollout success reflects only the conditions declared on the Deployment and Pods. If readiness is not tied to taxonomy loading, a successful rollout still does not prove a valid taxonomy is ready.
 
-### Ước lượng dung lượng giá trị trong ConfigMap
+### Estimating Value Size in a ConfigMap
 
-Trong PowerShell, có thể đọc một ConfigMap cấu hình không nhạy cảm và tính số byte của các giá trị:
+In PowerShell, you can inspect a non-sensitive configuration ConfigMap and compute the byte size of its values:
 
 ```powershell
 $catalogConfig = kubectl -n commerce-staging get configmap catalog-runtime-v3 -o json |
@@ -512,30 +512,30 @@ if ($null -ne $catalogConfig.binaryData) {
 }
 ```
 
-Đây là phép tính cho **nội dung giá trị**: chuỗi UTF-8 và byte nhị phân sau giải mã base64. Nó không đo kích thước toàn bộ đối tượng JSON/YAML, metadata hay chi phí truyền tải; cũng không thay thế validation của API server.
+This calculates the **value payload**: UTF-8 strings and base64-decoded binary bytes. It does not measure the full JSON/YAML object size, metadata, or transport overhead, nor does it replace API server validation.
 
-Nên quan sát xu hướng tăng và tần suất thay đổi bên cạnh dung lượng hiện tại. Một ConfigMap nhỏ nhưng chứa trạng thái được cập nhật liên tục vẫn đáng được xem lại.
+Monitor growth trends and update frequency alongside current size. Even a small ConfigMap holding continuously mutated state deserves scrutiny.
 
-## 14. Thực hành chuyển một thiết kế sang đúng ranh giới
+## 14. Practice: Migrating a Design to the Right Boundaries
 
-Giả sử `catalog-service` đang có ba nguồn:
+Suppose `catalog-service` currently has three sources:
 
-| Nguồn hiện tại | Nội dung |
+| Current Source | Contents |
 | --- | --- |
-| `catalog-runtime` | Timeout, địa chỉ dịch vụ và kích thước lô xử lý |
-| `catalog-products` | Danh sách sản phẩm, giá và số lượng khả dụng |
-| `catalog-taxonomy` | Toàn bộ JSON taxonomy, tăng theo mỗi lần phát hành |
+| `catalog-runtime` | Timeouts, service addresses, and processing batch size |
+| `catalog-products` | Product list, prices, and available quantities |
+| `catalog-taxonomy` | Entire taxonomy JSON, growing with each release |
 
-Thực hiện chuyển đổi theo thứ tự sau:
+Execute the migration in this order:
 
-1. Giữ `catalog-runtime` ở vai trò cấu hình; loại credential nếu có.
-2. Xác định nơi sở hữu sản phẩm, giá và tồn kho. Chuyển `catalog-products` sang cơ sở dữ liệu hoặc API nghiệp vụ tương ứng.
-3. Phát hành taxonomy thành artifact có phiên bản, schema và checksum rõ ràng.
-4. Thay nội dung `catalog-taxonomy` bằng descriptor nhỏ hoặc đưa descriptor đó vào ConfigMap runtime theo ranh giới trách nhiệm phù hợp.
-5. Chuyển code từ bind danh sách nghiệp vụ trong cấu hình sang repository/API và bộ nạp artifact.
-6. Bổ sung trạng thái phiên bản đang dùng, chính sách khi tải lỗi và readiness phù hợp.
-7. Triển khai thử với dữ liệu đại diện, xác nhận đọc đúng phiên bản trước khi thu hồi các nguồn cũ.
+1. Keep `catalog-runtime` in its configuration role; remove any credentials if present.
+2. Identify the owner of products, pricing, and inventory. Move `catalog-products` to the appropriate database or business API.
+3. Publish the taxonomy as an artifact with an explicit version, schema, and checksum.
+4. Replace `catalog-taxonomy` contents with a small descriptor, or move that descriptor into the runtime ConfigMap per appropriate ownership boundaries.
+5. Refactor code from binding business lists in configuration to using a repository/API and the artifact loader.
+6. Add active-version status, load-failure policy, and appropriate readiness checks.
+7. Test deployment with representative data and verify the right version is read before retiring old sources.
 
-Đối với chuyển dữ liệu nghiệp vụ, cần một kế hoạch giữ dữ liệu nhất quán trong thời gian di chuyển. Không xóa nguồn cũ ngay khi tạo được bảng mới hoặc tải được một tệp mới; phải xác nhận consumer đã chuyển và phương án phục hồi còn hiệu lực.
+For migrating business data, maintain a plan to keep data consistent during transition. Never delete the old source the instant a new table is created or a new file is uploaded; confirm consumers have migrated and recovery plans remain valid.
 
-Kết quả cần đạt là có thể chỉ ra rõ: ConfigMap điều khiển cách chạy và tham chiếu phiên bản; cơ sở dữ liệu sở hữu bản ghi nghiệp vụ; kho artifact sở hữu tệp lớn; ứng dụng chịu trách nhiệm kiểm tra và đưa dữ liệu hợp lệ vào phục vụ. DiscoveryClient, LoadBalancer và Configuration Watcher chỉ được bổ sung khi có nhu cầu tương ứng trong thiết kế đó.
+The target outcome is being able to show clearly: ConfigMaps govern runtime behavior and version references; databases own business records; artifact stores own large files; the application validates and activates valid data for serving. DiscoveryClient, LoadBalancer, and Configuration Watcher are added only when a corresponding requirement exists in that design.

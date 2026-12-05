@@ -1,28 +1,28 @@
-# Nhiều URI trong Config Client so với nhiều vị trí Config Data import
+# Multiple URIs in Config Client vs. Multiple Config Data Import Locations
 
-Spring Cloud Config Client có hai cách thường gặp để kết nối tới nhiều Config Server: khai báo danh sách URL trong `spring.cloud.config.uri`, hoặc khai báo nhiều location `configserver:` trong `spring.config.import`. Cả hai đều có thể giúp ứng dụng tiếp tục lấy cấu hình khi một endpoint gặp sự cố, nhưng chúng có ngữ nghĩa khác nhau về failover, thứ tự xử lý, độ ưu tiên property source và cách điều khiển lỗi.
+Spring Cloud Config Client has two common ways to connect to multiple Config Servers: declaring a list of URLs in `spring.cloud.config.uri`, or declaring multiple `configserver:` locations in `spring.config.import`. Both can help an application continue fetching configuration when an endpoint fails, but they have different semantics regarding failover, processing order, property source precedence, and error handling.
 
-Với `spring.cloud.config.uri`, client thử các địa chỉ theo thứ tự cho tới khi một request thành công theo chiến lược đã chọn. Cách này phù hợp khi các URL là các replica tương đương của cùng một Config Server. Với nhiều Config Data import, các location được xử lý theo thứ tự khai báo và import sau có độ ưu tiên cao hơn. Cách này có thể tạo nhiều lớp cấu hình từ các nguồn khác nhau; nếu dùng nhiều replica giống nhau, cần cân nhắc nguy cơ một nguồn ghi đè nguồn còn lại.
+With `spring.cloud.config.uri`, the client tries the addresses in order until a request succeeds according to the chosen strategy. This approach fits when the URLs are equivalent replicas of the same Config Server. With multiple Config Data imports, locations are processed in declaration order and later imports have higher precedence. This can layer configuration from different sources; if used for identical replicas, you must consider the risk of one source overriding another.
 
-## 1. Hai cách cấu hình và mục đích
+## 1. Two Configuration Approaches and Their Purposes
 
-| Cách | Thuộc tính | Mục đích chính | Độ ưu tiên |
+| Approach | Property | Primary Purpose | Precedence |
 |---|---|---|---|
-| Danh sách URI Config Client | `spring.cloud.config.uri` | Thử endpoint Config Server theo thứ tự để tìm một endpoint phục vụ được request | Dùng endpoint thành công đầu tiên theo chiến lược failover; không ghép property source từ tất cả URI |
-| Nhiều Config Data import | `spring.config.import` | Khai báo nhiều location Config Server; các import được xử lý theo thứ tự và import sau có thể ghi đè import trước | Import khai báo sau có độ ưu tiên cao hơn khi cùng key |
+| Config Client URI list | `spring.cloud.config.uri` | Try Config Server endpoints in order to find one that can serve the request | Uses the first successful endpoint per the failover strategy; does not merge property sources from all URIs |
+| Multiple Config Data imports | `spring.config.import` | Declare multiple Config Server locations; imports are processed in order and later imports can override earlier ones | Later declared import has higher precedence for the same key |
 
-Một cách ghi nhớ hữu ích:
+A helpful rule of thumb:
 
-- **Nhiều URI trong `spring.cloud.config.uri`:** nhiều địa chỉ thay thế cho cùng một nguồn cấu hình.
-- **Nhiều location `configserver:` trong `spring.config.import`:** nhiều lần import cấu hình theo thứ tự, có thể tạo các lớp property source.
+- **Multiple URIs in `spring.cloud.config.uri`:** multiple fallback addresses for the same configuration source.
+- **Multiple `configserver:` locations in `spring.config.import`:** multiple sequential configuration imports, potentially creating layered property sources.
 
-Không nên dùng nhiều import chỉ để giả lập danh sách replica mà không hiểu thứ tự precedence. Nếu các server là bản sao tương đương, danh sách URI thường thể hiện đúng ý định failover hơn.
+Avoid using multiple imports merely to simulate a replica list without understanding precedence ordering. If the servers are equivalent replicas, a URI list usually better expresses failover intent.
 
-## 2. Danh sách URI qua `spring.cloud.config.uri`
+## 2. URI List via `spring.cloud.config.uri`
 
-`spring.cloud.config.uri` nhận danh sách URL phân tách bằng dấu phẩy. Config Client thử URL theo thứ tự đã khai báo. Mặc định, `spring.cloud.config.multiple-uri-strategy` là `always`: client tiếp tục thử URL kế tiếp cho tới khi một lần lấy cấu hình thành công.
+`spring.cloud.config.uri` accepts a comma-separated list of URLs. Config Client tries URLs in the declared order. By default, `spring.cloud.config.multiple-uri-strategy` is `always`: the client keeps trying the next URL until a configuration fetch succeeds.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -38,20 +38,20 @@ spring:
       request-read-timeout: 5000
 ```
 
-Ở đây `configserver:` không chỉ rõ hostname, vì vậy client dùng các URI được khai báo trong `spring.cloud.config.uri`. Client ưu tiên `config-a`; nếu request không thành công theo chiến lược `always`, nó thử `config-b`.
+Here `configserver:` does not specify a hostname, so the client uses the URIs declared in `spring.cloud.config.uri`. The client prefers `config-a`; if the request fails under the `always` strategy, it tries `config-b`.
 
-Danh sách này không phải round-robin load balancing. Client thử theo thứ tự, không chia đều request giữa các URI. Nếu `config-a` luôn trả thành công, `config-b` có thể rất ít khi được sử dụng. Nếu cần phân phối tải thường xuyên, dùng load balancer hoặc service discovery được thiết kế cho mục đích đó.
+This list is not round-robin load balancing. The client tries them sequentially rather than distributing requests evenly across URIs. If `config-a` always succeeds, `config-b` may rarely be used. If you need regular load distribution, use a load balancer or service discovery designed for that purpose.
 
-### Chọn `multiple-uri-strategy`
+### Choosing `multiple-uri-strategy`
 
-Có hai lựa chọn quan trọng:
+There are two key options:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `always` (mặc định) | Tiếp tục thử URI tiếp theo khi request trước không thành công, bất kể loại lỗi |
-| `connection-timeout-only` | Chỉ failover khi Config Server không chạy hoặc xảy ra lỗi timeout kết nối; các lỗi phản hồi như HTTP 401 hoặc 500 không làm client thử URI kế tiếp |
+| `always` (default) | Continues trying the next URI when the previous request fails, regardless of error type |
+| `connection-timeout-only` | Fails over only when Config Server is down or a connection timeout occurs; response errors such as HTTP 401 or 500 do not cause the client to try the next URI |
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -61,15 +61,15 @@ spring:
       multiple-uri-strategy: connection-timeout-only
 ```
 
-`connection-timeout-only` hữu ích khi muốn phân biệt lỗi hạ tầng với lỗi cấu hình hoặc xác thực. Nếu server trả 401 do credential sai hoặc 500 do lỗi xử lý, chuyển sang replica khác có thể che giấu một vấn đề chung. Với chiến lược này, client dừng ở lỗi phản hồi đó thay vì thử URI tiếp theo.
+`connection-timeout-only` is useful when you want to distinguish infrastructure failures from configuration or authentication errors. If a server returns 401 due to invalid credentials or 500 due to a processing error, switching to another replica could mask a shared issue. With this strategy, the client stops on that response error instead of trying the next URI.
 
-Tài liệu Spring Cloud Config lưu ý rằng lỗi 400 thường phản ánh request không hợp lệ, ngoại trừ trường hợp 404 cần được xem xét theo ngữ cảnh. Ví dụ, Config Server dùng Git backend nhưng không truy cập được Git server có thể trả 404. Vì vậy, khi chẩn đoán 404 cần xem log Config Server và backend, không chỉ kết luận application/profile/label sai.
+The Spring Cloud Config documentation notes that 400 errors usually indicate an invalid request, except for 404 which must be evaluated in context. For example, a Config Server using a Git backend that cannot reach the Git server may return 404. Therefore, when diagnosing a 404, check Config Server and backend logs rather than concluding only that the application/profile/label is wrong.
 
-## 3. Nhiều vị trí `configserver:` trong `spring.config.import`
+## 3. Multiple `configserver:` Locations in `spring.config.import`
 
-Spring Boot Config Data cho phép khai báo nhiều location trong một `spring.config.import`. Các location được xử lý theo thứ tự khai báo; import sau có độ ưu tiên cao hơn khi trùng key.
+Spring Boot Config Data allows declaring multiple locations in a single `spring.config.import`. Locations are processed in declaration order; later imports have higher precedence when keys collide.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -81,27 +81,27 @@ spring:
       - "configserver:https://config-commerce.internal:8888"
 ```
 
-Trong ví dụ này, ứng dụng import cấu hình từ hai location. Nếu cả hai cùng cung cấp `checkout.timeout`, giá trị từ location được xử lý sau có thể ghi đè giá trị của location trước. Đây là cách layering cấu hình, không đơn thuần là chọn một replica trong danh sách.
+In this example, the application imports configuration from two locations. If both provide `checkout.timeout`, the value from the later-processed location can override the earlier location's value. This is configuration layering, not simply picking one replica from a list.
 
-Ví dụ về thứ tự:
+Ordering example:
 
 | Location | `checkout.timeout` | `logging.level.root` |
 |---|---:|---|
-| `config-platform` (import trước) | `2s` | `INFO` |
-| `config-commerce` (import sau) | `5s` | `DEBUG` |
-| Giá trị có hiệu lực sau import | `5s` | `DEBUG` |
+| `config-platform` (imported first) | `2s` | `INFO` |
+| `config-commerce` (imported later) | `5s` | `DEBUG` |
+| Effective value after import | `5s` | `DEBUG` |
 
-Mô hình này phù hợp khi các Config Server cung cấp các lớp cấu hình khác nhau, ví dụ một nguồn nền tảng và một nguồn theo domain/đội. Tuy nhiên, hãy đảm bảo việc layering là chủ đích, được tài liệu hóa và có kiểm thử các key trùng.
+This pattern fits when Config Servers provide different configuration layers, such as a platform source and a domain/team source. However, ensure layering is intentional, documented, and tested for overlapping keys.
 
-### Hành vi lỗi với nhiều Config Data import
+### Error behavior with multiple Config Data imports
 
-Khi dùng nhiều Config Server location trong `spring.config.import`, `spring.cloud.config.fail-fast` ảnh hưởng tới cách xử lý lỗi:
+When using multiple Config Server locations in `spring.config.import`, `spring.cloud.config.fail-fast` affects error handling:
 
-- Khi `fail-fast=true`, Config Client thất bại nếu lần gọi Config Server đầu tiên không thành công.
-- Khi `fail-fast=false`, client thử các URL cho tới khi có một lần gọi thành công, bất kể lý do lỗi trước đó.
-- `spring.cloud.config.multiple-uri-strategy` không áp dụng cho các URL được khai báo trực tiếp trong `spring.config.import`.
+- When `fail-fast=true`, Config Client fails if the first Config Server call does not succeed.
+- When `fail-fast=false`, the client tries the URLs until a call succeeds, regardless of the previous failure reason.
+- `spring.cloud.config.multiple-uri-strategy` does not apply to URLs declared directly in `spring.config.import`.
 
-Ví dụ khai báo rõ chính sách:
+Example explicitly declaring the policy:
 
 ```yaml
 spring:
@@ -114,15 +114,15 @@ spring:
       - "configserver:https://config-b.internal:8888"
 ```
 
-Đọc kỹ mục tiêu của cấu hình trước khi chọn cách này: nhiều import được xử lý theo thứ tự và import sau có precedence cao hơn; chính sách fail-fast điều khiển phản ứng khi lần gọi thất bại. Không áp dụng `multiple-uri-strategy` rồi kỳ vọng nó điều khiển các import riêng lẻ.
+Carefully review the configuration intent before choosing this approach: multiple imports are processed in order and later imports have higher precedence; the fail-fast policy controls the response when a call fails. Do not set `multiple-uri-strategy` expecting it to govern individual imports.
 
-Nếu nguồn Config Server là bắt buộc, tránh thêm tiền tố `optional:` chỉ để che lỗi. Nếu nguồn thực sự tùy chọn và ứng dụng có fallback đã kiểm chứng, có thể dùng `optional:configserver:` theo quy tắc Config Data. Hãy kiểm thử trường hợp tất cả location không sẵn sàng với đúng phiên bản Spring Boot/Spring Cloud đang triển khai.
+If the Config Server source is mandatory, avoid adding the `optional:` prefix just to hide errors. If the source is genuinely optional and the application has a verified fallback, you can use `optional:configserver:` per Config Data rules. Test the case where all locations are unavailable on the exact Spring Boot/Spring Cloud version you are deploying.
 
-## 4. URI được khai báo trong import có precedence cao hơn `spring.cloud.config.uri`
+## 4. URIs Declared in Import Take Precedence Over `spring.cloud.config.uri`
 
-Khi `spring.config.import` chứa URL cụ thể, URL trong import có precedence cao hơn giá trị `spring.cloud.config.uri`.
+When `spring.config.import` contains a specific URL, the URL in the import has higher precedence than the `spring.cloud.config.uri` value.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -133,9 +133,9 @@ spring:
     import: "configserver:https://config-special.internal:8888"
 ```
 
-Trong cấu hình này, location `configserver:https://config-special.internal:8888` được dùng cho import đó. Không nên giả định danh sách `spring.cloud.config.uri` vẫn là fallback cho URL cụ thể được nhúng trong import.
+In this configuration, the location `configserver:https://config-special.internal:8888` is used for that import. Do not assume the `spring.cloud.config.uri` list remains a fallback for a specific URL embedded in the import.
 
-Nếu muốn dùng danh sách URI trong `spring.cloud.config.uri` cùng Config Data, hãy dùng import không kèm hostname:
+If you want to use the URI list in `spring.cloud.config.uri` with Config Data, use an import without a hostname:
 
 ```yaml
 spring:
@@ -146,33 +146,33 @@ spring:
       uri: "https://config-a.internal:8888,https://config-b.internal:8888"
 ```
 
-Điều này giúp phân biệt rõ vị trí nguồn do import lựa chọn với danh sách endpoint do Config Client quản lý.
+This clearly separates the source location selected by import from the endpoint list managed by Config Client.
 
-## 5. Không nhầm nhiều request Config Data với failover
+## 5. Do Not Confuse Multiple Config Data Requests with Failover
 
-Spring Boot Config Data có thể gọi Config Server nhiều lần trong một lần khởi động. Đầu tiên, client tải cấu hình với profile `default` để tìm các cấu hình có thể kích hoạt profile bổ sung. Sau khi xác định active profiles, client tải tiếp cấu hình cho các profile đó.
+Spring Boot Config Data can call Config Server multiple times during a single startup. First, the client loads configuration with the `default` profile to look for properties that may activate additional profiles. Once active profiles are determined, the client loads configuration for those profiles.
 
-Vì vậy, log có hai hoặc nhiều request tới cùng Config Server chưa chắc là failover sang URI khác. Hãy kiểm tra URL đích, application, profile và label của từng request.
+Therefore, logs showing two or more requests to the same Config Server do not necessarily indicate failover to another URI. Inspect the target URL, application, profile, and label of each request.
 
-Ví dụ một ứng dụng có profile `production` có thể thực hiện:
+For example, an application with the `production` profile may perform:
 
-1. Request với profile `default`.
-2. Xác định profile `production` từ cấu hình đã tải.
-3. Request tiếp theo với profile `production`.
+1. A request with the `default` profile.
+2. Determination of the `production` profile from the loaded configuration.
+3. A subsequent request with the `production` profile.
 
-Đây là quy trình bình thường của Config Data, không phải dấu hiệu client đã thử hết các replica.
+This is normal Config Data behavior, not a sign that the client has exhausted all replicas.
 
-## 6. Legacy bootstrap và Config Data
+## 6. Legacy Bootstrap and Config Data
 
-`spring.cloud.config.uri` được dùng trong cả mô hình bootstrap legacy và Config Data, nhưng vị trí cấu hình và cơ chế khởi tạo khác nhau.
+`spring.cloud.config.uri` is used in both the legacy bootstrap model and Config Data, though configuration placement and initialization mechanics differ.
 
-**Bootstrap legacy:**
+**Legacy bootstrap:**
 
-- Bật bằng `spring-cloud-starter-bootstrap` hoặc `spring.cloud.bootstrap.enabled=true`.
-- Thường đặt danh sách URI trong `bootstrap.yml`/`bootstrap.properties` hoặc truyền từ environment/system property.
-- Config Client kết nối Config Server trong bootstrap phase để tạo remote property sources.
+- Enabled via `spring-cloud-starter-bootstrap` or `spring.cloud.bootstrap.enabled=true`.
+- Typically places the URI list in `bootstrap.yml`/`bootstrap.properties` or passes it via environment/system properties.
+- Config Client connects to Config Server during the bootstrap phase to create remote property sources.
 
-Ví dụ:
+Example:
 
 ```yaml
 # bootstrap.yml
@@ -185,46 +185,46 @@ spring:
 
 **Config Data:**
 
-- Là cách mặc định từ Spring Boot 2.4 trở lên.
-- Dùng `spring.config.import=configserver:`.
-- Không cần `bootstrap.yml`.
-- Có thể dùng `spring.cloud.config.uri` làm danh sách URI khi import không chỉ rõ hostname, hoặc ghi URL cụ thể ngay trong import.
+- The default mechanism from Spring Boot 2.4 onward.
+- Uses `spring.config.import=configserver:`.
+- Does not require `bootstrap.yml`.
+- Can use `spring.cloud.config.uri` as the URI list when the import omits a hostname, or specify the URL directly inside the import.
 
-Không bật cả hai cơ chế chỉ vì muốn có nhiều URI. Chọn một cách khởi tạo theo phiên bản và cấu trúc ứng dụng, sau đó kiểm thử thứ tự nạp property sources.
+Do not enable both mechanisms just to support multiple URIs. Choose one initialization mechanism based on your version and application structure, then test property source loading order.
 
-## 7. Chọn giữa failover URI và nhiều import
+## 7. Choosing Between URI Failover and Multiple Imports
 
-| Nhu cầu | Cách phù hợp | Vì sao |
+| Need | Suitable Approach | Why |
 |---|---|---|
-| Có hai replica Config Server phục vụ cùng repository, cùng dữ liệu | `spring.cloud.config.uri` với danh sách URL | Client thử endpoint kế tiếp khi endpoint trước không phục vụ được |
-| Cần primary/secondary theo thứ tự | Danh sách URI | Endpoint đầu được ưu tiên; endpoint sau là phương án tiếp theo |
-| Cần ghép cấu hình nền tảng và cấu hình theo domain | Nhiều `configserver:` import | Các property sources được nạp theo thứ tự, import sau có thể ghi đè import trước |
-| Cần dùng một endpoint cân bằng tải | Một URI trỏ tới load balancer | Load balancer chọn replica; client không cần tự quản lý từng node |
-| Config Server được đăng ký trong Eureka/Consul và dùng discovery-first | Discovery-first bootstrap | Client tìm service instance qua registry; cần cấu hình discovery đúng cách |
+| Two Config Server replicas serving the same repository and same data | `spring.cloud.config.uri` with a URL list | Client tries the next endpoint when the previous one cannot serve |
+| Ordered primary/secondary endpoints | URI list | First endpoint is preferred; subsequent endpoints act as fallbacks |
+| Merging platform configuration and domain configuration | Multiple `configserver:` imports | Property sources are loaded in order; later imports can override earlier ones |
+| Using a single load-balanced endpoint | One URI pointing to a load balancer | Load balancer picks the replica; client does not manage individual nodes |
+| Config Server registered in Eureka/Consul using discovery-first | Discovery-first bootstrap | Client locates service instances via registry; requires proper discovery configuration |
 
-Danh sách URI là lựa chọn tốt khi các endpoint tương đương. Nếu endpoint B có dữ liệu khác endpoint A, việc client chuyển sang B khi A lỗi có thể khiến cùng một ứng dụng nhận bộ cấu hình khác nhau tùy thời điểm. Đó là một thay đổi hành vi, không chỉ là cải thiện availability.
+A URI list is a good choice when the endpoints are equivalent. If endpoint B holds different data from endpoint A, failing over from A to B can cause the same application to receive different configuration sets depending on timing. That is a behavioral change, not merely an availability improvement.
 
-## 8. Tính nhất quán giữa các Config Server replica
+## 8. Consistency Across Config Server Replicas
 
-Failover chỉ có ý nghĩa nếu các server có thể thay thế cho nhau. Các replica nên đồng nhất về:
+Failover is meaningful only if the servers are interchangeable. Replicas should be uniform in:
 
-- Git repository hoặc backend nguồn cấu hình.
-- Branch, tag hoặc commit được phục vụ.
-- Application name, profile và label resolution.
-- Cách ghép composite repository và thứ tự property source.
-- Chính sách giải mã secret và bộ khóa cần thiết.
-- Authentication, authorization và TLS trust.
-- Phiên bản ứng dụng và hành vi API tương thích.
+- Git repository or configuration backend source.
+- Branch, tag, or commit being served.
+- Application name, profile, and label resolution.
+- Composite repository merging and property source ordering.
+- Secret decryption policy and required keys.
+- Authentication, authorization, and TLS trust.
+- Application version and compatible API behavior.
 
-Nếu `config-a` đã fetch commit mới nhưng `config-b` vẫn đang phục vụ commit cũ, client có thể nhận cấu hình khác nhau tùy endpoint thành công đầu tiên. Config Client không so sánh checksum hoặc chọn response mới nhất giữa các server; nó dừng theo cơ chế lấy cấu hình của mình khi một request thành công.
+If `config-a` has fetched a new commit while `config-b` is still serving an old commit, clients may receive different configuration depending on which endpoint succeeds first. Config Client does not compare checksums or pick the newest response across servers; it stops its configuration fetch flow once a request succeeds.
 
-Vì vậy, cần có cách xác định version đang được phục vụ, chẳng hạn commit SHA, label hoặc metadata phát hành. Trước khi đưa một replica vào danh sách failover, kiểm tra nó đã đồng bộ với nguồn cấu hình chuẩn.
+Therefore, you need a way to identify the version being served, such as a commit SHA, label, or release metadata. Before adding a replica to the failover list, verify it is synchronized with the authoritative configuration source.
 
-## 9. Failover không thay thế timeout và retry
+## 9. Failover Does Not Replace Timeouts and Retries
 
-Nhiều URI không tự đặt timeout phù hợp và không nhất thiết giải quyết mọi lỗi mạng. Nếu request tới URI đầu bị treo quá lâu, client phải chờ timeout trước khi thử URI kế tiếp.
+Multiple URIs do not automatically set appropriate timeouts and do not necessarily resolve every network error. If a request to the first URI hangs for too long, the client must wait for the timeout before trying the next URI.
 
-Có thể cấu hình:
+You can configure:
 
 ```yaml
 spring:
@@ -234,23 +234,23 @@ spring:
       request-read-timeout: 5000
 ```
 
-- `request-connect-timeout`: giới hạn thời gian thiết lập kết nối.
-- `request-read-timeout`: giới hạn thời gian chờ response sau khi kết nối.
+- `request-connect-timeout`: limits the time to establish a connection.
+- `request-read-timeout`: limits the time waiting for a response after connecting.
 
-Retry và failover cũng là hai khái niệm riêng:
+Retry and failover are also two distinct concepts:
 
-- **Failover URI:** thử endpoint khác khi endpoint hiện tại không thành công theo chiến lược.
-- **Retry:** thử lại request, thường trên cùng endpoint hoặc theo cơ chế retry đã cấu hình.
+- **URI failover:** trying another endpoint when the current endpoint fails per the strategy.
+- **Retry:** reattempting a request, usually against the same endpoint or according to the configured retry mechanism.
 
-Nếu bật retry với số lần thử lớn và có nhiều URI, tổng thời gian khởi động có thể tăng đáng kể. Hãy tính startup budget từ connect timeout, read timeout, số URI, số lần retry và backoff. Tránh cấu hình retry quá lớn để che giấu một Config Server hoặc Git backend thường xuyên lỗi.
+If retries are enabled with a high attempt count across multiple URIs, total startup time can grow significantly. Calculate your startup budget from connect timeout, read timeout, number of URIs, retry count, and backoff. Avoid configuring excessive retries to mask a chronically failing Config Server or Git backend.
 
-## 10. Xử lý authentication và TLS với nhiều URI
+## 10. Handling Authentication and TLS with Multiple URIs
 
-Mọi endpoint trong danh sách cần có phương thức xác thực và trust phù hợp. Nếu một URI dùng certificate hoặc credential khác, phải kiểm tra khả năng cấu hình của phiên bản Spring Cloud Config đang dùng.
+Every endpoint in the list needs an appropriate authentication method and trust configuration. If one URI uses a different certificate or credential, verify what your Spring Cloud Config version supports.
 
-Với HTTP Basic, tài liệu Spring Cloud Config nêu rằng credential riêng cho từng Config Server hiện chỉ có thể hỗ trợ bằng cách nhúng username/password trong từng URL của `spring.cloud.config.uri`. Nếu dùng các cơ chế xác thực khác, hiện chưa hỗ trợ cấu hình authorization riêng theo từng Config Server theo cách tương tự.
+For HTTP Basic, the Spring Cloud Config documentation states that per-Config Server credentials can currently only be supported by embedding username/password in each URL of `spring.cloud.config.uri`. If using other authentication mechanisms, per-Config Server authorization configuration is not similarly supported.
 
-Ví dụ cú pháp minh họa (không dùng credential thật):
+Illustrative syntax example (do not use real credentials):
 
 ```yaml
 spring:
@@ -259,15 +259,15 @@ spring:
       uri: "https://user-a:REDACTED@config-a.internal:8888,https://user-b:REDACTED@config-b.internal:8888"
 ```
 
-Không lưu password thật trực tiếp trong file YAML, Git hoặc log. URL có thể xuất hiện trong process arguments, exception hoặc telemetry. Hãy cấp credential qua secret manager và kiểm tra cơ chế authentication thực tế mà ứng dụng sử dụng.
+Do not store real passwords directly in YAML files, Git, or logs. URLs may appear in process arguments, exceptions, or telemetry. Supply credentials through a secret manager and verify the actual authentication mechanism used by the application.
 
-Nếu khai báo chung `spring.cloud.config.username` và `spring.cloud.config.password`, các giá trị này ghi đè thông tin tương ứng trong URI. Điều này có thể làm mất ý nghĩa của credential khác nhau theo từng URL.
+If you declare shared `spring.cloud.config.username` and `spring.cloud.config.password`, these values override the corresponding information in the URI. This can negate having distinct credentials per URL.
 
-Với TLS/mTLS, truststore và client certificate phải tin cậy tất cả endpoint cần truy cập. Nếu endpoint dự phòng dùng CA hoặc client identity khác, hãy kiểm tra khả năng cấu hình per-server trước khi triển khai; không tắt xác minh certificate để làm cho failover hoạt động.
+With TLS/mTLS, the truststore and client certificate must trust all endpoints that need to be accessed. If a backup endpoint uses a different CA or client identity, check per-server configuration capabilities before deploying; do not disable certificate verification just to make failover work.
 
-## 11. Rủi ro khi dùng nhiều import như bản sao dự phòng
+## 11. Risks of Using Multiple Imports as Redundant Replicas
 
-Giả sử hai import trỏ tới hai replica có cùng nội dung:
+Suppose two imports point to two replicas with the same content:
 
 ```yaml
 spring:
@@ -277,104 +277,104 @@ spring:
       - "configserver:https://config-b.internal:8888"
 ```
 
-Nếu cả hai import đều được xử lý thành công, import sau có precedence cao hơn. Điều này có thể không gây khác biệt khi dữ liệu hoàn toàn giống nhau, nhưng vẫn tạo thêm request, thêm phụ thuộc mạng và tăng độ phức tạp.
+If both imports succeed, the later import has higher precedence. While this may produce no difference when the data is completely identical, it still generates extra requests, adds network dependencies, and increases complexity.
 
-Nếu dữ liệu khác nhau, các key trùng có thể bị import sau ghi đè. Nếu chỉ một server đã đồng bộ commit mới, ứng dụng có thể nhận một phần key từ server trước và một phần key từ server sau, tùy property source và lỗi ở từng import. Điều này có thể tạo ra một bộ cấu hình không nhất quán về mặt nghiệp vụ.
+If the data differs, overlapping keys can be overridden by the later import. If only one server has synchronized a new commit, the application might receive some keys from the first server and other keys from the second server, depending on property sources and errors on each import. This can produce a business-inconsistent configuration set.
 
-Vì vậy:
+Therefore:
 
-- Dùng danh sách `spring.cloud.config.uri` cho replica tương đương.
-- Dùng nhiều import khi thực sự muốn ghép các nguồn cấu hình độc lập.
-- Nếu nhiều import là bản sao dự phòng, kiểm tra thứ tự, fail-fast, optionality và response của từng endpoint bằng một bài test staging.
-- Không coi việc startup thành công là bằng chứng hai nguồn đồng bộ.
+- Use the `spring.cloud.config.uri` list for equivalent replicas.
+- Use multiple imports when you genuinely want to compose independent configuration sources.
+- If multiple imports act as redundant backups, verify ordering, fail-fast, optionality, and each endpoint's response in a staging test.
+- Do not treat a successful startup as proof that two sources are synchronized.
 
-## 12. Quan sát và kiểm thử failover
+## 12. Observing and Testing Failover
 
-Nên ghi nhận metadata đủ để biết client đã dùng endpoint nào, profile nào và label nào, nhưng không log secret hoặc toàn bộ Environment.
+Capture enough metadata to know which endpoint, profile, and label the client used, without logging secrets or the entire Environment.
 
-Theo dõi:
+Track:
 
-- URI được thử và endpoint cuối cùng phục vụ cấu hình.
-- Connect/read timeout, HTTP status và số lần failover.
-- Application, profile, label và commit/version đang được phục vụ.
-- Thời gian lấy cấu hình khi startup.
-- Sự khác biệt giữa các Config Server replica.
-- Lỗi authentication, TLS, Git backend và property source parsing.
+- URIs attempted and the final endpoint serving configuration.
+- Connect/read timeouts, HTTP status codes, and failover counts.
+- Application, profile, label, and commit/version being served.
+- Configuration fetch duration at startup.
+- Differences between Config Server replicas.
+- Authentication, TLS, Git backend, and property source parsing errors.
 
-Ma trận kiểm thử cơ bản:
+Basic test matrix:
 
-| Tình huống | `uri` + `always` | `uri` + `connection-timeout-only` | Nhiều Config Data import |
+| Scenario | `uri` + `always` | `uri` + `connection-timeout-only` | Multiple Config Data imports |
 |---|---|---|---|
-| URI đầu timeout kết nối | Thử URI tiếp theo | Thử URI tiếp theo | Xử lý theo `fail-fast`; `false` cho phép thử URL tiếp theo |
-| URI đầu trả 401 | Có thể thử URI tiếp theo | Không thử URI tiếp theo | `fail-fast=false` cho phép thử URL tiếp theo |
-| URI đầu trả 500 | Có thể thử URI tiếp theo | Không thử URI tiếp theo | `fail-fast=false` cho phép thử URL tiếp theo |
-| Các nguồn đều thành công | Dùng response từ URI thành công đầu tiên | Dùng response từ URI thành công đầu tiên | Import theo thứ tự; import sau có precedence cao hơn |
-| Hai server trả nội dung khác nhau | Client không đối chiếu nội dung; endpoint thành công được dùng | Tương tự | Có thể ghép property source và import sau ghi đè key trùng |
+| First URI connection timeout | Tries next URI | Tries next URI | Handled per `fail-fast`; `false` allows trying next URL |
+| First URI returns 401 | May try next URI | Does not try next URI | `fail-fast=false` allows trying next URL |
+| First URI returns 500 | May try next URI | Does not try next URI | `fail-fast=false` allows trying next URL |
+| All sources succeed | Uses response from first successful URI | Uses response from first successful URI | Imports in order; later import has higher precedence |
+| Two servers return different content | Client does not reconcile content; successful endpoint is used | Same | Property sources may be combined and later import overrides colliding keys |
 
-Với lỗi 404, cần kiểm tra cả Config Server và backend Git vì Config Server có thể trả 404 khi backend không truy cập được repository. Hãy xác nhận hành vi thực tế trên đúng release train.
+For 404 errors, check both Config Server and the Git backend because Config Server may return 404 when the backend cannot access the repository. Confirm actual behavior on your exact release train.
 
-## 13. Quy trình kiểm thử staging
+## 13. Staging Test Procedure
 
-Một quy trình có thể xác minh cả failover và tính nhất quán:
+A procedure to verify both failover and consistency:
 
-1. Chuẩn bị hai Config Server replica cùng repository, branch/label và cấu hình bảo mật.
-2. Gọi trực tiếp từng endpoint với cùng application/profile/label và xác minh metadata version giống nhau.
-3. Cấu hình client dùng `spring.cloud.config.uri` với URI A đứng trước URI B.
-4. Khởi động client khi A và B đều hoạt động; xác nhận A được ưu tiên.
-5. Dừng A hoặc chặn kết nối tới A trong môi trường kiểm thử; xác nhận client chuyển sang B theo `multiple-uri-strategy`.
-6. Thử phản hồi 401 và 500 để xác minh khác biệt giữa `always` và `connection-timeout-only`.
-7. Khôi phục A và kiểm tra client lại ưu tiên URI đầu.
-8. Nếu dùng nhiều Config Data import, xác minh thứ tự property source và key trùng; cố tình đặt giá trị khác nhau trong staging để quan sát precedence.
-9. Kiểm tra tổng thời gian khởi động với timeout/retry thực tế.
-10. Xác nhận log không chứa credential, token hoặc secret.
+1. Prepare two Config Server replicas with the same repository, branch/label, and security configuration.
+2. Call each endpoint directly with the same application/profile/label and verify identical version metadata.
+3. Configure the client using `spring.cloud.config.uri` with URI A before URI B.
+4. Start the client while both A and B are healthy; confirm A is preferred.
+5. Stop A or block connectivity to A in the test environment; confirm the client fails over to B according to `multiple-uri-strategy`.
+6. Test 401 and 500 responses to verify the difference between `always` and `connection-timeout-only`.
+7. Restore A and check that the client prefers the first URI again.
+8. If using multiple Config Data imports, verify property source ordering and colliding keys; intentionally set different values in staging to observe precedence.
+9. Check total startup time with realistic timeouts and retries.
+10. Confirm logs do not contain credentials, tokens, or secrets.
 
-Không dừng Config Server production để kiểm thử failover. Sử dụng môi trường staging có dữ liệu giả và cùng cấu hình mạng/broker/TLS tương tự production.
+Do not shut down production Config Servers to test failover. Use a staging environment with dummy data and network/broker/TLS configuration matching production.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 |---|---|---|
-| Client chỉ gọi URI đầu | URI đầu trả thành công nên không cần failover | Đây là hành vi mong đợi; kiểm thử bằng cách làm URI đầu không sẵn sàng ở staging |
-| Client không thử URI sau khi nhận 401 | Đang dùng `connection-timeout-only` | Kiểm tra credential và chọn `always` nếu chính sách thực sự cần thử tiếp khi lỗi phản hồi |
-| URI trong `spring.config.import` được dùng thay cho danh sách `spring.cloud.config.uri` | URL cụ thể trong import có precedence cao hơn | Dùng `configserver:` không hostname nếu muốn dùng danh sách `uri` |
-| Import sau ghi đè giá trị của import trước | Config Data xử lý theo thứ tự, import sau có precedence cao hơn | Sắp xếp import và tài liệu hóa key được phép override |
-| Ứng dụng gửi nhiều request khi startup | Config Data tải `default` profile rồi active profiles; có thể có nhiều import/URI | Kiểm tra profile và URL từng request; không kết luận là retry ngay |
-| Client nhận cấu hình cũ khi failover | Replica dự phòng chưa đồng bộ repository/label | Đồng bộ nguồn, kiểm tra commit/version trước khi đưa replica vào danh sách |
-| Startup kéo dài khi cả hai URI lỗi | Timeout và retry tích lũy | Điều chỉnh connect/read timeout, retry budget và startup budget |
-| Authentication khác nhau giữa các server không hoạt động | Cấu hình credential per-server bị giới hạn | Kiểm tra HTTP Basic URL credentials và giới hạn hỗ trợ auth của phiên bản |
+| Client only calls the first URI | First URI succeeds so failover is not needed | Expected behavior; test by making the first URI unavailable in staging |
+| Client does not try next URI after receiving 401 | Using `connection-timeout-only` | Check credentials and choose `always` if policy genuinely requires trying next URI on response errors |
+| URI in `spring.config.import` is used instead of `spring.cloud.config.uri` list | Specific URL in import has higher precedence | Use `configserver:` without a hostname if you want to use the `uri` list |
+| Later import overrides values from earlier import | Config Data processes in order; later import has higher precedence | Order imports deliberately and document keys allowed to override |
+| Application sends multiple requests at startup | Config Data loads `default` profile then active profiles; may also have multiple imports/URIs | Inspect profile and URL of each request; do not immediately assume retries |
+| Client receives stale configuration on failover | Backup replica has not synchronized repository/label | Synchronize the source and check commit/version before putting the replica in the list |
+| Startup hangs when both URIs fail | Accumulated timeouts and retries | Tune connect/read timeouts, retry budget, and startup budget |
+| Different authentication per server does not work | Per-server credential configuration is limited | Check HTTP Basic URL credentials and auth support limits for your version |
 
-## 15. Checklist thiết kế high availability
+## 15. High Availability Design Checklist
 
-- [ ] Đã xác định các URL là replica tương đương hay các nguồn cấu hình độc lập.
-- [ ] Nếu là replica, ưu tiên dùng danh sách `spring.cloud.config.uri`.
-- [ ] URI được sắp xếp theo thứ tự ưu tiên và hiểu rõ đây không phải round-robin.
-- [ ] Đã chọn `multiple-uri-strategy` phù hợp với loại lỗi cần failover.
-- [ ] Nếu dùng nhiều Config Data import, đã kiểm tra precedence của import sau.
-- [ ] Đã xác nhận URL cụ thể trong `spring.config.import` ghi đè `spring.cloud.config.uri`.
-- [ ] Đã xác định `fail-fast`, optionality và retry policy.
-- [ ] Các replica có cùng application/profile/label behavior, repository và commit version.
-- [ ] Connect/read timeout phù hợp với startup budget.
-- [ ] Authentication, credential, TLS và truststore hoạt động trên mọi endpoint.
-- [ ] Đã kiểm thử timeout, 401, 500, 404 và lỗi Git backend.
-- [ ] Có log/metric để xác định endpoint được sử dụng và version cấu hình.
-- [ ] Không ghi credential hoặc secret vào log và file cấu hình.
+- [ ] Determined whether URLs are equivalent replicas or independent configuration sources.
+- [ ] For replicas, preferred the `spring.cloud.config.uri` list.
+- [ ] URIs ordered by priority with clear understanding that this is not round-robin.
+- [ ] Selected `multiple-uri-strategy` matching the failure types requiring failover.
+- [ ] If using multiple Config Data imports, verified precedence of later imports.
+- [ ] Confirmed a specific URL in `spring.config.import` overrides `spring.cloud.config.uri`.
+- [ ] Defined `fail-fast`, optionality, and retry policy.
+- [ ] Replicas share identical application/profile/label behavior, repository, and commit version.
+- [ ] Connect/read timeouts fit the startup budget.
+- [ ] Authentication, credentials, TLS, and truststore work across all endpoints.
+- [ ] Tested timeout, 401, 500, 404, and Git backend failures.
+- [ ] Logs/metrics identify which endpoint and configuration version were used.
+- [ ] No credentials or secrets are logged or committed in configuration files.
 
-## 16. Mục tiêu cần đạt sau bài học
+## 16. Learning Outcomes
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Giải thích khác biệt giữa danh sách URI trong `spring.cloud.config.uri` và nhiều `configserver:` location trong `spring.config.import`.
-- Cấu hình failover URI theo thứ tự và lựa chọn `multiple-uri-strategy`.
-- Phân tích khác biệt giữa `always` và `connection-timeout-only` khi gặp lỗi kết nối, 401 hoặc 500.
-- Giải thích vì sao URL cụ thể trong Config Data import có precedence cao hơn `spring.cloud.config.uri`.
-- Hiểu thứ tự import và tác động tới property source precedence.
-- Phân biệt failover với layering, retry, load balancing và discovery-first.
-- Thiết kế tính nhất quán giữa các Config Server replica.
-- Kiểm thử timeout, authentication, backend failure và thứ tự cấu hình trên staging.
+- Explain the difference between a URI list in `spring.cloud.config.uri` and multiple `configserver:` locations in `spring.config.import`.
+- Configure ordered URI failover and choose `multiple-uri-strategy`.
+- Analyze the difference between `always` and `connection-timeout-only` when encountering connection errors, 401, or 500.
+- Explain why a specific URL in Config Data import has higher precedence than `spring.cloud.config.uri`.
+- Understand import ordering and its effect on property source precedence.
+- Distinguish failover from layering, retry, load balancing, and discovery-first.
+- Design consistency across Config Server replicas.
+- Test timeouts, authentication, backend failures, and configuration ordering in staging.
 
-**Tự kiểm tra:** Một ứng dụng khai báo `spring.cloud.config.uri` gồm `config-a` và `config-b`, đồng thời có `spring.config.import=configserver:https://config-special`. Hãy xác định URL nào được dùng cho import, giải thích khi nào client thử URI dự phòng, sự khác biệt giữa `always` và `connection-timeout-only`, và vì sao khai báo thêm `configserver:` thứ hai có thể làm thay đổi giá trị cuối của một key trùng.
+**Self-check:** An application declares `spring.cloud.config.uri` containing `config-a` and `config-b`, while also setting `spring.config.import=configserver:https://config-special`. Identify which URL is used for the import, explain when the client tries a fallback URI, the difference between `always` and `connection-timeout-only`, and why adding a second `configserver:` import can change the final value of an overlapping key.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config Client — Specifying Multiple URLs for the Config Server](https://docs.spring.io/spring-cloud-config/reference/client.html#specifying-multiple-urls-for-the-config-server)
 - [Spring Cloud Config Client — Config Data Import](https://docs.spring.io/spring-cloud-config/reference/client.html#spring-boot-config-data-import)

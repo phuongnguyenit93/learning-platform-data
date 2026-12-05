@@ -1,45 +1,45 @@
-# `Neo4jBookmarksUpdatedEvent` và việc thu nhận bookmark
+# `Neo4jBookmarksUpdatedEvent` and Capturing Bookmarks
 
-Trong cụm Neo4j, một transaction có thể ghi dữ liệu trên một thành viên rồi commit thành công, trong khi một transaction khác được gửi tới thành viên khác của cluster. Nếu transaction thứ hai cần đọc ngay dữ liệu vừa ghi, ứng dụng phải bảo đảm thay đổi trước đó đã được truyền tới nơi thực hiện lần đọc. Neo4j dùng **bookmark** để biểu diễn trạng thái database mà một transaction đã đạt tới và dùng bookmark đó để điều phối causal consistency giữa các transaction độc lập.
+In a Neo4j cluster, one transaction can write data on one member and commit successfully, while another transaction is routed to a different cluster member. If the second transaction needs to immediately read the just-written data, the application must ensure the previous change has propagated to the server executing the read. Neo4j uses **bookmarks** to represent the database state a transaction has reached and uses those bookmarks to coordinate causal consistency across independent transactions.
 
-Spring Data Neo4j (SDN) tự quản lý bookmark cho các transaction thông thường. Khi transaction manager commit thành công và nhận bookmark mới từ cluster, SDN có thể phát `Neo4jBookmarksUpdatedEvent`. Ứng dụng lắng nghe event này để thu nhận bookmark mới nhất, lưu lại theo workflow hoặc cung cấp bookmark ban đầu cho một `Neo4jBookmarkManager` tùy chỉnh. Đây là extension point dành cho trường hợp cần quan sát hoặc chuyển bookmark ra ngoài cơ chế mặc định; phần lớn ứng dụng không cần tự cấu hình bookmark manager.
+Spring Data Neo4j (SDN) manages bookmarks automatically for standard transactions. When the transaction manager commits successfully and receives new bookmarks from the cluster, SDN can publish a `Neo4jBookmarksUpdatedEvent`. An application listens for this event to capture the latest bookmarks, persist them per workflow, or provide initial bookmarks to a custom `Neo4jBookmarkManager`. This is an extension point for cases where bookmarks need to be observed or handed off outside the default mechanism; most applications do not need to configure a custom bookmark manager.
 
-## 1. Bookmark là gì?
+## 1. What Is a Bookmark?
 
-Bookmark là một token đại diện cho trạng thái database sau một transaction. Khi transaction tiếp theo dùng bookmark đó, Neo4j bảo đảm nó không được thực thi trước khi trạng thái mà bookmark đại diện đã được thiết lập trên server xử lý query.
+A bookmark is a token representing the database state after a transaction. When a subsequent transaction uses that bookmark, Neo4j ensures it is not executed before the state represented by the bookmark is established on the server processing the query.
 
-Ví dụ một ứng dụng tạo đơn hàng rồi chuyển sang một request khác để đọc chi tiết:
+For example, an application creates an order and then moves to another request to read its details:
 
 ```mermaid
 sequenceDiagram
-    participant W as Request ghi
-    participant L as Leader / member xử lý ghi
+    participant W as Write request
+    participant L as Leader / write member
     participant B as Bookmark
-    participant R as Request đọc
-    participant F as Member xử lý đọc
+    participant R as Read request
+    participant F as Read member
     W->>L: CREATE Order
-    L-->>W: Commit thành công
-    L-->>B: Bookmark mới
-    W-->>R: Chuyển bookmark theo workflow
-    R->>F: Đọc Order kèm bookmark
-    Note over F: Chờ trạng thái bookmark được áp dụng
-    F-->>R: Trả Order mới nhất theo bookmark
+    L-->>W: Commit succeeded
+    L-->>B: New bookmark
+    W-->>R: Pass bookmark along workflow
+    R->>F: Read Order with bookmark
+    Note over F: Wait for bookmark state to be applied
+    F-->>R: Return latest Order per bookmark
 ```
 
-Bookmark hữu ích khi các thao tác liên quan chạy trong **những transaction hoặc session khác nhau**. Trong cùng một session, Neo4j Java Driver tự truyền bookmark giữa các transaction của session đó. SDN cũng có bookmark management tích hợp cho các transaction do nó quản lý.
+Bookmarks are useful when related operations run in **different transactions or sessions**. Within the same session, the Neo4j Java Driver automatically propagates bookmarks between transactions of that session. SDN also has built-in bookmark management for transactions it manages.
 
-Bookmark không phải ID của node, không phải transaction ID để ứng dụng phân tích, cũng không phải token xác thực. Hãy xem nó như một giá trị opaque do driver/database cấp và truyền lại nguyên vẹn.
+A bookmark is not a node ID, not a transaction ID for the application to inspect, and not an authentication token. Treat it as an opaque value issued by the driver/database and pass it back intact.
 
-## 2. Causal consistency và trường hợp cần bookmark
+## 2. Causal Consistency and When Bookmarks Are Needed
 
-Causal consistency bảo đảm một thao tác đọc sau có thể quan sát các thay đổi của thao tác ghi trước khi chúng đã được nối bằng quan hệ nhân quả. Nó quan trọng trong các tình huống read-your-own-writes:
+Causal consistency ensures a later read operation can observe changes from an earlier write operation when they are connected by a causal relationship. This matters in read-your-own-writes scenarios:
 
-- Người dùng vừa lưu hồ sơ rồi chuyển sang trang chi tiết.
-- Một service tạo node `Order`, service khác đọc order ngay sau đó.
-- Hai nhánh xử lý độc lập tạo hai node, nhánh thứ ba tạo relationship nối chúng.
-- Một ứng dụng ghi vào Neo4j rồi gửi bookmark cho một worker hoặc service khác để worker đọc dữ liệu vừa ghi.
+- A user saves a profile and then navigates to the detail page.
+- One service creates an `Order` node, and another service reads the order immediately afterward.
+- Two independent processing branches create two nodes, and a third branch creates a relationship connecting them.
+- An application writes to Neo4j and sends the bookmark to another worker or service so that the worker reads the newly written data.
 
-Ví dụ, hai transaction độc lập cùng tạo hai node:
+For example, two independent transactions create two nodes:
 
 ```cypher
 CREATE (:Person {personId: $personA, name: $nameA})
@@ -49,53 +49,53 @@ CREATE (:Person {personId: $personA, name: $nameA})
 CREATE (:Person {personId: $personB, name: $nameB})
 ```
 
-Một transaction thứ ba muốn tạo quan hệ giữa hai người cần bảo đảm cả hai node đã được nhìn thấy. Nếu hai lần ghi chạy ở hai session khác nhau, hãy kết hợp bookmark của cả hai session và dùng tập bookmark đó khi mở session thứ ba.
+A third transaction wanting to create a relationship between the two people must ensure both nodes are visible. If the two writes run in two different sessions, combine the bookmarks from both sessions and use that combined set when opening the third session.
 
-Không cần truyền bookmark thủ công trong mọi truy vấn. Dùng cùng một session hoặc để SDN quản lý transaction mặc định thường đơn giản hơn và tránh chi phí chờ replication không cần thiết.
+There is no need to pass bookmarks manually on every query. Using the same session or letting SDN manage transactions by default is usually simpler and avoids unnecessary replication-wait overhead.
 
-## 3. Bookmark management mặc định trong SDN
+## 3. Default Bookmark Management in SDN
 
-Từ Spring Data Neo4j 6, SDN tự sử dụng bookmark cho các transaction mà nó quản lý. Bạn không cần thêm `@EnableBookmarkManagement` hoặc `@UseBookmark` như cơ chế cũ của SDN 5.x.
+Since Spring Data Neo4j 6, SDN uses bookmarks automatically for the transactions it manages. You do not need to add `@EnableBookmarkManagement` or `@UseBookmark` as in the legacy SDN 5.x mechanism.
 
-Điều đó có nghĩa:
+This means:
 
-- Repository và `Neo4jTemplate` sử dụng transaction manager SDN sẽ được quản lý bookmark tự động.
-- Các transaction tiếp theo do cùng bookmark manager quản lý sẽ nhận bookmark đã được cập nhật sau commit.
-- `Neo4jClient` tích hợp với transaction của Spring khi dùng cùng `Driver` và transaction context.
-- Nếu ứng dụng không có yêu cầu đặc biệt, hãy để cấu hình mặc định quản lý bookmark.
+- Repositories and `Neo4jTemplate` using the SDN transaction manager receive automatic bookmark management.
+- Subsequent transactions managed by the same bookmark manager receive updated bookmarks after commit.
+- `Neo4jClient` integrates with Spring transactions when using the same `Driver` and transaction context.
+- Unless the application has special requirements, let the default configuration manage bookmarks.
 
-`Neo4jBookmarkManager.noop()` có thể tắt bookmark management, nhưng trong cluster nó làm tăng nguy cơ stale read. Chỉ dùng khi ứng dụng chấp nhận đọc dữ liệu chưa được đồng bộ và đã hiểu hệ quả.
+`Neo4jBookmarkManager.noop()` can disable bookmark management, though in a cluster this increases the risk of stale reads. Only use it when the application tolerates reading un-synchronized data and the consequences are understood.
 
-## 4. `Neo4jBookmarksUpdatedEvent` được phát khi nào?
+## 4. When Is `Neo4jBookmarksUpdatedEvent` Published?
 
-`Neo4jBookmarksUpdatedEvent` nằm trong package:
+`Neo4jBookmarksUpdatedEvent` resides in package:
 
 ```java
 org.springframework.data.neo4j.core.transaction.Neo4jBookmarksUpdatedEvent
 ```
 
-Đây là một Spring `ApplicationEvent`. SDN phát event sau khi Neo4j transaction manager **đã commit vật lý một transaction thành công** và nhận được tập bookmark mới từ cluster.
+It is a Spring `ApplicationEvent`. SDN publishes this event after the Neo4j transaction manager **has physically committed a transaction successfully** and received a new set of bookmarks from the cluster.
 
-Event có phương thức chính:
+The event's primary method is:
 
 ```java
 Set<Bookmark> getBookmarks()
 ```
 
-`getBookmarks()` trả về tập bookmark gắn với event. Tập này là unmodifiable; không thêm hoặc xóa phần tử trực tiếp. Nếu cần giữ lại, hãy tạo bản sao bằng `Set.copyOf(...)`.
+`getBookmarks()` returns the set of bookmarks attached to the event. This set is unmodifiable; do not add or remove elements directly. If you need to keep it, make a copy with `Set.copyOf(...)`.
 
-Event không phải domain event như `OrderCreatedEvent` hoặc `DocumentUpdatedEvent`. Nó thông báo về bookmark của transaction đã commit, không mô tả nghiệp vụ nào đã xảy ra hay entity nào được sửa.
+The event is not a domain event like `OrderCreatedEvent` or `DocumentUpdatedEvent`. It notifies about bookmarks of a committed transaction; it does not describe which business action occurred or which entities were modified.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Transaction rollback không tạo bookmark mới cho thay đổi chưa commit.
-- Event chỉ xuất hiện khi transaction manager nhận bookmark mới sau commit thành công.
-- Không giả định event có đầy đủ actor, request ID hoặc tenant ID của nghiệp vụ.
-- Nếu cần tương quan bookmark với một workflow, ứng dụng phải tự quản lý correlation và phạm vi lưu trữ.
+- Rolled-back transactions do not produce new bookmarks for uncommitted changes.
+- The event only fires when the transaction manager receives new bookmarks after a successful commit.
+- Do not assume the event contains business actor, request ID, or tenant ID metadata.
+- If bookmarks need to be correlated with a workflow, the application must manage correlation and storage scope itself.
 
-## 5. Lắng nghe event bằng `ApplicationListener`
+## 5. Listening to the Event with `ApplicationListener`
 
-Có thể đăng ký một Spring bean triển khai `ApplicationListener<Neo4jBookmarksUpdatedEvent>`:
+You can register a Spring bean implementing `ApplicationListener<Neo4jBookmarksUpdatedEvent>`:
 
 ```java
 import java.util.Set;
@@ -124,9 +124,9 @@ public class BookmarkCapture
 }
 ```
 
-Trong ví dụ, `AtomicReference` cho phép thread khác đọc một snapshot bất biến của bookmark mà không quan sát một collection đang bị sửa dở. `Set.copyOf` cũng tách dữ liệu ứng dụng lưu khỏi view không thể sửa của event.
+In this example, `AtomicReference` allows another thread to read an immutable snapshot of bookmarks without observing a partially modified collection. `Set.copyOf` also decouples the application's stored data from the event's unmodifiable view.
 
-Có thể dùng `@EventListener` nếu thích phương thức listener thay cho interface:
+You can use `@EventListener` if you prefer a listener method over implementing the interface:
 
 ```java
 import java.util.Set;
@@ -142,28 +142,28 @@ public class BookmarkEventListener {
     @EventListener
     public void onBookmarksUpdated(Neo4jBookmarksUpdatedEvent event) {
         Set<Bookmark> bookmarks = Set.copyOf(event.getBookmarks());
-        // Chuyển snapshot tới nơi lưu trữ phù hợp với workflow.
+        // Pass snapshot to storage appropriate for the workflow.
     }
 }
 ```
 
-Chọn một trong hai cách để xử lý event. Không đăng ký cùng một logic hai lần nếu không muốn nó chạy lặp.
+Choose one of the two approaches to handle the event. Do not register the same logic twice unless you want it to run repeatedly.
 
-Event này đã được phát sau khi transaction manager commit vật lý, nên listener thông thường không cần bọc thêm `@TransactionalEventListener(phase = AFTER_COMMIT)`. Spring application event mặc định được xử lý đồng bộ; nếu tự đánh dấu listener bằng `@Async`, bookmark có thể được ghi vào kho ứng dụng muộn hơn request kế tiếp. Chỉ dùng xử lý bất đồng bộ khi workflow có cơ chế chờ hoặc đồng bộ phù hợp.
+Because this event is already published after the transaction manager physically commits, a standard listener does not need to be wrapped with `@TransactionalEventListener(phase = AFTER_COMMIT)`. Spring application events are processed synchronously by default; if you annotate the listener with `@Async`, bookmarks might be written to the application store later than the next request arrives. Only use asynchronous handling when the workflow has appropriate waiting or synchronization mechanisms.
 
-### Lưu ý về thread safety và nhiều transaction đồng thời
+### Notes on Thread Safety and Concurrent Transactions
 
-`AtomicReference` trong ví dụ là thread-safe, nhưng chính sách **thay thế bằng event đến sau** chỉ phù hợp khi ứng dụng cần bookmark mới nhất của một chuỗi công việc tuyến tính. Nếu nhiều nhánh ghi độc lập chạy song song và nhánh đọc cần nhìn thấy kết quả của tất cả nhánh, không thể tùy tiện giữ event đến cuối cùng rồi bỏ các bookmark còn lại.
+`AtomicReference` in the example is thread-safe, yet a **last-event-wins** replacement policy is only suitable when the application needs the latest bookmark of a linear chain of work. If multiple independent write branches run in parallel and a read branch needs to see results from all of them, you cannot arbitrarily keep only the last arriving event and discard the rest.
 
-Khi cần kết hợp nhiều nhánh, hãy thu thập bookmark của từng nhánh và hợp nhất các tập bookmark liên quan trước khi mở transaction tiếp theo. Neo4j Driver chấp nhận nhiều bookmark cùng lúc và dùng chúng để chờ các trạng thái tương ứng. Chính sách lưu/loại bỏ bookmark phải gắn với vòng đời workflow; không tích lũy vô hạn mọi bookmark trong một biến toàn cục.
+When multiple branches must be combined, collect bookmarks from each branch and merge the relevant bookmark sets before opening the next transaction. The Neo4j Driver accepts multiple bookmarks simultaneously and uses them to wait for the corresponding states. The retention/eviction policy must align with the workflow lifecycle; do not accumulate every bookmark indefinitely in a global variable.
 
-Nếu ứng dụng có nhiều database hoặc tenant, hãy phân vùng bookmark theo database/tenant và không truyền bookmark sang database khác. Event không cung cấp sẵn một khóa nghiệp vụ để ứng dụng tự suy ra mọi ranh giới này.
+If the application has multiple databases or tenants, partition bookmarks by database/tenant and do not pass bookmarks to a different database. The event does not automatically supply a business key from which the application can infer all these boundaries.
 
-## 6. Dùng event để seed `Neo4jBookmarkManager`
+## 6. Using the Event to Seed `Neo4jBookmarkManager`
 
-Một trường hợp sử dụng chính thức của event là thu nhận bookmark mới nhất rồi dùng chúng làm bookmark ban đầu cho transaction manager tùy chỉnh. `Neo4jBookmarkManager.create(Supplier<Set<Bookmark>>)` nhận supplier cung cấp các bookmark cần seed khi transaction manager bắt đầu công việc.
+An official use case of the event is capturing the latest bookmarks and using them as initial bookmarks for a custom transaction manager. `Neo4jBookmarkManager.create(Supplier<Set<Bookmark>>)` accepts a supplier that provides bookmarks to seed when the transaction manager starts work.
 
-Ví dụ cấu hình imperative:
+Imperative configuration example:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -197,21 +197,21 @@ public class BookmarkSeedingConfiguration {
 }
 ```
 
-Luồng hoạt động:
+Workflow:
 
-1. Transaction manager sử dụng `Neo4jBookmarkManager` tùy chỉnh.
-2. Sau khi transaction commit, bookmark manager cập nhật bookmark và phát `Neo4jBookmarksUpdatedEvent`.
-3. `BookmarkCapture` nhận event và lưu snapshot bookmark.
-4. Khi transaction mới bắt đầu, supplier `capture::getLatestBookmarks` cung cấp bookmark seed cho bookmark manager.
-5. Neo4j bảo đảm transaction mới không chạy trước trạng thái mà bookmark yêu cầu.
+1. The transaction manager uses the custom `Neo4jBookmarkManager`.
+2. After a transaction commits, the bookmark manager updates bookmarks and publishes `Neo4jBookmarksUpdatedEvent`.
+3. `BookmarkCapture` receives the event and saves a snapshot of the bookmarks.
+4. When a new transaction starts, the supplier `capture::getLatestBookmarks` supplies seed bookmarks to the bookmark manager.
+5. Neo4j ensures the new transaction does not execute prior to the state required by the bookmarks.
 
-Đây là cấu hình nâng cao. Khi thay thế transaction manager mặc định trong Spring Boot, cần bảo đảm repository, `Neo4jClient` và transaction manager dùng cùng `Driver`, database selection provider và bookmark manager tương ứng. Không tạo manager mới tách rời khỏi cấu hình SDN đang sử dụng.
+This is an advanced configuration. When replacing the default transaction manager in Spring Boot, ensure repositories, `Neo4jClient`, and the transaction manager use the same `Driver`, database selection provider, and corresponding bookmark manager. Do not create a new manager isolated from the active SDN configuration.
 
-Nếu ứng dụng không cần seed bookmark từ bên ngoài, hãy giữ bookmark manager mặc định của SDN. Chỉ cấu hình bean tùy chỉnh khi đã xác định rõ nguồn bookmark ban đầu và vòng đời cập nhật chúng.
+If the application does not need to seed bookmarks from outside, keep SDN's default bookmark manager. Only configure custom beans when the source of initial bookmarks and their update lifecycle are clearly defined.
 
-## 7. Chuyển bookmark giữa các session bằng Neo4j Java Driver
+## 7. Passing Bookmarks Between Sessions Using the Neo4j Java Driver
 
-Khi dùng Driver trực tiếp, session tự quản lý causal chaining giữa các transaction bên trong cùng session. Nếu cần chuyển kết quả sang một session khác, lấy bookmark bằng `Session.lastBookmarks()`:
+When using the Driver directly, a session automatically manages causal chaining between transactions within the same session. When results must be passed to another session, retrieve bookmarks via `Session.lastBookmarks()`:
 
 ```java
 import java.util.Set;
@@ -263,9 +263,9 @@ public class BookmarkAwareReader {
 }
 ```
 
-Session thứ hai được khởi tạo bằng `withBookmarks(bookmarks)`. Transaction đầu tiên trong session đó sẽ đợi database đạt trạng thái được biểu diễn bởi bookmark trước khi chạy query.
+The second session is initialized with `withBookmarks(bookmarks)`. The first transaction in that session will wait until the database reaches the state represented by the bookmarks before running the query.
 
-Nếu hai session ghi độc lập và session thứ ba cần thấy cả hai kết quả, hãy kết hợp bookmark từ cả hai session:
+If two sessions write independently and a third session needs to see both results, combine the bookmarks from both sessions:
 
 ```java
 Set<Bookmark> combined = new java.util.HashSet<>();
@@ -277,11 +277,11 @@ SessionConfig config = SessionConfig.builder()
     .build();
 ```
 
-Không cần tự phân tích nội dung bookmark. Driver và cluster sẽ xử lý tập bookmark để đảm bảo causal consistency.
+There is no need to parse bookmark contents manually. The driver and cluster process the bookmark set to ensure causal consistency.
 
-## 8. Lưu bookmark dưới dạng chuỗi
+## 8. Storing Bookmarks as Strings
 
-Nếu workflow cần đi qua nhiều request HTTP hoặc được tiếp tục sau khi ứng dụng khởi động lại, có thể lưu bookmark value thành chuỗi:
+If a workflow spans multiple HTTP requests or resumes after an application restart, bookmark values can be persisted as strings:
 
 ```java
 Set<String> serialized = bookmarks.stream()
@@ -289,7 +289,7 @@ Set<String> serialized = bookmarks.stream()
     .collect(java.util.stream.Collectors.toUnmodifiableSet());
 ```
 
-Khi cần khôi phục:
+When restoring is needed:
 
 ```java
 Set<Bookmark> restored = serialized.stream()
@@ -297,68 +297,68 @@ Set<Bookmark> restored = serialized.stream()
     .collect(java.util.stream.Collectors.toUnmodifiableSet());
 ```
 
-`Bookmark.value()` lấy biểu diễn chuỗi; `Bookmark.from(value)` dựng lại bookmark. Hãy coi chuỗi này là opaque và chỉ lưu/truyền lại nguyên vẹn. Không tự chỉnh sửa, nối chuỗi hoặc giả định nó chứa thông tin người dùng có thể đọc.
+`Bookmark.value()` obtains the string representation; `Bookmark.from(value)` reconstructs the bookmark. Treat this string as opaque and only store/forward it verbatim. Do not edit it, concatenate strings, or assume it contains human-readable user information.
 
-Bookmark có thể được lưu trong session state, cache hoặc một kho workflow phù hợp. Nếu lưu lâu dài, cần quản lý thời hạn, database/tenant sở hữu bookmark và chính sách xóa khi workflow kết thúc. Không dùng bookmark như một token bảo mật hoặc thay thế authorization.
+Bookmarks can be stored in session state, a cache, or an appropriate workflow store. When storing long-term, manage expiration, the owning database/tenant, and cleanup policies when the workflow finishes. Do not use a bookmark as a security token or a replacement for authorization.
 
-## 9. Khi nào nên thu nhận bookmark từ event?
+## 9. When Should Bookmarks Be Captured from Events?
 
-| Tình huống | Có cần listener `Neo4jBookmarksUpdatedEvent` không? | Hướng xử lý |
+| Scenario | Is a `Neo4jBookmarksUpdatedEvent` listener needed? | Recommended approach |
 | --- | --- | --- |
-| Repository save rồi repository read trong ứng dụng SDN thông thường | Không | Để SDN tự quản lý bookmark |
-| Nhiều transaction trong cùng một Driver session | Không | Driver tự nối bookmark trong session |
-| Cần quan sát bookmark mới nhất do SDN nhận sau commit | Có thể | Lắng nghe event và lưu snapshot phù hợp |
-| Cần seed bookmark từ workflow bên ngoài vào transaction manager SDN | Có | Dùng `Neo4jBookmarkManager.create(bookmarkSupplier)` và transaction manager tùy chỉnh |
-| Hai service độc lập cần chuyển trạng thái causal qua request | Có thể | Lưu bookmark theo workflow và truyền cho session/manager tiếp theo |
-| Cần đọc kết quả của nhiều nhánh ghi song song | Có thể | Thu thập và kết hợp bookmark của tất cả nhánh liên quan |
+| Repository save followed by repository read in a standard SDN app | No | Let SDN manage bookmarks automatically |
+| Multiple transactions within the same Driver session | No | The driver chains bookmarks within the session |
+| Need to observe the latest bookmarks received by SDN after commit | Possibly | Listen to the event and store an appropriate snapshot |
+| Need to seed bookmarks from an external workflow into the SDN transaction manager | Yes | Use `Neo4jBookmarkManager.create(bookmarkSupplier)` and a custom transaction manager |
+| Two independent services need to transfer causal state across requests | Possibly | Store bookmarks per workflow and pass them to the next session/manager |
+| Need to read results of multiple parallel write branches | Possibly | Collect and combine bookmarks from all relevant branches |
 
-Đừng thêm listener chỉ vì ứng dụng chạy trên Neo4j cluster. Cơ chế mặc định đã quản lý bookmark cho các transaction SDN. Listener chỉ cần khi ứng dụng có yêu cầu thu nhận hoặc chuyển bookmark vượt ra ngoài luồng mặc định.
+Do not add a listener solely because the application runs on a Neo4j cluster. The default mechanism already manages bookmarks for SDN transactions. A listener is only necessary when the application must capture or hand off bookmarks outside the default flow.
 
-## 10. Chi phí và các giới hạn cần hiểu
+## 10. Costs and Limitations to Understand
 
-Bookmark giúp đảm bảo causal consistency nhưng có thể làm tăng latency. Transaction đọc có thể phải chờ trạng thái được truyền tới thành viên cluster xử lý nó. Vì vậy:
+Bookmarks ensure causal consistency, but they can increase latency. Read transactions may need to wait for state to propagate to the cluster member handling them. Therefore:
 
-- Ưu tiên gom các thao tác liên quan vào cùng transaction hoặc cùng session.
-- Chỉ truyền bookmark khi có quan hệ nhân quả thực sự giữa các transaction độc lập.
-- Không dùng bookmark toàn cục cho mọi người dùng nếu các workflow không liên quan.
-- Không chia sẻ bookmark giữa database hoặc tenant khác nhau.
-- Không giữ bookmark vô hạn trong bộ nhớ hoặc database ứng dụng.
-- Nếu một workflow có nhiều nhánh song song, quản lý tập bookmark theo vòng đời của workflow thay vì dùng một biến latest toàn cục.
+- Prefer grouping related operations into the same transaction or same session.
+- Only pass bookmarks when there is a genuine causal relationship between independent transactions.
+- Do not use a global bookmark for all users if workflows are unrelated.
+- Do not share bookmarks across different databases or tenants.
+- Do not retain bookmarks indefinitely in memory or in the application database.
+- If a workflow has multiple parallel branches, manage the bookmark set according to the workflow's lifecycle instead of using a single global latest variable.
 
-Bookmark không tạo ra một snapshot bất biến cho mọi truy vấn tương lai. Nó chỉ yêu cầu transaction tiếp theo chờ trạng thái đã được bookmark đại diện; các transaction mới hơn vẫn có thể tiếp tục thay đổi graph sau đó.
+Bookmarks do not create an immutable snapshot for all future queries. They only require the next transaction to wait for the state represented by the bookmark; newer transactions can continue mutating the graph afterward.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Listener không nhận event sau rollback | Event chỉ được phát sau commit vật lý thành công | Kiểm tra transaction có thực sự commit hay không |
-| Không thể sửa tập bookmark lấy từ event | `getBookmarks()` trả tập không thể sửa | Tạo bản sao bằng `Set.copyOf(...)` |
-| Session mới vẫn đọc thiếu dữ liệu vừa ghi | Không truyền bookmark vào session mới hoặc dùng sai database | Dùng `withBookmarks(...)` và đúng database |
-| Chỉ thấy kết quả của một nhánh song song | Listener ghi đè bookmark của event trước bằng event đến sau | Thu thập và hợp nhất bookmark của các nhánh cần quan sát |
-| Ứng dụng chờ lâu khi đọc | Bookmark buộc member chờ replication đạt trạng thái yêu cầu | Chỉ dùng bookmark khi cần causal consistency; gom query vào cùng session |
-| Transaction manager không dùng bookmark seed | Tạo bookmark manager tùy chỉnh nhưng không gắn vào `Neo4jTransactionManager` | Truyền manager qua constructor hoặc builder đúng cấu hình |
-| Đọc sai database/tenant | Dùng bookmark của database khác | Phân vùng bookmark theo database và tenant |
-| Bookmark mất sau khi restart | Chỉ giữ trong biến bộ nhớ | Lưu chuỗi bookmark theo workflow nếu cần tiếp tục qua restart |
-| Dùng `@UseBookmark` như tài liệu cũ | Nhầm API SDN 5 với SDN hiện tại | SDN 6+ tự quản lý bookmark; chỉ dùng event/manager tùy chỉnh khi có nhu cầu |
+| Listener does not receive event after rollback | The event is only published after a successful physical commit | Check whether the transaction actually committed |
+| Cannot modify the bookmark set retrieved from the event | `getBookmarks()` returns an unmodifiable set | Create a copy using `Set.copyOf(...)` |
+| New session still misses newly written data | Bookmarks were not passed to the new session or wrong database used | Use `withBookmarks(...)` and the correct database |
+| Only sees results of one parallel branch | Listener overwrites previous event's bookmarks with a later event | Collect and merge bookmarks from all branches to be observed |
+| Application waits a long time on reads | Bookmarks force the member to wait for replication to reach the required state | Only use bookmarks when causal consistency is needed; group queries in the same session |
+| Transaction manager does not use seeded bookmarks | Custom bookmark manager created but not wired into `Neo4jTransactionManager` | Pass the manager via constructor or properly configured builder |
+| Reads from wrong database/tenant | Using bookmarks from another database | Partition bookmarks by database and tenant |
+| Bookmarks lost after restart | Held only in an in-memory variable | Persist bookmark strings per workflow if resuming across restarts is needed |
+| Using `@UseBookmark` from old docs | Confusing SDN 5 API with current SDN | SDN 6+ manages bookmarks automatically; only use custom events/managers when needed |
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-1. Xác định có thật sự cần causal consistency giữa các transaction độc lập hay không.
-2. Ưu tiên bookmark management mặc định của SDN.
-3. Chỉ lắng nghe `Neo4jBookmarksUpdatedEvent` nếu cần quan sát hoặc chuyển bookmark ra ngoài.
-4. Lấy bookmark bằng `event.getBookmarks()` và sao chép nếu cần lưu.
-5. Dùng cấu trúc thread-safe và chính sách riêng cho các transaction chạy song song.
-6. Khi seed bookmark, dùng `Neo4jBookmarkManager.create(Supplier<Set<Bookmark>>)`.
-7. Gắn cùng bookmark manager vào `Neo4jTransactionManager` đang được SDN sử dụng.
-8. Với Driver thuần, lấy bookmark bằng `Session.lastBookmarks()` và truyền bằng `SessionConfig.withBookmarks(...)`.
-9. Phân vùng bookmark theo database, tenant và workflow; không dùng bookmark như token bảo mật.
-10. Đo latency và giới hạn thời gian lưu bookmark theo nhu cầu nghiệp vụ.
+1. Determine whether causal consistency between independent transactions is genuinely required.
+2. Prefer SDN's default bookmark management.
+3. Listen for `Neo4jBookmarksUpdatedEvent` only if bookmarks must be observed or exported externally.
+4. Retrieve bookmarks via `event.getBookmarks()` and copy them if storing.
+5. Use thread-safe structures and dedicated policies for parallel transactions.
+6. When seeding bookmarks, use `Neo4jBookmarkManager.create(Supplier<Set<Bookmark>>)`.
+7. Wire the same bookmark manager into the `Neo4jTransactionManager` used by SDN.
+8. With the raw Driver, retrieve bookmarks via `Session.lastBookmarks()` and pass them via `SessionConfig.withBookmarks(...)`.
+9. Partition bookmarks by database, tenant, and workflow; never use bookmarks as security tokens.
+10. Measure latency and bound bookmark retention time according to business needs.
 
-## Kết luận
+## Conclusion
 
-`Neo4jBookmarksUpdatedEvent` là Spring application event được SDN phát sau khi transaction Neo4j commit vật lý thành công và nhận bookmark mới. `getBookmarks()` trả tập bookmark bất biến để ứng dụng thu nhận. Từ SDN 6, bookmark management đã tự động được thực hiện cho transaction thông thường; không cần bật lại cơ chế cũ. Khi cần chuyển bookmark giữa workflow hoặc seed transaction manager tùy chỉnh, hãy lưu chúng theo cách thread-safe, cung cấp qua `Neo4jBookmarkManager.create(...)` hoặc truyền cho session tiếp theo bằng `withBookmarks(...)`. Chú ý các nhánh song song, database/tenant và chi phí latency để causal consistency đúng phạm vi nghiệp vụ.
+`Neo4jBookmarksUpdatedEvent` is a Spring application event published by SDN after a Neo4j transaction physically commits successfully and receives new bookmarks. `getBookmarks()` returns an immutable set of bookmarks for the application to capture. Since SDN 6, bookmark management is performed automatically for standard transactions; there is no need to re-enable legacy mechanisms. When passing bookmarks between workflows or seeding a custom transaction manager, store them in a thread-safe manner, supply them via `Neo4jBookmarkManager.create(...)`, or pass them to the next session using `withBookmarks(...)`. Pay attention to parallel branches, database/tenant boundaries, and latency costs so causal consistency fits the business scope.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.2 FAQ — Retrieve latest bookmarks and seed the transaction manager](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j 8.2.0 API — `Neo4jBookmarksUpdatedEvent`](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/transaction/Neo4jBookmarksUpdatedEvent.html)

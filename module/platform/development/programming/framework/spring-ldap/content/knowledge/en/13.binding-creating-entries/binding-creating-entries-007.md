@@ -1,22 +1,22 @@
-# Generated attribute và server-side default
+# Generated Attributes and Server-Side Defaults
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi tạo một LDAP entry bằng **Spring LDAP**, ứng dụng thường cung cấp DN, các lớp đối tượng (`objectClass`) và những thuộc tính bắt buộc theo schema. Tuy nhiên, sau khi tạo thành công, entry có thể có thêm các thuộc tính mà client **không gửi trong yêu cầu bind**: thời điểm tạo, người tạo, mã định danh do máy chủ cấp hoặc những giá trị do chính sách của directory tự bổ sung.
+When creating an LDAP entry with **Spring LDAP**, the application typically provides a DN, object classes (`objectClass`), and attributes required by the schema. However, after creation succeeds, the entry may contain extra attributes that the client **did not send in the bind request**: creation timestamp, creator identity, a server-assigned identifier, or values automatically added by directory policies.
 
-Bài học thuộc chương **Bind và tạo entry**, giúp bạn:
+This lesson belongs to the **Binding and Creating Entries** chapter, helping you:
 
-1. Phân biệt **generated attribute**, **operational attribute** và **server-side default**.
-2. Hiểu vai trò của **schema**, `objectClass`, quyền truy cập (ACL) và cấu hình LDAP server đối với giá trị được sinh.
-3. Tạo một entry bằng `LdapTemplate.bind(...)`, sau đó **đọc lại từ máy chủ** để xác định thuộc tính thực tế.
-4. Biết cách yêu cầu các operational attribute vốn có thể bị bỏ qua trong kết quả tra cứu mặc định.
-5. Thiết kế nghiệp vụ không phụ thuộc mù quáng vào mặc định, không ghi đè thuộc tính máy chủ quản lý và kiểm thử khác biệt giữa các LDAP server.
+1. Distinguish **generated attributes**, **operational attributes**, and **server-side defaults**.
+2. Understand the roles of the **schema**, `objectClass`, access permissions (ACLs), and LDAP server configuration in generated values.
+3. Create an entry with `LdapTemplate.bind(...)`, then **read it back from the server** to inspect actual attributes.
+4. Know how to request operational attributes that may be omitted from default lookup results.
+5. Design business logic that does not blindly depend on defaults, never overwrites server-managed attributes, and tests differences across LDAP servers.
 
-Các nguyên tắc này vẫn hữu ích nếu ứng dụng dùng `LdapClient`, JNDI hoặc ODM của Spring LDAP: thuộc tính nào tự sinh và khi nào xuất hiện chủ yếu do **dịch vụ thư mục**, không do API Java tự quyết định.
+These principles remain useful whether the application uses `LdapClient`, JNDI, or Spring LDAP ODM: which attributes are auto-generated and when they appear are primarily determined by the **directory service**, not by the Java API.
 
-## 1. Hai nhóm dữ liệu khi tạo LDAP entry
+## 1. Two Groups of Data When Creating an LDAP Entry
 
-Giả sử ứng dụng muốn tạo nhân viên Lan dưới nhánh `ou=people`:
+Suppose the application wants to create employee Lan under the `ou=people` branch:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -30,7 +30,7 @@ sn: Tran
 mail: lan@example.org
 ~~~
 
-Trong yêu cầu tạo entry, ứng dụng trực tiếp chỉ định các giá trị trên. Nhưng khi đọc lại từ một máy chủ OpenLDAP có hỗ trợ các thuộc tính tương ứng, ta **có thể** nhìn thấy:
+In the entry-creation request, the application explicitly specifies the values above. Yet when reading it back from an OpenLDAP server supporting the corresponding attributes, you **may** see:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -47,62 +47,62 @@ createTimestamp: 20261127032000Z
 creatorsName: cn=directory-writer,dc=example,dc=org
 ~~~
 
-Ba dòng cuối chỉ là **minh họa**; giá trị, thuộc tính thực sự hiện diện và quyền đọc chúng phụ thuộc máy chủ. Chẳng hạn Active Directory sử dụng `objectGUID` làm mã định danh của đối tượng; không thể mặc định mọi hệ thống LDAP đều có `entryUUID` theo cùng cách.
+The last three lines are **illustrative only**; the exact values, which attributes actually appear, and permission to read them depend on the server. For instance, Active Directory uses `objectGUID` as an object's identifier; you cannot assume every LDAP system provides `entryUUID` in the same way.
 
-Cách hình dung luồng tạo entry:
+How to visualize the entry-creation flow:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Spring LDAP"] --> B["Tạo DN và Attributes"]
+    A["Spring LDAP application"] --> B["Build DN and Attributes"]
     B --> C["LdapTemplate.bind(...)"]
-    C --> D["LDAP server kiểm tra parent, ACL và schema"]
-    D --> E{"Yêu cầu hợp lệ?"}
-    E -->|Không| F["Trả lỗi: quyền, schema, tên trùng..."]
-    E -->|Có| G["Server lưu entry"]
-    G --> H["Server tính/sinh thuộc tính theo triển khai và cấu hình"]
-    H --> I["Client lookup/search lại, yêu cầu thuộc tính cần thiết"]
+    C --> D["LDAP server checks parent, ACL, and schema"]
+    D --> E{"Valid request?"}
+    E -->|No| F["Return error: permission, schema, duplicate name..."]
+    E -->|Yes| G["Server stores entry"]
+    G --> H["Server computes/generates attributes per implementation and config"]
+    H --> I["Client performs lookup/search again, requesting needed attributes"]
 ~~~
 
-Điểm quan trọng: **`bind(...)` không phải cơ chế để yêu cầu Spring LDAP sinh `entryUUID` hay `createTimestamp`.** Các giá trị đó được quản lý phía server khi tính năng tương ứng tồn tại.
+Key point: **`bind(...)` is not a mechanism to ask Spring LDAP to generate `entryUUID` or `createTimestamp`.** Those values are managed server-side when the corresponding capability exists.
 
-## 2. Phân biệt ba khái niệm
+## 2. Distinguishing the Three Concepts
 
-Các thuật ngữ này có quan hệ nhưng không đồng nghĩa.
+These terms are related, yet not synonymous.
 
-| Khái niệm | Bản chất | Ví dụ | Ai quyết định giá trị? |
+| Concept | Nature | Example | Who decides the value? |
 | --- | --- | --- | --- |
-| **Generated attribute** (thuộc tính sinh tự động) | Giá trị được gán hoặc tính tự động trong quá trình tạo/cập nhật entry | `entryUUID` trên server hỗ trợ; `objectGUID` trong AD | LDAP server hoặc module mở rộng |
-| **Operational attribute** (thuộc tính vận hành) | Nhóm thuộc tính dùng để quản lý directory, được định nghĩa theo schema với `USAGE` thích hợp; thường không trả về khi chỉ yêu cầu thuộc tính người dùng | `createTimestamp`, `creatorsName`, `modifyTimestamp`, `subschemaSubentry` | LDAP server quản lý hoặc cung cấp |
-| **Server-side default** (mặc định phía server) | Một giá trị/chính sách mà máy chủ hoặc plugin tự áp dụng khi client không cung cấp | Giá trị gán bởi overlay/plugin, quy tắc khởi tạo tài khoản đặc thù | Cấu hình và khả năng của server |
+| **Generated attribute** | A value assigned or computed automatically during entry creation/update | `entryUUID` on supporting servers; `objectGUID` in AD | LDAP server or extension module |
+| **Operational attribute** | Attributes used to manage the directory, defined in schema with appropriate `USAGE`; typically omitted when only user attributes are requested | `createTimestamp`, `creatorsName`, `modifyTimestamp`, `subschemaSubentry` | Managed or supplied by LDAP server |
+| **Server-side default** | A value/policy applied automatically by the server or a plugin when omitted by the client | Values assigned by overlays/plugins, custom account-provisioning rules | Server configuration and capabilities |
 
-Một thuộc tính có thể vừa **operational** vừa **generated**. Ngược lại, một server-side default có thể được ghi vào **thuộc tính ứng dụng thông thường**, tùy plugin hoặc chính sách doanh nghiệp.
+An attribute can be both **operational** and **generated**. Conversely, a server-side default can be written to a **regular application attribute**, depending on plugins or enterprise policy.
 
-**LDAP không có quy tắc chung tương đương `DEFAULT` của cột SQL cho mọi attribute.** Schema LDAP chủ yếu mô tả loại thuộc tính, quan hệ objectClass, cú pháp, quy tắc so khớp và các thuộc tính bắt buộc/được phép. Việc một giá trị sẽ tự được điền khi tạo entry là **hành vi cần xác minh trên server đích**.
+**LDAP has no universal rule equivalent to SQL's column `DEFAULT` for every attribute.** LDAP schemas primarily describe attribute types, objectClass relationships, syntax, matching rules, and required/permitted attributes. Whether a value is populated automatically on entry creation is **behavior that must be verified on the target server**.
 
-### 2.1. Thuộc tính máy chủ quản lý thường gặp
+### 2.1. Common Server-Managed Attributes
 
-| Thuộc tính | Ý nghĩa | Điểm cần lưu ý |
+| Attribute | Meaning | Things to note |
 | --- | --- | --- |
-| `createTimestamp` | Thời điểm tạo entry do máy chủ ghi nhận | Operational; có thể không trả về nếu không yêu cầu rõ |
-| `creatorsName` | DN của danh tính được server ghi nhận là người tạo | Operational; khả năng hiển thị phụ thuộc ACL và server |
-| `modifyTimestamp` | Thời điểm sửa đổi được server ghi nhận | Có thể được cập nhật sau mỗi thay đổi; không dùng làm định danh |
-| `modifiersName` | Danh tính được server ghi nhận đã sửa entry | Không nhất thiết trùng DN người dùng cuối của ứng dụng |
-| `entryUUID` | Mã định danh entry trên các directory hỗ trợ cơ chế tương ứng | Không phổ quát trên mọi LDAP server; không tự cấu hình giá trị |
-| `structuralObjectClass` | Lớp structural mà server xác định từ tập `objectClass` | Thuộc tính vận hành/phát sinh theo cách server biểu diễn schema |
-| `objectGUID` | Định danh nhị phân của object trên Active Directory | Cách lấy và kiểu dữ liệu khác `entryUUID`; không ép thành chuỗi đơn giản |
-| `whenCreated` | Thời điểm tạo trong Active Directory | Thuộc tính cụ thể của AD; không mặc định có trên OpenLDAP |
+| `createTimestamp` | Entry creation time recorded by the server | Operational; may not be returned unless explicitly requested |
+| `creatorsName` | DN of the identity recorded by the server as the creator | Operational; visibility depends on ACLs and server |
+| `modifyTimestamp` | Modification time recorded by the server | May update after every change; do not use as an identifier |
+| `modifiersName` | Identity recorded by the server as having modified the entry | Does not necessarily match the application's end user DN |
+| `entryUUID` | Entry identifier on directories supporting the corresponding mechanism | Not universal across all LDAP servers; do not configure manually |
+| `structuralObjectClass` | Structural class determined by the server from `objectClass` | Operational/derived attribute reflecting how the server represents schema |
+| `objectGUID` | Binary object identifier in Active Directory | Retrieval and data type differ from `entryUUID`; do not cast naively to a plain string |
+| `whenCreated` | Creation timestamp in Active Directory | AD-specific attribute; not present by default in OpenLDAP |
 
-Một số thuộc tính chỉ tồn tại hoặc có dạng khác ở từng triển khai. Ví dụ `entryUUID` thuộc cơ chế được mô tả trong RFC 4530, trong khi `objectGUID` là thuộc tính đặc trưng của Active Directory. Đừng viết logic dùng trực tiếp tên `entryUUID` cho mọi directory mà không có bước kiểm tra khả năng.
+Some attributes exist only in, or take different forms across, specific implementations. For example, `entryUUID` belongs to the mechanism described in RFC 4530, whereas `objectGUID` is specific to Active Directory. Never write logic directly referencing `entryUUID` across all directories without capability detection.
 
-### 2.2. Có phải mọi operational attribute đều bất biến?
+### 2.2. Are All Operational Attributes Immutable?
 
-Không. `createTimestamp` mô tả thời điểm tạo và thường không đổi; `modifyTimestamp` được quản lý để phản ánh thay đổi theo chính sách server; `modifiersName` có thể đổi sau cập nhật. Nhóm operational không tự đồng nghĩa với **read-only vĩnh viễn**, nhưng nhiều thuộc tính có cờ `NO-USER-MODIFICATION` hoặc được server bảo vệ. Client không nên tự ghi vào chúng nếu không có cơ chế đặc biệt được nhà cung cấp cho phép.
+No. `createTimestamp` records creation time and normally stays fixed; `modifyTimestamp` is maintained to reflect modifications per server policy; `modifiersName` can change after updates. Being operational does not automatically mean **permanently read-only**, though many carry the `NO-USER-MODIFICATION` flag or are server-protected. Clients should not write to them directly unless a provider-permitted mechanism exists.
 
-## 3. Schema quyết định những gì khi bind?
+## 3. What Does the Schema Determine During Bind?
 
-Để hiểu mặc định, cần phân biệt **thuộc tính bắt buộc do schema yêu cầu** với **thuộc tính được máy chủ tự sinh**.
+To understand defaults, distinguish **schema-required attributes** from **server-generated attributes**.
 
-Với `inetOrgPerson`, các lớp cha như `person` thường yêu cầu có `cn` và `sn`. Trên ví dụ minh họa, ứng dụng cung cấp:
+With `inetOrgPerson`, parent classes such as `person` typically require `cn` and `sn`. In the illustrative example, the application supplies:
 
 ~~~ldif
 objectClass: top
@@ -114,36 +114,36 @@ sn: Tran
 uid: lan
 ~~~
 
-Server kiểm tra xem thuộc tính, objectClass và cấu trúc DN có hợp lệ hay không. Nếu `sn` bắt buộc nhưng client bỏ qua, kết quả thường là **lỗi schema**; không nên mong máy chủ tự điền họ của nhân viên.
+The server validates whether the attributes, objectClass, and DN structure are valid. If `sn` is required and the client omits it, the outcome is normally a **schema error**; never expect the server to invent an employee's surname automatically.
 
-Sự khác biệt:
+The differences:
 
-- **`MUST`:** thuộc tính mà entry thuộc objectClass liên quan phải có. Không có nghĩa server sẽ sinh mặc định cho thuộc tính đó.
-- **`MAY`:** thuộc tính được cho phép nhưng không bắt buộc. Không có nghĩa server sẽ tạo nó.
-- **`NO-USER-MODIFICATION`:** ràng buộc theo schema cho biết user/client thông thường không được tự thay đổi thuộc tính đó.
-- **`USAGE directoryOperation`** hoặc kiểu operational tương ứng: phục vụ hoạt động quản lý directory; cách truy xuất có thể khác nhóm user attributes.
+- **`MUST`:** an attribute that entries of the related objectClass must possess. It does not mean the server generates a default for that attribute.
+- **`MAY`:** an attribute that is permitted but not required. It does not mean the server creates it.
+- **`NO-USER-MODIFICATION`:** a schema constraint indicating normal users/clients may not modify that attribute directly.
+- **`USAGE directoryOperation`** or equivalent operational usage: serves directory administration; retrieval rules may differ from user attributes.
 
-Một số entry bắt buộc phải có thuộc tính làm RDN theo quy tắc naming của server. Ví dụ `uid=lan,...` thường cần `uid: lan` trong dữ liệu entry. Trong code tạo entry, **hãy cung cấp rõ ràng** các giá trị bắt buộc và định danh được ứng dụng quản lý.
+Some entries must contain the attribute used in their RDN per server naming rules. For example, `uid=lan,...` typically requires `uid: lan` in the entry's data. In entry-creation code, **explicitly provide** required values and application-managed identifiers.
 
-### Những giá trị không nên trông chờ server tự tạo
+### Values You Should Not Expect the Server to Auto-Create
 
-| Trường | Có tự sinh theo mặc định LDAP chung không? | Hướng xử lý |
+| Field | Auto-generated under general LDAP defaults? | How to handle |
 | --- | --- | --- |
-| `uid` | Không | Ứng dụng/quy trình cấp danh tính chỉ định một giá trị phù hợp |
-| `cn`, `sn` | Không | Cung cấp theo schema và nghiệp vụ |
-| `mail` | Không | Cung cấp khi nghiệp vụ yêu cầu, kiểm tra cú pháp và quyền |
-| `userPassword` | Không có mặc định LDAP chung | Tạo/cập nhật theo quy trình xác thực được phê duyệt; không giả định password tự phát sinh |
-| `uidNumber`, `gidNumber` cho POSIX account | Không có bộ cấp số tự động chuẩn trên mọi server | Dùng chính sách cấp số/phần mở rộng cụ thể; bảo đảm tránh trùng |
-| `memberOf` | Không có giá trị mặc định phổ quát | Tùy cơ chế duy trì quan hệ nhóm của server/plugin |
-| `createTimestamp` | Thường do server hỗ trợ quản lý | Không tự ghi, đọc lại theo cơ chế operational attributes |
+| `uid` | No | Application/identity provisioning assigns an appropriate value |
+| `cn`, `sn` | No | Provide per schema and business requirements |
+| `mail` | No | Provide when required by business rules; validate syntax and permissions |
+| `userPassword` | No general LDAP default | Create/update via approved auth workflows; never assume a password is auto-generated |
+| `uidNumber`, `gidNumber` for POSIX accounts | No standard auto-allocator across all servers | Use specific numbering policies/extensions; prevent collisions |
+| `memberOf` | No universal default value | Depends on server/plugin group-membership maintenance |
+| `createTimestamp` | Usually managed by supporting servers | Do not write manually; read back via operational attributes mechanism |
 
-Giữa các server có thể có plugin cấp số, tự tạo thuộc tính, kích hoạt tài khoản hoặc sinh password ngẫu nhiên; đó là **cấu hình sản phẩm**, không phải hành vi mặc định của Spring LDAP.
+Some servers may run plugins that allocate numbers, auto-populate attributes, activate accounts, or generate random passwords; those are **product configurations**, not default behaviors of Spring LDAP.
 
-## 4. Ví dụ: tạo một entry bằng `LdapTemplate.bind(...)`
+## 4. Example: Creating an Entry with `LdapTemplate.bind(...)`
 
-Giả sử ứng dụng Spring đã cấu hình bean `LdapTemplate` với `ContextSource` có base DN `dc=example,dc=org`. Nhánh `ou=people` đã tồn tại và tài khoản bind có quyền thêm child tại đó.
+Suppose the Spring application has configured an `LdapTemplate` bean with a `ContextSource` whose base DN is `dc=example,dc=org`. The `ou=people` branch already exists and the bind account has permission to add children there.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import javax.naming.Name;
@@ -166,13 +166,13 @@ public class PersonCreationService {
     }
 
     public Name createLan() {
-        // DN tương đối với base dc=example,dc=org.
+        // DN relative to base dc=example,dc=org.
         Name dn = LdapNameBuilder.newInstance()
             .add("ou", "people")
             .add("uid", "lan")
             .build();
 
-        // true: tra cứu tên attribute không phân biệt hoa/thường.
+        // true: case-insensitive attribute name lookup.
         Attributes attrs = new BasicAttributes(true);
 
         Attribute objectClass = new BasicAttribute("objectClass");
@@ -187,7 +187,7 @@ public class PersonCreationService {
         attrs.put("sn", "Tran");
         attrs.put("mail", "lan@example.org");
 
-        // Không tự put("entryUUID", ...), put("createTimestamp", ...).
+        // Do not manually put("entryUUID", ...), put("createTimestamp", ...).
         ldapTemplate.bind(dn, null, attrs);
 
         return dn;
@@ -195,50 +195,50 @@ public class PersonCreationService {
 }
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. `LdapNameBuilder` xây DN có cấu trúc đúng và escape giá trị RDN; không nối trực tiếp đầu vào người dùng thành DN.
-2. `Attributes` chứa các dữ liệu mà client muốn lưu và những trường cần đáp ứng schema.
-3. `ldapTemplate.bind(dn, null, attrs)` gửi yêu cầu tạo entry đến LDAP server; đối số `null` ở vị trí object tuân theo cách dùng phổ biến khi bind bằng JNDI attributes.
-4. LDAP server xác minh parent, DN trùng, objectClass, cú pháp, ACL và các quy tắc bổ sung.
-5. Nếu thao tác thành công, server có thể tự tạo hoặc ghi các operational attribute tương ứng; hàm `bind` không trả về một đối tượng chứa toàn bộ giá trị được server sinh.
+1. `LdapNameBuilder` constructs a well-formed DN and escapes RDN values; never concatenate raw user input into a DN.
+2. `Attributes` holds the data the client wants to store and fields required by the schema.
+3. `ldapTemplate.bind(dn, null, attrs)` sends the entry-creation request to the LDAP server; `null` as the object argument follows the standard convention when binding via JNDI attributes.
+4. The LDAP server validates parent existence, duplicate DN, objectClass, syntax, ACLs, and extra rules.
+5. If the operation succeeds, the server may auto-generate or record the corresponding operational attributes; `bind` does not return an object containing all server-generated values.
 
-> **Thận trọng:** Dữ liệu trong ví dụ chỉ thích hợp cho directory thử nghiệm có schema hỗ trợ `inetOrgPerson`. Nó **không** tự kích hoạt tài khoản đăng nhập, không tạo mật khẩu và không chắc đáp ứng mọi chính sách nhân sự hoặc cấu hình Active Directory.
+> **Caution:** The data in this example is suitable only for a test directory whose schema supports `inetOrgPerson`. It **does not** enable a login account, create a password, or necessarily satisfy every HR policy or Active Directory configuration.
 
-### Tại sao không gửi giá trị generated ngay từ client?
+### Why Not Send Generated Values Directly from the Client?
 
-Một cách làm sai thường gặp:
+A common mistake:
 
 ~~~java
-// Không làm như vậy cho server-managed attributes:
+// Do not do this for server-managed attributes:
 attrs.put("entryUUID", "my-own-id");
 attrs.put("createTimestamp", "20261127000000Z");
 ldapTemplate.bind(dn, null, attrs);
 ~~~
 
-LDAP server có thể từ chối với lỗi **constraint violation**, **schema violation**, **insufficient access** hoặc lỗi cụ thể khác vì thuộc tính do server quản lý và không cho phép user tự đặt. Kể cả khi một server cho phép cách ghi riêng theo quyền quản trị, logic ứng dụng vẫn phải tuân thủ hợp đồng nhà cung cấp và quy trình nhập dữ liệu; không nên coi đó là thao tác bind thông thường.
+The LDAP server may reject this with a **constraint violation**, **schema violation**, **insufficient access**, or another specific error because those attributes are server-managed and cannot be arbitrarily set by users. Even when a server supports special administrative import mechanisms, application logic must follow vendor contracts and data-import workflows rather than treating it as a normal bind.
 
-## 5. Đọc lại thuộc tính được sinh sau khi tạo
+## 5. Reading Back Generated Attributes After Creation
 
-Một sai lầm phổ biến là tưởng rằng `attrs` trong ví dụ trên tự được bổ sung `entryUUID` hoặc `createTimestamp` ngay khi `bind` trả về. Thực tế, `attrs` là đối tượng **client đã chuẩn bị**. Để có thông tin server đã lưu, phải **lookup hoặc search lại** entry.
+A common misconception is assuming `attrs` in the example above automatically gets populated with `entryUUID` or `createTimestamp` as soon as `bind` returns. In reality, `attrs` is the **client-prepared** object. To obtain what the server actually stored, you must **look up or search** the entry again.
 
-### 5.1. Vì sao lookup mặc định có thể không thấy?
+### 5.1. Why Might a Default Lookup Not Show Them?
 
-LDAP phân biệt các **user attributes** với **operational attributes**. Theo hành vi LDAP Search thông thường, khi client không nêu rõ thuộc tính cần lấy, server trả về các user attributes được phép đọc, còn nhiều operational attributes **không xuất hiện mặc định**.
+LDAP distinguishes **user attributes** from **operational attributes**. Under standard LDAP Search behavior, when the client does not explicitly specify which attributes to retrieve, the server returns readable user attributes, while many operational attributes **do not appear by default**.
 
-Vì vậy, đoạn mã tương tự:
+Consequently, code like:
 
 ~~~java
-// Có thể không thấy createTimestamp, dù server có quản lý nó.
+// May not show createTimestamp, even if the server manages it.
 var context = ldapTemplate.lookupContext(dn);
 String createdAt = context.getStringAttribute("createTimestamp");
 ~~~
 
-có thể trả `null`. Giá trị `null` **chưa đủ chứng minh** rằng server không ghi thuộc tính; cần hỏi đúng danh sách attribute, kiểm tra ACL và khả năng server.
+may return `null`. Receiving `null` **is not enough to prove** the server did not record the attribute; you must request the exact attribute list and check ACLs and server capabilities.
 
-### 5.2. Yêu cầu tên operational attribute cụ thể
+### 5.2. Requesting Specific Operational Attribute Names
 
-`LdapTemplate` có overload `lookup` cho phép chỉ định những tên thuộc tính cần trả về:
+`LdapTemplate` provides `lookup` overloads that let you specify which attribute names to return:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -251,7 +251,7 @@ import javax.naming.directory.Attributes;
 import org.springframework.ldap.core.AttributesMapper;
 import org.springframework.ldap.core.LdapTemplate;
 
-// dn là Name đã tạo ở ví dụ trên.
+// dn is the Name created in the example above.
 String[] requested = {
     "entryUUID",
     "createTimestamp",
@@ -264,7 +264,7 @@ AttributesMapper<Map<String, String>> mapper = attrs -> {
     for (String attrId : requested) {
         Attribute attr = attrs.get(attrId);
         if (attr != null && attr.size() > 0) {
-            // Chỉ áp dụng cho các attribute dạng chuỗi trong ví dụ này.
+            // Applies only to string attributes in this example.
             values.put(attrId, String.valueOf(attr.get()));
         }
     }
@@ -278,21 +278,21 @@ Map<String, String> generated = ldapTemplate.lookup(
     mapper
 );
 
-// Các giá trị có thể thiếu theo server/ACL:
+// Values may be absent depending on server/ACL:
 // generated.get("entryUUID")
 // generated.get("createTimestamp")
 // generated.get("creatorsName")
 ~~~
 
-Đoạn mã trên minh họa cách **yêu cầu và đọc**, không khẳng định mỗi server trả đủ ba thuộc tính. Với Active Directory, `objectGUID` là dữ liệu nhị phân, phải yêu cầu và giải mã theo kiểu binary đúng, không dùng mặc định `String.valueOf(attr.get())` để tạo GUID.
+The snippet illustrates how to **request and read**, not a guarantee that every server returns all three attributes. In Active Directory, `objectGUID` is binary data and must be requested and decoded as binary rather than using `String.valueOf(attr.get())` to build a GUID.
 
-**Quy trình đúng:** tạo entry thành công → lookup tên thuộc tính cần thiết → kiểm tra thuộc tính trả về → lưu hoặc sử dụng giá trị server đã sinh. Nếu giá trị không có, trước hết kiểm tra hỗ trợ, ACL và chính sách trả về thuộc tính; không tự phát sinh một `entryUUID` “thay thế” rồi giả vờ đó là mã do directory cấp.
+**Proper workflow:** create entry successfully → look up required attribute names → inspect returned attributes → store or use server-generated values. If a value is missing, first check server support, ACLs, and attribute-return policies; never invent a "substitute" `entryUUID` and pretend it came from the directory.
 
-### 5.3. Cơ chế chọn operational attributes bằng `+`
+### 5.3. Selecting Operational Attributes with `+`
 
-Theo RFC 3673, LDAP có ký hiệu chọn thuộc tính `+` để yêu cầu **tất cả operational attributes** được server cho phép trả về. Trong khi đó, ký hiệu `*` chọn các **user attributes**.
+Per RFC 3673, LDAP defines the attribute selector `+` to request **all operational attributes** the server permits returning. Meanwhile, `*` selects **user attributes**.
 
-Ví dụ lệnh kiểm tra với công cụ `ldapsearch` trên máy chủ hỗ trợ:
+Example verification command with `ldapsearch` on a supporting server:
 
 ~~~bash
 ldapsearch -H ldaps://ldap.example.org \
@@ -301,75 +301,75 @@ ldapsearch -H ldaps://ldap.example.org \
   -s base "(objectClass=*)" "*" "+"
 ~~~
 
-Lệnh yêu cầu cả user attributes và operational attributes mà server cho phép đọc. Không phải mọi directory hoặc client đều hỗ trợ lựa chọn `+` theo cùng cách; trong ứng dụng chạy thật, **yêu cầu rõ thuộc tính cần dùng** thường phù hợp hơn vì giảm dữ liệu truyền và tránh lộ thông tin không cần thiết.
+This command requests both user attributes and operational attributes readable by the account. Not every directory or client supports the `+` selector identically; in production applications, **explicitly requesting only the needed attributes** is usually preferable to reduce payload size and avoid exposing unnecessary data.
 
-Các tên `+` và `*` ở đây là **selector của LDAP Search**, không phải tên attribute có thể ghi bằng `bind`.
+Here `+` and `*` are **LDAP Search selectors**, not attribute names writable via `bind`.
 
-## 6. Server-side default hoạt động như thế nào?
+## 6. How Do Server-Side Defaults Work?
 
-Ngoài thuộc tính do directory quản lý, một số LDAP server còn cho phép cấu hình **giá trị mặc định phía server** bằng plugin, overlay, rule hoặc module riêng.
+Beyond directory-managed attributes, some LDAP servers allow configuring **server-side default values** using plugins, overlays, rules, or custom modules.
 
-Giả sử một directory đã cấu hình plugin khởi tạo người dùng mới với quy tắc nghiệp vụ:
+Suppose a directory configured a user-onboarding plugin with the business rule:
 
 ~~~text
-Khi bind entry inetOrgPerson dưới ou=people:
-  nếu thuộc tính employeeType chưa được cung cấp
-    → tự đặt employeeType = "internal"
+When binding an inetOrgPerson entry under ou=people:
+  if the employeeType attribute is not provided
+    → automatically set employeeType = "internal"
 ~~~
 
-Nếu server và schema cho phép cấu hình này, sau khi tạo entry và lookup lại có thể thấy:
+If the server and schema permit this configuration, after creating the entry and looking it up again you may see:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
 employeeType: internal
 ~~~
 
-**Đây là tình huống giả định để minh họa**, không phải một mặc định chuẩn có sẵn của OpenLDAP, Active Directory hay Spring LDAP. Với server khác, hoàn toàn có thể **không tồn tại** `employeeType` hoặc giá trị do plugin đặt khác.
+**This is a hypothetical scenario for illustration**, not a built-in standard default of OpenLDAP, Active Directory, or Spring LDAP. On another server, `employeeType` might **not exist** at all or a plugin might assign a different value.
 
-### Phân biệt ba nơi cung cấp giá trị
+### Distinguishing Three Sources of Values
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu tạo entry"] --> B{"Giá trị do ai quyết định?"}
-    B -->|"Client"| C["Gửi trong Attributes của bind"]
-    B -->|"Schema yêu cầu"| D["Client cung cấp hoặc server phải có cơ chế hợp lệ"]
-    B -->|"Server policy / plugin"| E["Server có thể bổ sung khi xử lý tạo"]
-    C --> F["Entry đã lưu"]
+    A["Entry creation request"] --> B{"Who determines the value?"}
+    B -->|"Client"| C["Sent in Attributes of bind"]
+    B -->|"Required by schema"| D["Client provides or server must have valid mechanism"]
+    B -->|"Server policy / plugin"| E["Server may populate during creation processing"]
+    C --> F["Stored entry"]
     D --> F
     E --> F
-    F --> G["Lookup lại để xác minh"]
+    F --> G["Look up again to verify"]
 ~~~
 
-Ví dụ đối với trường `employeeType`:
+Example for the `employeeType` field:
 
-| Cách thực hiện | Kết quả | Hệ quả vận hành |
+| Approach | Result | Operational consequence |
 | --- | --- | --- |
-| Ứng dụng gửi `employeeType=internal` | Giá trị xuất phát từ client | Có thể kiểm thử ngay ở lớp ứng dụng, nhưng cần thống nhất giữa các client |
-| Server tự gán `employeeType=internal` | Giá trị do policy/plugin khi tạo | Các client dùng chung chính sách, nhưng phụ thuộc cấu hình và phiên bản server |
-| Schema chỉ cho phép `employeeType` nhưng không đặt policy | Không có giá trị nếu client bỏ qua | Không phát sinh default chỉ vì attribute là `MAY` |
-| Server đánh dấu attribute là bắt buộc nhưng không tự gán | Bind thiếu dữ liệu sẽ thất bại | Client phải gửi giá trị hoặc có rule tạo hợp lệ |
+| Application sends `employeeType=internal` | Value originates from client | Immediately testable in the app layer, but requires consistency across clients |
+| Server auto-assigns `employeeType=internal` | Value set by policy/plugin during creation | Shared policy across clients, but coupled to server config and version |
+| Schema permits `employeeType` without policy | No value if omitted by client | No default generated merely because an attribute is `MAY` |
+| Server marks attribute required without auto-assigning | Bind missing data will fail | Client must supply value or have a valid generation rule |
 
-**Không có mặc định nào được đảm bảo chỉ bằng việc sử dụng `LdapTemplate.bind(...)`.** Server-side defaults phải được mô tả bằng tài liệu cấu hình và xác minh bằng kiểm thử với đúng LDAP server mục tiêu.
+**No defaults are guaranteed simply by calling `LdapTemplate.bind(...)`.** Server-side defaults must be documented in configuration specs and verified by testing against the exact target LDAP server.
 
-### 6.1. Thứ tự kiểm tra và chính sách bổ sung
+### 6.1. Evaluation Order and Additional Policies
 
-Tùy triển khai, LDAP server có thể kiểm tra schema, gọi plugin, gán giá trị và áp chính sách ở các giai đoạn khác nhau. Không nên viết logic ứng dụng dựa trên giả định cố định về thứ tự nội bộ mà server không công bố.
+Depending on implementation, an LDAP server may validate schema, invoke plugins, assign values, and enforce policies at different stages. Never write application logic around unannounced assumptions about internal server ordering.
 
-Một số hệ thống có chính sách chỉ đặt default khi trường vắng mặt, một số ghi đè giá trị client, một số từ chối yêu cầu trái policy. Khi cần tính nhất quán, hãy định nghĩa rõ:
+Some systems only apply defaults when a field is absent, some overwrite client values, and some reject requests violating policy. When consistency matters, clearly define:
 
-- Khi client **không gửi** attribute, server làm gì?
-- Khi client gửi giá trị **khác mặc định**, server cho phép, thay thế hay từ chối?
-- Khi người dùng sửa attribute sau khi tạo, default có còn được áp lại không?
-- Khi di chuyển entry sang OU khác, policy có phụ thuộc parent DN và tự thay đổi dữ liệu không?
-- Quyền đọc/ghi thuộc tính mặc định được áp thế nào?
+- When the client **omits** the attribute, what does the server do?
+- When the client sends a value **other than the default**, does the server allow, replace, or reject it?
+- When a user edits the attribute after creation, is the default re-applied?
+- When moving an entry to another OU, does the policy depend on the parent DN and alter data automatically?
+- How are read/write permissions enforced on defaulted attributes?
 
-Cần kiểm thử cả **bind** và **modifyAttributes** vì không phải plugin nào cũng chạy theo cùng một cách ở cả hai thao tác.
+Test both **bind** and **modifyAttributes**, as not every plugin behaves the same across both operations.
 
-## 7. Dùng các giá trị generated trong nghiệp vụ
+## 7. Using Generated Values in Business Logic
 
-### 7.1. DN và mã định danh do server cấp
+### 7.1. DNs and Server-Issued Identifiers
 
-DN có thể đổi khi một entry được **rename** hoặc **move**:
+A DN can change when an entry is **renamed** or **moved**:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
@@ -377,54 +377,54 @@ uid=lan,ou=people,dc=example,dc=org
 uid=lan,ou=alumni,dc=example,dc=org
 ~~~
 
-Nếu directory cung cấp mã định danh entry có tính ổn định qua đổi DN, ứng dụng có thể dùng giá trị đó để đối soát. Ví dụ:
+If the directory provides an entry identifier that stays stable across DN changes, the application can use it for reconciliation. For example:
 
-- Trên OpenLDAP/các hệ hỗ trợ RFC 4530, dùng `entryUUID` nếu thực sự có, nếu ACL cho phép đọc.
-- Trên Active Directory, cân nhắc `objectGUID` với cách xử lý giá trị nhị phân phù hợp.
-- Nếu hệ thống không cung cấp định danh tương đương, cần chiến lược nhận diện riêng do ứng dụng và nghiệp vụ xác định.
+- On OpenLDAP / RFC 4530-compliant systems, use `entryUUID` if genuinely supported and readable per ACLs.
+- On Active Directory, consider `objectGUID` with proper binary handling.
+- If the system provides no equivalent identifier, define a dedicated identification strategy at the application and business layers.
 
-**Không đồng nhất** `uid`, DN và `entryUUID`: `uid` là thuộc tính được cấp theo chính sách, DN là tên đường dẫn có thể đổi, còn `entryUUID` trên hệ hỗ trợ là mã định danh do server quản lý.
+**Do not equate** `uid`, DN, and `entryUUID`: `uid` is a policy-assigned attribute, DN is a mutable path name, and `entryUUID` (on supporting systems) is a server-managed identifier.
 
-### 7.2. Dấu thời gian tạo và sửa
+### 7.2. Creation and Modification Timestamps
 
-`createTimestamp` và `modifyTimestamp` thường biểu diễn thời gian theo **LDAP Generalized Time**, chẳng hạn:
+`createTimestamp` and `modifyTimestamp` are usually formatted in **LDAP Generalized Time**, such as:
 
 ~~~text
 20261127032000Z
 ~~~
 
-Giá trị kết thúc bằng `Z` thể hiện UTC trong ví dụ. Cần parse đúng định dạng và biến thể được LDAP/server sử dụng (có thể có phần giây phân số hoặc offset theo cú pháp), rồi mới chuyển sang `Instant` hoặc múi giờ hiển thị.
+The trailing `Z` indicates UTC in this example. Parse the exact format and variants used by your LDAP server (which may include fractional seconds or offsets per syntax) before converting to an `Instant` or display time zone.
 
-Không đọc rồi ghi đè lại `createTimestamp` bằng thời gian từ máy ứng dụng. Đồng hồ ứng dụng, đồng hồ directory server, replication và độ trễ đọc có thể khác nhau. Với nghiệp vụ cần “thời điểm giao dịch” của hệ thống ứng dụng, hãy lưu dấu thời gian riêng theo thiết kế thay vì gán lại thuộc tính máy chủ quản lý.
+Never read and then overwrite `createTimestamp` with the application server's clock. Application clocks, directory clocks, replication, and read delays can differ. For business logic needing an application-level "transaction timestamp", store a separate timestamp by design rather than rewriting server-managed attributes.
 
-### 7.3. Ai là “người tạo” entry?
+### 7.3. Who Is the "Creator" of the Entry?
 
-`creatorsName` thường ghi nhận **danh tính LDAP mà server nhìn thấy trong thao tác tạo**, ví dụ DN của service account đang bind. Nếu một web app dùng cùng tài khoản dịch vụ cho mọi thao tác, `creatorsName` không nhất thiết chỉ ra nhân viên cuối đã bấm nút “Tạo”.
+`creatorsName` typically records **the LDAP identity the server saw during the creation operation**, such as the bound service account's DN. If a web app shares one service account across all requests, `creatorsName` will not identify which end employee clicked the "Create" button.
 
-Vì vậy:
+Therefore:
 
-- Không dùng `creatorsName` làm bằng chứng duy nhất về **người dùng cuối** đã yêu cầu tạo dữ liệu.
-- Nếu nghiệp vụ cần audit user thật, ghi nhận trong hệ thống audit có kiểm soát, kết hợp thông tin phiên và thao tác.
-- Tránh công khai không cần thiết DN tài khoản dịch vụ qua API hoặc log.
+- Do not rely on `creatorsName` as sole proof of the **end user** who requested the creation.
+- If business logic requires real-user auditing, record it in a controlled audit system combining session and action metadata.
+- Avoid unnecessarily exposing service-account DNs in APIs or logs.
 
-## 8. Lỗi thường gặp và cách khắc phục
+## 8. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| `createTimestamp` không xuất hiện sau bind | Lookup không yêu cầu operational attributes, server không hỗ trợ hoặc ACL ẩn thuộc tính | Lookup có danh sách attrIds rõ ràng, kiểm tra server/schema/ACL |
-| Bind thất bại khi gửi `entryUUID` | Server quản lý thuộc tính, không cho client tự gán | Bỏ thuộc tính khỏi request; đọc lại sau tạo |
-| Bind thiếu `sn` bị từ chối | `person` yêu cầu `sn` theo schema | Cung cấp giá trị bắt buộc; không kỳ vọng server tạo mặc định |
-| Không thấy `employeeType` được tự điền | Server không cấu hình rule/plugin như dự kiến | Kiểm tra chính sách tại đúng môi trường và thử lookup sau tạo |
-| Code chạy trên OpenLDAP nhưng lỗi với AD | Tên/kiểu operational attribute và schema khác | Thiết kế adapter theo provider, không suy diễn tương đương |
-| Giá trị `creatorsName` khác nhân viên tạo trên UI | Server ghi service account bind | Dùng audit nghiệp vụ cho danh tính user cuối |
-| Tạo cùng DN hai lần | DN đã được dùng, không phải default/generation | Xử lý `NameAlreadyBoundException` và quy tắc định danh |
-| Không xem được thuộc tính sau tạo | ACL không cho đọc hoặc replication chưa đồng bộ | Xem quyền read và vị trí máy chủ được truy vấn |
-| Tự kiểm tra rồi gọi bind vẫn gặp trùng DN | Entry có thể được tạo bởi client khác giữa hai lệnh | Bắt lỗi ngay tại `bind`; không tin tuyệt đối vào bước check |
-| Dữ liệu nhạy cảm lộ qua logging | Log tất cả attribute hoặc phản hồi LDAP | Chỉ log thông tin cần thiết; bảo vệ TLS và quyền truy cập |
+| `createTimestamp` absent after bind | Lookup omitted operational attributes, server unsupported, or ACL hides attribute | Lookup with explicit attrIds list; check server/schema/ACL |
+| Bind fails when sending `entryUUID` | Server manages attribute and disallows client assignment | Omit attribute from request; read back after creation |
+| Bind missing `sn` rejected | `person` requires `sn` per schema | Provide required value; do not expect server default |
+| Expected `employeeType` not auto-filled | Server lacks the expected rule/plugin config | Check policy on exact target environment and test post-create lookup |
+| Code works on OpenLDAP but fails on AD | Operational attribute names/types and schemas differ | Design provider-specific adapters; do not assume equivalence |
+| `creatorsName` differs from UI creator | Server records the bound service account | Use business audit logs for end-user identity |
+| Creating same DN twice | DN already in use, not a default/generation issue | Handle `NameAlreadyBoundException` and identifier rules |
+| Cannot view attributes after creation | ACL denies read or replication has not synced | Check read permissions and which server is queried |
+| Self-check then bind still hits duplicate DN | Another client created entry between the two calls | Catch duplicate error right on `bind`; never trust pre-check alone |
+| Sensitive data exposed in logs | Logging all attributes or raw LDAP responses | Log only necessary metadata; protect TLS and access |
 
-### Bắt đúng lỗi khi tạo entry
+### Catching the Right Errors When Creating Entries
 
-Một chương trình tạo dữ liệu nên phân biệt lỗi **đã có DN**, **schema không hợp lệ** và **thiếu quyền**. Ví dụ:
+A provisioning program should distinguish **DN already exists**, **invalid schema**, and **insufficient permissions**. Example:
 
 ~~~java
 import org.springframework.ldap.NameAlreadyBoundException;
@@ -434,71 +434,71 @@ import org.springframework.ldap.SchemaViolationException;
 try {
     ldapTemplate.bind(dn, null, attrs);
 } catch (NameAlreadyBoundException ex) {
-    // Entry đã có tại DN này; báo xung đột thay vì ghi đè.
+    // Entry already exists at this DN; report conflict instead of overwriting.
 } catch (SchemaViolationException ex) {
-    // Thiếu objectClass/attribute, hoặc vi phạm schema.
+    // Missing objectClass/attribute, or schema violation.
 } catch (NoPermissionException ex) {
-    // Tài khoản bind không có quyền tạo child ở parent.
+    // Bind account lacks permission to create children under parent.
 }
 ~~~
 
-Đoạn mã minh họa việc phân loại lỗi; không nên nuốt ngoại lệ rồi báo tạo thành công. Nếu cần triển khai cụ thể, chuyển thành lỗi nghiệp vụ hoặc lỗi vận hành có thông điệp phù hợp.
+This snippet illustrates error classification; never swallow exceptions and report success. In real implementations, translate them into domain or operational errors with appropriate messages.
 
-## 9. Kiểm thử generated attribute và server default
+## 9. Testing Generated Attributes and Server Defaults
 
-Nên dùng LDAP server thử nghiệm có schema và policy tương ứng với môi trường mục tiêu. Có thể sử dụng một server riêng hoặc test container phù hợp; mục tiêu là **quan sát hành vi thật của server**. Mock `LdapTemplate` chỉ kiểm tra việc ứng dụng gọi API, không chứng minh giá trị được sinh.
+Use a test LDAP server whose schema and policies match the target environment. You can run a dedicated server or an appropriate test container; the goal is to **observe real server behavior**. Mocking `LdapTemplate` only tests that the application calls the API and does not prove values are generated.
 
-| Ca thử | Thiết lập | Kỳ vọng |
+| Test case | Setup | Expectation |
 | --- | --- | --- |
-| Tạo entry tối thiểu hợp lệ | Cung cấp DN, objectClass và các trường MUST | Bind thành công; lookup lại được entry |
-| Đọc operational attribute | Server hỗ trợ `createTimestamp` và cho phép đọc | Yêu cầu rõ tên thuộc tính sẽ nhận giá trị tương ứng |
-| Lookup mặc định không hiện thuộc tính | Gọi lookup không chọn operational attributes | Không kết luận server không có thuộc tính |
-| Định danh do server cấp | Server hỗ trợ `entryUUID` hoặc cơ chế tương đương | Giá trị được tạo và đọc theo đúng provider |
-| Chặn client tự ghi attribute vận hành | Cố gửi `createTimestamp` khi bind | Server từ chối theo schema/chính sách, không ghi giá trị giả |
-| Thiếu trường bắt buộc | Bỏ `sn` của `person` | Bind thất bại nếu server thực thi schema |
-| Có rule default phía server | Bỏ `employeeType` khi bind trên server thử nghiệm đã cấu hình rule | Lookup lại nhận giá trị policy mong đợi |
-| Không có rule default | Bỏ `employeeType` trên server không có rule | Không tự xuất hiện giá trị |
-| Client gửi giá trị khác default | Tạo với `employeeType=external` | Hành vi đúng như chính sách server đã định nghĩa |
-| Update sau tạo | Sửa `mail` hoặc `description` | Kiểm tra `modifyTimestamp` và policy update nếu server hỗ trợ |
-| Đổi DN | Move/rename entry đã tạo | Kiểm tra định danh ổn định của server, nếu hỗ trợ |
-| Thiếu quyền đọc operational attribute | Bind dưới account có quyền create nhưng quyền read bị hạn chế | Phân biệt trường hợp ACL ẩn với giá trị chưa được sinh |
-| Tạo trùng DN | Gọi bind lại cùng DN | Nhận lỗi trùng tên và giữ dữ liệu entry gốc |
+| Create minimal valid entry | Provide DN, objectClass, and MUST fields | Bind succeeds; entry can be looked up |
+| Read operational attribute | Server supports `createTimestamp` and grants read | Requesting explicit attribute name returns matching value |
+| Default lookup omits attribute | Call lookup without selecting operational attributes | Do not conclude server lacks the attribute |
+| Server-issued identifier | Server supports `entryUUID` or equivalent | Value is generated and read per provider rules |
+| Block client writing operational attribute | Attempt sending `createTimestamp` during bind | Server rejects per schema/policy; no fake value stored |
+| Missing required field | Omit `sn` of `person` | Bind fails if server enforces schema |
+| Server-side default rule active | Omit `employeeType` on configured test server | Post-create lookup returns expected policy value |
+| No default rule | Omit `employeeType` on unconfigured server | Value does not appear automatically |
+| Client sends non-default value | Create with `employeeType=external` | Behavior matches defined server policy |
+| Post-create update | Modify `mail` or `description` | Verify `modifyTimestamp` and update policy if supported |
+| DN change | Move/rename created entry | Verify server's stable identifier, if supported |
+| Lacks read permission on operational attribute | Bind as account allowed to create but restricted on read | Distinguish ACL hiding from ungenerated value |
+| Duplicate DN creation | Call bind again with same DN | Receives duplicate-name error and preserves original entry |
 
-### Tình huống thực hành
+### Practical Scenario
 
-Một dịch vụ nhân sự muốn tạo tài khoản mới và lưu mã định danh do directory cấp vào database nội bộ. Hãy thiết kế quy trình:
+An HR service wants to create a new account and save the directory-issued identifier into an internal database. Design the workflow:
 
-1. Kiểm tra `uid` do ứng dụng cấp và chuẩn bị đầy đủ attribute bắt buộc theo schema.
-2. Dựng DN bằng `LdapNameBuilder`, gửi `LdapTemplate.bind(...)` bằng kết nối được bảo vệ qua LDAPS/StartTLS.
-3. Khi bind thành công, gọi lookup yêu cầu **đúng thuộc tính định danh server hỗ trợ** (`entryUUID` hoặc loại tương đương).
-4. Nếu không nhận được ID, phân loại nguyên nhân: server không hỗ trợ, ACL không cho đọc, dữ liệu chưa sẵn sàng hay cấu hình khác.
-5. Lưu mối liên kết giữa ID nội bộ và ID LDAP; đặt quy tắc retry/đối soát khi bind đã thành công nhưng việc lưu database thất bại.
-6. Kiểm thử lại quy trình với một account có quyền tối thiểu và không ghi giá trị nhạy cảm trong log.
+1. Validate the application-supplied `uid` and prepare all schema-required attributes.
+2. Construct the DN with `LdapNameBuilder`, sending `LdapTemplate.bind(...)` over an LDAPS/StartTLS-protected connection.
+3. Upon successful bind, call lookup requesting the **exact identifier attribute supported by the server** (`entryUUID` or equivalent).
+4. If no ID is returned, classify the cause: unsupported by server, ACL denies read, data not yet ready, or misconfiguration.
+5. Persist the mapping between the internal ID and LDAP ID; define retry/reconciliation rules if bind succeeded yet saving to the database failed.
+6. Retest the workflow using a least-privilege account and ensure no sensitive values are logged.
 
-> Lưu ý về tính nhất quán: LDAP bind và lệnh insert/update database thông thường là **hai hệ thống giao dịch khác nhau**. Không mặc định cả hai sẽ tự rollback cùng lúc. Cần cơ chế đối soát hoặc quy trình bù trừ phù hợp.
+> Note on consistency: LDAP bind and standard database insert/update statements belong to **two separate transactional systems**. Never assume both automatically roll back together. Put reconciliation or compensating workflows in place.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. `objectClass` cho phép thuộc tính `mail` (`MAY`). Điều đó có đồng nghĩa server sẽ tự gán `mail` khi client không gửi không?
-2. Vì sao lookup mặc định không trả `createTimestamp` chưa đủ để khẳng định thuộc tính chưa được sinh?
-3. `entryUUID` và `objectGUID` có phải cùng tên/kiểu dữ liệu trên mọi LDAP server không?
-4. Vì sao không nên tự ghi `createTimestamp` vào `BasicAttributes` trước khi gọi `bind`?
-5. `creatorsName` có luôn chỉ ra nhân viên cuối cùng thực hiện thao tác trên giao diện web không?
-6. Một server tự đặt `employeeType=internal` nhờ plugin. Nếu chuyển sang server khác không có plugin đó, ứng dụng phải làm gì?
-7. Sau khi tạo entry thành công, lookup ID thất bại do thiếu quyền. Bạn nên xử lý thế nào để không vô tình tạo thêm entry trùng?
-8. Với đồng bộ dữ liệu qua nhiều hệ thống, vì sao cần đối soát sau khi lưu ID do LDAP server cấp?
+1. `objectClass` permits the `mail` attribute (`MAY`). Does that mean the server will auto-populate `mail` when omitted by the client?
+2. Why is a default lookup failing to return `createTimestamp` insufficient to conclude the attribute was not generated?
+3. Do `entryUUID` and `objectGUID` share the same name and data type across all LDAP servers?
+4. Why shouldn't you write `createTimestamp` into `BasicAttributes` before calling `bind`?
+5. Does `creatorsName` always identify the end employee who clicked the button in a web UI?
+6. One server automatically sets `employeeType=internal` via a plugin. If migrating to another server without that plugin, what must the application do?
+7. After creating an entry successfully, looking up the ID fails due to missing permissions. How should you handle this without accidentally creating a duplicate entry?
+8. When syncing data across multiple systems, why is reconciliation needed after saving an LDAP server-issued ID?
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Trong **Spring LDAP**, `LdapTemplate.bind(...)` gửi dữ liệu tạo entry đến LDAP server; các thuộc tính **do server sinh hoặc quản lý** phải được xác minh bằng việc đọc lại. Operational attributes như `createTimestamp`, `creatorsName` và `modifyTimestamp` thường không xuất hiện trong kết quả tra cứu mặc định nếu không được yêu cầu. Những thuộc tính định danh như `entryUUID` hay `objectGUID` tùy directory, khác nhau về tên và biểu diễn.
+In **Spring LDAP**, `LdapTemplate.bind(...)` sends entry-creation data to the LDAP server; attributes **generated or managed by the server** must be verified by reading the entry back. Operational attributes such as `createTimestamp`, `creatorsName`, and `modifyTimestamp` typically do not appear in default lookup results unless explicitly requested. Identifier attributes like `entryUUID` or `objectGUID` are directory-specific, differing in name and representation.
 
-**Schema không tự tạo default cho mọi thuộc tính.** Ứng dụng phải cung cấp dữ liệu bắt buộc, còn server-side default phụ thuộc plugin, chính sách và triển khai cụ thể. Thiết kế vững chắc cần phân biệt giá trị do client gửi, giá trị do server tự gán và thuộc tính operational; xử lý đúng lỗi bind, ACL, khác biệt nhà cung cấp và tình huống kết nối/hệ thống khác không đồng bộ.
+**Schemas do not automatically generate defaults for every attribute.** The application must supply required data, while server-side defaults depend on specific plugins, policies, and implementations. A solid design distinguishes client-sent values, server-assigned values, and operational attributes—handling bind errors, ACLs, vendor differences, and cross-system consistency failures properly.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): objectClass, schema, operational attributes và các thuộc tính vận hành chuẩn.
-- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP Add, Search và cách chọn thuộc tính cần trả về.
-- [RFC 3673 — LDAP All Operational Attributes](https://www.rfc-editor.org/rfc/rfc3673): selector `+` trong LDAP Search.
-- [RFC 4530 — Lightweight Directory Access Protocol (LDAP) entryUUID Operational Attribute](https://www.rfc-editor.org/rfc/rfc4530): thuộc tính `entryUUID` trên hệ hỗ trợ.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `bind(...)`, `lookup(...)` và `AttributesMapper`.
-- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): cách xây DN bằng `LdapNameBuilder`, làm việc với `ContextSource`.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): objectClass, schema, operational attributes, and standard operational fields.
+- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP Add, Search, and selecting returned attributes.
+- [RFC 3673 — LDAP All Operational Attributes](https://www.rfc-editor.org/rfc/rfc3673): `+` selector in LDAP Search.
+- [RFC 4530 — Lightweight Directory Access Protocol (LDAP) entryUUID Operational Attribute](https://www.rfc-editor.org/rfc/rfc4530): `entryUUID` attribute on supporting systems.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `bind(...)`, `lookup(...)`, and `AttributesMapper`.
+- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): building DNs with `LdapNameBuilder`, working with `ContextSource`.

@@ -1,23 +1,23 @@
-# Thiết kế collection, schema, chỉ mục và phạm vi dữ liệu trong Milvus
+# Designing Collections, Schemas, Indexes, and Data Scope in Milvus
 
-Milvus lưu embedding dưới dạng vector trong các collection. Một collection xác định cấu trúc dữ liệu, gồm khóa chính, trường vector và các trường scalar dùng để mô tả tài liệu, lọc kết quả hoặc giới hạn phạm vi truy vấn. Chỉ mục vector quyết định cách Milvus tìm các vector gần nhất; partition và partition key giúp thu hẹp tập dữ liệu cần tìm.
+Milvus stores embeddings as vectors inside collections. A collection defines the data structure, including the primary key, vector field(s), and scalar fields used to describe documents, filter results, or restrict query scope. Vector indexes govern how Milvus finds nearest vectors; partitions and partition keys help narrow the dataset being searched.
 
-Khi dùng Spring AI, `MilvusVectorStore` kết nối ứng dụng với Milvus và cung cấp API chung `VectorStore` để thêm `Document`, tìm kiếm semantic và lọc metadata. Tuy nhiên, thiết kế collection, index và cách phân vùng vẫn là quyết định ở tầng Milvus. Cần hiểu cấu trúc backend trước khi bật schema initialization hoặc đưa dữ liệu thật vào.
+When using Spring AI, `MilvusVectorStore` connects the application to Milvus and exposes the common `VectorStore` API to add `Document` items, run semantic search, and filter metadata. However, collection design, indexing, and partitioning remain Milvus-layer decisions. You need to understand the backend structure before enabling schema initialization or loading production data.
 
-Bài này tập trung vào Milvus trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`. Các ví dụ Spring AI tham chiếu tài liệu Spring AI 2.1.0; ví dụ native schema dùng Java Milvus SDK V2. Cú pháp và tính năng chi tiết phụ thuộc phiên bản Milvus/SDK đang triển khai.
+This lesson focuses on Milvus within the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module. Spring AI examples reference Spring AI 2.1.0 documentation; native schema examples use the Java Milvus SDK V2. Exact syntax and capabilities depend on the deployed Milvus and SDK versions.
 
-## 1. Collection là đơn vị dữ liệu và tìm kiếm
+## 1. Collection as the Unit of Data and Search
 
-Có thể hình dung collection gần giống một bảng trong cơ sở dữ liệu quan hệ:
+A collection can be thought of much like a table in a relational database:
 
-- **Collection** chứa các entity cùng tuân theo một schema.
-- **Entity** là một bản ghi, thường đại diện cho một chunk tài liệu đã embedding.
-- **Field** là thuộc tính của entity, chẳng hạn ID, nội dung, tenant, loại tài liệu hoặc vector.
-- **Index** tổ chức dữ liệu để truy vấn nhanh.
-- **Partition** chia collection thành các vùng dữ liệu nhỏ hơn.
-- **Database** chứa các collection.
+- **Collection** holds entities conforming to a single schema.
+- **Entity** is a record, typically representing one embedded document chunk.
+- **Field** is an attribute of an entity, such as ID, content, tenant, document type, or vector.
+- **Index** organizes data for fast querying.
+- **Partition** divides a collection into smaller data regions.
+- **Database** holds collections.
 
-Một ứng dụng RAG thường lưu mỗi chunk thành một entity. Mỗi entity có một ID, vector embedding, nội dung hoặc tham chiếu tới nội dung, cùng metadata để lọc và truy vết nguồn.
+A RAG application typically stores each chunk as one entity. Each entity has an ID, an embedding vector, content or a reference to content, plus metadata for filtering and source traceability.
 
 ```mermaid
 flowchart TD
@@ -34,116 +34,116 @@ flowchart TD
     C --> L[Entities: one row per chunk]
 ```
 
-Một collection nên gom những entity có cùng cách biểu diễn vector và cùng cấu trúc dữ liệu. Nếu hai nhóm dữ liệu dùng embedding model có dimension hoặc embedding space khác nhau, hãy cân nhắc tách collection hoặc tách vector field/index theo thiết kế được hỗ trợ. Không trộn các vector không tương thích chỉ vì chúng đều là mảng số.
+A collection should group entities sharing the same vector representation and data structure. If two datasets use embedding models with different dimensions or embedding spaces, consider splitting collections or separating vector fields/indexes as supported. Never mix incompatible vectors simply because both are arrays of numbers.
 
-## 2. Chọn ranh giới collection trước khi tạo schema
+## 2. Defining Collection Boundaries Before Creating a Schema
 
-Trước khi tạo collection, hãy trả lời các câu hỏi sau:
+Before creating a collection, answer these questions:
 
-1. Dữ liệu thuộc cùng một miền nghiệp vụ hay cần tách theo sản phẩm, môi trường hoặc loại tài liệu?
-2. Các document có dùng chung embedding model, dimension, metric và quy tắc tiền xử lý không?
-3. Những trường nào cần lọc thường xuyên trong truy vấn?
-4. Có cần cô lập dữ liệu theo tenant không? Mức cô lập là logic hay vật lý?
-5. Tập dữ liệu dự kiến có bao nhiêu chunk và tốc độ ghi/xóa ra sao?
-6. Collection có luôn nóng để tìm kiếm hay có nhóm dữ liệu ít được truy cập?
-7. Ứng dụng có cần truy vấn chéo tenant hoặc cần schema riêng theo khách hàng không?
+1. Does the data belong to one business domain, or should it be split by product, environment, or document type?
+2. Do the documents share the same embedding model, dimensions, metric, and preprocessing rules?
+3. Which fields must be filtered frequently in queries?
+4. Is tenant data isolation required? Should isolation be logical or physical?
+5. How many chunks are expected in the dataset, and what are the write/delete rates?
+6. Will the collection stay hot for search, or are some subsets rarely accessed?
+7. Does the application need cross-tenant queries or customer-specific schemas?
 
-Ví dụ phân chia:
+Example split:
 
-| Collection | Phạm vi | Lý do |
+| Collection | Scope | Rationale |
 |---|---|---|
-| `knowledge_vi_v1` | Tài liệu tiếng Việt, embedding profile A | Cùng schema và embedding space |
-| `knowledge_en_v1` | Tài liệu tiếng Anh, embedding profile B | Model hoặc cấu hình embedding khác |
-| `product_manuals_v1` | Hướng dẫn sản phẩm | Chính sách truy cập và vòng đời riêng |
-| `support_archive_v1` | Tài liệu hỗ trợ cũ | Có thể load/release theo nhu cầu |
+| `knowledge_vi_v1` | Vietnamese documents, embedding profile A | Shared schema and embedding space |
+| `knowledge_en_v1` | English documents, embedding profile B | Different model or embedding configuration |
+| `product_manuals_v1` | Product manuals | Separate access policy and lifecycle |
+| `support_archive_v1` | Legacy support documents | Can be loaded/released on demand |
 
-Không cần tạo một collection cho mỗi source nếu các nguồn có cùng schema và chính sách truy vấn. Quá nhiều collection làm tăng công việc quản trị, tạo index, load/release và theo dõi trạng thái.
+There is no need to create a collection per source if sources share the same schema and query policy. Too many collections increase administration, index creation, load/release, and status monitoring overhead.
 
-## 3. Thiết kế schema: primary key, vector và scalar fields
+## 3. Designing the Schema: Primary Key, Vector, and Scalar Fields
 
-Một schema Milvus cần ít nhất:
+A Milvus schema requires at least:
 
-- Một primary field để định danh entity.
-- Ít nhất một vector field để tìm kiếm tương đồng.
-- Các scalar field cần thiết cho metadata, lọc và trả kết quả.
+- A primary field to identify entities.
+- At least one vector field for similarity search.
+- Necessary scalar fields for metadata, filtering, and returning results.
 
-Với kho chunk tài liệu, có thể bắt đầu từ mô hình sau:
+For a document chunk store, you can start with the following model:
 
-| Field | Kiểu dữ liệu gợi ý | Vai trò |
+| Field | Recommended Data Type | Role |
 |---|---|---|
-| `chunk_id` | `VARCHAR` hoặc `INT64` | Primary key của chunk |
-| `embedding` | `FLOAT_VECTOR` | Vector do EmbeddingModel tạo |
-| `content` | `VARCHAR` hoặc trường nội dung phù hợp | Nội dung chunk nếu lưu trực tiếp |
-| `tenant_id` | `VARCHAR` | Phạm vi tenant |
-| `source_id` | `VARCHAR` | Nguồn tài liệu |
-| `source_version` | `VARCHAR` | Phiên bản nguồn |
-| `document_type` | `VARCHAR` | Loại tài liệu |
-| `chunk_index` | `INT64` | Vị trí chunk trong tài liệu |
-| `created_at` | Kiểu số hoặc thời gian phù hợp | Thời điểm ingestion |
-| `metadata` | `JSON` hoặc dynamic field | Thuộc tính linh hoạt |
+| `chunk_id` | `VARCHAR` or `INT64` | Chunk primary key |
+| `embedding` | `FLOAT_VECTOR` | Vector generated by EmbeddingModel |
+| `content` | `VARCHAR` or suitable content field | Chunk content if stored directly |
+| `tenant_id` | `VARCHAR` | Tenant scope |
+| `source_id` | `VARCHAR` | Document source |
+| `source_version` | `VARCHAR` | Source version |
+| `document_type` | `VARCHAR` | Document type |
+| `chunk_index` | `INT64` | Chunk position in document |
+| `created_at` | Suitable numeric or timestamp type | Ingestion timestamp |
+| `metadata` | `JSON` or dynamic field | Flexible attributes |
 
-Đừng thêm mọi thuộc tính có thể tưởng tượng vào schema. Hãy ưu tiên trường có ý nghĩa trong truy vấn, kiểm soát truy cập, vòng đời hoặc audit. Một field không được dùng trong filter, output hoặc vận hành có thể chỉ làm schema phức tạp hơn.
+Do not add every conceivable attribute to the schema. Prioritize fields meaningful for querying, access control, lifecycle, or auditing. A field unused in filters, outputs, or operations only complicates the schema.
 
-### Primary key và AutoID
+### Primary Key and AutoID
 
-Primary key trong Milvus nhận giá trị kiểu số nguyên 64-bit hoặc chuỗi VARCHAR. Có thể để Milvus tự sinh ID bằng AutoID hoặc để ứng dụng tự cấp ID.
+Milvus primary keys accept 64-bit integers or `VARCHAR` strings. You can let Milvus auto-generate IDs via AutoID or supply application-managed IDs.
 
-Với ingestion tài liệu, ID do ứng dụng quản lý thường hữu ích khi cần:
+For document ingestion, application-managed IDs are especially useful when you need to:
 
-- Retry một batch mà không tạo thêm chunk logic trùng lặp.
-- Xóa tất cả chunk của một source.
-- Đồng bộ vector record với source catalog.
-- Theo dõi phiên bản chunker và source version.
-- Ghi lại ID của chunk trong audit log.
+- Retry a batch without creating duplicate logical chunks.
+- Delete all chunks belonging to a source.
+- Synchronize vector records with a source catalog.
+- Track chunker versions and source versions.
+- Record chunk IDs in audit logs.
 
-Một ID ổn định có thể được tạo từ `sourceId`, `sourceVersion`, `chunkerFingerprint`, `chunkIndex` và `chunkHash`. Nếu dùng AutoID, cần lưu mapping ID được Milvus trả về để thực hiện xóa hoặc cập nhật sau này.
+A stable ID can be derived from `sourceId`, `sourceVersion`, `chunkerFingerprint`, `chunkIndex`, and `chunkHash`. If using AutoID, store the ID mapping returned by Milvus to support later deletions or updates.
 
-Không dùng source ID làm primary key cho mọi chunk của cùng tài liệu. Mỗi chunk cần một ID riêng.
+Never use the source ID as the primary key for every chunk of the same document. Each chunk needs its own unique ID.
 
-### Vector field và dimension
+### Vector Field and Dimensions
 
-Với embedding văn bản thông dụng, trường vector thường là `FLOAT_VECTOR`. Dimension phải bằng số phần tử do `EmbeddingModel` thực sự trả về.
+For standard text embeddings, the vector field is typically `FLOAT_VECTOR`. Dimensions must equal the exact number of elements returned by `EmbeddingModel`.
 
-Ví dụ model tạo vector 1.536 chiều thì field phải được khai báo với dimension 1.536. Khi thay model hoặc cấu hình output dimension, cần đánh giá việc tạo collection mới và tái embedding. Thay tên model trong application configuration không tự chuyển vector đã lưu sang embedding space mới.
+For example, if the model outputs 1,536-dimensional vectors, the field must declare dimension 1,536. When changing models or output dimension settings, plan to create a new collection and re-embed. Changing the model name in application configuration does not transform existing stored vectors into the new embedding space.
 
-Milvus còn hỗ trợ các kiểu vector khác như `FLOAT16_VECTOR`, `BFLOAT16_VECTOR`, `BINARY_VECTOR` và `SPARSE_FLOAT_VECTOR`. Chọn kiểu theo định dạng đầu ra và phép tìm kiếm của model. Không dùng `BINARY_VECTOR` cho embedding float thông thường.
+Milvus also supports other vector types such as `FLOAT16_VECTOR`, `BFLOAT16_VECTOR`, `BINARY_VECTOR`, and `SPARSE_FLOAT_VECTOR`. Choose the type matching your model's output format and search method. Never use `BINARY_VECTOR` for standard float embeddings.
 
-Milvus hỗ trợ nhiều vector field trong một collection ở các phiên bản hiện hành. Cách này có thể phục vụ hybrid hoặc multi-vector search, nhưng mỗi field cần dimension, index và metric phù hợp. Nếu ứng dụng chỉ dùng một `EmbeddingModel` và một luồng semantic search, một dense vector field thường dễ quản lý hơn.
+Current Milvus versions support multiple vector fields per collection. This enables hybrid or multi-vector search, though each field needs its own dimensions, index, and metric. If the application uses a single `EmbeddingModel` and a single semantic search flow, one dense vector field is usually simpler to manage.
 
-## 4. Scalar fields và metadata
+## 4. Scalar Fields and Metadata
 
-Scalar fields giúp giới hạn kết quả trước hoặc trong quá trình tìm kiếm vector. Với ứng dụng Spring AI, các trường thường có giá trị gồm:
+Scalar fields narrow results before or during vector search. For Spring AI applications, high-value fields include:
 
-- `tenant_id`: tenant được phép truy cập.
-- `source_id`: nguồn gốc của chunk.
-- `document_type`: loại nội dung.
-- `language`: ngôn ngữ.
-- `published_at`: thời điểm công bố.
-- `source_version`: revision nguồn.
-- `access_level`: mức phân quyền.
+- `tenant_id`: tenant permitted to access.
+- `source_id`: chunk origin.
+- `document_type`: content category.
+- `language`: language.
+- `published_at`: publication timestamp.
+- `source_version`: source revision.
+- `access_level`: authorization tier.
 
-Hãy chọn kiểu dữ liệu theo cách sử dụng. ID và nhãn phân loại thường là VARCHAR; số thứ tự/version số dùng INT64; thời điểm dùng kiểu thời gian hoặc số đã chuẩn hóa. Không lưu số cần so sánh số học thành chuỗi tùy ý.
+Select data types according to usage. IDs and classification labels are usually `VARCHAR`; sequence/version numbers use `INT64`; timestamps use an appropriate datetime or normalized numeric type. Do not store numbers requiring numeric comparisons as arbitrary strings.
 
-Các field thường dùng trong filter nên được khai báo tường minh và có scalar index phù hợp. Nếu một field chỉ xuất hiện ở một vài document và không tham gia truy vấn, có thể lưu trong JSON hoặc dynamic field.
+Fields frequently used in filters should be explicitly declared with appropriate scalar indexes. If a field appears only in a few documents and is not queried, it can live in a JSON or dynamic field.
 
-### JSON field và dynamic field
+### JSON Fields and Dynamic Fields
 
-Milvus có JSON field và dynamic field. Dynamic field là field JSON dành riêng tên `$meta`; khi bật dynamic schema, các key không được khai báo trong schema có thể được lưu dưới dạng key-value trong field này và vẫn có thể được dùng trong filter theo cú pháp tương ứng.
+Milvus provides both JSON fields and dynamic fields. A dynamic field is a reserved JSON field named `$meta`; when dynamic schema is enabled, keys not declared in the schema can be stored as key-value pairs inside this field and still be filtered using the corresponding syntax.
 
-Dynamic field hữu ích khi metadata thay đổi thường xuyên, nhưng không nên dùng nó làm nơi chứa mọi field quan trọng một cách thiếu kiểm soát:
+Dynamic fields are useful when metadata evolves frequently, but should not become an unchecked dumping ground for critical fields:
 
-- Field thường xuyên lọc nên trở thành scalar field có schema rõ ràng.
-- Cần kiểm tra hỗ trợ JSON path index và hiệu năng filter theo phiên bản Milvus.
-- Key động có thể tạo ra nhiều biến thể và khó quản lý chất lượng dữ liệu.
-- Cần thống nhất kiểu dữ liệu giữa các document.
+- Frequently filtered fields should be explicitly declared scalar fields.
+- Check JSON path index support and filter performance for your Milvus version.
+- Dynamic keys can introduce naming variants and complicate data quality management.
+- Keep value types consistent across documents.
 
-**Lưu ý khi dùng Spring AI:** thuộc tính `metadata-field-name` của `MilvusVectorStore` và dynamic field `$meta` của Milvus là hai khái niệm khác nhau. Spring AI adapter có cấu hình tên field metadata riêng; không giả định rằng bật dynamic field sẽ tự động thay thế field metadata mà adapter đang dùng.
+**Spring AI note:** `MilvusVectorStore`'s `metadata-field-name` property and Milvus's dynamic `$meta` field are two distinct concepts. The Spring AI adapter configures its own metadata field name; do not assume enabling dynamic fields automatically replaces the metadata field used by the adapter.
 
-## 5. Ví dụ tạo schema bằng Java Milvus SDK V2
+## 5. Schema Creation Example with Java Milvus SDK V2
 
-Ví dụ dưới đây minh họa schema native cho một collection tài liệu. Nó dùng khóa chuỗi ổn định, vector 1.536 chiều, các scalar field cho tenant/source và một partition key là `tenant_id`.
+The example below illustrates a native schema for a document collection. It uses a stable string primary key, 1,536-dimensional vectors, scalar fields for tenant/source, and `tenant_id` as a partition key.
 
-Đây là ví dụ quản trị schema bằng Java Milvus SDK V2. Nó không phải đoạn cấu hình auto-configuration của Spring AI; hãy dùng phiên bản SDK tương thích với cụm Milvus.
+This is a schema administration example using Java Milvus SDK V2. It is not Spring AI auto-configuration; use an SDK version compatible with your Milvus cluster.
 
 ```java
 import io.milvus.v2.common.DataType;
@@ -156,7 +156,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-// client đã được tạo và kết nối tới Milvus.
+// client has been created and connected to Milvus.
 CreateCollectionReq.CollectionSchema schema = client.createSchema();
 schema.setEnableDynamicField(true);
 
@@ -239,135 +239,135 @@ CreateCollectionReq createRequest = CreateCollectionReq.builder()
 client.createCollection(createRequest);
 ```
 
-Một số điểm cần chú ý:
+Several points to note:
 
-- `1536` phải khớp dimension của model embedding đang dùng.
-- `tenant_id` là partition key nên phải có giá trị không rỗng, không null trên mỗi entity.
-- `numPartitions(64)` chỉ áp dụng khi schema có partition key; Milvus có số partition mặc định nếu không chỉ định.
-- `INVERTED` là scalar index phù hợp với filter equality/IN trên tenant ID.
-- `M` và `efConstruction` là tham số xây HNSW; giá trị trong ví dụ là điểm bắt đầu, cần benchmark.
-- Bật dynamic field cho phép giữ các metadata phát sinh thêm trong `$meta`; các field cốt lõi vẫn được khai báo tường minh.
+- `1536` must match the active embedding model's dimensions.
+- `tenant_id` is the partition key, so every entity must have a non-empty, non-null value for it.
+- `numPartitions(64)` only applies when the schema has a partition key; Milvus uses a default partition count if unspecified.
+- `INVERTED` is a scalar index suited to equality/IN filters on tenant IDs.
+- `M` and `efConstruction` are HNSW build parameters; example values are starting points and should be benchmarked.
+- Enabling dynamic fields preserves ad-hoc metadata inside `$meta`; core fields remain explicitly declared.
 
-Nếu collection được tạo cùng index parameters, Milvus có thể load collection khi tạo xong. Nếu tạo schema và index theo các bước riêng, hãy tạo index cho vector field trước khi load collection để phục vụ similarity search.
+If the collection is created together with index parameters, Milvus can load the collection upon creation. If schema and indexes are created in separate steps, create the vector field index before loading the collection for similarity search.
 
-## 6. Thiết kế index vector
+## 6. Designing Vector Indexes
 
-Index vector là thành phần cần có để thực hiện ANN search trên vector field. Milvus hỗ trợ nhiều lựa chọn, với trade-off giữa độ chính xác, tốc độ, bộ nhớ và thời gian xây index.
+A vector index is required to perform ANN search on a vector field. Milvus supports several choices with trade-offs across accuracy, speed, memory, and build time.
 
-| Index | Đặc điểm | Khi cân nhắc |
+| Index | Characteristics | When to Consider |
 |---|---|---|
-| `FLAT` | Quét toàn bộ vector, kết quả chính xác | Dataset nhỏ, baseline để so sánh recall |
-| `IVF_FLAT` | Chia vector thành cụm; truy vấn một số cụm gần nhất | Dataset lớn hơn, cần cân bằng tốc độ và recall |
-| `IVF_SQ8` | Kết hợp IVF và scalar quantization | Muốn giảm bộ nhớ, chấp nhận sai số |
-| `IVF_PQ` | Product quantization giảm kích thước index | Bộ nhớ hạn chế, chấp nhận trade-off độ chính xác |
-| `HNSW` | Đồ thị nhiều tầng cho ANN search | Cần truy vấn nhanh và recall tốt, có đủ bộ nhớ |
-| `AUTOINDEX` | Để Milvus tự chọn cấu hình index phù hợp | Muốn bắt đầu nhanh, cần kiểm tra lựa chọn thực tế |
+| `FLAT` | Exhaustive scan of all vectors, exact results | Small datasets, baseline for measuring recall |
+| `IVF_FLAT` | Partitions vectors into clusters; queries nearest clusters | Larger datasets needing a balance of speed and recall |
+| `IVF_SQ8` | Combines IVF with scalar quantization | Reducing memory footprint with acceptable error |
+| `IVF_PQ` | Product quantization reduces index size | Memory-constrained setups accepting accuracy trade-offs |
+| `HNSW` | Multi-layer graph for ANN search | Fast queries and high recall when sufficient memory is available |
+| `AUTOINDEX` | Lets Milvus choose an appropriate index configuration | Quick start, while still verifying the actual choice |
 
-Không có một index tốt nhất cho mọi dataset. Hãy dùng FLAT làm baseline nếu cần đo recall của ANN. Với dữ liệu lớn, thử HNSW hoặc IVF_FLAT, sau đó so sánh latency p95/p99, recall@K, memory và thời gian ingestion.
+No single index is best for every dataset. Use `FLAT` as a baseline when measuring ANN recall. For larger datasets, evaluate `HNSW` or `IVF_FLAT`, then compare p95/p99 latency, recall@K, memory, and ingestion time.
 
-### HNSW: M, efConstruction và ef
+### HNSW: M, efConstruction, and ef
 
-HNSW xây đồ thị để đi nhanh tới các vector lân cận:
+HNSW builds a graph to navigate quickly to nearby vectors:
 
-- `M` điều khiển số liên kết tối đa của node trong graph. Tăng M thường làm graph lớn hơn và có thể cải thiện chất lượng tìm kiếm.
-- `efConstruction` điều khiển phạm vi tìm kiếm khi xây index. Giá trị cao hơn có thể tạo graph chất lượng hơn nhưng tốn thời gian build.
-- `ef` điều khiển phạm vi tìm kiếm khi query. Giá trị cao hơn thường cải thiện recall nhưng tăng latency.
+- `M` controls the maximum number of links per node in the graph. Increasing M usually produces a larger graph and can improve search quality.
+- `efConstruction` controls the search scope during index building. Higher values can produce a higher-quality graph at the cost of longer build times.
+- `ef` controls the search scope at query time. Higher values generally improve recall at the cost of higher latency.
 
-Khi dùng HNSW, `ef` cần lớn hơn hoặc bằng `topK`. Hãy điều chỉnh từng tham số dựa trên benchmark, không tăng tất cả cùng lúc.
+When using HNSW, `ef` should be greater than or equal to `topK`. Tune one parameter at a time based on benchmarks rather than raising all of them simultaneously.
 
-### IVF_FLAT: nlist và nprobe
+### IVF_FLAT: nlist and nprobe
 
-IVF_FLAT phân vector thành các cụm:
+IVF_FLAT partitions vectors into clusters:
 
-- `nlist` là số cụm khi xây index.
-- `nprobe` là số cụm được dò khi tìm kiếm.
+- `nlist` is the number of clusters created at index build time.
+- `nprobe` is the number of clusters probed at search time.
 
-Tăng nprobe thường cải thiện recall vì Milvus khảo sát nhiều cụm hơn, nhưng latency cũng tăng. Nếu nprobe quá thấp, kết quả có thể thiếu những vector thực sự gần query.
+Increasing `nprobe` generally improves recall because Milvus inspects more clusters, though latency increases as well. If `nprobe` is too low, results may miss vectors that are genuinely close to the query.
 
-Tài liệu Spring AI Milvus lưu ý rằng với IVF_FLAT, cần truyền search parameters phù hợp; adapter có thể dùng `nprobe=1` nếu không chỉ định. Hãy thiết lập `searchParamsJson` qua `MilvusSearchRequest` và đánh giá với dữ liệu thực tế thay vì dựa vào giá trị mặc định.
+Spring AI Milvus documentation notes that with `IVF_FLAT`, appropriate search parameters should be passed; the adapter may use `nprobe=1` if unspecified. Configure `searchParamsJson` via `MilvusSearchRequest` and evaluate on real data instead of relying on defaults.
 
-## 7. Chọn metric phù hợp với embedding model
+## 7. Choosing a Metric Matching the Embedding Model
 
-Metric phải tương thích với vector field và cách model tạo embedding.
+The metric must be compatible with the vector field and how the model generates embeddings.
 
-| Metric | Ý nghĩa | Hướng xếp hạng |
+| Metric | Meaning | Ranking Direction |
 |---|---|---|
-| `COSINE` | So sánh góc giữa hai vector | Giá trị lớn hơn gần hơn |
-| `IP` | Inner product | Giá trị lớn hơn gần hơn |
-| `L2` | Khoảng cách Euclidean | Giá trị nhỏ hơn gần hơn |
+| `COSINE` | Compares angle between two vectors | Higher value is closer |
+| `IP` | Inner product | Higher value is closer |
+| `L2` | Euclidean distance | Smaller value is closer |
 
-Với embedding văn bản, COSINE là lựa chọn phổ biến. IP phù hợp khi model/pipeline đã chuẩn hóa vector theo cách tương ứng; với vector đơn vị, inner product và cosine có quan hệ tương đương. L2 đo khoảng cách Euclidean và có hướng xếp hạng ngược với COSINE/IP.
+For text embeddings, `COSINE` is a common choice. `IP` fits when the model/pipeline normalizes vectors accordingly; for unit vectors, inner product and cosine have an equivalent relationship. `L2` measures Euclidean distance and has the opposite ranking direction from `COSINE`/`IP`.
 
-Không trộn metric khác nhau giữa index và search request. Không so sánh raw distance giữa các metric hoặc embedding space khác nhau như thể chúng có cùng thang điểm.
+Do not mix different metrics between index and search requests. Never compare raw scores across different metrics or embedding spaces as though they shared the same scale.
 
-## 8. Scalar index cho metadata filter
+## 8. Scalar Indexes for Metadata Filters
 
-Ngoài vector index, có thể tạo scalar index cho field được dùng nhiều trong filter. Một số lựa chọn:
+Beyond vector indexes, you can create scalar indexes for fields heavily used in filters. Options include:
 
-| Scalar index | Trường hợp sử dụng |
+| Scalar Index | Use Case |
 |---|---|
-| `INVERTED` | Equality, IN và các filter theo giá trị |
-| `BITMAP` | Field có cardinality thấp |
-| `STL_SORT` | Một số truy vấn range trên numeric/VARCHAR |
+| `INVERTED` | Equality, IN, and value-based filters |
+| `BITMAP` | Low-cardinality fields |
+| `STL_SORT` | Certain range queries on numeric/`VARCHAR` fields |
 
-Ví dụ:
+Examples:
 
-- `tenant_id` thường lọc theo equality hoặc IN: cân nhắc INVERTED.
-- `document_type` có ít loại: BITMAP có thể phù hợp nếu cardinality thấp.
-- `created_at` hoặc `chunk_index` thường lọc theo khoảng: xem xét index scalar phù hợp kiểu dữ liệu.
+- `tenant_id` is often filtered by equality or IN: consider `INVERTED`.
+- `document_type` has few distinct values: `BITMAP` may fit if cardinality is low.
+- `created_at` or `chunk_index` are frequently range-filtered: evaluate scalar indexes appropriate for the data type.
 
-Với partition key, Milvus vẫn cần đánh giá filter trên các entity trong partition được chọn. Vì vậy, scalar index trên partition key vẫn quan trọng; partition key không thay thế scalar index.
+Even with a partition key, Milvus still evaluates filters across entities inside the selected partitions. Thus, a scalar index on the partition key remains important; a partition key does not replace a scalar index.
 
-## 9. Partition và partition key
+## 9. Partitions and Partition Keys
 
-Partition chia collection thành các vùng dữ liệu. Có hai cách chính:
+Partitions divide a collection into data subsets. There are two main approaches:
 
-**Partition thủ công:** ứng dụng hoặc quản trị viên tạo partition và chủ động chọn partition khi insert/search/delete. Một collection có giới hạn số partition thủ công; tài liệu Milvus hiện hành nêu tối đa 1.024 partition cho một collection. Cách này phù hợp khi số vùng dữ liệu có giới hạn và có quy tắc vận hành rõ ràng.
+**Manual partitions:** the application or administrator creates partitions and explicitly specifies them on insert/search/delete. A collection has a limit on manual partitions; current Milvus documentation states a maximum of 1,024 partitions per collection. This works well when the number of data segments is bounded and follows clear operational rules.
 
-**Partition key:** chọn một scalar field làm partition key. Milvus dùng giá trị field để hash và tự định tuyến entity vào một partition trong nhóm partition nội bộ. Partition key giúp phục vụ nhiều giá trị tenant hơn so với việc tạo một partition thủ công cho mỗi tenant.
+**Partition key:** designates a scalar field as the partition key. Milvus hashes the field value and automatically routes entities into an internal partition pool. Partition keys scale to far more tenant values than creating a manual partition per tenant.
 
-Nếu collection có partition key, truy vấn ANN cần có filter dựa trên partition key để Milvus thu hẹp phạm vi tìm kiếm. Ví dụ:
+If a collection uses a partition key, ANN queries should include a filter on that partition key so Milvus can narrow the search scope. Example:
 
 ```text
 tenant_id == "tenant-a" && document_type == "policy"
 ```
 
-Partition key phải có giá trị hợp lệ ở mọi entity; không dùng field có thể missing hoặc null làm partition key. Khi xóa dữ liệu theo tenant, filter có một giá trị partition key cụ thể cũng giúp giảm phạm vi xử lý.
+Every entity must have a valid partition key value; never use a field that can be missing or null as a partition key. When deleting data for a tenant, filtering on a specific partition key value also reduces processing scope.
 
 ### Partition Key Isolation
 
-Milvus có tính năng Partition Key Isolation để tạo index riêng theo từng giá trị partition key, giúp truy vấn tenant-specific thu hẹp vùng tìm kiếm hơn nữa. Tuy nhiên:
+Milvus offers Partition Key Isolation to build separate sub-indexes per partition key value, narrowing tenant-specific queries even further. However:
 
-- Hiện áp dụng cho search dùng HNSW.
-- Filter phải chỉ định một giá trị partition key cụ thể để chọn sub-index tương ứng.
-- Vẫn nên tạo scalar index cho partition key.
-- Không thay thế kiểm soát truy cập ở tầng ứng dụng.
+- Currently applies to searches using HNSW.
+- The filter must specify a single concrete partition key value to select the corresponding sub-index.
+- Creating a scalar index on the partition key is still recommended.
+- It does not replace application-layer access control.
 
-Không bật Partition Key Isolation nếu workload thường xuyên tìm kiếm nhiều tenant cùng lúc hoặc index type không tương thích.
+Do not enable Partition Key Isolation if workloads frequently search across multiple tenants at once or use an incompatible index type.
 
-## 10. Chọn chiến lược multi-tenancy
+## 10. Choosing a Multi-Tenancy Strategy
 
-Milvus hỗ trợ nhiều cấp độ cô lập tenant. Mỗi cách có đánh đổi về khả năng mở rộng, độ cô lập và quyền quản trị.
+Milvus supports multiple levels of tenant isolation, each trading off scalability, isolation, and administrative overhead.
 
-| Chiến lược | Cách tổ chức | Ưu điểm | Giới hạn cần biết |
+| Strategy | Organization | Pros | Limitations to Know |
 |---|---|---|---|
-| Database-level | Mỗi tenant có database riêng | Cô lập vật lý, RBAC, schema linh hoạt | Số database mặc định có giới hạn |
-| Collection-level | Mỗi tenant có collection riêng | Cô lập dữ liệu mạnh, schema riêng | Quản lý nhiều collection/index |
-| Partition-level | Mỗi tenant có partition thủ công | Cùng schema, có thể load/release theo tenant | Tối đa 1.024 partition/collection; không có RBAC ở cấp partition |
-| Partition-key-level | Nhiều tenant dùng chung collection và partition key | Mở rộng tới số lượng tenant rất lớn | Cô lập vật lý yếu hơn; không có RBAC ở cấp partition key |
+| Database-level | Dedicated database per tenant | Physical isolation, RBAC, flexible schema | Default database limit exists |
+| Collection-level | Dedicated collection per tenant | Strong data isolation, custom schema | Managing many collections/indexes |
+| Partition-level | Manual partition per tenant | Shared schema, per-tenant load/release | Max 1,024 partitions/collection; no partition-level RBAC |
+| Partition-key-level | Tenants share a collection and partition key | Scales to very large tenant counts | Weaker physical isolation; no partition-key-level RBAC |
 
-Hướng chọn:
+Selection guidance:
 
-- Dữ liệu có yêu cầu cách ly nghiêm ngặt hoặc schema riêng: cân nhắc database/collection riêng.
-- Số tenant hữu hạn và cần load/release riêng: cân nhắc partition.
-- Số tenant rất lớn, schema dùng chung và truy vấn thường chỉ nhắm một tenant: cân nhắc partition key.
-- Cần truy vấn chéo tenant: kiểm tra partition/partition-key strategy và chính sách phân quyền trước khi triển khai.
+- Strict isolation requirements or tenant-specific schemas: consider separate databases/collections.
+- Bounded tenant count needing independent load/release: consider manual partitions.
+- Very large tenant count, shared schema, single-tenant queries: consider a partition key.
+- Cross-tenant queries required: verify partition/partition-key strategy and authorization policies before implementation.
 
-Partition key không phải ranh giới bảo mật hoàn chỉnh. Nhiều tenant có thể cùng nằm trong một physical partition; ứng dụng vẫn phải lấy tenant ID từ security context và luôn áp dụng filter ở server. Không để client tự chọn tenant hoặc tự gửi expression tùy ý.
+A partition key is not a complete security boundary. Multiple tenants may reside in the same physical partition; the application must still obtain the tenant ID from the security context and enforce filters server-side. Never let clients pick tenants or supply arbitrary expressions.
 
-## 11. Spring AI MilvusVectorStore: starter và cấu hình
+## 11. Spring AI MilvusVectorStore: Starter and Configuration
 
-Spring AI cung cấp starter `spring-ai-starter-vector-store-milvus`. Vector store cần một `EmbeddingModel` để tạo embedding cho tài liệu và câu hỏi.
+Spring AI provides the `spring-ai-starter-vector-store-milvus` starter. The vector store requires an `EmbeddingModel` to embed documents and queries.
 
 ```xml
 <dependency>
@@ -376,7 +376,7 @@ Spring AI cung cấp starter `spring-ai-starter-vector-store-milvus`. Vector sto
 </dependency>
 ```
 
-Ví dụ cấu hình với schema do Spring AI quản lý:
+Example configuration with Spring AI-managed schema:
 
 ```yaml
 spring:
@@ -402,34 +402,34 @@ spring:
         embedding-field-name: embedding
 ```
 
-Các thuộc tính quan trọng:
+Key properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `database-name` | Database Milvus |
-| `collection-name` | Collection lưu vector |
-| `initialize-schema` | Cho phép adapter tạo schema |
-| `embedding-dimension` | Dimension của vector |
-| `index-type` | Loại vector index |
-| `metric-type` | Metric so sánh |
-| `index-parameters` | Tham số xây index |
-| `id-field-name` | Tên primary field |
-| `auto-id` | Milvus tự sinh ID hay ứng dụng cấp ID |
-| `content-field-name` | Field lưu nội dung |
-| `metadata-field-name` | Field lưu metadata |
-| `embedding-field-name` | Field lưu vector |
+| `database-name` | Milvus database |
+| `collection-name` | Collection storing vectors |
+| `initialize-schema` | Allows the adapter to create the schema |
+| `embedding-dimension` | Vector dimensions |
+| `index-type` | Vector index type |
+| `metric-type` | Comparison metric |
+| `index-parameters` | Index build parameters |
+| `id-field-name` | Primary key field name |
+| `auto-id` | Whether Milvus generates IDs or the app supplies them |
+| `content-field-name` | Field storing content |
+| `metadata-field-name` | Field storing metadata |
+| `embedding-field-name` | Field storing vectors |
 
-Trong Spring AI 2.x, schema initialization cần được bật rõ ràng; mặc định là false. Chỉ bật `initialize-schema: true` khi muốn adapter tạo collection/schema theo cấu hình. Nếu schema đã được quản lý bằng Java SDK hoặc migration riêng, đặt false để tránh khởi tạo lại.
+In Spring AI 2.x, schema initialization must be enabled explicitly; the default is `false`. Set `initialize-schema: true` only when you want the adapter to create the collection/schema from configuration. If the schema is managed via the Java SDK or a separate migration, set `false` to prevent re-initialization.
 
-Nếu dùng HNSW, thay `index-type` và tham số tương ứng, ví dụ `index-parameters: '{"M": 16, "efConstruction": 200}'`. Không giữ `nlist` của IVF_FLAT rồi chuyển sang HNSW vì đó là tham số của index khác.
+If using HNSW, update `index-type` and its parameters accordingly, e.g. `index-parameters: '{"M": 16, "efConstruction": 200}'`. Do not keep `IVF_FLAT`'s `nlist` when switching to HNSW, as it belongs to a different index type.
 
-Các ví dụ credential ở trên chỉ dành cho local development. Môi trường thật cần dùng secret manager, bật TLS khi kết nối qua mạng và giới hạn quyền của tài khoản Milvus.
+The credentials shown above are for local development only. Real environments must use a secret manager, enable TLS over untrusted networks, and restrict Milvus account privileges.
 
-## 12. Spring AI và partition scope
+## 12. Spring AI and Partition Scope
 
-Spring AI có thuộc tính `partition-name` để chỉ định một partition đã tồn tại cho thao tác insert, delete và search. Thuộc tính này **chỉ chọn partition có sẵn**; nó không tự tạo partition, không khai báo partition key và không biến một giá trị metadata thành partition key.
+Spring AI provides `partition-name` to target an existing partition for insert, delete, and search operations. This property **only selects an existing partition**; it does not create partitions, declare a partition key, or convert a metadata value into a partition key.
 
-Ví dụ cấu hình cho một partition cố định:
+Example configuration for a fixed partition:
 
 ```yaml
 spring:
@@ -443,17 +443,17 @@ spring:
         embedding-dimension: 1536
 ```
 
-Nếu ứng dụng có nhiều tenant và muốn chọn partition động theo request, một cấu hình tĩnh duy nhất không đủ. Có thể quản lý các store/client theo partition đã định trước hoặc dùng native Milvus client với API truy vấn phù hợp.
+If an application serves multiple tenants and needs dynamic partition selection per request, a single static configuration is insufficient. You can manage stores/clients per predefined partition or use the native Milvus client with the appropriate query API.
 
-Partition key là tính năng ở schema Milvus. Tài liệu Spring AI Milvus liệt kê `partition-name`, nhưng không có property tương ứng để tự định nghĩa partition-key field trong cấu hình vector store. Khi cần partition key hoặc schema tùy chỉnh, hãy tạo collection bằng native Milvus SDK, rồi xác minh mapping field của adapter. Không giả định `Document.metadata` tự động được ghi vào một scalar partition-key field riêng.
+Partition keys are a Milvus schema feature. Spring AI Milvus documentation lists `partition-name`, but has no property to define a partition-key field directly in vector store configuration. When a partition key or custom schema is needed, create the collection using the native Milvus SDK and verify the adapter's field mappings. Do not assume `Document.metadata` is automatically written into a separate scalar partition-key field.
 
-Nếu adapter không thể populate field tùy chỉnh cần thiết, cần một lớp mapping/adapter riêng hoặc thao tác native client có kiểm soát. Bảo đảm vector, content, ID và metadata được ghi theo cùng một schema.
+If the adapter cannot populate a required custom field, build a dedicated mapping/adapter layer or controlled native client operations. Ensure vectors, content, IDs, and metadata are written under the same schema.
 
-Trong ví dụ `VectorStore.add(...)` ở phần sau, `tenant_id` và `document_type` là metadata keys dùng qua filter abstraction của Spring AI. Chúng không tự động trở thành scalar field `tenant_id` được đánh dấu làm partition key trong schema native. Nếu collection dùng partition key, ingestion mapping phải ghi giá trị vào đúng field scalar đó cho từng entity.
+In the `VectorStore.add(...)` example below, `tenant_id` and `document_type` are metadata keys used via Spring AI's filter abstraction. They do not automatically become a scalar `tenant_id` field marked as a partition key in the native schema. If a collection uses a partition key, ingestion mapping must write values into that exact scalar field for each entity.
 
-## 13. Thêm và tìm kiếm Document qua VectorStore
+## 13. Adding and Searching Documents via VectorStore
 
-Khi dùng collection tương thích với mapping của Spring AI, ứng dụng có thể thao tác qua abstraction chung:
+When using a collection compatible with Spring AI's mapping, the application can interact through the shared abstraction:
 
 ```java
 import java.util.List;
@@ -477,7 +477,7 @@ public class KnowledgeSearchService {
     public void addDocuments() {
         List<Document> documents = List.of(
             new Document(
-                "Milvus tổ chức vector thành collection và hỗ trợ ANN search.",
+                "Milvus organizes vectors into collections and supports ANN search.",
                 Map.of(
                     "tenant_id", "tenant-a",
                     "source_id", "milvus-guide",
@@ -485,7 +485,7 @@ public class KnowledgeSearchService {
                 )
             ),
             new Document(
-                "HNSW dùng đồ thị để tăng tốc tìm kiếm vector gần nhất.",
+                "HNSW uses a graph to accelerate nearest-vector search.",
                 Map.of(
                     "tenant_id", "tenant-a",
                     "source_id", "index-guide",
@@ -512,9 +512,9 @@ public class KnowledgeSearchService {
 }
 ```
 
-Đoạn code minh họa cách gọi API chung; filter expression cần được xây từ tenant đã xác thực ở server. Trong ứng dụng thực tế, dùng `FilterExpressionBuilder` để tạo expression từ field/value riêng biệt thay vì nối chuỗi. Đồng thời xác nhận schema/metadata mapping của collection thực sự chứa các field mà filter đang tham chiếu.
+This snippet illustrates calling the shared API; the filter expression must be built from a server-verified tenant. In real applications, use `FilterExpressionBuilder` to construct expressions from separate fields/values rather than string concatenation. Also confirm the collection's schema/metadata mapping actually contains the referenced fields.
 
-Ví dụ với DSL:
+DSL example:
 
 ```java
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
@@ -527,7 +527,7 @@ var filter = b.and(
 ).build();
 
 SearchRequest request = SearchRequest.builder()
-    .query("cách Milvus tìm kiếm vector")
+    .query("how Milvus searches vectors")
     .topK(5)
     .filterExpression(filter)
     .build();
@@ -535,19 +535,19 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Spring AI chuyển portable filter expression thành filter tương ứng của Milvus. Khi đọc metadata numeric từ kết quả, các giá trị số nguyên có thể được deserialize thành `Long`, số thập phân thành `Double`; dùng `Number` hoặc kiểu đúng thay vì ép mọi giá trị sang `Double`.
+Spring AI translates portable filter expressions into Milvus equivalents. When reading numeric metadata back from results, integers may deserialize as `Long` and decimals as `Double`; use `Number` or the exact expected type instead of casting everything to `Double`.
 
-## 14. Dùng MilvusSearchRequest để chỉnh tham số native
+## 14. Using MilvusSearchRequest to Tune Native Parameters
 
-`MilvusSearchRequest` mở rộng `SearchRequest` và cho phép truyền các tùy chọn riêng của Milvus, chẳng hạn native filter expression và JSON search parameters.
+`MilvusSearchRequest` extends `SearchRequest` and allows passing Milvus-specific options such as native filter expressions and JSON search parameters.
 
-Ví dụ với HNSW:
+Example with HNSW:
 
 ```java
 import org.springframework.ai.vectorstore.milvus.MilvusSearchRequest;
 
 MilvusSearchRequest request = MilvusSearchRequest.milvusBuilder()
-    .query("thiết kế index vector cho dữ liệu tài liệu")
+    .query("designing vector indexes for document data")
     .topK(10)
     .filterExpression("document_type == 'guide'")
     .searchParamsJson("{\"ef\": 64}")
@@ -556,139 +556,139 @@ MilvusSearchRequest request = MilvusSearchRequest.milvusBuilder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Với IVF_FLAT, search parameters có thể dùng `nprobe`:
+With `IVF_FLAT`, search parameters can specify `nprobe`:
 
 ```java
 MilvusSearchRequest request = MilvusSearchRequest.milvusBuilder()
-    .query("tìm kiếm vector trong Milvus")
+    .query("vector search in Milvus")
     .topK(10)
     .searchParamsJson("{\"nprobe\": 32}")
     .build();
 ```
 
-`nativeExpression` có thể ghi đè portable `filterExpression` nếu cả hai cùng được đặt. Chỉ dùng native expression khi thực sự cần tính năng Milvus riêng; không nhận nguyên expression từ client.
+`nativeExpression` can override the portable `filterExpression` if both are set. Use native expressions only when Milvus-specific features are genuinely needed; never pass raw expressions directly from clients.
 
-Nếu cần truy cập thao tác chưa có trong `VectorStore`, Spring AI Milvus implementation 2.1 cung cấp native client qua `getNativeClient()` (trả về `Optional<MilvusServiceClient>`). Hãy kiểm tra đúng client API của phiên bản đang dùng và giữ các thao tác native trong một lớp repository/service riêng để phần nghiệp vụ còn lại vẫn dùng abstraction `VectorStore`.
+If you need operations missing from `VectorStore`, Spring AI Milvus 2.1 exposes the native client via `getNativeClient()` (returning `Optional<MilvusServiceClient>`). Verify the exact client API for your version and keep native operations inside a separate repository/service class so the rest of the business logic stays on the `VectorStore` abstraction.
 
-## 15. Load, release và trạng thái collection
+## 15. Load, Release, and Collection State
 
-Trước khi search/query, collection cần được load. Milvus nạp index và dữ liệu cần thiết vào bộ nhớ để phục vụ truy vấn. Vector field cần có index trước khi load; scalar index có thể được tạo cho field thường xuyên lọc.
+Before searching or querying, a collection must be loaded. Milvus loads the required indexes and data into memory to serve queries. Vector fields must have an index before loading; scalar indexes can be created for heavily filtered fields.
 
-Khi collection đã load, entity mới được insert sẽ được index và load theo cơ chế của Milvus. Tuy vậy, load một collection lớn có thể cần nhiều RAM và tài nguyên cluster.
+Once a collection is loaded, newly inserted entities are indexed and loaded according to Milvus's internal lifecycle. Still, loading a large collection can consume significant RAM and cluster resources.
 
-Vận hành cần phân biệt:
+Operations should distinguish:
 
-- **Load collection:** chuẩn bị index và dữ liệu trong memory để search.
-- **Release collection:** giải phóng tài nguyên memory của collection khi không cần phục vụ truy vấn.
-- **Load/release partition:** dùng cho các workload cần kiểm soát vùng dữ liệu nóng/lạnh nếu chiến lược và phiên bản hỗ trợ.
+- **Load collection:** prepares indexes and data in memory for search.
+- **Release collection:** frees a collection's memory resources when it no longer needs to serve queries.
+- **Load/release partition:** useful for workloads managing hot/cold data regions where supported by strategy and version.
 
-Không release collection đang phục vụ traffic mà không có kế hoạch readiness hoặc chuyển tải. Trước khi đưa endpoint search vào phục vụ, kiểm tra load state và index state.
+Never release a collection actively serving traffic without a readiness or traffic-draining plan. Before routing traffic to search endpoints, verify load state and index state.
 
-## 16. Consistency và phạm vi kết quả
+## 16. Consistency and Result Scope
 
-Milvus cung cấp các consistency level như Strong, Session, Bounded và Eventually. Mức consistency ảnh hưởng thời điểm dữ liệu mới được nhìn thấy trong query/search. Với hệ thống ingestion và truy xuất, cần chọn theo yêu cầu độ mới của dữ liệu và chi phí/độ trễ.
+Milvus provides consistency levels including `Strong`, `Session`, `Bounded`, and `Eventually`. Consistency affects when newly written data becomes visible in queries/searches. For ingestion and retrieval pipelines, choose based on data freshness requirements and latency/cost trade-offs.
 
-Ví dụ:
+For example:
 
-- Tài liệu phải xuất hiện ngay sau khi ingest và được xác nhận: cân nhắc consistency mạnh hơn.
-- Tài liệu được cập nhật theo batch, chấp nhận độ trễ ngắn: Bounded có thể phù hợp.
-- Dữ liệu analytics hoặc ít nhạy với độ mới: cân nhắc Eventually nếu nghiệp vụ cho phép.
+- Documents must appear immediately after ingestion and confirmation: consider stronger consistency.
+- Documents are updated in batches and brief staleness is acceptable: `Bounded` may fit.
+- Analytics or freshness-insensitive data: consider `Eventually` if business rules permit.
 
-Đừng nhầm consistency với filter tenant hoặc quyền truy cập. Consistency quyết định độ mới của dữ liệu được quan sát; authorization quyết định người dùng có được phép xem dữ liệu đó hay không.
+Do not confuse consistency with tenant filtering or access control. Consistency governs freshness of observed data; authorization governs whether a user is permitted to see that data.
 
-## 17. Thay đổi schema và migration
+## 17. Schema Evolution and Migration
 
-Schema là hợp đồng dữ liệu của collection. Khi ứng dụng phát triển, có thể cần thêm scalar field, thay metadata hoặc đổi embedding dimension. Khả năng thay đổi schema tại chỗ phụ thuộc phiên bản Milvus.
+The schema is the collection's data contract. As an application evolves, you may need to add scalar fields, change metadata, or change embedding dimensions. In-place schema evolution support depends on your Milvus version.
 
-Ở các phiên bản Milvus hiện hành, việc thêm user-defined scalar fields có hỗ trợ theo điều kiện; tài liệu nêu scalar fields được thêm phải nullable hoặc có default phù hợp. Hỗ trợ thêm vector field phụ thuộc phiên bản cụ thể. Không giả định mọi phiên bản Milvus đều hỗ trợ cùng một thao tác schema evolution.
+In current Milvus versions, adding user-defined scalar fields is conditionally supported; documentation notes added scalar fields must be nullable or have an appropriate default value. Support for adding vector fields depends on the specific version. Never assume every Milvus version supports identical schema evolution operations.
 
-Một số thay đổi quan trọng như primary key, partition key hoặc vector field cuối cùng không thể xử lý như một field thông thường. Đổi dimension embedding thường cần một collection mới và tái tạo vector từ nội dung nguồn.
+Critical elements like the primary key, partition key, or the sole vector field cannot be altered like ordinary fields. Changing embedding dimensions usually requires creating a new collection and re-generating vectors from source content.
 
-Quy trình migration an toàn:
+Safe migration workflow:
 
-1. Ghi lại schema, index, metric, embedding model và dimension hiện tại.
-2. Tạo collection mới với schema/index đích.
-3. Cấu hình model tương thích với dimension mới.
-4. Re-embedding và nạp dữ liệu theo batch.
-5. Kiểm tra số lượng entity, metadata, filter và truy vấn mẫu.
-6. Đánh giá Recall@K, MRR hoặc nDCG nếu thay model/index.
-7. Chuyển cấu hình hoặc alias sang collection mới.
-8. Giữ collection cũ trong thời gian rollback.
-9. Chỉ cleanup collection cũ sau khi xác nhận chuyển đổi.
+1. Record the current schema, index, metric, embedding model, and dimensions.
+2. Create a new collection with the target schema/index.
+3. Configure the model matching the new dimensions.
+4. Re-embed and ingest data in batches.
+5. Verify entity counts, metadata, filters, and sample queries.
+6. Evaluate Recall@K, MRR, or nDCG if changing models/indexes.
+7. Switch configuration or alias to the new collection.
+8. Keep the old collection during a rollback window.
+9. Clean up the old collection only after confirming the cutover.
 
-Không thay đổi dimension bằng cách cắt vector hoặc thêm số 0 vào embedding cũ. Cách đó không tạo ra vector thuộc embedding space mới.
+Never change dimensions by truncating vectors or zero-padding old embeddings. That does not produce vectors in the new embedding space.
 
-## 18. Quy trình thiết kế collection từ đầu
+## 18. Designing a Collection from Scratch
 
-Có thể dùng trình tự sau cho một kho tài liệu Spring AI:
+You can follow this sequence for a Spring AI document store:
 
-1. Xác định nguồn dữ liệu, tenant và chính sách truy cập.
-2. Chọn collection boundary theo embedding profile, dimension và vòng đời.
-3. Xác định primary key ổn định cho từng chunk.
-4. Chọn vector type và dimension theo EmbeddingModel.
-5. Khai báo scalar fields thường xuyên lọc như tenant, source, type và version.
-6. Quyết định có bật dynamic field hay dùng JSON field.
-7. Chọn multi-tenancy strategy: database, collection, partition hoặc partition key.
-8. Chọn vector index và metric.
-9. Tạo scalar index cho filter quan trọng.
-10. Tạo collection, load và kiểm tra trạng thái.
-11. Kết nối Spring AI `MilvusVectorStore` với đúng database, collection và field mapping.
-12. Thêm một batch nhỏ, kiểm tra search/filter và xác nhận phạm vi dữ liệu.
-13. Chạy benchmark trước khi tăng quy mô ingestion.
+1. Identify data sources, tenants, and access policies.
+2. Choose collection boundaries by embedding profile, dimensions, and lifecycle.
+3. Define stable primary keys for each chunk.
+4. Select vector type and dimensions matching `EmbeddingModel`.
+5. Declare frequently filtered scalar fields such as tenant, source, type, and version.
+6. Decide whether to enable dynamic fields or use a JSON field.
+7. Choose a multi-tenancy strategy: database, collection, partition, or partition key.
+8. Choose vector index and metric.
+9. Create scalar indexes for critical filters.
+10. Create the collection, load it, and verify status.
+11. Connect Spring AI `MilvusVectorStore` with the matching database, collection, and field mappings.
+12. Add a small batch, test search/filters, and verify data scope.
+13. Benchmark before scaling ingestion.
 
-## 19. Checklist trước khi đưa collection vào production
+## 19. Production Readiness Checklist for Collections
 
-- [ ] Collection boundary phù hợp với embedding profile và chính sách dữ liệu.
-- [ ] Primary key ổn định, duy nhất và phù hợp với chiến lược retry/delete.
-- [ ] Vector field có đúng dimension của EmbeddingModel.
-- [ ] Content/metadata fields có kiểu và giới hạn phù hợp.
-- [ ] Field thường xuyên filter được khai báo tường minh.
-- [ ] Dynamic field chỉ dùng cho metadata linh hoạt, không thay thế mọi scalar field quan trọng.
-- [ ] Vector index được tạo trước khi load collection.
-- [ ] Metric index khớp với cách tạo embedding.
-- [ ] HNSW/IVF parameters được benchmark theo recall và latency.
-- [ ] Scalar index tồn tại cho partition key và filter nóng.
-- [ ] Multi-tenancy strategy đáp ứng mức cô lập và số lượng tenant.
-- [ ] Query luôn có tenant filter được áp dụng ở server.
-- [ ] Collection load state được kiểm tra trước khi nhận traffic.
-- [ ] `initialize-schema` được bật/tắt đúng theo cách quản lý schema.
-- [ ] Có kế hoạch backup, migration, rollback và cleanup.
+- [ ] Collection boundaries align with embedding profiles and data policies.
+- [ ] Primary key is stable, unique, and supports retry/delete strategies.
+- [ ] Vector field has the exact dimensions of `EmbeddingModel`.
+- [ ] Content/metadata fields have appropriate types and size limits.
+- [ ] Frequently filtered fields are explicitly declared.
+- [ ] Dynamic fields are used only for flexible metadata, not as a substitute for critical scalar fields.
+- [ ] Vector index is created before loading the collection.
+- [ ] Index metric matches how embeddings are generated.
+- [ ] HNSW/IVF parameters are benchmarked for recall and latency.
+- [ ] Scalar indexes exist for partition keys and hot filters.
+- [ ] Multi-tenancy strategy satisfies isolation level and tenant scale.
+- [ ] Queries always enforce a server-side tenant filter.
+- [ ] Collection load state is verified before accepting traffic.
+- [ ] `initialize-schema` is enabled/disabled consistently with schema management ownership.
+- [ ] Backup, migration, rollback, and cleanup plans are in place.
 
-## 20. Lỗi thường gặp
+## 20. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Mitigation |
 |---|---|---|
-| Không tạo được collection | Schema thiếu primary key/vector field hoặc field type sai | Kiểm tra schema và ràng buộc field |
-| Insert báo dimension mismatch | EmbeddingModel và vector field khác số chiều | Đối chiếu dimension model với schema |
-| Search báo collection chưa load | Collection hoặc partition chưa được load | Kiểm tra load state trước khi mở traffic |
-| Collection load thất bại | Vector field chưa có index hoặc index build lỗi | Tạo và xác minh vector index |
-| Search chậm với IVF_FLAT | `nprobe` quá thấp hoặc `nlist` không phù hợp | Tune search params theo recall/latency |
-| HNSW dùng nhiều RAM | Graph và vector index cần bộ nhớ lớn | Benchmark quantization hoặc index khác |
-| Filter tenant chậm | Partition key chưa có scalar index hoặc filter thiếu selectivity | Tạo scalar index và kiểm tra query plan/metrics |
-| Tenant khác xuất hiện trong kết quả | Filter không được áp dụng ở server hoặc metadata sai | Lấy tenant từ security context và validate mọi chunk |
-| Spring AI không dùng được collection có sẵn | Field names/schema không khớp adapter | Đồng bộ field mapping hoặc dùng adapter/custom repository |
-| Thêm field nhưng filter không thấy | Schema/index chưa cập nhật hoặc field nằm trong dynamic JSON | Kiểm tra schema, JSON path và scalar index |
-| Đổi `partition-name` nhưng vẫn thấy dữ liệu ngoài tenant | Cấu hình partition tĩnh không phải cơ chế authorization | Thiết kế scope động và kiểm soát quyền ở server |
-| Đổi model nhưng search suy giảm | Vector cũ và query mới thuộc embedding space khác nhau | Tạo collection/profile mới và re-embedding |
+| Cannot create collection | Schema missing primary key/vector field or wrong field type | Verify schema and field constraints |
+| Insert reports dimension mismatch | `EmbeddingModel` and vector field have different dimensions | Align model dimensions with schema |
+| Search reports collection not loaded | Collection or partition has not been loaded | Check load state before opening traffic |
+| Collection load fails | Vector field has no index or index build failed | Create and verify the vector index |
+| Slow search with `IVF_FLAT` | `nprobe` too low or `nlist` ill-suited | Tune search params for recall/latency |
+| HNSW consumes excessive RAM | Graph and vector index require large memory | Benchmark quantization or alternative index types |
+| Slow tenant filter | Partition key lacks scalar index or filter has low selectivity | Create scalar index and inspect query plan/metrics |
+| Another tenant appears in results | Filter not applied server-side or wrong metadata | Derive tenant from security context and validate every chunk |
+| Spring AI cannot use existing collection | Field names/schema mismatch adapter expectations | Align field mapping or use an adapter/custom repository |
+| Added field missing from filters | Schema/index not updated or field lives in dynamic JSON | Check schema, JSON path, and scalar index |
+| Changing `partition-name` still leaks cross-tenant data | Static partition setting is not an authorization mechanism | Design dynamic scoping and enforce permissions server-side |
+| Model change degrades search | Old vectors and new queries live in different embedding spaces | Create a new collection/profile and re-embed |
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- Collection là đơn vị chứa entity, schema, index và phạm vi truy vấn trong Milvus.
-- Schema cần primary key, vector field và các scalar fields phục vụ filter/truy vết.
-- Dimension của vector field phải khớp output EmbeddingModel.
-- Dynamic field `$meta` hữu ích cho metadata linh hoạt; field lọc thường xuyên nên được khai báo rõ.
-- Vector index là điều kiện để load và search; HNSW, IVF_FLAT, FLAT có trade-off khác nhau.
-- Metric COSINE, IP và L2 có cách diễn giải score khác nhau.
-- Partition thủ công, partition key và multi-tenancy ở database/collection phục vụ các mức cô lập khác nhau.
-- Partition key cần filter trong query và scalar index để tránh full scan.
-- `partition-name` của Spring AI chọn partition đã tồn tại; nó không tạo partition key.
-- Với schema tùy chỉnh, cần xác minh mapping của `MilvusVectorStore` trước khi ingestion.
-- Collection phải được load trước khi search; quản lý load/release theo tài nguyên.
-- Khi thay dimension hoặc embedding space, tạo collection/version mới và re-embedding có kiểm soát.
+- A collection is the unit holding entities, schemas, indexes, and query scope in Milvus.
+- A schema needs a primary key, vector field(s), and scalar fields for filtering and traceability.
+- Vector field dimensions must match `EmbeddingModel` output.
+- The dynamic `$meta` field helps with flexible metadata; frequently filtered fields should be explicitly declared.
+- A vector index is a prerequisite for loading and searching; `HNSW`, `IVF_FLAT`, and `FLAT` carry distinct trade-offs.
+- `COSINE`, `IP`, and `L2` metrics interpret scores differently.
+- Manual partitions, partition keys, and database/collection multi-tenancy serve different isolation levels.
+- Partition keys require query filters and scalar indexes to avoid full scans.
+- Spring AI's `partition-name` selects an existing partition; it does not create a partition key.
+- With custom schemas, verify `MilvusVectorStore` mappings prior to ingestion.
+- Collections must be loaded before search; manage load/release alongside cluster memory resources.
+- When changing dimensions or embedding spaces, create a new collection/version and re-embed in a controlled manner.
 
-Khi collection, schema, index và phạm vi dữ liệu được thiết kế ngay từ đầu, Spring AI có thể sử dụng Milvus ổn định hơn, lọc metadata chính xác, mở rộng số lượng vector và kiểm soát dữ liệu tenant theo yêu cầu nghiệp vụ.
+When collections, schemas, indexes, and data scopes are designed upfront, Spring AI can use Milvus reliably, filter metadata accurately, scale vector counts, and enforce tenant data isolation per business requirements.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1 – Milvus Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html)
 - [Milvus – Schema Explained](https://milvus.io/docs/schema.md)

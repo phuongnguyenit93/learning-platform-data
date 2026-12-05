@@ -1,12 +1,12 @@
-# Phân biệt `clear` toàn kho với xóa một keyspace
+# Distinguishing Store-Wide `clear` from Deleting One Keyspace
 
-Trong Spring Data KeyValue, `KeyValueAdapter.clear()` và `KeyValueAdapter.deleteAllOf(keyspace)` có phạm vi xóa khác nhau. `clear()` xóa toàn bộ object mà adapter quản lý, bao gồm dữ liệu ở mọi keyspace. `deleteAllOf(keyspace)` chỉ xóa các object trong keyspace được chỉ định. Nếu chỉ muốn xóa một entity, dùng thao tác `delete(id, keyspace)` ở adapter hoặc API xóa theo ID ở `KeyValueTemplate`/repository.
+In Spring Data KeyValue, `KeyValueAdapter.clear()` and `KeyValueAdapter.deleteAllOf(keyspace)` have different deletion scopes. `clear()` deletes all objects managed by the adapter, including data across every keyspace. `deleteAllOf(keyspace)` deletes only the objects inside the specified keyspace. If you only want to delete a single entity, use `delete(id, keyspace)` on the adapter or the ID-based delete API on `KeyValueTemplate`/repository.
 
-Đây là khác biệt quan trọng khi một adapter phục vụ nhiều loại entity. Gọi nhầm `clear()` trong một luồng nghiệp vụ có thể xóa cả session, customer, feature flag và dữ liệu của các module khác đang dùng chung adapter. Hãy chọn API theo đúng phạm vi dữ liệu cần dọn.
+This distinction matters when one adapter serves multiple entity types. Accidentally calling `clear()` in a business flow can wipe out sessions, customers, feature flags, and data from other modules sharing the adapter. Choose the API that matches the exact scope of data to clean up.
 
-## 1. Mô hình nhiều keyspace trong cùng adapter
+## 1. Multi-Keyspace Model in a Single Adapter
 
-Một `KeyValueAdapter` che giấu cấu trúc lưu trữ bên dưới. Với `MapKeyValueAdapter`, store là một cấu trúc Map chứa các Map con theo keyspace. Có thể hình dung:
+A `KeyValueAdapter` hides the underlying storage structure. With `MapKeyValueAdapter`, the store is a Map structure holding nested sub-Maps by keyspace. You can picture it as:
 
 ```text
 MapKeyValueAdapter
@@ -22,31 +22,31 @@ MapKeyValueAdapter
         └── "new-search" -> FeatureFlag(...)
 ```
 
-Keyspace là vùng logic để nhóm các entry. ID chỉ định một entry bên trong vùng đó. Vì vậy, cùng một adapter có thể quản lý nhiều keyspace và nhiều repository cùng sử dụng một backing store.
+A keyspace is a logical region for grouping entries. An ID identifies a single entry inside that region. Therefore, the same adapter can manage multiple keyspaces and multiple repositories sharing a single backing store.
 
-Hai thao tác xóa có phạm vi như sau:
+The two delete operations have the following scopes:
 
 ```text
 deleteAllOf("sessions")
-    -> xóa mọi entry trong "sessions"
-    -> giữ nguyên "customers" và "feature-flags"
+    -> deletes every entry in "sessions"
+    -> preserves "customers" and "feature-flags"
 
 clear()
-    -> xóa mọi entry trong mọi keyspace
-    -> "sessions", "customers", "feature-flags" đều trống
+    -> deletes every entry in every keyspace
+    -> "sessions", "customers", "feature-flags" are all empty
 ```
 
-## 2. `KeyValueAdapter.clear()` xóa toàn bộ object
+## 2. `KeyValueAdapter.clear()` Deletes All Objects
 
-`KeyValueAdapter` định nghĩa:
+`KeyValueAdapter` defines:
 
 ```java
 void clear();
 ```
 
-Hợp đồng của phương thức là xóa tất cả object mà adapter quản lý. Nó không nhận tham số keyspace, ID hay kiểu entity, nên caller không thể giới hạn phạm vi bằng đối số. Với `MapKeyValueAdapter`, thao tác này áp dụng lên backing store của adapter và xóa nội dung ở mọi keyspace do store đó quản lý.
+The method's contract is to delete all objects managed by the adapter. It takes no keyspace, ID, or entity type parameter, so the caller cannot narrow its scope via arguments. With `MapKeyValueAdapter`, this operation applies to the adapter's backing store and removes contents across every keyspace managed by that store.
 
-Ví dụ dùng trực tiếp adapter:
+Example using the adapter directly:
 
 ```java
 import org.springframework.data.map.MapKeyValueAdapter;
@@ -57,25 +57,25 @@ adapter.put("session-101", session, "sessions");
 adapter.put("customer-201", customer, "customers");
 adapter.put("checkout-v2", featureFlag, "feature-flags");
 
-// Xóa toàn bộ object do adapter này quản lý.
+// Delete all objects managed by this adapter.
 adapter.clear();
 ```
 
-Sau `clear()`, các keyspace không còn entry. Khi ứng dụng ghi dữ liệu mới, adapter có thể tạo/lấy Map cho keyspace và lưu entry mới theo cơ chế của implementation.
+After `clear()`, no entries remain in the keyspaces. When the application writes new data, the adapter can create or obtain Maps for the keyspaces and store new entries according to the implementation's mechanism.
 
-`clear()` là API mức adapter. `KeyValueOperations`/`KeyValueTemplate` không cung cấp một phương thức `clear()` tương đương trong contract thông thường. Điều này giúp tầng nghiệp vụ thao tác theo entity hoặc keyspace thông qua API cấp cao hơn, còn thao tác dọn toàn kho vẫn nằm ở abstraction adapter.
+`clear()` is an adapter-level API. `KeyValueOperations`/`KeyValueTemplate` does not expose an equivalent `clear()` method in its standard contract. This keeps the business layer operating by entity or keyspace through higher-level APIs, while full-store cleanup stays in the adapter abstraction.
 
-## 3. `KeyValueAdapter.deleteAllOf(keyspace)` xóa một keyspace
+## 3. `KeyValueAdapter.deleteAllOf(keyspace)` Deletes One Keyspace
 
-`KeyValueAdapter` cũng định nghĩa:
+`KeyValueAdapter` also defines:
 
 ```java
 void deleteAllOf(String keyspace);
 ```
 
-Phương thức này xóa tất cả object thuộc keyspace được truyền vào. Những keyspace khác trong cùng adapter không nằm trong phạm vi của lời gọi.
+This method deletes all objects belonging to the passed keyspace. Other keyspaces in the same adapter fall outside the call's scope.
 
-Ví dụ:
+Example:
 
 ```java
 adapter.put("session-101", session1, "sessions");
@@ -88,33 +88,33 @@ boolean sessionExists = adapter.contains("session-101", "sessions");
 boolean customerExists = adapter.contains("customer-201", "customers");
 ```
 
-Sau thao tác trên, `sessionExists` là `false`, còn `customerExists` vẫn là `true`. Tên keyspace phải được truyền đúng theo metadata mapping hoặc cấu hình backend. Nếu entity dùng `@KeySpace("user-sessions")`, không nên tự suy ra keyspace từ tên class `Session`.
+After this operation, `sessionExists` is `false`, while `customerExists` remains `true`. The keyspace name must be passed consistently with mapping metadata or backend configuration. If an entity uses `@KeySpace("user-sessions")`, do not guess the keyspace name from the `Session` class name.
 
-Ở mức `KeyValueAdapter`, `deleteAllOf` nhận tên keyspace dạng `String`. Adapter không tự hiểu tên class entity ở lời gọi này; caller cần cung cấp đúng keyspace đã được mapping.
+At the `KeyValueAdapter` level, `deleteAllOf` accepts a `String` keyspace name. The adapter does not interpret entity class names in this call; the caller must supply the exact mapped keyspace.
 
-## 4. Phân biệt xóa một entry, một keyspace và toàn store
+## 4. Comparing Single-Entry, Single-Keyspace, and Full-Store Deletion
 
-| API | Tầng | Phạm vi xóa |
+| API | Layer | Deletion scope |
 | --- | --- | --- |
-| `delete(id, keyspace)` | `KeyValueAdapter` | Một entry theo ID trong một keyspace. |
-| `deleteAllOf(keyspace)` | `KeyValueAdapter` | Tất cả entry của một keyspace. |
-| `clear()` | `KeyValueAdapter` | Tất cả entry trong mọi keyspace của adapter. |
-| `delete(id, type)` | `KeyValueOperations` / `KeyValueTemplate` | Một entity theo ID và kiểu entity. |
-| `delete(entity)` | `KeyValueOperations` / `KeyValueTemplate` | Entity được truyền vào. |
-| `delete(type)` | `KeyValueOperations` / `KeyValueTemplate` | Các entity thuộc kiểu được chỉ định, theo metadata/keyspace. |
-| `deleteAll()` | `CrudRepository` | Tất cả entity do repository quản lý. |
+| `delete(id, keyspace)` | `KeyValueAdapter` | One entry by ID in one keyspace. |
+| `deleteAllOf(keyspace)` | `KeyValueAdapter` | All entries of one keyspace. |
+| `clear()` | `KeyValueAdapter` | All entries across every keyspace of the adapter. |
+| `delete(id, type)` | `KeyValueOperations` / `KeyValueTemplate` | One entity by ID and entity type. |
+| `delete(entity)` | `KeyValueOperations` / `KeyValueTemplate` | The entity instance passed in. |
+| `delete(type)` | `KeyValueOperations` / `KeyValueTemplate` | Entities of the specified type, based on metadata/keyspace. |
+| `deleteAll()` | `CrudRepository` | All entities managed by the repository. |
 
-Không nên xem các API trên là những cách viết khác nhau của cùng một thao tác. Chúng thuộc các tầng abstraction khác nhau và có phạm vi ảnh hưởng khác nhau.
+Do not treat the APIs above as different spellings of the same operation. They belong to different abstraction layers and have different scopes of impact.
 
-## 5. Dùng API cấp cao `KeyValueTemplate.delete(type)`
+## 5. Using the High-Level `KeyValueTemplate.delete(type)` API
 
-Ở tầng ứng dụng, thông thường nên dùng `KeyValueOperations` thay vì gọi trực tiếp adapter. `KeyValueTemplate` triển khai `KeyValueOperations` và cung cấp thao tác xóa theo kiểu entity:
+At the application layer, you should usually use `KeyValueOperations` instead of calling the adapter directly. `KeyValueTemplate` implements `KeyValueOperations` and provides deletion by entity type:
 
 ```java
 void delete(Class<?> type);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -135,39 +135,39 @@ public class SessionMaintenanceService {
 }
 ```
 
-Javadoc mô tả `delete(type)` là xóa tất cả phần tử của kiểu entity và tôn trọng `@KeySpace` nếu có. Với entity dùng keyspace mặc định, mapping context xác định keyspace theo kiểu entity. Với entity có `@KeySpace`, template sử dụng keyspace được khai báo trong metadata.
+The Javadoc describes `delete(type)` as deleting all elements of the entity type and respecting `@KeySpace` when present. For entities using the default keyspace, the mapping context determines the keyspace from the entity type. For entities annotated with `@KeySpace`, the template uses the keyspace declared in metadata.
 
-Khi các kiểu có quan hệ kế thừa và dùng chung keyspace, semantics theo kiểu còn xét những phần tử có thể gán cho kiểu yêu cầu. Ví dụ, nếu `AdminSession` kế thừa `Session` và cùng lưu trong keyspace `sessions`, thao tác xóa theo `Session.class` có thể bao gồm cả các phần tử `AdminSession` vì chúng có thể gán cho `Session`. Cần thiết kế keyspace và hierarchy rõ ràng nếu nhiều kiểu cùng chia sẻ một vùng dữ liệu.
+When types have an inheritance relationship and share a keyspace, type-based semantics also consider elements assignable to the requested type. For example, if `AdminSession` extends `Session` and both are stored in the `sessions` keyspace, deleting by `Session.class` can include `AdminSession` elements because they are assignable to `Session`. Design keyspaces and hierarchies clearly when multiple types share a data region.
 
-Đừng tự thay `keyValues.delete(Session.class)` bằng `adapter.deleteAllOf("sessions")` khi keyspace có thể chứa nhiều kiểu không cùng quan hệ kế thừa. API adapter chỉ nhận keyspace và xóa toàn bộ entry trong vùng đó; API cấp cao có thêm metadata kiểu entity.
+Do not replace `keyValues.delete(Session.class)` with `adapter.deleteAllOf("sessions")` when a keyspace may hold multiple unrelated types. The adapter API only takes a keyspace and deletes all entries in that region; the high-level API incorporates entity type metadata.
 
-## 6. Xóa một entity qua template
+## 6. Deleting a Single Entity via the Template
 
-Khi chỉ cần xóa một entity, dùng một trong các overload sau:
+When you only need to delete a single entity, use one of the following overloads:
 
 ```java
-// Xóa theo ID và kiểu entity.
+// Delete by ID and entity type.
 Session deletedById = keyValues.delete("session-101", Session.class);
 
-// Xóa theo chính entity được truyền vào.
+// Delete by the entity instance passed in.
 Session deleted = keyValues.delete(session);
 ```
 
-Overload theo ID trả về entity đã xóa hoặc `null` nếu không tìm thấy. Overload nhận entity cho phép template lấy ID và keyspace từ metadata entity. Đây là cách phù hợp cho thao tác nghiệp vụ xóa một bản ghi.
+The ID overload returns the deleted entity or `null` if not found. The entity overload lets the template extract both the ID and keyspace from entity metadata. This is the appropriate way for business operations that delete a single record.
 
-Nếu cần xóa theo ID ở repository:
+If you need to delete by ID through a repository:
 
 ```java
 sessionRepository.deleteById("session-101");
 ```
 
-Không gọi `deleteAllOf("sessions")` hoặc `clear()` khi yêu cầu chỉ là xóa một phiên cụ thể.
+Do not call `deleteAllOf("sessions")` or `clear()` when the requirement is only to remove a single specific session.
 
-## 7. `CrudRepository.deleteAll()` có xóa toàn bộ adapter không?
+## 7. Does `CrudRepository.deleteAll()` Wipe the Entire Adapter?
 
-Không. `CrudRepository.deleteAll()` xóa tất cả entity do repository đó quản lý. Trong implementation `SimpleKeyValueRepository`, phương thức này ủy quyền tới `operations.delete(entityInformation.getJavaType())`.
+No. `CrudRepository.deleteAll()` deletes all entities managed by that repository. In the `SimpleKeyValueRepository` implementation, this method delegates to `operations.delete(entityInformation.getJavaType())`.
 
-Ví dụ:
+Example:
 
 ```java
 public interface SessionRepository extends CrudRepository<Session, String> {
@@ -177,24 +177,24 @@ public interface CustomerRepository extends CrudRepository<Customer, String> {
 }
 ```
 
-Lời gọi:
+The call:
 
 ```java
 sessionRepository.deleteAll();
 ```
 
-nhắm tới dữ liệu `Session` theo metadata của repository. Nó không phải lời gọi `KeyValueAdapter.clear()` và không có ý nghĩa xóa dữ liệu của `CustomerRepository` chỉ vì cả hai repository dùng chung một adapter.
+targets `Session` data according to the repository's metadata. It is not a call to `KeyValueAdapter.clear()` and is not meant to delete `CustomerRepository` data simply because both repositories share an adapter.
 
-Tương tự:
+Similarly:
 
-- `deleteById(id)` xóa một entity.
-- `deleteAllById(ids)` xóa các entity có ID được liệt kê.
-- `deleteAll(entities)` xóa các entity được truyền vào.
-- `deleteAll()` xóa toàn bộ entity thuộc repository.
+- `deleteById(id)` deletes one entity.
+- `deleteAllById(ids)` deletes the entities whose IDs are listed.
+- `deleteAll(entities)` deletes the passed entities.
+- `deleteAll()` deletes all entities belonging to the repository.
 
-## 8. Ví dụ hoàn chỉnh với hai keyspace
+## 8. Complete Example with Two Keyspaces
 
-Giả sử ứng dụng có `Session` và `Customer`:
+Suppose an application has `Session` and `Customer`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -240,7 +240,7 @@ public class Customer {
 }
 ```
 
-Với một `MapKeyValueAdapter`, có thể ghi và xóa dữ liệu ở từng phạm vi:
+With a `MapKeyValueAdapter`, you can write and delete data at each scope:
 
 ```java
 MapKeyValueAdapter adapter = new MapKeyValueAdapter();
@@ -249,21 +249,21 @@ adapter.put("session-1", new Session("session-1", "user-1"), "sessions");
 adapter.put("session-2", new Session("session-2", "user-2"), "sessions");
 adapter.put("customer-1", new Customer("customer-1", "an@example.test"), "customers");
 
-// Chỉ xóa keyspace sessions.
+// Delete only the sessions keyspace.
 adapter.deleteAllOf("sessions");
 
-// customers vẫn còn.
+// customers still remain.
 boolean customerStillExists = adapter.contains("customer-1", "customers");
 
-// Chỉ khi chủ đích dọn mọi dữ liệu mới gọi clear.
+// Call clear only when intentionally wiping all data.
 adapter.clear();
 ```
 
-Ví dụ dùng adapter trực tiếp để làm rõ phạm vi của API. Trong ứng dụng Spring thực tế, nên để Spring quản lý adapter/template và dùng `KeyValueTemplate` hoặc repository cho thao tác theo entity. Không nên expose `clear()` cho endpoint nghiệp vụ thông thường.
+The example uses the adapter directly to clarify the scope of each API. In a real Spring application, let Spring manage the adapter/template and use `KeyValueTemplate` or repositories for entity-level operations. Do not expose `clear()` to ordinary business endpoints.
 
-## 9. Kiểm thử sự khác nhau giữa `clear()` và `deleteAllOf()`
+## 9. Testing the Difference Between `clear()` and `deleteAllOf()`
 
-Có thể kiểm thử bằng `MapKeyValueAdapter` độc lập:
+You can test this standalone with `MapKeyValueAdapter`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -309,11 +309,11 @@ class MapAdapterClearTest {
 }
 ```
 
-Hai test tạo adapter riêng để tránh ảnh hưởng dữ liệu giữa các test. `destroy()` được gọi trong `finally` để kết thúc lifecycle của adapter sau khi test hoàn tất; đây là cleanup tài nguyên test, không phải thao tác xóa theo keyspace của test case.
+The two tests create separate adapters so test data does not leak between tests. `destroy()` is called in `finally` to end the adapter lifecycle once the test finishes; this is test resource cleanup, not a keyspace deletion step of the test case.
 
-## 10. Ảnh hưởng khi nhiều adapter dùng chung backing store
+## 10. Impact When Multiple Adapters Share a Backing Store
 
-Nếu hai adapter được tạo từ cùng một object store, chúng cùng nhìn thấy dữ liệu của store đó. Vì vậy, gọi `clear()` trên một adapter sẽ ảnh hưởng tới dữ liệu mà adapter còn lại đang dùng nếu cả hai cùng tham chiếu backing store.
+If two adapters are created from the same store object, they see the same store data. Consequently, calling `clear()` on one adapter affects the data used by the other adapter if both reference the same backing store.
 
 ```text
 Adapter A ─┐
@@ -321,69 +321,69 @@ Adapter A ─┐
 Adapter B ─┘
 
 Adapter A.clear()
-    -> dữ liệu trong Shared KeySpaceStore bị xóa
-    -> Adapter B cũng không còn thấy các entry cũ
+    -> data in Shared KeySpaceStore is deleted
+    -> Adapter B also no longer sees the old entries
 ```
 
-Ngược lại, nếu mỗi adapter có store riêng, `clear()` trên adapter A không xóa store của adapter B. Phạm vi tác động được xác định bởi object store mà adapter quản lý hoặc chia sẻ, không chỉ bởi tên biến adapter.
+Conversely, if each adapter has its own store, `clear()` on adapter A does not wipe adapter B's store. The scope of impact is determined by the store object managed or shared by the adapter, not merely by the adapter variable name.
 
-Điều này đặc biệt quan trọng khi cấu hình nhiều `KeyValueTemplate` hoặc nhiều repository group. Hãy xác định rõ template nào dùng adapter nào và adapter nào dùng chung store trước khi cung cấp một thao tác dọn dữ liệu.
+This is especially important when configuring multiple `KeyValueTemplate` instances or multiple repository groups. Determine clearly which template uses which adapter and which adapters share a store before exposing any data-cleanup operation.
 
-## 11. `clear()` khác `destroy()` như thế nào?
+## 11. How Does `clear()` Differ from `destroy()`?
 
-`clear()` là thao tác dữ liệu của `KeyValueAdapter`: xóa mọi object mà adapter quản lý. `destroy()` là callback lifecycle vì `KeyValueAdapter` triển khai `DisposableBean`. `MapKeyValueAdapter` cung cấp implementation cleanup của nó; không nên dùng `destroy()` như một API nghiệp vụ thay thế cho xóa một keyspace.
+`clear()` is a data operation on `KeyValueAdapter`: it removes all objects managed by the adapter. `destroy()` is a lifecycle callback because `KeyValueAdapter` implements `DisposableBean`. `MapKeyValueAdapter` provides its own cleanup implementation; `destroy()` should not be used as a business API substitute for deleting a keyspace.
 
-| API | Mục đích | Thời điểm sử dụng |
+| API | Purpose | When to use |
 | --- | --- | --- |
-| `delete(id, keyspace)` | Xóa một entry | Khi xử lý nghiệp vụ xóa một entity. |
-| `deleteAllOf(keyspace)` | Dọn một keyspace | Khi cần reset riêng một vùng dữ liệu. |
-| `clear()` | Dọn toàn bộ store của adapter | Khi thật sự muốn xóa tất cả dữ liệu do adapter quản lý, thường trong test hoặc công cụ reset có kiểm soát. |
-| `destroy()` | Kết thúc lifecycle adapter | Khi Spring/container đóng bean hoặc khi code tự quản lý adapter kết thúc sử dụng. |
+| `delete(id, keyspace)` | Delete one entry | In business logic when deleting a single entity. |
+| `deleteAllOf(keyspace)` | Clear one keyspace | When resetting a specific data region independently. |
+| `clear()` | Clear the adapter's entire store | When intentionally deleting all data managed by the adapter, typically in tests or controlled reset tools. |
+| `destroy()` | End adapter lifecycle | When Spring/container destroys the bean or self-managed code finishes using the adapter. |
 
-Nếu Spring quản lý adapter, để container thực hiện lifecycle callback. Không gọi `destroy()` trong service hoặc request handler để xóa dữ liệu tạm.
+If Spring manages the adapter, let the container invoke the lifecycle callback. Do not call `destroy()` in a service or request handler to clear temporary data.
 
-## 12. Rủi ro khi expose thao tác xóa rộng
+## 12. Risks of Exposing Broad Delete Operations
 
-Một endpoint như `/admin/cache/clear` có thể có chủ đích xóa toàn bộ cache, nhưng cần xác định rõ adapter/store nào bị ảnh hưởng. Nếu cùng adapter chứa cả dữ liệu session và customer, một thao tác clear có thể làm ứng dụng mất dữ liệu tạm của nhiều chức năng cùng lúc.
+An endpoint such as `/admin/cache/clear` may intentionally wipe an entire cache, but you must verify which adapter/store is affected. If the same adapter holds both session and customer data, a single clear operation can cause the application to lose temporary data across multiple features at once.
 
-Trước khi cung cấp chức năng reset, hãy xác định:
+Before providing a reset feature, determine:
 
-- Adapter nào được gọi và những repository/template nào đang dùng adapter đó.
-- Keyspace cần xóa có chứa entity của nhiều kiểu hay không.
-- Có adapter khác dùng chung backing store không.
-- Dữ liệu có thể tái tạo hay cần backup trước khi xóa.
-- Request có cần audit, phân quyền và xác nhận thao tác hay không.
-- Sau khi xóa, service có đang tiếp tục dùng cache/store cũ không.
+- Which adapter is invoked and which repositories/templates use that adapter.
+- Whether the target keyspace contains entities of multiple types.
+- Whether any other adapter shares the backing store.
+- Whether the data can be regenerated or must be backed up before deletion.
+- Whether the request requires auditing, authorization, and operation confirmation.
+- Whether services continue using a stale cache/store after deletion.
 
-Với chức năng reset chỉ dành cho một loại entity, ưu tiên API theo type/keyspace. Chỉ dùng `clear()` khi phạm vi toàn store thực sự là yêu cầu đã xác định.
+For a reset feature targeting only a single entity type, prefer type/keyspace-level APIs. Use `clear()` only when store-wide deletion is explicitly required.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Dữ liệu của nhiều module cùng biến mất | Gọi `clear()` trên adapter dùng chung | Dùng `deleteAllOf(keyspace)` hoặc `delete(type)` theo phạm vi cần xóa. |
-| Dữ liệu keyspace khác bị xóa khi reset một entity | Dùng `deleteAllOf` với keyspace đang được nhiều kiểu chia sẻ | Kiểm tra `@KeySpace` và dùng API cấp type khi phù hợp; tách keyspace nếu cần vòng đời độc lập. |
-| `deleteAll()` xóa nhiều dữ liệu hơn dự kiến | Repository entity dùng chung keyspace hoặc có kiểu con assignable | Kiểm tra mapping, kế thừa và contract delete theo type. |
-| Gọi `clear()` nhưng repository vẫn có dữ liệu | Repository đang dùng adapter/store khác | Kiểm tra bean `KeyValueOperations`, `keyValueTemplateRef` và backing store. |
-| Một template khác cũng mất dữ liệu | Hai adapter/template cùng tham chiếu store | Xác định quyền sở hữu và chia sẻ store trước khi dọn. |
-| Dùng `destroy()` để xóa một keyspace | Nhầm lifecycle cleanup với thao tác dữ liệu | Dùng delete theo ID/type hoặc `deleteAllOf(keyspace)`. |
-| Test ảnh hưởng lẫn nhau | Dùng chung adapter/store hoặc không cleanup sau test | Tạo store riêng cho test và gọi lifecycle cleanup trong `finally`. |
+| Data across multiple modules disappears together | Calling `clear()` on a shared adapter | Use `deleteAllOf(keyspace)` or `delete(type)` matching the intended scope. |
+| Another entity's data in the keyspace is deleted during a reset | Using `deleteAllOf` on a keyspace shared by multiple types | Check `@KeySpace` and use type-level APIs when appropriate; split keyspaces if independent lifecycles are needed. |
+| `deleteAll()` deletes more data than expected | Repository entities share a keyspace or have assignable subtypes | Check mapping, inheritance, and type-based delete contracts. |
+| Calling `clear()` leaves repository data intact | The repository uses a different adapter/store | Check `KeyValueOperations` beans, `keyValueTemplateRef`, and backing stores. |
+| Another template also loses data | Two adapters/templates reference the same store | Clarify store ownership and sharing before cleanup. |
+| Using `destroy()` to clear one keyspace | Confusing lifecycle cleanup with a data operation | Use ID/type deletion or `deleteAllOf(keyspace)`. |
+| Tests interfere with one another | Sharing an adapter/store or skipping post-test cleanup | Create a dedicated store per test and run lifecycle cleanup in `finally`. |
 
-## 14. Checklist chọn API xóa
+## 14. Deletion API Selection Checklist
 
-- Xóa một entity: dùng `delete(id, keyspace)`, `delete(id, type)` hoặc `delete(entity)`.
-- Xóa toàn bộ entity của repository: dùng `repository.deleteAll()`.
-- Xóa dữ liệu trong một keyspace đã xác định: dùng `adapter.deleteAllOf(keyspace)`.
-- Xóa mọi dữ liệu do adapter quản lý: dùng `adapter.clear()` chỉ khi có chủ đích reset toàn store.
-- Kết thúc vòng đời adapter: để container gọi `destroy()` hoặc gọi từ nơi sở hữu adapter tự tạo.
-- Kiểm tra `@KeySpace`, hierarchy và các kiểu entity chia sẻ keyspace.
-- Xác định adapter có được nhiều template/repository dùng chung không.
-- Không expose clear toàn kho cho luồng nghiệp vụ thông thường.
-- Viết test xác nhận keyspace ngoài phạm vi vẫn còn sau thao tác xóa có giới hạn.
+- Delete one entity: use `delete(id, keyspace)`, `delete(id, type)`, or `delete(entity)`.
+- Delete all entities of a repository: use `repository.deleteAll()`.
+- Delete data in a specific keyspace: use `adapter.deleteAllOf(keyspace)`.
+- Delete all data managed by an adapter: use `adapter.clear()` only when intentionally resetting the whole store.
+- End the adapter lifecycle: let the container call `destroy()` or invoke it from the owner of a manually created adapter.
+- Check `@KeySpace`, inheritance hierarchies, and entity types sharing a keyspace.
+- Verify whether an adapter is shared across multiple templates/repositories.
+- Never expose store-wide clear to normal business flows.
+- Write tests verifying that out-of-scope keyspaces remain intact after scoped deletions.
 
-`clear()` và `deleteAllOf(keyspace)` khác nhau ở phạm vi dữ liệu: một thao tác dọn toàn bộ store, thao tác còn lại chỉ dọn một vùng keyspace. Ở tầng ứng dụng, `KeyValueTemplate.delete(type)` và `CrudRepository.deleteAll()` giúp diễn đạt ý định theo entity. Chọn đúng tầng API và kiểm tra quan hệ giữa adapter, store và keyspace sẽ tránh xóa nhầm dữ liệu của các module khác.
+`clear()` and `deleteAllOf(keyspace)` differ in data scope: one wipes the entire store, while the other clears a single keyspace region. At the application layer, `KeyValueTemplate.delete(type)` and `CrudRepository.deleteAll()` express intent by entity. Choosing the right API layer and checking the relationships among adapter, store, and keyspace prevents accidentally deleting data belonging to other modules.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — `KeyValueAdapter` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueAdapter.html)
 - [Spring Data KeyValue — `MapKeyValueAdapter` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/MapKeyValueAdapter.html)

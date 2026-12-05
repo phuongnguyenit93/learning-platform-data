@@ -1,51 +1,51 @@
-# Thông báo lỗi dễ sửa mà không làm lộ thông tin nhạy cảm
+# Actionable Error Messages Without Exposing Sensitive Information
 
-Thông báo lỗi của một ứng dụng dòng lệnh cần giúp người dùng biết điều gì đã xảy ra và cách tiếp tục. Khi nhập sai ngày, người dùng cần biết định dạng được chấp nhận; khi bỏ sót option bắt buộc, họ cần biết tên option; khi thao tác thất bại vì quy tắc nghiệp vụ, họ cần hiểu điều kiện nào chưa được đáp ứng. Một thông báo hữu ích chỉ cung cấp thông tin cần thiết để sửa lỗi.
+Error messages in a command-line application should help users understand what happened and how to proceed. When entering a bad date, users need to know the accepted format; when missing a required option, they need to know the option name; when an operation fails due to a business rule, they need to know which condition was not met. A helpful message provides only the information needed to fix the problem.
 
-Thông báo lỗi cũng là một phần của ranh giới bảo mật. Giá trị người dùng nhập có thể chứa mật khẩu, token, mã truy cập, thông tin cá nhân, đường dẫn nội bộ hoặc dữ liệu nghiệp vụ. Nếu in lại toàn bộ đầu vào, nội dung exception hoặc stack trace ra terminal, ứng dụng có thể làm lộ dữ liệu cho người đứng cạnh màn hình, log tập trung, lịch sử terminal hoặc hệ thống CI.
+Error messages are also part of the security boundary. User input can contain passwords, tokens, access codes, personal data, internal paths, or business data. Printing raw input, full exception contents, or stack traces to the terminal can expose data to bystanders, centralized logs, terminal history, or CI systems.
 
-Spring Shell tích hợp Jakarta Bean Validation để kiểm tra tham số command trước khi gọi phương thức xử lý. Framework có thể hiển thị option vi phạm cùng thông điệp constraint; ứng dụng có thể tùy chỉnh nội dung bằng thuộc tính `message` và message bundle. Với lỗi nghiệp vụ phát sinh trong lúc thực thi, Spring Shell 4.x cung cấp `ExitStatusExceptionMapper` để ánh xạ exception thành trạng thái command và thông báo phù hợp.
+Spring Shell integrates Jakarta Bean Validation to check command parameters before invoking the handler method. The framework can display the offending option alongside the constraint message; the application can customize messages using the `message` attribute and message bundles. For business errors occurring during execution, Spring Shell 4.x provides `ExitStatusExceptionMapper` to map exceptions to appropriate command statuses and messages.
 
-## Một thông báo lỗi tốt cần nói điều gì?
+## What Should a Good Error Message Say?
 
-Thông báo nên cung cấp đủ ba thông tin:
+A message should provide three pieces of information:
 
-1. **Vị trí:** trường, option hoặc thao tác nào có vấn đề.
-2. **Nguyên nhân có thể sửa:** giá trị đang vi phạm điều kiện nào, diễn đạt bằng ngôn ngữ người dùng hiểu.
-3. **Cách khắc phục:** định dạng, khoảng giá trị hoặc hành động tiếp theo được chấp nhận.
+1. **Location:** which field, option, or operation has an issue.
+2. **Fixable cause:** which condition the value violated, expressed in user-facing language.
+3. **How to fix:** accepted format, value range, or next action.
 
-Ví dụ:
+Examples:
 
-| Thông báo kém hữu ích | Thông báo dễ sửa hơn |
+| Unhelpful Message | More Actionable Message |
 | --- | --- |
-| `Invalid input` | `--date: dùng định dạng yyyy-MM-dd, ví dụ 2026-11-26.` |
-| `Error: size` | `--name: nhập tên dài từ 2 đến 80 ký tự.` |
-| `Missing argument` | `Thiếu --customer-code. Hãy truyền mã khách hàng, ví dụ --customer-code CUS-123456.` |
-| `Operation failed` | `Không thể hủy đơn hàng ở trạng thái hiện tại. Hãy kiểm tra trạng thái đơn hàng rồi thử lại.` |
-| `Authentication exception` | `Không thể xác thực bằng thông tin đã cung cấp. Hãy kiểm tra lại thông tin đăng nhập.` |
+| `Invalid input` | `--date: use yyyy-MM-dd format, e.g. 2026-11-26.` |
+| `Error: size` | `--name: enter a name between 2 and 80 characters long.` |
+| `Missing argument` | `Missing --customer-code. Pass the customer code, e.g. --customer-code CUS-123456.` |
+| `Operation failed` | `Cannot cancel order in its current state. Check the order status and try again.` |
+| `Authentication exception` | `Unable to authenticate with the provided credentials. Please verify your login information.` |
 
-Thông báo cần cụ thể vừa đủ. Không cần giải thích cấu trúc lớp Java, tên bảng cơ sở dữ liệu hoặc thuật toán nội bộ. Với lỗi có nhiều nguyên nhân, hãy nói điều người dùng có thể kiểm tra tiếp theo thay vì đoán một nguyên nhân chưa được xác nhận.
+Messages should be specific enough without going too far. There is no need to explain Java class structures, database table names, or internal algorithms. For errors with multiple possible causes, tell the user what they can check next rather than guessing an unconfirmed root cause.
 
-## Phân biệt lỗi đầu vào và lỗi thực thi
+## Distinguishing Input Errors from Execution Errors
 
-Không phải mọi lỗi đều nên có cùng một cách hiển thị. Xác định lỗi phát sinh ở giai đoạn nào sẽ giúp chọn thông báo phù hợp.
+Not every error should be displayed the same way. Identifying which stage produced the error helps select the right message.
 
-| Loại lỗi | Ví dụ | Thông tin nên hiển thị |
+| Error Type | Example | Information to Display |
 | --- | --- | --- |
-| Thiếu hoặc sai cú pháp | Thiếu `--customer-code`, viết sai tên option | Tên option hoặc cú pháp đúng; gợi ý dùng `help` khi cần |
-| Chuyển đổi kiểu | `--limit many` trong khi cần số nguyên | Tên option, kiểu dữ liệu mong đợi và ví dụ hợp lệ |
-| Bean Validation | Tên rỗng, ghi chú quá dài, mật khẩu không đủ độ dài | Tên option và constraint đã diễn đạt thành câu dễ hiểu |
-| Quy tắc nghiệp vụ | Không thể hủy đơn đã giao | Điều kiện nghiệp vụ chưa đáp ứng và hành động tiếp theo |
-| Xác thực hoặc phân quyền | Thông tin đăng nhập sai, người dùng không được phép thao tác | Phản hồi an toàn, không tiết lộ dữ liệu tài khoản hoặc quyền nội bộ |
-| Hạ tầng hoặc lỗi bất ngờ | Không kết nối được cơ sở dữ liệu, lỗi lập trình | Thông báo tổng quát, mã tham chiếu nếu có; chi tiết kỹ thuật nằm trong log được bảo vệ |
+| Missing or bad syntax | Missing `--customer-code`, misspelled option name | Correct option name or syntax; suggest `help` when appropriate |
+| Type conversion | `--limit many` when an integer is expected | Option name, expected data type, and valid example |
+| Bean Validation | Blank name, note too long, password too short | Option name and constraint phrased in plain language |
+| Business rule | Cannot cancel a shipped order | Unmet business condition and next step |
+| Authentication or authorization | Invalid credentials, user not allowed to perform action | Safe response without revealing account data or internal permissions |
+| Infrastructure or unexpected failure | Cannot connect to database, programming bug | Generic message and reference ID if available; technical details stay in secured logs |
 
-Ví dụ, chuỗi `abc` không chuyển được thành số nguyên là lỗi chuyển đổi. Số `-5` có thể chuyển đổi thành công nhưng vi phạm constraint số lượng dương. Số `5` có thể hợp lệ ở đầu vào nhưng thao tác vẫn thất bại vì kho chỉ còn hai sản phẩm. Không nên hiển thị cả ba trường hợp bằng một thông báo chung như `Invalid value`.
+For example, the string `abc` failing to convert to an integer is a conversion error. The number `-5` converts cleanly yet violates a positive-number constraint. The number `5` may be valid input while the operation still fails because inventory only has two units left. Do not display all three cases with one generic `Invalid value` message.
 
-## Tùy chỉnh thông báo Bean Validation
+## Customizing Bean Validation Messages
 
-Spring Shell kiểm tra các constraint trên tham số command trước khi phương thức command thực thi. Trong Spring Shell 4.x, ví dụ lỗi validation mặc định hiển thị tên option và thông điệp constraint, đồng thời trả trạng thái `USAGE_ERROR`.
+Spring Shell checks constraints on command parameters before the command method executes. In Spring Shell 4.x, default validation errors display the option name and constraint message while returning the `USAGE_ERROR` status.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -64,27 +64,27 @@ public class CustomerCommands {
         this.customerService = customerService;
     }
 
-    @Command(name = "customer register", description = "Đăng ký khách hàng")
+    @Command(name = "customer register", description = "Register a customer")
     public String register(
             @Option(longName = "name", required = true)
-            @NotBlank(message = "Vui lòng nhập tên khách hàng.")
+            @NotBlank(message = "Please enter customer name.")
             @Size(min = 2, max = 80,
-                    message = "Tên khách hàng phải dài từ {min} đến {max} ký tự.")
+                    message = "Customer name must be between {min} and {max} characters long.")
             String name) {
 
         customerService.register(name);
-        return "Đã đăng ký khách hàng.";
+        return "Customer registered.";
     }
 }
 ```
 
-Khi tên không hợp lệ, người dùng nhận được thông tin gắn với `--name` và thông điệp đã định nghĩa. Phương thức `register(...)` không được gọi cho đến khi tham số vượt qua validation.
+When the name is invalid, the user receives feedback tied to `--name` with the defined message. `register(...)` is not called until the parameter passes validation.
 
-Thuộc tính `message` phù hợp với một thông điệp ngắn, dùng một lần. Khi nhiều command cần cùng một quy tắc hoặc ứng dụng hỗ trợ nhiều ngôn ngữ, hãy chuyển thông điệp sang message bundle để tránh lặp nội dung trong mã nguồn.
+The `message` attribute works well for short, one-off messages. When multiple commands share the same rule or the application supports multiple languages, move messages into a message bundle to avoid duplicating text in source code.
 
-### Dùng message key
+### Using Message Keys
 
-Thay vì ghi câu trực tiếp trong annotation, có thể dùng message key:
+Instead of hardcoding text directly in annotations, use message keys:
 
 ```java
 @NotBlank(message = "{customer.name.required}")
@@ -92,56 +92,56 @@ Thay vì ghi câu trực tiếp trong annotation, có thể dùng message key:
 String name
 ```
 
-Trong Spring Boot, `MessageSource` của ứng dụng được sử dụng khi phân giải các key trong thông điệp constraint. Ví dụ file `messages.properties`:
+In Spring Boot, the application's `MessageSource` is used when resolving keys in constraint messages. Example `messages.properties` file:
 
 ```properties
-customer.name.required=Vui lòng nhập tên khách hàng.
-customer.name.size=Tên khách hàng phải dài từ {min} đến {max} ký tự.
-customer.code.required=Vui lòng nhập mã khách hàng.
-customer.code.format=Mã khách hàng phải có dạng CUS-123456.
+customer.name.required=Please enter customer name.
+customer.name.size=Customer name must be between {min} and {max} characters long.
+customer.code.required=Please enter customer code.
+customer.code.format=Customer code must match the format CUS-123456.
 ```
 
-Nếu ứng dụng có nhiều ngôn ngữ, có thể cung cấp các file như `messages_vi.properties` và `messages_en.properties`. Spring Boot chọn message bundle theo locale được cấu hình. Các placeholder constraint như `{min}` và `{max}` được Bean Validation nội suy từ thuộc tính của annotation.
+If the application supports multiple languages, provide files such as `messages_vi.properties` and `messages_en.properties`. Spring Boot selects the message bundle according to the configured locale. Constraint placeholders such as `{min}` and `{max}` are interpolated by Bean Validation from annotation attributes.
 
-Message key nên mô tả trường và điều kiện, ví dụ `customer.name.size`, thay vì dùng một key quá chung như `invalid.input`. Key rõ ràng giúp nhóm phát triển thay đổi câu chữ hoặc dịch nội dung mà không phải sửa logic command.
+Message keys should describe the field and condition—such as `customer.name.size`—rather than using an overly generic key like `invalid.input`. Clear keys let the team refine wording or localize content without editing command logic.
 
-## Trình bày lỗi mà không echo giá trị đầu vào
+## Presenting Errors Without Echoing Input Values
 
-Không đưa giá trị người dùng nhập vào thông báo lỗi trừ khi có lý do rõ ràng và giá trị đó đã được xác định là an toàn. Với dữ liệu nhạy cảm, không bao giờ in lại giá trị gốc.
+Do not include user-entered values in error messages unless there is a clear reason and the value is known to be safe. For sensitive data, never print the raw value back.
 
-Các loại dữ liệu cần tránh echo gồm:
+Data types to avoid echoing include:
 
-- Mật khẩu, mã PIN, mã xác thực một lần, access token, refresh token và API key.
-- Số thẻ, thông tin thanh toán, mã định danh cá nhân hoặc dữ liệu khách hàng nhạy cảm.
-- Nội dung file có thể chứa bí mật, chuỗi kết nối, header xác thực hoặc payload.
-- Đường dẫn tuyệt đối, tên máy chủ, tên schema/bảng hoặc chi tiết hạ tầng nội bộ khi không cần thiết.
-- Truy vấn, câu lệnh SQL, header HTTP hoặc thông tin cấu hình có thể tiết lộ cấu trúc hệ thống.
+- Passwords, PINs, one-time verification codes, access tokens, refresh tokens, and API keys.
+- Card numbers, payment details, personal identification numbers, or sensitive customer data.
+- File contents that may contain secrets, connection strings, authorization headers, or payloads.
+- Absolute paths, hostnames, schema/table names, or internal infrastructure details when unnecessary.
+- Queries, SQL statements, HTTP headers, or configuration details that reveal system internals.
 
-Ví dụ, thông báo này không an toàn:
+For example, this message is unsafe:
 
 ```text
-Mật khẩu 'P@ssw0rd-123' không đạt độ dài tối thiểu.
+Password 'P@ssw0rd-123' does not meet the minimum length.
 ```
 
-Thông báo phù hợp hơn:
+A safer message:
 
 ```text
---password: mật khẩu phải có từ 12 đến 64 ký tự.
+--password: password must be between 12 and 64 characters long.
 ```
 
-Thông báo thứ hai nói rõ điều kiện cần sửa mà không hiển thị giá trị mật khẩu. Tương tự, với mã xác thực sai, chỉ cần báo `Mã xác thực không hợp lệ hoặc đã hết hạn.` thay vì in lại mã người dùng đã nhập.
+The second message states the condition to fix without displaying the password value. Similarly, for an invalid verification code, simply report `Verification code is invalid or expired.` instead of printing back the code the user entered.
 
-### Chú ý khác biệt giữa phiên bản Spring Shell
+### Note Differences Across Spring Shell Versions
 
-Hãy kiểm tra output thực tế của phiên bản đang triển khai. Tài liệu Spring Shell 4.0.4 minh họa lỗi validation chỉ hiển thị option và constraint message, không in lại giá trị mật khẩu. Tài liệu Spring Shell 3.4.1 có ví dụ hiển thị thêm giá trị bị từ chối trong ngoặc. Điều này có nghĩa ứng dụng nâng cấp từ 3.x cần kiểm tra lại hành vi hiển thị và không giả định mọi phiên bản đều tự che dữ liệu.
+Check the actual output of the version you deploy. Spring Shell 4.0.4 documentation shows validation errors displaying only the option and constraint message, without printing the password value. Spring Shell 3.4.1 documentation includes an example that also displays the rejected value in parentheses. Applications upgrading from 3.x must re-verify display behavior and never assume every version automatically masks values.
 
-Ngay cả khi phiên bản hiện tại không echo giá trị, vẫn cần giữ thông điệp tùy chỉnh an toàn. Không viết custom validator hoặc exception message bằng cách nối trực tiếp giá trị đầu vào vào chuỗi lỗi.
+Even when the current version does not echo values, keep custom messages safe. Never build custom validator or exception messages by concatenating raw input values directly into error strings.
 
-Ngoài output lỗi, việc truyền bí mật dưới dạng command-line argument có thể để lại dấu vết trong lịch sử terminal hoặc danh sách tham số tiến trình tùy môi trường. Với mật khẩu và token, nên dùng luồng nhập được che ký tự, secret store hoặc cơ chế cấp thông tin xác thực phù hợp thay vì yêu cầu người dùng gõ bí mật trực tiếp trong dòng lệnh.
+Beyond error output, passing secrets as command-line arguments can leave traces in terminal history or process argument lists depending on the environment. For passwords and tokens, use masked interactive prompts, secret stores, or appropriate credential providers rather than asking users to type secrets directly on the command line.
 
-## Ví dụ: command đổi mật khẩu an toàn
+## Example: Safe Password Change Command
 
-Ví dụ dưới đây kiểm tra độ dài nhưng không trả mật khẩu về terminal:
+The example below checks length without returning the password to the terminal:
 
 ```java
 import jakarta.validation.constraints.Size;
@@ -159,26 +159,26 @@ public class AccountCommands {
         this.accountService = accountService;
     }
 
-    @Command(name = "account change-password", description = "Đổi mật khẩu")
+    @Command(name = "account change-password", description = "Change password")
     public String changePassword(
             @Option(longName = "password", required = true)
             @Size(min = 12, max = 64,
-                    message = "Mật khẩu phải có từ {min} đến {max} ký tự.")
+                    message = "Password must be between {min} and {max} characters long.")
             String password) {
 
         accountService.changePassword(password);
-        return "Đã cập nhật mật khẩu.";
+        return "Password updated.";
     }
 }
 ```
 
-Không trả về `password`, không ghi nó vào log và không đưa nó vào thông báo lỗi. Trong sản phẩm thực tế, hãy cân nhắc nhận bí mật qua một phương thức nhập được che ký tự. Ví dụ trên chỉ tập trung minh họa cách thông báo validation không chứa giá trị nhạy cảm.
+Never return `password`, log it, or include it in error messages. In production applications, consider accepting secrets through a masked input prompt. The example above focuses on keeping validation messages free of sensitive values.
 
-## Thông báo lỗi nghiệp vụ và `ExitStatusExceptionMapper`
+## Business Error Messages and `ExitStatusExceptionMapper`
 
-Validation từ chối dữ liệu trước khi command method chạy. Lỗi nghiệp vụ thường phát sinh trong lúc command gọi application service, chẳng hạn tài khoản không tồn tại hoặc thao tác bị từ chối. Spring Shell 4.x cung cấp `ExitStatusExceptionMapper` để ánh xạ exception thành `ExitStatus`, bao gồm mã trạng thái của command và mô tả có thể hiển thị.
+Validation rejects data before the command method runs. Business errors usually occur when the command calls an application service, such as an account not existing or an operation being denied. Spring Shell 4.x provides `ExitStatusExceptionMapper` to map exceptions into an `ExitStatus`, containing a command status code and a displayable description.
 
-Ví dụ tạo mapper:
+Example creating a mapper:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -193,142 +193,142 @@ public class CommandErrorConfiguration {
     ExitStatusExceptionMapper accountErrorMapper() {
         return exception -> {
             if (exception instanceof AccountNotFoundException) {
-                return new ExitStatus(4, "Không tìm thấy tài khoản.");
+                return new ExitStatus(4, "Account not found.");
             }
             if (exception instanceof DuplicateAccountException) {
-                return new ExitStatus(3, "Tài khoản đã tồn tại.");
+                return new ExitStatus(3, "Account already exists.");
             }
             return new ExitStatus(1,
-                    "Không thể hoàn thành thao tác. Vui lòng thử lại hoặc liên hệ hỗ trợ.");
+                    "Unable to complete operation. Please try again or contact support.");
         };
     }
 }
 ```
 
-Gắn mapper vào command bằng tên bean:
+Attach the mapper to a command by bean name:
 
 ```java
 @Command(
         name = "account create",
-        description = "Tạo tài khoản",
+        description = "Create an account",
         exitStatusExceptionMapper = "accountErrorMapper")
 public String create(@Option(longName = "email", required = true) String email) {
     accountService.create(email);
-    return "Đã tạo tài khoản.";
+    return "Account created.";
 }
 ```
 
-Mapper chỉ hiển thị những thông tin đã được chọn lọc. Không dùng `exception.getMessage()` làm thông báo cho người dùng một cách vô điều kiện, vì exception có thể chứa SQL, đường dẫn nội bộ, giá trị đầu vào hoặc chi tiết hạ tầng. Hãy phân loại exception đã biết và ánh xạ chúng sang câu thông báo ổn định.
+The mapper displays only curated information. Never pass `exception.getMessage()` blindly to users, because exceptions can contain SQL, internal paths, raw input values, or infrastructure details. Categorize known exceptions and map them to stable messages.
 
-Với exception không dự kiến, thông báo chung giúp người dùng biết thao tác thất bại mà không tiết lộ chi tiết triển khai. Chi tiết chẩn đoán nên được ghi ở log được bảo vệ, có mã tham chiếu để đội vận hành tra cứu.
+For unexpected exceptions, a generic message tells the user the operation failed without exposing implementation details. Diagnostic details belong in secured logs with a correlation ID for operations teams to inspect.
 
-`ExitStatusExceptionMapper` xử lý exception phát sinh trong quá trình thực thi command. Lỗi validation tham số có thể được xử lý bởi result handler validation của Spring Shell trước khi method chạy; không nên giả định mapper này thay thế mọi thông báo lỗi parser hoặc validation.
+`ExitStatusExceptionMapper` handles exceptions thrown during command execution. Parameter validation errors may be handled by Spring Shell's validation result handler before the method runs; do not assume this mapper replaces all parser or validation error messages.
 
-Trong Spring Shell 3.x, cơ chế ánh xạ exception dùng API legacy `CommandExceptionResolver` và `CommandHandlingResult`. Không sao chép ví dụ `ExitStatusExceptionMapper` của 4.x vào dự án 3.x; hãy dùng API tương ứng với phiên bản hoặc thực hiện migration theo hướng dẫn chính thức.
+In Spring Shell 3.x, exception mapping uses the legacy `CommandExceptionResolver` and `CommandHandlingResult` APIs. Do not copy 4.x `ExitStatusExceptionMapper` examples into a 3.x project; use the API matching your version or migrate according to the official guide.
 
-Lưu ý rằng `ExitStatus` mô tả trạng thái của command. Nó khác với mã thoát của tiến trình JVM. Cấu hình mapper không tự động quyết định mã thoát cuối cùng của tiến trình trong mọi chế độ chạy; nếu CLI được gọi từ script, hãy kiểm thử cả command status lẫn process exit code theo runner và cấu hình ứng dụng.
+Note that `ExitStatus` describes command status. It differs from the JVM process exit code. Configuring a mapper does not automatically determine the final process exit code across every execution mode; if the CLI is invoked from scripts, test both command status and process exit code according to your runner and application configuration.
 
-## Tách thông báo cho người dùng khỏi log kỹ thuật
+## Separating User-Facing Messages from Technical Logs
 
-Terminal và log phục vụ hai đối tượng khác nhau:
+The terminal and logs serve two different audiences:
 
-| Kênh | Mục tiêu | Nội dung phù hợp |
+| Channel | Goal | Appropriate Content |
 | --- | --- | --- |
-| Terminal | Giúp người dùng sửa lỗi hoặc quyết định bước tiếp theo | Tên option, điều kiện hợp lệ, hướng xử lý, mã tham chiếu |
-| Log ứng dụng | Giúp đội phát triển/vận hành điều tra | Loại exception, error code, correlation ID, stack trace đã được kiểm soát |
-| Script/CI | Cho tiến trình gọi biết kết quả | Mã thoát ổn định và thông báo ngắn, có thể xử lý |
+| Terminal | Help users fix errors or decide next steps | Option names, valid conditions, remediation steps, reference ID |
+| Application log | Help developers/ops investigate | Exception type, error code, correlation ID, controlled stack trace |
+| Script / CI | Inform calling process of outcome | Stable exit code and short, machine-friendly message |
 
-Không nên ghi cùng một chuỗi chi tiết cho mọi kênh. Thông báo terminal không cần stack trace. Log cũng không nên lưu mật khẩu, token hoặc toàn bộ command line nếu nó có thể chứa bí mật.
+Do not write the exact same detailed string to every channel. Terminal output does not need stack traces. Logs must not store passwords, tokens, or full command lines if they could contain secrets.
 
-Ví dụ log an toàn hơn:
+Safer log example:
 
 ```java
 log.warn("Account command rejected: code={}, referenceId={}",
         "ACCOUNT_NOT_FOUND", referenceId);
 ```
 
-Với lỗi bất ngờ, có thể cần stack trace để chẩn đoán. Trước khi log toàn bộ exception, hãy bảo đảm exception message và dữ liệu đính kèm không chứa bí mật hoặc thông tin cá nhân. Nếu không thể bảo đảm, ghi loại lỗi, mã lỗi và reference ID; giữ chi tiết nhạy cảm trong hệ thống chẩn đoán có quyền truy cập được kiểm soát.
+For unexpected failures, a stack trace may be needed for diagnosis. Before logging a full exception, ensure the exception message and attached data contain no secrets or personal data. If that cannot be guaranteed, log the error type, error code, and reference ID, keeping sensitive diagnostics in an access-controlled diagnostic store.
 
-Tránh các mẫu sau:
+Avoid these patterns:
 
 ```java
-// Không an toàn: có thể ghi lộ token hoặc dữ liệu người dùng.
+// Unsafe: may log exposed tokens or user data.
 log.error("Command failed with input " + token, exception);
 
-// Không an toàn: exception message có thể chứa SQL hoặc dữ liệu nhạy cảm.
-return "Lỗi: " + exception.getMessage();
+// Unsafe: exception message may contain SQL or sensitive data.
+return "Error: " + exception.getMessage();
 ```
 
-## Tránh tiết lộ thông tin qua khác biệt thông báo
+## Avoiding Information Disclosure Through Message Differences
 
-Trong một số luồng xác thực hoặc tra cứu nhạy cảm, nội dung thông báo khác nhau có thể tiết lộ tài khoản hay dữ liệu có tồn tại hay không.
+In sensitive authentication or lookup flows, differing error messages can reveal whether an account or resource exists.
 
-Ví dụ, màn hình đăng nhập không nên phản hồi:
+For instance, a login flow should not respond with:
 
 ```text
-Không tìm thấy email này trong hệ thống.
+This email was not found in the system.
 ```
 
-cho một tài khoản không tồn tại và:
+for a non-existent account and:
 
 ```text
-Mật khẩu của tài khoản này không đúng.
+Incorrect password for this account.
 ```
 
-cho một tài khoản có tồn tại. Hai thông báo giúp kẻ dò tìm xác định email hợp lệ. Dùng một phản hồi chung:
+for an existing account. Those two messages help an enumerator identify valid email addresses. Use one uniform response:
 
 ```text
-Không thể đăng nhập bằng thông tin đã cung cấp.
+Unable to sign in with the provided credentials.
 ```
 
-Tương tự, khi một người dùng không có quyền truy cập tài nguyên, cân nhắc thông báo chung nếu việc xác nhận tài nguyên tồn tại cũng là thông tin nhạy cảm. Lựa chọn thông báo cần dựa vào mô hình đe dọa và yêu cầu vận hành của ứng dụng.
+Similarly, when a user lacks permission to access a resource, consider a generic message if confirming the resource's existence is itself sensitive. Choose messaging based on the application's threat model and operational requirements.
 
-## Kiểm thử thông báo lỗi và bảo mật
+## Testing Error Messages and Security
 
-Không chỉ kiểm tra rằng command trả về lỗi. Hãy kiểm tra nội dung output để chắc chắn thông báo hữu ích và không chứa dữ liệu nhạy cảm.
+Do not merely assert that a command returns an error. Inspect output content to ensure messages are actionable and contain no sensitive data.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Thiếu option bắt buộc | Nêu tên option và cách gọi đúng |
-| Sai định dạng | Nêu định dạng mong đợi và ví dụ hợp lệ |
-| Vi phạm `@Size` | Nêu giới hạn min/max mà không echo giá trị gốc |
-| Mật khẩu sai constraint | Không có mật khẩu trong output, log hoặc thông báo thành công |
-| Token không hợp lệ | Không in token hoặc một phần token ra terminal |
-| Tài khoản không tồn tại | Thông báo không tiết lộ thông tin ngoài chính sách cho phép |
-| Exception nghiệp vụ đã biết | Mapper trả thông báo ổn định và mã trạng thái phù hợp |
-| Exception bất ngờ | Terminal không hiển thị stack trace/SQL/đường dẫn nội bộ |
-| Chạy bằng script | Mã thoát được kiểm tra cùng thông báo lỗi |
-| Nâng cấp phiên bản Spring Shell | Kiểm tra lại output validation mặc định và hành vi echo giá trị |
+| Missing required option | Names the option and proper invocation syntax |
+| Invalid format | States expected format and a valid example |
+| `@Size` violation | States min/max bounds without echoing raw value |
+| Password fails constraint | No password appears in output, logs, or success messages |
+| Invalid token | Neither full nor partial token is printed to terminal |
+| Non-existent account | Message does not disclose info beyond allowed policy |
+| Known business exception | Mapper returns a stable message and appropriate status code |
+| Unexpected exception | Terminal does not show stack traces, SQL, or internal paths |
+| Script execution | Exit code verified alongside error message |
+| Spring Shell version upgrade | Re-verify default validation output and value-echoing behavior |
 
-Một kiểm thử bảo mật nên đưa chuỗi đánh dấu dễ tìm vào đầu vào, ví dụ `SECRET-DO-NOT-PRINT`, sau đó xác nhận chuỗi đó không xuất hiện trong output và log được thu thập. Với token hoặc mật khẩu thực, không dùng dữ liệu production trong kiểm thử.
+A security test should supply an easily searchable canary string in input—such as `SECRET-DO-NOT-PRINT`—then assert that the string never appears in captured output or logs. Never use real production passwords or tokens in tests.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Cách làm | Rủi ro | Cách điều chỉnh |
+| Practice | Risk | How to Adjust |
 | --- | --- | --- |
-| Nối giá trị đầu vào vào message validation | Có thể làm lộ mật khẩu, token hoặc PII | Chỉ nêu tên option và constraint |
-| Hiển thị `exception.getMessage()` cho mọi lỗi | Exception có thể chứa SQL, đường dẫn hoặc chi tiết nội bộ | Ánh xạ exception đã biết sang thông báo an toàn |
-| In stack trace ra terminal | Người dùng thấy chi tiết triển khai không cần thiết | Đưa chẩn đoán vào log được bảo vệ |
-| Dùng một thông báo `Invalid input` cho mọi lỗi | Người dùng không biết cách sửa | Nêu trường, điều kiện và cách khắc phục |
-| Dùng message key chung cho mọi trường | Khó hiểu và khó dịch chính xác | Đặt key theo trường và constraint |
-| Cho rằng Spring Shell luôn che giá trị đầu vào | Hành vi có thể khác giữa các phiên bản | Kiểm thử output đúng phiên bản triển khai |
-| Chỉ log toàn bộ command để tiện điều tra | Command có thể chứa bí mật trong option | Lọc hoặc loại bỏ option nhạy cảm trước khi log |
-| Trả thông báo khác nhau cho tài khoản tồn tại và không tồn tại | Có thể hỗ trợ dò tìm tài khoản | Dùng phản hồi chung trong luồng nhạy cảm |
-| Chỉ kiểm tra nội dung terminal | Bí mật vẫn có thể bị ghi vào log hoặc lịch sử shell | Kiểm thử tất cả kênh có thể lưu dữ liệu |
+| Concatenating input values into validation messages | May leak passwords, tokens, or PII | Reference only option names and constraints |
+| Displaying `exception.getMessage()` for all errors | Exceptions can contain SQL, paths, or internal details | Map known exceptions to safe messages |
+| Printing stack traces to the terminal | Users see unnecessary implementation details | Send diagnostics to secured logs |
+| Using one `Invalid input` message for all errors | Users do not know how to fix input | State the field, condition, and how to correct it |
+| Using generic message keys for all fields | Hard to understand and translate accurately | Scope keys by field and constraint |
+| Assuming Spring Shell always masks input values | Behavior can vary across versions | Test actual output on the deployed version |
+| Logging full raw commands for troubleshooting | Commands may contain secrets in options | Scrub or omit sensitive options before logging |
+| Returning distinct messages for existing vs. missing accounts | Aids account enumeration | Use generic responses in sensitive flows |
+| Checking only terminal output | Secrets can still be written to logs or shell history | Test all channels that persist data |
 
-## Quy trình thiết kế thông báo lỗi
+## Error Message Design Workflow
 
-1. Phân loại lỗi: cú pháp, chuyển đổi, validation, nghiệp vụ, xác thực hay hạ tầng.
-2. Xác định thông tin tối thiểu người dùng cần để sửa lỗi.
-3. Viết message ngắn, gắn với option hoặc thao tác và nêu điều kiện hợp lệ.
-4. Kiểm tra thông báo không echo mật khẩu, token, PII hoặc dữ liệu nội bộ.
-5. Dùng `message` hoặc message bundle cho Bean Validation; dùng `ExitStatusExceptionMapper` cho exception thực thi đã biết.
-6. Đưa chi tiết chẩn đoán sang log có kiểm soát và liên kết bằng mã tham chiếu.
-7. Kiểm thử output, log, command status và process exit code trên đúng phiên bản Spring Shell.
+1. Categorize the error: syntax, conversion, validation, business rule, auth, or infrastructure.
+2. Identify the minimum information the user needs to fix the mistake.
+3. Write a concise message tied to the option or action stating the valid condition.
+4. Verify the message does not echo passwords, tokens, PII, or internal data.
+5. Use `message` or message bundles for Bean Validation; use `ExitStatusExceptionMapper` for known execution exceptions.
+6. Route diagnostic details to controlled logs linked by a reference ID.
+7. Test output, logs, command status, and process exit codes on the exact Spring Shell version.
 
-Thông báo lỗi tốt giúp người dùng tự sửa được vấn đề mà không cần biết chi tiết triển khai. Khi tách thông tin dành cho terminal khỏi dữ liệu chẩn đoán nội bộ, ứng dụng Spring Shell vừa dễ vận hành vừa giảm nguy cơ làm lộ thông tin nhạy cảm qua output, exception và log.
+Well-crafted error messages help users resolve problems on their own without needing implementation details. Separating terminal-facing guidance from internal diagnostics keeps a Spring Shell application both easy to operate and less likely to leak sensitive information through output, exceptions, and logs.
 
-## Tài liệu tham khảo
+## References
 
 - [Option Validation – Spring Shell 4.0.4](https://docs.spring.io/spring-shell/reference/commands/validation.html)
 - [Option Validation – Spring Shell 3.4.x](https://docs.spring.io/spring-shell/reference/options/validation.html)

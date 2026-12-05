@@ -1,100 +1,100 @@
-# Kiểm soát ghi nội dung và lấy mẫu dữ liệu đánh giá
+# Controlling Content Capture and Sampling Evaluation Data
 
-Một ứng dụng Spring AI có thể tạo ra nhiều dữ liệu hữu ích cho việc cải thiện chất lượng: câu hỏi người dùng, prompt đã dựng, tài liệu RAG được truy xuất, câu trả lời, tool arguments, kết quả evaluator và trace của toàn bộ workflow. Lưu lại một phần nội dung giúp tái hiện lỗi relevance, groundedness hoặc tool consistency. Tuy nhiên, nếu ghi toàn bộ hội thoại vào logs/traces theo mặc định, hệ thống observability nhanh chóng trở thành một bản sao của dữ liệu nghiệp vụ, chứa PII, tài liệu nội bộ và secrets.
+A Spring AI application can generate a wealth of data useful for improving quality: user questions, assembled prompts, retrieved RAG documents, answers, tool arguments, evaluator results, and full workflow traces. Saving a subset of content helps reproduce relevance, groundedness, or tool consistency failures. However, if all conversations are recorded in logs/traces by default, the observability system quickly becomes a copy of business data containing PII, internal documents, and secrets.
 
-**Ghi nội dung để đánh giá phải là một quyết định có policy, mục đích, phạm vi, người được xem và thời hạn lưu rõ ràng.** Sampling cũng cần được thiết kế để phản ánh đúng traffic hoặc cohort mà nhóm muốn đo. Nếu chỉ lưu những request lỗi, những người dùng khiếu nại hoặc những mẫu dễ lấy, kết quả evaluation sẽ bị lệch và không đại diện cho chất lượng thực tế.
+**Capturing content for evaluation must be a decision with an explicit policy, purpose, scope, permitted viewers, and retention limit.** Sampling must also be designed to accurately reflect the traffic or cohort the team wants to measure. If only failed requests, complaining users, or easily captured samples are saved, evaluation results become skewed and do not represent actual quality.
 
-Bài này thuộc chương **Bảo vệ dữ liệu** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline. Bài tập trung vào kiểm soát content capture và lấy mẫu dữ liệu phục vụ đánh giá chất lượng một cách an toàn, có thể kiểm chứng và tái lập.
+This lesson belongs to the **Data Protection** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling testing; while also measuring metrics, traces, cost, and latency to locate causes of regressions across prompt, model, and pipeline versions. This lesson focuses on controlling content capture and sampling data for quality evaluation safely, verifiably, and reproducibly.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt telemetry metadata, raw content và evaluation records.
-2. Xác định mục đích cụ thể trước khi bật ghi prompt, response, retrieved chunks hoặc tool arguments.
-3. Thiết kế policy capture theo loại dữ liệu, môi trường, tenant, operation và thời hạn.
-4. Phân biệt trace sampling với content sampling và evaluation sampling.
-5. Chọn random, deterministic, stratified, event-triggered hoặc adaptive sampling theo câu hỏi đánh giá.
-6. Nhận diện selection bias, survivorship bias và sai lệch do lấy mẫu theo lỗi.
-7. Dùng sampling probability/weight khi cần ước lượng chất lượng tổng thể.
-8. Tách evaluation dataset khỏi logs/traces vận hành và áp dụng quyền truy cập phù hợp.
-9. Bảo vệ dữ liệu trước khi persist, đặt retention/deletion và quản lý provenance.
-10. Kiểm thử policy bằng synthetic markers, sampling fixtures và audit events.
+1. Distinguish telemetry metadata, raw content, and evaluation records.
+2. Define a specific purpose before enabling capture of prompts, responses, retrieved chunks, or tool arguments.
+3. Design capture policies by data type, environment, tenant, operation, and retention limit.
+4. Distinguish trace sampling from content sampling and evaluation sampling.
+5. Choose random, deterministic, stratified, event-triggered, or adaptive sampling based on the evaluation question.
+6. Identify selection bias, survivorship bias, and bias caused by error-triggered sampling.
+7. Use sampling probabilities/weights when estimating overall quality.
+8. Separate evaluation datasets from operational logs/traces and apply appropriate access controls.
+9. Protect data before persistence, configure retention/deletion, and manage provenance.
+10. Test policies using synthetic markers, sampling fixtures, and audit events.
 
-## 2. Ba loại dữ liệu cần phân biệt
+## 2. Three Data Types to Distinguish
 
-Không phải mọi dữ liệu quan sát đều cần lưu nội dung. Trước khi thiết kế sampling, hãy phân loại mục đích và dạng dữ liệu.
+Not all observability data requires storing content. Before designing sampling, classify the purpose and form of the data.
 
-| Loại | Ví dụ | Mục đích | Cách xử lý |
+| Type | Examples | Purpose | Handling |
 |---|---|---|---|
-| **Telemetry metadata** | Operation, duration, status, model family, prompt version, token counts. | Theo dõi vận hành, latency, cost và xu hướng chất lượng. | Có thể thu thập thường xuyên nếu field được duyệt và không chứa định danh không cần thiết. |
-| **Raw content** | User prompt, conversation history, retrieved chunk, model completion, tool arguments/results. | Tái hiện một request cụ thể hoặc phân tích lỗi nội dung. | Mặc định không capture; chỉ ghi theo policy và scope rõ. |
-| **Evaluation record** | Case reference, redacted input, expected criteria, model output, evidence refs, verdict. | Regression testing, so sánh prompt/model/pipeline và đánh giá chất lượng. | Lưu trong kho evaluation riêng, có quyền, provenance và retention. |
+| **Telemetry metadata** | Operation, duration, status, model family, prompt version, token counts. | Monitoring operations, latency, cost, and quality trends. | Can be collected routinely if fields are approved and contain no unnecessary identifiers. |
+| **Raw content** | User prompt, conversation history, retrieved chunk, model completion, tool arguments/results. | Reproducing a specific request or analyzing content failures. | Off by default; record only under explicit policy and scope. |
+| **Evaluation record** | Case reference, redacted input, expected criteria, model output, evidence refs, verdict. | Regression testing, comparing prompt/model/pipeline, and quality assessment. | Store in a separate evaluation store with permissions, provenance, and retention. |
 
-### 2.1. Metadata không tự động an toàn
+### 2.1. Metadata Is Not Automatically Safe
 
-Metadata như tenant ID, user ID, document ID, provider request ID hoặc URL query vẫn có thể liên kết tới một người hay tài liệu. Phải phân loại cả key lẫn value. Một trace không chứa prompt nhưng có customer ID và document reference vẫn có thể tiết lộ thông tin.
+Metadata such as tenant ID, user ID, document ID, provider request ID, or URL queries can still link to a person or document. Both keys and values must be classified. A trace containing no prompt but carrying a customer ID and document reference can still disclose information.
 
-### 2.2. Evaluation record không phải log
+### 2.2. Evaluation Records Are Not Logs
 
-Log phục vụ vận hành và điều tra sự cố. Evaluation record phục vụ đo chất lượng trên một tập case có định nghĩa, version và tiêu chí. Nếu trộn hai mục đích, dữ liệu có thể bị giữ lâu hơn cần thiết, người xem quá rộng và kết quả đánh giá khó tái lập.
+Logs serve operations and incident investigation. Evaluation records serve quality measurement over a set of cases with defined criteria and versions. Mixing the two purposes can keep data longer than necessary, grant overly broad viewer access, and make evaluation results hard to reproduce.
 
-### 2.3. Trace không phải nơi lưu dataset
+### 2.3. Traces Are Not Dataset Storage
 
-Trace mô tả execution path, parent/child spans, duration, status và metadata. Một trace có thể liên kết tới evaluation record bằng opaque case reference, nhưng không nên chứa nguyên conversation, gold answer hoặc source text chỉ để tiện mở lại.
+Traces describe execution paths, parent/child spans, durations, statuses, and metadata. A trace can link to an evaluation record via an opaque case reference, but it should not carry raw conversations, gold answers, or source text just for convenience.
 
-## 3. Vì sao cần kiểm soát content capture?
+## 3. Why Must Content Capture Be Controlled?
 
-Ghi nội dung có thể hữu ích, nhưng làm tăng bề mặt rủi ro:
+Capturing content can be helpful, but it expands the risk surface:
 
-- Prompt/response có thể chứa PII, thông tin tài khoản, dữ liệu sức khỏe/tài chính hoặc secrets.
-- Retrieved chunks có thể thuộc tenant khác nếu filter lỗi.
-- Tool arguments/results có thể chứa thông tin giao dịch và quyền thao tác.
-- Content được sao chép sang collector, vendor, backups, dashboard và incident attachments.
-- Một lần export hoặc chia sẻ trace có thể đưa nội dung ra ngoài nhóm ban đầu.
-- Raw content có thể làm tăng chi phí lưu trữ và khiến việc xóa theo yêu cầu phức tạp.
+- Prompts/responses can contain PII, account info, health/financial data, or secrets.
+- Retrieved chunks can belong to another tenant if filters fail.
+- Tool arguments/results can contain transaction details and operational permissions.
+- Content is copied to collectors, vendors, backups, dashboards, and incident attachments.
+- A single export or shared trace can take content outside the original group.
+- Raw content increases storage costs and complicates deletion requests.
 
-Content capture cũng có thể làm thay đổi hành vi hệ thống: payload lớn hơn, exporter chậm, queue đầy và sampling/retention tốn kém. Do đó, policy cần xét cả quyền riêng tư, chất lượng đo lường và độ tin cậy vận hành.
+Content capture can also alter system behavior: larger payloads, slower exporters, full queues, and costly sampling/retention. Therefore, policy must weigh privacy, measurement quality, and operational reliability.
 
-## 4. Định nghĩa mục đích trước khi bật ghi nội dung
+## 4. Define the Purpose Before Enabling Content Capture
 
-Mỗi loại content capture phải gắn với một câu hỏi cụ thể. Không bật lưu prompt/response chỉ vì “có thể cần debug”.
+Every type of content capture must tie to a specific question. Never turn on prompt/response saving merely "in case we need to debug".
 
-| Câu hỏi cần trả lời | Dữ liệu tối thiểu | Có cần raw content không? |
+| Question to answer | Minimal data | Is raw content needed? |
 |---|---|---|
-| Model provider có chậm không? | Provider, model family, duration, status, retry count. | Không. |
-| Retrieval có trả đủ chunk không? | Top-k, result count, score bucket, corpus version. | Thường không. |
-| Relevance có giảm sau prompt release? | Evaluation case, redacted input, output và rubric. | Có thể cần một tập case được duyệt. |
-| Model có bịa fact không? | Claim references, evidence references và verdict. | Có thể cần nội dung evidence trong evaluation store riêng. |
-| Tool có thực thi đúng không? | Tool name, schema version, outcome và business status. | Thường không cần raw arguments. |
-| Vì sao một request cụ thể thất bại? | Trace metadata và error category. | Chỉ khi điều tra được phê duyệt yêu cầu nội dung. |
+| Is the model provider slow? | Provider, model family, duration, status, retry count. | No. |
+| Is retrieval returning enough chunks? | Top-k, result count, score bucket, corpus version. | Usually no. |
+| Did relevance drop after a prompt release? | Evaluation case, redacted input, output, and rubric. | May need an approved case set. |
+| Is the model fabricating facts? | Claim references, evidence references, and verdict. | May need evidence content in a separate evaluation store. |
+| Did the tool execute properly? | Tool name, schema version, outcome, and business status. | Usually no raw arguments needed. |
+| Why did a specific request fail? | Trace metadata and error category. | Only when an approved investigation requires content. |
 
-### 4.1. Viết capture purpose
+### 4.1. Writing a Capture Purpose
 
-Một policy tốt nêu:
+A good policy states:
 
-1. Mục đích và câu hỏi cần trả lời.
-2. Thành phần nào được phép capture.
-3. Loại trường/nội dung nào bị cấm.
-4. Tenant, environment và cohort được áp dụng.
-5. Sampling rule và sampling probability.
-6. Nơi lưu, người được xem và cách export.
-7. Redaction/tokenization trước khi lưu.
-8. Retention, deletion và owner phê duyệt.
-9. Cách test và audit policy.
+1. Purpose and questions to be answered.
+2. Which components are permitted to capture.
+3. Which field/content types are prohibited.
+4. Applicable tenants, environments, and cohorts.
+5. Sampling rule and sampling probability.
+6. Storage location, permitted viewers, and export methods.
+7. Redaction/tokenization prior to storage.
+8. Retention, deletion, and approving owner.
+9. How the policy is tested and audited.
 
-### 4.2. Không dùng một policy cho mọi loại nội dung
+### 4.2. Do Not Apply One Policy to All Content Types
 
-Prompt, retrieved documents, model output và tool arguments có mức rủi ro khác nhau. Có thể cho phép lưu redacted user prompt trong một evaluation cohort nhưng cấm lưu Authorization header hoặc raw tool arguments ở mọi cohort. Policy cần chi tiết tới field/content class.
+Prompts, retrieved documents, model outputs, and tool arguments carry different risk levels. You might allow storing redacted user prompts in an evaluation cohort while banning Authorization headers or raw tool arguments in every cohort. Policies must be granular down to field/content class.
 
-## 5. Capture policy: mặc định tắt, bật theo scope
+## 5. Capture Policy: Off by Default, Enabled by Scope
 
-Một cách thiết kế an toàn là tách hai chế độ:
+A safe design separates two modes:
 
-- **Operational mode:** chỉ thu thập metadata đã duyệt, không lưu raw prompt/response.
-- **Evaluation capture mode:** ghi một tập nội dung có giới hạn vào evaluation store theo sampling policy, redaction, access control và retention riêng.
+- **Operational mode:** collects only approved metadata; does not store raw prompts/responses.
+- **Evaluation capture mode:** records a bounded set of content into an evaluation store under a dedicated sampling policy, redaction, access control, and retention.
 
-### 5.1. Ví dụ policy nội bộ
+### 5.1. Illustrative Internal Policy
 
 ```yaml
 evaluationCapture:
@@ -118,109 +118,109 @@ evaluationCapture:
     role: evaluation-reviewer
 ```
 
-Đây là cấu hình minh họa cho một policy engine nội bộ, không phải property Spring Boot chuẩn. Tỷ lệ, loại content, retention và role phải được owner dữ liệu/security/privacy phê duyệt theo mục đích thực tế. Việc bật capture không có nghĩa mọi request đều được ghi; sampler vẫn phải quyết định từng case.
+This is an illustrative configuration for an internal policy engine, not standard Spring Boot properties. Rates, content types, retention, and roles must be approved by data/security/privacy owners according to actual purpose. Enabling capture does not mean every request is recorded; the sampler must still decide case by case.
 
-### 5.2. Policy phải được kiểm tra tại thời điểm capture
+### 5.2. Policy Must Be Checked at Capture Time
 
-Không chỉ kiểm tra flag lúc startup. Nếu tenant rút quyền, môi trường đổi, incident mode kết thúc hoặc retention policy thay đổi, ứng dụng cần áp dụng policy mới theo cơ chế có version và thời điểm hiệu lực. Ghi policy version trong evaluation metadata để biết case được capture theo quy tắc nào.
+Do not check flags only at startup. If a tenant revokes consent, the environment changes, incident mode ends, or the retention policy updates, the application must apply the new policy via a versioned mechanism with effective timestamps. Record the policy version in evaluation metadata to know which rules governed each captured case.
 
-### 5.3. Fail closed khi policy không xác định
+### 5.3. Fail Closed When Policy Is Indeterminate
 
-Nếu policy service không phản hồi hoặc policy version không hợp lệ, không tự động fallback sang ghi raw content. Có thể bỏ capture và tiếp tục operation nghiệp vụ, đồng thời ghi metric lỗi policy không chứa nội dung. Nếu capture là yêu cầu bắt buộc cho một controlled evaluation run, hãy fail run có kiểm soát thay vì âm thầm đổi chính sách.
+If the policy service fails to respond or the policy version is invalid, do not automatically fall back to recording raw content. You can skip capture and continue the business operation while recording a content-free policy error metric. If capture is a hard requirement for a controlled evaluation run, fail the run cleanly instead of silently altering policy.
 
-## 6. Phân biệt trace sampling, content sampling và evaluation sampling
+## 6. Distinguishing Trace Sampling, Content Sampling, and Evaluation Sampling
 
-Ba khái niệm này liên quan nhưng không giống nhau.
+These three concepts are related but not identical.
 
-| Loại sampling | Chọn cái gì? | Mục tiêu | Ví dụ |
+| Sampling type | What is selected? | Goal | Example |
 |---|---|---|---|
-| **Trace sampling** | Toàn bộ trace hoặc spans theo trace. | Giảm lượng telemetry vận hành. | Giữ 5% traces theo head sampler. |
-| **Content sampling** | Nội dung request/response được phép lưu. | Giới hạn số bản ghi chứa nội dung. | Chọn ngẫu nhiên 1% requests để tạo redacted content record. |
-| **Evaluation sampling** | Cases dùng để tính điểm/so sánh chất lượng. | Tạo mẫu đại diện hoặc tập kiểm tra mục tiêu. | Lấy mẫu phân tầng theo language, feature và outcome. |
+| **Trace sampling** | Full traces or spans per trace. | Reduce operational telemetry volume. | Keep 5% of traces via head sampler. |
+| **Content sampling** | Request/response content permitted to be stored. | Limit the number of records holding content. | Randomly select 1% of requests to create a redacted content record. |
+| **Evaluation sampling** | Cases used to compute scores/compare quality. | Build a representative sample or targeted test set. | Stratified sampling by language, feature, and outcome. |
 
-Một trace được sample không có nghĩa content được phép lưu. Một evaluation case được chọn không có nghĩa raw content phải được đính vào trace. Hãy quyết định độc lập:
+A sampled trace does not mean content is allowed to be stored. A selected evaluation case does not mean raw content must be attached to the trace. Decide independently:
 
-1. Trace có được export không?
-2. Content có được capture không?
-3. Evaluation record có được tạo không?
-4. Nếu có, dữ liệu nào được lưu và ở đâu?
+1. Is the trace exported?
+2. Is content captured?
+3. Is an evaluation record created?
+4. If so, what data is stored and where?
 
-### 6.1. Head sampling và tail sampling
+### 6.1. Head Sampling and Tail Sampling
 
-- **Head sampling** quyết định sớm khi trace bắt đầu, thường dựa vào tỷ lệ hoặc metadata ban đầu. Nó đơn giản và tiết kiệm tài nguyên nhưng chưa biết request kết thúc thành công hay lỗi.
-- **Tail sampling** quyết định sau khi collector đã nhận đủ một phần/toàn bộ trace, có thể giữ traces có lỗi, latency cao hoặc điều kiện cụ thể. Nó cần buffering, memory và routing phù hợp.
+- **Head sampling** decides early when a trace starts, usually based on a rate or initial metadata. It is simple and resource-efficient, though it does not yet know whether the request will succeed or fail.
+- **Tail sampling** decides after the collector receives enough or all of a trace, allowing retention of traces with errors, high latency, or specific conditions. It requires buffering, memory, and appropriate routing.
 
-Hai cơ chế này là trace sampling. Chúng không thay thế content capture policy và không tự làm redaction.
+Both mechanisms are trace sampling. They do not replace content capture policy and do not perform redaction automatically.
 
-### 6.2. Sampling trace không đồng nghĩa sampling case
+### 6.2. Sampling Traces Does Not Equal Sampling Cases
 
-Nếu trace sampler giữ 10% request nhưng evaluator chọn 100% failed cases, evaluation dataset sẽ có phân phối khác traffic. Không dùng trace count làm mẫu số evaluation nếu chưa biết xác suất chọn của từng cohort.
+If the trace sampler keeps 10% of requests while the evaluator selects 100% of failed cases, the evaluation dataset will have a different distribution from live traffic. Never use trace counts as the evaluation denominator without knowing the selection probability of each cohort.
 
-## 7. Các chiến lược lấy mẫu dữ liệu đánh giá
+## 7. Sampling Strategies for Evaluation Data
 
-Chọn chiến lược theo mục tiêu đo lường. Có thể kết hợp nhiều cohort nhưng phải giữ nhãn sampling strategy và xác suất chọn.
+Choose a strategy based on the measurement goal. Multiple cohorts can be combined, provided sampling strategy and selection probability labels are preserved.
 
-### 7.1. Simple random sampling
+### 7.1. Simple Random Sampling
 
-Mỗi request đủ điều kiện có xác suất chọn như nhau. Đây là baseline dễ giải thích và có thể ước lượng tỷ lệ chất lượng tổng thể nếu sample frame đầy đủ và lựa chọn độc lập theo thiết kế.
+Every eligible request has an equal probability of selection. This is an easy-to-explain baseline and can estimate overall quality rates if the sample frame is complete and selection is independent by design.
 
-Ví dụ: chọn ngẫu nhiên 1% requests đủ điều kiện trong tuần. Cần lưu sampling probability p=0.01 và định nghĩa rõ request nào thuộc population.
+Example: randomly select 1% of eligible requests during the week. Store sampling probability `p=0.01` and clearly define which requests belong to the population.
 
-Ưu điểm:
+Advantages:
 
-- Dễ hiểu và dễ tái lập nếu lưu seed/algorithm/version.
-- Hạn chế thiên lệch chủ quan của người chọn.
-- Phù hợp ước lượng tổng thể khi frame và probability được xác định.
+- Easy to understand and reproduce if seed/algorithm/version are saved.
+- Limits subjective selection bias.
+- Suitable for overall estimation when frame and probability are defined.
 
-Giới hạn:
+Limitations:
 
-- Có thể không đủ mẫu cho lỗi hiếm.
-- Cohort nhỏ có thể không có case nào được chọn.
-- Nếu capture eligibility khác nhau theo tenant/region, mẫu không còn đại diện population ban đầu.
+- May yield too few samples for rare errors.
+- Small cohorts may receive zero selected cases.
+- If capture eligibility differs by tenant/region, the sample no longer represents the original population.
 
-### 7.2. Deterministic sampling
+### 7.2. Deterministic Sampling
 
-Dùng hash ổn định trên một identifier đã được pseudonymize để chọn nhất quán:
+Use a stable hash over a pseudonymized identifier for consistent selection:
 
 ```text
 selected = hash(pseudonymousRequestRef + samplingSalt) mod 100 < 1
 ```
 
-Ví dụ trên chọn xấp xỉ 1% khi hash phân bố đều. Cùng request reference và salt sẽ cho quyết định ổn định, hữu ích khi retry hoặc nhiều service cần thống nhất capture. Salt/version phải được quản lý; không hash raw email/customer ID để tạo sampling key. Nếu ID có thể đoán hoặc liên kết, hãy pseudonymize trước.
+The example above selects approximately 1% when the hash distributes uniformly. The same request reference and salt yield a stable decision, useful for retries or when multiple services must agree on capture. Salt/version must be managed; never hash raw emails/customer IDs to build a sampling key. If an ID is guessable or linkable, pseudonymize it first.
 
-Deterministic sampling giúp tái lập quyết định nhưng không tự bảo đảm mẫu đại diện. Nếu ID được tạo theo thời gian/tenant hoặc có cấu trúc lệch, cần kiểm tra phân bố và dùng hash phù hợp.
+Deterministic sampling makes decisions reproducible but does not automatically guarantee a representative sample. If IDs are time/tenant-structured or skewed, inspect the distribution and choose an appropriate hash.
 
-### 7.3. Stratified sampling
+### 7.3. Stratified Sampling
 
-Chia population thành các strata rồi lấy mẫu trong từng nhóm. Có thể phân tầng theo feature, language/locale, model family hoặc prompt release, retrieval outcome, latency/token-count bucket, tenant tier/data classification nếu policy cho phép và outcome category.
+Divide the population into strata and sample within each group. You can stratify by feature, language/locale, model family or prompt release, retrieval outcome, latency/token-count bucket, tenant tier/data classification if policy permits, and outcome category.
 
-Stratified sampling hữu ích khi cần đủ mẫu ở các nhóm nhỏ. Tuy nhiên, nếu lấy tỷ lệ khác nhau giữa các strata, điểm tổng hợp cần trọng số theo population distribution hoặc sampling probability.
+Stratified sampling is useful when sufficient samples are needed in small groups. However, if different rates are used across strata, aggregate scores must be weighted by population distribution or sampling probability.
 
-### 7.4. Event-triggered sampling
+### 7.4. Event-Triggered Sampling
 
-Chọn request khi có tín hiệu như evaluator verdict fail, retrieval trả zero chunks, tool result không khớp assistant claim, output validator reject, latency vượt ngưỡng hoặc người dùng phản hồi tiêu cực/yêu cầu review.
+Select requests when a signal fires, such as evaluator verdict fail, retrieval returning zero chunks, tool result mismatching assistant claim, output validator rejection, latency exceeding threshold, or negative user feedback/review request.
 
-Chiến lược này hữu ích để tìm nguyên nhân lỗi nhưng **không đại diện chất lượng tổng thể**. Không báo tỷ lệ lỗi trên cohort event-triggered như thể đó là tỷ lệ lỗi của toàn bộ traffic.
+This strategy is useful for root-causing failures, but **it does not represent overall quality**. Never report the failure rate on an event-triggered cohort as if it were the failure rate of total traffic.
 
-### 7.5. Adaptive sampling
+### 7.5. Adaptive Sampling
 
-Điều chỉnh tỷ lệ lấy mẫu theo tín hiệu vận hành hoặc chất lượng, ví dụ tăng sample rate cho model/prompt release mới hoặc khi error rate tăng. Cần lưu rate thực tế theo thời gian, policy version và điều kiện kích hoạt. Nếu rate thay đổi mà không được ghi lại, các run khó so sánh và điểm tổng hợp có thể sai lệch.
+Adjust sampling rates based on operational or quality signals, such as increasing sample rate for a new model/prompt release or when error rates spike. Record the actual rate over time, policy version, and trigger condition. If rates change unrecorded, runs become hard to compare and aggregate scores can drift.
 
-### 7.6. Manual review sampling
+### 7.6. Manual Review Sampling
 
-Reviewer chọn case để phân tích sâu. Đây là nguồn insight có giá trị nhưng dễ có selection bias: reviewer thường chọn case bất thường, khó hoặc thú vị. Gắn nhãn manual-review và không gộp trực tiếp vào random baseline.
+Reviewers select cases for deep analysis. This is a valuable source of insight but prone to selection bias: reviewers often pick unusual, difficult, or interesting cases. Label as `manual-review` and do not merge directly into the random baseline.
 
-## 8. Thiết kế population và sample frame
+## 8. Designing the Population and Sample Frame
 
-Sampling chỉ có ý nghĩa khi biết mình lấy mẫu từ population nào.
+Sampling is meaningful only when you know which population you are sampling from.
 
-### 8.1. Định nghĩa đơn vị lấy mẫu
+### 8.1. Define the Sampling Unit
 
-Có thể chọn request, conversation, turn, workflow hoặc evaluation case. Không trộn đơn vị. Ví dụ một conversation có 20 turns không nên được tính như 20 independent users nếu các turns tương quan. Nếu lấy mẫu theo request nhưng phân tích theo conversation, cần mô tả cách group và điều chỉnh thống kê.
+You can choose request, conversation, turn, workflow, or evaluation case. Do not mix units. For example, a 20-turn conversation should not be counted as 20 independent users if turns are correlated. If sampling by request but analyzing by conversation, document the grouping and statistical adjustment.
 
-### 8.2. Xác định eligibility
+### 8.2. Define Eligibility
 
-Ví dụ population cho evaluation capture:
+Example population for evaluation capture:
 
 ```text
 eligible =
@@ -231,41 +231,41 @@ eligible =
     AND not_security_sensitive_operation
 ```
 
-Điều kiện eligibility phải được áp dụng trước sampling. Không được âm thầm loại những request khó redaction hoặc tenant có error nhiều mà vẫn gọi kết quả là đại diện toàn hệ thống. Nếu loại trừ là bắt buộc vì privacy/security, hãy mô tả population thực tế và giới hạn kết luận.
+Eligibility conditions must be applied prior to sampling. Never silently drop hard-to-redact requests or error-prone tenants and still call the result system-wide representative. If exclusions are mandatory for privacy/security, describe the actual population and scope limitations.
 
-### 8.3. Tránh survivorship bias
+### 8.3. Avoid Survivorship Bias
 
-Nếu chỉ lấy mẫu những request hoàn thành thành công và đã có response, bạn sẽ bỏ qua timeouts, crashes, rejected requests và failures ở giữa pipeline. Nếu mục tiêu đo end-to-end quality, sample frame phải bao gồm cả failure paths phù hợp với mục tiêu.
+If you sample only requests that completed successfully and produced responses, you miss timeouts, crashes, rejected requests, and mid-pipeline failures. If the goal is measuring end-to-end quality, the sample frame must include failure paths aligned with that goal.
 
-### 8.4. Xử lý duplicate và retry
+### 8.4. Handling Duplicates and Retries
 
-Một request có thể retry model call hoặc tool call. Cần xác định sampling unit là logical request hay từng attempt. Với logical request, tạo một case record và lưu số attempts/statuses; không để retry làm tăng trọng số của một user/task. Với attempt-level analysis, ghi rõ đây là tập attempts.
+A request may retry model calls or tool calls. Decide whether the sampling unit is the logical request or each attempt. For logical requests, create one case record and store attempt counts/statuses; do not let retries inflate the weight of a single user/task. For attempt-level analysis, state clearly that the set represents attempts.
 
-## 9. Ước lượng chất lượng và trọng số mẫu
+## 9. Quality Estimation and Sample Weighting
 
-Nếu mọi đơn vị có cùng xác suất được chọn, sample mean/rate đơn giản có thể ước lượng population metric. Nếu xác suất khác nhau, cần dùng sampling weights hoặc báo kết quả riêng theo strata.
+If all units share the same selection probability, a simple sample mean/rate can estimate the population metric. If probabilities differ, use sampling weights or report results separately by stratum.
 
-### 9.1. Ví dụ tỷ lệ pass
+### 9.1. Pass Rate Example
 
-Giả sử population có 10.000 requests. Lấy random sample 1% được 100 cases, trong đó 92 pass. Ước lượng pass rate của population là:
+Suppose the population has 10,000 requests. Taking a 1% random sample yields 100 cases, of which 92 pass. The estimated population pass rate is:
 
 \[
 \hat{p} = \frac{92}{100} = 0.92
 \]
 
-Kết quả là 92% trên sample và là ước lượng cho population theo sampling design; nó không chứng minh chính xác mọi request đều có pass rate 92%. Cần báo sample size, thời gian, population definition và uncertainty.
+The result is 92% on the sample and serves as an estimate for the population under the sampling design; it does not prove every request has an exact 92% pass rate. Report sample size, timeframe, population definition, and uncertainty.
 
-### 9.2. Phân tầng với tỷ lệ lấy mẫu khác nhau
+### 9.2. Stratification with Different Sampling Rates
 
-Giả sử population gồm:
+Suppose the population consists of:
 
-| Stratum | Population size | Sample size | Pass rate trong mẫu |
+| Stratum | Population size | Sample size | Pass rate in sample |
 |---|---:|---:|---:|
-| RAG | 8.000 | 80 | 90% |
-| Tool calling | 1.000 | 50 | 80% |
-| Summarization | 1.000 | 20 | 95% |
+| RAG | 8,000 | 80 | 90% |
+| Tool calling | 1,000 | 50 | 80% |
+| Summarization | 1,000 | 20 | 95% |
 
-Nếu tính trung bình đơn giản của 150 samples, mỗi stratum được coi như có trọng số bằng nhau theo số mẫu. Điều đó không phản ánh population vì RAG chiếm 80% traffic. Population-weighted estimate:
+If you take a simple average of the 150 samples, each stratum is weighted proportionally to its sample count. That does not reflect the population because RAG accounts for 80% of traffic. Population-weighted estimate:
 
 \[
 \hat{p}_{weighted}
@@ -273,17 +273,17 @@ Nếu tính trung bình đơn giản của 150 samples, mỗi stratum được c
 = 0.895
 \]
 
-Pass rate ước lượng là 89,5%. Nếu mục tiêu là so sánh feature ngang nhau, có thể báo macro average riêng; đừng nhầm macro average với traffic-weighted result.
+The estimated pass rate is 89.5%. If the goal is comparing features equally, you can report the macro average separately; do not confuse a macro average with a traffic-weighted result.
 
-### 9.3. Inverse probability weighting
+### 9.3. Inverse Probability Weighting
 
-Với mỗi case i có xác suất được chọn p_i, sampling weight cơ bản là:
+For each case $i$ with selection probability $p_i$, the basic sampling weight is:
 
 \[
 w_i = \frac{1}{p_i}
 \]
 
-Ước lượng weighted mean:
+Weighted mean estimator:
 
 \[
 \hat{\mu}_{w} =
@@ -291,37 +291,37 @@ w_i = \frac{1}{p_i}
 {\sum_{i \in sample} w_i}
 \]
 
-Đây là dạng weighted estimator phổ biến; phương pháp chính xác phụ thuộc sampling design, stratification, clustering và non-response. Nếu một số case không được capture vì detector/policy failure, cần phân tích non-response/eligibility thay vì mặc định weights đã sửa được mọi bias.
+This is a common weighted estimator; the exact method depends on sampling design, stratification, clustering, and non-response. If some cases fail to be captured due to detector/policy failures, analyze non-response/eligibility instead of assuming weights fix every bias.
 
-### 9.4. Không gán trọng số để che dữ liệu thiếu
+### 9.4. Do Not Use Weights to Mask Missing Data
 
-Nếu tenant hoặc language group bị thiếu hoàn toàn khỏi sample, không thể tự tạo trọng số để khôi phục kết quả đáng tin. Cần ghi rõ coverage gap, cải thiện sampling frame hoặc giới hạn kết luận.
+If a tenant or language group is completely absent from the sample, weights cannot manufacture a reliable estimate. Explicitly document coverage gaps, improve the sampling frame, or narrow the conclusions.
 
-## 10. Cỡ mẫu và uncertainty
+## 10. Sample Size and Uncertainty
 
-Cỡ mẫu lớn hơn thường giảm sai số ngẫu nhiên nhưng không sửa được bias trong cách chọn. Một triệu samples từ cohort sai vẫn có thể dẫn tới kết luận sai.
+Larger sample sizes generally reduce random error, but they cannot fix selection bias. A million samples from the wrong cohort can still lead to the wrong conclusion.
 
-### 10.1. Công thức tham khảo cho tỷ lệ
+### 10.1. Reference Formula for Proportions
 
-Với random sample đơn giản, ước lượng sơ bộ cỡ mẫu cho tỷ lệ ở mức confidence và margin of error đã chọn:
+For a simple random sample, a rough sample size estimate for a proportion at a chosen confidence level and margin of error is:
 
 \[
 n_0 = \frac{z^2 p(1-p)}{e^2}
 \]
 
-Trong đó z là hệ số theo confidence level, p là tỷ lệ dự kiến (nếu chưa biết thường dùng 0,5 để có cỡ mẫu bảo thủ), e là margin of error mong muốn. Nếu population hữu hạn và sample fraction đáng kể, có thể dùng finite population correction. Với stratified/clustered samples, cần xét design effect. Đây là hướng dẫn thống kê cơ bản, không thay thiết kế nghiên cứu phù hợp.
+Where $z$ is the factor for the confidence level, $p$ is the expected proportion (if unknown, 0.5 is commonly used for a conservative sample size), and $e$ is the desired margin of error. If the population is finite and the sample fraction is substantial, a finite population correction may apply. For stratified/clustered samples, consider the design effect. This is basic statistical guidance, not a substitute for proper study design.
 
-### 10.2. Báo uncertainty cùng score
+### 10.2. Report Uncertainty Alongside Scores
 
-Một báo cáo evaluation nên có point estimate, sample size và population size nếu biết, sampling strategy/probability, thời gian và prompt/model/pipeline version, strata/cohort coverage, confidence interval hoặc uncertainty estimate phù hợp, missing data và exclusions.
+An evaluation report should include the point estimate, sample size and population size if known, sampling strategy/probability, timeframe and prompt/model/pipeline versions, strata/cohort coverage, an appropriate confidence interval or uncertainty estimate, missing data, and exclusions.
 
-Không chỉ báo một con số như “relevance = 0,91” mà thiếu sample context.
+Never report a bare number like "relevance = 0.91" lacking sample context.
 
-## 11. Thiết kế evaluation dataset có provenance
+## 11. Designing Evaluation Datasets with Provenance
 
-Một evaluation case cần cho biết nó đến từ đâu, được chọn bằng policy nào và đã biến đổi ra sao.
+An evaluation case must show where it came from, which policy selected it, and how it was transformed.
 
-### 11.1. Schema case record minh họa
+### 11.1. Illustrative Case Record Schema
 
 ```json
 {
@@ -354,17 +354,17 @@ Một evaluation case cần cho biết nó đến từ đâu, được chọn b�
 }
 ```
 
-Đây là schema nội bộ minh họa. Content refs trỏ tới kho riêng có phân quyền; không phải URL công khai. Không ghi tenant raw ID, email hoặc prompt vào sampling metadata. Timestamp chính xác cũng có thể nhạy cảm; chỉ giữ độ chính xác cần thiết cho mục đích.
+This is an illustrative internal schema. Content refs point to a separate access-controlled store; they are not public URLs. Do not record raw tenant IDs, emails, or prompts in sampling metadata. Exact timestamps can also be sensitive; keep only the precision required for the purpose.
 
-### 11.2. Provenance tối thiểu
+### 11.2. Minimum Provenance
 
-Nên lưu source kind, population definition, sampling strategy/version, probability hoặc inclusion rule, capture timestamp/bucket, prompt/model/pipeline versions, redaction/detector version, dataset/corpus version, evaluator/rubric version và reviewer/adjudication state.
+Record source kind, population definition, sampling strategy/version, probability or inclusion rule, capture timestamp/bucket, prompt/model/pipeline versions, redaction/detector version, dataset/corpus version, evaluator/rubric version, and reviewer/adjudication state.
 
-### 11.3. Tách content store và index metadata
+### 11.3. Separate Content Store and Metadata Index
 
-Có thể lưu case metadata trong evaluation database và content đã redacted trong restricted object store. Cả hai phải có cùng case reference, tenant scope, ACL, retention và deletion lifecycle. Không dùng reference khó đoán làm security control; backend vẫn phải kiểm tra quyền.
+You can store case metadata in an evaluation database and redacted content in a restricted object store. Both must share the same case reference, tenant scope, ACL, retention, and deletion lifecycle. Do not rely on hard-to-guess references as a security control; the backend must still enforce permissions.
 
-## 12. Tách evaluation capture khỏi operational telemetry
+## 12. Separating Evaluation Capture from Operational Telemetry
 
 ```mermaid
 flowchart TD
@@ -382,27 +382,27 @@ flowchart TD
     SCORES --> DASH["Quality dashboard"]
 ```
 
-Operational telemetry được phát theo policy vận hành và chủ yếu dùng metadata. Content capture đi qua policy engine, sampler, redaction và schema validation trước khi vào evaluation store. Evaluator đọc case theo quyền; dashboard chỉ nhận score/aggregate đã được phép.
+Operational telemetry is emitted under operational policy and relies primarily on metadata. Content capture passes through the policy engine, sampler, redaction, and schema validation before entering the evaluation store. Evaluators read cases by permission; dashboards receive only approved scores/aggregates.
 
-### 12.1. Không gửi raw content qua trace chỉ để link
+### 12.1. Do Not Send Raw Content Over Traces Just to Link
 
-Dùng caseRef opaque hoặc correlation ID đã được duyệt để liên kết. Truy vấn content phải đi qua evaluation service kiểm tra identity, tenant, purpose và audit. Trace backend không nên giữ bản sao content.
+Use an opaque `caseRef` or approved correlation ID for linking. Content queries must go through an evaluation service that verifies identity, tenant, purpose, and auditing. The tracing backend should not hold a copy of the content.
 
-### 12.2. Tách quyền theo vai trò
+### 12.2. Separate Permissions by Role
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate permissions |
 |---|---|
-| **On-call** | Metrics/traces/logs đã giảm thiểu; content chỉ qua incident workflow được cấp quyền. |
-| **Evaluator** | Case và content trong scope dataset được giao; không mặc nhiên xem mọi tenant. |
-| **Reviewer** | Xem sample đã được redacted, ghi adjudication theo rubric. |
-| **Data steward** | Quản lý purpose, retention, deletion và dataset access. |
-| **Platform admin** | Quản trị hạ tầng; nội dung chỉ khi có nhu cầu và audit. |
+| **On-call** | Minimized metrics/traces/logs; content only via an authorized incident workflow. |
+| **Evaluator** | Cases and content within assigned dataset scope; no default access across all tenants. |
+| **Reviewer** | View redacted samples, record adjudications per rubric. |
+| **Data steward** | Manage purpose, retention, deletion, and dataset access. |
+| **Platform admin** | Infrastructure administration; content access only when justified and audited. |
 
-## 13. Sampling theo lỗi: hữu ích nhưng phải tách cohort
+## 13. Error-Triggered Sampling: Useful, Yet Must Be Isolated by Cohort
 
-Giữ 100% request có error, timeout hoặc evaluator fail có thể giúp debug. Nhưng nếu gộp các case này vào random baseline, tỷ lệ fail của dataset sẽ cao hơn traffic thật.
+Retaining 100% of requests with errors, timeouts, or evaluator failures can help debugging. However, merging these cases into the random baseline inflates the dataset's failure rate above actual traffic.
 
-### 13.1. Duy trì hai cohort
+### 13.1. Maintain Two Cohorts
 
 ```text
 baseline_random:
@@ -416,78 +416,78 @@ diagnostic_triggered:
   rate = up_to_100%
 ```
 
-Báo cáo baseline dùng cohort random và sampling weights phù hợp. Cohort diagnostic dùng để phân tích nguyên nhân, nhóm lỗi và ưu tiên sửa chữa. Không cộng hai cohort thành một mẫu không phân biệt.
+Baseline reports use the random cohort and appropriate sampling weights. Diagnostic cohorts serve root-cause analysis, failure grouping, and remediation prioritization. Never combine both cohorts into an undifferentiated sample.
 
-### 13.2. Không để evaluator tự chọn tất cả dữ liệu
+### 13.2. Do Not Let Evaluators Select All Data
 
-Nếu chỉ lưu case mà evaluator đã đánh dấu fail, bạn sẽ không biết evaluator bỏ sót lỗi nào hoặc false-positive bao nhiêu. Giữ một baseline random có cả pass/fail và có thể chạy một phần human review để ước lượng evaluator precision/recall.
+If you only store cases marked as failed by the evaluator, you will never know which failures the evaluator missed or how many false positives occurred. Keep a random baseline containing both passes and failures and run human review on a portion to estimate evaluator precision/recall.
 
-### 13.3. Người dùng khiếu nại không đại diện mọi người dùng
+### 13.3. Complaining Users Do Not Represent All Users
 
-Complaint-triggered samples thường tập trung vào người dùng có động lực phản hồi, vấn đề nghiêm trọng hoặc nhóm sử dụng nhiều. Chúng quan trọng cho incident analysis nhưng không thể đại diện toàn bộ population nếu không có thiết kế sampling và weighting riêng.
+Complaint-triggered samples often concentrate on users motivated to report, severe issues, or heavy-usage groups. They matter for incident analysis but cannot represent the entire population without dedicated sampling design and weighting.
 
-## 14. Human review và adjudication
+## 14. Human Review and Adjudication
 
-Một số tiêu chí như relevance, factual correctness hoặc tone cần human review để hiệu chỉnh evaluator tự động.
+Criteria such as relevance, factual correctness, or tone require human review to calibrate automated evaluators.
 
-### 14.1. Review blind khi phù hợp
+### 14.1. Blind Review When Appropriate
 
-Để giảm bias, reviewer có thể không thấy model name, prompt version hoặc score tự động trước khi đánh giá. Khi cần so sánh hai outputs, randomize thứ tự A/B và dùng rubric thống nhất.
+To reduce bias, reviewers can be blinded to model name, prompt version, or automated scores before judging. When comparing two outputs, randomize A/B order and apply a uniform rubric.
 
-### 14.2. Hai reviewer và adjudication
+### 14.2. Dual Reviewers and Adjudication
 
-Với tiêu chí quan trọng, có thể chọn một subset để hai reviewer đánh giá độc lập. Bất đồng được adjudicate theo rubric. Lưu reviewer IDs dưới dạng internal references có quyền hạn, không đưa tên/email vào telemetry.
+For critical criteria, select a subset for two reviewers to evaluate independently. Disagreements are adjudicated according to the rubric. Store reviewer IDs as restricted internal references, without putting names/emails into telemetry.
 
-### 14.3. Đo agreement
+### 14.3. Measuring Agreement
 
-Tùy loại label, dùng agreement rate hoặc Cohen's kappa/weighted kappa phù hợp. Không diễn giải agreement cao là bằng chứng rubric đúng; hai reviewer có thể cùng hiểu sai tiêu chí. Cần calibration examples và cập nhật rubric version.
+Depending on label type, use agreement rate or Cohen's kappa/weighted kappa as appropriate. Never interpret high agreement as proof the rubric is right; two reviewers can share the same misunderstanding of a criterion. Use calibration examples and update rubric versions.
 
-### 14.4. Không để reviewer truy cập quá phạm vi
+### 14.4. Do Not Let Reviewers Access Beyond Scope
 
-UI review nên hiển thị content đã redacted, chỉ cho dataset/tenant được phân công, hạn chế copy/export và audit hành động. Nếu reviewer cần xem raw content cho một case, phải có elevated access theo workflow riêng, purpose và thời hạn.
+Review UIs should show redacted content, scoped only to assigned datasets/tenants, restrict copy/export, and audit actions. If a reviewer needs raw content for a case, require elevated access under a separate workflow, purpose, and time limit.
 
-## 15. Retention, deletion và lifecycle của evaluation content
+## 15. Retention, Deletion, and Lifecycle of Evaluation Content
 
-Evaluation content có thể được nhân bản trong raw capture, redacted content store, derived dataset, reviewer exports, model judge inputs, reports và backups. Policy phải tính tới toàn bộ lifecycle.
+Evaluation content can be duplicated across raw capture, redacted content stores, derived datasets, reviewer exports, model judge inputs, reports, and backups. Policies must cover the entire lifecycle.
 
-### 15.1. Retention theo mục đích
+### 15.1. Retention by Purpose
 
-Không có một thời hạn chung cho mọi loại dữ liệu. Xác định thời hạn riêng cho operational traces, redacted evaluation content, production-derived raw content nếu có, adjudication records, aggregate scores và audit events. Thời hạn phải gắn với purpose và owner.
+No single retention period fits every data type. Define separate retention periods for operational traces, redacted evaluation content, production-derived raw content if any, adjudication records, aggregate scores, and audit events. Retention limits must tie to purpose and owner.
 
-### 15.2. Xóa bản gốc và bản dẫn xuất
+### 15.2. Deleting Originals and Derivatives
 
-Khi một case cần xóa, kiểm tra content store, case registry, search/index copies, evaluator caches, reviewer exports, report attachments, object versioning, backups và mapping/token vault nếu có. Ghi deletion outcome và phạm vi đã xử lý; không giữ lại raw content trong audit message.
+When a case must be deleted, inspect the content store, case registry, search/index copies, evaluator caches, reviewer exports, report attachments, object versioning, backups, and mapping/token vaults if present. Record the deletion outcome and processed scope; do not retain raw content in the audit message.
 
-### 15.3. Retention không đồng nghĩa với legal basis
+### 15.3. Retention Does Not Equal Legal Basis
 
-Thời gian lưu ngắn không tự động làm cho việc capture hợp lệ. Tổ chức cần xác định cơ sở xử lý, thông báo/consent khi cần, mục đích tương thích và yêu cầu pháp lý áp dụng trước khi bật production content capture. Đây là quyết định governance/privacy, không phải chỉ một cấu hình kỹ thuật.
+A short retention period does not automatically make capture lawful/valid. The organization must establish processing basis, notice/consent where required, compatible purpose, and applicable regulatory requirements before enabling production content capture. This is a governance/privacy decision, not purely a technical configuration.
 
-## 16. Bảo vệ dữ liệu trước khi lưu
+## 16. Protecting Data Before Storage
 
-Trước khi persist một case:
+Before persisting a case:
 
-1. Xác minh capture policy và purpose.
-2. Kiểm tra tenant/authorization scope.
-3. Loại bỏ credentials, headers và secrets.
-4. Redact PII theo schema/detector phù hợp.
-5. Giảm thiểu retrieved content và tool results.
-6. Validate schema và kích thước.
-7. Tạo opaque case reference.
-8. Ghi sampling strategy/probability và policy version.
-9. Lưu vào restricted evaluation store.
-10. Ghi audit event không chứa content.
+1. Verify capture policy and purpose.
+2. Check tenant/authorization scope.
+3. Strip credentials, headers, and secrets.
+4. Redact PII using an appropriate schema/detector.
+5. Minimize retrieved content and tool results.
+6. Validate schema and size.
+7. Generate an opaque case reference.
+8. Record sampling strategy/probability and policy version.
+9. Save to the restricted evaluation store.
+10. Write a content-free audit event.
 
-### 16.1. Tránh persist trước rồi redaction sau
+### 16.1. Avoid Persist-First, Redact-Later
 
-Nếu raw content đã ghi vào file, queue, database hoặc object storage trước khi redaction, dữ liệu đã tồn tại trong hệ thống. Thứ tự xử lý nên là policy → sampling → redaction/minimization → validation → persist. Nếu cần quarantine cho trường hợp không thể redaction, quarantine phải có quyền và retention riêng; không dùng ordinary logs làm quarantine.
+If raw content is written to files, queues, databases, or object storage before redaction, the data already exists inside the system. The processing order should be policy → sampling → redaction/minimization → validation → persist. If a quarantine is needed for cases that cannot be redacted, the quarantine must have separate permissions and retention; never use ordinary logs as a quarantine.
 
-### 16.2. Kích thước và media
+### 16.2. Size and Media
 
-Đặt giới hạn kích thước cho prompt, completion, retrieved chunks và attachments. Không lưu raw image/audio/video trong evaluation content nếu mục tiêu chỉ cần OCR/transcript-derived signals. Nếu media cần cho đánh giá, áp dụng policy riêng cho binary data, metadata, access và retention.
+Set size limits on prompts, completions, retrieved chunks, and attachments. Do not store raw images/audio/video in evaluation content if the goal only requires OCR/transcript-derived signals. If media is needed for evaluation, enforce separate policies for binary data, metadata, access, and retention.
 
-## 17. Ví dụ Java: policy và sampling tách khỏi telemetry
+## 17. Java Example: Decoupling Policy and Sampling from Telemetry
 
-Ví dụ sau minh họa cách tách policy decision và sampling decision. Các interface là abstraction nội bộ, không phải API Spring AI chuẩn.
+The following example illustrates separating policy decisions and sampling decisions. The interfaces are internal abstractions, not standard Spring AI APIs.
 
 ```java
 public record CaptureDecision(
@@ -513,7 +513,7 @@ public record SamplingDecision(
 ) {}
 ```
 
-Luồng điều phối:
+Orchestration flow:
 
 ```java
 public Optional<EvaluationCaseRef> capture(
@@ -542,9 +542,9 @@ public Optional<EvaluationCaseRef> capture(
 }
 ```
 
-Đây là pseudocode minh họa. Trong triển khai thực tế, AiInteraction không được log/serialize trong quá trình xử lý; redactor phải xử lý từng content field theo policy; evaluationStore phải enforce tenant ACL, encryption, retention và audit. Nếu policy/sampler/redactor gặp lỗi, không fallback sang persist raw interaction.
+This is illustrative pseudocode. In real implementations, `AiInteraction` must not be logged/serialized during processing; the redactor must process each content field per policy; `evaluationStore` must enforce tenant ACLs, encryption, retention, and auditing. If policy/sampler/redactor fails, do not fall back to persisting the raw interaction.
 
-## 18. Ví dụ Java: deterministic sampler có probability rõ
+## 18. Java Example: Deterministic Sampler with Explicit Probability
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -585,109 +585,109 @@ public final class StableSampler {
 }
 ```
 
-rateBasisPoints=100 tương ứng 1%. Đây là ví dụ sampler ổn định đơn giản; production cần review hash/bucket mapping, version salt, key management, collision properties và cách tính inclusion probability. Không truyền raw email/customer ID vào sampler; dùng reference pseudonymous được tạo từ nguồn tin cậy. Nếu rate thay đổi theo stratum, lưu rate thực tế và policy version cho từng case.
+`rateBasisPoints=100` corresponds to 1%. This is a simple stable sampler example; production requires reviewing hash/bucket mapping, salt versioning, key management, collision properties, and inclusion probability calculation. Never pass raw emails/customer IDs into the sampler; use a pseudonymous reference generated from a trusted source. If rates vary by stratum, store the actual rate and policy version for each case.
 
-## 19. Kiểm thử content capture và sampling
+## 19. Testing Content Capture and Sampling
 
-Test phải chứng minh cả hai điều: dữ liệu chỉ được capture khi policy cho phép, và mẫu được chọn theo chiến lược đã khai báo.
+Tests must prove two things: data is captured only when policy allows, and samples are selected according to the declared strategy.
 
-### 19.1. Content capture tests
+### 19.1. Content Capture Tests
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **CAP01 — Default off** | Không có capture policy rõ ràng. | Không persist raw content. |
-| **CAP02 — Policy denied** | Tenant/operation không được capture. | Không tạo evaluation content record. |
-| **CAP03 — Secret marker** | Prompt/header có API key marker giả. | Marker không xuất hiện trong store/logs/traces. |
-| **CAP04 — PII redaction** | Prompt có email/phone marker. | Chỉ redacted representation được persist. |
-| **CAP05 — RAG content** | Retrieved chunk có marker riêng. | Chỉ source reference/count được lưu theo policy. |
-| **CAP06 — Tool arguments** | Arguments có account/customer data. | Arguments bị loại hoặc giảm thiểu theo policy. |
-| **CAP07 — Policy outage** | Policy service timeout. | Không fallback sang raw capture. |
-| **CAP08 — Redactor failure** | Detector/transform ném exception. | Case bị drop/quarantine theo policy; không persist raw. |
-| **CAP09 — Retention** | Case hết hạn. | Content và derived copies được xử lý theo lifecycle. |
-| **CAP10 — Access control** | User ngoài evaluation role đọc case. | Backend từ chối và audit. |
+| **CAP01 — Default off** | No explicit capture policy. | Raw content is not persisted. |
+| **CAP02 — Policy denied** | Tenant/operation not permitted for capture. | No evaluation content record created. |
+| **CAP03 — Secret marker** | Prompt/header has fake API key marker. | Marker does not appear in store/logs/traces. |
+| **CAP04 — PII redaction** | Prompt contains email/phone marker. | Only redacted representation is persisted. |
+| **CAP05 — RAG content** | Retrieved chunk has distinct marker. | Only source reference/count saved per policy. |
+| **CAP06 — Tool arguments** | Arguments contain account/customer data. | Arguments removed or minimized per policy. |
+| **CAP07 — Policy outage** | Policy service times out. | Does not fall back to raw capture. |
+| **CAP08 — Redactor failure** | Detector/transform throws exception. | Case dropped/quarantined per policy; raw not persisted. |
+| **CAP09 — Retention** | Case expires. | Content and derived copies handled per lifecycle. |
+| **CAP10 — Access control** | User outside evaluation role reads case. | Backend denies access and audits. |
 
-### 19.2. Sampling tests
+### 19.2. Sampling Tests
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **SMP01 — Random rate** | Sample population lớn với p cố định. | Tỷ lệ quan sát gần kỳ vọng trong tolerance thống kê. |
-| **SMP02 — Deterministic repeat** | Cùng pseudonymous reference và salt version. | Quyết định ổn định. |
-| **SMP03 — Salt/version change** | Đổi sampling version. | Metadata thể hiện version mới; không âm thầm trộn cohort. |
-| **SMP04 — Stratification** | Các feature/locale có population khác nhau. | Mỗi stratum có count/rate được báo riêng. |
-| **SMP05 — Triggered cohort** | Lấy 100% evaluator failures. | Cohort gắn nhãn diagnostic, không gộp baseline. |
-| **SMP06 — Inclusion probability** | Các strata có rates khác nhau. | Mỗi case lưu đúng p/weight metadata. |
-| **SMP07 — Retry deduplication** | Một logical request retry nhiều lần. | Không nhân bản case ngoài sampling unit đã định nghĩa. |
-| **SMP08 — Missing cohort** | Một locale/tenant không có sample. | Report hiển thị coverage gap, không suy rộng score. |
-| **SMP09 — Adaptive rate** | Tỷ lệ thay đổi theo incident window. | Rate, trigger và policy version được ghi lại. |
-| **SMP10 — Reviewer selection** | Reviewer chọn case fail khó. | Manual cohort được phân biệt với random baseline. |
+| **SMP01 — Random rate** | Sample large population at fixed $p$. | Observed rate close to expected within statistical tolerance. |
+| **SMP02 — Deterministic repeat** | Same pseudonymous reference and salt version. | Stable decision. |
+| **SMP03 — Salt/version change** | Sampling version changes. | Metadata reflects new version; cohorts not silently mixed. |
+| **SMP04 — Stratification** | Features/locales with different populations. | Each stratum reports count/rate separately. |
+| **SMP05 — Triggered cohort** | Capture 100% of evaluator failures. | Cohort labeled diagnostic, not merged into baseline. |
+| **SMP06 — Inclusion probability** | Strata with different rates. | Each case stores accurate $p$/weight metadata. |
+| **SMP07 — Retry deduplication** | One logical request retries multiple times. | Case not duplicated beyond defined sampling unit. |
+| **SMP08 — Missing cohort** | A locale/tenant has zero samples. | Report displays coverage gap, does not extrapolate score. |
+| **SMP09 — Adaptive rate** | Rate changes during incident window. | Rate, trigger, and policy version are recorded. |
+| **SMP10 — Reviewer selection** | Reviewer selects hard failure cases. | Manual cohort separated from random baseline. |
 
-### 19.3. Kiểm tra phân phối mẫu
+### 19.3. Checking Sample Distribution
 
-So sánh sample với population theo những dimension đã được phép: feature, locale, model family, outcome, latency bucket và thời gian. Nếu lệch, kiểm tra eligibility, sampler, retry, missing data và trigger rules. Không thêm raw user/tenant IDs vào metrics để so sánh.
+Compare the sample against the population across permitted dimensions: feature, locale, model family, outcome, latency bucket, and time. If skewed, check eligibility, sampler, retries, missing data, and trigger rules. Do not add raw user/tenant IDs into metrics for comparison.
 
-### 19.4. Kiểm thử thống kê không thay kiểm thử privacy
+### 19.4. Statistical Testing Does Not Replace Privacy Testing
 
-Một sampler có phân bố đúng vẫn có thể capture dữ liệu trái policy. Ngược lại, policy có thể chặn PII tốt nhưng sampling bị lệch. Cần hai bộ assertions độc lập: privacy/content safety và statistical sampling correctness.
+A sampler with the right distribution can still capture data violating policy. Conversely, policy may block PII well while sampling is skewed. Maintain two independent assertion suites: privacy/content safety and statistical sampling correctness.
 
-## 20. Bài tập thực hành
+## 20. Practical Exercise
 
-Một nhóm muốn cải thiện RAG support assistant. Traffic hàng ngày có 100.000 requests:
+A team wants to improve a RAG support assistant. Daily traffic is 100,000 requests:
 
-- 85.000 request RAG thành công.
-- 8.000 request tool calling.
-- 5.000 request có latency cao.
-- 2.000 request evaluator đánh dấu fail.
+- 85,000 successful RAG requests.
+- 8,000 tool calling requests.
+- 5,000 high-latency requests.
+- 2,000 requests flagged as failed by the evaluator.
 
-Nhóm đề xuất lưu 100% prompt/response của evaluator failures, 20% request latency cao và 1% requests còn lại. Các mẫu sẽ được đẩy vào trace backend dùng chung với logs. Reviewer chọn thêm các case “thú vị” từ support tickets. Báo cáo cuối tuần tính pass rate bằng cách lấy trung bình tất cả cases đã lưu.
+The team proposes saving 100% of prompts/responses from evaluator failures, 20% of high-latency requests, and 1% of remaining requests. Samples will be pushed into the trace backend shared with logs. Reviewers also pick "interesting" cases from support tickets. The weekly report computes pass rate by averaging all saved cases.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao cách tính pass rate trên tất cả cases đã lưu bị bias?
-2. Nên tách những cohort nào?
-3. Làm thế nào ước lượng pass rate theo traffic distribution?
-4. Có nên lưu raw prompt/response vào trace backend không? Vì sao?
-5. Thiết kế policy capture cho prompt, retrieved chunks, tool arguments và output.
-6. Metadata nào cần lưu để tái lập sampling decision?
-7. Làm sao xử lý reviewer-selected cases?
-8. Nếu redactor timeout, hệ thống nên làm gì?
-9. Đề xuất 5 content capture tests và 5 sampling tests.
-10. Báo cáo nên hiển thị thông tin gì ngoài pass rate?
+1. Why is computing pass rate across all saved cases biased?
+2. Which cohorts should be separated?
+3. How do you estimate pass rate according to traffic distribution?
+4. Should raw prompts/responses be stored in the trace backend? Why or why not?
+5. Design a capture policy for prompts, retrieved chunks, tool arguments, and outputs.
+6. What metadata must be saved to reproduce sampling decisions?
+7. How should reviewer-selected cases be handled?
+8. If the redactor times out, what should the system do?
+9. Propose 5 content capture tests and 5 sampling tests.
+10. What information should the report display besides pass rate?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** Sample cố ý over-sample latency cao và evaluator failures; các cohort không có cùng inclusion probability. Reviewer-selected cases còn có selection bias. Trung bình không trọng số không đại diện traffic.
+**1.** The sample intentionally oversamples high latency and evaluator failures; cohorts do not have equal inclusion probabilities. Reviewer-selected cases also introduce selection bias. An unweighted average does not represent traffic.
 
-**2.** Tách baseline random, latency-triggered, evaluator-failure-triggered và manual-review. Nếu cần, stratify baseline theo feature/locale/model version.
+**2.** Separate `baseline_random`, `latency_triggered`, `evaluator_failure_triggered`, and `manual_review`. If needed, stratify the baseline by feature/locale/model version.
 
-**3.** Dùng random baseline với sampling probability đã biết hoặc weighted estimator theo inverse inclusion probability và population share. Báo riêng các cohort chẩn đoán.
+**3.** Use the random baseline with known sampling probabilities or a weighted estimator using inverse inclusion probability and population share. Report diagnostic cohorts separately.
 
-**4.** Không mặc định. Trace chỉ cần metadata và opaque case reference. Content đã redacted nên được lưu trong restricted evaluation store với policy, access và retention riêng.
+**4.** Not by default. Traces only need metadata and an opaque case reference. Redacted content should live in a restricted evaluation store with separate policy, access, and retention.
 
-**5.** Prompt/response chỉ capture khi policy cho phép và đã redacted; retrieved chunks lưu source refs/count thay text; tool arguments mặc định disabled hoặc field allowlist; tool results lưu outcome code.
+**5.** Prompts/responses captured only when policy permits and after redaction; retrieved chunks store source refs/counts instead of text; tool arguments disabled by default or field-allowlisted; tool results store outcome codes.
 
-**6.** Population definition, unit, strategy, stratum, inclusion probability, policy/sampler version, timestamp/bucket, prompt/model/pipeline version và redaction version.
+**6.** Population definition, unit, strategy, stratum, inclusion probability, policy/sampler version, timestamp/bucket, prompt/model/pipeline version, and redaction version.
 
-**7.** Gắn manual-review cohort, giữ source/provenance, không gộp vào random baseline nếu không có thiết kế trọng số phù hợp.
+**7.** Tag as `manual-review` cohort, keep source/provenance, and do not merge into the random baseline without an appropriate weighting design.
 
-**8.** Không persist raw. Drop hoặc quarantine theo policy; ghi error category và redaction failure metric không chứa content.
+**8.** Do not persist raw. Drop or quarantine per policy; record error category and a content-free redaction failure metric.
 
 **9.** Content: default-off, policy denied, secret marker, PII redaction, redactor failure. Sampling: random rate, deterministic repeat, stratification, triggered cohort separation, inclusion probability.
 
-**10.** Sample size, population definition, sampling strategy/rate, confidence interval, cohort coverage, exclusions, missing data, prompt/model/pipeline versions và rubric version.
+**10.** Sample size, population definition, sampling strategy/rate, confidence interval, cohort coverage, exclusions, missing data, prompt/model/pipeline versions, and rubric version.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Kiểm soát ghi nội dung bắt đầu từ mục đích rõ ràng và policy capture: operational telemetry mặc định dùng metadata; raw prompt, response, RAG chunks và tool payload chỉ được ghi khi có scope, redaction, quyền truy cập và retention phù hợp. Tách content capture khỏi trace sampling và evaluation sampling. Xây baseline random hoặc stratified để ước lượng chất lượng; dùng error/latency/complaint-triggered và manual review cho chẩn đoán, gắn nhãn riêng để tránh selection bias. Lưu population definition, sampling strategy, inclusion probability, policy version và pipeline versions để tái lập. Persist sau policy, minimization, redaction và validation vào evaluation store riêng; kiểm thử privacy và statistical correctness độc lập. Như vậy nhóm vẫn có dữ liệu đủ tốt để cải thiện relevance, fact checking, RAG và tool calling mà không ghi tràn lan nội dung người dùng.
+Controlling content capture starts with an explicit purpose and capture policy: operational telemetry uses metadata by default; raw prompts, responses, RAG chunks, and tool payloads are recorded only with appropriate scope, redaction, access control, and retention. Separate content capture from trace sampling and evaluation sampling. Build a random or stratified baseline to estimate quality; use error/latency/complaint-triggered and manual review cohorts for diagnostics, labeled separately to avoid selection bias. Store population definitions, sampling strategies, inclusion probabilities, policy versions, and pipeline versions for reproducibility. Persist after policy, minimization, redaction, and validation into a dedicated evaluation store; test privacy and statistical correctness independently. That way, the team still gets solid data to improve relevance, fact checking, RAG, and tool calling without indiscriminately recording user content.
 
-### Tài liệu tham khảo
+### References
 
-- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): sampling traces và các lựa chọn head/tail.
-- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): xử lý dữ liệu nhạy cảm trong telemetry.
-- [OpenTelemetry Collector — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor): sampling traces theo điều kiện; kiểm tra version triển khai.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle và metadata.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): quan sát thành phần Spring AI theo version.
-- [NIST — SP 800-188 De-Identifying Government Datasets](https://csrc.nist.gov/pubs/sp/800/188/final): cân nhắc de-identification và chia sẻ dữ liệu.
-- [NIST — Privacy Framework](https://www.nist.gov/privacy-framework): quản trị rủi ro quyền riêng tư.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): kiểm soát dữ liệu ghi vào logs.
-- [OWASP — User Privacy Protection Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html): bảo vệ dữ liệu người dùng.
-- [OpenIntro — Statistics](https://www.openintro.org/book/os/): nền tảng sampling, estimation và uncertainty.
+- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): sampling traces and head/tail options.
+- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): handling sensitive data in telemetry.
+- [OpenTelemetry Collector — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor): conditional trace sampling; check deployed version.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle and metadata.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observing Spring AI components by version.
+- [NIST — SP 800-188 De-Identifying Government Datasets](https://csrc.nist.gov/pubs/sp/800/188/final): considerations for de-identification and data sharing.
+- [NIST — Privacy Framework](https://www.nist.gov/privacy-framework): privacy risk governance.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): controlling data written to logs.
+- [OWASP — User Privacy Protection Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html): protecting user data.
+- [OpenIntro — Statistics](https://www.openintro.org/book/os/): foundations of sampling, estimation, and uncertainty.

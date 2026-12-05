@@ -1,20 +1,20 @@
-# Kiểm thử security link trong Spring HATEOAS
+# Testing Security Links in Spring HATEOAS
 
-API hypermedia có thể công bố hoặc ẩn link tùy theo người dùng, quyền hạn và trạng thái tài nguyên. Ví dụ, một đơn hàng đang chờ xử lý có thể có link cancel đối với người mua sở hữu đơn hoặc nhân viên quản trị; cùng đơn hàng đó không nên công bố link hủy cho người dùng khác. Khi đơn đã giao, link hủy cũng không còn phù hợp.
+A hypermedia API can advertise or hide links depending on the user, permissions, and resource state. For example, a pending order may include the cancel link for the customer who owns the order or an administrator; that same order should not advertise the cancel link to other users. Once the order has shipped, the cancel link is no longer appropriate either.
 
-Kiểm thử loại link này cần xác nhận hai việc độc lập. Representation chỉ công bố những hành động phù hợp với ngữ cảnh người dùng, còn endpoint vẫn phải thực thi authorization mỗi khi nhận request. Việc ẩn link không bảo vệ endpoint khỏi một client tự gửi HTTP request. Bài học này xây dựng ma trận kiểm thử cho link theo quyền và trạng thái, dùng Spring Security Test, MockMvc và HAL response để kiểm tra cả khả năng khám phá lẫn quyền thực thi.
+Testing this kind of link requires verifying two independent behaviors. The representation must advertise only operations suited to the user's context, and the endpoint must still enforce authorization whenever a request arrives. Hiding a link does not protect an endpoint from a client sending HTTP requests manually. This lesson builds a test matrix for permission- and state-based links using Spring Security Test, MockMvc, and HAL responses to verify both discoverability and execution authorization.
 
-## 1. Security link là gì?
+## 1. What is a security link?
 
-Security link là link hypermedia chỉ được công bố khi người dùng hiện tại được phép hoặc đủ điều kiện thực hiện một thao tác. Link có thể phụ thuộc vào:
+A security link is a hypermedia link advertised only when the current user is permitted or eligible to perform an operation. A link may depend on:
 
-- Danh tính người dùng hiện tại.
-- Role hoặc authority được cấp.
-- Quyền sở hữu tài nguyên hoặc tenant.
-- Trạng thái nghiệp vụ hiện tại.
-- Các điều kiện khác như thời hạn, hạn mức hoặc trạng thái phê duyệt.
+- The current user's identity.
+- Granted roles or authorities.
+- Resource ownership or tenant.
+- Current business state.
+- Additional conditions such as deadlines, limits, or approval status.
 
-Ví dụ, representation đơn hàng có thể có link cancel khi đơn đang PENDING và người dùng có quyền hủy:
+For example, an order representation can include the cancel link when the order is PENDING and the user has cancellation permission:
 
 ~~~json
 {
@@ -27,32 +27,32 @@ Ví dụ, representation đơn hàng có thể có link cancel khi đơn đang P
 }
 ~~~
 
-Nếu người dùng không phải chủ đơn và không có quyền quản trị, link cancel có thể bị bỏ khỏi representation. Nếu đơn đã SHIPPED, link cũng có thể không được công bố dù người dùng là chủ đơn.
+If the user is neither the order owner nor an administrator, the cancel link can be omitted from the representation. If the order is already SHIPPED, the link can also be omitted even if the user is the owner.
 
-## 2. Phân biệt discoverability và authorization
+## 2. Distinguishing discoverability and authorization
 
-Hai cơ chế này có liên quan nhưng không thay thế nhau:
+These two mechanisms are related, but neither replaces the other:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question answered | Example |
 | --- | --- | --- |
-| Link visibility | Client có nên nhìn thấy thao tác này trong representation hiện tại không? | Có hoặc không có _links.cancel. |
-| Authorization | Server có cho phép request thực hiện thao tác không? | POST /orders/o-42/cancel được chấp nhận hay trả 403. |
-| Business validation | Thao tác có hợp lệ với trạng thái hiện tại không? | Không thể hủy đơn đã giao. |
+| Link visibility | Should the client see this operation in the current representation? | Presence or absence of _links.cancel. |
+| Authorization | Does the server permit the request to perform the operation? | Whether POST /orders/o-42/cancel is accepted or returns 403. |
+| Business validation | Is the operation valid in the current state? | Cannot cancel a shipped order. |
 
-Client có thể bỏ qua link và tự tạo request tới endpoint. Vì vậy, mọi thao tác nhạy cảm phải được bảo vệ ở server bằng Spring Security và kiểm tra quy tắc nghiệp vụ. Link chỉ giúp client khám phá những hành động phù hợp.
+A client can ignore links and craft requests directly to the endpoint. Therefore, every sensitive operation must be protected on the server with Spring Security and business-rule checks. Links only help clients discover appropriate actions.
 
-Một kiểm thử đầy đủ cần có cả:
+A complete test suite must cover all four cases:
 
-1. Người dùng được phép nhìn thấy link.
-2. Người dùng không được phép không nhìn thấy link.
-3. Request trực tiếp từ người dùng không được phép vẫn bị từ chối.
-4. Request hợp lệ được chấp nhận khi cả authorization và business state đều cho phép.
+1. An authorized user sees the link.
+2. An unauthorized user does not see the link.
+3. Direct requests from an unauthorized user are still rejected.
+4. Valid requests are accepted when both authorization and business state permit them.
 
-## 3. Xác định policy cho thao tác
+## 3. Defining the policy for the operation
 
-Không nên rải điều kiện role và trạng thái vào nhiều assembler hoặc controller. Tạo một policy/service có thể được dùng chung khi tạo representation và khi thực thi thao tác.
+Do not scatter role and state conditions across multiple assemblers or controllers. Create a policy/service that can be shared when building representations and executing operations.
 
-Ví dụ policy hủy đơn:
+Example order-cancellation policy:
 
 ~~~java
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -92,13 +92,13 @@ public class OrderAuthorization {
 }
 ~~~
 
-Trong ví dụ, người dùng có thể hủy đơn nếu là chủ đơn hoặc quản trị viên, và đơn vẫn đang PENDING. Policy nhận Authentication và domain object để quyết định quyền theo ngữ cảnh.
+In the example, a user can cancel an order if they are the owner or an administrator, and the order is still PENDING. The policy accepts Authentication and the domain object to evaluate contextual permissions.
 
-Đây chỉ là ví dụ về chính sách. Ứng dụng đa tenant cần kiểm tra tenant của principal và tenant của đơn hàng; không nên chỉ so sánh username nếu quyền sở hữu được xác định bằng customer ID hoặc tenant ID.
+This is only a sample policy. Multi-tenant applications need to check the principal's tenant against the order's tenant; do not rely solely on comparing usernames when ownership is identified by customer ID or tenant ID.
 
-## 4. Chỉ thêm link khi policy cho phép
+## 4. Adding links only when policy allows
 
-Assembler có thể dùng cùng policy để quyết định có công bố relation cancel hay không:
+The assembler can use the same policy to decide whether to advertise the cancel relation:
 
 ~~~java
 @Component
@@ -130,13 +130,13 @@ class OrderModelAssembler {
 }
 ~~~
 
-self luôn được công bố theo hợp đồng, còn cancel chỉ được thêm khi policy trả về true. Assembler không thực hiện thao tác hủy; nó chỉ mô tả khả năng hiện có của tài nguyên đối với request đang xử lý.
+self is always advertised per contract, while cancel is added only when the policy returns true. The assembler does not execute the cancellation; it merely describes capabilities currently available on the resource for the request being handled.
 
-Nếu ứng dụng tạo representation ngoài HTTP request, hãy truyền security context hoặc một đối tượng policy context tường minh thay vì phụ thuộc mù quáng vào SecurityContextHolder. Không lưu Authentication vào field của assembler singleton vì người dùng và request thay đổi liên tục.
+If your application builds representations outside an HTTP request, pass the security context or an explicit policy context object rather than relying blindly on SecurityContextHolder. Never store Authentication in a singleton assembler field because users and requests change continuously.
 
-## 5. Bảo vệ endpoint bằng method security
+## 5. Protecting endpoints with method security
 
-Controller phải kiểm tra quyền khi thao tác được gọi, kể cả khi client không nhận được link:
+The controller must check permissions when the operation is invoked, even if the client never received the link:
 
 ~~~java
 @RestController
@@ -162,9 +162,9 @@ class OrderController {
 }
 ~~~
 
-Trong ví dụ, policy được gọi lại tại endpoint. Overload canCancel(Authentication, UUID) tải đơn theo ID rồi dùng cùng quy tắc canCancel(Authentication, Order), vì vậy assembler và method security chia sẻ một chính sách. Phương thức được gọi từ SpEL cần public. Annotation @P("orderId") giúp Spring Security tham chiếu tên tham số rõ ràng trong biểu thức SpEL.
+In the example, the policy is invoked again at the endpoint. The overload canCancel(Authentication, UUID) loads the order by ID and delegates to the same canCancel(Authentication, Order) rules, so the assembler and method security share a single policy. Methods invoked from SpEL must be public. The @P("orderId") annotation helps Spring Security reference the parameter name explicitly in SpEL expressions.
 
-Bật method security trong cấu hình:
+Enable method security in configuration:
 
 ~~~java
 @Configuration
@@ -173,13 +173,13 @@ class MethodSecurityConfiguration {
 }
 ~~~
 
-Không dựa vào việc assembler đã ẩn link để bỏ @PreAuthorize hoặc kiểm tra quyền trong service. Representation và thao tác có thể được gọi từ những client khác, request cũ hoặc URI được lưu lại từ trước.
+Do not rely on the assembler hiding the link to skip @PreAuthorize or service-level permission checks. Representations and operations can be accessed from other clients, stale requests, or previously saved URIs.
 
-## 6. Kiểm tra trạng thái nghiệp vụ ở thời điểm thực thi
+## 6. Checking business state at execution time
 
-Quyền truy cập và trạng thái tài nguyên có thể thay đổi sau khi response được gửi. Ví dụ client nhận link cancel lúc đơn đang chờ, nhưng một tiến trình khác giao hàng trước khi client gọi POST.
+Access permissions and resource state can change after the response is sent. For example, a client receives the cancel link while the order is pending, but another process ships the order before the client sends POST.
 
-Service cần kiểm tra trạng thái ngay trong transaction thực hiện thao tác:
+The service must check state inside the transaction executing the operation:
 
 ~~~java
 @Transactional
@@ -195,11 +195,11 @@ public void cancel(UUID orderId, Authentication authentication) {
 }
 ~~~
 
-Service gọi lại cùng policy trong transaction trước khi đổi trạng thái. Nhờ đó, thay đổi owner, tenant hoặc trạng thái giữa lúc method security kiểm tra và lúc service thực hiện sẽ được đánh giá lại. Với cập nhật đồng thời, cân nhắc optimistic locking hoặc cơ chế khóa phù hợp.
+The service invokes the same policy again inside the transaction before changing state. As a result, changes to owner, tenant, or state between method security evaluation and service execution are re-evaluated. For concurrent updates, consider optimistic locking or an appropriate locking mechanism.
 
-## 7. Cấu hình Spring Security cho HTTP test
+## 7. Configuring Spring Security for HTTP tests
 
-Một cấu hình tối thiểu có thể yêu cầu xác thực cho endpoint đơn hàng:
+A minimal configuration can require authentication for order endpoints:
 
 ~~~java
 @Configuration
@@ -218,15 +218,15 @@ class SecurityConfiguration {
 }
 ~~~
 
-Ví dụ trên minh họa xác thực ở tầng HTTP. Method security và policy quyết định người dùng được phép thao tác trên đơn cụ thể nào. Trong ứng dụng thực tế, cấu hình filter chain cần tích hợp với cơ chế xác thực đang dùng như session, OAuth2 Resource Server hoặc SSO.
+The snippet illustrates authentication at the HTTP layer. Method security and policies decide which users are allowed to act on which specific orders. In a real application, configure the filter chain to integrate with your active authentication mechanism such as sessions, OAuth2 Resource Server, or SSO.
 
-Nếu endpoint dùng POST, PUT, PATCH hoặc DELETE và CSRF đang bật, test cần gửi CSRF token hợp lệ để kiểm tra authorization ở tầng method. Nếu thiếu token, request có thể bị chặn ở CSRF filter trước khi @PreAuthorize chạy.
+If endpoints use POST, PUT, PATCH, or DELETE and CSRF is enabled, tests must send a valid CSRF token in order to test method-level authorization. Without the token, the request may be rejected by the CSRF filter before @PreAuthorize runs.
 
-## 8. Dùng Spring Security Test và @WithMockUser
+## 8. Using Spring Security Test and @WithMockUser
 
-Spring Security Test cung cấp @WithMockUser để chạy test với một principal giả lập:
+Spring Security Test provides @WithMockUser to run tests with a simulated principal:
 
-Thêm dependency test nếu dự án chưa có:
+Add the test dependency if the project does not already include it:
 
 ~~~gradle
 testImplementation("org.springframework.security:spring-security-test")
@@ -252,13 +252,13 @@ class OrderSecurityLinkTest {
 }
 ~~~
 
-@WithMockUser tạo người dùng với username và authorities được khai báo. roles = "CUSTOMER" tương ứng authority ROLE_CUSTOMER. Policy trong ví dụ cần nhận ra username buyer-7 là chủ đơn fixture pendingOrderId.
+@WithMockUser creates a user with the declared username and authorities. roles = "CUSTOMER" corresponds to authority ROLE_CUSTOMER. The example policy must recognize username buyer-7 as the owner of the pendingOrderId fixture.
 
-Nếu ứng dụng dùng custom principal với tenant ID, customer ID hoặc claims, @WithMockUser có thể không đủ. Khi đó hãy dùng @WithUserDetails, user(...) hoặc custom @WithSecurityContext để dựng principal đúng cấu trúc production.
+If the application uses a custom principal with a tenant ID, customer ID, or claims, @WithMockUser may not suffice. In that case, use @WithUserDetails, user(...), or a custom @WithSecurityContext to construct a principal matching your production structure.
 
-## 9. Kiểm thử link xuất hiện cho chủ sở hữu
+## 9. Testing that the link appears for the owner
 
-Test đầu tiên xác nhận người dùng được phép nhìn thấy link khi cả quyền và trạng thái đều phù hợp:
+The first test confirms an authorized user sees the link when both permissions and state are valid:
 
 ~~~java
 @Test
@@ -271,13 +271,13 @@ void exposesCancelLinkToOwnerWhenOrderIsPending() throws Exception {
 }
 ~~~
 
-Fixture phải tạo đơn PENDING thuộc buyer-7. Nếu policy còn kiểm tra tenant hoặc quyền bổ sung, fixture cần cung cấp đúng các giá trị đó.
+The fixture must create a PENDING order belonging to buyer-7. If the policy also checks tenant or additional permissions, the fixture must provide those values properly.
 
-Không chỉ kiểm tra link tồn tại; nếu URI là một phần hợp đồng, hãy xác nhận target đúng. Tránh chỉ assert cancel xuất hiện đâu đó trong JSON vì chuỗi này có thể nằm trong payload khác.
+Do not only check that the link exists; if the URI is part of the contract, verify the exact target. Avoid merely asserting that cancel appears somewhere in the JSON, since that string could appear in another payload field.
 
-## 10. Kiểm thử link bị ẩn với người không sở hữu
+## 10. Testing that the link is hidden from non-owners
 
-Một người dùng đã xác thực nhưng không sở hữu đơn và không có role quản trị không nên thấy link cancel:
+An authenticated user who neither owns the order nor holds an administrative role should not see the cancel link:
 
 ~~~java
 @Test
@@ -291,11 +291,11 @@ void hidesCancelLinkFromAnotherCustomer() throws Exception {
 }
 ~~~
 
-Test này giả định đơn hàng thuộc buyer-7. Self link vẫn xuất hiện vì người dùng được phép đọc đơn hàng, trong khi thao tác hủy bị ẩn. Nếu chính sách không cho người khác đọc tài nguyên, endpoint GET phải trả trạng thái phù hợp như 404 hoặc 403 theo hợp đồng thay vì trả representation thiếu link.
+This test assumes the order belongs to buyer-7. The self link still appears because the user is allowed to read the order, while the cancel action is hidden. If policy forbids other users from reading the resource, the GET endpoint must return the contract status such as 404 or 403 rather than returning a representation missing the link.
 
-## 11. Kiểm thử link theo role hoặc authority
+## 11. Testing links by role or authority
 
-Quản trị viên có thể được phép hủy đơn dù không phải chủ sở hữu:
+An administrator may be allowed to cancel an order even without being the owner:
 
 ~~~java
 @Test
@@ -308,13 +308,13 @@ void exposesCancelLinkToAdministrator() throws Exception {
 }
 ~~~
 
-Nếu policy dùng authority cụ thể như ORDER_CANCEL, hãy dùng authorities = "ORDER_CANCEL" thay cho roles. Spring Security phân biệt role prefix ROLE_ và authority tùy chỉnh. Test phải phản ánh chính xác cách policy kiểm tra quyền.
+If the policy checks a specific authority such as ORDER_CANCEL, use authorities = "ORDER_CANCEL" instead of roles. Spring Security distinguishes the ROLE_ prefix from custom authorities. Tests must accurately reflect how the policy checks permissions.
 
-Đừng chỉ kiểm tra một role thành công. Hãy kiểm tra một role gần giống nhưng không có quyền cần thiết, chẳng hạn SUPPORT_READONLY, để tránh cấu hình quyền quá rộng.
+Do not test only a successful role. Test a similar role lacking the required permission, such as SUPPORT_READONLY, to avoid overly permissive configurations.
 
-## 12. Kiểm thử link theo trạng thái tài nguyên
+## 12. Testing links by resource state
 
-Ngay cả chủ sở hữu cũng không nên thấy link hủy nếu đơn đã giao:
+Even the owner should not see the cancel link once the order has shipped:
 
 ~~~java
 @Test
@@ -328,21 +328,21 @@ void hidesCancelLinkWhenOrderHasBeenShipped() throws Exception {
 }
 ~~~
 
-Test trạng thái nên bao phủ các state quan trọng trong domain:
+State tests should cover the key states in your domain:
 
-| Trạng thái đơn | Link cancel | Lý do |
+| Order state | Cancel link | Reason |
 | --- | --- | --- |
-| PENDING | Có nếu người dùng có quyền | Đơn chưa được xử lý tiếp. |
-| PAID | Theo chính sách nghiệp vụ | Có thể cần hủy và hoàn tiền. |
-| SHIPPED | Không | Đơn đã rời kho hoặc đang giao. |
-| DELIVERED | Không | Quy trình hủy không còn phù hợp. |
-| CANCELLED | Không | Thao tác đã hoàn tất. |
+| PENDING | Yes if user has permission | Order has not progressed yet. |
+| PAID | Per business policy | May require cancellation and refund. |
+| SHIPPED | No | Order has left the warehouse or is in transit. |
+| DELIVERED | No | Cancellation workflow is no longer applicable. |
+| CANCELLED | No | Operation has already completed. |
 
-Ma trận trên chỉ là ví dụ. Quy tắc thật phải lấy từ domain policy của ứng dụng và được kiểm thử tường minh.
+The matrix above is only an example. Actual rules must come from your application's domain policy and be tested explicitly.
 
-## 13. Kiểm thử request trực tiếp khi link bị ẩn
+## 13. Testing direct requests when the link is hidden
 
-Đây là test quan trọng nhất để chứng minh authorization được bảo vệ ở server. Dù representation không công bố link cancel, người dùng vẫn có thể gửi request POST thủ công:
+This is the most important test to prove authorization is enforced on the server. Even though the representation does not advertise the cancel link, a user can still send a manual POST request:
 
 ~~~java
 @Test
@@ -354,11 +354,11 @@ void rejectsDirectCancelRequestFromNonOwner() throws Exception {
 }
 ~~~
 
-.with(csrf()) cung cấp token hợp lệ để request đi qua CSRF filter và kiểm tra được method authorization. Nếu bỏ CSRF token, request POST có thể bị trả 403 trước khi policy quyền chạy; khi đó test không chứng minh được @PreAuthorize hoạt động.
+.with(csrf()) supplies a valid token so the request passes the CSRF filter and tests method authorization. If you omit the CSRF token, the POST request may receive 403 before the permission policy executes; the test then fails to prove @PreAuthorize is working.
 
-Hãy kiểm tra thêm rằng service hủy đơn không được gọi khi authorization thất bại. Với mock service, dùng verify(orderService, never()).cancel(...). Với integration test, xác nhận trạng thái dữ liệu không thay đổi.
+Also verify that the cancellation service is never called when authorization fails. With a mocked service, use verify(orderService, never()).cancel(...). With integration tests, assert that the persisted state remains unchanged.
 
-Đối chiếu với trường hợp hợp lệ:
+Contrast with the valid case:
 
 ~~~java
 @Test
@@ -370,13 +370,13 @@ void ownerCanExecuteCancelAction() throws Exception {
 }
 ~~~
 
-Test thành công cần dùng đơn PENDING thuộc buyer-7 và xác nhận trạng thái sau request đã chuyển sang CANCELLED hoặc trạng thái tương ứng trong domain.
+The success test must use a PENDING order owned by buyer-7 and verify that after the request, the state transitions to CANCELLED or the corresponding domain state.
 
-## 14. Kiểm thử anonymous và người dùng chưa xác thực
+## 14. Testing anonymous and unauthenticated users
 
-Người dùng chưa đăng nhập không nên nhận link dành riêng cho thao tác hủy. Tùy API, họ có thể không được đọc tài nguyên hoặc được xem representation công khai nhưng không có link nhạy cảm.
+Unauthenticated users should not receive links restricted to cancellation operations. Depending on the API, they may be barred from reading the resource or allowed to view a public representation without sensitive links.
 
-Ví dụ khi GET resource được cho phép với anonymous:
+Example when GET on the resource is permitted for anonymous callers:
 
 ~~~java
 @Test
@@ -389,95 +389,95 @@ void anonymousDoesNotSeeCancelLink() throws Exception {
 }
 ~~~
 
-Nếu /orders/** yêu cầu authentication như cấu hình ở trên, kết quả đúng sẽ là 401 Unauthorized hoặc redirect tới trang đăng nhập tùy cơ chế xác thực. Trong trường hợp đó, test nên xác nhận trạng thái chưa xác thực thay vì kỳ vọng response HAL.
+If /orders/** requires authentication as configured earlier, the expected result will be 401 Unauthorized or a redirect to the login page depending on the authentication mechanism. In that case, tests should assert the unauthenticated response rather than expecting a HAL representation.
 
-Không để anonymous nhận dữ liệu nhạy cảm chỉ vì assembler không thêm action link. Quyền đọc representation phải được quyết định độc lập.
+Never expose sensitive data to anonymous callers simply because the assembler omitted action links. Read permission on representations must be decided independently.
 
-## 15. Kiểm thử tenant và quyền sở hữu theo dữ liệu
+## 15. Testing tenant and data-level ownership
 
-Trong hệ thống multi-tenant, role CUSTOMER không đủ để xác định người dùng có quyền với mọi đơn hàng. Link chỉ nên xuất hiện nếu người dùng thuộc đúng tenant và có quan hệ sở hữu hợp lệ.
+In multi-tenant systems, the CUSTOMER role is insufficient to determine whether a user has access to every order. Links should appear only if the user belongs to the right tenant and holds a valid ownership relationship.
 
-Ma trận test nên bao gồm:
+The test matrix should include:
 
-| Người dùng | Tenant | Chủ đơn | Kết quả link |
+| User | Tenant | Order owner | Link result |
 | --- | --- | --- | --- |
-| buyer A | tenant A | buyer A, tenant A | Có nếu state cho phép. |
-| buyer B | tenant A | buyer A, tenant A | Không. |
-| buyer A | tenant B | buyer A, tenant A | Không nếu tenant không khớp. |
-| admin A | tenant A | buyer A, tenant A | Theo quyền quản trị tenant. |
-| admin B | tenant B | buyer A, tenant A | Không nếu admin không có quyền xuyên tenant. |
+| buyer A | tenant A | buyer A, tenant A | Yes if state permits. |
+| buyer B | tenant A | buyer A, tenant A | No. |
+| buyer A | tenant B | buyer A, tenant A | No if tenant does not match. |
+| admin A | tenant A | buyer A, tenant A | Per tenant admin permission. |
+| admin B | tenant B | buyer A, tenant A | No unless admin has cross-tenant permission. |
 
-Test cần tạo principal có tenant/customer context thật. Nếu chỉ dùng username, test có thể bỏ sót lỗi truy cập chéo tenant. Cũng cần gửi request trực tiếp tới endpoint từ từng principal để xác nhận server áp dụng cùng policy.
+Tests should construct principals with realistic tenant/customer contexts. Using only usernames can miss cross-tenant access bugs. Also send direct requests to the endpoint from each principal to verify the server enforces the same policy.
 
-## 16. Kiểm thử link và affordance cho thao tác ghi
+## 16. Testing links and affordances for write operations
 
-Một HAL link thông thường chỉ cung cấp relation và href; nó không nhất thiết mô tả HTTP method hoặc request body. Nếu client cần biết thao tác là POST và có template input nào, API có thể công bố affordance hoặc HAL-FORMS template.
+An ordinary HAL link provides only a relation and an href; it does not necessarily describe the HTTP method or request body. If clients need to know the operation is a POST and what input template it expects, the API can advertise affordances or HAL-FORMS templates.
 
-Khi có affordance, kiểm thử hai khía cạnh:
+When affordances are present, test two aspects:
 
-- Link relation như cancel chỉ xuất hiện khi policy cho phép.
-- Metadata thao tác chỉ mô tả method và input hợp lệ theo hợp đồng, ví dụ POST không yêu cầu body hoặc template chứa các trường được phép.
+- Link relations such as cancel appear only when the policy allows.
+- Action metadata describes only valid methods and inputs per contract, such as a POST requiring no body or a template containing allowed fields.
 
-Với HAL-FORMS, có thể kiểm tra _templates theo template name đã công bố, method và danh sách property. Tên template và JSON path phải theo cấu hình thực tế của ứng dụng; đừng giả định mọi affordance đều được serialize thành cùng một template name.
+With HAL-FORMS, you can assert _templates by published template name, method, and property list. Template names and JSON paths must match your application's actual configuration; do not assume every affordance serializes under the same template name.
 
-Không công bố affordance ghi dữ liệu cho người dùng không có quyền rồi chỉ dựa vào việc endpoint sẽ từ chối. Client sẽ hiểu rằng hành động đó đang được đề xuất. Đồng thời, server vẫn phải xác thực mọi request dù affordance không xuất hiện.
+Never advertise write affordances to unauthorized users and rely merely on the endpoint rejecting them. Clients will interpret that as the action being offered. At the same time, the server must still authorize every request even when the affordance is absent.
 
-## 17. Kiểm thử thay đổi quyền giữa hai request
+## 17. Testing permission changes between requests
 
-Link phản ánh quyền tại thời điểm server tạo representation. Quyền có thể thay đổi trước khi client thực hiện thao tác, ví dụ tài khoản bị khóa, role bị thu hồi hoặc đơn chuyển trạng thái.
+Links reflect permissions at the time the server builds the representation. Permissions can change before the client executes the operation—for example, an account is locked, a role is revoked, or the order transitions state.
 
-Một test hữu ích:
+A useful test:
 
-1. Đăng nhập với principal được phép và GET representation.
-2. Xác nhận link cancel xuất hiện.
-3. Thay đổi trạng thái đơn hoặc thu hồi quyền.
-4. Gửi POST tới URI đã lấy ở bước đầu.
-5. Xác nhận request bị từ chối và dữ liệu không bị thay đổi.
+1. Log in as an authorized principal and GET the representation.
+2. Verify the cancel link appears.
+3. Change the order state or revoke the permission.
+4. Send a POST to the URI retrieved in step 1.
+5. Verify the request is rejected and data remains unchanged.
 
-Test này chứng minh server đánh giá lại policy khi thao tác thực sự được gọi. Không cache quyết định authorization trong link hoặc giữ một boolean quyền từ response trước đó.
+This test proves the server re-evaluates the policy when the operation is actually invoked. Do not cache authorization decisions inside links or retain a permission boolean from a prior response.
 
-## 18. Các lỗi thường gặp khi kiểm thử security link
+## 18. Common pitfalls when testing security links
 
-**Cho rằng ẩn link là đủ bảo mật.** Gửi request trực tiếp tới endpoint để xác nhận server từ chối người không có quyền.
+**Assuming hiding links is enough security.** Send direct requests to the endpoint to verify the server rejects unauthorized callers.
 
-**Chỉ test role, bỏ qua ownership.** Hai người có cùng role có thể có quyền khác nhau trên từng tài nguyên.
+**Testing only roles and ignoring ownership.** Two users with the same role can have different permissions on individual resources.
 
-**Chỉ test ownership, bỏ qua tenant.** Kiểm tra cả tenant của principal và tenant của resource.
+**Testing only ownership and ignoring tenant.** Check both the principal's tenant and the resource's tenant.
 
-**Không test trạng thái nghiệp vụ.** Chủ đơn không nhất thiết được hủy đơn ở mọi trạng thái.
+**Not testing business state.** An owner cannot necessarily cancel an order in every state.
 
-**Test POST thiếu CSRF token.** Thêm .with(csrf()) khi mục tiêu là kiểm tra method authorization.
+**Testing POST without a CSRF token.** Add .with(csrf()) when the goal is to test method authorization.
 
-**Dùng @WithMockUser cho custom principal phức tạp.** Dùng @WithUserDetails hoặc custom security context để dựng đúng claims và tenant context.
+**Using @WithMockUser for complex custom principals.** Use @WithUserDetails or a custom security context to populate accurate claims and tenant context.
 
-**Chỉ kiểm tra link có tồn tại.** Kiểm tra đúng relation, href, method/template metadata nếu API công bố affordance.
+**Checking only that the link exists.** Verify the exact relation, href, and method/template metadata if the API advertises affordances.
 
-**Để policy khác nhau giữa assembler và controller.** Dùng chung policy service và vẫn kiểm tra lại khi thực thi.
+**Letting assembler and controller policies diverge.** Share a single policy service and still re-check at execution time.
 
-**Không kiểm tra quyền bị thu hồi giữa các request.** Gửi request tới link cũ sau khi quyền hoặc state thay đổi.
+**Not testing permissions revoked between requests.** Send requests to a previously retrieved link after permissions or state change.
 
-**Xem ẩn link là kiểm soát quyền đọc.** Authorization cho representation và authorization cho thao tác là hai quyết định riêng.
+**Treating link hiding as read-access control.** Authorization for representations and authorization for operations are two separate decisions.
 
-## 19. Bài tập thực hành và tiêu chí hoàn thành
+## 19. Practice exercise and completion criteria
 
-Hãy xây dựng security link cho thao tác hủy đơn hàng:
+Implement security links for the order-cancellation operation:
 
-1. Tạo policy OrderAuthorization kiểm tra principal, owner, tenant và trạng thái đơn.
-2. Dùng policy để chỉ thêm relation cancel vào representation khi được phép.
-3. Bảo vệ endpoint POST bằng @PreAuthorize và bật @EnableMethodSecurity.
-4. Viết test chủ đơn có link khi đơn PENDING.
-5. Viết test người dùng cùng role nhưng không sở hữu đơn không có link.
-6. Viết test quản trị viên có link trong tenant được phép.
-7. Viết test chủ đơn không có link khi đơn đã SHIPPED hoặc DELIVERED.
-8. Gửi POST trực tiếp từ người không có quyền với CSRF token hợp lệ và xác nhận 403.
-9. Xác nhận service không được gọi và dữ liệu không đổi khi authorization thất bại.
-10. Kiểm thử anonymous theo chính sách đọc resource của API.
-11. Thay đổi role hoặc trạng thái sau khi GET link rồi xác nhận request POST cũ bị từ chối.
-12. Nếu API công bố affordance/HAL-FORMS, kiểm tra method và input metadata chỉ xuất hiện cho người dùng đủ quyền.
+1. Create an OrderAuthorization policy checking principal, owner, tenant, and order status.
+2. Use the policy to add the cancel relation to representations only when permitted.
+3. Protect the POST endpoint with @PreAuthorize and enable @EnableMethodSecurity.
+4. Write a test verifying the order owner sees the link when the order is PENDING.
+5. Write a test verifying a user with the same role who does not own the order does not see the link.
+6. Write a test verifying an administrator sees the link within an allowed tenant.
+7. Write a test verifying the order owner does not see the link when the order is SHIPPED or DELIVERED.
+8. Send a direct POST from an unauthorized user with a valid CSRF token and assert 403.
+9. Assert the service is not invoked and data remains unchanged when authorization fails.
+10. Test anonymous callers according to the API's resource read policy.
+11. Change the role or state after GETting the link and confirm the stale POST request is rejected.
+12. If the API advertises affordances/HAL-FORMS, verify method and input metadata appear only for authorized users.
 
-Bạn đã nắm được cách kiểm thử security link khi có thể xác nhận link được công bố đúng theo role, ownership, tenant và trạng thái; đồng thời chứng minh endpoint vẫn từ chối request trái phép ngay cả khi client tự tạo URI. Representation phản ánh khả năng hiện tại của người dùng, còn server là nơi thực thi authorization và kiểm tra state transition ở thời điểm thao tác.
+You know how to test security links when you can confirm links are advertised accurately by role, ownership, tenant, and state, while also proving the endpoint rejects unauthorized requests even when clients construct URIs themselves. Representations reflect the user's current capabilities, whereas the server is responsible for enforcing authorization and validating state transitions at execution time.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring Security – Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
 - [Spring Security – Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html)

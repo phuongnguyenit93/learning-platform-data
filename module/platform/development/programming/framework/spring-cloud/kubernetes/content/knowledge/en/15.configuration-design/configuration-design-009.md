@@ -1,78 +1,78 @@
-# Kiểm tra cấu hình trước khi đưa vào cluster
+# Validating Configuration Before Deploying to a Cluster
 
-Trong chương **Thiết kế cấu hình** của module **SPRING_CLOUD_KUBERNETES**, một thay đổi cấu hình chỉ sẵn sàng triển khai khi có bằng chứng ở cả hai phía: Kubernetes chấp nhận tài nguyên và ứng dụng Spring hiểu đúng dữ liệu được cấp. ConfigMap tạo thành công chưa chứng minh timeout đúng đơn vị, profile đúng môi trường hoặc DiscoveryClient có đủ quyền đọc tài nguyên.
+In the **Configuration Design** chapter of the **SPRING_CLOUD_KUBERNETES** module, a configuration change is ready for deployment only when evidence exists on both sides: Kubernetes accepts the resources and the Spring application interprets the supplied data properly. Creating a ConfigMap successfully does not prove the timeout uses the right unit, the profile matches the environment, or DiscoveryClient has sufficient permissions to read resources.
 
-Bài học xây dựng một quy trình kiểm tra trước triển khai, từ manifest sau render đến hợp đồng cấu hình của ứng dụng, quyền truy cập và chính sách trên cluster đích. Quy trình cũng giúp quyết định có thực sự cần đọc ConfigMap qua Kubernetes API, DiscoveryClient, Spring Cloud LoadBalancer hay Configuration Watcher hay không.
+This lesson builds a pre-deployment validation pipeline, from rendered manifests to the application's configuration contract, access permissions, and policies on the target cluster. The pipeline also helps decide whether reading ConfigMaps via the Kubernetes API, DiscoveryClient, Spring Cloud LoadBalancer, or Configuration Watcher is genuinely needed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm tra cú pháp, schema Kubernetes, binding Spring và điều kiện vận hành.
-- Kiểm tra đúng cấu hình cuối cùng sau khi ghép các nguồn và overlay.
-- Viết kiểm tra tự động cho cấu hình bắt buộc, giới hạn giá trị và quan hệ giữa các thuộc tính.
-- Dùng server dry-run và diff đúng mục đích, hiểu kết quả và giới hạn.
-- Xây dựng điều kiện chặn triển khai cùng bằng chứng có thể truy vết.
+- Distinguish syntax checks, Kubernetes schema checks, Spring binding checks, and operational conditions.
+- Validate the actual final configuration after merging sources and overlays.
+- Write automated checks for required configuration, value bounds, and cross-property relationships.
+- Use server dry-run and diff for their intended purposes, understanding both results and limitations.
+- Define deployment gate criteria with traceable evidence.
 
-## 1. Một cấu hình cần vượt qua nhiều lớp kiểm tra
+## 1. Configuration Must Pass Multiple Validation Layers
 
-Giả sử nhóm muốn đổi timeout gọi hệ thống thanh toán. Ba lỗi khác nhau có thể xuất hiện:
+Suppose the team wants to change the payment-system call timeout. Three different errors can occur:
 
-1. YAML của Deployment sai thụt dòng.
-2. Manifest hợp lệ nhưng `orders.client.read-timeout` bị viết thành `read-timeuot`.
-3. Spring bind thành công nhưng client được tạo bằng giá trị mặc định khác, hoặc URL trỏ nhầm môi trường.
+1. Deployment YAML has an indentation error.
+2. The manifest is valid, yet `orders.client.read-timeout` is misspelled as `read-timeuot`.
+3. Spring binds cleanly, yet the client is built using a different default, or the URL points to the wrong environment.
 
-Mỗi lỗi cần một cách phát hiện riêng.
+Each error needs its own detection method.
 
-| Lớp kiểm tra | Câu hỏi phải trả lời | Ví dụ lỗi có thể phát hiện |
+| Validation Layer | Question It Must Answer | Example Errors Detectable |
 | --- | --- | --- |
-| Cú pháp và render | Tệp cuối cùng có parse được, còn placeholder không? | Template chưa thay giá trị, YAML lỗi |
-| Schema Kubernetes | Field, kiểu dữ liệu và API version có hợp lệ? | `replicas` đặt sai vị trí, `ConfigMap.data` chứa số |
-| Tham chiếu giữa tài nguyên | Tên, key, namespace và selector có khớp? | Deployment mount ConfigMap không tồn tại |
-| Hợp đồng Spring | Dữ liệu có bind được vào đúng kiểu và được validate? | Timeout âm, thiếu URL, key gõ sai |
-| Quyền và admission | Danh tính dự kiến có được phép thực hiện thao tác? | Pipeline không được patch, ứng dụng không được watch |
-| Hành vi và vòng đời | Consumer thực sự dùng giá trị nào, khi nào đổi có hiệu lực? | Tệp đã đổi nhưng bean vẫn giữ cấu hình cũ |
+| Syntax and rendering | Does the final file parse, with no remaining placeholders? | Unsubstituted template variable, malformed YAML |
+| Kubernetes schema | Are fields, data types, and API versions valid? | `replicas` placed under wrong key, `ConfigMap.data` contains a number |
+| Cross-resource references | Do names, keys, namespaces, and selectors match? | Deployment mounts a non-existent ConfigMap |
+| Spring contract | Does data bind into the right types and pass validation? | Negative timeout, missing URL, misspelled key |
+| Permissions and admission | Is the intended identity allowed to perform the operation? | Pipeline cannot patch, application cannot watch |
+| Behavior and lifecycle | Which values do consumers actually use, and when do edits take effect? | Mounted file changed yet bean still retains old configuration |
 
-Không dùng kết quả ở một lớp để suy ra kết quả ở mọi lớp. Một kiểm tra chỉ nên tuyên bố điều nó thực sự quan sát.
+Never extrapolate results at one layer to cover all layers. A check should claim only what it directly observed.
 
 ```mermaid
 flowchart TD
-    A["Nguồn cấu hình và giá trị của môi trường"] --> B["Render một bản ứng viên"]
-    B --> C["Kiểm tra schema và tham chiếu"]
-    B --> D["Trích dữ liệu ứng dụng"]
-    D --> E["Parse, bind và validate bằng mã ứng dụng"]
-    C --> F["Kiểm tra quyền, admission và diff"]
+    A["Configuration sources and environment values"] --> B["Render one candidate"]
+    B --> C["Check schema and references"]
+    B --> D["Extract application data"]
+    D --> E["Parse, bind, and validate with application code"]
+    C --> F["Check permissions, admission, and diff"]
     E --> F
-    F --> G["Đủ bằng chứng để triển khai thử"]
-    G --> H["Smoke test và quan sát sau triển khai"]
+    F --> G["Sufficient evidence for trial deployment"]
+    G --> H["Smoke test and post-deployment observation"]
 ```
 
-Trong sơ đồ, bước cuối vẫn cần chạy thực tế. Kiểm tra trước triển khai giảm lỗi có thể biết sớm; nó không thay thế việc theo dõi Pod sau triển khai.
+In the diagram, the final step still requires real execution. Pre-deployment checks catch errors earlier; they do not replace observing Pods after deployment.
 
-## 2. Chốt đầu vào: kiểm tra đúng bản sẽ được triển khai
+## 2. Lock the Inputs: Validate the Exact Artifact Being Deployed
 
-Trước khi chạy công cụ, xác định một bộ đầu vào cụ thể:
+Before running tools, identify a concrete input set:
 
-| Đầu vào | Cần ghi nhận |
+| Input | What Must Be Recorded |
 | --- | --- |
-| Mã ứng dụng | Commit và image tương ứng |
-| Thư viện | Java, Spring Boot, Spring Cloud BOM và Spring Cloud Kubernetes nếu sử dụng |
-| Môi trường | Context, namespace, profile và API version của cluster đích |
-| Cấu hình | Revision của ConfigMap, tham chiếu Secret và phương thức nạp |
-| Cách cập nhật | Rollout Pod, reload có kiểm soát hoặc rotation tài nguyên |
-| Công cụ kiểm tra | Phiên bản renderer, validator và bộ schema |
+| Application code | Commit and corresponding image |
+| Libraries | Java, Spring Boot, Spring Cloud BOM, and Spring Cloud Kubernetes if used |
+| Environment | Context, namespace, profile, and target cluster API version |
+| Configuration | ConfigMap revision, Secret references, and loading mechanism |
+| Update mode | Pod rollout, controlled reload, or resource rotation |
+| Validation tools | Versions of renderer, validator, and schema bundle |
 
-Chọn tổ hợp phiên bản tương thích theo dự án, khóa chúng trong quy trình build. Mã Java phía dưới minh họa với Java 17 trở lên và Spring Boot 3.5.x; phần Configuration Watcher tham chiếu tài liệu Spring Cloud Kubernetes 3.3.x. Đây là phạm vi ví dụ, không phải yêu cầu nâng mọi ứng dụng lên một phiên bản mới.
+Select a compatible version combination per project and lock it in your build workflow. The Java snippets below illustrate Java 17 or later and Spring Boot 3.5.x; the Configuration Watcher section references Spring Cloud Kubernetes 3.3.x documentation. That is the example's scope, not a requirement to upgrade every application to a newer version.
 
-Nếu dùng Helm hoặc Kustomize, hãy render đúng values hoặc overlay của môi trường, rồi kiểm tra đầu ra. Một chart đã lint thành công vẫn có thể render ra tên Secret sai ở một bộ values cụ thể.
+If using Helm or Kustomize, render with the environment's exact values or overlay, then inspect the output. A chart that lints cleanly can still render an incorrect Secret name under a specific values set.
 
-Nên tạo một bản ứng viên duy nhất, tính hash và dùng lại bản đó ở các bước sau. Nếu pipeline render lại sau kiểm tra với một biến môi trường khác, kết quả kiểm tra trước đó không còn đại diện cho dữ liệu được gửi đi.
+Generate one single candidate artifact, compute its hash, and reuse that exact artifact in downstream steps. If a pipeline re-renders after validation with a different environment variable, prior check results no longer represent the payload shipped to the cluster.
 
-Các đường dẫn như `k8s.yaml` và `build/application.yaml` trong bài là tệp người học chuẩn bị trong dự án thực hành; chúng không phải tài nguyên đã được cài sẵn.
+Paths such as `k8s.yaml` and `build/application.yaml` in this lesson are files the learner prepares in their practice project; they are not pre-installed assets.
 
-## 3. Ví dụ nền: cấu hình qua volume, chưa cần Kubernetes API trong Java
+## 3. Baseline Example: Volume-Based Configuration, No Kubernetes API Needed in Java
 
-Dịch vụ `orders-api` gọi một backend thanh toán. Ví dụ chọn mount ConfigMap thành tệp và để Spring Boot đọc khi khởi động. Ứng dụng chưa cần DiscoveryClient hoặc watcher cho đường cấu hình này.
+The `orders-api` service calls a payment backend. The example chooses mounting the ConfigMap as a file and letting Spring Boot read it at startup. The application does not yet need DiscoveryClient or a watcher for this configuration path.
 
-Tệp `k8s.yaml`:
+File `k8s.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -177,21 +177,21 @@ spec:
       targetPort: http
 ```
 
-Namespace `orders-staging` được giả định đã tồn tại. Image và hostname trong ví dụ là giá trị minh họa: thay image bằng bản thực đã build, còn backend bằng địa chỉ staging hoặc stub kiểm thử phù hợp. Không đánh giá một hostname là truy cập được chỉ vì nó có dạng URL hợp lệ.
+Namespace `orders-staging` is assumed to exist. The image and hostname in the example are illustrative values: replace the image with a real built artifact, and replace the backend with a staging address or appropriate test stub. Never conclude a hostname is reachable just because it looks like a valid URL.
 
-Ứng dụng cần các dependency `spring-boot-starter-web`, `spring-boot-starter-actuator` và `spring-boot-starter-validation`; kiểm tra Java dùng thêm `spring-boot-starter-test`. Các version do Spring Boot parent/BOM của dự án quản lý. Mẫu chưa có cấu hình security chặn health; nếu ứng dụng có Spring Security, phải kiểm tra quyền truy cập probe tương ứng.
+The application requires `spring-boot-starter-web`, `spring-boot-starter-actuator`, and `spring-boot-starter-validation`; Java tests also use `spring-boot-starter-test`. Versions are managed by the project's Spring Boot parent/BOM. The sample does not configure security blocking health endpoints; if the application includes Spring Security, verify probe access permissions accordingly.
 
-`SPRING_CONFIG_ADDITIONAL_LOCATION` bổ sung nguồn cấu hình ngoài ứng dụng. Đường dẫn cụ thể không có `optional:` thể hiện tệp này là bắt buộc; cần kiểm tra cả việc mount đúng lẫn Spring tìm đúng tệp. [Spring Boot: vị trí cấu hình ngoài ứng dụng](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files).
+`SPRING_CONFIG_ADDITIONAL_LOCATION` adds an external configuration source. A concrete path without `optional:` indicates the file is mandatory; verify both that the mount succeeds and that Spring finds the exact file. [Spring Boot: external configuration file locations](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files).
 
-Trong mẫu, `automountServiceAccountToken: false` phù hợp vì ứng dụng đọc tệp trên volume, không tự gọi Kubernetes API. Nếu thêm chức năng cần API, phải xem lại lựa chọn này cùng xác thực và quyền tương ứng.
+In the sample, `automountServiceAccountToken: false` is appropriate because the application reads volume files rather than calling the Kubernetes API itself. If you add features requiring API calls, revisit this setting along with authentication and permissions.
 
-## 4. Kiểm tra manifest sau render
+## 4. Validating Rendered Manifests
 
-Các lệnh thực hành bên dưới dùng Bash. Cần cài và khóa phiên bản công cụ trong môi trường kiểm tra; không giả định mọi phiên bản CLI có cùng hành vi.
+The practice commands below use Bash. Install and pin tool versions in your test environment; do not assume every CLI version behaves identically.
 
-### 4.1. Tạo bản ứng viên
+### 4.1. Producing the Candidate Artifact
 
-Với manifest viết trực tiếp như mẫu:
+For directly authored manifests like the sample:
 
 ```bash
 mkdir -p build
@@ -199,67 +199,67 @@ cp k8s.yaml build/rendered.yaml
 sha256sum build/rendered.yaml
 ```
 
-Với Helm hoặc Kustomize, thay lệnh sao chép bằng bước render của dự án. Không nối thêm một bộ manifest khác sau khi đã tính hash mà vẫn dùng kết quả kiểm tra cũ.
+With Helm or Kustomize, replace the copy command with your project's rendering step. Never append another manifest set after computing the hash while still relying on earlier check results.
 
-Kiểm tra danh sách tài nguyên, namespace, image và các tên cấu hình trong đầu ra. Một quy tắc tìm placeholder phải theo đúng cú pháp template của dự án; grep một từ chung không đủ để chứng minh template đã hoàn tất.
+Inspect the resource list, namespaces, images, and configuration names in the output. A placeholder check must match your project's template syntax; grepping for a generic word is not enough to prove templating finished cleanly.
 
-### 4.2. Schema Kubernetes
+### 4.2. Kubernetes Schema
 
-Ví dụ dưới giả định cluster lab dùng Kubernetes `1.34.0`; thay bằng phiên bản đích của bạn và chuẩn bị bộ schema tương ứng:
+The example below assumes the lab cluster runs Kubernetes `1.34.0`; substitute your target version and prepare the matching schema bundle:
 
 ```bash
 kubeconform -strict -summary -kubernetes-version 1.34.0 build/rendered.yaml
 ```
 
-Chế độ strict giúp phát hiện field ngoài schema và key trùng. Với CRD, cần cung cấp schema phù hợp với phiên bản CRD được cài; thiếu schema phải được phân loại rõ, tránh biến tài nguyên chưa kiểm tra thành kết quả đạt bằng cách bỏ qua hàng loạt. Kubeconform kiểm tra schema, không thay thế validation và admission trên API server. [Tài liệu chính thức của kubeconform](https://github.com/yannh/kubeconform).
+Strict mode detects out-of-schema fields and duplicate keys. For CRDs, supply schemas matching the installed CRD versions; missing schemas must be categorized clearly rather than turning unvalidated resources into passing results via blanket ignores. Kubeconform checks schema structure and does not replace API server validation and admission. [Official kubeconform documentation](https://github.com/yannh/kubeconform).
 
-Nếu cần kiểm tra hoàn toàn offline, chuẩn bị sẵn schema trong môi trường kiểm tra. Tải schema từ mạng vào lúc chạy khác với một bước không có phụ thuộc mạng.
+If completely offline validation is required, pre-stage schemas in the test environment. Fetching schemas over the network at runtime differs from a zero-network step.
 
-Ví dụ lỗi Kubernetes có thể phát hiện:
+Example Kubernetes error detectable here:
 
 ```yaml
 data:
   MAX_ATTEMPTS: 2
 ```
 
-`ConfigMap.data` cần giá trị chuỗi, vì vậy dùng `"2"` khi biểu diễn một key trực tiếp. Tuy nhiên, toàn bộ `data.application.yaml` trong mẫu là một chuỗi nhiều dòng; Kubernetes không hiểu các ràng buộc nghiệp vụ bên trong. [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+`ConfigMap.data` requires string values, so use `"2"` when representing a key directly. However, the entire `data.application.yaml` entry in the sample is a multiline string; Kubernetes does not understand business constraints nested inside it. [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-### 4.3. Kiểm tra tham chiếu riêng
+### 4.3. Checking Cross-Resource References Separately
 
-Đối chiếu tối thiểu các quan hệ sau trên bản ứng viên:
+Verify at least these relationships on the candidate artifact:
 
-| Quan hệ | Kết quả mong đợi trong mẫu |
+| Relationship | Expected Result in Sample |
 | --- | --- |
-| Deployment → ConfigMap | `orders-config-r1` cùng namespace |
-| Volume item → key | `application.yaml` tồn tại |
-| Volume mount → Spring | Tệp xuất hiện đúng tại `/etc/orders/application.yaml` |
-| Deployment → ServiceAccount | `orders-api` trong `orders-staging` |
-| Service selector → Pod label | Cùng `app: orders-api` |
-| Service targetPort → container port | Cùng tên `http` |
-| Probe → ứng dụng | Path health tồn tại trên cổng 8080 |
+| Deployment → ConfigMap | `orders-config-r1` in the same namespace |
+| Volume item → key | `application.yaml` exists |
+| Volume mount → Spring | File appears at `/etc/orders/application.yaml` |
+| Deployment → ServiceAccount | `orders-api` in `orders-staging` |
+| Service selector → Pod label | Matching `app: orders-api` |
+| Service targetPort → container port | Matching name `http` |
+| Probe → application | Health paths exist on port 8080 |
 
-Một pipeline có thể xây danh mục object theo bộ `kind / namespace / name` rồi kiểm tra các tham chiếu nằm trong cùng bản ứng viên. Với tài nguyên được cấp sẵn ngoài bản ứng viên, cần một danh mục phụ thuộc hoặc truy vấn có kiểm soát trên môi trường đích.
+A pipeline can index objects by `kind / namespace / name` and verify references within the same candidate artifact. For pre-existing resources outside the candidate, maintain a dependency inventory or perform controlled queries against the target environment.
 
-Việc API server chấp nhận Deployment không bảo đảm ConfigMap được tham chiếu tồn tại, Service chọn được Pod hoặc image có thể kéo về. Các quan hệ này cần bằng chứng bổ sung.
+The API server accepting a Deployment does not guarantee that the referenced ConfigMap exists, the Service selects Pods, or the image can be pulled. Those relationships require additional evidence.
 
-## 5. Trích và kiểm tra cấu hình mà Spring sẽ đọc
+## 5. Extracting and Validating the Configuration Spring Will Read
 
-### 5.1. Lấy dữ liệu từ đầu ra cuối cùng
+### 5.1. Extracting Data from the Final Output
 
-Dùng Mike Farah `yq` v4 để trích đúng ConfigMap của mẫu:
+Use Mike Farah `yq` v4 to extract the exact sample ConfigMap:
 
 ```bash
 yq eval -r 'select(.kind == "ConfigMap" and .metadata.name == "orders-config-r1" and .metadata.namespace == "orders-staging") | .data."application.yaml"' build/rendered.yaml > build/application.yaml
 test -s build/application.yaml
 ```
 
-Trong pipeline thực, kiểm tra có đúng một object khớp điều kiện và key có kiểu chuỗi. `test -s` chỉ kiểm tra tệp có dữ liệu; nó không thay thế kiểm tra số lượng object hoặc tính đúng đắn của YAML.
+In a real pipeline, assert that exactly one object matched and that the key is a string. `test -s` only checks that the file is non-empty; it does not replace checking object counts or YAML validity.
 
-Không viết lại thủ công một `application-test.yaml` gần giống cấu hình triển khai rồi chỉ kiểm tra tệp đó. Sai sót cần tìm có thể nằm ngay trong values hoặc overlay tạo ra bản thực tế.
+Do not hand-write a separate `application-test.yaml` that merely resembles deployment config and validate only that file. The very mistake you are hunting may sit in the values or overlay generating the actual artifact.
 
-### 5.2. Biểu diễn hợp đồng bằng kiểu và validation
+### 5.2. Expressing the Contract with Types and Validation
 
-Tệp `OrderClientProperties.java`, package `com.example.orders`:
+File `OrderClientProperties.java`, package `com.example.orders`:
 
 ```java
 package com.example.orders;
@@ -313,19 +313,19 @@ public record OrderClientProperties(
 }
 ```
 
-Đăng ký lớp bằng `@EnableConfigurationProperties(OrderClientProperties.class)` trên cấu hình ứng dụng hoặc cơ chế scan phù hợp. Consumer tạo HTTP client phải nhận bean này và dùng các giá trị của nó; chỉ tạo một bean để validate nhưng client lại đọc hằng số khác sẽ bỏ sót lỗi hành vi.
+Register the class via `@EnableConfigurationProperties(OrderClientProperties.class)` on the application configuration or an appropriate scan mechanism. The consumer creating the HTTP client must inject this bean and use its values; creating a bean solely for validation while the client reads other constants misses behavioral bugs.
 
-`@Validated` cùng một Bean Validation implementation cho phép kiểm tra constraint khi bind cấu hình. Các điều kiện trong mẫu là hợp đồng do ứng dụng lựa chọn: URL dùng HTTPS, connect timeout dương và không quá 10 giây, read timeout từ connect timeout đến 30 giây, số lần thử từ 1 đến 3. [Spring Boot: validation của ConfigurationProperties](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation).
+`@Validated` paired with a Bean Validation implementation enforces constraints while binding configuration. The conditions in the sample reflect the application's chosen contract: HTTPS URL, positive connect timeout up to 10 seconds, read timeout from connect timeout up to 30 seconds, and 1 to 3 attempts. [Spring Boot: ConfigurationProperties validation](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation).
 
-`ignoreUnknownFields = false` giúp từ chối key không bind được trong prefix `orders.client`, ví dụ `read-timeuot`. Nó không kiểm tra mọi key trong toàn bộ môi trường Spring; các prefix khác cần hợp đồng hoặc kiểm tra riêng. [API ConfigurationProperties](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/ConfigurationProperties.html).
+`ignoreUnknownFields = false` rejects unbindable keys under the `orders.client` prefix, such as `read-timeuot`. It does not validate every key across the entire Spring environment; other prefixes need their own contracts or checks. [ConfigurationProperties API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/ConfigurationProperties.html).
 
-Hai phương thức validation trả về `true` khi dữ liệu liên quan là `null` để constraint `@NotNull` chịu trách nhiệm báo thiếu giá trị. Chúng không biến giá trị thiếu thành hợp lệ.
+Both validation methods return `true` when relevant fields are `null` so `@NotNull` handles reporting missing values. They do not treat missing values as valid.
 
-Quy tắc URL này cũng chưa phải danh sách endpoint được phép. Nếu môi trường staging tuyệt đối không được gọi production, hãy kiểm tra host theo danh mục môi trường và kiểm soát mạng tương ứng. HTTPS chỉ chứng minh một yêu cầu về dạng URL.
+This URL rule is also not an allowlist of permitted endpoints. If staging must strictly never call production, validate hosts against an environment catalog and enforce corresponding network controls. HTTPS only checks a URL structural requirement.
 
-### 5.3. Chạy kiểm tra binding bằng dữ liệu đã trích
+### 5.3. Running Binding Tests Against Extracted Data
 
-Tệp `OrderClientConfigurationTest.java`:
+File `OrderClientConfigurationTest.java`:
 
 ```java
 package com.example.orders;
@@ -405,55 +405,55 @@ class OrderClientConfigurationTest {
 }
 ```
 
-`YamlPropertySourceLoader` đưa YAML đã trích thành property source để kiểm tra. Ví dụ cố ý giới hạn một YAML document, không có document kích hoạt theo profile. [API YamlPropertySourceLoader](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/env/YamlPropertySourceLoader.html).
+`YamlPropertySourceLoader` loads the extracted YAML into a property source for testing. The example intentionally restricts input to a single YAML document with no profile-activated documents. [YamlPropertySourceLoader API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/env/YamlPropertySourceLoader.html).
 
-Chạy từ gốc dự án sau bước trích cấu hình, ví dụ với Maven Wrapper của dự án:
+Run from the project root after the extraction step, for example using the project's Maven Wrapper:
 
 ```bash
 ./mvnw -Dtest=OrderClientConfigurationTest test
 ```
 
-Ba test phải cùng đạt: ứng viên hợp lệ bind được, còn hai ứng viên lỗi bị từ chối. Assertion về revision và giá trị kỳ vọng thuộc bộ dữ liệu minh họa `orders-r1`; khi đổi bộ dữ liệu, cập nhật kỳ vọng đã được duyệt tương ứng.
+All three tests must pass: the valid candidate binds cleanly, while both invalid candidates are rejected. Assertions on revision and expected values belong to the illustrative `orders-r1` dataset; when changing datasets, update approved expectations accordingly.
 
-Đây là test hợp đồng cấu hình, không phải chạy toàn bộ ứng dụng. Việc thêm property source thủ công chưa tái hiện đầy đủ Config Data import, profile, biến môi trường container, Secret, cơ chế API của Spring Cloud Kubernetes hoặc việc tạo HTTP client thực. Cần thêm một phép khởi động/smoke test với image ứng viên và cách cấp cấu hình tương đương triển khai.
+This is a configuration contract test, not a full application run. Manually adding a property source does not fully replicate Config Data imports, active profiles, container environment variables, Secrets, Spring Cloud Kubernetes API mechanisms, or real HTTP client creation. You still need a startup/smoke test using the candidate image and deployment-equivalent configuration delivery.
 
-Không gọi thành công HTTP tới một stub bằng timeout mặc định rồi kết luận cấu hình mới đã được áp dụng. Test hành vi nên tạo tình huống có thể phân biệt giá trị cũ và mới, chẳng hạn stub phản hồi chậm hơn timeout dự kiến.
+Do not make a successful HTTP call to a stub using default timeouts and conclude the new configuration took effect. Behavioral tests should create conditions capable of distinguishing old and new values, such as a stub responding slower than the expected timeout.
 
-## 6. Kiểm tra thứ tự nguồn và tính bắt buộc
+## 6. Checking Source Precedence and Requiredness
 
-Một thuộc tính có thể xuất hiện trong file đóng gói, file mount, biến môi trường và tham số dòng lệnh. Trong thứ tự thông thường của Spring Boot, biến môi trường và tham số dòng lệnh có thể ghi đè file cấu hình; vì vậy cần đối chiếu các nguồn được cấp vào image thực. [Spring Boot: thứ tự PropertySource](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+A property can appear in packaged files, mounted files, environment variables, and command-line arguments. In Spring Boot's standard precedence order, environment variables and command-line arguments can override configuration files; therefore, audit every source injected into the real image. [Spring Boot: PropertySource order](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Ví dụ `ORDERS_CLIENT_MAXATTEMPTS=3` có thể ghi đè `orders.client.max-attempts: 2` trong file. Theo quy tắc chuyển tên sang biến môi trường của Spring Boot, dấu chấm thành dấu gạch dưới và dấu gạch ngang bị bỏ. Hãy kiểm tra kết quả bind, không chỉ đối chiếu tên bằng mắt.
+For example, `ORDERS_CLIENT_MAXATTEMPTS=3` can override `orders.client.max-attempts: 2` in a file. Under Spring Boot's environment-variable naming rules, dots become underscores and hyphens are removed. Check the actual bound result rather than visually comparing names alone.
 
-Một bảng kiểm kê nhỏ giúp phát hiện ghi đè ngoài ý muốn:
+A small inventory table helps catch unintended overrides:
 
-| Thuộc tính | Nguồn dự kiến | Bằng chứng cần lấy |
+| Property | Expected Source | Evidence to Collect |
 | --- | --- | --- |
-| `orders.client.base-url` | ConfigMap staging | Giá trị đã bind hoặc kiểm tra host đã che dữ liệu nhạy cảm |
-| `orders.client.max-attempts` | ConfigMap staging | Không có env/argument ghi đè ngoài kế hoạch |
-| Credential gọi backend | Secret hoặc nguồn bí mật được phê duyệt | Tham chiếu đúng, key tồn tại, không in giá trị |
-| Profile | Pod environment | Profile hoạt động của tiến trình thử nghiệm |
-| Cách nạp cấu hình | Thiết lập khởi động | Tệp/API/import thực sự được dùng |
+| `orders.client.base-url` | Staging ConfigMap | Bound value or host check masking sensitive data |
+| `orders.client.max-attempts` | Staging ConfigMap | No unplanned env/argument overrides |
+| Backend credentials | Secret or approved secret source | Correct reference, key exists, never print value |
+| Profile | Pod environment | Active profiles of the test process |
+| Config loading mode | Startup setup | Files/API/imports actually used |
 
-Nếu chọn Config Data của Spring Cloud Kubernetes, kiểm tra import `"kubernetes:"`, lựa chọn nguồn, namespace và danh tính API theo đúng phiên bản. Không bật đồng thời cơ chế bootstrap cũ và Config Data import để “chắc chắn đọc được”. [Spring Cloud Kubernetes 3.3: PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+If choosing Spring Cloud Kubernetes Config Data, verify `"kubernetes:"` import, source selection, namespace, and API identity per your exact version. Never enable legacy bootstrap and Config Data import simultaneously "just to be sure it loads." [Spring Cloud Kubernetes 3.3: PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-Phải phân biệt hai điều kiện: nguồn có tồn tại và dữ liệu bắt buộc có hợp lệ. Một nguồn đánh dấu optional có thể vắng mặt mà quá trình nạp vẫn tiếp tục, nhưng constraint bắt buộc của ứng dụng vẫn phải chặn việc chạy với dữ liệu thiếu.
+Distinguish two conditions: whether the source exists and whether mandatory data is valid. A source marked optional can be absent while loading continues, yet application-level mandatory constraints still must block startup when required data is missing.
 
-## 7. Kiểm tra Secret và quyền theo đúng danh tính
+## 7. Validating Secrets and Permissions Under the Right Identity
 
-### 7.1. Secret: kiểm tra tham chiếu, không tạo thêm bản sao bí mật
+### 7.1. Secrets: Validate References Without Creating Extra Secret Copies
 
-Nếu bổ sung Secret, kiểm tra namespace, tên, key bắt buộc và consumer sử dụng nó. Ví dụ `secretKeyRef` trỏ đúng tên nhưng sai key vẫn có thể làm container không khởi động được.
+When adding a Secret, verify namespace, name, required keys, and consuming workloads. For example, a `secretKeyRef` naming the right Secret with the wrong key can still prevent containers from starting.
 
-Base64 trong `Secret.data` không phải mã hóa bảo mật. Tránh đưa giá trị Secret vào báo cáo kiểm tra, artifact công khai, bản diff hoặc log shell. Kiểm tra schema có thể dùng dữ liệu giả trong CI không đặc quyền; xác minh tham chiếu thật cần diễn ra trong môi trường được phép. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Base64 in `Secret.data` is not security encryption. Avoid putting Secret values into test reports, public artifacts, diffs, or shell logs. Schema validation can use dummy data in unprivileged CI; verifying real references must happen in an authorized environment. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Với nguồn Secret bên ngoài hoặc controller đồng bộ Secret, còn phải kiểm tra điều kiện tài nguyên đích đã được cấp. Manifest của controller hợp lệ chưa chứng minh dữ liệu bí mật đã sẵn sàng.
+For external secret sources or secret sync controllers, also verify that target resources have actually been provisioned. A valid controller manifest alone does not prove secret data is ready.
 
-### 7.2. Pipeline triển khai và ServiceAccount ứng dụng có vai trò khác nhau
+### 7.2. Deployment Pipelines and Application ServiceAccounts Have Distinct Roles
 
-Pipeline cần quyền tạo hoặc cập nhật các tài nguyên triển khai. Ứng dụng chỉ cần quyền API mà tính năng đang dùng đòi hỏi. Đối với mẫu mount volume, không cần trao cho `orders-api` quyền đọc ConfigMap qua API chỉ để ứng dụng đọc tệp mount.
+Pipelines need permissions to create or update deployment resources. The application needs only the API permissions required by features it actually enables. For the volume-mount sample, there is no need to grant `orders-api` API read access to ConfigMaps solely so it can read mounted files.
 
-Nếu thiết kế thực đọc ConfigMap qua API, kiểm tra quyền bằng danh tính ServiceAccount dự kiến. Ví dụ dành cho người vận hành có quyền impersonation:
+If your real design reads ConfigMaps via the API, verify permissions under the intended ServiceAccount identity. Example for operators with impersonation permissions:
 
 ```bash
 kubectl --context staging-lab -n orders-staging auth can-i get configmaps/orders-config-r1 --as=system:serviceaccount:orders-staging:orders-api
@@ -461,91 +461,91 @@ kubectl --context staging-lab -n orders-staging auth can-i list configmaps --as=
 kubectl --context staging-lab -n orders-staging auth can-i watch configmaps --as=system:serviceaccount:orders-staging:orders-api
 ```
 
-Kết quả mong đợi phụ thuộc vào cách thư viện truy cập API; không yêu cầu cả ba lệnh đều trả `yes` cho mọi ứng dụng. `auth can-i` kiểm tra quyền, không chứng minh object tồn tại, token được mount hoặc kết nối mạng/TLS từ Pod hoạt động. Tùy chọn `--as` cần quyền impersonation. [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+Expected results depend on how the library accesses the API; do not require all three commands to return `yes` for every application. `auth can-i` tests authorization only; it does not prove the object exists, the token is mounted, or network/TLS connectivity from the Pod works. The `--as` flag requires impersonation permissions. [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Nếu quyền được cấp qua group, cần mô phỏng cả group phù hợp khi impersonation; chỉ đổi username có thể chưa đại diện đầy đủ cho danh tính thật. Khi nghi ngờ, xác minh bằng luồng xác thực thực trong môi trường thử được phép.
+If permissions are granted via groups, include appropriate `--as-group` flags during impersonation; changing username alone may not fully represent the real identity. When in doubt, verify with the real authentication flow in an authorized test environment.
 
-Không tự sửa Role thành wildcard chỉ vì một kiểm tra bị từ chối. Với `resourceNames`, lệnh `get` theo tên và luồng `list/watch` có điều kiện khác nhau; client phải dùng field selector theo tên khi cần. Xác nhận request thực của thư viện trước khi chọn giới hạn quyền. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Do not switch a Role to wildcards just because one check was denied. With `resourceNames`, named `get` requests and `list/watch` streams have different requirements; clients must use a name field selector when needed. Confirm the library's actual API requests before tightening permission boundaries. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 8. Server dry-run trên đúng cluster
+## 8. Server Dry-Run Against the Target Cluster
 
-Sau các kiểm tra cục bộ, dùng danh tính triển khai và context đã xác định:
+After local checks, use the designated deployment identity and context:
 
 ```bash
 kubectl --context staging-lab -n orders-staging apply --server-side --field-manager=orders-delivery --dry-run=server --validate=strict -f build/rendered.yaml
 ```
 
-Lệnh gửi yêu cầu tới API server để kiểm tra mà không lưu thay đổi. Chọn cùng phương thức apply và field manager với quy trình triển khai thực; nếu dự án dùng cơ chế khác, điều chỉnh phép thử cho tương ứng. Tránh dùng `--force-conflicts` chỉ để làm mất một lỗi sở hữu field cần được giải quyết. [kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/).
+This sends the request to the API server for validation without persisting changes. Match the exact apply method and field manager used by your real deployment pipeline; if your project uses another mechanism, adjust the test accordingly. Avoid using `--force-conflicts` solely to silence a field-ownership error that should be resolved. [kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/).
 
-Server dry-run đi qua validation và admission áp dụng cho yêu cầu, đồng thời cần quyền tương ứng với thao tác thật. Admission webhook phải hỗ trợ dry-run đúng cách; lỗi không hỗ trợ hoặc không truy cập được phải được báo rõ. [Kubernetes API: dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run).
+Server dry-run runs validation and admission applicable to the request and requires the same permissions as the real operation. Admission webhooks must support dry-run properly; unsupported or unreachable webhook errors must be reported clearly. [Kubernetes API: dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run).
 
-Trong bài, “trước khi đưa vào cluster” nghĩa là trước khi lưu thay đổi triển khai. Server dry-run vẫn cần kết nối và gửi dữ liệu tới cluster; nó không phải kiểm tra offline.
+In this lesson, "before deploying to a cluster" means before persisting deployment changes. Server dry-run still connects and sends payloads to the cluster; it is not an offline check.
 
-Lưu ý về phạm vi:
+Scope notes:
 
-- Namespace đích và CRD cần thiết phải có sẵn. Dry-run một Namespace không tạo Namespace thật cho yêu cầu tài nguyên tiếp theo.
-- Một danh sách manifest không được giả lập như một cluster đã tạo đầy đủ mọi phụ thuộc.
-- Dry-run Deployment không tạo Pod thực. Chính sách hoặc webhook chỉ áp dụng khi tạo Pod có thể cần phép kiểm tra bổ sung.
-- Không có container nào được chạy để kiểm tra pull image, lịch chạy, DNS, Secret mount hay khả năng gọi backend.
+- Target namespaces and required CRDs must already exist. Dry-running a Namespace does not create a real Namespace for subsequent resource requests.
+- A manifest bundle does not simulate a cluster that already has every dependency provisioned.
+- Dry-running a Deployment creates no actual Pods. Policies or webhooks triggered only upon Pod creation may need an extra check.
+- No containers run to test image pulls, scheduling, DNS, Secret mounts, or backend reachability.
 
-Khi cần kiểm tra admission ở mức Pod, đội nền tảng có thể bổ sung phép dry-run cho một Pod đại diện được dựng từ template. Vẫn cần rollout thử để kiểm tra chuỗi controller và runtime thực tế.
+When Pod-level admission checks are needed, the platform team can additionally dry-run a representative Pod constructed from the template. A trial rollout is still required to test the full controller chain and runtime behavior.
 
-Đừng coi kết quả `dry run` thành công là bằng chứng rằng ứng dụng đã sẵn sàng nhận traffic.
+Never treat a passing `dry run` as proof that the application is ready to receive traffic.
 
-## 9. Xem diff và đánh giá tác động
+## 9. Reviewing Diffs and Assessing Impact
 
-Dùng cùng bản ứng viên và cách apply:
+Use the same candidate artifact and apply method:
 
 ```bash
 kubectl --context staging-lab -n orders-staging diff --server-side --field-manager=orders-delivery -f build/rendered.yaml
 ```
 
-Exit code của `kubectl diff` là `0` khi không có khác biệt, `1` khi có khác biệt và lớn hơn `1` khi lỗi. Pipeline phải phân biệt “có thay đổi để xem” với “không thể tạo diff”; không bỏ qua mọi lỗi bằng `|| true`. [kubectl diff](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/).
+`kubectl diff` exits with `0` when there are no differences, `1` when differences exist, and greater than `1` on errors. Pipelines must distinguish "changes present to inspect" from "unable to compute diff"; never swallow all errors with `|| true`. [kubectl diff](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/).
 
-Khi xem diff, tập trung vào tác động của thay đổi:
+When reviewing diffs, focus on the operational impact of each change:
 
-| Khác biệt | Điều cần xác nhận |
+| Difference | What to Confirm |
 | --- | --- |
-| Tên ConfigMap được Deployment tham chiếu đổi | Pod template thay đổi, kế hoạch rollout phù hợp |
-| Chỉ nội dung ConfigMap cùng tên đổi | Có cơ chế consumer áp dụng hay cần rollout chủ động? |
-| `server.port` hoặc management port đổi | Service, probe và tuyến truy cập có đồng bộ? |
-| Profile đổi | Các bean, import và nguồn cấu hình hoạt động có thay đổi? |
-| Quyền API mở rộng | Có đúng tính năng cần dùng, namespace và resource? |
-| Secret tham chiếu đổi | Nguồn mới đã sẵn sàng và phương án rotation rõ? |
+| ConfigMap name referenced by Deployment changed | Pod template changed; rollout plan is appropriate |
+| Only contents of same-named ConfigMap changed | Does a consumer apply mechanism exist, or is an explicit rollout needed? |
+| `server.port` or management port changed | Are Services, probes, and ingress/routing paths synchronized? |
+| Profile changed | Have active beans, imports, and configuration sources changed? |
+| API permissions expanded | Do they match exact needed features, namespaces, and resources? |
+| Referenced Secret changed | Is the new source ready and the rotation plan clear? |
 
-Bản diff có thể chứa dữ liệu cấu hình hoặc bí mật. Chỉ xuất và lưu nội dung trong kênh có quyền phù hợp; báo cáo thông thường nên ghi tên tài nguyên, revision và kết quả đã được làm sạch.
+Diff output can contain configuration data or secrets. Print and store raw diff contents only in appropriately restricted channels; routine reports should record resource names, revisions, and sanitized outcomes.
 
-Nếu live state thay đổi sau bước dry-run/diff, kết quả trước đó không còn bảo đảm apply sẽ thành công. Chạy các bước liên quan sát thời điểm triển khai và xử lý xung đột thực tế, thay vì giả định kiểm tra đã “khóa” cluster.
+If live state changes after dry-run/diff, earlier results no longer guarantee `apply` will succeed. Run these steps close to deployment time and handle actual conflicts instead of assuming checks "locked" the cluster.
 
-## 10. Kiểm tra phần Spring Cloud Kubernetes thực sự được bật
+## 10. Validating the Spring Cloud Kubernetes Features Actually Enabled
 
-Với mỗi tính năng, ghi cả nhu cầu lẫn cách kiểm chứng:
+For each feature, record both its justification and its verification evidence:
 
-| Tính năng | Câu hỏi trước triển khai | Bằng chứng phù hợp |
+| Feature | Pre-Deployment Question | Appropriate Evidence |
 | --- | --- | --- |
-| ConfigMap qua file | Có đủ cho cấu hình khởi động không? | Tệp mount, đường nạp và binding hợp lệ |
-| ConfigMap/Secret qua API | Tại sao cần API thay cho tệp? | Nguồn/namespace đúng, quyền đúng, xử lý lỗi rõ |
-| DiscoveryClient | Ứng dụng có cần danh sách instance không? | Service cần tìm, quyền của đúng implementation, kết quả tìm kiếm trong lab |
-| Spring Cloud LoadBalancer | Client nào thực sự dùng nó? | Request đi qua đúng client, service ID và hành vi khi không có instance |
-| Configuration Watcher | Thuộc tính nào được phép đổi khi đang chạy? | Luồng phát hiện, thông báo, đọc mới, validation và consumer áp dụng |
-| Health probes | Probe đang đo điều kiện nào? | Path/cổng truy cập được và phản ứng lỗi phù hợp |
+| ConfigMap via files | Is this sufficient for startup configuration? | Mounted files, load path, and valid binding |
+| ConfigMap/Secret via API | Why is API needed instead of files? | Accurate source/namespace, right permissions, clear error handling |
+| DiscoveryClient | Does the app need instance lists? | Target services, permissions for exact implementation, lab discovery results |
+| Spring Cloud LoadBalancer | Which client actually uses it? | Requests flow through right client, service ID, and empty-instance behavior |
+| Configuration Watcher | Which properties are allowed to change at runtime? | Detection flow, notification, reload, validation, and consumer adoption |
+| Health probes | Which conditions do probes measure? | Reachable path/port and appropriate failure response |
 
-Nếu ứng dụng chỉ gọi một Service qua DNS Kubernetes, hãy đánh giá liệu DNS và Service đã đáp ứng nhu cầu hay chưa trước khi thêm truy vấn danh sách instance trong Java.
+If an application calls a single Service over Kubernetes DNS, evaluate whether DNS and the Service already meet the requirement before adding instance-list queries inside Java.
 
-Với Configuration Watcher 3.3.x, kiểm tra label nguồn, namespace được theo dõi, đích nhận thông báo, quyền của watcher và tuyến HTTP hoặc Spring Cloud Bus đã chọn. Đọc file volume mới và việc refresh bean là hai bước khác nhau; tài liệu watcher cũng yêu cầu cân nhắc độ trễ khi dữ liệu volume lan truyền. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+For Configuration Watcher 3.3.x, verify source labels, watched namespaces, notification targets, watcher permissions, and your chosen HTTP or Spring Cloud Bus route. Reading updated volume files and refreshing beans are two separate steps; the watcher documentation also notes accounting for volume propagation latency. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Một phép thử có giá trị phải chứng minh consumer nhận cấu hình mới, không chỉ chứng minh watcher đã gửi sự kiện. Đừng dùng một record cấu hình bind lúc khởi động rồi mặc nhiên coi nó có thể refresh; cần thiết kế và kiểm thử vòng đời theo đúng loại bean và client.
+A meaningful test must prove the consumer received the new configuration, not merely that the watcher emitted an event. Do not take a configuration record bound at startup and assume it refreshes automatically; design and test lifecycles for the exact bean and client types in use.
 
-Mẫu của bài chưa triển khai cơ chế refresh. Khi thay cấu hình đã bind cho mẫu, kế hoạch mặc định là tạo bản cấu hình mới, đổi tham chiếu trong Pod template và rollout.
+The sample in this lesson does not implement a refresh mechanism. When changing bound configuration for the sample, the default plan is creating a new configuration version, updating the Pod template reference, and rolling out.
 
-## 11. Tiêu chí chặn triển khai và bằng chứng
+## 11. Deployment Gate Criteria and Evidence
 
-Một báo cáo kiểm tra nên gắn với đúng ứng viên, ví dụ:
+A validation report should tie directly to the exact candidate, for example:
 
 ```text
-applicationRevision: <commit của ứng dụng>
-imageReference: <image đã xác định cho lần triển khai>
-renderedManifestSha256: <hash của bản ứng viên>
+applicationRevision: <application commit>
+imageReference: <image identified for this deployment>
+renderedManifestSha256: <hash of the candidate>
 configurationRevision: orders-r1
 targetContext: staging-lab
 targetNamespace: orders-staging
@@ -560,37 +560,37 @@ diffReview: PASS
 runtimeSmoke: NOT_RUN
 ```
 
-Đây là mẫu báo cáo, không phải kết quả đã chạy. `runtimeSmoke: NOT_RUN` phải được giữ đúng nghĩa: đủ điều kiện triển khai thử nếu quy trình cho phép, chưa đủ để tuyên bố ứng dụng khỏe trong cluster.
+This is a report template, not an executed run. Keep `runtimeSmoke: NOT_RUN` accurate to its meaning: eligible for a trial deployment if process allows, not yet sufficient to declare the application healthy in the cluster.
 
-Chặn triển khai khi có một trong các điều kiện:
+Block deployment if any of these conditions occur:
 
-- Manifest không hợp lệ hoặc không có schema cần thiết mà chưa có phép kiểm tra thay thế.
-- Cấu hình ứng dụng không bind/validate được hoặc giá trị bị ghi đè ngoài kế hoạch.
-- Không xác minh được nguồn bắt buộc, tên/key hoặc quan hệ giữa các tài nguyên.
-- Quyền cần thiết bị thiếu, quyền vượt phạm vi chưa được giải thích hoặc không biết danh tính đang kiểm tra.
-- Admission hoặc apply conflict chưa được giải quyết.
-- Không biết thay đổi cần rollout hay có thể áp dụng trong tiến trình.
-- Bản sẽ triển khai khác bản đã kiểm tra.
+- The manifest is invalid or lacks required schemas without a valid alternative check.
+- Application configuration fails binding/validation or values are unexpectedly overridden.
+- Required sources, names/keys, or cross-resource relationships cannot be verified.
+- Required permissions are missing, overly broad permissions are unexplained, or the tested identity is unknown.
+- Admission failures or apply conflicts remain unresolved.
+- It is unclear whether the change requires a rollout or can apply in-process.
+- The artifact about to be deployed differs from the artifact that was validated.
 
-Với nhiều replica, còn cần kế hoạch cho khoảng thời gian các Pod dùng revision khác nhau. Một ứng viên hợp lệ riêng lẻ chưa chứng minh hai phiên bản cấu hình có thể cùng phục vụ an toàn trong quá trình chuyển đổi.
+With multiple replicas, also plan for the transition window where Pods run different revisions. A single valid candidate in isolation does not prove two configuration versions can safely serve side by side during transition.
 
-Sau triển khai thử, kiểm tra Pod startup, readiness, cấu hình được chấp nhận và một request nghiệp vụ tối thiểu. Readiness quyết định khả năng nhận traffic qua Service, còn liveness dùng cho tình trạng cần khởi động lại; không đưa mọi lỗi dependency bên ngoài vào liveness. [Kubernetes: cấu hình probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+After a trial deployment, verify Pod startup, readiness, accepted configuration, and a minimal business request. Readiness governs receiving traffic via the Service, while liveness detects conditions needing process restart; do not wire every external dependency failure into liveness. [Kubernetes: configure probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Spring Boot có health group cho liveness/readiness; path phải khớp cổng Actuator thực tế. Mẫu bật probes rõ ràng để thuận tiện thử nghiệm, nhưng nhóm readiness mặc định không tự chứng minh mọi backend nghiệp vụ hoạt động. [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot provides health groups for liveness/readiness; paths must match the actual Actuator port. The sample explicitly enables probes for testing convenience, yet the default readiness group does not automatically prove every business backend works. [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-## 12. Bài thực hành: đặt lỗi vào đúng lớp
+## 12. Practice: Placing Errors at the Right Layer
 
-Bắt đầu với bản cấu hình hợp lệ, chạy các bước kiểm tra, sau đó tạo từng biến thể riêng. Không gộp nhiều lỗi vào cùng một lần thử.
+Start with a valid configuration, run the validation steps, then introduce one variant at a time. Do not combine multiple errors in a single run.
 
-| Biến thể | Lớp dự kiến phát hiện | Kết quả mong đợi |
+| Variant | Layer Expected to Catch It | Expected Outcome |
 | --- | --- | --- |
-| Đổi `replicas` sang vị trí sai | Schema Kubernetes | Bị từ chối trước triển khai |
-| Đổi key thành `read-timeuot` | Binding prefix nghiêm ngặt | Context kiểm tra thất bại |
-| Đặt connect `3s`, read `1s` | Validation quan hệ thuộc tính | Ứng viên bị từ chối |
-| Gõ sai tên ConfigMap trong volume | Kiểm tra tham chiếu | Báo nguồn không khớp dù Deployment có thể qua schema |
-| Thêm env ghi đè max attempts | Kiểm tra nguồn và smoke test | Phát hiện giá trị hiệu lực khác file |
-| Dùng image không tồn tại | Kiểm tra image hoặc rollout thử | Không tuyên bố dry-run đã kiểm tra được pull image |
-| Chỉ sửa ConfigMap của mẫu | Kiểm tra vòng đời | Nhận ra cần kế hoạch rollout để bind lại |
-| Gỡ quyền watch ở thiết kế dùng API watch | Kiểm tra danh tính và luồng API | Phát hiện đúng quyền thiếu, không cấp wildcard |
+| Move `replicas` to the wrong key | Kubernetes schema | Rejected before deployment |
+| Rename key to `read-timeuot` | Strict prefix binding | Test context fails |
+| Set connect `3s`, read `1s` | Cross-property validation | Candidate rejected |
+| Misspell ConfigMap name in volume | Reference check | Reports source mismatch even if Deployment passes schema |
+| Add env overriding max attempts | Source audit and smoke test | Detects effective value differs from file |
+| Use a non-existent image | Image check or trial rollout | Do not claim dry-run checked image pull |
+| Edit only the sample's ConfigMap | Lifecycle check | Recognizes a rollout plan is needed to rebind |
+| Remove watch permission on an API-watch design | Identity and API-flow check | Detects exact missing permission; do not grant wildcards |
 
-Với mỗi lần thử, ghi lại ứng viên, công cụ phát hiện, bằng chứng và phần còn chưa được kiểm chứng. Một quy trình kiểm tra cấu hình tốt giúp người vận hành biết rõ điều kiện đã đạt và điều kiện cần xác nhận tiếp theo, trước khi thay đổi bắt đầu ảnh hưởng đến workload.
+For each run, record the candidate, detecting tool, evidence, and what remains unverified. A sound configuration validation pipeline tells operators clearly which conditions are satisfied and which checks still need confirmation before changes begin affecting workloads.

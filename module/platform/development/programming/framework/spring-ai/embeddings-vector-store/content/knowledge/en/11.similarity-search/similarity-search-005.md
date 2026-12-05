@@ -1,23 +1,23 @@
-# Đọc điểm truy xuất, thứ tự kết quả và nguồn của từng đoạn
+# Reading Retrieval Scores, Result Ordering, and Chunk Sources
 
-Khi gọi tìm kiếm tương đồng trong Spring AI, ứng dụng thường nhận về một danh sách `Document`. Để sử dụng kết quả đúng cách, cần đọc được ba thông tin: **điểm truy xuất** cho biết mức độ liên quan theo cách tính của backend, **thứ tự** cho biết thứ hạng mà bộ tìm kiếm trả về, và **metadata nguồn** cho biết mỗi chunk đến từ tài liệu, phiên bản, trang hoặc mục nào.
+When calling similarity search in Spring AI, the application typically receives a list of `Document` objects. To use the results properly, you need to read three pieces of information: the **retrieval score** indicating relevance as calculated by the backend, the **ordering** indicating the rank returned by the search engine, and the **source metadata** indicating which document, revision, page, or section each chunk came from.
 
-Ba thông tin này có liên hệ nhưng không thay thế nhau. Score không phải xác suất câu trả lời đúng; thứ tự kết quả không tự giải thích nguồn; và `Document.id` thường là ID của chunk trong vector store chứ không nhất thiết là ID của tài liệu nghiệp vụ. Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, cần giữ được các thông tin này từ lúc ingestion để query pipeline có thể xếp hạng, kiểm tra quyền và hiển thị citation đáng tin cậy.
+These three pieces of information are related but do not replace each other. A score is not the probability of a correct answer; result order does not explain the source on its own; and `Document.id` is usually the chunk ID inside the vector store rather than the business document ID. For the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, preserving this information from ingestion enables the query pipeline to rank, enforce permissions, and display reliable citations.
 
-## 1. Kết quả similarity search gồm những gì?
+## 1. What Do Similarity Search Results Contain?
 
-Trong Spring AI, `VectorStoreRetriever` cung cấp API truy xuất; `VectorStore` mở rộng nó với các thao tác ghi và xóa. Một truy vấn bằng văn bản thường được thực hiện qua `similaritySearch(SearchRequest)` và trả về `List<Document>`.
+In Spring AI, `VectorStoreRetriever` provides the retrieval API; `VectorStore` extends it with write and delete operations. A text query is typically executed via `similaritySearch(SearchRequest)` and returns `List<Document>`.
 
-Mỗi `Document` trong danh sách có thể mang:
+Each `Document` in the list may carry:
 
-| Thành phần | Ý nghĩa | Dùng trong query pipeline |
+| Component | Meaning | Role in the Query Pipeline |
 |---|---|---|
-| `id` | Định danh của document/chunk trong vector store. | Deduplicate, mở đúng chunk hoặc quản lý index. |
-| `text` | Nội dung chunk được lập chỉ mục. | Làm context cho ứng dụng hoặc LLM. |
-| `metadata` | Thông tin nguồn và thuộc tính đi kèm chunk. | Lấy `sourceId`, trang, heading, tenant, revision và filter. |
-| `score` | Điểm liên quan/tương đồng được adapter trả về nếu có. | Hiển thị mức liên quan hoặc phân tích chất lượng retrieval. |
+| `id` | Identifier of the document/chunk in the vector store. | Deduplicate, open the exact chunk, or manage the index. |
+| `text` | Indexed chunk content. | Serve as context for the application or LLM. |
+| `metadata` | Source information and attributes attached to the chunk. | Retrieve `sourceId`, page, heading, tenant, revision, and filters. |
+| `score` | Relevance/similarity score returned by the adapter if available. | Display relevance level or analyze retrieval quality. |
 
-Ví dụ gọi tìm kiếm:
+Example of calling search:
 
 ```java
 import java.util.List;
@@ -45,11 +45,11 @@ public class SearchService {
 }
 ```
 
-Danh sách trả về là các ứng viên phù hợp với truy vấn theo thuật toán và cấu hình của vector store. Không nên giả định mọi backend đều trả cùng số lượng kết quả, cùng score scale hoặc cùng cách xử lý tie.
+The returned list consists of candidates matching the query according to the vector store's algorithm and configuration. Do not assume all backends return the same result count, score scale, or tie-breaking behavior.
 
-## 2. Đọc score từ Document
+## 2. Reading Score from Document
 
-`Document` của Spring AI có thể mang score do quá trình truy xuất cung cấp. Có thể đọc score bằng `getScore()`:
+Spring AI's `Document` can carry a score provided by the retrieval process. You can read the score via `getScore()`:
 
 ```java
 List<Document> results = retriever.similaritySearch(request);
@@ -61,52 +61,52 @@ for (Document document : results) {
 }
 ```
 
-Score có thể không có giá trị trong một số implementation hoặc đường truy xuất. Vì vậy, ứng dụng nên xử lý trường hợp `null` thay vì mặc định mọi kết quả đều có score:
+The score may be absent in some implementations or query paths. Therefore, the application should handle the `null` case instead of assuming every result has a score:
 
 ```java
 Double score = document.getScore();
 
 if (score == null) {
-    // Giữ thứ tự kết quả do retriever trả về; không tự gán score giả.
+    // Keep the result order returned by the retriever; do not assign a synthetic score.
 } else {
-    // Có thể ghi nhận score để phân tích hoặc hiển thị theo chính sách UI.
+    // Can record the score for analysis or display according to UI policy.
 }
 ```
 
-Score là thông tin định lượng do retriever/backend cung cấp. Nó không chứng minh đoạn văn chứa câu trả lời, không phải xác suất đúng và không nên được diễn giải như confidence của LLM.
+Score is a quantitative signal supplied by the retriever/backend. It does not prove the passage contains the answer, is not a correctness probability, and must not be interpreted as LLM confidence.
 
-## 3. Phân biệt similarity score và distance
+## 3. Distinguishing Similarity Score and Distance
 
-Vector database thường xếp hạng bằng một metric hoặc toán tử khoảng cách. Một số metric biểu diễn độ tương đồng, trong khi metric khác biểu diễn khoảng cách:
+Vector databases usually rank using a metric or distance operator. Some metrics express similarity, while others express distance:
 
-| Metric/đại lượng | Cách diễn giải thường gặp | Hướng tốt hơn |
+| Metric/Quantity | Common Interpretation | Better Direction |
 |---|---|---|
-| Cosine similarity | Độ tương đồng góc giữa hai vector. | Giá trị lớn hơn. |
-| Cosine distance | Khoảng cách suy ra từ cosine similarity. | Giá trị nhỏ hơn. |
-| Euclidean/L2 distance | Khoảng cách hình học giữa hai vector. | Giá trị nhỏ hơn. |
-| Inner product/dot product | Tích vô hướng của hai vector. | Thường lớn hơn nếu backend dùng nó làm similarity; cách chuẩn hóa phụ thuộc hệ thống. |
+| Cosine similarity | Angular similarity between two vectors. | Higher value. |
+| Cosine distance | Distance derived from cosine similarity. | Lower value. |
+| Euclidean/L2 distance | Geometric distance between two vectors. | Lower value. |
+| Inner product/dot product | Scalar product of two vectors. | Usually higher if used by the backend as similarity; normalization depends on the system. |
 
-Không nên nhìn một con số rồi tự kết luận rằng nó là cosine similarity hoặc cosine distance. Ví dụ, toán tử PGvector `<=>` trả cosine distance; `<->` trả L2 distance; `<#>` trả negative inner product. Adapter có thể chuyển kết quả native thành score của `Document`, nên cần kiểm tra implementation và metric đang cấu hình để hiểu ý nghĩa chính xác của con số ứng dụng nhận được.
+Do not look at a number and assume it is cosine similarity or cosine distance. For example, PGvector's `<=>` operator returns cosine distance; `<->` returns L2 distance; `<#>` returns negative inner product. Adapters may convert native results into `Document` scores, so inspect the implementation and configured metric to understand the exact meaning of the number received by the application.
 
-Một score `0.82` ở backend này không nhất thiết có cùng ý nghĩa với `0.82` ở backend khác. Ngay cả cùng metric, việc chuẩn hóa vector, model embedding, dữ liệu và cấu hình index cũng ảnh hưởng đến phân bố score.
+A score of `0.82` on one backend does not necessarily mean the same thing as `0.82` on another backend. Even with the same metric, vector normalization, embedding model, data, and index configuration affect the score distribution.
 
-## 4. Score không phải xác suất câu trả lời đúng
+## 4. Score Is Not the Probability of a Correct Answer
 
-Score thể hiện mức độ gần nhau giữa vector truy vấn và vector chunk theo metric đã chọn. Nó không trực tiếp cho biết:
+Score reflects proximity between the query vector and chunk vector under the chosen metric. It does not directly tell you:
 
-- Chunk có chứa câu trả lời đầy đủ hay không.
-- Nội dung trong nguồn còn mới hay đã bị thay thế.
-- Người dùng có quyền xem tài liệu hay không.
-- LLM sẽ sử dụng chunk chính xác hay suy luận sai từ chunk.
-- Kết quả có đủ căn cứ để đưa ra một kết luận nghiệp vụ hay không.
+- Whether the chunk contains a complete answer.
+- Whether the source content is current or superseded.
+- Whether the user has permission to view the document.
+- Whether the LLM will use the chunk accurately or misinterpret it.
+- Whether the result provides sufficient grounds for a business conclusion.
 
-Một đoạn có score cao có thể chứa từ khóa hoặc chủ đề gần câu hỏi nhưng không chứa điều kiện quan trọng. Một đoạn có score thấp hơn có thể chứa chính xác con số hoặc ngoại lệ mà người dùng cần. Vì vậy, cần kết hợp score với nội dung, nguồn, trạng thái và chính sách truy cập.
+A high-scoring passage may contain keywords or a topic close to the question without containing an essential condition. A lower-scoring passage might contain the exact figure or exception the user needs. Therefore, combine score with content, source, status, and access policies.
 
-Nếu muốn hiển thị score cho người dùng cuối, hãy cân nhắc chuyển thành nhãn như “mức liên quan” sau khi đánh giá và hiệu chỉnh trên dữ liệu thật. Không nên hiển thị “82% chính xác” chỉ vì score bằng `0.82`.
+If you want to display scores to end users, consider mapping them into labels such as "relevance level" after evaluating and calibrating on real data. Do not display "82% accurate" simply because the score is `0.82`.
 
-## 5. Đọc thứ tự kết quả và thứ hạng
+## 5. Reading Result Ordering and Rank
 
-`similaritySearch` trả về danh sách theo thứ tự liên quan do vector store/retriever cung cấp. Phần tử đầu tiên thường là ứng viên được xếp hạng cao nhất trong kết quả đó. Ứng dụng có thể tạo `rank` dựa trên vị trí trong danh sách:
+`similaritySearch` returns a list ordered by relevance as provided by the vector store/retriever. The first element is typically the highest-ranked candidate in that result set. The application can derive `rank` from the position in the list:
 
 ```java
 List<Document> results = retriever.similaritySearch(request);
@@ -124,15 +124,15 @@ for (int index = 0; index < results.size(); index++) {
 }
 ```
 
-`rank` là thứ tự trong lần truy vấn cụ thể, không phải thuộc tính cố định của chunk. Nó có thể thay đổi khi query, model, dữ liệu, filter, index hoặc tham số tìm kiếm thay đổi.
+`rank` is the ordering within a specific query execution, not a permanent attribute of the chunk. It can change when the query, model, data, filter, index, or search parameters change.
 
-Không nên sắp xếp lại danh sách theo score một cách mù quáng nếu chưa xác nhận semantics của score. Nếu backend đã trả về thứ tự đúng nhưng score là distance (thấp hơn tốt hơn), sort giảm dần sẽ đảo ngược kết quả. Nếu score không được trả về, giữ thứ tự retriever là lựa chọn an toàn hơn.
+Do not blindly re-sort the list by score without verifying score semantics. If the backend already returned the correct order but the score is a distance (lower is better), sorting descending will invert the results. If no score is returned, preserving the retriever's ordering is the safer choice.
 
-Khi có bước reranking sau vector search, cần phân biệt thứ hạng ban đầu (`retrievalRank`) với thứ hạng sau reranker (`rerankRank`). Không ghi đè một giá trị bằng giá trị kia nếu cần phân tích chất lượng từng giai đoạn.
+When a reranking step runs after vector search, keep initial rank (`retrievalRank`) separate from post-reranker rank (`rerankRank`). Do not overwrite one with the other if you need to analyze quality at each stage.
 
-## 6. topK và similarityThreshold ảnh hưởng thế nào?
+## 6. How Do topK and similarityThreshold Affect Results?
 
-`SearchRequest` cho phép điều chỉnh số kết quả tối đa và ngưỡng tương đồng:
+`SearchRequest` lets you adjust maximum result count and similarity threshold:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -142,43 +142,43 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ```
 
-- `topK` đặt số lượng ứng viên tối đa muốn lấy. Nó không bảo đảm luôn có đủ số lượng đó; nếu không có đủ bản ghi phù hợp hoặc filter loại bỏ kết quả, danh sách có thể ngắn hơn.
-- `similarityThreshold` đặt ngưỡng để loại kết quả có mức liên quan thấp theo semantics của adapter. Giá trị và cách áp dụng phải được hiểu theo score mà backend sử dụng.
-- `filterExpression` giới hạn phạm vi metadata trước hoặc trong truy vấn tùy backend.
+- `topK` sets the maximum number of candidates to retrieve. It does not guarantee that full count; if there are not enough matching records or filters exclude results, the list can be shorter.
+- `similarityThreshold` sets a cutoff to exclude low-relevance results according to adapter semantics. The value and how it is applied must be understood in terms of the score used by the backend.
+- `filterExpression` restricts metadata scope before or during the query depending on the backend.
 
-Ví dụ, `topK(8)` cùng threshold có thể trả về 3 kết quả nếu chỉ có 3 chunk vượt ngưỡng. Nếu đặt threshold quá cao, query có thể không trả kết quả dù trong kho vẫn có nội dung liên quan. Nếu quá thấp, danh sách có thể chứa nhiều chunk nhiễu.
+For example, `topK(8)` with a threshold may return 3 results if only 3 chunks exceed the threshold. If the threshold is set too high, a query may return no results even though relevant content exists in the store. If too low, the list may contain noisy chunks.
 
-Hãy chọn top K và threshold bằng bộ truy vấn đánh giá có nhãn. Đo recall, precision và latency theo từng nhóm truy vấn thay vì chọn ngưỡng dựa trên một ví dụ đơn lẻ.
+Choose `topK` and threshold using a labeled evaluation query set. Measure recall, precision, and latency across query groups instead of choosing a threshold from a single example.
 
-## 7. Metadata nguồn: nối chunk với tài liệu gốc
+## 7. Source Metadata: Linking Chunks Back to Original Documents
 
-Khi ingestion tạo chunk, nên lưu metadata đủ để truy ngược nội dung về tài liệu nguồn. Một schema tham khảo:
+When ingestion creates chunks, store enough metadata to trace content back to the source document. A reference schema:
 
-| Metadata | Ví dụ | Vai trò |
+| Metadata | Example | Role |
 |---|---|---|
-| `sourceId` | `security-guide-42` | ID tài liệu nghiệp vụ hoặc nguồn chuẩn. |
-| `sourceName` | `Hướng dẫn bảo mật` | Tên hiển thị của nguồn. |
-| `sourceUri` | `/documents/security-guide-42` | Định danh/đường dẫn mở nguồn qua ứng dụng. |
-| `sourceRevision` | `7` | Phiên bản tài liệu tại lúc indexing. |
-| `page` | `12` | Trang trong PDF hoặc tài liệu phân trang. |
-| `headingPath` | `Bảo mật > Mã hóa > Quản lý khóa` | Vị trí logic trong tài liệu. |
-| `chunkIndex` | `3` | Thứ tự chunk trong tài liệu/revision. |
-| `startOffset`, `endOffset` | `1200`, `1850` | Vị trí trong văn bản chuẩn hóa nếu pipeline quản lý offset. |
-| `tenantId` | `tenant-a` | Phạm vi tenant để lọc và kiểm tra quyền. |
-| `chunkerVersion` | `semantic-v2` | Phiên bản chiến lược chunking. |
-| `embeddingModelVersion` | `model-revision-1` | Model dùng để tạo vector. |
+| `sourceId` | `security-guide-42` | Canonical business document or source ID. |
+| `sourceName` | `Security Guide` | Display name of the source. |
+| `sourceUri` | `/documents/security-guide-42` | Identifier/route to open the source through the application. |
+| `sourceRevision` | `7` | Document revision at indexing time. |
+| `page` | `12` | Page in a PDF or paginated document. |
+| `headingPath` | `Security > Encryption > Key Management` | Logical position within the document. |
+| `chunkIndex` | `3` | Order of the chunk within the document/revision. |
+| `startOffset`, `endOffset` | `1200`, `1850` | Position in normalized text if the pipeline tracks offsets. |
+| `tenantId` | `tenant-a` | Tenant scope for filtering and permission checks. |
+| `chunkerVersion` | `semantic-v2` | Version of the chunking strategy. |
+| `embeddingModelVersion` | `model-revision-1` | Model used to generate vectors. |
 
-Metadata không phải nơi lưu mọi thông tin nghiệp vụ. Chỉ đưa vào những field cần cho truy xuất, filter, truy vết hoặc hiển thị. Với dữ liệu nhạy cảm, tránh lưu đường dẫn nội bộ, token, secret hoặc thông tin cá nhân không cần thiết. `sourceUri` nên là định danh hoặc route do ứng dụng kiểm soát, không nhất thiết là đường dẫn file vật lý.
+Metadata is not a dumping ground for every business field. Include only fields needed for retrieval, filtering, traceability, or display. For sensitive data, avoid storing internal paths, tokens, secrets, or unnecessary personal data. `sourceUri` should be an application-controlled identifier or route, not necessarily a physical file path.
 
-## 8. Phân biệt Document ID, sourceId và chunkIndex
+## 8. Distinguishing Document ID, sourceId, and chunkIndex
 
-Một tài liệu nguồn thường được chia thành nhiều chunk. Vì vậy, cần phân biệt:
+A source document is usually split into multiple chunks. Therefore, distinguish:
 
-- **`Document.id`:** ID của một document/chunk được lưu trong vector store.
-- **`sourceId`:** ID của tài liệu hoặc entity nguồn mà chunk thuộc về.
-- **`chunkIndex`:** vị trí của chunk trong phiên bản nguồn.
+- **`Document.id`:** ID of a document/chunk stored in the vector store.
+- **`sourceId`:** ID of the source document or entity to which the chunk belongs.
+- **`chunkIndex`:** position of the chunk within the source revision.
 
-Ví dụ:
+Example:
 
 ```text
 sourceId = handbook-08
@@ -197,13 +197,13 @@ Document 3:
   chunkIndex = 3
 ```
 
-Khi search trả về `Document 2`, ứng dụng biết đoạn đó thuộc `handbook-08`, revision 4, vị trí thứ hai. Nếu chỉ lưu `Document.id` mà không có `sourceId` và vị trí, giao diện khó tạo citation hữu ích và hệ thống khó mở lại đúng nguồn.
+When search returns `Document 2`, the application knows that passage belongs to `handbook-08`, revision 4, second position. Storing only `Document.id` without `sourceId` and position makes it difficult for the UI to build useful citations and hard for the system to reopen the exact source.
 
-ID chunk nên ổn định theo nguồn, revision và chiến lược chunking. Khi nội dung hoặc chunker thay đổi, ID mới hoặc revision mới giúp tránh nhầm một chunk cũ với chunk mới có cùng vị trí.
+Chunk IDs should be stable with respect to source, revision, and chunking strategy. When content or chunker changes, a new ID or revision prevents confusing an old chunk with a new chunk at the same position.
 
-## 9. Tạo DTO kết quả có score, rank và citation
+## 9. Creating a Result DTO with Score, Rank, and Citation
 
-Không nên trả trực tiếp `Document` nội bộ ra API nếu giao diện chỉ cần một tập field cụ thể. Có thể ánh xạ sang DTO:
+Avoid returning internal `Document` objects directly through an API when the UI only needs a specific subset of fields. You can map to a DTO:
 
 ```java
 public record SearchHit(
@@ -220,7 +220,7 @@ public record SearchHit(
 ) {}
 ```
 
-Hàm ánh xạ nên đọc metadata theo kiểu an toàn:
+The mapping function should read metadata in a type-safe manner:
 
 ```java
 import java.util.List;
@@ -265,11 +265,11 @@ private Integer integerValue(Map<String, Object> metadata, String key) {
 }
 ```
 
-Đây là DTO minh họa. Trong ứng dụng thực tế, hãy xác định rõ kiểu dữ liệu metadata ngay từ ingestion để tránh phải chuyển đổi tùy tiện. Ví dụ, `sourceRevision` có thể là số nguyên; nếu DTO cần số, hãy dùng `Long` thay vì chuyển mọi giá trị thành chuỗi.
+This is an illustrative DTO. In a real application, define metadata data types clearly from ingestion to avoid ad-hoc conversions. For example, `sourceRevision` could be an integer; if the DTO needs a number, use `Long` instead of converting every value to a string.
 
-## 10. Lọc theo tenant và quyền truy cập
+## 10. Filtering by Tenant and Access Permissions
 
-Metadata thường được dùng để giới hạn kết quả theo tenant, trạng thái hoặc phạm vi chia sẻ. Ví dụ:
+Metadata is commonly used to restrict results by tenant, status, or sharing scope. For example:
 
 ```java
 FilterExpressionBuilder filters = new FilterExpressionBuilder();
@@ -285,122 +285,122 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ```
 
-`authenticatedUser` phải được xây dựng từ principal/session đã xác thực ở server. Không nhận `tenantId`, role hoặc filter expression tùy ý từ client. Cú pháp và khả năng filter phụ thuộc backend.
+`authenticatedUser` must be constructed from the server-side authenticated principal/session. Never accept arbitrary `tenantId`, roles, or filter expressions from the client. Filter syntax and capabilities depend on the backend.
 
-Filter metadata chỉ giúp thu hẹp tập ứng viên. Sau retrieval, ứng dụng vẫn cần đọc lại nguồn chuẩn hoặc gọi authorization policy để xác nhận người dùng còn quyền đọc tài liệu. Điều này đặc biệt quan trọng khi quyền vừa bị thu hồi nhưng vector store chưa được đồng bộ xong.
+Metadata filters only narrow the candidate set. After retrieval, the application still needs to check the authoritative source or call an authorization policy to verify that the user still has read permission for the document. This is especially important when permissions were recently revoked while the vector store has not yet finished syncing.
 
-Nếu một kết quả bị loại vì quyền, không đưa nội dung của nó vào prompt LLM trước khi kiểm tra. Việc ẩn citation trên UI sau khi đã gửi nội dung cho model là quá muộn.
+If a result is excluded due to permissions, do not pass its content into the LLM prompt before checking. Hiding the citation in the UI after sending the content to the model is already too late.
 
-## 11. Xử lý nhiều chunk cùng một nguồn
+## 11. Handling Multiple Chunks from the Same Source
 
-Một truy vấn có thể trả về nhiều chunk từ cùng `sourceId`. Điều này thường xảy ra khi một tài liệu có nhiều mục liên quan đến câu hỏi.
+A query may return multiple chunks from the same `sourceId`. This commonly happens when a single document has several sections relevant to the question.
 
-Ví dụ:
+Example:
 
-| Rank | Chunk ID | Source ID | Score minh họa |
+| Rank | Chunk ID | Source ID | Illustrative Score |
 |---:|---|---|---:|
 | 1 | `guide-42:v7:chunk-008` | `guide-42` | 0.89 |
 | 2 | `guide-42:v7:chunk-009` | `guide-42` | 0.86 |
 | 3 | `faq-11:v2:chunk-002` | `faq-11` | 0.82 |
 | 4 | `guide-42:v7:chunk-003` | `guide-42` | 0.79 |
 
-Không nên tự động loại hết các chunk trùng nguồn trước khi xem mục tiêu truy vấn:
+Do not automatically drop chunks sharing a source before considering the query goal:
 
-- Nếu RAG cần nhiều đoạn làm context, các chunk cùng nguồn có thể bổ sung các ý khác nhau.
-- Nếu UI cần danh sách tài liệu, có thể nhóm theo `sourceId` và chọn chunk đại diện có rank cao nhất.
-- Nếu cần tránh một tài liệu chiếm toàn bộ Top K, có thể áp dụng giới hạn số chunk trên mỗi nguồn hoặc reranking/diversification sau bước candidate retrieval.
+- If RAG needs multiple passages for context, chunks from the same source can supplement different points.
+- If the UI needs a list of documents, you can group by `sourceId` and select the highest-ranked representative chunk.
+- If you need to prevent one document from occupying the entire Top K, apply a per-source chunk cap or reranking/diversification after candidate retrieval.
 
-Khi nhóm theo nguồn, hãy giữ danh sách chunk và citation bên trong nhóm. Đừng gộp nội dung thành một đoạn mới rồi bỏ mất ID và vị trí nguồn của từng chunk.
+When grouping by source, preserve the chunk list and citations inside the group. Do not merge content into a new paragraph and discard each chunk's ID and source position.
 
-## 12. Khi có reranking, giữ riêng điểm và thứ hạng từng giai đoạn
+## 12. With Reranking, Keep Scores and Ranks Separate per Stage
 
-Một hệ thống retrieval có thể thực hiện hai giai đoạn:
+A retrieval system can execute in two stages:
 
-1. Vector search lấy một tập candidate tương đối rộng.
-2. Reranker đánh giá lại cặp query và nội dung candidate, rồi sắp xếp lại.
+1. Vector search retrieves a relatively broad set of candidates.
+2. A reranker re-evaluates pairs of query and candidate content, then reorders them.
 
-Điểm từ vector search và điểm từ reranker được tạo bởi hai mô hình/cách tính khác nhau. Không so sánh trực tiếp hoặc gộp chúng thành một score nếu chưa có phương pháp hiệu chỉnh.
+Vector search scores and reranker scores are produced by two different models/calculations. Do not directly compare or combine them into a single score without a calibration method.
 
-Nên lưu riêng:
+Store them separately:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `retrievalRank` | Thứ tự từ vector store trước reranking. |
-| `retrievalScore` | Score từ vector search nếu backend cung cấp. |
-| `rerankRank` | Thứ tự sau reranking. |
-| `rerankScore` | Score do reranker trả về. |
-| `sourceId` / `chunkId` | Khóa truy ngược về nội dung gốc. |
+| `retrievalRank` | Order from the vector store before reranking. |
+| `retrievalScore` | Score from vector search if provided by the backend. |
+| `rerankRank` | Order after reranking. |
+| `rerankScore` | Score returned by the reranker. |
+| `sourceId` / `chunkId` | Key tracing back to the original content. |
 
-Ví dụ, một chunk có retrieval rank 4 nhưng rerank rank 1. Điều đó có nghĩa reranker ưu tiên chunk này sau khi đọc nội dung sâu hơn; không có nghĩa vector score ban đầu đã thay đổi.
+For example, a chunk might have retrieval rank 4 but rerank rank 1. That means the reranker prioritized this chunk after reading the content more deeply; it does not mean the initial vector score changed.
 
-## 13. Thiết kế citation cho kết quả tìm kiếm
+## 13. Designing Citations for Search Results
 
-Citation cần cho người dùng biết nội dung đến từ đâu và giúp ứng dụng mở lại nguồn. Một citation hữu ích thường có:
+Citations should tell users where content came from and help the application reopen the source. A useful citation typically includes:
 
-- Tên tài liệu hoặc tên nguồn.
-- Trang, heading hoặc vị trí đoạn.
-- Định danh nguồn ổn định.
-- Phiên bản nguồn nếu nội dung có thể thay đổi.
-- Liên kết do ứng dụng tạo và kiểm tra quyền trước khi mở.
+- Document title or source name.
+- Page, heading, or passage position.
+- Stable source identifier.
+- Source revision if content can change.
+- Link generated and permission-checked by the application before opening.
 
-Ví dụ hiển thị:
+Display example:
 
 ```text
-Hướng dẫn PostgreSQL
-  Mục: PGvector > Truy vấn tương đồng
-  Trang: 12
-  Đoạn: 3
-  Liên kết: /documents/database-guide#page=12
+PostgreSQL Guide
+  Section: PGvector > Similarity Queries
+  Page: 12
+  Chunk: 3
+  Link: /documents/database-guide#page=12
 ```
 
-Không nên hiển thị đường dẫn vật lý như `C:\data\private\...` hoặc URL nội bộ chứa token. Dùng `sourceId` để gọi document service tạo URL hợp lệ theo người dùng hiện tại. Khi nguồn đã bị xóa hoặc không còn quyền truy cập, citation phải được xử lý như một liên kết không còn khả dụng.
+Do not display physical paths such as `C:\data\private\...` or internal URLs containing tokens. Use `sourceId` to invoke the document service to generate a valid URL for the current user. When a source has been deleted or access is revoked, handle the citation as an unavailable link.
 
-Nếu chunk được tạo từ PDF, giữ page number và nếu có thể là bounding box/offset do parser cung cấp. Nếu từ HTML/Markdown, giữ heading path và anchor ổn định. Nếu từ code, giữ file path tương đối, symbol/class/method và line range khi parser hỗ trợ.
+If chunks are created from PDFs, retain the page number and, if possible, bounding boxes/offsets provided by the parser. If from HTML/Markdown, retain heading paths and stable anchors. If from code, retain relative file paths, symbol/class/method names, and line ranges when supported by the parser.
 
-## 14. Đánh giá score, ranking và source attribution
+## 14. Evaluating Score, Ranking, and Source Attribution
 
-Không nên chỉ xem vài score rồi quyết định threshold. Hãy tạo tập truy vấn đánh giá với các chunk liên quan đã được gán nhãn và đo:
+Do not just glance at a few scores and decide on a threshold. Create an evaluation query set with labeled relevant chunks and measure:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Precision@K | Trong Top K, tỷ lệ chunk được đánh giá là liên quan. |
-| Recall@K | Trong các chunk liên quan đã biết, hệ thống tìm được bao nhiêu trong Top K. |
-| MRR | Thứ hạng của kết quả liên quan đầu tiên qua nhiều truy vấn. |
-| nDCG@K | Chất lượng xếp hạng khi relevance có nhiều mức. |
-| Empty-result rate | Tỷ lệ truy vấn không có kết quả sau threshold/filter. |
-| Source attribution completeness | Tỷ lệ kết quả có đủ metadata để mở lại nguồn. |
-| Stale-source rate | Tỷ lệ chunk trỏ đến revision đã cũ hoặc nguồn không còn hiệu lực. |
+| Precision@K | Among Top K, the proportion of chunks rated as relevant. |
+| Recall@K | Among known relevant chunks, how many the system found in Top K. |
+| MRR | Rank of the first relevant result across multiple queries. |
+| nDCG@K | Ranking quality when multiple relevance grades exist. |
+| Empty-result rate | Proportion of queries with no results after threshold/filter. |
+| Source attribution completeness | Proportion of results with enough metadata to reopen the source. |
+| Stale-source rate | Proportion of chunks pointing to outdated revisions or inactive sources. |
 
-Score distribution có thể giúp chọn threshold, nhưng phải phân tích theo loại truy vấn, tenant, ngôn ngữ và model. Nếu score chỉ có ở một số backend, dùng rank-based metrics để so sánh chất lượng retrieval giữa các hệ thống.
+Score distributions can help choose a threshold, but must be analyzed by query type, tenant, language, and model. If scores are only available on certain backends, use rank-based metrics to compare retrieval quality across systems.
 
-Kiểm tra thủ công các kết quả ở rank 1, giữa danh sách và cuối Top K. Xác nhận chunk thực sự hỗ trợ câu hỏi, citation mở đúng nguồn và quyền truy cập được áp dụng.
+Manually inspect results at rank 1, the middle of the list, and the end of Top K. Confirm that chunks actually support the question, citations open the right source, and access permissions are enforced.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-- **Coi score là xác suất đúng:** score chỉ phản ánh mức liên quan theo metric/adapter. Không hiển thị thành phần trăm chính xác.
-- **Giả định score có cùng thang đo giữa backend:** metric và cách adapter chuyển distance thành score có thể khác. Đánh giá riêng từng cấu hình.
-- **Sort score theo chiều tăng/giảm mà không kiểm tra semantics:** có thể đảo ngược ranking nếu score là distance. Ưu tiên thứ tự retriever trả về.
-- **Giả định mọi Document đều có score:** một số implementation có thể không cung cấp. Xử lý `null`.
-- **Dùng Document ID làm source ID:** một tài liệu có nhiều chunk. Lưu riêng `sourceId` và `chunkIndex`.
-- **Không lưu metadata nguồn khi indexing:** không thể tạo citation hoặc đọc lại tài liệu. Thiết kế metadata từ đầu.
-- **Tin citation cũ vẫn hợp lệ:** nguồn có thể đã thay đổi hoặc bị xóa. Đọc lại revision và kiểm tra quyền trước khi mở.
-- **Gộp chunk cùng nguồn quá sớm:** có thể làm mất các đoạn bổ sung và vị trí citation. Giữ mapping từng chunk.
-- **Trộn retrieval score với rerank score:** hai thang đo khác nhau. Lưu riêng score và rank theo giai đoạn.
-- **Đưa nội dung vào LLM trước khi kiểm tra quyền:** có thể làm lộ dữ liệu dù UI không hiển thị citation. Kiểm tra authorization trước khi dùng context.
+- **Treating score as correctness probability:** score only reflects relevance under the metric/adapter. Do not display it as an accuracy percentage.
+- **Assuming scores share the same scale across backends:** metrics and how adapters convert distance into score can vary. Evaluate each configuration separately.
+- **Sorting scores ascending/descending without checking semantics:** can invert ranking if score is a distance. Prefer the order returned by the retriever.
+- **Assuming every Document has a score:** some implementations may not provide one. Handle `null`.
+- **Using Document ID as source ID:** one document has multiple chunks. Store `sourceId` and `chunkIndex` separately.
+- **Not storing source metadata at indexing time:** makes it impossible to build citations or re-read the document. Design metadata upfront.
+- **Trusting old citations to remain valid:** the source may have changed or been deleted. Re-check revision and permissions before opening.
+- **Merging chunks from the same source too early:** can lose supplementary passages and citation locations. Keep per-chunk mappings.
+- **Mixing retrieval score with rerank score:** two different scales. Store stage-specific scores and ranks separately.
+- **Sending content to the LLM before checking permissions:** can leak data even if the UI hides the citation. Check authorization before using context.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Đọc `Document.getScore()` và xử lý trường hợp score không có giá trị.
-- [ ] Hiểu metric đang dùng là similarity hay distance và hướng tốt hơn.
-- [ ] Giữ nguyên thứ tự retriever trả về nếu chưa xác minh cách score được diễn giải.
-- [ ] Đặt `topK` và `similarityThreshold` dựa trên tập truy vấn đánh giá.
-- [ ] Phân biệt `Document.id`, `sourceId`, `sourceRevision` và `chunkIndex`.
-- [ ] Lưu metadata đủ để truy ngược tài liệu, trang, heading hoặc vị trí nguồn.
-- [ ] Tạo filter từ tenant/ACL server-side và kiểm tra quyền sau retrieval.
-- [ ] Giữ retrieval rank/score riêng với rerank rank/score.
-- [ ] Nhóm chunk cùng nguồn mà vẫn giữ citation của từng chunk.
-- [ ] Tạo citation bằng document service và URL được kiểm soát.
-- [ ] Đo Precision@K, Recall@K, MRR/nDCG, empty-result và stale-source rate.
-- [ ] Kiểm thử score/ranking/source mapping trên backend thực tế.
+- [ ] Read `Document.getScore()` and handle missing score values.
+- [ ] Understand whether the active metric is similarity or distance and which direction is better.
+- [ ] Preserve the retriever-returned order unless score interpretation is verified.
+- [ ] Set `topK` and `similarityThreshold` based on an evaluation query set.
+- [ ] Distinguish `Document.id`, `sourceId`, `sourceRevision`, and `chunkIndex`.
+- [ ] Store sufficient metadata to trace back to document, page, heading, or source position.
+- [ ] Build filters from server-side tenant/ACL and verify permissions after retrieval.
+- [ ] Keep retrieval rank/score separate from rerank rank/score.
+- [ ] Group chunks from the same source while preserving each chunk's citation.
+- [ ] Generate citations via a document service and controlled URLs.
+- [ ] Measure Precision@K, Recall@K, MRR/nDCG, empty-result rate, and stale-source rate.
+- [ ] Test score/ranking/source mapping against the actual backend.
 
-Khi giữ được score, thứ hạng và metadata nguồn như ba phần thông tin riêng biệt, ứng dụng có thể giải thích vì sao một chunk được chọn, truy ngược đúng tài liệu và kiểm tra tính hợp lệ trước khi dùng kết quả cho RAG hoặc hiển thị cho người dùng.
+When score, rank, and source metadata are preserved as three distinct pieces of information, the application can explain why a chunk was selected, trace back to the exact document, and verify validity before using results for RAG or displaying them to users.

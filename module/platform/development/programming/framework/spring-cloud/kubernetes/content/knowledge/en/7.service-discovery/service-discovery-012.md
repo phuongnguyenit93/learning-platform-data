@@ -1,85 +1,85 @@
-# Đối chiếu kết quả DiscoveryClient với trạng thái cluster
+# Reconciling DiscoveryClient Results with Cluster State
 
-Trong chương **Khám phá dịch vụ** của module **SPRING_CLOUD_KUBERNETES**, bài này hướng dẫn kiểm chứng dữ liệu mà Spring Cloud DiscoveryClient trả về bằng trạng thái Kubernetes thực tế. Mục tiêu là giải thích được từng service ID, từng địa chỉ và từng cổng, đồng thời nhận diện chênh lệch do phạm vi khám phá, bộ lọc, readiness, quyền RBAC hoặc thời gian cập nhật.
+In the **Service Discovery** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson shows how to verify the data returned by Spring Cloud DiscoveryClient against actual Kubernetes cluster state. The goal is to account for every service ID, every address, and every port, while identifying discrepancies caused by discovery scope, filters, readiness, RBAC permissions, or update latency.
 
-Việc thấy một Service bằng `kubectl` chưa đủ chứng minh ứng dụng phải khám phá được Service đó. Tương tự, thấy một `ServiceInstance` chưa đủ chứng minh lời gọi HTTP sẽ thành công. Đối chiếu đúng cần đặt các quan sát vào cùng cluster, namespace, cấu hình và khoảng thời gian.
+Seeing a Service with `kubectl` is not enough to prove the application must discover that Service. Similarly, seeing a `ServiceInstance` is not enough to prove an HTTP call will succeed. Proper reconciliation places all observations in the same cluster, namespace, configuration, and time window.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt danh sách service ID, danh sách instance và trạng thái kết nối tới dịch vụ.
-- Lần theo quan hệ Service → selector → Pod → EndpointSlice.
-- So sánh host và port theo đúng mô hình khám phá của ứng dụng.
-- Xác định chênh lệch hợp lệ khi Pod chưa Ready, đang kết thúc hoặc cluster đang rollout.
-- Chẩn đoán dữ liệu thiếu, dữ liệu cũ và quyền đọc chưa đủ mà không vội thay đổi cấu hình.
+- Distinguish the service ID list, instance list, and service connection status.
+- Trace the relationship Service → selector → Pod → EndpointSlice.
+- Compare host and port according to the application's exact discovery mode.
+- Identify valid discrepancies when Pods are unready, terminating, or rolling out.
+- Diagnose missing data, stale data, and insufficient read permissions before rushing to alter configuration.
 
-Các dữ liệu địa chỉ, tên Pod và kết quả trong bài là minh họa. Chỉ chạy các lệnh thực hành trong môi trường của bạn; bài viết không khẳng định đã truy cập hay kiểm thử một cluster cụ thể.
+The addresses, Pod names, and results in this lesson are illustrative. Only run practice commands in your own environment; this lesson does not claim to have accessed or tested a specific cluster.
 
-## 1. Ba câu hỏi khác nhau cần được kiểm chứng riêng
+## 1. Three distinct questions that must be verified separately
 
-Spring Cloud cung cấp hai phép quan sát cơ bản qua `DiscoveryClient`:
+Spring Cloud provides two basic observation calls through `DiscoveryClient`:
 
 ```java
 List<String> serviceIds = discoveryClient.getServices();
 List<ServiceInstance> instances = discoveryClient.getInstances("catalog-api");
 ```
 
-Hai lời gọi này trả lời hai câu hỏi:
+These two calls answer two questions:
 
-| Quan sát | Câu hỏi được trả lời | Điều chưa được chứng minh |
+| Observation | Question answered | What is not yet proved |
 | --- | --- | --- |
-| `getServices()` | Client đang liệt kê những service ID nào? | Mỗi Service có endpoint sử dụng được hay không. |
-| `getInstances(serviceId)` | Client đang trả về những instance nào cho tên được hỏi? | Kết nối mạng và giao thức ứng dụng có hoạt động hay không. |
-| Gọi ứng dụng từ nơi tiêu thụ thực tế | Đường mạng và request cụ thể có thành công không? | Mọi instance đều khỏe mạnh hoặc danh sách khám phá đã cập nhật hoàn toàn. |
+| `getServices()` | Which service IDs is the client listing? | Whether each Service has usable endpoints. |
+| `getInstances(serviceId)` | Which instances is the client returning for the requested name? | Whether network connectivity and application protocol work. |
+| Calling the app from the actual consumer | Do the network path and specific request succeed? | Whether every instance is healthy or the discovery list is fully up to date. |
 
-Ở phía Kubernetes, các quan sát cũng có giới hạn:
+On the Kubernetes side, observations also have limits:
 
-- Service tồn tại chứng minh đối tượng Service đã có trong API, không chứng minh có Pod đích sẵn sàng.
-- Pod ở pha `Running` không đồng nghĩa điều kiện `Ready` là `True`.
-- EndpointSlice mô tả các endpoint cùng thông tin cổng và điều kiện; nó không phải kết quả một request HTTP vừa được thực hiện.
-- Quyền đọc API của tài khoản vận hành không đại diện cho quyền đọc của ServiceAccount ứng dụng.
+- A Service existing proves the Service object exists in the API; it does not prove ready target Pods exist.
+- A Pod in `Running` phase does not mean its `Ready` condition is `True`.
+- An EndpointSlice describes endpoints with ports and conditions; it is not the result of a recently executed HTTP request.
+- An operator account's API read permissions do not represent the application ServiceAccount's read permissions.
 
-Vì vậy, không dùng một kết quả duy nhất làm kết luận cho toàn bộ chuỗi khám phá và gọi dịch vụ.
+Therefore, never use a single result as a conclusion for the entire discovery and service-calling chain.
 
-## 2. Mô hình dữ liệu để đối chiếu
+## 2. Data model for reconciliation
 
-Với Service thông thường có selector, luồng dữ liệu có thể hình dung như sau:
+For a standard Service with a selector, the data flow can be visualized as follows:
 
 ```text
 Service.metadata.name, namespace, labels
                    |
-                   | spec.selector chọn Pod trong cùng namespace
+                   | spec.selector selects Pods in the same namespace
                    v
-Pod labels, địa chỉ, readiness, trạng thái kết thúc
+Pod labels, address, readiness, termination state
                    |
-                   | bộ điều khiển Kubernetes cập nhật dữ liệu endpoint
+                   | Kubernetes controller updates endpoint data
                    v
-Một hoặc nhiều EndpointSlice của Service
+One or more EndpointSlices of the Service
                    |
-                   | phạm vi, RBAC, bộ lọc, cách đọc và cache của client
+                   | client scope, RBAC, filters, read mode, and cache
                    v
 DiscoveryClient.getServices() / getInstances(serviceId)
                    |
-                   | lựa chọn instance, cache và kết nối của bên gọi
+                   | caller instance selection, caching, and connections
                    v
-Lời gọi ứng dụng, có thể đi qua Spring Cloud LoadBalancer
+Application call, optionally through Spring Cloud LoadBalancer
 ```
 
-Đây là mô hình phục vụ chẩn đoán. Implementation DiscoveryClient có thể dùng Endpoints hoặc EndpointSlice, đọc trực tiếp hoặc dùng informer/cache. Mô hình DiscoveryServer qua HTTP còn có một thành phần trung gian. Cần xác định đường đi thật trước khi lựa chọn tài nguyên để đối chiếu.
+This is a diagnostic model. A DiscoveryClient implementation may use Endpoints or EndpointSlices, read directly or use an informer/cache. An HTTP DiscoveryServer model also introduces an intermediate component. Identify the real path before selecting resources to reconcile.
 
-Một số kiểu Service có đường đi khác:
+Certain Service types follow different paths:
 
-| Kiểu triển khai | Điểm cần điều chỉnh khi đối chiếu |
+| Deployment type | What to adjust when reconciling |
 | --- | --- |
-| Service thông thường có selector | Kiểm tra selector, Pod phù hợp và dữ liệu endpoint do Kubernetes quản lý. |
-| Headless Service có `clusterIP: None` | Không chờ một ClusterIP để so sánh; xem địa chỉ endpoint và cách client ánh xạ chúng. |
-| Service không có selector | Endpoint có thể được quản lý riêng; không mặc định phải có Pod do selector chọn. |
-| `ExternalName` | Đích liên quan tên DNS bên ngoài, không mặc định có Pod hoặc EndpointSlice do selector tạo; kiểm tra client có hỗ trợ và bật loại Service này không. |
+| Standard Service with selector | Check selector, matching Pods, and Kubernetes-managed endpoint data. |
+| Headless Service with `clusterIP: None` | Do not expect a ClusterIP for comparison; check endpoint addresses and how the client maps them. |
+| Selectorless Service | Endpoints may be managed manually; do not assume selector-matched Pods exist. |
+| `ExternalName` | Target references an external DNS name without selector-generated Pods or EndpointSlices; verify client support and whether this type is enabled. |
 
-Trong bài thực hành chính, ta sử dụng Service thông thường có selector để tập trung vào phép đối chiếu.
+In the main exercise, we use a standard Service with a selector to focus on reconciliation.
 
-## 3. Cố định ngữ cảnh trước khi so sánh
+## 3. Lock down context before comparing
 
-### 3.1. Xác nhận cluster và namespace của lệnh vận hành
+### 3.1. Confirm the cluster and namespace of operator commands
 
 ```bash
 kubectl config current-context
@@ -87,41 +87,41 @@ kubectl config view --minify -o jsonpath='{.contexts[0].context.namespace}'
 kubectl -n commerce get service catalog-api
 ```
 
-Kết quả namespace rỗng trong kubeconfig không có nghĩa tài nguyên nằm trong một namespace tên rỗng. Khi không có chỉ định khác, `kubectl` dùng namespace mặc định. Trong quá trình đối chiếu, viết rõ `-n commerce` để giảm nhầm lẫn.
+An empty namespace output in kubeconfig does not mean resources live in an empty-named namespace. When unspecified, `kubectl` uses the default namespace. During reconciliation, always pass `-n commerce` explicitly to avoid confusion.
 
-Ở phía ứng dụng, ghi nhận tối thiểu:
+On the application side, record at minimum:
 
-- Ứng dụng đang chạy trong cluster hay chạy ngoài cluster qua kubeconfig.
-- Namespace của Pod và phạm vi namespace mà DiscoveryClient được cấu hình khám phá.
-- Kubernetes DiscoveryClient trực tiếp, HTTP DiscoveryClient hay một CompositeDiscoveryClient đang trả kết quả.
-- Các bộ lọc label hoặc biểu thức đang có hiệu lực.
-- Cách chọn cổng và chính sách sử dụng endpoint chưa sẵn sàng.
+- Whether the application runs inside the cluster or out-of-cluster via kubeconfig.
+- The Pod's namespace and the namespace scope DiscoveryClient is configured to discover.
+- Whether a direct Kubernetes DiscoveryClient, HTTP DiscoveryClient, or CompositeDiscoveryClient is answering calls.
+- Active label filters or filter expressions.
+- Port selection rules and unready-endpoint policy.
 
-Ứng dụng đặt trong namespace `frontend` có thể được cấu hình đọc Service ở `commerce`, nhiều namespace hoặc chỉ namespace của chính nó. Không suy phạm vi khám phá chỉ từ namespace của Pod gọi.
+An application deployed in `frontend` can be configured to read Services in `commerce`, multiple namespaces, or only its own namespace. Never infer discovery scope solely from the calling Pod's namespace.
 
-### 3.2. Đối chiếu đúng cấu hình đang chạy
+### 3.2. Reconcile against the actual running configuration
 
-File cấu hình trong mã nguồn không luôn trùng cấu hình hiệu lực của Pod. Biến môi trường, profile, tham số khởi động, ConfigMap hoặc nguồn cấu hình khác có thể ghi đè giá trị.
+Config files in source code do not always match the Pod's active configuration. Environment variables, profiles, startup arguments, ConfigMaps, or other sources can override values.
 
-Trong phạm vi module này, ConfigMap và Secret có thể cung cấp cấu hình, còn Configuration Watcher có thể tham gia thông báo thay đổi khi được thiết lập. Tuy nhiên, việc nguồn cấu hình đã đổi không chứng minh bean DiscoveryClient đã được tạo lại hoặc nhận mọi giá trị mới. Cần xác minh vòng đời cấu hình của chính triển khai đó.
+Within this module's scope, ConfigMaps and Secrets can supply configuration, and Configuration Watcher can participate in change notifications when configured. However, a changed configuration source does not prove the DiscoveryClient bean was recreated or received every new value. Verify the configuration lifecycle of that specific deployment.
 
-Chỉ ghi nhận các giá trị cần cho chẩn đoán như namespace, bộ lọc và chế độ chọn endpoint. Không in toàn bộ môi trường, Secret, token ServiceAccount hay kubeconfig để chứng minh cấu hình.
+Record only values needed for diagnosis, such as namespaces, filters, and endpoint mode. Never print the entire environment, Secrets, ServiceAccount tokens, or kubeconfig just to prove configuration.
 
-### 3.3. Gắn thời gian cho từng quan sát
+### 3.3. Timestamp every observation
 
-Kubernetes liên tục thay đổi trạng thái trong lúc rollout, scale hoặc xử lý Pod lỗi. Một ảnh chụp từ `kubectl` lúc 10:00:00 và một log DiscoveryClient lúc 10:00:10 có thể phản ánh hai trạng thái hợp lệ khác nhau.
+Kubernetes continuously changes state during rollouts, scaling, or Pod failures. A `kubectl` snapshot at 10:00:00 and a DiscoveryClient log at 10:00:10 can reflect two different valid states.
 
-Ghi lại thời điểm bắt đầu và kết thúc lấy dữ liệu. Có thể lưu ý `resourceVersion` để nhận diện phiên bản của từng đối tượng, nhưng không dùng giá trị này như đồng hồ thời gian hoặc giả định các lần đọc Service, Pod và EndpointSlice tạo thành một transaction nguyên tử.
+Record the start and end times of data collection. You may note `resourceVersion` to identify object versions, but do not treat it as a wall-clock timer or assume separate reads of Service, Pods, and EndpointSlices form an atomic transaction.
 
-## 4. Thu thập dữ liệu cluster theo đúng quan hệ
+## 4. Collecting cluster data following real relationships
 
-### 4.1. Đọc Service trước khi chọn Pod
+### 4.1. Read the Service before selecting Pods
 
 ```bash
 kubectl -n commerce get service catalog-api -o yaml
 ```
 
-Giả sử phần quan trọng của kết quả là:
+Suppose the key part of the output is:
 
 ```yaml
 apiVersion: v1
@@ -145,56 +145,56 @@ spec:
       targetPort: 8080
 ```
 
-Những dữ liệu cần ghi nhận:
+Fields to record:
 
-| Trường | Giá trị minh họa | Ý nghĩa khi đối chiếu |
+| Field | Illustrative value | Meaning during reconciliation |
 | --- | --- | --- |
-| `metadata.name` | `catalog-api` | Tên Service dùng làm đối tượng tra cứu. |
-| `metadata.namespace` | `commerce` | Phân biệt với Service trùng tên ở namespace khác. |
-| `metadata.labels` | `discovery-enabled: "true"` | Có thể quyết định Service có vượt qua bộ lọc khám phá không. |
-| `spec.selector` | `app: catalog` | Chọn Pod; khác với label của chính Service. |
-| `spec.clusterIP` | `10.96.132.40` | Địa chỉ ảo của Service, không phải địa chỉ một Pod. |
-| `ports[].port` | `80` | Cổng của Service khi đi qua địa chỉ Service. |
-| `ports[].targetPort` | `8080` | Cổng đích phía endpoint trong ví dụ dùng giá trị số này. |
+| `metadata.name` | `catalog-api` | Service name used as lookup key. |
+| `metadata.namespace` | `commerce` | Distinguishes from same-named Services in other namespaces. |
+| `metadata.labels` | `discovery-enabled: "true"` | May determine whether the Service passes discovery filters. |
+| `spec.selector` | `app: catalog` | Selects Pods; distinct from the Service's own labels. |
+| `spec.clusterIP` | `10.96.132.40` | Virtual address of the Service, not a Pod address. |
+| `ports[].port` | `80` | Service port when routing through the Service address. |
+| `ports[].targetPort` | `8080` | Target endpoint port; this example uses a numeric value. |
 
-Nếu Service có nhiều cổng, ghi lại tên, protocol và từng cặp cổng. Không lấy cổng ở dòng đầu rồi giả định client luôn chọn cổng đó.
+If the Service has multiple ports, record each port's name, protocol, and port pair. Do not take the first port in the list and assume the client always selects it.
 
-### 4.2. Dùng selector thực của Service để đọc Pod
+### 4.2. Use the Service's actual selector to list Pods
 
-Với selector `app: catalog` trong ví dụ:
+With `app: catalog` as the selector in the example:
 
 ```bash
 kubectl -n commerce get pods -l app=catalog -o wide
 ```
 
-Giả sử dữ liệu quan sát được như sau:
+Suppose the observed data is:
 
-| Pod | Pod IP | Pha | `Ready` | Đang kết thúc |
+| Pod | Pod IP | Phase | `Ready` | Terminating |
 | --- | --- | --- | --- | --- |
-| `catalog-a` | `10.244.2.17` | Running | True | Không |
-| `catalog-b` | `10.244.3.22` | Running | False | Không |
+| `catalog-a` | `10.244.2.17` | Running | True | No |
+| `catalog-b` | `10.244.3.22` | Running | False | No |
 
-Lệnh liệt kê Pod cho cột readiness và trạng thái tổng quát. Khi cần biết nguyên nhân, đọc chi tiết Pod thực tế:
+Listing Pods shows readiness columns and overall status. When you need the cause, inspect the actual Pod details:
 
 ```bash
 kubectl -n commerce describe pod catalog-b
 kubectl -n commerce get pod catalog-b -o yaml
 ```
 
-Các tên Pod ở đây là minh họa; thay bằng tên thu được từ lệnh liệt kê. Kiểm tra readiness probe, các điều kiện Pod, sự kiện và `deletionTimestamp` thay vì chỉ nhìn chữ `Running`.
+The Pod names here are illustrative; substitute the names returned by the list command. Check readiness probes, Pod conditions, events, and `deletionTimestamp` instead of looking only at `Running`.
 
-`app: catalog` phải xuất phát từ selector của Service. Không đoán selector từ tên `catalog-api`, cũng không lấy label của Service rồi mặc định đó là bộ label của Pod.
+`app: catalog` must come from the Service's selector. Never guess the selector from `catalog-api`, and never assume Service labels are also the Pod labels.
 
-### 4.3. Đọc toàn bộ EndpointSlice thuộc Service
+### 4.3. Read all EndpointSlices belonging to the Service
 
 ```bash
 kubectl -n commerce get endpointslices \
   -l kubernetes.io/service-name=catalog-api -o yaml
 ```
 
-Một Service có thể liên quan nhiều EndpointSlice. Phải xét tất cả slice phù hợp trong cùng namespace, không chỉ slice đầu tiên hoặc một tên slice được nhớ từ lần triển khai trước.
+A Service can be associated with multiple EndpointSlices. Examine all matching slices in the same namespace, not just the first slice or a slice name remembered from a previous deployment.
 
-Dữ liệu minh họa rút gọn của một slice:
+Abbreviated illustrative data of one slice:
 
 ```yaml
 apiVersion: discovery.k8s.io/v1
@@ -232,21 +232,21 @@ endpoints:
       name: catalog-b
 ```
 
-Đây là ví dụ đọc kết quả, không phải manifest để tự apply sửa tài nguyên do controller quản lý. Khi sai dữ liệu endpoint, trước tiên tìm nguyên nhân ở selector, Pod, readiness hoặc cơ chế quản lý endpoint.
+This is an example of inspecting output, not a manifest to apply to controller-managed resources. When endpoint data is wrong, look first at the selector, Pods, readiness, or endpoint manager.
 
-Nếu implementation đang dùng API Endpoints, đọc thêm tài nguyên mà nó thực sự tiêu thụ:
+If the implementation uses the legacy Endpoints API, inspect the exact resource it actually consumes:
 
 ```bash
 kubectl -n commerce get endpoints catalog-api -o yaml
 ```
 
-Với Endpoints, phân biệt địa chỉ sẵn sàng trong `subsets[].addresses` và địa chỉ chưa sẵn sàng trong `subsets[].notReadyAddresses`, cùng các cổng của subset. Không buộc kết quả Endpoints và EndpointSlice phải giống nhau bằng cách so sánh số dòng; mô hình chia nhóm, khả năng biểu đạt và giới hạn của hai API khác nhau.
+With Endpoints, distinguish ready addresses in `subsets[].addresses` from unready addresses in `subsets[].notReadyAddresses`, along with each subset's ports. Do not force Endpoints and EndpointSlice output to match line-for-line; the two APIs differ in grouping model, expressiveness, and limits.
 
-Cú pháp nối dòng bằng `\` trong các lệnh minh họa dành cho shell kiểu Bash. Khi dùng PowerShell, có thể viết nguyên lệnh trên một dòng.
+Line continuation with `\` in the illustrative commands targets Bash-style shells. In PowerShell, write each command on a single line.
 
-## 5. Lấy ảnh chụp từ DiscoveryClient
+## 5. Capturing a snapshot from DiscoveryClient
 
-Trong một ứng dụng đã có dependency Kubernetes DiscoveryClient và cấu hình truy cập cluster phù hợp, có thể dùng probe khởi động sau để quan sát:
+In an application that already has the Kubernetes DiscoveryClient dependency and proper cluster access configuration, you can use the following startup probe for observation:
 
 ```java
 import java.time.Instant;
@@ -297,43 +297,43 @@ public class DiscoverySnapshotConfiguration {
 }
 ```
 
-Probe này không chủ động gửi request mạng tới dịch vụ đích. `secure` là thông tin mà client cung cấp cho instance, không phải chứng cứ một TLS handshake đã thành công.
+This probe does not proactively send network requests to the target service. `secure` is metadata supplied by the client for the instance, not proof that a TLS handshake succeeded.
 
-Probe cũng chỉ chạy một lần khi khởi tạo ứng dụng. Nếu cần xem dữ liệu sau rollout, phải lấy một ảnh chụp mới qua công cụ chẩn đoán được kiểm soát của dự án; không tiếp tục dùng log khởi động cũ để đại diện trạng thái hiện tại. Không mở endpoint chẩn đoán công khai chỉ để in toàn bộ dữ liệu discovery.
+The probe also runs only once at application startup. To inspect data after a rollout, take a fresh snapshot through your project's controlled diagnostic tooling; do not keep using stale startup logs to represent current state. Never expose a public diagnostic endpoint just to dump all discovery data.
 
-Một số lưu ý khi đọc log:
+Notes when reading the logs:
 
-- Tên lớp có thể là proxy hoặc CompositeDiscoveryClient; dòng `client.type` là điểm bắt đầu điều tra, không luôn xác định đầy đủ client bên dưới.
-- Trong mô hình HTTP DiscoveryClient, dữ liệu có thể đến từ DiscoveryServer cùng cache của nó. Cần quan sát phía server truy vấn Kubernetes khi xác định độ trễ hoặc quyền đọc.
-- Hai lời gọi `getServices()` và `getInstances()` không tạo một ảnh chụp nguyên tử; cluster có thể thay đổi giữa chúng.
-- Metadata instance phụ thuộc implementation và cấu hình. Không giả định luôn có một key namespace hay pod-name cụ thể, và không in tất cả metadata một cách mặc định.
+- The class name may be a proxy or CompositeDiscoveryClient; the `client.type` line is an investigative starting point, not always the full underlying client identity.
+- In the HTTP DiscoveryClient model, data may come from DiscoveryServer and its cache. Inspect the server side querying Kubernetes when evaluating latency or read permissions.
+- Calling `getServices()` and `getInstances()` does not produce an atomic snapshot; the cluster can change in between.
+- Instance metadata depends on implementation and configuration. Do not assume a specific namespace or pod-name key is always present, and do not dump all metadata by default.
 
-## 6. So sánh đúng host và port
+## 6. Comparing the right host and port
 
-### 6.1. Phân biệt địa chỉ endpoint với địa chỉ Service
+### 6.1. Distinguish endpoint addresses from Service addresses
 
-Trong ví dụ:
+In the example:
 
 ```text
-Địa chỉ Service: 10.96.132.40:80
-Endpoint Pod:   10.244.2.17:8080
+Service address: 10.96.132.40:80
+Pod endpoint:    10.244.2.17:8080
 ```
 
-Cả hai cặp địa chỉ có thể đúng trong các đường đi khác nhau. Địa chỉ Service dùng cổng `spec.ports[].port`; địa chỉ endpoint trong ví dụ dùng cổng đích được công bố ở EndpointSlice.
+Both address pairs can be valid on different paths. The Service address uses `spec.ports[].port`; the endpoint address in the example uses the target port published in EndpointSlice.
 
-Nếu DiscoveryClient đang cung cấp instance theo endpoint, kết quả minh họa có thể là:
+If DiscoveryClient returns endpoint-level instances, an illustrative output might be:
 
 ```text
 instance serviceId=catalog-api host=10.244.2.17 port=8080 secure=false
 ```
 
-Không kết luận sai cổng chỉ vì Service khai báo `port: 80`. Phải xác định client trả instance ở cấp endpoint hay cấp Service trước khi chọn dữ liệu chuẩn để so sánh. Một chế độ cung cấp địa chỉ Service hoặc DNS cần được so với địa chỉ và cổng tương ứng của Service; không mặc định mọi implementation hỗ trợ mọi chế độ đó.
+Do not assume the port is wrong just because the Service declares `port: 80`. Determine whether the client returns endpoint-level or Service-level instances before choosing the reference baseline for comparison. A mode returning Service addresses or DNS must be compared against the Service's corresponding address and port; do not assume every implementation supports every mode.
 
-Spring Cloud LoadBalancer có thể dùng danh sách instance để chọn đích. Nếu nó nhận Pod IP và cổng endpoint, việc lấy ClusterIP làm chuẩn đối chiếu duy nhất sẽ tạo ra một cảnh báo sai.
+Spring Cloud LoadBalancer can use the instance list to select targets. If it receives Pod IPs and endpoint ports, using ClusterIP as the sole comparison baseline creates false alarms.
 
-### 6.2. Service nhiều cổng và named targetPort
+### 6.2. Multi-port Services and named targetPort
 
-Giả sử một Service có:
+Suppose a Service defines:
 
 ```yaml
 ports:
@@ -345,104 +345,104 @@ ports:
     targetPort: management
 ```
 
-`targetPort` ở đây là tên, không phải số cổng có thể đem so trực tiếp với `ServiceInstance.getPort()`. Kubernetes phải ánh xạ tên tới cổng container phù hợp. Kiểm tra dữ liệu cổng trong EndpointSlice, cấu hình Pod và quy tắc chọn cổng của implementation đang sử dụng.
+`targetPort` here is a name, not a numeric port you can directly compare with `ServiceInstance.getPort()`. Kubernetes maps the name to the matching container port. Inspect port data in EndpointSlice, Pod configuration, and the port-selection rules of the active implementation.
 
-Khi chẩn đoán, ghi rõ client đang chọn cổng nghiệp vụ hay cổng quản trị. Khám phá đúng Pod nhưng chọn cổng quản trị vẫn có thể làm lời gọi nghiệp vụ thất bại. Không sửa Service chỉ để hai con số trong hai tầng khác nhau trông giống nhau.
+During diagnosis, note whether the client picks the business port or the management port. Discovering the right Pod while picking the management port can still make business calls fail. Do not alter the Service merely so two numbers in different layers look alike.
 
-### 6.3. Chuẩn hóa đơn vị so sánh
+### 6.3. Normalizing the unit of comparison
 
-Đối với trường hợp một namespace, một cổng TCP và instance theo endpoint, dùng tập các cặp `(address, port)` làm đơn vị cơ bản. Khi cần phân biệt nhiều loại đích, bổ sung namespace, Service, protocol và address family.
+For single-namespace, single-TCP-port, endpoint-level instances, use the set of `(address, port)` pairs as the basic unit. When distinguishing multiple target types, include namespace, Service, protocol, and address family.
 
-Tránh các phép so sánh dễ gây kết luận sai:
+Avoid comparisons that lead to false conclusions:
 
-- Số Pod bằng số instance: không đúng trong mọi cấu hình readiness, dual-stack, chọn endpoint hoặc cách tổng hợp.
-- Số EndpointSlice bằng số instance: một slice có thể chứa nhiều endpoint và một Service có nhiều slice.
-- Một chuỗi IP bằng tên DNS: cần xác định cách biểu diễn và ngữ cảnh phân giải trước.
-- Nối host và port tùy ý bằng dấu `:` rồi parse lại: dễ nhầm với địa chỉ IPv6; giữ host và port thành hai trường riêng khi so sánh.
+- Pod count equals instance count: does not hold across all readiness configs, dual-stack setups, endpoint modes, or aggregation rules.
+- EndpointSlice count equals instance count: one slice can hold many endpoints and one Service can span many slices.
+- IP string equals DNS name: clarify representation and resolution context first.
+- Concatenating host and port arbitrarily with `:` and parsing back: easily breaks on IPv6 addresses; keep host and port as separate fields when comparing.
 
-Khi hợp nhất dữ liệu từ nhiều slice, nhận diện endpoint trùng theo khóa phù hợp. Đồng thời ghi nhận số phần tử gốc nếu cần phát hiện một implementation trả dữ liệu trùng. Việc dùng tập hợp để so sánh không nên che giấu lỗi nhân đôi dữ liệu.
+When merging data from multiple slices, deduplicate endpoints using an appropriate key. Also record the raw item count if you need to catch an implementation returning duplicate entries. Using sets for comparison should not hide duplication bugs.
 
-## 7. Readiness quyết định tập endpoint kỳ vọng như thế nào?
+## 7. How readiness determines the expected endpoint set
 
-### 7.1. Tính tập kỳ vọng theo chính sách thực tế
+### 7.1. Computing the expected set under the active policy
 
-Với dữ liệu ở mục 4, giả sử triển khai minh họa có các điều kiện:
+With the data from section 4, suppose the illustrative deployment has these settings:
 
-- Dùng instance theo endpoint.
-- Chỉ nhận địa chỉ sẵn sàng.
-- Chọn cổng `http` của endpoint.
-- Không có bộ lọc bổ sung loại `catalog-api`.
-- Dữ liệu đã hội tụ sau thay đổi.
+- Uses endpoint-level instances.
+- Accepts only ready addresses.
+- Selects the endpoint's `http` port.
+- Has no additional filter excluding `catalog-api`.
+- Data has converged after changes.
 
-Tập địa chỉ kỳ vọng là:
+The expected address set is:
 
 ```text
 E_cluster = {(10.244.2.17, 8080)}
 ```
 
-Pod `catalog-b` đang `Running` nhưng endpoint của nó có `ready: false`, nên không thuộc tập kỳ vọng theo chính sách đang giả định. Danh sách chỉ có một instance không tự động là lỗi thiếu dữ liệu.
+Pod `catalog-b` is `Running`, yet its endpoint has `ready: false`, so it does not belong in the expected set under the assumed policy. A list with only one instance is not automatically a missing-data bug.
 
-Nếu cấu hình chủ động lấy cả địa chỉ chưa sẵn sàng và implementation hỗ trợ điều đó, tập dự kiến có thể khác. Phải ghi rõ chính sách trước khi dùng số lượng làm tiêu chí kiểm chứng.
+If configured to include unready addresses and the implementation supports it, the expected set will differ. State the policy explicitly before using counts as verification criteria.
 
-### 7.2. Không đồng nhất mọi điều kiện trạng thái
+### 7.2. Do not equate every status condition
 
-| Trường hoặc trạng thái | Ý nghĩa cần xét |
+| Field or state | Meaning to evaluate |
 | --- | --- |
-| Pod `phase: Running` | Pod đã ở pha chạy; không đủ để kết luận sẵn sàng nhận lưu lượng. |
-| Điều kiện Pod `Ready` | Trạng thái sẵn sàng ở cấp Pod; xem thêm probe và readiness gate khi có. |
-| EndpointSlice `ready` | Tín hiệu sẵn sàng của endpoint theo ngữ nghĩa API và cấu hình Service. |
-| EndpointSlice `serving` | Thông tin phục vụ liên quan trạng thái endpoint, có ích khi xét endpoint đang kết thúc. |
-| EndpointSlice `terminating` | Cho biết endpoint có đang trong quá trình kết thúc hay không. |
+| Pod `phase: Running` | Pod is in running phase; insufficient to conclude it is ready for traffic. |
+| Pod `Ready` condition | Pod-level readiness state; check probes and readiness gates if present. |
+| EndpointSlice `ready` | Endpoint readiness signal per API semantics and Service configuration. |
+| EndpointSlice `serving` | Serving info tied to endpoint state, useful when evaluating terminating endpoints. |
+| EndpointSlice `terminating` | Indicates whether the endpoint is currently terminating. |
 
-Một condition có thể vắng mặt hoặc có giá trị chưa xác định. Không tự đồng nhất trường bị thiếu với `false` mà chưa kiểm tra quy ước của API và cách implementation diễn giải nó.
+A condition may be absent or undefined. Never equate a missing field with `false` without checking the API specification and how your implementation interprets it.
 
-`Service.spec.publishNotReadyAddresses` cũng làm thay đổi cách công bố địa chỉ chưa sẵn sàng. Khi tính kỳ vọng, đọc trường này thay vì coi `ready` trong EndpointSlice luôn là bản sao trực tiếp của điều kiện `Ready` trên Pod.
+`Service.spec.publishNotReadyAddresses` also changes how unready addresses are published. When computing expectations, read this field instead of assuming `ready` in EndpointSlice is always a direct mirror of the Pod's `Ready` condition.
 
-Với Pod đang kết thúc, kiểm tra đồng thời thời gian, `deletionTimestamp`, các condition endpoint và chính sách của client. Không quy định máy móc rằng một endpoint sẽ biến mất khỏi mọi cache đúng tại thời điểm Pod bắt đầu kết thúc.
+For terminating Pods, inspect timestamps, `deletionTimestamp`, endpoint conditions, and client policies together. Do not rigidly assume an endpoint vanishes from every cache the exact instant a Pod starts terminating.
 
-## 8. Tính phần thiếu và phần thừa từ hai tập quan sát
+## 8. Computing Missing and Extra from two observation sets
 
-Sau khi chuẩn hóa dữ liệu trong cùng ngữ cảnh, gọi:
+After normalizing data within the same context, define:
 
 ```text
-E_cluster   = tập endpoint kỳ vọng theo chính sách đã chọn
-E_discovery = tập instance DiscoveryClient vừa trả về
+E_cluster   = expected endpoint set under the chosen policy
+E_discovery = instance set just returned by DiscoveryClient
 
 Missing = E_cluster - E_discovery
 Extra   = E_discovery - E_cluster
 ```
 
-Trong ví dụ một endpoint Ready:
+In the one-Ready-endpoint example:
 
-| `E_discovery` | `Missing` | `Extra` | Hướng diễn giải ban đầu |
+| `E_discovery` | `Missing` | `Extra` | Initial interpretation |
 | --- | --- | --- | --- |
-| `{(10.244.2.17,8080)}` | Rỗng | Rỗng | Khớp trong ảnh chụp và chính sách này. |
-| Rỗng | `{(10.244.2.17,8080)}` | Rỗng | Kiểm tra bộ lọc, namespace, quyền đọc, chọn cổng và thời gian đồng bộ. |
-| Có cả hai IP Pod | Rỗng | `{(10.244.3.22,8080)}` | Kiểm tra chính sách not-ready hoặc dữ liệu cũ trước khi kết luận. |
-| Chỉ có `(10.96.132.40,80)` | Không so trực tiếp | Không so trực tiếp | Xác minh chế độ địa chỉ trước; có thể đang so hai tầng khác nhau. |
+| `{(10.244.2.17,8080)}` | Empty | Empty | Matches within this snapshot and policy. |
+| Empty | `{(10.244.2.17,8080)}` | Empty | Check filters, namespace, read permissions, port selection, and sync delay. |
+| Contains both Pod IPs | Empty | `{(10.244.3.22,8080)}` | Check not-ready policy or stale data before concluding a bug. |
+| Contains only `(10.96.132.40,80)` | Do not compare directly | Do not compare directly | Verify address mode first; you may be comparing two different layers. |
 
-`Missing` và `Extra` là dấu hiệu để điều tra. Chúng chỉ có ý nghĩa khi đã thống nhất cách dựng tập kỳ vọng. Nếu một tập là Pod IP còn tập kia là địa chỉ Service, phép trừ tập hợp vẫn chạy được về mặt toán học nhưng kết luận chẩn đoán không đúng.
+`Missing` and `Extra` are investigative signals. They are meaningful only after agreeing on how the expected set is built. If one set contains Pod IPs while the other contains a Service address, set subtraction still works mathematically yet yields an invalid diagnostic conclusion.
 
-Đối với `getServices()`, thực hiện phép so sánh riêng trên tập service ID được phép xuất hiện sau khi áp dụng phạm vi và bộ lọc. Một Service có tên trong danh sách nhưng không có endpoint Ready có thể dẫn tới danh sách instance rỗng mà không mâu thuẫn.
+For `getServices()`, perform a separate comparison on the set of service IDs permitted after scope and filters. A Service appearing in the name list with no Ready endpoints can legitimately yield an empty instance list without contradiction.
 
-Ngược lại, việc một tên không có trong `getServices()` không đủ để dự đoán mọi đường tra cứu trực tiếp của mọi implementation. Kiểm tra riêng `getInstances(serviceId)` khi điều tra hành vi thực tế.
+Conversely, a name absent from `getServices()` is insufficient to predict direct lookup behavior across every implementation. Check `getInstances(serviceId)` separately when investigating real behavior.
 
-## 9. Vì sao quan sát của ứng dụng có thể chậm hơn cluster?
+## 9. Why can application observations lag behind the cluster?
 
-Có nhiều khoảng cập nhật khác nhau:
+Multiple update intervals exist:
 
 ```text
-Pod đổi trạng thái
-    -> controller cập nhật endpoint
-    -> watch, informer hoặc lần truy vấn của discovery nhận dữ liệu
-    -> cache discovery thay đổi
-    -> cache của luồng LoadBalancer, nếu có, thay đổi
-    -> request tiếp theo chọn một đích
+Pod state changes
+    -> controller updates endpoints
+    -> watch, informer, or discovery query receives data
+    -> discovery cache updates
+    -> LoadBalancer-path cache, if any, updates
+    -> next request selects a target
 ```
 
-Không gán một thời hạn đồng bộ chung như “luôn cập nhật ngay” hoặc “luôn mất 30 giây” cho mọi triển khai. Khoảng trễ phụ thuộc implementation, cấu hình, trạng thái kết nối tới API server và các cache đang được sử dụng.
+Do not assume a universal sync deadline like "always instant" or "always 30 seconds" across deployments. Latency depends on implementation, configuration, API server connectivity, and active caches.
 
-Khi điều tra một đợt rollout, có thể quan sát biến động:
+When investigating a rollout, you can observe live changes:
 
 ```bash
 kubectl -n commerce get pods -l app=catalog -w
@@ -450,13 +450,13 @@ kubectl -n commerce get endpointslices \
   -l kubernetes.io/service-name=catalog-api -w
 ```
 
-Các lệnh watch chạy ở phiên terminal riêng và được người vận hành dừng khi đủ dữ liệu. Kết hợp thời gian quan sát với các ảnh chụp DiscoveryClient mới, thay vì so một log khởi động cũ với dữ liệu cluster đang thay đổi.
+Run watch commands in separate terminal sessions and stop them once sufficient data is collected. Align observation times with fresh DiscoveryClient snapshots instead of comparing an old startup log against live changing cluster data.
 
-Nếu kết quả không hội tụ sau khoảng quan sát phù hợp với cấu hình, kiểm tra log lỗi watch, reconnect, informer, lỗi quyền hoặc lỗi truy cập API server. Việc một lần `kubectl get` thành công bằng tài khoản cá nhân không loại trừ các lỗi đó ở ứng dụng.
+If results fail to converge after a delay consistent with configuration, check watch error logs, reconnects, informers, permission errors, or API server access failures. A successful personal `kubectl get` does not rule out those errors inside the application.
 
-## 10. Kiểm tra RBAC dưới đúng danh tính
+## 10. Verifying RBAC under the exact identity
 
-Giả sử ứng dụng dùng ServiceAccount `storefront` trong namespace `commerce`. Người có quyền impersonation phù hợp có thể kiểm tra một phần quyền đọc:
+Suppose the application uses ServiceAccount `storefront` in the `commerce` namespace. Someone with appropriate impersonation permissions can check a subset of read permissions:
 
 ```bash
 kubectl auth can-i list services \
@@ -469,124 +469,124 @@ kubectl auth can-i watch endpointslices.discovery.k8s.io \
   --as=system:serviceaccount:commerce:storefront -n commerce
 ```
 
-Chọn tài nguyên và verb theo implementation. Nếu client đọc Endpoints thì kiểm tra quyền tương ứng cho Endpoints; nếu dùng thao tác `get` hoặc watch Service thì kiểm tra những quyền đó. Các lệnh trên là ví dụ, không phải danh sách RBAC đầy đủ cho mọi cấu hình.
+Select resources and verbs according to the implementation. If the client reads Endpoints, check corresponding permissions for Endpoints; if it performs `get` or watches Services, check those permissions too. The commands above are examples, not an exhaustive RBAC list for every configuration.
 
-Phân biệt ba khả năng:
+Distinguish three possibilities:
 
-1. API server trả tài nguyên nhưng bộ lọc của ứng dụng chủ động loại bỏ.
-2. API server từ chối truy cập vì thiếu quyền.
-3. Ứng dụng không truy cập được API server do mạng, chứng thực hoặc cấu hình địa chỉ.
+1. The API server returns resources, yet the application's filter intentionally excludes them.
+2. The API server denies access due to missing permissions.
+3. The application cannot reach the API server due to networking, authentication, or address configuration.
 
-Ba tình huống này có cách xử lý khác nhau. Không cấp quyền toàn cluster chỉ vì kết quả khám phá rỗng; trước tiên xác định đúng namespace, tài nguyên và thao tác bị thiếu. Bộ lọc label tại client không tự thu hẹp quyền mà RBAC đã cấp, và cũng không cấp thêm quyền đọc.
+These three cases have different fixes. Never grant cluster-wide permissions simply because discovery results are empty; first identify the exact missing namespace, resource, and verb. Client-side label filters do not shrink permissions granted by RBAC, nor do they grant additional read permissions.
 
-## 11. Bảng chẩn đoán theo dấu hiệu
+## 11. Symptom-based diagnostic table
 
-| Dấu hiệu | Điều cần xác minh trước | Hướng xử lý tiếp theo |
+| Symptom | What to verify first | Next step |
 | --- | --- | --- |
-| `kubectl` thấy Service nhưng `getServices()` không có | Cùng cluster, namespace, client và cấu hình lọc chưa? | Đọc label Service, biểu thức, quyền ServiceAccount và cấu hình hiệu lực. |
-| Có service ID nhưng instance rỗng | Service có endpoint phù hợp và Ready không? | Kiểm tra selector, Pod, slice hoặc Endpoints và chính sách readiness. |
-| Ít instance hơn số Pod `Running` | Có Pod chưa Ready hoặc đang kết thúc không? | So sánh condition endpoint và chính sách của client, không chỉ đếm Pod. |
-| Instance dùng Pod IP trong khi Service có ClusterIP khác | Đang dùng mô hình địa chỉ nào? | So với endpoint khi client trả địa chỉ endpoint. |
-| Port khác `Service.port` | Instance đại diện Service hay endpoint? | Đọc endpoint port, named targetPort và quy tắc chọn cổng. |
-| IP của Pod cũ vẫn xuất hiện sau rollout | Ảnh chụp có mới và dữ liệu đã hội tụ chưa? | Quan sát watch, cache và lỗi cập nhật phía discovery; kiểm tra cả cache LoadBalancer. |
-| Trả cả địa chỉ chưa Ready | Client có chủ động cho phép không, Service có công bố not-ready không? | Đối chiếu chính sách trước khi coi là lỗi. |
-| Có tên hoặc địa chỉ ngoài dự kiến | Có nhiều namespace, Service trùng tên hoặc nhiều DiscoveryClient không? | Tách nguồn dữ liệu, ghi rõ namespace và cách tổng hợp. |
-| DiscoveryClient đúng nhưng request vẫn thất bại | Lỗi ở instance nào và từ Pod gọi nào? | Kiểm tra đường mạng, NetworkPolicy, port, giao thức, TLS và hành vi ứng dụng. |
-| Chỉ ứng dụng lỗi đọc API, `kubectl` cá nhân vẫn thành công | Hai bên có dùng cùng danh tính không? | Kiểm tra ServiceAccount, RBAC và chứng thực của ứng dụng. |
+| `kubectl` sees Service yet `getServices()` does not | Same cluster, namespace, client, and filter config? | Check Service labels, expressions, ServiceAccount permissions, and effective config. |
+| Service ID exists yet instances are empty | Does the Service have matching Ready endpoints? | Inspect selector, Pods, slices or Endpoints, and readiness policy. |
+| Fewer instances than `Running` Pods | Are some Pods unready or terminating? | Compare endpoint conditions and client policy instead of counting Pods alone. |
+| Instances use Pod IPs while Service has another ClusterIP | Which addressing mode is active? | Compare against endpoints when the client returns endpoint addresses. |
+| Port differs from `Service.port` | Does the instance represent the Service or an endpoint? | Inspect endpoint ports, named targetPorts, and port-selection rules. |
+| Old Pod IP still appears after rollout | Is the snapshot fresh and has data converged? | Inspect watches, caches, and discovery update errors; also check LoadBalancer cache. |
+| Unready addresses are also returned | Did the client enable it, or does Service publish not-ready? | Reconcile policies before treating it as a bug. |
+| Unexpected names or addresses appear | Multiple namespaces, duplicate Service names, or multiple DiscoveryClients? | Separate data sources and document namespaces and aggregation logic. |
+| DiscoveryClient matches yet requests still fail | Which instance failed and from which calling Pod? | Check network path, NetworkPolicy, port, protocol, TLS, and app behavior. |
+| Only the app fails API reads while personal `kubectl` works | Are both using the same identity? | Inspect the application's ServiceAccount, RBAC, and authentication. |
 
-Với Service trùng tên ở nhiều namespace, `serviceId` dạng tên đơn có thể không đủ để diễn đạt ý định. Cách tổng hợp hoặc phân biệt phụ thuộc implementation và cấu hình đa namespace. Không suy ra rằng client tự chọn đúng namespace nghiệp vụ chỉ vì các đối tượng cùng tên.
+With identically named Services across multiple namespaces, a plain single-name `serviceId` may not suffice to express intent. Aggregation or disambiguation depends on the implementation and multi-namespace configuration. Never assume the client automatically picks the right business namespace just because objects share a name.
 
-## 12. Từ dữ liệu đúng tới lời gọi thành công
+## 12. From accurate data to successful calls
 
-Sau khi `E_discovery` khớp tập kỳ vọng, kiểm tra đường gọi từ đúng nơi tiêu thụ. Một Pod ở namespace khác có thể chịu chính sách mạng khác; một lệnh thử từ máy cá nhân cũng có đường đi khác với request của ứng dụng.
+Once `E_discovery` matches the expected set, test the call path from the actual consumer. A Pod in another namespace may face different network policies; a test command from a workstation also takes a different network path than an in-cluster application request.
 
-Nếu ứng dụng dùng Spring Cloud LoadBalancer, cần xác định đích mà lời gọi thực tế đã chọn. Danh sách DiscoveryClient đúng không bảo đảm một cache khác đã nhận dữ liệu mới, cũng không bảo đảm lần gọi vừa rồi sử dụng đúng cổng và giao thức.
+If the application uses Spring Cloud LoadBalancer, identify the target actually chosen by live calls. An accurate DiscoveryClient list does not guarantee another cache has received the update, nor does it guarantee the call used the right port and protocol.
 
-Tách các bằng chứng:
+Separate the pieces of evidence:
 
-| Bằng chứng | Kết luận có thể đưa ra |
+| Evidence | Valid conclusion |
 | --- | --- |
-| Service và endpoint đúng | Dữ liệu Kubernetes đang biểu đạt đích dự kiến. |
-| DiscoveryClient khớp endpoint kỳ vọng | Luồng khám phá được kiểm tra đang phản ánh dữ liệu phù hợp trong ảnh chụp đó. |
-| Kết nối TCP từ Pod gọi thành công | Đường kết nối tới host và port được thử hoạt động tại thời điểm thử. |
-| Request nghiệp vụ thành công | Đường mạng, giao thức và xử lý cho request cụ thể đã hoạt động. |
+| Service and endpoints are accurate | Kubernetes data represents the intended target. |
+| DiscoveryClient matches expected endpoints | The inspected discovery path reflects accurate data in that snapshot. |
+| TCP connection from caller Pod succeeds | Connectivity to the tested host and port worked at test time. |
+| Business request succeeds | Network path, protocol, and handling for that specific request worked. |
 
-Một readiness probe là tín hiệu cho điều phối lưu lượng, không thay thế toàn bộ kiểm thử nghiệp vụ. Ngược lại, một request lỗi do chứng thực không chứng minh endpoint đã được khám phá sai.
+A readiness probe is a traffic-routing signal, not a substitute for full business testing. Conversely, a request failing due to authentication does not prove an endpoint was wrongly discovered.
 
-Đối chiếu giúp quyết định thành phần thật sự cần thiết. Nếu ứng dụng chỉ gọi Service qua DNS cố định, có thể không cần thêm Kubernetes DiscoveryClient hoặc LoadBalancer chỉ để liệt kê tài nguyên. Nếu đã dùng khám phá động, cần theo dõi cả tính đúng của dữ liệu và sự hội tụ sau thay đổi.
+Reconciliation also clarifies which components are truly needed. If an application only calls a Service via static DNS, it may not need Kubernetes DiscoveryClient or LoadBalancer just to list resources. When dynamic discovery is used, monitor both data accuracy and post-change convergence.
 
-## 13. Bài thực hành có kết quả kỳ vọng
+## 13. Practice lab with expected outcomes
 
-Thực hành trong namespace thử nghiệm với Service `catalog-api`, hai Pod phù hợp selector và một ứng dụng quan sát đã được cấp quyền đọc cần thiết. Không sửa readiness của môi trường production chỉ để tạo tình huống minh họa.
+Practice in a test namespace with the `catalog-api` Service, two selector-matching Pods, and an observer application granted the necessary read permissions. Never alter readiness in a production environment just to stage an illustrative test.
 
-### Bước 1: Chụp trạng thái ổn định
+### Step 1: Capture steady state
 
-- Đọc Service, toàn bộ EndpointSlice liên quan và các Pod được selector chọn.
-- Ghi lại cluster, namespace, chính sách readiness, cổng được chọn và thời điểm.
-- Lấy ảnh chụp mới của `getServices()` và `getInstances("catalog-api")`.
+- Inspect the Service, all related EndpointSlices, and Pods matched by the selector.
+- Record cluster, namespace, readiness policy, chosen port, and timestamp.
+- Take fresh snapshots of `getServices()` and `getInstances("catalog-api")`.
 
-**Kỳ vọng:** trong cấu hình theo endpoint, chỉ lấy Ready và một cổng đã xác định, các cặp host–port từ client khớp tập endpoint phù hợp sau khi dữ liệu hội tụ.
+**Expectation:** in endpoint mode picking only Ready endpoints and a defined port, the host–port pairs from the client match the expected endpoint set after convergence.
 
-### Bước 2: Tạo một Pod chưa sẵn sàng theo kịch bản thử nghiệm
+### Step 2: Make one Pod unready in a controlled test
 
-Dùng cơ chế của workload thử nghiệm để một Pod không đạt readiness. Giữ nguyên selector và kiểm tra rằng Pod có thể vẫn `Running` trong khi `Ready=False`.
+Use the test workload's mechanism to fail readiness on one Pod. Keep the selector unchanged and verify the Pod can remain `Running` while `Ready=False`.
 
-**Kỳ vọng:** endpoint thay đổi condition; khi chính sách chỉ lấy Ready và dữ liệu đã hội tụ, Pod đó không thuộc tập instance sử dụng được theo chính sách. Không cần Service biến mất khỏi danh sách service ID.
+**Expectation:** endpoint conditions update; when policy requires Ready and data converges, that Pod no longer belongs to the policy's usable instance set. The Service does not necessarily vanish from the service ID list.
 
-### Bước 3: Quan sát rollout hoặc scale
+### Step 3: Observe a rollout or scale event
 
-Thực hiện thay đổi được môi trường thử nghiệm cho phép. Quan sát Pod và endpoint, rồi lấy thêm các ảnh chụp DiscoveryClient có gắn thời gian.
+Perform a change permitted in the test environment. Watch Pods and endpoints, then capture timestamped DiscoveryClient snapshots.
 
-**Kỳ vọng:** có thể có giai đoạn chuyển tiếp. Sau khi hệ thống ổn định, instance của Pod cũ không còn trong tập kỳ vọng và instance mới xuất hiện theo readiness cùng chính sách của client.
+**Expectation:** a transition window may occur. Once the system stabilizes, the old Pod's instance leaves the expected set and new instances appear per readiness and client policy.
 
-### Bước 4: Tạo chênh lệch có chủ đích bằng bộ lọc
+### Step 4: Create an intentional discrepancy via filter
 
-Trong cấu hình thử nghiệm, áp dụng một bộ lọc label không khớp với label của Service và triển khai cấu hình theo quy trình hiện có. Giữ nguyên workload.
+In test configuration, apply a label filter that does not match the Service's labels and deploy through the standard workflow. Keep workloads unchanged.
 
-**Kỳ vọng:** tài nguyên và endpoint vẫn có thể tồn tại trong cluster, nhưng kết quả khám phá trên đường chịu bộ lọc thay đổi. Đây là ví dụ phân biệt dữ liệu bị loại theo cấu hình với dữ liệu không tồn tại ở Kubernetes.
+**Expectation:** resources and endpoints remain in the cluster, yet discovery output on the filtered path changes. This illustrates distinguishing configuration-excluded data from data that does not exist in Kubernetes.
 
-### Bước 5: Khôi phục và ghi kết luận
+### Step 5: Restore and document conclusions
 
-Khôi phục cấu hình, readiness và số replica của môi trường thử nghiệm theo quy trình của nhóm. Xác nhận dữ liệu đã hội tụ rồi ghi kết quả theo mẫu:
+Restore test environment configuration, readiness, and replica counts per team procedure. Confirm data has converged, then record results using this template:
 
 ```text
 Cluster/context:
-Namespace được quan sát:
+Observed namespace:
 Client/implementation:
-Khoảng thời gian lấy dữ liệu:
-Phạm vi namespace và bộ lọc:
-Mô hình địa chỉ và cổng được chọn:
-Chính sách readiness:
-Tập endpoint kỳ vọng:
-Tập instance quan sát:
+Data collection time window:
+Namespace scope and filters:
+Address model and chosen port:
+Readiness policy:
+Expected endpoint set:
+Observed instance set:
 Missing:
 Extra:
-Kết quả gọi từ nơi tiêu thụ, nếu có:
-Nguyên nhân chênh lệch và bằng chứng:
+Call outcome from consumer, if any:
+Root cause of discrepancy and evidence:
 ```
 
-Không ghi “DiscoveryClient đúng” chỉ vì có một service ID hoặc một IP xuất hiện. Kết luận cần gắn với phạm vi, chính sách và thời điểm đã quan sát.
+Never write "DiscoveryClient is working" simply because one service ID or one IP appeared. Conclusions must tie back to the observed scope, policy, and timestamp.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge check
 
-**Service tồn tại nhưng `getInstances()` rỗng có luôn là lỗi thư viện không?**
+**If a Service exists yet `getInstances()` is empty, is it always a library bug?**
 
-Không. Service có thể không chọn được Pod, chưa có endpoint Ready, không có cổng phù hợp hoặc không vượt qua điều kiện của client. Cũng cần xét namespace, quyền và thời điểm cập nhật.
+No. The Service may match no Pods, lack Ready endpoints, lack a matching port, or fail client-side filters. Namespace, permissions, and update timing must also be checked.
 
-**Vì sao không lấy số Pod `Running` làm số instance bắt buộc?**
+**Why not treat the `Running` Pod count as the mandatory instance count?**
 
-`Running` không đồng nghĩa `Ready`. Ngoài ra, việc chọn endpoint, address family, cổng và cách tổng hợp có thể làm số lượng khác nhau. Cần so các địa chỉ hợp lệ theo chính sách đã xác định.
+`Running` does not mean `Ready`. In addition, endpoint mode, address family, ports, and aggregation rules can yield different counts. Compare valid addresses under an explicit policy.
 
-**DiscoveryClient trả `10.244.2.17:8080`, còn Service là `10.96.132.40:80`. Có phải sai không?**
+**DiscoveryClient returns `10.244.2.17:8080`, while the Service is `10.96.132.40:80`. Is this wrong?**
 
-Chưa thể kết luận. Nếu instance đại diện endpoint, Pod IP và cổng endpoint là dữ liệu cần so sánh. Nếu client dự kiến cung cấp địa chỉ Service thì dùng chuẩn khác. Phải xác định mô hình địa chỉ trước.
+Not enough information yet. If instances represent endpoints, Pod IP and endpoint port are the right comparison values. If the client is expected to return Service addresses, use a different baseline. Identify the addressing mode first.
 
-**Lệnh `kubectl` cá nhân đọc được dữ liệu có chứng minh Pod có đủ RBAC không?**
+**Does a personal `kubectl` command reading data prove the Pod has sufficient RBAC?**
 
-Không. Hai bên có thể dùng hai danh tính và hai cấu hình truy cập khác nhau. Kiểm tra ServiceAccount thật cùng các tài nguyên và verb mà implementation sử dụng.
+No. The two may use different identities and access configurations. Verify the real ServiceAccount along with the resources and verbs used by the implementation.
 
-**Tập instance đã khớp endpoint có đủ chứng minh request thành công không?**
+**If the instance set matches endpoints, does that prove requests will succeed?**
 
-Không. Cần kiểm tra riêng đường gọi từ nơi tiêu thụ, cổng, giao thức, mạng và xử lý ứng dụng. Đối chiếu discovery chứng minh tính phù hợp của dữ liệu quan sát trong một ngữ cảnh cụ thể.
+No. Separately verify the call path from the consumer, ports, protocols, networking, and application handling. Discovery reconciliation proves accuracy of observed data within a specific context.
 
-Khi hoàn thành bài, bạn cần lần theo được mỗi instance từ cấu hình client tới Service, endpoint và workload liên quan, hoặc giải thích được vì sao trường hợp đặc biệt không đi theo quan hệ Pod thông thường. Một báo cáo đối chiếu có giá trị luôn nêu dữ liệu kỳ vọng, dữ liệu thực tế, chênh lệch và bằng chứng đủ để hành động.
+By the end of this lesson, you should be able to trace each instance from client configuration back to the Service, endpoints, and associated workloads, or explain why a special case does not follow normal Pod relationships. A valuable reconciliation report always states expected data, actual data, discrepancies, and actionable evidence.

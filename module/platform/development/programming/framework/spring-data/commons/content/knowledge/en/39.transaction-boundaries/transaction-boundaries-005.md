@@ -1,95 +1,95 @@
-# Proxy, self-invocation và phạm vi interceptor
+# Proxies, Self-Invocation, and Interceptor Scope
 
-## 1. Annotation không tự bao quanh mọi lần gọi phương thức
+## 1. Annotations Do Not Automatically Wrap Every Method Call
 
-Trong chương **Ranh giới giao dịch** của **SPRING_DATA_COMMONS**, cần phân biệt abstraction repository, cơ chế transaction của Spring và khả năng giao dịch của từng store. Repository cung cấp cách truy cập dữ liệu; **@Transactional** cung cấp metadata để hạ tầng transaction xử lý. Việc có annotation trên mã nguồn chưa chứng minh lời gọi thực tế đã được interceptor xử lý.
+In the **Transaction Boundaries** chapter of **SPRING_DATA_COMMONS**, you must distinguish the repository abstraction, Spring's transaction mechanism, and each store's transaction capabilities. Repositories provide data access; **@Transactional** provides metadata for the transaction infrastructure to process. Having an annotation in source code does not prove an actual call was handled by an interceptor.
 
-Bài này xét **transaction theo Spring AOP proxy**. Trong mô hình đó, lời gọi phải đi qua proxy phù hợp và phương thức phải thuộc phạm vi có thể được chặn.
+This lesson examines **transactions via Spring AOP proxies**. In that model, the call must go through an appropriate proxy and the method must fall within a scope that can be intercepted.
 
 ~~~text
-Caller → Service proxy → TransactionInterceptor → Service đích
+Caller → Service proxy → TransactionInterceptor → Target service
                                                        ↓
                                                 Repository proxy
                                                        ↓
-                                                  Store cụ thể
+                                                  Concrete store
 ~~~
 
-Một service tự gọi phương thức khác qua **this** sẽ không quay lại proxy của chính nó. Điều này giải thích nhiều trường hợp propagation hoặc rollback được khai báo nhưng không có hành vi như dự kiến.
+A service calling another method on itself via **this** will not go back through its own proxy. This explains many cases where propagation or rollback is declared yet does not behave as expected.
 
-Sau bài học, bạn cần phân biệt được:
+After this lesson, you should be able to distinguish:
 
-- Lời gọi qua proxy với lời gọi trực tiếp trên target.
-- Transaction bên ngoài đang tồn tại với metadata của phương thức tự gọi.
-- Ranh giới use case ở service với ranh giới từng thao tác repository.
-- Các giới hạn đến từ loại proxy, phương thức, thread và store.
+- Calls through a proxy versus direct calls on the target.
+- An existing outer transaction versus metadata on a self-invoked method.
+- Use-case boundaries at the service versus per-operation repository boundaries.
+- Limits arising from proxy type, method visibility/modifiers, threads, and stores.
 
-## 2. Proxy, target và interceptor
+## 2. Proxy, Target, and Interceptor
 
-### Target thực thi nghiệp vụ
+### Target Executes Business Logic
 
-Target là đối tượng chứa thân phương thức, chẳng hạn checkout, validateOrder và recordAttempt. Các phương thức này vẫn thực thi như mã Java thông thường.
+The target is the object containing the method bodies, such as checkout, validateOrder, and recordAttempt. These methods still execute as ordinary Java code.
 
-### Proxy tiếp nhận lời gọi từ bên ngoài
+### Proxy Receives Calls from Outside
 
-Khi hạ tầng AOP được cấu hình phù hợp, Spring có thể cung cấp một proxy ở vị trí dependency mà thành phần khác sử dụng. Proxy áp dụng các advice tương ứng trước khi chuyển lời gọi tới target.
+When AOP infrastructure is properly configured, Spring can provide a proxy in place of the dependency used by other components. The proxy applies the corresponding advice before forwarding the call to the target.
 
-Nếu ứng dụng tự tạo service bằng **new**, đối tượng đó không tự trở thành một bean đã được áp dụng transaction advice.
+If the application instantiates a service manually with **new**, that object does not automatically become a bean with transaction advice applied.
 
-### Interceptor quản lý phạm vi giao dịch
+### Interceptor Manages the Transaction Scope
 
-Với lời gọi đồng bộ, có thể hình dung hoạt động của TransactionInterceptor như sau:
+For a synchronous call, TransactionInterceptor's operation can be pictured as follows:
 
 ~~~text
-1. Xác định phương thức và metadata transaction hiệu lực.
-2. Chọn transaction manager.
-3. Bắt đầu, tham gia, tạm ngưng hoặc từ chối transaction theo propagation.
-4. Gọi phương thức đích.
-5. Xử lý kết quả hoặc exception theo quy tắc transaction.
-6. Hoàn tất phạm vi transaction rồi trả kết quả cho caller.
+1. Determine the method and effective transaction metadata.
+2. Select the transaction manager.
+3. Start, join, suspend, or reject a transaction according to propagation.
+4. Invoke the target method.
+5. Handle the result or exception according to transaction rules.
+6. Complete the transaction scope and return the result to the caller.
 ~~~
 
-Bước 3 không phải lúc nào cũng mở một transaction vật lý mới. REQUIRED có thể tham gia transaction hiện có; SUPPORTS có thể chạy mà không tạo transaction khi chưa có transaction phù hợp.
+Step 3 does not always open a new physical transaction. REQUIRED can join an existing transaction; SUPPORTS can run without creating a transaction when no suitable transaction exists.
 
-Một repository proxy có thể chứa nhiều interceptor phục vụ truy vấn và các tính năng khác. Việc thấy repository là proxy không chứng minh mọi store đều có cùng chính sách transaction mặc định.
+A repository proxy may contain multiple interceptors serving queries and other features. Seeing that a repository is a proxy does not prove every store has the same default transaction policy.
 
-## 3. Hai đường gọi phải phân biệt
+## 3. Two Call Paths to Distinguish
 
-### Gọi qua proxy
+### Calling Through the Proxy
 
 ~~~mermaid
 sequenceDiagram
     participant C as Caller
     participant P as Service proxy
     participant I as TransactionInterceptor
-    participant T as Service đích
+    participant T as Target service
     C->>P: checkout(...)
-    P->>I: xử lý lời gọi
-    I->>I: xác định transaction
+    P->>I: handle call
+    I->>I: determine transaction
     I->>T: checkout(...)
-    T-->>I: kết quả hoặc exception
-    I->>I: hoàn tất phạm vi transaction
-    I-->>C: trả kết quả hoặc ném lỗi
+    T-->>I: result or exception
+    I->>I: complete transaction scope
+    I-->>C: return result or throw error
 ~~~
 
-Ở đây, interceptor có cơ hội áp dụng metadata của checkout trước khi thân phương thức chạy.
+Here, the interceptor has the opportunity to apply checkout's metadata before the method body runs.
 
-### Tự gọi trong target
+### Self-Invocation Within the Target
 
 ~~~text
 Caller
-  → Proxy CheckoutService
-    → Interceptor của checkout
-      → CheckoutService đích
+  → CheckoutService proxy
+    → Interceptor for checkout
+      → Target CheckoutService
         → this.recordAttempt(...)
 ~~~
 
-Lần gọi recordAttempt nằm bên trong target, không đi qua proxy của CheckoutService. Metadata trên recordAttempt không tự tạo thêm một lần xử lý transaction.
+The recordAttempt call happens inside the target without passing through CheckoutService's proxy. Metadata on recordAttempt does not trigger another round of transaction handling.
 
-**Bỏ qua interceptor của phương thức tự gọi không có nghĩa transaction bên ngoài biến mất.** Nếu checkout đang chạy trong một transaction, các thao tác bên trong vẫn có thể dùng tài nguyên đang gắn với transaction đó.
+**Bypassing the self-invoked method's interceptor does not mean the outer transaction disappears.** If checkout is running inside a transaction, operations inside can still use the resource bound to that transaction.
 
-## 4. Ví dụ: REQUIRES_NEW không được kích hoạt do self-invocation
+## 4. Example: REQUIRES_NEW Is Not Triggered Due to Self-Invocation
 
-Giả sử ứng dụng có hai repository:
+Suppose the application has two repositories:
 
 ~~~java
 import org.springframework.data.repository.CrudRepository;
@@ -101,9 +101,9 @@ interface AuditRepository extends CrudRepository<AuditEntry, Long> {
 }
 ~~~
 
-PurchaseOrder và AuditEntry là domain type đã được mapping theo store cụ thể. Các ví dụ trong bài tập trung vào đường gọi, không trình bày toàn bộ entity, schema và cấu hình ứng dụng.
+PurchaseOrder and AuditEntry are domain types mapped for a specific store. The examples in this lesson focus on call paths rather than presenting complete entities, schemas, and application configuration.
 
-Giả định minh họa: quản lý transaction đã được bật; service là Spring bean; repository được cấu hình đúng; các thao tác dùng tài nguyên do transaction manager phù hợp quản lý.
+Illustrative assumptions: transaction management is enabled; the service is a Spring bean; repositories are properly configured; operations use resources managed by an appropriate transaction manager.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -136,75 +136,75 @@ public class CheckoutService {
 }
 ~~~
 
-Kỳ vọng thường gặp là đơn hàng có một transaction, audit có transaction độc lập. Nhưng recordAttempt được tự gọi nên metadata REQUIRES_NEW của nó không được áp dụng trên đường gọi này.
+A common expectation is that the order has one transaction and the audit has an independent transaction. However, recordAttempt is self-invoked, so its REQUIRES_NEW metadata is not applied on this call path.
 
-Nếu caller gọi checkout qua proxy:
+If the caller invokes checkout through the proxy:
 
-1. Interceptor của checkout thiết lập phạm vi transaction ngoài.
-2. orders.save đi qua repository tương ứng.
-3. recordAttempt chạy bằng một lời gọi Java nội bộ, tương đương this.recordAttempt.
-4. Không có lần interceptor nội bộ để tạm ngưng transaction ngoài và mở transaction mới.
-5. Nếu audits tham gia cùng tài nguyên transaction, việc ghi audit có thể nằm trong transaction của checkout.
+1. Checkout's interceptor sets up the outer transaction scope.
+2. orders.save goes through the corresponding repository.
+3. recordAttempt runs as an internal Java call, equivalent to this.recordAttempt.
+4. There is no inner interceptor invocation to suspend the outer transaction and open a new one.
+5. If audits participates in the same transaction resource, the audit write can land inside checkout's transaction.
 
-Không nên mô tả kết quả là “self-invocation làm mất mọi transaction”. Điều bị bỏ qua là **ranh giới transaction khai báo cho phương thức nội bộ**.
+You should not describe the outcome as "self-invocation destroys all transactions." What is skipped is **the transaction boundary declared for the inner method**.
 
-### Nếu checkout không có transaction thì sao?
+### What If checkout Has No Transaction?
 
-Bỏ annotation khỏi checkout vẫn không làm metadata trên recordAttempt được kích hoạt. Tuy nhiên, lời gọi audits.save vẫn có thể đi qua repository proxy riêng.
+Removing the annotation from checkout still does not activate the metadata on recordAttempt. However, the audits.save call can still go through its own repository proxy.
 
-Tùy module và cấu hình, từng thao tác repository có thể có transaction riêng hoặc không có transaction như bạn dự kiến. Dù thế nào, không thể suy ra rằng toàn bộ use case đã được bao trong một transaction chỉ vì các phương thức repository đều chạy thành công.
+Depending on the module and configuration, each repository operation may have its own transaction or have no transaction as you expected. Either way, you cannot conclude that the entire use case was enclosed in a single transaction simply because all repository methods succeeded.
 
-## 5. Metadata nào bị bỏ qua trên lời gọi nội bộ?
+## 5. Which Metadata Is Skipped on Internal Calls?
 
-| Khai báo trên phương thức được tự gọi | Kỳ vọng | Điều không tự xảy ra qua this |
+| Declaration on self-invoked method | Expectation | What does not happen automatically via this |
 | --- | --- | --- |
-| REQUIRES_NEW | Mở transaction độc lập | Không tự tạm ngưng transaction ngoài để tạo ranh giới mới |
-| NOT_SUPPORTED | Chạy ngoài transaction | Không tự tạm ngưng transaction đang có |
-| MANDATORY | Bắt buộc phải có transaction | Không tự thực hiện kiểm tra propagation này |
-| NEVER | Cấm có transaction | Không tự thực hiện kiểm tra propagation này |
-| readOnly | Áp dụng cấu hình đọc | Không thiết lập phạm vi read-only mới từ annotation nội bộ |
-| timeout hoặc isolation | Áp dụng thuộc tính của ranh giới thích hợp | Không được áp dụng chỉ nhờ lời gọi nội bộ |
-| rollbackFor | Áp dụng chính sách rollback riêng | Không có interceptor nội bộ để xử lý exception theo metadata đó |
+| REQUIRES_NEW | Open an independent transaction | Does not suspend the outer transaction to create a new boundary |
+| NOT_SUPPORTED | Run outside a transaction | Does not suspend an active transaction |
+| MANDATORY | Require an existing transaction | Does not perform this propagation check |
+| NEVER | Forbid an existing transaction | Does not perform this propagation check |
+| readOnly | Apply read configuration | Does not establish a new read-only scope from the inner annotation |
+| timeout or isolation | Apply attributes of an appropriate boundary | Not applied merely via an internal call |
+| rollbackFor | Apply a custom rollback policy | No inner interceptor handles exceptions per that metadata |
 
-Ngay cả khi đi qua proxy, không phải mọi thuộc tính đều thay đổi được transaction đang tồn tại. Propagation, transaction manager, quy tắc kiểm tra cấu hình và store quyết định thuộc tính nào thực sự có tác dụng.
+Even when passing through a proxy, not every attribute can alter an already-existing transaction. Propagation, the transaction manager, configuration validation rules, and the store determine which attributes actually take effect.
 
-Read-only cũng không phải cam kết chung rằng mọi store sẽ cấm mọi lệnh ghi. Cách diễn giải và thực thi phụ thuộc hạ tầng dữ liệu.
+Read-only is also not a universal promise that every store blocks all write commands. Interpretation and enforcement depend on the data infrastructure.
 
-### Exception vẫn có thể làm transaction ngoài rollback
+### Exceptions Can Still Cause the Outer Transaction to Roll Back
 
-Nếu recordAttempt được tự gọi rồi ném IllegalStateException thoát ra khỏi checkout, interceptor của checkout vẫn nhận exception đó và áp dụng chính sách rollback của **checkout**.
+If recordAttempt is self-invoked and throws IllegalStateException out of checkout, checkout's interceptor still receives that exception and applies **checkout**'s rollback policy.
 
-Đây không phải bằng chứng annotation trên recordAttempt đã hoạt động. Interceptor ở ranh giới ngoài đang xử lý exception thoát khỏi phương thức ngoài.
+This is not evidence that the annotation on recordAttempt worked. The interceptor at the outer boundary is handling the exception escaping the outer method.
 
-Nếu checkout bắt exception rồi trả về bình thường, interceptor ngoài không còn quan sát được exception đó theo cùng cách. Tuy nhiên, tài nguyên hoặc một lời gọi qua proxy khác có thể đã đánh dấu transaction rollback-only. Bắt exception không bảo đảm transaction vẫn commit được.
+If checkout catches the exception and returns normally, the outer interceptor no longer observes that exception in the same way. However, the resource or another proxied call may have already marked the transaction rollback-only. Catching an exception does not guarantee the transaction can still commit.
 
-## 6. Loại proxy và phương thức quyết định phạm vi chặn
+## 6. Proxy Type and Method Modifiers Determine Interception Scope
 
-Spring có thể sử dụng proxy dựa trên interface hoặc proxy dựa trên class. Không nên suy ra loại proxy thực tế chỉ từ tên service hoặc việc class có annotation.
+Spring can use interface-based proxies or class-based proxies. You should not infer the actual proxy type solely from the service name or the presence of annotations on the class.
 
-| Trường hợp | Giới hạn cần hiểu |
+| Case | Limitation to understand |
 | --- | --- |
-| Proxy dựa trên interface | Điểm vào phải thuộc interface mà proxy cung cấp |
-| Proxy dựa trên class | Cơ chế subclass cần có khả năng ghi đè phương thức để áp dụng advice |
-| Phương thức private | Không phải điểm vào được chặn bằng proxy AOP thông thường |
-| Phương thức static | Không được áp dụng transaction advice như một lời gọi instance qua proxy |
-| Phương thức final | Proxy dựa trên class không thể ghi đè để chặn phương thức đó |
-| Class final | Không thể tạo proxy bằng cách kế thừa class; proxy interface là trường hợp khác |
-| Protected hoặc package-private | Mức hỗ trợ phụ thuộc loại proxy và phiên bản/cấu hình; cần kiểm tra môi trường |
+| Interface-based proxy | The entry point must belong to an interface exposed by the proxy |
+| Class-based proxy | The subclass mechanism must be able to override the method to apply advice |
+| Private method | Not an entry point intercepted by standard AOP proxies |
+| Static method | Transaction advice is not applied as an instance call through a proxy |
+| Final method | A class-based proxy cannot override to intercept that method |
+| Final class | Cannot be proxied by subclassing; interface proxies are a separate case |
+| Protected or package-private | Level of support depends on proxy type and version/configuration; check the environment |
 
-Lựa chọn dễ kiểm soát là đặt ranh giới transaction trên phương thức nghiệp vụ **public** của concrete Spring bean và gọi qua dependency được inject. Nếu dùng interface proxy, phương thức đó cần nằm trong interface được expose.
+A straightforward choice is placing transaction boundaries on **public** business methods of a concrete Spring bean and calling through an injected dependency. If using interface proxies, that method must be part of the exposed interface.
 
-Đổi helper từ private thành public không sửa được self-invocation nếu lời gọi vẫn nằm trong cùng target.
+Changing a helper from private to public does not fix self-invocation if the call still remains within the same target.
 
-### Vị trí đặt annotation
+### Where to Place Annotations
 
-Đặt cấu hình transaction rõ trên implementation giúp việc đọc code và xác định ranh giới dễ hơn. Không nên giả định mọi kiểu proxy hoặc weaving đều xử lý annotation ở interface giống nhau.
+Placing transaction configuration explicitly on the implementation makes reading code and identifying boundaries easier. Do not assume every proxy mode or weaving mechanism handles interface annotations identically.
 
-Annotation cấp class có thể cung cấp mặc định; annotation ở phương thức có thể khai báo cấu hình cụ thể hơn cho phương thức thuộc phạm vi hỗ trợ. Cả hai cách đều không khiến lời gọi this tự quay lại proxy.
+Class-level annotations can supply defaults; method-level annotations can declare more specific settings for methods within the supported scope. Neither makes a `this` call loop back through the proxy.
 
-## 7. Sửa bằng cách tách ranh giới sang bean khác
+## 7. Fixing by Extracting the Boundary to Another Bean
 
-Nếu audit thực sự cần transaction độc lập, có thể tách trách nhiệm sang AuditService.
+If the audit truly needs an independent transaction, you can extract that responsibility into AuditService.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -252,36 +252,36 @@ public class CheckoutService {
 }
 ~~~
 
-Khi auditService là bean được inject với proxy phù hợp, lời gọi đi qua proxy của AuditService và interceptor có cơ hội áp dụng REQUIRES_NEW.
+When auditService is an injected bean with an appropriate proxy, the call goes through AuditService's proxy and the interceptor has the chance to apply REQUIRES_NEW.
 
 ~~~text
-Proxy CheckoutService
-  → Transaction ngoài
-    → CheckoutService đích
-      → Proxy AuditService
-        → Interceptor của recordAttempt
-          → Transaction audit độc lập nếu được hỗ trợ
+CheckoutService proxy
+  → Outer transaction
+    → Target CheckoutService
+      → AuditService proxy
+        → Interceptor for recordAttempt
+          → Independent audit transaction if supported
 ~~~
 
-### Transaction độc lập thay đổi ý nghĩa nghiệp vụ
+### An Independent Transaction Changes Business Semantics
 
-REQUIRES_NEW không chỉ là một cách làm annotation “có tác dụng”. Nó thay đổi quan hệ commit:
+REQUIRES_NEW is not just a trick to make an annotation "take effect." It changes commit relationships:
 
-- Audit có thể commit rồi đơn hàng rollback.
-- Exception từ audit truyền ra ngoài vẫn có thể làm transaction đơn hàng rollback theo chính sách ngoài.
-- Audit có thể không đọc được đơn hàng chưa commit.
-- Khóa ngoại từ audit đến đơn hàng chưa commit có thể gây lỗi hoặc chờ theo hành vi của store.
-- Transaction ngoài có thể vẫn giữ tài nguyên trong khi transaction trong cần tài nguyên khác, làm tăng nhu cầu kết nối và nguy cơ chờ.
+- The audit can commit and then the order can roll back.
+- An exception propagating out from the audit can still cause the order transaction to roll back per the outer policy.
+- The audit might not be able to read the uncommitted order.
+- A foreign key from the audit to an uncommitted order can cause an error or lock wait depending on store behavior.
+- The outer transaction may continue holding resources while the inner transaction needs another resource, increasing connection demand and contention/deadlock risk.
 
-Trong ví dụ, attempt nên biểu diễn một lần thử có định danh độc lập, không mặc định phụ thuộc vào bản ghi đơn hàng chưa commit.
+In the example, attempt should represent an attempt with an independent identifier, not rely by default on an uncommitted order record.
 
-Nếu audit phải xác nhận một đơn hàng **đã commit**, cần thiết kế cơ chế sau commit hoặc outbox phù hợp. Audit được ghi bằng transaction độc lập không tự chứng minh giao dịch đơn hàng đã thành công.
+If the audit must confirm a **committed** order, design an appropriate after-commit or outbox mechanism. An audit written in an independent transaction does not by itself prove the order transaction succeeded.
 
-Nếu yêu cầu là cả đơn hàng và audit phải rollback cùng nhau, một transaction ngoài và helper nội bộ có thể chính là thiết kế đúng. Không chọn REQUIRES_NEW chỉ để tránh self-invocation.
+If the requirement is for both order and audit to roll back together, one outer transaction and an internal helper may be the exact right design. Do not choose REQUIRES_NEW merely to avoid self-invocation.
 
-## 8. Khi self-invocation là cách tổ chức hợp lý
+## 8. When Self-Invocation Is a Reasonable Structure
 
-Self-invocation chỉ gây vấn đề khi bạn trông chờ metadata riêng trên phương thức nội bộ được interceptor áp dụng.
+Self-invocation only causes issues when you expect separate metadata on the inner method to be applied by an interceptor.
 
 ~~~java
 @Service
@@ -300,7 +300,7 @@ public class CheckoutService {
     }
 
     private void validate(PurchaseOrder order) {
-        // Kiểm tra nghiệp vụ thuần Java.
+        // Pure Java business validation.
     }
 
     private void persist(PurchaseOrder order) {
@@ -309,15 +309,15 @@ public class CheckoutService {
 }
 ~~~
 
-Validate và persist ở đây chỉ là các bước triển khai use case, không yêu cầu interceptor riêng. Thao tác repository có thể tham gia transaction ngoài theo cấu hình store và tài nguyên.
+Validate and persist here are simply implementation steps of the use case, requiring no separate interceptor. Repository operations can join the outer transaction according to store and resource configuration.
 
-Ranh giới được diễn đạt rõ: một lời gọi nghiệp vụ công khai tương ứng với phạm vi nhất quán mong muốn. Không cần gắn annotation lên mọi helper.
+The boundary is expressed clearly: one public business call corresponds to the desired consistency scope. There is no need to put annotations on every helper.
 
-## 9. Quản lý transaction theo chương trình
+## 9. Programmatic Transaction Management
 
-Khi cần một ranh giới ngay trong thuật toán, có thể dùng TransactionTemplate thay cho việc dựa vào method interception.
+When a boundary is needed right inside an algorithm, you can use TransactionTemplate instead of relying on method interception.
 
-Ví dụ imperative sau cần PlatformTransactionManager phù hợp. Nếu có nhiều manager, phải chọn đúng manager bằng cấu hình hoặc qualifier.
+The imperative example below requires an appropriate PlatformTransactionManager. If multiple managers exist, select the right one via configuration or qualifier.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -348,91 +348,91 @@ public class AuditWriter {
 }
 ~~~
 
-Ranh giới được thiết lập khi template thực thi callback, không phụ thuộc recordAttempt có được transaction advice chặn hay không. Một helper nội bộ cũng có thể dùng template nếu đó là cấu trúc chương trình phù hợp.
+The boundary is established when the template executes the callback, regardless of whether recordAttempt is intercepted by transaction advice. An internal helper can also use a template if that fits the program structure.
 
-Template vẫn chịu giới hạn của manager và store. Nó không tự tạo transaction phân tán hoặc khiến hai tài nguyên khác nhau trở nên nguyên tử.
+The template is still subject to the limits of the manager and store. It does not automatically create a distributed transaction or make two different resources atomic.
 
-| Cách tiếp cận | Trường hợp phù hợp | Điều cần kiểm soát |
+| Approach | Appropriate use case | What to control |
 | --- | --- | --- |
-| Một transaction ở phương thức service ngoài | Một use case cần cùng commit/rollback | Tài nguyên và repository phải tham gia phù hợp |
-| Tách bean | Có trách nhiệm riêng cần interceptor riêng | Propagation phải phản ánh đúng nghiệp vụ |
-| TransactionTemplate | Cần chỉ rõ một khối mã có transaction | Code phụ thuộc trực tiếp hơn vào API transaction |
-| AspectJ weaving | Hệ thống chủ động sử dụng weaving | Cần hạ tầng weaving và cách kiểm chứng tương ứng |
+| One transaction on outer service method | A use case needing shared commit/rollback | Resources and repositories must join appropriately |
+| Extracting a separate bean | Distinct responsibility needing its own interceptor | Propagation must accurately reflect business rules |
+| TransactionTemplate | Need to mark an explicit code block as transactional | Code depends more directly on the transaction API |
+| AspectJ weaving | System intentionally uses weaving | Requires weaving infrastructure and corresponding verification |
 
-AspectJ weaving có thể áp dụng advice ở những đường gọi khác với proxy AOP, bao gồm self-invocation khi được cấu hình đúng. Gắn annotation thông thường không có nghĩa ứng dụng đã dùng weaving.
+AspectJ weaving can apply advice along call paths different from AOP proxies, including self-invocation when properly configured. Placing an ordinary annotation does not mean the application uses weaving.
 
-Tự inject chính bean hoặc truy xuất proxy hiện hành có thể xuất hiện trong một số thiết kế, nhưng tăng phụ thuộc vào chi tiết AOP. Trước khi dùng, hãy xác định ranh giới đó có thể được diễn đạt rõ bằng service riêng hoặc template hay không.
+Self-injecting the bean itself or accessing the current proxy can appear in some designs, but increases coupling to AOP internals. Before using them, consider whether the boundary can be expressed more clearly via a separate service or a template.
 
-## 10. Repository proxy không thay thế ranh giới use case
+## 10. Repository Proxies Do Not Replace Use-Case Boundaries
 
-Trong Spring Data Commons, cần giữ rõ các vai trò:
-
-~~~text
-Service:     điều phối use case và phạm vi nhất quán mong muốn.
-Repository:  truy cập aggregate hoặc dữ liệu theo abstraction của module.
-Store:       quyết định khả năng transaction và quy tắc dữ liệu thực tế.
-~~~
-
-Xét một use case:
+In Spring Data Commons, keep the roles clear:
 
 ~~~text
-1. Đọc khách hàng.
-2. Tạo đơn hàng.
-3. Cập nhật trạng thái liên quan.
+Service:     orchestrates the use case and the desired consistency scope.
+Repository:  accesses aggregates or data via the module's abstraction.
+Store:       determines actual transaction capabilities and data rules.
 ~~~
 
-Nếu mỗi thao tác repository có transaction riêng, bước 2 có thể đã commit trước khi bước 3 thất bại. Không có gì bảo đảm toàn bộ chuỗi là một đơn vị nguyên tử nếu thiếu transaction ngoài phù hợp.
-
-Đặt transaction ở service giúp diễn đạt ranh giới, nhưng cần kiểm tra thêm:
-
-- Module repository có tham gia loại transaction được chọn không.
-- Repository dùng đúng datasource, session hoặc resource mà manager quản lý không.
-- Có nhiều store hoặc nhiều manager trong cùng đường gọi không.
-- Isolation và cơ chế khóa có đáp ứng yêu cầu cạnh tranh không.
-
-Ngay cả một transaction bao quanh cả ba bước cũng không tự loại bỏ mọi race condition hoặc bảo đảm mọi quy tắc nghiệp vụ.
-
-Hành vi mặc định của repository JPA không phải hợp đồng chung cho mọi repository document, graph hoặc reactive chỉ vì chúng cùng dùng abstraction Spring Data.
-
-## 11. Phạm vi thời gian: thân phương thức kết thúc trước bước commit
-
-Với transaction do proxy mở cho phương thức ngoài, thân phương thức có thể đã trả về bình thường nhưng caller vẫn nhận exception khi interceptor thực hiện commit.
+Consider a use case:
 
 ~~~text
-checkout bắt đầu
-  → gọi repository.save
-  → chạy đến cuối thân checkout
-  → interceptor hoàn tất transaction
-  → commit có thể phát sinh lỗi
-  → caller nhận kết quả hoặc exception
+1. Read customer.
+2. Create order.
+3. Update related state.
 ~~~
 
-Một try/catch đặt quanh save bên trong service có thể không bắt được lỗi chỉ xuất hiện ở commit sau khi phương thức đích trả về.
+If each repository operation has its own transaction, step 2 may already commit before step 3 fails. Nothing guarantees the whole sequence is an atomic unit without an appropriate outer transaction.
 
-Log “thành công” ở cuối thân phương thức không đủ để chứng minh dữ liệu đã commit. Cần quan sát kết quả lời gọi qua proxy và hành vi transaction thực tế.
+Putting a transaction on the service expresses the boundary, but you must also check:
 
-### Hai phạm vi logical tham gia cùng transaction
+- Does the repository module participate in the chosen transaction type?
+- Does the repository use the exact datasource, session, or resource managed by the manager?
+- Are there multiple stores or multiple managers along the same call path?
+- Do isolation and locking mechanisms meet concurrency requirements?
 
-Xét đường gọi qua **hai bean và hai proxy**:
+Even a transaction enclosing all three steps does not automatically eliminate all race conditions or enforce every business rule.
+
+The default behavior of a JPA repository is not a universal contract for every document, graph, or reactive repository just because they share the Spring Data abstraction.
+
+## 11. Timing Scope: The Method Body Finishes Before Commit
+
+With a proxy-opened transaction for an outer method, the method body may return normally while the caller still receives an exception when the interceptor performs commit.
+
+~~~text
+checkout starts
+  → calls repository.save
+  → reaches end of checkout body
+  → interceptor completes transaction
+  → commit may raise an error
+  → caller receives result or exception
+~~~
+
+A try/catch around save inside the service may fail to catch an error that only surfaces at commit time after the target method returns.
+
+Logging "success" at the end of the method body is not enough to prove data committed. You must observe the outcome of the proxied call and actual transaction behavior.
+
+### Two Logical Scopes Joining the Same Transaction
+
+Consider a call path through **two beans and two proxies**:
 
 ~~~text
 OuterService.outer [REQUIRED]
   → InnerService.inner [REQUIRED]
-      → ném RuntimeException
-  → outer bắt exception và tiếp tục
+      → throws RuntimeException
+  → outer catches exception and continues
 ~~~
 
-Trong cấu hình tham gia transaction chung thông thường, interceptor của inner có thể đánh dấu transaction chung là rollback-only. Khi outer đến commit, caller có thể nhận UnexpectedRollbackException theo cơ chế manager vì transaction không thể commit bình thường.
+In standard shared-transaction participation, inner's interceptor can mark the shared transaction rollback-only. When outer reaches commit, the caller can receive UnexpectedRollbackException per the manager's mechanism because the transaction cannot commit normally.
 
-Điều này khác với outer tự gọi helper cùng class: khi self-invocation, không có interceptor nội bộ để áp dụng metadata của helper. Tuy nhiên, tài nguyên vẫn có thể chuyển sang trạng thái lỗi, nên không được suy ra rằng bắt exception luôn cứu được transaction.
+This differs from outer calling a helper in the same class: with self-invocation, there is no inner interceptor to apply the helper's metadata. Still, the resource can transition into an error state, so never infer that catching an exception always rescues the transaction.
 
-Theo chính sách rollback mặc định thường dùng của Spring, RuntimeException và Error dẫn đến rollback; checked exception cần quy tắc phù hợp nếu muốn rollback. Annotation, cấu hình chung và manager có thể làm chính sách hiệu lực khác đi.
+Under Spring's typical default rollback policy, RuntimeException and Error trigger rollback; checked exceptions need explicit rules if rollback is desired. Annotations, global configuration, and managers can alter the effective policy.
 
-## 12. Thread, async và reactive làm thay đổi phạm vi ngữ cảnh
+## 12. Threads, Async, and Reactive Change Context Scope
 
-### Imperative transaction thường gắn với thread
+### Imperative Transactions Are Typically Thread-Bound
 
-Trong mô hình imperative thông thường, ngữ cảnh transaction liên kết với thread. Chuyển việc sang executor không tự truyền transaction hiện tại.
+In the standard imperative model, the transaction context is bound to the thread. Handing work off to an executor does not automatically propagate the current transaction.
 
 ~~~java
 @Transactional
@@ -440,78 +440,78 @@ public void checkout(PurchaseOrder order) {
     orders.save(order);
 
     executor.execute(() -> {
-        // Không tự kế thừa transaction của checkout.
+        // Does not automatically inherit checkout's transaction.
         processLater(order);
     });
 }
 ~~~
 
-Lambda gọi helper cùng target cũng không tự đi qua proxy. Nếu công việc nền cần transaction, cần một điểm vào được quản lý hoặc API transaction theo chương trình phù hợp.
+A lambda calling a helper in the same target also does not pass through a proxy. If background work needs a transaction, it needs a managed entry point or an appropriate programmatic transaction API.
 
-Ngoài ranh giới transaction, phải xác định dữ liệu đã commit hay chưa. Công việc nền có thể bắt đầu trước khi transaction của caller hoàn tất.
+Beyond transaction boundaries, verify whether the data has already committed. Background work may start before the caller's transaction completes.
 
-Nếu dùng @Async, còn phải xem lời gọi có đi qua async proxy không và advice được cấu hình thế nào. Hai annotation đặt cạnh nhau chưa đủ chứng minh đường gọi thực tế.
+If using @Async, also verify whether the call passes through an async proxy and how advice is ordered/configured. Two annotations placed next to each other are not enough to prove the actual call path.
 
-### Reactive transaction dùng ngữ cảnh của pipeline
+### Reactive Transactions Use the Pipeline Context
 
-Reactive transaction dùng ngữ cảnh reactive và manager tương ứng thay vì thread-local theo cách imperative. Một phương thức trả publisher cần được đánh giá cùng thời điểm subscription và pipeline thực sự được thực thi.
+Reactive transactions use the reactive context and corresponding manager rather than thread-locals in the imperative style. A method returning a publisher must be evaluated alongside subscription timing and where the pipeline actually executes.
 
-Self-invocation vẫn ảnh hưởng việc metadata có đi qua proxy hay không. Tuy nhiên, đi qua proxy chỉ là một phần: công việc còn phải thuộc pipeline và phạm vi reactive transaction phù hợp.
+Self-invocation still affects whether metadata passes through a proxy. However, passing through a proxy is only part of it: the work must also belong to the pipeline and the appropriate reactive transaction scope.
 
-Không tạo subscription rời rạc bên trong service rồi giả định mọi thao tác đều thuộc cùng transaction. TransactionTemplate imperative cũng không phải công cụ thay thế tương đương cho quản lý transaction reactive.
+Do not create detached subscriptions inside a service and assume all operations share the same transaction. Imperative TransactionTemplate is also not an equivalent substitute for reactive transaction management.
 
-## 13. Những điểm vào dễ bị hiểu nhầm
+## 13. Entry Points Easily Misunderstood
 
-| Tình huống | Nguyên nhân dễ sai | Hướng xử lý |
+| Situation | Common mistaken assumption | How to handle |
 | --- | --- | --- |
-| Tự new service rồi gọi | Đối tượng không tự có transaction proxy | Gọi bean được quản lý hoặc chủ động dùng API transaction |
-| Annotation trên helper private | Proxy AOP không chặn helper đó | Đặt ranh giới ở phương thức public hoặc dùng template |
-| Đổi helper thành public | Self-invocation vẫn không qua proxy | Thay đổi đường gọi nếu cần interceptor riêng |
-| Đổi inner() thành this.inner() | Hai cách đều là lời gọi nội bộ | Không coi thay đổi cú pháp là thay đổi ranh giới |
-| Gọi transactional helper từ @PostConstruct cùng bean | Callback khởi tạo không phải điểm vào thông thường qua proxy hoàn chỉnh | Dùng tác vụ sau khởi tạo gọi sang bean transactional phù hợp |
-| Có annotation nhưng thiếu hạ tầng transaction | Metadata không tự cấu hình manager | Kiểm tra cơ chế kích hoạt và manager được chọn |
-| Có proxy nhưng không có metadata hiệu lực | Proxy có thể phục vụ tính năng khác | Kiểm tra advisor và method thực sự được gọi |
-| Dùng manager của store A để ghi store B | Không cùng resource transaction chỉ vì ở cùng service | Đối chiếu manager với tài nguyên của từng repository |
+| Instantiating service with new and calling it | Object does not automatically get a transaction proxy | Call a managed bean or explicitly use a transaction API |
+| Annotation on private helper | AOP proxy does not intercept that helper | Place boundary on public method or use a template |
+| Changing helper to public | Self-invocation still bypasses the proxy | Change call path if a separate interceptor is needed |
+| Changing inner() to this.inner() | Both are internal calls | Do not treat a syntax change as a boundary change |
+| Calling transactional helper from @PostConstruct in same bean | Initialization callbacks are not normal entry points through a complete proxy | Use a post-init task calling an appropriate transactional bean |
+| Annotation present but transaction infrastructure missing | Metadata does not auto-configure a manager | Check activation mechanism and selected manager |
+| Proxy exists but effective metadata is absent | Proxy may serve another feature | Inspect advisors and the actual invoked method |
+| Using store A's manager to write store B | Not the same transaction resource just by being in the same service | Reconcile the manager with each repository's resource |
 
-@EnableTransactionManagement có thể bật hạ tầng annotation-driven trong ứng dụng cấu hình tường minh; một số môi trường có cơ chế cấu hình tự động. Trong cả hai trường hợp vẫn phải có manager phù hợp và khả năng tham gia transaction của store.
+@EnableTransactionManagement can enable annotation-driven infrastructure in explicitly configured applications; some environments have auto-configuration mechanisms. In both cases, an appropriate manager and store transaction participation capability are still required.
 
-## 14. Xác minh ranh giới bằng đường gọi và dữ liệu
+## 14. Verifying Boundaries by Call Path and Data
 
-Khi cần đánh giá một trường hợp cụ thể:
+When evaluating a specific case:
 
-1. Xác định caller nhận bean từ Spring hay tự tạo đối tượng.
-2. Vẽ đường gọi, đánh dấu service proxy, repository proxy và self-invocation.
-3. Kiểm tra method có thuộc interface và phạm vi có thể được proxy chặn không.
-4. Xác định metadata hiệu lực, propagation và manager.
-5. Đối chiếu manager với tài nguyên mà repository sử dụng.
-6. Quan sát begin, join, suspend, rollback và commit bằng log hạ tầng thích hợp.
-7. Kiểm tra dữ liệu sau khi lời gọi đã hoàn tất, thay vì chỉ kiểm tra thân phương thức.
+1. Determine whether the caller receives a Spring bean or constructs the object manually.
+2. Trace the call path, marking service proxies, repository proxies, and self-invocation.
+3. Check whether the method belongs to the interface and scope interceptable by the proxy.
+4. Determine effective metadata, propagation, and manager.
+5. Reconcile the manager with the resources used by the repositories.
+6. Observe begin, join, suspend, rollback, and commit using appropriate infrastructure logs.
+7. Inspect data after the call has completely finished, rather than only inside the method body.
 
-Các tình huống kiểm chứng có ý nghĩa:
+Meaningful verification scenarios:
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Gọi từ bean khác qua proxy | Interceptor tham gia đúng điểm vào |
-| Tự gọi method gắn REQUIRES_NEW | Không có transaction độc lập chỉ nhờ metadata nội bộ |
-| Chuyển lời gọi sang bean khác | Propagation được áp dụng đúng theo manager và yêu cầu |
-| Ném lỗi sau thao tác lưu | Dữ liệu rollback hoặc còn lại đúng theo ranh giới |
-| Lỗi khi commit | Caller nhận thất bại dù thân phương thức đã kết thúc |
-| Chuyển việc qua executor | Không nhầm transaction của caller với transaction công việc nền |
+| Calling from another bean through proxy | Interceptor engages at the right entry point |
+| Self-invoking a method marked REQUIRES_NEW | No independent transaction arises from internal metadata alone |
+| Moving the call to another bean | Propagation applies accurately per manager and requirements |
+| Throwing an error after a save | Data rolls back or remains according to the boundary |
+| Commit-time failure | Caller receives failure even though the method body completed |
+| Offloading work to an executor | Do not confuse caller's transaction with background task's transaction |
 
-Khi viết integration test, tránh để transaction của chính test vô tình cung cấp ngữ cảnh mà production không có. Test gọi trực tiếp target hoặc bao toàn bộ trường hợp trong transaction có thể che mất lỗi proxy hoặc ranh giới service.
+When writing integration tests, avoid letting the test's own transaction inadvertently supply a context that production lacks. Tests calling the target directly or wrapping the entire case in a transaction can hide proxy or service-boundary bugs.
 
-Phép kiểm chứng cần phản ánh cả đường gọi và thời điểm xác nhận dữ liệu của tình huống thực tế. Không nên dùng một kiểm tra “transaction đang active” làm bằng chứng duy nhất rằng propagation độc lập đã hoạt động.
+Verification must reflect both the call path and the data-confirmation timing of the real scenario. Do not use a single "transaction active" check as sole proof that independent propagation worked.
 
-## 15. Bài tập áp dụng
+## 15. Applied Exercise
 
-Cho use case tạo đơn hàng, ghi audit về một lần thử và cập nhật dữ liệu liên quan:
+Given a use case that creates an order, records an audit of the attempt, and updates related data:
 
-1. Vẽ đường gọi hiện tại, phân biệt proxy và target.
-2. Chỉ ra metadata nào được interceptor xử lý và metadata nào nằm trên self-invocation.
-3. Xác định audit phải commit cùng đơn hàng hay được phép tồn tại sau khi đơn hàng rollback.
-4. Chọn một transaction ngoài, service riêng hoặc template theo yêu cầu đó.
-5. Giải thích kết quả khi audit lỗi, đơn hàng lỗi và commit lỗi.
-6. Xác định manager, repository và resource của từng bước.
-7. Nếu có công việc bất đồng bộ, xác định transaction riêng và điều kiện dữ liệu sẵn sàng.
+1. Trace the current call path, distinguishing proxy and target.
+2. Identify which metadata is processed by an interceptor and which sits on self-invocation.
+3. Decide whether the audit must commit with the order or is allowed to persist after the order rolls back.
+4. Choose one outer transaction, separate service, or template according to that requirement.
+5. Explain outcomes when the audit fails, the order fails, and commit fails.
+6. Identify the manager, repository, and resource for each step.
+7. If there is asynchronous work, define its separate transaction and data-readiness condition.
 
-Thiết kế đúng cần giải thích được cả đường gọi lẫn kết quả commit/rollback. Annotation thể hiện ý định cấu hình; hiệu lực thực tế cần interceptor xử lý đúng lời gọi và store hỗ trợ phạm vi transaction đã chọn.
+A sound design must explain both the call path and commit/rollback outcomes. Annotations express configuration intent; actual enforcement requires an interceptor handling the right call and a store supporting the chosen transaction scope.

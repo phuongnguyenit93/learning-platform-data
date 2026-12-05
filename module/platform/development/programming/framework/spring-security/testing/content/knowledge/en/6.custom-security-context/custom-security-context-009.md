@@ -1,57 +1,57 @@
-# Giữ factory đơn giản và tránh truy cập hệ thống bên ngoài ngoài ý muốn
+# Keeping Factories Simple and Avoiding Unintended External System Calls
 
-## 1. Factory chỉ nên lắp ráp danh tính cho test
+## 1. A Factory Should Only Assemble an Identity for the Test
 
-Một `WithSecurityContextFactory` thường được gọi trong quá trình Spring Test chuẩn bị context, trước khi thân phương thức `@Test` chạy. Nếu factory gọi API identity provider, lấy access token thật, tạo tài khoản trên hệ thống dùng chung, gửi email hoặc ghi dữ liệu nghiệp vụ vào một dịch vụ bên ngoài, mỗi lần chạy test có thể tạo side effect khó kiểm soát. Test cũng có thể phụ thuộc mạng, credential môi trường, trạng thái hệ thống bên ngoài hoặc thứ tự chạy.
+A `WithSecurityContextFactory` is typically invoked while Spring Test prepares the context, before the `@Test` method body runs. If a factory calls an identity provider API, fetches a real access token, provisions accounts on a shared system, sends emails, or writes business data to an external service, every test run can introduce hard-to-control side effects. Tests also become coupled to the network, environment credentials, external system state, or execution order.
 
-Factory nên có một nhiệm vụ nhỏ: đọc tham số annotation và/hoặc fixture cục bộ, tạo principal cùng authorities, rồi trả về một `SecurityContext` mới. Nó không nên trở thành nơi chạy quy trình đăng nhập thật hay khởi tạo toàn bộ dữ liệu nghiệp vụ.
+A factory should have one small job: read annotation parameters and/or local fixtures, construct a principal and authorities, and return a fresh `SecurityContext`. It should not become the place that executes real login flows or initializes entire business datasets.
 
-Trong module **SPRING_SECURITY_TESTING**, ta dùng `spring-security-test` để mô phỏng danh tính và kiểm chứng phân quyền trên Servlet hoặc Reactive. Bài này hướng dẫn cách giữ custom factory đơn giản, tất định và an toàn cho test; khi cần xác minh hệ thống xác thực bên ngoài, ta chuyển trách nhiệm đó sang một integration test được thiết kế riêng.
+In the **SPRING_SECURITY_TESTING** module, we use `spring-security-test` to simulate identities and verify authorization on Servlet or Reactive stacks. This lesson shows how to keep custom factories small, deterministic, and test-safe; when verifying an external authentication system is required, move that responsibility to a dedicated integration test.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt việc tạo security context giả lập với quy trình xác thực thật.
-- Nhận diện side effect và phụ thuộc môi trường không nên đặt trong factory.
-- Chọn giữa annotation tự mô tả, fixture in-memory, test bean hoặc service cục bộ.
-- Thiết kế factory nhỏ, không ghi dữ liệu, không gọi mạng và tạo context mới mỗi lần.
-- Kiểm tra lỗi fixture rõ ràng và giữ test được phép/bị từ chối có thể tái lập.
-- Tách test authorization khỏi integration test xác minh password, JWT, OAuth2/OIDC hoặc identity provider.
+- Distinguish simulating a security context from running a real authentication process.
+- Identify side effects and environment dependencies that do not belong inside a factory.
+- Choose between self-describing annotations, in-memory fixtures, test beans, or local services.
+- Design small factories that do not write data, make network calls, and always create a new context per call.
+- Surface fixture errors clearly and keep allowed/denied tests reproducible.
+- Separate authorization tests from integration tests verifying passwords, JWTs, OAuth2/OIDC, or identity providers.
 
-## 2. Ranh giới trách nhiệm của factory
+## 2. Responsibility Boundaries of a Factory
 
-Một factory thường thực hiện các bước sau:
+A factory typically performs these steps:
 
-1. Đọc các giá trị đã khai báo trên annotation.
-2. Lấy fixture từ nguồn cục bộ, xác định principal và tập authorities.
-3. Tạo `Authentication` phù hợp với hợp đồng của ứng dụng.
-4. Tạo `SecurityContext` mới, gắn authentication và trả về.
+1. Read the values declared on the annotation.
+2. Fetch a fixture from a local source, determining the principal and authority set.
+3. Construct an `Authentication` matching the application's contract.
+4. Create a new `SecurityContext`, attach the authentication, and return it.
 
 ```mermaid
 flowchart TD
-    A[Annotation test] --> B[WithSecurityContextFactory]
+    A[Test annotation] --> B[WithSecurityContextFactory]
     C[Local immutable fixture / test bean] --> B
     B --> D[Principal + authorities]
     D --> E[Authentication]
-    E --> F[SecurityContext mới]
-    F --> G[Spring Security Test cài context]
+    E --> F[New SecurityContext]
+    F --> G[Spring Security Test installs context]
     G --> H[Service / MockMvc / WebTestClient test]
-    B -. không gọi .-> X[Remote IdP / API / email / production database]
+    B -. does not call .-> X[Remote IdP / API / email / production database]
 ```
 
-| Nên làm trong factory | Nên đặt ở nơi khác |
+| What belongs in the factory | What belongs elsewhere |
 | --- | --- |
-| Chuyển `userId`, `tenantId` từ annotation thành principal | Tạo tài khoản thật trên identity provider |
-| Ánh xạ role/permission thành `GrantedAuthority` | Gửi password qua `AuthenticationManager` để test đăng nhập thật |
-| Đọc fixture in-memory bất biến | Gọi API bên ngoài để lấy access token |
-| Dùng bean mapper/policy thuần để tạo authorities | Gửi email, tạo hóa đơn, thanh toán hoặc ghi dữ liệu nghiệp vụ |
-| Tạo JWT/OIDC object giả lập trong test nếu mục tiêu là authorization | Xác minh chữ ký JWT, issuer, audience hoặc OIDC flow thật |
-| Ném lỗi rõ ràng khi annotation tham chiếu fixture không tồn tại | Tự tạo hoặc sửa dữ liệu trên hệ thống dùng chung |
+| Turn `userId` and `tenantId` from the annotation into a principal | Create real accounts on an identity provider |
+| Map roles/permissions into `GrantedAuthority` | Submit passwords through `AuthenticationManager` to test real login |
+| Read immutable in-memory fixtures | Call external APIs to fetch access tokens |
+| Use pure mapper/policy beans to build authorities | Send emails, create invoices, make payments, or write domain data |
+| Build mock JWT/OIDC objects in tests when testing authorization | Verify real JWT signatures, issuer, audience, or OIDC flows |
+| Throw a clear error when an annotation references a missing fixture | Create or mutate data in shared systems |
 
-Factory có thể được Spring tiêm bean qua test context, nhưng khả năng inject không có nghĩa mọi service đều nên được gọi ở đây. Chỉ đưa dependency vào khi nó giúp dựng đúng danh tính và có hành vi cục bộ, dễ kiểm soát.
+Spring can inject beans into a factory from the test context, yet injectability does not mean every service should be called there. Only inject a dependency when it helps build the right identity and behaves locally and predictably.
 
-## 3. Ví dụ: annotation và factory chỉ dùng fixture cục bộ
+## 3. Example: Annotation and Factory Using Only Local Fixtures
 
-Giả sử API hóa đơn yêu cầu principal có `userId`, `tenantId` và quyền `invoice:read`. Ta định nghĩa principal ở mã ứng dụng:
+Suppose an invoicing API requires a principal with `userId`, `tenantId`, and the `invoice:read` permission. We define the principal in application code:
 
 ```java
 package com.example.security;
@@ -68,7 +68,7 @@ public record TenantPrincipal(String userId, String username, String tenantId)
 }
 ```
 
-Annotation trong `src/test/java` chỉ định danh tính cần dùng:
+Annotation in `src/test/java` specifying the identity to use:
 
 ```java
 package com.example.security;
@@ -91,9 +91,9 @@ public @interface WithLocalIdentity {
 }
 ```
 
-### 3.1. Định nghĩa fixture in-memory
+### 3.1. Defining an In-Memory Fixture
 
-Tạo một abstraction nhỏ chỉ phục vụ việc tìm fixture:
+Create a small abstraction solely for looking up fixtures:
 
 ```java
 package com.example.security;
@@ -120,7 +120,7 @@ public interface TestIdentityCatalog {
 }
 ```
 
-Trong test context, cung cấp một bean in-memory với dữ liệu cố định:
+In the test context, supply an in-memory bean with fixed data:
 
 ```java
 package com.example.security;
@@ -155,9 +155,9 @@ public class LocalIdentityTestConfiguration {
 }
 ```
 
-Map fixture được tạo một lần trong test context và không bị sửa. `find` chỉ đọc map, không truy cập database, mạng hoặc dịch vụ bên ngoài. Nếu fixture không có cặp username/tenant được yêu cầu, catalog trả `Optional.empty()` để factory báo lỗi rõ ràng.
+The fixture map is built once in the test context and never mutated. `find` only reads the map, accessing no database, network, or external service. If the requested username/tenant pair is missing from the fixture, the catalog returns `Optional.empty()` so the factory reports a clear error.
 
-### 3.2. Factory nhỏ, không có side effect
+### 3.2. A Small Factory Without Side Effects
 
 ```java
 package com.example.security;
@@ -180,8 +180,8 @@ public final class LocalIdentityFactory
         TestIdentity identity = identityCatalog
                 .find(marker.username(), marker.tenantId())
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Không có test identity: " + marker.username()
-                                + " trong " + marker.tenantId()));
+                        "No test identity found: " + marker.username()
+                                + " in " + marker.tenantId()));
 
         TenantPrincipal principal = new TenantPrincipal(
                 identity.userId(), identity.username(), identity.tenantId());
@@ -197,9 +197,9 @@ public final class LocalIdentityFactory
 }
 ```
 
-Factory chỉ tra cứu fixture, lắp ráp principal và authentication, rồi trả context mới. Nó không giữ state mutable, không tự tạo bean, không ghi dữ liệu và không gọi API. Nếu fixture sai, test thất bại ngay khi chuẩn bị security context với thông báo có username và tenant để người viết test sửa.
+The factory only looks up the fixture, assembles the principal and authentication, and returns a fresh context. It holds no mutable state, instantiates no beans manually, writes no data, and calls no APIs. If the fixture is wrong, the test fails immediately during security context setup with a message naming the username and tenant so the author can fix it.
 
-### 3.3. Dùng fixture trong `MockMvc`
+### 3.3. Using the Fixture in `MockMvc`
 
 ```java
 @SpringBootTest
@@ -226,13 +226,13 @@ class InvoiceAuthorizationTests {
 }
 ```
 
-Ví dụ giả định endpoint kiểm tra `invoice:read` và so sánh tenant trong `TenantPrincipal`. Cần import `@Import`, `@Autowired`, `@SpringBootTest`, `@AutoConfigureMockMvc`, `MockMvc`, các request builder/matcher và `@Test`. `@Import` đưa test configuration vào application context; Spring Security Test tạo context cho từng test method.
+This example assumes the endpoint checks `invoice:read` and compares the tenant on `TenantPrincipal`. Import `@Import`, `@Autowired`, `@SpringBootTest`, `@AutoConfigureMockMvc`, `MockMvc`, the request builders/matchers, and `@Test`. `@Import` registers the test configuration in the application context; Spring Security Test creates the context for each test method.
 
-Nếu không cần lookup theo username/tenant, có thể làm factory còn đơn giản hơn bằng cách lấy trực tiếp `userId`, `tenantId` và `permissions` từ annotation rồi tạo principal. Chỉ dùng catalog khi fixture tập trung giúp quản lý dữ liệu dễ hơn hoặc cần nhiều test dùng chung một tập identity đã định nghĩa.
+If you do not need lookup by username/tenant, you can make the factory even simpler by reading `userId`, `tenantId`, and `permissions` directly from the annotation to build the principal. Use a catalog only when centralized fixtures make data easier to manage or when many tests share a defined set of identities.
 
-## 4. Những side effect nên tránh
+## 4. Side Effects to Avoid
 
-### 4.1. Không gọi identity provider để lấy token trong factory
+### 4.1. Do Not Call an Identity Provider for Tokens Inside a Factory
 
 Anti-pattern:
 
@@ -241,25 +241,25 @@ Anti-pattern:
 public SecurityContext createSecurityContext(WithExternalUser marker) {
     String accessToken = identityProviderClient.login(
             marker.username(), marker.password());
-    // Parse token rồi tạo Authentication...
+    // Parse token and create Authentication...
 }
 ```
 
-Factory trên phụ thuộc mạng, credential, trạng thái identity provider và thời gian phản hồi. Khi nhà cung cấp gián đoạn, test authorization cũng thất bại dù policy trong ứng dụng không thay đổi. Nó còn có thể tạo session hoặc token thật không được thu hồi.
+That factory depends on the network, credentials, identity provider availability, and response latency. When the provider experiences downtime, authorization tests fail even though application policies did not change. It can also leave behind real sessions or tokens that are never revoked.
 
-Nếu mục tiêu chỉ là kiểm tra controller có đọc claim và áp dụng quyền đúng không, tạo `Jwt`/`JwtAuthenticationToken` giả lập bằng `jwt()` hoặc factory cục bộ. Nếu mục tiêu là xác minh login/token thật, viết integration test riêng gửi request qua filter/provider/decoder; test đó nên quản lý credential, môi trường và cleanup rõ ràng.
+If the goal is solely to verify that a controller reads claims and enforces permissions properly, construct a mock `Jwt`/`JwtAuthenticationToken` via `jwt()` or a local factory. If the goal is to verify real login or token exchange, write a dedicated integration test sending requests through the filter/provider/decoder; that test should explicitly manage credentials, environment setup, and cleanup.
 
-### 4.2. Không ghi dữ liệu nghiệp vụ khi dựng context
+### 4.2. Do Not Write Business Data While Building Context
 
-Tránh để factory tạo user, tạo tenant, phát hành hóa đơn, gửi email hoặc cập nhật trạng thái tài khoản. Các thao tác này làm việc chuẩn bị authentication có side effect ngoài phạm vi của nó. Nếu test cần dữ liệu nghiệp vụ, seed bằng `@Sql`, repository fixture, factory dữ liệu hoặc service test chuyên biệt trước khi test chạy.
+Avoid letting a factory create users, create tenants, issue invoices, send emails, or update account status. Such operations give authentication setup side effects beyond its scope. If a test needs business data, seed it via `@Sql`, a repository fixture, a data factory, or a dedicated test service before the test runs.
 
-Nếu factory cần đọc dữ liệu từ local database để xác định membership, hãy giữ thao tác read-only, dùng test database cô lập và chọn `setupBefore` phù hợp với thời điểm seed. Không gọi production database hoặc một hệ thống dùng chung chỉ để tạo principal cho test.
+If a factory must read data from a local database to determine membership, keep it read-only, use an isolated test database, and choose a `setupBefore` timing aligned with seeding. Never call a production database or a shared environment merely to build a test principal.
 
-### 4.3. Không dùng thời gian hoặc random không kiểm soát
+### 4.3. Do Not Use Uncontrolled Wall-Clock Time or Randomness
 
-Một factory tạo claim `exp`, nonce hoặc user ID ngẫu nhiên theo thời gian có thể làm test khó tái lập. Nếu claim cần thời gian, inject một `Clock` cố định trong test configuration hoặc dùng giá trị thời gian cố định. Nếu cần ID giả, dùng giá trị xác định trong annotation/fixture. Đừng gọi random service hoặc sinh dữ liệu mới không có lý do cho mỗi lần test.
+A factory generating `exp` claims, nonces, or random user IDs from current time can make tests hard to reproduce. If a claim needs time, inject a fixed `Clock` in test configuration or use fixed timestamps. If fake IDs are needed, use deterministic values in the annotation/fixture. Do not call random services or generate arbitrary new data on every test run.
 
-Ví dụ clock cố định:
+Fixed clock example:
 
 ```java
 @TestConfiguration
@@ -273,47 +273,47 @@ class FixedClockConfiguration {
 }
 ```
 
-Factory có thể dùng `testClock.instant()` khi dựng claims có thời hạn. Cần import `Clock`, `Instant`, `ZoneOffset` và `@Bean`. Test sẽ ổn định qua các lần chạy vì không phụ thuộc đồng hồ máy.
+The factory can use `testClock.instant()` when constructing time-bounded claims. Import `Clock`, `Instant`, `ZoneOffset`, and `@Bean`. Tests remain deterministic across runs because they do not depend on the machine's clock.
 
-## 5. Khi nào được phép dùng bean hoặc database?
+## 5. When Is Using a Bean or Database Acceptable?
 
-Không phải mọi dependency đều bị cấm. Điều quan trọng là factory có tạo side effect hoặc phụ thuộc không cần thiết hay không.
+Not every dependency is forbidden. What matters is whether the factory introduces side effects or unnecessary coupling.
 
-| Dependency | Có thể dùng? | Điều kiện |
+| Dependency | Acceptable? | Conditions |
 | --- | --- | --- |
-| Fixture in-memory bất biến | Rất phù hợp | Dữ liệu nhỏ, xác định và chỉ đọc |
-| Mapper thuần ánh xạ role/permission | Phù hợp | Không gọi mạng hoặc sửa trạng thái |
-| `Clock` được cố định trong test | Phù hợp | Cùng một test cho kết quả xác định |
-| Mockito stub hoặc bean test local | Phù hợp | Hành vi được khai báo rõ và không có side effect |
-| Repository trên test database | Có thể | Chỉ đọc trong factory; dữ liệu được seed và cô lập đúng lifecycle |
-| Local service có transaction/side effect | Cân nhắc | Ưu tiên chuyển setup sang fixture trước khi factory chạy |
-| Remote REST/gRPC client | Tránh trong factory | Chỉ dùng trong integration test chuyên biệt nếu mục tiêu yêu cầu |
-| Identity provider/token endpoint thật | Không dùng để dựng context mock | Kiểm tra trong test xác thực end-to-end riêng |
-| Email, payment, message broker production | Không | Dùng stub/container/test double nếu cần kiểm thử tích hợp |
+| Immutable in-memory fixture | Highly suitable | Small, deterministic, read-only data |
+| Pure role/permission mapper | Suitable | No network calls or state mutation |
+| Fixed `Clock` in tests | Suitable | Same test yields deterministic results |
+| Mockito stub or local test bean | Suitable | Behavior is explicitly declared and side-effect-free |
+| Repository against a test database | Acceptable | Read-only inside factory; data seeded and isolated per lifecycle |
+| Local service with transactions/side effects | Think twice | Prefer moving setup to a fixture before the factory runs |
+| Remote REST/gRPC client | Avoid in factory | Reserve for dedicated integration tests when needed |
+| Real identity provider/token endpoint | Do not use to build mock contexts | Test in dedicated end-to-end authentication tests |
+| Production email, payment, or message broker | No | Use stubs/containers/test doubles when integration testing is required |
 
-Nếu test cần chứng minh membership service thực sự từ chối user không thuộc tenant, có thể viết test riêng cho service hoặc integration test với test database. Đừng biến mọi test controller thành một cuộc gọi tới database hoặc remote directory chỉ vì factory có thể inject bean.
+If a test needs to prove a membership service actually rejects non-members, write a dedicated unit test for that service or an integration test against a test database. Do not turn every controller test into a database or remote directory call just because the factory supports bean injection.
 
-## 6. Giữ lỗi fixture rõ ràng, không biến thành lỗi authorization
+## 6. Keep Fixture Errors Distinct from Authorization Denials
 
-Hai tình huống cần phân biệt:
+Two situations must remain distinct:
 
-- **Fixture không hợp lệ:** annotation yêu cầu user không tồn tại trong catalog, factory không thể tạo context. Test nên thất bại ngay với lỗi setup có thông tin cụ thể.
-- **Fixture hợp lệ nhưng không đủ quyền:** factory tạo authentication thành công, request được xử lý và policy trả `403`.
+- **Invalid fixture:** the annotation requests a user absent from the catalog, so the factory cannot build a context. The test should fail immediately with an informative setup error.
+- **Valid fixture with insufficient permissions:** the factory creates the authentication successfully, the request runs, and the policy returns `403`.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Kịch bản | Catalog | Authorities | Kết quả mong đợi |
+| Scenario | Catalog | Authorities | Expected outcome |
 | --- | --- | --- | --- |
-| `alice` thuộc `tenant-a` | Có | `invoice:read` | Request đúng tenant được phép |
-| `bob` thuộc `tenant-b` | Có | `invoice:read` | Request đến `tenant-a` bị `403` |
-| `carol` thuộc `tenant-a` | Có | Rỗng | Request bị `403` vì thiếu quyền |
-| `ghost` thuộc `tenant-a` | Không có | Không tạo được | Factory thất bại khi chuẩn bị test |
+| `alice` in `tenant-a` | Present | `invoice:read` | Request for matching tenant is allowed |
+| `bob` in `tenant-b` | Present | `invoice:read` | Request to `tenant-a` returns `403` |
+| `carol` in `tenant-a` | Present | Empty | Request returns `403` due to missing permission |
+| `ghost` in `tenant-a` | Missing | Cannot create | Factory fails during test preparation |
 
-Không dùng `403` để che giấu việc factory không tìm thấy fixture. Ngược lại, cũng không bắt factory ném exception chỉ vì người dùng hợp lệ thiếu authority; trường hợp đó phải đi qua policy để kiểm tra hành vi từ chối.
+Never use `403` to hide that the factory could not find a fixture. Conversely, never make the factory throw an exception just because a valid user lacks an authority; that case must reach the policy so denial behavior is tested.
 
-### 6.1. Kiểm tra factory riêng nếu cần
+### 6.1. Unit Testing the Factory or Catalog When Needed
 
-Có thể test catalog và mapper như unit test thuần, không khởi động server:
+You can test the catalog and mapper as pure unit tests without booting a server:
 
 ```java
 @Test
@@ -326,30 +326,30 @@ void catalogReturnsOnlyMatchingTenant() {
 }
 ```
 
-Đây là kiểm tra fixture lookup; cần import `Optional` và AssertJ. Nếu muốn test trực tiếp factory có field `@Autowired`, chạy factory trong Spring test context hoặc thiết kế phần ánh xạ thành một hàm/helper thuần có thể kiểm thử độc lập. Không tự `new` factory rồi mong Spring tự inject các field.
+This tests fixture lookup; import `Optional` and AssertJ. If you want to test a factory with `@Autowired` fields directly, run it inside a Spring test context or extract the mapping logic into a pure helper function that can be tested independently. Do not manually `new` the factory and expect Spring to inject its fields.
 
-## 7. Tách authorization test và authentication integration test
+## 7. Separating Authorization Tests from Authentication Integration Tests
 
-Hai loại test trả lời hai câu hỏi khác nhau:
+The two test categories answer two different questions:
 
-| Mục tiêu | Kỹ thuật | Điều được xác minh |
+| Goal | Technique | What is verified |
 | --- | --- | --- |
-| Endpoint cho phép người có đúng quyền và tenant | `@WithSecurityContext`, `MockMvc` | Authorization và xử lý request sau khi đã có authentication |
-| Controller đọc đúng claim JWT | `jwt()`/`mockJwt()` hoặc `JwtAuthenticationToken` giả | Logic xử lý principal/claims và policy |
-| Controller nhận đúng `OidcUser` | `oidcLogin()`/`mockOidcLogin()` | Mapping principal OIDC và authorization |
-| Password được xác minh đúng | Gửi credentials qua authentication filter/provider | Password encoder, provider và entry point |
-| JWT signature, issuer, audience, expiration được xác minh | Request bearer token qua Resource Server decoder/validator | Quy trình xác thực access token |
-| OAuth2 authorization code/OIDC login hoạt động | Integration test với authorization server test hoặc môi trường chuyên dụng | Redirect, code exchange, token validation và user info |
+| Endpoint allows users with the right permissions and tenant | `@WithSecurityContext`, `MockMvc` | Authorization and request handling once authenticated |
+| Controller reads JWT claims properly | `jwt()`/`mockJwt()` or mock `JwtAuthenticationToken` | Principal/claim handling and policy logic |
+| Controller receives the right `OidcUser` | `oidcLogin()`/`mockOidcLogin()` | OIDC principal mapping and authorization |
+| Password is verified properly | Send credentials through authentication filter/provider | Password encoder, provider, and entry point |
+| JWT signature, issuer, audience, expiration are verified | Send bearer token through Resource Server decoder/validator | Access token verification flow |
+| OAuth2 authorization code/OIDC login works | Integration test against a test authorization server or dedicated env | Redirects, code exchange, token validation, and user info |
 
-Một test dùng `@WithSecurityContext` có thể kiểm tra sâu authorization nhưng không chứng minh đăng nhập thật. Một integration test xác thực có thể tốn thời gian và phụ thuộc môi trường; không cần dùng nó cho mọi ca kiểm tra `hasAuthority`. Tách hai lớp giúp test nhanh, ổn định và vẫn có coverage cho quy trình xác thực ở nơi thích hợp.
+A test using `@WithSecurityContext` can thoroughly test authorization without proving real login. A full authentication integration test can be slower and environment-dependent; you do not need it for every `hasAuthority` check. Separating the two layers keeps tests fast and reliable while maintaining coverage of real authentication where it belongs.
 
-## 8. Servlet, Reactive và request-scoped authentication
+## 8. Servlet, Reactive, and Request-Scoped Authentication
 
 ### Servlet `MockMvc`
 
-`@WithSecurityContext` phù hợp khi toàn bộ test method dùng một identity. Nếu một test cần nhiều identity, dùng `.with(authentication(...))` cho từng request. `@AutoConfigureMockMvc` thường tích hợp security filter chain; nếu tự dựng `MockMvc`, áp dụng `.apply(springSecurity())`.
+`@WithSecurityContext` works well when an entire test method uses one identity. If one test needs multiple identities, use `.with(authentication(...))` per request. `@AutoConfigureMockMvc` normally integrates the security filter chain; when building `MockMvc` manually, apply `.apply(springSecurity())`.
 
-Ví dụ request-scoped auth:
+Request-scoped auth example:
 
 ```java
 Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
@@ -361,11 +361,11 @@ mvc.perform(get("/api/tenants/tenant-a/invoices")
     .andExpect(status().isOk());
 ```
 
-Đoạn này tạo token giả lập cho request hiện tại; nó không gọi factory, không ghi dữ liệu và không đi qua password authentication. Cần static import `SecurityMockMvcRequestPostProcessors.authentication` cùng request builder/matcher.
+This snippet builds a mock token for the current request; it invokes no factory, writes no data, and skips password authentication. Statically import `SecurityMockMvcRequestPostProcessors.authentication` along with request builders and matchers.
 
 ### Reactive `WebTestClient`
 
-WebFlux sử dụng Reactor Context. Dùng `mockAuthentication(...)` để cấp authentication cho pipeline request:
+WebFlux uses the Reactor Context. Use `mockAuthentication(...)` to supply authentication for the request pipeline:
 
 ```java
 webTestClient.mutateWith(mockAuthentication(authentication))
@@ -374,44 +374,44 @@ webTestClient.mutateWith(mockAuthentication(authentication))
         .expectStatus().isOk();
 ```
 
-Đoạn này giả định route Reactive và policy tương ứng; dùng static import `SecurityMockServerConfigurers.mockAuthentication`. Khi tạo client từ application context, tích hợp `springSecurity()` trong lúc build `WebTestClient`. Không dùng ThreadLocal để truyền security context qua reactive pipeline.
+This snippet assumes a matching Reactive route and policy; statically import `SecurityMockServerConfigurers.mockAuthentication`. When creating the client from an application context, integrate `springSecurity()` while building `WebTestClient`. Do not use ThreadLocal to propagate security context across a reactive pipeline.
 
-## 9. Checklist thiết kế factory
+## 9. Factory Design Checklist
 
-Trước khi thêm dependency vào factory, hãy tự kiểm tra:
+Before adding a dependency to a factory, ask yourself:
 
-- [ ] Factory có thực sự cần bean này để tạo principal hoặc authorities không?
-- [ ] Dependency có hành vi xác định, cục bộ và chỉ đọc không?
-- [ ] Factory có tránh gọi network, identity provider, email hoặc payment không?
-- [ ] Dữ liệu fixture có được khai báo rõ và cô lập giữa các test không?
-- [ ] Factory có tạo `SecurityContext` mới ở mỗi invocation không?
-- [ ] Lỗi fixture thiếu user/tenant có thông báo rõ ràng không?
-- [ ] Test authorization có phân biệt fixture lỗi với request hợp lệ bị `403` không?
-- [ ] Quy trình password/JWT/OIDC thật đã có integration test riêng nếu đó là mục tiêu cần xác minh chưa?
+- [ ] Does the factory genuinely need this bean to build the principal or authorities?
+- [ ] Is the dependency deterministic, local, and read-only?
+- [ ] Does the factory avoid network calls, identity providers, email, or payments?
+- [ ] Is fixture data explicitly declared and isolated between tests?
+- [ ] Does the factory create a fresh `SecurityContext` on every invocation?
+- [ ] Does a missing user/tenant fixture error produce a clear message?
+- [ ] Do authorization tests keep fixture errors distinct from valid requests returning `403`?
+- [ ] Do real password/JWT/OIDC flows have separate integration tests if that behavior needs verification?
 
-## 10. Bài thực hành
+## 10. Practice Exercise
 
-Hãy hoàn thiện fixture cho API hóa đơn đa tenant:
+Complete the fixture setup for the multi-tenant invoicing API:
 
-1. Định nghĩa `TestIdentityCatalog` chỉ đọc, với `alice` thuộc `tenant-a` có `invoice:read` và `bob` thuộc `tenant-b` có `invoice:read`.
-2. Viết `@WithLocalIdentity` và factory chỉ đọc catalog, tạo principal/authentication/context mới.
-3. Kiểm tra `alice` đọc được `tenant-a`, còn `bob` bị từ chối khi yêu cầu `tenant-a`.
-4. Thêm fixture `carol` có authority rỗng; request phải trả `403`.
-5. Tham chiếu một user không có trong catalog; xác nhận lỗi xảy ra ở bước setup và thông báo chỉ rõ username/tenant.
-6. Đảm bảo factory không gọi API, không tạo tài khoản, không gửi email và không ghi dữ liệu.
-7. Nếu cần kiểm tra JWT thật, viết một integration test riêng qua Resource Server decoder; giữ các test authorization dùng JWT mock.
-8. Chuyển một ca request sang WebFlux và dùng `WebTestClient.mutateWith(mockAuthentication(...))`.
+1. Define a read-only `TestIdentityCatalog` with `alice` in `tenant-a` holding `invoice:read` and `bob` in `tenant-b` holding `invoice:read`.
+2. Write `@WithLocalIdentity` and a factory that only reads the catalog and creates a fresh principal/authentication/context.
+3. Verify `alice` can read `tenant-a`, while `bob` is denied when requesting `tenant-a`.
+4. Add a `carol` fixture with empty authorities; requests must return `403`.
+5. Reference a user absent from the catalog; confirm the failure happens during setup with a message naming the username and tenant.
+6. Ensure the factory makes no API calls, creates no accounts, sends no emails, and writes no data.
+7. If real JWT verification needs testing, write a separate integration test through the Resource Server decoder; keep authorization tests using mock JWTs.
+8. Port one request case to WebFlux using `WebTestClient.mutateWith(mockAuthentication(...))`.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao factory tạo security context không nên đăng nhập vào identity provider thật?
-- Một fixture thiếu user nên thất bại ở bước factory hay trả `403` từ endpoint? Vì sao?
-- Khi nào factory có thể đọc test database và cần điều kiện gì để test ổn định?
-- Vì sao việc tiêm được một bean không có nghĩa factory nên gọi bean đó?
-- Những khẳng định nào được kiểm chứng bởi `jwt()` và những khẳng định nào cần Resource Server decoder thật?
-- Làm thế nào cấp hai danh tính khác nhau cho hai request trong cùng một test mà không sửa context dùng chung?
+- Why should a factory that builds a security context not log into a real identity provider?
+- Should a fixture missing a user fail in the factory or return `403` from the endpoint? Why?
+- When is it acceptable for a factory to read a test database, and what conditions keep tests stable?
+- Why does the ability to inject a bean not mean the factory should call it?
+- What assertions are verified by `jwt()` versus what requires a real Resource Server decoder?
+- How do you supply two different identities to two requests in the same test without mutating a shared context?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security and `@WithSecurityContext`](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security — MockMvc Request Post Processors](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/request-post-processors.html)
@@ -419,4 +419,4 @@ Hãy hoàn thiện fixture cho API hóa đơn đa tenant:
 - [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
 - [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html)
 
-Một custom factory tốt tạo ra security context xác định từ annotation và fixture cục bộ, không thực hiện quy trình đăng nhập hoặc side effect nghiệp vụ. Giữ factory nhỏ và dễ dự đoán giúp các test authorization chạy nhanh, độc lập và tái lập; dành việc gọi hệ thống bên ngoài cho integration test có mục tiêu xác thực rõ ràng.
+A good custom factory builds a deterministic security context from annotations and local fixtures without running login flows or business side effects. Keeping factories small and predictable makes authorization tests fast, independent, and reproducible, reserving external system calls for integration tests with explicit authentication goals.

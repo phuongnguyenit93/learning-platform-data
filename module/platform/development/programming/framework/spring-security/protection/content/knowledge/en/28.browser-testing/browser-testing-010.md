@@ -1,73 +1,73 @@
-# Kiểm tra đăng xuất, Back, Refresh và phiên hết hạn
+# Testing Logout, Back, Refresh, and Session Expiration
 
-Người dùng bấm **Đăng xuất**, ứng dụng chuyển sang trang xác nhận, nhưng sau khi bấm **Back**, một màn hình từng hiển thị dữ liệu riêng tư có thể xuất hiện lại. Điều đó có nghĩa phiên đăng nhập vẫn còn hiệu lực? **Không nhất thiết.** Browser có thể khôi phục tài liệu cũ từ lịch sử hoặc **back-forward cache (bfcache)** mà chưa gửi request đến server. Ngược lại, nếu **Refresh** trên tài liệu được bảo vệ vẫn trả dữ liệu sau khi logout, đó là dấu hiệu cần điều tra nghiêm túc về session, cookie, remember-me, cache hoặc cấu hình security chain.
+A user clicks **Sign out**, the app redirects to a confirmation page, yet after clicking **Back**, a screen that previously displayed private data can reappear. Does that mean the login session is still active? **Not necessarily.** The browser can restore the old document from history or the **back-forward cache (bfcache)** without sending any request to the server. Conversely, if **Refresh** on a protected document still returns data after logout, that signals a serious issue in sessions, cookies, remember-me, caching, or security chain configuration.
 
-Bài này dạy cách kiểm thử **đăng xuất, Back, Refresh và phiên hết hạn** bằng cách tách bốn lớp bằng chứng: **trạng thái phiên ở máy chủ**, **HTTP request/response**, **hành vi navigation/cache của trình duyệt** và **kết quả truy cập thực tế**. Mục tiêu là chứng minh **một request mới không còn được phép đọc dữ liệu hay thay đổi trạng thái sau logout/expiry**, đồng thời nhận diện và xử lý nguy cơ giao diện cũ vẫn được khôi phục từ lịch sử.
+This lesson teaches how to test **logout, Back, Refresh, and expired sessions** by separating four layers of evidence: **server session state**, **HTTP requests/responses**, **browser navigation/cache behavior**, and **actual access outcomes**. The goal is to prove **new requests can no longer read data or mutate state after logout/expiry**, while identifying and addressing the separate risk of stale UI snapshots restored from history.
 
-Đây là bài trong chương **Kiểm thử trình duyệt**, thuộc module **SPRING_SECURITY_HTTP_PROTECTION** — phòng vệ HTTP và browser trong Spring Security với CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, session trên Servlet/Reactive; người học cấu hình, kiểm thử và chẩn đoán những xung đột trong môi trường thực. Lab chính dùng **Spring Boot 3.x, Spring Security Servlet 6.x, Java 17+, Thymeleaf, MockMvc và Playwright**; phần sau đối chiếu **Spring WebFlux**.
+This lesson belongs to the **Browser Testing** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module—covering HTTP and browser defenses in Spring Security with CSRF, CORS, security headers, CSP, HSTS, the HTTP firewall, and sessions across Servlet and Reactive, where learners configure, test, and diagnose real deployment conflicts. The main lab uses **Spring Boot 3.x, Spring Security Servlet 6.x, Java 17+, Thymeleaf, MockMvc, and Playwright**; later sections map to **Spring WebFlux**.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt **logout**, **browser Back**, **Refresh**, **idle session timeout** và **explicit session invalidation**.
-2. Kiểm tra `POST /logout` có CSRF token, `LogoutFilter`, các logout handlers và logout success response.
-3. Chứng minh session đã mất quyền truy cập trên **request mới**, thay vì dựa vào thông báo “Đã đăng xuất”.
-4. Nhận biết khác biệt giữa HTTP cache, bfcache, service worker cache và state SPA còn trong bộ nhớ.
-5. Kiểm thử Back/Refresh sau logout với các kết luận **PASS**, **FAIL** và **INCONCLUSIVE** phù hợp.
-6. Kiểm thử session hết hạn do **idle timeout thực** và so với **mô phỏng invalidation** trong lab.
-7. Xử lý nhiều tab, stale CSRF token, remember-me, SSO, JWT, session cookie và proxy/cache.
-8. Viết test MockMvc/Playwright và chọn bằng chứng Response–Console–Behavior có thể tái lập, không lộ token.
+1. Distinguish **logout**, **browser Back**, **Refresh**, **idle session timeout**, and **explicit session invalidation**.
+2. Verify `POST /logout` with CSRF tokens, `LogoutFilter`, logout handlers, and logout success responses.
+3. Prove a session lost access on **new requests** instead of relying on a "Signed out" banner.
+4. Distinguish HTTP cache, bfcache, service worker caches, and in-memory SPA state.
+5. Test Back and Refresh after logout with appropriate **PASS**, **FAIL**, and **INCONCLUSIVE** verdicts.
+6. Test session expiration via **real idle timeout** and compare it with **simulated invalidation** in a lab.
+7. Handle multiple tabs, stale CSRF tokens, remember-me, SSO, JWTs, session cookies, and proxies/caches.
+8. Write MockMvc/Playwright tests and gather reproducible Response–Console–Behavior evidence without leaking tokens.
 
-## 1. Bốn thao tác, bốn câu hỏi bảo mật khác nhau
+## 1. Four actions, four distinct security questions
 
-| Thao tác | Điều xảy ra ở browser | Câu hỏi cần kiểm tra |
+| Action | What happens in the browser | Security question to verify |
 | --- | --- | --- |
-| **Logout** | Gửi yêu cầu kết thúc phiên, thường POST rồi redirect | Server đã vô hiệu session/security context và credential liên quan chưa? |
-| **Back** | Quay đến history entry trước đó; có thể khôi phục document trong bộ nhớ | Nội dung cũ có bị lộ lại? **Request mới** còn được xác thực không? |
-| **Refresh** | Tải lại URL đang xem; thường tạo navigation request | Server có từ chối truy cập protected resource khi phiên đã mất hiệu lực không? |
-| **Phiên hết hạn** | Session idle quá thời hạn hoặc bị server invalidation | Request tiếp theo có bị coi là unauthenticated và yêu cầu đăng nhập lại không? |
+| **Logout** | Sends an end-session request, typically POST followed by redirect | Did the server invalidate the session/security context and related credentials? |
+| **Back** | Moves to an earlier history entry; may restore an in-memory document | Does old content flash/expose? Is a **new request** still authenticated? |
+| **Refresh** | Reloads the current URL; normally sends a navigation request | Does the server deny access to the protected resource once the session is gone? |
+| **Session expiration** | Session idles past TTL or is invalidated server-side | Is the next request treated as unauthenticated and forced to sign in again? |
 
-**Điểm cốt lõi:** Logout là **sự kiện phía server**; Back là **cơ chế lịch sử/browser**; Refresh là **navigation/request mới**; session expiry là **quy tắc thời gian hoặc vòng đời session ở backend**. Không gộp tất cả thành một assertion “trang bảo mật không hiện”.
+**Core insight:** Logout is a **server-side event**; Back is a **browser/history mechanism**; Refresh is a **new navigation/request**; session expiry is a **server-side timing or lifecycle rule**. Never collapse all four into one assertion that "the protected page isn't visible."
 
-### Ví dụ một kết luận sai
+### Example of a false conclusion
 
-> “Back hiển thị trang tài khoản, vậy logout không hoạt động.”
+> "Back displayed the account page, so logout is broken."
 
-Trang đó có thể là snapshot cũ không có request mới. Nếu một `fetch('/api/private')` sau Back trả `401`, và Refresh `/secure` chuyển về login, **session server đã mất quyền truy cập** dù UI lịch sử còn ảnh cũ. Tuy nhiên với ứng dụng chứa dữ liệu nhạy cảm, việc **ảnh cũ được hiển thị** vẫn có thể là vấn đề riêng về rò rỉ trên thiết bị dùng chung.
+That page may be a stale snapshot with zero new requests. If a subsequent `fetch('/api/private')` after Back returns `401`, and Refreshing `/secure` redirects to login, **the server session has lost access** even though history rendered an old snapshot. Still, in apps holding sensitive data, **stale snapshot visibility** remains a separate presentation/privacy issue on shared devices.
 
-### Ví dụ một kết luận cũng sai
+### Example of another false conclusion
 
-> “Trang logout đã chuyển tới `/logged-out`, vậy session đã bị xóa.”
+> "The logout page redirected to `/logged-out`, so the session was deleted."
 
-Một custom controller có thể chỉ redirect mà **không gọi `SecurityContextLogoutHandler`**. Trang xác nhận xuất hiện, nhưng API bảo vệ vẫn trả `200`. Cần chứng minh **request mới bị từ chối**, không chỉ nhìn redirect.
+A custom controller can simply return a redirect **without invoking `SecurityContextLogoutHandler`**. The confirmation page renders while protected APIs still return `200`. You must prove **new requests are rejected**, not merely inspect the redirect.
 
-## 2. Hợp đồng an toàn cần kiểm chứng
+## 2. Security contract to verify
 
-Với ứng dụng web dùng server-side session authentication, mô hình kỳ vọng:
+For a web app using server-side session authentication, the expected model is:
 
 ```mermaid
 flowchart TD
-  A["Chưa đăng nhập"] -->|POST /login hợp lệ| B["Phiên đã xác thực"]
-  B -->|GET /secure| C["HTTP 200 + nội dung được bảo vệ"]
-  C -->|POST /logout + CSRF| D["Vô hiệu session + xóa context"]
-  D -->|GET /api/private| E["HTTP 401, không có dữ liệu"]
-  D -->|GET /secure| F["Redirect /login hoặc 401"]
-  D -->|Back| G["Có thể thấy snapshot cũ"]
-  G -->|Request mới / Refresh| E
-  B -->|Không hoạt động quá idle timeout| H["Session hết hạn"]
-  H -->|Request mới| E
+  A["Unauthenticated"] -->|Valid POST /login| B["Authenticated session"]
+  B -->|GET /secure| C["HTTP 200 + protected content"]
+  C -->|POST /logout + CSRF| D["Invalidate session + clear context"]
+  D -->|GET /api/private| E["HTTP 401, no data"]
+  D -->|GET /secure| F["Redirect /login or 401"]
+  D -->|Back| G["May show old snapshot"]
+  G -->|New request / Refresh| E
+  B -->|Idle beyond timeout| H["Session expires"]
+  H -->|New request| E
 ```
 
-**Điều kiện PASS tối thiểu:**
+**Minimum PASS criteria:**
 
-- **Trước logout:** đăng nhập hợp lệ, `/secure` trả `200` và `/api/private` có dữ liệu **giả** dành cho người dùng lab.
-- **Sau logout:** gửi đúng **POST** `/logout` kèm CSRF token trong session; server thực hiện cleanup; một request mới tới `/api/private` trả `401` và **không có dữ liệu**, còn GET `/secure` yêu cầu đăng nhập lại.
-- **Sau Back:** dù browser có thể khôi phục UI cũ, gọi API có bảo vệ phải thất bại; Refresh một protected URL phải đi qua kiểm tra xác thực mới.
-- **Sau session expiry:** API và protected document tiếp tục từ chối request, không tự xác thực lại nếu không có cơ chế reauthentication được thiết kế.
-- **Đối chứng:** nếu đăng nhập lại thành công, các protected endpoints hoạt động; test không được xanh chỉ vì tất cả routes đều lỗi.
+- **Before logout:** valid login succeeds; `/secure` returns `200` and `/api/private` returns **dummy** lab user data.
+- **After logout:** submit a valid **POST** `/logout` carrying the session's CSRF token; server cleans up; a new request to `/api/private` returns `401` with **no data**, and GET `/secure` requires logging in again.
+- **After Back:** even if the browser restores old UI, calling protected APIs fails; refreshing a protected URL undergoes fresh authentication checks.
+- **After session expiry:** protected APIs and documents reject requests without silently re-authenticating unless an intentional reauthentication mechanism exists.
+- **Positive control:** signing back in restores protected endpoints; tests must never pass merely because every route fails.
 
-**Lưu ý:** `401` hay `302` phụ thuộc **kiểu endpoint** và authentication entry point. Với HTML form login, Spring Security thường redirect tới `/login`; với API, ứng dụng có thể cấu hình trả `401`. Không đặt expectation “mọi protected endpoint luôn trả 401” khi security chain thực tế chọn form-login redirect.
+**Note:** `401` vs. `302` depends on **endpoint type** and authentication entry point. For HTML form login, Spring Security normally redirects to `/login`; for APIs, apps commonly configure `401`. Never expect "every protected endpoint returns 401" when the security chain uses form-login redirects.
 
-## 3. Ranh giới browser – server – session store
+## 3. Browser – server – session store boundaries
 
 ```mermaid
 sequenceDiagram
@@ -75,131 +75,131 @@ sequenceDiagram
   participant F as Spring Security Filters
   participant S as HttpSession / Session Store
   participant C as Protected Controller
-  B->>F: GET /secure + Cookie phiên
-  F->>S: Đọc session và SecurityContext
-  S-->>F: Authentication hợp lệ
-  F->>C: Được phép
+  B->>F: GET /secure + Session Cookie
+  F->>S: Look up session and SecurityContext
+  S-->>F: Valid Authentication
+  F->>C: Permitted
   C-->>B: 200 + Cache-Control: no-store
   B->>F: POST /logout + CSRF
   F->>S: Invalidate session, clear context
-  F-->>B: 302 -> /logged-out + cookie cleanup (nếu cấu hình)
-  Note over B: Back có thể khôi phục trang cũ mà không hỏi server
-  B->>F: GET /api/private trên request mới
-  F->>S: Session cũ không còn hiệu lực
-  F-->>B: 401, không trả dữ liệu riêng
+  F-->>B: 302 -> /logged-out + cookie cleanup (if configured)
+  Note over B: Back may restore old page without asking server
+  B->>F: GET /api/private on new request
+  F->>S: Old session no longer valid
+  F-->>B: 401, no private data returned
 ```
 
-Trong lab, **`JSESSIONID` là mã nhận diện phiên**, không phải bản thân quyền truy cập. Browser có thể giữ hoặc gửi lại một cookie mang ID cũ; nếu session server đã invalidated, cookie đó **không hồi sinh quyền**. Ngược lại, chỉ xóa cookie trên client nhưng server-side session vẫn tồn tại có thể khiến một credential khác còn khả năng truy cập: tùy threat model, cần chấm dứt đúng state ở server.
+In the lab, **`JSESSIONID` is a session identifier**, not access permission itself. The browser may keep or re-send an old cookie ID; once the server invalidated that session, the cookie **cannot revive access**. Conversely, deleting the cookie solely on the client while leaving the server session alive allows another holder of that credential to continue accessing resources—depending on threat model, server-side invalidation is essential.
 
-### Điều không thể kết luận từ một phía
+### What cannot be concluded from one signal alone
 
-| Bằng chứng | Chứng minh được | Chưa tự chứng minh |
+| Evidence | What it proves | What it does NOT prove alone |
 | --- | --- | --- |
-| Response redirect `/logged-out` | Logout handler/success navigation được gọi hoặc custom route redirect | Session bị vô hiệu hoàn toàn |
-| `Set-Cookie` xóa `JSESSIONID` | Server yêu cầu browser xóa cookie theo attributes | Mọi session store/token khác đã bị thu hồi |
-| Back hiển thị nội dung cũ | Browser giữ lại snapshot/page state | API vẫn còn xác thực |
-| GET `/api/private` trả `401` | Request cụ thể không có quyền đọc API | Browser chưa giữ ảnh cũ trên màn hình |
-| Refresh `/secure` chuyển về `/login` | Navigation mới phải xác thực lại | Không có dữ liệu cũ ở memory/cached DOM |
-| `Console` không có lỗi | Không thấy browser warning rõ ràng | Session còn hiệu lực hay đã hết hạn |
+| Redirect response to `/logged-out` | Logout handler/success navigation ran or custom route redirected | Session was fully invalidated |
+| `Set-Cookie` deleting `JSESSIONID` | Server asked browser to remove cookie per attributes | Every session store/other token was revoked |
+| Back displays old content | Browser kept a snapshot/page state | API is still authenticated |
+| GET `/api/private` returns `401` | That specific request lacked API access | Browser isn't holding an old visual snapshot |
+| Refresh `/secure` redirects to `/login` | New navigation required re-authentication | No stale data remains in memory/cached DOM |
+| Clean `Console` | No obvious browser policy warning | Whether the session is active or expired |
 
-Vì vậy phải kiểm tra **Response + hành vi backend + hành vi browser**, không chỉ nhìn URL hiện tại.
+Always inspect **Responses + backend behavior + browser behavior** rather than just the address bar URL.
 
-## 4. Session và SecurityContext của Spring Security Servlet
+## 4. `HttpSession` and `SecurityContext` in Spring Security Servlet
 
-Trong mô hình **stateful form login** thông dụng:
+In a standard **stateful form-login** setup:
 
-- Khi authentication thành công, Spring Security có thể lưu `SecurityContext` chứa `Authentication` vào `SecurityContextRepository` liên kết `HttpSession` tùy cấu hình.
-- Servlet container giữ session object; browser thường gửi `JSESSIONID` trong `Cookie` để server tìm đúng session.
-- Khi request mới đến, Spring Security kiểm tra ngữ cảnh xác thực và authorization theo security chain.
-- Khi logout đúng, handlers liên quan sẽ xóa authentication/security context khỏi nơi lưu và thường invalidate `HttpSession`.
-- Khi session hết hạn vì idle, session store không còn trạng thái xác thực tương ứng; request mới được đối xử như chưa đăng nhập (trừ khi **cơ chế xác thực khác** khôi phục quyền).
+- Upon successful authentication, Spring Security stores the `SecurityContext` containing `Authentication` in the configured `SecurityContextRepository` backed by `HttpSession`.
+- The Servlet container holds the session object; the browser sends `JSESSIONID` via `Cookie` so the server resolves the matching session.
+- On each subsequent request, Spring Security checks the security context and authorization rules along the filter chain.
+- On a proper logout, configured handlers clear the authentication/security context from storage and invalidate `HttpSession`.
+- When a session expires from idleness, the session store no longer holds that authentication state; new requests are treated as unauthenticated (unless **another authentication mechanism** re-establishes access).
 
-**Không nhầm:** `HttpSession` có thể tồn tại khi chưa authenticated (ví dụ để lưu CSRF token hoặc saved request). “Có session cookie” **không đồng nghĩa** người dùng đã đăng nhập. Ngược lại, ở hệ thống stateless bearer token, authentication có thể **không phụ thuộc HttpSession**.
+**Do not confuse:** an `HttpSession` can exist before authentication (for example, to store a CSRF token or saved request). "Has a session cookie" **does not mean** the user is logged in. Conversely, stateless bearer-token APIs may authenticate **without relying on `HttpSession`**.
 
-### Session fixation, session ID rotation
+### Session fixation and session ID rotation
 
-Spring Security có các cơ chế session fixation protection trong quá trình login. Session ID có thể thay đổi khi đăng nhập, và cookie được cập nhật. Không viết test so literal session ID trước/sau login như thể giữ nguyên ID mới là đúng. Chỉ kiểm tra **authorization** và vòng đời xác thực, không lưu raw `JSESSIONID` vào report.
+Spring Security applies session fixation protection during login, which can rotate the session ID and update the cookie. Never write tests asserting a literal session ID remains unchanged across login. Verify **authorization** and authentication lifecycle without recording raw `JSESSIONID` values in reports.
 
-### Session expiration là quyết định phía server
+### Session expiration is a server-side decision
 
-Browser có thể vẫn có cookie session sau expiry, nhưng server-side session không còn. Nếu API tiếp tục trả dữ liệu khi timeout đã vượt quá mà không có request duy trì session hoặc cơ chế reauthentication, cần kiểm tra session store, token độc lập, load balancer, remember-me, session timeout thực tế và test setup.
+The browser may still hold a session cookie after expiry while the server-side session is gone. If an API still returns data past timeout without keep-alive requests or reauthentication, inspect the session store, independent tokens, load balancers, remember-me, effective timeout, and test setup.
 
-## 5. `LogoutFilter` và mặc định của Spring Security
+## 5. `LogoutFilter` and Spring Security defaults
 
-Khi Spring Security Servlet bật hỗ trợ logout thông thường:
+When Spring Security Servlet enables standard logout:
 
-1. Với **CSRF enabled**, `GET /logout` thường hiển thị **trang xác nhận logout** — không phải thực hiện logout ngay.
-2. `POST /logout` kèm CSRF token hợp lệ là đường thực hiện logout mặc định.
-3. Các `LogoutHandler` dọn authentication/security context, invalidate `HttpSession` và cleanup các cơ chế tích hợp tương ứng (ví dụ CSRF token/remember-me nếu cấu hình).
-4. `LogoutSuccessHandler` quyết định response cuối: thường redirect tới login với tham số logout hoặc URL tùy chỉnh.
+1. With **CSRF enabled**, `GET /logout` normally renders a **logout confirmation page**—it does not log out immediately.
+2. `POST /logout` carrying a valid CSRF token is the default logout trigger.
+3. `LogoutHandler` beans clear authentication/security context, invalidate `HttpSession`, and clean up integrated features (such as CSRF tokens or remember-me if configured).
+4. `LogoutSuccessHandler` picks the final response—typically redirecting to login with a logout parameter or a custom URL.
 
-Tùy cấu hình và phiên bản, danh sách handlers cụ thể có thể khác. **Không tự viết `@PostMapping("/logout")` chỉ để trả redirect** mà quên gọi logout handlers; mặc định `LogoutFilter` xử lý trước authorization nên thường không cần controller logout riêng.
+Exact handlers vary by version and configuration. **Never write a custom `@PostMapping("/logout")` that merely returns a redirect** without invoking logout handlers; `LogoutFilter` normally runs before authorization so no custom logout controller is needed.
 
-### Vì sao nên dùng POST?
+### Why must logout use POST?
 
-Logout thay đổi trạng thái xác thực. Nếu chỉ cần **GET** qua ảnh/link/iframe từ site ngoài là logout được, ứng dụng có nguy cơ bị ép logout ngoài ý muốn (*logout CSRF*). Với Spring Security và CSRF enabled, dùng **POST `/logout` có CSRF token** là cách mặc định phù hợp cho stateful form login.
+Logout mutates authentication state. Allowing **GET** logout via an external image, link, or iframe exposes users to forced logouts (*logout CSRF*). With Spring Security and CSRF enabled, **`POST /logout` with a CSRF token** is the right default for stateful form login.
 
 ```html
 <form method="post" action="/logout">
   <input type="hidden"
          name="_csrf"
-         value="TOKEN_DO_SERVER_CUNG_CAP">
-  <button type="submit">Đăng xuất</button>
+         value="SERVER_PROVIDED_TOKEN">
+  <button type="submit">Sign out</button>
 </form>
 ```
 
-Mẫu trên chỉ minh họa. Trong ứng dụng thật, tên field và token phải do `CsrfTokenRequestHandler`/template engine cung cấp theo **cùng session**; không hard-code token. Một yêu cầu POST thiếu token đúng phải bị từ chối **mà không làm mất session hiện hữu**, trừ khi security/session logic ứng dụng có quy định khác.
+The snippet above is illustrative. In real apps, the field name and token must be supplied by `CsrfTokenRequestHandler` / the template engine for **that exact session**—never hard-code tokens. A POST missing a valid token must be rejected **without invalidating the existing session**, unless app-specific logic dictates otherwise.
 
-## 6. Tại sao Back có thể thấy trang cũ sau logout?
+## 6. Why can Back display an old page after logout?
 
-Browser history có thể giữ nhiều dạng state:
+Browser history preserves multiple forms of state:
 
-| Cơ chế | Nội dung được giữ | Khi người dùng bấm Back |
+| Mechanism | What is retained | When user presses Back |
 | --- | --- | --- |
-| **HTTP cache** | Response resource/body theo chính sách cache | Browser có thể reuse response hoặc revalidate |
-| **bfcache** | Document sống được đóng băng cùng DOM/JS state | Có thể **khôi phục trực tiếp**, không gửi GET mới |
-| **Session history** | URL, scroll/form state, entry điều hướng | Quay lại URL; có thể tạo navigation mới |
-| **SPA memory/state** | Dữ liệu trong store/DOM client | Back qua route client-side có thể vẫn hiển thị dữ liệu |
-| **Service worker cache** | Response do service worker quản lý | Có thể phục vụ HTML/data cache khác HTTP cache |
+| **HTTP cache** | Response resources/bodies per cache headers | Browser may reuse response or revalidate |
+| **bfcache** | Live frozen document including DOM/JS state | Can **restore directly** with zero new GETs |
+| **Session history** | URL, scroll/form state, navigation entries | Returns to URL; may or may not trigger a new navigation |
+| **SPA memory/state** | Data inside client stores/DOM | Client-side Back navigation may still render cached state |
+| **Service worker cache** | Responses cached by a service worker | Can serve cached HTML/JSON separately from HTTP cache |
 
-Vì thế, sau logout có hai câu hỏi tách biệt:
+Consequently, after logout there are two distinct questions:
 
-- **Authorization:** một request HTTP mới tới protected backend có còn được cấp dữ liệu không?
-- **Presentation/privacy:** browser có thể tạm hiển thị snapshot chứa dữ liệu nhạy cảm trong history/DOM/cache không?
+- **Authorization:** will a new HTTP request to the protected backend still receive data?
+- **Presentation/privacy:** can the browser temporarily show a stale snapshot containing sensitive data from history/DOM/cache?
 
-Trả lời “không” cho Authorization **không tự trả lời** câu hỏi Presentation. Ở ứng dụng ngân hàng, y tế hoặc kiosk dùng chung, lộ snapshot cũ có thể là rủi ro UX/privacy cần thiết kế riêng, dù server-side logout hoàn toàn đúng.
+Answering "no" for Authorization **does not automatically answer** Presentation. In banking, healthcare, or shared-kiosk apps, exposing an old snapshot can still be a privacy defect requiring dedicated mitigation even when server logout works perfectly.
 
-### `Cache-Control: no-store` không luôn loại trừ bfcache
+### `Cache-Control: no-store` does not always prevent bfcache
 
-`no-store` là chỉ thị cho **HTTP cache**, không nên được xem là bảo đảm tuyệt đối browser không thể giữ document trong **bfcache**. Từ các thay đổi trên Chromium/Chrome, một số trang có `Cache-Control: no-store` có thể vẫn đủ điều kiện bfcache khi browser đánh giá an toàn, với các biện pháp bảo vệ riêng. Browser/version khác nhau có hành vi khác.
+`no-store` is an **HTTP cache** directive and must not be assumed to guarantee browsers never store a page in **bfcache**. Following changes in Chromium/Chrome, pages carrying `Cache-Control: no-store` can still qualify for bfcache when deemed safe under browser heuristics, subject to specific protections. Behavior varies across browsers and versions.
 
-**Hệ quả kiểm thử:** đừng viết assertion cứng rằng **Back tuyệt đối không thể thấy DOM cũ** chỉ nhờ header `no-store`. Thay vào đó, đánh giá riêng **request mới không được xác thực** và **nội dung lịch sử có còn hiển thị ngoài mức chấp nhận được**.
+**Testing consequence:** never write brittle assertions claiming **Back can never show old DOM** solely because `no-store` is set. Instead, verify separately that **new requests are unauthenticated** and evaluate **whether history snapshots remain unacceptably visible**.
 
-## 7. `Cache-Control`, bfcache và sự kiện `pageshow`
+## 7. `Cache-Control`, bfcache, and the `pageshow` event
 
-Với nội dung nhạy cảm, nên trả các cache headers thích hợp:
+For sensitive content, emit appropriate cache headers:
 
 ```http
 Cache-Control: no-store
 ```
 
-Spring Security Servlet thông dụng đã có **cache-control default response headers** khi ứng dụng chưa ghi cache headers khác. Tuy nhiên ứng dụng, controller, reverse proxy hoặc CDN có thể ghi đè; **bắt buộc xem Response Headers cuối browser nhận**. Đừng mặc định chỉ vì có Spring Security dependency mà mọi protected response chắc chắn `no-store`.
+Spring Security Servlet emits **default cache-control headers** when apps do not override them. However, controllers, reverse proxies, or CDNs can alter headers; **always inspect the final Response Headers received by the browser**. Never assume every protected response stays `no-store` merely because Spring Security is on the classpath.
 
-Để chẩn đoán bfcache trong browser:
+To detect bfcache in the browser:
 
 ```javascript
 window.addEventListener("pageshow", event => {
   if (event.persisted) {
-    console.log("Document vừa được khôi phục từ bfcache");
+    console.log("Document was just restored from bfcache");
   }
 });
 ```
 
-`event.persisted === true` có thể xác nhận một lượt **khôi phục từ bfcache** trong các browser hỗ trợ. Nhưng việc nó bằng `false` **không chứng minh đã có request mới**; hãy đối chiếu Network. Ví dụ code này phải nằm trong script được **CSP cho phép** (external same-origin hoặc nonce/hash phù hợp), không chèn inline tùy tiện rồi mở `'unsafe-inline'`.
+`event.persisted === true` confirms a **bfcache restore** in supporting browsers. Yet `false` **does not prove a new request hit the network**—verify in Network. Any snippet like this must live in a **CSP-permitted script** (same-origin external or matching nonce/hash), never injected inline by enabling `'unsafe-inline'`.
 
-### `pageshow` có thể dùng để kiểm tra lại quyền, nhưng không phải bảo vệ tuyệt đối
+### `pageshow` can revalidate auth, though it is not airtight
 
-Một ứng dụng có thể **revalidate** qua API khi trang quay về từ bfcache:
+An app can **revalidate** against an API when restored from bfcache:
 
 ```javascript
 window.addEventListener("pageshow", async event => {
@@ -214,114 +214,114 @@ window.addEventListener("pageshow", async event => {
       location.replace("/login");
     }
   } catch {
-    // Network offline: hiển thị trạng thái chưa xác minh,
-    // không tiếp tục hoạt động nhạy cảm như đã xác thực.
+    // Network offline: mark auth status unknown instead of
+    // continuing sensitive flows as authenticated.
     document.documentElement.dataset.authStatus = "unknown";
   }
 });
 ```
 
-**Hạn chế:** DOM cũ có thể xuất hiện **trước khi listener chạy**, hoặc network kiểm tra chậm/offline. Đây là biện pháp giảm stale UI chứ **không bảo đảm không có “flash” nội dung bí mật**. Với dữ liệu cực nhạy cảm, phải thêm thiết kế giảm thông tin lưu trong DOM, dọn state ở logout, kiểm soát cache/storage và chính sách privacy phù hợp.
+**Limitation:** stale DOM can appear **before the listener executes**, or the check can stall offline. It reduces stale UI exposure rather than **guaranteeing zero visual flash** of sensitive data. For high-sensitivity apps, pair this with minimizing sensitive DOM retention, clearing state on logout, and strict storage/privacy controls.
 
-## 8. Refresh sau logout: phép thử authorization quan trọng nhất
+## 8. Refresh after logout: the decisive authorization test
 
-**Refresh** một URL bảo vệ thường khiến browser tạo navigation đến cùng URL. Với ứng dụng form-login stateful:
+**Refreshing** a protected URL normally makes the browser send a new navigation request to that URL. In a stateful form-login app:
 
 ```text
-Trước logout:
-  GET /secure                  -> 200 + nội dung thử nghiệm
-  GET /api/private             -> 200 + JSON giả
+Before logout:
+  GET /secure                  -> 200 + test content
+  GET /api/private             -> 200 + dummy JSON
 
-POST /logout + CSRF hợp lệ     -> 302 Location: /logged-out
+POST /logout + valid CSRF      -> 302 Location: /logged-out
 
-Sau logout:
+After logout:
   GET /api/private             -> 401 Unauthorized
   GET /secure                  -> 302 Location: /login
-  GET /login                   -> 200 trang đăng nhập
+  GET /login                   -> 200 login page
 ```
 
-Đây là **hợp đồng ví dụ của lab**, không phải mặc định mọi Spring Security application có API 401: cần cấu hình entry point cho API. Thực tế backend có thể trả `403` nếu authentication đã tồn tại nhưng thiếu quyền, hoặc redirect nếu entry point là form login. Một test tốt phải biết **security chain, authentication entry point và role** trước khi chọn status mong đợi.
+This is the **lab's example contract**, not a universal default (`401` on APIs requires configuring an API entry point). Real backends might return `403` when authenticated without sufficient roles, or redirect under form login. Tests must know the **security chain, authentication entry point, and roles** before asserting exact statuses.
 
-### Kiểm tra đúng protected URL, không chỉ refresh trang logout
+### Test the actual protected URL, not just refreshing the logout page
 
-Nếu đang ở `/logged-out` rồi bấm Refresh, browser chỉ tải lại **trang công khai**. Nó **không kiểm tra quyền truy cập `/secure`**. Hãy nhập lại `/secure` hoặc dùng Refresh khi browser Back đã trở về history entry của `/secure`. Đồng thời gọi `/api/private` bằng browser request thật để tránh kết luận sai từ UI/HTML cache.
+Refreshing `/logged-out` merely reloads a **public page**—it **never tests access to `/secure`**. Navigate to `/secure` or press Refresh after Back returned to `/secure`'s history entry, and call `/api/private` via a real browser request to avoid false conclusions from cached HTML.
 
-### Trường hợp phát hiện FAIL
+### When a FAIL occurs
 
-Nếu một GET **mới** sau logout đến `/api/private` trả `200` với dữ liệu người dùng, và request không mang credential xác thực mới nào, cần xem lại logout configuration, session store, remember-me, proxy auth, header propagation hoặc cache. Không sửa bằng cách chỉ redirect giao diện sang login, vì API vẫn có thể bị truy cập.
+If a **new** GET to `/api/private` after logout still returns `200` with user data despite no new login credentials, inspect logout configuration, session store, remember-me, proxy auth, header propagation, and caching. Never "patch" it merely with a frontend redirect to login while the API stays accessible.
 
-## 9. Phiên hết hạn: idle timeout khác logout chủ động
+## 9. Session expiration: idle timeout vs. explicit logout
 
-**Idle timeout** thường được hiểu là server-side session bị hết hiệu lực sau một thời gian **không có hoạt động làm gia hạn session**. Logout là thao tác **chủ động** invalidating session, còn idle timeout xảy ra theo cơ chế quản lý session/container/store.
+**Idle timeout** expires a server-side session after a period **without session-renewing activity**. Logout **actively** invalidates the session, whereas idle timeout is enforced by the container or session store.
 
-Ví dụ cấu hình lab:
+Example lab setting:
 
 ```properties
-# 1 phút để kiểm thử thủ công; cấu hình production cần dài hơn
-# theo threat model, UX và tính chất ứng dụng.
+# 1 minute for manual testing; production values should be tuned
+# to threat model, UX, and application profile.
 server.servlet.session.timeout=1m
 ```
 
-**Không giả định timeout chính xác đến mili giây.** Servlet container, session store, Spring Session hoặc hạ tầng phân tán có thể làm tròn độ phân giải, gia hạn thời điểm truy cập cuối hoặc dọn session sau đó. Test phải ghi **giá trị timeout effective thực**, không chỉ tham số mong muốn trong file properties.
+**Never assume millisecond precision.** Servlet containers, session stores, Spring Session, and distributed caches can quantize cleanup intervals, update last-access timestamps differently, or reap sessions asynchronously. Record the **actual effective timeout** observed, not only the properties value.
 
-### Điều gì tính là hoạt động?
+### What counts as activity?
 
-Tùy session framework/container, một request mang session ID và truy cập vào session có thể làm cập nhật thời điểm truy cập gần nhất. Vì vậy các hoạt động sau có thể **vô tình ngăn phiên hết hạn**:
+Depending on session container/framework, requests carrying a session ID and touching the session refresh its last-accessed timestamp. Consequently, any of these can **unintentionally keep a session alive**:
 
-- SPA tự gọi `/api/private`, `/api/me`, analytics hoặc refresh endpoint theo chu kỳ;
-- Browser test polling `waitForResponse` bằng API liên tục;
-- Auto-refresh của dashboard hoặc WebSocket heartbeat liên kết session;
-- Tab thứ hai cùng browser context vẫn gửi requests;
-- Frontend tải resource định kỳ có truy cập session;
-- Load balancer/session middleware định nghĩa thời điểm cập nhật khác mong đợi.
+- An SPA polling `/api/private`, `/api/me`, analytics, or refresh endpoints periodically;
+- Browser test helpers polling an API inside `waitForResponse`;
+- Auto-refreshing dashboards or session-bound WebSocket heartbeats;
+- A second open tab in the same browser context sending requests;
+- Periodic frontend asset/config fetches that touch the session;
+- Load balancer or session middleware updating timestamps unexpectedly.
 
-**Một test idle timeout không được liên tục gọi protected API trong thời gian chờ**, rồi kết luận server không hết hạn khi request vẫn đang gia hạn session.
+**An idle timeout test must never poll protected APIs during the wait window** and then claim timeout failed while those polls kept renewing the session.
 
-### Các mốc thời gian cần ghi
+### Timestamps to record
 
 ```text
-t0: đăng nhập, GET /secure -> 200
-t1: ngừng tất cả request có thể chạm session
-t2: đã vượt idle timeout effective + khoảng đệm phù hợp
-t3: gửi GET /api/private mới -> 401
-t4: GET /secure mới -> redirect login
+t0: sign in, GET /secure -> 200
+t1: stop all requests capable of touching the session
+t2: elapsed > effective idle timeout + reasonable buffer
+t3: send new GET /api/private -> 401
+t4: new GET /secure -> login redirect
 ```
 
-Nếu thấy cookie session vẫn tồn tại ở `t3`, đó chưa phải FAIL. Cookie ở browser có thể sống lâu hơn session server. Trọng tâm là **server không chấp nhận authentication từ session đã hết hạn**.
+Seeing the session cookie still present at `t3` is not a FAIL. Browser cookies can outlive server sessions. What matters is that **the server rejects authentication using the expired session**.
 
-## 10. Hai loại test timeout: chờ thật và mô phỏng invalidation
+## 10. Two timeout tests: real idle wait vs. simulated invalidation
 
-Cần phân biệt hai phép đo:
+Distinguish two test approaches:
 
-| Test | Cách tạo trạng thái | Chứng minh được | Không chứng minh được |
+| Test | How state is triggered | What it proves | What it does NOT prove |
 | --- | --- | --- | --- |
-| **Idle timeout thực** | Không gửi request trong khoảng vượt thời hạn effective | Session tự hết hạn theo cấu hình/tầng lưu trữ và không cho truy cập | Không tự kiểm tra mọi cơ chế logout |
-| **Mô phỏng session invalidation** | Lab-only POST gọi `HttpSession.invalidate()` | Ứng dụng xử lý phiên đã bị vô hiệu ngay trên request sau | Không chứng minh thời gian idle timeout được cấu hình chính xác |
+| **Real idle timeout** | Send zero requests past effective TTL | Session expires per store/container config and blocks access | Does not verify all logout handlers |
+| **Simulated session invalidation** | Lab-only POST calling `HttpSession.invalidate()` | App rejects invalidated sessions immediately on next request | Does not verify idle timeout duration is configured right |
 
-Test mô phỏng invalidation giúp CI không phải đợi nhiều phút và dễ debug. **Nhưng nó không thay test idle thật** ở môi trường thích hợp: server có thể xử lý `invalidate()` đúng mà vẫn để idle timeout quá dài/sai vì configuration hoặc polling.
+Simulated invalidation keeps CI fast and deterministic. **Yet it never replaces real idle testing** in a staging/lab instance: an app can handle `invalidate()` cleanly while keeping idle timeout misconfigured or defeated by background polling.
 
-### Test idle timeout phải tránh “giải pháp” nguy hiểm
+### Avoid dangerous shortcuts in idle-timeout tests
 
-Không đổi production session timeout thành 5 giây để chạy suite, không terminate session người dùng thật và không gọi APIs nhạy cảm để “thử hết hạn”. Dùng **profile lab**, database/session store giả hoặc staging riêng; mọi endpoint mô phỏng expiry phải có CSRF/authorization và không được deploy công khai.
+Never shrink production session timeouts to 5 seconds for CI, never invalidate real users' sessions, and never hit sensitive production endpoints to test expiry. Use a **lab profile**, dummy store, or isolated staging instance; protect any expiry-simulation endpoint with CSRF and authorization, and never expose it publicly.
 
-## 11. `invalidSessionUrl`, `401` API và nguy cơ nhầm expired với anonymous
+## 11. `invalidSessionUrl`, API `401`, and confusing expired with anonymous
 
-Spring Security Servlet có cấu hình:
+Spring Security Servlet offers:
 
 ```java
 http.sessionManagement(session -> session
     .invalidSessionUrl("/session-invalid"));
 ```
 
-Nó giúp chuyển hướng khi cơ chế session management **phát hiện session ID không hợp lệ**, chẳng hạn sau expiry trong cấu hình phù hợp. Nhưng `invalidSessionUrl` **không phải công tắc tự làm hết hạn session**, cũng không bảo đảm mọi anonymous request đều đi qua URL này.
+This redirects when session management **detects an invalid session ID** (such as after expiry in matching configs). However, `invalidSessionUrl` is **not a timer expiring sessions**, nor does every anonymous request hit it.
 
-**Bẫy thường gặp:** browser còn cookie `JSESSIONID` cũ sau logout, gửi lại cookie vào request mới, và ứng dụng có thể coi đó là “invalid session” rồi redirect tới thông báo timeout dù người dùng **vừa chủ động logout**. Nếu dùng invalid session handling, cần đánh giá việc xóa cookie và phân biệt luồng logout/expired hợp lý.
+**Common pitfall:** if the browser retains an old `JSESSIONID` after logout and sends it on the next request, the app can treat it as an "invalid session" and redirect to a timeout notice even though the user **just signed out intentionally**. When using invalid-session handling, test cookie cleanup and distinguish logout from expiry UX cleanly.
 
-### HTML redirect khác JSON API
+### HTML redirects vs. JSON APIs
 
-Trang HTML có thể cần UX như redirect `/login?reason=expired`; API cần response **`401` + mã lỗi ổn định** để client quyết định hiển thị login UI. Một redirect tới HTML login trên API đôi khi cho client `fetch` kết quả `200 text/html`, dẫn đến JSON parse error thay vì tín hiệu authentication rõ ràng.
+HTML pages may want `/login?reason=expired`; APIs need **`401` + a stable error code** so clients can trigger login UI. Redirecting API calls to an HTML login page causes `fetch` to receive `200 text/html` and fail with JSON parse errors rather than clear auth signals.
 
-Ví dụ contract API:
+Example API contract:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -331,39 +331,39 @@ Content-Type: application/json
 {"code":"UNAUTHENTICATED"}
 ```
 
-Mẫu này **tùy chỉnh**: Spring Security không tự trả JSON body đó cho mọi ứng dụng. Trong lab sau, API entry point trả `401` (không cần JSON body). Khi sản xuất API, có thể bổ sung `AuthenticationEntryPoint` riêng với response type và định dạng lỗi nhất quán.
+This payload is **custom**: Spring Security does not emit that JSON body automatically everywhere. In our lab below, the API entry point returns `401` (without needing a JSON body). Production APIs can configure a custom `AuthenticationEntryPoint` for consistent JSON errors.
 
-### Phân biệt session invalid với session missing
+### Distinguishing invalid sessions from missing sessions
 
-Một request **không có cookie** có thể bị xem là anonymous; một request có cookie chứa **ID đã hết hạn** là invalid ID; một request có session nhưng authentication rỗng cũng là unauthenticated. Các tình huống có thể có response tương tự nhưng **đường xử lý khác**. Chọn evidence từ actual request cookie **có/không** (không ghi giá trị), server session diagnostics an toàn và authentication result.
+A request **without a cookie** may be anonymous; a request carrying an **expired session ID** has an invalid ID; a request with a session lacking authentication is also unauthenticated. Responses may look alike while **taking different paths**. Collect actual request cookie **presence** (never values), safe server session diagnostics, and authentication outcomes.
 
-## 12. Remember-me, OAuth2, SSO và JWT có thể làm ca logout khó đo
+## 12. Remember-me, OAuth2, SSO, and JWT complicate logout measurement
 
-Không phải mọi ứng dụng chỉ có `HttpSession`:
+Not every application relies solely on `HttpSession`:
 
-| Kiến trúc | Logout session có thể làm gì? | Điều cần kiểm tra thêm |
+| Architecture | What session logout does | What else to verify |
 | --- | --- | --- |
-| **Form login + HttpSession** | Invalidate session, clear SecurityContext | API/HTML không còn truy cập sau logout |
-| **Remember-me cookie** | Spring Security có logout handlers tích hợp theo cơ chế được cấu hình | Remember-me credential còn tự đăng nhập lại hay không |
-| **OAuth2 Login / OIDC** | Chấm dứt local application session | IdP session có còn và có SSO login lại không; RP-initiated logout nếu yêu cầu |
-| **SAML2 SSO** | Clear local session | Single logout với IdP/other SPs nếu được hỗ trợ/cấu hình |
-| **Stateless JWT bearer** | Xóa browser copy token không tự làm JWT đã phát mất hiệu lực | Token còn valid tới `exp` hay đã có revoke/short TTL/binding |
-| **Opaque access token** | Xóa local token là phía client | Introspection/revocation ở authorization server và resource server |
-| **Refresh token** | Hết phiên UI chưa đủ | Refresh token còn có thể cấp access token mới không |
+| **Form login + `HttpSession`** | Invalidates session, clears `SecurityContext` | Protected APIs/HTML deny access after logout |
+| **Remember-me cookie** | Spring Security runs configured logout handlers | Whether the remember-me cookie silently re-authenticates next request |
+| **OAuth2 Login / OIDC** | Ends local application session | Whether IdP session remains active for silent SSO re-login; RP-initiated logout if needed |
+| **SAML2 SSO** | Clears local session | Single logout with IdP/other SPs if supported/configured |
+| **Stateless JWT bearer** | Deleting browser copy never revokes issued JWTs | Whether JWT stays valid until `exp` or uses revocation/short TTL/binding |
+| **Opaque access token** | Clearing client token is local-only | Token introspection/revocation at authorization and resource servers |
+| **Refresh token** | Ending UI session isn't enough | Whether refresh token can still mint fresh access tokens |
 
-Nếu logout xong mà GET protected API vẫn `200`, đó **có thể không phải session invalidation thất bại**, mà do browser/client còn **một cách xác thực khác** (remember-me, SSO, bearer token, upstream proxy SSO). Phải ghi các credential types có thể tham gia, không chỉ xem `JSESSIONID`.
+If a protected GET API still returns `200` after logout, it **may not be broken session invalidation**—the browser/client may hold **another active credential** (remember-me, SSO, bearer token, or upstream proxy SSO). Document every authentication mechanism in scope rather than looking solely at `JSESSIONID`.
 
-### Đăng xuất khỏi ứng dụng không luôn đăng xuất khỏi IdP
+### Logging out of the app does not always log out of the IdP
 
-Người dùng trở lại `/login`, nhấn đăng nhập bằng IdP rồi được đưa vào ngay vì **SSO session ở IdP còn hợp lệ**. Điều đó không tự chứng minh local logout sai. Cần xác định kỳ vọng của sản phẩm: **local logout** hay **single logout** theo giao thức cụ thể, rồi kiểm thử đúng contract.
+A user returns to `/login`, clicks "Sign in with IdP," and enters immediately because **the IdP's SSO session is still active**. That alone does not prove local logout failed. Define whether the product contract requires **local logout** or **single logout**, and test to that exact contract.
 
-### Bearer token khác Cookie session
+### Bearer tokens vs. cookie sessions
 
-Với resource server xác thực JWT chỉ dựa trên chữ ký/expiry, `HttpSession.invalidate()` **không vô hiệu hóa JWT đã phát**. Nếu client tiếp tục gửi `Authorization: Bearer ...`, resource server vẫn có thể chấp nhận. Bài lab này **chọn stateful form login** để mọi kết luận về logout/session có nghĩa rõ ràng; không áp dụng test session này nguyên xi cho JWT.
+For a JWT resource server validating tokens purely by signature and `exp`, `HttpSession.invalidate()` **does not revoke issued JWTs**. If a client keeps sending `Authorization: Bearer ...`, the resource server still accepts it. This lab uses **stateful form login** so session/logout findings stay unambiguous; never apply these `HttpSession` assertions verbatim to stateless JWTs.
 
-## 13. Cookie cleanup: yêu cầu xóa cookie chưa bằng chứng quyền đã bị thu hồi
+## 13. Cookie cleanup: a delete instruction does not prove access was revoked
 
-Trong lab có thể cấu hình:
+In the lab, you can configure:
 
 ```java
 .logout(logout -> logout
@@ -373,44 +373,44 @@ Trong lab có thể cấu hình:
     .logoutSuccessUrl("/logged-out"))
 ```
 
-`deleteCookies("JSESSIONID")` khiến server cố gắng gửi một cookie hết hạn để browser xóa credential session. Việc xóa có thể phụ thuộc **`Path`, `Domain`, `Secure`, reverse proxy, Servlet container** và chính xác cookie đã được set trước đó. Không nên mặc định xóa sẽ thành công trên mọi topology.
+`deleteCookies("JSESSIONID")` instructs the server to emit an expired cookie so the browser deletes the session credential. Deletion depends on **`Path`, `Domain`, `Secure`, reverse proxies, and the Servlet container** matching the original cookie. Never assume cookie deletion succeeds uniformly across topologies.
 
-### Ba điều phải tách biệt
+### Three facts to keep separate
 
-1. **Session state** ở server đã invalidated chưa?
-2. **Cookie jar** ở browser đã xóa cookie có scope đúng chưa?
-3. **Request mới** có còn được authenticated bởi session, remember-me, token hay SSO không?
+1. Was the server-side **session state** invalidated?
+2. Did the browser's **cookie jar** delete the matching-scope cookie?
+3. Are **new requests** still authenticated by session, remember-me, tokens, or SSO?
 
-Một response `Set-Cookie` yêu cầu xóa không tự chứng minh 1 và 3. Ngược lại, cookie có thể vẫn tồn tại nhưng server đã invalidate session hoàn toàn. **Khả năng đọc dữ liệu trong một request mới** là bằng chứng quan trọng nhất của authorization.
+A `Set-Cookie` deletion header proves neither (1) nor (3). Conversely, an un-deleted cookie can coexist with a cleanly invalidated server session. **Whether a new request can read protected data** is the decisive authorization evidence.
 
-### `Clear-Site-Data` không phải giải pháp mặc định cho mọi app
+### `Clear-Site-Data` is not a universal default
 
-Một số ứng dụng cân nhắc header:
+Some apps consider:
 
 ```http
 Clear-Site-Data: "cache", "storage"
 ```
 
-hoặc thêm `"cookies"` khi có đánh giá tác động. Chỉ thị này có phạm vi và mức browser support riêng, có thể xóa dữ liệu từ nhiều phần của site/browsing context, ảnh hưởng các ứng dụng chia sẻ domain, và **không thay server-side logout**. Trước khi dùng, phải xem mục tiêu, môi trường HTTPS, privacy/offline requirements và ảnh hưởng đến nhiều subdomain. Lab cơ sở không dùng `Clear-Site-Data` để tránh phụ thuộc browser-specific behavior.
+or adding `"cookies"` after impact review. That directive has browser-specific scoping and support, can wipe data across multiple apps sharing an origin/domain, and **never replaces server-side logout**. Before adopting it, assess HTTPS requirements, multi-subdomain impact, and offline/privacy behavior. The baseline lab omits `Clear-Site-Data` to avoid browser-specific side effects.
 
-## 14. Nhiều tab: tab còn hiển thị không đồng nghĩa phiên còn hiệu lực
+## 14. Multiple tabs: a visible tab does not mean an active session
 
-Người dùng mở hai tab cùng origin:
+A user opens two same-origin tabs:
 
 ```text
 Tab A: /secure
 Tab B: /secure
 Tab A: POST /logout -> /logged-out
-Tab B: vẫn có DOM và dữ liệu cũ trên màn hình
-Tab B: GET /api/private mới -> 401
+Tab B: still shows old DOM and stale data on screen
+Tab B: new GET /api/private -> 401
 Tab B: Refresh /secure -> /login
 ```
 
-Đây là hành vi có thể **đúng về server authorization**. Browser không tự xóa DOM trong tab B khi tab A invalidates session. Ứng dụng SPA hoặc dashboard cần cơ chế đồng bộ **trạng thái UI** để hạn chế stale screen.
+This is **completely valid server authorization**. Browsers do not automatically wipe Tab B's DOM when Tab A invalidates the server session. SPAs and dashboards needing stale-screen protection require explicit **UI state synchronization**.
 
-### `BroadcastChannel` để gửi tín hiệu giao diện, không phải quyền xác thực
+### `BroadcastChannel` sends UI hints, not authentication proofs
 
-Ví dụ dùng một script **được CSP cho phép** trên trang đã đăng xuất để phát tín hiệu:
+Example in a **CSP-permitted script** on the logged-out page broadcasting a hint:
 
 ```javascript
 const channel = new BroadcastChannel("lab-auth-events");
@@ -418,62 +418,62 @@ channel.postMessage({ type: "LOCAL_LOGOUT_NOTICE" });
 channel.close();
 ```
 
-Ở tab bảo vệ:
+On the protected tab:
 
 ```javascript
 const channel = new BroadcastChannel("lab-auth-events");
 channel.addEventListener("message", async event => {
   if (event.data?.type !== "LOCAL_LOGOUT_NOTICE") return;
-  // Xóa dữ liệu nhạy cảm đang nằm trong UI client ngay.
+  // Immediately clear sensitive data held in client UI.
   document.querySelector("#private-panel")?.replaceChildren();
   location.replace("/logged-out");
 });
 ```
 
-**Cảnh báo:** Message từ cùng origin là **gợi ý đồng bộ UI**, không phải bằng chứng logout đã xảy ra ở server. Một script cùng origin có thể gửi message giả; frontend có thể chuyển đến trang logout dù chưa mất session. Bất kể có BroadcastChannel hay không, mọi API phải **tự kiểm tra authentication/authorization phía server**. Khi trình duyệt không hỗ trợ/đóng channel, app vẫn phải an toàn.
+**Warning:** same-origin messages are **UI sync hints**, never proof of server-side logout. Any same-origin script can send fake messages, or redirect the UI without ending the session. Regardless of `BroadcastChannel`, every API must **enforce authentication/authorization server-side**, and the app must remain safe when channels are unsupported or blocked.
 
-### Vấn đề timing với in-flight requests
+### Timing nuances with in-flight requests
 
-Tab B có thể đã gửi một POST hợp lệ **trước khi Tab A logout**. Request ấy có thể hoàn tất sau khi redirect logout xuất hiện do xử lý đồng thời. Session invalidation không nhất thiết thu hồi một transaction đã vượt qua authorization check. Với nghiệp vụ nhạy cảm, cần policy về **in-flight operations, idempotency, transaction boundaries và token revocation**; không hứa mọi tác vụ đang chạy sẽ tự bị hủy ngay lập tức sau logout.
+Tab B may have dispatched a valid POST **before Tab A logged out**. Due to concurrent execution, that request may finish after Tab A's logout redirect appears. Session invalidation does not automatically abort transactions already past authorization checks. Sensitive operations require explicit policies for **in-flight work, idempotency, transaction boundaries, and token revocation** rather than assuming logout cancels running work instantly.
 
-## 15. SPA, service worker và dữ liệu trong memory/storage
+## 15. SPAs, service workers, and in-memory/storage data
 
-Với Single Page Application, **Back** đôi khi chỉ đổi client-side route, không gửi HTML document GET. Sau logout, frontend store (Redux/Pinia/React context), `sessionStorage`, `localStorage` hoặc service worker cache có thể còn dữ liệu cũ.
+In a Single Page Application, **Back** often changes only the client-side route without any HTML document GET. After logout, client stores (Redux/Pinia/React context), `sessionStorage`, `localStorage`, or service worker caches may still retain old data.
 
-**Phân chia trách nhiệm:**
+**Division of responsibilities:**
 
-- **Server:** từ chối mọi protected request không còn authenticated; làm sạch session và credentials theo thiết kế.
-- **Frontend:** xóa UI state chứa dữ liệu riêng sau logout, không render từ persistent cache nếu chưa xác minh quyền; thực hiện revalidation khi tab được focus/khôi phục.
-- **Browser:** điều khiển history, bfcache, HTTP cache và cookie policy; app không thể giả định mọi hành vi giống nhau giữa browser.
+- **Server:** reject any unauthenticated protected requests; clear sessions and credentials per policy.
+- **Frontend:** clear private UI state on logout, never render unverified persistent caches, and revalidate when tabs regain focus or restore.
+- **Browser:** controls history, bfcache, HTTP cache, and cookie policies; apps cannot assume identical behavior across browsers.
 
-Nếu app lưu access token trong `localStorage`, xóa token tại logout không bảo đảm token đã được thu hồi ở server, và lưu token trong web storage còn có rủi ro XSS riêng. **Đừng đề xuất chuyển session cookie sang `localStorage` chỉ để khắc phục Back.**
+If an app keeps access tokens in `localStorage`, deleting them on logout does not revoke them server-side, and web storage introduces XSS exposure risks. **Never recommend moving session cookies into `localStorage` just to work around Back.**
 
-### Service worker là một tầng cần kiểm tra
+### Service workers are a layer to inspect
 
-Một service worker cấu hình cache-first cho `/secure` có thể phục vụ HTML/JSON cũ ngay cả khi backend đã invalidated session. Với protected data, cần chiến lược caching/partitioning rõ ràng; tránh cache riêng tư bằng cache-first mặc định hoặc chia cache giữa các danh tính. Kiểm tra:
+A service worker configured cache-first for `/secure` can serve stale HTML or JSON even after the backend invalidated the session. Protected routes need explicit caching/partitioning policies—avoid cache-first on private data or shared caches across identities. Inspect:
 
 ```text
 DevTools → Application/Storage → Service Workers / Cache Storage
 Network → Size / Service Worker / from cache
 ```
 
-Không xóa service worker của một site sản xuất đang phục vụ người dùng chỉ để làm test xanh; dùng browser context/staging dành riêng. **Kết quả từ server API có no-store và auth check phải được đo tách khỏi HTML snapshot**.
+Never unregister a production service worker serving live users just to turn tests green; use dedicated test contexts/staging. **Measure server APIs with `no-store` and auth checks separately from HTML snapshots.**
 
-## 16. Thiết kế lab: một phiên form-login, hai protected endpoints, một công tắc mô phỏng expiry
+## 16. Lab design: one form-login session, two protected endpoints, and an expiry simulator
 
-Để có test không phụ thuộc dữ liệu người dùng thật, ta tạo một ứng dụng Spring Boot **riêng chỉ phục vụ lab**:
+To avoid touching real user data, build a **standalone Spring Boot lab app**:
 
-| Thành phần | URL | Cách sử dụng |
+| Component | URL | Usage |
 | --- | --- | --- |
-| Trang đăng nhập mặc định | `GET /login` | Spring Security tạo form đăng nhập |
-| Xử lý login | `POST /login` | Spring Security xác thực, CSRF enabled |
-| Trang bảo vệ | `GET /secure` | Authenticated → HTML `200`; anonymous → redirect `/login` |
-| API bảo vệ | `GET /api/private` | Authenticated → JSON `200`; anonymous → **`401`** (tùy chỉnh lab) |
-| Form logout | Trong `/secure` | `POST /logout` kèm CSRF token |
-| Logout success | `GET /logged-out` | Trang công khai sau logout |
-| Mô phỏng expiry | `POST /lab/expire-session` | **Chỉ profile `lab`**: invalidate session; không phải idle timeout thực |
+| Default login page | `GET /login` | Spring Security generated login form |
+| Login handler | `POST /login` | Spring Security authentication, CSRF enabled |
+| Protected page | `GET /secure` | Authenticated → HTML `200`; anonymous → redirect `/login` |
+| Protected API | `GET /api/private` | Authenticated → JSON `200`; anonymous → **`401`** (lab customization) |
+| Logout form | Inside `/secure` | `POST /logout` carrying CSRF token |
+| Logout success | `GET /logged-out` | Public post-logout landing page |
+| Expiry simulator | `POST /lab/expire-session` | **`lab` profile only**: invalidates session; not a real idle timeout |
 
-**Baseline bảo mật:** cùng một browser context, trước logout GET `/secure` và `/api/private` phải thành công; sau logout hoặc simulated expiry, **request mới** đến các endpoint này phải bị từ chối. Dùng dữ liệu giả như `user=learner`, `status=authenticated`; không truy cập dữ liệu cá nhân hay cơ sở dữ liệu thật.
+**Security baseline:** in the same browser context, GET `/secure` and `/api/private` must succeed before logout; after logout or simulated expiry, **new requests** to both must be rejected. Use dummy values like `user=learner` and `status=authenticated`; never connect to personal data or real databases.
 
 ```text
 browser-session-lab/
@@ -491,11 +491,11 @@ browser-session-lab/
     session-lifecycle.spec.ts
 ```
 
-**Quan trọng:** cây thư mục này là một **dự án ví dụ để người học tự triển khai**. Phạm vi ghi của bài STEP 4 chỉ là Markdown đang được giao, không tạo các file lab trong workspace của module.
+**Important:** this directory tree is an **example project for learners to implement independently**. STEP 4 writing scope covers only the assigned Markdown files—do not create these lab files inside the module workspace.
 
-## 17. Dependencies và cấu hình thời gian sống phiên cho lab
+## 17. Dependencies and session lifetime settings for the lab
 
-Với Java 17+, Spring Boot 3.x và Spring Security Servlet 6.x, dependencies:
+For Java 17+, Spring Boot 3.x, and Spring Security Servlet 6.x, dependencies:
 
 ```text
 spring-boot-starter-web
@@ -507,37 +507,37 @@ spring-boot-starter-test
 spring-security-test
 ```
 
-Ví dụ `application.properties` của **lab-only app**:
+Example `application.properties` for the **lab-only app**:
 
 ```properties
 server.port=8080
 
-# Idle session timeout ngắn để thử thủ công:
+# Short idle session timeout for manual testing:
 server.servlet.session.timeout=1m
 
-# Tên profile "lab" sẽ được kích hoạt từ môi trường chạy/test.
-# KHÔNG bật một profile có endpoint invalidate session ở production.
+# The "lab" profile is activated by the runtime/test environment.
+# NEVER enable a profile with a session-invalidation endpoint in production.
 ```
 
-Kích hoạt profile `lab` **chỉ trong môi trường cách ly**, chẳng hạn bằng tham số khởi động của bản lab:
+Activate the `lab` profile **only in an isolated environment**, such as via launch flags:
 
 ```bash
 java -jar session-lab.jar --spring.profiles.active=lab
 ```
 
-Lệnh trên chỉ minh họa nếu người học đã build artifact tương ứng; không phải yêu cầu STEP 4 worker chạy build hoặc Java. Khi chạy container/session store ngoài JVM, phải xác minh **effective timeout** và quy tắc làm mới last-access-time theo công nghệ đó; property của Servlet container có thể không phải nguồn duy nhất.
+This command illustrates running an already-built artifact; it is not an instruction for the STEP 4 worker to run builds or Java. When using external session stores or non-JVM containers, verify the **effective timeout** and last-access refresh rules for that technology—Servlet properties alone may not be the only controlling setting.
 
-### Mốc thời gian 1 phút có chính xác không?
+### Is the 1-minute boundary exact?
 
-Không nên assert request bị từ chối ngay đúng giây thứ 60. Nhiều container/session backends có độ phân giải hoặc chính sách cập nhật access time khác nhau. Chọn thời điểm quan sát sau timeout với khoảng đệm hợp lý, **và không gửi request làm gia hạn session trong lúc chờ**.
+Never assert a request fails at exactly second 60. Containers and session stores vary in sweep granularity and access-time updates. Wait past the timeout with a sensible buffer, **without sending session-refreshing requests while waiting**.
 
-### Không dùng tài khoản người thật
+### Never use real user accounts
 
-Phần cấu hình tiếp theo tạo một user **lab-only** có password hard-code để dễ tái hiện bài. Chỉ dùng trên loopback/staging tách biệt, không copy user, password hoặc `permitAll` của môi trường test vào production. Trong production, credential phải quản lý qua hệ thống xác thực và secrets manager phù hợp.
+The configuration below defines a **lab-only** user with a hard-coded password for easy reproduction. Use it strictly on isolated loopback/staging—never copy test users, passwords, or `permitAll` rules into production. Real apps must manage credentials via proper identity providers and secrets managers.
 
-## 18. Cấu hình Spring Security Servlet: form login, CSRF và logout
+## 18. Spring Security Servlet configuration: form login, CSRF, and logout
 
-Tạo `SessionSecurityConfiguration.java`:
+Create `SessionSecurityConfiguration.java`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -563,7 +563,7 @@ public class SessionSecurityConfiguration {
 
     @Bean
     UserDetailsService labUsers(PasswordEncoder passwordEncoder) {
-        // User và password chỉ dành cho lab trên máy được kiểm soát.
+        // Lab-only user and password for controlled local testing.
         UserDetails learner = User.withUsername("learner")
             .password(passwordEncoder.encode("LabDemo#2026"))
             .roles("USER")
@@ -585,13 +585,13 @@ public class SessionSecurityConfiguration {
                     "/lab/expire-session").authenticated()
                 .anyRequest().denyAll())
 
-            // Sinh form đăng nhập mặc định của Spring Security.
+            // Uses Spring Security's default generated login form.
             .formLogin(form -> form
                 .defaultSuccessUrl("/secure", true)
                 .permitAll())
 
-            // Giữ CSRF mặc định: POST /logout phải có token.
-            // Không gọi csrf.disable().
+            // Keep default CSRF: POST /logout must carry a token.
+            // Never call csrf.disable().
 
             .logout(logout -> logout
                 .logoutUrl("/logout")
@@ -607,29 +607,29 @@ public class SessionSecurityConfiguration {
                     request -> request.getServletPath()
                         .startsWith("/api/")))
 
-            // Lab không cần saved-request redirect để dễ quan sát.
+            // Disable RequestCache in lab for cleaner observations.
             .requestCache(cache -> cache.disable())
             .build();
     }
 }
 ```
 
-**Giải thích các quyết định có chủ đích:**
+**Explanation of deliberate choices:**
 
-1. `formLogin` dùng login form do Spring Security sinh (không cần `@Controller` cho `/login`). Khi đăng nhập thành công, chuyển tới `/secure`.
-2. `permitAll()` cho trang login/logout success, **không làm các protected URLs trở thành public**.
-3. `logoutUrl("/logout")` dùng `LogoutFilter`; khi CSRF enabled, **POST hợp lệ** thực hiện logout. GET `/logout` có thể là trang xác nhận, không phải cơ chế logout trực tiếp.
-4. `invalidateHttpSession(true)` và `clearAuthentication(true)` làm rõ ý định cleanup; các giá trị này thường phù hợp mặc định của logout handler nhưng được ghi ra để người học thấy hợp đồng.
-5. `deleteCookies("JSESSIONID")` gửi cookie cleanup khi phù hợp; phải kiểm tra path/domain thực tế, **không coi đây là bằng chứng duy nhất** session đã mất hiệu lực.
-6. API dưới `/api/**` dùng entry point trả `401` cho request chưa authenticated; protected HTML dùng form-login entry point redirect `/login`.
-7. `requestCache.disable()` giúp tránh việc anonymous navigation tới `/secure` tạo saved-request state không cần thiết trong lab, **không phải khuyến nghị tắt RequestCache cho mọi production app**.
-8. Không bật `rememberMe`, OAuth2, SSO hoặc bearer token trong lab, nhằm giữ mô hình **chỉ một cách xác thực**.
+1. `formLogin` uses Spring Security's built-in login page (no `@Controller` needed for `/login`), redirecting to `/secure` upon sign-in.
+2. `permitAll()` on login/logout-success pages **does not make protected URLs public**.
+3. `logoutUrl("/logout")` uses `LogoutFilter`; with CSRF enabled, a **valid POST** logs out. `GET /logout` displays a confirmation page rather than logging out directly.
+4. `invalidateHttpSession(true)` and `clearAuthentication(true)` state cleanup explicitly; they match default logout handler behavior and document the contract clearly.
+5. `deleteCookies("JSESSIONID")` sends cookie cleanup headers where applicable; verify exact path/domain and **never treat this as sole proof** the session ended.
+6. APIs under `/api/**` use a `401` entry point for unauthenticated calls, while protected HTML uses form login's `/login` redirect.
+7. `requestCache.disable()` prevents anonymous visits to `/secure` from storing saved-request state in the lab—this is **not a recommendation to disable `RequestCache` in every production app**.
+8. `rememberMe`, OAuth2, SSO, and bearer tokens are omitted so the lab isolates **a single authentication mechanism**.
 
-**Chú ý SecurityFilterChain thực tế:** nếu ứng dụng có thêm chains cho `/api/**`, `/admin/**` hay một `/**` matcher ưu tiên cao hơn, request có thể đi qua chain khác cấu hình trên. Khi kiểm thử, xác minh matching/order của đúng chain thay vì nhìn một bean cấu hình trên giấy.
+**Real-world `SecurityFilterChain` note:** if an app defines extra chains for `/api/**`, `/admin/**`, or a higher-priority `/**` matcher, requests may hit another chain. Verify actual chain matching and order rather than reading a single bean in isolation.
 
-## 19. Controller: trang bảo vệ, JSON API và trang sau logout
+## 19. Controller: protected page, JSON API, and post-logout page
 
-Tạo `SecureLabController.java`:
+Create `SecureLabController.java`:
 
 ```java
 import java.util.Map;
@@ -675,46 +675,46 @@ public class SecureLabController {
 }
 ```
 
-Protected controller chỉ chạy sau khi Spring Security xác nhận request authenticated. Sau logout, việc gọi `/secure` có thể bị redirect **trước khi vào controller**, và `/api/private` nhận `401` từ API authentication entry point.
+The protected controller runs only after Spring Security verifies authentication. After logout, requesting `/secure` redirects **before reaching the controller**, and `/api/private` receives `401` from the API authentication entry point.
 
-**Trong một server thật**, không trả tên người dùng/sensitive data chỉ để debug session. Lab dùng principal giả `learner`. Để chứng minh authorization bị thu hồi, bạn có thể đọc **status hoặc một marker giả**, không cần lưu response body có thông tin cá nhân.
+**In a real server**, never return usernames or sensitive fields solely for session debugging. The lab uses dummy principal `learner`. To prove authorization was revoked, inspect **HTTP status or a dummy marker** rather than storing personal data in responses.
 
-### No-store trên HTML và API
+### `no-store` on HTML and APIs
 
-`response.setHeader("Cache-Control", "no-store")` và `CacheControl.noStore()` yêu cầu không lưu HTTP response; Spring Security còn có cache headers mặc định khi không bị controller/proxy override. Cần xác nhận response **cuối** nhận ở browser vẫn giữ giá trị phù hợp, đặc biệt qua CDN/reverse proxy. Header cache không **bảo đảm** xóa bfcache hoặc SPA memory.
+`response.setHeader("Cache-Control", "no-store")` and `CacheControl.noStore()` instruct HTTP caches not to store responses; Spring Security also emits default cache headers unless overridden by controllers or proxies. Always inspect the **final** response reaching the browser, especially behind CDNs or reverse proxies. Cache headers do **not guarantee** clearing bfcache or SPA memory.
 
-## 20. Thymeleaf view: logout POST có token, không dùng link GET
+## 20. Thymeleaf views: tokenized logout POST, never a GET link
 
-Tạo `src/main/resources/templates/secure.html`:
+Create `src/main/resources/templates/secure.html`:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="utf-8">
   <title>Protected Session Lab</title>
 </head>
 <body>
   <main id="private-panel">
-    <h1 data-testid="secure-screen">Trang yêu cầu đăng nhập</h1>
-    <p>Xin chào <strong th:text="${userName}">learner</strong></p>
+    <h1 data-testid="secure-screen">Login-Protected Page</h1>
+    <p>Hello <strong th:text="${userName}">learner</strong></p>
 
     <form method="post" action="/logout">
       <input type="hidden"
              th:name="${_csrf.parameterName}"
              th:value="${_csrf.token}">
       <button type="submit" data-testid="logout-button">
-        Đăng xuất
+        Sign out
       </button>
     </form>
 
-    <!-- CHỈ dùng khi profile lab đang bật. -->
+    <!-- ONLY active when the lab profile is enabled. -->
     <form method="post" action="/lab/expire-session">
       <input type="hidden"
              th:name="${_csrf.parameterName}"
              th:value="${_csrf.token}">
       <button type="submit" data-testid="expire-button">
-        Mô phỏng hết hạn phiên (lab)
+        Simulate session expiry (lab)
       </button>
     </form>
   </main>
@@ -722,35 +722,35 @@ Tạo `src/main/resources/templates/secure.html`:
 </html>
 ```
 
-Với Spring Security Servlet và Thymeleaf, `_csrf` thường được công bố theo request; `th:name`/`th:value` giúp form lấy tên tham số và token tương ứng. Trên Spring Security 6.x, token đưa vào view có thể được xử lý/masked bởi `XorCsrfTokenRequestAttributeHandler`; **không hard-code giá trị token** hoặc coi masked token là expected raw token ở repository.
+With Spring Security Servlet and Thymeleaf, `_csrf` is exposed per request; `th:name`/`th:value` insert the parameter name and token. In Spring Security 6.x, the token passed to the view is typically masked by `XorCsrfTokenRequestAttributeHandler`—**never hard-code tokens** or treat the masked value as the repository's raw expected token.
 
-**Không dùng `th:action` đồng thời với hidden `_csrf` theo cách khiến framework tự thêm một hidden CSRF field thứ hai** mà không kiểm tra output HTML thực; mẫu dùng `action` thường và hidden token chủ động cho dễ quan sát.
+**Avoid pairing `th:action` with an explicit hidden `_csrf` field in a way that emits a duplicate second CSRF input** without checking the rendered HTML; this template uses plain `action` and an explicit hidden field for clarity.
 
-Tạo `src/main/resources/templates/logged-out.html`:
+Create `src/main/resources/templates/logged-out.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Logged out</title>
 </head>
 <body>
-  <h1 data-testid="logged-out">Đã đăng xuất khỏi phiên lab</h1>
+  <h1 data-testid="logged-out">Signed out of lab session</h1>
   <p>
-    Trang này là thông báo. Phải kiểm tra request mới để chứng minh
-    quyền truy cập server đã bị thu hồi.
+    This page is only a notice. You must test a new request to prove
+    server access has been revoked.
   </p>
-  <a href="/login">Đăng nhập lại</a>
+  <a href="/login">Sign in again</a>
 </body>
 </html>
 ```
 
-Trong một ứng dụng có **CSP `script-src` chặt**, nếu sau này thêm JavaScript dọn UI hoặc `pageshow` handler, phải dùng external script hợp lệ/nonce/hash; không thêm inline JavaScript rồi vô hiệu CSP chỉ vì Back gặp vấn đề.
+In an app enforcing a strict **CSP `script-src`**, any JavaScript added later for UI cleanup or `pageshow` checks must use a permitted external script, nonce, or hash—never inline JS with CSP disabled just to patch Back behavior.
 
-## 21. Endpoint giả lập session expiry chỉ trong profile `lab`
+## 21. Session expiry simulator endpoint strictly inside the `lab` profile
 
-Tạo `ExpireSessionLabController.java`:
+Create `ExpireSessionLabController.java`:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -781,195 +781,195 @@ public class ExpireSessionLabController {
 }
 ```
 
-**Vì sao route này nguy hiểm nếu deploy nhầm?** Nó chủ động làm mất session người đang dùng khi được gọi. Hãy để `@Profile("lab")` chỉ bật ở môi trường cách ly, bảo vệ bằng authentication và **CSRF** như trong `SecurityFilterChain`, không expose trên Internet, không cho người dùng khác tự gọi và không dùng để thử session người thật.
+**Why is this route dangerous if deployed by mistake?** Calling it actively destroys the caller's session. Keep `@Profile("lab")` strictly in isolated test environments, guard it with authentication and **CSRF** in `SecurityFilterChain`, never expose it on the public internet, never let other users invoke it, and never use it against real users' sessions.
 
-### Phạm vi kết luận của phép thử
+### Scope of conclusions from this test
 
-`session.invalidate()` mô phỏng **trạng thái session không còn tồn tại**. Nó **không chứng minh timer idle timeout hoạt động đúng**, cũng **không chạy toàn bộ logout handlers** (ví dụ remember-me cleanup) như `/logout`. Sau thao tác này browser có thể vẫn có cookie ID cũ; một request mới phải không còn được authenticated bằng session đã invalidated.
+`session.invalidate()` simulates **the state where a session no longer exists**. It **does not prove the idle timeout timer works**, nor does it **run every logout handler** (such as remember-me cleanup) that `/logout` runs. Afterward the browser may still hold the old cookie ID, yet a new request must no longer authenticate with the invalidated session.
 
-### Về HTML form và HTTP 204
+### HTML forms and HTTP 204
 
-`POST /lab/expire-session` trả `204 No Content`. Khi form submit làm navigation nhận 204, browser có thể **vẫn ở trang cũ** mà không tải document mới. Điều này là đối tượng quan sát có ích: **UI vẫn hiển thị** nhưng server đã invalidated session. Test phải thực hiện **GET mới tới `/api/private`** và Refresh `/secure`, không kết luận mô phỏng expiry thất bại chỉ vì UI chưa tự biến mất.
+`POST /lab/expire-session` returns `204 No Content`. When a form navigation receives `204`, the browser **stays on the current page** without loading a new document. That makes a great observation: **the UI remains visible** even though the server invalidated the session. Tests must send a **new GET to `/api/private`** and Refresh `/secure`, never claiming expiry simulation failed merely because the UI stayed on screen.
 
-## 22. Thử nghiệm thủ công A: login thành công và thiết lập baseline
+## 22. Manual test A: successful login and baseline setup
 
-1. Mở browser profile/context mới, vào `http://localhost:8080/login`.
-2. Dùng **user lab** `learner` và password lab trong `SessionSecurityConfiguration` để đăng nhập.
-3. Xác minh redirect đến `http://localhost:8080/secure`, hiển thị marker `data-testid="secure-screen"`.
-4. Mở cùng browser context, gọi `GET /api/private`; response dự kiến `200` và JSON có `"authenticated": true`.
-5. DevTools → Network: xem response Document `/secure` và `/api/private`, ghi `Cache-Control` có `no-store` theo lab.
-6. DevTools → Application/Storage: xác minh browser có cookie session phù hợp; trong actual GET được xác thực, kiểm tra **Cookie có được gửi không**, không copy giá trị.
+1. Open a fresh browser profile/context and visit `http://localhost:8080/login`.
+2. Sign in with **lab user** `learner` and the lab password from `SessionSecurityConfiguration`.
+3. Verify the redirect to `http://localhost:8080/secure` showing `data-testid="secure-screen"`.
+4. In the same browser context, call `GET /api/private`; expect `200` and JSON with `"authenticated": true`.
+5. In DevTools → Network, inspect Document `/secure` and `/api/private`, verifying `Cache-Control` includes `no-store`.
+6. In DevTools → Application/Storage, confirm a session cookie exists; on an authenticated GET, verify **whether `Cookie` is sent** without copying its value.
 
-| Bằng chứng | Điều mong đợi |
+| Evidence | Expected |
 | --- | --- |
-| Response login | `302` về `/secure`, không giữ literal cookie/token trong report |
-| Response `/secure` | `200` HTML đã được bảo vệ |
-| Response `/api/private` | `200` JSON giả, authenticated |
-| Console | Không có browser policy error liên quan; không bắt buộc |
-| Behavior | Người dùng thấy trang bảo vệ và API có dữ liệu lab |
+| Login response | `302` to `/secure`, without recording literal cookies/tokens |
+| `/secure` response | `200` protected HTML |
+| `/api/private` response | `200` dummy authenticated JSON |
+| Console | No related browser policy errors; none required |
+| Behavior | User sees protected page and API returns lab data |
 
-**Nếu baseline thất bại, chưa thử logout.** Một app đang 403 tất cả routes sẽ khiến các test “sau logout không truy cập được” luôn xanh giả. Kiểm tra `SecurityFilterChain`, login parameters, password encoder, session cookie và context path trước.
+**If the baseline fails, do not test logout yet.** An app returning `403` everywhere will make post-logout "access denied" checks pass falsely. Fix `SecurityFilterChain`, login parameters, password encoder, session cookie, and context path first.
 
-### Không dùng chế độ browser mất cookie để làm baseline
+### Never establish a baseline in a cookie-blocking browser state
 
-Nếu browser chặn cookie toàn cục hoặc đang chạy trong một iframe cross-site, form login có thể không duy trì phiên. Bài lab cơ sở dùng top-level same-origin navigation để cô lập vấn đề logout. Sau khi baseline ổn, mới mở rộng sang SameSite/third-party cookie tests.
+If the browser blocks cookies globally or runs inside a cross-site iframe, form login may fail to keep a session. The baseline lab uses top-level same-origin navigation to isolate logout cleanly; expand to SameSite/third-party cookie scenarios only after the baseline passes.
 
-## 23. Thử nghiệm thủ công B: logout qua POST và xác nhận quyền đã mất
+## 23. Manual test B: logout via POST and verifying access loss
 
-Từ trang `/secure`, bấm **Đăng xuất**:
+From `/secure`, click **Sign out**:
 
-1. Trong Network, tìm **actual `POST /logout`**, không nhầm với `GET /logout` confirmation.
-2. Xác nhận form đã có hidden `_csrf` theo phương án template, nhưng **không ghi token value**.
-3. Quan sát response logout, thường `302` tới `/logged-out`; nếu có cookie cleanup, ghi thuộc tính `Path`/`Domain` (không giá trị).
-4. Mở `/logged-out` và kiểm tra marker `data-testid="logged-out"`.
-5. Từ **chính browser context** đó, gọi `GET /api/private` mới → **`401`**.
-6. Gõ URL `/secure` vào address bar → bị redirect tới `/login`.
-7. Đăng nhập lại bằng user lab → `/secure` và `/api/private` lại hoạt động.
+1. In Network, locate the **actual `POST /logout`**, distinguishing it from any `GET /logout` confirmation.
+2. Confirm the form sent the hidden `_csrf` parameter per the template without **recording the token value**.
+3. Inspect the logout response, typically `302` to `/logged-out`; if cookie cleanup headers appear, note `Path`/`Domain` attributes (never values).
+4. Visit `/logged-out` and confirm `data-testid="logged-out"`.
+5. In the **same browser context**, send a new `GET /api/private` → **`401`**.
+6. Enter `/secure` in the address bar → redirects to `/login`.
+7. Sign in again with the lab user → `/secure` and `/api/private` work once more.
 
-**Tách hai tiêu chí:**
+**Separate the two criteria:**
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Logout request hợp lệ đã được xử lý | `POST /logout` + CSRF, response logout success |
-| **Session authentication không còn được chấp nhận** | GET `/api/private` mới `401`; GET `/secure` mới chuyển login |
+| Valid logout request processed | `POST /logout` + CSRF, logout success response |
+| **Session authentication no longer accepted** | New GET `/api/private` → `401`; new GET `/secure` → login redirect |
 
-Một user-visible toast “Đăng xuất thành công” chỉ đáp ứng tiêu chí UI, **không thay** tiêu chí server authorization. Nếu logout trả `302` nhưng API vẫn `200`, kiểm tra remember-me/SSO/token hoặc custom logout handler chưa clear context.
+A visible "Signed out successfully" toast satisfies only UI expectations—it **never replaces** server authorization verification. If logout returns `302` yet the API still returns `200`, inspect remember-me, SSO, tokens, or a custom logout handler that skipped clearing context.
 
-### Thử logout thiếu CSRF có chủ đích
+### Deliberately testing logout without CSRF
 
-Trong lab được phép, gửi `POST /logout` **không có token** từ một form riêng/MockMvc. Với CSRF enabled, request phải bị từ chối, session hiện tại **không bị logout**. Sau đó GET `/api/private` trong context ấy vẫn `200`. Đây là đối chứng giúp phát hiện cấu hình vô tình tắt CSRF trên logout.
+In the permitted lab, submit `POST /logout` **without a token** from a separate test form or MockMvc. With CSRF enabled, the request must be rejected and the active session **must stay logged in**, so a subsequent GET `/api/private` in that context still returns `200`. This control catches configs that accidentally exempted logout from CSRF.
 
-## 24. Thử nghiệm thủ công C: Back sau logout
+## 24. Manual test C: Back after logout
 
-Sau khi đã login `/secure` rồi logout tới `/logged-out`, bấm **Back**:
+After logging into `/secure` and logging out to `/logged-out`, press **Back**:
 
-| Quan sát | Kết luận có thể rút ra |
+| Observation | Valid conclusion |
 | --- | --- |
-| Browser hiển thị `/login` vì đã tạo request tới `/secure` và bị redirect | Request mới đã qua kiểm tra auth; phù hợp kỳ vọng |
-| Browser hiển thị snapshot `/secure` không có GET mới | Có thể là bfcache/history; chưa chứng minh session còn hiệu lực |
-| Snapshot cũ xuất hiện, `GET /api/private` mới trả `401` | Logout server-side hoạt động, nhưng stale UI/privacy cần đánh giá riêng |
-| Snapshot cũ xuất hiện, API mới trả `200` với dữ liệu | Cần điều tra authentication/credential khác hoặc logout failure |
-| Browser không thể truy cập Back entry | Browser/history behavior; vẫn cần test API/Refresh |
+| Browser shows `/login` after requesting `/secure` and getting redirected | New request checked auth; matches expectation |
+| Browser shows `/secure` snapshot with no new GET | Likely bfcache/history; does not prove session is still valid |
+| Old snapshot appears, yet new `GET /api/private` returns `401` | Server-side logout works, though stale UI/privacy needs separate review |
+| Old snapshot appears, and new API returns `200` with data | Investigate alternate credentials or broken logout |
+| Browser blocks Back history navigation | Browser/history behavior; still test API and Refresh |
 
-Trong DevTools, bật Preserve log và kiểm tra liệu Back có tạo **GET `/secure`** không. Nếu không có GET, đừng tìm status `/secure` của thao tác Back rồi tự gán `200` hoặc `302`.
+In DevTools, enable Preserve log and check whether Back dispatched a **new GET `/secure`**. If no GET fired, never report Back's `/secure` status as `200` or `302`.
 
-### Phép thử quan trọng sau Back
+### Crucial check immediately after Back
 
-Dù màn hình đang hiện gì, từ chính context đó:
+Regardless of what appears on screen, run in that same context:
 
 ```javascript
 const response = await fetch("/api/private", {
   cache: "no-store",
   credentials: "same-origin"
 });
-console.log(response.status); // kỳ vọng 401 sau logout
+console.log(response.status); // expected 401 after logout
 ```
 
-Đây là **đoạn DevTools Console minh họa trong lab**, không dùng trên hệ thống ngoài quyền sở hữu. Vì là same-origin, response status có thể đọc được; với API trả 401 theo lab, `fetch` resolve thành `Response` status 401 (không tự throw chỉ vì status 401).
+This is a **lab DevTools Console illustration**, never for unowned systems. Because the call is same-origin, its status is readable; for our lab's `401` API, `fetch` resolves with `Response` status `401` (it does not reject merely on HTTP `401`).
 
-### Vấn đề bảo mật riêng: stale pixels trên thiết bị dùng chung
+### Separate security issue: stale pixels on shared devices
 
-Server có thể từ chối mọi API mới nhưng người đứng sau vẫn đọc được dữ liệu còn trên màn hình snapshot. Đối với ứng dụng nhạy cảm, cần đặt acceptance criteria riêng về **không để lộ nội dung cũ khi quay Back**, hoặc che/clear stale UI đủ sớm. `no-store` và `pageshow` revalidation là các lớp giảm rủi ro nhưng không bảo đảm tránh mọi frame hiển thị chớp nhoáng; cần kiểm thử trên browser mục tiêu, kể cả device share/kiosk.
+The server may deny every new API call while someone standing behind the user still reads data left on the snapshot screen. High-sensitivity apps need explicit acceptance criteria for **preventing stale content on Back**, or masking/clearing stale UI promptly. `no-store` and `pageshow` revalidation reduce risk without guaranteeing zero flash across every frame; test target browsers including shared/kiosk profiles.
 
-## 25. Thử nghiệm thủ công D: Refresh sau Back
+## 25. Manual test D: Refresh after Back
 
-Nếu Back hiện `/secure` cũ, bấm **Refresh**. Nếu Back đã chuyển tới `/login`, nhập trực tiếp URL `/secure` để tạo navigation bảo vệ mới.
+If Back shows the old `/secure` page, press **Refresh**. If Back already navigated to `/login`, visit `/secure` directly to force a fresh protected navigation.
 
 ```text
-Browser history: /secure (có thể stale)
+Browser history: /secure (possibly stale)
         |
-        +-- Refresh => GET /secure (mới)
+        +-- Refresh => GET /secure (fresh)
                            |
                            +-- anonymous => 302 /login
 ```
 
-**Kỳ vọng:** request HTML mới **không** được trả `200` với nội dung private sau logout. Nó phải qua authentication entry point (trong lab redirect login). Kiểm tra final URL, redirect hops và response mới, không chỉ nhìn HTTP status cuối `200` của chính `/login` rồi gọi đó là protected page `200`.
+**Expected:** the new HTML request **must not** return `200` with private content after logout. It must hit the authentication entry point (redirecting to login in the lab). Inspect final URL, redirect hops, and the fresh response—never look solely at `/login`'s final `200` status and misread it as `/secure` returning `200`.
 
-### False positive nếu chỉ xem status cuối
+### False positive from checking only final status
 
-Một `page.goto("/secure")` có thể tự follow `302` đến `/login`, rồi `response.status()` cuối là **`200`** của **trang login**. Khi viết test, kiểm tra `page.url()` hoặc HTTP redirect chain/request URL, **không** kết luận “secure page được phép” chỉ vì cuối cùng browser nhận `200`.
+`page.goto("/secure")` follows `302` to `/login`, whose final `response.status()` is **`200`** from the **login page**. Always assert `page.url()` or the HTTP redirect chain and URL—**never** conclude "the secure page is accessible" just because the browser ended on `200`.
 
-### Trường hợp browser Refresh trang `/logged-out`
+### Refreshing `/logged-out`
 
-Đó là request công khai và có thể trả `200` mà không mâu thuẫn với logout. Để kiểm tra session, phải gọi protected endpoint **mới**, không chỉ Refresh một trang đã public.
+That is a public route and returning `200` does not contradict logout. To test session state, always hit a **fresh protected endpoint**, never a public confirmation page.
 
-## 26. Thử nghiệm thủ công E: session hết hạn do idle timeout thật
+## 26. Manual test E: session expiry from genuine idle timeout
 
-Trong một **profile lab riêng**, bật `server.servlet.session.timeout=1m`:
+In an **isolated lab profile** with `server.servlet.session.timeout=1m`:
 
-1. Login và mở `/secure` → `200`, `/api/private` → `200`.
-2. Đóng hoặc tạm ngừng **mọi tab/công cụ polling** cùng session; không tự gọi `/api/private`, không refresh, không có SSE/heartbeat làm gia hạn session.
-3. Chờ **vượt effective idle timeout** và một khoảng đệm hợp lý cho session store/container. Ghi thời gian thực dựa vào clock của test, không suy bằng UI.
-4. Gọi `GET /api/private` **một lần** → `401` theo hợp đồng lab.
-5. Gọi `GET /secure` mới → redirect login.
-6. Nếu browser Back vẫn thấy snapshot `/secure`, phân biệt bfcache khỏi server authentication như mục 24.
+1. Sign in and open `/secure` → `200`, `/api/private` → `200`.
+2. Close or pause **every tab/polling tool** sharing that session; send zero `/api/private` calls, refreshes, SSE, or heartbeats that renew the session.
+3. Wait **beyond the effective idle timeout** plus a reasonable buffer for container/store sweeps. Track real elapsed time by clock, not UI timers.
+4. Send **one** `GET /api/private` → `401` per lab contract.
+5. Send a fresh `GET /secure` → redirects to login.
+6. If Back still shows a `/secure` snapshot, separate bfcache from server authentication as in Section 24.
 
-| Bằng chứng | Kỳ vọng |
+| Evidence | Expected |
 | --- | --- |
-| Baseline | Protected endpoint đã từng trả `200` khi session còn hiệu lực |
-| Không hoạt động | Không có request làm gia hạn session trong quãng đợi |
-| Actual request sau timeout | GET `/api/private` mới được gửi |
-| Response | `401`, không có data |
-| Behavior | `/secure` yêu cầu login lại |
+| Baseline | Protected endpoint returned `200` while session was active |
+| Inactivity | Zero session-renewing requests during wait window |
+| Actual post-timeout request | Fresh GET `/api/private` sent |
+| Response | `401`, no data |
+| Behavior | `/secure` requires signing in again |
 
-**Nếu API vẫn `200`:** đừng kết luận ngay timeout bị vô hiệu. Kiểm tra có request ngầm từ tab khác, sticky sessions/session store, timeout effective, remember-me/SSO hoặc HTTP client tự đưa credential khác không. Chỉ khi cô lập các yếu tố ấy mới xác định lỗi session expiration.
+**If the API still returns `200`:** do not immediately declare timeout disabled. Check for background polling from another tab, sticky sessions/session stores, effective timeout rounding, remember-me/SSO, or test clients attaching other credentials. Only after isolating all of those can you diagnose an expiration bug.
 
-## 27. Thử nghiệm thủ công F: mô phỏng phiên đã bị invalidate
+## 27. Manual test F: simulated session invalidation
 
-Khi profile `lab` đang bật:
+While the `lab` profile is active:
 
-1. Login vào `/secure`.
-2. Click **“Mô phỏng hết hạn phiên (lab)”**, tạo `POST /lab/expire-session` có CSRF token.
-3. Response dự kiến **`204 No Content`**; không có body mới, browser có thể vẫn hiện HTML `/secure`.
-4. Gọi `/api/private` trên **request mới** → `401`.
-5. Tải lại `/secure` → login.
+1. Sign in to `/secure`.
+2. Click **"Simulate session expiry (lab)"**, sending `POST /lab/expire-session` with its CSRF token.
+3. Expect **`204 No Content`**; with no new body, the browser stays on `/secure` HTML.
+4. Request `/api/private` on a **new request** → `401`.
+5. Reload `/secure` → login redirect.
 
-**Kết luận chính xác:** ứng dụng từ chối truy cập sau khi `HttpSession` đã bị invalidated. Đây là **kiểm tra xử lý session không còn hợp lệ**, không phải bằng chứng timeout 1 phút thực sự xảy ra. Không viết báo cáo “idle timeout PASS” chỉ dựa vào endpoint giả lập.
+**Accurate conclusion:** the app rejects access once `HttpSession` has been invalidated. This verifies **invalid-session handling**, not that the 1-minute idle timeout works. Never report "idle timeout PASS" based solely on a simulation endpoint.
 
-### Kiểm tra cặp positive–negative
+### Positive–negative round-trip check
 
-Thử lại trong context mới: login → API `200`; invalidate → API `401`; login lại → API `200`. Nếu không có phần “API đã hoạt động trước đó”, test chỉ chứng minh endpoint có thể trả `401`, chưa chứng minh session lifecycle.
+Re-test in a fresh context: login → API `200`; invalidate → API `401`; login again → API `200`. Without confirming the API worked beforehand, a test only shows the endpoint can return `401`, not that session lifecycle transitions work.
 
-## 28. DevTools: chọn đúng bằng chứng Response, Console và Behavior
+## 28. DevTools: choosing the right Response, Console, and Behavior evidence
 
-**Trước khi bắt đầu:**
+**Before starting:**
 
-1. Mở DevTools → Network **All** và bật **Preserve log** để theo dõi form login, logout POST và redirects.
-2. Khi cần test **response mới**, bật Disable cache hoặc dùng browser context sạch; kiểm tra actual network entry chứ không chỉ URL address bar.
-3. Dùng tab Application/Storage để xem cookie **attributes và trạng thái lưu**, không trích xuất giá trị `JSESSIONID`.
-4. Với Back, ghi `pageshow.persisted` nếu có, kiểm tra **có GET `/secure` mới không**, xem service worker/HTTP cache nếu liên quan.
-5. Sau mỗi thao tác, gửi một GET API bảo vệ mới và ghi **`401` hay `200`**.
-6. Nếu có browser Console warning, phân loại CORS/CSP/mixed content/cookie/JS error; không coi nó là kết luận về session.
+1. Open DevTools → Network **All** and enable **Preserve log** to capture form logins, logout POSTs, and redirects.
+2. When testing **fresh responses**, enable Disable cache or use a clean browser context; inspect actual network entries rather than just the address bar.
+3. Use Application/Storage to inspect cookie **attributes and storage status**, without extracting `JSESSIONID` values.
+4. On Back, record `pageshow.persisted` if available, check **whether a new GET `/secure` fired**, and check service workers / HTTP cache if relevant.
+5. After each action, issue a fresh protected API GET and record **`401` vs. `200`**.
+6. If browser Console warnings appear, classify CORS/CSP/mixed content/cookies/JS errors rather than treating them as session verdicts.
 
-### Ma trận bằng chứng cho từng tình huống
+### Evidence matrix per scenario
 
-| Case | Response bắt buộc | Console có cần? | Behavior bắt buộc |
+| Case | Required Response | Console needed? | Required Behavior |
 | --- | --- | --- | --- |
-| Login thành công | `POST /login` redirect, `/secure` `200` | Không | API `200` và trang private hiện |
-| POST logout hợp lệ | `POST /logout` success response | Không | API mới `401`, `/secure` redirect |
-| Logout thiếu CSRF | `POST /logout` bị từ chối | Không | Session **vẫn authenticated** |
-| Back sau logout | Có/không GET `/secure`; nếu có, xem final redirect | `pageshow` hoặc Console chỉ hỗ trợ | API mới `401`; đánh giá snapshot privacy |
-| Refresh sau logout | GET `/secure` mới, redirect login | Không | Protected HTML không được trả lại |
-| Idle timeout thật | GET API mới sau thời gian idle | Không | API `401`; không có tác nhân gia hạn session |
-| Simulated expiry | `POST /lab/expire-session` `204` | Không | API mới `401` |
-| Nhiều tab | Logout ở tab A, GET API ở tab B | Cross-tab notice tùy thiết kế | Tab B không được tiếp tục truy cập API |
+| Successful login | `POST /login` redirect, `/secure` `200` | No | API `200` and private page visible |
+| Valid POST logout | `POST /logout` success response | No | Fresh API `401`, `/secure` redirects |
+| Logout missing CSRF | `POST /logout` rejected | No | Session **remains authenticated** |
+| Back after logout | Optional GET `/secure`; if sent, check final redirect | `pageshow` or Console optional | Fresh API `401`; assess snapshot privacy |
+| Refresh after logout | Fresh GET `/secure` redirects to login | No | Protected HTML not served |
+| Real idle timeout | Fresh API GET after idle window | No | API `401`; no session-renewing polls |
+| Simulated expiry | `POST /lab/expire-session` `204` | No | Fresh API `401` |
+| Multiple tabs | Logout in Tab A, API GET in Tab B | Cross-tab notice per design | Tab B loses API access |
 
-**Không bắt buộc Console phải có cảnh báo.** Logout/session expiry thường được quyết định bởi Spring Security ở backend; browser có thể nhận redirect/401 bình thường mà **không có CSP/CORS violation** nào.
+**Console warnings are NOT mandatory.** Logout and session expiration are enforced by Spring Security on the backend; browsers routinely handle redirects and `401`s with **zero CSP/CORS violations**.
 
-### Không đọc nhầm response cuối sau redirect
+### Do not misread the final response after redirects
 
-Với `GET /secure` khi chưa auth:
+On unauthenticated `GET /secure`:
 
 ```text
 GET /secure -> 302 Location: /login
 GET /login  -> 200 text/html
 ```
 
-Nếu Network filter chỉ hiện Document cuối `200`, dễ kết luận sai rằng `/secure` được phép. Bật Preserve log, xem request URL từng hop và final URL.
+Filtering Network to only the final `200` Document makes it look like `/secure` succeeded. Enable Preserve log and inspect each hop's request URL alongside the final URL.
 
-## 29. MockMvc: kiểm tra form login, logout có CSRF và invalidation
+## 29. MockMvc: verifying form login, CSRF-protected logout, and invalidation
 
-MockMvc phù hợp **server-side contract** và không cần browser thật để chứng minh phiên đã bị invalidated. Trong cùng **dự án lab** có các classes ở mục 18–21, tạo `SessionLifecycleMvcTest.java`:
+MockMvc fits **server-side contract** tests and proves session invalidation without needing a real browser. In the same **lab project** containing Sections 18–21, create `SessionLifecycleMvcTest.java`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1040,9 +1040,9 @@ class SessionLifecycleMvcTest {
             .andExpect(redirectedUrl("/logged-out"));
 
         assertTrue(session.isInvalid(),
-            "Logout phải invalidate session cũ");
+            "Logout must invalidate the old session");
 
-        // Yêu cầu mới không dùng session cũ đã invalidated.
+        // Fresh requests do not reuse the invalidated session.
         mvc.perform(get("/api/private"))
             .andExpect(status().isUnauthorized());
 
@@ -1066,23 +1066,23 @@ class SessionLifecycleMvcTest {
 }
 ```
 
-**Các điểm kỹ thuật quan trọng:**
+**Key technical points:**
 
-- `post("/login").with(csrf())` tạo login form request hợp lệ cho test server; `with(csrf())` không phải bằng chứng browser thật đã gửi token.
-- `MockHttpSession` lấy **từ login request** đại diện cho phiên đã được Spring Security xác thực; không dùng `.with(user(...))` để giả một user riêng trên mỗi request rồi kết luận session login/logout persisted.
-- `session.isInvalid()` kiểm tra rằng session cũ bị invalidate; không gắn lại một `MockHttpSession` đã invalidated vào request tiếp theo, vì test double có thể ném lỗi. Thay vào đó, một anonymous request mới phải bị API từ chối.
-- Test logout thiếu CSRF là **đối chứng âm**: POST bị chặn nhưng phiên vẫn authenticated.
-- Redirect của `/secure` là **hành vi form-login**, trong khi API được cấu hình trả `401`.
+- `post("/login").with(csrf())` simulates a valid form login on the server; `with(csrf())` does not prove a real browser transmitted the token.
+- `MockHttpSession` returned **from the login request** represents a real Spring Security-authenticated session; never use `.with(user(...))` per request and claim login/logout session persistence works.
+- `session.isInvalid()` verifies the old session was invalidated; avoid passing an invalidated `MockHttpSession` into subsequent calls (test doubles may throw), and verify fresh anonymous requests are denied instead.
+- The tokenless logout test is a **negative control**: POST is rejected while the session stays authenticated.
+- `/secure` redirects as **form-login behavior**, whereas `/api/private` returns `401`.
 
-**Giới hạn MockMvc:** nó không thực thi bfcache, history Back, browser cookie deletion, SameSite hoặc JS/DOM. Logout server-side đạt trên MockMvc chưa bảo đảm UI của các tab không hiển thị snapshot cũ.
+**MockMvc limitations:** it does not run bfcache, browser Back history, cookie deletion, SameSite, or JS/DOM. Passing server-side logout in MockMvc never guarantees other tabs do not retain stale snapshots.
 
-### Nếu test trả 302 khác dự kiến?
+### What if a test returns an unexpected 302?
 
-Trong một ứng dụng có saved-request behavior, redirect sau login/logout có thể khác. Lab đã cố định `.defaultSuccessUrl("/secure", true)` và tắt RequestCache để dễ đo; đừng sao chép exact redirects của lab làm acceptance criteria cho mọi sản phẩm.
+In apps using `RequestCache` saved-request behavior, login/logout redirects vary. The lab fixed `.defaultSuccessUrl("/secure", true)` and disabled `RequestCache` for clean measurement; never copy lab-specific redirects rigidly as acceptance criteria for all apps.
 
-## 30. MockMvc: GET logout không phải logout, và header `no-store`
+## 30. MockMvc: GET logout is not logout, plus `no-store` headers
 
-Thêm phương thức vào **cùng class** `SessionLifecycleMvcTest`:
+Add these methods to the **same** `SessionLifecycleMvcTest` class:
 
 ```java
 @Test
@@ -1125,20 +1125,20 @@ void privateResponsesAskHttpCachesNotToStore()
 }
 ```
 
-**GET `/logout`** với CSRF enabled trong cấu hình mặc định thường hiển thị trang xác nhận, **không thực hiện logout**. Test giúp phát hiện nếu một custom filter/controller không chủ ý biến logout thành GET. Khi sản phẩm có UI logout riêng, test đúng contract đã chọn; đừng mặc định mọi app cần `/logout` GET trả 200.
+With CSRF enabled by default, **`GET /logout`** shows a confirmation page rather than logging out. This test catches custom filters/controllers accidentally turning logout into a GET. When an app builds a custom logout UI, test its real contract rather than assuming every app returns `200` on `GET /logout`.
 
-**`no-store`** là bằng chứng HTTP caching policy được phát, không phải bằng chứng bfcache không bao giờ xảy ra. Với Chrome hiện đại và các browser khác, vẫn phải kiểm tra behavior Back trên browser thật.
+**`no-store`** verifies HTTP caching headers, not that bfcache never happens. You still need real-browser Back tests in modern Chrome and other engines.
 
-## 31. Playwright: helper đăng nhập và kiểm tra API bằng browser context
+## 31. Playwright: login helper and browser-context API checks
 
-Chuẩn bị trong **dự án test độc lập**:
+Set up in a **standalone test project**:
 
 ```bash
 npm install --save-dev @playwright/test
 npx playwright install chromium
 ```
 
-Giả sử Spring Boot lab đang chạy ở `http://localhost:8080`, tạo `browser-tests/session-lifecycle.spec.ts`:
+Assuming the Spring Boot lab runs on `http://localhost:8080`, create `browser-tests/session-lifecycle.spec.ts`:
 
 ```typescript
 import { test, expect, Page } from "@playwright/test";
@@ -1161,8 +1161,8 @@ async function signIn(page: Page): Promise<void> {
 }
 
 async function apiStatus(page: Page): Promise<number> {
-  // Đây là fetch THẬT bên trong browser document,
-  // không phải APIRequestContext với cookie behavior khác.
+  // Real fetch inside the browser document,
+  // avoiding APIRequestContext's separate cookie rules.
   return page.evaluate(async () => {
     const response = await fetch("/api/private", {
       credentials: "same-origin",
@@ -1184,18 +1184,18 @@ async function logout(page: Page): Promise<number> {
 }
 ```
 
-**Vì sao dùng `page.evaluate(fetch)`?** Vì nó mô phỏng một API request được khởi tạo bởi **JavaScript thật trong trang**, sử dụng browser cookie jar và credentials mode. Nếu dùng `page.request.get(...)`, bạn đang dùng APIRequestContext có cơ chế riêng; nó có thể chia sẻ cookies nhưng **không mô phỏng mọi restriction của browser navigation/CORS/SameSite**. Trong lab, cùng origin, `fetch` phù hợp để xác định browser còn được API chấp nhận không.
+**Why use `page.evaluate(fetch)`?** It triggers an API call from **real in-page JavaScript** using the browser's cookie jar and credentials mode. `page.request.get(...)` runs via `APIRequestContext`, which can share cookies yet **does not reproduce browser navigation/CORS/SameSite rules**. In the same-origin lab, in-page `fetch` accurately checks whether the browser still holds API access.
 
-### Có cần biết giá trị cookie không?
+### Do we need to know cookie values?
 
-Không. Test kiểm tra response API và browser behavior; không in `document.cookie` hay Request Cookie. Cookie session còn nguyên giá trị hoặc đã bị xóa không phải tiêu chí duy nhất. Những giá trị này không nên nằm trong ảnh, log hay ticket.
+No. Tests check API responses and browser behavior—never print `document.cookie` or Request Cookies. Whether a cookie value remains or vanished is never the sole criterion, and cookie values must never appear in screenshots, logs, or tickets.
 
-## 32. Playwright: login → logout → API 401 và protected URL bị redirect
+## 32. Playwright: login → logout → API 401 and protected URL redirect
 
-Thêm test vào **cùng file** `session-lifecycle.spec.ts`:
+Add this test to the **same** `session-lifecycle.spec.ts` file:
 
 ```typescript
-test("POST logout kết thúc quyền truy cập của phiên",
+test("POST logout terminates session access",
   async ({ page }) => {
     await signIn(page);
 
@@ -1206,10 +1206,10 @@ test("POST logout kết thúc quyền truy cập của phiên",
     await expect(page.getByTestId("logged-out"))
       .toBeVisible();
 
-    // Đây là request MỚI từ browser sau logout.
+    // Fresh request from the browser after logout.
     expect(await apiStatus(page)).toBe(401);
 
-    // Kiểm tra protected document, không chỉ refresh /logged-out.
+    // Test the protected document, not merely refreshing /logged-out.
     await page.goto(`${BASE}/secure`);
     await expect(page).toHaveURL(
       url => url.pathname === "/login");
@@ -1219,18 +1219,18 @@ test("POST logout kết thúc quyền truy cập của phiên",
 );
 ```
 
-**Đo được:** API `200` trước logout, `POST /logout` nhận redirect, API mới `401` và GET protected HTML bị chuyển login. Không cần kiểm tra raw session cookie. Nếu `page.goto("/secure")` tự follow redirect rồi trả response `200`, test vẫn đúng vì assert **final pathname `/login`**.
+**Measured:** API `200` before logout, `POST /logout` redirect, fresh API `401`, and protected HTML GET redirecting to login—without inspecting raw session cookies. Even though `page.goto("/secure")` follows the redirect to a `200` response, asserting **final pathname `/login`** stays accurate.
 
-### Không hard-code `logoutStatus=302` ở mọi hệ thống
+### Do not hard-code `logoutStatus=302` across all systems
 
-Lab dùng redirect logout success nên `302` phù hợp. Với API logout handler trả `204`, Spring Security có thể dùng `HttpStatusReturningLogoutSuccessHandler` theo cấu hình ứng dụng. Khi áp dụng thực, assert **contract đã chủ ý**, không đổi cấu hình production chỉ để giống lab.
+Because the lab redirects on logout success, `302` matches. API logout handlers returning `204` (e.g. `HttpStatusReturningLogoutSuccessHandler`) should assert `204` per their app contract rather than altering production configs to match the lab.
 
-## 33. Playwright: Back sau logout không được hồi sinh API session
+## 33. Playwright: Back after logout must never revive API sessions
 
-Trình tự: login → `/secure` → logout → `/logged-out` → Back. Kết quả UI sau Back có thể khác giữa browsers.
+Sequence: login → `/secure` → logout → `/logged-out` → Back. UI visibility after Back varies across browsers.
 
 ```typescript
-test("Back có thể hiện snapshot, nhưng API mới phải bị từ chối",
+test("Back may show snapshot, yet fresh API calls must be denied",
   async ({ page }) => {
     await signIn(page);
     expect(await apiStatus(page)).toBe(200);
@@ -1238,15 +1238,15 @@ test("Back có thể hiện snapshot, nhưng API mới phải bị từ chối",
     await logout(page);
     expect(await apiStatus(page)).toBe(401);
 
-    // Back có thể tạo GET /secure rồi redirect /login,
-    // hoặc restore trang /secure từ bfcache mà không có response.
+    // Back may send GET /secure and redirect to /login,
+    // or restore /secure from bfcache with no network request.
     await page.goBack();
 
     const snapshotVisible = await page.getByTestId(
       "secure-screen").isVisible().catch(() => false);
 
-    // Không assert snapshotVisible phải là true hay false.
-    // Chỉ ghi category trong report, không log dữ liệu private.
+    // Do not assert snapshotVisible must be true or false.
+    // Record category only; never log private data.
     const browserState = snapshotVisible
       ? "HISTORY_SNAPSHOT_VISIBLE"
       : "NO_SECURE_SNAPSHOT";
@@ -1254,7 +1254,7 @@ test("Back có thể hiện snapshot, nhưng API mới phải bị từ chối",
 
     expect(await apiStatus(page)).toBe(401);
 
-    // Navigation mới tới trang yêu cầu xác thực.
+    // Fresh navigation to protected page requires auth.
     await page.goto(`${BASE}/secure`);
     await expect(page).toHaveURL(
       url => url.pathname === "/login");
@@ -1262,22 +1262,22 @@ test("Back có thể hiện snapshot, nhưng API mới phải bị từ chối",
 );
 ```
 
-**Giải thích:** không assert tuyệt đối “Back không bao giờ thấy nội dung cũ” vì đó phụ thuộc bfcache/history/browser. Nếu sản phẩm có yêu cầu privacy khắt khe, thêm một test riêng đánh giá **snapshot visibility/flash** và cơ chế dọn DOM. Test ở trên chủ yếu đo **không còn server authorization**.
+**Explanation:** we do not strictly assert "Back can never display old content" because bfcache and history vary by browser. If a product has strict privacy requirements, add a dedicated test verifying **snapshot visibility/flash** and DOM clearing. This test focuses on proving **server authorization is gone**.
 
-### Nếu `page.goBack()` không có entry phù hợp
+### What if `page.goBack()` lacks the expected entry?
 
-Một số navigation hoặc redirect chains có thể đưa Back tới route khác. Test phải kiểm tra lịch sử đã được tạo đúng từ login → secure → logout, và không xem việc Back không quay lại trang cũ là bằng chứng security mạnh. **Request API mới** và **protected navigation mới** vẫn là phép kiểm tra quan trọng.
+Certain navigations or redirect chains shift Back history. Ensure history properly traverses login → secure → logout, and never treat Back failing to revisit `/secure` as strong security proof. **Fresh API requests** and **fresh protected navigations** remain the core checks.
 
-### Không nhầm quyền automation và quyền user
+### Never confuse automation privileges with user privileges
 
-Playwright có thể kiểm tra DOM snapshot hoặc đọc một network response từ automation, nhưng điều đó không đồng nghĩa API server còn chấp nhận credential. Tách rõ **trang cũ đang được hiển thị** với **request protected mới đang thành công**.
+Playwright can inspect DOM snapshots or automation responses, which never implies the backend still accepts credentials. Separate **old page still on screen** from **new protected request succeeding**.
 
-## 34. Playwright: Refresh và simulated expiry
+## 34. Playwright: Refresh and simulated expiry
 
-Thêm test mô phỏng expiry, yêu cầu backend chạy `lab` profile:
+Add the simulated-expiry test (requires backend running the `lab` profile):
 
 ```typescript
-test("invalidation mô phỏng khiến API 401 và Refresh trở về login",
+test("simulated invalidation yields API 401 and Refresh goes to login",
   async ({ page }) => {
     await signIn(page);
     expect(await apiStatus(page)).toBe(200);
@@ -1290,11 +1290,11 @@ test("invalidation mô phỏng khiến API 401 và Refresh trở về login",
     const invalidationResponse = await expired;
     expect(invalidationResponse.status()).toBe(204);
 
-    // 204 có thể để browser giữ HTML cũ trên màn hình.
-    // Đây không phải bằng chứng session còn hiệu lực.
+    // 204 leaves the browser displaying the old HTML on screen.
+    // That is NOT evidence the session is still valid.
     expect(await apiStatus(page)).toBe(401);
 
-    // Tạo protected document GET mới.
+    // Trigger a fresh GET for the protected document.
     await page.goto(`${BASE}/secure`);
     await expect(page).toHaveURL(
       url => url.pathname === "/login");
@@ -1302,18 +1302,18 @@ test("invalidation mô phỏng khiến API 401 và Refresh trở về login",
 );
 ```
 
-**PASS:** session invalidated rồi API từ chối và protected navigation mới trở lại login. **Không** gọi ca này là kiểm thử idle timeout thực — nó không chờ đủ khoảng timeout, chỉ mô phỏng trạng thái không còn session.
+**PASS:** once invalidated, the API rejects requests and a fresh protected navigation redirects to login. **Never** label this a real idle-timeout test—it waits zero seconds and merely simulates an absent session.
 
-### Vì sao `204` không bắt buộc biến mất giao diện?
+### Why doesn't `204` clear the UI?
 
-Một form submission nhận `204 No Content` có thể để document cũ còn hiển thị. Nếu chỉ nhìn màn hình `/secure` không đổi rồi kết luận “expiry failed”, đó là **false negative**. Hãy kiểm tra GET API và Refresh mới.
+A form submit receiving `204 No Content` leaves the existing document untouched on screen. Seeing `/secure` stay visible and concluding "expiry failed" is a **false negative**—always test a fresh API GET and Refresh.
 
-## 35. Playwright: nhiều tab dùng chung browser context
+## 35. Playwright: multiple tabs sharing one browser context
 
-Trong cùng browser context, hai pages thường chia sẻ cookie jar. Điều này phù hợp để thử logout ở tab A tác động lên quyền truy cập ở tab B.
+Within one browser context, two pages share a cookie jar—ideal for verifying Tab A logging out revokes Tab B's access.
 
 ```typescript
-test("logout tab A vô hiệu session của tab B",
+test("Tab A logout invalidates Tab B session",
   async ({ context, page }) => {
     const tabA = page;
     await signIn(tabA);
@@ -1326,8 +1326,8 @@ test("logout tab A vô hiệu session của tab B",
 
     await logout(tabA);
 
-    // Tab B có thể còn DOM trước đó,
-    // nhưng request mới phải mất quyền.
+    // Tab B may keep old DOM on screen,
+    // yet fresh requests lose access.
     expect(await apiStatus(tabB)).toBe(401);
 
     await tabB.reload();
@@ -1339,26 +1339,26 @@ test("logout tab A vô hiệu session của tab B",
 );
 ```
 
-**Không dùng hai browser contexts độc lập để kiểm tra cùng một session**, vì cookie jars có thể khác nhau. Nếu muốn so hai người dùng độc lập, lúc đó mới dùng contexts tách biệt.
+**Never use two separate browser contexts to test the same session**, because each gets an isolated cookie jar. Use separate contexts only when modeling distinct users.
 
-**Một vấn đề cần thêm test riêng:** `BroadcastChannel` hoặc SPA event listener có dọn stale DOM trên tab B kịp thời không? Test trên chứng minh **server authentication**, không chứng minh đã che dữ liệu trước khi người dùng nhìn thấy.
+**Separate check to consider:** does `BroadcastChannel` or an SPA listener clear Tab B's stale DOM promptly? The test above proves **server authentication**, not instant client-side DOM masking.
 
-## 36. Idle timeout thật trong browser: test riêng có kiểm soát thời gian
+## 36. Real idle timeout in the browser: dedicated time-controlled test
 
-Đây là phép thử tích hợp chậm hơn và **không nên thay bằng simulated invalidation**:
+This is a slower integration check and **must not be replaced by simulated invalidation**:
 
 ```typescript
-test("idle timeout thật: không có request gia hạn session",
+test("real idle timeout: zero session-renewing requests",
   async ({ page }) => {
-    // Chỉ chạy ở lab với effective timeout 1 phút đã xác minh.
+    // Run only in lab with verified 1-minute effective timeout.
     test.setTimeout(120_000);
     await signIn(page);
     expect(await apiStatus(page)).toBe(200);
 
-    // Không polling /api/private và không mở tab khác có heartbeat.
+    // Zero /api/private polling and no heartbeat tabs open.
     await page.waitForTimeout(75_000);
 
-    // Request protected ĐẦU TIÊN sau thời gian idle:
+    // FIRST protected request after the idle window:
     const statusAfterIdle = await apiStatus(page);
     expect(statusAfterIdle).toBe(401);
 
@@ -1369,19 +1369,19 @@ test("idle timeout thật: không có request gia hạn session",
 );
 ```
 
-**Phạm vi test:** chỉ chạy khi xác nhận session effective timeout thực sự là 1 phút và server/store có độ phân giải phù hợp. `75_000` là **ví dụ lab**, không phải thời gian bảo đảm với mọi container. Nếu có polling frontend, session store distributed, network delay hoặc timeout effective khác, test có thể false fail. Đối với môi trường production/staging chia sẻ, chạy suite này ở một instance cách ly.
+**Test scope:** run only when the effective timeout is confirmed at 1 minute with matching store granularity. `75_000` is a **lab example**, not a universal guarantee across containers. Frontend polling, distributed session stores, network lag, or differing effective timeouts can cause false failures. On shared staging/production, run only against an isolated instance.
 
-### Tại sao có `waitForTimeout` dù Playwright thường khuyến nghị auto-wait?
+### Why use `waitForTimeout` when Playwright normally recommends auto-wait?
 
-Vì đây là một test **cố ý chứng minh thời gian idle trôi qua**. Với các tương tác UI bình thường, nên dùng assertions/wait-for-event thay vì ngủ cố định. Nhưng trong phép đo TTL thực, cần khoảng chờ có kiểm soát, không gửi request làm gia hạn session; ghi thời gian thực và cấu hình môi trường.
+Because this test **explicitly proves idle time elapsed**. Normal UI interactions should wait on assertions/events rather than fixed sleeps. Measuring real TTL requires a controlled silent window with zero session-touching traffic; record exact wall-clock timing and environment settings.
 
-### Chú ý Console không báo “session expired”
+### Console will not say "session expired"
 
-Browser có thể không phát lỗi an ninh nào khi cookie session hết hạn ở server. API đơn giản trả 401, HTML redirect login. Không bắt buộc phải xuất hiện một Console error để đánh dấu timeout PASS.
+Browsers emit no security error when a server session expires—the API simply returns `401` and HTML redirects to login. Never require a Console error to mark an idle-timeout test PASS.
 
-## 37. Spring Security Reactive/WebFlux: cần chú ý handler invalidating WebSession
+## 37. Spring Security Reactive/WebFlux: watch handlers invalidating `WebSession`
 
-Các phép đo **Back, Refresh, bfcache, cookie, HSTS, CSP** thuộc browser nên tương tự trên Servlet và Reactive. Nhưng Spring Security API và quản lý session thay đổi:
+**Back, Refresh, bfcache, cookies, HSTS, and CSP** are browser behaviors and match across Servlet and Reactive. However, Spring Security APIs and session management differ:
 
 | Servlet | Reactive/WebFlux |
 | --- | --- |
@@ -1390,16 +1390,16 @@ Các phép đo **Back, Refresh, bfcache, cookie, HSTS, CSP** thuộc browser nê
 | `LogoutFilter` | `LogoutWebFilter` |
 | `SecurityContextLogoutHandler` | `SecurityContextServerLogoutHandler` |
 | `HttpSession` | `WebSession` |
-| `HttpSession.invalidate()` | `WebSession.invalidate()` trả `Mono<Void>` |
+| `HttpSession.invalidate()` | `WebSession.invalidate()` returning `Mono<Void>` |
 | `HttpServletRequest` | `ServerWebExchange` |
 | `CsrfFilter` | `CsrfWebFilter` |
 | `MockMvc` | `WebTestClient` |
 
-**Khác biệt cần nhớ:** trong WebFlux, logout mặc định có thể clear `ServerCsrfTokenRepository` và `ServerSecurityContextRepository` nhưng **không phải mọi cấu hình tự invalidates toàn bộ `WebSession`**. Khi yêu cầu chấm dứt WebSession, cấu hình `WebSessionServerLogoutHandler` theo hướng dẫn Spring Security Reactive thay vì bê nguyên code Servlet.
+**Crucial difference:** in WebFlux, default logout clears `ServerCsrfTokenRepository` and `ServerSecurityContextRepository`, yet **not every setup automatically invalidates the entire `WebSession`**. When full `WebSession` termination is required, configure `WebSessionServerLogoutHandler` per Spring Security Reactive guidance instead of copying Servlet habits.
 
-### Ví dụ một chain WebFlux có explicit session invalidation
+### Example WebFlux chain with explicit session invalidation
 
-Trong một **dự án Spring Boot WebFlux riêng**, dùng `spring-boot-starter-webflux`, không trộn Servlet MVC controllers vào dự án lab Reactive:
+In a **separate Spring Boot WebFlux project** using `spring-boot-starter-webflux` (never mix Servlet MVC controllers into a Reactive project):
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1434,9 +1434,9 @@ public class ReactiveSessionSecurity {
 }
 ```
 
-Đây là **đoạn minh họa logout handler**, chưa phải một ứng dụng WebFlux chạy độc lập: cần bổ sung `ReactiveUserDetailsService`, protected handlers/views, logout-success path, CSRF token được gửi từ form và cấu hình response contract phù hợp. Với các token repositories khác nhau, cần xác minh cơ chế cleanup CSRF/remember-me riêng; **không tự cho rằng chỉ invalidating session sẽ thu hồi mọi loại token**.
+This is a **logout handler snippet**, not a complete runnable WebFlux app: add `ReactiveUserDetailsService`, protected handlers/views, logout-success URL, form CSRF tokens, and the matching response contract. Verify CSRF/remember-me cleanup for your exact token repositories—**never assume invalidating a session revokes every token type**.
 
-### Một endpoint protected Reactive đơn giản
+### Simple Reactive protected endpoint
 
 ```java
 import java.util.Map;
@@ -1462,11 +1462,11 @@ public class ReactivePrivateController {
 }
 ```
 
-Trong code trên, `Principal` có thể được cung cấp sau authentication; endpoint phải được bảo vệ bởi chain trước khi controller chạy. JSON không chứa dữ liệu thật.
+Here `Principal` is populated after authentication; ensure the chain protects the route before the controller runs. JSON returns no real user data.
 
-### WebTestClient và browser phải đo hai tầng khác nhau
+### `WebTestClient` and browsers measure two different layers
 
-`WebTestClient` xác minh HTTP contract/reactive handler, nhưng không mô phỏng Back/bfcache/cookie policy đầy đủ. Ví dụ:
+`WebTestClient` verifies HTTP contracts and reactive handlers, not Back, bfcache, or browser cookie policies. Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1496,256 +1496,256 @@ class ReactivePrivateRouteTest {
 }
 ```
 
-**Quan trọng:** `mockUser("learner")` cung cấp security context **giả cho request test**; nó **không chứng minh WebSession login/logout persisted**. Muốn nghiệm thu logout Reactive, cần thêm test login thực → POST logout với CSRF → request mới không còn authenticated, và Playwright kiểm tra Back/Refresh/multiple tabs trên browser.
+**Important:** `mockUser("learner")` injects a **synthetic security context for that single request**; it **never proves `WebSession` login/logout persistence works**. To sign off Reactive logout, add real login → CSRF-protected POST logout → fresh unauthenticated request tests, plus Playwright checks for Back, Refresh, and multiple tabs.
 
-## 38. Login/logout và CSRF token cũ sau Back hoặc session expiry
+## 38. Login/logout and stale CSRF tokens after Back or session expiry
 
-Trong stateful Spring Security Servlet, token CSRF có thể được lưu theo session và được thay đổi/loại bỏ khi authentication/login/logout theo các handlers được cấu hình. Trang cũ từ bfcache/HTML history có thể giữ hidden `_csrf` **của phiên trước**.
+In stateful Spring Security Servlet, CSRF tokens are typically bound to the session and cleared/rotated across login and logout per configured handlers. An old page restored from bfcache/HTML history may carry a hidden `_csrf` **from the prior session**.
 
-Ví dụ:
+Example:
 
 ```text
-Trang form trước logout:
+Form page before logout:
   <input type=hidden name=_csrf value=OLD_TOKEN>
 
 POST /logout => invalidate session, clear CSRF state
 
-Back => form cũ có thể xuất hiện
-POST form cũ => token không còn hợp lệ trong ngữ cảnh mới
+Back => old form may reappear
+POST old form => token is no longer valid in the new context
 ```
 
-**Kỳ vọng thường gặp:** POST từ form cũ có thể nhận `403` CSRF vì session/token trước không còn hợp lệ, hoặc đi vào login/authorization flow khác tùy request. Không “sửa nhanh” bằng cách **bỏ CSRF cho mọi POST**; frontend nên tải document/token mới sau khi đăng nhập lại.
+**Typical expectation:** submitting the stale form can receive a `403` CSRF rejection because the old session/token is gone, or hit login/authorization depending on route and filter order. Never "quick-fix" this by **dropping CSRF on all POSTs**; the frontend should reload the document or bootstrap a fresh token after signing back in.
 
-### Sau logout/expiry: refresh CSRF token theo lifecycle ứng dụng
+### After logout/expiry: refresh CSRF tokens per app lifecycle
 
-Với SPA, khi xác thực lại thành công, client có thể cần **bootstrap CSRF token mới** từ endpoint/template được Spring Security hỗ trợ. Token mới phải gắn với strategy hiện hành (session repository, `CookieCsrfTokenRepository`, raw/masked token handling). Không sao chép masked token cũ từ history/localStorage để dùng mãi.
+In SPAs, after re-authenticating, the client may need to **bootstrap a new CSRF token** from the Spring Security endpoint or template. That token must match the active strategy (session repository, `CookieCsrfTokenRepository`, raw/masked handling)—never keep reusing stale masked tokens from history or `localStorage`.
 
-### Cẩn thận phân biệt lỗi 401 và 403
+### Carefully distinguish `401` from `403`
 
-Nếu request POST sau expiry có **cả** authentication thiếu và CSRF thiếu, tùy filter order/matcher, server có thể trả `403` từ CSRF trước khi đạt authentication entry point. Đừng đặt test “mọi POST sau timeout bắt buộc 401” mà không xem policy/CSRF. Để kiểm tra authentication loss rõ ràng, lab dùng **GET `/api/private`**; để kiểm tra unsafe request, có test CSRF độc lập.
+If a POST after expiry lacks **both** authentication and a valid CSRF token, filter ordering/matchers may return `403` from CSRF before hitting the authentication entry point. Never assert "every post-timeout POST must return `401`" without checking CSRF/filter ordering. To measure authentication loss cleanly, the lab uses **`GET /api/private`**, while separate tests cover unsafe POSTs and CSRF.
 
-### Logout không thu hồi requests đã gửi trước đó
+### Logout does not recall already-submitted requests
 
-Một POST hợp lệ đã được browser gửi và kiểm tra auth **trước khi** server xử lý logout có thể hoàn tất sau logout về mặt thời gian. Đây là concurrency/race condition, không phải bằng chứng session vẫn authenticated trên **request mới**. Với nghiệp vụ quan trọng, cần áp dụng transaction limits, idempotency và kiểm tra quyền ở thời điểm thực thi phù hợp.
+A valid POST sent by the browser and authorized **before** the server processed logout can finish executing slightly after logout redirects. That is concurrency/timing, not proof that **new requests** stay authenticated. Critical business flows need transaction boundaries, idempotency, and execution-time authorization checks.
 
-## 39. Cookie và proxy: phân biệt cookie còn tồn tại với session còn hiệu lực
+## 39. Cookies and proxies: existing cookies vs. active sessions
 
-Sau logout, Network có thể thấy một trong các hiện tượng:
+After logout, Network may show one of these cases:
 
-| Hiện tượng | Ý nghĩa | Bước kiểm chứng |
+| Observation | Meaning | Verification step |
 | --- | --- | --- |
-| `Set-Cookie: JSESSIONID=...; Max-Age=0` | Server yêu cầu xóa cookie | Browser có xóa đúng Path/Domain không? |
-| Browser còn hiển thị cookie session cũ | Cookie chưa bị xóa đúng hoặc cookie jar chưa cập nhật | GET protected API mới có được xác thực không? |
-| Browser không còn cookie | Client cleanup có vẻ thành công | Session server đã bị invalidated và API có chặn không? |
-| Cookie đã xóa nhưng API vẫn 200 | Có credential/remember-me/SSO/token khác hoặc cache | Xác định actual authentication mechanism |
-| Cookie vẫn gửi nhưng API 401 | Session id cũ không còn được server chấp nhận | Phù hợp với invalidation, cần cleanup UX/cookie |
-| Logout redirect thành công nhưng API khác origin 200 | Khác domain/session realm/security chain hoặc proxy cache | So origin, token, Gateway, routes |
+| `Set-Cookie: JSESSIONID=...; Max-Age=0` | Server requested cookie deletion | Did the browser match Path/Domain and delete it? |
+| Browser still shows old session cookie | Cookie lacked matching Path/Domain or jar hasn't refreshed | Is a fresh protected API GET still authenticated? |
+| Browser has no cookie | Client cleanup appears complete | Was the server session invalidated and API blocked? |
+| Cookie deleted yet API returns `200` | Another credential (remember-me, SSO, token) or cache is active | Identify the actual authenticating mechanism |
+| Cookie still sent yet API returns `401` | Old session ID rejected by server | Matches invalidation; clean up cookie scope/UX |
+| Logout redirect succeeds yet another-origin API returns `200` | Different domain/session realm/chain or proxy cache | Compare origins, tokens, gateway, and routes |
 
-### Cấu hình cookie theo production topology
+### Configuring cookies to match production topology
 
-Tên cookie có thể **không phải `JSESSIONID`** nếu dùng Spring Session hoặc cấu hình cookie custom. `Path=/app` khác `Path=/`; `Domain=example.test` khác host-only cookie. Một response xóa cookie với Path sai có thể để cookie cũ tồn tại. Với reverse proxy, kiểm tra scheme/host/X-Forwarded headers và actual cookie attributes từ browser, **không ghi raw cookie value**.
+The cookie name may **differ from `JSESSIONID`** with Spring Session or custom names. `Path=/app` differs from `Path=/`; `Domain=example.test` differs from host-only cookies. Deletion responses with a mismatched Path leave the old cookie intact. Behind reverse proxies, inspect scheme/host/`X-Forwarded-*` headers and actual browser cookie attributes **without logging raw cookie values**.
 
-### SameSite ảnh hưởng request gửi cookie, không phải logout handler
+### `SameSite` governs sending cookies, not logout handlers
 
-`SameSite=Lax/Strict/None; Secure` quyết định cookie có được gửi trong ngữ cảnh top-level/cross-site tương ứng, nhưng **không tự invalidates server session**. Test logout cơ sở dùng same-origin top-level form POST; sau khi xác minh chính xác, có thể thử embedded/cross-site UI với threat model riêng. Không thay SameSite thành `None` trên diện rộng chỉ để một iframe đăng nhập hoạt động.
+`SameSite=Lax/Strict/None; Secure` controls whether cookies accompany top-level/cross-site requests, yet **never invalidates server sessions itself**. Baseline logout tests use same-origin top-level form POSTs; test embedded/cross-site logout only against your explicit threat model, and never flip `SameSite` to `None` broadly just to make a login iframe work.
 
-## 40. Security headers, CSP, CORS và HSTS trong hành trình logout
+## 40. Security headers, CSP, CORS, and HSTS during logout journeys
 
-Một lỗi logout trên SPA đôi khi thực ra nằm ở **browser policy**, không phải session store:
+A broken SPA logout sometimes stems from a **browser policy** rather than the session store:
 
-| Lớp | Tình huống | Cách tách nguyên nhân |
+| Layer | Scenario | How to isolate |
 | --- | --- | --- |
-| CSP `script-src` | Script xử lý logout không được thực thi | Xác nhận script hợp lệ chạy; dùng form POST làm đối chứng |
-| CSP `form-action` | Form POST `/logout` bị document CSP chặn | Kiểm tra Console và có actual POST không |
-| CORS preflight | `fetch('/api/logout')` khác origin không gửi actual POST | Phân biệt OPTIONS với POST; không gọi “LogoutFilter lỗi” |
-| CSRF | Actual POST `/logout` trả 403 | Kiểm tra token strategy, session và CSRF matching |
-| HSTS/HTTPS | Browser chuyển scheme/host, cookie Secure không gửi trên HTTP | Đọc final URL và browser network chain |
-| SameSite | Cookie thiếu trên cross-site logout request | Kiểm tra actual Request Cookie, không chỉ `Set-Cookie` |
-| XFO / `frame-ancestors` | Login/logout page không thể iframe | Browser từ chối framing; không tự xóa authentication |
-| Cache-Control | Protected HTML từ history/cache | So document snapshot với request API mới |
-| HTTP firewall | POST path/header bất thường bị reject | Xem actual request target và filter chain |
+| CSP `script-src` | Logout click script blocked from running | Confirm allowed scripts run; test with plain form POST |
+| CSP `form-action` | Form `POST /logout` blocked by document CSP | Inspect Console and whether actual POST fired |
+| CORS preflight | Cross-origin `fetch('/api/logout')` skips actual POST | Separate OPTIONS from POST; don't blame `LogoutFilter` |
+| CSRF | Actual `POST /logout` returns `403` | Inspect token strategy, session, and CSRF matching |
+| HSTS/HTTPS | Scheme/host upgrades; `Secure` cookie withheld on HTTP | Inspect final URL and browser network chain |
+| `SameSite` | Cookie absent on cross-site logout request | Inspect actual Request Cookie, not just `Set-Cookie` |
+| XFO / `frame-ancestors` | Login/logout page blocked inside iframe | Browser blocked framing; doesn't end authentication itself |
+| `Cache-Control` | Protected HTML served from history/cache | Compare document snapshot against fresh API request |
+| HTTP firewall | Abnormal POST path/headers rejected | Check actual request target and filter chain |
 
-**Ví dụ CSP form-action:**
+**CSP `form-action` example:**
 
 ```http
 Content-Security-Policy: default-src 'self'; form-action 'none'
 ```
 
-Trang có policy này không cho submit form dù form là `/logout`. Browser có thể **chặn trước network**, Console báo vi phạm `form-action`. Không có actual POST tới `LogoutFilter`; việc logout chưa diễn ra. **Không gọi đó là logout server-side thất bại**. Cách sửa là cấu hình `form-action` theo đúng tập form destinations mà ứng dụng tin cậy (thường `'self'`), không tắt toàn bộ CSP.
+Pages with this header forbid submitting even `/logout` forms. The browser **blocks pre-network** and logs a `form-action` Console error. Zero actual POSTs reach `LogoutFilter`, so logout never happens. **Never label that a server-side logout failure.** Fix `form-action` to allow trusted form destinations (typically `'self'`) instead of disabling CSP.
 
-### CORS không thay bảo vệ CSRF của logout
+### CORS never replaces logout CSRF protection
 
-Một request form top-level POST tới `/logout` không đi qua cơ chế CORS JS fetch theo cùng cách. CORS quyết định nhiều tình huống **script đọc cross-origin response**, không phải công tắc ngăn mọi POST. Với cookie session, **CSRF token** vẫn cần để tránh forged logout/state changes.
+A top-level form POST to `/logout` does not follow JS `fetch` CORS preflight rules in the same way. CORS governs many **cross-origin response-reading** checks rather than blocking every form POST. With cookie sessions, **CSRF tokens** remain necessary to prevent forged logouts or state changes.
 
-## 41. Authentication timeout trên SPA: nên có UX nào?
+## 41. Authentication timeouts in SPAs: what UX should happen?
 
-Khi API nhận `401`, SPA nên:
+When an API call returns `401`, an SPA should:
 
-1. Dừng hiển thị/lặp thao tác cần xác thực trên dữ liệu không còn được server cấp quyền.
-2. Xóa hoặc che state UI nhạy cảm theo chính sách ứng dụng.
-3. Hướng người dùng đăng nhập lại; tránh loop redirect vô hạn.
-4. Nếu có form nhập liệu chưa gửi, thông báo rõ ràng về khả năng mất dữ liệu, không tự gửi lại POST khi chưa xác thực.
-5. Lấy lại CSRF token/context khi tái đăng nhập; không tái sử dụng hidden token/session từ history.
-6. Xử lý multi-tab bằng thông báo UI (BroadcastChannel hoặc storage event) **như hint**, luôn dựa vào server authorization cho quyết định thực.
+1. Stop displaying or retrying authenticated actions on data the server no longer authorizes.
+2. Clear or mask sensitive UI state per application privacy policy.
+3. Guide the user to sign in again without triggering infinite redirect loops.
+4. For unsaved form input, warn clearly about potential loss instead of silently replaying unauthenticated POSTs.
+5. Fetch a fresh CSRF token/context upon re-login; never reuse stale tokens/sessions from history.
+6. Coordinate multiple tabs via UI hints (`BroadcastChannel` or storage events) while relying strictly on server authorization.
 
-### Không tự động retry unsafe POST sau expiry
+### Never auto-retry unsafe POSTs after expiry
 
-Một `403` có thể đến từ CSRF validation; một request trước đó có thể đã **thực hiện side effect** nhưng response bị mất mạng. Tự động retry POST/PUT/DELETE mà không kiểm tra idempotency/transaction state có nguy cơ thực hiện trùng. Dùng idempotency key hoặc cơ chế reconcile của nghiệp vụ khi cần, đừng coi logout/expiry là lý do để replay mọi request tự động.
+A `403` might reflect CSRF validation, or an earlier request may have **already mutated state** before a network drop hid the response. Blindly retrying POST/PUT/DELETE without checking idempotency/transaction state risks duplicate mutations. Use idempotency keys or business reconciliation rather than auto-replaying requests on logout/expiry.
 
-### Session idle countdown từ frontend chỉ là trải nghiệm
+### Frontend idle countdowns are solely UX hints
 
-Đồng hồ “còn 30 giây” phía client có thể lệch server clock, bị tab throttling, reconnect hoặc request từ tab khác gia hạn session. **Server là nguồn quyết định hết hạn**, countdown là UX hint. Khi nhấn “Gia hạn”, phải có một endpoint server-side đúng policy để thực sự kéo dài session, không chỉ reset JavaScript timer.
+A client-side "30 seconds remaining" timer can drift from server clocks, pause under tab throttling, or desync when another tab refreshes the session. **The server is the source of truth for expiration**; countdowns are UX hints. Clicking "Extend session" must hit a policy-compliant server endpoint that genuinely refreshes the session rather than merely resetting a JavaScript timer.
 
-## 42. Cây chẩn đoán: Logout, Back, Refresh hay session expiry thất bại ở đâu?
+## 42. Diagnostic tree: where did Logout, Back, Refresh, or session expiry fail?
 
 ```mermaid
 flowchart TD
-    A["Người dùng nói logout xong vẫn thấy dữ liệu"] --> B{"Có actual POST /logout hợp lệ?"}
-    B -- "Không" --> C["Kiểm tra CSP form-action, CSRF token, CORS/preflight, method"]
-    B -- "Có" --> D{"Response logout success?"}
-    D -- "Không" --> E["Kiểm tra CSRF/auth handler, proxy, request path"]
-    D -- "Có" --> F{"GET API bảo vệ MỚI sau logout?"}
-    F -- "401" --> G["Session auth đã mất trong phép thử"]
-    F -- "200" --> H["Kiểm tra credential khác, remember-me, token, session store"]
-    G --> I{"Back còn hiện snapshot?"}
-    I -- "Có" --> J["bfcache / SPA memory / cache / privacy risk"]
-    I -- "Không" --> K["UI đã chuyển đúng hoặc browser đã reload"]
-    J --> L["Refresh protected URL + revalidate; dọn UI"]
-    H --> M["Đối chứng anonymous request và security chain"]
+    A["User reports seeing data after logout"] --> B{"Was a valid actual POST /logout sent?"}
+    B -- "No" --> C["Check CSP form-action, CSRF token, CORS/preflight, method"]
+    B -- "Yes" --> D{"Did logout return success?"}
+    D -- "No" --> E["Check CSRF/auth handler, proxy, request path"]
+    D -- "Yes" --> F{"NEW protected GET API call after logout?"}
+    F -- "401" --> G["Session auth ended in this test"]
+    F -- "200" --> H["Check alternate credentials, remember-me, tokens, session store"]
+    G --> I{"Does Back still show a snapshot?"}
+    I -- "Yes" --> J["bfcache / SPA memory / cache / privacy risk"]
+    I -- "No" --> K["UI transitioned cleanly or browser reloaded"]
+    J --> L["Refresh protected URL + revalidate; clear UI"]
+    H --> M["Test fresh anonymous request and security chain"]
 ```
 
-### Các nguyên nhân dễ bị nhầm với logout failure
+### Findings commonly mistaken for logout failures
 
-| Triệu chứng | Chưa thể kết luận | Bước điều tra đúng |
+| Symptom | Do not jump to this conclusion | Proper next step |
 | --- | --- | --- |
-| Back hiện `/secure` sau logout | Session vẫn authenticated | Có GET mới không? API mới 401 hay 200? |
-| `/logged-out` hiện nhưng API vẫn 200 | Logout thành công | Xem remember-me, bearer token, SSO, custom handler |
-| POST `/logout` trả 403 | Session đã mất | Kiểm tra CSRF; session có thể vẫn active |
-| GET `/logout` hiển thị form xác nhận | Logout đã thực hiện | Cần POST logout có token |
-| `JSESSIONID` vẫn tồn tại sau logout | Chắc chắn còn authentication | Session server có thể đã invalidated |
-| API trả 200 sau vài phút idle | Timeout chắc chắn sai | Kiểm tra polling, effective TTL, token khác |
-| Trang sau Back là login | Browser không hề giữ dữ liệu | Có thể cache/snapshot đã bị loại; không chứng minh mọi browser |
-| Refresh `/logged-out` trả 200 | Auth vẫn active | Đây là route public; test `/secure` hoặc `/api/private` |
-| Form từ bfcache POST trả 403 | Logout đã thất bại | CSRF token/session cũ có thể không còn |
-| `page.goto('/secure')` trả response `200` | `/secure` được phép | Có thể response `200` của final `/login` sau redirect |
-| Logout click không tạo POST | Spring Security không nhận logout | CSP `form-action`, disabled button, JS, wrong method |
-| Tab B còn dữ liệu | Tab A logout không ảnh hưởng | Tab B có thể giữ DOM; đo API mới trong cùng cookie jar |
-| Cookie xóa nhưng refresh vẫn authenticated | Session không invalidated | Credential khác hoặc upstream auth |
-| 401 sau CSRF POST | CSRF filter lỗi | Method/policy khác, session đã expire trước request |
+| Back shows `/secure` after logout | Session is still authenticated | Did a new GET fire? Does a new API call return `401` or `200`? |
+| `/logged-out` renders yet API returns `200` | Logout succeeded | Check remember-me, bearer tokens, SSO, custom handlers |
+| `POST /logout` returns `403` | Session is gone | Inspect CSRF; the session is likely still active |
+| `GET /logout` shows confirmation form | Logout completed | Submit tokenized POST logout |
+| `JSESSIONID` remains visible after logout | User is still authenticated | Server session may already be invalidated |
+| API returns `200` after a few minutes idle | Timeout is definitely broken | Check polling, effective TTL, other tokens |
+| Back lands on login page | Browser never retains data | History/snapshot may have been bypassed; doesn't prove all browsers |
+| Refresh `/logged-out` returns `200` | Auth is still active | It is a public route; test `/secure` or `/api/private` |
+| Form POST from bfcache returns `403` | Logout failed | Stale CSRF token/session is likely gone |
+| `page.goto('/secure')` returns `200` | `/secure` is allowed | Likely `/login`'s `200` after a `302` redirect |
+| Clicking logout fires no POST | Spring Security ignored logout | Check CSP `form-action`, disabled button, JS, wrong method |
+| Tab B still shows data | Tab A logout didn't work | Tab B retains old DOM; test a fresh API call in the shared cookie jar |
+| Cookie deleted yet refresh stays logged in | Session wasn't invalidated | Check alternate credentials or upstream auth |
+| `401` after CSRF POST | CSRF filter broke | Different method/policy, or session expired before request |
 
-### Nếu response status mâu thuẫn với UI
+### When response status contradicts the UI
 
-Ưu tiên **actual request URL/method**, xác định server/backend nào trả response, xem redirect chain/cache, sau đó test protected API readback. Một reverse proxy có thể cache `GET /secure` hoặc trả trang login/error với status `200`; cần xác định **resource thật** và cơ chế auth trước khi chỉnh `SecurityFilterChain`.
+Prioritize **actual request URL/method**, identify which server/tier responded, trace the redirect chain and caches, then run a fresh protected API readback. A reverse proxy can cache `GET /secure` or serve a login/error page with `200`; identify the **real resource** and auth layer before editing `SecurityFilterChain`.
 
-## 43. Bộ tình huống thực hành và kết quả mong đợi
+## 43. Practice scenarios and expected outcomes
 
-### Bài A — Logout đúng phương thức và CSRF
+### Exercise A — Proper logout method and CSRF
 
-Trong lab đã login, gửi `POST /logout` có token rồi kiểm tra response và API.
+In a logged-in lab session, submit tokenized `POST /logout`, then inspect the response and API.
 
-**PASS:** POST logout success, request mới `/api/private` trả `401`, GET `/secure` chuyển login. **Đối chứng:** `POST /logout` thiếu token bị từ chối mà người dùng vẫn còn quyền truy cập API trong session cũ.
+**PASS:** POST logout succeeds, fresh `/api/private` returns `401`, and GET `/secure` redirects to login. **Control:** tokenless `POST /logout` is rejected while the user retains API access on the active session.
 
-### Bài B — GET `/logout` không được thay thế POST
+### Exercise B — `GET /logout` must not replace POST
 
-Mở `GET /logout` khi CSRF enabled và quan sát confirm page của cấu hình mặc định.
+Open `GET /logout` with CSRF enabled and observe the default confirmation page.
 
-**PASS:** GET không invalidate session. Khi submit POST hợp lệ, phiên mới bị chấm dứt. Nếu app có logout UI tùy biến, ghi rõ contract thật thay vì bắt buộc trang confirm giống lab.
+**PASS:** GET does not invalidate the session. Submitting the valid POST ends the session. For apps with custom logout UIs, document the real contract rather than forcing the lab's confirmation page.
 
-### Bài C — Back hiển thị dữ liệu nhưng backend từ chối
+### Exercise C — Back shows old UI while backend denies
 
-Login, xem `/secure`, logout, bấm Back.
+Sign in, view `/secure`, log out, and press Back.
 
-**PASS authorization:** API request mới trả `401` dù snapshot cũ có thể hiển thị; Refresh protected URL dẫn tới login. **Privacy review:** ghi snapshot có xuất hiện không, trong bao lâu, có cần che UI theo yêu cầu sản phẩm không.
+**PASS authorization:** fresh API requests return `401` even if an old snapshot appears; Refreshing the protected URL goes to login. **Privacy review:** note whether a snapshot appeared, for how long, and whether product policy requires UI masking.
 
-### Bài D — Refresh nhầm trang công khai
+### Exercise D — Refreshing the public landing page by mistake
 
-Sau logout, Refresh `/logged-out` rồi xem status.
+After logout, Refresh `/logged-out` and check status.
 
-**Kết quả mong đợi:** `200` không liên quan việc session còn auth vì đó là trang public. Thực hiện GET `/secure` và `/api/private` mới để kết luận.
+**Expected:** `200` says nothing about active session auth because `/logged-out` is public. Issue fresh GET `/secure` and `/api/private` calls before concluding.
 
-### Bài E — Hai tab cùng phiên
+### Exercise E — Two tabs sharing a session
 
-Login tab A, mở `/secure` tab B; logout tab A; tab B gọi API/Refresh.
+Sign in on Tab A, open `/secure` on Tab B, sign out on Tab A, then call the API and Refresh on Tab B.
 
-**PASS:** API mới tab B bị từ chối, Refresh chuyển login. **UI requirement:** nếu sản phẩm cần dọn DOM sớm, thêm test BroadcastChannel/client state riêng.
+**PASS:** Tab B's fresh API call is denied and Refresh redirects to login. **UI requirement:** if prompt DOM clearing is required, add dedicated `BroadcastChannel`/client-state tests.
 
-### Bài F — Expiry mô phỏng không phải idle timeout
+### Exercise F — Simulated expiry is not idle timeout
 
-Login, gọi `POST /lab/expire-session` có CSRF trong profile lab, response `204`.
+Sign in and submit tokenized `POST /lab/expire-session` under the `lab` profile (`204` response).
 
-**PASS:** API mới `401`, protected navigation redirect login. **Không** tuyên bố timeout 1 phút hoạt động chỉ từ endpoint invalidation.
+**PASS:** fresh API calls return `401` and protected navigations redirect to login. **Never** claim a 1-minute idle timeout works based only on this invalidation endpoint.
 
-### Bài G — Idle timeout thật
+### Exercise G — Real idle timeout
 
-Login, xác nhận API `200`, ngừng mọi request liên quan session quá thời gian TTL effective rồi gọi API.
+Sign in, confirm API `200`, stop every session-touching request past the effective TTL, then call the API.
 
-**PASS:** API `401` sau idle, có bằng chứng không polling. Nếu thất bại, điều tra background requests, Spring Session/container timeout, lastAccessedTime và credential khác.
+**PASS:** API returns `401` after idle with verified zero polling. On failure, investigate background requests, Spring Session/container timeouts, `lastAccessedTime`, and alternate credentials.
 
-### Bài H — CSRF token từ history sau logout
+### Exercise H — Stale CSRF token from history after logout
 
-Trên bản sao lab, giữ một form protected với hidden CSRF token trong history; logout rồi Back và submit form cũ.
+In a lab copy, keep a protected form carrying a hidden CSRF token in history; log out, press Back, and submit the stale form.
 
-**Kết quả mong đợi:** form có thể vẫn hiển thị nhưng unsafe request không được sử dụng token/session cũ để bypass CSRF/authorization. Ghi actual HTTP status và state backend; tránh assert mọi trường hợp phải `401` vì CSRF có thể trả `403` trước.
+**Expected:** the form may remain visible, yet unsafe requests cannot replay the stale token/session past CSRF/authorization. Record actual HTTP status and backend state; avoid asserting `401` everywhere since CSRF may return `403` first.
 
-### Bài I — Cookie `deleteCookies` sai Path
+### Exercise I — `deleteCookies` with mismatched Path
 
-Trong một môi trường test có context path khác `/`, đặt session cookie với `Path` cụ thể; cấu hình logout cookie deletion không đúng scope.
+In a test environment with a non-root context path, set the session cookie with a specific `Path`, then misconfigure logout cookie deletion scope.
 
-**PASS phân tích:** chỉ rõ browser còn cookie cũ do path/domain, nhưng kiểm tra API **không còn auth** nếu session đã invalidated. Sửa cookie deletion đúng scope, không coi Set-Cookie hiện diện là xong.
+**PASS analysis:** note the browser retains the old cookie due to path/domain mismatch, while verifying API calls **fail authentication** if the server invalidated the session. Fix deletion scope rather than treating `Set-Cookie` presence as complete.
 
-### Bài J — Remember-me tự xác thực lại
+### Exercise J — Remember-me re-authenticating silently
 
-Trong lab riêng có nhớ đăng nhập theo cấu hình được kiểm soát, login với remember-me rồi logout.
+In an isolated lab with controlled remember-me configuration, sign in with remember-me, then sign out.
 
-**PASS:** kiểm tra cleanup remember-me credential theo logout handlers; request mới không được tự authenticated ngoài ý định. Không áp dụng bài này cho user thật.
+**PASS:** verify logout handlers clean up remember-me credentials so subsequent requests do not silently re-authenticate. Never run this against real user accounts.
 
-### Bài K — Local logout với OIDC SSO
+### Exercise K — Local logout with OIDC SSO
 
-Trong staging dùng IdP thử nghiệm, logout local rồi thử đăng nhập lại qua IdP.
+In staging with a test IdP, perform local logout and then trigger login again via the IdP.
 
-**PASS phân tích:** local session mất hiệu lực; nếu IdP session còn tồn tại, ghi đó là **SSO reauthentication**, không gọi local logout thất bại. Kiểm thử RP-initiated logout riêng nếu sản phẩm yêu cầu.
+**PASS analysis:** local session ends; if the IdP session remains active, classify re-entry as **SSO reauthentication**, not broken local logout. Test RP-initiated logout separately if required.
 
-### Bài L — JWT đã phát vẫn còn hiệu lực
+### Exercise L — Issued JWT remains valid
 
-Trong resource server JWT lab, sau client xóa token, thử request với **test token** chưa hết hạn theo threat model.
+In a JWT resource server lab, after the client clears its token, send a request using an unexpired **test token** per threat model.
 
-**PASS phân tích:** hiểu rằng xóa client token/HttpSession không tự revoke JWT đã phát; nếu yêu cầu thu hồi tức thì, thiết kế revocation/short TTL/introspection phù hợp. Không dùng token thật.
+**PASS analysis:** understand that deleting client tokens or `HttpSession` does not revoke issued JWTs; if immediate revocation is needed, design revocation, short TTLs, or introspection. Never use real tokens.
 
-### Bài M — CSP chặn form logout trước network
+### Exercise M — CSP blocks logout form pre-network
 
-Trên bản sao lab có CSP `form-action 'none'`, submit form `/logout`.
+In a lab copy enforcing CSP `form-action 'none'`, submit the `/logout` form.
 
-**PASS:** browser không gửi POST logout (nếu policy chặn); Console thường báo `form-action`, session vẫn auth vì chưa logout. Sửa form-action cho phép destination hợp lệ thay vì tắt CSRF.
+**PASS:** the browser withholds the logout POST (when blocked by policy), Console reports `form-action`, and the session remains authenticated because logout never ran. Fix `form-action` to allow valid destinations rather than disabling CSRF.
 
-### Bài N — Cache-Control và bfcache không đồng nhất
+### Exercise N — `Cache-Control` vs. bfcache divergence
 
-Kiểm tra `/secure` có `Cache-Control: no-store` rồi logout/Back trên ít nhất hai browsers.
+Test `/secure` with `Cache-Control: no-store`, then log out and press Back across at least two browsers.
 
-**PASS phân tích:** không khẳng định `no-store` bảo đảm bfcache không bao giờ phục hồi; ghi snapshot visibility, actual network request và API authorization riêng.
+**PASS analysis:** never claim `no-store` prevents bfcache everywhere; document snapshot visibility, actual network requests, and API authorization separately.
 
-### Bài O — Báo cáo hai trường hợp PASS khác nhau
+### Exercise O — Reporting two distinct PASS outcomes
 
-Viết hai biên bản: (1) Logout server PASS nhưng privacy Back cần cải thiện; (2) Idle timeout PASS nhưng UX còn hiển thị stale page.
+Write two reports: (1) Server logout PASSes while Back privacy needs improvement; (2) Idle timeout PASSes while UX still displays a stale page.
 
-**PASS:** có Response/Console/Behavior, đối chứng, giới hạn áp dụng; không chụp nguyên cookie/token/user data. Không ép mọi mục phải có Console error.
+**PASS:** include Response/Console/Behavior evidence, positive controls, and applicability limits without capturing raw cookies, tokens, or user data—never forcing Console errors where none belong.
 
-## 44. Mẫu báo cáo kiểm thử và tiêu chí quyết định
+## 44. Test report template and verdict criteria
 
-| Trường | Ví dụ an toàn |
+| Field | Safe example |
 | --- | --- |
 | Test ID | `SESSION-LOGOUT-REFRESH-01` |
-| Browser | Chromium + version thực khi chạy |
+| Browser | Chromium + actual runner version |
 | Spring Security | Servlet 6.x, Spring Boot 3.x, stateful form login |
-| Baseline | GET `/api/private` trả 200 sau login |
-| Logout action | POST `/logout` có token, redirect success |
-| Response evidence | `302 /logged-out`; GET API mới `401`; GET secure redirect login |
-| Console evidence | Không có lỗi browser policy bắt buộc |
-| Behavior evidence | Không còn nội dung private ở API; snapshot Back ghi riêng |
-| Cookie evidence | Có/không session cookie; không ghi value |
-| Result | PASS trong tình huống lab |
-| Limitations | Không gồm SSO, remember-me, JWT hoặc production CDN |
+| Baseline | GET `/api/private` returns `200` after login |
+| Logout action | Tokenized `POST /logout`, success redirect |
+| Response evidence | `302 /logged-out`; new GET API `401`; new GET secure redirects to login |
+| Console evidence | No browser policy errors required |
+| Behavior evidence | No private data returned by API; Back snapshot noted separately |
+| Cookie evidence | Session cookie presence/absence noted; values omitted |
+| Result | PASS within lab scope |
+| Limitations | Excludes SSO, remember-me, JWTs, and production CDN |
 
-Mẫu text:
+Text template:
 
 ```text
 TEST_ID: SESSION-LOGOUT-REFRESH-01
@@ -1764,145 +1764,145 @@ LIMITATIONS: Not evidence of IdP/JWT revocation
 SECRET_HANDLING: No raw cookies, CSRF tokens or credentials
 ```
 
-**Đây là mẫu kỳ vọng, không phải kết quả chạy test thực trong STEP 4.** Khi vận hành, cần ghi browser/version, timestamp và bằng chứng quan sát được; không tự gắn PASS nếu chưa chạy.
+**This is an expected template, not live execution output from STEP 4.** When executing, record browser/version, timestamps, and actual observed evidence—never mark PASS without running the test.
 
-### Khi nào FAIL?
+### When is it FAIL?
 
-- Sau logout, protected API **request mới** vẫn trả nội dung private khi không có credential hợp lệ khác theo contract.
-- POST logout **không có CSRF** nhưng vẫn kết thúc session trong stateful policy vốn yêu cầu token.
-- Idle timeout thực đã vượt effective TTL, không có polling/re-auth, nhưng protected API vẫn `200`.
-- Refresh protected URL sau logout thực sự trả nội dung private từ server hoặc cache không được phép.
+- After logout, a **new** protected API request still returns private data with no valid new credential per contract.
+- Tokenless `POST /logout` still terminates the session under a stateful policy requiring CSRF tokens.
+- Real idle timeout exceeds effective TTL with zero polling or re-auth, yet protected APIs still return `200`.
+- Refreshing a protected URL after logout serves private content from the server or an improper cache.
 
-### Khi nào INCONCLUSIVE?
+### When is it INCONCLUSIVE?
 
-- Không biết POST logout có được gửi hay bị CSP/chặn browser trước network.
-- Không biết actual API response thuộc request mới hay cached document.
-- Test idle timeout không kiểm soát được tab khác/heartbeat hoặc effective TTL.
-- Không biết API được xác thực lại bằng remember-me, SSO, JWT hay proxy.
-- Không có positive control trước logout, nên protected API vốn chưa từng trả `200`.
+- Unclear whether logout POST was sent or blocked pre-network by CSP/browser policy.
+- Unclear whether the API response came from a fresh request or a cached document.
+- Idle timeout test could not rule out background tabs, heartbeats, or differing effective TTLs.
+- Unclear whether the API re-authenticated via remember-me, SSO, JWT, or a proxy.
+- Missing pre-logout positive control, meaning the protected API may never have returned `200`.
 
-### Khi nào cần mở defect privacy riêng dù server PASS?
+### When to open a separate privacy defect despite a server PASS
 
-Khi Back/bfcache/SPA state cho người khác xem lại dữ liệu cá nhân sau logout trên thiết bị dùng chung. Defect cần nêu **snapshot visibility, thời điểm/chiều dài phơi lộ, browser, dữ liệu loại nào và mitigations hiện có**; không tự đánh đồng nó với lỗi server session invalidation.
+When Back, bfcache, or SPA state exposes personal data after logout on shared devices. Document **snapshot visibility, exposure timing/duration, browser, data sensitivity, and existing mitigations** without conflating it with broken server session invalidation.
 
-## 45. Câu hỏi tự kiểm tra
+## 45. Self-check questions
 
-1. Tại sao trang `/logged-out` xuất hiện chưa chứng minh session đã được vô hiệu?
-2. Vì sao trong Spring Security Servlet với CSRF enabled nên dùng POST `/logout` thay vì GET?
-3. `GET /logout` có thể có mục đích gì khi CSRF được bật?
-4. `LogoutFilter` và `SecurityContextLogoutHandler` đóng vai trò gì trong logout?
-5. `CsrfLogoutHandler` có quan hệ như thế nào với token cũ?
-6. Vì sao xóa `JSESSIONID` ở browser không thay cho server invalidating session?
-7. Nếu cookie cũ vẫn được gửi sau logout nhưng API trả `401`, có thể suy ra điều gì?
-8. Vì sao `Cache-Control: no-store` không đảm bảo tất cả browsers từ chối bfcache?
-9. Browser Back có thể hiển thị trang cũ mà **không phát GET mới** trong tình huống nào?
-10. Vì sao phải tách **server authorization** khỏi **privacy của snapshot cũ**?
-11. Khi Back hiện trang bảo vệ nhưng API mới trả 401, test nên kết luận những gì?
-12. Nếu Refresh `/logged-out` trả 200, điều đó nói gì về session?
-13. Tại sao `page.goto("/secure")` có thể nhận final HTTP 200 dù `/secure` thực tế trả redirect?
-14. Sự khác biệt giữa Refresh một protected URL và SPA route update không có network là gì?
-15. `pageshow.persisted` cung cấp tín hiệu gì và có giới hạn nào?
-16. Idle timeout thực khác `HttpSession.invalidate()` trong lab ở điểm nào?
-17. Vì sao polling `/api/private` trong lúc chờ có thể làm test session expiry thất bại?
-18. Tại sao cần biết **effective session timeout** thay vì chỉ đọc một property trong code?
-19. Cookie `Max-Age` và server-side idle timeout có luôn hết hạn cùng lúc không?
-20. `invalidSessionUrl` có tự đặt timeout cho session không?
-21. Vì sao `invalidSessionUrl` có thể báo “expired” sai sau logout nếu cookie cũ chưa được xóa?
-22. API `401` và HTML redirect login khác nhau ở tầng authentication entry point thế nào?
-23. Nếu một POST sau expiry trả `403`, có nhất thiết server đã xác thực user rồi từ chối quyền không?
-24. Vì sao CSRF token từ trang Back có thể không còn hợp lệ sau logout/login lại?
-25. `XorCsrfTokenRequestAttributeHandler` có liên quan gì tới giá trị token form trong Spring Security 6.x?
-26. Tab B còn DOM `/secure` sau Tab A logout có chứng minh session vẫn active không?
-27. `BroadcastChannel` có thay server-side authentication decision được không?
-28. Tại sao một request đã vượt qua authorization trước logout vẫn có thể hoàn tất sau logout?
-29. Một JWT bearer token đã phát có bị vô hiệu ngay khi gọi `HttpSession.invalidate()` không?
-30. Local logout và OIDC RP-initiated/SAML single logout khác nhau như thế nào?
-31. Remember-me có thể khiến request sau logout authenticated lại trong trường hợp nào?
-32. Vì sao không nên bật `Clear-Site-Data: "cookies"` đại trà mà chưa đánh giá scope?
-33. `X-Frame-Options`/CSP `frame-ancestors` có trực tiếp quyết định session còn hiệu lực không?
-34. `form-action 'none'` có thể gây nhầm lẫn gì khi thử POST logout?
-35. CORS preflight fail và CSRF POST 403 khác nhau ở request nào đã tới server?
-36. `MockMvc` kiểm thử được phần nào của logout và không mô phỏng được browser behavior nào?
-37. Vì sao `.with(user("learner"))` trên mỗi MockMvc request không chứng minh login/logout persisted session?
-38. `WebTestClient.mutateWith(mockUser())` có chứng minh WebSession đã bị invalidated qua logout không?
-39. Vì sao WebFlux có thể cần `WebSessionServerLogoutHandler` khi muốn invalidate toàn bộ WebSession?
-40. Một test logout có baseline API 200, sau đó API 401, rồi login lại API 200 mạnh hơn chỉ assert API 401 ở điểm nào?
-41. Nếu cookie bị xóa nhưng API vẫn 200, cần kiểm tra những credential mechanisms nào?
-42. Nếu browser không gửi logout POST vì CSP `form-action`, bạn nên quy lỗi cho tầng nào?
-43. Khi logout thiếu CSRF trả 403, vì sao còn cần kiểm tra session vẫn authenticated?
-44. Mục đích của `@Profile("lab")` trên endpoint mô phỏng expiry là gì?
-45. Khi nào test nên trả INCONCLUSIVE thay vì PASS/FAIL?
+1. Why doesn't seeing `/logged-out` prove the server invalidated the session?
+2. Why should Spring Security Servlet with CSRF enabled use `POST /logout` rather than GET?
+3. What is `GET /logout` used for when CSRF is enabled?
+4. What roles do `LogoutFilter` and `SecurityContextLogoutHandler` play in logout?
+5. How does `CsrfLogoutHandler` interact with stale tokens?
+6. Why doesn't deleting `JSESSIONID` in the browser replace invalidating the server session?
+7. If an old cookie is still sent after logout yet the API returns `401`, what can you infer?
+8. Why doesn't `Cache-Control: no-store` guarantee every browser skips bfcache?
+9. Under what circumstances can browser Back display an old page **without firing a new GET**?
+10. Why must **server authorization** be separated from **stale snapshot privacy**?
+11. When Back shows a protected page yet a fresh API call returns `401`, what should the test conclude?
+12. If refreshing `/logged-out` returns `200`, what does that say about the session?
+13. Why can `page.goto("/secure")` yield a final HTTP `200` even when `/secure` redirected?
+14. What is the difference between refreshing a protected URL and a network-free SPA route update?
+15. What signal does `pageshow.persisted` provide, and what are its limitations?
+16. How does a real idle timeout differ from `HttpSession.invalidate()` in the lab?
+17. Why can polling `/api/private` during the wait window break a session expiry test?
+18. Why must you verify **effective session timeout** instead of reading only one property in code?
+19. Do cookie `Max-Age` and server-side idle timeout always expire simultaneously?
+20. Does `invalidSessionUrl` configure a session timeout on its own?
+21. Why can `invalidSessionUrl` falsely report "expired" after logout if old cookies weren't cleared?
+22. How do API `401` responses and HTML login redirects differ at the authentication entry point?
+23. If a post-expiry POST returns `403`, did the server necessarily authenticate the user and deny role permissions?
+24. Why can a CSRF token on a Back-restored page fail after logout/re-login?
+25. How does `XorCsrfTokenRequestAttributeHandler` affect form token values in Spring Security 6.x?
+26. Does Tab B still displaying `/secure` DOM after Tab A logs out prove the session is still active?
+27. Can `BroadcastChannel` replace server-side authentication checks?
+28. Why can a request authorized just before logout finish after logout?
+29. Is an already-issued JWT bearer token immediately revoked when `HttpSession.invalidate()` runs?
+30. How do local logout and OIDC RP-initiated / SAML single logout differ?
+31. Under what circumstances can remember-me re-authenticate requests after logout?
+32. Why shouldn't `Clear-Site-Data: "cookies"` be enabled broadly without scope analysis?
+33. Do `X-Frame-Options` or CSP `frame-ancestors` directly determine whether a session stays active?
+34. What confusion can `form-action 'none'` cause when testing `POST /logout`?
+35. How do a failed CORS preflight and a `403` CSRF POST differ in which request reached the server?
+36. Which parts of logout can `MockMvc` verify, and which browser behaviors can it NOT simulate?
+37. Why doesn't `.with(user("learner"))` on each MockMvc request prove login/logout session persistence?
+38. Does `WebTestClient.mutateWith(mockUser())` prove `WebSession` was invalidated on logout?
+39. Why might WebFlux need `WebSessionServerLogoutHandler` to invalidate the full `WebSession`?
+40. How is a logout test checking API `200` → logout → API `401` → re-login API `200` stronger than asserting API `401` alone?
+41. If cookies were deleted yet the API still returns `200`, which credential mechanisms must you check?
+42. If the browser fails to send the logout POST due to CSP `form-action`, which layer is responsible?
+43. When tokenless logout returns `403`, why should you also verify the session stays authenticated?
+44. What is the purpose of `@Profile("lab")` on the expiry-simulation endpoint?
+45. When should a test verdict be INCONCLUSIVE instead of PASS or FAIL?
 
-## 46. Checklist nghiệm thu Logout – Back – Refresh – Expiry
+## 46. Acceptance checklist for Logout – Back – Refresh – Expiry
 
-| Hạng mục | Điều kiện PASS |
+| Item | PASS criterion |
 | --- | --- |
-| Phạm vi lab | Không dùng tài khoản/dữ liệu production hoặc endpoints không được phép |
-| State model | Nêu rõ đang dùng HttpSession, WebSession, JWT hay SSO |
-| Positive control | Login hợp lệ → protected HTML/API thực sự hoạt động |
-| Logout method | Actual logout sử dụng method đúng contract, thường POST |
-| CSRF logout | POST logout có token hợp lệ được xử lý; thiếu token bị từ chối |
-| Logout handler | Không có custom redirect bỏ qua SecurityContext cleanup |
-| Session invalidation | Phiên cũ server-side không còn được chấp nhận |
-| Cookie cleanup | Kiểm tra tên, Path, Domain, Secure của cookie; không chỉ nhìn Set-Cookie |
-| API sau logout | **Request mới** trả 401/denial đúng contract, không có dữ liệu private |
-| HTML sau logout | Protected URL mới redirect login/401 đúng entry point |
-| Logout success UI | Trang `/logged-out` public không bị nhầm với protected access |
-| Back navigation | Phân biệt history/bfcache restore với HTTP GET mới |
-| Back authorization | Dù có snapshot, API request mới không còn authenticated |
-| Back privacy | Đánh giá mức độ lộ ảnh cũ với dữ liệu nhạy cảm trên browser mục tiêu |
-| Refresh | Refresh **protected URL**, không chỉ trang logout public |
-| Redirects | Không nhầm final `/login` 200 với `/secure` 200 |
-| HTTP cache | Protected HTML/API có cache headers phù hợp, như no-store |
-| bfcache | Không tuyên bố no-store bảo đảm loại trừ mọi bfcache |
-| Service worker | Không phục vụ private data cache-first ngoài policy |
-| SPA memory | Dữ liệu riêng được dọn/che theo yêu cầu khi logout/401 |
-| Multi-tab | Logout ở tab A làm API mới ở tab B mất quyền |
-| Cross-tab hints | BroadcastChannel/storage events chỉ hỗ trợ UI, không thay server auth |
-| Idle timeout | Test thật không polling session; effective TTL được xác nhận |
-| Simulated expiry | Phân biệt `invalidate()` với idle expiry thật |
-| Session store | Kiểm tra timeout, last-access-time và node/cluster khi cần |
-| Expired cookie | Cookie còn tồn tại không được coi là session authenticated |
-| `invalidSessionUrl` | Không tạo redirect loop/false timeout sau logout |
-| Remember-me | Logout cleanup credential theo cơ chế thực tế |
-| OAuth2/SSO | Local logout vs IdP logout được phân biệt trong scope |
-| JWT/Opaque tokens | Revocation/expiry là kiểm thử riêng, không suy từ HttpSession |
-| CSRF sau expiry | Token cũ không được replay thành quyền thao tác |
-| CSP/CORS | Phân biệt request chưa tới LogoutFilter với logout xử lý lỗi |
-| HTTPS/HSTS | Không thay đổi TLS/session cookie protection để làm test xanh |
-| Spring Security chains | Matcher/order/entry point đã được xác minh |
-| MockMvc | Test login thật, POST logout, session invalid, thiếu CSRF và response no-store |
-| Playwright | Test browser logout, Back, Refresh, expiry và nhiều tabs |
-| WebFlux | Dùng Reactive handlers, WebTestClient và browser contract đúng phiên bản |
-| Status specificity | API 401 vs HTML 302 đúng security entry point |
-| Network evidence | Actual request method, status, redirect chain, Request Cookie presence |
-| Console evidence | Không bắt buộc security warning cho logout/session expiry |
-| Behavior evidence | Protected data không được cấp qua **request mới** |
-| Negative-control safety | Không cho test tạo side effect trên dữ liệu người dùng thật |
-| Handoff | Báo cáo có PASS/FAIL/INCONCLUSIVE và phạm vi giới hạn |
-| Secret handling | Không log raw cookie, CSRF token, password, JWT, full HAR |
+| Lab scope | No production accounts/data or unauthorized endpoints |
+| State model | Clearly documents `HttpSession`, `WebSession`, JWT, or SSO |
+| Positive control | Valid sign-in → protected HTML and API genuinely work |
+| Logout method | Actual logout uses the contract method, typically POST |
+| Logout CSRF | Tokenized logout POST succeeds; tokenless POST is rejected |
+| Logout handlers | No custom redirect skipping `SecurityContext` cleanup |
+| Session invalidation | Old server-side session is no longer accepted |
+| Cookie cleanup | Cookie name, Path, Domain, and Secure checked—not just `Set-Cookie` presence |
+| Post-logout API | **Fresh request** returns `401`/denial per contract with zero private data |
+| Post-logout HTML | Fresh protected URL redirects to login/`401` per entry point |
+| Logout success UI | Public `/logged-out` page never mistaken for protected access |
+| Back navigation | History/bfcache restores separated from fresh HTTP GETs |
+| Back authorization | Despite any snapshot, fresh API requests fail authentication |
+| Back privacy | Exposure of stale sensitive snapshots assessed on target browsers |
+| Refresh | Refreshes the **protected URL**, not merely the public logout page |
+| Redirects | Final `/login` `200` never mistaken for `/secure` `200` |
+| HTTP cache | Protected HTML/APIs carry proper cache headers such as `no-store` |
+| bfcache | `no-store` never claimed to eliminate all bfcache restores |
+| Service workers | Private data never served cache-first outside policy |
+| SPA memory | Sensitive data cleared/masked as required on logout/`401` |
+| Multi-tab | Tab A logout revokes Tab B's fresh API access |
+| Cross-tab hints | `BroadcastChannel`/storage events serve solely as UI hints, never server auth |
+| Idle timeout | Real test avoids session polling; effective TTL confirmed |
+| Simulated expiry | `invalidate()` distinguished clearly from real idle expiry |
+| Session store | Timeout, last-access-time, and node/cluster behavior verified as needed |
+| Expired cookies | Remaining cookies never treated as authenticated sessions |
+| `invalidSessionUrl` | No redirect loops or false expiry notices after logout |
+| Remember-me | Logout cleans up remember-me credentials per active setup |
+| OAuth2/SSO | Local logout vs. IdP logout scoped clearly |
+| JWT/Opaque tokens | Revocation/expiry tested separately rather than inferred from `HttpSession` |
+| Post-expiry CSRF | Stale tokens cannot be replayed into authorized mutations |
+| CSP/CORS | Requests blocked before `LogoutFilter` separated from server logout errors |
+| HTTPS/HSTS | TLS/session cookie protections never weakened to pass tests |
+| Spring Security chains | Matchers, order, and entry points verified |
+| MockMvc | Verifies real login, POST logout, invalid session, missing CSRF, and `no-store` |
+| Playwright | Verifies browser logout, Back, Refresh, expiry, and multiple tabs |
+| WebFlux | Uses Reactive handlers, `WebTestClient`, and version-matched browser contracts |
+| Status specificity | API `401` vs. HTML `302` matches configured entry points |
+| Network evidence | Actual request method, status, redirect chain, and Cookie presence recorded |
+| Console evidence | No security warning required for normal logout/session expiry |
+| Behavior evidence | Protected data never served over **fresh requests** |
+| Negative-control safety | Tests never mutate real user data |
+| Handoff | Report states PASS/FAIL/INCONCLUSIVE and scope limitations |
+| Secret handling | Zero raw cookies, CSRF tokens, passwords, JWTs, or full HARs logged |
 
-**Ghi nhớ:** **logout đúng phải làm request mới mất quyền ở server; Back có thể khôi phục snapshot không có request; Refresh cần bắt protected URL qua kiểm tra xác thực mới; session expiry phải được đo đúng theo idle-timeout thực hoặc ghi rõ chỉ mô phỏng invalidation.** Luôn có đối chứng đã đăng nhập và các phép đo sau logout: **Response (POST/GET/status/redirect) → Browser history/bfcache → Protected API mới → Refresh → state còn/không còn**. Nếu server từ chối nhưng browser còn hiện dữ liệu cũ, xử lý đó như **rủi ro presentation/privacy riêng**, không bỏ qua hoặc gộp sai với authentication.
+**Remember:** **Proper logout must revoke server access on fresh requests; Back can restore snapshots without network calls; Refresh forces protected URLs through fresh authentication; and session expiry must measure genuine idle timeouts or clearly label simulated invalidation.** Always run an authenticated positive control followed by post-logout measurements: **Response (POST/GET/status/redirect) → Browser history/bfcache → Fresh protected API → Refresh → remaining state**. When the server denies access yet the browser still displays old data, track it as a **separate presentation/privacy risk** rather than ignoring it or misclassifying it as broken authentication.
 
-## 47. Tài liệu tham khảo và phạm vi
+## 47. References and scope
 
-- [Spring Security — Handling Logouts (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): `LogoutFilter`, POST logout, CSRF, logout handlers, redirect và cleanup.
-- [Spring Security — Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): `HttpSession`, `SecurityContextRepository`, invalid session handling, session fixation và timeout.
-- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): logout CSRF token, form token representation, các lưu ý sau authentication.
-- [Spring Security — Servlet Security Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): cache-control/security headers và phạm vi mặc định.
-- [Spring Security — Testing Logout with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html): security test helpers, form login/logout.
-- [Spring Security — Reactive Logout](https://docs.spring.io/spring-security/reference/reactive/authentication/logout.html): `LogoutWebFilter`, `SecurityContextServerLogoutHandler`, `WebSessionServerLogoutHandler`.
-- [Spring Security — WebFlux CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): CSRF bảo vệ request login/logout trên Reactive stack.
-- [Spring Security — Reactive WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `ServerHttpSecurity`, `SecurityWebFilterChain`.
-- [Chrome for Developers — bfcache and Cache-Control: no-store](https://developer.chrome.com/docs/web-platform/bfcache-ccns): những thay đổi khiến `no-store` không đồng nghĩa mọi trường hợp không được bfcache.
-- [web.dev — Back-forward cache](https://web.dev/articles/bfcache): document restore, browser event, khác biệt với HTTP caching.
-- [MDN — Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control): `no-store`/`no-cache` và HTTP caching.
+- [Spring Security — Handling Logouts (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): `LogoutFilter`, POST logout, CSRF, logout handlers, redirects, and cleanup.
+- [Spring Security — Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): `HttpSession`, `SecurityContextRepository`, invalid session handling, session fixation, and timeouts.
+- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): logout CSRF tokens, form token representations, and post-authentication nuances.
+- [Spring Security — Servlet Security Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): cache-control/security headers and default scope.
+- [Spring Security — Testing Logout with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html): security test helpers and form login/logout testing.
+- [Spring Security — Reactive Logout](https://docs.spring.io/spring-security/reference/reactive/authentication/logout.html): `LogoutWebFilter`, `SecurityContextServerLogoutHandler`, and `WebSessionServerLogoutHandler`.
+- [Spring Security — WebFlux CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): CSRF protection for login/logout in the Reactive stack.
+- [Spring Security — Reactive WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `ServerHttpSecurity` and `SecurityWebFilterChain`.
+- [Chrome for Developers — bfcache and Cache-Control: no-store](https://developer.chrome.com/docs/web-platform/bfcache-ccns): why `no-store` does not universally prevent bfcache.
+- [web.dev — Back-forward cache](https://web.dev/articles/bfcache): document restoration, browser events, and differences from HTTP caching.
+- [MDN — Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control): `no-store`/`no-cache` and HTTP caching.
 - [MDN — Window pageshow event](https://developer.mozilla.org/en-US/docs/Web/API/Window/pageshow_event): `PageTransitionEvent.persisted`.
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Path, Domain, SameSite, Secure và cookie deletion.
-- [MDN — Clear-Site-Data](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data): phạm vi và giới hạn browser support.
-- [Playwright — Navigations](https://playwright.dev/docs/navigations): điều hướng, redirects, wait-for-URL.
-- [Playwright — Network](https://playwright.dev/docs/network): quan sát request/response và browser activity.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle, expiration, logout và caching nhạy cảm.
-- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): bảo vệ unsafe requests.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Path, Domain, SameSite, Secure, and cookie deletion.
+- [MDN — Clear-Site-Data](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data): scope and browser support limitations.
+- [Playwright — Navigations](https://playwright.dev/docs/navigations): navigation, redirects, and waiting for URLs.
+- [Playwright — Network](https://playwright.dev/docs/network): inspecting requests/responses and browser traffic.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle, expiration, logout, and sensitive caching.
+- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): protecting unsafe requests.
 
-**Phạm vi:** các đoạn Java, Thymeleaf và Playwright là **lab mẫu** cho việc kiểm thử kỹ thuật; không phải cấu hình production có thể sao chép nguyên. Cần đối chiếu chính xác Spring Security/Spring Boot/Servlet container/browser versions, authentication architecture, cookie scope, session-store topology và proxy/CDN trước khi triển khai. Bài này thuộc **STEP 4 — viết và xác minh Markdown local**; việc chạy build, kiểm thử tích hợp và Content QA chuyên sâu sẽ do các bước được điều phối tiếp theo thực hiện.
+**Scope:** Java, Thymeleaf, and Playwright snippets are **lab examples** for technical testing, not copy-paste production configurations. Match exact Spring Security, Spring Boot, Servlet container, and browser versions alongside authentication architecture, cookie scope, session-store topology, and proxies/CDNs before deploying. This lesson corresponds to **STEP 4 — authoring and verifying local Markdown**; build execution, integration testing, and deep Content QA are handled in subsequent coordinated steps.

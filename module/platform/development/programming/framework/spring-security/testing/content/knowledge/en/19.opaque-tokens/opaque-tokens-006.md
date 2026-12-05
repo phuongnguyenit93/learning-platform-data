@@ -1,31 +1,31 @@
-# Gửi bearer token thật để kiểm tra đường đi qua introspector
+# Sending a Real Bearer Token to Test the Path Through the Introspector
 
-Trong ứng dụng dùng OAuth2 Resource Server, một kiểm thử với `opaqueToken()` có thể trả `200 OK` dù không có yêu cầu nào tới introspection endpoint. Lý do là `opaqueToken()` của `spring-security-test` đặt sẵn `BearerTokenAuthentication` vào ngữ cảnh bảo mật. Để kiểm chứng **đường xác thực của một bearer token**, cần gửi chuỗi token thật sự qua header HTTP rồi quan sát Spring Security gọi `OpaqueTokenIntrospector` (Servlet) hoặc `ReactiveOpaqueTokenIntrospector` (Reactive).
+In an application using OAuth2 Resource Server, a test with `opaqueToken()` can return `200 OK` even when no request ever reaches the introspection endpoint. That happens because `spring-security-test`'s `opaqueToken()` pre-populates a `BearerTokenAuthentication` into the security context. To verify the **authentication path of a bearer token**, you must send the actual token string in the HTTP header and observe Spring Security calling `OpaqueTokenIntrospector` (Servlet) or `ReactiveOpaqueTokenIntrospector` (Reactive).
 
-Bài học thuộc chương **Opaque token** của module **SPRING_SECURITY_TESTING**, tập trung vào kiểm thử xác thực và phân quyền HTTP bằng `MockMvc`, `WebTestClient` và `spring-security-test`. Giá trị token trong các ví dụ là chuỗi opaque tạo riêng cho test: không cần JWT hợp lệ, không lấy token sản xuất và không gọi nhà cung cấp danh tính thật.
+This lesson belongs to the **Opaque token** chapter of the **SPRING_SECURITY_TESTING** module, focusing on testing HTTP authentication and authorization using `MockMvc`, `WebTestClient`, and `spring-security-test`. The token values in the examples are opaque strings created specifically for tests: no valid JWT is needed, no production tokens are used, and no real identity provider is called.
 
-## 1. Phân biệt giả lập danh tính với gửi bearer token
+## 1. Distinguishing mocked identity from sending a bearer token
 
-Hai request dưới đây trông giống nhau ở controller nhưng kiểm chứng hai hành vi khác nhau:
+The two requests below look identical to the controller, yet they verify two different behaviors:
 
 ~~~java
-// Đặt sẵn người dùng đã xác thực. Không gọi introspector.
+// Pre-populates an authenticated user. Does not call the introspector.
 mockMvc.perform(get("/api/profile")
         .with(opaqueToken().authorities(
             new SimpleGrantedAuthority("SCOPE_profile.read"))))
     .andExpect(status().isOk());
 
-// Header Bearer đi qua security filter và introspector.
+// Bearer header goes through the security filter and introspector.
 mockMvc.perform(get("/api/profile")
         .header(HttpHeaders.AUTHORIZATION, "Bearer opaque-live-001"))
     .andExpect(status().isOk());
 ~~~
 
-Ở ví dụ thứ nhất, `opaqueToken()` của `SecurityMockMvcRequestPostProcessors` trực tiếp thiết lập danh tính thích hợp để kiểm thử authorization. Kiểm thử ấy **không chứng minh** token từ client được trích xuất, xác minh hoặc kiểm tra trạng thái `active`.
+In the first example, `SecurityMockMvcRequestPostProcessors`'s `opaqueToken()` directly establishes an appropriate identity for authorization testing. That test **does not prove** that a client token is extracted, verified, or checked for `active` status.
 
-Ở ví dụ thứ hai, `BearerTokenAuthenticationFilter` xử lý header `Authorization: Bearer opaque-live-001` rồi chuyển token cho cơ chế xác thực. Nếu Resource Server được cấu hình dùng opaque token, `OpaqueTokenAuthenticationProvider` gọi `OpaqueTokenIntrospector.introspect("opaque-live-001")`. Kết quả xác thực phụ thuộc thông tin introspector trả về.
+In the second example, `BearerTokenAuthenticationFilter` processes the `Authorization: Bearer opaque-live-001` header and passes the token to the authentication mechanism. When the Resource Server is configured for opaque tokens, `OpaqueTokenAuthenticationProvider` calls `OpaqueTokenIntrospector.introspect("opaque-live-001")`. The authentication outcome depends on what the introspector returns.
 
-Chữ **thật** trong “gửi bearer token thật” chỉ **cách gửi token qua HTTP và cho chạy đường xử lý bảo mật thật**. Không cần đưa secret, token đang có hiệu lực ở môi trường sản xuất hay truy cập mạng ngoài test.
+The word **real** in "sending a real bearer token" refers to **how the token is sent over HTTP and routed through the real security processing path**. There is no need to include secrets, active production tokens, or external network calls in tests.
 
 ~~~mermaid
 sequenceDiagram
@@ -39,15 +39,15 @@ sequenceDiagram
     Intro->>IdP: POST /introspect, token=opaque-live-001
     IdP-->>Intro: {"active":true,"sub":"alice","scope":"profile.read"}
     Intro-->>Filter: OAuth2AuthenticatedPrincipal
-    Filter->>API: Authentication hợp lệ + đủ quyền
+    Filter->>API: Valid Authentication + sufficient permissions
     API-->>Client: 200 OK
 ~~~
 
-Resource Server thường gửi yêu cầu introspection bằng HTTP `POST`, body dạng `application/x-www-form-urlencoded` chứa trường `token`. Nó có thể dùng HTTP Basic với **client ID và client secret của Resource Server** khi gọi authorization server. Đây là thông tin xác thực *chiều đi* từ Resource Server tới IdP, khác với Bearer header *chiều vào* từ client.
+Resource Servers typically send introspection requests via HTTP `POST` with an `application/x-www-form-urlencoded` body containing the `token` field. They may use HTTP Basic with the **Resource Server's client ID and client secret** when calling the authorization server. That is *outbound* authentication from the Resource Server to the IdP, distinct from the *inbound* Bearer header from the client.
 
-## 2. Điều gì được xác nhận sau introspection?
+## 2. What is confirmed after introspection?
 
-Ví dụ authorization server trả JSON cho một token đang hoạt động:
+For example, the authorization server returns JSON for an active token:
 
 ~~~json
 {
@@ -59,24 +59,24 @@ Ví dụ authorization server trả JSON cho một token đang hoạt động:
 }
 ~~~
 
-Spring Security tạo `OAuth2AuthenticatedPrincipal` từ kết quả hợp lệ. Các scope thông dụng được ánh xạ thành authorities có tiền tố `SCOPE_`: `profile.read` tương ứng `SCOPE_profile.read`. Khi authentication thành công, controller Servlet có thể nhận `BearerTokenAuthentication`; WebFlux cũng có thể sử dụng principal tương ứng.
+Spring Security creates an `OAuth2AuthenticatedPrincipal` from the valid result. Standard scopes are mapped into authorities prefixed with `SCOPE_`: `profile.read` corresponds to `SCOPE_profile.read`. When authentication succeeds, a Servlet controller can receive `BearerTokenAuthentication`; WebFlux can likewise use the corresponding principal.
 
-| Tình huống | Phản hồi HTTP điển hình khi dùng Bearer Resource Server |
+| Scenario | Typical HTTP response with Bearer Resource Server |
 | --- | --- |
-| Không gửi Bearer trên endpoint cần đăng nhập | `401 Unauthorized`; introspector không được gọi |
-| Token `active=true`, đủ scope | `200 OK`; introspector được gọi |
-| Token `active=false` hoặc bị thu hồi | `401 Unauthorized` |
-| Token `active=true` nhưng thiếu authority | `403 Forbidden` |
-| Introspection endpoint timeout/HTTP 5xx | Xác thực không thể hoàn thành; mã HTTP cụ thể phụ thuộc xử lý lỗi, có thể là lỗi máy chủ |
-| `opaqueToken()` tạo danh tính đủ quyền | Có thể `200` nhưng introspector không được gọi |
+| No Bearer sent to a protected endpoint | `401 Unauthorized`; introspector is not called |
+| Token `active=true`, sufficient scope | `200 OK`; introspector is called |
+| Token `active=false` or revoked | `401 Unauthorized` |
+| Token `active=true` but missing authority | `403 Forbidden` |
+| Introspection endpoint timeout / HTTP 5xx | Authentication cannot complete; exact HTTP code depends on error handling, may be a server error |
+| `opaqueToken()` creates an identity with sufficient permissions | May return `200`, but the introspector is not called |
 
-Phân biệt `401` (không xác thực được) với `403` (đã có danh tính hợp lệ nhưng không đủ quyền) là thiết yếu. Khi introspection lỗi, hệ thống không được tự động coi token là hợp lệ; tuy nhiên đừng viết test cứng `401` cho **mọi** lỗi mạng vì các ngoại lệ hạ tầng có thể được xử lý khác.
+Distinguishing `401` (unauthenticated) from `403` (valid identity, insufficient permissions) is essential. When introspection fails, the system must not automatically treat the token as valid; however, do not hardcode `401` assertions for **every** network error because infrastructure exceptions may be handled differently.
 
-Introspection hỗ trợ cả những token có hình thức JWT nếu Resource Server được cấu hình xác minh bằng introspection. Giá trị token được chuyển cho introspector dưới dạng chuỗi; việc token có ba phần ngăn bởi dấu chấm không tự động khiến `JwtDecoder` được sử dụng.
+Introspection also supports tokens shaped like JWTs if the Resource Server is configured to verify via introspection. The token value is passed to the introspector as a string; having three dot-separated parts does not automatically cause `JwtDecoder` to be used.
 
-## 3. Tạo ứng dụng Servlet cho bài kiểm thử
+## 3. Creating a Servlet application for the test
 
-Với Spring Boot dùng Spring MVC, ví dụ dependency Gradle Kotlin DSL:
+For Spring Boot using Spring MVC, an example Gradle Kotlin DSL dependency block:
 
 ~~~kotlin
 dependencies {
@@ -89,7 +89,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình Java của ứng dụng minh họa:
+Illustrative Java configuration for the application:
 
 ~~~java
 @Configuration
@@ -123,9 +123,9 @@ class ProfileController {
 }
 ~~~
 
-Các lớp trên thuộc cùng ứng dụng Spring Boot và nằm trong phạm vi component scan. Những import chính gồm `HttpSecurity`, `SecurityFilterChain`, `Customizer`, `BearerTokenAuthentication`, `@Configuration`, `@Bean`, `@RestController` và `@GetMapping`.
+These classes belong to the same Spring Boot application and are within component scan scope. Key imports include `HttpSecurity`, `SecurityFilterChain`, `Customizer`, `BearerTokenAuthentication`, `@Configuration`, `@Bean`, `@RestController`, and `@GetMapping`.
 
-Spring Boot có thể tự tạo introspector HTTP bằng cấu hình thuộc tính:
+Spring Boot can auto-configure an HTTP introspector using property settings:
 
 ~~~yaml
 spring:
@@ -138,11 +138,11 @@ spring:
           client-secret: test-only-placeholder
 ~~~
 
-Đây chỉ là cấu hình minh họa. Trong test, `@DynamicPropertySource` sẽ thay URI bằng HTTP server WireMock nội bộ và đặt thông tin client riêng cho test. Với ứng dụng thực, giữ client secret ngoài mã nguồn; một bean `OpaqueTokenIntrospector` tùy chỉnh có thể thay thế introspector tự cấu hình từ các thuộc tính trên.
+This is an illustrative configuration only. In tests, `@DynamicPropertySource` will replace the URI with a local WireMock HTTP server and set test-specific client credentials. In real applications, keep client secrets out of source code; a custom `OpaqueTokenIntrospector` bean can replace the introspector auto-configured from these properties.
 
-## 4. MockMvc với WireMock: kiểm tra cả HTTP introspection
+## 4. MockMvc with WireMock: testing HTTP introspection end-to-end
 
-WireMock mô phỏng authorization server nhưng vẫn nhận **HTTP request thật từ introspector của Resource Server**. Test dưới đây dùng cấu hình và controller mục 3, tạo một server ở cổng ngẫu nhiên, rồi để Spring Boot dùng endpoint đó. Đặt class trong `src/test/java` của ứng dụng Spring Boot.
+WireMock simulates the authorization server while still receiving **real HTTP requests from the Resource Server's introspector**. The test below uses the configuration and controller from section 3, starts a server on a random port, and points Spring Boot to that endpoint. Place the class in `src/test/java` of the Spring Boot application.
 
 ~~~java
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -175,7 +175,7 @@ class OpaqueBearerMvcTest {
         new WireMockServer(wireMockConfig().dynamicPort());
 
     static {
-        idp.start(); // Đã có cổng trước khi Boot đọc dynamic properties.
+        idp.start(); // Port is ready before Boot reads dynamic properties.
     }
 
     @DynamicPropertySource
@@ -233,7 +233,7 @@ class OpaqueBearerMvcTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.subject").value("alice"));
 
-        // Có bằng chứng HTTP POST đến introspection endpoint.
+        // Evidence of an HTTP POST to the introspection endpoint.
         idp.verify(1, postRequestedFor(urlEqualTo("/oauth2/introspect"))
             .withRequestBody(containing("token=opaque-live-001")));
     }
@@ -304,15 +304,15 @@ class OpaqueBearerMvcTest {
 }
 ~~~
 
-Java 17+ hỗ trợ cú pháp text block ở ví dụ này. Khi đưa vào ứng dụng thật, bảo đảm context chỉ dùng introspector đích và Spring Security filter chain thật. Các phần mở rộng tùy chỉnh như cache, principal converter hoặc một filter chain khác có thể thay đổi đường xử lý; cần điều chỉnh test theo cấu hình ứng dụng.
+Java 17+ supports the text block syntax used in this example. When adapting to a real application, ensure the context uses the target introspector and real Spring Security filter chain. Custom extensions such as caching, principal converters, or another filter chain can change the execution path; adjust tests to match the application's configuration.
 
-Trong ca `bearerHeaderReallyCallsIntrospection`, phép kiểm tra `200` là chưa đủ: câu lệnh `idp.verify(...)` chứng minh introspector đã phát ra request mang **đúng giá trị token**. WireMock stub chỉ trả JSON `active=true` khi endpoint, Basic credentials và trường form `token` đúng. Điều đó kiểm tra thêm cả cấu hình client xác thực với authorization server.
+In `bearerHeaderReallyCallsIntrospection`, checking `200` alone is not enough: `idp.verify(...)` proves the introspector sent a request carrying the **exact token value**. The WireMock stub only returns `active=true` JSON when the endpoint, Basic credentials, and `token` form field match. That additionally verifies the Resource Server's client authentication configuration toward the authorization server.
 
-Ca `activeTokenWithoutAdminScopeReturns403` cho thấy introspection đã thành công, nhưng `scope=profile.read` không cấp `SCOPE_admin`. Ca `opaqueTokenMockBypassesIntrospection` là đối chứng: có thể vẫn nhận `200`, nhưng HTTP introspection nhận **0 request**. Ca `revokedBetweenRequestsIsRejectedOnSecondRequest` minh họa việc token hết hiệu lực giữa hai yêu cầu; kết quả này giả định không có cache introspection tùy biến ở Resource Server.
+`activeTokenWithoutAdminScopeReturns403` shows that introspection succeeded, yet `scope=profile.read` does not grant `SCOPE_admin`. `opaqueTokenMockBypassesIntrospection` serves as a control: it still gets `200`, while HTTP introspection receives **0 requests**. `revokedBetweenRequestsIsRejectedOnSecondRequest` illustrates a token becoming invalid between two requests; this outcome assumes no custom introspection cache in the Resource Server.
 
-## 5. Khi chỉ cần xác minh filter gọi introspector
+## 5. When you only need to verify that the filter calls the introspector
 
-Nếu bài kiểm thử chỉ cần chứng minh **chuỗi bearer được chuyển đúng vào interface introspector** mà chưa cần kiểm tra HTTP đến IdP, có thể thay introspector bằng một đối tượng ghi nhận lời gọi:
+If a test only needs to prove that the **bearer string is passed properly into the introspector interface** without checking HTTP traffic to the IdP, you can replace the introspector with an object that records invocations:
 
 ~~~java
 final class RecordingIntrospector implements OpaqueTokenIntrospector {
@@ -344,7 +344,7 @@ class RecordingIntrospectionConfig {
 }
 ~~~
 
-Import cấu hình này vào **một lớp kiểm thử tích hợp riêng**, bảo đảm bean `RecordingIntrospector` được Resource Server sử dụng. Khi test gọi:
+Import this configuration into **a separate integration test class**, ensuring the `RecordingIntrospector` bean is used by the Resource Server. When the test calls:
 
 ~~~java
 mvc.perform(get("/api/profile")
@@ -355,13 +355,13 @@ assertThat(recordingIntrospector.receivedTokens())
     .containsExactly("opaque-known-001");
 ~~~
 
-...thì test đã kiểm tra được Bearer header → filter → introspector. Tuy vậy, loại test này **chưa kiểm tra** body form, Basic credentials, thời gian chờ, lỗi HTTP và parsing JSON. Không trộn bean này với introspector HTTP của WireMock trong cùng test context khi không có cơ chế chọn bean rõ ràng.
+...the test verifies Bearer header → filter → introspector. However, this type of test **does not verify** the form body, Basic credentials, timeouts, HTTP errors, or JSON parsing. Do not mix this bean with the WireMock HTTP introspector in the same test context without an explicit bean selection mechanism.
 
-`BadOpaqueTokenException` là ngoại lệ dành cho opaque token không hợp lệ trong tầng introspection. Việc dùng nó trong fake introspector giúp mô phỏng token bị từ chối mà không gọi authorization server.
+`BadOpaqueTokenException` is the exception reserved for invalid opaque tokens at the introspection layer. Using it in a fake introspector simulates a rejected token without calling an authorization server.
 
-## 6. WebFlux: dùng WebTestClient để đi qua Reactive introspector
+## 6. WebFlux: using WebTestClient to go through the Reactive introspector
 
-Ứng dụng Reactive dùng `SecurityWebFilterChain` và `ReactiveOpaqueTokenIntrospector`:
+Reactive applications use `SecurityWebFilterChain` and `ReactiveOpaqueTokenIntrospector`:
 
 ~~~java
 @Configuration
@@ -391,7 +391,7 @@ class ReactiveProfileController {
 }
 ~~~
 
-Tương tự Servlet, khi Spring Boot có các thuộc tính `spring.security.oauth2.resourceserver.opaquetoken.introspection-uri`, `client-id`, `client-secret`, một ứng dụng WebFlux có thể tự tạo introspector HTTP Reactive. Trong test có thể cho Reactive Resource Server sử dụng WireMock với `@DynamicPropertySource` như mục 4. Những lời gọi WebTestClient sau đó **không** dùng `mockOpaqueToken()`:
+Just like Servlet, when Spring Boot has the properties `spring.security.oauth2.resourceserver.opaquetoken.introspection-uri`, `client-id`, and `client-secret`, a WebFlux application can auto-configure a Reactive HTTP introspector. In tests, the Reactive Resource Server can point to WireMock with `@DynamicPropertySource` as in section 4. Subsequent `WebTestClient` calls **do not** use `mockOpaqueToken()`:
 
 ~~~java
 @SpringBootTest(
@@ -404,8 +404,8 @@ class ReactiveOpaqueBearerTest {
     @Autowired
     WebTestClient client;
 
-    // Trước test, cấu hình WireMock và DynamicPropertySource
-    // như phần Servlet: opaque-reactive-live -> active=true,
+    // Before the test, configure WireMock and DynamicPropertySource
+    // as in the Servlet section: opaque-reactive-live -> active=true,
     // sub=bob, scope=profile.read;
     // opaque-reactive-revoked -> active=false.
 
@@ -419,7 +419,7 @@ class ReactiveOpaqueBearerTest {
             .expectBody()
             .jsonPath("$.subject").isEqualTo("bob");
 
-        // Kiểm tra WireMock đã nhận POST chứa token này.
+        // Verify WireMock received a POST containing this token.
     }
 
     @Test
@@ -433,9 +433,9 @@ class ReactiveOpaqueBearerTest {
 }
 ~~~
 
-Phần test Reactive minh họa request và assertion; để chạy độc lập, bổ sung fixture WireMock và dynamic properties tương tự mục 4, đồng thời sử dụng ứng dụng WebFlux có hai class `ReactiveOpaqueSecurity` và `ReactiveProfileController`. Trong ứng dụng chứa cả MVC lẫn WebFlux dependency, thuộc tính `spring.main.web-application-type=reactive` giúp tránh vô tình chạy test trên Servlet stack.
+The Reactive test section illustrates the request and assertions; to run standalone, add the WireMock fixture and dynamic properties as in section 4, and use a WebFlux application containing both `ReactiveOpaqueSecurity` and `ReactiveProfileController`. In projects that have both MVC and WebFlux dependencies, `spring.main.web-application-type=reactive` prevents accidentally running the test on the Servlet stack.
 
-Khi chỉ muốn kiểm tra đường Bearer → introspector Reactive mà không tạo HTTP server, có thể dùng một bean test:
+When you only want to test the Bearer → Reactive introspector path without standing up an HTTP server, you can use a test bean:
 
 ~~~java
 @Bean
@@ -452,62 +452,62 @@ ReactiveOpaqueTokenIntrospector reactiveIntrospector() {
 }
 ~~~
 
-`ReactiveOpaqueTokenIntrospector.introspect(token)` trả `Mono<OAuth2AuthenticatedPrincipal>`. Có thể dùng `AtomicReference<String>` hoặc spy để xác nhận giá trị token mà WebTestClient đã gửi đi đến introspector. Đây là kiểm thử đường xác thực trong ứng dụng, chưa phải kiểm thử request HTTP từ introspector đến IdP.
+`ReactiveOpaqueTokenIntrospector.introspect(token)` returns `Mono<OAuth2AuthenticatedPrincipal>`. You can use an `AtomicReference<String>` or a spy to verify the token value sent by `WebTestClient` to the introspector. This tests the in-application authentication path, not the HTTP request from the introspector to the IdP.
 
-Ngược lại, `mockOpaqueToken()` của Spring Security Test tạo trước authentication cho Reactive test. Nó hữu ích khi cần tập trung vào quyền và logic controller, nhưng không chứng minh bearer token đã qua introspection.
+Conversely, Spring Security Test's `mockOpaqueToken()` pre-populates authentication for Reactive tests. It is useful when focusing on permissions and controller logic, but does not prove that a bearer token passed through introspection.
 
-## 7. Bộ ca kiểm thử nên có
+## 7. Essential test cases to include
 
-| Ca | Cách tạo input | Kỳ vọng / bằng chứng |
+| Case | How to build input | Expected outcome / evidence |
 | --- | --- | --- |
-| Không có bearer | GET endpoint bảo vệ không có `Authorization` | `401`; introspector 0 lần |
-| Token active đủ scope | Bearer token; IdP trả `active=true` và đúng `scope` | `200`; introspection được gọi với đúng token |
-| Token inactive/đã thu hồi | Bearer token; IdP trả `active=false` | `401`; introspection được gọi |
-| Token active thiếu scope | Bearer token đủ xác thực nhưng thiếu authority | `403`; không nhầm với `401` |
-| Giả lập authentication | `opaqueToken()` hoặc `mockOpaqueToken()` | Test phân quyền, không có introspection thật |
-| Sai Bearer scheme | `Authorization: Basic ...` tới API chỉ nhận Bearer | Không xác thực bằng introspector opaque-token |
-| Bearer header sai định dạng | Header trống, nhiều token xung đột | Bị từ chối theo bearer resolver; không phải mọi trường hợp đều tới introspector |
-| IdP trả 503 / timeout | WireMock giả lập lỗi dịch vụ | Không cấp quyền khi chưa xác thực; ghi nhận HTTP status theo policy |
-| Token đổi trạng thái | Cùng giá trị lần 1 `active=true`, lần 2 `active=false` | Thu hồi có hiệu lực theo chính sách cache/introspection |
+| Missing bearer | GET protected endpoint without `Authorization` | `401`; 0 introspector calls |
+| Active token with sufficient scope | Bearer token; IdP returns `active=true` and matching `scope` | `200`; introspection called with exact token |
+| Inactive/revoked token | Bearer token; IdP returns `active=false` | `401`; introspection called |
+| Active token missing scope | Authenticated bearer token lacking required authority | `403`; not confused with `401` |
+| Mocked authentication | `opaqueToken()` or `mockOpaqueToken()` | Authorization test; no real introspection |
+| Wrong Bearer scheme | `Authorization: Basic ...` to a Bearer-only API | Not authenticated by the opaque-token introspector |
+| Malformed Bearer header | Empty header, multiple conflicting tokens | Rejected by bearer resolver; not every case reaches introspector |
+| IdP returns 503 / timeout | WireMock simulates service failure | Access not granted unauthenticated; record HTTP status per policy |
+| Token changes state | Same value returns `active=true` on call 1, `active=false` on call 2 | Revocation takes effect per cache/introspection policy |
 
-Với ứng dụng có xác thực bằng nhiều phương thức (session, Basic, Bearer...), một yêu cầu vẫn có thể thành công qua phương thức khác nếu kiểm thử không cô lập đúng filter chain. Cần xác nhận API đang kiểm thử thực sự yêu cầu Bearer Resource Server và không nhận một identity được gắn sẵn bởi fixture.
+In applications supporting multiple authentication methods (session, Basic, Bearer...), a request can still succeed through another method if the test does not isolate the right filter chain. Confirm that the API under test actually requires the Bearer Resource Server and does not accept an identity pre-attached by a fixture.
 
-Nếu viết test `POST`, `PUT` hoặc `DELETE` trên Servlet, hãy tính đến CSRF. Lỗi `403` có thể do thiếu CSRF token nếu cấu hình bật CSRF, và không chứng minh introspection đã thất bại. Những ví dụ ở đây dùng `GET` để tập trung vào bearer authentication và authorization.
+If writing `POST`, `PUT`, or `DELETE` tests on Servlet, account for CSRF. A `403` can come from a missing CSRF token if CSRF is enabled, and does not prove introspection failed. The examples here use `GET` to stay focused on bearer authentication and authorization.
 
-Các thay đổi lớn trong ứng dụng như custom authority converter, cache introspection, bổ sung kiểm tra audience hoặc một introspector nhiều nguồn cũng cần test riêng. Một phản hồi `active=true` chưa tự động chứng minh token phù hợp với mọi API; endpoint vẫn phải thực thi quyền và policy liên quan.
+Major application customizations such as custom authority converters, introspection caching, extra audience checks, or a multi-issuer introspector also require dedicated tests. An `active=true` response does not automatically prove a token is suitable for every API; endpoints must still enforce relevant permissions and policies.
 
-## 8. Lỗi thường gặp khi viết test
+## 8. Common mistakes when writing tests
 
-**Chỉ assert HTTP `200`.** Một request có `@WithMockUser` hoặc `opaqueToken()` cũng có thể cho `200`. Nên kết hợp assertion HTTP với kiểm tra introspector đã nhận token hoặc WireMock đã nhận `POST`.
+**Asserting only HTTP `200`.** A request with `@WithMockUser` or `opaqueToken()` can also return `200`. Combine HTTP assertions with verifying that the introspector received the token or WireMock received the `POST`.
 
-**Mock introspector rồi tuyên bố đã kiểm tra kết nối IdP.** Mockito hoặc recording fake chỉ kiểm tra đường gọi interface, không kiểm tra client credentials, HTTP body, timeout và phản hồi mạng. Muốn kiểm chứng mạng, dùng WireMock hoặc môi trường tích hợp kiểm soát được.
+**Mocking the introspector and claiming IdP connectivity was tested.** Mockito or a recording fake only checks the interface call path; it does not verify client credentials, HTTP body, timeouts, or network responses. To verify networking, use WireMock or a controlled integration environment.
 
-**Nhầm header client → API với API → IdP.** Client gửi `Authorization: Bearer <token>`. Khi introspect, Resource Server có thể gửi HTTP Basic bằng client ID/secret tới IdP và token trong form body. Hai authentication này phục vụ hai mục đích khác nhau.
+**Confusing client → API headers with API → IdP headers.** The client sends `Authorization: Bearer <token>`. During introspection, the Resource Server may send HTTP Basic with its client ID/secret to the IdP and the token in the form body. These two authentications serve different purposes.
 
-**Gọi IdP thực trong mọi unit/integration test.** Điều đó gây phụ thuộc token sống, network, rate limit và dữ liệu ngoài. Dùng token opaque thử nghiệm và introspection server cục bộ để có kết quả xác định; dành kiểm thử IdP thật cho môi trường integration được quản lý riêng.
+**Calling a real IdP in every unit/integration test.** That introduces dependencies on live tokens, networking, rate limits, and external data. Use test opaque tokens and a local introspection server for deterministic results; reserve real IdP testing for a separately managed integration environment.
 
-**Nhầm `active=false` với thiếu scope.** `active=false` là thất bại xác thực, thường trả `401`. `active=true` mà thiếu `SCOPE_admin` là thất bại authorization, thường trả `403`.
+**Confusing `active=false` with missing scope.** `active=false` is an authentication failure, typically returning `401`. `active=true` without `SCOPE_admin` is an authorization failure, typically returning `403`.
 
-**Giả định tất cả token đều là JWT.** Chế độ opaque-token dùng introspection, không yêu cầu token có ba phần được ngăn bằng dấu chấm. Đừng dùng `jwt()` để chứng minh chuỗi opaque đã đi qua introspector.
+**Assuming all tokens are JWTs.** Opaque-token mode uses introspection and does not require a token with three dot-separated segments. Do not use `jwt()` to prove an opaque string went through the introspector.
 
-**Bỏ qua cache và cơ chế thu hồi.** Một custom introspector hoặc gateway có thể cache kết quả. Khi cần kiểm tra revocation, hãy định nghĩa TTL và thời điểm cache bị làm mới; không mặc định mọi hệ thống đều hỏi IdP ở mỗi request.
+**Ignoring caching and revocation behavior.** A custom introspector or gateway may cache results. When testing revocation, define the TTL and when the cache refreshes; do not assume every system queries the IdP on every request.
 
-**Quên kiểm tra lỗi hạ tầng.** Nếu IdP trả lỗi hoặc timeout, Resource Server phải chặn yêu cầu chưa xác thực. Mã HTTP quan sát được có thể khác theo cấu hình exception handler; nên ghi rõ kỳ vọng trước khi cố định assertion.
+**Forgetting to test infrastructure errors.** If the IdP returns errors or times out, the Resource Server must block unauthenticated requests. The observed HTTP status code may vary by exception handler configuration; document expectations before locking down assertions.
 
-## 9. Thực hành
+## 9. Practice
 
-1. Dùng WireMock trả `active=true` với `sub=alice` và `scope=profile.read` cho token `opaque-live-001`. Gửi Bearer header bằng MockMvc, assert `200` và xác minh đúng giá trị token trong POST introspection.
-2. Dùng `opaque-revoked-001` nhận `active=false`. Assert `401` và xác minh introspection đã được gọi đúng một lần.
-3. Dùng token hợp lệ chỉ có scope `profile.read` gọi `/api/admin` yêu cầu `SCOPE_admin`. Assert `403` và giải thích khác biệt với ca token inactive.
-4. Viết một test với `opaqueToken()` có cùng `sub` và scope, sau đó assert WireMock nhận **0 request**. Nêu phạm vi test này kiểm chứng được và chưa kiểm chứng được.
-5. Thay introspection server bằng `RecordingIntrospector` để xác nhận đúng chuỗi Bearer đã đến interface. So sánh với test WireMock khi cần kiểm tra thêm HTTP Basic và form body.
-6. Với WebFlux, gửi header qua `WebTestClient`, dùng `ReactiveOpaqueTokenIntrospector` hoặc WireMock để chứng minh token được introspect. Sau đó thử `mockOpaqueToken()` và nhận xét sự khác biệt.
-7. Cấu hình WireMock đổi token từ `active=true` sang `active=false` giữa hai request. Quan sát hành vi khi không cache và khi có cache introspection.
-8. Cho WireMock trả HTTP 503 hoặc body sai. Xác minh ứng dụng không cho truy cập khi chưa xác thực, đồng thời ghi nhận status/error contract của dự án.
+1. Use WireMock to return `active=true` with `sub=alice` and `scope=profile.read` for token `opaque-live-001`. Send the Bearer header with MockMvc, assert `200`, and verify the exact token value in the introspection POST.
+2. Use `opaque-revoked-001` receiving `active=false`. Assert `401` and verify introspection was called exactly once.
+3. Use a valid token that only has `profile.read` scope to call `/api/admin` requiring `SCOPE_admin`. Assert `403` and explain the difference from the inactive-token case.
+4. Write a test with `opaqueToken()` having the same `sub` and scope, then assert WireMock received **0 requests**. State what this test verifies and what it does not.
+5. Replace the introspection server with `RecordingIntrospector` to verify the exact Bearer string reached the interface. Compare with the WireMock test when you also need to verify HTTP Basic and the form body.
+6. With WebFlux, send a header via `WebTestClient`, using `ReactiveOpaqueTokenIntrospector` or WireMock to prove the token was introspected. Then try `mockOpaqueToken()` and note the difference.
+7. Configure WireMock to switch a token from `active=true` to `active=false` between two requests. Observe behavior without caching and with introspection caching.
+8. Have WireMock return HTTP 503 or malformed body. Verify the application denies access when unauthenticated, while recording the project's status/error contract.
 
-Người học hoàn thành bài khi tự chứng minh được chuỗi **HTTP Bearer header → security filter → introspector → kết quả active/authorities → quyết định truy cập**. `opaqueToken()` và `mockOpaqueToken()` vẫn phù hợp cho kiểm thử authorization, còn request Bearer qua introspector mới kiểm tra đường xác thực token.
+Learners complete this lesson when they can independently demonstrate the chain **HTTP Bearer header → security filter → introspector → active/authorities result → access decision**. `opaqueToken()` and `mockOpaqueToken()` remain suitable for authorization testing, while a Bearer request routed through the introspector tests the token authentication path.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — Servlet Resource Server: Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html)
 - [Spring Security — MockMvc Testing Opaque Tokens](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)

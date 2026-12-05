@@ -1,80 +1,80 @@
-# Chọn counter, timer, distribution summary và gauge
+# Choosing Counter, Timer, Distribution Summary, and Gauge
 
-Một ứng dụng Spring AI có thể trả lời chính xác nhưng quá chậm, chọn đúng công cụ nhưng gọi lặp nhiều lần, hoặc tạo câu trả lời RAG có vẻ phù hợp nhưng thiếu bằng chứng từ tài liệu. Khi triển khai đánh giá chất lượng, ta không thể nhìn vào một chỉ số duy nhất như “số request thành công” để biết nguyên nhân. Cần chọn đúng **loại metric**, **đơn vị**, **điểm quan sát** và **mẫu số** cho từng câu hỏi.
+A Spring AI application might answer accurately yet be too slow, pick the right tool yet call it repeatedly, or produce a RAG response that looks relevant yet lacks evidence from documents. When implementing quality evaluation, we cannot look at a single indicator like "successful request count" to know the root cause. We must choose the right **metric type**, **unit**, **observation point**, and **denominator** for each question.
 
-Chẳng hạn, “bao nhiêu lần đánh giá thất bại?” cần một phép **đếm sự kiện**; “p95 thời gian gọi công cụ là bao nhiêu?” cần một phép **đo thời lượng**; “mỗi lượt RAG truy xuất bao nhiêu tài liệu?” cần một phép **quan sát phân bố kích thước**; còn “hiện có bao nhiêu tác vụ đang xử lý?” cần một phép **đọc trạng thái tại thời điểm quan sát**. Bốn nhu cầu đó tương ứng với **counter**, **timer**, **distribution summary** và **gauge** của Micrometer.
+For example, "how many evaluations failed?" requires **event counting**; "what is the p95 tool execution duration?" requires **duration measurement**; "how many documents does each RAG turn retrieve?" requires **size distribution observation**; and "how many tasks are currently processing?" requires **reading state at the time of observation**. Those four needs correspond to Micrometer's **counter**, **timer**, **distribution summary**, and **gauge**.
 
-Bài này thuộc chương **Thiết kế metric** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Nội dung tập trung vào cách dùng metric để đánh giá tập dữ liệu, relevance, fact checking, luồng RAG và tool calling; đồng thời nối số liệu với traces, chi phí và độ trễ để phát hiện suy giảm chất lượng giữa các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Metric Design** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The content focuses on how to use metrics to evaluate datasets, relevance, fact checking, RAG flows, and tool calling; while connecting metrics with traces, cost, and latency to detect quality regressions across prompt, model, and pipeline versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng loại **Counter**, **Timer**, **DistributionSummary** hoặc **Gauge** từ ý nghĩa của dữ liệu cần đo.
-2. Giải thích vì sao counter chỉ tăng, timer đo thời lượng và có số lần, summary đo phân bố giá trị, còn gauge phản ánh trạng thái tức thời.
-3. Thiết kế tên metric, đơn vị và tập tag có cardinality hữu hạn, không đưa dữ liệu nhạy cảm hoặc ID riêng lẻ vào nhãn.
-4. Ghi nhận kết quả đánh giá Spring AI theo ca, đo độ trễ tool/RAG, lượng token, số tài liệu truy xuất và số tác vụ đang xử lý.
-5. Dùng histogram, percentile, tỷ lệ và mẫu số đúng để phân tích chất lượng và p50/p95.
-6. Viết một lớp Java dùng **Micrometer** để phát sinh bốn loại meter, tích hợp ở ranh giới quan sát của ứng dụng Spring AI.
-7. Kết hợp metrics với traces, logs và oracle để giải thích lỗi hồi quy mà không suy diễn quá mức từ số liệu tổng hợp.
+1. Choose the right **Counter**, **Timer**, **DistributionSummary**, or **Gauge** type based on the meaning of the data to be measured.
+2. Explain why a counter only increments, a timer measures duration and count, a summary measures value distributions, and a gauge reflects instantaneous state.
+3. Design metric names, units, and tag sets with bounded cardinality, without putting sensitive data or individual IDs into labels.
+4. Record Spring AI evaluation results per case, measure tool/RAG latency, token counts, retrieved document counts, and in-flight task counts.
+5. Use histograms, percentiles, ratios, and proper denominators to analyze quality and p50/p95.
+6. Write a Java class using **Micrometer** to emit all four meter types, integrated at the observation boundary of a Spring AI application.
+7. Combine metrics with traces, logs, and oracles to explain regression errors without over-interpreting aggregated numbers.
 
-## 2. Bốn loại meter trả lời bốn câu hỏi khác nhau
+## 2. Four Meter Types Answer Four Different Questions
 
-| Loại meter | Câu hỏi điển hình | Giá trị đầu vào | Đặc điểm |
+| Meter type | Typical question | Input value | Characteristics |
 | --- | --- | --- | --- |
-| **Counter** | Có bao nhiêu sự kiện xảy ra? | Lần tăng dương, thường là 1 | Chỉ tăng trong vòng đời meter; khi process restart có thể reset |
-| **Timer** | Mỗi thao tác mất bao lâu? | Một khoảng thời gian không âm | Theo dõi số mẫu và tổng thời lượng; có thể cấu hình histogram/percentile |
-| **DistributionSummary** | Phân bố kích thước/điểm số là gì? | Một giá trị số không âm | Theo dõi count, total amount, max tùy registry và cấu hình |
-| **Gauge** | Hiện tại có bao nhiêu hoặc trạng thái tức thời là gì? | Giá trị đọc từ đối tượng đang thay đổi | Có thể tăng/giảm; chỉ quan sát ở thời điểm scrape/poll |
+| **Counter** | How many events occurred? | Positive increment, usually 1 | Only increases over the meter's lifetime; may reset on process restart |
+| **Timer** | How long did each operation take? | A non-negative duration | Tracks sample count and total duration; configurable histogram/percentile |
+| **DistributionSummary** | What is the distribution of sizes/scores? | A non-negative numeric value | Tracks count, total amount, max depending on registry and configuration |
+| **Gauge** | How many exist now or what is the instantaneous state? | Value read from a changing object | Can increase/decrease; only observed at scrape/poll time |
 
-Ví dụ tương ứng trong một ứng dụng RAG:
+Corresponding examples in a RAG application:
 
-| Sự kiện hoặc dữ liệu | Loại phù hợp | Tên metric gợi ý |
+| Event or data | Appropriate type | Suggested metric name |
 | --- | --- | --- |
-| Số ca đánh giá được phân loại PASS, FAIL, INCONCLUSIVE | Counter gắn tag verdict | ai.eval.case.completed |
-| Thời gian một lời gọi tool thực thi | Timer | ai.tool.execution.duration |
-| Số đoạn/tài liệu trả về cho mỗi lần retrieval | DistributionSummary | ai.rag.documents.retrieved |
-| Số truy vấn RAG đang xử lý tại thời điểm đọc | Gauge | ai.rag.inflight |
-| Số token đầu vào mỗi lượt model | DistributionSummary | ai.model.input.tokens.per.request |
-| Số lỗi backend đã xảy ra | Counter với error_class | ai.tool.execution.errors |
-| Thời gian end-to-end đến câu trả lời | Timer | ai.request.duration |
-| Điểm relevance của mỗi mẫu được chấm, trong khoảng 0–1 | DistributionSummary | ai.eval.relevance.score |
-| Số tác vụ đang đợi trong hàng đợi đánh giá | Gauge | ai.eval.queue.depth |
+| Number of evaluation cases classified as PASS, FAIL, INCONCLUSIVE | Counter with verdict tag | ai.eval.case.completed |
+| Execution time of a tool call | Timer | ai.tool.execution.duration |
+| Number of chunks/documents returned per retrieval | DistributionSummary | ai.rag.documents.retrieved |
+| Number of RAG queries currently processing at read time | Gauge | ai.rag.inflight |
+| Number of input tokens per model turn | DistributionSummary | ai.model.input.tokens.per.request |
+| Number of backend errors that occurred | Counter with error_class | ai.tool.execution.errors |
+| End-to-end time to answer | Timer | ai.request.duration |
+| Relevance score of each evaluated sample, in the range 0–1 | DistributionSummary | ai.eval.relevance.score |
+| Number of tasks waiting in the evaluation queue | Gauge | ai.eval.queue.depth |
 
-**Tên trong bảng là đề xuất của hệ thống đánh giá**, không phải danh sách meter mặc định mà Spring AI bắt buộc phát ra. Khi tích hợp, cần kiểm tra những meter framework đã có để tránh ghi trùng.
+**The names in the table are evaluation system recommendations**, not a default list of meters that Spring AI is required to emit. During integration, check which meters the framework already provides to avoid duplicate recording.
 
-### Sơ đồ lựa chọn
+### Selection Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Cần đo một đặc tính"] --> B{"Đó là trạng thái hiện tại?"}
-    B -->|Có| G["Gauge: queue depth, in-flight"]
-    B -->|Không| C{"Đó là thời gian thực thi?"}
-    C -->|Có| T["Timer: model/tool/RAG latency"]
-    C -->|Không| D{"Đó là số lần sự kiện xảy ra?"}
-    D -->|Có| E["Counter: PASS/FAIL, errors, retries"]
-    D -->|Không| F{"Đó là giá trị có phân bố theo mẫu?"}
-    F -->|Có| S["DistributionSummary: token, số tài liệu, score"]
-    F -->|Không| H["Định nghĩa lại đại lượng và đơn vị"]
+    A["Need to measure a property"] --> B{"Is it current state?"}
+    B -->|Yes| G["Gauge: queue depth, in-flight"]
+    B -->|No| C{"Is it execution duration?"}
+    C -->|Yes| T["Timer: model/tool/RAG latency"]
+    C -->|No| D{"Is it the number of event occurrences?"}
+    D -->|Yes| E["Counter: PASS/FAIL, errors, retries"]
+    D -->|No| F{"Is it a value with a per-sample distribution?"}
+    F -->|Yes| S["DistributionSummary: tokens, document count, score"]
+    F -->|No| H["Redefine the quantity and unit"]
 ~~~
 
-Nếu muốn biết cả số lần, độ lớn và thời gian của một hành động, bạn có thể cần **nhiều góc nhìn**, nhưng không nên tạo các metric trùng chức năng nếu một meter đã cung cấp dữ liệu đó.
+If you want to know the count, magnitude, and duration of an action, you may need **multiple perspectives**, but do not create functionally duplicate metrics if a single meter already provides that data.
 
-## 3. Counter — đếm các sự kiện đã xảy ra
+## 3. Counter — Counting Events That Have Occurred
 
-**Counter** phù hợp với một sự kiện rời rạc có tính tích lũy, ví dụ:
+**Counter** fits discrete, cumulative events, for example:
 
-- Một ca trong tập đánh giá đã được chấm PASS.
-- Một ca được chấm FAIL do sai fact checking.
-- Một tool call đã thất bại vì backend timeout.
-- Một hành động bị từ chối do thiếu quyền.
-- Một retry được thực hiện.
+- A case in the evaluation dataset was graded PASS.
+- A case was graded FAIL due to a fact-checking error.
+- A tool call failed because of a backend timeout.
+- An action was denied due to insufficient permissions.
+- A retry was executed.
 
-Counter có thể tăng thêm 1 hoặc một lượng dương. Không dùng nó để biểu diễn “hiện tại đang có 3 yêu cầu chờ”, vì trạng thái đó có thể giảm.
+A Counter can increment by 1 or a positive amount. Do not use it to represent "there are currently 3 waiting requests", because that state can decrease.
 
-### 3.1. Dùng một metric với tag trạng thái
+### 3.1. Use One Metric with Status Tags
 
-Thay vì tạo ba tên metric tách biệt, có thể dùng:
+Instead of creating three separate metric names, you can use:
 
 ~~~text
 ai.eval.case.completed{case_type="rag", verdict="pass"}          +1
@@ -82,61 +82,61 @@ ai.eval.case.completed{case_type="rag", verdict="fail"}          +1
 ai.eval.case.completed{case_type="rag", verdict="inconclusive"}  +1
 ~~~
 
-Với một bộ ca đã xác định, chỉ được tăng **một verdict cho mỗi lần chấm cuối cùng**. Nếu cùng một ca bị evaluator chấm lại, cần quyết định đó là **một lần chạy mới** hay **cập nhật kết quả cũ**; counter không có cơ chế xóa một sự kiện đã đếm.
+For a defined set of cases, increment **only one verdict per final grading**. If the same case is re-graded by an evaluator, decide whether that is **a new run** or **an update to an old result**; counters have no mechanism to delete an already counted event.
 
-Nếu cần sửa nhãn hậu kiểm cho một lần đánh giá cũ, nên lưu kết quả chuẩn ở bảng dữ liệu có thể truy vấn và **tái tổng hợp báo cáo**, thay vì âm thầm trừ counter. Counter dùng để theo dõi luồng sự kiện thời gian thực, không phải cơ sở dữ liệu có thể chỉnh sửa lịch sử.
+If post-hoc label corrections are needed for an older evaluation run, store the canonical results in a queryable data table and **re-aggregate reports**, rather than silently decrementing a counter. Counters are for tracking real-time event streams, not a mutable historical database.
 
-### 3.2. Phân biệt count và rate
+### 3.2. Distinguish Count from Rate
 
-Counter tích lũy cho biết số sự kiện từ khi tiến trình/meter khởi tạo. Khi cần xem **tốc độ trong 5 phút**, hệ thống truy vấn metrics sẽ tính rate/increase trên một khoảng thời gian và xử lý việc reset counter.
+A cumulative counter shows the number of events since the process/meter was initialized. When you need to view **the rate over 5 minutes**, the metrics query system computes rate/increase over a time window and handles counter resets.
 
-Ví dụ, tổng số PASS sau 2 giờ không tự cho biết hệ thống vừa suy giảm trong 5 phút gần đây. So sánh PASS/FAIL theo cửa sổ thời gian và **cùng nhóm tác vụ** sẽ hữu ích hơn.
+For example, the total PASS count after 2 hours does not by itself tell you if the system just degraded in the last 5 minutes. Comparing PASS/FAIL over time windows and **within the same task group** is more useful.
 
-### 3.3. Không đếm trùng một hành động
+### 3.3. Do Not Double-Count an Action
 
-Một Timer vốn đã ghi số mẫu hoàn tất. Nếu chỉ muốn biết “bao nhiêu lần tool hoàn tất” và “mất bao lâu”, Timer có thể đủ. Chỉ tạo Counter riêng nếu cần một **ngữ nghĩa nghiệp vụ khác**, ví dụ:
+A Timer already records the count of completed samples. If you only want to know "how many times the tool completed" and "how long it took", a Timer may suffice. Only create a separate Counter if you need a **different business semantic**, for example:
 
-- Số lần model **đề nghị** tool — không bằng số lần handler thực thi.
-- Số thao tác backend **được tiếp nhận** — không bằng số lần tool gọi.
-- Số tác động **hoàn tất và được xác minh** — không bằng số HTTP 200.
+- Number of times the model **proposed** a tool — not equal to the number of times the handler executed.
+- Number of backend operations **accepted** — not equal to the number of tool calls.
+- Number of effects **completed and verified** — not equal to the number of HTTP 200 responses.
 
-Mỗi counter phải có **điểm tăng rõ ràng** để tránh double-counting do retry, xử lý song song hoặc instrumentation lặp.
+Every counter must have a **clear increment point** to avoid double-counting from retries, parallel execution, or duplicate instrumentation.
 
-## 4. Timer — đo thời gian và phân bố độ trễ
+## 4. Timer — Measuring Duration and Latency Distribution
 
-**Timer** được dùng để ghi thời lượng của một thao tác: một lần gọi model, một lần thực thi công cụ, một lượt retrieval, một vòng đánh giá hoặc thời gian trả lời end-to-end. Một Timer thường cung cấp **số lần quan sát**, **tổng thời lượng**, cùng các thống kê và histogram được cấu hình, tùy backend.
+**Timer** is used to record the duration of an operation: a model call, a tool execution, a retrieval step, an evaluation round, or end-to-end response time. A Timer typically provides **observation count**, **total duration**, along with configured statistics and histograms, depending on the backend.
 
-Ví dụ:
+Example:
 
 ~~~text
-Lời gọi tool search_internal_policy:
+Tool call search_internal_policy:
   duration = 120 ms
-Lời gọi tool get_order_status:
+Tool call get_order_status:
   duration = 45 ms
-Lời gọi model tổng hợp câu trả lời:
+Model call synthesizing the answer:
   duration = 800 ms
 End-to-end:
   duration = 1090 ms
 ~~~
 
-Không cộng máy móc 120 + 45 + 800 để cho ra end-to-end nếu có xử lý song song, network wait, memory loading hoặc thời gian chờ khác. Hãy **đo mỗi ranh giới bằng đồng hồ phù hợp**.
+Do not mechanically add 120 + 45 + 800 to produce end-to-end latency if there is parallel processing, network wait, memory loading, or other waiting time. **Measure each boundary with the appropriate clock**.
 
-### 4.1. Chọn điểm bắt đầu và kết thúc
+### 4.1. Choose Start and End Points
 
-| Loại độ trễ | Bắt đầu | Kết thúc |
+| Latency type | Start | End |
 | --- | --- | --- |
-| Model request latency | Gửi request đến model/provider | Nhận kết quả cuối của request theo hợp đồng |
-| Tool execution latency | Dispatcher bắt đầu thực thi tool | Handler/backend trả kết quả hoặc lỗi |
-| Retrieval latency | Bắt đầu truy xuất | Nhận xong danh sách tài liệu |
-| Answer latency | Nhận yêu cầu người dùng | Phát xong phản hồi người dùng |
-| Business completion latency | Backend chấp nhận yêu cầu nghiệp vụ | Trạng thái nghiệp vụ được xác minh hoàn tất |
-| Evaluation latency | Bắt đầu chạy/chấm một ca | Ghi xong verdict của ca |
+| Model request latency | Request sent to model/provider | Final result of request received per contract |
+| Tool execution latency | Dispatcher begins executing tool | Handler/backend returns result or error |
+| Retrieval latency | Retrieval begins | Document list fully received |
+| Answer latency | User request received | Response finished streaming/emitting to user |
+| Business completion latency | Backend accepts business request | Business state verified as completed |
+| Evaluation latency | Case execution/grading begins | Case verdict recorded |
 
-Đặc biệt với streaming, **time to first token** và **time to full response** khác nhau. Với tác vụ có hàng đợi, **ACCEPTED** và **COMPLETED** cũng khác nhau. Tên metric phải phản ánh ranh giới đo.
+Especially with streaming, **time to first token** and **time to full response** differ. For queued tasks, **ACCEPTED** and **COMPLETED** also differ. Metric names must reflect the measurement boundary.
 
-### 4.2. Đo cả trường hợp lỗi
+### 4.2. Measure Error Cases Too
 
-Nếu chỉ gọi Timer khi thành công, p95 có thể trông rất đẹp vì những ca timeout chậm nhất bị loại khỏi phép đo. Cần ghi thời lượng trong nhánh **finally** và dùng một tập tag outcome được kiểm soát:
+If you only call the Timer on success, p95 can look artificially good because the slowest timeout cases are excluded from measurement. You must record duration in a **finally** branch and use a controlled set of outcome tags:
 
 ~~~text
 ai.tool.execution.duration{tool_family="retrieval", outcome="success"}
@@ -144,34 +144,34 @@ ai.tool.execution.duration{tool_family="retrieval", outcome="error"}
 ai.tool.execution.duration{tool_family="retrieval", outcome="timeout"}
 ~~~
 
-Nếu thời gian bị hủy và không có sự kiện kết thúc, cần có chính sách riêng: ghi duration đến thời điểm hủy với nhãn **cancelled**, hoặc đánh dấu thiếu mẫu. Không tự biến một request treo không quan sát được thành mẫu 0 ms.
+If a request is cancelled and has no completion event, you need a dedicated policy: record duration up to the cancellation point with a **cancelled** label, or mark as a missing sample. Do not turn an unobservable hanging request into a 0 ms sample.
 
-### 4.3. Trung bình, p50 và p95 trả lời các câu hỏi khác nhau
+### 4.3. Mean, p50, and p95 Answer Different Questions
 
-- **Mean latency:** tổng thời lượng / số mẫu; nhạy với ngoại lệ và đuôi dài.
-- **p50:** khoảng giữa của phân bố; mô tả ca điển hình.
-- **p95:** 95% mẫu có thời lượng không vượt quá mức đó (theo cách ước lượng percentile được cấu hình); phản ánh phần đuôi chậm.
-- **Max:** thời lượng lớn nhất quan sát trong cửa sổ thống kê phù hợp; không mặc định là cực đại mọi thời đại.
+- **Mean latency:** total duration / sample count; sensitive to outliers and long tails.
+- **p50:** the midpoint of the distribution; describes the typical case.
+- **p95:** 95% of samples have duration not exceeding this level (per the configured percentile estimation method); reflects the slow tail.
+- **Max:** largest duration observed within the appropriate statistical window; not an all-time maximum by default.
 
-Ví dụ giả định: chín yêu cầu mất 100 ms và một yêu cầu mất 4.000 ms. Mean là **490 ms**, nhưng ca thông thường vẫn quanh 100 ms. Phải xem cả phân bố/percentile nếu muốn biết trải nghiệm ở đuôi chậm; với tập chỉ 10 mẫu, ước lượng p95 có thể kém ổn định.
+Hypothetical example: nine requests take 100 ms and one request takes 4,000 ms. The mean is **490 ms**, yet the typical case remains around 100 ms. You must inspect both the distribution and percentiles to understand the slow-tail experience; with only 10 samples, p95 estimates can be unstable.
 
-### 4.4. Histogram và khả năng tổng hợp nhiều instance
+### 4.4. Histograms and Multi-Instance Aggregation
 
-Khi cần tính p95 trên **nhiều instance**, histogram buckets có thể được cộng theo các chiều hợp lệ trước khi ước lượng quantile. Các percentile đã tính riêng trên từng instance **không thể lấy trung bình hoặc cộng trực tiếp** để ra p95 toàn hệ thống.
+When you need to compute p95 across **multiple instances**, histogram buckets can be summed along valid dimensions before estimating quantiles. Percentiles computed separately on each instance **cannot be averaged or summed directly** to obtain a system-wide p95.
 
-Việc bật histogram tăng số time series, chi phí lưu trữ và scrape. Chỉ bật cho những Timer quan trọng đối với SLO hoặc điều tra độ trễ, và thiết kế bucket/ranh giới giá trị phù hợp với miền đo.
+Enabling histograms increases time-series count, storage cost, and scrape overhead. Enable them only for Timers that are critical for SLOs or latency investigation, and design buckets/value boundaries suitable for the measurement domain.
 
-## 5. DistributionSummary — phân bố độ lớn của mỗi mẫu
+## 5. DistributionSummary — Per-Sample Magnitude Distribution
 
-**DistributionSummary** phù hợp khi mỗi sự kiện tạo ra một **giá trị số không phải khoảng thời gian**, chẳng hạn:
+**DistributionSummary** fits when each event produces a **non-duration numeric value**, such as:
 
-- Số tài liệu hoặc đoạn được retriever trả về trong một lần truy xuất.
-- Số token input/output được provider báo trên mỗi model request.
-- Kích thước payload theo byte.
-- Điểm relevance hoặc factual correctness đã chuẩn hóa thành một giá trị **không âm**, chẳng hạn 0–1.
-- Số bước tool trên mỗi trajectory nếu mục tiêu là phân bố số bước.
+- Number of documents or chunks returned by the retriever in one retrieval.
+- Number of input/output tokens reported by the provider per model request.
+- Payload size in bytes.
+- Relevance or factual correctness score normalized to a **non-negative** value, such as 0–1.
+- Number of tool steps per trajectory if the goal is the step-count distribution.
 
-Ví dụ:
+Example:
 
 ~~~text
 RAG retrieval #1 -> 3 documents
@@ -180,52 +180,52 @@ RAG retrieval #3 -> 2 documents
 RAG retrieval #4 -> 7 documents
 ~~~
 
-DistributionSummary cho phép xem **count**, **total**, **mean = total/count** và, khi được cấu hình, histogram hoặc percentile của số tài liệu. Một Counter chỉ đếm bốn lượt truy xuất sẽ không cho biết các lượt đó trả về bao nhiêu tài liệu.
+DistributionSummary lets you inspect **count**, **total**, **mean = total/count**, and, when configured, histograms or percentiles of document counts. A Counter only counting four retrievals would not reveal how many documents those retrievals returned.
 
-### 5.1. Khi dùng summary cho điểm đánh giá
+### 5.1. Using Summary for Evaluation Scores
 
-Giả sử một evaluator chấm relevance trên tập tài liệu:
+Suppose an evaluator grades relevance over a document set:
 
 ~~~text
 0.92, 0.85, 0.30, 0.75, 0.88
 ~~~
 
-Ghi mỗi điểm vào một DistributionSummary có đơn vị/miền xác định. Sau đó có thể tính trung bình hoặc khảo sát phân bố điểm thấp. Nhưng cần thận trọng:
+Record each score into a DistributionSummary with a defined unit/range. You can then compute the average or inspect the low-score distribution. However, be careful:
 
-1. **Định nghĩa score:** 1.0 biểu thị gì, 0.0 biểu thị gì?
-2. **Tính so sánh:** chỉ so các điểm dùng cùng rubric và phiên bản evaluator.
-3. **Mẫu bị thiếu:** ca không thể chấm phải được đếm riêng; không ghi mặc định điểm 0 nếu đó không phải kết quả thật.
-4. **Rủi ro bị che khuất:** điểm relevance cao không bảo đảm không có lỗi sai sự thật hoặc rò dữ liệu.
-5. **Giá trị ngoài miền:** chặn/loại/ghi lỗi dữ liệu không hợp lệ, không âm thầm làm méo phân bố.
+1. **Score definition:** what does 1.0 represent, and what does 0.0 represent?
+2. **Comparability:** only compare scores using the same rubric and evaluator version.
+3. **Missing samples:** cases that cannot be graded must be counted separately; do not record a default score of 0 if it is not a true result.
+4. **Masking risk:** a high relevance score does not guarantee the absence of factual errors or data leakage.
+5. **Out-of-range values:** block/reject/log invalid data errors rather than silently skewing the distribution.
 
-Một summary ghi điểm không tự quyết định PASS/FAIL. Nếu sản phẩm yêu cầu **relevance ≥ 0,80** và **không có sai fact checking nghiêm trọng**, oracle cần áp quy tắc này rồi **đếm verdict bằng Counter**.
+A summary recording scores does not decide PASS/FAIL by itself. If the product requires **relevance ≥ 0.80** and **no severe fact-checking errors**, an oracle must apply that rule and then **count the verdict using a Counter**.
 
-### 5.2. Cumulative tokens và per-request tokens
+### 5.2. Cumulative Tokens vs. Per-Request Tokens
 
-Hai phép đo hợp lý nhưng trả lời câu hỏi khác:
+Two valid measurements answer different questions:
 
-| Câu hỏi | Loại metric gợi ý |
+| Question | Suggested metric type |
 | --- | --- |
-| Đã tiêu thụ tổng cộng bao nhiêu token đầu vào? | Counter tăng theo số token báo cáo, hoặc tổng từ Summary |
-| Mỗi request dùng bao nhiêu token đầu vào? | DistributionSummary |
-| Request hiện tại còn bao nhiêu token được phép? | Gauge chỉ khi có nguồn trạng thái thực; thường nên là quota telemetry riêng |
-| Lượt gọi model mất bao lâu? | Timer |
+| How many total input tokens have been consumed? | Counter incremented by reported token count, or total from Summary |
+| How many input tokens did each request use? | DistributionSummary |
+| How many tokens are still allowed for the current request? | Gauge only if a real state source exists; usually better as separate quota telemetry |
+| How long did the model call take? | Timer |
 
-Nếu cả Counter tổng token và Summary token/request được ghi, cần nêu lý do và bảo đảm hai điểm đo có cùng tập mẫu; nếu không, số liệu dễ mâu thuẫn do một luồng bị bỏ sót.
+If both a total-token Counter and a per-request token Summary are recorded, state the rationale and ensure both measurement points cover the same sample set; otherwise, numbers can conflict if one flow is missed.
 
-### 5.3. Phân biệt summary và timer
+### 5.3. Distinguishing Summary from Timer
 
-Timer xử lý **đơn vị thời gian** và phép đếm thời lượng. DistributionSummary xử lý **độ lớn giá trị không phải thời gian**. Không dùng Summary ghi milliseconds chỉ để né Timer; sẽ mất ý nghĩa đơn vị và tiện ích đo duration chuyên biệt.
+Timer handles **time units** and duration accounting. DistributionSummary handles **non-duration value magnitudes**. Do not use a Summary to record milliseconds just to avoid Timer; you lose unit semantics and specialized duration measurement utilities.
 
-## 6. Gauge — ảnh chụp trạng thái tức thời
+## 6. Gauge — Instantaneous State Snapshot
 
-**Gauge** phù hợp với giá trị có thể tăng hoặc giảm theo thời gian:
+**Gauge** fits values that can go up or down over time:
 
-- Số request/tool call đang chạy.
-- Độ sâu hàng đợi các ca đánh giá.
-- Số phiên RAG đang xử lý.
-- Số tác vụ bất đồng bộ đang PENDING, nếu có nguồn đáng tin.
-- Một mức tài nguyên hiện tại, như tỷ lệ dùng bộ đệm, theo contract.
+- Number of currently running requests/tool calls.
+- Queue depth of evaluation cases.
+- Number of active RAG sessions.
+- Number of asynchronous tasks currently PENDING, if a reliable source exists.
+- A current resource level, such as cache utilization ratio, per contract.
 
 ~~~text
 09:00:00  in-flight tool calls = 2
@@ -233,65 +233,65 @@ Timer xử lý **đơn vị thời gian** và phép đếm thời lượng. Dist
 09:00:10  in-flight tool calls = 1
 ~~~
 
-Gauge **không** cho biết tổng cộng bao nhiêu request đã đến trong khoảng đó. Một burst rất ngắn có thể xảy ra giữa hai lần scrape và không bị ghi nhận. Muốn biết số lượt đã hoàn tất, dùng Counter hoặc số mẫu của Timer.
+A Gauge does **not** tell you how many total requests arrived during that interval. A very brief burst can occur between two scrapes and go unrecorded. To know how many calls completed, use a Counter or a Timer's sample count.
 
-### 6.1. Gắn gauge vào đối tượng được giữ sống
+### 6.1. Bind the Gauge to a Strongly Held Object
 
-Micrometer thường theo dõi đối tượng dùng để đọc gauge thông qua tham chiếu có thể bị thu gom nếu không được giữ sống đúng cách. Vì vậy:
+Micrometer typically tracks the object used to read a gauge through a reference that can be garbage-collected if not kept alive properly. Therefore:
 
-- Giữ một **AtomicInteger/AtomicLong** hoặc đối tượng trạng thái có vòng đời đủ dài.
-- Đăng ký gauge một lần, không đăng ký mới với mỗi request.
-- Tăng khi bắt đầu và giảm trong **finally** khi tác vụ kết thúc.
-- Với xử lý bất đồng bộ, giảm khi công việc thực sự kết thúc, không giảm ngay sau khi enqueue.
+- Keep an **AtomicInteger/AtomicLong** or state object with a sufficiently long lifetime.
+- Register the gauge once; do not re-register on every request.
+- Increment on start and decrement in **finally** when the task finishes.
+- For asynchronous processing, decrement when the work actually finishes, not immediately after enqueuing.
 
-Nếu đối tượng gauge bị thu gom hoặc không được cập nhật đúng, số đo có thể mất hoặc sai.
+If the gauge target object is garbage-collected or updated improperly, measurements can be lost or wrong.
 
-### 6.2. Gauge không thay thế cho trạng thái lịch sử
+### 6.2. Gauge Does Not Replace Historical State
 
-Không nên đọc gauge **queue depth = 0** để kết luận toàn bộ yêu cầu trước đây thành công. Queue có thể rỗng vì tác vụ thất bại, bị hủy hoặc chưa bao giờ vào hàng. Cần Counter cho kết quả và, nếu cần, truy vấn nhật ký/source of truth của từng thao tác.
+Do not read a **queue depth = 0** gauge and conclude all previous requests succeeded. The queue might be empty because tasks failed, were cancelled, or never entered the queue. You need a Counter for outcomes and, if needed, queries against logs/the source of truth for each operation.
 
-## 7. Ma trận chọn metric cho đánh giá Spring AI
+## 7. Metric Selection Matrix for Spring AI Evaluation
 
-Đối với module đánh giá chất lượng, nên tổ chức metric theo tầng:
+For a quality evaluation module, metrics should be organized by layer:
 
-| Tầng | Đại lượng | Meter khuyến nghị | Lưu ý |
+| Layer | Quantity | Recommended meter | Notes |
 | --- | --- | --- | --- |
-| Dataset/evaluation | Số ca đã chấm theo PASS/FAIL/INCONCLUSIVE | Counter | Một verdict cuối cho mỗi ca chạy |
-| Dataset/evaluation | Điểm relevance mỗi ca | DistributionSummary | Giữ cùng rubric, miền điểm |
-| Dataset/evaluation | Thời gian chấm một ca | Timer | Ghi cả lỗi/chờ |
-| Dataset/evaluation | Số ca đang chờ chấm | Gauge | Snapshot tức thời |
-| Chat/model | Thời gian model phản hồi | Timer | Ranh giới first token/full output rõ |
-| Chat/model | Token input/output mỗi request | DistributionSummary | Dùng usage thực, không tự giả định |
-| Chat/model | Lỗi provider theo nhóm | Counter | Nhãn error_class hữu hạn |
-| Tool calling | Thời gian thực thi tool | Timer | Không lẫn model tool request với thực thi |
-| Tool calling | Số tool request bị chặn quyền | Counter | Ghi tại dispatcher |
-| Tool calling | Số tool đang chạy | Gauge | Gia tăng/giảm đúng vòng đời |
-| Tool calling | Số lần tool trên mỗi trajectory | DistributionSummary | Không đánh đồng nhiều call với lỗi |
-| RAG | Số tài liệu trả về mỗi lần retrieval | DistributionSummary | Có thể là 0 |
-| RAG | Thời gian retrieval | Timer | Nhóm theo loại retriever nếu cần |
-| RAG | Số lần không có nguồn đủ điều kiện | Counter | Định nghĩa “không có nguồn” |
-| RAG | Điểm groundedness/fact checking | DistributionSummary hoặc Counter verdict | Numeric score khác với tỷ lệ đạt |
-| Nghiệp vụ | Số giao dịch hoàn tất đã xác minh | Counter | Không dựa duy nhất vào ACCEPTED |
-| Nghiệp vụ | Thời gian đến kết quả hoàn tất | Timer | Có thể dài hơn thời gian model |
-| Nghiệp vụ | Số operation còn PENDING | Gauge | Đọc từ nguồn trạng thái đáng tin |
-| Chi phí | Chi phí ước tính cho mỗi request | DistributionSummary | Chỉ khi có đơn giá/usage tin cậy |
+| Dataset/evaluation | Graded cases by PASS/FAIL/INCONCLUSIVE | Counter | One final verdict per case run |
+| Dataset/evaluation | Relevance score per case | DistributionSummary | Keep consistent rubric and score range |
+| Dataset/evaluation | Time to grade one case | Timer | Record errors/waits too |
+| Dataset/evaluation | Cases waiting to be graded | Gauge | Instantaneous snapshot |
+| Chat/model | Model response duration | Timer | Clear first-token/full-output boundary |
+| Chat/model | Input/output tokens per request | DistributionSummary | Use actual usage, do not assume |
+| Chat/model | Provider errors by group | Counter | Bounded error_class labels |
+| Tool calling | Tool execution duration | Timer | Do not conflate model tool request with execution |
+| Tool calling | Tool requests blocked by permissions | Counter | Record at the dispatcher |
+| Tool calling | Currently running tools | Gauge | Increment/decrement aligned with lifecycle |
+| Tool calling | Tool calls per trajectory | DistributionSummary | Do not equate multiple calls with errors |
+| RAG | Documents returned per retrieval | DistributionSummary | Can be 0 |
+| RAG | Retrieval duration | Timer | Group by retriever type if needed |
+| RAG | Times with no qualifying sources | Counter | Define "no sources" clearly |
+| RAG | Groundedness/fact-checking score | DistributionSummary or verdict Counter | Numeric score differs from pass rate |
+| Business | Verified completed transactions | Counter | Do not rely solely on ACCEPTED |
+| Business | Time to completed outcome | Timer | Can be longer than model time |
+| Business | Operations still PENDING | Gauge | Read from a reliable state source |
+| Cost | Estimated cost per request | DistributionSummary | Only when reliable pricing/usage exists |
 
-**Cần biết cấp độ quan sát:** một ca đánh giá có thể gồm nhiều model requests, nhiều tool calls và một kết quả cuối. Không thể dùng số model requests làm mẫu số trực tiếp cho tỷ lệ thành công của ca đánh giá.
+**Know the observation level:** an evaluation case can consist of multiple model requests, multiple tool calls, and one final result. You cannot use the number of model requests directly as the denominator for the evaluation case success rate.
 
-### Ví dụ một hành trình RAG + tool calling
+### Example of a RAG + Tool Calling Journey
 
-Người dùng hỏi: “Tra tình trạng đơn A123 và giải thích quy trình trả hàng theo chính sách hiện hành”.
+A user asks: "Check the status of order A123 and explain the return process under the current policy."
 
-Trong một lần chạy giả định:
+In a hypothetical run:
 
-1. Model đề nghị tra trạng thái A123.
-2. Tool lấy đơn trong 65 ms, trạng thái SHIPPED.
-3. RAG truy xuất 5 đoạn tài liệu trong 130 ms.
-4. Evaluator chấm groundedness bằng 0,88.
-5. Model trả câu trả lời hoàn chỉnh sau 1,1 giây tính từ lúc nhận yêu cầu.
-6. Oracle xác minh nội dung và quyền, kết quả PASS.
+1. The model proposes checking the status of A123.
+2. The tool fetches the order in 65 ms, status SHIPPED.
+3. RAG retrieves 5 document chunks in 130 ms.
+4. The evaluator scores groundedness at 0.88.
+5. The model returns the complete answer 1.1 seconds after receiving the request.
+6. The oracle verifies content and permissions, resulting in PASS.
 
-Những meter thích hợp có thể ghi:
+Appropriate meters could record:
 
 ~~~text
 Timer ai.tool.execution.duration{tool_family="order",outcome="success"}
@@ -313,15 +313,15 @@ Timer ai.request.duration{route_family="assistant",outcome="success"}
   -> sample 1100 ms
 ~~~
 
-Không cộng các thời lượng trên rồi cho là end-to-end; các giai đoạn có thể xen kẽ hoặc chạy song song. Cũng không coi điểm 0,88 là PASS nếu chưa định nghĩa threshold và những bất biến khác.
+Do not sum those durations and claim that is the end-to-end time; phases may interleave or run in parallel. Also do not treat a score of 0.88 as PASS without defining thresholds and other invariants.
 
-## 8. Đặt tên metric, đơn vị và tags
+## 8. Naming Metrics, Units, and Tags
 
-Thiết kế meter gồm **tên + loại + đơn vị + tập tag + thời điểm ghi**. Nếu thiếu một thành phần, metric có thể rất khó đọc hoặc dễ gây hiểu lầm.
+Meter design consists of **name + type + unit + tag set + recording point**. If any component is missing, the metric can be very hard to read or easily misleading.
 
-### 8.1. Tên nói rõ điều đang đo
+### 8.1. Names Clearly State What Is Measured
 
-Một số tên gợi ý:
+Some suggested names:
 
 ~~~text
 ai.eval.case.completed          Counter
@@ -331,49 +331,49 @@ ai.rag.documents.retrieved      DistributionSummary
 ai.tool.inflight                Gauge
 ~~~
 
-Micrometer có cơ chế **naming convention** theo backend. Ví dụ các tên dạng dấu chấm có thể được chuyển thành tên underscore trong Prometheus, và Timer có thể dùng hậu tố seconds. **Không dựa vào chuỗi tên xuất ra cố định** nếu chưa kiểm tra exporter và phiên bản thư viện.
+Micrometer has a backend-specific **naming convention** mechanism. For example, dot-separated names may be converted to underscores in Prometheus, and Timers may use a seconds suffix. **Do not rely on a fixed exported string name** without checking the exporter and library version.
 
-Nên dùng đơn vị rõ:
+Use clear units:
 
-- Duration: ghi bằng API Timer với kiểu **Duration** hoặc đơn vị thời gian do Timer quản lý.
-- Token count: đơn vị **tokens**.
-- Document count: đơn vị **documents** hoặc **items** tùy contract.
-- Bytes: đơn vị **bytes**.
-- Score 0–1: ghi rõ đây là **dimensionless score/range**, không phải phần trăm 0–100.
-- Cost: ghi rõ currency, ví dụ USD; có thể dùng hai metric hoặc nhãn currency hữu hạn nếu cần nhiều đơn vị, không cộng tiền tệ khác nhau.
+- Duration: record using the Timer API with **Duration** type or a Timer-managed time unit.
+- Token count: unit **tokens**.
+- Document count: unit **documents** or **items** depending on contract.
+- Bytes: unit **bytes**.
+- Score 0–1: state clearly that it is a **dimensionless score/range**, not a 0–100 percentage.
+- Cost: specify the currency, e.g., USD; use separate metrics or a bounded currency tag if multiple currencies are needed—never sum different currencies.
 
-### 8.2. Tags phải hữu hạn và có ý nghĩa
+### 8.2. Tags Must Be Bounded and Meaningful
 
-Các tag có thể hữu ích:
+Useful tags:
 
-| Tag | Ví dụ giá trị | Ý nghĩa |
+| Tag | Example values | Meaning |
 | --- | --- | --- |
-| case_type | rag, tool, multi_turn | Nhóm ca đánh giá |
-| verdict | pass, fail, inconclusive | Kết quả oracle |
-| tool_family | retrieval, order, payment, other | Nhóm công cụ |
-| outcome | success, error, timeout | Kết quả thực thi |
-| environment | test, staging, production | Môi trường |
-| model_family | family_a, family_b | Nhóm model nếu có số giá trị quản lý được |
-| error_class | auth, validation, transient, business | Nhóm lỗi hữu hạn |
+| case_type | rag, tool, multi_turn | Evaluation case group |
+| verdict | pass, fail, inconclusive | Oracle result |
+| tool_family | retrieval, order, payment, other | Tool group |
+| outcome | success, error, timeout | Execution result |
+| environment | test, staging, production | Environment |
+| model_family | family_a, family_b | Model family if values are manageable |
+| error_class | auth, validation, transient, business | Bounded error category |
 
-**Không nên dùng trực tiếp:** user ID, order ID, conversation ID, tool call ID, raw prompt, document ID hoặc trace ID làm metric tag. Chúng có thể tạo ra hàng triệu tổ hợp và chứa thông tin nhạy cảm. Hãy đặt chúng trong trace/log có kiểm soát rồi liên kết bằng tham chiếu.
+**Do not use directly:** user ID, order ID, conversation ID, tool call ID, raw prompt, document ID, or trace ID as metric tags. They can create millions of combinations and contain sensitive information. Put them in controlled traces/logs and link by reference.
 
-### 8.3. Cardinality có thể tăng theo tích số
+### 8.3. Cardinality Grows Multiplicatively
 
-Giả sử một Timer có:
+Suppose a Timer has:
 
-- 5 giá trị tool_family.
-- 4 giá trị model_family.
-- 3 giá trị outcome.
-- 2 môi trường.
+- 5 `tool_family` values.
+- 4 `model_family` values.
+- 3 `outcome` values.
+- 2 environments.
 
-Số tổ hợp tag có thể là **5 × 4 × 3 × 2 = 120** trước khi tính số chuỗi histogram hoặc các nhãn khác. Nếu thêm một tag **user_id** có 100.000 giá trị, hệ thống metrics có thể trở nên không kiểm soát được.
+The number of tag combinations can be **5 × 4 × 3 × 2 = 120** before counting histogram series or other labels. If you add a **user_id** tag with 100,000 values, the metrics system can become unmanageable.
 
-Trước khi thêm tag, cần hỏi: **“Có truy vấn vận hành cụ thể nào sẽ dùng chiều này không?”**. Nếu chỉ cần chẩn đoán một yêu cầu riêng lẻ, trace tốt hơn metric.
+Before adding a tag, ask: **"Is there a specific operational query that will use this dimension?"**. If you only need to diagnose an individual request, traces are better than metrics.
 
-## 9. Ví dụ Java với Micrometer: dùng đủ bốn loại meter
+## 9. Java Example with Micrometer: Using All Four Meter Types
 
-Ví dụ sau có thể đặt tại **ranh giới quan sát của ứng dụng Spring AI**. Nó chỉ nhận sự kiện đã được xác minh hoặc các thao tác thực thi do ứng dụng cung cấp; nó không cần viết lại Tool Calling hay ChatMemory. Mã dùng API Micrometer quen thuộc và tránh tạo tag từ dữ liệu người dùng không kiểm soát.
+The following example can be placed at the **observation boundary of a Spring AI application**. It only receives verified events or execution operations supplied by the application; it does not need to rewrite Tool Calling or ChatMemory. The code uses standard Micrometer APIs and avoids creating tags from uncontrolled user data.
 
 ~~~java
 import java.util.concurrent.Callable;
@@ -398,7 +398,7 @@ public final class AiEvaluationMeters {
     public AiEvaluationMeters(MeterRegistry registry) {
         this.registry = registry;
 
-        // Gauge đọc trạng thái hiện tại; giữ đối tượng tham chiếu sống.
+        // Gauge reads current state; keep the referenced object alive.
         Gauge.builder(
                     "ai.tool.inflight",
                     inFlightToolCalls,
@@ -407,7 +407,7 @@ public final class AiEvaluationMeters {
                 .register(registry);
     }
 
-    // Chỉ nhận một tập tool family hữu hạn.
+    // Accept only a bounded set of tool families.
     private static String normalizeToolFamily(String family) {
         return switch (family) {
             case "retrieval", "order", "payment" -> family;
@@ -422,7 +422,7 @@ public final class AiEvaluationMeters {
         };
     }
 
-    // Bọc lời gọi tool đồng bộ để đo thời lượng và in-flight.
+    // Wrap synchronous tool call to measure duration and in-flight count.
     public <T> T observeToolCall(
             String toolFamily,
             Callable<T> operation
@@ -438,7 +438,7 @@ public final class AiEvaluationMeters {
             outcome = "error";
             throw ex;
         } finally {
-            // Timer vẫn ghi mẫu khi có exception.
+            // Timer still records a sample when an exception occurs.
             sample.stop(
                     Timer.builder("ai.tool.execution.duration")
                             .description("Executed tool latency")
@@ -451,7 +451,7 @@ public final class AiEvaluationMeters {
         }
     }
 
-    // Chỉ gọi khi kết quả chấm cuối của một ca đã được xác định.
+    // Call only when the final grading result of a case has been determined.
     public void recordEvaluationResult(
             String caseType,
             Verdict verdict
@@ -465,7 +465,7 @@ public final class AiEvaluationMeters {
                 .increment();
     }
 
-    // Ghi một điểm relevance hợp lệ trên miền [0, 1].
+    // Record a valid relevance score in the range [0, 1].
     public void recordRelevanceScore(
             String caseType,
             double score
@@ -484,7 +484,7 @@ public final class AiEvaluationMeters {
                 .record(score);
     }
 
-    // Ghi số tài liệu trả về mỗi lần retrieval.
+    // Record the number of documents returned per retrieval.
     public void recordRetrievedDocuments(
             String sourceFamily,
             int documentCount
@@ -508,7 +508,7 @@ public final class AiEvaluationMeters {
 }
 ~~~
 
-### 9.1. Sử dụng với bộ đánh giá
+### 9.1. Using with the Evaluator
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -516,7 +516,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 var registry = new SimpleMeterRegistry();
 var meters = new AiEvaluationMeters(registry);
 
-// Đây là tác vụ giả lập đã có trong ứng dụng.
+// Simulated operation already present in the application.
 String toolResult = meters.observeToolCall(
         "retrieval",
         () -> "Retrieved policy-v2026");
@@ -524,7 +524,7 @@ String toolResult = meters.observeToolCall(
 meters.recordRetrievedDocuments("policy", 5);
 meters.recordRelevanceScore("rag", 0.88);
 
-// Chỉ đánh PASS sau khi oracle xác minh điều kiện cần thiết.
+// Mark PASS only after the oracle verifies required conditions.
 meters.recordEvaluationResult(
         "rag", AiEvaluationMeters.Verdict.PASS);
 
@@ -538,93 +538,93 @@ System.out.println(
 );
 ~~~
 
-Ví dụ sử dụng **SimpleMeterRegistry** để minh họa API trong một quá trình Java; nó không tự cấu hình exporter production. Trong Spring Boot, thông thường dùng **MeterRegistry** do ứng dụng cấu hình/tiêm vào. Spring AI và Spring Boot có thể đã phát một số metric model/tool; trước khi thêm meter riêng, phải kiểm tra có trùng ngữ nghĩa và tên không.
+The example uses **SimpleMeterRegistry** to demonstrate the API in a Java process; it does not configure a production exporter. In Spring Boot, you normally use the **MeterRegistry** configured/injected by the application. Spring AI and Spring Boot may already emit some model/tool metrics; before adding custom meters, check for semantic and naming overlap.
 
-### 9.2. Những lựa chọn có chủ đích trong mã
+### 9.2. Intentional Design Choices in the Code
 
-- **Counter** chỉ tăng khi **một kết quả chấm cuối** được ghi; một ca chạy lại được coi là một lượt đánh giá mới và cần lưu run ID bên ngoài metrics.
-- **Timer** ghi thời lượng cả khi thành công và lỗi, không chỉ khi return bình thường.
-- **DistributionSummary** nhận điểm relevance 0–1 và số tài liệu của mỗi retrieval; không ghi dữ liệu ngoài miền.
-- **Gauge** giữ **AtomicInteger** làm trạng thái số tool đồng bộ đang chạy; không đăng ký lại mỗi lần tool bắt đầu.
-- **Tags** dùng danh mục hữu hạn, không lấy trực tiếp ID người dùng, câu hỏi hoặc tool name tùy ý làm nhãn.
+- **Counter** increments only when **a final grading result** is recorded; a re-run case is treated as a new evaluation run and must store its run ID outside metrics.
+- **Timer** records duration on both success and failure, not only on normal return.
+- **DistributionSummary** accepts 0–1 relevance scores and per-retrieval document counts; out-of-range values are rejected.
+- **Gauge** holds an **AtomicInteger** as the state of currently running synchronous tools; it does not re-register each time a tool starts.
+- **Tags** use bounded categories, avoiding user IDs, raw queries, or arbitrary tool names as labels.
 
-### 9.3. Các giới hạn của ví dụ
+### 9.3. Limitations of the Example
 
-1. Hàm bọc Timer chỉ minh họa **tool đồng bộ**; công việc bất đồng bộ phải đo cho đến khi Future/Publisher hoặc tác vụ thực sự kết thúc theo hợp đồng.
-2. Nhãn outcome mới phân biệt success/error; có thể mở rộng thành timeout/cancelled bằng một bộ phân loại lỗi hữu hạn.
-3. Ví dụ đặt histogram tại mọi tổ hợp tool_family/outcome; trong hệ thống thật phải cân nhắc chi phí, bucket và kích thước dữ liệu trước khi bật rộng.
-4. Kết quả RETURN từ một handler không đồng nghĩa nghiệp vụ đã COMPLETED. Muốn đo thời gian hoàn tất nghiệp vụ phải có Timer khác và source of truth phù hợp.
-5. Summary điểm relevance chỉ ghi phân bố giá trị; một oracle độc lập phải xác định PASS/FAIL/INCONCLUSIVE.
-6. Bộ đo không tự cung cấp context, quyền, idempotency, đánh giá RAG hoặc kiểm chứng tool call; đó là trách nhiệm của các thành phần khác.
+1. The Timer wrapper only demonstrates **synchronous tools**; asynchronous work must be measured until the Future/Publisher or task actually completes per contract.
+2. The outcome label only distinguishes success/error; it can be extended to timeout/cancelled with a bounded error taxonomy.
+3. The example enables histograms on every tool_family/outcome combination; in a real system, consider cost, buckets, and data volume before enabling broadly.
+4. A handler's RETURN does not mean the business operation is COMPLETED. Measuring business completion time requires a separate Timer and an appropriate source of truth.
+5. The relevance score Summary only records the value distribution; an independent oracle must determine PASS/FAIL/INCONCLUSIVE.
+6. The meter class does not by itself provide context, permissions, idempotency, RAG evaluation, or tool-call verification; those are responsibilities of other components.
 
-## 10. Cấu hình histogram, percentile và mục tiêu SLO
+## 10. Configuring Histograms, Percentiles, and SLO Targets
 
-Không phải meter nào cũng cần phân bố chi tiết. Trước khi bật histogram, cần đặt câu hỏi:
+Not every meter needs a detailed distribution. Before enabling histograms, ask:
 
-1. Đang tối ưu **giá trị trung bình** hay một **ngưỡng ở đuôi** như p95?
-2. Có cần tổng hợp qua nhiều instance/pod không?
-3. Bucket nào thực sự hữu ích cho miền đo?
-4. Cardinality từ tags và số bucket có nằm trong ngân sách lưu trữ không?
+1. Are we optimizing the **average value** or a **tail threshold** like p95?
+2. Do we need to aggregate across multiple instances/pods?
+3. Which buckets are genuinely useful for the measurement domain?
+4. Does the cardinality from tags and bucket counts fit within the storage budget?
 
-Ví dụ mức kỳ vọng cho tool execution:
+Example target expectations for tool execution:
 
 ~~~text
-Mục tiêu vận hành minh họa:
+Illustrative operational targets:
   p95(tool duration) < 800 ms
   error rate          < 1%
 
-Nhóm theo:
+Grouped by:
   tool_family = retrieval | order | payment | other
   outcome     = success | error | timeout
 ~~~
 
-Các ngưỡng này chỉ là ví dụ, **không phải SLO mặc định của Spring AI**. Với tool payment, latency hoặc error budget hợp lý có thể hoàn toàn khác retrieval.
+These thresholds are only examples, **not default Spring AI SLOs**. For payment tools, reasonable latency or error budgets can be completely different from retrieval.
 
-### Client-side percentile và histogram
+### Client-Side Percentiles and Histograms
 
-Một số backend cho phép hệ thống phát **percentile trực tiếp tại client**; percentile này có thể hữu ích trên từng instance nhưng **không thể tổng hợp bằng phép cộng/trung bình**. Histogram buckets cho phép các hệ thống như Prometheus tính một ước lượng quantile từ số mẫu đã gộp.
+Some backends allow systems to emit **client-side percentiles directly**; these can be useful per instance but **cannot be aggregated by summing/averaging**. Histogram buckets allow systems like Prometheus to compute a quantile estimate from merged sample counts.
 
-Nếu phân bố bị thay đổi hoặc tăng request từ một nhóm rất chậm, p95 của toàn hệ thống có thể khác rất xa p95 riêng của từng instance. Đừng áp công thức trung bình hai percentile.
+If the distribution shifts or requests from a very slow group increase, system-wide p95 can differ drastically from any single instance's p95. Never apply an average formula to two percentiles.
 
-### Tính tỷ lệ từ counter
+### Computing Ratios from Counters
 
-Giả sử một tập có 100 ca; kết quả:
+Suppose a dataset has 100 cases; results:
 
 - PASS = 70
 - FAIL = 20
 - INCONCLUSIVE = 10
 
-Ta có:
+We have:
 
 \[
 \text{Coverage} = \frac{70+20}{100} = 90\%
 \]
 
 \[
-\text{Pass rate trên ca có thể chấm}
-= \frac{70}{70+20} \approx 77{,}8\%
+\text{Pass rate on gradable cases}
+= \frac{70}{70+20} \approx 77.8\%
 \]
 
 \[
-\text{Verified success trên toàn tập}
+\text{Verified success on full dataset}
 = \frac{70}{100} = 70\%
 \]
 
-Hai tỷ lệ thành công trả lời hai câu hỏi khác nhau; cần ghi **mẫu số và cách xử lý INCONCLUSIVE**. Nếu mọi ca INCONCLUSIVE bị loại khỏi denominator mà coverage giảm mạnh, pass rate có thể trông tăng giả.
+The two success rates answer different questions; state the **denominator and how INCONCLUSIVE cases are handled**. If all INCONCLUSIVE cases are dropped from the denominator while coverage drops sharply, the pass rate can appear artificially higher.
 
-Không dùng gauge “số ca hiện tại đang PASS” nếu thật ra muốn biết số kết quả đánh giá PASS đã xảy ra theo thời gian.
+Do not use a "currently PASS cases" gauge if you actually want to know how many PASS evaluation results occurred over time.
 
-## 11. Ví dụ truy vấn số liệu
+## 11. Metric Query Examples
 
-Trong môi trường dùng Prometheus, tên metric và hậu tố có thể được Micrometer chuyển đổi theo naming convention. Các biểu thức dưới đây **chỉ minh họa cách tư duy truy vấn**; cần xác minh tên series thực trên exporter của phiên bản đang triển khai.
+In a Prometheus environment, metric names and suffixes may be transformed by Micrometer according to naming conventions. The expressions below **only illustrate query thinking**; verify the actual series names on your deployed exporter version.
 
-### Tốc độ ca đánh giá PASS
+### PASS Evaluation Case Rate
 
 ~~~promql
 sum(rate(ai_eval_case_completed_total{verdict="pass"}[5m]))
 ~~~
 
-### Tỷ lệ PASS trên các ca có verdict quyết định được
+### PASS Ratio Over Decidable Cases
 
 ~~~promql
 sum(rate(ai_eval_case_completed_total{verdict="pass"}[5m]))
@@ -632,9 +632,9 @@ sum(rate(ai_eval_case_completed_total{verdict="pass"}[5m]))
 sum(rate(ai_eval_case_completed_total{verdict=~"pass|fail"}[5m]))
 ~~~
 
-Phép chia cần xử lý **mẫu số bằng 0** và cần xem các chiều case_type, environment trước khi tổng hợp. Không so sánh tỷ lệ giữa hai lần chạy có phân bố ca khác nhau mà không chuẩn hóa.
+Division must handle a **zero denominator** and inspect `case_type` and `environment` dimensions before aggregating. Do not compare ratios between two runs with different case distributions without normalizing.
 
-### p95 độ trễ tool từ histogram
+### p95 Tool Latency from Histogram
 
 ~~~promql
 histogram_quantile(
@@ -645,9 +645,9 @@ histogram_quantile(
 )
 ~~~
 
-Biểu thức yêu cầu histogram buckets đã được bật và xuất ra. Đơn vị của kết quả trong ví dụ này là **giây**. Nếu không có các series bucket hoặc nhà cung cấp metric dùng quy ước khác, phải điều chỉnh truy vấn theo dữ liệu thực.
+This expression requires histogram buckets to be enabled and exported. The result unit in this example is **seconds**. If bucket series are absent or the metrics provider uses different conventions, adjust the query to match actual data.
 
-### Trung bình số tài liệu truy xuất mỗi lượt
+### Average Documents Retrieved per Turn
 
 ~~~promql
 sum(rate(ai_rag_documents_retrieved_documents_sum[5m]))
@@ -655,239 +655,239 @@ sum(rate(ai_rag_documents_retrieved_documents_sum[5m]))
 sum(rate(ai_rag_documents_retrieved_documents_count[5m]))
 ~~~
 
-Tên series phụ thuộc cách exporter xử lý **baseUnit("documents")**. Nếu không chắc, kiểm tra trực tiếp các series đã xuất thay vì đoán tên. Summary phải có **đủ count và total amount** để tính giá trị trung bình.
+The series name depends on how the exporter handles **baseUnit("documents")**. When unsure, inspect the exported series directly rather than guessing names. A Summary must have **both count and total amount** to compute an average.
 
-### Tác vụ đang chạy
+### In-Flight Tasks
 
 ~~~promql
 sum(ai_tool_inflight)
 ~~~
 
-Gauge có thể không ghi nhận các burst rất ngắn giữa hai lần scrape. Không dùng tổng gauge theo thời gian như một counter; nếu cần số yêu cầu bắt đầu hoặc hoàn tất, thiết kế meter riêng phù hợp.
+A Gauge may miss very brief bursts between two scrapes. Do not sum a gauge over time as a counter; if you need started or completed request counts, design an appropriate meter.
 
-## 12. Liên hệ metrics với traces, logs và bằng chứng nghiệp vụ
+## 12. Connecting Metrics with Traces, Logs, and Business Evidence
 
-**Metric** trả lời “có bao nhiêu, nhanh hay chậm, phân bố thế nào?”. **Trace** trả lời “một yêu cầu cụ thể đã đi qua những bước nào?”. **Log/audit** có thể cung cấp mã lỗi và sự kiện bền vững. **Oracle** xác định kết quả có đáp ứng hợp đồng nghiệp vụ hay không.
+**Metrics** answer "how many, how fast or slow, what is the distribution?". **Traces** answer "which steps did a specific request go through?". **Logs/audits** can provide error codes and durable events. **Oracles** determine whether the outcome meets the business contract.
 
 ~~~mermaid
 flowchart TD
-    A["Ca đánh giá: case_id, run_id"] --> B["Spring AI model + tool/RAG"]
+    A["Evaluation case: case_id, run_id"] --> B["Spring AI model + tool/RAG"]
     B --> C["Metric events: counter/timer/summary/gauge"]
     B --> D["Trace: model turn, tool call, retrieval"]
     B --> E["Backend/source of truth"]
     E --> F["Oracle: PASS/FAIL/INCONCLUSIVE"]
-    D --> G["Điều tra ca lỗi"]
+    D --> G["Investigate failed cases"]
     F --> G
     C --> H["Dashboard: quality, latency, usage"]
     G --> H
 ~~~
 
-Ví dụ dashboard cho thấy **p95 tool retrieval tăng từ 300 ms lên 900 ms**, trong khi tỷ lệ PASS giảm. Số liệu này gợi ý có thể có một vấn đề ở retrieval, nhưng **chưa chứng minh quan hệ nhân quả**. Cần mở trace ca lỗi:
+For example, a dashboard shows **p95 retrieval tool latency increased from 300 ms to 900 ms**, while the PASS rate dropped. These metrics suggest a potential retrieval issue, but **do not prove causality**. You need to inspect traces of failing cases:
 
-1. Model có chọn cùng công cụ và đối số đúng không?
-2. Thời gian tăng nằm ở handler, database, vector store hay model?
-3. Tài liệu truy xuất có đủ relevance và đúng phiên bản không?
-4. Oracle FAIL vì thiếu bằng chứng hay vì model diễn giải sai kết quả?
-5. Cấu hình prompt/model/index có thay đổi đồng thời không?
+1. Did the model pick the same tool and correct arguments?
+2. Was the added latency in the handler, database, vector store, or model?
+3. Were retrieved documents sufficiently relevant and of the right version?
+4. Did the oracle FAIL due to missing evidence or because the model misinterpreted the result?
+5. Did prompt/model/index configurations change at the same time?
 
-Traces có thể bị sampling, nên **thiếu span không đồng nghĩa không có hành động**. Khi sự kiện quan trọng không quan sát được, bộ đánh giá có thể cần nhãn **OBSERVABILITY_GAP/INCONCLUSIVE**.
+Traces may be sampled, so **a missing span does not mean no action occurred**. When critical events cannot be observed, the evaluator may need an **OBSERVABILITY_GAP/INCONCLUSIVE** label.
 
-### Tránh đưa dữ liệu riêng tư vào metrics
+### Avoid Putting Private Data into Metrics
 
-Tool arguments và tài liệu RAG có thể chứa thông tin nhạy cảm. Không đưa nguyên văn prompt, mã đơn, ID khách hàng, email hay nội dung chính sách nội bộ vào tags. Với trace chi tiết cần lưu, sử dụng quyền truy cập phù hợp, giảm dữ liệu, mã tham chiếu và thời hạn lưu. **Trace ID** dùng để liên kết riêng lẻ trong log/trace, không làm một metric tag cho mỗi yêu cầu.
+Tool arguments and RAG documents can contain sensitive information. Never put verbatim prompts, order numbers, customer IDs, emails, or internal policy content into tags. For detailed traces that must be stored, apply proper access controls, data minimization, reference IDs, and retention limits. **Trace IDs** are for individual correlation in logs/traces, not per-request metric tags.
 
-## 13. Khi nào số liệu đánh giá có thể sai hoặc gây hiểu lầm?
+## 13. When Can Evaluation Metrics Be Wrong or Misleading?
 
-### 13.1. Lấy dữ liệu đầu vào khác nhau để so hai phiên bản
+### 13.1. Using Different Inputs to Compare Two Versions
 
-Một phiên bản chạy nhiều câu hỏi RAG dễ, phiên bản khác chạy nhiều câu khó. Tỷ lệ PASS tổng không phản ánh khác biệt model.
+One version runs mostly easy RAG questions, while the other runs mostly hard ones. The overall PASS rate does not reflect the model difference.
 
-**Cách xử lý:** dùng cùng dataset, fixture và oracle; nếu tập ca khác, phân tầng theo case_type và báo sự thay đổi.
+**Fix:** use the same dataset, fixtures, and oracle; if case sets differ, stratify by `case_type` and report the shift.
 
-### 13.2. Mỗi lần retry lại ghi một verdict
+### 13.2. Recording a Verdict on Every Retry
 
-Một ca thất bại tạm thời rồi retry thành công được đếm FAIL và PASS trong khi báo cáo yêu cầu **một kết quả cuối cho một run**.
+A case that transiently fails and then succeeds on retry is counted as both FAIL and PASS when the report expects **one final result per run**.
 
-**Cách xử lý:** đếm retry/tool attempt ở metric riêng, chỉ ghi kết quả cuối sau khi oracle quyết định.
+**Fix:** count retries/tool attempts in a separate metric, and record the final result only after the oracle decides.
 
-### 13.3. Chỉ đo latency của ca thành công
+### 13.3. Measuring Latency Only for Successful Cases
 
-Những request timeout dài bị loại, khiến p95 trông giảm dù người dùng trải nghiệm tệ hơn.
+Long timeout requests are excluded, making p95 appear to drop even though users experience worse performance.
 
-**Cách xử lý:** ghi Timer trong finally, phân biệt success/error/timeout và báo tỷ lệ lỗi.
+**Fix:** record the Timer in `finally`, distinguish success/error/timeout, and report the error rate.
 
-### 13.4. Dùng gauge để đếm yêu cầu
+### 13.4. Using a Gauge to Count Requests
 
-Gauge in-flight giảm về 0 sau khi các request kết thúc; lấy đó làm “số request đã xử lý = 0” là sai.
+An in-flight gauge drops back to 0 after requests finish; reading that as "processed requests = 0" is wrong.
 
-**Cách xử lý:** dùng Counter hoặc số mẫu của Timer cho số sự kiện đã hoàn tất.
+**Fix:** use a Counter or a Timer's sample count for completed events.
 
-### 13.5. Dùng counter để ghi nhiệt độ một hàng đợi
+### 13.5. Using a Counter to Track Queue Depth
 
-Queue depth tăng rồi giảm, nhưng Counter chỉ tăng; không thể hiện trạng thái hiện tại.
+Queue depth rises and falls, whereas a Counter only increases; it cannot reflect current state.
 
-**Cách xử lý:** dùng Gauge đọc số phần tử thực, duy trì đối tượng tham chiếu sống.
+**Fix:** use a Gauge reading the actual element count, keeping a live object reference.
 
-### 13.6. Ghi score không xác định thành 0
+### 13.6. Recording Unknown Scores as 0
 
-Evaluator không đủ nguồn để chấm relevance nhưng code ghi 0, khiến trung bình giảm dù vấn đề thực là thiếu quan sát.
+An evaluator lacks sources to grade relevance, yet code records 0, dragging down the mean when the real issue is lack of observation.
 
-**Cách xử lý:** không ghi sample score giả; tăng Counter verdict INCONCLUSIVE hoặc lỗi nguồn tương ứng.
+**Fix:** do not record a fake score sample; increment an INCONCLUSIVE verdict Counter or corresponding missing-source error.
 
-### 13.7. Tạo tag theo mỗi prompt hoặc user
+### 13.7. Creating Tags per Prompt or User
 
-Mỗi câu hỏi tạo một tổ hợp time series mới, làm backend metrics tăng tải và có nguy cơ lộ dữ liệu.
+Every question creates a new time-series combination, overloading the metrics backend and risking data exposure.
 
-**Cách xử lý:** phân nhóm hữu hạn bằng case_type, tool_family, outcome; dùng trace/log cho ID riêng lẻ.
+**Fix:** group with bounded categories such as `case_type`, `tool_family`, `outcome`; use traces/logs for individual IDs.
 
-### 13.8. Lấy trung bình p95 nhiều instance
+### 13.8. Averaging p95 Across Multiple Instances
 
-Trung bình các p95 riêng lẻ không bằng p95 của toàn bộ mẫu.
+The average of individual p95 values does not equal the p95 of the entire sample set.
 
-**Cách xử lý:** cấu hình histogram và tổng hợp bucket trước khi ước lượng percentile, nếu hệ thống backend hỗ trợ.
+**Fix:** configure histograms and aggregate buckets before estimating percentiles, if the backend supports it.
 
-### 13.9. Đánh đồng công cụ trả 200 với thành công nghiệp vụ
+### 13.9. Equating a Tool Returning 200 with Business Success
 
-Tool trả HTTP 200 cho thao tác tạo yêu cầu hoàn tiền, nhưng tiền còn PENDING.
+A tool returns HTTP 200 for creating a refund request, yet the funds remain PENDING.
 
-**Cách xử lý:** phân biệt Counter/Timer cho tool execution với Counter/Timer của **verified business outcome**.
+**Fix:** separate Counters/Timers for tool execution from Counters/Timers for **verified business outcomes**.
 
-## 14. Chọn metric theo câu hỏi điều tra hồi quy
+## 14. Choosing Metrics by Regression Investigation Question
 
-| Câu hỏi | Metric cần xem trước | Cần bổ sung bằng chứng nào? |
+| Question | Metrics to check first | What additional evidence is needed? |
 | --- | --- | --- |
-| Model mới gọi tool nhiều hơn? | Summary số tool calls/trajectory, Timer model/tool | Trace đường đi và stop oracle |
-| Tool trở nên chậm? | Timer theo tool_family, p95 histogram | Span backend, lỗi, timeout |
-| RAG trả ít nguồn hơn? | Summary documents/retrieval | Query, document IDs, relevance |
-| Điểm relevance giảm? | Summary score, Counter verdict | Rubric evaluator, nguồn tài liệu, case mix |
-| Tỷ lệ sai fact checking tăng? | Counter FAIL theo error_class | Evidence span và source of truth |
-| Hệ thống đang bị nghẽn? | Gauge queue depth/in-flight, Timer duration | Queue events, capacity, retry |
-| Chi phí tăng? | Summary tokens/request và cost/request | Provider usage, số model turns, bảng giá |
-| Nhiều yêu cầu bị từ chối quyền? | Counter auth denied | Auth context và policy changes |
-| Có lỗi tác động trùng? | Counter duplicate verified, Summary attempts | Operation ID, idempotency, ledger |
-| Trả lời nhanh hơn nhưng chất lượng giảm? | Timer response và Counter evaluation verdict | Trace/response và oracle |
+| Does the new model call tools more often? | Summary of tool calls/trajectory, model/tool Timer | Trajectory traces and stop oracle |
+| Did a tool become slower? | Timer by tool_family, p95 histogram | Backend spans, errors, timeouts |
+| Is RAG returning fewer sources? | Summary of documents/retrieval | Queries, document IDs, relevance |
+| Did relevance scores drop? | Score Summary, verdict Counter | Evaluator rubric, document sources, case mix |
+| Did fact-checking failure rates increase? | FAIL Counter by error_class | Evidence spans and source of truth |
+| Is the system congested? | Queue depth/in-flight Gauge, duration Timer | Queue events, capacity, retries |
+| Did costs increase? | Summary of tokens/request and cost/request | Provider usage, model turns, pricing table |
+| Are many requests denied permissions? | Auth denied Counter | Auth context and policy changes |
+| Are there duplicate side-effect errors? | Duplicate verified Counter, attempts Summary | Operation ID, idempotency, ledger |
+| Faster answers but lower quality? | Response Timer and evaluation verdict Counter | Traces/responses and oracle |
 
-Metric chỉ là **điểm khởi đầu**. Không thể sửa lỗi fact checking chỉ bằng điều chỉnh histogram, hay kết luận model sai vì một gauge queue cao. Luôn tìm sự kiện đầu tiên lệch khỏi hợp đồng trong các trace và dữ liệu chuẩn.
+Metrics are only a **starting point**. You cannot fix fact-checking errors by tuning histograms, nor conclude the model is wrong from a high queue gauge alone. Always locate the first event that deviates from the contract in traces and ground-truth data.
 
-## 15. Quy trình thiết kế bộ metric cho một module Spring AI
+## 15. Workflow for Designing Metrics for a Spring AI Module
 
-Một quy trình có thể dùng trong nhóm phát triển:
+A workflow a development team can follow:
 
-1. **Liệt kê mục tiêu chất lượng:** relevance, factual accuracy, correct tool use, outcome, latency, cost, an toàn.
-2. **Chọn đơn vị quan sát:** ca đánh giá, model request, tool call, retrieval, conversation hay business operation.
-3. **Viết định nghĩa và mẫu số:** thế nào là PASS, completed, timeout, pending; ca không xác minh được xử lý ra sao.
-4. **Chọn loại meter:** counter cho số sự kiện, timer cho thời gian, summary cho phân bố giá trị, gauge cho trạng thái hiện tại.
-5. **Xác định điểm ghi:** trước/sau tool, khi evaluator ra verdict, khi backend commit hoặc khi queue thay đổi.
-6. **Thiết kế tên/đơn vị/tags:** hạn chế cardinality, bảo vệ thông tin nhạy cảm.
-7. **Chọn histogram cho chỉ số cần p95:** không bật tràn lan mà không tính chi phí.
-8. **Tách trace khỏi metric:** giữ ID riêng lẻ trong trace/log, không trong labels.
-9. **Kiểm thử bằng fixture:** ca thành công, lỗi, timeout, no-tool, thiếu quyền và source unavailable.
-10. **So sánh phiên bản trên cùng dataset:** lưu prompt/model/pipeline/evaluator version bên cạnh báo cáo.
+1. **List quality goals:** relevance, factual accuracy, correct tool use, outcome, latency, cost, safety.
+2. **Choose the unit of observation:** evaluation case, model request, tool call, retrieval, conversation, or business operation.
+3. **Write definitions and denominators:** what counts as PASS, completed, timeout, pending; how unverifiable cases are handled.
+4. **Select the meter type:** counter for event counts, timer for duration, summary for value distributions, gauge for current state.
+5. **Identify recording points:** before/after a tool, when the evaluator emits a verdict, when the backend commits, or when the queue changes.
+6. **Design names/units/tags:** bound cardinality and protect sensitive information.
+7. **Choose histograms for metrics needing p95:** do not enable indiscriminately without accounting for cost.
+8. **Separate traces from metrics:** keep individual IDs in traces/logs, not in labels.
+9. **Test with fixtures:** success, error, timeout, no-tool, insufficient permission, and source unavailable cases.
+10. **Compare versions on the same dataset:** record prompt/model/pipeline/evaluator versions alongside reports.
 
-### Một metric specification hoàn chỉnh
+### A Complete Metric Specification
 
 ~~~yaml
 name: ai.eval.case.completed
 type: counter
-description: Số ca được chấm verdict cuối cùng
+description: Number of cases graded with a final verdict
 unit: cases
-event: Sau khi oracle kết thúc việc chấm một case-run
+event: After the oracle finishes grading a case-run
 tags:
   case_type: [rag, tool, rag_tool, multi_turn, other]
   verdict: [pass, fail, inconclusive]
 invariants:
-  - Một kết quả cuối cho mỗi case-run
-  - Không tăng lại khi retry một tool nội bộ
-  - Không gắn case_id hoặc run_id thành metric tag
+  - One final result per case-run
+  - Do not increment again when retrying an internal tool
+  - Do not attach case_id or run_id as a metric tag
 notes:
-  - Mẫu số lấy từ tổng các verdict của cùng tập ca
-  - Theo dõi coverage để tránh bias do thiếu bằng chứng
+  - Denominator comes from total verdicts over the same case set
+  - Track coverage to avoid bias from missing evidence
 ~~~
 
-Đây là **tài liệu đặc tả tự thiết kế**, không phải một file cấu hình tự động được Micrometer đọc. Khi viết code, chuyển từng trường thành điểm ghi sự kiện và tag được quản lý rõ ràng.
+This is a **self-designed specification document**, not a configuration file automatically read by Micrometer. When writing code, translate each field into explicit event recording points and managed tags.
 
-### Kiểm thử loại meter
+### Testing Meter Behavior
 
-| Thử nghiệm | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Ba ca PASS liên tiếp | Counter PASS tăng ba đơn vị |
-| Một ca FAIL được retry nội bộ rồi chấm PASS | Một verdict cuối cho case-run; attempts được đo riêng |
-| Một tool mất 200 ms rồi trả lỗi | Timer thêm một mẫu 200 ms với outcome error |
-| Một lượt retrieval trả 0 tài liệu | Summary thêm một mẫu giá trị 0 nếu retrieval thực sự diễn ra |
-| Hai tool bắt đầu, một tool kết thúc | Gauge in-flight đổi 0 → 2 → 1 |
-| Relevance score bị thiếu | Không tạo score=0; ghi INCONCLUSIVE/thiếu dữ liệu |
-| Thêm một orderId mới | Không tạo một metric time series mới theo orderId |
-| Worker/process restart | Counter có thể reset; truy vấn rate phải xét reset |
+| Three consecutive PASS cases | PASS Counter increases by three |
+| One FAIL case retried internally then graded PASS | One final verdict for the case-run; attempts measured separately |
+| A tool takes 200 ms then returns an error | Timer adds one 200 ms sample with error outcome |
+| A retrieval returns 0 documents | Summary adds one sample of value 0 if retrieval actually ran |
+| Two tools start, one tool finishes | In-flight Gauge changes 0 → 2 → 1 |
+| Relevance score is missing | Do not record score=0; record INCONCLUSIVE/missing data |
+| A new orderId is added | Does not create a new metric time series per orderId |
+| Worker/process restarts | Counter may reset; rate queries must account for resets |
 
-## 16. Bài thực hành
+## 16. Hands-On Exercise
 
-**Bối cảnh:** Trợ lý Spring AI có công cụ tra trạng thái đơn và RAG truy xuất chính sách. Bạn cần quan sát cả chất lượng lẫn hiệu suất trong một bộ thử.
+**Context:** A Spring AI assistant has an order status lookup tool and RAG retrieving policy documents. You need to observe both quality and performance in a test suite.
 
-### Phần A — Phân loại đại lượng
+### Part A — Classify Quantities
 
-Chọn loại meter phù hợp cho từng câu hỏi:
+Choose the appropriate meter type for each question:
 
-1. Có bao nhiêu ca fact checking bị đánh FAIL?
-2. Một tool mất bao lâu từ khi được dispatch đến khi trả kết quả?
-3. Mỗi lượt RAG đưa bao nhiêu đoạn tài liệu vào prompt?
-4. Hiện có bao nhiêu model requests đang xử lý?
-5. Mỗi lượt model tiêu thụ bao nhiêu output tokens?
-6. Có bao nhiêu lần retry vì rate limit?
-7. Điểm relevance phân bố ra sao giữa các câu hỏi?
-8. Hiện còn bao nhiêu yêu cầu hoàn tiền đang PENDING?
+1. How many fact-checking cases were graded FAIL?
+2. How long does a tool take from dispatch to returning a result?
+3. How many document chunks does each RAG turn insert into the prompt?
+4. How many model requests are currently processing?
+5. How many output tokens does each model turn consume?
+6. How many retries occurred due to rate limits?
+7. How are relevance scores distributed across questions?
+8. How many refund requests are currently PENDING?
 
-Đáp án gợi ý theo thứ tự: **Counter, Timer, DistributionSummary, Gauge, DistributionSummary, Counter, DistributionSummary, Gauge**. Với câu cuối, gauge chỉ phù hợp nếu đọc được một nguồn trạng thái hiện tại có thẩm quyền.
+Suggested answers in order: **Counter, Timer, DistributionSummary, Gauge, DistributionSummary, Counter, DistributionSummary, Gauge**. For the last question, a gauge is only appropriate if reading from an authoritative current-state source.
 
-### Phần B — Chạy ví dụ Micrometer
+### Part B — Run the Micrometer Example
 
-1. Tạo lớp **AiEvaluationMeters** như ví dụ.
-2. Gọi một số tool giả lập có thành công và lỗi; kiểm tra cả hai nhánh có ghi Timer.
-3. Ghi kết quả PASS/FAIL/INCONCLUSIVE và so sánh số lượng với kết quả oracle.
-4. Ghi số tài liệu 0, 2, 5, 8 và điểm relevance 0,25; 0,65; 0,90.
-5. Đọc các meter từ SimpleMeterRegistry để kiểm tra số mẫu và tổng; không cần kết nối hệ thống production.
-6. Viết một ca có exception để xác minh Gauge in-flight được giảm trong finally.
+1. Create the **AiEvaluationMeters** class as shown in the example.
+2. Invoke several simulated tools with both successes and errors; verify both branches record to the Timer.
+3. Record PASS/FAIL/INCONCLUSIVE results and compare counts against oracle outputs.
+4. Record document counts 0, 2, 5, 8 and relevance scores 0.25, 0.65, 0.90.
+5. Read the meters from SimpleMeterRegistry to verify sample counts and totals; no production system connection is needed.
+6. Write a test case that throws an exception to verify the in-flight Gauge decrements in `finally`.
 
-### Phần C — Thiết kế dashboard hồi quy
+### Part C — Design a Regression Dashboard
 
-1. Chọn một tập ca RAG + tool calling ổn định, có ca cần tool, no-tool và nguồn RAG không đủ.
-2. Báo pass rate kèm coverage, Timer p50/p95, số tài liệu mỗi lượt, token mỗi request và số lời gọi thừa.
-3. Chạy hai phiên bản prompt với cùng dataset và cùng source snapshot.
-4. Nếu p95 tăng, chọn trace của ca chậm để xem model, tool, retrieval hay backend chịu trách nhiệm.
-5. Nếu relevance giảm, phân biệt thay đổi retriever, dataset và evaluator rubric trước khi quy lỗi cho model.
-6. Xác định ngưỡng cảnh báo riêng cho **suy giảm chất lượng** và **suy giảm vận hành**; không để một metric tốt che lấp lỗi quyền hoặc fact checking nghiêm trọng.
+1. Pick a stable set of RAG + tool-calling cases, including cases needing tools, no-tool cases, and insufficient RAG source cases.
+2. Report pass rate alongside coverage, Timer p50/p95, documents per turn, tokens per request, and redundant call count.
+3. Run two prompt versions with the same dataset and same source snapshot.
+4. If p95 increases, pick traces of slow cases to see whether the model, tool, retrieval, or backend is responsible.
+5. If relevance drops, distinguish retriever, dataset, and evaluator rubric changes before blaming the model.
+6. Define separate alert thresholds for **quality regression** and **operational regression**; do not let one good metric mask permission errors or severe fact-checking failures.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao không thể dùng Counter để lưu số request đang chạy?
-- Vì sao Timer thường đã đủ đếm số lời gọi tool hoàn tất?
-- Sự khác nhau giữa số token tổng và phân bố token trên mỗi request là gì?
-- Vì sao cần ghi thời lượng của cả ca lỗi?
-- Vì sao không thể lấy trung bình p95 của từng instance để tính p95 chung?
-- Điều gì xảy ra nếu dùng raw user_id hoặc prompt làm tag?
-- Một điểm groundedness 0,9 có chứng minh câu trả lời đúng sự thật hiện hành không?
-- Vì sao tăng Counter PASS hai lần cho một ca retry sẽ làm sai mẫu số?
-- Khi nào nên chấm INCONCLUSIVE thay vì ghi điểm relevance 0?
-- Vì sao metrics cần liên kết với trace và oracle để tìm nguyên nhân hồi quy?
+- Why cannot a Counter be used to store the number of currently running requests?
+- Why is a Timer often sufficient to count completed tool calls?
+- What is the difference between total token count and per-request token distribution?
+- Why is it necessary to record duration for failed cases as well?
+- Why cannot you average per-instance p95 values to compute overall p95?
+- What happens if raw `user_id` or prompts are used as tags?
+- Does a groundedness score of 0.9 prove the answer is factually accurate as of today?
+- Why does incrementing the PASS Counter twice for a retried case corrupt the denominator?
+- When should a case be graded INCONCLUSIVE instead of recording a relevance score of 0?
+- Why must metrics be linked with traces and oracles to find the root cause of regressions?
 
-## 17. Tổng kết
+## 17. Summary
 
-1. **Counter đếm sự kiện**, phù hợp với PASS/FAIL, lỗi và retry; không biểu diễn trạng thái giảm được.
-2. **Timer đo thời lượng**, đồng thời đếm số mẫu; phù hợp với latency model, tool, retrieval và kết quả nghiệp vụ có ranh giới rõ.
-3. **DistributionSummary đo phân bố độ lớn của mỗi mẫu**, như token, số tài liệu hoặc điểm relevance đã chuẩn hóa.
-4. **Gauge đọc trạng thái tức thời**, như in-flight hoặc backlog; không phải tổng số sự kiện trong quá khứ.
-5. **Chọn metric theo ý nghĩa và mẫu số**, không dựa trên tên API hay dashboard có sẵn. Đơn vị, tags và thời điểm ghi phải được đặc tả.
-6. **Không để metric gây hiểu lầm:** chấm verdict đúng một lần, phân biệt PENDING với COMPLETED, ghi cả lỗi, không biến thiếu dữ liệu thành score 0.
-7. **Giới hạn cardinality và bảo vệ dữ liệu riêng tư.** Dùng tag hữu hạn cho tổng hợp, trace/log cho thông tin riêng lẻ.
-8. **Đánh giá chất lượng cùng vận hành.** Metrics, traces, nguồn sự thật, token, chi phí và p95 giúp xác định tại sao phiên bản prompt/model/pipeline mới tốt hoặc tệ hơn.
+1. **Counter counts events**, suitable for PASS/FAIL, errors, and retries; it cannot represent state that decreases.
+2. **Timer measures duration**, while also counting samples; suitable for model, tool, retrieval, and business outcome latencies with clear boundaries.
+3. **DistributionSummary measures the magnitude distribution per sample**, such as tokens, document counts, or normalized relevance scores.
+4. **Gauge reads instantaneous state**, such as in-flight counts or backlog; it is not a count of past events.
+5. **Choose metrics by meaning and denominator**, not by API names or pre-built dashboards. Units, tags, and recording points must be specified.
+6. **Do not let metrics mislead:** grade verdicts exactly once, distinguish PENDING from COMPLETED, record failures too, and never turn missing data into a score of 0.
+7. **Bound cardinality and protect private data.** Use bounded tags for aggregation, and traces/logs for individual details.
+8. **Evaluate quality alongside operations.** Metrics, traces, sources of truth, tokens, cost, and p95 together identify why a new prompt/model/pipeline version is better or worse.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): cách sử dụng counter và mối quan hệ với timer.
-- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo duration, thống kê và giới hạn.
-- [Micrometer Reference — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): đo phân bố các giá trị số.
-- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): trạng thái tức thời và vòng đời đối tượng được quan sát.
-- [Micrometer Reference — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): cách xuất histogram và percentile.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): dữ liệu quan sát của các thành phần Spring AI.
-- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): tài liệu tham khảo về cách tiếp cận kiểm thử/đánh giá trong Spring AI; đường dẫn và nội dung cần đối chiếu phiên bản đang sử dụng.
+- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): how to use counters and their relationship with timers.
+- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring duration, statistics, and limits.
+- [Micrometer Reference — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): measuring distributions of numeric values.
+- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): instantaneous state and lifecycle of observed objects.
+- [Micrometer Reference — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): how histograms and percentiles are published.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observability data of Spring AI components.
+- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): reference documentation on testing/evaluation approaches in Spring AI; paths and content should be verified against the version in use.
 
-**Lưu ý phiên bản:** khả năng cấu hình histogram, tên metric được exporter tạo ra, dữ liệu token usage và instrumentation của ChatClient/model/tool có thể khác nhau theo phiên bản Spring AI, Micrometer, Spring Boot và backend metrics. Trước khi triển khai, kiểm tra tài liệu và series thực tế của đúng bộ thư viện đang dùng; các metric và dataset trong bài là ví dụ do dự án tự định nghĩa, không phải cấu hình tự động có sẵn.
+**Version note:** histogram configuration capabilities, metric names produced by exporters, token usage data, and ChatClient/model/tool instrumentation may vary across Spring AI, Micrometer, Spring Boot, and metrics backend versions. Before implementing, check the documentation and actual exported series for the exact library stack in use; the metrics and datasets in this lesson are project-defined examples, not pre-built automatic configurations.

@@ -1,147 +1,147 @@
-# Kiểm tra khả năng chia nhỏ dữ liệu trước khi mở rộng Spring Batch
+# Checking Data Partitionability Before Scaling Spring Batch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định một workload có thể chia thành các phần xử lý độc lập hay không, trước khi chọn multi-threaded step, parallel steps, partitioning hoặc xử lý phân tán.
-- Định nghĩa và kiểm chứng các bất biến **bao phủ đầy đủ**, **không chồng lấn**, **có thể tái lập** và **an toàn khi ghi**.
-- Chọn khóa chia dữ liệu phù hợp (ID range, thời gian, tenant, hash, file) dựa trên phân bố dữ liệu, truy vấn và yêu cầu nghiệp vụ.
-- Ước lượng độ lệch tải, chi phí chia/gộp, giới hạn DB/API và khả năng cân bằng của các partition.
-- Thiết kế kiểm thử, checkpoint, retry và restart trước khi tăng concurrency cho workload dữ liệu lớn.
+- Determine whether a workload can be split into independent processing units before choosing a multi-threaded step, parallel steps, partitioning, or distributed processing.
+- Define and verify the invariants of **completeness**, **disjointness**, **repeatability**, and **write safety**.
+- Choose an appropriate partition key (ID range, time window, tenant, hash, file) based on data distribution, query patterns, and business rules.
+- Estimate load skew, split/merge overhead, DB/API limits, and partition balance.
+- Design tests, checkpoints, retries, and restarts before increasing concurrency on large data workloads.
 
-## 1. Vì sao cần kiểm tra khả năng chia nhỏ dữ liệu?
+## 1. Why Check Data Partitionability?
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, mục tiêu là mở rộng Spring Batch khi dữ liệu lớn: đa luồng trong step, chạy các flow song song, partitioning và các mô hình worker phân tán. Tuy nhiên, **nhiều thread không mặc nhiên làm một bài toán có thể xử lý song song**.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, the goal is to scale Spring Batch for large datasets using multithreading within a step, parallel flows, partitioning, and distributed worker models. However, **more threads do not automatically make a problem parallelizable**.
 
-Ví dụ một job mỗi đêm cần đọc 12 triệu đơn hàng, chuẩn hóa dữ liệu, ghi kết quả vào bảng đích. Job hiện mất 4 giờ, trong khi cửa sổ xử lý chỉ có 90 phút. Nhóm vận hành muốn dùng 8 worker. Câu hỏi đầu tiên không phải “chỉnh `gridSize` bằng bao nhiêu?”, mà là:
+For example, a nightly job must read 12 million orders, normalize data, and write results to a target table. The job currently takes 4 hours, while the processing window is only 90 minutes. The operations team wants to run 8 workers. The first question is not "what should `gridSize` be?", but rather:
 
-> Có thể xác định 8 phần công việc sao cho mọi bản ghi được xử lý đúng phạm vi, các worker không phụ thuộc thứ tự của nhau, và lỗi/restart không làm bỏ sót hoặc ghi trùng kết quả hay không?
+> Can we define 8 units of work such that every record is processed in the right scope, workers do not depend on each other's execution order, and failures or restarts never omit or duplicate results?
 
-Nếu không chứng minh được những điều này, tăng worker có thể chỉ làm tăng số kết nối, số transaction, deadlock và chi phí phục hồi.
+Without proving these properties, adding workers may simply increase connection counts, transactions, deadlocks, and recovery cost.
 
-### Chia dữ liệu khác với chia bước
+### Data Splitting vs. Step Splitting
 
-| Hình thức | Đơn vị song song | Điều phải kiểm tra |
+| Approach | Unit of Parallelism | What Must Be Verified |
 | --- | --- | --- |
-| **Multi-threaded step** | Tác vụ/chunk/processor trong cùng một step, tùy phiên bản Spring Batch | Reader, processor, writer và trạng thái chung có an toàn khi truy cập song song không? |
-| **Parallel steps** | Các flow/step tương đối độc lập | Có dependency nghiệp vụ giữa các flow không? Khi nào cần join? |
-| **Partitioning** | Nhiều `StepExecution` của cùng worker step; mỗi partition có `ExecutionContext` riêng | Dữ liệu có chia thành các miền độc lập, bao phủ đủ và có thể phục hồi không? |
-| **Remote partitioning** | Partition được giao cho worker ở JVM/máy khác | Ngoài tính chia được, cần vận chuyển thông tin partition, xử lý timeout, retry và worker chết |
-| **Remote chunking** | Manager đọc, worker xử lý/ghi các chunk được gửi đi | Không tự giải quyết việc chia miền đọc; cần cơ chế giao nhận và chống ghi lặp |
+| **Multi-threaded step** | Tasks/chunks/processors within a single step, depending on the Spring Batch version | Are the reader, processor, writer, and shared state safe under concurrent access? |
+| **Parallel steps** | Relatively independent flows/steps | Are there business dependencies between flows? When must they join? |
+| **Partitioning** | Multiple `StepExecution` instances of the same worker step; each partition has its own `ExecutionContext` | Can the data be split into independent, complete, and recoverable ranges? |
+| **Remote partitioning** | Partitions dispatched to workers on other JVMs/machines | Beyond partitionability, requires transporting partition metadata and handling timeouts, retries, and worker crashes |
+| **Remote chunking** | Manager reads, workers process/write dispatched chunks | Does not solve splitting the read domain itself; requires delivery guarantees and duplicate-write protection |
 
-Trong bài này, “chia nhỏ dữ liệu” chủ yếu nói đến **khả năng partition** ở bước đọc/xử lý dữ liệu. Các hình thức song song khác vẫn được xem xét để quyết định kiến trúc đúng.
+In this lesson, "data partitionability" mainly refers to **partitioning capability** at the read/processing boundary. Other forms of parallelism are still considered to select the right architecture.
 
-## 2. Bốn bất biến của một cách chia dữ liệu đúng
+## 2. Four Invariants of a Valid Data Split
 
-Gọi tập dữ liệu cần xử lý tại một **mốc dữ liệu đã xác định** là `D`. Ta dự kiến tạo các partition `P₁, P₂, …, Pₙ`.
+Let the dataset to process at a **well-defined data point** be `D`. We plan to create partitions `P₁, P₂, …, Pₙ`.
 
-### 2.1. Bao phủ đầy đủ (completeness)
+### 2.1. Completeness
 
-Mọi bản ghi thuộc phạm vi nghiệp vụ phải nằm trong ít nhất một partition:
+Every record within the business scope must belong to at least one partition:
 
 ~~~text
 D = P1 ∪ P2 ∪ ... ∪ Pn
 ~~~
 
-Một bản ghi có ID tại ranh giới, nằm ở tenant ít dữ liệu hoặc đến cuối khoảng thời gian không được bị bỏ sót. Nếu nguồn dữ liệu thay đổi trong lúc đọc, phải nói rõ “`D`” là snapshot hay cửa sổ nào; nếu không, khái niệm “bao phủ đủ” không còn cố định.
+A record whose ID lies on a boundary, belongs to a low-volume tenant, or arrives near the end of a time interval must not be missed. If the data source mutates while being read, you must explicitly specify which snapshot or window defines "`D`"; otherwise, "completeness" is no longer fixed.
 
-### 2.2. Không chồng lấn (disjointness)
+### 2.2. Disjointness
 
-Một bản ghi không được giao cho hai partition khác nhau:
+No record may be assigned to two different partitions:
 
 ~~~text
-Pi ∩ Pj = ∅ khi i ≠ j
+Pi ∩ Pj = ∅ when i ≠ j
 ~~~
 
-Đây là bất biến của **phân công dữ liệu đầu vào**. Ngay cả khi writer dùng `UPSERT` để tránh duplicate ở bảng đích, overlap vẫn có thể khiến hai worker tính toán trùng, gọi API hai lần, tăng lock và tạo kết quả phụ thuộc thứ tự.
+This is an invariant of **input work assignment**. Even if the writer uses `UPSERT` to prevent duplicate rows in the target table, overlap can still cause two workers to compute duplicate work, call external APIs twice, increase locking, and create order-dependent outcomes.
 
-Với khoảng số nguyên, quy ước dễ kiểm soát nhất là **đầu bao gồm, cuối không bao gồm**:
+For integer ranges, the easiest convention to verify is **inclusive start, exclusive end**:
 
 ~~~sql
 WHERE id >= :startId
   AND id <  :endExclusive
 ~~~
 
-Hai khoảng `[1, 250001)` và `[250001, 500001)` liền kề nhưng không trùng ID `250001`.
+The two ranges `[1, 250001)` and `[250001, 500001)` are contiguous without overlapping on ID `250001`.
 
-### 2.3. Có thể tái lập khi restart (repeatability)
+### 2.3. Repeatability on Restart
 
-Một partition đã được đặt tên, ví dụ `partition002`, cần trỏ tới cùng phạm vi công việc khi job được restart. Điều này đòi hỏi:
+A named partition, such as `partition002`, must point to the exact same work scope when the job restarts. This requires:
 
-- Tên partition và key trong `ExecutionContext` ổn định.
-- Ranh giới hoặc quy tắc chia được lưu và tái tạo nhất quán với **cùng `JobInstance`**.
-- Tập đầu vào được cố định bằng snapshot, watermark, staging table hoặc nguyên tắc bất biến phù hợp.
-- Thứ tự đọc phục vụ checkpoint là xác định được: `ORDER BY` trên khóa duy nhất/ổn định, không dựa vào thứ tự DB ngẫu nhiên.
+- Stable partition names and keys in `ExecutionContext`.
+- Boundaries or split rules persisted and reconstructed consistently for the **same `JobInstance`**.
+- Input dataset frozen via a snapshot, watermark, staging table, or suitable immutability rule.
+- Deterministic read ordering for checkpoints: `ORDER BY` on a unique/stable key, never relying on arbitrary DB order.
 
-Nếu chạy lần đầu với `MIN(id)=1`, `MAX(id)=1_000_000`, rồi lần restart tính lại biên từ bảng đã có 200.000 bản ghi mới, cùng tên partition có thể nhận miền khác. Checkpoint cũ khi đó có thể không còn chỉ đúng vị trí.
+If the first run computes `MIN(id)=1`, `MAX(id)=1,000,000`, and a restart recomputes boundaries from a table that now has 200,000 new records, the same partition name may receive a different range. Old checkpoints will then point to the wrong position.
 
-### 2.4. Độc lập về xử lý và side effect (independence)
+### 2.4. Independence of Processing and Side Effects
 
-Chia tập đầu vào thành các phần rời nhau **chưa đủ** để các worker thực sự độc lập.
+Splitting inputs into disjoint subsets is **not enough** to make workers truly independent.
 
-Ví dụ, mỗi worker tính tổng tiền của một nhóm đơn hàng riêng nhưng tất cả cùng cập nhật trường `daily_total` bằng cách “đọc giá trị cũ, cộng thêm, ghi lại”. Các tập ID không trùng nhau, nhưng thao tác ghi vẫn có thể tạo **lost update**.
+For example, each worker sums the total amount of a separate group of orders, yet all workers update the same `daily_total` field by "reading the old value, adding to it, and writing it back." The ID sets do not overlap, yet writes can still cause **lost updates**.
 
-Để an toàn, cần xác minh:
+To be safe, verify that:
 
-- Processor không phụ thuộc kết quả chưa hoàn tất của partition khác.
-- Writer có ràng buộc khóa, transaction và chiến lược upsert/merge phù hợp.
-- Không có mutable state dùng chung gây race (cache, accumulator, reader cursor, file handle).
-- Các side effect ngoài transaction (HTTP, email, message) có key idempotency/deduplication nếu có khả năng retry.
-- Bước tổng hợp toàn cục chỉ chạy sau khi các partition cần thiết hoàn thành và có kết quả hợp lệ.
+- Processors do not depend on unfinished results from other partitions.
+- Writers enforce appropriate lock constraints, transactions, and upsert/merge strategies.
+- There is no shared mutable state causing races (caches, accumulators, reader cursors, file handles).
+- Out-of-transaction side effects (HTTP, email, messaging) carry idempotency/deduplication keys if retries can occur.
+- Any global aggregation step runs only after required partitions finish with valid results.
 
-**Bốn bất biến là cổng kiểm tra tính đúng đắn.** Hiệu năng tốt chỉ được xét sau khi tất cả bất biến phù hợp nghiệp vụ được chứng minh.
+**These four invariants are correctness gates.** High performance is considered only after all business-relevant invariants are proven.
 
-## 3. Thu thập dữ liệu trước khi chọn khóa partition
+## 3. Gathering Data Before Choosing a Partition Key
 
-Không thể quyết định cách chia chỉ bằng tổng số bản ghi. Hãy thu thập các thông tin dưới đây từ dữ liệu và pipeline thực tế.
+You cannot choose a split strategy from total record count alone. Collect the information below from actual data and the pipeline.
 
-| Câu hỏi kiểm tra | Ví dụ dấu hiệu tốt | Dấu hiệu cần xử lý |
+| Check Question | Good Signal Example | Signal Requiring Action |
 | --- | --- | --- |
-| Có khóa định danh ổn định và duy nhất không? | `BIGINT PRIMARY KEY`, khóa tổng hợp duy nhất | Không có khóa, bản ghi trùng hoặc khóa có thể thay đổi |
-| Có lọc nhanh theo miền dữ liệu không? | Query dùng index trên `id`/`tenant_id`/thời gian | Mỗi worker quét toàn bảng; tăng worker làm tăng full scan |
-| Dữ liệu có đứng yên trong một lần chạy không? | Staging snapshot theo `runKey` | Bản ghi thêm/xóa/sửa làm offset/cursor dịch chuyển |
-| Khối lượng có phân bố đều không? | Các khoảng có read count/thời gian gần nhau | Một tenant chiếm 70% dữ liệu, các partition khác hầu như rỗng |
-| Có liên kết nhiều bản ghi phải xử lý cùng nhau không? | Mỗi order được xử lý riêng | Cần tính tổng theo customer và toàn bộ giao dịch của customer |
-| Output có thể ghi độc lập không? | Upsert theo khóa duy nhất của bản ghi | Nhiều worker cập nhật chung một dòng tổng hợp |
-| Có giới hạn bên ngoài không? | DB và API có dư throughput/connection | API rate limit, DB lock, pool nhỏ, disk bão hòa |
-| Có hỗ trợ restart đúng ngữ nghĩa không? | Mốc dữ liệu + context + checkpoint ổn định | Cách chia phụ thuộc `NOW()` hoặc trạng thái nguồn biến động |
+| Is there a stable, unique identifier key? | `BIGINT PRIMARY KEY`, unique composite key | No key, duplicate records, or mutable key |
+| Can queries filter efficiently by data range? | Queries use an index on `id`/`tenant_id`/timestamp | Each worker scans the full table; adding workers multiplies full scans |
+| Does the data stay static during a run? | Staging snapshot keyed by `runKey` | Inserts/updates/deletes shift offsets/cursors |
+| Is volume distributed evenly? | Ranges have similar read counts/durations | One tenant holds 70% of data while other partitions are nearly empty |
+| Must multiple related records be processed together? | Each order is processed independently | Must aggregate per customer across all transactions of that customer |
+| Can outputs be written independently? | Upsert keyed by each record's unique key | Multiple workers update the same summary row |
+| Are there external limits? | DB and APIs have spare throughput/connections | API rate limits, DB locks, small pool, saturated disk |
+| Are restart semantics properly supported? | Stable data point + context + checkpoints | Splitting depends on `NOW()` or shifting source state |
 
-### Phân biệt số lượng bản ghi và chi phí xử lý
+### Distinguishing Record Count from Processing Cost
 
-Một partition có 1 triệu bản ghi ảnh nhỏ và partition khác cũng 1 triệu bản ghi video dài có thể khác nhau rất nhiều về CPU, RAM và I/O. Chi phí thực tế nên ước lượng bằng **thời gian xử lý**, số byte, số query, kích thước payload, số request HTTP hoặc trọng số nghiệp vụ thay vì chỉ dựa vào `COUNT(*)`.
+A partition with 1 million small image records and another partition with 1 million long video records can differ drastically in CPU, RAM, and I/O. Actual cost should be estimated via **processing duration**, bytes, query count, payload size, HTTP requests, or business weights rather than `COUNT(*)` alone.
 
-Với bảng có ID thưa, chia đều **khoảng ID** không tương đương chia đều **số bản ghi**. Chẳng hạn khoảng `[1, 250001)` có 900.000 bản ghi nhưng khoảng `[750001, 1000001)` chỉ có 5.000 bản ghi; chia đúng về mặt logic nhưng tốc độ bị quyết định bởi partition nặng nhất.
+In tables with sparse IDs, splitting **ID ranges** evenly does not equal splitting **record counts** evenly. For example, `[1, 250001)` may hold 900,000 records while `[750001, 1000001)` holds only 5,000; logically valid, yet speed is dictated by the heaviest partition.
 
-## 4. Các phương án chia dữ liệu thường gặp
+## 4. Common Data Splitting Strategies
 
-| Phương án | Phù hợp khi | Rủi ro chính | Cách cải thiện |
+| Strategy | Best Suited When | Main Risks | How to Improve |
 | --- | --- | --- | --- |
-| **ID range**: `[start, end)` | Khóa số nguyên ổn định, có index, lọc range hiệu quả | Khoảng ID không đều, khóa đổi, insert trong lúc chạy | Dùng histogram/quantile, snapshot; đo count và thời gian mỗi range |
-| **Time window**: `[t0, t1)` | Event có timestamp bất biến, nghiệp vụ theo cửa sổ | Event đến muộn, lệch timezone, timestamp trùng tại ranh giới | Định nghĩa watermark, UTC, chính sách late arrival |
-| **Tenant/customer/group key** | Mỗi tenant/khách hàng là miền tính toán độc lập | Một tenant quá lớn (hot partition), khóa không ổn định | Group theo chi phí; cân nhắc chia tiếp tenant lớn nếu nghiệp vụ cho phép |
-| **Hash bucket**: `hash(key) mod N` | Phân bố khóa tương đối đều, có thể dùng phân vùng/hash DB | Hash không ổn định, thay `N` làm đổi toàn bộ assignment, query không dùng index | Cố định hàm hash/`N`, lưu mapping, cân nhắc bucket vật lý |
-| **Danh sách file** | File độc lập và có thể xử lý từng file | File kích thước lệch; file bị thay thế trong lúc chạy | Manifest cố định gồm path, checksum/version; chia file lớn nếu định dạng cho phép |
-| **Byte range của file** | File có thể seek và xác định ranh giới record | Cắt giữa dòng, record nhiều dòng, mã hóa/compression | Tìm ranh giới record thật; không cắt tùy ý gzip không splittable |
-| **Partition theo khóa tổng hợp** | `(businessDate, tenantId, id)` xác định miền xử lý | Sai thứ tự lexicographic, thiếu index, overlap phức tạp | Quy ước biên rõ ràng và index phù hợp khóa tổng hợp |
+| **ID range**: `[start, end)` | Stable integer key, indexed, efficient range filtering | Uneven ID spacing, mutable keys, inserts during run | Use histograms/quantiles, snapshots; measure count and duration per range |
+| **Time window**: `[t0, t1)` | Events with immutable timestamps, window-based business logic | Late-arriving events, timezone skew, duplicate boundary timestamps | Define watermarks, UTC, late-arrival policy |
+| **Tenant/customer/group key** | Each tenant/customer is an independent compute domain | One oversized tenant (hot partition), unstable keys | Group by cost; consider sub-splitting large tenants if business rules allow |
+| **Hash bucket**: `hash(key) mod N` | Relatively uniform key distribution, aligns with DB hash/partitioning | Non-deterministic hash, changing `N` reshuffles all assignments, queries skip indexes | Fix hash function/`N`, persist mapping, consider physical buckets |
+| **File list** | Independent files processable per file | Skewed file sizes; files replaced mid-run | Fixed manifest with path and checksum/version; split huge files if format permits |
+| **File byte range** | Seekable files with identifiable record boundaries | Splitting mid-line, multi-line records, encoding/compression | Seek actual record boundaries; never split non-splittable gzip arbitrarily |
+| **Composite-key partitioning** | `(businessDate, tenantId, id)` defines the processing domain | Wrong lexicographic order, missing indexes, complex overlap | Explicit boundary conventions and composite indexes matching the key |
 
-Với **hash**, cần quy định hàm hash và cách chuẩn hóa khóa; không dùng một phương thức phụ thuộc runtime/process rồi mong hai worker hay lần restart cho cùng kết quả. Với số âm, phép modulo của ngôn ngữ có thể tạo bucket âm; phải chuẩn hóa phù hợp. Thay đổi số bucket có thể làm thay đổi assignment, vì vậy phải xét tác động đến restart.
+For **hashing**, standardize the hash function and key normalization; never use a runtime/process-dependent method expecting two workers or a restart to produce the same mapping. For negative numbers, a language's modulo operator may return negative buckets; normalize properly. Changing bucket counts alters assignments, so evaluate restart impact.
 
-Với **time range**, nên dùng thời điểm chuẩn hóa rõ ràng (thường UTC ở tầng lưu trữ) và tránh `BETWEEN` ở hai partition liền nhau nếu cả hai lấy cả hai đầu: event đúng ranh giới sẽ bị tính hai lần.
+For **time ranges**, use normalized timestamps (typically UTC in storage) and avoid `BETWEEN` across adjacent partitions if both include endpoints: events right on the boundary would be processed twice.
 
-### Trường hợp không thể hoặc không nên chia tùy ý
+### Cases That Cannot or Should Not Be Split Arbitrarily
 
-- Tính số dư tuần tự: bản ghi sau phụ thuộc số dư đã tính của bản ghi trước **trong cùng tài khoản**. Có thể chia theo tài khoản, không được chia ngẫu nhiên mọi giao dịch.
-- Sinh một số thứ tự toàn cục có ý nghĩa nghiệp vụ theo thời gian: cần cơ chế cấp phát thứ tự hoặc bước merge riêng.
-- Một file nén một luồng duy nhất, không thể seek theo record: có thể chỉ chia theo nhiều file hoặc cần bước chuyển đổi định dạng.
-- API nguồn chỉ cho một cursor tuần tự hoặc giới hạn một consumer: nhiều worker có thể không giúp đọc nhanh hơn.
-- Tính aggregate toàn cục: có thể chia thành **partial aggregates** rồi có bước reduce/merge, nhưng phải chứng minh phép kết hợp đúng (ví dụ tổng/đếm có tính kết hợp; median hay thứ tự toàn cục không cộng thẳng được).
+- Sequential balance calculation: a later record depends on the balance computed by an earlier record **within the same account**. You can partition by account, never split an account's transactions randomly.
+- Generating a globally meaningful sequential number ordered by time: requires a dedicated sequence allocator or merge step.
+- A single-stream compressed file that cannot be sought by record: may only be splittable across multiple files or require a format conversion step.
+- A source API exposing only one sequential cursor or a single-consumer limit: multiple workers will not read faster.
+- Global aggregations: can be split into **partial aggregates** followed by a reduce/merge step, provided the combination operation is valid (e.g., sum/count are associative; medians or global ordering cannot be summed directly).
 
-Nếu bài toán không thỏa điều kiện độc lập, giải pháp có thể là **đổi thuật toán** (map → reduce), tách thành các flow có dependency hoặc giữ một worker nhưng tối ưu query/IO.
+If a problem lacks independence, the answer may be **changing the algorithm** (map → reduce), splitting into dependent flows, or keeping one worker and optimizing queries/I/O.
 
-## 5. Ví dụ: chia dữ liệu snapshot theo ID cho Spring Batch
+## 5. Example: Splitting Snapshot Data by ID for Spring Batch
 
-Giả sử bảng nguồn có ID từ 1 đến 1.000.000. Để dữ liệu ổn định khi restart, job chuẩn bị một **staging snapshot** trước khi gọi manager step. Mỗi snapshot có `run_key` bất biến, ví dụ `orders-2026-11-25`:
+Suppose the source table has IDs from 1 to 1,000,000. To keep data stable across restarts, the job prepares a **staging snapshot** before invoking the manager step. Each snapshot carries an immutable `run_key`, such as `orders-2026-11-25`:
 
 ~~~sql
 CREATE TABLE batch_input_snapshot (
@@ -159,22 +159,22 @@ CREATE TABLE batch_output (
 );
 ~~~
 
-Với PostgreSQL, sau khi quyết định tập bản ghi đầu vào, một bước chuẩn bị có thể vật hóa snapshot bằng một câu lệnh `INSERT … SELECT` trong transaction phù hợp. Nếu dữ liệu gồm nhiều bảng cần snapshot nhất quán, phải thiết kế mức isolation hoặc cơ chế snapshot thích hợp; không mặc định các query ở nhiều worker cùng nhìn một snapshot transaction.
+In PostgreSQL, once the input set is decided, a preparation step can materialize the snapshot with a single `INSERT … SELECT` inside an appropriate transaction. If multiple tables require a consistent snapshot, design the right isolation level or snapshot mechanism; never assume queries across separate workers share one transaction snapshot.
 
-Giả sử staging đã hoàn tất, bất biến trong thời gian chạy và chỉ chứa ID cần xử lý trong `[1, 1_000_001)`. Bốn partition sẽ nhận:
+Assuming staging is complete, immutable for the run duration, and contains IDs to process within `[1, 1_000_001)`, four partitions receive:
 
-| Partition | `startId` | `endExclusive` | Điều kiện đọc |
+| Partition | `startId` | `endExclusive` | Read Predicate |
 | --- | ---: | ---: | --- |
 | `partition000` | 1 | 250001 | `source_id >= 1 AND source_id < 250001` |
 | `partition001` | 250001 | 500001 | `source_id >= 250001 AND source_id < 500001` |
 | `partition002` | 500001 | 750001 | `source_id >= 500001 AND source_id < 750001` |
 | `partition003` | 750001 | 1000001 | `source_id >= 750001 AND source_id < 1000001` |
 
-Sự liên tiếp của các khoảng bảo đảm không bỏ trống **giá trị ID trong miền dự kiến**, dù thực tế ID có lỗ hổng. Điều này không tự chứng minh phân bố số bản ghi đều.
+Contiguous ranges guarantee no **ID values in the target domain** are skipped, even when actual IDs have gaps. That alone does not guarantee an even record distribution.
 
-### 5.1. Một `Partitioner` tạo miền không giao nhau
+### 5.1. A `Partitioner` Producing Disjoint Ranges
 
-Đoạn Java bên dưới minh họa API thường dùng ở **Spring Batch 5.x**, Java 17. Ví dụ chỉ tính toán trên miền số nguyên không âm với độ rộng vừa `long`; ranh giới đã được xác định trước và giữ ổn định giữa các lần restart.
+The Java snippet below illustrates common **Spring Batch 5.x**, Java 17 APIs. This example operates over nonnegative integer ranges fitting in `long`; boundaries are predetermined and remain stable across restarts.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -204,7 +204,7 @@ public final class StableRangePartitioner implements Partitioner {
         long total = endExclusive - firstInclusive;
         Map<String, ExecutionContext> partitions = new LinkedHashMap<>();
         if (total == 0) {
-            return partitions; // Không có ID cần xử lý.
+            return partitions; // No IDs to process.
         }
 
         int count = (int) Math.min(total, (long) gridSize);
@@ -232,16 +232,16 @@ public final class StableRangePartitioner implements Partitioner {
 }
 ~~~
 
-Các lưu ý quan trọng:
+Important notes:
 
-- `gridSize` là **số phần dự kiến**, không tự bảo đảm cùng số thread đang hoạt động. Executor và handler quyết định concurrency thực tế.
-- `count` không vượt số giá trị ID trong miền. Đây là cách chia theo **độ rộng ID**, không theo số bản ghi thực tế.
-- Nếu cho phép thay `gridSize` khi restart rồi tái phân chia lại với cùng tên partition, ranh giới có thể đổi. Cần cố định cấu hình/cách chia cho một `JobInstance` hoặc dựa vào context đã persist đúng quy tắc Spring Batch.
-- Nếu bảng nguồn bị thay đổi, tạo lại `MIN/MAX` và chia lại có thể khiến checkpoint không khớp. Vì vậy cần snapshot/manifest hoặc một phương pháp đóng băng miền đọc.
+- `gridSize` is the **target slice count**, not a guarantee of that many active concurrent threads. The executor and partition handler control actual concurrency.
+- `count` never exceeds the number of ID values in the range. This splits by **ID width**, not by actual record count.
+- If `gridSize` can change on restart and re-partition under the same partition names, boundaries may shift. Lock the configuration/split logic per `JobInstance` or rely on persisted contexts per Spring Batch rules.
+- If the source table mutates, recomputing `MIN/MAX` and re-splitting can invalidate checkpoints. Use a snapshot, manifest, or another method to freeze the read domain.
 
-### 5.2. Reader `@StepScope` nhận đúng range của từng partition
+### 5.2. A `@StepScope` Reader Receiving Each Partition's Range
 
-Một reader có cursor cần instance và trạng thái riêng cho `StepExecution` của từng worker. Dưới đây là reader mẫu, giả định `runKey` là identifying `JobParameter` bất biến của một lần chạy logic:
+A cursor-based reader needs a dedicated instance and state per worker `StepExecution`. Below is a sample reader assuming `runKey` is an immutable identifying `JobParameter` for one logical run:
 
 ~~~java
 import javax.sql.DataSource;
@@ -254,7 +254,7 @@ import org.springframework.context.annotation.Bean;
 
 record OrderRow(String runKey, long sourceId, String payload) {}
 
-// Khai báo trong một class @Configuration của Spring.
+// Declared inside a Spring @Configuration class.
 @Bean
 @StepScope
 JdbcCursorItemReader<OrderRow> snapshotReader(
@@ -293,9 +293,9 @@ JdbcCursorItemReader<OrderRow> snapshotReader(
 }
 ~~~
 
-Giá trị `startId` và `endExclusive` đến từ **`StepExecutionContext`**, còn `runKey` đến từ `JobParameters`. Bean `@StepScope` được tạo trễ theo `StepExecution`; không tạo reader dùng chung có cursor mutable giữa các partition. Return type cụ thể `JdbcCursorItemReader<OrderRow>` giúp Batch nhận diện `ItemStream` và quản lý `open/update/close`, checkpoint.
+`startId` and `endExclusive` come from **`StepExecutionContext`**, while `runKey` comes from `JobParameters`. A `@StepScope` bean is lazily instantiated per `StepExecution`; never share a reader with a mutable cursor across partitions. Using the concrete return type `JdbcCursorItemReader<OrderRow>` allows Spring Batch to detect `ItemStream` and manage `open/update/close` and checkpoints.
 
-Để tránh ghi trùng khi retry, bảng đích dùng khóa chính `(run_key, source_id)`. Với PostgreSQL, writer stateless có thể upsert từng record:
+To avoid duplicate writes on retry, the target table uses `(run_key, source_id)` as its primary key. With PostgreSQL, a stateless writer can upsert each record:
 
 ~~~java
 @Bean
@@ -313,15 +313,15 @@ ItemWriter<OrderRow> snapshotWriter(JdbcTemplate jdbc) {
 }
 ~~~
 
-Các import `ItemWriter`/`JdbcTemplate` tương ứng đến từ `org.springframework.batch.item.ItemWriter` và `org.springframework.jdbc.core.JdbcTemplate`. Đây là writer dễ đọc để minh họa; với throughput lớn hãy đo và cân nhắc JDBC batch writer. `UPSERT` giúp tránh duplicate theo khóa, nhưng không bảo đảm an toàn với mọi side effect bên ngoài DB.
+The corresponding `ItemWriter`/`JdbcTemplate` imports come from `org.springframework.batch.item.ItemWriter` and `org.springframework.jdbc.core.JdbcTemplate`. This is a readable writer for illustration; for high throughput, benchmark and consider a JDBC batch writer. `UPSERT` prevents key duplicates, though it does not guarantee safety for external side effects outside the DB.
 
-Manager step cấu hình `.partitioner("workerStep", partitioner).step(workerStep).gridSize(4).taskExecutor(executor)`, còn worker step dùng `.chunk(200, transactionManager).reader(snapshotReader).writer(snapshotWriter)`. Mỗi partition có `StepExecution` và transaction chunk riêng. Bước snapshot cần **hoàn tất trước** khi manager được chạy; nếu cần xuất kết quả chung, đặt bước đó **sau manager** trong cùng flow để chỉ thực hiện khi manager kết thúc thành công theo các transition.
+The manager step configures `.partitioner("workerStep", partitioner).step(workerStep).gridSize(4).taskExecutor(executor)`, while the worker step uses `.chunk(200, transactionManager).reader(snapshotReader).writer(snapshotWriter)`. Each partition gets its own `StepExecution` and chunk transactions. The snapshot step must **finish before** the manager runs; if a final output step is needed, place it **after the manager** in the same flow so it executes only upon successful manager completion via flow transitions.
 
-### 5.3. Sơ đồ dữ liệu và điểm kiểm tra
+### 5.3. Data Flow and Checkpoint Diagram
 
 ~~~mermaid
 flowchart TD
-    D["Source data"] --> S["Snapshot theo runKey, hoàn tất trước manager"]
+    D["Source data"] --> S["Snapshot by runKey, completed before manager"]
     S --> M["Manager Step / Partitioner"]
     M --> P0["P0: [1,250001)"]
     M --> P1["P1: [250001,500001)"]
@@ -335,12 +335,12 @@ flowchart TD
     W1 --> T
     W2 --> T
     W3 --> T
-    T --> C["Reconciliation / merge sau manager"]
+    T --> C["Reconciliation / merge after manager"]
 ~~~
 
-## 6. Kiểm chứng bao phủ và không chồng lấn bằng SQL
+## 6. Verifying Completeness and Disjointness with SQL
 
-Trước khi chạy thật, cần xác nhận **mọi bản ghi nguồn được gán đúng một lần**. Với PostgreSQL, truy vấn kiểm tra mẫu:
+Before running in production, verify that **every source record is assigned exactly once**. In PostgreSQL, a sample check query:
 
 ~~~sql
 WITH partitions(partition_name, start_id, end_exclusive) AS (
@@ -366,9 +366,9 @@ SELECT COUNT(*) AS source_rows,
 FROM assignments;
 ~~~
 
-Kỳ vọng: `missing_rows = 0` và `duplicated_assignments = 0`. Truy vấn giả định `source_id` là duy nhất trong một `run_key` nhờ primary key. Không chỉ dùng `SUM(count_per_partition) = COUNT(*)`: một bản ghi bị đọc hai lần và một bản ghi khác bị bỏ sót có thể triệt tiêu nhau về tổng số.
+Expected result: `missing_rows = 0` and `duplicated_assignments = 0`. This query assumes `source_id` is unique within a `run_key` thanks to the primary key. Never rely solely on `SUM(count_per_partition) = COUNT(*)`: one record read twice and another missed can cancel out in the total sum.
 
-Muốn xem độ lệch tải theo số bản ghi:
+To inspect load skew by record count:
 
 ~~~sql
 WITH partitions(partition_name, start_id, end_exclusive) AS (
@@ -388,7 +388,7 @@ GROUP BY p.partition_name
 ORDER BY p.partition_name;
 ~~~
 
-Ngoài SQL đếm bản ghi, phải đối chiếu **đầu ra thực tế** theo `run_key` với đầu vào. Có thể kiểm tra tập khóa thiếu bằng `EXCEPT`:
+Beyond counting source rows, reconcile **actual output** per `run_key` against input. You can check missing keys using `EXCEPT`:
 
 ~~~sql
 SELECT source_id
@@ -400,34 +400,34 @@ FROM batch_output
 WHERE run_key = :runKey;
 ~~~
 
-Kết quả mong đợi là **0 dòng** sau khi job hoàn thành thành công. Để kiểm tra output thừa, đổi thứ tự hai vế `EXCEPT`. Nếu nghiệp vụ lọc bỏ record hợp lệ hoặc tạo nhiều output cho một input, phải thay phép đối chiếu này bằng invariant theo nghiệp vụ.
+The expected result is **0 rows** after successful job completion. To check for extra output rows, swap the two `EXCEPT` operands. If business logic legitimately filters valid records or emits multiple outputs per input, replace this check with a business-domain invariant.
 
-**Chi phí kiểm chứng:** `COUNT(*)` trên bảng rất lớn và phép join với mọi partition có thể gây I/O đáng kể. Ở production, kết hợp kiểm tra ranh giới bằng thuật toán/metadata, kiểm thử trên tập nhỏ, đo mẫu và reconciliation cuối job; không nhất thiết chạy truy vấn đối chiếu toàn bộ sau mọi chunk. Tuy nhiên, trước khi triển khai, cần ít nhất một phép kiểm chứng đầy đủ trên dataset đại diện.
+**Verification cost:** `COUNT(*)` on huge tables and joining against all partitions can generate significant I/O. In production, combine algorithmic/metadata boundary checks, small-dataset tests, sampling, and end-of-job reconciliation; you do not need to run full reconciliation queries after every chunk. Still, run at least one full verification on a representative dataset before deployment.
 
-## 7. Chứng minh tính độc lập ở cấp nghiệp vụ
+## 7. Proving Independence at the Business Logic Level
 
-Khóa ID duy nhất không tự làm thuật toán xử lý độc lập. Hãy kiểm tra **đơn vị bất biến nghiệp vụ** trước khi chia.
+A unique ID key does not automatically make the processing algorithm independent. Verify the **business unit of invariance** before splitting.
 
-### Ví dụ A: mỗi order được chuẩn hóa độc lập
-
-~~~text
-order 101 -> chuẩn hóa địa chỉ -> ghi order 101
-order 102 -> chuẩn hóa địa chỉ -> ghi order 102
-~~~
-
-Có thể chia theo `order.id` nếu processor không cập nhật biến tổng toàn cục, writer có khóa duy nhất và mỗi order không cần dữ liệu vừa tính ở order khác.
-
-### Ví dụ B: tính số dư tài khoản theo thứ tự giao dịch
+### Example A: Each order is normalized independently
 
 ~~~text
-account X: giao dịch 1 -> số dư 1 -> giao dịch 2 -> số dư 2
+order 101 -> normalize address -> write order 101
+order 102 -> normalize address -> write order 102
 ~~~
 
-Không được chia các giao dịch của **cùng tài khoản** sang nhiều worker rồi xử lý tùy thứ tự. Có thể partition theo `account_id` để mỗi tài khoản đi qua một worker, sau đó sắp xếp giao dịch theo khóa thời gian và tie-breaker duy nhất trong worker. Nếu có tài khoản rất lớn, cần thuật toán prefix-sum/merge có chứng minh tính đúng, không chỉ tăng số partition.
+You can split by `order.id` if the processor updates no global totals, the writer enforces unique keys, and each order does not need values computed from another order.
 
-### Ví dụ C: tổng doanh thu toàn hệ thống
+### Example B: Computing account balances in transaction order
 
-Tổng có thể được tính thành tổng cục bộ rồi cộng ở bước reduce, miễn là phép toán/định dạng số và quy tắc làm tròn phù hợp:
+~~~text
+account X: transaction 1 -> balance 1 -> transaction 2 -> balance 2
+~~~
+
+You must not split transactions of the **same account** across multiple workers in arbitrary order. You can partition by `account_id` so each account goes through one worker, then sort transactions by timestamp and a unique tie-breaker inside the worker. If a single account is huge, you need a proven prefix-sum/merge algorithm rather than simply adding partitions.
+
+### Example C: System-wide total revenue
+
+Totals can be computed as partial sums and combined in a reduce step, provided numeric types and rounding rules behave properly:
 
 ~~~text
 Partition 0 -> partialSum0
@@ -436,122 +436,122 @@ Partition 2 -> partialSum2
 JOIN/Reduce -> finalSum = partialSum0 + partialSum1 + partialSum2
 ~~~
 
-Nên dùng kiểu số nguyên nhỏ nhất của đơn vị tiền (ví dụ đồng) hoặc decimal phù hợp; thứ tự cộng số thực dấu phẩy động có thể ảnh hưởng kết quả làm tròn. Worker không nên cùng cập nhật một dòng `total_revenue` theo kiểu đọc-sửa-ghi mà không có transaction/atomic update.
+Use the smallest integer currency unit (for example, VND or cents) or an appropriate decimal type; floating-point addition order can alter rounded outcomes. Workers must not concurrently update a single `total_revenue` row via read-modify-write without proper transactions or atomic updates.
 
-### Ví dụ D: API bên ngoài giới hạn 20 request/giây
+### Example D: External API capped at 20 requests/second
 
-Phân tích dữ liệu có thể đạt đủ bốn bất biến, nhưng hệ thống đích chỉ nhận tối đa 20 RPS. Tăng 2 lên 10 worker không cải thiện throughput vượt ngưỡng này và dễ gây 429/retry storm. Cần limiter chung, backoff, độ đo throughput và đôi khi một pipeline gửi tuần tự.
+Data analysis may satisfy all four invariants, yet the target system only accepts 20 RPS. Scaling from 2 to 10 workers will not raise throughput past that cap and will easily trigger 429s and retry storms. You need a shared rate limiter, backoff, throughput tracking, and sometimes a sequential sender pipeline.
 
-## 8. Độ lệch tải và chi phí chia/gộp: kiểm tra liệu chia có đáng không
+## 8. Load Skew and Split/Merge Overhead: Checking Whether Splitting Pays Off
 
-Một cách chia đúng có thể vẫn không hiệu quả.
+Even a mathematically valid split can still perform poorly.
 
-Gọi `Tᵢ` là thời gian xử lý của partition `i`. Với đủ worker và không có contention, thời gian của giai đoạn song song xấp xỉ:
+Let `Tᵢ` be the processing time of partition `i`. With enough workers and zero contention, parallel phase duration is roughly:
 
 ~~~text
 T_total ≈ T_setup + max(T1, T2, ..., Tn) + T_merge + T_overhead
 ~~~
 
-Đây là **ước lượng**, không phải công thức bảo đảm: pool thread, DB, mạng, lock, retry và giới hạn concurrency có thể kéo dài thời gian thực tế. Nếu một worker xử lý 80% khối lượng, thêm worker cho phần còn lại thường không làm giảm đáng kể `max(Tᵢ)`.
+This is an **estimate**, not a guaranteed formula: thread pools, DB, network, locks, retries, and concurrency caps can stretch real duration. If one worker handles 80% of the volume, adding workers for the rest rarely reduces `max(Tᵢ)` meaningfully.
 
-Ví dụ job đọc 12 triệu bản ghi. Nếu một worker xử lý ở tốc độ 20.000 record/s thì riêng phần xử lý tuần tự mất khoảng 600 giây. Nếu DB có trần thực tế 45.000 record/s cho tổng các worker, 4 worker không thể đạt thời gian lý tưởng 150 giây; riêng giới hạn throughput DB đã đặt cận dưới khoảng `12.000.000 / 45.000 ≈ 267` giây, chưa kể chi phí khác.
+For example, a job reads 12 million records. If one worker processes at 20,000 records/s, sequential processing alone takes roughly 600 seconds. If the DB has a practical ceiling of 45,000 records/s across all workers combined, 4 workers cannot reach an ideal 150 seconds; the DB throughput cap alone sets a lower bound near `12,000,000 / 45,000 ≈ 267` seconds before other overhead.
 
-### Ước lượng partition skew
+### Estimating Partition Skew
 
-| Partition | Record count giả định | Thời gian thực tế |
+| Partition | Hypothetical Record Count | Actual Duration |
 | --- | ---: | ---: |
-| P0 | 6.800.000 | 350 s |
-| P1 | 2.400.000 | 160 s |
-| P2 | 1.800.000 | 120 s |
-| P3 | 1.000.000 | 85 s |
+| P0 | 6,800,000 | 350 s |
+| P1 | 2,400,000 | 160 s |
+| P2 | 1,800,000 | 120 s |
+| P3 | 1,000,000 | 85 s |
 
-P0 quyết định đường găng khoảng 350 giây, dù phần lớn worker đã rảnh từ lâu. Có thể dùng **quantile boundary** theo key hoặc chia nhỏ P0 nếu dữ liệu và nghiệp vụ cho phép. Nhưng nếu P0 chậm vì record nặng, chia theo `COUNT(*)` vẫn không cân bằng hoàn toàn; cần ước lượng chi phí từng record/group.
+P0 dictates a critical path around 350 seconds, even though most workers finish and sit idle early. You can use **quantile boundaries** by key or sub-split P0 if data and business rules permit. Yet if P0 is slow because of heavy payloads, splitting by `COUNT(*)` still will not balance cleanly; estimate per-record or per-group cost instead.
 
-### Bộ chỉ số tối thiểu
+### Minimum Metric Set
 
-- Tổng và số bản ghi mỗi partition; số byte và số request ngoại vi nếu liên quan.
-- Thời gian mỗi partition, p50/p95 chunk duration, throughput theo worker.
-- DB connection wait, lock wait, deadlock, index scan/table scan, network throughput.
-- `readCount`, `writeCount`, `commitCount`, `rollbackCount`, lỗi/retry theo `StepExecution`.
-- Số partition rỗng, tỷ lệ `max(duration) / median(duration)` (tránh chia cho 0), số worker đồng thời thực.
-- Thời gian bước chuẩn bị snapshot và bước merge. Chia dữ liệu có thể nhanh hơn, nhưng chi phí chuẩn bị/gộp quá lớn làm toàn job chậm hơn.
+- Totals and record counts per partition; bytes and external request counts if applicable.
+- Duration per partition, p50/p95 chunk duration, per-worker throughput.
+- DB connection waits, lock waits, deadlocks, index scans vs. table scans, network throughput.
+- `readCount`, `writeCount`, `commitCount`, `rollbackCount`, errors/retries per `StepExecution`.
+- Empty partition count, `max(duration) / median(duration)` ratio (guard against division by zero), actual concurrent workers.
+- Snapshot preparation time and merge step duration. Splitting data can speed up processing while excessive setup/merge cost makes the whole job slower.
 
-## 9. Restart, retry, transaction và thread safety
+## 9. Restarts, Retries, Transactions, and Thread Safety
 
-### 9.1. Partition là `StepExecution` độc lập
+### 9.1. Each Partition Is an Independent `StepExecution`
 
-Trong partitioning, manager giao một `ExecutionContext` cho mỗi partition; worker thực thi cùng worker step nhưng có `StepExecution` riêng. Bean `@StepScope` phù hợp để reader nhận biên từ `stepExecutionContext` và giữ cursor/paging state riêng. Điều này **không** làm biến mutable `static` hoặc singleton delegate của processor/writer trở nên thread-safe.
+In partitioning, the manager assigns one `ExecutionContext` per partition; workers run the same worker step with separate `StepExecution` instances. `@StepScope` beans allow readers to receive bounds from `stepExecutionContext` and isolate cursor/paging state. This does **not** make `static` mutable variables or singleton processor/writer delegates thread-safe.
 
-Các chunk có transaction riêng trong worker theo cấu hình Spring Batch và transaction manager. Nếu worker A commit xong, worker B gặp lỗi, transaction đã commit của A không bị rollback cùng B. Writer phải xử lý an toàn khi retry hoặc restart; không giả định exactly-once với side effect ngoài transaction.
+Chunks have their own transactions within each worker according to Spring Batch and transaction manager configuration. If worker A commits and worker B fails, A's committed transactions are not rolled back with B. Writers must behave safely across retries and restarts; never assume exactly-once behavior for out-of-transaction side effects.
 
-### 9.2. Dữ liệu phải giữ nguyên nghĩa khi phục hồi
+### 9.2. Data Must Preserve Meaning Across Recovery
 
-Giả sử `partition001` đã commit 20.000 record rồi lỗi. Khi restart cùng `JobInstance`, reader có thể khôi phục vị trí dựa vào `ExecutionContext`. Điều này chỉ đúng về nghiệp vụ nếu:
+Suppose `partition001` commits 20,000 records and then fails. Upon restarting the same `JobInstance`, the reader can resume from `ExecutionContext`. This is only business-correct if:
 
-1. Range của `partition001` vẫn biểu thị cùng miền dữ liệu.
-2. Snapshot `runKey` không bị thay thế hoặc sửa sau checkpoint.
-3. `ORDER BY` dựa trên khóa xác định; các record không bị chèn/xóa làm lệch vị trí checkpoint.
-4. Tên reader/key checkpoint còn ổn định và `ItemStream` lifecycle được quản lý.
-5. Ghi đích có thể lặp lại an toàn khi transaction rollback hoặc worker gửi lại công việc.
+1. `partition001`'s range still represents the exact same data domain.
+2. The `runKey` snapshot was not replaced or altered after checkpointing.
+3. `ORDER BY` uses a deterministic key; records are not inserted/deleted in ways that shift checkpoint positions.
+4. Reader names and checkpoint keys remain stable and the `ItemStream` lifecycle is managed properly.
+5. Target writes can repeat safely after transaction rollbacks or worker task redelivery.
 
-Khi remote partitioning, manager/worker ở các máy khác nhau, lỗi mạng hoặc timeout có thể khiến trạng thái “đã nhận” và “đã hoàn tất” khó quan sát. Không dựa chỉ vào việc message đã gửi một lần; cần metadata bền vững, key partition và thao tác idempotent.
+In remote partitioning, manager and workers run on separate machines, where network errors or timeouts make "received" vs. "completed" harder to observe. Never rely solely on a message having been sent once; require durable metadata, partition keys, and idempotent operations.
 
-### 9.3. Kiểm tra sức chứa tài nguyên
+### 9.3. Checking Resource Headroom
 
-Với 8 partition, pool 8 thread và cursor reader giữ connection, số JDBC connection thực tế có thể **lớn hơn 8** vì writer transaction, metadata và các nguồn dữ liệu khác. Hãy đo số connection đồng thời và đặt pool/backpressure phù hợp. Các worker cùng đọc range có index chưa chắc làm DB nhanh hơn nếu storage hoặc cache đã bão hòa.
+With 8 partitions, an 8-thread pool, and cursor readers holding connections, actual JDBC connections can **exceed 8** due to writer transactions, metadata updates, and other data sources. Measure concurrent connections and size pools and backpressure accordingly. Workers scanning indexed ranges concurrently will not necessarily speed up the DB if storage or cache is already saturated.
 
-Trong Spring Batch, multi-threaded step có chi tiết thực thi khác nhau giữa các phiên bản; không lấy quy tắc thread safety của một phiên bản áp cho phiên bản khác. Tuy vậy, nếu reader/processor/writer có mutable state bị truy cập bởi nhiều thread, phải chứng minh concurrency safety trong kiến trúc đang chạy.
+In Spring Batch, multi-threaded step execution details can differ across versions; never apply one version's thread-safety assumptions blindly to another. Even so, whenever readers, processors, or writers hold mutable state accessed by multiple threads, you must prove concurrency safety under the target architecture.
 
-## 10. Quy trình đánh giá khả năng chia nhỏ trước khi triển khai
+## 10. Pre-Implementation Partitionability Assessment Workflow
 
-### Bước 1 — Chốt phạm vi và ràng buộc nghiệp vụ
+### Step 1 — Lock Scope and Business Constraints
 
-Xác định tập dữ liệu `D`, business date, snapshot/watermark, SLA, yêu cầu thứ tự, duplicate policy, giới hạn API/DB và kết quả cần bảo đảm. Viết acceptance criteria cụ thể: không thiếu key nào, không xử lý trùng side effect, restart được, job hoàn tất trong khung giờ.
+Define dataset `D`, business date, snapshot/watermark, SLA, ordering requirements, duplicate policy, API/DB limits, and guaranteed outputs. Write concrete acceptance criteria: zero missing keys, zero duplicate side effects, restartable, completes within the window.
 
-### Bước 2 — Chọn khóa và lập sơ đồ ranh giới
+### Step 2 — Choose Keys and Map Boundaries
 
-Đề xuất 1–3 phương án: ID range, tenant, hash hoặc file. Ghi rõ **predicate lọc**, kiểu đầu/cuối exclusive/inclusive, số partition dự kiến, cách lấy boundary, kiểu index và tên partition ổn định.
+Propose 1–3 candidates: ID range, tenant, hash, or file. Specify **filter predicates**, inclusive/exclusive endpoints, planned partition count, boundary derivation, index type, and deterministic partition names.
 
-### Bước 3 — Chứng minh correctness trên tập dữ liệu nhỏ
+### Step 3 — Prove Correctness on a Small Dataset
 
-Dùng tập có ID ở đúng ranh giới, lỗ hổng, khóa trùng đầu vào cần loại, bản ghi cuối cùng, tenant chỉ một record, timestamp đúng 00:00 và dữ liệu rỗng. Kiểm tra mọi bản ghi thuộc đúng một partition và output khớp kỳ vọng.
+Use a dataset containing boundary IDs, gaps, duplicate inputs to deduplicate, final records, single-record tenants, exact `00:00` timestamps, and empty data. Verify every record maps to exactly one partition and output matches expectations.
 
-### Bước 4 — Tạo snapshot/manifest hoặc chiến lược watermark
+### Step 4 — Build Snapshot/Manifest or Watermark Strategy
 
-Không chạy full-scale với tập nguồn thay đổi liên tục mà chưa định nghĩa cách xử lý late arrival và restart. Quy tắc chọn đầu vào cần được gắn với `JobInstance` bằng key ổn định.
+Never run full-scale against a continuously mutating source without defining late-arrival and restart handling. Input selection rules must bind to `JobInstance` via stable keys.
 
-### Bước 5 — Đo phân bố và lập kế hoạch tài nguyên
+### Step 5 — Measure Distribution and Plan Resources
 
-Ước lượng cardinality/chi phí mỗi partition, số connection, số thread, khối lượng write, giới hạn rate và thời gian setup/merge. Nếu một partition áp đảo hoặc phải full scan toàn bảng N lần, thiết kế lại trước khi tăng `gridSize`.
+Estimate per-partition cardinality/cost, connection counts, thread counts, write volume, rate limits, and setup/merge time. If one partition dominates or N workers each trigger full-table scans, redesign before raising `gridSize`.
 
-### Bước 6 — Chạy pilot rồi tăng dần concurrency
+### Step 6 — Run a Pilot and Step Up Concurrency
 
-Chạy 1 worker để có baseline, sau đó 2, 4 và 8 worker nếu có ích. Mỗi lần so sánh **kết quả dữ liệu**, thời gian toàn job, độ lệch partition, lỗi/rollback và DB contention. Dừng tăng nếu throughput bão hòa hoặc thời gian không còn giảm.
+Run 1 worker for a baseline, then 2, 4, and 8 workers if beneficial. Each time compare **output data accuracy**, total job duration, partition skew, errors/rollbacks, and DB contention. Stop scaling up once throughput saturates or duration stops dropping.
 
-### Bước 7 — Cố tình tạo lỗi và restart
+### Step 7 — Inject Failures and Test Restarts
 
-Làm một worker lỗi sau vài chunk đã commit; giữ một số partition khác hoàn thành. Restart cùng `JobInstance`, kiểm tra checkpoint, không thiếu bản ghi và không nhân đôi side effect. Làm thử cả khi một worker timeout hoặc bị dừng giữa transaction; với remote worker cần kiểm tra cả giao nhận lại partition.
+Force a worker to fail after several committed chunks while letting other partitions finish. Restart the same `JobInstance`, verify checkpoints, zero missing records, and zero duplicated side effects. Also test worker timeouts or mid-transaction kills; for remote workers, verify partition redelivery.
 
-### Bước 8 — Chốt phương án và giới hạn vận hành
+### Step 8 — Finalize Strategy and Operational Limits
 
-Ghi lại cách chia, số worker tối đa, yêu cầu index, thông số pool, watermark, retry, timeout, dashboard và quy trình can thiệp khi worker bị treo hoặc snapshot không còn hợp lệ. Không đặt phương án chia thành “đúng mãi mãi”: phân bố dữ liệu và chi phí xử lý có thể thay đổi.
+Document the split strategy, max worker count, index requirements, pool settings, watermark rules, retries, timeouts, dashboards, and runbooks for hung workers or invalid snapshots. Never treat a partitioning design as "valid forever": data distributions and processing costs change over time.
 
-## 11. Bảng quyết định: khi nào nên partition?
+## 11. Decision Matrix: When Should You Partition?
 
-| Tình huống | Có nên chia? | Giải thích |
+| Situation | Should You Partition? | Explanation |
 | --- | --- | --- |
-| Bảng lớn có primary key ổn định, xử lý từng hàng độc lập, writer upsert | **Có khả năng phù hợp** | Dùng range/hash với snapshot, index và reader theo partition |
-| Nhiều file JSON/CSV độc lập đã nằm trên object storage | **Có khả năng phù hợp** | Manifest theo file, cân bằng theo kích thước/record và chống file thay đổi |
-| Tính số dư giao dịch theo từng tài khoản | **Có điều kiện** | Chia theo account, giữ thứ tự trong account |
-| Tính tổng toàn quốc từ doanh số các tỉnh | **Có điều kiện** | Tính partial aggregate mỗi tỉnh, giảm kết quả ở bước merge |
-| Một cursor API tuần tự duy nhất, rate limit thấp | **Thường chưa phù hợp để chia ở nguồn** | Cần tối ưu read, staging hoặc thay API trước |
-| Writer cập nhật một số dư chung bằng read-modify-write | **Chưa an toàn** | Chuyển thành partial result/atomic update hoặc tái thiết kế phép ghi |
-| Nhiều partition cùng quét toàn bảng không dùng index | **Không hiệu quả** | Lựa chọn predicate/index/physical partitioning khác |
-| Nguồn thay đổi và job chưa có snapshot/watermark | **Chưa sẵn sàng** | Giải quyết repeatability/restart trước |
+| Large table with stable primary key, independent per-row processing, upsert writer | **Likely suitable** | Use range/hash with snapshots, indexes, and per-partition readers |
+| Many independent JSON/CSV files already on object storage | **Likely suitable** | File manifest balanced by size/record count and protected against file mutation |
+| Computing transaction balances per account | **Conditional** | Partition by account and preserve ordering within each account |
+| Computing national totals from provincial sales | **Conditional** | Compute partial aggregates per province, combine in a merge step |
+| Single sequential API cursor with strict rate limit | **Usually unsuitable at source** | Optimize reads, stage data, or change the API first |
+| Writer updates a shared balance via read-modify-write | **Unsafe as-is** | Switch to partial results/atomic updates or redesign writes |
+| Multiple partitions each scan the full table without indexes | **Ineffective** | Choose better predicates, indexes, or physical partitioning |
+| Mutating source with no snapshot/watermark yet | **Not ready** | Solve repeatability/restartability first |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercise
 
-Một bảng có khóa `id` và 11 record: `1, 2, 4, 5, 7, 8, 9, 11, 12, 14, 15`. Đề xuất ba partition:
+A table has key `id` and 11 records: `1, 2, 4, 5, 7, 8, 9, 11, 12, 14, 15`. Three partitions are proposed:
 
 ~~~text
 P0: [1, 6)      → 1, 2, 4, 5
@@ -559,24 +559,24 @@ P1: [6, 11)     → 7, 8, 9
 P2: [11, 16)    → 11, 12, 14, 15
 ~~~
 
-Kiểm tra:
+Check:
 
-1. Có record nào thiếu hoặc nằm ở hai partition không?
-2. `id=6` và `id=10` không tồn tại có làm sai điều kiện bao phủ không?
-3. Nếu record `id=13` được chèn vào giữa lúc worker đang chạy, tập dữ liệu đầu vào còn có thể tái lập không?
-4. Nếu P2 mất gấp 5 lần thời gian P0 vì payload lớn, cách nào cân bằng tốt hơn việc chỉ chia đều theo ID?
-5. Nếu mọi worker cộng vào cùng dòng `daily_total`, liệu dữ liệu đầu vào không chồng lấn có đủ bảo đảm output đúng không?
+1. Are any records missing or placed in two partitions?
+2. Does the absence of `id=6` and `id=10` break the completeness condition?
+3. If record `id=13` is inserted while workers are running, is the input dataset still repeatable?
+4. If P2 takes 5x longer than P0 due to large payloads, what balances better than equal ID ranges?
+5. If every worker adds into the same `daily_total` row, is disjoint input sufficient to guarantee correct output?
 
-**Gợi ý đáp án:** (1) Không có thiếu/trùng với 11 record đã cho; (2) không, miễn là tập cần xử lý chỉ gồm record tồn tại; (3) không nếu chưa cố định snapshot/watermark; (4) chia theo ước lượng chi phí/quantile hoặc chia nhỏ nhóm nặng nếu độc lập; (5) không, cần merge có kiểm soát hoặc atomic/transactional update.
+**Answer hints:** (1) No missing or duplicate records among the given 11 records; (2) no, as long as the target dataset consists only of existing records; (3) no, unless a snapshot/watermark freezes the dataset; (4) split by estimated cost/quantiles or subdivide the heavy group if independent; (5) no, you need a controlled merge or atomic/transactional updates.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): mô hình multi-threaded step, parallel steps và partitioning.
-- [Spring Batch 5.2 Reference – Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): `Partitioner`, `ExecutionContext` và worker step.
-- [Spring Batch Reference – Item Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/index.html): reader/writer, cách tổ chức input.
-- [Spring Batch Reference – Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): metadata job/step, restart và `JobExplorer`.
-- [Spring Batch Reference – Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): phụ thuộc giữa các step/flow và quy tắc chuyển tiếp.
+- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, and partitioning models.
+- [Spring Batch 5.2 Reference – Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): `Partitioner`, `ExecutionContext`, and worker steps.
+- [Spring Batch Reference – Item Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/index.html): readers/writers and input structuring.
+- [Spring Batch Reference – Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): job/step metadata, restarts, and `JobExplorer`.
+- [Spring Batch Reference – Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): step/flow dependencies and transition rules.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểm tra khả năng chia nhỏ dữ liệu là kiểm tra tính đúng đắn trước khi tối ưu tốc độ.** Một phương án partition chỉ sẵn sàng khi dữ liệu được bao phủ đủ, các phần không chồng lấn, ranh giới và thứ tự đọc có thể tái lập khi restart, đồng thời phép xử lý và ghi có thể chạy độc lập. Sau đó mới đo độ lệch khối lượng, bottleneck DB/API, thread safety, transaction và overhead để chọn số worker hoặc kiến trúc Spring Batch phù hợp với tài nguyên thực tế.
+**Checking data partitionability means verifying correctness before optimizing speed.** A partitioning design is only ready when data is completely covered, slices do not overlap, boundaries and read ordering remain repeatable across restarts, and processing and writes can execute independently. Only then should you measure volume skew, DB/API bottlenecks, thread safety, transactions, and overhead to pick a worker count or Spring Batch architecture suited to real resources.

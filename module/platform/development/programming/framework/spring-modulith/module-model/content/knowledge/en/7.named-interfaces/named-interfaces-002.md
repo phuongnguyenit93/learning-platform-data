@@ -1,21 +1,21 @@
-# `@NamedInterface` trên `package-info.java`
+# `@NamedInterface` on `package-info.java`
 
-Trong Spring Modulith, một module có thể cần công khai một phần API nằm trong package con. Ví dụ, module `inventory` có các thành phần nội bộ để quản lý kho, đồng thời cung cấp một hợp đồng đặt giữ hàng để module `order` sử dụng. Nếu chỉ dựa vào cấu trúc package, hợp đồng này vẫn nằm bên trong module `inventory` và chưa được đánh dấu là một giao diện có tên mà module khác được phép phụ thuộc.
+In Spring Modulith, a module may need to expose part of its API located in a sub-package. For example, the `inventory` module has internal components for managing stock, while providing a stock reservation contract for the `order` module to use. Relying solely on package structure, this contract still resides inside the `inventory` module and is not yet marked as a named interface that other modules are allowed to depend on.
 
-Spring Modulith cung cấp annotation `@NamedInterface` để khai báo phần API đó. Cách khai báo ở cấp package thường dùng là đặt annotation trong file `package-info.java`. Nhờ vậy, ranh giới công khai được ghi ngay tại package chứa các kiểu dữ liệu và hợp đồng được xuất ra.
+Spring Modulith provides the `@NamedInterface` annotation to declare that API surface. The standard package-level way to declare it is to place the annotation in a `package-info.java` file. This records the public boundary right in the package containing the exported data types and contracts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của named interface trong mô hình module của Spring Modulith.
-- Đặt `@NamedInterface` đúng package bằng `package-info.java`.
-- Khai báo module tiêu thụ được phép phụ thuộc vào named interface.
-- Dùng `ApplicationModules.verify()` để kiểm chứng quy tắc phụ thuộc.
+- Explain the role of named interfaces in the Spring Modulith module model.
+- Place `@NamedInterface` on the right package using `package-info.java`.
+- Declare that a consuming module is allowed to depend on a named interface.
+- Use `ApplicationModules.verify()` to verify dependency rules.
 
-## 1. Vì sao cần `@NamedInterface`?
+## 1. Why is `@NamedInterface` needed?
 
-Spring Modulith xem một module ứng dụng là một vùng nghiệp vụ có ranh giới. Các module nên giao tiếp qua những phần API được công khai rõ ràng. Trong nhiều ứng dụng, API của module không chỉ nằm ở package gốc. Một module có thể tổ chức hợp đồng theo các nhóm riêng, chẳng hạn `spi`, `events` hoặc `api`, trong khi phần triển khai được giữ ở các package nội bộ.
+Spring Modulith treats an application module as a bounded domain area. Modules should communicate through explicitly exposed API surfaces. In many applications, a module's API does not live solely in its root package. A module may organize its contracts into dedicated groups, such as `spi`, `events`, or `api`, while keeping the implementation in internal packages.
 
-Giả sử ứng dụng bán hàng có cấu trúc sau:
+Suppose a sales application has the following structure:
 
 ```text
 com.acme.shop
@@ -30,43 +30,43 @@ com.acme.shop
     └── OrderService.java
 ```
 
-Module `order` cần gọi chức năng giữ hàng của module `inventory`. Hợp đồng `StockReservation` và kiểu kết quả `ReservationResult` là phần mà `inventory` muốn công khai. Các lớp repository và triển khai cụ thể vẫn thuộc nội bộ của `inventory`.
+The `order` module needs to invoke the stock reservation functionality of the `inventory` module. The `StockReservation` contract and the `ReservationResult` result type are the parts that `inventory` wants to expose. The repository and concrete implementation classes remain internal to `inventory`.
 
-`@NamedInterface` gắn một tên ổn định với package chứa hợp đồng được công khai. Trong ví dụ này, tên giao diện là `spi`. Khi đó, module khác có thể khai báo phụ thuộc đến `inventory::spi`.
+`@NamedInterface` attaches a stable name to the package containing the exposed contract. In this example, the interface name is `spi`. Other modules can then declare a dependency on `inventory::spi`.
 
 ```mermaid
 flowchart LR
-    order["Module order"] -->|"inventory::spi"| spi["Named interface spi"]
-    subgraph inventory["Module inventory"]
+    order["order module"] -->|"inventory::spi"| spi["Named interface spi"]
+    subgraph inventory["inventory module"]
         spi
-        internal["Các package internal"]
+        internal["Internal packages"]
     end
 ```
 
-Named interface mô tả ranh giới phụ thuộc trong mô hình module. Nó không tạo HTTP endpoint, không đăng ký một dịch vụ mạng và cũng không tự thay đổi quyền truy cập của Java. Các kiểu mà module khác cần sử dụng vẫn phải có mức truy cập Java phù hợp, thường là `public`.
+A named interface describes a dependency boundary in the module model. It does not create an HTTP endpoint, register a network service, or alter Java access rules on its own. Types that other modules need to use must still have appropriate Java visibility, usually `public`.
 
-## 2. Khai báo named interface trong `package-info.java`
+## 2. Declaring a named interface in `package-info.java`
 
-`package-info.java` là file đặc biệt của Java dùng để khai báo metadata và tài liệu ở cấp package. Annotation đặt trước câu lệnh `package` trong file này sẽ gắn metadata với package tương ứng.
+`package-info.java` is a special Java file used to declare package-level metadata and documentation. An annotation placed before the `package` statement in this file attaches metadata to the corresponding package.
 
-Tạo file tại đúng đường dẫn:
+Create the file at the exact path:
 
 ```text
 src/main/java/com/acme/shop/inventory/spi/package-info.java
 ```
 
-Nội dung:
+Contents:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ```
 
-Annotation `@NamedInterface("spi")` đánh dấu package `com.acme.shop.inventory.spi` là named interface có tên `spi` của module `inventory`.
+The `@NamedInterface("spi")` annotation marks the `com.acme.shop.inventory.spi` package as a named interface named `spi` of the `inventory` module.
 
-Vì annotation package phải xuất hiện trước câu lệnh `package`, hãy dùng tên đầy đủ `org.springframework.modulith.NamedInterface` ngay tại vị trí này. Các câu lệnh `import` của Java nằm sau câu lệnh `package`, nên không thể dùng một import thông thường để rút gọn tên annotation ở đầu file `package-info.java`.
+Because package annotations must appear before the `package` statement, use the fully qualified name `org.springframework.modulith.NamedInterface` right at that position. Java `import` statements appear after the `package` statement, so you cannot use a regular import to shorten the annotation name at the top of `package-info.java`.
 
-Các kiểu thuộc hợp đồng được công khai trong package đó, ví dụ:
+The contract types are exposed in that package, for example:
 
 ```java
 package com.acme.shop.inventory.spi;
@@ -86,21 +86,21 @@ public record ReservationResult(
 ) {}
 ```
 
-Module `order` có thể import các kiểu này bằng tên package Java thông thường. Spring Modulith đọc metadata `@NamedInterface` để hiểu rằng package `spi` là một phần giao diện được module `inventory` công khai.
+The `order` module can import these types using standard Java package names. Spring Modulith reads the `@NamedInterface` metadata to understand that the `spi` package is an interface surface exposed by the `inventory` module.
 
-### Những điểm cần chính xác khi khai báo
+### Details that must be exact when declaring
 
-- File phải tên đúng `package-info.java` và nằm trong thư mục tương ứng với package được khai báo.
-- Tên trong câu lệnh `package` phải khớp với package thực tế của các kiểu được công khai.
-- Giá trị `"spi"` là tên logic của named interface; nó không phải tên đầy đủ của package Java.
-- Annotation cần nằm ở cấp package. Đặt annotation trong một lớp thông thường không thay thế cho khai báo package-level đang thực hiện ở đây.
-- Không đưa lớp triển khai, repository hoặc chi tiết lưu trữ vào package hợp đồng nếu module khác không cần phụ thuộc vào chúng.
+- The file must be named exactly `package-info.java` and reside in the directory corresponding to the declared package.
+- The name in the `package` statement must match the actual package of the exposed types.
+- The value `"spi"` is the logical name of the named interface; it is not the fully qualified Java package name.
+- The annotation must be at the package level. Placing the annotation on a regular class does not replace the package-level declaration used here.
+- Do not put implementation classes, repositories, or persistence details into the contract package if other modules do not need to depend on them.
 
-Nếu package đã có `package-info.java` để chứa tài liệu hoặc annotation khác, hãy bổ sung `@NamedInterface` vào file hiện có và giữ nguyên câu lệnh package cùng các metadata hợp lệ.
+If the package already has a `package-info.java` file for documentation or other annotations, add `@NamedInterface` to the existing file while preserving the package statement and valid metadata.
 
-## 3. Khai báo phụ thuộc từ module tiêu thụ
+## 3. Declaring dependencies from the consuming module
 
-Sau khi `inventory` công khai named interface `spi`, module `order` có thể giới hạn phụ thuộc của mình vào giao diện đó. Đặt khai báo `@ApplicationModule` trong `package-info.java` của module `order`:
+After `inventory` exposes the `spi` named interface, the `order` module can restrict its dependency to that interface. Place the `@ApplicationModule` declaration in the `package-info.java` of the `order` module:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -109,16 +109,16 @@ Sau khi `inventory` công khai named interface `spi`, module `order` có thể g
 package com.acme.shop.order;
 ```
 
-Cú pháp `inventory::spi` gồm hai phần:
+The `inventory::spi` syntax has two parts:
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 |---|---|
-| `inventory` | Tên module được phụ thuộc đến |
-| `spi` | Tên named interface mà module đó công khai |
+| `inventory` | Name of the module being depended on |
+| `spi` | Name of the named interface exposed by that module |
 
-Đây là tên module và tên giao diện trong mô hình Spring Modulith, không phải tên package đầy đủ `com.acme.shop.inventory.spi`.
+These are the module name and interface name in the Spring Modulith model, not the full package name `com.acme.shop.inventory.spi`.
 
-Một lớp trong module `order` có thể sử dụng hợp đồng như sau:
+A class in the `order` module can use the contract as follows:
 
 ```java
 package com.acme.shop.order;
@@ -142,9 +142,9 @@ class OrderService {
 }
 ```
 
-`OrderService` phụ thuộc vào hợp đồng `StockReservation`. Nó không cần biết module `inventory` lưu dữ liệu bằng repository nào hoặc triển khai việc giữ hàng ra sao. Cách tổ chức này giúp module sở hữu quyền thay đổi phần nội bộ mà không buộc module tiêu thụ phải thay đổi theo.
+`OrderService` depends on the `StockReservation` contract. It does not need to know which repository the `inventory` module uses to store data or how stock reservation is implemented. This organization gives the owning module the freedom to change its internals without forcing consuming modules to change as well.
 
-Nếu module cần sử dụng nhiều named interface hoặc module khác, khai báo các giá trị tương ứng trong `allowedDependencies`, ví dụ:
+If a module needs to use multiple named interfaces or other modules, declare the corresponding values in `allowedDependencies`, for example:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -156,11 +156,11 @@ Nếu module cần sử dụng nhiều named interface hoặc module khác, khai
 package com.acme.shop.order;
 ```
 
-Chỉ thêm những phụ thuộc mà luồng nghiệp vụ thực sự cần. Khai báo này giúp ý định phụ thuộc của module được thể hiện rõ và có thể kiểm chứng tự động.
+Only add the dependencies that the business flow actually requires. This declaration makes the module's dependency intent explicit and automatically verifiable.
 
-## 4. Kiểm chứng ranh giới module
+## 4. Verifying module boundaries
 
-Sau khi khai báo named interface và phụ thuộc, hãy dùng `ApplicationModules.verify()` để kiểm tra cấu trúc module. Ví dụ với JUnit:
+After declaring named interfaces and dependencies, use `ApplicationModules.verify()` to check the module structure. Example with JUnit:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -175,49 +175,49 @@ class ModularityTests {
 }
 ```
 
-`ShopApplication` là lớp ứng dụng Spring Boot nằm trong package gốc của ứng dụng. Khi chạy bài kiểm tra, Spring Modulith phân tích package, module, named interface và các phụ thuộc giữa chúng. Nếu một module truy cập package không được công khai hoặc vi phạm quy tắc phụ thuộc đã khai báo, bước xác minh sẽ báo lỗi để bạn xử lý.
+`ShopApplication` is the Spring Boot application class located in the root package of the application. When the test runs, Spring Modulith analyzes packages, modules, named interfaces, and the dependencies between them. If a module accesses an unexposed package or violates declared dependency rules, the verification step reports an error for you to fix.
 
-Khi gặp lỗi, hãy kiểm tra theo thứ tự:
+When an error occurs, check in order:
 
-1. Package chứa hợp đồng có `package-info.java` với `@NamedInterface` hay chưa.
-2. Giá trị tên giao diện trong `@NamedInterface` có khớp với phần sau `::` hay không.
-3. Tên module trong `allowedDependencies` có đúng với tên module Spring Modulith nhận diện hay không.
-4. Module tiêu thụ có đang import một package nội bộ khác ngoài named interface được cho phép hay không.
-5. Các kiểu hợp đồng có mức truy cập Java phù hợp để module khác sử dụng hay không.
+1. Whether the package containing the contract has a `package-info.java` with `@NamedInterface`.
+2. Whether the interface name in `@NamedInterface` matches the part after `::`.
+3. Whether the module name in `allowedDependencies` matches the module name recognized by Spring Modulith.
+4. Whether the consuming module is importing another internal package outside the allowed named interface.
+5. Whether the contract types have suitable Java visibility for other modules to use.
 
-## 5. Lỗi thường gặp
+## 5. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to fix |
 |---|---|---|
-| Annotation không được nhận diện | File đặt sai thư mục hoặc câu lệnh `package` không khớp | Đặt `package-info.java` trong đúng thư mục package và kiểm tra tên package |
-| Không tìm thấy named interface | Tên trong `allowedDependencies` khác giá trị của `@NamedInterface` | Đồng bộ tên, ví dụ dùng `spi` ở cả hai nơi |
-| Khai báo `com.acme.shop.inventory.spi` sau dấu `::` | Nhầm tên package Java với định danh module và named interface | Dùng dạng `inventory::spi` |
-| Module vẫn truy cập lớp nội bộ | Mã tiêu thụ import package khác nằm trong module được phụ thuộc | Chuyển hợp đồng cần chia sẻ vào named interface và giới hạn phụ thuộc theo hợp đồng đó |
-| Không thể sử dụng kiểu từ module khác | Kiểu Java có mức truy cập không phù hợp, chẳng hạn lớp top-level package-private | Công khai các kiểu hợp đồng cần thiết bằng `public` |
-| Named interface chứa quá nhiều chi tiết | Package công khai đang trộn hợp đồng với triển khai | Chỉ giữ kiểu và thao tác cần cho module tiêu thụ; chuyển chi tiết triển khai về package nội bộ |
+| Annotation not recognized | File placed in the wrong directory or `package` statement mismatch | Place `package-info.java` in the right package directory and verify the package name |
+| Named interface not found | Name in `allowedDependencies` differs from `@NamedInterface` value | Align the names, e.g., use `spi` in both places |
+| Declaring `com.acme.shop.inventory.spi` after `::` | Confusing Java package name with module and named interface identifiers | Use the `inventory::spi` form |
+| Module still accesses internal class | Consuming code imports another package inside the target module | Move the shared contract into a named interface and restrict dependencies to that contract |
+| Cannot use type from another module | Java type has unsuitable visibility, such as a package-private top-level class | Make the required contract types `public` |
+| Named interface contains too many details | Exposed package mixes contracts with implementations | Keep only types and operations needed by consuming modules; move implementation details to internal packages |
 
-Một điểm dễ nhầm là `@NamedInterface` không tự biến mọi lớp trong module thành API công khai. Annotation đánh dấu package trong mô hình Spring Modulith; quy tắc truy cập của ngôn ngữ Java vẫn có hiệu lực. Tương tự, việc một package được đánh dấu không có nghĩa mọi module đều nên phụ thuộc vào nó. Module tiêu thụ vẫn cần khai báo phụ thuộc phù hợp với thiết kế của ứng dụng.
+A common misconception is that `@NamedInterface` automatically turns every class in a module into a public API. The annotation marks a package in the Spring Modulith model; Java language access rules still apply. Similarly, marking a package does not mean every module should depend on it. Consuming modules still need to declare dependencies that fit the application's design.
 
-## 6. Bài tập thực hành
+## 6. Hands-on exercise
 
-Bạn có module `payment` với package `com.acme.shop.payment.contract`. Module `checkout` cần sử dụng `PaymentProcessor` và `PaymentResult`, trong khi phần triển khai thanh toán nằm trong `payment.internal`.
+You have a `payment` module with the package `com.acme.shop.payment.contract`. The `checkout` module needs to use `PaymentProcessor` and `PaymentResult`, while the payment implementation resides in `payment.internal`.
 
-Hãy thực hiện các yêu cầu sau:
+Complete the following steps:
 
-1. Tạo `package-info.java` trong package `com.acme.shop.payment.contract` và khai báo named interface tên `contract`.
-2. Đảm bảo `PaymentProcessor` và `PaymentResult` là các kiểu công khai mà `checkout` cần sử dụng.
-3. Khai báo module `checkout` chỉ phụ thuộc vào `payment::contract` cho hợp đồng thanh toán.
-4. Chạy bài kiểm tra `ApplicationModules.of(ShopApplication.class).verify()`.
-5. Thử import một kiểu thuộc `payment.internal` từ `checkout` và quan sát kết quả xác minh để hiểu ranh giới được bảo vệ như thế nào.
+1. Create `package-info.java` in the `com.acme.shop.payment.contract` package and declare a named interface named `contract`.
+2. Ensure `PaymentProcessor` and `PaymentResult` are public types that `checkout` needs to use.
+3. Declare that the `checkout` module depends only on `payment::contract` for the payment contract.
+4. Run the `ApplicationModules.of(ShopApplication.class).verify()` test.
+5. Try importing a type from `payment.internal` in `checkout` and observe the verification output to understand how boundaries are enforced.
 
-Khai báo package-level ở bước đầu có dạng:
+The package-level declaration in the first step looks like:
 
 ```java
 @org.springframework.modulith.NamedInterface("contract")
 package com.acme.shop.payment.contract;
 ```
 
-Và module `checkout` khai báo phụ thuộc:
+And the `checkout` module declares the dependency:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -226,8 +226,8 @@ Và module `checkout` khai báo phụ thuộc:
 package com.acme.shop.checkout;
 ```
 
-Khi hoàn thành, `checkout` chỉ cần biết hợp đồng thanh toán. Module `payment` có thể thay đổi repository hoặc lớp triển khai nội bộ mà không làm lộ các chi tiết đó qua named interface.
+When completed, `checkout` only needs to know about the payment contract. The `payment` module can change its repository or internal implementation classes without exposing those details through the named interface.
 
-## 7. Ghi nhớ
+## 7. Key takeaways
 
-`@NamedInterface` đặt trong `package-info.java` giúp Spring Modulith nhận diện một package con là giao diện có tên được module sở hữu công khai. Tên này được module tiêu thụ tham chiếu qua cú pháp `moduleName::interfaceName` trong `allowedDependencies`. Kết hợp khai báo rõ ràng với `ApplicationModules.verify()`, bạn có thể giữ hợp đồng nghiệp vụ ổn định, giới hạn phụ thuộc vào API cần thiết và phát hiện sớm việc một module truy cập vào phần nội bộ của module khác.
+Placing `@NamedInterface` in `package-info.java` helps Spring Modulith recognize a sub-package as a named interface exposed by the owning module. Consuming modules reference this name via the `moduleName::interfaceName` syntax in `allowedDependencies`. Combining explicit declarations with `ApplicationModules.verify()`, you can keep business contracts stable, restrict dependencies to the required API, and catch early when one module accesses another module's internals.

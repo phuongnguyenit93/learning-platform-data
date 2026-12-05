@@ -1,22 +1,22 @@
-# Quản lý chỉ mục riêng cho scope và collection trong Spring Data Couchbase
+# Managing Indexes per Scope and Collection in Spring Data Couchbase
 
-Một ứng dụng Spring Data Couchbase có thể sử dụng cùng một bucket để lưu đơn hàng, khách hàng, sự kiện và dữ liệu lịch sử. Những document đó thường được chia vào nhiều **scope** và **collection**. Khi một repository query chạy chậm hoặc báo không có chỉ mục phù hợp, chỉ kiểm tra “bucket đã có index chưa?” là chưa đủ: **chỉ mục SQL++ được định nghĩa trên một keyspace cụ thể**, nên phải biết chính xác query đang đọc collection nào.
+A Spring Data Couchbase application may use the same bucket to store orders, customers, events, and historical data. Those documents are often separated into multiple **scopes** and **collections**. When a repository query runs slowly or reports no matching index, checking "does the bucket have an index?" is not enough: **SQL++ indexes are defined on a specific keyspace**, so you must know the exact collection the query reads.
 
-Bài thuộc chương **Chỉ mục** của module **SPRING_DATA_COUCHBASE**, tập trung vào cách quản lý index theo bucket/scope/collection khi xây dựng tầng truy cập bằng document mapping, repository, `CouchbaseTemplate` và SQL++. Các quyết định về vị trí tạo index còn ảnh hưởng đến hiệu năng, quyền truy cập, khả năng triển khai, vận hành, xử lý TTL, CAS, giao dịch và lựa chọn API reactive.
+This lesson belongs to the **Indexes** chapter of the **SPRING_DATA_COUCHBASE** module, focusing on managing indexes per bucket/scope/collection when building the access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++. Decisions about where indexes are placed also impact performance, access permissions, deployability, operations, TTL handling, CAS, transactions, and reactive API choices.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt vai trò của **bucket**, **scope**, **collection** và **document ID**; nhận diện keyspace mà Query Service thực sự truy vấn.
-2. Viết SQL++ `CREATE INDEX`, `CREATE PRIMARY INDEX` và `EXPLAIN` với đường dẫn collection đầy đủ.
-3. Dùng `system:indexes` để kiểm tra index theo bộ ba `bucket_id`, `scope_id`, `keyspace_id`, không nhầm các collection cùng tên.
-4. Ánh xạ entity/repository Spring Data Couchbase tới đúng scope và collection, đồng thời phân biệt truy vấn SQL++ với thao tác KV theo document ID.
-5. Tổ chức vòng đời index từ development đến production: quyền, version DDL, thứ tự chuyển dữ liệu, trạng thái build, xác nhận truy vấn, thu hồi index cũ và theo dõi chi phí.
+1. Distinguish the roles of **bucket**, **scope**, **collection**, and **document ID**; identify the exact keyspace the Query Service actually queries.
+2. Write SQL++ `CREATE INDEX`, `CREATE PRIMARY INDEX`, and `EXPLAIN` using full collection paths.
+3. Use `system:indexes` to inspect indexes by the triple `bucket_id`, `scope_id`, `keyspace_id`, avoiding confusion between same-named collections.
+4. Map Spring Data Couchbase entities/repositories to the right scope and collection, while distinguishing SQL++ queries from KV operations by document ID.
+5. Organize the index lifecycle from development to production: permissions, DDL versioning, data migration ordering, build status, query verification, retiring old indexes, and cost monitoring.
 
-## 2. Bucket, scope và collection là những ranh giới gì?
+## 2. What Boundaries Do Bucket, Scope, and Collection Define?
 
-Couchbase tổ chức dữ liệu theo cấu trúc:
+Couchbase organizes data in this hierarchy:
 
 ```text
 Cluster
@@ -30,31 +30,31 @@ Cluster
         └── collection: order_events
 ```
 
-Trong ví dụ:
+In this example:
 
-| Thành phần | Ý nghĩa | Giá trị |
+| Component | Meaning | Value |
 | --- | --- | --- |
-| Bucket | Đơn vị tổ chức/lưu trữ dữ liệu, có cấu hình tài nguyên và chính sách liên quan | `commerce` |
-| Scope | Không gian nhóm các collection, giúp tổ chức miền dữ liệu và phạm vi quản trị | `sales`, `archive` |
-| Collection | Tập document được truy cập độc lập trong bucket/scope | `orders`, `order_events` |
-| Document ID | Khóa định danh một document **trong collection** | `order::1001` |
+| Bucket | Storage and resource organization unit with associated policies | `commerce` |
+| Scope | Namespace grouping collections to organize data domains and management boundaries | `sales`, `archive` |
+| Collection | Independently accessed set of documents within a bucket/scope | `orders`, `order_events` |
+| Document ID | Key identifying a document **within a collection** | `order::1001` |
 
-Đường dẫn đầy đủ của hai collection đơn hàng:
+Full paths of the two order collections:
 
 ```text
 commerce.sales.orders
 commerce.archive.orders
 ```
 
-Chúng có **cùng tên collection** nhưng là **hai keyspace khác nhau**. Có thể có document cùng ID `order::1001` ở cả hai vì không gian khóa KV thuộc về từng collection; điều đó không khiến chúng là cùng một document.
+They share the **same collection name**, yet are **two distinct keyspaces**. Both can hold a document with ID `order::1001` because the KV key namespace belongs to each collection; that does not make them the same document.
 
-**Hệ quả với index:** Chỉ mục trên `commerce.sales.orders` không lập chỉ mục các document của `commerce.archive.orders`, dù cấu trúc JSON của hai nơi hoàn toàn giống nhau. Cũng không có chuyện tạo một index trên `commerce.sales.orders` rồi tự động áp dụng cho mọi collection trong scope `sales`.
+**Consequence for indexes:** An index on `commerce.sales.orders` does not index documents in `commerce.archive.orders`, even if their JSON structures are identical. Nor does creating an index on `commerce.sales.orders` automatically apply to every collection in the `sales` scope.
 
-> Trong SQL++ của Couchbase, khi đề cập một index cho nghiệp vụ, hãy ghi rõ **index của collection nào**, không chỉ nói “index trong bucket commerce”.
+> In Couchbase SQL++, when referring to an index for a feature, always state **which collection the index belongs to**, rather than saying "an index in the commerce bucket."
 
-### 2.1. Mối quan hệ với collection mặc định
+### 2.1. Relationship with the Default Collection
 
-Các bucket trong mô hình collection có scope và collection mặc định tên `_default`. Ví dụ một keyspace đầy đủ:
+Buckets in the collections model have a default scope and collection named `_default`. Example of a full keyspace path:
 
 ```sql
 SELECT META(d).id AS id
@@ -62,11 +62,11 @@ FROM `commerce`.`_default`.`_default` AS d
 LIMIT 10;
 ```
 
-Ứng dụng cũ có thể dùng cách truy vấn bucket mà ngầm làm việc với collection mặc định, trong khi ứng dụng mới dùng `commerce.sales.orders`. Đừng suy đoán hai cách trỏ tới cùng dữ liệu: trước khi di chuyển repository hay tạo index, phải kiểm tra **keyspace thực tế** mà SDK/framework đang sử dụng và phiên bản Couchbase được triển khai.
+Legacy applications may query a bucket while implicitly targeting the default collection, whereas newer applications use `commerce.sales.orders`. Never assume both point to the same data: before migrating repositories or creating indexes, verify **the actual keyspace** used by the SDK/framework and your deployed Couchbase version.
 
-## 3. Document và ba mẫu truy vấn của cùng một ứng dụng
+## 3. Documents and Three Query Patterns in One Application
 
-Giả sử một đơn hàng đang hoạt động trong `commerce.sales.orders` có ID `order::1001`:
+Suppose an active order in `commerce.sales.orders` has ID `order::1001`:
 
 ```json
 {
@@ -79,7 +79,7 @@ Giả sử một đơn hàng đang hoạt động trong `commerce.sales.orders` 
 }
 ```
 
-Một sự kiện thuộc `commerce.sales.order_events` có ID `event::3001`:
+An event in `commerce.sales.order_events` has ID `event::3001`:
 
 ```json
 {
@@ -91,11 +91,11 @@ Một sự kiện thuộc `commerce.sales.order_events` có ID `event::3001`:
 }
 ```
 
-Một đơn hàng lịch sử ở `commerce.archive.orders` có thể có cấu trúc giống đơn hàng đang hoạt động, nhưng truy vấn đọc từ keyspace lịch sử. Trong ví dụ, các trường thời gian dùng chuỗi ISO-8601 UTC được chuẩn hóa; dự án dùng `Instant` và converter cần kiểm tra giá trị JSON thật trước khi xây index range hoặc sort.
+An archived order in `commerce.archive.orders` may have the same structure as an active order, yet queries read from the historical keyspace. In these examples, timestamp fields use normalized UTC ISO-8601 strings; projects using `Instant` and converters must check the real JSON value before building range or sort indexes.
 
-Ba mục đích truy vấn:
+Three query goals:
 
-**A — Liệt kê đơn đang hoạt động của tenant theo trạng thái:**
+**A — List active orders for a tenant by status:**
 
 ```sql
 SELECT META(o).id AS orderId, o.status, o.createdAt, o.total
@@ -106,7 +106,7 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-**B — Liệt kê sự kiện của một đơn:**
+**B — List events for an order:**
 
 ```sql
 SELECT META(e).id AS eventId, e.orderId, e.eventType, e.eventTime
@@ -115,7 +115,7 @@ WHERE e.orderId = "order::1001"
 ORDER BY e.eventTime DESC;
 ```
 
-**C — Tra cứu đơn ở scope lịch sử:**
+**C — Look up orders in the archive scope:**
 
 ```sql
 SELECT META(o).id AS orderId, o.status, o.createdAt
@@ -125,13 +125,13 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Tuy cả ba truy vấn đều ở bucket `commerce`, chúng đọc **ba collection khác nhau**. Một index ghép theo `tenantId` và `createdAt` ở collection A không giúp được B hoặc C.
+Although all three queries live in bucket `commerce`, they read **three different collections**. A composite index on `tenantId` and `createdAt` in collection A does not help B or C.
 
-## 4. Tạo index trên đúng collection bằng SQL++
+## 4. Creating Indexes on the Right Collection with SQL++
 
-### 4.1. Đường dẫn keyspace đầy đủ
+### 4.1. Full Keyspace Path
 
-Cú pháp thiết kế phổ biến:
+Common design syntax:
 
 ```sql
 CREATE INDEX index_name
@@ -140,12 +140,12 @@ ON `bucket_name`.`scope_name`.`collection_name`(
 );
 ```
 
-Trong phần DDL của quy trình triển khai, nên dùng đường dẫn keyspace đầy đủ để tránh phụ thuộc vào **query context** hiện tại. Dấu backtick bao quanh tên bucket/scope/collection là cách trích dẫn identifier trong SQL++; đặc biệt hữu ích nếu tên trùng từ dành riêng hoặc có ký tự cần escape.
+In deployment DDL, prefer full keyspace paths to avoid depending on the current **query context**. Backticks surrounding bucket/scope/collection names quote identifiers in SQL++; this is especially helpful if names match reserved words or contain characters needing escaping.
 
-Index cho ba trường hợp vừa nêu:
+Indexes for the three cases above:
 
 ```sql
--- A: đơn đang hoạt động
+-- A: active orders
 CREATE INDEX ix_sales_orders_tenant_status_created
 ON `commerce`.`sales`.`orders`(
     `tenantId`,
@@ -153,14 +153,14 @@ ON `commerce`.`sales`.`orders`(
     `createdAt` DESC
 );
 
--- B: sự kiện đơn hàng
+-- B: order events
 CREATE INDEX ix_sales_events_order_time
 ON `commerce`.`sales`.`order_events`(
     `orderId`,
     `eventTime` DESC
 );
 
--- C: đơn hàng lịch sử
+-- C: archived orders
 CREATE INDEX ix_archive_orders_tenant_created
 ON `commerce`.`archive`.`orders`(
     `tenantId`,
@@ -168,35 +168,35 @@ ON `commerce`.`archive`.`orders`(
 );
 ```
 
-Tên index ở đây được chọn để dễ nhận ra môi trường/nghiệp vụ, nhưng **chính keyspace của lệnh `ON`** mới xác định document nào được lập chỉ mục. Đừng chỉ dựa vào tên có chuỗi `archive` hay `sales`; tên chỉ là quy ước do đội phát triển đặt.
+Index names here are chosen to clearly identify environment/domain, yet **the keyspace in the `ON` clause** is what determines which documents are indexed. Never rely only on a name containing `archive` or `sales`; names are just team conventions.
 
-### 4.2. Primary index cũng thuộc một keyspace cụ thể
+### 4.2. Primary Indexes Also Belong to a Specific Keyspace
 
-Để thí nghiệm truy vấn SQL++ tổng quát trong môi trường phát triển:
+To experiment with general SQL++ queries in a development environment:
 
 ```sql
 CREATE PRIMARY INDEX ix_sales_orders_primary
 ON `commerce`.`sales`.`orders`;
 ```
 
-Primary index này thuộc **collection `sales.orders`**, không thuộc mọi collection trong scope `sales` hay mọi scope của bucket `commerce`. Không tạo primary index hàng loạt chỉ để “cho mọi query chạy được” trên production: nó có thể làm các query thiếu secondary index phù hợp quét quá nhiều document.
+This primary index belongs to **collection `sales.orders`**, not to every collection in scope `sales` or every scope in bucket `commerce`. Do not create primary indexes everywhere just to "make every query run" in production: it can cause queries lacking proper secondary indexes to scan huge numbers of documents.
 
-**Khác với primary index:** thao tác `findById("order::1001")` theo document ID thường dùng đường KV; nó không cần SQL++ primary index hay secondary index. Việc thêm `@Id` vào Java entity cũng không tự yêu cầu tạo primary index SQL++.
+**Distinct from primary index:** `findById("order::1001")` by document ID normally uses the KV path; it needs neither a SQL++ primary index nor a secondary index. Adding `@Id` to a Java entity also does not automatically require creating a SQL++ primary index.
 
-### 4.3. Một scope không đồng nghĩa một index chung
+### 4.3. One Scope Does Not Mean One Shared Index
 
-Có thể muốn tạo một index cho mọi collection chứa `tenantId` dưới scope `sales`. Couchbase không hoạt động theo cách một `CREATE INDEX` duy nhất tự phủ tất cả collection. Thay vào đó:
+You might wish to create one index for every collection containing `tenantId` under scope `sales`. Couchbase does not let a single `CREATE INDEX` automatically span all collections. Instead:
 
-1. Liệt kê chính xác những collection có truy vấn cần index.
-2. Viết DDL tương ứng cho từng keyspace.
-3. Tạo và kiểm tra theo từng collection.
-4. Xác nhận truy vấn từ repository/template của từng loại document.
+1. List the exact collections whose queries need indexes.
+2. Write corresponding DDL for each keyspace.
+3. Create and verify per collection.
+4. Validate queries from repositories/templates for each document type.
 
-Không nhất thiết tạo cùng một index cho mọi collection: `orders` cần index theo `tenantId/status/createdAt`, còn `order_events` có thể cần `orderId/eventTime`. Thiết kế theo **truy vấn và tính chất dữ liệu của từng collection**, không theo một “mẫu index chung của scope”.
+You should not necessarily create identical indexes on every collection: `orders` needs `(tenantId, status, createdAt)`, whereas `order_events` may need `(orderId, eventTime)`. Design around **each collection's queries and data characteristics**, not a "scope-wide template index."
 
-## 5. Query context và các đường dẫn tương đối
+## 5. Query Context and Relative Paths
 
-SQL++ có cơ chế query context giúp những tên keyspace tương đối được diễn giải trong một bucket/scope đã chọn. Vì vậy một câu như:
+SQL++ has a query context mechanism that resolves relative keyspace names against a selected bucket/scope. Thus a statement like:
 
 ```sql
 SELECT META(o).id AS id, o.status
@@ -204,24 +204,24 @@ FROM orders AS o
 WHERE o.status = "PAID";
 ```
 
-có thể được hiểu theo context đang dùng. Nếu context là `commerce.sales`, mục tiêu có thể là `commerce.sales.orders`; nếu context chuyển thành `commerce.archive`, cùng tên `orders` sẽ chỉ một collection khác.
+is interpreted according to the active context. If the context is `commerce.sales`, the target is `commerce.sales.orders`; if the context switches to `commerce.archive`, the exact same name `orders` points to a different collection.
 
-Điều đó dễ gây nhầm lẫn trong:
+This easily causes confusion in:
 
-- SQL++ chạy thủ công trên Query Workbench.
-- Lệnh `Cluster.query(...)` qua Java SDK, nơi query context là một phần cấu hình thực thi.
-- Truy vấn động được dựng bởi service hoặc `CouchbaseTemplate`.
-- Code migration sử dụng tên collection tương đối.
+- Manual SQL++ executed in Query Workbench.
+- `Cluster.query(...)` calls via the Java SDK, where query context is part of execution options.
+- Dynamic queries built by services or `CouchbaseTemplate`.
+- Migration scripts using relative collection names.
 
-**Khuyến nghị:** Với DDL/migration và khi điều tra một query lỗi, ưu tiên sử dụng **tên ba phần** `bucket.scope.collection` trong SQL++ để biết chắc collection nào đang được truy vấn. Nếu ứng dụng chủ đích dùng query context, cấu hình đó phải được ghi rõ, kiểm thử và theo dõi.
+**Recommendation:** For DDL/migrations and when investigating failing queries, prefer **three-part names** `bucket.scope.collection` in SQL++ so there is zero ambiguity about which collection is queried. If an application intentionally uses query context, document, test, and monitor that configuration explicitly.
 
-Không nên kết luận “index thiếu” chỉ từ một câu SQL++ tương đối khi chưa biết câu đó đang chạy trong context nào.
+Never conclude "the index is missing" from a relative SQL++ statement without verifying which query context it ran in.
 
-## 6. Kiểm tra catalog `system:indexes` theo bucket, scope, collection
+## 6. Inspecting the `system:indexes` Catalog by Bucket, Scope, and Collection
 
-Một lỗi vận hành phổ biến: lệnh kiểm tra chỉ mục trả tên `ix_orders_tenant_created`, nên nhóm cho rằng index đã sẵn sàng — nhưng index ấy nằm ở **scope khác**. Để tránh nhầm, phải lọc catalog theo đầy đủ keyspace.
+A common operational mistake: an index check returns `ix_orders_tenant_created`, so the team assumes the index is ready—when that index actually lives in a **different scope**. To avoid mix-ups, filter the catalog by the full keyspace.
 
-### 6.1. Kiểm tra một collection cụ thể
+### 6.1. Inspecting a Specific Collection
 
 ```sql
 SELECT name,
@@ -238,22 +238,22 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "orders";
 ```
 
-Đọc từng trường:
+Reading each field:
 
-| Trường catalog | Dùng để làm gì? |
+| Catalog Field | Purpose |
 | --- | --- |
-| `bucket_id` | Xác nhận bucket mà index thuộc về |
-| `scope_id` | Xác nhận scope cụ thể |
-| `keyspace_id` | Xác nhận collection cụ thể |
-| `name` | Tên index dùng để tìm trong kế hoạch/trạng thái |
-| `state` | Trạng thái build/sẵn sàng, thường cần `online` để phục vụ query |
-| `is_primary` | Phân biệt primary index và secondary index |
-| `index_key` | Danh sách biểu thức/khóa theo thứ tự thực tế |
-| `condition` | Predicate của partial index, nếu có |
+| `bucket_id` | Confirms which bucket the index belongs to |
+| `scope_id` | Confirms the specific scope |
+| `keyspace_id` | Confirms the specific collection |
+| `name` | Index name used to locate it in plans/status |
+| `state` | Build/readiness state; typically needs `online` to serve queries |
+| `is_primary` | Distinguishes primary indexes from secondary indexes |
+| `index_key` | List of key expressions in actual order |
+| `condition` | Partial index predicate, if any |
 
-Cần chú ý khi chạy catalog query: quyền truy cập metadata, phiên bản Couchbase và topology có thể ảnh hưởng những thông tin được xem; nếu truy vấn thiếu quyền, kiểm tra tài khoản và privilege phù hợp thay vì kết luận index không tồn tại.
+Note when running catalog queries: metadata permissions, Couchbase version, and cluster topology can affect what is visible; if a query lacks privileges, check the account and permissions rather than concluding the index does not exist.
 
-### 6.2. Kiểm tra các collection cùng tên ở hai scope
+### 6.2. Inspecting Same-Named Collections Across Two Scopes
 
 ```sql
 SELECT bucket_id, scope_id, keyspace_id, name, state, index_key
@@ -263,25 +263,25 @@ WHERE bucket_id = "commerce"
   AND scope_id IN ["sales", "archive"];
 ```
 
-Không lọc theo `scope_id` có thể khiến một dòng index của `archive.orders` bị hiểu nhầm là index của `sales.orders`. Với hệ thống có nhiều bucket hoặc nhiều môi trường, hãy ghi cả cluster/environment trong nhật ký kiểm tra ngoài các trường metadata này.
+Omitting `scope_id` from the filter can cause an index row for `archive.orders` to be mistaken for an index on `sales.orders`. In multi-bucket or multi-environment systems, record cluster/environment in inspection logs alongside these metadata fields.
 
-### 6.3. So sánh định nghĩa thực với DDL dự kiến
+### 6.3. Comparing Actual Definition Against Expected DDL
 
-Sau khi tạo index, đối chiếu:
+After creating an index, verify:
 
-- Đúng keyspace? `commerce.sales.orders` hay `commerce.archive.orders`?
-- Đúng tên index? Có index gần giống nhau do lần triển khai cũ không?
-- Đúng thứ tự `index_key`? Ví dụ `tenantId, status, createdAt DESC`.
-- Có predicate `condition` ngoài dự kiến không? Nó có thể loại bỏ một số document.
-- Index đã `online` chưa? Nếu chưa, phải chẩn đoán quá trình build.
+- Right keyspace? `commerce.sales.orders` or `commerce.archive.orders`?
+- Right index name? Are there similar indexes left over from an earlier deployment?
+- Right `index_key` order? For example, `tenantId, status, createdAt DESC`.
+- Any unexpected `condition` predicate? It could exclude some documents.
+- Is the index `online`? If not, diagnose the build process.
 
-Một lệnh tạo index được chấp nhận **không bảo đảm** index đã online và optimizer có thể sử dụng ngay, đặc biệt với collection lớn.
+An accepted index creation command **does not guarantee** the index is already online and immediately usable by the optimizer, especially on large collections.
 
-## 7. Spring Data Couchbase ánh xạ entity đến collection nào?
+## 7. Which Collection Does Spring Data Couchbase Map an Entity To?
 
-### 7.1. Entity cho đơn hàng đang hoạt động
+### 7.1. Entity for Active Orders
 
-Ví dụ ánh xạ:
+Mapping example:
 
 ```java
 import java.time.Instant;
@@ -304,15 +304,15 @@ public class SalesOrder {
     private Instant createdAt;
     private long total;
 
-    // Constructor, getter, setter được lược bỏ.
+    // Constructors, getters, setters omitted.
 }
 ```
 
-Trong cấu hình minh họa, bucket được xác định ở lớp cấu hình Couchbase của ứng dụng (ví dụ `commerce`). Hai annotation `@Scope("sales")` và `@Collection("orders")` thể hiện phạm vi lưu entity trong mô hình Spring Data Couchbase hỗ trợ mapping theo scope/collection.
+In this illustrative configuration, the bucket is configured in the application's Couchbase configuration class (e.g., `commerce`). `@Scope("sales")` and `@Collection("orders")` define the storage location in Spring Data Couchbase's scope/collection mapping model.
 
-**Không được bỏ qua bucket trong cấu hình runtime.** Một entity có `@Scope("sales")` và `@Collection("orders")` không tự chứng minh repository đang dùng bucket `commerce`; bucket đến từ cấu hình/operations mapping hiện hành.
+**Do not overlook the bucket in runtime config.** Having `@Scope("sales")` and `@Collection("orders")` on an entity does not by itself prove the repository uses bucket `commerce`; the bucket comes from active configuration/operations mapping.
 
-### 7.2. Entity cho sự kiện là một collection khác
+### 7.2. Entity for Events Lives in a Different Collection
 
 ```java
 import java.time.Instant;
@@ -334,15 +334,15 @@ public class OrderEvent {
     private String eventType;
     private Instant eventTime;
 
-    // Constructor, getter, setter được lược bỏ.
+    // Constructors, getters, setters omitted.
 }
 ```
 
-Entity này ở **cùng scope** với `SalesOrder` nhưng **khác collection**. Dù cả hai có `tenantId`, một index theo `tenantId` được tạo ở collection `orders` không giúp truy vấn `order_events`.
+This entity is in the **same scope** as `SalesOrder` yet in a **different collection**. Even though both have `tenantId`, an index on `tenantId` created in `orders` does not help queries against `order_events`.
 
-Nếu có class riêng cho dữ liệu lưu trữ, ví dụ `ArchivedOrder` với `@Scope("archive")` và `@Collection("orders")`, repository của nó làm việc với keyspace khác. Khi triển khai migration từ scope `sales` sang `archive`, cần chuẩn bị index của cả hai nơi trong giai đoạn chuyển tiếp.
+If you have a separate class for archived data, such as `ArchivedOrder` with `@Scope("archive")` and `@Collection("orders")`, its repository targets a different keyspace. When migrating from scope `sales` to `archive`, prepare indexes in both places during the transition window.
 
-### 7.3. Repository query và SQL++ thực tế
+### 7.3. Repository Queries and Actual SQL++
 
 ```java
 import java.util.List;
@@ -358,20 +358,20 @@ public interface SalesOrderRepository
 }
 ```
 
-Phương thức tìm theo thuộc tính thường được chuyển thành truy vấn SQL++; Query Service cần index trên đúng collection đã được repository ánh xạ. Nó có thể thêm điều kiện phân biệt entity, ví dụ `_class`, tùy metadata và cách cấu hình mapping.
+Property-based query methods are normally translated into SQL++; the Query Service needs an index on the exact collection mapped by the repository. It may add an entity discriminator condition, such as `_class`, depending on metadata and mapping configuration.
 
-Vì vậy, khi repository không dùng index dù SQL++ viết tay có thể dùng, hãy kiểm tra:
+Therefore, when a repository fails to use an index even though hand-written SQL++ can, check:
 
-1. Repository đang liên kết đến entity/class nào?
-2. Bucket thực sự là gì, scope/collection runtime là gì?
-3. SQL++ được tạo có thêm bộ lọc kiểu hay projection toàn entity không?
-4. Index theo đúng keyspace và field JSON đang được truy vấn có `online` chưa?
+1. Which entity/class is the repository bound to?
+2. What are the actual runtime bucket, scope, and collection?
+3. Does the generated SQL++ add a type filter or full-entity projection?
+4. Is the index on the exact keyspace and queried JSON fields `online`?
 
-Không suy luận keyspace từ tên repository hoặc package; lấy từ cấu hình và **truy vấn thực tế**.
+Never infer a keyspace from repository or package names; verify it from configuration and **actual executed queries**.
 
-### 7.4. `@Query` và `CouchbaseTemplate`
+### 7.4. `@Query` and `CouchbaseTemplate`
 
-Một ví dụ `@Query` trong repository:
+A `@Query` example in a repository:
 
 ```java
 import java.util.List;
@@ -387,17 +387,17 @@ public interface SalesOrderRepository
 }
 ```
 
-`#{#n1ql.selectEntity}` và `#{#n1ql.filter}` hỗ trợ việc chọn các trường/metadata cho mapping và lọc theo loại entity. Chúng không có nghĩa tự tạo GSI và không thay thế bước xác nhận query chạy trên keyspace mong đợi.
+`#{#n1ql.selectEntity}` and `#{#n1ql.filter}` help select fields/metadata for mapping and filter by entity type. They do not auto-create GSIs or replace confirming the query runs against the expected keyspace.
 
-`CouchbaseTemplate` hoặc truy vấn SQL++ qua Java SDK cho phép kiểm soát query linh hoạt. Khi chúng truy cập `commerce.archive.orders` thay vì `commerce.sales.orders`, kế hoạch query và index hữu dụng có thể khác hẳn dù câu `WHERE` giống nhau. Hãy kiểm soát query context/đường dẫn collection trong các query được dựng động.
+`CouchbaseTemplate` or SQL++ via the Java SDK gives flexible query control. When querying `commerce.archive.orders` instead of `commerce.sales.orders`, the query plan and usable indexes can differ completely even with an identical `WHERE` clause. Explicitly control query context/collection paths in dynamically constructed queries.
 
-### 7.5. Reactive repository không thay đổi ranh giới collection
+### 7.5. Reactive Repositories Do Not Change Collection Boundaries
 
-`ReactiveCouchbaseRepository` và reactive template cho phép xử lý I/O bất đồng bộ, nhưng Query/Index Service vẫn truy cập **keyspace được định danh**. Một query reactive không thể tự dùng index của collection khác. Nếu API đọc cùng dữ liệu ở scope lịch sử, phải thiết kế index riêng ở scope lịch sử; chỉ thay kiểu trả về `Flux` không giải quyết được.
+`ReactiveCouchbaseRepository` and reactive templates enable asynchronous I/O and backpressure, yet the Query/Index Service still targets the **named keyspace**. A reactive query cannot borrow an index from another collection. If an API reads equivalent data from the archive scope, design dedicated indexes in the archive scope; changing the return type to `Flux` does not bypass that.
 
-## 8. Dùng `EXPLAIN` để xác nhận index theo đúng keyspace
+## 8. Using `EXPLAIN` to Verify the Index on the Exact Keyspace
 
-Giả sử index `ix_sales_orders_tenant_status_created` đã online ở `commerce.sales.orders`. Phân tích:
+Suppose `ix_sales_orders_tenant_status_created` is online in `commerce.sales.orders`. Analyze:
 
 ```sql
 EXPLAIN
@@ -410,21 +410,21 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Trong kế hoạch, cần tìm:
+In the plan, look for:
 
-| Dấu hiệu | Điều cần xác minh |
+| Indicator | What to Verify |
 | --- | --- |
-| Keyspace/operator scan | Có đang quét `commerce.sales.orders` không? |
-| `IndexScan`, `IndexScan3` hoặc tên operator tương đương | Index được chọn thuộc keyspace này hay index khác? |
-| `spans` | Index có giới hạn theo `tenantId` và `status` không? |
-| `Fetch` | Truy vấn có cần đọc thêm document gốc không? |
-| `Order` | Thứ tự `createdAt DESC` có tận dụng được index không? |
-| `covers` | Index có chứa đủ các trường cho projection được chọn không? |
-| `Limit` | Giới hạn kết quả có được đẩy xuống phù hợp hay không? |
+| Keyspace/scan operator | Is it scanning `commerce.sales.orders`? |
+| `IndexScan`, `IndexScan3`, or equivalent operator name | Does the selected index belong to this keyspace or another? |
+| `spans` | Does the index narrow by `tenantId` and `status`? |
+| `Fetch` | Does the query have to fetch original documents? |
+| `Order` | Does `createdAt DESC` reuse index order? |
+| `covers` | Does the index contain all fields for the selected projection? |
+| `Limit` | Is the result limit pushed down appropriately? |
 
-Tên operator và cấu trúc JSON có thể thay đổi theo phiên bản Couchbase. Việc không thấy index mong đợi có thể là do keyspace khác, predicate không phù hợp, index chưa `online` hoặc optimizer chọn đường truy cập có chi phí thấp hơn.
+Operator names and JSON layout can vary across Couchbase versions. Missing an expected index may stem from a different keyspace, incompatible predicates, an index not yet `online`, or the optimizer choosing a lower-cost access path.
 
-Thực hiện lại cùng một câu truy vấn nhưng đổi `FROM` sang:
+Repeat the exact same query, changing `FROM` to:
 
 ```sql
 EXPLAIN
@@ -437,151 +437,151 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Đây là **một truy vấn khác về mặt keyspace**, không chỉ là “cùng truy vấn đổi dữ liệu”. Index `ix_sales_orders_tenant_status_created` trên `sales.orders` không phải đường truy cập của `archive.orders`. Nếu collection lịch sử cần lọc cả `status` thường xuyên, có thể phải mở rộng index lịch sử hoặc bổ sung một index khác phù hợp.
+This is **a different query in terms of keyspace**, not merely "the same query on different data." `ix_sales_orders_tenant_status_created` on `sales.orders` is not an access path for `archive.orders`. If the archive collection also filters frequently by `status`, you may need to widen the archive index or add another suitable index.
 
-## 9. Tạo và quản lý index theo collection trong production
+## 9. Creating and Managing per-Collection Indexes in Production
 
-Khi hệ thống chuyển từ một collection chung sang nhiều scope/collection, cần coi index là một phần của **kế hoạch di trú và vận hành**, không chỉ là vài câu `CREATE INDEX`.
+When a system moves from a single shared collection to multiple scopes/collections, treat indexes as part of the **migration and operations plan**, not just a few `CREATE INDEX` lines.
 
-### 9.1. Bản kê index theo keyspace
+### 9.1. Index Inventory by Keyspace
 
-Lập bản kê thể hiện **đúng keyspace và mục đích sử dụng**:
+Maintain an inventory showing **exact keyspace and purpose**:
 
-| Keyspace | Truy vấn chính | Index ứng viên | Người sở hữu |
+| Keyspace | Primary Query | Candidate Index | Owner |
 | --- | --- | --- | --- |
-| `commerce.sales.orders` | Danh sách đơn theo tenant + status, mới nhất | `(tenantId,status,createdAt DESC)` | Nhóm dịch vụ đơn hàng |
-| `commerce.sales.order_events` | Lịch sử sự kiện theo order ID | `(orderId,eventTime DESC)` | Nhóm dịch vụ sự kiện |
-| `commerce.archive.orders` | Lịch sử theo tenant và thời gian | `(tenantId,createdAt DESC)` | Nhóm lưu trữ/báo cáo |
+| `commerce.sales.orders` | Order list by tenant + status, newest | `(tenantId,status,createdAt DESC)` | Order service team |
+| `commerce.sales.order_events` | Event history by order ID | `(orderId,eventTime DESC)` | Event service team |
+| `commerce.archive.orders` | History by tenant and time | `(tenantId,createdAt DESC)` | Archive/reporting team |
 
-Đây là **ứng viên thiết kế**, không phải bộ index bắt buộc. Số index thực giữ lại cần dựa trên số liệu scan, `Fetch`, `Order`, latency và chi phí ghi của từng collection.
+These are **design candidates**, not a mandatory index set. The actual indexes kept should be decided by scan counts, `Fetch`, `Order`, latency, and write overhead for each collection.
 
-### 9.2. Quản lý DDL theo môi trường
+### 9.2. Managing DDL by Environment
 
-Ở local/test, Spring Data Couchbase có thể hỗ trợ tạo chỉ mục từ `@QueryIndexed` hoặc `@CompositeQueryIndex` khi `autoIndexCreation()` được bật trên phiên bản/cấu hình tương ứng. Ở production, thường nên quản lý DDL bằng migration hoặc pipeline độc lập:
+In local/test, Spring Data Couchbase can create indexes from `@QueryIndexed` or `@CompositeQueryIndex` when `autoIndexCreation()` is enabled on supported versions/configs. In production, it is usually best to manage DDL via migrations or an independent pipeline:
 
-1. Xác định version DDL, tên keyspace, tên index và truy vấn phụ thuộc.
-2. Kiểm tra collection đích đã tồn tại; nếu chưa, bước chuẩn bị collection phải đi trước DDL.
-3. Dùng tài khoản triển khai có **quyền quản lý index** trên phạm vi thích hợp.
-4. Tạo index, theo dõi build và xác nhận trạng thái khả dụng.
-5. Chạy `EXPLAIN` trên SQL++ thực của repository/template.
-6. Chỉ triển khai/bật tính năng đọc keyspace mới khi index và truy vấn đã sẵn sàng.
-7. Theo dõi sau phát hành; gỡ index cũ khi chắc chắn không còn phụ thuộc.
+1. Specify DDL version, keyspace name, index name, and dependent queries.
+2. Verify the target collection already exists; if not, collection provisioning must precede DDL.
+3. Use a deployment account with **index management privileges** on the appropriate scope.
+4. Create the index, monitor the build, and confirm usable state.
+5. Run `EXPLAIN` on actual SQL++ from repositories/templates.
+6. Deploy/enable features reading the new keyspace only after indexes and queries are ready.
+7. Monitor post-release; drop old indexes once confirmed no dependencies remain.
 
-Tránh cấp quyền tạo/xóa index cho mọi runtime instance chỉ để phục vụ thao tác ở startup. Các quyền cụ thể phụ thuộc cấu hình RBAC và phiên bản Couchbase; nên theo nguyên tắc đặc quyền tối thiểu.
+Avoid granting index create/drop privileges to every runtime instance solely for startup execution. Exact privileges depend on RBAC configuration and Couchbase version; follow the principle of least privilege.
 
-### 9.3. Tạo index cho collection mới trước khi chuyển lưu lượng
+### 9.3. Create Target Collection Indexes Before Shifting Traffic
 
-Một quá trình di chuyển đơn hàng:
+An order archival workflow:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng đang đọc commerce.sales.orders"] --> B["Chuẩn bị commerce.archive.orders"]
-    B --> C["Tạo index riêng cho archive.orders"]
-    C --> D["Đợi index online; thử EXPLAIN"]
-    D --> E["Chuyển/copy dữ liệu có kiểm soát"]
-    E --> F["Đối soát số lượng, nội dung và độ mới dữ liệu"]
-    F --> G["Bật đường đọc lịch sử vào archive.orders"]
-    G --> H["Giám sát trước khi thu hồi đường đọc/index cũ"]
+    A["Application currently reads commerce.sales.orders"] --> B["Prepare commerce.archive.orders"]
+    B --> C["Create dedicated indexes for archive.orders"]
+    C --> D["Wait for indexes online; test EXPLAIN"]
+    D --> E["Migrate/copy data in a controlled manner"]
+    E --> F["Reconcile document counts, contents, and freshness"]
+    F --> G["Enable historical read path to archive.orders"]
+    G --> H["Monitor before retiring old read path/indexes"]
 ```
 
-Thứ tự cụ thể phụ thuộc hình thức chuyển dữ liệu và yêu cầu SLA; ví dụ trên minh họa tư duy **chuẩn bị index trên đích trước khi bật luồng truy vấn phụ thuộc**. Sau khi di trú, cần xác minh những mutation phát sinh trong thời gian chuyển tiếp đã được xử lý đúng, không chỉ dựa vào số document một lần.
+The exact sequence depends on migration mechanics and SLA requirements; this example illustrates the mindset of **preparing destination indexes before turning on dependent query flows**. After migration, verify that mutations occurring during the transition window were handled properly rather than checking a one-off document count alone.
 
-### 9.4. Rollback code khác rollback index
+### 9.4. Code Rollback Differs from Index Rollback
 
-Nếu code mới bị rollback, chưa chắc phải xóa index vừa tạo. Có thể vẫn có batch job, API khác hoặc phiên bản ứng dụng khác dùng index đó. Trước khi bỏ index, phải:
+If new code is rolled back, you do not automatically have to drop the newly created index. Batch jobs, other APIs, or other app versions may still use it. Before dropping an index:
 
-- Kiểm tra các truy vấn và phiên bản ứng dụng đang hoạt động.
-- Xác minh index có còn được optimizer chọn hoặc có vai trò dự phòng.
-- Ước lượng chi phí giữ tạm so với rủi ro gỡ nhầm.
-- Đưa thao tác thu hồi vào migration/maintenance được kiểm soát.
+- Check active queries and running application versions.
+- Confirm whether the optimizer still picks the index or whether it serves a fallback role.
+- Weigh temporary retention cost against accidental deletion risk.
+- Put removal inside a controlled migration/maintenance task.
 
-Đừng chạy `DROP INDEX` dựa duy nhất vào tên index có vẻ “cũ”; trong hệ thống nhiều scope, cần xác định đúng **đường dẫn index**, đúng collection và đúng môi trường.
+Never run `DROP INDEX` based solely on an index name sounding "old"; in multi-scope systems, verify the **exact index path**, collection, and environment.
 
-## 10. Quyền truy cập: scope/collection là ranh giới quản trị, không phải quy tắc index toàn cục
+## 10. Permissions: Scope/Collection Is a Governance Boundary, Not a Global Index Rule
 
-Couchbase hỗ trợ phân quyền theo phạm vi tài nguyên tùy role và phiên bản. Khi tổ chức nhiều collection, nên tách:
+Couchbase supports resource-scoped authorization depending on roles and version. When organizing multiple collections, separate:
 
-- **Quyền đọc/ghi document** cho runtime ứng dụng.
-- **Quyền truy vấn SQL++** với các tài nguyên cần thiết.
-- **Quyền quản lý index/DDL** cho công cụ triển khai hoặc nhóm vận hành.
+- **Document read/write privileges** for the application runtime.
+- **SQL++ query privileges** on required resources.
+- **Index/DDL management privileges** for deployment tools or operations teams.
 
-Không nên ngầm cho rằng một service có quyền truy vấn `commerce.sales.orders` thì tự động có quyền tạo index cho `commerce.archive.orders`. Cũng không nên coi việc index chỉ chứa document của một collection như một **cơ chế phân quyền**: quyền đọc dữ liệu phải được kiểm soát bằng RBAC và các kiểm tra nghiệp vụ.
+Do not assume a service authorized to query `commerce.sales.orders` automatically has permission to create indexes on `commerce.archive.orders`. Nor should you treat an index containing only one collection's documents as a **security boundary**: data access must be controlled via RBAC and business authorization checks.
 
-Với ứng dụng đa tenant trong cùng collection `orders`, điều kiện `tenantId = ?` và kiểm tra quyền tenant vẫn phải nằm trong logic truy cập. Chỉ mục ghép có `tenantId` ở đầu giúp giảm phạm vi quét, **không** thay thế authorization.
+For multi-tenant applications sharing the `orders` collection, `tenantId = ?` filtering and tenant authorization checks must remain in access logic. A composite index leading with `tenantId` narrows scans; it does **not** replace authorization.
 
-## 11. Cùng tên collection nhưng khác nhu cầu nhất quán và vòng đời
+## 11. Same Collection Name, Different Consistency and Lifecycle Needs
 
-### 11.1. Collection hoạt động và collection lịch sử
+### 11.1. Active Collection vs. Archive Collection
 
-`commerce.sales.orders` thường có tỷ lệ ghi/cập nhật trạng thái cao; `commerce.archive.orders` có thể được đọc theo thời gian nhiều hơn và ít mutation hơn. Vì vậy:
+`commerce.sales.orders` typically experiences high write/status-update rates; `commerce.archive.orders` may receive more time-range reads and far fewer mutations. Therefore:
 
-| Thuộc tính | `sales.orders` | `archive.orders` |
+| Property | `sales.orders` | `archive.orders` |
 | --- | --- | --- |
-| Truy vấn chính | Lọc status, tenant, mới nhất | Lọc tenant, khoảng thời gian lịch sử |
-| Tỷ lệ ghi | Thường nhiều cập nhật hơn | Thường chủ yếu nạp dữ liệu theo lô hoặc đọc |
-| Chiến lược index ứng viên | `(tenantId,status,createdAt DESC)` | `(tenantId,createdAt DESC)` |
-| Ngân sách chi phí ghi | Cần đặc biệt tính các index trên trường hay thay đổi | Cân nhắc chi phí lúc import/build và lưu trữ dài hạn |
+| Primary queries | Filter status, tenant, newest | Filter tenant, historical time ranges |
+| Write rate | Usually more updates | Usually batch ingestion or mostly reads |
+| Candidate index strategy | `(tenantId,status,createdAt DESC)` | `(tenantId,createdAt DESC)` |
+| Write cost budget | Carefully weigh indexes on frequently changing fields | Consider import/build load and long-term storage |
 
-Bảng là một ví dụ về hai loại workload. Nếu collection lịch sử còn phục vụ nhiều báo cáo theo `status`, nó có thể cần thêm khóa/chỉ mục phù hợp. Không nên máy móc sao chép toàn bộ index từ collection hoạt động sang collection lịch sử.
+This table illustrates two workload profiles. If the archive collection also serves heavy `status` reports, it may need extra keys/indexes. Do not mechanically copy every index from the active collection to the archive collection.
 
 ### 11.2. TTL
 
-TTL quyết định vòng đời của document. Khi document hết hạn, hệ thống phải phản ánh sự thay đổi trong các index liên quan. Nhưng **tạo index trên một collection không cấu hình TTL cho collection đó** và cũng không làm dữ liệu tự chuyển sang scope lịch sử.
+TTL governs document lifetime. When documents expire, the system reflects the change in related indexes. However, **creating an index on a collection does not configure TTL for that collection**, nor does it automatically move data to the archive scope.
 
-Nếu dữ liệu đang hoạt động được chuyển sang archive trước khi hết hạn, cần thiết kế:
+If active data is archived before expiration, design:
 
-1. Cơ chế copy/chuyển dữ liệu và đối soát.
-2. Thời điểm bắt đầu cho phép đọc ở archive.
-3. Điều kiện xóa/expire bản gốc theo chính sách.
-4. Index độc lập phù hợp ở đích.
+1. Copy/migration mechanism and reconciliation.
+2. When archive reads are allowed to start.
+3. Policy rules for deleting/expiring source documents.
+4. Suitable independent indexes at the destination.
 
-Tránh coi việc xóa bản gốc và tạo index ở archive là một thao tác nguyên tử chỉ vì cùng bucket. Cách đảm bảo nhất quán phụ thuộc cơ chế ghi, giao dịch và luồng đồng bộ mà ứng dụng thực hiện.
+Avoid treating source deletion and archive indexing as one atomic operation merely because both live in the same bucket. Consistency guarantees depend on the writes, transactions, and sync pipelines implemented by the application.
 
-### 11.3. CAS, giao dịch và đồng bộ dữ liệu
+### 11.3. CAS, Transactions, and Data Sync
 
-CAS hỗ trợ phát hiện xung đột khi cập nhật một document; giao dịch xử lý phạm vi nguyên tử theo cơ chế được hỗ trợ. Cả hai không tạo index và không thay thế việc xác định keyspace.
+CAS detects update conflicts on a single document; transactions handle atomic scopes under supported protocols. Neither creates indexes or replaces identifying the keyspace.
 
-Ví dụ, hai service cùng cập nhật `order::1001` ở `sales.orders` có thể dùng CAS để tránh ghi đè. Nhưng trong `archive.orders` có thể tồn tại một document **cùng ID**: đó là bản ghi khác trong collection khác, cần quy tắc đồng bộ riêng. Không được giả định CAS của document nguồn cũng là CAS của document đích.
+For example, two services updating `order::1001` in `sales.orders` can use CAS to prevent overwrites. Yet `archive.orders` may also hold a document with **the same ID**: that is a separate record in a separate collection requiring its own sync rules. Never assume the source document's CAS is the destination document's CAS.
 
-### 11.4. Scan consistency của SQL++ vẫn phụ thuộc GSI
+### 11.4. SQL++ Scan Consistency Still Depends on GSI
 
-Sau khi `save(...)` hoàn tất, GSI có thể chưa bắt kịp mutation mới. Điều này áp dụng với index của từng collection:
+After `save(...)` completes, GSI may not yet have caught up with new mutations. This applies independently per collection's indexes:
 
-| Mức scan consistency | Ảnh hưởng |
+| Scan Consistency Level | Impact |
 | --- | --- |
-| `NOT_BOUNDED` | Query không yêu cầu chờ index bắt kịp mutation trước khi quét; kết quả có thể tạm thời cũ |
-| `REQUEST_PLUS` | Query đợi index bắt kịp những mutation liên quan tại thời điểm truy vấn, tăng độ mới nhưng có thể tăng độ trễ |
+| `NOT_BOUNDED` | Query does not wait for indexes to catch up with mutations before scanning; results may be temporarily stale |
+| `REQUEST_PLUS` | Query waits for indexes to catch up with relevant mutations at query time, improving freshness at potential latency cost |
 
-Khi chuyển dữ liệu sang collection đích, “document đã được ghi qua KV” và “SQL++ query trên index ở collection đích đã nhìn thấy document” là **hai trạng thái cần kiểm tra riêng**. Chọn scan consistency theo SLA và nhu cầu read-after-write, thay vì chỉ nhìn trạng thái `online` của index.
+When copying data to a destination collection, "document written via KV" and "SQL++ query on the destination index sees the document" are **two separate states to check**. Choose scan consistency according to SLAs and read-after-write needs rather than looking only at an index's `online` state.
 
-## 12. Chẩn đoán sự cố theo keyspace
+## 12. Troubleshooting Issues by Keyspace
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Repository báo thiếu index dù bucket có nhiều index | Index ở collection hoặc scope khác | Lọc `system:indexes` bằng cả `bucket_id`, `scope_id`, `keyspace_id` |
-| SQL++ viết tay hoạt động, repository không | Query context, mapping scope/collection hoặc bộ lọc `_class` khác | Xem SQL++ được Spring Data phát ra và keyspace thực |
-| Index cùng tên xuất hiện nhiều lần trong báo cáo toàn hệ thống | Dữ liệu metadata thuộc các keyspace khác nhau | Hiển thị thêm bucket/scope/collection ở mọi bảng giám sát |
-| Sau di chuyển collection, truy vấn chậm hơn | Đích chưa có index chuyên biệt hoặc index chưa `online` | Kiểm tra DDL trên đích, `EXPLAIN` và build state |
-| Query catalog không thấy index | Lọc sai keyspace hoặc quyền xem metadata chưa đủ | Kiểm tra bộ lọc, tài khoản và quyền |
-| `SELECT` theo tenant vẫn quét nhiều | Index có khóa dẫn đầu không phù hợp hoặc primary scan | Kiểm tra `IndexScan`, `spans` và phân bố dữ liệu |
-| Lịch sử có document nhưng tìm SQL++ chưa thấy | GSI đích chưa bắt kịp dữ liệu mới | Kiểm tra scan consistency và hoàn tất import |
-| Sau thêm nhiều collection, chi phí index tăng nhanh | Sao chép index giống nhau dù workload khác nhau | Lập bản kê index theo keyspace và bỏ index không có truy vấn sử dụng |
-| Xóa nhầm index đang dùng | Nhầm cùng tên collection hoặc chưa kiểm tra phụ thuộc | Đặt quy trình review đầy đủ keyspace và phân tích query trước khi gỡ |
+| Repository reports missing index despite bucket having many indexes | Index lives in a different collection or scope | Filter `system:indexes` by all three: `bucket_id`, `scope_id`, `keyspace_id` |
+| Hand-written SQL++ works, repository fails | Different query context, scope/collection mapping, or `_class` filter | Inspect SQL++ emitted by Spring Data and actual keyspace |
+| Same index name appears multiple times in cluster-wide reports | Metadata rows belong to different keyspaces | Display bucket/scope/collection in all monitoring tables |
+| After moving collections, queries run slower | Destination lacks dedicated indexes or indexes are not `online` yet | Check destination DDL, `EXPLAIN`, and build state |
+| Catalog query shows no index | Wrong keyspace filter or insufficient metadata read privileges | Verify filter, account, and privileges |
+| `SELECT` by tenant still scans heavily | Index has unsuitable leading key or uses primary scan | Inspect `IndexScan`, `spans`, and data distribution |
+| Archive has documents, yet SQL++ search misses them | Destination GSI has not caught up with new data | Check scan consistency and import completion |
+| After adding many collections, index costs spike | Copying identical indexes despite different workloads | Build a per-keyspace index inventory and drop unused indexes |
+| Accidentally dropped an active index | Confused same-named collections or skipped dependency checks | Enforce full-keyspace reviews and query analysis before removal |
 
-### Thứ tự xử lý khi gặp lỗi
+### Troubleshooting Sequence
 
-1. **Nhận diện query:** Query SQL++ hay KV, từ repository, `@Query`, template hoặc SDK?
-2. **Xác định nơi truy cập:** Cluster/environment, bucket, scope và collection chính xác là gì?
-3. **Xem index thực:** Index nào trên keyspace đó? Trạng thái build và `index_key` ra sao?
-4. **Đọc `EXPLAIN`:** Có IndexScan phù hợp, quét chọn lọc, `Fetch`/`Order` cần thiết không?
-5. **Kiểm tra dữ liệu:** Collection có đủ document, field và discriminator đúng không?
-6. **Kiểm tra vận hành:** Quyền, quota/tài nguyên Index Service và độ mới dữ liệu có vấn đề không?
+1. **Identify the query:** SQL++ or KV, from repository, `@Query`, template, or SDK?
+2. **Identify the target:** exact cluster/environment, bucket, scope, and collection?
+3. **Inspect actual indexes:** which indexes exist on that keyspace? What are their build states and `index_key`?
+4. **Read `EXPLAIN`:** is there a matching `IndexScan`, selective spans, and needed `Fetch`/`Order`?
+5. **Inspect data:** does the collection contain the expected documents, fields, and discriminators?
+6. **Check operations:** are privileges, Index Service quotas/resources, and data freshness healthy?
 
-Quy trình này giúp phân biệt **lỗi chọn sai collection** với **lỗi thiết kế index trong collection đúng**, vốn cần hai cách sửa hoàn toàn khác nhau.
+This workflow separates **targeting the wrong collection** from **misdesigning an index inside the right collection**, which require completely different fixes.
 
-## 13. Bài thực hành: index cho ba collection độc lập
+## 13. Practice Exercise: Indexes for Three Independent Collections
 
-Chuẩn bị ba keyspace (trong môi trường được phép tạo collection/index):
+Prepare three keyspaces (in an environment permitted to create collections/indexes):
 
 ```text
 commerce.sales.orders
@@ -589,19 +589,19 @@ commerce.sales.order_events
 commerce.archive.orders
 ```
 
-Giả sử mỗi collection đã có dữ liệu mẫu với cấu trúc tương ứng như phần 3.
+Assume each collection holds sample documents matching the structures in section 3.
 
-### Bước 1 — Viết bản kê truy vấn
+### Step 1 — Write a Query Inventory
 
-| Màn hình | Truy vấn chính | Keyspace |
+| Screen | Primary Query | Keyspace |
 | --- | --- | --- |
-| Danh sách đơn hoạt động | `tenantId = ? AND status = ? ORDER BY createdAt DESC` | `commerce.sales.orders` |
-| Dòng thời gian một đơn | `orderId = ? ORDER BY eventTime DESC` | `commerce.sales.order_events` |
-| Danh sách đơn lịch sử | `tenantId = ? ORDER BY createdAt DESC` | `commerce.archive.orders` |
+| Active orders list | `tenantId = ? AND status = ? ORDER BY createdAt DESC` | `commerce.sales.orders` |
+| Single order timeline | `orderId = ? ORDER BY eventTime DESC` | `commerce.sales.order_events` |
+| Historical orders list | `tenantId = ? ORDER BY createdAt DESC` | `commerce.archive.orders` |
 
-Hãy xác định index tương ứng theo thứ tự khóa và hướng sắp xếp. Sau đó tạo ba index bằng SQL++ như phần 4, ở môi trường thử nghiệm.
+Define matching indexes with key order and sort directions. Then create all three indexes via SQL++ as shown in section 4, in a test environment.
 
-### Bước 2 — Kiểm tra metadata theo từng keyspace
+### Step 2 — Inspect Metadata per Keyspace
 
 ```sql
 SELECT bucket_id, scope_id, keyspace_id,
@@ -612,41 +612,41 @@ WHERE bucket_id = "commerce"
   AND keyspace_id IN ["orders", "order_events"];
 ```
 
-Kết quả có thể gồm nhiều index đang tồn tại trong môi trường. Hãy lọc/đối chiếu theo **bộ ba keyspace**, không chỉ theo `name`. Đợi trạng thái khả dụng rồi mới kiểm thử phụ thuộc.
+Results may include other pre-existing indexes in the environment. Filter/match by the **keyspace triple**, not by `name` alone. Wait for available status before testing dependent queries.
 
-### Bước 3 — Dùng `EXPLAIN` để so sánh
+### Step 3 — Use `EXPLAIN` to Compare
 
-Chạy `EXPLAIN` cho ba câu SQL++ ở phần 3. Ghi tên index, phạm vi quét và sự hiện diện của `Fetch`/`Order`. Sau đó cố ý thay `FROM commerce.sales.orders` thành `FROM commerce.archive.orders` trong một câu truy vấn và giải thích vì sao index được chọn có thể khác.
+Run `EXPLAIN` for the three SQL++ statements in section 3. Record index names, scan ranges, and presence of `Fetch`/`Order`. Next, intentionally change `FROM commerce.sales.orders` to `FROM commerce.archive.orders` in one query and explain why the selected index may differ.
 
-### Bước 4 — So sánh Spring Data mapping với SQL++
+### Step 4 — Compare Spring Data Mapping with SQL++
 
-Viết/đọc entity `SalesOrder` có `@Scope("sales")`, `@Collection("orders")` và entity sự kiện có `@Scope("sales")`, `@Collection("order_events")`. Gọi các repository query có điều kiện `tenantId`/`orderId`, quan sát SQL++ thực tế và đảm bảo collection tương ứng được dùng.
+Write/inspect `SalesOrder` with `@Scope("sales")`, `@Collection("orders")` and the event entity with `@Scope("sales")`, `@Collection("order_events")`. Invoke repository queries filtering on `tenantId`/`orderId`, inspect the actual SQL++, and confirm the right collections are targeted.
 
-Nếu lớp SQL++ viết tay dùng query context tương đối nhưng Spring Data dùng keyspace được mapping, hãy kiểm tra cả hai trước khi kết luận index sai. Khi cần dữ liệu archive, chọn entity/operations mapping hoặc truy vấn rõ vào `commerce.archive.orders`.
+If a hand-written SQL++ layer uses relative query context while Spring Data uses mapped keyspaces, verify both before blaming the index. When reading archive data, configure the appropriate entity/operations mapping or query `commerce.archive.orders` explicitly.
 
-### Bước 5 — Lập kế hoạch triển khai an toàn
+### Step 5 — Draft a Safe Rollout Plan
 
-Viết kế hoạch ngắn cho yêu cầu chuyển 6 tháng đơn cũ từ `sales.orders` sang `archive.orders`. Bản kế hoạch phải chỉ rõ:
+Write a short plan to move 6 months of older orders from `sales.orders` to `archive.orders`. Your plan must specify:
 
-1. Chuẩn bị index của `archive.orders`.
-2. Cách copy/chuyển dữ liệu, kiểm tra integrity và mutation xảy ra trong lúc di trú.
-3. Thời điểm cho phép API đọc archive và tính nhất quán cần thiết.
-4. Cách xử lý rollback nếu query mới không đạt SLA.
-5. Điều kiện trước khi gỡ index hoặc xóa document ở nguồn.
+1. Preparing indexes on `archive.orders`.
+2. Copy/migration mechanics, integrity checks, and mutations occurring during migration.
+3. When APIs are allowed to read the archive and what consistency level is needed.
+4. Rollback handling if the new queries miss SLA targets.
+5. Prerequisites before dropping source indexes or deleting source documents.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao index trên `commerce.sales.orders` không được dùng cho `commerce.archive.orders` dù hai collection cùng tên `orders`?
-2. Document ID `order::1001` có thể tồn tại ở hai collection khác nhau không? Điều đó liên quan gì đến KV lookup?
-3. Vì sao khi kiểm tra `system:indexes` cần lọc bằng `bucket_id`, `scope_id` và `keyspace_id`?
-4. Một SQL++ dùng `FROM orders` sẽ phụ thuộc vào yếu tố gì để xác định collection cần đọc?
-5. Khi repository bị lỗi thiếu index nhưng Query Workbench chạy được, bạn cần so sánh những chi tiết nào?
-6. Vì sao `@Scope`, `@Collection` không tự tạo index cho entity, và `@Id` không đồng nghĩa primary index SQL++?
-7. Nếu dữ liệu mới đã copy sang archive, vì sao SQL++ có thể chưa thấy ngay trong một truy vấn `NOT_BOUNDED`?
-8. Vì sao cần giữ index của scope cũ trong thời gian hai phiên bản ứng dụng cùng hoạt động?
+1. Why can't an index on `commerce.sales.orders` serve `commerce.archive.orders` even though both collections are named `orders`?
+2. Can document ID `order::1001` exist in two different collections? How does that relate to KV lookups?
+3. Why should queries against `system:indexes` filter by `bucket_id`, `scope_id`, and `keyspace_id`?
+4. What does a SQL++ query using `FROM orders` depend on to determine which collection to read?
+5. When a repository fails with a missing-index error while Query Workbench succeeds, which details should you compare?
+6. Why do `@Scope` and `@Collection` not create indexes automatically, and why does `@Id` not imply a SQL++ primary index?
+7. Once new data is copied to the archive collection, why might a `NOT_BOUNDED` SQL++ query not see it immediately?
+8. Why should you retain the old scope's index while two application versions run side by side?
 
-## 14. Tổng kết
+## 14. Summary
 
-Quản lý chỉ mục trong Spring Data Couchbase phải bắt đầu từ câu hỏi **“truy vấn đang chạy trên bucket, scope và collection nào?”**. Index SQL++ là tài nguyên gắn với một keyspace cụ thể: collection cùng tên ở hai scope khác nhau vẫn có index riêng, và những collection khác nhau trong cùng scope cũng không dùng chung index.
+Index management in Spring Data Couchbase must start with the question: **"Which bucket, scope, and collection is this query running against?"** A SQL++ index is a resource bound to a specific keyspace: same-named collections in two scopes have separate indexes, and different collections in the same scope do not share indexes.
 
-Hãy ánh xạ entity/repository đúng nơi lưu dữ liệu, viết DDL với keyspace đầy đủ, tra cứu `system:indexes` theo ba cấp, dùng `EXPLAIN` để xác minh đường scan, rồi tổ chức migration/index build/giám sát theo collection. Cách làm này giúp ứng dụng **SPRING_DATA_COUCHBASE** khai thác repository và `CouchbaseTemplate` hiệu quả, đồng thời quản lý an toàn quyền truy cập, chi phí ghi, TTL, CAS, giao dịch, tính nhất quán và các API reactive trong hệ thống nhiều collection.
+Map entities and repositories to the exact storage location, write DDL with full keyspace paths, inspect `system:indexes` across all three levels, verify scan paths with `EXPLAIN`, and organize migrations, index builds, and monitoring per collection. This discipline helps **SPRING_DATA_COUCHBASE** applications use repositories and `CouchbaseTemplate` effectively while safely managing permissions, write costs, TTL, CAS, transactions, consistency, and reactive APIs in multi-collection systems.

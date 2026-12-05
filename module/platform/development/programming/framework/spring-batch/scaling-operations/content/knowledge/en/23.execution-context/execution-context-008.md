@@ -1,25 +1,25 @@
-# Không lưu object quá lớn trong Spring Batch ExecutionContext
+# Avoiding Oversized Objects in Spring Batch ExecutionContext
 
-Khi viết một Spring Batch job xử lý vài triệu bản ghi, lập trình viên đôi khi muốn lưu “mọi thứ cần dùng lại” vào `ExecutionContext`: danh sách ID còn lại, một page dữ liệu đã đọc, cả một entity JPA hoặc kết quả gọi API. Cách đó có vẻ giúp restart thuận tiện. Nhưng với Spring Batch, **`ExecutionContext` là kho metadata/checkpoint nhỏ và có thể persist**, **không phải nơi lưu toàn bộ payload công việc, cache lớn hay object graph của ứng dụng**.
+When writing a Spring Batch job that processes several million records, developers are sometimes tempted to store “everything needed to resume” in `ExecutionContext`: the list of remaining IDs, an already-read page of data, an entire JPA entity, or API response payloads. That might seem convenient for restarts. Yet in Spring Batch, **`ExecutionContext` is a small, persistable metadata/checkpoint store**, **not a place for entire work payloads, large caches, or application object graphs**.
 
-Mỗi lần context được lưu vào `JobRepository`, framework cần serial hóa trạng thái của nó. Một object lớn làm tăng dung lượng metadata, chi phí CPU/heap và I/O tại commit; còn khi restart, worker phải giải mã object đó trong phiên bản ứng dụng hiện tại. Nếu class thay đổi, object không serialize được, snapshot không còn hợp lệ hoặc nhiều worker cùng lưu dữ liệu lớn, hệ thống có thể chậm, lỗi và thậm chí mất khả năng phục hồi đúng.
+Every time a context is saved to `JobRepository`, the framework must serialize its state. A large object inflates metadata size, CPU/heap usage, and commit-time I/O; on restart, the worker must deserialize that object under the current application version. If classes change, an object is non-serializable, a snapshot becomes stale, or many workers write large payloads concurrently, the system slows down, fails, and can even lose the ability to recover accurately.
 
-Bài thuộc chương **ExecutionContext** trong module **SPRING_BATCH_SCALING_OPERATIONS**. Mục tiêu của module là mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và mô hình phân tán; đồng thời đo bottleneck, đảm bảo thread safety, retry/restart, vận hành và lựa chọn kiến trúc theo tài nguyên thực tế.
+This lesson belongs to the **ExecutionContext** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module's goal is scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models, while measuring bottlenecks, ensuring thread safety, handling retry/restart, and selecting architectures aligned with real resources.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Giải thích vì sao `ExecutionContext` cần **nhỏ, có schema ổn định và đủ để tái tạo trạng thái**.
-- Hiểu chi phí serialize/deserialize, ảnh hưởng tới `JobRepository` và transaction của chunk.
-- Nhận diện object không nên lưu: collection lớn, entity JPA, connection, stream, buffer, secret.
-- Thiết kế lại theo hướng **checkpoint + snapshot/manifest URI + business key/range**, thay vì nhét payload vào context.
-- Áp dụng đúng trong multi-threaded step, local/remote partitioning và remote chunking.
-- Đo kích thước context, kiểm thử restart/fault injection và đối soát dữ liệu đầu ra.
+- Explain why `ExecutionContext` must stay **small, schema-stable, and sufficient to reconstruct state**.
+- Understand serialize/deserialize costs and their impact on `JobRepository` and chunk transactions.
+- Identify objects that must not be stored: large collections, JPA entities, connections, streams, buffers, secrets.
+- Redesign toward **checkpoints + snapshot/manifest URIs + business keys/ranges** instead of stuffing payloads into context.
+- Apply these patterns properly in multi-threaded steps, local/remote partitioning, and remote chunking.
+- Measure context size, test restart/fault injection, and reconcile output data.
 
-## 1. ExecutionContext dùng để lưu thứ gì?
+## 1. What Is ExecutionContext Used For?
 
-`ExecutionContext` là cấu trúc key–value do Spring Batch quản lý ở cấp `StepExecution` hoặc `JobExecution`. Context có thể được lưu vào `JobRepository` để job có khả năng khôi phục sau dừng/lỗi.
+`ExecutionContext` is a key–value structure managed by Spring Batch at the `StepExecution` or `JobExecution` level. Contexts can be persisted to `JobRepository` so a job can recover after a stop or failure.
 
-Ví dụ metadata có ích:
+Examples of useful metadata:
 
 ```text
 orders.reader.schemaVersion = 1
@@ -31,98 +31,98 @@ partition.endId = 30001
 partition.bucketId = 2
 ```
 
-Các key trên là **hợp đồng do ứng dụng tự định nghĩa**, không phải tên mặc định của tất cả reader Spring Batch. State do reader chuẩn lưu có thể dùng key khác; cần giữ đúng tên và ngữ nghĩa khi restart.
+The keys above are **application-defined contracts**, not default keys for every Spring Batch reader. State saved by built-in readers may use different keys; keep names and semantics consistent across restarts.
 
-**Context trả lời câu hỏi:** *“Lần chạy lại cần biết điều gì để tiếp tục phần việc này từ checkpoint hợp lệ?”* Nó không nên cố trả lời: *“Toàn bộ các object mà worker đang có trong RAM là gì?”*
+**Context answers the question:** *“What does the next attempt need to know to resume this piece of work from a valid checkpoint?”* It should never try to answer: *“What are all the objects the worker currently holds in RAM?”*
 
-### Ba lớp dữ liệu cần tách
+### Three Data Layers to Separate
 
-| Lớp | Chức năng | Ví dụ | Vị trí phù hợp |
+| Layer | Role | Example | Appropriate Location |
 | --- | --- | --- | --- |
-| **Business input/output** | Dữ liệu thật phải được xử lý, có thể rất lớn | Hàng triệu orders, file CSV, event payload | Database, object storage, data lake, queue theo contract |
-| **Metadata/checkpoint** | Tham chiếu và tiến độ tối thiểu | `snapshotId`, `nextId`, `fileUri`, `offset` | `ExecutionContext` |
-| **Runtime working set/cache** | Buffer tạm để tăng throughput | JDBC page hiện tại, prefetch buffer, cache tra cứu | Heap có giới hạn, datasource/cache quản lý riêng; không persist cả buffer vào context |
+| **Business input/output** | Actual data being processed, potentially huge | Millions of orders, CSV files, event payloads | Databases, object storage, data lakes, contract-backed queues |
+| **Metadata/checkpoint** | Minimal references and progress | `snapshotId`, `nextId`, `fileUri`, `offset` | `ExecutionContext` |
+| **Runtime working set/cache** | Temporary buffers for throughput | Current JDBC page, prefetch buffers, lookup caches | Bounded heap, dedicated datasource/cache; never persist buffers into context |
 
-Điểm hay của phân tách này: job có thể tái tạo runtime working set từ **nguồn dữ liệu bền vững** và một checkpoint nhỏ. Context không trở thành bản sao của cả dataset.
+The strength of this separation: the job can reconstruct its runtime working set from **durable data sources** and a tiny checkpoint. Context never becomes a duplicate of the entire dataset.
 
-## 2. ExecutionContext là metadata có thể được persist, không phải bộ nhớ dùng chung
+## 2. ExecutionContext Is Persistable Metadata, Not Shared Memory
 
-Phân biệt ba nguồn state:
+Distinguish three state sources:
 
-| Thành phần | Phạm vi | Mục tiêu | Cạm bẫy |
+| Component | Scope | Purpose | Pitfall |
 | --- | --- | --- | --- |
-| `JobParameters` | Input Job, một số parameter nhận diện JobInstance | Chốt `batchId`, version snapshot, tùy chọn cấu hình | Không cập nhật như checkpoint mỗi chunk |
-| `JobExecutionContext` | `JobExecution` | Metadata chung giữa các Step | Không lưu hàng triệu item hay tiến độ riêng nhiều partition vào một key |
-| **`StepExecutionContext`** | **`StepExecution`** | Checkpoint reader, range partition, trạng thái stream | Cần serialize/persist và khôi phục nhất quán |
+| `JobParameters` | Job inputs; identifying parameters define `JobInstance` | Lock `batchId`, snapshot version, config flags | Never update like a per-chunk checkpoint |
+| `JobExecutionContext` | `JobExecution` | Shared metadata across Steps | Never store millions of items or per-partition progress under one key |
+| **`StepExecutionContext`** | **`StepExecution`** | Reader checkpoints, partition ranges, stream state | Must serialize, persist, and restore consistently |
 
-`ExecutionContext.put(...)` chỉ cập nhật map trong bộ nhớ. Framework ghi context vào repository thông qua lifecycle của Step/Job, thường liên quan `ItemStream.update(...)` tại ranh giới chunk được quản lý. **Đã gọi `put` không có nghĩa dữ liệu đã bền vững.**
+`ExecutionContext.put(...)` only updates the in-memory map. The framework persists the context to the repository through the Step/Job lifecycle, typically via `ItemStream.update(...)` at managed chunk boundaries. **Having called `put` does not mean data is durable.**
 
-Đặc biệt, một object mutable lớn được đặt trong map rồi tiếp tục thay đổi nội bộ không phải một checkpoint rõ ràng: cơ chế dirty tracking của context có thể không nhận biết những thay đổi field mà không qua `put(...)`. Chỉ lưu giá trị đơn giản, bất biến hoặc tái ghi giá trị checkpoint rõ ràng qua API phù hợp.
+In particular, putting a large mutable object into the map and mutating its internals later is not a reliable checkpoint: the context's dirty-tracking mechanism may miss internal field mutations made without `put(...)`. Store only simple, immutable values or explicitly re-write checkpoint values through the proper API.
 
-## 3. Context lớn sẽ đi qua những bước nào?
+## 3. What Stages Does a Large Context Go Through?
 
 ```mermaid
 flowchart TB
-    R["ItemStream.update(context)"] --> C["ExecutionContext trong RAM"]
+    R["ItemStream.update(context)"] --> C["ExecutionContext in RAM"]
     C --> S["ExecutionContextSerializer"]
     S --> JR["JobRepository update"]
     JR --> DB[("Metadata DB\nBATCH_*_EXECUTION_CONTEXT")]
-    DB --> DS["Deserialize khi restart"]
+    DB --> DS["Deserialize on restart"]
     DS --> OP["ItemStream.open(context)"]
-    OP --> NEXT["Tiếp tục xử lý"]
+    OP --> NEXT["Resume processing"]
 ```
 
-Mỗi bước đều có giới hạn:
+Every stage has limits:
 
-1. **RAM:** object graph vẫn cần bộ nhớ trong JVM cho tới khi không còn được tham chiếu.
-2. **Serialization:** serializer phải duyệt và chuyển dữ liệu; object càng phức tạp thường càng đắt.
-3. **Metadata SQL:** ghi các giá trị serialized vào bảng JobRepository; context lớn tạo nhiều byte I/O và chi phí transaction.
-4. **Restart:** phải tải và deserialize toàn bộ state cần thiết; lỗi class/schema có thể ngăn worker mở reader.
-5. **Triển khai phân tán:** nếu manager và worker cùng dùng JobRepository, phiên bản/class serializer không tương thích có thể gây lỗi giữa JVM.
+1. **RAM:** the object graph occupies JVM memory until references are cleared.
+2. **Serialization:** the serializer must traverse and encode data; more complex objects are far costlier.
+3. **Metadata SQL:** writes serialized values to `JobRepository` tables; large contexts create heavy byte I/O and transaction overhead.
+4. **Restart:** must fetch and deserialize all required state; class/schema errors can block workers from opening readers.
+5. **Distributed execution:** when manager and workers share `JobRepository`, incompatible serializer/class versions cause cross-JVM failures.
 
-`ExecutionContextSerializer` có thể tạo chuỗi Base64 Java serialization, JSON hoặc định dạng khác tùy cấu hình/version. **Đừng dựa vào hình thức hiển thị** để phán đoán size và khả năng tương thích. Base64 cũng không phải mã hóa bảo mật.
+`ExecutionContextSerializer` may emit Java-serialized Base64 strings, JSON, or another format depending on configuration and version. **Do not judge size or compatibility from visual appearance.** Base64 is also not security encryption.
 
-### Metadata JDBC thường được lưu ở đâu?
+### Where Does JDBC Metadata Usually Live?
 
-Schema `JdbcJobRepository` thường có:
+The `JdbcJobRepository` schema typically includes:
 
-- `BATCH_STEP_EXECUTION_CONTEXT`: context theo `STEP_EXECUTION_ID`.
-- `BATCH_JOB_EXECUTION_CONTEXT`: context theo `JOB_EXECUTION_ID`.
-- Các cột như `SHORT_CONTEXT` và `SERIALIZED_CONTEXT` (cấu trúc/kiểu cột phụ thuộc phiên bản, database và prefix).
+- `BATCH_STEP_EXECUTION_CONTEXT`: context keyed by `STEP_EXECUTION_ID`.
+- `BATCH_JOB_EXECUTION_CONTEXT`: context keyed by `JOB_EXECUTION_ID`.
+- Columns such as `SHORT_CONTEXT` and `SERIALIZED_CONTEXT` (exact structure/column types depend on version, database, and table prefix).
 
-Object quá lớn có thể vượt giới hạn cấu hình/cột hoặc gây chi phí lớn khi lưu LOB. **Không nên suy rằng có cột LOB thì context có thể tăng vô hạn mà không ảnh hưởng job.**
+Oversized objects can exceed column/configuration limits or incur heavy LOB storage costs. **Never assume a LOB column lets contexts grow without bound or impact on the job.**
 
-## 4. Sáu hậu quả của việc lưu object quá lớn
+## 4. Six Consequences of Storing Oversized Objects
 
-| Hậu quả | Biểu hiện | Vì sao xảy ra? |
+| Consequence | Symptom | Why Does It Happen? |
 | --- | --- | --- |
-| **Heap/GC tăng** | Allocation, full GC, OOM, worker bị kill | Giữ collection và bản sao bytes/JSON khi serialize |
-| **Chunk commit chậm** | Commit latency tăng, throughput giảm | Metadata phải serialize/ghi cùng chu trình checkpoint |
-| **JobRepository nghẽn** | Connection pool pending, lock wait, transaction timeout | Nhiều worker cập nhật metadata lớn và thường xuyên |
-| **Restart chậm hoặc không được** | Deserialize lỗi hoặc mất class | Runtime mới phải đọc toàn bộ serialized object cũ |
-| **Payload/PII bị lộ** | Metadata/backup chứa dữ liệu không cần thiết | Object graph kéo theo thông tin nhạy cảm |
-| **Sai logic checkpoint** | Dữ liệu thiếu/trùng sau replay | Payload chưa commit bị lưu như “đã hoàn tất”, hoặc nguồn thay đổi |
+| **Higher Heap/GC** | Allocation spikes, full GCs, OOM, killed workers | Holding collections plus serialized byte/JSON buffers |
+| **Slower chunk commits** | Higher commit latency, lower throughput | Metadata must serialize and write within the checkpoint cycle |
+| **`JobRepository` bottleneck** | Connection pool waits, lock waits, transaction timeouts | Many workers updating large metadata frequently |
+| **Slow or broken restarts** | Deserialization failures or missing classes | New runtime must decode every legacy serialized object |
+| **Payload/PII exposure** | Metadata and backups retain unnecessary data | Object graphs drag along sensitive fields |
+| **Broken checkpoint logic** | Missing/duplicate data after replay | Uncommitted payloads saved as “done”, or source mutates |
 
-Quan trọng: **Object nhỏ vẫn có thể không phù hợp** nếu chứa `Connection`, `InputStream` hoặc credential. Object lớn càng làm các rủi ro trên nghiêm trọng hơn, nhưng tiêu chí thiết kế không chỉ là kích thước.
+Important: **Even a small object can still be inappropriate** if it holds a `Connection`, `InputStream`, or credentials. Large objects amplify these risks, yet size is not the sole design criterion.
 
-### So sánh chi phí bằng phép tính gần đúng
+### Comparing Cost with a Rough Calculation
 
-Giả sử một worker lưu `200 KiB` serialized context và thực hiện `1.000` lần checkpoint:
+Suppose one worker persists `200 KiB` of serialized context and performs `1,000` checkpoints:
 
 \[
 D_{\text{serialized}} \approx 200 \text{ KiB} \times 1000
                     \approx 195 \text{ MiB}
 \]
 
-Nếu có 16 worker với tải tương tự, tổng lượng **payload context được tạo ra qua các lần serialize** có thể gần **3,05 GiB**. Đây chỉ là phép tính minh họa: nó **không phải** dung lượng bảng DB cuối cùng, không phản ánh chính xác WAL, index, backup hay replication bytes, và còn phụ thuộc framework có ghi lại context mỗi lần hay không.
+With 16 workers carrying a similar load, the total **context payload generated across serializations** approaches **3.05 GiB**. This is purely an illustrative calculation: it is **not** final DB table size, does not account for WAL, indexes, backups, or replication bytes, and depends on whether the framework rewrites the context every time.
 
-Nếu mỗi worker thay vào đó lưu `2 KiB` metadata, chi phí serialized bytes của phần này thấp hơn khoảng 100 lần trong cùng giả định.
+If each worker instead stores `2 KiB` of metadata, serialized bytes for this part drop by roughly 100x under the same assumptions.
 
-**Không có ngưỡng “ExecutionContext tối đa X KB” chung áp dụng cho mọi hệ thống.** Hãy đặt **budget nội bộ** dựa trên database, serializer, số worker, chunk frequency và SLO commit/restart. Ví dụ, nhóm có thể chọn cảnh báo khi serialized context vượt vài KiB và chặn tăng bất thường, nhưng đó là **policy ứng dụng**, không phải giới hạn mặc định của Spring Batch.
+**There is no universal “maximum X KB ExecutionContext” threshold for every system.** Set an **internal budget** grounded in your database, serializer, worker count, chunk frequency, and commit/restart SLOs. For example, a team might alert when serialized context exceeds a few KiB and block unexpected growth, but that is an **application policy**, not a built-in Spring Batch limit.
 
-## 5. Anti-pattern: lưu danh sách item còn lại vào context
+## 5. Anti-Pattern: Storing Remaining Items in Context
 
-Một cách viết dễ gây lỗi:
+An error-prone approach:
 
 ```java
 import java.util.List;
@@ -132,20 +132,20 @@ public void saveRemainingOrders(
         ExecutionContext context,
         List<Order> pendingOrders) {
 
-    // Không làm thế này với hàng nghìn/hàng triệu item.
+    // Never do this for thousands or millions of items.
     context.put("pendingOrders", pendingOrders);
 }
 ```
 
-Vấn đề:
+Problems:
 
-- `pendingOrders` có thể chứa hàng trăm MB, kể cả khi chỉ một vài key đủ để đọc lại.
-- `Order` hoặc nested fields có thể không serializable.
-- Object có thể kéo theo entity JPA, lazy proxy, collections, PII và graph vòng tham chiếu.
-- Khi restart, class `Order` mới có thể không còn đọc được bytes cũ.
-- Nếu reader đã đọc nhưng chunk chưa commit, danh sách item “còn lại” có thể không phản ánh transaction boundary thực.
+- `pendingOrders` can consume hundreds of MB, even when a few keys suffice to re-read.
+- `Order` or nested fields may not be serializable.
+- Objects can drag in JPA entities, lazy proxies, collections, PII, and circular references.
+- On restart, a newer `Order` class may fail to read legacy bytes.
+- If the reader already read items whose chunk hasn't committed, the “remaining” list may not reflect real transaction boundaries.
 
-**Thay thế:** giữ **nguồn dữ liệu bền vững**, lưu vị trí và tham chiếu:
+**Alternative:** keep **durable data sources**, and store positions and references:
 
 ```java
 context.putString("input.snapshotId", "B2026-11");
@@ -153,25 +153,25 @@ context.putLong("orders.reader.resumeAfterId", 25000L);
 context.putString("input.manifestId", "orders-B2026-11-v3");
 ```
 
-Đây vẫn chỉ là minh họa. `resumeAfterId` phải được tính tại **checkpoint hợp lệ**, không phải từ “ID lớn nhất từng nhìn thấy”.
+This remains illustrative. `resumeAfterId` must be recorded at a **valid checkpoint**, never from the “highest ID ever seen”.
 
-## 6. Anti-pattern: lưu entity hoặc graph object JPA
+## 6. Anti-Pattern: Storing JPA Entities or Object Graphs
 
 ```java
-// Ví dụ không nên làm:
+// Examples to avoid:
 context.put("lastOrder", orderJpaEntity);
 context.put("customerWithOrders", customerJpaEntity);
 ```
 
-Một entity JPA không nên được xem như checkpoint bền vững vì:
+A JPA entity should never serve as a durable checkpoint because:
 
-- Các lazy fields/proxy liên quan Hibernate có thể không serialize được.
-- Detached entity sau restart không còn gắn với `EntityManager` cũ.
-- Class/schema nghiệp vụ thay đổi có thể phá Java serialization.
-- Object graph có thể bao gồm dữ liệu nhạy cảm hoặc rất nhiều quan hệ.
-- “Giữ entity hiện tại” không chứng minh writer đã commit cho item đó.
+- Hibernate lazy fields/proxies may fail serialization.
+- After restart, a detached entity is no longer attached to the old `EntityManager`.
+- Business class/schema changes can break Java serialization.
+- Object graphs can pull in sensitive fields or deep relation trees.
+- “Holding the current entity” does not prove the writer committed that item.
 
-Thay bằng ID và version:
+Replace with IDs and versions:
 
 ```java
 context.putLong("orders.reader.lastCommittedId", 25000L);
@@ -179,56 +179,56 @@ context.putString("input.snapshotId", "orders-import-v3");
 context.putInt("orders.checkpoint.schemaVersion", 1);
 ```
 
-Sau restart, reader dùng ID/snapshot để truy vấn lại từ nguồn được chốt. Nếu đầu vào có nhiều phiên bản cùng ID, checkpoint cần chứa đủ version/sort key để tái tạo đúng thứ tự.
+Upon restart, the reader uses the ID/snapshot to query the locked source again. If the input contains multiple versions per ID, the checkpoint must carry enough version/sort keys to reconstruct the exact order.
 
-## 7. Anti-pattern: lưu JDBC Connection, stream hoặc tài nguyên runtime
+## 7. Anti-Pattern: Storing JDBC Connections, Streams, or Runtime Resources
 
-Những giá trị không nên đưa vào `ExecutionContext`:
+Values that must never enter `ExecutionContext`:
 
 ```java
-context.put("connection", jdbcConnection);  // Sai
-context.put("resultSet", jdbcResultSet);      // Sai
-context.put("inputStream", openedStream);    // Sai
-context.put("thread", Thread.currentThread()); // Sai
-context.put("executor", taskExecutor);       // Sai
+context.put("connection", jdbcConnection);  // Wrong
+context.put("resultSet", jdbcResultSet);      // Wrong
+context.put("inputStream", openedStream);    // Wrong
+context.put("thread", Thread.currentThread()); // Wrong
+context.put("executor", taskExecutor);       // Wrong
 ```
 
-Các object này có vòng đời phụ thuộc process/thread hoặc tài nguyên bên ngoài. Ngay cả khi một kiểu tình cờ serializable, nó cũng **không đại diện cho connection/file descriptor hợp lệ sau restart**.
+These objects have lifecycles tied to processes, threads, or external handles. Even if a type happens to implement `Serializable`, it **cannot represent a valid connection or file descriptor after restart**.
 
-Cách đúng:
+Right approach:
 
-- Lưu **URI/path/object version**; mở `InputStream` mới khi reader `open(...)`.
-- Lưu **query predicate, range, snapshot ID**; tạo JDBC connection/cursor mới từ `DataSource`.
-- Lưu **partition key**; phân công worker thread/JVM thông qua executor/handler.
-- Không serial hóa bean Spring; inject dependency thông qua container trên worker mới.
+- Store **URIs/paths/object versions**; open a fresh `InputStream` inside reader `open(...)`.
+- Store **query predicates, ranges, snapshot IDs**; obtain fresh JDBC connections/cursors from `DataSource`.
+- Store **partition keys**; dispatch worker threads/JVMs via executors/handlers.
+- Never serialize Spring beans; inject dependencies via the container on the new worker.
 
-## 8. Bài toán xuyên suốt: xử lý hai triệu đơn hàng
+## 8. End-to-End Problem: Processing Two Million Orders
 
-Giả sử mỗi đợt `batchId=B2026-11` chứa **2.000.000 đơn hàng**. Ta muốn chạy 16 partition song song, mỗi worker commit nhiều chunk `200` item.
+Suppose each `batchId=B2026-11` contains **2,000,000 orders**. We want to run 16 partitions concurrently, with each worker committing chunks of `200` items.
 
-### Cách thiết kế sai
+### Wrong Design
 
-Manager lấy toàn bộ hai triệu item thành `List<Order>`, chia thành 16 danh sách rồi gán:
+The manager loads all two million items into a `List<Order>`, splits it into 16 sublists, and assigns:
 
 ```java
 ExecutionContext partitionContext = new ExecutionContext();
 partitionContext.put("orders", oneLargePartitionList);
 ```
 
-Mỗi worker context lúc này phải lưu và phục hồi một tập object lớn. Nếu worker chỉ cần truy vấn theo ID/range, việc đó vừa dư thừa vừa tạo bottleneck JobRepository.
+Each worker context must now serialize and restore a huge collection. When workers only need to query by ID/range, this is both redundant and a `JobRepository` bottleneck.
 
-### Cách thiết kế đúng hơn
+### Better Design
 
-1. **Nguồn dữ liệu** được chốt theo `batchId`/snapshot version, ví dụ bảng `staging_orders`.
-2. **Partitioner** tạo 16 phần việc logic có tên ổn định.
-3. `ExecutionContext` của mỗi partition chỉ giữ `startId`, `endId`, `snapshotId` và các key cấu hình cần thiết.
-4. Worker `@StepScope` mở reader của riêng `StepExecution`, lọc đúng batch/range.
-5. Reader có `ItemStream`/checkpoint phù hợp; writer dùng business key/idempotency.
-6. Khi restart, worker tạo lại reader và đọc từ **metadata nhỏ đã persist**, không deserialize cả danh sách đơn hàng.
+1. **Data source** is locked by `batchId`/snapshot version, e.g., a `staging_orders` table.
+2. **`Partitioner`** creates 16 logical work units with stable names.
+3. Each partition's `ExecutionContext` holds only `startId`, `endId`, `snapshotId`, and essential config keys.
+4. `@StepScope` workers open readers scoped to their own `StepExecution`, filtering by batch/range.
+5. Readers maintain proper `ItemStream`/checkpoints; writers enforce business keys and idempotency.
+6. On restart, workers recreate readers from **persisted lightweight metadata**, never deserializing lists of orders.
 
 ```mermaid
 flowchart TB
-    SOURCE[("Input snapshot / staging_orders\n2.000.000 orders")] --> M["Manager PartitionStep"]
+    SOURCE[("Input snapshot / staging_orders\n2,000,000 orders")] --> M["Manager PartitionStep"]
     M --> P["Partitioner: 16 ranges"]
     P --> C0["Context #0\nstart/end/snapshot"]
     P --> C1["Context #1\nstart/end/snapshot"]
@@ -239,16 +239,16 @@ flowchart TB
     W0 --> D[("Output DB")]
     W1 --> D
     WN --> D
-    C0 --> JR[("JobRepository\nmetadata nhỏ")]
+    C0 --> JR[("JobRepository\nlightweight metadata")]
     C1 --> JR
     CN --> JR
 ```
 
-**Điểm mấu chốt:** giảm kích thước context **không** có nghĩa không lưu state. Ta vẫn lưu đủ thông tin để khôi phục *cùng công việc logic* và vị trí đã commit.
+**Core point:** shrinking context size **does not** mean storing no state. We still persist everything required to recover the *exact same logical work* and committed position.
 
-## 9. Ví dụ Partitioner chỉ lưu khoảng ID và snapshot
+## 9. Example Partitioner Storing Only ID Ranges and Snapshot
 
-Dưới đây là Java 17+ với Spring Batch 5.x. Bài giả định một kế hoạch chia ID **đã chốt**; trên production cần gắn nó với JobInstance/snapshot bền vững.
+Below is Java 17+ with Spring Batch 5.x. It assumes a **locked** ID partitioning plan; in production, bind it to a durable `JobInstance`/snapshot.
 
 ```java
 import java.util.LinkedHashMap;
@@ -285,7 +285,7 @@ public final class CompactRangePartitioner implements Partitioner {
 
     @Override
     public Map<String, ExecutionContext> partition(int gridSize) {
-        // Số partition logic cố định cho cùng JobInstance.
+        // Logical partition count remains fixed for the same JobInstance.
         long total = endExclusive - startInclusive;
         long base = total / partitions;
         long remainder = total % partitions;
@@ -313,18 +313,18 @@ public final class CompactRangePartitioner implements Partitioner {
 }
 ```
 
-Mỗi partition lưu **bốn giá trị đơn giản**, không chứa item payload. Khoảng `[startId, endId)` nửa mở giúp tránh chồng lấn tại biên.
+Each partition stores **four simple values** with zero item payloads. The half-open interval `[startId, endId)` avoids boundary overlap.
 
-**Lưu ý:**
+**Notes:**
 
-- `gridSize` là thông tin do framework cung cấp; implementation này cố ý dùng `partitions` đã chốt thay vì thay phạm vi khi restart.
-- Giữ tên `range-000` và mapping → dữ liệu ổn định trong cùng JobInstance.
-- Đảm bảo nguồn snapshot không thay đổi; ID range chỉ chứng minh **miền khóa** rời nhau, không tự chứng minh mọi input được bao phủ.
-- Nếu ID phân bố lệch, nên đo số item/duration theo range và tối ưu kế hoạch cho **JobInstance tiếp theo**, không sửa mapping của JobInstance đã có checkpoint.
+- `gridSize` is a framework-supplied hint; this implementation intentionally uses the locked `partitions` count so ranges don't shift on restart.
+- Keep names like `range-000` and data mappings immutable within the same `JobInstance`.
+- Ensure the source snapshot never mutates; ID ranges prove **disjoint key domains**, not automatically that every input row is covered.
+- If IDs are skewed, measure item counts and durations per range and optimize the plan for **the next `JobInstance`**, never by editing mappings on a `JobInstance` that already has checkpoints.
 
-## 10. Worker late binding mà không tải danh sách lớn
+## 10. Late-Binding Workers Without Loading Huge Lists
 
-Reader `@StepScope` nhận metadata của worker `StepExecution` và truy vấn nguồn bằng điều kiện range.
+The `@StepScope` reader receives metadata from the worker `StepExecution` and queries the source by range predicate.
 
 ```java
 import javax.sql.DataSource;
@@ -354,7 +354,7 @@ public JdbcPagingItemReader<RawOrder> rangeReader(
         throw new IllegalArgumentException("Invalid worker context");
     }
 
-    // Ví dụ dữ liệu nguồn đã được chốt theo batchId/snapshotId.
+    // Example assumes source data is locked per batchId/snapshotId.
     var query = new PostgresPagingQueryProvider();
     query.setSelectClause("SELECT id, amount");
     query.setFromClause("FROM staging_orders");
@@ -379,7 +379,7 @@ public JdbcPagingItemReader<RawOrder> rangeReader(
 }
 ```
 
-Trong project thực tế, `RawOrder` là record/class do ứng dụng định nghĩa, ví dụ:
+In a real project, `RawOrder` is an application-defined record/class, e.g.:
 
 ```java
 import java.math.BigDecimal;
@@ -387,21 +387,21 @@ import java.math.BigDecimal;
 public record RawOrder(long id, BigDecimal amount) {}
 ```
 
-**Giới hạn của ví dụ:** có biến `snapshotId` để xác nhận metadata, nhưng SQL chỉ lọc `batchId`. Do đó ví dụ **giả định batchId đã cố định dữ liệu snapshot**; nếu nguồn lưu nhiều phiên bản trong cùng batch, phải lọc theo snapshot/version thật (hoặc trỏ vào bảng immutable đúng phiên bản), nếu không restart vẫn có thể đọc input khác.
+**Limitation of this example:** `snapshotId` is checked for metadata validation, yet the SQL filters only on `batchId`. Thus, the example **assumes `batchId` already locks the snapshot data**; if the source stores multiple versions within the same batch, filter on the real snapshot/version column (or query a version-specific immutable table) so restarts cannot read altered inputs.
 
-Các điều kiện khác:
+Additional conditions:
 
-- `id` phải là sort key **duy nhất trong phạm vi query**. Nếu không, dùng khóa sort tổng hợp.
-- Reader có `saveState(true)` và tên ổn định để lưu checkpoint, nhưng **source phải không đổi** và đúng `ItemStream` lifecycle.
-- Khi restart, phạm vi partition và reader name không được đổi tùy tiện.
-- `@StepScope` cô lập bean theo **`StepExecution`**, không phải theo thread. Tránh nhiều chunk threads dùng chung reader stateful của một worker khi chưa chứng minh an toàn.
-- Với query phân vùng, index thường cần được xem xét trên `(batch_id, id)`; đo query plan thật trước khi tăng số worker.
+- `id` must be a **unique sort key within the query scope**. Otherwise, use a composite sort key.
+- The reader uses `saveState(true)` and a stable name for checkpointing, yet **the source must stay immutable** and follow the `ItemStream` lifecycle.
+- Across restarts, partition ranges and reader names must never change arbitrarily.
+- `@StepScope` isolates beans per **`StepExecution`**, not per thread. Avoid letting multiple chunk threads share one worker's stateful reader unless safety is proven.
+- For partitioned queries, evaluate indexes on `(batch_id, id)`; inspect real query plans before increasing worker counts.
 
-Dữ liệu không phải tải toàn bộ vào bộ nhớ manager; worker có thể đọc từng page từ database theo phạm vi được giao.
+Data never needs to load completely into the manager's memory; each worker pages directly from the database within its assigned range.
 
-## 11. Worker Step và writer idempotent
+## 11. Worker Step and Idempotent Writer
 
-Chunk size là đơn vị xử lý/transaction, không phải kích thước đối tượng cần lưu trong context.
+Chunk size is the unit of processing and transaction commit—not the size of objects stored in context.
 
 ```java
 import org.springframework.batch.core.Step;
@@ -430,9 +430,9 @@ public Step compactWorkerStep(
 }
 ```
 
-`ProcessedOrder`, processor và writer là thành phần ứng dụng tự cung cấp; snippet minh họa Step configuration. Không có yêu cầu nào phải lưu cả `Chunk<RawOrder>` trong `ExecutionContext` chỉ vì Step sử dụng chunk size 200.
+`ProcessedOrder`, `processor`, and `writer` are application-supplied components; the snippet illustrates Step configuration. There is zero reason to store an entire `Chunk<RawOrder>` inside `ExecutionContext` just because the Step uses chunk size 200.
 
-Với dữ liệu đích có unique key nghiệp vụ phù hợp, writer có thể thiết kế xử lý lại idempotent:
+When target tables have an appropriate unique business key, writers can perform idempotent writes:
 
 ```sql
 CREATE TABLE processed_orders (
@@ -442,32 +442,32 @@ CREATE TABLE processed_orders (
     PRIMARY KEY (batch_id, order_id)
 );
 
--- PostgreSQL: cập nhật trạng thái hiện tại một cách idempotent
--- nếu cùng input/version luôn cho cùng amount.
+-- PostgreSQL: idempotently update current state
+-- assuming identical input/version always yields identical amount.
 INSERT INTO processed_orders (batch_id, order_id, amount)
 VALUES (:batchId, :orderId, :amount)
 ON CONFLICT (batch_id, order_id)
 DO UPDATE SET amount = EXCLUDED.amount;
 ```
 
-Upsert không tự phù hợp với append-only ledger, số dư cộng dồn hay side effect API. Cần business key/version và cơ chế dedupe đúng semantics.
+Upserts do not automatically suit append-only ledgers, cumulative balances, or external API side effects. You need business keys/versions and deduplication aligned with domain semantics.
 
-## 12. Dùng manifest/URI thay vì nhét danh sách vào context
+## 12. Using Manifests/URIs Instead of Stuffing Lists into Context
 
-Nếu input là tập hàng trăm file hoặc hàng triệu object không chia được bằng một range đơn giản, hãy tạo **manifest bền vững** bên ngoài, rồi chỉ lưu **manifest ID/URI và checksum**.
+If inputs are hundreds of files or millions of objects that cannot be expressed as a simple numeric range, create an external **durable manifest**, then store only the **manifest ID/URI and checksum**.
 
 ```mermaid
 flowchart LR
-    CREATE["Chuẩn bị snapshot"] --> M[("Immutable manifest\nObject Storage / DB")]
+    CREATE["Prepare snapshot"] --> M[("Immutable manifest\nObject Storage / DB")]
     M --> ID["manifestId + checksum"]
-    ID --> EC["ExecutionContext nhỏ"]
+    ID --> EC["Small ExecutionContext"]
     EC --> W["Worker StepExecution"]
     W --> M
-    W --> DATA["Stream phần input cần xử lý"]
+    W --> DATA["Stream assigned input slice"]
     DATA --> OUT[("Output DB")]
 ```
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.batch.item.ExecutionContext;
@@ -496,33 +496,33 @@ public final class ManifestCheckpoint {
 }
 ```
 
-Một context ví dụ:
+An example context:
 
 ```text
 input.manifestUri = s3://etl-input/orders/B2026-11/manifest-v3.json
-input.manifestSha256 = 6d5f... (hash thực đã tính)
+input.manifestSha256 = 6d5f... (actual computed hash)
 input.snapshotId = B2026-11
 reader.fileIndex = 17
 reader.positionInFile = 20000
 ```
 
-**Yêu cầu đối với manifest:** nội dung phải **immutable/versioned**, có checksum hoặc object version thực tế; worker có quyền truy cập sau restart, và schema manifest phải tương thích giữa các bản deploy.
+**Requirements for the manifest:** contents must be **immutable/versioned** with a real checksum or object version; workers must have access permissions on restart; and manifest schemas must stay compatible across deployments.
 
-**Không cho rằng lưu URI là đủ** nếu URI trỏ đến `latest.json` có thể bị ghi đè. Khi đó context nhỏ nhưng vẫn không đáng tin. Lưu một **tham chiếu bền vững** phải đi kèm chiến lược snapshot.
+**Never assume saving a URI is enough** if the URI points to a mutable `latest.json` that can be overwritten. In that case, the context is tiny yet still unreliable. Saving a **durable reference** must go hand in hand with a snapshot strategy.
 
-### Nếu manifest quá lớn để đọc hết thì sao?
+### What If the Manifest Itself Is Too Large to Load Whole?
 
-Không đưa toàn bộ manifest vào `ExecutionContext`. Có thể:
+Do not put the entire manifest into `ExecutionContext`. Instead, you can:
 
-- Chia manifest theo shard/file với ID cố định.
-- Stream manifest theo page, seek theo cursor/tên file.
-- Dùng bảng chỉ mục có khóa `(batchId, shardId)`.
-- Lưu `shardId` và vị trí **đã commit** của shard hiện tại.
-- Chỉ giữ một working set có giới hạn trong heap; tái tạo được từ manifest khi restart.
+- Split the manifest by shard/file with fixed IDs.
+- Stream the manifest in pages and seek by cursor/filename.
+- Use an index table keyed by `(batchId, shardId)`.
+- Store `shardId` and the **committed** position within the current shard.
+- Keep only a bounded working set in heap, reconstructible from the manifest on restart.
 
-## 13. Mẫu bảng công việc bền vững cho dữ liệu rất lớn
+## 13. Durable Work-Table Pattern for Very Large Datasets
 
-Khi không thể checkpoint bằng một con trỏ đơn, ví dụ nhiều consumer cần claim item độc lập hoặc thứ tự commit có thể đảo, hãy xem xét **work table** thay vì một list lớn trong context.
+When a single pointer cannot represent checkpoints—for instance, multiple consumers claiming items independently or out-of-order commits—consider a **work table** instead of a giant list in context.
 
 ```sql
 CREATE TABLE batch_work_items (
@@ -538,49 +538,49 @@ CREATE INDEX idx_batch_work_status
     ON batch_work_items (batch_id, status, item_id);
 ```
 
-Ở đây `ExecutionContext` có thể chỉ chứa `batchId`, `snapshotId` hoặc partition/shard ID. Work table lưu **trạng thái từng item**, có thể được query/claim theo transaction và unique key.
+Here, `ExecutionContext` might hold only `batchId`, `snapshotId`, or a partition/shard ID. The work table tracks **per-item status**, queried and claimed via transactions and unique keys.
 
-Thiết kế claim/lease thực tế cần giải quyết:
+A real claim/lease design must address:
 
-- Nhiều worker cùng claim một item phải có lock/CAS/SQL atomic phù hợp.
-- Lease hết hạn rồi item được giao lại → writer cần idempotency.
-- `status=DONE` chỉ được commit đúng thời điểm với business output (nếu cùng DB transaction), hoặc có reconciliation khi resource khác nhau.
-- Không chỉ dựa trên `SELECT status='NEW'` rồi `UPDATE` không khóa khi nhiều worker concurrent.
-- Bảng công việc cần cleanup/retention và index phù hợp.
+- Multiple workers claiming an item concurrently require proper locks, CAS, or atomic SQL.
+- Expired leases cause items to be reassigned → writers must be idempotent.
+- `status=DONE` must commit atomically with business outputs (when in the same DB transaction), or be reconciled across separate resources.
+- Never rely on unlocked `SELECT status='NEW'` followed by `UPDATE` across concurrent workers.
+- Work tables require cleanup/retention policies and appropriate indexes.
 
-**Work table không tự động “miễn phí”:** nó thêm overhead DB và quy trình vận hành; dùng khi tính năng phân phối/state per item thật sự cần thiết. Với input snapshot ổn định và partition range rõ, checkpoint nhỏ vẫn thường đơn giản hơn.
+**A work table is not “free”:** it adds DB overhead and operational complexity; use it when per-item distribution or state is genuinely required. For stable input snapshots and clean partition ranges, small checkpoints are usually simpler.
 
-### Đừng dùng ExecutionContext làm hàng đợi sự kiện chưa gửi
+### Never Use ExecutionContext as an Outbound Event Queue
 
-Một anti-pattern tương tự là `context.put("pendingNotifications", eventList)`: sau mỗi chunk, danh sách message chờ gửi tăng dần và bị serialize cùng checkpoint. Nếu worker crash giữa việc gửi event và persist context, danh sách đó cũng không tự cung cấp giao thức ack/dedupe đáng tin cậy. Tệ hơn, khi job restart hoặc broker redeliver, một event có thể được phát hai lần.
+A similar anti-pattern is `context.put("pendingNotifications", eventList)`: after every chunk, the list of unsent messages grows and gets serialized into checkpoints. If a worker crashes between sending events and persisting the context, that list offers no reliable ack or deduplication protocol. Worse, on job restart or broker redelivery, events can fire twice.
 
-Nếu business event phải gắn với một transaction DB, hãy cân nhắc **transactional outbox**: writer ghi output và record outbox có `eventId` duy nhất trong **cùng transaction DB**; publisher độc lập gửi các event đã commit; consumer chống xử lý lặp theo `eventId`. `ExecutionContext` chỉ cần giữ thông tin checkpoint của batch, **không lưu toàn bộ sự kiện chưa phát**. Outbox vẫn có thể phát lặp khi publisher crash sau khi broker đã nhận, vì vậy cần idempotency và cơ chế đối soát.
+When business events must tie to a DB transaction, consider the **transactional outbox** pattern: the writer persists business outputs and an outbox row with a unique `eventId` in **the same DB transaction**; an independent publisher dispatches committed events; consumers deduplicate by `eventId`. `ExecutionContext` only stores batch checkpoints, **never the backlog of unsent events**. Even an outbox can publish duplicates if the publisher crashes after broker ack, so idempotency and reconciliation remain essential.
 
-## 14. Phân biệt state bền vững và cache runtime
+## 14. Separating Persistent State from Runtime Caches
 
-Một số ứng dụng cần cache map tra cứu (ví dụ 500.000 mã sản phẩm), không muốn query lại mỗi item. Cache có thể hợp lý để tăng throughput, nhưng **không nên persist cả cache trong `ExecutionContext`**.
+Some applications cache lookup maps (e.g., 500,000 product codes) to avoid querying per item. Caching can legitimately boost throughput, yet **you must never persist the cache inside `ExecutionContext`**.
 
-### Thiết kế đúng hơn
+### Better Design
 
-- Một component/service chuyên quản lý cache, được giới hạn dung lượng và TTL.
-- Cache có thể được tái tạo từ database/object storage khi worker restart.
-- Nếu cache phụ thuộc snapshot, dùng `cacheVersion`/`snapshotId` trong context để tải đúng dữ liệu.
-- Không đặt cache mutable không thread-safe vào singleton được nhiều worker chia sẻ.
-- Nếu cần memory lớn, benchmark heap/GC, hiệu năng warm-up và lựa chọn external cache phù hợp.
+- A dedicated cache component/service bounded by capacity and TTL.
+- The cache can be rebuilt from the database/object storage when a worker restarts.
+- If the cache depends on a snapshot, store `cacheVersion`/`snapshotId` in context to load the right dataset.
+- Never put an un-synchronized mutable cache inside a singleton shared across workers.
+- If large memory is required, benchmark heap/GC, warm-up cost, and evaluate an external cache.
 
 ```java
-// Chỉ lưu danh tính của phiên bản cache:
+// Store only the identity of the cache version:
 context.putString("lookup.snapshotId", "catalog-v42");
 
-// CacheManager/Repository tải dữ liệu theo snapshot khi worker chạy.
-// Không context.put("catalogCache", 500_000_ProductObjects).
+// CacheManager/Repository loads data by snapshot when the worker runs.
+// Never call context.put("catalogCache", 500_000_ProductObjects).
 ```
 
-Nếu cache không quyết định correctness và chỉ giúp hiệu năng, có thể không cần một key cache nào trong context; nó được khởi tạo lại khi chạy.
+If a cache does not affect correctness and only helps performance, you may not need any cache key in context at all; it simply initializes at runtime.
 
-## 15. Transaction và checkpoint: context nhỏ phải vẫn đúng
+## 15. Transactions and Checkpoints: Small Contexts Must Still Be Accurate
 
-`ExecutionContext` phải **nhỏ nhưng không thiếu thông tin khôi phục**. Một checkpoint chỉ chứa `lastSeenId` có thể sai nếu reader tiến trước writer/commit.
+`ExecutionContext` must be **small without missing recovery information**. A checkpoint holding only `lastSeenId` is wrong if the reader runs ahead of writes/commits.
 
 ```mermaid
 sequenceDiagram
@@ -589,100 +589,100 @@ sequenceDiagram
     participant W as Writer
     participant EC as ExecutionContext
     participant DB as Output DB
-    R->>R: Đọc ID 1..100
+    R->>R: Read IDs 1..100
     R->>P: Process items
-    P->>W: Đưa output
-    W->>DB: DML trong chunk transaction
-    W-->>EC: ItemStream.update tại checkpoint
-    EC-->>DB: Persist metadata qua JobRepository
-    Note over DB: Commit/rollback phụ thuộc resource thật
+    P->>W: Pass outputs
+    W->>DB: DML inside chunk transaction
+    W-->>EC: ItemStream.update at checkpoint
+    EC-->>DB: Persist metadata via JobRepository
+    Note over DB: Commit/rollback depends on real resources
 ```
 
-Sơ đồ khái niệm nhắc rằng **`ItemStream.update` đặt state vào context trước commit** trong lifecycle chunk thông thường. Khi transaction rollback, tiến độ **đã persist ở commit trước** mới là điểm phục hồi đáng tin; không lấy state trong RAM đã đọc xa hơn để đánh dấu hoàn tất.
+This conceptual diagram reminds us that **`ItemStream.update` places state into context before commit** in a normal chunk lifecycle. When a transaction rolls back, **the progress persisted on the prior commit** is the only reliable recovery point; never use in-RAM state read further ahead to mark completion.
 
-### Hai tình huống khác nhau
+### Two Distinct Topologies
 
-| Tình huống | Điều có thể xảy ra | Phòng vệ |
+| Topology | What Can Happen | Safeguard |
 | --- | --- | --- |
-| Output DB và JobRepository dùng cùng transaction thực sự | Output và metadata có thể commit/rollback nhất quán | Kiểm chứng datasource/transaction manager và failure path |
-| Output DB ở DB-B, JobRepository ở DB-A | Commit DB-B và metadata DB-A không atomic tự động | Idempotent writer, stable input, reconciliation |
+| Output DB and `JobRepository` share a real transaction | Outputs and metadata can commit/rollback together | Verify datasource/transaction manager and failure paths |
+| Output DB is DB-B, `JobRepository` is DB-A | DB-B commits and DB-A metadata updates are not atomic | Idempotent writer, stable inputs, reconciliation |
 
-**Object càng lớn càng làm cập nhật metadata nặng**, nhưng việc giảm size không tự sửa một transaction topology sai. Cần kiểm thử crash ngay trước/sau commit và so sánh output thật với checkpoint.
+**Larger objects make metadata updates heavier**, yet shrinking size alone never fixes a broken transaction topology. Test crashes right before/after commit and compare actual outputs against checkpoints.
 
-## 16. Multi-threaded Step: không dùng một context chứa backlog item
+## 16. Multi-Threaded Step: Never Keep an Item Backlog in One Context
 
-Ở multi-threaded Step, nhiều chunk có thể xử lý đồng thời nhưng dùng chung **một `StepExecution` và `StepExecutionContext`**. Nếu mỗi thread thêm item vào một list “đã xử lý” trong context, bạn có thể gặp:
+In a multi-threaded Step, multiple chunks run concurrently while sharing **one `StepExecution` and `StepExecutionContext`**. If every thread appends items to a “processed” list in context, you hit:
 
-- Race giữa các thread khi cập nhật list/map.
-- Object mutable bị sửa mà dirty flag của context không phát hiện.
-- Serialized object ngày càng lớn sau mỗi chunk.
-- Thứ tự commit khác thứ tự đọc, làm state “đã xong” sai.
-- OOM khi backlog hoặc số item tăng.
-- Kéo dài transaction trong lúc serialize context.
+- Thread races when mutating the list/map.
+- Mutable objects modified without triggering the context dirty flag.
+- Serialized objects growing larger after every chunk.
+- Commit order diverging from read order, corrupting “done” state.
+- OOM as backlogs or item counts climb.
+- Extended transaction durations while serializing contexts.
 
-**Đừng thay bằng `ConcurrentHashMap` trong context rồi xem như đã giải quyết.** Concurrent map có thể tránh một số race, nhưng vẫn là payload lớn, khó checkpoint và có thể không tương thích serializer.
+**Do not drop a `ConcurrentHashMap` into context and consider the problem solved.** A concurrent map avoids certain races, yet still creates a bloated payload, breaks checkpointing, and may fail serialization.
 
-Ví dụ rủi ro của pointer đơn:
+Risk of a single pointer:
 
 ```text
-Chunk A đọc ID 1..100, chưa commit.
-Chunk B đọc ID 101..200, commit trước.
-Context ghi currentPosition=200.
-Chunk A rollback rồi JVM crash.
-Restart từ 201 -> có thể bỏ sót ID 1..100.
+Chunk A reads IDs 1..100, not yet committed.
+Chunk B reads IDs 101..200, commits first.
+Context records currentPosition=200.
+Chunk A rolls back, then JVM crashes.
+Restart from 201 -> IDs 1..100 may be skipped.
 ```
 
-Khi cần progress với nhiều task đang chạy độc lập, **partitioning với StepExecutionContext riêng**, work table bền vững, hoặc thiết kế idempotent reread thường dễ kiểm chứng hơn danh sách item lưu trong context.
+When tracking progress across concurrent tasks, **partitioning with isolated `StepExecutionContext`s**, durable work tables, or idempotent rereads are far easier to prove correct than storing item lists in context.
 
-## 17. Partitioning: chi phí metadata nhân với số worker
+## 17. Partitioning: Metadata Cost Multiplies by Worker Count
 
-Giả sử mỗi partition có `ExecutionContext` riêng và mỗi worker cập nhật state mỗi chunk. Khi số partition tăng từ 8 lên 128, những chi phí sau cũng tăng:
+Suppose each partition has its own `ExecutionContext` and every worker updates state per chunk. As partitions scale from 8 to 128, all of these costs multiply:
 
-- Số `StepExecution` cần ghi/đọc vào repository.
-- Số context được serialize/deserialize.
-- Tần suất metadata updates/transactions.
-- DB connection pool, lock, WAL/redo và chi phí index/LOB theo cấu hình.
+- Number of `StepExecution` rows read/written in the repository.
+- Number of contexts serialized/deserialized.
+- Frequency of metadata updates and transactions.
+- DB connection pool pressure, locks, WAL/redo, and index/LOB overhead depending on setup.
 
-Với context gọn, có thể chấp nhận overhead để tăng song song. Với context chứa 5 MB object, **128 worker** làm metadata trở thành nút thắt lớn ngay cả khi thuật toán xử lý item đủ nhanh.
+With compact contexts, that overhead is acceptable for parallelism gains. With a 5 MB object in each context, **128 workers** turn metadata persistence into a massive bottleneck even if item processing is fast.
 
-### Không chia sẻ một blob chung giữa các partition
+### Do Not Share a Giant Blob Across Partitions
 
-Tránh thiết kế mỗi worker ghi một danh sách kết quả lớn vào **cùng một key của `JobExecutionContext`**. Không có guarantee rằng các worker song song có thể ghi đè và promote state như vậy an toàn. Mỗi worker nên lưu **metadata tối thiểu của chính mình**; kết quả lớn được ghi vào storage/bảng output có khóa riêng.
+Avoid designs where each worker writes a large result list into **the same `JobExecutionContext` key**. There is no guarantee concurrent workers can overwrite and promote state safely that way. Each worker should persist only **its own minimal metadata**; large results belong in storage or keyed output tables.
 
-### @StepScope không đồng nghĩa thread scope
+### @StepScope Does Not Mean Thread Scope
 
-`@StepScope` tạo bean theo `StepExecution`, không phải mỗi thread/chunk. Với local partitioning, mỗi worker StepExecution thường có reader riêng. Nhưng nếu một worker Step lại dùng nhiều chunk threads, các thread đó vẫn có thể chia sẻ bean stateful. Tách context nhỏ giúp giảm overhead, **không thay thế kiểm tra thread safety**.
+`@StepScope` instantiates beans per `StepExecution`, not per thread/chunk. In local partitioning, each worker `StepExecution` typically gets its own reader. Yet if a worker Step itself spawns multiple chunk threads, those threads can still share stateful beans. Keeping contexts small lowers overhead, **but does not replace thread-safety audits**.
 
-## 18. Remote partitioning và remote chunking
+## 18. Remote Partitioning and Remote Chunking
 
-Cùng là hệ thống phân tán, nhưng chủ sở hữu reader/checkpoint khác nhau:
+Both are distributed patterns, yet reader and checkpoint ownership differ:
 
-| Mô hình | Reader nằm ở đâu | Context quan trọng | Vì sao cần nhỏ? |
+| Pattern | Where the Reader Lives | Critical Context | Why Must It Stay Small? |
 | --- | --- | --- | --- |
-| Local partitioning | Worker Step trong JVM manager | Context riêng từng worker | Nhiều worker cùng cập nhật metadata DB |
-| **Remote partitioning** | Worker Step trong JVM worker | Worker `StepExecutionContext` tải/ghi qua `JobRepository` theo kiến trúc | Cross-JVM deserialize, version/schema và network overhead |
-| **Remote chunking** | **Manager** đọc; worker process/write request | Manager `StepExecutionContext` lưu reader state | Context lớn làm manager bottleneck; không biến broker thành kho checkpoint |
-| Parallel Steps | Mỗi Step giữ state riêng | Context theo từng Step | Không lưu payload chồng chéo vào Job context |
+| Local partitioning | Worker Step in manager JVM | Separate context per worker | Many workers update the metadata DB concurrently |
+| **Remote partitioning** | Worker Step in worker JVM | Worker `StepExecutionContext` loaded/saved via `JobRepository` per design | Cross-JVM deserialization, version/schema, and network overhead |
+| **Remote chunking** | **Manager** reads; workers process/write requests | Manager `StepExecutionContext` holds reader state | Large contexts bottleneck manager; never turn broker into checkpoint store |
+| Parallel Steps | Each Step tracks its own state | Context per Step | Avoid writing overlapping payloads to Job context |
 
-Trong **remote partitioning**, worker có thể phải deserialize context do manager tạo. Nếu manager đưa một custom DTO chỉ có trên manager classpath, worker có thể fail trước khi bắt đầu Step. Dùng `String`/`Long`/`Integer` làm metadata và giữ serializer tương thích giữa phiên bản JVM.
+In **remote partitioning**, workers may deserialize contexts produced by the manager. If the manager puts a custom DTO only present on the manager's classpath, workers fail before starting the Step. Use `String`/`Long`/`Integer` metadata and keep serializers compatible across JVM releases.
 
-Trong **remote chunking**, manager thường sở hữu checkpoint reader; worker nhận `ChunkRequest` chứa item qua middleware, **không mặc định có StepExecutionContext reader riêng**. Payload chunk có thể lớn, nhưng đó là **message transport concern**, khác với kích thước `ExecutionContext`. Cần giới hạn kích thước message, quản lý ack/redelivery và chống hiệu ứng lặp ở worker.
+In **remote chunking**, the manager typically owns the reader checkpoint; workers receive `ChunkRequest`s containing items over middleware and **do not inherently own a reader `StepExecutionContext`**. Chunk payloads may be larger, yet that is a **message transport concern**, distinct from `ExecutionContext` size. Bound message sizes, manage acks/redeliveries, and make workers idempotent.
 
-## 19. Serialization, phiên bản ứng dụng và object graph
+## 19. Serialization, Application Versions, and Object Graphs
 
-Trong Spring Batch 5.x, mặc định `DefaultExecutionContextSerializer` thường dựa trên Java object serialization và biểu diễn phù hợp để lưu vào metadata repository. Nếu ứng dụng dùng JSON/custom serializer, behavior phụ thuộc cấu hình thực tế.
+In Spring Batch 5.x, the default `DefaultExecutionContextSerializer` typically relies on Java object serialization encoded appropriately for the metadata repository. If an application uses JSON or a custom serializer, behavior depends on the active configuration.
 
-Một custom object có thể gặp:
+A custom object can hit:
 
-- `NotSerializableException` khi commit/checkpoint.
-- `ClassNotFoundException` hoặc `InvalidClassException` sau nâng cấp.
-- Khác biệt `Integer`/`Long`/`String` khi deserialize.
-- Đổi package/field hoặc ngữ nghĩa của checkpoint.
-- Kết quả không mong muốn nếu deserialize untrusted bytes.
+- `NotSerializableException` on commit/checkpoint.
+- `ClassNotFoundException` or `InvalidClassException` after an upgrade.
+- `Integer`/`Long`/`String` mismatches on deserialization.
+- Package/field refactors or shifted checkpoint semantics.
+- Unexpected exploits if deserializing untrusted bytes.
 
-**Đừng cho rằng `Serializable` nghĩa là object nên được lưu.** Nó chỉ là khả năng kỹ thuật của một định dạng cụ thể, không chứng minh object nhỏ, an toàn, ổn định hay có ý nghĩa checkpoint.
+**Never assume `Serializable` means an object belongs in context.** It is merely a technical property of one serialization format—it never proves an object is small, secure, stable, or semantically valid as a checkpoint.
 
-### Một schema state dễ nâng cấp hơn
+### A More Upgrade-Friendly State Schema
 
 ```java
 context.putInt("orders.state.schemaVersion", 1);
@@ -690,34 +690,34 @@ context.putLong("orders.reader.resumeAfterId", 25000L);
 context.putString("orders.reader.snapshotId", "B2026-11");
 ```
 
-Một thay đổi schema trong bản v2 phải có chính sách đọc legacy/migration. Trong cùng JobInstance, reader name, Step name, key type và semantics cần được giữ hoặc chuyển đổi có chứng minh. Không xóa checkpoint cũ và tự restart từ đầu khi writer chưa idempotent.
+Any schema change in v2 requires a legacy-read or migration policy. Within the same `JobInstance`, reader names, Step names, key types, and semantics must remain stable or convert provably. Never delete old checkpoints and silently restart from scratch unless writers are idempotent.
 
-## 20. Hạn chế dữ liệu nhạy cảm và nguy cơ bảo mật
+## 20. Restricting Sensitive Data and Security Risks
 
-Một `ExecutionContext` có thể được lưu trong metadata DB, backup, logging hoặc được worker khác đọc. Đừng đặt:
+An `ExecutionContext` can live in the metadata DB, backups, logs, or be read by other workers. Never store:
 
-- Access token, API key, password, private key.
-- Danh sách thông tin khách hàng, địa chỉ, PII hoặc dữ liệu tài chính không cần thiết.
-- HTTP headers chứa Authorization.
-- Serialized entity kéo theo relation có dữ liệu nhạy cảm.
-- Raw stack trace có chứa payload bí mật.
+- Access tokens, API keys, passwords, private keys.
+- Customer lists, addresses, PII, or unnecessary financial details.
+- HTTP headers containing `Authorization`.
+- Serialized entities pulling in relations with sensitive fields.
+- Raw stack traces containing secret payloads.
 
-`Base64` không phải encryption. Nếu JobRepository bị truy cập trái phép, những giá trị này có thể bị lộ. Thay vì lưu secret, dùng secret manager hoặc workload identity để lấy credential khi worker khởi chạy. Context có thể chứa một **tham chiếu không bí mật** hoặc cấu hình hợp lệ, nhưng không được xem nó là kho secret.
+`Base64` is not encryption. If `JobRepository` suffers unauthorized access, these values are exposed. Rather than storing secrets, use a secret manager or workload identity to fetch credentials when workers boot. Contexts may carry a **non-secret reference** or valid config ID, but must never act as a secrets store.
 
-Ngoài bảo mật lưu trữ, deserialization của object phức tạp từ dữ liệu thiếu tin cậy còn có rủi ro. Hạn chế quyền ghi metadata và chọn serializer/allowed types phù hợp threat model.
+Beyond storage security, deserializing complex objects from untrusted bytes carries well-known risks. Restrict metadata write privileges and configure serializers/allowed types to match your threat model.
 
-## 21. Làm sao đặt ngưỡng kích thước context?
+## 21. How Do You Set a Context Size Threshold?
 
-Thay vì đưa ra một con số cố định cho mọi môi trường, hãy thiết lập **context budget** dựa trên đo đạc.
+Instead of picking one magic number for every environment, establish a **context budget** from measurements.
 
-1. Chọn một nhóm Job/Step thực, đo serialized bytes sau mỗi commit.
-2. Đo p50/p95/p99 serialize latency và JobRepository update latency.
-3. Tăng số partition/worker tới concurrency dự kiến, theo dõi metadata DB pool/lock/I/O.
-4. Chọn ngưỡng cảnh báo và ngưỡng fail-fast trước production; lập danh sách key nào được phép lớn.
-5. Kiểm tra restart/deserialize latency và khả năng chịu lỗi.
-6. Ghi rõ đây là **SLO của ứng dụng**, không phải hard limit của Spring Batch.
+1. Pick representative Jobs/Steps and measure serialized bytes at every commit.
+2. Measure p50/p95/p99 serialization latency and `JobRepository` update latency.
+3. Scale partitions/workers up to expected concurrency while monitoring metadata DB pool/locks/I/O.
+4. Choose warning and fail-fast thresholds before production; document which keys could ever grow.
+5. Measure restart/deserialization latency and fault tolerance.
+6. Document clearly that this is an **application SLO**, not a hard Spring Batch limit.
 
-### Ví dụ phép đo bằng serializer (test/diagnostic)
+### Measurement Example Using Serializer (Test/Diagnostic)
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -755,9 +755,9 @@ public final class ContextSizeBudget {
 }
 ```
 
-Mẫu này **đo representation do serializer trả về**, không phải memory footprint của object, không phải dung lượng DB/WAL, cũng không phản ánh mọi thao tác DAO. Dùng đúng serializer của infrastructure đang chạy, và tránh đo bằng cách serialize lặp quá nhiều lần **bên trong transaction nóng** nếu không cần thiết.
+This pattern **measures the representation emitted by the serializer**, not JVM object memory footprint, DB/WAL storage, or every DAO operation. Use the exact serializer configured in your running infrastructure, and avoid serializing repeatedly **inside hot transactions** unnecessarily.
 
-Ví dụ trong test:
+Usage in a test:
 
 ```java
 import java.util.Map;
@@ -765,7 +765,7 @@ import org.springframework.batch.core.repository.dao.DefaultExecutionContextSeri
 
 var guard = new ContextSizeBudget(
         new DefaultExecutionContextSerializer(),
-        8 * 1024); // 8 KiB là budget demo do ứng dụng đặt.
+        8 * 1024); // 8 KiB is an application-defined demo budget.
 
 int measuredBytes = guard.assertFits(Map.of(
         "snapshotId", "B2026-11",
@@ -773,11 +773,11 @@ int measuredBytes = guard.assertFits(Map.of(
         "schemaVersion", 1));
 ```
 
-Đây là snippet giải thích, không phải class Java độc lập đầy đủ; trong project có thể đặt vào test method và dùng JUnit assertion phù hợp. Không tự coi `8 KiB` là giới hạn Spring Batch, và cần cân nhắc `ExecutionContextSerializer` có thể bao gồm encoding overhead khác nhau.
+This is an explanatory snippet, not a standalone Java class; place it inside a test method with proper JUnit assertions. Do not assume `8 KiB` is a Spring Batch limit, and remember different `ExecutionContextSerializer` implementations add varying encoding overhead.
 
-## 22. Unit test: object lớn phải bị phát hiện
+## 22. Unit Test: Oversized Objects Must Be Caught
 
-Unit test minh họa một policy size nhỏ trong ứng dụng:
+Unit test demonstrating a small-context size policy in the application:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -820,68 +820,68 @@ class ContextSizeBudgetTest {
 }
 ```
 
-Đây là test kỹ thuật cho **policy kích thước**, không thay thế integration test chạy Spring Batch thật. Đặc biệt, một object có kích thước nhỏ nhưng không serializable, hoặc một pointer có semantics sai, vẫn cần test riêng.
+This tests the technical **size policy**, not full Spring Batch integration. Specifically, a tiny non-serializable object or a pointer with broken semantics still needs separate tests.
 
-### Kiểm thử tình huống class không còn tồn tại
+### Testing Missing-Class Scenarios
 
-Nếu job lưu object custom ở phiên bản v1, hãy lưu serialized fixture từ binary v1, sau đó thử deserialize bằng binary v2. Kết quả mong muốn có thể là “đọc được và hiểu đúng” hoặc “fail rõ ràng rồi migrate”, **không được coi lỗi đọc là dữ liệu đã xử lý xong**.
+If a job persisted a custom object in v1, save a serialized fixture from the v1 binary, then deserialize it with the v2 binary. Desired outcomes are either “deserializes and interprets accurately” or “fails clearly and migrates”—**never treat a read error as completed data**.
 
-## 23. Integration test: tính đúng đắn sau restart
+## 23. Integration Testing: Correctness After Restart
 
-Một workflow kiểm thử tốt cần **JobRepository bền vững** và data source đại diện, không chỉ gọi `context.put` trong unit test.
+A sound test suite needs a **persistent `JobRepository`** and representative data sources, not merely `context.put` calls in unit tests.
 
-### Kịch bản 1: lỗi giữa chunk
+### Scenario 1: Failure Mid-Chunk
 
-1. Chuẩn bị snapshot 10.000 input với các ID xác định.
-2. Cấu hình Step chunk size 200, reader có `saveState(true)`.
-3. Cho hai chunk đầu commit thành công.
-4. Inject lỗi writer ở chunk thứ ba, sau khi đã đọc item nhưng trước commit.
-5. Kiểm tra `StepExecutionContext` đã persist không tiến vượt qua chunk committed.
-6. Restart cùng JobInstance với nguồn snapshot không đổi.
-7. Đối soát output có đủ key và giá trị chính xác, không nhân đôi effect.
+1. Prepare a snapshot of 10,000 inputs with deterministic IDs.
+2. Configure a Step with chunk size 200 and a reader with `saveState(true)`.
+3. Let the first two chunks commit cleanly.
+4. Inject a writer failure in the third chunk after reading items but before commit.
+5. Verify the persisted `StepExecutionContext` did not advance past committed chunks.
+6. Restart the same `JobInstance` against the unchanged snapshot.
+7. Reconcile outputs: all keys present, accurate values, zero duplicated side effects.
 
-### Kịch bản 2: context lớn trong nhiều partition
+### Scenario 2: Large Context Across Many Partitions
 
-1. Chạy baseline với context nhỏ: `startId/endId/snapshotId`.
-2. Trong môi trường test, so sánh với biến thể lưu danh sách item lớn trong context.
-3. Tăng concurrency 4 → 8 → 16 → 32 worker (trong giới hạn máy test).
-4. Đo serialized context bytes, commit latency, JobRepository update latency, heap/GC.
-5. Kiểm tra worker crash/restart và thời gian deserialize.
-6. Chỉ giữ thiết kế nếu đáp ứng cả throughput và correctness; thông thường biến thể context nhỏ có lợi thế rõ về overhead metadata.
+1. Run a baseline with a compact context: `startId/endId/snapshotId`.
+2. In a test environment, compare against a variant storing a large item list in context.
+3. Scale concurrency 4 → 8 → 16 → 32 workers (within test machine limits).
+4. Measure serialized context bytes, commit latency, `JobRepository` update latency, and heap/GC.
+5. Test worker crashes/restarts and deserialization time.
+6. Keep a design only if it satisfies both throughput and correctness; compact contexts consistently win on metadata overhead.
 
-### Kịch bản 3: thay đổi input snapshot
+### Scenario 3: Mutated Input Snapshot
 
-1. Lưu `manifestUri` và checksum từ snapshot A.
-2. Cho job thất bại sau vài chunk.
-3. Trước restart, cố tình thay nội dung ở cùng đường dẫn (hoặc tạo object version B).
-4. Reader phải phát hiện checksum/version mismatch và **fail-fast**, không lặng lẽ dùng checkpoint của A trên B.
-5. Khôi phục snapshot A hoặc theo quy trình migration/replay được kiểm soát.
+1. Store `manifestUri` and checksum from snapshot A.
+2. Make the job fail after a few chunks.
+3. Before restarting, intentionally alter content at the same path (or create object version B).
+4. The reader must catch the checksum/version mismatch and **fail fast**, never silently applying A's checkpoint to B.
+5. Restore snapshot A or follow a controlled migration/replay workflow.
 
-### Ma trận lỗi cần kiểm tra
+### Failure Matrix to Test
 
-| Lỗi | Dấu hiệu | Kỳ vọng |
+| Failure | Symptom | Expected Outcome |
 | --- | --- | --- |
-| Context có danh sách 100.000 item | Serialize chậm/metadata lớn | Guard/test phát hiện, không deploy |
-| Lưu `Connection` vào context | Serialization fail | Không đánh dấu Job thành công |
-| Lưu JPA entity | Class/proxy/schema lỗi khi restart | Dùng business ID/pointer |
-| Kích thước serialized vượt DB/config | SQL/LOB exception | Fail có log rõ, không giả success |
-| Worker crash giữa commit | State DB không chắc chắn | Restart + idempotent writer |
-| Reader đổi tên | Missing checkpoint key | Migration/compatibility test |
-| Source file thay đổi | Offset trỏ sai | Snapshot checksum validation |
-| Worker partition đổi bucketCount | Mapping dữ liệu đổi | Chặn restart plan không ổn định |
-| Multi-threaded Step commit đảo thứ tự | Pointer vượt item chưa commit | Chọn progress strategy phù hợp |
-| Remote worker version cũ | Không deserialize custom class mới | Giữ primitive/schema contract |
-| Broker redelivery | Chunk xử lý lại | Business idempotency và correlation |
-| Context có secret | Backup/log lộ nội dung | Secret manager và giới hạn quyền |
+| Context holds 100,000-item list | Slow serialization / bloated metadata | Guard/test catches it; blocked from deploy |
+| Storing `Connection` in context | Serialization failure | Job never marked successful |
+| Storing JPA entity | Class/proxy/schema failure on restart | Replaced with business ID/pointer |
+| Serialized size exceeds DB/config limit | SQL/LOB exception | Fails with clear log; never reports fake success |
+| Worker crashes mid-commit | Uncertain DB state | Restart + idempotent writer |
+| Reader renamed | Missing checkpoint key | Migration/compatibility test |
+| Source file modified | Offset points to wrong rows | Snapshot checksum validation |
+| Partition worker changes `bucketCount` | Data mapping shifts | Blocks unstable restart plan |
+| Multi-threaded Step commits out of order | Pointer skips uncommitted items | Pick a sound progress strategy |
+| Older remote worker version | Cannot deserialize new custom class | Keep primitive/schema contract |
+| Broker redelivery | Chunk reprocessed | Business idempotency and correlation |
+| Context holds secrets | Backups/logs leak secrets | Secret manager and strict permissions |
 
-## 24. Đối soát output, không chỉ nhìn trạng thái COMPLETED
+## 24. Reconciling Outputs, Not Just Checking COMPLETED
 
-`JobExecution`/`StepExecution` chuyển sang `COMPLETED` không đủ chứng minh dữ liệu đúng. Khi tối ưu context, phải kiểm tra **không mất/trùng dữ liệu**.
+`JobExecution`/`StepExecution` reaching `COMPLETED` is insufficient proof of data correctness. While optimizing contexts, verify **zero missing or duplicate data**.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
--- Dùng khi mỗi input phải tạo đúng một output.
+-- Use when each input must produce exactly one output.
 SELECT s.id
 FROM staging_orders s
 LEFT JOIN processed_orders p
@@ -890,7 +890,7 @@ LEFT JOIN processed_orders p
 WHERE s.batch_id = :batchId
   AND p.order_id IS NULL;
 
--- Output không thuộc snapshot đầu vào.
+-- Outputs absent from the input snapshot.
 SELECT p.order_id
 FROM processed_orders p
 LEFT JOIN staging_orders s
@@ -899,128 +899,128 @@ LEFT JOIN staging_orders s
 WHERE p.batch_id = :batchId
   AND s.id IS NULL;
 
--- Tổng số và số tiền (nếu logic nghiệp vụ tương ứng).
+-- Total row count and monetary sum (when business logic aligns).
 SELECT COUNT(*) AS output_count,
        SUM(amount) AS total_amount
 FROM processed_orders
 WHERE batch_id = :batchId;
 ```
 
-Nếu processor có filter/skip/aggregate, điều chỉnh kỳ vọng theo contract. Unique constraint không chứng minh amount đúng; cùng key có thể bị update sai bởi input/version khác.
+If the processor filters, skips, or aggregates, adjust expectations to match the business contract. Unique constraints do not prove amounts are correct; the same key can be overwritten erroneously by a wrong input or version.
 
-## 25. Các dấu hiệu giám sát khi context phình to
+## 25. Monitoring Signals When Contexts Bloat
 
-| Metric | Giá trị chẩn đoán | Cách xử lý |
+| Metric | Diagnostic Signal | Remediation |
 | --- | --- | --- |
-| Serialized context size | Bytes theo Step và phiên bản | Tìm key phình, chuyển payload sang storage |
-| Serialize latency | p95/p99, CPU/GC | Giảm object graph, kiểu state |
-| JobRepository update duration | Thời gian write metadata | Đo DB pool/lock/I/O |
-| Step commit latency | Commit quá chậm so với processing | Phân biệt writer SQL và metadata |
-| DB metadata storage growth | LOB bytes, backup, WAL/redo | Retention/archival và giới hạn payload |
-| JVM heap/GC | Allocation spike/Full GC | Giảm cache/context lớn |
-| Restart open time | Deserialize/reader setup chậm | Migrate state, tối ưu tham chiếu |
-| Partition active count | Nhiều worker viết metadata | Tuning concurrency/grid size |
-| Output reconciliation failures | Missing/extra/incorrect keys | Điều tra checkpoint và input snapshot |
+| Serialized context size | Bytes per Step and version | Find bloated keys; move payloads to external storage |
+| Serialize latency | p95/p99, CPU/GC | Simplify object graphs and state types |
+| `JobRepository` update duration | Metadata write time | Inspect DB pool/locks/I/O |
+| Step commit latency | Commit slow relative to processing | Separate writer SQL from metadata writes |
+| DB metadata storage growth | LOB bytes, backups, WAL/redo | Enforce retention/archival and payload caps |
+| JVM heap/GC | Allocation spikes / Full GCs | Shrink caches and large contexts |
+| Restart open time | Slow deserialization/reader setup | Migrate state; optimize references |
+| Active partition count | Many workers writing metadata | Tune concurrency and grid size |
+| Output reconciliation failures | Missing/extra/incorrect keys | Investigate checkpoints and input snapshots |
 
-Tránh gắn `JobExecutionId`/`StepExecutionId`/`itemId` làm label của **mọi time-series metric** vì cardinality cao. Thông tin đó phù hợp với structured logs/traces; dùng Step name, nhóm job, result class cho metric cardinality thấp.
+Avoid tagging **every time-series metric** with high-cardinality labels like `JobExecutionId`/`StepExecutionId`/`itemId`. High-cardinality details belong in structured logs and traces; keep low-cardinality labels like Step name, job group, and result class on metrics.
 
-### Công thức định hướng tải metadata
+### Formula to Estimate Metadata Load
 
-Gọi:
+Let:
 
-- `P` = số partition đang có.
-- `C` = số checkpoint mỗi partition.
-- `S` = kích thước serialized context trung bình.
+- `P` = number of active partitions.
+- `C` = checkpoints per partition.
+- `S` = average serialized context size.
 
-Khi phần lớn checkpoint có ghi context, khối lượng payload serialize xấp xỉ:
+When most checkpoints write the context, total serialized payload volume is approximately:
 
 \[
 V \approx P \times C \times S
 \]
 
-**Đây không phải công thức đo chính xác I/O database.** Metadata được ghi theo cơ chế dirty tracking/repository, còn transaction log, backup, index, compression và concurrent writes tạo hệ số khác. Dùng công thức để nhận diện xu hướng và quyết định **cần benchmark**, không để dự đoán chính xác dung lượng production.
+**This is not an exact DB I/O formula.** Metadata writes depend on dirty tracking and repository mechanics, while transaction logs, backups, indexes, compression, and concurrent writes introduce other multipliers. Use the formula to spot scaling trends and justify **benchmarking**, not to predict exact production disk usage.
 
-## 26. Runbook khi JobRepository chậm hoặc restart vì context lớn
+## 26. Runbook When JobRepository Slows Down or Restarts Fail Due to Oversized Context
 
-1. **Xác định đối tượng:** JobInstance/JobExecution/StepExecution, Step name, partition name và phiên bản ứng dụng.
-2. **Đo kích thước serialized context** ở Step lỗi, so với baseline và budget ứng dụng; không log nguyên payload nhạy cảm.
-3. **Xem key nào tăng theo item count**: `pendingItems`, `cache`, `lastPage`, `allOrders` hoặc object graph.
-4. **Đánh giá serializer**: class/types, representation, chi phí CPU và khả năng đọc sau upgrade.
-5. **Xác định transaction topology:** JobRepository và output DB chung resource hay khác? Có commit không chắc chắn?
-6. **Đối soát output đã commit** trước khi thay state, đảm bảo không mất/trùng item.
-7. **Thiết kế state gọn:** chuyển payload sang input snapshot/work table/manifest, context chỉ giữ pointer/checkpoint.
-8. **Kiểm tra compatibility với context cũ**: job đang FAILED/STOPPED có còn đọc được không? Có cần migration hay runtime cũ?
-9. **Thử trên bản sao** của JobRepository và output, với fault injection/restart thật.
-10. **Rollout có kiểm soát**, theo dõi commit latency, metadata bytes, restart time và correctness.
+1. **Identify the target:** `JobInstance`/`JobExecution`/`StepExecution`, Step name, partition name, and application version.
+2. **Measure serialized context size** on the failing Step against baseline and application budget; never log sensitive payloads raw.
+3. **Spot keys growing with item counts**: `pendingItems`, `cache`, `lastPage`, `allOrders`, or object graphs.
+4. **Audit the serializer**: classes/types, encoding, CPU cost, and post-upgrade deserializability.
+5. **Determine transaction topology:** do `JobRepository` and output DB share a resource or differ? Were any commits uncertain?
+6. **Reconcile committed outputs** before changing state to ensure no missing/duplicate items.
+7. **Redesign compact state:** move payloads to input snapshots, work tables, or manifests; keep only pointers/checkpoints in context.
+8. **Check legacy context compatibility**: can currently `FAILED`/`STOPPED` jobs still be read? Is a migration or legacy runtime needed?
+9. **Test on a full copy** of `JobRepository` and outputs with real fault injection and restarts.
+10. **Roll out carefully**, monitoring commit latency, metadata bytes, restart duration, and output correctness.
 
-**Không xóa thủ công `SERIALIZED_CONTEXT` hoặc sửa `BATCH_STEP_EXECUTION_CONTEXT` để “giảm dung lượng”** nếu chưa có backup và migration đã kiểm chứng. Làm vậy có thể phá checkpoint, dẫn tới replay toàn bộ hoặc bỏ sót dữ liệu.
+**Never manually clear `SERIALIZED_CONTEXT` or edit `BATCH_STEP_EXECUTION_CONTEXT` to “free space”** without backups and a verified migration. Doing so breaks checkpoints and can trigger full replays or skipped data.
 
-## 27. Những hiểu lầm thường gặp
+## 27. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Context là HashMap nên chứa bao nhiêu cũng được” | Repository phải serialize và persist state |
-| “Có cột LOB là không còn giới hạn” | CPU/heap/DB I/O/transaction vẫn bị ảnh hưởng |
-| “Danh sách item lớn giúp restart an toàn hơn” | Chưa chắc phản ánh chunk đã commit |
-| “`Serializable` là đã phù hợp” | Không chứng minh object nhỏ/tương thích/bảo mật |
-| “`put` nghĩa là DB đã lưu” | Chỉ cập nhật object context trong RAM |
-| “Serialize thành công thì checkpoint đúng” | Ngữ nghĩa commit/source vẫn có thể sai |
-| “Chỉ cần `synchronized` quanh reader” | Commit chunk có thể đảo thứ tự |
-| “`@StepScope` làm bean riêng cho mỗi thread” | Scope theo StepExecution |
-| “Dùng `ConcurrentHashMap` là giải quyết context lớn” | Chỉ giảm vài race, không xử lý overhead/restart |
-| “URI đủ để restart” | URI phải trỏ snapshot immutable/versioned |
-| “Tắt `saveState` lúc nào cũng ổn” | Mất cơ chế checkpoint nếu không có chiến lược khác |
-| “Context nhỏ thì không cần idempotency” | Retry/cross-resource commit vẫn có thể xử lý lại |
-| “Worker remote có sẵn reader StepExecutionContext” | Remote chunking thông thường reader ở manager |
-| “Tăng số partition không ảnh hưởng metadata” | Số context và commit cập nhật thường tăng |
-| “Completed nghĩa là data đủ” | Cần đối soát business output |
+| “Context is a HashMap, so it can hold anything” | Repository must serialize and persist state |
+| “Having a LOB column means there's no limit” | CPU, heap, DB I/O, and transactions still degrade |
+| “Storing large item lists makes restarts safer” | Doesn't necessarily reflect committed chunks |
+| “`Serializable` means it's safe to store” | Proves neither small size, upgrade safety, nor security |
+| “`put` means the DB saved it” | Updates only the in-RAM context object |
+| “Serialization succeeded, so the checkpoint is valid” | Commit/source semantics can still be broken |
+| “Just `synchronized` around the reader is enough” | Chunks can still commit out of order |
+| “`@StepScope` creates one bean per thread” | Scoped per `StepExecution` |
+| “Using `ConcurrentHashMap` fixes large contexts” | Reduces a few races; solves neither overhead nor restarts |
+| “A URI alone is enough for restarts” | URI must point to an immutable/versioned snapshot |
+| “Disabling `saveState` is always fine” | Loses positional checkpoints unless another strategy exists |
+| “Small contexts don't need idempotency” | Retries and cross-resource commits can still replay |
+| “Remote chunk workers have reader `StepExecutionContext`” | In typical remote chunking, reader lives on the manager |
+| “Adding partitions doesn't affect metadata” | Context counts and commit updates scale up proportionally |
+| “`COMPLETED` means data is complete” | Must reconcile business outputs |
 
-## 28. Checklist production: không lưu object quá lớn
+## 28. Production Checklist: Avoiding Oversized Objects
 
-- [ ] `ExecutionContext` chỉ lưu metadata/checkpoint cần thiết, không chứa toàn bộ danh sách input/output.
-- [ ] Mỗi key có tên/kiểu/ngữ nghĩa rõ và namespace ổn định.
-- [ ] Không chứa entity JPA, lazy proxy, connection, stream, executor hoặc Spring bean.
-- [ ] Không lưu credential, token, PII hoặc payload nhạy cảm không cần thiết.
-- [ ] Có `schemaVersion` khi custom state cần tương thích lâu dài.
-- [ ] Có input snapshot/manifest ID/URI và checksum/version bền vững.
-- [ ] Pointer/offset đại diện vị trí **đã commit hợp lệ**, không phải item cuối từng đọc.
-- [ ] Reader stateful implement/được đăng ký `ItemStream`, dùng `open/update/close` đúng lifecycle.
-- [ ] `saveState(true)` được dùng khi cần reader checkpoint; nếu `false` có replay/idempotency strategy khác.
-- [ ] `JobRepository` và output transaction topology đã được kiểm chứng.
-- [ ] Writer idempotent khi retry/restart có thể xử lý lại phần đã ghi.
-- [ ] Đã đặt context size budget theo tài nguyên thực, không dựa một giới hạn “chuẩn” tưởng tượng.
-- [ ] Có đo serialized bytes/serialize latency và JobRepository p95/p99 updates.
-- [ ] Đã benchmark với số partition và chunk size dự kiến.
-- [ ] Context riêng từng worker partition; không ghi payload vào shared Job context.
-- [ ] Không nhầm Step scope với thread scope trong multi-threaded Step.
-- [ ] Remote partition workers hiểu được cùng schema/serializer context.
-- [ ] Remote chunking tách manager reader checkpoint khỏi broker chunk payload.
-- [ ] Manifest/work table có access control, retention, snapshot/version và cách replay.
-- [ ] Đã test size guard, serialization failure và restore từ metadata thực.
-- [ ] Đã test lỗi giữa commit, kill process, restart, input đổi snapshot và upgrade.
-- [ ] Có đối soát key thiếu/thừa, giá trị nghiệp vụ và external side effect sau restart.
-- [ ] Có runbook giảm kích thước context cũ mà không sửa metadata production mù quáng.
+- [ ] `ExecutionContext` stores only necessary metadata/checkpoints, never full input/output lists.
+- [ ] Every key has a clear name, type, meaning, and stable namespace.
+- [ ] Zero JPA entities, lazy proxies, connections, streams, executors, or Spring beans in context.
+- [ ] Zero credentials, tokens, PII, or unnecessary sensitive payloads stored.
+- [ ] Explicit `schemaVersion` defined whenever custom state needs long-term compatibility.
+- [ ] Durable input snapshot/manifest ID/URI plus checksum/version recorded.
+- [ ] Pointers/offsets represent **validly committed** positions, not the last item read.
+- [ ] Stateful readers implement/register `ItemStream` and follow `open/update/close` properly.
+- [ ] `saveState(true)` enabled when positional checkpoints are needed; if `false`, a dedicated replay/idempotency strategy exists.
+- [ ] `JobRepository` and output transaction topology verified.
+- [ ] Writers are idempotent when retries/restarts reprocess written items.
+- [ ] Context size budget established from real measurements, not an arbitrary imaginary cap.
+- [ ] Measured serialized bytes, serialization latency, and `JobRepository` p95/p99 update times.
+- [ ] Benchmarked with target partition counts and chunk sizes.
+- [ ] Isolated contexts per worker partition; no payloads written into shared Job context.
+- [ ] Never confuse Step scope with thread scope in multi-threaded Steps.
+- [ ] Remote partition workers understand the exact context schema and serializer.
+- [ ] Remote chunking isolates manager reader checkpoints from broker chunk payloads.
+- [ ] Manifests/work tables enforce access control, retention, snapshots/versions, and replay paths.
+- [ ] Tested size guards, serialization failures, and recovery from real metadata.
+- [ ] Tested mid-commit failures, process kills, restarts, snapshot changes, and upgrades.
+- [ ] Verified missing/extra keys, business totals, and external side effects after restart.
+- [ ] Maintained a runbook for shrinking legacy contexts without blindly editing production metadata.
 
-## 29. Câu hỏi tự kiểm tra và bài tập
+## 29. Self-Check Questions and Exercises
 
-1. Tại sao `ExecutionContext` không phù hợp để lưu một `List<Order>` gồm 100.000 phần tử?
-2. Mô tả ba nguồn overhead khi serialized context tăng 100 lần: JVM, database và restart.
-3. Vì sao có cột `SERIALIZED_CONTEXT` kiểu LOB không có nghĩa hệ thống chịu được object vô hạn?
-4. Gọi `context.put("orders", list)` có đồng nghĩa đã persist list xuống JobRepository chưa?
-5. Nếu context chứa entity JPA có lazy collection, những lỗi nào có thể xuất hiện ở commit hoặc restart?
-6. Khi job cần tải lại 10.000 file từ object store, nên lưu toàn bộ nội dung file hay manifest URI/checksum và tiến độ?
-7. Một manifest URI trỏ tới `latest.json` và bị ghi đè giữa hai lần chạy. Tại sao checkpoint nhỏ vẫn không an toàn?
-8. PartitionCount tăng từ 8 lên 64. Bạn sẽ đo những metric nào của JobRepository?
-9. Tại sao `@StepScope` không tự đảm bảo thread safety của reader trong multi-threaded Step?
-10. Một chunk đã đọc 200 item nhưng writer rollback. `resumeAfterId` nên đại diện cho trạng thái nào?
-11. DB output ở DB-B, JobRepository ở DB-A: vì sao một context nhỏ vẫn phải đi kèm writer idempotent?
-12. Remote chunking khác remote partitioning về nơi lưu reader checkpoint như thế nào?
-13. Thiết kế size budget test cho context chỉ chứa `startId/endId/snapshotId` và một context sai chứa danh sách item.
-14. Nếu đổi từ việc lưu custom Serializable object sang các key primitive, cần làm gì với JobInstance đang `FAILED` cần restart?
-15. Hãy thiết kế integration test so sánh throughput với 16 partition, context 2 KiB và 200 KiB, đồng thời đối soát output sau crash.
+1. Why is `ExecutionContext` unsuitable for storing a `List<Order>` with 100,000 elements?
+2. Describe three sources of overhead when serialized context grows 100x: JVM, database, and restart.
+3. Why does having a LOB `SERIALIZED_CONTEXT` column not mean the system tolerates unbounded objects?
+4. Does calling `context.put("orders", list)` mean the list has been persisted to `JobRepository`?
+5. If a context holds a JPA entity with lazy collections, what errors can occur at commit or restart?
+6. When a job must process 10,000 files from an object store, should you store file contents or manifest URI/checksum and progress?
+7. A manifest URI points to `latest.json` and gets overwritten between runs. Why is even a tiny checkpoint unsafe?
+8. `PartitionCount` increases from 8 to 64. Which `JobRepository` metrics will you measure?
+9. Why doesn't `@StepScope` automatically make a reader thread-safe in a multi-threaded Step?
+10. A chunk read 200 items, then the writer rolled back. What state should `resumeAfterId` represent?
+11. Output DB is DB-B and `JobRepository` is DB-A: why must even a small context still pair with an idempotent writer?
+12. How does remote chunking differ from remote partitioning regarding where reader checkpoints live?
+13. Design a size-budget test for a clean context containing `startId/endId/snapshotId` versus a bad context holding an item list.
+14. If switching from a custom `Serializable` object to primitive keys, what must you do for `FAILED` `JobInstance`s awaiting restart?
+15. Design an integration test comparing throughput across 16 partitions with 2 KiB vs. 200 KiB contexts, while reconciling outputs after a crash.
 
-## Kết luận
+## Conclusion
 
-**`ExecutionContext` nên lưu ít dữ liệu nhất nhưng đủ để khôi phục đúng công việc đã commit.** Một pointer có version, `snapshotId`, range/bucket, manifest URI và vài key checkpoint có thể giúp worker tái tạo input mà không phải serialize hàng nghìn object vào `JobRepository` sau mỗi chunk. Ngược lại, một object lớn làm tăng heap/GC, chi phí metadata DB, độ trễ commit, rủi ro deserialize sau nâng cấp và độ phức tạp khi restart.
+**`ExecutionContext` should hold the smallest amount of data sufficient to recover committed work accurately.** A versioned pointer, `snapshotId`, range/bucket, manifest URI, and a few checkpoint keys let workers reconstruct inputs without serializing thousands of objects into `JobRepository` on every chunk. Conversely, oversized objects inflate heap/GC, metadata DB load, commit latency, post-upgrade deserialization risk, and restart complexity.
 
-Để mở rộng Spring Batch an toàn, hãy **tách dữ liệu nghiệp vụ ra storage bền vững**, giữ context nhỏ và có schema ổn định, đo overhead khi tăng concurrency, kiểm tra transaction/idempotency và luôn xác nhận kết quả bằng **restart/fault injection cùng đối soát business output**.
+To scale Spring Batch safely, **keep business data in durable storage**, keep contexts small with stable schemas, measure overhead as concurrency grows, verify transactions and idempotency, and always prove correctness via **restart/fault-injection tests and business output reconciliation**.

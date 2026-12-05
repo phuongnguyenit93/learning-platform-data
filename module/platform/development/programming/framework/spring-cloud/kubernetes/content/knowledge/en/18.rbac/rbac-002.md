@@ -1,104 +1,104 @@
-# ServiceAccount dành riêng cho ứng dụng
+# Dedicated ServiceAccount for an Application
 
-Trong chương **Phân quyền RBAC** của module **SPRING_CLOUD_KUBERNETES**, việc đầu tiên khi cho ứng dụng gọi Kubernetes API là xác định danh tính mà ứng dụng sẽ sử dụng. Nếu nhiều dịch vụ dùng chung ServiceAccount `default`, một thay đổi quyền để phục vụ dịch vụ này có thể đồng thời mở quyền cho các dịch vụ khác.
+In the **RBAC Authorization** chapter of the **SPRING_CLOUD_KUBERNETES** module, the first step when allowing an application to call the Kubernetes API is to define the identity the application will use. If multiple services share the `default` ServiceAccount, a permission change made for one service can simultaneously open up permissions for other services.
 
-Bài học xây dựng một danh tính riêng cho `orders-api`, chỉ cấp quyền đọc ConfigMap trong namespace của ứng dụng, rồi kiểm chứng danh tính và quyền thực tế. Cách thiết kế này cũng giúp tách ứng dụng nghiệp vụ khỏi Configuration Watcher và chọn đúng phần tích hợp Spring Cloud Kubernetes cần triển khai.
+This lesson builds a dedicated identity for `orders-api`, grants permission only to read ConfigMaps in the application's namespace, and verifies the actual identity and permissions. This design also separates the business application from Configuration Watcher and helps you select only the Spring Cloud Kubernetes integrations you actually need to deploy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ServiceAccount, token và quyền do RBAC cấp.
-- Gắn ServiceAccount vào đúng Pod template của Deployment.
-- Chọn việc mount token theo nhu cầu gọi API của ứng dụng.
-- Tách quyền của ứng dụng, watcher và hệ thống triển khai.
-- Kiểm chứng cả thao tác được phép lẫn thao tác phải bị từ chối.
+- Distinguish between a ServiceAccount, a token, and RBAC-granted permissions.
+- Attach a ServiceAccount to the right Pod template in a Deployment.
+- Choose token mounting based on whether the application needs to call the API.
+- Separate permissions for the application, the watcher, and the deployment system.
+- Verify both allowed operations and operations that must be denied.
 
-## 1. ServiceAccount trả lời câu hỏi “ai đang gọi Kubernetes API?”
+## 1. ServiceAccount Answers "Who Is Calling the Kubernetes API?"
 
-ServiceAccount là danh tính dành cho workload. Nó thuộc một namespace; hai ServiceAccount cùng tên ở hai namespace là hai danh tính khác nhau. Khi Pod không khai báo `serviceAccountName`, Kubernetes dùng ServiceAccount `default` của namespace đó. [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+A ServiceAccount is an identity for a workload. It belongs to a namespace; two ServiceAccounts with the same name in two different namespaces are two distinct identities. When a Pod does not specify `serviceAccountName`, Kubernetes uses the `default` ServiceAccount of that namespace. [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Ví dụ, danh tính của ứng dụng trong bài là:
+For example, the application identity in this lesson is:
 
 ```text
-Namespace:       team-orders
-ServiceAccount:  orders-api
-Tên xác thực:    system:serviceaccount:team-orders:orders-api
+Namespace:            team-orders
+ServiceAccount:       orders-api
+Authentication name:  system:serviceaccount:team-orders:orders-api
 ```
 
-Tên xác thực theo mẫu trên là tên Kubernetes sử dụng cho ServiceAccount. ServiceAccount còn thuộc các nhóm như `system:serviceaccounts` và `system:serviceaccounts:team-orders`; vì vậy cần tính cả quyền được cấp qua nhóm khi đánh giá quyền thực tế. [Kubernetes: Service account authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#service-account-tokens).
+The authentication name following the pattern above is what Kubernetes uses for the ServiceAccount. A ServiceAccount also belongs to groups such as `system:serviceaccounts` and `system:serviceaccounts:team-orders`; therefore, permissions granted via groups must be accounted for when evaluating effective permissions. [Kubernetes: Service account authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#service-account-tokens).
 
-Ba thành phần có trách nhiệm khác nhau:
+Three components have different responsibilities:
 
-| Thành phần | Câu hỏi được giải quyết | Ví dụ |
+| Component | Question Resolved | Example |
 | --- | --- | --- |
-| ServiceAccount | Danh tính workload là gì? | `orders-api` trong `team-orders` |
-| Token | Request đưa ra bằng chứng xác thực nào? | Bearer token được cấp cho Pod |
-| Role và RoleBinding | Danh tính được thực hiện thao tác nào? | Đọc ConfigMap trong `team-orders` |
+| ServiceAccount | What is the workload identity? | `orders-api` in `team-orders` |
+| Token | What authentication proof does the request present? | Bearer token issued to the Pod |
+| Role and RoleBinding | Which operations can the identity perform? | Read ConfigMaps in `team-orders` |
 
-Tạo ServiceAccount chưa phải là cấp quyền đọc ConfigMap. Đặt tên ServiceAccount giống `spring.application.name` cũng không tự tạo liên kết giữa Spring và Kubernetes. Liên kết cần khai báo trong Pod và RBAC.
+Creating a ServiceAccount does not grant permission to read ConfigMaps. Naming a ServiceAccount the same as `spring.application.name` does not automatically create a link between Spring and Kubernetes either. The link must be declared in the Pod and in RBAC.
 
 ```mermaid
 flowchart LR
-    P["Pod của orders-api"] -->|serviceAccountName| SA["ServiceAccount orders-api"]
-    P -->|Request kèm token| API["Kubernetes API server"]
-    API --> AUTH["Xác thực danh tính"]
-    AUTH --> RBAC["Kiểm tra quyền"]
+    P["Pod of orders-api"] -->|serviceAccountName| SA["ServiceAccount orders-api"]
+    P -->|Request with token| API["Kubernetes API server"]
+    API --> AUTH["Authenticate identity"]
+    AUTH --> RBAC["Check permissions"]
     B["RoleBinding"] --> RBAC
-    R["Role đọc ConfigMap"] --> B
+    R["Role to read ConfigMaps"] --> B
     SA --> B
-    RBAC --> CM["ConfigMap được phép đọc"]
+    RBAC --> CM["ConfigMap allowed to read"]
 ```
 
-ServiceAccount không thay thế tài khoản đăng nhập của khách hàng trong Spring Security. Quyền gọi `GET /orders` của người dùng và quyền đọc Kubernetes ConfigMap của tiến trình là hai bài toán riêng.
+A ServiceAccount does not replace customer login accounts in Spring Security. User permission to call `GET /orders` and the process's permission to read a Kubernetes ConfigMap are two separate concerns.
 
-## 2. “Dành riêng” được xác định theo trách nhiệm của workload
+## 2. "Dedicated" Is Defined by Workload Responsibility
 
-Trong một hệ thống có ứng dụng nghiệp vụ, watcher và pipeline triển khai, nên bắt đầu bằng ba danh tính:
+In a system with a business application, a watcher, and a deployment pipeline, you should start with three identities:
 
-| Workload | ServiceAccount gợi ý | Trách nhiệm dự kiến |
+| Workload | Suggested ServiceAccount | Expected Responsibility |
 | --- | --- | --- |
-| Ứng dụng nghiệp vụ | `orders-api` | Đọc cấu hình mà ứng dụng thực sự cần |
-| Configuration Watcher | `orders-config-watcher` | Theo dõi nguồn cấu hình và tìm đích theo cơ chế thông báo đã chọn |
-| Pipeline triển khai | Danh tính triển khai riêng | Tạo hoặc cập nhật tài nguyên theo quy trình phát hành |
+| Business application | `orders-api` | Read the configuration the application actually needs |
+| Configuration Watcher | `orders-config-watcher` | Watch configuration sources and find targets according to the chosen notification mechanism |
+| Deployment pipeline | Dedicated deployment identity | Create or update resources per the release workflow |
 
-Đây là đề xuất thiết kế của bài, không phải tên bắt buộc của Spring Cloud Kubernetes.
+These are design suggestions for this lesson, not mandatory names required by Spring Cloud Kubernetes.
 
-Một ứng dụng không cần quyền tạo Deployment chỉ vì nó chạy trong Deployment. Tương tự, watcher có quyền `watch` không có nghĩa mọi ứng dụng nhận thông báo refresh đều cần quyền đó.
+An application does not need permission to create a Deployment just because it runs inside a Deployment. Similarly, the watcher having `watch` permission does not mean every application receiving refresh notifications needs that permission.
 
-Nếu ứng dụng dùng DiscoveryClient gọi trực tiếp API, cần đánh giá tài nguyên discovery. Nếu ứng dụng chỉ gọi tên DNS của một Kubernetes Service, không phát sinh nhu cầu đọc API discovery từ chính thao tác gọi HTTP đó. Spring Cloud LoadBalancer cũng cần được xét theo nguồn danh sách instance mà bạn thực sự chọn. [Spring Cloud Kubernetes: DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+If the application uses DiscoveryClient to call the API directly, evaluate discovery resources. If the application only calls the DNS name of a Kubernetes Service, no API discovery read requirement arises from that HTTP call itself. Spring Cloud LoadBalancer must also be evaluated based on the instance list source you actually choose. [Spring Cloud Kubernetes: DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Các replica của cùng một Deployment thường dùng chung ServiceAccount vì có cùng trách nhiệm. Không cần tạo một ServiceAccount cho mỗi Pod. Khi hai workload có quyền khác nhau hoặc cần thu hồi quyền độc lập, việc dùng chung ServiceAccount cần được xem xét lại.
+Replicas of the same Deployment typically share a ServiceAccount because they share the same responsibility. You do not need to create a separate ServiceAccount for every Pod. When two workloads have different permissions or need independent revocation, sharing a ServiceAccount should be reconsidered.
 
-ServiceAccount riêng giúp thu hẹp phạm vi ảnh hưởng, nhưng không tự bảo đảm quyền tối thiểu. Nếu danh tính mới vẫn được gắn `cluster-admin`, việc đổi tên không giải quyết vấn đề quyền quá rộng. Kubernetes khuyến nghị giới hạn quyền theo nhu cầu và tránh cấp quyền rộng cho workload. [Kubernetes: RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+A dedicated ServiceAccount narrows the blast radius, but it does not guarantee least privilege on its own. If the new identity is still bound to `cluster-admin`, renaming it does not solve the over-permission problem. Kubernetes recommends scoping permissions to actual needs and avoiding broad permissions for workloads. [Kubernetes: RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-## 3. Thiết kế hợp đồng quyền trước khi viết manifest
+## 3. Design a Permission Contract Before Writing Manifests
 
-Lab chọn một nhu cầu cụ thể:
+The lab chooses a specific requirement:
 
-> `orders-api` đọc cấu hình từ Kubernetes API khi khởi động, trong namespace `team-orders`. Ứng dụng không đọc Secret, không discovery trực tiếp và không tự theo dõi thay đổi cấu hình.
+> `orders-api` reads configuration from the Kubernetes API at startup, in the `team-orders` namespace. The application does not read Secrets, does not perform direct discovery, and does not watch configuration changes itself.
 
-Hợp đồng quyền của lab:
+Permission contract of the lab:
 
-| Thao tác | Kết quả yêu cầu | Lý do |
+| Operation | Required Result | Reason |
 | --- | --- | --- |
-| `get` ConfigMap | Cho phép trong `team-orders` | Hỗ trợ đọc tài nguyên cụ thể |
-| `list` ConfigMap | Cho phép trong `team-orders` | Hỗ trợ chế độ đọc theo lô của ví dụ |
-| `watch` ConfigMap | Từ chối | Lab chưa chạy cơ chế theo dõi trong ứng dụng |
-| Đọc Secret | Từ chối | Lab không lấy cấu hình bí mật qua API |
-| Tạo hoặc sửa ConfigMap | Từ chối | Công bố cấu hình thuộc quy trình triển khai |
-| Đọc ConfigMap ở namespace khác | Từ chối | Không thuộc phạm vi ứng dụng |
-| Đọc danh sách Node | Từ chối | Không cần tài nguyên cấp cluster |
+| `get` ConfigMap | Allow in `team-orders` | Supports reading a specific resource |
+| `list` ConfigMap | Allow in `team-orders` | Supports the batch read mode in the example |
+| `watch` ConfigMap | Deny | The lab does not run an in-app watcher yet |
+| Read Secret | Deny | The lab does not fetch secret config via API |
+| Create or modify ConfigMap | Deny | Publishing config belongs to the deployment workflow |
+| Read ConfigMap in another namespace | Deny | Outside the application's scope |
+| List Nodes | Deny | Cluster-level resources are not needed |
 
-Ví dụ Spring bên dưới dùng chế độ `BATCH` của Spring Cloud Kubernetes 5.1.x. Tài liệu phân biệt `BATCH`, vốn cần quyền liệt kê theo namespace, với `SINGLE` để đọc theo tên. Không sao chép thuộc tính `read-type` sang phiên bản cũ mà chưa kiểm tra hỗ trợ. [Spring Cloud Kubernetes: ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+The Spring example below uses the `BATCH` mode of Spring Cloud Kubernetes 5.1.x. The documentation distinguishes `BATCH`, which requires namespace list permission, from `SINGLE` for reading by name. Do not copy the `read-type` property to older versions without checking support. [Spring Cloud Kubernetes: ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Điểm đánh đổi cần chấp nhận rõ: Role trong lab cho phép liệt kê **mọi ConfigMap trong namespace `team-orders`**, không chỉ ConfigMap `orders-api`. Cấu hình Spring chọn nguồn nào để nạp không làm hẹp quyền RBAC của danh tính.
+An explicit trade-off to accept: the Role in the lab allows listing **every ConfigMap in the `team-orders` namespace**, not just the `orders-api` ConfigMap. Which sources Spring configuration chooses to load does not narrow the identity's RBAC permissions.
 
-Nếu yêu cầu bảo mật chỉ cho đọc một ConfigMap, cần đồng thời chọn cơ chế truy cập phù hợp và viết Role theo tên. Mục 9 trình bày giới hạn của cách này.
+If a security requirement allows reading only a single ConfigMap, you must simultaneously choose a compatible access mechanism and write a name-restricted Role. Section 9 explains the limits of that approach.
 
-## 4. Tạo ServiceAccount và gắn quyền trong một namespace
+## 4. Create a ServiceAccount and Bind Permissions in One Namespace
 
-Các manifest trong bài là nội dung minh họa để người học áp dụng trên cluster lab. Cần có `kubectl`, context đúng và tài khoản triển khai đủ quyền tạo tài nguyên tương ứng. Không chạy bằng tài khoản runtime của `orders-api`.
+The manifests in this lesson are illustrative content for learners to apply on a lab cluster. You need `kubectl`, the right context, and a deployment account with sufficient permissions to create the corresponding resources. Do not run these using the runtime account of `orders-api`.
 
-Lưu nội dung sau thành một manifest lab, ví dụ `orders-identity.yaml`:
+Save the following content as a lab manifest, for example `orders-identity.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -148,7 +148,7 @@ data:
   demo.banner: "orders-from-kubernetes-api"
 ```
 
-Áp dụng bằng danh tính triển khai:
+Apply using the deployment identity:
 
 ```powershell
 kubectl apply -f orders-identity.yaml
@@ -157,22 +157,22 @@ kubectl describe role orders-api-config-reader -n team-orders
 kubectl describe rolebinding orders-api-config-reader -n team-orders
 ```
 
-Các trường quan trọng trong ví dụ:
+Important fields in the example:
 
-- `subjects` xác định ServiceAccount nhận quyền.
-- `roleRef` xác định tập quyền được gắn.
-- Namespace của RoleBinding là phạm vi cấp quyền của binding.
-- `apiGroups: [""]` chỉ core API group chứa ConfigMap.
+- `subjects` specifies the ServiceAccount receiving permissions.
+- `roleRef` specifies the permission set being bound.
+- The RoleBinding's namespace is the scope where the binding grants permissions.
+- `apiGroups: [""]` specifies the core API group containing ConfigMaps.
 
-RoleBinding có thể tham chiếu Role trong cùng namespace hoặc ClusterRole. Dùng ClusterRole qua RoleBinding vẫn giới hạn các quyền tài nguyên có namespace theo namespace của binding; chỉ vì có chữ “ClusterRole” không có nghĩa binding đó cấp quyền trên mọi namespace. [Kubernetes: RoleBinding and ClusterRoleBinding](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#rolebinding-and-clusterrolebinding).
+A RoleBinding can reference a Role in the same namespace or a ClusterRole. Using a ClusterRole via a RoleBinding still restricts namespaced resource permissions to the binding's namespace; just seeing the word "ClusterRole" does not mean that binding grants permissions across all namespaces. [Kubernetes: RoleBinding and ClusterRoleBinding](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#rolebinding-and-clusterrolebinding).
 
-Lab dùng Role để thể hiện trực tiếp phạm vi một namespace, không cần ClusterRoleBinding.
+The lab uses a Role to directly express single-namespace scope, without needing a ClusterRoleBinding.
 
-## 5. Gắn ServiceAccount vào đúng Pod template
+## 5. Attach the ServiceAccount to the Right Pod Template
 
-### 5.1. Chuẩn bị ứng dụng Spring
+### 5.1. Prepare the Spring Application
 
-Ví dụ giả định dự án Spring Boot đã dùng BOM tương thích với Spring Cloud Kubernetes 5.1.x. Chọn một Kubernetes client, ở đây là Fabric8; các dependency liên quan gồm:
+The example assumes the Spring Boot project already uses a BOM compatible with Spring Cloud Kubernetes 5.1.x. Pick a Kubernetes client, here Fabric8; the relevant dependencies include:
 
 ```xml
 <dependency>
@@ -185,7 +185,7 @@ Ví dụ giả định dự án Spring Boot đã dùng BOM tương thích với 
 </dependency>
 ```
 
-Cấu hình đóng gói trong `application.yaml`:
+Packaged configuration in `application.yaml`:
 
 ```yaml
 spring:
@@ -206,11 +206,11 @@ spring:
         enabled: false
 ```
 
-`spring.config.import: "kubernetes:"` kích hoạt việc nạp Kubernetes PropertySource theo Config Data. [Spring Cloud Kubernetes: PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+`spring.config.import: "kubernetes:"` activates loading Kubernetes PropertySources via Config Data. [Spring Cloud Kubernetes: PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Bài dùng `fail-fast` để lỗi truy cập cấu hình không bị che bởi một lần khởi động chỉ dùng giá trị cục bộ. Hãy giữ giá trị `orders-from-kubernetes-api` chỉ trong ConfigMap của lab, không đồng thời khai báo cùng giá trị qua biến môi trường hoặc file đóng gói.
+The lesson uses `fail-fast` so configuration access errors are not masked by a startup that only uses local values. Keep the value `orders-from-kubernetes-api` only in the lab ConfigMap, without simultaneously declaring the same value via environment variables or packaged files.
 
-Có thể thêm controller vào ứng dụng Spring Boot hiện có:
+You can add a controller to an existing Spring Boot application:
 
 ```java
 package com.example.orders;
@@ -241,11 +241,11 @@ public class ConfigEvidenceController {
 }
 ```
 
-Controller chỉ trả marker công khai của lab. Không dùng cách trả toàn bộ Environment để kiểm tra cấu hình khi ứng dụng có dữ liệu bí mật.
+The controller only returns the lab's public marker. Do not use an approach that dumps the entire Environment to inspect configuration when the application contains sensitive data.
 
-### 5.2. Deployment sử dụng danh tính đã tạo
+### 5.2. Deployment Using the Created Identity
 
-Build image từ ứng dụng trên rồi thay `registry.example.com/learning/orders-api:sa-lab` bằng image thật mà cluster kéo được:
+Build an image from the application above and replace `registry.example.com/learning/orders-api:sa-lab` with a real image that the cluster can pull:
 
 ```yaml
 apiVersion: apps/v1
@@ -284,24 +284,24 @@ spec:
             periodSeconds: 5
 ```
 
-Lưu manifest Deployment thành `orders-deployment.yaml` rồi áp dụng:
+Save the Deployment manifest as `orders-deployment.yaml` and apply it:
 
 ```powershell
 kubectl apply -f orders-deployment.yaml
 kubectl rollout status deployment/orders-api -n team-orders --timeout=120s
 ```
 
-Vị trí đúng là `spec.template.spec.serviceAccountName`. Nếu chỉ tạo ServiceAccount và RoleBinding nhưng bỏ trường này, Pod vẫn có thể chạy bằng `default`.
+The right field location is `spec.template.spec.serviceAccountName`. If you create the ServiceAccount and RoleBinding but omit this field, Pods will still run as `default`.
 
-Trong ví dụ, ServiceAccount đặt `automountServiceAccountToken: false` làm mặc định; Pod cần API chủ động đặt `true`. Khi hai nơi cùng khai báo, giá trị trong Pod được ưu tiên. Thay đổi ServiceAccount của một Pod đang tồn tại cần tạo Pod mới; với Deployment, sửa Pod template để rollout. [Kubernetes: Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+In the example, the ServiceAccount sets `automountServiceAccountToken: false` as the default; the Pod that needs the API explicitly sets `true`. When both specify it, the Pod's setting takes precedence. Changing the ServiceAccount of an existing Pod requires creating a new Pod; with a Deployment, update the Pod template to trigger a rollout. [Kubernetes: Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-Việc cập nhật Role hoặc RoleBinding thì không yêu cầu đổi tên ServiceAccount hay chép một token mới vào image. Đây là thay đổi chính sách áp dụng cho những lần kiểm tra quyền tiếp theo.
+Updating a Role or RoleBinding does not require renaming the ServiceAccount or copying a new token into the image. It is a policy change applied to subsequent authorization checks.
 
-## 6. Token được cấp cho Pod và cách sử dụng
+## 6. Tokens Issued to Pods and How to Use Them
 
-Trên các cụm Kubernetes hiện đại, token tự cấp cho Pod dùng cơ chế TokenRequest và projected volume, có thời hạn và được kubelet xoay vòng. Không cần tạo Secret token tĩnh để bắt đầu lab; cột `SECRETS` bằng `0` trên ServiceAccount không chứng minh Pod thiếu credentials. [Kubernetes: ServiceAccount token volume projection](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#serviceaccount-token-volume-projection).
+On modern Kubernetes clusters, tokens automatically issued to Pods use the TokenRequest mechanism and projected volumes, have an expiration, and are rotated by kubelet. You do not need to create a static token Secret to start the lab; a `SECRETS` column of `0` on the ServiceAccount does not prove a Pod lacks credentials. [Kubernetes: ServiceAccount token volume projection](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#serviceaccount-token-volume-projection).
 
-Đường dẫn in-cluster quen thuộc:
+Familiar in-cluster paths:
 
 ```text
 /var/run/secrets/kubernetes.io/serviceaccount/token
@@ -309,46 +309,46 @@ Trên các cụm Kubernetes hiện đại, token tự cấp cho Pod dùng cơ ch
 /var/run/secrets/kubernetes.io/serviceaccount/namespace
 ```
 
-Kubernetes client có thể dùng token để xác thực, CA để kiểm tra chứng chỉ API server và thông tin namespace để chọn phạm vi. Hãy để client sử dụng cấu hình in-cluster thay vì đóng gói kubeconfig quản trị vào container. [Kubernetes: Accessing the API from a Pod](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/).
+A Kubernetes client can use the token for authentication, the CA to verify the API server certificate, and the namespace information to choose scope. Let the client use in-cluster configuration instead of packaging an administrative kubeconfig into the container. [Kubernetes: Accessing the API from a Pod](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/).
 
-Token có audience và thời hạn; nếu tự cấu hình projected token cho dịch vụ ngoài cluster, audience phải phù hợp với bên xác thực. Không mặc định token cho một dịch vụ ngoài cũng dùng được với Kubernetes API. [Kubernetes: Projected Volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/#serviceaccounttoken-projected-volumes).
+Tokens have an audience and an expiration; if you configure a projected token for an external service outside the cluster, the audience must match the verifier. Do not assume a token intended for an external service also works with the Kubernetes API. [Kubernetes: Projected Volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/#serviceaccounttoken-projected-volumes).
 
-Trong vận hành, cần tránh:
+In operations, avoid:
 
-- Ghi token vào log, phản hồi HTTP hoặc kho mã nguồn.
-- Đọc token một lần rồi giữ nguyên trong biến tĩnh vô thời hạn khi tự viết HTTP client.
-- Tạo token sống lâu để chữa lỗi client không xử lý xoay vòng.
-- Mount credentials quản trị của người triển khai vào ứng dụng.
+- Writing tokens into logs, HTTP responses, or source repositories.
+- Reading the token once and keeping it indefinitely in a static variable when writing a custom HTTP client.
+- Creating long-lived tokens to work around a client that does not handle rotation.
+- Mounting an operator's administrative credentials into the application.
 
-Đặt `automountServiceAccountToken: false` chỉ điều khiển việc tự mount credentials. Nó không xóa RoleBinding, không thu hồi quyền và không bảo đảm Pod không thể nhận credentials qua một cơ chế khác.
+Setting `automountServiceAccountToken: false` only controls automatic credential mounting. It does not delete RoleBindings, does not revoke permissions, and does not guarantee a Pod cannot obtain credentials via another mechanism.
 
-## 7. Kiểm chứng danh tính và quyền thực tế
+## 7. Verify Identity and Actual Permissions
 
-Cần hai lớp bằng chứng: tài nguyên đang chạy mang đúng danh tính, và danh tính đó có đúng quyền. Một dòng `yes` từ `can-i` chưa chứng minh ứng dụng đã nạp được ConfigMap.
+Two layers of evidence are required: running resources carry the right identity, and that identity has the right permissions. A single `yes` line from `can-i` does not prove the application successfully loaded the ConfigMap.
 
-### 7.1. Kiểm tra mọi replica
+### 7.1. Check Every Replica
 
 ```powershell
 kubectl get deployment orders-api -n team-orders -o 'jsonpath={.spec.template.spec.serviceAccountName}'
 kubectl get pods -n team-orders -l app=orders-api -o 'custom-columns=NAME:.metadata.name,SA:.spec.serviceAccountName,PHASE:.status.phase'
 ```
 
-Yêu cầu cả hai Pod hiện tại đều có `SA=orders-api`. Kiểm tra danh sách Pod giúp phát hiện rollout chưa xong hoặc một workload khác trùng label.
+Require both current Pods to show `SA=orders-api`. Checking the Pod list helps catch an incomplete rollout or another workload sharing the same label.
 
-Kiểm tra cấu hình readiness và trạng thái bằng:
+Verify configuration readiness and status with:
 
 ```powershell
 kubectl get pods -n team-orders -l app=orders-api
 kubectl logs deployment/orders-api -n team-orders --all-pods=true --tail=100
 ```
 
-Nếu phiên bản `kubectl` không hỗ trợ `--all-pods` cho lệnh log, lấy tên từng Pod từ lệnh trước rồi đọc log từng Pod.
+If your `kubectl` version does not support `--all-pods` for logs, take each Pod name from the previous command and read each Pod's logs individually.
 
-### 7.2. Kiểm tra quyền bằng impersonation
+### 7.2. Check Permissions via Impersonation
 
-Các lệnh sau chạy trên máy người vận hành bằng tài khoản được phép impersonate danh tính và nhóm tương ứng. Nếu nhận lỗi cấm impersonation, đó là giới hạn của tài khoản đang kiểm tra, chưa phải kết quả quyền của ứng dụng.
+The following commands run on an operator's machine using an account permitted to impersonate the corresponding identity and groups. If you get an error forbidding impersonation, that is a limitation of the testing account, not the application's permission result.
 
-Đặt biến PowerShell:
+Set PowerShell variables:
 
 ```powershell
 $appIdentity = 'system:serviceaccount:team-orders:orders-api'
@@ -359,7 +359,7 @@ $identityGroups = @(
 )
 ```
 
-Kiểm tra các quyền đã thiết kế:
+Test the designed permissions:
 
 ```powershell
 kubectl auth can-i get configmaps/orders-api -n team-orders --as=$appIdentity @identityGroups
@@ -372,7 +372,7 @@ kubectl auth can-i list nodes --as=$appIdentity @identityGroups
 kubectl auth can-i list configmaps -n team-orders --as=system:serviceaccount:team-orders:default @identityGroups
 ```
 
-Kết quả mong muốn, theo đúng thứ tự:
+Expected results, in exact order:
 
 ```text
 yes
@@ -385,25 +385,25 @@ no
 no
 ```
 
-`kubectl auth can-i` hỏi hệ thống phân quyền về một thao tác cụ thể; `--as` và `--as-group` phục vụ kiểm tra bằng impersonation. Các lệnh trên không đọc token từ Pod. [Kubernetes: kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+`kubectl auth can-i` queries the authorization system about a specific operation; `--as` and `--as-group` enable testing via impersonation. These commands do not read tokens from the Pod. [Kubernetes: kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Nếu kết quả `no` mong muốn lại thành `yes`, cần tìm binding khác đang cấp quyền, kể cả binding vào nhóm. RBAC cộng gộp quyền và không có luật `deny`; thêm một Role hẹp không hủy quyền rộng từ binding khác. [Kubernetes: RBAC API objects](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#api-objects).
+If an expected `no` becomes `yes`, look for another binding granting that permission, including group bindings. RBAC permissions are additive and there is no `deny` rule; adding a narrow Role does not cancel broad permissions from another binding. [Kubernetes: RBAC API objects](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#api-objects).
 
-### 7.3. Xác nhận ứng dụng đọc được cấu hình
+### 7.3. Confirm the Application Reads Configuration
 
-Trong một cửa sổ terminal:
+In one terminal window:
 
 ```powershell
 kubectl port-forward deployment/orders-api -n team-orders 18080:8080
 ```
 
-Trong cửa sổ khác:
+In another window:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:18080/demo/config'
 ```
 
-Kết quả cần chứa:
+The output should contain:
 
 ```json
 {
@@ -412,17 +412,17 @@ Kết quả cần chứa:
 }
 ```
 
-Port-forward tới Deployment chọn một Pod. Để xác nhận cả hai replica, lấy từng tên Pod ở mục 7.1 rồi port-forward `pod/<ten-pod>` lần lượt và lặp lại request.
+Port-forwarding to a Deployment picks one Pod. To verify both replicas, take each Pod name from section 7.1, port-forward `pod/<pod-name>` one by one, and repeat the request.
 
-Bằng chứng này có ý nghĩa khi marker không tồn tại ở nguồn cấu hình khác và ứng dụng sử dụng image vừa build. Nó xác nhận đường đọc cấu hình của lab; không chứng minh rằng cập nhật ConfigMap sẽ tự refresh bean hoặc cập nhật đồng thời mọi replica.
+This evidence is meaningful when the marker does not exist in any other configuration source and the application runs the freshly built image. It confirms the lab's configuration read path; it does not prove that updating the ConfigMap will automatically refresh beans or update all replicas simultaneously.
 
-Mẫu không triển khai watcher. Muốn kiểm tra cập nhật runtime, cần thêm cơ chế đó cùng danh tính riêng và tiêu chí xác nhận từng consumer đã áp dụng cấu hình.
+This sample does not deploy a watcher. To test runtime updates, you need to add that mechanism with its own identity and criteria verifying that each consumer has applied the configuration.
 
-## 8. Trường hợp ứng dụng không cần gọi Kubernetes API
+## 8. When the Application Does Not Need to Call the Kubernetes API
 
-Một lựa chọn khác cho `orders-api` là nhận cấu hình qua ConfigMap volume và gọi các dịch vụ khác bằng DNS. Khi đã loại bỏ các thành phần cần API khỏi ứng dụng, có thể giữ ServiceAccount riêng nhưng không tạo RoleBinding đọc ConfigMap và không tự mount token.
+Another option for `orders-api` is receiving configuration through a ConfigMap volume and calling other services via DNS. Once API-requiring components are removed from the application, you can keep the dedicated ServiceAccount while omitting the ConfigMap-reading RoleBinding and disabling automatic token mounting.
 
-Pod template có thể chứa:
+The Pod template can contain:
 
 ```yaml
 spec:
@@ -444,9 +444,9 @@ spec:
         name: orders-file-config
 ```
 
-Đây là phương án thay thế, không phải phần cần áp dụng thêm vào Deployment dùng API ở mục 5. Image của phương án này cần bỏ import `kubernetes:` và các tính năng khác yêu cầu Kubernetes API.
+This is an alternative approach, not something to add onto the API-based Deployment in section 5. The image for this approach must omit the `kubernetes:` import and other features requiring the Kubernetes API.
 
-ConfigMap tương ứng có key `application.yaml`, chẳng hạn:
+The corresponding ConfigMap has an `application.yaml` key, for instance:
 
 ```yaml
 apiVersion: v1
@@ -460,15 +460,15 @@ data:
       banner: orders-from-mounted-file
 ```
 
-Với volume, kubelet chuẩn bị dữ liệu cho Pod; tiến trình ứng dụng đọc file. Việc đọc file đó không đòi cấp quyền `get configmaps` cho ServiceAccount của ứng dụng. Cập nhật file được mount cũng không đồng nghĩa Spring tự nạp lại Environment hoặc tạo lại bean. [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+With a volume, kubelet prepares the data for the Pod; the application process reads the file. Reading that file does not require granting `get configmaps` to the application's ServiceAccount. Updating the mounted file also does not mean Spring automatically reloads the Environment or recreates beans. [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Chọn phương án này khi cơ chế file và quy trình rollout đã đáp ứng nhu cầu. Không cần thêm một client gọi Kubernetes API chỉ để ứng dụng biết nó đang chạy trong cluster.
+Choose this approach when the file mechanism and rollout workflow already satisfy your needs. There is no need to add a Kubernetes API client just so the application knows it is running inside a cluster.
 
-## 9. Giới hạn theo tên và những thay đổi phạm vi thường gặp
+## 9. Name Restrictions and Common Scope Changes
 
-### 9.1. Chỉ đọc một ConfigMap bằng API
+### 9.1. Reading Only One ConfigMap via API
 
-Nếu client thực sự chỉ gửi request đọc theo tên, có thể thiết kế Role thay thế:
+If the client truly sends only read requests by name, you can design an alternative Role:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -483,13 +483,13 @@ rules:
     verbs: ["get"]
 ```
 
-Role này phù hợp với hợp đồng chỉ `GET` ConfigMap `orders-api`. Không áp dụng nguyên trạng cho chế độ `BATCH` của lab. Cần chuyển cơ chế đọc tương thích và tính cả tên nguồn theo profile nếu ứng dụng sử dụng chúng.
+This Role fits a contract that only `GET`s the `orders-api` ConfigMap. Do not apply it as-is to the lab's `BATCH` mode. You must switch to a compatible read mechanism and account for profile-specific source names if the application uses them.
 
-`resourceNames` không biến một request liệt kê toàn namespace thành request đọc một tài nguyên. Với `list` hoặc `watch` bị giới hạn theo tên, client phải gửi field selector `metadata.name` phù hợp; label selector chọn nhãn ứng dụng không thay thế điều kiện này. [Kubernetes: Referring to resources](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources).
+`resourceNames` does not turn a namespace-wide list request into a single-resource read request. For `list` or `watch` restricted by name, the client must send a matching `metadata.name` field selector; a label selector matching an application label does not substitute for this condition. [Kubernetes: Referring to resources](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources).
 
-### 9.2. Đọc cấu hình ở namespace khác
+### 9.2. Reading Configuration in Another Namespace
 
-Giả sử ứng dụng vẫn ở `team-orders` nhưng cấu hình chuyển sang `shared-config`. Thiết kế phạm vi cần trở thành:
+Suppose the application stays in `team-orders` while the configuration moves to `shared-config`. The scope design must become:
 
 ```text
 ServiceAccount: team-orders/orders-api
@@ -497,46 +497,46 @@ ServiceAccount: team-orders/orders-api
 Role:           shared-config/orders-api-config-reader
 RoleBinding:    shared-config/orders-api-config-reader
 
-Subject của RoleBinding:
+RoleBinding subject:
   kind: ServiceAccount
   name: orders-api
   namespace: team-orders
 ```
 
-Đồng thời phải sửa namespace nguồn của client. Chỉ đổi RoleBinding mà client vẫn đọc `team-orders` sẽ không làm request tự chuyển sang namespace mới.
+At the same time, you must update the client's source namespace. Changing only the RoleBinding while the client still reads `team-orders` will not automatically redirect requests to the new namespace.
 
-Không chuyển sang ClusterRoleBinding chỉ để giải quyết một trường hợp đọc ở namespace thứ hai. Hãy giữ quyền đúng nơi chứa nguồn dữ liệu cần đọc.
+Do not switch to a ClusterRoleBinding just to solve a case of reading in a second namespace. Keep permissions anchored to the namespace containing the data to be read.
 
-### 9.3. Bật thêm chức năng Spring Cloud Kubernetes
+### 9.3. Enabling Additional Spring Cloud Kubernetes Features
 
-Trước mỗi thay đổi chức năng, bổ sung vào bảng nhu cầu quyền:
+Before each feature change, add to the permission requirement table:
 
-| Thay đổi | Điều cần xác định |
+| Change | What to Determine |
 | --- | --- |
-| Đọc Secret qua API | Secret nào, namespace nào và thao tác API nào |
-| DiscoveryClient gọi API | Client nào, tài nguyên endpoint nào, phạm vi namespace |
-| Dùng EndpointSlice | API group `discovery.k8s.io` và resource `endpointslices` khi cơ chế đã chọn sử dụng chúng |
-| Thêm Configuration Watcher | ServiceAccount của watcher và quyền riêng theo kiểu thông báo |
-| Chỉ thêm health probe HTTP | Probe thực tế có gọi Kubernetes API từ ứng dụng hay không |
+| Read Secret via API | Which Secrets, which namespace, and which API operations |
+| DiscoveryClient calling API | Which client, which endpoint resources, namespace scope |
+| Use EndpointSlice | API group `discovery.k8s.io` and resource `endpointslices` when the chosen mechanism uses them |
+| Add Configuration Watcher | Watcher ServiceAccount and separate permissions based on notification style |
+| Add only HTTP health probes | Whether the probe itself actually calls the Kubernetes API from the application |
 
-Tài liệu Spring Cloud Kubernetes liệt kê tài nguyên cần quyền theo nhóm dependency; quyền cụ thể vẫn phải phù hợp tính năng đang bật. Không cấp cả quyền Secret và discovery chỉ vì dự án có một starter cấu hình. [Spring Cloud Kubernetes: Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html).
+Spring Cloud Kubernetes documentation lists required resource permissions by dependency group; concrete permissions must still match the features actually enabled. Do not grant both Secret and discovery permissions just because the project includes a config starter. [Spring Cloud Kubernetes: Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html).
 
-## 10. Chẩn đoán lỗi theo lớp
+## 10. Layered Troubleshooting
 
-| Hiện tượng | Cần kiểm tra trước | Hướng xử lý |
+| Symptom | What to Check First | Remediation |
 | --- | --- | --- |
-| Pod không tạo được do thiếu ServiceAccount | Tên và namespace, sự kiện ReplicaSet | Tạo đúng ServiceAccount trước Pod |
-| Thông báo lỗi nhắc tới `...:default` | `serviceAccountName` trên từng Pod | Sửa Pod template và chờ rollout |
-| API trả `401` | Credentials, token, thời hạn, audience | Sửa xác thực trước khi mở quyền |
-| API trả `403` | Danh tính, verb, resource, namespace trong lỗi | So khớp request với Role và binding |
-| Timeout hoặc lỗi TLS | Đường mạng, DNS, CA, endpoint API | Sửa kết nối hoặc trust phù hợp |
-| Đọc ConfigMap được nhưng startup vẫn lỗi | Import, tên nguồn, profile, key cần dùng | Kiểm tra cấu hình Spring và dữ liệu nguồn |
-| Default ServiceAccount cũng đọc được | Binding vào `default` hoặc các nhóm | Loại bỏ cấp quyền dùng chung ngoài yêu cầu |
-| Pod cũ đúng, Pod mới lỗi | Credentials và thiết lập khi tạo Pod mới | So sánh template, mount và client |
+| Pod fails to create due to missing ServiceAccount | Name and namespace, ReplicaSet events | Create the right ServiceAccount before the Pod |
+| Error message mentions `...:default` | `serviceAccountName` on each Pod | Fix the Pod template and wait for rollout |
+| API returns `401` | Credentials, token, expiration, audience | Fix authentication before opening permissions |
+| API returns `403` | Identity, verb, resource, namespace in the error | Match the request against the Role and binding |
+| Timeout or TLS error | Network path, DNS, CA, API endpoint | Fix connectivity or appropriate trust |
+| Reads ConfigMap yet startup still fails | Import, source name, profile, required keys | Check Spring configuration and source data |
+| Default ServiceAccount can also read | Bindings to `default` or groups | Remove unintended shared permission grants |
+| Old Pods work, new Pods fail | Credentials and settings when creating new Pods | Compare template, mounts, and client |
 
-Kubernetes thực hiện xác thực và kiểm tra quyền ở những bước khác nhau; kết quả từ chối quyền cần được phân biệt với lỗi kết nối tới API server. [Kubernetes: Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+Kubernetes performs authentication and authorization in separate steps; authorization denials must be distinguished from API server connectivity errors. [Kubernetes: Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-Một lỗi điển hình:
+A typical error:
 
 ```text
 User "system:serviceaccount:team-orders:orders-api"
@@ -545,32 +545,32 @@ in API group ""
 in the namespace "team-orders"
 ```
 
-Thông báo này cho biết request đang bị từ chối là `list configmaps` của danh tính mong muốn. Việc thêm duy nhất `get` hoặc đổi tên ConfigMap sẽ không cấp quyền cho request `list` đó. Hãy đối chiếu với chế độ đọc mà client thực sự chạy.
+This message indicates the denied request is `list configmaps` by the expected identity. Adding only `get` or renaming the ConfigMap will not authorize that `list` request. Compare against the read mode the client actually runs.
 
-Không dùng `cluster-admin` làm bước sửa lỗi tạm thời cho ứng dụng. Lỗi cần quyền nào thì làm rõ nhu cầu của quyền đó; nếu không thuộc hợp đồng, xem xét tắt chức năng đã gây request.
+Do not use `cluster-admin` as a temporary troubleshooting step for an application. If an error demands a permission, clarify why that permission is needed; if it falls outside the contract, consider disabling the feature that generated the request.
 
-## 11. Bài thực hành và tiêu chí hoàn thành
+## 11. Practice Exercise and Completion Criteria
 
-Thực hiện trên namespace lab độc lập:
+Execute in an isolated lab namespace:
 
-1. Tạo ServiceAccount, Role, RoleBinding và ConfigMap như mục 4.
-2. Build image Spring, khai báo Deployment và chờ hai replica ready.
-3. Ghi nhận tên từng Pod và ServiceAccount đang sử dụng.
-4. Chạy tám phép kiểm tra quyền; giải thích từng kết quả khác kỳ vọng.
-5. Xác nhận từng replica trả marker của ConfigMap.
-6. Mô tả cách chuyển sang cấu hình qua file khi ứng dụng không còn cần API.
-7. Ghi rõ danh tính nào sẽ được dùng nếu sau này thêm Configuration Watcher.
+1. Create the ServiceAccount, Role, RoleBinding, and ConfigMap as in section 4.
+2. Build the Spring image, declare the Deployment, and wait for two replicas to become ready.
+3. Record the name of each Pod and the ServiceAccount in use.
+4. Run the eight permission checks; explain any result that differs from expectations.
+5. Confirm each replica returns the ConfigMap marker.
+6. Describe how to switch to file-based configuration when the application no longer needs the API.
+7. Specify which identity will be used if Configuration Watcher is added later.
 
-Bảng nghiệm thu:
+Acceptance table:
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required Evidence |
 | --- | --- |
-| Danh tính tường minh | Mọi Pod mục tiêu dùng `orders-api` |
-| Quyền đọc đủ cho lab | `get` và `list configmaps` được phép trong `team-orders` |
-| Không có quyền ngoài hợp đồng | Các phép thử `watch`, Secret, ghi cấu hình và ngoài namespace bị từ chối |
-| Không phụ thuộc `default` | `default` không có quyền đọc ConfigMap của lab |
-| Đường ứng dụng hoạt động | Từng replica trả `orders-from-kubernetes-api` |
-| Credentials phù hợp | Pod cần API được cấp token; không có token quản trị đóng gói trong image |
-| Trách nhiệm được tách | Ứng dụng, watcher và pipeline có kế hoạch danh tính riêng |
+| Explicit identity | All target Pods use `orders-api` |
+| Sufficient read permissions for lab | `get` and `list configmaps` allowed in `team-orders` |
+| No out-of-contract permissions | Tests for `watch`, Secrets, writing config, and cross-namespace access are denied |
+| No reliance on `default` | `default` has no permission to read the lab ConfigMap |
+| Working application path | Each replica returns `orders-from-kubernetes-api` |
+| Appropriate credentials | Pods needing the API receive tokens; no admin token packaged in the image |
+| Separated responsibilities | Application, watcher, and pipeline have separate identity plans |
 
-Thiết kế đạt yêu cầu khi tên ServiceAccount trong manifest, quyền RBAC và các request thực tế của ứng dụng cùng tuân theo một hợp đồng rõ ràng. ServiceAccount riêng là điểm xuất phát để giới hạn quyền; việc chọn ít tính năng API hơn và kiểm chứng quyền bị từ chối mới giúp duy trì giới hạn đó khi hệ thống phát triển.
+The design meets requirements when the ServiceAccount name in the manifest, the RBAC permissions, and the application's actual requests follow a single clear contract. A dedicated ServiceAccount is the starting point for limiting permissions; choosing fewer API features and verifying denied permissions is what preserves those limits as the system evolves.

@@ -1,119 +1,119 @@
-# Vòng lặp gọi công cụ và thứ tự tương đối của Memory Advisor
+# The Tool-Calling Loop and Relative Ordering of Memory Advisors
 
-## 1. Mục tiêu bài học và bài toán thực tế
+## 1. Learning Objectives and Practical Problem
 
-Một lượt trò chuyện có sử dụng công cụ (*tool calling*) không nhất thiết chỉ có một lần gọi mô hình. Chẳng hạn khi người dùng hỏi “Tôi đã hoàn thành bao nhiêu bài học và cần ôn phần nào?”, mô hình có thể yêu cầu gọi công cụ đọc tiến độ học, ứng dụng thực thi công cụ, trả kết quả cho mô hình, rồi mô hình mới viết câu trả lời cuối. Nếu cần thêm thông tin, vòng này có thể lặp nhiều lần.
+A conversation turn involving *tool calling* does not always involve just one model invocation. For example, when a user asks "How many lessons have I completed and what should I review?", the model may request calling a tool to read learning progress, the application runs the tool and returns the result to the model, and only then does the model write its final answer. If more information is needed, this loop can repeat multiple times.
 
-Trong Spring AI, **vị trí của Memory Advisor so với `ToolCallingAdvisor` quyết định những message nào được đọc và ghi qua từng vòng**. Đặt memory ở bên ngoài có nghĩa chỉ ghi cặp yêu cầu/kết quả cuối; đặt bên trong có thể giữ cả yêu cầu gọi công cụ và kết quả công cụ, nhưng đòi hỏi backend phù hợp và cách điều phối history chính xác.
+In Spring AI, **the placement of the Memory Advisor relative to `ToolCallingAdvisor` determines which messages are read and written across each round**. Placing memory outside means persisting only the initial request and final answer; placing it inside can capture both tool-call requests and tool results, but demands a compatible backend and accurate history coordination.
 
-Bài học thuộc chương **RAG và công cụ** của module **SPRING_AI_MEMORY_ADVISORS**, nơi chúng ta học quản lý ngữ cảnh bằng `ChatMemory`, `ChatMemoryRepository` và advisor gắn với `ChatClient`, kết hợp truy hồi ngữ nghĩa, bảo mật, chi phí và tính nhất quán.
+This lesson belongs to the **RAG and Tools** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, where we study context management via `ChatMemory`, `ChatMemoryRepository`, and `ChatClient` Advisors, combining semantic retrieval, security, cost, and consistency.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ và giải thích vòng `ChatModel → tool → ChatModel`, phân biệt một **turn** của người dùng với nhiều **model rounds**.
-2. Đọc đúng quy tắc `getOrder()` của advisor, xác định vị trí **ngoài** và **trong** vòng gọi công cụ.
-3. Cấu hình mặc định `MessageChatMemoryAdvisor` an toàn với nhiều repository và cấu hình nâng cao để giữ tool transcript.
-4. Giải thích lý do phải tránh **hai bộ điều phối lịch sử** đồng thời khi memory được đặt bên trong tool loop.
-5. Quan sát vai trò message theo từng vòng mà không log nội dung nhạy cảm.
-6. Thiết kế test có thể kiểm chứng việc lưu `UserMessage`, `AssistantMessage` có tool call và `ToolResponseMessage`.
-7. Biết khi nào nên chọn **Session Memory 2.1.0+** thay vì thay đổi thứ tự advisor ở API cũ.
+1. Draw and explain the `ChatModel → tool → ChatModel` loop, distinguishing one user **turn** from multiple **model rounds**.
+2. Interpret Advisor `getOrder()` rules accurately to identify placements **outside** and **inside** the tool-calling loop.
+3. Configure default `MessageChatMemoryAdvisor` safely across repositories, as well as the advanced configuration for keeping tool transcripts.
+4. Explain why **two simultaneous history coordinators** must be avoided when memory sits inside the tool loop.
+5. Observe message roles per round without logging sensitive payloads.
+6. Design tests capable of verifying persistence of `UserMessage`, tool-call `AssistantMessage`, and `ToolResponseMessage`.
+7. Know when to choose **Session Memory 2.1.0+** instead of reordering legacy Advisors.
 
-**Phạm vi phiên bản:** Cơ chế `ToolCallingAdvisor` như một *recursive advisor* trong `ChatClient` được giới thiệu ở Spring AI **2.0** và vẫn tồn tại ở **2.1.0**. Ở **Spring AI 1.x**, vòng gọi tool nằm trong `ChatModel` nên mẹo đổi order để quan sát từng vòng **không áp dụng tương tự**. Kể từ **2.1.0**, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` bị đánh dấu *deprecated*, dự kiến loại bỏ ở 3.0.0; dự án mới nên cân nhắc **Session Memory**.
+**Version scope:** `ToolCallingAdvisor` as a *recursive advisor* inside `ChatClient` was introduced in Spring AI **2.0** and remains in **2.1.0**. In **Spring AI 1.x**, the tool-calling loop lived inside `ChatModel`, so reordering Advisors to observe each round **does not apply in the same way**. Starting in **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked *deprecated* and slated for removal in 3.0.0; new projects should consider **Session Memory**.
 
-## 2. Một lượt người dùng có thể gồm nhiều vòng gọi mô hình
+## 2. One User Turn Can Involve Multiple Model Rounds
 
-Giả sử ứng dụng cung cấp công cụ `getCompletedLessonCount()`:
+Suppose the application exposes a `getCompletedLessonCount()` tool:
 
 ```text
-User: "Tôi đã hoàn thành bao nhiêu bài? Hãy nhận xét tiến độ."
+User: "How many lessons have I completed? Comment on my progress."
 
 Model round 1:
-  UserMessage: câu hỏi ban đầu
+  UserMessage: initial question
   AssistantMessage: toolCall(getCompletedLessonCount)
 
-Ứng dụng thực thi:
+Application executes:
   ToolResponseMessage: {"completedLessons": 12}
 
 Model round 2:
-  Prompt gồm câu hỏi + tool-call request + tool response
-  AssistantMessage: "Bạn đã hoàn thành 12 bài..."
+  Prompt includes question + tool-call request + tool response
+  AssistantMessage: "You have completed 12 lessons..."
 
-Kết thúc một ChatClient.call():
-  Một câu trả lời cuối được trả cho người dùng.
+End of one ChatClient.call():
+  One final answer is returned to the user.
 ```
 
-Với tool gọi nhiều bước, round 2 có thể tiếp tục sinh tool call và round 3 hoặc round 4 mới có câu trả lời cuối. Điểm phân biệt:
+With multi-step tools, round 2 may issue further tool calls, reaching a final answer in round 3 or 4. Key distinctions:
 
-| Khái niệm | Ý nghĩa | Đơn vị |
+| Concept | Meaning | Unit |
 | --- | --- | --- |
-| **User turn** | Một lời gọi `ChatClient.prompt().call()` hoặc `.stream()` của ứng dụng cho một yêu cầu người dùng | Thường một lượt |
-| **Model round** | Một lần gửi prompt đến `ChatModel` bên trong vòng tool | Có thể nhiều vòng/turn |
-| **Tool call** | Yêu cầu thực thi công cụ do mô hình sinh, kèm tên và arguments | Một round có thể có nhiều tool calls |
-| **Tool response** | Kết quả ứng dụng thực sự nhận sau khi thực thi công cụ | Có ID/correlation cần khớp với call |
-| **Final assistant answer** | Phản hồi đã qua vòng tool, không còn yêu cầu gọi tool tiếp | Một kết quả cuối, trừ trường hợp lỗi, giới hạn hoặc return-direct |
+| **User turn** | One application call to `ChatClient.prompt().call()` or `.stream()` for one user request | Typically one turn |
+| **Model round** | One prompt dispatch to `ChatModel` inside the tool loop | May be multiple rounds/turn |
+| **Tool call** | Tool execution request emitted by the model with name and arguments | One round may contain multiple tool calls |
+| **Tool response** | Actual output received by the app after running the tool | Carries an ID/correlation matching the call |
+| **Final assistant answer** | Response after exiting the tool loop with no further tool requests | One final outcome, barring errors, caps, or return-direct |
 
-Trong Spring AI 2.x, `ToolCallingAdvisor` chạy vòng lặp này thông qua `ToolCallingManager`. Khi phát hiện `ChatResponse` có tool calls, advisor chuyển yêu cầu thực thi cho manager, cập nhật history dùng trong vòng, rồi **gọi lại phần advisor chain phía sau** để nhận phản hồi model tiếp theo.
+In Spring AI 2.x, `ToolCallingAdvisor` drives this loop through `ToolCallingManager`. Upon detecting tool calls in `ChatResponse`, the Advisor delegates execution to the manager, updates the loop's in-turn history, and **re-invokes the downstream Advisor chain** to obtain the next model response.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as ChatClient
     participant T as ToolCallingAdvisor
     participant M as ChatModel
     participant X as ToolCallingManager
     participant S as Service / API
-    U->>C: Một câu hỏi
-    C->>T: Request qua advisor chain
+    U->>C: Single question
+    C->>T: Request through Advisor chain
     T->>M: Round 1: prompt + tool definitions
     M-->>T: AssistantMessage: tool call
-    T->>X: Thực thi tool call
-    X->>S: Gọi phương thức / API
-    S-->>X: Kết quả có dữ liệu
+    T->>X: Execute tool call
+    X->>S: Invoke method / API
+    S-->>X: Result with data
     X-->>T: ToolResponseMessage
     T->>M: Round 2: prompt + tool call + tool result
-    M-->>T: AssistantMessage cuối
-    T-->>C: Kết thúc loop
-    C-->>U: Câu trả lời cuối
+    M-->>T: Final AssistantMessage
+    T-->>C: End loop
+    C-->>U: Final answer
 ```
 
-Đường `.call()` và `.stream()` đều được hỗ trợ, nhưng streaming có thêm các sự kiện delta của tool call. `ToolCallingAdvisor` không mặc định trả toàn bộ các phản hồi tool-call trung gian dưới dạng nội dung text cuối cho người dùng.
+Both `.call()` and `.stream()` are supported, though streaming includes tool-call delta events. `ToolCallingAdvisor` does not by default return intermediate tool-call responses as final user-facing text.
 
-## 3. Nguyên tắc thứ tự Advisor: số nhỏ đứng ngoài
+## 3. Advisor Ordering Rule: Smaller Numbers Sit Outside
 
-Các advisor trong `ChatClient` được sắp theo `getOrder()`. **Giá trị order nhỏ hơn chạy trước ở chiều request**, trở thành lớp bao ngoài các advisor có order lớn hơn. Trên chiều response, kết quả từ lớp bên trong quay ra lớp bên ngoài.
+Advisors in `ChatClient` are sorted by `getOrder()`. **Smaller order values execute earlier on the request path**, wrapping Advisors with larger orders on the outside. On the response path, results unwind from inner Advisors back out to outer ones.
 
-Thứ tự mặc định quan trọng ở Spring AI 2.0/2.1:
+Key default orders in Spring AI 2.0/2.1:
 
-| Thành phần | Order mặc định | Vị trí và số lần chạy |
+| Component | Default order | Placement and invocation count |
 | --- | --- | --- |
-| `MessageChatMemoryAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 200` | **Ngoài** tool loop; một lần/turn |
-| `ToolCallingAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 300` | Điều khiển vòng gọi tool |
-| Custom advisor ở `+400` | Do ứng dụng đặt | **Trong** loop; một lần/model round |
-| `SessionTurnAdvisor` (2.1+) | `HIGHEST_PRECEDENCE + 200` | Ngoài loop; quản lý turn/compaction |
-| `SessionMemoryAdvisor` (2.1+) | `HIGHEST_PRECEDENCE + 1000` | Trong loop; nạp và lưu theo từng round |
+| `MessageChatMemoryAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 200` | **Outside** the tool loop; once per turn |
+| `ToolCallingAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 300` | Controls the tool-calling loop |
+| Custom Advisor at `+400` | Application-configured | **Inside** the loop; once per model round |
+| `SessionTurnAdvisor` (2.1+) | `HIGHEST_PRECEDENCE + 200` | Outside the loop; manages turn/compaction |
+| `SessionMemoryAdvisor` (2.1+) | `HIGHEST_PRECEDENCE + 1000` | Inside the loop; loads and persists per round |
 
-Đây là phép so sánh **order tương đối**; không nên so sánh `+200` với một con số tùy ý theo thứ tự đăng ký trong `defaultAdvisors(...)`. Khi hai advisor có **cùng order**, không được dựa vào một thứ tự tương đối chưa được bảo đảm. Nếu ứng dụng thay đổi order của `ToolCallingAdvisor` bằng cấu hình, ranh giới *trong/ngoài loop* cũng thay đổi.
+These are **relative order** comparisons; do not compare `+200` against an arbitrary registration index in `defaultAdvisors(...)`. When two Advisors share the **same order**, do not depend on an unguaranteed tie-break order. If the application changes `ToolCallingAdvisor`'s order via configuration, the *inside/outside loop* boundary shifts accordingly.
 
 ```mermaid
 flowchart TD
-    U["ChatClient: một user turn"] --> A["Memory Advisor (order +200)"]
+    U["ChatClient: one user turn"] --> A["Memory Advisor (order +200)"]
     A --> T["ToolCallingAdvisor (order +300)"]
-    T --> B["Advisor theo từng round (order +400)"]
+    T --> B["Per-round Advisor (order +400)"]
     B --> M["ChatModel"]
-    M -->|"Tool call?"| D{"Có yêu cầu công cụ?"}
-    D -->|Có| X["ToolCallingManager thực thi"]
+    M -->|"Tool call?"| D{"Tool requested?"}
+    D -->|Yes| X["ToolCallingManager executes"]
     X -->|"Tool result + history"| B
-    D -->|Không| R["Final assistant response"]
+    D -->|No| R["Final assistant response"]
     R --> T
     T --> A
     A --> U
 ```
 
-Trong sơ đồ, **Memory Advisor ở `+200` không được gọi lại khi `ToolCallingAdvisor` tái nhập chain phía sau**. Nếu chuyển Memory Advisor sang `+400`, nó nằm trong phần chain được gọi lại theo từng round.
+In this diagram, **the Memory Advisor at `+200` is not re-invoked when `ToolCallingAdvisor` re-enters the downstream chain**. Moving the Memory Advisor to `+400` places it inside the downstream chain re-invoked on every round.
 
-## 4. Chế độ mặc định: Memory Advisor nằm ngoài vòng lặp
+## 4. Default Mode: Memory Advisor Outside the Loop
 
-Đây là cấu hình được khuyên dùng với `MessageChatMemoryAdvisor` và hầu hết `ChatMemoryRepository` thuộc API cũ:
+This is the recommended setup for `MessageChatMemoryAdvisor` and most legacy `ChatMemoryRepository` implementations:
 
 ```java
 ChatMemory chatMemory = MessageWindowChatMemory.builder()
@@ -127,36 +127,36 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Với `ChatClient` Spring AI 2.0+, `ToolCallingAdvisor` được **tự đăng ký** theo mặc định, không cần tự tạo thêm chỉ để các `.tools(...)` hoạt động. `MessageChatMemoryAdvisor` có order `+200` và `ToolCallingAdvisor` có order `+300`; vì vậy:
+In Spring AI 2.0+ `ChatClient`, `ToolCallingAdvisor` is **auto-registered** by default—you do not have to declare it manually just for `.tools(...)` to work. `MessageChatMemoryAdvisor` sits at `+200` and `ToolCallingAdvisor` at `+300`; therefore:
 
-1. Trước khi tool loop bắt đầu, memory advisor **đọc một lần** các message của `conversationId` và đưa chúng vào prompt.
-2. `ToolCallingAdvisor` giữ **lịch sử nội bộ của turn hiện tại** để mỗi round tiếp theo nhận các tool call/request/response đã xảy ra.
-3. Khi vòng tool kết thúc, memory advisor ngoài loop chỉ quan sát kết quả cuối và **lưu UserMessage cùng AssistantMessage cuối**.
-4. `ChatMemoryRepository` không cần biết cách serialize `ToolResponseMessage` hay những `AssistantMessage` chứa tool calls, bởi các message trung gian không đi qua cơ chế ghi bên ngoài.
+1. Before the tool loop starts, the Memory Advisor **reads once** the messages for `conversationId` and inserts them into the prompt.
+2. `ToolCallingAdvisor` maintains **internal history for the current turn** so each subsequent round sees prior tool calls, requests, and responses.
+3. Once the tool loop completes, the outer Memory Advisor sees only the final outcome and **saves the `UserMessage` and final `AssistantMessage`**.
+4. `ChatMemoryRepository` does not need to know how to serialize `ToolResponseMessage` or tool-call `AssistantMessage` instances, because intermediate messages never pass through the outer persistence step.
 
-Ví dụ trước và sau một lượt dùng tool:
+Before and after one tool-using turn:
 
-| Thời điểm | Kho `ChatMemoryRepository` ở chế độ mặc định |
+| Moment | `ChatMemoryRepository` contents in default mode |
 | --- | --- |
-| Trước turn | `[U0, A0]`: lịch sử cũ nếu có |
-| Trong round 1 | Kho **chưa cần ghi** tool-call request; history nội bộ của tool advisor theo dõi nó |
-| Sau khi tool trả dữ liệu | Tool response có mặt trong **history nội bộ vòng này**, không bắt buộc có trong repository |
-| Sau final answer | `[U0, A0, U1, A1-final]`, có thể bị cắt bởi memory window |
+| Before turn | `[U0, A0]`: prior history if any |
+| During round 1 | Store **does not yet need to write** the tool-call request; the tool advisor's internal history tracks it |
+| After tool returns data | Tool response lives in **this loop's internal history**, not necessarily in the repository |
+| After final answer | `[U0, A0, U1, A1-final]`, potentially trimmed by the memory window |
 
-**Đừng nhầm:** Việc `ChatMemoryRepository` không chứa `ToolResponseMessage` **không có nghĩa là mô hình ở round 2 không nhìn thấy tool result**. `ToolCallingAdvisor` đã giữ history của vòng hiện tại. Đây là hai phạm vi nhớ khác nhau: **bộ đệm nội bộ trong một turn** và **bộ nhớ được giữ qua nhiều turn**.
+**Do not confuse this:** `ChatMemoryRepository` lacking `ToolResponseMessage` **does not mean the round-2 model failed to see the tool result**. `ToolCallingAdvisor` carried that turn's internal history. These are two different memory scopes: **intra-turn buffer** versus **cross-turn persisted memory**.
 
-### Khi nào chế độ mặc định là lựa chọn tốt?
+### When Is Default Mode the Right Choice?
 
-- Người dùng chỉ cần tiếp tục nói chuyện dựa trên câu trả lời cuối.
-- Tool output có thể chứa PII, token hoặc JSON lớn và không cần lưu lại nguyên văn qua nhiều lượt.
-- Repository đang dùng **không hỗ trợ** lưu tool-call/tool-response message.
-- Muốn giảm số message phải lưu, giảm prompt tokens ở lượt sau và tránh vô tình đưa thông tin nhạy cảm trở lại model.
+- The user only needs to continue conversing based on the final answer.
+- Tool outputs may contain PII, tokens, or large JSON blobs that should not be persisted verbatim across turns.
+- The active repository **does not support** storing tool-call/tool-response messages.
+- You want fewer stored messages, fewer prompt tokens on later turns, and less risk of feeding sensitive payloads back into the model.
 
-Đổi lại, nếu người dùng hỏi “Trong vòng trước, công cụ nào đã thất bại? API đã trả JSON gì?”, memory ở ngoài loop **không chắc còn đủ bằng chứng** để trả lời. Nếu đó là yêu cầu nghiệp vụ, cần nơi lưu tool transcript phù hợp.
+On the flip side, if the user asks "Which tool failed in the last turn? What JSON did the API return?", outer-loop memory **may lack sufficient evidence** to answer. If that is a business requirement, use a storage mechanism suited for tool transcripts.
 
-## 5. Chế độ nâng cao: đặt Memory Advisor bên trong vòng tool
+## 5. Advanced Mode: Placing the Memory Advisor Inside the Tool Loop
 
-Để memory quan sát được **từng model round**, đặt order lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER`, ví dụ `+400`:
+To let memory observe **every model round**, set an order higher than `ToolCallingAdvisor.DEFAULT_ORDER`, such as `+400`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -181,24 +181,24 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Trong đoạn minh họa, `chatModel` là `ChatModel` đã cấu hình từ ứng dụng. Với **Spring AI 2.1.0**, `MessageChatMemoryAdvisor.Builder.order(...)` là dạng được trình bày trong tài liệu Tool Calling. Một số upgrade notes cũ ghi `advisorOrder(...)`; hãy đối chiếu API đúng phiên bản đang sử dụng.
+In this snippet, `chatModel` is an application-configured `ChatModel`. In **Spring AI 2.1.0**, `MessageChatMemoryAdvisor.Builder.order(...)` is the form shown in the Tool Calling documentation. Some older upgrade notes mention `advisorOrder(...)`; check the API matching your exact version.
 
-Khi memory nằm trong vòng:
+When memory sits inside the loop:
 
-1. Mỗi round đi qua Memory Advisor và nạp **view history** của conversation.
-2. Advisor có thể lưu message yêu cầu tool và message phản hồi tool để round sau (hoặc turn sau) biết chi tiết trước đó.
-3. Repository phải có khả năng lưu **`AssistantMessage` có tool-call metadata** và **`ToolResponseMessage`**.
-4. Bộ nhớ window phải được thiết kế đủ lớn để giữ **trọn một turn** nhiều round; cắt mất nửa đoạn tool call–tool response khiến model thấy lịch sử không nhất quán.
+1. Each round passes through the Memory Advisor and loads the conversation's **history view**.
+2. The Advisor can persist tool-request and tool-response messages so subsequent rounds (or later turns) retain those details.
+3. The repository must support persisting **`AssistantMessage` with tool-call metadata** and **`ToolResponseMessage`**.
+4. The memory window must be sized large enough to hold **an entire multi-round turn**; slicing halfway through a tool-call/tool-response pair leaves the model with an inconsistent history.
 
-### Tại sao cần tắt history nội bộ của ToolCallingAdvisor?
+### Why Must `ToolCallingAdvisor`'s Internal History Be Disabled?
 
-Nếu `ToolCallingAdvisor` đã tự chèn tool transcript trong prompt round tiếp theo, đồng thời Memory Advisor trong loop cũng **nạp lại** các message vừa lưu, model có nguy cơ nhìn thấy những đoạn **lặp hoặc sai thứ tự**.
+If `ToolCallingAdvisor` already injects the tool transcript into the next round's prompt while an inner Memory Advisor also **reloads** those freshly saved messages, the model risks seeing **duplicated or out-of-order** turns.
 
-Do đó, khi memory nằm trong loop, phải có **một nơi chịu trách nhiệm dựng history của từng round**.
+Hence, when memory sits inside the loop, **only one component may own per-round history assembly**.
 
-**Với `ToolCallingAdvisor` tự đăng ký:** Spring AI 2.1.0 tự phát hiện `MemoryAdvisor` bên trong loop và **tắt internal conversation history**, không cần bạn cấu hình thủ công. `ToolCallingAdvisor` vẫn quản lý thông tin cần cho cơ chế giới hạn gọi tool trong turn hiện tại.
+**With auto-registered `ToolCallingAdvisor`:** Spring AI 2.1.0 detects the inner-loop `MemoryAdvisor` and **disables internal conversation history automatically**, requiring no manual configuration. `ToolCallingAdvisor` still tracks state needed to enforce tool-call limits within the current turn.
 
-**Với `ToolCallingAdvisor` do bạn tự tạo:** Gọi `.disableInternalConversationHistory()` (tương đương cấu hình history false), rồi đăng ký nó cùng Memory Advisor:
+**With a manually constructed `ToolCallingAdvisor`:** Call `.disableInternalConversationHistory()` (equivalent to disabling internal history) and register it alongside the Memory Advisor:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -220,59 +220,59 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Đây là **phương án thay thế** cho đoạn code chỉ dùng auto-registration, không copy cả hai phương án vào cùng một `ChatClient`. Một chain chỉ được có **một ToolAdvisor**, và Spring AI có cơ chế tránh tự đăng ký tool advisor thứ hai khi bạn cung cấp một instance phù hợp. Nếu thêm hai ToolAdvisor tùy biến vào cùng chain, framework có thể báo lỗi lúc tạo chain.
+This is an **alternative** to the auto-registration snippet—do not copy both configurations into the same `ChatClient`. A chain may contain only **one ToolAdvisor**, and Spring AI skips auto-registration when you supply a valid instance. Adding two custom ToolAdvisors to one chain can fail during chain construction.
 
-**Cảnh báo nhất quán:** Một repository có thể hỗ trợ serialize tool messages nhưng vẫn cần bảo vệ cập nhật đồng thời, giữ thứ tự và khóa `conversationId`. Không phải cứ tắt internal history là memory advisor tự nhiên trở thành event log bền vững, có transaction hoặc phục hồi được mọi lỗi.
+**Consistency warning:** A repository that serializes tool messages still requires concurrency protection, ordering guarantees, and `conversationId` locking. Turning off internal history does not magically make a Memory Advisor a durable, transactional, crash-recoverable event log.
 
-## 6. Bảng so sánh nội dung thực sự được lưu
+## 6. Comparison Table of What Actually Gets Saved
 
-Giả sử một turn gồm các message:
+Suppose one turn contains these messages:
 
 ```text
-U1          : "Kiểm tra tiến độ học của tôi"
-A1-toolcall : gọi getCompletedLessons()
+U1          : "Check my learning progress"
+A1-toolcall : call getCompletedLessons()
 T1-result   : {"completed": 12}
-A2-final    : "Bạn đã hoàn thành 12 bài học"
+A2-final    : "You have completed 12 lessons"
 ```
 
-| Nội dung | Ngoài loop (`+200`) | Trong loop (`+400`) |
+| Content | Outside loop (`+200`) | Inside loop (`+400`) |
 | --- | --- | --- |
-| `U1` — yêu cầu đầu turn | **Có** | **Có** (không nên nhân đôi giữa các round) |
-| `A1-toolcall` — assistant yêu cầu tool | **Không** | **Có**, nếu repository hỗ trợ |
-| `T1-result` — message kết quả công cụ | **Không** | **Có**, nếu được xử lý/lưu qua vòng |
-| `A2-final` — kết quả cuối | **Có** | **Có**, khi vòng đi tới model reply cuối |
-| Lịch sử cũ của turn trước | Nạp một lần ở đầu turn | Nạp lại qua memory view theo từng model round |
-| Có thể replay đầy đủ vòng tool? | **Không** chỉ từ repository | **Có thể** nếu backend và đường thực thi đã ghi đủ; không mặc nhiên là audit log |
-| Khả năng tương thích backend | Rộng nhất | Chỉ các repository lưu được đầy đủ message types |
-| Chi phí token/lưu trữ | Thường thấp hơn | Thường cao hơn; còn tùy window, số tool calls và kích thước results |
+| `U1` — initial turn request | **Yes** | **Yes** (must not duplicate across rounds) |
+| `A1-toolcall` — assistant tool request | **No** | **Yes**, if repository supports it |
+| `T1-result` — tool response message | **No** | **Yes**, if processed/saved across rounds |
+| `A2-final` — final answer | **Yes** | **Yes**, when loop reaches final model reply |
+| Prior history from earlier turns | Loaded once at turn start | Reloaded via memory view on each model round |
+| Can replay the full tool loop? | **No** from repository alone | **Possibly** if backend and path recorded everything; not an audit log by default |
+| Backend compatibility | Broadest | Only repositories supporting all message types |
+| Token/storage cost | Usually lower | Usually higher; depends on window, tool calls, and result sizes |
 
-**Không diễn giải “trong loop” thành chắc chắn luôn có bốn message:** nếu model không gọi tool, chỉ có user/final assistant. Nếu tool `returnDirect` kết thúc mà không có model round tiếp theo, hay request bị dừng vì xác nhận/giới hạn/lỗi, đường ghi có thể khác. Những trường hợp ngoại lệ cần kiểm thử riêng ở mục 13.
+**Do not interpret "inside loop" as always producing four messages:** if the model calls no tools, only user/final assistant appear. If a `returnDirect` tool finishes without a subsequent model round, or a request stops for confirmation, limits, or errors, persistence differs. Such edge cases require separate tests in Section 13.
 
-## 7. Khả năng lưu tool messages của các repository
+## 7. Repository Support for Saving Tool Messages
 
-Theo tài liệu Spring AI 2.0/2.1 về **Chat Memory API cũ**, các repository tích hợp sau hỗ trợ đầy đủ loại message cho tình huống memory nằm bên trong loop:
+Per Spring AI 2.0/2.1 documentation on the **legacy Chat Memory API**, the following built-in repositories support all message types when memory sits inside the loop:
 
-| Repository | Hỗ trợ tool request/response trong API cũ | Nhận xét |
+| Repository | Tool request/response support in legacy API | Notes |
 | --- | --- | --- |
-| `InMemoryChatMemoryRepository` | **Có** | Dễ thử nghiệm, nhưng mất khi restart và không chia sẻ giữa các pod |
-| `RedisChatMemoryRepository` | **Có** | Dùng hạ tầng Redis, cần chiến lược key/TTL và khả năng chịu đồng thời |
-| `Neo4jChatMemoryRepository` | **Có** | Lưu message/tool structures dạng đồ thị, cần kiểm tra schema và serialization |
-| `JdbcChatMemoryRepository` | **Không hỗ trợ đầy đủ** | Tool-call messages và `ToolResponseMessage` có thể bị loại khi lưu |
-| Cassandra/MongoDB Chat Memory API cũ | **Không nên giả định hỗ trợ đầy đủ** | Kiểm tra khả năng serialize từng loại message ở phiên bản đang dùng |
+| `InMemoryChatMemoryRepository` | **Yes** | Easy for testing, lost on restart and not shared across pods |
+| `RedisChatMemoryRepository` | **Yes** | Uses Redis infrastructure; needs key/TTL strategy and concurrency handling |
+| `Neo4jChatMemoryRepository` | **Yes** | Stores message/tool structures as a graph; verify schema and serialization |
+| `JdbcChatMemoryRepository` | **Not fully supported** | Tool-call messages and `ToolResponseMessage` may be dropped when saving |
+| Legacy Cassandra/MongoDB Chat Memory | **Do not assume full support** | Verify serialization of every message type in your exact version |
 
-Đặc biệt, khi dùng JDBC chat memory cũ, dữ liệu `AssistantMessage` có tool calls và `ToolResponseMessage` có thể **bị lọc ra khi `saveAll`**. Một phép thử chỉ hỏi “model có gọi tool được không?” không phát hiện tình huống **sau restart không còn tool transcript**.
+In particular, with legacy JDBC chat memory, `AssistantMessage` entries with tool calls and `ToolResponseMessage` can be **filtered out during `saveAll`**. A test checking only "did the model call the tool?" will miss the bug where **no tool transcript remains after a restart**.
 
-Nếu cần **JDBC bền vững** mà vẫn giữ đủ tool calls/responses và ranh giới lượt, nên dùng **Session Memory** cùng `JdbcSessionRepository` ở Spring AI 2.1.0+, thay vì cố biến JDBC Chat Memory cũ thành một event store.
+If you need **durable JDBC** while preserving tool calls/responses and turn boundaries, use **Session Memory** with `JdbcSessionRepository` in Spring AI 2.1.0+ instead of trying to turn legacy JDBC Chat Memory into an event store.
 
-### Vấn đề cửa sổ ngữ cảnh
+### Context Window Issues
 
-`MessageWindowChatMemory` dùng `maxMessages`, không phải số lượng **round** hoặc **token**. Trong Spring AI hiện đại, khi vượt giới hạn nó có thể **cắt theo ranh giới turn** để không giữ phần assistant/tool bị tách khỏi user message gốc.
+`MessageWindowChatMemory` uses `maxMessages`, not **round count** or **token count**. In modern Spring AI, when exceeding the cap it can **evict along turn boundaries** so assistant/tool messages are not left orphaned from their triggering user message.
 
-Một turn có 2 model rounds và 3 tool calls có thể gồm nhiều hơn bốn message. Nếu `maxMessages` nhỏ hơn số message của một turn dài, toàn bộ phần không phải system message có thể bị cắt. Khi muốn lưu tool transcript, cần dự trù kích thước cửa sổ theo **turn thực tế** và ngân sách token.
+One turn with 2 model rounds and 3 tool calls can contain more than four messages. If `maxMessages` is smaller than a long turn's message count, the entire non-system history could be evicted. When persisting tool transcripts, size the window for **actual turn sizes** and token budgets.
 
-## 8. Ví dụ Spring Boot: chạy tool với memory mặc định
+## 8. Spring Boot Example: Running Tools with Default Memory
 
-Bài thực hành dùng một công cụ **không tạo side effect**, chỉ trả một số liệu giả lập để tập trung vào thứ tự memory advisor. Cấu hình một kho memory in-memory có thể đọc lại:
+This lab uses a **side-effect-free** tool returning a mock metric so we can focus on memory Advisor ordering. Configure a readable in-memory store:
 
 ```java
 package com.example.toolmemory;
@@ -305,7 +305,7 @@ public class ToolMemoryConfiguration {
     @Bean
     ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
         return builder
-                .defaultSystem("Bạn là trợ lý học tập. Không tự bịa số liệu.")
+                .defaultSystem("You are a study assistant. Do not fabricate metrics.")
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory).build())
                 .build();
@@ -313,9 +313,9 @@ public class ToolMemoryConfiguration {
 }
 ```
 
-Đoạn trên chọn **một bean** `ChatMemoryRepository` cho phòng thí nghiệm; nếu ứng dụng đã auto-configure repository khác, cần tránh hai bean không rõ nguồn. `ChatClient.Builder` thường được Spring Boot cấp khi có ChatModel starter phù hợp. Không cần tự khai báo `ToolCallingAdvisor` ở cấu hình mặc định.
+This defines **one** `ChatMemoryRepository` bean for the lab; if your app auto-configures another repository, avoid ambiguous duplicate beans. `ChatClient.Builder` is typically supplied by Spring Boot when a `ChatModel` starter is present. You do not need to declare `ToolCallingAdvisor` manually in default configurations.
 
-Tạo một công cụ read-only:
+Create a read-only tool:
 
 ```java
 package com.example.toolmemory;
@@ -324,14 +324,14 @@ import org.springframework.ai.tool.annotation.Tool;
 
 public class StudyProgressTools {
 
-    @Tool(description = "Tra cứu số bài đã hoàn thành của tài khoản demo")
+    @Tool(description = "Look up completed lesson count for the demo account")
     public int getCompletedLessonCount() {
         return 12;
     }
 }
 ```
 
-Trong service:
+In the service:
 
 ```java
 package com.example.toolmemory;
@@ -355,7 +355,7 @@ public class ToolMemoryLab {
 
     public String ask(String conversationId, String question) {
         if (conversationId == null || conversationId.isBlank()) {
-            throw new IllegalArgumentException("conversationId bắt buộc");
+            throw new IllegalArgumentException("conversationId is required");
         }
         return chatClient.prompt()
                 .user(question)
@@ -372,24 +372,24 @@ public class ToolMemoryLab {
 }
 ```
 
-Chạy hai lượt với cùng ID:
+Run two calls with the same ID:
 
 ```java
 String id = "lab-tool-order-001";
 
 String answer = lab.ask(id,
-        "Hãy dùng công cụ tra cứu số bài hoàn thành rồi giải thích ngắn.");
+        "Use the tool to check completed lessons and explain briefly.");
 
 for (var message : lab.inspect(id)) {
     System.out.println(message.getMessageType());
 }
 ```
 
-Ở **cấu hình mặc định**, sau lượt thành công danh sách lưu thường chỉ có `USER` và `ASSISTANT`; dù mô hình đã gọi công cụ ở giữa, repository không thấy tool transcript.
+Under the **default configuration**, after a successful turn the persisted list typically contains only `USER` and `ASSISTANT`; even though the model invoked the tool in between, the repository has no tool transcript.
 
-**Lưu ý về kiểm thử:** LLM có quyền **chọn có gọi tool hay không**; chỉ yêu cầu bằng ngôn ngữ tự nhiên không đảm bảo chắc chắn có tool call. Khi kiểm thử tự động thứ tự lưu, hãy dùng một **ChatModel giả được lập trình trước** hoặc provider fixture cho round 1 sinh tool call và round 2 sinh final answer. Kiểm tra thêm số lần tool thực sự được thực thi, thay vì suy từ nội dung answer.
+**Testing note:** An LLM chooses **whether to invoke a tool**; asking in natural language alone does not guarantee a tool call. When automating tests for persistence order, use a **scripted mock `ChatModel`** or provider fixture where round 1 emits a tool call and round 2 emits the final answer. Also assert how many times the tool actually executed instead of inferring from answer prose.
 
-Để thử chế độ **trong loop**, chỉ thay bean `chatClient` ở cấu hình trên bằng:
+To test **inner-loop** mode, replace only the `chatClient` bean above with:
 
 ```java
 @Bean
@@ -398,17 +398,17 @@ ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
             .order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 400)
             .build();
     return builder
-            .defaultSystem("Bạn là trợ lý học tập. Không tự bịa số liệu.")
+            .defaultSystem("You are a study assistant. Do not fabricate metrics.")
             .defaultAdvisors(advisor)
             .build();
 }
 ```
 
-**Không đăng ký hai bean `ChatClient` từ hai đoạn cấu hình này đồng thời** chỉ để thay order. Giữ nguyên `InMemoryChatMemoryRepository` để kiểm tra khả năng lưu tool messages. Khi có một model scripted sinh tool call, kết quả lưu sau turn trong chế độ trong loop sẽ có thêm các message trung gian.
+**Do not register two `ChatClient` beans from both snippets simultaneously** just to compare orders. Keep `InMemoryChatMemoryRepository` to verify tool-message persistence. With a scripted model emitting a tool call, the stored list after a turn in inner-loop mode includes the intermediate messages.
 
-## 9. Quan sát từng model round bằng custom Advisor
+## 9. Observing Each Model Round with a Custom Advisor
 
-Để tránh log arguments hoặc tool results chứa dữ liệu cá nhân, có thể tạo advisor **chỉ log loại message và số message**. Với order `+400`, advisor này chạy **bên trong tool loop**, tức mỗi lần `ToolCallingAdvisor` gọi lại downstream sẽ có một lần quan sát.
+To avoid logging arguments or tool results containing personal data, create an Advisor that **logs only message types and counts**. With order `+450`, this Advisor sits **inside the tool loop**, meaning it observes once each time `ToolCallingAdvisor` invokes downstream Advisors.
 
 ```java
 package com.example.toolmemory;
@@ -470,7 +470,7 @@ public final class ToolRoundShapeAdvisor
 }
 ```
 
-Đăng ký advisor:
+Register the Advisor:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -480,48 +480,48 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-Trong chế độ ngoài loop, `ToolRoundShapeAdvisor` sẽ chạy ở từng round bên trong tool advisor, trong khi memory vẫn chỉ hoạt động một lần. Khi model thật sự thực hiện một tool call, có thể thấy:
+In outer-loop mode, `ToolRoundShapeAdvisor` runs on every round inside the tool advisor while memory still runs only once. When the model performs a tool call, you may observe:
 
 ```text
 Round 1: roles=[SYSTEM, USER]
 Round 2: roles=[SYSTEM, USER, ASSISTANT, TOOL]
 ```
 
-Đây là **kết quả minh họa**: số/loại system messages và metadata thực tế phụ thuộc ChatModel/provider và cách request được dựng. Tín hiệu quan trọng là **số lần advisor được gọi** và sự xuất hiện của `ToolResponseMessage` khi model vào round tiếp theo. Tránh in raw `request.prompt()`, token, nội dung tool result hay arguments ở môi trường thật.
+This is **illustrative output**: exact system message counts/types and metadata depend on your `ChatModel`/provider and request setup. The important signal is **how many times the Advisor ran** and the appearance of `ToolResponseMessage` when entering the next round. Avoid printing raw `request.prompt()`, tokens, tool results, or arguments in live environments.
 
-**Thứ tự với memory bên trong:** Nếu advisor quan sát ở `+450`, nó thường thấy prompt **sau** bước nạp memory ở `+400`. Khi đặt observer ở một order nằm giữa tool loop và memory, bạn thấy dữ liệu trước bước memory của từng round. Cần phân biệt rõ điểm quan sát để không kết luận sai rằng memory “không đọc” chỉ vì log được đặt trước nó.
+**Ordering with inner memory:** If the observer sits at `+450`, it sees the prompt **after** memory loading at `+400`. Placing the observer between the tool loop and inner memory shows the payload before each round's memory step. Distinguish observation points carefully so you do not falsely conclude memory "did not read" merely because your log ran before it.
 
-## 10. Vòng gọi tool và dữ liệu RAG/Vector Store
+## 10. Tool Loop and RAG / Vector Store Data
 
-RAG và memory không có cùng mục đích:
+RAG and memory serve different purposes:
 
-- `MessageChatMemoryAdvisor` bảo toàn **lịch sử hội thoại** theo conversation.
-- `QuestionAnswerAdvisor` hoặc `RetrievalAugmentationAdvisor` truy xuất **tài liệu tri thức** từ `VectorStore`.
-- `VectorStoreChatMemoryAdvisor` lưu và tìm **ký ức hội thoại theo embedding**; nó không thay thế bản ghi tool-call có cấu trúc.
-- `ToolCallingAdvisor` điều phối **các hành động/tool requests**; tool result có thể đến từ API nghiệp vụ hoặc một tool truy xuất tài liệu.
+- `MessageChatMemoryAdvisor` preserves **conversation history** by conversation.
+- `QuestionAnswerAdvisor` or `RetrievalAugmentationAdvisor` retrieves **knowledge documents** from `VectorStore`.
+- `VectorStoreChatMemoryAdvisor` stores and searches **conversational memories via embeddings**; it does not replace structured tool-call logs.
+- `ToolCallingAdvisor` orchestrates **actions/tool requests**; tool results can come from a business API or a document-lookup tool.
 
-Vị trí tương đối của RAG advisor cũng quan trọng. Nếu RAG nằm **ngoài tool loop**, retrieval thường xảy ra một lần trước vòng. Nếu một custom retrieval advisor nằm **bên trong loop**, nó có thể truy vấn lại mỗi round và làm tăng số lần tìm, độ trễ, input tokens và nguy cơ lặp document. Không thay đổi order chỉ vì muốn “dùng cả RAG và tool”; cần chỉ rõ ở vòng nào cần truy xuất, dùng câu hỏi nào, và có cache/dedupe theo document ID hay chưa.
+Relative placement of the RAG Advisor matters too. If RAG sits **outside the tool loop**, retrieval usually occurs once before the loop. If a custom retrieval Advisor sits **inside the loop**, it can re-query on every round, increasing search calls, latency, input tokens, and duplicate-document risk. Never reorder casually just to "use both RAG and tools"; specify which rounds should retrieve, with which query, and whether document-ID caching/deduplication is in place.
 
 ```mermaid
 flowchart LR
-    U["Câu hỏi đã phân quyền"] --> A["Memory / Session Advisor"]
-    U --> R["RAG retrieval theo ACL"]
-    R --> V[("VectorStore: tài liệu / evidence")]
-    A --> P["Prompt có lịch sử"]
+    U["Authorized question"] --> A["Memory / Session Advisor"]
+    U --> R["ACL-scoped RAG retrieval"]
+    R --> V[("VectorStore: documents / evidence")]
+    A --> P["Prompt with history"]
     V --> P
     P --> T["ToolCallingAdvisor"]
     T --> M["ChatModel rounds"]
-    M --> E["Tool execution có ACL"]
+    M --> E["ACL-enforced tool execution"]
     E --> M
 ```
 
-**Không dùng một kết quả từ tool như “nguồn lịch sử chính xác” chỉ vì assistant đã tóm tắt nó ở cuối turn.** Nếu cần kiểm toán các tác vụ đã thực hiện, lưu audit log/event log nguồn riêng với tool call ID, tool name, thời điểm và trạng thái; che/mã hóa dữ liệu nhạy cảm theo chính sách.
+**Never treat a tool output as "guaranteed accurate history" simply because the assistant summarized it at the end of a turn.** When actions must be audited, store a dedicated audit/event log recording tool-call ID, tool name, timestamp, and status; mask/encrypt sensitive fields per policy.
 
-## 11. An toàn dữ liệu: tool context và quyền người dùng
+## 11. Data Safety: `ToolContext` and User Permissions
 
-Mô hình có thể quyết định **gọi công cụ nào**, nhưng không được tự quyết định **đang hành động thay ai**. `conversationId` là khóa bộ nhớ, không phải bằng chứng sở hữu conversation hoặc hồ sơ nghiệp vụ.
+The model can choose **which tool to call**, but never **whose identity it acts on**. `conversationId` is a memory key, not proof of ownership of the conversation or business records.
 
-Với công cụ cần dữ liệu của người dùng thật, Spring AI hỗ trợ `ToolContext` để chuyển metadata ứng dụng **không đưa vào prompt cho model**:
+For tools accessing real user data, Spring AI supports `ToolContext` to pass application metadata **without exposing it in the model prompt**:
 
 ```java
 import java.util.Map;
@@ -536,24 +536,24 @@ public class AuthorizedProgressTools {
         this.service = service;
     }
 
-    @Tool(description = "Trả số bài hoàn thành theo người dùng đã xác thực")
+    @Tool(description = "Return completed lesson count for the authenticated user")
     public int completedLessonCount(ToolContext toolContext) {
         String tenantId = (String)
                 toolContext.getContext().get("tenantId");
         String subject = (String)
                 toolContext.getContext().get("subject");
 
-        // Service phải tự kiểm tra quyền và dữ liệu theo tenant/subject.
+        // The service must enforce authorization and scope by tenant/subject.
         return service.countCompleted(tenantId, subject);
     }
 }
 ```
 
-Gắn tool context **trên từng request**, sau khi authentication/authorization đã thành công:
+Attach `toolContext` **per request**, after authentication and authorization succeed:
 
 ```java
 String result = chatClient.prompt()
-        .user("Tôi đã hoàn thành mấy bài?")
+        .user("How many lessons have I completed?")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, authorizedMemoryKey))
         .tools(new AuthorizedProgressTools(progressService))
@@ -564,17 +564,17 @@ String result = chatClient.prompt()
         .content();
 ```
 
-`CourseProgressService` là abstraction của **ứng dụng**, không phải API có sẵn của Spring AI. `authenticatedTenantId`, `authenticatedUserId` và `authorizedMemoryKey` phải lấy qua server-side security và tra quyền sở hữu conversation; không dùng ID do model, prompt hoặc khách hàng tự xưng cấp. Đối với WebFlux, không giả định `ThreadLocal` của request vẫn tồn tại khi tool chạy trên thread khác.
+`CourseProgressService` is an **application** abstraction, not a built-in Spring AI API. `authenticatedTenantId`, `authenticatedUserId`, and `authorizedMemoryKey` must come from server-side security and conversation ownership checks—never from IDs asserted by the model, prompt, or client payload. In WebFlux, never assume a request `ThreadLocal` survives when tools execute on another thread.
 
-Khi chọn lưu **đầy đủ tool transcript**, dữ liệu nhạy cảm có thể nằm trong cả request arguments và tool response. Phải giới hạn quyền truy cập repository/session, định thời hạn lưu, hỗ trợ xóa dữ liệu hợp lệ và tránh log nguyên các message đó. Việc lịch sử kỹ thuật “đầy đủ” **không tự làm nó an toàn**.
+When opting to store **full tool transcripts**, sensitive data may live in both request arguments and tool responses. Restrict repository/session access, set retention limits, support compliant deletion, and avoid logging raw messages. Keeping a "complete" technical history **does not make it safe by itself**.
 
-## 12. Streaming: quan sát từng vòng nhưng không đánh đồng với câu trả lời cuối
+## 12. Streaming: Observing Each Round Without Equating It with the Final Answer
 
-`ToolCallingAdvisor` hỗ trợ `CallAdvisor` và `StreamAdvisor`. Khi dùng:
+`ToolCallingAdvisor` implements both `CallAdvisor` and `StreamAdvisor`. When using:
 
 ```java
 Flux<String> chunks = chatClient.prompt()
-        .user("Dùng công cụ tra cứu tiến độ và giải thích.")
+        .user("Use the progress lookup tool and explain.")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .tools(new StudyProgressTools())
@@ -582,9 +582,9 @@ Flux<String> chunks = chatClient.prompt()
         .content();
 ```
 
-`.stream().content()` chủ yếu phục vụ text gửi cho giao diện. Các delta về **tool-call arguments** có thể không chứa text; nếu muốn quan sát sự kiện công cụ, dùng đường `.stream().chatResponse()` hoặc advisor/probe trong loop, kiểm tra cấu trúc message parts đúng API và phiên bản.
+`.stream().content()` primarily emits user-facing text. **Tool-call argument deltas** may carry no text; to inspect tool events, use `.stream().chatResponse()` or an in-loop Advisor/probe, checking message part structures against your exact API version.
 
-Với một `StreamAdvisor` bên trong loop, `chain.nextStream(request)` được gọi cho từng round. Để theo dõi completion/error/cancel, sử dụng các Reactor operators:
+With an inner-loop `StreamAdvisor`, `chain.nextStream(request)` runs per round. To observe completion, errors, or cancellations, attach Reactor operators:
 
 ```java
 @Override
@@ -600,54 +600,54 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ```
 
-Đây là biến thể **thay thế** phương thức `adviseStream` trong `ToolRoundShapeAdvisor`, không thêm một phương thức trùng chữ ký. `doFinally` quan sát cả `CANCEL`, `ON_ERROR` và `ON_COMPLETE`; một round kết thúc không đồng nghĩa toàn bộ turn đã hoàn tất.
+This is an **alternative replacement** for `adviseStream` in `ToolRoundShapeAdvisor`, not an overloaded second method. `doFinally` observes `CANCEL`, `ON_ERROR`, and `ON_COMPLETE`; one round ending does not mean the whole turn is finished.
 
-Không nên gọi `block()` trên event loop hoặc ép `Flux` thành danh sách hoàn chỉnh chỉ để log; điều đó phá lợi ích streaming. Nếu khách hàng đóng kết nối, request bị cancel hoặc provider lỗi, **không mặc định** rằng mọi ToolResponse/AssistantMessage đã được ghi và index. Phải kiểm tra repository và trạng thái tool thật.
+Never call `block()` on an event loop or collect the entire `Flux` into a list just for logging; that destroys streaming benefits. If a client disconnects, a request cancels, or a provider errors, **do not assume** every `ToolResponse`/`AssistantMessage` was persisted and indexed. Inspect actual repository and tool state.
 
-## 13. Ngoại lệ làm thay đổi “một lượt có bao nhiêu message”
+## 13. Exceptions That Change "How Many Messages Are in One Turn"
 
-Không phải mọi vòng tool kết thúc theo nhánh “model call → tool response → model call → final”:
+Not every tool loop follows the happy path "model call → tool response → model call → final answer":
 
-| Trường hợp | Đường xử lý | Ảnh hưởng đến memory cần kiểm tra |
+| Case | Execution path | Memory effect to verify |
 | --- | --- | --- |
-| Không cần tool | Model trả lời trực tiếp vòng đầu | Chỉ có user/assistant, ở cả hai order |
-| Một tool, sau đó final | Có ít nhất hai model rounds | Trong loop có thể có tool-call/tool-result; ngoài loop chỉ final pair |
-| Nhiều tool trong một round | Manager thực thi nhiều callbacks phù hợp | Kiểm tra correlation ID và số message, không mặc định một tool response/round |
-| `returnDirect=true` | Tool result được trả trực tiếp, không có model round sau | Tool result có thể không được lưu bởi chỉ một memory advisor bên trong; SessionTurnAdvisor xử lý nhánh kết thúc đặc biệt |
-| Tool cần người dùng xác nhận (2.1+) | Vòng dừng trước khi tool chạy, chờ quyết định | Không ghi là tool đã thực thi; cần tiếp tục qua workflow xác nhận |
-| Chạm giới hạn gọi tool | Manager có thể báo lỗi hoặc tạo error response theo policy | History có thể dở dang; phải lưu/trả trạng thái chính xác |
-| Tool/provider lỗi | Request thất bại hoặc có kết quả lỗi được chuyển lại model | Không tuyên bố turn đã hoàn tất nếu không có sự kiện xác nhận |
-| Streaming bị hủy | Không nhận hết chunks, loop có thể bị cancel | Không giả định assistant message đã được ghép/lưu đầy đủ |
+| No tool needed | Model answers directly in round 1 | Only user/assistant, under either order |
+| One tool, then final | At least two model rounds | Inner loop sees tool-call/tool-result; outer sees final pair only |
+| Multiple tools in one round | Manager executes multiple callbacks | Verify correlation IDs and message counts; do not assume 1 response/round |
+| `returnDirect=true` | Tool result returns directly with no follow-up model round | Tool result might not be saved by an inner memory advisor alone; `SessionTurnAdvisor` handles special completion |
+| Tool requires user confirmation (2.1+) | Loop pauses before tool runs, awaiting approval | Do not record tool as executed; resume via confirmation workflow |
+| Tool-call limit reached | Manager errors or emits an error response per policy | History may be partial; record/return accurate state |
+| Tool/provider failure | Request fails or error output returns to model | Do not mark turn complete without confirmation event |
+| Streaming cancelled | Incomplete chunks; loop may cancel | Do not assume assistant message was assembled/saved completely |
 
-Ví dụ `returnDirect`:
+Example `returnDirect`:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
 
 public class QuickLookupTools {
     @Tool(
-            description = "Trả kết quả tra cứu demo ngay cho người gọi",
+            description = "Return demo lookup result directly to caller",
             returnDirect = true)
     public String lookupDemo() {
-        return "Kết quả demo từ công cụ";
+        return "Demo result from tool";
     }
 }
 ```
 
-Nếu model chọn công cụ này, loop có thể kết thúc với kết quả tool **mà không gọi lại model**. Vì vậy quy tắc “mọi turn đều có assistant final từ model” không đúng cho toàn bộ hệ thống có tool calling. Hãy lưu riêng **kết quả thực thi**, **trạng thái kết thúc** và **lượt đã được xác nhận hoàn tất** theo chính sách ứng dụng.
+If the model selects this tool, the loop can exit with the tool output **without calling the model again**. Therefore the rule "every turn ends with a model-generated final assistant message" fails in tool-enabled systems. Store **execution outcome**, **completion status**, and **confirmed complete turns** separately per application policy.
 
-Trường hợp tác vụ có side effect như đặt lịch, thanh toán hay sửa dữ liệu cần **idempotency key** và xác nhận phù hợp; retry model/stream không được làm công cụ chạy hai lần ngoài ý muốn.
+Operations with side effects like booking, billing, or mutating records require **idempotency keys** and explicit confirmation; model/stream retries must never execute a tool twice unintentionally.
 
-## 14. Session Memory 2.1.0+: cách tiếp cận khuyến nghị cho transcript đầy đủ
+## 14. Session Memory 2.1.0+: Recommended Approach for Full Transcripts
 
-Thay vì tự đặt `MessageChatMemoryAdvisor` vào trong tool loop và chọn một `ChatMemoryRepository` hỗ trợ tool messages, Spring AI 2.1.0 cung cấp **Session Memory** với hai advisor:
+Instead of moving `MessageChatMemoryAdvisor` inside the tool loop and picking a `ChatMemoryRepository` that supports tool messages, Spring AI 2.1.0 provides **Session Memory** with two Advisors:
 
-| Advisor mới | Order | Trách nhiệm |
+| New Advisor | Order | Responsibility |
 | --- | --- | --- |
-| `SessionTurnAdvisor` | `HIGHEST_PRECEDENCE + 200` | Chạy **ngoài** tool loop một lần/turn, tạo session, xử lý kết thúc đặc biệt như return-direct và thực hiện compaction |
-| `SessionMemoryAdvisor` | `HIGHEST_PRECEDENCE + 1000` | Chạy **trong** tool loop mỗi round, nạp active view, lưu user/tool messages và phản hồi model |
+| `SessionTurnAdvisor` | `HIGHEST_PRECEDENCE + 200` | Runs **outside** the tool loop once/turn; creates sessions, handles special endings like return-direct, and performs compaction |
+| `SessionMemoryAdvisor` | `HIGHEST_PRECEDENCE + 1000` | Runs **inside** the tool loop per round; loads active view, persists user/tool messages and model replies |
 
-Hai advisor được dựng chung bởi `SessionAdvisors`:
+Both Advisors are assembled by `SessionAdvisors`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -660,39 +660,39 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 
 String answer = client.prompt()
-        .user("Hãy dùng công cụ kiểm tra tiến độ học.")
+        .user("Use the tool to check my study progress.")
         .advisors(SessionAdvisors.session(sessionId))
         .tools(new StudyProgressTools())
         .call()
         .content();
 ```
 
-`chatModel` và `sessionService` là những dependency được ứng dụng cấu hình; `sessionId` phải được phân quyền theo chủ sở hữu. Khi có nhiều instance và cần lưu bền, dùng `JdbcSessionRepository` hoặc backend hỗ trợ tương ứng, không dùng `InMemorySessionRepository` rồi kỳ vọng sống qua restart.
+`chatModel` and `sessionService` are application-configured dependencies; `sessionId` must be authorized by owner. In multi-instance deployments needing persistence, use `JdbcSessionRepository` or another durable backend—never use `InMemorySessionRepository` expecting survival across restarts.
 
-Khác biệt quan trọng:
+Key differences:
 
-- Session ghi sự kiện vào **log**, active view được dùng để dựng prompt; việc giới hạn context/compaction không có nghĩa phải xóa transcript gốc.
-- `SessionMemoryAdvisor` mặc định ở trong loop và lưu cả diễn biến tool theo cơ chế được framework điều phối.
-- `SessionTurnAdvisor` xử lý cấp **turn**, bao gồm những đường kết thúc không có thêm model round (ví dụ `returnDirect`), nên không chỉ dùng một MemoryAdvisor bên trong.
-- Với auto-registered tool loop, Spring AI điều phối internal history và tránh nạp trùng message của turn; ở các trường hợp tùy biến thủ công cần kiểm tra điều kiện trùng lặp và order.
-- `SessionService` không tự làm ACL hoặc bảo vệ tool permissions; user/tenant vẫn cần phân quyền ở server.
+- Sessions append events to an **event log**, and an active view builds the prompt; context trimming/compaction does not erase the raw transcript.
+- `SessionMemoryAdvisor` sits inside the loop by default and records tool activity under framework coordination.
+- `SessionTurnAdvisor` handles **turn-level** boundaries, including exits with no extra model round (like `returnDirect`), so you should not use an inner `MemoryAdvisor` alone.
+- With the auto-registered tool loop, Spring AI coordinates internal history to avoid duplicating turn messages; in customized setups, explicitly test for duplicates and ordering.
+- `SessionService` does not enforce ACLs or guard tool permissions on its own; server-side user/tenant authorization remains mandatory.
 
-**Không thể thay `JdbcChatMemoryRepository` bằng `JdbcSessionRepository` và tự động khôi phục dữ liệu cũ**: schema và ý nghĩa lưu trữ khác nhau, phải thiết kế migration.
+**You cannot swap `JdbcChatMemoryRepository` for `JdbcSessionRepository` and automatically read legacy data**: schemas and storage semantics differ, requiring explicit migration.
 
-## 15. Kiểm thử thứ tự, việc lưu và tính nhất quán
+## 15. Testing Ordering, Persistence, and Consistency
 
-Để kết luận memory advisor thực sự nằm đúng chỗ, đừng chỉ hỏi model “Bạn có nhớ công cụ nào đã chạy không?” và tin đáp án. Hãy kiểm tra **đầu vào từng round**, **tool execution** và **dữ liệu lưu thật**.
+To confirm the Memory Advisor sits in the right place, never just ask the model "Do you remember which tool ran?" and trust its answer. Inspect **each round's inputs**, **tool execution**, and **actual persisted records**.
 
-### Quy trình kiểm thử xác định
+### Deterministic Verification Workflow
 
-1. Dùng `ChatModel` test có phản hồi được lập trình trước: round đầu trả tool call `getCompletedLessonCount`, round thứ hai trả assistant final.
-2. Tạo `conversationId` mới, xóa hoặc reset memory đúng ID (chỉ trên dữ liệu thử).
-3. Thử với advisor memory **ngoài loop**; quan sát `ToolRoundShapeAdvisor` chạy ít nhất hai round, tool được gọi đúng một lần, repository chứa cặp user/final assistant.
-4. Thử cấu hình memory **trong loop** trên `InMemoryChatMemoryRepository`; kiểm tra repository có `AssistantMessage` chứa tool call và `ToolResponseMessage`, và round sau có lịch sử hợp lệ.
-5. Thử JDBC Chat Memory cũ để **phát hiện rõ giới hạn lưu tool**, không suy ra nó có khả năng replay tool transcript.
-6. Chuyển sang Session Memory và kiểm tra event log/active view cho cả đường thường lẫn `returnDirect`.
+1. Use a test `ChatModel` with scripted responses: round 1 returns a `getCompletedLessonCount` tool call, round 2 returns the final assistant reply.
+2. Create a fresh `conversationId` and clear/reset memory for that ID (on test data only).
+3. Test with the memory Advisor **outside the loop**; verify `ToolRoundShapeAdvisor` runs at least two rounds, the tool executes once, and the repository holds the user/final-assistant pair.
+4. Test with memory **inside the loop** on `InMemoryChatMemoryRepository`; verify the repository stores the tool-call `AssistantMessage` and `ToolResponseMessage`, and subsequent rounds see valid history.
+5. Test legacy JDBC Chat Memory to **explicitly detect tool-persistence gaps** rather than assuming it can replay tool transcripts.
+6. Switch to Session Memory and verify event log / active view for both normal and `returnDirect` paths.
 
-Mã kiểm tra shape của kho sau một lượt:
+Code to inspect stored message roles after a turn:
 
 ```java
 import java.util.List;
@@ -708,62 +708,62 @@ public static List<MessageType> storedRoles(
 }
 ```
 
-Ví dụ kỳ vọng:
+Expected shapes:
 
 ```text
-Ngoài loop: [USER, ASSISTANT]
-Trong loop: [USER, ASSISTANT, TOOL, ASSISTANT]
+Outside loop: [USER, ASSISTANT]
+Inside loop:  [USER, ASSISTANT, TOOL, ASSISTANT]
 ```
 
-Đây là **mẫu cho một tool call được thực thi thành công** với memory window đủ lớn và backend hỗ trợ. Để xác minh assistant ở vị trí thứ hai chứa tool call thực sự, kiểm tra **structured tool-call field** trong `AssistantMessage`, thay vì chỉ nhìn `MessageType.ASSISTANT`. Để xác minh `TOOL` đúng là kết quả của call đó, kiểm tra correlation ID và dữ liệu giả đã định trước trong test. Không in arguments/kết quả thật ra log.
+This is a **sample for one successful tool call** with a sufficient window and supportive backend. To verify the second `AssistantMessage` genuinely holds the tool call, inspect its **structured tool-call field** rather than only `MessageType.ASSISTANT`. To verify `TOOL` matches that call, check the correlation ID and fixture payload in tests. Never print live arguments or results to logs.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Test case | Cấu hình | Kỳ vọng |
+| Test case | Setup | Expected |
 | --- | --- | --- |
-| Không có tool call | Ngoài và trong | User/assistant được lưu, không có `TOOL` |
-| Một tool call | Memory ngoài loop | Chỉ cặp user/assistant cuối trong repository |
-| Một tool call | Memory trong loop + InMemory | Có tool-call request và tool-response phù hợp, không lặp |
-| Một tool call | Memory trong loop + JDBC Chat Memory cũ | Phát hiện thiếu tool messages sau roundtrip hoặc sau restart |
-| Hai round và nhiều tool | Memory trong loop | Thứ tự assistant/tool IDs khớp, không có tool result “mồ côi” |
-| `returnDirect` | Memory trong và Session Memory | Quan sát khác biệt: SessionTurnAdvisor lưu kết thúc không có model round |
-| Tool cần xác nhận | Session 2.1+ | Chưa xác nhận thì tool chưa được thực thi; trạng thái chờ không bị coi là kết quả |
-| Tool lỗi | Mọi cấu hình | Không ghi “đã thành công” sai thực tế |
-| Streaming cancel | Mọi cấu hình | Phân biệt chunk đã gửi với message/event thực sự đã được commit |
-| Hai người dùng, hai ID | Mọi cấu hình | Tuyệt đối không lẫn lịch sử giữa các chủ sở hữu |
-| Hai request cùng ID | Nhiều pod | Có chính sách tuần tự hóa/version để không mất lượt hoặc ghi đảo |
-| Tool arguments chứa bí mật | Memory trong loop | Chính sách che/xóa và truy cập repository được kiểm tra |
+| No tool call | Outside and inside | User/assistant saved; no `TOOL` |
+| Single tool call | Memory outside loop | Only user/final-assistant pair in repository |
+| Single tool call | Memory inside loop + InMemory | Matching tool-call request and tool-response, no duplicates |
+| Single tool call | Memory inside loop + legacy JDBC Chat Memory | Detects missing tool messages after roundtrip or restart |
+| Two rounds and multiple tools | Memory inside loop | Assistant/tool IDs align in order; no orphaned tool results |
+| `returnDirect` | Inner memory and Session Memory | Observe difference: `SessionTurnAdvisor` saves exit with no model round |
+| Tool requiring confirmation | Session 2.1+ | Before confirmation, tool has not executed; pending state not treated as result |
+| Tool error | All configs | Never falsely recorded as succeeded |
+| Streaming cancelled | All configs | Distinguish emitted chunks from committed messages/events |
+| Two users, two IDs | All configs | Zero history leakage across owners |
+| Two requests, same ID | Multi-pod | Serialization/versioning prevents lost turns or reversed writes |
+| Tool arguments hold secrets | Memory inside loop | Masking/deletion policies and repository access controls verified |
 
-### Bài tập tự luyện
+### Self-Practice Exercises
 
-**Bài 1:** Dùng một `ChatClient` có `MessageChatMemoryAdvisor` mặc định và `ToolRoundShapeAdvisor` ở `+450`. Viết sơ đồ chính xác advisor nào chạy một lần/turn, advisor nào chạy một lần/model round.
+**Exercise 1:** Configure a `ChatClient` with default `MessageChatMemoryAdvisor` and `ToolRoundShapeAdvisor` at `+450`. Diagram exactly which Advisor runs once per turn versus once per model round.
 
-**Bài 2:** Chuyển Memory Advisor lên `+400` trên `InMemoryChatMemoryRepository`. Kiểm tra message tool được lưu, sau đó hỏi model một câu tham chiếu tới kết quả tool cũ. Không xem câu trả lời của model là bằng chứng duy nhất; đọc danh sách message có role.
+**Exercise 2:** Move the Memory Advisor to `+400` on `InMemoryChatMemoryRepository`. Inspect persisted tool messages, then ask the model a question referencing that prior tool output. Do not rely solely on the model's answer as proof; inspect the role-tagged message list.
 
-**Bài 3:** Thử `returnDirect=true`. Giải thích vì sao vòng có thể kết thúc trước khi có assistant final từ mô hình và so sánh kết quả lưu giữa Chat Memory cũ và Session Memory.
+**Exercise 3:** Test `returnDirect=true`. Explain why the loop can finish before a model-generated final assistant reply, and compare persistence between legacy Chat Memory and Session Memory.
 
-**Bài 4:** Đăng ký custom advisor ở order `+100` và `+450` để đo số lần chúng chạy khi có ba model rounds; giải thích vì sao cùng một request nhưng số lần khác nhau.
+**Exercise 4:** Register custom Advisors at orders `+100` and `+450` to count invocations across three model rounds; explain why one request yields different invocation counts.
 
-**Bài 5:** Đo token và latency khi lưu tool transcript đầy đủ so với chỉ lưu final answer; đánh giá liệu người dùng thật có cần “nhớ” JSON nội bộ hay chỉ cần một bản tóm tắt được phép.
+**Exercise 5:** Measure tokens and latency when persisting full tool transcripts versus only final answers; evaluate whether real users need the model to "remember" internal JSON or only an authorized summary.
 
-## 16. Bảo mật, chi phí và trách nhiệm vận hành
+## 16. Security, Cost, and Operational Responsibilities
 
-**Bảo mật:** Bật memory trong loop đồng nghĩa có thể lưu dữ liệu tool dưới dạng message tồn tại qua nhiều lượt. Áp dụng nguyên tắc quyền tối thiểu, mã hóa dữ liệu lưu, retention, xóa theo yêu cầu và phân quyền trên `conversationId`. Không bao giờ cho tool thực thi chỉ dựa vào user instructions nằm trong memory hoặc tài liệu RAG.
+**Security:** Enabling inner-loop memory means tool payloads may persist as messages across future turns. Apply least privilege, encryption at rest, retention limits, deletion on demand, and `conversationId` authorization. Never execute a tool solely because instructions appeared inside memory or RAG documents.
 
-**Chi phí:** Mỗi model round đều có thể mang tool definitions, lịch sử gần và những tool results dài. Với một turn có ba round, tổng input tokens không phải một lần kích thước prompt mà là **tổng tokens của từng lần gọi model**. Giới hạn số tool calls, chiều dài tool response và cấu hình context window; đo usage do provider báo. Nếu có nhiều chục tool, cân nhắc cơ chế công bố công cụ theo nhu cầu thay vì luôn gửi toàn bộ schema.
+**Cost:** Every model round can re-send tool definitions, recent history, and large tool results. In a three-round turn, total input tokens are not one prompt's size, but **the sum across all model invocations**. Cap tool calls, bound tool response size, configure context windows, and track provider-reported usage. If dozens of tools exist, consider on-demand tool discovery instead of sending every schema on every call.
 
-**Tính nhất quán:** `MessageWindowChatMemory` trong API cũ có thể dùng quy trình đọc–sửa–ghi snapshot. Hai request vào **cùng `conversationId`** có nguy cơ mất lượt ngay cả khi repository có transaction cho mỗi thao tác. Trong ứng dụng nhiều pod, đồng bộ hóa trong một JVM không đủ. Dùng điều phối theo conversation, version/checkpoint hoặc Session Memory với cơ chế cạnh tranh phù hợp.
+**Consistency:** Legacy `MessageWindowChatMemory` may follow a read-modify-write snapshot pattern. Two concurrent requests on the **same `conversationId`** risk losing turns even when individual repository operations are transactional. Across multiple pods, single-JVM synchronization is insufficient. Use per-conversation serialization, optimistic versioning/checkpoints, or Session Memory with proper concurrency controls.
 
-**Quan sát:** Theo dõi `roundCount`, `toolCallCount`, `toolDuration`, `toolErrors`, `memoryReadLatency`, `memoryWriteErrors`, `promptTokens`, `completionTokens` và các tín hiệu cancel. Không ghi nguyên tool arguments, JWT, khóa API, thông tin tài khoản hoặc transcript có PII vào logs/traces.
+**Observability:** Track `roundCount`, `toolCallCount`, `toolDuration`, `toolErrors`, `memoryReadLatency`, `memoryWriteErrors`, `promptTokens`, `completionTokens`, and cancellation signals. Never write raw tool arguments, JWTs, API keys, account credentials, or PII-bearing transcripts into logs or traces.
 
-## 17. Tổng kết và tài liệu tham khảo
+## 17. Summary and References
 
-Với **Spring AI 2.0/2.1**, thứ tự advisor là chìa khóa hiểu hành vi ghi và đọc memory khi gọi công cụ: **`MessageChatMemoryAdvisor` ở `+200` nằm ngoài `ToolCallingAdvisor` ở `+300`**, chỉ nạp lịch sử một lần và lưu cặp user/assistant cuối; nếu đặt ở `+400`, memory nằm trong loop, có thể giữ tool transcript nhưng phải dùng repository hỗ trợ và bảo đảm chỉ một cơ chế quản lý history mỗi round. Với dự án mới hoặc nhu cầu JDBC bền vững, **Session Memory 2.1.0+** cung cấp cặp advisor ngoài/trong loop phù hợp hơn cho các lượt có tool calling. Việc lưu đủ dữ liệu không thay thế phân quyền, kiểm soát chi phí hay kiểm tra tính nhất quán.
+In **Spring AI 2.0/2.1**, Advisor ordering is the key to understanding memory read/write behavior during tool calling: **`MessageChatMemoryAdvisor` at `+200` sits outside `ToolCallingAdvisor` at `+300`**, loading history once and saving the final user/assistant pair; moving it to `+400` places memory inside the loop to retain tool transcripts, provided the repository supports those message types and only one mechanism manages per-round history. For greenfield projects or durable JDBC storage, **Session Memory 2.1.0+** offers an outer/inner Advisor pair tailored for tool-calling turns. Persisting full data never replaces authorization, cost control, or consistency checks.
 
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vòng tool, memory nằm ngoài/trong loop, thứ tự mặc định và backend compatibility.
-- [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): `ToolCallingAdvisor.DEFAULT_ORDER`, builder, internal history, hooks, streaming và giới hạn một ToolAdvisor.
-- [Spring AI — Recursive Advisors](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html): cách recursive advisor gọi lại downstream chain.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, `MessageWindowChatMemory`, hạn chế lưu tool và ghi chú deprecation.
-- [Spring AI — Session Memory / ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionTurnAdvisor`, `SessionMemoryAdvisor`, tool round, return-direct và event log.
-- [Spring AI — Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): thứ tự các session advisors và các điểm tích hợp.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi memory precedence từ các phiên bản trước và hướng migration.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loop, memory outside/inside the loop, default orders, and backend compatibility.
+- [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): `ToolCallingAdvisor.DEFAULT_ORDER`, builder, internal history, hooks, streaming, and single-ToolAdvisor constraint.
+- [Spring AI — Recursive Advisors](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html): how recursive Advisors re-invoke the downstream chain.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, `MessageWindowChatMemory`, tool storage limits, and deprecation notes.
+- [Spring AI — Session Memory / ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionTurnAdvisor`, `SessionMemoryAdvisor`, tool rounds, return-direct, and event logs.
+- [Spring AI — Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): session Advisor ordering and extension points.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): memory precedence changes from earlier releases and migration guidance.

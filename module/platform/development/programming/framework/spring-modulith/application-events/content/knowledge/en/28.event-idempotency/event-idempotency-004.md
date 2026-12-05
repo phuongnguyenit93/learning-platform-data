@@ -1,26 +1,26 @@
 # Deduplication store
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module giao tiếp bằng những sự kiện nghiệp vụ có hợp đồng rõ ràng. Khi listener xử lý event, cùng một event có thể được giao nhiều lần do retry, broker redelivery, ứng dụng khởi động lại hoặc acknowledgement bị mất. Nếu mỗi lần giao đều tạo tác dụng phụ mới, hệ thống có thể giữ hàng hai lần, ghi nhận thanh toán trùng hoặc gửi nhiều thông báo giống nhau.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events enable modules to communicate using business events with explicit contracts. When a listener processes an event, the same event may be delivered multiple times due to retries, broker redelivery, application restarts, or lost acknowledgements. If every delivery produces a new side effect, the system could reserve inventory twice, record duplicate payments, or send multiple identical notifications.
 
-**Deduplication store** là nơi lưu dấu định danh message mà một consumer đã tiếp nhận hoặc xử lý. Consumer dùng kho này để nhận biết lần giao hiện tại là lần đầu hay bản sao của một event đã gặp. Store chỉ phát huy tác dụng khi định danh event ổn định, phạm vi chống trùng được xác định đúng và việc ghi dấu được phối hợp nguyên tử với tác dụng nghiệp vụ cần bảo vệ.
+A **deduplication store** is a persistent store that records identifiers of messages a consumer has already received or processed. The consumer uses this store to distinguish whether the current delivery is the first occurrence or a copy of a previously seen event. The store works effectively only when event identifiers are stable, the deduplication scope is properly defined, and marker recording is atomically coordinated with the business effects being protected.
 
-Deduplication là một phần của thiết kế idempotency. Nó giúp phát hiện cùng một message được giao lại; idempotency bảo đảm việc xử lý lặp không tạo ra kết quả nghiệp vụ khác. Hai khái niệm liên quan nhưng không thay thế nhau: một consumer có thể cần idempotent ngay cả khi không có deduplication store, và một store có thể ghi nhận message nhưng vẫn không ngăn được tác dụng phụ bên ngoài nếu transaction được thiết kế sai.
+Deduplication is one part of idempotency design. It detects when the same message is redelivered; idempotency ensures repeated processing does not produce a different business outcome. The two concepts are related but do not replace each other: a consumer may still need to be idempotent even without a deduplication store, and a store can record messages yet fail to prevent external side effects if transactions are misdesigned.
 
-## 1. Vì sao event được giao nhiều lần?
+## 1. Why are events delivered multiple times?
 
-Trong hệ thống event-driven, producer và consumer không chia sẻ một transaction duy nhất. Producer có thể gửi message thành công nhưng mất phản hồi xác nhận. Consumer có thể xử lý xong rồi process dừng trước khi ACK. Broker không biết tác dụng nghiệp vụ đã xảy ra hay chưa, vì vậy có thể giao lại message.
+In an event-driven system, producers and consumers do not share a single transaction. A producer may send a message successfully yet lose the confirmation response. A consumer may finish processing and then crash before sending an ACK. The broker does not know whether the business effect occurred, so it may redeliver the message.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Consumer xử lý thành công nhưng kết nối bị ngắt trước khi acknowledgement tới broker.
-- Listener ném exception và cơ chế retry gửi lại message.
-- Broker redeliver message chưa được ACK khi channel hoặc consumer đóng.
-- Outbox dispatcher gửi message, broker đã nhận nhưng process dừng trước khi đánh dấu outbox hoàn tất.
-- Event Publication Registry phục hồi một publication chưa hoàn tất.
-- Người vận hành replay message từ dead-letter queue hoặc kho lưu trữ.
-- Producer gửi lại cùng một sự kiện vì không nhận được kết quả publish rõ ràng.
+- The consumer processes successfully, but the connection drops before the acknowledgement reaches the broker.
+- The listener throws an exception and the retry mechanism resends the message.
+- The broker redelivers unacknowledged messages when a channel or consumer closes.
+- An outbox dispatcher sends a message, the broker receives it, and the process stops before marking the outbox record completed.
+- The Event Publication Registry recovers an incomplete publication.
+- Operators replay messages from a dead-letter queue or an archive.
+- A producer resends the same event because it did not receive a clear publish outcome.
 
-Vì vậy, giao nhận thường được thiết kế theo hướng **at-least-once**: một message có thể được giao một hoặc nhiều lần cho tới khi hoàn tất theo chính sách. Consumer cần coi duplicate delivery là tình huống bình thường của hệ thống, không phải một trường hợp hiếm có thể bỏ qua.
+Therefore, delivery is typically designed around **at-least-once** semantics: a message may be delivered one or more times until completed according to policy. Consumers must treat duplicate deliveries as normal system behavior rather than a rare edge case to ignore.
 
 ~~~mermaid
 sequenceDiagram
@@ -30,46 +30,46 @@ sequenceDiagram
     participant DB as Consumer database
     P->>B: Publish event E-42
     B->>C: Deliver E-42
-    C->>DB: Commit tác dụng nghiệp vụ
-    Note over C,B: ACK bị mất trước khi broker nhận
+    C->>DB: Commit business effect
+    Note over C,B: ACK lost before broker receives it
     B->>C: Redeliver E-42
-    C->>DB: Tra deduplication store
-    DB-->>C: E-42 đã hoàn tất
+    C->>DB: Query deduplication store
+    DB-->>C: E-42 already completed
     C-->>B: ACK duplicate
 ~~~
 
-Trong ví dụ, lần giao thứ hai không chạy lại tác dụng nghiệp vụ. Consumer tra store, nhận biết event đã hoàn tất và ACK bản sao để broker giải phóng message.
+In this example, the second delivery does not re-execute the business effect. The consumer queries the store, sees the event is already completed, and ACKs the duplicate so the broker can release the message.
 
-## 2. Deduplication và idempotency khác nhau thế nào?
+## 2. How do deduplication and idempotency differ?
 
-Deduplication trả lời câu hỏi: “Message này đã được consumer xử lý hoặc ghi nhận chưa?”. Idempotency trả lời câu hỏi: “Nếu cùng một yêu cầu được thực hiện lại, kết quả nghiệp vụ có bị thay đổi thêm lần nữa không?”.
+Deduplication answers the question: "Has this message already been processed or recorded by this consumer?" Idempotency answers the question: "If the same request is executed again, does the business outcome change again?"
 
-| Cơ chế | Trách nhiệm | Ví dụ |
+| Mechanism | Responsibility | Example |
 |---|---|---|
-| Deduplication store | Nhận diện cùng một message theo ID và phạm vi consumer | eventId đã có trong inbox |
-| Idempotent handler | Bảo đảm tác dụng nghiệp vụ lặp không bị nhân đôi | Capture cùng payment reference không thu tiền lần hai |
-| Unique constraint | Chặn dữ liệu trùng tại nơi lưu trữ | Một reservation cho một commandId |
-| Idempotency key ở API ngoài | Giúp hệ thống đích nhận diện cùng yêu cầu | Gửi lại request hoàn tiền với cùng key |
+| Deduplication store | Identify the same message by ID and consumer scope | `eventId` already present in inbox |
+| Idempotent handler | Ensure repeated business effects are not duplicated | Capturing the same payment reference does not charge twice |
+| Unique constraint | Block duplicate records at storage level | One reservation per `commandId` |
+| External API idempotency key | Help the target system recognize the same request | Resending a refund request with the same key |
 
-Một deduplication store có thể bỏ qua lần giao thứ hai của cùng eventId. Nhưng nếu producer tạo eventId mới cho cùng một ý định nghiệp vụ, store không nhận ra đó là duplicate. Ngược lại, handler có thể dùng business key hoặc unique constraint để bảo vệ tác dụng phụ ngay cả khi hai event khác ID cùng yêu cầu một nghiệp vụ.
+A deduplication store can skip the second delivery of the same `eventId`. However, if the producer generates a new `eventId` for the same business intent, the store will not recognize it as a duplicate. Conversely, a handler can use a business key or unique constraint to guard side effects even when two events with different IDs request the same business action.
 
-Hãy dùng cả hai lớp khi cần: message identity để loại duplicate delivery và business invariant để ngăn tác dụng phụ trùng theo quy tắc domain.
+Use both layers when needed: message identity to filter delivery duplicates, and business invariants to prevent duplicate side effects under domain rules.
 
-## 3. Xác định event identity và phạm vi chống trùng
+## 3. Defining event identity and deduplication scope
 
-Một event cần có ID ổn định, được tạo một lần khi event hình thành và giữ nguyên qua retry, redelivery hoặc replay của cùng message. Không sinh eventId mới ở mỗi lần gửi lại.
+An event needs a stable ID generated once when the event is formed and preserved across retries, redeliveries, or replays of that same message. Never generate a new `eventId` on each resend.
 
-Store phải xác định phạm vi uniqueness. Chỉ dùng eventId làm khóa có thể không đủ nếu producer khác nhau có thể tạo cùng một ID. Một khóa thường dùng là:
+The store must define the uniqueness scope. Using `eventId` alone as the key may be insufficient if different producers can generate the same ID. A common key consists of:
 
-- consumerName: tên handler hoặc subscription chịu trách nhiệm xử lý;
-- eventSource: nguồn phát event, nếu ID chỉ duy nhất trong phạm vi producer;
-- eventId: định danh message do producer cấp.
+- `consumerName`: name of the handler or subscription responsible for processing;
+- `eventSource`: origin of the event, if IDs are only unique per producer;
+- `eventId`: message identifier assigned by the producer.
 
-Có thể mở rộng khóa với tenant hoặc subscription khi các tenant có miền định danh riêng. Không đưa eventType vào khóa nếu cùng một eventId phải luôn đại diện cho một message duy nhất; eventType phù hợp hơn để kiểm tra metadata và chẩn đoán.
+The key can be extended with tenant or subscription when tenants have separate identifier namespaces. Do not include `eventType` in the key if a single `eventId` must always represent one unique message; `eventType` is better suited for metadata validation and diagnostics.
 
-Ví dụ, cùng một event có thể được hai consumer xử lý độc lập. Consumer **inventory-projection** cần một bản ghi dedup riêng với consumer **notification-sender**. Nếu store chỉ khóa theo eventId trên toàn hệ thống, consumer đầu tiên có thể khiến consumer thứ hai bị bỏ qua nhầm.
+For example, the same event may be handled independently by two consumers. Consumer **inventory-projection** needs a separate deduplication record from consumer **notification-sender**. If the store keys strictly by `eventId` globally, the first consumer could cause the second consumer to skip the event erroneously.
 
-Một schema minh họa:
+An illustrative schema:
 
 ~~~sql
 CREATE TABLE consumer_inbox (
@@ -85,61 +85,61 @@ CREATE TABLE consumer_inbox (
 );
 ~~~
 
-Khóa chính thể hiện một event chỉ được ghi nhận một lần trong phạm vi một consumer và một source. **payload_hash** có thể dùng để phát hiện trường hợp producer tái sử dụng cùng ID nhưng gửi nội dung khác. Không dùng hash làm định danh duy nhất thay cho eventId vì hai payload giống nhau vẫn có thể là hai sự kiện nghiệp vụ hợp lệ xảy ra ở hai thời điểm khác nhau.
+The primary key expresses that an event is recorded only once within the scope of one consumer and one source. **payload_hash** can be used to detect cases where a producer reuses the same ID with different content. Never use a hash as the unique identifier instead of `eventId`, because two identical payloads can still represent two valid business events occurring at different times.
 
-## 4. Chọn khóa theo hợp đồng event
+## 4. Choosing keys based on the event contract
 
-Nếu ứng dụng dùng CloudEvents, cặp **source** và **id** là định danh phù hợp để nhận diện một event. Nếu contract nội bộ bảo đảm eventId duy nhất trên toàn hệ thống, có thể dùng eventId đơn lẻ kết hợp consumerName. Điều quan trọng là producer và consumer phải thống nhất phạm vi uniqueness.
+If the application uses CloudEvents, the **source** and **id** pair is a natural identifier for recognizing an event. If an internal contract guarantees `eventId` uniqueness system-wide, a single `eventId` combined with `consumerName` may be used. What matters is that producer and consumer agree on the uniqueness scope.
 
-Nên ghi lại trong contract:
+Document in the contract:
 
-- Ai tạo eventId và ở thời điểm nào.
-- ID có duy nhất toàn hệ thống, theo producer hay theo tenant.
-- Retry có giữ nguyên ID hay không.
-- Replay có giữ nguyên ID gốc hay tạo một event mới.
-- Consumer nào có phạm vi dedup riêng.
-- Bao lâu store giữ dấu đã xử lý.
+- Who generates `eventId` and at what moment.
+- Whether the ID is unique system-wide, per producer, or per tenant.
+- Whether retries preserve the ID.
+- Whether replays preserve the original ID or create a new event.
+- Which consumers maintain separate deduplication scopes.
+- How long the store retains processed markers.
 
-Không dùng aggregateId làm event identity. Một aggregate có thể phát nhiều event trong vòng đời của nó. Nếu dùng orderId làm khóa dedup, event OrderPlaced có thể khiến OrderShipped hoặc OrderCancelled bị xem nhầm là duplicate. AggregateId là khóa liên kết nghiệp vụ; eventId là khóa nhận diện một lần xảy ra cụ thể.
+Do not use `aggregateId` as event identity. A single aggregate can emit many events over its lifecycle. If `orderId` is used as the deduplication key, `OrderPlaced` could cause `OrderShipped` or `OrderCancelled` to be misclassified as duplicates. `aggregateId` is a business correlation key; `eventId` is the identifier of a specific occurrence.
 
-Nếu event có sequence/version theo aggregate, có thể lưu thêm để phát hiện event cũ hoặc sai thứ tự. Sequence phục vụ ordering và kiểm tra tiến trình; nó không thay thế eventId vì một consumer có thể nhận nhiều loại event trong cùng một sequence policy.
+If events carry a per-aggregate sequence/version, it can also be stored to detect stale or out-of-order events. Sequence serves ordering and progression checks; it does not replace `eventId` because a consumer can receive multiple event types under the same sequence policy.
 
-## 5. Ghi inbox và tác dụng nghiệp vụ trong cùng transaction
+## 5. Recording the inbox and business effect in the same transaction
 
-Với handler chỉ thay đổi dữ liệu trong cùng một cơ sở dữ liệu, cách an toàn nhất là ghi dấu event và thay đổi nghiệp vụ trong một transaction. Hai thao tác phải cùng commit hoặc cùng rollback.
+For handlers that only modify data within a single database, the safest approach is recording the event marker and business changes in the same transaction. Both operations must commit together or roll back together.
 
-Luồng xử lý:
+Processing flow:
 
-1. Consumer nhận event và xác thực envelope.
-2. Trong transaction, thử insert khóa consumer/source/eventId vào inbox.
-3. Nếu insert thành công, đây là lần xử lý đầu tiên; thực hiện thay đổi nghiệp vụ.
-4. Đánh dấu inbox hoàn tất trong cùng transaction.
-5. Commit transaction, sau đó listener mới ACK theo cơ chế container.
-6. Nếu insert không thành công do khóa đã tồn tại, kiểm tra trạng thái và xử lý duplicate theo chính sách.
+1. The consumer receives the event and validates the envelope.
+2. Inside the transaction, attempt to insert the consumer/source/`eventId` key into the inbox.
+3. If the insert succeeds, this is the first processing attempt; execute the business changes.
+4. Mark the inbox record completed in the same transaction.
+5. Commit the transaction, and only then let the listener ACK according to container semantics.
+6. If the insert fails because the key already exists, check the status and handle the duplicate per policy.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận event"] --> B["Bắt đầu transaction"]
+    A["Receive event"] --> B["Start transaction"]
     B --> C["Insert inbox key"]
-    C --> D{"Insert thành công?"}
-    D -->|Không| E["Đã tồn tại: kiểm tra trạng thái"]
-    E --> F["Bỏ qua tác dụng phụ"]
+    C --> D{"Insert succeeded?"}
+    D -->|No| E["Already exists: check status"]
+    E --> F["Skip side effect"]
     F --> G["ACK duplicate"]
-    D -->|Có| H["Thực hiện cập nhật nghiệp vụ"]
-    H --> I["Đánh dấu inbox COMPLETED"]
+    D -->|Yes| H["Perform business update"]
+    H --> I["Mark inbox COMPLETED"]
     I --> J["Commit"]
     J --> K["ACK message"]
 ~~~
 
-Nếu transaction rollback, cả inbox row và thay đổi nghiệp vụ đều rollback. Lần giao tiếp theo có thể thử lại từ đầu. Nếu transaction commit nhưng ACK bị mất, lần giao tiếp sau thấy inbox đã hoàn tất và bỏ qua tác dụng phụ.
+If the transaction rolls back, both the inbox row and business changes roll back. The next delivery can retry from scratch. If the transaction commits but the ACK is lost, the next delivery finds the inbox already completed and skips the side effect.
 
-Không đánh dấu event là COMPLETED trước khi cập nhật nghiệp vụ. Nếu store commit dấu đã xử lý nhưng tác dụng nghiệp vụ thất bại, lần giao lại sẽ bị bỏ qua và dữ liệu không bao giờ được cập nhật. Ngược lại, nếu tác dụng nghiệp vụ commit trước rồi mới ghi inbox bằng transaction khác, crash ở khoảng giữa có thể khiến tác dụng phụ bị lặp.
+Never mark an event as `COMPLETED` before updating business state. If the store commits the processed marker while the business effect fails, redeliveries will be skipped and the data will never be updated. Conversely, if the business effect commits first and the inbox is written in a separate transaction, a crash in between can duplicate the side effect.
 
-## 6. Thực hiện insert-if-absent an toàn khi có concurrency
+## 6. Implementing concurrency-safe insert-if-absent
 
-Hai instance consumer có thể nhận cùng một event gần như đồng thời. Cả hai cùng đọc store và thấy chưa có bản ghi, rồi cùng xử lý. Mẫu SELECT trước rồi INSERT sau không đủ để chống race condition nếu không có khóa hoặc constraint phù hợp.
+Two consumer instances may receive the same event almost simultaneously. Both read the store, find no record, and proceed to process it. A `SELECT`-then-`INSERT` pattern cannot prevent race conditions without proper locking or constraints.
 
-Dùng unique constraint làm hàng rào cuối cùng. Repository nên có thao tác insert-if-absent nguyên tử, dựa trên cú pháp của database đang dùng. Ví dụ PostgreSQL:
+Use a unique constraint as the final guard. The repository should provide an atomic insert-if-absent operation based on the database engine's syntax. PostgreSQL example:
 
 ~~~sql
 INSERT INTO consumer_inbox (
@@ -162,15 +162,15 @@ ON CONFLICT (consumer_name, event_source, event_id) DO NOTHING
 RETURNING event_id;
 ~~~
 
-Nếu câu lệnh trả về eventId, transaction hiện tại đã giành quyền xử lý. Nếu không có dòng trả về, khóa đã tồn tại. Consumer cần đọc trạng thái hiện có và quyết định duplicate đã hoàn tất, đang xử lý hay cần phục hồi.
+If the statement returns `eventId`, the current transaction has claimed processing rights. If no row is returned, the key already exists. The consumer must read the existing state and determine whether the duplicate is already completed, still processing, or needs recovery.
 
-Cú pháp **ON CONFLICT** là đặc thù PostgreSQL. Với hệ quản trị khác, dùng cơ chế insert-if-absent hoặc bắt lỗi unique constraint theo cách không làm transaction bị đánh dấu rollback ngoài ý muốn. Không chỉ dựa vào kiểm tra ở tầng Java vì nhiều instance vẫn có thể chạy đồng thời.
+**ON CONFLICT** syntax is PostgreSQL-specific. For other database engines, use an equivalent insert-if-absent mechanism or handle unique constraint errors without unintentionally marking the transaction rollback-only. Never rely solely on Java-layer checks because multiple instances can still execute concurrently.
 
-Với một event chỉ có xử lý database cục bộ, transaction insert inbox, cập nhật nghiệp vụ và đánh dấu hoàn tất có thể giữ rất ngắn. Tránh giữ khóa database trong khi gọi API hoặc chờ broker.
+For an event involving only local database work, the transaction inserting the inbox row, updating business data, and marking completion can be kept very short. Avoid holding database locks while calling external APIs or waiting on a broker.
 
-## 7. Ví dụ handler với Spring
+## 7. Handler example with Spring
 
-Một listener Spring Modulith có thể chuyển event cho application service xử lý trong transaction:
+A Spring Modulith listener can forward the event to an application service that runs inside a transaction:
 
 ~~~java
 @Component
@@ -189,7 +189,7 @@ class InventoryEventListener {
 }
 ~~~
 
-Service xử lý dedup và thay đổi tồn kho:
+Service handling deduplication and inventory changes:
 
 ~~~java
 @Service
@@ -232,40 +232,40 @@ class InventoryEventHandler {
 }
 ~~~
 
-**tryInsert** cần được triển khai bằng insert-if-absent có unique constraint; không triển khai thành một cặp exists rồi save thiếu bảo vệ concurrency. Repository inbox và inventory phải tham gia cùng transaction manager để bảo đảm tính nguyên tử.
+**tryInsert** must be implemented using an insert-if-absent operation backed by a unique constraint; do not implement it as an `exists`-then-`save` pair lacking concurrency protection. Both the `inbox` and `inventory` repositories must participate in the same transaction manager to guarantee atomicity.
 
-Ví dụ giả định event được xử lý bằng transaction cục bộ và reserve không thực hiện tác dụng phụ ngoài database. Nếu listener chạy bất đồng bộ, transaction cần bắt đầu trong application service được gọi qua Spring proxy; tránh self-invocation làm mất hiệu lực @Transactional. Cấu hình listener và transaction thực tế cần phù hợp với phiên bản Spring Modulith đang dùng.
+This example assumes the event is handled via a local transaction and `reserve` performs no side effects outside the database. If the listener runs asynchronously, the transaction must begin on the application service invoked through a Spring proxy; avoid self-invocation that bypasses `@Transactional`. Actual listener and transaction configuration should match the Spring Modulith version in use.
 
-## 8. Có cần trạng thái PROCESSING hay chỉ cần dấu COMPLETED?
+## 8. Do you need a PROCESSING status or just a COMPLETED marker?
 
-Với xử lý ngắn và mọi tác dụng phụ nằm trong cùng database transaction, có thể chỉ lưu một bản ghi inbox khi transaction xử lý thành công. Bản ghi được insert, thay đổi nghiệp vụ và đánh dấu hoàn tất cùng commit. Khi transaction rollback, không còn dấu đã xử lý.
+For short processing where all side effects live inside the same database transaction, you can simply store a single inbox record as part of the successful processing transaction. Inserting the record, applying business changes, and marking completion all commit together. When the transaction rolls back, no processed marker remains.
 
-Với xử lý dài hoặc cần tách claim khỏi công việc, store có thể quản lý trạng thái:
+For long-running work or when separating claiming from execution, the store can manage statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| PROCESSING | Một worker đã claim event và đang xử lý |
-| COMPLETED | Tác dụng nghiệp vụ đã hoàn tất |
-| RETRYABLE_FAILURE | Lần xử lý thất bại do nguyên nhân có thể phục hồi |
-| REQUIRES_REVIEW | Cần điều tra hoặc xử lý thủ công |
-| ABANDONED | Claim cũ đã hết lease và cần worker khác tiếp quản |
+| PROCESSING | A worker has claimed the event and is currently processing it |
+| COMPLETED | Business effects have completed |
+| RETRYABLE_FAILURE | Processing failed due to a recoverable cause |
+| REQUIRES_REVIEW | Requires investigation or manual intervention |
+| ABANDONED | Previous claim lease expired and another worker should take over |
 
-Trong mô hình có claim, cần thêm **owner_token**, **lease_until**, **attempt_count** và **last_error**. Worker chỉ được đánh dấu hoàn tất nếu vẫn sở hữu claim hợp lệ. Lease giúp phục hồi khi worker chết, nhưng cần kiểm soát gia hạn và fencing/version để worker cũ không ghi đè kết quả của worker mới sau khi lease hết hạn.
+In a claim-based model, add **owner_token**, **lease_until**, **attempt_count**, and **last_error**. A worker may mark completion only while it still holds a valid claim. Leases enable recovery when a worker dies, though renewal control and fencing/versioning are required so an old worker cannot overwrite a new worker's result after lease expiration.
 
-Không nên giữ trạng thái PROCESSING vĩnh viễn nếu process có thể dừng. Một bản ghi PROCESSING cần có lease hoặc cơ chế phục hồi rõ ràng. Nếu không có, duplicate delivery có thể bị bỏ qua mãi dù tác vụ ban đầu chưa bao giờ hoàn tất.
+Never leave a `PROCESSING` status permanently if processes can crash. A `PROCESSING` record must have an explicit lease or recovery mechanism. Otherwise, duplicate deliveries may be skipped forever even though the original task never completed.
 
-## 9. Tác dụng phụ bên ngoài database
+## 9. Side effects outside the database
 
-Deduplication trong database không thể tự tạo transaction nguyên tử với một API bên ngoài, email server hoặc hệ thống thanh toán. Ví dụ consumer gọi cổng thanh toán, cổng đã thu tiền nhưng phản hồi timeout. Nếu consumer chưa đánh dấu inbox COMPLETED, message có thể được giao lại và yêu cầu thu tiền có thể lặp.
+Database deduplication cannot automatically form an atomic transaction with an external API, email server, or payment system. For example, a consumer calls a payment gateway, the gateway charges the card, and the response times out. If the consumer has not marked the inbox `COMPLETED`, the message may be redelivered and the charge request may repeat.
 
-Không giải quyết bằng cách giữ transaction database mở trong khi gọi API. Thay vào đó, phối hợp các cơ chế:
+Do not solve this by holding a database transaction open while calling an external API. Instead, coordinate the mechanisms:
 
-1. Trong transaction, claim event và ghi command cần thực hiện vào outbox.
-2. Commit inbox/state/outbox cùng nhau.
-3. Dispatcher gửi command ra ngoài sau commit.
-4. Dùng commandId hoặc idempotency key ổn định cho API đích.
-5. Lưu kết quả phản hồi và trạng thái command.
-6. Nếu kết quả không rõ, query trạng thái bằng cùng idempotency key trước khi thử hành động mới.
+1. Inside the transaction, claim the event and write the outgoing command to an outbox.
+2. Commit inbox, business state, and outbox together.
+3. A dispatcher sends the command externally after commit.
+4. Pass a stable `commandId` or idempotency key to the target API.
+5. Persist the response result and command status.
+6. If the outcome is unknown, query status using the same idempotency key before attempting a new action.
 
 ~~~mermaid
 sequenceDiagram
@@ -276,144 +276,143 @@ sequenceDiagram
     C->>DB: Inbox + business state + outbox
     DB-->>C: Commit
     O->>DB: Claim command
-    O->>X: Request với idempotency key
-    X-->>O: Result hoặc timeout
-    O->>DB: Lưu kết quả / trạng thái
+    O->>X: Request with idempotency key
+    X-->>O: Result or timeout
+    O->>DB: Save result / status
 ~~~
 
-Nếu API đích không hỗ trợ idempotency key, cần thiết kế trạng thái thao tác và reconciliation. Khi timeout, không thể suy ra API chưa thực hiện chỉ vì consumer chưa nhận phản hồi. Tra cứu theo business reference hoặc đối soát với hệ thống đích trước khi gửi lại.
+If the target API does not support idempotency keys, design operation states and reconciliation. When a timeout occurs, never assume the API did not execute merely because the consumer received no response. Query by business reference or reconcile with the target system before resending.
 
-## 10. Deduplication store và Event Publication Registry
+## 10. Deduplication store and the Event Publication Registry
 
-Spring Modulith Event Publication Registry và consumer deduplication store có mục đích khác nhau.
+Spring Modulith's Event Publication Registry and a consumer deduplication store serve different purposes.
 
-Event Publication Registry theo dõi publication của application event tới transactional listeners. Nó giúp xác định publication đã hoàn tất hay còn incomplete và hỗ trợ phục hồi theo cấu hình persistence. Registry tập trung vào vòng đời giao event trong ứng dụng.
+The Event Publication Registry tracks publications of application events to transactional listeners. It helps determine whether a publication is completed or still incomplete and supports recovery according to persistence configuration. The registry focuses on the event delivery lifecycle inside the application.
 
-Deduplication store thuộc phía consumer. Nó ghi nhận một event đã được consumer xử lý để ngăn tác dụng phụ bị lặp khi event được giao lại. Store thường được khóa theo consumer và event identity, đồng thời được commit cùng dữ liệu nghiệp vụ mà handler thay đổi.
+The deduplication store lives on the consumer side. It records that an event has been processed by a consumer to prevent duplicate side effects when the event is redelivered. The store is typically keyed by consumer and event identity and committed together with the business data mutated by the handler.
 
-Hai cơ chế có thể cùng xuất hiện:
+Both mechanisms can coexist:
 
-- Registry giúp ứng dụng biết listener publication còn cần được xử lý hay không.
-- Inbox giúp listener nhận ra event đã xử lý trong một lần giao trước.
-- Listener có thể nhận cùng event sau khi publication được resubmit; inbox giúp lần giao lại không chạy tác dụng phụ lần hai.
-- Publication completed không tự chứng minh tác dụng phụ ngoài database đã được thực hiện đúng; handler vẫn cần idempotency.
+- The registry tells the application whether a listener publication still needs processing.
+- The inbox lets the listener recognize an event already processed in a prior delivery.
+- A listener may receive the same event after a publication is resubmitted; the inbox ensures the redelivery does not execute side effects a second time.
+- A completed publication does not prove by itself that external side effects outside the database succeeded properly; handlers still need idempotency.
 
-Không dùng registry thay cho inbox nếu consumer cần bảo vệ tác dụng phụ ở mức nghiệp vụ. Cũng không coi inbox là cơ chế thay thế publication registry khi ứng dụng cần theo dõi publication chưa hoàn tất.
+Do not use the registry in place of an inbox if consumers need business-level side-effect protection. Likewise, do not treat an inbox as a replacement for the publication registry when the application needs to track incomplete publications.
 
-## 11. Retention và thời hạn lưu dấu dedup
+## 11. Retention and how long to keep deduplication markers
 
-Deduplication store phải giữ dấu đủ lâu để bao phủ mọi khả năng message được giao lại. Nếu xóa bản ghi quá sớm, một message cũ từ retry queue, dead-letter queue hoặc replay có thể được xử lý lại như lần đầu.
+A deduplication store must retain markers long enough to cover every possible redelivery window. If records are deleted too early, an old message from a retry queue, dead-letter queue, or replay may be processed again as if new.
 
-Thời hạn lưu nên xét:
+Retention duration should account for:
 
-- Message retention của broker hoặc event log.
-- Thời gian retry tối đa và lịch backoff.
-- Thời gian message có thể nằm trong dead-letter queue.
-- Khoảng thời gian người vận hành được phép replay.
-- Độ trễ tối đa của consumer và thời gian phục hồi sau outage.
-- Yêu cầu audit hoặc quy định lưu trữ của nghiệp vụ.
+- Message retention of the broker or event log.
+- Maximum retry duration and backoff schedule.
+- How long messages may stay in a dead-letter queue.
+- Window during which operators are permitted to replay events.
+- Maximum consumer lag and outage recovery time.
+- Business audit or regulatory retention requirements.
 
-Với event có tác dụng tài chính hoặc tạo tài nguyên quan trọng, chỉ đặt TTL ngắn có thể không đủ. Có thể cần giữ khóa idempotency lâu dài hoặc dùng business ledger/unique constraint để ngăn tác dụng phụ trùng ngay cả sau khi inbox row được dọn.
+For events with financial impact or critical resource creation, a short TTL alone may not suffice. You may need long-term idempotency key retention or a business ledger/unique constraint to prevent duplicate side effects even after inbox rows are pruned.
 
-Dọn dữ liệu nên chạy theo batch có giới hạn, có metric và có thể tiếp tục sau lỗi. Không xóa bản ghi PROCESSING hoặc RETRYABLE_FAILURE chỉ vì quá cũ; cần kiểm tra lease và trạng thái thực tế trước. Bản ghi COMPLETED có thể được archive hoặc purge khi đã vượt retention và không còn khả năng replay hợp lệ.
+Data cleanup should run in bounded batches, emit metrics, and be resumable after errors. Do not delete `PROCESSING` or `RETRYABLE_FAILURE` records purely due to age; inspect leases and actual state first. `COMPLETED` records can be archived or purged once past retention and no valid replay path remains.
 
-## 12. Replay, backfill và xây dựng lại projection
+## 12. Replays, backfills, and rebuilding projections
 
-Replay có chủ đích khác với redelivery ngoài ý muốn. Khi xây dựng lại read model, có thể cần xử lý lại toàn bộ event lịch sử. Nếu dùng cùng consumerName và cùng event identity, dedup store sẽ bỏ qua những event đã xử lý trước đó.
+Intentional replays differ from unintended redeliveries. When rebuilding a read model, you may need to reprocess the entire event history. If you reuse the same `consumerName` and event identity, the deduplication store will skip all previously processed events.
 
-Một chiến lược là tạo một consumer identity/version mới, ví dụ **order-summary-v2**, với kho dedup riêng. Consumer mới xây projection từ đầu trong một namespace hoặc bảng riêng, sau đó chuyển traffic đọc khi đã kiểm tra dữ liệu. Cách này giữ nguyên dấu dedup của consumer đang phục vụ.
+One strategy is creating a new consumer identity/version, such as **order-summary-v2**, with its own deduplication namespace. The new consumer builds the projection from scratch in a separate namespace or table, and read traffic switches over once data is verified. This preserves the deduplication markers of the currently serving consumer.
 
-Nếu cần chạy lại một event để sửa dữ liệu, phải có quy trình replay được kiểm soát: xác định event, lý do, consumer đích, phạm vi tác dụng phụ và cách tránh gửi lại email/thu tiền/giữ hàng. Không xóa inbox row tùy tiện để ép xử lý lại. Với nghiệp vụ có tác dụng phụ không thể lặp, nên tạo một command sửa sai mới có business key và audit riêng thay vì replay nguyên event cũ.
+If you need to rerun an event to repair data, establish a controlled replay procedure: identify the event, reason, target consumer, side-effect scope, and how to avoid resending emails, charging cards, or re-reserving inventory. Never delete inbox rows arbitrarily to force reprocessing. For business operations with non-repeatable side effects, create a new corrective command with its own business key and audit trail instead of replaying the original event directly.
 
-Replay phải giữ được nguồn gốc. Log và audit nên phân biệt original delivery, broker redelivery, operator replay và projection rebuild. Có thể thêm replay batch ID hoặc processing generation vào metadata vận hành; không làm thay đổi eventId gốc nếu đó vẫn là cùng một event.
+Replays must preserve provenance. Logs and audits should distinguish original delivery, broker redelivery, operator replay, and projection rebuild. You may add a replay batch ID or processing generation to operational metadata; do not alter the original `eventId` if it still represents the same event.
 
-## 13. Xử lý cùng eventId nhưng payload khác
+## 13. Handling the same eventId with a different payload
 
-Nếu producer tái sử dụng eventId cho payload khác, consumer không nên âm thầm coi đó là duplicate hợp lệ. Đây là lỗi contract hoặc lỗi phát event có thể gây mất dữ liệu.
+If a producer reuses an `eventId` for a different payload, the consumer must not silently treat it as a valid duplicate. This is a contract violation or emission bug that can cause data loss.
 
-Có thể lưu payload hash cùng bản ghi inbox. Khi gặp khóa đã tồn tại:
+You can store a payload hash alongside the inbox record. When encountering an existing key:
 
-- Hash giống nhau: nhiều khả năng là duplicate delivery của cùng payload.
-- Hash khác nhau: ghi nhận identity collision hoặc producer contract violation; cách ly message và cảnh báo.
+- Matching hash: likely a valid duplicate delivery of the same payload.
+- Differing hash: record an identity collision or producer contract violation; quarantine the message and alert.
 
-Hash nên được tính trên representation ổn định hoặc trên các field contract đã chuẩn hóa. Không so sánh chuỗi JSON nguyên văn nếu serializer có thể đổi thứ tự property hoặc khoảng trắng. Nếu cần canonical representation, quy định thuật toán chuẩn hóa và version rõ ràng.
+Compute the hash over a stable representation or canonicalized contract fields. Do not compare raw JSON strings if serializers can alter property order or whitespace. If a canonical representation is needed, specify the canonicalization algorithm and version explicitly.
 
-Không ghi toàn bộ payload nhạy cảm vào store chỉ để so sánh. Có thể lưu hash, eventType, schemaVersion và metadata cần điều tra; giới hạn quyền truy cập và retention.
+Do not store full sensitive payloads in the store purely for comparison. Store the hash, `eventType`, `schemaVersion`, and metadata needed for investigation; restrict access permissions and retention.
 
-## 14. Ordering và deduplication
+## 14. Ordering and deduplication
 
-Deduplication không bảo đảm event được xử lý đúng thứ tự. Consumer có thể nhận event E2 trước E1; store sẽ nhận diện cả hai là message mới vì eventId khác nhau. Nếu nghiệp vụ phụ thuộc thứ tự, cần thêm sequence/version theo aggregate và quy tắc áp dụng.
+Deduplication does not guarantee events are processed in order. A consumer may receive event `E2` before `E1`; the store recognizes both as new messages because their `eventId` values differ. If business logic depends on order, add per-aggregate sequence/version fields and application rules.
 
-Ví dụ Order có version 10 phát OrderAddressChanged và version 11 phát OrderShipped. Nếu consumer nhận version 11 trước, nó có thể cập nhật projection rồi sau đó áp dụng version 10 và làm trạng thái quay lùi. Consumer nên kiểm tra version, lưu event đến sớm hoặc chỉ áp dụng trạng thái mới hơn theo semantics của event.
+For example, an `Order` at version 10 emits `OrderAddressChanged` and at version 11 emits `OrderShipped`. If the consumer receives version 11 first, it might update the projection and then apply version 10, reverting state backward. Consumers should check version, buffer early events, or apply only newer state depending on event semantics.
 
-Có thể dùng các trường:
+Useful fields include:
 
-- aggregateId: đối tượng nghiệp vụ liên quan;
-- aggregateVersion: phiên bản sau khi event phát sinh;
-- eventId: định danh duy nhất của event;
-- occurredAt: thời điểm nghiệp vụ xảy ra;
-- correlationId: liên kết quy trình.
+- `aggregateId`: the related business entity;
+- `aggregateVersion`: version resulting from the event;
+- `eventId`: unique identifier of the event;
+- `occurredAt`: business occurrence timestamp;
+- `correlationId`: workflow link.
 
-Nếu event là delta cần áp dụng tuần tự, hãy lưu sequence đã xử lý và chỉ áp dụng event kế tiếp khi version phù hợp. Nếu event là snapshot trạng thái, có thể bỏ qua version cũ theo quy tắc rõ ràng. Không dùng timestamp đơn lẻ làm thứ tự tuyệt đối khi có clock skew hoặc nhiều producer.
+If events are deltas requiring sequential application, store the processed sequence and apply the next event only when the version matches. If events are state snapshots, older versions can be ignored under explicit rules. Do not rely on timestamps alone as total order when clock skew or multiple producers exist.
 
-## 15. Quan sát và vận hành deduplication store
+## 15. Observing and operating a deduplication store
 
-Dedup store cần có telemetry để phát hiện duplicate bình thường, lỗi identity và backlog xử lý.
+A deduplication store needs telemetry to distinguish normal duplicates, identity errors, and processing backlogs.
 
-Metrics nên gồm:
+Metrics should include:
 
-- Tổng số event được nhận theo consumer và eventType.
-- Số insert inbox thành công.
-- Số duplicate bị bỏ qua.
-- Số identity collision do cùng ID nhưng payload khác.
-- Số bản ghi PROCESSING quá lease.
-- Số retryable failure và manual review.
-- Tuổi bản ghi chưa hoàn tất lâu nhất.
-- Thời gian xử lý event và thời gian lưu inbox.
-- Số bản ghi được archive/purge.
+- Total events received per consumer and `eventType`.
+- Successful inbox inserts.
+- Duplicates skipped.
+- Identity collisions caused by same ID with differing payloads.
+- `PROCESSING` records past their lease.
+- Retryable failures and manual reviews.
+- Age of the oldest incomplete record.
+- Event processing duration and inbox storage latency.
+- Records archived/purged.
 
-Không dùng eventId, orderId hoặc customerId làm metric tag vì cardinality cao. Dùng các định danh đó trong structured log và trace. Log nên ghi consumerName, eventSource, eventId, eventType, outcome, attempt và correlationId; tránh ghi payload hoặc secret.
+Do not use `eventId`, `orderId`, or `customerId` as metric tags due to high cardinality. Record those identifiers in structured logs and traces. Logs should include `consumerName`, `eventSource`, `eventId`, `eventType`, outcome, attempt, and `correlationId`; avoid logging payloads or secrets.
 
-Một dashboard có thể hiển thị tỷ lệ duplicate theo consumer, số claim hết lease, số identity collision và tuổi backlog. Tỷ lệ duplicate tăng đột biến có thể phản ánh broker redelivery, ACK bị mất, retry policy hoặc consumer restart thường xuyên. Duplicate tự nó không nhất thiết là lỗi; identity collision hoặc tác dụng phụ bị lặp mới cần điều tra ngay.
+A dashboard can display duplicate rate by consumer, expired claims, identity collisions, and backlog age. A sudden spike in duplicates may indicate broker redeliveries, lost ACKs, aggressive retry policies, or frequent consumer restarts. Duplicates by themselves are not necessarily errors; identity collisions or duplicated side effects require immediate investigation.
 
-## 16. Kiểm thử deduplication store
+## 16. Testing a deduplication store
 
-Kiểm thử phải xác minh cả store và tác dụng nghiệp vụ. Chỉ kiểm tra repository trả về “đã tồn tại” chưa chứng minh rằng hai lần giao không tạo ra tác dụng phụ trùng.
+Tests must verify both the store and the business effect. Merely asserting that the repository returns "already exists" does not prove two deliveries cannot produce duplicate side effects.
 
-Các kịch bản cần có:
+Required scenarios:
 
-1. **First delivery:** event mới được insert vào inbox và tác dụng nghiệp vụ được commit.
-2. **Duplicate delivery:** cùng consumer/source/eventId không chạy lại tác dụng phụ.
-3. **Different consumer:** cùng event được xử lý độc lập bởi hai consumer khác nhau.
-4. **Concurrent duplicate:** hai instance cùng nhận một event nhưng chỉ một transaction thực hiện tác dụng nghiệp vụ.
-5. **Rollback:** nếu cập nhật nghiệp vụ thất bại, inbox claim cũng rollback để lần retry có thể xử lý lại.
-6. **Crash after commit before ACK:** broker redelivery không lặp tác dụng phụ.
-7. **Retryable failure:** event có thể được thử lại theo chính sách mà không bị đánh dấu hoàn tất quá sớm.
-8. **Expired lease:** worker chết khi PROCESSING và worker khác có thể tiếp quản an toàn.
-9. **Payload mismatch:** cùng event identity nhưng payload khác được cách ly và cảnh báo.
-10. **Retention:** bản ghi không bị xóa trước khi hết retry/replay horizon.
-11. **Replay:** consumer rebuild có identity/version riêng và không kích hoạt tác dụng phụ ngoài ý muốn.
-12. **External side effect:** API ngoài nhận cùng idempotency key qua các lần thử hoặc được reconciliation trước khi gửi lại.
-13. **Ordering:** event cũ không làm trạng thái aggregate quay lùi.
-14. **Multi-tenant:** cùng eventId ở hai source hoặc tenant độc lập không bị dedup nhầm nếu contract cho phép.
+1. **First delivery:** a new event is inserted into the inbox and the business effect commits.
+2. **Duplicate delivery:** the same consumer/source/`eventId` does not re-execute the business effect.
+3. **Different consumer:** the same event is processed independently by two distinct consumers.
+4. **Concurrent duplicate:** two instances receive the same event simultaneously, yet only one transaction applies the business effect.
+5. **Rollback:** if the business update fails, the inbox claim also rolls back so a retry can reprocess.
+6. **Crash after commit before ACK:** broker redelivery does not repeat the side effect.
+7. **Retryable failure:** the event can be retried per policy without being marked completed prematurely.
+8. **Expired lease:** a worker dies while `PROCESSING` and another worker can safely take over.
+9. **Payload mismatch:** same event identity with a different payload is quarantined and alerted.
+10. **Retention:** records are not deleted before the retry/replay horizon ends.
+11. **Replay:** a consumer rebuild uses a separate identity/version and does not trigger unintended side effects.
+12. **External side effect:** an external API receives the same idempotency key across attempts or is reconciled before resending.
+13. **Ordering:** an older event does not regress aggregate state.
+14. **Multi-tenant:** the same `eventId` across two independent sources or tenants is not erroneously deduplicated when the contract permits it.
 
-Với Spring Modulith, nên kiểm thử listener và transaction trong cấu hình thực tế, bao gồm publication được resubmit. Kiểm thử concurrency cần dùng database thật hoặc môi trường tích hợp phù hợp để xác minh unique constraint và transaction isolation. Mock một repository đơn lẻ không chứng minh được hành vi khi hai consumer chạy đồng thời.
+In Spring Modulith, test listeners and transactions under realistic configurations, including resubmitted publications. Concurrency tests should use a real database or suitable integration environment to verify unique constraints and transaction isolation. Mocking a single repository does not prove behavior when two consumers run concurrently.
 
-## 17. Quy trình triển khai deduplication store
+## 17. Checklist for implementing a deduplication store
 
-Khi thêm deduplication cho một consumer, hãy thực hiện theo thứ tự:
+When adding deduplication for a consumer, follow this order:
 
-1. Xác định tác dụng phụ cần bảo vệ và module sở hữu dữ liệu.
-2. Chốt event identity: source, eventId, consumer scope và tenant nếu cần.
-3. Tạo inbox table với unique constraint trên khóa identity.
-4. Thiết kế insert-if-absent nguyên tử, không dùng exists rồi save làm hàng rào duy nhất.
-5. Với xử lý database cục bộ, ghi inbox và thay đổi nghiệp vụ trong cùng transaction.
-6. Với xử lý dài hoặc API ngoài, dùng claim/lease, outbox và idempotency key ở hệ thống đích.
-7. Xác định retry, poison message, manual review và recovery của PROCESSING.
-8. Đặt retention theo retry horizon, broker retention và replay policy.
-9. Tách consumer identity/version khi rebuild projection hoặc replay có chủ đích.
-10. Bổ sung metrics, log, alert và quy trình reconciliation.
-11. Kiểm thử duplicate, concurrency, rollback, crash, retention, replay và side effects.
+1. Identify the side effects to protect and the module owning the data.
+2. Finalize event identity: source, `eventId`, consumer scope, and tenant if applicable.
+3. Create the inbox table with a unique constraint on the identity key.
+4. Implement atomic insert-if-absent rather than relying solely on `exists`-then-`save`.
+5. For local database processing, write the inbox and business changes in the same transaction.
+6. For long-running work or external APIs, use claim/lease, outbox, and target-system idempotency keys.
+7. Define retry policies, poison messages, manual review, and `PROCESSING` recovery.
+8. Set retention based on retry horizons, broker retention, and replay policies.
+9. Separate consumer identity/version when rebuilding projections or running intentional replays.
+10. Add metrics, logs, alerts, and reconciliation procedures.
+11. Test duplicates, concurrency, rollbacks, crashes, retention, replays, and side effects.
 
-Deduplication store giúp consumer nhận ra một event đã được xử lý trong phạm vi của nó. Khi event identity ổn định, khóa store phản ánh đúng consumer scope, inbox và tác dụng nghiệp vụ commit nguyên tử, duplicate delivery có thể được ACK an toàn mà không lặp tác dụng phụ. Với các thao tác vượt ra ngoài database, cần kết hợp outbox, idempotency key và reconciliation để bảo vệ toàn bộ quy trình. Đây là nền tảng để application events trong Spring Modulith tiếp tục đáng tin cậy khi retry, redelivery, restart và replay xảy ra.
-
+A deduplication store enables a consumer to recognize when an event has already been processed within its scope. When event identity is stable, store keys reflect the proper consumer scope, and the inbox and business effects commit atomically, duplicate deliveries can be safely acknowledged without repeating side effects. For operations extending beyond the database, combine outboxes, idempotency keys, and reconciliation to protect the entire workflow. This is the foundation for keeping Spring Modulith application events reliable across retries, redeliveries, restarts, and replays.

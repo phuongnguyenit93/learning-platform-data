@@ -1,10 +1,10 @@
-# Panel duration của module entry span
+# Module Entry Span Duration Panel
 
-## 1. Mục tiêu của panel
+## 1. Panel Goals
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, một request đặt hàng có thể đi qua các application module như `order`, `payment` và `inventory`. Spring Modulith có thể quan sát các lần đi vào API của module bằng module entry observation/span. Khi muốn biết module nào đang xử lý chậm, đội vận hành cần một dashboard thể hiện thời lượng theo module và loại invocation.
+In a Spring Boot application using **Spring Modulith**, an order placement request can traverse application modules such as `order`, `payment`, and `inventory`. Spring Modulith can observe entries into a module's API with a module entry observation/span. When trying to find out which module is running slowly, operations teams need a dashboard showing duration by module and invocation type.
 
-Ví dụ một luồng:
+Example flow:
 
 ```text
 HTTP POST /orders
@@ -13,112 +13,112 @@ HTTP POST /orders
     └── module entry: payment.authorize()
 ```
 
-Một panel duration tốt giúp trả lời:
+A good duration panel helps answer:
 
-- Thời gian xử lý trung bình của từng module đang tăng hay giảm?
-- Module nào có p95/p99 cao hơn mục tiêu?
-- Thời lượng khác nhau thế nào giữa lời gọi bean và event listener?
-- Có phải một module chậm lên cùng lúc tỷ lệ lỗi tăng?
-- Vấn đề nằm ở module nào để mở trace chi tiết và xem các span con?
+- Is each module's average processing time increasing or decreasing?
+- Which module has p95/p99 above target?
+- How does duration differ between bean calls and event listeners?
+- Did a module slow down at the same time its error rate climbed?
+- Which module is the problem in, so we can open detailed traces and inspect child spans?
 
-Bài **“Panel duration của module entry span”** thuộc chương **Dashboard** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module học cách dùng Spring Modulith tạo tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation.
+This lesson **"Module Entry Span Duration Panel"** belongs to the **Dashboard** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. The module teaches how to use Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu module entry span đo khoảng thời gian nào và được tạo ở đâu.
-2. Phân biệt duration trong trace với Timer metric dùng cho dashboard tổng hợp.
-3. Kiểm tra meter `module.invocations` và các tag của nó.
-4. Dựng panel Grafana cho average duration, p95, throughput và error ratio.
-5. Bật histogram đúng phạm vi để truy vấn percentile có thể tổng hợp giữa các instance.
-6. Đọc panel đúng ngữ cảnh, tránh nhầm thời lượng lồng nhau, sampling và cardinality.
+1. Understand what time interval a module entry span measures and where it is created.
+2. Distinguish span duration in traces from Timer metrics used for aggregated dashboards.
+3. Inspect the `module.invocations` meter and its tags.
+4. Build Grafana panels for average duration, p95, throughput, and error ratio.
+5. Enable histograms with the proper scope so percentile queries can aggregate across instances.
+6. Interpret panels in context, avoiding mistakes with nested durations, sampling, and cardinality.
 
-## 2. Module entry span đo điều gì?
+## 2. What Does a Module Entry Span Measure?
 
-Spring Modulith observability instrument các Spring component thuộc API của application module. Khi một lời gọi đi vào module qua component được quan sát, interceptor tạo một Micrometer Observation cho module entry. Khi tracing được cấu hình, observation đó có thể trở thành span trong distributed trace.
+Spring Modulith observability instruments Spring components that belong to an application module's API. When a call enters a module through an observed component, an interceptor creates a Micrometer Observation for the module entry. When tracing is configured, that observation can become a span in a distributed trace.
 
-Module entry span mang các thuộc tính:
+Module entry spans carry these attributes:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| `module.identifier` | Định danh kỹ thuật của module | `inventory` |
-| `module.name` | Tên hiển thị của module | `Inventory Management` |
-| `module.invocation-type` | Kiểu invocation | `bean` hoặc `event listener` |
-| `module.method` | Method được thực thi | `reserve` |
+| `module.identifier` | Technical identifier of the module | `inventory` |
+| `module.name` | Display name of the module | `Inventory Management` |
+| `module.invocation-type` | Invocation type | `bean` or `event listener` |
+| `module.method` | Method executed | `reserve` |
 
-Các tag module giúp dashboard nhóm duration theo ranh giới kiến trúc. `module.method` là thông tin chi tiết có cardinality cao, phù hợp để điều tra trên trace; không nên mặc định biến nó thành Prometheus label.
+Module tags let dashboards group duration by architectural boundaries. `module.method` is high-cardinality detail suitable for investigating in traces; it should not be turned into a Prometheus label by default.
 
-**Phạm vi cần nhớ:** module entry span biểu diễn một lần đi vào API module được Spring Modulith instrument. Nó không phải span cho mọi method nội bộ. Các lời gọi giữa các bean cùng module không nhất thiết tạo thêm một module entry span mới. Vì vậy panel cho biết thời lượng của các entry point được quan sát, không phải tổng thời gian CPU của toàn bộ code trong module.
+**Scope to remember:** a module entry span represents a single entry into a module API instrumented by Spring Modulith. It is not a span for every internal method. Calls between beans within the same module do not necessarily create a new module entry span. Thus, the panel shows the duration of observed entry points, not the total CPU time of all code inside the module.
 
-### 2.1. Thời lượng bắt đầu và kết thúc ở đâu?
+### 2.1. Where Does Duration Start and End?
 
-Observation bắt đầu khi interceptor đi vào method được quan sát và kết thúc khi method trả về hoặc ném lỗi. Timer đo khoảng thời gian giữa hai thời điểm đó.
+The observation starts when the interceptor enters the observed method and stops when the method returns or throws an exception. The Timer measures the interval between those two points.
 
-Với method đồng bộ, duration gần với thời gian thực thi method trong module. Với method chỉ lên lịch công việc bất đồng bộ rồi trả về ngay, duration có thể chỉ phản ánh thời gian lên lịch. Nếu method trả về `CompletableFuture` hoặc một reactive publisher, không được mặc định Timer bao gồm toàn bộ thời gian pipeline chạy sau đó; cần instrumentation phù hợp với lifecycle async/reactive nếu muốn đo phần công việc hoàn tất.
+For synchronous methods, duration closely matches the execution time of the method inside the module. For methods that only schedule asynchronous work and return immediately, duration may reflect only the scheduling overhead. If a method returns a `CompletableFuture` or a reactive publisher, do not assume the Timer includes the entire subsequent pipeline execution; instrumentation suited to async/reactive lifecycles is required if you want to measure completion work.
 
-### 2.2. Span duration và metric duration
+### 2.2. Span Duration vs. Metric Duration
 
-| Góc nhìn | Dữ liệu | Câu hỏi phù hợp |
+| Perspective | Data | Suitable Question |
 | --- | --- | --- |
-| **Trace span** | Một lần invocation, có span ID, parent, thời điểm bắt đầu/kết thúc và error status | Vì sao lần gọi cụ thể này mất 1,8 giây? |
-| **Timer metric** | Phân phối thời lượng tổng hợp của nhiều invocation | p95 của module inventory trong 5 phút là bao nhiêu? |
-| **Module graph** | Dependency tĩnh giữa module | Order có được phép phụ thuộc inventory không? |
+| **Trace span** | A single invocation, with span ID, parent, start/end timestamps, and error status | Why did this specific call take 1.8 seconds? |
+| **Timer metric** | Aggregated duration distribution across many invocations | What was the `inventory` module's p95 over the last 5 minutes? |
+| **Module graph** | Static dependencies between modules | Is `order` allowed to depend on `inventory`? |
 
-Dashboard duration thường nên dùng **Timer metric** vì Prometheus/Grafana có thể tổng hợp số lượng lớn invocation. Khi một panel cho thấy p95 tăng, mở trace tương ứng để tìm span con gây chậm. Trace và metrics bổ sung cho nhau; một panel metric không thay thế việc phân tích trace.
+Duration dashboards should generally use **Timer metrics** because Prometheus/Grafana can aggregate huge volumes of invocations. When a panel shows p95 rising, open corresponding traces to locate the slow child span. Traces and metrics complement each other; a metric panel does not replace trace analysis.
 
-## 3. Meter module.invocations được tạo như thế nào?
+## 3. How Is the `module.invocations` Meter Created?
 
-Spring Modulith định nghĩa observation cho module entry. Khi Spring Boot có `MeterRegistry` và đăng ký `DefaultMeterObservationHandler` trên `ObservationRegistry`, mỗi observation hoàn tất sẽ được chuyển thành Timer metric. Với convention mặc định của module entry, tên meter dùng cho duration là:
+Spring Modulith defines an observation for module entry. When Spring Boot has a `MeterRegistry` and registers `DefaultMeterObservationHandler` on `ObservationRegistry`, each completed observation is converted into a Timer metric. Under the default module entry convention, the meter name used for duration is:
 
 ```text
 module.invocations
 ```
 
-Timer lưu thời lượng và số lần hoàn tất. Với Prometheus registry, tên thường được chuẩn hóa thành:
+The Timer stores duration and completion count. With the Prometheus registry, names are usually normalized to:
 
 ```text
 module_invocations_seconds_count
 module_invocations_seconds_sum
 ```
 
-Khi histogram được bật, còn có các series bucket:
+When histograms are enabled, bucket series also exist:
 
 ```text
 module_invocations_seconds_bucket
 ```
 
-Tên metric và label cuối cùng phụ thuộc registry, naming convention và cấu hình. Luôn xác minh ở `/actuator/metrics` và `/actuator/prometheus` của ứng dụng đang chạy trước khi đưa query vào dashboard.
+Final metric and label names depend on the registry, naming convention, and configuration. Always verify at `/actuator/metrics` and `/actuator/prometheus` of a running application before placing queries on a dashboard.
 
-### 3.1. Các tag dùng để chia panel
+### 3.1. Tags Used to Slice Panels
 
-Các low-cardinality tags chính của module entry observation:
+The primary low-cardinality tags of a module entry observation:
 
-| Tag trong Micrometer | Label Prometheus thường thấy | Dùng để |
+| Tag in Micrometer | Common Prometheus Label | Used For |
 | --- | --- | --- |
-| `module.identifier` | `module_identifier` | Lọc theo module kỹ thuật |
-| `module.name` | `module_name` | Hiển thị tên dễ đọc |
-| `module.invocation-type` | `module_invocation_type` | Phân biệt bean và event listener |
-| `error` | `error` | Phân biệt invocation có lỗi |
+| `module.identifier` | `module_identifier` | Filtering by technical module |
+| `module.name` | `module_name` | Displaying readable names |
+| `module.invocation-type` | `module_invocation_type` | Distinguishing `bean` and `event listener` |
+| `error` | `error` | Distinguishing failed invocations |
 
-Prometheus chuyển ký tự như dấu chấm và dấu gạch nối trong tên label sang dấu gạch dưới. Tên label thật cần được kiểm tra trên endpoint scrape.
+Prometheus converts characters such as dots and hyphens in label names into underscores. Actual label names must be verified on the scrape endpoint.
 
-`module.method` có thể xuất hiện như span attribute/high-cardinality data để điều tra trace. Không đưa method name tùy ý hoặc ID nghiệp vụ vào metric label nếu chưa đánh giá cardinality.
+`module.method` may appear as a span attribute/high-cardinality data for trace investigation. Do not add arbitrary method names or business IDs to metric labels without evaluating cardinality.
 
-### 3.2. Điều kiện để có Timer
+### 3.2. Prerequisites for Having the Timer
 
-Để panel duration có dữ liệu, cần:
+For the duration panel to have data, you need:
 
-1. Spring Modulith observability được bật, thường qua `spring-modulith-starter-insight` hoặc observability support phù hợp.
-2. Có `MeterRegistry`, ví dụ Prometheus registry.
-3. Observation registry có `DefaultMeterObservationHandler` hoặc meter handler tương đương.
-4. Code thực sự đi qua module entry point được instrument.
-5. Meter không bị `ObservationPredicate`, thuộc tính `management.observations.enable` hoặc `MeterFilter` loại bỏ.
-6. Prometheus scrape được endpoint metrics của ứng dụng.
+1. Spring Modulith observability enabled, typically via `spring-modulith-starter-insight` or suitable observability support.
+2. A `MeterRegistry`, such as the Prometheus registry.
+3. The observation registry has `DefaultMeterObservationHandler` or an equivalent meter handler.
+4. Code actually traverses an instrumented module entry point.
+5. The meter is not excluded by an `ObservationPredicate`, `management.observations.enable` properties, or a `MeterFilter`.
+6. Prometheus successfully scrapes the application's metrics endpoint.
 
-Spring Boot tự đăng ký `DefaultMeterObservationHandler` khi có meter infrastructure phù hợp. Nếu ứng dụng tự tạo `ObservationRegistry` riêng hoặc thay handler, cần xác minh meter handler có mặt trên đúng registry mà Spring Modulith sử dụng.
+Spring Boot registers `DefaultMeterObservationHandler` automatically when suitable meter infrastructure is present. If the application creates its own `ObservationRegistry` or replaces handlers, verify that the meter handler is registered on the exact registry used by Spring Modulith.
 
-## 4. Dependency và cấu hình ứng dụng
+## 4. Application Dependencies and Configuration
 
-Ví dụ Gradle cho Spring Modulith 2.2.x, dùng BOM tương thích với Spring Boot:
+Gradle example for Spring Modulith 2.2.x, using a BOM compatible with Spring Boot:
 
 ```groovy
 dependencies {
@@ -127,11 +127,11 @@ dependencies {
 }
 ```
 
-Insight starter bao gồm hỗ trợ Actuator và quan sát application module. Prometheus registry giúp xuất meter qua endpoint Prometheus. Cần có tracer/exporter riêng nếu muốn xem trace ở Zipkin, Tempo hoặc backend tương ứng; việc tạo Timer metric không đòi hỏi phải có trace backend.
+The Insight starter includes Actuator support and application module observation. The Prometheus registry exposes meters via the Prometheus endpoint. A separate tracer/exporter is needed if you want to view traces in Zipkin, Tempo, or a corresponding backend; producing Timer metrics does not require a trace backend.
 
-### 4.1. Expose metrics và Prometheus
+### 4.1. Exposing Metrics and Prometheus
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 management:
@@ -141,11 +141,11 @@ management:
         include: "health,metrics,prometheus,modulith"
 ```
 
-Trong môi trường production, giới hạn quyền truy cập Actuator theo chính sách bảo mật của hệ thống. Prometheus cần được phép scrape endpoint; dashboard người dùng không nhất thiết phải truy cập trực tiếp endpoint này.
+In production environments, restrict Actuator access according to your system's security policies. Prometheus needs permission to scrape the endpoint; end users viewing the dashboard do not necessarily need direct access to this endpoint.
 
-### 4.2. Bật histogram cho riêng module.invocations
+### 4.2. Enabling Histograms Specifically for `module.invocations`
 
-Timer mặc định có thể cung cấp count và sum, đủ để tính average duration. Để tính p50/p95/p99 có thể tổng hợp giữa nhiều instance bằng Prometheus histogram, bật histogram cho đúng meter:
+The default Timer provides count and sum, which suffice for average duration. To compute p50/p95/p99 aggregatable across multiple instances using Prometheus histograms, enable histograms for that specific meter:
 
 ```yaml
 management:
@@ -155,7 +155,7 @@ management:
         "[module.invocations]": true
 ```
 
-Nếu muốn có bucket phù hợp với mục tiêu dịch vụ, có thể thêm SLO boundaries:
+If you want buckets aligned with service targets, you can add SLO boundaries:
 
 ```yaml
 management:
@@ -170,45 +170,45 @@ management:
           - 2s
 ```
 
-Chọn bucket dựa trên latency thực tế và SLO của hệ thống. Không bật histogram cho mọi meter một cách máy móc vì mỗi tổ hợp tag sẽ tạo thêm nhiều time series.
+Choose buckets based on real latencies and system SLOs. Do not mechanically enable histograms for every meter, because every tag combination multiplies the number of time series.
 
-**Nếu không bật histogram**, query `histogram_quantile(...)` không có bucket để tính p95. Count và sum vẫn có thể dùng để tính average, nhưng không thể suy ra p95 chính xác từ hai số này.
+**If histograms are not enabled**, `histogram_quantile(...)` queries have no buckets to compute p95. Count and sum can still compute averages, but accurate p95 cannot be inferred from those two numbers alone.
 
-## 5. Kiểm tra meter trước khi dựng panel
+## 5. Verifying Meters Before Building Panels
 
-### 5.1. Kiểm tra danh sách meter
+### 5.1. Checking the Meter List
 
-Gọi:
+Call:
 
 ```powershell
 curl.exe http://localhost:8080/actuator/metrics
 ```
 
-Tìm meter:
+Look up the meter:
 
 ```powershell
 curl.exe http://localhost:8080/actuator/metrics/module.invocations
 ```
 
-Endpoint metrics dùng tên meter Micrometer gốc `module.invocations`, không dùng tên đã chuẩn hóa thành `module_invocations_seconds` của Prometheus.
+The metrics endpoint uses the original Micrometer meter name `module.invocations`, not the Prometheus-normalized name `module_invocations_seconds`.
 
-### 5.2. Lọc theo module
+### 5.2. Filtering by Module
 
-Ví dụ kiểm tra riêng module inventory và lời gọi bean:
+Example checking specifically the `inventory` module and `bean` calls:
 
 ```powershell
 curl.exe "http://localhost:8080/actuator/metrics/module.invocations?tag=module.identifier:inventory&tag=module.invocation-type:bean"
 ```
 
-Phản hồi cung cấp các measurement như count, total time và max time theo các meter khớp bộ tag. Đây là cách xác minh tag và giá trị trước khi viết PromQL.
+The response returns measurements such as count, total time, and max time for meters matching the tag set. This verifies tags and values before writing PromQL.
 
-### 5.3. Kiểm tra Prometheus scrape output
+### 5.3. Inspecting Prometheus Scrape Output
 
 ```powershell
 curl.exe http://localhost:8080/actuator/prometheus
 ```
 
-Tìm các dòng có tiền tố:
+Look for lines prefixed with:
 
 ```text
 module_invocations_seconds_count
@@ -216,37 +216,37 @@ module_invocations_seconds_sum
 module_invocations_seconds_bucket
 ```
 
-Nếu không có `_bucket`, kiểm tra cấu hình histogram. Nếu không có cả `_count` và `_sum`, kiểm tra observation có được tạo, meter handler, registry, filter và việc gọi module entry point.
+If `_bucket` is missing, check the histogram configuration. If both `_count` and `_sum` are missing, check whether observations are created, the meter handler, registry, filters, and whether the module entry point was called.
 
-## 6. Thiết kế dashboard duration
+## 6. Designing the Duration Dashboard
 
-Một dashboard vận hành có thể chia thành các hàng:
+An operational dashboard can be split into rows:
 
-| Panel | Nội dung | Dùng để |
+| Panel | Content | Purpose |
 | --- | --- | --- |
-| Average module entry duration | Thời lượng trung bình theo module | Phát hiện xu hướng chậm kéo dài |
-| p95 module entry duration | Phân vị 95 theo module | Theo dõi trải nghiệm của phần lớn invocation chậm |
-| p99 module entry duration | Phân vị 99 theo module | Phát hiện đuôi latency dài |
-| Invocation rate | Số invocation mỗi giây | Đặt latency vào bối cảnh tải |
-| Error ratio | Tỷ lệ invocation có lỗi | Xem chậm có đi cùng lỗi hay không |
-| Duration by invocation type | So sánh `bean` và `event listener` | Tìm khác biệt giữa lời gọi đồng bộ và listener |
+| Average module entry duration | Average duration by module | Detect sustained slowness trends |
+| p95 module entry duration | 95th percentile by module | Track experience of most slower invocations |
+| p99 module entry duration | 99th percentile by module | Detect long latency tails |
+| Invocation rate | Invocations per second | Put latency in the context of load |
+| Error ratio | Percentage of failed invocations | See whether slowness coincides with errors |
+| Duration by invocation type | Compare `bean` vs. `event listener` | Spot differences between sync calls and listeners |
 
-Filter dashboard nên có:
+Dashboard filters should include:
 
 - Time range.
-- Service/application hoặc `job`.
+- Service/application or `job`.
 - Module identifier.
 - Invocation type.
 
-Nên dùng module identifier làm giá trị lọc kỹ thuật; hiển thị module name để người vận hành dễ đọc. Nếu dashboard tổng hợp nhiều service, phải giữ chiều service để không gộp các module trùng identifier từ ứng dụng khác nhau.
+Use `module.identifier` as the technical filter value; display `module.name` for operator readability. If a dashboard aggregates multiple services, retain the service dimension so modules with identical identifiers from different apps are not merged.
 
-## 7. PromQL cho các panel
+## 7. PromQL for the Panels
 
-Các query dưới đây giả định Prometheus xuất Timer thành `module_invocations_seconds_*` và label đã được chuẩn hóa thành dạng underscore. Nếu scrape output khác, thay tên metric/label theo dữ liệu thực tế.
+The queries below assume Prometheus exports the Timer as `module_invocations_seconds_*` and labels are normalized with underscores. If actual scrape output differs, adjust metric/label names to match real data.
 
-### 7.1. Average duration theo module
+### 7.1. Average Duration by Module
 
-Timer có `_sum` là tổng số giây đã ghi nhận và `_count` là số invocation hoàn tất. Lấy rate của cả hai trong cùng cửa sổ rồi chia:
+A Timer exposes `_sum` as total recorded seconds and `_count` as completed invocations. Take the rate of both over the same window and divide:
 
 ```promql
 sum by (job, module_identifier, module_name, module_invocation_type) (
@@ -258,13 +258,13 @@ sum by (job, module_identifier, module_name, module_invocation_type) (
 )
 ```
 
-Kết quả là thời lượng trung bình theo giây trong cửa sổ 5 phút. Trong Grafana, đặt unit là **seconds (s)** hoặc đổi sang milliseconds ở phần hiển thị. Không lấy trung bình trực tiếp các giá trị trung bình riêng từng instance; công thức tổng rate sum chia tổng rate count sẽ cân theo số invocation.
+The result is average duration in seconds over a 5-minute window. In Grafana, set the unit to **seconds (s)** or display in milliseconds. Do not directly average per-instance averages; dividing total rate sum by total rate count weights properly by invocation volume.
 
-Nếu không cần phân biệt invocation type, bỏ `module_invocation_type` khỏi cả hai mệnh đề `by(...)`.
+If you do not need to distinguish invocation type, omit `module_invocation_type` from both `by(...)` clauses.
 
-### 7.2. p95 duration theo module
+### 7.2. p95 Duration by Module
 
-Sau khi bật histogram:
+After enabling histograms:
 
 ```promql
 histogram_quantile(
@@ -275,11 +275,11 @@ histogram_quantile(
 )
 ```
 
-Đây là percentile xấp xỉ được tính từ histogram buckets. `le` là ranh giới bucket và phải được giữ trong phép tổng hợp trước khi gọi `histogram_quantile`. Nếu bỏ `le`, query sẽ không còn dữ liệu bucket để tính percentile.
+This is an approximate percentile calculated from histogram buckets. `le` is the bucket boundary and must be preserved in the aggregation before calling `histogram_quantile`. If `le` is dropped, the query loses the bucket data needed to compute percentiles.
 
-### 7.3. p99 duration theo module
+### 7.3. p99 Duration by Module
 
-Chỉ thay percentile thành 0.99:
+Simply change the quantile to `0.99`:
 
 ```promql
 histogram_quantile(
@@ -290,9 +290,9 @@ histogram_quantile(
 )
 ```
 
-p99 nhạy với đuôi latency và số mẫu ít. Khi lưu lượng thấp, đường p99 có thể nhảy mạnh hoặc không có dữ liệu đủ tin cậy. Đọc p99 cùng invocation count/rate và p95, không dùng một điểm đơn lẻ để kết luận.
+p99 is sensitive to latency tails and low sample counts. During low traffic, the p99 line may jump sharply or lack reliable data. Read p99 alongside invocation count/rate and p95; do not draw conclusions from a single point.
 
-### 7.4. Invocation rate
+### 7.4. Invocation Rate
 
 ```promql
 sum by (job, module_identifier, module_name, module_invocation_type) (
@@ -300,11 +300,11 @@ sum by (job, module_identifier, module_name, module_invocation_type) (
 )
 ```
 
-Panel này cho biết số lần module entry hoàn tất mỗi giây. Nếu duration tăng đồng thời rate tăng mạnh, module có thể đang chịu tải lớn hơn. Nếu duration tăng nhưng rate ổn định, cần mở trace để tìm dependency hoặc thao tác chậm.
+This panel shows how many module entries complete per second. If duration rises alongside a steep rate jump, the module may be under heavier load. If duration rises while rate remains steady, open traces to find a slow dependency or operation.
 
-### 7.5. Error ratio
+### 7.5. Error Ratio
 
-Default meter observation handler gắn tag `error` khi observation ghi nhận exception; giá trị thường là tên class exception hoặc `none` khi không có lỗi:
+The default meter observation handler attaches an `error` tag when an observation records an exception; the value is typically the exception class name or `none` when there is no error:
 
 ```promql
 sum by (job, module_identifier, module_name) (
@@ -316,11 +316,11 @@ sum by (job, module_identifier, module_name) (
 )
 ```
 
-Định dạng phần trăm trong Grafana. Kiểm tra label `error` thật sự có trong scrape output; nếu custom convention/handler thay đổi tag, sửa điều kiện theo dữ liệu thực tế. Tỷ lệ này phản ánh exception được ghi nhận trên module entry observation, không phải mọi lỗi nghiệp vụ được xử lý và nuốt bên trong method.
+Format as percentage in Grafana. Verify that the `error` label actually exists in scrape output; if a custom convention/handler changes tags, update the filter condition to match real data. This ratio reflects exceptions recorded on the module entry observation, not business errors caught and swallowed inside the method.
 
-## 8. Tùy chỉnh SLO bucket và đọc tỷ lệ đáp ứng
+## 8. Customizing SLO Buckets and Reading Compliance Ratio
 
-Nếu SLO của module inventory yêu cầu 95% invocation hoàn tất trong 500 ms, có thể thêm bucket 500 ms như phần cấu hình. Query tỷ lệ invocation nằm trong bucket này:
+If the `inventory` module's SLO requires 95% of invocations to finish within 500 ms, you can add a 500 ms bucket as configured earlier. Query the ratio of invocations falling within this bucket:
 
 ```promql
 sum by (job, module_identifier) (
@@ -332,9 +332,9 @@ sum by (job, module_identifier) (
 )
 ```
 
-Giá trị `0.5` là 0,5 giây. Đặt unit phần trăm hoặc nhân 100 trong query nếu panel không tự định dạng. Bucket `le="0.5"` chỉ tồn tại nếu histogram có ranh giới tương ứng; kiểm tra scrape output để chắc chắn.
+The value `0.5` represents 0.5 seconds. Set the unit to percent or multiply by 100 in the query if the panel does not format automatically. The `le="0.5"` bucket only exists if the histogram defines that boundary; check scrape output to confirm.
 
-Ví dụ cấu hình SLO buckets:
+Example SLO bucket configuration:
 
 ```yaml
 management:
@@ -348,22 +348,22 @@ management:
           - 1s
 ```
 
-Đối với SLO, xác định rõ:
+For an SLO, define clearly:
 
-- Module nào đang được đo.
-- Loại invocation nào được tính.
-- Thời gian cửa sổ đánh giá.
-- Ngưỡng duration.
-- Tỷ lệ mục tiêu.
-- Lưu lượng tối thiểu để số liệu có ý nghĩa.
+- Which module is being measured.
+- Which invocation types are included.
+- Evaluation window length.
+- Duration threshold.
+- Target ratio.
+- Minimum traffic for the data to be meaningful.
 
-Không lấy trung bình duration của tất cả module làm SLO duy nhất nếu module có vai trò và yêu cầu khác nhau.
+Do not average durations across all modules into a single SLO if modules serve different roles and have different requirements.
 
-## 9. Phân tích trace khi panel báo chậm
+## 9. Analyzing Traces When a Panel Reports Slowness
 
-Metrics cho biết module nào có duration tăng. Trace giúp giải thích một invocation cụ thể đã tiêu tốn thời gian ở đâu.
+Metrics tell you which module has rising duration. Traces explain where a specific invocation spent its time.
 
-Ví dụ panel cho thấy p95 của `order` tăng. Mở một trace chậm và quan sát:
+For example, a panel shows `order` p95 rising. Open a slow trace and examine:
 
 ```text
 HTTP POST /orders
@@ -375,126 +375,126 @@ HTTP POST /orders
         └── HTTP client: payment gateway        0.21 s
 ```
 
-Trong ví dụ này, inventory có duration cao và database client chiếm phần lớn khoảng thời gian bên trong. Panel giúp khoanh vùng module; trace chỉ ra thao tác cần điều tra.
+In this example, `inventory` has high duration and the database client accounts for most of the time inside it. The panel narrows down the module; the trace pinpoints the operation to investigate.
 
-### 9.1. Duration của module entry có thể bao gồm span con
+### 9.1. Module Entry Duration Can Include Child Spans
 
-Nếu `order.place()` gọi `inventory.reserve()` đồng bộ, duration của span order bao gồm thời gian gọi inventory. Hai span cha/con **chồng lấp về thời gian**:
+If `order.place()` calls `inventory.reserve()` synchronously, the `order` span's duration includes the `inventory` call duration. Parent and child spans **overlap in time**:
 
-- Duration order: 1,40 giây.
-- Duration inventory: 0,92 giây.
-- Duration payment: 0,25 giây.
+- `order` duration: 1.40 seconds.
+- `inventory` duration: 0.92 seconds.
+- `payment` duration: 0.25 seconds.
 
-Không cộng 1,40 + 0,92 + 0,25 để tính thời gian request; các khoảng này không độc lập. Cũng không cộng duration các module để suy ra tổng CPU time. Parent duration là wall-clock time của method, bao gồm các lời gọi con nằm trong khoảng đó.
+Do not add `1.40 + 0.92 + 0.25` to calculate request time; these intervals are not independent. Likewise, do not sum module durations to infer total CPU time. Parent duration is wall-clock time of the method, including child calls nested within that interval.
 
-### 9.2. Trace span và metric histogram có thể khác nhau
+### 9.2. Trace Spans and Metric Histograms Can Differ
 
-- Trace có thể bị sampling nên backend chỉ lưu một phần invocation.
-- Timer metrics thường ghi nhận các observation hoàn tất độc lập với trace sampling, nếu meter handler vẫn hoạt động.
-- Trace exporter có thể lỗi dù meter registry vẫn ghi Timer.
-- Observation bị predicate/filter loại có thể không tạo cả metric lẫn trace.
+- Traces can be sampled, so the backend only stores a fraction of invocations.
+- Timer metrics typically record completed observations independently of trace sampling, as long as the meter handler is active.
+- The trace exporter may fail even while the meter registry still records the Timer.
+- Observations dropped by a predicate/filter may produce neither metrics nor traces.
 
-Vì vậy số span nhìn thấy trong backend không nhất thiết bằng `_count` của Timer. Không dùng số trace đã lưu làm mẫu số cho dashboard duration tổng hợp.
+Therefore, the number of spans visible in the backend does not necessarily equal the Timer's `_count`. Do not use the count of stored traces as the denominator for an aggregated duration dashboard.
 
-## 10. Cardinality và độ ổn định dashboard
+## 10. Cardinality and Dashboard Stability
 
-Các tag mặc định của module entry có tập giá trị tương đối hữu hạn:
+Default module entry tags have a relatively bounded value set:
 
-- Module identifier và module name: theo số module trong ứng dụng.
-- Invocation type: một số kiểu invocation như bean/event listener.
-- Error: giá trị `none` hoặc loại exception; cần kiểm tra số loại exception thực tế.
+- Module identifier and module name: proportional to the number of modules in the application.
+- Invocation type: a few invocation types such as `bean` and `event listener`.
+- Error: `none` or the exception type; verify the actual number of exception types.
 
-Không thêm các chiều có giá trị tăng theo từng request như:
+Do not add dimensions whose values grow per request, such as:
 
 - `orderId`, `eventId`, `customerId`.
 - Trace ID/span ID.
-- URL có ID thực thay vì route template.
-- Exception message hoặc payload.
+- URLs with concrete IDs instead of route templates.
+- Exception messages or payloads.
 
-`module.method` có ích trong trace nhưng nếu đưa toàn bộ method name vào metric label, số series sẽ tăng theo số method và số tổ hợp tag. Nếu cần duration theo method, dùng trace backend hoặc chỉ bổ sung một nhóm method đã được chọn có cardinality thấp, sau khi review ngân sách.
+`module.method` is useful in traces, but putting every method name into a metric label multiplies series by the number of methods and tag combinations. If you need duration by method, use the tracing backend or selectively add a small low-cardinality group of methods after reviewing budget impact.
 
-Histogram nhân số series theo số bucket và tổ hợp tag. Chỉ bật histogram cho meter cần percentile/SLO; không bật toàn cục nếu chưa tính tác động lên Prometheus.
+Histograms multiply series by the number of buckets and tag combinations. Only enable histograms for meters that need percentiles/SLOs; do not enable globally without evaluating the impact on Prometheus.
 
-## 11. Những giới hạn khi diễn giải panel
+## 11. Limitations When Interpreting Panels
 
-| Tình huống | Cách hiểu đúng |
+| Situation | Accurate Interpretation |
 | --- | --- |
-| Module chưa được gọi trong cửa sổ thời gian | Panel có thể không có series; không đồng nghĩa module không tồn tại |
-| Module entry duration tăng nhưng HTTP request không tăng | Có thể listener hoặc lời gọi nội bộ từ module khác tăng |
-| Parent module duration cao hơn nhiều module con | Parent có thể làm thêm xử lý riêng hoặc chờ I/O ngoài các span con được instrument |
-| Module entry duration thấp nhưng request tổng thể cao | Thời gian có thể nằm ở controller, filter, serialization hoặc khoảng chờ ngoài module entry |
-| p95 dao động khi số mẫu thấp | Histogram có ít observation; cần xem rate/count |
-| Trace backend có ít span hơn Timer count | Trace sampling hoặc export; metric không nhất thiết bị sample theo trace |
-| Method trả về async type rất nhanh | Observation có thể dừng khi method trả về, không đo hết công việc bất đồng bộ |
-| Error ratio bằng 0 nhưng log có lỗi | Exception có thể bị bắt và xử lý bên trong method, không được ghi vào observation |
-| Parent và child duration cộng lại lớn hơn request | Các khoảng thời gian lồng nhau, không cộng như các công việc nối tiếp |
+| Module was not called in the time window | Panel may have no series; does not mean the module does not exist |
+| Module entry duration rises while HTTP requests don't | Listeners or internal calls from another module may have increased |
+| Parent module duration is much higher than child modules | Parent may do extra work itself or wait on I/O outside instrumented child spans |
+| Module entry duration is low while overall request is slow | Time may be spent in controllers, filters, serialization, or waiting outside module entries |
+| p95 fluctuates at low sample counts | Histogram has few observations; inspect rate/count alongside |
+| Trace backend has fewer spans than Timer count | Trace sampling or export; metrics are not necessarily sampled with traces |
+| Method returns an async type very quickly | Observation may stop when the method returns, not measuring full async work |
+| Error ratio is 0 yet logs show errors | Exceptions may be caught and handled inside the method, not recorded on the observation |
+| Parent + child durations exceed request duration | Intervals are nested; do not sum them like sequential tasks |
 
-## 12. Chẩn đoán khi panel trống hoặc sai
+## 12. Diagnosing Empty or Inaccurate Panels
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không thấy meter `module.invocations` | Thiếu Modulith observability hoặc chưa gọi module entry được instrument | Kiểm tra Insight starter và đường gọi vào API module |
-| Có trace nhưng không có Timer | Không có MeterRegistry/DefaultMeterObservationHandler hoặc custom registry khác | Kiểm tra ObservationRegistry và meter handler |
-| Có Timer nhưng không có Prometheus series | Thiếu Prometheus registry, endpoint chưa expose hoặc scrape lỗi | Kiểm tra dependency, Actuator và scrape target |
-| Có `_sum/_count` nhưng p95 trống | Chưa bật histogram hoặc query sai bucket name | Bật histogram cho `module.invocations`, kiểm tra `_bucket` |
-| Panel chia module không đúng | Query dùng sai label key hoặc custom convention đổi tag | Kiểm tra label trong `/actuator/prometheus` |
-| p95 luôn bằng 0 hoặc nhảy mạnh | Cửa sổ quá ngắn, lưu lượng thấp hoặc bucket không phù hợp | Tăng cửa sổ và xem invocation rate |
-| Duration bị nhân đôi | Dashboard cộng parent và child duration | Hiển thị từng module riêng; không cộng span lồng nhau |
-| Error ratio luôn bằng 0 | Exception bị bắt, error tag không có hoặc query lọc sai | Xem error tag và luồng xử lý exception |
-| Duration chỉ vài ms dù tác vụ chạy lâu | Method trả về async/publisher trước khi công việc kết thúc | Instrument lifecycle async riêng |
-| Mất series sau khi deploy | Meter name/tag đổi hoặc module identifier đổi | Kiểm tra convention và naming contract |
+| `module.invocations` meter missing | Missing Modulith observability or no instrumented module entry called | Check Insight starter and module API call paths |
+| Traces exist but no Timer | Missing `MeterRegistry`/`DefaultMeterObservationHandler` or different custom registry | Check `ObservationRegistry` and meter handler |
+| Timer exists but no Prometheus series | Missing Prometheus registry, endpoint not exposed, or scrape failure | Check dependencies, Actuator, and scrape target |
+| `_sum/_count` exist but p95 is empty | Histogram not enabled or query uses wrong bucket name | Enable histogram for `module.invocations`, check `_bucket` |
+| Panel splits modules incorrectly | Query uses wrong label key or custom convention changed tags | Check labels in `/actuator/prometheus` |
+| p95 stays 0 or jumps wildly | Window too short, low traffic, or unsuitable buckets | Increase window and inspect invocation rate |
+| Duration is doubled | Dashboard sums parent and child durations | Display each module separately; do not sum nested spans |
+| Error ratio stays 0 | Exceptions caught, `error` tag absent, or wrong filter query | Inspect `error` tag and exception handling flow |
+| Duration is only a few ms despite long-running task | Method returns async/publisher before work finishes | Instrument the async lifecycle separately |
+| Series disappear after deploy | Meter name/tags changed or module identifier changed | Check conventions and naming contract |
 
-### Quy trình điều tra
+### Investigation Flow
 
 ```mermaid
 flowchart TD
-    A["Panel module duration không có dữ liệu"] --> B{"Actuator metrics có module.invocations?"}
-    B -- "Không" --> C["Kiểm tra Modulith observation và MeterRegistry"]
-    B -- "Có" --> D{"Prometheus có _count và _sum?"}
-    D -- "Không" --> E["Kiểm tra Prometheus registry, endpoint và scrape"]
-    D -- "Có" --> F{"Có _bucket?"}
-    F -- "Không" --> G["Bật histogram cho module.invocations"]
-    F -- "Có" --> H["Kiểm tra PromQL, label và Grafana unit"]
+    A["Module duration panel has no data"] --> B{"Does Actuator metrics have module.invocations?"}
+    B -- "No" --> C["Check Modulith observation and MeterRegistry"]
+    B -- "Yes" --> D{"Does Prometheus have _count and _sum?"}
+    D -- "No" --> E["Check Prometheus registry, endpoint, and scrape"]
+    D -- "Yes" --> F{"Does _bucket exist?"}
+    F -- "No" --> G["Enable histogram for module.invocations"]
+    F -- "Yes" --> H["Check PromQL, labels, and Grafana unit"]
 ```
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-Thực hành với ứng dụng có module `order`, `inventory` và `payment`:
+Practice with an application containing `order`, `inventory`, and `payment` modules:
 
-1. Thêm Spring Modulith Insight và Prometheus registry phù hợp với BOM.
-2. Bật Actuator `metrics` và `prometheus` trong môi trường phát triển.
-3. Gọi một Spring component thuộc API của từng module để sinh module entry observations.
-4. Kiểm tra `/actuator/metrics/module.invocations` và ghi lại các tag.
-5. Kiểm tra `/actuator/prometheus` để xác nhận `module_invocations_seconds_count` và `_sum`.
-6. Bật histogram cho riêng `module.invocations`; kiểm tra các series `_bucket`.
-7. Tạo panel average duration bằng rate của sum chia rate của count.
-8. Tạo panel p95 bằng `histogram_quantile(0.95, ...)`.
-9. Tạo panel invocation rate và error ratio.
-10. Lọc theo module identifier và invocation type; so sánh bean với event listener.
-11. Tạo một invocation chậm có chủ đích trong môi trường test, xem panel tăng và mở trace để tìm span con.
-12. Ghi nhận trường hợp parent/child duration chồng lấp; không cộng duration để suy ra tổng request time.
+1. Add Spring Modulith Insight and the Prometheus registry matching the BOM.
+2. Enable Actuator `metrics` and `prometheus` in the development environment.
+3. Call a Spring component in each module's API to generate module entry observations.
+4. Inspect `/actuator/metrics/module.invocations` and note the tags.
+5. Inspect `/actuator/prometheus` to verify `module_invocations_seconds_count` and `_sum`.
+6. Enable histograms specifically for `module.invocations`; check the `_bucket` series.
+7. Build an average duration panel by dividing rate of sum by rate of count.
+8. Build a p95 panel using `histogram_quantile(0.95, ...)`.
+9. Build invocation rate and error ratio panels.
+10. Filter by module identifier and invocation type; compare `bean` vs. `event listener`.
+11. Trigger an intentionally slow invocation in a test environment, observe the panel spike, and open the trace to locate the child span.
+12. Observe overlapping parent/child durations; do not sum durations to infer total request time.
 
-Checklist hoàn thành:
+Completion checklist:
 
-- [ ] Giải thích được module entry observation/span đo khoảng thời gian nào.
-- [ ] Phân biệt span duration với Timer metric.
-- [ ] Xác nhận được meter `module.invocations` trên Actuator.
-- [ ] Xác nhận được Prometheus series `_count` và `_sum`.
-- [ ] Bật histogram có phạm vi cho riêng module invocation.
-- [ ] Viết được query average duration và p95.
-- [ ] Nhóm panel theo module, service và invocation type phù hợp.
-- [ ] Hiểu tag `module.method` không nên mặc định là metric label.
-- [ ] Biết parent/child module span có thể chồng lấp về thời gian.
-- [ ] Biết trace sampling khác với việc ghi Timer metrics.
-- [ ] Dùng trace để giải thích nguyên nhân khi metric panel báo chậm.
+- [ ] Can explain what time interval a module entry observation/span measures.
+- [ ] Distinguish span duration from Timer metrics.
+- [ ] Verified the `module.invocations` meter in Actuator.
+- [ ] Verified Prometheus `_count` and `_sum` series.
+- [ ] Enabled scoped histograms specifically for module invocations.
+- [ ] Wrote average duration and p95 queries.
+- [ ] Grouped panels appropriately by module, service, and invocation type.
+- [ ] Understand why `module.method` should not be a metric label by default.
+- [ ] Know that parent/child module spans can overlap in time.
+- [ ] Know how trace sampling differs from Timer metric recording.
+- [ ] Used traces to explain root causes when a metric panel flags slowness.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry spans, tag keys, observability support và Insight starter.
-- [Spring Modulith — ModulithObservations API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.html): observation `MODULE_ENTRY` và các key definitions.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `DefaultMeterObservationHandler`, Timer metrics, Actuator metrics endpoint và Prometheus registry.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, low/high cardinality và handler registration.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): cách `DefaultMeterObservationHandler` chuyển observation thành Timer, LongTaskTimer và Counter.
-- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histogram buckets, percentile và SLO.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): cách tính quantile và tổng hợp histogram.
-- [Grafana — Prometheus Query Editor](https://grafana.com/docs/grafana/latest/datasources/prometheus/query-editor/): viết và kiểm tra PromQL trong panel.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry spans, tag keys, observability support, and Insight starter.
+- [Spring Modulith — ModulithObservations API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.html): `MODULE_ENTRY` observation and key definitions.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `DefaultMeterObservationHandler`, Timer metrics, Actuator metrics endpoint, and Prometheus registry.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, low/high cardinality, and handler registration.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): how `DefaultMeterObservationHandler` turns observations into Timer, LongTaskTimer, and Counter.
+- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histogram buckets, percentiles, and SLOs.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): computing quantiles and aggregating histograms.
+- [Grafana — Prometheus Query Editor](https://grafana.com/docs/grafana/latest/datasources/prometheus/query-editor/): writing and testing PromQL in panels.

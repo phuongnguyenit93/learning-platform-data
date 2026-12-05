@@ -1,20 +1,20 @@
-# `find`, `read`, `get`, `query`, `search` và `stream` theo hỗ trợ
+# `find`, `read`, `get`, `query`, `search`, and `stream` Where Supported
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một repository có thể dùng các tên như `findByEmail`, `readByEmail` hoặc `searchByEmail`. Các tên này trông gợi ra những hành vi khác nhau, nhưng trong cơ chế suy diễn tên phương thức, chúng thuộc nhóm tiền tố truy vấn đọc. Để hiểu chính xác một phương thức, cần đọc cả phần điều kiện, kiểu trả về và khả năng của module lưu trữ.
+A repository might use names like `findByEmail`, `readByEmail`, or `searchByEmail`. These names appear to suggest different behaviors, yet in the method name derivation mechanism, they belong to the same read-query prefix group. To understand a method accurately, you need to read its condition part, return type, and the capabilities of the storage module.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện sáu tiền tố truy vấn đọc thường gặp trong Spring Data.
-- Tách tiền tố, phần mô tả, điều kiện và thứ tự trong tên phương thức.
-- Giải thích vì sao `get` không tự bảo đảm có kết quả và `search` không tự kích hoạt tìm kiếm toàn văn.
-- Phân biệt tiền tố `stream` với kiểu trả về `Stream<T>` và với luồng dữ liệu reactive.
-- Sử dụng truy vấn trả `Stream<T>` có quản lý tài nguyên khi store hỗ trợ.
+- Identify the six common read-query prefixes in Spring Data.
+- Separate the prefix, descriptive text, condition, and ordering in a method name.
+- Explain why `get` does not automatically guarantee a result and `search` does not automatically enable full-text search.
+- Distinguish the `stream` prefix from the `Stream<T>` return type and from reactive data streams.
+- Use queries returning `Stream<T>` with proper resource management when supported by the store.
 
-## 1. Tiền tố là một phần của tên được phân tích
+## 1. The Prefix Is One Part of the Parsed Name
 
-Spring Data Commons cung cấp hạ tầng chung để phân tích tên query method. Với nhóm truy vấn đọc, các tiền tố được nhận diện gồm:
+Spring Data Commons provides the shared infrastructure for parsing query method names. For the read-query group, recognized prefixes include:
 
 ```text
 find…By
@@ -25,9 +25,9 @@ search…By
 stream…By
 ```
 
-Dấu `…` biểu thị phần có thể xuất hiện giữa tiền tố và `By`, chẳng hạn một từ mô tả hoặc keyword giới hạn kết quả. Nó không phải ký tự cần viết trong tên Java.
+The `…` mark represents what can appear between the prefix and `By`, such as a descriptive word or a result-limiting keyword. It is not a character to write in the Java name.
 
-Ví dụ:
+Examples:
 
 ```java
 List<Customer> findByTenantId(String tenantId);
@@ -37,38 +37,38 @@ List<Customer> readCustomersByTenantId(String tenantId);
 List<Customer> searchTop10ByTenantIdOrderByCreatedAtDesc(String tenantId);
 ```
 
-Cấu trúc khái quát:
+General structure:
 
 ```text
-[tiền tố và phần chủ thể] By [điều kiện] [OrderBy và thứ tự]
+[prefix and subject] By [condition] [OrderBy and ordering]
 ```
 
-Với tên:
+For the name:
 
 ```text
 searchTop10ByTenantIdAndActiveTrueOrderByCreatedAtDescIdDesc
 ```
 
-có thể đọc thành:
+it can be read as:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `search` | Tiền tố truy vấn đọc |
-| `Top10` | Yêu cầu giới hạn tối đa mười kết quả, khi store hỗ trợ |
-| `By` | Bắt đầu phần điều kiện |
-| `TenantId` | Điều kiện trên thuộc tính `tenantId` |
-| `AndActiveTrue` | Kết hợp điều kiện `active = true` |
-| `OrderByCreatedAtDescIdDesc` | Giảm dần theo `createdAt`, sau đó theo `id` |
+| `search` | Read-query prefix |
+| `Top10` | Requests a maximum limit of ten results, when supported by the store |
+| `By` | Begins the condition part |
+| `TenantId` | Condition on the `tenantId` property |
+| `AndActiveTrue` | Combines the condition `active = true` |
+| `OrderByCreatedAtDescIdDesc` | Descending by `createdAt`, then by `id` |
 
-Đổi `search` thành `find` trong ví dụ này không tự đổi điều kiện tenant, trạng thái hoạt động, giới hạn hay thứ tự.
+Changing `search` to `find` in this example does not change the tenant condition, active status, limit, or ordering.
 
-### Phạm vi của bài học
+### Scope of This Lesson
 
-Các quy tắc dưới đây áp dụng khi phương thức thực sự được triển khai bằng cơ chế suy diễn tên. Repository còn có phương thức CRUD từ lớp cơ sở, phương thức `default`, fragment tùy biến hoặc truy vấn khai báo bằng cơ chế của store. Với các trường hợp đó, cần xác định nguồn implementation trước khi diễn giải tên như một derived query.
+The rules below apply when the method is actually implemented via name derivation. A repository also has CRUD methods from base interfaces, `default` methods, custom fragments, or queries declared using store mechanisms. For those cases, you must identify the source of the implementation before interpreting the name as a derived query.
 
-## 2. Sáu tiền tố cùng thuộc nhóm truy vấn đọc
+## 2. Six Prefixes Belong to the Same Read-Query Group
 
-Giả sử domain `Customer` có mô hình:
+Suppose the `Customer` domain has the model:
 
 ```text
 Customer
@@ -80,7 +80,7 @@ Customer
 └── createdAt: Instant
 ```
 
-Ví dụ sau minh họa sáu cách đặt tên cho cùng một điều kiện:
+The following example illustrates six naming variants for the same condition:
 
 ```java
 import java.util.List;
@@ -103,31 +103,31 @@ interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Đây là các biến thể để so sánh tên; trong mã ứng dụng thường chỉ cần chọn một tên đáp ứng cùng hợp đồng. Domain phải được mapping và repository phải được một module lưu trữ phù hợp kích hoạt.
+These are variants for comparing names; in application code, you normally only need to pick one name that satisfies the same contract. The domain must be mapped and the repository must be enabled by a suitable storage module.
 
-Với store hỗ trợ các derived query trên, phần điều kiện của cả sáu phương thức đều là:
+For a store that supports these derived queries, the condition of all six methods is:
 
 ```text
- tenantId bằng đối số được truyền vào
- AND active bằng true
+ tenantId equals the passed argument
+ AND active equals true
 ```
 
-Phương thức cuối vẫn khai báo `List<Customer>`. Tiền tố `stream` không tự biến kiểu trả về thành Java `Stream`. Tương tự, `get` không tự đổi một danh sách thành một đối tượng duy nhất.
+The last method still declares `List<Customer>`. The `stream` prefix does not automatically turn the return type into a Java `Stream`. Likewise, `get` does not automatically turn a list into a single object.
 
-| Tiền tố | Ý nghĩa trong nhóm derived query đọc | Cách hiểu cần tránh |
+| Prefix | Meaning in Read Derived Queries | Misconception to Avoid |
 | --- | --- | --- |
-| `find` | Đọc kết quả theo điều kiện | Luôn chỉ tìm một đối tượng |
-| `read` | Đọc kết quả theo điều kiện | Tự mở transaction chỉ đọc hoặc tự dùng bản sao dữ liệu |
-| `get` | Đọc kết quả theo điều kiện | Bắt buộc phải có dữ liệu hoặc tự tạo proxy tham chiếu |
-| `query` | Đọc kết quả theo điều kiện | Tự cho phép truyền SQL hay JPQL tùy ý |
-| `search` | Đọc kết quả theo điều kiện | Tự dùng full-text search hoặc xếp hạng độ liên quan |
-| `stream` | Đọc kết quả theo điều kiện | Tự bảo đảm cursor, xử lý lazy hoặc bộ nhớ cố định |
+| `find` | Read results matching condition | Always finds only a single object |
+| `read` | Read results matching condition | Automatically opens a read-only transaction or uses a data copy |
+| `get` | Read results matching condition | Requires data to exist or creates a reference proxy |
+| `query` | Read results matching condition | Automatically allows passing arbitrary SQL or JPQL |
+| `search` | Read results matching condition | Automatically uses full-text search or relevance ranking |
+| `stream` | Read results matching condition | Automatically guarantees a cursor, lazy processing, or fixed memory |
 
-Các tiền tố này giúp diễn đạt tên theo quy ước của nhóm phát triển. Những đặc tính như phân trang, kiểu kết quả, transaction và khả năng streaming phải đến từ hợp đồng và implementation thực tế.
+These prefixes help express names according to the development team's conventions. Characteristics such as pagination, return type, transactions, and streaming capability must come from the contract and actual implementation.
 
-## 3. Đọc phần sau `By` để biết điều kiện
+## 3. Read What Follows `By` for the Condition
 
-Xét hai phương thức:
+Consider two methods:
 
 ```java
 List<Customer> findByEmail(String email);
@@ -135,9 +135,9 @@ List<Customer> findByEmail(String email);
 List<Customer> searchByEmail(String email);
 ```
 
-Khi cả hai là derived query và store hỗ trợ, chúng cùng biểu đạt điều kiện trên `email`. Tiền tố `search` không tự thêm phép chứa chuỗi, bỏ dấu hoặc tìm gần đúng.
+When both are derived queries supported by the store, they express the exact same condition on `email`. The `search` prefix does not automatically add substring matching, accent-folding, or fuzzy matching.
 
-Nếu muốn một dạng so khớp khác, phải thể hiện trong điều kiện hoặc dùng cơ chế truy vấn thích hợp:
+If you want a different matching style, it must be expressed in the condition or via an appropriate query mechanism:
 
 ```java
 List<Customer> findByEmailIgnoreCase(String email);
@@ -147,31 +147,31 @@ List<Customer> searchByLastNameContaining(String text);
 List<Customer> readByCreatedAtAfter(Instant threshold);
 ```
 
-Các ví dụ cần import `List` và `Instant` khi đưa vào mã nguồn. Chúng giả định store hỗ trợ các keyword và kiểu thuộc tính liên quan.
+These examples require importing `List` and `Instant` when placed in source code. They assume the store supports the relevant keywords and property types.
 
-Trong các tên này:
+In these names:
 
-- `IgnoreCase` yêu cầu so sánh không phân biệt hoa thường theo khả năng của store.
-- `Containing` yêu cầu điều kiện chứa theo ngữ nghĩa được store hỗ trợ.
-- `After` biểu đạt so sánh sau một mốc.
+- `IgnoreCase` requests case-insensitive comparison according to the store's capability.
+- `Containing` requests a containment condition with semantics supported by the store.
+- `After` expresses comparison after a point in time.
 
-Chi tiết collation, xử lý ký tự, kiểu dữ liệu và hiệu năng phụ thuộc backend. Một điều kiện chuỗi có cùng tên không bảo đảm mọi cơ sở dữ liệu xử lý ký tự tiếng Việt giống nhau.
+Details of collation, character handling, data types, and performance depend on the backend. A string condition with the same name does not guarantee that all databases handle Vietnamese characters identically.
 
-### Phần mô tả trước `By`
+### Descriptive Text Before `By`
 
-Trong tên:
+In the name:
 
 ```java
 List<Customer> readCustomersByTenantId(String tenantId);
 ```
 
-`Customers` là phần mô tả trong chủ thể. Domain được xác định bởi `Repository<Customer, Long>`, không được chuyển sang một loại dữ liệu khác chỉ vì thêm từ vào tên phương thức.
+`Customers` is descriptive text in the subject. The domain is determined by `Repository<Customer, Long>`, not switched to another data type just by adding a word to the method name.
 
-Các keyword có ý nghĩa riêng như `Distinct`, `Top` hoặc `First` có thể tác động đến truy vấn khi store hỗ trợ. Vì vậy, không nên xem mọi từ trước `By` đều chỉ là mô tả tự do.
+Keywords with special meaning such as `Distinct`, `Top`, or `First` can affect the query when supported by the store. Therefore, you should not treat every word before `By` as free-form description.
 
-## 4. Kiểu trả về xác định hợp đồng kết quả
+## 4. The Return Type Defines the Result Contract
 
-Tiền tố đọc và kiểu trả về là hai chiều cần xem riêng. Ví dụ:
+The read prefix and the return type are two separate dimensions to examine. For example:
 
 ```java
 Optional<Customer> readByTenantIdAndEmail(
@@ -185,80 +185,80 @@ Page<Customer> queryByTenantId(
 Stream<Customer> findByTenantId(String tenantId);
 ```
 
-Đây là các lựa chọn minh họa, cần import các kiểu Java và Commons tương ứng. Khả năng hỗ trợ từng kiểu phải được xác nhận theo store.
+These are illustrative options and require importing the corresponding Java and Commons types. Support for each type must be verified per store.
 
-| Kiểu trả về | Hợp đồng chính |
+| Return Type | Primary Contract |
 | --- | --- |
-| `Optional<Customer>` | Tối đa một kết quả; không có kết quả được biểu diễn bằng `Optional.empty()` |
-| `List<Customer>` | Một tập kết quả; không tự có tổng số trang |
-| `Page<Customer>` | Một trang dữ liệu kèm thông tin tổng số kết quả/trang |
-| `Slice<Customer>` | Một lát dữ liệu với thông tin còn lát tiếp theo hay không |
-| `Stream<Customer>` | Cho phép tiêu thụ kết quả qua Java Stream, nếu store hỗ trợ |
+| `Optional<Customer>` | At most one result; absence of a result is represented by `Optional.empty()` |
+| `List<Customer>` | A collection of results; does not include total page count |
+| `Page<Customer>` | A page of data along with total result/page counts |
+| `Slice<Customer>` | A slice of data with information on whether a next slice exists |
+| `Stream<Customer>` | Allows consuming results via Java Stream, if supported by the store |
 
-Một phương thức có tên `findBy...` vẫn có thể trả nhiều kết quả. Một phương thức có tên `getBy...` vẫn có thể trả `Optional`. Tập kiểu trả về được hỗ trợ còn phụ thuộc store và mô hình truy cập dữ liệu đồng bộ hay reactive.
+A method named `findBy...` can still return multiple results. A method named `getBy...` can still return `Optional`. The set of supported return types also depends on the store and whether the data access model is synchronous or reactive.
 
-### `Optional` không tự giới hạn một bản ghi
-
-```java
-Optional<Customer> getByTenantIdAndEmail(
-        String tenantId, String email);
-```
-
-Với hợp đồng một kết quả được hỗ trợ, phương thức có thể trả `Optional.empty()` khi không tìm thấy dữ liệu. Tiền tố `get` không tự yêu cầu ném lỗi “không tồn tại”.
-
-Nếu dữ liệu có nhiều khách hàng phù hợp, `Optional` không tự chọn một đối tượng bất kỳ để che đi sự trùng lặp. Cơ chế truy vấn có thể báo lỗi số lượng kết quả không đúng. Nếu nghiệp vụ yêu cầu email duy nhất trong tenant, cần ràng buộc dữ liệu phù hợp ở backend.
-
-Các quy tắc nullability áp dụng với kiểu trả về đơn lẻ có thể ảnh hưởng hành vi khi thiếu kết quả. Đó là một phần hợp đồng của phương thức và cấu hình liên quan, không phải đặc tính được suy ra chỉ từ tiền tố `get`.
-
-## 5. `get` không đồng nghĩa lấy một reference của JPA
-
-Trong một derived query như:
+### `Optional` Does Not Automatically Limit to One Record
 
 ```java
 Optional<Customer> getByTenantIdAndEmail(
         String tenantId, String email);
 ```
 
-`get` là tiền tố truy vấn đọc. Bạn không thể kết luận phương thức sẽ tạo một proxy tham chiếu tới entity chưa được tải.
+With a supported single-result contract, the method can return `Optional.empty()` when no data is found. The `get` prefix does not automatically require throwing a "not found" error.
 
-Các API như `JpaRepository.getReferenceById(...)` có hợp đồng riêng của JPA và implementation trong repository cơ sở. Muốn hiểu chúng, phải đọc đúng hợp đồng API; không áp dụng máy móc quy tắc phân tích derived query chỉ vì tên bắt đầu bằng `get`.
+If the data contains multiple matching customers, `Optional` does not arbitrarily pick one object to hide the duplication. The query mechanism may raise an incorrect result count error. If business rules require unique emails per tenant, an appropriate data constraint is needed in the backend.
 
-Một trường hợp khác là `findById(...)` kế thừa từ `CrudRepository`. Phương thức này có ngữ nghĩa dành riêng cho định danh aggregate và implementation từ repository cơ sở. Nếu thuộc tính định danh không mang tên `id`, bạn vẫn không được tự hiểu `findById` là truy vấn theo một thuộc tính nghiệp vụ khác tình cờ có tên `id`.
+Nullability rules applied to single-result return types can affect behavior when a result is missing. That is part of the method contract and related configuration, not a characteristic inferred solely from the `get` prefix.
 
-Trình tự phân tích hợp lý là:
+## 5. `get` Does Not Mean Fetching a JPA Reference
 
-1. Xác định phương thức đến từ repository cơ sở, fragment, thân `default` hay cơ chế query method.
-2. Nếu là derived query, phân tích cấu trúc tên và kiểu trả về.
-3. Đối chiếu với khả năng của module lưu trữ.
+In a derived query such as:
 
-Cách làm này tránh gán ý nghĩa quá mức cho một từ ở đầu tên phương thức.
+```java
+Optional<Customer> getByTenantIdAndEmail(
+        String tenantId, String email);
+```
 
-## 6. `search` không tự kích hoạt tìm kiếm toàn văn
+`get` is a read-query prefix. You cannot conclude that the method will create a proxy referencing an unloaded entity.
 
-Xét yêu cầu tìm khách hàng theo email:
+APIs like `JpaRepository.getReferenceById(...)` have their own JPA contract and implementation in the base repository. To understand them, read the API contract directly; do not mechanically apply derived query parsing rules just because the name starts with `get`.
+
+Another case is `findById(...)` inherited from `CrudRepository`. This method has semantics reserved for the aggregate identifier and an implementation from the base repository. If the identifier property is not named `id`, you still cannot assume `findById` queries another business property that happens to be named `id`.
+
+A sound analysis order is:
+
+1. Determine whether the method comes from the base repository, a fragment, a `default` body, or the query method mechanism.
+2. If it is a derived query, analyze the name structure and return type.
+3. Cross-check against the storage module's capabilities.
+
+This approach avoids attributing excessive meaning to a word at the start of a method name.
+
+## 6. `search` Does Not Automatically Enable Full-Text Search
+
+Consider the requirement to look up customers by email:
 
 ```java
 List<Customer> searchByTenantIdAndEmail(
         String tenantId, String email);
 ```
 
-Điều kiện ở đây là tenant và email. Phương thức không tự có:
+The conditions here are tenant and email. The method does not automatically provide:
 
-- Tách từ hay phân tích ngôn ngữ.
-- Xếp hạng kết quả theo độ liên quan.
-- Tìm gần đúng theo khoảng cách ký tự.
-- Tìm đồng thời trên mọi trường văn bản.
-- Tự tạo hoặc tự chọn một full-text index.
+- Tokenization or linguistic analysis.
+- Relevance-based result ranking.
+- Approximate matching by character distance.
+- Searching across all text fields simultaneously.
+- Automatically creating or selecting a full-text index.
 
-Nếu nghiệp vụ cần tìm kiếm toàn văn, hãy sử dụng tính năng mà store cung cấp, chẳng hạn API tìm kiếm chuyên dụng, annotation đặc thù, truy vấn khai báo hoặc fragment tùy biến. Domain, index và cách ánh xạ điểm số cũng cần được thiết kế phù hợp.
+If the requirement calls for full-text search, use the features provided by the store, such as a dedicated search API, specialized annotations, declared queries, or custom fragments. The domain, index, and score mapping must also be designed accordingly.
 
-Ngay cả một derived query có `Containing` cũng không tự trở thành full-text search. Tìm một đoạn chuỗi xuất hiện trong thuộc tính và tìm kiếm toàn văn là hai yêu cầu có hợp đồng khác nhau.
+Even a derived query with `Containing` does not automatically become full-text search. Finding a substring inside a property and performing full-text search are two requirements with different contracts.
 
-Nhóm phát triển vẫn có thể chọn tiền tố `search` để biểu đạt ý nghĩa nghiệp vụ. Khi đó, phần implementation phải thực sự đáp ứng hợp đồng tìm kiếm mong muốn; tên phương thức chỉ giúp người đọc hiểu ý định.
+A team can still choose the `search` prefix to express business intent. In that case, the implementation must actually fulfill the desired search contract; the method name merely helps readers understand intent.
 
-## 7. `stream` và `Stream<T>` phải được xem riêng
+## 7. `stream` and `Stream<T>` Must Be Examined Separately
 
-So sánh hai khai báo:
+Compare two declarations:
 
 ```java
 List<Customer> streamByTenantId(String tenantId);
@@ -266,51 +266,51 @@ List<Customer> streamByTenantId(String tenantId);
 Stream<Customer> findByTenantId(String tenantId);
 ```
 
-Với store hỗ trợ các hợp đồng tương ứng:
+With a store supporting the corresponding contracts:
 
-- Phương thức đầu có kiểu kết quả là `List`.
-- Phương thức sau cho người gọi một Java `Stream`.
+- The first method has return type `List`.
+- The second method gives the caller a Java `Stream`.
 
-Tên gọi có thể gây bất ngờ, nên trong mã ứng dụng nên chọn tên nhất quán với hợp đồng. Tuy vậy, điều quyết định kiểu mà người gọi nhận được vẫn là chữ ký Java và khả năng của store.
+The naming can be surprising, so application code should pick names consistent with the contract. Even so, what determines the type the caller receives is still the Java signature and store capability.
 
-Một tên dễ đọc hơn cho truy vấn streaming là:
+A more readable name for a streaming query is:
 
 ```java
 Stream<Customer> streamByTenantIdAndActiveTrue(String tenantId);
 ```
 
-### 7.1. Ba lớp ý nghĩa của streaming
+### 7.1. Three Layers of Streaming Meaning
 
-| Lớp | Câu hỏi cần trả lời |
+| Layer | Question to Answer |
 | --- | --- |
-| Tên phương thức | Parser có nhận diện tiền tố `stream…By` không? |
-| Hợp đồng Java | Phương thức có trả `java.util.stream.Stream<T>` không? |
-| Thực thi backend | Store, provider và driver có đọc dữ liệu dần, giữ cursor hay buffer ra sao? |
+| Method name | Does the parser recognize the `stream…By` prefix? |
+| Java contract | Does the method return `java.util.stream.Stream<T>`? |
+| Backend execution | How do the store, provider, and driver stream data, hold cursors, or buffer? |
 
-Parser chấp nhận tên chưa đủ để khẳng định store hỗ trợ kiểu trả về. Kiểu trả về `Stream` cũng chưa đủ để khẳng định toàn bộ quá trình dùng bộ nhớ cố định.
+Having the parser accept the name is not enough to assert that the store supports the return type. Having return type `Stream` is also not enough to assert that the entire process uses constant memory.
 
-Cơ chế thực thi có thể bị ảnh hưởng bởi provider, driver, fetch size, transaction, việc ánh xạ entity và cách ứng dụng tiêu thụ kết quả. Với JPA, persistence context còn có thể giữ các entity đã được đọc.
+Execution mechanics can be affected by the provider, driver, fetch size, transactions, entity mapping, and how the application consumes results. With JPA, the persistence context may also retain entities that have been read.
 
-### 7.2. Gọi `.stream()` trên một danh sách
+### 7.2. Calling `.stream()` on a List
 
 ```java
 List<Customer> customers = repository.findByTenantId(tenantId);
 Stream<Customer> stream = customers.stream();
 ```
 
-Danh sách đã được lấy trước khi stream được tạo. Stream ở đây giúp xử lý một collection Java đã tồn tại; nó không làm cho truy vấn trước đó biến thành truy vấn đọc dần từ cơ sở dữ liệu.
+The list was already fetched before the stream was created. The stream here processes an already existing Java collection; it does not turn the preceding query into an incremental database read.
 
-Nếu mục tiêu là xử lý một tập dữ liệu lớn, cần chọn đúng hợp đồng truy cập dữ liệu từ đầu, rồi xác minh cách backend thực thi.
+If the goal is to process a large dataset, you need to pick the right data access contract from the beginning, then verify how the backend executes it.
 
-### 7.3. Java Stream và reactive stream
+### 7.3. Java Stream and Reactive Stream
 
-`java.util.stream.Stream<T>` không tự có hợp đồng reactive, backpressure hoặc khả năng truy cập cơ sở dữ liệu không chặn luồng. Các module reactive sử dụng abstraction và hạ tầng phù hợp, chẳng hạn publisher hoặc các kiểu reactive được module hỗ trợ.
+`java.util.stream.Stream<T>` does not automatically have reactive contracts, backpressure, or non-blocking database access. Reactive modules use appropriate abstractions and infrastructure, such as publishers or reactive types supported by the module.
 
-Không thể chuyển một repository đồng bộ thành repository reactive bằng cách đổi `find` sang `stream`. Tương tự, gọi `parallel()` trên một stream dữ liệu có thể đang gắn với cursor hoặc persistence context không phải cách mặc định để tăng tốc; cần tuân theo ràng buộc sử dụng của tài nguyên bên dưới.
+You cannot turn a synchronous repository into a reactive one by changing `find` to `stream`. Similarly, calling `parallel()` on a data stream that may be tied to a cursor or persistence context is not a default way to speed things up; you must respect the usage constraints of the underlying resource.
 
-## 8. Ví dụ JPA: tiêu thụ Stream trong phạm vi tài nguyên hợp lệ
+## 8. JPA Example: Consuming a Stream Within a Valid Resource Scope
 
-Phần này minh họa riêng cho một ứng dụng Spring Data JPA có hỗ trợ truy vấn trả `Stream`. Nó không thiết lập một quy tắc transaction duy nhất cho mọi store.
+This section specifically illustrates a Spring Data JPA application that supports queries returning `Stream`. It does not establish a single transaction rule for all stores.
 
 Repository:
 
@@ -355,200 +355,200 @@ public class CustomerExportService {
 }
 ```
 
-Ví dụ giả định entity, kết nối, repository scanning và transaction manager JPA đã được cấu hình. `sink` là thao tác xử lý từng khách hàng, chẳng hạn ghi một dòng báo cáo.
+The example assumes entities, connections, repository scanning, and the JPA transaction manager are already configured. `sink` is the action handling each customer, such as writing a report line.
 
-Những chi tiết quan trọng:
+Important details:
 
-1. Lời gọi service phải đi qua cơ chế transaction của Spring để annotation có hiệu lực theo cấu hình ứng dụng.
-2. Việc tiêu thụ stream diễn ra bên trong phạm vi transaction phù hợp.
-3. `try-with-resources` đóng stream khi xử lý xong hoặc khi có ngoại lệ.
-4. Không trả stream ra ngoài để người gọi tiêu thụ sau khi transaction đã kết thúc.
+1. Calling the service must go through Spring's transaction mechanism for the annotation to take effect per application configuration.
+2. Stream consumption happens inside an appropriate transaction scope.
+3. `try-with-resources` closes the stream when processing finishes or when an exception occurs.
+4. Do not return the stream outside for the caller to consume after the transaction has ended.
 
-Một terminal operation như `forEach` không thay thế nghĩa vụ đóng stream có thể đang giữ tài nguyên datastore. `try-with-resources` thể hiện rõ vòng đời đó.
+A terminal operation like `forEach` does not replace the obligation to close a stream that may be holding datastore resources. `try-with-resources` makes that lifecycle explicit.
 
-### 8.1. `readOnly = true` không đến từ tiền tố `read`
+### 8.1. `readOnly = true` Does Not Come from the `read` Prefix
 
-Annotation transaction xuất hiện trên service vì ví dụ cần quản lý việc đọc dữ liệu. Đổi tên repository từ `streamBy...` thành `readBy...` không tự tạo annotation này hoặc tự mở transaction.
+The transaction annotation appears on the service because the example needs to manage data reading. Renaming the repository method from `streamBy...` to `readBy...` does not generate this annotation or start a transaction automatically.
 
-`readOnly = true` cũng không nên được hiểu như một cơ chế phân quyền cấm mọi thao tác ghi trong mọi cấu hình. Hiệu ứng cụ thể của transaction và các tối ưu đọc phụ thuộc công nghệ truy cập dữ liệu.
+`readOnly = true` should also not be understood as an authorization mechanism forbidding all write operations in every configuration. The exact effects of the transaction and read optimizations depend on the data access technology.
 
-### 8.2. Streaming cần quan sát trong môi trường thực tế
+### 8.2. Streaming Requires Observation in a Real Environment
 
-Khi xuất nhiều dữ liệu, cần xem xét:
+When exporting large amounts of data, consider:
 
-- Thời gian giữ transaction và connection.
-- Cách driver lấy và buffer dữ liệu.
-- Kích thước dữ liệu mỗi đối tượng và trạng thái được persistence context giữ lại.
-- Tốc độ xử lý của nơi nhận dữ liệu.
-- Khả năng đóng tài nguyên khi xử lý bị hủy hoặc ném ngoại lệ.
+- How long the transaction and connection are held.
+- How the driver fetches and buffers data.
+- The data size of each object and state retained by the persistence context.
+- The processing speed of the data sink.
+- Resource cleanup when processing is canceled or throws an exception.
 
-Nếu một tác vụ xuất kéo dài, phân trang hoặc cơ chế cuộn dữ liệu do store hỗ trợ có thể phù hợp hơn một transaction giữ quá lâu. Lựa chọn cần dựa trên yêu cầu nhất quán dữ liệu, khả năng backend và vòng đời tài nguyên.
+If an export job runs for a long time, pagination or store-supported scrolling mechanisms may fit better than a long-held transaction. The choice should be based on data consistency requirements, backend capabilities, and resource lifecycle.
 
-## 9. Phân trang, giới hạn và thứ tự không do tiền tố quyết định
+## 9. Pagination, Limits, and Ordering Are Not Decided by the Prefix
 
-Ví dụ trả một trang:
+Example returning a page:
 
 ```java
 Page<Customer> readByTenantIdAndActiveTrue(
         String tenantId, Pageable pageable);
 ```
 
-Ví dụ chỉ lấy một số kết quả đầu:
+Example fetching only the first few results:
 
 ```java
 List<Customer> searchTop10ByTenantIdAndActiveTrueOrderByCreatedAtDescIdDesc(
         String tenantId);
 ```
 
-Ví dụ nhận thứ tự động:
+Example accepting dynamic ordering:
 
 ```java
 List<Customer> queryByTenantIdAndActiveTrue(
         String tenantId, Sort sort);
 ```
 
-Các ví dụ cần import `Page`, `Pageable`, `Sort` và `List` phù hợp. Mỗi hợp đồng phải được store hỗ trợ.
+The examples require importing `Page`, `Pageable`, `Sort`, and `List` as appropriate. Each contract must be supported by the store.
 
-| Nhu cầu | Phần biểu đạt nhu cầu |
+| Need | Part Expressing the Need |
 | --- | --- |
-| Lọc tenant | `TenantId` trong điều kiện |
-| Chỉ lấy khách hàng hoạt động | `ActiveTrue` trong điều kiện |
-| Lấy tối đa mười kết quả | `Top10` trong chủ thể |
-| Trả dữ liệu theo trang | `Pageable` và kiểu trả về tương ứng |
-| Cần tổng số trang | Hợp đồng `Page`, thường có thêm chi phí xác định tổng |
-| Cần biết còn lát tiếp theo | Hợp đồng `Slice`, nếu store hỗ trợ |
-| Thứ tự cố định | `OrderBy...` trong tên |
-| Thứ tự thay đổi theo yêu cầu | Tham số `Sort` hoặc thứ tự trong `Pageable` |
+| Filter by tenant | `TenantId` in the condition |
+| Only active customers | `ActiveTrue` in the condition |
+| Fetch at most ten results | `Top10` in the subject |
+| Return paged data | `Pageable` and the corresponding return type |
+| Need total page count | `Page` contract, usually with extra cost to determine the total |
+| Need to know if next slice exists | `Slice` contract, if supported by the store |
+| Fixed ordering | `OrderBy...` in the name |
+| Ordering varying per request | `Sort` parameter or ordering in `Pageable` |
 
-`Pageable` và `Sort` là tham số đặc biệt. Bạn không thêm một điều kiện giả như `AndPageable` để yêu cầu Spring Data xử lý phân trang.
+`Pageable` and `Sort` are special parameters. You do not add a fake condition like `AndPageable` to ask Spring Data to handle pagination.
 
-Khi nhiều bản ghi có cùng thời điểm tạo, khóa phụ như `id` giúp thứ tự được xác định rõ hơn. Phân trang vẫn có thể chịu tác động của việc dữ liệu thay đổi giữa những lần đọc; một tiền tố truy vấn đọc không tạo ra snapshot dữ liệu tự động.
+When multiple records share the same creation timestamp, a secondary key like `id` makes the order deterministic. Pagination can still be affected by data changing between reads; a read-query prefix does not automatically create a data snapshot.
 
-## 10. Hiểu đúng cụm từ “theo hỗ trợ”
+## 10. Understanding "Where Supported" Properly
 
-Khả năng sử dụng một phương thức cần được xem ở nhiều tầng:
+Whether a method can be used must be examined across multiple layers:
 
 ```mermaid
 flowchart TD
-    A[Tên phương thức thuộc nhóm truy vấn đọc] --> B[Parser hiểu cấu trúc tên]
-    B --> C[Store hỗ trợ điều kiện và thuộc tính]
-    C --> D[Store hỗ trợ kiểu trả về và tham số đặc biệt]
-    D --> E[Mapping và cấu hình repository phù hợp]
-    E --> F[Backend thực thi với tài nguyên và dữ liệu thực]
+    A[Method name belongs to read-query group] --> B[Parser understands name structure]
+    B --> C[Store supports conditions and properties]
+    C --> D[Store supports return type and special parameters]
+    D --> E[Appropriate mapping and repository configuration]
+    E --> F[Backend executes with real resources and data]
 ```
 
-Mỗi tầng có thể tạo ra một loại lỗi hoặc giới hạn khác nhau.
+Each layer can produce a different kind of error or limitation.
 
-### 10.1. Tầng Commons
+### 10.1. Commons Layer
 
-Commons cung cấp các abstraction chung, hạ tầng phân tích tên và metadata về query method. Việc tên `streamBy...` được nhận diện ở tầng này không phải lời bảo đảm rằng mọi store đều có cơ chế streaming repository tương ứng.
+Commons provides shared abstractions, name-parsing infrastructure, and query method metadata. Having the name `streamBy...` recognized at this layer is not a guarantee that every store has a corresponding repository streaming mechanism.
 
-### 10.2. Tầng module lưu trữ
+### 10.2. Storage Module Layer
 
-Module quyết định cách chuyển điều kiện thành truy vấn, cách ánh xạ kết quả và tập kiểu trả về được hỗ trợ. Một module đồng bộ và một module reactive không có cùng hợp đồng chỉ vì đều sử dụng tên bắt đầu bằng `find`.
+The module decides how conditions translate into queries, how results are mapped, and which return types are supported. A synchronous module and a reactive module do not share the same contract merely because both use names starting with `find`.
 
-Một thuộc tính lồng nhau có thể cần join trong mô hình quan hệ, trong khi store document có cách truy cập khác. Keyword, mapping và độ sâu đường dẫn cũng cần được đối chiếu với module.
+A nested property might require a join in a relational model, whereas a document store accesses it differently. Keywords, mappings, and path depth must also be checked against the module.
 
-### 10.3. Tầng backend và driver
+### 10.3. Backend and Driver Layer
 
-Backend quyết định nhiều khía cạnh như so sánh chuỗi, index, giới hạn truy vấn và kế hoạch thực thi. Driver, provider và cấu hình ảnh hưởng việc lấy dữ liệu dần hoặc buffer.
+The backend determines aspects like string comparison, indexing, query limits, and execution plans. The driver, provider, and configuration affect incremental fetching or buffering.
 
-Vì vậy, khi chuyển từ store này sang store khác, cần kiểm tra lại:
+Therefore, when switching from one store to another, re-check:
 
-1. Keyword trong tên có được hỗ trợ không?
-2. Kiểu thuộc tính và mapping có phù hợp không?
-3. Kiểu trả về có được hỗ trợ không?
-4. Có yêu cầu transaction hoặc đóng tài nguyên không?
-5. Truy vấn thực tế có đáp ứng hiệu năng và ngữ nghĩa mong muốn không?
+1. Are the keywords in the name supported?
+2. Are the property types and mappings appropriate?
+3. Is the return type supported?
+4. Are transactions or resource closing required?
+5. Does the actual query meet the desired performance and semantics?
 
-Việc giữ nguyên một interface Java không tự bảo đảm các câu trả lời trên đều giữ nguyên.
+Keeping the same Java interface does not automatically guarantee that the answers above stay the same.
 
-## 11. Quy ước đặt tên trong một dự án
+## 11. Naming Conventions in a Project
 
-Nhóm phát triển nên chọn quy ước giúp người đọc đoán đúng hợp đồng. Một quy ước có thể là:
+The team should choose a convention that helps readers predict the contract accurately. One convention might be:
 
-| Hoàn cảnh | Cách đặt tên có thể chọn |
+| Situation | Naming Choice |
 | --- | --- |
-| Derived query đọc thông thường | `findBy...` |
-| Query method trả Java Stream | `streamBy...` |
-| API đọc theo ngôn ngữ nghiệp vụ | `read...By...`, nếu được dùng nhất quán |
-| Tìm kiếm có logic đặc thù | Tên diễn đạt nghiệp vụ và implementation phù hợp |
+| Standard read derived query | `findBy...` |
+| Query method returning Java Stream | `streamBy...` |
+| Domain-phrased read API | `read...By...`, if used consistently |
+| Search with specialized logic | Domain-expressive name and matching implementation |
 
-Đây là quy ước của dự án, không phải yêu cầu rằng Spring Data chỉ chấp nhận một cách gọi. Các biến thể `read`, `get`, `query`, `search` vẫn có thể được sử dụng khi hợp đồng rõ ràng.
+This is a project convention, not a requirement that Spring Data only accepts one phrasing. Variants like `read`, `get`, `query`, and `search` can still be used when the contract is clear.
 
-Nên tránh khai báo sáu phương thức chỉ khác tiền tố nhưng cùng kiểu trả về và cùng điều kiện nếu chúng không phục vụ mục đích riêng. Số lượng tên nhiều hơn làm tăng diện tích API và công việc bảo trì mà không bổ sung hành vi.
+Avoid declaring six methods that differ only in prefix while having the same return type and condition if they serve no distinct purpose. Having more names increases API surface and maintenance work without adding behavior.
 
-Nếu cần thay đổi tên, hãy giữ hoặc chủ động thay đổi hợp đồng một cách rõ ràng: điều kiện, kiểu trả về, thứ tự, giới hạn và quản lý tài nguyên. Đổi tên một phương thức trả `List` thành `streamBy...` mà vẫn giữ nguyên kiểu trả về sẽ không đạt mục tiêu đọc tập dữ liệu lớn theo từng phần.
+If you need to rename a method, keep or intentionally update the contract explicitly: conditions, return type, ordering, limits, and resource management. Renaming a method that returns `List` to `streamBy...` while keeping the return type unchanged will not achieve the goal of reading a large dataset incrementally.
 
-## 12. Các lỗi dễ gặp và hướng kiểm tra
+## 12. Common Mistakes and What to Check
 
-| Biểu hiện hoặc kỳ vọng | Điểm cần kiểm tra |
+| Symptom or Expectation | What to Check |
 | --- | --- |
-| `searchByEmail` không tìm gần đúng | Điều kiện vẫn là thuộc tính email; kiểm tra cơ chế tìm kiếm cần dùng |
-| `getBy...` trả `Optional.empty()` | Đây có thể là hành vi đúng của kiểu trả về, không phải lỗi tiền tố |
-| `readBy...` vẫn thiếu transaction cần thiết | Tên không tự cấu hình transaction; kiểm tra tầng service và store |
-| `streamBy...` trả một danh sách lớn | Kiểm tra kiểu trả về có còn là `List` không |
-| Repository từ chối kiểu `Stream` | Kiểm tra mức hỗ trợ của module và loại repository |
-| Stream báo lỗi khi đọc sau khi service kết thúc | Kiểm tra vòng đời transaction, connection và thời điểm tiêu thụ |
-| Số connection sử dụng tăng sau nhiều lần đọc | Kiểm tra việc đóng stream và các đường xử lý ngoại lệ |
-| Dùng `Stream` nhưng bộ nhớ vẫn tăng | Kiểm tra buffer, persistence context, thao tác tích lũy kết quả và driver |
-| Tên được phân tích nhưng thuộc tính không tồn tại | Đối chiếu phần sau `By` với domain, không chỉ nhìn tiền tố |
-| Phương thức có tên đúng nhưng chạy chậm | Quan sát truy vấn thực tế, index, khối lượng dữ liệu và chi phí lấy tổng |
+| `searchByEmail` does not fuzzy-match | The condition is still the email property; check the search mechanism needed |
+| `getBy...` returns `Optional.empty()` | This can be valid behavior of the return type, not a prefix bug |
+| `readBy...` still lacks a required transaction | The name does not configure transactions; check the service layer and store |
+| `streamBy...` returns a large list | Check whether the return type is still `List` |
+| Repository rejects the `Stream` type | Check support level of the module and repository type |
+| Stream errors when read after service returns | Check transaction lifecycle, connection lifecycle, and consumption timing |
+| Number of connections in use grows after many reads | Check stream closing and exception-handling paths |
+| Using `Stream` yet memory still grows | Check buffering, persistence context, result-accumulating operations, and driver |
+| Name is parsed but property does not exist | Cross-check what follows `By` against the domain, not just the prefix |
+| Method has the right name but runs slowly | Inspect the actual query, indexes, data volume, and total-count cost |
 
-Một số lỗi được phát hiện khi repository khởi tạo; các lỗi khác chỉ xuất hiện khi thực thi hoặc khi tài nguyên đã bị đóng. Không nên chỉ kiểm tra rằng tên phương thức được chấp nhận rồi kết luận toàn bộ hợp đồng đã đúng.
+Some errors are caught at repository startup; others appear only at execution time or after resources have been closed. Do not merely check that a method name is accepted and conclude the entire contract is sound.
 
-Đối với streaming, nên xác minh cả trường hợp xử lý bình thường và khi thao tác tiêu thụ ném ngoại lệ. Đối với truy vấn tenant, nên có dữ liệu ở nhiều tenant để phát hiện thiếu điều kiện phạm vi. Đối với kết quả đơn, nên có cả không có kết quả và nhiều kết quả để làm rõ hợp đồng.
+For streaming, verify both normal processing and cases where the consumer throws an exception. For tenant queries, have data across multiple tenants to catch missing scope conditions. For single results, test both zero results and multiple results to clarify the contract.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: So sánh tiền tố
+### Exercise 1: Compare Prefixes
 
 ```java
 List<Customer> findByTenantIdAndActiveTrue(String tenantId);
 List<Customer> searchByTenantIdAndActiveTrue(String tenantId);
 ```
 
-Nếu cả hai là derived query được store hỗ trợ, phương thức thứ hai có tự thực hiện full-text search không?
+If both are derived queries supported by the store, does the second method automatically perform full-text search?
 
-**Gợi ý đáp án:** Không. Chúng có cùng điều kiện tenant và trạng thái hoạt động. Tiền tố `search` thuộc nhóm truy vấn đọc và không tự thêm cơ chế tìm kiếm toàn văn.
+**Answer Hint:** No. They have the same tenant and active-status conditions. The `search` prefix belongs to the read-query group and does not add full-text search mechanisms.
 
-### Bài 2: Đọc hợp đồng vắng dữ liệu
+### Exercise 2: Reading the Missing-Data Contract
 
 ```java
 Optional<Customer> getByTenantIdAndEmail(
         String tenantId, String email);
 ```
 
-Có thể dựa vào từ `get` để yêu cầu luôn trả một khách hàng hoặc ném lỗi khi không tồn tại không?
+Can you rely on the word `get` to require always returning a customer or throwing an error when absent?
 
-**Gợi ý đáp án:** Không. Với hợp đồng `Optional` được hỗ trợ, không có kết quả được biểu diễn bằng `Optional.empty()`. Nếu nghiệp vụ muốn báo lỗi, tầng nghiệp vụ có thể chuyển trạng thái vắng dữ liệu thành lỗi phù hợp.
+**Answer Hint:** No. With a supported `Optional` contract, no result is represented by `Optional.empty()`. If business logic wants an error, the business layer can convert the absent state into an appropriate exception.
 
-### Bài 3: Phát hiện streaming giả định
+### Exercise 3: Spotting Assumed Streaming
 
 ```java
 List<Customer> streamByTenantId(String tenantId);
 ```
 
-Phương thức này có tự bảo đảm đọc bằng cursor và dùng ít bộ nhớ không?
+Does this method automatically guarantee cursor-based reading and low memory usage?
 
-**Gợi ý đáp án:** Không. Kiểu trả về vẫn là `List`. Ngay cả khi chuyển sang `Stream`, vẫn phải xác nhận khả năng của store, provider, driver và cách quản lý tài nguyên.
+**Answer Hint:** No. The return type is still `List`. Even when switching to `Stream`, you still must confirm the capabilities of the store, provider, driver, and resource management.
 
-### Bài 4: Tìm lỗi vòng đời
+### Exercise 4: Finding a Lifecycle Bug
 
-Một service JPA mở transaction, lấy `Stream<Customer>`, trả stream ra cho controller rồi kết thúc transaction. Controller mới bắt đầu duyệt dữ liệu. Có vấn đề gì?
+A JPA service opens a transaction, obtains `Stream<Customer>`, returns the stream to a controller, and ends the transaction. Only then does the controller start iterating over the data. What is the problem?
 
-**Gợi ý đáp án:** Stream có thể còn cần tài nguyên gắn với transaction đã kết thúc. Nên tiêu thụ và đóng stream trong phạm vi tài nguyên hợp lệ hoặc thiết kế một cơ chế xuất dữ liệu có vòng đời được quản lý rõ ràng.
+**Answer Hint:** The stream may still need resources tied to the ended transaction. You should consume and close the stream within a valid resource scope, or design an export mechanism with an explicitly managed lifecycle.
 
-### Bài 5: Thay tiền tố để tăng hiệu năng
+### Exercise 5: Changing the Prefix to Improve Performance
 
-Một truy vấn `findByTenantIdAndLastName(...)` chạy chậm. Đổi tên thành `queryByTenantIdAndLastName(...)` có phải giải pháp tối ưu không?
+A `findByTenantIdAndLastName(...)` query runs slowly. Is renaming it to `queryByTenantIdAndLastName(...)` an optimization?
 
-**Gợi ý đáp án:** Không có cơ sở để kỳ vọng nhanh hơn chỉ từ thay tiền tố. Cần kiểm tra câu truy vấn sinh ra, index, số lượng kết quả, kiểu trả về và cách backend thực thi.
+**Answer Hint:** There is no basis to expect faster execution just from changing the prefix. You need to inspect the generated query, indexes, result count, return type, and backend execution.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- `find`, `read`, `get`, `query`, `search` và `stream` thuộc nhóm tiền tố truy vấn đọc trong cơ chế phân tích tên của Commons.
-- Điều kiện nằm trong phần sau `By`; giới hạn, thứ tự, tham số và kiểu trả về tiếp tục xác định hợp đồng.
-- `get` không tự tạo reference JPA hoặc bắt buộc có dữ liệu; `search` không tự kích hoạt full-text search.
-- Tiền tố `stream` và kiểu `Stream<T>` là hai thông tin khác nhau. Streaming thực tế còn phụ thuộc store, provider, driver và vòng đời tài nguyên.
-- Chọn một quy ước tên nhất quán, rồi xác minh khả năng của đúng module lưu trữ thay vì suy ra hành vi chỉ từ tên tiếng Anh.
+- `find`, `read`, `get`, `query`, `search`, and `stream` belong to the read-query prefix group in Commons name parsing.
+- Conditions lie in the part after `By`; limits, ordering, parameters, and return type further define the contract.
+- `get` does not automatically create a JPA reference or require data to exist; `search` does not automatically trigger full-text search.
+- The `stream` prefix and the `Stream<T>` type are two distinct pieces of information. Actual streaming also depends on the store, provider, driver, and resource lifecycle.
+- Choose a consistent naming convention, then verify the capabilities of the specific storage module rather than inferring behavior solely from English words.

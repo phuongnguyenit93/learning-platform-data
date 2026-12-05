@@ -1,47 +1,47 @@
-# Quản lý BOM và version module
+# Managing BOMs and Module Versions
 
-## 1. Bối cảnh: tại sao version lại ảnh hưởng đến tính mô-đun?
+## 1. Context: Why Do Versions Affect Modularity?
 
-Trong một ứng dụng Spring Boot sử dụng **Spring Modulith**, chúng ta tổ chức mã nguồn thành các *application module*, mô tả ranh giới và phụ thuộc giữa các module, phát sự kiện để giảm coupling, đồng thời quan sát những tương tác thực tế qua Spring Boot Actuator, Micrometer metrics và tracing.
+In a Spring Boot application using **Spring Modulith**, we organize source code into *application modules*, describe module boundaries and dependencies, publish events to reduce coupling, and observe actual interactions through Spring Boot Actuator, Micrometer metrics, and tracing.
 
-Một số vấn đề có vẻ là lỗi kiến trúc nhưng thực chất xuất phát từ **lệch phiên bản thư viện**:
+Some issues that look like architectural bugs actually stem from **library version mismatches**:
 
-- Thư viện Spring Modulith quan sát module đòi hỏi API Micrometer hoặc Spring Framework không có trong bộ Spring Boot đang chạy.
-- Test module graph hoạt động tại thời điểm build, nhưng production thiếu dependency runtime để công bố endpoint Modulith Actuator.
-- Event publication registry truy cập bảng cũ sau khi nâng cấp nhưng schema của implementation mới khác trước.
-- Một module được build với bộ dependency mới, còn module khác kéo bản cũ qua transitive dependencies.
-- Trace không xuất hiện vì thiếu bridge/exporter hoặc vì phiên bản tracing và instrumentation không tương thích.
-- Khi nâng cấp Spring Modulith, semantics của *event publication completion* có thể đổi, dẫn đến khác biệt về transaction và cách đọc tình trạng xử lý.
+- The Spring Modulith observability library requires a Micrometer or Spring Framework API absent from the running Spring Boot baseline.
+- Module graph tests pass at build time, yet production lacks the runtime dependency needed to expose the Modulith Actuator endpoint.
+- The event publication registry queries an older table after an upgrade while the new implementation's schema differs.
+- One module builds with the newer dependency set while another pulls in an older version via transitive dependencies.
+- Traces do not appear due to a missing bridge/exporter or incompatible tracing and instrumentation versions.
+- When upgrading Spring Modulith, the semantics of *event publication completion* may change, altering transaction behavior and how processing state is read.
 
-Bài học **Quản lý BOM và version module** thuộc chương **Phiên bản**, nằm trong module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Nội dung giải thích cách chọn Spring Boot và Spring Modulith tương thích, quản lý thư viện cho module graph, Actuator, event metrics, tracing và context propagation, sau đó kiểm chứng kiến trúc cũng như hành vi ứng dụng khi vận hành.
+The lesson **Managing BOMs and Module Versions** belongs to the **Versions** chapter within the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. It explains how to select compatible Spring Boot and Spring Modulith versions, manage libraries for the module graph, Actuator, event metrics, tracing, and context propagation, and then verify both architecture and runtime application behavior.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **BOM (Bill of Materials)** và phân biệt version của build artifact, framework, dependency và application module.
-2. Chọn đúng **release train Spring Modulith** theo nhánh Spring Boot đang dùng.
-3. Khai báo Spring Boot BOM và Spring Modulith BOM trên **Maven** hoặc **Gradle**, không gắn version riêng cho mỗi Modulith artifact.
-4. Tách dependency compile/runtime/test/docs và phân biệt công cụ module graph với tooling observability.
-5. Kiểm tra phiên bản **thực sự được resolve**, truy nguyên transitive dependency và quản lý thay đổi có kiểm soát.
-6. Thiết kế quy trình nâng cấp bao phủ startup, module verification, documentation, Actuator, event publications, metrics và tracing.
+1. Explain a **BOM (Bill of Materials)** and distinguish between versions of build artifacts, frameworks, dependencies, and application modules.
+2. Choose the right **Spring Modulith release train** for the Spring Boot branch in use.
+3. Declare the Spring Boot BOM and Spring Modulith BOM in **Maven** or **Gradle** without pinning individual versions on each Modulith artifact.
+4. Separate compile/runtime/test/docs dependencies and distinguish module graph tooling from observability tooling.
+5. Inspect the **actually resolved versions**, trace transitive dependencies, and manage changes in a controlled manner.
+6. Design an upgrade workflow covering startup, module verification, documentation, Actuator, event publications, metrics, and tracing.
 
-> Ví dụ phiên bản trong bài được kiểm tra theo tài liệu Spring vào **27/11/2026**: Spring Modulith **2.2.0** đã phát hành GA ngày 19/11/2026 và được xây dựng với Spring Boot **4.2** / Spring Framework **7.1**. Ví dụ dưới đây dùng **Spring Boot 4.2.0 + Spring Modulith 2.2.0** làm một cặp nhất quán. Với dự án vẫn ở Spring Boot 3.5, nên xem nhánh Spring Modulith 1.4.x tương ứng trước khi chọn phiên bản; không sao chép máy móc cấu hình 2.2 vào ứng dụng Boot 3.
+> Version examples in this lesson were verified against Spring documentation on **2026-11-27**: Spring Modulith **2.2.0** reached GA on 2026-11-19 and is built against Spring Boot **4.2** / Spring Framework **7.1**. The examples below use **Spring Boot 4.2.0 + Spring Modulith 2.2.0** as a consistent pair. For projects still on Spring Boot 3.5, check the corresponding Spring Modulith 1.4.x branch before selecting versions; do not mechanically copy 2.2 configuration into a Boot 3 application.
 
-## 2. Phân biệt bốn khái niệm “version”
+## 2. Distinguishing Four Meanings of "Version"
 
-Từ “version module” có nhiều ý nghĩa khác nhau trong hệ sinh thái Java:
+The term "module version" carries several meanings in the Java ecosystem:
 
-| Khái niệm | Ví dụ | Ai quản lý? | Tác động |
+| Concept | Example | Managed by | Impact |
 | --- | --- | --- | --- |
-| Phiên bản Spring Boot | 4.2.0 | Parent POM / Boot Gradle plugin / Boot BOM | Spring Framework, Spring Data, Micrometer, thư viện được Boot kiểm thử |
-| Phiên bản Spring Modulith | 2.2.0 | `spring-modulith-bom` | API/core/docs/actuator/events/observability của Modulith |
-| Phiên bản artifact ứng dụng | `shop-app:1.8.0` | `project.version`, POM, CI/CD | Artifact hoặc container image được phát hành |
-| Phiên bản API/domain event của module | `OrderPlacedV2`, `orders-api:2.0` nếu tách JAR | Hợp đồng ứng dụng do nhóm phát triển kiểm soát | Tương thích với listener, dữ liệu đã lưu, hệ thống tích hợp |
+| Spring Boot version | 4.2.0 | Parent POM / Boot Gradle plugin / Boot BOM | Spring Framework, Spring Data, Micrometer, Boot-tested libraries |
+| Spring Modulith version | 2.2.0 | `spring-modulith-bom` | Modulith API/core/docs/actuator/events/observability |
+| Application artifact version | `shop-app:1.8.0` | `project.version`, POM, CI/CD | Released artifact or container image |
+| Module API/domain event version | `OrderPlacedV2`, `orders-api:2.0` if split into a JAR | Application contract controlled by the development team | Compatibility with listeners, persisted data, external integrations |
 
-**Spring Modulith application module** mặc định là ranh giới kiến trúc phát hiện qua package trong cùng ứng dụng. Nó **không bắt buộc** là một Maven/Gradle subproject và **không tự có một số phiên bản độc lập** chỉ vì là application module.
+By default, a **Spring Modulith application module** is an architectural boundary detected via packages within the same application. It is **not required** to be a Maven/Gradle subproject and **does not automatically carry an independent version number** merely by being an application module.
 
-Ví dụ package:
+Package example:
 
 ~~~text
 com.example.shop
@@ -55,20 +55,20 @@ com.example.shop
     └── internal/...
 ~~~
 
-Tất cả các package trên có thể cùng nằm trong artifact `shop-app:1.8.0`, cùng một classpath và một bộ Spring Modulith runtime. Nếu tách thành nhiều Gradle/Maven module, đó là quyết định **tổ chức build và phân phối artifact**, không phải điều kiện bắt buộc của Spring Modulith.
+All packages above can live inside the same `shop-app:1.8.0` artifact, sharing a single classpath and one Spring Modulith runtime. Splitting them into separate Gradle/Maven modules is a decision about **build organization and artifact distribution**, not a requirement of Spring Modulith.
 
-## 3. BOM làm gì và không làm gì?
+## 3. What Does a BOM Do and Not Do?
 
-**BOM (Bill of Materials)** là một POM khai báo tập phiên bản thư viện được quản lý. Khi dự án import BOM, dependency phù hợp có thể được khai báo **không cần viết version ngay trên dependency**.
+A **BOM (Bill of Materials)** is a POM declaring a managed set of library versions. Once a project imports the BOM, managed dependencies can be declared **without specifying a version directly on each dependency**.
 
-Ví dụ nguyên tắc:
+Conceptual illustration:
 
 ~~~text
 Spring Boot dependency management
  ├── Spring Framework
  ├── Spring Data
  ├── Micrometer / Tracing
- ├── Jackson và các thư viện khác
+ ├── Jackson and other libraries
  └── Spring Boot starters
 
 Spring Modulith BOM
@@ -81,51 +81,51 @@ Spring Modulith BOM
  └── spring-modulith-docs
 ~~~
 
-Hai BOM giải quyết **hai phạm vi**: Boot quản lý nền tảng Spring/third-party, Modulith giữ các artifact Modulith đồng bộ trong một release train.
+The two BOMs cover **two distinct scopes**: Boot manages the Spring/third-party platform, while Modulith keeps Modulith artifacts synchronized within a release train.
 
-### BOM không phải là một dependency runtime
+### A BOM Is Not a Runtime Dependency
 
-Khi import `spring-modulith-bom`, chúng ta **chưa thêm** Module Actuator, documentation generator hoặc event registry vào ứng dụng. Muốn dùng một tính năng, vẫn phải khai báo dependency artifact tương ứng.
+Importing `spring-modulith-bom` **does not add** the Modulith Actuator, documentation generator, or event registry to the application. To use a feature, you must still declare the corresponding dependency artifact.
 
-BOM cũng **không**:
+A BOM also **does not**:
 
-- Tự ép mọi dependency về đúng version trong mọi công cụ và mọi tình huống.
-- Tự tạo bảng database hoặc migration cho event publication registry.
-- Bảo đảm code cũ tương thích API khi nâng cấp major version.
-- Chứng minh hai Spring Boot/Spring Modulith release train tương thích với nhau.
-- Tự sinh module graph, mở endpoint Actuator hoặc cấu hình OTLP exporter.
+- Force every dependency to the exact version in every tool and every scenario.
+- Create database tables or migrations for the event publication registry.
+- Guarantee backwards API compatibility across a major version upgrade.
+- Prove that two Spring Boot / Spring Modulith release trains are compatible with each other.
+- Automatically generate module graphs, expose Actuator endpoints, or configure an OTLP exporter.
 
-Sau khi import BOM, vẫn cần xem **dependency resolution** để biết phiên bản thực tế. Riêng Gradle native `platform(...)` thường dùng version constraints có thể được điều chỉnh bởi dependency graph; `enforcedPlatform(...)` ép chặt hơn và có tác động đến các consumer nếu xuất bản thư viện.
+After importing a BOM, always inspect **dependency resolution** to confirm the actual resolved versions. Specifically, Gradle native `platform(...)` creates version constraints that can still be adjusted by the dependency graph; `enforcedPlatform(...)` enforces stricter constraints and affects consumers if you publish a library.
 
-## 4. Chọn cặp Spring Boot và Spring Modulith
+## 4. Selecting the Spring Boot and Spring Modulith Pair
 
-Trước khi sửa POM/Gradle, xác định phiên bản Spring Boot hiện tại và nhánh Modulith mà tài liệu chính thức xác nhận tương thích.
+Before editing POM/Gradle files, identify your current Spring Boot version and the Modulith branch confirmed compatible by official documentation.
 
-| Nhánh tham khảo | Nền tảng tương ứng | Khi nào cân nhắc? |
+| Reference branch | Corresponding platform | When to consider |
 | --- | --- | --- |
-| Spring Modulith **1.4.x** | Được biên dịch với **Spring Boot 3.5**; tài liệu nhánh 1.4 còn liệt kê kiểm thử với các dòng Boot 3.x | Dự án duy trì Spring Boot 3.x |
-| Spring Modulith **2.0.x** | Thế hệ chuyển sang **Spring Boot 4.0**, Spring Framework 7 | Dự án ở Boot 4.0 và chưa nâng cao hơn |
-| Spring Modulith **2.1.x** | Thế hệ Spring Boot 4, phát hành sau 2.0; xác nhận ma trận release phù hợp | Dự án đang theo release train 2.1 |
-| Spring Modulith **2.2.0** | Bản GA 19/11/2026, build với **Spring Boot 4.2 / Framework 7.1** | Ví dụ mới trong bài; đánh giá migration trước khi nâng cấp |
+| Spring Modulith **1.4.x** | Compiled against **Spring Boot 3.5**; 1.4 docs also list testing across Boot 3.x lines | Projects maintaining Spring Boot 3.x |
+| Spring Modulith **2.0.x** | Generation moving to **Spring Boot 4.0**, Spring Framework 7 | Projects on Boot 4.0 not yet upgrading higher |
+| Spring Modulith **2.1.x** | Spring Boot 4 generation, released after 2.0; check matching release matrix | Projects tracking the 2.1 release train |
+| Spring Modulith **2.2.0** | GA release 2026-11-19, built with **Spring Boot 4.2 / Framework 7.1** | New example in this lesson; evaluate migration before upgrading |
 
-Đây là thông tin định hướng theo **thời điểm bài viết**, không phải phép ánh xạ đảm bảo tất cả phiên bản patch đều tương thích. Với bất kỳ bản cụ thể nào, cần đọc compatibility matrix, release notes và dependency tree của chính bản đó.
+This guidance reflects the **date of writing**, not a mapping guaranteeing every patch version is compatible. For any specific version, read its compatibility matrix, release notes, and dependency tree.
 
-**Quy tắc chọn version:**
+**Version selection rules:**
 
-1. Chốt Spring Boot release train được hỗ trợ và runtime JDK phù hợp.
-2. Chọn một Spring Modulith release train tương thích.
-3. Chốt **một** phiên bản Spring Modulith BOM cho toàn ứng dụng.
-4. Để Boot quản lý các thư viện Spring Framework/Data/Micrometer được Boot hỗ trợ.
-5. Tránh gắn version riêng vào `spring-modulith-docs`, `spring-modulith-observability-core` hoặc `spring-modulith-starter-test` khi đã có BOM.
-6. Trước khi tăng major/minor, xem release notes, migration, thay đổi về events/observability và schema lưu bền.
+1. Lock a supported Spring Boot release train and an appropriate runtime JDK.
+2. Pick a compatible Spring Modulith release train.
+3. Pin **one** Spring Modulith BOM version for the entire application.
+4. Let Boot manage Boot-supported Spring Framework/Data/Micrometer libraries.
+5. Avoid pinning separate versions on `spring-modulith-docs`, `spring-modulith-observability-core`, or `spring-modulith-starter-test` when a BOM is already imported.
+6. Before bumping major/minor versions, review release notes, migration guides, events/observability changes, and persistence schemas.
 
-> Không trộn trực tiếp Spring Modulith 1.x với 2.x trong cùng classpath. Nâng từ Boot 3/Modulith 1.x sang Boot 4/Modulith 2.x là một đợt thay đổi nền tảng có thể ảnh hưởng API, auto-configuration, serialization và integration tests.
+> Do not mix Spring Modulith 1.x and 2.x directly on the same classpath. Upgrading from Boot 3/Modulith 1.x to Boot 4/Modulith 2.x is a platform transition that can affect APIs, auto-configuration, serialization, and integration tests.
 
-## 5. Maven: khai báo một phiên bản Modulith ở một nơi
+## 5. Maven: Declaring One Modulith Version in One Place
 
-### 5.1. Ứng dụng dùng Spring Boot parent POM
+### 5.1. Application Using the Spring Boot Parent POM
 
-Đoạn `pom.xml` dưới đây là **cấu hình mẫu dành cho Boot 4.2.0 / Modulith 2.2.0**, tập trung vào phần quản lý phiên bản:
+The `pom.xml` snippet below is a **sample configuration for Boot 4.2.0 / Modulith 2.2.0**, focused on version management:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -188,16 +188,16 @@ Trước khi sửa POM/Gradle, xác định phiên bản Spring Boot hiện tạ
 </project>
 ~~~
 
-Nếu ứng dụng không kế thừa Spring Boot parent, có thể import BOM `org.springframework.boot:spring-boot-dependencies` trong `dependencyManagement`, sau đó import Spring Modulith BOM cùng nhánh. Khi này phải tự quản lý plugin Maven cần thiết vì import BOM **không** có toàn bộ hành vi plugin management của Boot parent.
+If the application does not inherit from the Spring Boot parent, import the `org.springframework.boot:spring-boot-dependencies` BOM inside `dependencyManagement`, then import the matching Spring Modulith BOM. In that setup, you must manage required Maven plugins yourself because importing a BOM **does not** bring in the full plugin management behavior of the Boot parent.
 
-Trong ví dụ, `spring-modulith-starter-insight` cung cấp tích hợp **Modulith Actuator + Modulith observability** cùng starter Actuator cơ bản. Để xuất trace tới hệ thống ngoài (OTLP/Zipkin) vẫn cần tracing bridge/exporter và cấu hình pipeline phù hợp với Spring Boot version.
+In this example, `spring-modulith-starter-insight` integrates **Modulith Actuator + Modulith observability** alongside the base Actuator starter. Exporting traces to external systems (OTLP/Zipkin) still requires a tracing bridge/exporter and pipeline configuration compatible with the Spring Boot version.
 
-### 5.2. Vì sao đặt version ở properties?
+### 5.2. Why Place the Version in Properties?
 
-Khi tăng `spring-modulith.version` từ `2.2.0` lên một bản patch tương thích, chỉ cần sửa **một chỗ** và chạy bộ xác minh. Nếu từng dependency chứa version riêng, cấu hình dễ rơi vào tình trạng:
+When bumping `spring-modulith.version` from `2.2.0` to a compatible patch, you only edit **one place** and run the verification suite. If each dependency specifies its own version, the configuration easily falls into this state:
 
 ~~~xml
-<!-- Ví dụ SAI: Modulith artifacts bị lệch thế hệ -->
+<!-- WRONG example: Modulith artifacts from mismatched generations -->
 <dependency>
     <groupId>org.springframework.modulith</groupId>
     <artifactId>spring-modulith-starter-core</artifactId>
@@ -211,11 +211,11 @@ Khi tăng `spring-modulith.version` từ `2.2.0` lên một bản patch tương 
 </dependency>
 ~~~
 
-Bản `docs` có thể gọi API cũ trong `core` mới, gây `NoSuchMethodError`, `ClassNotFoundException` hoặc lỗi plugin/test. Đây là **một ví dụ về rủi ro**, không khẳng định cặp artifact cụ thể này nhất định lỗi theo cùng một cách.
+The older `docs` artifact may invoke legacy APIs in the newer `core`, causing `NoSuchMethodError`, `ClassNotFoundException`, or plugin/test failures. This is **an illustration of the risk**, not a claim that this exact artifact pair always fails in the same way.
 
-### 5.3. Maven multi-module
+### 5.3. Multi-Module Maven
 
-Trong Maven reactor chứa nhiều module build:
+In a Maven reactor with multiple build modules:
 
 ~~~text
 shop-parent/pom.xml
@@ -224,17 +224,17 @@ shop-parent/shipping/pom.xml
 shop-parent/application/pom.xml
 ~~~
 
-Hãy đặt version Boot/Modulith và `dependencyManagement` ở **parent POM chung** mà các submodule thực sự kế thừa. Submodule chỉ khai báo artifact cần dùng và scope. Nếu một submodule không kế thừa parent, nó **không tự nhận BOM** chỉ vì nằm cạnh thư mục khác trong reactor.
+Place Boot/Modulith versions and `dependencyManagement` in the **shared parent POM** that submodules actually inherit from. Submodules only declare the artifacts and scopes they need. If a submodule does not inherit from the parent, it **does not receive the BOM** merely by sitting next to other directories in the reactor.
 
-Maven `dependencyManagement` của parent giúp các submodule đồng bộ, nhưng version của chính artifact `orders` hay `shipping` vẫn là quyết định về phát hành ứng dụng/library. Nếu một public API module được xuất bản thành JAR dùng ngoài ứng dụng, cần quản lý semantic versioning cho API đó riêng.
+The parent's Maven `dependencyManagement` keeps submodules aligned, whereas the version of the `orders` or `shipping` artifact itself remains an application/library release decision. If a public API module is published as a JAR consumed outside the application, manage semantic versioning for that API separately.
 
-## 6. Gradle: hai cách import BOM, chọn một chiến lược
+## 6. Gradle: Two Ways to Import a BOM—Pick One Strategy
 
-Spring Boot Gradle hỗ trợ hai đường chính: plugin `io.spring.dependency-management` hoặc Gradle native BOM support qua `platform(...)`. Có thể chọn **một** cách để quản lý dependency rõ ràng, nhất quán.
+Spring Boot Gradle supports two main approaches: the `io.spring.dependency-management` plugin or Gradle native BOM support via `platform(...)`. Choose **one** approach to manage dependencies clearly and consistently.
 
-### 6.1. Cách A — dependency-management plugin
+### 6.1. Approach A — Dependency-Management Plugin
 
-Ví dụ `build.gradle` (Groovy DSL):
+Example `build.gradle` (Groovy DSL):
 
 ~~~groovy
 plugins {
@@ -263,9 +263,9 @@ dependencies {
 }
 ~~~
 
-Khi áp dụng plugin dependency management cùng Spring Boot plugin, Boot BOM được import tự động theo phiên bản Boot plugin. `springModulithVersion` là **một** điểm điều chỉnh cho BOM Modulith. Ví dụ version plugin minh họa theo tài liệu Spring Boot 4.2; khi áp dụng vào build thực tế, xác nhận phiên bản Gradle/plugin được hỗ trợ.
+When applying the dependency management plugin alongside the Spring Boot plugin, the Boot BOM is automatically imported matching the Boot plugin version. `springModulithVersion` serves as the **single** control point for the Modulith BOM. The plugin versions shown reflect Spring Boot 4.2 documentation; in a real build, verify supported Gradle and plugin versions.
 
-### 6.2. Cách B — Gradle native `platform`
+### 6.2. Approach B — Gradle Native `platform`
 
 ~~~groovy
 plugins {
@@ -293,9 +293,9 @@ dependencies {
 }
 ~~~
 
-Ở biến thể này, Boot version xuất hiện trong plugin và BOM, vì vậy **phải tăng đồng bộ** khi nâng cấp. Có thể trích version vào `gradle.properties` hoặc version catalog để không phải nhập hai chỗ, nhưng phải hiểu rằng Gradle plugin version và platform version là **hai cơ chế cấu hình khác nhau**.
+In this variant, the Boot version appears in both the plugin and the BOM, so **they must be bumped together** when upgrading. You can extract versions into `gradle.properties` or a version catalog to avoid typing them twice, while keeping in mind that the Gradle plugin version and the platform version are **two separate configuration mechanisms**.
 
-`platform` tạo **version constraints**, không nhất thiết khóa tuyệt đối các version trong mọi dependency graph. Khi có conflict, sử dụng:
+`platform` creates **version constraints** rather than strictly locking versions across every dependency graph. When conflicts arise, run:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -303,11 +303,11 @@ dependencies {
   --dependency org.springframework.modulith
 ~~~
 
-để kiểm tra **selected version** và nguyên nhân lựa chọn. Chỉ dùng `enforcedPlatform` khi hiểu tác động: nó áp các ràng buộc mạnh hơn và có thể ảnh hưởng downstream consumers của library được publish.
+to inspect the **selected version** and why it was chosen. Use `enforcedPlatform` only when you understand its impact: it applies stronger constraints and can affect downstream consumers of a published library.
 
-### 6.3. Multi-project Gradle
+### 6.3. Multi-Project Gradle
 
-Trong project có các subproject:
+In a project with subprojects:
 
 ~~~text
 settings.gradle
@@ -317,53 +317,53 @@ orders/build.gradle
 shipping/build.gradle
 ~~~
 
-Cần bảo đảm **từng subproject cần dùng thư viện** đều nhận được dependency management tương ứng (qua convention plugin chung hoặc khai báo `platform` trong configuration phù hợp). Chỉ đặt `platform` ở root project mà các subproject không sử dụng sẽ không tự quản lý phiên bản cho chúng.
+Ensure **every subproject using the libraries** receives the appropriate dependency management (via a shared convention plugin or declaring `platform` in the relevant configurations). Declaring `platform` only on the root project does not automatically manage versions for subprojects that do not apply it.
 
-Nếu `orders` và `shipping` chỉ là *application modules* được phát hiện qua package, **không cần** tách thành Gradle subproject vì lý do version; tổ chức build dựa trên nhu cầu thực tế.
+If `orders` and `shipping` are solely *application modules* detected by package, there is **no need** to split them into Gradle subprojects for versioning reasons; structure the build around actual engineering needs.
 
-## 7. Chọn artifact đúng mục đích và đúng scope
+## 7. Choosing Artifacts for the Right Purpose and Scope
 
-Spring Modulith là bộ thư viện theo tính năng; không phải tất cả artifact đều cần nằm trên production classpath.
+Spring Modulith is organized into feature-based libraries; not every artifact belongs on the production classpath.
 
-| Nhu cầu | Artifact tiêu biểu | Scope thường dùng | Vì sao |
+| Need | Typical artifact | Typical scope | Why |
 | --- | --- | --- | --- |
-| Hạ tầng/application module runtime cơ bản | `spring-modulith-starter-core` | `implementation` / compile | API và hạ tầng nền |
-| Module graph, verification trong test | Core API + `spring-modulith-starter-test` | Test | Kiểm tra ranh giới package và bootstrap module |
-| Sinh tài liệu module graph / canvas | `spring-modulith-docs` | Test | `Documenter` thường chạy trong test/build |
-| Expose graph module qua Actuator + observability | `spring-modulith-starter-insight` | Runtime | Tiện ích gộp Actuator và Modulith observation |
-| Chỉ expose module Actuator | `spring-modulith-actuator` cùng Boot Actuator | Runtime | Dùng khi không muốn starter Insight |
-| Chỉ instrument interaction | `spring-modulith-observability-core` | Runtime | Instrument module boundaries; với tùy biến metric có thể cần API ở compile scope |
-| Tùy biến event metrics/observability | `spring-modulith-observability-api` | Compile/implementation | API customization khi ứng dụng gọi trực tiếp |
-| Event publication registry dùng JDBC | `spring-modulith-starter-jdbc` | Compile/implementation | Registry + storage/serializer theo mô hình JDBC |
-| Event publication registry dùng JPA | `spring-modulith-starter-jpa` | Compile/implementation | Lựa chọn khác cho persistent publication |
-| Trace export ngoài tiến trình | Micrometer tracing bridge + exporter được Boot hỗ trợ | Runtime/implementation theo API sử dụng | Nối Observation tới OTLP/Zipkin/collector |
-| Prometheus | `micrometer-registry-prometheus` | Runtime | Cung cấp metric endpoint/export tương ứng |
+| Core application module runtime infrastructure | `spring-modulith-starter-core` | `implementation` / compile | Core API and foundational infrastructure |
+| Module graph and verification in tests | Core API + `spring-modulith-starter-test` | Test | Verifies package boundaries and module bootstrapping |
+| Generating module graph / canvas documentation | `spring-modulith-docs` | Test | `Documenter` typically runs during test/build |
+| Exposing module graph via Actuator + observability | `spring-modulith-starter-insight` | Runtime | Convenient bundle of Actuator and Modulith observation |
+| Exposing module Actuator only | `spring-modulith-actuator` with Boot Actuator | Runtime | Used when the Insight starter is not desired |
+| Instrumenting interactions only | `spring-modulith-observability-core` | Runtime | Instruments module boundaries; metric customization may need API at compile scope |
+| Customizing event metrics/observability | `spring-modulith-observability-api` | Compile/implementation | Customization API when invoked directly by application code |
+| Event publication registry using JDBC | `spring-modulith-starter-jdbc` | Compile/implementation | Registry + storage/serializer for the JDBC model |
+| Event publication registry using JPA | `spring-modulith-starter-jpa` | Compile/implementation | Alternative for persistent publication |
+| Out-of-process trace export | Micrometer tracing bridge + Boot-supported exporter | Runtime/implementation per API usage | Connects Observation to OTLP/Zipkin/collector |
+| Prometheus | `micrometer-registry-prometheus` | Runtime | Provides Prometheus metric endpoint/export |
 
-Bảng là **hướng dẫn chọn dependency**. Tên artifact, cách starter kéo transitive dependencies và scope có thể đổi giữa release train; tham khảo Appendix “Spring Modulith modules” của đúng phiên bản dự án.
+This table serves as a **dependency selection guide**. Artifact names, transitive dependencies pulled by starters, and scopes may vary across release trains; consult the "Spring Modulith modules" Appendix for your exact project version.
 
-### 7.1. Những lỗi thường gặp khi khai báo scope
+### 7.1. Common Scope Mistakes
 
-**Sai thứ nhất — chỉ thêm `docs` vào runtime:** sinh module graph thường là tác vụ build/test. Đưa thư viện tài liệu vào production không tự tạo sơ đồ, lại làm nặng classpath.
+**Mistake 1 — putting `docs` on runtime only:** generating the module graph is normally a build/test task. Shipping the documentation library in production does not generate diagrams automatically and bloats the classpath.
 
-**Sai thứ hai — chỉ thêm `actuator` vào test:** test có thể kiểm tra kiến trúc, nhưng instance production không có endpoint Modulith nếu thiếu runtime dependency.
+**Mistake 2 — putting `actuator` in test only:** tests may verify architecture, but production instances will lack the Modulith endpoint without the runtime dependency.
 
-**Sai thứ ba — thêm Insight và cả hai nhánh riêng không cần thiết:** starter Insight đã đưa Actuator và observability support theo hướng dẫn chính thức. Trước khi thêm từng artifact một lần nữa, hãy xem dependency graph và tránh cấu hình trùng lặp.
+**Mistake 3 — adding Insight alongside redundant standalone artifacts:** the Insight starter already brings in Actuator and observability support per the official guide. Inspect the dependency graph before adding individual artifacts again to avoid duplicate configuration.
 
-**Sai thứ tư — quên tracing bridge/exporter:** module observation có thể tạo span nội bộ nhưng không đồng nghĩa collector đã nhận trace; phải cấu hình Micrometer Tracing và kênh xuất cho Boot version hiện tại.
+**Mistake 4 — forgetting the tracing bridge/exporter:** module observation can create internal spans without a collector ever receiving traces; you must configure Micrometer Tracing and the export pipeline for your Spring Boot version.
 
-**Sai thứ năm — tưởng BOM cài sẵn JDBC registry:** chỉ import BOM không tạo implementation storage hoặc schema cho registry.
+**Mistake 5 — assuming the BOM pre-installs the JDBC registry:** importing the BOM alone does not add storage implementations or registry schemas.
 
-### 7.2. Sự khác nhau giữa artifact Modulith 1.x và 2.x
+### 7.2. Artifact Differences Between Modulith 1.x and 2.x
 
-Trong tài liệu Spring Modulith 1.4, artifact `spring-modulith-observability` dùng cho instrumentation trực tiếp. Trong dòng 2.2, tài liệu mô tả `spring-modulith-observability-core` và `spring-modulith-observability-api`, hoặc chọn `spring-modulith-starter-insight`.
+In Spring Modulith 1.4 documentation, `spring-modulith-observability` is used for direct instrumentation. In the 2.2 line, the documentation describes `spring-modulith-observability-core` and `spring-modulith-observability-api`, or choosing `spring-modulith-starter-insight`.
 
-Điều này minh họa vì sao không nên sao chép tên artifact từ một tutorial thuộc release train khác. Khi nâng cấp, **đọc tài liệu được version hóa** và xem starter trong BOM mới trước khi sửa dependency.
+This illustrates why you should not copy artifact coordinates from a tutorial targeting a different release train. When upgrading, **read versioned documentation** and inspect the starters in the new BOM before changing dependencies.
 
-## 8. BOM và version liên quan đến module graph như thế nào?
+## 8. How Do BOMs and Versions Relate to the Module Graph?
 
-Module graph thể hiện quan hệ giữa các **application module**. Công cụ phân tích thường chạy ở **test/build time**, còn module Actuator phải ở **runtime classpath** nếu muốn xem kiến trúc ở instance đang chạy.
+The module graph captures relationships between **application modules**. Analysis tools typically run at **test/build time**, whereas the Modulith Actuator must be on the **runtime classpath** to inspect architecture on a running instance.
 
-Ví dụ kiểm tra kiến trúc và sinh tài liệu:
+Example of architecture verification and documentation generation:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -385,21 +385,21 @@ class ModuleDocumentationTests {
 }
 ~~~
 
-`ShopApplication` là class entrypoint giả định. Dependency `spring-modulith-docs` phải có trong test classpath khi sử dụng `Documenter`; kết quả được sinh ra ở build folder theo cấu hình Spring Modulith.
+`ShopApplication` is an illustrative entrypoint class. The `spring-modulith-docs` dependency must be present on the test classpath when using `Documenter`; output is written to the build directory according to Spring Modulith configuration.
 
-Khi nâng phiên bản Modulith, cần so sánh:
+When upgrading Modulith, compare:
 
-- `ApplicationModules.verify()` còn chạy và báo cấu trúc đúng không?
-- Package nào được phát hiện là module, có thay đổi quy tắc detection không?
-- Module graph/canvas có thêm hoặc mất ranh giới, dependency, event listener nào không?
-- File tài liệu sinh ra có còn cùng định dạng và vị trí mong đợi của pipeline không?
-- Actuator ở runtime có trả graph tương ứng với **cùng artifact commit** mà test đã xác nhận không?
+- Does `ApplicationModules.verify()` still run and report the expected structure?
+- Which packages are detected as modules—did detection rules change?
+- Did the module graph/canvas gain or lose any boundaries, dependencies, or event listeners?
+- Do generated documentation files keep the format and path expected by your pipeline?
+- Does runtime Actuator return a graph matching **the same commit artifact** verified by tests?
 
-**Graph là kiểm tra kiến trúc**, không phải trace runtime. Một thay đổi version có thể tác động khả năng phát hiện module hoặc cách documenter xuất tài liệu, nên phải đưa bài test graph vào quy trình nâng cấp chứ không chỉ kiểm tra ứng dụng startup.
+**The graph is an architectural check**, not a runtime trace. A version change can alter module detection or documenter output, so graph tests must be part of the upgrade process rather than checking application startup alone.
 
-## 9. BOM và version liên quan đến Actuator, metrics, tracing
+## 9. How BOMs and Versions Relate to Actuator, Metrics, and Tracing
 
-Luồng quan sát trong ứng dụng minh họa:
+Observability flow in a sample application:
 
 ~~~mermaid
 flowchart LR
@@ -412,20 +412,20 @@ flowchart LR
     A --> P[Actuator / Prometheus]
 ~~~
 
-Các thành phần thuộc nhiều nhóm phụ thuộc khác nhau:
+Components belong to different dependency groups:
 
-1. **Spring Modulith BOM:** quản lý artifact core, observability instrumentation và Actuator extension.
-2. **Spring Boot dependency management:** quản lý Boot starters, Spring Framework, Micrometer và nhiều thư viện phụ trợ theo bộ được Boot kiểm thử.
-3. **Phụ thuộc kênh xuất:** bridge/exporter/registry dành cho backend quan sát bạn chọn.
-4. **Cấu hình runtime:** sampling, endpoint collector, bảo mật Actuator và executor để context propagation có ích.
+1. **Spring Modulith BOM:** manages core artifacts, observability instrumentation, and Actuator extensions.
+2. **Spring Boot dependency management:** manages Boot starters, Spring Framework, Micrometer, and supporting libraries tested together by Boot.
+3. **Export channel dependencies:** bridge/exporter/registry for your chosen observability backend.
+4. **Runtime configuration:** sampling, collector endpoints, Actuator security, and executors so context propagation works effectively.
 
-Đừng cố sửa lỗi “không thấy trace” bằng cách đặt version mới nhất cho từng thư viện Micrometer. Trước hết kiểm tra: có span được tạo không, sampling có bật không, tracing bridge/exporter có xuất hiện trên runtime classpath không, collector có nhận dữ liệu không và backend có lưu được không.
+Do not try to fix "missing traces" by forcing the latest version on individual Micrometer libraries. First verify: are spans created, is sampling enabled, are the tracing bridge/exporter on the runtime classpath, is the collector receiving data, and is the backend storing it?
 
-### 9.1. Module Actuator
+### 9.1. Modulith Actuator
 
-Khi dùng Insight hoặc Modulith Actuator, ứng dụng có thể công bố endpoint `/actuator/modulith` nếu Actuator và endpoint được enable/expose phù hợp.
+With Insight or Modulith Actuator, the application can expose `/actuator/modulith` when Actuator and the endpoint are enabled and exposed.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 management:
@@ -435,73 +435,73 @@ management:
         include: health,info,metrics,modulith
 ~~~
 
-Endpoint cần được bảo vệ theo chính sách vận hành. Một lần ứng dụng khởi động thành công chưa chứng minh endpoint được expose; cần gọi endpoint thật và xem danh sách application module.
+Endpoints must be secured according to operational policy. Successful application startup alone does not prove an endpoint is exposed; invoke the actual endpoint and inspect the application module list.
 
-### 9.2. Event metrics
+### 9.2. Event Metrics
 
-Ở nhánh Modulith 2.2, tài liệu chính thức mô tả những metric liên quan đến event publication, ví dụ:
+In the Modulith 2.2 line, official documentation describes metrics related to event publication, such as:
 
-- `module.events.published`: bộ đếm publications.
-- `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`: bộ đếm theo từng loại event và module.
+- `module.events.published`: counter of publications.
+- `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`: counter per event type and module.
 
-Tên metric được chuẩn hóa khi xuất sang Prometheus hoặc hệ thống giám sát khác. Những metric này thuộc phiên bản/trang tài liệu cụ thể; khi nâng cấp, kiểm tra meter names và tags thực tế trước khi chỉnh dashboard.
+Metric names are normalized when exported to Prometheus or other monitoring systems. These metrics are tied to specific versions/documentation pages; when upgrading, verify actual meter names and tags before modifying dashboards.
 
-Không đặt `eventId`, `orderId` hoặc `traceId` làm metric label vì cardinality lớn. Có thể lưu chúng trong structured logs hoặc span attributes có chính sách dữ liệu thích hợp.
+Never put `eventId`, `orderId`, or `traceId` in metric labels due to high cardinality. Store those in structured logs or span attributes under an appropriate data policy.
 
-### 9.3. Context propagation
+### 9.3. Context Propagation
 
-Async listener chạy trên thread khác; khi thay đổi Spring Framework, Micrometer hoặc executor, hành vi truyền context có thể khác. Test cần đối chiếu:
+Async listeners execute on another thread; changing Spring Framework, Micrometer, or executors can alter context propagation behavior. Tests should verify:
 
-- Trace/span context trên thread request và thread listener.
-- Propagation qua `@Async`, executor và optional task decorator.
-- `eventId` còn ổn định qua retry/restart hay không.
-- Không vô tình truyền transaction hoặc security context ngoài chính sách.
+- Trace/span context on the request thread and listener thread.
+- Propagation across `@Async`, executors, and optional task decorators.
+- Whether `eventId` remains stable across retries/restarts.
+- That transaction or security context is not inadvertently propagated beyond policy.
 
-Trace span không thay thế bằng chứng publication đã completed. Version của runtime observability quan trọng, nhưng semantics completion còn phụ thuộc Spring Modulith events và transaction manager.
+A trace span does not replace proof that a publication completed. Runtime observability versions matter, yet completion semantics still depend on Spring Modulith events and the transaction manager.
 
-## 10. Nâng cấp event publication registry phải tính tới dữ liệu
+## 10. Upgrading the Event Publication Registry Must Account for Data
 
-Một application module có thể phát sự kiện trong transaction; listener ở module khác xử lý sau commit. Nếu dùng **persistent event publication registry**, publication đang chờ hoàn tất có thể được lưu bền, nên nâng cấp thư viện không chỉ là đổi dependency version.
+An application module can publish an event inside a transaction, with another module's listener handling it after commit. With a **persistent event publication registry**, pending publications may be persisted, so a library upgrade is more than bumping a dependency version.
 
 ~~~mermaid
 sequenceDiagram
     participant O as orders
     participant R as Publication registry
     participant L as shipping listener
-    O->>R: Ghi nhận publication
-    O->>O: Commit transaction nguồn
-    R-->>L: Listener nhận event sau commit
-    L->>L: Thực hiện side effect
-    L-->>R: Đánh dấu completion khi thành công
+    O->>R: Record publication
+    O->>O: Commit source transaction
+    R-->>L: Listener receives event after commit
+    L->>L: Execute side effect
+    L-->>R: Mark completion on success
 ~~~
 
-Sơ đồ là mô hình logic; thứ tự ghi và transaction cụ thể do implementation quyết định.
+This diagram is a logical model; exact write order and transaction boundaries depend on the implementation.
 
-### 10.1. Một thay đổi phiên bản đáng kiểm tra
+### 10.1. A Version Change Worth Testing
 
-Trong **Spring Modulith 2.2**, thông báo phát hành chính thức cho biết việc **đánh dấu event publication completed tham gia vào transaction của listener theo mặc định**. Nhờ đó, phần thay đổi nghiệp vụ của listener và việc ghi completion cùng thành công hoặc cùng rollback. Bản này cũng phân biệt publication **failed** với **abandoned**.
+In **Spring Modulith 2.2**, the official release announcement notes that **marking an event publication as completed participates in the listener's transaction by default**. As a result, the listener's business changes and the completion update commit or roll back together. This release also distinguishes **failed** publications from **abandoned** ones.
 
-Nếu ứng dụng cũ có monitoring/quy trình retry dựa trên trạng thái publication trước đây, cần đọc migration notes, xem lại các query và thử tình huống transaction rollback. Không giả định rằng event registry trong mọi bản Spring Modulith có cùng mô hình trạng thái.
+If an existing application has monitoring or retry workflows relying on prior publication statuses, read the migration notes, review queries, and test transaction rollback scenarios. Do not assume the event registry shares the exact same state model across every Spring Modulith release.
 
-### 10.2. Checklist nâng cấp registry
+### 10.2. Registry Upgrade Checklist
 
-- Xác nhận implementation registry đang dùng: JDBC, JPA, MongoDB hay giải pháp khác.
-- Kiểm tra schema initialization hoặc migration theo release target. Không sao chép SQL của release khác.
-- Xác nhận event serializer tương thích với payload đang lưu; lưu ý đổi cấu trúc record hoặc Jackson version.
-- Kiểm tra trạng thái publication chưa hoàn tất trước nâng cấp và cơ chế retry/resubmission.
-- Dùng test transaction fail tại thời điểm listener xử lý, sau đó kiểm tra side effect và completion.
-- Bảo đảm listener **idempotent**; completion bền vững không tự mang đến bảo đảm exactly-once.
-- Nếu triển khai rolling upgrade nhiều instance khác phiên bản, đánh giá khả năng cả hai cùng đọc/ghi cùng registry schema và event format.
+- Confirm the registry implementation in use: JDBC, JPA, MongoDB, or another backend.
+- Verify schema initialization or migrations for the target release. Do not copy SQL from another release.
+- Verify that the event serializer is compatible with stored payloads; watch for record structure changes or Jackson version bumps.
+- Check the status of incomplete publications from before the upgrade and review retry/resubmission mechanics.
+- Run a test that fails a transaction during listener execution, then inspect both side effects and completion state.
+- Ensure listeners are **idempotent**; persistent completion alone does not provide exactly-once delivery guarantees.
+- During rolling upgrades with instances running different versions, assess whether both can safely read/write the same registry schema and event format.
 
-**Ví dụ sự cố:** listener đã ghi yêu cầu giao hàng nhưng tiến trình dừng trước lúc trạng thái hoàn tất được lưu, sau đó publication được phát lại. Một listener idempotent và unique constraint theo event/business key giúp tránh hai yêu cầu giao hàng. Cách xử lý phải được xác nhận bằng test ở release target.
+**Incident example:** a listener wrote a shipping request, but the process terminated before completion was persisted, and the publication was later replayed. An idempotent listener paired with a unique constraint on the event/business key prevents duplicate shipping requests. This handling must be verified with tests against the target release.
 
-## 11. Xem version thực sự được resolve
+## 11. Inspecting Actually Resolved Versions
 
-Khai báo POM/Gradle thể hiện **ý định**, còn dependency tree thể hiện **kết quả** sau khi xét BOM, transitive dependencies và version constraints.
+POM/Gradle declarations express **intent**, whereas the dependency tree shows the **result** after applying BOMs, transitive dependencies, and version constraints.
 
-### 11.1. Với Maven
+### 11.1. With Maven
 
-Chạy trong dự án có cấu hình Maven:
+Run inside a Maven-configured project:
 
 ~~~bash
 ./mvnw help:effective-pom
@@ -510,43 +510,41 @@ Chạy trong dự án có cấu hình Maven:
 ./mvnw dependency:tree -Dincludes=org.springframework
 ~~~
 
-Lệnh `effective-pom` giúp xem dependency management đã kế thừa và plugin config; `dependency:tree` cho biết dependency được resolve và phạm vi hiện tại. Nếu dự án không có Maven Wrapper, dùng `mvn` với Maven phiên bản được hỗ trợ.
+`effective-pom` shows inherited dependency management and plugin configurations; `dependency:tree` reveals resolved dependencies and their current scopes. If the project has no Maven Wrapper, run `mvn` with a supported Maven version.
 
-Cần lưu ý `dependency:tree -Dincludes=org.springframework.modulith` lọc theo group; kiểm tra thêm toàn bộ tree khi cần tìm thư viện kéo transitive dependencies bất thường.
+Note that `dependency:tree -Dincludes=org.springframework.modulith` filters by group; inspect the full tree as well when tracking down libraries pulling unexpected transitive dependencies.
 
-### 11.2. Với Gradle
+### 11.2. With Gradle
 
 ~~~bash
-./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
-./gradlew dependencies --configuration testRuntimeClasspath
 ./gradlew dependencyInsight --configuration runtimeClasspath \
     --dependency spring-modulith-observability-core
 ./gradlew dependencyInsight --configuration runtimeClasspath \
     --dependency micrometer-tracing
 ~~~
 
-Trên Windows, dùng `gradlew.bat` hoặc cách gọi wrapper phù hợp shell. `dependencyInsight` giải thích vì sao một version được chọn, ví dụ do transitive dependency, platform constraint hoặc explicit version.
+On Windows, use `gradlew.bat` or the wrapper invocation appropriate for your shell. `dependencyInsight` explains why a version was selected—for example, due to a transitive dependency, platform constraint, or explicit declaration.
 
-### 11.3. Các dấu hiệu lệch cần phát hiện
+### 11.3. Drift Signals to Catch
 
-| Hiện tượng | Khả năng | Hướng kiểm tra |
+| Symptom | Likely cause | Where to inspect |
 | --- | --- | --- |
-| `NoSuchMethodError` / `NoClassDefFoundError` | Thư viện build và runtime không cùng thế hệ | Xem runtimeClasspath, transitive dependencies và version được resolve |
-| `Documenter` không tải được | Thiếu docs ở test scope hoặc API docs/core lệch | Xem testRuntimeClasspath, BOM và import |
-| Modulith Actuator không xuất hiện | Thiếu Insight/Actuator runtime hoặc endpoint không expose | Dependency tree và Actuator configuration |
-| Trace spans không ra backend | Thiếu bridge/exporter hoặc exporter config | Xem classpath, sampling và collector |
-| Registry không đọc được publication | Schema/serializer không còn phù hợp | Migration notes và dữ liệu fixture từ bản cũ |
-| Một module build dùng bản mới, submodule khác dùng bản cũ | BOM chỉ được khai báo ở một project | Xem effective POM hoặc từng Gradle subproject |
-| Test qua nhưng production lỗi | Dependency có ở test scope mà thiếu runtime scope | So sánh testRuntimeClasspath với runtimeClasspath |
+| `NoSuchMethodError` / `NoClassDefFoundError` | Build and runtime libraries from different generations | Check `runtimeClasspath`, transitive dependencies, and resolved versions |
+| `Documenter` fails to load | Missing `docs` in test scope or mismatched docs/core API | Check `testRuntimeClasspath`, BOM, and imports |
+| Modulith Actuator missing | Missing Insight/Actuator at runtime or unexposed endpoint | Dependency tree and Actuator configuration |
+| Trace spans missing in backend | Missing bridge/exporter or exporter configuration | Check classpath, sampling, and collector |
+| Registry cannot read publications | Schema/serializer no longer compatible | Migration notes and fixture data from previous version |
+| One build module uses new version, another uses old | BOM declared only in one project | Inspect effective POM or individual Gradle subprojects |
+| Tests pass but production fails | Dependency present in test scope but missing from runtime scope | Compare `testRuntimeClasspath` with `runtimeClasspath` |
 
-**Quy tắc thực tế:** chẩn đoán phải dựa trên classpath hoặc artifact đã deploy. IDE hiển thị một phiên bản không bảo đảm Docker image hoặc JAR production đang chạy đúng phiên bản đó.
+**Practical rule:** diagnose against the actual classpath or deployed artifact. An IDE displaying one version does not guarantee the production JAR or Docker image runs that same version.
 
-## 12. Quản lý phiên bản trong codebase nhiều module
+## 12. Version Management in Multi-Module Codebases
 
-Nếu ứng dụng có nhiều nhóm phát triển, việc thống nhất version cần được thực thi bằng build convention thay vì chỉ có hướng dẫn bằng văn bản.
+When an application spans multiple teams, version consistency should be enforced via build conventions rather than written guidelines alone.
 
-### Maven reactor
+### Maven Reactor
 
 ~~~text
 shop-parent (dependencyManagement)
@@ -556,9 +554,9 @@ shop-parent (dependencyManagement)
 └── application (parent = shop-parent)
 ~~~
 
-Parent quản lý Boot/Modulith versions. Các module không nên tự nâng Modulith theo lịch riêng nếu cuối cùng được đóng vào **một** ứng dụng. Nếu library khác dùng Spring Modulith API và được phát hành riêng, cần công bố những version được hỗ trợ rõ ràng.
+The parent manages Boot/Modulith versions. Modules should not upgrade Modulith on independent schedules if they are ultimately packaged into **one** application. If another library uses Spring Modulith APIs and is published separately, clearly document its supported versions.
 
-### Gradle multi-project
+### Gradle Multi-Project
 
 ~~~text
 settings.gradle
@@ -569,63 +567,63 @@ shipping/
 application/
 ~~~
 
-Dùng convention plugin ở `build-logic` hoặc cấu hình chung có chủ đích để inject cùng BOM cho các subproject cần sử dụng. Gradle version catalog (`libs.versions.toml`) có thể chứa version Boot plugin và Modulith BOM, nhưng **version catalog không tự áp dụng một platform**; mỗi project vẫn phải khai báo dependencies/convention phù hợp.
+Use a convention plugin in `build-logic` or deliberate shared configuration to apply the same BOM to all subprojects that need it. A Gradle version catalog (`libs.versions.toml`) can store the Boot plugin and Modulith BOM versions, but **a version catalog does not apply a platform automatically**; each project must still declare the appropriate dependencies/conventions.
 
-### Version của domain event
+### Domain Event Versions
 
-Một tên event như `OrderPlaced` là kiểu dữ liệu nghiệp vụ, không phải phiên bản thư viện. Nếu chỉ dùng Spring application events trong cùng JVM, producer và consumer thường được deploy cùng một artifact. Tuy nhiên, khi dùng persistent registry hoặc broker, **payload có thể sống qua nhiều lần triển khai**; đổi field/serializer có thể phá khả năng deserialize sự kiện cũ.
+An event name like `OrderPlaced` represents a business data type, not a library version. With in-JVM Spring application events, producer and consumer are usually deployed in the same artifact. With a persistent registry or broker, however, **payloads can outlive multiple deployments**; changing fields or serializers can break deserialization of older events.
 
-Có thể áp dụng chính sách:
+Recommended practices:
 
-1. Giữ event ID và contract ổn định trong một khoảng tương thích.
-2. Khi thay đổi không tương thích, dùng `OrderPlacedV2` hoặc schema version được công bố.
-3. Kiểm thử deserialize các publication đang tồn từ phiên bản trước.
-4. Chỉ loại bỏ consumer/serializer cũ khi đã xử lý hoặc chuyển đổi dữ liệu cũ.
-5. Không dùng mỗi phiên bản Spring Modulith làm phiên bản domain event.
+1. Keep event IDs and contracts stable within a compatibility window.
+2. For breaking changes, introduce `OrderPlacedV2` or an explicit schema version.
+3. Test deserialization of outstanding publications from the previous version.
+4. Remove old consumers/serializers only after legacy data has been processed or migrated.
+5. Never use the Spring Modulith library version as your domain event version.
 
-## 13. Quy trình nâng cấp có kiểm soát
+## 13. Controlled Upgrade Workflow
 
-Giả sử ứng dụng hiện dùng Spring Boot 3.5 và Spring Modulith 1.4, cần đánh giá chuyển sang Boot 4.2 và Modulith 2.2.
+Suppose an application currently runs Spring Boot 3.5 and Spring Modulith 1.4 and needs to evaluate upgrading to Boot 4.2 and Modulith 2.2.
 
 ~~~mermaid
 flowchart TD
-    A[Kiểm kê Boot/Modulith/JDK và dependencies] --> B[Đọc compatibility + release notes]
-    B --> C[Chọn target release train và BOM]
-    C --> D[Đổi BOM / plugin versions]
+    A[Inventory Boot/Modulith/JDK and dependencies] --> B[Read compatibility + release notes]
+    B --> C[Select target release train and BOM]
+    C --> D[Update BOM / plugin versions]
     D --> E[Resolve dependency tree]
     E --> F[Compile + tests + ApplicationModules.verify]
-    F --> G[So sánh module docs/graph]
-    G --> H[Kiểm thử events/registry/serialization]
-    H --> I[Deploy staging với backend thật]
-    I --> J[Actuator + metrics + tracing + listener test]
-    J --> K{Đạt acceptance criteria?}
-    K -- Có --> L[Phát hành theo quy trình]
-    K -- Không --> M[Điều tra, sửa, kiểm tra lại]
+    F --> G[Compare module docs/graph]
+    G --> H[Test events/registry/serialization]
+    H --> I[Deploy staging with real backend]
+    I --> J[Actuator + metrics + tracing + listener tests]
+    J --> K{Meets acceptance criteria?}
+    K -- Yes --> L[Release per standard process]
+    K -- No --> M[Investigate, fix, re-verify]
 ~~~
 
-### Trình tự đề xuất
+### Recommended Sequence
 
-**Bước 1 — kiểm kê hiện trạng.** Chốt phiên bản JDK, Boot, Modulith, Gradle/Maven, Micrometer, event registry implementation, database schema và release đang chạy. Lưu dependency tree cùng artifact/image digest làm baseline.
+**Step 1 — Inventory current state.** Record the running JDK, Boot, Modulith, Gradle/Maven, Micrometer, event registry implementation, database schema, and release versions. Save the dependency tree and artifact/image digest as a baseline.
 
-**Bước 2 — đánh giá tương thích.** Đọc release notes các bản trung gian và tài liệu version hóa. Với nâng cấp Boot major, xem thay đổi Spring Framework, Jakarta APIs, Jackson và auto-configuration. Với Modulith, chú ý module detection, docs, events, metrics và transaction completion.
+**Step 2 — Assess compatibility.** Read release notes for intermediate versions and versioned documentation. For a Boot major upgrade, check Spring Framework, Jakarta APIs, Jackson, and auto-configuration changes. For Modulith, pay attention to module detection, docs, events, metrics, and transaction completion.
 
-**Bước 3 — thay đổi một cách có kiểm soát.** Chỉ sửa một cặp version Boot + Modulith và các API cần migration, giảm số override thư viện. Đừng trộn thêm refactor nghiệp vụ không liên quan trong cùng đợt nếu không cần.
+**Step 3 — Make controlled changes.** Update only the Boot + Modulith version pair and required API migrations, minimizing library overrides. Avoid mixing unrelated business refactors into the same change when unnecessary.
 
-**Bước 4 — kiểm tra build graph.** Kiểm tra Maven effective POM / Gradle dependencyInsight. Mọi Modulith artifact trên runtime/test classpath phải tương thích, không tồn tại nhánh 1.x lẫn với 2.x.
+**Step 4 — Inspect the build graph.** Check Maven effective POM / Gradle dependencyInsight. Every Modulith artifact on runtime/test classpaths must align, with no 1.x artifacts mixed alongside 2.x.
 
-**Bước 5 — chạy kiểm tra kiến trúc.** `ApplicationModules.verify()`, module tests và sinh tài liệu. So sánh thay đổi module graph/canvas để phát hiện dependency bất thường do refactor hoặc thay đổi cách nhận diện.
+**Step 5 — Run architecture checks.** Run `ApplicationModules.verify()`, module tests, and documentation generation. Diff the module graph/canvas to catch unexpected dependencies caused by refactors or detection changes.
 
-**Bước 6 — kiểm tra events.** Thử phát event trong transaction, rollback, xử lý async, retry, restart với outstanding publications. Xác nhận schema, serializer, completion và idempotency.
+**Step 6 — Test events.** Test publishing events inside transactions, rollbacks, async handling, retries, and restarts with outstanding publications. Verify schema, serializer, completion, and idempotency.
 
-**Bước 7 — kiểm tra observability.** Mở `/actuator/modulith`, xem event metrics, trace module interaction, thử context propagation qua executor và xác nhận backend OTLP/Prometheus nhận dữ liệu thật.
+**Step 7 — Verify observability.** Inspect `/actuator/modulith`, check event metrics, trace module interactions, test context propagation across executors, and confirm real data reaches OTLP/Prometheus backends.
 
-**Bước 8 — phát hành.** Deploy cùng artifact được kiểm thử trên staging; lưu release report, kế hoạch rollback và xác định có cần migration dữ liệu không thể đảo ngược hay không.
+**Step 8 — Release.** Deploy the exact artifact tested on staging; retain the release report, rollback plan, and note whether any irreversible data migrations are involved.
 
-## 14. Một bài test kiểm chứng phiên bản theo góc nhìn Modulith
+## 14. A Verification Test Suite from the Modulith Perspective
 
-Một bộ kiểm thử tối thiểu gồm ba mặt:
+A minimal verification suite covers three facets:
 
-### Kiến trúc
+### Architecture
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -640,7 +638,7 @@ class ArchitectureTests {
 }
 ~~~
 
-### Tài liệu
+### Documentation
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -657,63 +655,63 @@ class DocumentationTests {
 }
 ~~~
 
-### Vận hành
+### Operations
 
-- Khởi động ứng dụng với phiên bản đã chọn trên staging.
-- Xác nhận `/actuator/modulith` hiển thị module và dependency như tài liệu đã sinh, nếu endpoint được bật.
-- Gửi một request phát `OrderPlaced`, đối chiếu eventId giữa publisher và listener.
-- Xác nhận log, event metrics và trace backend nhận tín hiệu, nhận thức rằng context async có thể tạo trace riêng.
-- Nếu có registry, kiểm tra publication được hoàn tất sau xử lý, lỗi listener không bị đánh dấu thành công và retry không nhân đôi side effect.
+- Start the application with the selected versions on staging.
+- Confirm `/actuator/modulith` displays modules and dependencies matching the generated documentation, if the endpoint is enabled.
+- Send a request that publishes `OrderPlaced`, correlating `eventId` between publisher and listener.
+- Confirm logs, event metrics, and the trace backend receive signals, noting that async contexts may produce separate traces.
+- If using a registry, verify publications are marked completed after processing, listener errors are not marked successful, and retries do not duplicate side effects.
 
-Hai test Java trên dùng `ShopApplication` giả định; cần project thực tế, JUnit và dependencies tương ứng. Chúng là ví dụ để đưa vào dự án, không phải một project Java hoàn chỉnh tự chạy.
+The two Java tests above use an illustrative `ShopApplication`; they require a real project, JUnit, and matching dependencies. They are examples to add to your project, not a standalone runnable Java project.
 
-## 15. Bài thực hành lựa chọn BOM
+## 15. Hands-On BOM Selection Exercise
 
-**Tình huống:** nhóm phát triển có ứng dụng đơn hàng với modules `orders`, `payments` và `shipping`. Ứng dụng cần phát tài liệu module graph trong CI, expose module Actuator ở staging, ghi event metrics và xuất trace qua OTLP.
+**Scenario:** a development team owns an order application with `orders`, `payments`, and `shipping` modules. The application must generate module graph documentation in CI, expose the Modulith Actuator in staging, record event metrics, and export traces via OTLP.
 
-### Phần A — cấu hình
+### Part A — Configuration
 
-Tạo **hai cấu hình độc lập** để so sánh trên nhánh thử nghiệm:
+Create **two independent configurations** to compare on an experimental branch:
 
-- Một cấu hình Maven với Spring Boot parent và import Modulith BOM.
-- Một cấu hình Gradle sử dụng native platforms hoặc dependency-management plugin.
+- A Maven setup with the Spring Boot parent and imported Modulith BOM.
+- A Gradle setup using native platforms or the dependency-management plugin.
 
-Khai báo starter core, Insight runtime, starter test và docs test. Nếu sử dụng event registry, chọn JDBC hoặc JPA phù hợp và bổ sung dependency. Chạy dependency tree để xác minh selected versions.
+Declare the core starter, Insight runtime, test starter, and docs test dependency. If using an event registry, choose JDBC or JPA as appropriate and add the dependency. Run the dependency tree to verify selected versions.
 
-### Phần B — đổi phiên bản có lỗi
+### Part B — Intentional Version Mismatch
 
-Giả lập một build cấu hình version `spring-modulith-docs` khác release train với core. Quan sát dependencyInsight/tree trước khi chạy test, sau đó sửa bằng BOM thống nhất. Mục đích là học **cách phát hiện và giải thích** lệch phiên bản, không cần cố tình đợi ứng dụng lỗi ở runtime.
+Simulate a build configuring `spring-modulith-docs` from a different release train than core. Inspect `dependencyInsight`/tree before running tests, then fix it with a unified BOM. The goal is to learn **how to detect and explain** version drift without waiting for a runtime failure.
 
-### Phần C — xác nhận các khả năng
+### Part C — Capability Verification
 
-Sinh graph, chạy module verification, kiểm tra Modulith Actuator. Gửi một event bất đồng bộ, xem metric publication và trace sau khi listener chạy. Thử có và không có context propagation để hiểu vì sao một event có thể xuất hiện trong nhiều trace.
+Generate the graph, run module verification, and inspect the Modulith Actuator. Emit an asynchronous event, inspect publication metrics, and check traces after the listener runs. Test with and without context propagation to understand why one event can appear across multiple traces.
 
-### Phần D — đánh giá nâng cấp
+### Part D — Upgrade Assessment
 
-Đọc release notes của Spring Modulith 2.2 và mô tả tác động của mặc định completion trong transaction listener, trạng thái failed/abandoned, version schema/serializer và chính sách retry. Đề xuất ma trận test trước khi chuyển artifact lên production.
+Read the Spring Modulith 2.2 release notes and describe the impact of default completion inside the listener transaction, failed/abandoned statuses, schema/serializer versions, and retry policies. Propose a test matrix before promoting the artifact to production.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Xác định rõ Spring Boot release train và Spring Modulith release train tương thích.
-- [ ] Có một nguồn quản lý version Modulith BOM duy nhất cho toàn ứng dụng.
-- [ ] Dependency compile/runtime/test/docs được khai báo phù hợp.
-- [ ] Runtime và test dependency tree cho thấy version Modulith thống nhất.
-- [ ] Không tự ghi đè Micrometer/Spring Framework versions nếu thiếu lý do và test tương thích.
-- [ ] `ApplicationModules.verify()` chạy, module documentation được sinh và có thể so sánh.
-- [ ] Actuator/module graph được kiểm tra trên instance đã deploy.
-- [ ] Metrics và traces được xác minh trên backend quan sát thực tế.
-- [ ] Nếu dùng registry, transaction completion/retry/serialization được kiểm tra với target release.
-- [ ] Có ghi nhận kết quả test, artifact digest, version và kế hoạch rollback.
+- [ ] Clearly identified compatible Spring Boot and Spring Modulith release trains.
+- [ ] Single source of truth for the Modulith BOM version across the entire application.
+- [ ] Compile/runtime/test/docs dependencies declared with appropriate scopes.
+- [ ] Runtime and test dependency trees show unified Modulith versions.
+- [ ] No manual overrides of Micrometer/Spring Framework versions without justification and compatibility tests.
+- [ ] `ApplicationModules.verify()` passes, and module documentation is generated and diffable.
+- [ ] Actuator/module graph verified on a deployed instance.
+- [ ] Metrics and traces verified in an actual observability backend.
+- [ ] If using a registry, transaction completion/retry/serialization verified against the target release.
+- [ ] Test results, artifact digest, versions, and rollback plan documented.
 
-## 16. Tài liệu tham khảo và cách tiếp tục kiểm tra phiên bản
+## 16. References and Ongoing Version Verification
 
-Các nguồn dưới đây là tài liệu chính thức nên kiểm tra **lại tại thời điểm nâng cấp**, vì release train và artifact có thể thay đổi:
+The official resources below should be checked **again at upgrade time**, as release trains and artifacts evolve:
 
-1. [Spring Modulith – Reference Documentation](https://docs.spring.io/spring-modulith/reference/): BOM, danh mục artifact và phiên bản chính thức.
-2. [Spring Modulith – Spring Boot Compatibility & Appendix](https://docs.spring.io/spring-modulith/reference/appendix.html): ma trận và danh mục cấu hình theo phiên bản.
-3. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, Actuator, module spans, event metrics.
-4. [Spring Modulith – Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): Documenter, module graph, Application Module Canvas.
-5. [Spring Boot – Dependency Management](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html): dependency-management plugin và Gradle native BOM.
-6. [Spring Modulith 2.2 GA – Release announcement (19/11/2026)](https://spring.io/blog/2026/11/19/spring-modulith-2-2-ga-2-1-3-and-2-0-10-released/): thay đổi completion, publication status và nền tảng.
+1. [Spring Modulith – Reference Documentation](https://docs.spring.io/spring-modulith/reference/): BOM, artifact catalog, and official versions.
+2. [Spring Modulith – Spring Boot Compatibility & Appendix](https://docs.spring.io/spring-modulith/reference/appendix.html): compatibility matrix and versioned configuration properties.
+3. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, Actuator, module spans, and event metrics.
+4. [Spring Modulith – Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): Documenter, module graph, and Application Module Canvas.
+5. [Spring Boot – Dependency Management](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html): dependency-management plugin and Gradle native BOM.
+6. [Spring Modulith 2.2 GA – Release announcement (2026-11-19)](https://spring.io/blog/2026/11/19/spring-modulith-2-2-ga-2-1-3-and-2-0-10-released/): completion changes, publication statuses, and platform baseline.
 
-**Kết quả mong đợi:** nhóm phát triển kiểm soát được phiên bản Spring Boot, Spring Modulith và các thư viện quan sát như một bộ tương thích; module graph, Actuator, event metrics, tracing và publication registry tiếp tục hoạt động đúng sau nâng cấp, đồng thời mọi thay đổi được chứng minh bằng dependency tree và kiểm thử trên môi trường thật.
+**Expected outcome:** the development team manages Spring Boot, Spring Modulith, and observability libraries as one compatible suite; the module graph, Actuator, event metrics, tracing, and publication registry continue functioning properly after upgrades, with every change backed by dependency trees and real-environment testing.

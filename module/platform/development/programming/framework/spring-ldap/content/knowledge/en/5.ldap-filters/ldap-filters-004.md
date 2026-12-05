@@ -1,58 +1,58 @@
-# Greater-than-or-equal và less-than-or-equal filter trong LDAP
+# Greater-Than-or-Equal and Less-Than-or-Equal Filters in LDAP
 
-## 1. Khi nào cần lọc dữ liệu theo khoảng?
+## 1. When do you need range-based filtering?
 
-Một ứng dụng dùng **Spring LDAP** thường tìm entry theo điều kiện bằng nhau, chẳng hạn `(uid=alice)`. Tuy nhiên, nhiều bài toán cần xác định **ngưỡng dưới**, **ngưỡng trên** hoặc một **khoảng giá trị**:
+An application using **Spring LDAP** commonly finds entries with equality conditions, such as `(uid=alice)`. However, many use cases require specifying a **lower bound**, an **upper bound**, or a **value range**:
 
-- Tìm tài khoản được tạo từ một thời điểm nhất định.
-- Liệt kê những entry được cập nhật trước một mốc thời gian phục vụ kiểm tra vận hành.
-- Lọc một thuộc tính số có quy tắc so sánh thứ tự, nếu schema thư mục hỗ trợ.
-- Kết hợp điều kiện khoảng với `objectClass`, trạng thái tài khoản hoặc một nhánh OU cụ thể.
+- Finding accounts created on or after a specific timestamp.
+- Listing entries modified before a given cutoff time for operational auditing.
+- Filtering a numeric attribute that has an ordering matching rule, if supported by the directory schema.
+- Combining a range condition with `objectClass`, account status, or a specific OU branch.
 
-LDAP cung cấp hai phép so sánh thứ tự trong cú pháp **search filter**:
+LDAP provides two ordering comparison operators in **search filter** syntax:
 
 ```ldap
 (attribute>=value)
 (attribute<=value)
 ```
 
-Trong đó `>=` là **greater-than-or-equal** (lớn hơn hoặc bằng), còn `<=` là **less-than-or-equal** (nhỏ hơn hoặc bằng). Cả hai **bao gồm** giá trị biên. Đây là toán tử của LDAP filter, không phải cú pháp của DN, Java hay SQL.
+Here `>=` is **greater-than-or-equal**, and `<=` is **less-than-or-equal**. Both are **inclusive** of the boundary value. These are LDAP filter operators, not DN, Java, or SQL syntax.
 
-Bài học thuộc chương **Filter LDAP** và tập trung vào việc xây dựng, chạy, giải thích kết quả hai loại filter trong Spring LDAP. Để sử dụng đúng, cần hiểu schema, matching rule, DN/base, search scope, escaping và cách kiểm thử truy vấn trên dịch vụ thư mục an toàn.
+This lesson belongs to the **LDAP Filters** chapter and focuses on building, executing, and interpreting the results of these two filter types in Spring LDAP. Using them properly requires understanding schemas, matching rules, DNs/base DNs, search scopes, escaping, and how to test queries securely against a directory service.
 
-## 2. Cú pháp và ý nghĩa của `>=` và `<=`
+## 2. Syntax and meaning of `>=` and `<=`
 
-### 2.1. Tìm từ ngưỡng dưới trở lên
+### 2.1. Filtering from a lower bound upward
 
-Ví dụ tìm các entry có thời điểm tạo không sớm hơn 00:00 UTC ngày 1/1/2026:
+For example, finding entries created no earlier than 00:00 UTC on January 1, 2026:
 
 ```ldap
 (createTimestamp>=20260101000000Z)
 ```
 
-`createTimestamp` là thuộc tính vận hành thường lưu thời điểm tạo entry theo dạng LDAP **Generalized Time**. Chuỗi `20260101000000Z` biểu diễn thời điểm UTC. Một entry được tạo **đúng** thời điểm này cũng thỏa điều kiện vì toán tử có dấu bằng.
+`createTimestamp` is an operational attribute that typically stores an entry's creation time in LDAP **Generalized Time** format. The string `20260101000000Z` represents a UTC timestamp. An entry created **at that exact** timestamp also matches because the operator is inclusive.
 
-### 2.2. Tìm đến ngưỡng trên
+### 2.2. Filtering up to an upper bound
 
-Ví dụ tìm các entry có thời điểm tạo không muộn hơn 23:59:59 UTC ngày 31/1/2026:
+For example, finding entries created no later than 23:59:59 UTC on January 31, 2026:
 
 ```ldap
 (createTimestamp<=20260131235959Z)
 ```
 
-Điều kiện này cũng bao gồm giá trị biên. Một số máy chủ có thể ghi thời gian với độ chính xác phân số giây; giá trị `20260131235959.5Z` nằm **sau** mốc `20260131235959Z`, nên không thuộc ví dụ khoảng trên. Khi cần ranh giới ngày thật chính xác, hãy xác định cách biểu diễn thời gian và độ chính xác mà máy chủ hỗ trợ.
+This condition is also inclusive of the boundary value. Some servers record timestamps with fractional-second precision; a value like `20260131235959.5Z` is **after** `20260131235959Z`, so it falls outside the range in the example above. When exact day boundaries are required, verify the time representation and precision supported by your server.
 
-### 2.3. Tạo khoảng đóng bằng AND
+### 2.3. Creating a closed range with AND
 
-Để tìm các entry được tạo trong khoảng từ 00:00 UTC ngày 1/1 đến đúng 23:59:59 UTC ngày 31/1/2026:
+To find entries created between 00:00 UTC on January 1 and 23:59:59 UTC on January 31, 2026 (inclusive):
 
 ```ldap
 (&(createTimestamp>=20260101000000Z)(createTimestamp<=20260131235959Z))
 ```
 
-Cấu trúc `&` là phép **AND**, buộc cả hai điều kiện cùng đúng. Đây là một **khoảng đóng** `[lower, upper]` vì cả hai đầu mút đều được tính. Với một thuộc tính thời gian đơn trị như `createTimestamp`, cách diễn giải là một giá trị phải nằm giữa hai mốc theo matching rule của máy chủ.
+The `&` construct is **AND**, requiring both conditions to be true. This forms a **closed interval** `[lower, upper]` since both endpoints are included. For a single-valued timestamp attribute like `createTimestamp`, this means the value must fall between the two timestamps according to the server's matching rule.
 
-Nếu chỉ quan tâm những entry thuộc kiểu `inetOrgPerson`, có thể thêm điều kiện:
+If you only want entries of type `inetOrgPerson`, you can add a condition:
 
 ```ldap
 (&(objectClass=inetOrgPerson)
@@ -60,55 +60,55 @@ Nếu chỉ quan tâm những entry thuộc kiểu `inetOrgPerson`, có thể th
   (createTimestamp<=20260131235959Z))
 ```
 
-Biểu thức trên xuống dòng để dễ đọc. Khi truyền cho các LDAP client, hãy sử dụng một chuỗi filter hợp lệ không có khoảng trắng ngoài ý muốn giữa các phần, ví dụ:
+The expression above wraps lines for readability. When passing it to LDAP clients, use a single valid filter string with no unintended whitespace between components, for example:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(createTimestamp>=20260101000000Z)(createTimestamp<=20260131235959Z))
 ```
 
-### 2.4. Bảng diễn giải nhanh
+### 2.4. Quick interpretation table
 
-| Filter | Câu hỏi mà filter trả lời | Tính biên |
+| Filter | Question the filter answers | Boundary inclusivity |
 | --- | --- | --- |
-| `(attr>=x)` | Giá trị thuộc tính có lớn hơn hoặc bằng `x` không? | Gồm `x` |
-| `(attr<=x)` | Giá trị thuộc tính có nhỏ hơn hoặc bằng `x` không? | Gồm `x` |
-| `(&(attr>=a)(attr<=b))` | Hai điều kiện biên cùng đúng không? | Gồm `a` và `b` nếu so sánh phù hợp |
-| `(|(attr<=a)(attr>=b))` | Thuộc tính có thỏa ngưỡng thấp **hoặc** ngưỡng cao không? | Gồm `a` và `b` |
-| `(attr=*)` | Entry có ít nhất một giá trị của thuộc tính không? | Kiểm tra hiện diện, không so sánh thứ tự |
+| `(attr>=x)` | Is the attribute value greater than or equal to `x`? | Includes `x` |
+| `(attr<=x)` | Is the attribute value less than or equal to `x`? | Includes `x` |
+| `(&(attr>=a)(attr<=b))` | Are both boundary conditions satisfied? | Includes `a` and `b` if comparison applies |
+| `(|(attr<=a)(attr>=b))` | Does the attribute satisfy the lower bound **or** the upper bound? | Includes `a` and `b` |
+| `(attr=*)` | Does the entry have at least one value for the attribute? | Presence check, no ordering comparison |
 
-Ở bảng trên, `attr`, `x`, `a`, `b` là ký hiệu minh họa. Trong truy vấn thật, phải thay bằng tên thuộc tính và giá trị hợp lệ theo schema.
+In the table above, `attr`, `x`, `a`, and `b` are illustrative placeholders. In real queries, replace them with valid schema attribute names and values.
 
-## 3. Điều kiện tiên quyết: attribute phải có ordering matching rule
+## 3. Prerequisite: the attribute must have an ordering matching rule
 
-Điểm dễ nhầm nhất là nghĩ rằng LDAP tự so sánh mọi thuộc tính theo số hoặc theo thứ tự từ điển. **Không phải thuộc tính nào cũng hỗ trợ so sánh thứ tự.**
+The most common misconception is assuming LDAP automatically compares every attribute numerically or lexicographically. **Not all attributes support ordering comparisons.**
 
-LDAP schema có thể định nghĩa các matching rule như:
+An LDAP schema can define matching rules such as:
 
-- **Equality matching rule**: xử lý điều kiện bằng nhau, ví dụ `(uid=alice)`.
-- **Ordering matching rule**: xử lý điều kiện `>=` và `<=`.
-- **Substring matching rule**: xử lý các điều kiện tìm một phần chuỗi bằng `*`, nếu thuộc tính hỗ trợ.
+- **Equality matching rule**: handles equality conditions, such as `(uid=alice)`.
+- **Ordering matching rule**: handles `>=` and `<=` conditions.
+- **Substring matching rule**: handles partial string conditions using `*`, if supported by the attribute.
 
-Một attribute type có thể hỗ trợ equality nhưng không khai báo ordering. Khi đó, yêu cầu `(someAttribute>=x)` có thể không trả về kết quả như kỳ vọng, hoặc máy chủ có thể trả lỗi về phép so khớp không phù hợp, chẳng hạn LDAP result code **18 (`inappropriateMatching`)**. Hành vi chi tiết phụ thuộc schema và triển khai máy chủ.
+An attribute type may support equality without declaring an ordering rule. In that case, `(someAttribute>=x)` might not return expected results, or the server may return an inappropriate matching error such as LDAP result code **18 (`inappropriateMatching`)**. Exact behavior depends on the schema and server implementation.
 
-### 3.1. So sánh số khác so sánh chuỗi
+### 3.1. Numeric comparison differs from string comparison
 
-Giả sử có một thuộc tính **tự định nghĩa** tên `appScore` theo cú pháp số nguyên, với ordering matching rule dành cho số nguyên. Khi đó:
+Suppose there is a **custom-defined** attribute named `appScore` with integer syntax and an integer ordering matching rule. Then:
 
 ```ldap
 (appScore>=10)
 ```
 
-được hiểu theo **thứ tự số**, nếu server thực sự hỗ trợ thuộc tính và matching rule đã khai báo. Giá trị `12` lớn hơn `10`, còn `9` không thỏa.
+is evaluated in **numeric order**, provided the server actually supports the declared attribute and matching rule. The value `12` is greater than `10`, while `9` does not match.
 
-Ngược lại, một thuộc tính chuỗi với phép so sánh thứ tự kiểu chữ không có nghĩa tuân theo thứ tự số. Ví dụ, trong một số cách so sánh chuỗi, `"100"` có thể đứng trước `"20"`. **Không đổi kiểu dữ liệu hoặc dùng filter trực tiếp trên một thuộc tính chuỗi để giả lập so sánh số**, trừ khi schema và quy tắc chuẩn hóa của thư mục đã được xác nhận.
+Conversely, a string attribute with lexicographical ordering does not follow numeric order. For example, under some string comparisons, `"100"` comes before `"20"`. **Do not cast types mentally or run range filters directly on a string attribute to simulate numeric comparisons**, unless the directory's schema and normalization rules have been verified.
 
-`appScore` trong bài là thuộc tính giả định phục vụ giải thích, **không phải thuộc tính mặc định** của `inetOrgPerson`. Muốn dùng thực tế, quản trị viên phải có định nghĩa attribute type, ordering matching rule và object class cho phép thuộc tính đó; ứng dụng không tự tạo schema bằng `LdapTemplate`.
+`appScore` in this lesson is a hypothetical attribute for illustration, **not a default attribute** of `inetOrgPerson`. To use it in practice, an administrator must define the attribute type, its ordering matching rule, and an object class allowing it; the application does not create schemas via `LdapTemplate`.
 
-### 3.2. Thời gian cần định dạng và múi giờ phù hợp
+### 3.2. Timestamps require the proper format and time zone
 
-Với thuộc tính kiểu Generalized Time và matching rule phù hợp, máy chủ có thể so sánh thứ tự thời điểm. Hãy chuẩn hóa đầu vào về UTC khi tạo filter, ví dụ `20260101000000Z`, thay vì tự so sánh chuỗi ngày theo định dạng hiển thị `01/01/2026`.
+With a Generalized Time attribute and a suitable matching rule, the server can compare timestamps in chronological order. Normalize inputs to UTC when building the filter, such as `20260101000000Z`, rather than comparing display-formatted date strings like `01/01/2026`.
 
-Khi xử lý ngày trên Java:
+When handling dates in Java:
 
 ```java
 import java.time.Instant;
@@ -124,11 +124,11 @@ String threshold = ldapUtcTime.format(
 // threshold = "20260101000000Z"
 ```
 
-Formatter trên dùng độ chính xác **giây** và biểu diễn UTC. Nếu hệ thống nghiệp vụ cần mili-giây, phải thống nhất cách làm tròn và biên truy vấn với định dạng mà LDAP server hỗ trợ. Không trộn timezone địa phương vào chuỗi có hậu tố `Z`.
+The formatter above uses **second** precision in UTC. If business logic requires milliseconds, align rounding rules and query boundaries with the format supported by your LDAP server. Never mix a local timezone value into a string ending with `Z`.
 
-## 4. Thực hành truy vấn với `ldapsearch`
+## 4. Practicing queries with `ldapsearch`
 
-Giả sử máy chủ LDAP thử nghiệm có nhánh `ou=people,dc=example,dc=org` và các entry người dùng có thuộc tính `createTimestamp` có thể truy vấn. Một cách kiểm tra điều kiện ngưỡng dưới:
+Suppose a test LDAP server has the branch `ou=people,dc=example,dc=org` and user entries with a queryable `createTimestamp` attribute. One way to test a lower-bound condition:
 
 ```bash
 ldapsearch -LLL -x \
@@ -139,7 +139,7 @@ ldapsearch -LLL -x \
   dn cn createTimestamp
 ```
 
-Để truy vấn một khoảng đóng:
+To query a closed range:
 
 ```bash
 ldapsearch -LLL -x \
@@ -150,24 +150,24 @@ ldapsearch -LLL -x \
   dn cn createTimestamp
 ```
 
-Các tham số cần chú ý:
+Key parameters to note:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `-H "ldaps://..."` | Kết nối LDAP qua TLS (cần cấu hình tin cậy chứng chỉ đúng) |
-| `-D ... -W` | Dùng bind DN đã được cấp quyền và nhập mật khẩu theo lời nhắc |
-| `-b ...` | DN gốc của thao tác tìm kiếm |
-| `-s sub` | Tìm trong subtree của base DN, gồm cả base và các entry con |
-| Filter trong dấu ngoặc kép | Điều kiện máy chủ sẽ đánh giá trên từng entry trong phạm vi truy vấn |
-| `dn cn createTimestamp` | Chỉ yêu cầu một số thuộc tính để trả về; `createTimestamp` thường là operational attribute |
+| `-H "ldaps://..."` | Connects to LDAP over TLS (requires properly configured certificate trust) |
+| `-D ... -W` | Uses an authorized bind DN and prompts interactively for the password |
+| `-b ...` | Root DN of the search operation |
+| `-s sub` | Searches the subtree under the base DN, including the base and child entries |
+| Quoted filter | Condition evaluated by the server against each entry in scope |
+| `dn cn createTimestamp` | Requests only specific attributes to return; `createTimestamp` is typically an operational attribute |
 
-Nếu không thấy kết quả, kiểm tra lần lượt **base DN**, **search scope**, quyền đọc, sự hiện diện của thuộc tính, cấu hình schema và mốc thời gian. Đừng kết luận toán tử `>=` bị sai khi entry cần tìm nằm ở nhánh khác hoặc không được tài khoản bind nhìn thấy. Các máy chủ LDAP có thể không công bố `createTimestamp`, không cho phép lọc theo đó hoặc áp dụng quy tắc truy cập khác nhau.
+If no results appear, check in order: **base DN**, **search scope**, read permissions, attribute presence, schema configuration, and timestamps. Do not conclude that `>=` is broken when the target entry lives in another branch or is hidden from the bind account. LDAP servers may not expose `createTimestamp`, may disallow filtering on it, or may apply different access rules.
 
-## 5. Xây dựng filter trong Spring LDAP
+## 5. Building filters in Spring LDAP
 
-### 5.1. Cấu hình `ContextSource` và `LdapTemplate`
+### 5.1. Configuring `ContextSource` and `LdapTemplate`
 
-Spring LDAP dùng `ContextSource` để quản lý truy cập LDAP và `LdapTemplate` để thực hiện tìm kiếm, đọc hoặc sửa entry. Ví dụ tối giản dùng cấu hình bên ngoài:
+Spring LDAP uses `ContextSource` to manage LDAP connections and `LdapTemplate` to perform searches, reads, or modifications. Minimal example using externalized configuration:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -210,11 +210,11 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ```
 
-Đây là kết nối ví dụ. Với `base = dc=example,dc=org`, lời gọi tìm kiếm có base tương đối `ou=people` sẽ truy vấn dưới `ou=people,dc=example,dc=org`. Base DN và filter có vai trò độc lập: **base xác định phạm vi gốc**, filter xác định **điều kiện chọn entry** trong phạm vi đó.
+This is an example connection setup. With `base = dc=example,dc=org`, a search call with relative base `ou=people` queries under `ou=people,dc=example,dc=org`. Base DN and filter have independent roles: **base defines the root scope**, while filter defines the **selection criteria** within that scope.
 
-### 5.2. Dùng `GreaterThanOrEqualsFilter` và `LessThanOrEqualsFilter`
+### 5.2. Using `GreaterThanOrEqualsFilter` and `LessThanOrEqualsFilter`
 
-Spring LDAP có các đối tượng filter giúp xây cú pháp thay vì nối chuỗi thủ công. Với bài toán tìm tài khoản tạo trong một khoảng thời gian, có thể kết hợp chúng bằng `AndFilter`:
+Spring LDAP provides filter objects to build syntax safely instead of manual string concatenation. For finding accounts created within a time range, you can combine them with `AndFilter`:
 
 ```java
 import java.time.Instant;
@@ -274,21 +274,21 @@ class DirectorySearchRepository {
 }
 ```
 
-Giải thích luồng xử lý:
+Flow explanation:
 
-1. `Instant` biểu diễn mốc thời gian độc lập múi giờ; formatter biến mốc đó thành Generalized Time UTC với độ chính xác giây.
-2. `GreaterThanOrEqualsFilter` và `LessThanOrEqualsFilter` diễn đạt hai biên; `AndFilter` yêu cầu chúng cùng đúng và đồng thời giới hạn object class.
-3. `filter.encode()` tạo chuỗi LDAP filter phù hợp. Việc truyền giá trị vào các lớp filter giúp tránh nối trực tiếp dữ liệu người dùng vào cú pháp LDAP.
-4. `SearchControls` giới hạn scope và yêu cầu cụ thể thuộc tính cần trả về. `createTimestamp` thường không được trả về khi chỉ yêu cầu các thuộc tính thông thường.
-5. `LdapTemplate.search(...)` thực hiện tìm kiếm và ánh xạ mỗi entry thành tên `cn`; ứng dụng nên quy định cách xử lý rõ ràng khi một thuộc tính tùy chọn vắng mặt.
+1. `Instant` represents a timezone-independent point in time; the formatter converts it to UTC Generalized Time at second precision.
+2. `GreaterThanOrEqualsFilter` and `LessThanOrEqualsFilter` express the two boundaries; `AndFilter` requires both to be satisfied while restricting `objectClass`.
+3. `filter.encode()` produces a proper LDAP filter string. Passing values into filter classes avoids concatenating user data directly into LDAP syntax.
+4. `SearchControls` constrains the scope and explicitly requests the attributes to return. `createTimestamp` is typically omitted when only standard attributes are requested.
+5. `LdapTemplate.search(...)` runs the search and maps each entry to its `cn` name; the application should define explicit handling when an optional attribute is missing.
 
-Trong ví dụ này, thời gian được làm tròn về giây khi định dạng. Vì vậy, nếu nhận `Instant` chứa phần nano-giây thì việc định dạng có thể thay đổi ý nghĩa của biên. Đối với dữ liệu thực, hãy yêu cầu các mốc ở độ chính xác giây hoặc chuẩn hóa một cách tường minh theo yêu cầu nghiệp vụ trước khi gọi repository.
+In this example, timestamps are truncated to seconds during formatting. Therefore, passing an `Instant` with nanoseconds can alter boundary semantics when formatted. In real applications, require second-precision timestamps or normalize explicitly according to business rules before calling the repository.
 
-Các lớp `Filter` giúp xây **phần biểu thức** an toàn hơn, nhưng không tự xác minh attribute type có ordering matching rule, người dùng được phép tìm trên attribute đó hay query có được tối ưu bằng index hay không.
+`Filter` classes make building the **expression** safer, but they do not verify whether the attribute type has an ordering matching rule, whether the user is authorized to search that attribute, or whether the query is optimized with an index.
 
-### 5.3. Nếu chỉ cần một ngưỡng
+### 5.3. When only one threshold is needed
 
-Bạn không bắt buộc phải có đủ hai điều kiện. Để lọc entry đã tạo kể từ một thời điểm, dùng riêng:
+You do not have to provide both conditions. To filter entries created from a certain timestamp onward, use it alone:
 
 ```java
 String filter = new GreaterThanOrEqualsFilter(
@@ -296,7 +296,7 @@ String filter = new GreaterThanOrEqualsFilter(
 // (createTimestamp>=20260101000000Z)
 ```
 
-Hoặc để lọc đến một mốc xác định:
+Or to filter up to a specific timestamp:
 
 ```java
 String filter = new LessThanOrEqualsFilter(
@@ -304,67 +304,67 @@ String filter = new LessThanOrEqualsFilter(
 // (createTimestamp<=20260131235959Z)
 ```
 
-Nếu người học dùng `LdapClient` với phiên bản Spring LDAP có hỗ trợ API fluent, có thể kết hợp cùng `Filter`/builder tương ứng theo API của phiên bản đó. ODM ánh xạ entry sang lớp Java nhưng không đổi ngữ nghĩa matching rule của điều kiện tìm kiếm. Dù chọn `LdapTemplate`, `LdapClient` hay ODM, server LDAP vẫn là nơi đánh giá filter.
+If you are using `LdapClient` in a Spring LDAP version that supports the fluent API, you can pair it with `Filter`/builders according to that version's API. ODM maps entries to Java classes, but it does not alter the matching rule semantics of search conditions. Whether you choose `LdapTemplate`, `LdapClient`, or ODM, the LDAP server still evaluates the filter.
 
-## 6. Những điểm dễ hiểu sai khi dùng phép so sánh thứ tự
+## 6. Common misconceptions with ordering comparisons
 
-### 6.1. LDAP không có toán tử chuẩn `>` và `<` trong cú pháp filter
+### 6.1. LDAP has no standard `>` and `<` operators in filter syntax
 
-Hai dạng so sánh thứ tự chuẩn là `>=` và `<=`. Không dùng trực tiếp:
+The two standard ordering operators are `>=` and `<=`. Do not use directly:
 
 ```text
-(appScore>10)   # Không phải cú pháp greater-than filter chuẩn
-(appScore<20)   # Không phải cú pháp less-than filter chuẩn
+(appScore>10)   # Not standard greater-than filter syntax
+(appScore<20)   # Not standard less-than filter syntax
 ```
 
-Nếu bài toán cần **lớn hơn hẳn** một mốc đối với thuộc tính đơn trị, đôi khi có thể biểu đạt bằng `>=` cùng phủ định điều kiện bằng nhau:
+If a requirement strictly needs **greater than** a threshold on a single-valued attribute, you can sometimes express it with `>=` combined with negating equality:
 
 ```ldap
 (&(appScore>=10)(!(appScore=10)))
 ```
 
-Tuy nhiên, cách viết này chỉ phù hợp khi các matching rule và mô hình thuộc tính cho phép suy luận đó. Với thuộc tính **đa trị**, kết quả có thể khác ý định “tồn tại một giá trị lớn hơn 10”. Vì thế, nếu schema có thuộc tính đa trị, phải xem xét kỹ ngữ nghĩa trước khi tự chuyển đổi điều kiện so sánh nghiêm ngặt.
+However, this pattern is only valid when the matching rules and attribute model support that deduction. For **multi-valued** attributes, the outcome can differ from "there exists a value greater than 10". Thus, if the schema allows multi-valued attributes, carefully verify semantics before rewriting strict comparisons.
 
-### 6.2. Điều kiện trên thuộc tính đa trị có thể khớp **hai giá trị khác nhau**
+### 6.2. Conditions on a multi-valued attribute can match **two different values**
 
-Giả sử thuộc tính giả định `appScore` được phép chứa nhiều giá trị, có **hai giá trị** `10` và `90`. Filter:
+Suppose a hypothetical multi-valued attribute `appScore` holds **two values**: `10` and `90`. The filter:
 
 ```ldap
 (&(appScore>=50)(appScore<=70))
 ```
 
-có thể khớp entry dù **không có giá trị nào** nằm trong đoạn `[50,70]`: `90` thỏa `>=50`, còn `10` thỏa `<=70`. Mỗi thành phần filter được đánh giá độc lập theo quy tắc so khớp của LDAP. Phép AND không tự ràng buộc hai phép so sánh phải áp dụng lên **cùng một giá trị** của thuộc tính đa trị.
+can match the entry even though **neither value** lies in `[50, 70]`: `90` satisfies `>=50`, and `10` satisfies `<=70`. Each filter component is evaluated independently under LDAP matching semantics. AND does not force both comparisons to apply to the **same value** of a multi-valued attribute.
 
-Khi cần một khoảng trên một giá trị duy nhất, nên dùng thuộc tính có ràng buộc đơn trị (`SINGLE-VALUE`) hoặc thiết kế lại truy vấn/dữ liệu để thể hiện chính xác nhu cầu. `createTimestamp` thuộc nhóm thuộc tính vận hành thường đơn trị nên phù hợp hơn với cách minh họa khoảng thời gian.
+When you need a range over a single value, use an attribute constrained to single-valued (`SINGLE-VALUE`) or redesign the query/data model to reflect the requirement accurately. `createTimestamp` belongs to operational attributes that are typically single-valued, making it well suited for illustrating time ranges.
 
-### 6.3. Giá trị thiếu, quyền đọc và kết quả không khớp
+### 6.3. Missing values, read permissions, and non-matching results
 
-Một entry không có thuộc tính cần so sánh thường không khớp filter yêu cầu thuộc tính đó. Nhưng với thuộc tính vận hành như `createTimestamp`, việc thuộc tính có được công bố, cho phép lọc hoặc hiển thị cho tài khoản bind hay không phụ thuộc máy chủ. Nếu truy vấn trả danh sách rỗng, hãy phân biệt:
+An entry lacking the compared attribute normally does not match a filter requiring that attribute. For operational attributes like `createTimestamp`, however, whether the attribute is exposed, filterable, or visible to the bind account depends on the server. When a query returns an empty list, distinguish among:
 
-- Đúng là không có entry nào thỏa điều kiện.
-- Base DN/scope không bao phủ nơi entry đang tồn tại.
-- Không có quyền truy cập hoặc máy chủ hạn chế tìm kiếm trên thuộc tính.
-- Thuộc tính chưa được schema hỗ trợ so sánh thứ tự.
-- Mốc thời gian được chuyển đổi sai múi giờ hoặc độ chính xác.
+- No entry truly satisfies the condition.
+- The base DN/scope does not cover where the entry exists.
+- Insufficient access permissions, or the server restricts searching on that attribute.
+- The schema does not support ordering comparison for the attribute.
+- The timestamp was converted with the wrong timezone or precision.
 
-Khi LDAP server không thể đánh giá matching rule, nó có thể báo lỗi hoặc coi phép thử không khớp tùy ngữ nghĩa và cách triển khai. Chỉ nhìn số lượng kết quả là chưa đủ để kết luận nguyên nhân.
+When an LDAP server cannot evaluate a matching rule, it may return an error or treat the assertion as not matching depending on semantics and implementation. Looking solely at result count is not enough to identify the root cause.
 
-### 6.4. `>=` và `<=` không tự xác định thứ tự theo kiểu dữ liệu Java
+### 6.4. `>=` and `<=` do not determine ordering by Java data types
 
-Ví dụ, Java có thể so sánh `BigDecimal`, `Instant` hoặc `String`, nhưng LDAP server áp dụng **matching rule của attribute type**. Truy vấn `(appScore>=100)` không thành phép so sánh số chỉ vì ứng dụng dùng `Integer` hoặc `BigDecimal` khi tạo filter. Điều kiện đúng là schema của server phải hỗ trợ so sánh số thích hợp.
+For example, Java can compare `BigDecimal`, `Instant`, or `String`, but the LDAP server applies the **attribute type's matching rule**. A query `(appScore>=100)` does not become a numeric comparison merely because the application used `Integer` or `BigDecimal` when building the filter. The server's schema must actually support the appropriate numeric comparison.
 
-## 7. Escaping và bảo vệ truy vấn LDAP
+## 7. Escaping and protecting LDAP queries
 
-Với filter nhận giá trị bên ngoài, không nối chuỗi kiểu:
+For filters accepting external values, never concatenate strings like this:
 
 ```java
-// Tránh xây LDAP filter từ dữ liệu không tin cậy như sau:
+// Avoid building an LDAP filter from untrusted data like this:
 String unsafe = "(createTimestamp>=" + userInput + ")";
 ```
 
-Theo cú pháp LDAP filter, những ký tự trong **giá trị** cần mã hóa đặc biệt bao gồm:
+According to LDAP filter syntax, characters in the **value** that require special encoding include:
 
-| Ký tự gốc | Mã hóa trong filter value |
+| Original character | Encoding in filter value |
 | --- | --- |
 | `*` | `\2a` |
 | `(` | `\28` |
@@ -372,114 +372,114 @@ Theo cú pháp LDAP filter, những ký tự trong **giá trị** cần mã hóa
 | `\` | `\5c` |
 | NUL | `\00` |
 
-Đây là escaping cho **LDAP filter**, không phải escaping DN/RDN. Khi có sẵn `GreaterThanOrEqualsFilter`, `LessThanOrEqualsFilter` hoặc bộ dựng filter an toàn, hãy truyền **giá trị thô** vào builder; đừng tự escape hai lần. Đặc biệt, nếu ứng dụng nhận tên thuộc tính từ phía client, phải giới hạn tên đó trong một **danh sách được cho phép**: escaping giá trị không làm một tên thuộc tính tùy ý trở thành được phép truy vấn.
+This is escaping for **LDAP filters**, not DN/RDN escaping. When using `GreaterThanOrEqualsFilter`, `LessThanOrEqualsFilter`, or a safe filter builder, pass the **raw value** into the builder; do not double-escape it manually. In particular, if the application accepts attribute names from the client, restrict them to an **allowlist**: escaping values does not make an arbitrary attribute name safe to query.
 
-Ví dụ xây filter với giá trị lạ trong một thuộc tính có ordering rule phù hợp:
+Example building a filter with an unusual value on an attribute that has a suitable ordering rule:
 
 ```java
 String encoded = new GreaterThanOrEqualsFilter(
         "customOrderedAttr", "a*b").encode();
-// Dấu * bên trong giá trị sẽ được mã hóa như một ký tự dữ liệu.
+// The * inside the value will be encoded as a literal data character.
 ```
 
-Đừng tự tạo filter bằng toán tử `>=` và nối `userInput`; cả các truy vấn không chứa wildcard chủ động cũng có thể bị phá cú pháp nếu đầu vào có dấu ngoặc hoặc dấu gạch chéo ngược. Ngoài tránh injection, hãy giới hạn độ dài đầu vào, khoảng truy vấn và thuộc tính có thể tìm để giảm nguy cơ truy vấn quá rộng hoặc tốn tài nguyên.
+Do not build a filter by concatenating `>=` and `userInput`; even queries without intentional wildcards can have their syntax broken if the input contains parentheses or backslashes. Beyond preventing injection, limit input length, query ranges, and searchable attributes to reduce the risk of overly broad or resource-intensive queries.
 
-## 8. Search scope, hiệu năng và xử lý lỗi
+## 8. Search scope, performance, and error handling
 
-### 8.1. Base DN và scope vẫn quyết định phần dữ liệu được xét
+### 8.1. Base DN and scope still define which data is evaluated
 
-Filter không thể tìm ra entry nằm ngoài base DN đã chọn. Giả sử `ContextSource` có base `dc=example,dc=org` và bạn gọi `search("ou=people", ...)`, thì chỉ những entry trong vùng tìm kiếm bắt đầu tại `ou=people,dc=example,dc=org` mới được kiểm tra.
+A filter cannot find entries outside the selected base DN. Suppose `ContextSource` has base `dc=example,dc=org` and you call `search("ou=people", ...)`; only entries within the search area starting at `ou=people,dc=example,dc=org` are inspected.
 
-| Scope | Phạm vi tính từ `ou=people` | Khi nào nên dùng |
+| Scope | Coverage relative to `ou=people` | When to use |
 | --- | --- | --- |
-| `OBJECT_SCOPE` / base | Chỉ entry `ou=people` | Kiểm tra thuộc tính của chính entry OU |
-| `ONELEVEL_SCOPE` | Các entry con trực tiếp | Khi người dùng được lưu trực tiếp bên dưới OU |
-| `SUBTREE_SCOPE` | Entry OU và mọi hậu duệ | Khi có nhiều OU con hoặc cần tìm nhiều cấp |
+| `OBJECT_SCOPE` / base | Only the `ou=people` entry itself | Checking attributes of the OU entry itself |
+| `ONELEVEL_SCOPE` | Immediate child entries | When users are stored directly under the OU |
+| `SUBTREE_SCOPE` | The OU entry and all descendants | When there are nested sub-OUs or multi-level searches are needed |
 
-Hãy chọn base hẹp nhất vẫn bao quát dữ liệu mục tiêu. Truy vấn subtree với ngưỡng rất rộng có thể trả về nhiều entry; một filter hợp lệ về cú pháp vẫn có thể gây tải lớn nếu thuộc tính không có index phù hợp.
+Choose the narrowest base that still covers the target data. A subtree query with a very wide threshold can return many entries; even a syntactically valid filter can cause heavy load if the attribute lacks an appropriate index.
 
-### 8.2. Đặt giới hạn thay vì đọc không kiểm soát
+### 8.2. Set limits instead of unbounded reads
 
-Có thể dùng `SearchControls` để giới hạn số lượng entry và thời gian chờ từ phía client:
+You can use `SearchControls` to limit the entry count and wait time on the client side:
 
 ```java
 SearchControls controls = new SearchControls();
 controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
 controls.setCountLimit(500L);
-controls.setTimeLimit(5000); // mili-giây
+controls.setTimeLimit(5000); // milliseconds
 controls.setReturningAttributes(new String[] {"cn", "createTimestamp"});
 ```
 
-Các giới hạn client không thay thế quy định và giới hạn phía server. Với thư mục lớn, hãy xem xét LDAP paging nếu server hỗ trợ và thuộc tính được lập chỉ mục phù hợp. Cơ chế pooling có thể giảm chi phí mở context trong một số môi trường, nhưng không thay thế tối ưu base, filter và index; khi bật pooling cần đánh giá tương tác với bind danh tính người dùng và TLS/StartTLS.
+Client-side limits do not replace server-side rules and limits. For large directories, consider LDAP paging if supported by the server and if attributes are appropriately indexed. Connection pooling can reduce the cost of opening contexts in some environments, but it does not replace optimizing base, filter, and indexes; when enabling pooling, evaluate interactions with user-identity binds and TLS/StartTLS.
 
-### 8.3. Phân biệt lỗi filter với lỗi kết nối và phân quyền
+### 8.3. Distinguishing filter errors from connection and authorization errors
 
-| Hiện tượng | Nguyên nhân có thể gặp | Hướng kiểm tra |
+| Symptom | Possible causes | How to check |
 | --- | --- | --- |
-| Truy vấn trả rỗng | Không có entry phù hợp, sai base/scope, thiếu quyền nhìn thấy entry hoặc matching rule không đánh giá được | Thử filter bằng nhau/hiện diện ở nhánh đúng và xem schema/ACL |
-| LDAP result code **18** | `inappropriateMatching`: phép so khớp không phù hợp với thuộc tính | Kiểm tra thuộc tính có ordering matching rule hay không |
-| LDAP result code **87** | `filterError`: bộ lọc không hợp lệ hoặc không phân tích được | Kiểm tra dấu ngoặc, toán tử và escaping |
-| LDAP result code **50** | `insufficientAccessRights`: thiếu quyền | Xác nhận tài khoản bind/ACL, tránh tự tăng quyền |
-| Timeout hoặc vượt giới hạn kết quả | Truy vấn quá rộng, index yếu hoặc giới hạn của server | Thu hẹp base/khoảng, dùng paging và giới hạn phù hợp |
-| Lỗi TLS/bind/kết nối | Chứng chỉ không hợp lệ, mật khẩu sai, máy chủ không khả dụng | Kiểm tra truststore, tên máy chủ, cấu hình kết nối và log an toàn |
+| Query returns empty | No matching entry, wrong base/scope, insufficient visibility permissions, or matching rule cannot be evaluated | Try an equality/presence filter on the right branch and check schema/ACLs |
+| LDAP result code **18** | `inappropriateMatching`: matching operator is incompatible with the attribute | Verify whether the attribute has an ordering matching rule |
+| LDAP result code **87** | `filterError`: invalid or unparseable filter | Check parentheses, operators, and escaping |
+| LDAP result code **50** | `insufficientAccessRights`: missing permissions | Confirm bind account/ACLs; avoid escalating privileges |
+| Timeout or size limit exceeded | Query too broad, weak index, or server limit | Narrow base/range, use paging and appropriate limits |
+| TLS/bind/connection errors | Invalid certificate, wrong password, server unavailable | Check truststore, hostname, connection settings, and secure logs |
 
-Một số máy chủ trả mã chẩn đoán khác hoặc không tiết lộ nguyên nhân chi tiết vì chính sách an toàn. Đừng biến mọi lỗi LDAP thành “không có bản ghi”, vì điều đó khiến ứng dụng che giấu sự cố vận hành. Cũng không trả nguyên diagnostic message có DN nội bộ hoặc dữ liệu nhạy cảm ra API công khai.
+Some servers return different diagnostic codes or withhold detailed reasons for security policies. Do not turn every LDAP error into "no records found", because doing so hides operational failures. Also avoid exposing raw diagnostic messages containing internal DNs or sensitive data on public APIs.
 
-## 9. Kiểm thử filter theo các biên
+## 9. Testing filters at boundary values
 
-Với thuộc tính `appScore` **giả định** đã được quản trị viên định nghĩa là số nguyên đơn trị và có ordering matching rule, xét bộ dữ liệu thử nghiệm:
+Using the **hypothetical** attribute `appScore` defined by an administrator as a single-valued integer with an ordering matching rule, consider this test dataset:
 
-| UID | `appScore` | `(appScore>=50)` | `(appScore<=70)` | Trong khoảng `[50,70]` |
+| UID | `appScore` | `(appScore>=50)` | `(appScore<=70)` | Within `[50,70]` |
 | --- | ---: | :---: | :---: | :---: |
-| `u40` | 40 | Không | Có | Không |
-| `u50` | 50 | Có | Có | Có |
-| `u60` | 60 | Có | Có | Có |
-| `u70` | 70 | Có | Có | Có |
-| `u80` | 80 | Có | Không | Không |
+| `u40` | 40 | No | Yes | No |
+| `u50` | 50 | Yes | Yes | Yes |
+| `u60` | 60 | Yes | Yes | Yes |
+| `u70` | 70 | Yes | Yes | Yes |
+| `u80` | 80 | Yes | No | No |
 
-Với dữ liệu đơn trị và matching rule đúng, filter khoảng:
+With single-valued data and the proper matching rule, the range filter:
 
 ```ldap
 (&(appScore>=50)(appScore<=70))
 ```
 
-phải chọn `u50`, `u60`, `u70`. Những ca tại **đúng hai đầu biên** (`50`, `70`) đặc biệt quan trọng vì giúp phát hiện nhầm lẫn giữa `>` với `>=` hoặc `<` với `<=`.
+must select `u50`, `u60`, and `u70`. Cases **exactly on the two boundaries** (`50`, `70`) are especially important because they catch mix-ups between `>` and `>=` or `<` and `<=`.
 
-### Các ca kiểm thử nên có
+### Recommended test cases
 
-1. **Ngưỡng dưới:** xác nhận giá trị thấp hơn, bằng và cao hơn ngưỡng có kết quả tương ứng.
-2. **Ngưỡng trên:** kiểm tra tương tự với mốc trên.
-3. **Khoảng đóng:** xác nhận cả hai biên được bao gồm và entry ngoài khoảng bị loại.
-4. **Biên ngược:** khi `lower > upper`, tầng ứng dụng phải phát hiện và phản hồi rõ ràng trước khi gửi truy vấn.
-5. **Thuộc tính thiếu/không cho phép:** dùng entry không có `appScore` hoặc tài khoản thiếu quyền để quan sát hành vi server.
-6. **Không hỗ trợ ordering:** kiểm thử có kiểm soát với một attribute chỉ hỗ trợ equality để nhận diện hành vi của LDAP server đang sử dụng.
-7. **Đa trị:** nếu schema cho phép nhiều giá trị, kiểm tra riêng tình huống có các giá trị ở hai phía khoảng nhưng không giá trị nào nằm trong khoảng.
-8. **Escaping:** thử giá trị có `*`, `(`, `)`, `\` trên một thuộc tính thử nghiệm tương ứng để chắc chắn builder không làm hỏng filter.
-9. **Thời gian:** so sánh tại đúng mốc, trước/sau mốc một giây và các mốc có phần giây nếu server hỗ trợ; xác nhận đầu vào UTC.
-10. **Đường truyền:** chạy qua LDAPS với truststore đúng và tài khoản chỉ có quyền đọc trong nhánh thử nghiệm.
+1. **Lower bound:** verify values below, equal to, and above the bound produce the expected results.
+2. **Upper bound:** verify the same around the upper bound.
+3. **Closed range:** confirm both boundaries are included and entries outside the range are excluded.
+4. **Inverted bounds:** when `lower > upper`, the application layer must detect it and return a clear error before issuing the query.
+5. **Missing/disallowed attribute:** use an entry without `appScore` or an under-privileged account to observe server behavior.
+6. **Unsupported ordering:** run a controlled test on an equality-only attribute to see how your LDAP server responds.
+7. **Multi-valued:** if the schema allows multiple values, explicitly test a case with values on both sides of the range and none inside it.
+8. **Escaping:** test values containing `*`, `(`, `)`, and `\` on a suitable test attribute to confirm the builder does not break the filter.
+9. **Timestamps:** test exactly at the boundary, one second before/after, and timestamps with fractional seconds if supported; verify UTC inputs.
+10. **Transport:** run over LDAPS with a valid truststore and a read-only account scoped to the test branch.
 
-Để test có thể chạy lặp lại, hãy dùng directory dành riêng cho phát triển, dữ liệu giả, schema đã xác nhận và thao tác dọn dẹp an toàn. Một bộ test chỉ kiểm tra `filter.encode()` chưa đủ chứng minh máy chủ thực sự có ordering matching rule phù hợp; cần ít nhất một bài kiểm thử tích hợp trên LDAP server mục tiêu hoặc môi trường tương đương.
+To keep tests repeatable, use a dedicated development directory, synthetic data, a verified schema, and safe cleanup steps. A test suite that only asserts `filter.encode()` is not enough to prove the server actually has a compatible ordering matching rule; at least one integration test against the target LDAP server or an equivalent environment is needed.
 
-## 10. Bài thực hành có hướng dẫn
+## 10. Guided hands-on lab
 
-Giả sử có một thư mục LDAP thử nghiệm chứa người dùng trong `ou=people,dc=example,dc=org` và máy chủ hỗ trợ lọc theo `createTimestamp`:
+Suppose you have a test LDAP directory containing users under `ou=people,dc=example,dc=org` and the server supports filtering on `createTimestamp`:
 
-1. Đọc một số entry và trường `createTimestamp` bằng `ldapsearch` trên kết nối LDAPS; ghi nhận định dạng thời gian, múi giờ và độ chính xác.
-2. Chọn mốc UTC `20260101000000Z`. Chạy filter `(createTimestamp>=20260101000000Z)` và đối chiếu kết quả với thời gian của từng entry.
-3. Thêm ngưỡng trên `(createTimestamp<=20260131235959Z)` bằng AND; xác định chính xác ý nghĩa hai biên.
-4. Tạo bộ lọc tương đương bằng `AndFilter`, `GreaterThanOrEqualsFilter` và `LessThanOrEqualsFilter` trong Spring LDAP. In chuỗi `encode()` của filter **không chứa dữ liệu nhạy cảm** để đối chiếu cú pháp, rồi chạy `LdapTemplate.search(...)`.
-5. Giảm phạm vi base từ `dc=example,dc=org` xuống `ou=people,dc=example,dc=org`, so sánh sự khác nhau về tập entry được xét.
-6. Thử một mốc ngoài dữ liệu, một khoảng có hai biên bằng nhau và một khoảng đảo ngược. Ghi nhận khi nào trả danh sách rỗng, khi nào validation từ chối đầu vào.
-7. Kiểm tra schema của một thuộc tính dùng equality nhưng chưa chắc có ordering; giải thích vì sao cú pháp `(attr>=value)` hợp lệ chưa đảm bảo phép so sánh có ý nghĩa.
+1. Read several entries and their `createTimestamp` field using `ldapsearch` over LDAPS; note the time format, timezone, and precision.
+2. Pick the UTC cutoff `20260101000000Z`. Run `(createTimestamp>=20260101000000Z)` and compare results against each entry's timestamp.
+3. Add the upper bound `(createTimestamp<=20260131235959Z)` using AND; verify the exact behavior at both boundaries.
+4. Build the equivalent filter with `AndFilter`, `GreaterThanOrEqualsFilter`, and `LessThanOrEqualsFilter` in Spring LDAP. Print the filter's `encode()` string **without sensitive data** to verify syntax, then execute `LdapTemplate.search(...)`.
+5. Narrow the search base from `dc=example,dc=org` to `ou=people,dc=example,dc=org`, and compare the difference in evaluated entries.
+6. Test a timestamp outside the dataset, a range with equal bounds, and an inverted range. Record when an empty list is returned versus when validation rejects the input.
+7. Inspect the schema of an attribute that supports equality without necessarily having ordering; explain why valid `(attr>=value)` syntax alone does not guarantee a meaningful comparison.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- `(modifyTimestamp>=20260101000000Z)` có bao gồm entry được sửa đúng 00:00 UTC ngày 1/1/2026 không?
-- Vì sao `(&(appScore>=50)(appScore<=70))` có thể gây bất ngờ với thuộc tính đa trị?
-- Điều gì xảy ra nếu `appScore` được định nghĩa như một chuỗi không có ordering matching rule?
-- Tại sao nên dùng các đối tượng `Filter` của Spring LDAP thay cho nối chuỗi từ đầu vào người dùng?
-- Khi một truy vấn khoảng trả rỗng, làm thế nào phân biệt không có dữ liệu với sai base DN hoặc thiếu quyền đọc?
+- Does `(modifyTimestamp>=20260101000000Z)` include an entry modified at exactly 00:00 UTC on January 1, 2026?
+- Why can `(&(appScore>=50)(appScore<=70))` behave unexpectedly on a multi-valued attribute?
+- What happens if `appScore` is defined as a string without an ordering matching rule?
+- Why should you use Spring LDAP `Filter` objects instead of string concatenation from user input?
+- When a range query returns empty, how do you distinguish "no matching data" from "wrong base DN" or "missing read permissions"?
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-LDAP có hai phép so sánh thứ tự cơ bản trong search filter: **`>=`** và **`<=`**, đều bao gồm giá trị bằng ngưỡng. Kết hợp chúng bằng AND để tạo khoảng, nhưng cần kiểm tra ngữ nghĩa **thuộc tính đa trị** và cách biểu diễn các mốc thời gian. Giá trị có được so sánh đúng hay không phụ thuộc vào **schema và ordering matching rule** của máy chủ, không phụ thuộc kiểu dữ liệu Java. Trong Spring LDAP, các lớp `GreaterThanOrEqualsFilter`, `LessThanOrEqualsFilter` và `AndFilter` giúp xây filter dễ đọc và xử lý escaping cho giá trị, còn `LdapTemplate` thực thi truy vấn trong phạm vi base DN và scope đã chọn. Hãy kết hợp kiểm soát đầu vào, TLS, quyền tối thiểu, giới hạn truy vấn và kiểm thử trên LDAP directory thực tế để lọc dữ liệu an toàn và chính xác.
+LDAP has two basic ordering comparison operators in search filters: **`>=`** and **`<=`**, both inclusive of the boundary value. Combine them with AND to form a range, while checking **multi-valued attribute** semantics and timestamp formatting. Whether values compare as expected depends on the server's **schema and ordering matching rule**, not on Java data types. In Spring LDAP, `GreaterThanOrEqualsFilter`, `LessThanOrEqualsFilter`, and `AndFilter` help construct readable filters and handle value escaping, while `LdapTemplate` executes queries within the selected base DN and scope. Combine input validation, TLS, least privilege, query limits, and testing against a real LDAP directory to filter data safely and accurately.

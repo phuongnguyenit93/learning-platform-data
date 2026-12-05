@@ -1,23 +1,23 @@
-# JUnit 5 extension và Spring TestContext trong kiểm thử Spring Modulith
+# JUnit 5 Extension and Spring TestContext in Spring Modulith Testing
 
-## 1. Tại sao cần hiểu cả JUnit 5 và Spring TestContext?
+## 1. Why Do We Need to Understand Both JUnit 5 and Spring TestContext?
 
-Một ứng dụng Spring Modulith được chia thành các **application module** như `order`, `inventory`, `billing` và `notification`. Khi kiểm thử một module, lập trình viên thường muốn chạy những phương thức JUnit Jupiter quen thuộc (`@Test`, `@BeforeEach`, assertion) nhưng vẫn cần các khả năng của Spring: tạo `ApplicationContext`, inject bean thật, chọn profile, quản lý transaction và ghi nhận sự kiện ứng dụng.
+A Spring Modulith application is divided into **application modules** such as `order`, `inventory`, `billing`, and `notification`. When testing a module, developers typically want to run familiar JUnit Jupiter test methods (`@Test`, `@BeforeEach`, assertions) while still needing Spring capabilities: creating an `ApplicationContext`, injecting real beans, selecting profiles, managing transactions, and recording application events.
 
-JUnit 5 tự nó **không** tạo Spring bean. Spring cũng không tự quyết định test case nào cần chạy, cách đặt tên test hay cách thực hiện assertion. Hai framework phối hợp thông qua **JUnit Jupiter Extension API** và **Spring TestContext Framework**. Spring Modulith xây thêm một tầng nữa để giới hạn context theo ranh giới application module.
+JUnit 5 by itself does **not** create Spring beans. Nor does Spring decide which test cases to run, how to name tests, or how to perform assertions. The two frameworks collaborate through the **JUnit Jupiter Extension API** and the **Spring TestContext Framework**. Spring Modulith adds another layer to restrict the context to application module boundaries.
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, kỹ năng này phục vụ mục tiêu kiểm chứng ranh giới kiến trúc với `ApplicationModules` và quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện/cơ sở dữ liệu/tích hợp, rồi đưa các kiểm chứng vào **quality gate CI** để phát hiện phụ thuộc sai hoặc hồi quy.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, this skill serves the goal of verifying architectural boundaries with `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, testing events/databases/integrations, and integrating verifications into a **CI quality gate** to detect invalid dependencies or regressions.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-- Phân biệt **JUnit Platform**, **JUnit Jupiter**, `Extension`/`ParameterResolver` và **Spring TestContext**.
-- Giải thích vai trò của `SpringExtension`, `TestContextManager` và các `TestExecutionListener`.
-- Sử dụng `@SpringJUnitConfig`, `@SpringBootTest` và `@ApplicationModuleTest` đúng mục đích.
-- Viết module test dùng bean thật, JUnit `TestInfo` và Spring Modulith `PublishedEvents` trong cùng phương thức `@Test`.
-- Biết khi nào `Scenario` cần transaction manager, khi nào `@Transactional` sẽ rollback và vì sao async listener là trường hợp đặc biệt.
-- Quản lý lifecycle, context cache, mock, profile và các nhóm kiểm thử trên CI, kết hợp `ApplicationModules.verify()` để bảo vệ ranh giới.
+- Distinguish between **JUnit Platform**, **JUnit Jupiter**, `Extension`/`ParameterResolver`, and **Spring TestContext**.
+- Explain the roles of `SpringExtension`, `TestContextManager`, and `TestExecutionListener` implementations.
+- Use `@SpringJUnitConfig`, `@SpringBootTest`, and `@ApplicationModuleTest` for their intended purposes.
+- Write module tests using real beans, JUnit `TestInfo`, and Spring Modulith `PublishedEvents` in the same `@Test` method.
+- Know when `Scenario` requires a transaction manager, when `@Transactional` rolls back, and why async listeners are a special case.
+- Manage lifecycle, context caching, mocks, profiles, and test groups in CI, combined with `ApplicationModules.verify()` to protect boundaries.
 
-## 2. Ba tầng trách nhiệm: JUnit → Spring TestContext → Spring Modulith
+## 2. Three Layers of Responsibility: JUnit → Spring TestContext → Spring Modulith
 
 ```mermaid
 flowchart TD
@@ -34,39 +34,39 @@ flowchart TD
     PE --> T
 ```
 
-| Tầng | Thành phần tiêu biểu | Vai trò chính |
+| Layer | Representative Components | Primary Role |
 | --- | --- | --- |
-| **JUnit Platform/Jupiter** | `@Test`, `@BeforeEach`, `@ParameterizedTest`, `TestInfo`, `@Tag` | Phát hiện, lên lịch, chạy test và cung cấp extension/lifecycle |
-| **Spring TestContext** | `SpringExtension`, `TestContextManager`, `@ContextConfiguration`, `@Autowired`, `@Transactional` | Tạo và tái sử dụng context, inject bean, quản lý transaction/dữ liệu test |
-| **Spring Boot Test** | `@SpringBootTest`, `@ActiveProfiles`, `@AutoConfigureMockMvc` | Khởi tạo Spring Boot và các auto-configuration phù hợp |
-| **Spring Modulith Test** | `@ApplicationModuleTest`, `BootstrapMode`, `PublishedEvents`, `Scenario` | Chỉ bootstrap các module được chọn, ghi nhận event và hỗ trợ kịch bản tích hợp |
+| **JUnit Platform/Jupiter** | `@Test`, `@BeforeEach`, `@ParameterizedTest`, `TestInfo`, `@Tag` | Discover, schedule, and run tests, and provide extensions/lifecycle |
+| **Spring TestContext** | `SpringExtension`, `TestContextManager`, `@ContextConfiguration`, `@Autowired`, `@Transactional` | Create and reuse contexts, inject beans, manage test transactions/data |
+| **Spring Boot Test** | `@SpringBootTest`, `@ActiveProfiles`, `@AutoConfigureMockMvc` | Bootstrap Spring Boot and relevant auto-configurations |
+| **Spring Modulith Test** | `@ApplicationModuleTest`, `BootstrapMode`, `PublishedEvents`, `Scenario` | Bootstrap only selected modules, record events, and support integration scenarios |
 
-Một số phân biệt quan trọng:
+Several important distinctions:
 
-1. **JUnit Jupiter** chạy các phương thức `@Test`; nó không biết `OrderService` nào là bean Spring.
-2. **`SpringExtension`** là cầu nối JUnit Jupiter với Spring TestContext, không phải một `BootstrapMode` của Spring Modulith.
-3. **Spring Modulith** xác định module mục tiêu và giới hạn phạm vi context. Nó không thay thế JUnit engine hoặc TestContext.
-4. **`PublishedEvents` và `Scenario`** là tiện ích kiểm thử của Modulith, có thể được cung cấp làm tham số phương thức test qua những bộ giải tham số JUnit.
+1. **JUnit Jupiter** executes `@Test` methods; it does not know which `OrderService` is a Spring bean.
+2. **`SpringExtension`** is the bridge between JUnit Jupiter and Spring TestContext, not a `BootstrapMode` of Spring Modulith.
+3. **Spring Modulith** identifies the target module and limits the context scope. It does not replace the JUnit engine or TestContext.
+4. **`PublishedEvents` and `Scenario`** are Modulith testing utilities that can be provided as test method parameters via JUnit parameter resolvers.
 
-## 3. JUnit Jupiter Extension API hoạt động như thế nào?
+## 3. How Does the JUnit Jupiter Extension API Work?
 
-JUnit 5 bao gồm JUnit Platform, Jupiter và các thành phần khác. **Jupiter Extension API** cho phép framework mở rộng vòng đời test mà không yêu cầu lập trình viên gọi tay các hàm khởi tạo/hủy đối tượng.
+JUnit 5 consists of JUnit Platform, Jupiter, and other components. The **Jupiter Extension API** enables frameworks to extend the test lifecycle without requiring developers to manually invoke object initialization/destruction functions.
 
-Một extension có thể hiện thực một hoặc nhiều interface như:
+An extension can implement one or more interfaces such as:
 
-| Extension API | Thời điểm / khả năng | Tình huống sử dụng |
+| Extension API | Timing / Capability | Use Case |
 | --- | --- | --- |
-| `BeforeAllCallback` | Trước các test của lớp | Chuẩn bị tài nguyên dùng chung |
-| `BeforeEachCallback` | Trước một test case | Chuẩn bị trạng thái theo từng test |
-| `TestInstancePostProcessor` | Sau khi JUnit tạo test instance | Inject dependency vào test instance |
-| `ParameterResolver` | Khi test/lifecycle method cần tham số | Cung cấp `TestInfo`, bean Spring hoặc object test đặc thù |
-| `BeforeTestExecutionCallback` / `AfterTestExecutionCallback` | Quanh đoạn thực thi phương thức `@Test` | Đo thời gian thực thi, tracing |
-| `AfterEachCallback` | Sau một test | Dọn tài nguyên hoặc listener state |
-| `ExecutionCondition` | Trước lúc quyết định chạy test | Bật/tắt test theo điều kiện |
+| `BeforeAllCallback` | Before tests in the class | Prepare shared resources |
+| `BeforeEachCallback` | Before each test case | Prepare per-test state |
+| `TestInstancePostProcessor` | After JUnit creates the test instance | Inject dependencies into the test instance |
+| `ParameterResolver` | When a test/lifecycle method needs parameters | Provide `TestInfo`, Spring beans, or test-specific objects |
+| `BeforeTestExecutionCallback` / `AfterTestExecutionCallback` | Around the execution of a `@Test` method | Execution timing, tracing |
+| `AfterEachCallback` | After a test | Clean up resources or listener state |
+| `ExecutionCondition` | Before deciding whether to run a test | Conditionally enable/disable tests |
 
-### Một extension JUnit không dùng Spring
+### A JUnit Extension Without Spring
 
-Ví dụ này đo thời gian của một phương thức `@Test` bằng hai callback. File `TimingExtension.java`:
+This example measures the execution time of a `@Test` method using two callbacks. File `TimingExtension.java`:
 
 ```java
 package com.example.shop.testing;
@@ -98,7 +98,7 @@ public class TimingExtension
 }
 ```
 
-Đăng ký extension bằng `@ExtendWith`:
+Register the extension using `@ExtendWith`:
 
 ```java
 package com.example.shop.testing;
@@ -118,23 +118,23 @@ class SimpleJUnitTests {
 }
 ```
 
-Extension ở trên **không** tạo Spring context và **không** inject bean. Đây là ví dụ nền tảng để thấy cách JUnit đăng ký callback; `SpringExtension` cũng dựa trên Extension API, nhưng thực hiện những nhiệm vụ liên quan đến Spring TestContext.
+The extension above does **not** create a Spring context and does **not** inject beans. This is a foundational example showing how JUnit registers callbacks; `SpringExtension` is also built on the Extension API, but performs tasks related to Spring TestContext.
 
-## 4. SpringExtension và TestContextManager
+## 4. SpringExtension and TestContextManager
 
-`SpringExtension` là thành phần tích hợp Spring TestContext vào JUnit Jupiter. Khi test có `@ExtendWith(SpringExtension.class)`, extension có thể:
+`SpringExtension` is the component that integrates Spring TestContext into JUnit Jupiter. When a test has `@ExtendWith(SpringExtension.class)`, the extension can:
 
-- Chuẩn bị `TestContext` và tải `ApplicationContext` theo cấu hình.
-- Inject bean vào các field/constructor/method parameter được Spring hỗ trợ.
-- Gọi các `TestExecutionListener` trước và sau quá trình chạy test.
-- Áp dụng transaction test, SQL scripts, profile, bean override và nhiều tiện ích khác.
-- Tái sử dụng `ApplicationContext` theo cache key của Spring TestContext.
+- Prepare the `TestContext` and load the `ApplicationContext` according to configuration.
+- Inject beans into Spring-supported fields/constructors/method parameters.
+- Invoke `TestExecutionListener` instances before and after test execution.
+- Apply test transactions, SQL scripts, profiles, bean overrides, and many other utilities.
+- Reuse the `ApplicationContext` based on the Spring TestContext cache key.
 
-`TestContextManager` điều phối các `TestExecutionListener`; ví dụ `DependencyInjectionTestExecutionListener` hỗ trợ inject bean và `TransactionalTestExecutionListener` hỗ trợ transaction test. **Không cần tự tạo một `TestContextManager` hoặc gọi các listener** trong bài test thông thường.
+`TestContextManager` coordinates the `TestExecutionListener` instances; for example, `DependencyInjectionTestExecutionListener` supports bean injection and `TransactionalTestExecutionListener` supports test transactions. You **do not need to manually instantiate a `TestContextManager` or invoke listeners** in regular tests.
 
-### Ví dụ với `@SpringJUnitConfig`
+### Example with `@SpringJUnitConfig`
 
-Đoạn sau cho thấy dùng JUnit Jupiter + Spring mà **không cần** Spring Boot hoặc Spring Modulith:
+The following snippet shows using JUnit Jupiter + Spring **without** Spring Boot or Spring Modulith:
 
 ```java
 package com.example.shop.testing;
@@ -177,29 +177,29 @@ class PriceCalculatorTests {
 }
 ```
 
-Trong ví dụ này, `@SpringJUnitConfig` kết hợp cơ chế đăng ký `SpringExtension` với `@ContextConfiguration`. Spring cung cấp `PriceCalculator` vào field `@Autowired` **và** tham số có `@Autowired`; JUnit Jupiter cung cấp `TestInfo`. Đây là hai nguồn parameter resolution khác nhau có thể cùng tồn tại.
+In this example, `@SpringJUnitConfig` combines registering `SpringExtension` with `@ContextConfiguration`. Spring provides `PriceCalculator` to the `@Autowired` field **and** the `@Autowired` parameter; JUnit Jupiter provides `TestInfo`. These are two different parameter resolution sources that can coexist.
 
-### Cách đăng ký extension trong Spring Boot và Spring Modulith
+### Registering Extensions in Spring Boot and Spring Modulith
 
-Với stack Spring Boot 3.x/JUnit Jupiter 5, `@SpringBootTest` đã meta-annotate với `SpringExtension`. `@ApplicationModuleTest` cũng tích hợp Spring Boot Test và các extension/parameter resolver của Modulith. Vì vậy thông thường **không cần viết thêm**:
+With the Spring Boot 3.x/JUnit Jupiter 5 stack, `@SpringBootTest` is already meta-annotated with `SpringExtension`. `@ApplicationModuleTest` also integrates Spring Boot Test and Modulith's extensions/parameter resolvers. Therefore, you typically **do not need to add**:
 
 ```java
-// Thường dư thừa trên một bài @ApplicationModuleTest:
+// Usually redundant on an @ApplicationModuleTest:
 // @ExtendWith(SpringExtension.class)
 // @ApplicationModuleTest
 ```
 
-Việc thêm `@ExtendWith` cho **extension riêng của ứng dụng** vẫn có thể cần thiết, chẳng hạn `TimingExtension` hoặc một `ScenarioCustomizer`. Chỉ tránh đăng ký trùng các extension đã được annotation tích hợp cung cấp.
+Adding `@ExtendWith` for **application-specific extensions** may still be necessary, such as `TimingExtension` or a `ScenarioCustomizer`. Simply avoid registering duplicate extensions already provided by the composite annotations.
 
-> **Về phiên bản:** Bài này trình bày cách dùng quen thuộc với Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4 và JUnit Jupiter 5 (chọn các phiên bản BOM tương thích). Ở Spring Framework 7.0, `SpringExtension` yêu cầu JUnit Jupiter 6 trở lên. Do đó khi nâng cấp Spring Boot 4.x/Spring Modulith 2.x, cần đối chiếu tài liệu phiên bản mới và cấu hình test engine tương ứng.
+> **Regarding versions:** This lesson presents usage familiar with Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4, and JUnit Jupiter 5 (choose compatible BOM versions). In Spring Framework 7.0, `SpringExtension` requires JUnit Jupiter 6 or higher. Therefore, when upgrading to Spring Boot 4.x/Spring Modulith 2.x, consult the new version's documentation and configure the corresponding test engine.
 
-## 5. Tạo dự án mẫu và đặt module test đúng vị trí
+## 5. Creating a Sample Project and Placing Module Tests Correctly
 
-Mẫu sau đủ để minh họa **JUnit lifecycle + Spring DI + Modulith context slicing + event assertions** mà không cần database hoặc message broker.
+The following sample is sufficient to demonstrate **JUnit lifecycle + Spring DI + Modulith context slicing + event assertions** without needing a database or message broker.
 
-### 5.1. Dependencies và cấu trúc
+### 5.1. Dependencies and Structure
 
-Với Maven và Spring Boot 3.x, thêm các dependency tiêu biểu sau; phiên bản được quản lý bằng Spring Boot/Spring Modulith BOM tương thích:
+With Maven and Spring Boot 3.x, add the following typical dependencies; versions are managed by compatible Spring Boot/Spring Modulith BOMs:
 
 ```xml
 <dependency>
@@ -218,7 +218,7 @@ Với Maven và Spring Boot 3.x, thêm các dependency tiêu biểu sau; phiên 
 </dependency>
 ```
 
-`spring-boot-starter-test` cung cấp JUnit Jupiter, AssertJ, Mockito và Spring Test hỗ trợ cho stack tương ứng. `spring-modulith-starter-test` cung cấp khả năng kiểm thử module và `PublishedEvents`/`Scenario`. Chưa cần thêm artifact `spring-modulith-junit`: artifact đó dành cho **change-aware test execution** và sẽ được giới thiệu riêng ở phần 11.
+`spring-boot-starter-test` provides JUnit Jupiter, AssertJ, Mockito, and Spring Test support for the respective stack. `spring-modulith-starter-test` provides module testing capabilities along with `PublishedEvents`/`Scenario`. You do not need to add the `spring-modulith-junit` artifact yet: that artifact is for **change-aware test execution** and will be introduced separately in Section 11.
 
 ```text
 src/
@@ -235,9 +235,9 @@ src/
     └── ModuleArchitectureTests.java
 ```
 
-Với cơ chế nhận diện module mặc định, `order` và `billing` là hai application module. Một test đặt trong `com.example.shop.order` sẽ chọn `order` làm module mục tiêu khi có `@ApplicationModuleTest`.
+With the default module detection mechanism, `order` and `billing` are two application modules. A test placed in `com.example.shop.order` will select `order` as the target module when annotated with `@ApplicationModuleTest`.
 
-### 5.2. Cấu hình Spring Boot gốc
+### 5.2. Root Spring Boot Configuration
 
 ```java
 package com.example.shop;
@@ -253,7 +253,7 @@ public class ShopApplication {
 }
 ```
 
-### 5.3. Event và bean thật thuộc module `order`
+### 5.3. Event and Real Bean in the `order` Module
 
 File `src/main/java/com/example/shop/order/OrderSubmitted.java`:
 
@@ -296,9 +296,9 @@ public class OrderService {
 }
 ```
 
-Ví dụ dùng `ApplicationEventPublisher` thật trong Spring context. Nó chỉ chứng minh **phát event**, không mô phỏng lưu đơn hàng hoặc xử lý event qua database.
+The example uses a real `ApplicationEventPublisher` in the Spring context. It only demonstrates **publishing an event**, not simulating order persistence or event processing via a database.
 
-### 5.4. Bean ở module `billing` không thuộc mục tiêu test
+### 5.4. Bean in the `billing` Module Outside the Test Target
 
 ```java
 package com.example.shop.billing;
@@ -313,9 +313,9 @@ public class BillingFacade {
 }
 ```
 
-Với test `STANDALONE` thuộc `order` và không có import/custom scanning đặc biệt, Spring không tự component-scan bean `BillingFacade` ở module `billing`.
+With a `STANDALONE` test belonging to `order` and no special imports/custom scanning, Spring does not automatically component-scan the `BillingFacade` bean in the `billing` module.
 
-## 6. Một bài `@ApplicationModuleTest` dùng cả JUnit và Spring/Modulith
+## 6. An `@ApplicationModuleTest` Using Both JUnit and Spring/Modulith
 
 File `src/test/java/com/example/shop/order/OrderModuleIntegrationTests.java`:
 
@@ -351,7 +351,7 @@ class OrderModuleIntegrationTests {
     }
 
     @Test
-    @DisplayName("Đơn hợp lệ phát đúng OrderSubmitted")
+    @DisplayName("Valid order publishes OrderSubmitted")
     void publishesOrderEvent(PublishedEvents events) {
         UUID id = orders.submit("SKU-01", 2);
 
@@ -372,35 +372,35 @@ class OrderModuleIntegrationTests {
 }
 ```
 
-Phân tích chính xác những gì xảy ra:
+Precise breakdown of what happens:
 
-1. **JUnit Jupiter** nhìn thấy `@Test`, chạy `@BeforeEach` trước mỗi test, cung cấp `TestInfo` và hiển thị `@DisplayName`.
-2. **SpringExtension/TestContext** tạo hoặc tái sử dụng `ApplicationContext` và inject `OrderService` cùng `ApplicationContext` vào field `@Autowired`.
-3. **Spring Modulith** chọn module `order` dựa trên package chứa lớp test, mặc định `BootstrapMode.STANDALONE`; do đó không tự tạo bean `BillingFacade`.
-4. **Modulith parameter resolver** cung cấp `PublishedEvents` làm tham số của phương thức `@Test`, ghi nhận event được publish trong lần test.
-5. **AssertJ** xác minh event đúng loại/correlation ID và không có event khi yêu cầu bị từ chối.
+1. **JUnit Jupiter** sees `@Test`, runs `@BeforeEach` before each test, supplies `TestInfo`, and renders `@DisplayName`.
+2. **SpringExtension/TestContext** creates or reuses the `ApplicationContext` and injects `OrderService` and `ApplicationContext` into the `@Autowired` fields.
+3. **Spring Modulith** selects the `order` module based on the test class's package, defaulting to `BootstrapMode.STANDALONE`; therefore, it does not automatically create the `BillingFacade` bean.
+4. **Modulith parameter resolver** provides `PublishedEvents` as a `@Test` method parameter, capturing events published during the test run.
+5. **AssertJ** verifies the event has the right type/correlation ID and that no event is published when the request is rejected.
 
-Ví dụ tập trung vào kỹ thuật JUnit/TestContext, nên không khởi động server web, không dùng datasource và không cần mock dependency ngoài module. Nó **không** chứng minh listener ở một module khác đã nhận hoặc xử lý event.
+The example focuses on JUnit/TestContext mechanics, so it does not start a web server, use a datasource, or require mocking out-of-module dependencies. It does **not** prove that a listener in another module received or processed the event.
 
-### Tại sao kiểm tra event theo `orderId`?
+### Why Check Events by `orderId`?
 
-Nếu chỉ assert “có ít nhất một `OrderSubmitted`”, event từ kịch bản không liên quan có thể tạo kết quả xanh sai. Dùng `matching(OrderSubmitted::orderId, id)` làm assertion gắn với **tác nhân cụ thể của test hiện tại**, đặc biệt quan trọng với suite có event bất đồng bộ.
+If you only assert "there is at least one `OrderSubmitted`", events from unrelated scenarios could produce a false green result. Using `matching(OrderSubmitted::orderId, id)` ties the assertion to the **specific trigger of the current test**, which is especially important in suites with asynchronous events.
 
-## 7. ParameterResolver: phân biệt tham số do ai cung cấp
+## 7. ParameterResolver: Distinguishing Who Provides Each Parameter
 
-Có nhiều kiểu tham số xuất hiện trong một phương thức JUnit:
+Multiple parameter types can appear in a JUnit method:
 
-| Tham số | Bộ cung cấp/giải tham số | Ví dụ |
+| Parameter | Provider / Parameter Resolver | Example |
 | --- | --- | --- |
 | `TestInfo` | JUnit Jupiter built-in | `void test(TestInfo info)` |
 | `TestReporter` | JUnit Jupiter built-in | `void test(TestReporter reporter)` |
 | `ApplicationContext` | `SpringExtension` / Spring TestContext | `void test(ApplicationContext context)` |
-| Bean Spring bất kỳ | `SpringExtension` khi tham số được `@Autowired`, `@Qualifier` hoặc `@Value` phù hợp | `void test(@Autowired OrderService orders)` |
-| `PublishedEvents` hoặc `AssertablePublishedEvents` | Spring Modulith test extension | `void test(PublishedEvents events)` |
+| Any Spring bean | `SpringExtension` when parameter has `@Autowired`, `@Qualifier`, or `@Value` as appropriate | `void test(@Autowired OrderService orders)` |
+| `PublishedEvents` or `AssertablePublishedEvents` | Spring Modulith test extension | `void test(PublishedEvents events)` |
 | `Scenario` | Spring Modulith scenario extension | `void test(Scenario scenario)` |
-| Dữ liệu từ `@CsvSource`/`@MethodSource` | JUnit Jupiter parameterized test | `void test(String sku, int quantity)` |
+| Data from `@CsvSource`/`@MethodSource` | JUnit Jupiter parameterized test | `void test(String sku, int quantity)` |
 
-Một ví dụ kết hợp ba nguồn tham số trong **cùng bài test**:
+An example combining three parameter sources in the **same test**:
 
 ```java
 @Test
@@ -416,21 +416,21 @@ void combinesResolvers(TestInfo info,
 }
 ```
 
-Đoạn trên là **phương thức bổ sung vào lớp `OrderModuleIntegrationTests`** ở phần 6; nó dùng các import và kiểu đã được khai báo ở đó.
+The snippet above is an **additional method inside the `OrderModuleIntegrationTests` class** from Section 6; it uses the imports and types already declared there.
 
-### Cảnh báo với constructor injection
+### Warning About Constructor Injection
 
-Spring hỗ trợ inject bean vào test constructor bằng `@Autowired` hoặc `@TestConstructor(autowireMode = ALL)`. Một số phiên bản `@ApplicationModuleTest` cũng meta-annotate `@TestConstructor(autowireMode = ALL)`. Khi **Spring nhận toàn quyền resolve constructor**, một `ParameterResolver` khác có thể không được dùng cho cùng constructor.
+Spring supports injecting beans into test constructors using `@Autowired` or `@TestConstructor(autowireMode = ALL)`. Some versions of `@ApplicationModuleTest` are also meta-annotated with `@TestConstructor(autowireMode = ALL)`. When **Spring claims full responsibility for resolving the constructor**, another `ParameterResolver` may not be used for that same constructor.
 
-Với `PublishedEvents`/`Scenario`, cách dễ đọc và ít xung đột nhất là **khai báo chúng ở tham số phương thức `@Test`**, đúng cách tài liệu Spring Modulith minh họa. Đừng tự đăng ký một resolver khác cho chính cùng kiểu tham số nếu extension Modulith đã cung cấp.
+For `PublishedEvents`/`Scenario`, the cleanest and least conflict-prone approach is to **declare them as parameters of the `@Test` method**, just as the Spring Modulith documentation illustrates. Do not register another resolver for those exact same parameter types when the Modulith extension already provides them.
 
-Nếu gặp `ParameterResolutionException`, hãy kiểm tra: thiếu annotation/extension, thiếu dependency test, kiểu tham số không hỗ trợ, hoặc có nhiều `ParameterResolver` cùng nhận một tham số. Không nên giải quyết lỗi bằng cách thêm ngẫu nhiên nhiều `@ExtendWith`.
+If you encounter a `ParameterResolutionException`, check for: missing annotation/extension, missing test dependency, unsupported parameter type, or multiple `ParameterResolver` instances claiming the same parameter. Do not solve the error by randomly adding multiple `@ExtendWith` annotations.
 
-## 8. `Scenario`: JUnit parameter injection cho event flow
+## 8. `Scenario`: JUnit Parameter Injection for Event Flows
 
-`PublishedEvents` cho biết **event đã được publish**. Khi bài test cần chờ một listener xử lý bất đồng bộ, event kết quả hoặc thay đổi trạng thái, Spring Modulith cung cấp `Scenario`.
+`PublishedEvents` tells you **an event was published**. When a test needs to wait for a listener to process asynchronously, a resulting event, or a state change, Spring Modulith provides `Scenario`.
 
-Ví dụ **mang tính cấu trúc**, cần có bean `OrderWorkflow`, `OrderHandled` và hạ tầng transaction/listener phù hợp trong ứng dụng thực:
+A **structural example**, requiring an `OrderWorkflow` bean, `OrderHandled`, and appropriate transaction/listener infrastructure in a real application:
 
 ```java
 @Test
@@ -446,18 +446,18 @@ void waitsForAsyncFlow(Scenario scenario) {
 }
 ```
 
-Khác với ví dụ hoàn chỉnh ở phần 6, đoạn này **chưa thể sao chép chạy độc lập**: `workflow`, `OrderHandled` và transaction infrastructure cần được khai báo. Cần chuẩn bị `PlatformTransactionManager` hoặc `TransactionOperations` phù hợp để stimulus/transactional listener hoạt động theo đúng thiết kế.
+Unlike the complete example in Section 6, this snippet **cannot be copied and run standalone yet**: `workflow`, `OrderHandled`, and transaction infrastructure must be declared. An appropriate `PlatformTransactionManager` or `TransactionOperations` needs to be configured for the stimulus/transactional listeners to work as designed.
 
-Điểm cần ghi nhớ về Spring TestContext và JUnit:
+Key points to remember about Spring TestContext and JUnit:
 
-- `Scenario` được inject bởi extension Modulith vào phương thức test; không tự nhận `@Autowired` từ một bean ứng dụng bình thường.
-- `Scenario.stimulate(...)` và `Scenario.publish(...)` dùng cơ chế transaction cho stimulus để các `@TransactionalEventListener` hoạt động sau commit.
-- Việc chờ event/state có timeout cụ thể; không dùng `Thread.sleep(...)` làm tiêu chí hoàn thành duy nhất.
-- Khi stimulus commit trong một transaction riêng hoặc listener chạy trên thread/transaction khác, rollback mặc định của phương thức test **không** bao phủ mọi side effect. Dùng cleanup/fixture cô lập nếu có database.
+- `Scenario` is injected by the Modulith extension into the test method; it cannot be `@Autowired` into a regular application bean.
+- `Scenario.stimulate(...)` and `Scenario.publish(...)` use transactional execution for the stimulus so `@TransactionalEventListener`s run after commit.
+- Waiting for events/state has an explicit timeout; do not use `Thread.sleep(...)` as the sole completion criterion.
+- When a stimulus commits in a separate transaction or a listener runs on another thread/transaction, the test method's default rollback does **not** cover all side effects. Use isolated cleanup/fixtures if a database is involved.
 
-## 9. Lifecycle của JUnit và transaction trong Spring TestContext
+## 9. JUnit Lifecycle and Transactions in Spring TestContext
 
-Với `@ApplicationModuleTest`, vẫn sử dụng các annotation JUnit như `@BeforeEach`, `@AfterEach`, `@BeforeAll` và `@AfterAll`. Tuy nhiên, phải phân biệt **vòng đời test instance**, **vòng đời Spring context** và **vòng đời transaction test**.
+With `@ApplicationModuleTest`, you still use JUnit annotations such as `@BeforeEach`, `@AfterEach`, `@BeforeAll`, and `@AfterAll`. However, you must distinguish between the **test instance lifecycle**, the **Spring context lifecycle**, and the **test transaction lifecycle**.
 
 ```mermaid
 sequenceDiagram
@@ -465,27 +465,27 @@ sequenceDiagram
     participant S as SpringExtension
     participant M as TestContextManager
     participant C as ApplicationContext
-    J->>S: Chuẩn bị test instance
+    J->>S: Prepare test instance
     S->>M: prepareTestInstance(...)
-    M->>C: Lấy context từ cache hoặc tạo mới
-    C-->>M: Bean definitions và beans
+    M->>C: Retrieve context from cache or create new
+    C-->>M: Bean definitions and beans
     M-->>J: Inject dependencies
     J->>S: beforeEach / beforeTestExecution
-    S->>M: Kích hoạt listeners / transaction nếu có
-    J->>J: @BeforeEach và @Test
+    S->>M: Activate listeners / transaction if present
+    J->>J: @BeforeEach and @Test
     J->>S: afterTestExecution / afterEach
-    S->>M: Rollback hoặc cleanup theo cấu hình
+    S->>M: Rollback or cleanup per configuration
 ```
 
-### `@TestInstance` không phải context scope
+### `@TestInstance` Is Not Context Scope
 
-JUnit Jupiter thường tạo **test instance mới cho mỗi method** theo `PER_METHOD`, trừ khi cấu hình khác. `PER_CLASS` dùng một instance chung trong lớp test. Một số phiên bản `@ApplicationModuleTest` có meta-annotation `@TestInstance(PER_CLASS)` để điều chỉnh lifecycle; hãy kiểm tra Javadoc **đúng version** của dự án trước khi dựa vào điều đó.
+JUnit Jupiter normally creates a **new test instance per method** (`PER_METHOD`), unless configured otherwise. `PER_CLASS` uses a single shared instance for the test class. Some versions of `@ApplicationModuleTest` are meta-annotated with `@TestInstance(PER_CLASS)` to adjust lifecycle behavior; check the Javadoc for the **exact version** in your project before relying on it.
 
-Dù JUnit có tạo test instance mới hay không, **Spring `ApplicationContext` có thể vẫn được cache và tái sử dụng**. Không nên suy luận “JUnit tạo instance mới nên mọi singleton bean trong Spring tự được reset”. Với state trong singleton, cần reset fixture hợp lý.
+Whether JUnit creates a new test instance or not, the **Spring `ApplicationContext` may still be cached and reused**. Do not assume "JUnit creates a new instance so all Spring singleton beans are automatically reset." For state held in singletons, reset fixtures properly.
 
-### `@Transactional` cho test
+### `@Transactional` for Tests
 
-Spring TestContext hỗ trợ `@Transactional` trên test class hoặc test method nếu `ApplicationContext` có `PlatformTransactionManager`. Theo mặc định, transaction của test được **rollback** sau test.
+Spring TestContext supports `@Transactional` on a test class or test method if the `ApplicationContext` has a `PlatformTransactionManager`. By default, the test transaction is **rolled back** after the test.
 
 ```java
 package com.example.shop.order;
@@ -500,69 +500,69 @@ class OrderJpaModuleTests {
     @Test
     @Transactional
     void savesAndReadsEntity() {
-        // Giả định test đã có repository/entity/datasource phù hợp.
-        // Dữ liệu ghi đồng bộ trong test-managed transaction sẽ rollback.
+        // Assumes the test already has an appropriate repository/entity/datasource.
+        // Data written synchronously within the test-managed transaction will roll back.
     }
 }
 ```
 
-Đoạn này là **mẫu cấu hình**, không phải test persistence hoàn chỉnh: muốn chạy phải khai báo JPA/JDBC repository, datasource, schema và assertion. `@Transactional` cũng **không** tạo transaction manager nếu ứng dụng chưa có.
+This snippet is a **configuration template**, not a complete persistence test: to run it, you must declare JPA/JDBC repositories, a datasource, schema, and assertions. `@Transactional` also does **not** create a transaction manager if the application does not have one.
 
-Đặc biệt:
+In particular:
 
-1. `@BeforeEach` và `@AfterEach` của JUnit được thực thi trong test-managed transaction nếu phương thức test dùng `@Transactional` theo cơ chế TestContext.
-2. `@BeforeAll` và `@AfterAll` **không** tự nằm trong transaction của từng test method.
-3. Listener `AFTER_COMMIT` sẽ không chạy theo nhánh after-commit nếu transaction test cuối cùng **rollback** thay vì commit.
-4. `Scenario` hoặc request HTTP qua server thật thường đi qua transaction/thread riêng; dữ liệu side effect có thể **không** rollback theo test method.
-5. Timeout kiểu *preemptive* trong test có thể chạy body trên thread khác với thread đã được Spring gắn transaction, gây rò dữ liệu ngoài ý muốn.
+1. JUnit's `@BeforeEach` and `@AfterEach` run inside the test-managed transaction if the test method uses `@Transactional` under TestContext rules.
+2. `@BeforeAll` and `@AfterAll` do **not** automatically participate in each test method's transaction.
+3. An `AFTER_COMMIT` listener will not take the after-commit branch if the test transaction ultimately **rolls back** instead of committing.
+4. `Scenario` or HTTP requests through a real server typically run in a separate transaction/thread; side-effect data may **not** roll back with the test method.
+5. *Preemptive* timeouts in tests may execute the body on a different thread from the one Spring bound the transaction to, causing unintended data leaks.
 
-Đối với test JPA, cần dữ liệu riêng theo test, schema rõ ràng và khi cần có `@Sql`, cleanup hoặc Testcontainers. Không dùng `@DirtiesContext` để thay thế cleanup database thường ngày.
+For JPA tests, use per-test isolated data, an explicit schema, and `@Sql`, cleanup, or Testcontainers when needed. Do not use `@DirtiesContext` as a substitute for routine database cleanup.
 
-## 10. Profile, context cache, mock và test isolation
+## 10. Profiles, Context Cache, Mocks, and Test Isolation
 
-Spring TestContext cache `ApplicationContext` cho những cấu hình test tương đương. Cache key xét đến những yếu tố như lớp cấu hình, profile, property, context customizer, bean overrides và nhiều phần cấu hình liên quan khác.
+Spring TestContext caches the `ApplicationContext` for equivalent test configurations. The cache key considers factors such as configuration classes, profiles, properties, context customizers, bean overrides, and other related configuration details.
 
-| Tùy chọn | Ảnh hưởng thường gặp |
+| Option | Common Effect |
 | --- | --- |
-| `@ActiveProfiles("test")` | Chọn bean/property theo profile; có thể tạo context cache key khác |
-| `@TestPropertySource` | Ghi đè property; context khác khi property khác |
-| `@MockitoBean`/`@TestBean` | Thay hoặc thêm bean trong test context; khác mock/qualifier có thể khác cache key |
-| `@ApplicationModuleTest(mode = ...)` | Nạp tập module khác; thường yêu cầu context khác |
-| `@DirtiesContext` | Báo Spring loại context khỏi cache và tạo lại khi cần |
-| JUnit `@TestInstance(PER_CLASS)` | Thay vòng đời **test instance**, không phải lời yêu cầu Spring tạo context mới |
+| `@ActiveProfiles("test")` | Selects beans/properties by profile; may produce a different context cache key |
+| `@TestPropertySource` | Overrides properties; different properties result in a different context |
+| `@MockitoBean`/`@TestBean` | Replaces or adds beans in the test context; different mocks/qualifiers may change the cache key |
+| `@ApplicationModuleTest(mode = ...)` | Loads a different set of modules; typically requires a different context |
+| `@DirtiesContext` | Tells Spring to evict the context from cache and recreate it when needed |
+| JUnit `@TestInstance(PER_CLASS)` | Changes the **test instance** lifecycle, not a request for Spring to create a new context |
 
-Nếu module `order` phụ thuộc API công khai từ `inventory` nhưng test chạy `STANDALONE`, có thể dùng `@MockitoBean InventoryAvailability inventory`. Annotation này tạo hoặc thay bean cho dependency ngoài module theo cách Spring Test hỗ trợ. Với test cần implementation thật, chuyển sang `DIRECT_DEPENDENCIES` có chủ đích và không dùng mock đó.
+If the `order` module depends on a public API from `inventory` while the test runs in `STANDALONE` mode, you can use `@MockitoBean InventoryAvailability inventory`. This annotation creates or replaces a bean for the out-of-module dependency in a Spring Test-supported way. For tests needing the real implementation, intentionally switch to `DIRECT_DEPENDENCIES` and omit that mock.
 
-**Tránh những thực hành gây flaky test:**
+**Avoid practices that cause flaky tests:**
 
-- Dùng trạng thái mutable `static` hoặc singleton chia sẻ mà không reset.
-- Phụ thuộc vào thứ tự chạy các phương thức `@Test` để chuẩn bị dữ liệu.
-- Gắn `@DirtiesContext` lên mọi test chỉ để “chắc chắn”: điều đó phá lợi ích cache và khiến suite chậm.
-- Thay đổi `System.setProperty(...)` giữa các bài test mà không dọn, làm test phụ thuộc thứ tự.
-- Khởi chạy async listener nhưng kết luận test hoàn tất trước khi kiểm tra kết quả xử lý.
+- Using mutable `static` state or shared singletons without resetting them.
+- Relying on the execution order of `@Test` methods to prepare data.
+- Putting `@DirtiesContext` on every test "just to be safe": this defeats caching benefits and makes the suite slow.
+- Changing `System.setProperty(...)` between tests without cleaning up, making tests order-dependent.
+- Triggering an async listener and concluding the test is complete before verifying processing results.
 
-Để quan sát hiệu quả cache:
+To observe cache effectiveness:
 
 ```properties
 logging.level.org.springframework.test.context.cache=DEBUG
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Log Modulith giúp thấy module được chọn và phạm vi quét; log TestContext cache giúp thấy khi context được tạo hoặc tái sử dụng. Hai loại log phục vụ hai câu hỏi khác nhau.
+Modulith logs show which modules were selected and the scanning scope; TestContext cache logs show when a context is created or reused. The two logs answer two different questions.
 
-## 11. JUnit integration trong CI: `@Tag` và extension chọn test theo thay đổi
+## 11. JUnit Integration in CI: `@Tag` and Change-Aware Test Selection Extension
 
-JUnit Jupiter hỗ trợ `@Tag` để nhóm test. Ví dụ:
+JUnit Jupiter supports `@Tag` to group tests. For example:
 
 ```java
 @Tag("module")
 @ApplicationModuleTest
 class OrderModuleIntegrationTests {
-    // Các @Test thuộc nhóm module.
+    // @Test methods belonging to the module group.
 }
 ```
 
-Đoạn này minh họa cách đặt tag (không phải định nghĩa lại lớp mẫu ở phần 6). Maven/Gradle có thể lọc tag qua cấu hình plugin/test task tương ứng. Ví dụ Gradle Kotlin DSL cho một task test:
+This snippet illustrates how to apply a tag (not a redefinition of the sample class from Section 6). Maven/Gradle can filter tags via the corresponding plugin/test task configuration. Gradle Kotlin DSL example for a test task:
 
 ```kotlin
 tasks.test {
@@ -572,11 +572,11 @@ tasks.test {
 }
 ```
 
-Nếu áp dụng `includeTags("module")` trên task test mặc định, **những test không mang tag đó sẽ không được chạy bởi task ấy**. Hãy tổ chức task/stage riêng để architecture test và full integration test vẫn được chạy trong pipeline bắt buộc.
+If you apply `includeTags("module")` on the default test task, **tests without that tag will not be executed by that task**. Organize separate tasks/stages so architecture tests and full integration tests still run in mandatory pipelines.
 
-### Spring Modulith `spring-modulith-junit` và change-aware execution
+### Spring Modulith `spring-modulith-junit` and Change-Aware Execution
 
-Từ **Spring Modulith 1.3**, dự án có extension JUnit Jupiter hỗ trợ **chọn test bị ảnh hưởng bởi thay đổi source**. Artifact này **khác** `spring-modulith-starter-test`:
+Starting with **Spring Modulith 1.3**, the project includes a JUnit Jupiter extension that supports **selecting tests affected by source changes**. This artifact is **distinct from** `spring-modulith-starter-test`:
 
 ```xml
 <dependency>
@@ -586,21 +586,21 @@ Từ **Spring Modulith 1.3**, dự án có extension JUnit Jupiter hỗ trợ **
 </dependency>
 ```
 
-Khi được kích hoạt, cơ chế xét:
+When enabled, the mechanism evaluates:
 
-1. Những module có thay đổi.
-2. Những module **phụ thuộc trực tiếp hoặc bắc cầu vào** module đã thay đổi.
-3. Root module và các điều kiện mà extension quyết định không tối ưu, chẳng hạn chạy chủ đích từ IDE hoặc thay đổi build/classpath resources.
+1. Modules that have changes.
+2. Modules that **directly or transitively depend on** changed modules.
+3. The root module and conditions where the extension decides not to optimize, such as intentional runs from an IDE or changes to build/classpath resources.
 
-**Ví dụ:** `order → inventory`. Nếu code của `inventory` thay đổi, test thuộc `order` có thể bị ảnh hưởng và được chọn chạy; ngược lại, nếu chỉ `order` thay đổi, không tự kết luận test của `inventory` bị ảnh hưởng theo chiều phụ thuộc đó.
+**Example:** `order → inventory`. If code in `inventory` changes, tests belonging to `order` may be affected and selected to run; conversely, if only `order` changes, tests in `inventory` are not assumed to be affected along that dependency direction.
 
-Trong CI, muốn tính thay đổi theo lần build thành công trước cần cấu hình property `spring.modulith.test.reference-commit` phù hợp và bảo đảm git checkout có lịch sử commit liên quan. Nếu không có thay đổi phù hợp để tối ưu, extension có thể quay lại chạy tất cả test; **không được mặc định suy ra nó luôn skip những test không liên quan**.
+In CI, computing changes relative to the last successful build requires configuring the appropriate `spring.modulith.test.reference-commit` property and ensuring git checkout has the relevant commit history. If there are no eligible changes to optimize on, the extension may fall back to running all tests; **never assume it always skips unrelated tests**.
 
-**Lưu ý về quality gate:** Chạy chọn lọc giúp giảm thời gian phản hồi nhưng **không thay thế** một lịch chạy full regression suite và bài architecture verification bắt buộc. Cần đảm bảo kiểm thử các quy tắc phụ thuộc được chạy trong CI ngay cả khi thay đổi chỉ ở một module nhỏ.
+**Quality gate note:** Selective execution reduces feedback time, but **does not replace** a scheduled full regression suite and mandatory architecture verification tests. Ensure dependency-rule tests run in CI even when a change is confined to a small module.
 
-## 12. Kiểm chứng ranh giới kiến trúc bằng một bài JUnit riêng
+## 12. Verifying Architectural Boundaries with a Separate JUnit Test
 
-Test tích hợp có thể chạy xanh dù code phụ thuộc sai vào một package `internal` của module khác. Để kiểm tra **quy tắc kiến trúc**, dùng `ApplicationModules.verify()` trong bài JUnit độc lập:
+Integration tests can still pass even if code improperly depends on an `internal` package of another module. To check **architectural rules**, use `ApplicationModules.verify()` in a standalone JUnit test:
 
 ```java
 package com.example.shop;
@@ -619,57 +619,57 @@ class ModuleArchitectureTests {
 }
 ```
 
-Bài test này dùng **JUnit Jupiter** nhưng không cần khởi tạo Spring `ApplicationContext`, vì `ApplicationModules` phân tích cấu trúc ứng dụng. Nó hỗ trợ các quy tắc phụ thuộc, ví dụ cấm một module truy cập package nội bộ không được công khai của module khác.
+This test uses **JUnit Jupiter** without needing to start a Spring `ApplicationContext`, because `ApplicationModules` analyzes the application structure. It enforces dependency rules, such as forbidding one module from accessing an unexposed internal package of another module.
 
-`@ApplicationModuleTest` ở các phiên bản hiện hành cũng hỗ trợ tự xác minh kiến trúc qua `verifyAutomatically = true` theo mặc định. Dù vậy, bài kiến trúc tường minh vẫn đáng có để **CI báo lỗi rõ ràng** ngay cả khi nhóm module integration test được lọc bởi tag hoặc change-aware selection.
+Recent versions of `@ApplicationModuleTest` also support automatic architecture verification via `verifyAutomatically = true` by default. Even so, an explicit architecture test is still worth having so **CI reports failures clearly** even when module integration tests are filtered by tags or change-aware selection.
 
-Một chuỗi quality gate hợp lý:
+A sensible quality gate sequence:
 
-1. **Architecture tests**: kiểm chứng ranh giới `ApplicationModules`.
-2. **Module tests**: JUnit Jupiter + `@ApplicationModuleTest` kiểm tra bean thật, API công khai và event được publish.
-3. **Cross-module event/database tests**: `Scenario`, repository thật và datasource/broker phù hợp khi cần.
-4. **Full-application tests**: ít nhất một tập kiểm thử `@SpringBootTest` phát hiện lỗi khi nhiều module cùng khởi tạo.
+1. **Architecture tests**: verify `ApplicationModules` boundaries.
+2. **Module tests**: JUnit Jupiter + `@ApplicationModuleTest` checking real beans, public APIs, and published events.
+3. **Cross-module event/database tests**: `Scenario`, real repositories, and an appropriate datasource/broker when needed.
+4. **Full-application tests**: at least one `@SpringBootTest` suite to catch errors when multiple modules initialize together.
 
-Tùy dự án, CI chạy JUnit qua `./mvnw test` hoặc `./gradlew test`, với test tasks/tags được cấu hình để không bỏ sót các nhóm kiểm thử bắt buộc.
+Depending on the project, CI runs JUnit via `./mvnw test` or `./gradlew test`, with test tasks/tags configured so mandatory test groups are not missed.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| JUnit không chạy test `@Test` | Thiếu Jupiter engine hoặc cấu hình build không dùng JUnit Platform | Kiểm tra starter test, test engine và Maven Surefire/Gradle test task |
-| `@Autowired` field bị `null` | Test đang chạy như JUnit thuần, không có SpringExtension/Boot TestContext | Dùng `@SpringJUnitConfig`, `@SpringBootTest` hoặc `@ApplicationModuleTest` phù hợp |
-| `Failed to load ApplicationContext` | Lỗi bean, datasource, profile hoặc component scanning | Đọc root cause; phân biệt thiếu bean nghiệp vụ và lỗi hạ tầng |
-| `ParameterResolutionException` với `PublishedEvents` | Thiếu extension Modulith/starter hoặc cấu hình test không phù hợp | Dùng `@ApplicationModuleTest` với `spring-modulith-starter-test` |
-| `ParameterResolutionException` với `Scenario` | Thiếu resolver hoặc hạ tầng cần thiết cho Scenario | Kiểm tra annotation/starter và transaction manager |
-| `ParameterResolutionException` với Spring bean | Thiếu `@Autowired`/qualifier, kiểu bean không có trong context hoặc nhiều resolver xung đột | Kiểm tra signature, type và phạm vi module |
-| Bean module ngoài không được inject | `STANDALONE` không nạp dependency ngoài | Mock API công khai hoặc chọn `DIRECT_DEPENDENCIES` khi cần |
-| Test `@Transactional` vẫn để lại dữ liệu | Async/HTTP/thread mới hoặc transaction riêng commit | Dùng cleanup, fixture riêng, không dựa vào rollback toàn cục |
-| Test chạy chậm khi thêm nhiều lớp test | Context cache key khác do profile/mock/mode, hoặc dùng `@DirtiesContext` quá nhiều | Giảm cấu hình khác biệt không cần thiết, xem log cache |
-| CI bỏ qua test có lỗi | Tag filter/change-aware configuration chưa có full gate | Bổ sung architecture và full regression stage bắt buộc |
-| Event được phát nhưng consumer không chạy | Listener thuộc module khác không được bootstrap, transaction chưa commit | Nạp listener phù hợp, dùng `Scenario` hoặc trạng thái dữ liệu để chứng minh xử lý |
+| JUnit does not run `@Test` methods | Missing Jupiter engine or build configuration not using JUnit Platform | Check test starter, test engine, and Maven Surefire/Gradle test task |
+| `@Autowired` field is `null` | Test is running as plain JUnit without SpringExtension/Boot TestContext | Use `@SpringJUnitConfig`, `@SpringBootTest`, or `@ApplicationModuleTest` as appropriate |
+| `Failed to load ApplicationContext` | Bean, datasource, profile, or component scanning error | Read the root cause; distinguish missing business beans from infrastructure errors |
+| `ParameterResolutionException` on `PublishedEvents` | Missing Modulith extension/starter or mismatched test configuration | Use `@ApplicationModuleTest` with `spring-modulith-starter-test` |
+| `ParameterResolutionException` on `Scenario` | Missing resolver or required infrastructure for Scenario | Check annotation/starter and transaction manager |
+| `ParameterResolutionException` on a Spring bean | Missing `@Autowired`/qualifier, bean type absent from context, or conflicting resolvers | Check signature, type, and module scope |
+| Out-of-module bean is not injected | `STANDALONE` does not load external dependencies | Mock the public API or choose `DIRECT_DEPENDENCIES` when needed |
+| `@Transactional` test still leaves data behind | Async/HTTP/new thread or separate transaction committed | Use cleanup and isolated fixtures; do not rely on global rollback |
+| Tests slow down as more test classes are added | Different context cache keys due to profiles/mocks/modes, or overusing `@DirtiesContext` | Reduce unnecessary configuration differences, inspect cache logs |
+| CI skips failing tests | Tag filter/change-aware configuration lacks a full gate | Add mandatory architecture and full regression stages |
+| Event published but consumer does not run | Listener in another module not bootstrapped, or transaction not committed | Include the appropriate listener, use `Scenario` or persisted state to prove handling |
 
-Khi điều tra lỗi, hãy hỏi theo đúng tầng: **JUnit có nhận test không? Extension có chạy không? Context có được tải không? Bean có được inject không? Listener/event có chạy đúng phạm vi không? Assertion có đủ bằng chứng không?**
+When investigating errors, ask questions layer by layer: **Did JUnit discover the test? Did the extension run? Did the context load? Was the bean injected? Did the listener/event run within the right scope? Does the assertion provide sufficient proof?**
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Viết `TimingExtension` như phần 3 và dùng `@ExtendWith` trong một test JUnit thuần. Giải thích vì sao extension này không cung cấp `@Autowired`.
-2. Chạy `PriceCalculatorTests` với `@SpringJUnitConfig`. Thay tham số `@Autowired PriceCalculator` thành `PriceCalculator` không có annotation, xem bộ giải tham số phản hồi thế nào trong phiên bản đang dùng.
-3. Chạy `OrderModuleIntegrationTests` và quan sát `TestInfo`, `PublishedEvents` cùng bean `OrderService` được cung cấp từ ba cơ chế khác nhau.
-4. Gỡ `@ApplicationModuleTest` khỏi một test có `PublishedEvents`, rồi đọc `ParameterResolutionException`; giải thích annotation/extension nào còn thiếu.
-5. Thêm module `inventory` và để `order` phụ thuộc một public API. So sánh test `STANDALONE` + `@MockitoBean` và test `DIRECT_DEPENDENCIES` với bean thật.
-6. Thêm repository JPA và `@Transactional` vào module test. Quan sát rollback sau method test; sau đó thử một listener `AFTER_COMMIT` để thấy vì sao transaction chưa commit làm listener không chạy.
-7. Tạo `@Tag("module")` và `@Tag("architecture")`. Viết cấu hình Maven/Gradle để chạy nhanh nhóm module nhưng vẫn giữ architecture gate bắt buộc.
-8. Bật DEBUG cho `org.springframework.test.context.cache`, thay profile/mock giữa các lớp test và giải thích nguyên nhân tạo context mới.
-9. Bổ sung `spring-modulith-junit` cho một dự án có git history phù hợp, thay một class ở `inventory` và xem tập test bị ảnh hưởng. Sau đó cấu hình một job full regression để tránh lệ thuộc hoàn toàn vào chọn lọc.
-10. Tạo phụ thuộc trái quy tắc vào `inventory.internal` và chạy `ApplicationModules.verify()`; giải thích vì sao JUnit module test thành công không hợp thức hóa phụ thuộc đó.
+1. Write `TimingExtension` as in Section 3 and use `@ExtendWith` in a plain JUnit test. Explain why this extension does not provide `@Autowired`.
+2. Run `PriceCalculatorTests` with `@SpringJUnitConfig`. Change the `@Autowired PriceCalculator` parameter to an unannotated `PriceCalculator`, and observe how parameter resolution responds in your version.
+3. Run `OrderModuleIntegrationTests` and observe `TestInfo`, `PublishedEvents`, and the `OrderService` bean provided by three different mechanisms.
+4. Remove `@ApplicationModuleTest` from a test using `PublishedEvents`, then read the `ParameterResolutionException`; explain which annotation/extension is missing.
+5. Add an `inventory` module and have `order` depend on a public API. Compare a `STANDALONE` + `@MockitoBean` test against a `DIRECT_DEPENDENCIES` test with the real bean.
+6. Add a JPA repository and `@Transactional` to a module test. Observe rollback after the test method; then try an `AFTER_COMMIT` listener to see why an uncommitted transaction prevents the listener from running.
+7. Create `@Tag("module")` and `@Tag("architecture")`. Write Maven/Gradle configuration to run the module group quickly while keeping the mandatory architecture gate.
+8. Enable DEBUG for `org.springframework.test.context.cache`, vary profiles/mocks across test classes, and explain why new contexts are created.
+9. Add `spring-modulith-junit` to a project with suitable git history, modify a class in `inventory`, and inspect the affected test set. Then configure a full regression job to avoid complete reliance on selective execution.
+10. Introduce an illegal dependency into `inventory.internal` and run `ApplicationModules.verify()`; explain why a passing JUnit module test does not validate that dependency.
 
-**Kết luận:** JUnit Jupiter điều phối test và extension; `SpringExtension` liên kết JUnit với Spring TestContext để tải context, inject bean và quản lý transaction; Spring Modulith bổ sung bootstrap theo application module cùng `PublishedEvents`/`Scenario`. Hiểu đúng từng tầng giúp viết test có phạm vi rõ ràng, tránh lỗi parameter resolution và context lifecycle, kiểm chứng event/database đúng mức, rồi dùng `ApplicationModules.verify()` và CI quality gate để ngăn hồi quy kiến trúc.
+**Conclusion:** JUnit Jupiter orchestrates tests and extensions; `SpringExtension` connects JUnit to Spring TestContext to load contexts, inject beans, and manage transactions; Spring Modulith adds application-module-scoped bootstrapping alongside `PublishedEvents`/`Scenario`. Understanding each layer helps you write cleanly scoped tests, avoid parameter resolution and context lifecycle pitfalls, verify events/databases at the right level, and use `ApplicationModules.verify()` and CI quality gates to prevent architectural regressions.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework 6.2 — SpringExtension và TestContext Framework](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/support-classes.html)
-- [Spring Framework — Quản lý transaction trong TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html)
-- [Spring Framework — Context caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html)
+- [Spring Framework 6.2 — SpringExtension and TestContext Framework](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/support-classes.html)
+- [Spring Framework — Transaction Management in TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html)
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith 1.4 API — `ApplicationModuleTest`](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/ApplicationModuleTest.html)

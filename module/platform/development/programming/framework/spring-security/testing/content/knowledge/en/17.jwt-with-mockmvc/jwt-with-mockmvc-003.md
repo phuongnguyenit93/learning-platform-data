@@ -1,11 +1,11 @@
-# scope, scp và ánh xạ mặc định thành authorities
+# scope, scp, and Default Mapping to Authorities
 
-> **Chương:** JWT với MockMvc  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào cách claim `scope`/`scp` của JWT được chuyển thành `GrantedAuthority` và cách kiểm tra ánh xạ đó bằng `MockMvc`.
+> **Chapter:** JWT with MockMvc  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive applications. This lesson focuses on how JWT `scope`/`scp` claims are converted into `GrantedAuthority` instances and how to test that mapping with `MockMvc`.
 
-## 1. Từ scope trong token đến quyền mà Spring Security kiểm tra
+## 1. From Scopes in a Token to Authorities Checked by Spring Security
 
-OAuth2 access token thường chứa scope mô tả những hành động client được phép thực hiện. Ví dụ token của đối tác có:
+OAuth2 access tokens typically contain scopes describing the actions a client is permitted to perform. For example, a partner token has:
 
 ```json
 {
@@ -15,24 +15,24 @@ OAuth2 access token thường chứa scope mô tả những hành động client
 }
 ```
 
-Ứng dụng Spring Security không thường so sánh trực tiếp chuỗi `scope` trong từng rule. Resource server chuyển các scope thành `GrantedAuthority` rồi dùng chúng trong request authorization hoặc method security.
+A Spring Security application usually does not compare the raw `scope` string directly in every rule. The resource server converts scopes into `GrantedAuthority` instances and uses them in request authorization or method security.
 
-Với converter mặc định, ánh xạ thường là:
+With the default converter, the mapping is typically:
 
-| Scope trong JWT | Authority trong Spring Security |
+| Scope in JWT | Authority in Spring Security |
 |---|---|
 | `reports.read` | `SCOPE_reports.read` |
 | `reports.export` | `SCOPE_reports.export` |
 | `orders.read` | `SCOPE_orders.read` |
 
-Do đó, rule có thể viết:
+Thus, a rule can be written as:
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/reports")
     .hasAuthority("SCOPE_reports.read")
 ```
 
-Hoặc ở method security:
+Or in method security:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_reports.export')")
@@ -41,23 +41,23 @@ public ExportJob exportReports() {
 }
 ```
 
-Điểm quan trọng là **scope và authority không phải cùng một chuỗi**. Scope là dữ liệu trong token; authority là quyền Spring Security sử dụng sau bước chuyển đổi.
+The key point is that **a scope and an authority are not the same string**. The scope is data in the token; the authority is the permission Spring Security uses after the conversion step.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-- Hiểu claim `scope` và `scp` thường được biểu diễn như thế nào.
-- Biết `JwtGrantedAuthoritiesConverter` mặc định chọn claim và tạo prefix `SCOPE_` ra sao.
-- Dùng `jwt()` trong MockMvc để kiểm tra scope được ánh xạ thành authority.
-- Phân biệt test claim-driven mapping với test gán authority trực tiếp.
-- Nhận diện khi nào cần custom converter và khi nào phải kiểm tra bằng Bearer token thật.
+- Understand how `scope` and `scp` claims are commonly represented.
+- Know how the default `JwtGrantedAuthoritiesConverter` selects claims and adds the `SCOPE_` prefix.
+- Use `jwt()` in MockMvc to verify that scopes map to authorities.
+- Distinguish claim-driven mapping tests from tests that assign authorities directly.
+- Recognize when a custom converter is needed and when to test with a real Bearer token.
 
-## 2. Hai dạng claim phổ biến: scope và scp
+## 2. Two Common Claim Formats: scope and scp
 
-Các issuer không nhất thiết dùng cùng một tên claim hoặc cùng kiểu dữ liệu.
+Issuers do not necessarily use the same claim name or the same data type.
 
-### Claim scope dạng chuỗi
+### String scope Claim
 
-Một định dạng phổ biến là chuỗi scope được phân tách bằng dấu cách:
+A common format is a space-delimited scope string:
 
 ```json
 {
@@ -65,17 +65,17 @@ Một định dạng phổ biến là chuỗi scope được phân tách bằng 
 }
 ```
 
-Mỗi phần tử là một scope riêng. Với converter mặc định, delimiter là dấu cách; kết quả là ba authority:
+Each entry is an individual scope. With the default converter, the delimiter is a space, resulting in three authorities:
 
 - `SCOPE_reports.read`
 - `SCOPE_reports.export`
 - `SCOPE_orders.read`
 
-Không thêm prefix `SCOPE_` vào giá trị scope ở phía issuer nếu ứng dụng cũng dùng prefix mặc định. Nếu claim đã chứa `SCOPE_reports.read`, converter có thể tạo authority `SCOPE_SCOPE_reports.read`.
+Do not include the `SCOPE_` prefix inside the scope value on the issuer side if the application also uses the default prefix. If the claim already contains `SCOPE_reports.read`, the converter could produce `SCOPE_SCOPE_reports.read`.
 
-### Claim scp dạng collection
+### Collection scp Claim
 
-Một số identity provider dùng claim `scp` dạng mảng:
+Some identity providers use an array-style `scp` claim:
 
 ```json
 {
@@ -86,30 +86,30 @@ Một số identity provider dùng claim `scp` dạng mảng:
 }
 ```
 
-Mỗi phần tử của collection được chuyển thành một authority. Dùng dạng collection khi đó là schema token do issuer quy định; đừng tự đổi kiểu dữ liệu claim chỉ để làm test tiện hơn.
+Each element of the collection is converted into an authority. Use the collection form when that is the token schema defined by the issuer; do not change the claim's data type just to make tests more convenient.
 
-### Dạng dữ liệu là một phần của contract
+### Data Type Is Part of the Contract
 
-| Claim | Dạng thường gặp | Ví dụ |
+| Claim | Common format | Example |
 |---|---|---|
-| `scope` | Chuỗi phân tách bằng khoảng trắng | `"reports.read reports.export"` |
-| `scp` | Collection các chuỗi | `["reports.read", "reports.export"]` |
+| `scope` | Space-delimited string | `"reports.read reports.export"` |
+| `scp` | Collection of strings | `["reports.read", "reports.export"]` |
 
-Converter mặc định của Spring Security nhận diện các claim tên `scope` và `scp`; với giá trị chuỗi hoặc collection, nó tạo các authority tương ứng. Hãy giữ đúng schema mà issuer của ứng dụng thực sự phát hành.
+Spring Security's default converter recognizes both `scope` and `scp` claim names; whether the value is a string or a collection, it creates the corresponding authorities. Keep the exact schema that your application's issuer actually issues.
 
-## 3. JwtGrantedAuthoritiesConverter mặc định hoạt động thế nào?
+## 3. How Does the Default JwtGrantedAuthoritiesConverter Work?
 
-`JwtGrantedAuthoritiesConverter` là converter tiêu chuẩn dùng để chuyển scope trong JWT thành collection `GrantedAuthority`.
+`JwtGrantedAuthoritiesConverter` is the standard converter used to translate scopes in a JWT into a collection of `GrantedAuthority`.
 
-Các quy tắc mặc định quan trọng:
+Key default rules:
 
-1. Tìm claim authorities đã biết: `scope` hoặc `scp`.
-2. Khi không cấu hình claim name riêng, converter tìm `scope` trước rồi mới đến `scp`.
-3. Nếu giá trị là chuỗi, converter tách theo delimiter mặc định là dấu cách.
-4. Nếu giá trị là collection, converter xử lý từng phần tử.
-5. Mỗi giá trị được chuyển thành `SimpleGrantedAuthority` với prefix mặc định `SCOPE_`.
+1. Look for well-known authorities claims: `scope` or `scp`.
+2. When no custom claim name is configured, the converter checks `scope` first and then `scp`.
+3. If the value is a string, the converter splits it using the default space delimiter.
+4. If the value is a collection, the converter processes each element.
+5. Each value is turned into a `SimpleGrantedAuthority` with the default `SCOPE_` prefix.
 
-Ví dụ:
+Example:
 
 ```text
 JWT claim:
@@ -120,23 +120,23 @@ JwtGrantedAuthoritiesConverter:
   "reports.export" -> SCOPE_reports.export
 ```
 
-Nếu token có cả `scope` và `scp`, converter mặc định chọn claim đầu tiên có mặt theo thứ tự tên claim đã biết (mặc định `scope` trước `scp`). Không nên phát hành token có cả hai claim với nội dung mâu thuẫn. Hãy thống nhất schema với issuer để tránh một bên nghĩ token có quyền đọc, trong khi converter lại chọn claim khác.
+If a token contains both `scope` and `scp`, the default converter picks the first present claim in its known claim-name order (by default, `scope` before `scp`). Avoid issuing tokens containing both claims with conflicting contents. Align the schema with the issuer so one party does not assume read permission while the converter selects the other claim.
 
-Nếu claim `scope` có mặt nhưng rỗng, đừng kỳ vọng converter tự bỏ qua nó để dùng `scp`. Trường hợp đó cần được xử lý theo contract token và kiểm tra riêng.
+If the `scope` claim is present but empty, do not expect the converter to automatically skip it and fall back to `scp`. That case must be handled per the token contract and tested explicitly.
 
-### Scope không tự trở thành role
+### Scopes Do Not Automatically Become Roles
 
-Converter mặc định thêm `SCOPE_`, không thêm `ROLE_`. Vì thế:
+The default converter prepends `SCOPE_`, not `ROLE_`. Therefore:
 
-- `hasAuthority("SCOPE_reports.read")` khớp authority mặc định.
-- `hasRole("reports.read")` thường kiểm tra `ROLE_reports.read`, không khớp authority trên.
-- `hasAuthority("reports.read")` cũng không khớp nếu prefix mặc định vẫn được giữ.
+- `hasAuthority("SCOPE_reports.read")` matches the default authority.
+- `hasRole("reports.read")` typically checks `ROLE_reports.read` and does not match the authority above.
+- `hasAuthority("reports.read")` also does not match if the default prefix is still active.
 
-Dùng matcher theo đúng tên authority sau chuyển đổi.
+Write matchers using the exact authority name after conversion.
 
-## 4. Cấu hình resource server dùng ánh xạ mặc định
+## 4. Configuring a Resource Server with Default Mapping
 
-Nếu không cần custom mapping, cấu hình resource server có thể dùng JWT support mặc định:
+If custom mapping is not needed, the resource server configuration can use the default JWT support:
 
 ```java
 @Configuration
@@ -161,9 +161,9 @@ class ApiSecurityConfiguration {
 }
 ```
 
-Với cấu hình này, resource server sử dụng `JwtAuthenticationConverter` mặc định và `JwtGrantedAuthoritiesConverter` để tạo authorities từ scope claim.
+With this configuration, the resource server uses the default `JwtAuthenticationConverter` and `JwtGrantedAuthoritiesConverter` to build authorities from scope claims.
 
-Một controller minh họa:
+An illustrative controller:
 
 ```java
 @RestController
@@ -181,15 +181,15 @@ class ReportController {
 }
 ```
 
-Nếu API dùng `scope` dạng chuỗi, token có `reports.read` sẽ truy cập GET. Token chỉ có `reports.export` không được đọc báo cáo. Với POST export, quyền tương ứng là `SCOPE_reports.export`.
+If the API uses a string `scope`, a token with `reports.read` accesses GET. A token with only `reports.export` cannot read reports. For POST export, the corresponding authority is `SCOPE_reports.export`.
 
-Các ví dụ bỏ qua cấu hình decoder/JWKS để tập trung vào authorization. Trong ứng dụng thực, resource server còn cần cấu hình cách lấy khóa và xác minh token theo issuer, audience và chính sách của hệ thống.
+The examples omit decoder/JWKS configuration to focus on authorization. In a real application, the resource server also needs configuration for key retrieval and token validation per issuer, audience, and system policies.
 
-## 5. Dùng jwt() để kiểm tra scope claim qua MockMvc
+## 5. Using jwt() to Test scope Claims via MockMvc
 
-`SecurityMockMvcRequestPostProcessors.jwt()` tạo một JWT authentication giả lập cho request. Khi dùng builder để đặt claim `scope` mà không ghi đè authorities, helper sử dụng converter mặc định để tạo authorities cho test authentication.
+`SecurityMockMvcRequestPostProcessors.jwt()` creates a mock JWT authentication for the request. When using the builder to set the `scope` claim without overriding authorities, the helper uses the default converter to build authorities for the test authentication.
 
-Ví dụ:
+Example:
 
 ```java
 @SpringBootTest
@@ -219,16 +219,16 @@ class ReportScopeAuthorizationTest {
 }
 ```
 
-Hai test tạo một cặp đối chứng:
+These two tests form a control pair:
 
-- Scope đủ: request được phép.
-- JWT authentication đã có nhưng scope không phù hợp: request bị từ chối `403`.
+- Sufficient scope: request is permitted.
+- Valid JWT authentication present, but wrong scope: request is denied with `403`.
 
-Đây là **authorization test với JWT giả lập**. Test không gửi Bearer token compact và không kiểm tra chữ ký, issuer, audience hoặc expiration bằng decoder.
+This is an **authorization test with a mock JWT**. The test does not send a compact Bearer token and does not verify signature, issuer, audience, or expiration through a decoder.
 
-### Kiểm tra authority được tạo ra
+### Inspecting the Generated Authorities
 
-Có thể kiểm tra trạng thái authentication trong kết quả MockMvc:
+You can verify the authentication state in the MockMvc result:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -241,11 +241,11 @@ mvc.perform(get("/api/reports")
             new SimpleGrantedAuthority("SCOPE_reports.read")));
 ```
 
-Assertion này làm rõ rằng scope đã được chuyển thành authority mà policy mong đợi. Nó vẫn chỉ xác minh authentication do helper dựng trong test.
+This assertion makes clear that the scope was converted into the authority expected by the policy. It still only verifies the authentication constructed by the helper in the test.
 
-## 6. Kiểm tra claim scp dạng collection
+## 6. Testing Collection scp Claims
 
-Nếu issuer phát `scp` dưới dạng collection, dựng đúng kiểu trong JWT giả lập:
+If the issuer emits `scp` as a collection, construct the same type in the mock JWT:
 
 ```java
 @Test
@@ -263,7 +263,7 @@ void scpCollectionMapsToAuthorities() throws Exception {
 }
 ```
 
-Một ca thiếu scope:
+A missing-scope case:
 
 ```java
 @Test
@@ -276,27 +276,27 @@ void scpWithoutReadScopeCannotReadReports() throws Exception {
 }
 ```
 
-Các test này hữu ích khi API nhận token từ issuer dùng `scp`. Đảm bảo claim là collection chuỗi như schema dự kiến; đừng dùng một chuỗi JSON được serialize thành text thay cho collection thật trong object JWT.
+These tests are useful when the API accepts tokens from an issuer using `scp`. Ensure the claim is a collection of strings matching the expected schema; do not pass a JSON-serialized text string instead of a real collection in the `Jwt` object.
 
-## 7. Scope nhiều giá trị và kiểm tra quyền độc lập
+## 7. Multi-Valued Scopes and Independent Permission Checks
 
-Một token có thể mang nhiều scope. Mỗi endpoint cần kiểm tra đúng scope cần thiết, không được suy ra có một scope là có tất cả quyền.
+A token can carry multiple scopes. Each endpoint must verify the exact scope it requires; having one scope must not imply having all permissions.
 
-Giả sử:
+Suppose:
 
 | Token | Scope |
 |---|---|
 | T1 | `reports.read` |
 | T2 | `reports.export` |
 | T3 | `reports.read reports.export` |
-| T4 | Không có scope |
+| T4 | No scope |
 
 Policy:
 
 | Endpoint | T1 | T2 | T3 | T4 |
 |---|---:|---:|---:|---:|
-| `GET /api/reports` | Cho phép | Từ chối | Cho phép | Từ chối |
-| `POST /api/reports/export` | Từ chối | Cho phép | Cho phép | Từ chối |
+| `GET /api/reports` | Allow | Deny | Allow | Deny |
+| `POST /api/reports/export` | Deny | Allow | Allow | Deny |
 
 Parameterized test:
 
@@ -324,11 +324,11 @@ void reportReadRequiresItsOwnScope(
 }
 ```
 
-Ca chuỗi rỗng minh họa token đã được giả lập nhưng không có authority đọc. Nếu muốn kiểm tra **claim không tồn tại**, tạo một JWT không có claim `scope` và `scp` riêng; claim rỗng và claim vắng mặt không nhất thiết tương đương với mọi custom converter.
+The empty-string case illustrates a mock token that is authenticated but lacks read authority. If you want to test an **absent claim**, build a separate JWT with neither `scope` nor `scp`; an empty claim and an absent claim are not necessarily equivalent for all custom converters.
 
-## 8. Đừng ghi đè authorities khi mục tiêu là kiểm tra ánh xạ
+## 8. Do Not Override Authorities When the Goal Is Testing Mapping
 
-`jwt()` có thể đặt authorities trực tiếp:
+`jwt()` can set authorities directly:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -337,21 +337,21 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Cách này rất hữu ích nếu câu hỏi chỉ là “policy có cho phép authority `SCOPE_reports.read` không?”. Nhưng nó bỏ qua bước chuyển claim sang authority.
+This is very useful if the only question is "does the policy allow the `SCOPE_reports.read` authority?". However, it skips converting claims into authorities.
 
-So sánh hai cách:
+Comparing the two approaches:
 
-| Cách dựng | Điều đang được kiểm tra | Điều không được chứng minh |
+| How it is built | What is being tested | What is not proven |
 |---|---|---|
-| `jwt().jwt(jwt -> jwt.claim("scope", "reports.read"))` | Claim-driven mapping mặc định trong helper và policy | Decoder/token signature thực |
-| `jwt().authorities(new SimpleGrantedAuthority("SCOPE_reports.read"))` | Authorization policy với authority đã cấp | Claim `scope` được ánh xạ đúng |
-| Bearer token thật qua decoder/converter | Đường authentication và mapping đã cấu hình trong ứng dụng | Không tự bao phủ mọi workflow ngoài scope test |
+| `jwt().jwt(jwt -> jwt.claim("scope", "reports.read"))` | Default claim-driven mapping in the helper and policy | Real decoder/token signature |
+| `jwt().authorities(new SimpleGrantedAuthority("SCOPE_reports.read"))` | Authorization policy with granted authority | That the `scope` claim maps properly |
+| Real Bearer token through decoder/converter | Authentication path and mapping configured in the app | Does not automatically cover workflows outside the test scope |
 
-Nếu bài test muốn chứng minh `JwtGrantedAuthoritiesConverter` mặc định, hãy đặt claim và **không gọi `authorities(...)`**.
+If a test is meant to verify the default `JwtGrantedAuthoritiesConverter`, set the claim and **do not call `authorities(...)`**.
 
-## 9. Unit test trực tiếp JwtGrantedAuthoritiesConverter
+## 9. Unit-Testing JwtGrantedAuthoritiesConverter Directly
 
-Có thể kiểm tra converter độc lập mà không cần dựng HTTP request:
+You can test the converter independently without constructing HTTP requests:
 
 ```java
 class JwtGrantedAuthoritiesConverterTest {
@@ -397,17 +397,17 @@ class JwtGrantedAuthoritiesConverterTest {
 }
 ```
 
-Unit test này xác minh trực tiếp hành vi converter của phiên bản Spring Security đang dùng. Nó không chứng minh resource server đã gắn converter đó vào chain. Vì vậy, nên kết hợp:
+This unit test directly verifies the converter behavior of your Spring Security version. It does not prove the resource server has wired that converter into its filter chain. Therefore, combine:
 
-1. Unit test converter cho quy tắc chuyển đổi.
-2. MockMvc test cho authorization theo claim.
-3. Integration test qua Bearer token thật nếu cần xác minh converter được nối vào decoder/resource server configuration.
+1. Converter unit tests for conversion rules.
+2. MockMvc tests for claim-based authorization.
+3. Integration tests with real Bearer tokens when you need to verify the converter is wired into the decoder/resource server configuration.
 
-## 10. Khi token có cả scope và scp
+## 10. When a Token Has Both scope and scp
 
-Converter mặc định nhận diện cả `scope` và `scp`. Trong implementation mặc định, nó tìm `scope` trước; nếu claim đó không có mới xét `scp`.
+The default converter recognizes both `scope` and `scp`. In the default implementation, it checks `scope` first; only if that claim is absent does it inspect `scp`.
 
-Ví dụ token không nên phát hành:
+Example token that should not be issued:
 
 ```json
 {
@@ -416,9 +416,9 @@ Ví dụ token không nên phát hành:
 }
 ```
 
-Nếu ứng dụng mong `reports.read` từ `scp` nhưng converter chọn `scope`, request đọc sẽ bị từ chối. Ngược lại, nếu `scope` chứa quyền rộng hơn, policy có thể nhận authority ngoài ý định.
+If the application expects `reports.read` from `scp` while the converter picks `scope`, read requests will be denied. Conversely, if `scope` holds broader permissions, the policy may grant unintended authorities.
 
-Có thể viết test để hiểu hành vi của converter:
+You can write a test to observe the converter's behavior:
 
 ```java
 @Test
@@ -438,38 +438,38 @@ void scopeClaimTakesPrecedenceWhenBothKnownClaimsExist() {
 }
 ```
 
-Đây là kiểm tra hành vi converter mặc định theo phiên bản thư viện. Trong contract token của ứng dụng, tốt hơn là chỉ định một claim authorities duy nhất hoặc cấu hình rõ claim name, tránh hai nguồn quyền mâu thuẫn.
+This verifies the default converter behavior for your library version. In the application's token contract, it is better to standardize on a single authorities claim or explicitly configure the claim name to avoid two conflicting permission sources.
 
-## 11. Role khác scope: tránh nhầm ROLE_ và SCOPE_
+## 11. Roles Differ from Scopes: Avoid Confusing ROLE_ and SCOPE_
 
-Spring Security có thể dùng role và authority, nhưng hai cách đặt tên không tự đồng nhất:
+Spring Security supports both roles and authorities, but the two naming conventions are not automatically interchangeable:
 
-- `hasRole("ADMIN")` thường tìm `ROLE_ADMIN`.
-- `hasAuthority("REPORT_ADMIN")` tìm đúng chuỗi `REPORT_ADMIN`.
-- Scope `reports.read` theo converter mặc định thành `SCOPE_reports.read`.
-- Scope không tự động thành `ROLE_REPORTS_READ`.
+- `hasRole("ADMIN")` usually looks for `ROLE_ADMIN`.
+- `hasAuthority("REPORT_ADMIN")` looks for the exact string `REPORT_ADMIN`.
+- A `reports.read` scope becomes `SCOPE_reports.read` under the default converter.
+- A scope does not automatically become `ROLE_REPORTS_READ`.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 .requestMatchers("/api/reports")
     .hasRole("reports.read")
 ```
 
-Nếu token chỉ có scope `reports.read`, authority tạo ra là `SCOPE_reports.read` nên rule trên không khớp.
+If the token only has the `reports.read` scope, the resulting authority is `SCOPE_reports.read`, so the rule above does not match.
 
-Ví dụ đúng:
+Correct example:
 
 ```java
 .requestMatchers("/api/reports")
     .hasAuthority("SCOPE_reports.read")
 ```
 
-Nếu ứng dụng chủ ý chuyển claim `roles` thành `ROLE_`, hãy dùng custom converter và test mapping riêng. Không đổi scope thành role chỉ để làm matcher ngắn hơn nếu semantics của issuer là OAuth2 scope.
+If the application intentionally maps a `roles` claim to `ROLE_`, use a custom converter and test that mapping separately. Do not convert scopes into roles just to shorten matchers if the issuer's semantics are OAuth2 scopes.
 
-## 12. Tùy chỉnh claim name, prefix và delimiter
+## 12. Customizing Claim Name, Prefix, and Delimiter
 
-Khi issuer không dùng schema mặc định, có thể cấu hình `JwtGrantedAuthoritiesConverter`:
+When an issuer does not follow the default schema, you can configure `JwtGrantedAuthoritiesConverter`:
 
 ```java
 @Bean
@@ -488,7 +488,7 @@ JwtAuthenticationConverter jwtAuthenticationConverter() {
 }
 ```
 
-Ví dụ token:
+Example token:
 
 ```json
 {
@@ -497,12 +497,12 @@ Ví dụ token:
 }
 ```
 
-Kết quả:
+Result:
 
 - `PERM_reports.read`
 - `PERM_reports.export`
 
-Gắn converter vào resource server:
+Wiring the converter into the resource server:
 
 ```java
 @Bean
@@ -524,15 +524,15 @@ SecurityFilterChain apiChain(
 }
 ```
 
-Một số phiên bản Spring Security còn cho phép tùy chỉnh delimiter của chuỗi claim qua setter tương ứng. Kiểm tra API theo phiên bản dependency được quản lý trong dự án trước khi sử dụng.
+Some versions of Spring Security also allow customizing the claim string delimiter via the corresponding setter. Check the API for your project's managed dependency version before using it.
 
-Nếu muốn lấy quyền từ claim `roles` dạng collection, cấu hình claim name `roles` và prefix phù hợp, ví dụ `ROLE_`. Nhưng khi đó cần thống nhất rõ issuer đang phát role hay scope; không trộn hai semantics trong một claim không có schema.
+If you want to extract authorities from a collection-style `roles` claim, configure the claim name `roles` and an appropriate prefix such as `ROLE_`. Make sure the issuer clearly defines whether it is emitting roles or scopes; do not mix both semantics in one unschematized claim.
 
-## 13. Kiểm tra custom converter: unit test và wiring test
+## 13. Testing a Custom Converter: Unit Tests and Wiring Tests
 
-Khi đã custom claim name hoặc prefix, cần ít nhất hai loại test.
+Once you customize the claim name or prefix, you need at least two kinds of tests.
 
-### Unit test converter
+### Converter Unit Test
 
 ```java
 @Test
@@ -555,29 +555,29 @@ void permissionsClaimUsesCustomPrefix() {
 }
 ```
 
-### Wiring test
+### Wiring Test
 
-Một converter đúng nhưng không được gắn vào `oauth2ResourceServer().jwt()` vẫn không ảnh hưởng đến request thật. Để kiểm tra wiring, gửi Bearer token được ký bằng test key qua decoder thật và xác minh authority cuối cùng cho phép/từ chối endpoint.
+A correct converter that is not wired into `oauth2ResourceServer().jwt()` still has no effect on real requests. To test wiring, send a Bearer token signed with a test key through a real decoder and verify that the final authorities allow/deny the endpoint.
 
-`jwt()` của MockMvc là helper dựng authentication cho request; không nên mặc định rằng custom converter bean của ứng dụng được gọi như khi decoder xử lý Bearer token. Nếu cần kiểm tra converter production được nối vào chain, hãy dùng integration test với token thật hoặc test trực tiếp cấu hình/converter ở boundary thích hợp.
+MockMvc's `jwt()` is a helper that constructs request authentication; do not assume the application's custom converter bean is invoked the same way as when a decoder processes a Bearer token. When you need to test that the production converter is wired into the chain, use an integration test with a real token or test the configuration/converter directly at the appropriate boundary.
 
-## 14. Claims thiếu, rỗng hoặc sai kiểu
+## 14. Missing, Empty, or Wrong-Type Claims
 
-Không phải token nào cũng chứa scope. Converter không tìm thấy claim authorities phù hợp sẽ không tạo scope authorities. Với endpoint yêu cầu `SCOPE_reports.read`, principal đã xác thực nhưng không có authority này thường nhận `403`.
+Not every token contains scopes. A converter that finds no matching authorities claim produces no scope authorities. For an endpoint requiring `SCOPE_reports.read`, an authenticated principal without this authority typically receives `403`.
 
-Các trường hợp nên kiểm tra:
+Cases worth testing:
 
-| JWT | Kết quả mapping mong đợi |
+| JWT | Expected mapping result |
 |---|---|
-| Không có `scope` và `scp` | Không có scope authorities |
-| `scope` = `"reports.read"` | Có `SCOPE_reports.read` |
-| `scope` = `""` | Không có scope authority hữu ích |
-| `scp` = `["reports.read"]` | Có `SCOPE_reports.read` |
-| `scp` = `[]` | Không có scope authorities |
-| `scope` có mặt nhưng `scp` có giá trị khác | Claim được chọn theo quy tắc converter; tránh token mâu thuẫn |
-| Claim có phần tử không phải chuỗi | Không phải schema scope hợp lệ; validate ở issuer/decoder boundary hoặc converter riêng |
+| Neither `scope` nor `scp` present | No scope authorities |
+| `scope` = `"reports.read"` | `SCOPE_reports.read` present |
+| `scope` = `""` | No useful scope authority |
+| `scp` = `["reports.read"]` | `SCOPE_reports.read` present |
+| `scp` = `[]` | No scope authorities |
+| `scope` present while `scp` has a different value | Claim chosen per converter rules; avoid conflicting tokens |
+| Claim contains non-string elements | Invalid scope schema; validate at issuer/decoder boundary or in a custom converter |
 
-Với claim vắng mặt, có thể dựng JWT không có scope:
+For an absent claim, you can construct a JWT without scopes:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -587,28 +587,28 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isForbidden());
 ```
 
-Đừng viết logic fail-open kiểu “không có scope thì cho phép user đã xác thực”. Endpoint bảo vệ phải yêu cầu authority rõ ràng; nếu scope không có, request không thỏa policy.
+Do not write fail-open logic like "if there is no scope, allow any authenticated user." Protected endpoints must require explicit authorities; if the scope is missing, the request does not satisfy the policy.
 
-## 15. Tách kiểm thử scope mapping khỏi kiểm thử chữ ký JWT
+## 15. Separating Scope Mapping Tests from JWT Signature Tests
 
-Dùng `jwt()` là cách nhanh để kiểm tra claim-to-authority và authorization, nhưng nó không xác minh token được ký hoặc phát hành hợp lệ.
+Using `jwt()` is a fast way to verify claim-to-authority conversion and authorization, but it does not verify that a token is validly signed or issued.
 
-| Câu hỏi | Dùng `jwt()`? | Cách kiểm tra |
+| Question | Use `jwt()`? | How to test |
 |---|---|---|
-| Claim `scope` tạo authority `SCOPE_`? | Có, với claim-driven mapping mặc định | MockMvc test và converter unit test |
-| Claim `scp` collection tạo authorities? | Có | MockMvc test và converter unit test |
-| Endpoint yêu cầu đúng scope? | Có | Cặp allow/deny |
-| Custom converter xử lý claim riêng? | Unit test converter; không giả định helper tự dùng bean converter | Converter test + Bearer integration |
-| Token có chữ ký hợp lệ? | Không | Bearer token qua decoder thật |
-| Token hết hạn? | Không | Token ký thật với `exp` quá hạn |
-| Issuer/audience hợp lệ? | Không | Decoder và validators thật |
-| Authorization header được parse? | Không | Gửi header `Authorization: Bearer` qua filter chain |
+| Does `scope` claim create `SCOPE_` authorities? | Yes, with default claim-driven mapping | MockMvc test and converter unit test |
+| Does `scp` collection create authorities? | Yes | MockMvc test and converter unit test |
+| Does the endpoint require the right scope? | Yes | Allow/deny pair |
+| Does a custom converter handle a custom claim? | Unit-test the converter; do not assume the helper runs the converter bean | Converter test + Bearer integration |
+| Does the token have a valid signature? | No | Bearer token through a real decoder |
+| Is the token expired? | No | Real signed token with past `exp` |
+| Are issuer/audience valid? | No | Real decoder and validators |
+| Is the `Authorization` header parsed? | No | Send `Authorization: Bearer` header through the filter chain |
 
-Khi kiểm tra decoder, tạo token compact được ký bằng private key test, cấu hình public key/JWKS cho decoder và gửi header Bearer. Có ca token hợp lệ đối chứng để chắc decoder không từ chối tất cả token.
+When testing the decoder, create a compact token signed with a test private key, configure the public key/JWKS on the decoder, and send a Bearer header. Include a valid positive-control token to confirm the decoder does not reject all tokens.
 
-## 16. Data-driven tests cho scope và endpoint
+## 16. Data-Driven Tests for Scopes and Endpoints
 
-Khi nhiều endpoint dùng scope khác nhau, dữ liệu hóa test giúp giữ policy nhất quán:
+When multiple endpoints use different scopes, parameterizing tests helps keep policies consistent:
 
 ```java
 static Stream<Arguments> reportCases() {
@@ -634,55 +634,55 @@ void reportReadRequiresReadScope(
 }
 ```
 
-Với `scp` collection, có thể dùng một nguồn dữ liệu riêng trả về `List<String>`. Đừng chuyển list thành chuỗi JSON trong claim; đưa collection thực vào builder.
+For `scp` collections, use a separate data source returning `List<String>`. Do not convert the list into a JSON string in the claim; pass the real collection into the builder.
 
-Nên có các test riêng cho:
+Write separate tests for:
 
-- Claim `scope` chuỗi.
-- Claim `scp` collection.
-- Không có claim.
-- Có cả hai claim nếu hệ thống cần xác minh thứ tự chọn.
-- Custom converter nếu ứng dụng thay claim name/prefix.
-- Token thật qua decoder nếu cần xác minh authentication.
+- String `scope` claim.
+- Collection `scp` claim.
+- Absent claims.
+- Both claims present if the system needs to verify precedence.
+- Custom converter if the app changes the claim name or prefix.
+- Real tokens through a decoder if authentication needs to be verified.
 
-## 17. Những lỗi thường gặp khi làm việc với scope và scp
+## 17. Common Mistakes When Working with scope and scp
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Viết `hasAuthority("reports.read")` | Thiếu prefix mặc định | Dùng `SCOPE_reports.read` |
-| Dùng `hasRole("reports.read")` | Rule tìm `ROLE_` | Dùng `hasAuthority` cho scope |
-| Đặt `SCOPE_` ngay trong claim scope | Có thể thành `SCOPE_SCOPE_...` | Issuer gửi giá trị scope thuần |
-| Dùng `authorities(...)` rồi kết luận mapping đúng | Bỏ qua converter | Đặt claim `scope`/`scp` |
-| Chỉ test scope đủ | Rule có thể bị mở rộng | Thêm token đã xác thực nhưng thiếu scope |
-| Cho token cả scope và scp mâu thuẫn | Kết quả phụ thuộc claim được chọn | Chuẩn hóa contract, chỉ dùng một claim |
-| Giả định scp luôn là chuỗi | Sai schema khi issuer phát collection | Dựng đúng kiểu collection |
-| Dùng @WithMockUser để kiểm tra scope mapping | Principal không phải Jwt và không có converter | Dùng `jwt()` hoặc Bearer token thật tùy mục tiêu |
-| Mock JwtDecoder rồi kết luận scope mapping production đúng | Decoder/converter production không chạy | Unit test converter + integration Bearer |
-| Nhầm scope với chữ ký token | Test authorization bị diễn giải thành authentication | Tách test decoder/validator |
+| Writing `hasAuthority("reports.read")` | Missing the default prefix | Use `SCOPE_reports.read` |
+| Using `hasRole("reports.read")` | Rule looks for `ROLE_` | Use `hasAuthority` for scopes |
+| Putting `SCOPE_` inside the `scope` claim itself | Can become `SCOPE_SCOPE_...` | Issuer should send raw scope values |
+| Using `authorities(...)` and concluding mapping works | Skips the converter | Set `scope`/`scp` claims |
+| Testing only the valid scope | Rule might be overly broad | Add an authenticated token missing the scope |
+| Issuing tokens with conflicting `scope` and `scp` | Result depends on whichever claim is picked | Standardize the contract and use one claim |
+| Assuming `scp` is always a string | Schema mismatch when issuer emits a collection | Build the proper collection type |
+| Using `@WithMockUser` to test scope mapping | Principal is not `Jwt` and no converter runs | Use `jwt()` or a real Bearer token depending on goal |
+| Mocking `JwtDecoder` and concluding production scope mapping works | Production decoder/converter do not run | Unit-test the converter + Bearer integration test |
+| Confusing scopes with token signatures | Authorization tests get misinterpreted as authentication | Separate decoder/validator tests |
 
-## 18. Bài tập thực hành: resource server báo cáo đối tác
+## 18. Practice Exercise: Partner Report Resource Server
 
-Một API có các endpoint:
+An API has the following endpoints:
 
-- `GET /api/reports` yêu cầu `reports.read`.
-- `POST /api/reports/export` yêu cầu `reports.export`.
-- `GET /api/orders` yêu cầu `orders.read`.
-- Issuer có thể phát claim `scope` dạng chuỗi hoặc `scp` dạng collection.
-- Ứng dụng dùng converter mặc định, không custom prefix.
+- `GET /api/reports` requires `reports.read`.
+- `POST /api/reports/export` requires `reports.export`.
+- `GET /api/orders` requires `orders.read`.
+- Issuers may emit either a string `scope` claim or a collection `scp` claim.
+- The application uses the default converter with no custom prefix.
 
-Hãy viết các test:
+Write tests for:
 
-1. `scope = "reports.read"` đọc báo cáo thành công.
-2. `scope = "reports.export"` không được đọc báo cáo.
-3. `scope = "reports.read reports.export"` có thể đọc và export theo đúng endpoint.
-4. `scp = ["reports.read"]` được ánh xạ thành `SCOPE_reports.read`.
-5. `scp = ["orders.read"]` không được đọc báo cáo.
-6. Không có cả `scope` và `scp` thì không có scope authority.
-7. Có cả hai claim với giá trị mâu thuẫn: xác minh behavior của converter phiên bản dự án và quyết định contract token có cần cấm trường hợp này không.
-8. Dùng `JwtGrantedAuthoritiesConverter` unit test để kiểm tra prefix và tập authorities.
-9. Viết một custom converter test nếu issuer chuyển sang claim `permissions`.
-10. Gửi token thật qua decoder để kiểm tra chữ ký/issuer/expiry; giải thích vì sao `jwt()` không thể thay thế test đó.
+1. `scope = "reports.read"` reads reports successfully.
+2. `scope = "reports.export"` cannot read reports.
+3. `scope = "reports.read reports.export"` can both read and export on their respective endpoints.
+4. `scp = ["reports.read"]` maps to `SCOPE_reports.read`.
+5. `scp = ["orders.read"]` cannot read reports.
+6. With neither `scope` nor `scp`, no scope authorities are granted.
+7. Both claims present with conflicting values: verify converter behavior on your project version and decide whether the token contract should forbid this case.
+8. Use a `JwtGrantedAuthoritiesConverter` unit test to verify the prefix and authority set.
+9. Write a custom converter test if the issuer switches to a `permissions` claim.
+10. Send a real token through a decoder to test signature/issuer/expiry; explain why `jwt()` cannot replace that test.
 
-Với mỗi test, ghi rõ claim đầu vào, authority mong đợi, endpoint, status và điều mà test không chứng minh.
+For each test, note the input claims, expected authorities, endpoint, status, and what the test does not prove.
 
-**Tiêu chí hoàn thành:** Bạn có thể lần theo một scope từ claim `scope`/`scp` đến `GrantedAuthority`, viết matcher đúng với prefix `SCOPE_`, kiểm tra cả allow/deny bằng MockMvc và phân biệt rõ claim-driven mapping với việc gán authority trực tiếp. Khi đó bạn có thể chẩn đoán chính xác lỗi “token có scope nhưng API vẫn trả 403” mà không nhầm lỗi converter với lỗi chữ ký hoặc cấu hình decoder.
+**Completion criteria:** You can trace a scope from a `scope`/`scp` claim to a `GrantedAuthority`, write accurate matchers with the `SCOPE_` prefix, verify both allow and deny cases with MockMvc, and clearly distinguish claim-driven mapping from direct authority assignment. That enables you to accurately diagnose "token has the scope yet the API still returns 403" bugs without confusing converter errors with signature or decoder configuration errors.

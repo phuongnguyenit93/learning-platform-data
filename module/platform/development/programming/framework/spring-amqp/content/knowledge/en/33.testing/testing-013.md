@@ -1,95 +1,95 @@
-# Kiểm thử batch, RPC, stream và protocol theo phạm vi sử dụng
+# Testing Batch, RPC, Stream, and Protocol Scopes by Usage
 
-> **Chương:** Kiểm thử  
-> **Công nghệ:** Spring AMQP, RabbitMQ, `RabbitTemplate`, `@RabbitListener`, `spring-rabbit-test`, JUnit 5, Testcontainers và RabbitMQ Stream  
-> **Trọng tâm:** Chọn kiểm thử **theo loại giao tiếp ứng dụng thực sự dùng**: batch message, request/reply (RPC), stream và khả năng tương tác giữa các protocol. Không đánh đồng việc một unit test chạy qua mock với bảo đảm giao nhận thật của RabbitMQ.
+> **Chapter:** Testing  
+> **Technologies:** Spring AMQP, RabbitMQ, `RabbitTemplate`, `@RabbitListener`, `spring-rabbit-test`, JUnit 5, Testcontainers, and RabbitMQ Stream  
+> **Focus:** Choose tests **based on the communication patterns the application actually uses**: batch messages, request/reply (RPC), streams, and cross-protocol interoperability. Never equate a unit test passing through mocks with real RabbitMQ delivery guarantees.
 
-## 1. Tình huống: cùng dùng RabbitMQ nhưng bốn tính năng cần bốn phép thử khác nhau
+## 1. Scenario: Same RabbitMQ, Four Features Requiring Four Different Tests
 
-Một nền tảng bán hàng tích hợp RabbitMQ với Spring AMQP:
+An e-commerce platform integrates RabbitMQ with Spring AMQP:
 
-- `OrderService` dùng `RabbitTemplate` gửi sự kiện vào exchange `orders.events`, queue được binding theo routing key; `@RabbitListener` tiêu thụ sự kiện.
-- Một luồng nhập dữ liệu gom nhiều bản ghi **theo batch** để tiết kiệm overhead.
-- Một API nội bộ gửi request và chờ **reply** từ worker để tính giá vận chuyển.
-- Một dịch vụ phân tích đọc **RabbitMQ Stream** và cần phát lại dữ liệu theo offset.
-- Trong quá trình nâng cấp, một ứng dụng chuyển từ **AMQP 0-9-1** sang **AMQP 1.0** nhưng vẫn chia sẻ RabbitMQ và queue.
+- `OrderService` uses `RabbitTemplate` to send events to exchange `orders.events`, with queues bound by routing keys; `@RabbitListener` consumes events.
+- An ingestion pipeline groups multiple records **into batches** to reduce overhead.
+- An internal API sends a request and awaits a **reply** from a worker to calculate shipping quotes.
+- An analytics service reads a **RabbitMQ Stream** and needs to replay records by offset.
+- During an upgrade, one application migrates from **AMQP 0-9-1** to **AMQP 1.0** while sharing the same RabbitMQ broker and queues.
 
-Nếu chỉ viết một bài test `rabbitTemplate.convertAndSend(...)` rồi xác nhận không có exception, ta chưa chứng minh được việc de-batch, correlation của RPC, offset replay, hay chuyển đổi thuộc tính message giữa hai protocol. Ngược lại, nếu ứng dụng **không dùng Stream** mà vẫn dựng cả hệ thống Stream trong mỗi lần chạy test, bộ test sẽ nặng, chậm và khó bảo trì mà không tăng mức bảo đảm có ý nghĩa.
+If you only write a test calling `rabbitTemplate.convertAndSend(...)` and checking that no exception was thrown, you have not proven de-batching, RPC correlation, offset replay, or cross-protocol property conversion. Conversely, if the application **does not use Streams**, booting Stream infrastructure in every test run makes the suite heavy, slow, and hard to maintain without adding meaningful assurance.
 
-**Nguyên tắc xuyên suốt:** phân tích **feature thực sự bật trong production**, xác định điều kiện thành công/thất bại cụ thể, chọn loại test nhỏ nhất có thể chứng minh điều đó, sau cùng giữ một số integration/end-to-end test với broker thật cho những ranh giới quan trọng.
+**Guiding principle:** analyze **which features are actually enabled in production**, define concrete pass/fail conditions, pick the smallest test layer capable of proving them, and keep a focused set of real-broker integration/end-to-end tests for critical boundaries.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Thiết kế ma trận kiểm thử **basic messaging / batch / RPC / stream / protocol** có phạm vi và tiêu chí pass rõ ràng.
-2. Dùng `spring-rabbit-test`, `TestRabbitTemplate`, `@RabbitListenerTest` và Testcontainers đúng vai trò.
-3. Phân biệt **producer-created batch** với **consumer-created batch**, kiểm tra ranh giới ack và dữ liệu bị gom.
-4. Kiểm tra reply, timeout, late reply, correlation, duplicate business effect và lỗi định tuyến trong RPC.
-5. Kiểm tra RabbitMQ Stream qua offset/retention/replay, không gán semantics queue `basic.ack` lên stream.
-6. Viết test interoperability AMQP 0-9-1 ↔ AMQP 1.0 dựa trên client/protocol thực thay vì dựa vào port.
+1. Design a **basic messaging / batch / RPC / stream / protocol** test matrix with clear scope and passing criteria.
+2. Use `spring-rabbit-test`, `TestRabbitTemplate`, `@RabbitListenerTest`, and Testcontainers in their intended roles.
+3. Distinguish **producer-created batches** from **consumer-created batches**, verifying ack boundaries and aggregated items.
+4. Test replies, timeouts, late replies, correlation, duplicate business effects, and routing errors in RPC.
+5. Test RabbitMQ Streams via offsets/retention/replay without imposing queue `basic.ack` semantics onto streams.
+6. Write AMQP 0-9-1 ↔ AMQP 1.0 interoperability tests based on real clients/protocols rather than ports.
 
-## 2. Lập bản đồ phạm vi trước khi viết mã kiểm thử
+## 2. Map the Scope Before Writing Test Code
 
-Một application chỉ publish rồi consume message thông thường **không bắt buộc** phải kiểm thử batch, RPC và stream. Sử dụng bảng dưới như bộ lọc:
+An application doing only standard publish/consume **does not** need batch, RPC, and stream tests. Use the table below as a filter:
 
-| Tính năng triển khai | Công cụ phía Spring/RabbitMQ | Test tối thiểu | Test lỗi có giá trị |
+| Deployed Feature | Spring/RabbitMQ Tooling | Minimum Test | High-Value Failure Tests |
 | --- | --- | --- | --- |
-| Publish/consume cơ bản | `RabbitTemplate`, `@RabbitListener`, exchange/queue/binding | Publish → queue → consumer → dữ liệu đã commit | Sai routing key, requeue/DLQ, redelivery/idempotency |
-| Producer-created batch | `BatchingRabbitTemplate`, `SimpleBatchingStrategy` | N message logic → một message AMQP vật lý mang batch → de-batch thành N phần tử | Batch chưa đủ size, flush/timeout, lỗi một phần tử, producer chết trước flush |
-| Consumer-created batch | `SimpleRabbitListenerContainerFactory` + `consumerBatchEnabled` | N delivery riêng → `List<Message>` ở listener | Partial batch do timeout, kích thước vượt `batchSize` khi có producer batch, lỗi xử lý một phần |
-| Request/reply | `RabbitTemplate.convertSendAndReceive`, `@RabbitListener` trả giá trị | Reply đúng request, đúng payload/correlation | Timeout, reply đến muộn, duplicate request, unroutable request |
-| RabbitMQ Stream | `spring-rabbit-stream`, `RabbitStreamTemplate`, `StreamListenerContainer` | Append → consumer nhận và đọc lại từ offset đã chọn | Restart, offset tracking, retention, duplicate processing, stream unavailable |
-| Tương tác protocol | AMQP 0-9-1 và AMQP 1.0 clients | Producer protocol A → consumer protocol B trên cùng topology | Khác biệt message properties, chuyển đổi kiểu, settlement, routing, auth/TLS |
+| Basic publish/consume | `RabbitTemplate`, `@RabbitListener`, exchange/queue/binding | Publish → queue → consumer → committed data | Wrong routing key, requeue/DLQ, redelivery/idempotency |
+| Producer-created batch | `BatchingRabbitTemplate`, `SimpleBatchingStrategy` | N logical messages → 1 physical AMQP batch message → de-batched to N items | Undersized batch, flush/timeout, single-item error, producer crash before flush |
+| Consumer-created batch | `SimpleRabbitListenerContainerFactory` + `consumerBatchEnabled` | N separate deliveries → `List<Message>` in listener | Partial batch on timeout, size exceeding `batchSize` with producer batch, partial item failure |
+| Request/reply | `RabbitTemplate.convertSendAndReceive`, value-returning `@RabbitListener` | Reply matches request, payload/correlation accurate | Timeout, late reply, duplicate request, unroutable request |
+| RabbitMQ Stream | `spring-rabbit-stream`, `RabbitStreamTemplate`, `StreamListenerContainer` | Append → consumer receives and replays from chosen offset | Restart, offset tracking, retention, duplicate processing, stream unavailable |
+| Protocol interoperability | AMQP 0-9-1 and AMQP 1.0 clients | Protocol A producer → Protocol B consumer on shared topology | Message property differences, type conversion, settlement, routing, auth/TLS |
 
-**Phân biệt phạm vi:** queue có `x-queue-type=stream` chưa chứng minh ứng dụng dùng **native Stream protocol**; RabbitMQ cho phép tương tác với stream qua những giao thức khác. Chỉ khi ứng dụng thực sự sử dụng native stream client/consumer offsets mới cần bộ test dành riêng cho client Stream. Tương tự, port `5672` có thể phục vụ cả **AMQP 0-9-1 và AMQP 1.0** trên RabbitMQ 4.x; test cần kiểm tra **client library/handshake**, không suy từ cổng.
+**Scope distinction:** a queue with `x-queue-type=stream` does not prove the application uses the **native Stream protocol**; RabbitMQ allows accessing streams via other protocols. Only when the application actually uses native stream clients/consumer offsets do you need dedicated Stream client tests. Similarly, port `5672` can serve both **AMQP 0-9-1 and AMQP 1.0** on RabbitMQ 4.x; tests must verify the **client library/handshake**, not infer from the port.
 
-## 3. Tháp kiểm thử cho hệ thống bất đồng bộ
+## 3. Testing Pyramid for Asynchronous Systems
 
 ```mermaid
 flowchart TD
     U["Unit: mapper, validator, idempotency decisions"] --> C["Component: Spring wiring / TestRabbitTemplate"]
-    C --> I["Integration: RabbitMQ thật qua Testcontainers"]
+    C --> I["Integration: Real RabbitMQ via Testcontainers"]
     I --> E["End-to-end / fault injection: broker + DB + network"]
     E --> O["Observability / recovery assertions"]
 ```
 
-| Tầng | Phụ thuộc thực | Nên chứng minh | Không thể chứng minh |
+| Layer | Real Dependencies | What It Proves | Cannot Prove |
 | --- | --- | --- | --- |
-| **Unit** | JUnit, Mockito, không broker | Routing key được chọn đúng, schema, số lần gọi service, retry policy, logic phân loại lỗi. | Exchange/binding thực tế, broker ack/confirm, timeout mạng. |
-| **Component** | Spring context, `TestRabbitTemplate` hoặc `RabbitListenerTestHarness` | Annotation, message converter, listener handler, wiring service. | Broker delivery, TTL/DLX thực, SASL/TLS, queue tồn tại sau restart. |
-| **Broker integration** | RabbitMQ thật (ví dụ Testcontainers) | Declare topology, routing, consumer, batch wire format, RPC, stream link, protocol conversion. | Mất vùng, race nhiều node, failover cluster thật nếu chỉ có một container. |
-| **End-to-end/resilience** | Broker + database/IdP/stream plugin, fault injector | Redelivery, kết quả nghiệp vụ, retries/DLQ, recovery, timeout, idempotency. | Không thể khẳng định exactly-once trong mọi sự cố nếu chưa có thiết kế và chứng cứ đầy đủ. |
+| **Unit** | JUnit, Mockito, no broker | Right routing key chosen, schema, service call counts, retry policy, error classification logic. | Real exchanges/bindings, broker ack/confirm, network timeouts. |
+| **Component** | Spring context, `TestRabbitTemplate` or `RabbitListenerTestHarness` | Annotations, message converters, listener handlers, service wiring. | Broker delivery, real TTL/DLX, SASL/TLS, queue survival across restarts. |
+| **Broker integration** | Real RabbitMQ (e.g., Testcontainers) | Topology declaration, routing, consumers, batch wire format, RPC, stream links, protocol conversion. | Network partitions, multi-node races, real cluster failover with a single container. |
+| **End-to-end / resilience** | Broker + database/IdP/stream plugin, fault injector | Redelivery, business outcomes, retries/DLQ, recovery, timeouts, idempotency. | Cannot claim exactly-once under every fault without complete design and evidence. |
 
-Các test đồng bộ như `assertEquals("ok", service.handle(...))` rất hữu ích, nhưng **không đủ** để kết luận message sẽ được định tuyến/ack đúng khi chạy nhiều instance. Ngược lại, test integration không cần mô phỏng mọi thành phần cloud: chỉ mang vào đúng dependency cần thiết cho giả thuyết đang kiểm tra.
+Synchronous tests like `assertEquals("ok", service.handle(...))` are useful, yet **insufficient** to prove messages route and ack properly across multiple instances. Conversely, integration tests do not need to boot every cloud service: bring in only the dependencies required for the hypothesis under test.
 
-### 3.1. Công cụ Spring AMQP hỗ trợ kiểm thử
+### 3.1. Spring AMQP Testing Utilities
 
-Thư viện `org.springframework.amqp:spring-rabbit-test` cung cấp:
+`org.springframework.amqp:spring-rabbit-test` provides:
 
-- **`TestRabbitTemplate`**: gửi trực tiếp đến listener trong Spring context mà không cần broker; chủ yếu route theo **queue name** và gọi listener trên test thread, nên không kiểm chứng exchange, binding, publisher confirms hoặc real queue semantics.
-- **`@RabbitListenerTest` và `RabbitListenerTestHarness`**: spy/capture tham số, kết quả và exception ở các listener có `id`; phù hợp kiểm tra handler bất đồng bộ mà không phải đặt `Thread.sleep()`.
-- **`@SpringRabbitTest`**: bổ sung hạ tầng Spring Rabbit ở test thuần Spring Framework; **không cần thêm** khi `@SpringBootTest` đã auto-configure tương ứng.
-- **`@RabbitAvailable`**: JUnit 5 condition kiểm tra RabbitMQ có sẵn và có thể tạo/purge queue thử nghiệm; phù hợp môi trường broker quản lý riêng, nhưng test có thể **skip** nếu broker không tồn tại. Với CI bắt buộc kiểm tra messaging, ưu tiên Testcontainers hoặc cấu hình broker-required để không vô tình có pipeline xanh do skip.
+- **`TestRabbitTemplate`**: dispatches directly to listeners in the Spring context without a broker; primarily routes by **queue name** and invokes listeners on the test thread, so it does not verify exchanges, bindings, publisher confirms, or real queue semantics.
+- **`@RabbitListenerTest` and `RabbitListenerTestHarness`**: spies/captures arguments, results, and exceptions on listeners with an `id`; suited for testing async handlers without `Thread.sleep()`.
+- **`@SpringRabbitTest`**: adds Spring Rabbit infrastructure in plain Spring Framework tests; **unnecessary** when `@SpringBootTest` already provides matching auto-configuration.
+- **`@RabbitAvailable`**: JUnit 5 condition checking whether RabbitMQ is reachable and creating/purging test queues; fits managed test brokers, though tests may **skip** if no broker is present. For CI gates requiring messaging checks, prefer Testcontainers or `broker-required` config so skipped tests never produce a false green pipeline.
 
-Ví dụ dependency Gradle, chọn version tương thích từ BOM Spring Boot/Spring AMQP:
+Gradle dependency example, selecting compatible versions from the Spring Boot/Spring AMQP BOM:
 
 ```groovy
 dependencies {
-    // Spring AMQP 0-9-1: ứng dụng đã có starter phù hợp phiên bản Boot.
+    // Spring AMQP 0-9-1: application already has the starter matching Boot version.
     testImplementation 'org.springframework.amqp:spring-rabbit-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
-    // Testcontainers 2.x: dùng tên artifact có tiền tố testcontainers-.
+    // Testcontainers 2.x: use artifact names with the testcontainers- prefix.
     testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
     testImplementation 'org.testcontainers:testcontainers-rabbitmq'
 }
 ```
 
-Ví dụ sử dụng **Testcontainers 2.x**; dòng 1.x dùng artifact `org.testcontainers:rabbitmq` và `org.testcontainers:junit-jupiter` cùng package `org.testcontainers.containers.RabbitMQContainer`. Với Spring Boot 4.x, một số starter/test có thể được tách hoặc đổi theo BOM. **Không tự khóa version tùy ý** khi chưa kiểm tra Spring Boot/Testcontainers stack của dự án. Cùng với JUnit 5, cần Docker/Podman runtime có khả năng chạy container cho integration tests; worker soạn tài liệu **không chạy** Docker hoặc build trong bước này.
+Examples use **Testcontainers 2.x**; the 1.x line uses `org.testcontainers:rabbitmq` and `org.testcontainers:junit-jupiter` with `org.testcontainers.containers.RabbitMQContainer`. In Spring Boot 4.x, some starters/test modules may be split or renamed per BOM. **Never pin arbitrary versions** without checking your project's Spring Boot/Testcontainers stack. Along with JUnit 5, integration tests require a Docker/Podman runtime capable of running containers; authoring this lesson **did not run** Docker or builds.
 
-## 4. Unit test: xác minh quyết định nghiệp vụ trước khi kết nối broker
+## 4. Unit Tests: Verify Business Decisions Before Connecting to a Broker
 
-Ví dụ ứng dụng có publisher nhận `RabbitOperations` (interface dễ mock) và một service độc lập với RabbitMQ:
+Suppose the application has a publisher accepting `RabbitOperations` (an easy-to-mock interface) and a service decoupled from RabbitMQ:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitOperations;
@@ -139,11 +139,11 @@ class OrderEventPublisherTest {
 }
 ```
 
-Đây là **unit test của quyết định publish**, không phải test broker. Nó bắt được lỗi exchange/routing key trong code, nhưng **không biết** exchange `orders.events` có tồn tại không, key `order.paid` có binding hay không hoặc message đã được lưu bền vững chưa. Các điều đó phải chuyển sang integration test.
+This is a **unit test of the publish decision**, not a broker test. It catches wrong exchange/routing key strings in code, yet **does not know** whether `orders.events` exists, whether `order.paid` has a binding, or whether the message is durably stored. Those checks belong in integration tests.
 
-## 5. Integration baseline: RabbitMQ thật bằng Testcontainers
+## 5. Integration Baseline: Real RabbitMQ via Testcontainers
 
-Thiết lập một broker cô lập giúp test routing/ack/consumer mà không phụ thuộc broker `localhost:5672` trên máy lập trình viên. Ví dụ dưới dùng **Spring Boot AMQP 0-9-1** (properties `spring.rabbitmq.*`) và JUnit 5. Mỗi test suite nên dùng queue riêng, hoặc tên ngẫu nhiên, tránh tác động dữ liệu của người khác.
+Spinning up an isolated broker tests routing/acks/consumers without relying on a developer-local broker at `localhost:5672`. The example below uses **Spring Boot AMQP 0-9-1** (`spring.rabbitmq.*` properties) and JUnit 5. Each test suite should use isolated queues or randomized names so suites never collide on shared data.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -231,19 +231,19 @@ class RabbitRoundTripIT {
 }
 ```
 
-Đây là **mẫu cấu trúc test**: ứng dụng thật cần có Spring Boot entrypoint và AMQP listener infrastructure phù hợp. Trong dự án có nhiều queue/bean cùng kiểu, dùng `@Qualifier` hoặc tên bean riêng; khi chạy nhiều test methods, tạo/reset `Probe` theo test để tránh latch đã đếm về 0 từ test trước. Ở đây chỉ có **một** test method để minh họa.
+This is a **test structural template**: a real application needs a Spring Boot entrypoint and compatible AMQP listener infrastructure. In projects with multiple queues/beans of the same type, use `@Qualifier` or distinct bean names; when running multiple test methods, recreate/reset `Probe` per test so a spent latch from a previous test never leaks. Only **one** test method is shown here for illustration.
 
-Test này chứng minh message qua **broker thật**, nhưng đang dùng **default exchange** (`""`) với routing key là tên queue; nó **chưa** kiểm thử exchange `orders.events` và binding của ứng dụng. Với topology production, thêm một test dùng exchange/routing key nghiệp vụ và assertion đúng queue nhận được. `AnonymousQueue` dùng cho test cô lập, không thay queue bền vững của production.
+This test proves the message traversed a **real broker**, yet it uses the **default exchange** (`""`) with the queue name as routing key; it **has not** yet verified the application's `orders.events` exchange and bindings. For production topology, add a test using business exchanges/routing keys and assert delivery to the target queue. `AnonymousQueue` provides isolated test queues, not production durable queues.
 
-### 5.1. Khi nào cần `@ServiceConnection`?
+### 5.1. When to Use `@ServiceConnection`?
 
-Với Spring Boot có hỗ trợ Testcontainers service connections, có thể dùng `@ServiceConnection` trên `RabbitMQContainer` thay `@DynamicPropertySource`. Tuy nhiên các loại `ConnectionDetails` và cách match thay đổi theo phiên bản/stack (RabbitMQ AMQP 0-9-1, AMQP 1.0, Stream). **Chỉ sử dụng khi xác nhận Boot đã cung cấp chính xác loại connection details ứng dụng cần**; cách khai báo host/port động ở trên minh họa rõ giao thức 0-9-1 và dễ chẩn đoán khi nâng cấp.
+In Spring Boot versions supporting Testcontainers service connections, `@ServiceConnection` on `RabbitMQContainer` can replace `@DynamicPropertySource`. However, `ConnectionDetails` types and matching rules vary across versions and stacks (RabbitMQ AMQP 0-9-1, AMQP 1.0, Stream). **Use it only once you confirm Boot supplies the exact connection details type your application uses**; explicit dynamic host/port properties above clearly document AMQP 0-9-1 and make upgrades easier to diagnose.
 
-### 5.2. Đợi bằng điều kiện, không dùng thời gian ngủ cố định
+### 5.2. Wait on Conditions, Not Fixed Sleeps
 
-Viết test bất đồng bộ bằng `CountDownLatch.await(timeout)` hoặc Awaitility với `atMost(...)`. Tránh `Thread.sleep(500)` rồi đọc queue: trên CI chậm, 500 ms có thể thiếu; trên máy nhanh, mỗi test lại lãng phí thời gian. Một assertion có **timeout hữu hạn** cũng giúp pipeline thất bại rõ ràng khi consumer chết thay vì treo mãi.
+Write asynchronous assertions using `CountDownLatch.await(timeout)` or Awaitility with `atMost(...)`. Avoid `Thread.sleep(500)` before reading a queue: on slow CI, 500 ms may be too short; on fast machines, every test wastes time. A **bounded timeout** also lets the pipeline fail clearly if a consumer dies rather than hanging forever.
 
-Nếu kiểm tra kết quả trong database, đợi đến khi trạng thái **đã commit** chứ không chỉ đến lúc listener được gọi:
+When asserting database outcomes, wait until the state has **committed** rather than just until the listener is entered:
 
 ```java
 await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
@@ -251,14 +251,14 @@ await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
                 .isEqualTo("PAID"));
 ```
 
-Mẫu trên cần dependency Awaitility và các import `await`, `Duration`/`assertThat`; nó là **đoạn assertion** trong integration test có database, không phải class Java độc lập. Kiểm tra trạng thái nghiệp vụ có ý nghĩa hơn kiểm tra chỉ có log “received”.
+This snippet requires Awaitility and imports for `await`, `Duration`, and `assertThat`; it is an **assertion fragment** inside a database-backed integration test, not a standalone Java class. Asserting committed business state is far more meaningful than merely asserting a "received" log line.
 
-## 6. Batch: phân biệt producer-created và consumer-created trước khi test
+## 6. Batching: Distinguish Producer-Created vs. Consumer-Created Before Testing
 
-**Hai khái niệm khác nhau:**
+**Two distinct concepts:**
 
-1. **Producer-created batch**: `BatchingRabbitTemplate` gom N message logic vào **một delivery AMQP vật lý**; Spring dùng header `springBatchFormat=lengthHeader4` để container de-batch khi nhận. Nếu producer chết trước khi batch được gửi, dữ liệu đang buffer trong bộ nhớ có thể mất.
-2. **Consumer-created batch**: producer gửi **N delivery riêng**; `SimpleMessageListenerContainer` gom các delivery theo `batchSize`/timeout và gọi listener **một lần với danh sách**. Nếu trong số delivery có producer batch, kết quả de-batch có thể tạo danh sách **lớn hơn `batchSize`**.
+1. **Producer-created batch**: `BatchingRabbitTemplate` packs N logical messages into **one physical AMQP delivery**; Spring adds header `springBatchFormat=lengthHeader4` so the container de-batches on receipt. If the producer crashes before sending the batch, buffered in-memory records can be lost.
+2. **Consumer-created batch**: the producer sends **N separate deliveries**; `SimpleMessageListenerContainer` gathers deliveries per `batchSize`/timeout and invokes the listener **once with a list**. If any delivery is itself a producer batch, de-batching can yield a list **larger than `batchSize`**.
 
 ```mermaid
 flowchart LR
@@ -270,7 +270,7 @@ flowchart LR
       QB --> DA["De-batch: 3 logical records"]
     end
     subgraph Consumer-created
-      B1["Physical 1"] --> QC[("Queue khác")]
+      B1["Physical 1"] --> QC[("Another queue")]
       B2["Physical 2"] --> QC
       B3["Physical 3"] --> QC
       QC --> CB["Container gathers deliveries"]
@@ -278,9 +278,9 @@ flowchart LR
     end
 ```
 
-### 6.1. Producer-created batch: kiểm tra wire format và flush
+### 6.1. Producer-Created Batch: Verify Wire Format and Flush
 
-Ví dụ cấu hình nguyên tắc, với `ConnectionFactory` AMQP 0-9-1 và `TaskScheduler` có lifecycle:
+Conceptual configuration example with an AMQP 0-9-1 `ConnectionFactory` and a lifecycle-managed `TaskScheduler`:
 
 ```java
 import org.springframework.amqp.rabbit.batch.SimpleBatchingStrategy;
@@ -288,7 +288,7 @@ import org.springframework.amqp.rabbit.core.BatchingRabbitTemplate;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.scheduling.TaskScheduler;
 
-// Trong factory method hay test setup:
+// Inside a factory method or test setup:
 var strategy = new SimpleBatchingStrategy(3, 64 * 1024, 1_000);
 var batchingTemplate =
         new BatchingRabbitTemplate(connectionFactory, strategy, taskScheduler);
@@ -296,20 +296,20 @@ var batchingTemplate =
 batchingTemplate.convertAndSend("", "it.batch.producer", "A");
 batchingTemplate.convertAndSend("", "it.batch.producer", "B");
 batchingTemplate.convertAndSend("", "it.batch.producer", "C");
-// Khi đủ 3 phần tử, strategy có thể phát ra một batch message.
-// Với batch chưa đủ size ở test khác, gọi batchingTemplate.flush().
+// Once 3 items accumulate, the strategy may emit one batch message.
+// For an undersized batch in another test, call batchingTemplate.flush().
 ```
 
-**Assertion quan trọng** cần thực hiện với broker thật:
+**Key assertions** to perform against a real broker:
 
-- Trước khi listener de-batch, **một** delivery AMQP mang header `springBatchFormat=lengthHeader4` và body đóng gói nhiều phần tử. Để kiểm tra raw frame/delivery, dùng native RabbitMQ Java client `basicGet` khi **không có consumer khác** trên queue, thay vì suy từ số lần gọi listener.
-- Sau khi container có de-batching, listener nhận đủ ba phần tử logic `A`, `B`, `C` theo mô hình listener đã cấu hình.
-- Khi chỉ gửi hai phần tử, `flush()`/timeout có thể phát một batch chưa đủ size; không đặt test lệ thuộc đồng hồ hệ thống khi có thể chủ động flush.
-- Khi producer crash **trước flush**, không được kỳ vọng broker đã giữ các phần tử còn nằm trong RAM; muốn bảo đảm không mất business event cần outbox hoặc hàng đợi bền vững khác ở phía nguồn.
+- Before listener de-batching, **one** AMQP delivery carries header `springBatchFormat=lengthHeader4` and a body packing multiple items. To inspect the raw frame/delivery, use the native RabbitMQ Java client `basicGet` with **no other consumer** on the queue, instead of inferring from listener call counts.
+- With container de-batching enabled, the listener receives all three logical items `A`, `B`, `C` per the configured listener signature.
+- When only two items are sent, `flush()`/timeout emits a partial batch; never make tests depend on wall-clock timing when you can trigger `flush()` explicitly.
+- When the producer crashes **before flush**, do not expect the broker to hold items still buffered in RAM; if zero event loss is required, use an outbox or durable source queue.
 
-`SimpleBatchingStrategy` dùng chung exchange/routing key trong một batch; nếu gửi sang routing key khác, phải hiểu cách strategy giải phóng batch và kiểm tra routing cho mỗi key. Với lỗi xử lý một phần tử trong **một delivery vật lý**, việc reject/redelivery có thể áp dụng cho **cả producer batch**, không phải chỉ phần tử logic thứ ba.
+`SimpleBatchingStrategy` groups by exchange/routing key within a batch; when sending to different routing keys, understand how the strategy flushes and test routing per key. When an error occurs on one item inside **one physical delivery**, reject/redelivery can apply to the **entire producer batch**, not just the third logical item.
 
-### 6.2. Consumer-created batch: cấu hình và kiểm tra danh sách
+### 6.2. Consumer-Created Batch: Configuration and List Assertions
 
 ```java
 import java.util.List;
@@ -341,7 +341,7 @@ class OrderBatchListener {
             containerFactory = "consumerBatchFactory")
     void onBatch(List<Message> messages) {
         for (Message message : messages) {
-            // Production: parse + idempotent service; test kiểm tra dữ liệu đã commit.
+            // Production: parse + idempotent service; test asserts committed data.
             System.out.println(new String(message.getBody(),
                     java.nio.charset.StandardCharsets.UTF_8));
         }
@@ -349,22 +349,22 @@ class OrderBatchListener {
 }
 ```
 
-`consumerBatchEnabled=true` cần **de-batching** để xử lý producer batch; factory sẽ bảo đảm cấu hình cần thiết. Ở Spring AMQP mới, `consumerBatchEnabled` cũng khiến listener được xem là batch listener; code đặt rõ `batchListener=true` để dễ đọc. **`batchSize=3` không đảm bảo mọi lần listener luôn nhận đúng 3 phần tử**: có partial batch do timeout, và de-batching producer-created batch có thể làm tổng logic items lớn hơn 3.
+`consumerBatchEnabled=true` enables **de-batching** for producer batches; the factory configures the required support. In recent Spring AMQP releases, `consumerBatchEnabled` also marks the listener as a batch listener; setting `batchListener=true` explicitly improves readability. **`batchSize=3` does not guarantee every invocation receives exactly 3 items**: timeouts emit partial batches, and de-batching a producer-created batch can yield more than 3 logical items.
 
-**Case cần kiểm tra**:
+**Cases to test**:
 
-| Input và hoàn cảnh | Assertion hợp lệ | Assertion dễ sai |
+| Input and Context | Valid Assertion | Fragile/Wrong Assertion |
 | --- | --- | --- |
-| 3 delivery độc lập, single consumer, queue rỗng trước test | Mỗi message được xử lý đúng một lần business, danh sách có thể gom đủ 3 nếu timing cho phép. | Mọi môi trường chắc chắn chỉ gọi listener đúng một lần. |
-| 2 delivery, không có message thứ ba | Partial batch được phát sau timeout phù hợp cấu hình. | Phải treo mãi cho đủ `batchSize`. |
-| Một producer batch chứa 5 logic items | De-batching bảo toàn 5 logic items; một list có thể vượt `batchSize` của physical delivery. | List phải có tối đa 3 phần tử. |
-| Một item gây exception | Cần chính sách retry/requeue/DLQ và idempotency cho toàn batch hoặc từng item. | RabbitMQ tự ack thành công hai item còn lại của cùng physical batch. |
+| 3 independent deliveries, single consumer, empty queue beforehand | Each message processes once at the business level; the list may batch up to 3 if timing aligns. | Every environment is guaranteed to invoke the listener only once. |
+| 2 deliveries, no third message | Partial batch dispatches after configured timeout. | Must block forever waiting for `batchSize`. |
+| One producer batch holding 5 logical items | De-batching preserves all 5 logical items; a single list may exceed physical `batchSize`. | List must contain at most 3 items. |
+| One item throws an exception | Requires retry/requeue/DLQ policy and idempotency for the batch or individual items. | RabbitMQ automatically acks the other two items inside the same physical batch. |
 
-**Chiến lược ổn định:** trong test nghiệp vụ, assertion theo **tổng tập `operationId` đã commit** thay vì assertion cứng vào số callback `List` (vì batch boundaries chịu ảnh hưởng scheduling, prefetch, timeout). Chỉ kiểm tra kích thước batch chính xác khi bạn **cố tình kiểm soát** môi trường, số consumer và điều kiện flush/timeout để kiểm thử chính batch boundary.
+**Stable strategy:** in business tests, assert on the **complete set of committed `operationId`s** rather than hardcoding exact `List` callback counts (since batch boundaries vary with scheduling, prefetch, and timeouts). Assert exact batch sizes only when you **deliberately control** the environment, consumer count, and flush/timeout triggers to test batch boundaries themselves.
 
-## 7. RPC: test phản hồi, correlation và trạng thái chưa biết khi timeout
+## 7. RPC: Testing Replies, Correlation, and Unknown State on Timeout
 
-`RabbitTemplate.convertSendAndReceive()` gửi request rồi chờ một reply được correlate. Khi broker hỗ trợ **Direct Reply-To**, Spring AMQP thường sử dụng cơ chế này theo mặc định; reply không phải queue bền vững để replay cho caller sau khi mất connection. Đừng dùng kiểu khẳng định “send thành công tức remote method đã commit”.
+`RabbitTemplate.convertSendAndReceive()` sends a request and waits for a correlated reply. When the broker supports **Direct Reply-To**, Spring AMQP normally uses it by default; replies are not buffered in a durable queue for replay if the caller loses its connection. Never claim "send succeeded so the remote method committed".
 
 ```mermaid
 sequenceDiagram
@@ -375,12 +375,12 @@ sequenceDiagram
     C->>Q: Request + replyTo + correlation
     Q->>S: Deliver request
     S->>S: Validate + business logic
-    S-->>C: Reply được route theo replyTo
-    Note over C,S: Nếu quá replyTimeout, caller có thể nhận null
-    Note over C,S: Server vẫn có thể xử lý xong và reply đến muộn
+    S-->>C: Reply routed via replyTo
+    Note over C,S: If replyTimeout elapses, caller may receive null
+    Note over C,S: Server may still finish processing and reply late
 ```
 
-### 7.1. Test đường thành công
+### 7.1. Testing the Happy Path
 
 RPC handler:
 
@@ -400,7 +400,7 @@ class ShippingQuoteRpcHandler {
 }
 ```
 
-Test integration sau khi queue `it.rpc.quotes` và listener đã được khai báo/chạy:
+Integration test once `it.rpc.quotes` and the listener are declared and running:
 
 ```java
 @Test
@@ -411,11 +411,11 @@ void rpcReplyIsCorrelatedToRequest() {
 }
 ```
 
-Ở đây `rabbitTemplate` là bean của test context đã kết nối broker thật; đoạn test **không tự tạo queue hoặc khởi động listener**. Trong test có nhiều caller đồng thời, gửi các request payload/correlation khác nhau và assert mọi reply khớp yêu cầu tương ứng, không chỉ đếm tổng reply.
+Here `rabbitTemplate` is a test context bean connected to the real broker; the snippet **does not declare the queue or start the listener itself**. In tests with multiple concurrent callers, send distinct request payloads/correlations and assert every reply matches its corresponding request, rather than merely counting total replies.
 
-### 7.2. Timeout không chứng minh server chưa xử lý
+### 7.2. Timeout Does Not Prove the Server Didn't Process It
 
-Với `RabbitTemplate`, `replyTimeout` mặc định thường là **5 giây**; khi hết hạn, `convertSendAndReceive(...)` có thể trả **`null`**. Kiểm thử một queue **có tồn tại nhưng không có consumer** để tránh nhầm timeout với lỗi message không route được:
+With `RabbitTemplate`, `replyTimeout` defaults to **5 seconds**; on expiration, `convertSendAndReceive(...)` returns **`null`**. Test against an **existing queue with zero consumers** so you do not confuse a timeout with an unroutable message error:
 
 ```java
 RabbitTemplate shortTimeoutTemplate = new RabbitTemplate(connectionFactory);
@@ -425,38 +425,38 @@ Object reply = shortTimeoutTemplate.convertSendAndReceive(
         "", "it.rpc.no-consumer", "operation:op-101");
 
 assertThat(reply).isNull();
-// Cleanup queue it.rpc.no-consumer sau test: request có thể còn đang chờ!
+// Clean up queue it.rpc.no-consumer after test: request may still be waiting!
 ```
 
-`it.rpc.no-consumer` phải được tạo trước và không có consumer; template không đặt `mandatory` theo cách khiến unroutable request ném exception. Timeout thấp phù hợp cho test lab có điều kiện đã kiểm soát; không chọn `250 ms` như SLA production. Khi request **đã đến** server nhưng reply muộn, caller vẫn có thể nhận `null` dù server đã commit side effect. Kết luận đúng là trạng thái **UNKNOWN**, không tự động là “nghiệp vụ thất bại”.
+`it.rpc.no-consumer` must exist beforehand with no consumer; the template does not fail on unroutable because the queue exists. A short timeout suits controlled lab tests; never treat `250 ms` as a production SLA. When a request **reaches** the server yet the reply arrives late, the caller still receives `null` even though the server committed side effects. The accurate conclusion is **UNKNOWN** state, not automatically "business operation failed".
 
-### 7.3. Ba case RPC quan trọng nhất
+### 7.3. Three Most Important RPC Cases
 
-| Case | Kết quả cần assert | Điều cần tránh |
+| Case | Outcome to Assert | Pitfall to Avoid |
 | --- | --- | --- |
-| Reply trong hạn | Payload đúng, correlation đúng, không lẫn reply giữa các request. | Chỉ kiểm tra reply không null mà không kiểm tra request ID. |
-| Reply đến sau timeout | Caller timeout; late reply được xử lý/ghi nhận qua `replyErrorHandler` hoặc cơ chế được cấu hình. | Lấy late reply của request cũ làm kết quả cho request mới. |
-| Retry request sau timeout | `operationId` giữ nguyên; server-side inbox/idempotency ngăn side effect bị nhân đôi. | Tạo request ID mới rồi thực hiện thanh toán/lưu đơn lần thứ hai. |
+| Timely reply | Exact payload, exact correlation, no cross-request reply mix-up. | Checking only non-null reply without checking request ID. |
+| Reply arrives after timeout | Caller times out; late reply is handled/logged by `replyErrorHandler` or configured handler. | Feeding an old request's late reply into a new request. |
+| Request retry after timeout | `operationId` stays identical; server-side inbox/idempotency blocks duplicate side effects. | Minting a new request ID and charging/saving the order a second time. |
 
-Thêm kiểm thử request **không định tuyến được** bằng `mandatory` và publisher returns phù hợp: phân biệt lỗi `NO_ROUTE` với consumer timeout. Nếu server ném exception, cách trả lỗi về RPC caller phụ thuộc cấu hình reply/error handler; không giả định một Java exception sẽ tự xuyên qua mạng giống call method nội bộ.
+Also test **unroutable** requests with `mandatory` and publisher returns: distinguish `NO_ROUTE` from consumer timeouts. When the server throws an exception, how errors return to the RPC caller depends on reply/error handler configuration; never assume a Java exception travels over the wire like an in-JVM method call.
 
-**Batch RPC là bài toán khác:** batch listener `List<?>` không hỗ trợ reply tương quan 1:1 theo cách một-message–một-reply; không đặt `@RabbitListener` batch vào pipeline RPC rồi kỳ vọng Spring tự biết reply nào thuộc phần tử nào. Nếu cần RPC trên N phần tử, thiết kế request envelope chứa list với **một response envelope**, hoặc từng request có correlation riêng.
+**Batch RPC is a different problem:** a `List<?>` batch listener does not support 1:1 correlated replies per item automatically; never put a batch `@RabbitListener` into an RPC pipeline expecting Spring to match each element's reply. If you need RPC over N items, wrap them in one request envelope returning **one response envelope**, or send individual correlated requests.
 
-## 8. RabbitMQ Stream: offset/replay khác ack của queue thông thường
+## 8. RabbitMQ Stream: Offsets and Replay Differ from Standard Queue Acks
 
-RabbitMQ Stream là **append-only log**, cho phép nhiều consumer đọc cùng message từ những offset khác nhau trong phạm vi dữ liệu còn retention. Consumer stream không làm message biến mất khỏi log khi “ack” như queue AMQP thông thường. Vì vậy bộ kiểm thử stream cần những tiêu chí riêng:
+A RabbitMQ Stream is an **append-only log**, allowing multiple consumers to read the same messages from different offsets within retention limits. Stream consumers do not remove messages from the log when "acking" as on AMQP queues. Therefore, stream tests require their own criteria:
 
-- Producer publish một record và nhận publisher confirmation/result theo API native stream.
-- Consumer bắt đầu từ `first`, `next`, offset cụ thể hoặc vị trí đã lưu; kiểm tra khả năng **replay** theo yêu cầu nghiệp vụ.
-- Khi consumer restart, trạng thái offset tracking có thể quyết định bắt đầu lại ở đâu; cần kiểm tra duplicate và **idempotency**.
-- Dữ liệu có thể bị xóa bởi **retention policy**, nên không khẳng định mọi offset sẽ tồn tại vĩnh viễn.
+- Producer appends a record and receives a publish confirmation/result via the native stream API.
+- Consumer starts from `first`, `next`, a specific offset, or a stored offset; verify **replay** per business requirements.
+- On consumer restart, stored offset tracking decides where consumption resumes; test duplicates and **idempotency**.
+- Old segments can be deleted by **retention policies**, so never assume every offset lives forever.
 
-### 8.1. Môi trường dùng native stream client
+### 8.1. Setup Using the Native Stream Client
 
-Spring AMQP có module `org.springframework.amqp:spring-rabbit-stream` với `RabbitStreamTemplate` và `StreamListenerContainer`/`StreamRabbitListenerContainerFactory`. RabbitMQ cần bật **plugin `rabbitmq_stream`**, mặc định Stream protocol lắng nghe **port `5552`**, khác port 5672 của AMQP thông thường.
+Spring AMQP provides `org.springframework.amqp:spring-rabbit-stream` with `RabbitStreamTemplate` and `StreamListenerContainer`/`StreamRabbitListenerContainerFactory`. RabbitMQ requires enabling the **`rabbitmq_stream` plugin**, where the Stream protocol listens on **port `5552`** by default, distinct from AMQP's port 5672.
 
 ```bash
-# Chỉ minh họa lệnh trong môi trường thử nghiệm được phép quản trị.
+# Illustrative command only in an authorized test environment.
 rabbitmq-plugins enable rabbitmq_stream
 ```
 
@@ -488,7 +488,7 @@ class StreamTestConfig {
 }
 ```
 
-`Environment env` ở đây là **`com.rabbitmq.stream.Environment`**, *không phải* `org.springframework.core.env.Environment` hoặc `com.rabbitmq.client.amqp.Environment` của AMQP 1.0. Cần tạo bean stream environment trỏ tới đúng `5552` và dùng URI/credentials/network theo cấu hình plugin; **không dùng `CachingConnectionFactory` 0-9-1** thay thế.
+Here `Environment env` is **`com.rabbitmq.stream.Environment`**, *not* `org.springframework.core.env.Environment` or AMQP 1.0's `com.rabbitmq.client.amqp.Environment`. Configure the stream environment bean pointing to port `5552` with matching URI/credentials/networking per plugin config; **never substitute a 0-9-1 `CachingConnectionFactory`**.
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -499,74 +499,74 @@ class StreamOrdersListener {
     @RabbitListener(id = "it-stream-orders", queues = "it.stream.orders",
             containerFactory = "streamTestListenerFactory")
     public void onEvent(String payload) {
-        // Test ghi nhận eventId; business effect phải idempotent khi replay.
+        // Test records eventId; business effect must be idempotent on replay.
         System.out.println("stream event=" + payload);
     }
 }
 ```
 
-Stream listener factory chỉ hỗ trợ một tập con annotation properties so với listener queue thường; `queues` ở stream listener nên chỉ trỏ **một stream**. Không mặc định `concurrency`/ack/requeue của `SimpleRabbitListenerContainerFactory` hoạt động như cũ.
+The stream listener factory supports a subset of annotation properties compared to queue listeners; `queues` on a stream listener should target **one stream**. Never assume `concurrency`/ack/requeue attributes from `SimpleRabbitListenerContainerFactory` work identically.
 
-### 8.2. Test publish và offset replay
+### 8.2. Testing Publish and Offset Replay
 
 ```java
-// Trong integration test, stream và Environment đã được tạo trước.
+// In an integration test, the stream and Environment were already created.
 Boolean accepted = streamTemplate.convertAndSend("event-42")
         .get(10, java.util.concurrent.TimeUnit.SECONDS);
 assertThat(accepted).isTrue();
 ```
 
-`RabbitStreamTemplate.convertAndSend` trả `CompletableFuture<Boolean>`; một `true` từ send future **không chứng minh** downstream analytics đã commit DB. Test replay nên dùng **native consumer/stream listener với `OffsetSpecification.first()`** trên một stream riêng cho test và **kiểm tra event ID** xuất hiện lại trong consumer mới. Với offset tracking lưu ở broker, cần thử cả consumer name mới và consumer identity cũ sau restart, nếu đó là tính năng ứng dụng sử dụng.
+`RabbitStreamTemplate.convertAndSend` returns `CompletableFuture<Boolean>`; a `true` from the send future **does not prove** downstream analytics committed to the DB. Replay tests should attach a **native consumer/stream listener with `OffsetSpecification.first()`** on an isolated test stream and **verify the event ID** reappears in the new consumer. For broker-stored offset tracking, test both a new consumer name and the original consumer identity after restart if the app relies on it.
 
-**Không đặt test kiểu** “sau khi consume message phải biến mất khỏi queue” cho Stream. Thay vào đó, assert offset/record và chính sách retention. Nếu production dùng super stream, phải thêm test routing/partition, offset riêng theo partition và hành vi single-active-consumer theo thiết kế, không chỉ thử một stream đơn lẻ.
+**Never write tests asserting** "after consumption the message disappears from the queue" for a Stream. Instead, assert offsets/records and retention policies. If production uses super streams, add tests for partition routing, per-partition offsets, and single-active-consumer behavior rather than testing only a single stream.
 
-### 8.3. Testcontainers cho Stream cần chú ý hơn việc expose port
+### 8.3. Testcontainers for Streams Needs More Than Exposing a Port
 
-Một `RabbitMQContainer` dùng cho AMQP 0-9-1 **không bảo đảm** plugin Stream đã bật hoặc port 5552 đã mở. Integration test phải:
+A `RabbitMQContainer` set up for AMQP 0-9-1 **does not guarantee** the Stream plugin is enabled or port 5552 is open. Integration tests must:
 
-1. Dùng image/config bật `rabbitmq_stream` trước khi kết nối.
-2. Expose port `5552` theo cơ chế Testcontainers và kết nối qua **mapped port**, không hardcode `localhost:5552`.
-3. Xử lý metadata/advertised host và port mà Stream client nhận từ broker, nhất là khi broker ở trong Docker network. **Mở cổng ngoài chưa đủ** nếu broker quảng bá địa chỉ nội bộ không thể truy cập từ JVM test.
-4. Provision stream trước khi publish, đặt retention/consumer offset chủ động, cleanup resource sau test.
+1. Use an image/config enabling `rabbitmq_stream` before connecting.
+2. Expose port `5552` via Testcontainers and connect to the **mapped port**, never hardcoding `localhost:5552`.
+3. Handle advertised host/port metadata returned by the broker to the Stream client, especially inside Docker networks. **Exposing the port alone is insufficient** if the broker advertises an internal container address unreachable from the test JVM.
+4. Provision the stream before publishing, configure retention/consumer offsets explicitly, and clean up resources afterward.
 
-Một test không thể kết nối broker vì metadata Stream sai nên được phân loại **environment/network test failure**, không được báo “stream replay sai” hay âm thầm skip. Đối với project chỉ dùng `RabbitTemplate` trên queue thường, **không** đưa Stream plugin vào baseline CI nếu không dùng.
+A test failing to connect due to misconfigured Stream metadata should be classified as an **environment/network failure**, not reported as "stream replay broken" or silently skipped. For projects using only `RabbitTemplate` on standard queues, **keep** the Stream plugin out of baseline CI if unused.
 
-## 9. Kiểm thử protocol: AMQP 0-9-1, AMQP 1.0 và interoperability
+## 9. Protocol Testing: AMQP 0-9-1, AMQP 1.0, and Interoperability
 
-RabbitMQ **4.0+** hỗ trợ AMQP 1.0 native và AMQP 0-9-1 trên broker; mặc định port **5672** có thể nhận cả hai, broker phân biệt bằng **protocol header/handshake**. Muốn xác nhận application dùng protocol nào, phải kiểm tra loại client thật:
+RabbitMQ **4.0+** supports native AMQP 1.0 alongside AMQP 0-9-1 on the broker; port **5672** accepts both by default, with the broker distinguishing them via the **protocol header/handshake**. To prove which protocol an application uses, verify the actual client stack:
 
-| Protocol/client | API phía Spring | Điều phải kiểm tra |
+| Protocol / Client | Spring API | What Must Be Tested |
 | --- | --- | --- |
-| AMQP 0-9-1 | `RabbitTemplate`, `CachingConnectionFactory`, `@RabbitListener` với SMLC/DMLC | Exchange, binding, queue, `basic.ack`/`basic.nack`, confirms/returns, headers 0-9-1. |
-| RabbitMQ AMQP 1.0 | `RabbitAmqpTemplate` và các bean listener/connection factory AMQP 1.0 tương ứng | Address v2, sender outcome, link/settlement, SASL, properties 1.0. |
-| Native RabbitMQ Stream protocol | `RabbitStreamTemplate`, Stream client `Environment` | Stream metadata, offset, retention, super stream partitions, publisher confirmation. |
+| AMQP 0-9-1 | `RabbitTemplate`, `CachingConnectionFactory`, `@RabbitListener` with SMLC/DMLC | Exchanges, bindings, queues, `basic.ack`/`basic.nack`, confirms/returns, 0-9-1 headers. |
+| RabbitMQ AMQP 1.0 | `RabbitAmqpTemplate` and matching AMQP 1.0 listener/connection factory beans | Address v2, sender outcomes, link/settlement, SASL, 1.0 properties. |
+| Native RabbitMQ Stream protocol | `RabbitStreamTemplate`, Stream client `Environment` | Stream metadata, offsets, retention, super stream partitions, publisher confirmations. |
 
-**Đừng lấy một test AMQP 0-9-1 rồi chỉ đổi port để gọi là protocol test.** Có thể cả hai protocol dùng cổng 5672 nhưng semantics acknowledgement, message properties và API hoàn toàn khác. Một protocol test phải thật sự dựng **hai client/stack** hoặc xác nhận API được dùng là AMQP 1.0.
+**Do not take an AMQP 0-9-1 test, change a port, and call it a protocol test.** Both protocols can share port 5672 while having completely different acknowledgement semantics, message properties, and APIs. A real protocol test must instantiate **both clients/stacks** or verify the API in use is genuinely AMQP 1.0.
 
-### 9.1. Ma trận test tương tác qua cùng queue
+### 9.1. Interoperability Matrix Through a Shared Queue
 
-Giả sử broker RabbitMQ 4.x có exchange `it.interop.events` và queue `it.interop.received` với binding `created`. Chạy trong **một vhost test**; dữ liệu payload dùng UTF-8/JSON với schema cố định.
+Suppose a RabbitMQ 4.x broker has exchange `it.interop.events` and queue `it.interop.received` bound with `created`. Run inside **one test vhost** using UTF-8/JSON payloads with a fixed schema.
 
-| Producer | Consumer | Assertion quan trọng |
+| Producer | Consumer | Key Assertion |
 | --- | --- | --- |
-| AMQP 0-9-1 `RabbitTemplate` | AMQP 0-9-1 listener | Baseline routing/body/headers, ack/retry theo 0-9-1. |
-| AMQP 1.0 `RabbitAmqpTemplate` | AMQP 1.0 listener | Sender outcome, address v2 và settlement/consumer đúng 1.0. |
-| AMQP 0-9-1 `RabbitTemplate` | AMQP 1.0 listener | Broker chuyển message properties đúng phần hợp đồng; payload, content type, correlation ID được kiểm tra. |
-| AMQP 1.0 `RabbitAmqpTemplate` | AMQP 0-9-1 listener | Chuyển ngược properties/headers, routing key, redelivery; không mất business payload. |
+| AMQP 0-9-1 `RabbitTemplate` | AMQP 0-9-1 listener | Baseline routing/body/headers, 0-9-1 ack/retry. |
+| AMQP 1.0 `RabbitAmqpTemplate` | AMQP 1.0 listener | Sender outcome, address v2, 1.0 settlement/consumption. |
+| AMQP 0-9-1 `RabbitTemplate` | AMQP 1.0 listener | Broker translates contracted message properties; payload, content type, correlation ID verified. |
+| AMQP 1.0 `RabbitAmqpTemplate` | AMQP 0-9-1 listener | Reverse translation of properties/headers, routing key, redelivery; zero business payload loss. |
 
-Để tránh **competing consumers** gây kết quả không xác định, chỉ bật **một consumer cho queue** trong mỗi ô của ma trận, hoặc dùng queue tách biệt nhưng cùng quy tắc khai báo. Khi consumer A và B cùng nghe một queue, RabbitMQ có thể phân phối message cho một trong hai; test nhận được ở A không chứng minh B hoạt động. Nếu muốn **broadcast**, tạo **hai queue có bindings riêng** vào cùng exchange.
+To prevent **competing consumers** from causing non-deterministic results, run only **one consumer on the queue** per cell of the matrix, or use separate queues with identical declarations. When consumers A and B listen on the same queue, RabbitMQ delivers each message to only one of them; A receiving it does not prove B works. To **broadcast**, bind **two separate queues** to the same exchange.
 
-### 9.2. Những thuộc tính dễ sai khi đổi protocol
+### 9.2. Properties Prone to Bugs Across Protocols
 
-- `messageId`, `correlationId`, `replyTo`, `contentType`, headers/application properties, delivery mode/persistence.
-- Routing address: AMQP 1.0 ở RabbitMQ khuyến nghị **address v2** (`/exchanges/<exchange>/<routing-key>`, `/queues/<queue>`); không giả định exchange name từ API 0-9-1 luôn map nguyên xi trong URI tự ghép.
-- Kiểu dữ liệu header: một số map/list/byte array và annotation có thể được broker/client chuyển đổi; hãy assert **giá trị theo hợp đồng** chứ không dựa vào implementation-specific Java class khi không cần.
-- TTL, delay, dead-letter, redelivery, priority, stream-specific properties; chọn case chỉ nếu ứng dụng thật dùng.
-- Xác thực/đường truyền: SASL, TLS/mTLS, quyền vhost; không được dùng tài khoản admin chung để che mất lỗi quyền runtime.
+- `messageId`, `correlationId`, `replyTo`, `contentType`, headers/application properties, and delivery mode/persistence.
+- Routing addresses: RabbitMQ AMQP 1.0 recommends **address v2** (`/exchanges/<exchange>/<routing-key>`, `/queues/<queue>`); never assume a 0-9-1 exchange name maps verbatim inside a hand-built URI.
+- Header data types: maps/lists/byte arrays and annotations can be converted by the broker/client; assert **contracted values** rather than unnecessary implementation-specific Java classes.
+- TTL, delays, dead-lettering, redelivery, priority, and stream-specific properties; include cases only if your application actually uses them.
+- Auth/transport: SASL, TLS/mTLS, vhost permissions; never use a shared admin account to mask runtime permission errors.
 
-Mục đích là đảm bảo **business envelope** giữ nguyên và quy tắc routing/settlement chính xác, không phải chứng minh mọi metadata bên ngoài hợp đồng phải round-trip byte-for-byte.
+The objective is preserving the **business envelope** and accurate routing/settlement rules, not proving every non-contracted metadata field round-trips byte-for-byte.
 
-## 10. Fault injection: kiểm thử cửa sổ lỗi không xuất hiện trong happy path
+## 10. Fault Injection: Testing Failure Windows Invisible on the Happy Path
 
 ```mermaid
 sequenceDiagram
@@ -579,27 +579,27 @@ sequenceDiagram
     A->>C: Deliver op-7
     C->>D: Commit business effect + dedupe marker
     D-->>C: Commit OK
-    Note over C,A: Đứt connection trước broker ghi nhận ack
+    Note over C,A: Connection drops before broker records ack
     A->>C: Redelivery op-7
-    C->>D: Trùng operationId, không lặp side effect
-    C-->>A: Ack sau xử lý an toàn
+    C->>D: Duplicate operationId, skip side effect
+    C-->>A: Ack after safe processing
 ```
 
-Test cần **inject lỗi đúng ranh giới** thay vì chỉ `kill -9` container tại một thời điểm ngẫu nhiên. Các ranh giới hay gặp:
+Tests should **inject faults at exact boundaries** rather than merely running `kill -9` on a container at a random instant. Common boundaries:
 
-| Cửa sổ lỗi | Kết quả có thể xảy ra | Assertion nên đặt |
+| Failure Window | Possible Outcome | Assertion to Place |
 | --- | --- | --- |
-| Producer DB commit trước broker publish | Có dữ liệu DB nhưng event chưa phát nếu crash. | Outbox được ghi cùng transaction, relay có thể phát lại. |
-| Broker nhận message nhưng confirm không tới producer | Producer retry và tạo bản sao. | Consumer idempotent: một business effect. |
-| Batch producer chưa flush, JVM crash | Những logic item còn trong RAM có thể mất. | Không hứa durability; test outbox nếu nghiệp vụ bắt buộc không mất. |
-| Batch consumer xử lý được 2/3, item 3 lỗi | Physical batch hoặc consumer batch bị retry/ack theo cấu hình container. | Không nhân đôi 2 item đã commit; kiểm tra DLQ/partial failure policy. |
-| RPC đã commit ở server, reply bị mất | Caller timeout, server có thể đã thành công. | Lookup/reconciliation theo `operationId`, không gửi lại như thao tác mới. |
-| Stream consumer lưu DB rồi crash trước offset store | Replay record sau restart. | Offset được phục hồi đúng cơ chế, business effect idempotent. |
-| AMQP 1.0 delivery chưa settle | Có thể redeliver khi link/connection khôi phục. | Thông điệp không gây duplicate side effect. |
+| Producer DB commits before broker publish | DB has record while event isn't sent if crash occurs. | Outbox written in same transaction; relay can republish. |
+| Broker accepts message, confirm lost | Producer retries and creates duplicate. | Idempotent consumer: single business effect. |
+| Batch producer crashes before flush | Logical items still in RAM may be lost. | Do not promise durability; test outbox if lossless guarantee required. |
+| Batch consumer processes 2/3, 3rd item fails | Physical or consumer batch retries/acks per container config. | Never duplicate the 2 committed items; verify DLQ/partial failure policy. |
+| RPC commits on server, reply lost | Caller times out while server succeeded. | Lookup/reconcile by `operationId`; do not resend as a brand-new action. |
+| Stream consumer saves DB then crashes before offset store | Record replays after restart. | Offset recovers per policy; business effect is idempotent. |
+| AMQP 1.0 delivery unsettled | Can redeliver when link/connection recovers. | Message causes no duplicate side effects. |
 
-### 10.1. Kiểm tra idempotency bằng dữ liệu, không chỉ `verify(times(1))`
+### 10.1. Verifying Idempotency via Data, Not Just `verify(times(1))`
 
-Giả sử consumer `PaymentEventService` ghi vào PostgreSQL, nên dùng constraint duy nhất `(consumer_name, operation_id)` ở **cùng transaction** với update trạng thái thanh toán:
+Suppose `PaymentEventService` writes to PostgreSQL; enforce a unique constraint `(consumer_name, operation_id)` in the **same transaction** as the payment state update:
 
 ```sql
 CREATE TABLE processed_events (
@@ -609,93 +609,93 @@ CREATE TABLE processed_events (
 );
 ```
 
-Phép thử tích hợp quan trọng:
+Key integration check:
 
-1. Gửi event có `operationId=op-7` **hai lần** (hoặc gây redelivery sau commit).
-2. Đợi database có business state mong đợi.
-3. Assert **số side effect nghiệp vụ bằng 1**, marker dedupe đúng 1, không chỉ listener được gọi bao nhiêu lần.
-4. Kiểm tra ack/DLQ/retry và metric attempt để biết message trùng có được nhận diện rõ.
+1. Send an event with `operationId=op-7` **twice** (or force redelivery after commit).
+2. Wait for the database to reach the expected business state.
+3. Assert **business side-effect count == 1** and dedupe marker == 1, not just how many times the listener was invoked.
+4. Check ack/DLQ/retry and attempt metrics to confirm duplicates were cleanly recognized.
 
-Nếu test chỉ assert `verify(service, times(1))`, có thể nó **che mất** redelivery thật khi broker đã gửi hai lần. Test độ tin cậy phải chủ động cho phép duplicate delivery nhưng ngăn duplicate **business effect**.
+If a test only checks `verify(service, times(1))`, it can **hide** a real redelivery bug when the broker delivers twice. Reliability tests must allow duplicate deliveries while preventing duplicate **business effects**.
 
-### 10.2. Chọn điểm gây lỗi có thể lặp lại
+### 10.2. Choosing Repeatable Fault-Injection Points
 
-- Dùng một **failpoint** do test điều khiển ngay sau DB commit/trước ack hoặc ngay sau publish/trước confirm được client ghi nhận; tránh chờ “đúng lúc” trong vài mili-giây.
-- Ngắt connection/stop consumer/container có kiểm soát rồi khôi phục, đợi trạng thái bằng condition với timeout.
-- Đặt tên queue/vhost riêng cho test và cleanup. Khi thử DLX, dùng queue nguồn và DLQ riêng; xác nhận nội dung và `x-death`/metadata theo broker version.
-- Không gây fault injection trên RabbitMQ production hoặc một cluster CI dùng chung cho nhiều nhóm không có cô lập.
+- Use a test-controlled **failpoint** right after DB commit/before ack or right after publish/before client confirm recording; avoid hoping for lucky millisecond timing.
+- Drop connections or stop consumers/containers deterministically, recover them, and wait on a timeout-bounded condition.
+- Use isolated test queues/vhosts and clean up afterward. When testing DLX, use dedicated source and DLQ queues; verify payloads and `x-death`/metadata for your broker version.
+- Never run fault injection on production RabbitMQ or an unisolated shared CI cluster.
 
-## 11. Chống flaky tests: concurrency, isolation và timeout
+## 11. Fighting Flaky Tests: Concurrency, Isolation, and Timeouts
 
-Các test messaging dễ flaky vì một số yếu tố bị hiểu sai:
+Messaging tests often flake due to misunderstood mechanics:
 
-| Anti-pattern | Tại sao sai | Thay thế |
+| Anti-Pattern | Why It Fails | Replacement |
 | --- | --- | --- |
-| `Thread.sleep(300)` trước assert | Scheduling/CI chậm làm test lúc pass lúc fail. | Awaitility hoặc latch với deadline rõ ràng. |
-| Test A, B cùng dùng `orders.work` | Message lẫn nhau, consumer giành message. | Queue/virtual host test cô lập, tên unique hoặc context riêng. |
-| `purgeQueue()` khi còn listener active | Có thể xóa message đang được test khác xử lý. | Không share queue; cleanup khi đã stop container. |
-| Assert callback batch phải luôn nhận đúng N | Batch boundary phụ thuộc prefetch/timeout và producer batch. | Assert IDs đã xử lý; kiểm soát boundary khi đó là đối tượng test. |
-| Assert thứ tự toàn hệ thống với nhiều consumers | RabbitMQ không bảo đảm trình tự business effect tuyệt đối qua retry/redelivery/parallelism. | Kiểm thử sequence theo khóa nghiệp vụ hoặc giới hạn concurrency. |
-| Test RPC timeout bằng queue không tồn tại | Đây có thể là lỗi routing thay vì timeout chờ worker. | Queue tồn tại, không consumer, bật/tắt mandatory có chủ đích. |
-| Stream test mặc định consumer từ `next` | Bỏ lỡ record publish trước khi đăng ký. | Chọn `OffsetSpecification.first()` hoặc offset có chủ ý. |
-| Unit mock và gọi là end-to-end | Không chạy broker/protocol. | Testcontainers/broker thật cho hợp đồng messaging. |
-| Chỉ assert số message, không assert DB | Có thể message đến nhưng side effect thất bại. | Verify transaction/marker/idempotency đúng. |
-| Dùng queue/stream không cleanup | Backlog/offset cũ làm các lần chạy sau khác nhau. | Isolated names, lifecycle cleanup, container per suite. |
+| `Thread.sleep(300)` before asserting | Scheduling/CI slowness causes intermittent passes and failures. | Awaitility or latches with explicit deadlines. |
+| Tests A and B share `orders.work` | Messages leak across tests; consumers steal each other's deliveries. | Isolated test queues/vhosts, unique names, or dedicated contexts. |
+| `purgeQueue()` while listeners remain active | Deletes messages currently in flight for another test. | Never share queues; clean up after stopping containers. |
+| Asserting batch callbacks always receive exactly N items | Batch boundaries vary with prefetch/timeouts and producer batches. | Assert processed IDs; constrain boundaries only when testing boundaries. |
+| Asserting global ordering across multiple consumers | RabbitMQ does not guarantee strict business-effect order across retries/redeliveries/parallelism. | Test ordering per business key or restrict concurrency. |
+| Testing RPC timeout using a nonexistent queue | Tests routing errors rather than worker timeouts. | Existing queue, zero consumers, intentional `mandatory` configuration. |
+| Stream test defaults consumer to `next` | Misses records published before subscription. | Use `OffsetSpecification.first()` or an explicit offset. |
+| Mocking everything and calling it end-to-end | Exercises neither broker nor protocol. | Use Testcontainers/real broker for messaging contracts. |
+| Asserting message counts without asserting DB | Message may arrive while side effect fails. | Verify transactions, markers, and idempotency directly. |
+| Leaving queues/streams uncleaned | Stale backlogs/offsets skew subsequent runs. | Isolated names, lifecycle cleanup, per-suite containers. |
 
-**Phân biệt tính xác định và thực tế:** test đơn vị cần deterministic tuyệt đối; integration messaging có thể có trễ nên kiểm tra **eventually** trong thời hạn. Nhưng không bao giờ được biến timeout thành `catch(Exception ignored) {}` hay skip case khi broker không kết nối được trong pipeline bắt buộc.
+**Distinguish determinism from realism:** unit tests must be strictly deterministic; messaging integration tests have natural latency so they assert **eventually** within a deadline. Never turn timeouts into `catch(Exception ignored) {}` or skip tests when a required CI broker is unreachable.
 
-## 12. Ma trận kiểm thử cuối cùng theo sản phẩm thực tế
+## 12. Final Test Matrix Mapped to Real Products
 
-| Sản phẩm/luồng | Baseline bắt buộc | Bổ sung khi có batch | Bổ sung khi có RPC | Bổ sung khi có stream | Bổ sung khi đổi protocol |
+| Product / Flow | Mandatory Baseline | Add If Batching | Add If RPC | Add If Stream | Add If Migrating Protocol |
 | --- | --- | --- | --- | --- | --- |
-| Notification worker dùng queue AMQP 0-9-1 | Routing, ack/retry/DLQ, idempotency | Không | Không | Không | Không |
-| Import worker gom record | Routing + database commit | Producer vs consumer batch, partial flush, item failure | Không | Không | Nếu client mix protocol |
-| Shipping quote RPC | Topology request/reply | Không dùng batch listener cho 1:1 reply | Correlation, late reply, timeout, UNKNOWN, retry dedupe | Không | Nếu một đầu thay protocol |
-| Analytics replay với stream | Event schema + dữ liệu commit | Chỉ nếu ứng dụng thực sự gom record | Không | Offset, retention, restart, super stream | Nếu producer AMQP và consumer Stream cần interoperability |
-| Hệ thống đang chuyển 0-9-1 → 1.0 | Routing + dữ liệu cuối cùng | Theo feature cũ nếu có | Theo RPC nếu có | Theo stream nếu có | Hai chiều interop + headers/settlement/TLS |
+| Notification worker on AMQP 0-9-1 queue | Routing, ack/retry/DLQ, idempotency | No | No | No | No |
+| Bulk record import worker | Routing + database commit | Producer vs. consumer batch, partial flush, item failure | No | No | If clients mix protocols |
+| Shipping quote RPC | Request/reply topology | Do not use batch listener for 1:1 replies | Correlation, late reply, timeout, `UNKNOWN`, retry dedup | No | If one side switches protocol |
+| Analytics replay with stream | Event schema + committed data | Only if app actually batches records | No | Offsets, retention, restart, super stream | If AMQP producer and Stream consumer interoperate |
+| System migrating 0-9-1 → 1.0 | Routing + final data state | Per legacy features if any | Per RPC if any | Per stream if any | Bidirectional interop + headers/settlement/TLS |
 
-### 12.1. Điều kiện coi bài kiểm thử đạt
+### 12.1. Criteria for an Effective Test Suite
 
-Một nhóm test có giá trị khi nó trả lời được **câu hỏi nghiệp vụ** và **câu hỏi vận hành**:
+A test suite is valuable when it answers both **business** and **operational** questions:
 
-1. Message đến **đúng queue/stream** và đúng schema sau exchange/binding/address mapping.
-2. Khi consumer thành công, dữ liệu nghiệp vụ đã commit và ack/settlement theo semantics phù hợp.
-3. Khi thất bại, retry/requeue/DLQ/timeout phản ánh **đúng loại lỗi**, không làm mất message âm thầm hoặc tạo retry vô hạn.
-4. Với batch, kiểm tra đúng **phần tử logic**, số **delivery vật lý** và policy partial failure; không lẫn lộn chúng.
-5. Với RPC, phản hồi thuộc đúng request, và timeout/late reply không gây business effect lặp.
-6. Với stream, offset/replay/retention phù hợp mô hình log, không áp giả định queue truyền thống.
-7. Với protocol, client thực sự dùng 0-9-1/1.0/Stream tương ứng, message contract và quyền truy cập vẫn hợp lệ.
-8. Test có điều kiện dừng rõ ràng, tài nguyên cô lập và kết quả lặp lại được trên CI.
+1. Messages reach the **right queue/stream** with the right schema after exchange/binding/address mapping.
+2. When consumers succeed, business data commits and ack/settlement follows proper semantics.
+3. On failure, retry/requeue/DLQ/timeouts reflect the **right error category**, never silently dropping messages or looping forever.
+4. For batches, verify **logical items**, **physical delivery** counts, and partial failure policies without conflating them.
+5. For RPC, replies match the exact request, and timeouts/late replies never cause duplicate business effects.
+6. For streams, offsets/replay/retention follow log semantics rather than traditional queue assumptions.
+7. For protocols, clients genuinely speak 0-9-1/1.0/Stream, and message contracts plus permissions remain valid.
+8. Tests have explicit stop conditions, isolated resources, and reproducible CI outcomes.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Nhận định sai | Kết luận đúng |
+| Misconception | Accurate Reality |
 | --- | --- |
-| “`TestRabbitTemplate` pass là RabbitMQ routing/confirm chắc đúng.” | Nó gọi listener trực tiếp theo queue name, **không có broker**; dùng broker integration cho routing/confirm. |
-| “`batchSize=3` thì callback luôn có đúng ba phần tử.” | Partial batch và producer de-batching có thể làm số logic items khác 3. |
-| “Batch là N message vật lý trên broker.” | Producer-created batch thường đóng gói N logic items vào **một** physical delivery; consumer batch lại gom nhiều delivery. |
-| “RPC hết timeout nghĩa là worker chưa làm gì.” | Worker có thể đã commit; trạng thái là **UNKNOWN** cho đến khi đối soát. |
-| “Một listener batch có thể tự trả N RPC reply tương quan.” | Batch listener không tự có quan hệ 1:1 giữa từng input và từng reply. |
-| “Stream consume là xóa message khỏi queue.” | Stream là append-only log, consumer quản lý offset trong phạm vi retention. |
-| “Đổi 5672 thành 5671/5552 là đổi AMQP 0-9-1 sang 1.0.” | 5671 thường là TLS, 5552 là native Stream; 0-9-1 và 1.0 có thể cùng dùng 5672. |
-| “Publisher confirm nghĩa là consumer đã cập nhật DB.” | Confirm là ranh giới broker accept/persist theo ngữ cảnh, không xác nhận business side effect. |
-| “Đã chạy Testcontainers thì khỏi cần unit tests.” | Unit tests bảo vệ mapping/domain rẻ và nhanh; broker tests bảo vệ hợp đồng messaging ở tầng khác. |
+| "`TestRabbitTemplate` passing proves RabbitMQ routing/confirms work." | It invokes listeners directly by queue name **without a broker**; use broker integration tests for routing/confirms. |
+| "`batchSize=3` means callbacks always receive 3 items." | Partial batches and producer de-batching can yield logical counts other than 3. |
+| "A batch is N physical messages on the broker." | Producer-created batches pack N logical items into **one** physical delivery; consumer batches gather multiple deliveries. |
+| "RPC timeout means the worker hasn't done anything." | The worker may already have committed; state is **UNKNOWN** until reconciled. |
+| "One batch listener can automatically return N correlated RPC replies." | Batch listeners do not maintain a 1:1 input-to-reply correlation mapping. |
+| "Stream consumption deletes messages from the queue." | Streams are append-only logs; consumers track offsets within retention limits. |
+| "Changing port 5672 to 5671/5552 switches AMQP 0-9-1 to 1.0." | 5671 is typically TLS and 5552 is native Stream; 0-9-1 and 1.0 can both use 5672. |
+| "Publisher confirm means the consumer updated the DB." | Confirms mark broker accept/persist boundaries, not consumer business side effects. |
+| "Running Testcontainers means unit tests aren't needed." | Unit tests catch mapping/domain bugs cheaply and fast; broker tests verify messaging contracts at another layer. |
 
-## 14. Tổng kết
+## 14. Summary
 
-Kiểm thử Spring AMQP phải đi **từ phạm vi sản phẩm tới tầng kỹ thuật**, không phải bắt đầu bằng việc dựng mọi plugin RabbitMQ có thể có. Với luồng queue thông thường, ưu tiên unit tests, một số test `spring-rabbit-test` và integration qua RabbitMQ thực. **Batch** đòi hỏi phân biệt producer-created và consumer-created, flush/partial list và ack granularity. **RPC** đòi hỏi correlation, timeout, late reply và xử lý UNKNOWN bằng idempotency/đối soát. **Stream** đòi hỏi offset, replay, retention và metadata của Stream protocol. **Protocol tests** đòi hỏi clients 0-9-1/1.0 thực sự và phép thử interoperability hai chiều khi có thay đổi stack.
+Spring AMQP testing should follow **product scope down to technical layers**, not start by enabling every conceivable RabbitMQ plugin. For standard queue flows, pair unit tests, targeted `spring-rabbit-test` checks, and real-broker integration tests. **Batching** requires distinguishing producer-created vs. consumer-created, flushes/partial lists, and ack granularity. **RPC** requires correlation, timeouts, late replies, and handling `UNKNOWN` via idempotency/reconciliation. **Streams** require offsets, replay, retention, and Stream protocol metadata. **Protocol tests** require real 0-9-1/1.0 clients and bidirectional interoperability checks during stack transitions.
 
-**Bảo đảm cuối cùng phải được đo ở dữ liệu nghiệp vụ**, không chỉ ở log listener hay phương thức `convertAndSend()`. Kết hợp publisher confirms, consumer acknowledgements/settlement, retry, dead-letter, transaction và `operationId` idempotent giúp biến bài test bất đồng bộ thành một bằng chứng có giá trị cho độ tin cậy đầu cuối.
+**Final guarantees must be measured in committed business data**, not merely listener logs or `convertAndSend()` calls. Combining publisher confirms, consumer acknowledgements/settlement, retries, dead-lettering, transactions, and idempotent `operationId`s turns asynchronous tests into strong evidence of end-to-end reliability.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `TestRabbitTemplate`, `@RabbitListenerTest`, `@SpringRabbitTest`, `@RabbitAvailable`.
-- [Spring AMQP — Sending Messages / Batching](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, flush và producer-created batch.
-- [Spring AMQP — `@RabbitListener` with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html): `consumerBatchEnabled`, batch listener, partial batches và ack implications.
-- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): direct reply-to, `replyTimeout`, `replyErrorHandler` và late replies.
-- [Spring AMQP — RabbitMQ Stream Support](https://docs.spring.io/spring-amqp/reference/stream.html): `RabbitStreamTemplate`, `StreamListenerContainer`, offset và super stream.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, `@DynamicPropertySource` và connection details.
-- [Testcontainers for Java — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): dependency và `RabbitMQContainer` cho Testcontainers 2.x.
-- [RabbitMQ — Streams and Super Streams](https://www.rabbitmq.com/docs/streams): offset, retention, stream semantics.
-- [RabbitMQ — Stream Plugin](https://www.rabbitmq.com/docs/stream): plugin, Stream protocol và listener port 5552.
-- [RabbitMQ — AMQP 1.0](https://www.rabbitmq.com/docs/amqp): hai protocol, version negotiation và interoperability.
+- [Spring AMQP — Sending Messages / Batching](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, flushing, and producer-created batches.
+- [Spring AMQP — `@RabbitListener` with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html): `consumerBatchEnabled`, batch listeners, partial batches, and ack implications.
+- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): direct reply-to, `replyTimeout`, `replyErrorHandler`, and late replies.
+- [Spring AMQP — RabbitMQ Stream Support](https://docs.spring.io/spring-amqp/reference/stream.html): `RabbitStreamTemplate`, `StreamListenerContainer`, offsets, and super streams.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, `@DynamicPropertySource`, and connection details.
+- [Testcontainers for Java — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): dependencies and `RabbitMQContainer` for Testcontainers 2.x.
+- [RabbitMQ — Streams and Super Streams](https://www.rabbitmq.com/docs/streams): offsets, retention, and stream semantics.
+- [RabbitMQ — Stream Plugin](https://www.rabbitmq.com/docs/stream): plugin, Stream protocol, and listener port 5552.
+- [RabbitMQ — AMQP 1.0](https://www.rabbitmq.com/docs/amqp): dual protocols, version negotiation, and interoperability.

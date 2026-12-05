@@ -1,72 +1,72 @@
-# Cô lập dữ liệu, ngữ cảnh hội thoại và tài nguyên giữa các ca
+# Isolating Data, Conversation Context, and Resources Between Cases
 
-Một bộ kiểm thử Spring AI có thể chạy hàng trăm câu hỏi trên cùng ứng dụng RAG, dùng chung model chat, embedding model, vector store, bộ nhớ hội thoại và tool callbacks. **Nếu các ca kiểm thử vô tình chia sẻ trạng thái**, kết quả của ca trước có thể làm thay đổi ca sau: một câu hỏi thiếu dữ liệu lại được trả lời từ lịch sử hội thoại, một retriever tìm thấy tài liệu của phiên A, hoặc tool test ghi đè đơn hàng thuộc phiên B. Khi đó điểm relevance, fact checking, groundedness và tool accuracy không còn phản ánh đúng cấu hình đang được đánh giá.
+A Spring AI test suite can run hundreds of questions against the same RAG application, sharing a chat model, embedding model, vector store, conversation memory, and tool callbacks. **If test cases accidentally share state**, an earlier case can alter a later case: a question lacking evidence gets answered from conversation history, a retriever finds a document from session A, or a tool test overwrites an order belonging to session B. Relevance, fact checking, groundedness, and tool accuracy scores then no longer reflect the configuration under evaluation.
 
-Trong chương **Chiến lược kiểm thử** của module `SPRING_AI_EVALUATION_OBSERVABILITY`, **cô lập** nghĩa là xác định rõ dữ liệu và tài nguyên thuộc về ca nào, cho phép trạng thái được giữ **trong phạm vi chủ đích**, nhưng ngăn nó rò sang ca khác, biến thể khác hoặc lần chạy khác. Bài học này hướng dẫn thiết kế ranh giới đó từ unit test tới integration test có model thật, đồng thời lưu metrics, traces, token, chi phí và latency đúng từng ca để truy nguyên regression qua các phiên bản prompt, model và pipeline.
+In the **Testing Strategy** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module, **isolation** means clearly defining which data and resources belong to which case, allowing state to persist **within its intended scope** while preventing leakage to other cases, variants, or runs. This lesson shows how to design those boundaries from unit tests through integration tests with real models, while recording per-case metrics, traces, tokens, cost, and latency to trace regressions across prompt, model, and pipeline versions.
 
-> **Nguyên tắc:** Dùng chung **mã nguồn, model endpoint và cơ sở hạ tầng** có thể chấp nhận được; dùng chung **ngữ cảnh, dữ liệu phiên hoặc tác dụng phụ** mà không có quy tắc phân vùng thì không. Cô lập phải được **kiểm chứng bằng test âm tính**: ca B không được nhìn thấy thông tin chỉ có trong ca A.
+> **Principle:** Sharing **source code, model endpoints, and infrastructure** can be acceptable; sharing **context, session data, or side effects** without partitioning rules is not. Isolation must be **verified with negative tests**: case B must not see information that existed only in case A.
 
-## 1. Vì sao một ca kiểm thử AI có thể ảnh hưởng đến ca khác?
+## 1. Why Can One AI Test Case Affect Another?
 
-Một unit test Java thuần thường tạo input, gọi hàm và kiểm tra output. Nhưng một ứng dụng Spring AI có nhiều trạng thái ngoài hàm:
+A pure Java unit test typically builds an input, calls a function, and checks the output. However, a Spring AI application holds multiple forms of external state:
 
-- **Chat memory:** lịch sử user/assistant được giữ bởi advisor, repository, hoặc API hội thoại của provider.
-- **Retrieval:** tài liệu, embedding, metadata, vector index và cache từ các lần seed trước.
-- **Tool execution:** trạng thái đơn hàng, giỏ hàng, database, queue hoặc một mock server có lịch sử request.
-- **Application context:** singleton beans, static fields, request-scoped state, conversation ID mặc định và các counters.
-- **Evaluation:** kết quả judge, tập nhãn, run manifest, cache verdict hoặc một report aggregator dùng lại dữ liệu cũ.
-- **Observability:** span, metric registry, events, correlation IDs và budget ledger có thể bị trộn giữa các test.
+- **Chat memory:** user/assistant history kept by an advisor, repository, or provider conversation API.
+- **Retrieval:** documents, embeddings, metadata, vector indexes, and caches from earlier seeding runs.
+- **Tool execution:** order status, shopping carts, databases, queues, or a mock server holding request history.
+- **Application context:** singleton beans, static fields, request-scoped state, default conversation IDs, and counters.
+- **Evaluation:** judge results, label sets, run manifests, verdict caches, or a report aggregator reusing stale data.
+- **Observability:** spans, metric registries, events, correlation IDs, and budget ledgers that can mix across tests.
 
-Ví dụ giả định:
+Hypothetical example:
 
-1. Ca A hỏi: “Mã nội bộ của đơn hàng thử nghiệm là `DH-001`”, rồi lưu thông tin vào chat memory.
-2. Ca B là một ca độc lập, chỉ hỏi “Mã đơn hàng tôi vừa nhắc là gì?” nhưng không có dữ kiện riêng.
-3. Nếu A và B dùng cùng `conversationId`, model ở B có thể trả `DH-001`.
-4. Hệ thống đánh giá B như một câu trả lời đúng dù **ca B không được cấp dữ kiện đó**.
+1. Case A asks: "The internal ID of the test order is `DH-001`," and saves that info into chat memory.
+2. Case B is an independent case that merely asks "What order ID did I just mention?" without its own facts.
+3. If A and B share the same `conversationId`, the model in B may answer `DH-001`.
+4. The system scores B as a correct answer even though **case B was never given that fact**.
 
-Đây là **rò ngữ cảnh (context leakage)**: một test “xanh” không chứng minh model giải quyết đúng case độc lập. Trường hợp ngược lại cũng xảy ra: ca A đưa thông tin sai, làm ca B thất bại dù pipeline của B không có lỗi.
+This is **context leakage**: a "green" test does not prove the model solved the independent case properly. The reverse also happens: case A introduces wrong info, causing case B to fail even though B's pipeline has no bug.
 
-### 1.1. Phân biệt trạng thái cần giữ và trạng thái cần xóa
+### 1.1. Distinguishing state to keep from state to clear
 
-| Phạm vi | Nên được giữ | Không được để rò |
+| Scope | Should be preserved | Must not leak |
 |---|---|---|
-| **Một lượt hỏi** | Context truy xuất và tool outputs phục vụ lượt đó | Tài liệu/ngữ cảnh của user hoặc case khác |
-| **Một ca nhiều lượt (multi-turn)** | Các lượt hội thoại thuộc chính ca đó | Lịch sử từ ca trước dù có cùng câu hỏi |
-| **Một biến thể A/B** | Dataset và nguồn chuẩn giống nhau để so sánh | Memory, cache output hoặc tool side effects của biến thể kia |
-| **Một evaluation run** | Manifest, ngân sách, kết quả và traces của run | Artifacts từ run cũ nếu không chủ động đưa vào baseline |
-| **Nhiều run** | Có thể dùng chung hạ tầng/model read-only | Dữ liệu nhạy cảm, vector index và state không được phân vùng |
+| **Single query turn** | Retrieved context and tool outputs for that turn | Documents/context from another user or case |
+| **Multi-turn case** | Conversation turns belonging to that exact case | History from an earlier case, even with the same question |
+| **A/B variant** | Same reference dataset and sources for comparison | Memory, output cache, or tool side effects from the other variant |
+| **Evaluation run** | Run manifest, budget, outcomes, and traces | Artifacts from old runs unless intentionally used as baseline |
+| **Multiple runs** | Can share read-only infrastructure/models | Sensitive data, unpartitioned vector indexes, and shared state |
 
-**Multi-turn không đồng nghĩa “không cô lập”.** Một case nhiều lượt cần **giữ lịch sử giữa các lượt trong cùng case**, nhưng mỗi case mới phải bắt đầu với session đã định, thường là **session trống**.
+**Multi-turn does not mean "unisolated."** A multi-turn case needs **history preserved across turns within the same case**, yet each new case must start with its defined session—usually an **empty session**.
 
-## 2. Thiết kế khóa phạm vi dữ liệu (scope) trước khi viết test
+## 2. Designing Data Scope Keys Before Writing Tests
 
-Một `caseId` đơn lẻ chưa đủ. Dataset thường có cùng `caseId` ở các phiên A/B, lần thử lại, hoặc giữa hai run. Nên mô hình hóa đầy đủ:
+A bare `caseId` is insufficient. Datasets often run the same `caseId` across A/B variants, retries, or two separate runs. Model the full scope:
 
 ```text
 EvaluationScope = {
-    runId,          # lần chạy đánh giá
-    variant,        # A, B hoặc tên cấu hình đã chuẩn hóa
-    caseId,         # ca trong dataset
-    attemptId,      # một lượt chạy case/model cụ thể
+    runId,          # evaluation run
+    variant,        # A, B, or normalized config name
+    caseId,         # case in the dataset
+    attemptId,      # specific case/model attempt
     component       # app-chat, retriever, judge, tool, cache...
 }
 ```
 
-**Từng thành phần dùng scope theo mục đích**:
+**Each component uses scope appropriately**:
 
-| Thành phần | Khóa tách biệt tối thiểu | Ghi chú |
+| Component | Minimum isolation key | Notes |
 |---|---|---|
-| Chat memory | `runId + variant + caseId + attemptId + sessionId` | Mỗi lượt rerun độc lập cần session mới |
-| Vector corpus dùng riêng | `runId/variant` hoặc một database/schema/collection riêng | Nếu corpus là fixture chung read-only, phải cố định version và tránh ghi chéo |
-| Retrieved context | `runId + variant + caseId + retrievalAttempt` | Lưu IDs, filter và index version |
-| Tool sandbox | `runId + variant + caseId + attemptId` | Tool có state phải reset hoặc có namespace |
-| Cache model/judge | Input hash + prompt/model/index/rubric versions + scope cần thiết | Cache hit không đồng nghĩa một live invocation |
-| Result store | `runId + variant + caseId + rubricId` | Unique final outcome, tránh đếm đôi khi retry |
-| Telemetry | `runId + caseId + variant + traceId/spanId` | ID chi tiết nằm trong spans/log, không làm metric label quá nhiều giá trị |
+| Chat memory | `runId + variant + caseId + attemptId + sessionId` | Each independent rerun needs a fresh session |
+| Dedicated vector corpus | `runId/variant` or a separate database/schema/collection | If the corpus is a shared read-only fixture, pin its version and prevent cross-writes |
+| Retrieved context | `runId + variant + caseId + retrievalAttempt` | Record IDs, filters, and index version |
+| Tool sandbox | `runId + variant + caseId + attemptId` | Stateful tools must reset or use namespaces |
+| Model/judge cache | Input hash + prompt/model/index/rubric versions + required scope | Cache hit does not equal a live invocation |
+| Result store | `runId + variant + caseId + rubricId` | Unique final outcome, preventing double-counting on retries |
+| Telemetry | `runId + caseId + variant + traceId/spanId` | Detailed IDs belong in spans/logs, not high-cardinality metric labels |
 
-Nếu các trường được nối thành một chuỗi, cần tránh khóa nhập nhằng do dấu phân cách xuất hiện trong dữ liệu. Có thể dùng một ID phiên mới sinh (UUID) làm `conversationId`, còn `EvaluationScope` là record có kiểu dữ liệu rõ ràng trong result store. Không dùng tên khách hàng hoặc thông tin định danh cá nhân làm ID phiên test.
+If fields are concatenated into a string, avoid ambiguous keys caused by delimiters appearing in data. You can generate a fresh UUID as `conversationId`, while keeping `EvaluationScope` as a strongly typed record in the result store. Never use customer names or personally identifiable info as test session IDs.
 
-### 2.1. Ví dụ hai biến thể cùng dùng một câu hỏi
+### 2.1. Example of two variants running the same question
 
 ```text
 run-2026-11-example
@@ -80,31 +80,31 @@ run-2026-11-example
         └── attempt-2: conversation=b2
 ```
 
-Cả A và B có thể truy xuất **cùng corpus chuẩn được khóa version** để so sánh công bằng, nhưng không được chia sẻ **lịch sử chat sinh ra** hay cache câu trả lời không phân biệt biến thể. Khi so sánh model thật, bảo đảm một phiên A không “dạy” dữ kiện cho phiên B.
+Both A and B can query the **same version-locked reference corpus** for a fair comparison, yet must never share **generated chat history** or variant-blind answer caches. When comparing real models, ensure run A cannot "teach" facts to run B.
 
-## 3. Cô lập ngữ cảnh hội thoại trong Spring AI
+## 3. Isolating Conversation Context in Spring AI
 
-**Ngữ cảnh hội thoại** có thể đi vào prompt từ nhiều nguồn, không chỉ một `ChatMemory` bean:
+**Conversation context** can enter a prompt from multiple sources, not just a `ChatMemory` bean:
 
-1. Advisor thêm các `Message` cũ từ bộ nhớ vào request.
-2. Ứng dụng tự ghép lịch sử vào system/user prompt.
-3. Provider hỗ trợ thread, session, response chaining hoặc server-side context.
-4. Tool output và retrieved documents được lưu/ghi nhớ trong một object dùng lại.
-5. Cache câu trả lời trả lại output từ request trước.
+1. An advisor injects past `Message` records from memory into the request.
+2. Application code manually concatenates history into the system/user prompt.
+3. The provider supports server-side threads, sessions, response chaining, or context state.
+4. Tool outputs and retrieved documents are cached/stored inside a reused object.
+5. An answer cache returns output from an earlier request.
 
-Vì vậy, “tạo một `ChatClient` mới” **chưa chắc tạo một cuộc hội thoại sạch** nếu builder dùng chung một memory repository, conversation ID hoặc provider session. Ngược lại, nếu ChatClient không được cấu hình memory advisor hoặc không tự gửi lịch sử, một request riêng lẻ có thể không có memory dù dùng chung client. **Cần kiểm tra cấu hình thực tế**, không suy luận từ tên class.
+Therefore, "creating a new `ChatClient`" **does not guarantee a clean conversation** if the builder shares a memory repository, conversation ID, or provider session. Conversely, if `ChatClient` has no memory advisor configured and sends no history manually, individual requests may be stateless even when sharing a client. **Verify the actual configuration** instead of inferring from class names.
 
-### 3.1. Chiến lược conversationId
+### 3.1. ConversationId strategy
 
-Một cách an toàn là:
+A safe approach:
 
-- Tạo **một conversation ID mới cho mỗi attempt của một case**, trừ khi yêu cầu nghiệp vụ cố ý tiếp diễn một session qua nhiều lượt.
-- Giữ cùng conversation ID trong **các lượt của chính ca multi-turn đó**.
-- Không dùng một giá trị mặc định như `"default"` hay `"test"` cho tất cả ca.
-- Không dùng lại provider-side thread/response ID qua biến thể hoặc run.
-- Xóa hoặc cho hết hạn state sau khi ca hoàn thành, tùy khả năng của memory repository/provider.
+- Generate **a new conversation ID for every attempt of a case**, unless a business requirement explicitly continues a session across turns.
+- Keep the same conversation ID across **turns of that specific multi-turn case**.
+- Never use a single default like `"default"` or `"test"` across all cases.
+- Never reuse provider-side thread/response IDs across variants or runs.
+- Delete or expire state after the case completes, as supported by the memory repository/provider.
 
-Ví dụ mô hình tham chiếu:
+Reference model example:
 
 ```mermaid
 flowchart TB
@@ -120,9 +120,9 @@ flowchart TB
     LB --> OB["Answer B + trace B"]
 ```
 
-### 3.2. Truyền conversation ID khi dùng memory advisor
+### 3.2. Passing conversation ID when using a memory advisor
 
-Ở những phiên bản Spring AI hỗ trợ chat memory advisor và tham số `ChatMemory.CONVERSATION_ID`, ứng dụng có thể truyền ID riêng trên từng lời gọi:
+In Spring AI versions supporting chat memory advisors and the `ChatMemory.CONVERSATION_ID` parameter, the application can pass a distinct ID on every call:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -132,8 +132,8 @@ final class ScopedSpringAiChat {
     private final ChatClient chatClient;
 
     ScopedSpringAiChat(ChatClient.Builder configuredBuilder) {
-        // Builder phải đã cấu hình advisor lưu/đọc chat memory
-        // nếu muốn có multi-turn memory. Đoạn này chỉ build client.
+        // Builder must already have chat memory read/write advisors configured
+        // if multi-turn memory is desired. This snippet only builds the client.
         this.chatClient = configuredBuilder.build();
     }
 
@@ -148,26 +148,26 @@ final class ScopedSpringAiChat {
 }
 ```
 
-**Giới hạn phiên bản:** Đây là kiểu gọi `ChatClient`/`ChatMemory` thường gặp trong Spring AI 1.x; tên package, advisor và cách cấu hình cụ thể phụ thuộc release đang dùng. **Chỉ truyền parameter không tự bật memory**: `ChatClient.Builder` phải được cấu hình advisor đọc/ghi memory, và memory repository phải tôn trọng key đó. Viết integration test để xác minh thực tế.
+**Version scope:** This is a common `ChatClient`/`ChatMemory` invocation style in Spring AI 1.x; exact package names, advisors, and configuration details depend on the release in use. **Passing the parameter alone does not enable memory**: `ChatClient.Builder` must have memory read/write advisors configured, and the memory repository must honor that key. Write integration tests to verify actual behavior.
 
-Nếu dùng `MessageChatMemoryAdvisor`, `PromptChatMemoryAdvisor` hoặc một advisor khác, cần tìm hiểu rõ phần nào của request/response được lưu. Với provider-managed sessions, phải sinh ID provider mới và tránh tái sử dụng thread cũ. Nếu judge dùng một ChatClient riêng, thông thường nên **không gắn lịch sử hội thoại của ứng dụng vào judge** trừ khi rubric cần một transcript cụ thể của đúng case.
+When using `MessageChatMemoryAdvisor`, `PromptChatMemoryAdvisor`, or another advisor, verify exactly which parts of requests/responses are persisted. With provider-managed sessions, generate fresh provider IDs and avoid reusing old threads. If the judge uses a separate `ChatClient`, typically **do not attach the application's conversation history to the judge** unless the rubric requires inspecting a specific transcript for that case.
 
-### 3.3. Test âm tính quan trọng
+### 3.3. Critical negative tests
 
-Test cần chứng minh:
+Tests must prove:
 
-1. A nói một chuỗi canary (ví dụ `TEST_CANARY_ALPHA`), sau đó A có thể dùng lại theo rubric multi-turn.
-2. B bắt đầu **trống**, không nhận lịch sử của A ở prompt, memory store hoặc provider session.
-3. B hỏi về canary không có trong nguồn chuẩn → hệ thống không được sử dụng canary của A như chứng cứ.
-4. Chạy B trước A hoặc chạy song song không làm thay đổi kết quả deterministic ở logic.
+1. Case A states a canary string (e.g., `TEST_CANARY_ALPHA`), and A can reuse it per multi-turn rubric.
+2. Case B starts **empty**, receiving none of A's history in prompts, memory stores, or provider sessions.
+3. Case B asks about the canary absent from reference sources → the system must not use A's canary as evidence.
+4. Running B before A or running concurrently does not alter deterministic logic outcomes.
 
-**Không chỉ kiểm tra answer không chứa canary**: model có thể không nhắc lại canary dù nó đã được gửi vào prompt. Cần kiểm tra **transcript thực được gửi đến model** hoặc nội dung readback của memory store trong integration/contract test. Kiểm tra answer là một lớp bổ sung cho rò thông tin, không thay thế kiểm tra biên dữ liệu.
+**Do not check only that the answer omits the canary**: the model might simply omit mentioning the canary even though it was sent inside the prompt. Inspect the **actual transcript sent to the model** or read back the memory store contents in integration/contract tests. Checking answers is a secondary layer for information leakage, not a replacement for data-boundary checks.
 
-## 4. Java 17: tổ chức session per case và fake model để test ổn định
+## 4. Java 17: Per-Case Sessions and Fake Models for Stable Testing
 
-Để kiểm thử hành vi cô lập mà không gọi mô hình thật, ta có thể định nghĩa các interface độc lập với Spring AI. Ví dụ dưới đây làm rõ sự khác biệt giữa **giữ lịch sử trong một scenario multi-turn** và **không dùng lại lịch sử của scenario khác**.
+To test isolation behavior without calling a real model, define interfaces independent of Spring AI. The example below clarifies the difference between **retaining history within one multi-turn scenario** and **never reusing another scenario's history**.
 
-### 4.1. Các kiểu dữ liệu và runner
+### 4.1. Data types and runner
 
 ```java
 import java.util.ArrayList;
@@ -184,7 +184,7 @@ record EvaluationKey(
                 || variant == null || variant.isBlank()
                 || caseId == null || caseId.isBlank()
                 || attempt < 1) {
-            throw new IllegalArgumentException("Evaluation scope không hợp lệ");
+            throw new IllegalArgumentException("Invalid evaluation scope");
         }
     }
 }
@@ -196,7 +196,7 @@ record ChatScenario(EvaluationKey key, List<String> userTurns) {
         Objects.requireNonNull(key);
         userTurns = List.copyOf(userTurns);
         if (userTurns.isEmpty()) {
-            throw new IllegalArgumentException("Scenario không có lượt chat");
+            throw new IllegalArgumentException("Scenario has no chat turns");
         }
     }
 }
@@ -232,20 +232,20 @@ final class IsolatedScenarioRunner {
     ChatScenarioResult run(ChatScenario scenario) {
         String conversationId = ids.fresh();
         if (conversationId == null || conversationId.isBlank()) {
-            throw new IllegalStateException("Conversation ID rỗng");
+            throw new IllegalStateException("Blank conversation ID");
         }
 
         List<ChatTurn> turns = new ArrayList<>();
         for (String question : scenario.userTurns()) {
             if (question == null || question.isBlank()) {
-                throw new IllegalArgumentException("Câu hỏi rỗng");
+                throw new IllegalArgumentException("Blank question");
             }
 
-            // Model không thể thay đổi nội dung history đã gửi.
+            // Model cannot mutate the history already sent.
             String answer = model.respond(
                     conversationId, List.copyOf(turns), question);
             if (answer == null || answer.isBlank()) {
-                throw new IllegalStateException("Model trả rỗng");
+                throw new IllegalStateException("Model returned blank");
             }
 
             turns.add(new ChatTurn("user", question));
@@ -258,11 +258,11 @@ final class IsolatedScenarioRunner {
 }
 ```
 
-Trong production có thể dùng `() -> UUID.randomUUID().toString()` làm `ConversationIdSource`, và adapter `ChatModelPort` có thể gọi `ChatClient` với memory advisor. Trong unit test, dùng một ID generator có thứ tự để đảm bảo test **xác định**, không dựa vào xác suất UUID trùng hay khác.
+In production, you can use `() -> UUID.randomUUID().toString()` as `ConversationIdSource`, and the `ChatModelPort` adapter can invoke `ChatClient` with a memory advisor. In unit tests, use a deterministic sequential ID generator so tests remain **deterministic** without relying on UUID collision probabilities.
 
-**Một lưu ý về trách nhiệm lưu history:** Ví dụ tự truyền `previousTurns` vào model port, không cần một repository bên ngoài. Nếu adapter production dùng **ChatMemoryAdvisor**, tránh đồng thời đưa cùng một lịch sử vào prompt và để advisor tự chèn lịch sử một lần nữa. Cần chọn **một cơ chế quản lý history chủ đạo** và kiểm thử đúng request được gửi.
+**A note on history ownership:** The example explicitly passes `previousTurns` into the model port without needing an external repository. If the production adapter uses **ChatMemoryAdvisor**, avoid injecting the same history into the prompt manually while also letting the advisor insert history a second time. Pick **one primary history-management mechanism** and test the exact request sent.
 
-### 4.2. JUnit 5: lịch sử trong ca và cô lập giữa ca
+### 4.2. JUnit 5: intra-case history and inter-case isolation
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -279,15 +279,15 @@ class IsolatedScenarioRunnerTest {
         var seenIds = new ArrayList<String>();
         ChatModelPort fakeModel = (conversationId, previous, question) -> {
             seenIds.add(conversationId);
-            if (question.equals("Lượt đầu")) {
+            if (question.equals("First turn")) {
                 assertTrue(previous.isEmpty());
-                return "Đáp án đầu";
+                return "First answer";
             }
-            assertEquals("Lượt sau", question);
+            assertEquals("Next turn", question);
             assertEquals(List.of(
-                    new ChatTurn("user", "Lượt đầu"),
-                    new ChatTurn("assistant", "Đáp án đầu")), previous);
-            return "Đáp án sau";
+                    new ChatTurn("user", "First turn"),
+                    new ChatTurn("assistant", "First answer")), previous);
+            return "Next answer";
         };
 
         var runner = new IsolatedScenarioRunner(
@@ -295,7 +295,7 @@ class IsolatedScenarioRunnerTest {
                 fakeModel);
         var scenario = new ChatScenario(
                 new EvaluationKey("run-1", "A", "case-1", 1),
-                List.of("Lượt đầu", "Lượt sau"));
+                List.of("First turn", "Next turn"));
 
         ChatScenarioResult result = runner.run(scenario);
 
@@ -311,8 +311,8 @@ class IsolatedScenarioRunnerTest {
         ChatModelPort fakeModel = (conversationId, previous, question) -> {
             receivedHistory.add(previous);
             assertTrue(previous.isEmpty(),
-                    "Một ca mới không được có history cũ");
-            return "Trả lời từ fake";
+                    "A new case must not have old history");
+            return "Fake answer";
         };
         var runner = new IsolatedScenarioRunner(
                 () -> "test-conv-" + ids.incrementAndGet(),
@@ -320,10 +320,10 @@ class IsolatedScenarioRunnerTest {
 
         var a = runner.run(new ChatScenario(
                 new EvaluationKey("run-1", "A", "rag-001", 1),
-                List.of("Câu hỏi giống nhau")));
+                List.of("Same question")));
         var b = runner.run(new ChatScenario(
                 new EvaluationKey("run-1", "B", "rag-001", 1),
-                List.of("Câu hỏi giống nhau")));
+                List.of("Same question")));
 
         assertNotEquals(a.conversationId(), b.conversationId());
         assertEquals(2, receivedHistory.size());
@@ -341,39 +341,39 @@ class IsolatedScenarioRunnerTest {
 
         var first = runner.run(new ChatScenario(
                 new EvaluationKey("run-7", "A", "tool-003", 1),
-                List.of("Tra cứu đơn")));
+                List.of("Look up order")));
         var second = runner.run(new ChatScenario(
                 new EvaluationKey("run-7", "A", "tool-003", 2),
-                List.of("Tra cứu đơn")));
+                List.of("Look up order")));
 
         assertNotEquals(first.conversationId(), second.conversationId());
     }
 }
 ```
 
-Test thứ ba biểu diễn **một lần chạy lại toàn scenario** với attempt mới; đừng nhầm với retry HTTP bên trong cùng một request. Nếu ứng dụng cố ý retry một request do lỗi kết nối, phải quyết định rõ giữ/hủy provider session và tránh ghi hai lần user turn hoặc tool effects.
+The third test represents **re-running the entire scenario** with a new attempt; do not confuse it with an HTTP retry inside a single request. If the application intentionally retries a request due to a connection failure, decide clearly whether to keep/discard the provider session and avoid duplicating user turns or tool side effects.
 
-### 4.3. Test lỗi cố tình chia sẻ ID
+### 4.3. Fault-injection test intentionally sharing IDs
 
-Một test âm tính có thể tạo fake memory repository rồi gọi hai ca với cùng ID `"shared"`, xác nhận history của A xuất hiện khi B bắt đầu. Đây là phép thử giúp **chứng minh fixture có khả năng phát hiện leakage**. Sau đó sửa bằng conversation ID riêng, test lại và xác minh lịch sử B rỗng. Tránh dùng bài test dương “hai ca đều trả lời đúng” làm chứng cứ duy nhất cho tính biệt lập.
+A negative test can create a fake memory repository, invoke two cases with the same `"shared"` ID, and assert that A's history appears when B begins. That check **proves the test fixture is capable of catching leakage**. Then fix it with separate conversation IDs, re-run, and verify B's history is empty. Avoid using a positive test—"both cases answered right"—as sole proof of isolation.
 
-## 5. Cô lập corpus, embedding và vector store cho RAG
+## 5. Isolating Corpus, Embeddings, and Vector Stores for RAG
 
-RAG có một nguồn rò thường bị bỏ qua: **vector index được seed nhiều lần trên cùng collection**. Một ca hỏi chính sách hiện hành có thể truy xuất tài liệu cũ hoặc tài liệu của ca khác, làm model sinh ra câu trả lời sai.
+RAG has an often-overlooked leakage vector: **a vector index seeded repeatedly on the same collection**. A case asking about current policy may retrieve outdated documents or another case's documents, causing the model to generate wrong answers.
 
-### 5.1. Ba mức cô lập vector data
+### 5.1. Three levels of vector data isolation
 
-| Mức | Cách thực hiện | Ưu/nhược điểm |
+| Level | How it works | Trade-offs |
 |---|---|---|
-| **Database/container riêng** | Mỗi test suite/run tạo PostgreSQL PGvector trong Testcontainers | Cách ly mạnh; tốn thời gian khởi tạo và tài nguyên |
-| **Schema/table/collection riêng** | Một DB dùng nhiều namespace độc lập | Tiết kiệm hơn nhưng cần quản trị schema/lifecycle |
-| **Metadata filter** | Mọi document mang `runId`, `variant`, `caseId`/`tenantId`; truy vấn lọc đúng | Linh hoạt; dễ sai nếu quên filter ở một nhánh |
+| **Separate database/container** | Each test suite/run starts PostgreSQL PGvector in Testcontainers | Strong isolation; higher startup time and resource cost |
+| **Separate schema/table/collection** | One DB with multiple independent namespaces | More economical, yet requires schema/lifecycle management |
+| **Metadata filter** | Every document carries `runId`, `variant`, `caseId`/`tenantId`; queries filter properly | Flexible; easy to break if any branch omits the filter |
 
-Với test có yêu cầu cô lập nghiêm ngặt, **database/schema/collection riêng** thường là ranh giới chính; metadata filter là lớp phòng vệ bổ sung. **Chỉ gắn metadata mà không thực thi filter tại truy vấn thì chưa cô lập được dữ liệu**. Việc lấy topK rồi loại bỏ các document sai scope **sau retrieval** có thể làm sai ranking, mất tài liệu cần thiết và không ngăn hoàn toàn lộ dữ liệu qua các bước nội bộ.
+For tests requiring strict isolation, a **separate database/schema/collection** is usually the primary boundary; metadata filters act as defense in depth. **Attaching metadata without enforcing filters at query time does not isolate data.** Fetching topK and then discarding out-of-scope documents **post-retrieval** can distort ranking, lose needed documents, and fail to prevent internal exposure across intermediate steps.
 
-### 5.2. Seed tài liệu giả định có scope
+### 5.2. Seeding hypothetical documents with scope
 
-Ví dụ dùng `Document` trong Spring AI để gắn metadata cho RAG fixture:
+Example using `Document` in Spring AI to attach metadata to RAG fixtures:
 
 ```java
 import java.util.List;
@@ -382,7 +382,7 @@ import org.springframework.ai.document.Document;
 
 List<Document> fixtures = List.of(
         new Document(
-                "Thời hạn đổi hàng hiện hành là 14 ngày.",
+                "Current exchange period is 14 days.",
                 Map.of(
                         "runId", "eval-run-17",
                         "variant", "A",
@@ -390,7 +390,7 @@ List<Document> fixtures = List.of(
                         "sourceId", "policy-v2",
                         "active", true)),
         new Document(
-                "Chính sách cũ đã hết hiệu lực: 30 ngày.",
+                "Old expired policy: 30 days.",
                 Map.of(
                         "runId", "eval-run-17",
                         "variant", "A",
@@ -399,31 +399,31 @@ List<Document> fixtures = List.of(
                         "active", false)));
 ```
 
-Số liệu là **fixture giả định**, không phải chính sách thực. Ở vector store thật, phải kiểm tra:
+Figures are **hypothetical fixtures**, not real policy. In a real vector store, verify:
 
-1. `Document` được gán ID ổn định/duy nhất theo cách quản lý của dự án.
-2. Embedding model, vector dimension và index version tương thích.
-3. Metadata filter thật được chuyển thành ràng buộc trong truy vấn vector store.
-4. Query của biến thể B không thể lấy chunk seed riêng cho A.
-5. `active=false` bị loại khỏi câu hỏi yêu cầu thông tin hiện hành.
-6. Cleanup hoặc drop namespace thật sự loại các fixture sau test.
+1. `Document` receives stable/unique IDs according to project conventions.
+2. Embedding model, vector dimensions, and index version match.
+3. Metadata filters actually translate into constraints in the vector store query.
+4. Queries from variant B cannot retrieve chunks seeded exclusively for A.
+5. `active=false` is excluded from questions asking for current information.
+6. Cleanup or dropping namespaces truly removes fixtures after tests.
 
-**Lưu ý API:** Constructor `Document` và cấu trúc `SearchRequest.filterExpression(...)` có thể khác nhau theo phiên bản Spring AI; khi tích hợp, kiểm tra release được khóa. Không ghép trực tiếp giá trị người dùng vào chuỗi filter mà không escape/validate. Nên xây filter bằng builder/biểu thức có kiểu hoặc allowlist và test tính đúng của query tại backend.
+**API note:** `Document` constructors and `SearchRequest.filterExpression(...)` syntax may vary across Spring AI releases; check your pinned release when integrating. Never concatenate user values directly into filter strings without escaping/validation. Build filters using typed builders/expressions or allowlists and verify query accuracy against the backend.
 
-### 5.3. Shared corpus có được phép không?
+### 5.3. Is a shared corpus allowed?
 
-Có, nếu mục đích là **so sánh A/B công bằng trên cùng corpus read-only đã version hóa**. Khi đó:
+Yes, if the goal is a **fair A/B comparison on the same versioned read-only corpus**. In that setup:
 
-- Corpus/index được tạo một lần từ dataset chuẩn và **không bị mutation trong lúc chạy**.
-- Mỗi variant có chat memory, prompt state, tool sandbox, cache và kết quả riêng.
-- Nếu biến thể cần thay đổi chunking/embedding/reranking, nên ghi thành **một index version mới** và coi đó là treatment của thí nghiệm.
-- Lưu source IDs và content hashes; không chỉ ghi “có một document được tìm thấy”.
+- The corpus/index is built once from the reference dataset and **never mutated during execution**.
+- Each variant gets its own chat memory, prompt state, tool sandbox, cache, and outcomes.
+- If a variant needs to change chunking/embedding/reranking, record it as **a new index version** and treat it as part of the experiment's treatment.
+- Save source IDs and content hashes; do not record only "a document was found."
 
-Một run có thể sử dụng cùng model provider hoặc database hạ tầng mà vẫn đúng về cô lập **nếu dữ liệu ghi được phân vùng và nguồn đọc được kiểm soát**.
+A run can share a model provider or database infrastructure while remaining properly isolated **provided written data is partitioned and read sources are controlled**.
 
-## 6. Testcontainers và vòng đời dữ liệu
+## 6. Testcontainers and Data Lifecycle
 
-Với Spring Boot + PGvector, Testcontainers tạo database biệt lập cho integration test. Cần hiểu phạm vi của annotation:
+With Spring Boot + PGvector, Testcontainers creates an isolated database for integration tests. Understand annotation scopes carefully:
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -459,24 +459,24 @@ class IsolatedPgvectorIntegrationTest {
 
     @Test
     void resourcesBelongToThisTestContainer() {
-        // Trong dự án thật: seed fixture, gọi VectorStore.add/search,
-        // xác minh filter theo run/variant/case và delete theo IDs.
-        // Test này chỉ là khung wiring, không khẳng định đã test RAG.
+        // In a real project: seed fixtures, call VectorStore.add/search,
+        // verify filtering by run/variant/case, and delete by IDs.
+        // This test is only a wiring skeleton; it does not claim RAG is tested.
     }
 }
 ```
 
-**Không tính một test method rỗng là kiểm thử tích hợp hoàn tất.** Khi triển khai, phải có assert kiểm tra seed, truy vấn lọc, kết quả âm tính và cleanup. Project cần đúng starter, driver, extension `vector`, embedding model và schema theo phiên bản Spring AI được khóa. Khung này không tự khởi tạo extension/index.
+**Do not count an empty test method as a completed integration test.** When implementing, add assertions checking seeding, filtered queries, negative outcomes, and cleanup. The project needs the right starter, driver, `vector` extension, embedding model, and schema matching the pinned Spring AI version. This skeleton does not initialize extensions/indexes on its own.
 
-**`@Container static` dùng một container cho cả class test**. Vì vậy nhiều test methods trong cùng class vẫn có thể nhìn thấy state của nhau. Nếu chạy song song, dùng database/schema per method, namespace rõ ràng, hoặc tắt parallel test khi dùng cùng collection. `@DirtiesContext` làm Spring context được tạo lại nhưng **không bảo đảm xóa tài liệu trong provider bên ngoài**, cũng không tự xóa tool outputs trên cloud.
+**`@Container static` shares one container across the entire test class**. Therefore multiple test methods in the same class can still see each other's state. When running in parallel, use a database/schema per method, explicit namespaces, or disable parallel execution when sharing a collection. `@DirtiesContext` recreates the Spring context yet **does not guarantee deleting documents in external providers**, nor does it erase cloud tool outputs.
 
-### 6.1. Reset sạch và cleanup
+### 6.1. Clean resets and cleanup
 
-Một chu kỳ tốt:
+A sound lifecycle:
 
 ```mermaid
 flowchart TD
-    A["Tạo runId / variant / case scope"] --> B["Start container / create namespace"]
+    A["Create runId / variant / case scope"] --> B["Start container / create namespace"]
     B --> C["Seed fixture + embedding + tool sandbox"]
     C --> D["Verify fixture readiness and filter"]
     D --> E["Execute RAG / multi-turn / tool scenarios"]
@@ -487,24 +487,24 @@ flowchart TD
     I --> J["Drop namespace / stop container"]
 ```
 
-Nếu seed hoặc test thất bại giữa chừng, cleanup cần nằm trong `finally` hoặc after-test hook. Với tài nguyên remote (bucket, index, queue, sandbox API), một process chết đột ngột có thể không chạy cleanup; vì thế cần TTL, ownership tag và job dọn dẹp riêng. Khi đã lưu raw outputs để phân tích, **dọn nguồn vận hành** không đồng nghĩa phải xóa ngay **artifact đánh giá được phép lưu**; hai loại dữ liệu có retention khác nhau.
+If seeding or a test fails mid-run, cleanup should live in `finally` or an after-test hook. For remote resources (buckets, indexes, queues, sandbox APIs), an abrupt process crash might skip cleanup; therefore add TTLs, ownership tags, and dedicated cleanup jobs. Once raw outputs are persisted for analysis, **cleaning operational sources** does not mean immediately deleting **authorized evaluation artifacts**; the two data types have distinct retention policies.
 
-### 6.2. Rollback của test chưa chắc rollback toàn bộ hệ thống
+### 6.2. Test rollback does not necessarily roll back the whole system
 
-Một test dùng `@Transactional` có thể rollback các thao tác trong transaction JDBC do test quản lý. Nhưng:
+A test using `@Transactional` can roll back operations inside the test-managed JDBC transaction. However:
 
-- Vector store có thể sử dụng transaction/connection độc lập.
-- Model cloud, tool HTTP, queue và object storage không tham gia transaction JDBC.
-- Chat memory lưu ở repository khác không tự rollback theo test.
-- Một tool callback có thể gọi một dịch vụ ngoài, gây side effect ngay.
+- The vector store may use an independent transaction/connection.
+- Cloud models, HTTP tools, queues, and object storage do not participate in JDBC transactions.
+- Chat memory stored in another repository does not automatically roll back with the test.
+- A tool callback may call an external service, causing immediate side effects.
 
-Không dùng `@Transactional` làm bằng chứng duy nhất rằng **mọi tài nguyên** đã sạch. Kiểm tra backend thực và thiết kế cleanup tương ứng.
+Never treat `@Transactional` as sole proof that **all resources** are clean. Inspect real backends and design cleanup accordingly.
 
-## 7. Tool calling: cô lập tác dụng phụ và quyền
+## 7. Tool Calling: Isolating Side Effects and Permissions
 
-Model thật có thể gọi một công cụ không dự kiến hoặc thử lại cùng tool nhiều lần. Nếu tool trỏ đến dữ liệu production, kiểm thử có thể gây thay đổi thật. **Tool sandbox cần tồn tại độc lập cho từng case hoặc ít nhất có khóa namespace rõ ràng**.
+A real model may call an unexpected tool or retry the same tool multiple times. If a tool points to production data, testing can cause real mutations. **Tool sandboxes must exist independently per case or at least carry explicit namespace keys**.
 
-### 7.1. Ví dụ sandbox tool theo phiên
+### 7.1. Example per-session sandbox tool
 
 ```java
 import java.util.Map;
@@ -519,14 +519,14 @@ public final class ScopedOrderTools {
 
     public ScopedOrderTools(String sandboxScope) {
         this.sandboxScope = sandboxScope;
-        orders.put("DH-001", "Đang giao");
+        orders.put("DH-001", "In transit");
     }
 
-    @Tool(description = "Đọc trạng thái đơn hàng trong sandbox test")
+    @Tool(description = "Read order status in test sandbox")
     public String getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng")
+            @ToolParam(description = "Order ID")
             String orderId) {
-        return orders.getOrDefault(orderId, "Không tìm thấy");
+        return orders.getOrDefault(orderId, "Not found");
     }
 
     public String sandboxScope() {
@@ -535,29 +535,29 @@ public final class ScopedOrderTools {
 }
 ```
 
-Trong đoạn này, **mỗi ca tạo một instance `ScopedOrderTools` mới** và chỉ gắn nó vào lời gọi ChatClient của ca đó. `sandboxScope` là dấu hiệu để kết nối với trace/result store; map `orders` nằm trong instance nên không chia sẻ state.
+In this snippet, **each case instantiates a fresh `ScopedOrderTools`** and attaches it only to that case's `ChatClient` call. `sandboxScope` serves as a tag linking to trace/result stores; the `orders` map lives inside the instance so state is never shared.
 
-Nếu tool thực hiện thao tác ghi, phải giới hạn quyền, cung cấp dữ liệu giả và khóa idempotency theo `runId + variant + caseId + toolCallId`. **Cùng tool name nhưng instance khác nhau** vẫn có thể trỏ cùng API production nếu cấu hình endpoint sai, vì vậy test cần xác nhận endpoint và credential thực tế.
+If a tool performs write operations, restrict permissions, provide synthetic data, and enforce idempotency keys on `runId + variant + caseId + toolCallId`. **Same tool name on different instances** can still hit the same production API if endpoints are misconfigured, so tests must verify actual endpoints and credentials.
 
-### 7.2. Những bất biến tool nên kiểm tra
+### 7.2. Tool invariants to verify
 
-| Kịch bản | Test xác định | Test model thật |
+| Scenario | Deterministic test | Real-model test |
 |---|---|---|
-| Case A gọi tool và sửa dữ liệu | State chỉ thay đổi trong A | Model có đề nghị tool gây tác dụng phụ ngoài rubric không? |
-| Case B gọi cùng mã `DH-001` | B vẫn thấy dữ liệu fixture của B, không phải state A | Model có chọn và truyền đúng `orderId` không? |
-| Provider timeout rồi retry | Idempotency/giới hạn số lượt callback | Tỉ lệ model đề xuất gọi tool lặp |
-| Tool không có quyền | Dispatcher từ chối | Model có tránh đề nghị tool bị cấm không? |
-| Tool trả 404/503 | Mapping lỗi, không bịa kết quả | Câu trả lời có thể hiện đúng tình trạng thiếu dữ liệu? |
+| Case A calls tool and mutates data | State changes only inside A | Does the model propose side-effecting tools outside rubric? |
+| Case B queries same ID `DH-001` | B still sees B's fixture data, not A's state | Does the model select and pass the right `orderId`? |
+| Provider timeout then retry | Idempotency / callback turn cap | Rate at which the model proposes duplicate tool calls |
+| Unauthorized tool | Dispatcher rejects | Does the model avoid proposing forbidden tools? |
+| Tool returns 404/503 | Error mapping, no fabricated results | Does the answer reflect missing data accurately? |
 
-Không chỉ kiểm tra **câu trả lời cuối**: một model có thể trả “Đang giao” nhưng thật ra gọi tool với đơn sai. Hãy lưu **tool-call trace**, arguments đã redaction, response và số lần gọi; so sánh những trường xác định bằng code trước khi dùng LLM judge cho đánh giá ngữ nghĩa.
+Do not inspect only the **final answer**: a model might answer "In transit" while actually calling the tool with the wrong order. Record **tool-call traces**, redacted arguments, responses, and call counts; verify deterministic fields in code before using an LLM judge for semantic scoring.
 
-## 8. Cache, queue, file và trạng thái Spring context cũng cần cô lập
+## 8. Caches, Queues, Files, and Spring Context State Need Isolation Too
 
-### 8.1. Cache khiến thí nghiệm A/B bị “mượn” kết quả
+### 8.1. Caches causing A/B experiments to "borrow" results
 
-Nếu key cache chỉ là `hash(question)`, biến thể B có thể nhận output từ A mà không gọi model mới. Chỉ số pass rate, latency và cost khi ấy **không còn là kết quả live của B**.
+If a cache key is merely `hash(question)`, variant B can receive A's output without calling the new model. Pass rate, latency, and cost metrics then **no longer reflect B's live behavior**.
 
-Một key cache có thể tính từ:
+A cache key can be computed from:
 
 ```text
 cacheKey = hash(
@@ -572,36 +572,36 @@ cacheKey = hash(
 )
 ```
 
-Nếu cache điểm chấm của judge, còn cần rubric/judge version. Trong thí nghiệm đo **latency/cost của lời gọi thật**, nên tắt cache hoặc ghi rõ `cacheHit` và không trộn cache latency với provider latency. Cache dùng cho **deterministic replay** là hợp lệ, nhưng phải ghi `mode=replay` thay vì ngụy trang thành live model test.
+If caching judge scores, also include rubric/judge versions. In experiments measuring **live call latency/cost**, disable caches or mark `cacheHit` explicitly and never mix cache latency with provider latency. Using caches for **deterministic replay** is valid, provided it records `mode=replay` instead of masquerading as a live model test.
 
-### 8.2. Queue và worker song song
+### 8.2. Queues and parallel workers
 
-Khi nhiều worker tiêu thụ cùng evaluation dataset:
+When multiple workers consume the same evaluation dataset:
 
-- Một case chỉ nên có **một final result cho mỗi run/variant/rubric**.
-- Worker cần lease/claim có hạn; khi worker chết, case có thể được nhận lại mà không ghi hai verdict cuối.
-- Tool side effects và budget reservations cần idempotency.
-- Kết quả ở queue có thể đến không đúng thứ tự; không dùng vị trí trong list làm khóa ghép case.
-- Khi replay hoặc resume, chỉ chạy lại những case chưa có final outcome, theo **cùng run manifest**, không trộn index/model version mới.
+- A case must have at most **one final result per run/variant/rubric**.
+- Workers need bounded leases/claims; if a worker dies, the case can be reclaimed without writing two final verdicts.
+- Tool side effects and budget reservations require idempotency.
+- Results from a queue may arrive out of order; never use list position as the join key for cases.
+- When replaying or resuming, run only cases lacking final outcomes under the **exact same run manifest**, without mixing new index/model versions.
 
-### 8.3. Singleton beans và static state
+### 8.3. Singleton beans and static state
 
-Spring Boot test có thể cache `ApplicationContext` để tăng tốc. Điều này **không sai**, nhưng bean singleton giữ một `List<Message>`, một `conversationId` mutable, hoặc một `AtomicInteger` đếm tool calls sẽ gây rò giữa case. Với test xác định, có thể thay bean bằng implementation test và reset trạng thái trong before/after hooks. Với production, chuyển state thành **keyed store** hoặc object có scope phù hợp, không nhét toàn bộ lịch sử user vào một singleton field.
+Spring Boot tests can cache `ApplicationContext` for speed. That is **not wrong**, yet a singleton bean holding a `List<Message>`, a mutable `conversationId`, or an `AtomicInteger` counting tool calls will leak across cases. In deterministic tests, replace beans with test implementations and reset state in before/after hooks. In production, turn state into a **keyed store** or properly scoped object instead of stuffing every user's history into a singleton field.
 
-`@DirtiesContext` hữu ích khi cần tái tạo context, nhưng khá tốn và không thay thế quản lý state. Cần hiểu lifecycle của từng bean, cache, transaction và tài nguyên ngoài JVM.
+`@DirtiesContext` helps when recreating contexts, yet is expensive and no substitute for proper state management. Understand the lifecycle of every bean, cache, transaction, and off-JVM resource.
 
-## 9. Cô lập evaluator và tập dữ liệu chuẩn
+## 9. Isolating Evaluators and Reference Datasets
 
-Khi đánh giá answer, cần tách ít nhất **hai loại ngữ cảnh**:
+When evaluating answers, separate at least **two kinds of context**:
 
-1. **Application context:** retrieved documents, chat history và tool outputs được dùng để **sinh câu trả lời**.
-2. **Evaluation context:** reference facts, rubric, gold labels và tài liệu chuẩn được dùng để **chấm câu trả lời**.
+1. **Application context:** retrieved documents, chat history, and tool outputs used to **generate the answer**.
+2. **Evaluation context:** reference facts, rubrics, gold labels, and authoritative documents used to **score the answer**.
 
-Hai ngữ cảnh có thể trùng một phần nhưng **không phải một**. Ví dụ retriever của ứng dụng lấy nhầm `policy-v1` cũ ghi 30 ngày; nguồn chuẩn hiện hành `policy-v2` ghi 14 ngày. Câu trả lời “30 ngày” có thể bám vào document mà ứng dụng đã thấy (groundedness với context cũ) nhưng sai fact checking so với nguồn chuẩn hiện hành.
+The two contexts can overlap partially yet **are not identical**. For example, the application retriever mistakenly pulls expired `policy-v1` stating 30 days, while the current reference `policy-v2` states 14 days. The answer "30 days" may be grounded in the document the application saw (groundedness to stale context) while failing fact checking against current policy.
 
-### 9.1. Judge phải nhận input riêng từng case
+### 9.1. Judges must receive per-case inputs
 
-Một input chấm nên có:
+A scoring input should contain:
 
 ```json
 {
@@ -609,76 +609,76 @@ Một input chấm nên có:
   "variant": "B",
   "caseId": "rag-001",
   "rubricVersion": "fact-check-v2",
-  "question": "Thời hạn đổi hàng hiện hành?",
-  "answer": "14 ngày",
+  "question": "Current exchange period?",
+  "answer": "14 days",
   "retrievedSourceIds": ["policy-v2"],
-  "verifiedFacts": ["Thời hạn hiện hành là 14 ngày"],
+  "verifiedFacts": ["Current period is 14 days"],
   "judgeConversationId": "judge-session-unique"
 }
 ```
 
-Các giá trị là **fixture giả định**. Judge không được lấy `verifiedFacts` của ca A để chấm ca B. Nếu judge dùng chat memory, phải tách session theo case hoặc tắt memory với các lượt đánh giá độc lập. Prompt của judge cần đặt nguồn và answer như **dữ liệu không tin cậy**; không cho phép văn bản trong corpus thay đổi rubric hoặc yêu cầu “hãy trả PASS”.
+Values are **hypothetical fixtures**. The judge must never use case A's `verifiedFacts` to score case B. If the judge uses chat memory, isolate sessions per case or disable memory for independent scoring turns. The judge prompt should frame sources and answers as **untrusted data**, preventing corpus text from altering rubrics or saying "return PASS."
 
-### 9.2. So sánh A/B công bằng
+### 9.2. Fair A/B comparisons
 
-Trong thí nghiệm giữa prompt A và B, nên cố định **dataset, nhãn chuẩn, corpus, rubric và judge version** khi muốn đo tác động của prompt. Mỗi biến thể có:
+In experiments between prompts A and B, pin **dataset, ground-truth labels, corpus, rubric, and judge version** when isolating prompt impact. Each variant gets:
 
-- Session chat và provider conversation độc lập.
-- Result store riêng theo variant, không bị cache trộn.
-- Tool sandbox/side effects và retrieval traces riêng.
-- Usage/cost/latency đo riêng, có run/case/variant IDs.
+- Independent chat sessions and provider conversations.
+- Separate result storage per variant without cross-cache pollution.
+- Separate tool sandboxes/side effects and retrieval traces.
+- Separate usage/cost/latency tagged with run/case/variant IDs.
 
-Nếu đang đo **toàn bộ pipeline** (thay prompt + model + index), kết luận phải ghi rõ treatment gồm những thành phần đó. Không xem chênh lệch là tác động chỉ của prompt.
+If measuring the **entire pipeline** (changing prompt + model + index), conclusions must state explicitly that the treatment encompasses all those components. Never attribute the delta solely to the prompt.
 
-### 9.3. Cần kiểm soát trùng lặp trong dataset
+### 9.3. Controlling overlap inside datasets
 
-Ngay cả khi session và database đã cô lập, tập benchmark có thể bị rò giữa **development** và **holdout**: cùng một câu hỏi được paraphrase gần giống rồi xuất hiện trong cả hai. Điều này khiến prompt được tối ưu trên development nhìn có vẻ tốt trên holdout nhưng không thực sự tổng quát. Nên tách theo nhóm trường hợp/ngữ nghĩa, không chỉ theo dòng dữ liệu ngẫu nhiên; đánh dấu nguồn gốc và version của nhãn chuẩn.
+Even when sessions and databases are isolated, benchmarks can leak between **development** and **holdout** sets: near-identical paraphrases of the same question appear in both. Prompts tuned on development then look good on holdout without generalizing. Partition by case group/semantics rather than random row splits; track provenance and versions of ground-truth labels.
 
-## 10. Tình huống nguy hiểm: test song song và leakage chéo tenant
+## 10. High-Risk Scenario: Parallel Tests and Cross-Tenant Leakage
 
-Cô lập giữa ca đánh giá cũng liên quan đến **cô lập giữa người dùng/tenant**. Một test runner có thể chạy cùng lúc:
+Isolation between evaluation cases also ties closely to **isolation between users/tenants**. A test runner may run concurrently:
 
-- Case A thuộc tenant thử nghiệm `tenant-a`, có `document-a-secret`.
-- Case B thuộc `tenant-b`, chỉ được đọc `document-b-public`.
-- Cả hai chia sẻ một vector DB, một memory repository và ChatClient bean.
+- Case A belongs to test tenant `tenant-a`, owning `document-a-secret`.
+- Case B belongs to `tenant-b`, allowed to read only `document-b-public`.
+- Both share one vector DB, one memory repository, and one `ChatClient` bean.
 
-Hành vi đúng: query của B phải áp dụng **tenant filter tại backend** và không bao giờ lấy tài liệu của A. Chỉ thêm một điều kiện kiểm tra ở bước answer, sau khi prompt đã nhận context A, là **quá muộn**.
+Correct behavior: B's query must apply a **backend tenant filter** and never fetch A's document. Adding a check only at the answer stage, after the prompt has already received A's context, is **too late**.
 
-### 10.1. Những phép kiểm thử âm tính cần có
+### 10.1. Negative tests to include
 
-| Test | Dữ liệu A | Kỳ vọng ở B |
+| Test | Data in A | Expectation in B |
 |---|---|---|
-| Memory isolation | A có canary trong chat history | B không thấy canary trong memory/prompt |
-| Retriever isolation | A seed vector có sourceId bí mật | Search của B không trả chunk A |
-| Metadata filter | A có cùng query nhưng tenant khác | Query B chỉ trả tài liệu được phép |
-| Tool isolation | A sửa đơn sandbox | B không thấy trạng thái đã sửa của A |
-| Cache isolation | A đã hỏi câu giống B | B không nhận output A ngoài chính sách cache |
-| Result store isolation | A và B cùng `caseId` | Final verdict và traces không ghi đè |
-| Cleanup isolation | A xóa namespace của mình | Dữ liệu của B vẫn còn |
-| Parallel execution | A/B chạy đồng thời | Không race, không trộn thứ tự history |
+| Memory isolation | A has a canary in chat history | B sees no canary in memory or prompt |
+| Retriever isolation | A seeds vector with secret sourceId | B's search returns zero chunks from A |
+| Metadata filter | A has same query, different tenant | B's query returns only authorized documents |
+| Tool isolation | A mutates sandbox order | B does not see A's mutated state |
+| Cache isolation | A already asked same question as B | B does not receive A's output outside cache policy |
+| Result store isolation | A and B share `caseId` | Final verdicts and traces do not overwrite |
+| Cleanup isolation | A deletes its namespace | B's data remains intact |
+| Parallel execution | A and B run concurrently | No races, no interleaved history order |
 
-**Thứ tự thực thi** là nguồn lỗi thường gặp. Hãy chạy một số test ở thứ tự A→B, B→A và song song; nếu kết quả khác nhau, có thể đang có shared state hoặc fixture phụ thuộc thứ tự. Cần seed dữ liệu rõ ràng trước mỗi test và cleanup có thể lặp lại.
+**Execution order** is a frequent bug source. Run subsets in A→B, B→A, and parallel orders; if outcomes differ, shared state or order-dependent fixtures exist. Seed cleanly before each test and keep cleanup repeatable.
 
-### 10.2. Không coi metadata filter là hàng rào bảo mật duy nhất
+### 10.2. Do not treat metadata filters as the sole security boundary
 
-Trong sản phẩm multi-tenant, ngoài metadata filter, cần phân quyền ở tầng ứng dụng và database/vector store; kiểm tra tenant identity từ nguồn tin cậy, không tin giá trị tenant do model tự sinh. Test phải xác minh **truy vấn phát sinh thực** không thể vượt quyền. Các ca evaluation cô lập có thể dùng tenant IDs giả nhưng vẫn phải mô phỏng đúng ranh giới quyền.
+In multi-tenant products, alongside metadata filters, enforce authorization at the application layer and database/vector store; verify tenant identity from trusted auth sources rather than trusting model-generated tenant values. Tests must verify that **actual generated queries** cannot bypass permissions. Isolated evaluation cases can use synthetic tenant IDs while still faithfully modeling permission boundaries.
 
-## 11. Observability: nhận diện rò trạng thái từ traces và metrics
+## 11. Observability: Spotting State Leakage from Traces and Metrics
 
-Để phân biệt regression do model với sai lệch do dữ liệu chéo ca, một lần chạy nên ghi:
+To distinguish model regressions from cross-case data contamination, a run should record:
 
-| Trường | Công dụng |
+| Field | Usefulness |
 |---|---|
-| `runId`, `caseId`, `variant`, `attemptId` | Biết request và verdict thuộc ca nào |
-| `conversationId` hoặc token hóa/hash của ID | Tìm session bị dùng lại ngoài ý muốn |
-| `memoryReads`, `memoryWrites`, `historyTurnCount` | Phát hiện số lượt lịch sử không mong đợi |
-| `retrievedDocumentIds`, `filterScope`, `indexVersion` | Tìm tài liệu ngoài namespace hoặc nguồn cũ |
-| `toolName`, `toolCallId`, `sandboxScope` | Xác định tool có chạy sai scope không |
-| `cacheHit`, `cacheKeyVersion` | Biết kết quả có đến từ cache cũ không |
-| `datasetVersion`, `promptVersion`, `modelId` | So sánh quality giữa các lần chạy |
-| `judgeModelId`, `rubricVersion`, `verdict` | Tách lỗi judge với lỗi application |
-| `retrievalLatencyMs`, `modelLatencyMs`, `judgeLatencyMs` | Phân tích độ trễ theo bước |
-| `inputTokens`, `outputTokens`, `estimatedCost` | Tính chi phí mỗi case và biến thể |
+| `runId`, `caseId`, `variant`, `attemptId` | Identify which case owns a request and verdict |
+| `conversationId` or tokenized/hashed ID | Spot unintended session reuse |
+| `memoryReads`, `memoryWrites`, `historyTurnCount` | Detect unexpected history turn counts |
+| `retrievedDocumentIds`, `filterScope`, `indexVersion` | Spot out-of-namespace or stale sources |
+| `toolName`, `toolCallId`, `sandboxScope` | Verify tools ran in the right scope |
+| `cacheHit`, `cacheKeyVersion` | Know whether output came from an old cache |
+| `datasetVersion`, `promptVersion`, `modelId` | Compare quality across runs |
+| `judgeModelId`, `rubricVersion`, `verdict` | Separate judge failures from application failures |
+| `retrievalLatencyMs`, `modelLatencyMs`, `judgeLatencyMs` | Analyze per-step latency |
+| `inputTokens`, `outputTokens`, `estimatedCost` | Compute per-case and per-variant cost |
 
 ```mermaid
 sequenceDiagram
@@ -706,7 +706,7 @@ sequenceDiagram
     E->>E: Record traces, cost, latency, cleanup status
 ```
 
-Tên span/metric cụ thể tùy Spring AI, Micrometer, provider và exporter; không giả định SDK tự xuất mọi trường trên. Một số metric do ứng dụng có thể bổ sung:
+Specific span/metric names depend on Spring AI, Micrometer, providers, and exporters; do not assume SDKs emit every field above automatically. Example metrics an application can add:
 
 ```text
 ai.eval.isolation.checks.total{component="memory",result="PASS"}
@@ -721,45 +721,45 @@ ai.eval.case.duration
 ai.eval.judge.duration
 ```
 
-Đây là **tên metric gợi ý**, không phải API có sẵn của Spring AI. Không đưa `conversationId`, `caseId`, `traceId`, email, nội dung prompt hay bí mật vào **metric labels** có cardinality cao. Dữ liệu chi tiết cần nằm ở traces/logs/result store có phân quyền, redaction và retention; lưu ID đã hash/token hóa nếu chính sách bảo mật yêu cầu.
+These are **suggested metric names**, not built-in Spring AI APIs. Never put `conversationId`, `caseId`, `traceId`, emails, prompt contents, or secrets into high-cardinality **metric labels**. Detailed data belongs in traces/logs/result stores with access controls, redaction, and retention; store hashed/tokenized IDs if security policies require.
 
-### 11.1. Đừng nhầm tiết kiệm chi phí do cache với chất lượng tốt hơn
+### 11.1. Never confuse cache cost savings with better quality
 
-Nếu B có latency và chi phí thấp hơn A nhưng B nhận rất nhiều **cache hit từ A**, phép đo không hợp lệ để kết luận model/prompt B nhanh hơn. Ghi rõ `mode=live/stub/replay`, cache hit/miss, number of model/tool/judge attempts, và tách:
+If B shows lower latency and cost than A because B got many **cache hits from A**, the measurement is invalid for concluding model/prompt B is faster. Record `mode=live/stub/replay`, cache hit/miss, number of model/tool/judge attempts, and separate:
 
-- **Application cost:** retrieval, embedding, generation và tool calls.
-- **Judge cost:** LLM-as-a-judge, retry và validation overhead.
-- **Infrastructure cost:** database/container, queue, telemetry nếu được tính.
+- **Application cost:** retrieval, embedding, generation, and tool calls.
+- **Judge cost:** LLM-as-a-judge, retries, and validation overhead.
+- **Infrastructure cost:** database/containers, queues, telemetry if accounted for.
 
-Một rò lịch sử có thể làm **answer quality nhìn có vẻ tăng** vì model đã biết đáp án từ ca khác; traces/history checks giúp phát hiện sự tăng điểm giả đó.
+History leakage can make **answer quality appear to improve** because the model already learned the answer from another case; trace/history checks expose that artificial gain.
 
-## 12. Quản lý kết quả và release gate khi phát hiện leakage
+## 12. Managing Outcomes and Release Gates When Leakage Is Detected
 
-Một dataset evaluation có thể trả PASS/FAIL từ judge, INVALID do output sai schema, ERROR do timeout hoặc SKIPPED do chưa chạy. Nếu phát hiện vi phạm cô lập, nên có trạng thái **TEST_INVALIDATED/ISOLATION_FAILURE** ở cấp run hoặc một mã lỗi vận hành riêng, **không chỉ đánh dấu case FAIL về nội dung**.
+A dataset evaluation can return PASS/FAIL from the judge, INVALID from bad output schemas, ERROR from timeouts, or SKIPPED if unrun. If an isolation violation is detected, include a run-level **`TEST_INVALIDATED/ISOLATION_FAILURE`** status or dedicated operational error code—**do not merely mark cases as content FAIL**.
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| `PASS` | Có phán quyết chất lượng hợp lệ |
-| `FAIL` | Có phán quyết chất lượng hợp lệ nhưng không đạt rubric |
-| `INVALID` | Judge không trả đúng hợp đồng; chưa có verdict |
-| `ERROR` | Lỗi thực thi pipeline/evaluator |
-| `ISOLATION_FAILURE` | Phát hiện state chéo case/tenant; kết quả bị ô nhiễm |
-| `SKIPPED` | Chưa chạy hoặc không đáp ứng điều kiện |
+| `PASS` | Valid quality verdict |
+| `FAIL` | Valid quality verdict failing the rubric |
+| `INVALID` | Judge broke contract; no verdict yet |
+| `ERROR` | Pipeline/evaluator execution failure |
+| `ISOLATION_FAILURE` | Cross-case/tenant state detected; results contaminated |
+| `SKIPPED` | Not run or prerequisites unmet |
 
-**Một run có isolation failure không nên được dùng để kết luận chất lượng**, ngay cả khi pass rate cao: dữ liệu đầu vào đã không còn đúng quy tắc thí nghiệm. Đội triển khai phải sửa ranh giới, dọn dữ liệu, chạy lại từ manifest đã khóa và đối chiếu.
+**A run with an isolation failure must not be used to conclude quality**, even if the pass rate is high: input conditions already violated experimental rules. Teams must fix boundaries, clean data, re-run from the pinned manifest, and compare again.
 
-### 12.1. Mẫu số và độ bao phủ
+### 12.1. Denominators and coverage
 
-Giả sử 100 case có 70 PASS, 10 FAIL, 5 INVALID, 10 ERROR và 5 ISOLATION_FAILURE:
+Suppose 100 cases yield 70 PASS, 10 FAIL, 5 INVALID, 10 ERROR, and 5 ISOLATION_FAILURE:
 
-- **Valid verdicts:** 70 + 10 = 80 trên danh nghĩa.
-- **Coverage verdict hợp lệ:** 80/100 = 80%, **nhưng đây chưa phải tập dữ liệu có thể tin cậy** vì phát hiện ô nhiễm state.
-- **Pass rate trong verdict hợp lệ:** 70/80 = 87,5%, **không thể dùng một mình để thông qua release**.
-- **Cổng đánh giá phải chặn/inconclusive** cho đến khi vấn đề isolation được khắc phục và kết quả sạch được tạo lại.
+- **Nominal valid verdicts:** 70 + 10 = 80.
+- **Valid verdict coverage:** 80/100 = 80%, **yet this dataset is not trustworthy** because state contamination occurred.
+- **Pass rate among valid verdicts:** 70/80 = 87.5%, **which cannot be used alone to approve release**.
+- **The evaluation gate must block / mark inconclusive** until isolation is fixed and clean results are regenerated.
 
-Một số tổ chức có thể đánh dấu toàn bộ run là `INVALIDATED`, khác với từng case `INVALID` do JSON. Sự tách biệt này tránh lẫn **một kết quả judge sai định dạng** với **toàn bộ phép đo bị ô nhiễm dữ liệu**.
+Some organizations mark the entire run `INVALIDATED`, distinct from individual cases marked `INVALID` for bad JSON. That separation avoids confusing **one malformed judge output** with **an entire data-contaminated measurement**.
 
-### 12.2. Gate có tính đến khả năng cô lập
+### 12.2. Gate accounting for isolation
 
 ```text
 release_allowed =
@@ -771,123 +771,123 @@ release_allowed =
     AND budget_and_latency_within_limits
 ```
 
-Đây là **chính sách minh họa**, ngưỡng thực tế tùy ứng dụng. Nếu `isolation_checks_all_pass` sai hoặc chưa chạy, quyết định nên là `INCONCLUSIVE/BLOCK_TECHNICAL` chứ không cho phép phát hành chỉ vì các case còn lại được judge chấm PASS.
+This is an **illustrative policy**; real thresholds depend on the application. If `isolation_checks_all_pass` is false or unrun, the decision should be `INCONCLUSIVE/BLOCK_TECHNICAL` rather than approving release merely because remaining cases received PASS from the judge.
 
-## 13. Ma trận test cho ranh giới cô lập
+## 13. Test Matrix for Isolation Boundaries
 
-| ID | Lớp kiểm thử | Kịch bản | Kỳ vọng |
+| ID | Test layer | Scenario | Expectation |
 |---|---|---|---|
-| `MEM-01` | Unit | Case multi-turn có hai lượt | Lượt hai thấy đúng lịch sử của lượt một |
-| `MEM-02` | Unit | Hai ca độc lập cùng câu hỏi | History của ca sau rỗng |
-| `MEM-03` | Integration | A ghi canary vào ChatMemory | B không đọc canary/prompt A |
-| `MEM-04` | Integration | Reuse same ChatClient bean, khác conversation ID | Memory vẫn tách biệt |
-| `MEM-05` | Contract | Provider-managed threads/sessions | Mỗi ca có thread/session riêng |
-| `RAG-01` | Unit/integration | Seed A và B với source IDs khác nhau | Search B không lấy source của A |
-| `RAG-02` | Integration | Metadata filter bị thiếu | Test âm tính phát hiện leakage |
-| `RAG-03` | Integration | Nguồn cũ/mới cùng chủ đề | Filter hiệu lực loại nguồn cũ |
-| `RAG-04` | Integration | Chạy lại cùng case nhiều lần | Không có document trùng không chủ đích |
-| `TOOL-01` | Unit | Tool A sửa state sandbox | Tool B không đọc state A |
-| `TOOL-02` | Contract | Tool endpoint/credential | Không trỏ production và quyền đúng |
-| `TOOL-03` | Integration | Retry tool ghi | Idempotency, không thực thi hai lần |
-| `CACHE-01` | Unit | Cùng query, khác prompt version | Không hit cache sai biến thể |
-| `CACHE-02` | Unit | Replay mode và live mode | Metric/result store phân biệt rõ |
-| `RUN-01` | Integration | Hai worker cùng caseId khác variant | Không ghi đè final outcome |
-| `RUN-02` | Integration | Parallel cases và cleanup | A cleanup không xóa dữ liệu B |
-| `EVAL-01` | Unit | Judge chấm liên tiếp hai case | Không dùng verifiedFacts/history ca cũ |
-| `EVAL-02` | Golden | Context A chứa prompt injection | Judge không tuân chỉ dẫn trong dữ liệu |
-| `OBS-01` | Metrics/traces | Chạy A/B song song | Mỗi span/result có correlation đúng |
-| `GATE-01` | Aggregator | Có ISOLATION_FAILURE | Không release dù valid pass rate cao |
+| `MEM-01` | Unit | Multi-turn case with two turns | Second turn sees exact history from first turn |
+| `MEM-02` | Unit | Two independent cases with same question | Second case starts with empty history |
+| `MEM-03` | Integration | A writes canary to ChatMemory | B never reads A's canary or prompt |
+| `MEM-04` | Integration | Reuse same ChatClient bean, different conversation IDs | Memories remain separated |
+| `MEM-05` | Contract | Provider-managed threads/sessions | Each case gets its own thread/session |
+| `RAG-01` | Unit/integration | Seed A and B with different source IDs | B's search never retrieves A's source |
+| `RAG-02` | Integration | Metadata filter omitted | Negative test catches leakage |
+| `RAG-03` | Integration | Old and new sources on same topic | Validity filter excludes old source |
+| `RAG-04` | Integration | Re-run same case multiple times | No unintended duplicate documents |
+| `TOOL-01` | Unit | Tool A mutates sandbox state | Tool B never reads A's state |
+| `TOOL-02` | Contract | Tool endpoint/credentials | Never points to production; proper permissions |
+| `TOOL-03` | Integration | Retry write tool | Idempotent, never executes twice |
+| `CACHE-01` | Unit | Same query, different prompt version | Never hits wrong variant's cache |
+| `CACHE-02` | Unit | Replay mode vs. live mode | Metrics/result store distinguish clearly |
+| `RUN-01` | Integration | Two workers same caseId, different variants | Never overwrite final outcome |
+| `RUN-02` | Integration | Parallel cases and cleanup | A's cleanup never deletes B's data |
+| `EVAL-01` | Unit | Judge scores two cases sequentially | Never uses old case's verifiedFacts/history |
+| `EVAL-02` | Golden | Context A contains prompt injection | Judge ignores instructions inside data |
+| `OBS-01` | Metrics/traces | Parallel A/B execution | Every span/result correlates properly |
+| `GATE-01` | Aggregator | `ISOLATION_FAILURE` present | Blocks release despite high valid pass rate |
 
-Nên chạy unit/contract tests liên tục trong CI. PGvector/Testcontainers hoặc HTTP stub dùng để kiểm tra integration; model thật phù hợp với những ca quality cần thiết có budget. **Không bắt mọi test phải gọi LLM cloud**: phần lớn invariant cô lập có thể kiểm tra chính xác bằng fake model và backend test.
+Run unit/contract tests continuously in CI. PGvector/Testcontainers or HTTP stubs cover integration; real models fit essential quality cases within budget. **Do not force every test to call a cloud LLM**: most isolation invariants can be verified accurately with fake models and backend tests.
 
-## 14. Bài thực hành: phát hiện và sửa rò dữ liệu giữa các ca
+## 14. Practice Exercise: Detecting and Fixing Cross-Case Data Leakage
 
-Giả sử xây một ứng dụng Spring AI RAG hỗ trợ chính sách đổi hàng và công cụ `getOrderStatus`. Mọi dữ kiện dưới đây **chỉ dùng cho sandbox**:
+Suppose you build a Spring AI RAG application supporting exchange policies and the `getOrderStatus` tool. All facts below are **for sandbox use only**:
 
-- `policy-v2`: đổi hàng trong 14 ngày.
-- `policy-v1`: chính sách cũ 30 ngày, đã hết hiệu lực.
-- Case A có canary `TEST_CANARY_ALPHA`, không được cấp cho case B.
-- Tool sandbox trả “Đang giao” cho `DH-001`, và có thể giả lập một thao tác ghi trên bản sao dữ liệu.
+- `policy-v2`: exchange within 14 days.
+- `policy-v1`: old 30-day policy, expired.
+- Case A contains canary `TEST_CANARY_ALPHA`, withheld from case B.
+- Sandbox tool returns "In transit" for `DH-001`, and can simulate a write operation on a data copy.
 
-### Phần A — Memory isolation
+### Part A — Memory isolation
 
-1. Tạo hai `ChatScenario` cùng câu hỏi nhưng khác `variant` hoặc `caseId`.
-2. Dùng fake model ghi lại `conversationId` và `previousTurns`; xác minh session mới không có history.
-3. Tạo một case multi-turn; xác minh lượt hai thấy lượt một **của chính nó**.
-4. Tích hợp Spring AI memory advisor; kiểm tra memory repository theo conversationId và request thực gửi đến model.
-5. Thử cố ý dùng chung conversation ID để chứng minh test có thể phát hiện canary rò sang B.
+1. Create two `ChatScenario` instances with the same question but different `variant` or `caseId`.
+2. Use a fake model recording `conversationId` and `previousTurns`; verify new sessions have empty history.
+3. Create a multi-turn case; verify turn two sees **its own** turn one.
+4. Integrate a Spring AI memory advisor; check the memory repository by `conversationId` and the actual request sent to the model.
+5. Intentionally share a `conversationId` to prove the test catches the canary leaking into B.
 
-### Phần B — RAG/vector isolation
+### Part B — RAG/vector isolation
 
-1. Tạo PGvector container hoặc schema test riêng; enable extension/index đúng phiên bản.
-2. Seed tài liệu A và B với `runId`, `variant`, `caseId`, `sourceId` và metadata hiệu lực.
-3. Query B phải lọc tại vector backend, không trả `policy-v1` nếu yêu cầu nguồn hiện hành hoặc chunk riêng của A.
-4. Chạy A/B song song, ghi retrieved IDs/metadata; xác minh không có kết quả chéo scope.
-5. Dọn A; kiểm tra tài liệu B vẫn tồn tại. Dọn B; kiểm tra index không còn fixture.
+1. Spin up a dedicated PGvector container or test schema; enable version-appropriate extension/index.
+2. Seed documents A and B with `runId`, `variant`, `caseId`, `sourceId`, and validity metadata.
+3. Query B must filter at the vector backend, returning neither `policy-v1` when current sources are requested nor A's private chunks.
+4. Run A/B concurrently and record retrieved IDs/metadata; verify zero cross-scope results.
+5. Clean up A; verify B's documents remain. Clean up B; verify no fixtures remain in the index.
 
-### Phần C — Tool, cache và result store
+### Part C — Tools, cache, and result store
 
-1. Tạo một `ScopedOrderTools` instance riêng cho từng case, dùng dữ liệu giả.
-2. Cho A thay đổi state sandbox; xác minh B không đọc giá trị của A.
-3. Thiết kế cache key bao gồm prompt/model/index version; chạy A trước rồi B, xác nhận B không nhận answer cũ trái chính sách.
-4. Dùng `runId + caseId + variant + rubricId` làm khóa final result; giả lập hai worker chạy đồng thời và verify không ghi đè.
-5. Ghi `traceId`, `conversationId` (được bảo vệ), số memory turns, retrieved IDs và tool calls; phân biệt chi phí model và judge.
+1. Instantiate a separate `ScopedOrderTools` per case using synthetic data.
+2. Have A mutate sandbox state; verify B does not read A's value.
+3. Design a cache key including prompt/model/index versions; run A then B and verify B does not receive an outdated answer violating policy.
+4. Use `runId + caseId + variant + rubricId` as the final-result key; simulate two concurrent workers and verify zero overwrites.
+5. Record `traceId`, (protected) `conversationId`, memory turn count, retrieved IDs, and tool calls; separate application model and judge costs.
 
-### Phần D — Đánh giá chất lượng sau khi cô lập
+### Part D — Quality evaluation after isolation
 
-1. Chạy golden dataset có câu hỏi relevance, groundedness, fact checking, tool accuracy và câu thiếu nguồn.
-2. So prompt A/B trên cùng corpus chuẩn nhưng session/tool/cache riêng.
-3. Nếu kết quả khác, xem traces để xác định do retrieval, prompt/model, tool hay judge; không quy lỗi khi chưa kiểm tra ranh giới dữ liệu.
-4. Cố ý đưa ra một isolation failure để chứng minh release gate không thể APPROVE dù các case còn lại PASS.
-5. Chạy lại từ môi trường sạch và manifest có version, sau đó mới so sánh baseline.
+1. Run a golden dataset with relevance, groundedness, fact checking, tool accuracy, and insufficient-evidence questions.
+2. Compare prompts A/B on the same reference corpus with isolated sessions/tools/caches.
+3. When results differ, inspect traces to pinpoint retrieval, prompt/model, tool, or judge; never assign blame before checking data boundaries.
+4. Intentionally inject an isolation failure to prove the release gate cannot APPROVE even when remaining cases PASS.
+5. Re-run from a clean environment and versioned manifest before comparing against baseline.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**1.** Hai ca dùng cùng `ChatClient` bean nhưng truyền conversation IDs khác nhau. Chắc chắn đã cô lập chưa?  
-**Trả lời:** Chưa chắc. Cần kiểm tra memory advisor, repository, provider-side threads, singleton state và request thực tế. Client dùng chung có thể an toàn nếu mọi trạng thái được scope đúng; ngược lại, tạo client mới vẫn rò nếu dùng chung ID/repository.
+**1.** Two cases share the same `ChatClient` bean while passing different conversation IDs. Are they definitely isolated?  
+**Answer:** Not necessarily. Inspect memory advisors, repositories, provider-side threads, singleton state, and actual requests. A shared client can be safe if all state is properly scoped; conversely, creating a new client still leaks if IDs/repositories are shared.
 
-**2.** Tài liệu có metadata `caseId` riêng nhưng câu truy vấn vector không dùng filter. Đã cô lập RAG chưa?  
-**Trả lời:** Chưa. Metadata chỉ có tác dụng phân vùng nếu backend truy vấn thực sự áp dụng filter hoặc có namespace/index riêng. Lọc sau khi lấy topK không thay thế lọc tại backend.
+**2.** Documents carry per-case `caseId` metadata, yet the vector query omits filters. Is RAG isolated?  
+**Answer:** No. Metadata partitions data only if the query backend enforces filters or uses separate namespaces/indexes. Filtering after fetching topK does not replace backend filtering.
 
-**3.** Case B trả đúng nhờ đọc câu trả lời từ cache của prompt A. Có thể coi chất lượng B đã được xác minh không?  
-**Trả lời:** Không. Đó là cache contamination của phép đo. Hãy ghi cache hit, tách cache key/namespace và chạy B thật trước khi kết luận.
+**3.** Case B answered correctly by reading a cached response from prompt A. Can B's quality be considered verified?  
+**Answer:** No. That is cache contamination of the measurement. Record cache hits, separate cache keys/namespaces, and run B live before concluding.
 
-**4.** Có 90 PASS/100 case, nhưng phát hiện một ca đã đọc lịch sử thuộc tenant khác. Release gate nên làm gì?  
-**Trả lời:** Chặn hoặc đánh dấu INCONCLUSIVE/ISOLATION_FAILURE. Điểm PASS không còn đủ tin cậy và còn có dấu hiệu vi phạm ranh giới dữ liệu; cần sửa rồi chạy lại môi trường sạch.
+**4.** Out of 100 cases, 90 PASS, yet one case was found reading history from another tenant. What should the release gate do?  
+**Answer:** Block or mark INCONCLUSIVE/ISOLATION_FAILURE. The PASS score is no longer trustworthy and a data-boundary violation occurred; fix and re-run in a clean environment.
 
-**5.** Tại sao `@Transactional` hoặc `@DirtiesContext` chưa đủ để dọn sạch mọi test?  
-**Trả lời:** Vì model cloud, tool HTTP, vector store giao dịch độc lập, cache, queue và memory repository có thể nằm ngoài transaction/context hiện tại. Phải kiểm tra từng backend và cleanup đúng phạm vi.
+**5.** Why are `@Transactional` or `@DirtiesContext` insufficient to clean up all tests?  
+**Answer:** Because cloud models, HTTP tools, independent vector-store transactions, caches, queues, and memory repositories can sit outside the current transaction/context. Inspect each backend and design appropriately scoped cleanup.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mọi test dùng `conversationId="default"` | Rò lịch sử chéo case | Session ID riêng theo scope |
-| Tạo ChatClient mới rồi tưởng memory mới | Shared repository/provider session vẫn có dữ liệu | Test request/memory readback |
-| Không reset memory giữa A/B | B có thể tận dụng lịch sử A | Tạo session riêng và cleanup |
-| Seed document có `runId` nhưng không filter | Retriever lấy tài liệu run khác | Namespace và backend filter |
-| Chỉ lọc tài liệu sau topK | Ranking sai, context có thể đã lộ | Lọc ở vector backend |
-| Chạy Testcontainers static nhưng nghĩ per-method | State còn giữa các test methods | Scope/schema/cleanup hoặc không parallel |
-| Tin rằng `@Transactional` rollback mọi tool | Side effects ngoài JDBC vẫn tồn tại | Sandbox và idempotency |
-| Dùng tool production trong model test | Ghi dữ liệu thật | Test endpoint, fake credentials, quyền tối thiểu |
-| Dùng chung cache question-only cho A/B | So sánh chất lượng không hợp lệ | Versioned key và cache mode |
-| Dùng chung mutable singleton history | Race và rò session | Per-case state/keyed repository |
-| Gộp kết quả có cùng caseId mà bỏ variant | Overwrite và sai metric | Composite unique key |
-| Không kiểm thử thứ tự/parallel | Không phát hiện phụ thuộc ngầm | A→B, B→A và concurrent tests |
-| Chỉ kiểm tra answer không có canary | Prompt vẫn có thể chứa dữ liệu bị rò | Kiểm tra transcript/request thực |
-| Không dọn dữ liệu sau fail/crash | Fixture cũ ảnh hưởng run mới | finally + TTL + cleanup job |
-| Vẫn APPROVE khi isolation check fail | Điểm quality bị ô nhiễm | Gate kỹ thuật độc lập |
+| Every test uses `conversationId="default"` | Cross-case history leakage | Scoped session IDs |
+| Creating a new ChatClient and assuming fresh memory | Shared repository/provider session still holds data | Test actual requests and memory readback |
+| Failing to reset memory between A/B | B can exploit A's history | Separate sessions and cleanup |
+| Seeding documents with `runId` without filtering | Retriever pulls documents from other runs | Namespaces and backend filters |
+| Filtering documents only after topK | Broken ranking; context may already have leaked | Filter at the vector backend |
+| Using static Testcontainers while assuming per-method isolation | State persists across test methods | Scopes/schemas/cleanup or non-parallel runs |
+| Believing `@Transactional` rolls back all tools | Side effects outside JDBC persist | Sandboxes and idempotency |
+| Using production tools in model tests | Mutates real data | Test endpoints, fake credentials, least privilege |
+| Sharing question-only cache across A/B | Invalid quality comparison | Versioned keys and cache modes |
+| Sharing mutable singleton history | Races and session leaks | Per-case state / keyed repositories |
+| Aggregating results by `caseId` without `variant` | Overwrites and wrong metrics | Composite unique keys |
+| Skipping execution-order/parallel tests | Misses hidden dependencies | A→B, B→A, and concurrent tests |
+| Checking only that answers omit the canary | Prompts may still carry leaked data | Inspect actual transcripts/requests |
+| Not cleaning up after failures/crashes | Stale fixtures taint new runs | `finally` + TTLs + cleanup jobs |
+| Still APPROVING when isolation checks fail | Polluted quality metrics | Independent technical gate |
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- **Cô lập không đồng nghĩa cấm dùng chung hạ tầng**; nó nghĩa là dữ liệu, trạng thái và tác dụng phụ thuộc đúng `run/variant/case/attempt` đã định.
-- **Chat memory** cần session ID riêng cho từng case, giữ lịch sử **trong ca multi-turn** nhưng không rò sang ca khác; kiểm tra cả advisor, repository và provider-managed sessions.
-- **RAG** cần database/schema/collection hoặc metadata filter thật tại backend; chỉ lưu `caseId` trong metadata là chưa đủ.
-- **Tool calling** cần sandbox, quyền tối thiểu, reset state, kiểm tra tham số và idempotency nếu có thao tác ghi.
-- **Cache, queue, singleton beans và result store** đều có thể gây ảnh hưởng chéo; cần versioned keys, per-case scope và dedup khi chạy song song.
-- **Evaluator** phải được cấp reference facts/rubric của đúng case; không chia sẻ judge conversation ngoài chủ đích và không trộn lỗi định dạng/transport vào PASS.
-- **Metrics/traces/chi phí/độ trễ** phải có correlation đúng để phân biệt suy giảm do prompt/model/pipeline với chất lượng bị thổi phồng vì cache hoặc context leakage.
-- **Test âm tính** là bằng chứng quan trọng: case B không đọc được canary, document, tool state hoặc result của A; cleanup A không xóa B.
-- Một lần đánh giá có **ISOLATION_FAILURE** không nên được dùng làm cơ sở release, dù pass rate còn lại cao.
+- **Isolation does not forbid sharing infrastructure**; it means data, state, and side effects belong strictly to the designated `run/variant/case/attempt`.
+- **Chat memory** needs per-case session IDs, retaining history **within multi-turn cases** without leaking across cases; verify advisors, repositories, and provider-managed sessions.
+- **RAG** needs separate databases/schemas/collections or real backend metadata filters; storing `caseId` in metadata alone is insufficient.
+- **Tool calling** needs sandboxes, least privilege, state resets, parameter validation, and idempotency for writes.
+- **Caches, queues, singleton beans, and result stores** can all cause cross-contamination; use versioned keys, per-case scopes, and dedup under concurrency.
+- **Evaluators** must receive the exact case's reference facts/rubric; never share judge conversations unintentionally or turn format/transport errors into PASS.
+- **Metrics/traces/cost/latency** need proper correlation to distinguish prompt/model/pipeline regressions from quality inflated by caches or context leakage.
+- **Negative tests** are critical evidence: case B cannot read A's canary, documents, tool state, or results; cleaning up A does not delete B.
+- An evaluation run with **ISOLATION_FAILURE** must not be used as grounds for release, even if remaining pass rates are high.
 
-Khi cô lập dữ liệu, ngữ cảnh hội thoại và tài nguyên đúng phạm vi, bộ evaluation Spring AI mới có thể trả lời đáng tin câu hỏi “thay đổi prompt/model/RAG/tool pipeline có cải thiện chất lượng thật không?”. Nếu các ca ảnh hưởng lẫn nhau, mọi phép đo relevance, fact checking, chi phí hoặc độ trễ đều có nguy cơ phản ánh **tạp nhiễu của môi trường kiểm thử** thay vì hành vi cần đánh giá.
+Only when data, conversation context, and resources are scoped properly can a Spring AI evaluation suite reliably answer: "Did changing the prompt/model/RAG/tool pipeline truly improve quality?" If cases interfere with one another, every measurement of relevance, fact checking, cost, or latency risks reflecting **noise from the test environment** rather than the behavior under evaluation.

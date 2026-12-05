@@ -1,16 +1,16 @@
-# Không tắt verification chỉ để build xanh
+# Never Disable Verification Just to Make the Build Green
 
-## Vì sao cần giữ bước kiểm chứng kiến trúc
+## Why Keep the Architecture Verification Step
 
-Trong một ứng dụng Spring Boot được tổ chức theo modular monolith, các module nghiệp vụ có ranh giới rõ ràng và giao tiếp qua API đã công bố. Spring Modulith giúp mô hình hóa những ranh giới đó, đồng thời kiểm tra quan hệ phụ thuộc giữa các package. Lệnh kiểm chứng kiến trúc vì thế là một hàng rào bảo vệ thiết kế của ứng dụng.
+In a Spring Boot application organized as a modular monolith, business modules have clear boundaries and communicate through exposed APIs. Spring Modulith helps model those boundaries while checking dependency relationships between packages. The architecture verification command is therefore a guardrail protecting the application's design.
 
-Khi ApplicationModules.verify() phát hiện vi phạm, build thất bại là hành vi có chủ đích. Kết quả đó báo rằng mã nguồn hiện tại đã vượt qua một ranh giới module, tạo chu trình phụ thuộc hoặc sử dụng một phần nội bộ chưa được công bố. Xóa lời gọi kiểm chứng, đánh dấu test bị bỏ qua hoặc bắt lỗi rồi bỏ qua có thể làm build xanh trở lại, nhưng cũng loại bỏ tín hiệu cho biết kiến trúc đang lệch khỏi quy tắc đã chọn.
+When ApplicationModules.verify() detects a violation, failing the build is the intended behavior. That result signals that the current source code has crossed a module boundary, created a dependency cycle, or used an unexposed internal part. Removing the verification call, marking the test as skipped, or catching and ignoring the error can turn the build green again, but it also eliminates the signal showing that the architecture is drifting from the chosen rules.
 
-Build thành công chỉ có ý nghĩa khi các bước kiểm tra cần thiết thực sự được chạy và đạt yêu cầu. Nếu test kiến trúc không chạy, trạng thái xanh không chứng minh rằng các module vẫn độc lập và có thể thay đổi an toàn.
+A passing build is only meaningful when the required checks actually run and succeed. If the architecture test does not run, a green status does not prove that modules remain independent and safe to change.
 
-## Verification kiểm tra điều gì?
+## What Does Verification Check?
 
-Một bài kiểm tra cấu trúc thường tạo mô hình từ lớp ứng dụng Spring Boot rồi gọi verify():
+A structure test typically builds the model from the Spring Boot application class and calls verify():
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -25,23 +25,23 @@ class ModularityTests {
 }
 ~~~
 
-Application.class nên là lớp ứng dụng nằm ở package gốc để Spring Modulith có thể phát hiện các module thuộc ứng dụng. Bài kiểm tra này không cần khởi động toàn bộ Spring Application Context; nó kiểm tra cấu trúc module được suy ra từ mã nguồn.
+Application.class should be the application class in the root package so Spring Modulith can discover the application's modules. This test does not need to start the full Spring Application Context; it checks the module structure inferred from the source code.
 
-Tùy cấu trúc và metadata của ứng dụng, bước kiểm chứng có thể phát hiện các vấn đề như:
+Depending on the application's structure and metadata, the verification step can detect issues such as:
 
-- Hai module phụ thuộc vòng tròn, khiến ranh giới và thứ tự thay đổi giữa chúng trở nên khó kiểm soát.
-- Một module truy cập kiểu nằm trong package nội bộ của module khác.
-- Một module phụ thuộc vào module hoặc named interface chưa được khai báo trong danh sách phụ thuộc được phép.
+- Two modules have a circular dependency, making boundaries and change ordering between them hard to control.
+- A module accesses a type located in an internal package of another module.
+- A module depends on a module or named interface that has not been declared in its list of allowed dependencies.
 
-Đây là kiểm tra kiến trúc tĩnh. Nó không thay thế unit test, integration test hay kiểm tra hành vi runtime. Một ứng dụng vẫn cần các loại test đó để xác nhận nghiệp vụ, cấu hình Spring, giao dịch và xử lý sự kiện hoạt động đúng.
+This is a static architecture check. It does not replace unit tests, integration tests, or runtime behavior checks. An application still needs those tests to confirm business logic, Spring configuration, transactions, and event handling work properly.
 
-## Xử lý vi phạm theo nguyên nhân
+## Handling Violations by Root Cause
 
-Trước khi thay đổi cấu hình, hãy đọc toàn bộ thông báo vi phạm và xác định module nguồn, module đích, package hoặc kiểu đang bị truy cập. Chọn cách sửa theo ý nghĩa nghiệp vụ của quan hệ phụ thuộc.
+Before changing configuration, read the full violation message and identify the source module, target module, and the package or type being accessed. Choose a fix based on the business meaning of the dependency relationship.
 
-### 1. Phụ thuộc là hợp lệ và cần được khai báo
+### 1. The Dependency Is Valid and Needs to Be Declared
 
-Ví dụ, module orders cần gọi API công khai của module catalog. Nếu đây là quan hệ nghiệp vụ có chủ đích, khai báo nó trong package-info.java của module orders:
+For example, the orders module needs to call the public API of the catalog module. If this is an intentional business relationship, declare it in package-info.java of the orders module:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -50,20 +50,20 @@ Ví dụ, module orders cần gọi API công khai của module catalog. Nếu �
 package com.acme.orders;
 ~~~
 
-Khai báo này thể hiện hướng phụ thuộc được cho phép từ orders sang catalog. Danh sách nên chỉ chứa những module mà orders thực sự cần. Không thêm hàng loạt module vào danh sách chỉ để làm biến mất thông báo lỗi, vì như vậy quy tắc phụ thuộc sẽ mất tác dụng.
+This declaration expresses the allowed dependency direction from orders to catalog. The list should contain only the modules that orders truly needs. Do not add modules in bulk just to make the error message disappear, because doing so renders dependency rules ineffective.
 
-### 2. Module đang truy cập package nội bộ
+### 2. A Module Is Accessing an Internal Package
 
-Một module có thể được phép phụ thuộc vào catalog nhưng vẫn không được truy cập tùy ý mọi package bên trong module đó. Theo mặc định, Spring Modulith phân biệt API công khai của module với các package nội bộ. Nếu một package con cần trở thành một phần API có chủ đích, hãy công bố nó dưới dạng named interface.
+A module may be allowed to depend on catalog yet still not be permitted to arbitrarily access every package inside that module. By default, Spring Modulith distinguishes a module's public API from its internal packages. If a sub-package needs to become an intentional part of the API, expose it as a named interface.
 
-Ví dụ, package com.acme.catalog.api có thể được đánh dấu như sau:
+For example, the package com.acme.catalog.api can be marked as follows:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.catalog.api;
 ~~~
 
-Module orders có thể giới hạn phụ thuộc vào named interface này:
+The orders module can restrict its dependency to this named interface:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -72,83 +72,83 @@ Module orders có thể giới hạn phụ thuộc vào named interface này:
 package com.acme.orders;
 ~~~
 
-Named interface tạo ra một điểm truy cập được công bố rõ ràng. Những package triển khai như com.acme.catalog.internal vẫn có thể được giữ kín để module sở hữu chúng tự do thay đổi.
+A named interface creates a clearly exposed entry point. Implementation packages such as com.acme.catalog.internal can remain hidden so their owning module can change them freely.
 
-### 3. Vi phạm xuất phát từ phụ thuộc vòng tròn
+### 3. The Violation Comes from a Circular Dependency
 
-Giả sử orders gọi shipping, đồng thời shipping cũng gọi trực tiếp orders. Việc cho phép cả hai chiều chỉ che đi triệu chứng và làm hai module gắn chặt với nhau.
+Suppose orders calls shipping, while shipping also calls orders directly. Allowing both directions only hides the symptom and tightly couples the two modules.
 
-Hãy xem xét một trong các hướng thiết kế sau:
+Consider one of the following design directions:
 
-- Đưa quy tắc nghiệp vụ về module thực sự sở hữu nó, để chỉ còn một chiều phụ thuộc.
-- Định nghĩa một abstraction tại phía cần sử dụng và để module còn lại cung cấp cách triển khai phù hợp.
-- Dùng domain event khi module cần thông báo một sự kiện đã xảy ra mà không cần gọi trực tiếp module phát sinh sự kiện.
-- Tách một khái niệm dùng chung thành module có trách nhiệm và API rõ ràng, nếu nó thực sự có vòng đời độc lập.
+- Move the business rule to the module that truly owns it, leaving only a single dependency direction.
+- Define an abstraction on the consuming side and let the other module provide the appropriate implementation.
+- Use domain events when a module needs to announce that an event occurred without directly calling the module reacting to the event.
+- Extract a shared concept into a module with clear responsibilities and API, if it truly has an independent lifecycle.
 
-Sau khi thay đổi, chạy lại kiểm chứng để chắc chắn chu trình đã được loại bỏ khỏi đồ thị phụ thuộc.
+After making changes, re-run verification to confirm the cycle has been eliminated from the dependency graph.
 
-### 4. Ranh giới module chưa phản ánh đúng nghiệp vụ
+### 4. Module Boundaries Do Not Yet Reflect Business Reality
 
-Nếu nhiều package luôn phải truy cập lẫn nhau để hoàn thành một nghiệp vụ, có thể chúng đang thuộc cùng một module hoặc ranh giới hiện tại chưa hợp lý. Hãy kiểm tra package gốc, vị trí lớp điều phối và quyền sở hữu dữ liệu/nghiệp vụ. Chỉ thay đổi ranh giới khi mô hình mới phản ánh đúng trách nhiệm của hệ thống; không di chuyển package tùy tiện để né một lỗi kiểm chứng.
+If several packages constantly need to access each other to complete a business capability, they may belong to the same module or the current boundaries may not be sensible. Inspect the root packages, placement of orchestration classes, and data/business ownership. Only change boundaries when the new model accurately reflects the system's responsibilities; do not move packages arbitrarily to dodge a verification error.
 
-## Những cách làm khiến build xanh nhưng mất bảo vệ
+## Practices That Make Builds Green While Losing Protection
 
-Các cách sau làm cho lỗi kiến trúc không còn khiến pipeline thất bại:
+The following practices prevent architecture errors from failing the pipeline:
 
 ~~~java
 @Test
-@Disabled("Tạm bỏ qua để build thành công")
+@Disabled("Temporarily skipped to make build pass")
 void verifiesModularStructure() {
     ApplicationModules.of(Application.class).verify();
 }
 ~~~
 
-Những biến thể tương tự cũng có vấn đề:
+Similar variants are equally problematic:
 
-- Xóa lời gọi verify() nhưng vẫn giữ một test có tên gợi ý rằng kiến trúc đang được kiểm tra.
-- Bắt exception từ verify() rồi không ném lại, khiến test luôn thành công.
-- Đặt test vào nhóm bị loại khỏi pipeline CI hoặc bật tùy chọn bỏ qua toàn bộ test khi build.
-- Thêm điều kiện để test tự bỏ qua trên CI, môi trường tích hợp hoặc nhánh phát hành.
-- Nới quy tắc phụ thuộc trên diện rộng mà không xác nhận quan hệ đó có hợp lý về nghiệp vụ hay không.
+- Removing the verify() call while keeping a test whose name suggests architecture is being checked.
+- Catching the exception from verify() and not rethrowing it, causing the test to always pass.
+- Placing the test in a group excluded from the CI pipeline or enabling options to skip all tests during build.
+- Adding conditions so the test skips itself on CI, integration environments, or release branches.
+- Broadly loosening dependency rules without confirming whether the relationship makes business sense.
 
-Những thay đổi này làm giảm độ tin cậy của pipeline. Người đọc log có thể thấy build thành công nhưng không biết hàng rào kiến trúc đã bị vô hiệu hóa.
+These changes reduce pipeline trustworthiness. Someone reading the logs may see a passing build without knowing the architectural guardrail has been disabled.
 
-## Khi nào được phép thay đổi quy tắc?
+## When Is Changing the Rules Permitted?
 
-Quy tắc kiểm chứng có thể thay đổi khi kiến trúc thực sự thay đổi. Ví dụ, một module mới được tạo ra, một API được công bố cho module khác hoặc một quan hệ phụ thuộc hợp lệ được bổ sung. Khi đó, hãy cập nhật metadata tại đúng module sở hữu quy tắc và giữ phạm vi khai báo hẹp.
+Verification rules can change when the architecture itself truly changes. For example, a new module is created, an API is exposed to other modules, or a valid dependency relationship is added. In those cases, update the metadata on the exact module owning the rule and keep the declaration scope narrow.
 
-Nếu một module được thiết kế có chủ đích để mở cho các module khác truy cập, có thể mô hình hóa tính chất đó bằng kiểu module phù hợp của Spring Modulith, chẳng hạn @ApplicationModule(type = ApplicationModule.Type.OPEN) ở package gốc. Đây là quyết định về hợp đồng kiến trúc: module chấp nhận phạm vi truy cập rộng hơn. Chỉ sử dụng khi đó là chủ đích thiết kế và nhóm phát triển hiểu hệ quả; không dùng nó như nút tắt cho một vi phạm đơn lẻ.
+If a module is intentionally designed to be open for other modules to access, you can model that property with the appropriate Spring Modulith module type, such as @ApplicationModule(type = ApplicationModule.Type.OPEN) on its root package. This is a decision about the architectural contract: the module accepts a broader access scope. Only use it when that is the design intent and the development team understands the consequences; do not use it as a shortcut for a single violation.
 
-Với hệ thống cũ có nhiều vi phạm, hãy xử lý theo từng nhóm nhỏ: ghi nhận vi phạm, xác định chủ sở hữu, sửa một nhóm có cùng nguyên nhân rồi chạy lại kiểm chứng. Nếu cần theo dõi phần còn tồn đọng, hãy quản lý nó bằng công việc kỹ thuật có người phụ trách và tiêu chí hoàn tất rõ ràng. Không biến việc bỏ qua test thành trạng thái mặc định của dự án.
+For legacy systems with many violations, handle them in small batches: record violations, assign owners, fix a group sharing the same root cause, and re-run verification. If remaining work needs tracking, manage it as technical work items with an owner and clear completion criteria. Do not turn skipping tests into the project's default state.
 
-## Giữ verification trong quy trình phát triển
+## Keeping Verification in the Development Workflow
 
-Đặt test gọi ApplicationModules.verify() trong source set test thông thường để lệnh test mặc định của dự án thực thi nó. Pipeline CI cần chạy cùng nhóm test trước khi cho phép hợp nhất thay đổi. Khi một thay đổi làm test thất bại, log kiểm chứng phải được xem như phản hồi về thiết kế cần xử lý.
+Place the test calling ApplicationModules.verify() in the regular test source set so the project's default test command executes it. The CI pipeline needs to run the same test group before allowing changes to be merged. When a change causes the test to fail, verification logs must be treated as design feedback to be addressed.
 
-Một quy trình thực tế có thể thực hiện theo thứ tự sau:
+A practical workflow can follow this order:
 
-1. Chạy test kiến trúc cùng các test thông thường sau khi thay đổi package hoặc phụ thuộc.
-2. Đọc thông báo để xác định module nguồn, module đích và kiểu/package gây vi phạm.
-3. Quyết định đó là lỗi thiết kế, API chưa được công bố, metadata còn thiếu hay ranh giới module cần xem xét lại.
-4. Sửa mã nguồn hoặc khai báo đúng quy tắc kiến trúc với phạm vi nhỏ nhất.
-5. Chạy lại test và xác nhận verify() thực sự được thực thi trong CI.
+1. Run the architecture test alongside regular tests after changing packages or dependencies.
+2. Read the message to identify the source module, target module, and offending type/package.
+3. Determine whether it is a design flaw, an unexposed API, missing metadata, or a module boundary needing review.
+4. Fix the source code or declare the architectural rule accurately with the smallest possible scope.
+5. Re-run tests and confirm verify() is actually executed in CI.
 
-Nếu cần tạm thời giữ một thay đổi đang bị chặn, hãy ghi nhận nguyên nhân, người chịu trách nhiệm và thời điểm xử lý; đồng thời giữ trạng thái kiểm chứng trung thực để nhóm biết rủi ro đang tồn tại. Không báo rằng kiến trúc đã đạt khi test bị vô hiệu hóa.
+If you need to temporarily hold a blocked change, record the reason, owner, and resolution timeline; at the same time keep the verification status honest so the team knows the risk exists. Do not report that the architecture is compliant when the test is disabled.
 
-## Tình huống thực hành
+## Hands-on Scenario
 
-Một nhóm phát triển thêm chức năng đặt hàng. Module orders gọi trực tiếp com.acme.catalog.internal.ProductRepository để lấy thông tin sản phẩm. Test ModularityTests thất bại vì orders đang sử dụng package nội bộ của catalog.
+A development team adds an ordering feature. The orders module directly calls com.acme.catalog.internal.ProductRepository to fetch product information. The ModularityTests test fails because orders is using catalog's internal package.
 
-Hãy xử lý theo các câu hỏi sau:
+Work through the following questions:
 
-1. orders có thực sự cần truy cập repository của catalog, hay chỉ cần một API tra cứu sản phẩm?
-2. Module catalog nên công bố kiểu hoặc thao tác nào để đáp ứng nhu cầu đó?
-3. Package chứa API công khai có cần được đánh dấu bằng @NamedInterface không?
-4. Module orders cần khai báo phụ thuộc nào trong @ApplicationModule?
-5. Sau khi sửa, test kiến trúc có tiếp tục chạy trong lệnh CI mặc định không?
+1. Does orders truly need to access catalog's repository, or does it only need a product lookup API?
+2. Which type or operation should the catalog module expose to satisfy that need?
+3. Does the package containing the public API need to be marked with @NamedInterface?
+4. Which dependency does the orders module need to declare in @ApplicationModule?
+5. After fixing it, does the architecture test continue to run in the default CI command?
 
-Một hướng giải quyết thường phù hợp là để catalog cung cấp API tra cứu sản phẩm, công bố API đó ở package gốc hoặc named interface, rồi cho phép orders phụ thuộc đúng vào API đã công bố. Test verify() tiếp tục chạy để ngăn các thay đổi sau này truy cập ngược vào phần triển khai nội bộ.
+A usually suitable solution is for catalog to provide a product lookup API, expose that API in the root package or a named interface, and then allow orders to depend specifically on the exposed API. The verify() test continues running to prevent future changes from reaching back into internal implementation details.
 
-## Tiêu chí hoàn tất
+## Completion Criteria
 
-Một thay đổi xử lý lỗi verification được xem là hoàn tất khi quan hệ phụ thuộc mới phản ánh đúng thiết kế nghiệp vụ, API công khai được xác định rõ, các package nội bộ vẫn được bảo vệ và bài kiểm tra kiến trúc vẫn được thực thi trong pipeline. Build xanh khi đó là bằng chứng rằng mã nguồn đáp ứng các quy tắc đã thống nhất, thay vì kết quả của việc bỏ qua chính những quy tắc ấy.
+A change addressing a verification error is considered complete when the new dependency relationship reflects the business design, the public API is clearly defined, internal packages remain protected, and the architecture test still executes in the pipeline. A green build is then evidence that the source code meets the agreed rules, rather than the result of bypassing those very rules.

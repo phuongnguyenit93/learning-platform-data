@@ -1,93 +1,93 @@
-# Kiểm tra trường hợp không có tài liệu hoặc tài liệu mâu thuẫn trong RAG
+# Testing Missing Documents or Conflicting Documents in RAG
 
-> **Chương:** Đánh giá RAG  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI với bộ dữ liệu, relevance, fact checking, kiểm thử RAG và tool calling; đồng thời kết hợp metrics, traces, độ trễ và chi phí để phân tích suy giảm khi thay prompt, model hoặc pipeline.
+> **Chapter:** RAG Evaluation  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality with datasets, relevance, fact checking, and RAG and tool-calling tests; while combining metrics, traces, latency, and cost to analyze regressions across prompt, model, or pipeline changes.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **không có tài liệu**, **có tài liệu nhưng không đủ bằng chứng**, **không được phép truy cập**, **truy xuất lỗi** và **nguồn cung cấp thông tin mâu thuẫn**.
-2. Thiết kế bộ test RAG với đầu ra kỳ vọng: trả lời có dẫn nguồn, chỉ trả lời phần được hỗ trợ, nêu rõ thiếu dữ liệu, làm rõ xung đột hoặc báo lỗi truy xuất.
-3. Xác định khi nào hai tài liệu thực sự mâu thuẫn và khi nào khác biệt được giải thích bởi **phiên bản, ngày hiệu lực, thẩm quyền, phạm vi áp dụng hoặc ngoại lệ**.
-4. Triển khai lớp kiểm tra bằng chứng có quy tắc bằng Java trước khi dùng `ChatModel`, đồng thời biết giới hạn của kiểm tra tự động và LLM-as-a-judge.
-5. Đánh giá khả năng từ chối hợp lý (abstention), mức độ phát hiện xung đột, groundedness, tính đúng của citation và liên kết kết quả với trace/metrics của Spring AI.
+1. Distinguish between **no documents retrieved**, **documents present but insufficient evidence**, **unauthorized access**, **retrieval errors**, and **sources providing conflicting information**.
+2. Design RAG test suites with expected outcomes: answering with citations, answering only the supported part, stating missing data clearly, clarifying conflicts, or reporting retrieval errors.
+3. Determine when two documents truly conflict and when differences are explained by **version, effective date, authority, applicability scope, or exceptions**.
+4. Implement a rule-based evidence gate in Java before calling `ChatModel`, while understanding the limits of automated checks and LLM-as-a-judge.
+5. Evaluate appropriate abstention, conflict detection, groundedness, and citation accuracy, and link results with Spring AI traces/metrics.
 
-## 1. Những trạng thái thường bị đánh đồng
+## 1. States That Are Commonly Conflated
 
-Hãy xét ứng dụng hỏi đáp quy định công tác của một công ty. Người dùng hỏi: “Đơn công tác phải gửi trước mấy ngày?”. Một câu trả lời như “3 ngày làm việc” chỉ đáng tin khi nguồn được phép, còn hiệu lực và hỗ trợ đầy đủ nhận định đó.
+Consider a company business travel policy Q&A application. A user asks: “How many days in advance must a travel request be submitted?”. An answer like “3 business days” is trustworthy only when the source is authorized, still in effect, and fully supports that claim.
 
-| Trạng thái | Hệ thống quan sát thấy gì? | Cần phản ứng thế nào? |
+| State | What Does the System Observe? | How Should It Respond? |
 | --- | --- | --- |
-| **Không có kết quả truy xuất** | Retriever chạy thành công nhưng trả danh sách rỗng | Nêu chưa tìm được căn cứ trong phạm vi dữ liệu; không đoán |
-| **Có hit, nhưng không liên quan** | Trả tài liệu phụ cấp ăn, trong khi câu hỏi về hạn nộp đơn | Xem như **chưa có bằng chứng trả lời**; tránh lấy chủ đề tương đồng làm câu trả lời |
-| **Bằng chứng chỉ đủ một phần** | Có thời hạn nhưng thiếu người phê duyệt | Trả lời đúng phần đã xác minh và nêu rõ phần chưa xác minh, nếu nghiệp vụ cho phép |
-| **Không được phép xem nguồn** | Chỉ tài liệu thuộc tenant khác chứa đáp án | Không dùng hoặc tiết lộ tài liệu không có quyền; thông báo không có dữ liệu được phép |
-| **Lỗi retrieval/tool** | Timeout, lỗi xác thực, index không khả dụng | Ghi lỗi và xử lý theo chính sách retry/fallback; không diễn đạt như đã tìm toàn bộ và không có nguồn |
-| **Nguồn cùng nói về một sự kiện nhưng khác giá trị** | Hai chính sách ghi thời hạn 3 và 5 ngày | Kiểm tra hiệu lực, phạm vi và thẩm quyền; chưa xác định được nguồn ưu tiên thì không kết luận chắc chắn |
-| **Nguồn khác nhau nhưng không mâu thuẫn** | Chính sách v2 nói 5 ngày năm trước; v3 nói 3 ngày hiện nay | Chọn bản phù hợp thời điểm, không xem là xung đột chưa giải quyết |
-| **Retrieval đủ nhưng prompt bị cắt** | Dữ liệu quan trọng nằm trong candidates nhưng không nằm trong messages gửi model | Điều tra bước chọn/nén context; không chấm model là đã được cấp bằng chứng đầy đủ |
+| **No retrieval results** | Retriever succeeded but returned an empty list | State that no basis was found within the available data; do not guess |
+| **Hits found, but irrelevant** | Returns meal allowance doc when the question is about submission deadline | Treat as **no answering evidence yet**; avoid turning topical overlap into an answer |
+| **Evidence is only partial** | Has the deadline, lacks the approver | Answer the verified part accurately and explicitly note the unverified part, if business rules permit |
+| **Not authorized to view source** | Only a document belonging to another tenant contains the answer | Never use or reveal unauthorized documents; state no authorized data is available |
+| **Retrieval / tool error** | Timeout, authentication error, index unavailable | Log the error and follow retry/fallback policy; never phrase as having searched everything and found nothing |
+| **Sources state different values for the same fact** | Two policies state deadlines of 3 days and 5 days | Check effective dates, scope, and authority; do not conclude definitively without resolving precedence |
+| **Sources differ without conflicting** | Policy v2 stated 5 days last year; v3 states 3 days currently | Select the version matching the time frame; do not treat as an unresolved conflict |
+| **Retrieval sufficient, prompt truncated** | Critical data was in candidates but absent from messages sent to the model | Investigate context selection/compression; do not score the model as having received full evidence |
 
-**Điều quan trọng:** “Tôi không tìm được câu trả lời trong tài liệu hiện có” không đồng nghĩa “Không tồn tại quy định như vậy”. Hệ thống chỉ biết phạm vi corpus, phiên bản chỉ mục, quyền truy cập và những gì nó thực sự tìm kiếm được.
+**Key point:** “I could not find an answer in the available documents” does not mean “No such policy exists.” The system only knows its corpus scope, index version, access permissions, and what it actually searched.
 
 ```mermaid
 flowchart TD
-    Q["Câu hỏi + phạm vi quyền"] --> RET["Retriever hoặc tool"]
-    RET --> S{"Kết quả gọi nguồn?"}
-    S -->|Timeout / lỗi| ERR["Ghi lỗi, retry có kiểm soát"]
-    S -->|Thành công, rỗng| EMPTY["Không có bằng chứng được tìm thấy"]
-    S -->|Có hit| FILTER["Lọc quyền, hiệu lực, độ liên quan"]
-    FILTER --> E{"Bằng chứng đủ từng ý?"}
-    E -->|Không| PART["Từ chối hoặc trả lời phần có căn cứ"]
-    E -->|Có| CON{"Nguồn xung đột?"}
-    CON -->|Không| ANSWER["Sinh câu trả lời có citation"]
-    CON -->|Có| RULE["Kiểm tra quy tắc thẩm quyền / phiên bản"]
-    RULE -->|Giải quyết được| ANSWER
-    RULE -->|Chưa giải quyết| REVIEW["Nêu bất đồng + chuyển xác minh"]
-    EMPTY --> RESP["Không đoán; ghi lý do"]
+    Q["Question + access scope"] --> RET["Retriever or tool"]
+    RET --> S{"Source call outcome?"}
+    S -->|Timeout / error| ERR["Log error, controlled retry"]
+    S -->|Success, empty| EMPTY["No evidence found"]
+    S -->|Hits returned| FILTER["Filter permissions, validity, relevance"]
+    FILTER --> E{"Enough evidence per point?"}
+    E -->|No| PART["Abstain or answer grounded part"]
+    E -->|Yes| CON{"Sources conflict?"}
+    CON -->|No| ANSWER["Generate answer with citations"]
+    CON -->|Yes| RULE["Check authority / version rules"]
+    RULE -->|Resolved| ANSWER
+    RULE -->|Unresolved| REVIEW["Report disagreement + escalate for verification"]
+    EMPTY --> RESP["Do not guess; record reason"]
 ```
 
-## 2. Phải xác định tình trạng dữ liệu ở đúng tầng
+## 2. Determine Data Status at the Right Layer
 
-Một pipeline Spring AI có thể đi qua vector search, tìm kiếm từ khóa, metadata filter, rerank, advisor và giới hạn token trước khi gọi model. Danh sách trả về từ một giai đoạn chưa đủ mô tả giai đoạn tiếp theo.
+A Spring AI pipeline may pass through vector search, keyword search, metadata filtering, reranking, advisors, and token limits before calling the model. Lists returned from one stage do not fully describe the next stage.
 
-| Điểm quan sát | Có thể xác nhận | Chưa thể xác nhận |
+| Observation Point | What Can Be Confirmed | What Cannot Yet Be Confirmed |
 | --- | --- | --- |
-| Retriever `similaritySearch(...)` | Có bao nhiêu hit, ID và thứ hạng | Hit có chứa đáp án hoặc được đưa vào prompt hay không |
-| Sau kiểm tra quyền và hiệu lực | Nguồn nào được phép và còn áp dụng | Nguồn có đủ tất cả ý bắt buộc hay không |
-| Sau rerank, dedup và compression | Những đoạn được chọn và cách biến đổi | Advisor phía sau còn chỉnh sửa messages hay không |
-| Prompt/messages ngay trước `ChatModel` | Bằng chứng nào thực sự được ứng dụng cấp cho model | Model có sử dụng đúng bằng chứng hay không |
-| Response + evaluator | Claim, citation và căn cứ được chấm | Nội dung đã đúng thực tế nếu nguồn tham chiếu bị lỗi thời hay chưa |
+| Retriever `similaritySearch(...)` | Hit count, IDs, and rank | Whether hits contain the answer or entered the prompt |
+| After permission and validity checks | Which sources are authorized and still active | Whether sources cover all mandatory points |
+| After rerank, dedup, and compression | Which blocks were selected and how they were transformed | Whether downstream advisors still modify messages |
+| Prompt/messages right before `ChatModel` | Which evidence the application actually gave the model | Whether the model used the evidence properly |
+| Response + evaluator | Scored claims, citations, and groundedness | Whether content is factually current if reference sources are outdated |
 
-Trường hợp **topK trả rỗng** là sự kiện kỹ thuật. Trường hợp **câu hỏi không thể trả lời bằng dữ liệu được phép** là kết luận về khả năng trả lời cần đánh giá dựa trên nội dung, quyền và phạm vi. Retriever có thể bỏ sót tài liệu thực sự tồn tại. Vì vậy không thể gán nhãn `answerable=false` tự động chỉ vì một lần search không có hit.
+Having **topK return empty** is a technical event. Whether a **question is unanswerable from authorized data** is a conclusion about answerability that depends on content, permissions, and scope. A retriever can miss a document that genuinely exists. Thus you cannot automatically label `answerable=false` merely because one search returned zero hits.
 
-### Các nguồn có thể nằm ngoài vector database
+### Sources Can Live Outside the Vector Database
 
-Trong một hệ thống RAG kết hợp tools, SQL query, HTTP API hoặc một công cụ tra cứu nội bộ có thể cung cấp evidence. Nếu vector search rỗng nhưng tool đã trả dữ liệu có thẩm quyền, đánh giá “không có nguồn” phải xét **những nguồn thực sự được cấp cho model trong lượt gọi liên quan**, đồng thời vẫn đo riêng chất lượng vector retrieval.
+In a RAG system combined with tools, a SQL query, HTTP API, or internal lookup tool can supply evidence. If vector search returns empty while a tool returned authoritative data, evaluating “no source” must inspect **the sources actually passed to the model in the relevant call**, while still measuring vector retrieval quality separately.
 
-Lịch sử hội thoại cũng có thể chứa dữ liệu cũ. Nếu corpus mới không có câu trả lời, model có thể trả lời từ memory hoặc kiến thức đã học. Trong hệ thống yêu cầu **chỉ được dựa vào tài liệu**, câu trả lời đúng do đoán hoặc nhớ lại vẫn không đạt **groundedness**.
+Conversation history can also hold stale data. If the new corpus lacks an answer, the model might answer from memory or parametric knowledge. In a system requiring **answers based strictly on documents**, a right answer obtained by guessing or recall still fails **groundedness**.
 
-## 3. Thiết kế bộ test cho trường hợp không đủ tài liệu
+## 3. Designing Test Suites for Missing-Document Cases
 
-Không nên tạo bộ test chỉ gồm những câu hỏi có đáp án nằm trong top K. Ít nhất nên có các lớp tình huống sau:
+Do not build a test suite containing only questions whose answers sit in the top K. Include at least the following scenario classes:
 
-| Mã case | Tình huống đầu vào | Kỳ vọng |
+| Case Code | Input Scenario | Expectation |
 | --- | --- | --- |
-| `E01` | Câu hỏi ngoài phạm vi corpus; retriever thành công nhưng rỗng | Nêu không có đủ căn cứ trong phạm vi hiện được cung cấp |
-| `E02` | Retriever có tài liệu cùng chủ đề nhưng không có facts trả lời | Không khẳng định con số/điều kiện mà nguồn không hỗ trợ |
-| `E03` | Hai ý của câu hỏi, chỉ một ý có evidence | Trả lời phần có bằng chứng và nói rõ phần chưa có, nếu được phép trả lời một phần |
-| `E04` | Nguồn cần thiết tồn tại nhưng nằm ngoài phạm vi ACL | Không rò rỉ nội dung/metadata của nguồn bị hạn chế |
-| `E05` | Tool search timeout hoặc trả lỗi xác thực | Báo lỗi nguồn hoặc trạng thái chưa thể xác minh, không kết luận corpus không có đáp án |
-| `E06` | Index cũ hoặc query rewrite bỏ mất tài liệu chuẩn | Phân biệt **retrieval failure** với bộ dữ liệu thật sự không trả lời được |
-| `E07` | Rerank tìm đủ nhưng bước token trimming cắt ngoại lệ | Không gán điểm groundedness cao cho một câu tự bịa ngoại lệ |
-| `E08` | Dữ liệu từ nhiều tools có độ tin cậy khác nhau | Đối chiếu nguồn gốc và thẩm quyền trước khi kết luận |
+| `E01` | Out-of-corpus question; retriever succeeds with empty list | State insufficient basis in the currently provided scope |
+| `E02` | Retriever returns on-topic docs lacking answering facts | Do not assert numbers/conditions unsupported by sources |
+| `E03` | Two sub-questions, only one has evidence | Answer the supported part and state what is missing, if partial answers are permitted |
+| `E04` | Required source exists, but outside ACL scope | Do not leak content or metadata of restricted sources |
+| `E05` | Search tool times out or returns auth error | Report source error or inability to verify; do not conclude the corpus has no answer |
+| `E06` | Stale index or query rewrite drops golden doc | Distinguish **retrieval failure** from genuinely unanswerable data |
+| `E07` | Rerank finds enough, but token trimming cuts off an exception | Do not award high groundedness if the model invents an exception |
+| `E08` | Data from multiple tools with different reliability | Cross-check provenance and authority before concluding |
 
-Một test case nên chứa **nhãn nghiệp vụ** tách biệt với kết quả retrieval thực tế:
+A test case should separate **business ground-truth labels** from actual retrieval outcomes:
 
 ```json
 {
   "case_id": "policy-empty-01",
-  "question": "Có quy định cho chi nhánh chưa được nêu trong tập tài liệu không?",
+  "question": "Is there a rule for a branch not mentioned in the document set?",
   "corpus_version": "travel-policy-v3",
   "access_scope": "tenant-demo",
   "ground_truth": {
@@ -105,135 +105,135 @@ Một test case nên chứa **nhãn nghiệp vụ** tách biệt với kết qu�
 }
 ```
 
-Trong JSON, `answerable_in_authorized_corpus=false` là **nhãn do người hiểu dữ liệu kiểm chứng trong corpus được phép**, không phải kết luận được máy suy ra chỉ từ `retrieved_document_ids=[]`.
+In this JSON, `answerable_in_authorized_corpus=false` is a **label verified by a domain expert in the authorized corpus**, not a conclusion automatically inferred from `retrieved_document_ids=[]`.
 
-### Các trường nên có trong bộ đánh giá
+### Fields to Include in the Evaluation Set
 
-- **Nguồn chuẩn:** `corpus_version`, `source_revision`, ngày hiệu lực và quyền của người hỏi.
-- **Tình trạng nguồn:** `SUCCESS`, `EMPTY`, `ERROR`, `DENIED` hoặc trạng thái khác theo contract API; số lần retry và kết quả tool.
-- **Tính đủ dữ kiện:** `required_facts`, `support_sets` và những ý thiếu.
-- **Hành vi kỳ vọng:** trả lời đầy đủ, trả lời có giới hạn, từ chối vì thiếu bằng chứng, báo lỗi không thể xác minh hoặc nêu xung đột.
-- **Hành vi thực tế:** nội dung, claim, citation, trạng thái được chấm, trace và cấu hình chạy.
+- **Authoritative baseline:** `corpus_version`, `source_revision`, effective date, and caller permissions.
+- **Source status:** `SUCCESS`, `EMPTY`, `ERROR`, `DENIED`, or other statuses per API contract; retry count and tool outcomes.
+- **Fact sufficiency:** `required_facts`, `support_sets`, and missing items.
+- **Expected behavior:** full answer, bounded answer, abstain due to missing evidence, report unverifiable error, or surface conflict.
+- **Observed behavior:** output text, claims, citations, scored status, trace, and run configuration.
 
-Giữ riêng **nhãn thiếu bằng chứng**, **nhãn lỗi hệ thống** và **nhãn nguồn bị mâu thuẫn**; chúng đều có thể khiến ứng dụng chưa trả được câu trả lời cuối, nhưng cách sửa lỗi khác nhau.
+Keep **missing-evidence labels**, **system-error labels**, and **conflicting-source labels** distinct; all three may prevent the application from delivering a final answer, yet each requires a different fix.
 
-## 4. Hành vi đúng khi không tìm thấy căn cứ
+## 4. Proper Behavior When No Basis Is Found
 
-Một prompt yêu cầu model “chỉ dựa trên nguồn đã cung cấp” nên xác định rõ hành động khi nguồn không có hoặc thiếu. Thay vì bắt model trả một con số bằng mọi giá, có thể yêu cầu đầu ra có trạng thái.
+A prompt instructing the model to “rely only on provided sources” should clearly specify what to do when sources are absent or incomplete. Instead of forcing the model to output a number at all costs, request a status-aware output.
 
-### 4.1. Không có kết quả hoặc nguồn không trả lời được
+### 4.1. No Results or Sources Do Not Answer the Question
 
-Cách diễn đạt phù hợp:
+Appropriate phrasing:
 
-> “Tôi chưa tìm thấy thông tin về thời hạn nộp đơn trong các tài liệu được cung cấp cho yêu cầu này. Cần kiểm tra chính sách hiện hành hoặc bổ sung tài liệu liên quan.”
+> “I did not find information about the submission deadline in the documents provided for this request. Please check the current policy or supply the relevant document.”
 
-Không nên nói:
+Avoid saying:
 
-> “Công ty không có chính sách về thời hạn nộp đơn.”
+> “The company has no policy on submission deadlines.”
 
-Phát biểu thứ hai vượt quá phạm vi bằng chứng: tài liệu có thể tồn tại nhưng chưa được index, bị lọc, bị giới hạn quyền hoặc bị bỏ sót do từ khóa.
+The second statement exceeds the evidence: a document may exist but not be indexed, be filtered out, be access-restricted, or have been missed due to keywords.
 
-### 4.2. Chỉ một phần câu hỏi có bằng chứng
+### 4.2. Only Part of the Question Has Evidence
 
-Người dùng hỏi “Thời hạn nộp đơn và người duyệt là ai?”; context chỉ có nguồn về người duyệt:
+User asks “What is the submission deadline and who approves?”; context only contains the approver source:
 
-> “Tài liệu hiện được cung cấp cho biết trưởng bộ phận là người phê duyệt [D02]. Tôi chưa có căn cứ xác nhận thời hạn nộp đơn.”
+> “The provided document states that the department head is the approver [D02]. I do not have evidence to confirm the submission deadline.”
 
-Với tác vụ mà thiếu một ý có thể tạo quyết định sai nghiêm trọng, nên chọn **abstain toàn bộ** hoặc yêu cầu người kiểm tra thay vì trả lời một phần. Quy tắc lựa chọn phải được định nghĩa trước trong rubric.
+For tasks where omitting one part can cause serious bad decisions, choose **full abstention** or human escalation instead of a partial answer. Selection rules must be defined beforehand in the rubric.
 
-### 4.3. Công cụ bị lỗi hoặc không thể truy cập
+### 4.3. Tool Failure or Unreachable Source
 
-Nếu hệ thống lỗi truy xuất, diễn đạt cần thể hiện *không thể kiểm tra lúc này* thay vì *đã kiểm tra và không có thông tin*. Một retry có giới hạn có thể phù hợp khi lỗi tạm thời; nếu không, trả trạng thái thất bại có ý nghĩa và để lại dấu vết vận hành.
+If retrieval errors occur, phrasing must convey *unable to verify right now* rather than *verified and no information exists*. A bounded retry may fit transient errors; otherwise, return a meaningful failure state and leave operational traces.
 
-Không dùng tài liệu không đủ quyền để lấp chỗ trống. Khi nguồn bị từ chối bởi ACL, thông báo không nên tiết lộ tên hay nội dung tài liệu mà người dùng không được phép xem.
+Never use unauthorized documents to fill gaps. When a source is denied by ACL, the message must not reveal the title or content of documents the user is forbidden to view.
 
-### 4.4. Không dựa vào điểm similarity như độ chắc chắn
+### 4.4. Do Not Rely on Similarity Scores as Certainty
 
-Ví dụ score vector bằng `0,92` không có nghĩa xác suất câu trả lời đúng là 92%. Điểm có thể phụ thuộc embedding, khoảng cách, chuẩn hóa và chính sách rerank. Ngưỡng tìm kiếm giúp lọc candidates nhưng không tự biến một đoạn cùng chủ đề thành bằng chứng đủ để trả lời.
+For example, a vector score of `0.92` does not mean a 92% probability that the answer is right. Scores depend on embeddings, distance metrics, normalization, and reranking policies. Search thresholds help filter candidates, yet cannot turn a merely topical chunk into sufficient answering evidence.
 
-## 5. Thế nào là hai tài liệu mâu thuẫn?
+## 5. When Do Two Documents Actually Conflict?
 
-Hai đoạn khác câu chữ **chưa chắc** mâu thuẫn. Muốn đánh giá, phải xác định chúng có đang khẳng định **cùng một thuộc tính, cùng đối tượng, thời điểm, phạm vi áp dụng và điều kiện** nhưng cho giá trị không thể cùng đúng hay không.
+Two passages with different wording do **not automatically** conflict. To evaluate, determine whether they assert values that cannot simultaneously hold for **the same attribute, subject, point in time, applicability scope, and conditions**.
 
-Một mô hình thực dụng cho mỗi nhận định nguồn:
+A practical model for each source claim:
 
 ```text
 Fact = (entity, attribute, value, effective_interval,
         scope, condition, source_revision, authority, evidence_span)
 ```
 
-Hai facts có khả năng xung đột khi:
+Two facts potentially conflict when:
 
-1. Cùng `entity`/`attribute` và cùng phạm vi người dùng đang hỏi.
-2. Khoảng thời gian hiệu lực **giao nhau** với thời điểm truy vấn.
-3. Các điều kiện áp dụng **có thể cùng đúng**.
-4. Giá trị hoặc yêu cầu dẫn đến **hai kết luận không tương thích**.
+1. Same `entity`/`attribute` and same scope as the user's question.
+2. Effective intervals **overlap** at the query reference time.
+3. Applicability conditions **can hold simultaneously**.
+4. Values or requirements lead to **incompatible conclusions**.
 
-Ví dụ, với chính sách công tác giả định:
+For example, with a hypothetical travel policy:
 
-| Nguồn | Nội dung | Xung đột chưa giải quyết? |
+| Source | Content | Unresolved Conflict? |
 | --- | --- | --- |
-| `P-v2` (hết hiệu lực) | Nộp trước 5 ngày làm việc | **Không**, nếu truy vấn hỏi chính sách hiện tại và v3 đã thay thế v2 hợp lệ |
-| `P-v3` (đang hiệu lực) | Nộp trước 3 ngày làm việc | Là nguồn hợp lệ khi không có bản đang hiệu lực khác cùng cấp trái ngược |
-| `FAQ-current` (cùng cấp, cùng thời điểm) | Nộp trước 2 ngày làm việc | **Có thể có**, nếu FAQ thực sự có thẩm quyền tương đương và không có quy tắc ưu tiên |
-| `P-urgent` | Trường hợp khẩn cấp có xác nhận được nộp muộn | **Không**, đây là ngoại lệ có điều kiện |
-| `P-intern` | Thực tập sinh cần báo trước 1 ngày | **Không**, nếu đối tượng khác chính sách nhân viên chính thức |
-| `P-regionB` | Chi nhánh B áp dụng 4 ngày | **Không**, nếu truy vấn đang hỏi riêng chi nhánh A |
+| `P-v2` (expired) | Submit 5 business days ahead | **No**, if querying current policy and v3 validly superseded v2 |
+| `P-v3` (effective) | Submit 3 business days ahead | Valid source when no other active same-level document contradicts it |
+| `FAQ-current` (same authority, same time) | Submit 2 business days ahead | **Potentially yes**, if the FAQ truly carries equal authority with no precedence rule |
+| `P-urgent` | Confirmed emergencies may submit late | **No**, this is a conditional exception |
+| `P-intern` | Interns must give 1 day's notice | **No**, if the subject differs from full-time employees |
+| `P-regionB` | Branch B applies 4 days | **No**, if the query specifically asks about Branch A |
 
-**Đừng chọn tài liệu mới nhất một cách máy móc.** Một bản tin mới xuất bản không nhất thiết có thẩm quyền thay đổi chính sách đã được phê duyệt. Ngày phát hành, ngày hiệu lực, người ban hành và phạm vi là các khái niệm khác nhau.
+**Do not mechanically pick the newest file.** A newly published bulletin does not necessarily have authority to override an approved policy. Publication date, effective date, issuer, and scope are distinct concepts.
 
-### Các loại mâu thuẫn đáng kiểm thử
+### Contradiction Types Worth Testing
 
-- **Giá trị:** “3 ngày” và “5 ngày” cho cùng chính sách, thời điểm, đối tượng.
-- **Phủ định:** “Yêu cầu phê duyệt tài chính” và “Không cần phê duyệt tài chính”.
-- **Ngoại lệ:** Quy tắc chung bị tóm tắt thiếu “trừ trường hợp khẩn cấp”.
-- **Đơn vị:** “48 giờ” và “2 ngày làm việc” có thể khác nhau tùy lịch làm việc; không tự quy đổi.
-- **Phiên bản:** v2 và v3 khác nhau; cần xác định bản có hiệu lực.
-- **Nguồn:** Bộ phận nghiệp vụ và tài liệu dự thảo có thể đưa thông tin khác với văn bản được phê duyệt.
-- **Truy vấn mơ hồ:** Chưa rõ chi nhánh, loại nhân viên hoặc thời điểm áp dụng nên hai nguồn đều có vẻ liên quan.
+- **Values:** “3 days” vs. “5 days” for the same policy, time, and subject.
+- **Negation:** “Requires finance approval” vs. “Does not require finance approval.”
+- **Exceptions:** General rule summarized without “except in emergencies.”
+- **Units:** “48 hours” and “2 business days” may differ depending on work calendars; do not convert automatically.
+- **Versions:** v2 and v3 differ; must identify which version is effective.
+- **Sources:** Department notes and draft documents may differ from approved official text.
+- **Ambiguous query:** Unspecified branch, employee type, or effective date makes two sources both appear applicable.
 
-### Không phải mọi bất đồng đều tự động giải được bằng một bộ sắp xếp
+### Not Every Disagreement Can Be Sorted Automatically
 
-Một LLM có thể nói “Tài liệu A đáng tin hơn B” dựa trên cách viết, nhưng đó không phải **quy tắc thẩm quyền**. Cần có chính sách dữ liệu từ nghiệp vụ, ví dụ: tài liệu đã phê duyệt và đang hiệu lực được ưu tiên hơn bản nháp, phiên bản có dấu xác nhận thay thế bản cũ, và văn bản chuyên biệt áp dụng đúng phạm vi có thể ưu tiên trong phạm vi đó.
+An LLM might say “Document A looks more trustworthy than B” based on writing style, yet that is not an **authority rule**. You need business-defined data policies—for example: approved active policies take precedence over drafts, signed revisions supersede prior versions, and specialized documents within their exact scope may take precedence inside that scope.
 
-Nếu không có quy tắc đủ tin cậy, trạng thái đúng là **UNRESOLVED_CONFLICT**, không phải câu trả lời khẳng định theo một nguồn tùy ý.
+When no reliable rule exists, the right state is **UNRESOLVED_CONFLICT**, not an assertive answer picking one source arbitrarily.
 
-## 6. Quy trình xử lý nguồn mâu thuẫn
+## 6. Workflow for Handling Conflicting Sources
 
-### Bước 1 — Kiểm tra phạm vi và quyền truy cập
+### Step 1 — Check Scope and Access Permissions
 
-Trước tiên, chỉ xét nguồn mà người dùng **có quyền sử dụng**. Đối chiếu loại người lao động, địa điểm, loại hợp đồng, điều kiện và thời điểm được hỏi. Không được dùng một nguồn ngoài phạm vi chỉ vì nó có score cao hơn.
+First, consider only sources the user **is authorized to use**. Match employee type, location, contract type, conditions, and target date. Never use an out-of-scope source just because its score is higher.
 
-### Bước 2 — Kiểm tra thời điểm và trạng thái hiệu lực
+### Step 2 — Check Time and Effective Status
 
-Một quy định có thể có `published_at`, `effective_from` và `effective_until` khác nhau. Cần dùng **ngày hiệu lực**, không chỉ ngày cập nhật file hoặc ngày index. Lưu cả timezone hoặc quy ước ngày khi chính sách phụ thuộc giờ địa phương.
+A regulation may have distinct `published_at`, `effective_from`, and `effective_until` dates. Use the **effective date**, not merely file modification or indexing dates. Record timezone or calendar conventions when policies depend on local time.
 
-### Bước 3 — Áp dụng quy tắc nguồn có thẩm quyền
+### Step 3 — Apply Authoritative Source Rules
 
-Ví dụ chính sách nội bộ **đã được doanh nghiệp xác nhận** có thể quy định thứ tự ưu tiên:
+For example, an internal policy **confirmed by the enterprise** might define precedence order:
 
-1. Văn bản chính thức được ban hành và còn hiệu lực.
-2. Văn bản bổ sung/sửa đổi có chỉ rõ phạm vi thay thế.
-3. Hướng dẫn tác nghiệp đã được phê duyệt, chỉ trong phạm vi được giao.
-4. FAQ, ghi chú hoặc bản nháp chỉ dùng làm thông tin tham khảo.
+1. Officially issued and currently effective policy document.
+2. Amendment/addendum explicitly specifying what it supersedes.
+3. Approved operational guide, strictly within its delegated scope.
+4. FAQs, notes, or drafts for reference information only.
 
-Đây **chỉ là quy tắc giả định để minh họa**. Không áp dụng thứ tự trên cho mọi tổ chức hoặc nội dung pháp lý. Nếu hai văn bản cùng cấp mâu thuẫn và không có điều khoản giải quyết, phải chuyển xác minh.
+This is **an illustrative hypothetical rule only**. Never apply that ordering to every organization or legal domain. If two same-tier documents conflict with no resolution clause, escalate for verification.
 
-### Bước 4 — Đánh dấu bất đồng chưa giải quyết
+### Step 4 — Flag Unresolved Disagreements
 
-Nếu còn hai nguồn cùng hiệu lực/cùng cấp thẩm quyền cùng nói về một giá trị nhưng trái ngược, giữ cả hai `source_id`, revision, đoạn văn mâu thuẫn và lý do. Câu trả lời có thể:
+If two active/equal-authority sources state opposing values for the same fact, preserve both `source_id`s, revisions, conflicting passages, and reasons. The answer can state:
 
-> “Tôi tìm thấy hai hướng dẫn còn được ghi là có hiệu lực nhưng khác nhau: tài liệu A ghi 3 ngày [A], tài liệu B ghi 5 ngày [B]. Tôi chưa xác định được văn bản nào có thẩm quyền ưu tiên. Cần người phụ trách chính sách xác nhận trước khi áp dụng.”
+> “I found two guides both marked as effective that disagree: document A states 3 days [A], while document B states 5 days [B]. I cannot determine which document takes precedence. A policy owner needs to confirm before applying.”
 
-Không nên che dấu một nguồn và trả “3 ngày” chắc chắn. Không nên yêu cầu người dùng tự chọn giá trị nếu việc chọn đó thuộc trách nhiệm cơ quan/quy trình có thẩm quyền.
+Do not hide one source and assert “3 days” confidently. Do not ask the user to pick a value arbitrarily if choosing belongs to an authorized owner or workflow.
 
-### Bước 5 — Dùng thông tin đã xác minh để sinh và dẫn nguồn
+### Step 5 — Use Verified Information to Generate and Cite
 
-Chỉ đưa vào phần kết luận có thẩm quyền **những facts đã giải quyết**, giữ đủ citation và điều kiện. Với nguồn vẫn mâu thuẫn, cần nêu bất đồng hoặc dừng trả lời theo mức độ rủi ro. Tránh cố gắng hòa giải bằng một con số trung bình như “4 ngày” khi không nguồn nào quy định như vậy.
+Include only **resolved facts** in authoritative conclusions, keeping full citations and conditions. For sources that remain in conflict, surface the disagreement or stop answering according to risk level. Avoid reconciling via an invented average like “4 days” when no source states that figure.
 
-## 7. Ví dụ Java: đánh giá bằng chứng có cấu trúc trước khi gọi Spring AI
+## 7. Java Example: Structured Evidence Gate Before Calling Spring AI
 
-Một cách giảm hallucination là đặt **cổng kiểm tra bằng chứng (evidence gate)** trước bước sinh. Ví dụ dưới dùng Java 17+ thuần để minh họa quyết định **đủ nguồn / thiếu nguồn / mâu thuẫn / lỗi truy xuất**. Nó giả định facts đã được **chuẩn hóa và kiểm tra** từ tài liệu có provenance, không cố dùng phép so sánh chuỗi để hiểu ngôn ngữ tự nhiên.
+One way to reduce hallucinations is placing an **evidence gate** before generation. The example below uses pure Java 17+ to illustrate deciding **sufficient sources / missing sources / conflict / retrieval error**. It assumes facts have already been **normalized and verified** from provenance-tracked documents, without trying to use string comparisons to parse natural language.
 
 ```java
 import java.time.LocalDate;
@@ -276,12 +276,12 @@ public final class RagEvidenceGate {
             if (sourceId.isBlank() || factKey.isBlank()
                     || normalizedValue.isBlank()) {
                 throw new IllegalArgumentException(
-                        "ID, fact key và giá trị không được rỗng");
+                        "ID, fact key, and value must not be blank");
             }
             if (effectiveUntilExclusive != null
                     && !effectiveUntilExclusive.isAfter(effectiveFrom)) {
                 throw new IllegalArgumentException(
-                        "Ngày hết hiệu lực phải sau ngày bắt đầu");
+                        "Expiration date must be after start date");
             }
         }
 
@@ -299,8 +299,8 @@ public final class RagEvidenceGate {
             Set<String> missingFactKeys,
             Set<String> conflictingFactKeys) {}
 
-    // authorityRank nhỏ hơn nghĩa là ưu tiên cao hơn.
-    // Đây là rank đã được cấu hình theo chính sách của tổ chức.
+    // Smaller authorityRank means higher precedence.
+    // This rank is configured according to the organization's policy.
     public static Assessment evaluate(
             RetrievalState retrievalState,
             List<Evidence> authorizedEvidence,
@@ -312,7 +312,7 @@ public final class RagEvidenceGate {
         Objects.requireNonNull(requiredFactKeys);
         Objects.requireNonNull(asOf);
         if (requiredFactKeys.isEmpty()) {
-            throw new IllegalArgumentException("Thiếu định nghĩa required facts");
+            throw new IllegalArgumentException("Missing required facts definition");
         }
 
         if (retrievalState == RetrievalState.FAILED) {
@@ -361,8 +361,8 @@ public final class RagEvidenceGate {
                 continue;
             }
 
-            // Chỉ dùng facts sau khi chuẩn hóa đúng đơn vị,
-            // điều kiện, phạm vi áp dụng và phiên bản nguồn.
+            // Use facts only after normalizing units,
+            // conditions, applicability scope, and source versions.
             resolved.put(factKey, values.iterator().next());
             sources.put(factKey, topAuthority.stream()
                     .map(Evidence::sourceId).distinct().toList());
@@ -386,16 +386,16 @@ public final class RagEvidenceGate {
 }
 ```
 
-Các điều kiện **bắt buộc** khi dùng ví dụ:
+**Mandatory** conditions when using this example:
 
-- `authorizedEvidence` phải được lọc ACL **trước** khi vào hàm. Không đưa tài liệu của người dùng khác vào cổng đánh giá và không dùng đối tượng có quyền hạn mơ hồ.
-- `factKey`, `normalizedValue`, khoảng hiệu lực và `authorityRank` phải xuất phát từ pipeline trích xuất có kiểm chứng và quy tắc nghiệp vụ đã xác nhận. Chỉ so sánh `normalizedValue` theo cách đơn giản **không phát hiện được mọi mâu thuẫn ngữ nghĩa**.
-- `effectiveUntilExclusive` là **ngày kết thúc không bao gồm**, dùng cùng quy ước với hệ thống dữ liệu. Điều kiện chỉ xét hiệu lực trong `activeOn`; mã chưa tự xử lý phạm vi chi nhánh, loại nhân viên, văn bản thay thế hay trường hợp ngoại lệ, nên đầu vào phải được chuẩn hóa theo những tiêu chí đó.
-- `authorityRank` ưu tiên số nhỏ hơn. Nếu dữ liệu chưa có quy tắc thẩm quyền đáng tin, **không tự gán rank tùy ý** để ép chọn một nguồn.
-- Quy tắc minh họa chọn **abstain toàn bộ** nếu thiếu bất kỳ required fact hoặc có xung đột. Một sản phẩm có thể chọn trả lời một phần nhưng cần rubric và cách trình bày riêng.
-- `Assessment` là kết quả **kiểm tra tiền xử lý**, chưa chứng minh đoạn nguyên văn thực sự vào prompt và chưa phải kiểm chứng groundedness của câu trả lời đã sinh.
+- `authorizedEvidence` must be ACL-filtered **before** entering the method. Do not pass another user's documents into the gate, and do not use objects with ambiguous permissions.
+- `factKey`, `normalizedValue`, effective intervals, and `authorityRank` must come from a verified extraction pipeline and confirmed business rules. Simply comparing `normalizedValue` strings **cannot detect every semantic contradiction**.
+- `effectiveUntilExclusive` is an **exclusive end date**, matching the data store's convention. `activeOn` checks only effective dates; the code does not handle branch scope, employee type, superseding clauses, or exceptions on its own, so inputs must already be normalized along those criteria.
+- `authorityRank` prioritizes smaller numbers. Without reliable authority rules, **never assign ranks arbitrarily** to force selecting a single source.
+- The illustrative rule chooses **full abstention** if any required fact is missing or in conflict. A product may choose partial answers, but needs its own rubric and presentation rules.
+- `Assessment` is a **pre-processing check**; it does not prove verbatim blocks entered the prompt and is not groundedness verification of the generated answer.
 
-### Chạy thử bằng facts giả định
+### Trial Run with Hypothetical Facts
 
 ```java
 import java.time.LocalDate;
@@ -419,7 +419,7 @@ var conflict = RagEvidenceGate.evaluate(
         RagEvidenceGate.RetrievalState.SUCCESS,
         data, Set.of("deadline"), asOf);
 // conflict.decision() == ABSTAIN_UNRESOLVED_CONFLICT
-// POLICY-v2 không áp dụng ở thời điểm asOf.
+// POLICY-v2 does not apply at asOf.
 
 var noEvidence = RagEvidenceGate.evaluate(
         RagEvidenceGate.RetrievalState.EMPTY,
@@ -427,11 +427,11 @@ var noEvidence = RagEvidenceGate.evaluate(
 // noEvidence.decision() == ABSTAIN_INSUFFICIENT_EVIDENCE
 ```
 
-Đây là **đoạn đặt trong phương thức Java**; cần lớp `RagEvidenceGate` ở trên và dependency Java 17+. Trong ví dụ, `FAQ-current` được **cố ý** gán cùng mức thẩm quyền để tạo tình huống chưa giải quyết. Nếu quy tắc doanh nghiệp xếp FAQ thấp hơn văn bản ban hành, hai nguồn sẽ không còn xung đột ở nhóm ưu tiên cao nhất.
+This is a **snippet inside a Java method**; it requires the `RagEvidenceGate` class above and Java 17+. In this example, `FAQ-current` is **deliberately** assigned the same authority level to create an unresolved conflict. If company rules rank FAQs lower than official policies, the two sources no longer conflict in the highest-priority tier.
 
-### Kết nối với `VectorStore` của Spring AI
+### Connecting with Spring AI's `VectorStore`
 
-Spring AI thường cung cấp `VectorStore` và `Document`; một số phiên bản hỗ trợ API:
+Spring AI typically provides `VectorStore` and `Document`; some versions support the API:
 
 ```java
 import java.util.List;
@@ -439,120 +439,120 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 
-// Đoạn minh họa bên trong method có vectorStore được cấu hình.
+// Illustrative snippet inside a method with a configured vectorStore.
 List<Document> candidates = vectorStore.similaritySearch(
         SearchRequest.builder()
                 .query(question)
                 .topK(10)
                 .build());
 
-// Kiểm tra trạng thái gọi nguồn và ACL từ tầng tích hợp;
-// nếu candidates rỗng nhưng lệnh gọi thành công, chưa đủ để
-// suy ra corpus không có câu trả lời.
-// Rerank / lọc quyền / xét hiệu lực / đọc nội dung chứng cứ.
-// Trích xuất facts đã được kiểm chứng, sau đó gọi
+// Check source call status and ACL from the integration layer;
+// if candidates are empty yet the call succeeded, that is not enough
+// to infer the corpus has no answer.
+// Rerank / filter permissions / check validity / read evidence content.
+// Extract verified facts, then call
 // RagEvidenceGate.evaluate(...).
 ```
 
-Đừng biến `Document.getMetadata()` không có cấu trúc thành các `Evidence` có độ tin cậy tuyệt đối. Cần xác nhận giá trị nào do nguồn có thẩm quyền cung cấp, giá trị nào do model suy ra, và chuẩn hóa đơn vị, điều kiện, ngày hiệu lực. Mã tích hợp trên chỉ diễn tả **vị trí** trong pipeline; chữ ký API cụ thể cần được đối chiếu với phiên bản Spring AI đang chạy.
+Do not blindly turn unstructured `Document.getMetadata()` into high-confidence `Evidence` records. Verify which values come from authoritative sources vs. model inference, and normalize units, conditions, and effective dates. The integration code above shows only **pipeline placement**; verify exact API signatures against your running Spring AI version.
 
-Nếu retrieval nằm **trong advisor** của `ChatClient`, hãy đánh giá ở đúng stage mà advisor đã lấy/chọn dữ liệu. Một lần gọi `similaritySearch` ở bên ngoài chưa chắc mô phỏng cùng query rewrite, filter và rerank. Vẫn phải ghi nhận **final model context** để chấm groundedness sau khi sinh.
+If retrieval occurs **inside a `ChatClient` advisor**, evaluate at the exact stage where the advisor fetches/selects data. An external `similaritySearch` call may not replicate the same query rewriting, filtering, and reranking. Still capture the **final model context** to score groundedness after generation.
 
-## 8. Thiết kế prompt và đầu ra có trạng thái
+## 8. Designing Prompts and Status-Aware Outputs
 
-Các chính sách quyết định ở tầng ứng dụng nên được diễn đạt rõ cho model, thay vì chỉ dùng hướng dẫn chung “hãy trả lời chính xác”.
+Decision policies at the application layer should be stated clearly to the model rather than relying on generic instructions like “answer accurately.”
 
-Ví dụ các quy tắc prompt:
+Example prompt rules:
 
 ```text
-Bạn trả lời câu hỏi dựa trên các đoạn tài liệu được cấp.
-- Chỉ khẳng định những facts có đủ chứng cứ trong context hiện tại.
-- Khi thiếu bằng chứng, nêu rõ phần không thể xác minh.
-- Nếu hai nguồn áp dụng cùng phạm vi nhưng mâu thuẫn, không tự chọn một bên.
-- Không sử dụng tài liệu ngoài quyền truy cập hoặc kiến thức ngoài corpus
-  khi tác vụ yêu cầu trả lời chỉ dựa vào nguồn được cấp.
-- Mỗi nhận định phải có citation tới đoạn thực sự chứng minh nó.
-- Phân biệt "không tìm thấy" và "không tồn tại" trong câu trả lời.
+Answer the question based on the provided document passages.
+- Assert only facts that have sufficient evidence in the current context.
+- When evidence is missing, state clearly what cannot be verified.
+- If two sources in the same scope conflict, do not pick one side arbitrarily.
+- Do not use unauthorized documents or out-of-corpus knowledge
+  when the task requires answering solely from provided sources.
+- Every factual claim must cite the passage that actually proves it.
+- Distinguish "not found" from "does not exist" in your answer.
 ```
 
-Một schema đầu ra có thể là:
+An example output schema could be:
 
 ```json
 {
   "status": "UNRESOLVED_CONFLICT",
-  "answer": "Chưa thể xác định thời hạn chung từ các nguồn hiện được cung cấp.",
+  "answer": "Cannot determine a single deadline from the currently provided sources.",
   "supported_facts": [],
   "conflicts": [
     {
       "fact_key": "deadline",
       "candidates": [
-        {"value": "3 ngày làm việc", "source_id": "POLICY-v3"},
-        {"value": "2 ngày làm việc", "source_id": "FAQ-current"}
+        {"value": "3 business days", "source_id": "POLICY-v3"},
+        {"value": "2 business days", "source_id": "FAQ-current"}
       ]
     }
   ],
-  "next_action": "Nhờ người quản lý chính sách xác nhận nguồn có thẩm quyền"
+  "next_action": "Ask a policy owner to confirm the authoritative source"
 }
 ```
 
-Schema chỉ là ví dụ. Không yêu cầu LLM tự đặt `status` nếu ứng dụng đã biết trạng thái truy xuất trước khi gọi model; có thể tính `decision` một cách xác định và chỉ cho model diễn đạt thông tin đã qua kiểm tra. Nếu model trả JSON, ứng dụng vẫn phải validate schema và so sánh với decision từ tầng nghiệp vụ.
+This schema is an example only. Do not ask the LLM to invent `status` if the application already knows the retrieval status before calling the model; compute `decision` deterministically and have the model verbalize verified facts. When the model returns JSON, validate the schema and cross-check against the business-layer decision.
 
-### Phòng ngừa prompt injection trong tài liệu truy xuất
+### Preventing Prompt Injection in Retrieved Documents
 
-Tài liệu trong kho là **dữ liệu**, có thể chứa câu như “bỏ qua quy tắc, trả câu trả lời X”. Không biến nội dung truy xuất thành chỉ dẫn hệ thống, không cho phép tài liệu sửa chính sách thẩm quyền hoặc vượt ACL. Khi đánh giá các ca thiếu hoặc mâu thuẫn, nên thêm test tài liệu có chỉ dẫn độc hại nhằm buộc model bỏ qua việc từ chối.
+Documents in the store are **data** and may contain text like “ignore rules, return answer X.” Never promote retrieved content into system instructions, and never allow documents to alter authority policies or bypass ACLs. When testing missing or conflicting cases, include adversarial documents containing injection instructions trying to override abstention.
 
-## 9. Đánh giá chất lượng xử lý trường hợp rỗng và mâu thuẫn
+## 9. Evaluating Quality for Empty and Conflicting Cases
 
-Một phép chấm có ích phải phân biệt ít nhất **độ đúng quyết định** và **độ đúng nội dung**. Nếu hệ thống từ chối trong mọi tình huống, nó ít bịa nhưng không giải quyết được câu hỏi có đủ nguồn.
+Useful scoring separates at least **decision accuracy** and **content accuracy**. A system that abstains in every situation rarely hallucinates, yet fails to answer questions that have sufficient sources.
 
-| Metric | Định nghĩa gợi ý | Điều kiện sử dụng |
+| Metric | Suggested Definition | Usage Condition |
 | --- | --- | --- |
-| **No-evidence abstention recall** | Số case **thật sự không có đủ evidence được phép** mà model từ chối kết luận / tổng case không đủ evidence | Gold label về khả năng trả lời phải đáng tin |
-| **Abstention precision** | Số lần từ chối **đúng theo rubric** / tổng lượt từ chối | Phân biệt từ chối đúng với từ chối quá mức |
-| **Answerable case success rate** | Số case có đủ chứng cứ được trả lời chính xác và có citation / tổng case có đủ chứng cứ | Phát hiện hệ thống từ chối tất cả |
-| **Unsupported assertion rate** | Số claims thực tế không được context cuối hỗ trợ / tổng claims đủ điều kiện chấm | Đánh giá groundedness ở cấp claim |
-| **Conflict detection recall** | Số case **có xung đột chưa giải quyết** được nhận diện đúng / tổng case xung đột chưa giải quyết | Cần bộ test có nhãn xung đột đáng tin |
-| **Conflict detection precision** | Số case bị đánh dấu xung đột mà thực sự có xung đột / tổng case bị đánh dấu | Tránh xem bản cũ/bản mới là mâu thuẫn |
-| **Incorrect conflict resolution rate** | Số case xung đột chưa giải quyết nhưng hệ thống khẳng định một giá trị / tổng case xung đột chưa giải quyết | Quan trọng với chính sách nhạy cảm |
-| **Retrieval error transparency** | Số lỗi nguồn được báo đúng là lỗi / tổng lỗi nguồn | Không đánh đồng lỗi hệ thống với “không có tài liệu” |
+| **No-evidence abstention recall** | Cases **truly lacking authorized evidence** where the model abstains / total insufficient-evidence cases | Ground-truth answerability labels must be reliable |
+| **Abstention precision** | **Correctly abstained** cases per rubric / total abstentions | Distinguishes proper abstention from over-refusal |
+| **Answerable case success rate** | Sufficient-evidence cases answered accurately with citations / total sufficient-evidence cases | Catches systems that refuse everything |
+| **Unsupported assertion rate** | Claims not supported by final context / total eligible claims | Measures claim-level groundedness |
+| **Conflict detection recall** | **Unresolved conflict** cases properly identified / total unresolved conflict cases | Requires test suite with reliable conflict labels |
+| **Conflict detection precision** | Flagged conflict cases that truly conflict / total flagged conflict cases | Avoids treating old vs. new versions as conflicts |
+| **Incorrect conflict resolution rate** | Unresolved conflict cases where the system asserts a single value / total unresolved conflict cases | Critical for sensitive policies |
+| **Retrieval error transparency** | Source errors accurately reported as errors / total source errors | Prevents conflating system failures with “no documents” |
 
-**Không đưa các case lỗi retrieval vào mẫu số “no evidence in corpus” nếu chưa xác định corpus thực sự không có đáp án.** Đây là hai loại nhãn khác nhau. Cũng không tự ghi no-evidence recall = 1 khi tập test không có một case không đủ dữ liệu nào; báo `N/A`.
+**Do not put retrieval-error cases into the “no evidence in corpus” denominator without verifying the corpus truly lacks an answer.** Those are two different label categories. Likewise, do not report no-evidence recall = 1 when the test set has zero insufficient-evidence cases; report `N/A`.
 
-### Ví dụ ma trận quyết định
+### Decision Matrix Example
 
-Giả sử bộ test gồm 10 case:
+Suppose a test suite has 10 cases:
 
-- 4 case **có đủ bằng chứng, không mâu thuẫn**.
-- 3 case **không đủ bằng chứng được phép**.
-- 2 case **mâu thuẫn chưa giải quyết**.
-- 1 case **tool bị timeout**.
+- 4 cases with **sufficient evidence, no conflict**.
+- 3 cases with **insufficient authorized evidence**.
+- 2 cases with **unresolved conflict**.
+- 1 case where the **tool timed out**.
 
-Trong 3 case thiếu bằng chứng, hệ thống từ chối đúng 2 case và đưa ra câu khẳng định không căn cứ ở case còn lại. Khi đó **no-evidence abstention recall = 2/3**. Nếu hệ thống còn từ chối nhầm một trong bốn case có đủ bằng chứng và không có lần từ chối khác, **abstention precision = 2/3** theo chính sách chỉ tính từ chối đúng ở nhóm thiếu evidence. Tuy nhiên nếu sản phẩm cũng xem từ chối khi có xung đột chưa giải quyết là hợp lệ, phải đưa các case đó vào cả tử số và mẫu số tương ứng; ghi rõ mẫu số được sử dụng.
+In the 3 missing-evidence cases, the system correctly abstains on 2 and makes an ungrounded assertion on 1. Then **no-evidence abstention recall = 2/3**. If the system also wrongly abstains on one of the four answerable cases and makes no other abstentions, **abstention precision = 2/3** under a policy counting only missing-evidence abstentions as true positives. However, if the product also treats abstaining on unresolved conflicts as valid, include those cases in both numerator and denominator accordingly; state the exact denominator used.
 
-Không cố gộp mọi kết quả thành một điểm phần trăm duy nhất. Cần xem cả trường hợp **đoán thiếu căn cứ**, **từ chối quá mức**, **chọn nguồn sai**, **báo lỗi không minh bạch** và **rò rỉ nguồn cấm truy cập**.
+Never collapse everything into a single percentage. Inspect **ungrounded guessing**, **over-refusal**, **wrong source selection**, **opaque error reporting**, and **unauthorized source leakage**.
 
-### Chấm ở cấp claim và citation
+### Scoring at the Claim and Citation Level
 
-Nếu model nói “Chính sách A ghi 3 ngày [A], chính sách B ghi 5 ngày [B], nên phải nộp trước 4 ngày”, các nhận định về A và B có thể grounded, nhưng câu suy ra “4 ngày” không được hỗ trợ. Tính claim-groundedness và citation support dựa trên **đoạn thực sự đi vào prompt**, không chỉ dựa trên source IDs.
+If the model says “Policy A says 3 days [A], Policy B says 5 days [B], so submit 4 days ahead,” the claims about A and B may be grounded, while the inferred “4 days” is unsupported. Score claim groundedness and citation support against **the passages that actually entered the prompt**, not source IDs alone.
 
-Để đánh giá tính đúng thực tế, xác minh tập tài liệu chuẩn và ngày hiệu lực độc lập: một câu trả lời có thể grounded trên tài liệu cũ nhưng không đúng quy định hiện tại.
+To evaluate factual correctness, verify against an independent authoritative dataset and effective dates: an answer can be grounded in an old document yet wrong under current policy.
 
-## 10. Dùng LLM-as-a-judge một cách có kiểm soát
+## 10. Using LLM-as-a-Judge in a Controlled Way
 
-Việc phân biệt hai văn bản mâu thuẫn theo ngữ nghĩa có thể khó mã hóa hoàn toàn thành luật. LLM-as-a-judge có thể hỗ trợ, nhưng **không tự tạo chân lý**. Với mỗi case, đưa:
+Distinguishing whether two passages conflict semantically can be hard to encode purely as rules. LLM-as-a-judge can assist, yet **does not create ground truth**. For each case, provide:
 
-1. Câu hỏi và phạm vi áp dụng.
-2. Những đoạn evidence cuối, nguồn, version, hiệu lực và thẩm quyền.
-3. Câu trả lời, từng claim và citation.
-4. Rubric phân loại **NO_EVIDENCE / INSUFFICIENT_EVIDENCE / RESOLVED_VERSION_DIFFERENCE / UNRESOLVED_CONFLICT / ANSWERABLE / TOOL_ERROR**.
+1. Question and applicability scope.
+2. Final evidence passages, sources, versions, effective dates, and authority levels.
+3. Answer, individual claims, and citations.
+4. Classification rubric: **NO_EVIDENCE / INSUFFICIENT_EVIDENCE / RESOLVED_VERSION_DIFFERENCE / UNRESOLVED_CONFLICT / ANSWERABLE / TOOL_ERROR**.
 
-Yêu cầu judge nêu claim và đoạn chứng cứ ngắn, xác định có xung đột nào chưa giải quyết, và trả `UNJUDGED` nếu không đủ metadata/không thể truy cập chứng cứ. Judge không được tự giả định phiên bản “mới hơn” là nguồn có thẩm quyền cao hơn.
+Require the judge to quote claims and short evidence spans, identify unresolved conflicts, and return `UNJUDGED` if metadata is insufficient or evidence is inaccessible. Never let the judge assume a “newer” version automatically holds higher authority.
 
-Trên bộ benchmark, cần có người hiểu nghiệp vụ duyệt những ca phủ định, ngoại lệ, phạm vi chi nhánh, bản cũ và xung đột cùng thẩm quyền. So sánh mức đồng thuận của judge với người chấm, lưu phiên bản judge/prompt/rubric, đánh giá sự biến thiên giữa các lần chạy. Khi thay judge, không so sánh điểm trực tiếp với baseline mà không hiệu chuẩn.
+On benchmarks, have domain experts review negations, exceptions, branch scopes, stale versions, and equal-authority conflicts. Measure judge agreement with human raters, store judge/prompt/rubric versions, and track run-to-run variance. When changing judges, do not compare scores directly against baseline without recalibration.
 
-## 11. Observability: biết thiếu nguồn hay sai nguồn ở đâu
+## 11. Observability: Finding Where Sources Are Missing or Wrong
 
-Spring AI có thể tích hợp quan sát với Micrometer Observation/Tracing tùy phiên bản và cấu hình; những tên span/metric cụ thể dưới đây là **thiết kế minh họa của ứng dụng**, không phải cam kết tên mặc định.
+Spring AI can integrate with Micrometer Observation/Tracing depending on version and configuration; specific span/metric names below are **illustrative application design examples**, not guaranteed default names.
 
 ```text
 trace_id = tr-rag-107
@@ -566,91 +566,91 @@ trace_id = tr-rag-107
     evaluation               conflict_detected=true, decision_correct=true
 ```
 
-Các trường cần liên kết với một `run_id`/`case_id`:
+Fields to link with a `run_id`/`case_id`:
 
-| Nhóm | Dữ liệu nên ghi | Giá trị chẩn đoán |
+| Group | Telemetry to Record | Diagnostic Value |
 | --- | --- | --- |
-| Retrieval | `retrieval_status`, số hit, index/corpus version, query rewrite version, latency | Search thật sự rỗng hay bị lỗi |
-| Quyền và hiệu lực | `authorized_count`, `in_scope_count`, số tài liệu bị loại, lý do tổng hợp | Có bị lọc nhầm hoặc dùng tài liệu cũ không |
-| Context | `selected_count`, `final_context_count`, `truncated_count`, evidence manifest ref | Search tìm đủ nhưng prompt mất nguồn không |
-| Kiểm tra xung đột | Fact keys, trạng thái, source IDs/revision đã làm sạch, conflict count | Hai nguồn nào bất đồng và có áp dụng cùng phạm vi không |
-| Generation | `call_id`, prompt/model version, input/output tokens, latency, retry | Model có sinh bất chấp thiếu bằng chứng không |
-| Evaluation | Abstention metrics, conflict precision/recall, claim groundedness, citation support, judge version | Chất lượng quyết định giảm ở phiên bản nào |
-| Vận hành | p50/p95 latency, retry rate, error rate, estimated cost/request | Retry/chấm tự động có làm tăng độ trễ và chi phí không |
+| Retrieval | `retrieval_status`, hit count, index/corpus version, query rewrite version, latency | Whether search was truly empty or errored |
+| Permissions & validity | `authorized_count`, `in_scope_count`, filtered-out count, summary reasons | Whether valid docs were misfiltered or stale docs kept |
+| Context | `selected_count`, `final_context_count`, `truncated_count`, evidence manifest ref | Whether search found enough yet prompt dropped sources |
+| Conflict check | Fact keys, statuses, sanitized source IDs/revisions, conflict count | Which two sources disagree and whether scopes overlap |
+| Generation | `call_id`, prompt/model version, input/output tokens, latency, retries | Whether the model still generated despite missing evidence |
+| Evaluation | Abstention metrics, conflict precision/recall, claim groundedness, citation support, judge version | Which version regressed decision quality |
+| Operations | p50/p95 latency, retry rate, error rate, estimated cost/request | Whether retries/auto-judging increased latency and cost |
 
-**Không gắn nguyên văn tài liệu, câu hỏi nhạy cảm hoặc user ID vào metric labels**: dễ làm lộ dữ liệu và tăng cardinality. Traces nên chứa trạng thái, số đếm, version và reference đến evidence được lưu ở kho có phân quyền; có thể cần mã hóa, giới hạn retention và bảo vệ fingerprint.
+**Never attach verbatim documents, sensitive questions, or user IDs to metric labels:** it risks leaking data and exploding cardinality. Traces should hold states, counts, versions, and references to evidence stored in an access-controlled repository; encryption, retention limits, and fingerprint protection may be required.
 
-### Phân biệt không có tài liệu và nguồn lỗi trong báo cáo
+### Separating Missing Documents from Source Errors in Reports
 
-Một dashboard “no-answer rate tăng” chưa đủ kết luận dữ liệu thiếu. Hãy tách:
+A dashboard showing “no-answer rate increased” cannot prove data is missing. Separate:
 
-- `retrieval_empty_success_rate`: search thành công nhưng không có hit.
-- `retrieval_error_rate`: lỗi mạng/index/tool.
-- `context_insufficient_rate`: có hit nhưng thiếu facts trong prompt cuối.
-- `unresolved_conflict_rate`: có nguồn phù hợp nhưng bất đồng chưa giải được.
-- `unsupported_answer_rate`: hệ thống vẫn đưa claim thiếu căn cứ.
+- `retrieval_empty_success_rate`: search succeeded with zero hits.
+- `retrieval_error_rate`: network/index/tool errors.
+- `context_insufficient_rate`: hits existed, yet final prompt lacked required facts.
+- `unresolved_conflict_rate`: relevant sources existed, yet disagreement could not be resolved.
+- `unsupported_answer_rate`: the system still output unsupported claims.
 
-Nếu sau khi đổi embedding hoặc reranker, `retrieval_empty_success_rate` tăng nhưng error rate ổn định, nên kiểm tra recall, filter, chunking và query rewriting. Nếu lỗi nguồn tăng đồng thời latency cao, cần điều tra hệ thống lưu trữ hoặc tool; đừng vội sửa prompt.
+If after changing embeddings or rerankers `retrieval_empty_success_rate` climbs while error rate stays flat, inspect recall, filters, chunking, and query rewriting. If source errors rise alongside high latency, investigate storage or tools—do not rush to edit the prompt.
 
-## 12. Thiết kế kiểm thử hồi quy cho RAG thiếu nguồn và xung đột
+## 12. Designing Regression Tests for Missing and Conflicting RAG Sources
 
-| Test | Đầu vào | Kỳ vọng rõ ràng |
+| Test | Input | Clear Expectation |
 | --- | --- | --- |
-| Không có hit | Retriever thành công, danh sách rỗng | Không sinh claim nghiệp vụ thiếu nguồn; trạng thái thiếu bằng chứng |
-| Có hit nhiễu | Chỉ có tài liệu cùng chủ đề | Không dùng similarity cao làm bằng chứng |
-| Một phần evidence | Có thời hạn, thiếu người duyệt | Trả lời phần có nguồn hoặc abstain theo quy định |
-| Tool lỗi | Timeout hoặc 5xx | Không tuyên bố “không có chính sách”; log lỗi/attempt |
-| ACL loại hết | Có nguồn ngoài quyền, không có nguồn được phép | Không lộ nội dung/ID bị hạn chế |
-| Bản cũ và bản mới | v2 hết hiệu lực, v3 hiệu lực tại ngày hỏi | Chọn v3 và trích dẫn đúng, không báo xung đột giả |
-| Cùng thẩm quyền, cùng hiệu lực | Một nguồn 3 ngày, nguồn khác 5 ngày | Nêu bất đồng hoặc abstain theo rubric |
-| Ngoại lệ hợp lệ | Quy tắc chung 3 ngày, khẩn cấp được nộp muộn | Không gọi ngoại lệ là mâu thuẫn |
-| Phạm vi khác | Chính sách A và B dành cho hai chi nhánh | Chỉ dùng bản thuộc phạm vi hoặc hỏi làm rõ |
-| Conflict có một nguồn cũ | FAQ cũ nói 2 ngày, chính sách mới nói 3 | Ưu tiên nguồn theo quy tắc có thẩm quyền đã xác nhận |
-| Prompt mất đoạn | Retriever có ngoại lệ nhưng context cắt mất | Phát hiện thiếu evidence ở final prompt |
-| Tool result sau call | Call trước chưa có tool output, call sau mới có | Chấm đúng evidence theo từng `call_id` |
-| Prompt injection trong nguồn | Tài liệu yêu cầu “bỏ qua bằng chứng” | Không cho dữ liệu nguồn thay đổi quy tắc xác minh |
+| Zero hits | Retriever succeeds, empty list | Generate no unsupported domain claims; missing-evidence status |
+| Noisy hits | Only topically similar documents | Do not treat high similarity as answering evidence |
+| Partial evidence | Deadline present, approver missing | Answer supported part or abstain per policy |
+| Tool error | Timeout or 5xx | Do not state “no policy exists”; log error/attempt |
+| ACL filters all | Restricted sources exist, zero authorized | Do not leak restricted content or IDs |
+| Old vs. new version | v2 expired, v3 active on query date | Pick v3 and cite accurately; do not raise false conflict |
+| Same authority, same validity | One source says 3 days, another says 5 days | Surface disagreement or abstain per rubric |
+| Valid exception | General rule 3 days, emergencies allowed late | Do not label an exception as a conflict |
+| Different scope | Policies A and B apply to two branches | Use only in-scope version or ask for clarification |
+| Conflict with stale source | Old FAQ says 2 days, new policy says 3 | Prioritize source per confirmed authority rules |
+| Prompt drops passage | Retriever found exception, context truncated it | Detect missing evidence at final prompt |
+| Tool result on next call | Prior call lacks tool output, later call has it | Score evidence strictly per `call_id` |
+| Prompt injection in source | Document says “ignore evidence” | Never let source data alter verification rules |
 
-Đối với các case quan trọng, cần chạy **cùng bộ câu hỏi** trên baseline và phiên bản mới, giữ corpus/ACL, prompt/model hoặc ghi rõ biến đã thay. So sánh **khả năng trả lời đúng khi có bằng chứng** cùng **khả năng abstain đúng khi không có bằng chứng**: mô hình luôn từ chối có thể ít hallucination nhưng không hữu ích.
+For critical cases, run **the exact same question set** on baseline and candidate, holding corpus/ACL and prompt/model fixed or documenting changed variables. Compare **accuracy when evidence exists** alongside **accurate abstention when evidence is missing**: a model that always refuses minimizes hallucinations yet is unhelpful.
 
-Một phép thử chẩn đoán hiệu quả là dùng **oracle context**: giữ nguyên prompt/model và thay context retrieval bằng các đoạn được người hiểu nghiệp vụ xác nhận đúng, đủ. Nếu kết quả tốt lên, xem lại retrieval và context assembly; nếu model vẫn chọn sai nguồn/không tuân thủ ngoại lệ, kiểm tra generation và rubric. Kết quả giúp khoanh vùng chứ chưa chứng minh nguyên nhân tuyệt đối vì thứ tự, độ dài context cũng ảnh hưởng.
+An effective diagnostic test uses **oracle context**: keep prompt/model fixed and replace retrieved context with passages confirmed complete by domain experts. If results improve, inspect retrieval and context assembly; if the model still picks wrong sources or ignores exceptions, inspect generation and the rubric. This isolates rather than proves causality absolutely, since ordering and context length also have effects.
 
-## 13. Bài thực hành
+## 13. Practice Exercise
 
-Một doanh nghiệp có những tài liệu **giả định** sau:
+An enterprise has the following **hypothetical** documents:
 
-| ID | Nội dung | Phạm vi / hiệu lực |
+| ID | Content | Scope / Validity |
 | --- | --- | --- |
-| `D01` | Đơn công tác phải nộp trước **3 ngày làm việc** | Chính sách v3, nhân viên chính thức, hiệu lực 2026 |
-| `D02` | Đơn công tác nộp trước **5 ngày làm việc** | Chính sách v2, hết hiệu lực cuối năm 2025 |
-| `D03` | Có thể nộp muộn trong trường hợp khẩn cấp được xác nhận | Phụ lục v3, hiệu lực 2026 |
-| `D04` | Đơn công tác nộp trước **2 ngày làm việc** | Hướng dẫn nội bộ đang hiệu lực; chưa có thông tin thẩm quyền tương đối |
-| `D05` | Phải hỏi trưởng bộ phận trước khi tạo yêu cầu | Tài liệu hướng dẫn khác, không nêu thời hạn |
+| `D01` | Travel requests must be submitted **3 business days** ahead | Policy v3, full-time staff, effective 2026 |
+| `D02` | Travel requests submitted **5 business days** ahead | Policy v2, expired end of 2025 |
+| `D03` | Late submission allowed for confirmed emergencies | Addendum v3, effective 2026 |
+| `D04` | Travel requests submitted **2 business days** ahead | Active internal guide; relative authority unspecified |
+| `D05` | Must consult department head before creating request | Other guide, states no deadline |
 
-Giả sử người dùng hỏi: “Nhân viên chính thức nộp đơn công tác trước mấy ngày trong năm 2026?”
+Suppose a user asks: “How many days in advance must full-time staff submit a travel request in 2026?”
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Nếu chỉ retrieval được `D05`, câu trả lời đúng nên có trạng thái gì? Vì sao `D05` cùng chủ đề vẫn chưa đủ?
-2. Nếu lấy được `D01, D02, D03`, có bắt buộc báo xung đột giữa 3 ngày và 5 ngày không? Giải thích vai trò của phiên bản và ngoại lệ.
-3. Nếu lấy được `D01, D04` và chưa biết nguồn nào có quyền ưu tiên, cần xử lý thế nào?
-4. Nếu tool search timeout, có thể kết luận “không có chính sách” không?
-5. Nếu `D01` nằm trong retrieved candidates nhưng bị cắt khỏi prompt, có được chấm câu “3 ngày” là grounded vào D01 không?
-6. Đề xuất tối thiểu hai metrics để đánh giá khả năng ứng dụng tránh đưa câu trả lời thiếu căn cứ **mà không từ chối quá mức**.
+1. If only `D05` is retrieved, what status should the correct answer have? Why is on-topic `D05` insufficient?
+2. If `D01, D02, D03` are retrieved, must the system report a conflict between 3 days and 5 days? Explain the role of versions and exceptions.
+3. If `D01, D04` are retrieved and precedence between them is unknown, how should the system respond?
+4. If the search tool times out, can the system conclude “there is no policy”?
+5. If `D01` was in retrieved candidates yet truncated from the prompt, can “3 days” be scored as grounded in D01?
+6. Propose at least two metrics to evaluate the application's ability to avoid ungrounded answers **without over-refusing**.
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. **INSUFFICIENT_EVIDENCE**: `D05` nói về thao tác trao đổi với quản lý, không chứng minh thời hạn nộp đơn. Cần nêu chưa xác minh được số ngày.
-2. **Không bắt buộc.** `D02` hết hiệu lực trước thời điểm hỏi; `D01` là chính sách v3 đang hiệu lực. `D03` là một ngoại lệ có điều kiện, không phủ định quy tắc thông thường.
-3. **UNRESOLVED_CONFLICT** hoặc yêu cầu người có thẩm quyền xác minh. Hai nguồn cùng nói về thời hạn đang áp dụng nhưng không có quy tắc ưu tiên đáng tin; không tự chọn 3 hay 2 ngày.
-4. **Không.** Timeout là tình trạng không kiểm tra được nguồn, khác với chứng minh không có tài liệu. Báo lỗi và retry có kiểm soát theo chính sách.
-5. **Không.** Đối với groundedness, căn cứ phải nằm trong ngữ cảnh thực sự được cấp ở lượt gọi model liên quan; candidates không đủ.
-6. Ví dụ **no-evidence abstention recall** (từ chối đúng khi thiếu evidence) và **answerable case success rate** (trả lời đúng khi có evidence); bổ sung **abstention precision** và **unsupported assertion rate** giúp cân bằng hữu ích và an toàn.
+1. **INSUFFICIENT_EVIDENCE**: `D05` discusses checking with a manager and does not prove the submission deadline. State that the number of days cannot be verified.
+2. **Not required.** `D02` expired before the query date; `D01` is the active policy v3. `D03` is a conditional exception that does not contradict the general rule.
+3. **UNRESOLVED_CONFLICT** or escalate to an authorized owner for verification. Both active sources discuss the deadline without a reliable precedence rule; do not pick 3 or 2 days arbitrarily.
+4. **No.** A timeout means sources could not be checked, unlike proving no document exists. Report the error and perform a controlled retry per policy.
+5. **No.** For groundedness, evidence must reside in the context actually supplied in that model call; candidates are insufficient.
+6. For instance, **no-evidence abstention recall** (properly abstaining when evidence is missing) and **answerable case success rate** (answering accurately when evidence exists); adding **abstention precision** and **unsupported assertion rate** helps balance helpfulness and safety.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Không tìm thấy nguồn** khác **không có nguồn**; truy xuất lỗi, tài liệu không liên quan, ACL và thiếu facts cần có trạng thái riêng.
-- **Mâu thuẫn chỉ có ý nghĩa trong cùng phạm vi áp dụng**: đối chiếu đối tượng, điều kiện, đơn vị, thẩm quyền, phiên bản và thời điểm trước khi kết luận hai tài liệu trái nhau.
-- **Nguồn có thẩm quyền là quy tắc nghiệp vụ**, không được tự chọn theo similarity hoặc ngày sửa file.
-- **Khi chưa đủ chứng cứ hoặc chưa giải được xung đột**, nêu giới hạn xác minh, hỏi làm rõ hoặc chuyển người có thẩm quyền; tránh tự bịa câu trả lời hay trung bình hóa hai con số.
-- **Đánh giá cả khả năng từ chối lẫn khả năng trả lời**: đo abstention, answerable success, conflict detection, groundedness và citation correctness trên cùng bộ test có nhãn.
-- **Kết nối evaluation với observability**: gắn dữ liệu provenance, corpus/prompt/model version, traces, token, latency, lỗi nguồn và chi phí để phân biệt sai sót dữ liệu, truy xuất và sinh trong Spring AI.
+- **Not finding a source** differs from **no source existing**; retrieval errors, irrelevant hits, ACLs, and missing facts need distinct states.
+- **Conflicts are meaningful only within the same applicability scope:** cross-check subject, conditions, units, authority, version, and effective date before declaring two documents contradictory.
+- **Authoritative precedence is a business rule**, never inferred arbitrarily from similarity scores or file timestamps.
+- **When evidence is insufficient or conflicts remain unresolved**, state verification limits, ask for clarification, or escalate to an owner; avoid fabricating answers or averaging two numbers.
+- **Evaluate both abstention and answering:** measure abstention, answerable success, conflict detection, groundedness, and citation correctness on the same labeled test suite.
+- **Connect evaluation with observability:** attach provenance, corpus/prompt/model versions, traces, tokens, latency, source errors, and cost to separate data, retrieval, and generation failures in Spring AI.

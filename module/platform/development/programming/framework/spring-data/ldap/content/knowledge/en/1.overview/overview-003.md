@@ -1,49 +1,49 @@
-# Phân biệt giao thức LDAP, máy chủ thư mục và cơ sở dữ liệu quan hệ
+# Distinguishing the LDAP Protocol, Directory Servers, and Relational Databases
 
-> **Chương:** Tổng quan  
-> **Module:** SPRING_DATA_LDAP — sử dụng Spring Data LDAP repository và Spring LDAP để truy cập directory, ánh xạ entry phân cấp thành đối tượng Java, tìm kiếm, CRUD và kiểm thử an toàn.
+> **Chapter:** Overview  
+> **Module:** SPRING_DATA_LDAP — using Spring Data LDAP repositories and Spring LDAP to access directories, map hierarchical entries to Java objects, search, perform CRUD, and test safely.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Kết thúc bài này, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Giải thích vì sao **LDAP là một giao thức**, còn **directory server là hệ thống triển khai dịch vụ thư mục**; không nhầm cả hai với cơ sở dữ liệu quan hệ (RDBMS).
-2. Đọc một cây LDAP gồm **DN, RDN, entry, attribute, objectClass** và mô tả điểm khác biệt với bảng, hàng, cột, khóa của SQL.
-3. So sánh các thao tác **bind, search, add, modify, delete, ModifyDN** của LDAP với xác thực và các thao tác SQL.
-4. Hiểu Spring Data LDAP repository và Spring LDAP `LdapTemplate` sử dụng LDAP như thế nào, gồm giới hạn truy vấn, phân trang, bộ lọc và giao dịch.
-5. Chọn directory hay RDBMS dựa trên bài toán danh tính, phân quyền, tra cứu tổ chức, giao dịch nghiệp vụ và yêu cầu bảo mật.
+1. Explain why **LDAP is a protocol**, while a **directory server is a system implementing a directory service**; avoid confusing either with a relational database management system (RDBMS).
+2. Read an LDAP tree consisting of **DN, RDN, entry, attribute, and objectClass**, and describe how it differs from SQL tables, rows, columns, and keys.
+3. Compare LDAP operations (**bind, search, add, modify, delete, ModifyDN**) with authentication and SQL operations.
+4. Understand how Spring Data LDAP repositories and Spring LDAP `LdapTemplate` use LDAP, including query limits, paging, filters, and transactions.
+5. Choose between a directory and an RDBMS based on identity, authorization, organizational lookup, business transactions, and security requirements.
 
-## 1. Ba khái niệm khác nhau
+## 1. Three Different Concepts
 
-Một ứng dụng muốn tìm nhân viên có `uid=linh` có thể gửi truy vấn LDAP tới một máy chủ thư mục. Máy chủ thực thi truy vấn đó trên dữ liệu entry mà nó quản lý, sau đó trả kết quả. Cũng là dữ liệu người dùng, nhưng nếu ứng dụng dùng bảng `users` của PostgreSQL thì nó thực thi SQL trên RDBMS.
+An application that wants to find an employee with `uid=linh` can send an LDAP query to a directory server. The server executes that query against the entry data it manages and returns the result. With the same user data, if the application uses a `users` table in PostgreSQL, it executes SQL on an RDBMS.
 
-| Khái niệm | Bản chất | Vai trò | Ví dụ |
+| Concept | Nature | Role | Example |
 | --- | --- | --- | --- |
-| **LDAP (Lightweight Directory Access Protocol)** | **Giao thức** truy cập và thao tác dịch vụ thư mục | Xác định thông điệp và cách client yêu cầu bind, search, add, modify, delete… | LDAPv3 (RFC 4511), LDAP search filter (RFC 4515) |
-| **Directory server / dịch vụ thư mục** | **Phần mềm và dịch vụ** quản lý entry, cây tên, schema và quyền | Nhận yêu cầu LDAP, kiểm tra quyền/schema, tìm kiếm và lưu dữ liệu | OpenLDAP, 389 Directory Server, Microsoft Active Directory Domain Services |
-| **RDBMS (Relational Database Management System)** | **Hệ quản trị dữ liệu quan hệ** | Quản lý bảng, khóa, truy vấn SQL và giao dịch | PostgreSQL, MySQL, Oracle Database, Microsoft SQL Server |
+| **LDAP (Lightweight Directory Access Protocol)** | **Protocol** for accessing and operating on a directory service | Defines messages and how clients request bind, search, add, modify, delete, etc. | LDAPv3 (RFC 4511), LDAP search filters (RFC 4515) |
+| **Directory server / directory service** | **Software and service** managing entries, naming trees, schemas, and permissions | Receives LDAP requests, enforces permissions/schemas, searches, and stores data | OpenLDAP, 389 Directory Server, Microsoft Active Directory Domain Services |
+| **RDBMS (Relational Database Management System)** | **Relational database management system** | Manages tables, keys, SQL queries, and transactions | PostgreSQL, MySQL, Oracle Database, Microsoft SQL Server |
 
-**LDAP không phải là tên một hệ quản trị cơ sở dữ liệu.** Máy chủ LDAP có thể lưu dữ liệu trên backend riêng và có bộ chỉ mục; từ “directory” cũng là một dạng cơ sở dữ liệu theo nghĩa rộng. Điểm phân biệt ở đây là **giao thức LDAP và mô hình entry phân cấp** so với **mô hình quan hệ và SQL**. RFC LDAP không bắt buộc một sản phẩm phải dùng một công nghệ lưu trữ vật lý cụ thể.
+**LDAP is not the name of a database management system.** An LDAP server may store data on its own backend and maintain indexes; the term "directory" is also a type of database in a broad sense. The key distinction here is the **LDAP protocol and hierarchical entry model** versus the **relational model and SQL**. LDAP RFCs do not mandate that a product use a specific physical storage technology.
 
-Một máy chủ thư mục có thể hỗ trợ nhiều giao thức: ví dụ **Active Directory Domain Services (AD DS)** phục vụ truy vấn danh bạ qua LDAP và hỗ trợ Kerberos cùng các thành phần khác cho xác thực Windows. **Active Directory không đồng nghĩa với LDAP**; LDAP chỉ là một trong các giao thức mà dịch vụ đó sử dụng.
+A directory server can support multiple protocols: for example, **Active Directory Domain Services (AD DS)** serves directory lookups over LDAP while supporting Kerberos and other components for Windows authentication. **Active Directory is not synonymous with LDAP**; LDAP is just one of the protocols that service uses.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Java"] --> B["Spring Data LDAP / LdapTemplate"]
+    A["Java Application"] --> B["Spring Data LDAP / LdapTemplate"]
     B -->|"LDAPv3: bind, search, modify..."| C["Directory server"]
     C --> D["Entries + DIT + schema + ACL"]
     A --> E["JDBC / JPA / SQL"]
     E -->|"SQL"| F["RDBMS"]
-    F --> G["Bảng + hàng + khóa + transaction"]
+    F --> G["Tables + rows + keys + transactions"]
 ```
 
-Cùng một ứng dụng **có thể dùng cả hai hệ thống**: directory phục vụ tài khoản, nhóm và cấu trúc tổ chức; RDBMS phục vụ đơn hàng, thanh toán và dữ liệu nghiệp vụ.
+The same application **can use both systems**: the directory serves accounts, groups, and organizational structures; the RDBMS serves orders, payments, and business data.
 
-## 2. LDAP tổ chức dữ liệu ra sao?
+## 2. How Does LDAP Organize Data?
 
-Đơn vị dữ liệu cơ bản của directory là **entry**, gồm một **Distinguished Name (DN)** và tập các thuộc tính (*attributes*) với một hoặc nhiều giá trị.
+The fundamental unit of data in a directory is an **entry**, consisting of a **Distinguished Name (DN)** and a set of **attributes** with one or more values.
 
-Ví dụ trong một directory thử nghiệm:
+Example in a test directory:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -58,16 +58,16 @@ mail: linh@example.org
 telephoneNumber: +84 28 0000 0001
 ```
 
-Các khái niệm quan trọng:
+Key concepts:
 
-- **DN**: `uid=linh,ou=people,dc=example,dc=org` định danh entry trong cây, bằng cách ghép các **RDN** theo đường từ entry lên gốc.
-- **RDN (Relative Distinguished Name)**: `uid=linh` là tên của entry so với entry cha. DN xác định vị trí của entry trong directory; nếu chuyển hoặc đổi tên entry, DN có thể thay đổi.
-- **DIT (Directory Information Tree)**: cấu trúc cây được tạo từ các DN cha/con; khác với các bảng quan hệ được nối bằng khóa.
-- **Attribute**: `cn`, `sn`, `uid`, `mail`, `telephoneNumber`. Một thuộc tính có thể đa trị nếu schema cho phép (ví dụ nhiều `telephoneNumber`).
-- **`objectClass` và schema**: quy định entry thuộc loại nào, thuộc tính nào bắt buộc (`MUST`), thuộc tính nào được phép (`MAY`), kiểu giá trị và quy tắc so khớp. Với chuỗi `inetOrgPerson` chuẩn, `cn` và `sn` là bắt buộc vì kế thừa từ `person`.
-- **ACL (Access Control List)/policy**: server xác định danh tính bind nào được xem, sửa hoặc xóa entry/attribute. Có schema hợp lệ chưa chắc đã có quyền ghi.
+- **DN**: `uid=linh,ou=people,dc=example,dc=org` identifies the entry in the tree by concatenating **RDNs** along the path from the entry up to the root.
+- **RDN (Relative Distinguished Name)**: `uid=linh` is the name of the entry relative to its parent entry. The DN determines the entry's position in the directory; if the entry is moved or renamed, its DN can change.
+- **DIT (Directory Information Tree)**: the tree structure formed by parent/child DNs, distinct from relational tables joined by keys.
+- **Attribute**: `cn`, `sn`, `uid`, `mail`, `telephoneNumber`. An attribute can be multi-valued if the schema permits (for example, multiple `telephoneNumber` values).
+- **`objectClass` and schema**: specify what kind of entry it is, which attributes are required (`MUST`), which are allowed (`MAY`), value syntaxes, and matching rules. In the standard `inetOrgPerson` chain, `cn` and `sn` are mandatory due to inheritance from `person`.
+- **ACL (Access Control List)/policy**: the server determines which bind identity can view, modify, or delete entries/attributes. Having a valid schema does not automatically mean you have write permissions.
 
-Cây LDAP minh họa:
+Illustrative LDAP tree:
 
 ```text
 dc=example,dc=org
@@ -78,17 +78,17 @@ dc=example,dc=org
     └── cn=developers
 ```
 
-DN của `uid=linh` đọc từ lá lên gốc là `uid=linh,ou=people,dc=example,dc=org`. Một entry nhóm có thể dùng thuộc tính `member` chứa DN của thành viên; đó là **tham chiếu bằng giá trị DN**, không phải một foreign key được RDBMS thực thi với toàn bộ semantics của quan hệ SQL.
+The DN of `uid=linh`, read from leaf to root, is `uid=linh,ou=people,dc=example,dc=org`. A group entry may use a `member` attribute containing member DNs; that is a **reference by DN value**, not a foreign key enforced by an RDBMS with full SQL relational semantics.
 
-### DN có phải primary key không?
+### Is a DN a Primary Key?
 
-DN có tác dụng **định danh duy nhất trong phạm vi cây/tên của directory**, nên có phần giống primary key. Tuy nhiên, DN chứa thông tin vị trí và **có thể đổi khi rename/move** qua `ModifyDN`. Nếu hệ thống khác cần khóa lâu dài để liên kết người dùng, ưu tiên một định danh ổn định đã được directory của bạn hỗ trợ (ví dụ một thuộc tính mã nhân viên bất biến theo quy định hoặc identifier chuyên dụng), và đừng giả định `uid` hay `mail` tự nhiên luôn bất biến, duy nhất trên mọi directory.
+A DN serves to **uniquely identify an entry within the directory's tree/namespace**, so it is somewhat similar to a primary key. However, a DN encodes location and **can change upon rename/move** via `ModifyDN`. If external systems need a long-lived key to link users, prefer a stable identifier supported by your directory (for example, an immutable employee ID attribute per organizational policy or a dedicated identifier), and do not assume `uid` or `mail` is inherently immutable and unique across every directory.
 
-Tài liệu nền tảng: [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html).
+Foundational reference: [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html).
 
-## 3. RDBMS mô hình hóa cùng dữ liệu như thế nào?
+## 3. How Does an RDBMS Model the Same Data?
 
-Cùng dữ liệu nhân viên có thể nằm ở bảng `employees`:
+The same employee data could reside in an `employees` table:
 
 ```sql
 CREATE TABLE employees (
@@ -107,27 +107,27 @@ FROM employees
 WHERE username = 'linh';
 ```
 
-Mô hình này có **bảng, hàng, cột, primary key, unique constraint, foreign key**, truy vấn `JOIN` và transaction. Nếu nhân viên thuộc nhiều phòng ban, có thể tạo bảng `departments` và bảng quan hệ để liên kết. RDBMS xử lý dữ liệu theo khóa và ràng buộc do schema quan hệ khai báo, không bắt buộc tổ chức mọi đối tượng trong cây DN.
+This model has **tables, rows, columns, primary keys, unique constraints, foreign keys**, `JOIN` queries, and transactions. If an employee belongs to multiple departments, you can create a `departments` table and a join table to link them. An RDBMS processes data using keys and constraints declared by a relational schema, without requiring every object to live inside a DN tree.
 
-### Bảng đối chiếu LDAP và SQL
+### Comparison Table: LDAP vs. SQL
 
-| Câu hỏi | LDAP directory | RDBMS |
+| Question | LDAP Directory | RDBMS |
 | --- | --- | --- |
-| Một đối tượng dữ liệu được biểu diễn bằng gì? | **Entry** có DN và các attribute | **Row** trong table |
-| Nhận diện đối tượng như thế nào? | **DN** và các thuộc tính định danh | Primary key / unique key |
-| Quan hệ phân cấp? | **DIT** với DN cha/con | Foreign key, self-reference, bảng cây, recursive query |
-| Schema kiểm tra gì? | `objectClass`, `MUST`/`MAY`, attribute syntax, naming constraints | Kiểu cột, `NOT NULL`, `CHECK`, unique, foreign key |
-| Truy vấn bằng gì? | LDAP **search base + scope + filter** | SQL `SELECT`, `WHERE`, `JOIN`, `GROUP BY` |
-| Nhiều giá trị trong một thuộc tính? | Một attribute có thể **đa trị** | Thường chuẩn hóa bằng bảng liên kết hoặc loại dữ liệu riêng |
-| Tìm nhiều cấp của cây? | `SUBTREE` scope | Recursive SQL / tree schema / joins |
-| Transaction đa đối tượng? | LDAP chuẩn **không bảo đảm ACID xuyên nhiều entry** | RDBMS thường hỗ trợ transaction ACID giữa nhiều row/table |
-| Mạnh ở bài toán nào? | Tra cứu tài khoản, nhóm, tổ chức, nhận dạng entry | Giao dịch nghiệp vụ, quan hệ phức tạp, báo cáo/aggregation |
+| How is a data object represented? | An **entry** with a DN and attributes | A **row** in a table |
+| How is an object identified? | **DN** and identifying attributes | Primary key / unique key |
+| Hierarchical relationships? | **DIT** with parent/child DNs | Foreign keys, self-references, tree tables, recursive queries |
+| What does the schema check? | `objectClass`, `MUST`/`MAY`, attribute syntax, naming constraints | Column types, `NOT NULL`, `CHECK`, unique, foreign keys |
+| How is it queried? | LDAP **search base + scope + filter** | SQL `SELECT`, `WHERE`, `JOIN`, `GROUP BY` |
+| Multiple values in one attribute? | An attribute can be **multi-valued** | Usually normalized via join tables or specialized data types |
+| Searching multiple tree levels? | `SUBTREE` scope | Recursive SQL / tree schemas / joins |
+| Multi-object transactions? | Standard LDAP **does not guarantee ACID across multiple entries** | RDBMS typically supports ACID transactions across multiple rows/tables |
+| Where does it excel? | Looking up accounts, groups, organizations, entry identities | Business transactions, complex relationships, reporting/aggregation |
 
-Các so sánh phản ánh **khả năng được giao thức và mô hình cung cấp**, không khẳng định mọi directory luôn nhanh hơn mọi RDBMS cho mọi phép đọc. Hiệu năng thực tế phụ thuộc chỉ mục, filter, kích thước directory, mạng, cấu hình server và ứng dụng.
+These comparisons reflect **capabilities provided by the protocols and models**, not a claim that every directory is always faster than every RDBMS for every read. Actual performance depends on indexes, filters, directory size, networking, server configuration, and application design.
 
-## 4. Truy vấn LDAP: base DN, scope và filter thay cho SQL
+## 4. LDAP Queries: Base DN, Scope, and Filter Instead of SQL
 
-Với SQL, ta thường viết:
+In SQL, we typically write:
 
 ```sql
 SELECT *
@@ -135,25 +135,25 @@ FROM employees
 WHERE username = 'linh';
 ```
 
-Với LDAP, truy vấn có ít nhất ba thành phần:
+In LDAP, a query has at least three components:
 
-1. **Base DN**: vị trí bắt đầu tìm, ví dụ `ou=people,dc=example,dc=org`.
-2. **Search scope**: phạm vi duyệt trong cây, gồm `BASE` (chỉ entry base), `ONELEVEL` (các entry con trực tiếp) và `SUBTREE` (base cùng toàn bộ hậu duệ).
-3. **Filter**: điều kiện so khớp, ví dụ `(&(objectClass=inetOrgPerson)(uid=linh))`.
+1. **Base DN**: where to start searching, e.g., `ou=people,dc=example,dc=org`.
+2. **Search scope**: how far to traverse the tree, consisting of `BASE` (only the base entry), `ONELEVEL` (immediate child entries), and `SUBTREE` (the base and all descendants).
+3. **Filter**: matching condition, e.g., `(&(objectClass=inetOrgPerson)(uid=linh))`.
 
-Ví dụ filter LDAP:
+LDAP filter examples:
 
-| Mục đích | Filter |
+| Purpose | Filter |
 | --- | --- |
-| Tài khoản có `uid=linh` | `(uid=linh)` |
-| Người dùng thuộc lớp `inetOrgPerson` và có `uid=linh` | `(&(objectClass=inetOrgPerson)(uid=linh))` |
-| Entry có thuộc tính `mail` | `(mail=*)` |
-| `sn=Nguyen` hoặc `sn=Tran` | `(\|(sn=Nguyen)(sn=Tran))` |
-| Không phải nhóm `groupOfNames` | `(!(objectClass=groupOfNames))` |
+| Account with `uid=linh` | `(uid=linh)` |
+| User of class `inetOrgPerson` with `uid=linh` | `(&(objectClass=inetOrgPerson)(uid=linh))` |
+| Entries having a `mail` attribute | `(mail=*)` |
+| `sn=Nguyen` or `sn=Tran` | `(\|(sn=Nguyen)(sn=Tran))` |
+| Not a `groupOfNames` group | `(!(objectClass=groupOfNames))` |
 
-Ở LDAP filter, `&` là **AND**, `|` là **OR**, `!` là **NOT**. Bộ so khớp không đơn giản là dấu `=` của SQL: schema định nghĩa các **matching rules**, nên việc phân biệt chữ hoa/thường, chuẩn hóa Unicode hay so sánh giá trị tùy loại thuộc tính. LDAP filter không có cú pháp `JOIN` để trả kết quả kết hợp từ nhiều tập entity như SQL.
+In LDAP filters, `&` is **AND**, `|` is **OR**, and `!` is **NOT**. Matching is not simply SQL's `=`: the schema defines **matching rules**, so case sensitivity, Unicode normalization, and value comparisons depend on the attribute type. LDAP filters do not have a `JOIN` syntax to return combined results across multiple entity sets like SQL.
 
-Ví dụ câu lệnh dùng `ldapsearch` cho OpenLDAP client (môi trường thử nghiệm):
+Example command using `ldapsearch` for the OpenLDAP client (test environment):
 
 ```bash
 ldapsearch -x \
@@ -164,61 +164,61 @@ ldapsearch -x \
   dn uid cn sn mail
 ```
 
-Nếu server yêu cầu bind, thêm tùy chọn danh tính và nhập mật khẩu an toàn như `-D ... -W`; trên production dùng LDAPS/StartTLS và xác thực chứng chỉ. **Bí mật bind không nằm trong filter** và không được hardcode vào lệnh/script được chia sẻ.
+If the server requires binding, add identity options and enter the password securely, such as `-D ... -W`; in production, use LDAPS/StartTLS and verify certificates. **Bind secrets do not belong in filters** and must never be hardcoded into shared commands/scripts.
 
-### Tìm kiếm theo scope khác giới hạn kết quả
+### Search Scope vs. Result Limits
 
-- `SUBTREE` mở rộng **độ sâu** tìm kiếm; nó không đồng nghĩa trả tất cả entry không giới hạn.
-- `countLimit` giới hạn **số kết quả** một search trả về, nhưng không cung cấp vị trí “trang tiếp”.
-- Phân trang LDAP theo **RFC 2696 Simple Paged Results Control** dùng cookie do server cấp để tiếp tục theo từng đợt. Không thể tự suy cookie thành offset SQL.
-- Tính năng paging/sorting **không được Spring Data LDAP `LdapRepository` hỗ trợ như `Pageable` của JPA**; khi cần kiểm soát paging của LDAP server, dùng `LdapTemplate` cùng control tương ứng nếu server hỗ trợ.
+- `SUBTREE` expands search **depth**; it does not mean returning all entries without limits.
+- `countLimit` caps the **number of results** returned by a single search, but does not provide a "next page" position.
+- LDAP paging per **RFC 2696 Simple Paged Results Control** uses a server-issued cookie to continue in batches. You cannot treat that cookie as a SQL offset.
+- Spring Data JPA-style paging/sorting **is not supported by Spring Data LDAP `LdapRepository` like `Pageable`**; when you need LDAP server paging control, use `LdapTemplate` with the appropriate control if supported by the server.
 
-## 5. LDAP có thể ghi dữ liệu, nhưng cơ chế khác SQL
+## 5. LDAP Can Write Data, but the Mechanism Differs from SQL
 
-LDAPv3 định nghĩa nhiều loại request, không chỉ tìm kiếm:
+LDAPv3 defines multiple request types, not just search:
 
-| LDAP operation | Ý nghĩa | Phép SQL có mục đích gần giống |
+| LDAP Operation | Meaning | Closest SQL Operation by Purpose |
 | --- | --- | --- |
-| `Bind` | Thiết lập danh tính xác thực cho LDAP connection | Gần với xác thực kết nối DB, **không phải SQL DML** |
-| `Search` | Tìm entry bằng base DN, scope, filter và attributes | `SELECT ... WHERE ...` |
-| `Compare` | Yêu cầu server kiểm tra entry có giá trị attribute cho trước không | Phép kiểm tra điều kiện trên row |
-| `Add` | Tạo một entry mới tại DN, phải thỏa schema | `INSERT` |
-| `Modify` | Thêm/xóa/thay giá trị attribute của một entry | `UPDATE` |
-| `Delete` | Xóa entry tại DN (bị giới hạn bởi quan hệ cha/con và quyền) | `DELETE` |
-| `ModifyDN` | Đổi RDN hoặc chuyển entry trong DIT | Đổi định danh hoặc chuyển node cây, không tương đương một câu SQL đơn lẻ |
-| `Unbind` | Kết thúc phiên giao thức | Đóng kết nối ở mức client |
+| `Bind` | Establishes an authenticated identity for the LDAP connection | Similar to DB connection authentication, **not SQL DML** |
+| `Search` | Finds entries using base DN, scope, filter, and attributes | `SELECT ... WHERE ...` |
+| `Compare` | Asks the server whether an entry has a given attribute value | Row condition check |
+| `Add` | Creates a new entry at a DN, subject to schema validation | `INSERT` |
+| `Modify` | Adds/removes/replaces attribute values on a single entry | `UPDATE` |
+| `Delete` | Deletes an entry at a DN (constrained by parent/child relationships and permissions) | `DELETE` |
+| `ModifyDN` | Renames the RDN or moves an entry within the DIT | Changing identifier or moving a tree node; no single SQL statement equivalent |
+| `Unbind` | Ends the protocol session | Closing the connection at the client level |
 
-**Bind không đồng nghĩa đọc/ghi tài khoản.** Một client có thể bind thành công nhưng không có quyền đọc thuộc tính như `mail` hoặc ghi `member`; authorization được áp dụng riêng. `Bind` còn có nhiều phương thức (ví dụ simple bind và SASL) tùy server/client.
+**Bind does not equate to read/write permission on accounts.** A client can bind successfully yet lack permission to read an attribute like `mail` or write `member`; authorization is enforced separately. `Bind` also has multiple mechanisms (such as simple bind and SASL) depending on server and client.
 
-### LDAP có transaction không?
+### Does LDAP Have Transactions?
 
-LDAP `Modify` áp dụng các thay đổi trong **một request trên một entry** theo yêu cầu nguyên tử của giao thức: nếu một phần sửa đổi không hợp lệ, server không thực hiện dở dang các thay đổi đó. Nhưng LDAP chuẩn **không cung cấp giao dịch ACID đa entry tương đương** `BEGIN; UPDATE...; UPDATE...; COMMIT;` của RDBMS.
+LDAP `Modify` applies changes within **a single request on a single entry** atomically as required by the protocol: if any modification fails validation, the server does not apply partial changes. However, standard LDAP **does not provide multi-entry ACID transactions equivalent to** an RDBMS's `BEGIN; UPDATE...; UPDATE...; COMMIT;`.
 
-Một số directory có cơ chế transaction hoặc thay đổi hàng loạt riêng của sản phẩm, nhưng không được coi là tính năng phổ quát của LDAP. Vì vậy, nếu cần tạo đồng thời tài khoản, đơn hàng, hóa đơn và bảo đảm **tất cả thành công hoặc tất cả rollback**, RDBMS thường là nơi phù hợp hơn cho dữ liệu nghiệp vụ đó.
+Some directories offer product-specific transaction or batch-change mechanisms, but these should not be assumed as universal LDAP features. Therefore, if you need to create an account, an order, and an invoice simultaneously and guarantee **all succeed or all roll back**, an RDBMS is typically the better place for that business data.
 
-**Ví dụ:** khi nhân viên đổi phòng ban, thao tác đổi group membership và cập nhật hồ sơ ở các entry LDAP khác nhau có thể thành công từng phần nếu một bước gặp lỗi. Ứng dụng cần kiểm tra kết quả, thiết kế retry/idempotency hoặc cơ chế phối hợp phù hợp; đừng giả định một `@Transactional` JPA sẽ tự quản lý mọi thay đổi LDAP.
+**Example:** when an employee changes departments, updating group membership and updating the profile across different LDAP entries can partially succeed if one step fails. The application must inspect results and design retries/idempotency or an appropriate coordination strategy; do not assume a JPA `@Transactional` will automatically manage LDAP changes.
 
-Nguồn: [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511.html).
+Reference: [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511.html).
 
-## 6. Spring Data LDAP nằm ở đâu?
+## 6. Where Does Spring Data LDAP Fit?
 
-Trong ứng dụng Spring, nên phân biệt rõ ba lớp:
+In a Spring application, it is helpful to distinguish three layers clearly:
 
-- **Spring Boot**: quản lý dependency, cấu hình bean và môi trường runtime, có thể tạo `ContextSource`/`LdapTemplate` khi classpath và cấu hình phù hợp.
-- **Spring LDAP**: cung cấp `LdapTemplate`, `ContextSource`, query builder, xử lý DN và LDAP controls.
-- **Spring Data LDAP**: kết hợp **Object-Directory Mapping (ODM)** với mô hình **repository** để thao tác entry dưới dạng đối tượng Java.
+- **Spring Boot**: manages dependencies, bean configuration, and the runtime environment, and can auto-configure `ContextSource`/`LdapTemplate` when classpath and properties match.
+- **Spring LDAP**: provides `LdapTemplate`, `ContextSource`, the query builder, DN handling, and LDAP controls.
+- **Spring Data LDAP**: combines **Object-Directory Mapping (ODM)** with the **repository** model to work with entries as Java objects.
 
 ```mermaid
 flowchart TD
-  A["Service Java"] --> B["LdapRepository<Person>"]
+  A["Java Service"] --> B["LdapRepository<Person>"]
   A --> C["LdapTemplate"]
   B --> D["Spring LDAP: ODM + LdapTemplate"]
   C --> D
-  D --> E["ContextSource: kết nối/bind"]
+  D --> E["ContextSource: connection/bind"]
   E --> F["Directory server"]
 ```
 
-Một dependency Maven thông dụng trong dự án Spring Boot dùng parent/BOM:
+A common Maven dependency in a Spring Boot project using a parent/BOM:
 
 ```xml
 <dependency>
@@ -227,9 +227,9 @@ Một dependency Maven thông dụng trong dự án Spring Boot dùng parent/BOM
 </dependency>
 ```
 
-Không tự ghép version Spring Boot/Spring Data LDAP/Spring LDAP khác major version khi Boot đã quản lý dependency. Lấy phiên bản thực tế từ BOM và dependency tree của dự án.
+Do not manually mix incompatible major versions of Spring Boot/Spring Data LDAP/Spring LDAP when Boot already manages dependencies. Obtain the actual versions from your project's BOM and dependency tree.
 
-Ví dụ `application.yml` cho directory test:
+Example `application.yml` for a test directory:
 
 ```yaml
 spring:
@@ -240,11 +240,11 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Mật khẩu được lấy từ biến môi trường, không commit trong mã nguồn. `localhost` chỉ dùng cho môi trường có directory test cục bộ; khi kết nối từ container, hostname cần phù hợp mạng giữa container/app và LDAP server.
+Passwords are sourced from environment variables, never committed to source control. `localhost` is only for environments running a local test directory; when connecting from containers, the hostname must match the network between the container/app and the LDAP server.
 
-### ODM entity ánh xạ entry LDAP
+### ODM Entity Mapping an LDAP Entry
 
-Với DN `uid=linh,ou=people,dc=example,dc=org` và base cấu hình `dc=example,dc=org`:
+Given DN `uid=linh,ou=people,dc=example,dc=org` and configured base `dc=example,dc=org`:
 
 ```java
 import javax.naming.Name;
@@ -260,7 +260,7 @@ import org.springframework.ldap.odm.annotations.Id;
 public class DirectoryPerson {
 
     @Id
-    private Name dn;  // DN của entry
+    private Name dn;  // Entry's DN
 
     @Attribute(name = "uid")
     private String uid;
@@ -289,14 +289,14 @@ public class DirectoryPerson {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Entry` xác định các lớp của entry và base DN tương đối. Với schema `inetOrgPerson`, `cn` và `sn` bắt buộc theo lớp `person` kế thừa.
-- `@Id` là annotation **Spring LDAP ODM** và có kiểu `javax.naming.Name`. Không nhầm với `jakarta.persistence.Id` hoặc `org.springframework.data.annotation.Id`.
-- `@Attribute(name="cn")` ánh xạ field Java `fullName` sang thuộc tính LDAP `cn`.
-- Có thể dùng `@Transient` với field chỉ để hiển thị UI, tránh ghi một tên thuộc tính không được schema cho phép.
+- `@Entry` specifies the entry's object classes and relative base DN. Under the `inetOrgPerson` schema, `cn` and `sn` are mandatory due to the inherited `person` class.
+- `@Id` is a **Spring LDAP ODM** annotation and uses type `javax.naming.Name`. Do not confuse it with `jakarta.persistence.Id` or `org.springframework.data.annotation.Id`.
+- `@Attribute(name="cn")` maps the Java field `fullName` to the LDAP attribute `cn`.
+- You can use `@Transient` on fields meant solely for UI display, avoiding attempts to write an attribute name not permitted by the schema.
 
-### Repository truy vấn như một interface Java
+### Querying with a Repository Like a Java Interface
 
 ```java
 import org.springframework.data.ldap.repository.LdapRepository;
@@ -308,7 +308,7 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Dùng trong service:
+Using it in a service:
 
 ```java
 DirectoryPerson person = personRepository.findByUid("linh");
@@ -317,15 +317,15 @@ if (person != null) {
 }
 ```
 
-`LdapRepository<T>` có **một** type parameter entity vì ID LDAP có kiểu `Name`. Spring Data LDAP hỗ trợ CRUD và các query method được module hỗ trợ; nó **không trở thành JPA** chỉ vì cùng mô hình repository. Ví dụ `Page<T> findBy...(Pageable pageable)` theo Spring Data JPA không mặc nhiên có ý nghĩa với LDAP repository.
+`LdapRepository<T>` takes **one** entity type parameter because the LDAP ID type is `Name`. Spring Data LDAP supports CRUD and module-supported query methods; it **does not become JPA** merely by sharing the repository abstraction. For example, `Page<T> findBy...(Pageable pageable)` from Spring Data JPA does not carry automatic meaning in an LDAP repository.
 
-Để tạo mới bằng repository cần thiết kế trạng thái **new/existing** và DN chính xác; nếu ứng dụng cần quy định tường minh việc tạo entry, Spring LDAP `LdapTemplate.bind(...)` là API thích hợp. Với LDAP, server kiểm tra cả DN tồn tại, schema `objectClass` và quyền ghi.
+To create entries via a repository, you must manage **new/existing** state and exact DNs properly; if the application needs explicit entry creation control, Spring LDAP's `LdapTemplate.bind(...)` is an appropriate API. With LDAP, the server validates DN existence, `objectClass` schema rules, and write permissions.
 
-## 7. Lúc nào dùng `LdapTemplate` thay vì repository?
+## 7. When to Use `LdapTemplate` Instead of a Repository?
 
-`LdapTemplate` thích hợp khi cần một truy vấn đặc thù mà method repository khó thể hiện: base/scope khác nhau, attributes trả về chọn lọc, filter phức tạp hoặc LDAP controls.
+`LdapTemplate` is suitable when you need a specialized query that repository methods cannot easily express: varying bases/scopes, selective attribute projection, complex filters, or LDAP controls.
 
-Ví dụ lấy tên người dùng theo `uid` với filter được xây an toàn:
+Example fetching user names by `uid` with a safely built filter:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -355,113 +355,113 @@ public final class PersonLookup {
 }
 ```
 
-`base("ou=people")` là DN tương đối với `spring.ldap.base=dc=example,dc=org` trong ví dụ. `where(...).is(uid)` xây filter với giá trị đã được escape; không nối trực tiếp chuỗi `"(uid=" + uid + ")"` với dữ liệu người dùng vì có nguy cơ **LDAP filter injection**. Với tên attribute lấy từ input, chỉ cho phép danh sách thuộc tính được định nghĩa trước; đừng xem escape giá trị là đủ nếu cả tên thuộc tính cũng không đáng tin cậy.
+`base("ou=people")` is a DN relative to `spring.ldap.base=dc=example,dc=org` in this example. `where(...).is(uid)` constructs a filter with properly escaped values; never concatenate strings directly like `"(uid=" + uid + ")"` with user input, as that risks **LDAP filter injection**. For attribute names taken from input, only allow a predefined allowlist of attributes; do not treat value escaping as sufficient if attribute names themselves are untrusted.
 
-Chú ý rằng `LdapTemplate.search(...)` trong ví dụ chỉ trả danh sách tên. Muốn đọc DN và nhiều thuộc tính, dùng mapper/ODM phù hợp.
+Note that `LdapTemplate.search(...)` in this example returns only a list of names. To read DNs and multiple attributes, use an appropriate mapper or ODM.
 
-## 8. Khi nào directory phù hợp, khi nào RDBMS phù hợp?
+## 8. When Is a Directory Appropriate, and When Is an RDBMS Appropriate?
 
-| Bài toán | Hướng chọn thường phù hợp | Lý do |
+| Use Case | Typically Appropriate Choice | Reason |
 | --- | --- | --- |
-| Tra cứu tài khoản nhân viên, email, tên hiển thị, nhóm | **Directory/LDAP** | Entry, nhóm và cơ chế truy cập directory đã được nhiều hệ thống nhận diện sử dụng |
-| Xác thực doanh nghiệp tập trung | **Identity provider/directory phù hợp** | Tài khoản, chính sách và phương thức xác thực được quản lý tập trung; LDAP bind chỉ là một khả năng |
-| Lưu đơn hàng và chi tiết đơn hàng | **RDBMS** | Quan hệ và transaction bảo đảm nhất quán nghiệp vụ |
-| Ghi giao dịch thanh toán/hóa đơn | **RDBMS** | Cần ràng buộc dữ liệu và ACID qua nhiều bảng |
-| Danh bạ đọc nhiều, ít sửa, có phân cấp tổ chức | **Directory có thể phù hợp** | Truy vấn theo base, scope, attribute và index |
-| Phân tích báo cáo lớn, joins và aggregations | **RDBMS/warehouse** | SQL, `JOIN`, `GROUP BY` và công cụ phân tích |
-| Ứng dụng cần vừa tài khoản nội bộ vừa dữ liệu nghiệp vụ | **Kết hợp cả hai** | LDAP là nguồn danh tính; RDBMS chứa dữ liệu nghiệp vụ gắn với định danh ổn định |
+| Looking up employee accounts, email, display names, groups | **Directory/LDAP** | Entries, groups, and directory access are already shared across identity systems |
+| Centralized enterprise authentication | **Appropriate identity provider/directory** | Accounts, policies, and authentication methods are centrally managed; LDAP bind is just one capability |
+| Storing orders and order line items | **RDBMS** | Relationships and transactions ensure business consistency |
+| Recording payment/invoice transactions | **RDBMS** | Data constraints and ACID across multiple tables are required |
+| Read-heavy, infrequently modified hierarchical directory | **Directory may fit well** | Queries by base, scope, attributes, and indexes |
+| Large analytical reporting, joins, and aggregations | **RDBMS/warehouse** | SQL, `JOIN`, `GROUP BY`, and analytical tooling |
+| Application needing both internal accounts and business data | **Combine both** | LDAP as the identity source; RDBMS holding business data linked via a stable identifier |
 
-Không chọn LDAP chỉ vì “cần lưu user”; một ứng dụng độc lập ít người dùng có thể đủ với RDBMS và giải pháp xác thực phù hợp. Ngược lại, trong tổ chức đã có directory/identity platform, việc tự sao chép toàn bộ mật khẩu và nhóm vào bảng SQL tạo rủi ro bảo mật/vận hành. **Quyết định nên dựa trên yêu cầu tích hợp, chính sách danh tính, quyền truy cập, volume, tính nhất quán và cách vận hành**.
+Do not choose LDAP just because you "need to store users"; a standalone application with few users may be well served by an RDBMS and an appropriate auth solution. Conversely, in an organization that already operates a directory/identity platform, copying all passwords and groups into SQL tables creates security and operational risks. **Your decision should be driven by integration requirements, identity policies, access permissions, volume, consistency needs, and operations.**
 
-### Kiến trúc kết hợp thường gặp
+### Common Hybrid Architecture
 
 ```mermaid
 flowchart LR
-    U["Nhân viên đăng nhập"] --> I["Identity service / Authentication"]
+    U["Employee logs in"] --> I["Identity service / Authentication"]
     I --> L["Directory: account, groups, status"]
-    I --> A["API ứng dụng"]
+    I --> A["Application API"]
     A --> DB["RDBMS: orders, invoices, business data"]
-    A --> L2["Directory search (khi cần tra cứu profile)"]
+    A --> L2["Directory search (when profile lookup is needed)"]
 ```
 
-Trong RDBMS, lưu **mã định danh ổn định** để tham chiếu tài khoản, chứ không tự mặc định DN là ID vĩnh viễn. Nếu sao chép profile từ directory sang RDBMS cho mục đích hiển thị, phải có quy tắc đồng bộ, xử lý cập nhật/đổi tên/xóa tài khoản và quyền riêng tư. Một lệnh đồng bộ hai hệ không mặc nhiên thuộc chung transaction.
+In the RDBMS, store a **stable identifier** to reference accounts rather than assuming a DN is a permanent ID. If profiles are replicated from the directory to the RDBMS for display purposes, you must establish sync rules and handle updates, renames, account deletions, and privacy constraints. A synchronization step across both systems does not automatically belong to a single transaction.
 
-## 9. LDAP và RDBMS khác nhau về bảo mật như thế nào?
+## 9. How Do LDAP and RDBMS Differ in Security?
 
-LDAP không tự đồng nghĩa với “xác thực bảo mật”. Dùng LDAP để tìm người dùng và dùng LDAP để kiểm tra thông tin xác thực là **hai nhiệm vụ khác nhau**.
+LDAP is not automatically synonymous with "secure authentication." Using LDAP to look up users and using LDAP to verify credentials are **two separate tasks**.
 
-- **Kết nối:** với LDAP không mã hóa (`ldap://`), tránh gửi simple bind password trên mạng không tin cậy. Khi cần bảo mật, dùng **LDAPS (`ldaps://`)** hoặc **StartTLS** trên LDAP theo khả năng directory; kiểm tra chứng chỉ máy chủ và trust chain.
-- **Tài khoản bind:** dùng quyền tối thiểu cho chức năng cần thiết. API chỉ tìm danh bạ thường không cần quyền sửa người dùng hoặc nhóm.
-- **Mật khẩu:** không đọc `userPassword` rồi so sánh plaintext tại ứng dụng. Khi xác thực, dùng kiến trúc identity provider/Spring Security LDAP và phương thức bind phù hợp.
-- **Filter và DN:** escape giá trị filter bằng `LdapQueryBuilder` và tạo DN bằng `LdapNameBuilder` khi nhận input. DN escaping và LDAP filter escaping là **hai quy tắc khác nhau**.
-- **Phân quyền:** schema quyết định cấu trúc dữ liệu; ACL/policy quyết định **ai được đọc/ghi**. Một entry đúng `objectClass` vẫn có thể trả lỗi thiếu quyền.
-- **Dữ liệu nhạy cảm:** directory có thể chứa email, số điện thoại, nhóm quyền và thông tin tổ chức; cần giới hạn attributes tìm kiếm, log và thời gian lưu dữ liệu.
+- **Connections:** with unencrypted LDAP (`ldap://`), avoid sending simple bind passwords over untrusted networks. When security is needed, use **LDAPS (`ldaps://`)** or **StartTLS** over LDAP depending on directory support; verify server certificates and the trust chain.
+- **Bind accounts:** grant least privilege needed for the task. An API that only searches the directory generally does not need permission to edit users or groups.
+- **Passwords:** do not read `userPassword` and compare plaintext in the application. For authentication, use an identity provider/Spring Security LDAP architecture and an appropriate bind method.
+- **Filters and DNs:** escape filter values via `LdapQueryBuilder` and construct DNs via `LdapNameBuilder` when accepting input. DN escaping and LDAP filter escaping are **two different sets of rules**.
+- **Authorization:** schemas govern data structure; ACLs/policies govern **who can read/write**. An entry with a valid `objectClass` can still fail with an insufficient-permissions error.
+- **Sensitive data:** directories may contain emails, phone numbers, permission groups, and organizational details; restrict queried attributes, logging, and data retention.
 
-RDBMS cũng cần TLS, secret management, phân quyền theo vai trò và parameterized SQL; việc chống SQL injection không đồng nghĩa chống LDAP filter injection. Mỗi API có cách parameterize/escape tương ứng.
+An RDBMS also requires TLS, secret management, role-based access control, and parameterized SQL; preventing SQL injection does not prevent LDAP filter injection. Each API has its own parameterization/escaping mechanism.
 
-## 10. Những hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-**“LDAP là một database giống MySQL?”**  
-LDAP là giao thức thao tác directory. Máy chủ directory lưu dữ liệu và phục vụ tìm kiếm, nhưng mô hình entry/DN/schema cùng truy vấn LDAP khác bảng quan hệ/SQL.
+**"Is LDAP a database like MySQL?"**  
+LDAP is a protocol for operating on a directory. Directory servers store data and handle searches, but the entry/DN/schema model and LDAP queries differ from relational tables and SQL.
 
-**“LDAP chỉ đọc, không ghi được?”**  
-Không đúng. LDAPv3 có Add, Modify, Delete, ModifyDN. Quyền ghi phụ thuộc ACL và chính sách của directory.
+**"Is LDAP read-only and unable to write?"**  
+Incorrect. LDAPv3 has Add, Modify, Delete, and ModifyDN. Write capability depends on directory ACLs and policies.
 
-**“Có dùng LDAP tức là phải dùng Active Directory?”**  
-Không. AD DS là một triển khai dịch vụ thư mục hỗ trợ LDAP. OpenLDAP và nhiều directory server khác cũng có thể phục vụ LDAP.
+**"Does using LDAP mean you must use Active Directory?"**  
+No. AD DS is one directory service implementation that supports LDAP. OpenLDAP and many other directory servers can also serve LDAP.
 
-**“DN giống primary key nên không bao giờ thay đổi?”**  
-DN là tên phân biệt trong cây và có thể thay đổi khi đổi RDN hoặc chuyển vị trí. Định danh tham chiếu bền vững cần được thiết kế riêng theo thuộc tính/server.
+**"Is a DN like a primary key that never changes?"**  
+A DN is a distinguished name within the tree and can change when its RDN is renamed or the entry is moved. Durable reference identifiers should be designed explicitly around appropriate attributes/server features.
 
-**“Cứ dùng `LdapRepository` là có đầy đủ SQL pagination, JOIN, transaction?”**  
-Không. Spring Data LDAP chỉ cung cấp những tính năng tương thích với mô hình LDAP. Truy vấn theo cây/filter và các controls khác với JOIN/OFFSET/transaction của RDBMS; tài liệu repository nêu rõ không hỗ trợ paging/sorting bằng repository.
+**"Does using `LdapRepository` automatically give you full SQL pagination, JOINs, and transactions?"**  
+No. Spring Data LDAP only provides features compatible with the LDAP model. Tree/filter queries and controls differ from RDBMS JOINs, OFFSETs, and transactions; the repository documentation explicitly notes that repository-level paging and sorting are not supported.
 
-**“Bind thành công nghĩa là tôi có quyền sửa bất cứ entry nào?”**  
-Không. Bind xác lập danh tính; ACL của directory kiểm soát từng phạm vi và thao tác.
+**"Does a successful bind mean I have permission to edit any entry?"**  
+No. Bind establishes identity; directory ACLs control each scope and operation.
 
-## 11. Bài tập thực hành và tự kiểm tra
+## 11. Practice Exercises and Self-Check
 
-### Bài tập 1 — Nhận diện các thành phần
+### Exercise 1 — Identify Components
 
-Cho hệ thống gồm ứng dụng Java Spring Boot, một OpenLDAP server và một PostgreSQL database. Hãy xác định đâu là **giao thức**, đâu là **dịch vụ thư mục**, và đâu là **RDBMS**.
+Suppose a system consists of a Java Spring Boot application, an OpenLDAP server, and a PostgreSQL database. Identify which is the **protocol**, which is the **directory service**, and which is the **RDBMS**.
 
-**Gợi ý:** LDAP là giao thức ứng dụng dùng để trao đổi với OpenLDAP; OpenLDAP là directory server; PostgreSQL là RDBMS. Spring Data LDAP là thư viện Java cung cấp repository và ODM, không phải server LDAP.
+**Hint:** LDAP is the protocol the application uses to communicate with OpenLDAP; OpenLDAP is the directory server; PostgreSQL is the RDBMS. Spring Data LDAP is a Java library providing repositories and ODM, not an LDAP server.
 
-### Bài tập 2 — Đọc DN và truy vấn
+### Exercise 2 — Reading DNs and Queries
 
-Cho DN `uid=mai,ou=people,dc=example,dc=org` và base `dc=example,dc=org`.
+Given DN `uid=mai,ou=people,dc=example,dc=org` and base `dc=example,dc=org`:
 
-1. RDN của người dùng là gì? Entry cha trực tiếp là gì?
-2. Nếu dùng scope `ONELEVEL` với base `dc=example,dc=org`, truy vấn có thấy `uid=mai` không? Vì sao?
-3. Viết filter tìm `uid=mai` và `objectClass=inetOrgPerson`.
+1. What is the user's RDN? What is the immediate parent entry?
+2. If you use `ONELEVEL` scope with base `dc=example,dc=org`, will the query see `uid=mai`? Why?
+3. Write a filter to find `uid=mai` with `objectClass=inetOrgPerson`.
 
-**Gợi ý:** RDN là `uid=mai`; cha là `ou=people,dc=example,dc=org`. `ONELEVEL` tại root chỉ thấy con trực tiếp như `ou=people`, chưa đến `uid=mai`; dùng `SUBTREE` hoặc base `ou=people,...`. Filter là `(&(objectClass=inetOrgPerson)(uid=mai))`.
+**Hint:** The RDN is `uid=mai`; the parent is `ou=people,dc=example,dc=org`. `ONELEVEL` at the root only sees immediate children such as `ou=people`, not reaching `uid=mai`; use `SUBTREE` or base `ou=people,...`. The filter is `(&(objectClass=inetOrgPerson)(uid=mai))`.
 
-### Bài tập 3 — Chọn nơi lưu dữ liệu
+### Exercise 3 — Choosing Where to Store Data
 
-Hệ thống bán hàng có 5.000 nhân viên, nhóm quyền thuộc tổ chức và hàng triệu đơn hàng. Bạn lưu những dữ liệu nào trong directory và những dữ liệu nào trong RDBMS? Khi nhân viên đổi phòng ban, bạn nối dữ liệu giữa hai nguồn thế nào?
+A sales system has 5,000 employees, organizational permission groups, and millions of orders. Which data do you store in the directory and which in the RDBMS? When an employee changes departments, how do you link data between the two sources?
 
-**Gợi ý:** Directory phù hợp quản lý thông tin tài khoản/nhóm nếu tổ chức đã dùng; RDBMS phù hợp đơn hàng, hóa đơn và transaction. Dùng mã định danh người dùng ổn định, thiết kế đồng bộ thông tin thay đổi và tránh dùng DN như khóa bất biến.
+**Hint:** The directory is suited for managing account/group information if the organization already uses one; the RDBMS is suited for orders, invoices, and transactions. Use a stable user identifier, design synchronization for changing attributes, and avoid treating DNs as immutable keys.
 
-### Bài tập 4 — So sánh CRUD
+### Exercise 4 — Comparing CRUD
 
-Giả sử cần cập nhật `mail` của một người dùng và thêm người đó vào nhóm `developers`. Có thể coi hai thao tác trên hai entry LDAP là một giao dịch đa entry bảo đảm rollback theo chuẩn LDAPv3 không?
+Suppose you need to update a user's `mail` and add that user to the `developers` group. Can these two operations on two LDAP entries be treated as a single multi-entry transaction with guaranteed rollback under standard LDAPv3?
 
-**Gợi ý:** Không. Mỗi request LDAP có kết quả riêng; cần xử lý lỗi từng bước, retry hoặc cơ chế directory/ứng dụng bổ sung.
+**Hint:** No. Each LDAP request has its own outcome; you must handle step-by-step errors, retries, or complementary directory/application mechanisms.
 
-## 12. Checklist trước khi bắt đầu Spring Data LDAP
+## 12. Checklist Before Starting with Spring Data LDAP
 
-- [ ] Tôi phân biệt được **LDAP (protocol)**, **directory server (service)** và **RDBMS (quan hệ/SQL)**.
-- [ ] Tôi hiểu cấu trúc entry, DN/RDN, DIT, `objectClass`, `MUST`/`MAY` và schema.
-- [ ] Tôi biết thành phần của LDAP search: **base DN, scope, filter, attributes**.
-- [ ] Tôi biết LDAP có Add/Modify/Delete/ModifyDN và giới hạn giao dịch đa entry.
-- [ ] Tôi biết `LdapRepository` ánh xạ entry ODM, còn `LdapTemplate` cung cấp API tìm kiếm/ghi chi tiết.
-- [ ] Tôi không áp đặt giả định `JOIN`, `Pageable` và transaction JPA lên LDAP repository.
-- [ ] Tôi dùng filter/DN escaping, LDAPS/StartTLS và tài khoản bind có quyền tối thiểu.
-- [ ] Tôi đã chọn directory/RDBMS theo nghiệp vụ và thiết kế định danh ổn định khi cần tích hợp cả hai.
-- [ ] Tôi có directory test (embedded LDAP hoặc server thử nghiệm) để kiểm chứng DN, schema, kết nối và quyền.
+- [ ] I can distinguish **LDAP (protocol)**, **directory server (service)**, and **RDBMS (relational/SQL)**.
+- [ ] I understand entry structure, DN/RDN, DIT, `objectClass`, `MUST`/`MAY`, and schemas.
+- [ ] I know the components of an LDAP search: **base DN, scope, filter, attributes**.
+- [ ] I know LDAP supports Add/Modify/Delete/ModifyDN and has limitations on multi-entry transactions.
+- [ ] I know `LdapRepository` maps ODM entries, while `LdapTemplate` provides detailed search/write APIs.
+- [ ] I do not impose `JOIN`, `Pageable`, and JPA transaction assumptions onto LDAP repositories.
+- [ ] I use filter/DN escaping, LDAPS/StartTLS, and least-privilege bind accounts.
+- [ ] I choose directory vs. RDBMS based on business needs and design stable identifiers when integrating both.
+- [ ] I have a test directory (embedded LDAP or test server) to verify DNs, schemas, connections, and permissions.
 
-## Tài liệu chuẩn và tài liệu Spring
+## Standards and Spring Documentation
 
 - [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html)
 - [RFC 4512 — LDAP: Directory Information Models (DN, RDN, DIT, schema)](https://www.rfc-editor.org/rfc/rfc4512.html)
@@ -472,5 +472,4 @@ Giả sử cần cập nhật `mail` của một người dùng và thêm ngư�
 - [Spring LDAP — Repository (ODM, ID type, paging/sorting)](https://docs.spring.io/spring-ldap/reference/repositories.html)
 - [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
 - [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html)
-- [Spring LDAP — LdapQueryBuilder và search](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html)
-
+- [Spring LDAP — LdapQueryBuilder and search](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html)

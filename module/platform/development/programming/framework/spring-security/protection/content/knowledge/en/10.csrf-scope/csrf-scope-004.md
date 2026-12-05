@@ -1,41 +1,41 @@
-# Webhook có cơ chế xác minh riêng và ranh giới với trình duyệt
+# Independently Verified Webhooks and the Browser Boundary
 
-> **Chương:** Phạm vi kiểm tra CSRF  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và session trên cả Servlet và Reactive.  
-> **Chủ đề:** Tại sao webhook có thể được miễn CSRF token, điều kiện để miễn trừ có cơ sở, và cách giữ ranh giới an toàn với các request phát sinh từ trình duyệt.
+> **Chapter:** CSRF Protection Scope  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser protection layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to the HTTP firewall and sessions across both Servlet and Reactive stacks.  
+> **Topic:** Why webhooks can be exempted from CSRF tokens, the conditions that justify an exemption, and how to maintain a safe boundary against browser-originated requests.
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Kết thúc bài này, người học có thể:
+By the end of this lesson, you will be able to:
 
-1. Giải thích khác biệt giữa **CSRF trên trình duyệt** và **request webhook do máy chủ đối tác gửi**.
-2. Định nghĩa hợp đồng webhook gồm method, route, cơ chế xác minh nguồn gửi, dữ liệu được ký, timestamp, chống phát lại và xử lý trùng.
-3. Cấu hình ngoại lệ CSRF **đúng POST và đúng đường dẫn** trong Spring Security Servlet và WebFlux, đồng thời giữ bảo vệ cho các API sử dụng cookie của browser.
-4. Xác minh HMAC trên **raw request body** trong ví dụ Servlet, hiểu cách xử lý body một lần trong luồng Reactive.
-5. Nhận diện sai lầm về CORS, SameSite, Origin, IP allowlist, `permitAll`, session cookie fallback và các security chain.
-6. Thiết kế kiểm thử chứng minh webhook hợp lệ được tiếp nhận, webhook giả mạo bị từ chối và form/browser API vẫn chịu kiểm tra CSRF.
+1. Explain the difference between **browser-based CSRF** and **webhook requests sent by partner servers**.
+2. Define a webhook contract covering method, route, sender verification, signed payload, timestamp, replay protection, and duplicate handling.
+3. Configure CSRF exemptions for **exact POST and exact path** in Spring Security Servlet and WebFlux while keeping cookie-based browser APIs protected.
+4. Verify HMAC over the **raw request body** in Servlet examples, and understand single-read body handling in Reactive streams.
+5. Identify misconceptions regarding CORS, SameSite, Origin, IP allowlists, `permitAll`, session cookie fallback, and security chains.
+6. Design tests proving valid webhooks are accepted, forged webhooks are rejected, and forms/browser APIs still undergo CSRF validation.
 
-## 2. Hai mô hình đe dọa cần tách biệt
+## 2. Two Threat Models to Keep Separate
 
-**CSRF (Cross-Site Request Forgery)** xảy ra khi một trang do kẻ tấn công kiểm soát khiến **trình duyệt của người dùng** gửi một request đến ứng dụng mà trình duyệt tự gắn cookie session hoặc loại credential khác. Nếu request làm thay đổi trạng thái mà không kiểm tra ý định của người dùng, ứng dụng có thể thực thi thao tác trái phép.
+**CSRF (Cross-Site Request Forgery)** occurs when an attacker-controlled page causes a **user's browser** to send a request to your application where the browser automatically attaches a session cookie or similar credential. If the request mutates state without verifying user intent, the application may execute an unauthorized action.
 
-Trong khi đó, **webhook** là một endpoint HTTP được thiết kế để **máy chủ bên ngoài** gửi sự kiện đến máy chủ ứng dụng, chẳng hạn thông báo thanh toán thành công, trạng thái đơn hàng hoặc kết quả xử lý của dịch vụ SaaS. Một webhook chuẩn thường không có phiên đăng nhập của người dùng và không lấy cookie của browser làm chứng cứ xác thực. Nó phải có **cơ chế xác minh riêng**, ví dụ chữ ký HMAC, chữ ký bất đối xứng, mTLS hoặc một cơ chế có xác thực nguồn tương đương theo hợp đồng của nhà cung cấp.
+By contrast, a **webhook** is an HTTP endpoint designed for an **external server** to push events to your application server, such as payment success notifications, order status updates, or SaaS job outcomes. A standard webhook has no user login session and does not treat browser cookies as authentication proof. It must carry its **own verification mechanism**, such as an HMAC signature, asymmetric signature, mTLS, or an equivalent source-authenticating mechanism per the provider's contract.
 
-| Tiêu chí | Endpoint web dùng session cookie | Webhook server-to-server |
+| Criterion | Web Endpoint Using Session Cookies | Server-to-Server Webhook |
 |---|---|---|
-| Ai phát sinh request? | Trình duyệt của người dùng | Máy chủ nhà cung cấp sự kiện |
-| Credential chủ yếu | Cookie session, cookie JWT hoặc Basic tự gửi | Chữ ký payload, mTLS hoặc credential máy–máy |
-| Nguy cơ cần đối phó | Kẻ tấn công lợi dụng cookie do trình duyệt tự gắn | Giả mạo nguồn, sửa payload, phát lại hoặc gửi trùng sự kiện |
-| Lớp phòng vệ chính cho thao tác POST | CSRF token, xác thực và phân quyền | Xác minh request, chống replay, ràng buộc nguồn và nghiệp vụ |
-| Có thể miễn CSRF token? | Thường **không** nếu browser tự đính kèm credential | **Có thể**, khi hợp đồng máy–máy được triển khai và kiểm chứng |
-| Vai trò của CORS | Giới hạn một số khả năng đọc/gửi request của script cross-origin | Không xác thực được máy chủ gửi webhook |
-| Vai trò của cookie SameSite | Giảm một số đường đưa cookie vào request cross-site | Không phải cơ chế xác minh webhook |
+| Who initiates the request? | User's browser | Event provider's server |
+| Primary credentials | Session cookie, JWT cookie, or auto-sent Basic auth | Payload signature, mTLS, or machine-to-machine credentials |
+| Threat to counter | Attacker exploiting browser-auto-attached cookies | Source spoofing, payload tampering, replay, or duplicate event delivery |
+| Primary defense for POST operations | CSRF token, authentication, and authorization | Request verification, replay protection, source binding, and business checks |
+| Eligible for CSRF token exemption? | Usually **no** if browser auto-attaches credentials | **Yes**, once the machine-to-machine contract is implemented and verified |
+| Role of CORS | Restricts cross-origin script reading/sending of certain requests | Does not authenticate the webhook-sending server |
+| Role of SameSite cookies | Reduces some cross-site cookie inclusion paths | Not a webhook verification mechanism |
 
-Việc miễn CSRF cho webhook **không** có nghĩa webhook là endpoint “không cần bảo mật”. Chữ ký, tính mới, chống phát lại, phân quyền sự kiện và giới hạn tác động nghiệp vụ chính là hàng rào phải thực thi thay cho yêu cầu token CSRF của trình duyệt.
+Exempting a webhook from CSRF **does not** mean the webhook is an "unsecured" endpoint. Signature verification, freshness, replay protection, event authorization, and business impact bounds form the barrier that replaces browser CSRF tokens.
 
-### 2.1. Vì sao một trang độc hại vẫn có thể gọi URL webhook?
+### 2.1. Why Can a Malicious Page Still Call a Webhook URL?
 
-Giả sử website của kẻ tấn công tự động gửi form:
+Suppose an attacker's website auto-submits a form:
 
 ```html
 <form method="POST" action="https://shop.example/integrations/payment-events">
@@ -45,48 +45,48 @@ Giả sử website của kẻ tấn công tự động gửi form:
 <script>document.forms[0].submit();</script>
 ```
 
-Trình duyệt có thể gửi request HTTP, tùy chính sách browser và đích nhận. CORS không phải bộ lọc tổng quát cấm mọi form POST cross-site. Tuy nhiên, nếu server **xác minh chữ ký hợp lệ trên body thực tế** trước khi cập nhật đơn hàng, form giả mạo sẽ bị từ chối. Người tấn công không thể tự tạo chữ ký hợp lệ nếu không biết khóa hoặc không có khả năng ký của nhà cung cấp.
+A browser can send the HTTP request depending on browser policies and the target. CORS is not a blanket filter blocking every cross-site form POST. However, if the server **verifies a valid signature over the actual body** before updating the order, the forged form submission is rejected. An attacker cannot forge a valid signature without knowing the key or having the provider's signing capability.
 
-Một endpoint webhook được miễn CSRF nhưng chỉ kiểm tra `orderId` và `status` từ request sẽ có lỗ hổng giả mạo nghiêm trọng. **Miễn trừ CSRF chỉ an toàn khi xác minh webhook thực sự hoạt động và không có đường tắt.**
+A CSRF-exempt webhook endpoint that only checks `orderId` and `status` from the request body has a critical spoofing vulnerability. **A CSRF exemption is safe only when webhook verification actually runs and has no shortcuts.**
 
-### 2.2. Đường biên sai: dùng chung webhook và API của trình duyệt
+### 2.2. Wrong Boundary: Sharing Endpoints Between Webhooks and Browser APIs
 
-Ví dụ không nên có:
+Example to avoid:
 
-- `POST /api/payments/update` vừa nhận form từ dashboard quản trị xác thực bằng session cookie, vừa nhận sự kiện thanh toán từ bên ngoài;
-- cấu hình `csrf.ignoringRequestMatchers("/api/payments/**")` để “cho webhook hoạt động”;
-- controller chấp nhận **hoặc** chữ ký webhook hợp lệ **hoặc** user session đăng nhập.
+- `POST /api/payments/update` accepts both forms from an admin dashboard authenticated by session cookie and payment events from an external provider;
+- `csrf.ignoringRequestMatchers("/api/payments/**")` is configured "so the webhook works";
+- the controller accepts **either** a valid webhook signature **or** a logged-in user session.
 
-Như vậy, cùng một ngoại lệ CSRF có thể bao phủ **nhánh xác thực bằng cookie**, tạo nguy cơ CSRF. Thiết kế rõ ràng hơn:
+Here, the same CSRF exemption covers the **cookie-authenticated branch**, creating a CSRF vulnerability. A cleaner design:
 
-- `POST /integrations/payment-events`: webhook chỉ dựa vào chữ ký/credential của nhà cung cấp;
-- `POST /admin/payments/{id}/adjust`: thao tác quản trị dùng session cookie, **bắt buộc có CSRF token** và quyền quản trị;
-- hai endpoint có service nghiệp vụ chung nếu cần, nhưng cách xác thực ở biên HTTP phải tách biệt.
+- `POST /integrations/payment-events`: webhook relying strictly on provider signatures/credentials;
+- `POST /admin/payments/{id}/adjust`: admin operation using session cookies, **requiring a CSRF token** and admin privileges;
+- the two endpoints can share a downstream business service if needed, but HTTP-boundary authentication must stay separate.
 
-## 3. Hợp đồng xác minh webhook: những điều cần chốt trước khi cấu hình
+## 3. Webhook Verification Contract: What to Lock Down Before Configuring
 
-Trước khi viết `ignoringRequestMatchers`, ghi lại hợp đồng đối tác:
+Before writing `ignoringRequestMatchers`, document the partner contract:
 
-| Thành phần | Câu hỏi cần có câu trả lời |
+| Component | Questions to Answer |
 |---|---|
-| Method và path | Chính xác `POST /integrations/payment-events` hay còn method/route khác? |
-| Nguồn sự kiện | Nhà cung cấp/tenant nào được gửi? Làm sao nhận diện họ? |
-| Phương pháp xác thực | HMAC theo secret chia sẻ, khóa công khai, mTLS hay giao thức ký khác? |
-| Thứ được ký | Raw body, timestamp, HTTP method, path, event ID hay chuỗi chuẩn hóa theo tài liệu bên gửi? |
-| Header | Tên header chữ ký, timestamp, key ID, event ID; encoding Base64 hay hex? |
-| Tính mới | Cửa sổ timestamp cho phép; xử lý chênh lệch đồng hồ ra sao? |
-| Chống phát lại | Event ID/nonce, bảng lưu bền và ràng buộc duy nhất, thời hạn lưu? |
-| Xử lý trùng | Sự kiện được gửi lại phải được xử lý idempotent như thế nào? |
-| Phân quyền nghiệp vụ | Event có thuộc đúng tenant, order, merchant và trạng thái hợp lệ không? |
-| Xác thực không được chấp nhận | Cookie session của browser, cookie JWT hoặc fallback Basic? |
-| Trả lời nhà cung cấp | Khi nào 2xx, khi nào 4xx/5xx, quy tắc retry của bên gửi? |
-| Vận hành | Xoay khóa, metric lỗi chữ ký/replay, audit log không lộ secret, kiểm thử khi nâng cấp? |
+| Method and path | Strictly `POST /integrations/payment-events`, or other methods/routes as well? |
+| Event source | Which providers/tenants are allowed to send? How are they identified? |
+| Verification method | Shared-secret HMAC, public-key signature, mTLS, or another signing protocol? |
+| Signed input | Raw body, timestamp, HTTP method, path, event ID, or a canonical string per sender docs? |
+| Headers | Header names for signature, timestamp, key ID, event ID; Base64 or hex encoding? |
+| Freshness | Allowed timestamp window; how is clock skew handled? |
+| Replay protection | Event ID/nonce, persistent storage with unique constraint, retention period? |
+| Duplicate handling | How should redelivered legitimate events be processed idempotently? |
+| Business authorization | Does the event belong to the right tenant, order, merchant, and valid state? |
+| Disallowed authentication | Browser session cookies, JWT cookies, or Basic fallback? |
+| Response to provider | When to return 2xx vs. 4xx/5xx, and what are the sender's retry rules? |
+| Operations | Key rotation, signature/replay error metrics, secret-free audit logs, upgrade testing? |
 
-**Không có một chuẩn HMAC duy nhất cho mọi webhook.** Một số dịch vụ ký raw body, một số ký timestamp và body, một số sử dụng khóa bất đối xứng hoặc định dạng header phức tạp. Trong ví dụ dưới đây, ta **tự định nghĩa hợp đồng minh họa** để giải thích kỹ thuật; khi tích hợp thật, phải làm đúng giao thức của nhà cung cấp.
+**There is no single HMAC standard across all webhooks.** Some services sign the raw body, some sign timestamp plus body, and some use asymmetric keys or structured header formats. In the examples below, we **define an illustrative contract** to explain the mechanics; in real integrations, always follow the provider's official protocol.
 
-### 3.1. Hợp đồng minh họa cho bài học
+### 3.1. Illustrative Contract for This Lesson
 
-Giả sử nhà cung cấp gửi:
+Suppose the provider sends:
 
 ```http
 POST /integrations/payment-events HTTP/1.1
@@ -99,59 +99,59 @@ X-Hook-Signature: <Base64 HMAC-SHA256>
 {"id":"evt_9c1","type":"payment.completed","orderId":"ord_42"}
 ```
 
-Quy ước của ví dụ:
+Convention for this example:
 
 ```text
 signedBytes = ASCII(X-Hook-Timestamp) || ASCII(".") || rawRequestBody
 signature   = Base64(HMAC-SHA256(secret, signedBytes))
 ```
 
-Server cần:
+The server must:
 
-1. Kiểm tra method, path, giới hạn kích thước request và schema header.
-2. Kiểm tra timestamp đủ mới theo thời gian server, chẳng hạn không quá 5 phút trong quá khứ và không quá 1 phút trong tương lai (các ngưỡng là ví dụ, phụ thuộc bên gửi).
-3. Tính lại HMAC trên **đúng bytes body đã nhận**, không parse JSON rồi serialize lại.
-4. So sánh byte chữ ký theo cách giảm rò rỉ thời gian, dùng khóa được cấp cho đúng nhà cung cấp/tenant.
-5. Chỉ khi chữ ký hợp lệ mới parse sự kiện, kiểm tra event ID, tenant, order, trạng thái và chống phát lại.
-6. Xử lý idempotent, ghi nhận kết quả bền vững trước khi phản hồi thành công.
+1. Validate method, path, request size limits, and header schema.
+2. Check that the timestamp is sufficiently fresh relative to server time—for example, no more than 5 minutes in the past and 1 minute in the future (thresholds are illustrative and depend on the sender).
+3. Recompute HMAC over the **exact body bytes received**, without parsing JSON and re-serializing it.
+4. Compare signature bytes in a timing-leak-resistant way, using the key provisioned for the right provider/tenant.
+5. Only after signature validation passes, parse the event and check event ID, tenant, order, state, and replay protection.
+6. Process idempotently, persisting the result durably before returning a success response.
 
-Chữ ký hợp lệ chứng minh request do bên nắm secret/khóa tương ứng tạo ra và nội dung được ký không thay đổi. Nó **không tự chứng minh** giao dịch kinh doanh hợp lệ, không tự chặn replay và không thể cứu hệ thống khi secret bị lộ.
+A valid signature proves the request was produced by a party holding the corresponding secret/key and that the signed content was not altered. It **does not by itself prove** the business transaction is valid, does not stop replays on its own, and cannot save the system if the secret is leaked.
 
-## 4. Đường đi xử lý yêu cầu: CSRF exemption trước, xác minh riêng sau
+## 4. Request Processing Flow: CSRF Exemption First, Dedicated Verification Next
 
 ```mermaid
 flowchart TD
-    A["Request HTTP đi vào"] --> B{"Có khớp endpoint webhook POST chính xác?"}
-    B -- "Không" --> C["Security chain thông thường: CSRF nếu method không an toàn"]
-    B -- "Có" --> D["Bỏ yêu cầu CSRF token cho request webhook"]
-    D --> E{"Method, headers, kích thước body phù hợp?"}
-    E -- "Không" --> X["Từ chối; không thay đổi trạng thái"]
-    E -- "Có" --> F{"Chữ ký trên raw body hợp lệ?"}
-    F -- "Không" --> X
-    F -- "Có" --> G{"Timestamp và quy tắc chống replay hợp lệ?"}
-    G -- "Không" --> X
-    G -- "Có" --> H{"Event thuộc đúng tenant/order và được phép?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Ghi nhận và xử lý idempotent"]
-    I --> J["Trả mã phản hồi theo hợp đồng retry"]
+    A["Incoming HTTP request"] --> B{"Matches exact POST webhook endpoint?"}
+    B -- "No" --> C["Standard security chain: CSRF if unsafe method"]
+    B -- "Yes" --> D["Skip CSRF token requirement for webhook request"]
+    D --> E{"Are method, headers, and body size valid?"}
+    E -- "No" --> X["Reject; no state changes"]
+    E -- "Yes" --> F{"Is signature over raw body valid?"}
+    F -- "No" --> X
+    F -- "Yes" --> G{"Are timestamp and replay rules valid?"}
+    G -- "No" --> X
+    G -- "Yes" --> H{"Does event match valid tenant/order and permissions?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Persist and process idempotently"]
+    I --> J["Return status code per retry contract"]
 ```
 
-Sơ đồ thể hiện **quy tắc xử lý logic**, không ngụ ý mọi framework gọi kiểm tra đúng theo thứ tự trên: một số bước như header validation, authentication, authorization hoặc HTTP firewall có thể chạy sớm hơn tùy security chain. Điều kiện an toàn bắt buộc là **không thực hiện tác động nghiệp vụ trước khi request được xác minh đầy đủ**.
+This diagram shows **logical processing rules**, not necessarily the exact filter call order in every framework: some steps like header checks, authentication, authorization, or the HTTP firewall may run earlier depending on the security chain. The mandatory safety invariant is **never execute business side effects before the request is fully verified**.
 
-### 4.1. CSRF exemption không phải `permitAll`
+### 4.1. CSRF Exemption Is Not `permitAll`
 
-Hai quyết định khác nhau:
+These are two separate decisions:
 
-- **CSRF:** Có yêu cầu chứng minh token CSRF của session/browser không?
-- **Authorization:** Security chain có cho request đi tiếp để chính ứng dụng kiểm tra chữ ký hay không?
+- **CSRF:** Must the request prove a session/browser CSRF token?
+- **Authorization:** Does the security chain let the request reach application code to verify the signature?
 
-Nếu webhook không có Spring Security principal và được xác thực bằng chữ ký ở controller/service, thường phải cho phép request tới điểm kiểm tra, ví dụ một rule `permitAll` **đúng endpoint POST**. Sau đó, controller/service **bắt buộc** xác minh chữ ký và từ chối trước side effect nếu thất bại. `permitAll` không tự làm webhook an toàn.
+If the webhook has no Spring Security principal and is verified by signature inside a controller/service, you usually must permit the request to reach the verification point—for example, a `permitAll` rule on **that exact POST endpoint**. Then the controller/service **must** verify the signature and reject before any side effects if verification fails. `permitAll` does not make the webhook safe by itself.
 
-Nếu chữ ký được xác minh trong custom authentication filter và tạo principal có quyền phù hợp, authorization có thể yêu cầu principal đó; dù lựa chọn nào, không được thiết kế đường “không có chữ ký nhưng có session cookie vẫn được xử lý”.
+If the signature is verified in a custom authentication filter that establishes a principal with appropriate authorities, authorization can require that principal; either way, never create a path where "no signature, but has a session cookie" still gets processed.
 
-## 5. Spring Security Servlet: miễn đúng endpoint, giữ CSRF cho browser
+## 5. Spring Security Servlet: Exempt Exact Endpoint, Keep Browser CSRF
 
-Với Spring MVC/Servlet, `CsrfFilter` đánh giá rule trong `HttpSecurity`. Ví dụ sau giả định ứng dụng dùng `DispatcherServlet` với mapping `/` để `getServletPath()` trả về route nội bộ đúng như mô tả.
+In Spring MVC/Servlet, `CsrfFilter` evaluates rules in `HttpSecurity`. The following example assumes the application maps `DispatcherServlet` at `/` so `getServletPath()` returns the internal route as shown.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -182,38 +182,38 @@ class SecurityConfig {
 }
 ```
 
-Điều kiện `method == POST AND path == /integrations/payment-events` có ý nghĩa:
+The condition `method == POST AND path == /integrations/payment-events` implies:
 
-| Request | CSRF token có bắt buộc theo mặc định? | Lý do |
+| Request | CSRF Token Required by Default? | Reason |
 |---|---|---|
-| `POST /integrations/payment-events` | Không | Khớp ngoại lệ webhook |
-| `PUT /integrations/payment-events` | Có | Method khác POST |
-| `POST /integrations/payment-events/test` | Có | Path khác |
-| `POST /integrations/payment-events-extra` | Có | Path khác |
-| `POST /orders` | Có | Endpoint web thông thường |
-| `PATCH /account/email` | Có | Không liên quan webhook |
-| `GET /integrations/payment-events` | Không | GET an toàn theo quy tắc method, **không phải** do ngoại lệ webhook |
+| `POST /integrations/payment-events` | No | Matches webhook exemption |
+| `PUT /integrations/payment-events` | Yes | Method is not POST |
+| `POST /integrations/payment-events/test` | Yes | Path differs |
+| `POST /integrations/payment-events-extra` | Yes | Path differs |
+| `POST /orders` | Yes | Standard web endpoint |
+| `PATCH /account/email` | Yes | Unrelated to webhook |
+| `GET /integrations/payment-events` | No | GET is safe under method rules, **not** due to the webhook exemption |
 
-`permitAll` cho POST callback chỉ mở đường để ứng dụng nhận và kiểm tra chữ ký. Các request sai chữ ký **phải bị từ chối** bởi trình xác minh webhook.
+`permitAll` on the callback POST only opens the door for the application to receive and verify the signature. Requests with invalid signatures **must be rejected** by the webhook verifier.
 
-Tránh các cấu hình sau nếu trong ứng dụng có request browser xác thực bằng cookie:
+Avoid the following configurations if your application handles cookie-authenticated browser requests:
 
 ```java
-// Rộng hơn hợp đồng của nhà cung cấp:
+// Broader than the provider contract:
 http.csrf(csrf -> csrf.ignoringRequestMatchers("/integrations/**"));
 
-// Có thể làm API dùng cookie mất bảo vệ:
+// Can strip protection from cookie-authenticated APIs:
 http.csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"));
 
-// Tắt kiểm tra CSRF của cả chain:
+// Disables CSRF checks across the entire chain:
 http.csrf(csrf -> csrf.disable());
 ```
 
-Các ví dụ này minh họa cấu hình **không nên dùng** trên chain hỗn hợp. Khi có context path, servlet mapping tùy chỉnh hoặc proxy rewrite, matcher phải theo **đường dẫn mà ứng dụng thực sự nhận được**, và kiểm thử lại trên môi trường triển khai tương ứng.
+These examples illustrate configurations **not to use** on a mixed chain. When using a context path, custom servlet mapping, or proxy rewrites, align the matcher with the **path the application actually receives** and re-test in that deployment topology.
 
-### 5.1. Xác minh HMAC trên raw body bằng Java
+### 5.1. Verifying HMAC Over the Raw Body in Java
 
-Dưới đây là một bộ xác minh dùng cho **hợp đồng minh họa ở mục 3.1**. Nó nhận khóa dưới dạng byte từ cấu hình an toàn, dùng `Clock` để kiểm thử được, kiểm tra timestamp rồi đối chiếu chữ ký trên body gốc.
+Below is a verifier implementing the **illustrative contract in section 3.1**. It receives key bytes from secure configuration, uses a `Clock` for testability, checks the timestamp, and compares signatures over the raw body.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -282,19 +282,19 @@ public final class PaymentWebhookVerifier {
 }
 ```
 
-Các điểm không được bỏ qua:
+Details you must not overlook:
 
-- **Chữ ký được tính từ raw bytes**. Nếu JSON được parse rồi serialize lại, thứ tự field, khoảng trắng hoặc encoding có thể đổi và khiến phép xác minh sai.
-- **Không hard-code secret** vào source code. Lấy từ secret manager/config an toàn, quản lý quyền và quy trình xoay khóa.
-- `MessageDigest.isEqual` dùng để đối chiếu byte mà không dựa vào so sánh chuỗi thông thường. Giá trị Base64 phải được decode đúng định dạng theo hợp đồng.
-- **Timestamp không đủ để chặn replay**: cùng request hợp lệ vẫn có thể được gửi lại trong cửa sổ thời gian. Cần một tầng chống phát lại và idempotency ở nghiệp vụ.
-- Ví dụ dùng một secret. Nếu tích hợp nhiều nhà cung cấp, phải chọn đúng secret theo **cấu hình nguồn đáng tin và key ID đã kiểm chứng**, không tự tin vào mọi tên tenant do request tự khai.
-- Luồng thật cần giới hạn request body và headers, kiểm tra độ dài/format timestamp, loại bỏ request quá lớn trước khi cấp phát bộ nhớ không kiểm soát.
-- Một số nhà cung cấp yêu cầu ký thêm method, path hoặc ID; khi đó phải thay đổi bytes được ký theo **đặc tả chính thức của họ**.
+- **The signature is computed from raw bytes.** If JSON is parsed and re-serialized, field order, whitespace, or escaping may change and break verification.
+- **Never hard-code secrets** in source code. Load them from a secret manager/secure configuration with proper access control and rotation.
+- `MessageDigest.isEqual` compares bytes without relying on naive string comparison. Base64 values must be decoded according to the contract format.
+- **Timestamp checks alone do not stop replay**: the same valid request can be re-sent within the time window. You need an anti-replay and idempotency layer in business handling.
+- This example uses a single secret. When integrating multiple providers, select the secret using **trusted source config and a verified key ID**, never blindly trusting an unverified tenant name from the request.
+- Production pipelines must enforce request body and header size limits and validate timestamp length/format, rejecting oversized payloads before unbounded allocation.
+- Some providers require signing method, path, or IDs as well; adjust the signed byte sequence to match **their official specification**.
 
-### 5.2. Controller kiểm tra chữ ký trước khi xử lý
+### 5.2. Controller Verifying the Signature Before Processing
 
-Ví dụ minh họa luồng gọi. `PaymentEventService` phải kiểm tra event ID, tenant và trạng thái đơn hàng, thực thi chống replay/idempotency trước khi thay đổi dữ liệu.
+Illustrative call flow. `PaymentEventService` must validate event ID, tenant, and order state, enforcing anti-replay and idempotency before modifying data.
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -326,7 +326,7 @@ class PaymentWebhookController {
                 HttpStatus.UNAUTHORIZED, "Invalid webhook signature");
         }
 
-        // Chỉ parse và cập nhật khi đã xác minh chữ ký.
+        // Parse and update only after signature verification passes.
         eventService.acceptVerifiedEvent(rawBody);
 
         return ResponseEntity.noContent().build();
@@ -334,11 +334,11 @@ class PaymentWebhookController {
 }
 ```
 
-Ở ví dụ trên, controller không được xử lý nội dung sự kiện chỉ vì client có session cookie hoặc đã đi qua `permitAll`. Nếu nhận request qua proxy, cần kiểm tra proxy có giữ nguyên body bytes mà hợp đồng ký áp dụng hay không. Không log secret, raw bearer token hoặc toàn bộ body nhạy cảm để điều tra lỗi.
+In this example, the controller must not process the event payload just because the client holds a session cookie or passed `permitAll`. When receiving requests behind a proxy, verify that the proxy preserves the exact body bytes expected by the signing contract. Never log secrets, raw bearer tokens, or full sensitive payloads during debugging.
 
-## 6. Reactive WebFlux: ranh giới tương đương, API khác Servlet
+## 6. Reactive WebFlux: Equivalent Boundary, Different API from Servlet
 
-WebFlux dùng `CsrfWebFilter` và `SecurityWebFilterChain`. `ServerWebExchangeMatcher` quyết định yêu cầu CSRF cho từng request. Một cách diễn đạt ngoại lệ hẹp là giữ toàn bộ unsafe methods và loại đúng POST webhook:
+WebFlux uses `CsrfWebFilter` and `SecurityWebFilterChain`. `ServerWebExchangeMatcher` determines whether each request requires CSRF. One way to express a narrow exemption is preserving all unsafe methods while excluding only the exact POST webhook:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -382,9 +382,9 @@ SecurityWebFilterChain webFluxSecurity(ServerHttpSecurity http) {
 }
 ```
 
-**Điểm khác với Servlet:** cấu hình WebFlux trong ví dụ thay matcher yêu cầu CSRF bằng biểu thức `unsafeMethod AND NOT exactWebhook`. Không copy `RequestMatcher` hoặc `ignoringRequestMatchers` của Servlet sang `ServerHttpSecurity` rồi kỳ vọng hai API giống nhau.
+**Difference from Servlet:** the WebFlux configuration above replaces the CSRF requirement matcher with `unsafeMethod AND NOT exactWebhook`. Do not copy Servlet's `RequestMatcher` or `ignoringRequestMatchers` onto `ServerHttpSecurity` expecting identical APIs.
 
-Ở handler WebFlux, body là stream chỉ được tiêu thụ đúng cách một lần. Có thể lấy body thành `Mono<byte[]>` trong controller, xác minh chữ ký trước khi parse JSON và gọi service reactive:
+In a WebFlux handler, the body is a stream that can only be consumed once properly. You can read the body as `Mono<byte[]>` in the controller, verify the signature before parsing JSON, and invoke the reactive service:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -418,7 +418,7 @@ class ReactivePaymentWebhookController {
                     HttpStatus.UNAUTHORIZED, "Invalid signature"));
             }
 
-            // Xác minh xong mới parse và xử lý sự kiện.
+            // Parse and process event only after verification succeeds.
             return eventService.acceptVerifiedEvent(rawBody)
                 .thenReturn(ResponseEntity.noContent().build());
         });
@@ -426,27 +426,27 @@ class ReactivePaymentWebhookController {
 }
 ```
 
-`ReactivePaymentEventService.acceptVerifiedEvent` ở đây được giả định trả `Mono<Void>`. Ví dụ chỉ mô tả pipeline; dự án thực tế cần bean verifier/service và giới hạn dung lượng body. Khi nội dung webhook lớn hoặc có xử lý crypto CPU-intensive đáng kể, đánh giá giới hạn tài nguyên và scheduler phù hợp; không tự ý đọc body trước ở một WebFilter rồi mong controller đọc lại được nếu chưa có cơ chế cache an toàn.
+`ReactivePaymentEventService.acceptVerifiedEvent` is assumed to return `Mono<Void>`. This example shows only the pipeline; a real project needs verifier/service beans and body size limits. When webhook payloads are large or crypto work is CPU-intensive, evaluate resource bounds and appropriate schedulers; do not casually read the body in a `WebFilter` expecting the controller to read it again without a safe caching mechanism.
 
-Với Servlet hay Reactive, nếu endpoint webhook thuộc nhiều security chain, phải kiểm tra **chain nào thực sự nhận request** và matcher ở chain đó. Một chain dành cho browser dùng cookie vẫn phải giữ CSRF; chain webhook có thể xử lý riêng nhưng phải có xác minh nguồn gửi.
+In either Servlet or Reactive stacks, if the webhook endpoint sits among multiple security chains, verify **which chain actually receives the request** and check that chain's matchers. A chain serving cookie-based browsers must still enforce CSRF; a webhook chain can handle callbacks separately provided it verifies sender authenticity.
 
-## 7. Chống phát lại và xử lý trùng khác gì CSRF?
+## 7. How Do Replay Protection and Deduplication Differ from CSRF?
 
-Webhook đáng tin **có thể được gửi lại** khi nhà cung cấp không nhận được phản hồi 2xx, ứng dụng timeout hoặc mạng gián đoạn. Kẻ tấn công cũng có thể phát lại một request đã ghi được nếu hệ thống chỉ xác minh chữ ký.
+Even trustworthy webhooks **can be redelivered** when a provider fails to receive a 2xx response, your app times out, or the network drops. Attackers can also replay an intercepted valid request if the system only checks signatures.
 
-Ba vấn đề cần phân biệt:
+Three distinct problems to separate:
 
-| Vấn đề | Biện pháp |
+| Problem | Countermeasure |
 |---|---|
-| Kẻ tấn công sửa body hoặc tự tạo sự kiện | Chữ ký HMAC/PKI trên nội dung theo hợp đồng |
-| Kẻ tấn công gửi lại request đã ký còn hiệu lực | Timestamp + event ID/nonce + lưu chống replay |
-| Nhà cung cấp gửi lại sự kiện hợp lệ nhiều lần | Xử lý idempotent, trạng thái giao dịch và phản hồi retry phù hợp |
+| Attacker tampers with body or forges an event | HMAC/PKI signature over payload per contract |
+| Attacker replays a still-valid signed request | Timestamp + event ID/nonce + persistent replay store |
+| Provider delivers the same valid event multiple times | Idempotent processing, order state machine, and appropriate retry responses |
 
-### 7.1. Vì sao chỉ kiểm tra timestamp là chưa đủ?
+### 7.1. Why Is Timestamp Validation Alone Insufficient?
 
-Giả sử cửa sổ hợp lệ 5 phút. Một request có chữ ký đúng và timestamp 30 giây trước vẫn hợp lệ khi gửi lần thứ hai hoặc thứ mười. Nếu mỗi lần nhận `payment.completed` đều cộng tiền vào ví hoặc tăng số lượng hàng, hệ thống sẽ sai dù HMAC và timestamp đều hợp lệ.
+Suppose the validity window is 5 minutes. A request with a valid signature and a timestamp from 30 seconds ago remains valid on the second or tenth delivery. If every receipt of `payment.completed` credits a wallet or decrements inventory, the system breaks even though both HMAC and timestamp are valid.
 
-Giải pháp thường dùng: nhà cung cấp gán **event ID duy nhất**. Server kiểm tra chữ ký trước, sau đó lưu `(provider, eventId)` với unique constraint. Xử lý sự kiện và cập nhật trạng thái cần liên kết bằng giao dịch/thiết kế inbox đáng tin cậy để tránh hai worker xử lý đồng thời.
+Common solution: the provider assigns a **unique event ID**. The server verifies the signature first, then records `(provider, eventId)` with a unique constraint. Event handling and state updates should be coordinated via a database transaction or reliable inbox pattern to prevent concurrent workers from processing the same event twice.
 
 ```sql
 CREATE TABLE received_webhook_events (
@@ -457,74 +457,74 @@ CREATE TABLE received_webhook_events (
 );
 ```
 
-Bảng trên chỉ minh họa ràng buộc duy nhất. Cách đảm bảo **atomicity** phụ thuộc kiến trúc:
+This table illustrates only the uniqueness constraint. How **atomicity** is achieved depends on your architecture:
 
-- Nếu xử lý đồng bộ, chèn event ID và cập nhật trạng thái trong một transaction khi có thể.
-- Nếu đẩy vào queue, lưu payload đã xác minh và event ID bền vững trước khi ack; worker xử lý theo trạng thái/idempotency riêng.
-- Không đơn thuần dùng `if (!exists) insert` ngoài transaction vì hai request đồng thời có thể vượt qua kiểm tra rồi cùng xử lý.
-- Sự kiện trùng đã xử lý thường có thể trả phản hồi thành công theo hợp đồng nhà cung cấp, nhưng **không lặp side effect**.
-- Retention của event ID phải bao phủ nguy cơ replay/retry thực tế; xóa quá sớm làm mở lại cửa sổ xử lý trùng.
+- For synchronous processing, insert the event ID and update business state within the same transaction when possible.
+- If enqueueing to a message broker, durably persist the verified payload and event ID before acking; downstream workers enforce state/idempotency rules.
+- Never rely on an untransacted `if (!exists) insert` check, as two concurrent requests can pass the check and both process the event.
+- Previously processed duplicate events can usually return a success response per the provider's retry contract, while **never repeating side effects**.
+- Event ID retention must cover the real replay/retry window; purging too early reopens the window for duplicate processing.
 
-### 7.2. Bảo vệ nghiệp vụ sau khi xác minh chữ ký
+### 7.2. Business Protection After Signature Verification
 
-Một request được ký đúng vẫn có thể chứa:
+A validly signed request can still contain:
 
-- Event thuộc merchant/tenant khác.
-- Order ID không tồn tại hoặc không thuộc nhà cung cấp đã xác minh.
-- Chuyển trạng thái ngược từ `PAID` về `PENDING` do sự kiện đến lệch thứ tự.
-- Số tiền/đơn vị tiền tệ không khớp order.
-- Loại event không thuộc tập được phép.
-- Dữ liệu không hợp lệ hoặc quá lớn gây tốn tài nguyên.
+- An event belonging to a different merchant/tenant.
+- A nonexistent order ID or an order not belonging to the verified provider.
+- A backward state transition from `PAID` to `PENDING` caused by out-of-order delivery.
+- An amount or currency mismatch against the order.
+- An event type outside the allowed set.
+- Malformed or oversized data causing excessive resource consumption.
 
-Do đó, **xác minh nguồn gửi** và **quyền tác động lên tài nguyên** là hai kiểm tra riêng. Với thanh toán, đối chiếu mã giao dịch, merchant, amount/currency và state machine của đơn hàng; có thể cần đối chiếu server-to-server với nhà cung cấp trong trường hợp nhạy cảm.
+Therefore, **sender authentication** and **resource authorization** are separate checks. For payments, cross-check transaction ID, merchant, amount/currency, and the order state machine; for high-sensitivity flows, consider server-to-server reconciliation with the provider.
 
-## 8. CORS, SameSite, Origin và security headers nằm ở đâu?
+## 8. Where Do CORS, SameSite, Origin, and Security Headers Fit?
 
-Các cơ chế phòng vệ trình duyệt vẫn quan trọng với phần web của hệ thống, nhưng chúng **không thay thế xác minh webhook**:
+Browser defense mechanisms remain vital for the web portion of your system, but they **do not replace webhook verification**:
 
-- **CORS:** điều chỉnh khả năng script cross-origin đọc response hoặc gửi một số request có preflight. Máy chủ đối tác không bị cơ chế CORS của trình duyệt ràng buộc. Không cần bật `Access-Control-Allow-Origin: *` cho webhook chỉ để server-to-server gọi được.
-- **SameSite cookie:** giảm một số trường hợp gửi cookie cross-site, nhưng webhook chuẩn không dựa trên browser cookie; vẫn cần CSRF cho những route browser thay đổi trạng thái.
-- **Origin/Referer:** hữu ích như tín hiệu phòng vệ cho request browser trong một số kiến trúc, nhưng có thể thiếu ở server-to-server request và không phải chữ ký xác thực nguồn webhook.
-- **CSP:** giảm một số rủi ro tải/chạy nội dung trên trang web; không xác thực webhook.
-- **HSTS và HTTPS/TLS:** bảo vệ vận chuyển và giảm nguy cơ can thiệp trên đường truyền; không bảo đảm một POST đến URL webhook là sự kiện thật từ nhà cung cấp.
-- **HTTP firewall:** giảm request path bất thường/không chuẩn; không xác minh chữ ký hay ngăn replay hợp lệ về mặt cấu trúc.
-- **Authentication/authorization và session:** phải xác định đường nào cho phép cookie/browser principal. Không tạo fallback từ xác minh chữ ký thất bại sang session cookie.
+- **CORS:** governs whether cross-origin scripts can read responses or send certain preflighted requests. Partner servers are not constrained by browser CORS. You do not need `Access-Control-Allow-Origin: *` on a webhook endpoint just so server-to-server calls succeed.
+- **SameSite cookies:** reduce some cross-site cookie transmissions, yet standard webhooks do not rely on browser cookies; browser routes that mutate state still need CSRF protection.
+- **Origin/Referer:** useful as a defensive signal for browser requests in certain architectures, but can be absent on server-to-server calls and is not a cryptographic webhook signature.
+- **CSP:** mitigates certain content loading/execution risks on web pages; does not authenticate webhooks.
+- **HSTS and HTTPS/TLS:** protect transport integrity and reduce interception risks; they do not prove a POST to your webhook URL genuinely came from the provider.
+- **HTTP firewall:** blocks malformed/non-standard request paths; does not verify signatures or stop structurally valid replays.
+- **Authentication/authorization and sessions:** must define which paths allow cookie/browser principals. Never fall back from failed signature verification to a session cookie.
 
-Với browser endpoint, các lớp trên phối hợp để bảo vệ người dùng. Với webhook, mấu chốt là **chủ thể máy–máy được xác minh độc lập** và request không thừa hưởng quyền của phiên trình duyệt.
+For browser endpoints, these layers work together to protect users. For webhooks, the cornerstone is an **independently verified machine-to-machine principal** that never inherits browser session privileges.
 
-## 9. Kiểm thử ranh giới webhook–trình duyệt
+## 9. Testing the Webhook–Browser Boundary
 
-Một bộ kiểm thử có giá trị phải trả lời cả ba câu hỏi:
+A solid test suite must answer all three questions:
 
-1. Webhook hợp lệ **có thể gọi** mà không có CSRF token không?
-2. Webhook giả mạo hoặc phát lại **bị chặn trước side effect** không?
-3. Endpoint browser dùng session vẫn **bắt buộc CSRF token** không?
+1. Can a valid webhook **be invoked** without a CSRF token?
+2. Is a forged or replayed webhook **blocked before any side effects**?
+3. Do session-based browser endpoints still **require a CSRF token**?
 
-### 9.1. Ma trận kiểm thử bắt buộc
+### 9.1. Mandatory Test Matrix
 
-| Request | Điều cần xác minh |
+| Request | What to Verify |
 |---|---|
-| `POST /integrations/payment-events`, chữ ký hợp lệ, không CSRF token | Được kiểm tra chữ ký và xử lý sự kiện một lần |
-| Cùng POST, thiếu chữ ký | Bị từ chối; không thay đổi đơn hàng |
-| Cùng POST, chữ ký sai | Bị từ chối |
-| Cùng POST, body bị sửa sau khi ký | Bị từ chối |
-| Cùng POST, timestamp quá hạn/tương lai bất thường | Bị từ chối |
-| Cùng POST, event ID đã xử lý | Không lặp side effect; phản hồi theo hợp đồng retry |
-| Cùng POST, chữ ký đúng nhưng sai tenant/order | Bị từ chối ở kiểm tra nghiệp vụ |
-| `PUT /integrations/payment-events`, không CSRF token | Không thuộc ngoại lệ POST; vẫn theo CSRF mặc định |
-| `POST /integrations/payment-events/test`, không token | Không thuộc ngoại lệ path chính xác |
-| `POST /account/email`, session hợp lệ, không CSRF token | Bị chặn CSRF |
-| `POST /account/email`, session hợp lệ, token sai | Bị chặn CSRF |
-| `POST /account/email`, session hợp lệ, token đúng | Đi tiếp tới authentication/authorization/nghiệp vụ |
-| POST webhook chỉ có session cookie, không chữ ký | **Bị từ chối**, không dùng cookie để bỏ kiểm tra chữ ký |
-| Webhook có chữ ký sai nhưng kèm cookie hợp lệ | **Bị từ chối**, không fallback sang session |
-| Webhook qua proxy/context path khác | Đường dẫn nội bộ vẫn khớp đúng ngoại lệ đã định |
+| `POST /integrations/payment-events`, valid signature, no CSRF token | Passes signature check and processes event once |
+| Same POST, missing signature | Rejected; order state unchanged |
+| Same POST, invalid signature | Rejected |
+| Same POST, body modified after signing | Rejected |
+| Same POST, expired or unreasonably future timestamp | Rejected |
+| Same POST, already-processed event ID | No duplicate side effect; response matches retry contract |
+| Same POST, valid signature but wrong tenant/order | Rejected by business validation |
+| `PUT /integrations/payment-events`, no CSRF token | Outside POST exemption; still subject to default CSRF |
+| `POST /integrations/payment-events/test`, no token | Outside exact-path exemption |
+| `POST /account/email`, valid session, no CSRF token | Blocked by CSRF |
+| `POST /account/email`, valid session, invalid token | Blocked by CSRF |
+| `POST /account/email`, valid session, valid token | Proceeds to authentication/authorization/business logic |
+| Webhook POST with session cookie only, no signature | **Rejected**; cookie never bypasses signature verification |
+| Webhook with invalid signature plus valid cookie | **Rejected**; no fallback to session |
+| Webhook behind different proxy/context path | Internal path still matches the defined exemption accurately |
 
-Cần kiểm tra *kết quả cuối cùng và nguồn từ chối*. Một response 403 có thể đến từ CSRF, authorization hoặc logic chữ ký; không suy diễn nguyên nhân chỉ từ HTTP status.
+Verify both *the final outcome and the rejection source*. A 403 can originate from CSRF, authorization, or signature logic; never infer the root cause from the HTTP status code alone.
 
-### 9.2. Ví dụ kiểm thử với MockMvc
+### 9.2. MockMvc Testing Example
 
-Các test bên dưới giả định cấu hình `SecurityFilterChain` đã được gắn vào MockMvc và controller có kiểm tra chữ ký như mục 5.2. Trường hợp browser dùng test user để bảo đảm request không bị từ chối bởi thiếu authentication trước khi xét CSRF.
+The tests below assume `SecurityFilterChain` is wired into MockMvc and the controller verifies signatures as in section 5.2. The browser test includes a test user so the request is not rejected for missing authentication before CSRF runs.
 
 ```java
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -560,11 +560,11 @@ void differentMethodIsNotExempt() throws Exception {
 }
 ```
 
-Ví dụ giả định endpoint web và quyền test user phù hợp. Bộ test thực tế còn cần tạo một webhook có **chữ ký hợp lệ bằng test secret**, timestamp phù hợp với `Clock` giả lập, sự kiện mới, rồi kiểm tra response và đúng **một** lần thay đổi trạng thái. Với test body bị sửa, ký body A rồi gửi body B để chứng minh chữ ký thật sự ràng buộc nội dung.
+These examples assume matching web endpoints and test user authorities. Real test suites also need a webhook signed with a **valid test secret**, a timestamp aligned with a mocked `Clock`, and a fresh event ID, asserting the response and **exactly one** state change. To test body tampering, sign body A and send body B to prove the signature binds the payload.
 
-Nếu dùng timestamp cố định như minh họa ở test chữ ký sai, kết quả 401 có thể do timestamp quá hạn; để chứng minh **đúng nhánh chữ ký sai**, dùng `Clock` giả lập hoặc sinh timestamp hiện tại trong fixture. Tách unit test cho mỗi nguyên nhân giúp phân biệt lỗi.
+If using a fixed timestamp as shown in the invalid-signature test, a 401 could actually come from an expired timestamp; to test **specifically the invalid-signature branch**, use a mocked `Clock` or generate a current timestamp in the fixture. Separating unit tests per failure mode helps isolate defects.
 
-### 9.3. Ví dụ kiểm thử WebFlux với WebTestClient
+### 9.3. WebFlux Testing Example with WebTestClient
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -590,110 +590,110 @@ void reactiveWebhookWithoutValidSignatureIsRejected() {
 }
 ```
 
-Kiểm thử positive tương tự: cấp body và chữ ký đúng từ test fixture, không CSRF token, bảo đảm request đi đến service chỉ một lần. Thêm test đường dẫn gần giống hoặc method PUT để xác nhận `ServerWebExchangeMatcher` không miễn trừ rộng.
+Positive tests work similarly: supply a body and valid signature from test fixtures without a CSRF token, ensuring the service runs only once. Add tests for lookalike paths or PUT requests to confirm `ServerWebExchangeMatcher` does not over-exempt.
 
-**Cách đọc kết quả:** một webhook thiếu token nhưng có chữ ký sai bị 401 là tín hiệu tốt **chỉ khi** chính xác nhánh xác minh chữ ký đã chạy. Nếu bị 403 do CSRF, ngoại lệ có thể không khớp; nếu 2xx dù chữ ký sai, đây là lỗi nghiêm trọng. Quan sát log/tracing có kiểm soát và trạng thái dữ liệu để xác nhận.
+**How to read results:** a tokenless webhook with an invalid signature returning 401 is a good sign **only when** the signature verification branch actually ran. Getting 403 due to CSRF means the exemption probably didn't match; getting 2xx despite a bad signature is a critical bug. Inspect controlled logs/tracing and data state to confirm.
 
-## 10. Các lỗi thường gặp trong triển khai
+## 10. Common Implementation Mistakes
 
-### Lỗi 1 — Xem webhook là public endpoint không cần xác minh
+### Mistake 1 — Treating Webhooks as Unverified Public Endpoints
 
-`permitAll` và bỏ CSRF khiến POST nào cũng được controller nhận. Nếu controller cập nhật đơn hàng từ JSON chưa ký, kẻ tấn công có thể giả sự kiện.
+`permitAll` plus disabling CSRF allows any POST to reach the controller. If the controller updates orders from unsigned JSON, attackers can forge events.
 
-**Khắc phục:** áp dụng verifier trước mọi side effect, kiểm tra quyền tài nguyên và test chữ ký sai.
+**Fix:** enforce the verifier before any side effects, check resource authorization, and test invalid signatures.
 
-### Lỗi 2 — Ký JSON đã parse rồi serialize lại
+### Mistake 2 — Signing Re-Serialized JSON After Parsing
 
-Khoảng trắng, thứ tự key, escape Unicode hoặc line ending có thể thay đổi bytes. Việc tính HMAC trên biểu diễn tự tạo có thể khiến webhook thật bị từ chối hoặc sai hợp đồng ký.
+Whitespace, key ordering, Unicode escaping, or line endings can alter bytes. Computing HMAC over a reconstructed representation can reject real webhooks or violate the signing contract.
 
-**Khắc phục:** dùng raw body đúng theo hợp đồng; không tự nghĩ ra canonicalization.
+**Fix:** use the exact raw body per the contract; do not invent your own canonicalization.
 
-### Lỗi 3 — Chỉ kiểm tra header tồn tại
+### Mistake 3 — Checking Only Header Presence
 
-`X-Hook-Signature` có mặt không có nghĩa chữ ký đúng. Đầu vào vẫn do client cung cấp.
+Seeing `X-Hook-Signature` does not mean the signature is valid. Input is still client-supplied.
 
-**Khắc phục:** decode chữ ký, tính lại MAC theo khóa đã quản lý và so sánh an toàn.
+**Fix:** decode the signature, recompute the MAC with the managed key, and compare securely.
 
-### Lỗi 4 — Chỉ chống replay bằng timestamp
+### Mistake 4 — Relying Solely on Timestamps for Replay Protection
 
-Trong cửa sổ vài phút, một request đã ký vẫn có thể được gửi nhiều lần.
+Within a multi-minute window, a signed request can still be replayed repeatedly.
 
-**Khắc phục:** event ID/nonce, lưu bền và ràng buộc unique; xử lý idempotent theo trạng thái nghiệp vụ.
+**Fix:** use event ID/nonce with persistent storage and a unique constraint; implement idempotent business state handling.
 
-### Lỗi 5 — Miễn trừ toàn bộ `/api/**` hoặc `/hooks/**`
+### Mistake 5 — Exempting All of `/api/**` or `/hooks/**`
 
-Phạm vi wildcard vô tình bao gồm endpoint do browser gọi bằng cookie, endpoint quản trị hoặc route mới.
+Wildcards accidentally cover cookie-authenticated browser endpoints, admin routes, or newly added endpoints.
 
-**Khắc phục:** khớp **đúng method + route**; tách route/chain theo client và cơ chế xác thực.
+**Fix:** match **exact method + route**; separate routes/chains by client type and authentication mechanism.
 
-### Lỗi 6 — Cho phép session cookie làm đường xác thực dự phòng
+### Mistake 6 — Allowing Session Cookie Authentication Fallback
 
-Webhook chữ ký sai nhưng user đã đăng nhập vẫn được xử lý theo quyền session; đây là lỗ hổng nguy hiểm khi CSRF đã bị miễn.
+A webhook with an invalid signature still succeeds under a logged-in user's session privileges; this is a severe vulnerability once CSRF is exempted.
 
-**Khắc phục:** webhook chỉ nhận đúng cơ chế xác minh đối tác; tách route và không rẽ nhánh sang cookie.
+**Fix:** accept only the partner verification mechanism on webhooks; separate routes and never fall back to cookies.
 
-### Lỗi 7 — Nhầm CORS, IP allowlist hoặc SameSite với xác thực webhook
+### Mistake 7 — Confusing CORS, IP Allowlists, or SameSite with Webhook Authentication
 
-CORS là chính sách của trình duyệt, IP có thể đi qua proxy/NAT hoặc thay đổi, SameSite áp dụng cho cookie browser.
+CORS is a browser policy, IPs can be proxied/NATed or change, and SameSite governs browser cookies.
 
-**Khắc phục:** xác minh chữ ký/mTLS theo hợp đồng; những lớp còn lại chỉ bổ sung khi thích hợp.
+**Fix:** verify signatures/mTLS per contract; use other layers only as supplementary controls where appropriate.
 
-### Lỗi 8 — Không kiểm tra thứ tự filter và security chain
+### Mistake 8 — Ignoring Filter and Security Chain Ordering
 
-Một chain rộng bắt request trước khiến webhook đi vào chain khác; 403 có thể đến từ CSRF, HTTP firewall hoặc authorization.
+A broad preceding chain captures requests first, routing webhooks into the wrong chain; 403s may stem from CSRF, the HTTP firewall, or authorization.
 
-**Khắc phục:** kiểm tra `securityMatcher`/`SecurityWebFilterChain`, route sau proxy, log filter và integration test đi qua toàn bộ security stack.
+**Fix:** audit `securityMatcher`/`SecurityWebFilterChain`, post-proxy paths, filter logs, and run integration tests through the full security stack.
 
-### Lỗi 9 — Chấp nhận request sau khi phát lỗi ghi nhận sự kiện
+### Mistake 9 — Acknowledging or Failing Improperly on Event Persistence
 
-Service xử lý thành công nhưng gửi lại 5xx khiến đối tác retry; hoặc ack 2xx quá sớm trong khi hệ thống chưa lưu sự kiện, dẫn đến mất dữ liệu.
+The service processes successfully but returns 5xx causing retries; or acks 2xx before durably persisting the event, causing data loss.
 
-**Khắc phục:** thiết kế transaction/inbox, idempotency và ack theo cơ chế retry đã thống nhất; ghi nhận trạng thái bền trước khi phản hồi thành công phù hợp.
+**Fix:** design transactions/inboxes, idempotency, and acks around the agreed retry semantics; durably persist state before returning success.
 
-### Lỗi 10 — Lộ khóa hoặc thông tin ký trong log
+### Mistake 10 — Logging Keys or Signing Material
 
-Log raw body, secret, chữ ký, bearer token hoặc thông tin người dùng có thể tăng rủi ro rò rỉ và làm khả thi tấn công replay.
+Logging raw bodies, secrets, signatures, bearer tokens, or user data increases exposure risk and aids replay attacks.
 
-**Khắc phục:** chỉ log metadata tối thiểu cần vận hành, che thông tin nhạy cảm, thiết lập rotation và quyền đọc khóa tối thiểu.
+**Fix:** log only minimal operational metadata, redact sensitive fields, enforce key rotation, and apply least-privilege key access.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercise
 
-Một hệ thống có:
+A system has:
 
-- `POST /api/orders/pay`: browser gửi session cookie để bắt đầu thanh toán.
-- `POST /api/payments/confirm`: vừa được dashboard quản trị gọi bằng cookie, vừa nhận callback từ cổng thanh toán.
-- `POST /webhooks/payments`: cổng thanh toán cũng có thể gửi sự kiện đã ký HMAC.
-- `GET /admin/orders/reconcile`: một đường dẫn GET đang **thực sự** kích hoạt đồng bộ trạng thái với nhà cung cấp.
+- `POST /api/orders/pay`: browser sends a session cookie to initiate payment.
+- `POST /api/payments/confirm`: called both by an admin dashboard with cookies and by a payment gateway callback.
+- `POST /webhooks/payments`: the payment gateway can also send HMAC-signed events here.
+- `GET /admin/orders/reconcile`: a GET path that **actually** triggers state synchronization with the provider.
 
-Đội phát triển dự định bỏ CSRF cho `/api/payments/**` và `/webhooks/**` để hết lỗi 403.
+The development team plans to exempt `/api/payments/**` and `/webhooks/**` from CSRF to fix 403 errors.
 
-**Yêu cầu:** Xác định rủi ro và thiết kế cách tiếp nhận sự kiện an toàn.
+**Task:** Identify the risks and design a safe event-ingestion architecture.
 
-**Phân tích đáp án:**
+**Answer Analysis:**
 
-1. `POST /api/orders/pay` do browser gửi cookie **cần CSRF token**, cùng authentication/authorization và kiểm tra quyền trên đơn hàng.
-2. `POST /api/payments/confirm` **không nên dùng chung** đường cookie-session và callback máy–máy rồi miễn CSRF toàn bộ. Tách hành động admin sang route riêng dùng CSRF; webhook chuyển về endpoint riêng có chữ ký.
-3. Chỉ miễn trừ **POST /webhooks/payments` nếu hợp đồng HMAC được xác minh trước nghiệp vụ. Không miễn trừ tất cả `/webhooks/**` chỉ vì thư mục đó thường chứa webhook.
-4. `GET /admin/orders/reconcile` sai ngữ nghĩa HTTP vì thay đổi trạng thái; chuyển sang POST được bảo vệ CSRF và phân quyền quản trị.
-5. Tạo test chứng minh: browser POST thiếu token bị chặn; webhook thiếu chữ ký bị từ chối; HMAC hợp lệ được xử lý một lần; replay không lặp side effect; đường dẫn gần giống không lọt ngoại lệ.
-6. Khi triển khai sau proxy, kiểm tra lại path mà matcher thực sự so khớp và thứ tự security chain.
+1. `POST /api/orders/pay` is called by browsers with cookies and **requires a CSRF token**, along with authentication/authorization and order ownership checks.
+2. `POST /api/payments/confirm` **must not share** a cookie-session flow and a machine-to-machine callback under a blanket CSRF exemption. Move the admin action to its own CSRF-protected route, and route webhooks to a dedicated signature-verified endpoint.
+3. Exempt only `POST /webhooks/payments` once the HMAC contract is verified before business processing. Do not exempt all of `/webhooks/**` just because that folder usually holds webhooks.
+4. `GET /admin/orders/reconcile` violates HTTP semantics because it mutates state; convert it to a POST protected by CSRF and admin authorization.
+5. Add tests proving: browser POSTs without tokens are blocked; webhooks without signatures are rejected; valid HMACs process once; replays do not repeat side effects; and lookalike paths do not match the exemption.
+6. When deploying behind a proxy, re-verify the exact path matched by filters and the security chain ordering.
 
-## 12. Checklist review webhook có miễn CSRF
+## 12. Review Checklist for CSRF-Exempt Webhooks
 
-- [ ] Đã phân biệt webhook server-to-server với endpoint do trình duyệt dùng session/cookie gọi.
-- [ ] Ngoại lệ CSRF chỉ áp dụng đúng **method + path**; không dùng wildcard rộng nếu chưa có hợp đồng tương ứng.
-- [ ] Không có nhánh xác thực fallback bằng cookie, cookie JWT hoặc HTTP Basic của browser trên webhook.
-- [ ] Có cơ chế xác thực nguồn theo nhà cung cấp: HMAC/PKI/mTLS hoặc hợp đồng tương đương.
-- [ ] Chữ ký được kiểm tra trên **đúng bytes/dữ liệu** mà nhà cung cấp ký; không parse rồi ký lại sai hợp đồng.
-- [ ] Có kiểm tra timestamp và xử lý chênh lệch đồng hồ theo đặc tả.
-- [ ] Có chống replay bằng event ID/nonce hoặc cơ chế phù hợp; xử lý trùng idempotent.
-- [ ] Có kiểm tra tenant, order, amount/currency, loại event và state transition trước khi ghi dữ liệu.
-- [ ] Đã giới hạn kích thước body, schema, timeout và tài nguyên xử lý.
-- [ ] Secret được quản lý/rotate an toàn, không ghi vào mã nguồn hoặc log.
-- [ ] Đã kiểm thử webhook hợp lệ, thiếu chữ ký, chữ ký sai, body bị sửa, timestamp sai và replay.
-- [ ] Đã kiểm thử browser POST thiếu/sai/đúng CSRF token cùng cookie session.
-- [ ] Đã kiểm thử method/path khác và URL dưới reverse proxy/servlet mapping khi có.
-- [ ] Đã xác minh filter chain đúng ở cả Servlet và WebFlux; nhận diện nguồn 401/403 cụ thể.
-- [ ] Đã hiểu vai trò độc lập của CORS, SameSite, CSP, HSTS, HTTP firewall và authorization.
+- [ ] Server-to-server webhooks are separated from endpoints called by browsers using sessions/cookies.
+- [ ] CSRF exemptions match only exact **method + path**; broad wildcards are avoided without a matching contract.
+- [ ] No fallback authentication via cookies, JWT cookies, or browser HTTP Basic exists on webhook endpoints.
+- [ ] Provider-aligned source authentication is enforced: HMAC/PKI/mTLS or equivalent contract.
+- [ ] Signatures are verified over the **exact bytes/data** signed by the provider, without parse-and-reserialize mismatches.
+- [ ] Timestamp validation and clock-skew handling match the specification.
+- [ ] Replay protection via event ID/nonce or equivalent is implemented, with idempotent duplicate handling.
+- [ ] Tenant, order, amount/currency, event type, and valid state transitions are checked before writing data.
+- [ ] Request body size, schema, timeouts, and processing resources are bounded.
+- [ ] Secrets are managed and rotated securely, never hard-coded in source or written to logs.
+- [ ] Tests cover valid webhooks, missing signatures, invalid signatures, tampered bodies, bad timestamps, and replays.
+- [ ] Tests cover browser POSTs with session cookies and missing/invalid/valid CSRF tokens.
+- [ ] Different methods/paths and URLs behind reverse proxies or custom servlet mappings are tested when applicable.
+- [ ] Correct filter chains are verified in both Servlet and WebFlux; exact 401/403 sources are identified.
+- [ ] Independent roles of CORS, SameSite, CSP, HSTS, HTTP firewall, and authorization are respected.
 
-**Ghi nhớ:** Webhook có thể được miễn CSRF **vì nó được xác thực như một request máy–máy bằng cơ chế độc lập, chứ không phải vì nó mang tên “webhook”**. Ranh giới an toàn gồm **đúng method, đúng path, không sử dụng phiên trình duyệt, kiểm tra chữ ký và ngăn replay trước khi thay đổi trạng thái**. Giữ CSRF cho mọi hành động browser dùng credential tự động gửi và kiểm thử cả hai bên của ranh giới đó.
+**Remember:** A webhook can be exempted from CSRF **because it is independently authenticated as a machine-to-machine request, not because it carries the name "webhook."** The safe boundary requires **exact method, exact path, no browser session usage, signature verification, and replay prevention before any state change**. Keep CSRF enabled for all browser actions using auto-sent credentials, and test both sides of that boundary.

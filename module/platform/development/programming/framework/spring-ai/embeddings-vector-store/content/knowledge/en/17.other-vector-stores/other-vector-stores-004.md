@@ -1,31 +1,31 @@
-# Chroma cho môi trường phát triển và các cấu hình kết nối tương ứng
+# Chroma for Development Environments and Corresponding Connection Configurations
 
-Chroma là một vector database mã nguồn mở có thể chạy trên máy phát triển, trong container hoặc dưới dạng dịch vụ cloud. Trong ứng dụng Spring AI, Chroma được kết nối qua ChromaVectorStore: ứng dụng dùng một EmbeddingModel để tạo vector, gửi nội dung cùng metadata tới Chroma, sau đó tìm kiếm các Document theo độ tương đồng và điều kiện lọc.
+Chroma is an open-source vector database that can run on a developer workstation, inside a container, or as a cloud service. In a Spring AI application, Chroma is connected via `ChromaVectorStore`: the application uses an `EmbeddingModel` to generate vectors, sends content along with metadata to Chroma, and then searches for `Document`s by similarity and filter criteria.
 
-Khi phát triển local, cách dễ kiểm soát là chạy Chroma server trong Docker với một volume lưu dữ liệu, rồi cấu hình Spring Boot kết nối qua HTTP. Khi chuyển sang môi trường chia sẻ hoặc Chroma Cloud, cần thay host, thông tin xác thực, tenant/database và collection tương ứng. Các cấu hình này phải được tách khỏi source code để mỗi môi trường dùng endpoint và secret riêng.
+For local development, the most controllable setup is running a Chroma server in Docker with a persistent data volume and configuring Spring Boot to connect over HTTP. When moving to a shared environment or Chroma Cloud, you replace the host, authentication credentials, tenant/database, and collection accordingly. These settings must be kept out of source code so each environment uses its own endpoint and secrets.
 
-Bài viết hướng dẫn chạy Chroma cho môi trường phát triển, cấu hình kết nối Spring AI, tạo collection, thêm và tìm Document, lọc metadata, quản lý persistence, xử lý lỗi kết nối và chuyển cấu hình từ local sang cloud. Các ví dụ bám theo Spring AI 2.1.0 và tài liệu Chroma 1.x hiện hành; hãy đối chiếu BOM và image version thực tế của dự án trước khi triển khai.
+This article walks through running Chroma for development, configuring the Spring AI connection, creating collections, adding and searching `Document`s, filtering metadata, managing persistence, troubleshooting connection errors, and migrating configuration from local to cloud. Examples follow Spring AI 2.1.0 and current Chroma 1.x documentation; check your project's actual BOM and image versions before deploying.
 
-## 1. Chroma trong kiến trúc Spring AI
+## 1. Chroma in Spring AI Architecture
 
-Chroma lưu embeddings, nội dung Document và metadata. Spring AI cung cấp ChromaVectorStore để ứng dụng làm việc với Chroma thông qua abstraction VectorStore.
+Chroma stores embeddings, `Document` content, and metadata. Spring AI provides `ChromaVectorStore` so applications work with Chroma through the `VectorStore` abstraction.
 
-Luồng ingestion:
+Ingestion flow:
 
 ~~~text
-Nguồn tài liệu
+Document Source
      |
      v
 Reader / Parser
      |
      v
-Document và metadata
+Document and metadata
      |
      v
-EmbeddingModel trong ứng dụng Spring
+EmbeddingModel in Spring application
      |
      v
-Vector + nội dung + metadata
+Vector + content + metadata
      |
      v
 ChromaVectorStore
@@ -37,13 +37,13 @@ Chroma Server / Cloud
 Collection
 ~~~
 
-Luồng retrieval:
+Retrieval flow:
 
 ~~~text
-Câu hỏi người dùng
+User question
        |
        v
-EmbeddingModel tạo query vector
+EmbeddingModel generates query vector
        |
        v
 ChromaVectorStore.similaritySearch()
@@ -54,69 +54,69 @@ Chroma nearest-neighbor search
        +--> Metadata filter
        |
        v
-Danh sách Document top-k
+Top-k Document list
 ~~~
 
-Trong cách tích hợp này, Spring AI cần một bean EmbeddingModel. Chroma chịu trách nhiệm lưu vector, nội dung và metadata, đồng thời thực hiện tìm kiếm. Embedding provider có thể là OpenAI, Ollama hoặc một implementation khác được Spring AI hỗ trợ.
+In this integration, Spring AI requires an `EmbeddingModel` bean. Chroma is responsible for storing vectors, content, and metadata, and executing searches. The embedding provider can be OpenAI, Ollama, or another implementation supported by Spring AI.
 
-Chroma cũng có thể được dùng trực tiếp qua SDK riêng với embedding function ở phía client. Khi ứng dụng dùng Spring AI ChromaVectorStore, nên để một EmbeddingModel được cấu hình nhất quán trong ứng dụng để tạo cả document embedding lẫn query embedding.
+Chroma can also be used directly via its own SDK with a client-side embedding function. When an application uses Spring AI's `ChromaVectorStore`, keep a single consistently configured `EmbeddingModel` in the application to generate both document embeddings and query embeddings.
 
-## 2. Các chế độ chạy Chroma
+## 2. Chroma Execution Modes
 
-Có ba cách triển khai thường gặp trong quá trình phát triển và tích hợp.
+There are three common deployment modes during development and integration.
 
-| Chế độ | Cách hoạt động | Khi phù hợp |
+| Mode | How It Works | When It Fits |
 |---|---|---|
-| Embedded/in-memory trong ứng dụng dùng SDK Chroma | Client tạo hoặc truy cập instance cục bộ trong cùng tiến trình, tùy SDK | Thử nghiệm riêng với SDK |
-| Local server | Chroma chạy thành process hoặc container, Spring kết nối qua HTTP | Phát triển local, integration test và demo |
-| Managed Chroma Cloud | Ứng dụng kết nối endpoint cloud bằng API key, tenant và database | Môi trường chia sẻ hoặc không muốn tự vận hành server |
+| Embedded/in-memory using the Chroma SDK | Client creates or accesses a local in-process instance, depending on the SDK | Standalone experiments with the SDK |
+| Local server | Chroma runs as a process or container; Spring connects over HTTP | Local development, integration tests, and demos |
+| Managed Chroma Cloud | Application connects to a cloud endpoint with API key, tenant, and database | Shared environments or avoiding self-managed servers |
 
-Với Spring AI ChromaVectorStore, cách thông dụng là kết nối tới Chroma server qua HTTP. Local server giúp tách vòng đời database khỏi JVM Spring Boot: có thể restart ứng dụng mà dữ liệu vẫn nằm trong volume của Chroma.
+With Spring AI's `ChromaVectorStore`, the typical approach is connecting to a Chroma server over HTTP. A local server decouples the database lifecycle from the Spring Boot JVM: you can restart the application while data remains intact in Chroma's volume.
 
-Không nên nhầm việc ứng dụng chạy local với việc Chroma lưu dữ liệu trong bộ nhớ. Một server container có thể ghi dữ liệu xuống thư mục được mount; nếu không cấu hình persistence, việc xóa container hoặc thay môi trường có thể làm mất dữ liệu.
+Do not confuse running locally with Chroma storing data in memory. A server container can persist data to a mounted directory; without persistence configured, removing the container or switching environments can lose data.
 
-## 3. Chuẩn bị Chroma local bằng Docker
+## 3. Preparing Local Chroma with Docker
 
-### 3.1. Yêu cầu
+### 3.1. Requirements
 
-Cần có:
+You need:
 
-- Docker Desktop hoặc Docker Engine đang hoạt động.
-- Một cổng local chưa được tiến trình khác sử dụng, ví dụ 8000.
-- Dung lượng đĩa cho thư mục hoặc Docker volume lưu dữ liệu.
-- Spring Boot app có thể truy cập endpoint Chroma.
+- A running Docker Desktop or Docker Engine.
+- An available local port not used by another process, such as `8000`.
+- Disk space for the data directory or Docker volume.
+- Network reachability from the Spring Boot app to the Chroma endpoint.
 
-Chroma Cookbook hiện hướng dẫn dùng image phiên bản cụ thể và mount thư mục host vào /data để dữ liệu tồn tại khi container bị thay thế. Ví dụ dưới đây dùng image chromadb/chroma:1.5.3 làm mốc minh họa. Trong dự án, hãy pin phiên bản đã kiểm thử với Spring AI client thay vì dùng tag latest.
+The current Chroma Cookbook recommends using a pinned image version and mounting a host directory to `/data` so data persists across container replacements. The examples below use `chromadb/chroma:1.5.3` as a reference version. In your project, pin a version tested with your Spring AI client rather than using the `latest` tag.
 
-### 3.2. Chạy nhanh một container
+### 3.2. Running a Container Quickly
 
 ~~~bash
 docker volume create chroma-dev-data
 docker run -d --name chromadb-dev -p 127.0.0.1:8000:8000 -v chroma-dev-data:/data chromadb/chroma:1.5.3
 ~~~
 
-Ý nghĩa:
+Details:
 
-- --name chromadb-dev đặt tên container dễ nhận diện.
-- -p 127.0.0.1:8000:8000 chỉ bind cổng trên loopback của máy phát triển.
-- -v chroma-dev-data:/data lưu dữ liệu trong Docker named volume để container có thể được thay thế mà dữ liệu vẫn còn.
-- chromadb/chroma:1.5.3 pin image version để việc nâng cấp có chủ đích.
+- `--name chromadb-dev` gives the container an easily recognizable name.
+- `-p 127.0.0.1:8000:8000` binds the port only on the development machine's loopback interface.
+- `-v chroma-dev-data:/data` persists data in a Docker named volume so the container can be replaced without losing data.
+- `chromadb/chroma:1.5.3` pins the image version so upgrades are intentional.
 
-Named volume hoạt động nhất quán trên Windows, macOS và Linux. Nếu muốn xem volume, dùng docker volume inspect chroma-dev-data. Ví dụ Docker Compose ở phần sau dùng bind mount để dữ liệu nằm trong thư mục dự án.
+Named volumes behave consistently across Windows, macOS, and Linux. To inspect the volume, run `docker volume inspect chroma-dev-data`. The Docker Compose example in the next section uses a bind mount so data lives inside the project directory.
 
-Chroma 1.x sử dụng /data làm mount path cho dữ liệu trong image hiện hành. Các biến môi trường legacy như IS_PERSISTENT và PERSIST_DIRECTORY thuộc cấu hình cũ; không sao chép chúng vào cấu hình Docker mặc định cho Chroma 1.x nếu tài liệu phiên bản đang chạy không yêu cầu.
+Chroma 1.x uses `/data` as the data mount path in current images. Legacy environment variables such as `IS_PERSISTENT` and `PERSIST_DIRECTORY` belong to older configurations; do not copy them into default Chroma 1.x Docker setups unless required by your running version's docs.
 
-Nếu muốn dùng CLI cài trên máy, có thể chạy:
+If you prefer using a locally installed CLI, you can run:
 
 ~~~bash
 chroma run --host localhost --port 8000 --path ./my_chroma_data
 ~~~
 
-Tham số --path chỉ định nơi Chroma lưu dữ liệu. Nếu muốn server nhận kết nối từ máy khác trong mạng, host binding và firewall phải được cấu hình có chủ đích; không mở cổng công khai cho một server local không có bảo vệ truy cập.
+The `--path` flag specifies where Chroma stores data. If the server needs to accept connections from other machines on the network, configure host binding and firewalls intentionally; never expose an unprotected local server on a public port.
 
-### 3.3. Dùng Docker Compose
+### 3.3. Using Docker Compose
 
-Tạo file compose.yaml trong thư mục môi trường phát triển:
+Create a `compose.yaml` file in your development environment directory:
 
 ~~~yaml
 services:
@@ -134,7 +134,7 @@ services:
       retries: 3
 ~~~
 
-Khởi động và kiểm tra:
+Start and verify:
 
 ~~~bash
 docker compose up -d
@@ -143,21 +143,21 @@ docker compose logs -f chromadb
 curl http://localhost:8000/api/v2/heartbeat
 ~~~
 
-Endpoint /api/v2/heartbeat dùng để kiểm tra Chroma 1.x đang phản hồi. Đừng dựa vào một endpoint API cũ nếu phiên bản server đã chuyển sang API version mới.
+The `/api/v2/heartbeat` endpoint checks that Chroma 1.x is responding. Do not rely on older API endpoints if your server version has moved to the newer API version.
 
-Dừng container:
+Stop the container:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này dừng và xóa container nhưng giữ thư mục ./chroma-data. Nếu dùng named volume trong Compose và thêm -v, Compose sẽ xóa các named volume được khai báo; với bind mount trong ví dụ này, dữ liệu nằm trong thư mục host và chỉ mất khi thư mục đó bị xóa.
+This stops and removes the container while keeping the `./chroma-data` directory. If you use a named volume in Compose and pass `-v`, Compose deletes declared named volumes; with the bind mount in this example, data resides in the host directory and is only lost if that directory is deleted.
 
-### 3.4. Chạy Spring app cùng Docker Compose
+### 3.4. Running the Spring App Together in Docker Compose
 
-Nếu Spring Boot app cũng chạy trong Compose, hostname kết nối phải là tên service chromadb, không phải localhost. Trong container Spring, localhost trỏ về chính container Spring.
+If the Spring Boot app also runs inside Compose, the connection hostname must be the service name `chromadb`, not `localhost`. Inside the Spring container, `localhost` refers to the Spring container itself.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -183,39 +183,39 @@ services:
         condition: service_healthy
 ~~~
 
-Trong cấu hình này, service app kết nối tới http://chromadb:8000 qua network nội bộ của Compose. Nếu muốn truy cập Chroma từ máy host để debug, có thể thêm port mapping loopback; không cần publish cổng ra toàn bộ network nếu không có nhu cầu.
+In this setup, the `app` service connects to `http://chromadb:8000` over Compose's internal network. If you need to reach Chroma from the host machine for debugging, add a loopback port mapping; avoid publishing the port across all network interfaces unnecessarily.
 
-## 4. Kiểm tra server trước khi cấu hình Spring
+## 4. Verifying the Server Before Configuring Spring
 
-Sau khi container khởi động, xác minh các điểm sau:
+After starting the container, verify these items:
 
-1. Container đang ở trạng thái running.
-2. Health endpoint phản hồi thành công.
-3. Port 8000 được bind đúng interface.
-4. Spring app chạy trên host hay trong container đã được xác định.
-5. Nếu dùng volume, thư mục dữ liệu được mount đúng.
-6. Chroma server và Spring AI client có phiên bản tương thích.
+1. The container is in the `running` state.
+2. The health endpoint responds successfully.
+3. Port `8000` is bound to the expected interface.
+4. Whether the Spring app runs on the host or inside a container is clearly established.
+5. If using a volume, the data directory is mounted correctly.
+6. The Chroma server and Spring AI client versions are compatible.
 
-Nếu server không phản hồi, xem log container trước khi thay đổi cấu hình Spring. Nếu health endpoint hoạt động nhưng Spring không kết nối được, kiểm tra host, port, protocol, network và authentication.
+If the server is unresponsive, inspect container logs before changing Spring configuration. If the health endpoint works but Spring fails to connect, check host, port, protocol, network, and authentication.
 
-Không nên dùng một lệnh reset hoặc xóa collection chỉ để thử kết nối. Những thao tác này có thể xóa dữ liệu hiện có.
+Never run a reset or delete-collection command just to test connectivity. Those operations can wipe existing data.
 
-## 5. Thêm dependency Chroma cho Spring AI
+## 5. Adding the Chroma Dependency for Spring AI
 
-Với Spring AI 2.1.x, dependency auto-configuration hiện hành là spring-ai-starter-vector-store-chroma.
+For Spring AI 2.1.x, the current auto-configuration dependency is `spring-ai-starter-vector-store-chroma`.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 dependencies {
     implementation("org.springframework.ai:spring-ai-starter-vector-store-chroma")
 
-    // Chọn một EmbeddingModel provider phù hợp với dự án.
+    // Choose an EmbeddingModel provider suitable for the project.
     implementation("org.springframework.ai:spring-ai-starter-model-openai")
 }
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependencies>
@@ -231,13 +231,13 @@ Ví dụ Maven:
 </dependencies>
 ~~~
 
-Dùng Spring AI BOM để quản lý phiên bản các artifact đồng bộ. Không gắn version riêng cho từng starter nếu dự án đã import BOM. Nếu dùng Ollama hoặc provider khác, thay dependency EmbeddingModel tương ứng; Chroma starter không tự cung cấp model embedding.
+Use the Spring AI BOM to manage artifact versions consistently. Do not pin individual versions on starters when the project already imports the BOM. If using Ollama or another provider, swap in the corresponding `EmbeddingModel` dependency; the Chroma starter does not supply an embedding model on its own.
 
-Một số phiên bản cũ dùng artifact hoặc package khác. Hãy theo tài liệu của đúng Spring AI release, không trộn starter mới với hướng dẫn manual configuration từ một phiên bản cũ.
+Older versions used different artifact names or packages. Follow the documentation for your exact Spring AI release rather than mixing a new starter with manual configuration instructions from an older version.
 
-## 6. Cấu hình kết nối local trong application.yml
+## 6. Configuring the Local Connection in application.yml
 
-Cấu hình tối thiểu:
+Minimal configuration:
 
 ~~~yaml
 spring:
@@ -251,29 +251,29 @@ spring:
         initialize-schema: true
 ~~~
 
-Các thuộc tính quan trọng:
+Key properties:
 
-| Property | Ý nghĩa | Giá trị mặc định hiện hành |
+| Property | Meaning | Current Default Value |
 |---|---|---|
-| spring.ai.vectorstore.chroma.client.host | Host Chroma server | http://localhost |
-| spring.ai.vectorstore.chroma.client.port | Port HTTP | 8000 |
-| spring.ai.vectorstore.chroma.client.key-token | Access token nếu server yêu cầu | Không có |
-| spring.ai.vectorstore.chroma.client.username | Username nếu cơ chế auth tương ứng được cấu hình | Không có |
-| spring.ai.vectorstore.chroma.client.password | Password nếu cơ chế auth tương ứng được cấu hình | Không có |
-| spring.ai.vectorstore.chroma.tenant-name | Tenant | SpringAiTenant |
-| spring.ai.vectorstore.chroma.database-name | Database | SpringAiDatabase |
-| spring.ai.vectorstore.chroma.collection-name | Collection | SpringAiCollection |
-| spring.ai.vectorstore.chroma.initialize-schema | Cho phép tạo tenant/database/collection cần thiết khi thiếu | false |
+| `spring.ai.vectorstore.chroma.client.host` | Chroma server host | `http://localhost` |
+| `spring.ai.vectorstore.chroma.client.port` | HTTP port | `8000` |
+| `spring.ai.vectorstore.chroma.client.key-token` | Access token if required by the server | None |
+| `spring.ai.vectorstore.chroma.client.username` | Username if the corresponding auth mechanism is configured | None |
+| `spring.ai.vectorstore.chroma.client.password` | Password if the corresponding auth mechanism is configured | None |
+| `spring.ai.vectorstore.chroma.tenant-name` | Tenant | `SpringAiTenant` |
+| `spring.ai.vectorstore.chroma.database-name` | Database | `SpringAiDatabase` |
+| `spring.ai.vectorstore.chroma.collection-name` | Collection | `SpringAiCollection` |
+| `spring.ai.vectorstore.chroma.initialize-schema` | Allows creating missing tenant/database/collection | `false` |
 
-Trong ví dụ local, initialize-schema: true cho phép Spring AI tạo collection khi chưa có. Giá trị mặc định là false; nếu để false, collection cần được provision trước. Đây là thay đổi có chủ đích trong các release Spring AI mới: không mặc định tự khởi tạo schema khi ứng dụng khởi động.
+In the local example, `initialize-schema: true` allows Spring AI to create the collection if it does not yet exist. The default value is `false`; when `false`, the collection must be provisioned beforehand. This is an intentional change in recent Spring AI releases: schemas are no longer initialized automatically on startup by default.
 
-Nếu Spring Boot chạy trong Docker Compose cùng Chroma, thay host bằng http://chromadb. Nếu app chạy trên máy host, dùng http://localhost.
+If Spring Boot runs in Docker Compose alongside Chroma, replace `host` with `http://chromadb`. If the app runs directly on the host machine, use `http://localhost`.
 
-## 7. Cấu hình EmbeddingModel
+## 7. Configuring EmbeddingModel
 
-ChromaVectorStore cần một bean EmbeddingModel để tạo vector cho Document và query. Provider được chọn độc lập với Chroma.
+`ChromaVectorStore` needs an `EmbeddingModel` bean to generate vectors for `Document`s and queries. The provider is chosen independently of Chroma.
 
-Ví dụ cấu hình OpenAI provider trong Spring Boot:
+Example configuring the OpenAI provider in Spring Boot:
 
 ~~~yaml
 spring:
@@ -282,51 +282,51 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ~~~
 
-API key được truyền qua environment variable hoặc secret manager. Không ghi key thật vào application.yml, Dockerfile, Compose file được commit hoặc log.
+Pass the API key via an environment variable or secret manager. Never write real keys into committed `application.yml`, `Dockerfile`, Compose files, or logs.
 
-Nếu dùng Ollama local, cấu hình starter và endpoint Ollama theo tài liệu provider. Việc Chroma chạy local không có nghĩa EmbeddingModel cũng phải chạy local; hai thành phần có thể ở các môi trường khác nhau miễn ứng dụng truy cập được cả hai.
+If using local Ollama, configure the Ollama starter and endpoint per provider documentation. Running Chroma locally does not mean `EmbeddingModel` must also run locally; the two components can live in different environments as long as the application can reach both.
 
-Một điều kiện quan trọng là document embedding và query embedding phải dùng cùng model, cùng dimension và cấu hình tương thích. Không thay model giữa chừng rồi tiếp tục ghi vào collection cũ nếu vector dimension hoặc không gian embedding thay đổi.
+A critical requirement is that document embeddings and query embeddings must use the same model, same dimensions, and compatible settings. Never switch models mid-stream and keep writing to an existing collection if vector dimensions or embedding spaces change.
 
-## 8. Collection và initialize-schema
+## 8. Collections and initialize-schema
 
-Chroma tổ chức dữ liệu theo tenant, database và collection. Trong Spring AI, các thuộc tính tenant/database/collection xác định vị trí lưu Document.
+Chroma organizes data by tenant, database, and collection. In Spring AI, the tenant/database/collection properties identify where `Document`s are stored.
 
-- Tenant phân chia phạm vi quản lý dữ liệu.
-- Database nằm trong tenant.
-- Collection chứa embeddings, document content và metadata.
-- Collection name nên thể hiện mục đích hoặc môi trường, ví dụ knowledge-dev hay support-faq-local.
+- Tenant partitions data management scopes.
+- Database resides within a tenant.
+- Collection holds embeddings, document content, and metadata.
+- Collection names should reflect purpose or environment, such as `knowledge-dev` or `support-faq-local`.
 
-Spring AI hiện dùng mặc định tenant SpringAiTenant, database SpringAiDatabase và collection SpringAiCollection. Với ứng dụng có nhiều mục đích lưu trữ, hãy đặt collection name rõ ràng thay vì để nhiều luồng dữ liệu dùng chung collection mặc định.
+Spring AI currently defaults to tenant `SpringAiTenant`, database `SpringAiDatabase`, and collection `SpringAiCollection`. For applications with multiple storage purposes, set explicit collection names instead of letting unrelated data streams share the default collection.
 
-### 8.1. Khi nào bật initialize-schema?
+### 8.1. When to Enable initialize-schema?
 
-| Tình huống | Cấu hình |
+| Scenario | Configuration |
 |---|---|
-| Local demo, muốn Spring tạo collection nếu chưa có | initialize-schema: true |
-| Collection đã được tạo bằng provisioning script | initialize-schema: false |
-| Production dùng migration/provisioning riêng | Thường để false và quản lý collection ngoài vòng đời app |
-| Chroma Cloud, collection chưa tồn tại | Có thể bật true để tạo collection; tenant/database phải tồn tại trong tài khoản |
+| Local demo, wanting Spring to create the collection if missing | `initialize-schema: true` |
+| Collection already created by a provisioning script | `initialize-schema: false` |
+| Production using separate migration/provisioning | Typically `false`, managing collections outside app lifecycle |
+| Chroma Cloud, collection does not exist yet | Can set `true` to create the collection; Cloud tenant/database must already exist in the account |
 
-Chỉ bật khởi tạo schema khi ứng dụng có quyền tạo collection và tên đích đã được kiểm tra. Nếu nhiều instance cùng khởi động, cần tránh các tác vụ provision cạnh tranh ngoài dự kiến.
+Only enable schema initialization when the application is permitted to create collections and the target name has been verified. When multiple instances start concurrently, prevent unintended competing provisioning operations.
 
-### 8.2. Collection là ranh giới dimension
+### 8.2. Collections as a Dimension Boundary
 
-Chroma xác định vector dimension của collection từ embedding đầu tiên được ghi hoặc được dùng trong truy vấn. Sau đó các vector có dimension khác sẽ bị từ chối.
+Chroma fixes a collection's vector dimension from the first embedding written or queried. Subsequent vectors with a different dimension are rejected.
 
-Vì vậy:
+Therefore:
 
-- Kiểm tra model và dimension trước lần ghi đầu tiên.
-- Không dùng chung collection cho nhiều embedding model có dimension khác nhau.
-- Khi đổi model/dimension, tạo collection mới và re-embed dữ liệu.
-- Ghi nhận model ID/version trong metadata quản lý hoặc catalog của ứng dụng.
-- Test bằng một document và một query trước khi ingest corpus lớn.
+- Verify model and dimensions before the first write.
+- Never share a single collection across embedding models with different dimensions.
+- When changing models or dimensions, create a new collection and re-embed the data.
+- Record the model ID/version in management metadata or an application catalog.
+- Test with one document and one query before ingesting a large corpus.
 
-Đây là lỗi dễ gặp khi đổi provider hoặc model trong lúc thử nghiệm.
+This is an easy mistake to hit when switching providers or models during experimentation.
 
-## 9. Tạo và sử dụng ChromaVectorStore
+## 9. Creating and Using ChromaVectorStore
 
-Khi auto-configuration đã có Chroma properties và EmbeddingModel bean, có thể inject interface VectorStore:
+Once auto-configuration has Chroma properties and an `EmbeddingModel` bean, you can inject the `VectorStore` interface:
 
 ~~~java
 import java.util.List;
@@ -349,7 +349,7 @@ public class ChromaKnowledgeService {
     public void indexSample() {
         List<Document> documents = List.of(
             new Document(
-                "Spring AI dùng EmbeddingModel để chuyển văn bản thành vector.",
+                "Spring AI uses EmbeddingModel to convert text into vectors.",
                 Map.of(
                     "category", "embedding",
                     "language", "vi",
@@ -357,7 +357,7 @@ public class ChromaKnowledgeService {
                 )
             ),
             new Document(
-                "Chroma lưu embedding, nội dung Document và metadata.",
+                "Chroma stores embeddings, Document content, and metadata.",
                 Map.of(
                     "category", "vector-store",
                     "language", "vi",
@@ -380,19 +380,19 @@ public class ChromaKnowledgeService {
 }
 ~~~
 
-Khi gọi add, Spring AI dùng EmbeddingModel để tạo vector và gửi Document tới Chroma. Khi tìm kiếm, query cũng được embedding bằng model đã cấu hình.
+When `add` is called, Spring AI uses `EmbeddingModel` to generate vectors and sends the `Document`s to Chroma. When searching, the query is also embedded with the configured model.
 
-Nếu ứng dụng có nhiều bean VectorStore, inject đúng bean bằng @Qualifier. Không nên để service vô tình dùng một vector store khác chỉ vì có nhiều provider trên classpath.
+If the application has multiple `VectorStore` beans, inject the intended bean using `@Qualifier`. Do not let a service accidentally pick up a different vector store merely because multiple providers are on the classpath.
 
-## 10. Tìm kiếm với top-k, threshold và metadata filter
+## 10. Searching with Top-K, Thresholds, and Metadata Filters
 
-ChromaVectorStore hỗ trợ SearchRequest với các tùy chọn portable của Spring AI như query, top-k, similarity threshold và metadata filter.
+`ChromaVectorStore` supports `SearchRequest` with Spring AI's portable options such as query, top-k, similarity threshold, and metadata filter.
 
-Ví dụ lọc theo category và language:
+Example filtering by `category` and `language`:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Làm thế nào để tạo embedding?")
+    .query("How do you generate embeddings?")
     .topK(5)
     .filterExpression(
         "category == 'embedding' && language == 'vi'"
@@ -402,13 +402,13 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Spring AI chuyển portable filter expression thành cú pháp where riêng của Chroma. Ví dụ:
+Spring AI converts portable filter expressions into Chroma's native `where` syntax. For example:
 
 ~~~text
 category == 'embedding' && language == 'vi'
 ~~~
 
-được chuyển thành cấu trúc tương đương:
+is translated into an equivalent structure:
 
 ~~~json
 {
@@ -419,13 +419,13 @@ category == 'embedding' && language == 'vi'
 }
 ~~~
 
-Có thể dùng các phép so sánh, tập giá trị và biểu thức kết hợp mà provider hỗ trợ. Kiểm tra kiểu dữ liệu metadata và khả năng chuyển đổi filter theo phiên bản Spring AI.
+You can use comparisons, value sets, and combined expressions supported by the provider. Check metadata data types and filter translation capabilities for your Spring AI version.
 
-### 10.1. Filter theo tenant
+### 10.1. Filtering by Tenant
 
-Nếu ứng dụng có nhiều tenant, filter phải được tạo từ security context hoặc policy server-side. Không tin tenant ID do client tự gửi.
+In multi-tenant applications, filters must be built from the security context or server-side policy. Never trust a tenant ID supplied directly by a client.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -437,20 +437,20 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ~~~
 
-Metadata filter không thay thế authorization. Ứng dụng phải kiểm tra quyền trước truy vấn, áp dụng filter cho mọi đường truy cập và xác minh quyền khi lấy nội dung nguồn hoặc citation.
+Metadata filters do not replace authorization. The application must check permissions prior to querying, enforce filters across every access path, and verify permissions when retrieving source content or citations.
 
-## 11. Upsert, ID và cập nhật Document
+## 11. Upserts, IDs, and Document Updates
 
-Spring AI ChromaVectorStore hỗ trợ upsert(List<EmbeddedDocument>) cho trường hợp ứng dụng đã có embedding. Khi ghi lại cùng ID, bản ghi hiện tại được thay thế theo semantics upsert của ChromaVectorStore.
+Spring AI's `ChromaVectorStore` supports `upsert(List<EmbeddedDocument>)` for cases where the application already holds embeddings. Writing with the same ID replaces the existing record according to `ChromaVectorStore` upsert semantics.
 
-Với luồng thông thường, có thể dùng VectorStore.add(List<Document>) để store tạo embedding. Nếu cần retry ingestion an toàn, nên quản lý ID ổn định theo source/version/chunk thay vì tạo ID ngẫu nhiên ở mỗi lần chạy.
+For standard flows, use `VectorStore.add(List<Document>)` so the store computes embeddings. For safe ingestion retries, manage deterministic IDs based on source/version/chunk rather than generating random IDs on every run.
 
-Ví dụ tạo Document có ID ổn định:
+Example creating a `Document` with a deterministic ID:
 
 ~~~java
 Document document = new Document(
     "guide-v3-chunk-001",
-    "ChromaVectorStore kết nối Spring AI với Chroma server.",
+    "ChromaVectorStore connects Spring AI to a Chroma server.",
     Map.of(
         "sourceId", "guide-v3",
         "version", "3",
@@ -461,25 +461,25 @@ Document document = new Document(
 vectorStore.add(List.of(document));
 ~~~
 
-Khi tài liệu thay đổi, tạo lại chunk và ghi theo chiến lược versioning đã chọn. Không giả định thêm cùng một nội dung với ID khác sẽ tự động thay thế bản cũ.
+When a document changes, regenerate chunks and write them according to your chosen versioning strategy. Never assume adding the same content with a different ID automatically replaces the old copy.
 
-Chroma có giới hạn khi thay metadata: store có thể cần đọc metadata hiện tại để loại bỏ những key không còn xuất hiện. Nếu nhiều writer upsert cùng một ID đồng thời, cần kiểm soát cạnh tranh và không giả định metadata merge luôn cho kết quả mong muốn. Dùng một owner cho mỗi source/chunk hoặc điều phối update theo version.
+Chroma has limitations when updating metadata: the store may need to read existing metadata to remove keys that are no longer present. If multiple writers upsert the same ID concurrently, manage contention and do not assume metadata merges will always produce the expected result. Assign a single owner per source/chunk or coordinate updates by version.
 
-## 12. Xóa Document
+## 12. Deleting Documents
 
-Có thể xóa theo ID:
+You can delete by ID:
 
 ~~~java
 vectorStore.delete(List.of("guide-v3-chunk-001"));
 ~~~
 
-Nếu một source được chia thành nhiều chunk, ứng dụng cần lưu mapping giữa source ID và các chunk ID. Khi xóa source, truy vấn mapping để xóa toàn bộ chunk liên quan.
+If one source splits into multiple chunks, the application must maintain a mapping between the source ID and its chunk IDs. When deleting the source, look up the mapping to delete all associated chunks.
 
-Không nên xóa collection chỉ để xóa một vài Document. Xóa collection loại bỏ toàn bộ dữ liệu trong collection đó. Các thao tác reset database cũng có thể phá hủy nhiều collection và không thể hoàn tác nếu không có backup.
+Do not delete an entire collection just to remove a few `Document`s. Deleting a collection wipes all data inside it. Database reset operations can also destroy multiple collections and are irreversible without a backup.
 
-## 13. Cấu hình Chroma Cloud
+## 13. Configuring Chroma Cloud
 
-Khi dùng Chroma Cloud, cần API key, tenant và database từ dashboard. Theo tài liệu Spring AI hiện hành, cấu hình gồm:
+When using Chroma Cloud, obtain your API key, tenant, and database from the dashboard. Per current Spring AI documentation, the configuration includes:
 
 ~~~yaml
 spring:
@@ -496,122 +496,122 @@ spring:
         initialize-schema: true
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Host là api.trychroma.com.
-- Port là 443.
-- API key truyền qua key-token.
-- Tenant và database phải khớp với thông tin trong Chroma Cloud.
-- initialize-schema: true có thể tạo collection nếu chưa có; không tự tạo lại tenant/database Cloud đã tồn tại.
+- Host is `api.trychroma.com`.
+- Port is `443`.
+- API key is passed via `key-token`.
+- Tenant and database must match your Chroma Cloud account settings.
+- `initialize-schema: true` can create the collection if missing; it does not recreate existing Cloud tenants or databases.
 
-Không commit API key. Dùng secret manager, biến môi trường hoặc hệ thống quản lý cấu hình được bảo vệ. Tách key theo môi trường và giới hạn quyền truy cập phù hợp.
+Never commit API keys. Use a secret manager, environment variables, or a protected configuration management system. Separate keys per environment and apply appropriate access controls.
 
-## 14. Authentication cho Chroma self-hosted
+## 14. Authentication for Self-Hosted Chroma
 
-Container Chroma local mặc định thường được chạy không có authentication để đơn giản hóa việc phát triển. Không dùng cấu hình đó cho endpoint có thể truy cập từ mạng không tin cậy.
+Default local Chroma containers usually run without authentication to simplify development. Never use that setup for an endpoint reachable from untrusted networks.
 
-Cơ chế authentication phụ thuộc phiên bản server và cách triển khai:
+Authentication mechanisms depend on server version and deployment style:
 
-- Spring AI có các tùy chọn client như key token hoặc basic authentication ở các cấu hình tương ứng.
-- Chroma 1.x Cookbook mô tả phương án đặt Envoy proxy trước Chroma để kiểm tra bearer token hoặc header X-Chroma-Token.
-- Có thể dùng reverse proxy/API gateway, private network, firewall và TLS để giới hạn truy cập.
-- Không mở Chroma server trực tiếp ra Internet mà không có authentication và network control.
+- Spring AI provides client options such as `key-token` or basic authentication in corresponding configurations.
+- The Chroma 1.x Cookbook describes placing an Envoy proxy in front of Chroma to validate bearer tokens or the `X-Chroma-Token` header.
+- You can use a reverse proxy/API gateway, private networking, firewalls, and TLS to restrict access.
+- Never expose a Chroma server directly to the public internet without authentication and network controls.
 
-Trước khi bật auth, kiểm tra chính xác header và scheme mà proxy/server yêu cầu, rồi cấu hình Chroma client của Spring AI cho cùng cơ chế. Không giả định property username/password ở Spring AI tự động cấu hình authentication server-side.
+Before enabling auth, verify the exact headers and scheme required by your proxy/server, then configure Spring AI's Chroma client to match. Do not assume Spring AI's `username`/`password` properties automatically configure server-side authentication.
 
-Với local development, bind port vào 127.0.0.1 như ví dụ Docker Compose. Với môi trường chia sẻ, dùng network nội bộ và xác thực rõ ràng.
+For local development, bind ports to `127.0.0.1` as shown in the Docker Compose example. For shared environments, use internal networks and explicit authentication.
 
-## 15. Persistence, backup và vòng đời dữ liệu
+## 15. Persistence, Backups, and Data Lifecycle
 
-Khi chạy Chroma trong Docker, mount dữ liệu ra host hoặc Docker volume. Nếu container bị xóa, volume vẫn giữ dữ liệu khi được quản lý đúng.
+When running Chroma in Docker, mount data to the host or a Docker volume. If the container is removed, a properly managed volume retains the data.
 
-Một số nguyên tắc:
+Core principles:
 
-- Dùng volume riêng cho từng môi trường.
-- Không để nhiều Chroma server cùng ghi vào một thư mục dữ liệu nếu kiến trúc không hỗ trợ.
-- Không xóa volume khi chỉ muốn restart container.
-- Ghi nhận Chroma version và cấu hình collection/index.
-- Có quy trình backup và restore được kiểm thử.
-- Trước khi nâng cấp image, kiểm tra compatibility và release notes.
-- Không sao chép file dữ liệu đang được ghi như một backup nhất quán nếu chưa theo hướng dẫn của Chroma.
+- Use a separate volume for each environment.
+- Never let multiple Chroma servers write to the same data directory unless the architecture supports it.
+- Do not delete the volume when you only intend to restart the container.
+- Record the Chroma version and collection/index configuration.
+- Maintain a tested backup and restore procedure.
+- Before upgrading an image, check compatibility and release notes.
+- Do not copy live data files as a consistent backup unless following Chroma's backup guidance.
 
-Với dữ liệu phát triển có thể tái tạo, việc xóa và tạo lại collection đôi khi chấp nhận được. Với dữ liệu dùng chung hoặc quan trọng, cần backup, restore và kiểm tra khả năng phục hồi trước khi thay đổi phiên bản.
+For reproducible development data, deleting and recreating a collection is sometimes acceptable. For shared or important datasets, maintain backups, restores, and recovery tests before changing versions.
 
-## 16. Kiểm tra kết nối từ Spring Boot
+## 16. Verifying Connectivity from Spring Boot
 
-Có thể xác minh theo thứ tự:
+Verify in order:
 
-1. Chroma server phản hồi health endpoint.
-2. Host/port trong Spring config trỏ tới đúng server.
-3. Spring app chạy trên host hay container đã được xác định.
-4. Nếu có authentication, token/header được cấu hình đúng.
-5. Collection tồn tại hoặc initialize-schema được bật phù hợp.
-6. EmbeddingModel bean khởi tạo thành công.
-7. Thử add một Document nhỏ.
-8. Search bằng một query tương ứng.
-9. Kiểm tra kết quả và metadata.
+1. The Chroma server responds on its health endpoint.
+2. Host and port in Spring configuration point to the right server.
+3. Whether the Spring app runs on the host or inside a container is accounted for.
+4. If authentication is enabled, the token/headers are configured properly.
+5. The collection exists, or `initialize-schema` is enabled appropriately.
+6. The `EmbeddingModel` bean initializes cleanly.
+7. Test adding a small `Document`.
+8. Search using a matching query.
+9. Inspect returned results and metadata.
 
-Không kiểm tra chỉ bằng cách ping cổng TCP. Kết nối HTTP có thể thành công nhưng authentication, tenant/database hoặc collection vẫn sai.
+Do not verify solely by pinging the TCP port. An HTTP connection can succeed while authentication, tenant/database, or collection settings remain wrong.
 
-## 17. Lỗi thường gặp
+## 17. Common Issues
 
-### 17.1. Connection refused
+### 17.1. Connection Refused
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Container chưa chạy hoặc đang restart.
-- Sai port.
-- Spring app trong container dùng localhost thay vì service hostname.
-- Chroma chỉ bind vào interface khác.
-- Firewall hoặc network policy chặn kết nối.
+- Container is not running or is restarting.
+- Wrong port.
+- Spring app inside a container uses `localhost` instead of the service hostname.
+- Chroma is bound only to a different interface.
+- Firewall or network policy blocks the connection.
 
-Kiểm tra container status, logs, health endpoint và DNS/network của Compose.
+Check container status, logs, health endpoint, and Compose DNS/networking.
 
-### 17.2. Collection không tồn tại
+### 17.2. Collection Does Not Exist
 
-Nếu initialize-schema là false, Spring AI không tự tạo collection thiếu. Hãy provision collection trước hoặc bật initialize trong môi trường phát triển có kiểm soát.
+If `initialize-schema` is `false`, Spring AI will not create missing collections automatically. Provision the collection beforehand or enable initialization in controlled development environments.
 
-Không bật initialize một cách tùy tiện trong mọi môi trường nếu ứng dụng không nên có quyền tạo cấu trúc dữ liệu.
+Do not enable initialization indiscriminately in every environment if the application should not hold permissions to create data structures.
 
-### 17.3. Dimension mismatch
+### 17.3. Dimension Mismatch
 
-Collection giữ dimension của vector đầu tiên. Nếu model mới tạo vector có số chiều khác, Chroma từ chối thao tác.
+A collection locks in the dimension of its first vector. If a new model outputs vectors of a different dimension, Chroma rejects the operation.
 
-Kiểm tra model ID, model version, embedding dimension và collection đích. Khi đổi dimension, tạo collection mới và re-embed corpus.
+Check model ID, model version, embedding dimensions, and target collection. When changing dimensions, create a new collection and re-embed the corpus.
 
-### 17.4. Authentication failed
+### 17.4. Authentication Failed
 
-Kiểm tra:
+Check:
 
-- Token có đúng môi trường không?
-- Header có cần tiền tố Bearer không?
-- Server đang dùng proxy hay auth mode nào?
-- Spring AI client có hỗ trợ đúng cơ chế đó trong release đang dùng không?
-- Cloud tenant/database có khớp API key không?
+- Is the token for the right environment?
+- Does the header require a `Bearer` prefix?
+- Which proxy or auth mode is the server using?
+- Does your Spring AI client release support that exact mechanism?
+- Do the Cloud tenant and database match the API key?
 
-Không ghi token thật vào log khi debug.
+Never log real tokens when debugging.
 
-### 17.5. Metadata filter không trả kết quả
+### 17.5. Metadata Filter Returns No Results
 
-Kiểm tra tên metadata key, kiểu dữ liệu và giá trị đã lưu. Ví dụ chuỗi "2025" khác số 2025. Thử filter đơn giản trước rồi mới kết hợp nhiều điều kiện.
+Check metadata key names, data types, and stored values. For example, the string `"2025"` differs from the number `2025`. Test a simple filter first before combining multiple conditions.
 
-### 17.6. Dữ liệu biến mất sau khi recreate container
+### 17.6. Data Disappears After Recreating the Container
 
-Kiểm tra volume mount. Nếu dữ liệu chỉ nằm trong filesystem của container và container bị xóa, dữ liệu có thể mất. Dùng mount path đúng cho Chroma image version hiện tại.
+Check the volume mount. If data lived only inside the container filesystem and the container was removed, data may be lost. Use the correct mount path for your current Chroma image version.
 
-### 17.7. Hai ứng dụng dùng chung collection nhưng embedding khác nhau
+### 17.7. Two Applications Share a Collection with Different Embeddings
 
-Đây là lỗi kiến trúc. Dùng collection riêng cho model/dimension khác nhau, hoặc duy trì mapping version rõ ràng. Không trộn vector không tương thích trong cùng collection.
+This is an architectural error. Use separate collections for different models/dimensions, or maintain explicit version mappings. Never mix incompatible vectors in the same collection.
 
-### 17.8. Spring app và Chroma dùng cấu hình version không tương thích
+### 17.8. Spring App and Chroma Use Incompatible Versions
 
-Pin Chroma image và Spring AI BOM. Khi nâng cấp, kiểm thử heartbeat, create/get collection, add, query, filter và delete trên staging trước khi thay môi trường dùng chung.
+Pin both the Chroma image and the Spring AI BOM. When upgrading, test heartbeat, collection create/get, add, query, filter, and delete in staging before changing shared environments.
 
-## 18. Cấu hình theo profile
+## 18. Profile-Based Configuration
 
-Có thể tách cấu hình local và cloud theo Spring profile.
+You can separate local and cloud settings using Spring profiles.
 
-Ví dụ application-local.yml:
+Example `application-local.yml`:
 
 ~~~yaml
 spring:
@@ -627,7 +627,7 @@ spring:
         initialize-schema: true
 ~~~
 
-Ví dụ application-cloud.yml:
+Example `application-cloud.yml`:
 
 ~~~yaml
 spring:
@@ -644,51 +644,51 @@ spring:
         initialize-schema: false
 ~~~
 
-Kích hoạt profile qua environment:
+Activate a profile via environment variable:
 
 ~~~bash
 SPRING_PROFILES_ACTIVE=local
 ~~~
 
-Trong cloud environment, cấp secret qua secret manager và chỉ inject vào process lúc chạy. Không dùng profile local với endpoint public hoặc credentials production.
+In cloud environments, supply secrets through a secret manager and inject them only at runtime. Never mix a local profile with public endpoints or production credentials.
 
-## 19. Checklist trước khi dùng Chroma cho môi trường phát triển
+## 19. Checklist Before Using Chroma in Development
 
-- [ ] Docker hoặc Chroma CLI đã được cài và hoạt động.
-- [ ] Đã pin Chroma image version.
-- [ ] Chroma server phản hồi health endpoint.
-- [ ] Port local chỉ bind vào interface cần thiết.
-- [ ] Đã mount volume nếu cần giữ dữ liệu qua lần restart.
-- [ ] Spring app dùng đúng host theo vị trí chạy: localhost hoặc service name.
-- [ ] Đã thêm Chroma VectorStore starter đúng Spring AI BOM.
-- [ ] Đã cấu hình một EmbeddingModel provider.
-- [ ] Embedding model và collection có dimension tương thích.
-- [ ] Collection name riêng cho mục đích và môi trường.
-- [ ] Đã quyết định bật hay tắt initialize-schema.
-- [ ] Metadata filter đã được thử với dữ liệu mẫu.
-- [ ] Đã thử add, search và delete theo ID.
-- [ ] Không commit API key hoặc token.
-- [ ] Chroma không được mở ra mạng không tin cậy khi chưa có auth/network protection.
-- [ ] Có cấu hình riêng cho local, staging và cloud.
-- [ ] Đã kiểm tra backup/restore nếu dữ liệu không thể tái tạo.
-- [ ] Đã kiểm thử nâng cấp Chroma và Spring AI trên môi trường riêng.
+- [ ] Docker or Chroma CLI is installed and working.
+- [ ] Chroma image version is pinned.
+- [ ] Chroma server responds on its health endpoint.
+- [ ] Local port is bound only to the required interface.
+- [ ] Volume is mounted if data must persist across restarts.
+- [ ] Spring app uses the right host for its runtime location: `localhost` or service name.
+- [ ] Chroma VectorStore starter is added using the matching Spring AI BOM.
+- [ ] An `EmbeddingModel` provider is configured.
+- [ ] Embedding model and collection share compatible dimensions.
+- [ ] Collection names are isolated per purpose and environment.
+- [ ] Enabling or disabling `initialize-schema` is decided intentionally.
+- [ ] Metadata filters are tested against sample data.
+- [ ] Add, search, and delete by ID are verified.
+- [ ] No API keys or tokens are committed.
+- [ ] Chroma is not exposed to untrusted networks without auth/network protection.
+- [ ] Separate configurations exist for local, staging, and cloud.
+- [ ] Backup/restore is verified if data cannot be regenerated.
+- [ ] Chroma and Spring AI upgrades are tested in an isolated environment.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-- Chroma lưu embeddings, Document content và metadata; Spring AI kết nối qua ChromaVectorStore.
-- Với Spring AI 2.1.x, starter auto-configuration là spring-ai-starter-vector-store-chroma; cần thêm một EmbeddingModel provider riêng.
-- Chroma local thường chạy như HTTP server ở port 8000; app chạy trong Docker Compose cần dùng service hostname thay cho localhost.
-- Chroma 1.x Docker image hiện hành dùng volume mount /data; pin image version và không dùng biến cấu hình legacy nếu không phù hợp.
-- Spring AI properties gồm host, port, key-token, username/password, tenant, database, collection và initialize-schema.
-- initialize-schema mặc định false; chỉ bật khi ứng dụng được phép tạo tenant/database/collection cần thiết.
-- Chroma collection lấy vector dimension từ embedding đầu tiên; phải giữ model và dimension tương thích.
-- Dùng VectorStore.add(), similaritySearch(), metadata filter và delete theo ID để thao tác dữ liệu.
-- Dùng ID ổn định và versioning để retry/upsert an toàn; kiểm soát nhiều writer cập nhật cùng ID.
-- Chroma Cloud dùng host api.trychroma.com, port 443, API key, tenant và database.
-- Local server không authentication chỉ nên dùng trong môi trường phát triển được cô lập; self-hosted cần network protection và auth phù hợp phiên bản.
-- Tách cấu hình local/cloud bằng profile và secret injection, đồng thời kiểm thử kết nối, persistence, filter và backup trước khi chia sẻ môi trường.
+- Chroma stores embeddings, `Document` content, and metadata; Spring AI connects via `ChromaVectorStore`.
+- For Spring AI 2.1.x, the auto-configuration starter is `spring-ai-starter-vector-store-chroma`; an `EmbeddingModel` provider must be added separately.
+- Local Chroma typically runs as an HTTP server on port `8000`; apps running inside Docker Compose must use the service hostname instead of `localhost`.
+- Current Chroma 1.x Docker images mount data at `/data`; pin image versions and avoid legacy environment variables unless appropriate.
+- Spring AI properties cover host, port, `key-token`, `username`/`password`, tenant, database, collection, and `initialize-schema`.
+- `initialize-schema` defaults to `false`; enable it only when the application is allowed to create required tenants, databases, and collections.
+- A Chroma collection takes its vector dimension from the first embedding; keep models and dimensions compatible.
+- Use `VectorStore.add()`, `similaritySearch()`, metadata filters, and delete by ID for data operations.
+- Use deterministic IDs and versioning for safe retries/upserts; guard against concurrent writers updating the same ID.
+- Chroma Cloud uses host `api.trychroma.com`, port `443`, API key, tenant, and database.
+- An unauthenticated local server should only run in isolated development environments; self-hosted deployments require network protection and version-appropriate authentication.
+- Separate local and cloud configurations using profiles and secret injection, and test connectivity, persistence, filters, and backups before sharing an environment.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference – Chroma Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/chroma.html)
 - [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
@@ -698,5 +698,4 @@ Trong cloud environment, cấp secret qua secret manager và chỉ inject vào p
 - [Chroma Cookbook – Authentication in Chroma v1.0.x](https://cookbook.chromadb.dev/security/auth-1.0.x/)
 - [Chroma Cookbook – Storage Layout](https://cookbook.chromadb.dev/core/storage-layout/)
 
-Tên starter, property, authentication support, API endpoint và cấu hình server thay đổi theo phiên bản. Hãy dùng Spring AI BOM và Chroma image đã được kiểm thử cùng nhau; xác minh endpoint và cấu hình trên đúng môi trường trước khi ingest dữ liệu thật.
-
+Starter names, properties, authentication support, API endpoints, and server configurations change across versions. Use a Spring AI BOM and Chroma image tested together, and verify endpoints and settings in the target environment before ingesting real data.

@@ -1,66 +1,66 @@
-# Phân biệt lịch sử nội bộ của vòng lặp với bộ nhớ giữa nhiều lượt
+# Distinguishing Internal Loop History from Multi-Turn Memory
 
-Khi mô hình gọi nhiều tool trong cùng một yêu cầu, Spring AI phải giữ các message đã trao đổi để gửi kết quả tool trở lại mô hình ở vòng tiếp theo. Đó là **lịch sử nội bộ của vòng tool calling**. Khi người dùng gửi một yêu cầu mới sau khi lượt trước đã kết thúc, ứng dụng cần tải lại ngữ cảnh của cuộc trò chuyện. Đó là **bộ nhớ giữa nhiều lượt**.
+When a model invokes multiple tools within a single request, Spring AI must retain the exchanged messages in order to send tool results back to the model in the next round. That is the **internal history of the tool-calling loop**. When the user sends a new request after the previous turn has finished, the application needs to reload the conversation context. That is **multi-turn memory**.
 
-Hai cơ chế cùng làm việc với message, nhưng có phạm vi và trách nhiệm khác nhau:
+Both mechanisms work with messages, but they have different scopes and responsibilities:
 
-- `ToolCallingAdvisor` giữ lịch sử cần thiết để hoàn tất một lượt gọi, gồm các tool call và tool response trong lượt đó.
-- Session Memory lưu các sự kiện của cuộc trò chuyện qua nhiều lượt, khôi phục phần lịch sử phù hợp cho request tiếp theo và quản lý việc thu gọn ngữ cảnh.
+- `ToolCallingAdvisor` retains the history needed to complete a single call turn, including the tool calls and tool responses within that turn.
+- Session Memory stores conversation events across multiple turns, restores the appropriate history for the next request, and manages context compaction.
 
-`ToolExecutionResult.conversationHistory()` là dữ liệu để tiếp tục vòng hiện tại. Bản thân nó không phải kho lưu trữ và không làm cho request kế tiếp tự nhớ được cuộc trò chuyện trước đó.
+`ToolExecutionResult.conversationHistory()` is data for continuing the current loop. By itself, it is not a persistent store and does not make the subsequent request automatically remember the previous conversation.
 
-## 1. Phân biệt round, turn và session
+## 1. Distinguishing round, turn, and session
 
-Ba khái niệm giúp xác định message đang được giữ ở phạm vi nào:
+Three concepts help identify the scope at which messages are retained:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Model round | Một lần gửi prompt đến mô hình và nhận response | Mô hình yêu cầu gọi `lookup_order` |
-| Turn | Một message của người dùng và mọi hoạt động cho đến message người dùng tiếp theo | Câu hỏi, các tool call, tool result và câu trả lời cuối |
-| Session | Danh tính của một cuộc trò chuyện liên tục qua nhiều turn | Cuộc trò chuyện hỗ trợ đơn hàng của một người dùng |
+| Model round | A single cycle of sending a prompt to the model and receiving a response | The model requests calling `lookup_order` |
+| Turn | A user message and all activity up until the next user message | The question, tool calls, tool results, and final answer |
+| Session | The identity of a continuous conversation across multiple turns | A user's order support conversation |
 
-Một turn có thể gồm nhiều model round. Ví dụ:
+A single turn can consist of multiple model rounds. For example:
 
-1. Người dùng hỏi tổng tiền đơn hàng.
-2. Mô hình yêu cầu gọi `lookup_order`.
-3. Ứng dụng thực thi tool và trả kết quả.
-4. Mô hình yêu cầu gọi `calculate_total`.
-5. Ứng dụng thực thi tool và trả kết quả.
-6. Mô hình tổng hợp câu trả lời cuối.
+1. The user asks for the order total.
+2. The model requests calling `lookup_order`.
+3. The application executes the tool and returns the result.
+4. The model requests calling `calculate_total`.
+5. The application executes the tool and returns the result.
+6. The model synthesizes the final answer.
 
-Toàn bộ sáu bước thuộc một turn, dù mô hình đã được gọi nhiều lần. Khi người dùng hỏi tiếp ở turn sau, session memory cung cấp ngữ cảnh của các turn trước.
+All six steps belong to a single turn, even though the model was called multiple times. When the user asks a follow-up question in a later turn, session memory provides the context from previous turns.
 
 ~~~mermaid
 flowchart TD
-    S[Session: cuộc trò chuyện] --> T1[Turn 1: câu hỏi đầu tiên]
-    T1 --> R1[Round 1: model yêu cầu tool A]
-    R1 --> X1[Tool A chạy và trả kết quả]
-    X1 --> R2[Round 2: model yêu cầu tool B]
-    R2 --> X2[Tool B chạy và trả kết quả]
-    X2 --> R3[Round 3: model trả lời cuối]
-    R3 --> T2[Turn 2: người dùng hỏi tiếp]
-    T2 --> M[Session memory tải active view]
-    M --> R4[Round đầu của turn 2]
+    S[Session: conversation] --> T1[Turn 1: first question]
+    T1 --> R1[Round 1: model requests tool A]
+    R1 --> X1[Tool A runs and returns result]
+    X1 --> R2[Round 2: model requests tool B]
+    R2 --> X2[Tool B runs and returns result]
+    X2 --> R3[Round 3: model gives final answer]
+    R3 --> T2[Turn 2: user asks a follow-up]
+    T2 --> M[Session memory loads active view]
+    M --> R4[First round of turn 2]
 ~~~
 
-## 2. Lịch sử nội bộ của ToolCallingAdvisor
+## 2. Internal history of ToolCallingAdvisor
 
-Trong Spring AI 2.x, `ChatClient` tự đăng ký `ToolCallingAdvisor` để điều phối vòng gọi tool. Khi response của mô hình chứa tool call, advisor giao các call cho `ToolCallingManager`, nhận kết quả, thêm tool response vào conversation history rồi gửi lịch sử mới cho mô hình.
+In Spring AI 2.x, `ChatClient` automatically registers `ToolCallingAdvisor` to orchestrate the tool-calling loop. When the model's response contains tool calls, the advisor delegates the calls to `ToolCallingManager`, receives the results, appends the tool responses to the conversation history, and sends the updated history back to the model.
 
-Luồng mặc định:
+The default flow:
 
-1. Gửi prompt cùng tool definitions đến mô hình.
-2. Nhận `ChatResponse`.
-3. Nếu response có tool call, thực thi các callback tương ứng.
-4. Nối assistant message chứa tool call và tool response vào lịch sử của vòng.
-5. Gửi lịch sử đã cập nhật về mô hình.
-6. Lặp lại cho đến khi mô hình trả response không còn tool call.
+1. Send the prompt along with tool definitions to the model.
+2. Receive `ChatResponse`.
+3. If the response has tool calls, execute the corresponding callbacks.
+4. Append the assistant message containing the tool calls and the tool responses to the loop's history.
+5. Send the updated history back to the model.
+6. Repeat until the model returns a response with no more tool calls.
 
-Lịch sử này bảo đảm mô hình nhìn thấy những gì đã xảy ra trong lượt hiện tại. Nếu mô hình vừa gọi `lookup_order`, nó cần thấy tool result của `lookup_order` trước khi quyết định gọi tool khác hoặc trả lời.
+This history ensures the model sees what has already happened in the current turn. If the model just called `lookup_order`, it needs to see the tool result of `lookup_order` before deciding whether to call another tool or answer.
 
 ### ToolExecutionResult.conversationHistory()
 
-Khi tự gọi `ToolCallingManager`, kết quả thực thi được biểu diễn bằng `ToolExecutionResult`:
+When calling `ToolCallingManager` manually, the execution result is represented by `ToolExecutionResult`:
 
 ~~~java
 ToolExecutionResult execution =
@@ -68,44 +68,44 @@ ToolExecutionResult execution =
 
 List<Message> history = execution.conversationHistory();
 
-// Dùng lịch sử mới để tạo prompt của model round kế tiếp.
+// Use the updated history to build the prompt for the next model round.
 Prompt nextPrompt = new Prompt(history, chatOptions);
 ChatResponse nextResponse = chatModel.call(nextPrompt);
 ~~~
 
-`conversationHistory()` trả về danh sách message đã trao đổi trong conversation được đưa vào lần thực thi, bao gồm kết quả tool. Ứng dụng dùng danh sách này để tiếp tục cùng vòng. Nếu ứng dụng gọi `ChatModel` trực tiếp và bỏ danh sách này, mô hình ở round sau có thể không còn thấy tool call hoặc tool result vừa xảy ra.
+`conversationHistory()` returns the list of messages exchanged in the conversation passed into the execution, including the tool results. The application uses this list to continue the same loop. If the application calls `ChatModel` directly and discards this list, the model in the next round may no longer see the tool call or tool result that just occurred.
 
-`ToolCallingAdvisor` duy trì lịch sử nội bộ cho vòng hiện tại theo mặc định. Khi vòng kết thúc, lịch sử nội bộ không tự trở thành bộ nhớ lâu dài. Một request `ChatClient` mới không tự có lịch sử của request trước nếu ứng dụng không cấu hình memory/session.
+`ToolCallingAdvisor` maintains internal history for the current loop by default. Once the loop ends, the internal history does not automatically become long-term memory. A new `ChatClient` request does not automatically have the previous request's history unless the application configures memory/session.
 
-## 3. Bộ nhớ giữa nhiều lượt giải quyết việc gì?
+## 3. What does multi-turn memory solve?
 
-LLM không tự lưu trạng thái giữa các request. Khi một turn đã hoàn tất, request tiếp theo cần một thành phần:
+LLMs do not maintain state across requests on their own. Once a turn finishes, the next request needs a component that:
 
-- Xác định cuộc trò chuyện thuộc session nào.
-- Đọc lịch sử đã lưu.
-- Chọn phần lịch sử phù hợp với context window.
-- Đưa phần đó vào prompt mới.
-- Ghi lại user message, assistant reply và những tool message cần giữ.
-- Quản lý lịch sử dài bằng window hoặc compaction.
+- Identifies which session the conversation belongs to.
+- Reads the stored history.
+- Selects the portion of history that fits within the context window.
+- Injects that portion into the new prompt.
+- Records the user message, assistant reply, and tool messages that need to be kept.
+- Manages long histories using a window or compaction.
 
-Trong Spring AI 2.1.0, **Session Memory** là cơ chế được khuyến nghị cho việc này. Session giữ một append-only event log; các advisor đọc active view của log để tạo prompt và ghi các message phát sinh trong lượt.
+In Spring AI 2.1.0, **Session Memory** is the recommended mechanism for this. A session maintains an append-only event log; the advisors read the active view of the log to construct the prompt and record messages produced during the turn.
 
-`ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` đã deprecated từ Spring AI 2.1.0, dự kiến bị loại bỏ ở 3.0.0 để chuyển sang Session Memory. Các dự án cũ vẫn có thể gặp những API này; phần sau sẽ giải thích cách chúng hoạt động và điểm khác biệt.
+`ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` have been deprecated since Spring AI 2.1.0 and are scheduled for removal in 3.0.0 in favor of Session Memory. Legacy projects may still encounter these APIs; a later section explains how they work and how they differ.
 
-## 4. SessionAdvisors trong ChatClient
+## 4. SessionAdvisors in ChatClient
 
-`SessionAdvisors` kết hợp hai advisor có phạm vi khác nhau:
+`SessionAdvisors` combines two advisors with different scopes:
 
-| Advisor | Vị trí | Trách nhiệm |
+| Advisor | Position | Responsibility |
 | --- | --- | --- |
-| `SessionMemoryAdvisor` | Bên trong tool-calling loop, chạy ở mỗi model round | Đọc active view, thêm context vào prompt và ghi message của round |
-| `SessionTurnAdvisor` | Bên ngoài tool-calling loop, chạy một lần cho mỗi `ChatClient` call | Quản lý turn, xử lý kết quả khi loop kết thúc không có model round và chạy compaction |
+| `SessionMemoryAdvisor` | Inside the tool-calling loop, runs on each model round | Reads the active view, adds context to the prompt, and records the round's messages |
+| `SessionTurnAdvisor` | Outside the tool-calling loop, runs once per `ChatClient` call | Manages the turn, handles results when the loop ends without another model round, and runs compaction |
 
-Order mặc định của hai advisor lần lượt là `HIGHEST_PRECEDENCE + 1000` và `HIGHEST_PRECEDENCE + 200`. `ToolCallingAdvisor` mặc định ở `HIGHEST_PRECEDENCE + 300`. Vì vậy memory advisor chạy bên trong loop, còn turn advisor bao quanh toàn bộ loop.
+The default order of the two advisors is `HIGHEST_PRECEDENCE + 1000` and `HIGHEST_PRECEDENCE + 200`, respectively. `ToolCallingAdvisor` defaults to `HIGHEST_PRECEDENCE + 300`. Thus, the memory advisor runs inside the loop, while the turn advisor wraps around the entire loop.
 
-### Cấu hình Session Memory
+### Configuring Session Memory
 
-Với Spring Boot và JDBC, thêm starter:
+With Spring Boot and JDBC, add the starter:
 
 ~~~xml
 <dependency>
@@ -114,7 +114,7 @@ Với Spring Boot và JDBC, thêm starter:
 </dependency>
 ~~~
 
-Khi có `DataSource`, auto-configuration tạo `JdbcSessionRepository` và `SessionService`. Có thể cấu hình `ChatClient`:
+When a `DataSource` is present, auto-configuration creates `JdbcSessionRepository` and `SessionService`. You can configure `ChatClient` as follows:
 
 ~~~java
 @Bean
@@ -137,39 +137,39 @@ ChatClient chatClient(
 }
 ~~~
 
-Mỗi request phải chỉ rõ session:
+Each request must explicitly specify the session:
 
 ~~~java
 String answer = chatClient.prompt()
-    .user("Đơn hàng ORD-100 của tôi đang ở trạng thái nào?")
+    .user("What is the status of my order ORD-100?")
     .advisors(SessionAdvisors.session(sessionId))
     .call()
     .content();
 ~~~
 
-Session chưa tồn tại sẽ được tạo ở lần sử dụng đầu tiên. Không có session mặc định. Việc bắt buộc truyền ID giúp tránh vô tình gộp lịch sử của nhiều người dùng vào cùng một cuộc trò chuyện.
+A session that does not yet exist is created on first use. There is no default session. Requiring an ID to be passed helps prevent accidentally mixing multiple users' histories into the same conversation.
 
-### Điều gì xảy ra trong từng round?
+### What happens in each round?
 
-`SessionMemoryAdvisor` thực hiện các bước:
+`SessionMemoryAdvisor` performs the following steps:
 
-1. Lấy session ID từ advisor context.
-2. Đọc active view của session.
-3. Kết hợp lịch sử còn thiếu vào prompt hiện tại, tránh thêm trùng những message mà tool loop đã mang theo.
-4. Ghi trailing user message hoặc tool result của request.
-5. Sau response của mô hình, ghi assistant message. Assistant message có tool call luôn được lưu để giữ cấu trúc hội thoại.
+1. Retrieves the session ID from the advisor context.
+2. Reads the session's active view.
+3. Merges missing history into the current prompt, avoiding duplicating messages already carried by the tool loop.
+4. Records the trailing user message or tool results of the request.
+5. After the model's response, records the assistant message. Assistant messages with tool calls are always saved to preserve the conversation structure.
 
-`SessionTurnAdvisor` chạy một lần quanh `ChatClient` call. Sau khi loop kết thúc, nó ghi các tool result của trường hợp loop không gọi mô hình thêm, ví dụ tool có `returnDirect` hoặc lượt bị dừng do giới hạn tool call; sau đó chạy compaction nếu trigger đã đạt.
+`SessionTurnAdvisor` runs once around the `ChatClient` call. After the loop finishes, it records tool results for cases where the loop does not invoke the model again—such as a tool with `returnDirect` or a turn stopped due to a tool-call limit—and then runs compaction if the trigger threshold has been reached.
 
-Do `SessionMemoryAdvisor` nằm trong loop, `DefaultChatClient` tự tắt internal conversation history của `ToolCallingAdvisor` để tránh ghi cùng một message hai lần. Nếu tự tạo `ToolCallingAdvisor` và `SessionMemoryAdvisor`, phải gọi `disableInternalConversationHistory()` trên builder của tool advisor.
+Because `SessionMemoryAdvisor` sits inside the loop, `DefaultChatClient` automatically disables `ToolCallingAdvisor`'s internal conversation history to avoid recording the same message twice. If you manually create `ToolCallingAdvisor` and `SessionMemoryAdvisor`, you must call `disableInternalConversationHistory()` on the tool advisor's builder.
 
-## 5. Một turn được lưu trong session như thế nào?
+## 5. How is a turn stored in a session?
 
-Một turn có thể có nhiều message:
+A turn can contain multiple messages:
 
 ~~~text
 USER
-  "Tổng tiền đơn hàng ORD-100 là bao nhiêu?"
+  "What is the total amount of order ORD-100?"
 
 ASSISTANT
   tool call: lookup_order(orderId="ORD-100")
@@ -184,23 +184,23 @@ TOOL
   calculate_total -> {total: 900000}
 
 ASSISTANT
-  "Tổng tiền đơn hàng là 900.000 đồng."
+  "The order total is 900,000 VND."
 ~~~
 
-Các message này thuộc cùng một turn. Khi người dùng hỏi tiếp:
+These messages belong to the same turn. When the user asks a follow-up question:
 
 ~~~text
 USER
-  "Nếu áp dụng thêm voucher 50.000 đồng thì sao?"
+  "What if an additional 50,000 VND voucher is applied?"
 ~~~
 
-Session memory đọc active view, gồm những turn trước còn trong phạm vi, để mô hình hiểu "thêm voucher" đang nói về đơn hàng nào. Tool loop của turn mới lại có lịch sử riêng cho các round của turn mới.
+Session memory reads the active view, which includes the previous turns still in scope, so the model understands which order "an additional voucher" refers to. The tool loop of the new turn again has its own history for the rounds of the new turn.
 
-Session event log cũng có thể chứa event nghiệp vụ do ứng dụng định nghĩa. Chỉ event loại `MESSAGE` tham gia vào việc tạo prompt và compaction; event tiến độ hoặc trạng thái khác vẫn nằm trong log nhưng không tự trở thành nội dung hội thoại.
+The session event log can also contain application-defined business events. Only events of type `MESSAGE` participate in prompt construction and compaction; other progress or status events remain in the log without automatically becoming conversation content.
 
-## 6. Quản lý session ID và quyền truy cập
+## 6. Managing session IDs and access control
 
-Session ID là khóa phân vùng lịch sử. Ai có thể chỉ định hoặc đọc một ID thì có thể ảnh hưởng đến cuộc trò chuyện được gắn với ID đó. Hãy tạo hoặc phân giải ID ở server từ danh tính đã xác thực:
+The session ID is the history partition key. Anyone who can specify or read an ID can affect the conversation associated with that ID. Generate or resolve the ID on the server from the authenticated identity:
 
 ~~~java
 String sessionId = conversationRegistry.requireOwnedSession(
@@ -215,62 +215,62 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-`conversationRegistry` là thành phần ứng dụng kiểm tra quyền sở hữu. Không lấy tenant ID, user ID hoặc quyền truy cập từ lời nhắc hay tool arguments do mô hình sinh ra.
+`conversationRegistry` is the application component that verifies ownership. Do not take tenant ID, user ID, or access permissions from the prompt or from model-generated tool arguments.
 
-Các nguyên tắc cần giữ:
+Principles to follow:
 
-- Mỗi người dùng và mỗi cuộc trò chuyện độc lập có session ID riêng.
-- Xác minh quyền sở hữu session trước khi đọc, ghi, liệt kê hoặc xóa.
-- Không dùng một ID cố định như `default` cho mọi request.
-- Không xem session ID khó đoán là cơ chế authorization.
-- Đặt thời hạn lưu trữ và quy trình xóa theo chính sách dữ liệu của ứng dụng.
+- Give each user and each independent conversation its own session ID.
+- Verify session ownership before reading, writing, listing, or deleting.
+- Do not use a fixed ID like `default` for all requests.
+- Do not treat hard-to-guess session IDs as an authorization mechanism.
+- Set retention periods and deletion workflows according to the application's data policy.
 
-Session có metadata để lưu thuộc tính như principal, tên agent hoặc phiên bản agent. Metadata hỗ trợ tra cứu và quản lý session; nó không thay thế kiểm tra quyền trong endpoint/service.
+A session has metadata for storing attributes such as the principal, agent name, or agent version. Metadata helps look up and manage sessions; it does not replace authorization checks in endpoints or services.
 
-## 7. Event log, active view và compaction
+## 7. Event log, active view, and compaction
 
-Session Memory không chỉ lưu một danh sách message phẳng. Nó lưu các `SessionEvent` theo thứ tự append:
+Session Memory does not merely store a flat list of messages. It stores `SessionEvent` entries in append order:
 
-- `MESSAGE`: một message của Spring AI như `UserMessage`, `AssistantMessage`, `ToolResponseMessage`.
-- `COMPACTION`: ranh giới xác định active view sau khi lịch sử được thu gọn.
-- Event tùy chỉnh: dữ liệu tiến độ hoặc trạng thái do ứng dụng ghi, không tham gia prompt nếu không được chuyển thành message.
+- `MESSAGE`: a Spring AI message such as `UserMessage`, `AssistantMessage`, or `ToolResponseMessage`.
+- `COMPACTION`: a boundary defining the active view after the history has been compacted.
+- Custom events: progress or status data written by the application, which do not enter the prompt unless converted into messages.
 
-Có hai cách đọc khác nhau:
+There are two different ways to read:
 
 ~~~java
-// Các message trong active view mà mô hình được phép thấy.
+// Messages in the active view that the model is allowed to see.
 List<Message> promptHistory =
     sessionService.getActiveMessages(sessionId);
 
-// Toàn bộ event log, kể cả event đã được compaction che khỏi active view.
+// The full event log, including events hidden from the active view by compaction.
 List<SessionEvent> auditLog =
     sessionService.getEvents(sessionId, EventFilter.all());
 ~~~
 
-`EventFilter.active()` đọc active view. `EventFilter.all()` đọc toàn bộ log. Compaction không xóa hoặc sửa event cũ; nó thêm boundary để xác định phần lịch sử nào còn được đưa vào prompt. Vì vậy có thể giữ lịch sử kiểm toán trong log nhưng chỉ đưa một cửa sổ ngắn hơn cho mô hình.
+`EventFilter.active()` reads the active view. `EventFilter.all()` reads the entire log. Compaction does not delete or modify old events; it appends a boundary to determine which portion of the history is still included in the prompt. This lets you preserve an audit history in the log while only passing a shorter window to the model.
 
-### Window phải giữ trọn turn
+### Windows must preserve complete turns
 
-Không nên cắt lịch sử giữa assistant tool call và tool result. Một provider có thể từ chối prompt nếu assistant message chứa tool call không được theo sau bởi các tool response tương ứng.
+History should not be sliced between an assistant tool call and its tool result. A provider may reject a prompt if an assistant message containing a tool call is not followed by the corresponding tool responses.
 
-Session event filtering mở rộng cửa sổ `lastN` về đầu turn nếu điểm cắt rơi vào giữa turn. Nhờ vậy cửa sổ không bắt đầu bằng một tool result thiếu tool call hoặc một assistant reply thiếu câu hỏi mở đầu.
+Session event filtering expands a `lastN` window back to the start of the turn if the cut point falls mid-turn. As a result, the window never starts with an orphaned tool result missing its tool call or an assistant reply missing its opening question.
 
-Ví dụ:
+Example:
 
 ~~~text
 Log:
   U1 A1 U2 A2[tool call] T2[result] A2-final
 
-Yêu cầu lastN(2):
+Request lastN(2):
   T2[result] A2-final
 
-Active view sau khi mở rộng:
+Active view after expansion:
   U2 A2[tool call] T2[result] A2-final
 ~~~
 
-### Compaction theo turn hoặc token
+### Compaction by turn or token count
 
-Ví dụ cấu hình đã dùng ở trên:
+The configuration example used above:
 
 ~~~java
 .compaction(
@@ -281,24 +281,24 @@ Ví dụ cấu hình đã dùng ở trên:
 )
 ~~~
 
-Nghĩa là khi active view đạt ngưỡng 20 turn, chiến lược giữ 10 turn gần nhất. Có thể dùng `TokenCountTrigger` và `tokenBudget(...)` nếu muốn giới hạn theo số token ước tính thay vì số lượt.
+This means when the active view reaches the threshold of 20 turns, the strategy retains the 10 most recent turns. You can use `TokenCountTrigger` and `tokenBudget(...)` if you want to limit by estimated token count instead of turn count.
 
-Khi có summarizer, các turn cũ được tóm tắt thành một summary turn. Summary được thêm vào active view thông qua compaction boundary; log gốc vẫn giữ nguyên. Turn mới nhất luôn được giữ nguyên, kể cả khi riêng turn đó vượt cửa sổ, để không cắt một tool loop đang chạy.
+When a summarizer is configured, older turns are summarized into a summary turn. The summary is added to the active view via a compaction boundary; the original log remains intact. The latest turn is always preserved in full, even if that turn alone exceeds the window, so that an active tool loop is never truncated.
 
-## 8. EventFilter và MessageFilter
+## 8. EventFilter and MessageFilter
 
-Hai filter có tác dụng ở hai thời điểm khác nhau:
+The two filters take effect at different times:
 
-| Filter | Thời điểm | Ý nghĩa |
+| Filter | Timing | Meaning |
 | --- | --- | --- |
-| `EventFilter` | Khi đọc session | Chọn event nào được đưa vào active prompt view |
-| `MessageFilter` | Khi ghi message | Quyết định message mới có được lưu hay không |
+| `EventFilter` | When reading the session | Selects which events are included in the active prompt view |
+| `MessageFilter` | When writing messages | Decides whether a new message should be persisted |
 
-Ví dụ chỉ tải một cửa sổ nhỏ hơn cho một request:
+Example of loading a smaller window for a single request:
 
 ~~~java
 String answer = chatClient.prompt()
-    .user("Tóm tắt ngắn gọn cuộc trò chuyện.")
+    .user("Briefly summarize the conversation.")
     .advisors(a -> a
         .param(
             SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY,
@@ -312,30 +312,30 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-`EventFilter` chỉ ẩn event khỏi lần đọc đó; event vẫn còn trong log. `MessageFilter` từ chối message thì message không được ghi.
+`EventFilter` only hides events from that read; the events remain in the log. If `MessageFilter` rejects a message, the message is not persisted.
 
-Tool call và tool result luôn được lưu bởi `SessionMemoryAdvisor`, vì chỉ lưu một nửa cặp sẽ tạo history không hợp lệ. Nếu một `EventFilter` loại bỏ tool response nhưng vẫn giữ assistant tool call, advisor sẽ phát hiện cặp không đầy đủ và bỏ cặp đó khỏi prompt. Khi cần mô hình hiểu tool transcript, hãy giữ cả `TOOL` message type trong active view.
+Tool calls and tool results are always persisted by `SessionMemoryAdvisor`, because persisting only half of the pair would create an invalid history. If an `EventFilter` excludes a tool response while keeping the assistant tool call, the advisor detects the incomplete pair and drops that pair from the prompt. When the model needs to see the tool transcript, keep the `TOOL` message type in the active view as well.
 
-## 9. Xử lý returnDirect và tool loop kết thúc sớm
+## 9. Handling returnDirect and early-terminating tool loops
 
-Khi một tool có `returnDirect = true`, `ToolCallingAdvisor` có thể kết thúc vòng mà không gọi mô hình thêm. Khi đó `SessionMemoryAdvisor` một mình không ghi được tool result cuối cùng vào session vì nó chạy ở từng model round; không có round tiếp theo để nó quan sát.
+When a tool has `returnDirect = true`, `ToolCallingAdvisor` may terminate the loop without calling the model again. In that case, `SessionMemoryAdvisor` alone cannot record the final tool result into the session because it runs on each model round; there is no subsequent round for it to observe.
 
-Đó là lý do nên cấu hình cả `SessionMemoryAdvisor` và `SessionTurnAdvisor` thông qua `SessionAdvisors`. `SessionTurnAdvisor` nhìn thấy kết quả cuối của toàn `ChatClient` call và ghi tool result của loop kết thúc sớm. Nó cũng xử lý kết quả khi tool-call limit bị vượt.
+That is why you should configure both `SessionMemoryAdvisor` and `SessionTurnAdvisor` via `SessionAdvisors`. `SessionTurnAdvisor` sees the final result of the entire `ChatClient` call and records the tool result from an early-terminating loop. It also handles results when the tool-call limit is exceeded.
 
-Điều này quan trọng khi turn tiếp theo cần biết tool trước đó đã trả dữ liệu gì. Nếu chỉ có loop history, kết quả direct chỉ phục vụ caller hiện tại và không tự xuất hiện trong session của request sau.
+This matters when the next turn needs to know what data the previous tool returned. With loop history alone, the direct result only serves the current caller and does not automatically appear in the session of the next request.
 
-## 10. Dùng ChatMemory API cũ trong dự án hiện hữu
+## 10. Using the legacy ChatMemory API in existing projects
 
-Trong các phiên bản trước, ứng dụng thường dùng `ChatMemory`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor`. Các API này đã deprecated từ Spring AI 2.1.0 để chuyển sang Session Memory.
+In earlier versions, applications commonly used `ChatMemory`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor`. These APIs have been deprecated since Spring AI 2.1.0 in favor of Session Memory.
 
-Nếu đang duy trì ứng dụng cũ, vị trí của `MessageChatMemoryAdvisor` so với `ToolCallingAdvisor` quyết định những message nào được lưu:
+If you are maintaining a legacy application, the position of `MessageChatMemoryAdvisor` relative to `ToolCallingAdvisor` determines which messages get saved:
 
-| Vị trí | Hành vi |
+| Position | Behavior |
 | --- | --- |
-| Ngoài loop, order mặc định `HIGHEST_PRECEDENCE + 200` | Đọc history một lần trước loop; ghi user message và assistant final sau loop; không thấy tool call/result trung gian |
-| Trong loop, order lớn hơn `ToolCallingAdvisor` (ví dụ `+400`) | Chạy mỗi model round; có thể lưu tool call/result để dùng ở lượt sau |
+| Outside the loop, default order `HIGHEST_PRECEDENCE + 200` | Reads history once before the loop; writes user message and final assistant reply after the loop; does not see intermediate tool calls/results |
+| Inside the loop, order higher than `ToolCallingAdvisor` (e.g., `+400`) | Runs on every model round; can save tool calls/results for use in later turns |
 
-Ví dụ advisor cũ ở ngoài loop:
+Example of the legacy advisor outside the loop:
 
 ~~~java
 ChatClient client = ChatClient.builder(chatModel)
@@ -345,25 +345,25 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Đây là hành vi an toàn với repository chỉ lưu user/assistant message, nhưng tool transcript không được giữ trong memory.
+This behavior is safe for repositories that only store user/assistant messages, though the tool transcript is not retained in memory.
 
-Nếu đặt advisor cũ bên trong loop, repository phải serialize được `ToolResponseMessage` và assistant tool-call message. Khi đó internal history của `ToolCallingAdvisor` phải được tắt để tránh ghi trùng. `DefaultChatClient` tự phát hiện memory advisor bên trong loop và tắt internal history; nếu tự tạo `ToolCallingAdvisor`, hãy gọi `disableInternalConversationHistory()` trên builder.
+If you place the legacy advisor inside the loop, the repository must be able to serialize `ToolResponseMessage` and assistant tool-call messages. In that case, `ToolCallingAdvisor`'s internal history must be disabled to avoid duplicate writes. `DefaultChatClient` automatically detects a memory advisor inside the loop and disables internal history; if you construct `ToolCallingAdvisor` manually, call `disableInternalConversationHistory()` on its builder.
 
-Các repository cũ hỗ trợ đầy đủ tool message gồm `InMemoryChatMemoryRepository`, `RedisChatMemoryRepository` và `Neo4jChatMemoryRepository`. Không nên giả định mọi repository đều lưu được tool call và tool result. Với persistence JDBC và lịch sử tool đầy đủ, Session Memory cùng `JdbcSessionRepository` là hướng phù hợp.
+Legacy repositories that fully support tool messages include `InMemoryChatMemoryRepository`, `RedisChatMemoryRepository`, and `Neo4jChatMemoryRepository`. Do not assume every repository can persist tool calls and tool results. For JDBC persistence and full tool history, Session Memory with `JdbcSessionRepository` is the appropriate choice.
 
-Với dự án mới trên Spring AI 2.1.0, ưu tiên Session Memory. Nó lưu tool message dưới dạng event, giữ nguyên turn và có cơ chế compaction phù hợp cho hội thoại dài.
+For new projects on Spring AI 2.1.0, prefer Session Memory. It stores tool messages as events, preserves whole turns, and provides compaction suitable for long conversations.
 
-## 11. Khi tự điều phối bằng ChatModel
+## 11. When orchestrating manually with ChatModel
 
-`SessionAdvisors` là tích hợp cho `ChatClient`. Nếu gọi `ChatModel` và `ToolCallingManager` trực tiếp, ứng dụng phải tự kết hợp hai phạm vi history:
+`SessionAdvisors` is the integration for `ChatClient`. If you call `ChatModel` and `ToolCallingManager` directly, the application must combine the two history scopes itself:
 
-1. Đọc active view của session khi bắt đầu turn mới.
-2. Thêm `UserMessage` hiện tại vào prompt.
-3. Giữ `ToolExecutionResult.conversationHistory()` làm lịch sử nội bộ để gọi mô hình ở round kế tiếp.
-4. Ghi các message mới phát sinh trong turn vào session đúng một lần: assistant tool-call message, tool response và assistant final.
-5. Ở turn sau, đọc lại active view từ session thay vì dựa vào một biến list còn nằm trong memory của process.
+1. Read the session's active view at the start of a new turn.
+2. Add the current `UserMessage` to the prompt.
+3. Keep `ToolExecutionResult.conversationHistory()` as internal history to call the model in the next round.
+4. Record the new messages produced during the turn into the session exactly once: the assistant tool-call message, the tool response, and the final assistant message.
+5. In the next turn, reload the active view from the session rather than relying on a list variable held in process memory.
 
-Ví dụ phần điều phối nội bộ:
+Example of the internal orchestration part:
 
 ~~~java
 List<Message> history =
@@ -377,110 +377,110 @@ while (response.hasToolCalls()) {
     ToolExecutionResult result =
         toolCallingManager.executeToolCalls(prompt, response);
 
-    // Đây là lịch sử cho round kế tiếp của cùng turn.
+    // This is the history for the next round of the same turn.
     history = new ArrayList<>(result.conversationHistory());
     prompt = new Prompt(history, chatOptions);
     response = chatModel.call(prompt);
 }
 ~~~
 
-Đoạn mã minh họa vòng lặp; lớp điều phối phải ghi các message mới vào `SessionService` khi chúng phát sinh. Không ghi lặp toàn bộ `history` ở mỗi vòng. Cần giữ cặp assistant tool call và `ToolResponseMessage` tương ứng, rồi ghi assistant final khi mô hình kết thúc. Nếu `returnDirect` kết thúc loop, ứng dụng cũng phải lưu tool result được trả trực tiếp.
+This snippet illustrates the loop; the orchestrator must also record the new messages into `SessionService` as they occur. Do not re-write the entire `history` on every iteration. Make sure to preserve the assistant tool-call message and corresponding `ToolResponseMessage` pair, then record the final assistant message when the model finishes. If `returnDirect` terminates the loop, the application must also persist the directly returned tool result.
 
-Ở mức API, `SessionService.appendMessage(sessionId, message)` thêm một message vào event log. Khi tự điều phối, gọi nó đúng một lần cho từng message mới: user message, assistant message có tool call, tool response và assistant final. Không append lại những message đã có trong active view từ trước khi turn bắt đầu.
+At the API level, `SessionService.appendMessage(sessionId, message)` appends a single message to the event log. When orchestrating manually, call it exactly once for each new message: the user message, the assistant message with tool calls, the tool response, and the final assistant message. Do not re-append messages that were already present in the active view before the turn began.
 
-`ToolCallingManager` không tự biết session ID, không tự tải lịch sử từ repository và không tự ghi message sang turn tiếp theo. Những trách nhiệm đó thuộc lớp điều phối của ứng dụng khi không dùng `ChatClient` cùng SessionAdvisors.
+`ToolCallingManager` is not aware of session IDs, does not automatically load history from a repository, and does not automatically persist messages for the next turn. Those responsibilities belong to the application's orchestration layer when not using `ChatClient` with `SessionAdvisors`.
 
-## 12. ToolContext không phải conversation memory
+## 12. ToolContext is not conversation memory
 
-`ToolContext` truyền dữ liệu ứng dụng cho một lần gọi tool, ví dụ tenant ID, user ID hoặc request metadata. Nó không phải nơi lưu lịch sử hội thoại và không tự được mô hình nhìn thấy.
+`ToolContext` passes application data for a single tool invocation, such as tenant ID, user ID, or request metadata. It is not a store for conversation history and is not automatically visible to the model.
 
-| Dữ liệu | Nơi phù hợp |
+| Data | Appropriate place |
 | --- | --- |
-| Câu hỏi và câu trả lời của các turn trước | Session Memory |
-| Assistant tool call và tool result của round hiện tại | Tool loop history và Session Memory nếu cần lưu qua turn |
-| Tenant ID, user ID đã xác thực | `ToolContext` hoặc security context do ứng dụng tạo |
-| Quyền được phép gọi tool | Authorization/service layer |
-| Kết quả cần nhớ lâu dài như sở thích hoặc hồ sơ | Kho nghiệp vụ hoặc memory/retrieval phù hợp |
+| Questions and answers from previous turns | Session Memory |
+| Assistant tool calls and tool results of the current round | Tool loop history, and Session Memory if needed across turns |
+| Authenticated tenant ID, user ID | `ToolContext` or application-constructed security context |
+| Permission to invoke a tool | Authorization/service layer |
+| Long-term facts to remember such as preferences or profiles | Business store or appropriate memory/retrieval store |
 
-Không nhét toàn bộ conversation history vào `ToolContext` với kỳ vọng tool sẽ tự hiểu các turn trước. Tool nhận các tham số của chính nó và context do ứng dụng truyền rõ ràng; việc xây dựng prompt history thuộc advisor/orchestrator.
+Do not stuff the entire conversation history into `ToolContext` expecting the tool to infer previous turns on its own. A tool receives its own parameters and explicitly passed application context; building the prompt history belongs to the advisor/orchestrator.
 
-## 13. Persistence và triển khai nhiều instance
+## 13. Persistence and multi-instance deployment
 
-`InMemorySessionRepository` phù hợp cho test và demo. Dữ liệu mất khi process restart và không được chia sẻ giữa các instance.
+`InMemorySessionRepository` is suitable for tests and demos. Data is lost when the process restarts and is not shared across instances.
 
-`JdbcSessionRepository` lưu session metadata và event log trong database quan hệ. Spring AI 2.1.0 hỗ trợ PostgreSQL, MySQL, MariaDB, Microsoft SQL Server và H2. Có thể dùng starter `spring-ai-starter-model-session-jdbc` để Spring Boot cấu hình `SessionService` và repository.
+`JdbcSessionRepository` stores session metadata and the event log in a relational database. Spring AI 2.1.0 supports PostgreSQL, MySQL, MariaDB, Microsoft SQL Server, and H2. You can use the `spring-ai-starter-model-session-jdbc` starter so Spring Boot configures `SessionService` and the repository.
 
-Với nhiều instance ứng dụng:
+With multiple application instances:
 
-- Dùng repository dùng chung thay vì in-memory store.
-- Tạo session ID ổn định và kiểm tra quyền sở hữu trên mọi instance.
-- Dùng TTL và job dọn session hết hạn theo yêu cầu lưu trữ.
-- Không giữ history duy nhất trong field của singleton `ChatClient` hoặc service.
-- Nếu cần kiểm toán, đọc toàn bộ event log; nếu cần prompt, đọc active view.
+- Use a shared repository instead of an in-memory store.
+- Generate stable session IDs and verify ownership on every instance.
+- Use TTLs and cleanup jobs for expired sessions according to retention requirements.
+- Do not hold a single shared history in a field of a singleton `ChatClient` or service.
+- If auditing is needed, read the full event log; if prompting is needed, read the active view.
 
-Session log có append idempotency theo event ID và hỗ trợ optimistic concurrency cho batch append/compaction. Tuy vậy, không nên chạy hai turn đồng thời trên cùng một session. Session memory yêu cầu ứng dụng serialize các call của một session; nếu hai call cùng session chạy song song, message có thể xen kẽ và làm sai thứ tự hội thoại.
+The session log provides append idempotency by event ID and supports optimistic concurrency for batch appends and compaction. Even so, two turns should not run concurrently on the same session. Session memory requires the application to serialize calls per session; if two calls for the same session run in parallel, messages can interleave and corrupt the conversation order.
 
-## 14. Kiểm thử sự khác nhau giữa hai loại history
+## 14. Testing the difference between the two history types
 
-Thiết kế test theo từng phạm vi:
+Design tests by scope:
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 | --- | --- |
-| Một turn có hai tool round | Model round thứ hai nhận assistant tool call và tool result của round trước |
-| Kết thúc turn | Internal loop history không được xem là persistence tự động |
-| Turn mới cùng session ID | Prompt nhận được active history của turn trước |
-| Turn mới với session ID khác | Không có message của session khác |
-| Hai người dùng cùng lúc | Session ID và lịch sử không bị trộn |
-| Tool `returnDirect` | Tool result cuối được `SessionTurnAdvisor` ghi vào session |
-| Tool-call limit kết thúc loop | Kết quả một phần và thông tin giới hạn được lưu đúng theo session advisor |
-| Compaction | Active view giữ trọn turn, không tách tool call khỏi tool response |
-| Event filter loại tool messages | Advisor không gửi cặp tool message không đầy đủ cho model |
-| Manual ChatModel loop | Ứng dụng ghi từng message mới đúng một lần và tải lại session ở turn sau |
-| Repository restart | JDBC repository vẫn đọc được session và active view |
-| Hai request đồng thời cùng session | Ứng dụng xếp hàng hoặc từ chối request thứ hai theo policy |
+| One turn with two tool rounds | The second model round receives the assistant tool call and tool result from the previous round |
+| End of turn | Internal loop history is not treated as automatic persistence |
+| New turn with the same session ID | The prompt receives the active history from the previous turn |
+| New turn with a different session ID | No messages from the other session appear |
+| Two concurrent users | Session IDs and histories are not mixed |
+| `returnDirect` tool | The final tool result is recorded in the session by `SessionTurnAdvisor` |
+| Tool-call limit terminates the loop | Partial results and limit information are saved properly according to the session advisor |
+| Compaction | The active view preserves whole turns and does not split a tool call from its tool response |
+| Event filter excludes tool messages | The advisor does not send incomplete tool message pairs to the model |
+| Manual ChatModel loop | The application records each new message exactly once and reloads the session on the next turn |
+| Repository restart | The JDBC repository can still read the session and active view |
+| Two concurrent requests on the same session | The application queues or rejects the second request per policy |
 
-Nên mock `ChatModel` để trả response có tool call cố định, dùng fake `ToolCallback` để tạo tool result xác định và kiểm tra message history gửi vào từng round. Với Session Memory, kiểm tra cả `getEvents(sessionId, EventFilter.all())` và `getActiveMessages(sessionId)` để thấy sự khác biệt giữa log gốc và prompt view.
+Mock `ChatModel` to return responses with fixed tool calls, use a fake `ToolCallback` to produce deterministic tool results, and inspect the message history sent into each round. For Session Memory, inspect both `getEvents(sessionId, EventFilter.all())` and `getActiveMessages(sessionId)` to observe the difference between the raw log and the prompt view.
 
-## 15. Lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Mô hình quên kết quả tool ở round sau | Không đưa `ToolExecutionResult.conversationHistory()` vào prompt kế tiếp | Tiếp tục loop bằng history do manager trả về |
-| Mô hình quên turn trước | Chỉ dùng internal tool loop, chưa cấu hình session memory | Dùng `SessionAdvisors` hoặc tự tải/lưu session |
-| Tool result bị lặp trong prompt | Vừa bật internal loop history vừa ghi cùng message qua memory advisor | Dùng SessionAdvisors hoặc tắt internal history khi memory advisor nằm trong loop |
-| Không thấy tool result ở turn tiếp theo | Chỉ dùng `SessionMemoryAdvisor` nhưng tool loop kết thúc bằng `returnDirect` | Đăng ký cả `SessionTurnAdvisor` thông qua `SessionAdvisors` |
-| Provider từ chối prompt history | Assistant tool call không có tool response tương ứng | Giữ trọn cặp tool call/result; không cắt giữa turn |
-| Lịch sử người dùng bị gộp | Dùng session ID cố định hoặc không kiểm tra quyền | Tạo session riêng theo user và conversation |
-| Lịch sử mất khi deploy lại | Chỉ dùng `InMemorySessionRepository` | Dùng repository bền vững như JDBC |
-| Token tăng liên tục | Không có event filter/window hoặc compaction | Đặt cửa sổ theo turn hoặc token budget |
-| Message xen kẽ giữa hai request | Cho phép hai turn chạy đồng thời trên cùng session | Serialize request theo session ID |
-| Manual loop có message trùng | Persist toàn bộ history ở mỗi iteration | Chỉ append phần message mới đúng một lần |
+| Model forgets tool result in the next round | `ToolExecutionResult.conversationHistory()` was not passed into the next prompt | Continue the loop using the history returned by the manager |
+| Model forgets previous turn | Only internal tool loop is used; session memory is not configured | Use `SessionAdvisors` or load/save the session manually |
+| Tool results are duplicated in the prompt | Internal loop history is enabled while a memory advisor inside the loop also records the same messages | Use `SessionAdvisors` or disable internal history when a memory advisor is inside the loop |
+| Tool result missing in the next turn | Only `SessionMemoryAdvisor` is used, and the tool loop ended via `returnDirect` | Register `SessionTurnAdvisor` as well via `SessionAdvisors` |
+| Provider rejects prompt history | An assistant tool call has no corresponding tool response | Keep tool call/result pairs intact; do not cut mid-turn |
+| Users' histories get mixed | A fixed session ID is used or ownership is not checked | Create separate sessions per user and conversation |
+| History disappears after redeployment | Only `InMemorySessionRepository` is used | Use a durable repository such as JDBC |
+| Token count grows continuously | No event filter/window or compaction is configured | Configure a turn window or token budget |
+| Messages interleave between two requests | Two turns are allowed to run concurrently on the same session | Serialize requests per session ID |
+| Manual loop has duplicate messages | The entire history is persisted on every iteration | Only append newly produced messages once |
 
-## Bài thực hành
+## Hands-on exercise
 
-Xây dựng assistant hỗ trợ đơn hàng với hai turn:
+Build an order support assistant with two turns:
 
-**Turn 1:** Người dùng hỏi trạng thái và tổng tiền đơn hàng `ORD-100`. Mô hình gọi `lookup_order`, sau đó gọi `calculate_total`, rồi trả lời.
+**Turn 1:** The user asks for the status and total amount of order `ORD-100`. The model calls `lookup_order`, then calls `calculate_total`, and then replies.
 
-**Turn 2:** Người dùng hỏi "Nếu dùng voucher 50.000 đồng thì tổng mới là bao nhiêu?". Mô hình cần hiểu câu hỏi đang nói về đơn hàng vừa tra cứu.
+**Turn 2:** The user asks "If a 50,000 VND voucher is applied, what is the new total?". The model must understand that the question refers to the order just looked up.
 
-Hãy thực hiện:
+Implement the following:
 
-1. Dùng `ToolCallingAdvisor` để giữ tool call và tool result trong các round của turn 1.
-2. Dùng `SessionAdvisors` để lưu turn 1 vào session.
-3. Gửi turn 2 với cùng session ID và xác minh active history được tải vào prompt.
-4. Gửi một request khác với session ID riêng và xác minh không thấy dữ liệu của `ORD-100`.
-5. Thêm một tool `returnDirect = true`; xác minh tool result vẫn được lưu sau khi loop kết thúc sớm.
-6. Bật compaction theo số turn và xác minh active view không cắt giữa tool call và tool result.
-7. Chạy hai request đồng thời trên cùng session; thiết kế cơ chế serialize và kiểm thử thứ tự.
+1. Use `ToolCallingAdvisor` to keep tool calls and tool results across the rounds of turn 1.
+2. Use `SessionAdvisors` to save turn 1 into the session.
+3. Send turn 2 with the same session ID and verify that the active history is loaded into the prompt.
+4. Send another request with a separate session ID and verify that no data for `ORD-100` is visible.
+5. Add a tool with `returnDirect = true`; verify that the tool result is still saved after the loop ends early.
+6. Enable turn-count compaction and verify that the active view does not cut between a tool call and its tool result.
+7. Send two concurrent requests on the same session; design a serialization mechanism and test the ordering.
 
-Sau khi hoàn thành, hãy giải thích vì sao `ToolExecutionResult.conversationHistory()` không thay thế Session Memory, và vì sao một tool result cần được lưu vào session nếu turn sau còn phụ thuộc vào nó.
+After completing the exercise, explain why `ToolExecutionResult.conversationHistory()` does not replace Session Memory, and why a tool result needs to be persisted in the session if later turns depend on it.
 
-## Ghi nhớ
+## Key takeaways
 
-Lịch sử nội bộ của tool loop phục vụ các model round trong cùng một turn: nó giữ assistant tool call và tool response để mô hình tiếp tục đúng trình tự. Bộ nhớ giữa nhiều lượt phục vụ toàn bộ cuộc trò chuyện: nó lưu turn, khôi phục active view, quản lý session ID và thu gọn lịch sử khi cần. Trong Spring AI 2.1.0, nên dùng `SessionAdvisors` để kết hợp `SessionMemoryAdvisor` bên trong loop với `SessionTurnAdvisor` bên ngoài loop. Khi tự điều phối bằng `ChatModel`, ứng dụng phải tự tải, nối và lưu các message mới vào session.
+Internal tool-loop history serves the model rounds within a single turn: it retains assistant tool calls and tool responses so the model can continue in the right sequence. Multi-turn memory serves the entire conversation: it persists turns, restores the active view, manages session IDs, and compacts history when needed. In Spring AI 2.1.0, use `SessionAdvisors` to combine `SessionMemoryAdvisor` inside the loop with `SessionTurnAdvisor` outside the loop. When orchestrating manually with `ChatModel`, the application must load, append, and persist new messages to the session itself.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html)

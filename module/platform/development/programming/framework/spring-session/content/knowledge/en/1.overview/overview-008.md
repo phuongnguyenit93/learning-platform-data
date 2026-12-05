@@ -1,61 +1,61 @@
-# Spring Session, Spring Security và token JWT có trách nhiệm khác nhau
+# Spring Session, Spring Security, and JWT Have Different Responsibilities
 
-Khi xây dựng ứng dụng web chạy trên nhiều instance, ba khái niệm Spring Session, Spring Security và JSON Web Token (JWT) thường xuất hiện cùng nhau. Chúng có thể phối hợp trong một hệ thống, nhưng giải quyết ba bài toán khác nhau:
+When building a web application running across multiple instances, three concepts—Spring Session, Spring Security, and JSON Web Token (JWT)—often appear together. They can work together in one system, but they solve three different problems:
 
-- **Spring Session quản lý vòng đời và nơi lưu trữ HTTP session.** Nó cho phép ứng dụng tiếp tục sử dụng API `HttpSession` trong khi dữ liệu phiên được lưu ở kho dùng chung như Redis hoặc JDBC.
-- **Spring Security quản lý bảo mật của ứng dụng.** Nó xác thực người dùng, quyết định quyền truy cập, duy trì `SecurityContext` và áp dụng các biện pháp bảo vệ liên quan đến đăng nhập, phiên và đăng xuất.
-- **JWT là một định dạng token.** Token mang các claim về chủ thể và quyền, được ký để bên nhận kiểm tra tính toàn vẹn và nguồn phát hành. JWT thường được dùng làm thông tin xác thực dạng bearer cho API.
+- **Spring Session manages the lifecycle and storage of HTTP sessions.** It lets the application continue using the `HttpSession` API while session data is stored in a shared store such as Redis or JDBC.
+- **Spring Security manages application security.** It authenticates users, enforces access control, maintains `SecurityContext`, and applies safeguards around login, sessions, and logout.
+- **JWT is a token format.** A token carries claims about the subject and permissions, signed so the recipient can verify integrity and issuer. JWT is commonly used as a bearer credential for APIs.
 
-Vì vậy, Spring Session không thay thế Spring Security; JWT cũng không phải một phiên bản khác của Spring Session. Muốn chọn đúng giải pháp, trước hết cần xác định ứng dụng cần lưu trạng thái phiên, cần thực thi chính sách bảo mật, hay cần truyền thông tin xác thực giữa các hệ thống.
+Therefore, Spring Session does not replace Spring Security; nor is JWT an alternative version of Spring Session. To pick the right solution, first determine whether the application needs to store session state, enforce security policies, or pass verifiable credentials across systems.
 
-## 1. Ba thành phần giải quyết ba vấn đề
+## 1. Three Components Solving Three Problems
 
-| Thành phần | Câu hỏi nó trả lời | Dữ liệu hoặc cơ chế chính | Nó không tự đảm nhiệm |
+| Component | Question It Answers | Key Data or Mechanism | What It Does Not Handle on Its Own |
 |---|---|---|---|
-| Spring Session | Phiên HTTP được lưu ở đâu, tồn tại bao lâu và được chia sẻ giữa các instance thế nào? | `HttpSession`, `SessionRepository`, Redis/JDBC, session ID, thời hạn phiên và sự kiện phiên | Đăng nhập, phân quyền hoặc xác minh chữ ký JWT |
-| Spring Security | Ai đang gửi yêu cầu và người đó được phép làm gì? | Security filter chain, `Authentication`, `SecurityContext`, các quy tắc authorization và session management | Cung cấp kho session phân tán độc lập |
-| JWT | Làm sao mang thông tin xác thực có thể kiểm tra qua từng yêu cầu hoặc giữa các dịch vụ? | Header và payload chứa claim, chữ ký, thời hạn và quy tắc xác minh token | Lưu phiên phía máy chủ, tự thu hồi token hoặc tự áp dụng quyền trong ứng dụng |
+| Spring Session | Where are HTTP sessions stored, how long do they live, and how are they shared across instances? | `HttpSession`, `SessionRepository`, Redis/JDBC, session ID, session timeout, and session events | Login, authorization, or JWT signature verification |
+| Spring Security | Who is sending the request and what are they allowed to do? | Security filter chain, `Authentication`, `SecurityContext`, authorization rules, and session management | Providing an independent distributed session store |
+| JWT | How can verifiable authentication details be carried across each request or between services? | Header and payload containing claims, signature, expiration, and token verification rules | Server-side session storage, automatic token revocation, or enforcing permissions inside the app |
 
-Có thể hình dung mối quan hệ như sau: Spring Security quyết định danh tính và quyền; nếu ứng dụng dùng đăng nhập có trạng thái, Spring Security có thể lưu ngữ cảnh bảo mật vào `HttpSession`; Spring Session quyết định `HttpSession` đó được lưu và chia sẻ bằng cơ chế nào. Nếu ứng dụng dùng JWT theo kiểu stateless, Spring Security xác minh token trên từng yêu cầu và thường không cần lưu `SecurityContext` vào HTTP session.
+You can picture the relationship like this: Spring Security determines identity and permissions; if the application uses stateful login, Spring Security can store the security context in `HttpSession`; Spring Session determines how that `HttpSession` is stored and shared. If the application uses JWT in a stateless style, Spring Security verifies the token on each request and typically does not need to store `SecurityContext` in an HTTP session.
 
-## 2. Spring Session: quản lý HTTP session
+## 2. Spring Session: Managing HTTP Sessions
 
-### 2.1. Session ID và dữ liệu phiên
+### 2.1. Session ID and Session Data
 
-Trong mô hình session truyền thống, máy chủ tạo một phiên khi người dùng truy cập hoặc đăng nhập. Trình duyệt giữ một cookie chứa session ID. Ở những yêu cầu tiếp theo, trình duyệt gửi lại cookie để máy chủ tìm đúng dữ liệu phiên.
+In the traditional session model, the server creates a session when a user visits or logs in. The browser holds a cookie containing the session ID. On subsequent requests, the browser sends back the cookie so the server can look up the matching session data.
 
-Session ID là mã tham chiếu tới dữ liệu được lưu phía máy chủ. Cookie thường không chứa toàn bộ dữ liệu phiên. Tên cookie cụ thể phụ thuộc cấu hình; Spring Session thường dùng cookie `SESSION`, và có thể cấu hình tên cùng các thuộc tính cookie.
+The Session ID is a reference key to server-side stored data. The cookie does not usually contain all session data. The exact cookie name depends on configuration; Spring Session typically uses the `SESSION` cookie, and both the name and cookie attributes can be configured.
 
-Spring Session tích hợp vào Servlet thông qua `SessionRepositoryFilter`. Filter này bọc cơ chế `HttpSession` để mã ứng dụng và các thư viện tiếp tục làm việc với API Servlet quen thuộc, trong khi thao tác đọc, tạo, cập nhật và xóa phiên được chuyển tới `SessionRepository`.
+Spring Session integrates into Servlet via `SessionRepositoryFilter`. This filter wraps the `HttpSession` mechanism so application code and libraries continue working with the familiar Servlet API, while read, create, update, and delete operations are delegated to `SessionRepository`.
 
-Một ứng dụng dùng Spring Session với Redis có thể chạy nhiều instance như sau:
+An application using Spring Session with Redis can run multiple instances as follows:
 
 ```mermaid
 flowchart LR
-    B[Trình duyệt] -->|Cookie chứa session ID| A[Instance A]
-    B -->|Cookie chứa session ID| C[Instance B]
-    A -->|Đọc hoặc cập nhật phiên| R[(Redis dùng chung)]
-    C -->|Đọc hoặc cập nhật phiên| R
+    B[Browser] -->|Cookie with session ID| A[Instance A]
+    B -->|Cookie with session ID| C[Instance B]
+    A -->|Read or update session| R[(Shared Redis)]
+    C -->|Read or update session| R
 ```
 
-Nếu yêu cầu đầu tiên được xử lý ở instance A và yêu cầu kế tiếp được chuyển tới instance B, cả hai instance vẫn có thể đọc cùng một phiên từ Redis. Nhờ đó, ứng dụng không phụ thuộc vào dữ liệu phiên chỉ tồn tại trong bộ nhớ của một máy chủ. Cách triển khai này thường giảm nhu cầu cấu hình sticky session ở tầng cân bằng tải.
+If the first request is handled on instance A and the next request is routed to instance B, both instances can still read the same session from Redis. Consequently, the application no longer depends on session data residing solely in one server's memory. This deployment pattern typically reduces the need for sticky sessions at the load balancer tier.
 
-### 2.2. Kho lưu trữ và thời hạn phiên
+### 2.2. Storage Backends and Session Lifetime
 
-Spring Session cung cấp các triển khai repository cho những kho lưu trữ khác nhau. Hai lựa chọn thường gặp là:
+Spring Session provides repository implementations for different data stores. Two common options are:
 
-- **Redis:** phù hợp khi cần truy cập nhanh và chia sẻ phiên giữa nhiều instance. Cần cấu hình kết nối, namespace hoặc tiền tố khóa, bảo mật truy cập Redis và chính sách sẵn sàng của kho dữ liệu.
-- **JDBC:** lưu thông tin phiên trong cơ sở dữ liệu quan hệ. Cách này có thể phù hợp khi hệ thống đã vận hành cơ sở dữ liệu ổn định và muốn quản lý dữ liệu phiên cùng hạ tầng đó. Cần chuẩn bị schema, chỉ mục và chính sách dọn phiên hết hạn.
+- **Redis:** suitable when fast access and cross-instance session sharing are needed. Requires configuring connectivity, namespace or key prefix, Redis access security, and store availability policies.
+- **JDBC:** stores session details in a relational database. This approach can fit when the system already operates a stable database and wants to manage session data on that same infrastructure. Requires preparing the schema, indexes, and expired session cleanup policies.
 
-Thời hạn phiên là một phần quan trọng của cấu hình. Với session có thời hạn không hoạt động 30 phút, mỗi lần truy cập hợp lệ có thể làm mới thời điểm hết hạn tùy repository và cấu hình. Hãy phân biệt:
+Session lifetime is a critical part of configuration. For a session with a 30-minute inactivity timeout, each valid access can refresh the expiration timestamp depending on the repository and configuration. Distinguish between:
 
-- **Thời hạn không hoạt động của session:** khoảng thời gian máy chủ cho phép phiên không được sử dụng trước khi hết hạn.
-- **Thời hạn cookie:** thời gian trình duyệt giữ cookie. Cookie có thể là cookie phiên của trình duyệt hoặc có `Max-Age`/`Expires` được cấu hình.
-- **TTL ở kho lưu trữ:** thời gian bản ghi phiên tồn tại trong Redis hoặc cơ chế dọn dữ liệu của kho JDBC.
+- **Session inactivity timeout:** how long the server allows a session to go unused before expiring.
+- **Cookie lifetime:** how long the browser keeps the cookie. The cookie may be a browser session cookie or have a configured `Max-Age`/`Expires`.
+- **Store TTL:** how long the session record remains in Redis or is retained by the JDBC cleanup mechanism.
 
-Ba mốc này cần được thiết kế nhất quán. Cookie còn tồn tại sau khi dữ liệu phiên đã hết hạn không làm phiên sống lại; ngược lại, xóa cookie ở trình duyệt cũng không nhất thiết xóa bản ghi phiên phía máy chủ.
+These three milestones must be designed consistently. A cookie surviving after session data has expired will not revive the session; conversely, deleting a browser cookie does not necessarily delete the server-side session record.
 
-Ví dụ cấu hình thời gian phiên ở Spring Boot:
+Example session timeout configuration in Spring Boot:
 
 ```yaml
 spring:
@@ -63,69 +63,69 @@ spring:
     timeout: 30m
 ```
 
-Khi thêm starter Spring Session tương ứng với Redis hoặc JDBC, Spring Boot có thể tự cấu hình repository và filter theo phiên bản cùng cấu hình ứng dụng. Tên thuộc tính kết nối Redis, tùy chọn khởi tạo schema JDBC và cách bật repository phụ thuộc phiên bản Spring Boot/Spring Session đang sử dụng; cần đối chiếu tài liệu đúng phiên bản trước khi đưa cấu hình vào môi trường thật.
+When adding the Spring Session starter for Redis or JDBC, Spring Boot can auto-configure the repository and filter based on the version and application configuration. Redis connection property names, JDBC schema initialization options, and how repositories are enabled depend on the Spring Boot/Spring Session version in use; consult the documentation for your exact version before deploying configurations to real environments.
 
-### 2.3. Cookie và bảo vệ session ID
+### 2.3. Cookies and Protecting the Session ID
 
-Cookie chứa session ID là một thông tin nhạy cảm: người lấy được ID có thể thử sử dụng phiên của người khác. Với ứng dụng trình duyệt, cần xem xét các thuộc tính sau:
+A cookie containing a session ID is sensitive information: someone obtaining the ID could attempt to use another person's session. For browser applications, consider the following attributes:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| `HttpOnly` | Ngăn JavaScript phía trình duyệt đọc cookie qua API thông thường, giảm khả năng đánh cắp cookie bằng một số dạng XSS. |
-| `Secure` | Chỉ gửi cookie qua kết nối HTTPS. |
-| `SameSite` | Kiểm soát việc gửi cookie trong yêu cầu cross-site, hỗ trợ giảm rủi ro CSRF. Chọn `Lax`, `Strict` hoặc `None` theo luồng đăng nhập và tích hợp thực tế. |
-| `Path` và `Domain` | Giới hạn phạm vi URL hoặc tên miền nhận cookie. |
-| `Max-Age` hoặc `Expires` | Điều khiển thời gian cookie được trình duyệt lưu. |
+| `HttpOnly` | Prevents browser-side JavaScript from reading the cookie via standard APIs, reducing the risk of cookie theft via certain XSS attacks. |
+| `Secure` | Sends the cookie only over HTTPS connections. |
+| `SameSite` | Controls sending cookies in cross-site requests, helping reduce CSRF risk. Choose `Lax`, `Strict`, or `None` based on actual login and integration flows. |
+| `Path` and `Domain` | Restricts the URL path or domain scope receiving the cookie. |
+| `Max-Age` or `Expires` | Controls how long the cookie is retained by the browser. |
 
-Không nên ghi session ID vào log, URL hoặc thông báo lỗi. Sau khi xác thực thành công, ứng dụng cũng cần chống session fixation bằng cách thay đổi session ID hoặc tạo phiên mới theo cơ chế Spring Security hỗ trợ. Không nên lưu quá nhiều dữ liệu hoặc đối tượng không cần thiết trong session; dữ liệu phiên có thể được tuần tự hóa và truyền qua mạng giữa các instance.
+Do not write session IDs into logs, URLs, or error messages. After successful authentication, the application must also prevent session fixation by rotating the session ID or creating a new session via Spring Security's supported mechanisms. Avoid storing excessive data or unnecessary objects in the session; session data may be serialized and transferred over the network across instances.
 
-### 2.4. Sự kiện và vòng đời phiên
+### 2.4. Session Events and Lifecycle
 
-Spring Session có thể phát các sự kiện liên quan đến việc tạo, xóa và hết hạn phiên, chẳng hạn `SessionCreatedEvent`, `SessionDeletedEvent` và `SessionExpiredEvent`. Ứng dụng có thể dùng listener để cập nhật số liệu, ghi nhận hoạt động hoặc thực hiện công việc dọn dẹp liên quan.
+Spring Session can publish events related to session creation, deletion, and expiration, such as `SessionCreatedEvent`, `SessionDeletedEvent`, and `SessionExpiredEvent`. Applications can use listeners to update metrics, log activity, or perform related cleanup tasks.
 
-Việc nhận sự kiện phụ thuộc repository và cách cấu hình kho lưu trữ. Đặc biệt với Redis, cơ chế phát hiện hết hạn có liên quan đến cấu hình thông báo hết hạn của Redis và cách Spring Session theo dõi phiên. Vì vậy, không nên coi listener là bảo đảm duy nhất cho một tác vụ nghiệp vụ quan trọng; cần kiểm tra hành vi thực tế của repository, khả năng gửi lại và cách xử lý khi ứng dụng tạm ngừng.
+Receiving events depends on the repository and store configuration. Particularly with Redis, expiration detection relates to Redis expiration notification configuration and how Spring Session tracks sessions. Therefore, do not treat a listener as the sole guarantee for a critical business task; verify actual repository behavior, redelivery capabilities, and handling when the application temporarily stops.
 
-Spring Session quản lý vòng đời dữ liệu phiên. Nó không tự quyết định một người dùng có quyền truy cập chức năng nào. Quyết định đó thuộc Spring Security và lớp nghiệp vụ.
+Spring Session manages the lifecycle of session data. It does not decide on its own which features a user is authorized to access. That decision belongs to Spring Security and the business layer.
 
-## 3. Spring Security: xác thực, phân quyền và tích hợp với session
+## 3. Spring Security: Authentication, Authorization, and Session Integration
 
-### 3.1. Xác thực và phân quyền
+### 3.1. Authentication and Authorization
 
-Spring Security đặt các filter trong chuỗi xử lý yêu cầu Servlet. Tùy cấu hình, các filter có thể đọc thông tin đăng nhập, xác thực thông tin đó, tạo `Authentication`, đặt nó vào `SecurityContext`, rồi kiểm tra quyền truy cập.
+Spring Security places filters in the Servlet request processing chain. Depending on configuration, filters can read credentials, verify them, create an `Authentication`, place it into `SecurityContext`, and then check access permissions.
 
-Hai nhiệm vụ cần phân biệt:
+Two responsibilities to distinguish:
 
-- **Authentication (xác thực):** xác định chủ thể gửi yêu cầu là ai và thông tin xác thực có hợp lệ không.
-- **Authorization (phân quyền):** xác định chủ thể đã xác thực có được phép thực hiện hành động hoặc truy cập tài nguyên cụ thể không.
+- **Authentication:** determining who is sending the request and whether the credentials are valid.
+- **Authorization:** determining whether the authenticated subject is permitted to perform a specific action or access a specific resource.
 
-Ví dụ, xác thực thành công cho biết yêu cầu thuộc về người dùng `alice`; bước phân quyền tiếp theo mới quyết định `alice` có quyền `REPORT_READ` để đọc báo cáo hay không. Có một session hợp lệ không đồng nghĩa người dùng được phép thực hiện mọi hành động.
+For example, successful authentication indicates the request belongs to user `alice`; the subsequent authorization step decides whether `alice` has the `REPORT_READ` permission to read the report. Holding a valid session does not mean a user is allowed to perform every action.
 
-### 3.2. Spring Security lưu trạng thái xác thực thế nào?
+### 3.2. How Does Spring Security Store Authentication State?
 
-Với ứng dụng web có trạng thái, Spring Security thường dùng `SecurityContextRepository` để lưu và nạp `SecurityContext`. Một lựa chọn là `HttpSessionSecurityContextRepository`, cho phép lưu ngữ cảnh bảo mật trong `HttpSession`. Khi ứng dụng dùng Spring Session, `HttpSession` được cung cấp bởi Spring Session nên ngữ cảnh bảo mật có thể được chia sẻ qua Redis hoặc JDBC cùng dữ liệu phiên.
+For stateful web applications, Spring Security typically uses a `SecurityContextRepository` to save and load `SecurityContext`. One option is `HttpSessionSecurityContextRepository`, which allows storing the security context in `HttpSession`. When the application uses Spring Session, `HttpSession` is provided by Spring Session so the security context can be shared via Redis or JDBC alongside session data.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
-1. Người dùng đăng nhập bằng cơ chế được ứng dụng cấu hình.
-2. Spring Security xác thực thông tin đăng nhập và tạo `Authentication`.
-3. `SecurityContext` được lưu theo chính sách bảo mật của ứng dụng; trong cấu hình stateful, ngữ cảnh có thể được lưu vào `HttpSession`.
-4. Yêu cầu sau gửi cookie session ID. Spring Session tìm dữ liệu phiên; Spring Security nạp ngữ cảnh bảo mật tương ứng.
-5. Spring Security kiểm tra quyền trước khi cho phép yêu cầu đi tiếp.
+1. The user logs in through the mechanism configured by the application.
+2. Spring Security verifies credentials and builds an `Authentication`.
+3. `SecurityContext` is saved according to the application's security policy; in stateful configurations, the context can be stored in `HttpSession`.
+4. Subsequent requests send the session ID cookie. Spring Session locates the session data; Spring Security loads the corresponding security context.
+5. Spring Security checks permissions before allowing the request to proceed.
 
-Đây là điểm tích hợp quan trọng: Spring Session cung cấp phiên dùng chung, còn Spring Security quyết định cách dùng phiên đó cho trạng thái bảo mật. Chỉ cài Spring Session không tự tạo cơ chế đăng nhập hay phân quyền.
+This is the key integration point: Spring Session provides the shared session, while Spring Security decides how to use that session for security state. Simply installing Spring Session does not create login or authorization mechanisms on its own.
 
-### 3.3. Chính sách tạo session
+### 3.3. Session Creation Policies
 
-Spring Security cho phép khai báo `SessionCreationPolicy` để mô tả cách chuỗi bảo mật sử dụng HTTP session:
+Spring Security allows declaring `SessionCreationPolicy` to describe how the security chain uses HTTP sessions:
 
-| Chính sách | Ý nghĩa |
+| Policy | Meaning |
 |---|---|
-| `ALWAYS` | Luôn tạo session HTTP. |
-| `IF_REQUIRED` | Tạo session khi cần. Đây là lựa chọn thường gặp cho ứng dụng web stateful. |
-| `NEVER` | Không chủ động tạo session, nhưng có thể sử dụng session đã tồn tại. |
-| `STATELESS` | Spring Security không tạo `HttpSession` và không dùng `HttpSession` để lấy `SecurityContext`. |
+| `ALWAYS` | Always creates an HTTP session. |
+| `IF_REQUIRED` | Creates a session when needed. This is the common choice for stateful web applications. |
+| `NEVER` | Does not proactively create a session, but can use an already existing session. |
+| `STATELESS` | Spring Security does not create an `HttpSession` and does not use `HttpSession` to obtain `SecurityContext`. |
 
-Ví dụ cấu hình ứng dụng đăng nhập bằng form và sử dụng session khi cần:
+Example configuration for an application with form login using sessions when needed:
 
 ```java
 @Bean
@@ -142,45 +142,45 @@ SecurityFilterChain webSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Trong ứng dụng này, có thể dùng Spring Session để lưu session vào Redis hoặc JDBC. Cấu hình trên chỉ minh họa chính sách session; ứng dụng thực tế còn cần cấu hình người dùng, cơ chế xác thực, CSRF, cookie, HTTPS và các quy tắc phân quyền phù hợp.
+In this application, Spring Session can be used to store sessions in Redis or JDBC. The configuration above only illustrates the session policy; a real application also needs user configuration, authentication mechanisms, CSRF, cookies, HTTPS, and appropriate authorization rules.
 
-`STATELESS` chỉ mô tả cách Spring Security xử lý session cho bảo mật. Một thành phần khác của ứng dụng vẫn có thể gọi API Servlet để tạo `HttpSession`. Nếu mục tiêu là một API stateless thực sự, cần kiểm tra toàn bộ ứng dụng để chắc chắn không có thành phần nào vô tình phụ thuộc session.
+`STATELESS` describes only how Spring Security handles sessions for security. Another part of the application can still call the Servlet API to create an `HttpSession`. If the goal is a truly stateless API, inspect the entire application to ensure no component inadvertently relies on sessions.
 
-### 3.4. Quản lý đăng xuất và phiên đồng thời
+### 3.4. Logout and Concurrent Session Management
 
-Với xác thực dựa trên session, đăng xuất thường cần xóa `SecurityContext`, vô hiệu hóa `HttpSession` và yêu cầu trình duyệt xóa cookie session. Khi dùng Spring Session, việc vô hiệu hóa phiên được chuyển tới repository để các instance khác cũng không thể tiếp tục dùng phiên đã bị xóa.
+With session-based authentication, logout typically needs to clear `SecurityContext`, invalidate `HttpSession`, and instruct the browser to delete the session cookie. When using Spring Session, session invalidation propagates to the repository so other instances can no longer continue using the deleted session.
 
-Spring Security còn hỗ trợ chính sách giới hạn số phiên đồng thời của một người dùng. Trong triển khai nhiều instance, registry chỉ nằm trong bộ nhớ của từng máy chủ có thể không phản ánh đầy đủ các phiên trên toàn cụm. Khi dùng Spring Session, có thể tích hợp `SpringSessionBackedSessionRegistry` để việc theo dõi phiên dựa trên repository dùng chung. Cần kiểm thử hành vi khi đăng nhập đồng thời, đăng xuất và hết hạn trên nhiều instance.
+Spring Security also supports policies limiting a user's concurrent sessions. In a multi-instance deployment, a registry residing solely in each server's memory may fail to reflect all sessions across the cluster. When using Spring Session, you can integrate `SpringSessionBackedSessionRegistry` so session tracking relies on the shared repository. Test behavior during concurrent logins, logouts, and expirations across multiple instances.
 
-## 4. JWT: token mang thông tin xác thực
+## 4. JWT: Token Carrying Authentication Claims
 
-### 4.1. Cấu trúc và cách hoạt động
+### 4.1. Structure and How It Works
 
-JWT là một định dạng token gọn, thường có ba phần được phân tách bằng dấu chấm:
+JWT is a compact token format, typically having three parts separated by dots:
 
 ```text
 header.payload.signature
 ```
 
-- **Header** mô tả loại token và thuật toán ký.
-- **Payload** chứa các claim, ví dụ `iss` (bên phát hành), `sub` (chủ thể), `aud` (đối tượng nhận), `iat` (thời điểm phát hành), `exp` (thời điểm hết hạn), `nbf` (chưa hợp lệ trước thời điểm) và `scope` hoặc claim quyền tùy hệ thống.
-- **Signature** giúp bên nhận kiểm tra token có bị sửa đổi hay không và token có được ký bởi khóa đáng tin cậy hay không.
+- **Header** describes the token type and signing algorithm.
+- **Payload** contains claims, such as `iss` (issuer), `sub` (subject), `aud` (audience), `iat` (issued at), `exp` (expiration time), `nbf` (not valid before), and `scope` or permission claims depending on the system.
+- **Signature** enables the recipient to verify whether the token was tampered with and whether it was signed by a trusted key.
 
-Phần header và payload thường chỉ được mã hóa Base64URL để biểu diễn. Người có token có thể giải mã và đọc payload; chữ ký không làm payload trở thành bí mật. Không đưa mật khẩu, khóa bí mật hoặc dữ liệu nhạy cảm vào claim nếu token không được mã hóa bằng một cơ chế phù hợp.
+The header and payload are normally only Base64URL-encoded for representation. Anyone holding the token can decode and read the payload; a signature does not make the payload secret. Never put passwords, secret keys, or sensitive data into claims unless the token is encrypted using an appropriate mechanism.
 
-JWT có chữ ký hợp lệ vẫn phải được kiểm tra đầy đủ. Bên nhận cần xác minh thuật toán được phép, chữ ký, issuer, audience, thời hạn `exp`, điều kiện `nbf` và các quy tắc claim của hệ thống. Không tin claim chỉ vì có thể giải mã payload.
+A JWT with a valid signature still must be validated thoroughly. The recipient needs to verify allowed algorithms, signature, issuer, audience, `exp` expiration, `nbf` condition, and system claim rules. Never trust claims merely because the payload can be decoded.
 
-### 4.2. Mô hình API stateless
+### 4.2. Stateless API Model
 
-Trong mô hình phổ biến, máy khách gửi access token trong header:
+In the common model, clients send an access token in a header:
 
 ```http
 Authorization: Bearer <access-token>
 ```
 
-API xác minh token trên mỗi yêu cầu. Nếu token hợp lệ, Spring Security tạo `Authentication` cho yêu cầu hiện tại và áp dụng quy tắc phân quyền. Các instance có thể xác minh token độc lập nếu cùng tin cậy khóa hoặc endpoint JWK của bên phát hành. Không cần tìm một HTTP session dùng chung chỉ để nhận diện người gửi yêu cầu.
+The API verifies the token on every request. If the token is valid, Spring Security constructs an `Authentication` for the current request and applies authorization rules. Instances can verify tokens independently if they share trust in the issuer's keys or JWK endpoint. There is no need to look up a shared HTTP session solely to identify the requester.
 
-Ví dụ cấu hình Spring Security cho API dùng JWT:
+Example Spring Security configuration for an API using JWT:
 
 ```java
 @Bean
@@ -198,7 +198,7 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Ví dụ cấu hình địa chỉ issuer:
+Example issuer URI configuration:
 
 ```yaml
 spring:
@@ -209,108 +209,108 @@ spring:
           issuer-uri: https://id.example.com
 ```
 
-Đây là cấu hình minh họa cho một resource server có thể lấy metadata và khóa xác minh từ issuer. Hệ thống cũng có thể cấu hình JWK Set URI hoặc bộ giải mã JWT theo yêu cầu. Khi dùng Spring Security OAuth2 Resource Server, nên để framework thực hiện việc giải mã và xác minh theo cấu hình tin cậy thay vì tự viết bộ phân tích token đơn giản.
+This is an illustrative configuration for a resource server that fetches metadata and verification keys from an issuer. A system can also configure a JWK Set URI or custom JWT decoder as needed. When using Spring Security OAuth2 Resource Server, let the framework perform decoding and verification against trusted configuration rather than writing a simplistic token parser yourself.
 
-### 4.3. Thu hồi token và đăng xuất
+### 4.3. Token Revocation and Logout
 
-JWT access token thường được thiết kế để API xác minh mà không phải tra cứu trạng thái phiên ở máy chủ. Đổi lại, một JWT đã phát hành và còn hạn thường vẫn dùng được cho đến khi hết hạn, ngay cả khi người dùng đã bấm đăng xuất ở một giao diện.
+JWT access tokens are typically designed so APIs can verify them without looking up server-side session state. In trade-off, an issued and unexpired JWT usually remains usable until it expires, even if the user clicked logout in a UI.
 
-Xóa token khỏi bộ nhớ của máy khách chỉ ngăn máy khách đó tiếp tục gửi token. Nó không làm bản sao token đã bị lấy cắp mất hiệu lực. Nếu cần thu hồi sớm, hệ thống phải bổ sung cơ chế như denylist theo `jti`, phiên bản token hoặc trạng thái thu hồi phía máy chủ, hoặc dùng access token thời hạn ngắn kết hợp refresh token có thể thu hồi và luân chuyển. Những cơ chế tra cứu trạng thái này tạo thêm chi phí lưu trữ và vận hành.
+Removing the token from client memory only stops that client from sending it. It does not invalidate a stolen copy of the token. If early revocation is needed, the system must add mechanisms such as a `jti`-based denylist, token versioning or server-side revocation state, or use short-lived access tokens paired with revocable, rotating refresh tokens. Such state-lookup mechanisms introduce additional storage and operational overhead.
 
-Vì vậy, cần phân biệt đăng xuất khỏi giao diện với thu hồi một bearer token trên toàn hệ thống. Nếu JWT được đặt trong cookie tự động gửi theo yêu cầu trình duyệt, ứng dụng vẫn phải đánh giá rủi ro CSRF và cấu hình cookie phù hợp. Dùng JWT không tự động loại bỏ CSRF trong mọi cách triển khai.
+Therefore, distinguish logging out of a UI from revoking a bearer token system-wide. If a JWT is placed in a cookie sent automatically with browser requests, the application still must evaluate CSRF risks and configure cookie attributes appropriately. Using JWT does not automatically eliminate CSRF across all deployment styles.
 
-## 5. Các mô hình kết hợp thường gặp
+## 5. Common Combination Patterns
 
-| Trường hợp | Spring Session | Spring Security | JWT |
+| Scenario | Spring Session | Spring Security | JWT |
 |---|---|---|---|
-| Ứng dụng web đăng nhập bằng form, chạy một instance | Có thể dùng; cũng có thể dùng session mặc định của container | Xác thực, phân quyền và lưu ngữ cảnh vào session | Thường không cần |
-| Ứng dụng web stateful chạy nhiều instance | Dùng Redis/JDBC để chia sẻ `HttpSession` | Quản lý đăng nhập, quyền, fixation, đăng xuất và phiên đồng thời | Không bắt buộc |
-| REST API stateless | Thường không dùng cho trạng thái xác thực | Xác minh token và áp dụng quyền; cấu hình `STATELESS` | Dùng access token để mang thông tin xác thực |
-| BFF phục vụ trình duyệt và nhiều API nội bộ | Có thể giữ session trình duyệt tại BFF | Bảo vệ BFF và các API theo chính sách tương ứng | Có thể dùng token giữa BFF và dịch vụ hoặc giữa các dịch vụ |
+| Web app with form login, running one instance | Optional; container default session can also work | Authenticates, authorizes, and stores context in session | Usually not needed |
+| Stateful web app running multiple instances | Uses Redis/JDBC to share `HttpSession` | Manages login, permissions, fixation, logout, and concurrent sessions | Not required |
+| Stateless REST API | Usually not used for auth state | Verifies tokens and enforces permissions; `STATELESS` policy | Uses access tokens to carry credentials |
+| BFF serving browser and multiple internal APIs | Can keep browser session at BFF | Protects BFF and APIs under respective policies | Can use tokens between BFF and services or service-to-service |
 
-### Mô hình A: ứng dụng web stateful trên nhiều instance
+### Pattern A: Stateful Web Application Across Multiple Instances
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
-    participant App as Instance ứng dụng
+    participant Browser as Browser
+    participant App as App Instance
     participant Redis as Redis
     participant Security as Spring Security
-    Browser->>App: Đăng nhập
-    App->>Security: Xác thực thông tin đăng nhập
-    Security-->>App: Authentication và SecurityContext
-    App->>Redis: Lưu session cùng ngữ cảnh bảo mật
-    App-->>Browser: Cookie chứa session ID
-    Browser->>App: Yêu cầu tiếp theo kèm cookie
-    App->>Redis: Nạp session
-    App->>Security: Nạp SecurityContext và kiểm tra quyền
-    App-->>Browser: Phản hồi được phép
+    Browser->>App: Login
+    App->>Security: Verify login credentials
+    Security-->>App: Authentication and SecurityContext
+    App->>Redis: Save session with security context
+    App-->>Browser: Cookie with session ID
+    Browser->>App: Subsequent request with cookie
+    App->>Redis: Load session
+    App->>Security: Load SecurityContext and check permissions
+    App-->>Browser: Authorized response
 ```
 
-Ở mô hình này, Spring Security xử lý danh tính và quyền; Spring Session lưu session ở Redis để các instance chia sẻ. Cookie chỉ mang session ID. Không cần thêm JWT chỉ để giải quyết việc cân bằng tải giữa các instance.
+In this pattern, Spring Security handles identity and permissions; Spring Session stores sessions in Redis so instances share them. The cookie carries only the session ID. There is no need to add JWT solely to handle load balancing across instances.
 
-### Mô hình B: API stateless dùng JWT
+### Pattern B: Stateless API Using JWT
 
 ```mermaid
 sequenceDiagram
-    participant Client as Máy khách
-    participant API as API instance
+    participant Client as Client
+    participant API as API Instance
     participant IdP as Identity Provider/JWK
-    Client->>API: Yêu cầu kèm Bearer JWT
-    API->>IdP: Lấy khóa công khai khi cần
-    API->>API: Xác minh chữ ký và claim
-    API->>API: Tạo Authentication cho yêu cầu
-    API-->>Client: Kết quả theo quyền được cấp
+    Client->>API: Request with Bearer JWT
+    API->>IdP: Fetch public keys when needed
+    API->>API: Verify signature and claims
+    API->>API: Build Authentication for request
+    API-->>Client: Result per granted permissions
 ```
 
-Ở mô hình này, JWT mang thông tin xác thực; Spring Security xác minh và áp dụng chính sách. Nếu không có nhu cầu session khác, Spring Session không cần tham gia vào luồng xác thực API.
+In this pattern, JWT carries credentials; Spring Security verifies them and enforces policies. If there is no other need for sessions, Spring Session does not need to participate in the API authentication flow.
 
-## 6. Chọn giải pháp theo yêu cầu
+## 6. Choosing a Solution Based on Requirements
 
-Hãy bắt đầu từ cách máy khách tương tác với ứng dụng:
+Start from how clients interact with the application:
 
-1. **Ứng dụng web truyền thống, trình duyệt giữ cookie và máy chủ cần nhớ trạng thái đăng nhập:** dùng Spring Security với session. Nếu cần chia sẻ phiên giữa nhiều instance, bổ sung Spring Session và repository dùng chung.
-2. **API nhận bearer token từ ứng dụng di động, SPA hoặc dịch vụ khác:** cân nhắc OAuth 2.0/OIDC và JWT access token. Dùng Spring Security Resource Server để xác minh token; đặt chính sách `STATELESS` nếu API không cần HTTP session cho bảo mật.
-3. **Một hệ thống vừa có giao diện web vừa có API:** có thể dùng session cho luồng trình duyệt và JWT cho giao tiếp dịch vụ. Mỗi luồng phải có ranh giới xác thực, cách lưu credential và chính sách CSRF rõ ràng.
-4. **Nhu cầu chính chỉ là chạy nhiều instance:** không chọn JWT chỉ vì có nhiều máy chủ. Spring Session với Redis/JDBC giải quyết trực tiếp việc chia sẻ HTTP session. JWT phù hợp khi cần token có thể xác minh độc lập qua nhiều API hoặc dịch vụ.
+1. **Traditional web app where the browser holds cookies and the server needs to remember login state:** use Spring Security with sessions. If sessions need to be shared across multiple instances, add Spring Session and a shared repository.
+2. **API receiving bearer tokens from mobile apps, SPAs, or other services:** consider OAuth 2.0/OIDC and JWT access tokens. Use Spring Security Resource Server to verify tokens; set `STATELESS` policy if the API does not need HTTP sessions for security.
+3. **A system with both a web UI and APIs:** sessions can be used for browser flows and JWTs for service communication. Each flow must have clear authentication boundaries, credential storage, and CSRF policies.
+4. **The primary need is simply running multiple instances:** do not pick JWT just because there are multiple servers. Spring Session with Redis/JDBC directly solves sharing HTTP sessions. JWT fits when tokens need independent verification across multiple APIs or services.
 
-Một số câu hỏi giúp kiểm tra quyết định:
+Helpful questions to validate the decision:
 
-- Máy chủ có cần chủ động vô hiệu hóa một phiên ngay lập tức không? Session phía máy chủ thường thuận tiện hơn; JWT cần cơ chế thu hồi bổ sung nếu không thể chờ token hết hạn.
-- Trình duyệt có tự động gửi credential theo cookie không? Nếu có, cần thiết kế CSRF và thuộc tính cookie.
-- Các instance có cần chia sẻ giỏ hàng, trạng thái quy trình hoặc dữ liệu người dùng ngoài `SecurityContext` không? Đó có thể là lý do dùng Spring Session ngay cả khi một API khác dùng JWT.
-- Hệ thống có cần giới hạn số phiên đăng nhập đồng thời hoặc buộc đăng xuất từ xa không? Cần xác định nơi lưu trạng thái phiên và registry có hoạt động xuyên cụm hay không.
-- Dịch vụ nhận token có thể xác minh issuer, audience, chữ ký và thời hạn một cách đáng tin cậy không? Nếu không, thiết kế phát hành và quản lý khóa cần được hoàn thiện trước khi triển khai JWT.
+- Does the server need to proactively invalidate a session immediately? Server-side sessions are usually more convenient; JWTs need extra revocation mechanisms if waiting for expiration is unacceptable.
+- Does the browser automatically send credentials via cookies? If yes, design CSRF protection and cookie attributes.
+- Do instances need to share shopping carts, workflow state, or user data outside `SecurityContext`? That may justify using Spring Session even when another API uses JWT.
+- Does the system need to limit concurrent login sessions or force remote logout? Determine where session state lives and whether the session registry works cluster-wide.
+- Can token-receiving services reliably verify issuer, audience, signature, and expiration? If not, key issuance and management design must be completed before adopting JWT.
 
-## 7. Kiểm thử và vận hành trong môi trường nhiều instance
+## 7. Testing and Operating in a Multi-Instance Environment
 
-Một cấu hình chạy được trên một máy chưa chứng minh rằng session hoạt động đúng trong cụm. Nên kiểm thử tối thiểu các tình huống sau:
+A configuration that works on one machine does not prove sessions work correctly in a cluster. Test at least the following scenarios:
 
-| Tình huống | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 |---|---|---|
-| Đăng nhập ở instance A, gửi yêu cầu tới instance B | Cố định hoặc quan sát instance xử lý từng yêu cầu; dùng cùng cookie | B đọc được session và `SecurityContext` hợp lệ từ kho dùng chung |
-| Session hết hạn do không hoạt động | Chờ quá timeout hoặc giảm timeout trong môi trường kiểm thử | Yêu cầu tiếp theo không còn được xem là đã đăng nhập |
-| Đăng xuất ở instance A, tiếp tục gọi instance B | Đăng xuất rồi gửi lại cookie cũ | Phiên đã vô hiệu hóa không được chấp nhận |
-| Hai lần đăng nhập cùng tài khoản | Gửi đăng nhập từ hai trình duyệt hoặc hai client | Chính sách số phiên đồng thời được thực thi nhất quán |
-| Kho session tạm thời không khả dụng | Làm gián đoạn Redis/JDBC trong môi trường kiểm thử | Ứng dụng xử lý lỗi rõ ràng; không tự chuyển sang tin cậy một session không xác minh được |
-| JWT hết hạn hoặc sai audience | Gửi token có claim không hợp lệ | API từ chối yêu cầu; không tạo `Authentication` hợp lệ |
-| JWT bị sửa payload hoặc chữ ký | Thay đổi một claim mà không ký lại | API từ chối token |
+| Log in on instance A, send request to instance B | Pin or observe which instance handles each request; reuse the same cookie | B reads the valid session and `SecurityContext` from the shared store |
+| Session expires due to inactivity | Wait past timeout or shorten timeout in test environment | Subsequent request is no longer treated as logged in |
+| Log out on instance A, continue calling instance B | Log out, then resend the old cookie | Invalidated session is rejected |
+| Two logins with the same account | Log in from two browsers or two clients | Concurrent session policy is enforced consistently |
+| Session store temporarily unavailable | Disrupt Redis/JDBC in test environment | App handles error clearly; does not fall back to trusting an unverified session |
+| Expired JWT or wrong audience | Send a token with invalid claims | API rejects request; does not create a valid `Authentication` |
+| Tampered JWT payload or signature | Alter a claim without re-signing | API rejects the token |
 
-Khi vận hành, theo dõi số phiên đang hoạt động, số phiên tạo/xóa/hết hạn, lỗi kết nối repository, độ trễ đọc ghi và dung lượng kho lưu trữ. Với Redis, cần theo dõi memory, eviction, replication, persistence và kết nối mạng; với JDBC, cần theo dõi tải truy vấn, chỉ mục, lock và công việc dọn dữ liệu hết hạn.
+In operations, monitor active session counts, created/deleted/expired session counts, repository connection errors, read/write latency, and data store capacity. For Redis, monitor memory, eviction, replication, persistence, and network connections; for JDBC, monitor query load, indexes, locks, and expired record cleanup jobs.
 
-Các instance phải thống nhất cấu hình cookie, namespace repository, serializer và thời hạn phiên. Nếu nhiều ứng dụng dùng chung Redis, đặt namespace riêng để tránh xung đột khóa. Khi thay đổi cấu trúc dữ liệu được lưu trong session, cần xem xét tương thích giữa các phiên bản ứng dụng đang chạy đồng thời trong quá trình rolling deployment.
+Instances must align on cookie configuration, repository namespace, serializer, and session timeouts. If multiple applications share Redis, assign separate namespaces to avoid key collisions. When changing the structure of data stored in sessions, account for compatibility between application versions running concurrently during rolling deployments.
 
-Đối với JWT, theo dõi lỗi xác minh theo nguyên nhân như chữ ký không hợp lệ, issuer/audience sai hoặc token hết hạn; quản lý vòng đời khóa ký và khóa công khai; hỗ trợ luân chuyển khóa; đồng bộ thời gian máy chủ để kiểm tra claim thời gian ổn định. Không ghi toàn bộ token vào log hoặc hệ thống theo dõi lỗi.
+For JWT, track verification failures by cause such as invalid signature, wrong issuer/audience, or expired token; manage signing and public key lifecycles; support key rotation; and synchronize server clocks for reliable time-claim checks. Never log full tokens to logs or error-tracking systems.
 
-## 8. Những nhầm lẫn cần tránh
+## 8. Pitfalls to Avoid
 
-- **“Dùng Spring Session là đã có đăng nhập an toàn.”** Sai. Spring Session lưu và quản lý phiên; Spring Security hoặc cơ chế bảo mật khác mới xác thực và phân quyền.
-- **“Spring Security luôn cần Spring Session.”** Sai. Spring Security có thể dùng session HTTP mặc định của Servlet container, hoặc xác thực stateless bằng bearer token. Spring Session hữu ích khi cần repository phiên có thể chia sẻ và quản lý tập trung.
-- **“JWT là session không cần máy chủ.”** Không chính xác. JWT là token mang claim. Ứng dụng vẫn có thể lưu trạng thái thu hồi, refresh token hoặc dữ liệu nghiệp vụ phía máy chủ; token còn hạn cũng không tự mất hiệu lực chỉ vì người dùng xóa nó ở trình duyệt.
-- **“Chuyển sang JWT thì không cần bảo vệ CSRF.”** Chỉ có thể đúng trong một số cách gửi token mà trình duyệt không tự động đính kèm credential. Nếu JWT nằm trong cookie, cần đánh giá CSRF như các cơ chế cookie khác.
-- **“Session lưu ở Redis thì mọi thứ trong ứng dụng đều được chia sẻ.”** Chỉ dữ liệu được lưu trong session repository mới được chia sẻ theo cơ chế đó. Bộ nhớ cục bộ, cache riêng hoặc biến static vẫn thuộc từng instance.
-- **“Xóa cookie đồng nghĩa phiên đã bị thu hồi.”** Xóa cookie ở client không đảm bảo bản ghi phía máy chủ bị xóa. Muốn đăng xuất có hiệu lực trên toàn cụm, phải vô hiệu hóa session ở repository và xử lý cookie phía trình duyệt.
+- **"Using Spring Session gives you secure login."** False. Spring Session stores and manages sessions; Spring Security or another security mechanism performs authentication and authorization.
+- **"Spring Security always requires Spring Session."** False. Spring Security can use the Servlet container's default HTTP session, or stateless bearer token authentication. Spring Session is useful when a centrally managed, shareable session repository is needed.
+- **"JWT is a serverless session."** Inaccurate. JWT is a claim-bearing token. Applications may still store revocation state, refresh tokens, or business data server-side; an unexpired token does not become invalid simply because a user deletes it in the browser.
+- **"Switching to JWT removes the need for CSRF protection."** Only true in token-transmission patterns where the browser does not automatically attach credentials. If a JWT lives in a cookie, evaluate CSRF just like other cookie-based mechanisms.
+- **"Storing sessions in Redis shares everything in the app."** Only data persisted in the session repository is shared via that mechanism. Local memory, private caches, or static variables remain bound to each instance.
+- **"Deleting the cookie means the session is revoked."** Deleting a cookie on the client does not guarantee the server-side record is deleted. For cluster-wide logout to take effect, invalidate the session in the repository and handle client-side cookies.
 
-## Kết luận
+## Conclusion
 
-Spring Session giải quyết việc lưu trữ và chia sẻ HTTP session; Spring Security giải quyết xác thực, phân quyền và chính sách bảo mật; JWT cung cấp định dạng token để mang thông tin xác thực có thể được xác minh bằng chữ ký và claim. Một ứng dụng có thể dùng Spring Session cùng Spring Security cho đăng nhập stateful, dùng Spring Security cùng JWT cho API stateless, hoặc kết hợp cả hai mô hình trong các luồng khác nhau. Quyết định đúng phụ thuộc vào cách máy khách gửi thông tin xác thực, nhu cầu thu hồi đăng nhập, dữ liệu cần chia sẻ và yêu cầu vận hành của hệ thống.
+Spring Session handles storing and sharing HTTP sessions; Spring Security handles authentication, authorization, and security policies; JWT provides a token format to carry credentials verifiable via signatures and claims. An application can pair Spring Session with Spring Security for stateful logins, pair Spring Security with JWT for stateless APIs, or combine both patterns across different flows. The right decision depends on how clients transmit credentials, revocation needs, what data must be shared, and the system's operational requirements.

@@ -1,47 +1,47 @@
-# object-src, base-uri và form-action
+# object-src, base-uri, and form-action
 
-> **Chương:** Chính sách nội dung CSP  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Content Security Policy (CSP)  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Ba directive nhỏ nhưng có vai trò riêng
+## 1. Three Small Directives with Distinct Roles
 
-Khi bàn về **Content Security Policy (CSP)**, lập trình viên thường nghĩ ngay đến `script-src` để giảm nguy cơ thực thi JavaScript bị chèn. Tuy nhiên, một trang còn có thể bị tác động qua phần tử nhúng, URL gốc của tài liệu và đích gửi biểu mẫu. Ba directive xử lý các rủi ro khác nhau:
+When discussing **Content Security Policy (CSP)**, developers immediately think of `script-src` to reduce the risk of executing injected JavaScript. However, a page can also be affected via embedded elements, the document's base URL, and form submission targets. Three directives address different risks:
 
-- **`object-src`** giới hạn tài nguyên có thể được nạp bởi `<object>`, `<embed>` và một số phần tử nhúng liên quan.
-- **`base-uri`** giới hạn URL mà tài liệu được phép đặt trong `<base href="...">`, qua đó kiểm soát việc thay đổi cách phân giải các đường dẫn tương đối.
-- **`form-action`** giới hạn URL đích của việc gửi biểu mẫu HTML.
+- **`object-src`** restricts resources that can be loaded by `<object>`, `<embed>`, and related embedding elements.
+- **`base-uri`** restricts the URL that the document is allowed to place in `<base href="...">`, thereby controlling changes to how relative paths are resolved.
+- **`form-action`** restricts target URLs for HTML form submissions.
 
-Giả sử một trang thanh toán render nhầm bình luận người dùng như HTML. Kẻ tấn công có thể thử chèn:
+Suppose a checkout page accidentally renders a user comment as HTML. An attacker could try injecting:
 
 ~~~html
-<!-- Ba hướng thao tác khác nhau; chỉ minh họa trong môi trường kiểm thử -->
+<!-- Three different manipulation paths; for illustration in a test environment only -->
 <object data="https://untrusted.example/embedded-content"></object>
 <base href="https://untrusted.example/">
 <form action="https://untrusted.example/collect" method="post">
     <input name="note" value="example">
-    <button type="submit">Gửi</button>
+    <button type="submit">Submit</button>
 </form>
 ~~~
 
-Một CSP được thiết kế đúng có thể giảm tác động của các phần tử này. Chẳng hạn:
+A properly designed CSP can reduce the impact of these elements. For instance:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'
 ~~~
 
-Chính sách này không cho phép nội dung nhúng dạng object, từ chối việc thiết lập thẻ `<base>` và hạn chế đích form về cùng origin.
+This policy disallows object-style embedded content, forbids setting `<base>` tags, and restricts form targets to the same origin.
 
-Sau bài học, bạn cần nắm được:
+After this lesson, you should understand:
 
-1. Mỗi directive áp dụng cho phần tử hoặc hành vi nào và không áp dụng cho những gì.
-2. Điểm khác biệt quan trọng: `object-src` có thể dùng fallback từ `default-src`, còn `base-uri` và `form-action` **không**.
-3. Cách thiết kế chính sách cho ứng dụng có biểu mẫu, tài liệu PDF, đăng nhập, SSO và trang nhúng.
-4. Cách cấu hình trong Spring Security Servlet và Reactive/WebFlux.
-5. Cách kiểm thử trình duyệt và nhận diện xung đột khi triển khai qua nhiều security chain hoặc proxy.
+1. Which elements or behaviors each directive applies to and what it does not cover.
+2. The critical distinction: `object-src` can fall back to `default-src`, whereas `base-uri` and `form-action` **do not**.
+3. How to design policies for applications with forms, PDF documents, login, SSO, and embedded pages.
+4. How to configure them in Spring Security Servlet and Reactive/WebFlux.
+5. How to test in browsers and identify conflicts when deploying across multiple security chains or proxies.
 
-## 2. Đặt ba directive vào đúng vị trí của CSP
+## 2. Placing the Three Directives in the Right Spot in CSP
 
-Một CSP là chuỗi directive mà server gửi trong HTTP response của tài liệu HTML:
+A CSP is a string of directives sent by the server in the HTTP response of an HTML document:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -49,96 +49,96 @@ Content-Type: text/html; charset=UTF-8
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'
 ~~~
 
-Trình duyệt diễn giải chính sách này trong ngữ cảnh của **tài liệu nhận response**. Spring Security giúp xuất header, nhưng chính ứng dụng phải lựa chọn directive tương ứng với kiến trúc và chức năng thực tế.
+The browser interprets this policy in the context of **the document receiving the response**. Spring Security helps emit the header, yet the application itself must choose directives suited to its real architecture and functionality.
 
-| Directive | Câu hỏi nó trả lời | Có fallback từ `default-src`? |
+| Directive | Question It Answers | Falls Back from `default-src`? |
 |---|---|---|
-| `object-src` | Tài liệu được tải nguồn nào qua object/embed? | **Có**, nếu không khai báo `object-src` |
-| `base-uri` | Tài liệu được dùng URL nào làm base URL? | **Không** |
-| `form-action` | Biểu mẫu HTML được gửi đến URL nào? | **Không** |
-| `script-src` | Nguồn và cách thực thi JavaScript nào được chấp nhận? | Có, theo chuỗi fallback của loại script |
-| `frame-src` | Trang hiện tại được tải iframe nào? | Có, theo chuỗi fallback của frame |
-| `frame-ancestors` | Những origin nào được phép nhúng trang hiện tại? | Không |
-| `connect-src` | JavaScript được khởi tạo kết nối đến đâu? | Có |
+| `object-src` | Which sources may the document load via object/embed? | **Yes**, if `object-src` is omitted |
+| `base-uri` | Which URLs may the document use as its base URL? | **No** |
+| `form-action` | To which URLs may HTML forms submit? | **No** |
+| `script-src` | Which JavaScript sources and execution methods are accepted? | Yes, along the script type's fallback chain |
+| `frame-src` | Which iframes may the current page load? | Yes, along the frame fallback chain |
+| `frame-ancestors` | Which origins are allowed to embed the current page? | No |
+| `connect-src` | Where may JavaScript initiate connections? | Yes |
 
-**Ranh giới cần nhớ:** `default-src 'none'` không phải lệnh “cấm tất cả mọi hành vi trong browser”. Nó là nguồn dự phòng cho những *fetch directive* có quy tắc fallback. Vì vậy, dù đã đặt `default-src 'none'`, bạn vẫn cần đánh giá `base-uri`, `form-action` và `frame-ancestors` riêng.
+**Boundary to remember:** `default-src 'none'` is not a command that "forbids every browser behavior." It is the fallback source for *fetch directives* that define fallback rules. Thus, even when setting `default-src 'none'`, you still must evaluate `base-uri`, `form-action`, and `frame-ancestors` separately.
 
-Trong source list:
+In a source list:
 
-- `'self'` nghĩa là cùng origin với tài liệu, xét theo scheme, host và port theo quy tắc của trình duyệt; không mặc nhiên bao gồm mọi subdomain.
-- `'none'` biểu thị không cho nguồn nào; nên dùng riêng trong source list đó.
-- `https://partner.example` là một nguồn được chỉ định cụ thể; khác với nguồn rộng `https:` hoặc `*`.
-- Từ khóa `'self'` và `'none'` phải có dấu nháy đơn trong cú pháp CSP.
+- `'self'` means the same origin as the document, evaluated by scheme, host, and port per browser rules; it does not implicitly include all subdomains.
+- `'none'` indicates no sources are allowed; it should be used alone in that source list.
+- `https://partner.example` is a specifically named source; it differs from broad sources like `https:` or `*`.
+- Keywords `'self'` and `'none'` must be enclosed in single quotes in CSP syntax.
 
-## 3. object-src: hạn chế các phần tử object và embed
+## 3. object-src: Restricting object and embed Elements
 
-Trong HTML có các dạng nội dung nhúng như:
+HTML supports embedded content forms such as:
 
 ~~~html
 <object data="/documents/manual.pdf" type="application/pdf"></object>
 <embed src="/documents/guide.pdf" type="application/pdf">
 ~~~
 
-Các phần tử `<object>`/`<embed>` từng được dùng rộng rãi để nhúng nội dung chủ động hoặc plugin. Nhiều plugin cũ không còn được trình duyệt hiện đại hỗ trợ, nhưng cấu hình `object-src` vẫn là một cách giảm bề mặt nhúng ngoài ý muốn.
+`<object>`/`<embed>` elements were once widely used to embed active content or plugins. Many legacy plugins are no longer supported by modern browsers, yet configuring `object-src` remains a way to reduce unwanted embedding surfaces.
 
-Một ứng dụng không cần những phần tử này có thể dùng:
+An application that does not need these elements can use:
 
 ~~~http
 Content-Security-Policy: object-src 'none'
 ~~~
 
-Khi trình duyệt thực thi policy, các lần tải thuộc phạm vi `object-src` sẽ bị từ chối. Điều đó có thể chặn cả object nhúng **từ cùng origin**. Vì thế, nếu hệ thống đang hiển thị PDF qua `<object>`, phải kiểm tra tính năng đó trước khi áp dụng.
+When the browser enforces the policy, loads falling under `object-src` are denied. That can block even objects embedded **from the same origin**. Therefore, if the system currently displays PDFs via `<object>`, verify that feature before applying it.
 
-### Vì sao vẫn khai báo object-src 'none' dù đã có default-src?
+### Why Still Declare object-src 'none' When default-src Exists?
 
-So sánh:
+Compare:
 
 ~~~http
 Content-Security-Policy: default-src 'none'
 ~~~
 
-với:
+with:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; object-src 'none'
 ~~~
 
-Ở chính sách thứ nhất, khi `object-src` vắng mặt, trình duyệt có thể dùng `default-src 'none'` làm fallback. Ở chính sách thứ hai, ứng dụng cho phép nhiều tài nguyên cùng origin theo mặc định nhưng vẫn **cấm object/embed** một cách tường minh.
+In the first policy, when `object-src` is absent, the browser can use `default-src 'none'` as fallback. In the second policy, the application allows various same-origin resources by default while **explicitly forbidding object/embed**.
 
-Viết `object-src 'none'` có lợi khi policy thay đổi sau này: nhóm phát triển có thể mở `default-src` cho một nhu cầu hợp lệ mà không vô tình mở luôn những phần tử object nhúng. Đây cũng là một thành phần thường gặp trong CSP chặt kết hợp với `base-uri` và giới hạn script.
+Writing `object-src 'none'` pays off when policies evolve later: the team can open `default-src` for a legitimate need without accidentally opening embedded object elements too. It is also a standard ingredient in tight CSPs alongside `base-uri` and script restrictions.
 
-### Nếu ứng dụng thật sự cần nhúng PDF
+### If the Application Genuinely Needs to Embed PDFs
 
-Không nên tự động bỏ bảo vệ chỉ vì có trang tài liệu. Trước tiên xác định cách hiển thị:
+Do not automatically drop protection just because a document page exists. First determine how it is presented:
 
-| Cách trình bày tài liệu | Directive thường liên quan |
+| Document Presentation | Commonly Involved Directive |
 |---|---|
-| Liên kết tải PDF thông thường | Không phải một yêu cầu `object-src` chỉ vì URL là PDF |
-| PDF được nhúng bằng `<object>` hoặc `<embed>` | `object-src` |
-| PDF hoặc tài liệu được nhúng bằng `<iframe>` | `frame-src` của trang cha và các giới hạn khác áp dụng |
-| Dùng JavaScript `fetch` để lấy PDF rồi tự render | `connect-src` cho fetch; các tài nguyên phụ có thể có directive khác |
+| Regular PDF download link | Not an `object-src` request merely because the URL is a PDF |
+| PDF embedded via `<object>` or `<embed>` | `object-src` |
+| PDF or document embedded via `<iframe>` | Parent page's `frame-src` and other applicable restrictions |
+| Using JavaScript `fetch` to retrieve PDF and render it manually | `connect-src` for fetch; auxiliary resources may involve other directives |
 
-Ví dụ nếu sản phẩm có lý do xác đáng để duy trì object từ cùng origin:
+For example, if the product has a valid reason to keep same-origin objects:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; object-src 'self'
 ~~~
 
-Chính sách này mở lại cả các nguồn object phù hợp với `'self'`, không chỉ một PDF cụ thể. Cần đánh giá khả năng upload và phục vụ nội dung từ cùng origin trước khi lựa chọn. Khi không có yêu cầu thực sự, `object-src 'none'` là điểm khởi đầu dễ kiểm soát hơn.
+This policy re-opens all object sources matching `'self'`, not just one specific PDF. Assess upload capabilities and content served from the same origin before choosing this. When there is no real requirement, `object-src 'none'` is an easier-to-control starting point.
 
-### object-src không thay thế frame-src và frame-ancestors
+### object-src Does Not Replace frame-src and frame-ancestors
 
-Ba tên này xử lý những chiều khác nhau:
+These three names address different directions:
 
-- `object-src`: nguồn nạp qua object/embed.
-- `frame-src`: nguồn tài liệu iframe mà trang hiện tại nạp.
-- `frame-ancestors`: website nào được nhúng **trang hiện tại** vào iframe hoặc khung tương ứng.
+- `object-src`: sources loaded via object/embed.
+- `frame-src`: iframe document sources loaded by the current page.
+- `frame-ancestors`: which websites may embed **the current page** in an iframe or similar frame.
 
-Ví dụ `object-src 'none'` không đồng nghĩa với việc chặn mọi iframe. Muốn hạn chế iframe, chọn `frame-src`/`frame-ancestors` theo đúng nhu cầu.
+For instance, `object-src 'none'` does not equate to blocking all iframes. To restrict iframes, choose `frame-src`/`frame-ancestors` according to your actual needs.
 
-## 4. base-uri: bảo vệ cách trình duyệt phân giải URL tương đối
+## 4. base-uri: Protecting How the Browser Resolves Relative URLs
 
-HTML cho phép khai báo base URL:
+HTML allows declaring a base URL:
 
 ~~~html
 <head>
@@ -146,169 +146,169 @@ HTML cho phép khai báo base URL:
 </head>
 <body>
     <script src="js/app.js"></script>
-    <a href="help">Hướng dẫn</a>
+    <a href="help">Help</a>
 </body>
 ~~~
 
-Trong ví dụ này, các URL tương đối như `js/app.js` hoặc `help` có thể được phân giải dựa trên `https://static.example.com/assets/` thay vì đường dẫn ban đầu của tài liệu. `<base>` có thể thay đổi hành vi của **nhiều đường dẫn tương đối**, không chỉ script.
+In this example, relative URLs such as `js/app.js` or `help` can resolve against `https://static.example.com/assets/` instead of the document's original path. `<base>` can alter the behavior of **many relative paths**, not just scripts.
 
-Điều đó trở thành rủi ro khi kẻ tấn công chèn được HTML vào một vùng của tài liệu và tác động đến `<base href>`. Chẳng hạn:
+This becomes a risk when an attacker manages to inject HTML into a region of the document and influences `<base href>`. For example:
 
 ~~~html
-<!-- Phần bị chèn trong môi trường kiểm thử có kiểm soát -->
+<!-- Injected snippet in a controlled test environment -->
 <base href="https://untrusted.example/">
 
-<!-- Các phần tử hợp lệ của trang có đường dẫn tương đối -->
+<!-- Legitimate page elements with relative paths -->
 <script src="js/app.js"></script>
-<a href="account">Tài khoản</a>
+<a href="account">Account</a>
 ~~~
 
-Nếu một thẻ `<base>` bị chèn được trình duyệt chấp nhận và có hiệu lực, URL tương đối có thể trỏ sang nguồn khác:
+If an injected `<base>` tag is accepted by the browser and takes effect, relative URLs can point elsewhere:
 
 ~~~text
 js/app.js  →  https://untrusted.example/js/app.js
 account    →  https://untrusted.example/account
 ~~~
 
-Đây là *base-tag injection*: một đoạn HTML tưởng như không chứa JavaScript vẫn có thể thay đổi đích tài nguyên và liên kết. Các directive như `script-src` có thể tiếp tục chặn một script ngoài danh sách, nhưng việc đổi liên kết và đường dẫn tương đối vẫn có thể gây lỗi hoặc tạo hướng điều hướng ngoài dự tính.
+This is *base-tag injection*: an HTML snippet that appears to contain no JavaScript can still redirect resource targets and links. Directives like `script-src` may continue blocking an unlisted script, yet altering links and relative paths can still cause errors or unintended navigation.
 
-### base-uri 'none' và base-uri 'self'
+### base-uri 'none' and base-uri 'self'
 
-Nếu ứng dụng không cần thẻ `<base>`, cách khép chặt là:
+If the application does not need `<base>` tags, the tightest setting is:
 
 ~~~http
 Content-Security-Policy: base-uri 'none'
 ~~~
 
-Khi policy được thực thi, browser từ chối việc áp dụng các base URL do thẻ `<base>` thiết lập. Trang vẫn có base URL mặc định theo URL tài liệu; `base-uri 'none'` **không** có nghĩa mọi URL tương đối trên trang đều ngừng hoạt động.
+When the policy is enforced, the browser refuses to apply base URLs set by `<base>` tags. The page still keeps its default base URL from the document URL; `base-uri 'none'` does **not** mean relative URLs on the page stop working.
 
-Nếu ứng dụng thật sự cần thẻ `<base href>` trỏ tới cùng origin:
+If the application genuinely needs a `<base href>` tag pointing to the same origin:
 
 ~~~http
 Content-Security-Policy: base-uri 'self'
 ~~~
 
-Chính sách này cho phép các base URL phù hợp với cùng origin và từ chối base URL ngoài origin. Tuy nhiên, ngay cả một base URL ở **cùng origin nhưng khác đường dẫn** vẫn có thể làm thay đổi ý nghĩa của liên kết tương đối. Vì vậy, `base-uri 'none'` thường thích hợp hơn khi không có yêu cầu sử dụng `<base>`.
+This policy allows base URLs matching the same origin and rejects cross-origin base URLs. However, even a base URL on **the same origin with a different path** can alter the meaning of relative links. Hence `base-uri 'none'` is usually preferable when `<base>` is not required.
 
-| Tình huống | `base-uri 'none'` | `base-uri 'self'` |
+| Scenario | `base-uri 'none'` | `base-uri 'self'` |
 |---|---|---|
-| Không có `<base>` trong HTML | Không ảnh hưởng đường dẫn tương đối vốn có của tài liệu | Tương tự |
-| `<base href="https://app.example.com/assets/">` khi trang có cùng origin | Từ chối base được khai báo | Có thể cho phép |
-| `<base href="https://untrusted.example/">` | Từ chối | Từ chối |
-| Ứng dụng cần thẻ base để phục vụ SPA dưới đường dẫn riêng | Cần đổi cách thiết kế hoặc policy | Có thể đáp ứng nếu base URL cùng origin |
+| No `<base>` in HTML | Does not affect the document's inherent relative paths | Same |
+| `<base href="https://app.example.com/assets/">` when page shares same origin | Rejects the declared base | Can allow |
+| `<base href="https://untrusted.example/">` | Rejects | Rejects |
+| App needs base tag to serve SPA under a sub-path | Must change design or policy | Can satisfy if base URL is same-origin |
 
-### default-src không bảo vệ base-uri
+### default-src Does Not Protect base-uri
 
-Đây là **lỗi suy luận thường gặp**:
+This is a **common reasoning mistake**:
 
 ~~~http
 Content-Security-Policy: default-src 'none'
 ~~~
 
-Chính sách này không tự tạo quy tắc `base-uri 'none'`. Nếu ứng dụng muốn ngăn thay đổi base URL, phải khai báo `base-uri` riêng:
+This policy does not create a `base-uri 'none'` rule on its own. If the application wants to block base URL changes, it must declare `base-uri` separately:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; base-uri 'none'
 ~~~
 
-**Giới hạn của base-uri:** nó không đặt allowlist cho mọi liên kết người dùng bấm vào, không chặn toàn bộ điều hướng ra ngoài, không kiểm soát `fetch` và không thay thế `form-action`. Nó chỉ xử lý base URL của tài liệu theo phạm vi CSP.
+**Limitations of base-uri:** it does not create an allowlist for all links users click, does not block all outbound navigation, does not control `fetch`, and does not replace `form-action`. It only governs the document's base URL within CSP's scope.
 
-## 5. form-action: giới hạn đích gửi biểu mẫu HTML
+## 5. form-action: Restricting HTML Form Submission Targets
 
-Một biểu mẫu có thể làm browser gửi dữ liệu bằng GET hoặc POST tới một URL:
+A form can cause the browser to send data via GET or POST to a URL:
 
 ~~~html
 <form method="post" action="/profile/update">
     <label>
-        Tên hiển thị
+        Display name
         <input name="displayName">
     </label>
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
 </form>
 ~~~
 
-Đối với ứng dụng phục vụ trên `https://app.example.com`, đích `/profile/update` là cùng origin. Nếu ứng dụng muốn giữ tất cả form ở chính origin:
+For an application served at `https://app.example.com`, the target `/profile/update` is same-origin. If the application wants to keep all forms on its own origin:
 
 ~~~http
 Content-Security-Policy: form-action 'self'
 ~~~
 
-Với chính sách thực thi này, một form cố gửi tới `https://untrusted.example/collect` sẽ bị CSP chặn ở mức trình duyệt hỗ trợ.
+With this enforcing policy, a form attempting to submit to `https://untrusted.example/collect` will be blocked by CSP in supporting browsers.
 
-### Ví dụ chèn biểu mẫu với đích ngoài
+### Example of Injecting a Form with an External Target
 
 ~~~html
-<!-- Chỉ dùng để thử trong môi trường do bạn kiểm soát -->
+<!-- For testing only in an environment you control -->
 <form action="https://untrusted.example/collect" method="post">
     <input name="demoValue" value="sample">
-    <button type="submit">Gửi thử</button>
+    <button type="submit">Test submit</button>
 </form>
 ~~~
 
-Khi có `form-action 'self'`, browser không được phép submit form đến nguồn ngoài đó theo chính sách. Điều này có ích nếu một lỗi HTML injection tạo ra form giả mạo hoặc vô tình chuyển dữ liệu đi nơi khác.
+With `form-action 'self'`, the browser is prohibited by policy from submitting the form to that external source. This helps when an HTML injection bug introduces a spoofed form or accidentally redirects data elsewhere.
 
-**Nhưng `form-action` không xóa biểu mẫu bị chèn khỏi giao diện.** Form giả mạo vẫn có thể được hiển thị; người dùng có thể bị đánh lừa bởi nội dung của trang. Hơn nữa, nếu kẻ tấn công tìm được một endpoint cùng origin nhận và chuyển tiếp dữ liệu ngoài dự tính, `form-action 'self'` không thể tự xác minh logic nghiệp vụ của endpoint ấy.
+**However, `form-action` does not remove the injected form from the UI.** The spoofed form can still render; users can still be misled by page content. Moreover, if an attacker finds a same-origin endpoint that accepts and forwards data unexpectedly, `form-action 'self'` cannot validate that endpoint's business logic.
 
-### form-action còn xét đích từ thuộc tính formaction
+### form-action Also Evaluates Targets from the formaction Attribute
 
-Không chỉ thuộc tính `action` trên form mới quyết định đích gửi. Một nút submit có thể khai báo đích thay thế:
+Not only the `action` attribute on `<form>` determines the submission target. A submit button can declare an alternate target:
 
 ~~~html
 <form method="post" action="/orders/confirm">
     <input name="orderId" value="123">
-    <button type="submit">Xác nhận</button>
+    <button type="submit">Confirm</button>
     <button
         type="submit"
         formaction="https://untrusted.example/collect">
-        Gửi nơi khác
+        Send elsewhere
     </button>
 </form>
 ~~~
 
-Khi người dùng bấm nút thứ hai, hành động submit sử dụng URL `formaction` của nút, không phải `action` mặc định của form. CSP `form-action` kiểm soát **đích submit thực tế**, nên cần kiểm thử cả những nhánh UI sử dụng `formaction`.
+When a user clicks the second button, the submission uses the button's `formaction` URL rather than the form's default `action`. CSP `form-action` governs the **actual submission target**, so test UI branches using `formaction` as well.
 
-### form-action 'none', 'self' và danh sách nguồn
+### form-action 'none', 'self', and Source Lists
 
-| Policy | Ý nghĩa | Khi nào phù hợp |
+| Policy | Meaning | When Appropriate |
 |---|---|---|
-| `form-action 'none'` | Cấm mọi đích submit form theo CSP | Trang hoàn toàn không sử dụng form |
-| `form-action 'self'` | Chỉ cho phép submit cùng origin | Đăng nhập, cập nhật hồ sơ, form nội bộ |
-| `form-action 'self' https://payments.example.net` | Cho phép cùng origin và nguồn thanh toán cụ thể | Form tích hợp thanh toán có đích đã được đánh giá |
-| Không khai báo `form-action` | Không có giới hạn đích form do directive này đặt ra | Cần xem xét rủi ro, không suy ra từ `default-src` |
+| `form-action 'none'` | Forbids all form submission targets under CSP | Page uses no forms at all |
+| `form-action 'self'` | Only allows same-origin submissions | Login, profile updates, internal forms |
+| `form-action 'self' https://payments.example.net` | Allows same origin and specific payment source | Payment-integrated forms with vetted targets |
+| `form-action` omitted | No form target restriction imposed by this directive | Assess risk; do not infer from `default-src` |
 
-Tránh mở quá rộng như:
+Avoid overly broad rules like:
 
 ~~~http
 Content-Security-Policy: form-action https:
 ~~~
 
-Nó có thể chấp nhận nhiều đích HTTPS hơn nhu cầu thực tế. Việc website dùng HTTPS là điều kiện cần cho kết nối an toàn, nhưng không có nghĩa mọi host HTTPS đều là đích submit được tin cậy.
+It can accept far more HTTPS targets than actually needed. Using HTTPS is a necessary condition for secure transport, not proof that every HTTPS host is a trusted submission target.
 
-### Các luồng đăng nhập, thanh toán và chuyển hướng
+### Login, Payment, and Redirect Flows
 
-Nếu ứng dụng có biểu mẫu POST trực tiếp đến một nhà cung cấp SSO hoặc thanh toán ở origin khác, `form-action 'self'` có thể chặn bước gửi form đó. Hãy xác định **đích POST thực tế**, rồi mở đúng origin cần thiết sau khi đánh giá.
+If the application has a form that POSTs directly to an SSO or payment provider on another origin, `form-action 'self'` can block that form submission. Identify the **actual POST target**, then open only the exact needed origin after review.
 
-Một luồng OAuth/OIDC chỉ dùng chuyển hướng browser không nhất thiết cần thêm nhà cung cấp vào `form-action`, vì `form-action` quản lý **việc submit form**, không phải mọi chuyển hướng của trang. Ngược lại, một cơ chế SAML POST binding dùng form tự submit tới identity provider có thể cần đích form khác origin.
+An OAuth/OIDC flow using only browser redirects does not necessarily require adding the provider to `form-action`, since `form-action` governs **form submissions**, not every page redirect. Conversely, a SAML POST binding using an auto-submitting form to an identity provider may require a cross-origin form target.
 
-**Lưu ý về redirect sau khi submit:** việc trình duyệt kiểm tra `form-action` với từng bước trong chuỗi redirect có chi tiết tương thích khác nhau giữa các browser/phiên bản. Không xem `form-action` là cơ chế chống rò rỉ tuyệt đối qua mọi chuỗi chuyển hướng. Ứng dụng vẫn phải kiểm soát endpoint redirect và URL đích ở phía server.
+**Note on redirects after submission:** how browsers check `form-action` across steps in a redirect chain varies in compatibility details across browsers/versions. Do not treat `form-action` as an absolute anti-leak mechanism across all redirect chains. The application must still validate redirect endpoints and destination URLs server-side.
 
-## 6. Phân biệt form-action với connect-src, CORS và CSRF
+## 6. Distinguishing form-action from connect-src, CORS, and CSRF
 
-Các cơ chế sau đều liên quan đến HTTP, nhưng kiểm soát những việc khác nhau:
+The following mechanisms all relate to HTTP, yet control different things:
 
-| Cơ chế | Giới hạn chính | Ví dụ |
+| Mechanism | Primary Restriction | Example |
 |---|---|---|
-| CSP `form-action` | Đích submit **HTML form** của tài liệu | `<form action="...">` và `formaction` |
-| CSP `connect-src` | Kết nối do script khởi tạo như `fetch`, XHR, WebSocket | `fetch("https://api.example.com")` |
-| CORS | Việc JavaScript ở origin A được đọc response cross-origin từ server B | API trả `Access-Control-Allow-Origin` |
-| CSRF protection | Việc server nhận thao tác thay đổi trạng thái có đến từ yêu cầu hợp lệ không | CSRF token, kiểm tra request theo chính sách server |
-| Cookie `SameSite` | Khi nào cookie được gửi trong ngữ cảnh cross-site | Cookie phiên của người dùng |
+| CSP `form-action` | Target of the document's **HTML form** submissions | `<form action="...">` and `formaction` |
+| CSP `connect-src` | Script-initiated connections like `fetch`, XHR, WebSocket | `fetch("https://api.example.com")` |
+| CORS | Whether JavaScript on origin A can read cross-origin responses from server B | API returns `Access-Control-Allow-Origin` |
+| CSRF protection | Whether the server ensures state-changing operations come from valid requests | CSRF tokens, server-side request validation |
+| `SameSite` cookie | When cookies are sent in cross-site contexts | User session cookie |
 
-Xét hai cách gửi dữ liệu:
+Compare two ways of sending data:
 
 ~~~html
 <form action="https://payments.example.net/submit" method="post">
-    <button type="submit">Thanh toán</button>
+    <button type="submit">Pay</button>
 </form>
 ~~~
 
@@ -320,99 +320,99 @@ fetch("https://api.example.net/orders", {
 });
 ~~~
 
-Form HTML chịu `form-action`; yêu cầu `fetch` chịu `connect-src`. Một danh sách nguồn ở directive này **không tự mở** danh sách nguồn của directive kia. Nếu backend API cấp CORS thành công nhưng CSP `connect-src` chặn kết nối, JavaScript vẫn không tạo được kết nối mong muốn theo chính sách của trang.
+HTML forms are governed by `form-action`; `fetch` requests are governed by `connect-src`. A source list in one directive **does not automatically open** the source list of the other. If the backend API grants CORS successfully yet CSP `connect-src` blocks the connection, JavaScript still cannot establish the desired connection under the page's policy.
 
-**Đặc biệt:** `form-action 'self'` không phải cơ chế chống CSRF cho server. Một trang độc hại khác có thể cố gửi form đến server của bạn từ origin của chính nó; CSP trong **trang của bạn** không được áp lên trang của kẻ tấn công. Server vẫn phải dùng CSRF protection, cookie phù hợp và xác minh nghiệp vụ cho các thao tác thay đổi trạng thái.
+**Crucially:** `form-action 'self'` is not a server-side CSRF defense. Another malicious site can attempt to submit a form to your server from its own origin; CSP on **your page** does not apply to the attacker's page. The server still needs CSRF protection, proper cookies, and business-logic checks for state-changing operations.
 
-## 7. Vì sao ba directive nên được dùng cùng nhau?
+## 7. Why Should These Three Directives Be Used Together?
 
-Xét một ứng dụng có lỗi HTML injection trong vùng bình luận:
+Consider an application with an HTML injection flaw in a comment area:
 
 ~~~mermaid
 flowchart TD
-    A[Dữ liệu không đáng tin bị render như HTML] --> B{Nội dung được chèn}
-    B --> C[object hoặc embed]
-    B --> D[base href ngoài origin]
-    B --> E[form action ngoài origin]
-    C --> F[object-src none chặn tải nhúng]
-    D --> G[base-uri none chặn base URL]
-    E --> H[form-action self chặn submit ngoài origin]
-    F --> I[Các lớp bảo vệ bổ sung]
+    A[Untrusted data rendered as HTML] --> B{Injected content}
+    B --> C[object or embed]
+    B --> D[cross-origin base href]
+    B --> E[cross-origin form action]
+    C --> F[object-src none blocks embedded loads]
+    D --> G[base-uri none blocks base URL]
+    E --> H[form-action self blocks cross-origin submit]
+    F --> I[Additional defense layers]
     G --> I
     H --> I
-    I --> J[Escape/Sanitize, kiểm soát URL, CSRF, session, CORS]
+    I --> J[Escaping/Sanitization, URL control, CSRF, session, CORS]
 ~~~
 
-Mỗi directive giảm một bề mặt khác nhau:
+Each directive narrows a different surface:
 
-- `object-src 'none'`: không cho nội dung nhúng dạng object hoạt động.
-- `base-uri 'none'`: không cho một phần tử `<base>` làm đổi base URL của tài liệu.
-- `form-action 'self'`: không cho form submit trực tiếp đến đích ngoài danh sách nguồn.
+- `object-src 'none'`: prevents object-style embedded content from running.
+- `base-uri 'none'`: prevents a `<base>` element from changing the document's base URL.
+- `form-action 'self'`: prevents forms from submitting directly to targets outside the source list.
 
-Tuy nhiên, không directive nào tự bảo đảm rằng HTML bị chèn không xuất hiện. Chúng cũng không tự kiểm soát mọi loại navigation, tải ảnh, gửi dữ liệu từ script hoặc hành vi server. Một script đã được cấp phép vẫn có thể gọi API theo `connect-src`; một form cùng origin vẫn có thể submit tới endpoint có logic lỗi. **CSP là lớp phòng vệ bổ sung, không phải bộ lọc HTML hoặc giải pháp kiểm soát nghiệp vụ.**
+However, none of these directives guarantees injected HTML will not appear. Nor do they automatically govern every navigation, image load, script-initiated data transfer, or server behavior. An authorized script can still call APIs allowed by `connect-src`; a same-origin form can still submit to an endpoint with buggy logic. **CSP is a supplementary defense layer, not an HTML filter or business-logic control.**
 
-### Tình huống bị chèn base và form cùng lúc
+### Simultaneous Base and Form Injection Scenario
 
-Giả sử một trang có form dùng URL tương đối:
+Suppose a page has a form using a relative URL:
 
 ~~~html
 <form action="submit" method="post">
     <input name="memo">
-    <button type="submit">Gửi</button>
+    <button type="submit">Submit</button>
 </form>
 ~~~
 
-Một thẻ `<base>` có hiệu lực có thể ảnh hưởng cách phân giải URL tương đối, nên hai cơ chế `base-uri` và `form-action` hỗ trợ nhau:
+An active `<base>` tag can affect how the relative URL resolves, so `base-uri` and `form-action` reinforce each other:
 
-1. `base-uri 'none'` ngăn việc dùng thẻ base để thay đổi cách phân giải.
-2. `form-action 'self'` giới hạn đích gửi form dù có thay đổi URL theo đường khác.
-3. Bảo vệ server kiểm tra CSRF token, quyền của người dùng, giá trị trường form và mọi URL redirect.
+1. `base-uri 'none'` prevents a base tag from altering resolution.
+2. `form-action 'self'` restricts form submission targets even if a URL changes via another path.
+3. Server protection verifies CSRF tokens, user permissions, form field values, and any redirect URLs.
 
-Không nên dựa vào chỉ một bước rồi bỏ qua những bước còn lại.
+Do not rely on just one step while skipping the rest.
 
-## 8. Thiết kế chính sách theo nhu cầu thực tế
+## 8. Designing Policies Around Real Requirements
 
-Giả sử dashboard `https://app.example.com` có:
+Suppose dashboard `https://app.example.com` has:
 
-- Script/CSS/ảnh/font phục vụ từ cùng origin.
-- Form đăng nhập và cập nhật tài khoản submit tới cùng origin.
-- Không cần `<base>`.
-- Không dùng object/embed để nhúng file.
-- Một API `https://api.example.net` được gọi bằng `fetch`.
-- Không cho trang khác nhúng dashboard.
+- Scripts/CSS/images/fonts served from the same origin.
+- Login and account update forms submitting to the same origin.
+- No need for `<base>`.
+- No object/embed elements for embedding files.
+- One API `https://api.example.net` called via `fetch`.
+- No other pages allowed to frame the dashboard.
 
-Chính sách tham khảo:
+Reference policy:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://api.example.net; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Đây là **chính sách minh họa**, không phải đáp án cố định cho mọi ứng dụng. Nó giả định frontend không cần JavaScript/CSS inline, không dùng frame hoặc media bên ngoài. Nếu có nhu cầu thật, cần kiểm kê và bổ sung nguồn cho đúng directive.
+This is an **illustrative policy**, not a fixed answer for every application. It assumes the frontend needs no inline JavaScript/CSS and uses no external frames or media. If real needs exist, inventory and add sources to the appropriate directives.
 
-| Thay đổi sản phẩm | Cần xem xét directive nào? | Điều không nên làm |
+| Product Change | Which Directive to Review? | What Not to Do |
 |---|---|---|
-| Thêm PDF viewer qua `<object>` | `object-src` hoặc đổi sang cách hiển thị khác | Mở `object-src *` cho toàn website |
-| Đổi đường dẫn asset bằng `<base>` | `base-uri` và URL tương đối | Bỏ hẳn `base-uri` mà không xác định rủi ro |
-| SAML form POST sang identity provider | `form-action` cho đúng IdP origin | Mở `form-action https:` |
-| Gọi thêm API bằng `fetch` | `connect-src` và CORS của API | Sửa `form-action` để xử lý lỗi fetch |
-| Thêm iframe trợ giúp | `frame-src`; có thể cần kiểm tra policy của trang trong iframe | Tưởng `object-src` đã cấp quyền iframe |
-| Cho đối tác nhúng dashboard | `frame-ancestors` | Tưởng `frame-src` kiểm soát trang nào nhúng mình |
+| Add PDF viewer via `<object>` | `object-src` or switch presentation method | Open `object-src *` across the whole site |
+| Change asset paths with `<base>` | `base-uri` and relative URLs | Remove `base-uri` completely without risk assessment |
+| SAML form POST to identity provider | `form-action` for the exact IdP origin | Open `form-action https:` |
+| Call another API with `fetch` | `connect-src` and API CORS | Edit `form-action` to fix fetch errors |
+| Add help iframe | `frame-src`; may also need to check the framed page's policy | Assume `object-src` authorizes iframes |
+| Let partner embed dashboard | `frame-ancestors` | Assume `frame-src` controls who embeds you |
 
-### Lựa chọn base-uri self thay cho none
+### Choosing base-uri 'self' Instead of 'none'
 
-Một số frontend sử dụng:
+Some frontends use:
 
 ~~~html
 <base href="/portal/">
 ~~~
 
-để định hướng URL tương đối trong ứng dụng phục vụ dưới `/portal/`. Trong trường hợp này, `base-uri 'none'` có thể làm sai cách phân giải URL vốn được thiết kế. `base-uri 'self'` là một lựa chọn nếu base URL chỉ trỏ đến cùng origin và ứng dụng đã đánh giá ảnh hưởng lên các liên kết.
+to anchor relative URLs in an application served under `/portal/`. In this case, `base-uri 'none'` can break intended URL resolution. `base-uri 'self'` is an option if the base URL only points to the same origin and the application has assessed its effect on links.
 
-Tốt hơn, nếu không cần thẻ base, có thể dùng URL tuyệt đối theo path (ví dụ `/portal/js/app.js`) hoặc URL được template framework sinh đúng, rồi giữ `base-uri 'none'`.
+Better yet, if the base tag is not needed, use root-relative path URLs (e.g., `/portal/js/app.js`) or URLs generated cleanly by the template framework, and keep `base-uri 'none'`.
 
-## 9. Cấu hình với Spring Security Servlet
+## 9. Configuration with Spring Security Servlet
 
-Trong Spring MVC/Servlet, dùng `SecurityFilterChain` và `HttpSecurity.headers(...).contentSecurityPolicy(...)`. Chuỗi directive dưới đây do ứng dụng quyết định:
+In Spring MVC/Servlet, use `SecurityFilterChain` and `HttpSecurity.headers(...).contentSecurityPolicy(...)`. The directive string below is chosen by the application:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -443,18 +443,18 @@ class SecurityConfig {
             )
         );
 
-        // Cấu hình authorization, CSRF, CORS, session... theo nhu cầu
-        // ứng dụng. CSP không tự thay thế những cơ chế này.
+        // Configure authorization, CSRF, CORS, session, etc. per application
+        // needs. CSP does not automatically replace these mechanisms.
         return http.build();
     }
 }
 ~~~
 
-Sau khi request trang HTML đi qua chain này, response dự kiến có `Content-Security-Policy`. Spring Security không tự suy ra những URL hợp lệ từ template và không chọn CSP đầy đủ thay ứng dụng.
+After an HTML page request traverses this chain, the response is expected to carry `Content-Security-Policy`. Spring Security does not infer valid URLs from templates or choose a complete CSP on the application's behalf.
 
-### Cấu hình thay thế bằng ContentSecurityPolicyHeaderWriter
+### Alternative Configuration with ContentSecurityPolicyHeaderWriter
 
-Trong Servlet stack, dự án có thể đăng ký writer trực tiếp:
+In the Servlet stack, a project can register the writer directly:
 
 ~~~java
 import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
@@ -470,17 +470,17 @@ ContentSecurityPolicyHeaderWriter writer =
 http.headers(headers -> headers.addHeaderWriter(writer));
 ~~~
 
-Đây là **phương án thay thế** cho cấu hình CSP DSL trong cùng chain. Không cần gắn cùng một CSP hai lần. Nếu proxy hoặc cấu hình khác trả thêm CSP thực thi, browser có thể áp dụng nhiều chính sách đồng thời; tài nguyên phải thỏa các giới hạn liên quan trong tất cả các policy.
+This is an **alternative approach** to the CSP DSL config within the same chain. Do not attach the same CSP twice. If a proxy or another config returns an additional enforcing CSP, the browser can apply multiple policies simultaneously; resources must satisfy the relevant restrictions in all policies.
 
-### Lưu ý các SecurityFilterChain và trang lỗi
+### Note on Multiple SecurityFilterChain Beans and Error Pages
 
-Trong ứng dụng có nhiều `SecurityFilterChain`, cần kiểm tra chain thực sự xử lý `/login`, `/account/**` và các trang HTML quan trọng. Header CSP gắn ở chain `/api/**` **không tự áp** cho HTML do một frontend server khác phục vụ.
+In an application with multiple `SecurityFilterChain` beans, verify which chain actually handles `/login`, `/account/**`, and important HTML pages. A CSP header attached on the `/api/**` chain **does not automatically apply** to HTML served by another frontend server.
 
-Nếu trang lỗi do reverse proxy, container hoặc một service khác trả, hãy kiểm tra response HTML cuối cùng. Chỉ nhìn header của một API JSON hoặc của response redirect không đủ xác nhận policy đang bảo vệ tài liệu người dùng thấy.
+If error pages are returned by a reverse proxy, container, or another service, inspect the final HTML response. Looking only at headers from a JSON API or a redirect response is insufficient to confirm the policy protecting the document users see.
 
-## 10. Cấu hình với Spring Security Reactive/WebFlux
+## 10. Configuration with Spring Security Reactive/WebFlux
 
-Với WebFlux, sử dụng `ServerHttpSecurity` và `SecurityWebFilterChain`:
+With WebFlux, use `ServerHttpSecurity` and `SecurityWebFilterChain`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -515,35 +515,35 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-API cấu hình giữa Servlet và Reactive khác nhau, nhưng ý nghĩa của ba directive là **giống nhau ở phía browser**. Trong WebFlux cũng cần xác định service nào trả HTML; nếu frontend được phục vụ từ CDN còn Spring chỉ cung cấp JSON, CSP của tài liệu HTML phải được phát từ nơi cung cấp HTML.
+Configuration APIs differ between Servlet and Reactive, yet the meaning of the three directives is **identical on the browser side**. In WebFlux as well, identify which service returns HTML; if the frontend is served from a CDN while Spring only provides JSON, the HTML document's CSP must be emitted where HTML is served.
 
-## 11. Report-Only: quan sát xung đột trước khi chặn
+## 11. Report-Only: Observing Conflicts Before Blocking
 
-Trong ứng dụng đang vận hành, bật ngay `base-uri 'none'` hoặc `form-action 'self'` có thể làm hỏng trang dùng `<base>` hoặc một form SSO hợp lệ. Có thể thử policy bằng:
+In a live application, immediately turning on `base-uri 'none'` or `form-action 'self'` might break pages using `<base>` or a valid SSO form. You can test the policy using:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'
 ~~~
 
-Tuy nhiên, cần phân biệt **mức hỗ trợ Report-Only theo directive và trình duyệt**. Một số kiểm tra navigation hoặc thuộc nhóm non-fetch directive có cách hỗ trợ báo cáo khác với script/style. Chẳng hạn, `frame-ancestors` không có hiệu lực trong Report-Only theo cùng cách với enforced policy ở nhiều trường hợp. Không xem việc “không thấy report” là bằng chứng `base-uri` hay `form-action` đã được thử đầy đủ.
+However, distinguish **Report-Only support across directives and browsers**. Certain navigation checks or non-fetch directives differ in reporting support compared to scripts/styles. For instance, `frame-ancestors` does not take effect in Report-Only the same way as an enforced policy in many cases. Do not treat "seeing no reports" as proof that `base-uri` or `form-action` has been exhaustively tested.
 
-Chế độ Report-Only không tự chặn hành vi vi phạm; hiệu lực chặn thực tế cần kiểm chứng với header `Content-Security-Policy` ở môi trường kiểm soát được. Nếu muốn nhận báo cáo qua HTTP, phải thiết kế endpoint và `report-uri`/`report-to` phù hợp với mức hỗ trợ trình duyệt. DevTools Console/Issues có thể hỗ trợ quan sát thủ công.
+Report-Only mode does not block violating behavior by itself; actual blocking enforcement must be verified with the `Content-Security-Policy` header in a controlled environment. To receive reports over HTTP, design an endpoint and `report-uri`/`report-to` matching browser support. DevTools Console/Issues can assist manual observation.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Kiểm kê trang có `<base>`, `<object>`/`<embed>` và các form gửi đi khác origin.
-2. Đưa candidate policy vào Report-Only để thu tín hiệu, kiểm tra browser mục tiêu và luồng nghiệp vụ thật.
-3. Sửa template hoặc mở đúng nguồn hợp lệ; tránh nguồn rộng như `*`, `https:`.
-4. Bật enforced CSP ở môi trường kiểm thử; xác nhận form, tài liệu nhúng và URL tương đối vẫn hoạt động đúng.
-5. Triển khai có kiểm soát và tiếp tục kiểm tra trên response HTML thực tế.
+1. Inventory pages containing `<base>`, `<object>`/`<embed>`, and cross-origin form submissions.
+2. Put the candidate policy into Report-Only to collect signals, testing target browsers and real business flows.
+3. Update templates or open exact legitimate sources; avoid broad sources like `*` or `https:`.
+4. Enable enforced CSP in a test environment; confirm forms, embedded documents, and relative URLs still work properly.
+5. Roll out in a controlled manner and continue checking actual HTML responses.
 
-## 12. Kiểm thử phía server: HTTP header được trả đúng
+## 12. Server-Side Testing: Verifying HTTP Headers Are Returned Correctly
 
-Trước khi thử trong browser, có thể kiểm tra Spring Security xuất đúng policy.
+Before testing in the browser, you can verify Spring Security emits the expected policy.
 
-### Servlet với MockMvc
+### Servlet with MockMvc
 
-Giả sử ứng dụng có route HTML `/dashboard` và đã bật Spring Security filters trong cấu hình test:
+Assuming the application has the `/dashboard` HTML route and Spring Security filters enabled in test config:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -565,10 +565,10 @@ mockMvc.perform(get("/dashboard"))
     ));
 ~~~
 
-### Reactive với WebTestClient
+### Reactive with WebTestClient
 
 ~~~java
-// Trong lớp test WebFlux đã có WebTestClient và route HTML /dashboard.
+// Inside a WebFlux test class with WebTestClient and HTML route /dashboard.
 webTestClient.get()
     .uri("/dashboard")
     .exchange()
@@ -579,103 +579,103 @@ webTestClient.get()
     );
 ~~~
 
-Kiểm tra bằng `valueMatches` ở đây giả định thứ tự directive đúng như cấu hình mẫu. Nếu policy được xây bằng cơ chế khác, nên kiểm tra các đoạn riêng hoặc parse header để tránh phụ thuộc không cần thiết vào thứ tự. Các test server chỉ chứng minh header được xuất, **không chứng minh browser đã chặn mọi hành vi**.
+Checking with `valueMatches` here assumes the directive order matches the sample config. If the policy is built differently, assert individual substrings or parse the header to avoid unnecessary order coupling. Server tests only prove the header is emitted; **they do not prove the browser blocked any behavior**.
 
-## 13. Kiểm thử trình duyệt theo từng directive
+## 13. Browser Testing per Directive
 
-Để kiểm chứng, tạo một trang demo trong môi trường có quyền kiểm soát; không gửi dữ liệu nhạy cảm thật sang các domain thử nghiệm. Với policy:
+To verify, create a demo page in an environment you control; never send real sensitive data to test domains. With the policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'
 ~~~
 
-hãy thử những hành vi:
+test these behaviors:
 
-| Thử nghiệm | Kết quả kỳ vọng theo CSP | Nơi kiểm tra |
+| Test | Expected Outcome Under CSP | Where to Inspect |
 |---|---|---|
-| `<object data="/documents/demo.pdf">` | Bị chặn bởi `object-src 'none'` dù cùng origin | Console/Network |
-| `<embed src="/documents/demo.pdf">` | Bị chặn bởi `object-src 'none'` | Console/Network |
-| `<base href="https://untrusted.example/">` | Base URL đó không được áp dụng | Console và cách URL tương đối được phân giải |
-| `<base href="/portal/">` | Không được áp dụng bởi `base-uri 'none'` | Kiểm tra base URL |
-| Form POST đến `/profile/update` | Được phép về mặt CSP | Network và server |
-| Form POST đến `https://untrusted.example/collect` | Bị chặn bởi `form-action 'self'` | Console/Network |
-| Nút có `formaction="https://untrusted.example/collect"` | Bị chặn khi submit | Console/Network |
-| `fetch("https://untrusted.example/api")` | Chịu `connect-src`/CORS, không do `form-action` quyết định | Console/Network |
-| Iframe ngoài origin | Do `frame-src` hoặc fallback tương ứng quyết định; không phải `object-src` | Console/Network |
+| `<object data="/documents/demo.pdf">` | Blocked by `object-src 'none'` even if same-origin | Console/Network |
+| `<embed src="/documents/demo.pdf">` | Blocked by `object-src 'none'` | Console/Network |
+| `<base href="https://untrusted.example/">` | That base URL is not applied | Console and how relative URLs resolve |
+| `<base href="/portal/">` | Not applied due to `base-uri 'none'` | Inspect base URL |
+| Form POST to `/profile/update` | Allowed by CSP | Network and server |
+| Form POST to `https://untrusted.example/collect` | Blocked by `form-action 'self'` | Console/Network |
+| Button with `formaction="https://untrusted.example/collect"` | Blocked upon submission | Console/Network |
+| `fetch("https://untrusted.example/api")` | Governed by `connect-src`/CORS, not decided by `form-action` | Console/Network |
+| Cross-origin iframe | Decided by `frame-src` or corresponding fallback; not `object-src` | Console/Network |
 
-Với `base-uri`, một cách kiểm tra hữu ích là xem URL gốc được trình duyệt áp dụng cho tài liệu sau khi thử thêm thẻ base:
+For `base-uri`, a useful check is inspecting the base URL applied by the browser to the document after testing a base tag:
 
 ~~~javascript
-// Chỉ dùng trong trang demo có kiểm soát:
+// Only for use in a controlled demo page:
 console.log(document.baseURI);
 ~~~
 
-Nếu `base-uri 'none'` có hiệu lực, một `<base href>` trái policy không được phép thay đổi base URL. Cần chú ý rằng browser có thể xử lý thứ tự thẻ `<base>` trong HTML; để thử nhất quán, xây riêng các trang demo có/thử không có base tag từ đầu, thay vì chỉ chèn thêm nhiều base tag sau khi trang đã tải.
+If `base-uri 'none'` is active, a policy-violating `<base href>` must not change the base URL. Note that browsers can handle `<base>` tag ordering in HTML specifically; for consistent testing, build separate demo pages with/without a base tag from initial load rather than only injecting multiple base tags after page load.
 
-### Các bước kiểm thử có thể lặp lại
+### Repeatable Testing Steps
 
-1. Mở DevTools → Network, chọn request **HTML document** và xem toàn bộ `Content-Security-Policy` header thực nhận.
-2. Tạo riêng từng tình huống object/embed, base tag, form submit để tránh nhiều tác động trộn lẫn.
-3. Quan sát Console/Issues và Network; ghi tên directive dẫn đến chặn và trạng thái request.
-4. Đối chiếu với trường hợp hợp lệ cùng origin. Một thao tác hợp lệ theo CSP vẫn có thể lỗi vì HTTP 404/500, CSRF token, quyền truy cập hoặc logic server.
-5. Thử trên các trình duyệt mà ứng dụng hỗ trợ, nhất là các luồng form submit dẫn đến redirect hoặc tích hợp SSO/payment.
-6. Nếu có proxy/CDN, kiểm tra response cuối cùng: một CSP khác có thể đang áp dụng đồng thời.
+1. Open DevTools → Network, select the **HTML document** request, and inspect the complete `Content-Security-Policy` header actually received.
+2. Isolate each object/embed, base tag, and form submission scenario to avoid overlapping effects.
+3. Watch Console/Issues and Network; record the directive causing the block and the request status.
+4. Compare against a valid same-origin case. A CSP-permitted action can still fail due to HTTP 404/500, CSRF tokens, authorization, or server logic.
+5. Test on the browsers the application supports, especially form submission flows leading to redirects or SSO/payment integrations.
+6. Behind a proxy/CDN, inspect the final response: another CSP might be enforced simultaneously.
 
-Một trang demo dùng `form-action 'none'` sẽ không submit được bất kỳ form nào theo CSP, kể cả form đăng nhập cùng origin. Vì vậy không nên đổi sang `'none'` trên trang có form chỉ để “chặt nhất”.
+A demo page using `form-action 'none'` will fail to submit any form under CSP, including a same-origin login form. So do not switch to `'none'` on a page containing forms merely to be "strictest."
 
-## 14. Xung đột thường gặp khi vận hành
+## 14. Common Operational Conflicts
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to Check | Resolution |
 |---|---|---|
-| PDF viewer qua `<object>` bị trắng | `object-src 'none'` chặn object | Chuyển cách hiển thị hoặc đánh giá mở nguồn tối thiểu |
-| Ứng dụng SPA tải sai asset sau khi bật CSP | Thẻ `<base href>` hợp lệ bị `base-uri 'none'` từ chối | Dùng URL phù hợp hoặc cân nhắc `base-uri 'self'` |
-| Link tương đối đi sang domain lạ | Thẻ base bị chèn hoặc logic URL sai | Kiểm tra `base-uri`, escape HTML và DOM/template |
-| Form đăng nhập nội bộ không submit được | `form-action 'none'` hoặc một policy khác chặn | Đặt `form-action 'self'` nếu đúng kiến trúc |
-| SAML/SSO POST hoặc form thanh toán thất bại | `form-action 'self'` không cho đích ngoài | Cho phép đúng IdP/payment origin sau khi xác minh |
-| Form ngoài bị chặn nhưng `fetch` vẫn chạy | `form-action` không điều khiển fetch | Kiểm tra `connect-src` và CORS |
-| Form cùng origin submit nhưng server trả 403 | CSRF token, authorization hoặc logic server | Kiểm tra CSRF/permissions; không nới CSP vô cớ |
-| Có `default-src 'none'` mà form vẫn gửi ngoài | `form-action` không kế thừa `default-src` | Khai báo `form-action` riêng |
-| Có CSP ở API JSON nhưng HTML không bị ràng buộc | CSP đặt sai origin/phạm vi response | Đặt policy tại nơi phục vụ HTML |
-| Form bị chặn dù một policy cho phép | Có nhiều CSP thực thi trên cùng response | Kiểm tra toàn bộ header từ Spring và proxy |
-| Chỉ thấy cảnh báo nhưng hành vi vẫn diễn ra | Có thể đang dùng Report-Only | Phân biệt header và kiểm tra với enforcement ở môi trường test |
-| Form bị chuyển hướng đến URL không mong muốn | Backend redirect hoặc URL thao tác ngoài phạm vi CSP | Rà soát redirect, allowlist server và hỗ trợ browser |
+| PDF viewer via `<object>` is blank | `object-src 'none'` blocks object | Switch presentation method or evaluate minimal source opening |
+| SPA loads wrong assets after enabling CSP | Legitimate `<base href>` rejected by `base-uri 'none'` | Use root-relative URLs or consider `base-uri 'self'` |
+| Relative links point to an unfamiliar domain | Injected base tag or wrong URL logic | Check `base-uri`, HTML escaping, and DOM/templates |
+| Internal login form fails to submit | `form-action 'none'` or another policy blocks it | Set `form-action 'self'` if architecture matches |
+| SAML/SSO POST or payment form fails | `form-action 'self'` disallows external target | Allow exact IdP/payment origin after verification |
+| External form blocked yet `fetch` still runs | `form-action` does not govern fetch | Check `connect-src` and CORS |
+| Same-origin form submits yet server returns 403 | CSRF token, authorization, or server logic | Check CSRF/permissions; do not loosen CSP arbitrarily |
+| `default-src 'none'` set yet forms submit externally | `form-action` does not inherit `default-src` | Declare `form-action` explicitly |
+| CSP present on JSON API, yet HTML is unconstrained | CSP placed on wrong origin/response scope | Place policy where HTML is served |
+| Form blocked even though one policy allows it | Multiple enforcing CSPs on the same response | Inspect all headers from Spring and proxy |
+| Only warnings appear while behavior still happens | Likely using Report-Only | Distinguish headers and test with enforcement in test env |
+| Form redirects to unexpected URL | Backend redirect or URL manipulation outside CSP scope | Audit redirects, server allowlists, and browser behavior |
 
-### Ba sai lầm cần tránh
+### Three Mistakes to Avoid
 
-**Sai lầm 1 — chỉ cần `default-src 'none'`.** Policy này có thể làm fallback của object bị chặn, nhưng không tạo giới hạn `base-uri` và `form-action`. Cần khai báo hai directive kia rõ ràng.
+**Mistake 1 — `default-src 'none'` is enough.** This policy can cause object fallbacks to be blocked, yet creates no restriction for `base-uri` and `form-action`. Both directives must be declared explicitly.
 
-**Sai lầm 2 — form-action là CSRF protection.** CSP của trang có thể chặn trang ấy gửi form sang đích ngoài, nhưng không tự chặn một website khác gửi yêu cầu giả mạo tới server. Cần CSRF protection ở phía server và thiết kế cookie/session phù hợp.
+**Mistake 2 — `form-action` is CSRF protection.** Your page's CSP can stop *your page* from submitting forms to external targets, yet cannot stop another website from sending forged requests to your server. Server-side CSRF protection and proper cookie/session design are still required.
 
-**Sai lầm 3 — object-src là frame-src.** Nhúng PDF bằng object, tải một iframe và ngăn người khác nhúng trang hiện tại là các hoạt động khác nhau. Chọn `object-src`, `frame-src` và `frame-ancestors` theo đúng hướng tải tài nguyên.
+**Mistake 3 — `object-src` is `frame-src`.** Embedding a PDF via object, loading an iframe, and preventing others from framing the current page are distinct operations. Choose `object-src`, `frame-src`, and `frame-ancestors` matching the resource direction.
 
-## 15. Bài thực hành tổng hợp
+## 15. Capstone Practice Exercise
 
-**Bối cảnh:** Xây dựng một dashboard Spring Boot có form cập nhật hồ sơ cùng origin, một liên kết trợ giúp tương đối và một nút tải tài liệu. Giả lập thêm trang có form submit đến nhà cung cấp SSO ở origin riêng. Nhiệm vụ là chặn đường chèn nội dung mà vẫn giữ chức năng hợp lệ.
+**Context:** Build a Spring Boot dashboard with a same-origin profile update form, a relative help link, and a document download button. Also simulate a page with a form submitting to an SSO provider on a separate origin. The task is to block content injection vectors while keeping legitimate functionality intact.
 
-1. Cấu hình CSP bắt đầu bằng `default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'`. Kiểm tra header HTTP trên response HTML bằng MockMvc hoặc WebTestClient.
-2. Thử `<object>`/`<embed>` nạp một PDF cùng origin. Giải thích vì sao nó vẫn bị từ chối, sau đó so sánh với liên kết download PDF thông thường.
-3. Trong trang test riêng, chèn `<base href="https://untrusted.example/">` rồi kiểm tra `document.baseURI` và URL của liên kết tương đối. So sánh với trang không có CSP hoặc với policy trong môi trường test cho phép base cụ thể.
-4. Tạo hai form: một submit về `/profile/update`, một submit đến `https://untrusted.example/collect`. Kiểm tra bằng Network và Console thay vì giả định kết quả từ code.
-5. Thêm nút `formaction` trỏ đến nguồn ngoài và xác minh `form-action` cũng kiểm soát đích submit đó.
-6. Thử một luồng SSO dạng POST form sang IdP đã cấu hình trong môi trường học tập; bổ sung đúng IdP origin vào `form-action` thay vì mở `https:`.
-7. Thử một yêu cầu `fetch` cross-origin; giải thích vai trò riêng của `connect-src` và CORS, không sửa `form-action` cho lỗi fetch.
-8. Gửi form hợp lệ về cùng origin nhưng thiếu CSRF token trong môi trường yêu cầu CSRF; lý giải vì sao CSP cho phép request mà server vẫn từ chối.
-9. Lặp lại cấu hình ở Spring Security Reactive/WebFlux; so sánh response header và hành vi browser, sau đó xác định tầng nào phải phát CSP nếu HTML được phục vụ bởi CDN.
+1. Configure CSP starting with `default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'`. Check the HTTP header on HTML responses with MockMvc or WebTestClient.
+2. Test `<object>`/`<embed>` loading a same-origin PDF. Explain why it is still rejected, then compare with a regular PDF download link.
+3. On a dedicated test page, inject `<base href="https://untrusted.example/">`, then inspect `document.baseURI` and the relative link's target URL. Compare against a page without CSP or with a test-env policy allowing a specific base.
+4. Create two forms: one submitting to `/profile/update`, one submitting to `https://untrusted.example/collect`. Verify via Network and Console rather than guessing outcomes from code.
+5. Add a button with `formaction` pointing externally and verify `form-action` governs that submission target too.
+6. Test an SSO POST-form flow to a configured IdP in the learning environment; add the exact IdP origin to `form-action` rather than opening `https:`.
+7. Test a cross-origin `fetch` request; explain the separate roles of `connect-src` and CORS without altering `form-action` for fetch errors.
+8. Submit a valid same-origin form missing a CSRF token in an environment requiring CSRF; explain why CSP permits the request while the server still rejects it.
+9. Repeat the configuration in Spring Security Reactive/WebFlux; compare response headers and browser behavior, then identify which layer must emit CSP if HTML is served by a CDN.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. Vì sao `object-src 'none'` có thể chặn PDF khi nhúng bằng `<object>` nhưng không tự nói gì về PDF được tải bằng một liên kết download?
-2. `default-src 'none'` có tự ngăn thẻ `<base>` và form gửi ngoài origin không?
-3. Khi nào chọn `base-uri 'none'`, khi nào cần xem xét `base-uri 'self'`?
-4. Một thẻ `<base>` được chấp nhận có thể thay đổi cách phân giải những URL nào?
-5. `form-action 'self'` có áp dụng khi nút submit dùng thuộc tính `formaction` không?
-6. Vì sao `form-action` không thay thế CSRF token và không kiểm soát `fetch`?
-7. Một form SAML POST trực tiếp đến IdP khác origin có thể cần cập nhật directive nào?
-8. Khi dùng `object-src 'none'`, bạn cần xem xét thêm directive nào nếu sản phẩm dùng iframe?
-9. Nếu một trang vẫn bị chặn dù bạn thấy một CSP cho phép, cần kiểm tra những nguồn header nào?
+1. Why can `object-src 'none'` block a PDF embedded with `<object>` while saying nothing about a PDF fetched via a download link?
+2. Does `default-src 'none'` automatically block `<base>` tags and cross-origin form submissions?
+3. When should you choose `base-uri 'none'`, and when should `base-uri 'self'` be considered?
+4. Which URLs can an accepted `<base>` tag alter resolution for?
+5. Does `form-action 'self'` apply when a submit button uses the `formaction` attribute?
+6. Why does `form-action` neither replace CSRF tokens nor control `fetch`?
+7. Which directive may need updating for a SAML form that POSTs directly to a cross-origin IdP?
+8. When using `object-src 'none'`, which additional directive must you check if the product uses iframes?
+9. If a page remains blocked even though you see a CSP allowing it, which header sources should you inspect?
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**`object-src`, `base-uri` và `form-action` bảo vệ ba bề mặt khác nhau**: tải object/embed, thay đổi base URL và gửi form. `object-src` có thể fallback từ `default-src`, còn `base-uri` và `form-action` **không kế thừa** `default-src`, nên cần cấu hình trực tiếp.
+**`object-src`, `base-uri`, and `form-action` protect three distinct surfaces**: loading objects/embeds, altering base URLs, and submitting forms. `object-src` can fall back from `default-src`, whereas `base-uri` and `form-action` **do not inherit** `default-src`, so they must be configured directly.
 
-Với ứng dụng không dùng object hay base tag và chỉ có form nội bộ, một điểm khởi đầu rõ ràng là `object-src 'none'; base-uri 'none'; form-action 'self'`. Nếu có PDF viewer, SSO hoặc thanh toán ngoài origin, phải mở đúng nguồn được đánh giá và kiểm thử trong trình duyệt thực tế. Trong Spring Security Servlet/WebFlux, ứng dụng cung cấp policy, Spring Security xuất header trên response HTML, còn trình duyệt thực thi. CSP là lớp phòng vệ bổ sung cùng escape/sanitize HTML, CSRF, CORS, security headers, HSTS, HTTP firewall và bảo vệ session.
+For an application using no objects or base tags and only internal forms, a clear starting point is `object-src 'none'; base-uri 'none'; form-action 'self'`. If cross-origin PDF viewers, SSO, or payment flows exist, open only the exact vetted sources and verify in real browsers. In Spring Security Servlet/WebFlux, the application supplies the policy, Spring Security emits the header on HTML responses, and the browser enforces it. CSP is a supplementary defense layer alongside HTML escaping/sanitization, CSRF, CORS, security headers, HSTS, HTTP firewall, and session protection.

@@ -1,51 +1,51 @@
-# Dependency type DEFAULT
+# Dependency Type `DEFAULT`
 
-## 1. Vị trí của DEFAULT trong Module graph
+## 1. The Role of `DEFAULT` in the Module Graph
 
-Trong chương **Module graph** của mô-đun học **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, chúng ta tìm hiểu cách Spring Modulith mô tả **quan hệ phụ thuộc giữa các application module** trong ứng dụng Spring Boot. Mục tiêu là dùng sơ đồ và metadata kiến trúc để kiểm chứng ranh giới module, sau đó đối chiếu với Actuator, event metrics và tracing khi hệ thống vận hành.
+In the **Module graph** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** learning module, we explore how Spring Modulith describes **dependency relationships between application modules** in a Spring Boot application. The goal is to use architectural diagrams and metadata to verify module boundaries, then reconcile them with Actuator, event metrics, and tracing while the system is running.
 
-Giả sử hệ thống bán hàng chia thành các module `order`, `billing` và `inventory`. Module `order` công bố một kiểu dữ liệu đại diện cho mã đơn hàng. Module `billing` dùng kiểu đó trong mô hình hóa đơn. Dù hai module **không gọi Spring bean của nhau**, giữa chúng vẫn có một phụ thuộc ở cấp mã nguồn. Spring Modulith có thể báo cáo quan hệ này là **`DEFAULT`**.
+Suppose an e-commerce system is divided into `order`, `billing`, and `inventory` modules. The `order` module exposes a data type representing an order identifier. The `billing` module uses that type in its invoice model. Even though the two modules **do not call each other's Spring beans**, there is still a source-code-level dependency between them. Spring Modulith can report this relationship as **`DEFAULT`**.
 
-Theo tài liệu Modulith Actuator, `DEFAULT` có nghĩa là **simple type dependency**: một module tham chiếu đến một kiểu Java thuộc module khác, không được phân loại là quan hệ Spring bean hoặc event listener đặc thù. Đây là một loại **dependency tĩnh** của kiến trúc.
+According to the Modulith Actuator documentation, `DEFAULT` means a **simple type dependency**: one module references a Java type belonging to another module, without being classified as a specialized Spring bean or event listener relationship. This is a **static dependency** type in the architecture.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện `DEFAULT` trong `dependencies[].types[]` của Modulith Actuator.
-2. Phân biệt `DEFAULT`, `USES_COMPONENT` và `EVENT_LISTENER` bằng các ví dụ mã Java.
-3. Xác định **chiều phụ thuộc** trên module graph và đánh giá liệu phụ thuộc đó có phù hợp API module.
-4. Dùng `ApplicationModules.verify()`, `@ApplicationModule` và named interface để kiểm soát dependency.
-5. Hiểu các giới hạn của `DEFAULT` khi quan sát traces, metrics và luồng xử lý runtime.
+1. Identify `DEFAULT` in Modulith Actuator's `dependencies[].types[]`.
+2. Distinguish `DEFAULT`, `USES_COMPONENT`, and `EVENT_LISTENER` using Java code examples.
+3. Determine the **dependency direction** on a module graph and evaluate whether that dependency fits the module API.
+4. Use `ApplicationModules.verify()`, `@ApplicationModule`, and named interfaces to control dependencies.
+5. Understand the limitations of `DEFAULT` when observing traces, metrics, and runtime processing flows.
 
-## 2. Một application module phụ thuộc kiểu của module khác như thế nào?
+## 2. How Does One Application Module Depend on Another Module's Type?
 
-Trong ứng dụng Spring Modulith, application module là phần chức năng logic nằm trong ứng dụng Spring Boot. Theo chiến lược phát hiện mặc định, các package trực tiếp bên dưới package gốc của ứng dụng có thể được nhận diện thành module.
+In a Spring Modulith application, an application module is a logical functional slice within the Spring Boot application. Under the default detection strategy, direct packages underneath the application's root package can be recognized as modules.
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
 ├── order
-│   ├── OrderId.java                 # Public API của order
-│   ├── OrderOperations.java         # Bean API (nếu cần)
+│   ├── OrderId.java                 # Public API of order
+│   ├── OrderOperations.java         # Bean API (if needed)
 │   └── internal
-│       └── OrderRepository.java     # Chi tiết nội bộ
+│       └── OrderRepository.java     # Internal details
 ├── billing
-│   ├── InvoiceDraft.java            # Có tham chiếu OrderId
+│   ├── InvoiceDraft.java            # References OrderId
 │   └── internal
 │       └── InvoicePersistence.java
 └── inventory
     └── InventoryOperations.java
 ```
 
-Ở cấu trúc này:
+In this structure:
 
-- `order` là module **sở hữu** kiểu `OrderId`.
-- `billing` là module **tham chiếu** kiểu đó.
-- `order.internal` là implementation nội bộ; module khác không nên phụ thuộc trực tiếp vào các lớp ở đây.
-- Việc tách thành module là **ranh giới logic**; cả ba vẫn có thể chạy trong một JVM.
+- `order` is the module that **owns** the `OrderId` type.
+- `billing` is the module that **references** that type.
+- `order.internal` is internal implementation; other modules should not depend directly on classes here.
+- Splitting into modules establishes **logical boundaries**; all three can still run inside one JVM.
 
-### Ví dụ 1 — Chỉ tham chiếu kiểu dữ liệu
+### Example 1 — Referencing a data type only
 
-Module `order` khai báo một kiểu API công khai:
+The `order` module declares a public API type:
 
 ```java
 // src/main/java/com/acme/shop/order/OrderId.java
@@ -62,7 +62,7 @@ public record OrderId(UUID value) {
 }
 ```
 
-Module `billing` dùng `OrderId` làm trường dữ liệu trong hóa đơn nháp:
+The `billing` module uses `OrderId` as a data field in a draft invoice:
 
 ```java
 // src/main/java/com/acme/shop/billing/InvoiceDraft.java
@@ -78,40 +78,40 @@ public record InvoiceDraft(
 }
 ```
 
-Dòng `import com.acme.shop.order.OrderId;` và kiểu trường `OrderId orderId` thể hiện **liên kết kiểu dữ liệu** từ `billing` đến `order`. `InvoiceDraft` không inject `OrderOperations`, không gọi method trên Spring bean ở module `order` và cũng không đăng ký listener cho event của `order`.
+The line `import com.acme.shop.order.OrderId;` and the field type `OrderId orderId` express a **data type link** from `billing` to `order`. `InvoiceDraft` does not inject `OrderOperations`, does not call methods on any Spring bean in `order`, and does not register a listener for `order` events.
 
-Vì vậy, trong mô hình lý tưởng chỉ có những tham chiếu trên, Modulith Actuator có thể báo cáo cạnh sau:
+Therefore, in an ideal model with only the references above, Modulith Actuator can report the following edge:
 
 ```mermaid
 flowchart LR
-    Billing["billing<br/>InvoiceDraft"] -->|"DEFAULT: tham chiếu OrderId"| Order["order<br/>OrderId"]
+    Billing["billing<br/>InvoiceDraft"] -->|"DEFAULT: references OrderId"| Order["order<br/>OrderId"]
     Inventory["inventory"] 
 ```
 
-**Chiều mũi tên là `billing → order`.** Module chứa code tham chiếu là **source**; module sở hữu kiểu bị tham chiếu là **target**. Chiều mũi tên không diễn tả dữ liệu chạy từ module nào đến module nào tại runtime.
+**The arrow direction is `billing → order`.** The module containing the referencing code is the **source**; the module owning the referenced type is the **target**. The arrow direction does not describe which module sends data to which module at runtime.
 
-Nếu sau này bỏ toàn bộ tham chiếu tới `OrderId` khỏi `billing` mà không còn kiểu hoặc thành phần nào khác của `order` được dùng, dependency này có thể biến mất khỏi graph khi tạo lại mô hình module.
+If later all references to `OrderId` are removed from `billing` and no other types or components from `order` are used, this dependency may disappear from the graph when the module model is rebuilt.
 
-### Những dạng tham chiếu có thể tạo dependency kiểu dữ liệu
+### Forms of references that can create a data type dependency
 
-Không chỉ câu lệnh `import` mới tạo phụ thuộc. Về mặt kiến trúc, điều quan trọng là **mã Java của module này tham chiếu kiểu được định nghĩa trong module khác**, chẳng hạn:
+Not only `import` statements create dependencies. Architecturally, what matters is that **Java code in one module references a type defined in another module**, such as:
 
-| Cách tham chiếu | Ví dụ ở `billing` | Ý nghĩa |
+| Reference form | Example in `billing` | Meaning |
 | --- | --- | --- |
-| Kiểu trường dữ liệu | `private OrderId orderId;` | Cấu trúc dữ liệu phụ thuộc kiểu của `order` |
-| Tham số phương thức | `createInvoice(OrderId id)` | Hợp đồng phương thức dùng API của `order` |
-| Kiểu trả về | `OrderId getSourceOrderId()` | API/implementation trả về kiểu do `order` sở hữu |
-| Record component | `record InvoiceDraft(OrderId id) {}` | Record có thành phần thuộc module khác |
-| Tạo instance | `new OrderId(uuid)` | Code dùng trực tiếp constructor của kiểu ở module đích |
-| Generic type argument | `List<OrderId>` | Hợp đồng kiểu tham chiếu `OrderId` |
+| Field type | `private OrderId orderId;` | Data structure depends on `order`'s type |
+| Method parameter | `createInvoice(OrderId id)` | Method contract uses `order`'s API |
+| Return type | `OrderId getSourceOrderId()` | API/implementation returns a type owned by `order` |
+| Record component | `record InvoiceDraft(OrderId id) {}` | Record has a component belonging to another module |
+| Instantiation | `new OrderId(uuid)` | Code directly calls a constructor of the target module's type |
+| Generic type argument | `List<OrderId>` | Type contract references `OrderId` |
 
-Đây là các **dạng liên kết Java cần quan tâm khi phân tích**, không phải cam kết rằng mọi cách ghi trong mọi vị trí hoặc mọi phiên bản Spring Modulith sẽ hiện thành đúng một cạnh `DEFAULT`. Kết quả phụ thuộc vào phạm vi phân tích bytecode và cách Modulith phân loại quan hệ. Ví dụ, tham chiếu Spring bean hoặc entity có thể được nhận diện chuyên biệt.
+These are **Java coupling patterns worth watching during analysis**, not a guarantee that every way of writing them in every position or every Spring Modulith version will appear as exactly one `DEFAULT` edge. Results depend on bytecode analysis scope and how Modulith classifies relationships. For example, Spring bean or entity references may be recognized specifically.
 
-## 3. Đọc DEFAULT trên Modulith Actuator
+## 3. Reading `DEFAULT` on Modulith Actuator
 
-Spring Modulith có endpoint `/actuator/modulith` để công bố metadata về các module và quan hệ phụ thuộc. Khi ứng dụng đã có Spring Boot Actuator và Modulith Actuator, cần cho phép expose endpoint này qua HTTP theo cấu hình management phù hợp.
+Spring Modulith provides the `/actuator/modulith` endpoint to expose metadata about modules and dependencies. When the application includes Spring Boot Actuator and Modulith Actuator, this endpoint must be exposed over HTTP via appropriate management configuration.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 management:
@@ -121,15 +121,15 @@ management:
         include: "health,modulith"
 ```
 
-Để đăng ký endpoint, có thể dùng các dependency `spring-modulith-actuator` và `spring-boot-starter-actuator`; hoặc `spring-modulith-starter-insight` nếu dự án cũng cần hỗ trợ observability. Cần chọn phiên bản tương thích giữa Spring Boot và Spring Modulith.
+To register the endpoint, you can use the `spring-modulith-actuator` and `spring-boot-starter-actuator` dependencies, or `spring-modulith-starter-insight` if the project also needs observability support. Choose compatible versions of Spring Boot and Spring Modulith.
 
-Kiểm tra khi chạy local:
+Checking when running locally:
 
 ```bash
 curl -i http://localhost:8080/actuator/modulith
 ```
 
-Ví dụ JSON **rút gọn, minh họa** cho các module `order`, `billing`, `inventory`:
+A **condensed, illustrative** JSON example for the `order`, `billing`, and `inventory` modules:
 
 ```json
 {
@@ -156,35 +156,35 @@ Ví dụ JSON **rút gọn, minh họa** cho các module `order`, `billing`, `in
 }
 ```
 
-Cách đọc chính xác:
+How to read it accurately:
 
-| Phần JSON | Cách hiểu |
+| JSON part | How to interpret |
 | --- | --- |
-| `$.billing` | Node nguồn, module `billing` |
-| `$.billing.dependencies[]` | Danh sách các dependency **đi ra** từ `billing` |
-| `$.billing.dependencies[0].target` | Target là module `order` |
-| `$.billing.dependencies[0].types[0]` | Loại quan hệ là `DEFAULT` |
-| `$.order.dependencies: []` | Ví dụ này không có dependency **đi ra** từ `order`; không có nghĩa không module nào phụ thuộc vào `order` |
+| `$.billing` | Source node, the `billing` module |
+| `$.billing.dependencies[]` | List of **outgoing** dependencies from `billing` |
+| `$.billing.dependencies[0].target` | Target is the `order` module |
+| `$.billing.dependencies[0].types[0]` | Relationship type is `DEFAULT` |
+| `$.order.dependencies: []` | This example has no **outgoing** dependencies from `order`; it does not mean no module depends on `order` |
 
-Tên trường `types` ở dạng **mảng** vì một cặp module có thể có nhiều loại quan hệ. Ví dụ, cùng `billing → order` có thể có tham chiếu kiểu dữ liệu và gọi Spring bean; tùy các tham chiếu được phát hiện, `types[]` có thể chứa hơn một giá trị. Không nên giả định mỗi cặp module chỉ có một kiểu dependency.
+The `types` field is an **array** because a single pair of modules can have multiple kinds of relationships. For example, the same `billing → order` pair might involve both a data type reference and a Spring bean call; depending on detected references, `types[]` can hold more than one value. Do not assume each pair of modules has only one dependency type.
 
-> **Lưu ý quan trọng:** `DEFAULT` không có nghĩa “Spring Modulith cho phép truy cập theo mặc định”, “không có dependency” hay “lời gọi runtime mặc định”. Đây là **nhãn phân loại quan hệ tham chiếu kiểu**.
+> **Important note:** `DEFAULT` does not mean “Spring Modulith allows access by default”, “no dependency”, or “default runtime call”. It is a **classification label for type-reference relationships**.
 
-## 4. Phân biệt DEFAULT với USES_COMPONENT và EVENT_LISTENER
+## 4. Distinguishing `DEFAULT` from `USES_COMPONENT` and `EVENT_LISTENER`
 
-Spring Modulith sử dụng các nhãn khác nhau để diễn đạt **loại tương tác được suy ra từ code**. Trong tài liệu Modulith Actuator, ba nhãn thường gặp là:
+Spring Modulith uses different labels to express **the kind of interaction inferred from code**. In the Modulith Actuator documentation, three common labels are:
 
-| Loại | Bản chất | Ví dụ | Điều KHÔNG thể tự suy ra |
+| Type | Nature | Example | What CANNOT be inferred directly |
 | --- | --- | --- | --- |
-| **`DEFAULT`** | Phụ thuộc kiểu dữ liệu Java thông thường | `billing.InvoiceDraft` có trường `order.OrderId` | Không chứng minh Spring bean của `order` đã được gọi |
-| **`USES_COMPONENT`** | Phụ thuộc vào Spring component/bean do module khác cung cấp | `billing` inject `order.OrderOperations` | Không cho biết số lần gọi, latency hay lỗi runtime |
-| **`EVENT_LISTENER`** | Module đăng ký listener cho sự kiện do module khác công bố | `billing` lắng nghe `order.OrderCompleted` | Không chứng minh event đã được phát hoặc listener xử lý thành công |
+| **`DEFAULT`** | Ordinary Java data-type dependency | `billing.InvoiceDraft` has field `order.OrderId` | Does not prove `order`'s Spring bean was called |
+| **`USES_COMPONENT`** | Dependency on a Spring component/bean provided by another module | `billing` injects `order.OrderOperations` | Does not tell call count, latency, or runtime errors |
+| **`EVENT_LISTENER`** | Module registers a listener for an event exposed by another module | `billing` listens to `order.OrderCompleted` | Does not prove the event was published or handled successfully |
 
-API `DependencyType` của Spring Modulith còn có hằng `ENTITY` cho trường hợp tham chiếu entity ở các phiên bản hỗ trợ. Trong thực hành đọc `/actuator/modulith`, nên dựa vào **schema của phiên bản đang dùng**, tránh diễn giải mọi `types[]` theo giả định chỉ có đúng ba giá trị.
+Spring Modulith's `DependencyType` API also has the `ENTITY` constant for entity references in supported versions. When inspecting `/actuator/modulith` in practice, rely on the **schema of your current version**, and avoid interpreting all `types[]` values under the assumption that only three values exist.
 
-### Ví dụ 2 — Khi dependency chuyển thành USES_COMPONENT
+### Example 2 — When a dependency becomes `USES_COMPONENT`
 
-Giả sử module `order` công bố một Spring bean:
+Suppose the `order` module exposes a Spring bean:
 
 ```java
 // com/acme/shop/order/OrderOperations.java
@@ -196,13 +196,13 @@ import org.springframework.stereotype.Service;
 public class OrderOperations {
 
     public boolean exists(OrderId id) {
-        // Minh họa: logic tra cứu đơn hàng nằm ở module order.
+        // Illustrative: order lookup logic lives in the order module.
         return true;
     }
 }
 ```
 
-Một Spring component bên `billing` inject bean này:
+A Spring component in `billing` injects this bean:
 
 ```java
 // com/acme/shop/billing/BillingService.java
@@ -227,13 +227,13 @@ public class BillingService {
 }
 ```
 
-Ở đây `billing` không chỉ tham chiếu `OrderId` mà còn **cần một Spring bean của `order`** để hoạt động. Quan hệ được phân loại `USES_COMPONENT` đối với dependency đến Spring component đó. Trường hợp dùng đồng thời nhiều kiểu tham chiếu, `types[]` có thể thể hiện nhiều loại cạnh sau khi tổng hợp.
+Here `billing` does not merely reference `OrderId`; it also **requires a Spring bean from `order`** to operate. The relationship is classified as `USES_COMPONENT` for that Spring component dependency. When multiple reference kinds are used simultaneously, `types[]` may show multiple aggregated edge types.
 
-**Không hiểu sai:** `USES_COMPONENT` xuất phát từ quan hệ thành phần trong mã và dependency injection, không phải số lần gọi thực tế được ghi trong trace. Một bean có thể được inject mà trong một request cụ thể không gọi phương thức nào của bean đó.
+**Do not misunderstand:** `USES_COMPONENT` comes from component relationships and dependency injection in code, not actual call counts recorded in traces. A bean can be injected yet have none of its methods called during a particular request.
 
-### Ví dụ 3 — Khi dependency là EVENT_LISTENER
+### Example 3 — When a dependency is `EVENT_LISTENER`
 
-Module `order` định nghĩa event công khai:
+The `order` module defines a public event:
 
 ```java
 // com/acme/shop/order/OrderCompleted.java
@@ -244,7 +244,7 @@ import java.util.UUID;
 public record OrderCompleted(UUID orderId) {}
 ```
 
-Module `billing` đăng ký một listener:
+The `billing` module registers a listener:
 
 ```java
 // com/acme/shop/billing/InvoiceEventHandler.java
@@ -259,24 +259,24 @@ class InvoiceEventHandler {
 
     @EventListener
     public void on(OrderCompleted event) {
-        // Tiếp nhận sự kiện và lập hóa đơn.
+        // Receive the event and create an invoice.
     }
 }
 ```
 
-Khi đó `billing` **phụ thuộc kiểu sự kiện** do `order` công bố, và Modulith có thể nhận ra quan hệ chuyên biệt `EVENT_LISTENER`. Trong module graph, chiều dependency vẫn là:
+Then `billing` **depends on the event type** exposed by `order`, and Modulith can recognize the specialized `EVENT_LISTENER` relationship. In the module graph, the dependency direction is still:
 
 ```mermaid
 flowchart LR
     Billing["billing<br/>InvoiceEventHandler"] -->|"EVENT_LISTENER"| Order["order<br/>OrderCompleted"]
-    Order -.->|"event phát ra khi chạy"| Billing
+    Order -.->|"event emitted at runtime"| Billing
 ```
 
-**Cảnh báo về chiều:** Đường liền `billing → order` là dependency **tĩnh** vì listener bên billing biết kiểu event bên order. Đường đứt `order → billing` minh họa hướng **phân phối sự kiện runtime**. Hai chiều này phục vụ hai câu hỏi khác nhau.
+**Direction warning:** The solid line `billing → order` is a **static** dependency because the listener in billing knows about the event type in order. The dashed line `order → billing` illustrates the **runtime event delivery** direction. These two directions answer two different questions.
 
-### Một đồ thị tổng hợp
+### A combined graph
 
-Giả sử `reporting` cần kiểu `OrderId`; `billing` inject `OrderOperations`; `shipping` lắng nghe `OrderCompleted`:
+Suppose `reporting` needs the `OrderId` type; `billing` injects `OrderOperations`; `shipping` listens to `OrderCompleted`:
 
 ```mermaid
 flowchart TB
@@ -285,13 +285,13 @@ flowchart TB
     Shipping["shipping"] -->|"EVENT_LISTENER"| Order
 ```
 
-Một module có nhiều incoming dependencies không nhất thiết là thiết kế sai. Tuy nhiên, đây có thể là **dấu hiệu module trung tâm** cần kiểm tra sự ổn định của API và xu hướng phụ thuộc chéo.
+A module having many incoming dependencies is not necessarily a bad design. However, it can be a **sign of a central module** whose API stability and cross-module coupling trends deserve closer inspection.
 
-## 5. DEFAULT có vi phạm ranh giới module hay không?
+## 5. Does `DEFAULT` Violate Module Boundaries?
 
-**Không tự động.** Một quan hệ `DEFAULT` đến **API công khai** của module khác có thể là thiết kế hợp lệ. Điều cần đánh giá là **kiểu được tham chiếu nằm ở đâu**, và dependency đó có nằm trong tập phụ thuộc được phép hay không.
+**Not automatically.** A `DEFAULT` relationship to another module's **public API** can be a valid design. What must be evaluated is **where the referenced type lives**, and whether that dependency belongs to the allowed dependency set.
 
-### Hợp lệ: tham chiếu kiểu API
+### Valid: referencing an API type
 
 ```java
 // billing/InvoiceDraft.java
@@ -300,9 +300,9 @@ import com.acme.shop.order.OrderId;
 record InvoiceDraft(OrderId sourceOrderId) {}
 ```
 
-`OrderId` đặt trong package gốc `com.acme.shop.order`, thuộc API mặc định của module `order`. Với cấu hình module thông thường và không có chính sách cấm `billing → order`, đây là dependency hợp lệ.
+`OrderId` is placed in the `com.acme.shop.order` root package, part of the `order` module's default API. With standard module configuration and no policy forbidding `billing → order`, this is a valid dependency.
 
-### Có vấn đề: tham chiếu implementation nội bộ
+### Problematic: referencing internal implementation
 
 ```java
 // billing/internal/BillingRepository.java
@@ -313,19 +313,19 @@ class BillingRepository {
 }
 ```
 
-Cho dù Java cho phép import vì lớp được khai báo `public`, Spring Modulith có thể coi đây là **xâm phạm ranh giới** nếu `order.internal` không được công bố như một API/named interface. Loại dependency được báo cáo không khiến hành vi truy cập nội bộ trở nên hợp lệ.
+Even though Java permits the import because the class is declared `public`, Spring Modulith can treat this as a **boundary violation** if `order.internal` is not exposed as an API/named interface. The reported dependency type does not make internal access valid.
 
-Để tránh phụ thuộc nội bộ, có thể:
+To avoid internal dependencies, you can:
 
-1. Công bố một value object/DTO hoặc API đọc dữ liệu ở package API của `order`.
-2. Cho phép một named interface rõ ràng khi thật sự cần cung cấp nhóm kiểu ở subpackage.
-3. Thiết kế event mang dữ liệu phù hợp nếu yêu cầu có tính bất đồng bộ và không cần truy vấn trực tiếp.
+1. Expose a value object/DTO or data-reading API in `order`'s API package.
+2. Expose an explicit named interface when a group of types in a subpackage truly needs to be provided.
+3. Design an event carrying appropriate data if the requirement is asynchronous and does not need direct querying.
 
-Không nên chuyển toàn bộ JPA entity ra public API chỉ để “làm mất” lỗi ranh giới; điều đó khiến module khác gắn chặt vào persistence model của `order`.
+Do not move entire JPA entities into the public API just to “silence” a boundary error; doing so tightly couples other modules to `order`'s persistence model.
 
-## 6. Kiểm chứng dependency với ApplicationModules
+## 6. Verifying Dependencies with `ApplicationModules`
 
-Trong dự án có `spring-modulith-starter-test`, tạo một kiến trúc test:
+In a project with `spring-modulith-starter-test`, create an architecture test:
 
 ```java
 package com.acme.shop;
@@ -342,11 +342,11 @@ class ArchitectureTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc module mà Spring Modulith hỗ trợ, gồm tránh vòng phụ thuộc, không truy cập phần internal của module khác và tôn trọng allowed dependencies nếu đã khai báo. Nó kiểm tra **cấu trúc code**; không cần giả lập request hoặc chạy HTTP endpoint.
+`verify()` checks the module rules supported by Spring Modulith, including avoiding dependency cycles, disallowing access to internal parts of other modules, and respecting declared allowed dependencies. It inspects **code structure**; there is no need to mock requests or run HTTP endpoints.
 
-### Giới hạn dependency theo kiến trúc đã thống nhất
+### Restricting dependencies per agreed architecture
 
-Ví dụ module `billing` chỉ được phụ thuộc module `order`:
+For example, the `billing` module is only allowed to depend on the `order` module:
 
 ```java
 // src/main/java/com/acme/shop/billing/package-info.java
@@ -356,11 +356,11 @@ Ví dụ module `billing` chỉ được phụ thuộc module `order`:
 package com.acme.shop.billing;
 ```
 
-Khi chạy test, phụ thuộc từ `billing` sang một module khác không được phép có thể làm verification thất bại. Dù một cạnh có nhãn `DEFAULT`, nếu nó vượt quá chính sách `allowedDependencies` thì vẫn là lỗi kiến trúc.
+When running tests, a dependency from `billing` to any disallowed module can cause verification to fail. Even if an edge is labeled `DEFAULT`, exceeding the `allowedDependencies` policy is still an architectural error.
 
-### Named interface cho nhóm kiểu cần công bố
+### Named interface for a group of types to expose
 
-Nếu muốn đặt `OrderId` cùng các DTO trong `order.api`, không nên mặc nhiên coi mọi subpackage là public. Có thể khai báo:
+If you want to place `OrderId` and DTOs inside `order.api`, do not assume every subpackage is public by default. You can declare:
 
 ```java
 // src/main/java/com/acme/shop/order/api/package-info.java
@@ -368,7 +368,7 @@ Nếu muốn đặt `OrderId` cùng các DTO trong `order.api`, không nên mặ
 package com.acme.shop.order.api;
 ```
 
-Sau đó, module `billing` có thể giới hạn tham chiếu:
+Then the `billing` module can restrict its reference:
 
 ```java
 // src/main/java/com/acme/shop/billing/package-info.java
@@ -378,89 +378,89 @@ Sau đó, module `billing` có thể giới hạn tham chiếu:
 package com.acme.shop.billing;
 ```
 
-Với cấu hình này, `billing` được phép tham chiếu nhóm API `order::api`, còn các phần khác của `order` không tự động được phép. Cách này tạo **contract có chủ đích** cho dependency `DEFAULT`.
+With this configuration, `billing` is allowed to reference the `order::api` group, while other parts of `order` are not automatically permitted. This establishes an **intentional contract** for `DEFAULT` dependencies.
 
-**Lưu ý:** Nếu đã dùng `order::api` để giới hạn dependency, ví dụ trong phần 2 cần di chuyển `OrderId` từ package gốc sang `order.api` và cập nhật import cho tương ứng. Đây là **hai phương án tổ chức API khác nhau**, không nên trộn hai mẫu mà không chỉnh code.
+**Note:** If using `order::api` to restrict dependencies, the example in section 2 must move `OrderId` from the root package into `order.api` and update imports accordingly. These are **two different API organization patterns**, and should not be mixed without adjusting the code.
 
-## 7. Mối liên hệ giữa DEFAULT, tài liệu graph và observability
+## 7. Relationship Between `DEFAULT`, Graph Documentation, and Observability
 
-Hệ thống có thể có một cạnh `billing → order` loại `DEFAULT` dù trong một request không có lời gọi `billing` → `order`. Để không diễn giải nhầm, hãy phân biệt:
+A system can have a `DEFAULT` edge `billing → order` even when no request makes a `billing` → `order` call. To avoid misinterpretation, distinguish:
 
-| Câu hỏi | Nên dùng | DEFAULT trả lời được không? |
+| Question | What to use | Can `DEFAULT` answer it? |
 | --- | --- | --- |
-| `billing` có tham chiếu kiểu của `order` không? | Module graph/`/actuator/modulith` | **Có** |
-| Tham chiếu đó nằm trong API cho phép không? | `ApplicationModules.verify()` và quy tắc module | **Không tự trả lời** |
-| `billing` có gọi một Spring bean `order` không? | `USES_COMPONENT` trong graph; đối chiếu code | **Không** |
-| Một request đã gọi qua module nào? | Module entry spans/Micrometer Tracing | **Không** |
-| Event đã được publish bao nhiêu lần? | Event metrics, ví dụ `module.events.published` | **Không** |
-| Listener xử lý thành công chưa? | Event publication registry/log/metrics xử lý | **Không** |
-| Trace bị tách khi chuyển async không? | Tracing và context propagation | **Không** |
+| Does `billing` reference a type from `order`? | Module graph / `/actuator/modulith` | **Yes** |
+| Does that reference lie within allowed APIs? | `ApplicationModules.verify()` and module rules | **Does not answer on its own** |
+| Does `billing` call an `order` Spring bean? | `USES_COMPONENT` in graph; inspect code | **No** |
+| Which modules did a request call through? | Module entry spans / Micrometer Tracing | **No** |
+| How many times was an event published? | Event metrics, e.g., `module.events.published` | **No** |
+| Did the listener process successfully? | Event publication registry / logs / processing metrics | **No** |
+| Did the trace split when switching to async? | Tracing and context propagation | **No** |
 
-Sơ đồ phụ thuộc và trace phục vụ mục đích bổ trợ:
+Dependency graphs and traces serve complementary purposes:
 
 ```mermaid
 flowchart TB
-    Code["Mã nguồn / bytecode"]
+    Code["Source code / bytecode"]
     Code --> Model["ApplicationModules / module graph"]
     Model --> Default["DEFAULT<br/>type dependency"]
-    Model --> Verify["verify()<br/>ràng buộc kiến trúc"]
-    App["Ứng dụng đang chạy"] --> Trace["Module entry spans / traces"]
-    App --> Metrics["Event metrics / trạng thái xử lý"]
-    Default -.->|"đối chiếu với"| Trace
+    Model --> Verify["verify()<br/>architectural constraints"]
+    App["Running application"] --> Trace["Module entry spans / traces"]
+    App --> Metrics["Event metrics / processing state"]
+    Default -.->|"reconcile with"| Trace
 ```
 
-Nếu module `billing` chỉ cất giữ `OrderId` trong một record, sẽ **không có lý do** để mặc nhiên mong đợi một span “billing gọi order”. Nếu sau này `billing` inject `OrderOperations` thì đường runtime mới có khả năng đi qua điểm vào của module `order` và được instrumentation ghi nhận. Ngay cả khi có lời gọi, trace vẫn phụ thuộc cấu hình tracing, sampling, proxy và đường code thật sự chạy.
+If the `billing` module only stores `OrderId` in a record, there is **no reason** to expect a “billing calls order” span by default. Only if `billing` later injects `OrderOperations` can runtime execution pass through `order`'s module entry point and be recorded by instrumentation. Even when a call happens, traces still depend on tracing configuration, sampling, proxies, and the actual execution path.
 
-## 8. Chẩn đoán khi graph hiện DEFAULT ngoài dự kiến
+## 8. Diagnosing Unexpected `DEFAULT` Edges in the Graph
 
-### Tình huống A — Một module phụ thuộc module khác dù không gọi service
+### Scenario A — One module depends on another without calling a service
 
-**Triệu chứng:** `reporting → order` xuất hiện là `DEFAULT`, nhưng không thấy HTTP request hay Spring bean injection giữa hai module.
+**Symptom:** `reporting → order` appears as `DEFAULT`, yet no HTTP request or Spring bean injection exists between the two modules.
 
-**Cách đọc:** Có thể `reporting` dùng `OrderId`, `OrderSummary` hoặc một kiểu dữ liệu thuộc `order` trong trường, tham số hoặc chữ ký phương thức. Kiểm tra import và các tham chiếu kiểu; không cần tìm ngay một lời gọi runtime.
+**How to read it:** `reporting` likely uses `OrderId`, `OrderSummary`, or a data type owned by `order` in a field, parameter, or method signature. Check imports and type references; there is no need to immediately look for a runtime call.
 
-### Tình huống B — DEFAULT dẫn tới lỗi verify()
+### Scenario B — `DEFAULT` leads to a `verify()` failure
 
-**Triệu chứng:** `ApplicationModules.verify()` thông báo một phụ thuộc không hợp lệ dù API vẫn biên dịch.
+**Symptom:** `ApplicationModules.verify()` reports an invalid dependency even though the code compiles.
 
-**Cách đọc:** Kiểm tra package sở hữu kiểu là root API, named interface hay internal. Kiểm tra `allowedDependencies` của source module. Nếu dependency cần thiết về mặt nghiệp vụ, hãy công bố contract rõ ràng; nếu không, giảm coupling bằng mô hình dữ liệu riêng hoặc event phù hợp.
+**How to read it:** Check whether the package owning the type is a root API, named interface, or internal. Check `allowedDependencies` on the source module. If the dependency is needed functionally, expose an explicit contract; otherwise, reduce coupling using a dedicated data model or an appropriate event.
 
-### Tình huống C — Cùng một module đích có nhiều types
+### Scenario C — The same target module has multiple `types`
 
-**Triệu chứng:** Trong `dependencies[].types[]` xuất hiện hơn một nhãn.
+**Symptom:** More than one label appears in `dependencies[].types[]`.
 
-**Cách đọc:** Một source module có thể phụ thuộc cùng target qua nhiều cơ chế: tham chiếu kiểu, Spring bean và event listener. Không coi đó là lỗi JSON. Kiểm tra từng loại để đánh giá đúng mức độ phụ thuộc.
+**How to read it:** A source module can depend on the same target through multiple mechanisms: type references, Spring beans, and event listeners. Do not treat this as a JSON bug. Examine each type to properly gauge the degree of coupling.
 
-### Tình huống D — Module graph có cạnh, tracing không có span
+### Scenario D — Module graph has an edge, tracing has no span
 
-**Triệu chứng:** Graph có `DEFAULT` nhưng trace của giao dịch không thể hiện module đích.
+**Symptom:** The graph shows `DEFAULT`, yet the transaction trace does not show the target module.
 
-**Cách đọc:** Quan hệ kiểu tĩnh **không buộc runtime gọi vào module đích**. Đây là trạng thái bình thường nếu chỉ dùng DTO, value object hoặc chữ ký API. Nếu cũng có Spring bean call, kiểm tra instrumentation và sampling cho luồng cụ thể.
+**How to read it:** A static type relationship **does not force runtime calls into the target module**. This is normal when only DTOs, value objects, or API signatures are used. If a Spring bean call is also present, inspect instrumentation and sampling for that specific flow.
 
-### Tình huống E — Thay đổi source nhưng graph ở Actuator vẫn cũ
+### Scenario E — Source code changed, yet the Actuator graph stays stale
 
-**Triệu chứng:** Bạn đã sửa import, song endpoint vẫn trả dependency cũ.
+**Symptom:** You edited imports, yet the endpoint still returns the old dependency.
 
-**Cách đọc:** Kiểm tra đã build và restart **đúng phiên bản ứng dụng** chưa, có đang gọi nhầm cổng/environment không, và có còn tham chiếu ở nơi khác không. Actuator mô tả mô hình module của ứng dụng hiện chạy, không tự cập nhật theo file đang sửa trong IDE.
+**How to read it:** Check whether you built and restarted the **right application version**, whether you are hitting the wrong port/environment, and whether references remain elsewhere. Actuator describes the module model of the currently running application, and does not auto-update from uncompiled edits in your IDE.
 
-## 9. Bài thực hành: nhận diện và kiểm soát DEFAULT
+## 9. Practice Exercise: Identifying and Controlling `DEFAULT`
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- `catalog` công bố `ProductId` tại `com.acme.shop.catalog.ProductId`.
-- `cart` có record `CartLine(ProductId productId, int quantity)`.
-- `checkout` inject bean `CatalogService` để lấy thông tin sản phẩm.
-- `recommendation` lắng nghe `ProductPublished` do `catalog` phát.
+- `catalog` exposes `ProductId` at `com.acme.shop.catalog.ProductId`.
+- `cart` has record `CartLine(ProductId productId, int quantity)`.
+- `checkout` injects the `CatalogService` bean to retrieve product details.
+- `recommendation` listens to `ProductPublished` emitted by `catalog`.
 
-### Yêu cầu
+### Tasks
 
-1. Vẽ chiều phụ thuộc của `cart`, `checkout` và `recommendation` đến `catalog`.
-2. Xác định kiểu quan hệ được kỳ vọng cho từng trường hợp.
-3. Thêm `@ApplicationModule(allowedDependencies = "catalog")` vào module `cart` và dự đoán `verify()` sẽ thế nào nếu `cart` còn tham chiếu `pricing.DiscountCode`.
-4. Đề xuất cách đặt `ProductId` trong named interface `catalog::api` nếu không muốn dùng root package làm API.
-5. Giải thích vì sao số cạnh `DEFAULT` không thể dùng làm chỉ số tải hoặc độ trễ hệ thống.
+1. Draw the dependency directions from `cart`, `checkout`, and `recommendation` to `catalog`.
+2. Identify the expected relationship type for each case.
+3. Add `@ApplicationModule(allowedDependencies = "catalog")` to the `cart` module and predict what `verify()` will do if `cart` also references `pricing.DiscountCode`.
+4. Propose how to place `ProductId` in a `catalog::api` named interface if you do not want to use the root package as the API.
+5. Explain why the count of `DEFAULT` edges cannot serve as a system load or latency metric.
 
-### Gợi ý lời giải
+### Suggested solution
 
 ```mermaid
 flowchart LR
@@ -469,29 +469,29 @@ flowchart LR
     Recommendation["recommendation"] -->|"EVENT_LISTENER: ProductPublished"| Catalog
 ```
 
-- `cart → catalog` dự kiến là `DEFAULT` nếu chỉ dùng value object `ProductId`.
-- `checkout → catalog` có `USES_COMPONENT` do inject `CatalogService`.
-- `recommendation → catalog` có `EVENT_LISTENER` vì listener phụ thuộc vào kiểu event của `catalog`.
-- Nếu `cart` chỉ được phép phụ thuộc `catalog`, tham chiếu `pricing.DiscountCode` có thể khiến `verify()` báo vi phạm allowed dependencies.
-- Đặt kiểu trong `catalog.api` và khai báo `@NamedInterface("api")`, rồi giới hạn `allowedDependencies = "catalog::api"` là một cách công bố contract rõ ràng.
-- Module graph là quan hệ **tĩnh**. Để đo tải và thời gian thực thi, phải thu thập metrics/traces đúng điểm đo.
+- `cart → catalog` is expected to be `DEFAULT` if only the `ProductId` value object is used.
+- `checkout → catalog` has `USES_COMPONENT` due to injecting `CatalogService`.
+- `recommendation → catalog` has `EVENT_LISTENER` because the listener depends on `catalog`'s event type.
+- If `cart` is only allowed to depend on `catalog`, referencing `pricing.DiscountCode` may cause `verify()` to report an allowed-dependencies violation.
+- Placing the type in `catalog.api`, declaring `@NamedInterface("api")`, and restricting `allowedDependencies = "catalog::api"` is one way to expose an explicit contract.
+- A module graph represents **static** relationships. To measure load and execution time, collect metrics/traces at appropriate instrumentation points.
 
-## 10. Ghi nhớ và lỗi hiểu nhầm cần tránh
+## 10. Takeaways and Pitfalls to Avoid
 
-| Hiểu nhầm | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “DEFAULT nghĩa là không có dependency.” | **Sai.** Đây là một loại dependency: tham chiếu kiểu dữ liệu Java thông thường. |
-| “DEFAULT là một lời gọi service mặc định.” | **Sai.** Lời gọi tới Spring bean được mô tả bằng quan hệ chuyên biệt `USES_COMPONENT` khi được nhận diện. |
-| “Có DEFAULT thì phải thấy span ở trace.” | **Sai.** Truy vết runtime không tương đương dependency tĩnh. |
-| “DEFAULT luôn là lỗi thiết kế.” | **Sai.** Dùng type public API là hợp lệ khi không vi phạm quy tắc module. |
-| “Cho Java biên dịch là đủ để cho phép phụ thuộc.” | **Sai.** Spring Modulith kiểm tra ranh giới API, vòng phụ thuộc và chính sách `allowedDependencies`. |
-| “Chiều mũi tên là chiều event chạy.” | **Sai.** Module graph chỉ chiều code phụ thuộc; chiều event runtime có thể ngược lại. |
+| “`DEFAULT` means no dependency.” | **False.** It is a dependency type: an ordinary Java data-type reference. |
+| “`DEFAULT` is a default service call.” | **False.** Calls to Spring beans are represented by the specialized `USES_COMPONENT` relationship when detected. |
+| “Having `DEFAULT` means a span must appear in traces.” | **False.** Runtime tracing is not equivalent to a static dependency. |
+| “`DEFAULT` is always a design flaw.” | **False.** Using public API types is valid when module rules are not violated. |
+| “Java compiling is enough to allow the dependency.” | **False.** Spring Modulith checks API boundaries, dependency cycles, and `allowedDependencies` policies. |
+| “The arrow direction is the direction events travel.” | **False.** The module graph shows code dependency direction; runtime event direction can be the opposite. |
 
-Như vậy, **`DEFAULT` là dấu hiệu module đang dùng kiểu dữ liệu do module khác sở hữu**. Hãy dùng nó để phát hiện coupling, kiểm tra tính ổn định của API và làm rõ ranh giới module. Khi đánh giá vận hành, bổ sung Modulith Actuator, module spans, event metrics và context propagation theo đúng câu hỏi cần trả lời; không suy luận hoạt động runtime chỉ từ một nhãn dependency tĩnh.
+Thus, **`DEFAULT` indicates that a module uses a data type owned by another module**. Use it to spot coupling, evaluate API stability, and clarify module boundaries. When assessing runtime operations, combine Modulith Actuator, module spans, event metrics, and context propagation according to the specific question being asked; never infer runtime behavior solely from a static dependency label.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Modulith – Production-ready Features, Application Module Actuator](https://docs.spring.io/spring-modulith/reference/production-ready.html): định nghĩa `DEFAULT` là *simple type dependency*, định dạng `dependencies[].types[]`.
-2. [Spring Modulith – DependencyType API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html): các hằng `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER`, `ENTITY`.
+1. [Spring Modulith – Production-ready Features, Application Module Actuator](https://docs.spring.io/spring-modulith/reference/production-ready.html): definition of `DEFAULT` as *simple type dependency*, `dependencies[].types[]` format.
+2. [Spring Modulith – DependencyType API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html): constants `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER`, `ENTITY`.
 3. [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module API/internal, named interfaces, `allowedDependencies`.
-4. [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và quy tắc kiểm chứng.
+4. [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and verification rules.

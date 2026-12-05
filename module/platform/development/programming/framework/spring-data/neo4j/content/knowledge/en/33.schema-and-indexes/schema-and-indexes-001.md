@@ -1,23 +1,23 @@
-# Vì sao đồ thị linh hoạt vẫn cần schema và ràng buộc?
+# Why Does a Flexible Graph Still Need a Schema and Constraints?
 
-Neo4j thường được mô tả là cơ sở dữ liệu đồ thị linh hoạt hoặc schemaless. Một node có thể có các property khác với node khác cùng label; một relationship có thể mang property riêng; ứng dụng có thể thêm label hoặc loại quan hệ mới mà không phải thay đổi cấu trúc bảng theo cách của cơ sở dữ liệu quan hệ.
+Neo4j is often described as a flexible or schemaless graph database. One node can have different properties from another node with the same label; a relationship can carry its own properties; an application can add new labels or relationship types without having to alter table structures the way a relational database requires.
 
-Tuy nhiên, **linh hoạt không có nghĩa là không cần quy tắc dữ liệu**. Một hệ thống thực tế vẫn cần xác định node nào đại diện cho loại thực thể nào, property nào là định danh nghiệp vụ, giá trị nào bắt buộc, quan hệ nào cần được giữ nhất quán và truy vấn nào phải chạy hiệu quả khi graph tăng trưởng. Schema, constraint và index giải quyết những nhu cầu khác nhau đó.
+However, **flexibility does not mean no data rules are needed**. A real-world system still needs to define which nodes represent which entity types, which properties serve as business identifiers, which values are required, which relationships must remain consistent, and which queries must run efficiently as the graph grows. Schemas, constraints, and indexes address those different needs.
 
-Trong Spring Data Neo4j (SDN), entity mapping mô tả cách Java object tương ứng với node và relationship. Cơ sở dữ liệu Neo4j vẫn cần constraint để bảo vệ tính toàn vẹn và index để tìm dữ liệu hiệu quả. SDN hiện đại không tự tạo index hoặc constraint chỉ từ các annotation entity; nhóm schema cần được quản lý bằng Cypher và quy trình migration có kiểm soát.
+In Spring Data Neo4j (SDN), entity mapping describes how Java objects correspond to nodes and relationships. The Neo4j database still needs constraints to protect integrity and indexes to find data efficiently. Modern SDN does not automatically create indexes or constraints solely from entity annotations; schema objects must be managed with Cypher and a controlled migration workflow.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt schema linh hoạt của property graph với các quy ước miền của ứng dụng.
-- Giải thích vai trò riêng của entity mapping, constraint và index.
-- Chọn uniqueness, existence, type hoặc key constraint cho từng quy tắc dữ liệu.
-- Tạo và kiểm tra index phù hợp với mẫu truy vấn.
-- Hiểu vì sao SDN mapping annotation không thay thế schema của Neo4j.
-- Quản lý constraint và index bằng migration, kiểm tra dữ liệu hiện có và theo dõi trạng thái index.
+- Distinguish the flexible schema of a property graph from application domain conventions.
+- Explain the distinct roles of entity mapping, constraints, and indexes.
+- Choose uniqueness, existence, type, or key constraints for each data rule.
+- Create and verify indexes tailored to query patterns.
+- Understand why SDN mapping annotations do not replace Neo4j's schema.
+- Manage constraints and indexes through migrations, inspect existing data, and monitor index states.
 
-## 1. Đồ thị linh hoạt có nghĩa là gì?
+## 1. What Does a Flexible Graph Mean?
 
-Neo4j lưu dữ liệu dưới dạng node, relationship và property:
+Neo4j stores data as nodes, relationships, and properties:
 
 ~~~mermaid
 flowchart LR
@@ -28,15 +28,15 @@ flowchart LR
     I --- S["sku, title, price"]
 ~~~
 
-Một số đặc điểm của mô hình property graph:
+Some characteristics of the property graph model:
 
-- Node có thể có một hoặc nhiều label.
-- Relationship có kiểu và hướng; nó nối hai node và có thể mang property.
-- Property không bắt buộc phải xuất hiện trên mọi node cùng label.
-- Hai node cùng label có thể có tập property khác nhau.
-- Có thể mở rộng graph bằng label, relationship type hoặc property mới mà không cần khai báo trước một bộ cột cố định.
+- A node can have one or more labels.
+- A relationship has a type and direction; it connects two nodes and can carry properties.
+- Properties are not required to appear on every node with the same label.
+- Two nodes with the same label can have different sets of properties.
+- The graph can be extended with new labels, relationship types, or properties without declaring a fixed set of columns in advance.
 
-Ví dụ, hai node `Person` có thể có dữ liệu:
+For example, two `Person` nodes can hold this data:
 
 ~~~cypher
 CREATE
@@ -53,65 +53,65 @@ CREATE
     })
 ~~~
 
-Neo4j cho phép cả hai node cùng label `Person` dù node thứ nhất không có `city`, còn node thứ hai không có `email`. Sự linh hoạt này hữu ích khi dữ liệu đến từ nhiều nguồn hoặc mô hình miền thay đổi theo thời gian.
+Neo4j allows both nodes to share the `Person` label even though the first node has no `city` and the second node has no `email`. This flexibility is useful when data arrives from multiple sources or when the domain model evolves over time.
 
-Nhưng nếu `personCode` là mã định danh nghiệp vụ, hai node `Person` không được phép có cùng mã. Nếu ứng dụng luôn cần email để gửi thông báo, việc thiếu email cũng phải được kiểm soát. Đó là lúc constraint trở nên cần thiết.
+However, if `personCode` is a business identifier, two `Person` nodes must not be allowed to have the same code. If the application always needs an email address to send notifications, missing emails must also be prevented. That is when constraints become necessary.
 
-## 2. Bốn lớp quy tắc thường bị nhầm lẫn
+## 2. Four Layers of Rules That Are Often Confused
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to answer | Example |
 |---|---|---|
-| Mô hình miền | Ứng dụng có những loại thực thể và quan hệ nào? | Person, Order, Product, PLACED, CONTAINS |
-| Entity mapping của SDN | Java object được ánh xạ thành node/relationship ra sao? | `@Node`, `@Relationship`, `@Property`, `@Id` |
-| Constraint của Neo4j | Dữ liệu nào được phép tồn tại? | `Person.personCode` phải duy nhất |
-| Index của Neo4j | Cần tìm dữ liệu bằng đường truy cập nào? | Index cho `Person.personCode` hoặc `Product.sku` |
+| Domain model | What entity types and relationships does the application have? | Person, Order, Product, PLACED, CONTAINS |
+| SDN entity mapping | How are Java objects mapped to nodes/relationships? | `@Node`, `@Relationship`, `@Property`, `@Id` |
+| Neo4j constraints | What data is allowed to exist? | `Person.personCode` must be unique |
+| Neo4j indexes | Which access paths are needed to find data? | Index on `Person.personCode` or `Product.sku` |
 
-Các lớp này bổ sung cho nhau. `@Node("Person")` cho SDN biết label cần ánh xạ; nó không tự yêu cầu mọi node `Person` phải có `email`. `@Id` xác định định danh persistence của entity; nó không tự tạo uniqueness constraint trên một mã nghiệp vụ như `personCode`.
+These layers complement one another. `@Node("Person")` tells SDN which label to map; it does not require every `Person` node to have an `email`. `@Id` identifies the persistence identity of an entity; it does not create a uniqueness constraint on a business code such as `personCode`.
 
-Một thiết kế thường có:
+A typical design includes:
 
-- Mô hình Java mô tả các property và relationship mà ứng dụng sử dụng.
-- Constraint bảo vệ quy tắc quan trọng ngay tại database, kể cả khi dữ liệu được ghi bởi Cypher, import job hoặc ứng dụng khác.
-- Index giúp Cypher tìm các ứng viên nhanh hơn khi truy vấn phù hợp.
+- A Java model describing the properties and relationships the application uses.
+- Constraints protecting critical rules right at the database level, even when data is written by Cypher, import jobs, or other applications.
+- Indexes helping Cypher locate candidates faster when queries match.
 
-## 3. Vì sao vẫn cần schema và constraint?
+## 3. Why Are Schemas and Constraints Still Needed?
 
-### Bảo vệ định danh và tránh dữ liệu trùng
+### Protecting Identity and Preventing Duplicate Data
 
-Giả sử `personCode` là mã duy nhất của một người. Nếu chỉ kiểm tra bằng Java trước khi tạo node, hai request đồng thời vẫn có thể cùng đọc thấy chưa tồn tại rồi cùng tạo một node. Constraint duy nhất được kiểm tra tại database sẽ ngăn hai transaction ghi cùng giá trị.
+Suppose `personCode` is a person's unique code. If you only check in Java before creating a node, two concurrent requests can still both read that it does not exist yet and both create a node. A uniqueness constraint enforced at the database level prevents two transactions from writing the same value.
 
-### Bảo đảm dữ liệu bắt buộc
+### Ensuring Required Data
 
-Một node `Order` cần `orderCode` và `createdAt` để các nghiệp vụ khác có thể tham chiếu. Nếu thiếu property, lỗi có thể chỉ xuất hiện ở một truy vấn hoặc báo cáo chạy sau đó. Existence constraint phát hiện vấn đề ngay khi dữ liệu được ghi.
+An `Order` node needs `orderCode` and `createdAt` so other business operations can reference it. If a property is missing, an error might only surface later in a downstream query or report. An existence constraint catches the issue as soon as the data is written.
 
-### Giữ kiểu dữ liệu nhất quán
+### Keeping Data Types Consistent
 
-Property `price` được kỳ vọng là số. Nếu một luồng import vô tình ghi chuỗi "100" trong khi luồng khác ghi số 100, truy vấn so sánh, tính toán và lập kế hoạch có thể cho kết quả khó đoán. Property type constraint có thể giới hạn kiểu dữ liệu được phép.
+The `price` property is expected to be numeric. If one import pipeline accidentally writes the string `"100"` while another writes the number `100`, comparisons, calculations, and query planning can produce unpredictable results. A property type constraint can restrict the allowed data type.
 
-### Tạo hợp đồng giữa nhiều writer
+### Creating a Contract Across Multiple Writers
 
-Một graph có thể được ghi bởi nhiều service, batch import, công cụ quản trị hoặc Cypher trực tiếp. Quy tắc chỉ nằm trong một service không thể bảo vệ dữ liệu trước các writer khác. Constraint được thực thi tại Neo4j và trở thành hợp đồng dùng chung.
+A graph may be written to by multiple services, batch imports, admin tools, or direct Cypher scripts. Rules living inside only one service cannot protect the data from other writers. Constraints are enforced inside Neo4j and act as a shared contract.
 
-### Hỗ trợ hiệu năng khi graph tăng trưởng
+### Supporting Performance as the Graph Grows
 
-Không có index phù hợp, Neo4j có thể phải duyệt nhiều node để tìm điểm bắt đầu cho truy vấn. Khi số node tăng, chi phí lọc có thể tăng theo. Index giúp planner tìm các ứng viên nhanh hơn; constraint uniqueness cũng có index hỗ trợ để kiểm tra trùng lặp hiệu quả.
+Without a suitable index, Neo4j may have to scan many nodes to find starting points for a query. As node counts grow, filtering costs can rise accordingly. Indexes help the planner find candidates faster; uniqueness constraints also have backing indexes to check for duplicates efficiently.
 
-## 4. Các loại constraint trong Neo4j
+## 4. Constraint Types in Neo4j
 
-Neo4j hỗ trợ constraint cho node theo label và relationship theo type. Các constraint phổ biến:
+Neo4j supports constraints for nodes by label and for relationships by type. Common constraints include:
 
-| Loại constraint | Bảo đảm | Lưu ý |
+| Constraint type | Guarantee | Notes |
 |---|---|---|
-| Property uniqueness | Giá trị property hoặc tổ hợp property không bị trùng | Không bắt buộc property phải tồn tại |
-| Property existence | Property phải có mặt | Neo4j Enterprise Edition |
-| Property type | Property phải có kiểu được khai báo | Neo4j Enterprise Edition |
-| Key | Property phải tồn tại và giá trị phải duy nhất | Neo4j Enterprise Edition |
+| Property uniqueness | Property value or combination of properties is not duplicated | Does not require the property to exist |
+| Property existence | Property must be present | Neo4j Enterprise Edition |
+| Property type | Property must have the declared type | Neo4j Enterprise Edition |
+| Key | Property must exist and its value must be unique | Neo4j Enterprise Edition |
 
-Constraint áp dụng cho các node có label hoặc relationship có type được chỉ định. Một constraint `Person` không tự áp dụng cho node chỉ có label `Customer`, trừ khi node đó cũng có label `Person`.
+Constraints apply to nodes that have the specified label or relationships that have the specified type. A `Person` constraint does not automatically apply to a node that only has the `Customer` label, unless that node also carries the `Person` label.
 
-### Uniqueness constraint
+### Uniqueness Constraint
 
-Ví dụ yêu cầu mọi node `Person` có `personCode` không trùng nhau:
+Example requiring every `Person` node to have a non-duplicate `personCode`:
 
 ~~~cypher
 CREATE CONSTRAINT person_code_unique IF NOT EXISTS
@@ -119,7 +119,7 @@ FOR (p:Person)
 REQUIRE p.personCode IS UNIQUE
 ~~~
 
-Với relationship, có thể bảo đảm một property duy nhất theo relationship type:
+For relationships, you can guarantee a unique property per relationship type:
 
 ~~~cypher
 CREATE CONSTRAINT membership_code_unique IF NOT EXISTS
@@ -127,7 +127,7 @@ FOR ()-[r:MEMBER_OF]-()
 REQUIRE r.membershipCode IS UNIQUE
 ~~~
 
-Có thể tạo composite uniqueness constraint trên nhiều property:
+You can create a composite uniqueness constraint across multiple properties:
 
 ~~~cypher
 CREATE CONSTRAINT person_tenant_code_unique IF NOT EXISTS
@@ -135,13 +135,13 @@ FOR (p:Person)
 REQUIRE (p.tenantId, p.personCode) IS UNIQUE
 ~~~
 
-Quy tắc trên chỉ yêu cầu tổ hợp `tenantId` và `personCode` duy nhất trong các node `Person` có đủ các property đó.
+The rule above only requires the combination of `tenantId` and `personCode` to be unique among `Person` nodes that have all of those properties.
 
-**Điểm dễ nhầm:** uniqueness constraint không bắt buộc mọi node phải có property. Node `Person` không có `personCode` không bị vi phạm uniqueness constraint này. Nếu cần property luôn có mặt, hãy dùng existence constraint hoặc key constraint khi edition hỗ trợ.
+**Common pitfall:** a uniqueness constraint does not require every node to have the property. A `Person` node without `personCode` does not violate this uniqueness constraint. If the property must always be present, use an existence constraint or a key constraint when your edition supports it.
 
-### Existence constraint
+### Existence Constraint
 
-Existence constraint bảo đảm property luôn tồn tại trên node hoặc relationship thuộc label/type được chọn:
+An existence constraint ensures a property is always present on nodes or relationships of the chosen label/type:
 
 ~~~cypher
 CREATE CONSTRAINT order_code_required IF NOT EXISTS
@@ -149,7 +149,7 @@ FOR (o:Order)
 REQUIRE o.orderCode IS NOT NULL
 ~~~
 
-Hoặc bắt buộc relationship `CONTAINS` có property `quantity`:
+Or require a `CONTAINS` relationship to have the `quantity` property:
 
 ~~~cypher
 CREATE CONSTRAINT contains_quantity_required IF NOT EXISTS
@@ -157,11 +157,11 @@ FOR ()-[r:CONTAINS]-()
 REQUIRE r.quantity IS NOT NULL
 ~~~
 
-Property existence constraint chỉ khả dụng trên Neo4j Enterprise Edition. Nếu dùng Community Edition, cần kiểm tra và xác thực ở tầng ứng dụng hoặc quy trình ghi dữ liệu.
+Property existence constraints are only available in Neo4j Enterprise Edition. If you are using Community Edition, you must validate and enforce this in the application layer or data-writing pipeline.
 
-### Property type constraint
+### Property Type Constraint
 
-Type constraint giới hạn kiểu property:
+A type constraint restricts the property's data type:
 
 ~~~cypher
 CREATE CONSTRAINT product_price_type IF NOT EXISTS
@@ -169,13 +169,13 @@ FOR (p:Product)
 REQUIRE p.price IS :: FLOAT
 ~~~
 
-Ví dụ trên yêu cầu `price` là giá trị kiểu FLOAT. Tùy mô hình, có thể chọn `INTEGER`, `STRING`, `DATE`, `LOCAL DATETIME`, `POINT` và các kiểu Neo4j hỗ trợ khác. Type constraint cũng thuộc Neo4j Enterprise Edition.
+The example above requires `price` to be a `FLOAT` value. Depending on your model, you can choose `INTEGER`, `STRING`, `DATE`, `LOCAL DATETIME`, `POINT`, and other Neo4j-supported types. Type constraints are also an Neo4j Enterprise Edition feature.
 
-Khi dùng tiền tệ, cần quyết định rõ cách biểu diễn. Ví dụ lưu giá theo số nguyên đơn vị nhỏ nhất (như cents) giúp tránh sai số dấu phẩy động; khi đó type constraint có thể là `INTEGER`.
+When working with currency, decide clearly how it will be represented. For example, storing prices as integers in the smallest currency unit (such as cents) avoids floating-point precision errors; in that case, the type constraint can be `INTEGER`.
 
-### Key constraint
+### Key Constraint
 
-Key constraint kết hợp hai điều kiện: property phải tồn tại và giá trị phải duy nhất:
+A key constraint combines two conditions: the property must exist and its value must be unique:
 
 ~~~cypher
 CREATE CONSTRAINT person_code_key IF NOT EXISTS
@@ -183,7 +183,7 @@ FOR (p:Person)
 REQUIRE p.personCode IS NODE KEY
 ~~~
 
-Với composite key:
+With a composite key:
 
 ~~~cypher
 CREATE CONSTRAINT person_tenant_code_key IF NOT EXISTS
@@ -191,18 +191,18 @@ FOR (p:Person)
 REQUIRE (p.tenantId, p.personCode) IS NODE KEY
 ~~~
 
-Key constraint phù hợp khi tổ hợp property vừa là định danh nghiệp vụ vừa bắt buộc phải có. Nó chỉ khả dụng trên Neo4j Enterprise Edition.
+A key constraint is appropriate when a property or combination of properties is both a business identifier and required. It is only available in Neo4j Enterprise Edition.
 
-## 5. Constraint không thay thế index, và index không thay thế constraint
+## 5. Constraints Do Not Replace Indexes, and Indexes Do Not Replace Constraints
 
-Constraint và index có mục đích khác nhau:
+Constraints and indexes serve different purposes:
 
-- Constraint xác định dữ liệu nào được phép ghi.
-- Index cung cấp đường truy cập để tìm dữ liệu nhanh hơn.
-- Uniqueness và key constraint được hỗ trợ bởi range index. Khi xóa constraint, index backing của nó cũng bị xóa.
-- Một index thông thường không bảo đảm dữ liệu duy nhất.
+- Constraints define what data is allowed to be written.
+- Indexes provide access paths to look up data faster.
+- Uniqueness and key constraints are backed by a range index. Dropping the constraint also drops its backing index.
+- A regular index does not guarantee data uniqueness.
 
-Ví dụ, nếu truy vấn thường xuyên tìm sản phẩm theo `sku`, có thể tạo uniqueness constraint:
+For example, if queries frequently look up products by `sku`, you can create a uniqueness constraint:
 
 ~~~cypher
 CREATE CONSTRAINT product_sku_unique IF NOT EXISTS
@@ -210,9 +210,9 @@ FOR (p:Product)
 REQUIRE p.sku IS UNIQUE
 ~~~
 
-Constraint này vừa bảo đảm `sku` không trùng, vừa có range index backing để hỗ trợ lookup. Không tạo thêm range index giống hệt trên cùng label và property; Neo4j không cho tạo index xung đột với backing index của constraint.
+This constraint both prevents duplicate `sku` values and provides a backing range index to support lookups. Do not create another identical range index on the same label and property; Neo4j does not allow creating an index that conflicts with a constraint's backing index.
 
-Nếu truy vấn lọc theo `city` nhưng `city` không cần duy nhất, dùng index:
+If queries filter by `city` but `city` does not need to be unique, use an index:
 
 ~~~cypher
 CREATE INDEX person_city IF NOT EXISTS
@@ -220,27 +220,27 @@ FOR (p:Person)
 ON (p.city)
 ~~~
 
-Index này không ngăn hai người cùng sống ở một thành phố; nó chỉ giúp các truy vấn phù hợp tìm node theo `city` hiệu quả hơn.
+This index does not prevent two people from living in the same city; it simply helps matching queries locate nodes by `city` more efficiently.
 
-## 6. Các loại index và trường hợp sử dụng
+## 6. Index Types and Use Cases
 
-Neo4j chia index thành hai nhóm lớn:
+Neo4j divides indexes into two broad groups:
 
-- **Performance indexes** được Cypher planner tự động cân nhắc khi truy vấn có predicate phù hợp.
-- **Search indexes** được gọi tường minh để tìm và xếp hạng kết quả.
+- **Performance indexes** are automatically considered by the Cypher planner when a query has matching predicates.
+- **Search indexes** are invoked explicitly to search and rank results.
 
-| Index | Công dụng điển hình | Cách dùng |
+| Index | Typical use case | How it is used |
 |---|---|---|
-| Range | Equality, range, prefix và nhiều predicate phổ biến; hỗ trợ composite | Planner tự chọn |
-| Text | Predicate chuỗi như `CONTAINS`, `ENDS WITH`, `STARTS WITH` | Planner tự chọn khi phù hợp |
-| Point | Truy vấn không gian với property kiểu POINT | Planner tự chọn khi phù hợp |
-| Token lookup | Tìm theo label của node hoặc relationship type | Thường được tạo sẵn trong database |
-| Full-text | Tìm từ khóa qua analyzer, nhiều property hoặc label/type | Gọi search index tường minh |
-| Vector | Tìm các vector tương tự về ngữ nghĩa hoặc khoảng cách | Gọi vector index tường minh |
+| Range | Equality, range, prefix, and many common predicates; supports composite | Automatically chosen by planner |
+| Text | String predicates such as `CONTAINS`, `ENDS WITH`, `STARTS WITH` | Automatically chosen by planner when appropriate |
+| Point | Spatial queries on `POINT` properties | Automatically chosen by planner when appropriate |
+| Token lookup | Lookup by node label or relationship type | Usually pre-created in the database |
+| Full-text | Keyword search through analyzers across multiple properties or labels/types | Explicitly call search index |
+| Vector | Finding vectors similar in semantics or distance | Explicitly call vector index |
 
-### Range index cho lookup và điều kiện phổ biến
+### Range Index for Lookups and Common Predicates
 
-Range index là loại index mặc định nếu không chỉ định loại khi tạo:
+A range index is the default index type if no type is specified on creation:
 
 ~~~cypher
 CREATE INDEX person_city_name IF NOT EXISTS
@@ -248,11 +248,11 @@ FOR (p:Person)
 ON (p.city, p.name)
 ~~~
 
-Composite range index có thể hữu ích khi truy vấn thường lọc theo cùng tổ hợp property. Thứ tự property trong index và hình dạng predicate ảnh hưởng khả năng planner tận dụng index. Hãy kiểm tra bằng `EXPLAIN` hoặc `PROFILE` thay vì tạo index theo cảm tính.
+Composite range indexes can be useful when queries frequently filter on the same combination of properties. Property order in the index and predicate shape affect whether the planner can leverage the index. Always verify with `EXPLAIN` or `PROFILE` rather than creating indexes by guesswork.
 
-### Text index cho tìm kiếm chuỗi
+### Text Index for String Search
 
-Ví dụ:
+Example:
 
 ~~~cypher
 CREATE TEXT INDEX person_name_text IF NOT EXISTS
@@ -260,11 +260,11 @@ FOR (p:Person)
 ON (p.name)
 ~~~
 
-Text index hỗ trợ predicate chuỗi như `STARTS WITH`, `ENDS WITH` và `CONTAINS`. Nếu đồng thời có range index trên cùng property, planner có thể chọn text index cho các predicate chuỗi phù hợp và range index cho các điều kiện khác.
+Text indexes support string predicates such as `STARTS WITH`, `ENDS WITH`, and `CONTAINS`. If a range index also exists on the same property, the planner can choose the text index for matching string predicates and the range index for other conditions.
 
-### Point index cho dữ liệu vị trí
+### Point Index for Location Data
 
-Nếu node `Place` có property `location` kiểu POINT, point index có thể hỗ trợ truy vấn không gian:
+If `Place` nodes have a `location` property of type `POINT`, a point index can support spatial queries:
 
 ~~~cypher
 CREATE POINT INDEX place_location IF NOT EXISTS
@@ -272,11 +272,11 @@ FOR (p:Place)
 ON (p.location)
 ~~~
 
-Điều này hữu ích với tìm kiếm địa điểm theo khoảng cách hoặc vùng địa lý. Hãy bảo đảm ứng dụng lưu point với hệ tọa độ và đơn vị phù hợp.
+This is useful for searching places by distance or geographic bounding area. Make sure the application stores points using the appropriate coordinate reference system and units.
 
-### Full-text index cho tìm kiếm từ khóa
+### Full-Text Index for Keyword Search
 
-Full-text index phù hợp khi cần tìm các từ trong nhiều property văn bản:
+A full-text index is suitable when you need to search for words across multiple text properties:
 
 ~~~cypher
 CREATE FULLTEXT INDEX person_text_search IF NOT EXISTS
@@ -284,11 +284,11 @@ FOR (p:Person)
 ON EACH [p.name, p.bio]
 ~~~
 
-Full-text index sử dụng analyzer để tách và xử lý từ. Khác với range/text index, nó không tự được planner chọn chỉ vì truy vấn có `WHERE p.bio CONTAINS ...`; ứng dụng cần gọi search index bằng cơ chế tìm kiếm tương ứng.
+Full-text indexes use analyzers to tokenize and process terms. Unlike range/text indexes, they are not automatically selected by the planner just because a query contains `WHERE p.bio CONTAINS ...`; the application must query the search index using the corresponding search mechanism.
 
-### Vector index cho tìm kiếm tương đồng
+### Vector Index for Similarity Search
 
-Nếu ứng dụng lưu embedding cho node `Article`, vector index có thể tìm nội dung gần nhau theo vector:
+If the application stores embeddings on `Article` nodes, a vector index can find content that is close in vector space:
 
 ~~~cypher
 CREATE VECTOR INDEX article_embedding IF NOT EXISTS
@@ -302,11 +302,11 @@ OPTIONS {
 }
 ~~~
 
-Kích thước vector phải khớp với embedding model mà ứng dụng sử dụng. Vector index là search index; truy vấn phải gọi index theo API Cypher phù hợp với phiên bản Neo4j. Cú pháp và khả năng vector index thay đổi theo phiên bản, vì vậy cần đối chiếu Cypher Manual của phiên bản triển khai.
+The vector dimensions must match the embedding model used by the application. A vector index is a search index; queries must invoke the index via the Cypher API appropriate for your Neo4j version. Vector index syntax and capabilities vary across versions, so check the Cypher Manual for your deployed version.
 
-## 7. SDN mapping không tự quản lý schema database
+## 7. SDN Mapping Does Not Automatically Manage the Database Schema
 
-SDN sử dụng annotation để ánh xạ Java object:
+SDN uses annotations to map Java objects:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -326,29 +326,29 @@ public class Person {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `@Node("Person")` xác định label dùng cho mapping.
-- `@Id` đánh dấu property định danh mà SDN dùng để nhận diện entity.
-- `@GeneratedValue` yêu cầu SDN dùng cơ chế tạo ID được cấu hình.
-- `personCode`, `email` và `city` là property được ánh xạ.
+- `@Node("Person")` specifies the label used for mapping.
+- `@Id` marks the identifier property that SDN uses to identify the entity.
+- `@GeneratedValue` instructs SDN to use the configured ID generation strategy.
+- `personCode`, `email`, and `city` are mapped properties.
 
-Các annotation này không tự tạo uniqueness, existence hoặc type constraint trên Neo4j. Đặc biệt, ID nội bộ do database/SDN quản lý không nên được dùng thay cho mã nghiệp vụ ổn định. Nếu `personCode` là mã mà các hệ thống khác tham chiếu, hãy tạo constraint trên property đó.
+These annotations do not automatically create uniqueness, existence, or type constraints in Neo4j. In particular, an internal ID managed by the database/SDN should not be used as a substitute for a stable business code. If `personCode` is the code referenced by other systems, create a constraint on that property.
 
-### Các annotation index cũ đã bị loại bỏ
+### Legacy Index Annotations Have Been Removed
 
-Trong các phiên bản SDN cũ dựa trên Neo4j-OGM từng có `@Index`, `@CompositeIndex` và `@Required` để mô tả index hoặc constraint. Từ SDN 6, các annotation này đã bị loại bỏ và không có annotation thay thế trực tiếp.
+Older versions of SDN based on Neo4j-OGM used to provide `@Index`, `@CompositeIndex`, and `@Required` to declare indexes or constraints. Since SDN 6, those annotations have been removed and have no direct replacements.
 
-Lý do là schema database cần được quản lý riêng với object mapping. Quy trình tạo schema tự động từ entity có thể khó kiểm soát khi nhiều phiên bản ứng dụng chạy đồng thời, khi database có dữ liệu cũ hoặc khi môi trường production cần thay đổi theo từng bước.
+The reason is that the database schema should be managed separately from object mapping. Automatic schema generation from entities can be hard to control when multiple application versions run concurrently, when the database contains legacy data, or when production requires phased changes.
 
-Vì vậy, với SDN hiện đại:
+Therefore, with modern SDN:
 
-- Dùng `@Node`, `@Relationship`, `@Property` và `@Id` để mô tả mapping.
-- Dùng Cypher DDL hoặc công cụ migration để tạo constraint và index.
-- Lưu migration trong version control và triển khai theo pipeline.
-- Kiểm tra schema thực tế trong database thay vì giả định annotation đã tạo nó.
+- Use `@Node`, `@Relationship`, `@Property`, and `@Id` to describe object mapping.
+- Use Cypher DDL or a migration tool to create constraints and indexes.
+- Store migrations in version control and deploy them through your pipeline.
+- Inspect the actual schema in the database instead of assuming annotations created it.
 
-## 8. Ví dụ kết hợp SDN entity, repository và constraint
+## 8. Example Combining SDN Entity, Repository, and Constraints
 
 Entity:
 
@@ -379,37 +379,37 @@ public interface ProductRepository
 }
 ~~~
 
-Migration Cypher:
+Cypher migration:
 
 ~~~cypher
-// Mã nghiệp vụ không được trùng.
+// Business key must not be duplicated.
 CREATE CONSTRAINT product_sku_unique IF NOT EXISTS
 FOR (p:Product)
 REQUIRE p.sku IS UNIQUE;
 
-// Tìm kiếm theo category thường xuyên.
+// Frequently searched by category.
 CREATE INDEX product_category IF NOT EXISTS
 FOR (p:Product)
 ON (p.category);
 ~~~
 
-`findBySku()` được hỗ trợ bởi uniqueness constraint và range index backing. `findByCategory()` có thể tận dụng range index nếu predicate và kế hoạch truy vấn phù hợp. Repository method không tự tạo hai schema object này.
+`findBySku()` is supported by the uniqueness constraint and its backing range index. `findByCategory()` can leverage the range index when the predicate and query plan match. Repository methods do not automatically create these two schema objects.
 
-Nếu dùng Enterprise Edition và cần mọi sản phẩm có `sku`, `title` và `priceInCents`, có thể thêm existence/type constraint phù hợp. Nếu dùng Community Edition, cần thực hiện validation trong service và kiểm soát mọi đường ghi dữ liệu.
+If you are using Enterprise Edition and require every product to have `sku`, `title`, and `priceInCents`, you can add the appropriate existence/type constraints. If you are using Community Edition, you must perform validation in the service layer and control all write paths.
 
-## 9. Quản lý schema bằng migration
+## 9. Managing Schema with Migrations
 
-Schema cần được triển khai có phiên bản, giống như thay đổi cấu trúc của ứng dụng. Một quy trình an toàn thường gồm các bước:
+Schemas should be deployed with versioning, just like application structural changes. A safe workflow typically includes these steps:
 
-1. Xác định quy tắc nghiệp vụ và các truy vấn thực tế cần tối ưu.
-2. Kiểm tra graph hiện tại để tìm dữ liệu trùng, thiếu hoặc sai kiểu.
-3. Làm sạch dữ liệu hiện có.
-4. Tạo constraint và index bằng migration có tên rõ ràng.
-5. Kiểm tra schema sau migration và xác minh index đã ở trạng thái `ONLINE`.
-6. Triển khai code sử dụng quy tắc mới.
-7. Theo dõi lỗi constraint và kế hoạch truy vấn sau khi phát hành.
+1. Identify the business rules and the real queries that need optimization.
+2. Inspect the current graph for duplicate, missing, or mistyped data.
+3. Clean up existing data.
+4. Create constraints and indexes using clearly named migrations.
+5. Inspect the schema after migration and verify that indexes are in the `ONLINE` state.
+6. Deploy application code that relies on the new rules.
+7. Monitor constraint errors and query plans after release.
 
-Ví dụ trước khi tạo uniqueness constraint cho `Person.personCode`, tìm giá trị trùng:
+For example, before creating a uniqueness constraint on `Person.personCode`, search for duplicate values:
 
 ~~~cypher
 MATCH (p:Person)
@@ -420,7 +420,7 @@ RETURN code, size(people) AS occurrences
 ORDER BY occurrences DESC
 ~~~
 
-Tìm node thiếu property:
+Find nodes missing the property:
 
 ~~~cypher
 MATCH (p:Person)
@@ -428,97 +428,97 @@ WHERE p.personCode IS NULL
 RETURN p
 ~~~
 
-Chỉ tạo constraint sau khi dữ liệu vi phạm đã được xử lý. Neo4j cần kiểm tra dữ liệu hiện có khi tạo constraint; thao tác có thể thất bại nếu graph đã vi phạm quy tắc.
+Only create the constraint after violating data has been resolved. Neo4j must check existing data when creating a constraint; the operation can fail if the graph already violates the rule.
 
-### IF NOT EXISTS không thay thế kiểm tra migration
+### IF NOT EXISTS Does Not Replace Migration Verification
 
-`IF NOT EXISTS` giúp lệnh có thể chạy lại mà không báo lỗi khi cùng constraint hoặc index đã tồn tại. Tuy nhiên, nó không tự sửa constraint sai, không làm sạch dữ liệu trùng và không giải quyết xung đột với index hoặc constraint khác. Migration vẫn cần được theo dõi và xác minh kết quả.
+`IF NOT EXISTS` allows a statement to be re-run without throwing an error when the same constraint or index already exists. However, it does not automatically fix an incorrect constraint, clean up duplicate data, or resolve conflicts with other indexes or constraints. Migrations still need to be monitored and verified.
 
-### Kiểm tra constraint và index
+### Inspecting Constraints and Indexes
 
-Liệt kê constraint:
+List constraints:
 
 ~~~cypher
 SHOW CONSTRAINTS
 ~~~
 
-Liệt kê index:
+List indexes:
 
 ~~~cypher
 SHOW INDEXES
 ~~~
 
-`SHOW INDEXES` cung cấp `state` và `populationPercent`. Index mới tạo có thể ở trạng thái `POPULATING` trong khi database xây dựng dữ liệu index. Index chỉ dùng được khi trạng thái là `ONLINE`.
+`SHOW INDEXES` reports `state` and `populationPercent`. A newly created index may be in the `POPULATING` state while the database builds the index data. An index can only be used once its state is `ONLINE`.
 
-## 10. Chọn index theo truy vấn, không theo từng property một cách máy móc
+## 10. Choose Indexes by Queries, Not Mechanically per Property
 
-Index có chi phí lưu trữ và cập nhật. Mỗi index bổ sung làm database phải duy trì thêm dữ liệu khi node hoặc relationship thay đổi. Tạo quá nhiều index có thể làm tăng chi phí ghi và quản trị.
+Indexes have storage and update overhead. Every additional index requires the database to maintain extra data whenever nodes or relationships change. Creating too many indexes can increase write and maintenance costs.
 
-Quy trình chọn index:
+Process for selecting indexes:
 
-1. Liệt kê các truy vấn quan trọng theo tần suất và độ trễ.
-2. Xác định label/relationship type và predicate thường dùng để tìm điểm bắt đầu.
-3. Xem các property được lọc, sắp xếp hoặc kết hợp.
-4. Tạo index phù hợp với mẫu truy vấn.
-5. Dùng `EXPLAIN` để xem kế hoạch mà không thực thi truy vấn.
-6. Dùng `PROFILE` trên dữ liệu đại diện để đo operator, số row và database hits.
-7. Xác nhận index được planner sử dụng và truy vấn thực sự cải thiện.
+1. List critical queries by frequency and latency.
+2. Identify the labels/relationship types and predicates commonly used to find starting points.
+3. Review which properties are filtered, sorted, or combined.
+4. Create indexes that match those query patterns.
+5. Use `EXPLAIN` to inspect the plan without executing the query.
+6. Use `PROFILE` on representative data to measure operators, row counts, and database hits.
+7. Confirm that the planner uses the index and the query actually improves.
 
-Index giúp tìm điểm bắt đầu; nó không làm mọi traversal trở nên miễn phí. Nếu truy vấn bắt đầu từ một node có độ chọn lọc thấp rồi mở rộng ra hàng triệu relationship, cần xem lại mô hình, độ sâu traversal, filter và số kết quả trả về.
+Indexes help find starting points; they do not make every traversal free. If a query starts from a low-selectivity node and expands across millions of relationships, review the data model, traversal depth, filters, and number of returned results.
 
-## 11. Schema không chỉ là danh sách property
+## 11. A Schema Is More Than a Property List
 
-Một schema hữu ích còn thể hiện quy tắc quan hệ và cách ứng dụng sử dụng graph:
+A useful schema also expresses relationship rules and how the application uses the graph:
 
-- Label xác định nhóm node có cùng ý nghĩa nghiệp vụ.
-- Relationship type mô tả loại liên kết và hướng của nó.
-- Relationship property lưu dữ liệu thuộc về chính liên kết, chẳng hạn `quantity`, `role` hoặc `since`.
-- Constraint bảo vệ các property quan trọng của node và relationship.
-- Index hỗ trợ truy vấn theo label/type và property.
-- Quy ước đặt tên giúp các team hiểu graph và viết Cypher nhất quán.
+- Labels group nodes that share the same business meaning.
+- Relationship types describe the kind of connection and its direction.
+- Relationship properties store data belonging to the connection itself, such as `quantity`, `role`, or `since`.
+- Constraints protect key properties on nodes and relationships.
+- Indexes support queries by label/type and property.
+- Naming conventions help teams understand the graph and write consistent Cypher.
 
-Các constraint truyền thống của Neo4j tập trung vào property. Chúng không tự mô tả toàn bộ cấu trúc topology như cardinality hoặc mọi kiểu node được phép ở hai đầu một relationship. Những quy tắc đó có thể cần được kiểm tra ở tầng nghiệp vụ hoặc qua các tính năng schema nâng cao tùy phiên bản và edition.
+Traditional Neo4j constraints focus on properties. They do not automatically describe full topology rules such as cardinality or every allowed node type at both ends of a relationship. Those rules may need to be validated in the business layer or through advanced schema features depending on your version and edition.
 
-### Graph types trong các phiên bản Neo4j mới
+### Graph Types in Newer Neo4j Versions
 
-Từ Neo4j 2026.02, Cypher 25 trên Enterprise Edition có tính năng graph types để khai báo cấu trúc node, relationship, property và một số constraint trong một mô tả schema tổng thể. Đây là hướng tiếp cận rộng hơn các lệnh constraint riêng lẻ. Khả năng này phụ thuộc phiên bản và edition; các dự án dùng phiên bản cũ vẫn có thể quản lý schema bằng `CREATE CONSTRAINT` và `CREATE INDEX` như các ví dụ trong bài.
+Starting in Neo4j 2026.02, Cypher 25 on Enterprise Edition includes graph types to declare node structures, relationships, properties, and certain constraints within a unified schema definition. This is a broader approach than individual constraint statements. Availability depends on version and edition; projects on earlier versions can still manage schemas with `CREATE CONSTRAINT` and `CREATE INDEX` as shown in this lesson.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-**Cho rằng schemaless nghĩa là không cần quy tắc.** Graph linh hoạt nhưng vẫn cần định danh, dữ liệu bắt buộc, kiểu dữ liệu và quy tắc nghiệp vụ nhất quán.
+**Assuming schemaless means no rules are needed.** Graphs are flexible, yet they still need consistent identifiers, required fields, data types, and business rules.
 
-**Nhầm @Id với uniqueness constraint cho mã nghiệp vụ.** `@Id` là metadata định danh của SDN. Nếu hệ thống cần `personCode` hoặc `sku` duy nhất, hãy tạo constraint trên property nghiệp vụ đó.
+**Confusing @Id with a uniqueness constraint for a business key.** `@Id` is SDN identity metadata. If the system requires `personCode` or `sku` to be unique, create a constraint on that business property.
 
-**Dùng uniqueness constraint để bắt buộc property.** Uniqueness chỉ kiểm tra giá trị của các entity có property. Dùng existence hoặc key constraint nếu property phải luôn có mặt.
+**Using a uniqueness constraint to require a property.** Uniqueness only checks values on entities that have the property. Use an existence or key constraint if the property must always be present.
 
-**Cho rằng index bảo đảm dữ liệu duy nhất.** Index thường chỉ tăng tốc lookup. Muốn bảo đảm duy nhất, cần uniqueness hoặc key constraint.
+**Assuming an index guarantees unique data.** A regular index only speeds up lookups. To enforce uniqueness, you need a uniqueness or key constraint.
 
-**Cho rằng SDN tự tạo index từ @Index.** Các annotation `@Index`, `@CompositeIndex`, `@Required` thuộc thế hệ cũ và đã bị loại bỏ trong SDN 6+. Quản lý schema bằng migration Cypher.
+**Assuming SDN automatically creates indexes from @Index.** `@Index`, `@CompositeIndex`, and `@Required` belong to the legacy generation and were removed in SDN 6+. Manage schemas via Cypher migrations.
 
-**Tạo constraint khi dữ liệu cũ còn vi phạm.** Constraint có thể không tạo được nếu graph chứa giá trị trùng hoặc property bắt buộc đang thiếu. Hãy audit và làm sạch trước.
+**Creating a constraint while legacy data still violates it.** Constraint creation can fail if the graph contains duplicate values or missing required properties. Audit and clean up first.
 
-**Tạo index mà không kiểm tra query plan.** Index có thể không phù hợp predicate hoặc không được planner chọn. Dùng `EXPLAIN`, `PROFILE` và dữ liệu gần với production.
+**Creating indexes without checking the query plan.** An index might not match the predicate or might not be chosen by the planner. Use `EXPLAIN`, `PROFILE`, and production-like data.
 
-**Tạo quá nhiều index.** Index tăng tốc đọc nhưng có chi phí ghi và lưu trữ. Ưu tiên các truy vấn quan trọng thay vì index mọi property.
+**Creating too many indexes.** Indexes speed up reads at the expense of writes and storage. Prioritize critical queries rather than indexing every property.
 
-**Cho rằng full-text và vector index tự được planner chọn.** Đây là search index cần được gọi tường minh bằng cơ chế tìm kiếm tương ứng.
+**Assuming full-text and vector indexes are picked automatically by the planner.** These are search indexes that must be invoked explicitly via their corresponding search mechanisms.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao property graph linh hoạt vẫn cần schema và quy tắc dữ liệu?
-2. `@Node` và `@Relationship` của SDN khác constraint database như thế nào?
-3. `@Id` có tự tạo uniqueness constraint trên mã nghiệp vụ không?
-4. Uniqueness constraint khác key constraint ở điều kiện property tồn tại như thế nào?
-5. Khi nào nên dùng existence constraint hoặc type constraint?
-6. Index khác constraint ở mục đích nào?
-7. Range, text, point, full-text và vector index phục vụ những mẫu tìm kiếm nào?
-8. Vì sao SDN hiện đại quản lý schema bằng migration thay vì annotation `@Index`?
-9. Vì sao phải làm sạch dữ liệu trước khi tạo constraint?
-10. `SHOW INDEXES`, `EXPLAIN` và `PROFILE` giúp kiểm tra điều gì?
+1. Why does a flexible property graph still need a schema and data rules?
+2. How do SDN's `@Node` and `@Relationship` differ from database constraints?
+3. Does `@Id` automatically create a uniqueness constraint on a business code?
+4. How does a uniqueness constraint differ from a key constraint regarding property existence?
+5. When should you use an existence constraint or a type constraint?
+6. How does an index differ from a constraint in purpose?
+7. What search patterns do range, text, point, full-text, and vector indexes serve?
+8. Why does modern SDN manage schemas via migrations instead of `@Index` annotations?
+9. Why should you clean up data before creating a constraint?
+10. What do `SHOW INDEXES`, `EXPLAIN`, and `PROFILE` help verify?
 
-**Bài tập thực hành:** Thiết kế graph cho ứng dụng bán hàng với `Person`, `Product`, `Order` và relationship `PLACED`, `CONTAINS`. Xác định `personCode`, `sku` và `orderCode` là business key. Viết migration tạo uniqueness constraint cho ba mã, index cho `Product.category` và composite range index cho truy vấn lọc đơn theo `status` và `placedAt`. Kiểm tra dữ liệu trùng và thiếu property trước khi tạo constraint. Sau đó dùng `SHOW CONSTRAINTS`, `SHOW INDEXES`, `EXPLAIN` và `PROFILE` để xác minh schema và kế hoạch truy vấn. Cuối cùng, ghi rõ quy tắc nào được database bảo vệ và quy tắc topology nào vẫn cần validation trong service.
+**Hands-on exercise:** Design a graph for a sales application with `Person`, `Product`, `Order` and relationships `PLACED`, `CONTAINS`. Identify `personCode`, `sku`, and `orderCode` as business keys. Write a migration creating uniqueness constraints for those three codes, an index on `Product.category`, and a composite range index for queries filtering orders by `status` and `placedAt`. Check for duplicate and missing properties before creating constraints. Afterward, use `SHOW CONSTRAINTS`, `SHOW INDEXES`, `EXPLAIN`, and `PROFILE` to verify the schema and query plans. Finally, document which rules are enforced by the database and which topology rules still require service-layer validation.
 
-Ví dụ composite index cho truy vấn đơn hàng:
+Example composite index for order queries:
 
 ~~~cypher
 CREATE INDEX order_status_placed_at IF NOT EXISTS
@@ -526,7 +526,7 @@ FOR (o:Order)
 ON (o.status, o.placedAt)
 ~~~
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual — Constraints](https://neo4j.com/docs/cypher-manual/current/schema/constraints/)
 - [Neo4j Cypher Manual — Create constraints](https://neo4j.com/docs/cypher-manual/current/schema/constraints/create-constraints/)

@@ -1,23 +1,23 @@
-# Delivery tag, redelivered và consumer tag ở phía nhận
+# Delivery tag, redelivered, and consumer tag on the receiving side
 
-Trong hệ thống xử lý bất đồng bộ bằng RabbitMQ, một message có thể được gửi thành công nhưng consumer gặp lỗi trước khi xác nhận đã nhận xong. Broker có thể giao lại message đó, đôi khi trên một channel khác hoặc cho một consumer khác. Nếu ứng dụng hiểu sai các giá trị đi kèm lần giao message, nó có thể **ACK nhầm**, lặp nghiệp vụ hoặc đánh giá sai nguyên nhân message xuất hiện nhiều lần.
+In an asynchronous system built with RabbitMQ, a message may be published successfully yet the consumer encounters an error before acknowledging receipt. The broker can redeliver that message, sometimes on a different channel or to a different consumer. If the application misunderstands the values attached to a delivery, it may **ACK the wrong delivery**, repeat business side effects, or misdiagnose why a message appeared multiple times.
 
-Ở phía nhận, ba thông tin cần phân biệt là **delivery tag**, **redelivered** và **consumer tag**. Chúng gắn với **lần broker giao message cho consumer**, không phải ba mã định danh vĩnh viễn của nội dung message. Bài học thuộc chương **Cấu trúc thông điệp** của module **SPRING_AMQP**, kết hợp `@RabbitListener`, `RabbitTemplate`, exchange, queue và binding để giải thích ý nghĩa của các trường này, cách ACK/NACK/requeue, xử lý trùng, dead-letter, giao dịch và quan sát hệ thống.
+On the receiving side, three pieces of metadata to distinguish are **delivery tag**, **redelivered**, and **consumer tag**. They belong to **a broker's delivery of a message to a consumer**, rather than three permanent identifiers of the message content. This lesson belongs to the **Message Structure** chapter of the **SPRING_AMQP** module, combining `@RabbitListener`, `RabbitTemplate`, exchanges, queues, and bindings to explain these fields, ACK/NACK/requeue, deduplication, dead-lettering, transactions, and system observability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích phạm vi của `deliveryTag` và dùng nó để ACK/NACK **trên đúng AMQP channel**.
-2. Hiểu ý nghĩa thực tế cùng giới hạn của cờ `redelivered`; tránh dùng cờ này thay cho idempotency.
-3. Phân biệt `consumerTag` với `deliveryTag`, `messageId`, `correlationId` và ID của listener.
-4. Đọc metadata của lần giao message bằng `MessageProperties` trong Spring AMQP.
-5. Viết `@RabbitListener` dùng acknowledgment thủ công (`MANUAL`) và quan sát một lần NACK/requeue.
-6. Thiết kế đường xử lý lỗi phù hợp với retry có giới hạn, dead-letter và ghi nhận nghiệp vụ bền vững.
+1. Explain the scope of `deliveryTag` and use it to ACK/NACK **on the exact AMQP channel**.
+2. Understand the practical meaning and limitations of the `redelivered` flag; avoid substituting it for idempotency.
+3. Distinguish `consumerTag` from `deliveryTag`, `messageId`, `correlationId`, and listener IDs.
+4. Read delivery metadata using `MessageProperties` in Spring AMQP.
+5. Write a `@RabbitListener` using manual acknowledgement (`MANUAL`) and observe a NACK/requeue cycle.
+6. Design an error-handling path combining bounded retries, dead-lettering, and durable business persistence.
 
-## 2. Ba thông tin này xuất hiện ở đâu?
+## 2. Where do these three fields come from?
 
-Trong giao thức AMQP 0-9-1, khi broker đẩy một message cho consumer, nó gửi phương thức **`basic.deliver`** với những thông tin như *consumer tag*, *delivery tag* và cờ *redelivered*, cùng các frame nội dung/properties của message. Spring AMQP nhận chúng qua client RabbitMQ rồi đưa một số trường vào `MessageProperties` trước khi gọi listener.
+In the AMQP 0-9-1 protocol, when the broker pushes a message to a consumer, it sends a **`basic.deliver`** method containing fields such as *consumer tag*, *delivery tag*, and the *redelivered* flag, alongside the message's content/property frames. Spring AMQP receives them via the RabbitMQ client and places several fields into `MessageProperties` before invoking the listener.
 
 ~~~mermaid
 sequenceDiagram
@@ -27,31 +27,31 @@ sequenceDiagram
     participant Q as Queue
     participant C as Consumer / @RabbitListener
     P->>E: Publish message + properties
-    E->>Q: Route theo binding
-    C->>Q: Đăng ký basic.consume
+    E->>Q: Route per binding
+    C->>Q: Register basic.consume
     Q-->>C: basic.deliver (consumerTag, deliveryTag, redelivered)
-    C->>C: Đọc metadata và xử lý nghiệp vụ
+    C->>C: Read metadata and process business logic
     C-->>Q: basic.ack / basic.nack / basic.reject
 ~~~
 
-Để đọc sơ đồ chính xác: message có **body** và các **properties do producer đặt**, còn `deliveryTag`, `redelivered` và `consumerTag` mô tả **việc giao message**. Cùng một message được giao lại có thể giữ nguyên body và `messageId` nhưng xuất hiện với `deliveryTag` khác. Khi consumer kết nối lại, `consumerTag` cũng có thể đổi.
+To read this diagram accurately: a message has a **body** and **producer-set properties**, while `deliveryTag`, `redelivered`, and `consumerTag` describe **the delivery itself**. The same message being redelivered can keep the exact same body and `messageId` yet arrive with a different `deliveryTag`. When a consumer reconnects, `consumerTag` can change as well.
 
-| Trường | Tầng giao thức / phía tạo | Phạm vi và ý nghĩa | Truy cập trong Spring AMQP |
+| Field | Protocol layer / creator | Scope and meaning | Access in Spring AMQP |
 |---|---|---|---|
-| **Delivery tag** | Broker cấp khi giao message trên channel | Số thứ tự nhận diện **lần giao trên một channel**; dùng khi ACK/NACK/reject | `message.getMessageProperties().getDeliveryTag()` |
-| **Redelivered** | Broker gắn trên lần giao | Cờ chỉ broker nhận biết message **đã từng được giao** trước đó và đang được giao lại | `message.getMessageProperties().isRedelivered()` |
-| **Consumer tag** | Được thiết lập khi đăng ký consumer (broker tạo hoặc client đề nghị) | Nhận diện **consumer subscription trên channel**, không định danh message | `message.getMessageProperties().getConsumerTag()` |
-| **Message ID** | Thường do producer đặt trong AMQP properties | ID ứng dụng dùng theo dõi message; có thể vắng mặt hoặc bị đặt trùng | `message.getMessageProperties().getMessageId()` |
-| **Correlation ID** | Thường do producer/ứng dụng đặt | Liên kết request–reply hoặc một chuỗi xử lý nghiệp vụ | `message.getMessageProperties().getCorrelationId()` |
-| **Consumer queue** | Spring AMQP gắn thông tin queue của listener | Cho biết queue mà listener đã nhận message | `message.getMessageProperties().getConsumerQueue()` |
+| **Delivery tag** | Assigned by broker on delivery over a channel | Sequence number identifying a **delivery on one channel**; used for ACK/NACK/reject | `message.getMessageProperties().getDeliveryTag()` |
+| **Redelivered** | Set by broker on the delivery | Flag indicating the broker knows the message **was delivered previously** and is being redelivered | `message.getMessageProperties().isRedelivered()` |
+| **Consumer tag** | Set when registering consumer (broker-generated or client-suggested) | Identifies the **consumer subscription on the channel**, not the message | `message.getMessageProperties().getConsumerTag()` |
+| **Message ID** | Usually set by producer in AMQP properties | Application ID used to track the message; may be absent or duplicated | `message.getMessageProperties().getMessageId()` |
+| **Correlation ID** | Usually set by producer/application | Links request–reply or a sequence of business steps | `message.getMessageProperties().getCorrelationId()` |
+| **Consumer queue** | Attached by Spring AMQP from listener's queue | Shows which queue the listener received the message from | `message.getMessageProperties().getConsumerQueue()` |
 
-**Không dùng `deliveryTag` làm `eventId` trong database.** Delivery tag là số trong phạm vi một channel; cùng số ấy có thể xuất hiện trên channel khác, và một event được giao lại có thể có tag mới.
+**Never use `deliveryTag` as `eventId` in the database.** Delivery tag is scoped to a single channel; the same number can appear on another channel, and a redelivered event can receive a new tag.
 
-## 3. Delivery tag: số thứ tự giao message trên channel
+## 3. Delivery tag: per-channel delivery sequence number
 
-### 3.1. Một channel có chuỗi tag riêng
+### 3.1. Each channel has its own tag sequence
 
-Khi RabbitMQ giao message trên một channel, nó gán **delivery tag tăng dần trong phạm vi channel đó**. Ví dụ:
+When RabbitMQ delivers messages on a channel, it assigns **monotonically increasing delivery tags within that channel**. For example:
 
 ~~~text
 Channel A:
@@ -64,56 +64,56 @@ Channel B:
   message N2 -> deliveryTag=2
 ~~~
 
-Tag `1` trên Channel A **không phải** cùng một định danh với tag `1` trên Channel B. Khi một connection/channel bị đóng và message chưa được ACK được giao lại trên một channel mới, broker sẽ gán tag theo **chuỗi của channel mới**. Một message có thể mang `deliveryTag=8` ở lần giao đầu và `deliveryTag=1` ở lần giao sau; đây là hiện tượng hợp lệ.
+Tag `1` on Channel A is **not** the same identifier as tag `1` on Channel B. When a connection/channel closes and unacknowledged messages are redelivered on a new channel, the broker assigns tags from the **new channel's sequence**. A message might carry `deliveryTag=8` on first delivery and `deliveryTag=1` on redelivery; this is completely normal.
 
-Trong RabbitMQ Java client, ACK/NACK áp dụng lên **channel đang sở hữu lần giao**:
+In the RabbitMQ Java client, ACK/NACK operates on the **channel owning the delivery**:
 
 ~~~java
-// channel là com.rabbitmq.client.Channel của chính lần giao này
+// channel is the com.rabbitmq.client.Channel for this exact delivery
 channel.basicAck(deliveryTag, false);
 channel.basicNack(deliveryTag, false, true);
 channel.basicReject(deliveryTag, false);
 ~~~
 
-Ba thao tác khác nhau:
+Three distinct operations:
 
-- `basicAck(tag, false)`: xác nhận **một delivery** với tag đó.
-- `basicNack(tag, false, true)`: từ chối delivery và **yêu cầu requeue**; broker có thể giao lại.
-- `basicReject(tag, false)`: từ chối delivery và **không requeue**; message có thể được dead-letter nếu queue có DLX phù hợp, hoặc bị loại.
+- `basicAck(tag, false)`: acknowledges **one delivery** with that tag.
+- `basicNack(tag, false, true)`: negatively acknowledges the delivery and **requests requeue**; the broker may deliver it again.
+- `basicReject(tag, false)`: rejects the delivery **without requeue**; the message may be dead-lettered if the queue has a matching DLX, or discarded.
 
-### 3.2. Tham số `multiple` thay đổi phạm vi ACK
+### 3.2. The `multiple` flag changes ACK scope
 
-`basicAck(tag, true)` xác nhận **tất cả các delivery chưa ACK có tag tới và bao gồm tag được chỉ định trên cùng channel**, không chỉ riêng một message.
+`basicAck(tag, true)` acknowledges **all unacknowledged deliveries up to and including the specified tag on that same channel**, not just a single message.
 
-| Lệnh gọi khi có tag 4, 5, 6 chưa ACK trên cùng channel | Tác động |
+| Call when tags 4, 5, 6 are unacked on the same channel | Effect |
 |---|---|
-| `basicAck(5, false)` | ACK delivery tag 5 |
-| `basicAck(5, true)` | ACK mọi delivery chưa ACK với tag ≤ 5 trên channel đó, gồm 4 và 5 |
-| `basicNack(6, false, true)` | NACK delivery tag 6, yêu cầu requeue |
-| `basicNack(6, true, false)` | NACK các delivery chưa ACK đến tag 6 trên channel đó, không requeue |
+| `basicAck(5, false)` | ACKs delivery tag 5 |
+| `basicAck(5, true)` | ACKs all unacked deliveries with tag ≤ 5 on that channel, including 4 and 5 |
+| `basicNack(6, false, true)` | NACKs delivery tag 6, requesting requeue |
+| `basicNack(6, true, false)` | NACKs unacked deliveries up to tag 6 on that channel, without requeue |
 
-Trong mã xử lý đồng thời, dùng `multiple=true` thiếu kiểm soát có thể ACK những công việc **chưa hoàn tất** trên cùng channel. Với các listener thông thường, bắt đầu từ **`multiple=false`** để thao tác đúng một delivery, trừ khi ứng dụng có thiết kế batch ACK rõ ràng.
+In concurrent processing code, carelessly using `multiple=true` can ACK work that is **still in progress** on the same channel. For typical listeners, start with **`multiple=false`** to act on one specific delivery, unless the application explicitly implements batch ACKing.
 
-### 3.3. ACK sai tag hoặc sai channel
+### 3.3. ACKing the wrong tag or wrong channel
 
-Delivery tag **phải được ACK/NACK trên chính channel đã nhận delivery**. Gửi ACK một tag không hợp lệ (chẳng hạn đã ACK rồi, hoặc thuộc channel khác) có thể khiến RabbitMQ đóng channel với lỗi giao thức như **`PRECONDITION_FAILED - unknown delivery tag`**. Các delivery khác chưa ACK trên channel bị đóng có thể được broker đưa trở lại trạng thái chờ và giao lại.
+A delivery tag **must be ACKed/NACKed on the exact channel that received the delivery**. Sending an ACK for an invalid tag (for example, already ACKed or belonging to another channel) can cause RabbitMQ to close the channel with a protocol error such as **`PRECONDITION_FAILED - unknown delivery tag`**. Other unacked deliveries on the closed channel may be returned to the queue and redelivered by the broker.
 
-Vì vậy:
+Therefore:
 
-1. Không lưu `deliveryTag` vào database rồi dùng một connection/channel mới để ACK sau.
-2. Không gọi ACK hai lần cho cùng delivery.
-3. Không kết hợp `acknowledge-mode: auto` với việc tự gọi `basicAck` trên cùng delivery.
-4. Khi xử lý bất đồng bộ tách luồng, phải quản lý vòng đời channel/consumer rất cẩn thận; listener thủ công đơn giản nhất là ACK/NACK ngay trong phạm vi xử lý và trên channel được cung cấp.
+1. Never persist `deliveryTag` to a database and try to ACK it later on a new connection/channel.
+2. Never call ACK twice for the same delivery.
+3. Never combine `acknowledge-mode: auto` with manually calling `basicAck` for the same delivery.
+4. When offloading work asynchronously across threads, manage channel/consumer lifecycles very carefully; the simplest manual listener ACKs/NACKs directly inside the handler scope on the provided channel.
 
-## 4. Redelivered: tín hiệu giao lại, không phải bộ đếm lỗi
+## 4. Redelivered: a redelivery hint, not an error counter
 
-### 4.1. Khi nào broker đánh dấu `redelivered=true`?
+### 4.1. When does the broker mark `redelivered=true`?
 
-Lần giao đầu thông thường có cờ `redelivered=false`. Nếu message đã được giao nhưng chưa được xác nhận hoàn tất và broker phải giao lại, cờ thường là **`true`**. Những tình huống thường gặp:
+The initial delivery normally carries `redelivered=false`. If a message was delivered but not acknowledged and the broker had to deliver it again, the flag is normally **`true`**. Common scenarios:
 
-- Listener gọi `basicNack(tag, false, true)` hoặc `basicReject(tag, true)` để **requeue**.
-- Consumer mất kết nối hoặc channel bị đóng khi còn delivery chưa ACK.
-- Consumer bị hủy và các message chưa xác nhận quay lại queue.
+- The listener called `basicNack(tag, false, true)` or `basicReject(tag, true)` to **requeue**.
+- The consumer lost its connection or its channel closed while deliveries remained unacked.
+- The consumer was cancelled and unconfirmed messages returned to the queue.
 
 ~~~mermaid
 sequenceDiagram
@@ -122,40 +122,40 @@ sequenceDiagram
     participant C as Consumer
     Q-->>C: Deliver M (tag=1, redelivered=false)
     C-->>Q: basic.nack(1, requeue=true)
-    Note over Q: Đặt M trở lại queue
+    Note over Q: Put M back into queue
     Q-->>C: Deliver M (tag=2, redelivered=true)
     C-->>Q: basic.ack(2)
 ~~~
 
-Con số tag chỉ để minh họa trường hợp **cùng channel**; nếu lần giao thứ hai diễn ra trên channel khác, delivery tag có thể bắt đầu lại từ đầu. Không có quy tắc nói tag bắt buộc tăng đúng 1 sau khi requeue vì các message khác cũng có thể được giao xen kẽ.
+These tag numbers illustrate the **same-channel** case; if the second delivery occurs on a different channel, the delivery tag can restart from 1. There is no guarantee that the tag increments by exactly 1 after requeue, since other messages may be delivered in between.
 
-### 4.2. Tại sao `redelivered` không đủ để chống xử lý trùng?
+### 4.2. Why `redelivered` is not enough to prevent duplicate processing
 
-`redelivered=true` gợi ý message **có thể đã được consumer trước đó xử lý một phần hoặc toàn bộ**, nhưng không chứng minh consumer đã chạy nghiệp vụ. Chẳng hạn broker giao message rồi connection đứt trước khi listener bắt đầu.
+`redelivered=true` suggests the message **might have been partially or fully processed by a previous consumer**, yet does not prove business logic ran. For instance, the broker may have sent the delivery and the connection dropped before the listener began executing.
 
-Ngược lại, **`redelivered=false` cũng không bảo đảm message chưa từng gây hiệu ứng nghiệp vụ**:
+Conversely, **`redelivered=false` does not guarantee the message has never caused a business side effect**:
 
-- Producer gửi lại cùng một sự kiện sau timeout publisher confirm.
-- Hai publication có cùng `eventId` nhưng là hai message mới.
-- Ứng dụng retry bằng cách **publish message mới** thay vì requeue delivery cũ.
-- Message được chuyển qua dead-letter hoặc một luồng trung gian, rồi xuất hiện như một lần giao mới.
+- The producer resent the same event after a publisher confirm timeout.
+- Two publications share the same `eventId` as two separate messages.
+- The application retried by **publishing a new message** instead of requeuing the old delivery.
+- The message passed through dead-lettering or an intermediate pipeline and emerged as a fresh delivery.
 
-**Quy tắc thiết kế:** coi `redelivered` là thông tin chẩn đoán, **không phải khóa chống trùng** và không phải số lần retry. Consumer cần **idempotency** dựa trên `eventId`/khóa nghiệp vụ được lưu bền vững, thường đặt trong body hoặc message properties do producer kiểm soát.
+**Design rule:** treat `redelivered` as diagnostic metadata, **not a deduplication key** and not a retry counter. Consumers need **idempotency** keyed by a durably stored `eventId`/business key, typically inside the body or producer-controlled message properties.
 
-### 4.3. Muốn biết đã retry bao nhiêu lần thì sao?
+### 4.3. What if you need to know how many times a message was retried?
 
-Cờ `redelivered` chỉ có hai trạng thái; nó **không chứa số lần giao**. Nếu yêu cầu giới hạn retry, bạn cần cơ chế riêng:
+The `redelivered` flag is purely boolean; it **does not hold a delivery count**. If bounded retries are required, use a dedicated mechanism:
 
-- Retry có giới hạn trong ứng dụng/Spring Retry và lưu hoặc xuất metadata phù hợp.
-- Xử lý NACK không requeue hoặc dead-letter sau khi hết chính sách retry.
-- Khi message đi qua DLX, kiểm tra metadata lịch sử dead-letter như `x-death` nếu có; **`x-death` không tương đương số lần `basic.nack(..., requeue=true)`**.
-- Với queue type/chính sách có tính năng đếm lượt giao của broker, kiểm tra metadata và cấu hình **đặc thù queue/phiên bản** thay vì suy số lần từ cờ `redelivered`.
+- Bounded retries inside the application/Spring Retry, persisting or emitting appropriate metadata.
+- Non-requeuing NACK or dead-lettering once retry budget is exhausted.
+- When messages flow through a DLX, inspect dead-letter history metadata such as `x-death` if present; **`x-death` is not equivalent to the count of `basic.nack(..., requeue=true)` calls**.
+- For queue types/policies with broker delivery counters, check the **queue-type and version-specific** metadata and settings instead of inferring counts from `redelivered`.
 
-NACK requeue liên tục không có giới hạn có thể tạo **vòng lặp nóng**, tăng CPU, traffic và log mà nghiệp vụ không tiến triển.
+Unbounded requeue NACKs can create a **tight hot loop**, spiking CPU, network traffic, and logs with no forward business progress.
 
-## 5. Consumer tag: nhận diện một lần đăng ký tiêu thụ
+## 5. Consumer tag: identifying a consumer subscription
 
-Consumer nhận message sau khi client gửi `basic.consume` lên broker. Khi đăng ký, consumer được gắn một **consumer tag**. Broker có thể tạo tag tự động nếu client không đề nghị giá trị riêng; tag được dùng trong `basic.deliver` và các thao tác như hủy consumer (`basic.cancel`).
+A consumer receives messages after the client sends `basic.consume` to the broker. Upon registration, the consumer is assigned a **consumer tag**. The broker can generate a tag automatically if the client does not propose one; the tag is used in `basic.deliver` and operations like cancelling a consumer (`basic.cancel`).
 
 ~~~text
 Queue orders.created
@@ -168,23 +168,23 @@ Queue orders.created
     Delivery tag = 1, 2, 3, ...
 ~~~
 
-| Câu hỏi | Consumer tag trả lời? |
+| Question | Does consumer tag answer it? |
 |---|---|
-| Message được giao cho **consumer subscription** nào? | **Có** |
-| Lần giao nào phải được ACK? | Không; dùng **delivery tag cùng channel** |
-| Message có phải sự kiện mới hay trùng? | Không; dùng **event ID/idempotency** |
-| Consumer đang đọc từ queue nào? | Cần thêm **consumer queue** |
-| Sau reconnect có giữ nguyên consumer tag không? | **Không nên giả định**; subscription có thể được tạo lại với tag mới |
+| Which **consumer subscription** received the message? | **Yes** |
+| Which delivery needs to be ACKed? | No; use the **delivery tag on that same channel** |
+| Is the message a new event or a duplicate? | No; use **event ID/idempotency** |
+| Which queue is the consumer reading from? | Also inspect **consumer queue** |
+| Does consumer tag stay the same after reconnect? | **Do not assume so**; subscriptions can be recreated with a new tag |
 
-Một `@RabbitListener` với `concurrency > 1` có thể tạo nhiều consumer thực tế, mỗi consumer có tag riêng. **ID của phương thức/listener container không đồng nghĩa với consumer tag**. Consumer tag có phạm vi định danh gắn với subscription trên channel; không nên dùng nó làm định danh nghiệp vụ toàn cục hoặc khóa lưu trữ lâu dài.
+A single `@RabbitListener` with `concurrency > 1` can spawn multiple physical consumers, each with its own tag. **The listener method/container ID is not the same as the consumer tag**. Consumer tag scope is tied to a subscription on a channel; do not use it as a global business identifier or long-term storage key.
 
-Trong log, kết hợp **consumer tag + queue + connection/channel + thời điểm** giúp truy vết instance/consumer nào nhận delivery. Tuy nhiên, để lần theo cùng một sự kiện qua producer, exchange, DLQ và consumer khác, vẫn cần `eventId` hoặc correlation ID được tạo ở tầng ứng dụng.
+In logs, combining **consumer tag + queue + connection/channel + timestamp** helps trace which instance/consumer handled a delivery. However, to trace the same event across producer, exchange, DLQ, and another consumer, you still need an application-level `eventId` or correlation ID.
 
-## 6. Truy cập metadata trong Spring AMQP
+## 6. Accessing metadata in Spring AMQP
 
-### 6.1. Đọc từ `MessageProperties`
+### 6.1. Reading from `MessageProperties`
 
-Spring AMQP thường truyền vào listener một `org.springframework.amqp.core.Message`. Lấy các trường phía nhận như sau:
+Spring AMQP commonly passes an `org.springframework.amqp.core.Message` to listeners. Extract receive-side fields as follows:
 
 ~~~java
 import org.springframework.amqp.core.Message;
@@ -209,17 +209,17 @@ public class DeliveryMetadataListener {
                 "tag=%d, redelivered=%s, consumer=%s, queue=%s, messageId=%s%n",
                 deliveryTag, redelivered, consumerTag, consumerQueue, messageId);
 
-        // Xử lý nghiệp vụ; container ở chế độ AUTO có thể ACK sau khi
-        // listener hoàn tất bình thường.
+        // Process business logic; container in AUTO mode can ACK after
+        // the listener completes normally.
     }
 }
 ~~~
 
-Ví dụ này **chỉ quan sát**, không tự gọi `basicAck`. Nếu listener container ở chế độ **`AUTO` của Spring AMQP**, container thường ACK sau khi phương thức hoàn tất không lỗi. Lưu ý `AUTO` này khác với `autoAck=true` của RabbitMQ client (ack ngay khi giao).
+This example is **observation-only** and does not call `basicAck` manually. When the listener container is in Spring AMQP's **`AUTO` mode**, the container typically ACKs after the method completes without errors. Note that this `AUTO` differs from RabbitMQ client's `autoAck=true` (which ACKs immediately on delivery).
 
-### 6.2. Đọc từ `@Header`
+### 6.2. Reading via `@Header`
 
-Khi listener sử dụng Spring Messaging argument resolution, các metadata có thể được truy cập qua tên `AmqpHeaders`:
+When a listener uses Spring Messaging argument resolution, metadata can be accessed via `AmqpHeaders` constants:
 
 ~~~java
 import org.springframework.amqp.support.AmqpHeaders;
@@ -231,27 +231,27 @@ public void handle(
         @Header(AmqpHeaders.DELIVERY_TAG) long tag,
         @Header(AmqpHeaders.REDELIVERED) boolean redelivered,
         @Header(AmqpHeaders.CONSUMER_TAG) String consumerTag) {
-    // Các header ở đây là thông tin giao message do listener mapping cung cấp.
+    // These headers hold delivery metadata provided by listener mapping.
 }
 ~~~
 
-Đây là một **ví dụ thay thế** cho cách đọc trực tiếp `MessageProperties`; không khai báo đồng thời hai listener trên cùng queue nếu bạn muốn mọi message đều đi qua một handler duy nhất. Khi cần manual ack, nhận thêm tham số `com.rabbitmq.client.Channel` và cấu hình `MANUAL`.
+This is an **alternative pattern** to reading `MessageProperties` directly; do not declare two listeners on the same queue simultaneously if you want every message handled by a single handler. When manual ACK is needed, accept `com.rabbitmq.client.Channel` as a parameter and configure `MANUAL`.
 
-## 7. Bài thực hành: NACK một lần, sau đó ACK
+## 7. Hands-on Lab: NACK once, then ACK
 
-Ví dụ tiếp theo minh họa cách một message thay đổi `redelivered` và `deliveryTag` qua hai lần giao. Sử dụng một listener **manual acknowledgment**, một producer `RabbitTemplate` và topology có dead-letter queue để có thể mở rộng bài thực hành khi xử lý lỗi.
+The following example demonstrates how a message changes `redelivered` and `deliveryTag` across two deliveries. It uses a **manual acknowledgement** listener, a `RabbitTemplate` producer, and a topology with a dead-letter queue so you can extend the lab for error handling.
 
-### 7.1. Chuẩn bị RabbitMQ và Spring Boot
+### 7.1. Preparing RabbitMQ and Spring Boot
 
-Nếu chưa có broker ở máy học tập, một cách khởi chạy RabbitMQ có Management là:
+If you do not have a local broker yet, one way to launch RabbitMQ with the Management plugin is:
 
 ~~~bash
 docker run -d --name rabbitmq-delivery-lab -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -e RABBITMQ_DEFAULT_USER=lab -e RABBITMQ_DEFAULT_PASS=lab123456 rabbitmq:4-management
 ~~~
 
-Mở `http://localhost:15672` với tài khoản **lab / lab123456**. Đây là thông tin minh họa cho môi trường local, không sử dụng trên hệ thống công khai. Nếu đã có broker trên các cổng này, dùng broker hiện có với cấu hình kết nối phù hợp.
+Open `http://localhost:15672` with credentials **lab / lab123456**. These credentials are strictly for local learning environments, never public systems. If a broker is already running on these ports, use the existing broker with matching connection settings.
 
-Trong ứng dụng Spring Boot có Maven dependency management, thêm:
+In a Spring Boot application using Maven dependency management, add:
 
 ~~~xml
 <dependencies>
@@ -285,9 +285,9 @@ spring:
         prefetch: 1
 ~~~
 
-**`prefetch: 1`** giúp phòng lab có tối đa một delivery chưa ACK trên mỗi consumer, thuận tiện quan sát. Listener dưới đây khai báo `ackMode = "MANUAL"` riêng, vì vậy chính listener sẽ gọi ACK/NACK.
+**`prefetch: 1`** keeps at most one unacked delivery per consumer in the lab for easy observation. The listener below declares `ackMode = "MANUAL"` explicitly, so the listener itself performs ACK/NACK.
 
-### 7.2. Tạo exchange, queue và binding
+### 7.2. Creating exchange, queue, and binding
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -342,7 +342,7 @@ public class DeliveryLabTopology {
 }
 ~~~
 
-Các bean trên tạo luồng:
+These beans create the flow:
 
 ~~~text
 RabbitTemplate
@@ -351,15 +351,15 @@ RabbitTemplate
     -> demo.delivery.work (queue)
     -> @RabbitListener
 
-Khi reject không requeue:
+When rejected without requeue:
     -> demo.delivery.dlx
     -> routing key: demo.delivery.dead
     -> demo.delivery.dlq
 ~~~
 
-### 7.3. Producer gắn `messageId`
+### 7.3. Producer attaching `messageId`
 
-Một endpoint HTTP để tạo một sự kiện mới và publish:
+An HTTP endpoint to generate a new event and publish it:
 
 ~~~java
 import java.util.Map;
@@ -403,11 +403,11 @@ public class DeliveryLabPublisher {
 }
 ~~~
 
-`messageId` và `eventId` do **ứng dụng đặt**, khác với `deliveryTag` do **broker cấp lúc giao**. HTTP `202 Accepted` ở endpoint này chỉ cho biết lời gọi publish phía ứng dụng đã thực hiện mà không ném lỗi ngay; nó không thay cho **publisher confirm** hay bằng chứng consumer hoàn tất nghiệp vụ.
+`messageId` and `eventId` are **set by the application**, unlike `deliveryTag` which is **assigned by the broker upon delivery**. HTTP `202 Accepted` from this endpoint only means the application-side publish call completed without throwing an immediate exception; it does not replace **publisher confirms** or prove the consumer completed business processing.
 
-### 7.4. Listener dùng `MANUAL` để tạo redelivery
+### 7.4. Listener using `MANUAL` to trigger redelivery
 
-Listener sau cố ý **NACK và requeue lần đầu** đối với mỗi `messageId`, rồi ACK ở lần nhận tiếp theo. `Set` trong bộ nhớ chỉ dùng để minh họa, **không phải cơ chế retry/idempotency an toàn trong production**.
+The following listener deliberately **NACKs and requeues the first delivery** for each `messageId`, then ACKs on the subsequent delivery. The in-memory `Set` is purely for demonstration and **is not a production-safe retry/idempotency mechanism**.
 
 ~~~java
 import java.io.IOException;
@@ -428,7 +428,7 @@ public class DeliveryLabListener {
     private static final Logger log =
             LoggerFactory.getLogger(DeliveryLabListener.class);
 
-    // Chỉ phục vụ demo: dữ liệu mất khi restart; không dùng để chống trùng thực tế.
+    // Demo-only: lost on restart; never use for real deduplication.
     private final Set<String> seenOnce = ConcurrentHashMap.newKeySet();
 
     @RabbitListener(queues = "demo.delivery.work", ackMode = "MANUAL")
@@ -448,72 +448,72 @@ public class DeliveryLabListener {
                 orderId, messageId, deliveryTag, redelivered, consumerTag);
 
         if (messageId != null && seenOnce.add(messageId)) {
-            log.warn("Demo: NACK + requeue lần đầu cho {}", messageId);
+            log.warn("Demo: First NACK + requeue for {}", messageId);
             channel.basicNack(deliveryTag, false, true);
             return;
         }
 
-        // Tại đây chỉ mô phỏng xử lý; trong thực tế phải thực hiện
-        // nghiệp vụ idempotent và ghi trạng thái bền vững trước khi ACK.
-        log.info("Demo: xử lý xong {}, ACK deliveryTag={}",
+        // Only simulating processing here; in production, perform
+        // idempotent business work and persist state before ACKing.
+        log.info("Demo: completed {}, ACK deliveryTag={}",
                 messageId, deliveryTag);
         channel.basicAck(deliveryTag, false);
     }
 }
 ~~~
 
-Lưu ý để kết quả dễ theo dõi: chỉ chạy **một listener** nhận `demo.delivery.work` và cấu hình `concurrency=1, prefetch=1`. Nếu bạn giữ thêm một listener khác đọc cùng queue, RabbitMQ có thể chia message sang consumer đó và luồng log sẽ không giống dự đoán.
+Note for clean observation: run **only one listener** consuming `demo.delivery.work` with `concurrency=1, prefetch=1`. If you leave another listener reading the same queue, RabbitMQ can route deliveries to that consumer and the log output will diverge from expectations.
 
-### 7.5. Gửi và quan sát
+### 7.5. Sending and observing
 
-Khởi động RabbitMQ và ứng dụng, sau đó chạy:
+Start RabbitMQ and the application, then run:
 
 ~~~bash
 curl -X POST "http://localhost:8080/lab/delivery/send?orderId=ORD-1001"
 ~~~
 
-Trong Windows PowerShell, dùng `curl.exe` nếu lệnh `curl` là alias không tương thích với cú pháp mẫu.
+In Windows PowerShell, use `curl.exe` if the `curl` alias is incompatible with the sample syntax.
 
-Kỳ vọng log **tương tự**:
+Expected log output will look **similar to**:
 
 ~~~text
 RECEIVED orderId=ORD-1001, messageId=E-1,
          deliveryTag=1, redelivered=false, consumerTag=ctag-A
-Demo: NACK + requeue lần đầu cho E-1
+Demo: First NACK + requeue for E-1
 
 RECEIVED orderId=ORD-1001, messageId=E-1,
          deliveryTag=2, redelivered=true, consumerTag=ctag-A
-Demo: xử lý xong E-1, ACK deliveryTag=2
+Demo: completed E-1, ACK deliveryTag=2
 ~~~
 
-`E-1`, `ctag-A` và các delivery tag là **giá trị minh họa**, không phải output chính xác. Giá trị `eventId/messageId` thực tế là UUID; delivery tag có thể khác nếu channel trước đó đã nhận message, còn consumer tag thường do broker/container sinh ra.
+`E-1`, `ctag-A`, and the delivery tags are **illustrative placeholders**, not literal output. Actual `eventId/messageId` values are UUIDs; delivery tags can differ if the channel received earlier messages, and consumer tags are typically generated by the broker/container.
 
-Đối chiếu:
+Comparison:
 
-| Thuộc tính | Lần giao đầu | Lần giao lại cùng channel |
+| Property | First delivery | Redelivery on same channel |
 |---|---|---|
-| Body / `messageId` | Giữ nguyên | Thường giữ nguyên |
-| `deliveryTag` | Một số trên channel | Một số delivery **mới** trên channel |
-| `redelivered` | Thường `false` | `true` khi broker giao lại |
-| `consumerTag` | Tag của consumer nhận | Có thể giữ nguyên nếu cùng consumer; có thể khác nếu chuyển consumer |
-| ACK/NACK cần gửi | NACK tag của lần đầu | ACK tag **của lần giao lại** |
+| Body / `messageId` | Unchanged | Usually unchanged |
+| `deliveryTag` | A number on the channel | A **new** delivery number on the channel |
+| `redelivered` | Usually `false` | `true` when broker redelivers |
+| `consumerTag` | Tag of receiving consumer | May stay the same on same consumer; may differ if routed to another consumer |
+| ACK/NACK to send | NACK the first delivery's tag | ACK the **redelivery's tag** |
 
-Trong RabbitMQ Management, mở **Queues and Streams → demo.delivery.work**. Với listener xử lý rất nhanh, các cột `Ready` và `Unacked` có thể về 0 trước khi giao diện kịp cập nhật; **log có `messageId` và delivery metadata** đáng tin cậy hơn cho thí nghiệm này. Management hỗ trợ xem queue, consumers và connections nhưng không phải kho lưu lịch sử mọi lần `basic.deliver`.
+In RabbitMQ Management, open **Queues and Streams → demo.delivery.work**. With fast listeners, the `Ready` and `Unacked` columns can drop back to 0 before the UI refreshes; **logs with `messageId` and delivery metadata** are more reliable for this experiment. Management shows queues, consumers, and connections, not a historical audit log of every `basic.deliver`.
 
-## 8. Khác nhau giữa ACK, NACK, reject và AUTO
+## 8. Differences between ACK, NACK, reject, and AUTO
 
-| Hành vi | Lệnh / cấu hình | Sau đó broker có thể làm gì? |
+| Behavior | Command / configuration | What can the broker do next? |
 |---|---|---|
-| Đã xử lý thành công | `basicAck(tag, false)` | Gỡ delivery khỏi trạng thái chờ ACK; không giao lại chỉ vì ACK đó |
-| Lỗi tạm thời, yêu cầu giao lại | `basicNack(tag, false, true)` | Đưa message trở lại queue; có thể giao cho cùng hoặc consumer khác |
-| Lỗi không thể xử lý, không requeue | `basicReject(tag, false)` | Dead-letter nếu có DLX phù hợp, nếu không thì loại message |
-| NACK nhiều delivery không requeue | `basicNack(tag, true, false)` | Tác động tới các delivery chưa ACK đến tag đó trên channel |
-| `@RabbitListener` chế độ Spring `AUTO` | Container quyết định ACK khi listener thành công | Không tự gọi `basicAck` trong handler thông thường |
-| `@RabbitListener` chế độ `MANUAL` | Ứng dụng tự ACK/NACK đúng channel/tag | Quên xác nhận khiến message ở trạng thái Unacked cho tới khi có điều kiện xử lý khác |
+| Processed successfully | `basicAck(tag, false)` | Removes delivery from unacked state; will not redeliver for this ACK |
+| Temporary error, request redelivery | `basicNack(tag, false, true)` | Returns message to queue; may deliver to same or another consumer |
+| Unprocessable error, do not requeue | `basicReject(tag, false)` | Dead-letters if matching DLX exists, otherwise drops message |
+| NACK multiple deliveries without requeue | `basicNack(tag, true, false)` | Affects all unacked deliveries up through that tag on the channel |
+| `@RabbitListener` Spring `AUTO` mode | Container ACKs when listener succeeds | Handler does not call `basicAck` directly |
+| `@RabbitListener` `MANUAL` mode | Application ACKs/NACKs on exact channel/tag | Forgetting to confirm leaves message Unacked until another recovery event occurs |
 
-**Cần phân loại lỗi trước khi requeue.** Với lỗi mạng tạm thời, có thể retry có giới hạn và delay; với lỗi dữ liệu không hợp lệ, NACK rồi requeue liên tục chỉ gây vòng lặp. Hệ thống thực tế nên có retry policy, backoff, dead-letter queue, cảnh báo và thao tác kiểm tra/replay có kiểm soát.
+**Classify errors before requeuing.** For transient network glitches, bounded retries with delay make sense; for invalid payloads, repeatedly NACKing with requeue causes an infinite loop. Production systems need retry policies, backoff, dead-letter queues, alerts, and controlled inspection/replay workflows.
 
-Một mẫu xử lý rõ ba kết quả:
+A pattern separating three clear outcomes:
 
 ~~~java
 @RabbitListener(queues = "orders.created", ackMode = "MANUAL")
@@ -523,117 +523,117 @@ public void handle(Message message, Channel channel) throws IOException {
     try {
         orderService.processIdempotently(message);
     } catch (TemporaryProcessingException e) {
-        // Minh họa; production cần giới hạn retry và backoff.
+        // Illustrative; production needs bounded retries and backoff.
         channel.basicNack(tag, false, true);
         return;
     } catch (InvalidMessageException e) {
-        // Không requeue; nếu queue cấu hình DLX, message có thể vào DLQ.
+        // Do not requeue; if queue defines a DLX, message can go to DLQ.
         channel.basicReject(tag, false);
         return;
     }
 
-    // Chỉ ACK sau khi side effect nghiệp vụ đã được ghi nhận phù hợp.
+    // Only ACK after business side effects are durably recorded.
     channel.basicAck(tag, false);
 }
 ~~~
 
-Đây là **mẫu thuật toán**, trong đó `orderService` và hai loại exception là thành phần ứng dụng tự định nghĩa. Nếu một exception khác xảy ra hoặc ACK/NACK thất bại vì channel mất kết nối, ứng dụng/container phải có chiến lược lỗi riêng; không nên lặng lẽ nuốt exception rồi coi message đã hoàn thành.
+This is an **algorithmic pattern**, where `orderService` and both exception classes are application-defined. If another exception occurs or ACK/NACK fails due to a closed channel, the application/container needs its own error strategy; never silently swallow exceptions and treat the message as completed.
 
-## 9. Redelivery, retry, dead-letter và trùng nghiệp vụ
+## 9. Redelivery, retry, dead-lettering, and business duplicates
 
-Đặt ba tình huống cạnh nhau:
+Compare three scenarios side by side:
 
-| Tình huống | Điều có thể quan sát ở delivery | Nên theo dõi thêm |
+| Scenario | Observable on delivery | What else to track |
 |---|---|---|
-| Consumer NACK với `requeue=true` | Có thể nhận lại cùng message với `redelivered=true`; tag mới | Số lần lỗi, thời gian retry, log và trạng thái nghiệp vụ |
-| Consumer reject không requeue và queue có DLX | Message có thể sang DLQ; lần giao ở DLQ là delivery khác | Header lịch sử dead-letter `x-death`, queue nguồn, lý do xử lý lỗi |
-| Producer gửi lại cùng `eventId` sau timeout confirm | Có thể là message mới, lần giao đầu có `redelivered=false` | Idempotency theo `eventId` và trạng thái outbox/publisher confirm |
+| Consumer NACKs with `requeue=true` | May receive same message with `redelivered=true`; new tag | Failure count, retry timing, logs, and business state |
+| Consumer rejects without requeue and queue has DLX | Message may move to DLQ; DLQ delivery is a separate delivery | Dead-letter history header `x-death`, source queue, error reason |
+| Producer resends same `eventId` after confirm timeout | May be a new message; first delivery has `redelivered=false` | Idempotency by `eventId` and outbox/publisher confirm state |
 
-**Không suy `redelivered=true` nghĩa là đã chạy nghiệp vụ một lần.** Broker chỉ biết đã giao message; nó không biết database đã commit hay chưa. Và **`redelivered=false` không có nghĩa message là sự kiện nghiệp vụ mới**: producer có thể đã phát lại cùng event.
+**Never assume `redelivered=true` means business logic already ran once.** The broker only knows it delivered the message; it does not know whether the database committed. Likewise, **`redelivered=false` does not mean the message is a brand-new business event**: the producer may have republished the same event.
 
-Ví dụ xử lý giữ hàng:
+Inventory reservation example:
 
-1. Consumer nhận `eventId=E-42`, thực hiện `INSERT reservation` và commit database.
-2. Consumer mất connection trước khi broker nhận ACK.
-3. Broker giao lại message `E-42` với một delivery tag mới, có thể `redelivered=true`.
-4. Nếu consumer không chống trùng, đơn có thể bị giữ hàng hai lần.
+1. Consumer receives `eventId=E-42`, executes `INSERT reservation`, and commits the database.
+2. Consumer loses connection before the broker receives ACK.
+3. Broker redelivers `E-42` with a new delivery tag, likely `redelivered=true`.
+4. Without deduplication, the order could reserve inventory twice.
 
-Một thiết kế idempotent thường đặt **ràng buộc duy nhất** trên `eventId`/khóa nghiệp vụ trong database và kiểm tra thay đổi trạng thái trong cùng giao dịch thích hợp. Khi nhận sự kiện đã hoàn tất, consumer có thể xác nhận delivery mới mà không lặp side effect. Cờ `redelivered` vẫn hữu ích để log, nhưng không thay thế ràng buộc dữ liệu.
+An idempotent design typically puts a **unique constraint** on `eventId`/business key in the database and checks state transitions inside the same transaction. Upon receiving an already-completed event, the consumer can ACK the new delivery without repeating side effects. The `redelivered` flag remains helpful for logging, not as a substitute for data constraints.
 
-### Publisher confirm không sử dụng delivery tag của consumer
+### Publisher confirms do not use consumer delivery tags
 
-`RabbitTemplate` ở producer có thể dùng **publisher confirms** để nhận ACK/NACK từ broker cho từng publication, chẳng hạn qua `CorrelationData`. Cơ chế đó dựa trên sequence number/confirm tracking của **channel publisher**. Nó **không phải `deliveryTag` của một message được giao cho consumer**. Cùng từ “ACK” nhưng hai phía nói về hai việc:
+`RabbitTemplate` on the producer can use **publisher confirms** to receive ACK/NACK from the broker per publication, such as via `CorrelationData`. That mechanism uses sequence numbers/confirm tracking on the **publisher channel**. It is **not the `deliveryTag` of a message delivered to a consumer**. Same word “ACK”, two completely different sides:
 
-- **Publisher confirm ACK:** broker xác nhận publication phía producer; không có nghĩa một `@RabbitListener` đã chạy.
-- **Consumer basic.ack:** consumer xác nhận delivery cụ thể trên channel của nó; không chứng minh producer đã nhận confirm hay mọi hiệu ứng nghiệp vụ đều đúng.
+- **Publisher confirm ACK:** broker confirms the producer's publication; does not mean a `@RabbitListener` ran.
+- **Consumer basic.ack:** consumer confirms a specific delivery on its channel; does not prove the producer received a confirm or that all business effects succeeded.
 
-Nếu message không khớp exchange/binding để đến queue, publisher confirm có thể ACK publication nhưng message vẫn không được định tuyến; khi cần, kết hợp **mandatory publisher returns**. Khi message vào DLQ vì xử lý thất bại, consumer cần theo dõi DLQ chứ không giả định publish ban đầu đã thất bại.
+If a message fails to match any exchange/binding into a queue, publisher confirm may still ACK the publication even though the message went unrouted; combine with **mandatory publisher returns** when needed. When a message lands in a DLQ due to processing failure, monitor the DLQ rather than assuming the initial publish failed.
 
-## 10. Quan sát và chẩn đoán trên RabbitMQ Management
+## 10. Observing and diagnosing in RabbitMQ Management
 
-Khi RabbitMQ Management được bật, thường có các khu vực **Connections**, **Channels**, **Exchanges**, **Queues and Streams/Queues** và **Consumers** (có thể nằm trong trang chi tiết queue tùy phiên bản).
+When RabbitMQ Management is enabled, you typically see sections for **Connections**, **Channels**, **Exchanges**, **Queues and Streams/Queues**, and **Consumers** (sometimes embedded in the queue details page depending on version).
 
-| Dấu hiệu | Điều cần kiểm tra | Lỗi thường gặp |
+| Symptom | What to inspect | Common mistake |
 |---|---|---|
-| `Ready` tăng và `Consumers=0` | Listener có kết nối đúng vhost/queue hay không | Listener chưa chạy, tên queue sai, sai thông tin kết nối |
-| `Unacked` tồn đọng lâu | Listener có ACK/NACK đúng channel/tag không | Quên ACK ở `MANUAL`, xử lý bị treo, xử lý quá chậm |
-| Channel liên tục đóng với `unknown delivery tag` | Log lỗi giao thức, cách dùng `multiple`, ACK hai lần | ACK sai tag/channel, ACK lặp, chồng `AUTO` và `MANUAL` |
-| `redelivered=true` xuất hiện thường xuyên | Exception, requeue, channel/connection bị đóng | Lỗi tạm thời liên tục, vòng lặp NACK không giới hạn |
-| Message đến DLQ | DLX binding, header `x-death`, lỗi ứng dụng | Poison message, reject không requeue, hết TTL hoặc chính sách queue |
-| Mỗi lần khởi động có consumer tag khác | Listener/container có tạo subscription mới không | Reconnect, restart, thay đổi concurrency |
-| Cùng `eventId` được xử lý hai lần | Dữ liệu idempotency và log từng message | Producer gửi trùng hoặc consumer được giao lại |
+| `Ready` grows and `Consumers=0` | Is the listener connected to the right vhost/queue? | Listener not running, wrong queue name, wrong connection settings |
+| `Unacked` stays stuck high | Is the listener ACKing/NACKing on the right channel/tag? | Forgot to ACK in `MANUAL`, hung processing, slow processing |
+| Channel repeatedly closes with `unknown delivery tag` | Protocol error logs, `multiple` usage, double ACKs | Wrong tag/channel ACK, duplicate ACK, mixing `AUTO` and `MANUAL` |
+| `redelivered=true` appears frequently | Exceptions, requeues, dropped channels/connections | Continuous transient errors, unbounded NACK loop |
+| Messages arrive in DLQ | DLX binding, `x-death` header, application errors | Poison messages, non-requeue rejects, TTL expiry, or queue policy |
+| Different consumer tag on each startup | Is listener/container recreating subscriptions? | Reconnects, restarts, concurrency changes |
+| Same `eventId` processed twice | Idempotency records and per-message logs | Duplicate producer publish or consumer redelivery |
 
-Khi ghi log ở consumer, ưu tiên đủ các trường:
+When logging in consumers, include key fields:
 
 ~~~text
 time, eventId/messageId, queue, consumerTag, deliveryTag,
 redelivered, businessKey, processingResult, ackAction, exceptionType
 ~~~
 
-Thêm **correlation ID / trace ID** để nối producer, broker và các downstream services. Đừng dùng duy nhất `deliveryTag` làm khóa tìm kiếm toàn hệ thống: muốn phân biệt delivery an toàn trong log, phải đi cùng **channel/connection hoặc một định danh phiên**, còn muốn đối chiếu sự kiện nghiệp vụ phải dựa vào `eventId`.
+Include **correlation ID / trace ID** to connect producer, broker, and downstream services. Never use `deliveryTag` alone as a system-wide search key: to distinguish deliveries safely in logs, pair it with **channel/connection or session ID**, and to reconcile business events rely on `eventId`.
 
-Management không lưu lịch sử mọi message đã ACK. Một snapshot có `Ready=0, Unacked=0` chỉ cho biết queue không còn message ở hai trạng thái tại thời điểm thống kê, **không chứng minh tất cả các tác vụ nghiệp vụ đã thành công**.
+Management does not store historical logs of every ACKed message. A snapshot showing `Ready=0, Unacked=0` only tells you the queue holds no messages in those two states at that instant; **it does not prove every business task succeeded**.
 
-## 11. Bài tập thực hành
+## 11. Hands-on Exercises
 
-**Bài tập A — Quan sát redelivery trên cùng consumer.** Dùng ví dụ `DeliveryLabListener`, gửi một event và ghi hai dòng `RECEIVED` có cùng `messageId`. Kiểm tra `deliveryTag` và `redelivered` giữa hai lần nhận. Giải thích vì sao ACK phải dùng tag của lần thứ hai.
+**Exercise A — Observe redelivery on the same consumer.** Using the `DeliveryLabListener` example, send one event and capture two `RECEIVED` lines sharing the same `messageId`. Compare `deliveryTag` and `redelivered` between the two deliveries. Explain why the ACK must use the second delivery's tag.
 
-**Bài tập B — Consumer reconnect.** Gửi message vào queue rồi cho listener chủ động ngừng trước khi ACK trong môi trường lab riêng. Khởi động lại listener, quan sát `consumerTag` và `deliveryTag` của lần giao lại. Vì sao không thể dùng tag trước reconnect để ACK trên channel mới?
+**Exercise B — Consumer reconnect.** Send a message to a queue and intentionally stop the listener before ACKing in an isolated lab. Restart the listener and observe `consumerTag` and `deliveryTag` on the redelivery. Why can't you use the pre-reconnect tag to ACK on the new channel?
 
-**Bài tập C — Đổi NACK thành reject không requeue.** Trong một bản sao lab, thay `basicNack(tag, false, true)` bằng `basicReject(tag, false)`. Message nên xuất hiện ở `demo.delivery.dlq` khi DLX/binding chính xác. So sánh với vòng requeue và tìm metadata dead-letter nếu có.
+**Exercise C — Switch NACK to non-requeue reject.** In a copy of the lab, replace `basicNack(tag, false, true)` with `basicReject(tag, false)`. The message should appear in `demo.delivery.dlq` when DLX/bindings are configured properly. Compare with the requeue loop and inspect dead-letter metadata if present.
 
-**Bài tập D — Hai consumer cùng queue.** Tăng concurrency lên 2, gửi nhiều event và quan sát consumer tag khác nhau. Một message có xuất hiện trong cả hai listener cùng lúc không? Delivery tag có duy nhất trên toàn broker không? Ghi chú sự khác nhau giữa **chia tải một queue** và **fan-out đến nhiều queue**.
+**Exercise D — Two consumers on the same queue.** Increase concurrency to 2, send multiple events, and observe different consumer tags. Does one message appear in both listeners simultaneously? Are delivery tags unique across the entire broker? Note the difference between **load-sharing one queue** and **fan-out to multiple queues**.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Hai channel cùng nhận một delivery với `deliveryTag=1`. Hai tag này có xác định cùng một message không?
+**Question 1.** Two channels both receive a delivery with `deliveryTag=1`. Do these two tags identify the same message?
 
-Không. Delivery tag chỉ có ý nghĩa **trên từng channel**; hai channel có thể cùng có tag 1 cho hai delivery độc lập.
+No. Delivery tags are meaningful **only per channel**; two channels can both assign tag 1 to two independent deliveries.
 
-**Câu 2.** `redelivered=false` có chứng minh message chưa bao giờ được xử lý nghiệp vụ trước đó không?
+**Question 2.** Does `redelivered=false` prove the message was never processed by business logic before?
 
-Không. Producer có thể gửi bản sao của cùng event hoặc một luồng trung gian republish message mới. Phải dùng ID nghiệp vụ và cơ chế idempotency.
+No. A producer may have sent a duplicate copy of the same event, or an intermediate pipeline may have republished a new message. You must rely on business IDs and idempotency.
 
-**Câu 3.** `consumerTag` có giống `messageId` không?
+**Question 3.** Is `consumerTag` the same as `messageId`?
 
-Không. Consumer tag định danh **đăng ký consumer**, còn message ID là một property thường do ứng dụng gắn để nhận diện message.
+No. Consumer tag identifies a **consumer subscription**, whereas message ID is an application-assigned property identifying the message.
 
-**Câu 4.** Trong chế độ `MANUAL`, quên ACK khiến message ở trạng thái gì?
+**Question 4.** In `MANUAL` mode, forgetting to ACK leaves the message in what state?
 
-Nó có thể tồn tại ở trạng thái **Unacked** trong khi connection/channel và delivery còn hiệu lực; khi channel/connection đóng, broker có thể đưa message chưa ACK trở lại queue để giao lại.
+It remains in the **Unacked** state while the connection/channel and delivery remain open; when the channel/connection closes, the broker can return unacked messages to the queue for redelivery.
 
-**Câu 5.** Tại sao `basicAck(tag, true)` nguy hiểm nếu nhiều công việc đang xử lý trên cùng channel?
+**Question 5.** Why is `basicAck(tag, true)` dangerous when multiple tasks run concurrently on the same channel?
 
-Vì `multiple=true` có thể ACK **tất cả delivery chưa ACK đến tag đó** trên channel, gồm những công việc còn đang xử lý.
+Because `multiple=true` can ACK **every unacked delivery up through that tag** on the channel, including tasks still in progress.
 
-**Câu 6.** Consumer gặp message lỗi cố định; có nên liên tục `basicNack(tag, false, true)` không?
+**Question 6.** A consumer hits a permanent invalid-message error; should it keep calling `basicNack(tag, false, true)`?
 
-Không. Requeue vô hạn có thể gây vòng lặp nóng. Nên dùng retry có giới hạn, backoff và DLQ hoặc một chiến lược xử lý lỗi khác phù hợp.
+No. Infinite requeues can cause a hot loop. Use bounded retries, backoff, and a DLQ or another controlled error-handling strategy.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **`deliveryTag`** là định danh **của lần giao trên channel**; dùng ACK/NACK/reject **đúng tag và đúng channel**. Nó không phải message ID hoặc event ID.
-- **`redelivered`** chỉ gợi ý broker đang **giao lại**; không nói message đã xử lý thành công hay số lần retry, và không thay thế idempotency.
-- **`consumerTag`** định danh **consumer subscription**, có thể đổi khi reconnect/restart; hữu ích cho log và quan sát hơn là làm khóa nghiệp vụ.
-- Với **`@RabbitListener`**, phân biệt `AUTO` của container với `MANUAL`. Một delivery cần được xác nhận một cách nhất quán; retry/requeue, dead-letter và lưu trữ bền vững phải được thiết kế cùng nhau.
-- Hệ thống đáng tin cậy vẫn cần **publisher confirms/returns, kiểm soát giao dịch, idempotency, retry có giới hạn và giám sát queue/channel**, bên cạnh thông tin của từng lần giao message.
+- **`deliveryTag`** identifies a **delivery on a specific channel**; use it to ACK/NACK/reject with the **matching tag and channel**. It is not a message ID or event ID.
+- **`redelivered`** only signals that the broker is **redelivering**; it does not tell you whether processing succeeded or how many retries happened, and it does not replace idempotency.
+- **`consumerTag`** identifies a **consumer subscription** and can change across reconnects/restarts; useful for logs and diagnostics rather than business keys.
+- With **`@RabbitListener`**, distinguish Spring's `AUTO` mode from `MANUAL`. Deliveries must be confirmed consistently; retry/requeue, dead-lettering, and durable persistence must be designed together.
+- Reliable systems still require **publisher confirms/returns, transaction control, idempotency, bounded retries, and queue/channel monitoring** alongside per-delivery metadata.

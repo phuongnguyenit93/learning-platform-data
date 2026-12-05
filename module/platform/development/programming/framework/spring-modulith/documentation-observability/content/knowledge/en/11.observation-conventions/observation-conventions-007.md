@@ -1,21 +1,21 @@
-# Tùy chỉnh high-cardinality key values
+# Customizing High-Cardinality Key Values
 
-> **Chương:** Observation convention  
-> **Ngữ cảnh:** Spring Modulith trong ứng dụng Spring Boot. Bài này tập trung vào cách tùy chỉnh **high-cardinality key values** của observation tại điểm vào application module, đọc chúng trong tracing, và giữ nguyên các chiều metric có số giá trị hữu hạn.
+> **Chapter:** Observation convention  
+> **Context:** Spring Modulith in a Spring Boot application. This lesson focuses on customizing **high-cardinality key values** of observations at application module entry points, reading them in tracing, and preserving bounded-value metric dimensions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích low-cardinality và high-cardinality key values trong Micrometer Observation, cùng hệ quả đối với metrics và tracing.
-2. Nhận diện các key mặc định của Spring Modulith trong một **module entry observation**, đặc biệt `module.method`.
-3. Viết Spring bean `ModulithObservationConvention` để bổ sung high-cardinality key, **giữ các key mặc định** và không đổi tên observation ngoài ý muốn.
-4. Chọn dữ liệu truy vết phù hợp, tránh đưa request ID hoặc dữ liệu nhạy cảm vào metric tags.
-5. Kiểm chứng kết quả ở trace backend và chẩn đoán khi key tùy chỉnh không xuất hiện.
+1. Explain low-cardinality and high-cardinality key values in Micrometer Observation, along with their consequences for metrics and tracing.
+2. Identify Spring Modulith's default keys in a **module entry observation**, especially `module.method`.
+3. Write a `ModulithObservationConvention` Spring bean to append a high-cardinality key, **preserve default keys**, and avoid unintended observation name changes.
+4. Choose appropriate diagnostic data while avoiding putting request IDs or sensitive data into metric tags.
+5. Verify results in a trace backend and diagnose why a custom key does not appear.
 
-## 1. Nhu cầu thực tế
+## 1. Practical Need
 
-Giả sử ứng dụng `shop-service` có các application module:
+Suppose the `shop-service` application has these application modules:
 
 ```text
 com.example.shop
@@ -30,43 +30,43 @@ com.example.shop
         └── OnOrderPlaced.java
 ```
 
-Module `orders` gọi một bean công khai tại `pricing.PriceCalculator`. Spring Modulith có thể tạo một **module entry observation** khi lời gọi đi vào module `pricing`. Khi Micrometer Tracing và exporter được cấu hình, observation ấy có thể trở thành span chứa metadata về module, phương thức và loại lời gọi.
+The `orders` module calls a public bean in `pricing.PriceCalculator`. Spring Modulith can create a **module entry observation** when the call enters the `pricing` module. When Micrometer Tracing and an exporter are configured, that observation can become a span containing metadata about the module, method, and invocation type.
 
-Người vận hành cần phân biệt hai overload:
+Operators need to distinguish two overloads:
 
 ```java
 BigDecimal calculate(String sku);
 BigDecimal calculate(String sku, int quantity);
 ```
 
-Một cách là thêm `module.java.signature` để nhìn thấy **chữ ký Java đầy đủ** trên span. Nhưng nếu đưa chữ ký hoặc một `orderId` thay đổi theo từng request vào metric label, hệ thống giám sát có thể tạo quá nhiều time series.
+One approach is adding `module.java.signature` to see the **full Java signature** on the span. However, putting the signature or a per-request `orderId` into a metric label can cause the monitoring system to create far too many time series.
 
-Bài toán đặt ra là: **thêm thông tin chi tiết vào trace như thế nào mà không làm sai số liệu metrics hoặc mất những key mặc định của Modulith?**
+The problem to solve is: **how do you add detailed information to traces without distorting metric counts or losing Modulith's default keys?**
 
-## 2. Low cardinality và high cardinality
+## 2. Low Cardinality and High Cardinality
 
-**Cardinality** là số lượng giá trị khác nhau của một key trên tập dữ liệu quan sát.
+**Cardinality** is the number of distinct values a key takes across the observed dataset.
 
-| Tiêu chí | Low-cardinality key values | High-cardinality key values |
+| Criterion | Low-cardinality key values | High-cardinality key values |
 | --- | --- | --- |
-| Số giá trị | Nhỏ, hữu hạn, có thể dự đoán | Có thể nhiều hoặc biến thiên lớn |
-| Ví dụ | `module.identifier=orders`, `module.invocation-type=bean` | `business.correlation_id=<ID riêng>` |
-| Đích sử dụng thường gặp | Metric labels và trace attributes | Trace attributes; không đưa vào metric labels theo convention thông thường |
-| Hệ quả lưu trữ | Số series thường có thể quản lý | Không làm nở metric series nếu chỉ là high key, nhưng làm tăng dữ liệu trace |
-| Hạn chế | Đổi giá trị nhiều lần có thể tách lịch sử metric | Phải kiểm soát bí mật, PII, kích thước, thời gian lưu |
+| Number of values | Small, bounded, predictable | Can be large or highly variable |
+| Example | `module.identifier=orders`, `module.invocation-type=bean` | `business.correlation_id=<individual ID>` |
+| Typical destination | Metric labels and trace attributes | Trace attributes; excluded from metric labels under normal conventions |
+| Storage impact | Series count remains manageable | Does not bloat metric series if kept as a high key, but increases trace volume |
+| Constraints | Frequent value changes can split metric history | Must control secrets, PII, payload size, and retention |
 
-Trong Micrometer, một `ObservationConvention<T>` có thể trả về hai tập `KeyValues`:
+In Micrometer, an `ObservationConvention<T>` can return two `KeyValues` sets:
 
 ```java
 KeyValues getLowCardinalityKeyValues(T context);
 KeyValues getHighCardinalityKeyValues(T context);
 ```
 
-Các observation handler dành cho metrics thường chỉ dùng **low-cardinality keys** để tránh nổ số lượng chuỗi số liệu. Tracing handler có thể dùng cả high và low keys để tạo span attributes. Dữ liệu có thực sự đến backend hay không còn tùy sampling, exporter, filtering và giới hạn attribute.
+Metrics observation handlers generally consume only **low-cardinality keys** to prevent time-series explosion. Tracing handlers can use both high and low keys to populate span attributes. Whether data actually reaches the backend also depends on sampling, exporters, filtering, and attribute limits.
 
-### 2.1. Hệ quả khi gắn ID riêng vào metric
+### 2.1. Consequences of Attaching Individual IDs to Metrics
 
-Giả sử 100.000 lượt đặt hàng có 100.000 `orderId` khác nhau. Nếu dùng `orderId` làm label của timer hoặc counter:
+Suppose 100,000 orders produce 100,000 different `orderId` values. Using `orderId` as a timer or counter label:
 
 ```text
 module.invocations{module="orders",orderId="A0001"}
@@ -75,22 +75,22 @@ module.invocations{module="orders",orderId="A0003"}
 ...
 ```
 
-Số lượng time series có thể tăng gần theo số đơn hàng. Khi thêm nhiều chiều như status, instance và environment, số kết hợp còn lớn hơn.
+The number of time series can grow nearly proportionally to the order count. Adding extra dimensions such as status, instance, and environment multiplies combinations even further.
 
-Đặt ID ở **high-cardinality span attribute** có thể giúp tra một lần xử lý cụ thể, nhưng cũng **không mặc nhiên an toàn**: trace có thời gian lưu, quyền truy cập và chi phí riêng. Đừng đưa email, token, thông tin thanh toán hoặc dữ liệu cá nhân thô vào tracing.
+Putting an ID in a **high-cardinality span attribute** can help trace a specific execution, yet it is **not safe by default**: traces still have retention limits, access controls, and storage costs. Never put emails, tokens, payment details, or raw personal data into tracing.
 
-## 3. Key mặc định của module entry observation
+## 3. Default Keys of a Module Entry Observation
 
-Spring Modulith định nghĩa `ModulithObservations.LowKeys` và `ModulithObservations.HighKeys` cho observation lúc đi vào module.
+Spring Modulith defines `ModulithObservations.LowKeys` and `ModulithObservations.HighKeys` for observations at module entry.
 
-| Key | Nhóm | Mô tả |
+| Key | Group | Description |
 | --- | --- | --- |
-| `module.identifier` | **Low** | Định danh logic của application module được đi vào |
-| `module.name` | **Low** | Tên hiển thị của application module |
-| `module.invocation-type` | **Low** | Loại lời gọi, ví dụ `bean` hoặc `event listener` |
-| `module.method` | **High** | Phương thức được thực thi tại điểm vào module |
+| `module.identifier` | **Low** | Logical identifier of the entered application module |
+| `module.name` | **Low** | Display name of the application module |
+| `module.invocation-type` | **Low** | Invocation type, such as `bean` or `event listener` |
+| `module.method` | **High** | Method executed at the module entry point |
 
-Các tên constant trên API:
+The constant names in the API:
 
 ```java
 ModulithObservations.LowKeys.MODULE_IDENTIFIER;
@@ -99,67 +99,67 @@ ModulithObservations.LowKeys.INVOCATION_TYPE;
 ModulithObservations.HighKeys.MODULE_METHOD;
 ```
 
-Đây là các constant mô tả key, không phải lệnh gọi bắt buộc ở thời điểm khởi động.
+These are constants describing keys, not calls you must invoke at startup.
 
-**Điểm dễ nhầm:** tài liệu trace có thể liệt kê cả bốn thuộc tính trong cùng bảng "module entry span tags", nhưng ở mức Micrometer convention, `module.method` thuộc nhóm **high-cardinality**. Việc biết nhóm chính xác giúp tránh đưa nhầm method vào metric label.
+**Easy pitfall:** trace documentation may list all four attributes together in a single "module entry span tags" table, yet at the Micrometer convention level, `module.method` belongs to the **high-cardinality** group. Knowing the exact group helps avoid mistakenly putting methods into metric labels.
 
-### 3.1. Vì sao `module.method` là high key?
+### 3.1. Why Is `module.method` a High Key?
 
-Thông tin một method cụ thể có ích khi điều tra span, chẳng hạn:
+Details of a specific method are useful when inspecting a span, for instance:
 
 ```text
 module.identifier = pricing
 module.method     = PriceCalculator.calculate(String,int)
 ```
 
-Tập method được giới hạn theo một phiên bản phần mềm, nhưng số lượng có thể tăng theo hệ thống và mức chi tiết này thường chỉ cần cho tracing. Spring Modulith chủ động phân loại method ở nhóm high; các chiều tổng hợp như module và invocation type ở nhóm low.
+The set of methods is bounded for a given software release, yet the count can grow with the system and this level of detail is typically only needed for tracing. Spring Modulith deliberately classifies the method in the high group, while keeping aggregate dimensions like module and invocation type in the low group.
 
-### 3.2. Module graph và event metrics là nguồn khác
+### 3.2. Module Graph and Event Metrics Are Separate Sources
 
-| Nguồn | Dữ liệu chính | Có chứa high-cardinality values của module entry span không? |
+| Source | Primary data | Contains module entry span high-cardinality values? |
 | --- | --- | --- |
-| `/actuator/modulith` | Cấu trúc application module và dependencies | Không |
-| `/actuator/metrics` | Meter name, measurements, available tags | Không kỳ vọng chứa high key như chiều metric |
-| Tracing backend | Spans, parent-child, attributes, status | Có thể, nếu span được thu thập và exporter giữ thuộc tính |
-| `module.events.published` | Số lượt event được công bố | Không được điều khiển bằng module entry convention |
+| `/actuator/modulith` | Application module structure and dependencies | No |
+| `/actuator/metrics` | Meter names, measurements, available tags | High keys are not expected as metric dimensions |
+| Tracing backend | Spans, parent–child links, attributes, status | Possibly, if the span is collected and the exporter preserves attributes |
+| `module.events.published` | Count of event publications | Not governed by the module entry convention |
 
-Metric theo event và module entry observation phục vụ mục tiêu riêng. Một custom convention cho module entry **không tự động thay đổi** counter `module.events.published`.
+Event metrics and module entry observations serve distinct goals. A custom convention for module entry **does not automatically alter** the `module.events.published` counter.
 
-## 4. API mở rộng của Spring Modulith
+## 4. Spring Modulith's Extension API
 
-Spring Modulith cung cấp:
+Spring Modulith provides:
 
 ```java
 org.springframework.modulith.observability.ModulithObservationConvention
 org.springframework.modulith.observability.ModulithContext
 ```
 
-`ModulithObservationConvention` là chuyên biệt của `ObservationConvention<ModulithContext>` và có các phương thức:
+`ModulithObservationConvention` specializes `ObservationConvention<ModulithContext>` and defines these methods:
 
-| Phương thức | Chức năng |
+| Method | Function |
 | --- | --- |
-| `getName()` | Đặt tên kỹ thuật cho observation |
-| `getContextualName(ModulithContext)` | Tên theo ngữ cảnh, hữu ích khi xem span |
-| `getLowCardinalityKeyValues(ModulithContext)` | Các key dành cho nhóm dữ liệu tổng hợp |
-| `getHighCardinalityKeyValues(ModulithContext)` | Các key dành cho thông tin truy vết chi tiết |
-| `supportsContext(Observation.Context)` | Cho biết convention hỗ trợ loại context nào |
+| `getName()` | Sets the technical name for the observation |
+| `getContextualName(ModulithContext)` | Contextual name, helpful when viewing spans |
+| `getLowCardinalityKeyValues(ModulithContext)` | Keys for aggregated metrics dimensions |
+| `getHighCardinalityKeyValues(ModulithContext)` | Keys for detailed diagnostic tracing info |
+| `supportsContext(Observation.Context)` | Indicates which context types the convention supports |
 
-`ModulithContext` kế thừa `Observation.Context` và cung cấp:
+`ModulithContext` extends `Observation.Context` and provides:
 
 ```java
-context.getModule();                  // Module được quan sát
-context.getInvocation();              // MethodInvocation của lời gọi
-context.getApplicationName();         // Tên ứng dụng, có thể null
-context.getLowCardinalityValues();    // Low keys mặc định
-context.getHighCardinalityValues();   // High keys mặc định
-context.getContextualName();          // Tên theo ngữ cảnh
+context.getModule();                  // Observed module
+context.getInvocation();              // MethodInvocation of the call
+context.getApplicationName();         // Application name, may be null
+context.getLowCardinalityValues();    // Default low keys
+context.getHighCardinalityValues();   // Default high keys
+context.getContextualName();          // Contextual name
 ```
 
-Default convention của Modulith sử dụng dữ liệu từ `ModulithContext`. Khi tùy chỉnh high keys, nên **lấy tập mặc định trước rồi bổ sung**, giữ nguyên những keys như `module.method`.
+Modulith's default convention draws data from `ModulithContext`. When customizing high keys, **start from the default set and then append**, keeping keys like `module.method` intact.
 
-## 5. Chuẩn bị dependency và tracing
+## 5. Preparing Dependencies and Tracing
 
-Nếu code ứng dụng trực tiếp import `ModulithObservationConvention`/`ModulithContext`, cần đặt artifact API ở **compile classpath**:
+If application code directly imports `ModulithObservationConvention`/`ModulithContext`, place the API artifact on the **compile classpath**:
 
 ```groovy
 dependencies {
@@ -168,7 +168,7 @@ dependencies {
 }
 ```
 
-Ví dụ giả định Spring Boot và Spring Modulith BOM/dependency management đã chọn **phiên bản tương thích**. Không tùy tiện phối hợp jar Modulith từ các dòng khác nhau. Nếu muốn xem spans ở backend, cần thêm tracing bridge và exporter, ví dụ **Spring Boot 3.5 + OpenTelemetry/OTLP HTTP**:
+The example assumes Spring Boot and the Spring Modulith BOM/dependency management already select **compatible versions**. Never mix Modulith jars from different release lines arbitrarily. To view spans in a backend, add a tracing bridge and exporter, such as **Spring Boot 3.5 + OpenTelemetry/OTLP HTTP**:
 
 ```groovy
 dependencies {
@@ -187,7 +187,7 @@ spring:
 management:
   tracing:
     sampling:
-      probability: 1.0          # Chỉ phục vụ lab.
+      probability: 1.0          # For lab use only.
   otlp:
     tracing:
       endpoint: http://localhost:4318/v1/traces
@@ -197,13 +197,13 @@ management:
         include: health,info,modulith,metrics
 ```
 
-Trong Spring Boot 4.x, nhóm tracing starter và đường cấu hình OTLP đã thay đổi. Hãy dùng tài liệu tương ứng với Boot đang chạy, không sao chép nguyên các properties Boot 3.5. Bên trong Docker/Kubernetes, `localhost` của ứng dụng không tự trỏ tới collector ở container/pod khác.
+In Spring Boot 4.x, tracing starter groups and OTLP configuration paths changed. Follow the docs matching the Boot version you run instead of copying Boot 3.5 properties verbatim. Inside Docker/Kubernetes, `localhost` from the app does not automatically point to a collector in another container/pod.
 
-## 6. Ví dụ chính: bổ sung chữ ký Java method
+## 6. Main Example: Appending the Java Method Signature
 
-Mục tiêu: bổ sung high key `module.java.signature` với chữ ký đầy đủ, ví dụ `public java.math.BigDecimal ...PriceCalculator.calculate(java.lang.String,int)`. Ta không đọc **giá trị argument** của method.
+Goal: add high key `module.java.signature` with the full signature, e.g., `public java.math.BigDecimal ...PriceCalculator.calculate(java.lang.String,int)`. We do not read **argument values** of the method.
 
-### 6.1. Đăng ký custom convention
+### 6.1. Registering the Custom Convention
 
 ```java
 package com.example.shop.observability;
@@ -223,12 +223,12 @@ class ModuleObservationConfiguration {
 
             @Override
             public KeyValues getHighCardinalityKeyValues(ModulithContext context) {
-                // Không làm mất module.method và high keys mặc định.
+                // Keep module.method and default high keys intact.
                 KeyValues defaults =
                         ModulithObservationConvention.super
                                 .getHighCardinalityKeyValues(context);
 
-                // Đọc chữ ký khai báo method; không truy xuất argument runtime.
+                // Read declared method signature; do not access runtime arguments.
                 String signature =
                         context.getInvocation().getMethod().toGenericString();
 
@@ -239,18 +239,18 @@ class ModuleObservationConfiguration {
 }
 ```
 
-Các API được dùng:
+APIs used:
 
-- `getHighCardinalityKeyValues(ModulithContext)` là default method trên `ModulithObservationConvention`.
-- `getInvocation()` cung cấp `MethodInvocation` của lời gọi đang được instrument.
-- `getMethod().toGenericString()` cung cấp **chữ ký method Java**, không chạy lại logic nghiệp vụ.
-- `KeyValues.and(String, String)` tạo tập `KeyValues` mới có thêm key và value.
+- `getHighCardinalityKeyValues(ModulithContext)` is a default method on `ModulithObservationConvention`.
+- `getInvocation()` supplies the `MethodInvocation` of the instrumented call.
+- `getMethod().toGenericString()` returns the **Java method signature** without re-executing business logic.
+- `KeyValues.and(String, String)` creates a new `KeyValues` set with the extra key and value.
 
-Chỉ override phương thức high-cardinality giúp giữ cách hoạt động mặc định của `getName()`, `getContextualName(...)`, `getLowCardinalityKeyValues(...)` và `supportsContext(...)`.
+Overriding only the high-cardinality method preserves default behavior for `getName()`, `getContextualName(...)`, `getLowCardinalityKeyValues(...)`, and `supportsContext(...)`.
 
-### 6.2. Sai lầm làm mất key mặc định
+### 6.2. Mistake That Drops Default Keys
 
-Nếu viết:
+If you write:
 
 ```java
 @Override
@@ -262,9 +262,9 @@ public KeyValues getHighCardinalityKeyValues(ModulithContext context) {
 }
 ```
 
-bạn đang **thay toàn bộ** tập high keys mặc định. Khi đó `module.method` có thể biến mất khỏi span và làm hỏng query/dashboard đang dựa vào key này.
+you **replace the entire** default high-keys set. Then `module.method` can vanish from spans and break queries/dashboards that rely on it.
 
-Thay vào đó:
+Instead:
 
 ```java
 KeyValues defaults =
@@ -272,9 +272,9 @@ KeyValues defaults =
 return defaults.and("module.java.signature", signature);
 ```
 
-Tránh đặt tên key mới trùng với `module.method`. Nếu muốn thay đổi key mặc định một cách chủ đích, phải hiểu quy tắc merge/deduplication của `KeyValues` và cập nhật hợp đồng truy vấn tracing liên quan.
+Avoid naming a new key `module.method`. If you intentionally replace a default key, understand `KeyValues` merge/deduplication rules and update the relevant tracing query contracts.
 
-### 6.3. Bean nghiệp vụ mẫu
+### 6.3. Sample Business Bean
 
 ```java
 // com/example/shop/pricing/PriceCalculator.java
@@ -292,38 +292,38 @@ public class PriceCalculator {
 }
 ```
 
-Module `orders` gọi `PriceCalculator` qua Spring bean ở API module. Khi điểm vào được Modulith instrument, một span minh họa có thể chứa:
+The `orders` module calls `PriceCalculator` through a Spring bean in the module API. When Modulith instruments the entry point, an illustrative span may contain:
 
 ```text
 Span: pricing.PriceCalculator.calculate
   module.identifier      = pricing
   module.name            = Pricing
   module.invocation-type = bean
-  module.method          = <giá trị mặc định do Modulith ghi nhận>
+  module.method          = <default value recorded by Modulith>
   module.java.signature  = public java.math.BigDecimal
                            com.example.shop.pricing.PriceCalculator
                            .calculate(java.lang.String,int)
 ```
 
-Kết quả thực tế phụ thuộc kiểu proxy, method được intercept, phiên bản Modulith, tracer bridge và cách backend hiển thị attribute. Ví dụ này không hứa span name sẽ luôn có đúng chuỗi trên.
+Actual output depends on proxy type, intercepted method, Modulith version, tracer bridge, and how the backend displays attributes. This example does not promise the span name will always match that exact string.
 
-### 6.4. Có nên gọi chữ ký Java là high cardinality?
+### 6.4. Should a Java Signature Be Called High Cardinality?
 
-Số chữ ký Java trong một bản release là hữu hạn. Tuy vậy, chữ ký là **chi tiết kỹ thuật cấp method**, phù hợp hơn với tracing, và không cần tạo chiều metric theo từng method cho nhu cầu quan sát ranh giới module. Sử dụng high-key channel là một **quyết định thiết kế về nơi tiêu thụ dữ liệu**, không có nghĩa bất kỳ method signature nào cũng vô hạn hoặc nhạy cảm.
+The number of Java signatures in a single release is finite. Even so, a signature is a **method-level technical detail**, better suited for tracing, and there is no need to create per-method metric dimensions when observing module boundaries. Using the high-key channel is a **design decision about where data is consumed**, not a statement that every method signature is unbounded or sensitive.
 
-## 7. Nếu muốn dùng correlation ID của nghiệp vụ
+## 7. If You Want to Use a Business Correlation ID
 
-Một `orderId` hoặc correlation ID đáng tin cậy có thể giúp điều tra nhiều lần xử lý. Nhưng cần rõ:
+A reliable `orderId` or correlation ID can assist in investigating multiple operations. Keep these rules clear:
 
-1. ID được hệ thống phát sinh/xác thực, không dùng chuỗi tùy ý người dùng gửi.
-2. Không chứa email, số điện thoại, token, dữ liệu thanh toán hoặc PII.
-3. Được giới hạn độ dài, kiểu ký tự và phạm vi lưu trữ.
-4. Chỉ thêm vào **đúng observation/span** cần truy vết.
-5. Không tự động chuyển thành metric label.
+1. The ID is generated/validated by the system, not taken from arbitrary user input.
+2. It contains no emails, phone numbers, tokens, payment details, or PII.
+3. Its length, character set, and storage scope are bounded.
+4. It is attached only to **the exact observation/span** needing traceability.
+5. It is never automatically turned into a metric label.
 
-### 7.1. Observation nghiệp vụ do ứng dụng tạo
+### 7.1. Application-Created Business Observations
 
-Nếu chỉ cần gắn correlation ID vào một bước nghiệp vụ cụ thể, có thể tạo observation riêng:
+If you only need to attach a correlation ID to a specific business step, create a dedicated observation:
 
 ```java
 package com.example.shop.orders.internal;
@@ -343,7 +343,7 @@ class CheckoutTracing {
     }
 
     <T> T observe(String correlationId, Supplier<T> action) {
-        // correlationId đã được sinh và kiểm tra ở lớp gọi.
+        // correlationId is already generated and validated by the caller layer.
         return Observation.createNotStarted("orders.checkout", registry)
                 .highCardinalityKeyValue("business.correlation_id", correlationId)
                 .observe(action);
@@ -351,21 +351,21 @@ class CheckoutTracing {
 }
 ```
 
-Mã sử dụng:
+Usage:
 
 ```java
 var result = checkoutTracing.observe(correlationId,
         () -> orderService.placeOrder(command));
 ```
 
-Khi tracing được bật, observation này có thể tạo span mang `business.correlation_id`. Nó **không tự thêm** attribute đó vào mọi module entry span. Các spans con có thể được truy theo **cùng trace**, nhưng không mặc nhiên sao chép toàn bộ high-key attributes của span cha.
+When tracing is enabled, this observation can produce a span carrying `business.correlation_id`. It **does not automatically add** that attribute to every module entry span. Child spans can be correlated via **the same trace**, though they do not automatically copy all high-key attributes from the parent span.
 
-### 7.2. Muốn convention đọc thông tin từ context?
+### 7.2. Having the Convention Read Data from Context?
 
-`ModulithContext` kế thừa API lưu metadata của `Observation.Context`, như `put(...)` và `get(...)`. Về mặt ý tưởng, nếu một thành phần **đã đặt** giá trị hợp lệ vào context trước thời điểm convention xử lý, custom convention có thể đọc:
+`ModulithContext` inherits `Observation.Context`'s metadata storage API, such as `put(...)` and `get(...)`. Conceptually, if a component **already stored** a valid value into the context before the convention runs, a custom convention can read it:
 
 ```java
-// Chỉ minh họa phần đọc giá trị; Modulith không tự tạo key này.
+// Illustrating value lookup only; Modulith does not create this key automatically.
 Object raw = context.get("business.correlation_id");
 if (raw instanceof String correlationId && !correlationId.isBlank()) {
     return defaults.and("business.correlation_id", correlationId);
@@ -373,90 +373,90 @@ if (raw instanceof String correlationId && !correlationId.isBlank()) {
 return defaults;
 ```
 
-Đoạn này **không hoàn chỉnh nếu dùng độc lập**, vì còn phải có cơ chế đưa ID vào **đúng `ModulithContext`** đúng thời điểm. Không nên ngầm cho rằng `orderId` sẵn có chỉ vì module vừa xử lý đơn hàng. Kiểm tra lifecycle của Micrometer và tích hợp Modulith thực tế trước khi dùng cách này.
+This snippet is **incomplete on its own**, because another mechanism must insert the ID into **the exact `ModulithContext`** at the right lifecycle moment. Do not silently assume `orderId` is available just because the module processes orders. Check Micrometer's lifecycle and Modulith's actual integration before adopting this pattern.
 
-### 7.3. Không tự động lấy toàn bộ arguments
+### 7.3. Never Capture All Arguments Automatically
 
-Đây là cách làm cần tránh:
+Avoid doing this:
 
 ```java
-// KHÔNG dùng trong hệ thống thật.
+// DO NOT use in real systems.
 String rawArgs =
         java.util.Arrays.toString(context.getInvocation().getArguments());
 return defaults.and("module.arguments", rawArgs);
 ```
 
-Argument của method có thể chứa password, API token, email, thông tin thanh toán và DTO rất lớn. Việc gọi `toString()` cũng có thể phát sinh chi phí hoặc lazy loading ngoài ý muốn. Hãy thiết kế **danh sách trường được phép**, chuẩn hóa và cắt ngắn giá trị nếu thực sự cần metadata riêng cho một lần thực thi.
+Method arguments can contain passwords, API tokens, emails, payment data, and huge DTOs. Calling `toString()` can also trigger overhead or unintended lazy loading. Define an **allowlist of fields**, sanitize, and truncate values if per-execution metadata is truly needed.
 
-## 8. Chọn đúng cơ chế mở rộng
+## 8. Choosing the Right Extension Mechanism
 
-| Cơ chế | Phạm vi | Nên dùng khi |
+| Mechanism | Scope | When to use |
 | --- | --- | --- |
-| `ModulithObservationConvention` | Các module entry observations được Spring Modulith instrument | Muốn thêm high key có thể suy ra an toàn từ `ModulithContext` |
-| `Observation.highCardinalityKeyValue(...)` | Một observation mà ứng dụng tự tạo/quản lý | Muốn thêm metadata cho một bước nghiệp vụ cụ thể |
-| `ModulithEventMetricsCustomizer` | Counter publish event của Spring Modulith | Muốn thêm tag **cardinality thấp** theo loại domain event |
-| `ObservationFilter` | Observation context theo lifecycle của Micrometer | Muốn điều chỉnh metadata có điều kiện; phải kiểm tra thời điểm chạy và phạm vi tác động |
+| `ModulithObservationConvention` | Module entry observations instrumented by Spring Modulith | Want to add high keys safely derivable from `ModulithContext` |
+| `Observation.highCardinalityKeyValue(...)` | An observation created/managed by the application itself | Want to add metadata to a specific business step |
+| `ModulithEventMetricsCustomizer` | Spring Modulith event publication counters | Want to add **low-cardinality** tags per domain event type |
+| `ObservationFilter` | Observation contexts across Micrometer's lifecycle | Want conditional metadata adjustments; must verify execution timing and blast radius |
 
-`ModulithEventMetricsCustomizer` **không phải** API để bổ sung high-cardinality span attribute cho module entry. Ngược lại, `ModulithObservationConvention` không thay đổi trực tiếp counter `module.events.published`.
+`ModulithEventMetricsCustomizer` **is not** the API for adding high-cardinality span attributes to module entry points. Conversely, `ModulithObservationConvention` does not directly alter the `module.events.published` counter.
 
-## 9. Hình dung dòng dữ liệu sau tùy chỉnh
+## 9. Visualizing Data Flow After Customization
 
 ```mermaid
 flowchart LR
-    A["Lời gọi vào module API<br/>hoặc listener được instrument"] --> B["ModulithContext"]
+    A["Call to module API<br/>or instrumented listener"] --> B["ModulithContext"]
     B --> C["ModulithObservationConvention"]
     C --> L["Low keys<br/>identifier / name / invocation type"]
     C --> H["High keys<br/>method / java.signature"]
     L --> M["Micrometer metrics"]
     L --> T["Tracing spans"]
     H --> T
-    T --> E["OTel hoặc Brave"]
+    T --> E["OTel or Brave"]
     E --> D["Trace backend"]
 ```
 
-Sơ đồ mang ý nghĩa logic: các observation handlers khác nhau có thể tiêu thụ tập giá trị khác nhau. Việc có high keys trong convention **không bảo đảm** chúng xuất hiện trên UI nếu không có sampled span hoặc exporter bỏ thuộc tính.
+This diagram is logical: different observation handlers can consume different sets of values. Defining high keys in a convention **does not guarantee** they appear in the UI if spans are not sampled or if an exporter strips attributes.
 
-### 9.1. Vì sao `/actuator/metrics` không thấy high key?
+### 9.1. Why Does `/actuator/metrics` Not Show High Keys?
 
-Endpoint:
+The endpoint:
 
 ```http
 GET /actuator/metrics
 ```
 
-trả các meter/metrics trong Micrometer registry. High key `module.java.signature` không được kỳ vọng là một metric label. Vì vậy **không thấy nó tại endpoint này là bình thường**.
+returns meters/metrics in the Micrometer registry. The high key `module.java.signature` is not expected to be a metric label. Therefore, **not seeing it at this endpoint is normal**.
 
-Để xác minh high key, hãy mở một **module entry span** trên trace UI và kiểm tra attributes. Nếu ứng dụng chỉ cài Micrometer metrics nhưng không có tracing bridge/exporter, không thể xác nhận high key thông qua tracing UI.
+To verify high keys, open a **module entry span** in the trace UI and inspect its attributes. If the application only installs Micrometer metrics without a tracing bridge/exporter, high keys cannot be verified through a tracing UI.
 
-### 9.2. Event metrics và module spans độc lập về mục đích
+### 9.2. Event Metrics and Module Spans Have Independent Purposes
 
-Spring Modulith có counter `module.events.published` và các counter `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`. Chúng trả lời câu hỏi **event đã được công bố bao nhiêu lần**; module entry spans trả lời **điểm vào module nào được gọi khi chạy**.
+Spring Modulith provides the `module.events.published` counter and `module.events.published.<moduleIdentifier>.<simpleEventTypeName>` counters. They answer **how many times an event was published**, whereas module entry spans answer **which module entry point was called at runtime**.
 
-`module.method` hoặc `module.java.signature` không phải mặc định là chiều của các counter event. Nếu cần tùy chỉnh event counters, dùng SPI của event metrics và tránh tạo series theo từng `orderId`.
+`module.method` or `module.java.signature` are not default dimensions on event counters. If you need to customize event counters, use the event metrics SPI and avoid creating series per `orderId`.
 
-## 10. Quy trình kiểm chứng trong môi trường thực hành
+## 10. Verification Procedure in Practice
 
-### Bước 1 — Xác nhận module graph
+### Step 1 — Confirm the Module Graph
 
-Nếu Actuator đã được expose phù hợp:
+If Actuator is exposed appropriately:
 
 ```http
 GET http://localhost:8080/actuator/modulith
 ```
 
-Tìm `orders`, `pricing` và API được công bố. Endpoint này trình bày **cấu trúc kiến trúc**, không hiển thị high-cardinality values.
+Verify `orders`, `pricing`, and the exposed APIs. This endpoint presents **architectural structure**, not high-cardinality values.
 
-### Bước 2 — Xác nhận convention bean
+### Step 2 — Confirm the Convention Bean
 
-Đảm bảo ứng dụng khởi động không lỗi classpath. Kiểm tra chỉ có một convention bean phù hợp với Modulith hoặc quy tắc lựa chọn bean là rõ ràng. Nếu IDE không nhận ra interface, kiểm tra `spring-modulith-observability-api` ở compile scope.
+Ensure the application starts without classpath errors. Verify there is only one convention bean matching Modulith or that bean selection rules are unambiguous. If your IDE cannot resolve the interface, check that `spring-modulith-observability-api` is in compile scope.
 
-### Bước 3 — Gọi một nghiệp vụ đi qua module boundary
+### Step 3 — Invoke a Business Flow Crossing a Module Boundary
 
-Thực hiện một request khiến `orders` gọi bean API tại `pricing.PriceCalculator`. Trong lab có thể đặt sampling 100% và bảo đảm collector/backend đang lắng nghe.
+Trigger a request causing `orders` to call the API bean at `pricing.PriceCalculator`. In a lab setting, you can set sampling to 100% and ensure the collector/backend is listening.
 
-### Bước 4 — Tìm module entry span
+### Step 4 — Locate the Module Entry Span
 
-Trên Zipkin/Tempo/Jaeger hoặc trace backend tương đương, tìm:
+In Zipkin/Tempo/Jaeger or an equivalent trace backend, look for:
 
 ```text
 module.identifier      = pricing
@@ -465,106 +465,106 @@ module.method          = ...
 module.java.signature  = ...
 ```
 
-Kết quả kỳ vọng: cả key mặc định lẫn key mới cùng xuất hiện trong span. Nếu `module.method` biến mất sau thay đổi, xem lại method convention có **giữ defaults** hay không.
+Expected result: both the default keys and the new key appear together on the span. If `module.method` disappears after the change, check whether your convention method **preserved defaults**.
 
-### Bước 5 — Kiểm tra metrics
+### Step 5 — Check Metrics
 
-Kiểm tra `/actuator/metrics` hoặc hệ thống lưu metrics. `module.java.signature` **không nên tự xuất hiện** như một label chỉ nhờ custom high-key convention. Nếu nó xuất hiện, tìm code thêm key đó vào `getLowCardinalityKeyValues(...)`, custom metric tags hoặc observation khác.
+Inspect `/actuator/metrics` or your metrics backend. `module.java.signature` **should not appear** as a metric label merely from a custom high-key convention. If it does, look for code adding that key to `getLowCardinalityKeyValues(...)`, custom metric tags, or another observation.
 
-### Bước 6 — So sánh overload/proxy
+### Step 6 — Compare Overloads/Proxies
 
-Nếu có hai overload của `calculate`, chạy hai lời gọi và so `module.java.signature` trên các span. Nếu chữ ký hiện ra theo interface thay vì implementation, kiểm tra proxy và đối tượng `MethodInvocation` thay vì kết luận method không được thực thi.
+If there are two overloads of `calculate`, invoke both and compare `module.java.signature` on the spans. If the signature shows the interface method instead of the implementation, inspect the proxy and `MethodInvocation` object rather than assuming the method did not run.
 
-### Bước 7 — Thử listener bất đồng bộ
+### Step 7 — Test an Asynchronous Listener
 
-Khi `inventory` có `@ApplicationModuleListener`, high key tùy chỉnh có thể xuất hiện trên listener span nếu nó được instrument. Tuy nhiên listener có thể ở trace khác nếu context tracing không được truyền qua executor. Custom convention **không sửa được lỗi context propagation**.
+When `inventory` has an `@ApplicationModuleListener`, the custom high key can appear on the listener span if it is instrumented. However, the listener may land in a separate trace if tracing context is not propagated across the executor. A custom convention **does not fix context propagation bugs**.
 
-## 11. Những giới hạn quan trọng
+## 11. Important Limitations
 
-### 11.1. High cardinality không đồng nghĩa bảo mật
+### 11.1. High Cardinality Does Not Mean Secure
 
-Một high key có thể mang giá trị riêng từng yêu cầu, nhưng tracer/exporter vẫn có thể gửi nó qua mạng đến backend và lưu lại nhiều ngày. Không đưa thông tin định danh cá nhân, secrets, bearer tokens hoặc full request payload lên trace.
+A high key may carry per-request values, yet tracers/exporters can still transmit it over the network to a backend and retain it for days. Do not put PII, secrets, bearer tokens, or full request payloads into traces.
 
-### 11.2. Span attributes cũng có chi phí
+### 11.2. Span Attributes Also Carry Cost
 
-Ngay cả khi không làm nở metric time series, nhiều attributes có thể làm tăng dung lượng spans, chi phí lưu trữ, độ trễ export và công sức điều tra. Dùng một ít key có mục đích rõ ràng.
+Even without bloating metric time series, excessive attributes increase span size, storage cost, export latency, and troubleshooting effort. Keep a small set of purposeful keys.
 
-### 11.3. Có sampling và attribute filtering
+### 11.3. Sampling and Attribute Filtering Apply
 
-Một observation có thể được tạo nhưng trace không được lấy mẫu. Collector hoặc backend có thể loại bớt attributes, cắt ngắn value hoặc áp dụng giới hạn số attributes. Khi không thấy key, hãy kiểm tra cả pipeline xuất dữ liệu.
+An observation can be created while the trace is not sampled. Collectors or backends may drop attributes, truncate values, or enforce attribute count limits. When a key is missing, check the entire export pipeline.
 
-### 11.4. Lời gọi phải được instrument
+### 11.4. The Call Must Be Instrumented
 
-Không phải mọi method Java đều có module entry observation. Lời gọi nội bộ `this.method()`, object tạo bằng `new`, method riêng tư hoặc lời gọi không qua cơ chế Spring bean/proxy có thể không sinh span riêng. Custom convention chỉ tác động trên **observation đã được Modulith tạo**.
+Not every Java method gets a module entry observation. Internal calls `this.method()`, objects created with `new`, private methods, or calls bypassing Spring beans/proxies may not emit a span. Custom conventions act only on **observations already created by Modulith**.
 
-### 11.5. Lưu ý phiên bản API
+### 11.5. API Version Notes
 
-Package và chữ ký API ở bài này dựa trên `ModulithObservationConvention`/`ModulithContext` được công bố từ Spring Modulith 1.4 và ở nhánh 2.x. Luôn kiểm tra dependency management và Javadoc tương ứng với thư viện trong ứng dụng. Không ghép một snippet tracing của Spring Boot 3.x với nhóm properties Boot 4.x.
+Packages and API signatures in this lesson are based on `ModulithObservationConvention`/`ModulithContext` available since Spring Modulith 1.4 and in the 2.x branch. Always verify dependency management and Javadoc matching the library in your app. Do not mix a Spring Boot 3.x tracing snippet with Boot 4.x properties.
 
-## 12. Bảng xử lý sự cố
+## 12. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Không thấy module entry span | Không có lời gọi qua điểm vào được instrument hoặc thiếu tracing bridge/exporter | Kiểm tra module boundary, Spring bean, starter và backend |
-| Có span nhưng thiếu `module.java.signature` | Custom convention bean chưa được dùng, method override sai hoặc exporter lọc thuộc tính | Kiểm tra bean, API signature và trace attributes |
-| Mất `module.method` sau khi tùy chỉnh | Trả về `KeyValues.of(...)` và bỏ qua defaults | Dùng `ModulithObservationConvention.super.getHighCardinalityKeyValues(context)` trước `.and(...)` |
-| Không thấy `module.java.signature` tại `/actuator/metrics` | Đây là **high** key dành cho trace | Xem tracing backend; hành vi này bình thường |
-| Metric series tăng quá nhanh | Có request ID/argument bị đưa vào **low** key | Rà `getLowCardinalityKeyValues`, meter customizer và tags tự thêm |
-| Signature thể hiện interface method | Proxy AOP trả method được intercept | Xem `context.getInvocation().getMethod()` và thiết kế proxy |
-| Chữ ký dài hoặc nhiều giá trị khó đọc | Dùng `toGenericString()` và project có kiểu generic/phức tạp | Cân nhắc chỉ lưu signature tối giản có kiểm soát |
-| Local thấy key, production không thấy | Sampling, exporter, collector attribute filtering hoặc build khác | So cấu hình/version và pipeline traces |
-| Listener có span nhưng trace khác request | Mất trace context qua async executor | Kiểm tra task decorator, propagation và listener lifecycle |
-| Trace có dữ liệu nhạy cảm | Trích toàn bộ method arguments hoặc baggage không kiểm soát | Loại trường, cập nhật chính sách logging/export |
-| Ứng dụng không biên dịch custom convention | Thiếu `spring-modulith-observability-api` ở compile scope hoặc lệch version | Kiểm tra BOM và dependency scope |
+| No module entry span visible | Call did not go through an instrumented entry point or missing tracing bridge/exporter | Check module boundaries, Spring beans, starter, and backend |
+| Span exists without `module.java.signature` | Custom convention bean not active, wrong method overridden, or exporter strips attributes | Check bean, API signature, and trace attributes |
+| `module.method` lost after customization | Returned `KeyValues.of(...)` and bypassed defaults | Call `ModulithObservationConvention.super.getHighCardinalityKeyValues(context)` before `.and(...)` |
+| `module.java.signature` missing in `/actuator/metrics` | It is a **high** key meant for traces | Check the tracing backend; this behavior is expected |
+| Metric series count grows too quickly | A request ID/argument was placed into a **low** key | Audit `getLowCardinalityKeyValues`, meter customizers, and custom tags |
+| Signature shows interface method | AOP proxy exposes intercepted method | Inspect `context.getInvocation().getMethod()` and proxy design |
+| Signature is too long or hard to read | Using `toGenericString()` with complex generics | Consider storing a controlled minimal signature instead |
+| Key visible locally, missing in production | Sampling, exporter, collector attribute filtering, or different build | Compare config/versions and trace pipeline |
+| Listener has a span in a different trace than request | Trace context lost across async executor | Check task decorator, propagation, and listener lifecycle |
+| Trace contains sensitive data | Capturing all method arguments or uncontrolled baggage | Remove fields and update logging/export policies |
+| App fails to compile custom convention | Missing `spring-modulith-observability-api` in compile scope or version mismatch | Check BOM and dependency scopes |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Tình huống A.** Bạn thấy `module.identifier=pricing`, `module.name=Pricing`, `module.invocation-type=bean`, `module.method=PriceCalculator.calculate(..)`. Trường nào thuộc high cardinality theo Modulith mặc định?
+**Scenario A.** You observe `module.identifier=pricing`, `module.name=Pricing`, `module.invocation-type=bean`, `module.method=PriceCalculator.calculate(..)`. Which field is high cardinality by default in Modulith?
 
-**Tình huống B.** Một custom convention chỉ trả `KeyValues.of("module.java.signature", signature)`. Vì sao cần sửa và sửa như thế nào?
+**Scenario B.** A custom convention returns only `KeyValues.of("module.java.signature", signature)`. Why must this be fixed, and how?
 
-**Tình huống C.** Nhóm vận hành muốn xem `orderId` trong trace nhưng không muốn tăng số series Prometheus. Dùng high-cardinality attribute có đủ chưa? Nêu ít nhất hai điều kiện bổ sung.
+**Scenario C.** The operations team wants to see `orderId` in traces without increasing Prometheus series counts. Is using a high-cardinality attribute sufficient? Name at least two additional conditions.
 
-**Tình huống D.** Nhóm kinh doanh muốn thêm `sales-channel=web/mobile` (hai giá trị hữu hạn) cho counter `module.events.published.orders.OrderPlaced`. Nên dùng SPI nào?
+**Scenario D.** The business team wants to add `sales-channel=web/mobile` (two bounded values) to the `module.events.published.orders.OrderPlaced` counter. Which SPI should be used?
 
-**Tình huống E.** Span của `inventory.OnOrderPlaced` có `module.java.signature` nhưng traceId khác HTTP request đã phát event. Có thể sửa bằng cách thay đổi high keys không?
+**Scenario E.** The span of `inventory.OnOrderPlaced` has `module.java.signature`, but its `traceId` differs from the HTTP request that published the event. Can this be fixed by changing high keys?
 
-**Tình huống F.** High key không xuất hiện trong `/actuator/metrics`, nhưng có trong span trên Tempo. Đây là lỗi hay đúng thiết kế?
+**Scenario F.** A high key does not appear in `/actuator/metrics`, yet appears on the span in Tempo. Is this a bug or intended design?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. **`module.method`** là high; ba key còn lại thuộc low.
-2. Vì làm mất high keys mặc định; lấy default bằng `ModulithObservationConvention.super.getHighCardinalityKeyValues(context)` rồi `.and("module.java.signature", signature)`.
-3. Chưa đủ. Cần ID hợp lệ đã kiểm soát, tránh PII, giới hạn độ dài, kiểm tra retention/quyền truy cập và gắn đúng span. Không đưa ID vào low tags.
-4. Dùng **`ModulithEventMetricsCustomizer`**, không dùng module entry convention.
-5. **Không.** Cần xem async executor và context propagation; high-key metadata không quyết định trace parent-child.
-6. **Đúng thiết kế.** High values dành cho tracing, không phải metric tags mặc định.
+1. **`module.method`** is high; the other three keys are low.
+2. Because it drops default high keys; retrieve defaults via `ModulithObservationConvention.super.getHighCardinalityKeyValues(context)` and then call `.and("module.java.signature", signature)`.
+3. Not sufficient. You need a validated system ID, no PII, bounded length, retention/access controls, and attachment to the right span. Never put IDs into low tags.
+4. Use **`ModulithEventMetricsCustomizer`**, not the module entry convention.
+5. **No.** Inspect the async executor and context propagation; high-key metadata does not govern trace parent–child linkage.
+6. **Intended design.** High values are meant for tracing, not default metric tags.
 
-## 14. Checklist thực hành
+## 14. Practice Checklist
 
-- [ ] Đã xác định đúng loại observation cần tùy chỉnh là **module entry observation**.
-- [ ] Đã có API artifact ở compile classpath và Insight/instrumentation ở runtime.
-- [ ] Đã giữ mặc định từ `ModulithObservationConvention.super`.
-- [ ] Key mới không trùng key mặc định hoặc gây hiểu nhầm ý nghĩa.
-- [ ] Không lấy toàn bộ method arguments, secrets hoặc PII.
-- [ ] Không gắn giá trị biến thiên lớn vào low-cardinality metric tags.
-- [ ] Đã xác minh key mới và `module.method` cùng xuất hiện trên module span.
-- [ ] Đã kiểm tra sampling, exporter và giới hạn attributes nếu thiếu key.
-- [ ] Đã đối chiếu listener async với context propagation nếu có.
-- [ ] Đã ghi quy ước key, tên và quyền truy cập trace vào tài liệu vận hành.
+- [ ] Confirmed the observation type being customized is **module entry observation**.
+- [ ] API artifact is on the compile classpath and Insight/instrumentation is present at runtime.
+- [ ] Preserved defaults from `ModulithObservationConvention.super`.
+- [ ] New key does not collide with default keys or cause semantic confusion.
+- [ ] Does not capture full method arguments, secrets, or PII.
+- [ ] Does not attach high-variance values to low-cardinality metric tags.
+- [ ] Verified both the new key and `module.method` appear together on module spans.
+- [ ] Checked sampling, exporter, and attribute limits if keys are missing.
+- [ ] Verified async listeners with context propagation if applicable.
+- [ ] Documented key conventions, names, and trace access permissions in operational docs.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-`ModulithObservationConvention` là điểm mở rộng dành cho metadata của **module entry observations** trong Spring Modulith. Khi ghi đè `getHighCardinalityKeyValues(ModulithContext)`, hãy bắt đầu từ **high keys mặc định** rồi bổ sung thông tin có mục đích. Key `module.method` vốn là high cardinality; `module.identifier`, `module.name` và `module.invocation-type` là low cardinality.
+`ModulithObservationConvention` is the extension point for metadata on **module entry observations** in Spring Modulith. When overriding `getHighCardinalityKeyValues(ModulithContext)`, start from the **default high keys** and append purposeful details. `module.method` is high cardinality by design; `module.identifier`, `module.name`, and `module.invocation-type` are low cardinality.
 
-High-cardinality key values phục vụ điều tra chi tiết trên trace; chúng không thay thế metric labels, không tự có giá trị nghiệp vụ từ method arguments và không tự bảo đảm propagation qua async. Kết hợp module graph, traces, event metrics và dữ liệu nghiệp vụ để kiểm chứng ranh giới mô-đun trong lúc ứng dụng Spring Boot vận hành.
+High-cardinality key values serve detailed trace diagnostics; they do not replace metric labels, do not automatically extract business values from method arguments, and do not guarantee propagation across async boundaries. Combine the module graph, traces, event metrics, and business data to verify module boundaries while a Spring Boot application is running.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry spans, conventions và event metrics.
-- [Spring Modulith — ModulithObservationConvention API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservationConvention.html): phương thức của custom convention.
-- [Spring Modulith — ModulithContext API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithContext.html): dữ liệu context và high/low default values.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry spans, conventions, and event metrics.
+- [Spring Modulith — ModulithObservationConvention API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservationConvention.html): custom convention methods.
+- [Spring Modulith — ModulithContext API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithContext.html): context data and high/low default values.
 - [Spring Modulith — ModulithObservations.HighKeys](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.HighKeys.html): `MODULE_METHOD`.
 - [Spring Modulith — ModulithObservations.LowKeys](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.LowKeys.html): `MODULE_IDENTIFIER`, `MODULE_NAME`, `INVOCATION_TYPE`.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API, conventions và handlers.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): cấu hình Observation, metrics và tracing.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API, conventions, and handlers.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Observation configuration, metrics, and tracing.

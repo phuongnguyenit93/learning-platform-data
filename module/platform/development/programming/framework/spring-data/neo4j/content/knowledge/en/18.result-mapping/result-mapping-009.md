@@ -1,12 +1,12 @@
-# Khi nào chuyển sang mapping tùy chỉnh bằng Neo4jClient?
+# When Should You Switch to Custom Mapping with Neo4jClient?
 
-Spring Data Neo4j (SDN) có thể ánh xạ kết quả truy vấn repository thành entity, projection hoặc kiểu kết quả đơn giản. Với nhiều use case, cách mapping có sẵn này đã đủ rõ ràng và dễ bảo trì. Tuy nhiên, có những truy vấn trả về dữ liệu tổng hợp, giá trị tính toán, cấu trúc lồng nhau hoặc kiểu dữ liệu cần chuyển đổi theo quy tắc riêng. Khi đó, `Neo4jClient` cho phép ứng dụng kiểm soát cách từng record Cypher được chuyển thành đối tượng Java.
+Spring Data Neo4j (SDN) can map repository query results into entities, projections, or simple result types. For many use cases, this built-in mapping is clear and easy to maintain. However, some queries return aggregated data, computed values, nested structures, or data types that require conversion using custom rules. In those situations, `Neo4jClient` lets the application control how each Cypher record is converted into a Java object.
 
-Quyết định chuyển sang mapping tùy chỉnh nên dựa trên hình dạng dữ liệu đầu ra và yêu cầu chuyển đổi. `Neo4jClient` không tự làm truy vấn nhanh hơn; lợi ích chính là kiểm soát kết quả, tránh nạp entity graph không cần thiết và ánh xạ chính xác dữ liệu mà use case cần.
+The decision to switch to custom mapping should be based on the output data shape and conversion requirements. `Neo4jClient` does not automatically make queries faster; its main benefit is control over the result, avoiding loading unnecessary entity graphs and mapping the exact data the use case requires.
 
-## 1. Bắt đầu với mapping mặc định của repository
+## 1. Start with Default Repository Mapping
 
-Khi truy vấn trả về node phù hợp với entity đã khai báo, repository method cùng `@Query` thường là lựa chọn đơn giản nhất:
+When a query returns nodes matching a declared entity, a repository method with `@Query` is usually the simplest choice:
 
 ```java
 import java.util.Optional;
@@ -25,7 +25,7 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Truy vấn trả về node `Product`, vì vậy SDN có thể dùng metadata của entity để ánh xạ property và relationship đã khai báo. Nếu kết quả là một tập trường đơn giản, projection cũng có thể đáp ứng:
+The query returns the `Product` node, so SDN can use the entity's metadata to map its declared properties and relationships. If the result is a simple set of fields, a projection can also work:
 
 ```java
 public interface ProductNameView {
@@ -42,24 +42,24 @@ public interface ProductNameView {
 Optional<ProductNameView> findName(@Param("sku") String sku);
 ```
 
-Khi alias trong `RETURN` khớp với accessor của projection và kiểu dữ liệu tương thích, mapping mặc định giữ cho repository ngắn gọn. Không cần đưa `Neo4jClient` vào chỉ để thay đổi tên một vài cột hoặc đọc một entity bình thường.
+When aliases in `RETURN` match projection accessors and data types are compatible, default mapping keeps the repository concise. There is no need to introduce `Neo4jClient` just to rename a couple of columns or read an ordinary entity.
 
-## 2. Dấu hiệu cho thấy cần mapping tùy chỉnh
+## 2. Signs That Custom Mapping Is Needed
 
-Hãy cân nhắc `Neo4jClient` khi kết quả Cypher khác đáng kể với cấu trúc entity hoặc cần logic chuyển đổi cụ thể:
+Consider `Neo4jClient` when the Cypher result differs significantly from an entity structure or requires custom conversion logic:
 
-1. **Kết quả tổng hợp:** truy vấn trả về `count`, `sum`, `collect`, khoảng cách hoặc điểm xếp hạng thay vì một node entity.
-2. **Nhiều hình dạng dữ liệu trong một record:** một dòng gồm thông tin node, property relationship, danh sách giá trị và các chỉ số tính toán.
-3. **Cấu trúc lồng nhau:** kết quả có danh sách map, nhóm con hoặc dữ liệu được gom theo một khóa.
-4. **Chuyển đổi kiểu đặc thù:** cần xử lý `null`, kiểu temporal, point, duration hoặc kiểu Java riêng.
-5. **Mapping theo quy tắc ứng dụng:** cần chuẩn hóa, đổi đơn vị, áp dụng fallback hoặc kết hợp nhiều trường thành một value object.
-6. **Chỉ cần dữ liệu đọc chuyên biệt:** không muốn nạp cả entity graph chỉ để dựng báo cáo hoặc màn hình.
+1. **Aggregated results:** the query returns `count`, `sum`, `collect`, distances, or ranking scores rather than a single entity node.
+2. **Multiple data shapes in one record:** a row combines node information, relationship properties, value lists, and computed metrics.
+3. **Nested structures:** the result contains lists of maps, subgroups, or data grouped by a key.
+4. **Specialized type conversion:** you need to handle `null`, temporal types, points, durations, or custom Java types.
+5. **Application-rule mapping:** you need to normalize values, convert units, apply fallbacks, or combine multiple fields into a value object.
+6. **Specialized read-only data:** you do not want to load an entire entity graph just to render a report or screen.
 
-Nếu chỉ cần entity hoặc projection đơn giản, hãy ưu tiên mapping repository. Nếu phải viết nhiều đoạn chuyển đổi phức tạp trong service sau khi nhận `Map<String, Object>`, chuyển logic đó vào một mapper tường minh qua `Neo4jClient` có thể làm ý định rõ hơn.
+If you only need an entity or a simple projection, prefer repository mapping. If you find yourself writing complex conversion logic in a service after receiving `Map<String, Object>`, moving that logic into an explicit mapper via `Neo4jClient` can make the intent clearer.
 
-## 3. `Neo4jClient` kiểm soát mapping ở cấp record
+## 3. `Neo4jClient` Controls Mapping at the Record Level
 
-`Neo4jClient` là API của SDN dựa trên Neo4j Java Driver. Ứng dụng có thể viết Cypher, bind tham số và chỉ định cách chuyển mỗi record thành kiểu Java:
+`Neo4jClient` is SDN's API built on top of the Neo4j Java Driver. The application can write Cypher, bind parameters, and specify how each record is converted into a Java type:
 
 ```java
 neo4jClient.query("RETURN 1 AS value")
@@ -68,21 +68,21 @@ neo4jClient.query("RETURN 1 AS value")
         .one();
 ```
 
-Các bước chính:
+Key steps:
 
-- `query(...)` khai báo câu Cypher.
-- `bind(value).to("name")` truyền dữ liệu vào placeholder `$name`.
-- `fetchAs(Target.class)` khai báo kiểu Java của kết quả.
-- `mappedBy(...)` nhận callback cho từng record, cho phép đọc cột và tạo đối tượng đích.
-- `one()` yêu cầu truy vấn trả về không quá một record và trả về `Optional<T>`; nếu có nhiều record, API báo lỗi kích thước kết quả. Dùng `all()` khi truy vấn được phép trả về nhiều record.
+- `query(...)` declares the Cypher statement.
+- `bind(value).to("name")` passes data into the `$name` placeholder.
+- `fetchAs(Target.class)` declares the Java target type of the result.
+- `mappedBy(...)` accepts a callback for each record, allowing you to read columns and construct the target object.
+- `one()` expects the query to return at most one record and returns `Optional<T>`; if multiple records exist, the API throws a result-size error. Use `all()` when the query is allowed to return multiple records.
 
-Callback nhận `TypeSystem` và `Record`. `Record` chứa các giá trị trả về theo alias; mỗi giá trị được đọc thông qua `record.get("alias")` rồi chuyển kiểu bằng các phương thức như `asString()`, `asLong()`, `asBoolean()` hoặc `asLocalDate()`.
+The callback receives `TypeSystem` and `Record`. `Record` holds the returned values by alias; each value is read via `record.get("alias")` and converted using methods such as `asString()`, `asLong()`, `asBoolean()`, or `asLocalDate()`.
 
-## 4. Ví dụ: ánh xạ kết quả tổng hợp thành DTO
+## 4. Example: Mapping Aggregated Results into a DTO
 
-Giả sử màn hình catalog cần mã sản phẩm, tên, giá và danh sách tên danh mục. Kết quả này không cần entity graph đầy đủ, mà là một DTO dành cho use case đọc.
+Suppose a catalog screen needs a product SKU, name, price, and a list of category names. This result does not need a full entity graph—it is a DTO tailored for a read use case.
 
-Định nghĩa record Java:
+Define a Java record:
 
 ```java
 import java.util.List;
@@ -95,7 +95,7 @@ public record ProductSummary(
 }
 ```
 
-Repository hoặc component đọc dữ liệu dùng `Neo4jClient`:
+Repository or read component using `Neo4jClient`:
 
 ```java
 import java.util.Optional;
@@ -141,19 +141,19 @@ public class ProductSummaryReader {
 }
 ```
 
-Ở đây:
+Here:
 
-- `sku` xác định sản phẩm; cần có uniqueness constraint nếu nghiệp vụ yêu cầu mỗi SKU chỉ có một node.
-- `OPTIONAL MATCH` cho phép sản phẩm chưa được gắn danh mục vẫn xuất hiện trong kết quả.
-- `collect(DISTINCT c.name)` gom tên danh mục thành một danh sách và loại giá trị trùng.
-- `priceMinor` được kiểm tra `null` trước khi đọc thành `long`, tránh gọi phép chuyển đổi trên giá trị rỗng.
-- Callback tạo `ProductSummary` từ đúng các alias mà Cypher trả về.
+- `sku` identifies the product; a uniqueness constraint is required if business rules mandate only one node per SKU.
+- `OPTIONAL MATCH` allows products without assigned categories to still appear in the result.
+- `collect(DISTINCT c.name)` gathers category names into a list and removes duplicates.
+- `priceMinor` is checked for `null` before reading as a `long`, avoiding calling a conversion method on an empty value.
+- The callback constructs `ProductSummary` from the exact aliases returned by Cypher.
 
-DTO này không phải entity và không được SDN lưu ngược xuống Neo4j. Nó biểu diễn kết quả đọc theo nhu cầu của màn hình. Đơn vị giá được giữ là đơn vị nhỏ nhất do ứng dụng quy ước để tránh làm tròn số tiền khi chuyển đổi.
+This DTO is not an entity and is not saved back to Neo4j by SDN. It represents a read result tailored to the screen's needs. The price is kept in minor currency units by application convention to avoid rounding issues during conversion.
 
-## 5. Ánh xạ nhiều record thành collection
+## 5. Mapping Multiple Records into a Collection
 
-Nếu truy vấn trả về nhiều dòng, callback trong `mappedBy` vẫn chuyển từng record thành một đối tượng. Dùng `all()` để nhận tập kết quả:
+If the query returns multiple rows, the callback in `mappedBy` still converts each record into an object. Use `all()` to collect the results:
 
 ```java
 import java.util.Collection;
@@ -184,13 +184,13 @@ public Collection<ProductSummary> findAllSummaries() {
 }
 ```
 
-Nếu logic mapping được dùng ở nhiều nơi, tách callback thành một phương thức hoặc component mapper riêng để tránh lặp mã. Cũng cần xác định thứ tự kết quả trong Cypher bằng `ORDER BY`; không dựa vào thứ tự ngẫu nhiên của graph.
+If the mapping logic is reused in multiple places, extract the callback into a separate method or mapper component to avoid code duplication. Also specify result ordering in Cypher using `ORDER BY`; do not rely on arbitrary graph order.
 
-## 6. Ánh xạ giá trị null và kiểu dữ liệu đặc biệt
+## 6. Mapping Null Values and Specialized Data Types
 
-Neo4j Driver biểu diễn dữ liệu trả về bằng `Value`. Không phải mọi cột đều có giá trị ở mọi record, nhất là khi dùng `OPTIONAL MATCH`. Trước khi gọi `asString()`, `asLong()` hoặc phương thức chuyển kiểu khác, hãy xác định cột có thể null hay không.
+The Neo4j Driver represents returned data with `Value`. Not every column has a value in every record, especially when using `OPTIONAL MATCH`. Before calling `asString()`, `asLong()`, or other conversion methods, determine whether the column can be null.
 
-Ví dụ với ngày:
+Example with dates:
 
 ```java
 var dateValue = record.get("createdOn");
@@ -199,7 +199,7 @@ LocalDate createdOn = dateValue.isNull()
         : dateValue.asLocalDate();
 ```
 
-Với boolean:
+With booleans:
 
 ```java
 var activeValue = record.get("active");
@@ -208,7 +208,7 @@ Boolean active = activeValue.isNull()
         : activeValue.asBoolean();
 ```
 
-Với point, Neo4j Driver cung cấp kiểu `org.neo4j.driver.types.Point`. Có thể đọc bằng `asPoint()` sau khi kiểm tra null, rồi chuyển tọa độ sang value object của ứng dụng:
+For spatial points, the Neo4j Driver provides `org.neo4j.driver.types.Point`. You can read it with `asPoint()` after checking for null, then convert the coordinates into your application's value object:
 
 ```java
 var locationValue = record.get("location");
@@ -217,11 +217,11 @@ Point location = locationValue.isNull()
         : locationValue.asPoint();
 ```
 
-Các kiểu temporal và spatial cần được chuyển đổi có chủ đích. Không chuyển mọi giá trị thành chuỗi nếu ứng dụng cần tính toán ngày giờ, khoảng cách hoặc so sánh tọa độ sau khi mapping.
+Temporal and spatial types should be converted deliberately. Do not convert every value into a string if the application needs to perform date/time math, distance calculations, or coordinate comparisons after mapping.
 
-## 7. Ánh xạ cấu trúc lồng nhau
+## 7. Mapping Nested Structures
 
-Khi Cypher trả về một map hoặc danh sách map, `Neo4jClient` cho phép đọc từng phần tử và chuyển thành cấu trúc Java phù hợp. Ví dụ, một khách hàng cùng danh sách đơn hàng gần nhất:
+When Cypher returns a map or a list of maps, `Neo4jClient` lets you read each element and convert it into an appropriate Java structure. For example, a customer along with a list of recent orders:
 
 ```cypher
 MATCH (c:Customer {customerId: $customerId})
@@ -234,7 +234,7 @@ RETURN c.customerId AS customerId,
        }) AS orders;
 ```
 
-Vì `OPTIONAL MATCH` có thể không tìm thấy đơn hàng, map được thu thập có thể chứa các giá trị null. Có thể lọc các phần tử không có `orderId` ngay trong Cypher bằng list comprehension:
+Because `OPTIONAL MATCH` might not find any orders, the collected map can contain null values. You can filter out elements missing `orderId` directly in Cypher using a list comprehension:
 
 ```cypher
 MATCH (c:Customer {customerId: $customerId})
@@ -245,13 +245,13 @@ RETURN c.customerId AS customerId,
         WHERE x.orderId IS NOT NULL] AS orders;
 ```
 
-Khi nhận kết quả, có thể đọc `orders` thành danh sách map rồi chuyển mỗi map thành DTO con. Với cấu trúc lồng nhau sâu, nên tách hàm mapping cho từng cấp để dễ kiểm tra và xử lý null.
+When receiving the result, you can read `orders` as a list of maps and convert each map into a child DTO. For deeply nested structures, split mapping functions by level to simplify testing and null handling.
 
-Không nên gom một graph quá lớn thành một map duy nhất nếu use case chỉ cần vài trường. `collect()` có thể làm tăng bộ nhớ của database và ứng dụng khi số phần tử lớn. Hãy giới hạn số lượng, phân trang hoặc tách truy vấn theo nhu cầu.
+Avoid collecting an overly large graph into a single map if the use case only needs a few fields. `collect()` can increase memory usage in both the database and the application when item counts are large. Limit counts, paginate, or split queries as needed.
 
-## 8. Giữ mapping trong một lớp riêng
+## 8. Keeping Mapping in a Dedicated Class
 
-Khi callback mapping có nhiều nhánh, việc đặt toàn bộ logic trong repository hoặc service khiến lớp đó khó đọc. Có thể tạo mapper chuyên biệt:
+When a mapping callback has many branches, keeping all the logic inside a repository or service makes that class harder to read. You can create a dedicated mapper:
 
 ```java
 import org.neo4j.driver.Record;
@@ -274,7 +274,7 @@ public class ProductSummaryMapper {
 }
 ```
 
-Sau đó dùng mapper trong `mappedBy`:
+Then use the mapper inside `mappedBy`:
 
 ```java
 .fetchAs(ProductSummary.class)
@@ -282,11 +282,11 @@ Sau đó dùng mapper trong `mappedBy`:
 .all();
 ```
 
-Mapper nhận `Record` và chịu trách nhiệm chuyển dữ liệu đã truy vấn thành DTO. Nó không nên thực hiện thêm truy vấn database cho từng record; nếu làm vậy, ứng dụng dễ gặp N+1 query và thời gian phản hồi tăng theo số dòng.
+The mapper receives a `Record` and is responsible for converting already-queried data into a DTO. It should not execute additional database queries per record; doing so easily causes N+1 queries and makes response time grow linearly with row count.
 
-## 9. `Neo4jClient` và transaction
+## 9. `Neo4jClient` and Transactions
 
-`Neo4jClient` được Spring quản lý và tích hợp với hạ tầng Neo4j của ứng dụng. Nếu truy vấn đọc hoặc ghi cần tham gia cùng transaction với repository khác, hãy gọi chúng trong cùng phương thức service được đánh dấu `@Transactional` và sử dụng transaction manager Neo4j đã cấu hình.
+`Neo4jClient` is managed by Spring and integrated with the application's Neo4j infrastructure. If a read or write query needs to participate in the same transaction as other repositories, invoke them within the same service method annotated with `@Transactional` and using the configured Neo4j transaction manager.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -309,48 +309,48 @@ public class ProductReadService {
 }
 ```
 
-Ví dụ này cho thấy transaction boundary ở tầng service. Tùy cấu hình và phiên bản Spring, `readOnly = true` có thể được dùng như gợi ý cho transaction; không coi nó là cơ chế tự động tối ưu mọi truy vấn. Với thao tác ghi, dùng transaction phù hợp và không đánh dấu read-only.
+This example shows the transaction boundary at the service layer. Depending on configuration and Spring version, `readOnly = true` may serve as a transaction hint; do not treat it as an automatic optimizer for every query. For write operations, use an appropriate transaction and do not mark it read-only.
 
-## 10. Những trường hợp chưa cần chuyển sang Neo4jClient
+## 10. Cases Where Switching to Neo4jClient Is Not Necessary
 
-Giữ mapping mặc định khi:
+Keep default mapping when:
 
-- Truy vấn trả về một entity hoặc collection entity có mapping rõ ràng.
-- Một interface projection hoặc DTO projection đã đáp ứng đầy đủ shape kết quả.
-- Không cần chuyển đổi kiểu đặc biệt hoặc xử lý từng cột theo logic riêng.
-- Query đơn giản và việc thêm callback mapping chỉ làm code dài hơn.
+- The query returns an entity or entity collection with clear mapping.
+- An interface projection or DTO projection already covers the exact result shape.
+- No special type conversion or custom per-column logic is needed.
+- The query is simple and adding a mapping callback would just make the code longer.
 
-Chuyển sang `Neo4jClient` khi callback mapping giải quyết một yêu cầu cụ thể: kết quả tổng hợp, cấu trúc lồng nhau, kiểu Driver, chuyển đổi null, hoặc dữ liệu đọc không phải entity. Không nên chọn `Neo4jClient` chỉ vì muốn dùng Cypher tùy chỉnh; repository `@Query` cũng hỗ trợ custom Cypher.
+Switch to `Neo4jClient` when a mapping callback solves a concrete requirement: aggregated results, nested structures, Driver types, null handling, or non-entity read data. Do not pick `Neo4jClient` solely because you want custom Cypher; repository `@Query` also supports custom Cypher.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Dùng entity để nhận kết quả chỉ gồm vài cột | Mapping thiếu dữ liệu hoặc không phù hợp với entity graph | Dùng projection hoặc DTO |
-| Alias trong `RETURN` không khớp tên đọc trong mapper | `Record` không có key mong đợi | Thống nhất alias giữa Cypher và callback |
-| Gọi `asLong()` hoặc `asString()` khi giá trị null | Lỗi chuyển đổi lúc runtime | Kiểm tra `Value.isNull()` trước |
-| Dùng `collect()` cho tập dữ liệu rất lớn | Tăng bộ nhớ và thời gian xử lý | Giới hạn, phân trang hoặc tách truy vấn |
-| Thực hiện truy vấn mới trong callback cho từng record | Tạo N+1 query | Trả về đủ dữ liệu trong truy vấn ban đầu hoặc batch theo nhóm |
-| Tưởng mapping tùy chỉnh tự tăng tốc Cypher | Hiệu năng truy vấn không đổi nếu kế hoạch vẫn như cũ | Tối ưu Cypher, index và kiểm tra `PROFILE` |
-| Không bind tham số | Rủi ro injection và lỗi escape dữ liệu | Dùng `.bind(value).to("name")` |
-| Đưa logic nghiệp vụ phức tạp vào mapper | Khó kiểm thử và khó tái sử dụng | Mapper chỉ chuyển đổi dữ liệu; xử lý nghiệp vụ ở service/domain layer |
+| Using an entity to receive a result with only a few columns | Incomplete mapping or mismatch with the entity graph | Use a projection or DTO |
+| Alias in `RETURN` does not match the name read in the mapper | `Record` lacks the expected key | Align aliases between Cypher and the callback |
+| Calling `asLong()` or `asString()` when a value is null | Runtime conversion error | Check `Value.isNull()` first |
+| Using `collect()` on a very large dataset | Increases memory and processing time | Limit, paginate, or split queries |
+| Issuing a new query inside the callback for each record | Causes N+1 queries | Return all needed data in the initial query or batch by group |
+| Assuming custom mapping automatically speeds up Cypher | Query performance stays unchanged if the execution plan is the same | Optimize Cypher, indexes, and inspect `PROFILE` |
+| Failing to bind parameters | Injection risk and escaping bugs | Use `.bind(value).to("name")` |
+| Putting complex business logic into a mapper | Hard to test and hard to reuse | Mappers only transform data; keep business logic in the service/domain layer |
 
-## 12. Quy trình quyết định
+## 12. Decision Process
 
-Trước khi chuyển một repository query sang `Neo4jClient`, hãy tự trả lời:
+Before moving a repository query to `Neo4jClient`, ask yourself:
 
-1. Kết quả có phải entity được SDN quản lý không?
-2. Projection mặc định có thể nhận đủ các cột với alias rõ ràng không?
-3. Có cần chuyển kiểu, xử lý null hoặc dựng cấu trúc lồng nhau theo logic riêng không?
-4. Có thể trả về đúng dữ liệu cần thiết bằng một truy vấn mà không nạp cả graph không?
-5. Mapper có thể thuần chuyển đổi từng record mà không gọi thêm database không?
-6. Query có được tham số hóa và có kế hoạch thực thi phù hợp không?
+1. Is the result an entity managed by SDN?
+2. Can a default projection receive all required columns with clear aliases?
+3. Do you need custom type conversion, null handling, or nested structure construction?
+4. Can you return the exact needed data in one query without loading the whole graph?
+5. Can the mapper stay pure—converting each record without making extra database calls?
+6. Is the query parameterized and backed by a suitable execution plan?
 
-Nếu mapping mặc định đã rõ và đúng, tiếp tục dùng repository. Nếu kết quả cần điều khiển chi tiết ở cấp record, dùng `Neo4jClient` với mapper có tên và có thể kiểm thử độc lập.
+If default mapping is already clear and accurate, keep using the repository. If the result requires fine-grained control at the record level, use `Neo4jClient` with a named, independently testable mapper.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-Tạo một truy vấn trả về thông tin sản phẩm cùng danh sách danh mục:
+Create a query returning product details along with a list of categories:
 
 ```cypher
 MATCH (p:Product {sku: $sku})
@@ -361,18 +361,18 @@ RETURN p.sku AS sku,
        collect(DISTINCT c.name) AS categories;
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Viết `ProductSummary` dưới dạng Java record.
-2. Viết một repository projection tương ứng và thử ánh xạ bằng mapping mặc định.
-3. Viết lại bằng `Neo4jClient.fetchAs(ProductSummary.class).mappedBy(...)`.
-4. Xử lý trường hợp `priceMinor` là null và sản phẩm chưa có danh mục.
-5. Thay truy vấn thành trả về nhiều sản phẩm và dùng `.all()`.
-6. Tách callback thành `ProductSummaryMapper` rồi kiểm thử mapper với record có đủ trường và trường nullable.
-7. So sánh lượng dữ liệu được trả về giữa entity graph và DTO projection; dùng `PROFILE` nếu cần đánh giá kế hoạch Cypher.
+1. Write `ProductSummary` as a Java record.
+2. Write a corresponding repository projection and try mapping it with default mapping.
+3. Rewrite it using `Neo4jClient.fetchAs(ProductSummary.class).mappedBy(...)`.
+4. Handle the case where `priceMinor` is null and the product has no categories yet.
+5. Change the query to return multiple products and use `.all()`.
+6. Extract the callback into `ProductSummaryMapper` and unit-test the mapper with both complete records and nullable fields.
+7. Compare the amount of data returned between an entity graph and a DTO projection; use `PROFILE` if needed to evaluate the Cypher plan.
 
-Sau bài tập, hãy giải thích được khi nào repository projection đã đủ, khi nào cần custom mapping, cách xử lý `Value` nullable và vì sao mapper không nên phát sinh truy vấn riêng cho từng record.
+After the exercise, you should be able to explain when a repository projection is sufficient, when custom mapping is needed, how to handle nullable `Value` instances, and why a mapper should never issue separate queries per record.
 
-## Kết luận
+## Conclusion
 
-Mapping mặc định của repository là lựa chọn phù hợp cho entity và projection đơn giản. Hãy chuyển sang mapping tùy chỉnh bằng `Neo4jClient` khi kết quả Cypher cần tổng hợp, có cấu trúc lồng nhau, dùng kiểu dữ liệu đặc biệt hoặc cần logic chuyển đổi theo từng record. `fetchAs(...).mappedBy(...)` cho phép kiểm soát việc đọc alias và chuyển `Value` thành DTO. Bind tham số, xử lý null, giới hạn dữ liệu được gom và giữ mapper thuần chuyển đổi để kết quả dễ kiểm thử, an toàn và phù hợp với use case.
+Default repository mapping is the right choice for entities and simple projections. Switch to custom mapping with `Neo4jClient` when Cypher results require aggregation, nested structures, specialized data types, or per-record conversion logic. `fetchAs(...).mappedBy(...)` gives you control over reading aliases and converting `Value` objects into DTOs. Bind parameters, handle nulls, bound collected data, and keep mappers pure so results remain testable, safe, and tailored to the use case.

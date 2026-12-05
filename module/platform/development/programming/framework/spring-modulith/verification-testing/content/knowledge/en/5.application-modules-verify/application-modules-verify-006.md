@@ -1,39 +1,39 @@
-# Vi phạm chu kỳ giữa các module trong Spring Modulith
+# Dependency Cycle Violations Between Modules in Spring Modulith
 
-## 1. Vì sao chu kỳ phụ thuộc là lỗi kiến trúc?
+## 1. Why Is a Dependency Cycle an Architectural Error?
 
-Một ứng dụng Spring Boot có thể được tổ chức thành các package như `ordering` (đơn hàng), `payment` (thanh toán), `inventory` (tồn kho). Cấu trúc package giúp chia trách nhiệm, nhưng nếu mã trong các module gọi qua lại, ranh giới ngày càng khó thay đổi độc lập.
+A Spring Boot application can be organized into packages such as `ordering`, `payment`, and `inventory`. Package structure helps separate responsibilities, yet if code across modules calls back and forth, boundaries become increasingly hard to change independently.
 
-Giả sử:
+Suppose:
 
-- Module `ordering` sử dụng dịch vụ của `payment` để thu tiền.
-- Module `payment` lại sử dụng API của `ordering` để kiểm tra trạng thái đơn.
+- The `ordering` module uses a service from `payment` to collect payment.
+- The `payment` module in turn uses an API from `ordering` to check order status.
 
-Ta có **chu kỳ phụ thuộc** (*dependency cycle*) giữa hai application module:
+We have a **dependency cycle** between two application modules:
 
 ```mermaid
 flowchart LR
-    O["ordering"] -->|"gọi PaymentService"| P["payment"]
-    P -->|"gọi OrderLookup"| O
+    O["ordering"] -->|"calls PaymentService"| P["payment"]
+    P -->|"calls OrderLookup"| O
 ```
 
-Vòng này có thể tồn tại dù cả hai kiểu Java đều `public`, đều thuộc API được xuất bản và chương trình vẫn biên dịch. Vấn đề không chỉ là quyền truy cập: **quan hệ phụ thuộc của module không còn đi theo một hướng nhất quán**.
+This cycle can exist even when both Java types are `public`, both belong to published APIs, and the program compiles. The problem is not merely access visibility: **module dependencies no longer flow in a consistent direction**.
 
-Trong Spring Modulith, `ApplicationModules.verify()` giúp phát hiện chu kỳ giữa các application module khi chạy kiểm chứng kiến trúc. Việc kiểm tra này là một phần trọng tâm của học phần `SPRING_MODULITH_VERIFICATION_TESTING`: bảo vệ ranh giới module và các luật phụ thuộc, sau đó bổ sung `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate CI để ngăn hồi quy.
+In Spring Modulith, `ApplicationModules.verify()` helps detect cycles between application modules when running architecture verification. This check is a core part of the `SPRING_MODULITH_VERIFICATION_TESTING` unit: protecting module boundaries and dependency rules, then complementing it with `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent regressions.
 
-Mục tiêu sau bài:
+Objectives after this lesson:
 
-1. Nhận diện **chu kỳ trực tiếp** và **chu kỳ gián tiếp** trên đồ thị phụ thuộc module.
-2. Giải thích cách `ApplicationModules.verify()` xác định và báo vi phạm.
-3. Phân biệt vòng phụ thuộc **application module** với vòng phụ thuộc **bean Spring lúc khởi tạo**.
-4. Gỡ chu kỳ bằng phân chia trách nhiệm, đảo chiều phụ thuộc qua interface hoặc giao tiếp sự kiện.
-5. Viết test kiến trúc và gắn nó vào CI; kết hợp test hành vi để xác nhận cách sửa vẫn đúng nghiệp vụ.
+1. Identify **direct cycles** and **indirect cycles** on the module dependency graph.
+2. Explain how `ApplicationModules.verify()` detects and reports violations.
+3. Distinguish an **application module** dependency cycle from a **Spring bean** circular dependency at startup.
+4. Break cycles by redistributing responsibilities, inverting dependencies via an interface, or communicating through events.
+5. Write an architecture test and integrate it into CI; combine behavioral tests to confirm the fix remains functionally correct.
 
-## 2. Đọc dependency dưới dạng đồ thị có hướng
+## 2. Reading Dependencies as a Directed Graph
 
-Trong phép kiểm tra kiến trúc, mỗi **đỉnh** của đồ thị biểu diễn một application module; mỗi **cạnh có hướng** `A → B` biểu diễn việc một kiểu thuộc module A có phụ thuộc tĩnh được nhận diện đến kiểu thuộc module B.
+In architecture verification, each **node** in the graph represents an application module; each **directed edge** `A → B` represents that a type belonging to module A has a detected static dependency on a type belonging to module B.
 
-Ví dụ cấu trúc dự án:
+Example project structure:
 
 ```text
 com.example.shop
@@ -53,19 +53,19 @@ com.example.shop
         └── StockRepository.java
 ```
 
-Với chiến lược nhận diện mặc định của Spring Modulith, các package con trực tiếp dưới package gốc ứng dụng được nhận diện là application module. Trong ví dụ có ba module: `ordering`, `payment` và `inventory`. Dự án cũng có thể cấu hình cách nhận diện khác; vì vậy phép đánh giá thực tế phải căn cứ vào mô hình module mà Spring Modulith tạo ra.
+With Spring Modulith's default detection strategy, direct subpackages under the application's root package are detected as application modules. In the example there are three modules: `ordering`, `payment`, and `inventory`. Projects can also configure a different detection strategy; therefore, actual evaluation must rely on the module model that Spring Modulith produces.
 
-Ví dụ, nếu `ordering.OrderService` khai báo constructor parameter kiểu `payment.PaymentService`, ta có cạnh trực tiếp `ordering → payment`. Nếu `payment.PaymentService` sử dụng `ordering.OrderLookup`, có cạnh ngược `payment → ordering`.
+For example, if `ordering.OrderService` declares a constructor parameter of type `payment.PaymentService`, we have a direct edge `ordering → payment`. If `payment.PaymentService` uses `ordering.OrderLookup`, there is a reverse edge `payment → ordering`.
 
-**Chu kỳ** là đường đi theo chiều các cạnh, bắt đầu từ một module và quay trở lại module đó. Một chu kỳ có thể là:
+A **cycle** is a directed path along the edges starting from a module and returning to that same module. A cycle can be:
 
-- **Trực tiếp, hai module:** `ordering → payment → ordering`.
-- **Gián tiếp, nhiều module:** `ordering → payment → inventory → ordering`.
-- **Nhiều chu kỳ đồng thời:** hai hoặc nhiều đường khép kín tồn tại trong cùng đồ thị.
+- **Direct, two modules:** `ordering → payment → ordering`.
+- **Indirect, multiple modules:** `ordering → payment → inventory → ordering`.
+- **Multiple simultaneous cycles:** two or more closed loops existing within the same graph.
 
-Một đồ thị phụ thuộc không có chu kỳ được gọi là **đồ thị có hướng không chu trình** (*directed acyclic graph*, DAG). Duy trì DAG làm rõ hướng sử dụng module và giảm nguy cơ thay đổi dây chuyền.
+A dependency graph without cycles is called a **directed acyclic graph** (DAG). Maintaining a DAG clarifies module usage direction and reduces the risk of cascading changes.
 
-### Chu kỳ ba module vẫn là vi phạm
+### A Three-Module Cycle Is Still a Violation
 
 ```mermaid
 flowchart LR
@@ -74,11 +74,11 @@ flowchart LR
     I --> O
 ```
 
-Ở đây không có cặp module nào nhất thiết gọi qua lại trực tiếp, nhưng đường đi từ `ordering` qua `payment` và `inventory` vẫn quay về `ordering`. Do đó, chỉ kiểm tra “module A có gọi ngược trực tiếp từ B không?” là chưa đủ.
+Here, no pair of modules necessarily calls each other directly in both directions, yet the path from `ordering` through `payment` and `inventory` still returns to `ordering`. Hence, merely checking "does B directly call back into A?" is insufficient.
 
-## 3. Một ví dụ tạo chu kỳ dù chỉ gọi API công khai
+## 3. An Example Creating a Cycle Even When Calling Only Public APIs
 
-Giả sử `payment` cung cấp API công khai `PaymentService`. Trong `ordering`:
+Suppose `payment` provides the public API `PaymentService`. In `ordering`:
 
 ```java
 // com/example/shop/ordering/OrderService.java
@@ -100,7 +100,7 @@ public class OrderService {
 }
 ```
 
-Module `payment` lại sử dụng hợp đồng công khai `OrderLookup` của `ordering`:
+The `payment` module in turn uses `ordering`'s public contract `OrderLookup`:
 
 ```java
 // com/example/shop/ordering/OrderLookup.java
@@ -129,52 +129,52 @@ public class PaymentService {
         if (!orders.exists(orderId)) {
             throw new IllegalArgumentException("Unknown order");
         }
-        // Thực hiện quy trình thanh toán của payment.
+        // Execute payment processing flow.
     }
 }
 ```
 
-Hai kiểu tham chiếu đều nằm ở package gốc của module đích, tức thuộc **API mặc định** trong mô hình ví dụ. Tuy vậy, phụ thuộc tĩnh có hướng:
+Both referenced types reside in their target module's root package, meaning they belong to the **default API** in the example model. Even so, the static dependencies have directions:
 
-1. `OrderService` dùng `payment.PaymentService` ⇒ `ordering → payment`.
-2. `PaymentService` dùng `ordering.OrderLookup` ⇒ `payment → ordering`.
-3. Hai cạnh tạo vòng `ordering → payment → ordering`.
+1. `OrderService` uses `payment.PaymentService` ⇒ `ordering → payment`.
+2. `PaymentService` uses `ordering.OrderLookup` ⇒ `payment → ordering`.
+3. The two edges form the cycle `ordering → payment → ordering`.
 
-**Không có vi phạm API nội bộ cũng vẫn có thể có vi phạm chu kỳ.** Các quy tắc này bổ sung cho nhau: dùng API hợp lệ chỉ giải quyết câu hỏi “được tham chiếu kiểu nào”, chưa giải quyết câu hỏi “hướng phụ thuộc toàn hệ thống có tạo vòng không”.
+**Having no internal API violation can still result in a cycle violation.** These rules complement each other: using a valid API only answers "which types may be referenced", not "whether the system-wide dependency directions form a loop".
 
-Lưu ý: các class đơn giản trong ví dụ minh họa quan hệ kiểu, chưa trình bày toàn bộ cấu hình bean, transaction, thanh toán thực tế hoặc quản lý lỗi nghiệp vụ.
+Note: the simplified classes in the example illustrate type relationships and do not present full bean configuration, transactions, real payment handling, or business error management.
 
-## 4. `ApplicationModules.verify()` kiểm tra chu kỳ như thế nào?
+## 4. How Does `ApplicationModules.verify()` Check for Cycles?
 
-Spring Modulith tạo mô hình các application module, phát hiện những quan hệ phụ thuộc tĩnh giữa kiểu Java và quy các quan hệ đó về các cạnh liên module. Nó sử dụng khả năng phân tích kiến trúc như ArchUnit để xác minh các ràng buộc, trong đó có **không tồn tại chu kỳ giữa các application module**.
+Spring Modulith builds a model of application modules, detects static dependency relationships between Java types, and maps those relationships to inter-module edges. It leverages architecture analysis capabilities such as ArchUnit to verify constraints, including that **no cycles exist among application modules**.
 
-Có thể hình dung quá trình theo mô hình tư duy:
+The process can be pictured using a mental model:
 
 ```mermaid
 flowchart TD
-    A["Mô hình application module"] --> B["Phát hiện các phụ thuộc tĩnh giữa kiểu"]
-    B --> C["Ánh xạ kiểu nguồn/đích sang module sở hữu"]
-    C --> D["Đồ thị phụ thuộc có hướng giữa module"]
-    D --> E{"Có đường đi khép kín?"}
-    E -->|"Có"| F["verify() báo vi phạm chu kỳ"]
-    E -->|"Không"| G["Qua kiểm tra chu kỳ"]
-    G --> H["Tiếp tục hoặc kết hợp các luật khác"]
+    A["Application module model"] --> B["Detect static dependencies between types"]
+    B --> C["Map source/target types to owning modules"]
+    C --> D["Directed dependency graph between modules"]
+    D --> E{"Closed path exists?"}
+    E -->|"Yes"| F["verify() reports cycle violation"]
+    E -->|"No"| G["Passes cycle check"]
+    G --> H["Continue or combine with other rules"]
 ```
 
-Sơ đồ giải thích **nguyên lý kiểm tra**, không cam kết thứ tự cài đặt bên trong một phiên bản Spring Modulith cụ thể.
+The diagram explains the **verification principle**, without guaranteeing internal implementation order in a specific Spring Modulith version.
 
-Các phụ thuộc có thể xuất phát từ constructor/field, chữ ký phương thức, lời gọi, kế thừa, interface hoặc những tham chiếu kiểu tĩnh khác mà bộ phân tích nhận diện. Một `import` không được dùng không tự nó là bằng chứng về cạnh phụ thuộc trong bytecode. Ngược lại, dùng tên lớp đầy đủ mà không `import` vẫn có thể tạo cạnh.
+Dependencies can originate from constructors/fields, method signatures, invocations, inheritance, interfaces, or other static type references detected by the analyzer. An unused `import` is not by itself evidence of a dependency edge in bytecode. Conversely, using a fully qualified class name without an `import` can still create an edge.
 
-Khi đánh giá chu kỳ, cần xác định hai thứ:
+When evaluating cycles, two things need to be identified:
 
-- **Cạnh trực tiếp**: lớp nào của module nguồn tham chiếu lớp nào của module đích?
-- **Đường khép kín**: từ cạnh đó, có đường đi qua các module khác trở lại module ban đầu không?
+- **Direct edges**: which class in the source module references which class in the target module?
+- **Closed paths**: from that edge, is there a path through other modules back to the starting module?
 
-Nhờ phân biệt này, ta có thể phát hiện cả chu kỳ gián tiếp mà không nhầm “đường đi gián tiếp `A → B → C`” với một cạnh trực tiếp `A → C`.
+With this distinction, we can detect indirect cycles too without confusing an "indirect path `A → B → C`" with a direct edge `A → C`.
 
-## 5. Đặt `verify()` trong kiểm thử JUnit
+## 5. Placing `verify()` in a JUnit Test
 
-Một bài test kiến trúc tối thiểu:
+A minimal architecture test:
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTests.java
@@ -195,11 +195,11 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` dựng mô hình module từ lớp ứng dụng; `modules.verify()` xác minh quy tắc kiến trúc. Khi phát hiện chu kỳ, lời gọi kiểm chứng báo lỗi và bài JUnit test bị đánh dấu **failed**. Tên test gợi nhắc luật không có chu kỳ, nhưng **`verify()` không chỉ kiểm tra chu kỳ**: nó còn kiểm tra việc truy cập API của module khác và các giới hạn phụ thuộc đã khai báo.
+`ApplicationModules.of(ShopApplication.class)` builds the module model from the application class; `modules.verify()` checks architectural rules. When a cycle is detected, the verification call throws an error and the JUnit test is marked **failed**. The test name highlights the acyclicity rule, yet **`verify()` does not check only cycles**: it also checks access to other modules' APIs and declared dependency restrictions.
 
-Thông thường có thể chạy kiểm chứng này mà **không khởi động Spring application context hoặc database**, vì đây là phân tích kiến trúc tĩnh. Điều kiện là dự án có các dependency Spring Modulith, bộ test JUnit và mã đã được biên dịch theo cấu hình build phù hợp.
+Normally this verification can run **without starting a Spring application context or database**, since it is static architecture analysis. The requirement is that the project has the Spring Modulith dependencies, JUnit test suite, and compiled code according to an appropriate build configuration.
 
-Ví dụ cách đọc lỗi, **chỉ minh họa ý nghĩa chứ không phải output nguyên văn**:
+Example of how to read an error, **illustrating meaning rather than verbatim output**:
 
 ```text
 Architecture verification failed:
@@ -208,41 +208,41 @@ Architecture verification failed:
 Reason: cyclic dependency among application modules
 ```
 
-Output thực tế phụ thuộc phiên bản thư viện. Khi xử lý, tập trung vào **danh sách module trong vòng**, **cặp kiểu tạo từng cạnh** và **vị trí tham chiếu trong mã**, thay vì phụ thuộc vào một chuỗi thông báo cố định.
+Actual output depends on the library version. When troubleshooting, focus on the **list of modules in the cycle**, the **type pairs forming each edge**, and the **reference locations in the code**, rather than relying on a fixed message string.
 
-## 6. Đừng nhầm chu kỳ module với circular dependency của Spring bean
+## 6. Do Not Confuse a Module Cycle with a Spring Bean Circular Dependency
 
-Hai lỗi có thể liên quan nhưng **không đồng nhất**:
+The two errors can be related, yet they are **not identical**:
 
-| Tiêu chí | Chu kỳ application module | Chu kỳ phụ thuộc bean |
+| Criterion | Application module cycle | Bean dependency cycle |
 | --- | --- | --- |
-| Đơn vị xét | Module và quan hệ tham chiếu tĩnh giữa các kiểu Java | Đối tượng/bean và quan hệ tạo, inject tại runtime |
-| Ví dụ | `ordering → payment → ordering` từ hai tham chiếu kiểu | Bean A đòi Bean B trong constructor, Bean B đòi Bean A |
-| Cách phát hiện | `ApplicationModules.verify()` | Khởi tạo Spring context và cơ chế dependency injection |
-| Có cần khởi động context? | Thông thường không | Thường có, để thấy lỗi wiring |
-| Kết quả có thể khác nhau? | Có | Có |
+| Unit of analysis | Modules and static reference relationships between Java types | Objects/beans and runtime creation/injection relationships |
+| Example | `ordering → payment → ordering` from two type references | Bean A requires Bean B in constructor, Bean B requires Bean A |
+| How it is detected | `ApplicationModules.verify()` | Spring context initialization and dependency injection mechanism |
+| Needs context startup? | Normally no | Usually yes, to observe wiring errors |
+| Can outcomes differ? | Yes | Yes |
 
-Một ứng dụng có thể **khởi động được** dù các application module phụ thuộc vòng, chẳng hạn hai lớp gọi API của nhau nhưng không inject nhau theo chu trình constructor. Ngược lại, các bean trong **cùng một module** có thể bị vòng constructor khiến Spring context khởi động thất bại, trong khi đồ thị application module không có chu kỳ.
+An application can **start up successfully** even when application modules depend on each other in a cycle—for instance, two classes call each other's APIs without injecting each other in a constructor cycle. Conversely, beans within the **same module** can have a constructor cycle causing Spring context startup to fail, while the application module graph itself has no cycle.
 
-Vì thế, bài `verify()` và bài kiểm thử khởi tạo context giải quyết các loại vấn đề khác nhau. Không dùng việc “ứng dụng đã chạy được” làm bằng chứng rằng ranh giới module hợp lệ.
+Therefore, the `verify()` test and context startup tests address different categories of problems. Do not use "the application started up" as proof that module boundaries are valid.
 
-## 7. Cách gỡ chu kỳ: xác định và sửa đúng cạnh
+## 7. How to Break a Cycle: Identify and Fix the Right Edge
 
-Khi chu kỳ là `ordering → payment → ordering`, cần **phá ít nhất một hướng phụ thuộc tĩnh**. Nhưng sửa đúng không chỉ là xóa một `import`: phải thay đổi cách chia trách nhiệm hoặc hợp đồng để mã nguồn không còn tham chiếu kiểu ở chiều cần loại bỏ.
+When the cycle is `ordering → payment → ordering`, at least **one static dependency direction must be broken**. Yet a proper fix is not just deleting an `import`: responsibilities or contracts must be adjusted so the source code no longer references types in the direction being eliminated.
 
-Quy trình xử lý:
+Remediation workflow:
 
-1. **Liệt kê các cạnh của chu kỳ**, ví dụ `ordering.OrderService → payment.PaymentService` và `payment.PaymentService → ordering.OrderLookup`.
-2. **Xác định nhu cầu nghiệp vụ** khiến mỗi module cần module còn lại.
-3. **Chọn hướng phụ thuộc mong muốn**, chẳng hạn `payment → ordering` nếu thanh toán cung cấp adapter cho một hợp đồng do luồng đặt hàng sở hữu.
-4. **Thay thế điểm phụ thuộc sai** bằng một interface ở module chủ hợp đồng, một sự kiện hoặc phân tách chức năng phù hợp.
-5. **Chạy lại `verify()` và các bài test hành vi** có liên quan.
+1. **List the edges of the cycle**, e.g., `ordering.OrderService → payment.PaymentService` and `payment.PaymentService → ordering.OrderLookup`.
+2. **Identify the business need** that causes each module to need the other.
+3. **Choose the desired dependency direction**, such as `payment → ordering` if payment provides an adapter for a contract owned by the ordering flow.
+4. **Replace the wrong dependency point** with an interface in the contract-owning module, an event, or an appropriate split of functionality.
+5. **Re-run `verify()` and relevant behavioral tests**.
 
-Không nên chuyển toàn bộ các lớp vào một package chung hoặc mở mọi giới hạn phụ thuộc chỉ để vòng biến mất khỏi sơ đồ. Cách sửa cần giữ được ranh giới trách nhiệm và có ý nghĩa về nghiệp vụ.
+Do not move all classes into one shared package or open all dependency restrictions just to make the loop vanish from the diagram. The fix should preserve responsibility boundaries and make business sense.
 
-### Cách 1 — Đảo chiều phụ thuộc bằng một port ở module sở hữu nhu cầu
+### Approach 1 — Invert the Dependency Using a Port in the Module Owning the Need
 
-Giả sử `ordering` cần hành động thanh toán, còn `payment` là nơi cung cấp kỹ thuật thanh toán. Định nghĩa **port** tại `ordering`:
+Suppose `ordering` needs a payment action, while `payment` provides the payment mechanism. Define a **port** in `ordering`:
 
 ```java
 // com/example/shop/ordering/PaymentPort.java
@@ -253,7 +253,7 @@ public interface PaymentPort {
 }
 ```
 
-`OrderService` chỉ biết `PaymentPort`, một kiểu trong chính module của nó:
+`OrderService` only knows `PaymentPort`, a type in its own module:
 
 ```java
 // com/example/shop/ordering/OrderService.java
@@ -273,7 +273,7 @@ public class OrderService {
 }
 ```
 
-Module `payment` cung cấp adapter triển khai port:
+The `payment` module provides an adapter implementing the port:
 
 ```java
 // com/example/shop/payment/internal/PaymentPortAdapter.java
@@ -287,16 +287,16 @@ class PaymentPortAdapter implements PaymentPort {
 
     @Override
     public void charge(Long orderId) {
-        // Gọi cổng thanh toán qua các thành phần nội bộ của payment.
+        // Call payment gateway via internal components of payment.
     }
 }
 ```
 
-Các phụ thuộc tĩnh hiện tại:
+Current static dependencies:
 
-- `ordering.OrderService → ordering.PaymentPort` là quan hệ **nội module**.
-- `payment.internal.PaymentPortAdapter → ordering.PaymentPort` là cạnh **`payment → ordering`**.
-- `ordering` không còn tham chiếu bất kỳ kiểu nào thuộc `payment` trong ví dụ này.
+- `ordering.OrderService → ordering.PaymentPort` is an **intra-module** relationship.
+- `payment.internal.PaymentPortAdapter → ordering.PaymentPort` is the edge **`payment → ordering`**.
+- `ordering` no longer references any type belonging to `payment` in this example.
 
 ```mermaid
 flowchart LR
@@ -304,13 +304,13 @@ flowchart LR
     C["payment.internal.PaymentPortAdapter"] -->|"implements"| B
 ```
 
-Hướng phụ thuộc module chỉ còn **`payment → ordering`**, không có vòng. Trong runtime, Spring có thể inject bean adapter triển khai `PaymentPort` cho `OrderService`; **hướng gọi nghiệp vụ lúc chạy** và **hướng tham chiếu kiểu Java** không nhất thiết trùng nhau. Việc chọn port và điều phối runtime cần phù hợp với cấu hình Spring của dự án.
+The module dependency direction is now only **`payment → ordering`**, with no cycle. At runtime, Spring can inject the adapter bean implementing `PaymentPort` into `OrderService`; **runtime business call direction** and **Java type reference direction** do not have to be the same. Choosing the port and runtime wiring must match the project's Spring configuration.
 
-Lưu ý: port phải mô tả nhu cầu ổn định của module sử dụng. Nếu adapter lại yêu cầu một kiểu `payment` trong chữ ký của port, hoặc `OrderService` vẫn import một DTO của `payment`, cạnh `ordering → payment` có thể vẫn tồn tại và vòng chưa được gỡ.
+Note: the port must describe a stable need of the consuming module. If the adapter requires a `payment` type in the port's signature, or `OrderService` still imports a `payment` DTO, the `ordering → payment` edge may still remain and the cycle is not broken.
 
-### Cách 2 — Giao tiếp bằng sự kiện, bỏ lời gọi trực tiếp ngược chiều
+### Approach 2 — Communicate via Events, Removing the Reverse Direct Call
 
-Với luồng nghiệp vụ thích hợp cho xử lý sự kiện, `ordering` có thể **phát một sự kiện do nó sở hữu**, còn `payment` lắng nghe. Ví dụ kiểu sự kiện công khai:
+For business flows suited to event processing, `ordering` can **publish an event it owns**, while `payment` listens. Example of a public event type:
 
 ```java
 // com/example/shop/ordering/OrderSubmitted.java
@@ -320,7 +320,7 @@ public record OrderSubmitted(Long orderId) {
 }
 ```
 
-`ordering` phát sự kiện thông qua API Spring Framework, không cần import kiểu thuộc `payment`:
+`ordering` publishes the event through Spring Framework's API, without needing to import types from `payment`:
 
 ```java
 // com/example/shop/ordering/OrderService.java
@@ -339,13 +339,13 @@ public class OrderService {
     }
 
     public void submit(Long orderId) {
-        // Lưu đơn hàng và áp dụng quy tắc nghiệp vụ của ordering.
+        // Save order and apply ordering business rules.
         events.publishEvent(new OrderSubmitted(orderId));
     }
 }
 ```
 
-`payment` nhận sự kiện qua listener:
+`payment` receives the event via a listener:
 
 ```java
 // com/example/shop/payment/internal/PaymentOnOrderSubmitted.java
@@ -371,19 +371,19 @@ class PaymentOnOrderSubmitted {
 }
 ```
 
-Trong ví dụ này, `PaymentProcessor` là thành phần của chính `payment.internal`, không phải API của `ordering`. Kết quả ở mức tham chiếu tĩnh liên module: `payment → ordering` (do listener dùng `OrderSubmitted`), còn `ordering` không import kiểu của `payment`. Cạnh ngược đã được loại bỏ.
+In this example, `PaymentProcessor` is a component inside `payment.internal` itself, not part of `ordering`'s API. Result at the inter-module static reference level: `payment → ordering` (because the listener uses `OrderSubmitted`), while `ordering` imports no type from `payment`. The reverse edge has been eliminated.
 
-**Không đánh đồng phát sự kiện với bảo đảm giao hàng hoặc bất đồng bộ.** `@EventListener` cơ bản minh họa cơ chế nhận sự kiện trong Spring; thời điểm xử lý, transaction, việc xử lý đồng bộ/bất đồng bộ, retry và bảo đảm delivery cần được thiết kế, cấu hình và kiểm thử riêng. Spring Modulith có các cơ chế hỗ trợ event và kiểm thử kịch bản sự kiện để dùng khi phù hợp.
+**Do not equate publishing an event with delivery guarantees or asynchrony.** A basic `@EventListener` illustrates Spring's event reception mechanism; execution timing, transactions, synchronous/asynchronous handling, retries, and delivery guarantees must be designed, configured, and tested separately. Spring Modulith provides event support and scenario testing mechanisms to use when appropriate.
 
-Nếu `ordering` sau đó lại tham chiếu một lớp `payment` ở chỗ khác, chu kỳ vẫn có thể quay trở lại. Việc dùng event chỉ hiệu quả khi **các cạnh tham chiếu tĩnh** thật sự được tổ chức theo hướng đã chọn.
+If `ordering` later references a `payment` class elsewhere, the cycle can still return. Using events is only effective when **static reference edges** are genuinely organized along the chosen direction.
 
-### Khi nào không nên ép dùng interface hoặc event?
+### When Should You Not Force an Interface or Event?
 
-Không phải chu kỳ nào cũng cần hai kỹ thuật trên. Có trường hợp trách nhiệm nghiệp vụ đang chia sai, chẳng hạn `inventory` gọi `ordering` chỉ để hỏi một tính toán thuần túy về sản phẩm. Khi đó, có thể chuyển trách nhiệm đến đúng module sở hữu hoặc tách một hợp đồng ổn định. Tránh tạo module “common” chứa mọi kiểu chỉ vì chúng được nhiều nơi dùng; điều này dễ biến thành nơi gom code không có ranh giới rõ.
+Not every cycle needs the two techniques above. Sometimes business responsibilities are simply misplaced—for example, `inventory` calling `ordering` just to ask for a pure product calculation. In that case, you can move the responsibility to the rightful owning module or extract a stable contract. Avoid creating a "common" module that dumps every type together just because multiple places use them; that easily turns into an unstructured code bucket without clear boundaries.
 
-## 8. `allowedDependencies` có giải quyết được chu kỳ không?
+## 8. Can `allowedDependencies` Resolve a Cycle?
 
-Spring Modulith cho phép giới hạn những module hoặc named interface mà một module có thể phụ thuộc trực tiếp:
+Spring Modulith allows restricting which modules or named interfaces a module may directly depend on:
 
 ```java
 // com/example/shop/ordering/package-info.java
@@ -393,23 +393,23 @@ package com.example.shop.ordering;
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Khai báo này nói rằng `ordering` được phép phụ thuộc vào `payment` theo phạm vi được công bố; **nó không cho phép bỏ qua luật không có chu kỳ**.
+This declaration states that `ordering` is permitted to depend on `payment` within the published scope; **it does not permit bypassing the acyclicity rule**.
 
-Nếu `payment` cũng được phép phụ thuộc `ordering` và mã thực tế tạo vòng `ordering → payment → ordering`, `verify()` vẫn có thể báo vi phạm chu kỳ. `allowedDependencies` giải quyết câu hỏi “module nguồn được phép dùng module đích nào”, còn kiểm tra chu kỳ giải quyết câu hỏi “tổng thể các hướng phụ thuộc có khép thành vòng không”.
+If `payment` is also allowed to depend on `ordering` and actual code creates the cycle `ordering → payment → ordering`, `verify()` can still report a cycle violation. `allowedDependencies` answers "which target modules may the source module use", whereas cycle checking answers "do the overall dependency directions close into a loop".
 
-| Tình huống | Có API hợp lệ? | Có thể bị `verify()` chặn? |
+| Scenario | Valid API? | Could `verify()` block it? |
 | --- | --- | --- |
-| `ordering → catalog` một chiều, dùng API công khai | Có | Không vì chu kỳ này; vẫn phải xét các luật khác. |
-| `ordering → payment → ordering`, cả hai bên dùng API công khai | Có | **Có, vì chu kỳ liên module.** |
-| `ordering → catalog.internal.ProductRepository` | Không, dùng kiểu chưa xuất bản | **Có, vì vượt ranh giới API**, ngay cả khi không có vòng. |
-| `ordering → payment` khi `allowedDependencies = "catalog"` | Có thể đúng API nhưng sai danh sách cho phép | **Có, vì giới hạn phụ thuộc.** |
-| `ordering` dùng `ordering.internal.OrderRepository` | Là quan hệ trong cùng module | Không tạo cạnh **liên module** chỉ từ quan hệ này. |
+| `ordering → catalog` one-way, using public API | Yes | Not for cycles; other rules still apply. |
+| `ordering → payment → ordering`, both sides using public API | Yes | **Yes, due to inter-module cycle.** |
+| `ordering → catalog.internal.ProductRepository` | No, uses unpublished type | **Yes, due to crossing API boundary**, even without a cycle. |
+| `ordering → payment` when `allowedDependencies = "catalog"` | API may be valid, but disallowed by list | **Yes, due to dependency restriction.** |
+| `ordering` uses `ordering.internal.OrderRepository` | Intra-module relationship | Does not create an **inter-module** edge from this relationship alone. |
 
-Khi module dùng `@NamedInterface`, quyền truy cập tới API được xuất bản cũng không tự loại trừ chu kỳ. Named interface giới hạn **những kiểu được dùng**, không thay đổi thực tế là hai module có thể phụ thuộc vòng.
+When modules use `@NamedInterface`, access to published APIs also does not automatically preclude cycles. Named interfaces restrict **which types may be used**; they do not change the fact that two modules can depend on each other cyclically.
 
-## 9. Khoanh vùng vòng phụ thuộc nhiều module
+## 9. Isolating Multi-Module Dependency Cycles
 
-Giả sử báo cáo kiểm chứng cho thấy:
+Suppose the verification report shows:
 
 ```text
 ordering  -> payment
@@ -417,95 +417,95 @@ payment   -> inventory
 inventory -> ordering
 ```
 
-Để sửa, trước tiên tìm **kiểu Java gây mỗi cạnh**, rồi hỏi cạnh nào đi ngược trách nhiệm nghiệp vụ. Ví dụ:
+To fix it, first find the **Java types causing each edge**, then ask which edge goes against business responsibilities. For example:
 
-| Cạnh | Quan hệ cụ thể | Hướng phân tích |
+| Edge | Concrete relationship | Analysis direction |
 | --- | --- | --- |
-| `ordering → payment` | `OrderService` dùng `PaymentService` | Có thể thay bằng port do `ordering` sở hữu hoặc sự kiện. |
-| `payment → inventory` | `PaymentService` dùng `StockLookup` | Có thực sự là trách nhiệm của payment hay nên cung cấp dữ liệu qua hợp đồng khác? |
-| `inventory → ordering` | `StockService` dùng `OrderLookup` | Vì sao kiểm tra tồn kho cần biết đơn hàng? Có thể đổi hướng phối hợp? |
+| `ordering → payment` | `OrderService` uses `PaymentService` | Could be replaced with a port owned by `ordering` or an event. |
+| `payment → inventory` | `PaymentService` uses `StockLookup` | Is this truly payment's responsibility, or should data be supplied via another contract? |
+| `inventory → ordering` | `StockService` uses `OrderLookup` | Why does stock checking need to know about orders? Can the coordination direction be reversed? |
 
-Không nên xử lý vòng ba module bằng cách chỉ tìm cặp gọi ngược. Bất kỳ **một cạnh nào được tổ chức lại đúng cách** làm đứt đường khép kín đều có thể giải quyết chu kỳ đó, nhưng cần chạy lại `verify()` để phát hiện các vòng khác.
+Do not handle a three-module cycle by only looking for two-way pairs. Any **properly reorganized single edge** that breaks the closed loop can resolve that cycle, though you must re-run `verify()` to detect any remaining cycles.
 
-Một thuật toán suy luận thủ công hữu ích:
+A useful manual reasoning algorithm:
 
-1. Bắt đầu từ một module A.
-2. Đi theo một cạnh ra khỏi A và ghi nhận các module đã đi qua.
-3. Tiếp tục theo hướng cạnh; nếu gặp lại một module trên **đường đi hiện tại**, đã tìm được chu kỳ.
-4. Quay lại và duyệt các nhánh còn lại vì đồ thị có thể có nhiều vòng.
+1. Start from a module A.
+2. Follow an outgoing edge from A and record the visited modules.
+3. Continue following edges; if you encounter a module already on the **current path**, a cycle has been found.
+4. Backtrack and traverse remaining branches since the graph may contain multiple cycles.
 
-Đây là cách đọc đồ thị khi review. Không cần tự viết thuật toán tìm chu kỳ để sử dụng `ApplicationModules.verify()`.
+This is a way to read the graph during review. You do not need to write a cycle-finding algorithm yourself to use `ApplicationModules.verify()`.
 
-## 10. Kết hợp `@ApplicationModuleTest` và kiểm thử hành vi sau khi sửa
+## 10. Combining `@ApplicationModuleTest` and Behavioral Testing After Fixing
 
-**`verify()` đạt không chứng minh rằng nghiệp vụ đúng.** Khi đảo chiều phụ thuộc bằng port, phải xác nhận Spring inject adapter phù hợp, giao dịch được xử lý đúng và lỗi từ hệ thống thanh toán được phản ánh đúng. Khi chuyển sang event, phải xác nhận sự kiện được phát và listener xử lý đúng theo kỳ vọng.
+**Passing `verify()` does not prove business logic is correct.** When inverting a dependency via a port, you must confirm that Spring injects the right adapter, transactions are processed properly, and errors from the payment system are reflected accurately. When switching to events, you must confirm that events are published and listeners handle them as expected.
 
-Các tầng kiểm thử bổ sung nhau:
+Testing layers complement each other:
 
-| Tầng kiểm thử | Câu hỏi cần trả lời | Công cụ phù hợp |
+| Testing layer | Question to answer | Appropriate tools |
 | --- | --- | --- |
-| Kiến trúc module | Có chu kỳ, tham chiếu package nội bộ hoặc vi phạm luật phụ thuộc không? | `ApplicationModules.of(...).verify()` |
-| Hành vi một module | Logic, bean và các tương tác trong phạm vi module có đúng? | `@ApplicationModuleTest`, unit test |
-| Sự kiện | `OrderSubmitted` được phát và xử lý đúng, đúng ngữ cảnh transaction? | Test event và test kịch bản của Spring Modulith |
-| Cơ sở dữ liệu | Lưu đơn, lưu thanh toán, rollback và mapping có đúng? | Integration test với database phù hợp |
-| Hệ thống ngoài | Payment gateway, broker và API liên quan hoạt động theo hợp đồng? | Integration/contract test; Testcontainers khi phù hợp |
+| Module architecture | Are there cycles, internal package accesses, or dependency rule violations? | `ApplicationModules.of(...).verify()` |
+| Single-module behavior | Are logic, beans, and interactions within module scope correct? | `@ApplicationModuleTest`, unit tests |
+| Events | Is `OrderSubmitted` published and handled properly, in the right transaction context? | Spring Modulith event and scenario tests |
+| Database | Are saving orders, saving payments, rollbacks, and mappings correct? | Integration tests with an appropriate database |
+| External systems | Do payment gateways, brokers, and related APIs operate according to contract? | Integration/contract tests; Testcontainers when appropriate |
 
-Ví dụ chiến lược sau khi refactor theo event:
+Example strategy after refactoring to events:
 
-- Chạy `ModuleArchitectureTests` để xác nhận **đồ thị không còn vòng**.
-- Test trong phạm vi `ordering` để xác nhận `submit()` lưu đơn và phát `OrderSubmitted` đúng dữ liệu.
-- Test phạm vi `payment` hoặc test tích hợp để xác nhận listener nhận sự kiện và gọi processor đúng.
-- Test transaction và trường hợp hệ thống thanh toán lỗi: xử lý retry, duplicate event, idempotency hoặc giao dịch bù nếu nghiệp vụ yêu cầu.
+- Run `ModuleArchitectureTests` to confirm the **graph is now acyclic**.
+- Test within `ordering`'s scope to confirm `submit()` saves the order and publishes `OrderSubmitted` with the right data.
+- Test `payment`'s scope or run an integration test to confirm the listener receives the event and calls the processor properly.
+- Test transactions and payment failure cases: retries, duplicate events, idempotency, or compensating actions if required by the business.
 
-Đừng giả định hệ thống đã bảo đảm delivery, retry hoặc tính nhất quán cuối cùng chỉ vì đã thay lời gọi bằng event. Những tính chất ấy phụ thuộc vào cơ chế xử lý và cấu hình thực tế.
+Do not assume the system guarantees delivery, retries, or eventual consistency simply because calls were replaced with events. Those properties depend on actual processing mechanisms and configuration.
 
-### Giới hạn của việc phát hiện tĩnh
+### Limitations of Static Detection
 
-`verify()` phân tích các quan hệ kiểu Java nhận diện được. Nó không bảo đảm phát hiện mọi liên kết động như gọi HTTP bằng URL chuỗi, dùng reflection với tên lớp ở cấu hình, chia sẻ trực tiếp bảng dữ liệu, hoặc tương tác qua message broker mà không có tham chiếu kiểu giữa module. Review kiến trúc, contract test và integration test vẫn cần để kiểm soát những dạng coupling đó.
+`verify()` analyzes detectable Java type relationships. It does not guarantee detection of every dynamic link such as HTTP calls via URL strings, reflection using class names in configuration, directly sharing database tables, or interacting via message brokers without inter-module type references. Architecture reviews, contract tests, and integration tests remain necessary to govern those forms of coupling.
 
-## 11. Chặn chu kỳ mới bằng quality gate CI
+## 11. Blocking New Cycles with a CI Quality Gate
 
-Đặt bài `ModuleArchitectureTests` trong `src/test/java` và chạy trong lệnh test thông thường:
+Place `ModuleArchitectureTests` in `src/test/java` and run it in the standard test command:
 
 ```bash
-# Với Maven Wrapper
+# With Maven Wrapper
 ./mvnw test
 
-# Hoặc với Gradle Wrapper
+# Or with Gradle Wrapper
 ./gradlew test
 ```
 
-Trong quy trình pull request, cấu hình job có bài test kiến trúc thành **required check**. Khi một lập trình viên thêm cạnh ngược làm khép vòng, `verify()` khiến JUnit thất bại; lệnh test và job CI không đạt, nhờ đó ngăn merge vào nhánh được bảo vệ.
+In the pull request workflow, configure the job containing the architecture test as a **required check**. When a developer adds a reverse edge that closes a cycle, `verify()` fails JUnit; the test command and CI job fail, thereby blocking merging into the protected branch.
 
 ```mermaid
 flowchart LR
-    PR["Pull request"] --> CI["CI: build và test"]
+    PR["Pull request"] --> CI["CI: build and test"]
     CI --> V["ApplicationModules.verify()"]
-    V -->|"Có chu kỳ"| STOP["Chặn merge"]
-    V -->|"Đạt"| T["Module, event, DB và integration tests"]
-    T -->|"Đạt"| READY["Đủ điều kiện merge"]
-    T -->|"Thất bại"| STOP
+    V -->|"Cycle detected"| STOP["Block merge"]
+    V -->|"Pass"| T["Module, event, DB, and integration tests"]
+    T -->|"Pass"| READY["Eligible to merge"]
+    T -->|"Fail"| STOP
 ```
 
-Nếu CI không chạy bài test hoặc check không được yêu cầu đạt để merge, khả năng phòng ngừa hồi quy sẽ bị hạn chế. Nên giữ phép kiểm chứng kiến trúc trong vòng phản hồi thường xuyên của lập trình viên và CI; với thay đổi cấu trúc lớn, chạy thêm các bài kiểm thử hành vi liên quan.
+If CI does not run the test or the check is not required to pass for merging, regression prevention will be limited. Keep architecture verification in developers' regular feedback loops and CI; for major structural changes, also run related behavioral tests.
 
-## 12. Bài tập nhận diện và sửa chu kỳ
+## 12. Exercise: Identifying and Breaking Cycles
 
-Xét bốn sơ đồ phụ thuộc dưới đây. Mỗi mũi tên là **một cạnh phụ thuộc tĩnh thực sự giữa hai application module khác nhau**.
+Consider the four dependency diagrams below. Each arrow is **an actual static dependency edge between two distinct application modules**.
 
-| Đồ thị | Có chu kỳ? | Giải thích |
+| Graph | Has a cycle? | Explanation |
 | --- | --- | --- |
-| `ordering → catalog`, `ordering → payment` | **Không** | Không có đường quay lại `ordering`. |
-| `ordering → payment`, `payment → ordering` | **Có** | Hai module gọi ngược nhau. |
-| `ordering → payment`, `payment → inventory`, `inventory → ordering` | **Có** | Vòng ba module, dù không có cặp hai chiều. |
-| `payment → ordering`, `inventory → ordering` | **Không** | Cả hai phụ thuộc một chiều về `ordering`. |
+| `ordering → catalog`, `ordering → payment` | **No** | No path returns to `ordering`. |
+| `ordering → payment`, `payment → ordering` | **Yes** | Two modules call each other back and forth. |
+| `ordering → payment`, `payment → inventory`, `inventory → ordering` | **Yes** | Three-module cycle, even with no two-way pair. |
+| `payment → ordering`, `inventory → ordering` | **No** | Both depend unidirectionally on `ordering`. |
 
-**Tình huống thực hành:** `ordering.OrderService` dùng `payment.PaymentService`. `payment.PaymentService` lại dùng `ordering.OrderLookup`. Hai kiểu API đều nằm tại package gốc của module.
+**Hands-on scenario:** `ordering.OrderService` uses `payment.PaymentService`. `payment.PaymentService` in turn uses `ordering.OrderLookup`. Both API types reside in their module's root package.
 
-1. **Cần chạy phép kiểm tra nào?** Đặt `ApplicationModules.of(ShopApplication.class).verify()` trong bài JUnit test.
-2. **Vì sao test có thể thất bại dù kiểu đều `public`?** Vì tồn tại chu kỳ module `ordering → payment → ordering`; luật này độc lập với quyền truy cập API.
-3. **Cách sửa nào giúp giữ chiều `payment → ordering`?** Định nghĩa một `PaymentPort` tại `ordering` và cho adapter của `payment` triển khai port, đồng thời bỏ tham chiếu `ordering` đến các kiểu `payment`; hoặc để `ordering` phát sự kiện do nó sở hữu, `payment` lắng nghe và không còn lời gọi trực tiếp ngược chiều.
-4. **Cần test gì sau khi sửa?** Chạy lại `verify()`, `@ApplicationModuleTest` ở các module liên quan, test sự kiện hoặc adapter, transaction/database và các integration test cần thiết.
-5. **Có thể “cho phép vòng” bằng cách thêm `allowedDependencies` ở cả hai module không?** Không. Cấu hình quyền phụ thuộc không bãi bỏ luật không có chu kỳ.
+1. **Which check should be run?** Put `ApplicationModules.of(ShopApplication.class).verify()` in a JUnit test.
+2. **Why can the test fail even though both types are `public`?** Because a module cycle `ordering → payment → ordering` exists; this rule is independent of API access rights.
+3. **Which fix preserves the `payment → ordering` direction?** Define a `PaymentPort` in `ordering` and have `payment`'s adapter implement the port while removing `ordering`'s references to `payment` types; or let `ordering` publish an event it owns and have `payment` listen, eliminating the reverse direct call.
+4. **What should be tested after fixing?** Re-run `verify()`, `@ApplicationModuleTest` on the affected modules, event or adapter tests, transaction/database tests, and necessary integration tests.
+5. **Can you "allow the cycle" by adding `allowedDependencies` on both modules?** No. Dependency permission configuration does not waive the acyclicity rule.
 
-**Ghi nhớ:** **Chu kỳ giữa các module** xuất hiện khi đồ thị phụ thuộc có đường đi quay lại điểm xuất phát, kể cả vòng gián tiếp qua nhiều module. `ApplicationModules.verify()` giúp phát hiện những vòng đó trước khi mã được hợp nhất. Hãy sửa **hướng phụ thuộc và trách nhiệm nghiệp vụ**, rồi kết hợp `@ApplicationModuleTest`, kiểm thử event, cơ sở dữ liệu, tích hợp cùng required CI check để vừa bảo vệ kiến trúc Spring Modulith vừa ngăn hồi quy hành vi.
+**Takeaway:** **Dependency cycles between modules** occur when the dependency graph has a path returning to the starting point, including indirect cycles across multiple modules. `ApplicationModules.verify()` helps detect those loops before code is merged. Fix the **dependency direction and business responsibilities**, then combine `@ApplicationModuleTest`, event testing, database testing, integration testing, and required CI checks to both protect Spring Modulith architecture and prevent behavioral regressions.

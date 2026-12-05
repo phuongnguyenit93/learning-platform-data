@@ -1,46 +1,46 @@
-# Phân biệt số token, ảnh, thời lượng âm thanh và đơn vị tính phí
+# Distinguishing Token Counts, Images, Audio Duration, and Billing Units
 
-## 1. Vì sao không thể dùng một con số usage cho mọi loại dữ liệu?
+## 1. Why One Usage Number Cannot Cover Every Data Type
 
-Một ứng dụng Spring AI có thể thực hiện nhiều loại công việc trong cùng một request:
+A Spring AI application can perform several kinds of work within a single request:
 
-- Gửi văn bản vào ChatModel để tạo câu trả lời.
-- Gửi một hoặc nhiều ảnh để model phân tích.
-- Tạo ảnh mới từ prompt.
-- Chuyển âm thanh thành văn bản (transcription/STT).
-- Chuyển văn bản thành tiếng nói (TTS).
-- Nhúng văn bản thành vector để tìm kiếm.
+- Sending text to `ChatModel` to generate an answer.
+- Sending one or more images for model analysis.
+- Generating new images from a prompt.
+- Converting audio to text (transcription/STT).
+- Converting text to speech (TTS).
+- Embedding text into vectors for search.
 
-Nhóm vận hành nhìn dashboard thấy **usage = 12.000** và hỏi: “12.000 là token, ảnh hay giây audio?”. Nếu hệ thống đã cộng mọi con số vào một counter chung, câu trả lời có thể không còn khả năng khôi phục.
+When operations teams look at a dashboard showing **usage = 12,000** and ask: "Is 12,000 tokens, images, or audio seconds?", if the system summed every number into one shared counter, the answer may no longer be recoverable.
 
-**Token, số ảnh và thời lượng âm thanh là những đơn vị khác nhau.** Một triệu token văn bản không thể so trực tiếp với một nghìn ảnh hoặc 60 phút audio. Ngay cả khi provider quy đổi một số modality thành token nội bộ, điều đó không có nghĩa mọi API và mọi bảng giá đều tính tiền theo cùng một cách.
+**Tokens, image counts, and audio duration are different units.** One million text tokens cannot be directly compared to one thousand images or 60 minutes of audio. Even if a provider internally converts certain modalities into tokens, that does not mean every API or pricing schedule bills the same way.
 
-Bài **“Phân biệt số token, ảnh, thời lượng âm thanh và đơn vị tính phí”** thuộc chương **Embedding và đa phương thức** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module hướng đến đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử RAG hoặc tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua từng phiên bản prompt, model và pipeline.
+The lesson **"Distinguishing Token Counts, Images, Audio Duration, and Billing Units"** belongs to the **Embeddings and Multimodal** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module focuses on evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and RAG or tool-calling tests; while tracking metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt đơn vị đầu vào/đầu ra theo modality.
-2. Đọc usage từ response/observation mà không suy diễn quá mức.
-3. Ánh xạ usage vào đơn vị tính phí thực tế của provider.
-4. Tạo cost ledger có phiên bản bảng giá và trạng thái dữ liệu.
-5. Thiết kế metrics, traces và kiểm thử để tránh tính trùng hoặc bỏ sót chi phí.
+1. Distinguish input/output units by modality.
+2. Read usage from responses/observations without over-extrapolating.
+3. Map usage onto the provider's actual billing units.
+4. Build a cost ledger with pricing schedule versions and data status.
+5. Design metrics, traces, and tests to avoid double counting or missing costs.
 
-## 2. Bốn lớp khái niệm: dữ liệu, usage, billing và outcome
+## 2. Four Conceptual Layers: Data, Usage, Billing, and Outcome
 
-Trước khi tính tiền, hãy tách bốn lớp:
+Before calculating cost, separate four layers:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Input/output volume** | Ứng dụng đã gửi hoặc nhận bao nhiêu dữ liệu? | 4 ảnh, file audio 90 giây, 2.000 ký tự |
-| **Provider-reported usage** | Provider báo đã sử dụng đơn vị nào? | 3.200 input tokens, 90 audio seconds, 4 image units |
-| **Billing basis** | Hóa đơn tính theo đơn vị nào và mức giá nào? | USD/1M tokens, USD/phút, USD/ảnh theo size |
-| **Business outcome** | Công việc có hoàn thành và dùng được không? | Transcript đạt chuẩn, ảnh lưu thành công, câu trả lời grounded |
+| **Input/output volume** | How much data did the app send or receive? | 4 images, 90-second audio file, 2,000 characters |
+| **Provider-reported usage** | Which units did the provider report consuming? | 3,200 input tokens, 90 audio seconds, 4 image units |
+| **Billing basis** | Which unit and rate does the invoice bill by? | USD/1M tokens, USD/minute, USD/image by size |
+| **Business outcome** | Did the task complete and produce usable output? | Acceptable transcript, saved image, grounded answer |
 
-Các lớp này liên quan nhưng không thay thế nhau.
+These layers are related, not interchangeable.
 
-Ví dụ một file audio 90 giây có thể được gửi thành một request STT. Provider có thể trả usage theo giây audio hoặc audio tokens; ứng dụng có thể đo file size theo byte. **90 giây, số byte và audio tokens không phải ba cách viết của cùng một đại lượng.**
+For instance, a 90-second audio file may be sent in one STT request. The provider may report usage in audio seconds or audio tokens; the application may measure file size in bytes. **90 seconds, byte count, and audio tokens are not three ways of writing the same quantity.**
 
-Tương tự, một request yêu cầu tạo bốn ảnh có thể trả ba ảnh; trong số đó hai ảnh tải và lưu thành công. Billing có thể dựa trên số ảnh được tạo, số request hoặc một cách tính riêng. Không thể suy hóa đơn từ số file cuối cùng mà người dùng nhận.
+Similarly, a request asking for four generated images may return three images; of those, two download and persist cleanly. Billing may be based on generated images, request count, or a custom rule. You cannot infer the invoice from the final number of files delivered to the user.
 
 ```mermaid
 flowchart TD
@@ -53,191 +53,191 @@ flowchart TD
     F --> G
 ```
 
-Một hệ thống observability tốt phải giữ được quan hệ từ **request → provider call → usage → billing calculation → kết quả nghiệp vụ**, thay vì lưu một trường usage không có đơn vị.
+A good observability system preserves the link from **request → provider call → usage → billing calculation → business outcome**, rather than storing a unitless usage field.
 
-## 3. Token là đơn vị của tokenizer, không phải số từ hay ký tự
+## 3. Tokens Are Tokenizer Units, Not Word or Character Counts
 
-Token là đơn vị mà một model/tokenizer dùng để biểu diễn nội dung. Một token có thể tương ứng một từ, một phần của từ, dấu câu hoặc một chuỗi ký tự. Vì thế:
+A token is the unit a model/tokenizer uses to represent content. One token may correspond to a word, part of a word, punctuation, or a character sequence. Therefore:
 
-- 1.000 ký tự không nhất thiết là 1.000 token.
-- 1.000 từ không nhất thiết là 1.000 token.
-- Cùng một đoạn text có thể có token count khác nhau giữa model/tokenizer.
-- Thay đổi nội dung format, metadata, system prompt hoặc tool schema có thể thay đổi token đầu vào.
+- 1,000 characters do not necessarily equal 1,000 tokens.
+- 1,000 words do not necessarily equal 1,000 tokens.
+- The exact same text can yield different token counts across models/tokenizers.
+- Changing formatting, metadata, system prompts, or tool schemas alters input token counts.
 
-Trong một lời gọi text model, các loại usage thường gặp:
+In a text model call, common usage types include:
 
-| Đơn vị | Ý nghĩa |
+| Unit | Meaning |
 | --- | --- |
-| **input_tokens / prompt_tokens** | Token đầu vào theo cách provider định nghĩa |
-| **output_tokens / completion_tokens** | Token được sinh ra |
-| **total_tokens** | Tổng token theo hợp đồng response |
-| **cached_tokens** | Một phần input được provider xử lý theo cơ chế cache, nếu có |
-| **reasoning_tokens** | Token thuộc loại reasoning nếu provider công bố |
-| **audio_tokens** | Token gắn với xử lý âm thanh nếu API/provider dùng đơn vị này |
-| **image_tokens** | Token biểu diễn phần ảnh nếu API/provider báo loại usage này |
+| **input_tokens / prompt_tokens** | Input tokens as defined by the provider |
+| **output_tokens / completion_tokens** | Generated tokens |
+| **total_tokens** | Total tokens per the response contract |
+| **cached_tokens** | Input portion served via provider caching, if applicable |
+| **reasoning_tokens** | Reasoning-type tokens if disclosed by the provider |
+| **audio_tokens** | Tokens tied to audio processing if the API/provider uses this unit |
+| **image_tokens** | Tokens representing image inputs if the API/provider reports this usage type |
 
-Tên field và cách tính có thể khác nhau giữa provider/model. Không giả định response nào cũng có đủ các trường trên.
+Field names and calculation rules vary across providers/models. Do not assume every response includes all of the fields above.
 
-**Không cộng total_tokens với input_tokens và output_tokens** nếu total đã bao gồm hai phần đó. Cũng không cộng cached tokens thêm lần nữa nếu provider đã tính chúng trong input total; cần đọc định nghĩa usage cụ thể.
+**Do not add `total_tokens` to `input_tokens` and `output_tokens`** if `total` already encompasses both. Likewise, do not add cached tokens again if the provider already counts them inside input totals; read the specific usage definitions.
 
-### Token count có thể là số provider báo hoặc số ứng dụng ước lượng
+### Token Counts Can Be Provider-Reported or App-Estimated
 
-Hai nguồn cần được gắn nhãn khác nhau:
+Two sources must carry distinct labels:
 
-- **Provider-reported:** được lấy từ response metadata hoặc usage API của provider.
-- **Locally estimated:** ứng dụng đếm bằng tokenizer/ước lượng trước khi gửi request.
+- **Provider-reported:** extracted from response metadata or the provider's usage API.
+- **Locally estimated:** counted by the application via a tokenizer/heuristic prior to sending the request.
 
-Một phép ước lượng hữu ích cho giới hạn context không tự động trở thành số token tính phí. Nếu lưu cả hai, hãy đặt field khác nhau như **reportedInputTokens** và **estimatedInputTokens**, không ghi đè lên nhau.
+An estimate useful for enforcing context limits does not automatically equal billable tokens. If storing both, use distinct fields such as **reportedInputTokens** and **estimatedInputTokens** without overwriting one with the other.
 
-## 4. Ảnh: đếm file chưa đủ để biết lượng xử lý hoặc chi phí
+## 4. Images: Counting Files Is Not Enough to Know Processing or Cost
 
-Với ảnh đầu vào, các thuộc tính ứng dụng có thể đo gồm:
+For input images, application-measurable attributes include:
 
-- số ảnh được gửi;
-- kích thước pixel (width × height);
-- định dạng file và dung lượng byte;
-- số ảnh được model chấp nhận;
-- mức chi tiết/resolution hoặc chế độ xử lý nếu API hỗ trợ.
+- number of images sent;
+- pixel dimensions (width × height);
+- file format and byte size;
+- number of images accepted by the model;
+- detail/resolution level or processing mode if supported by the API.
 
-Nhưng **một ảnh không nhất thiết tương ứng một đơn vị billing cố định**. Tùy model và provider, ảnh có thể được tính theo:
+However, **one image does not necessarily map to one fixed billing unit**. Depending on model and provider, images may be billed by:
 
-- số ảnh;
-- mức phân giải hoặc tier chất lượng;
-- số crop/patch/tile nội bộ;
-- image tokens hoặc token tương đương;
-- số request hoặc tổ hợp nhiều yếu tố.
+- image count;
+- resolution or quality tier;
+- internal crops/patches/tiles;
+- image tokens or token equivalents;
+- request count or a combination of factors.
 
-Một ảnh 256×256 và một ảnh 4.000×3.000 pixel có thể tạo khối lượng xử lý khác nhau. Một API có thể chuẩn hóa/resize ảnh trước khi model nhận; API khác có thể chia ảnh thành nhiều vùng để xử lý. Chỉ đếm **input_images = 1** không phản ánh hết lượng sử dụng.
+A 256×256 image and a 4,000×3,000 pixel image can generate very different workloads. One API may normalize/resize images before model ingestion; another may tile images into multiple regions. Simply counting **input_images = 1** misses total consumption.
 
-### Ảnh đầu vào và ảnh được tạo ra là hai loại workload
+### Input Images and Generated Images Are Two Distinct Workloads
 
-| Loại | Hướng dữ liệu | Ví dụ chỉ số |
+| Type | Data Direction | Example Metrics |
 | --- | --- | --- |
-| **Image understanding** | Ứng dụng gửi ảnh cho model | input_images, pixel, image tokens nếu provider báo |
-| **Image generation** | Model tạo ảnh cho ứng dụng | requested_images, returned_generations, size, quality |
-| **Image editing** | Ứng dụng gửi ảnh nguồn và yêu cầu sửa | source_images, generated_outputs, mask/reference inputs nếu có |
+| **Image understanding** | App sends images to model | `input_images`, pixels, image tokens if provider reports |
+| **Image generation** | Model creates images for app | `requested_images`, `returned_generations`, size, quality |
+| **Image editing** | App sends source image plus edit request | `source_images`, `generated_outputs`, mask/reference inputs if any |
 
-Không cộng ảnh đầu vào với ảnh đầu ra rồi đặt tên **images_processed** nếu không định nghĩa rõ. Với một thao tác chỉnh sửa ảnh, có thể có một ảnh đầu vào và một ảnh được tạo; chúng có vai trò và cách tính phí khác nhau.
+Do not sum input images and generated images into **images_processed** without an explicit definition. An image-editing call may have one input image and one generated image; they play different roles and are billed differently.
 
-### Ví dụ
+### Example
 
-Người dùng gửi ba ảnh sản phẩm. API trả một response thành công và model usage báo **image_tokens = 2.400**. Ứng dụng ghi nhận:
+A user uploads three product images. The API returns a successful response and model usage reports **image_tokens = 2,400**. The application records:
 
-- input_images = 3;
-- input_bytes = tổng dung lượng file;
-- reported_image_tokens = 2.400 nếu provider thật sự báo;
-- model_calls = 1.
+- `input_images` = 3;
+- `input_bytes` = total file size;
+- `reported_image_tokens` = 2,400 if genuinely reported by the provider;
+- `model_calls` = 1.
 
-Không được ghi **2.400 tokens per image** nếu response chỉ báo tổng batch. Cũng không được chia đều 800 token/ảnh rồi gọi đó là usage thực đo.
+Never record **2,400 tokens per image** if the response only reported a batch total. Nor should you divide evenly into 800 tokens/image and label it a measured usage figure.
 
-## 5. Âm thanh: duration, audio tokens và text tokens
+## 5. Audio: Duration, Audio Tokens, and Text Tokens
 
-Âm thanh thường có ít nhất hai dạng dữ liệu:
+Audio typically involves at least two data representations:
 
-1. **Waveform/audio payload:** file hoặc stream chứa âm thanh.
-2. **Text liên quan:** transcript đầu vào/đầu ra, hoặc văn bản đưa vào TTS.
+1. **Waveform/audio payload:** file or stream containing audio.
+2. **Associated text:** input/output transcripts, or input text passed to TTS.
 
-Một API có thể tính theo thời lượng audio (giây/phút), audio tokens, text tokens, ký tự hoặc đơn vị khác. TTS và STT có thể có billing basis khác nhau.
+An API may bill by audio duration (seconds/minutes), audio tokens, text tokens, characters, or other units. TTS and STT can have completely different billing bases.
 
-| Công việc | Input | Output | Các đơn vị có thể cần theo dõi |
+| Task | Input | Output | Units You May Need to Track |
 | --- | --- | --- | --- |
 | STT / transcription | Audio | Transcript | Input audio seconds, audio tokens, transcript chars/tokens |
 | TTS / speech generation | Text | Audio | Input text chars/tokens, output audio seconds/audio tokens |
-| Realtime audio | Audio stream và/hoặc text | Audio/text stream | Input/output audio duration, tokens, session duration |
+| Realtime audio | Audio stream and/or text | Audio/text stream | Input/output audio duration, tokens, session duration |
 | Audio understanding | Audio | Text/labels/summary | Audio duration, audio tokens, output text tokens |
 
-**File size không bằng thời lượng.** Audio nén có bitrate thay đổi, sample rate và codec khác nhau. Không thể lấy số byte chia cho một hằng số tùy ý để kết luận chính xác audio dài bao nhiêu giây.
+**File size does not equal duration.** Compressed audio has variable bitrates, sample rates, and codecs. You cannot divide byte count by an arbitrary constant to determine exact audio length in seconds.
 
-Để đo duration, dùng metadata/decoder phù hợp với codec, sample rate, channel count và frame count. Nếu audio là stream, cần định nghĩa duration theo thời gian audio thực được nhận/xử lý, không mặc định bằng thời gian người dùng mở kết nối.
+To measure duration, use a metadata reader/decoder suited to the codec, sample rate, channel count, and frame count. For streaming audio, define duration by actual audio received/processed, not how long the user kept a connection open.
 
-### STT và TTS cần giữ hướng usage riêng
+### Keep STT and TTS Usage Directions Separate
 
-- STT thường quan tâm **audio input duration** và usage đầu vào của provider.
-- TTS thường quan tâm **text input** và **audio output duration/bytes**.
-- Một realtime session có thể có cả audio input và output; phải giữ hai trường riêng.
+- STT typically focuses on **audio input duration** and provider input usage.
+- TTS typically focuses on **text input** and **audio output duration/bytes**.
+- A realtime session may have both audio input and output; keep the two fields separate.
 
-Nếu dashboard chỉ có **audio_seconds**, người xem sẽ không biết đó là số giây âm thanh người dùng gửi hay số giây tiếng nói model tạo ra.
+If a dashboard only displays **audio_seconds**, viewers will not know whether it reflects user-submitted audio or model-synthesized speech.
 
-## 6. Các đơn vị ứng dụng nên thu thập trước khi tính billing
+## 6. Units the Application Should Collect Before Billing
 
-Một schema volume tổng quát có thể chứa các field độc lập:
+A general volume schema may contain independent fields:
 
-| Trường | Đơn vị | Ví dụ |
+| Field | Unit | Example |
 | --- | --- | --- |
-| input_text_chars | ký tự | 4.500 |
-| reported_input_tokens | token | 1.200 |
-| reported_output_tokens | token | 600 |
-| input_images | ảnh | 3 |
-| input_image_pixels | pixel | tổng pixel theo định nghĩa ứng dụng |
-| output_images_requested | ảnh | 4 |
-| output_images_returned | ảnh | 3 |
-| input_audio_duration_ms | mili giây | 90.000 |
-| output_audio_duration_ms | mili giây | 45.000 |
-| audio_bytes_uploaded | byte | 1.800.000 |
-| audio_bytes_returned | byte | 900.000 |
-| model_calls | lần gọi | 1 |
-| successful_artifacts | artifact | 2 |
+| `input_text_chars` | characters | 4,500 |
+| `reported_input_tokens` | tokens | 1,200 |
+| `reported_output_tokens` | tokens | 600 |
+| `input_images` | images | 3 |
+| `input_image_pixels` | pixels | total pixels per app definition |
+| `output_images_requested` | images | 4 |
+| `output_images_returned` | images | 3 |
+| `input_audio_duration_ms` | milliseconds | 90,000 |
+| `output_audio_duration_ms` | milliseconds | 45,000 |
+| `audio_bytes_uploaded` | bytes | 1,800,000 |
+| `audio_bytes_returned` | bytes | 900,000 |
+| `model_calls` | calls | 1 |
+| `successful_artifacts` | artifacts | 2 |
 
-Những trường này không phải tất cả đều có sẵn trong Spring AI response. Một số phải được đo tại API upload, decoder, image processing, response validation hoặc storage layer.
+Not all of these fields come built-in from a Spring AI response. Several must be measured at the upload API, decoder, image processor, response validator, or storage layer.
 
-**Quy ước đơn vị phải rõ ràng:** dùng milliseconds cho duration nội bộ nếu cần độ chính xác; khi tính tiền theo phút, quy đổi sang phút theo đúng quy tắc làm tròn của provider. Dùng byte hoặc MiB nhất quán; không dùng chữ “MB” mà không nêu quy ước thập phân hay nhị phân nếu phép đo cần chính xác.
+**Keep unit conventions explicit:** track internal durations in milliseconds for precision; when billing per minute, convert to minutes using the provider's exact rounding rules. Use bytes or MiB consistently; avoid writing "MB" without specifying decimal vs. binary when precision matters.
 
-## 7. Provider-reported usage trong Spring AI: đọc đúng giới hạn
+## 7. Provider-Reported Usage in Spring AI: Reading Its Limits Accurately
 
-Spring AI cung cấp các abstraction cho chat, image, audio và embedding, nhưng **không có một trường usage chung đảm bảo mọi modality và provider trả đủ cùng loại đơn vị**.
+Spring AI provides abstractions for chat, image, audio, and embeddings, yet **no single generic usage field guarantees every modality and provider returns the same unit type**.
 
-Ví dụ:
+For example:
 
-- Chat response có thể cung cấp usage theo token qua metadata của model.
-- Embedding response có thể có usage nếu provider hỗ trợ.
-- Image response có thể có metadata usage, nhưng không mặc định mọi provider báo token hoặc image units.
-- Audio model có thể phát observation về operation; usage token hoặc duration còn tùy API/provider.
-- Một provider có thể báo billing usage qua API riêng hoặc hóa đơn sau đó.
+- Chat responses can supply token usage via model metadata.
+- Embedding responses can include usage when supported by the provider.
+- Image responses may contain usage metadata, though not every provider reports tokens or image units by default.
+- Audio models may emit operation observations; token or duration usage depends on the API/provider.
+- Some providers expose billing usage via a separate API or post-hoc invoice.
 
-Tài liệu observability Spring AI có nhóm observation **gen_ai.client.operation** và **gen_ai.client.token.usage**. Tên token usage **không có nghĩa mọi ảnh/audio đều phải được biểu diễn bằng token**. Nếu provider không báo token usage, counter có thể không tăng. Nếu provider báo duration hoặc số ảnh ở API riêng, cần bổ sung adapter/app instrumentation để thu dữ liệu đó.
+Spring AI observability docs define **gen_ai.client.operation** and **gen_ai.client.token.usage**. The name token usage **does not mean every image or audio item must be expressed in tokens**. If a provider omits token usage, the counter may not increment. If a provider reports duration or image counts via a separate API, add adapter/app instrumentation to capture it.
 
-### Đừng nhầm generic Usage với mọi billing unit
+### Do Not Confuse Generic Usage with Every Billing Unit
 
-Một kiểu Usage có promptTokens, completionTokens, totalTokens chỉ có ý nghĩa theo hợp đồng của API đã trả nó. Không thể lấy totalTokens để suy:
+A `Usage` object exposing `promptTokens`, `completionTokens`, and `totalTokens` is only meaningful under the contract of the API that returned it. You cannot derive from `totalTokens`:
 
-- ảnh đầu vào đã dùng bao nhiêu ảnh;
-- TTS tạo bao nhiêu giây audio;
-- STT đã xử lý bao nhiêu phút audio;
-- chi phí storage hoặc network;
-- tổng số artifact đã lưu.
+- how many input images were processed;
+- how many seconds of audio TTS generated;
+- how many minutes of audio STT processed;
+- storage or network egress costs;
+- total persisted artifacts.
 
-Hãy dùng metadata đúng model response và provider usage API tương ứng. Nếu chưa có, đánh dấu **UNAVAILABLE** hoặc **NOT_REPORTED**.
+Read metadata from the matching model response and provider usage API. When absent, mark it **UNAVAILABLE** or **NOT_REPORTED**.
 
-## 8. Billing basis: provider tính tiền theo điều gì?
+## 8. Billing Basis: What Does the Provider Charge For?
 
-Một provider có thể công bố nhiều mức giá cho cùng một model hoặc cùng một modality. Billing basis có thể là:
+A provider may publish multiple pricing structures for the same model or modality. A billing basis may be:
 
-| Billing basis | Đơn vị giá minh họa | Phù hợp với |
+| Billing Basis | Illustrative Rate Unit | Applies To |
 | --- | --- | --- |
-| Input tokens | USD / 1 triệu input tokens | Text hoặc tokenized multimodal input |
-| Output tokens | USD / 1 triệu output tokens | Text generation |
-| Cached input tokens | USD / 1 triệu cached tokens | Khi provider có mức giá cache riêng |
-| Image units | USD / ảnh | Image generation hoặc một số API ảnh |
-| Resolution/quality tier | USD / ảnh theo tier | Image generation |
-| Audio duration | USD / phút hoặc giây | STT/TTS khi provider tính theo thời lượng |
-| Audio/text tokens | USD / triệu tokens | Model audio dùng token billing |
-| Characters | USD / 1 triệu ký tự | Một số dịch vụ speech |
-| Request/session | USD / request hoặc session | Dịch vụ tính phí theo lần gọi/thời gian phiên |
-| Storage/egress | USD / GB hoặc request | Chi phí lưu và truyền artifact, không phải model usage |
+| Input tokens | USD / 1 million input tokens | Text or tokenized multimodal input |
+| Output tokens | USD / 1 million output tokens | Text generation |
+| Cached input tokens | USD / 1 million cached tokens | When provider offers dedicated cache pricing |
+| Image units | USD / image | Image generation or certain vision APIs |
+| Resolution/quality tier | USD / image by tier | Image generation |
+| Audio duration | USD / minute or second | STT/TTS when provider bills by duration |
+| Audio/text tokens | USD / million tokens | Token-billed audio models |
+| Characters | USD / 1 million characters | Certain speech services |
+| Request/session | USD / request or session | Per-call or session-duration services |
+| Storage/egress | USD / GB or request | Artifact storage and transfer, not model usage |
 
-Đây là **các dạng đơn vị có thể gặp**, không khẳng định một provider cụ thể đang áp dụng tất cả.
+These are **common unit types**, not an assertion that any specific provider applies all of them.
 
-Bảng giá có thể đổi theo ngày, khu vực, model snapshot, batch mode, service tier, cache, chất lượng, kích thước hoặc loại tài khoản. Vì vậy, mỗi cost record phải ghi **pricing version hoặc effective date**.
+Pricing schedules can vary by date, region, model snapshot, batch mode, service tier, caching, quality, dimensions, or account type. Therefore, every cost record must capture **pricing version or effective date**.
 
-### Không áp dụng bảng giá của modality này cho modality khác
+### Never Apply One Modality's Price Table to Another
 
-Không dùng giá text token để tính ảnh tokens nếu provider có giá riêng. Không dùng giá TTS theo ký tự để tính STT theo phút. Không dùng giá model để cộng cả object storage hoặc bandwidth. Tách các dòng chi phí để có thể đối chiếu hóa đơn.
+Do not apply text token rates to image tokens if the provider has a separate rate. Do not apply per-character TTS rates to per-minute STT. Do not bundle object storage or bandwidth into model rates. Keep cost line items separate for invoice reconciliation.
 
-## 9. Công thức ước tính chi phí có đơn vị
+## 9. Unit-Safe Cost Estimation Formulas
 
-Một công thức chỉ hợp lệ khi **usage unit và price unit khớp nhau**.
+A formula is valid only when **usage unit and price unit match**.
 
-Nếu giá theo triệu token:
+When priced per million tokens:
 
 ```text
 Cost =
@@ -245,7 +245,7 @@ Cost =
     * PricePerMillionTokens
 ```
 
-Nếu giá theo phút audio:
+When priced per audio minute:
 
 ```text
 Cost =
@@ -253,7 +253,7 @@ Cost =
     * PricePerMinute
 ```
 
-Nếu giá theo ảnh:
+When priced per image:
 
 ```text
 Cost =
@@ -261,7 +261,7 @@ Cost =
     * PricePerImage
 ```
 
-Nếu giá theo ký tự:
+When priced per character:
 
 ```text
 Cost =
@@ -269,25 +269,25 @@ Cost =
     * PricePerMillionCharacters
 ```
 
-**Không tự quyết định làm tròn** trước khi xem provider tính phí theo từng giây, từng phút bắt đầu, block thời gian, hay duration thực. Ví dụ 61 giây có thể được tính 61/60 phút, hoặc được làm tròn lên hai phút theo quy tắc của một dịch vụ cụ thể. Hai cách cho kết quả khác nhau.
+**Never invent rounding rules** before checking whether the provider bills per exact second, per started minute, per time block, or raw duration. For instance, 61 seconds might be billed as 61/60 minutes or rounded up to two minutes under a specific service's rules. Those yield different totals.
 
-### Ví dụ số liệu giả định
+### Hypothetical Numerical Example
 
-Các giá trị dưới đây chỉ minh họa phép tính, **không phải giá hiện hành của nhà cung cấp**:
+The figures below illustrate the arithmetic only and **are not current provider prices**:
 
-| Công việc | Usage giả định | Đơn giá giả định | Chi phí ước tính |
+| Task | Hypothetical Usage | Hypothetical Rate | Estimated Cost |
 | --- | --- | --- | ---: |
-| Text input | 800.000 tokens | 0,30 USD / 1M | 0,24 USD |
-| Text output | 120.000 tokens | 1,20 USD / 1M | 0,144 USD |
-| Image generation | 12 billable images | 0,04 USD / ảnh | 0,48 USD |
-| STT | 90 phút audio | 0,006 USD / phút | 0,54 USD |
-| TTS | 30 phút audio output | 0,012 USD / phút | 0,36 USD |
+| Text input | 800,000 tokens | 0.30 USD / 1M | 0.24 USD |
+| Text output | 120,000 tokens | 1.20 USD / 1M | 0.144 USD |
+| Image generation | 12 billable images | 0.04 USD / image | 0.48 USD |
+| STT | 90 audio minutes | 0.006 USD / minute | 0.54 USD |
+| TTS | 30 minutes audio output | 0.012 USD / minute | 0.36 USD |
 
-Không cộng năm dòng trên thành “tổng token usage”. Có thể cộng **chi phí tiền tệ** sau khi quy đổi cùng currency và cùng khoảng thời gian, nhưng vẫn nên giữ breakdown theo modality và billing basis.
+Do not sum the five lines above into "total token usage." You may sum **monetary costs** once normalized to the same currency and time period, while retaining the breakdown by modality and billing basis.
 
-## 10. Ví dụ cost ledger: một record cho một provider call
+## 10. Example Cost Ledger: One Record per Provider Call
 
-Một event nên ghi rõ đơn vị:
+An event should state its units explicitly:
 
 ```json
 {
@@ -315,22 +315,22 @@ Một event nên ghi rõ đơn vị:
 }
 ```
 
-Record là **schema do ứng dụng tự thiết kế**, không phải JSON mặc định của Spring AI. Ví dụ dùng 90 giây, đơn giá 0,006 USD/phút, nên chi phí là 1,5 phút × 0,006 = 0,009 USD nếu provider tính theo giây thực. Nếu provider làm tròn theo block phút thì phải áp dụng quy tắc khác.
+This record is an **application-designed schema**, not default JSON from Spring AI. Using 90 seconds at 0.006 USD/minute yields 1.5 minutes × 0.006 = 0.009 USD if the provider bills per exact second. If the provider rounds up to full-minute blocks, apply that rule instead.
 
-Các trường tối thiểu nên có:
+Minimum recommended fields:
 
-- ID duy nhất cho event, request/trace và attempt.
+- Unique IDs for the event, request/trace, and attempt.
 - Provider, model, operation, modality.
-- Usage quantity, unit và source (provider reported/local estimate).
-- Billing basis, price version, currency và giá đơn vị.
-- Estimated cost và trạng thái đối chiếu hóa đơn.
-- Execution status, retry count và thời điểm phát sinh.
+- Usage quantity, unit, and source (provider-reported vs. local estimate).
+- Billing basis, price version, currency, and unit rate.
+- Estimated cost and invoice reconciliation status.
+- Execution status, retry count, and occurrence timestamp.
 
-Nếu một request có nhiều model calls (ví dụ STT → ChatModel → TTS), mỗi provider call có record riêng. Một request nghiệp vụ có thể tổng hợp cost của các event con, nhưng không làm mất breakdown.
+If a single business request makes multiple model calls (e.g., STT → ChatModel → TTS), create a separate record per provider call. A parent business request can aggregate child event costs without erasing the underlying breakdown.
 
-## 11. Java: mô hình hóa usage có đơn vị rõ ràng
+## 11. Java: Modeling Usage with Explicit Units
 
-Tránh dùng một số usage không có đơn vị. Một kiểu record do ứng dụng tự định nghĩa có thể như sau:
+Avoid unitless usage numbers. An application-defined record model can look like this:
 
 ```java
 import java.math.BigDecimal;
@@ -344,16 +344,16 @@ public record UsageAmount(
 
     public UsageAmount {
         if (modality == null || modality.isBlank()) {
-            throw new IllegalArgumentException("Thiếu modality");
+            throw new IllegalArgumentException("Missing modality");
         }
         if (unit == null || unit.isBlank()) {
-            throw new IllegalArgumentException("Thiếu unit");
+            throw new IllegalArgumentException("Missing unit");
         }
         if (quantity == null || quantity.signum() < 0) {
-            throw new IllegalArgumentException("Usage không hợp lệ");
+            throw new IllegalArgumentException("Invalid usage");
         }
         if (source == null || source.isBlank()) {
-            throw new IllegalArgumentException("Thiếu nguồn usage");
+            throw new IllegalArgumentException("Missing usage source");
         }
     }
 }
@@ -375,10 +375,10 @@ public final class CostCalculator {
 
         if (!usage.unit().equals(price.unit())) {
             throw new IllegalArgumentException(
-                    "Usage unit không khớp billing unit");
+                    "Usage unit does not match billing unit");
         }
         if (price.pricePerUnit().signum() < 0) {
-            throw new IllegalArgumentException("Giá không hợp lệ");
+            throw new IllegalArgumentException("Invalid price");
         }
 
         return usage.quantity()
@@ -387,58 +387,58 @@ public final class CostCalculator {
 }
 ```
 
-Đây là mô hình tối giản cho **một usage unit và một đơn giá cùng đơn vị**. Khi provider tính theo triệu tokens hoặc phút, hãy lưu giá theo đơn vị chuẩn hóa đã ghi (ví dụ USD/token hoặc USD/second) hoặc bổ sung một bước quy đổi có test. Không để CostCalculator tự đoán cách làm tròn hay đổi đơn vị.
+This is a minimal model for **one usage unit and one unit rate sharing the same unit**. When a provider bills per million tokens or per minute, store rates in the normalized base unit (e.g., USD/token or USD/second) or add a tested conversion step. Never let `CostCalculator` guess rounding or unit conversions.
 
-Trong dự án Java, mỗi public top-level type trong ví dụ (UsageAmount, PriceRate và CostCalculator) được đặt ở file riêng; code block ghép chúng lại để dễ đọc quan hệ giữa các kiểu.
+In a Java project, each public top-level type (`UsageAmount`, `PriceRate`, and `CostCalculator`) lives in its own file; the code block groups them together for readability.
 
-Trong hệ thống thực tế, UsageAmount còn nên có provider, model, operation, requestId, attempt, observedAt và priceVersion; record trên chỉ minh họa nguyên tắc kiểu hóa đơn vị.
+In production, `UsageAmount` should also include provider, model, operation, `requestId`, `attempt`, `observedAt`, and `priceVersion`; the record above simply illustrates unit-typed design.
 
-### Quy tắc an toàn khi quy đổi
+### Safety Rules for Conversions
 
-- Chỉ chuyển giây sang phút khi đã xác định billing basis.
-- Dùng BigDecimal cho tiền và quy tắc scale/rounding đã công bố.
-- Không chuyển ảnh thành token nếu provider không có mapping chính thức.
-- Không chuyển byte thành audio seconds bằng bitrate giả định.
-- Không đổi UNAVAILABLE thành quantity 0.
-- Không nhân giá khi unit chưa khớp.
+- Convert seconds to minutes only after confirming the billing basis.
+- Use `BigDecimal` for money with documented scale/rounding rules.
+- Never convert images to tokens unless the provider publishes an official mapping.
+- Never convert bytes to audio seconds using an assumed bitrate.
+- Never coerce `UNAVAILABLE` into quantity `0`.
+- Never multiply by a price when units do not match.
 
-## 12. Đo usage theo modality ở tầng ứng dụng
+## 12. Measuring Usage by Modality at the Application Layer
 
-Các metrics gợi ý:
+Suggested metrics:
 
-| Metric do ứng dụng định nghĩa | Unit/label hợp lệ | Mục đích |
+| Application-Defined Metric | Valid Unit / Label | Purpose |
 | --- | --- | --- |
-| app.ai.usage.text.tokens | Counter token | Usage token nếu có nguồn đáng tin |
-| app.ai.usage.images.input | Counter ảnh | Số ảnh đầu vào |
-| app.ai.usage.images.output | Counter ảnh | Số ảnh model trả |
-| app.ai.usage.audio.input.seconds | Counter giây | Thời lượng audio đầu vào |
-| app.ai.usage.audio.output.seconds | Counter giây | Thời lượng audio đầu ra |
-| app.ai.usage.audio.input.bytes | Counter byte | Dung lượng file audio nhận |
-| app.ai.usage.audio.output.bytes | Counter byte | Dung lượng audio trả |
-| app.ai.cost.estimated | Counter tiền theo currency đã tách | Chi phí ước tính |
-| app.ai.cost.unavailable | Counter events | Không đủ dữ liệu tính tiền |
-| app.ai.usage.missing | Counter events | Provider không báo usage kỳ vọng |
+| `app.ai.usage.text.tokens` | Token counter | Token usage when from a trusted source |
+| `app.ai.usage.images.input` | Image counter | Number of input images |
+| `app.ai.usage.images.output` | Image counter | Number of images returned by model |
+| `app.ai.usage.audio.input.seconds` | Seconds counter | Input audio duration |
+| `app.ai.usage.audio.output.seconds` | Seconds counter | Output audio duration |
+| `app.ai.usage.audio.input.bytes` | Bytes counter | Size of received audio files |
+| `app.ai.usage.audio.output.bytes` | Bytes counter | Size of returned audio |
+| `app.ai.cost.estimated` | Monetary counter split by currency | Estimated cost |
+| `app.ai.cost.unavailable` | Event counter | Insufficient data to calculate cost |
+| `app.ai.usage.missing` | Event counter | Provider omitted expected usage |
 
-Tên trên là **metric ứng dụng đề xuất**, không phải metric mặc định Spring AI. Cần xác định counter là cộng theo provider call hay theo logical request, đặc biệt khi có retry.
+These are **proposed application metrics**, not built-in Spring AI metrics. Clarify whether counters increment per provider call or per logical request, especially around retries.
 
-### Cardinality và bảo vệ dữ liệu
+### Cardinality and Data Protection
 
-Metric tags nên là những giá trị có tập hữu hạn, ví dụ:
+Metric tags should come from bounded value sets, such as:
 
-- modality=text/image/audio;
-- operation=chat/embedding/image_generation/transcription/text_to_speech;
-- usage_source=provider_reported/estimated/unavailable;
-- outcome=success/error/cancelled.
+- `modality=text/image/audio`;
+- `operation=chat/embedding/image_generation/transcription/text_to_speech`;
+- `usage_source=provider_reported/estimated/unavailable`;
+- `outcome=success/error/cancelled`.
 
-Không đưa userId, traceId, prompt, transcript, URL ảnh, filename hoặc document ID vào metric labels. Các định danh duy nhất phù hợp hơn với trace/log có phân quyền.
+Never place `userId`, `traceId`, prompts, transcripts, image URLs, filenames, or document IDs into metric labels. Unique identifiers belong in access-controlled traces/logs.
 
-Không tạo một metric app.ai.usage.total rồi cộng token, ảnh, giây và byte vào cùng một số. Nếu muốn có một chỉ số tổng hợp, phải nêu rõ nó là **chi phí tiền tệ đã quy đổi**, hoặc một chỉ số business riêng có định nghĩa.
+Do not create an `app.ai.usage.total` metric summing tokens, images, seconds, and bytes into one number. If you want an aggregate metric, make it explicitly **converted monetary cost** or a clearly defined business KPI.
 
-## 13. Prometheus: theo dõi từng đơn vị, không trộn chúng
+## 13. Prometheus: Track Each Unit Without Mixing Them
 
-Giả sử ứng dụng export counter theo từng modality. Các truy vấn sau là ví dụ:
+Assuming the application exports counters per modality, sample queries include:
 
-**Số ảnh đầu vào mỗi phút:**
+**Input images per minute:**
 
 ```promql
 sum by (provider, model) (
@@ -446,7 +446,7 @@ sum by (provider, model) (
 ) * 60
 ```
 
-**Số giây audio đầu vào mỗi phút:**
+**Input audio seconds per minute:**
 
 ```promql
 sum by (provider, model) (
@@ -454,7 +454,7 @@ sum by (provider, model) (
 ) * 60
 ```
 
-**Token text đầu vào mỗi phút:**
+**Input text tokens per minute:**
 
 ```promql
 sum by (provider, model) (
@@ -462,80 +462,80 @@ sum by (provider, model) (
 ) * 60
 ```
 
-Các tên Prometheus thực tế có thể được chuẩn hóa từ tên Micrometer theo registry. Ví dụ chỉ dùng các label provider và model nếu chúng được quản lý với tập giá trị đủ ổn định; nếu deployment ID có cardinality cao, hãy dùng profile label giới hạn hoặc trace.
+Actual Prometheus metric names may be normalized from Micrometer names by the registry. Only include `provider` and `model` labels if managed with bounded cardinality; if deployment IDs have high cardinality, use a bounded profile label or traces instead.
 
-Không cộng ba kết quả thành một số “units/minute”. Có thể đặt ba biểu đồ cùng dashboard để thấy tải, nhưng trục đơn vị phải giữ riêng.
+Do not sum these three results into a single "units/minute" number. You can display all three charts on one dashboard to monitor load, keeping each unit axis separate.
 
-### Theo dõi dữ liệu thiếu
+### Tracking Missing Telemetry
 
-Một counter usage_missing_total hữu ích khi provider lẽ ra phải báo usage theo hợp đồng của adapter nhưng không có. Tuy nhiên, trước khi cảnh báo cần phân biệt:
+A `usage_missing_total` counter is valuable when a provider is expected to report usage per the adapter contract yet omits it. Before alerting, distinguish:
 
-- provider không hỗ trợ usage;
-- provider hỗ trợ nhưng response lần này thiếu;
-- instrumentation không chuyển usage vào metric;
-- exporter/registry chưa scrape;
-- request chưa hoàn tất hoặc bị hủy.
+- provider does not support usage reporting;
+- provider supports it, but this specific response omitted it;
+- instrumentation failed to forward usage to the metric;
+- exporter/registry has not scraped yet;
+- request did not complete or was cancelled.
 
-Một dashboard tốt thể hiện **coverage** (tỷ lệ call có usage) bên cạnh tổng usage. Nếu usage coverage giảm sau nâng cấp adapter, chi phí ước tính từ metric có thể bị thiếu dù lưu lượng không giảm.
+A strong dashboard pairs **usage coverage** (percentage of calls with usage) alongside total usage. If usage coverage drops after an adapter upgrade, cost estimates derived from metrics will underreport even when traffic stays steady.
 
-## 14. Retry, batch, cache và partial failure ảnh hưởng cách tính
+## 14. Retries, Batching, Caching, and Partial Failures Affect Accounting
 
-Chi phí phải gắn với **provider call attempt**, không chỉ request nghiệp vụ.
+Costs must be tied to **provider call attempts**, not just logical business requests.
 
-Ví dụ một STT request timeout sau khi provider đã nhận file. Ứng dụng retry và lần hai thành công. Tùy provider, attempt đầu có thể đã bị tính phí hoặc chưa. Không được giả định mọi timeout đều miễn phí.
+For example, an STT request times out after the provider already received the audio file. The application retries and the second attempt succeeds. Depending on the provider, the first attempt may or may not be billed. Never assume every timeout is free.
 
-| Trường hợp | Điều cần lưu |
+| Case | What to Record |
 | --- | --- |
-| Retry sau timeout | Mỗi attempt, trạng thái provider và khả năng bị tính phí |
-| Batch nhiều input | Usage ở cấp call; mapping item cần riêng |
-| Cache hit | Có model call mới hay dùng kết quả đã lưu? |
-| Partial output | Số item/ảnh/audio chunk trả về và số artifact hợp lệ |
-| Client cancel | Stream đã tiêu thụ tới đâu, provider có tính phí không |
-| Storage failure | Model cost có thể đã phát sinh dù artifact chưa giao |
-| Provider không trả usage | Trạng thái unavailable, đối chiếu API billing riêng |
+| Retry after timeout | Each attempt, provider status, and potential billability |
+| Multi-input batch | Call-level usage; separate item mapping |
+| Cache hit | Whether a new model call occurred or a cached result was reused |
+| Partial output | Items/images/audio chunks returned vs. valid artifacts |
+| Client cancel | How much of the stream was consumed and whether the provider bills it |
+| Storage failure | Model cost may still accrue even if the artifact was not delivered |
+| Provider omits usage | Unavailable status; reconcile separately against billing API |
 
-**Không đếm lại cùng một provider usage event hai lần.** Nếu event được gửi qua message queue và consumer retry, cần eventId duy nhất và cơ chế idempotency ở cost ledger.
+**Never count the same provider usage event twice.** If events travel over a message queue with consumer retries, enforce a unique `eventId` and idempotency in the cost ledger.
 
-Với batch, không chia token/image usage của cả batch thành từng item rồi lưu như số liệu provider-reported nếu provider không cung cấp breakdown. Có thể phân bổ ước tính theo tỷ trọng, nhưng phải ghi nguồn estimated và phương pháp phân bổ.
+For batches, do not split batch-wide token/image usage evenly across items and store those figures as provider-reported if the provider gave no per-item breakdown. Proportional estimates are fine if explicitly tagged as estimated along with the allocation method.
 
-## 15. Từ usage sang cost per successful outcome
+## 15. From Usage to Cost per Successful Outcome
 
-Đội vận hành không chỉ cần biết chi phí tổng, mà còn cần biết **chi phí để hoàn thành một tác vụ dùng được**.
+Operations teams care not only about total spend, but also about **the cost to complete one usable unit of work**.
 
-Ví dụ pipeline tạo ảnh:
+Example image generation pipeline:
 
 - 100 model calls;
-- 180 ảnh được provider trả;
-- 170 ảnh qua validation;
-- 160 ảnh lưu thành công;
-- chi phí provider đối chiếu là 12 USD;
-- storage/egress là 1,50 USD.
+- 180 images returned by the provider;
+- 170 images pass validation;
+- 160 images persist cleanly;
+- reconciled provider cost is 12 USD;
+- storage/egress cost is 1.50 USD.
 
-Khi đó:
+Then:
 
-- Provider cost / generated image = 12 / 180 = 0,0667 USD.
-- Provider cost / persisted image = 12 / 160 = 0,075 USD.
-- Total cost / persisted image = (12 + 1,50) / 160 = 0,084375 USD.
+- Provider cost / generated image = 12 / 180 = 0.0667 USD.
+- Provider cost / persisted image = 12 / 160 = 0.075 USD.
+- Total cost / persisted image = (12 + 1.50) / 160 = 0.084375 USD.
 
-Đây là **ví dụ giả định**. Cần định nghĩa rõ mẫu số: requested, returned, validated hay persisted. Nếu lấy requestedImages làm mẫu số, số ảnh lỗi vẫn được tính vào hiệu suất; nếu lấy persistedImages, phản ánh chi phí để tạo ra một artifact dùng được.
+This is a **hypothetical example**. Define the denominator clearly: requested, returned, validated, or persisted. Using `requestedImages` captures failure overhead in efficiency; using `persistedImages` reflects the cost per usable delivered artifact.
 
-Tương tự với STT:
+Similarly for STT:
 
 - cost / audio minute processed;
-- cost / transcript accepted;
-- cost / minute of accurate transcription (theo ngưỡng WER/CER).
+- cost / accepted transcript;
+- cost / minute of accurate transcription (meeting a WER/CER threshold).
 
-Với TTS:
+For TTS:
 
 - cost / generated audio minute;
 - cost / playable audio artifact;
 - cost / successful spoken response.
 
-Đơn vị outcome phải phản ánh mục tiêu nghiệp vụ. Một transcript sai nghiêm trọng không nên được tính như một tác vụ STT thành công chỉ vì model trả chuỗi không rỗng.
+The outcome unit should reflect real business goals. A badly garbled transcript should not count as a successful STT outcome merely because the model returned a non-empty string.
 
-## 16. Java: ghi nhận trạng thái usage không có dữ liệu
+## 16. Java: Recording Missing Usage Explicitly
 
-Không nên dùng số 0 cho cả “không dùng gì” và “không biết đã dùng bao nhiêu”. Có thể mô hình hóa:
+Never use `0` to represent both "used nothing" and "unknown usage." You can model this as:
 
 ```java
 import java.math.BigDecimal;
@@ -557,35 +557,35 @@ public record ReportedUsage(
 }
 ```
 
-Khi lưu record:
+When storing records:
 
-- REPORTED: provider/API đã báo quantity;
-- ESTIMATED: ứng dụng tính bằng tokenizer, metadata hoặc quy tắc ước lượng;
-- UNAVAILABLE: không có dữ liệu đáng tin;
-- giá trị 0 chỉ dùng khi nguồn thực sự báo usage bằng 0 theo hợp đồng.
+- `REPORTED`: provider/API explicitly reported the quantity;
+- `ESTIMATED`: application computed it using a tokenizer, metadata, or estimation rule;
+- `UNAVAILABLE`: no reliable data available;
+- `0` is recorded only when the source genuinely reports zero usage under its contract.
 
-Nếu cần cost estimate mà usage unavailable, có thể tạo một estimate khác từ dữ liệu ứng dụng (ví dụ duration đã đo) **chỉ khi bảng giá có billing basis phù hợp**. Không ghi đè provider-reported usage bằng estimate.
+If you need a cost estimate when usage is unavailable, derive a separate estimate from app telemetry (such as measured duration) **only when the pricing schedule has a matching billing basis**. Never overwrite provider-reported usage with an estimate.
 
-## 17. Kiểm thử cost calculator và usage ingestion
+## 17. Testing the Cost Calculator and Usage Ingestion
 
-Một bộ test cần bao gồm:
+A test suite should cover:
 
-| Test case | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Token count và price per token cùng unit | Cost được tính đúng |
-| Audio seconds và price per minute | Có quy đổi 60 giây/phút chính xác |
-| Image count và price per image | Cost theo số ảnh billable |
-| Unit mismatch | Reject thay vì tính ra số tiền sai |
-| Usage unavailable | Không biến thành 0 |
-| Retry cùng event ID | Không cộng ledger hai lần |
-| Price version thay đổi | Dùng đúng giá tại thời điểm event |
-| Provider báo total và input/output | Không cộng trùng |
-| Partial image output | Phân biệt requested/returned/persisted |
-| Audio duration rounding | Tuân thủ quy tắc của provider, không tự làm tròn |
-| Cache hit | Không ghi một model call mới nếu không có |
-| Currency khác nhau | Không cộng trực tiếp trước khi quy đổi |
+| Token count and price per token sharing unit | Cost calculated accurately |
+| Audio seconds and price per minute | Accurate 60 seconds/minute conversion |
+| Image count and price per image | Cost reflects billable image count |
+| Unit mismatch | Rejected rather than producing a bogus amount |
+| Usage unavailable | Not coerced to 0 |
+| Retry with same event ID | Ledger does not double-count |
+| Price version change | Uses rate active at event timestamp |
+| Provider emits `total` plus `input`/`output` | No double counting |
+| Partial image output | Separates requested, returned, and persisted |
+| Audio duration rounding | Follows provider rules without arbitrary rounding |
+| Cache hit | Does not record a new model call when none occurred |
+| Mixed currencies | Never summed directly before conversion |
 
-Ví dụ JUnit cho quy tắc đơn vị:
+JUnit example for unit enforcement:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -628,22 +628,22 @@ class CostCalculatorTest {
 }
 ```
 
-Đây là test logic thuần cho calculator minh họa. Hệ thống thực tế cần thêm test về rounding, idempotency, currency conversion, pricing effective dates và dữ liệu usage thật từ adapter. Test này không chứng minh provider tính tiền đúng như estimate; cần đối chiếu billing report/invoice.
+This tests pure calculator logic for illustration. Production systems also need tests for rounding, idempotency, currency conversion, pricing effective dates, and live usage payloads from adapters. This test does not prove a provider bills identically to the estimate; reconcile against billing reports/invoices.
 
-## 18. Quy trình đối chiếu hóa đơn và xử lý chênh lệch
+## 18. Invoice Reconciliation and Variance Handling Workflow
 
-Một quy trình cost governance có thể thực hiện:
+A cost governance workflow can follow these steps:
 
-1. Ghi usage event theo từng provider call, giữ ID và attempt.
-2. Lưu giá áp dụng, currency và effective date tại thời điểm phát sinh.
-3. Tính estimated cost theo đúng billing basis và rounding rule.
-4. Thu thập billing export/API usage hoặc hóa đơn chính thức.
-5. Đối chiếu theo provider, model, ngày, operation và đơn vị.
-6. Ghi delta giữa estimated và invoiced cost.
-7. Điều tra retry, cache, batch, tier, region, failed requests hoặc usage thiếu.
-8. Cập nhật pricing version có kiểm soát; không sửa lịch sử cost event cũ mà không audit.
+1. Record a usage event per provider call, preserving IDs and attempts.
+2. Persist the applicable rate, currency, and effective date at event time.
+3. Compute estimated cost using exact billing basis and rounding rules.
+4. Collect official billing exports/usage APIs or invoices.
+5. Reconcile by provider, model, date, operation, and unit.
+6. Record the delta between estimated and invoiced cost.
+7. Investigate retries, caching, batching, tiers, regions, failed requests, or missing usage.
+8. Update pricing versions under change control; never rewrite historical cost events without an audit trail.
 
-Schema reconciliation gợi ý:
+Suggested reconciliation schema:
 
 ```json
 {
@@ -660,76 +660,76 @@ Schema reconciliation gợi ý:
 }
 ```
 
-Đây là cấu trúc ứng dụng tự định nghĩa, không phải chuẩn chung của Spring AI. Với currency khác nhau, cần quy đổi bằng tỷ giá có nguồn và thời điểm rõ ràng; không cộng USD và VND như cùng một đại lượng.
+This is an application-defined structure, not a Spring AI standard. Across different currencies, convert using documented exchange rates with explicit sources and timestamps; never add USD and VND as the same unit.
 
-## 19. Những lỗi tư duy thường gặp
+## 19. Common Conceptual Mistakes
 
-**“Mọi usage đều là token.”** Sai: image count, audio duration, characters, requests và storage bytes có thể là đơn vị riêng.
+**"All usage is tokens."** False: image counts, audio duration, characters, requests, and storage bytes can all be distinct units.
 
-**“Một ảnh luôn có cùng chi phí.”** Sai: kích thước, quality, model, crop/patch hoặc pricing tier có thể ảnh hưởng.
+**"Every image costs the same."** False: resolution, quality, model, crops/patches, or pricing tiers can all change the price.
 
-**“Audio file 10 MB là 10 phút.”** Sai: codec và bitrate làm quan hệ byte–duration thay đổi.
+**"A 10 MB audio file equals 10 minutes."** False: codecs and bitrates change the byte-to-duration relationship.
 
-**“Không có token usage tức 0.”** Sai: có thể provider không trả usage, adapter không chuyển metadata hoặc exporter không nhận dữ liệu.
+**"Missing token usage means 0."** False: the provider may omit usage, the adapter may drop metadata, or the exporter may miss data.
 
-**“Tổng token = input + output + cached + total.”** Có thể đếm trùng; phải đọc định nghĩa field.
+**"Total tokens = input + output + cached + total."** That causes double counting; always read field definitions.
 
-**“Model call thành công thì artifact thành công.”** Sai: download, decode, validate và storage có thể thất bại sau khi provider đã tính phí.
+**"If the model call succeeds, the artifact succeeded."** False: download, decode, validation, and storage can all fail after the provider has already billed you.
 
-**“Retry không tốn thêm tiền.”** Không có bảo đảm chung; phụ thuộc provider nhận request tới đâu và chính sách billing.
+**"Retries cost nothing."** Not guaranteed; it depends on how far the provider processed the request and its billing rules.
 
-**“Chi phí dựa trên số output cuối cùng.”** Không luôn đúng; provider có thể tính phí request/usage dù output không lưu được.
+**"Cost depends only on final delivered outputs."** Not always; providers often bill for requests/usage even when outputs fail to persist.
 
-**“Có thể cộng token, ảnh và giây audio để ra tổng usage.”** Không có ý nghĩa vật lý hoặc billing nếu chưa quy đổi bằng một quy tắc chính thức. Có thể cộng **cost** cùng currency, không cộng raw quantities khác đơn vị.
+**"You can sum tokens, images, and audio seconds into total usage."** Physically and financially meaningless without an explicit conversion rule. You can sum **cost** in a shared currency, not raw quantities across different units.
 
-**“Một số estimate giống invoice.”** Estimate là phép tính theo thông tin có sẵn; invoice/provider billing là nguồn đối chiếu cuối cùng.
+**"An estimate equals the invoice."** An estimate is a calculation from available telemetry; the provider invoice/billing record is the final source of truth.
 
-## 20. Playbook điều tra khi dashboard usage và chi phí lệch nhau
+## 20. Investigation Playbook When Usage and Cost Dashboards Diverge
 
-| Triệu chứng | Nguyên nhân có thể | Bước xác minh |
+| Symptom | Possible Cause | Verification Step |
 | --- | --- | --- |
-| Token counter giảm nhưng invoice tăng | Provider tính theo audio/image unit hoặc usage không được xuất | Billing basis, provider usage API |
-| Ảnh input tăng nhưng image token không đổi | Resolution/processing thay đổi hoặc token field không có | Image metadata, provider response |
-| Audio duration cao nhưng token thấp | Provider billing theo phút hoặc adapter thiếu audio usage | Duration decoder, billing export |
-| Cost estimate thấp hơn invoice | Retry, tier, cache, price version, missing usage | Call attempts và pricing history |
-| Cost estimate cao hơn invoice | Cache discount, batch discount, free tier, failed request không tính | Provider invoice và policy |
-| Một request bị tính hai lần | Queue redelivery hoặc retry consumer | Event ID và idempotency |
-| Cost per successful outcome tăng | Tỷ lệ artifact/transcript dùng được giảm | Outcome counts, quality metrics |
-| Model latency ổn nhưng chi phí tăng | Size/quality/duration/token input thay đổi | Request options và usage unit |
-| Usage = 0 sau đổi adapter | Mapping metadata bị mất | Response metadata và exporter |
-| Tổng usage vô lý | Cộng raw units hoặc cộng total với component | Định nghĩa schema và aggregation |
+| Token counter drops while invoice rises | Provider bills by audio/image unit or usage not exported | Billing basis, provider usage API |
+| Input images increase, image tokens unchanged | Resolution/processing changed or token field absent | Image metadata, provider response |
+| High audio duration, low token count | Provider bills per minute or adapter omits audio usage | Duration decoder, billing export |
+| Cost estimate lower than invoice | Retries, tiers, cache, price version, missing usage | Call attempts and pricing history |
+| Cost estimate higher than invoice | Cache discounts, batch discounts, free tier, unbilled failures | Provider invoice and billing policy |
+| Single request billed twice | Queue redelivery or consumer retry | Event ID and idempotency |
+| Cost per successful outcome rises | Usable artifact/transcript rate dropped | Outcome counts, quality metrics |
+| Model latency flat while cost rises | Size/quality/duration/input tokens changed | Request options and usage units |
+| Usage = 0 after adapter swap | Metadata mapping lost | Response metadata and exporter |
+| Nonsensical usage totals | Summing raw units or summing `total` with components | Schema definitions and aggregation |
 
-Khi điều tra, không sửa số liệu lịch sử chỉ để biểu đồ khớp invoice. Hãy lưu **estimate ban đầu, invoice thực tế, delta và nguyên nhân** để lần sau có thể cải thiện calculator.
+During investigations, never alter historical figures just to force charts to match the invoice. Preserve **original estimate, actual invoice, delta, and root cause** so you can refine the calculator next cycle.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-1. **Token vs character:** một request có 3.000 ký tự nhưng tokenizer báo 820 input tokens. Vì sao không thể dùng 3.000 làm token billing?
-2. **Ảnh đầu vào:** người dùng gửi hai ảnh có độ phân giải khác nhau. Hãy nêu các trường volume và usage cần giữ riêng.
-3. **Ảnh đầu ra:** request yêu cầu 4 ảnh, model trả 3, storage lưu 2. Đặt các counter đúng tên và giải thích mẫu số cho cost per artifact.
-4. **Audio duration:** file audio 8 MB không có metadata codec. Có thể suy duration không? Cần công cụ/metadata nào?
-5. **STT/TTS:** vì sao cần hai metric audio.input.seconds và audio.output.seconds thay vì một audio.seconds?
-6. **Đơn vị billing:** 90 giây audio, giá giả định 0,006 USD/phút. Tính cost nếu provider tính theo giây thực; nêu kết quả sẽ thay đổi thế nào nếu provider làm tròn lên phút.
-7. **Usage unavailable:** provider không trả token usage. Thiết kế trạng thái và nguồn dữ liệu thay thế nếu billing theo audio duration.
-8. **Retry:** một provider call timeout và ứng dụng retry. Những dữ liệu nào cần lưu để biết attempt đầu có thể đã phát sinh phí?
-9. **Double counting:** provider báo input=100, output=20, total=120. Vì sao không cộng thành 240?
-10. **Cost per successful outcome:** tổng cost 15 USD, 200 artifact được yêu cầu, 180 được tạo, 150 được lưu. Tính cost/requested, cost/generated và cost/persisted.
-11. **Thiết kế schema:** tạo JSON event cho một request STT có audio_seconds, provider_reported và billing basis theo phút.
-12. **Prometheus:** đề xuất ba biểu đồ riêng cho text tokens, input images và audio seconds. Vì sao không cộng chúng?
-13. **Invoice reconciliation:** estimated cost 42,50 USD, invoice 45,10 USD. Nêu ít nhất năm nguyên nhân cần điều tra.
-14. **Quality-aware cost:** STT rẻ hơn 20% nhưng WER tăng gấp đôi. Hãy đề xuất cách báo cáo chi phí trên một transcript đạt chuẩn.
-15. **Spring AI abstraction:** vì sao Usage.getTotalTokens() không đủ để tính mọi chi phí ImageModel/AudioModel?
-16. **Bảo mật:** trường nào không nên làm Prometheus label hoặc ghi log công khai khi quan sát audio/image?
+1. **Tokens vs. characters:** a request contains 3,000 characters while the tokenizer reports 820 input tokens. Why can't you use 3,000 for token billing?
+2. **Input images:** a user uploads two images with different resolutions. List the volume and usage fields to track separately.
+3. **Generated images:** a request asks for 4 images, the model returns 3, and storage persists 2. Name the appropriate counters and explain the denominator for cost per artifact.
+4. **Audio duration:** an 8 MB audio file lacks codec metadata. Can you infer its duration? Which tools/metadata are required?
+5. **STT/TTS:** why do you need separate `audio.input.seconds` and `audio.output.seconds` metrics instead of a single `audio.seconds`?
+6. **Billing units:** 90 seconds of audio at a hypothetical rate of 0.006 USD/minute. Compute cost if the provider bills per exact second; explain how the result changes if the provider rounds up to full minutes.
+7. **Usage unavailable:** the provider omits token usage. Design the state tracking and fallback data source if billing is based on audio duration.
+8. **Retries:** a provider call times out and the app retries. What telemetry must be recorded to know the first attempt may still have incurred charges?
+9. **Double counting:** a provider reports `input=100`, `output=20`, `total=120`. Why shouldn't you sum them to 240?
+10. **Cost per successful outcome:** total cost is 15 USD, 200 artifacts requested, 180 generated, and 150 persisted. Compute cost/requested, cost/generated, and cost/persisted.
+11. **Schema design:** craft a JSON event for an STT request featuring `audio_seconds`, `provider_reported`, and per-minute billing basis.
+12. **Prometheus:** propose three separate charts for text tokens, input images, and audio seconds. Why must they not be summed?
+13. **Invoice reconciliation:** estimated cost is 42.50 USD while the invoice is 45.10 USD. List at least five causes to investigate.
+14. **Quality-aware cost:** STT becomes 20% cheaper while WER doubles. Propose how to report cost per qualifying transcript.
+15. **Spring AI abstraction:** why is `Usage.getTotalTokens()` insufficient for computing all `ImageModel`/`AudioModel` costs?
+16. **Security:** which fields must never become Prometheus labels or be logged publicly when observing audio/images?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model operation observations, token usage và các giới hạn phụ thuộc provider.
-- [Spring AI – Chat Models](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): request/response và metadata usage của chat model.
-- [Spring AI – Image Model API](https://docs.spring.io/spring-ai/reference/api/imageclient.html): image request, response và các implementation tạo ảnh.
-- [Spring AI – Audio Transcription](https://docs.spring.io/spring-ai/reference/api/audio/transcriptions.html): transcription model và audio input.
-- [Spring AI – Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech.html): TTS model, options và audio output.
-- [Spring AI – Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings.html): embedding request/response và usage khi provider hỗ trợ.
-- [Spring Boot – Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, counter, timer, distribution summary và Prometheus.
-- [OpenAI API Pricing](https://openai.com/api/pricing/): ví dụ về việc đơn giá phụ thuộc model và loại usage; luôn kiểm tra giá tại thời điểm triển khai.
-- [Google AI Pricing](https://ai.google.dev/gemini-api/docs/pricing): tham khảo cách đơn vị tính phí có thể khác theo model và modality.
+- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model operation observations, token usage, and provider-dependent limits.
+- [Spring AI – Chat Models](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): chat model request/response and usage metadata.
+- [Spring AI – Image Model API](https://docs.spring.io/spring-ai/reference/api/imageclient.html): image requests, responses, and image generation implementations.
+- [Spring AI – Audio Transcription](https://docs.spring.io/spring-ai/reference/api/audio/transcriptions.html): transcription models and audio inputs.
+- [Spring AI – Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech.html): TTS models, options, and audio outputs.
+- [Spring AI – Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings.html): embedding requests/responses and provider-supported usage.
+- [Spring Boot – Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer counters, timers, distribution summaries, and Prometheus.
+- [OpenAI API Pricing](https://openai.com/api/pricing/): example showing how rates depend on model and usage type; always check live pricing at deployment time.
+- [Google AI Pricing](https://ai.google.dev/gemini-api/docs/pricing): reference on how billing units can differ by model and modality.
 
-> **Lưu ý về giá và phiên bản:** Các mức giá và ví dụ số trong bài là giả định để minh họa phép tính, không phải báo giá hiện hành. Đơn vị tính phí, usage metadata và quy tắc làm tròn thay đổi theo provider, model, khu vực và thời điểm. Spring AI cung cấp abstraction và instrumentation trong phạm vi được implementation hỗ trợ; ứng dụng phải kiểm tra response thực tế, tài liệu billing của provider và hóa đơn để xác nhận. Bài này là tài liệu hướng dẫn, chưa phải kết quả benchmark hoặc đối chiếu invoice thực tế.
+> **Pricing and Version Note:** All rates and numerical examples in this lesson are hypothetical illustrations of the math, not current vendor quotes. Billing units, usage metadata, and rounding rules change across providers, models, regions, and dates. Spring AI supplies abstractions and instrumentation within implementation-supported boundaries; applications must verify actual responses, provider billing docs, and invoices. This lesson is a guide, not an executed benchmark or live invoice reconciliation.

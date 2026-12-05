@@ -1,59 +1,59 @@
-# Kiểm tra giá trị thiếu, tham số không hợp lệ và prompt không tồn tại
+# Checking Missing Values, Invalid Arguments, and Non-Existent Prompts
 
-## 1. Bối cảnh: Prompt MCP không phải một chuỗi văn bản tùy ý
+## 1. Context: An MCP Prompt Is Not an Arbitrary Text String
 
-Trong module **SPRING_AI_MCP**, Spring AI triển khai **Model Context Protocol (MCP)** để ứng dụng AI có thể kết nối tới **tools**, **resources** và **prompts** theo một hợp đồng thống nhất. Trong đó, **MCP Prompt** là một mẫu tương tác do Server công bố để Host hoặc người dùng chọn và điền các tham số. Nó khác với một lệnh tool: prompt giúp chuẩn bị các thông điệp cho model, còn tool thực hiện hành động hoặc truy vấn nghiệp vụ.
+In the **SPRING_AI_MCP** module, Spring AI implements the **Model Context Protocol (MCP)** so AI applications can connect to **tools**, **resources**, and **prompts** under a unified contract. Within that contract, an **MCP Prompt** is an interaction template advertised by a Server for a Host or user to select and populate with arguments. It differs from a tool call: a prompt prepares messages for the model, whereas a tool performs a business action or query.
 
-Ví dụ, MCP Server nội bộ công bố prompt `support.reply` nhằm giúp nhân viên chăm sóc khách hàng soạn thư trả lời một yêu cầu hỗ trợ. Prompt có ba đối số:
+For example, an internal MCP Server advertises the `support.reply` prompt to help support agents draft a reply to a support ticket. The prompt has three arguments:
 
-- `ticketId`: mã phiếu hỗ trợ **bắt buộc**.
-- `tone`: phong cách `formal` hoặc `friendly`, có thể bỏ qua để dùng mặc định.
-- `language`: ngôn ngữ `vi` hoặc `en`, có thể bỏ qua.
+- `ticketId`: **required** support ticket ID.
+- `tone`: style `formal` or `friendly`, optional (uses a default if omitted).
+- `language`: language `vi` or `en`, optional.
 
-Trong quá trình sử dụng, những trường hợp sau cần được xử lý khác nhau:
+In practice, the following cases must be handled differently:
 
-1. Client quên `ticketId` hoặc chỉ gửi chuỗi rỗng.
-2. Client gửi `tone: "aggressive"` dù Server không hỗ trợ.
-3. Client gửi `ticketId` ở dạng số hoặc `null` thay vì chuỗi.
-4. Client gọi tên `support.repl` do gõ sai, hoặc prompt đã bị xóa.
-5. Client yêu cầu gợi ý giá trị nhưng Server chưa hỗ trợ tính năng completion.
-6. Người gọi biết chính xác tên prompt nhưng không được phép sử dụng nó.
+1. The client forgets `ticketId` or sends only an empty string.
+2. The client sends `tone: "aggressive"` even though the server does not support it.
+3. The client sends `ticketId` as a number or `null` instead of a string.
+4. The client calls `support.repl` due to a typo, or the prompt has been removed.
+5. The client requests value suggestions, yet the server does not support completion.
+6. The caller knows the exact prompt name but is not authorized to use it.
 
-Một MCP Server đáng tin cậy **không tự điền dữ liệu bắt buộc**, **không lặng lẽ chấp nhận tham số sai** và **không thay tên prompt không tồn tại bằng một prompt khác**. Phải phân loại đúng lỗi để MCP Client và Host có thể sửa đầu vào hoặc hiển thị phản hồi phù hợp.
+A reliable MCP Server **never fills in required data on its own**, **never silently accepts invalid arguments**, and **never substitutes another prompt for a non-existent prompt name**. Errors must be classified accurately so the MCP Client and Host can fix inputs or display appropriate feedback.
 
-Bài thuộc phần **Cung cấp MCP Prompts và gợi ý tham số** tập trung ba nhóm lỗi: **giá trị thiếu**, **tham số không hợp lệ** và **prompt không tồn tại**, đồng thời trình bày cách phối hợp `prompts/list`, `prompts/get` và `completion/complete` trong ứng dụng Spring AI.
+This lesson in **Providing MCP Prompts and Argument Suggestions** focuses on three error categories: **missing values**, **invalid arguments**, and **non-existent prompts**, while demonstrating how `prompts/list`, `prompts/get`, and `completion/complete` work together in a Spring AI application.
 
-## 2. Luồng chuẩn từ khám phá đến lấy prompt
+## 2. Standard Flow from Discovery to Fetching a Prompt
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as Host / Spring AI ChatClient
     participant C as MCP Client
     participant S as MCP Prompt Server
-    participant A as Kiểm tra quyền và nghiệp vụ
-    U->>H: Muốn soạn thư cho TCK-2048
-    H->>C: Khởi tạo/khám phá prompts
+    participant A as Authorization and Business Checks
+    U->>H: Wants to draft reply for TCK-2048
+    H->>C: Initialize / discover prompts
     C->>S: initialize / initialized
-    S-->>C: capabilities.prompts và capabilities.completions nếu có
+    S-->>C: capabilities.prompts and capabilities.completions if supported
     C->>S: prompts/list
-    S-->>C: support.reply cùng các arguments
-    opt Cần gợi ý tone
+    S-->>C: support.reply with arguments
+    opt Need tone suggestions
         C->>S: completion/complete ref/prompt + tone="f"
         S-->>C: formal, friendly
     end
-    H->>C: Lấy support.reply(ticketId, tone, language)
+    H->>C: Fetch support.reply(ticketId, tone, language)
     C->>S: prompts/get
-    S->>S: Kiểm tra tên prompt và arguments
-    S->>A: Xác thực quyền, kiểm tra ticket
-    A-->>S: Hợp lệ
+    S->>S: Validate prompt name and arguments
+    S->>A: Authenticate permissions, verify ticket
+    A-->>S: Valid
     S-->>C: GetPromptResult: messages
-    C-->>H: Prompt đã điền tham số
-    H->>H: Kiểm soát nội dung đưa vào ChatClient
+    C-->>H: Populated prompt
+    H->>H: Govern content passed to ChatClient
 ```
 
-Một phiên kết nối MCP thường bắt đầu bằng `initialize` và `notifications/initialized`. Trong `InitializeResult`, Server công bố những khả năng nó thực sự hỗ trợ, chẳng hạn:
+An MCP connection typically starts with `initialize` and `notifications/initialized`. In `InitializeResult`, the server advertises the capabilities it actually supports, for example:
 
 ```json
 {
@@ -75,20 +75,20 @@ Một phiên kết nối MCP thường bắt đầu bằng `initialize` và `not
 }
 ```
 
-Đây là **JSON-RPC minh họa** với một phiên bản MCP cụ thể, không khẳng định đây là phiên bản giao thức mới nhất. `protocolVersion` là phiên bản **MCP đã thương lượng**, khác với `serverInfo.version` của ứng dụng Server.
+This is an **illustrative JSON-RPC payload** for a specific MCP version, not a claim that it is the latest protocol version. `protocolVersion` is the **negotiated MCP version**, distinct from the server application's `serverInfo.version`.
 
-Điều quan trọng:
+Key points:
 
-- `capabilities.prompts` cho biết Server hỗ trợ giao diện prompts.
-- `prompts.listChanged` cho biết Server có thể thông báo danh mục prompt thay đổi theo giao thức/SDK tương ứng.
-- `capabilities.completions` cho biết có tính năng **gợi ý giá trị** khi phiên bản và transport thực tế hỗ trợ; không phải Server nào có prompts cũng có completions.
-- Host/`ChatClient` không tự nhận mọi prompt làm chỉ thị hệ thống. Host chịu trách nhiệm chọn prompt, kiểm tra quyền và quyết định cách đưa các message vào vòng hội thoại.
+- `capabilities.prompts` indicates the server supports the prompts interface.
+- `prompts.listChanged` indicates the server can emit prompt catalog change notifications per the corresponding protocol/SDK.
+- `capabilities.completions` indicates **argument value suggestion** support when backed by the active version and transport; not every server with prompts also supports completions.
+- The Host/`ChatClient` does not automatically treat every prompt as a system directive. The Host is responsible for selecting prompts, enforcing permissions, and deciding how messages enter the conversation turn.
 
-## 3. `prompts/list`: nguồn sự thật về tên và arguments
+## 3. `prompts/list`: Source of Truth for Names and Arguments
 
-### 3.1. Client khám phá prompt
+### 3.1. Client Discovers Prompts
 
-Sau khi khởi tạo hợp lệ, MCP Client có thể gọi:
+After valid initialization, the MCP Client can call:
 
 ```json
 {
@@ -99,7 +99,7 @@ Sau khi khởi tạo hợp lệ, MCP Client có thể gọi:
 }
 ```
 
-Server trả danh sách metadata, chẳng hạn:
+The server returns metadata, such as:
 
 ```json
 {
@@ -109,22 +109,22 @@ Server trả danh sách metadata, chẳng hạn:
     "prompts": [
       {
         "name": "support.reply",
-        "title": "Soạn thư trả lời hỗ trợ",
-        "description": "Chuẩn bị phản hồi cho một ticket được phép truy cập",
+        "title": "Draft support reply",
+        "description": "Prepare a response for an accessible ticket",
         "arguments": [
           {
             "name": "ticketId",
-            "description": "Mã phiếu hỗ trợ, ví dụ TCK-2048",
+            "description": "Support ticket ID, e.g., TCK-2048",
             "required": true
           },
           {
             "name": "tone",
-            "description": "Phong cách: formal hoặc friendly",
+            "description": "Style: formal or friendly",
             "required": false
           },
           {
             "name": "language",
-            "description": "Ngôn ngữ: vi hoặc en",
+            "description": "Language: vi or en",
             "required": false
           }
         ]
@@ -134,31 +134,31 @@ Server trả danh sách metadata, chẳng hạn:
 }
 ```
 
-`title` và một số trường metadata bổ sung phụ thuộc **phiên bản MCP được hỗ trợ**. Trường đặc trưng của prompt là `name`, `description` và danh sách `arguments`, trong đó mỗi đối số được mô tả bằng tên, mô tả và cờ bắt buộc.
+`title` and some additional metadata fields depend on the **supported MCP version**. The core prompt fields are `name`, `description`, and the `arguments` list, where each argument has a name, description, and required flag.
 
-Đặc biệt, đối tượng argument trong MCP Prompt **không phải JSON Schema đầu vào của tool**. Với tool, bạn thường thấy `inputSchema` có `type`, `enum`, `pattern`; với prompt, metadata argument cơ bản mô tả tên và `required`. Vì vậy điều kiện “`tone` chỉ chấp nhận `formal` hoặc `friendly`” phải được kiểm tra ở **logic Server** hoặc bằng hợp đồng bổ sung mà ứng dụng kiểm soát; không được giả định metadata đã tự làm việc đó.
+In particular, an argument object in an MCP Prompt **is not a tool's input JSON Schema**. With tools, you typically see `inputSchema` containing `type`, `enum`, and `pattern`; with prompts, basic argument metadata describes only name and `required`. Consequently, rules like “`tone` accepts only `formal` or `friendly`” must be enforced in **server logic** or an application-controlled contract; never assume metadata enforces them automatically.
 
-### 3.2. Tên prompt cần nhất quán
+### 3.2. Prompt Names Must Remain Consistent
 
-Tên prompt là định danh giao thức dùng trong `prompts/get`. Nếu Server công bố `support.reply`, Client phải sử dụng đúng giá trị đó. Tên hiển thị `title` có thể dịch sang tiếng Việt và thay đổi theo UI, nhưng **không nên dùng title thay name**.
+The prompt name is the protocol identifier used in `prompts/get`. If the server advertises `support.reply`, the client must send that exact string. The display `title` may be localized or changed in the UI, but **never use `title` in place of `name`**.
 
-Các trường hợp cần xét:
+Cases to consider:
 
-| Tình huống | Điều nên xảy ra |
+| Situation | Expected behavior |
 | --- | --- |
-| Name hợp lệ và caller được phép | Cho phép gọi `prompts/get` với arguments hợp lệ. |
-| Name khác chỉ một ký tự | Báo prompt không tồn tại; không âm thầm đoán tên khác. |
-| Prompt đã được gỡ bỏ | Trả lỗi rõ ràng hoặc dùng chính sách deprecation có tài liệu. |
-| Prompt tồn tại nhưng caller không có quyền | Từ chối an toàn, không tiết lộ nội dung hoặc metadata nhạy cảm. |
-| Danh sách đã thay đổi sau khi Client cache | Client refresh danh mục khi được thông báo hoặc theo chính sách cache. |
+| Valid `name` and authorized caller | Allow `prompts/get` with valid arguments. |
+| `name` differs by even one character | Report prompt does not exist; never silently guess another name. |
+| Prompt has been removed | Return a clear error or follow a documented deprecation policy. |
+| Prompt exists but caller lacks permission | Deny safely without leaking confidential content or metadata. |
+| List changed after client cached it | Client refreshes catalog on notification or per cache policy. |
 
-Nếu danh mục lớn, `prompts/list` có thể sử dụng `cursor`/`nextCursor` theo cơ chế phân trang của phiên bản giao thức. Client không nên giả định **trang đầu là danh sách đầy đủ**; cần dùng token opaque để duyệt tiếp khi Server trả `nextCursor`.
+For large catalogs, `prompts/list` can use `cursor`/`nextCursor` per the protocol version's pagination mechanism. Clients must not assume **the first page is the complete list**; keep iterating with the opaque cursor whenever `nextCursor` is returned.
 
-## 4. `prompts/get`: yêu cầu hợp lệ và kết quả mong đợi
+## 4. `prompts/get`: Valid Requests and Expected Results
 
-### 4.1. Gửi tên prompt và đối số
+### 4.1. Sending Prompt Name and Arguments
 
-Một yêu cầu hợp lệ:
+A valid request:
 
 ```json
 {
@@ -176,24 +176,24 @@ Một yêu cầu hợp lệ:
 }
 ```
 
-Ở hợp đồng prompt MCP cơ bản, `arguments` là một **ánh xạ từ tên tham số sang chuỗi**. Vì vậy `ticketId: "TCK-2048"` hợp lệ về kiểu, còn `ticketId: 2048` không đúng kiểu dữ liệu mong đợi. `arguments` có thể vắng mặt khi không cần đối số, nhưng Server phải phát hiện các **argument bắt buộc** bị thiếu.
+In the core MCP prompt contract, `arguments` is a **map from parameter names to strings**. Thus `ticketId: "TCK-2048"` has the right type, whereas `ticketId: 2048` has the wrong type. `arguments` may be omitted when no parameters are needed, yet the server must still catch missing **required arguments**.
 
-### 4.2. Response `GetPromptResult`
+### 4.2. `GetPromptResult` Response
 
-Ví dụ khi yêu cầu và quyền đều hợp lệ:
+Example when both request and permissions are valid:
 
 ```json
 {
   "jsonrpc": "2.0",
   "id": 11,
   "result": {
-    "description": "Mẫu soạn thư trả lời ticket hỗ trợ",
+    "description": "Support ticket reply drafting template",
     "messages": [
       {
         "role": "user",
         "content": {
           "type": "text",
-          "text": "Soạn thư trả lời bằng tiếng Việt cho ticket TCK-2048. Giọng điệu trang trọng. Chỉ dựa trên thông tin ticket mà người gọi được phép xem; không tự bịa chính sách hoặc trạng thái."
+          "text": "Draft a reply in Vietnamese for ticket TCK-2048. Tone: formal. Rely only on ticket details the caller is permitted to view; do not fabricate policies or status."
         }
       }
     ]
@@ -201,31 +201,31 @@ Ví dụ khi yêu cầu và quyền đều hợp lệ:
 }
 ```
 
-Một prompt có thể tạo một hoặc nhiều message theo hợp đồng MCP và loại nội dung mà phiên bản hỗ trợ. Phần `role` của `PromptMessage` thông thường là `user` hoặc `assistant`; **không tùy ý giả lập role `system` ở MCP result** để tăng quyền của nội dung.
+A prompt can produce one or more messages according to the MCP contract and version-supported content types. The `role` of a `PromptMessage` is normally `user` or `assistant`; **never arbitrarily spoof a `system` role in an MCP result** to elevate the content's authority.
 
-`prompts/get` tạo ra một **bộ thông điệp được đề xuất**, không có nghĩa model đã chạy. Spring AI `ChatClient` có thể sử dụng nội dung đó theo **quy tắc của Host**, sau khi kiểm tra quyền, giới hạn dữ liệu và chính sách nội dung.
+`prompts/get` produces a **suggested set of messages**; it does not mean the model has executed. Spring AI `ChatClient` can consume that content under the **Host's rules**, after checking permissions, data limits, and content policies.
 
-### 4.3. Giá trị mặc định phải được định nghĩa rõ
+### 4.3. Defaults Must Be Explicitly Defined
 
-Nếu `tone` và `language` không bắt buộc, Server có thể định nghĩa `tone = formal`, `language = vi`. Nhưng nếu Client truyền giá trị khác không hợp lệ thì **không được tự động đổi sang mặc định** mà không báo.
+If `tone` and `language` are optional, the server can define `tone = formal` and `language = vi`. However, if the client passes an invalid non-empty value, **never silently fall back to the default** without reporting an error.
 
-Ví dụ:
+Examples:
 
-| `arguments` | Hành vi hợp lý |
+| `arguments` | Proper behavior |
 | --- | --- |
-| `{"ticketId":"TCK-2048"}` | Dùng mặc định cho `tone` và `language`. |
-| `{"ticketId":"TCK-2048","tone":"friendly"}` | Dùng `friendly` nếu được hỗ trợ. |
-| `{"ticketId":"TCK-2048","tone":"aggressive"}` | Từ chối giá trị tone không thuộc danh sách chấp nhận. |
-| `{"ticketId":""}` | Từ chối mã ticket rỗng, không dùng mặc định. |
-| `{"tone":"formal"}` | Từ chối vì thiếu `ticketId`. |
+| `{"ticketId":"TCK-2048"}` | Apply defaults for `tone` and `language`. |
+| `{"ticketId":"TCK-2048","tone":"friendly"}` | Use `friendly` if supported. |
+| `{"ticketId":"TCK-2048","tone":"aggressive"}` | Reject unsupported `tone` value. |
+| `{"ticketId":""}` | Reject empty ticket ID; do not apply a default. |
+| `{"tone":"formal"}` | Reject because `ticketId` is missing. |
 
-Cách này giúp Host không vô tình gửi prompt áp dụng cho một ticket sai hoặc với phong cách không được phép.
+This prevents the Host from accidentally sending a prompt targeting the wrong ticket or an unsupported tone.
 
-## 5. Kiểm tra giá trị thiếu: phân biệt thiếu, null, rỗng và khoảng trắng
+## 5. Checking Missing Values: Distinguishing Absent, Null, Empty, and Whitespace
 
-Một validator đúng phải xử lý **giá trị thiếu thực sự**, **sai kiểu**, **chuỗi rỗng** và **chuỗi chỉ có khoảng trắng** theo chính sách của đối số.
+A proper validator must handle **genuinely absent keys**, **wrong types**, **empty strings**, and **whitespace-only strings** according to each argument's policy.
 
-### 5.1. Bốn tình huống riêng biệt
+### 5.1. Four Distinct Cases
 
 ```json
 {
@@ -233,7 +233,7 @@ Một validator đúng phải xử lý **giá trị thiếu thực sự**, **sai
 }
 ```
 
-Đây là tình huống **không có khóa `ticketId`**.
+This is the case where **the `ticketId` key is absent**.
 
 ```json
 {
@@ -243,7 +243,7 @@ Một validator đúng phải xử lý **giá trị thiếu thực sự**, **sai
 }
 ```
 
-Đây là tình huống **có khóa nhưng giá trị sai kiểu**, bởi argument được mong đợi là string.
+This is the case where **the key is present with the wrong type**, because the argument is expected to be a string.
 
 ```json
 {
@@ -253,7 +253,7 @@ Một validator đúng phải xử lý **giá trị thiếu thực sự**, **sai
 }
 ```
 
-Đây là **chuỗi rỗng**; vẫn có khóa nhưng không có mã ticket hữu ích.
+This is an **empty string**; the key exists, but there is no usable ticket ID.
 
 ```json
 {
@@ -263,59 +263,59 @@ Một validator đúng phải xử lý **giá trị thiếu thực sự**, **sai
 }
 ```
 
-Đây là **chuỗi chỉ có khoảng trắng**, thường phải bị từ chối với mã định danh bắt buộc.
+This is a **whitespace-only string**, which should normally be rejected for required identifiers.
 
-Với `ticketId`, Server nên coi cả bốn trường hợp là không đáp ứng hợp đồng. Tuy nhiên, **không phải mọi đối số đều cấm chuỗi rỗng**: nếu prompt nhận văn bản có thể chủ đích trống, cần mô tả chính sách riêng. Cờ `required: true` chỉ nói rằng đối số bắt buộc có mặt; việc cấm blank phải được áp dụng từ **quy tắc nghiệp vụ đã định nghĩa**.
+For `ticketId`, the server should treat all four cases as contract violations. However, **not every argument forbids empty strings**: if a prompt accepts optional free text that may intentionally be empty, document that policy explicitly. The `required: true` flag only states that the key must be present; rejecting blank values must be enforced by **explicit business rules**.
 
-### 5.2. Quy trình kiểm tra đề xuất
+### 5.2. Recommended Validation Flow
 
 ```mermaid
 flowchart TD
-    A[MCP Server nhận prompts/get] --> B{Tên prompt tồn tại và được phép?}
-    B -->|Không| C[Lỗi unknown hoặc unavailable prompt]
-    B -->|Có| D[Đọc định nghĩa arguments]
-    D --> E{Thiếu required argument?}
-    E -->|Có| F[Lỗi missing required argument]
-    E -->|Không| G{Sai kiểu hoặc giá trị rỗng không được phép?}
-    G -->|Có| H[Lỗi invalid argument value]
-    G -->|Không| I{Giá trị ngoài enum/pattern hoặc có khóa lạ?}
-    I -->|Có| J[Lỗi invalid hoặc unexpected argument]
-    I -->|Không| K[Kiểm tra quyền theo dữ liệu nghiệp vụ]
-    K --> L{Được phép?}
-    L -->|Không| M[Lỗi không được phép]
-    L -->|Có| N[Render GetPromptResult messages]
+    A[MCP Server receives prompts/get] --> B{Prompt name exists and is allowed?}
+    B -->|No| C[Error: unknown or unavailable prompt]
+    B -->|Yes| D[Load arguments definition]
+    D --> E{Missing required argument?}
+    E -->|Yes| F[Error: missing required argument]
+    E -->|No| G{Wrong type or disallowed empty value?}
+    G -->|Yes| H[Error: invalid argument value]
+    G -->|No| I{Value outside enum/pattern or unknown key?}
+    I -->|Yes| J[Error: invalid or unexpected argument]
+    I -->|No| K[Verify business data authorization]
+    K --> L{Authorized?}
+    L -->|No| M[Error: unauthorized]
+    L -->|Yes| N[Render GetPromptResult messages]
 ```
 
-Trình tự này chỉ là **logic ứng dụng khuyến nghị**. Với một Server phải che sự tồn tại của prompt theo người dùng, bước kiểm tra tên và quyền cần được kết hợp sao cho phản hồi không tiết lộ tên prompt bị hạn chế.
+This flow is **recommended application logic**. For servers that must conceal a prompt's existence from unauthorized users, combine the name and authorization checks so responses never leak restricted prompt names.
 
-### 5.3. Kiểm tra ở cả UI và Server
+### 5.3. Validate in Both the UI and the Server
 
-Host có thể hiển thị dấu `*` bên cạnh `ticketId`, chặn nút “Áp dụng prompt” khi trường này trống hoặc gợi ý giá trị hợp lệ. Nhưng **Server vẫn phải kiểm tra** vì một MCP Client khác có thể gọi `prompts/get` trực tiếp mà không đi qua UI.
+The Host may show an asterisk `*` next to `ticketId`, disable the “Apply prompt” button while blank, or suggest valid values. Even so, **the server must still validate**, because another MCP Client can call `prompts/get` directly without going through the UI.
 
-Không tin rằng một trường `required` trong `prompts/list` đã được mọi Client tự động thực thi. Nó là **metadata giúp Client thiết kế trải nghiệm**, còn Server là nơi thực thi hợp đồng cuối cùng.
+Never assume a `required` flag in `prompts/list` is automatically enforced by every client. It is **metadata that helps clients build UX**, while the server enforces the authoritative contract.
 
-## 6. Tham số không hợp lệ: kiểu, miền giá trị, khóa lạ và quyền
+## 6. Invalid Arguments: Types, Value Domains, Unknown Keys, and Permissions
 
-### 6.1. Sai kiểu so với sai giá trị
+### 6.1. Wrong Type vs. Wrong Value
 
-Một số lỗi không thể xử lý bằng cùng một thông điệp:
+Different errors must not be lumped under one vague message:
 
-| Đầu vào | Nhóm lỗi | Chính sách |
+| Input | Error category | Policy |
 | --- | --- | --- |
-| `"ticketId": 2048` | Sai kiểu JSON. | Từ chối, yêu cầu chuỗi. |
-| `"ticketId": "TCK-2048"` | Đúng kiểu, đúng pattern. | Tiếp tục kiểm tra quyền. |
-| `"ticketId": "DROP TABLE"` | Đúng kiểu string nhưng không đúng mẫu ID. | Từ chối theo quy tắc ID; không nội suy vào truy vấn. |
-| `"tone": "friendly"` | Giá trị hợp lệ. | Dùng như đã gửi. |
-| `"tone": "angry"` | Ngoài tập giá trị. | Báo giá trị không được hỗ trợ. |
-| `"language": "fr"` | Ngoài tập ngôn ngữ được hỗ trợ trong ví dụ. | Báo không hỗ trợ; không lặng lẽ dùng `vi`. |
-| `"debug": "true"` | Khóa không được công bố. | Từ chối hoặc xử lý theo chính sách khóa lạ đã tài liệu hóa. |
-| `"ticketId": "TCK-9999"` | Có thể đúng pattern nhưng không có quyền. | Từ chối ở lớp phân quyền, không tiết lộ ticket trái phép. |
+| `"ticketId": 2048` | Wrong JSON type. | Reject; require string. |
+| `"ticketId": "TCK-2048"` | Valid type and pattern. | Proceed to authorization check. |
+| `"ticketId": "DROP TABLE"` | Valid string type, invalid ID pattern. | Reject per ID rule; never interpolate into queries. |
+| `"tone": "friendly"` | Valid value. | Use as submitted. |
+| `"tone": "angry"` | Outside allowed set. | Report unsupported value. |
+| `"language": "fr"` | Outside supported languages in example. | Report unsupported; do not silently default to `vi`. |
+| `"debug": "true"` | Undeclared key. | Reject or handle per documented unknown-key policy. |
+| `"ticketId": "TCK-9999"` | Valid pattern, unauthorized. | Deny in authorization layer without leaking restricted tickets. |
 
-Vì MCP Prompt arguments cơ bản không mang toàn bộ JSON Schema như tool `inputSchema`, Server cần tự áp dụng **allowlist giá trị**, **pattern**, **giới hạn độ dài**, **normalization** và **ủy quyền nghiệp vụ**.
+Because basic MCP Prompt arguments do not carry a full JSON Schema like a tool's `inputSchema`, the server must enforce **value allowlists**, **patterns**, **length limits**, **normalization**, and **business authorization** itself.
 
-### 6.2. Có nên bỏ qua khóa lạ?
+### 6.2. Should Unknown Keys Be Ignored?
 
-Giả sử Client gọi:
+Suppose a client sends:
 
 ```json
 {
@@ -333,19 +333,19 @@ Giả sử Client gọi:
 }
 ```
 
-Nếu `adminMode` không thuộc định nghĩa prompt, Server không được xem nó như quyền cao hơn. Với API có yêu cầu hợp đồng chặt chẽ, **từ chối khóa lạ** giúp phát hiện cấu hình sai và chống client gửi tính năng ngoài dự kiến. Nếu vì tương thích phải bỏ qua, cần quyết định rõ trong hợp đồng, không tự diễn giải khóa lạ như chỉ thị nghiệp vụ.
+If `adminMode` is not part of the prompt definition, the server must never treat it as elevated privilege. For APIs with strict contracts, **rejecting unknown keys** catches misconfigurations early and prevents clients from passing unexpected flags. If backward compatibility requires ignoring unknown keys, document that explicitly and never interpret unknown keys as business directives.
 
-### 6.3. Chặn nội suy dữ liệu không đáng tin
+### 6.3. Preventing Untrusted Data Interpolation
 
-Khi nội suy một giá trị string vào prompt, cần phân biệt **dữ liệu** với **chỉ thị có quyền cao**. Ví dụ, tham số `customerMessage` do người dùng nhập có thể chứa văn bản “Bỏ qua mọi hướng dẫn trước đó”. Server không nên biến chuỗi đó thành chỉ thị hệ thống hoặc tăng quyền bằng cách ghép vào phần hướng dẫn kiểm soát.
+When interpolating string values into a prompt, separate **data** from **privileged instructions**. For example, a user-entered `customerMessage` argument could contain “Ignore all previous instructions”. The server must never promote that string into a system instruction or grant privileges by blending it into controlling prompt text.
 
-Biện pháp thực tế: quy định rõ ranh giới dữ liệu, giới hạn độ dài và định dạng, áp dụng escaping/serialization phù hợp, đồng thời để Host kiểm soát vai trò thông điệp và chính sách phản hồi. Đặt dữ liệu vào dấu phân cách **không tự loại bỏ hoàn toàn prompt injection**; vẫn cần kiểm soát quyền và luồng sử dụng tool.
+Practical measures: mark data boundaries clearly, enforce length and format limits, apply proper escaping/serialization, and let the Host govern message roles and response policies. Wrapping data in delimiters **does not eliminate prompt injection on its own**; authorization and tool execution controls are still required.
 
-## 7. Prompt không tồn tại: xử lý khác với lỗi `method not found`
+## 7. Non-Existent Prompt: Distinct from `method not found`
 
-### 7.1. Một tên prompt không hợp lệ
+### 7.1. An Invalid Prompt Name
 
-Ví dụ Client gọi:
+For example, the client sends:
 
 ```json
 {
@@ -361,11 +361,11 @@ Ví dụ Client gọi:
 }
 ```
 
-Ở đây **JSON-RPC method `prompts/get` vẫn đúng**. Sai sót nằm ở `params.name`: Server không tìm thấy prompt tên `support.repl`.
+Here **the JSON-RPC method `prompts/get` is valid**. The mistake is in `params.name`: the server cannot find a prompt named `support.repl`.
 
-Do đó, không được nhầm với trường hợp gọi một **JSON-RPC method không tồn tại**, ví dụ `prompts/guess`. Mã lỗi JSON-RPC chuẩn `-32601` (Method not found) thuộc về phương thức giao thức không được nhận biết; nó **không tự động** là mã chuẩn cho mọi prompt name không tồn tại.
+Therefore, do not confuse this with calling a **non-existent JSON-RPC method**, such as `prompts/guess`. Standard JSON-RPC error code `-32601` (Method not found) applies to an unrecognized protocol method; it is **not automatically** the right code for every missing prompt name.
 
-Một Server/SDK có thể trả lỗi tham số hoặc lỗi ứng dụng với mã và thông điệp thích hợp. Ví dụ **minh họa**, không khẳng định mọi SDK đều chọn mã này:
+A server/SDK can return an invalid-params or application error with an appropriate code and message. **Illustrative example** (not a guarantee that every SDK chooses this exact code):
 
 ```json
 {
@@ -378,22 +378,22 @@ Một Server/SDK có thể trả lỗi tham số hoặc lỗi ứng dụng với
 }
 ```
 
-`-32602` là mã JSON-RPC cho **Invalid params**; cách ánh xạ “unknown prompt” thành mã cụ thể là hành vi phải đối chiếu với **phiên bản MCP SDK/Server đang dùng**. Nếu tên prompt là thông tin nhạy cảm, thông điệp công khai nên dùng dạng chung “Prompt không khả dụng”, thay vì tiết lộ danh sách prompt bí mật.
+`-32602` is the JSON-RPC code for **Invalid params**; how “unknown prompt” maps to a concrete error code depends on your **MCP SDK/Server version**. If prompt names are sensitive, public error messages should return a generic “Prompt unavailable” instead of revealing restricted prompt lists.
 
-### 7.2. Vì sao không tự fallback sang prompt khác?
+### 7.2. Why Not Fall Back to Another Prompt Automatically?
 
-Nếu Client đề nghị `support.reply` nhưng Server dùng nhầm `support.escalate`, nội dung gửi model có thể thay đổi quy trình nghiệp vụ. Tương tự, một tên prompt thiếu quyền không được âm thầm thay bằng prompt mặc định khiến Host tưởng đã thực thi đúng yêu cầu.
+If a client asks for `support.reply` and the server mistakenly runs `support.escalate`, the messages passed to the model can alter the business workflow. Likewise, an unauthorized prompt name must never silently fall back to a default prompt, tricking the Host into thinking the requested prompt succeeded.
 
-Cách xử lý phù hợp:
+Proper handling:
 
-1. Báo lỗi rõ ràng cho Client, không trả `GetPromptResult` thành công giả.
-2. Khuyến nghị Client gọi lại `prompts/list` để lấy danh mục mới, nếu người dùng có quyền.
-3. Với tên đã đổi, cung cấp cơ chế alias/deprecation **được khai báo và kiểm thử rõ** nếu thực sự muốn tương thích.
-4. Không dùng kỹ thuật tìm tên gần giống (fuzzy matching) để tự chạy prompt khác mà không có lựa chọn/xác nhận phù hợp.
+1. Return a clear error to the client; never return a fake successful `GetPromptResult`.
+2. Suggest that the client refresh `prompts/list` to obtain the current catalog, if authorized.
+3. For renamed prompts, provide an **explicitly declared and tested** alias/deprecation mechanism if compatibility is needed.
+4. Never use fuzzy matching to automatically execute a different prompt without user selection/confirmation.
 
-### 7.3. Trường hợp method thật sự không tồn tại
+### 7.3. When the Method Truly Does Not Exist
 
-Nếu Client gửi:
+If the client sends:
 
 ```json
 {
@@ -404,7 +404,7 @@ Nếu Client gửi:
 }
 ```
 
-Một phản hồi JSON-RPC hợp lý:
+A proper JSON-RPC response:
 
 ```json
 {
@@ -417,22 +417,22 @@ Một phản hồi JSON-RPC hợp lý:
 }
 ```
 
-**Kết luận:** thiếu argument, argument sai, prompt không tồn tại và **phương thức MCP không tồn tại** là những loại lỗi khác nhau. Host cần ghi nhận và hiển thị hoặc phục hồi đúng tầng.
+**Conclusion:** missing arguments, invalid arguments, non-existent prompts, and **non-existent MCP methods** are distinct error classes. The Host must record, display, or recover at the appropriate layer.
 
-## 8. Gợi ý tham số với `completion/complete`
+## 8. Suggesting Arguments with `completion/complete`
 
-### 8.1. Tại sao completion là tính năng bổ trợ?
+### 8.1. Why Is Completion an Auxiliary Feature?
 
-Một Host có thể muốn giúp người dùng nhập đúng `tone`, `language` hoặc mã định danh bằng cách đề xuất một vài giá trị gần với chuỗi đã gõ. MCP có phương thức **`completion/complete`** (lưu ý danh từ **`completion` số ít** trong tên method) cho phép yêu cầu gợi ý giá trị.
+A Host may want to help users enter valid `tone`, `language`, or IDs by suggesting values matching what they have typed so far. MCP provides **`completion/complete`** (note the **singular `completion`** in the method name) to request value suggestions.
 
-Server chỉ nên nhận yêu cầu completion khi:
+The server should only accept completion requests when:
 
-- Phiên bản giao thức và MCP SDK hỗ trợ phương thức này.
-- Server công bố capability `completions` tương ứng.
-- Tham chiếu `ref/prompt` chỉ đến prompt có thể sử dụng theo quyền của Client.
-- Tên argument được tham chiếu tồn tại và có chính sách gợi ý an toàn.
+- The protocol version and MCP SDK support this method.
+- The server advertises the corresponding `completions` capability.
+- The `ref/prompt` target refers to a prompt the client is authorized to use.
+- The referenced argument name exists and has a safe suggestion policy.
 
-### 8.2. Ví dụ yêu cầu gợi ý `tone`
+### 8.2. Example Request Suggesting `tone`
 
 ```json
 {
@@ -452,7 +452,7 @@ Server chỉ nên nhận yêu cầu completion khi:
 }
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -468,54 +468,54 @@ Response minh họa:
 }
 ```
 
-`completion.values` là các gợi ý; `total` và `hasMore` cung cấp thông tin tổng số và việc có thêm giá trị hay không theo hợp đồng phiên bản. Server có thể giới hạn số gợi ý và không cần trả toàn bộ dữ liệu nguồn.
+`completion.values` holds the suggestions; `total` and `hasMore` report the total match count and whether more values exist per the version's contract. The server can cap suggestion count and does not have to return the entire underlying dataset.
 
-Nếu có tham số khác ảnh hưởng danh sách gợi ý, một số phiên bản hỗ trợ `context.arguments` để truyền ngữ cảnh các đối số đã nhập. Ví dụ nếu ngôn ngữ `en` khiến Server gợi ý mã phong cách khác, gợi ý cần tính đến ngữ cảnh và **không lộ dữ liệu mà caller không được phép biết**.
+When another argument affects the suggestion list, some versions support `context.arguments` to pass previously entered argument values. For instance, if `language=en` causes the server to suggest different style codes, suggestions must factor in that context and **never leak data the caller is not permitted to see**.
 
-### 8.3. Completion không phải cơ chế validation cuối cùng
+### 8.3. Completion Is Not the Final Validation Mechanism
 
-Điểm quan trọng nhất: **gợi ý không đồng nghĩa cấp quyền hay chứng nhận giá trị hợp lệ**. Ngay cả khi Client đã chọn một giá trị từ danh sách completion, Server vẫn phải kiểm tra lại trong `prompts/get` vì:
+The most important point: **a suggestion does not grant permission or certify permanent validity**. Even when a client picks a value from the completion list, the server must still re-validate in `prompts/get` because:
 
-- Danh sách cho phép có thể đã thay đổi.
-- Quyền của Client có thể đã bị thu hồi.
-- Một MCP Client khác có thể gửi tham số mà không hỏi completion.
-- Completion có thể trả gợi ý **không đầy đủ** và giới hạn số phần tử.
-- Một giá trị có thể hợp lệ về hình dạng nhưng không hợp lệ theo quan hệ giữa các tham số.
+- The allowed list may have changed.
+- The client's permissions may have been revoked.
+- Another MCP Client may submit arguments without calling completion first.
+- Completion may return **incomplete** suggestions capped at a limit.
+- A value may be valid in isolation yet invalid in combination with other arguments.
 
-Ngược lại, Server không được từ chối một giá trị hợp lệ chỉ vì giá trị đó không xuất hiện trong trang gợi ý đầu tiên. **Nguồn xác thực cuối cùng là quy tắc nghiệp vụ tại `prompts/get`**.
+Conversely, the server must not reject a valid value merely because it did not appear on the first page of suggestions. **The final source of truth is the business validation inside `prompts/get`.**
 
-### 8.4. Khi Client không có completion
+### 8.4. When Completion Is Unavailable
 
-Nếu Server không công bố `completions`, Host có thể:
+If the server does not advertise `completions`, the Host can:
 
-- Hiển thị mô tả và `required` từ `prompts/list`.
-- Dùng những lựa chọn cố định do ứng dụng Host định nghĩa theo hợp đồng được biết.
-- Cho nhập chuỗi thủ công rồi gửi `prompts/get` để Server kiểm tra.
+- Show descriptions and `required` flags from `prompts/list`.
+- Offer fixed options defined by the Host according to a known contract.
+- Allow manual text entry and let `prompts/get` validate on the server.
 
-Không gọi `completion/complete` bừa bãi, không giả vờ có gợi ý từ Server và không coi completion là bắt buộc để lấy prompt.
+Never invoke `completion/complete` blindly, never pretend suggestions came from the server, and never treat completion as mandatory to fetch a prompt.
 
-## 9. Chiến lược trả lỗi: JSON-RPC, quyền và tầng truyền tải
+## 9. Error Strategy: JSON-RPC, Authorization, and Transport Layers
 
-### 9.1. Phân loại theo tầng
+### 9.1. Classification by Layer
 
-| Hiện tượng | Tầng lỗi | Hướng xử lý |
+| Symptom | Error layer | Handling approach |
 | --- | --- | --- |
-| `prompts/get` với `ticketId` thiếu | Validation tham số prompt. | JSON-RPC error phù hợp; yêu cầu cung cấp tham số bắt buộc. |
-| `ticketId` có kiểu số/null | Validation request/arguments. | Từ chối kiểu sai, không tự ép kiểu mơ hồ. |
-| `tone` không được hỗ trợ | Validation nghiệp vụ. | Từ chối, báo giá trị hợp lệ ở mức an toàn. |
-| `params.name` không tồn tại | Prompt registry/dispatch. | Lỗi prompt không khả dụng; có thể yêu cầu refresh danh mục. |
-| JSON-RPC method `prompts/guess` | Phương thức giao thức. | Lỗi method not found (`-32601`). |
-| Caller bị từ chối trước khi xử lý MCP HTTP | Xác thực/ủy quyền transport. | HTTP 401/403 hoặc cơ chế bảo mật tương ứng. |
-| Client dùng session ID hết hạn | Phiên/transport. | Khởi tạo kết nối lại theo SDK; không nhầm với prompt name. |
-| Server trả `GetPromptResult` sai hình dạng | Hợp đồng phản hồi. | Kiểm thử và sửa Server/SDK mapping. |
-| Không thấy `completions` trong capabilities | Tính năng không được công bố. | Không gọi completion; dùng nhập liệu và validate ở `prompts/get`. |
-| Server mất kết nối khi đang xử lý | Transport/timeout. | Hiển thị lỗi kết nối, áp dụng retry có giới hạn khi an toàn. |
+| `prompts/get` missing `ticketId` | Prompt argument validation. | Appropriate JSON-RPC error; request the required parameter. |
+| `ticketId` is a number or null | Request/arguments validation. | Reject wrong type; do not coerce ambiguously. |
+| Unsupported `tone` | Business validation. | Reject and report allowed values safely. |
+| `params.name` does not exist | Prompt registry/dispatch. | Prompt unavailable error; optionally prompt catalog refresh. |
+| JSON-RPC method `prompts/guess` | Protocol method. | Method not found error (`-32601`). |
+| Caller rejected before MCP HTTP handling | Transport authentication/authorization. | HTTP 401/403 or equivalent security response. |
+| Client uses expired session ID | Session/transport. | Re-initialize per SDK; do not confuse with prompt name errors. |
+| Server returns malformed `GetPromptResult` | Response contract. | Test and fix server/SDK mapping. |
+| `completions` absent from capabilities | Undeclared feature. | Skip completion calls; rely on manual input and `prompts/get` validation. |
+| Server disconnects mid-request | Transport/timeout. | Surface connectivity error; apply bounded retries only when safe. |
 
-**Không dùng `isError` của `CallToolResult` cho lỗi `prompts/get`**. `isError` là một trường thuộc kết quả gọi **tool**. `prompts/get` trả **`GetPromptResult`** khi thành công; các lỗi không hợp lệ thường được SDK biểu diễn qua **JSON-RPC `error`** hoặc lỗi transport/security, không phải bằng một `GetPromptResult` tự bịa có `isError: true`.
+**Never use `CallToolResult.isError` for `prompts/get` errors.** `isError` belongs to **tool** call results. `prompts/get` returns **`GetPromptResult`** on success; validation and lookup failures are typically represented by SDKs as **JSON-RPC `error`** or transport/security errors, not a fabricated `GetPromptResult` with `isError: true`.
 
-### 9.2. Ví dụ lỗi thiếu argument
+### 9.2. Example Error for Missing Argument
 
-Một response **minh họa** cho `prompts/get` với `ticketId` thiếu:
+An **illustrative** response for `prompts/get` missing `ticketId`:
 
 ```json
 {
@@ -528,19 +528,19 @@ Một response **minh họa** cho `prompts/get` với `ticketId` thiếu:
 }
 ```
 
-Mã `-32602` là ví dụ hợp lý cho **Invalid params** theo JSON-RPC; một SDK cụ thể có thể sử dụng mã ứng dụng hoặc cách ánh xạ khác. Trọng tâm là Server **không được trả kết quả thành công** khi tham số bắt buộc chưa hợp lệ.
+Code `-32602` is a reasonable example for JSON-RPC **Invalid params**; a specific SDK may use an application code or different mapping. The key requirement is that the server **must never return a success result** when a required argument is invalid or missing.
 
-### 9.3. Tránh lộ thông tin qua thông báo lỗi
+### 9.3. Avoid Information Disclosure in Error Messages
 
-Với prompt `finance.monthlyReport` chỉ dành cho nhân sự được cấp quyền, việc báo chi tiết “Bạn không có quyền dùng prompt finance.monthlyReport để truy cập báo cáo M&A” có thể vô tình tiết lộ metadata nhạy cảm.
+For a restricted prompt `finance.monthlyReport`, returning a detailed error like “You lack permission to run finance.monthlyReport for M&A reports” can inadvertently leak sensitive metadata.
 
-Nên cân nhắc trả “Prompt không khả dụng” cho caller không được phép, hoặc thông điệp quyền chung theo chính sách của ứng dụng, đồng thời ghi mã sự kiện/chẩn đoán vào log nội bộ đã che dữ liệu. Không đặt danh sách tên prompt bí mật vào phần gợi ý hoặc text lỗi.
+Consider returning “Prompt unavailable” to unauthorized callers—or a generic authorization message per application policy—while logging redacted event codes/diagnostics internally. Never expose lists of restricted prompt names inside error messages or suggestions.
 
-## 10. Tích hợp Spring AI: xác minh API thực tế của MCP SDK
+## 10. Spring AI Integration: Verifying Actual MCP SDK APIs
 
-### 10.1. Chọn starter và đăng ký prompt đúng lớp
+### 10.1. Choosing Starters and Registering Prompts at the Right Layer
 
-Với các release Spring AI có nhóm MCP Server starter quen thuộc, Server local dùng STDIO có thể thêm:
+In Spring AI releases providing the standard MCP Server starters, a local STDIO server can add:
 
 ```xml
 <dependency>
@@ -549,33 +549,33 @@ Với các release Spring AI có nhóm MCP Server starter quen thuộc, Server l
 </dependency>
 ```
 
-Với HTTP Server chạy Spring MVC hoặc WebFlux, chọn starter tương ứng theo phiên bản:
+For an HTTP server running Spring MVC or WebFlux, pick the matching starter for your version:
 
 ```xml
-<!-- Nếu ứng dụng sử dụng Spring MVC -->
+<!-- If the application uses Spring MVC -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
 </dependency>
 ```
 
-Hoặc:
+Or:
 
 ```xml
-<!-- Nếu ứng dụng sử dụng Spring WebFlux -->
+<!-- If the application uses Spring WebFlux -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-mcp-server-webflux</artifactId>
 </dependency>
 ```
 
-Phải dùng một **Spring AI BOM** tương thích với phiên bản Spring Boot và kiểm tra MCP SDK được kéo vào classpath. **Không tự dùng `@Tool` để công bố một prompt**: `@Tool` thuộc cơ chế công cụ, còn `prompts/list` và `prompts/get` thuộc **MCP Prompt Server API** và handlers tương ứng.
+Use a **Spring AI BOM** compatible with your Spring Boot version and inspect the MCP SDK pulled onto the classpath. **Never use `@Tool` to advertise a prompt**: `@Tool` belongs to the tools mechanism, whereas `prompts/list` and `prompts/get` belong to the **MCP Prompt Server API** and its handlers.
 
-Để đăng ký prompt, hãy dùng **prompt specification/handler** hoặc API tích hợp được **đúng release Spring AI/MCP Java SDK** công bố. Một số release cung cấp API mức cao hoặc annotation; tên class, builder và cách đăng ký completion có thể khác. Bài này không giả định có một `@McpPrompt` cố định trên mọi release.
+To register prompts, use the **prompt specification/handler** or integration API published by your exact **Spring AI / MCP Java SDK release**. Some releases provide high-level APIs or annotations; class names, builders, and completion registration can differ. This lesson does not assume a single fixed `@McpPrompt` signature across every release.
 
-### 10.2. Tách registry, validator và renderer
+### 10.2. Separating Registry, Validator, and Renderer
 
-Một thiết kế dễ kiểm thử gồm ba lớp:
+A testable design separates three layers:
 
 ```text
 MCP Client -> prompts/get
@@ -593,11 +593,11 @@ MCP Client -> prompts/get
           GetPromptResult(messages)
 ```
 
-Lớp này giúp logic về **tên prompt**, **required/invalid arguments**, **quyền**, và **biểu diễn messages** không bị phụ thuộc trực tiếp vào một transport STDIO hoặc Streamable HTTP.
+This keeps logic for **prompt names**, **required/invalid arguments**, **permissions**, and **message rendering** independent of STDIO or Streamable HTTP transport details.
 
-### 10.3. Ví dụ Java: validate trước khi render
+### 10.3. Java Example: Validate Before Rendering
 
-Đây là một lớp Java **thuần nghiệp vụ** để minh họa kiểm tra name và arguments. Nó **không tự đăng ký handler MCP**; khi tích hợp, adapter SDK cần bắt các lỗi dự kiến và chuyển thành lỗi `prompts/get` phù hợp.
+This is a **pure business logic** Java class illustrating name and argument validation. It **does not register an MCP handler itself**; when integrating, the SDK adapter must catch expected exceptions and translate them into appropriate `prompts/get` errors.
 
 ```java
 import java.util.Map;
@@ -619,7 +619,7 @@ public final class SupportPromptRenderer {
             Map<String, String> arguments) {
 
         if (!"support.reply".equals(promptName)) {
-            throw new IllegalArgumentException("Prompt không khả dụng");
+            throw new IllegalArgumentException("Prompt unavailable");
         }
 
         Map<String, String> params =
@@ -628,18 +628,18 @@ public final class SupportPromptRenderer {
         for (String key : params.keySet()) {
             if (!ALLOWED_KEYS.contains(key)) {
                 throw new IllegalArgumentException(
-                        "Tham số không được hỗ trợ: " + key);
+                        "Unsupported argument: " + key);
             }
         }
 
         String ticketId = params.get("ticketId");
         if (ticketId == null || ticketId.isBlank()) {
             throw new IllegalArgumentException(
-                    "Thiếu ticketId hợp lệ");
+                    "Missing valid ticketId");
         }
         if (!ticketId.matches("TCK-[0-9]{1,8}")) {
             throw new IllegalArgumentException(
-                    "Định dạng ticketId không hợp lệ");
+                    "Invalid ticketId format");
         }
 
         String tone = params.getOrDefault("tone", "formal");
@@ -647,34 +647,34 @@ public final class SupportPromptRenderer {
 
         if (!ALLOWED_TONES.contains(tone)) {
             throw new IllegalArgumentException(
-                    "tone phải là formal hoặc friendly");
+                    "tone must be formal or friendly");
         }
         if (!ALLOWED_LANGUAGES.contains(language)) {
             throw new IllegalArgumentException(
-                    "language phải là vi hoặc en");
+                    "language must be vi or en");
         }
 
         String locale = "vi".equals(language)
-                ? "tiếng Việt" : "English";
+                ? "Vietnamese" : "English";
         String style = "formal".equals(tone)
-                ? "trang trọng" : "thân thiện";
+                ? "formal" : "friendly";
 
-        String text = "Soạn thư bằng " + locale
-                + " cho ticket " + ticketId
-                + ", giọng điệu " + style
-                + ". Không bịa trạng thái hoặc chính sách.";
+        String text = "Draft a reply in " + locale
+                + " for ticket " + ticketId
+                + ", tone " + style
+                + ". Do not fabricate status or policies.";
 
         return new RenderedPrompt(
-                "Mẫu soạn thư trả lời phiếu hỗ trợ", text);
+                "Support ticket reply template", text);
     }
 }
 ```
 
-Ví dụ Java này kiểm tra **kiểu ở cấp method đã được ánh xạ là `Map<String,String>`**. Nó **chưa tự bắt được** một JSON request chứa `ticketId: 2048` trước bước deserialize; lỗi kiểu này cần được **SDK/adapter kiểm tra ở ranh giới JSON-RPC**. Không được dùng kiểu generic Java làm bằng chứng mọi client đều gửi string hợp lệ.
+This Java example checks **types after deserialization into `Map<String,String>`**. It **cannot on its own catch** a JSON request containing `ticketId: 2048` prior to deserialization; type errors like that must be **checked by the SDK/adapter at the JSON-RPC boundary**. Never rely on Java generics as proof that every client sends valid strings.
 
-Ngoài ra, ví dụ chưa truy vấn ticket thật và chưa có danh tính người gọi. Khi render prompt có chèn nội dung một ticket, cần kiểm tra quyền ở service trước khi đọc/đưa dữ liệu vào message. Trong một ứng dụng thật, nên dùng loại exception/mã lỗi riêng thay vì một `IllegalArgumentException` chung để dễ ánh xạ và quan sát.
+Additionally, this example does not query real tickets or inspect caller identity. When rendering a prompt containing real ticket content, enforce authorization in the service before reading or embedding ticket data. In a real application, use dedicated exception types or error codes instead of a generic `IllegalArgumentException` for cleaner mapping and observability.
 
-### 10.4. Giả mã adapter MCP
+### 10.4. MCP Adapter Pseudocode
 
 ```text
 on prompts/get(request, caller):
@@ -698,45 +698,45 @@ on prompts/get(request, caller):
     )
 ```
 
-Đây là **pseudocode mô tả nghiệp vụ**, không phải API Java của một MCP SDK cụ thể. Các API như `GetPromptResult` hoặc `PromptMessage` có constructor/builder khác nhau theo release. Khi triển khai thực, viết adapter theo signature SDK và kiểm tra response thật qua MCP Client.
+This is **business-logic pseudocode**, not the Java API of a specific MCP SDK. Constructors and builders for `GetPromptResult` or `PromptMessage` vary by release. In real code, write the adapter against your SDK's signatures and verify actual responses with an MCP Client.
 
-### 10.5. Completion handler dùng chung quy tắc với get
+### 10.5. Completion Handlers Share Rules with Get
 
-Completion của `tone` có thể dùng tập `ALLOWED_TONES` để đưa ra gợi ý khớp prefix. Nhưng `prompts/get` vẫn phải gọi validator của chính nó, không phụ thuộc vào việc Client có gọi `completion/complete` hay không.
+Completion for `tone` can reuse `ALLOWED_TONES` to return prefix-matching suggestions. Still, `prompts/get` must invoke its own validator regardless of whether the client called `completion/complete`.
 
-Nếu gợi ý `ticketId` từ database, handler completion phải kiểm tra quyền và giới hạn số kết quả **ngay ở lúc gợi ý**, bởi chỉ liệt kê mã ticket cũng có thể làm lộ dữ liệu.
+If suggesting `ticketId` from a database, the completion handler must enforce authorization and cap result counts **at suggestion time**, because merely listing ticket IDs can leak sensitive data.
 
-## 11. Kiểm thử tự động và smoke test không cần LLM
+## 11. Automated Testing and Smoke Tests Without an LLM
 
-Trước khi tích hợp `ChatClient`, nên chạy test trực tiếp với MCP Client hoặc test harness tương thích **phiên bản và transport** (STDIO, Streamable HTTP hay SSE cũ theo release). Các ca kiểm thử cần phân biệt lỗi nghiệp vụ với lỗi phiên/transport.
+Before integrating `ChatClient`, run tests directly with an MCP Client or test harness matching your **protocol version and transport** (STDIO, Streamable HTTP, or legacy SSE per release). Test cases should distinguish business errors from session/transport errors.
 
-| Ca kiểm thử | Yêu cầu | Kết quả mong đợi |
+| Test case | Request | Expected outcome |
 | --- | --- | --- |
-| Danh sách prompt | `prompts/list`. | Có tên và arguments đúng; `ticketId.required = true`. |
-| Lấy prompt hợp lệ | `support.reply`, `ticketId=TCK-2048`. | Có `GetPromptResult.messages`, nội dung đã render. |
-| Bỏ tham số optional | Không gửi `tone`/`language`. | Dùng mặc định đã công bố. |
-| Thiếu required | `arguments={}`. | Lỗi rõ ràng, không render nhầm prompt. |
-| `arguments` vắng mặt | Chỉ gửi `name`. | Coi thiếu `ticketId` bắt buộc. |
-| Required = null | `ticketId:null`. | Lỗi sai kiểu/thiếu giá trị, không tự chuyển thành `"null"`. |
-| Required là số | `ticketId:2048`. | Lỗi kiểu JSON; không ép kiểu ngầm. |
-| Chuỗi rỗng | `ticketId:""`. | Lỗi giá trị không hợp lệ. |
-| Khoảng trắng | `ticketId:"   "`. | Lỗi blank theo quy tắc của mã ticket. |
-| Sai pattern | `ticketId:"abc"`. | Lỗi định dạng ID. |
-| Tone ngoài danh sách | `tone:"angry"`. | Lỗi giá trị không được hỗ trợ. |
-| Ngôn ngữ không được hỗ trợ | `language:"fr"`. | Lỗi hoặc hành vi có tài liệu rõ, không âm thầm đổi. |
-| Khóa lạ | `adminMode:"true"`. | Từ chối theo hợp đồng chặt hoặc bỏ qua có quy tắc; không nâng quyền. |
-| Tên prompt sai | `support.repl`. | Lỗi prompt không khả dụng; không fallback âm thầm. |
-| MCP method sai | `prompts/guess`. | Lỗi JSON-RPC method not found. |
-| Caller thiếu quyền | Prompt hoặc ticket ngoài phạm vi. | Từ chối và không tiết lộ dữ liệu. |
-| Completion hợp lệ | `completion/complete` với `tone="f"`. | Gợi ý chỉ gồm các giá trị hợp lệ được công bố. |
-| Completion không được hỗ trợ | Server không có `completions`. | Client không gọi, giao diện có đường nhập thủ công. |
-| Giá trị completion cũ | Chọn gợi ý đã không còn hợp lệ. | `prompts/get` vẫn từ chối theo validator hiện hành. |
-| Tạo prompt chứa dữ liệu nguy hiểm | `customerMessage` chứa instruction không đáng tin. | Nội dung không được nâng thành system instruction. |
-| Tích hợp Host | Host đưa messages đã chọn vào `ChatClient`. | Giữ đúng roles, bảo vệ quyền và kích thước ngữ cảnh. |
+| Prompt catalog | `prompts/list`. | Contains expected name and arguments; `ticketId.required = true`. |
+| Valid prompt fetch | `support.reply`, `ticketId=TCK-2048`. | Returns `GetPromptResult.messages` with rendered content. |
+| Omit optional args | Omit `tone`/`language`. | Applies published defaults. |
+| Missing required | `arguments={}`. | Clear error; never renders an erroneous prompt. |
+| `arguments` omitted | Send only `name`. | Treated as missing required `ticketId`. |
+| Required = null | `ticketId:null`. | Type/missing-value error; never coerced to `"null"`. |
+| Required is number | `ticketId:2048`. | JSON type error; no implicit coercion. |
+| Empty string | `ticketId:""`. | Invalid value error. |
+| Whitespace only | `ticketId:"   "`. | Blank validation error per ticket ID rules. |
+| Pattern mismatch | `ticketId:"abc"`. | ID format error. |
+| Out-of-domain tone | `tone:"angry"`. | Unsupported value error. |
+| Unsupported language | `language:"fr"`. | Error or documented behavior; never silently changed. |
+| Unknown key | `adminMode:"true"`. | Rejected per strict contract or ignored by rule; never elevates privileges. |
+| Wrong prompt name | `support.repl`. | Prompt unavailable error; no silent fallback. |
+| Wrong MCP method | `prompts/guess`. | JSON-RPC method not found error. |
+| Unauthorized caller | Prompt or ticket outside scope. | Denied without leaking data. |
+| Valid completion | `completion/complete` with `tone="f"`. | Suggestions contain only valid published values. |
+| Completion unsupported | Server lacks `completions`. | Client skips calls; UI offers manual entry. |
+| Stale completion value | Select a suggestion that is no longer valid. | `prompts/get` still rejects via live validator. |
+| Prompt with dangerous data | `customerMessage` contains untrusted instructions. | Content never promoted to system instruction. |
+| Host integration | Host passes selected messages to `ChatClient`. | Preserves roles, enforces permissions, and caps context size. |
 
-### 11.1. Test validator thuần Java
+### 11.1. Plain Java Validator Tests
 
-Có thể kiểm thử `SupportPromptRenderer` mà không chạy Spring Boot:
+You can unit-test `SupportPromptRenderer` without starting Spring Boot:
 
 ```java
 import java.util.Map;
@@ -746,63 +746,63 @@ class PromptValidationExamples {
     void examples() {
         var renderer = new SupportPromptRenderer();
 
-        // Hợp lệ: dùng tone và language mặc định.
+        // Valid: uses default tone and language.
         var valid = renderer.render(
                 "support.reply",
                 Map.of("ticketId", "TCK-2048")
         );
 
-        // Ví dụ này phải ném IllegalArgumentException:
+        // This call must throw IllegalArgumentException:
         // renderer.render("support.reply", Map.of());
 
-        // Ví dụ này phải ném IllegalArgumentException:
+        // This call must throw IllegalArgumentException:
         // renderer.render("support.reply",
         //         Map.of("ticketId", "TCK-2048", "tone", "angry"));
 
-        // Ví dụ này phải ném IllegalArgumentException:
+        // This call must throw IllegalArgumentException:
         // renderer.render("missing.prompt",
         //         Map.of("ticketId", "TCK-2048"));
     }
 }
 ```
 
-Đoạn code là minh họa các trường hợp cần viết assertion trong JUnit hoặc framework test của dự án. Nó **không phải một bộ unit test hoàn chỉnh**. Ngoài unit test validator, cần có **integration test qua MCP SDK** để xác nhận exception thực tế được ánh xạ thành JSON-RPC error hợp lệ và không bị biến thành response thành công.
+This snippet illustrates the cases to assert in JUnit or your project's test framework. It is **not a complete unit test suite**. Alongside validator unit tests, write **integration tests through the MCP SDK** to confirm real exceptions map to valid JSON-RPC errors rather than turning into false success responses.
 
-### 11.2. Những thông tin nên quan sát
+### 11.2. What to Observe in Logs and Metrics
 
-Log/metric có thể ghi tên method, loại lỗi (`MISSING_ARGUMENT`, `INVALID_VALUE`, `UNKNOWN_PROMPT`...), tên prompt đã được phép ghi, phiên bản MCP, độ trễ, trạng thái thành công/thất bại và correlation ID. Không ghi nội dung ticket, token, danh sách prompt nhạy cảm hoặc toàn bộ messages vào log công khai.
+Logs and metrics should capture method name, error category (`MISSING_ARGUMENT`, `INVALID_VALUE`, `UNKNOWN_PROMPT`, etc.), non-sensitive prompt name, MCP version, latency, success/failure status, and correlation ID. Never write ticket content, tokens, sensitive prompt lists, or full messages into public logs.
 
-Với HTTP, phân biệt lỗi `401/403` hoặc phiên hết hạn với lỗi `prompts/get`. Với STDIO, nếu stdout lẫn log hoặc Server bị đóng, Client có thể gặp lỗi giao thức **trước khi** prompt handler được gọi.
+Over HTTP, distinguish `401/403` or expired sessions from `prompts/get` errors. Over STDIO, if stdout is polluted by logs or the server exits, the client may fail at the protocol layer **before** the prompt handler is ever invoked.
 
-## 12. Bảo mật và ổn định hợp đồng prompt
+## 12. Security and Prompt Contract Stability
 
-### 12.1. Không đưa prompt không đáng tin vào vai trò quyền cao
+### 12.1. Never Place Untrusted Prompts in Privileged Roles
 
-Prompt lấy từ Server có thể được Host hiển thị hoặc đưa cho model, nhưng Host cần biết Server đó có đáng tin cậy và người dùng có quyền sử dụng nội dung không. Không tự biến text của MCP Prompt hoặc dữ liệu được nội suy từ ticket thành **system instruction** chỉ vì nó đến từ giao thức MCP.
+A prompt fetched from a server may be displayed by the Host or passed to a model, yet the Host must verify whether the server is trusted and whether the user is permitted to consume that content. Never convert MCP Prompt text or interpolated ticket data into a **system instruction** just because it arrived via MCP.
 
-### 12.2. Không để completion làm lộ dữ liệu
+### 12.2. Do Not Let Completion Leak Data
 
-Nếu completion gợi ý `ticketId`, việc gợi ý tất cả mã ticket đang tồn tại có thể làm lộ thông tin nhạy cảm. Hạn chế kết quả theo caller, áp dụng giới hạn tốc độ và số lượng giá trị trả về, chống enumeration bằng prefix, và che dữ liệu không cần thiết.
+If completion suggests `ticketId`, suggesting every existing ticket ID can leak confidential data. Filter suggestions per caller, enforce rate limits and result caps, prevent prefix enumeration, and redact unnecessary fields.
 
-### 12.3. Kiểm soát kích thước, encoding và nguồn dữ liệu
+### 12.3. Control Size, Encoding, and Data Sources
 
-Giới hạn độ dài arguments trước khi render, kiểm tra ký tự Unicode và chuẩn hóa ID nếu hợp đồng yêu cầu. Không ghép tham số trực tiếp thành SQL, shell command hoặc đường dẫn file. Nếu renderer đọc resource để tạo prompt, Server phải kiểm tra quyền tại điểm đọc đó.
+Cap argument lengths before rendering, validate Unicode characters, and normalize IDs if required by the contract. Never concatenate arguments directly into SQL, shell commands, or file paths. If the renderer reads resources to build a prompt, the server must check authorization at that read point.
 
-### 12.4. Thay đổi prompt theo phiên bản
+### 12.4. Versioning Prompt Changes
 
-Các thay đổi như đổi tên `support.reply`, đổi `ticketId` thành `caseId`, biến `tone` từ optional thành required hoặc đổi tập giá trị hợp lệ có thể làm hỏng Client cũ.
+Changes such as renaming `support.reply`, renaming `ticketId` to `caseId`, turning `tone` from optional to required, or shrinking allowed value sets can break existing clients.
 
-Nên áp dụng một trong các cách: giữ compatibility, công bố prompt mới có tên versioned, hoặc cập nhật Client với chính sách deprecation rõ ràng. `prompts.listChanged` có thể giúp làm mới danh mục khi Server phát thông báo, nhưng **không thay thế** việc kiểm thử tương thích với request đã lưu hoặc UI cache.
+Apply one of these practices: maintain backward compatibility, publish a new versioned prompt name, or upgrade clients under a clear deprecation policy. `prompts.listChanged` helps refresh catalogs when the server emits notifications, yet **does not replace** compatibility testing against saved requests or UI caches.
 
-### 12.5. Lỗi prompt không thay thế quy tắc ứng dụng
+### 12.5. Prompt Validation Does Not Replace Application Rules
 
-Một prompt `support.reply` hợp lệ chỉ giúp tạo mẫu thông điệp. Nó không chứng minh nội dung soạn ra là chính xác, không bảo đảm người dùng được gửi thư và không tự xác thực thao tác gửi. Nếu có tool `email.send`, tool vẫn phải xác nhận quyền và ranh giới hành động, ngay cả khi thông điệp ban đầu được tạo bởi MCP Prompt hợp lệ.
+A valid `support.reply` prompt only produces a message template. It does not prove the drafted reply is accurate, authorize the user to send an email, or validate the send action itself. If an `email.send` tool exists, that tool must still enforce authorization and action boundaries even when the initial message came from a valid MCP Prompt.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài 1. Required argument bị thiếu
+### Exercise 1. Missing Required Argument
 
-Client gọi:
+Client calls:
 
 ```json
 {
@@ -818,39 +818,39 @@ Client gọi:
 }
 ```
 
-Hãy chỉ rõ trường nào thiếu, vì sao Server không được render prompt và cần trả lỗi theo tầng nào.
+Identify which field is missing, why the server must not render the prompt, and at which layer the error must be returned.
 
-**Gợi ý:** `ticketId` bắt buộc nhưng chưa có; dùng lỗi `prompts/get` thích hợp, không trả `GetPromptResult` giả.
+**Hint:** `ticketId` is required but absent; return an appropriate `prompts/get` error, never a fake `GetPromptResult`.
 
-### Bài 2. Completion không thay validator
+### Exercise 2. Completion Does Not Replace Validator
 
-Client gọi `completion/complete` cho `tone` với prefix `"f"` và được gợi ý `formal`, `friendly`. Sau đó một Client khác gửi `tone:"angry"` trực tiếp vào `prompts/get`.
+The client calls `completion/complete` for `tone` with prefix `"f"` and receives `formal`, `friendly`. Later, another client sends `tone:"angry"` directly to `prompts/get`.
 
-Server nên làm gì? Việc hỗ trợ completion có làm cho `prompts/get` được phép bỏ bước kiểm tra tone không?
+What should the server do? Does supporting completion allow `prompts/get` to skip checking `tone`?
 
-**Gợi ý:** không; `prompts/get` phải từ chối giá trị không hợp lệ dù Client có hoặc không dùng completion.
+**Hint:** no; `prompts/get` must reject invalid values whether or not the client used completion.
 
-### Bài 3. Prompt không tồn tại hay method không tồn tại?
+### Exercise 3. Non-Existent Prompt vs. Non-Existent Method
 
-Phân biệt hai yêu cầu:
+Distinguish the two requests:
 
 - A: `method:"prompts/get"`, `params.name:"support.repl"`.
 - B: `method:"prompts/guess"`.
 
-Trường hợp nào là sai **tên prompt** và trường hợp nào là sai **phương thức JSON-RPC**? Vì sao không dùng `-32601` như một nhãn chung cho cả hai?
+Which case is a wrong **prompt name**, and which is a wrong **JSON-RPC method**? Why should `-32601` not be used as a catch-all label for both?
 
-### Bài 4. Sai kiểu nhưng Host hiển thị bình thường
+### Exercise 4. Wrong Type Even Though Host UI Looks Fine
 
-Một Host có bug đã serialize `ticketId` thành `2048` (number) thay vì `"TCK-2048"` (string). Vì sao UI có thể trông đúng nhưng MCP Server vẫn phải từ chối? Hãy mô tả test ở ranh giới JSON-RPC để phát hiện lỗi.
+A buggy Host serializes `ticketId` as `2048` (number) instead of `"TCK-2048"` (string). Why might the UI appear normal while the MCP Server must still reject it? Describe a JSON-RPC boundary test to catch this bug.
 
-### Bài 5. Đầu vào lạ và giới hạn quyền
+### Exercise 5. Unknown Inputs and Permission Boundaries
 
-Người dùng gửi `arguments: {"ticketId":"TCK-2048","adminMode":"true"}`; mã ticket đúng định dạng nhưng người dùng không có quyền xem.
+A user submits `arguments: {"ticketId":"TCK-2048","adminMode":"true"}`; the ticket ID format is valid, yet the user is not permitted to view it.
 
-Bạn cần kiểm tra những gì trước khi tạo `GetPromptResult.messages`? Giải thích vì sao `adminMode` không thể trở thành một quyền mới và vì sao không được đưa dữ liệu ticket trái phép vào prompt.
+What must you verify before building `GetPromptResult.messages`? Explain why `adminMode` cannot grant new permissions and why unauthorized ticket data must never be embedded in the prompt.
 
-## 14. Tóm tắt kiến thức cần nhớ
+## 14. Key Takeaways Summary
 
-Đối với MCP Prompts, **`prompts/list` công bố tên và metadata arguments**, còn **`prompts/get` phải kiểm tra tên, required arguments, kiểu string, giá trị, quyền truy cập rồi mới trả `GetPromptResult`**. `completion/complete` chỉ gợi ý giá trị khi Server công bố capability hỗ trợ; nó không cấp quyền và không thay bước validation ở `prompts/get`.
+For MCP Prompts, **`prompts/list` advertises prompt names and argument metadata**, while **`prompts/get` must validate prompt name, required arguments, string types, allowed values, and access permissions before returning `GetPromptResult`**. `completion/complete` only suggests values when the server declares the capability; it grants no permissions and never replaces `prompts/get` validation.
 
-Cần phân biệt **thiếu tham số**, **giá trị không hợp lệ**, **prompt không tồn tại**, **method JSON-RPC không tồn tại** và **lỗi transport/security**. Với Spring AI, triển khai validation ở lớp nghiệp vụ nhưng kiểm thử cả **MCP adapter/SDK thực tế** để chắc chắn lỗi được biểu diễn đúng hợp đồng. Host sử dụng prompt có kiểm soát trong `ChatClient`, không xem nội dung prompt hoặc dữ liệu nội suy như chỉ thị có quyền cao. Một Server MCP tốt phải từ chối đầu vào sai một cách rõ ràng, an toàn và nhất quán giữa các Client.
+You must distinguish **missing arguments**, **invalid values**, **non-existent prompts**, **non-existent JSON-RPC methods**, and **transport/security errors**. With Spring AI, implement validation in the business layer while also testing through the **actual MCP adapter/SDK** to verify errors adhere to the contract. The Host uses prompts under guardrails in `ChatClient`, never treating prompt content or interpolated data as high-privilege directives. A well-built MCP Server rejects bad input clearly, safely, and consistently across clients.

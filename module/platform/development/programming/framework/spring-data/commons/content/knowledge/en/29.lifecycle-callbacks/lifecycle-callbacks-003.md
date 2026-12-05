@@ -1,88 +1,88 @@
-# Chọn callback trước/sau chuyển đổi hoặc lưu theo store
+# Choosing Before/After Conversion or Save Callbacks by Store
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-Trong chương **Vòng đời và callback** của module **Spring Data Commons**, bài này giải quyết việc chọn đúng checkpoint để kiểm tra hoặc thay đổi dữ liệu trong quá trình đọc và ghi.
+In the **Lifecycle and Callbacks** chapter of the **Spring Data Commons** module, this lesson covers choosing the right checkpoint to inspect or modify data during reads and writes.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt thay đổi entity trước chuyển đổi với thay đổi biểu diễn lưu trữ trước khi ghi.
-- Nhận diện `AfterConvert` trong luồng đọc và `AfterSave` trong luồng ghi.
-- Chọn interface và chữ ký phương thức đúng với MongoDB, JDBC hoặc R2DBC.
-- Giữ đúng hợp đồng trả về entity, thứ tự callback và kiểu đồng bộ/reactive.
-- Kiểm tra dữ liệu thực sự được lưu thay vì chỉ quan sát đối tượng trong bộ nhớ.
+- Distinguish modifying an entity before conversion from modifying the storage representation before writing.
+- Recognize `AfterConvert` in the read flow and `AfterSave` in the write flow.
+- Choose the right interface and method signature for MongoDB, JDBC, or R2DBC.
+- Maintain proper entity return contracts, callback ordering, and synchronous/reactive styles.
+- Verify the data actually persisted rather than only observing objects in memory.
 
-Entity callbacks là cơ chế dùng chung về mô hình mở rộng, nhưng các interface cụ thể và tham số bổ sung do module store cung cấp. Không có một chữ ký `BeforeSaveCallback` duy nhất dùng thay thế cho mọi kho dữ liệu.
+Entity callbacks share a common extension model, but concrete interfaces and additional parameters are provided by store modules. There is no single `BeforeSaveCallback` signature that substitutes across all data stores.
 
-## 2. Chọn checkpoint theo hai chiều xử lý
+## 2. Choosing Checkpoints Along Two Processing Directions
 
-### 2.1. Luồng ghi
+### 2.1. Write Flow
 
-Một sơ đồ khái niệm thường hữu ích:
+A conceptual diagram is often helpful:
 
 ```text
-Entity từ ứng dụng
+Entity from application
     -> BeforeConvert
-    -> chuyển thành biểu diễn ghi của store
+    -> convert to store write representation
     -> BeforeSave
-    -> thực hiện thao tác ghi
+    -> perform write operation
     -> AfterSave
-    -> entity kết quả trả về ứng dụng
+    -> resulting entity returned to application
 ```
 
-Biểu diễn ghi có thể là `Document` của MongoDB, `OutboundRow` của R2DBC hoặc kế hoạch thay đổi aggregate của JDBC.
+The write representation may be MongoDB's `Document`, R2DBC's `OutboundRow`, or JDBC's aggregate change plan.
 
-Sơ đồ chỉ mô tả các checkpoint đang được bàn đến. Việc xác định entity mới, sinh định danh, xử lý version và transaction còn có chi tiết riêng theo store.
+This diagram only illustrates the checkpoints under discussion. Determining new entities, generating identifiers, handling versions, and transactions also have store-specific details.
 
-### 2.2. Luồng đọc
+### 2.2. Read Flow
 
 ```text
-Dữ liệu được đọc từ store
-    -> chuyển thành domain object
+Data read from store
+    -> convert to domain object
     -> AfterConvert
-    -> entity kết quả trả về ứng dụng
+    -> resulting entity returned to application
 ```
 
-**AfterConvert thuộc luồng đọc trong những store được minh họa ở bài này.** Nó không phải bước mặc định nằm giữa `BeforeConvert` và `BeforeSave` của luồng ghi.
+**AfterConvert belongs to the read flow in the stores illustrated in this lesson.** It is not a default step sitting between `BeforeConvert` and `BeforeSave` in the write flow.
 
-Ví dụ, MongoDB định nghĩa `AfterConvertCallback` là callback sau khi domain object được materialize từ `Document` khi đọc kết quả. Xem [MongoDB AfterConvertCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/AfterConvertCallback.html).
+For example, MongoDB defines `AfterConvertCallback` as the callback after a domain object is materialized from a `Document` when reading results. See [MongoDB AfterConvertCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/AfterConvertCallback.html).
 
-### 2.3. Bảng chọn nhanh
+### 2.3. Quick Selection Table
 
-| Nhu cầu | Điểm nên xem xét | Lý do |
+| Need | Point to Consider | Reason |
 | --- | --- | --- |
-| Chuẩn hóa thuộc tính domain để giá trị mới được mapper ghi ra | BeforeConvert | Mapper chưa tạo biểu diễn lưu trữ |
-| Kiểm tra entity trước khi tạo dữ liệu ghi | BeforeConvert hoặc checkpoint kiểm tra được store hỗ trợ | Có thể từ chối sớm trước thao tác ghi |
-| Điều chỉnh trực tiếp Document hoặc OutboundRow sắp gửi đi | BeforeSave của store tương ứng | Biểu diễn ghi đã được tạo và được callback cung cấp |
-| Xử lý entity kết quả sau thao tác ghi | AfterSave | Thao tác ghi của checkpoint đã hoàn tất |
-| Bổ sung trạng thái tạm sau khi đọc và dựng entity | AfterConvert | Domain object đã được materialize |
-| Thực hiện công việc chỉ khi transaction đã commit | Cơ chế gắn với transaction | AfterSave không tự cung cấp ngữ nghĩa after-commit |
+| Normalize domain properties so the mapper writes the new values | BeforeConvert | The mapper has not yet created the storage representation |
+| Validate entity before building write data | BeforeConvert or a store-supported validation checkpoint | Can reject early before the write operation |
+| Directly adjust the Document or OutboundRow about to be sent | Store-specific BeforeSave | The write representation has been created and supplied to the callback |
+| Process the resulting entity after the write operation | AfterSave | The checkpoint's write operation has completed |
+| Populate transient state after reading and constructing the entity | AfterConvert | The domain object has been materialized |
+| Perform work only when the transaction has committed | Transaction-bound mechanism | AfterSave does not itself provide after-commit semantics |
 
-Nếu chỉ cần chuyển đổi một kiểu Java thành kiểu lưu trữ, custom converter có thể là điểm mở rộng phù hợp hơn. Callback biểu diễn một thời điểm trong vòng đời; converter biểu diễn quy tắc chuyển đổi giữa các kiểu.
+If you only need to convert one Java type into a storage type, a custom converter may be a more suitable extension point. A callback represents a point in the lifecycle; a converter represents a conversion rule between types.
 
-## 3. Những khác biệt theo store cần biết trước khi viết mã
+## 3. Store-Specific Differences to Know Before Coding
 
 | Store | BeforeConvert | BeforeSave | AfterConvert |
 | --- | --- | --- | --- |
-| MongoDB | Nhận entity và tên collection | Nhận entity, Document và tên collection | Nhận entity đã đọc, Document nguồn và tên collection |
-| JDBC | Làm việc với aggregate root trước khi tạo aggregate change | Làm việc với aggregate và kế hoạch thay đổi theo API JDBC | Sau khi dựng aggregate từ kết quả truy vấn |
-| R2DBC | Nhận entity và SqlIdentifier của bảng, trả Publisher | Nhận thêm OutboundRow, trả Publisher | Sau khi đọc entity, trả Publisher |
+| MongoDB | Receives entity and collection name | Receives entity, Document, and collection name | Receives loaded entity, source Document, and collection name |
+| JDBC | Works with aggregate root before creating aggregate change | Works with aggregate and change plan per JDBC API | After constructing aggregate from query results |
+| R2DBC | Receives entity and table SqlIdentifier, returns Publisher | Additionally receives OutboundRow, returns Publisher | After reading entity, returns Publisher |
 
-Đây là bảng định hướng, không phải khai báo interface để copy nguyên trạng. Khi triển khai, cần kiểm tra đầy đủ package, kiểu trả về và chữ ký trong phiên bản của dự án.
+This is a reference guide, not interface declarations to copy verbatim. When implementing, verify full packages, return types, and signatures in your project's version.
 
-Một lớp có tên ngắn `BeforeConvertCallback` trong JDBC khác lớp cùng tên của R2DBC. Với MongoDB, callback reactive còn sử dụng các interface mang tên như `ReactiveBeforeConvertCallback`.
+A class with the short name `BeforeConvertCallback` in JDBC differs from the identically named class in R2DBC. In MongoDB, reactive callbacks also use interfaces named such as `ReactiveBeforeConvertCallback`.
 
-Một ứng dụng dùng nhiều store phải đăng ký đúng callback cho từng hạ tầng. Việc dùng chung repository abstraction không tự khiến callback MongoDB chạy cho repository JDBC.
+An application using multiple stores must register the proper callbacks for each infrastructure. Sharing the repository abstraction does not automatically make a MongoDB callback run for a JDBC repository.
 
-## 4. MongoDB: thay đổi entity ở BeforeConvert
+## 4. MongoDB: Modifying the Entity at BeforeConvert
 
-### 4.1. Model minh họa
+### 4.1. Sample Model
 
-Giả sử ứng dụng quản lý khách hàng:
+Suppose an application manages customers:
 
-- `displayName` là dữ liệu cần lưu.
-- `displayLabel` chỉ dùng tạm sau khi đọc.
-- `id` do hạ tầng lưu trữ quản lý theo cấu hình của ứng dụng.
+- `displayName` is data to be persisted.
+- `displayLabel` is only used transiently after reading.
+- `id` is managed by the storage infrastructure according to application configuration.
 
 ```java
 package com.example.lifecycle.mongo;
@@ -131,11 +131,11 @@ public class Customer {
 }
 ```
 
-`@Transient` ở đây là annotation của Spring Data, dùng để loại trường khỏi persistence mapping. Nó không đồng nghĩa với một callback và không tự tính giá trị cho trường.
+`@Transient` here is Spring Data's annotation used to exclude a field from persistence mapping. It is not synonymous with a callback and does not automatically compute a value for the field.
 
-Ví dụ giả định ứng dụng đã cấu hình MongoDB và component scanning cho package tương ứng. Những lớp dưới đây là các lớp riêng trong cùng package.
+The example assumes the application has configured MongoDB and component scanning for the corresponding package. The classes below are separate classes in the same package.
 
-### 4.2. Chuẩn hóa trước khi mapper tạo Document
+### 4.2. Normalizing Before the Mapper Builds the Document
 
 ```java
 package com.example.lifecycle.mongo;
@@ -166,32 +166,32 @@ public class NormalizeCustomerName
 }
 ```
 
-Nếu đầu vào là `"  An  "`, callback trả entity có `displayName="An"`. Sau đó mapper mới tạo `Document`, nên giá trị được ánh xạ ra cũng là `"An"`.
+If the input is `"  An  "`, the callback returns an entity with `displayName="An"`. Only afterward does the mapper create the `Document`, so the mapped value is also `"An"`.
 
-Điểm cần giữ là **thay đổi xảy ra trước chuyển đổi**. Việc trả entity là một phần của hợp đồng callback, không phải chi tiết có thể bỏ qua.
+The key takeaway is that **the modification happens before conversion**. Returning the entity is part of the callback contract, not an optional detail.
 
-Ví dụ dùng entity mutable để nhìn rõ luồng dữ liệu. Với immutable entity, callback có thể trả một instance mới; chuỗi xử lý phải sử dụng instance được trả về.
+The example uses a mutable entity to make the data flow clear. With an immutable entity, the callback can return a new instance; the processing chain must use the returned instance.
 
-Giá trị `@Order(200)` chỉ minh họa cách khai báo thứ tự. Không nên sao chép con số này như một quy tắc chung cho mọi ứng dụng hoặc mọi callback auditing.
+The `@Order(200)` value only illustrates how to declare ordering. Do not copy this number as a general rule for every application or every auditing callback.
 
-## 5. MongoDB: thay đổi Document ở BeforeSave
+## 5. MongoDB: Modifying the Document at BeforeSave
 
-### 5.1. Vì sao sửa entity tại đây có thể quá muộn?
+### 5.1. Why Modifying the Entity Here May Be Too Late
 
-Ở MongoDB, `BeforeSaveCallback` được gọi sau khi entity đã được chuyển thành `Document`.
+In MongoDB, `BeforeSaveCallback` is invoked after the entity has already been converted into a `Document`.
 
-Nếu chỉ làm việc sau:
+If you only do the following:
 
 ```text
-entity.displayName = "Tên mới"
+entity.displayName = "New name"
 return entity
 ```
 
-tại checkpoint này, không được suy ra rằng `Document` đang chờ ghi cũng tự cập nhật theo.
+at this checkpoint, you must not assume that the `Document` waiting to be written also updates automatically.
 
-API MongoDB nêu rõ: thay đổi persistent field trên domain object ở `BeforeSave` không được dùng để ghi thay cho dữ liệu đã chuyển đổi; muốn sửa dữ liệu ghi tại đây cần sửa `Document`. Xem [MongoDB BeforeSaveCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/BeforeSaveCallback.html).
+The MongoDB API explicitly states that modifying persistent fields on the domain object in `BeforeSave` is not used to overwrite already-converted data; to modify write data here, you must modify the `Document`. See [MongoDB BeforeSaveCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/BeforeSaveCallback.html).
 
-### 5.2. Ví dụ bổ sung metadata của biểu diễn lưu trữ
+### 5.2. Example Adding Storage Representation Metadata
 
 ```java
 package com.example.lifecycle.mongo;
@@ -216,9 +216,9 @@ public class AddWriteFormatVersion
 }
 ```
 
-Callback này điều chỉnh `Document` chuẩn bị được ghi. `writeFormatVersion` là metadata lưu trữ trong ví dụ, không phải thuộc tính của lớp `Customer`.
+This callback adjusts the `Document` about to be written. `writeFormatVersion` is storage metadata in the example, not a property on the `Customer` class.
 
-Phần dữ liệu mong đợi trong document:
+Expected data portion in the document:
 
 ```json
 {
@@ -227,19 +227,19 @@ Phần dữ liệu mong đợi trong document:
 }
 ```
 
-Document thực tế còn có định danh và có thể có metadata khác do cấu hình mapper cung cấp.
+The actual document also has an identifier and may have other metadata supplied by mapper configuration.
 
-Khi chọn cách chỉnh dữ liệu thô, cần giữ hợp đồng giữa schema lưu trữ và model. Nếu đó là thuộc tính nghiệp vụ mà ứng dụng thường xuyên đọc hoặc truy vấn, việc biểu diễn nó rõ ràng trong domain mapping có thể phù hợp hơn.
+When choosing to edit raw data, maintain the contract between the storage schema and the model. If it is a business property that the application frequently reads or queries, representing it explicitly in domain mapping may be more appropriate.
 
-### 5.3. Không dùng AfterSave để sửa lại dữ liệu vừa ghi
+### 5.3. Do Not Use AfterSave to Rewrite Just-Persisted Data
 
-`AfterSave` xảy ra sau thao tác ghi của checkpoint. Việc đổi một field của entity hoặc sửa đối tượng document lúc này không tự tạo một thao tác ghi mới.
+`AfterSave` occurs after the checkpoint's write operation. Changing an entity field or editing the document object at this point does not automatically create a new write operation.
 
-Nếu mục tiêu là làm thay đổi bản ghi của lần lưu hiện tại, hãy chọn checkpoint trước khi dữ liệu được gửi đi. Gọi `save` lại từ chính callback của `save` còn có thể gây lặp callback và khó kiểm soát vòng đời.
+If the goal is to alter the record for the current save, choose a checkpoint before data is sent. Calling `save` again from inside a `save` callback can also cause callback loops and make the lifecycle hard to control.
 
-## 6. AfterConvert: bổ sung dữ liệu sau khi đọc
+## 6. AfterConvert: Enriching Data After Reading
 
-Với model ở mục 4, có thể bổ sung `displayLabel` sau khi MongoDB đã dựng entity:
+With the model in section 4, `displayLabel` can be populated after MongoDB has constructed the entity:
 
 ```java
 package com.example.lifecycle.mongo;
@@ -261,26 +261,26 @@ public class PopulateCustomerDisplayLabel
         String name = entity.getDisplayName();
 
         entity.setDisplayLabel(
-                name == null ? "(chưa có tên)" : name);
+                name == null ? "(no name)" : name);
 
         return entity;
     }
 }
 ```
 
-Checkpoint này phù hợp khi cần trạng thái domain tạm sau khi materialize. Với một giá trị hiển thị đơn giản, getter tính toán hoặc projection cũng có thể đáp ứng nhu cầu mà không cần callback; hãy chọn theo cách dữ liệu được sử dụng.
+This checkpoint is suitable when transient domain state is needed after materialization. For a simple display value, a computed getter or projection can also satisfy the requirement without a callback; choose based on how the data is used.
 
-Điều cần phân biệt:
+Things to distinguish:
 
-- Callback đã thay đổi object trả về từ lần đọc.
-- Callback không tự cập nhật document trong database.
-- `displayLabel` tiếp tục không được mapper lưu vì nó có `@Transient`.
+- The callback modified the object returned by the read operation.
+- The callback does not automatically update the document in the database.
+- `displayLabel` continues not to be persisted by the mapper because it has `@Transient`.
 
-Nếu sửa một persistent field trong `AfterConvert`, thay đổi đó có thể được ghi ở một lần `save` tường minh sau này. Vì vậy, không nên dùng callback đọc để âm thầm sửa dữ liệu lâu dài nếu ứng dụng chưa có chính sách rõ ràng.
+If you modify a persistent field in `AfterConvert`, that change might be persisted during a later explicit `save`. Therefore, do not use read callbacks to silently alter durable data unless the application has a clear policy.
 
-### 6.1. Đối chiếu hành vi của ba callback
+### 6.1. Contrasting the Behavior of the Three Callbacks
 
-Repository minh họa:
+Sample repository:
 
 ```java
 package com.example.lifecycle.mongo;
@@ -292,7 +292,7 @@ public interface CustomerRepository
 }
 ```
 
-Luồng sử dụng:
+Usage flow:
 
 ```java
 Customer saved = repository.save(new Customer("  An  "));
@@ -301,57 +301,57 @@ Customer loaded = repository.findById(saved.getId())
         .orElseThrow();
 ```
 
-Các điểm nên quan sát:
+Points to observe:
 
-| Quan sát | Kết quả mong đợi | Callback hoặc mapping liên quan |
+| Observation | Expected Outcome | Related Callback or Mapping |
 | --- | --- | --- |
-| displayName trong document thô | `An` | BeforeConvert chuẩn hóa trước mapping |
-| writeFormatVersion trong document thô | `1` | BeforeSave sửa Document |
-| displayLabel trong document thô | Không có | @Transient loại khỏi mapping |
-| displayLabel của loaded | `An` | AfterConvert của luồng đọc |
-| AfterConvert chỉ vì vừa gọi save | Không giả định có lần đọc ngầm | Save và đọc là hai luồng riêng |
+| displayName in raw document | `An` | BeforeConvert normalizes before mapping |
+| writeFormatVersion in raw document | `1` | BeforeSave modifies Document |
+| displayLabel in raw document | Absent | @Transient excludes from mapping |
+| displayLabel on loaded | `An` | AfterConvert on the read path |
+| AfterConvert merely from calling save | Do not assume an implicit read | Save and read are two separate paths |
 
-Không chỉ kiểm tra giá trị trên `saved` rồi kết luận dữ liệu đã được lưu đúng. Cần quan sát document thô và đọc lại qua đường mapping.
+Do not inspect only the values on `saved` and conclude data was persisted properly. Inspect the raw document and reload through the mapping path.
 
-## 7. JDBC: lưu ý kế hoạch ghi và thời điểm xác định entity mới
+## 7. JDBC: Notes on the Write Plan and When New Entities Are Determined
 
-Trong Spring Data JDBC, luồng lưu aggregate có các quyết định quan trọng:
+In Spring Data JDBC, the aggregate save flow includes critical decisions:
 
 ```text
-Xác định aggregate mới hay đã tồn tại
+Determine whether aggregate is new or existing
     -> BeforeConvert
-    -> tạo aggregate change và quyết định liên quan đến giá trị ghi
+    -> create aggregate change and decisions regarding write values
     -> BeforeSave
-    -> thực thi SQL
+    -> execute SQL
     -> AfterSave
 ```
 
-Tài liệu JDBC mô tả `BeforeConvert` là điểm phù hợp khi muốn gán id bằng chương trình. Việc xác định aggregate mới hay cũ đã xảy ra trước checkpoint đó; quyết định về id được gửi xuống database được hình thành khi chuyển aggregate thành kế hoạch ghi. Không dùng `BeforeSave` để tạo id cho aggregate mới. Xem [JDBC Lifecycle Events và EntityCallbacks](https://docs.spring.io/spring-data/relational/reference/jdbc/events.html).
+The JDBC documentation describes `BeforeConvert` as the appropriate point when programmatically assigning an ID. Determining whether an aggregate is new or existing already happened before that checkpoint; the decision on the ID sent to the database is formed when converting the aggregate into a write plan. Do not use `BeforeSave` to generate an ID for a new aggregate. See [JDBC Lifecycle Events and EntityCallbacks](https://docs.spring.io/spring-data/relational/reference/jdbc/events.html).
 
-Hệ quả khi chọn callback:
+Implications when choosing callbacks:
 
-- Nếu cần gán giá trị domain trước khi kế hoạch ghi được tạo, xem xét `BeforeConvert`.
-- Không dùng quy tắc của MongoDB rằng mọi thay đổi entity ở `BeforeSave` đều giống hệt nhau cho JDBC.
-- Cần xem hợp đồng của aggregate change và API cụ thể trước khi thay đổi kế hoạch ghi.
-- Không gán id rồi tự suy ra thao tác insert/update sẽ được chọn lại theo id mới.
+- If you need to assign domain values before the write plan is created, consider `BeforeConvert`.
+- Do not apply MongoDB's rule by assuming all entity changes in `BeforeSave` behave identically in JDBC.
+- Inspect the aggregate change contract and specific API before altering the write plan.
+- Do not assign an ID and assume insert/update will be re-selected based on the new ID.
 
-Sinh id bằng ứng dụng còn phải phù hợp với chiến lược nhận diện entity mới và schema của store. Callback là nơi thực hiện một bước đã thiết kế, không tự giải quyết toàn bộ hợp đồng định danh.
+Application-generated IDs must also align with the new-entity detection strategy and the store schema. A callback is where a designed step executes, not a substitute for the entire identity contract.
 
-Spring Data JDBC phát callbacks cho aggregate root trong các đường xử lý được hỗ trợ. Không mặc định mỗi object con của aggregate nhận một callback độc lập. Nếu cần xử lý dữ liệu bên trong aggregate, có thể thực hiện từ callback của root với phạm vi rõ ràng.
+Spring Data JDBC dispatches callbacks for the aggregate root along supported paths. Do not assume each child object of an aggregate receives an independent callback. If data inside the aggregate needs processing, it can be done from the root callback with an explicit scope.
 
-## 8. R2DBC: cùng checkpoint nhưng hợp đồng reactive
+## 8. R2DBC: Same Checkpoints, Reactive Contract
 
-### 8.1. Tên interface và kiểu trả về
+### 8.1. Interface Name and Return Type
 
-Trong R2DBC, `BeforeConvertCallback` nằm trong package:
+In R2DBC, `BeforeConvertCallback` lives in package:
 
 ```text
 org.springframework.data.r2dbc.mapping.event
 ```
 
-và phương thức trả `Publisher<T>`. Việc tên interface không có tiền tố `Reactive` không làm nó trở thành callback đồng bộ.
+and its method returns `Publisher<T>`. Not having a `Reactive` prefix in the interface name does not make it a synchronous callback.
 
-Một model riêng cho ví dụ R2DBC:
+A separate model for the R2DBC example:
 
 ```java
 package com.example.lifecycle.r2dbc;
@@ -401,162 +401,162 @@ public class NormalizeSqlCustomerName
 }
 ```
 
-Ví dụ dùng Java 17 trở lên cho record và giả định ứng dụng đã cấu hình store, schema cùng component scanning tương ứng.
+The example uses Java 17 or newer for records and assumes the application has configured the store, schema, and corresponding component scanning.
 
-Callback trả publisher phát ra entity mới. Không gọi `subscribe()` bên trong callback để chạy một nhánh riêng, và không gọi `block()` để ép pipeline thành đồng bộ.
+The callback returns a publisher emitting the new entity. Do not call `subscribe()` inside the callback to run a separate branch, and do not call `block()` to force the pipeline synchronous.
 
-Nếu không thay đổi entity, cần trả publisher phát entity đó, chẳng hạn `Mono.just(entity)`. Không dùng publisher rỗng chỉ để diễn đạt “không sửa gì”.
+If the entity is unchanged, return a publisher emitting that entity, such as `Mono.just(entity)`. Do not use an empty publisher merely to express "no changes".
 
-Chữ ký và hợp đồng của checkpoint được mô tả tại [R2DBC BeforeConvertCallback](https://docs.spring.io/spring-data/r2dbc/docs/current/api/org/springframework/data/r2dbc/mapping/event/BeforeConvertCallback.html).
+The signature and contract of the checkpoint are described at [R2DBC BeforeConvertCallback](https://docs.spring.io/spring-data/r2dbc/docs/current/api/org/springframework/data/r2dbc/mapping/event/BeforeConvertCallback.html).
 
-### 8.2. BeforeSave của R2DBC làm việc với OutboundRow
+### 8.2. R2DBC BeforeSave Works with OutboundRow
 
-Trước khi lưu, R2DBC có thể cung cấp `OutboundRow` đã được tạo từ entity. Nếu nhu cầu là điều chỉnh giá trị cột ở biểu diễn chuẩn bị ghi, đây là dữ liệu cần xem xét tại `BeforeSave`.
+Before saving, R2DBC can provide the `OutboundRow` created from the entity. If the need is to adjust column values in the representation about to be written, that is the data to inspect at `BeforeSave`.
 
-Để thay đổi domain field trước mapping, ví dụ chuẩn hóa tên ở trên vẫn chọn `BeforeConvert`.
+To modify domain fields before mapping, the name-normalization example above still chooses `BeforeConvert`.
 
-Bảng callback của module phân biệt:
+The module's callback list distinguishes:
 
-- `BeforeConvert`: trước chuyển domain object thành `OutboundRow`.
-- `BeforeSave`: trước lưu, có thể thay đổi `OutboundRow`.
-- `AfterSave`: sau lưu, có thể điều chỉnh domain object được trả về.
-- `AfterConvert`: sau khi domain object được đọc từ row.
+- `BeforeConvert`: before converting the domain object to an `OutboundRow`.
+- `BeforeSave`: before saving, can modify the `OutboundRow`.
+- `AfterSave`: after saving, can adjust the returned domain object.
+- `AfterConvert`: after the domain object is read from a row.
 
-Xem [R2DBC EntityCallbacks](https://docs.spring.io/spring-data/relational/reference/r2dbc/entity-callbacks.html).
+See [R2DBC EntityCallbacks](https://docs.spring.io/spring-data/relational/reference/r2dbc/entity-callbacks.html).
 
-### 8.3. Callback phải tham gia cùng pipeline
+### 8.3. Callbacks Must Participate in the Same Pipeline
 
-Với luồng reactive, dữ liệu do callback tạo phải được pipeline tiếp tục sử dụng. Nếu tự tách một subscription để chuẩn hóa hoặc kiểm tra dữ liệu, thao tác ghi có thể chạy trước khi nhánh đó hoàn tất.
+In reactive flows, data produced by a callback must continue being used by the pipeline. If you split off a separate subscription to normalize or validate data, the write operation can run before that branch finishes.
 
-Tương tự, callback đồng bộ của MongoDB không thay thế cho callback của `ReactiveMongoTemplate`. API đồng bộ và API reactive sử dụng các tập callback tương ứng.
+Similarly, synchronous MongoDB callbacks do not substitute for `ReactiveMongoTemplate` callbacks. Synchronous and reactive APIs use their respective callback sets.
 
-## 9. Đăng ký, thứ tự và phạm vi callback
+## 9. Callback Registration, Ordering, and Scope
 
-### 9.1. Đăng ký tại đúng ApplicationContext
+### 9.1. Registering in the Right ApplicationContext
 
-Các callback ở ví dụ được khai báo bằng `@Component`. Cần đảm bảo:
+The callbacks in the examples are declared with `@Component`. Ensure that:
 
-- Package của callback được scan.
-- Template/repository đang dùng được nối với hạ tầng callback tương ứng.
-- Callback triển khai đúng interface của store.
-- Generic type phù hợp với entity thực tế.
+- The callback package is scanned.
+- The template/repository in use is wired to the corresponding callback infrastructure.
+- The callback implements the store's exact interface.
+- The generic type matches the actual entity.
 
-Tự tạo một callback bằng `new` trong service không đăng ký nó vào hạ tầng store. Với template được tạo thủ công hoặc nhiều template trong ứng dụng, cần kiểm tra cách mỗi template nhận callbacks.
+Instantiating a callback with `new` inside a service does not register it with the store infrastructure. With manually created templates or multiple templates in an application, check how each template receives callbacks.
 
-Tài liệu [Entity Callbacks của Commons](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html) mô tả việc store nhận callback bean từ `ApplicationContext`, hỗ trợ thứ tự và entity có thể được thay thế bằng instance trả về.
+The [Commons Entity Callbacks documentation](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html) describes stores obtaining callback beans from the `ApplicationContext`, supporting ordering, and allowing the entity to be replaced by the returned instance.
 
-### 9.2. Thứ tự chỉ có nghĩa trong checkpoint tương ứng
+### 9.2. Ordering Only Has Meaning Within the Corresponding Checkpoint
 
-Có thể dùng `Ordered` hoặc `@Order` để điều phối nhiều callback cùng giai đoạn. Giá trị thứ tự nhỏ hơn thường được chạy trước theo quy tắc sắp xếp của Spring.
+You can use `Ordered` or `@Order` to coordinate multiple callbacks in the same stage. Lower order values generally run earlier according to Spring's sorting rules.
 
-Tuy nhiên:
+However:
 
 ```text
-@Order rất nhỏ trên BeforeSave
-    không đưa BeforeSave lên trước BeforeConvert
+A very small @Order on BeforeSave
+    does not move BeforeSave ahead of BeforeConvert
 ```
 
-Vòng đời của store quyết định checkpoint. Thứ tự callback chỉ điều phối các callback được áp dụng tại vị trí tương ứng.
+The store's lifecycle dictates checkpoints. Callback order only coordinates callbacks applied at the corresponding position.
 
-Không dựa vào thứ tự scan bean để diễn đạt phụ thuộc nghiệp vụ. Nếu bước chuẩn hóa phải chạy trước bước kiểm tra, hãy khai báo thứ tự rõ ràng hoặc gộp chúng thành một bước dễ kiểm soát.
+Do not rely on bean scanning order to express business dependencies. If a normalization step must run before a validation step, declare explicit ordering or combine them into one controllable step.
 
-### 9.3. Callback và lifecycle event là hai cơ chế khác nhau
+### 9.3. Callbacks and Lifecycle Events Are Two Different Mechanisms
 
-Entity callback trả lại entity để chuỗi xử lý tiếp tục. Lifecycle event phục vụ cơ chế thông báo qua event infrastructure.
+Entity callbacks return an entity for the processing chain to continue. Lifecycle events serve notification through the event infrastructure.
 
-Nếu event multicaster chạy bất đồng bộ, việc listener sửa entity để kịp cho lần ghi có thể không còn thứ tự mong đợi. Các store cũng có thể vẫn phát lifecycle events bên cạnh entity callbacks.
+If the event multicaster runs asynchronously, having a listener mutate an entity in time for the write may no longer preserve the expected order. Stores may also still publish lifecycle events alongside entity callbacks.
 
-Đừng thực hiện cùng một biến đổi trong cả listener và callback mà không có chủ đích, vì dữ liệu có thể bị xử lý hai lần. Với thay đổi entity ở checkpoint xác định, callback thường diễn đạt hợp đồng rõ hơn.
+Do not perform the same transformation in both a listener and a callback unintentionally, as data could be processed twice. For entity modifications at a defined checkpoint, callbacks generally express the contract more clearly.
 
-### 9.4. Auditing có cơ chế riêng của module
+### 9.4. Auditing Has Module-Specific Mechanisms
 
-Các module có thể tích hợp auditing qua callback, chẳng hạn cập nhật trường người tạo, người sửa hoặc thời gian sửa.
+Modules can integrate auditing via callbacks, such as updating created-by, last-modified-by, or modification timestamp fields.
 
-Trước khi viết callback thủ công cho cùng trường dữ liệu, kiểm tra cấu hình auditing sẵn có. Hai callback cùng cập nhật một trường có thể tạo phụ thuộc thứ tự khó thấy.
+Before writing manual callbacks for the same data fields, check the existing auditing configuration. Two callbacks updating the same field can create subtle ordering dependencies.
 
-Không giả định một con số order của auditing là cố định cho mọi store hoặc mọi phiên bản.
+Do not assume an auditing order number is fixed across all stores or all versions.
 
-## 10. AfterSave không đồng nghĩa after-commit
+## 10. AfterSave Does Not Mean After-Commit
 
-Xét một thao tác lưu nằm trong transaction của tầng service:
+Consider a save operation inside a service-layer transaction:
 
 ```text
-Bắt đầu transaction
+Begin transaction
     -> repository save
-    -> driver thực hiện ghi
+    -> driver performs write
     -> AfterSave
-    -> service tiếp tục xử lý
-    -> commit hoặc rollback
+    -> service continues processing
+    -> commit or rollback
 ```
 
-`AfterSave` phản ánh checkpoint sau ghi của store. Nếu transaction bên ngoài còn đang mở, vẫn có thể xảy ra lỗi khiến transaction rollback sau checkpoint này.
+`AfterSave` reflects the store's post-write checkpoint. If an outer transaction is still open, an error can still occur that rolls back the transaction after this checkpoint.
 
-Vì vậy:
+Therefore:
 
-- Không dùng tên `AfterSave` làm bằng chứng giao dịch đã commit.
-- Không mặc định sửa entity ở đây sẽ tạo thêm dữ liệu ghi.
-- Không giả định exception từ callback sau ghi luôn có thể hoàn tác mọi thay đổi khi không có transaction phù hợp.
+- Do not treat the name `AfterSave` as proof the transaction has committed.
+- Do not assume modifying the entity here creates another write.
+- Do not assume an exception from a post-write callback can always revert all changes without an appropriate transaction.
 
-Nếu công việc phải phụ thuộc commit thành công, cần cơ chế gắn với transaction, chẳng hạn `@TransactionalEventListener` với phase phù hợp. Cơ chế này cũng có điều kiện về việc transaction có đang tồn tại hay không; xem [Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
+If work must depend on a successful commit, you need a transaction-bound mechanism, such as `@TransactionalEventListener` with the appropriate phase. That mechanism also depends on whether a transaction is actually active; see [Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
 
-Nếu yêu cầu là truyền thông báo bền vững sang hệ thống khác, chỉ đổi từ callback sang listener after-commit chưa tự tạo cơ chế bảo đảm gửi lại. Cần thiết kế độ tin cậy riêng, chẳng hạn outbox phù hợp với transaction của ứng dụng.
+If the requirement is reliable notification delivery to another system, switching from a callback to an after-commit listener alone does not create a retry/delivery guarantee. Separate reliability design is required, such as an outbox aligned with the application's transaction.
 
-## 11. Đường thực thi quyết định callback có chạy hay không
+## 11. Execution Path Determines Whether Callbacks Run
 
-Callback gắn với những thao tác mà module thực sự tích hợp vào vòng đời entity.
+Callbacks attach to operations that the module actually integrates into the entity lifecycle.
 
-Các thao tác update bằng query, bulk, native SQL/driver hoặc custom repository có thể đi theo đường không materialize entity và không đi qua chuỗi callback mong đợi.
+Query-based updates, bulk operations, native SQL/driver calls, or custom repositories may follow paths that do not materialize entities and do not pass through the expected callback chain.
 
-Riêng tài liệu JDBC nêu rằng các callback liên quan save/delete không được gọi cho derived query method hoặc annotated query thực hiện những thao tác tương ứng, vì framework không có đầy đủ aggregate bị ảnh hưởng để cung cấp callback.
+Specifically, the JDBC documentation states that save/delete-related callbacks are not invoked for derived query methods or annotated queries performing those operations, because the framework does not have all affected aggregates to pass to callbacks.
 
-Cần phân biệt điều này với việc đọc entity qua một query được hỗ trợ: không suy ra rằng mọi phương thức query đều vô hiệu hóa tất cả callback đọc.
+Distinguish this from reading entities through a supported query: do not infer that every query method disables all read callbacks.
 
-Hệ quả thiết kế:
+Design implications:
 
-- Callback không thay thế ràng buộc database cho mọi đường ghi.
-- Một bất biến quan trọng cần được bảo vệ ở các tầng phù hợp với những đường dữ liệu thực tế.
-- Khi thêm custom repository, phải kiểm tra nó dùng template/entity operation hay truy cập driver trực tiếp.
-- Không giả định callback của root sẽ tự chạy cho từng object lồng trong mọi store.
+- Callbacks do not replace database constraints across all write paths.
+- A critical invariant must be protected at layers matching actual data paths.
+- When adding a custom repository, check whether it uses template/entity operations or direct driver access.
+- Do not assume root callbacks automatically run for every nested object across all stores.
 
-Một callback chuẩn hóa nên có hành vi lặp lại ổn định. Ví dụ, `strip()` hai lần vẫn cho cùng kết quả, còn nối thêm một hậu tố ở mỗi lần lưu có thể làm dữ liệu thay đổi không chủ đích khi retry.
+A normalization callback should behave stably when repeated. For example, calling `strip()` twice still yields the same result, whereas appending a suffix on every save can alter data unintentionally during retries.
 
-## 12. Xác minh đã chọn đúng callback
+## 12. Verifying You Chose the Right Callback
 
-Không chỉ kiểm tra callback được gọi. Cần kiểm tra tác động tại ranh giới persistence.
+Do not only check that the callback was invoked. Verify the impact at the persistence boundary.
 
-| Câu hỏi | Cách kiểm tra |
+| Question | How to Verify |
 | --- | --- |
-| Chuẩn hóa ở BeforeConvert có được lưu không? | Lưu entity, quan sát dữ liệu thô rồi đọc lại |
-| Sửa Document hoặc OutboundRow có đúng cột/trường không? | Kiểm tra biểu diễn ghi và dữ liệu trong store |
-| AfterConvert có chỉ thay đổi đối tượng đọc ra không? | So sánh object trả về với dữ liệu thô |
-| Entity immutable mới có được dùng tiếp không? | Kiểm tra instance kết quả và dữ liệu ghi |
-| Callback có đúng thứ tự không? | Ghi nhận chuỗi checkpoint và thứ tự trong phép kiểm tra |
-| Transaction rollback sau AfterSave thì dữ liệu thế nào? | Kiểm tra trong transaction được cấu hình cho store |
-| Đường update/bulk có callback không? | Kiểm tra riêng đúng API mà ứng dụng sử dụng |
-| API reactive có dùng đúng callback không? | Subscribe pipeline trong phép kiểm tra và quan sát entity phát ra |
+| Is normalization in BeforeConvert persisted? | Save entity, inspect raw data, then read back |
+| Does modifying Document or OutboundRow target the right field/column? | Inspect write representation and data in store |
+| Does AfterConvert only modify the loaded object? | Compare returned object against raw data |
+| Is a new immutable entity carried forward? | Inspect resulting instance and written data |
+| Are callbacks in the right order? | Record checkpoint sequence and order in test |
+| What happens to data if transaction rolls back after AfterSave? | Test inside a transaction configured for the store |
+| Do update/bulk paths trigger callbacks? | Test the exact API the application uses |
+| Does reactive API use the right callbacks? | Subscribe to pipeline in test and observe emitted entity |
 
-Với ví dụ MongoDB, một kịch bản tối thiểu là:
+For the MongoDB example, a minimal scenario is:
 
-1. Lưu `Customer` có tên `"  An  "`.
-2. Đọc collection bằng driver thô, xác nhận `displayName="An"`.
-3. Xác nhận `writeFormatVersion=1`.
-4. Xác nhận không có trường `displayLabel` trong document.
-5. Đọc lại bằng repository và xác nhận `displayLabel="An"`.
-6. Lưu một tên rỗng, quan sát việc kiểm tra ở `BeforeConvert` từ chối thao tác.
-7. Kiểm tra riêng một đường update khác nếu ứng dụng có sử dụng đường đó.
+1. Save a `Customer` with name `"  An  "`.
+2. Read the collection via raw driver, confirming `displayName="An"`.
+3. Confirm `writeFormatVersion=1`.
+4. Confirm there is no `displayLabel` field in the document.
+5. Read back via repository and confirm `displayLabel="An"`.
+6. Save a blank name, observing validation in `BeforeConvert` rejecting the operation.
+7. Separately test another update path if the application uses that path.
 
-Không thêm truy vấn phụ vào callback chỉ để chứng minh callback đang chạy. Việc quan sát nên được thực hiện trong phép kiểm tra hoặc công cụ theo dõi phù hợp.
+Do not add extra queries inside a callback just to prove the callback is running. Observation should be performed in tests or appropriate tracing tools.
 
-## 13. Bài thực hành
+## 13. Practice Exercise
 
-Chọn **một** store và thực hiện:
+Pick **one** store and perform the following:
 
-1. Liệt kê các callback đọc/ghi mà module và phiên bản đang dùng hỗ trợ.
-2. Chọn một thuộc tính domain cần chuẩn hóa trước mapping.
-3. Chọn một nhu cầu ở biểu diễn lưu trữ, nếu thực sự cần, và xác định checkpoint có cung cấp biểu diễn đó.
-4. Chọn một giá trị tạm sau khi đọc; quyết định dùng callback, getter hay projection.
-5. Đăng ký callback có generic type rõ ràng và kiểm tra đường repository/template thực tế.
-6. Với immutable entity hoặc reactive API, xác nhận entity trả về được dùng tiếp trong chuỗi xử lý.
-7. Giải thích điều gì đã hoàn tất ở AfterSave và điều gì còn phụ thuộc transaction.
+1. List the read/write callbacks supported by the module and version in use.
+2. Pick a domain property that needs normalization before mapping.
+3. Pick a storage-representation need, if genuinely needed, and identify the checkpoint providing that representation.
+4. Pick a transient post-read value; decide between callback, getter, or projection.
+5. Register a callback with an explicit generic type and test the actual repository/template path.
+6. With immutable entities or reactive APIs, confirm the returned entity is carried forward in the processing chain.
+7. Explain what has completed at AfterSave and what still depends on the transaction.
 
-Bài thực hành đạt yêu cầu khi bạn chỉ ra được **checkpoint**, **dữ liệu có thể thay đổi tại checkpoint đó**, **ảnh hưởng đến bản ghi thực tế** và **giới hạn của store**, thay vì chỉ dựa vào tên callback.
+The exercise meets the standard when you can pinpoint **the checkpoint**, **the data mutable at that checkpoint**, **the impact on actual records**, and **store limitations**, rather than relying solely on callback names.

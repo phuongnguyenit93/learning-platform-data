@@ -1,79 +1,79 @@
-# CRUD, query method và phương thức tùy chỉnh có thể khác cấu hình
+# CRUD, Query Methods, and Custom Methods Can Have Different Configurations
 
-## 1. Cùng repository chưa chắc cùng ranh giới giao dịch
+## 1. Same Repository Does Not Guarantee the Same Transaction Boundary
 
-Trong chương **Ranh giới giao dịch** của module **SPRING_DATA_COMMONS**, cần phân biệt API repository dùng chung với chính sách giao dịch của module lưu trữ. Một interface có thể ghép CRUD kế thừa, derived query, truy vấn khai báo và fragment tự viết. Những phương thức đó có thể lấy cấu hình giao dịch từ các nơi khác nhau.
+In the **Transaction Boundaries** chapter of the **SPRING_DATA_COMMONS** module, you must distinguish the shared repository API from the storage module's transaction policy. A single interface can combine inherited CRUD methods, derived queries, declared queries, and custom fragments. Those methods can obtain their transaction configuration from different places.
 
-Ví dụ, hai lời gọi sau cùng trả về tài khoản nhưng không nhất thiết tự mở transaction theo cùng một cách:
+For example, the following two calls both return accounts, but they do not necessarily start a transaction in the same way:
 
 ~~~java
-repository.findById(id);             // CRUD kế thừa
-repository.findByDisplayName(name);   // Query method do ứng dụng khai báo
+repository.findById(id);             // Inherited CRUD
+repository.findByDisplayName(name);   // Application-declared query method
 ~~~
 
-Tên bắt đầu bằng `find` mô tả ý định truy vấn; nó không phải quy tắc chung để Spring tự gán `readOnly = true`. Tương tự, tên bắt đầu bằng `save` không chứng minh một implementation tùy chỉnh đã tham gia đúng transaction.
+A name starting with `find` describes query intent; it is not a universal rule for Spring to automatically assign `readOnly = true`. Similarly, a name starting with `save` does not prove that a custom implementation participates in the right transaction.
 
-Bài học dùng **Java 17, Spring Data JPA 3.5 và Spring Framework 6.2** để minh họa cụ thể. Những kết luận về implementation JPA được ghi rõ phạm vi; không mặc định áp dụng chúng cho mọi repository của Commons.
+This lesson uses **Java 17, Spring Data JPA 3.5, and Spring Framework 6.2** for concrete illustrations. Conclusions about the JPA implementation have their scope noted explicitly; do not apply them by default to every Commons repository.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định phương thức được thực thi bởi base implementation, query infrastructure hay fragment.
-- Khai báo giao dịch cho query method và phương thức tự viết.
-- Phân biệt cấu hình tại repository với giao dịch đang bao quanh lời gọi.
-- Chọn ranh giới ở service khi nhiều thao tác phải thành công hoặc thất bại cùng nhau.
+- Identify whether a method is executed by the base implementation, query infrastructure, or a fragment.
+- Declare transactions for query methods and custom methods.
+- Distinguish repository-level configuration from an enclosing transaction around the call.
+- Choose a service-layer boundary when multiple operations must succeed or fail together.
 
-## 2. Nhận diện nguồn cấu hình trước khi đọc annotation
+## 2. Identify the Configuration Source Before Reading Annotations
 
-Với JPA mặc định, `SimpleJpaRepository` cung cấp implementation cho các thao tác CRUD. Lớp này có cấu hình đọc; các phương thức ghi có cấu hình riêng. Đây là hành vi của implementation JPA, không phải hợp đồng rằng mọi implementation của `CrudRepository` đều giống nhau. Xem [API SimpleJpaRepository 3.5](https://docs.spring.io/spring-data/jpa/docs/3.5.x/api/org/springframework/data/jpa/repository/support/SimpleJpaRepository.html).
+With default JPA, `SimpleJpaRepository` provides the implementation for CRUD operations. That class carries read configuration; write methods have their own configuration. This is behavior of the JPA implementation, not a contract that every `CrudRepository` implementation behaves the same way. See [SimpleJpaRepository 3.5 API](https://docs.spring.io/spring-data/jpa/docs/3.5.x/api/org/springframework/data/jpa/repository/support/SimpleJpaRepository.html).
 
-| Loại phương thức | Ví dụ | Điểm cần xem |
+| Method kind | Example | What to inspect |
 | --- | --- | --- |
-| CRUD kế thừa | `findById`, `save`, `deleteById` | Mặc định của base implementation trong module đang dùng |
-| CRUD được khai báo lại | `findAll` có `@Override` | Annotation ở khai báo mới và cấu hình mặc định còn hiệu lực |
-| Derived query | `findByActiveFalse` | Cấu hình do ứng dụng khai báo hoặc transaction bên ngoài |
-| Query khai báo | Method có `@Query` | Cách thực thi query và cấu hình giao dịch là hai vấn đề riêng |
-| Default method | Method có thân trong interface | Cấu hình cho toàn bộ method, ngoài cấu hình của các lời gọi bên trong |
-| Fragment tùy chỉnh | `renameInactive` | Implementation thực tế, annotation và tài nguyên mà fragment sử dụng |
+| Inherited CRUD | `findById`, `save`, `deleteById` | Defaults of the base implementation in the module being used |
+| Redeclared CRUD | `findAll` with `@Override` | Annotation on the new declaration and remaining effective defaults |
+| Derived query | `findByActiveFalse` | Application-declared configuration or outer transaction |
+| Declared query | Method with `@Query` | Query execution and transaction configuration are two separate concerns |
+| Default method | Method with a body in the interface | Configuration for the entire method, in addition to that of inner calls |
+| Custom fragment | `renameInactive` | Actual implementation, annotations, and resources used by the fragment |
 
-Luồng suy luận hữu ích:
+A useful reasoning flow:
 
 ~~~text
-Lời gọi từ ứng dụng
+Call from application
         |
         v
-Có đi qua proxy phù hợp không?
+Does it pass through an appropriate proxy?
         |
         v
-Phương thức được route tới implementation nào?
+Which implementation is the method routed to?
         |
         v
-Có metadata giao dịch áp dụng cho lời gọi không?
+Is there transaction metadata applied to the call?
         |
         v
-Transaction manager nào được chọn?
+Which transaction manager is selected?
         |
         v
-Tạo giao dịch mới hay tham gia giao dịch đã có?
+Start a new transaction or join an existing one?
         |
         v
-Thực thi -> hoàn tất / đánh dấu rollback / rollback
+Execute -> complete / mark rollback-only / roll back
 ~~~
 
-Không có metadata tự mở transaction trên một query method không đồng nghĩa truy vấn chắc chắn nằm ngoài mọi transaction. Khi service đã mở giao dịch phù hợp, truy vấn vẫn có thể sử dụng tài nguyên được liên kết với giao dịch đó.
+Not having auto-start transaction metadata on a query method does not mean the query is guaranteed to run outside all transactions. When a service has already opened an appropriate transaction, the query can still use the resource bound to that transaction.
 
-## 3. Phân biệt CRUD kế thừa và query method do ứng dụng khai báo
+## 3. Distinguishing Inherited CRUD and Application-Declared Query Methods
 
-### 3.1. Mặc định của JPA
+### 3.1. JPA Defaults
 
-Trong cấu hình JPA thông thường:
+In standard JPA configuration:
 
-- CRUD đọc kế thừa có cấu hình `readOnly = true`.
-- CRUD ghi kế thừa dùng `@Transactional` với mặc định thông thường.
-- Query method do ứng dụng khai báo, kể cả default method, không tự nhận cấu hình giao dịch chỉ vì nằm trong interface repository.
+- Inherited read CRUD methods are configured with `readOnly = true`.
+- Inherited write CRUD methods use `@Transactional` with standard defaults.
+- Application-declared query methods, including default methods, do not automatically inherit transaction configuration simply by residing in a repository interface.
 
-Các quy tắc này được mô tả trong [Transactionality của Spring Data JPA 3.5](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/transactions.html).
+These rules are described in [Spring Data JPA 3.5 Transactionality](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/transactions.html).
 
-Ví dụ cần phân biệt:
+An example distinction:
 
 ~~~java
 public interface AccountLookup
@@ -83,13 +83,13 @@ public interface AccountLookup
 }
 ~~~
 
-Ở đây, `findById` kế thừa đi theo đường CRUD. `findByDisplayName` là query method mới. Việc query trả về `List<Account>` không tự cung cấp một ranh giới giao dịch bao quanh các bước xử lý tiếp theo.
+Here, the inherited `findById` goes through the CRUD path. `findByDisplayName` is a new query method. Returning `List<Account>` from the query does not automatically provide a transaction boundary enclosing subsequent processing steps.
 
-Nếu caller đọc danh sách rồi cập nhật từng tài khoản, cần quyết định giao dịch cho cả công việc. Cấu hình của lần đọc đầu tiên không tự bao phủ vòng lặp chạy sau khi method đó đã trả về.
+If the caller reads the list and then updates each account, you must decide on a transaction for the entire job. The configuration of the initial read does not automatically cover a loop executing after that method has returned.
 
-### 3.2. Khai báo rõ cho query đọc
+### 3.2. Declaring Explicitly for Read Queries
 
-Có thể đặt cấu hình tại từng phương thức:
+Configuration can be placed on individual methods:
 
 ~~~java
 import java.util.List;
@@ -104,15 +104,15 @@ public interface AccountLookup
 }
 ~~~
 
-Hai đoạn `AccountLookup` là phiên bản trước và sau của cùng ví dụ, không phải hai interface cần đăng ký đồng thời.
+The two `AccountLookup` snippets are before-and-after versions of the same example, not two interfaces to register simultaneously.
 
-Nếu dùng mặc định ở cấp interface, cần rà các phương thức ghi để chúng có chính sách phù hợp. Bài này chọn annotation ở từng query method nhằm làm rõ ý định tại nơi khai báo.
+If using interface-level defaults, review write methods to ensure they have an appropriate policy. This lesson places annotations on individual query methods to make intent clear at the declaration site.
 
-Phân trang, sắp xếp, projection hay Query by Example mô tả cách chọn và biểu diễn dữ liệu. Chúng không thay thế quyết định về ranh giới giao dịch của công việc sử dụng dữ liệu đó.
+Pagination, sorting, projections, or Query by Example describe how data is selected and shaped. They do not replace decisions about the transaction boundary of the work consuming that data.
 
-## 4. Mô hình dùng cho ví dụ thực hành
+## 4. Model Used for the Practical Example
 
-Các public type dưới đây được đặt trong các file Java riêng, cùng package `example.accounts`. Chúng là ví dụ cho một ứng dụng JPA đã cấu hình quét entity, repository, kết nối backend và transaction manager phù hợp.
+The public types below reside in separate Java files in the same `example.accounts` package. They illustrate a JPA application already configured with entity scanning, repositories, backend connectivity, and an appropriate transaction manager.
 
 ~~~java
 package example.accounts;
@@ -163,7 +163,7 @@ public class Account {
     public void rename(String displayName) {
         if (displayName == null || displayName.isBlank()) {
             throw new IllegalArgumentException(
-                    "Tên hiển thị không được rỗng");
+                    "Display name must not be blank");
         }
         this.displayName = displayName;
     }
@@ -174,15 +174,15 @@ public class Account {
 }
 ~~~
 
-`@Version` phục vụ kiểm soát cập nhật đồng thời của ví dụ JPA. Nó không tự tạo một transaction cho chuỗi lời gọi repository.
+`@Version` serves concurrent update control in the JPA example. It does not automatically create a transaction for a sequence of repository calls.
 
-Không cần thêm auditing chỉ để quan sát transaction. Nếu ứng dụng đã có auditing, thời điểm callback và thông tin auditor vẫn là phần phải cấu hình riêng.
+You do not need to add auditing just to observe transactions. If the application already uses auditing, callback timing and auditor information remain things that must be configured separately.
 
-## 5. Một repository có nhiều cấu hình hợp lệ
+## 5. One Repository Can Have Multiple Valid Configurations
 
-### 5.1. Repository hoàn chỉnh
+### 5.1. Complete Repository
 
-`AccountMaintenance` trong ví dụ được định nghĩa ở mục 7.
+`AccountMaintenance` in the example is defined in section 7.
 
 ~~~java
 package example.accounts;
@@ -235,22 +235,22 @@ public interface AccountRepository
 }
 ~~~
 
-Các method thể hiện những lựa chọn khác nhau:
+The methods illustrate different choices:
 
-| Method | Ý định của cấu hình đã khai báo |
+| Method | Intent of the declared configuration |
 | --- | --- |
-| `findAll` | Đọc, có timeout 5 giây khi thiết lập giao dịch mới theo chính sách hỗ trợ |
-| `findByActiveFalse` | Query đọc có ranh giới giao dịch tường minh |
-| `countByActiveFalse` | Query đọc trả số lượng |
-| `deactivateById` | Query cập nhật, dùng transaction ghi |
-| `activateIfPresent` | Bao quanh cả bước tìm và lưu trong default method |
-| `renameInactive` | Thực thi bằng fragment có chính sách riêng ở mục 7 |
+| `findAll` | Read, with a 5-second timeout when starting a new transaction per supporting policy |
+| `findByActiveFalse` | Read query with an explicit transaction boundary |
+| `countByActiveFalse` | Read query returning a count |
+| `deactivateById` | Update query, using a write transaction |
+| `activateIfPresent` | Encloses both lookup and save inside a default method |
+| `renameInactive` | Executed by a fragment with its own policy in section 7 |
 
-`timeout` là cấu hình giao dịch, không phải bảo đảm một đồng hồ sẽ cắt mọi đoạn Java đúng giây thứ năm. Hiệu lực cụ thể còn phụ thuộc transaction manager và tài nguyên. Xem [API @Transactional 6.2](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/annotation/Transactional.html).
+`timeout` is a transaction configuration, not a guarantee that a timer will interrupt arbitrary Java code at the exact fifth second. Actual enforcement depends on the transaction manager and resources. See [@Transactional 6.2 API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/annotation/Transactional.html).
 
-### 5.2. Khai báo lại CRUD phải nêu đủ ý định
+### 5.2. Redeclaring CRUD Must State Full Intent
 
-Một biến thể dễ gây hiểu nhầm là:
+A misleading variation is:
 
 ~~~java
 @Override
@@ -258,9 +258,9 @@ Một biến thể dễ gây hiểu nhầm là:
 Iterable<Account> findAll();
 ~~~
 
-Không nên hiểu annotation này là “giữ mọi thuộc tính cũ rồi thêm timeout”. `readOnly` của annotation mới có mặc định là `false`.
+Do not read this annotation as "keep all old attributes and add timeout." `readOnly` on the new annotation defaults to `false`.
 
-Nếu mục tiêu vẫn là giao dịch đọc có timeout, khai báo rõ:
+If the goal is still a read transaction with a timeout, declare it explicitly:
 
 ~~~java
 @Override
@@ -268,52 +268,52 @@ Nếu mục tiêu vẫn là giao dịch đọc có timeout, khai báo rõ:
 Iterable<Account> findAll();
 ~~~
 
-Giữ đúng chữ ký CRUD cũng quan trọng. Một overload mới như `findAll(String category)` không tự trở thành phương thức CRUD chỉ vì trùng tên.
+Preserving the exact CRUD signature is also important. A new overload such as `findAll(String category)` does not automatically become a CRUD method just because it shares the name.
 
-## 6. Query cập nhật và default method cần ranh giới riêng
+## 6. Modifying Queries and Default Methods Need Dedicated Boundaries
 
-### 6.1. @Modifying không thay cho @Transactional
+### 6.1. @Modifying Does Not Replace @Transactional
 
-Trong `deactivateById`, mỗi annotation có một trách nhiệm:
+In `deactivateById`, each annotation has one responsibility:
 
-- `@Query`: biểu thức JPQL cần chạy.
-- `@Modifying`: yêu cầu JPA query infrastructure thực thi query như thao tác thay đổi dữ liệu.
-- `@Transactional`: metadata để hạ tầng giao dịch áp dụng chính sách transaction.
+- `@Query`: the JPQL expression to execute.
+- `@Modifying`: instructs the JPA query infrastructure to execute the query as a data-modifying operation.
+- `@Transactional`: metadata for the transaction infrastructure to apply transaction policy.
 
-Chỉ có `@Modifying` không tự tạo một transaction ghi. Nếu không có giao dịch thích hợp từ method hoặc caller, thao tác có thể thất bại lúc thực thi.
+`@Modifying` alone does not automatically create a write transaction. If there is no suitable transaction from the method or caller, the operation can fail at execution time.
 
-Các cờ flush/clear trong ví dụ xử lý quan hệ với persistence context: flush trước query và clear sau query. Clear làm các entity đang được quản lý trở thành detached; không tiếp tục giả định chúng phản ánh trạng thái mới.
+The flush/clear flags in the example manage the relationship with the persistence context: flush before the query and clear after the query. Clearing detaches currently managed entities; do not continue assuming they reflect the new state.
 
-Bulk JPQL cũng khác vòng lặp gọi thao tác trên từng entity. Không mặc định nó thực hiện callback hoặc cập nhật version như đường lưu entity thông thường. Xem [Modifying Queries của Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.modifying-queries).
+Bulk JPQL also differs from looping and operating on each entity individually. Do not assume it executes callbacks or updates versions like the standard entity-saving path. See [Spring Data JPA Modifying Queries](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.modifying-queries).
 
-### 6.2. Tên delete không làm mọi cơ chế giống nhau
+### 6.2. The Name delete Does Not Make All Mechanisms Identical
 
-Một derived delete như:
+A derived delete such as:
 
 ~~~java
 @Transactional
 long deleteByActiveFalse();
 ~~~
 
-khác method có `@Modifying` và JPQL bulk delete. Cần xem cả metadata transaction lẫn cách module thực hiện xóa. Không thêm `@Modifying` theo thói quen vào mọi method có tên `delete...`.
+differs from a method with `@Modifying` and a JPQL bulk delete. You must examine both transaction metadata and how the module performs deletion. Do not add `@Modifying` out of habit to every method named `delete...`.
 
-Trong ví dụ thực hành chính, thao tác deactivate chỉ đổi cờ active, không xóa tài khoản.
+In the main practical example, deactivation only flips the `active` flag without deleting the account.
 
-### 6.3. Transaction của method con không tự ghép thành một công việc
+### 6.3. Sub-Method Transactions Do Not Automatically Merge Into One Unit of Work
 
-Default method `activateIfPresent` gồm:
+The default method `activateIfPresent` consists of:
 
 ~~~text
-findById -> kiểm tra tồn tại -> sửa trạng thái -> save
+findById -> check existence -> modify state -> save
 ~~~
 
-Nếu chỉ dựa vào giao dịch riêng của từng CRUD method, không thể suy rằng toàn bộ đoạn trên đã có một giao dịch chung. Annotation trên default method biểu đạt ranh giới cho cả thao tác khi được gọi qua repository proxy.
+Relying solely on the individual transactions of each CRUD method does not imply that the sequence above shares one common transaction. The annotation on the default method expresses a boundary for the entire operation when called through the repository proxy.
 
-Đây chỉ là thao tác nhỏ minh họa. Khi logic gồm nhiều repository, kiểm tra quyền hoặc quy tắc nghiệp vụ, đặt ranh giới ở service giúp caller thấy rõ công việc cần được bảo vệ.
+This is only a small illustrative operation. When logic involves multiple repositories, permission checks, or business rules, placing the boundary at the service layer lets callers clearly see the work being protected.
 
-## 7. Fragment tùy chỉnh có thể cung cấp cấu hình khác
+## 7. Custom Fragments Can Supply Different Configurations
 
-### 7.1. Khai báo fragment
+### 7.1. Declaring the Fragment
 
 ~~~java
 package example.accounts;
@@ -324,7 +324,7 @@ public interface AccountMaintenance {
 }
 ~~~
 
-Implementation theo quy ước postfix `Impl`:
+Implementation following the `Impl` suffix convention:
 
 ~~~java
 package example.accounts;
@@ -347,7 +347,7 @@ public class AccountMaintenanceImpl
     public int renameInactive(String suffix) {
         if (suffix == null || suffix.isBlank()) {
             throw new IllegalArgumentException(
-                    "Hậu tố không được rỗng");
+                    "Suffix must not be blank");
         }
 
         List<Account> accounts = entityManager.createQuery(
@@ -365,33 +365,33 @@ public class AccountMaintenanceImpl
 }
 ~~~
 
-Fragment được phát hiện theo cấu hình repository và ghép vào `AccountRepository`. Quy ước mặc định cùng cơ chế kết hợp fragment được mô tả trong [Custom Repository Implementations của Commons](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/custom-implementations.html).
+The fragment is discovered according to repository configuration and composed into `AccountRepository`. Default conventions and fragment composition mechanisms are described in [Commons Custom Repository Implementations](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/custom-implementations.html).
 
-Ví dụ dùng entity do `EntityManager` truy vấn trong giao dịch JPA, rồi cập nhật qua dirty checking. Đây là lựa chọn JPA cho implementation này. Khi viết fragment cho store khác, cần dùng API lưu và mô hình cập nhật tương ứng.
+The example uses entities queried by `EntityManager` inside a JPA transaction, then updates via dirty checking. This is a JPA choice for this implementation. When writing a fragment for another store, use its corresponding persistence API and update model.
 
-`flush()` yêu cầu đồng bộ các thay đổi đang chờ với backend trong transaction; nó không kết thúc hay commit giao dịch.
+`flush()` requests synchronizing pending changes with the backend within the transaction; it does not end or commit the transaction.
 
-### 7.2. Gọi đúng đường được quản lý
+### 7.2. Calling Through the Managed Path
 
-Caller sử dụng:
+Callers use:
 
 ~~~java
 int changed = accountRepository.renameInactive(" - reviewed");
 ~~~
 
-Không tự `new AccountMaintenanceImpl()` rồi kỳ vọng field `EntityManager` được inject và annotation transaction có hiệu lực.
+Do not manually call `new AccountMaintenanceImpl()` and expect the `EntityManager` field to be injected and the transaction annotation to take effect.
 
-Cũng không suy từ việc fragment nằm trong repository rằng mọi tài nguyên nó sử dụng tự tham gia cùng transaction. Nếu implementation gọi thêm một HTTP API, lời gọi HTTP không tự rollback cùng thay đổi JPA.
+Also do not infer from the fragment being part of the repository that every resource it uses automatically participates in the same transaction. If the implementation also calls an HTTP API, that HTTP call does not automatically roll back with the JPA changes.
 
-### 7.3. Thay implementation cũng có thể thay chính sách
+### 7.3. Replacing an Implementation Can Also Change the Policy
 
-Fragment có thể đóng góp chữ ký trùng với method của base repository. Khi tùy chỉnh như vậy, phải xem lại cả hành vi lưu lẫn metadata giao dịch; không chỉ giữ tên `save` rồi coi chính sách cũ vẫn được bảo toàn.
+A fragment can contribute a signature matching a base repository method. When customizing this way, review both the persistence behavior and the transaction metadata; do not just keep the name `save` and assume the old policy is still preserved.
 
-Không nên cấu hình mâu thuẫn ở nhiều nơi để dựa vào phỏng đoán thứ tự ưu tiên. Hãy chọn nơi thể hiện chính sách rõ ràng và quan sát lời gọi thực tế qua repository.
+Avoid conflicting configurations in multiple places that rely on guessing precedence order. Choose a clear place to express the policy and observe actual calls through the repository.
 
-## 8. Transaction ở service quyết định công việc bao quanh
+## 8. Service Transactions Govern the Enclosing Work
 
-### 8.1. Bao quanh cả bước đọc và nhiều lần lưu
+### 8.1. Enclosing Both Reads and Multiple Saves
 
 ~~~java
 package example.accounts;
@@ -429,26 +429,26 @@ public class AccountService {
 }
 ~~~
 
-Với cùng transaction manager và tài nguyên JPA, các lời gọi trong `activateAllInactive` tham gia công việc được mở ở service. Nếu một lỗi thỏa quy tắc rollback thoát khỏi ranh giới này, mục tiêu là rollback các thay đổi thuộc giao dịch đó.
+With the same transaction manager and JPA resource, the calls inside `activateAllInactive` participate in the work opened at the service. If an error matching the rollback rules escapes this boundary, the goal is to roll back the changes belonging to that transaction.
 
-Nếu bỏ transaction ở service, không được suy rằng các lần `save` độc lập vẫn tạo một thao tác nguyên tử cho cả danh sách. Lần lưu trước có thể hoàn tất trước khi lần lưu sau gặp lỗi.
+If you omit the transaction at the service, do not assume independent `save` calls still form an atomic operation for the entire list. An earlier save can finish before a later save hits an error.
 
-Ví dụ chọn tập dữ liệu nhỏ. Với khối lượng lớn, cần thiết kế chunk, thời gian giữ transaction và chiến lược cập nhật phù hợp thay vì kéo dài vòng lặp không giới hạn.
+The example uses a small dataset. With large volumes, design appropriate chunking, transaction duration, and update strategies rather than extending an unbounded loop.
 
-### 8.2. REQUIRED thường tham gia giao dịch đã có
+### 8.2. REQUIRED Usually Joins an Existing Transaction
 
-`@Transactional` dùng propagation `REQUIRED` nếu không cấu hình khác. Khi đã có giao dịch tương thích, lời gọi bên trong thường tham gia giao dịch đó; nó không tự mở một giao dịch vật lý mới chỉ vì có thêm annotation.
+`@Transactional` uses `REQUIRED` propagation unless configured otherwise. When a compatible transaction already exists, an inner call usually joins that transaction; it does not automatically open a new physical transaction just because another annotation is present.
 
-| Caller bên ngoài | Method bên trong | Cách hiểu trong ví dụ cùng manager |
+| Outer caller | Inner method | Interpretation in the same-manager example |
 | --- | --- | --- |
-| Chưa có transaction | Query được gắn `readOnly = true` | Có thể tạo giao dịch đọc mới |
-| Service đang có transaction ghi | Query đọc dùng `REQUIRED` | Tham gia giao dịch ghi đang có |
-| Service đang có transaction đọc | Method ghi dùng `REQUIRED` | Không tự nâng giao dịch ngoài thành giao dịch ghi |
-| Service đang có transaction | Fragment có timeout riêng, dùng `REQUIRED` | Không tự thay timeout của giao dịch vật lý đã bắt đầu |
+| No transaction yet | Query annotated `readOnly = true` | May create a new read transaction |
+| Service has an active write transaction | Read query using `REQUIRED` | Joins the existing write transaction |
+| Service has an active read transaction | Write method using `REQUIRED` | Does not automatically upgrade the outer transaction to a write transaction |
+| Service has an active transaction | Fragment has its own timeout, using `REQUIRED` | Does not automatically change the timeout of the already-started physical transaction |
 
-Chi tiết tham gia, kiểm tra tương thích và các propagation khác được mô tả trong [Transaction Propagation của Spring Framework 6.2](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html).
+Joining details, compatibility checks, and other propagation options are described in [Spring Framework 6.2 Transaction Propagation](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html).
 
-Ví dụ dễ sai:
+A mistake-prone example:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -457,31 +457,31 @@ public void deactivateFromReadFlow(Long id) {
 }
 ~~~
 
-Annotation ghi tại `deactivateById` không phải công tắc đổi chế độ của transaction bên ngoài. Cần đặt ranh giới ghi phù hợp cho công việc, thay vì trông chờ method bên trong sửa lại giao dịch đã mở.
+The write annotation on `deactivateById` is not a switch that changes the mode of the outer transaction. Place an appropriate write boundary for the work instead of expecting an inner method to alter an already-opened transaction.
 
-`REQUIRES_NEW` có ngữ nghĩa độc lập khác và cần được chọn theo yêu cầu nghiệp vụ. Không thêm nó chỉ để làm biến mất xung đột cấu hình.
+`REQUIRES_NEW` has different independent semantics and should be chosen based on business requirements. Do not add it just to make a configuration conflict disappear.
 
-### 8.3. readOnly không phải hàng rào cấm ghi chung
+### 8.3. readOnly Is Not a Universal Write-Prevention Barrier
 
-Cờ `readOnly` có thể được truyền xuống hạ tầng như gợi ý và ảnh hưởng cơ chế tối ưu. Tùy backend, cấu hình hoặc provider, ghi trong giao dịch đọc có thể bị từ chối hoặc có kết quả không như dự kiến.
+The `readOnly` flag can be passed down to the infrastructure as a hint and affect optimization mechanisms. Depending on the backend, configuration, or provider, writing inside a read transaction may be rejected or produce unexpected results.
 
-Ứng dụng cần phân loại luồng đọc/ghi ở thiết kế. Không dùng cờ này làm cơ chế phân quyền hay thay cho validation nghiệp vụ.
+Applications should separate read and write flows in design. Do not use this flag as an authorization mechanism or a substitute for business validation.
 
-## 9. Những điều kiện khiến annotation có hoặc không có hiệu lực
+## 9. Conditions That Determine Whether Annotations Take Effect
 
-### 9.1. Phải có hạ tầng transaction
+### 9.1. Transaction Infrastructure Must Be Present
 
-Các ví dụ giả định ứng dụng có transaction manager đúng tài nguyên và đã bật xử lý annotation cho service, bằng cấu hình phù hợp của nền tảng hoặc `@EnableTransactionManagement`.
+The examples assume the application has a transaction manager for the right resource and has annotation processing enabled for services, either via platform configuration or `@EnableTransactionManagement`.
 
-Một annotation nằm trong source chưa đủ chứng minh lời gọi thực tế đã được intercept. Với proxy mode thông thường, lời gọi từ bên ngoài qua proxy là điểm quan trọng. Ví dụ một service gọi `this.activateAllInactive()` không tự tạo interception mới cho method đích.
+An annotation sitting in source code is not enough to prove actual calls are intercepted. In standard proxy mode, external calls through the proxy are what matter. For example, a service calling `this.activateAllInactive()` does not automatically trigger new interception for the target method.
 
-Quy tắc này cần phân biệt với cách repository proxy route default method và fragment; không áp một kết luận về self-invocation của service cho mọi đường gọi nội bộ của repository. Xem [Using @Transactional của Framework 6.2](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/annotations.html).
+This rule must be distinguished from how repository proxies route default methods and fragments; do not apply a conclusion about service self-invocation to every internal repository call path. See [Framework 6.2 Using @Transactional](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/annotations.html).
 
-### 9.2. Kiểm tra cấu hình repository mặc định có bị tắt không
+### 9.2. Check Whether Default Repository Configuration Was Disabled
 
-JPA có tùy chọn `enableDefaultTransactions` trong `@EnableJpaRepositories`. Nếu ứng dụng đã tắt nó, không tiếp tục dựa vào các mặc định CRUD được mô tả cho cấu hình thông thường.
+JPA has an `enableDefaultTransactions` option on `@EnableJpaRepositories`. If the application has disabled it, do not continue relying on the CRUD defaults described for standard configuration.
 
-Ví dụ cấu hình cần nhận diện khi đọc một dự án:
+An example configuration to spot when reading a project:
 
 ~~~java
 @EnableJpaRepositories(
@@ -489,78 +489,78 @@ Ví dụ cấu hình cần nhận diện khi đọc một dự án:
         enableDefaultTransactions = false)
 ~~~
 
-Đây là minh họa một tùy chọn, không phải đề nghị tắt mặc định cho ví dụ thực hành. Khi tắt, ứng dụng cần cung cấp ranh giới phù hợp ở nơi khác hoặc khai báo transaction rõ ràng. Xem [API EnableJpaRepositories](https://docs.spring.io/spring-data/jpa/docs/3.5.x/api/org/springframework/data/jpa/repository/config/EnableJpaRepositories.html).
+This illustrates an option, not a recommendation to disable defaults for the practical example. When disabled, the application must provide appropriate boundaries elsewhere or declare transactions explicitly. See [EnableJpaRepositories API](https://docs.spring.io/spring-data/jpa/docs/3.5.x/api/org/springframework/data/jpa/repository/config/EnableJpaRepositories.html).
 
-### 9.3. Chọn đúng manager khi có nhiều nguồn dữ liệu
+### 9.3. Selecting the Right Manager with Multiple Data Sources
 
-Một hệ thống có thể có manager cho hai persistence unit hoặc cho JPA và MongoDB. Cần đối chiếu manager mà repository dùng với manager ở service.
+A system may have managers for two persistence units or for JPA and MongoDB. Reconcile the manager used by the repository with the manager on the service.
 
-Khai báo như `@Transactional("accountsTransactionManager")` chọn manager theo tên/qualifier. Nó không tự biến hai backend thành một giao dịch phân tán.
+A declaration like `@Transactional("accountsTransactionManager")` selects a manager by name/qualifier. It does not automatically turn two backends into a distributed transaction.
 
-Nếu hai repository thuộc các tài nguyên khác nhau, phải xác định rõ phạm vi nguyên tử mà hạ tầng thực sự hỗ trợ.
+If two repositories belong to different resources, clearly determine the scope of atomicity the infrastructure actually supports.
 
-### 9.4. Quy tắc rollback cũng là một phần của cấu hình
+### 9.4. Rollback Rules Are Also Part of Configuration
 
-Khi không có tùy chỉnh rollback, mặc định thông thường là rollback với `RuntimeException` hoặc `Error`, còn checked exception không tự có cùng quy tắc.
+Without rollback customization, the standard default is rollback on `RuntimeException` or `Error`, while checked exceptions do not automatically follow the same rule.
 
-Khi nghiệp vụ yêu cầu checked exception cũng rollback, có thể khai báo `rollbackFor` bằng kiểu exception phù hợp. Phải xét cả cấu hình toàn cục của ứng dụng, không chỉ annotation ở một method.
+When business logic requires checked exceptions to also trigger rollback, declare `rollbackFor` with the appropriate exception type. Consider the application's global configuration as well, not just an annotation on a single method.
 
-Một lỗi đã bị bắt và bỏ qua trước khi thoát khỏi ranh giới cũng cần được phân tích riêng. Không dùng câu “method có transaction” để suy ra mọi nhánh lỗi đều rollback theo cùng một cách.
+An error caught and ignored before exiting the boundary must also be analyzed separately. Do not use "the method has a transaction" to infer that every error branch rolls back the same way.
 
-## 10. Giới hạn khi chuyển sang module lưu trữ khác
+## 10. Limits When Switching to Another Storage Module
 
-| Module hoặc mô hình | Điều cần đối chiếu |
+| Module or model | What to reconcile |
 | --- | --- |
-| Spring Data JPA | Base repository, persistence context, transaction manager và cấu hình query |
-| Spring Data JDBC | Mặc định CRUD và query method của JDBC; không dùng giả định dirty checking của JPA |
-| Spring Data MongoDB | Khả năng transaction của triển khai MongoDB, session và manager tương ứng |
-| Repository reactive | Reactive transaction manager và phạm vi thực thi trong pipeline reactive |
-| Fragment gọi tài nguyên bên ngoài | Tài nguyên đó có tham gia transaction được chọn hay không |
+| Spring Data JPA | Base repository, persistence context, transaction manager, and query configuration |
+| Spring Data JDBC | JDBC CRUD and query method defaults; do not assume JPA dirty checking |
+| Spring Data MongoDB | MongoDB deployment's transaction capability, sessions, and corresponding manager |
+| Reactive repositories | Reactive transaction manager and execution scope within the reactive pipeline |
+| Fragment calling external resources | Whether that resource participates in the selected transaction |
 
-Spring Data JDBC cũng có tài liệu riêng về mặc định CRUD và cách cấu hình query transaction. Sự tương đồng với JPA không làm hai mô hình persistence trở thành một. Xem [Transactionality của Spring Data JDBC 3.5](https://docs.spring.io/spring-data/relational/reference/3.5/jdbc/transactions.html).
+Spring Data JDBC also has its own documentation on CRUD defaults and configuring query transactions. Surface similarities with JPA do not make the two persistence models identical. See [Spring Data JDBC 3.5 Transactionality](https://docs.spring.io/spring-data/relational/reference/3.5/jdbc/transactions.html).
 
-Với MongoDB, cần cấu hình transaction/session phù hợp; một session cũng không đồng nghĩa mọi thao tác đã nằm trong transaction nhiều document. Xem [Sessions & Transactions của Spring Data MongoDB 4.5](https://docs.spring.io/spring-data/mongodb/reference/4.5/mongodb/client-session-transactions.html).
+With MongoDB, appropriate transaction/session configuration is required; having a session also does not mean every operation is in a multi-document transaction. See [Spring Data MongoDB 4.5 Sessions & Transactions](https://docs.spring.io/spring-data/mongodb/reference/4.5/mongodb/client-session-transactions.html).
 
-Trong mô hình reactive, không mang nguyên giả định transaction gắn với thread của luồng JPA sang pipeline. Phải xác định manager và phạm vi thực thi tương ứng với backend đang dùng.
+In a reactive model, do not carry thread-bound JPA transaction assumptions directly onto the pipeline. Identify the manager and execution scope appropriate to the backend in use.
 
-Đối với auditing hoặc domain callback, hãy kiểm tra đường thực thi thực tế. Một cập nhật bulk trong fragment, một lần `save` và một truy vấn đọc có thể đi qua các callback khác nhau dù được gọi từ cùng repository.
+For auditing or domain callbacks, check the actual execution path. A bulk update in a fragment, a `save` call, and a read query may go through different callbacks even when invoked from the same repository.
 
-## 11. Thực hành quan sát cấu hình thật
+## 11. Practice Observing Real Configuration
 
-Dùng bộ dữ liệu nhỏ gồm vài tài khoản active và inactive. Gọi qua bean Spring từ một caller bên ngoài; tránh tạo repository hoặc service bằng `new`.
+Use a small dataset with a few active and inactive accounts. Call through Spring beans from an external caller; avoid creating repositories or services with `new`.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Gọi trực tiếp `findById` | Đường CRUD và giao dịch mặc định trong JPA |
-| Gọi query đọc có annotation | Giao dịch đọc được thiết lập khi chưa có giao dịch ngoài |
-| Gọi `activateIfPresent` | Ranh giới bao quanh cả tìm và lưu |
-| Gọi `renameInactive` | Fragment được ghép đúng và dùng tài nguyên JPA đã quản lý |
-| Gọi `activateAllInactive` | Các lần đọc/lưu cùng tham gia công việc của service |
-| Gây lỗi runtime trong công việc ghi | Trạng thái dữ liệu sau khi ranh giới service kết thúc |
-| Gọi ghi từ service read-only | Không giả định method repository tự đổi chế độ ngoài |
-| Dùng `deactivateById` sau khi đã tải entity | Ảnh hưởng của flush/clear đến persistence context |
-| Tắt default transactions trong cấu hình thử nghiệm | Phân biệt mặc định của base repository và khai báo tường minh |
+| Calling `findById` directly | CRUD path and default transaction in JPA |
+| Calling an annotated read query | Read transaction established when no outer transaction exists |
+| Calling `activateIfPresent` | Boundary enclosing both lookup and save |
+| Calling `renameInactive` | Fragment composed properly and using the managed JPA resource |
+| Calling `activateAllInactive` | Reads/saves participating together in the service's unit of work |
+| Triggering a runtime error during writes | Data state after the service boundary exits |
+| Calling a write from a read-only service | Do not assume the repository method changes the outer mode |
+| Using `deactivateById` after loading an entity | Impact of flush/clear on the persistence context |
+| Disabling default transactions in a test config | Distinction between base repository defaults and explicit declarations |
 
-Có thể bật log giao dịch và SQL trong môi trường học, rồi đối chiếu thời điểm begin/commit/rollback với dữ liệu sau cùng. Việc thấy một câu SQL UPDATE chưa chứng minh transaction đã commit.
+You can enable transaction and SQL logging in a learning environment, then correlate begin/commit/rollback timing with the final data. Seeing a SQL UPDATE statement does not by itself prove the transaction committed.
 
-Nếu quan sát bằng test tích hợp có transaction bao quanh cả test, transaction đó có thể che khuất việc repository tự mở giao dịch. Khi cần đánh giá ranh giới riêng, thiết kế caller và bước đọc kiểm chứng sao cho không vô tình dùng chung giao dịch ngoài.
+If observing via integration tests that wrap the entire test in a transaction, that transaction can mask whether the repository opens a transaction on its own. When you need to evaluate individual boundaries, design callers and verification reads so they do not inadvertently share an outer transaction.
 
-Ngoài ra, rollback thành công không chứng minh đã xử lý mọi cập nhật đồng thời. Bài toán tranh chấp vẫn cần constraint, version, locking hoặc isolation theo yêu cầu thực tế.
+Additionally, a successful rollback does not prove all concurrent updates are handled. Contention still requires constraints, versions, locking, or isolation according to actual requirements.
 
-## 12. Lỗi thường gặp và cách sửa hướng suy luận
+## 12. Common Mistakes and How to Fix Your Reasoning
 
-| Nhận định hoặc biểu hiện | Điểm cần kiểm tra |
+| Claim or symptom | What to inspect |
 | --- | --- |
-| “Mọi method trong CrudRepository đều có cùng transaction” | Phân biệt API Commons và implementation của module |
-| “Method tên find tự là read-only” | Xem đó là CRUD kế thừa hay query method mới |
-| “Có @Query nên đã có transaction” | Tách định nghĩa truy vấn khỏi metadata giao dịch |
-| “@Modifying đủ để UPDATE” | Kiểm tra transaction ghi ở method hoặc caller |
-| “Thêm timeout vẫn giữ readOnly cũ” | Khai báo rõ các thuộc tính cần giữ |
-| “Mỗi save có transaction nên cả vòng lặp nguyên tử” | Xác định ranh giới bao quanh toàn bộ công việc |
-| “readOnly bảo đảm không thể ghi” | Kiểm tra cách manager, provider và backend xử lý |
-| “Fragment mang tên save nên giống implementation chuẩn” | Kiểm tra implementation đã được route tới và cấu hình của nó |
-| “Có annotation ở service là chắc chắn có hiệu lực” | Kiểm tra bean, proxy, đường gọi và manager |
-| “Flush xong là đã commit” | Phân biệt đồng bộ persistence context với hoàn tất giao dịch |
-| “Một @Transactional bao phủ mọi backend” | Xác định tài nguyên và khả năng phối hợp của manager |
+| "Every method in CrudRepository has the same transaction" | Distinguish the Commons API from the module's implementation |
+| "A method named find is automatically read-only" | Check whether it is inherited CRUD or a new query method |
+| "Having @Query means it already has a transaction" | Separate query definition from transaction metadata |
+| "@Modifying is enough for UPDATE" | Check for a write transaction on the method or caller |
+| "Adding timeout keeps the old readOnly setting" | Declare all attributes you want to keep explicitly |
+| "Each save has a transaction so the whole loop is atomic" | Define a boundary enclosing the entire unit of work |
+| "readOnly guarantees writes are impossible" | Check how the manager, provider, and backend handle it |
+| "A fragment named save behaves like the standard implementation" | Check which implementation is routed to and its configuration |
+| "An annotation on a service is guaranteed to take effect" | Check bean management, proxy, call path, and manager |
+| "Once flush finishes, it has committed" | Distinguish persistence context synchronization from transaction completion |
+| "One @Transactional covers every backend" | Check resources and the manager's coordination capabilities |
 
-Khi đọc một repository, hãy xác định implementation của từng phương thức, metadata áp dụng và giao dịch đang bao quanh lời gọi. Khi thiết kế một công việc gồm nhiều thao tác, đặt ranh giới đủ rộng để bảo vệ chính công việc đó, rồi đối chiếu với khả năng của module lưu trữ đang sử dụng.
+When reading a repository, determine each method's implementation, the applied metadata, and the transaction enclosing the call. When designing work composed of multiple operations, place a boundary wide enough to protect that work, then verify it against the capabilities of the storage module in use.

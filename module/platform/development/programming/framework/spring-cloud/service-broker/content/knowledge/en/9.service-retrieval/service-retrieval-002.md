@@ -1,42 +1,42 @@
-# Cài đặt getServiceInstance() và xây dựng GetServiceInstanceResponse
+# Implementing getServiceInstance() and Building GetServiceInstanceResponse
 
-Trong Open Service Broker API (OSB API), platform có thể yêu cầu broker truy xuất lại thông tin của một service instance đã được cấp phát. Với Spring Cloud Open Service Broker, thao tác này được triển khai bằng phương thức `getServiceInstance(GetServiceInstanceRequest request)` của `ServiceInstanceService`. Kết quả là một `Mono<GetServiceInstanceResponse>` chứa thông tin instance mà broker đang quản lý.
+In the Open Service Broker API (OSB API), a platform can request that a broker retrieve information about a previously provisioned service instance. With Spring Cloud Open Service Broker, this operation is implemented via the `getServiceInstance(GetServiceInstanceRequest request)` method of `ServiceInstanceService`. The result is a `Mono<GetServiceInstanceResponse>` containing the instance information managed by the broker.
 
-Ví dụ, sau khi PostgreSQL instance `pg-orders-01` được provision thành công, platform có thể gọi endpoint fetch để làm mới thông tin của instance, nhận biết thay đổi được thực hiện ngoài luồng quản lý của platform hoặc lấy lại dashboard URL. Broker cần tra cứu trạng thái đã lưu, xác định đúng instance và trả response theo contract OSB.
+For example, after PostgreSQL instance `pg-orders-01` has been provisioned successfully, the platform can call the fetch endpoint to refresh its view of the instance, detect out-of-band changes made outside the platform's management flow, or retrieve the dashboard URL again. The broker must look up the persisted state, identify the exact instance, and return a response conforming to the OSB contract.
 
-## 1. Khi nào platform gọi getServiceInstance()?
+## 1. When Does the Platform Call getServiceInstance()?
 
-Broker công bố khả năng truy xuất instance bằng field `instances_retrievable: true` trong service definition của catalog. Khi bật capability này, broker phải hỗ trợ endpoint fetch cho tất cả plan thuộc service offering đó. Platform có thể dùng endpoint để cập nhật cách nhìn của mình về instance đã provision thành công và phát hiện thay đổi được thực hiện ngoài luồng, ví dụ parameters hoặc dashboard URL.
+A broker advertises the ability to retrieve instances using the `instances_retrievable: true` field in the service definition of its catalog. When this capability is enabled, the broker must support the fetch endpoint for all plans belonging to that service offering. The platform can use the endpoint to update its view of a successfully provisioned instance and detect out-of-band changes, such as parameters or dashboard URL.
 
-Endpoint chuẩn:
+Standard endpoint:
 
 ```http
 GET /v2/service_instances/{instance_id}
 X-Broker-API-Version: 2.16
 ```
 
-`instance_id` là ID của instance đã được provision trước đó. Platform có thể gửi thêm `service_id` và `plan_id` dưới dạng query parameter để cung cấp gợi ý cho broker:
+`instance_id` is the ID of the previously provisioned instance. The platform may also send `service_id` and `plan_id` as query parameters to provide hints to the broker:
 
 ```http
 GET /v2/service_instances/pg-orders-01?service_id=postgresql&plan_id=standard
 ```
 
-Hai query parameter này là tùy chọn trong request fetch. Nếu có mặt, chúng phải là chuỗi không rỗng. Broker nên dùng dữ liệu đã lưu của instance làm nguồn sự thật; các query parameter chỉ giúp đối chiếu hoặc định tuyến, không phải dữ liệu thay thế cho bản ghi instance.
+These two query parameters are optional in a fetch request. If present, they must be non-empty strings. The broker should use the instance's persisted data as the source of truth; query parameters only assist with verification or routing and do not substitute for the instance record.
 
-### 1.1. Điều kiện để bật capability
+### 1.1. Prerequisites to Enable the Capability
 
-Khi catalog công bố `instances_retrievable: true`:
+When the catalog advertises `instances_retrievable: true`:
 
-- Broker phải triển khai `getServiceInstance()`.
-- Endpoint fetch phải hoạt động với mọi plan thuộc service offering đó.
-- Endpoint phải sẵn sàng ngay sau khi endpoint polling last operation trả `state: succeeded` cho thao tác provision.
-- Broker phải duy trì trạng thái instance đủ để phục vụ truy xuất, kể cả sau khi tiến trình broker khởi động lại.
+- The broker must implement `getServiceInstance()`.
+- The fetch endpoint must work for every plan belonging to that service offering.
+- The endpoint must be ready immediately after the last operation polling endpoint returns `state: succeeded` for provisioning.
+- The broker must maintain sufficient instance state to serve retrieval, even after the broker process restarts.
 
-Nếu service không công bố `instances_retrievable: true`, platform không nên gọi endpoint này. Trong Spring Cloud Open Service Broker, `getServiceInstance()` có implementation mặc định; tuy nhiên, khi đã bật capability retrieval, ứng dụng phải ghi đè phương thức để trả thông tin thực tế.
+If a service does not advertise `instances_retrievable: true`, the platform should not call this endpoint. In Spring Cloud Open Service Broker, `getServiceInstance()` has a default implementation; however, once the retrieval capability is enabled, the application must override the method to return actual data.
 
-## 2. Luồng xử lý trong Spring Cloud Open Service Broker
+## 2. Processing Flow in Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp controller cho endpoint `/v2/service_instances/{instanceId}`. Controller nhận path variable, query parameter và một số header, xây dựng `GetServiceInstanceRequest`, gọi `ServiceInstanceService.getServiceInstance()` rồi chuyển `GetServiceInstanceResponse` thành HTTP response.
+Spring Cloud Open Service Broker provides a controller for the `/v2/service_instances/{instanceId}` endpoint. The controller receives the path variable, query parameters, and certain headers, constructs `GetServiceInstanceRequest`, invokes `ServiceInstanceService.getServiceInstance()`, and converts `GetServiceInstanceResponse` into an HTTP response.
 
 ```mermaid
 sequenceDiagram
@@ -49,36 +49,36 @@ sequenceDiagram
 
     Platform->>Controller: GET /v2/service_instances/pg-orders-01
     Controller->>Service: getServiceInstance(request)
-    Service->>Repo: Tìm instance theo platform ID và instance ID
-    Repo-->>Service: Bản ghi instance đã lưu
-    opt Cần xác minh trạng thái provider
-        Service->>Provider: Đọc trạng thái hoặc dashboard URL
-        Provider-->>Service: Thông tin hiện tại
+    Service->>Repo: Find instance by platform ID and instance ID
+    Repo-->>Service: Stored instance record
+    opt Need to verify provider state
+        Service->>Provider: Read state or dashboard URL
+        Provider-->>Service: Current information
     end
-    Service->>Service: Ánh xạ dữ liệu sang GetServiceInstanceResponse
+    Service->>Service: Map data to GetServiceInstanceResponse
     Service-->>Controller: Mono<GetServiceInstanceResponse>
     Controller-->>Platform: 200 OK + JSON response
 ```
 
-Controller và request mapping được thư viện cung cấp. Ứng dụng tập trung vào truy vấn repository, kiểm tra trạng thái và xây dựng response. Có thể đọc dữ liệu từ repository nội bộ hoặc kết hợp với provider nếu cần đồng bộ thông tin mới nhất. Không nên gọi provider một cách không cần thiết trong mỗi lần fetch nếu dữ liệu broker đã đủ và có tính nhất quán.
+The controller and request mapping are provided by the library. The application focuses on querying the repository, validating state, and building the response. Data can be read from an internal repository or combined with the provider if the latest information needs to be synchronized. Avoid unnecessarily calling the provider on every fetch if the broker's data is already sufficient and consistent.
 
-## 3. GetServiceInstanceRequest chứa thông tin gì?
+## 3. What Information Does GetServiceInstanceRequest Contain?
 
-Framework tạo `GetServiceInstanceRequest` từ path, query parameter và metadata của HTTP request. Những field thường được sử dụng:
+The framework constructs `GetServiceInstanceRequest` from the HTTP request path, query parameters, and metadata. Commonly used fields:
 
-| Getter | Nguồn | Ý nghĩa |
+| Getter | Source | Meaning |
 |---|---|---|
-| `getServiceInstanceId()` | Path `instance_id` | ID của instance cần truy xuất; do platform cấp |
-| `getServiceDefinitionId()` | Query `service_id` | ID service offering, nếu platform gửi |
-| `getPlanId()` | Query `plan_id` | ID plan, nếu platform gửi |
-| `getPlatformInstanceId()` | Path prefix tùy cấu hình | ID của platform instance đang gọi broker |
-| `getApiInfoLocation()` | Header platform | Địa chỉ API info của platform nếu có |
-| `getOriginatingIdentity()` | Header identity | Danh tính người dùng khởi tạo request nếu platform gửi |
-| `getRequestIdentity()` | Header request identity | Định danh request để trace |
+| `getServiceInstanceId()` | Path `instance_id` | ID of the instance to retrieve; assigned by the platform |
+| `getServiceDefinitionId()` | Query `service_id` | Service offering ID, if sent by the platform |
+| `getPlanId()` | Query `plan_id` | Plan ID, if sent by the platform |
+| `getPlatformInstanceId()` | Configurable path prefix | ID of the platform instance calling the broker |
+| `getApiInfoLocation()` | Platform header | API info address of the platform, if present |
+| `getOriginatingIdentity()` | Identity header | Identity of the user initiating the request, if sent by the platform |
+| `getRequestIdentity()` | Request identity header | Request identifier for tracing |
 
-Request fetch không có JSON body nghiệp vụ. Vì vậy, không tìm parameters trong request này; parameters cần trả về phải được đọc từ trạng thái instance mà broker đã lưu hoặc nguồn dữ liệu có thẩm quyền.
+A fetch request has no business JSON body. Therefore, do not look for parameters in this request; parameters to be returned must be read from the instance state persisted by the broker or an authoritative data source.
 
-Ví dụ tạo request trong unit test bằng builder:
+Example creating a request in a unit test using the builder:
 
 ```java
 GetServiceInstanceRequest request = GetServiceInstanceRequest.builder()
@@ -89,22 +89,22 @@ GetServiceInstanceRequest request = GetServiceInstanceRequest.builder()
         .build();
 ```
 
-`platformInstanceId` có thể không được dùng trong broker chỉ phục vụ một platform. Nếu cùng một broker phục vụ nhiều platform, nên đưa ID này vào phạm vi truy vấn để tránh đọc nhầm tài nguyên của platform khác.
+`platformInstanceId` may go unused in a broker serving only a single platform. If the same broker serves multiple platforms, include this ID in the query scope to avoid accidentally reading another platform's resources.
 
-## 4. GetServiceInstanceResponse biểu diễn điều gì?
+## 4. What Does GetServiceInstanceResponse Represent?
 
-`GetServiceInstanceResponse` là model response mà ứng dụng tạo ra sau khi tra cứu thành công. Trong Spring Cloud Open Service Broker 4.4.1, model có các thuộc tính chính:
+`GetServiceInstanceResponse` is the response model created by the application after a successful lookup. In Spring Cloud Open Service Broker 4.4.1, the model has the following main properties:
 
-| Builder method | JSON field OSB | Ý nghĩa |
+| Builder method | OSB JSON field | Meaning |
 |---|---|---|
-| `serviceDefinitionId(String)` | `service_id` | ID service offering của instance |
-| `planId(String)` | `plan_id` | ID plan mà instance đang sử dụng |
-| `dashboardUrl(String)` | `dashboard_url` | URL giao diện quản trị instance, nếu có |
-| `parameters(Map<String, Object>)` | `parameters` | Các cấu hình instance có thể cung cấp lại cho platform |
+| `serviceDefinitionId(String)` | `service_id` | Service offering ID of the instance |
+| `planId(String)` | `plan_id` | Plan ID currently used by the instance |
+| `dashboardUrl(String)` | `dashboard_url` | URL of the instance management UI, if available |
+| `parameters(Map<String, Object>)` | `parameters` | Instance configuration parameters that can be provided back to the platform |
 
-Hai phương thức `parameters(String key, Object value)` và `parameters(Map<String, Object>)` đều có sẵn để thêm một hoặc nhiều tham số. Nếu không có parameters hoặc broker không hỗ trợ truy xuất parameters, giá trị có thể là `null`.
+Both `parameters(String key, Object value)` and `parameters(Map<String, Object>)` methods are available to add one or multiple parameters. If there are no parameters or the broker does not support retrieving parameters, the value may be `null`.
 
-Ví dụ JSON response:
+Example JSON response:
 
 ```json
 {
@@ -119,40 +119,40 @@ Ví dụ JSON response:
 }
 ```
 
-Không có `instance_id` trong response body vì platform đã biết ID đó từ path của request. Response chỉ mang thông tin mô tả instance được truy xuất.
+There is no `instance_id` in the response body because the platform already knows that ID from the request path. The response carries only descriptive information for the retrieved instance.
 
-### 4.1. service_id và plan_id
+### 4.1. service_id and plan_id
 
-Hai field này cho biết instance thuộc service offering và plan nào. Nên lấy chúng từ bản ghi instance đã lưu, thay vì sao chép trực tiếp query parameter của request. Query có thể vắng mặt, cũ hoặc không khớp với trạng thái hiện tại sau khi instance đã đổi plan.
+These two fields indicate which service offering and plan the instance belongs to. Retrieve them from the stored instance record rather than copying the request query parameters directly. Query parameters may be absent, stale, or mismatched with the current state after an instance has changed plans.
 
-Nếu request có gửi `service_id` hoặc `plan_id`, broker có thể so sánh với dữ liệu đã lưu để phát hiện request không nhất quán. Không dùng query hint để ghi đè metadata gốc của instance.
+If the request includes `service_id` or `plan_id`, the broker can compare them against stored data to detect inconsistent requests. Never use query hints to overwrite the instance's original metadata.
 
 ### 4.2. dashboard_url
 
-`dashboard_url` là URL đến giao diện web quản trị của chính instance. URL cần chứa đủ thông tin để dashboard xác định đúng tài nguyên, chẳng hạn ID database. Nếu broker muốn trả dashboard URL trong response fetch, OSB yêu cầu URL đó cũng phải được trả trong response provision ban đầu, kể cả khi provision chạy bất đồng bộ.
+`dashboard_url` is the URL to the management web UI for that specific instance. The URL should contain enough information for the dashboard to identify the exact resource, such as a database ID. If the broker wants to return a dashboard URL in the fetch response, OSB requires that the URL must also have been returned in the initial provision response, even when provisioning runs asynchronously.
 
-Nếu dịch vụ không có dashboard, có thể bỏ qua hoặc để giá trị `null`. Không tạo URL giả hoặc trả đường dẫn quản trị chung không xác định được instance đích.
+If the service has no dashboard, omit it or leave it as `null`. Do not fabricate a fake URL or return a generic admin path that cannot identify the target instance.
 
 ### 4.3. parameters
 
-`parameters` là các cấu hình của instance. Broker có thể trả lại các giá trị mà platform cần để làm mới trạng thái, ví dụ dung lượng, region hoặc chế độ high availability.
+`parameters` holds the instance's configuration settings. The broker can return values the platform needs to refresh state, such as storage capacity, region, or high availability mode.
 
-Broker được phép không trả một phần hoặc toàn bộ parameters khi fetch, ví dụ khi parameters có chứa dữ liệu nhạy cảm. Nên tách rõ cấu hình có thể công khai với secret như password, token, private key hoặc connection credential. Những secret này nên được quản lý bằng secret store và không được đưa vào response fetch nếu không cần thiết.
+A broker is permitted to omit some or all parameters during fetch, for instance when parameters contain sensitive data. Separate publicly disclosable configuration from secrets such as passwords, tokens, private keys, or connection credentials. Those secrets should be managed in a secret store and excluded from the fetch response unless necessary.
 
-### 4.4. Phạm vi model theo phiên bản thư viện
+### 4.4. Model Scope by Library Version
 
-Ví dụ Java trong bài dựa trên `GetServiceInstanceResponse` của Spring Cloud Open Service Broker 4.4.1. Model này cung cấp `serviceDefinitionId`, `planId`, `dashboardUrl` và `parameters`. Các phiên bản OSB API mới hơn có thể bổ sung field response như metadata; khi nâng cấp thư viện, cần đối chiếu model và phiên bản giao thức thực tế thay vì tự thêm field mà model đang dùng không hỗ trợ.
+The Java examples in this article are based on `GetServiceInstanceResponse` in Spring Cloud Open Service Broker 4.4.1. This model provides `serviceDefinitionId`, `planId`, `dashboardUrl`, and `parameters`. Newer OSB API versions may add response fields such as metadata; when upgrading the library, verify the actual model and protocol version instead of attempting to add fields unsupported by the active model.
 
-## 5. Cài đặt getServiceInstance()
+## 5. Implementing getServiceInstance()
 
-Implementation thường gồm bốn bước:
+An implementation typically consists of four steps:
 
-1. Lấy `serviceInstanceId` từ request.
-2. Tìm bản ghi instance trong repository, có xét platform/tenant nếu broker phục vụ nhiều platform.
-3. Kiểm tra trạng thái: instance phải tồn tại, đã provision thành công và không đang trong một operation khiến fetch không an toàn.
-4. Ánh xạ service ID, plan ID, dashboard URL và parameters được phép công bố vào `GetServiceInstanceResponse`.
+1. Extract `serviceInstanceId` from the request.
+2. Look up the instance record in the repository, scoping by platform/tenant if the broker serves multiple platforms.
+3. Check state: the instance must exist, have been provisioned successfully, and not be in an operation that makes fetching unsafe.
+4. Map the service ID, plan ID, dashboard URL, and disclosable parameters into `GetServiceInstanceResponse`.
 
-Ví dụ dưới đây dùng reactive repository giả định:
+The example below uses a hypothetical reactive repository:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -214,63 +214,63 @@ public class PostgreSqlServiceInstanceService implements ServiceInstanceService 
 }
 ```
 
-`InstanceRepository`, `StoredServiceInstance` và các phương thức `isProvisioning()`, `isUpdating()`, `isActive()`, `getPublicParameters()` là abstraction/entity do ứng dụng định nghĩa. Ví dụ tập trung vào nhánh fetch; class triển khai hoàn chỉnh vẫn phải cung cấp các phương thức bắt buộc khác của `ServiceInstanceService` theo phiên bản thư viện đang dùng.
+`InstanceRepository`, `StoredServiceInstance`, and the methods `isProvisioning()`, `isUpdating()`, `isActive()`, and `getPublicParameters()` are application-defined abstractions/entities. The example focuses on the fetch branch; a complete implementation class must still provide the other required methods of `ServiceInstanceService` for the library version in use.
 
-Ví dụ repository ở trên dành cho broker phục vụ nhiều platform và dùng URL prefix để nhận `platformInstanceId`. Với broker chỉ phục vụ một platform, có thể tra cứu bằng `serviceInstanceId` và bổ sung kiểm tra tenant theo mô hình dữ liệu của ứng dụng. Quy tắc xem trạng thái nào là có thể fetch cũng là chính sách của broker; các mapping bắt buộc của OSB cần được giữ nguyên cho provision đang chạy và update đang diễn ra.
+The repository example above is intended for a multi-platform broker using a URL prefix to receive `platformInstanceId`. For a single-platform broker, you can look up by `serviceInstanceId` and add tenant validation according to the application's data model. The rule determining which states are fetchable is also a broker policy; mandatory OSB mappings should be preserved for ongoing provisions and in-progress updates.
 
-### 5.1. Vì sao phải đọc từ repository?
+### 5.1. Why Read from a Repository?
 
-Service instance có thể đại diện cho database, cluster, tài khoản hoặc tài nguyên ở một hệ thống bên ngoài. Khi provision thành công, broker cần lưu mối liên hệ giữa ID do platform cấp và ID tài nguyên ở provider. Nếu không lưu quan hệ này, broker khó có thể truy xuất đúng tài nguyên sau khi restart hoặc khi provider không sẵn sàng.
+A service instance may represent a database, cluster, account, or resource in an external system. When provisioning succeeds, the broker needs to persist the mapping between the platform-assigned ID and the provider resource ID. Without persisting this relationship, the broker can struggle to retrieve the right resource after a restart or when the provider is unavailable.
 
-Một bản ghi instance thường cần tối thiểu:
+An instance record typically needs at minimum:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| `platform_instance_id` | Phân vùng dữ liệu theo platform nếu broker phục vụ nhiều platform |
-| `service_instance_id` | ID trong path do platform cấp |
-| `service_definition_id` | Service ID của catalog |
-| `plan_id` | Plan hiện tại của instance |
-| `provider_resource_id` | ID database/cluster/account ở provider |
-| `dashboard_url` | URL quản trị instance nếu có |
-| `parameters` | Cấu hình cần thiết để tái dựng response, đã loại bỏ secret không được công khai |
-| `state` | Trạng thái provision/update/deprovision |
-| `updated_at` | Thời điểm trạng thái được cập nhật gần nhất |
+| `platform_instance_id` | Partitions data by platform if the broker serves multiple platforms |
+| `service_instance_id` | Path ID assigned by the platform |
+| `service_definition_id` | Catalog service ID |
+| `plan_id` | Current plan of the instance |
+| `provider_resource_id` | Database/cluster/account ID at the provider |
+| `dashboard_url` | Instance management URL, if applicable |
+| `parameters` | Configuration needed to reconstruct the response, with non-public secrets removed |
+| `state` | Provision/update/deprovision state |
+| `updated_at` | Timestamp when the state was last updated |
 
-Không nhất thiết phải lưu tất cả field thành cột riêng. Có thể lưu parameters dạng JSON hoặc dùng metadata riêng, miễn là truy xuất an toàn và có thể migrate khi schema thay đổi.
+It is not mandatory to store every field as a separate column. Parameters can be stored as JSON or separate metadata, provided retrieval is safe and schema migrations are supported.
 
-### 5.2. Không dùng query hint làm dữ liệu chuẩn
+### 5.2. Do Not Treat Query Hints as Authoritative Data
 
-`request.getServiceDefinitionId()` và `request.getPlanId()` có thể trả `null` vì query parameter không bắt buộc trong fetch request. Hãy dùng giá trị đã lưu của instance làm nguồn sự thật. Nếu hint được gửi, có thể so sánh để phát hiện platform đang giữ metadata cũ; không được thay plan đang lưu chỉ vì query gửi lên khác.
+`request.getServiceDefinitionId()` and `request.getPlanId()` can return `null` because query parameters are optional in fetch requests. Always use the persisted instance values as the source of truth. If hints are sent, compare them to detect whether the platform holds stale metadata; never change the stored plan merely because the query sent a different value.
 
-## 6. Xử lý lỗi và trạng thái không thể truy xuất
+## 6. Error Handling and Non-Retrievable States
 
-OSB định nghĩa các kết quả quan trọng khi fetch:
+OSB defines key outcomes when fetching:
 
-| Tình huống | HTTP status theo OSB | Spring exception tiêu biểu |
+| Scenario | HTTP status per OSB | Typical Spring exception |
 |---|---:|---|
-| Instance không tồn tại | `404 Not Found` | `ServiceInstanceDoesNotExistException` |
-| Provision vẫn đang chạy | `404 Not Found` | `ServiceBrokerOperationInProgressException` |
-| Instance đang được update nên không thể fetch | `422 Unprocessable Entity`, error `ConcurrencyError` | `ServiceBrokerConcurrencyException` |
-| Fetch thành công | `200 OK` | Trả `Mono.just(GetServiceInstanceResponse)` |
+| Instance does not exist | `404 Not Found` | `ServiceInstanceDoesNotExistException` |
+| Provision is still in progress | `404 Not Found` | `ServiceBrokerOperationInProgressException` |
+| Instance is being updated and cannot be fetched | `422 Unprocessable Entity`, error `ConcurrencyError` | `ServiceBrokerConcurrencyException` |
+| Fetch succeeds | `200 OK` | Return `Mono.just(GetServiceInstanceResponse)` |
 
-`ServiceInstanceDoesNotExistException` có mapping HTTP phụ thuộc endpoint: khi fetch instance, exception này được chuyển thành `404`; khi delete instance, nó có mapping khác. Không nên tự ánh xạ exception này thành một status code chung ở mọi thao tác.
+`ServiceInstanceDoesNotExistException` has endpoint-dependent HTTP mapping: during instance fetch, it translates to `404`; during instance delete, it has a different mapping. Do not manually map this exception to a single status code across all operations.
 
-Nếu provision bất đồng bộ chưa hoàn tất, platform cần polling endpoint `last_operation`. Khi last operation trả `succeeded`, fetch instance phải có thể hoạt động ngay. Fetch không thay thế polling và cũng không được giả vờ trả instance đã sẵn sàng trong khi provision còn chạy.
+If asynchronous provisioning has not completed, the platform must poll the `last_operation` endpoint. Once last operation returns `succeeded`, instance fetch must work immediately. Fetch does not replace polling and must never pretend an instance is ready while provisioning is still running.
 
-Khi instance đang update, trả lỗi concurrency để platform biết cần chờ operation thay đổi hoàn tất rồi thử fetch lại. Tránh trả snapshot một phần hoặc trạng thái không nhất quán nếu việc update đang ghi nhiều thành phần của instance.
+When an instance is updating, return a concurrency error so the platform knows to wait for the modification operation to complete before retrying the fetch. Avoid returning partial snapshots or inconsistent states while an update is writing multiple parts of the instance.
 
-Không nên dùng `Mono.empty()` để biểu diễn instance không tồn tại. Với reactive controller, một `Mono` rỗng không tự diễn đạt rõ lỗi OSB cần trả. Hãy phát ra exception phù hợp bằng `Mono.error(...)` để framework ánh xạ thành HTTP response đúng.
+Do not use `Mono.empty()` to represent a nonexistent instance. With a reactive controller, an empty `Mono` does not clearly express the OSB error that must be returned. Emit the appropriate exception via `Mono.error(...)` so the framework maps it to the proper HTTP response.
 
-## 7. Phân biệt fetch instance và getLastOperation
+## 7. Distinguishing Instance Fetch from getLastOperation
 
-Hai endpoint đều dùng GET nhưng trả lời hai câu hỏi khác nhau:
+Both endpoints use GET, yet they answer two different questions:
 
-| Endpoint | Mục đích | Khi nào gọi |
+| Endpoint | Purpose | When to call |
 |---|---|---|
-| `GET /v2/service_instances/{instance_id}/last_operation` | Trạng thái provision/update/deprovision bất đồng bộ | Khi broker đã trả `202 Accepted` cho operation |
-| `GET /v2/service_instances/{instance_id}` | Thông tin hiện tại của instance đã provision | Khi `instances_retrievable=true` và instance đã sẵn sàng |
+| `GET /v2/service_instances/{instance_id}/last_operation` | Status of asynchronous provision/update/deprovision | When the broker returned `202 Accepted` for an operation |
+| `GET /v2/service_instances/{instance_id}` | Current information of a provisioned instance | When `instances_retrievable=true` and the instance is ready |
 
-Ví dụ luồng provision bất đồng bộ:
+Example asynchronous provisioning flow:
 
 ```mermaid
 sequenceDiagram
@@ -282,46 +282,46 @@ sequenceDiagram
     B-->>P: 202 Accepted + operation ID
     loop Polling
         P->>B: GET /v2/service_instances/pg-orders-01/last_operation
-        B->>DB: Đọc operation state
-        DB-->>B: IN_PROGRESS hoặc SUCCEEDED
+        B->>DB: Read operation state
+        DB-->>B: IN_PROGRESS or SUCCEEDED
         B-->>P: state
     end
     P->>B: GET /v2/service_instances/pg-orders-01
     B-->>P: 200 OK + GetServiceInstanceResponse
 ```
 
-Không gọi fetch để thay thế polling. Nếu fetch được gọi khi provision còn chạy, broker phải trả `404 Not Found` theo contract. Sau khi polling báo thành công, broker phải trả được thông tin instance mới nhất.
+Do not call fetch to replace polling. If fetch is called while provisioning is still running, the broker must return `404 Not Found` per the contract. After polling reports success, the broker must return the latest instance information.
 
-## 8. Bảo mật dữ liệu trong response
+## 8. Securing Data in the Response
 
-Fetch instance có thể trả parameters và dashboard URL, vì vậy broker cần kiểm soát những gì được tiết lộ:
+Fetching an instance can return parameters and a dashboard URL, so the broker must control what is disclosed:
 
-1. Chỉ cho platform đã xác thực truy cập endpoint broker; áp dụng TLS và cơ chế xác thực đã thỏa thuận.
-2. Tra cứu instance trong đúng phạm vi platform/tenant. Nếu dùng platform prefix, đưa `platformInstanceId` vào khóa truy vấn hoặc bước kiểm tra quyền.
-3. Không trả password, token, private key hoặc connection secret trong `parameters`.
-4. Dùng một tập `publicParameters` đã được lọc thay vì serialize toàn bộ entity hoặc cấu hình nội bộ.
-5. Không ghi parameters nhạy cảm hoặc dashboard URL chứa token vào log, tracing hay thông báo lỗi.
-6. Nếu dashboard URL có token truy cập, dùng token ngắn hạn và ràng buộc đúng instance/người dùng; tránh token dài hạn trong URL có thể bị ghi vào log.
+1. Allow only authenticated platforms to access broker endpoints; enforce TLS and the agreed-upon authentication mechanism.
+2. Look up the instance within the proper platform/tenant scope. If using a platform prefix, include `platformInstanceId` in the query key or authorization check.
+3. Do not return passwords, tokens, private keys, or connection secrets inside `parameters`.
+4. Use a filtered set of `publicParameters` instead of serializing the entire entity or internal configuration.
+5. Do not write sensitive parameters or dashboard URLs containing tokens to logs, traces, or error messages.
+6. If a dashboard URL includes an access token, use short-lived tokens bound to the specific instance/user; avoid long-lived tokens in URLs that could be logged.
 
-Việc platform đã xác thực không có nghĩa mọi field trong repository đều được phép trả về. Response cần tuân theo quyền và mức dữ liệu mà platform được phép nhận.
+The fact that a platform is authenticated does not mean every field in the repository is permitted to be returned. Responses must adhere to permissions and the level of data the platform is allowed to receive.
 
-## 9. Kiểm thử getServiceInstance()
+## 9. Testing getServiceInstance()
 
-Nên kiểm tra ít nhất các trường hợp sau:
+At minimum, test the following cases:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Instance ACTIVE tồn tại | Response có service ID, plan ID, dashboard URL và parameters công khai |
-| ID không tồn tại | `ServiceInstanceDoesNotExistException` và HTTP 404 |
-| Provision đang chạy | `ServiceBrokerOperationInProgressException` và HTTP 404 |
-| Update đang chạy | `ServiceBrokerConcurrencyException` và HTTP 422 với `ConcurrencyError` |
-| Không có dashboard URL | Response không có URL hoặc giá trị `null` |
-| Parameters chứa secret | Secret không xuất hiện trong response |
-| Query hint vắng mặt | Vẫn fetch được dựa trên instance ID đã lưu |
-| Query hint không khớp | Broker phát hiện không nhất quán; không ghi đè service/plan đã lưu |
-| Cùng instance ID ở hai platform | Mỗi platform chỉ nhận bản ghi thuộc phạm vi của mình |
+| ACTIVE instance exists | Response contains service ID, plan ID, dashboard URL, and public parameters |
+| ID does not exist | `ServiceInstanceDoesNotExistException` and HTTP 404 |
+| Provision in progress | `ServiceBrokerOperationInProgressException` and HTTP 404 |
+| Update in progress | `ServiceBrokerConcurrencyException` and HTTP 422 with `ConcurrencyError` |
+| No dashboard URL | Response omits URL or has `null` value |
+| Parameters contain secret | Secret does not appear in response |
+| Query hints absent | Still fetches based on persisted instance ID |
+| Query hints mismatch | Broker detects inconsistency; does not overwrite stored service/plan |
+| Same instance ID across two platforms | Each platform receives only the record within its own scope |
 
-Ví dụ unit test với Reactor Test:
+Example unit test with Reactor Test:
 
 ```java
 import java.util.Map;
@@ -347,37 +347,37 @@ StepVerifier.create(service.getServiceInstance(request))
         .verifyComplete();
 ```
 
-Test minh họa cần có import và fixture của ứng dụng. Ngoài unit test, nên kiểm tra controller integration để xác nhận response thực tế có HTTP `200`, JSON field đúng tên snake_case và exception được ánh xạ đúng status.
+This illustrative test requires application imports and fixtures. Beyond unit tests, run controller integration tests to verify that actual responses return HTTP `200`, JSON fields use proper snake_case names, and exceptions map to the expected statuses.
 
-## 10. Lỗi triển khai thường gặp
+## 10. Common Implementation Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Bật `instances_retrievable=true` nhưng giữ default method | Platform gọi fetch nhưng không nhận dữ liệu thực | Override `getServiceInstance()` |
-| Không lưu provider resource ID hoặc plan hiện tại | Không thể tái dựng response ổn định | Lưu metadata cần thiết khi provision và update |
-| Tin query `plan_id` là trạng thái hiện tại | Có thể trả nhầm plan sau khi instance đã đổi plan | Đọc plan từ repository |
-| Trả parameters chứa password/token | Rò rỉ credentials cho platform hoặc qua log | Lọc parameters trước khi tạo response |
-| Dùng `Mono.empty()` cho ID không tồn tại | Không tạo được lỗi OSB rõ ràng | Trả `Mono.error(ServiceInstanceDoesNotExistException)` |
-| Fetch khi provision đang chạy và trả bản ghi dở dang | Platform hiểu nhầm tài nguyên đã sẵn sàng | Trả lỗi operation in progress, platform tiếp tục polling |
-| Fetch khi update đang ghi dữ liệu | Platform nhận snapshot không nhất quán | Trả `ConcurrencyError` và yêu cầu thử lại sau |
-| Truy vấn chỉ theo instance ID khi phục vụ nhiều platform | Có thể truy cập nhầm tài nguyên giữa platform | Phân vùng truy vấn bằng platform ID hoặc tenant ID |
-| Gọi `.block()` trong WebFlux | Chặn event loop, giảm khả năng mở rộng | Duy trì chuỗi reactive hoặc cô lập blocking I/O phù hợp |
+| Enabling `instances_retrievable=true` while keeping the default method | Platform calls fetch but receives no real data | Override `getServiceInstance()` |
+| Not storing provider resource ID or current plan | Cannot reconstruct a consistent response | Persist required metadata during provision and update |
+| Trusting query `plan_id` as current state | May return wrong plan after instance plan change | Read plan from repository |
+| Returning parameters containing passwords/tokens | Leaks credentials to platform or via logs | Filter parameters before building response |
+| Using `Mono.empty()` for nonexistent ID | Fails to produce a clear OSB error | Return `Mono.error(ServiceInstanceDoesNotExistException)` |
+| Fetching during provisioning and returning an incomplete record | Platform mistakenly assumes resource is ready | Return operation-in-progress error so platform keeps polling |
+| Fetching while update is writing data | Platform receives an inconsistent snapshot | Return `ConcurrencyError` and instruct retry later |
+| Querying only by instance ID when serving multiple platforms | Risk of cross-platform resource access | Partition queries by platform ID or tenant ID |
+| Calling `.block()` in WebFlux | Blocks event loop, degrades scalability | Keep the reactive chain intact or properly isolate blocking I/O |
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Service definition công bố `instances_retrievable: true` chỉ khi broker đã hỗ trợ fetch.
-- [ ] `getServiceInstance()` nhận `GetServiceInstanceRequest` và trả `Mono<GetServiceInstanceResponse>`.
-- [ ] Tra cứu bằng instance ID và phạm vi platform/tenant khi cần.
-- [ ] Service ID và plan ID lấy từ dữ liệu instance đã lưu.
-- [ ] Response builder đặt đúng `serviceDefinitionId`, `planId`, `dashboardUrl` và `parameters`.
-- [ ] Dashboard URL được trả nhất quán với response provision ban đầu.
-- [ ] Parameters nhạy cảm được loại bỏ trước khi trả response.
-- [ ] Provision đang chạy trả 404; update đang chạy trả 422 `ConcurrencyError`.
-- [ ] Fetch hoạt động ngay sau khi last operation của provision báo `succeeded`.
-- [ ] Không dùng `Mono.empty()` hoặc `.block()` sai mục đích.
-- [ ] Unit test và controller integration test bao phủ success, not found, operation in progress, concurrency và dữ liệu nhạy cảm.
+- [ ] Service definition advertises `instances_retrievable: true` only when the broker supports fetch.
+- [ ] `getServiceInstance()` accepts `GetServiceInstanceRequest` and returns `Mono<GetServiceInstanceResponse>`.
+- [ ] Lookup uses instance ID and platform/tenant scope when needed.
+- [ ] Service ID and plan ID are taken from persisted instance data.
+- [ ] Response builder sets `serviceDefinitionId`, `planId`, `dashboardUrl`, and `parameters` accurately.
+- [ ] Dashboard URL is returned consistently with the initial provision response.
+- [ ] Sensitive parameters are stripped before returning the response.
+- [ ] Ongoing provision returns 404; ongoing update returns 422 `ConcurrencyError`.
+- [ ] Fetch works immediately after provision's last operation reports `succeeded`.
+- [ ] Avoid misusing `Mono.empty()` or `.block()`.
+- [ ] Unit tests and controller integration tests cover success, not found, operation in progress, concurrency, and sensitive data.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Spring Cloud Open Service Broker 4.4.1 — Reference Guide, Service Instance Retrieval](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#service-instance-retrieval)
 - [ServiceInstanceService API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/ServiceInstanceService.html)
@@ -385,4 +385,4 @@ Test minh họa cần có import và fixture của ứng dụng. Ngoài unit tes
 - [GetServiceInstanceResponse API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/instance/GetServiceInstanceResponse.html)
 - [Open Service Broker API v2.16 Specification](https://github.com/openservicebrokerapi/servicebroker/blob/v2.16/spec.md)
 
-Ví dụ Java trong bài bám theo model Spring Cloud Open Service Broker 4.4.1. Khi dùng phiên bản khác, cần đối chiếu lại request/response model và cách framework ánh xạ exception sang HTTP status.
+The Java examples in this article follow the Spring Cloud Open Service Broker 4.4.1 model. When using another version, verify the request/response models and how the framework maps exceptions to HTTP statuses.

@@ -1,79 +1,79 @@
-# Tích hợp Spring LDAP với Spring Security LDAP
+# Integrating Spring LDAP with Spring Security LDAP
 
-Ứng dụng Spring thường phải thực hiện hai việc liên quan đến LDAP: **làm việc với dữ liệu thư mục** (tìm DN, đọc thuộc tính, thao tác entry) và **xác thực người dùng để bảo vệ các HTTP endpoint**. Hai thư viện giải quyết những phần việc khác nhau:
+Spring applications often need to perform two tasks related to LDAP: **working with directory data** (looking up DNs, reading attributes, manipulating entries) and **authenticating users to protect HTTP endpoints**. Two libraries address different parts of the problem:
 
-- **Spring LDAP** cung cấp `ContextSource`, `LdapTemplate`, `LdapClient` và các API truy vấn hoặc thao tác LDAP.
-- **Spring Security LDAP** tích hợp xác thực LDAP vào chuỗi xử lý bảo mật của **Spring Security**, để kết quả LDAP bind có thể trở thành `Authentication` và đi qua cơ chế quản lý quyền truy cập.
+- **Spring LDAP** provides `ContextSource`, `LdapTemplate`, `LdapClient`, and APIs for querying or manipulating LDAP.
+- **Spring Security LDAP** integrates LDAP authentication into **Spring Security**'s security processing chain, turning an LDAP bind result into an `Authentication` that flows through access-control enforcement.
 
-Ví dụ, Lan đăng nhập vào cổng nội bộ bằng `uid=lan` và mật khẩu LDAP. Backend cần tìm DN của Lan, để LDAP xác minh mật khẩu, sau đó nạp quyền `ROLE_REPORT_READERS` nếu Lan thuộc nhóm được phép xem báo cáo. Cuối cùng, khi Lan gọi `GET /reports/monthly`, Spring Security phải kiểm tra danh tính và quyền của Lan. Việc gọi `LdapTemplate.authenticate(...)` trả về `true` riêng lẻ chưa tự thực hiện hết chuỗi này.
+For example, Lan logs into an internal portal using `uid=lan` and her LDAP password. The backend needs to look up Lan's DN, have LDAP verify her password, and then load the `ROLE_REPORT_READERS` authority if Lan belongs to the group permitted to view reports. Finally, when Lan calls `GET /reports/monthly`, Spring Security must check Lan's identity and permissions. Calling `LdapTemplate.authenticate(...)` returning `true` by itself does not accomplish this entire chain.
 
-Bài học thuộc chương **Authentication** của module **SPRING_LDAP**. Nội dung trình bày kiến trúc tích hợp, cấu hình thực tế với Spring Boot, cách dùng `LdapBindAuthenticationManagerFactory`, nạp quyền từ nhóm LDAP, xử lý lỗi, TLS và chiến lược kiểm thử. Ví dụ Java sử dụng cách cấu hình `SecurityFilterChain` và factory được Spring Security hỗ trợ trong các phiên bản hiện đại; hãy đối chiếu chữ ký API với phiên bản được dùng trong dự án.
+This lesson belongs to the **Authentication** chapter of the **SPRING_LDAP** module. It covers integration architecture, practical Spring Boot configuration, using `LdapBindAuthenticationManagerFactory`, loading authorities from LDAP groups, error handling, TLS, and testing strategies. The Java examples use `SecurityFilterChain` and factory configuration supported in modern Spring Security versions; verify API signatures against the exact version used in your project.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt trách nhiệm của **Spring LDAP** và **Spring Security LDAP** trong cùng ứng dụng.
-2. Giải thích luồng **service bind → tìm DN → user bind → nạp authorities → bảo vệ HTTP request**.
-3. Cấu hình `ContextSource`/`LdapTemplate` bằng thuộc tính `spring.ldap` trong Spring Boot.
-4. Tạo `AuthenticationManager` dựa trên `LdapBindAuthenticationManagerFactory` và dùng nó với `SecurityFilterChain`.
-5. Ánh xạ LDAP group membership thành Spring Security `GrantedAuthority` hoặc role.
-6. Nhận biết khi nào dùng bind, khi nào cân nhắc password comparison, và vì sao không nên tự xử lý mật khẩu khi không cần.
-7. Kiểm thử đúng cả **LDAP authentication** và **authorization**, đồng thời tránh cấu hình TLS/ACL hoặc session thiếu an toàn.
+1. Distinguish the responsibilities of **Spring LDAP** and **Spring Security LDAP** within the same application.
+2. Explain the flow: **service bind → DN lookup → user bind → load authorities → protect HTTP requests**.
+3. Configure `ContextSource`/`LdapTemplate` using `spring.ldap` properties in Spring Boot.
+4. Build an `AuthenticationManager` based on `LdapBindAuthenticationManagerFactory` and wire it into `SecurityFilterChain`.
+5. Map LDAP group membership into Spring Security `GrantedAuthority` instances or roles.
+6. Recognize when to use bind, when to consider password comparison, and why you should avoid handling passwords manually when unnecessary.
+7. Test both **LDAP authentication** and **authorization** properly while avoiding insecure TLS/ACL or session configurations.
 
-## 2. Kiến trúc: hai thư viện phối hợp thế nào?
+## 2. Architecture: How Do the Two Libraries Work Together?
 
-Spring LDAP là tầng **LDAP access**; Spring Security LDAP cung cấp các thành phần **authentication provider** dùng những kết nối và thông tin thư mục đó.
+Spring LDAP is the **LDAP access** layer; Spring Security LDAP provides **authentication provider** components that consume those directory connections and metadata.
 
-| Thành phần | Thuộc thư viện | Trách nhiệm chính |
+| Component | Library | Primary Responsibility |
 |---|---|---|
-| `ContextSource`, `LdapContextSource` | Spring LDAP | Tạo ngữ cảnh và kết nối LDAP, thiết lập URL/base/credential |
-| `LdapTemplate` | Spring LDAP | Search, bind authentication đơn giản, CRUD, compare và thao tác entry |
-| `LdapClient` | Spring LDAP | API fluent cho các thao tác LDAP trong phiên bản hỗ trợ |
-| `LdapAuthenticator` | Spring Security LDAP | Hợp đồng kiểm tra thông tin xác thực LDAP và lấy dữ liệu người dùng |
-| `BindAuthenticator` | Spring Security LDAP | Xác thực bằng cách bind dưới danh tính người dùng |
-| `PasswordComparisonAuthenticator` | Spring Security LDAP | Xác thực theo cơ chế so sánh mật khẩu phù hợp với server/schema |
-| `LdapAuthenticationProvider` | Spring Security LDAP | Phối hợp authenticator với bộ nạp authorities |
-| `DefaultLdapAuthoritiesPopulator` | Spring Security LDAP | Tra LDAP groups và chuyển thành `GrantedAuthority` |
-| `AuthenticationManager` | Spring Security | Tiếp nhận yêu cầu xác thực, trả kết quả/ngoại lệ xác thực |
-| `SecurityFilterChain` | Spring Security | Xác thực request và kiểm tra quyền đối với endpoint |
+| `ContextSource`, `LdapContextSource` | Spring LDAP | Creates LDAP contexts and connections, configures URLs/base/credentials |
+| `LdapTemplate` | Spring LDAP | Search, simple bind authentication, CRUD, compare, and entry operations |
+| `LdapClient` | Spring LDAP | Fluent API for LDAP operations in supported versions |
+| `LdapAuthenticator` | Spring Security LDAP | Contract for verifying LDAP credentials and retrieving user details |
+| `BindAuthenticator` | Spring Security LDAP | Authenticates by binding under the user's identity |
+| `PasswordComparisonAuthenticator` | Spring Security LDAP | Authenticates via password comparison compatible with server/schema |
+| `LdapAuthenticationProvider` | Spring Security LDAP | Coordinates the authenticator with an authorities populator |
+| `DefaultLdapAuthoritiesPopulator` | Spring Security LDAP | Queries LDAP groups and converts them to `GrantedAuthority` |
+| `AuthenticationManager` | Spring Security | Accepts authentication requests and returns result/authentication exception |
+| `SecurityFilterChain` | Spring Security | Authenticates requests and enforces endpoint authorization |
 
-**Ranh giới quan trọng:** `LdapTemplate.authenticate(...)` có thể trả về `boolean`, nhưng nó không tự đặt một `Authentication` vào `SecurityContext` của web request. Để sử dụng login và policy của Spring Security nhất quán, hãy cấu hình authentication provider/manager cho Spring Security hoặc viết một integration tương đương được kiểm thử đầy đủ.
+**Key boundary:** `LdapTemplate.authenticate(...)` can return a `boolean`, but it does not automatically place an `Authentication` into the web request's `SecurityContext`. To use Spring Security login and policies consistently, configure a Spring Security authentication provider/manager or write a thoroughly tested equivalent integration.
 
-### 2.1. Luồng tổng thể
+### 2.1. Overall Flow
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant F as Spring Security FilterChain
     participant P as LDAP Authentication Provider
     participant L as LDAP Server
-    U->>F: Gửi credentials qua HTTPS
-    F->>P: Yêu cầu xác thực
-    P->>L: Search DN bằng service bind (nếu cần)
-    L-->>P: DN của user
-    P->>L: Bind bằng DN và mật khẩu user
-    alt Bind thất bại
-        L-->>P: Từ chối xác thực
+    U->>F: Send credentials over HTTPS
+    F->>P: Authentication request
+    P->>L: Search DN via service bind (if needed)
+    L-->>P: User DN
+    P->>L: Bind with user DN and password
+    alt Bind fails
+        L-->>P: Authentication rejected
         P-->>F: AuthenticationException
-        F-->>U: Phản hồi đăng nhập thất bại
-    else Bind hợp lệ
-        L-->>P: Bind thành công
-        P->>L: Tìm nhóm/thuộc tính cần cho quyền
-        L-->>P: Dữ liệu membership
+        F-->>U: Login failed response
+    else Bind valid
+        L-->>P: Bind succeeded
+        P->>L: Look up groups/attributes needed for permissions
+        L-->>P: Membership data
         P-->>F: Authentication + authorities
-        F->>F: Kiểm tra quyền với endpoint
-        F-->>U: Cho phép hoặc từ chối truy cập
+        F->>F: Check endpoint permissions
+        F-->>U: Allow or deny access
     end
 ~~~
 
-Trong luồng này, bước tìm DN có thể được bỏ qua nếu toàn bộ DN được suy ra đáng tin cậy từ username (ví dụ tất cả user đều nằm dưới cùng OU và dùng `uid` làm RDN). Nếu user nằm ở nhiều OU hoặc DN có thể thay đổi, nên dùng **search filter** để tìm entry rồi bind.
+In this flow, the DN lookup step can be skipped if every DN can be reliably derived from the username (for instance, all users reside under the same OU with `uid` as the RDN). If users live across multiple OUs or DNs may change, use a **search filter** to find the entry and then bind.
 
-## 3. Chuẩn bị directory, dependencies và cấu hình
+## 3. Preparing Directory, Dependencies, and Configuration
 
-### 3.1. Ví dụ schema LDAP
+### 3.1. Example LDAP Schema
 
-Giả định directory thử nghiệm dùng cấu trúc:
+Assume the test directory uses this structure:
 
 ~~~text
 dc=example,dc=org
@@ -86,7 +86,7 @@ dc=example,dc=org
     └── cn=svc-ldap-reader
 ~~~
 
-Một entry người dùng:
+A user entry:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -97,7 +97,7 @@ sn: Tran
 mail: lan@example.org
 ~~~
 
-Một nhóm `groupOfNames`:
+A `groupOfNames` group:
 
 ~~~ldif
 dn: cn=report_readers,ou=groups,dc=example,dc=org
@@ -106,13 +106,13 @@ cn: report_readers
 member: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Lan thuộc nhóm `report_readers`; Minh không thuộc nhóm này. Tài khoản dịch vụ có quyền tìm user ở `ou=people` và tìm nhóm ở `ou=groups`, nhưng không có quyền đọc mật khẩu hay sửa entry.
+Lan belongs to `report_readers`; Minh does not belong to this group. The service account has permission to search users in `ou=people` and groups in `ou=groups`, but has no permission to read passwords or modify entries.
 
-> Tên `uid`, `groupOfNames`, `member` và cấu trúc OU chỉ là **schema minh họa**. Trong Active Directory, ứng dụng có thể cần `userPrincipalName`, `sAMAccountName`, nhóm lồng nhau và cách tìm membership khác. Đừng sao chép filter/schema mà chưa đối chiếu directory thật.
+> Names like `uid`, `groupOfNames`, `member`, and the OU structure are **illustrative schema examples only**. In Active Directory, the application may need `userPrincipalName`, `sAMAccountName`, nested groups, and different membership queries. Never copy filters/schemas without checking your actual directory.
 
 ### 3.2. Dependencies
 
-Với ứng dụng Spring Boot dùng Maven, khai báo các dependency phù hợp với phiên bản Spring Boot/Spring Security của dự án:
+For a Maven-based Spring Boot application, declare dependencies matching your Spring Boot/Spring Security versions:
 
 ~~~xml
 <dependencies>
@@ -122,13 +122,13 @@ Với ứng dụng Spring Boot dùng Maven, khai báo các dependency phù hợp
         <artifactId>spring-boot-starter-data-ldap</artifactId>
     </dependency>
 
-    <!-- AuthenticationManager, SecurityFilterChain và HTTP security -->
+    <!-- AuthenticationManager, SecurityFilterChain, and HTTP security -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-security</artifactId>
     </dependency>
 
-    <!-- LDAP authentication provider và LDAP authorities populator -->
+    <!-- LDAP authentication provider and LDAP authorities populator -->
     <dependency>
         <groupId>org.springframework.security</groupId>
         <artifactId>spring-security-ldap</artifactId>
@@ -136,9 +136,9 @@ Với ứng dụng Spring Boot dùng Maven, khai báo các dependency phù hợp
 </dependencies>
 ~~~
 
-Spring LDAP có thể được đưa vào dự án bằng `spring-ldap-core`; starter trên thuận tiện cho Spring Boot vì kết hợp các dependency và auto-configuration phù hợp. Không ghép các phiên bản Spring Security LDAP khác dòng với Spring Boot mà chưa kiểm tra tương thích dependency.
+Spring LDAP can be brought in via `spring-ldap-core`; the starter above is convenient in Spring Boot because it bundles matching dependencies and auto-configuration. Do not mix incompatible Spring Security LDAP versions with Spring Boot without verifying dependency compatibility.
 
-### 3.3. Cấu hình `application.yml`
+### 3.3. `application.yml` Configuration
 
 ~~~yaml
 spring:
@@ -149,24 +149,24 @@ spring:
     password: ${LDAP_SERVICE_PASSWORD}
 ~~~
 
-Trong đó:
+Where:
 
-- `spring.ldap.urls` trỏ tới LDAP endpoint; ở ví dụ là **LDAPS**.
-- `spring.ldap.base` đặt gốc context chung cho search và group lookup.
-- `spring.ldap.username` và `spring.ldap.password` là **credential tài khoản dịch vụ**, không phải tài khoản mà người dùng điền vào form.
-- Với Spring Boot có LDAP auto-configuration, một `LdapContextSource` và `LdapTemplate` có thể được khởi tạo từ cấu hình này. `LdapBindAuthenticationManagerFactory` sử dụng context source được inject.
+- `spring.ldap.urls` points to the LDAP endpoint; the example uses **LDAPS**.
+- `spring.ldap.base` sets the common context root for user searches and group lookups.
+- `spring.ldap.username` and `spring.ldap.password` are **service account credentials**, not the account entered by a user in a login form.
+- With Spring Boot LDAP auto-configuration, an `LdapContextSource` and `LdapTemplate` can be created from this configuration. `LdapBindAuthenticationManagerFactory` consumes the injected context source.
 
-Ví dụ, biến môi trường `LDAP_SERVICE_DN` chứa `cn=svc-ldap-reader,ou=system,dc=example,dc=org`, còn `LDAP_SERVICE_PASSWORD` được cấp qua secret manager.
+For example, the `LDAP_SERVICE_DN` environment variable contains `cn=svc-ldap-reader,ou=system,dc=example,dc=org`, while `LDAP_SERVICE_PASSWORD` is supplied via a secret manager.
 
-**Bảo mật:** Chỉ dùng kết nối đã mã hóa và kiểm tra chứng chỉ. Nếu directory yêu cầu StartTLS, cần cấu hình `DirContextAuthenticationStrategy` phù hợp thay cho việc giả định URL `ldap://` đã an toàn. Mật khẩu tài khoản dịch vụ phải được cấp quyền và thay đổi định kỳ theo chính sách tổ chức.
+**Security:** Only use encrypted connections with certificate verification. If the directory requires StartTLS, configure an appropriate `DirContextAuthenticationStrategy` instead of assuming an `ldap://` URL is secure. Service account passwords must be scoped and rotated periodically per organizational policy.
 
-## 4. Cấu hình Spring Security LDAP bằng bind authentication
+## 4. Configuring Spring Security LDAP with Bind Authentication
 
-Đối với đăng nhập bằng LDAP, cơ chế phổ biến là **bind authentication**. Spring Security cung cấp `LdapBindAuthenticationManagerFactory` để tạo một `AuthenticationManager` dựa trên LDAP context source.
+For LDAP login, the standard mechanism is **bind authentication**. Spring Security provides `LdapBindAuthenticationManagerFactory` to build an `AuthenticationManager` backed by an LDAP context source.
 
-### 4.1. Tìm người dùng bằng filter rồi bind
+### 4.1. Search User by Filter Then Bind
 
-Với schema ở trên, ứng dụng cần tìm người dùng dưới `ou=people` bằng `uid`. Đồng thời, người dùng thuộc nhóm `cn=report_readers,ou=groups` sẽ được ánh xạ thành authority `ROLE_REPORT_READERS`.
+With the schema above, the application searches for users under `ou=people` by `uid`. At the same time, users belonging to `cn=report_readers,ou=groups` are mapped to the `ROLE_REPORT_READERS` authority.
 
 ~~~java
 import java.util.Set;
@@ -188,7 +188,7 @@ public class LdapAuthenticationConfig {
         LdapBindAuthenticationManagerFactory factory =
                 new LdapBindAuthenticationManagerFactory(contextSource);
 
-        // Search trong ou=people (tương đối với spring.ldap.base).
+        // Search inside ou=people (relative to spring.ldap.base).
         factory.setUserSearchBase("ou=people");
         factory.setUserSearchFilter("(uid={0})");
 
@@ -196,7 +196,7 @@ public class LdapAuthenticationConfig {
                 new DefaultLdapAuthoritiesPopulator(
                         contextSource, "ou=groups");
 
-        // groupOfNames sử dụng member chứa DN đầy đủ của người dùng.
+        // groupOfNames uses member containing the user's full DN.
         groups.setGroupSearchFilter("(member={0})");
         groups.setGroupRoleAttribute("cn");
         groups.setRolePrefix("ROLE_");
@@ -204,7 +204,7 @@ public class LdapAuthenticationConfig {
 
         factory.setLdapAuthoritiesPopulator(groups);
 
-        // Chỉ đưa những role được ứng dụng phê duyệt vào SecurityContext.
+        // Only place application-approved roles into SecurityContext.
         Set<String> allowed = Set.of("ROLE_REPORT_READERS", "ROLE_STAFF");
         factory.setAuthoritiesMapper(authorities -> authorities.stream()
                 .filter(a -> allowed.contains(a.getAuthority()))
@@ -215,30 +215,30 @@ public class LdapAuthenticationConfig {
 }
 ~~~
 
-**Cách hoạt động:**
+**How it works:**
 
-1. `BaseLdapPathContextSource` đại diện kết nối LDAP đã cấu hình. Tài khoản dịch vụ phải có ACL cho search user và group.
-2. `setUserSearchBase("ou=people")` giới hạn việc tra cứu user dưới `ou=people,dc=example,dc=org`.
-3. `setUserSearchFilter("(uid={0})")` định nghĩa filter mẫu; `{0}` là **placeholder cho username** do thành phần tìm kiếm của Spring Security LDAP thay thế. Không tự nối giá trị người dùng vào filter.
-4. `BindAuthenticator` dùng DN tìm được và credential do người dùng gửi để thử **user bind**. Nếu LDAP từ chối, authentication thất bại.
-5. `DefaultLdapAuthoritiesPopulator` tìm nhóm dưới `ou=groups`, dùng `(member={0})` với `{0}` là DN của người dùng; lấy `cn` để tạo tên role.
-6. Với nhóm `cn=report_readers`, tùy chọn role prefix `ROLE_` và uppercase sẽ tạo `ROLE_REPORT_READERS`.
-7. `setAuthoritiesMapper(...)` giữ lại đúng các role đã được ứng dụng cho phép. Điều này giúp tránh tự trao quyền khi directory có các nhóm khác được thêm vào.
-8. `createAuthenticationManager()` cung cấp một manager mà các cơ chế HTTP authentication của Spring Security có thể sử dụng.
+1. `BaseLdapPathContextSource` represents the configured LDAP connection. The service account must have ACLs for user and group searches.
+2. `setUserSearchBase("ou=people")` restricts user lookups under `ou=people,dc=example,dc=org`.
+3. `setUserSearchFilter("(uid={0})")` defines the template filter; `{0}` is the **placeholder for username** substituted by Spring Security LDAP's user search component. Never concatenate user input into filters manually.
+4. `BindAuthenticator` uses the found DN and user-submitted credentials to attempt a **user bind**. If LDAP rejects it, authentication fails.
+5. `DefaultLdapAuthoritiesPopulator` searches for groups under `ou=groups`, using `(member={0})` where `{0}` is the user's DN; it reads `cn` to form role names.
+6. For group `cn=report_readers`, prefix `ROLE_` and uppercasing produce `ROLE_REPORT_READERS`.
+7. `setAuthoritiesMapper(...)` retains only roles permitted by the application. This prevents accidental privilege grants if additional groups are added in the directory.
+8. `createAuthenticationManager()` produces a manager that Spring Security's HTTP authentication mechanisms can use.
 
-**Hai loại placeholder `{0}` khác mục đích:** trong user search filter nó đại diện **username**, còn trong group search filter của `DefaultLdapAuthoritiesPopulator` nó đại diện **DN đầy đủ của user**. Với group filter, `{1}` có thể đại diện username nếu implementation hỗ trợ; nên chọn đúng dạng dữ liệu theo schema.
+**Two `{0}` placeholders serve different purposes:** in the user search filter it represents the **username**, whereas in `DefaultLdapAuthoritiesPopulator`'s group search filter it represents the **user's full DN**. In group filters, `{1}` may represent the username if supported by the implementation; choose the right form matching your schema.
 
-#### Lưu ý khi directory có dữ liệu phức tạp
+#### Notes When the Directory Has Complex Data
 
-- Tên đăng nhập phải xác định **duy nhất** một entry trong phạm vi search; không chọn kết quả đầu tiên khi có nhiều entry khớp.
-- Một số directory cho phép nhiều OU, nhiều domain hoặc alias. Cần thiết kế filter và ranh giới danh tính rõ ràng.
-- Nhóm lồng nhau không phải lúc nào được trả về bởi phép tìm `member` trực tiếp; nếu cần nested membership, phải thiết kế cách giải quyết theo server cụ thể.
-- Tài khoản dịch vụ có quyền search không có nghĩa nó được đọc `userPassword`; xác thực bằng bind không yêu cầu đọc hash mật khẩu.
-- `setAuthoritiesMapper(...)` trong ví dụ chỉ cho phép role đã được liệt kê, nhưng quyền nghiệp vụ trên tài nguyên vẫn cần được kiểm tra ở tầng ứng dụng.
+- A username must **uniquely** identify one entry within the search scope; never pick the first result when multiple entries match.
+- Some directories span multiple OUs, multiple domains, or aliases. Design clear filters and identity boundaries.
+- Nested groups are not always returned by a direct `member` query; if nested membership is needed, design resolution per your specific server.
+- A service account having search permission does not mean it can read `userPassword`; bind authentication does not require reading password hashes.
+- `setAuthoritiesMapper(...)` in the example only admits listed roles, but business permissions on specific resources must still be checked at the application layer.
 
-### 4.2. Biến thể: bind trực tiếp khi DN cố định
+### 4.2. Variant: Direct Bind When DN Is Fixed
 
-Nếu mỗi user chắc chắn có DN theo `uid=<username>,ou=people,dc=example,dc=org`, có thể dùng:
+If every user definitely has a DN matching `uid=<username>,ou=people,dc=example,dc=org`, you can use:
 
 ~~~java
 LdapBindAuthenticationManagerFactory factory =
@@ -250,13 +250,13 @@ AuthenticationManager authenticationManager =
         factory.createAuthenticationManager();
 ~~~
 
-**Chọn một chiến lược tìm user phù hợp** trong cấu hình thực tế: bind theo DN pattern cho cấu trúc cố định, hoặc search filter khi user có thể nằm ở nhiều OU. Với DN pattern, phải để framework thực hiện xử lý ký tự đặc biệt phù hợp và giới hạn username theo chính sách. Tránh ghép DN từ request theo cách nối chuỗi tự phát.
+**Choose an appropriate user lookup strategy** in real configurations: DN pattern bind for fixed structures, or search filter when users can reside in multiple OUs. With DN patterns, let the framework handle special character escaping properly and constrain usernames per policy. Avoid ad-hoc string concatenation of DNs from request input.
 
-## 5. Kết nối `AuthenticationManager` vào `SecurityFilterChain`
+## 5. Connecting `AuthenticationManager` to `SecurityFilterChain`
 
-Khi đã có `AuthenticationManager` xác thực qua LDAP, Spring Security cần biết cách sử dụng manager này cho HTTP request và những endpoint nào yêu cầu quyền.
+Once an `AuthenticationManager` authenticates via LDAP, Spring Security needs to know how to use it for HTTP requests and which endpoints require permissions.
 
-Ví dụ dùng **HTTP Basic qua HTTPS** cho môi trường minh họa/API nội bộ. Với giao diện đăng nhập bằng form hoặc OAuth2, cấu hình HTTP authentication có thể khác.
+The example uses **HTTP Basic over HTTPS** for an illustrative/internal API environment. For form-based login or OAuth2, HTTP authentication configuration differs.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -289,36 +289,36 @@ public class HttpSecurityConfig {
 }
 ~~~
 
-Ví dụ trên thực hiện hai nhóm công việc:
+The example above performs two groups of tasks:
 
-- **Authentication:** HTTP Basic lấy username và password từ request, chuyển sang `AuthenticationManager` dùng LDAP bind; nếu thất bại, request không được xem là đã xác thực.
-- **Authorization:** `/reports/**` yêu cầu role `REPORT_READERS`. `hasRole("REPORT_READERS")` tương ứng với authority `ROLE_REPORT_READERS`; `/health` và `/public/**` được cho phép theo chính sách ví dụ.
+- **Authentication:** HTTP Basic extracts username and password from the request and delegates to the LDAP-bind `AuthenticationManager`; if it fails, the request is not considered authenticated.
+- **Authorization:** `/reports/**` requires role `REPORT_READERS`. `hasRole("REPORT_READERS")` corresponds to authority `ROLE_REPORT_READERS`; `/health` and `/public/**` are permitted per the example policy.
 
-HTTP Basic **không mã hóa riêng credential** nên phải sử dụng HTTPS từ client đến backend. Với form login dựa trên cookie/session, cần quản lý CSRF, session fixation và logout phù hợp. Với API dùng JWT, phải có thành phần phát hành và xác minh token được thiết kế riêng; Spring Security LDAP **không tự sinh JWT** chỉ vì bind thành công.
+HTTP Basic **does not encrypt credentials on its own**, so HTTPS from client to backend is mandatory. With cookie/session-based form login, handle CSRF, session fixation, and logout properly. For JWT-based APIs, build dedicated token issuance and verification components; Spring Security LDAP **does not automatically generate JWTs** just because bind succeeded.
 
-Nếu ứng dụng có nhiều `AuthenticationManager` bean hoặc nhiều filter chain, cần chỉ rõ manager đúng cho chain tương ứng bằng qualifier và cấu hình nhất quán; ví dụ giả định chỉ có một manager LDAP dành cho các endpoint nêu trên.
+If an application defines multiple `AuthenticationManager` beans or multiple filter chains, explicitly wire the right manager to each chain using qualifiers and consistent configuration; the example assumes a single LDAP manager for the listed endpoints.
 
-## 6. Nạp nhóm LDAP thành Spring Security authorities
+## 6. Loading LDAP Groups as Spring Security Authorities
 
-**LDAP group** là cấu trúc của directory; **GrantedAuthority** là dữ liệu Spring Security dùng để xét quyền. Cần một bước ánh xạ có chủ đích giữa hai khái niệm.
+**LDAP groups** are directory structures; **GrantedAuthority** objects are the data Spring Security uses for access decisions. An intentional mapping step is required between the two concepts.
 
-### 6.1. Ví dụ từ nhóm thành role
+### 6.1. Example: From Group to Role
 
-| Group entry trong LDAP | Membership | Authority phía Spring Security | Quyền áp dụng |
+| Group Entry in LDAP | Membership | Authority in Spring Security | Applied Permission |
 |---|---|---|---|
-| `cn=report_readers,ou=groups,...` | `member=<DN của Lan>` | `ROLE_REPORT_READERS` | Được kiểm tra tại `/reports/**` |
-| `cn=staff,ou=groups,...` | `member=<DN của user>` | `ROLE_STAFF` | Quyền nhân viên do ứng dụng định nghĩa |
-| Nhóm không thuộc danh sách cho phép | Tùy entry | Không tạo authority tương ứng | Không tự nâng quyền |
+| `cn=report_readers,ou=groups,...` | `member=<Lan's DN>` | `ROLE_REPORT_READERS` | Checked at `/reports/**` |
+| `cn=staff,ou=groups,...` | `member=<user's DN>` | `ROLE_STAFF` | Application-defined staff privileges |
+| Group not on allowlist | Entry-dependent | No authority created | Prevents automatic privilege escalation |
 
-`DefaultLdapAuthoritiesPopulator` mặc định tìm membership theo filter phù hợp cấu hình của nó; ví dụ đã đổi thành `(member={0})` để phù hợp `groupOfNames`. Với `groupOfUniqueNames`, attribute có thể là `uniqueMember`. Với Active Directory, việc xử lý nested group/định danh domain có thể cần một chiến lược riêng.
+By default, `DefaultLdapAuthoritiesPopulator` searches membership using a filter matching its configuration; the example changed it to `(member={0})` to fit `groupOfNames`. With `groupOfUniqueNames`, the attribute may be `uniqueMember`. With Active Directory, nested groups/domain identifiers may require a dedicated strategy.
 
-**Không mặc định tin toàn bộ tên nhóm** dưới một OU là role ứng dụng. Cần biết nhóm nào được quản trị bởi ai, có thể bị người dùng sửa membership hay không, và nhóm nào được ánh xạ vào quyền nhạy cảm.
+**Do not blindly trust every group name** under an OU as an application role. Know who administers each group, whether users can edit membership themselves, and which groups map to sensitive permissions.
 
-### 6.2. Bảo vệ nghiệp vụ sâu hơn role
+### 6.2. Protecting Business Logic Beyond Roles
 
-`hasRole("REPORT_READERS")` kiểm tra một quyền chung. Trong ứng dụng thực tế, người dùng có role đọc báo cáo có thể vẫn chỉ được xem báo cáo thuộc phòng ban của mình hoặc dữ liệu không bị hạn chế. Những điều kiện theo tài nguyên phải được kiểm tra tại service/domain.
+`hasRole("REPORT_READERS")` checks a coarse-grained role. In real applications, a user with a report-reading role may still only be allowed to view reports for their own department or non-restricted records. Resource-level conditions must be enforced in the service/domain layer.
 
-Ví dụ với method security:
+Example with method security:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -329,12 +329,12 @@ public class ReportService {
 
     @PreAuthorize("hasRole('REPORT_READERS')")
     public String readOverview() {
-        return "Bao cao tong hop";
+        return "Summary report";
     }
 }
 ~~~
 
-Để annotation có hiệu lực, cần bật method security:
+For the annotation to take effect, enable method security:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -346,18 +346,18 @@ public class MethodSecurityConfig {
 }
 ~~~
 
-Việc sử dụng `@PreAuthorize` và `SecurityFilterChain` bổ trợ cho nhau: chain kiểm soát điểm vào HTTP, trong khi method security giúp bảo vệ các đường gọi đi vào phương thức nghiệp vụ. Không được dựa chỉ vào ẩn nút trên frontend để bảo vệ chức năng nhạy cảm.
+Using `@PreAuthorize` and `SecurityFilterChain` complements each other: the filter chain guards HTTP entry points, while method security helps protect call paths entering business methods. Never rely solely on hiding buttons on the frontend to protect sensitive functionality.
 
-## 7. Khi nào vẫn dùng trực tiếp `LdapTemplate` hoặc `LdapClient`?
+## 7. When Should You Still Use `LdapTemplate` or `LdapClient` Directly?
 
-Không phải mọi thao tác LDAP đều cần đi qua authentication provider. Ứng dụng vẫn có thể dùng `LdapTemplate`, `LdapClient` hoặc ODM cho:
+Not every LDAP operation goes through an authentication provider. The application can still use `LdapTemplate`, `LdapClient`, or ODM to:
 
-- Tìm user theo `uid` hoặc email để hiển thị thông tin danh bạ.
-- Đọc thuộc tính được cấp phép sau khi người dùng đã được Spring Security xác thực.
-- Đọc/sửa entry theo nghiệp vụ quản trị được ủy quyền.
-- Tìm nhóm hoặc trạng thái tài khoản khi thư viện và cơ chế authorization của ứng dụng cần thông tin bổ sung.
+- Look up users by `uid` or email to display directory profiles.
+- Read permitted attributes after a user has already been authenticated by Spring Security.
+- Read/modify entries for authorized administrative workflows.
+- Query groups or account status when your application's authorization logic needs extra details.
 
-Ví dụ một dịch vụ tra cứu LDAP:
+Example LDAP lookup service:
 
 ~~~java
 import java.util.List;
@@ -394,139 +394,139 @@ public class DirectoryLookupService {
 }
 ~~~
 
-`LdapTemplate.search(...)` sử dụng context source đã cấu hình; quyền search là quyền của **danh tính thực sự đang bind trên connection**, thường là service account. Dữ liệu được trả về cho người gọi API vẫn phải được kiểm tra quyền ở tầng ứng dụng.
+`LdapTemplate.search(...)` uses the configured context source; search rights belong to the **identity actually bound on the connection**, usually the service account. Data returned to API callers must still undergo application-layer authorization checks.
 
-Nếu chỉ cần boolean xác thực bằng LDAP trong một job nội bộ, Spring LDAP có `ldapTemplate.authenticate(query, password)`. Tuy nhiên, với HTTP login cần quản lý principal, authorities, exception và session, dùng Spring Security LDAP làm tầng tích hợp sẽ dễ nhất quán hơn. Nếu tự viết custom `AuthenticationProvider`, không được chỉ trả `true` hay tự đặt `SecurityContext` ở controller mà bỏ qua chính sách bảo mật của framework.
+If you only need a boolean LDAP authentication check inside an internal job, Spring LDAP offers `ldapTemplate.authenticate(query, password)`. However, for HTTP logins requiring principals, authorities, exception handling, and sessions, using Spring Security LDAP as the integration layer is much cleaner and more consistent. If you write a custom `AuthenticationProvider`, never simply return `true` or set `SecurityContext` manually in a controller while bypassing the framework's security policies.
 
-## 8. Bind authentication so với password comparison
+## 8. Bind Authentication vs. Password Comparison
 
-Spring Security LDAP hỗ trợ cả hai cách tiếp cận, nhưng ý nghĩa và ràng buộc khác nhau:
+Spring Security LDAP supports both approaches, though their semantics and constraints differ:
 
-| Khía cạnh | Bind authentication | Password comparison |
+| Aspect | Bind Authentication | Password Comparison |
 |---|---|---|
-| Cơ chế | Thử bind bằng danh tính user và mật khẩu | So khớp password attribute bằng LDAP Compare hoặc so sánh giá trị đọc được, tùy triển khai |
-| Thành phần | `BindAuthenticator` / `LdapBindAuthenticationManagerFactory` | `PasswordComparisonAuthenticator` / factory so sánh mật khẩu |
-| Cần đọc password hash không? | Không | Có thể cần nếu so sánh tại ứng dụng; LDAP Compare phụ thuộc server/ACL |
-| Chính sách server | User bind đi qua cơ chế xác thực được server áp dụng | Không bảo đảm tương đương user bind trên mọi server |
-| Mức độ phù hợp | Cách thường dùng cho ứng dụng LDAP thông thường | Chỉ cân nhắc khi có lý do rõ ràng, schema và hỗ trợ tương ứng |
+| Mechanism | Attempts a bind with the user's identity and password | Matches password attribute via LDAP Compare or compares read value, depending on setup |
+| Components | `BindAuthenticator` / `LdapBindAuthenticationManagerFactory` | `PasswordComparisonAuthenticator` / password-comparison factory |
+| Needs to read password hash? | No | Possibly if comparing in-app; LDAP Compare depends on server/ACLs |
+| Server policies | User bind goes through server-enforced authentication checks | Not guaranteed to match user bind across all servers |
+| Suitability | Standard choice for typical LDAP applications | Consider only with clear justification, compatible schema, and server support |
 
-Các directory có thể lưu mật khẩu dưới dạng hash với salt hoặc không cho đọc thuộc tính mật khẩu. Một phép LDAP Compare không mặc nhiên thực hiện đúng toàn bộ quy trình xác thực và chính sách khóa tài khoản. **Đừng chuyển sang password comparison chỉ để tránh lỗi quyền đọc password**; lỗi đó thường là dấu hiệu thư mục đang bảo vệ credential đúng cách.
+Directories may store salted password hashes or forbid reading password attributes. An LDAP Compare does not automatically execute full authentication and account-lockout policies. **Never switch to password comparison merely to avoid permission errors reading passwords**; those errors usually indicate the directory is properly protecting credentials.
 
-## 9. Những vấn đề vận hành và bảo mật thường gặp
+## 9. Common Operational and Security Issues
 
-### 9.1. Service account, user bind và quyền tối thiểu
+### 9.1. Service Account, User Bind, and Least Privilege
 
-Để tìm DN và nhóm, backend thường dùng tài khoản dịch vụ như `cn=svc-ldap-reader,ou=system,dc=example,dc=org`. Tài khoản này nên:
+To look up DNs and groups, the backend commonly uses a service account such as `cn=svc-ldap-reader,ou=system,dc=example,dc=org`. This account should:
 
-- Có quyền search/read chỉ trên OU và thuộc tính cần cho login và group lookup.
-- Không có quyền đọc `userPassword`, sửa ACL, xóa entry hay quản trị toàn thư mục.
-- Có credential được quản lý trong secret manager, xoay định kỳ và phân tách giữa môi trường.
-- Được giám sát khi lỗi bind hoặc thực hiện truy vấn bất thường.
+- Hold search/read rights strictly on the OUs and attributes required for login and group lookup.
+- Lack permission to read `userPassword`, modify ACLs, delete entries, or administer the entire directory.
+- Have credentials managed in a secret manager, rotated periodically, and separated per environment.
+- Be monitored for bind failures or anomalous queries.
 
-User bind dùng **mật khẩu người dùng cuối** để LDAP xác thực. Không thay mật khẩu service account trong cấu hình bằng mật khẩu người dùng. Không tái sử dụng ngữ cảnh đã bind bằng user như context mặc định cho mọi request; nếu bật pooling, kiểm soát kỹ danh tính và vòng đời connection.
+User bind uses the **end user's password** so LDAP verifies it. Never overwrite the service account password in configuration with the user's password. Never reuse a user-bound context as the default context across requests; if pooling is enabled, carefully control connection identity and lifecycle.
 
-### 9.2. Bảo vệ TLS ở cả hai chặng
+### 9.2. Protecting TLS on Both Hops
 
 ~~~text
-Trình duyệt --HTTPS--> Backend Spring --LDAPS/StartTLS--> LDAP Server
+Browser --HTTPS--> Spring Backend --LDAPS/StartTLS--> LDAP Server
 ~~~
 
-Chứng chỉ LDAP server phải được xác minh theo truststore/SSL bundle phù hợp. Không tắt hostname verification hoặc hạ cấp sang kết nối `ldap://` không mã hóa khi TLS lỗi. HTTP Basic và form login đều cần bảo vệ credential ở chặng client → backend bằng HTTPS.
+Verify the LDAP server certificate using an appropriate truststore/SSL bundle. Never disable hostname verification or downgrade to unencrypted `ldap://` connections when TLS fails. Both HTTP Basic and form login require HTTPS to protect credentials on the client → backend hop.
 
-### 9.3. Một số lỗi cần phân biệt
+### 9.3. Errors to Distinguish
 
-| Tình huống | Kết quả cần hiểu | Hướng xử lý |
+| Situation | How to Interpret | Resolution |
 |---|---|---|
-| Service bind sai password | Backend chưa thể search | Kiểm tra service DN/secret; báo lỗi dịch vụ |
-| User không tồn tại trong vùng search | Không xác định được danh tính | Trả thất bại xác thực trung tính; rà soát base/scope khi cần |
-| Username khớp nhiều DN | Danh tính mơ hồ | Từ chối an toàn và điều chỉnh chính sách uniqueness |
-| User bind sai mật khẩu | LDAP không chấp nhận credential | Không cấp `Authentication` hợp lệ; tránh log password |
-| Mật khẩu rỗng | Có thể gặp anonymous/unauthenticated bind ở một số server | Từ chối trước khi gửi bind |
-| Search group thiếu ACL | Authorities có thể thiếu hoặc lookup lỗi | Không cấp role chưa xác minh; giám sát lỗi quyền |
-| Group CN không khớp mapping | Role được tạo không giống role endpoint cần | Kiểm tra `ROLE_`, chữ hoa/thường, policy map nhóm |
-| LDAP timeout hoặc TLS lỗi | Hạ tầng hoặc cấu hình chưa ổn | Xử lý theo nhánh lỗi dịch vụ; không coi là sai password |
-| User đã xóa khỏi nhóm nhưng session còn role | Dữ liệu phân quyền bị cũ | Thiết kế TTL, refresh hoặc cơ chế thu hồi |
-| User đã xác thực nhưng thiếu role | Authentication thành công, authorization thất bại | Trả `403` theo cơ chế bảo mật; không tăng quyền vì login đúng |
+| Wrong service bind password | Backend cannot search yet | Check service DN/secret; report service error |
+| User absent from search scope | Cannot resolve identity | Return neutral authentication failure; verify base/scope if needed |
+| Username matches multiple DNs | Ambiguous identity | Reject safely and fix uniqueness policy |
+| User bind wrong password | LDAP rejected credentials | Do not issue valid `Authentication`; avoid logging passwords |
+| Empty password | May trigger anonymous/unauthenticated bind on some servers | Reject before sending bind |
+| Group search lacks ACLs | Authorities may be missing or lookup fails | Do not grant unverified roles; monitor permission errors |
+| Group CN mismatches mapping | Generated role differs from endpoint expectation | Check `ROLE_` prefix, casing, and group mapping policy |
+| LDAP timeout or TLS error | Unstable infrastructure or configuration | Handle via service-error path; do not treat as wrong password |
+| User removed from group while session still holds role | Stale authorization data | Design TTL, refresh, or revocation mechanism |
+| User authenticated but lacks role | Authentication succeeded, authorization failed | Return `403` per security config; never elevate privileges for valid login |
 
-Phản hồi công khai nên tránh tiết lộ tài khoản có tồn tại hay không. Log kỹ thuật nên phân biệt lỗi LDAP service, lỗi user bind và lỗi tra quyền bằng correlation ID mà không ghi credential/secret hoặc toàn bộ entry nhạy cảm.
+Public responses should avoid revealing whether an account exists. Technical logs should distinguish LDAP service errors, user bind failures, and authority-lookup errors using correlation IDs, without logging credentials/secrets or full sensitive entries.
 
-### 9.4. Một số bẫy tích hợp
+### 9.4. Common Integration Pitfalls
 
-1. **Chỉ gọi `ldapTemplate.authenticate(...)` trong controller rồi lưu cờ `loggedIn=true`.** Cách này không tích hợp đầy đủ với `AuthenticationManager`, `SecurityContext`, session và authorities.
-2. **Dùng service bind thành công làm bằng chứng user đăng nhập.** Service bind chỉ chứng minh backend được server chấp nhận.
-3. **Tự xây filter bằng chuỗi người dùng.** Hãy dùng API query builder của Spring LDAP hoặc placeholder của thành phần Spring Security LDAP; không đưa điều kiện filter tùy ý từ client.
-4. **Quên cấu hình group filter.** `groupOfNames` thường dùng `member` trong khi một cơ chế tìm nhóm mặc định có thể kỳ vọng `uniqueMember`; phải đối chiếu schema.
-5. **Nhầm `hasRole` với `hasAuthority`.** `hasRole("REPORT_READERS")` kiểm tra authority `ROLE_REPORT_READERS` theo role prefix mặc định, trong khi `hasAuthority("ROLE_REPORT_READERS")` dùng đúng chuỗi authority.
-6. **Trộn bản phát hành Spring LDAP/Spring Security.** Dùng dependency management thống nhất và kiểm tra API theo phiên bản ứng dụng.
-7. **Cấp role dựa trên tên nhóm không đáng tin.** Role nhạy cảm nên đi qua mapping có kiểm soát; không cấp quyền theo mọi `cn` được tìm thấy.
-8. **Chỉ phân quyền lúc login.** Quyền trên tài nguyên cụ thể và những thay đổi membership sau login phải được xét trong chính sách authorization.
+1. **Calling only `ldapTemplate.authenticate(...)` in a controller and storing a `loggedIn=true` flag.** This skips proper integration with `AuthenticationManager`, `SecurityContext`, sessions, and authorities.
+2. **Treating a successful service bind as proof that a user logged in.** Service bind only proves the backend is accepted by the server.
+3. **Building filters from raw user strings.** Use Spring LDAP's query builder API or Spring Security LDAP placeholders; never accept arbitrary filter clauses from clients.
+4. **Forgetting to configure the group filter.** `groupOfNames` usually uses `member`, whereas some default group lookups expect `uniqueMember`; verify against your schema.
+5. **Confusing `hasRole` with `hasAuthority`.** `hasRole("REPORT_READERS")` checks for authority `ROLE_REPORT_READERS` under the default role prefix, while `hasAuthority("ROLE_REPORT_READERS")` checks the exact authority string.
+6. **Mixing mismatched Spring LDAP / Spring Security releases.** Use consistent dependency management and verify APIs for your application's version.
+7. **Granting roles from untrusted group names.** Sensitive roles should pass through a controlled mapping allowlist; never turn every discovered `cn` into a privilege.
+8. **Checking authorization only at login.** Resource-specific rights and post-login membership changes must be handled in the authorization policy.
 
-## 10. Kiểm thử tích hợp
+## 10. Integration Testing
 
-Có thể chia kiểm thử thành ba lớp:
+Testing can be split into three layers:
 
-| Lớp kiểm thử | Mục đích | Cách thực hiện |
+| Test Layer | Purpose | How to Execute |
 |---|---|---|
-| LDAP connectivity và bind | Kiểm tra TLS, service bind, user bind | Directory thử nghiệm/embedded LDAP hoặc container LDAP |
-| LDAP group mapping | Kiểm tra filter, quyền tìm nhóm, role prefix | Dataset LDIF có user, group, membership rõ ràng |
-| Spring Security authorization | Kiểm tra HTTP và method security | `spring-security-test` với request/principal mô phỏng hoặc integration test |
+| LDAP connectivity and bind | Verify TLS, service bind, user bind | Test directory / embedded LDAP or LDAP container |
+| LDAP group mapping | Verify filters, group search rights, role prefix | LDIF dataset with explicit users, groups, and memberships |
+| Spring Security authorization | Verify HTTP and method security | `spring-security-test` with mock request/principal or integration tests |
 
-### 10.1. Dữ liệu thử nghiệm
+### 10.1. Test Data
 
-Tạo ít nhất hai người dùng:
+Create at least two users:
 
-- `uid=lan`: mật khẩu đúng, thuộc `cn=report_readers`.
-- `uid=minh`: mật khẩu đúng, không thuộc nhóm đó.
+- `uid=lan`: valid password, member of `cn=report_readers`.
+- `uid=minh`: valid password, not a member of that group.
 
-Tài khoản dịch vụ có quyền tìm cả hai user và tra nhóm nhưng không có quyền đọc mật khẩu. Đảm bảo máy chủ thử nghiệm cho phép simple bind trên kết nối có TLS; nếu dùng embedded server, cấu hình riêng endpoint và trust material phù hợp.
+The service account has permission to find both users and query groups, with no permission to read passwords. Ensure the test server allows simple bind over TLS connections; if using an embedded server, configure its dedicated endpoint and trust material properly.
 
-### 10.2. Ma trận tình huống
+### 10.2. Scenario Matrix
 
-| Trường hợp | Authentication | Kết quả endpoint `/reports/**` |
+| Case | Authentication | `/reports/**` Endpoint Outcome |
 |---|---|---|
-| Không gửi credential | Chưa có phiên xác thực | Bị từ chối, thường `401` với HTTP Basic |
-| Lan + mật khẩu sai | Thất bại | Không truy cập |
-| Lan + mật khẩu đúng và thuộc `report_readers` | Thành công, có `ROLE_REPORT_READERS` | Được phép theo policy |
-| Minh + mật khẩu đúng nhưng không thuộc nhóm | Thành công, không có role báo cáo | Bị từ chối, thường `403` |
-| Username không tồn tại | Không tìm được DN hợp lệ | Không truy cập; phản hồi không tiết lộ account tồn tại |
-| Username chứa `*` hoặc dấu ngoặc | Không làm biến đổi filter ngoài ý muốn | Không truy cập ngoài danh tính cụ thể đã xác thực |
-| Mật khẩu rỗng | Bị từ chối | Không truy cập |
-| Service account bị thu hồi quyền search | Không thể tra cứu danh tính/nhóm phù hợp | Không cấp quyền; ghi nhận lỗi hạ tầng/quyền |
-| Hai user cùng username trong vùng search | Định danh mơ hồ | Không chọn một DN bất kỳ để cấp role |
-| Certificate LDAPS không hợp lệ | Không kết nối được an toàn | Không hạ cấp; trả lỗi dịch vụ thích hợp |
-| Vai trò của Lan bị thu hồi sau khi login | Phụ thuộc cơ chế session/token | Quyền phải được làm mới/thu hồi theo chính sách |
+| No credentials sent | No authenticated session | Denied, typically `401` with HTTP Basic |
+| Lan + wrong password | Failed | Access denied |
+| Lan + right password and in `report_readers` | Succeeded, holds `ROLE_REPORT_READERS` | Permitted per policy |
+| Minh + right password, not in group | Succeeded, lacks report role | Denied, typically `403` |
+| Non-existent username | Cannot find valid DN | Access denied; response does not reveal account existence |
+| Username contains `*` or parentheses | Does not alter filter unexpectedly | Cannot access beyond the specifically authenticated identity |
+| Empty password | Rejected | Access denied |
+| Service account loses search permission | Cannot resolve identity/groups | No roles granted; infrastructure/permission error logged |
+| Two users share username in search scope | Ambiguous identity | Never pick an arbitrary DN to grant roles |
+| Invalid LDAPS certificate | Cannot connect securely | No downgrade; returns appropriate service error |
+| Lan's role revoked after login | Depends on session/token mechanism | Privileges refreshed/revoked per policy |
 
-### 10.3. Những assertion quan trọng
+### 10.3. Key Assertions
 
-- **Credential không bị log** trong application log, exception handler hoặc tracing.
-- Request hợp lệ tạo được `Authentication` có principal phù hợp và authorities đúng mapping.
-- Kết quả xác thực thất bại **không** tạo một principal được coi là đã đăng nhập.
-- Role mapping **không** trao role quản trị từ một nhóm không được cho phép.
-- Một người đã đăng nhập nhưng thiếu role vẫn bị từ chối chức năng bảo vệ.
-- Lỗi kết nối LDAP và lỗi tra nhóm được phân biệt với mật khẩu người dùng sai trong log kỹ thuật.
-- Không có quyền truy cập tài nguyên của người khác chỉ vì service account LDAP có quyền đọc rộng hơn user.
+- **Credentials are never logged** in application logs, exception handlers, or traces.
+- Valid requests produce an `Authentication` with the right principal and properly mapped authorities.
+- Failed authentication **never** produces a principal treated as logged in.
+- Role mapping **never** grants admin roles from unapproved groups.
+- A logged-in user lacking the required role is still denied protected features.
+- LDAP connection failures and group lookup errors are distinguished from wrong user passwords in technical logs.
+- Users cannot access another person's resources just because the LDAP service account has broader read privileges than the user.
 
-**Lưu ý về phạm vi:** Test `@WithMockUser(roles = "REPORT_READERS")` giúp kiểm tra authorization của HTTP/method security, **không chứng minh LDAP bind và group lookup hoạt động**. Cần thêm integration test có LDAP server thử nghiệm và dữ liệu thực cho phần xác thực/tra nhóm.
+**Scope note:** `@WithMockUser(roles = "REPORT_READERS")` tests verify HTTP/method security authorization, **not that LDAP bind and group lookup actually work**. Add integration tests with a test LDAP server and real fixture data to cover authentication and group resolution.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Vì sao `LdapTemplate.authenticate(...)` trả `true` chưa đủ để coi một request Spring Security đã đăng nhập hợp lệ?
-2. Khi nào bạn chọn `setUserDnPatterns(...)`, khi nào chọn `setUserSearchFilter(...)`?
-3. Filter `(member={0})` trong `DefaultLdapAuthoritiesPopulator` sử dụng giá trị nào thay `{0}`?
-4. Nếu nhóm LDAP có `cn=report_readers`, tổ hợp `ROLE_` và `setConvertToUpperCase(true)` tạo authority nào?
-5. Vì sao `hasRole("REPORT_READERS")` và `hasAuthority("ROLE_REPORT_READERS")` tương đương trong cấu hình role prefix mặc định?
-6. Điều gì xảy ra nếu user bind thành công nhưng tài khoản dịch vụ không thể search nhóm?
-7. Nếu một trang admin chỉ được ẩn ở frontend, liệu Spring Security đã bảo vệ API tương ứng chưa?
-8. Vì sao test với `@WithMockUser` chưa đủ để chứng minh toàn bộ tích hợp Spring Security LDAP hoạt động?
+1. Why is `LdapTemplate.authenticate(...)` returning `true` not enough for Spring Security to treat a request as validly logged in?
+2. When do you choose `setUserDnPatterns(...)`, and when do you choose `setUserSearchFilter(...)`?
+3. In `DefaultLdapAuthoritiesPopulator`, what value substitutes for `{0}` in the `(member={0})` filter?
+4. If an LDAP group has `cn=report_readers`, what authority does combining `ROLE_` and `setConvertToUpperCase(true)` produce?
+5. Why are `hasRole("REPORT_READERS")` and `hasAuthority("ROLE_REPORT_READERS")` equivalent under the default role prefix configuration?
+6. What happens if user bind succeeds, yet the service account cannot search groups?
+7. If an admin page is only hidden on the frontend, has Spring Security protected the corresponding API?
+8. Why are tests using `@WithMockUser` insufficient to prove the entire Spring Security LDAP integration works?
 
-**Gợi ý trả lời:** (1) Cần `Authentication`/`SecurityContext` và cơ chế phiên/request của Spring Security. (2) DN pattern khi DN ổn định; search filter khi phải tìm DN. (3) DN người dùng đã tìm. (4) `ROLE_REPORT_READERS`. (5) `hasRole` bổ sung role prefix mặc định; `hasAuthority` kiểm tra chuỗi đầy đủ. (6) Không được cấp role chưa xác minh; phân loại lỗi và từ chối quyền. (7) Chưa; phải kiểm tra ở backend. (8) `@WithMockUser` bỏ qua LDAP bind và lookup thực.
+**Answer hints:** (1) `Authentication`/`SecurityContext` and Spring Security's session/request mechanics are required. (2) DN pattern when DNs are static; search filter when DNs must be looked up. (3) The resolved user DN. (4) `ROLE_REPORT_READERS`. (5) `hasRole` prepends the default role prefix; `hasAuthority` checks the full string. (6) Never grant unverified roles; classify the error and deny access. (7) No; enforcement must happen on the backend. (8) `@WithMockUser` bypasses actual LDAP bind and lookup.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): bind authentication, user DN pattern, search filter và password comparison.
-- [Spring Security — `DefaultLdapAuthoritiesPopulator` API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/userdetails/DefaultLdapAuthoritiesPopulator.html): group search base/filter, role prefix, thuộc tính role.
-- [Spring Boot — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap): auto-configuration `LdapContextSource`/`LdapTemplate`, properties và TLS.
+- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): bind authentication, user DN patterns, search filters, and password comparison.
+- [Spring Security — `DefaultLdapAuthoritiesPopulator` API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/userdetails/DefaultLdapAuthoritiesPopulator.html): group search base/filter, role prefix, role attribute.
+- [Spring Boot — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap): `LdapContextSource`/`LdapTemplate` auto-configuration, properties, and TLS.
 
-## Kết luận
+## Conclusion
 
-**Spring LDAP** phụ trách thao tác với thư mục thông qua `ContextSource`, `LdapTemplate` và các API LDAP khác; **Spring Security LDAP** đưa việc xác thực bằng LDAP vào `AuthenticationManager` và luồng Spring Security. Mô hình triển khai thường dùng là **service bind để tìm DN → user bind để xác thực → nạp nhóm thành authority → kiểm tra quyền tại HTTP/service**. Cấu hình an toàn phải dùng TLS có xác minh chứng chỉ, quyền tìm kiếm tối thiểu, định danh duy nhất, group mapping đáng tin cậy và kiểm thử tách biệt authentication với authorization.
+**Spring LDAP** handles directory operations through `ContextSource`, `LdapTemplate`, and other LDAP APIs; **Spring Security LDAP** brings LDAP authentication into `AuthenticationManager` and the Spring Security flow. A typical deployment pattern is **service bind to find DN → user bind to authenticate → load groups as authorities → enforce permissions at HTTP/service layers**. Secure configuration requires certificate-verified TLS, minimal search privileges, unique identifiers, trusted group mappings, and tests that verify authentication and authorization separately.

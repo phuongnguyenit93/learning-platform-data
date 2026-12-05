@@ -1,65 +1,65 @@
-# Phân chia unit test, integration test và kiểm thử trong cluster
+# Separating Unit Tests, Integration Tests, and In-Cluster Testing
 
-## Mục tiêu và tình huống sử dụng
+## Objectives and Use Cases
 
-Trong chương **Kiểm thử tự động** của module **SPRING_CLOUD_KUBERNETES**, ta cần trả lời hai câu hỏi: lỗi nào nên được phát hiện ngay trong JVM, và hành vi nào chỉ có thể chứng minh khi ứng dụng tương tác với Kubernetes thật?
+In the **Automated Testing** chapter of the **SPRING_CLOUD_KUBERNETES** module, we need to answer two questions: which bugs should be caught directly in the JVM, and which behaviors can only be proven when the application interacts with real Kubernetes?
 
-Một ứng dụng có thể tính đúng báo giá nhưng không đọc được ConfigMap vì thiếu RBAC. Nó cũng có thể đọc được Service qua API nhưng không gọi được Pod do cấu hình cổng hoặc đường mạng. Đưa tất cả trường hợp vào một bộ kiểm thử lớn trong cluster làm phản hồi chậm và khó xác định nguyên nhân; chỉ dùng mock lại bỏ sót các lỗi triển khai quan trọng.
+An application might calculate quotes correctly yet fail to read a ConfigMap due to missing RBAC. It might also read a Service via the API yet fail to call a Pod because of port or network configuration. Putting every case into a large in-cluster test suite makes feedback slow and root-cause analysis difficult; using only mocks misses critical deployment errors.
 
-Bài này hướng dẫn phân chia phạm vi kiểm thử cho DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher và sức khỏe Pod. Các ví dụ Java dùng JUnit Jupiter, Spring Boot 3.5.x và các cơ chế Spring Cloud Kubernetes 3.3.x. Dự án phải chọn Spring Cloud BOM tương thích và quản lý phiên bản dependency kiểm thử nhất quán.
+This lesson guides how to divide test scope for DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher, and Pod health. The Java examples use JUnit Jupiter, Spring Boot 3.5.x, and Spring Cloud Kubernetes 3.3.x mechanisms. The project must choose a compatible Spring Cloud BOM and manage test dependency versions consistently.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại test dựa trên thành phần thật, thành phần thay thế và ranh giới được kiểm tra.
-- Viết unit test nghiệp vụ không cần Spring hoặc Kubernetes.
-- Dùng integration test để kiểm tra adapter, cấu hình và hợp đồng giao tiếp.
-- Chọn một tập kiểm thử cluster có giá trị, kèm điều kiện chờ và bằng chứng lỗi.
-- Tách pipeline để bộ test nhanh không âm thầm cần credential cluster.
+- Classify tests based on real components, substituted components, and the boundary under test.
+- Write business unit tests without Spring or Kubernetes.
+- Use integration tests to verify adapters, configuration, and communication contracts.
+- Select a high-value cluster test set, complete with wait conditions and failure evidence.
+- Separate pipelines so the fast test suite does not silently depend on cluster credentials.
 
-## 1. Ba khái niệm không nằm trên cùng một trục
+## 1. Three Concepts Not on the Same Axis
 
-**Unit test** và **integration test** mô tả phạm vi hành vi/thành phần được kiểm tra. **Trong cluster** mô tả môi trường thực thi hoặc môi trường đích. Vì vậy, đây không phải ba nhóm loại trừ nhau tuyệt đối.
+**Unit test** and **integration test** describe the scope of behavior or components being tested. **In-cluster** describes the execution environment or target environment. Therefore, these are not three mutually exclusive groups.
 
-Một integration test có thể chạy trong JVM trên laptop, gọi mock server local hoặc gọi Kubernetes API thật. Một test runner chạy trong Kubernetes Job cũng có thể chỉ chạy unit test; việc nằm trong Pod không tự làm test đó kiểm tra Kubernetes.
+An integration test can run in the JVM on a laptop, calling a local mock server or calling a real Kubernetes API. A test runner running inside a Kubernetes Job might also run only unit tests; being inside a Pod does not automatically make that test verify Kubernetes.
 
-Để điều phối công việc, nhóm phát triển có thể quy ước ba bộ thực dụng:
+To coordinate work, the development team can agree on three practical suites:
 
-| Bộ kiểm thử | Thành phần thật chủ yếu | Thành phần thay thế | Câu hỏi chính |
+| Test Suite | Primary Real Components | Substituted Components | Main Question |
 | --- | --- | --- | --- |
-| Unit | Lớp nghiệp vụ hoặc policy nhỏ | Gateway/clock/nguồn dữ liệu tùy nhu cầu | Quy tắc xử lý có đúng không? |
-| Integration không cần cluster | Spring context hoặc một adapter cùng thư viện giao tiếp | HTTP server, Kubernetes API hoặc dịch vụ phụ thuộc mô phỏng | Các thành phần này nối với nhau đúng không? |
-| Integration/system với cluster thật | Image ứng dụng, manifest, API server, ServiceAccount và những thành phần cluster cần cho kịch bản | Chỉ những hệ thống ngoài phạm vi đã xác định | Ứng dụng hoạt động đúng với cách triển khai này không? |
+| Unit | Business class or small policy | Gateway/clock/data source as needed | Are the processing rules correct? |
+| Integration without cluster | Spring context or an adapter with its communication library | Simulated HTTP server, Kubernetes API, or dependent service | Are these components wired together correctly? |
+| Integration/system with real cluster | Application image, manifests, API server, ServiceAccount, and cluster components needed for the scenario | Only systems outside the defined scope | Does the application work properly with this deployment? |
 
-Khi ghi kết quả, nên mô tả cả hai trục, chẳng hạn:
+When recording results, describe both axes, for example:
 
-- “Unit test tính báo giá, không khởi động Spring.”
-- “Integration test HTTP adapter, phản hồi được cung cấp bởi MockRestServiceServer.”
-- “Integration test discovery: ứng dụng và test runner chạy trong cluster kind.”
-- “Integration test API: runner ở ngoài cluster, không kiểm tra DNS giữa các Pod.”
+- “Quote calculation unit test, without starting Spring.”
+- “HTTP adapter integration test, responses provided by MockRestServiceServer.”
+- “Discovery integration test: application and test runner execute in a kind cluster.”
+- “API integration test: runner outside the cluster, does not test inter-Pod DNS.”
 
-Tên annotation, số lượng mock hoặc vị trí file không đủ để phân loại. Điều quan trọng là **đã chạy những thành phần thật nào và có thể kết luận đến đâu**.
+Annotation names, mock counts, or file locations are not enough for classification. What matters is **which real components were executed and how far conclusions can be drawn**.
 
-## 2. Chọn lớp kiểm thử theo lỗi muốn phát hiện
+## 2. Choosing the Test Layer by the Bug You Want to Catch
 
-Giả sử `checkout-service` gọi `catalog`, đọc cấu hình và được triển khai với Spring Cloud Kubernetes:
+Suppose `checkout-service` calls `catalog`, reads configuration, and is deployed with Spring Cloud Kubernetes:
 
-| Tính năng/rủi ro | Unit test phù hợp | Integration không cần cluster | Kiểm thử với cluster thật |
+| Feature/Risk | Suitable Unit Test | Integration Without Cluster | Testing with Real Cluster |
 | --- | --- | --- | --- |
-| Tính tổng tiền, kiểm tra số lượng | Đầu vào, quy tắc tính, trường hợp không có sản phẩm | Chuyển đổi request/response và wiring cần thiết | Một số luồng khói để xác nhận triển khai |
-| DiscoveryClient | Policy của ứng dụng khi không có instance hoặc dữ liệu không hợp lệ | Mapping và xử lý lỗi qua adapter; có thể dùng API mô phỏng | Namespace, Service/EndpointSlice, informer/cache và quyền list/watch |
-| ConfigMap | Xử lý giá trị cấu hình đã được cấp | Binding, kiểu dữ liệu, precedence và đường nạp được chọn | Đúng tên/namespace, nguồn API hoặc volume và RBAC tương ứng |
-| Secret | Quy tắc sử dụng credential giả | Binding và hành vi khi thiếu dữ liệu thử nghiệm | Cách cấp Secret, mount/API, quyền và phạm vi đọc |
-| LoadBalancer | Policy tùy chỉnh của ứng dụng nếu có | Cấu hình HTTP client, lỗi không có instance, hợp đồng phản hồi | Chọn đích thực tế và gọi được qua đường mạng/cổng triển khai |
-| Configuration Watcher | Logic phản ứng với giá trị mới | Consumer có rebind/refresh đúng với cơ chế đã chọn | Theo dõi thay đổi, gửi thông báo và quan sát giá trị mới ở ứng dụng đang chạy |
-| Sức khỏe Pod | Policy health tự viết | Nội dung endpoint/readiness của ứng dụng | Probe của kubelet, trạng thái Ready và tác động tới endpoint phục vụ |
+| Total calculation, quantity check | Inputs, calculation rules, missing product case | Request/response conversion and required wiring | A few smoke flows to confirm deployment |
+| DiscoveryClient | Application policy when no instance exists or data is invalid | Mapping and error handling via adapter; can use simulated API | Namespace, Service/EndpointSlice, informer/cache, and list/watch permissions |
+| ConfigMap | Processing already-provided configuration values | Binding, data types, precedence, and chosen loading path | Correct name/namespace, API or volume source, and corresponding RBAC |
+| Secret | Rules for using fake credentials | Binding and behavior when test data is missing | Secret provisioning method, mount/API, permissions, and read scope |
+| LoadBalancer | Application's custom policy, if any | HTTP client configuration, no-instance error, response contract | Selecting an actual target and calling it over the deployment network/port |
+| Configuration Watcher | Logic reacting to new values | Whether the consumer rebinds/refreshes properly with the chosen strategy | Watching changes, sending notifications, and observing new values in the running application |
+| Pod Health | Custom health policy | Application endpoint/readiness content | Kubelet probes, Ready state, and effect on serving endpoints |
 
-Không cần viết test mới chỉ để xác nhận lại một dòng getter hoặc thuật toán bên trong thư viện mà ứng dụng không thay đổi. Chọn trường hợp có thể bắt lỗi cấu hình, hợp đồng hoặc quy tắc do dự án chịu trách nhiệm.
+There is no need to write new tests just to re-verify a one-line getter or an internal library algorithm that the application does not change. Choose cases that can catch configuration, contract, or rule bugs owned by the project.
 
-Nếu ứng dụng chỉ dùng Kubernetes DNS để gọi Service, không bắt buộc thêm test DiscoveryClient. Nếu nó không dùng watcher hoặc không đọc Secret qua API, không bật những tính năng đó chỉ để làm đầy danh sách kiểm thử.
+If the application only uses Kubernetes DNS to call a Service, adding DiscoveryClient tests is not mandatory. If it does not use the watcher or does not read Secrets via the API, do not enable those features just to pad the test checklist.
 
-## 3. Unit test: kiểm tra nghiệp vụ mà không mang Kubernetes vào
+## 3. Unit Tests: Testing Business Logic Without Bringing Kubernetes In
 
-Tách việc lấy giá sản phẩm khỏi việc tính báo giá bằng một interface. Mỗi lớp public sau nằm trong file tương ứng, cùng package `com.example.testing`.
+Separate fetching product prices from calculating quotes using an interface. Each public class below belongs in its corresponding file, in package `com.example.testing`.
 
 `CatalogGateway.java`:
 
@@ -91,12 +91,12 @@ public final class QuoteService {
 
     public BigDecimal total(String sku, int quantity) {
         if (quantity < 1) {
-            throw new IllegalArgumentException("quantity phải >= 1");
+            throw new IllegalArgumentException("quantity must be >= 1");
         }
 
         BigDecimal price = catalogGateway.unitPrice(sku)
                 .orElseThrow(() ->
-                        new IllegalStateException("Không có sản phẩm: " + sku));
+                        new IllegalStateException("Product not found: " + sku));
 
         return price.multiply(BigDecimal.valueOf(quantity));
     }
@@ -133,7 +133,7 @@ class QuoteServiceTest {
     @Test
     void rejectsInvalidQuantityBeforeLookingUpProduct() {
         CatalogGateway catalog = sku -> {
-            throw new AssertionError("Không được tra giá với số lượng sai");
+            throw new AssertionError("Must not look up price for invalid quantity");
         };
         QuoteService service = new QuoteService(catalog);
 
@@ -153,17 +153,17 @@ class QuoteServiceTest {
 }
 ```
 
-Bộ test kiểm tra giá trị tiền, thứ tự kiểm tra đầu vào có ý nghĩa và hành vi khi thiếu sản phẩm. Nó không cần `@SpringBootTest`, profile, kubeconfig, mock Kubernetes hay container.
+The test suite verifies monetary amounts, meaningful input validation order, and behavior when a product is missing. It does not need `@SpringBootTest`, profiles, kubeconfig, Kubernetes mocks, or containers.
 
-Dùng stub bằng lambda ở đây đủ rõ; không bắt buộc dùng Mockito cho mọi phụ thuộc. Nếu cần clock, random hoặc dữ liệu thời gian, truyền chúng vào để test kiểm soát được.
+Using lambda stubs here is clear enough; Mockito is not required for every dependency. If a clock, random generator, or time data is needed, pass them in so tests can control them.
 
-Những test này **chưa chứng minh** URL catalog đúng, JSON được giải mã đúng, discovery có instance hoặc ServiceAccount đủ quyền. Đó là các ranh giới khác.
+These tests **do not yet prove** that the catalog URL is right, JSON is decoded properly, discovery has instances, or the ServiceAccount has sufficient permissions. Those are different boundaries.
 
-## 4. Integration test: kiểm tra adapter và hợp đồng HTTP
+## 4. Integration Tests: Verifying Adapters and HTTP Contracts
 
-Một HTTP adapter có thể sai đường dẫn, sai kiểu dữ liệu hoặc biến lỗi máy chủ thành “không có sản phẩm”. Các lỗi đó không được phát hiện bởi stub giá trong unit test.
+An HTTP adapter can have the wrong path, wrong data type, or turn a server error into “product not found”. Those bugs are not caught by a price stub in a unit test.
 
-### Adapter dùng trong ví dụ
+### Adapter Used in the Example
 
 `HttpCatalogGateway.java`:
 
@@ -198,7 +198,7 @@ public class HttpCatalogGateway implements CatalogGateway {
                     .body(PriceResponse.class);
 
             if (response == null || response.unitPrice() == null) {
-                throw new IllegalStateException("Phản hồi catalog thiếu giá");
+                throw new IllegalStateException("Catalog response is missing price");
             }
 
             return Optional.of(response.unitPrice());
@@ -212,11 +212,11 @@ public class HttpCatalogGateway implements CatalogGateway {
 }
 ```
 
-Adapter chỉ chuyển HTTP 404 thành “không có sản phẩm”. HTTP 500 và lỗi kết nối phải còn là lỗi để caller xử lý theo chính sách của hệ thống.
+The adapter only converts HTTP 404 into “product not found”. HTTP 500 and connection errors must remain failures for the caller to handle according to system policy.
 
-Ví dụ kiểm thử dưới đây giả định dự án có lớp gốc `@SpringBootApplication` hoặc `@SpringBootConfiguration` để Spring Boot tìm cấu hình kiểm thử. Các ví dụ trong bài minh họa từng ranh giới; không phải một bộ manifest triển khai hoàn chỉnh.
+The test example below assumes the project has a root `@SpringBootApplication` or `@SpringBootConfiguration` class so Spring Boot can find test configuration. The examples in this article illustrate individual boundaries; they are not a complete deployment manifest bundle.
 
-### Test slice cho HTTP client
+### Test Slice for the HTTP Client
 
 `HttpCatalogGatewayIT.java`:
 
@@ -300,17 +300,17 @@ class HttpCatalogGatewayIT {
 }
 ```
 
-`@RestClientTest` chọn phạm vi HTTP client và cấu hình hỗ trợ kiểm thử tương ứng. Adapter nhận `RestClient.Builder` từ Spring để test có thể gắn MockRestServiceServer vào client. Nếu adapter tự tạo một client ngoài cơ chế này, test có thể không kiểm soát được request như dự kiến.
+`@RestClientTest` selects the HTTP client scope and corresponding test support configuration. The adapter accepts `RestClient.Builder` from Spring so the test can bind `MockRestServiceServer` to the client. If the adapter creates a client outside this mechanism, the test may not control requests as expected.
 
-Test dùng URI đầy đủ trong expectation vì đối tượng dưới test là `RestClient`. Cách dùng test slice được mô tả trong [Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
+The test uses the full URI in expectations because the object under test is `RestClient`. How to use test slices is described in [Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
 
-Ở ranh giới này, Spring, adapter, phép chuyển đổi JSON và cơ chế xử lý mã HTTP là thật. Phản hồi HTTP do test cung cấp. Nó chưa kiểm tra TCP, TLS thực tế, DNS, Kubernetes Service hoặc cân bằng tải.
+At this boundary, Spring, the adapter, JSON conversion, and HTTP status handling are real. HTTP responses are supplied by the test. It does not yet test TCP, real TLS, DNS, Kubernetes Service, or load balancing.
 
-MockRestServiceServer thay cơ chế gửi request, không khởi động một máy chủ HTTP thật. Khi cần kiểm tra transport, timeout hoặc hành vi của HTTP engine, dùng một mock web server thực sự lắng nghe socket với cùng HTTP engine của ứng dụng. Hai cách có phạm vi khác nhau theo [Testing Client Applications](https://docs.spring.io/spring-framework/reference/6.2/testing/spring-mvc-test-client.html).
+`MockRestServiceServer` replaces the request-sending mechanism; it does not start a real HTTP server. When you need to test transport, timeouts, or HTTP engine behavior, use a real mock web server listening on a socket with the same HTTP engine as the application. The two approaches have different scopes according to [Testing Client Applications](https://docs.spring.io/spring-framework/reference/6.2/testing/spring-mvc-test-client.html).
 
-## 5. Giữ bộ integration không cần cluster thực sự độc lập
+## 5. Keeping the Clusterless Integration Suite Truly Independent
 
-Trong `src/test/resources/application-offline-test.yml` của dự án kiểm thử có thể dùng:
+In `src/test/resources/application-offline-test.yml` of the test project, you can use:
 
 ```yaml
 spring:
@@ -335,99 +335,99 @@ management:
       enabled: false
 ```
 
-Quan trọng hơn, file `application.yml` dùng chung không được bắt mọi profile nạp `spring.config.import: "kubernetes:"`. Đặt import đó trong profile tích hợp Kubernetes, không yêu cầu profile test “gỡ bỏ” một import đã được xử lý sớm.
+More importantly, the shared `application.yml` file must not force every profile to load `spring.config.import: "kubernetes:"`. Place that import in the Kubernetes integration profile instead of asking the test profile to “undo” an import that has already been processed early.
 
-`optional:kubernetes:` vẫn là một khai báo nguồn Kubernetes; nó không phải cam kết rằng resolver/client sẽ không gọi mạng. Tương tự, mock một bean sau khi context bắt đầu được chuẩn bị không bảo đảm ngăn các truy cập xảy ra ở giai đoạn nạp Config Data.
+`optional:kubernetes:` is still a Kubernetes source declaration; it is not a guarantee that the resolver/client will not make network calls. Similarly, mocking a bean after the context starts being prepared does not guarantee preventing accesses that occur during the Config Data loading phase.
 
-Cơ chế import và sự khác nhau với bootstrap được nêu trong [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html). Với Spring Cloud Kubernetes 3.x, nhận diện nền tảng được điều khiển bằng `spring.main.cloud-platform`, không dùng thuộc tính cũ `spring.cloud.kubernetes.enabled`; xem [Kubernetes Ecosystem Awareness](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/kubernetes-awareness.html).
+The import mechanism and its differences from bootstrap are detailed in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html). With Spring Cloud Kubernetes 3.x, platform detection is controlled by `spring.main.cloud-platform`, not the legacy `spring.cloud.kubernetes.enabled` property; see [Kubernetes Ecosystem Awareness](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/kubernetes-awareness.html).
 
-CI của bộ test nhanh nên không được cấp kubeconfig và ServiceAccount token. Nếu bộ test chỉ chạy được nhờ credential của máy developer, nó đã có một phụ thuộc ẩn cần xử lý.
+CI for the fast test suite should not be given kubeconfig or ServiceAccount tokens. If the test suite only passes thanks to credentials on a developer's machine, it has a hidden dependency that needs to be addressed.
 
-### Khi nào dùng SpringBootTest?
+### When to Use SpringBootTest?
 
-Dùng `@SpringBootTest` khi câu hỏi thực sự liên quan tới việc lắp ghép nhiều thành phần hoặc hành vi khởi động của ứng dụng. Không dùng nó làm mặc định cho mọi phép tính.
+Use `@SpringBootTest` when the question actually involves wiring multiple components together or application startup behavior. Do not use it as the default for every calculation.
 
-Phân biệt các cấu hình:
+Distinguish the configurations:
 
-| Cách kiểm thử | Thành phần được chạy | Điều chưa thể kết luận |
+| Testing Approach | Components Executed | What Cannot Be Concluded Yet |
 | --- | --- | --- |
-| Unit test tạo đối tượng bằng `new` | Lớp được chọn và các dependency do test cấp | Wiring Spring và hạ tầng |
-| `@WebMvcTest` cùng dependency thay thế | MVC slice, mapping, chuyển đổi và phần web được chọn | Toàn bộ ứng dụng hay Kubernetes |
-| `@RestClientTest` | HTTP adapter và cấu hình client được chọn | DNS/Service/Pod nếu request đã bị thay thế |
-| `@SpringBootTest` mặc định | ApplicationContext với môi trường web giả lập nếu có web | Không tự khởi động HTTP server |
-| `@SpringBootTest(RANDOM_PORT)` | Context và embedded HTTP server thật | Không tự tạo cluster hoặc API server Kubernetes |
+| Unit test instantiating objects with `new` | Selected class and test-provided dependencies | Spring wiring and infrastructure |
+| `@WebMvcTest` with substituted dependencies | MVC slice, mapping, conversion, and selected web layer | Whole application or Kubernetes |
+| `@RestClientTest` | Selected HTTP adapter and client configuration | DNS/Service/Pod if requests are intercepted/replaced |
+| Default `@SpringBootTest` | ApplicationContext with mocked web environment if web is present | Does not automatically start an HTTP server |
+| `@SpringBootTest(RANDOM_PORT)` | Context and real embedded HTTP server | Does not automatically create a cluster or Kubernetes API server |
 
-Trong bài, integration test không được hiểu là “bất kỳ test nào có Spring annotation”. Hãy ghi rõ phạm vi đã chọn trong tên test hoặc tài liệu bộ test.
+In this article, integration test does not mean “any test with a Spring annotation”. Clearly state the chosen scope in the test name or test suite documentation.
 
-Nếu dùng `@MockitoBean` để thay `DiscoveryClient`, bạn đang kiểm tra hành vi ứng dụng với một kết quả discovery được cung cấp sẵn. Điều đó có thể có giá trị, nhưng chưa chứng minh implementation Spring Cloud Kubernetes đọc Service/EndpointSlice đúng. Cơ chế thay bean được mô tả trong [Bean Overriding in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/bean-overriding.html).
+If you use `@MockitoBean` to replace `DiscoveryClient`, you are testing application behavior against a pre-supplied discovery result. That can be valuable, but it does not prove that the Spring Cloud Kubernetes implementation reads Services/EndpointSlices correctly. Bean overriding is described in [Bean Overriding in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/bean-overriding.html).
 
-### Kubernetes mock server kiểm tra được gì?
+### What Can a Kubernetes Mock Server Test?
 
-Fabric8 có mock server theo chế độ expectation hoặc CRUD. Chế độ expectation cho phép khai báo request/phản hồi; CRUD lưu tài nguyên mô phỏng. Xem [Mocking Kubernetes của Fabric8](https://github.com/fabric8io/kubernetes-client#mocking-kubernetes).
+Fabric8 provides a mock server in expectation or CRUD mode. Expectation mode lets you declare requests/responses; CRUD stores simulated resources. See [Fabric8 Mocking Kubernetes](https://github.com/fabric8io/kubernetes-client#mocking-kubernetes).
 
-Một integration test có thể dùng nó để kiểm tra adapter của ứng dụng:
+An integration test can use it to verify the application's adapter:
 
-- Gửi request tới đúng namespace và tên ConfigMap.
-- Đọc đúng khóa hoặc báo lỗi khi thiếu dữ liệu.
-- Giữ lỗi 403/500 đúng theo chính sách ứng dụng.
-- Tương tác với các phản hồi list/watch mà kịch bản đã mô phỏng.
+- Sends requests to the right namespace and ConfigMap name.
+- Reads the right key or reports an error when data is missing.
+- Keeps 403/500 errors consistent with application policy.
+- Interacts with list/watch responses simulated by the scenario.
 
-Nhưng một phản hồi 403 do test khai báo không chứng minh RoleBinding đang bảo vệ tài nguyên thật. Tạo Pod bằng CRUD mock cũng không làm scheduler, kubelet hoặc controller tạo một Pod đang chạy.
+However, a 403 response declared by the test does not prove that a RoleBinding is protecting real resources. Creating a Pod via CRUD mock also does not make the scheduler, kubelet, or controller create a running Pod.
 
-Nếu kiểm tra Spring Cloud Kubernetes bằng mock API, phải để **implementation thật cần kiểm tra** trỏ tới API mô phỏng, đồng thời chuẩn bị các tài nguyên/request cần cho phiên bản đó. Chỉ gọi `client.configMaps().get()` trong test không chứng minh cơ chế Config Data của Spring Cloud Kubernetes đã được chạy.
+If testing Spring Cloud Kubernetes with a mock API, you must point **the real implementation under test** at the simulated API, while preparing the resources/requests required for that version. Merely calling `client.configMaps().get()` in a test does not prove that Spring Cloud Kubernetes's Config Data mechanism ran.
 
-API server thật kèm etcd nhưng không có đầy đủ thành phần Node cũng không tương đương một cluster có DNS, kubelet và mạng Pod. Luôn ghi rõ những thành phần nào thực sự hiện diện.
+A real API server with etcd but without full Node components is also not equivalent to a cluster with DNS, kubelet, and Pod networking. Always document which components are actually present.
 
-## 6. Kiểm thử trong cluster: chứng minh hành vi triển khai
+## 6. In-Cluster Testing: Proving Deployment Behavior
 
-Với nhóm test này, ứng dụng dưới test thực sự chạy thành Pod và dùng cấu hình triển khai đã chọn. Test runner có thể chạy trong một Job để sử dụng cùng DNS và đường mạng nội bộ.
+With this group of tests, the application under test actually runs as a Pod and uses the chosen deployment configuration. The test runner can run inside a Job to share the same DNS and internal network path.
 
-Một cluster kind là Kubernetes thật phục vụ kiểm thử cục bộ/CI, không phải mock API. Tuy nhiên, nó không tự tái tạo load balancer đám mây, chính sách mạng, ingress controller hoặc toàn bộ hạ tầng production. Phải ghi rõ các thành phần đã cài và các giới hạn môi trường. Xem [kind Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/).
+A kind cluster is real Kubernetes for local/CI testing, not a mock API. However, it does not automatically replicate cloud load balancers, network policies, ingress controllers, or full production infrastructure. You must document installed components and environment limitations. See [kind Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/).
 
-Luồng điều phối nên là:
+The orchestration flow should be:
 
 ```mermaid
 flowchart LR
     BUILD["Build artifact / image"]
-    NS["Tạo namespace riêng"]
-    FIXTURE["Cấp RBAC và triển khai fixture"]
-    READY["Chờ điều kiện sẵn sàng"]
-    RUN["Chạy Job kiểm thử"]
-    EVIDENCE["Thu kết quả và log"]
-    CLEAN["Dọn tài nguyên của lượt chạy"]
+    NS["Create isolated namespace"]
+    FIXTURE["Grant RBAC and deploy fixture"]
+    READY["Wait for readiness conditions"]
+    RUN["Run test Job"]
+    EVIDENCE["Collect results and logs"]
+    CLEAN["Clean up run resources"]
 
     BUILD --> NS --> FIXTURE --> READY --> RUN --> EVIDENCE --> CLEAN
 ```
 
-Image ứng dụng, manifest và phiên bản cluster là một phần của bằng chứng. Nếu test chỉ chạy một image fixture tối giản, kết quả chỉ xác nhận fixture đó; không được suy ra image phát hành của ứng dụng đã được kiểm tra tương đương.
+The application image, manifests, and cluster version are part of the evidence. If the test only runs a minimal fixture image, the result only confirms that fixture; you must not conclude that the application's release image has been equivalently verified.
 
-### Tách danh tính điều phối khỏi danh tính ứng dụng
+### Separating Orchestrator Identity from Application Identity
 
-Thông thường cần hai phạm vi quyền:
+Typically two permission scopes are needed:
 
-- **Bộ điều phối CI** tạo namespace, triển khai fixture và thu log theo quyền được cấp.
-- **Ứng dụng dưới test** dùng ServiceAccount giống vai trò chạy ứng dụng, chỉ có các quyền phục vụ tính năng được kiểm tra.
+- **The CI orchestrator** creates namespaces, deploys fixtures, and collects logs according to its granted permissions.
+- **The application under test** uses a ServiceAccount matching the application runtime role, with only the permissions needed for the features being tested.
 
-Nếu ứng dụng chạy bằng credential quản trị của runner, bộ test có thể bỏ sót hoàn toàn lỗi RBAC của deployment.
+If the application runs with the runner's administrative credentials, the test suite may completely miss deployment RBAC errors.
 
-Một Job chỉ gọi HTTP của ứng dụng không cần tự có quyền đọc Kubernetes API. Có thể không mount ServiceAccount token cho runner đó; việc tạo và quan sát Job do bộ điều phối thực hiện.
+A Job that only makes HTTP calls to the application does not need its own permission to read the Kubernetes API. You can disable mounting a ServiceAccount token for that runner; creating and observing the Job is handled by the orchestrator.
 
-## 7. Ví dụ kiểm thử discovery bằng implementation thật
+## 7. Example of Testing Discovery with the Real Implementation
 
-Kịch bản này chỉ kiểm tra **đọc instance qua DiscoveryClient**. Nó chưa chứng minh gọi nghiệp vụ, cân bằng tải hoặc refresh cấu hình.
+This scenario only tests **reading instances via DiscoveryClient**. It does not yet prove business calls, load balancing, or configuration refresh.
 
-### Chuẩn bị fixture có chủ đích
+### Preparing an Intentional Fixture
 
-Trong namespace riêng của lượt chạy, chuẩn bị:
+In the run's dedicated namespace, prepare:
 
-1. Một Service có tên duy nhất, ví dụ `catalog-<run-id>`, chọn hai Pod Ready.
-2. Cổng endpoint HTTP của các Pod là `8080`.
-3. Ứng dụng probe dùng `spring-cloud-starter-kubernetes-fabric8` và DiscoveryClient thật.
-4. ServiceAccount ứng dụng có quyền đọc Service và EndpointSlice trong namespace đó.
-5. Service `discovery-probe` để runner gọi HTTP của probe.
-6. Không dùng mock DiscoveryClient hoặc API server mô phỏng trong kịch bản này.
+1. A uniquely named Service, e.g. `catalog-<run-id>`, selecting two Ready Pods.
+2. HTTP endpoint port of the Pods is `8080`.
+3. A probe application using `spring-cloud-starter-kubernetes-fabric8` and the real DiscoveryClient.
+4. An application ServiceAccount with permissions to read Services and EndpointSlices in that namespace.
+5. A `discovery-probe` Service so the runner can make HTTP calls to the probe.
+6. No mock DiscoveryClient or simulated API server in this scenario.
 
-Cấu hình `application-cluster-test.yml` của ứng dụng probe:
+Configuration `application-cluster-test.yml` of the probe application:
 
 ```yaml
 spring:
@@ -460,17 +460,17 @@ management:
       enabled: false
 ```
 
-Chỉ bật discovery để tránh đưa ConfigMap, Secret hoặc Pod Health Indicator vào một test chưa định kiểm tra chúng. DiscoveryClient có phạm vi namespace và lựa chọn EndpointSlice riêng; đối chiếu [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+Only enable discovery to avoid bringing ConfigMap, Secret, or Pod Health Indicator into a test that is not yet meant to verify them. DiscoveryClient has its own namespace scope and EndpointSlice selection; cross-check [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Deployment chọn profile `cluster-test`, dùng ServiceAccount của ứng dụng và truyền namespace từ metadata của chính Pod:
+The Deployment selects the `cluster-test` profile, uses the application's ServiceAccount, and passes the namespace from the Pod's own metadata:
 
 ```yaml
-# Trích phần Pod template, không phải Deployment đầy đủ.
+# Pod template excerpt, not a full Deployment.
 spec:
   serviceAccountName: discovery-app
   containers:
     - name: application
-      image: <IMAGE_KIEM_THU_DA_BUILD>
+      image: <BUILT_TEST_IMAGE>
       env:
         - name: SPRING_PROFILES_ACTIVE
           value: cluster-test
@@ -480,10 +480,10 @@ spec:
               fieldPath: metadata.namespace
 ```
 
-Role cho lựa chọn tính năng trên cần các rule:
+The Role for the feature selection above needs these rules:
 
 ```yaml
-# Trích phần rules của Role trong namespace riêng của lượt chạy.
+# Excerpt of Role rules in the run's dedicated namespace.
 rules:
   - apiGroups: [""]
     resources: ["services"]
@@ -493,11 +493,11 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-RoleBinding phải gắn Role đó với đúng ServiceAccount `discovery-app` trong namespace. Không lấy việc test bằng user quản trị đọc được tài nguyên làm bằng chứng ứng dụng có quyền.
+The RoleBinding must bind that Role to the exact `discovery-app` ServiceAccount in the namespace. Do not treat an admin user being able to read resources in a test as evidence that the application has permission.
 
-### Endpoint probe chỉ dành cho môi trường kiểm thử
+### Probe Endpoint Dedicated to the Test Environment
 
-Thêm controller sau vào fixture hoặc bản build kiểm thử có kiểm soát. Không mở endpoint này ra môi trường công khai. Ứng dụng cần có cấu hình DiscoveryClient phù hợp; có thể khai báo `@EnableDiscoveryClient` trên lớp cấu hình gốc theo hướng dẫn của phiên bản đang dùng.
+Add the following controller to the fixture or a controlled test build. Do not expose this endpoint in public environments. The application needs appropriate DiscoveryClient configuration; you may declare `@EnableDiscoveryClient` on the root configuration class following the guide for your version.
 
 ```java
 package com.example.clusterprobe;
@@ -540,19 +540,19 @@ public class DiscoveryProbe {
 }
 ```
 
-Package controller phải nằm trong phạm vi scan/import của ứng dụng probe. Các mã mẫu ở phần unit/integration trước thuộc package khác và không phải điều kiện bắt buộc để tạo fixture discovery.
+The controller package must be within the scan/import scope of the probe application. Sample code in the earlier unit/integration sections belongs to another package and is not a prerequisite for creating the discovery fixture.
 
-### Runner kiểm tra kết quả quan sát được
+### Runner Verifying Observable Results
 
-Runner nhận ba biến môi trường bắt buộc:
+The runner receives three required environment variables:
 
-| Biến | Ví dụ |
+| Variable | Example |
 | --- | --- |
 | `APP_BASE_URL` | `http://discovery-probe.<test-namespace>.svc.cluster.local:8080` |
 | `TEST_SERVICE_ID` | `catalog-<run-id>` |
 | `EXPECTED_INSTANCE_COUNT` | `2` |
 
-Lớp `ClusterDiscoveryIT.java` không tạo một Spring application context mới trong runner. Nó gọi ứng dụng đang chạy trong cluster:
+The `ClusterDiscoveryIT.java` class does not create a new Spring application context in the runner. It calls the application running in the cluster:
 
 ```java
 package com.example.clustertest;
@@ -595,7 +595,7 @@ class ClusterDiscoveryIT {
                 .build();
 
         await()
-                .alias("Ứng dụng quan sát đủ instance Ready")
+                .alias("Application observes expected Ready instances")
                 .pollInterval(Duration.ofMillis(500))
                 .atMost(Duration.ofSeconds(45))
                 .ignoreExceptionsMatching(
@@ -621,7 +621,7 @@ class ClusterDiscoveryIT {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu biến môi trường bắt buộc: " + name);
+                    "Missing required environment variable: " + name);
         }
         return value;
     }
@@ -634,58 +634,58 @@ class ClusterDiscoveryIT {
 }
 ```
 
-Timeout HTTP cho từng request và thời hạn chờ toàn kịch bản là hai cấu hình khác nhau. Test chỉ bỏ qua lỗi truy cập mạng tạm thời trong lúc chờ; không bỏ qua mọi exception, vì HTTP 401/403 hoặc sai schema cần được nhìn thấy.
+The HTTP timeout per request and the overall scenario wait deadline are two separate settings. The test only ignores transient network access errors while waiting; it does not ignore all exceptions, because HTTP 401/403 or schema mismatches need to remain visible.
 
-Awaitility lặp assertion cho tới khi điều kiện đạt hoặc hết thời hạn. Đây là cách chờ một trạng thái quan sát được, không đoán thời gian bằng một lần `Thread.sleep(10000)`. Xem [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage).
+Awaitility repeats the assertion until the condition is met or the deadline expires. This is how to wait for an observable state instead of guessing timing with a single `Thread.sleep(10000)`. See [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage).
 
-Số instance được kiểm tra sau khi fixture đã ổn định, không phụ thuộc thứ tự danh sách. Dùng tên Service và namespace riêng giúp tránh vô tình đọc dữ liệu cũ của một lượt chạy khác.
+The instance count is checked after the fixture has stabilized, independent of list ordering. Using a dedicated Service name and namespace prevents accidentally reading stale data from another run.
 
-Test không dùng `assumeTrue` để bỏ qua khi thiếu `APP_BASE_URL`. Trong một job được giao nhiệm vụ kiểm thử cluster, thiếu fixture hoặc cấu hình phải làm job thất bại; không tạo kết quả xanh do không chạy được test.
+The test does not use `assumeTrue` to skip when `APP_BASE_URL` is missing. In a job tasked with cluster testing, a missing fixture or configuration must fail the job; do not produce a green result because the test could not run.
 
-## 8. Những kịch bản cluster cần bổ sung theo tính năng
+## 8. Additional Cluster Scenarios Needed per Feature
 
-Bài discovery ở trên chỉ là một lát cắt. Chọn thêm kịch bản khi ứng dụng thật có sử dụng tính năng tương ứng:
+The discovery example above is only one slice. Add more scenarios when the real application uses the corresponding feature:
 
-| Kịch bản | Thao tác | Assertion có giá trị |
+| Scenario | Action | Meaningful Assertion |
 | --- | --- | --- |
-| Discovery thay đổi | Làm một backend không Ready hoặc thay replica trong fixture | Sau thời gian hội tụ, tập instance phản ánh trạng thái mới; địa chỉ cũ không còn khi đã bị loại |
-| Giới hạn namespace | Tạo Service tên riêng chỉ có ở namespace ngoài phạm vi discovery | Ứng dụng không trả instance của Service đó |
-| ConfigMap lúc khởi động | Cấp giá trị đánh dấu riêng cho lượt chạy rồi khởi động ứng dụng | Consumer thực sự dùng giá trị đó, không phải giá trị mặc định |
-| RBAC âm cho ConfigMap API | Chạy một deployment riêng với thiếu quyền đọc và cấu hình fail-fast phù hợp | Ứng dụng không Ready/khởi động thất bại đúng hợp đồng, log chỉ rõ lỗi quyền |
-| Secret | Cấp Secret thử nghiệm và thay đổi quyền/nguồn cấp theo kịch bản | Consumer xác thực được hoặc thất bại đúng mong đợi, không trả giá trị Secret ra log |
-| LoadBalancer | Gọi qua đúng client và mode ứng dụng đang dùng | Request đến backend hợp lệ; kiểm tra thêm khi một backend bị loại |
-| Watcher refresh | Thay cấu hình được theo dõi sau khi ứng dụng đang chạy | Consumer quan sát giá trị mới trong giới hạn thời gian, theo đúng chiến lược refresh/restart đã chọn |
-| Readiness | Điều khiển một điều kiện readiness của fixture | Trạng thái Pod và endpoint phục vụ phản ánh điều kiện đó |
+| Discovery changes | Make a backend unready or change replicas in the fixture | After convergence time, the instance set reflects the new state; old addresses are gone once removed |
+| Namespace restriction | Create a uniquely named Service only in a namespace outside discovery scope | Application returns no instances for that Service |
+| ConfigMap at startup | Provide a unique run-marked value, then start the application | Consumer actually uses that value, not the default |
+| Negative RBAC for ConfigMap API | Run a separate deployment with missing read permissions and appropriate fail-fast config | Application is not Ready / fails startup per contract, logs clearly show permission error |
+| Secret | Provide a test Secret and vary permissions/source per scenario | Consumer authenticates or fails as expected, never prints Secret values to logs |
+| LoadBalancer | Call through the exact client and mode the application uses | Requests reach valid backends; also verify when one backend is removed |
+| Watcher refresh | Change watched configuration while the application is running | Consumer observes the new value within the time limit, matching the chosen refresh/restart strategy |
+| Readiness | Control a fixture readiness condition | Pod status and serving endpoints reflect that condition |
 
-Một số điểm cần giữ đúng:
+Several points to maintain accurately:
 
-**Discovery có dữ liệu chưa chứng minh gọi được nghiệp vụ.** Muốn kiểm tra mạng/cổng và LoadBalancer, phải gửi request thật qua client của ứng dụng tới backend, rồi kiểm tra phản hồi.
+**Having discovery data does not prove business calls succeed.** To test network/ports and LoadBalancer, you must send real requests through the application's client to the backend, then verify the response.
 
-**Kỳ vọng cân bằng tải phải theo mode.** Spring Cloud Kubernetes có các mode `POD` và `SERVICE`, với đường chọn đích khác nhau. Không gán mọi hành vi phân phối request cho cùng một cơ chế; xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html). Một test ngắn không nên đòi tỷ lệ request chính xác 50/50 nếu đó không phải hợp đồng đã kiểm soát.
+**Load balancing expectations must match the mode.** Spring Cloud Kubernetes has `POD` and `SERVICE` modes, with different target selection paths. Do not attribute all request distribution behavior to the same mechanism; see [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html). A short test should not demand an exact 50/50 request ratio unless that is a controlled contract.
 
-**ConfigMap đổi không tự chứng minh refresh.** Nếu test restart Pod rồi mới đọc giá trị mới, nó kiểm tra nạp cấu hình lúc khởi động. Muốn kiểm tra watcher, phải có watcher thật, label/phạm vi theo dõi đúng, đường gửi thông báo và consumer hỗ trợ cập nhật. Với chiến lược refresh, có thể kiểm tra thêm Pod UID và restart count không đổi; với chiến lược shutdown/restart thì kỳ vọng khác. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+**A ConfigMap change does not automatically prove refresh.** If the test restarts the Pod and then reads the new value, it tests loading configuration at startup. To test the watcher, you must have a real watcher, matching watch labels/scope, a working notification path, and a consumer supporting updates. With the refresh strategy, you can also check that Pod UID and restart count stay unchanged; with the shutdown/restart strategy, expectations differ. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-**Health ứng dụng và trạng thái Pod là hai lớp.** HTTP 200 tại một endpoint không tự chứng minh kubelet đã dùng đúng probe hoặc Pod đã Ready. Kiểm tra cả manifest, điều kiện Pod và tác động của readiness theo [tài liệu probe của Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+**Application health and Pod status are two layers.** HTTP 200 at an endpoint does not automatically prove kubelet used the right probe or the Pod is Ready. Check the manifest, Pod conditions, and readiness impact per [Kubernetes probe documentation](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-**Quyền đọc phụ thuộc đường cấp cấu hình.** Ứng dụng đọc ConfigMap/Secret bằng API cần quyền cho danh tính gọi API. Nếu dữ liệu chỉ được cấp qua volume hoặc biến môi trường của Pod, không mặc định yêu cầu ServiceAccount của ứng dụng có quyền list Secret. Phân quyền phải phù hợp cách tích hợp đã chọn theo [mô hình RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+**Read permissions depend on the configuration delivery path.** Applications reading ConfigMaps/Secrets via the API need permissions for the identity calling the API. If data is only provided via Pod volumes or environment variables, do not blindly require the application's ServiceAccount to have permission to list Secrets. Permissions must match the chosen integration method according to the [RBAC model](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 9. Phân nhóm test và gắn vào pipeline
+## 9. Grouping Tests and Integrating into the Pipeline
 
-Một quy ước tên/tag có thể là:
+A naming/tagging convention might look like:
 
-| Bộ | Tên lớp | Tag |
+| Suite | Class Name | Tag |
 | --- | --- | --- |
 | Unit | `QuoteServiceTest` | `unit` |
-| Integration không cần cluster | `HttpCatalogGatewayIT` | `integration` |
+| Integration without cluster | `HttpCatalogGatewayIT` | `integration` |
 | Cluster | `ClusterDiscoveryIT` | `cluster` |
 
-Tag mô tả nhóm; build tool vẫn cần được cấu hình để chọn nhóm. Annotation `@Tag("cluster")` không tự làm test chỉ chạy khi có cluster. Tham khảo [JUnit tagging và filtering](https://docs.junit.org/5.11.4/user-guide/index.html#writing-tests-tagging-and-filtering).
+Tags describe groups; the build tool still needs configuration to select groups. The `@Tag("cluster")` annotation does not automatically make a test run only when a cluster exists. Refer to [JUnit tagging and filtering](https://docs.junit.org/5.11.4/user-guide/index.html#writing-tests-tagging-and-filtering).
 
-Với Maven, Surefire thường chọn các tên như `*Test`, còn Failsafe chọn các tên như `*IT`. Failsafe phải được khai báo trong lifecycle; chỉ đổi tên lớp chưa đủ để nó chạy. Xem [Surefire inclusions](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html) và [Failsafe inclusions](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html).
+With Maven, Surefire typically picks names like `*Test`, while Failsafe picks names like `*IT`. Failsafe must be declared in the lifecycle; renaming a class alone is not enough to make it run. See [Surefire inclusions](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html) and [Failsafe inclusions](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html).
 
-### Cấu hình Maven minh họa
+### Illustrative Maven Configuration
 
-Dependency test:
+Test dependencies:
 
 ```xml
 <dependency>
@@ -701,7 +701,7 @@ Dependency test:
 </dependency>
 ```
 
-Ví dụ phần chọn tag cho integration test:
+Example tag selection for integration tests:
 
 ```xml
 <properties>
@@ -741,101 +741,101 @@ Ví dụ phần chọn tag cho integration test:
 </build>
 ```
 
-Đoạn này giả định parent hoặc `pluginManagement` đã quản lý phiên bản Surefire/Failsafe hỗ trợ JUnit Jupiter; nếu chưa có, dự án phải khai báo phiên bản phù hợp. Dependency version cũng cần được quản lý bởi BOM/parent của dự án.
+This snippet assumes the parent or `pluginManagement` already manages Surefire/Failsafe versions supporting JUnit Jupiter; if not, the project must declare compatible versions. Dependency versions also need to be managed by the project's BOM/parent.
 
-Theo quy ước trên:
+Under the convention above:
 
 ```powershell
-# Bộ nhanh: các lớp tên *Test theo quy ước của dự án.
+# Fast suite: classes named *Test per project convention.
 .\mvnw.cmd test
 
-# Qua lifecycle verify; Failsafe chọn tag integration.
+# Runs through the verify lifecycle; Failsafe selects the integration tag.
 .\mvnw.cmd verify
 
-# Chọn bộ cluster khi fixture đã được chuẩn bị.
+# Selects the cluster suite once the fixture is prepared.
 .\mvnw.cmd verify '-Dit.tags=cluster' '-Dit.test=ClusterDiscoveryIT'
 ```
 
-Lệnh `verify` vẫn đi qua các phase trước đó, nên Surefire có thể chạy unit test trước Failsafe. Đừng hiểu việc chọn tag của Failsafe là đã tự bỏ qua mọi test khác trong lifecycle.
+The `verify` command still passes through earlier phases, so Surefire may run unit tests before Failsafe. Do not assume Failsafe's tag selection automatically skips all other tests in the lifecycle.
 
-Các lệnh trên chỉ minh họa chọn test trong runner. Chúng không tạo cluster, namespace, image hay Job. Pipeline phải chuẩn bị fixture và biến môi trường tương ứng trước khi chạy bộ cluster.
+The commands above only illustrate test selection in the runner. They do not create the cluster, namespace, image, or Job. The pipeline must prepare the corresponding fixture and environment variables before running the cluster suite.
 
-Nên theo dõi số test đã chạy, số bị skip và báo cáo của cả hai plugin. Một stage xanh nhưng không có test nào thực thi không đáp ứng mục tiêu kiểm tra; `failIfNoTests` là một kiểm soát hỗ trợ, không thay thế việc đối chiếu kết quả mong đợi.
+Monitor the number of executed tests, skipped tests, and reports from both plugins. A green stage with zero executed tests does not meet the verification goal; `failIfNoTests` is a supporting safeguard, not a substitute for inspecting expected results.
 
-### Phân tầng pipeline theo giá trị phản hồi
+### Layering the Pipeline by Feedback Value
 
-| Thời điểm | Bộ nên chạy | Điều kiện |
+| Timing | Suite to Run | Conditions |
 | --- | --- | --- |
-| Khi phát triển và mỗi thay đổi | Unit, các test slice/adapter nhanh cần thiết | Không cần credential cluster |
-| Trước khi tích hợp thay đổi | Integration liên quan tới hợp đồng và cấu hình | Fixture có thể chạy local/CI, tài nguyên được cô lập |
-| Khi thay dependency Kubernetes, cấu hình triển khai hoặc image | Các test cluster liên quan | Dùng artifact và manifest cần xác nhận |
-| Trước phát hành theo yêu cầu dự án | Tập smoke/cluster và kiểm tra môi trường cần thiết | Bằng chứng đủ cho tính năng thực sự được triển khai |
+| During development and on every change | Unit, necessary fast slice/adapter tests | No cluster credentials needed |
+| Before integrating changes | Integration tests related to contracts and config | Fixtures can run locally/CI, resources isolated |
+| When changing Kubernetes dependencies, deployment config, or image | Relevant cluster tests | Uses the artifact and manifests to be verified |
+| Before release per project requirements | Smoke/cluster suite and required environment checks | Sufficient evidence for features actually deployed |
 
-Không có tỷ lệ unit/integration/cluster bắt buộc cho mọi dự án. Chọn bộ nhỏ nhất có khả năng bắt lỗi ở từng ranh giới, rồi bổ sung khi có rủi ro hoặc lỗi đã quan sát.
+There is no mandatory unit/integration/cluster ratio for every project. Choose the smallest suite capable of catching bugs at each boundary, then add more when risks or observed bugs arise.
 
-## 10. Cô lập fixture, chờ hội tụ và giữ bằng chứng
+## 10. Isolating Fixtures, Waiting for Convergence, and Retaining Evidence
 
-Bộ test cluster thường bất đồng bộ. Các bước tạo tài nguyên, Pod Ready, EndpointSlice cập nhật, informer nhận sự kiện và ứng dụng refresh không xảy ra đồng thời.
+Cluster test suites are inherently asynchronous. Resource creation, Pod Ready state, EndpointSlice updates, informer event receipt, and application refresh do not happen simultaneously.
 
-Để tránh test chập chờn:
+To avoid flaky tests:
 
-- Dùng namespace và tên tài nguyên gắn với một run ID duy nhất.
-- Cấp dữ liệu đánh dấu riêng cho từng lượt chạy; không đọc giá trị mặc định giống mọi môi trường.
-- Chờ đúng điều kiện quan sát được với thời hạn rõ ràng.
-- Chỉ retry lỗi tạm thời có lý do; không bỏ qua lỗi quyền hoặc sai schema.
-- Tránh để các test song song cùng sửa một Role, ConfigMap hoặc replica count.
-- Thu bằng chứng trước khi dọn tài nguyên, kể cả khi test thất bại.
-- Chỉ dọn namespace/tài nguyên do chính lượt chạy sở hữu.
+- Use namespaces and resource names tied to a unique run ID.
+- Supply unique marker data for each run; do not read default values shared across all environments.
+- Wait for specific observable conditions with clear deadlines.
+- Only retry transient errors with a valid reason; do not ignore permission or schema errors.
+- Avoid letting parallel tests mutate the same Role, ConfigMap, or replica count.
+- Collect evidence before cleaning up resources, even when tests fail.
+- Only clean up namespaces/resources owned by the current run.
 
-Khi timeout, báo lỗi cần giúp xác định lớp hỏng:
+When a timeout occurs, failure reports should help pinpoint the broken layer:
 
-| Bằng chứng | Giúp phân biệt |
+| Evidence | Helps Distinguish |
 | --- | --- |
-| Image digest và phiên bản dependency | Đã kiểm tra đúng artifact chưa |
-| Manifest đã render, context và namespace test | Đã triển khai đúng nơi và đúng tham số chưa |
-| Log ứng dụng, init container và watcher nếu có | Lỗi nạp cấu hình, quyền, cache hoặc thông báo |
-| Trạng thái Pod, restart count và event | Lỗi scheduling, image, probe hoặc vòng lặp khởi động |
-| Service và EndpointSlice | Sai selector, cổng hoặc Ready condition |
-| Kết quả HTTP và tập instance quan sát được | Ứng dụng đang thấy gì, khác mong đợi ở đâu |
-| Báo cáo JUnit/Surefire/Failsafe | Test nào chạy, fail hoặc bị skip |
+| Image digest and dependency versions | Whether the right artifact was tested |
+| Rendered manifests, context, and test namespace | Whether it was deployed to the right place with right parameters |
+| Application, init container, and watcher logs (if any) | Config loading, permission, cache, or notification errors |
+| Pod status, restart count, and events | Scheduling, image, probe, or crash-loop errors |
+| Service and EndpointSlice | Wrong selector, port, or Ready condition |
+| HTTP results and observed instance set | What the application sees vs. where expectations differ |
+| JUnit/Surefire/Failsafe reports | Which tests ran, failed, or were skipped |
 
-Không lưu token, kubeconfig đầy đủ hoặc nội dung Secret trong artifact chẩn đoán. Với Secret thử nghiệm, dùng một consumer trả tín hiệu thành công/thất bại hoặc version marker riêng, thay vì trả credential ra HTTP.
+Do not store tokens, full kubeconfigs, or Secret contents in diagnostic artifacts. For test Secrets, use a consumer that returns a success/failure signal or a dedicated version marker instead of returning credentials over HTTP.
 
-Nếu dùng `kubectl auth can-i --as=...`, danh tính điều phối cần quyền impersonation tương ứng. Đây là kiểm tra hỗ trợ; bằng chứng mạnh hơn vẫn là ứng dụng thực sự chạy với ServiceAccount đó và thực hiện đường gọi đang kiểm tra.
+If using `kubectl auth can-i --as=...`, the orchestrator identity needs appropriate impersonation permissions. That is a supporting check; stronger evidence remains the actual application running with that ServiceAccount and executing the call path under test.
 
-## 11. Những kết luận quá mức cần tránh
+## 11. Overreaching Conclusions to Avoid
 
-| Quan sát | Kết luận hợp lệ | Kết luận chưa được chứng minh |
+| Observation | Valid Conclusion | Unproven Conclusion |
 | --- | --- | --- |
-| Unit test báo giá xanh | Quy tắc với các đầu vào được kiểm tra đúng | Catalog triển khai trên Kubernetes gọi được |
-| Mock API trả 403 và adapter báo lỗi | Adapter xử lý phản hồi cấm truy cập đúng | RoleBinding trong cluster thật đúng |
-| Spring context khởi động với mock DiscoveryClient | Wiring/consumer được kiểm tra hoạt động với mock | Discovery đọc Service/EndpointSlice thật |
-| Probe trả hai instance | Ứng dụng quan sát hai instance theo cấu hình đó | Client gọi được chúng hoặc phân phối tải đúng |
-| ConfigMap đổi, Pod restart, giá trị mới xuất hiện | Nạp lại cấu hình sau khởi động hoạt động | Watcher refresh trong cùng tiến trình hoạt động |
-| Health HTTP trả 200 | Endpoint và contributor đang bật báo tốt | Mọi phụ thuộc, kubelet probe và routing đều đúng |
-| Job hoàn thành nhưng test bị skip | Job đã chạy xong | Bộ kiểm thử cluster đã xác nhận chức năng |
+| Quote unit tests are green | Rules for tested inputs are correct | Catalog deployed on Kubernetes is callable |
+| Mock API returns 403 and adapter throws error | Adapter handles forbidden responses properly | RoleBinding in real cluster is correct |
+| Spring context starts with mock DiscoveryClient | Tested wiring/consumer works with mock | Discovery reads real Services/EndpointSlices |
+| Probe returns two instances | Application observes two instances under that config | Client can call them or load-balances properly |
+| ConfigMap changes, Pod restarts, new value appears | Reloading config after startup works | In-process watcher refresh works |
+| HTTP health returns 200 | Enabled endpoint and contributors report healthy | All dependencies, kubelet probes, and routing are right |
+| Job completes but tests were skipped | Job finished executing | Cluster test suite verified functionality |
 
-Một test tốt cần có assertion đủ gần hành vi mà nó tuyên bố. Nếu muốn xác nhận refresh của bean nghiệp vụ, chỉ đọc trực tiếp dữ liệu mới từ API không đủ; phải quan sát consumer sau refresh. Nếu muốn xác nhận LoadBalancer, chỉ gọi thẳng URL của một Pod không đủ.
+A good test needs assertions close enough to the behavior it claims to verify. If you want to verify business bean refresh, merely reading new data directly from the API is not enough; you must observe the consumer after refresh. If you want to verify LoadBalancer, calling a single Pod's URL directly is not enough.
 
-## 12. Bài thực hành phân chia bộ kiểm thử
+## 12. Exercise: Splitting a Test Suite
 
-Với một ứng dụng Spring Cloud Kubernetes của bạn:
+For one of your Spring Cloud Kubernetes applications:
 
-1. Liệt kê các tính năng đang bật và đánh dấu tính năng nào thực sự cần khi triển khai.
-2. Chọn một quy tắc nghiệp vụ để viết unit test không khởi động Spring.
-3. Chọn một adapter hoặc phần binding cấu hình để viết integration test không dùng cluster.
-4. Xác nhận bộ test đó vẫn chạy khi môi trường không cấp credential Kubernetes.
-5. Chọn một kịch bản cluster bắt lỗi mà hai lớp trước không chứng minh được, ví dụ sai namespace hoặc thiếu quyền list/watch.
-6. Đặt fixture riêng, thời hạn chờ, assertion và bằng chứng cần thu khi thất bại.
-7. Gắn bộ test vào pipeline và kiểm tra số lượng test thực thi, không chỉ mã thoát của job.
+1. List enabled features and mark which ones are actually needed in deployment.
+2. Pick one business rule to write a unit test without starting Spring.
+3. Pick one adapter or configuration binding piece to write a clusterless integration test.
+4. Confirm that suite still passes when the environment provides no Kubernetes credentials.
+5. Pick one cluster scenario that catches a bug the first two layers cannot prove, such as a wrong namespace or missing list/watch permissions.
+6. Define isolated fixtures, wait deadlines, assertions, and evidence to collect on failure.
+7. Wire the suites into the pipeline and check executed test counts, not just the job exit code.
 
-Hoàn thành khi bạn mô tả được từng test theo bốn dòng:
+You are done when you can describe each test in four lines:
 
 ```text
-Hành vi cần chứng minh:
-Thành phần thật và thành phần thay thế:
-Điều kiện đạt/thất bại:
-Những điều test này chưa chứng minh:
+Behavior to prove:
+Real components and substituted components:
+Pass/fail conditions:
+What this test does not prove yet:
 ```
 
-Với cách phân chia này, lỗi nghiệp vụ được phát hiện nhanh, lỗi tích hợp được kiểm tra ở ranh giới thích hợp, và bộ test cluster tập trung vào những hành vi thật sự phụ thuộc cách triển khai Kubernetes.
+With this separation, business bugs are caught quickly, integration errors are tested at the right boundaries, and the cluster suite stays focused on behaviors that genuinely depend on Kubernetes deployment.

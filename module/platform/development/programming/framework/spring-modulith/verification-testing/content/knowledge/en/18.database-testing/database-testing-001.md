@@ -1,81 +1,81 @@
-# Module test với database thật hoặc database giả lập
+# Module Tests with Real or Simulated Databases
 
-Một module Spring Modulith có thể vượt qua kiểm thử unit khi repository được mock, nhưng lại thất bại ở môi trường thực vì câu SQL không được database hỗ trợ, migration thiếu index, transaction rollback không đúng hoặc hai yêu cầu đồng thời cùng trừ một lượng tồn kho. Ngược lại, không phải mọi kiểm thử nghiệp vụ đều cần khởi động PostgreSQL: một test chỉ kiểm tra quyết định từ chối đơn hàng có thể dùng fake hoặc mock để chạy nhanh và xác định lỗi rõ hơn.
+A Spring Modulith module can pass unit tests when its repository is mocked, yet fail in a real environment because a SQL statement is unsupported by the database, a migration is missing an index, a transaction rolls back incorrectly, or two concurrent requests decrement the same stock quantity. Conversely, not every business test needs to start PostgreSQL: a test that only checks an order-rejection decision can use a fake or mock to run faster and pinpoint failures more clearly.
 
-**Module test với database thật hoặc database giả lập** là bài toán chọn mức độ hiện thực của hạ tầng cho đúng **cam kết cần kiểm chứng**. Trong chương **Database testing** của **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu không chỉ là “test có kết nối cơ sở dữ liệu” mà còn là rèn cách kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, quy tắc phụ thuộc giữa module, `@ApplicationModuleTest`, sự kiện, database và tích hợp, rồi kết hợp các bài test thành quality gate CI để ngăn phụ thuộc sai và hồi quy.
+**Module tests with real or simulated databases** are about choosing the right level of infrastructure realism for the **guarantee being verified**. In the **Database testing** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**, the goal is not merely “a test that connects to a database,” but also practicing how to verify architectural boundaries with `ApplicationModules`, module dependency rules, `@ApplicationModuleTest`, events, databases, and integration, then combining those tests into a CI quality gate to prevent invalid dependencies and regressions.
 
-> Nguyên tắc xuyên suốt: **Test double kiểm tra quyết định ở ranh giới; database thật kiểm tra hành vi của persistence, transaction và những bất biến mà chỉ database mới thực thi được.** Hai loại kiểm thử bổ sung cho nhau, không thay thế hoàn toàn cho nhau.
+> Core principle: **Test doubles verify decisions at the boundary; real databases verify persistence behavior, transactions, and invariants that only the database can enforce.** Both kinds of tests complement each other and do not completely replace one another.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **mock repository**, **fake repository**, **database nhúng/in-memory** và **database cùng loại với production**.
-2. Quyết định loại database cho `@ApplicationModuleTest` dựa trên rủi ro của truy vấn, migration, transaction, khóa và xử lý đồng thời.
-3. Chuẩn bị schema và fixture có thể lặp lại, không làm dữ liệu của test này rò sang test khác.
-4. Dùng Spring Modulith khởi động một module với database phù hợp, thay vì mặc định chạy toàn bộ ứng dụng.
-5. Viết các bài test phát hiện lỗi cập nhật đồng thời, rollback, uniqueness, optimistic locking và khác biệt SQL.
-6. Phối hợp kiểm thử module/database với `ApplicationModules.verify()`, event/integration tests và CI.
-7. Nhận biết giới hạn của từng loại kiểm thử để không đưa ra kết luận quá mức khi test xanh.
+1. Distinguish **mock repositories**, **fake repositories**, **embedded/in-memory databases**, and **databases of the same type as production**.
+2. Choose the database type for `@ApplicationModuleTest` based on the risks of queries, migrations, transactions, locking, and concurrency handling.
+3. Prepare repeatable schemas and fixtures without leaking one test's data into another.
+4. Use Spring Modulith to boot a single module with an appropriate database instead of starting the entire application by default.
+5. Write tests that catch concurrent update bugs, rollback issues, uniqueness violations, optimistic locking conflicts, and SQL differences.
+6. Coordinate module/database testing with `ApplicationModules.verify()`, event/integration tests, and CI.
+7. Recognize the limitations of each test type so you do not overstate conclusions when tests pass.
 
-## 2. Trước tiên: “database giả lập” có thể mang ba nghĩa khác nhau
+## 2. First: “Simulated Database” Can Mean Three Different Things
 
-Trong thực hành, cụm từ “database giả lập” thường được dùng cho nhiều kỹ thuật **không tương đương**.
+In practice, the phrase “simulated database” is often used for several **non-equivalent** techniques.
 
-| Lựa chọn | Cái gì thực sự chạy? | Điều có thể kiểm chứng | Điều chưa chứng minh được |
+| Option | What actually runs? | What it can verify | What it does not prove |
 | --- | --- | --- | --- |
-| **Mock repository** (Mockito/test double) | Không chạy SQL; method trả kết quả được lập trình trước | Điều phối use case, xử lý lỗi do collaborator trả về | Mapping, query, constraint, lock, rollback database |
-| **Fake repository in-memory** | Implementation lưu state bằng collection/map trong RAM | Luật ứng dụng với kho dữ liệu giả đơn giản; trạng thái sau các lệnh | Semantics của transaction, isolation, dialect SQL, index, deadlock thật |
-| **Database nhúng/in-memory** (ví dụ H2) | Một **database engine thật**, thường chạy trong tiến trình test | Một phần JPA mapping, JDBC, query cơ bản, transaction/constraint theo semantics của H2 | Sự tương thích tuyệt đối với PostgreSQL/MySQL/Oracle và hành vi khóa cụ thể của chúng |
-| **Database cùng engine production** (ví dụ PostgreSQL bằng Testcontainers) | Engine PostgreSQL thật trong container dùng cho test | SQL dialect, migration, constraint, transaction/isolation gần production hơn | Tải production, topology nhiều node, broker thật, cấu hình vận hành và mạng ở quy mô thực |
-| **Môi trường staging tích hợp** | Database cùng các dịch vụ, broker, adapter khác | Workflow end-to-end và cấu hình hệ thống gần thực tế | Không mặc nhiên bao phủ mọi race condition hoặc mọi ca lỗi |
+| **Mock repository** (Mockito/test double) | No SQL executes; methods return pre-programmed results | Use case orchestration, error handling from collaborator return values | Mapping, queries, constraints, locks, database rollback |
+| **In-memory fake repository** | Implementation stores state in RAM using collections/maps | Application rules against a simple fake store; state after commands | Transaction semantics, isolation, SQL dialect, indexes, real deadlocks |
+| **Embedded/in-memory database** (e.g., H2) | A **real database engine**, usually running in the test process | Partial JPA mapping, JDBC, basic queries, transactions/constraints under H2 semantics | Full compatibility with PostgreSQL/MySQL/Oracle and their specific locking behavior |
+| **Production-engine database** (e.g., PostgreSQL via Testcontainers) | Real PostgreSQL engine in a test container | SQL dialect, migrations, constraints, transactions/isolation closer to production | Production load, multi-node topology, real brokers, operational config, and network at real scale |
+| **Integrated staging environment** | Database alongside other services, brokers, and adapters | End-to-end workflows and near-real system configuration | Does not inherently cover all race conditions or error cases |
 
-**H2 không phải mock:** H2 thực thi SQL và có cơ chế transaction riêng. Nhưng vì H2 **không phải PostgreSQL**, một truy vấn thành công trên H2 chưa chứng minh sẽ thành công trên PostgreSQL. Ngay cả chế độ tương thích PostgreSQL của H2 cũng không biến H2 thành PostgreSQL thật.
+**H2 is not a mock:** H2 executes SQL and has its own transaction mechanism. However, because H2 **is not PostgreSQL**, a query succeeding on H2 does not prove it will succeed on PostgreSQL. Even H2's PostgreSQL compatibility mode does not turn H2 into real PostgreSQL.
 
-Ngược lại, **Testcontainers không phải database giả**: nó khởi động một database thực trong container tạm thời. Nó cung cấp môi trường kiểm thử gần production hơn, nhưng **không tự bảo đảm** schema, dữ liệu, quyền, phiên bản và cấu hình đều tương đương production.
+Conversely, **Testcontainers is not a fake database**: it starts a real database inside an ephemeral container. It provides a test environment closer to production, but **does not automatically guarantee** that schema, data, permissions, version, and configuration all match production.
 
-### 2.1. Tên gọi ngắn trong bài
+### 2.1. Shorthand Terms Used in This Lesson
 
-Từ đây:
+From here on:
 
-- **Mock/fake**: các test double thay thế thành phần lưu trữ; không dùng database SQL production.
-- **DB nhúng**: H2 hoặc engine tương tự thực thi câu lệnh SQL trong test.
-- **DB thật**: engine cùng loại với production, thường PostgreSQL chạy bằng Testcontainers.
+- **Mock/fake**: test doubles replacing the storage component; no production SQL database is used.
+- **Embedded DB**: H2 or a similar engine executing SQL statements during tests.
+- **Real DB**: an engine of the same type as production, typically PostgreSQL running via Testcontainers.
 
-Khi quyết định chiến lược test, cần nói chính xác loại nào đang dùng, thay vì chỉ ghi “integration test với database giả lập”.
+When deciding on a test strategy, name the exact type being used rather than just writing “integration test with a simulated database.”
 
-## 3. Chọn database từ rủi ro cần bắt
+## 3. Choosing a Database Based on the Risk to Catch
 
-Hãy đi từ **đặc điểm nghiệp vụ** thay vì chọn một thư viện test làm mặc định cho tất cả.
+Start from **domain and technical characteristics** instead of picking one test library as a universal default.
 
-| Tình huống | Mock/fake | H2 | DB thật |
+| Scenario | Mock/fake | H2 | Real DB |
 | --- | :---: | :---: | :---: |
-| Use case trả lỗi khi request thiếu SKU | **Phù hợp** | Có thể, nhưng dư hạ tầng | Có thể, thường không cần |
-| Service điều phối lệnh lưu đơn | **Phù hợp** cho luồng quyết định | Có thể kiểm tra persistence đơn giản | Có ích để xác nhận luồng lưu thực |
-| JPA mapping/cascade/lazy fetch | Không đủ | Có ích nhưng giới hạn | **Nên có** với những mapping quan trọng |
-| Native SQL với cú pháp PostgreSQL | Không | Có thể không tương thích | **Bắt buộc nếu cần chứng minh đúng dialect** |
-| Flyway/Liquibase migration production | Không | Có thể phát hiện lỗi cơ bản | **Ưu tiên** chạy bằng đúng engine |
-| Unique/check/foreign-key constraint | Không | Có thể phát hiện một phần | **Ưu tiên** với invariant quan trọng |
-| Optimistic/pessimistic locking | Không | Khác biệt semantics | **Ưu tiên mạnh** |
-| Concurrent reservation tránh oversell | Fake dễ cho kết quả sai | Khác biệt khóa/isolation | **Cần test DB thật** phù hợp |
-| Rollback và transaction boundary | Không | Hữu ích | **Ưu tiên** khi phụ thuộc semantics của engine |
-| Event listener phụ thuộc commit | Không đủ nếu chỉ mock publisher | Có thể test transaction cơ bản | **Nên có** test cùng DB và event infrastructure thực |
+| Use case returns an error when request lacks SKU | **Suitable** | Possible, but excess infrastructure | Possible, usually unnecessary |
+| Service orchestrating an order save command | **Suitable** for decision flow | Can check simple persistence | Useful to confirm real persistence flow |
+| JPA mapping/cascade/lazy fetch | Insufficient | Useful but limited | **Recommended** for critical mappings |
+| Native SQL with PostgreSQL syntax | No | May be incompatible | **Mandatory to prove dialect correctness** |
+| Production Flyway/Liquibase migrations | No | Can catch basic errors | **Prefer** running on the exact engine |
+| Unique/check/foreign-key constraints | No | Can catch partially | **Prefer** for key invariants |
+| Optimistic/pessimistic locking | No | Semantic differences | **Strongly preferred** |
+| Concurrent reservation preventing oversell | Fakes easily mislead | Locking/isolation differences | **Real DB test required** where appropriate |
+| Rollback and transaction boundaries | No | Useful | **Prefer** when depending on engine semantics |
+| Event listener depending on commit | Insufficient if mocking publisher only | Can test basic transactions | **Recommended** to test with real DB and event infrastructure |
 
-Một chiến lược cân bằng thường là **nhiều test thuần nghiệp vụ nhanh**, **một số module test với DB nhúng cho CRUD đơn giản**, và **những bài kiểm thử DB thật tập trung vào rủi ro**. Không nhất thiết phải chạy mọi test với container, nhưng cũng không nên dùng mock để tuyên bố đã chứng minh tính nhất quán dữ liệu.
+A balanced strategy typically consists of **many fast pure-business tests**, **some module tests with an embedded DB for simple CRUD**, and **risk-focused real DB tests**. You do not have to run every test with a container, nor should you use mocks to claim data consistency is proven.
 
-### 3.1. Quy tắc hỏi trước khi chọn
+### 3.1. Checklist Questions Before Choosing
 
-1. Test muốn chứng minh **quyết định của service** hay **điều database thực thi**?
-2. Nó có phụ thuộc kiểu dữ liệu đặc thù, native query, transaction isolation, lock hoặc index không?
-3. Khi thất bại, ta muốn biết lỗi thuộc **module**, **database** hay **tích hợp**?
-4. Có thể giữ test đủ nhanh, độc lập và lặp lại trong CI không?
-5. Nếu engine production thay đổi, những bài test nào phải tăng mức hiện thực?
+1. Is the test meant to prove a **service decision** or **what the database executes**?
+2. Does it depend on engine-specific data types, native queries, transaction isolation, locks, or indexes?
+3. When it fails, do we want to know whether the fault lies in the **module**, the **database**, or **integration**?
+4. Can the test remain fast, independent, and repeatable in CI?
+5. If the production engine changes, which tests must increase their level of realism?
 
-**Không tối ưu số lượng test xanh; hãy tối ưu khả năng phát hiện một lỗi quan trọng trước khi deploy.**
+**Do not optimize for the number of green tests; optimize for the ability to catch a critical bug before deployment.**
 
-## 4. Ví dụ xuyên suốt: module Inventory quản lý giữ hàng
+## 4. Running Example: Inventory Module Managing Stock Reservations
 
-Giả sử ứng dụng bán hàng có:
+Suppose an e-commerce application has:
 
 ```text
 com/example/shop/
@@ -100,7 +100,7 @@ com/example/shop/
     └── internal/OrderPlacedListener.java
 ```
 
-`inventory` sở hữu invariant: **không xác nhận giữ hàng nhiều hơn số lượng tồn khả dụng**. `ordering` chỉ được yêu cầu giữ hàng qua API công khai, không được tự trừ cột `available`.
+`inventory` owns the invariant: **never confirm reserving more stock than is available**. `ordering` may only request reservations through the public API and must not subtract the `available` column itself.
 
 ```mermaid
 flowchart LR
@@ -108,14 +108,14 @@ flowchart LR
     A --> S["inventory.internal<br/>StockReservationService"]
     S --> R["inventory.internal.persistence<br/>StockRepository"]
     R --> DB[("Database<br/>inventory_stock")]
-    O -.->|"không truy cập trực tiếp"| R
+    O -.->|"does not access directly"| R
 ```
 
-Hướng dependency code từ `ordering` tới `inventory::reservations` là hợp lệ khi được công bố và khai báo. Repository, schema và chiến lược khóa thuộc **chính module Inventory**.
+The code dependency direction from `ordering` to `inventory::reservations` is valid when published and declared. The repository, schema, and locking strategy belong to the **Inventory module itself**.
 
-### 4.1. Hợp đồng công khai
+### 4.1. Public Contract
 
-Trong `inventory/reservations/package-info.java`:
+In `inventory/reservations/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("reservations")
@@ -129,7 +129,7 @@ package com.example.shop.inventory.reservations;
 public record ReserveStock(String sku, int quantity) {
     public ReserveStock {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("SKU và số lượng không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU and quantity");
         }
     }
 }
@@ -141,7 +141,7 @@ package com.example.shop.inventory.reservations;
 
 public class InsufficientStock extends RuntimeException {
     public InsufficientStock(String sku) {
-        super("Không đủ tồn khả dụng cho SKU: " + sku);
+        super("Insufficient available stock for SKU: " + sku);
     }
 }
 ```
@@ -155,11 +155,11 @@ public interface InventoryReservations {
 }
 ```
 
-Ví dụ tối giản này chỉ thể hiện hành vi giảm tồn, **chưa mô hình hóa phiếu giữ hàng**. Trong hệ thống thật, thường cần `reservationId`, thời hạn, lệnh nhả, idempotency key và ledger/trạng thái để phục hồi lỗi. Ở đây ta giới hạn hợp đồng nhằm tập trung vào kỹ thuật **kiểm thử database**.
+This minimal example only models stock decrement behavior and **does not yet model reservation records**. In a real system, you often need `reservationId`, expiration, release commands, idempotency keys, and a ledger/state for error recovery. Here we keep the contract narrow to focus on **database testing** techniques.
 
-### 4.2. Persistence nội bộ
+### 4.2. Internal Persistence
 
-Ví dụ dùng JPA entity ở package `inventory.internal.persistence`:
+Example using a JPA entity in the `inventory.internal.persistence` package:
 
 ```java
 package com.example.shop.inventory.internal.persistence;
@@ -188,7 +188,7 @@ public class StockEntity {
 }
 ```
 
-Repository với câu lệnh cập nhật có điều kiện:
+Repository with a conditional update statement:
 
 ```java
 package com.example.shop.inventory.internal.persistence;
@@ -213,9 +213,9 @@ public interface StockRepository extends JpaRepository<StockEntity, String> {
 }
 ```
 
-Câu SQL biểu diễn ý định: **một lệnh cập nhật có điều kiện** chỉ giảm tồn khi còn đủ. Trong PostgreSQL, các cập nhật cạnh tranh trên cùng hàng phải phối hợp qua khóa và đánh giá điều kiện theo semantics của transaction/isolation; bài test đồng thời cần xác nhận giả định đó ở môi trường thật.
+The SQL statement expresses the intent: **a conditional update** that only decrements stock when enough is available. In PostgreSQL, competing updates on the same row must coordinate through locks and evaluate the condition under transaction/isolation semantics; concurrency tests need to verify that assumption in a real environment.
 
-Service thực hiện ở module sở hữu:
+Service implementation in the owning module:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -249,11 +249,11 @@ class StockReservationService implements InventoryReservations {
 }
 ```
 
-Ví dụ này minh họa một cách kiểm soát tồn đơn giản; **không thể kết luận quy trình giữ hàng đầy đủ đã đúng** chỉ từ lệnh trừ tồn. Nếu cần ledger, thời hạn giữ, hoàn trả hoặc event, phải thêm giao dịch và kiểm thử tương ứng. Kiểu `StockEntity` và `StockRepository` được dùng **chỉ bên trong Inventory**.
+This example illustrates a simple stock-control mechanism; **you cannot conclude that a full reservation workflow is correct** solely from a stock-decrement command. If a ledger, expiration time, release flow, or events are required, corresponding transactions and tests must be added. `StockEntity` and `StockRepository` types are used **only inside Inventory**.
 
-### 4.3. Schema làm điểm tham chiếu
+### 4.3. Reference Schema
 
-Migration SQL có thể có dạng:
+The SQL migration may look like:
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -263,25 +263,25 @@ CREATE TABLE inventory_stock (
 );
 ```
 
-`CHECK (available >= 0)` là **hàng rào dữ liệu cuối cùng**, không thay thế kiểm tra nghiệp vụ hay cập nhật có điều kiện. Nếu production có thêm bảng phiếu giữ hàng, migration phải bảo vệ unique constraint, foreign key hoặc tính nhất quán theo mô hình thực tế. Khi dùng Flyway/Liquibase, nên chạy **migration cùng bộ với production** trong test thay vì âm thầm tạo schema khác cho H2 và PostgreSQL.
+`CHECK (available >= 0)` is the **final data guardrail**, not a replacement for business checks or conditional updates. If production includes a reservation table, migrations must protect unique constraints, foreign keys, or consistency according to the real model. When using Flyway/Liquibase, run **the same migration set as production** in tests rather than silently generating a different schema for H2 and PostgreSQL.
 
-## 5. Module test không đồng nghĩa test toàn ứng dụng
+## 5. A Module Test Is Not a Full-Application Test
 
-`@ApplicationModuleTest` của Spring Modulith khởi tạo một Spring test context theo **application module chứa lớp test**, với phạm vi phụ thuộc phụ thuộc vào cấu hình bootstrap. Điểm mạnh là có thể kiểm tra **use case và persistence của một module** mà không tự động mở toàn bộ các module không liên quan.
+Spring Modulith's `@ApplicationModuleTest` initializes a Spring test context scoped to the **application module containing the test class**, with dependency scope governed by the bootstrap configuration. Its strength is testing **a module's use cases and persistence** without automatically starting all unrelated modules.
 
-### 5.1. Ba phạm vi bootstrap
+### 5.1. Three Bootstrap Scopes
 
-| `BootstrapMode` | Ý nghĩa thực tế | Khi chọn |
+| `BootstrapMode` | Practical meaning | When to choose |
 | --- | --- | --- |
-| `STANDALONE` | Khởi động module đang kiểm thử | Muốn kiểm tra Inventory độc lập, tự thay collaborator bên ngoài nếu cần |
-| `DIRECT_DEPENDENCIES` | Khởi động module cùng các module phụ thuộc trực tiếp | Muốn test Ordering với Inventory thật thông qua interface |
-| `ALL_DEPENDENCIES` | Bao gồm phụ thuộc bắc cầu trong phạm vi cần thiết | Test liên kết nhiều tầng, có chủ đích rõ |
+| `STANDALONE` | Starts only the module under test | When testing Inventory independently and replacing external collaborators yourself if needed |
+| `DIRECT_DEPENDENCIES` | Starts the module along with its direct dependencies | When testing Ordering with real Inventory through its interface |
+| `ALL_DEPENDENCIES` | Includes transitive dependencies within the required scope | Multi-layer coupled tests with an explicit purpose |
 
-`@ApplicationModuleTest` không phải cơ chế **tự đổi một repository thành mock**. Nếu bean đang kiểm thử cần collaborator ở module không được bootstrap, test phải cung cấp bean thay thế/test double hoặc chọn mode phù hợp. Và bootstrap phạm vi Java **không tự tách database vật lý thành một database riêng cho mỗi module**; schema migration/test data cần được quản lý độc lập.
+`@ApplicationModuleTest` is not a mechanism that **automatically turns a repository into a mock**. If the bean under test requires a collaborator from a non-bootstrapped module, the test must provide a replacement bean/test double or pick an appropriate mode. And Java-level bootstrap scoping **does not automatically split a physical database into a separate database per module**; schema migrations and test data must be managed independently.
 
-### 5.2. Viết test qua API công khai
+### 5.2. Writing Tests Through the Public API
 
-Đặt test trong package `com.example.shop.inventory`:
+Place the test in package `com.example.shop.inventory`:
 
 ```java
 package com.example.shop.inventory;
@@ -319,28 +319,28 @@ class InventoryModuleTests {
 }
 ```
 
-Đây là một **test module với persistence thật của chính module**: gọi qua `InventoryReservations`, quan sát kết quả lưu bằng `JdbcTemplate`. Test giả định schema đã được migration tạo, SKU test chưa tồn tại, datasource được cấu hình và dữ liệu được dọn giữa các test. Trong suite thực tế, dùng fixture/cleanup nhất quán thay vì dựa vào một SKU ngẫu nhiên hoặc thứ tự chạy.
+This is a **module test with the module's own real persistence**: invoked via `InventoryReservations`, observing persisted state via `JdbcTemplate`. The test assumes the schema was created by migrations, the test SKU does not yet exist, the datasource is configured, and data is cleaned between tests. In a real suite, use consistent fixtures/cleanup instead of relying on random SKUs or execution order.
 
-Sử dụng SQL trực tiếp **trong test để chuẩn bị/quan sát fixture** là một lựa chọn test infrastructure; điều đó **khác** việc module `ordering` chạy SQL production để sửa bảng `inventory` và phá ownership.
+Using direct SQL **in a test to seed/inspect fixtures** is a test-infrastructure choice; it is **different** from module `ordering` running production SQL to modify `inventory` tables and break ownership.
 
-### 5.3. `@ApplicationModuleTest` khác `@DataJpaTest`
+### 5.3. `@ApplicationModuleTest` vs. `@DataJpaTest`
 
-| Tiêu chí | `@DataJpaTest` | `@ApplicationModuleTest` |
+| Criterion | `@DataJpaTest` | `@ApplicationModuleTest` |
 | --- | --- | --- |
-| Mục tiêu | Kiểm tra lát cắt JPA/repository | Kiểm tra hành vi module và các bean thuộc phạm vi module |
-| Service nghiệp vụ | Thường không được nạp mặc định | Được nạp nếu nằm trong phạm vi module phù hợp |
-| Repository/mapping | Trọng tâm | Có thể được dùng như một phần use case |
-| Thay database bằng embedded | Tùy cấu hình auto-configuration/test annotations | Tùy cấu hình datasource của Spring test context, **không mặc định đồng nghĩa H2** |
-| Phù hợp | Custom query, mapping, repository test hẹp | Lệnh nghiệp vụ + transaction + persistence + event trong module |
+| Goal | Test the JPA/repository slice | Test module behavior and beans within module scope |
+| Domain/business services | Usually not loaded by default | Loaded if within the appropriate module scope |
+| Repository/mapping | Primary focus | Can be exercised as part of a use case |
+| Replacing DB with embedded | Depends on auto-configuration/test annotations | Depends on Spring test context datasource config, **does not default to H2** |
+| Best suited for | Custom queries, mappings, narrow repository tests | Business commands + transactions + persistence + events within a module |
 
-`@DataJpaTest` thường đi cùng `@AutoConfigureTestDatabase(replace = NONE)` khi cần buộc giữ datasource cung cấp từ Testcontainers. Nhưng với `@ApplicationModuleTest`, vấn đề chính là **datasource của Spring Boot test context được cấu hình thế nào** và các bean cần thiết có trong module scope không. Không áp annotation một cách máy móc.
+`@DataJpaTest` is often paired with `@AutoConfigureTestDatabase(replace = NONE)` when you need to preserve a Testcontainers datasource. With `@ApplicationModuleTest`, however, the main question is **how the Spring Boot test context's datasource is configured** and whether the required beans are in module scope. Do not apply annotations mechanically.
 
-## 6. Cách 1: dùng database nhúng H2 cho module test
+## 6. Approach 1: Using an Embedded H2 Database for Module Tests
 
-H2 hữu ích cho các kiểm tra persistence cơ bản khi muốn tốc độ khởi tạo nhanh, ví dụ test mapping đơn giản hoặc logic service không phụ thuộc SQL đặc thù. Một cấu hình test minh họa:
+H2 is useful for basic persistence checks when fast startup is desired, such as testing simple mappings or service logic that does not rely on engine-specific SQL. An illustrative test configuration:
 
 ```properties
-# application-test.properties (minh họa; đặt vào test resources của dự án thực)
+# application-test.properties (illustrative; place in the test resources of a real project)
 spring.datasource.url=jdbc:h2:mem:inventorytest;DB_CLOSE_DELAY=-1
 spring.datasource.driver-class-name=org.h2.Driver
 spring.datasource.username=sa
@@ -350,53 +350,53 @@ spring.jpa.hibernate.ddl-auto=validate
 spring.flyway.enabled=true
 ```
 
-File cấu hình trên chỉ có tác dụng nếu dự án có dependency H2, Flyway/JPA như giả định, migration tương thích H2 và profile `test` thật sự được kích hoạt. Khi test dùng profile:
+This configuration file only takes effect if the project has H2 and Flyway/JPA dependencies as assumed, the migrations are H2-compatible, and the `test` profile is actually active. When the test uses the profile:
 
 ```java
 @ActiveProfiles("test")
 @ApplicationModuleTest
 class InventoryWithH2Tests {
-    // Gọi InventoryReservations, dùng JdbcTemplate để assert dữ liệu.
+    // Call InventoryReservations, use JdbcTemplate to assert data.
 }
 ```
 
-**Đoạn này là khung annotation**, không phải test hoàn chỉnh. Nếu không dùng Flyway, phải chọn một cơ chế tạo schema rõ và nhất quán. Kết hợp `ddl-auto=create-drop` với migration đã có có thể che giấu sai lệch schema so với production; không nên vô tình kiểm tra một schema do Hibernate tự phát sinh mà production không dùng.
+**This snippet is an annotation skeleton**, not a complete test. If Flyway is not used, choose one clear, consistent schema-creation mechanism. Combining `ddl-auto=create-drop` with existing migrations can hide schema drift from production; do not inadvertently test a Hibernate-generated schema that production never uses.
 
-### 6.1. Khi H2 là lựa chọn hợp lý
+### 6.1. When H2 Is a Reasonable Choice
 
-- Query dùng SQL/JPA thông dụng, không dựa vào tính năng riêng của PostgreSQL.
-- Test cần kiểm tra service gọi repository và lưu/đọc các giá trị đơn giản.
-- Muốn suite nhanh chạy thường xuyên khi sửa quy tắc không nhạy cảm với isolation/locking.
-- Có ít nhất một lớp test khác bằng database production-type cho những truy vấn và invariant quan trọng.
+- Queries use standard SQL/JPA and do not rely on PostgreSQL-specific features.
+- Tests verify that a service calls the repository and reads/writes simple values.
+- You want a fast suite to run frequently when changing rules insensitive to isolation/locking.
+- There is at least one other test layer using a production-type database for critical queries and invariants.
 
-### 6.2. H2 có thể che giấu điều gì?
+### 6.2. What Can H2 Hide?
 
-1. **Native SQL**: toán tử, `RETURNING`, hàm, kiểu `jsonb`, `array` và cú pháp khác biệt.
-2. **Kiểu dữ liệu**: timestamp/timezone, UUID, enum, decimal precision hoặc collation.
-3. **Transaction/isolation**: mức khóa, đọc song song, deadlock và conflict có thể khác.
-4. **Constraint**: một số hành vi unique, foreign key, check, index hoặc deferred constraint không giống production.
-5. **Migration**: script được viết riêng cho H2 có thể thành công dù migration PostgreSQL thật thất bại.
+1. **Native SQL**: operators, `RETURNING`, functions, `jsonb`/`array` types, and syntax differences.
+2. **Data types**: timestamps/timezones, UUIDs, enums, decimal precision, or collation.
+3. **Transactions/isolation**: locking levels, concurrent reads, deadlocks, and conflicts can differ.
+4. **Constraints**: some unique, foreign key, check, index, or deferred constraint behaviors differ from production.
+5. **Migrations**: scripts written specifically for H2 can pass even when real PostgreSQL migrations fail.
 
-H2 `MODE=PostgreSQL` giúp một số câu SQL tương thích hơn, nhưng **không biến H2 thành PostgreSQL**. Với lỗi đang nghi ngờ liên quan database production, nên tái hiện trên đúng engine thay vì nới mã SQL để chỉ test được trên H2.
+H2 `MODE=PostgreSQL` makes some SQL statements more compatible, but **does not turn H2 into PostgreSQL**. For bugs suspected to involve the production database, reproduce them on the exact engine rather than relaxing SQL just to make tests pass on H2.
 
-## 7. Cách 2: dùng PostgreSQL thật với Testcontainers
+## 7. Approach 2: Using Real PostgreSQL with Testcontainers
 
-Khi production dùng PostgreSQL và module chịu rủi ro về concurrent write, khóa và migration, sử dụng **PostgreSQLContainer** thường cho tín hiệu đáng tin hơn.
+When production runs PostgreSQL and the module faces risks around concurrent writes, locking, and migrations, using **PostgreSQLContainer** generally provides more trustworthy signals.
 
-### 7.1. Các thành phần cần có
+### 7.1. Required Components
 
-Tùy phiên bản Spring Boot, Spring Modulith, JUnit và hệ thống build, dự án thường cần:
+Depending on Spring Boot, Spring Modulith, JUnit versions, and the build system, a project typically needs:
 
-- Spring Boot starter test và Spring Modulith test starter.
-- Driver JDBC PostgreSQL, Spring Data JPA/JDBC theo cách lưu trữ được dùng.
-- Testcontainers JUnit Jupiter và module PostgreSQL tương ứng.
-- Tích hợp `spring-boot-testcontainers` nếu dùng `@ServiceConnection`.
-- Flyway hoặc Liquibase nếu migration production sử dụng chúng.
-- Container runtime phù hợp trên máy chạy test và trên CI.
+- Spring Boot starter test and Spring Modulith test starter.
+- PostgreSQL JDBC driver and Spring Data JPA/JDBC matching the storage mechanism used.
+- Testcontainers JUnit Jupiter and the corresponding PostgreSQL module.
+- `spring-boot-testcontainers` integration if using `@ServiceConnection`.
+- Flyway or Liquibase if production migrations use them.
+- A compatible container runtime on developer machines and in CI.
 
-**Đồng bộ phiên bản theo BOM** của dự án thay vì tự ghép những phiên bản độc lập. Ví dụ dưới sử dụng `@ServiceConnection` — tính năng tích hợp Testcontainers của **Spring Boot 3.1+** — và giả định dependencies được cấu hình đúng. Với phiên bản cũ hơn hoặc cách khởi tạo khác, có thể cấp datasource properties qua `@DynamicPropertySource`.
+**Align versions via the project's BOM** rather than mixing independent versions manually. The example below uses `@ServiceConnection`—a Testcontainers integration feature in **Spring Boot 3.1+**—and assumes dependencies are configured properly. For older versions or other setup styles, datasource properties can be supplied via `@DynamicPropertySource`.
 
-### 7.2. Một module test chạy với PostgreSQLContainer
+### 7.2. A Module Test Running with PostgreSQLContainer
 
 ```java
 package com.example.shop.inventory;
@@ -464,13 +464,13 @@ class InventoryPostgresModuleTests {
 }
 ```
 
-Ví dụ có phạm vi rõ: một module Spring, bean thực và một engine PostgreSQL trong container. Nó vẫn giả định migration tạo bảng `inventory_stock`, container runtime sẵn sàng và không có test khác ghi cùng bảng trong lúc chạy. Trong suite thật, **không dùng lệnh `DELETE FROM` chung** khi các test cùng chia sẻ database và chạy song song; hãy dùng database/schema riêng, khóa chạy tuần tự, hoặc fixture với isolation thích hợp.
+This example has a clear scope: one Spring module, real beans, and a PostgreSQL engine in a container. It still assumes migrations create the `inventory_stock` table, a container runtime is ready, and no other test writes to the same table concurrently. In a real suite, **do not use a blanket `DELETE FROM`** when tests share a database and run in parallel; use separate databases/schemas, sequential locking, or fixtures with proper isolation.
 
-`postgres:16-alpine` là **một ví dụ pin major version**, không phải chỉ dẫn chọn chính xác phiên bản production hiện tại. Test đáng tin phải chọn phiên bản cùng họ và tốt nhất cùng major/minor theo chính sách sản phẩm, cùng extension và migration cần thiết.
+`postgres:16-alpine` is **an example of pinning a major version**, not a directive to pick that exact version for current production. Reliable tests should choose the same database family and ideally the same major/minor version per product policy, along with any required extensions and migrations.
 
-### 7.3. Nếu không dùng `@ServiceConnection`
+### 7.3. Without `@ServiceConnection`
 
-Có thể dùng `@DynamicPropertySource` để cấp các thuộc tính datasource từ container:
+You can use `@DynamicPropertySource` to supply datasource properties from the container:
 
 ```java
 @Testcontainers
@@ -490,107 +490,107 @@ class InventoryWithDynamicPropertiesTests {
 }
 ```
 
-Các kiểu cần import từ `org.springframework.test.context.DynamicPropertyRegistry`, `org.springframework.test.context.DynamicPropertySource`, Testcontainers và `ApplicationModuleTest` như ở ví dụ trước. Đây là **khung kết nối**, chưa phải test hành vi vì chưa có `@Test` và assertion; chọn một trong hai chiến lược wiring để tránh cấu hình datasource mâu thuẫn.
+Import types from `org.springframework.test.context.DynamicPropertyRegistry`, `org.springframework.test.context.DynamicPropertySource`, Testcontainers, and `ApplicationModuleTest` as in the previous example. This is a **connection skeleton**, not a behavioral test yet because it has no `@Test` methods or assertions; pick one wiring strategy to avoid conflicting datasource configurations.
 
-### 7.4. Một container không tự tạo đúng test schema
+### 7.4. A Container Does Not Automatically Create the Right Test Schema
 
-Container khởi động **database engine**. Nó **không tự quyết định** ứng dụng dùng Flyway, Liquibase hay Hibernate để tạo bảng. Test nên thực thi migration từ cùng nguồn với production:
+The container starts the **database engine**. It **does not decide** whether the application uses Flyway, Liquibase, or Hibernate to create tables. Tests should execute migrations from the same source as production:
 
 ```text
 Testcontainers PostgreSQL
   -> Spring Boot DataSource
   -> Flyway/Liquibase migrations
-  -> repository / service của module
+  -> module repository / service
   -> @ApplicationModuleTest
-  -> assert DB state và contract
+  -> assert DB state and contract
 ```
 
-Nếu migration toàn ứng dụng được tự động chạy, việc bootstrap **chỉ module Inventory** không có nghĩa migration chỉ chạy DDL cho Inventory. Cần thiết kế migration và cấu hình khởi động sao cho schema cần thiết luôn có mặt, đồng thời tránh tạo fixture hoặc khởi chạy các adapter của module khác không liên quan.
+If whole-application migrations run automatically, bootstrapping **only the Inventory module** does not mean migrations only run DDL for Inventory. Design migrations and startup configuration so the required schema is always present while avoiding seeding fixtures or launching adapters of unrelated modules.
 
-## 8. Quản lý fixture và isolation của dữ liệu test
+## 8. Managing Fixtures and Test Data Isolation
 
-Một bài database test chỉ đáng tin nếu mỗi lần chạy có **trạng thái đầu vào xác định**. Chạy test trên database từ hôm qua hoặc phụ thuộc thứ tự các phương thức là nguồn gây flakiness phổ biến.
+A database test is only trustworthy if every run starts with a **deterministic initial state**. Running tests against yesterday's database or depending on method execution order is a common source of flakiness.
 
-### 8.1. Các chiến lược chuẩn bị và dọn dữ liệu
+### 8.1. Strategies for Seeding and Cleaning Data
 
-| Chiến lược | Lợi ích | Rủi ro/cần lưu ý |
+| Strategy | Benefits | Risks / caveats |
 | --- | --- | --- |
-| Seed qua `JdbcTemplate` hoặc repository trong `@BeforeEach` | Rõ dữ liệu từng test | Phải cleanup và giữ nhất quán khi test song song |
-| `@Sql` trước/sau test | Fixture SQL minh bạch, dễ review | Cần kiểm soát execution phase và transaction mode |
-| Transaction rollback cho từng test | Nhanh khi test phù hợp | Có thể che lỗi chỉ phát sinh lúc commit; không chắc rollback thay đổi ở thread/transaction khác |
-| Schema/database mới cho mỗi suite | Isolation mạnh | Chậm hơn, tốn tài nguyên |
-| Container chung theo suite + dữ liệu riêng | Khởi động nhanh hơn | Phải phân vùng dữ liệu, tránh leak và tranh chấp giữa test |
-| Reset qua truncate/delete có kiểm soát | Đơn giản khi chạy tuần tự | Dễ xóa dữ liệu test khác; FK và thứ tự cleanup phức tạp |
+| Seed via `JdbcTemplate` or repository in `@BeforeEach` | Clear data per test | Must clean up and maintain consistency during parallel execution |
+| `@Sql` before/after tests | Transparent, easily reviewable SQL fixtures | Must control execution phase and transaction mode |
+| Per-test transaction rollback | Fast when appropriate | Can hide errors that only occur at commit; does not roll back changes from other threads/transactions |
+| Fresh schema/database per suite | Strong isolation | Slower, higher resource usage |
+| Shared container per suite + isolated data | Faster startup | Must partition data to avoid leaks and contention across tests |
+| Controlled truncate/delete reset | Simple for sequential runs | Can delete another test's data; FKs and cleanup order get complex |
 
-**Không mặc định `@Transactional` trên lớp test khi muốn kiểm tra commit thật.** Trong Spring Test, giao dịch bao quanh test có thể rollback sau test và làm kết quả “có vẻ ổn” dù hành vi sau commit hoặc listener transaction không chạy như production. Đặc biệt, các thread chạy nền không tự động tham gia transaction gắn với thread test.
+**Do not put `@Transactional` on a test class by default when you want to verify real commits.** In Spring Test, a wrapping test transaction rolls back after the test and can make results look fine even when post-commit behavior or transactional listeners would fail in production. In particular, background threads do not automatically join the test thread's transaction.
 
-### 8.2. Xác định dữ liệu bằng giá trị cụ thể
+### 8.2. Defining Data with Concrete Values
 
-Trong một bài test giữ hàng, fixture nên mô tả rõ:
+In a reservation test, fixtures should clearly state:
 
 ```text
 SKU = "SKU-1"
-available trước lệnh = 3
+available before command = 3
 reserve quantity = 2
-available sau lệnh = 1
+available after command = 1
 ```
 
-Test nên kiểm tra **kết quả về mặt nghiệp vụ** và **trạng thái bền vững ở database** khi điều đó là cam kết. Assert `verify(repository).save(...)` chỉ chứng minh một lời gọi mock, không chứng minh hàng được cập nhật, constraint được áp dụng hoặc commit thành công.
+Tests should verify both the **business outcome** and the **durable database state** when that is part of the guarantee. Asserting `verify(repository).save(...)` only proves a mock invocation, not that a row was updated, constraints were enforced, or the transaction committed.
 
-### 8.3. Không nhầm isolation của module với isolation của database
+### 8.3. Do Not Confuse Module Isolation with Database Isolation
 
-`STANDALONE` ở `@ApplicationModuleTest` giới hạn bean/module được bootstrap. Nó **không** tạo riêng schema cho Inventory và cũng không cấm code trong module thực thi SQL truy cập bảng module khác. Đó là trách nhiệm về thiết kế dữ liệu, review SQL, phân quyền và integration tests.
+`STANDALONE` in `@ApplicationModuleTest` restricts which beans/modules are bootstrapped. It **does not** create a separate schema for Inventory, nor does it forbid code inside a module from running SQL against another module's tables. That remains the responsibility of data design, SQL review, DB permissions, and integration tests.
 
-Hãy chọn chiến lược datasource/fixture riêng cho từng suite khi cần. Một module test với PostgreSQL thật vẫn có thể không đáng tin nếu mọi test cùng dùng một database không dọn dữ liệu.
+Choose a dedicated datasource/fixture strategy per suite when needed. A module test against real PostgreSQL can still be unreliable if all tests share one database without proper cleanup.
 
-## 9. Kiểm thử transaction: kiểm tra cả commit và rollback
+## 9. Transaction Testing: Verifying Both Commit and Rollback
 
-Giao dịch là nguồn sai lệch lớn giữa mock, H2 và database thật. Với module Inventory, cần phân biệt ba câu hỏi:
+Transactions are a major source of divergence between mocks, H2, and real databases. For the Inventory module, distinguish three questions:
 
-1. **Lệnh thành công:** trạng thái mới đã được lưu đúng và giao dịch commit?
-2. **Lệnh bị từ chối:** state ban đầu có được giữ nguyên?
-3. **Lệnh thất bại giữa nhiều bước:** toàn bộ thay đổi được rollback hoặc bù trừ đúng cam kết?
+1. **Command succeeds:** is the new state persisted properly and committed?
+2. **Command is rejected:** is the initial state preserved untouched?
+3. **Failure mid-way across multiple steps:** are all changes rolled back or compensated as promised?
 
-### 9.1. Không chỉ assert trong cùng persistence context
+### 9.1. Do Not Assert Only Within the Same Persistence Context
 
-Với JPA, entity đã quản lý trong persistence context có thể phản ánh giá trị mới **trước khi SQL flush hoặc transaction commit**. Nếu test chỉ đọc lại object đang quản lý, có nguy cơ không kiểm tra được dữ liệu đã lưu.
+With JPA, an entity managed in the persistence context may reflect new values **before SQL is flushed or the transaction commits**. If a test only reads the managed object again, it risks failing to verify persisted data.
 
-Các kỹ thuật tùy tình huống:
+Techniques depending on the situation:
 
-- `EntityManager.flush()` để đẩy SQL xuống DB và phát hiện constraint xảy ra lúc flush.
-- `EntityManager.clear()` hoặc truy vấn bằng context/transaction khác để tránh đọc lại entity cache cấp một.
-- Kiểm tra dữ liệu sau khi **giao dịch của service thực sự hoàn tất**.
-- Với event cần sau commit, không bao bọc cả test trong rollback transaction theo thói quen.
+- `EntityManager.flush()` to push SQL to the DB and catch constraint violations triggered on flush.
+- `EntityManager.clear()` or querying via a separate context/transaction to avoid reading stale first-level cache entities.
+- Inspecting data after **the service's transaction has actually completed**.
+- For post-commit events, avoid habitually wrapping the entire test in a rolling-back transaction.
 
-`flush()` **không phải `commit()`**. Một lỗi chỉ phát sinh ở thời điểm commit hoặc listener sau commit cần bài test chuyên biệt, không thể thay bằng `flush()` hoàn toàn.
+`flush()` **is not `commit()`**. Failures that only surface at commit time or in post-commit listeners need dedicated tests and cannot be fully replaced by `flush()`.
 
-### 9.2. Ví dụ rollback cho quy trình nhiều bước
+### 9.2. Multi-Step Rollback Example
 
-Giả sử Inventory có thêm bảng `stock_reservation` để ghi phiếu giữ:
+Suppose Inventory also has a `stock_reservation` table to record hold tickets:
 
 ```text
 Transaction Inventory.reserve()
-  1. Giảm available của SKU
-  2. Ghi reservation mới
+  1. Decrement SKU available quantity
+  2. Record new reservation
   3. Commit
 ```
 
-Nếu bước 2 vi phạm unique constraint hoặc phát sinh lỗi, invariant mong muốn có thể là **không có lượng tồn bị trừ nhưng không có reservation hợp lệ**. Bài test cần tiêm/làm phát sinh lỗi ở bước 2, gọi API thực qua Spring bean, rồi dùng transaction khác đọc lại cả hai bảng.
+If step 2 violates a unique constraint or throws an error, the desired invariant might be **no stock is deducted without a valid reservation record**. The test needs to inject/trigger a failure at step 2, invoke the real API via the Spring bean, and then query both tables in a separate transaction.
 
-Không chỉ test method nội bộ gọi trực tiếp trên `new StockReservationService(...)` nếu kỳ vọng `@Transactional` hoạt động: proxy transaction của Spring cần được áp dụng qua bean managed và lời gọi thích hợp. Cũng không dựa vào self-invocation để kỳ vọng một annotation giao dịch trên method được gọi qua `this`.
+Do not test an internal method directly on `new StockReservationService(...)` if you expect `@Transactional` to work: Spring's transaction proxy must be applied via a managed bean and an external call. Nor should you rely on self-invocation expecting a transaction annotation on a method called via `this`.
 
-### 9.3. Cập nhật nhiều module không tự bảo đảm atomicity
+### 9.3. Multi-Module Updates Do Not Guarantee Atomicity Automatically
 
-Nếu `ordering` gọi `inventory.reserve(...)` và sau đó `ordering.save(...)`, chúng **có thể** cùng transaction khi dùng chung datasource/transaction manager và lời gọi đi trong transaction hợp lệ. Nhưng nếu có hai datasource, message broker hay HTTP, `@Transactional` không tự bao trùm tài nguyên độc lập.
+If `ordering` calls `inventory.reserve(...)` and then `ordering.save(...)`, they **can** share a transaction when using the same datasource/transaction manager and invoked within a valid transaction. However, across two datasources, a message broker, or HTTP, `@Transactional` does not automatically span independent resources.
 
-Thiết kế phải xác định: lúc nào đơn được coi là chấp nhận; nếu giữ hàng thành công mà lưu đơn thất bại thì nhả hàng thế nào; khi client retry do timeout thì idempotency ra sao. Test database của từng module cần đi cùng **integration test của quy trình** để xác minh hành vi tổng thể.
+The design must specify: when an order is considered accepted; how stock is released if holding succeeds but saving the order fails; and how idempotency behaves when clients retry after timeouts. Per-module database tests must be paired with **workflow integration tests** to verify end-to-end behavior.
 
-## 10. Kiểm thử đồng thời: nơi fake thường che giấu lỗi
+## 10. Concurrency Testing: Where Fakes Often Hide Bugs
 
-Ví dụ phản mẫu:
+Anti-pattern example:
 
 ```java
-// Không an toàn nếu hai transaction cùng đọc 1 rồi cùng ghi 0.
+// Unsafe if two transactions read 1 at the same time and both write 0.
 Stock stock = repository.findBySku(sku);
 if (stock.getAvailable() >= 1) {
     stock.setAvailable(stock.getAvailable() - 1);
@@ -598,26 +598,26 @@ if (stock.getAvailable() >= 1) {
 }
 ```
 
-Hai thread có thể cùng đọc tồn `1`, mỗi thread đều cho rằng có đủ hàng và **cả hai yêu cầu được báo thành công**, dù database cuối cùng chỉ hiển thị `0`. Fake dùng `HashMap` hoặc test chạy tuần tự thường không tái hiện được vấn đề.
+Two threads can both read `1` available, each conclude there is enough stock, and **both requests report success**, even though the database ends up with `0`. A `HashMap`-based fake or sequential test usually fails to reproduce this issue.
 
-### 10.1. Kịch bản bất biến
+### 10.1. Invariant Scenario
 
-Đầu vào:
+Inputs:
 
-- Tồn khả dụng của `SKU-1` bằng `1`.
-- Hai yêu cầu độc lập cùng giữ `1` đơn vị.
-- Mỗi yêu cầu gọi service **qua Spring proxy** và dùng transaction riêng.
+- Available stock for `SKU-1` equals `1`.
+- Two independent requests concurrently reserve `1` unit each.
+- Each request calls the service **through the Spring proxy** and runs in its own transaction.
 
-Kỳ vọng:
+Expectations:
 
-- **Chính xác một yêu cầu** thành công nếu không có quy trình chờ/đặt trước khác.
-- Yêu cầu còn lại nhận lỗi hết hàng đã công bố hoặc kết quả từ chối tương đương.
-- Tồn cuối cùng bằng `0`, không âm.
-- Nếu có bảng reservation, đúng một reservation còn hiệu lực được ghi nhận.
+- **Exactly one request** succeeds if no waitlist/backorder flow exists.
+- The other request receives the published out-of-stock error or equivalent rejection.
+- Final available stock equals `0`, never negative.
+- If a reservation table exists, exactly one active reservation is recorded.
 
-### 10.2. Khung test cạnh tranh với PostgreSQL
+### 10.2. Contention Test Skeleton with PostgreSQL
 
-Ví dụ sau sử dụng cùng setup container/fixture như `InventoryPostgresModuleTests` ở mục 7. Hai tác vụ cùng chờ một tín hiệu bắt đầu:
+The following example uses the same container/fixture setup as `InventoryPostgresModuleTests` in Section 7. Two tasks wait for a shared start signal:
 
 ```java
 @Test
@@ -632,7 +632,7 @@ void twoConcurrentReservationsCannotOversell() throws Exception {
         Callable<Boolean> attempt = () -> {
             ready.countDown();
             if (!start.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Không nhận được tín hiệu start");
+                throw new IllegalStateException("Start signal not received");
             }
             try {
                 reservations.reserve(new ReserveStock("SKU-1", 1));
@@ -661,47 +661,47 @@ void twoConcurrentReservationsCannotOversell() throws Exception {
 }
 ```
 
-Các import rút gọn trong khung test: `java.util.concurrent.*`, `java.util.stream.Stream` và các kiểu/fixture ở mục 7. Ví dụ giả định test **không chạy dưới transaction bao quanh của thread test**, service có transaction riêng và connection pool có đủ connection cho hai lời gọi. Nếu test suite chạy song song, cần tách dữ liệu theo test hoặc chạy tuần tự để tránh can thiệp lẫn nhau.
+Imports omitted in this test skeleton: `java.util.concurrent.*`, `java.util.stream.Stream`, and the types/fixtures from Section 7. The example assumes the test **does not run inside a wrapping transaction on the test thread**, the service creates its own transactions, and the connection pool has enough connections for both calls. If the test suite runs in parallel, isolate data per test or run sequentially to avoid interference.
 
-**Tín hiệu bắt đầu đồng thời không bảo đảm mọi interleaving đều được khám phá.** Một test cạnh tranh pass nhiều lần có giá trị hơn test tuần tự, nhưng vẫn không phải chứng minh hình thức rằng mọi lịch thực thi đều đúng. Để nâng độ tin cậy, kết hợp SQL atomic update/constraint, kiểm thử lặp có kiểm soát và xem xét mức isolation production. Tránh thêm `Thread.sleep(...)` để “tạo race”; sleep không đồng bộ hóa được tiến trình như mong đợi.
+**A concurrent start latch does not guarantee that every interleaving is explored.** A contention test passing multiple times is more valuable than sequential tests, yet still not a formal proof that every execution schedule is sound. To raise confidence, combine atomic SQL updates/constraints, controlled repeated runs, and review of production isolation levels. Avoid adding `Thread.sleep(...)` to “induce a race”; sleeping does not synchronize threads reliably.
 
-### 10.3. Khi dùng optimistic locking
+### 10.3. When Using Optimistic Locking
 
-Nếu entity có `@Version` và update theo optimistic locking, một trong hai transaction cạnh tranh có thể bị exception xung đột phiên bản. Contract phải quyết định lỗi đó được chuyển thành từ chối nghiệp vụ, retry hay kết quả khác. Test không nên cứng nhắc kỳ vọng **luôn** là `InsufficientStock` nếu implementation đã chọn semantics retry/version khác.
+If an entity has `@Version` and updates via optimistic locking, one of the two competing transactions may fail with a version-conflict exception. The contract must decide whether that error is translated into a business rejection, a retry, or another outcome. Tests should not rigidly expect `InsufficientStock` **every time** if the implementation adopts different retry/version semantics.
 
-Điểm cần bảo vệ là **invariant và hợp đồng được công bố**, đồng thời hiểu chính xác exception/transaction xảy ra trong cách triển khai đã chọn.
+What must be protected is the **invariant and published contract**, while accurately understanding which exceptions and transactions occur in the chosen implementation.
 
-## 11. Event, commit và database module test
+## 11. Events, Commits, and Database Module Tests
 
-Một module có thể phát domain event sau khi thay đổi database, ví dụ `StockReserved` hoặc `OrderPlaced`. Sự kiện tạo thêm câu hỏi ngoài việc `UPDATE` thành công:
+A module may publish domain events after changing the database, such as `StockReserved` or `OrderPlaced`. Events introduce questions beyond whether an `UPDATE` succeeded:
 
-1. Event được phát ở giai đoạn nào của transaction?
-2. Listener có xử lý trước hay sau commit?
-3. Khi transaction rollback, consumer có được nhận một “thành công” không hợp lệ?
-4. Nếu consumer lỗi, publication có thể được retry/phát lại không?
-5. Khi nhận thông điệp lặp, consumer có gây tác dụng phụ trùng không?
+1. At which stage of the transaction is the event published?
+2. Does the listener process before or after commit?
+3. When the transaction rolls back, can a consumer receive an invalid “success”?
+4. If the consumer fails, can the publication be retried/replayed?
+5. When receiving duplicate messages, does the consumer cause duplicate side effects?
 
-Spring Modulith cung cấp cơ chế hỗ trợ kiểm thử sự kiện/module listener, nhưng semantics cụ thể phụ thuộc annotation, cấu hình publication registry và phiên bản dùng trong dự án. Không suy rằng chỉ dùng `@ApplicationModuleListener` là **exactly once** từ góc nhìn nghiệp vụ.
+Spring Modulith provides mechanisms to help test events and module listeners, though exact semantics depend on annotations, publication registry configuration, and the project's version. Do not assume that merely using `@ApplicationModuleListener` yields **exactly-once** behavior from a business perspective.
 
-### 11.1. Bài kiểm thử sự kiện cần có
+### 11.1. Essential Event Tests
 
-| Kịch bản | Kết quả mong muốn | Mức test phù hợp |
+| Scenario | Expected outcome | Appropriate test level |
 | --- | --- | --- |
-| Ghi tồn/phiếu giữ thành công | Event có mã giữ hàng và dữ kiện đúng | Module test với event assertions |
-| Transaction rollback | Không được coi event thành công đã được commit/giao cho consumer không phù hợp | DB + transaction + event test |
-| Listener thất bại một lần | Có cách ghi nhận/retry theo chính sách | Integration test có event infrastructure cần thiết |
-| Nhận cùng event hai lần | Không tạo hai yêu cầu thanh toán/đặt hàng | Consumer module test với DB |
-| Đổi payload/schema | Consumer vẫn giải mã và hiểu đúng hoặc có migration | Contract/integration test |
+| Stock/reservation write succeeds | Event carries valid hold ID and payload data | Module test with event assertions |
+| Transaction rolls back | Success event must not be committed/delivered improperly to consumers | DB + transaction + event test |
+| Listener fails once | Recorded/retried according to policy | Integration test with required event infrastructure |
+| Same event received twice | Does not create two payment/order requests | Consumer module test with DB |
+| Payload/schema changes | Consumer still deserializes and interprets properly or has migration | Contract/integration test |
 
-Khi test **sự kiện sau commit**, cần cho transaction kết thúc thật rồi mới assert, thay vì kiểm tra danh sách sự kiện được publish trong một test transaction cuối cùng rollback. Nếu listener bất đồng bộ, phải dùng cách chờ có điều kiện và giới hạn thời gian phù hợp, không sleep cố định.
+When testing **post-commit events**, let the transaction genuinely finish before asserting, rather than inspecting published events inside a test transaction that ultimately rolls back. If the listener is asynchronous, use conditional waiting with an appropriate timeout rather than fixed sleeps.
 
-### 11.2. Không cần khởi động Billing cho mọi test Inventory
+### 11.2. No Need to Boot Billing for Every Inventory Test
 
-Một test `InventoryReservations.reserve(...)` có thể kiểm tra event do Inventory phát trong module scope. Bài test thực sự cần xác minh Payment/Billing nhận và xử lý sẽ khởi động hoặc thay thế consumer thích hợp ở **mức integration**. Trộn mọi listener vào từng module test làm test chậm và khiến lỗi khó quy về một trách nhiệm.
+An `InventoryReservations.reserve(...)` test can verify events emitted by Inventory within module scope. A test that genuinely needs to verify Payment/Billing receives and processes them will start or substitute the appropriate consumer at the **integration level**. Mixing every listener into every module test slows down execution and makes failures harder to attribute to a single responsibility.
 
-## 12. Kiểm chứng kiến trúc song song với database test
+## 12. Architectural Verification Alongside Database Tests
 
-Database thật không tự ngăn `ordering` import repository nội bộ của `inventory`. Đó là lỗi **kiến trúc**, cần một bài test khác:
+A real database does not automatically prevent `ordering` from importing an internal repository of `inventory`. That is an **architectural** flaw requiring a separate test:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -719,7 +719,7 @@ class ModularityTests {
 }
 ```
 
-Và trong `ordering/package-info.java`:
+And in `ordering/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -728,167 +728,167 @@ Và trong `ordering/package-info.java`:
 package com.example.shop.ordering;
 ```
 
-`verify()` kiểm tra các quy tắc cấu trúc điển hình như không có dependency cycle, không tham chiếu package nội bộ của closed module và không vượt `allowedDependencies`. Nhưng nó **không kiểm tra tính đúng đắn của SQL, migration, constraint, isolation, transaction hay số phiếu giữ hàng được ghi khi đồng thời**.
+`verify()` checks typical structural rules such as no dependency cycles, no references to internal packages of closed modules, and not exceeding `allowedDependencies`. However, it **does not verify the correctness of SQL, migrations, constraints, isolation, transactions, or reservation counts written under concurrency**.
 
-Ngược lại, database test có thể chứng minh `inventory` không oversell nhưng không phát hiện việc module `ordering` gọi trực tiếp `inventory.internal.StockRepository` nếu test không có luật kiến trúc. Hai lớp bảo vệ là **bổ sung**.
+Conversely, a database test can prove `inventory` does not oversell, yet fail to catch `ordering` calling `inventory.internal.StockRepository` directly if architectural rules are missing. Both layers of defense are **complementary**.
 
-### 12.1. Ma trận trách nhiệm kiểm chứng
+### 12.1. Verification Responsibility Matrix
 
-| Câu hỏi | `verify()` | `@ApplicationModuleTest` + DB | Event/integration |
+| Question | `verify()` | `@ApplicationModuleTest` + DB | Event/integration |
 | --- | :---: | :---: | :---: |
-| Caller có import package nội bộ? | **Có** | Không phải mục tiêu chính | Không phải mục tiêu chính |
-| Có cycle giữa application modules? | **Có** | Không bảo đảm | Không bảo đảm |
-| Câu SQL chạy trên PostgreSQL? | Không | **Có**, nếu test dùng PostgreSQL | Có thể |
-| Transaction rollback thật? | Không | **Có**, khi test commit/rollback đúng | Có thể |
-| Không giữ hàng vượt tồn khi đồng thời? | Không | **Có**, nếu test có concurrency và DB thật | Có thể |
-| Event được xử lý an toàn khi lặp? | Không | Có thể test trong consumer module | **Nên có** |
-| Quy trình Booking–Inventory–Billing thành công? | Không | Chỉ một phần | **Có**, qua test tích hợp phù hợp |
-| SQL string ghi bảng module khác có bị cấm? | Không bảo đảm | Không tự động | Cần review/quyền DB/test bổ sung |
+| Does a caller import an internal package? | **Yes** | Not the primary goal | Not the primary goal |
+| Are there cycles between application modules? | **Yes** | Not guaranteed | Not guaranteed |
+| Does the SQL run on PostgreSQL? | No | **Yes**, if the test uses PostgreSQL | Possible |
+| Does the transaction truly roll back? | No | **Yes**, when commit/rollback is tested properly | Possible |
+| No overselling under concurrency? | No | **Yes**, if test covers concurrency on real DB | Possible |
+| Are duplicate events handled safely? | No | Testable in consumer module | **Recommended** |
+| Does Booking–Inventory–Billing workflow succeed? | No | Only partially | **Yes**, via appropriate integration tests |
+| Are SQL strings writing to another module's tables forbidden? | Not guaranteed | Not automatic | Needs SQL review/DB permissions/additional tests |
 
-## 13. Chọn chế độ module test khi có dependency tới database module khác
+## 13. Choosing Module Test Modes When Depending on Another Database Module
 
-Giả sử `ordering` gọi `InventoryReservations` để giữ hàng. Có ba mục tiêu test khác nhau:
+Suppose `ordering` calls `InventoryReservations` to reserve stock. There are three distinct test objectives:
 
-### Mục tiêu A — Test logic đặt hàng, không test database Inventory
+### Objective A — Test Ordering Logic Without Testing Inventory's Database
 
-Chọn `@ApplicationModuleTest` trong `ordering` với phạm vi `STANDALONE` và cung cấp một test double cho `InventoryReservations`. Khi test **lỗi hết hàng**, giả lập collaborator trả `InsufficientStock`; khi test đặt hàng thành công, giả lập kết quả như hợp đồng mô tả.
+Choose `@ApplicationModuleTest` in `ordering` with `STANDALONE` scope and supply a test double for `InventoryReservations`. When testing **out-of-stock errors**, stub the collaborator to throw `InsufficientStock`; when testing successful ordering, stub the outcome described by the contract.
 
-Test này trả lời: **Ordering phản ứng đúng với kết quả hợp đồng Inventory không?** Nó **không trả lời** Inventory có trừ tồn thật hay không.
+This test answers: **Does Ordering react properly to Inventory's contract outcomes?** It **does not answer** whether Inventory actually decrements stock.
 
-### Mục tiêu B — Test phối hợp Ordering–Inventory với DB thật
+### Objective B — Test Ordering–Inventory Coordination with a Real DB
 
-Chọn:
+Choose:
 
 ```java
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrderingWithInventoryTests {
-    // Wiring thật của InventoryReservations và datasource Testcontainers.
+    // Real wiring of InventoryReservations and Testcontainers datasource.
 }
 ```
 
-Khi có dependency được công bố và cấu hình đúng, test này dùng Inventory thật để kiểm tra workflow đặt hàng cùng database phù hợp. Cần fixture cho cả Ordering lẫn Inventory, transaction và cleanup giữa các ca. Nếu `ordering` còn phụ thuộc catalog, phạm vi direct dependencies có thể nạp cả module catalog; cần chuẩn bị hạ tầng cần thiết cho chúng hoặc tách test theo mục đích.
+When dependencies are published and configured properly, this test uses the real Inventory module to verify the ordering workflow against an appropriate database. Both Ordering and Inventory require fixtures, transactions, and cleanup between cases. If `ordering` also depends on catalog, direct dependencies scope may load the catalog module as well; supply the required infrastructure for it or split tests by purpose.
 
-### Mục tiêu C — Test toàn quy trình có listener
+### Objective C — Test the Full Workflow with Listeners
 
-Chỉ tăng phạm vi bootstrap khi cần, hoặc viết integration test khởi động các module liên quan và event infrastructure. Nếu mục tiêu bao gồm thanh toán/sự kiện, cần assert tác dụng phụ và khả năng xử lý lại — không chỉ nhìn API `reserve` trả thành công.
+Only expand bootstrap scope when needed, or write an integration test that starts the relevant modules and event infrastructure. If the goal includes billing/events, assert side effects and replay/retry handling—not just that the `reserve` API returned cleanly.
 
-**Không chọn `ALL_DEPENDENCIES` cho mọi test** chỉ để tránh thiếu bean. Nó làm phạm vi lớn hơn, tăng độ khó xác định lỗi và có thể che giấu thiết kế phụ thuộc không mong muốn.
+**Do not select `ALL_DEPENDENCIES` for every test** just to avoid missing beans. It enlarges scope, makes root-cause diagnosis harder, and can hide unintended dependency designs.
 
-## 14. Đưa database module tests vào CI
+## 14. Integrating Database Module Tests into CI
 
-Một quality gate thực tế nên phân lớp theo chi phí và độ tin cậy:
+A practical quality gate should be layered by cost and confidence:
 
 ```text
 Pull request
   |
   +-- Compile + unit tests
-  |     -> Logic thuần, mock/fake test nhanh
+  |     -> Pure logic, fast mock/fake tests
   |
   +-- ModularityTests
   |     -> ApplicationModules.verify()
-  |     -> Chặn import internal/cycle/allowedDependencies sai
+  |     -> Block internal imports/cycles/invalid allowedDependencies
   |
-  +-- @ApplicationModuleTest với DB nhúng (nếu áp dụng)
-  |     -> Truy vấn và hành vi persistence đơn giản
+  +-- @ApplicationModuleTest with embedded DB (where applicable)
+  |     -> Simple queries and persistence behavior
   |
-  +-- @ApplicationModuleTest với PostgreSQL Testcontainers
-  |     -> Migration, SQL, transaction, constraint, concurrency
+  +-- @ApplicationModuleTest with PostgreSQL Testcontainers
+  |     -> Migrations, SQL, transactions, constraints, concurrency
   |
   +-- Event / contract / integration tests
-  |     -> Commit, retry, listener, tác dụng phụ xuyên module
+  |     -> Commit, retry, listeners, cross-module side effects
   |
-  +-- Các gate bắt buộc đạt -> đủ điều kiện merge
+  +-- Required gates pass -> eligible to merge
 ```
 
-### 14.1. Điều kiện chạy container trong CI
+### 14.1. Requirements for Running Containers in CI
 
-- CI runner phải có container runtime/daemon hoặc một giải pháp Testcontainers được hỗ trợ trong môi trường đó.
-- Image database phải được lấy theo chính sách mạng, registry và version của tổ chức.
-- Có giới hạn thời gian khởi động, số container/connection và lượng tài nguyên.
-- Test không dựa vào database đang chạy trên máy phát triển hoặc secret production.
-- Có cách cô lập dữ liệu giữa job/test song song.
-- Khi container không khởi động được, job phải báo lỗi hạ tầng rõ ràng; không âm thầm chuyển sang H2 rồi coi cùng chất lượng kiểm chứng.
+- The CI runner must have a container runtime/daemon or a Testcontainers setup supported in that environment.
+- Database images must be pulled according to the organization's network, registry, and version policies.
+- Startup timeouts, container/connection counts, and resource limits should be bounded.
+- Tests must not rely on a database running on a developer workstation or production secrets.
+- Data must be isolated between parallel jobs/tests.
+- When a container fails to start, the job must report an explicit infrastructure failure; never silently fall back to H2 while claiming the same verification quality.
 
-### 14.2. Chính sách chạy test
+### 14.2. Test Execution Policy
 
-Với Maven, dự án có thể dùng `./mvnw -B test` cho bài JUnit thường và một stage integration test nếu có cấu hình Surefire/Failsafe phù hợp; Gradle dùng các task test được định nghĩa trong build. Cần kiểm tra **test thật sự được discover**, không bị skip theo tag/profile, và khi test thất bại CI phải trả kết quả không thành công.
+With Maven, projects can use `./mvnw -B test` for standard JUnit tests and an integration-test stage if Surefire/Failsafe are configured accordingly; Gradle uses the test tasks defined in the build. Verify that **tests are actually discovered**, not silently skipped by tags or profiles, and that CI returns a failure status when tests fail.
 
-Không mặc định mọi `@ApplicationModuleTest` là “integration test chậm”; chi phí chủ yếu do context, container, migration và fixture cần chạy. Dùng chiến lược reuse/context caching có kiểm soát, không để tối ưu tốc độ làm mất isolation.
+Do not assume every `@ApplicationModuleTest` is a “slow integration test”; cost mainly comes from how often contexts, containers, migrations, and fixtures run. Use controlled context reuse/caching without letting speed optimizations compromise isolation.
 
-### 14.3. Bảng quality gate đề xuất
+### 14.3. Recommended Quality Gate Matrix
 
-| Gate | Điều kiện tối thiểu | Rủi ro khi bỏ |
+| Gate | Minimum criteria | Risk if skipped |
 | --- | --- | --- |
-| **Architecture** | `ApplicationModules.verify()` pass | Phụ thuộc sai và chu trình xuất hiện |
-| **Business unit** | Lệnh từ chối/chấp nhận theo luật được test | Refactor đổi quyết định nghiệp vụ |
-| **Persistence mapping/SQL** | Module test dùng DB phù hợp, migration chạy | SQL hoặc mapping fail ở production |
-| **Transaction** | Có test commit, rollback và lỗi giữa các bước | Dữ liệu nửa vời sau lỗi |
-| **Concurrency** | Invariant trọng yếu có test với engine production-type | Oversell/double booking |
-| **Events** | Payload, timing, retry/idempotency được kiểm tra | Event lặp hoặc phát sai trạng thái |
-| **Integration** | Các module kết hợp đúng qua API/sự kiện | Consumer hiểu sai contract |
+| **Architecture** | `ApplicationModules.verify()` passes | Invalid dependencies and cycles emerge |
+| **Business unit** | Rejection/acceptance commands follow tested rules | Refactoring alters domain decisions |
+| **Persistence mapping/SQL** | Module tests use an appropriate DB, migrations run | SQL or mappings fail in production |
+| **Transaction** | Tests cover commit, rollback, and mid-step errors | Partial/corrupted data after failures |
+| **Concurrency** | Critical invariants tested on a production-type engine | Overselling/double booking |
+| **Events** | Payload, timing, retry/idempotency verified | Duplicate events or events fired for invalid states |
+| **Integration** | Modules collaborate properly via APIs/events | Consumers misinterpret contracts |
 
-## 15. Những lỗi thường gặp và cách chẩn đoán
+## 15. Common Pitfalls and How to Diagnose Them
 
-| Biểu hiện | Nguyên nhân khả dĩ | Cách điều tra |
+| Symptom | Likely cause | How to investigate |
 | --- | --- | --- |
-| Test mock xanh, production mất dữ liệu | Mock không chạy transaction/SQL | Chuyển kiểm tra invariant sang module test với DB thật |
-| H2 xanh, PostgreSQL báo lỗi SQL | Khác dialect/hàm/kiểu dữ liệu | Chạy migration và query trên PostgreSQLContainer |
-| Test xanh khi rollback, event không tới listener | Test transaction chưa commit | Tạo test cho commit thực, quan sát publication/consumer |
-| Test chạy đơn lẻ xanh, chạy suite đỏ | Fixture bẩn, shared DB, parallel writes | Cô lập dữ liệu và cleanup xác định |
-| Test concurrency đôi khi đỏ | Race thật hoặc test synchronization kém | Phân tích logs, transaction, latch, pool, isolation |
-| `@ApplicationModuleTest` thiếu bean Inventory | Scope module chưa gồm dependency hoặc thiếu test double | Chọn `DIRECT_DEPENDENCIES` hoặc thay collaborator có chủ đích |
-| `@ApplicationModuleTest` mất nhiều thời gian | Container/migration/context nhiều lần | Reuse context có kiểm soát, giảm scope, tối ưu fixture |
-| Lỗi migration khi module test đứng riêng | Migration toàn ứng dụng giả định bean/module khác | Tách trách nhiệm schema hoặc cấu hình migration đúng |
-| `verify()` xanh nhưng module sửa bảng của nhau | Dependency nằm trong SQL string | Review SQL/quyền DB, thêm integration/architecture rule khác |
-| Test `assertThat(repository.save(...))` xanh nhưng DB sai | Chỉ test mock hoặc chưa commit/flush | Đọc lại DB sau transaction, assert row/constraint |
+| Mock tests pass, production loses data | Mocks do not execute transactions/SQL | Move invariant checks to module tests with a real DB |
+| H2 passes, PostgreSQL fails with SQL error | Dialect/function/data-type mismatch | Run migrations and queries on PostgreSQLContainer |
+| Test passes with rollback, events never reach listener | Test transaction never committed | Write a test with real commit, observe publication/consumer |
+| Test passes alone, fails in suite | Dirty fixtures, shared DB, parallel writes | Isolate data and enforce deterministic cleanup |
+| Concurrency test fails intermittently | Real race condition or poor test synchronization | Inspect logs, transactions, latches, pool size, isolation |
+| `@ApplicationModuleTest` missing Inventory bean | Module scope excludes dependency or lacks test double | Choose `DIRECT_DEPENDENCIES` or intentionally stub collaborator |
+| `@ApplicationModuleTest` takes too long | Repeated container/migration/context startups | Reuse contexts carefully, narrow scope, optimize fixtures |
+| Migration fails when module test runs standalone | App-wide migration assumes other beans/modules | Separate schema responsibilities or configure migrations properly |
+| `verify()` passes yet modules edit each other's tables | Dependency hidden inside SQL strings | Review SQL/DB permissions, add integration/architecture rules |
+| `assertThat(repository.save(...))` passes yet DB is wrong | Testing a mock or missing flush/commit | Re-read DB after transaction, assert rows/constraints |
 
-### 15.1. Trình tự debug một bài test database đỏ
+### 15.1. Debugging Sequence for a Failing Database Test
 
-1. Kiểm tra **engine thực tế** được kết nối: H2, PostgreSQL container hay DB khác?
-2. Kiểm tra **schema/migration version**: table/column/index/constraint đã tồn tại như production chưa?
-3. Kiểm tra **fixture và cleanup**: còn hàng từ test trước không?
-4. Kiểm tra **transaction boundary**: service call qua bean managed hay `new` trực tiếp? Test có bao ngoài transaction rollback không?
-5. Kiểm tra **truy vấn và isolation**: SQL có tương thích và lock như mong muốn không?
-6. Kiểm tra **scope module**: bean và module phụ thuộc đã bootstrap đúng không?
-7. Kiểm tra **test đồng thời**: có hai connection/transaction riêng và điểm xuất phát hợp lý không?
-8. Chỉ sau khi xác định nguyên nhân mới sửa code, migration hoặc cấu hình test.
+1. Check the **actual engine** connected: H2, PostgreSQL container, or another DB?
+2. Check the **schema/migration version**: do tables/columns/indexes/constraints exist as in production?
+3. Check **fixtures and cleanup**: are leftover rows remaining from a previous test?
+4. Check **transaction boundaries**: is the service called via a managed bean or instantiated directly with `new`? Is the test wrapped in a rolling-back transaction?
+5. Check **queries and isolation**: is the SQL compatible and locking as intended?
+6. Check **module scope**: were dependent beans and modules bootstrapped properly?
+7. Check **concurrency test setup**: do calls use two separate connections/transactions and a sensible starting barrier?
+8. Only after identifying the root cause should you modify code, migrations, or test configuration.
 
-## 16. Bài thực hành: test giữ ghế bằng H2 và PostgreSQL
+## 16. Hands-On Exercise: Seat Hold Testing with H2 and PostgreSQL
 
-Một hệ thống đặt vé có module `seatallocation` với API `SeatHolds.hold(showId, seatId, requestId)` và bảng phiếu giữ ghế. Luật nghiệp vụ: **một ghế của một suất diễn không được có hai phiếu giữ còn hiệu lực đồng thời**. Các nhóm khác chỉ được gọi API, không truy cập `SeatHoldRepository`.
+A ticketing system has a `seatallocation` module with API `SeatHolds.hold(showId, seatId, requestId)` and a seat-hold table. Business rule: **a seat for a given show must never have two active holds simultaneously**. Other teams may only call the API and must not access `SeatHoldRepository`.
 
-### 16.1. Nhiệm vụ
+### 16.1. Tasks
 
-1. Lập danh sách test **có thể dùng mock**, test **có thể dùng H2** và test **phải ưu tiên PostgreSQL thật**.
-2. Viết một `@ApplicationModuleTest` với test database phù hợp để chứng minh giữ ghế thành công và từ chối ghế đã giữ.
-3. Tạo fixture cho một suất diễn và một ghế, chỉ rõ cách dọn dữ liệu.
-4. Viết test đồng thời hai request giữ cùng ghế; xác định số thành công và số phiếu giữ còn hiệu lực.
-5. Viết test rollback khi ghi phiếu giữ lỗi giữa transaction.
-6. Nếu module phát `SeatHeld`, thêm test sự kiện đúng payload và chỉ có tác dụng sau trạng thái giao dịch phù hợp.
-7. Tạo bài `ApplicationModules.verify()` để chặn `booking` import `seatallocation.internal.SeatHoldRepository`.
-8. Đề xuất các stage CI phù hợp và nêu hậu quả nếu runner không có container runtime.
+1. List tests that **can use mocks**, tests that **can use H2**, and tests that **should prioritize real PostgreSQL**.
+2. Write an `@ApplicationModuleTest` with an appropriate test database proving successful seat holds and rejection of already-held seats.
+3. Create fixtures for one show and one seat, specifying how data is cleaned up.
+4. Write a concurrency test with two requests holding the same seat; assert success count and active hold count.
+5. Write a rollback test when persisting the hold fails mid-transaction.
+6. If the module emits `SeatHeld`, add an event test verifying payload correctness and that it only takes effect under the proper transactional state.
+7. Add an `ApplicationModules.verify()` test blocking `booking` from importing `seatallocation.internal.SeatHoldRepository`.
+8. Propose suitable CI stages and state the consequences if a runner lacks a container runtime.
 
-### 16.2. Phương án đối chiếu
+### 16.2. Reference Solution Outline
 
-**Mock/fake** phù hợp để test `booking` phản ứng thế nào khi `SeatHolds` báo ghế bận; nó không chứng minh ghế thật được khóa. **H2** có thể kiểm tra mapping, lưu/đọc và constraint cơ bản nếu schema tương thích. **PostgreSQL Testcontainers** nên dùng cho test không giữ trùng khi đồng thời, transaction, unique/index strategy và migration production.
+**Mock/fake** works for testing how `booking` reacts when `SeatHolds` reports a seat is busy; it does not prove the seat is actually locked. **H2** can check mappings, basic reads/writes, and simple constraints if the schema is compatible. **PostgreSQL Testcontainers** should be used to test no double-booking under concurrency, transactions, unique/index strategies, and production migrations.
 
-Một bộ ca tối thiểu:
+A minimal test case set:
 
-| Ca | Dữ liệu đầu | Kết quả |
+| Case | Input | Expected outcome |
 | --- | --- | --- |
-| `holdAvailableSeat` | Một ghế chưa giữ | Receipt hợp lệ, một phiếu giữ được ghi |
-| `rejectAlreadyHeldSeat` | Một phiếu giữ còn hiệu lực | Lệnh tiếp theo bị từ chối theo contract |
-| `sameRequestIdIsIdempotent` | Gửi lại cùng request ID | Trả kết quả cũ hoặc hành vi đúng cam kết, không tạo phiếu mới |
-| `concurrentHoldCannotDoubleBook` | Hai request khác ID cùng bắt đầu | Tối đa một phiếu giữ có hiệu lực |
-| `rollbackOnPersistFailure` | Lỗi tại bước ghi phiếu giữ | Không để ghế ở trạng thái bị giữ nhưng không có record hợp lệ |
-| `holdExpiryAllowsNewRequest` | Phiếu cũ hết hạn theo đồng hồ kiểm soát được | Có thể giữ lại theo chính sách mà không vi phạm constraint |
-| `eventFollowsCommittedHold` | Tạo/rollback một phiếu giữ | Consumer chỉ thấy trạng thái theo semantics cam kết |
+| `holdAvailableSeat` | An unheld seat | Valid receipt, one hold record persisted |
+| `rejectAlreadyHeldSeat` | An existing active hold | Subsequent command rejected per contract |
+| `sameRequestIdIsIdempotent` | Resend same request ID | Returns prior result or contract-compliant outcome without creating a new hold |
+| `concurrentHoldCannotDoubleBook` | Two requests with different IDs starting together | At most one active hold |
+| `rollbackOnPersistFailure` | Failure while saving hold | Seat is not left marked held without a valid record |
+| `holdExpiryAllowsNewRequest` | Old hold expired under a controllable clock | Can be held again per policy without violating constraints |
+| `eventFollowsCommittedHold` | Creating/rolling back a hold | Consumers only observe states matching committed semantics |
 
-**Chú ý:** Nếu thiết kế dùng unique constraint trên `(show_id, seat_id)` cho tất cả record, một phiếu hết hạn vẫn có thể ngăn ghi phiếu mới. Test phải phản ánh **chiến lược lưu trữ thật**, ví dụ state transition, xóa/thu hồi record hoặc khóa duy nhất cho phiếu đang hoạt động. Một bộ test đúng cũng giúp phát hiện việc schema không phù hợp với luật hết hạn.
+**Note:** If the design places a unique constraint on `(show_id, seat_id)` across all rows, an expired hold might still block inserting a new hold. Tests must reflect the **actual storage strategy**, such as state transitions, deleting/revoking rows, or a partial unique index for active holds. A good test suite also reveals when a schema fails to accommodate expiration rules.
 
-### 16.3. Review kiến trúc song song
+### 16.3. Parallel Architecture Review
 
-Module Booking:
+Booking module:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -897,7 +897,7 @@ Module Booking:
 package com.example.tickets.booking;
 ```
 
-Module SeatAllocation công bố package `holds` qua `@NamedInterface("holds")`. Test kiến trúc:
+SeatAllocation publishes the `holds` package via `@NamedInterface("holds")`. Architecture test:
 
 ```java
 @Test
@@ -906,24 +906,24 @@ void moduleBoundariesAreRespected() {
 }
 ```
 
-Bài test đó chặn phụ thuộc vào class nội bộ, **không** chứng minh một ghế không bị giữ hai lần. Ngược lại, test PostgreSQL giữ ghế đúng **không** chứng minh Booking đã sử dụng đúng API module. Cần cả hai.
+That test blocks dependencies on internal classes, but **does not** prove a seat cannot be held twice. Conversely, a passing PostgreSQL seat-hold test **does not** prove Booking used the proper module API. You need both.
 
-## 17. Checklist chọn database cho module test
+## 17. Database Selection Checklist for Module Tests
 
-- [ ] Xác định bài test bảo vệ **logic nghiệp vụ**, **persistence**, **giao dịch** hay **tích hợp**.
-- [ ] Phân biệt mock/fake repository với H2 engine và với database production-type.
-- [ ] Không dùng test mock để tuyên bố đã kiểm tra SQL, constraint, isolation hoặc khóa.
-- [ ] Những query/native SQL và migration quan trọng có bài test trên đúng engine production.
-- [ ] `@ApplicationModuleTest` đặt ở đúng package module, chọn bootstrap mode theo mục tiêu.
-- [ ] API module được gọi qua interface công khai; repository và entity của module khác không bị truy cập.
-- [ ] Schema được tạo bằng migration hoặc cơ chế đồng nhất được chọn; không âm thầm dùng schema thử khác production.
-- [ ] Fixture xác định, cleanup/isolation hợp lý khi suite chạy song song.
-- [ ] Test commit/rollback không bị transaction của chính test che mất hành vi sau commit.
-- [ ] JPA test phân biệt entity trong persistence context với dữ liệu đã lưu bền vững.
-- [ ] Invariant có rủi ro cạnh tranh được kiểm tra với các transaction riêng và engine phù hợp.
-- [ ] Event/integration tests bảo vệ sự kiện, retry, idempotency và tác dụng phụ liên module.
-- [ ] `ApplicationModules.verify()` có trong CI để phát hiện chu trình và phụ thuộc vượt ranh giới.
-- [ ] CI có container runtime cần thiết và không lặng lẽ hạ chất lượng kiểm chứng từ PostgreSQL xuống H2.
-- [ ] Những lỗi flakey được phân tích theo schema, dữ liệu, transaction và concurrency thay vì bỏ qua test.
+- [ ] Identify whether the test protects **business logic**, **persistence**, **transactions**, or **integration**.
+- [ ] Distinguish mock/fake repositories from the H2 engine and from production-type databases.
+- [ ] Never use mock tests to claim SQL, constraints, isolation, or locking have been verified.
+- [ ] Critical queries/native SQL and migrations have tests running on the exact production engine.
+- [ ] `@ApplicationModuleTest` is placed in the right module package with a bootstrap mode matching the goal.
+- [ ] Module APIs are invoked through public interfaces; another module's repositories and entities are never accessed.
+- [ ] Schemas are created via migrations or a single chosen consistent mechanism; never silently use a test-only schema differing from production.
+- [ ] Fixtures are deterministic, with proper cleanup/isolation when suites run in parallel.
+- [ ] Commit/rollback tests are not masked by a wrapping test transaction hiding post-commit behavior.
+- [ ] JPA tests distinguish entities in the persistence context from durably persisted data.
+- [ ] Invariants exposed to race conditions are tested across separate transactions on an appropriate engine.
+- [ ] Event/integration tests guard events, retries, idempotency, and cross-module side effects.
+- [ ] `ApplicationModules.verify()` runs in CI to catch cycles and boundary-crossing dependencies.
+- [ ] CI has the required container runtime and does not silently downgrade verification quality from PostgreSQL to H2.
+- [ ] Flaky failures are analyzed across schema, data, transactions, and concurrency rather than disabling tests.
 
-**Ghi nhớ:** `@ApplicationModuleTest` giúp kiểm thử **một năng lực/module**; mock, H2 và Testcontainers quyết định **mức độ hiện thực của lưu trữ** trong bài kiểm thử đó. Dùng test double cho quyết định và phối hợp đơn giản; dùng database thật cho những lời hứa phụ thuộc SQL, transaction, constraint và đồng thời. Khi kết hợp kiểm thử database với `ApplicationModules.verify()`, sự kiện và integration tests trong CI, ta bảo vệ được cả **ranh giới kiến trúc** lẫn **tính đúng đắn của dữ liệu** khi hệ thống thay đổi.
+**Takeaway:** `@ApplicationModuleTest` lets you test **a single capability/module**; mocks, H2, and Testcontainers determine the **level of storage realism** in that test. Use test doubles for decisions and simple orchestration; use real databases for guarantees that depend on SQL, transactions, constraints, and concurrency. By combining database tests with `ApplicationModules.verify()`, event tests, and integration tests in CI, you protect both **architectural boundaries** and **data correctness** as the system evolves.

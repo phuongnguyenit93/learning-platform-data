@@ -1,57 +1,57 @@
-# Neo4jChatMemoryRepository và biểu diễn hội thoại bằng đồ thị
+# Neo4jChatMemoryRepository and Graph-Based Conversation Representation
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, chúng ta dùng `ChatMemory`, `ChatMemoryRepository` và các advisor gắn với `ChatClient` để duy trì ngữ cảnh qua nhiều lượt trò chuyện. Khi ứng dụng cần lưu dữ liệu ở ngoài bộ nhớ JVM, `Neo4jChatMemoryRepository` là một lựa chọn NoSQL dựa trên **property graph**: các cuộc hội thoại và thông điệp được biểu diễn thành **node**, còn quan hệ giữa chúng được biểu diễn thành **relationship**.
+In the **SPRING_AI_MEMORY_ADVISORS** module, we use `ChatMemory`, `ChatMemoryRepository`, and advisors attached to `ChatClient` to maintain context across multiple conversation turns. When an application needs to store data outside JVM memory, `Neo4jChatMemoryRepository` is a NoSQL option based on a **property graph**: conversations and messages are represented as **nodes**, and relationships between them are represented as **relationships**.
 
-Bài này thuộc chương **Lưu trữ NoSQL** và tập trung vào cách dùng Neo4j như một kho thông điệp cho Spring AI. Sau bài học, bạn có thể:
+This lesson is part of the **NoSQL Storage** chapter and focuses on using Neo4j as a message store for Spring AI. After this lesson, you will be able to:
 
-- Giải thích các node `Session`, `Message`, `ToolCall`, `ToolResponse`, `Metadata`, `Media` và liên hệ của chúng với kiểu `Message` trong Java.
-- Kết nối Spring Boot với Neo4j và sử dụng `Neo4jChatMemoryRepository` qua auto-configuration hoặc builder.
-- Lưu, khôi phục, xóa message theo `conversationId` và kiểm tra dữ liệu bằng Cypher.
-- Phân biệt khả năng lưu message của repository với khả năng **quan sát tool loop** của `MessageChatMemoryAdvisor`.
-- Đánh giá việc cắt cửa sổ, độ bền dữ liệu, truy vấn đồ thị, phân quyền, chi phí và cập nhật đồng thời.
-- Hiểu tại sao **Neo4j chat memory không tự động trở thành knowledge graph hoặc vector memory**.
+- Explain `Session`, `Message`, `ToolCall`, `ToolResponse`, `Metadata`, and `Media` nodes and how they relate to Java `Message` types.
+- Connect Spring Boot to Neo4j and use `Neo4jChatMemoryRepository` via auto-configuration or the builder.
+- Save, restore, and delete messages by `conversationId` and inspect data with Cypher.
+- Distinguish the repository's message storage capabilities from `MessageChatMemoryAdvisor`'s ability to **observe the tool loop**.
+- Evaluate window trimming, data durability, graph queries, authorization, cost, and concurrent updates.
+- Understand why **Neo4j chat memory does not automatically become a knowledge graph or vector memory**.
 
-**Giới hạn phiên bản:** Mã thực hành dùng API `ChatMemory` của Spring AI 1.1.x/2.0.x. Từ **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và các repository liên quan được đánh dấu *deprecated*, dự kiến bỏ ở 3.0.0; Spring AI khuyên dùng **Session Memory** cho dự án mới. Tại thời điểm tài liệu Spring AI 2.1.0, Session Memory có repository in-memory và JDBC, còn bộ chuyển đổi session riêng cho Neo4j được lên kế hoạch. Không coi `Neo4jChatMemoryRepository` là `Neo4jSessionRepository`.
+**Version scope:** The hands-on code uses the Spring AI 1.1.x/2.0.x `ChatMemory` API. Starting from **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and the related repositories are marked *deprecated* and scheduled for removal in 3.0.0; Spring AI recommends **Session Memory** for new projects. At the time of the Spring AI 2.1.0 documentation, Session Memory has in-memory and JDBC repositories, while a dedicated session adapter for Neo4j is planned. Do not treat `Neo4jChatMemoryRepository` as `Neo4jSessionRepository`.
 
-## 2. Vì sao hội thoại có thể biểu diễn dưới dạng đồ thị?
+## 2. Why Can Conversations Be Represented as a Graph?
 
-Một cuộc hội thoại không chỉ là một chuỗi văn bản. Mỗi lượt có người gửi, thứ tự, nội dung, metadata và có thể có các bước gọi công cụ. Trong mô hình đồ thị, ta có thể biểu diễn cuộc hội thoại, các message và thành phần phụ của chúng thành những thực thể liên kết được.
+A conversation is not just a sequence of strings. Each turn has a sender, order, content, metadata, and potentially tool-calling steps. In a graph model, we can represent the conversation, messages, and their subcomponents as linked entities.
 
-Ví dụ **mô hình khái niệm** (những mũi tên đến thành phần phụ chỉ biểu thị quan hệ, không phải toàn bộ tên relationship thật của từng phiên bản):
+Example **conceptual model** (arrows to subcomponents only indicate relationships, not the full exact relationship names of every version):
 
 ```mermaid
 flowchart TD
     S["Session: conversationId=lesson-42"] -->|"HAS_MESSAGE"| U["Message #0: USER"]
     S -->|"HAS_MESSAGE"| A["Message #1: ASSISTANT"]
     S -->|"HAS_MESSAGE"| T["Message #2: TOOL"]
-    A -. "liên kết thành phần" .-> TC["ToolCall"]
-    T -. "liên kết thành phần" .-> TR["ToolResponse"]
-    A -. "liên kết thành phần" .-> MD["Metadata"]
-    U -. "liên kết thành phần" .-> ME["Media"]
+    A -. "component link" .-> TC["ToolCall"]
+    T -. "component link" .-> TR["ToolResponse"]
+    A -. "component link" .-> MD["Metadata"]
+    U -. "component link" .-> ME["Media"]
 ```
 
-Trong cách biểu diễn này, `Session` là **nhãn node cho cuộc hội thoại của repository chat memory cũ**. Nó **không đồng nghĩa** với đối tượng `Session` hay `SessionService` của API Session Memory mới. Khi truy vấn một graph đã tồn tại, luôn kiểm tra phiên bản thư viện và các label thực tế.
+In this representation, `Session` is the **node label for a conversation in the legacy chat memory repository**. It is **not synonymous** with the `Session` object or `SessionService` of the new Session Memory API. When querying an existing graph, always verify the library version and actual labels.
 
-| Thành phần graph | Vai trò điển hình | Liên hệ với Spring AI |
+| Graph component | Typical role | Relation to Spring AI |
 | --- | --- | --- |
-| `Session` | Điểm gốc đại diện một `conversationId` | Gom các message thuộc cùng hội thoại. |
-| `Message` | Nội dung và vai trò của một thông điệp | Liên quan `SystemMessage`, `UserMessage`, `AssistantMessage`, `ToolResponseMessage`. |
-| `ToolCall` | Thông tin lời gọi tool từ assistant | Có thể bao gồm tên, ID lời gọi và arguments. |
-| `ToolResponse` | Kết quả công cụ trả lại | Giữ liên hệ dữ liệu giữa yêu cầu gọi và kết quả. |
-| `Metadata` | Dữ liệu bổ sung đi kèm message | Ví dụ nhãn nghiệp vụ hoặc thông tin được framework chuyển đổi. |
-| `Media` | Dữ liệu/tham chiếu đa phương thức | Hữu ích khi message có ảnh, âm thanh hoặc dạng media khác. |
+| `Session` | Root point representing a `conversationId` | Groups messages belonging to the same conversation. |
+| `Message` | Content and role of a message | Corresponds to `SystemMessage`, `UserMessage`, `AssistantMessage`, `ToolResponseMessage`. |
+| `ToolCall` | Tool call details from the assistant | May include name, call ID, and arguments. |
+| `ToolResponse` | Result returned by a tool | Preserves the data link between the call request and its result. |
+| `Metadata` | Supplementary data attached to a message | For example, business labels or framework-converted attributes. |
+| `Media` | Multimodal data/references | Useful when a message includes images, audio, or other media types. |
 
-Các tên trên là **label mặc định có thể cấu hình** của `Neo4jChatMemoryRepository`. Repository hỗ trợ cấu trúc dành cho tool calls, tool responses, metadata và media; **không nên giả định** mọi loại giá trị Java hoặc mọi khối media đều được khôi phục nguyên vẹn trên tất cả các bản phát hành. Với dữ liệu thực tế, hãy làm phép thử ghi rồi đọc lại.
+The names above are the **configurable default labels** of `Neo4jChatMemoryRepository`. The repository supports structures for tool calls, tool responses, metadata, and media; **do not assume** every Java value type or every media block is restored intact across all releases. For real data, perform a write-then-read test.
 
-### Đồ thị khác danh sách message ở điểm nào?
+### How does a graph differ from a message list?
 
-Ở tầng API, `ChatMemoryRepository.findByConversationId(id)` vẫn trả về `List<Message>`. Neo4j chỉ là cách **lưu trữ bên dưới**; ứng dụng không phải tự chuyển node thành `Message` mỗi lần gọi advisor. Tài liệu Spring AI nêu rằng `Neo4jChatMemoryRepository` trả message theo **message index tăng dần**, tức thứ tự cũ đến mới.
+At the API layer, `ChatMemoryRepository.findByConversationId(id)` still returns `List<Message>`. Neo4j is only the **underlying storage**; the application does not manually convert nodes into `Message` instances on every advisor call. Spring AI documentation states that `Neo4jChatMemoryRepository` returns messages in **ascending message index**, i.e., oldest-to-newest order.
 
-Điểm mạnh của graph là có thể quan sát hoặc mở rộng quan hệ trong một cơ sở dữ liệu vốn hỗ trợ truy vấn đồ thị. Tuy nhiên, **repository tích hợp sẵn không tự trích xuất entity, sở thích, quan hệ giữa người dùng và chủ đề**, cũng không tự tạo embedding. Nếu muốn knowledge graph hoặc semantic recall, cần có thêm pipeline xử lý và schema tương ứng.
+The strength of a graph is being able to inspect or extend relationships in a database natively supporting graph queries. However, **the built-in repository does not automatically extract entities, preferences, or user-topic relationships**, nor does it generate embeddings. If you want a knowledge graph or semantic recall, you need an additional processing pipeline and corresponding schema.
 
-## 3. Từ `ChatClient` đến dữ liệu Neo4j
+## 3. From `ChatClient` to Neo4j Data
 
 ```mermaid
 flowchart LR
@@ -65,27 +65,27 @@ flowchart LR
     A --> O["HTTP response"]
 ```
 
-Ba tầng có trách nhiệm khác nhau:
+Three layers have distinct responsibilities:
 
-1. **`MessageChatMemoryAdvisor`** đọc lịch sử trước lời gọi model, thêm lịch sử vào prompt và ghi các message nó quan sát được sau khi có phản hồi.
-2. **`ChatMemory`** quản lý danh sách dùng làm ngữ cảnh. `MessageWindowChatMemory` giữ tối đa `maxMessages` theo quy tắc của nó, bảo toàn `SystemMessage` và cắt theo ranh giới lượt ở các phiên bản hỗ trợ.
-3. **`ChatMemoryRepository`** lưu snapshot được giao. `Neo4jChatMemoryRepository` ánh xạ dữ liệu này vào Neo4j và đọc trở lại theo `conversationId`.
+1. **`MessageChatMemoryAdvisor`** reads history before the model call, adds history to the prompt, and writes the messages it observes after receiving the response.
+2. **`ChatMemory`** manages the list used as context. `MessageWindowChatMemory` keeps up to `maxMessages` per its rules, preserving `SystemMessage` and trimming at turn boundaries in supported versions.
+3. **`ChatMemoryRepository`** persists the given snapshot. `Neo4jChatMemoryRepository` maps this data into Neo4j and reads it back by `conversationId`.
 
-Đường đi của một lượt:
+Flow of a turn:
 
 ```text
-request(conversationId="lesson-42", user="Tôi đang học gì?")
-   -> advisor lấy lịch sử trong repository
-   -> ChatMemory tạo ngữ cảnh tương ứng
-   -> ChatClient gửi prompt cho model
-   -> advisor ghi các message thuộc lượt mà nó quan sát
-   -> repository lưu dữ liệu vào Neo4j
-   -> request sau truy xuất lại theo cùng conversationId
+request(conversationId="lesson-42", user="What am I learning?")
+   -> advisor fetches history from repository
+   -> ChatMemory builds corresponding context
+   -> ChatClient sends prompt to model
+   -> advisor writes the messages of the turn it observes
+   -> repository saves data to Neo4j
+   -> subsequent request retrieves again by the same conversationId
 ```
 
-Đừng nhầm **lịch sử đã được lưu trong graph** với **mọi sự kiện từng xảy ra trong ứng dụng**. Khi `MessageWindowChatMemory` cắt bớt các lượt, repository nhận snapshot đã bị cắt. Nếu cần lưu toàn bộ lịch sử phục vụ audit hoặc phục hồi, hãy dùng kho event/chat history riêng hoặc mô hình Session Memory phù hợp.
+Do not confuse **history stored in the graph** with **every event that ever occurred in the application**. When `MessageWindowChatMemory` trims turns, the repository receives the trimmed snapshot. If you need full history for auditing or recovery, use a dedicated event/chat history store or an appropriate Session Memory model.
 
-### Những thao tác cốt lõi của repository
+### Core repository operations
 
 ```java
 List<Message> history = repository.findByConversationId(conversationId);
@@ -95,22 +95,22 @@ repository.saveAll(conversationId, updatedMessages);
 repository.deleteByConversationId(conversationId);
 ```
 
-`saveAll(id, messages)` ghi **toàn bộ trạng thái danh sách** cho cuộc hội thoại, không phải thao tác append từng message. Nếu đang có `[U1, A1]` nhưng bạn gọi `saveAll(id, [U2])`, danh sách cũ có thể bị thay bằng `[U2]`. Thông thường nên đi qua `chatMemory.add(id, message)` để sử dụng chính sách cửa sổ. Việc cập nhật đồng thời cùng một ID vẫn phải được điều phối riêng.
+`saveAll(id, messages)` writes the **entire list state** for the conversation, not an incremental append per message. If `[U1, A1]` is currently stored and you call `saveAll(id, [U2])`, the old list may be replaced by `[U2]`. Normally, go through `chatMemory.add(id, message)` to apply the window policy. Concurrent updates to the same ID still require separate coordination.
 
-## 4. Thiết lập Spring Boot và kết nối Neo4j
+## 4. Setting Up Spring Boot and Connecting to Neo4j
 
-Giả sử có dự án Spring Boot với Java 17+ và phiên bản Spring AI tương thích, đã quản lý version bằng `spring-ai-bom`. Để lưu chat memory vào graph, thêm starter:
+Assume a Spring Boot project with Java 17+ and a compatible Spring AI version managed via `spring-ai-bom`. To store chat memory in a graph, add the starter:
 
 ```groovy
 dependencies {
     implementation 'org.springframework.ai:spring-ai-starter-model-chat-memory-repository-neo4j'
 
-    // Chỉ cần khi muốn gọi LLM qua ChatClient trong cùng ứng dụng:
+    // Only needed when calling an LLM via ChatClient in the same application:
     implementation 'org.springframework.ai:spring-ai-starter-model-openai'
 }
 ```
 
-Nếu dùng Maven:
+If using Maven:
 
 ```xml
 <dependency>
@@ -119,9 +119,9 @@ Nếu dùng Maven:
 </dependency>
 ```
 
-Các dependency trên giả định project **đã** khai báo BOM và Spring Boot starter tương thích; không nên tự trộn Spring AI 1.x, 2.0.x, 2.1.x vào cùng một classpath. Để thực hiện bài thử repository trực tiếp, bạn không cần mô hình AI hay API key. Chỉ phần `ChatClient` mới cần starter/provider và cấu hình truy cập model.
+The dependencies above assume the project **already** declares a compatible BOM and Spring Boot starter; do not mix Spring AI 1.x, 2.0.x, and 2.1.x on the same classpath. To run direct repository tests, you do not need an AI model or API key. Only `ChatClient` requires a model starter/provider and model access configuration.
 
-Trong `application.yml`:
+In `application.yml`:
 
 ```yaml
 spring:
@@ -136,13 +136,13 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ```
 
-`spring.neo4j.*` là cấu hình Neo4j driver do Spring Boot quản lý. Đặt `NEO4J_PASSWORD` và (nếu dùng provider trong ví dụ) `OPENAI_API_KEY` trong biến môi trường/secret manager. Không ghi mật khẩu thực vào repository Git, file YAML dùng chung hay log. Khi chỉ chạy bài thử `ChatMemoryRepository`, có thể bỏ hẳn starter OpenAI và phần `spring.ai.openai`.
+`spring.neo4j.*` is the Neo4j driver configuration managed by Spring Boot. Set `NEO4J_PASSWORD` and (if using the provider in the example) `OPENAI_API_KEY` via environment variables or a secret manager. Never write real passwords into Git repositories, shared YAML files, or logs. When running only `ChatMemoryRepository` tests, you can omit the OpenAI starter and the `spring.ai.openai` section.
 
-Starter Neo4j Chat Memory cung cấp **auto-configuration** cho `Neo4jChatMemoryRepository`. Khi nó được cấu hình đúng và kết nối Neo4j hoạt động, Spring AI có thể dùng repository này thay in-memory repository mặc định. Tránh khai báo thêm một `ChatMemoryRepository` khác nếu không có chủ đích lựa chọn cụ thể.
+The Neo4j Chat Memory starter provides **auto-configuration** for `Neo4jChatMemoryRepository`. When properly configured and the Neo4j connection works, Spring AI can use this repository instead of the default in-memory repository. Avoid declaring another `ChatMemoryRepository` unless you intentionally manage selection.
 
-### Khai báo `ChatMemory` và advisor
+### Declaring `ChatMemory` and the advisor
 
-Tạo `MemoryConfiguration.java` dưới package được Spring Boot quét:
+Create `MemoryConfiguration.java` under a package scanned by Spring Boot:
 
 ```java
 package com.example.ai;
@@ -169,7 +169,7 @@ public class MemoryConfiguration {
     @Bean
     ChatClient chatClient(ChatClient.Builder builder, ChatMemory chatMemory) {
         return builder
-                .defaultSystem("Bạn hỗ trợ học Java và Spring AI.")
+                .defaultSystem("You help with learning Java and Spring AI.")
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(chatMemory).build())
                 .build();
@@ -177,9 +177,9 @@ public class MemoryConfiguration {
 }
 ```
 
-Bean `ChatMemoryRepository` được inject từ auto-configuration của starter. Bean `ChatMemory` do ứng dụng tạo chỉ quyết định chính sách `maxMessages(12)`. Đây là **số message**, không phải token, số lượt hay số node toàn database. Khi memory bị cắt, dữ liệu trong graph của repository cũng có thể bị thay thế theo snapshot mới.
+The `ChatMemoryRepository` bean is injected from the starter's auto-configuration. The `ChatMemory` bean created by the application only configures the `maxMessages(12)` policy. This is a **message count**, not tokens, turns, or total database nodes. When memory is trimmed, repository graph data can also be replaced according to the new snapshot.
 
-Ở một API xử lý từng request, luôn truyền ID cụ thể:
+In an API handling individual requests, always pass a specific ID:
 
 ```java
 String response = chatClient.prompt()
@@ -190,11 +190,11 @@ String response = chatClient.prompt()
         .content();
 ```
 
-Trong các bản Spring AI mới của API này, `ChatMemory.CONVERSATION_ID` là tham số **bắt buộc** đối với memory advisor; không có ID mặc định dùng chung. Ở server, phải kiểm tra người dùng hiện tại có quyền đối với `conversationId` đó.
+In newer Spring AI releases of this API, `ChatMemory.CONVERSATION_ID` is a **required** parameter for the memory advisor; there is no shared default ID. On the server, verify that the current user is authorized for that `conversationId`.
 
-### Tạo repository thủ công khi không dùng auto-configuration
+### Creating the repository manually without auto-configuration
 
-Nếu đã có bean Neo4j `Driver` và cần tự quản lý việc tạo repository:
+If you already have a Neo4j `Driver` bean and need to manage repository creation yourself:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -206,22 +206,22 @@ ChatMemoryRepository repository = Neo4jChatMemoryRepository.builder()
         .build();
 ```
 
-Chỉ dùng cách này như **phương án thay thế** cấu hình tự động, không đồng thời tạo hai repository giống nhau. Trong một ứng dụng chạy thực, nên quản lý `Driver` bằng bean dùng chung để tận dụng connection pool và vòng đời kết nối.
+Use this only as an **alternative** to auto-configuration, not alongside creating two identical repositories. In a production application, manage `Driver` as a shared bean to leverage connection pooling and lifecycle management.
 
-## 5. Các label mặc định và cách cấu hình
+## 5. Default Labels and Configuration
 
-Neo4j không dùng bảng như cơ sở dữ liệu quan hệ. Nó gắn label cho node và lưu thuộc tính dưới dạng các cặp key–value. Spring AI cho phép thay tên label mà `Neo4jChatMemoryRepository` sử dụng:
+Neo4j does not use tables like relational databases. It attaches labels to nodes and stores properties as key–value pairs. Spring AI allows overriding the label names used by `Neo4jChatMemoryRepository`:
 
-| Thuộc tính cấu hình | Label mặc định | Mục đích |
+| Configuration property | Default label | Purpose |
 | --- | --- | --- |
-| `spring.ai.chat.memory.repository.neo4j.session-label` | `Session` | Node cuộc hội thoại. |
-| `spring.ai.chat.memory.repository.neo4j.message-label` | `Message` | Node thông điệp. |
-| `spring.ai.chat.memory.repository.neo4j.tool-call-label` | `ToolCall` | Node lời gọi công cụ. |
-| `spring.ai.chat.memory.repository.neo4j.tool-response-label` | `ToolResponse` | Node kết quả công cụ. |
-| `spring.ai.chat.memory.repository.neo4j.metadata-label` | `Metadata` | Node metadata. |
-| `spring.ai.chat.memory.repository.neo4j.media-label` | `Media` | Node media. |
+| `spring.ai.chat.memory.repository.neo4j.session-label` | `Session` | Conversation node. |
+| `spring.ai.chat.memory.repository.neo4j.message-label` | `Message` | Message node. |
+| `spring.ai.chat.memory.repository.neo4j.tool-call-label` | `ToolCall` | Tool call node. |
+| `spring.ai.chat.memory.repository.neo4j.tool-response-label` | `ToolResponse` | Tool result node. |
+| `spring.ai.chat.memory.repository.neo4j.metadata-label` | `Metadata` | Metadata node. |
+| `spring.ai.chat.memory.repository.neo4j.media-label` | `Media` | Media node. |
 
-Ví dụ muốn phân biệt label của ứng dụng khi dùng chung database:
+For example, to distinguish application labels in a shared database:
 
 ```yaml
 spring:
@@ -238,13 +238,13 @@ spring:
             media-label: AiMedia
 ```
 
-Tên label phải là **Neo4j identifier hợp lệ**: bắt đầu bằng chữ hoặc dấu gạch dưới; các ký tự tiếp theo chỉ gồm chữ, số hoặc dấu gạch dưới. Giá trị không hợp lệ khiến ứng dụng gặp `IllegalArgumentException` lúc khởi động.
+Label names must be **valid Neo4j identifiers**: starting with a letter or underscore, followed only by letters, digits, or underscores. Invalid values trigger an `IllegalArgumentException` at startup.
 
-**Đổi label trên hệ thống đã có dữ liệu không phải một thay đổi vô hại.** Các truy vấn và index có thể trỏ đến label khác, khiến lịch sử cũ không đọc được bằng cấu hình mới. Trước khi đổi label cần kế hoạch migration và thử nghiệm đọc lại. Repository tự bảo đảm tạo các index cho `conversationId` và **message index**; nó không cần chạy SQL schema nhưng vẫn cần quyền kết nối/cấp quyền Neo4j thích hợp.
+**Changing labels on a system with existing data is not a harmless change.** Queries and indexes may point to different labels, making old history unreadable under the new configuration. Plan a migration and test reading back before renaming labels. The repository automatically ensures indexes for `conversationId` and the **message index**; it does not run SQL schemas, but still requires appropriate Neo4j connection and privilege grants.
 
-## 6. Thực hành ghi, đọc và xóa message trực tiếp
+## 6. Hands-on Direct Message Write, Read, and Delete
 
-Đây là phép thử repository không gọi LLM. Có thể dùng nó trong test tích hợp hoặc một service thử nghiệm. Dùng ID sinh ngẫu nhiên để tránh ghi đè cuộc hội thoại của người dùng thật:
+This is a repository check without calling an LLM. It can be used in an integration test or a test service. Use a randomly generated ID to avoid overwriting real user conversations:
 
 ```java
 package com.example.ai;
@@ -271,8 +271,8 @@ public class Neo4jMemoryProbe {
 
         try {
             repository.saveAll(id, List.of(
-                    new UserMessage("Mình đang học Spring AI."),
-                    new AssistantMessage("Mình sẽ nhớ ngữ cảnh bài học.")
+                    new UserMessage("I am learning Spring AI."),
+                    new AssistantMessage("I will remember the lesson context.")
             ));
 
             List<Message> restored = repository.findByConversationId(id);
@@ -280,7 +280,7 @@ public class Neo4jMemoryProbe {
                     || restored.get(0).getMessageType() != MessageType.USER
                     || restored.get(1).getMessageType() != MessageType.ASSISTANT) {
                 throw new IllegalStateException(
-                        "Không khôi phục đúng số lượng hoặc vai trò message");
+                        "Did not restore expected message count or roles");
             }
 
             System.out.println("ID: " + id);
@@ -290,25 +290,25 @@ public class Neo4jMemoryProbe {
             }
         }
         finally {
-            // Dọn đúng dữ liệu thử nghiệm do chính ví dụ tạo.
+            // Clean up only the test data created by this example.
             repository.deleteByConversationId(id);
         }
     }
 }
 ```
 
-Khi chạy, gọi `verifyRoundTrip()` bằng một bài test hoặc bean thử nghiệm có inject `ChatMemoryRepository`. Mọi thao tác đều đi qua **cùng Neo4j driver/database**. Kỳ vọng là nhận lại đúng hai message theo thứ tự `USER` rồi `ASSISTANT`. Đây mới là kiểm chứng cơ bản; với message có metadata, media hoặc tool calls, phải kiểm tra cả cấu trúc phụ.
+When running, invoke `verifyRoundTrip()` from a test or test bean with an injected `ChatMemoryRepository`. All operations go through the **same Neo4j driver/database**. You should get back the two messages in order: `USER`, then `ASSISTANT`. This is only a baseline check; for messages with metadata, media, or tool calls, also verify those subcomponents.
 
-Để thử **khôi phục sau restart**, làm thành hai bước **riêng**:
+To test **recovery across restarts**, split this into two **separate** steps:
 
-1. Dùng một ID thử nghiệm cố định do bạn kiểm soát. Ghi message vào Neo4j rồi dừng ứng dụng **mà không xóa ID**.
-2. Khởi động lại ứng dụng, dùng cùng cấu hình Neo4j và `findByConversationId(id)`. Dữ liệu cần còn nếu database vẫn tồn tại và không có chính sách xóa/đổi schema. Kết thúc bài thử, gọi `deleteByConversationId(id)` để dọn đúng ID của mình.
+1. Use a fixed test ID under your control. Write messages to Neo4j and stop the application **without deleting the ID**.
+2. Restart the application using the same Neo4j configuration and call `findByConversationId(id)`. Data should persist if the database remains intact and no deletion/schema change occurred. At the end of the test, call `deleteByConversationId(id)` to clean up your test ID.
 
-Đừng dùng đoạn `finally` ở ví dụ đầu cho bài thử restart, vì nó cố ý xóa dữ liệu ngay khi phép thử kết thúc. Cũng đừng thử bằng một `InMemoryChatMemoryRepository` hoặc một database Neo4j tạm đã bị xóa volume khi container khởi động lại.
+Do not use the `finally` block from the first example in a restart test, because it intentionally deletes the data as soon as the probe finishes. Also avoid testing with an `InMemoryChatMemoryRepository` or an ephemeral Neo4j container whose volume is wiped on restart.
 
-## 7. Quan sát graph bằng Cypher
+## 7. Inspecting the Graph with Cypher
 
-Neo4j Browser hoặc một giao diện Cypher có thể giúp xác nhận rằng hội thoại đã trở thành các node liên kết. Sau khi ghi một cuộc hội thoại **thử nghiệm**, cung cấp giá trị cho tham số `conversationId` và chạy truy vấn chỉ đọc sau với **label mặc định**:
+Neo4j Browser or a Cypher console helps confirm that the conversation became linked nodes. After writing a **test** conversation, supply the `conversationId` parameter and run the following read-only query using the **default labels**:
 
 ```cypher
 MATCH (s:Session {id: $conversationId})-[:HAS_MESSAGE]->(m:Message)
@@ -317,7 +317,7 @@ RETURN s.id AS conversationId,
 LIMIT 20;
 ```
 
-Để xem những node được liên kết với message:
+To inspect nodes linked to each message:
 
 ```cypher
 MATCH (s:Session {id: $conversationId})-[:HAS_MESSAGE]->(m:Message)
@@ -329,47 +329,47 @@ RETURN properties(m) AS messageProperties,
 LIMIT 50;
 ```
 
-Truy vấn thứ hai giúp khám phá quan hệ thực tế của phiên bản đang chạy. Nó có thể trả nhiều dòng cho cùng message vì một message có nhiều thành phần. Các label phụ hoặc tên thuộc tính có thể khác theo phiên bản và cấu hình.
+The second query helps explore the actual relationships of the running version. It may return multiple rows for the same message because one message can have multiple subcomponents. Sub-labels or property names may vary by version and configuration.
 
-**Lưu ý về thứ tự:** `LIMIT` không quy định thứ tự kết quả Cypher. Tài liệu Spring AI bảo đảm `Neo4jChatMemoryRepository` trả message theo message index tăng dần ở API `findByConversationId`; nếu viết Cypher riêng để xuất transcript, cần xem **tên thuộc tính index thật** trong graph và `ORDER BY` tường minh. Không dùng thứ tự node do UI hiển thị như thứ tự cuộc trò chuyện.
+**Note on ordering:** `LIMIT` does not define Cypher result ordering. Spring AI documentation guarantees `Neo4jChatMemoryRepository` returns messages in ascending message index order via `findByConversationId`; if writing custom Cypher to export transcripts, inspect the **actual index property name** in the graph and specify an explicit `ORDER BY`. Do not rely on UI node display order as conversation order.
 
-Nếu bạn đã đổi `session-label` hay `message-label`, phải thay `Session` và `Message` trong Cypher bằng label mới. Không đưa chuỗi `conversationId` người dùng gửi vào Cypher bằng cách nối string; hãy dùng **tham số** và kiểm tra quyền truy cập phía ứng dụng.
+If you changed `session-label` or `message-label`, replace `Session` and `Message` in Cypher with the new labels. Never concatenate user-supplied `conversationId` strings into Cypher; always use **parameters** and enforce authorization checks on the application side.
 
-### Quan sát gì sau khi ghi dữ liệu?
+### What should you observe after writing data?
 
-- Có một node cuộc hội thoại tương ứng ID thử nghiệm.
-- Các node thông điệp được gắn với cuộc hội thoại qua `HAS_MESSAGE`.
-- Dữ liệu text/role và chỉ số thứ tự tồn tại ở các thuộc tính của message theo schema thực tế.
-- Các thành phần phụ như metadata, media, tool calls xuất hiện khi message đầu vào có dữ liệu phù hợp và backend hỗ trợ lưu.
-- Sau `deleteByConversationId(id)`, việc truy vấn lại ID thử nghiệm không còn trả lịch sử đó.
+- There is one conversation node matching the test ID.
+- Message nodes are attached to the conversation via `HAS_MESSAGE`.
+- Text/role data and ordering index exist in message properties according to the actual schema.
+- Subcomponents such as metadata, media, and tool calls appear when input messages contain relevant data and the backend supports storing them.
+- After `deleteByConversationId(id)`, querying the test ID again no longer returns that history.
 
-Không sửa hoặc xóa thủ công các node nội bộ của repository bằng Cypher trong lúc `ChatMemory` đang sử dụng chúng. Muốn xóa một conversation, dùng API repository/ứng dụng đã kiểm tra quyền, tránh làm hỏng quan hệ hoặc để lại node mồ côi.
+Do not manually edit or delete internal repository nodes via Cypher while `ChatMemory` is actively using them. To delete a conversation, use the repository/application API with authorization checks to avoid corrupting relationships or leaving orphan nodes.
 
-## 8. Tool calls: backend có hỗ trợ vẫn cần advisor nhìn thấy chúng
+## 8. Tool Calls: Backend Support Still Requires Advisor Visibility
 
-Một `AssistantMessage` có thể yêu cầu gọi công cụ, còn kết quả của công cụ nằm trong `ToolResponseMessage`. Tài liệu Spring AI 2.0 xác định Neo4j, Redis và InMemory là các repository tích hợp sẵn có thể lưu **đầy đủ các loại message phục vụ tool calling**, khác với một số repository JDBC/Cassandra/MongoDB của API chat memory cũ.
+An `AssistantMessage` can request a tool call, while the tool's result resides in a `ToolResponseMessage`. Spring AI 2.0 documentation specifies Neo4j, Redis, and InMemory as built-in repositories capable of storing **all message types for tool calling**, unlike some JDBC/Cassandra/MongoDB repositories in the legacy chat memory API.
 
-Tuy nhiên, điều đó **không có nghĩa** mọi cuộc hội thoại qua `ChatClient` sẽ tự có đầy đủ node tool. Mặc định trong Spring AI 2.0, `MessageChatMemoryAdvisor` chạy **ngoài** vòng `ToolCallingAdvisor`: nó chỉ thấy `UserMessage` và `AssistantMessage` cuối cùng của lượt. Các lời gọi và kết quả tool trung gian không đi vào repository.
+However, that **does not mean** every conversation through `ChatClient` automatically contains full tool nodes. By default in Spring AI 2.0, `MessageChatMemoryAdvisor` runs **outside** the `ToolCallingAdvisor` loop: it only sees the `UserMessage` and the final `AssistantMessage` of the turn. Intermediate tool calls and tool responses do not enter the repository.
 
 ```mermaid
 flowchart TD
-    U["USER hỏi tình trạng đơn hàng"] --> MA["Memory advisor mặc định"]
+    U["USER asks order status"] --> MA["Default memory advisor"]
     MA --> TL["ToolCallingAdvisor loop"]
-    TL --> TC["ASSISTANT gọi getOrder"]
-    TC --> TR["TOOL trả kết quả"]
-    TR --> TA["ASSISTANT trả lời cuối"]
+    TL --> TC["ASSISTANT calls getOrder"]
+    TC --> TR["TOOL returns result"]
+    TR --> TA["ASSISTANT final answer"]
     TA --> MA
-    MA --> NR["Neo4j: lưu USER + ASSISTANT cuối"]
+    MA --> NR["Neo4j: saves USER + final ASSISTANT"]
 ```
 
-Trong **Spring AI 2.0.x**, nếu thật sự cần lưu chuỗi tool đầy đủ, có thể đặt memory advisor vào bên trong vòng tool bằng thứ tự lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER`:
+In **Spring AI 2.0.x**, if you truly need to persist the full tool chain, place the memory advisor inside the tool loop with an order higher than `ToolCallingAdvisor.DEFAULT_ORDER`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.client.advisor.api.BaseAdvisor;
 
-// Spring AI 2.0.x; có ChatModel và ChatMemory đã cấu hình.
+// Spring AI 2.0.x; ChatModel and ChatMemory configured.
 var advisor = MessageChatMemoryAdvisor.builder(chatMemory)
         .order(BaseAdvisor.HIGHEST_PRECEDENCE + 400)
         .build();
@@ -379,97 +379,97 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-Nếu dùng `ToolCallingAdvisor` do `ChatClient` tự đăng ký, Spring AI 2.0 xử lý việc tắt lịch sử nội bộ để tránh ghi trùng khi memory advisor nằm trong vòng tool. Nếu tự dựng tool advisor, cần xem `disableInternalConversationHistory()`. Với Spring AI 1.x, vòng tool diễn ra ở tầng model nên advisor không thể quan sát trung gian theo cách này.
+If using the `ToolCallingAdvisor` auto-registered by `ChatClient`, Spring AI 2.0 handles disabling internal history to avoid duplicate writes when the memory advisor sits inside the tool loop. If building a custom tool advisor, check `disableInternalConversationHistory()`. In Spring AI 1.x, the tool loop runs at the model layer, so advisors cannot observe intermediate steps this way.
 
-Sau khi cấu hình, kiểm chứng bằng cách đọc lại `findByConversationId(id)` và so sánh tool call ID, tên công cụ, arguments/result và thứ tự. Việc một backend **hỗ trợ** tool messages chỉ nói về khả năng serializer của nó; lưu được trong ứng dụng thực còn phụ thuộc luồng advisor, model và phiên bản.
+After configuring, verify by reading back `findByConversationId(id)` and comparing tool call IDs, tool names, arguments/results, and ordering. Backend **support** for tool messages only describes serializer capability; actual persistence in a live application also depends on advisor flow, model, and version.
 
-## 9. Neo4j Chat Memory khác Neo4j Vector Store như thế nào?
+## 9. How Does Neo4j Chat Memory Differ from Neo4j Vector Store?
 
-Đây là hai vai trò khác nhau dù cùng dùng Neo4j:
+These serve two different roles even when both use Neo4j:
 
-| Khía cạnh | `Neo4jChatMemoryRepository` | `Neo4jVectorStore` |
+| Aspect | `Neo4jChatMemoryRepository` | `Neo4jVectorStore` |
 | --- | --- | --- |
-| Dữ liệu chính | Danh sách các `Message` theo `conversationId` | `Document` hoặc chunk kèm embedding. |
-| Mục tiêu truy xuất | Lấy lịch sử có thứ tự để dựng prompt hội thoại | Tìm các đoạn gần nhau trong không gian vector theo nội dung/ngữ nghĩa. |
-| Bộ API | `ChatMemoryRepository`, `ChatMemory`, memory advisor | `VectorStore` và các advisor truy xuất tương ứng. |
-| Thứ tự trò chuyện | Quan trọng; repository đọc theo message index | Kết quả thường xếp theo độ tương đồng, không phải thứ tự hội thoại. |
-| Yêu cầu mô hình embedding | Không cần để lưu message thông thường | Cần embedding model và index vector cấu hình phù hợp. |
-| Khả năng tái dựng tool transcript | Có thể lưu cấu trúc tool message ở API cũ khi advisor quan sát được | Không bảo đảm tái dựng tuần tự một lượt gọi công cụ. |
+| Primary data | List of `Message` items by `conversationId` | `Document` or chunks with embeddings. |
+| Retrieval goal | Fetch ordered history to build the conversation prompt | Find passages close in vector space by content/semantics. |
+| API suite | `ChatMemoryRepository`, `ChatMemory`, memory advisors | `VectorStore` and corresponding retrieval advisors. |
+| Conversation order | Crucial; repository reads by message index | Results are typically ranked by similarity, not conversation order. |
+| Embedding model requirement | Not required to store regular messages | Requires an embedding model and properly configured vector index. |
+| Tool transcript reconstruction | Can store tool message structure in the legacy API when observed by the advisor | Does not guarantee sequential reconstruction of a tool-calling turn. |
 
-**`Neo4jChatMemoryRepository` không tự tạo vector embeddings, không tự tìm “các lần nói chuyện tương tự” và không tự dựng knowledge graph từ văn bản.** Muốn bộ nhớ ngữ nghĩa dài hạn, có thể kết hợp `VectorStoreChatMemoryAdvisor` và một `Neo4jVectorStore` hoặc vector store khác. Mỗi nguồn cần ràng buộc tenant, hạn chế dữ liệu trả về và chính sách retention riêng.
+**`Neo4jChatMemoryRepository` does not automatically generate vector embeddings, find "similar past chats," or construct a knowledge graph from text.** For long-term semantic memory, combine `VectorStoreChatMemoryAdvisor` with a `Neo4jVectorStore` or another vector store. Each source needs its own tenant constraints, returned-data limits, and retention policies.
 
-Ví dụ: cửa sổ `MessageWindowChatMemory.maxMessages(12)` giữ các lượt gần đây. Một vector store tìm các đoạn mô tả sở thích học tập liên quan từ lịch sử xa. Trước khi đưa các đoạn đó vào prompt, ứng dụng giới hạn số kết quả và token. Vector retrieval có thể bỏ sót hoặc tìm nhầm, nên các thông tin nghiệp vụ như quyền truy cập, thanh toán hoặc trạng thái đơn hàng phải được lấy từ hệ thống nguồn đáng tin cậy.
+For example, a `MessageWindowChatMemory.maxMessages(12)` window retains recent turns. A vector store finds passages describing learning preferences from distant history. Before inserting those passages into the prompt, the application bounds the result count and token budget. Vector retrieval can miss items or match false positives, so authoritative business facts such as permissions, payments, or order status must come from trusted systems of record.
 
-## 10. Nhiều bản sao, chi phí và tính nhất quán
+## 10. Multiple Replicas, Cost, and Consistency
 
-Khác với `InMemoryChatMemoryRepository`, Neo4j là dịch vụ bên ngoài. Nếu hai bản sao Spring Boot cùng kết nối **đúng một database Neo4j** và cùng schema, dữ liệu cuộc hội thoại có thể được đọc bởi cả hai bản sao ngay cả khi một pod khởi động lại. Điều này không bảo đảm tự động thứ tự hợp lệ khi hai request cùng ghi vào một conversation.
+Unlike `InMemoryChatMemoryRepository`, Neo4j is an external service. If two Spring Boot replicas connect to the **exact same Neo4j database** and schema, conversation data can be read by both replicas even if one pod restarts. This does not automatically guarantee valid ordering when two requests write to the same conversation concurrently.
 
 ```mermaid
 flowchart TD
-    U["Người dùng / conversationId"] --> LB["Load balancer"]
+    U["User / conversationId"] --> LB["Load balancer"]
     LB --> A["Pod A: ChatMemory"]
     LB --> B["Pod B: ChatMemory"]
-    A --> D[("Neo4j database dùng chung")]
+    A --> D[("Shared Neo4j database")]
     B --> D
 ```
 
-**Nguy cơ cập nhật cạnh tranh:** `MessageWindowChatMemory.add` có thể thực hiện chuỗi đọc lịch sử → nối thêm → cắt cửa sổ → `repository.saveAll`. Hai request song song với cùng ID có thể cùng đọc snapshot cũ và ghi đè nhau. Việc từng thao tác Neo4j là transaction không tự làm cho **toàn bộ chuỗi đọc–sửa–ghi ở tầng ứng dụng** trở thành thao tác nguyên tử.
+**Concurrent update risk:** `MessageWindowChatMemory.add` may perform a read-history → append → trim-window → `repository.saveAll` sequence. Two parallel requests with the same ID can read the same stale snapshot and overwrite each other. The fact that each Neo4j operation is transactional does not automatically make the **entire application-level read-modify-write sequence** atomic.
 
-Giải pháp tùy quy mô: tuần tự hóa lượt theo `conversationId`, dùng queue phân vùng, khóa phối hợp giữa các instance hoặc cơ chế version/transaction thích hợp. Không dựa vào khóa JVM cục bộ nếu ứng dụng có nhiều pod. Đồng thời cần xử lý timeout/retry để tránh ghi trùng lượt.
+Solutions depend on scale: serialize turns by `conversationId`, use partitioned queues, distributed locks across instances, or appropriate versioning/transaction mechanisms. Do not rely on local JVM locks when running multiple pods. Also handle timeouts/retries carefully to avoid writing duplicate turns.
 
-Các chi phí cần theo dõi:
+Costs to monitor:
 
-- **Kết nối và I/O:** Neo4j phát sinh network round-trip, độ trễ và tài nguyên database; pool `Driver` nên được dùng chung và cấu hình phù hợp.
-- **Kích thước graph:** Số conversation, message, metadata/tool/media node và các index đều tốn dung lượng. `maxMessages` giới hạn số message theo conversation nhưng không giới hạn số conversation hay độ lớn từng message.
-- **Token LLM:** Neo4j lưu bền không làm giảm token tự động; mỗi lượt advisor có thể gửi lại lịch sử và dữ liệu truy xuất. Theo dõi `promptTokens` và chi phí provider.
-- **Backup, retention và migration:** Cần sao lưu/khôi phục Neo4j, quy trình nâng cấp schema/index, chính sách xóa theo yêu cầu và kiểm chứng phục hồi.
+- **Connections and I/O:** Neo4j incurs network round-trips, latency, and database resources; the `Driver` pool should be shared and tuned appropriately.
+- **Graph size:** Conversations, messages, metadata/tool/media nodes, and indexes all consume storage. `maxMessages` limits messages per conversation, not the number of conversations or individual message sizes.
+- **LLM tokens:** Durable Neo4j storage does not automatically reduce tokens; each advisor turn can re-send history and retrieved context. Monitor `promptTokens` and provider billing.
+- **Backups, retention, and migrations:** Plan Neo4j backup/restore, schema/index upgrades, on-demand deletion policies, and restore verification.
 
-## 11. Quyền riêng tư và an toàn dữ liệu
+## 11. Privacy and Data Safety
 
-Hội thoại có thể chứa tên người dùng, dữ liệu khách hàng, code nội bộ hoặc kết quả công cụ nhạy cảm. Khi lưu thành node graph, nguy cơ còn đến từ việc một truy vấn Cypher lấy được quan hệ giữa nhiều conversation. Repository chỉ phân nhóm theo `conversationId`; **ID không phải cơ chế phân quyền**.
+Conversations can contain usernames, customer data, internal code, or sensitive tool results. When stored as graph nodes, risks also arise if a Cypher query traverses relationships across multiple conversations. The repository only groups by `conversationId`; **an ID is not an authorization mechanism**.
 
-Thực hành cần có:
+Required practices:
 
-1. Tạo hoặc xác nhận `conversationId` phía server, kiểm tra chủ sở hữu và tenant trên **mọi** thao tác đọc/ghi/xóa.
-2. Cấu hình tài khoản Neo4j theo **quyền tối thiểu**, tách môi trường thử nghiệm và production, dùng TLS khi kết nối qua mạng không đáng tin cậy.
-3. Không ghi API key, mật khẩu, token đăng nhập hay dữ liệu không cần thiết vào message, metadata hoặc kết quả tool.
-4. Thiết kế chính sách xóa, thời hạn lưu và sao lưu. Việc `chatMemory.clear(id)` chỉ tác động kho đang dùng; không tự xóa bản sao trong log, backup hay vector store.
-5. Nếu xây knowledge graph hoặc truy vấn mở rộng trên cùng database, luôn ràng buộc kết quả với tenant/ACL. Truy vấn theo graph path không được vượt khỏi phạm vi quyền của người gọi.
-6. Hạn chế log transcript thô; theo dõi số lượng message, độ trễ, lỗi, chi phí và token ở mức tổng hợp, tránh vô tình lưu dữ liệu nhạy cảm vào telemetry.
+1. Generate or validate `conversationId` server-side, checking ownership and tenant on **every** read, write, and delete operation.
+2. Configure Neo4j accounts with **least privilege**, separate staging and production environments, and use TLS over untrusted networks.
+3. Never write API keys, passwords, login tokens, or unnecessary sensitive data into messages, metadata, or tool results.
+4. Design deletion, retention, and backup policies. Calling `chatMemory.clear(id)` affects only the active store; it does not automatically purge copies in logs, backups, or vector stores.
+5. If building a knowledge graph or extended queries in the same database, always constrain results by tenant/ACL. Graph path traversals must never exceed the caller's permission scope.
+6. Avoid logging raw transcripts; monitor message counts, latency, errors, costs, and tokens in aggregate to prevent accidentally leaking sensitive data into telemetry.
 
-## 12. Các lỗi thường gặp
+## 12. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Troubleshooting |
 | --- | --- | --- |
-| Không inject được `Neo4jChatMemoryRepository` | Thiếu starter hoặc auto-configuration bị loại trừ | Kiểm tra dependency, Spring AI BOM/Boot tương thích và startup logs. |
-| Kết nối Neo4j thất bại | Sai URI/credentials, network, TLS hoặc database chưa sẵn sàng | Xác thực biến môi trường, kết nối Bolt, quyền của tài khoản. |
-| Query Cypher trả 0 dù ứng dụng đã ghi | Dùng sai ID, database, label hoặc bị memory cắt/xóa | Kiểm tra `findByConversationId(id)`, config label và index; dùng ID thử nghiệm có quyền. |
-| Lỗi cú pháp Cypher liên quan dynamic label | Neo4j server không hỗ trợ cú pháp mà phiên bản Spring AI đang sử dụng | Kiểm tra ma trận tương thích Neo4j server/driver/Spring AI; nâng phiên bản phù hợp hoặc điều chỉnh stack. |
-| Không thấy tool node sau khi chat dùng tool | Advisor mặc định chạy ngoài tool loop | Kiểm tra thứ tự advisor và API tool loop; thử round-trip trực tiếp ở repository. |
-| Tool/metadata/media mất một số trường | Serializer không hỗ trợ kiểu giá trị thực tế hoặc chênh phiên bản | Test round-trip từng trường, làm sạch/chuẩn hóa metadata phù hợp. |
-| Chatbot quên lịch sử lâu trước đó | `MessageWindowChatMemory` đã cắt dữ liệu | Tăng cửa sổ hợp lý hoặc lưu event history riêng, kết hợp tóm tắt/vector recall. |
-| Hai request cùng ID làm mất một lượt | Tranh chấp đọc–sửa–ghi snapshot | Tuần tự hóa theo conversation hoặc dùng cơ chế concurrency dùng chung. |
-| Đổi tên label rồi không thấy hội thoại cũ | Truy vấn không còn tìm label dữ liệu cũ | Lập kế hoạch migration; không tự ý đổi label ở production. |
-| Sau chuyển sang Session Memory không thấy chat cũ | Repository chat memory và session repository có schema khác | Thiết kế import/migration dữ liệu riêng; không giả định tự chuyển. |
+| Cannot inject `Neo4jChatMemoryRepository` | Missing starter or auto-configuration excluded | Verify dependencies, Spring AI BOM/Boot compatibility, and startup logs. |
+| Neo4j connection failure | Wrong URI/credentials, network, TLS, or database not ready | Verify environment variables, Bolt connectivity, and account permissions. |
+| Cypher query returns 0 despite app writes | Wrong ID, database, or label, or trimmed/deleted by memory | Check `findByConversationId(id)`, label config, and indexes; use a valid test ID. |
+| Cypher syntax error related to dynamic labels | Neo4j server does not support the syntax used by the Spring AI version | Check the Neo4j server/driver/Spring AI compatibility matrix; upgrade or align stack versions. |
+| Missing tool nodes after tool-using chat | Default advisor runs outside the tool loop | Check advisor order and tool loop API; test direct round-trip against the repository. |
+| Some tool/metadata/media fields lost | Serializer does not support the concrete value types or version mismatch | Round-trip test each field; sanitize/normalize metadata appropriately. |
+| Chatbot forgets older history | `MessageWindowChatMemory` evicted older data | Increase window reasonably or persist separate event history combined with summaries/vector recall. |
+| Two requests for the same ID drop a turn | Read-modify-write race on snapshot | Serialize by conversation or use shared concurrency coordination. |
+| Old conversations disappear after renaming labels | Queries no longer match old data labels | Plan data migration; never rename labels ad hoc in production. |
+| Old chats missing after switching to Session Memory | Chat memory repository and session repository use different schemas | Design a dedicated import/migration process; do not assume automatic conversion. |
 
-## 13. Bài tập thực hành và câu hỏi kiểm tra
+## 13. Hands-On Exercises and Check Questions
 
-**Bài tập 1 — Round-trip:** Dùng `Neo4jMemoryProbe` từ mục 6. Ghi hai message rồi đọc lại; xác minh số lượng, `MessageType`, text và thứ tự. Mở Neo4j Browser để xem node theo ID; dọn dữ liệu bằng repository API sau khi hoàn tất.
+**Exercise 1 — Round-trip:** Use `Neo4jMemoryProbe` from Section 6. Write two messages and read them back; verify count, `MessageType`, text, and order. Open Neo4j Browser to inspect nodes by ID; clean up data using the repository API afterward.
 
-**Bài tập 2 — Cửa sổ:** Tạo `MessageWindowChatMemory.maxMessages(4)`, thêm ba cặp user/assistant liên tiếp với cùng ID, đọc lại bằng `chatMemory.get(id)`. So sánh các lượt còn trong memory và các node `Message` sau khi cửa sổ cắt; giải thích vì sao kho Neo4j vẫn có thể không giữ lịch sử đầy đủ.
+**Exercise 2 — Window:** Create `MessageWindowChatMemory.maxMessages(4)`, add three consecutive user/assistant pairs with the same ID, and read back with `chatMemory.get(id)`. Compare the turns remaining in memory with `Message` nodes after window trimming; explain why the Neo4j store still may not hold full history.
 
-**Bài tập 3 — Nhiều instance:** Chạy hai bản Spring Boot cùng kết nối Neo4j. Gửi một message đến A rồi dùng B đọc lại với cùng ID. Khởi động lại A và xác nhận B vẫn đọc được; sau đó gửi hai request đồng thời cùng ID để xem ứng dụng cần xử lý thứ tự ra sao.
+**Exercise 3 — Multiple instances:** Run two Spring Boot instances connected to Neo4j. Send a message to A, then read from B using the same ID. Restart A and confirm B can still read it; then send two concurrent requests with the same ID to observe how the application must coordinate ordering.
 
-**Bài tập 4 — Tool loop:** Ở Spring AI 2.0.x, so sánh memory advisor mặc định (ngoài vòng tool) với cấu hình inside-loop. Kiểm tra tool-call ID/result trong repository và graph; không chỉ dựa vào số node.
+**Exercise 4 — Tool loop:** In Spring AI 2.0.x, compare the default memory advisor (outside the tool loop) with an inside-loop configuration. Inspect tool-call IDs/results in both the repository and the graph; do not rely solely on node counts.
 
-**Bài tập 5 — Lưu trữ ngữ nghĩa:** Tạo một câu hỏi cần thông tin ở lượt chat rất cũ. Phân biệt việc lấy **message theo thứ tự** từ `Neo4jChatMemoryRepository` với việc dùng một vector store tìm **đoạn liên quan**. Đề xuất giới hạn kết quả/token và bộ lọc quyền truy cập.
+**Exercise 5 — Semantic storage:** Create a query requiring information from a much older chat turn. Distinguish retrieving **ordered messages** from `Neo4jChatMemoryRepository` from using a vector store to find **relevant passages**. Propose result/token limits and authorization filters.
 
-Một triển khai đạt yêu cầu khi bạn có bằng chứng đọc lại được message đúng role/thứ tự, truy vấn graph đúng `conversationId`, không lẫn dữ liệu giữa người dùng, sống qua restart với database bền vững, kiểm soát cạnh tranh ghi và biết rõ khi nào tool transcript không được ghi.
+An implementation passes when you have evidence of reading back messages with accurate roles and order, querying the graph by the right `conversationId`, preventing cross-user data leaks, surviving restarts with a durable database, controlling concurrent writes, and knowing when tool transcripts are not recorded.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `Neo4jChatMemoryRepository`, starter, builder, label, index, `ChatMemory`, phiên bản API và Session Memory.
-- [Spring AI — Tool Calling: Memory and the Tool Loop](https://docs.spring.io/spring-ai/reference/api/tools.html#_memory_and_the_tool_loop): vị trí advisor, tool messages và backend hỗ trợ.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): kiến trúc `SessionService`, `SessionRepository` và các repository session hiện có.
-- [Spring AI — Neo4j Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html): cấu hình Neo4j driver và hệ thống vector memory riêng biệt.
-- [Neo4j — Cypher Manual](https://neo4j.com/docs/cypher-manual/current/): cú pháp `MATCH`, tham số, label, `ORDER BY` và kiểm tra graph.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `Neo4jChatMemoryRepository`, starter, builder, labels, indexes, `ChatMemory`, API versions, and Session Memory.
+- [Spring AI — Tool Calling: Memory and the Tool Loop](https://docs.spring.io/spring-ai/reference/api/tools.html#_memory_and_the_tool_loop): advisor placement, tool messages, and supported backends.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): `SessionService`, `SessionRepository` architecture, and available session repositories.
+- [Spring AI — Neo4j Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html): Neo4j driver configuration and separate vector memory system.
+- [Neo4j — Cypher Manual](https://neo4j.com/docs/cypher-manual/current/): `MATCH`, parameters, labels, `ORDER BY`, and graph inspection.

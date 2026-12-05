@@ -1,38 +1,38 @@
-# Kiểm chứng kiến trúc module khác gì với chạy kiểm thử hành vi?
+# How Is Module Architecture Verification Different from Running Behavioral Tests?
 
-Một ứng dụng Spring Boot có thể **chạy đúng tính năng hôm nay** nhưng đang hình thành các phụ thuộc khiến việc sửa đổi ngày mai trở nên khó khăn. Ngược lại, một ứng dụng tuân thủ rất tốt ranh giới module vẫn có thể tính sai tiền, bỏ sót sự kiện hoặc lưu dữ liệu không nhất quán. Vì vậy, với Spring Modulith, **kiểm chứng kiến trúc module** và **kiểm thử hành vi** trả lời hai câu hỏi khác nhau và cần được thực hiện cùng nhau.
+A Spring Boot application can **work properly for today's features** while accumulating dependencies that make tomorrow's changes difficult. Conversely, an application that strictly respects module boundaries can still miscalculate totals, drop events, or persist inconsistent data. Therefore, with Spring Modulith, **module architecture verification** and **behavioral testing** answer two different questions and need to be performed together.
 
-Đây là bài thuộc chương **Nhập môn** của **SPRING_MODULITH_VERIFICATION_TESTING**. Phạm vi học tập là kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, rồi kết hợp các phép kiểm tra thành quality gate trong CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Introduction** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The learning scope covers verifying architectural boundaries with `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, event testing, database testing, and integration testing, and then combining these checks into a CI quality gate to prevent invalid dependencies and regressions.
 
-## 1. Hai câu hỏi, hai loại bằng chứng
+## 1. Two Questions, Two Kinds of Evidence
 
-Hãy xét hệ thống bán hàng có ba module: `orders` (đơn hàng), `inventory` (tồn kho) và `payments` (thanh toán).
+Consider an e-commerce system with three modules: `orders`, `inventory`, and `payments`.
 
-- **Kiểm chứng kiến trúc:** “`orders` có đang truy cập repository nội bộ của `inventory` không? Có phụ thuộc vòng không? Module có tuân thủ các quy tắc phụ thuộc đã khai báo không?”
-- **Kiểm thử hành vi:** “Đặt hàng 120.000 đồng có tạo đúng đơn hàng không? Sự kiện đặt hàng có được phát đúng nội dung không? Khi thiếu hàng, hệ thống có giữ nguyên dữ liệu và trả lỗi đúng không?”
+- **Architectural verification:** "Is `orders` accessing an internal repository of `inventory`? Are there cyclic dependencies? Do modules adhere to their declared dependency rules?"
+- **Behavioral testing:** "Does placing a 120,000 VND order create the right order? Is the order-placed event emitted with the right payload? When stock is insufficient, does the system preserve data integrity and return the expected error?"
 
-| Tiêu chí | Kiểm chứng kiến trúc module | Kiểm thử hành vi |
+| Criterion | Module architecture verification | Behavioral testing |
 |---|---|---|
-| Đối tượng quan sát | Cấu trúc module, quan hệ phụ thuộc, API công khai/nội bộ | Đầu vào, đầu ra, trạng thái, sự kiện và tác dụng phụ khi thực thi |
-| Câu hỏi chính | “Có được phép phụ thuộc như thế này không?” | “Với tình huống này, chương trình có làm đúng không?” |
-| Ví dụ công cụ | `ApplicationModules.of(...).verify()` | JUnit, AssertJ, `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, kiểm thử DB |
-| Dấu hiệu thất bại | Module gọi vào package nội bộ hoặc tạo phụ thuộc vòng | Tính sai số tiền, phát thiếu sự kiện, transaction không đáp ứng yêu cầu |
-| Cần chạy nghiệp vụ thực tế? | Không cần thực hiện luồng đặt hàng để kiểm tra ranh giới | Có, ở mức unit, module hoặc tích hợp phù hợp |
-| Điểm mạnh | Ngăn kiến trúc bị bào mòn dù chức năng hiện tại vẫn chạy | Phát hiện sai quy tắc nghiệp vụ và hồi quy có thể quan sát được |
-| Giới hạn | Không kết luận logic, dữ liệu hoặc tích hợp runtime đúng | Không tự khẳng định cấu trúc phụ thuộc tuân thủ thiết kế |
+| Subject observed | Module structure, dependency relationships, public/internal APIs | Inputs, outputs, state, events, and runtime side effects |
+| Primary question | "Is this dependency allowed?" | "In this scenario, does the program behave correctly?" |
+| Example tools | `ApplicationModules.of(...).verify()` | JUnit, AssertJ, `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, DB tests |
+| Failure symptoms | A module calls an internal package or introduces a cyclic dependency | Wrong amount calculation, missing events, transactions failing requirements |
+| Must execute business flows? | No need to run the ordering flow to check boundaries | Yes, at an appropriate unit, module, or integration level |
+| Strengths | Prevents architecture erosion even when current features still work | Detects broken business rules and observable regressions |
+| Limitations | Cannot conclude that logic, data, or runtime integration is correct | Cannot prove that dependency structure complies with the design |
 
-**Mấu chốt:** có những lỗi làm code **vẫn compile, vẫn trả kết quả đúng**, nhưng kiến trúc đã sai; cũng có những lỗi **không vi phạm một ranh giới module nào**, nhưng gây kết quả nghiệp vụ sai.
+**Key takeaway:** some defects let the code **still compile and still return the right result**, yet the architecture is already broken; other defects **violate zero module boundaries**, yet produce wrong business outcomes.
 
-## 2. Vì sao chức năng chạy đúng vẫn có thể sai kiến trúc?
+## 2. Why Can Working Features Still Have Broken Architecture?
 
-Giả sử quy ước thiết kế của ứng dụng như sau:
+Suppose the application's design conventions are as follows:
 
-- `orders` sở hữu vòng đời đơn hàng.
-- `inventory` sở hữu dữ liệu tồn kho và logic đặt giữ hàng.
-- `payments` sở hữu giao dịch thanh toán.
-- Module khác chỉ sử dụng **giao diện công khai** đã chủ đích cung cấp, hoặc trao đổi qua hợp đồng sự kiện được công khai.
+- `orders` owns the order lifecycle.
+- `inventory` owns stock data and stock reservation logic.
+- `payments` owns payment transactions.
+- Other modules may only use **public interfaces** intentionally exposed, or communicate via published event contracts.
 
-Mã nguồn có thể được bố trí theo cấu trúc:
+The source code may be laid out as follows:
 
 ```text
 com.acme.shop
@@ -52,9 +52,9 @@ com.acme.shop
         └── PaymentRepository.java
 ```
 
-Theo cách nhận diện module mặc định của Spring Modulith, các package `orders`, `inventory` và `payments` là các application module; các type thuộc package gốc của mỗi module là phần giao diện công khai theo quy ước, còn package con như `inventory.internal` là phần triển khai nội bộ. Cấu hình nhận diện module thực tế có thể được tùy chỉnh.
+Under Spring Modulith's default module detection, the `orders`, `inventory`, and `payments` packages are application modules; types in each module's root package form the conventional public interface, whereas subpackages like `inventory.internal` represent internal implementation. Actual module detection settings can be customized.
 
-Một lập trình viên muốn kiểm tra nhanh tồn kho nên thêm phụ thuộc trực tiếp:
+A developer who wants to check stock quickly adds a direct dependency:
 
 ```java
 package com.acme.shop.orders;
@@ -71,19 +71,19 @@ class OrderAvailabilityService {
         this.stockRepository = stockRepository;
     }
 
-    // Phần xử lý đơn hàng sử dụng trực tiếp repository của inventory.
+    // Order processing directly uses inventory's repository.
 }
 ```
 
-Giả sử `StockRepository` là một type `public`. Java có thể cho phép code trên biên dịch; logic kiểm tra kho thậm chí có thể cho kết quả đúng trong các bài test. Tuy nhiên, `orders` đã gắn mình vào chi tiết lưu trữ của `inventory`. Khi nhóm kho đổi thiết kế repository hoặc cơ sở dữ liệu, nhóm đơn hàng có thể bị buộc phải sửa theo.
+Suppose `StockRepository` is a `public` type. Java allows the code above to compile; the stock-checking logic may even return the right results in tests. However, `orders` has coupled itself to `inventory`'s persistence details. When the inventory team changes its repository or database design, the orders team may be forced to change as well.
 
-**Đây là lỗi kiến trúc:** module sử dụng phần nội bộ của module khác. Kiểm thử hành vi của chức năng kiểm tra tồn kho không nhất thiết phát hiện điều đó.
+**This is an architectural violation:** a module is using an internal part of another module. Behavioral tests for the stock-check feature will not necessarily catch it.
 
-Một cách thiết kế rõ ràng hơn là định nghĩa hợp đồng hẹp, chẳng hạn `InventoryApi` trong package gốc của `inventory`, rồi để `orders` gọi API này nếu nghiệp vụ đòi hỏi trả lời đồng bộ. Nếu cần xử lý tách rời theo thời gian, các module có thể phối hợp qua sự kiện nghiệp vụ. Lựa chọn đồng bộ hay sự kiện phải dựa trên yêu cầu nhất quán và trải nghiệm người dùng.
+A cleaner design is to define a narrow contract, such as `InventoryApi` in `inventory`'s root package, and let `orders` call that API if the business flow requires a synchronous answer. If temporally decoupled processing is needed, modules can collaborate through domain events. Choosing synchronous calls or events must be driven by consistency requirements and user experience.
 
-## 3. ApplicationModules.verify(): kiểm tra luật phụ thuộc
+## 3. ApplicationModules.verify(): Enforcing Dependency Rules
 
-Spring Modulith xây dựng mô hình các application module và cung cấp phép xác minh ranh giới kiến trúc. Bài test nền tảng có thể viết như sau:
+Spring Modulith builds a model of the application modules and provides architectural boundary verification. A baseline test can be written as follows:
 
 ```java
 package com.acme.shop;
@@ -100,15 +100,15 @@ class ModuleArchitectureTests {
 }
 ```
 
-Bài test này cần JUnit và phần Spring Modulith cung cấp `ApplicationModules` trên test classpath. `ShopApplication` là lớp khởi động Spring Boot tại package gốc `com.acme.shop`.
+This test requires JUnit and the Spring Modulith library providing `ApplicationModules` on the test classpath. `ShopApplication` is the Spring Boot main class in the root package `com.acme.shop`.
 
-`verify()` kiểm tra các quan hệ phụ thuộc trong mô hình module theo những quy tắc mà Spring Modulith hỗ trợ. Những ví dụ thường gặp là:
+`verify()` checks dependency relationships in the module model against the rules supported by Spring Modulith. Common examples include:
 
-1. **Phụ thuộc vòng:** `orders -> inventory -> orders` khiến chiều phụ thuộc không còn rõ ràng.
-2. **Truy cập phần nội bộ:** `orders` tham chiếu trực tiếp `inventory.internal.StockRepository`.
-3. **Không tuân thủ danh sách phụ thuộc:** module dùng một module khác ngoài tập cho phép trong cấu hình `@ApplicationModule`.
+1. **Cyclic dependencies:** `orders -> inventory -> orders` makes dependency direction ambiguous.
+2. **Internal access:** `orders` directly references `inventory.internal.StockRepository`.
+3. **Violating allowed dependencies:** a module uses another module outside the allowed set configured in `@ApplicationModule`.
 
-Có thể khai báo phạm vi phụ thuộc được phép trong `package-info.java` của module. Ví dụ module `orders` chỉ được phụ thuộc vào `inventory`:
+You can declare the allowed dependency scope in a module's `package-info.java`. For example, the `orders` module is only allowed to depend on `inventory`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -117,24 +117,24 @@ Có thể khai báo phạm vi phụ thuộc được phép trong `package-info.j
 package com.acme.shop.orders;
 ```
 
-Khai báo trên xác định **module đích được phép phụ thuộc**, nhưng không hợp thức hóa việc dùng mọi type nội bộ của `inventory`. Hợp đồng công khai và danh sách module được phép là hai điều kiện cần phân biệt. Khi cần công bố một phần package con, Spring Modulith có cơ chế named interface để thể hiện giao diện được mở có chủ đích.
+This declaration specifies **which target modules may be depended upon**, but it does not legitimize using internal types of `inventory`. Public contract and allowed-module list are two distinct checks. When you need to expose part of a subpackage, Spring Modulith offers the named interface mechanism to express an intentionally opened interface.
 
-Phép kiểm chứng này chạy như một bài test JVM để phân tích cấu trúc và khai báo module. Nó **không cần gọi luồng đặt hàng, thực hiện thanh toán hay truy vấn dữ liệu nghiệp vụ** để đưa ra kết luận về phụ thuộc giữa các module.
+This verification runs as a JVM test analyzing module structure and declarations. It **does not need to invoke the ordering flow, execute payments, or query business data** to draw conclusions about inter-module dependencies.
 
-**Không nên kỳ vọng `verify()` phát hiện mọi lỗi thiết kế.** Nó không tự đánh giá tính đúng đắn của thuật toán, tình trạng dữ liệu production, cấu hình bảo mật, độ tin cậy của kết nối ngoài hoặc mọi kiểu liên kết động qua reflection. Kết quả phụ thuộc vào cách ứng dụng được mô hình hóa thành module và các quy tắc được cấu hình.
+**Do not expect `verify()` to catch every design flaw.** It does not evaluate algorithm correctness, production data health, security configurations, external connection reliability, or every form of dynamic reflection wiring. Results depend on how the application is modeled into modules and which rules are configured.
 
-## 4. Kiểm thử hành vi: kết quả và tác dụng phụ có đúng không?
+## 4. Behavioral Testing: Are Results and Side Effects Correct?
 
-Kiểm thử hành vi bắt đầu từ một **hợp đồng có thể quan sát**, thay vì từ cấu trúc package. Với việc tạo đơn hàng, ta có thể quy định:
+Behavioral testing starts from an **observable contract** rather than from package structure. For placing an order, we can specify:
 
-- Tổng tiền phải lớn hơn 0.
-- Với đầu vào hợp lệ, trả mã đơn hàng.
-- Phát một sự kiện `OrderPlaced` chứa đúng mã đơn và tổng tiền.
-- Với đầu vào không hợp lệ, không tạo đơn hoặc phát sự kiện.
+- Total amount must be greater than 0.
+- For valid input, return an order ID.
+- Publish one `OrderPlaced` event containing the right order ID and total.
+- For invalid input, neither create an order nor publish an event.
 
-Dưới đây là một ví dụ tối giản, chỉ tập trung vào validation và sự kiện. Nó **chưa chứa phần lưu database**, vì phần lưu trữ cần được kiểm tra riêng nếu là yêu cầu của ứng dụng.
+Below is a minimal example focused solely on validation and events. It **does not yet include database persistence**, as persistence must be tested separately if required by the application.
 
-**Hợp đồng sự kiện trong API công khai của module `orders`:**
+**Event contract in the public API of the `orders` module:**
 
 ```java
 package com.acme.shop.orders;
@@ -145,7 +145,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, BigDecimal total) {}
 ```
 
-**Use case nhận đơn hàng:**
+**Order placement use case:**
 
 ```java
 package com.acme.shop.orders;
@@ -176,7 +176,7 @@ public class OrderService {
 }
 ```
 
-Một bài kiểm thử hành vi có thể chạy trong phạm vi module nhờ `@ApplicationModuleTest`:
+A behavioral test can run within module scope using `@ApplicationModuleTest`:
 
 ```java
 package com.acme.shop.orders;
@@ -215,60 +215,60 @@ class OrdersModuleTests {
 }
 ```
 
-Trong ví dụ trên:
+In the example above:
 
-- Bài test đầu kiểm tra **kết quả và hợp đồng sự kiện**: hành vi gọi dịch vụ có phát một `OrderPlaced` phù hợp hay không.
-- Bài test thứ hai kiểm tra **quy tắc nghiệp vụ**: tổng tiền bằng 0 phải bị từ chối.
-- Không bài test nào tự khẳng định `orders` chỉ phụ thuộc vào API hợp lệ của `inventory`. Để kết luận điều đó, cần kiểm chứng kiến trúc.
+- The first test checks the **result and event contract**: whether invoking the service publishes a matching `OrderPlaced` event.
+- The second test checks a **business rule**: a zero total must be rejected.
+- Neither test asserts that `orders` only depends on valid APIs of `inventory`. Concluding that requires architectural verification.
 
-`PublishedEvents` hỗ trợ quan sát các sự kiện được phát trong quá trình thực thi test. **Sự kiện đã phát không đồng nghĩa consumer xử lý thành công**. Nếu listener bất đồng bộ hoặc dùng transaction riêng, phải kiểm tra kết quả của consumer bằng phép kiểm thử phù hợp.
+`PublishedEvents` helps observe events published during test execution. **A published event does not mean consumers succeeded in processing it**. If a listener is asynchronous or runs in a separate transaction, consumer outcomes must be verified with appropriate tests.
 
-## 5. Một hệ thống có thể “xanh” ở lớp này và “đỏ” ở lớp kia
+## 5. A System Can Be "Green" in One Layer and "Red" in the Other
 
-Xét hai phép kiểm tra:
+Consider two checks:
 
-- `A`: kiểm chứng kiến trúc bằng `ApplicationModules.verify()`.
-- `B`: kiểm thử hành vi, từ unit test đến module/integration test phù hợp với hợp đồng.
+- `A`: architectural verification via `ApplicationModules.verify()`.
+- `B`: behavioral testing, from unit tests to module/integration tests matching the contract.
 
-| Kiến trúc A | Hành vi B | Diễn giải | Hành động |
+| Architecture A | Behavior B | Interpretation | Action |
 |---|---|---|---|
-| Đạt | Đạt | Ranh giới được kiểm tra hợp lệ và các tình huống hành vi đã kiểm thử đúng | Duy trì hai lớp kiểm tra khi phát triển |
-| **Không đạt** | Đạt | Chức năng có thể đang chạy đúng nhưng mã xuyên ranh giới hoặc phụ thuộc vòng | Sửa phụ thuộc, giữ nguyên hợp đồng nghiệp vụ và chạy lại cả hai |
-| Đạt | **Không đạt** | Cấu trúc module ổn nhưng quy tắc, sự kiện, transaction hoặc dữ liệu sai | Sửa logic/tích hợp, bổ sung ca kiểm thử hồi quy |
-| **Không đạt** | **Không đạt** | Cả thiết kế lẫn hành vi đều có vấn đề | Phân loại lỗi, sửa nguyên nhân tương ứng rồi chạy lại toàn bộ gate |
+| Pass | Pass | Verified boundaries are valid and tested behavioral scenarios behave properly | Maintain both test layers as development continues |
+| **Fail** | Pass | Features may currently work, but code crosses boundaries or forms cycles | Fix dependencies, preserve the business contract, and re-run both |
+| Pass | **Fail** | Module structure is sound, but rules, events, transactions, or data are wrong | Fix logic/integration and add regression test cases |
+| **Fail** | **Fail** | Both design and behavior have defects | Triage failures, fix root causes, and re-run the entire gate |
 
-Bốn trạng thái này cho thấy **không thể lấy kết quả của một loại test để suy diễn kết quả loại còn lại**.
+These four states demonstrate that **you cannot infer the result of one test type from the result of the other**.
 
-### Ví dụ A: kiến trúc đỏ, chức năng xanh
+### Example A: Red Architecture, Green Behavior
 
-`orders` sử dụng `inventory.internal.StockRepository`; giá trị tồn kho vẫn được tính chính xác. Module behavior test có thể xanh vì đầu ra đúng, trong khi architecture test đỏ do vượt ranh giới.
+`orders` uses `inventory.internal.StockRepository`; stock values are still computed accurately. Module behavior tests may pass because outputs are right, while architecture tests fail due to boundary violations.
 
-### Ví dụ B: kiến trúc xanh, chức năng đỏ
+### Example B: Green Architecture, Red Behavior
 
-`OrderService.place(...)` hoàn toàn không gọi nội bộ module khác, nhưng bị sửa điều kiện thành `total.signum() < 0`. Khi đó tổng tiền bằng 0 được chấp nhận. Kiến trúc vẫn hợp lệ, còn test `rejectsNonPositiveTotal` thất bại.
+`OrderService.place(...)` does not touch internals of any other module, yet its condition was changed to `total.signum() < 0`. A zero total is now accepted. Architecture remains valid, while `rejectsNonPositiveTotal` fails.
 
-### Ví dụ C: hai lớp xanh, tích hợp vẫn thiếu bằng chứng
+### Example C: Both Layers Green, Integration Still Lacks Evidence
 
-Test kiến trúc xác nhận ranh giới đúng; test module kiểm tra `OrderPlaced` đã phát. Tuy nhiên listener của `inventory` có thể xử lý trùng sự kiện và trừ tồn kho hai lần, hoặc commit của transaction không diễn ra như mong muốn. Cần thêm **kiểm thử tích hợp về dữ liệu, transaction và xử lý sự kiện**. “Xanh” chỉ có nghĩa là các yêu cầu đã được thể hiện bằng phép kiểm thử phù hợp hiện đang đạt.
+Architecture tests confirm valid boundaries; module tests verify `OrderPlaced` was published. However, `inventory`'s listener might process duplicate events and deduct stock twice, or transaction commits might not behave as intended. You still need **integration tests covering data, transactions, and event handling**. "Green" only means the requirements captured by current tests are passing.
 
-## 6. @ApplicationModuleTest khác unit test và @SpringBootTest ra sao?
+## 6. How Does @ApplicationModuleTest Differ from Unit Tests and @SpringBootTest?
 
-`@ApplicationModuleTest` của Spring Modulith được thiết kế để khởi tạo ngữ cảnh Spring tập trung vào một application module. Mục đích là kiểm thử bean, cấu hình và hành vi phối hợp trong phạm vi có chủ đích, giảm sự phụ thuộc vào toàn bộ ứng dụng.
+Spring Modulith's `@ApplicationModuleTest` is designed to bootstrap a Spring context focused on a single application module. Its purpose is to test beans, configuration, and collaborative behavior within an intentional scope, reducing reliance on the full application.
 
-| Cách kiểm thử | Phạm vi điển hình | Thích hợp khi |
+| Testing approach | Typical scope | Suitable when |
 |---|---|---|
-| Unit test thuần Java/JUnit | Một class hoặc một hàm, fake/mock các collaborator | Logic tính toán hoặc validation độc lập với Spring |
-| `@ApplicationModuleTest` | Một module và các dependency được chọn bằng chế độ bootstrap | Use case, bean, sự kiện và hợp đồng trong module |
-| `@SpringBootTest` | Ngữ cảnh ứng dụng Spring Boot theo cấu hình test | Kiểm tra phối hợp rộng hơn giữa nhiều phần, adapter hoặc luồng tích hợp |
-| Test API/E2E | Đi qua HTTP, message broker, database hoặc hệ thống ngoài theo cấu hình | Chứng minh hành vi nhìn từ bên sử dụng và các ràng buộc triển khai quan trọng |
+| Plain Java/JUnit unit test | One class or function, faking/mocking collaborators | Calculation or validation logic independent of Spring |
+| `@ApplicationModuleTest` | One module and dependencies selected by bootstrap mode | Use cases, beans, events, and contracts within a module |
+| `@SpringBootTest` | Full Spring Boot application context per test configuration | Verifying broader coordination across multiple parts, adapters, or integration flows |
+| API/E2E test | Goes through HTTP, message broker, database, or external systems per config | Proving behavior from the consumer's viewpoint and critical deployment constraints |
 
-Các chế độ bootstrap của `@ApplicationModuleTest` thường dùng:
+Commonly used bootstrap modes of `@ApplicationModuleTest`:
 
-- `STANDALONE` (mặc định): tập trung vào module được chọn.
-- `DIRECT_DEPENDENCIES`: bao gồm cả các module mà module đang kiểm thử phụ thuộc trực tiếp.
-- `ALL_DEPENDENCIES`: bao gồm cả các module nằm trong chuỗi phụ thuộc bắc cầu.
+- `STANDALONE` (default): focuses on the selected module.
+- `DIRECT_DEPENDENCIES`: also includes modules that the module under test directly depends on.
+- `ALL_DEPENDENCIES`: also includes modules in the transitive dependency chain.
 
-Ví dụ khai báo khi test thật sự cần module phụ thuộc trực tiếp:
+Example declaration when a test genuinely needs direct dependency modules:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -276,17 +276,17 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrdersWithDirectDependenciesTests {
-    // Thêm các bài test tích hợp trực tiếp khi có hợp đồng cần kiểm tra.
+    // Add direct integration tests when there is a contract to verify.
 }
 ```
 
-Không nên mặc định tăng phạm vi bootstrap chỉ để “làm cho mọi bean được nạp”. Nếu module kiểm thử không thể khởi chạy do phụ thuộc vào một triển khai nội bộ của module khác, đó có thể là tín hiệu kiến trúc cần được xem xét.
+Do not expand the bootstrap scope by default just to "get all beans loaded." If the module under test fails to start because it depends on an internal implementation of another module, that may be an architectural signal worth investigating.
 
-**Chú ý:** chọn đúng phạm vi test không đồng nghĩa mọi bean hạ tầng đã sẵn sàng. Nếu code cần database, transaction manager hoặc hệ thống ngoài, test vẫn phải có cấu hình và tài nguyên tương ứng. Ngoài ra, sự khác biệt giữa unit test và integration test đến từ những thành phần thực sự được chạy, không chỉ từ tên annotation.
+**Note:** picking the right test scope does not guarantee every infrastructure bean is ready. If the code requires a database, transaction manager, or external system, the test still needs matching configuration and resources. Moreover, the distinction between unit tests and integration tests comes from what components actually execute, not just from the annotation name.
 
-## 7. Kiểm thử sự kiện: tách “đã phát” khỏi “đã xử lý”
+## 7. Event Testing: Separating "Published" from "Processed"
 
-Giao tiếp bằng sự kiện giúp các module ít phải biết chi tiết triển khai của nhau, nhưng tạo ra thêm những hợp đồng cần quan sát.
+Event-based communication reduces how much modules know about each other's implementation details, yet introduces additional contracts that must be observed.
 
 ```mermaid
 sequenceDiagram
@@ -304,178 +304,178 @@ sequenceDiagram
     DB-->>Inventory: result
 ```
 
-Có ít nhất ba câu hỏi kiểm thử khác nhau:
+There are at least three distinct test questions:
 
-1. **Publisher:** `orders` phát đúng type sự kiện và payload khi nghiệp vụ hợp lệ; không phát khi validation thất bại.
-2. **Consumer:** `inventory` nhận sự kiện, áp dụng đúng quy tắc dự trữ hàng và xử lý trường hợp nhận lặp.
-3. **Tích hợp:** khi publisher và consumer chạy cùng nhau, điều gì xảy ra nếu listener lỗi, transaction rollback hoặc có xử lý bất đồng bộ?
+1. **Publisher:** `orders` emits the right event type and payload when business logic is valid; emits nothing when validation fails.
+2. **Consumer:** `inventory` receives the event, applies stock reservation rules accurately, and handles duplicate delivery.
+3. **Integration:** when publisher and consumer run together, what happens if the listener fails, the transaction rolls back, or processing is asynchronous?
 
-`PublishedEvents` phù hợp với kiểm tra sự kiện **đã được phát**. Khi cần chờ một sự kiện kết quả hoặc trạng thái được cập nhật từ listener bất đồng bộ, Spring Modulith Test cung cấp `Scenario` để thể hiện bước kích hoạt và điều kiện cần đợi. Cách này rõ ràng và ổn định hơn việc `Thread.sleep(...)` một khoảng thời gian tùy ý.
+`PublishedEvents` fits testing events that **have been published**. When waiting for a resulting event or state update from an asynchronous listener, Spring Modulith Test provides `Scenario` to express the stimulus and the condition to wait for. This is clearer and more reliable than calling `Thread.sleep(...)` for an arbitrary duration.
 
-Nếu cần bảo đảm xử lý sự kiện sau commit và hỗ trợ retry, có thể xem xét event publication registry và cơ chế xử lý lỗi của Spring Modulith theo phiên bản, cấu hình thực tế. Dù có cơ chế lưu publication, bài test vẫn phải kiểm chứng yêu cầu của ứng dụng, đặc biệt tính **idempotent** của consumer để tránh tạo tác dụng phụ hai lần.
+If guaranteed post-commit event handling and retry support are required, consider Spring Modulith's event publication registry and error-handling mechanisms according to your actual version and configuration. Even with publication persistence, tests must verify application requirements, especially consumer **idempotency** to avoid applying side effects twice.
 
-**Điểm cần nhớ:** kiến trúc có thể xác nhận sự phụ thuộc vào một hợp đồng sự kiện là hợp lệ, nhưng không thể thay cho bài test xác nhận sự kiện đúng nội dung, được xử lý đúng thời điểm và tạo trạng thái dữ liệu đúng.
+**Point to remember:** architecture tests can confirm that depending on an event contract is valid, but cannot substitute for tests confirming that the event has the right content, is processed at the right time, and produces the right data state.
 
-## 8. Kiểm thử dữ liệu và transaction nằm ở đâu?
+## 8. Where Do Data and Transaction Tests Fit?
 
-Giả sử mỗi đơn hàng cần giữ hàng trong kho. Dù hai module chỉ giao tiếp qua API công khai và hoàn toàn không có phụ thuộc vòng, các lỗi sau vẫn có thể tồn tại:
+Suppose every order needs to reserve inventory stock. Even when two modules communicate solely via public APIs with zero cyclic dependencies, the following bugs can still exist:
 
-| Tình huống | Rủi ro hành vi | Kiểm thử phù hợp |
+| Scenario | Behavioral risk | Appropriate test |
 |---|---|---|
-| Hai đơn tranh cùng sản phẩm còn 1 đơn vị | Bán vượt tồn kho | Integration test với database và chiến lược khóa/isolation thật |
-| Đặt hàng bị lỗi giữa transaction | Dữ liệu được ghi dở dang | Test rollback/commit và ràng buộc dữ liệu |
-| Listener nhận lại cùng sự kiện | Trừ tồn kho nhiều lần | Consumer integration test về idempotency |
-| Migration thay đổi unique constraint | Dữ liệu trùng được chấp nhận hoặc ghi hợp lệ thất bại | Database integration test với schema/migration thật |
-| Publisher commit nhưng consumer thất bại | Tồn tại publication chưa xử lý hoặc mất cập nhật | Test cơ chế retry, lưu publication và phục hồi lỗi theo cấu hình |
+| Two orders contend for the last unit of a product | Overselling stock | Integration test with a real database and locking/isolation strategy |
+| Order fails mid-transaction | Partially persisted inconsistent data | Commit/rollback and data-constraint tests |
+| Listener receives the same event again | Stock deducted multiple times | Consumer integration test for idempotency |
+| Migration alters a unique constraint | Duplicate records accepted or valid writes fail | Database integration test against real schema/migrations |
+| Publisher commits while consumer fails | Unprocessed publications remain or updates are lost | Tests for retry, publication persistence, and error recovery per config |
 
-Với bài test liên quan SQL, khóa hoặc transaction, có thể sử dụng **Testcontainers** để chạy cùng loại database như môi trường thực tế. Đây là cách kiểm tra thêm các đặc tính mà mock repository hoặc cơ sở dữ liệu in-memory có thể không phản ánh đầy đủ.
+For tests involving SQL, locking, or transactions, **Testcontainers** can run the same database engine as production. This verifies characteristics that mock repositories or in-memory databases may not faithfully reflect.
 
-Cũng cần cẩn thận với `@Transactional` trên chính phương thức test. Transaction bao quanh test thường được rollback lúc kết thúc, trong khi consumer có thể chạy ở transaction khác. Để chứng minh hành vi commit/rollback thực tế, hãy thiết kế setup, bước kích hoạt và điều kiện quan sát tương ứng với boundary transaction của ứng dụng.
+Also be careful with `@Transactional` on the test method itself. A transaction wrapping the test typically rolls back at the end, while a consumer may run in a separate transaction. To prove real commit/rollback behavior, design setup, triggers, and observation conditions to match the application's transaction boundaries.
 
-`ApplicationModules.verify()` không đọc và đánh giá ý nghĩa nghiệp vụ của các transaction này. Một schema có foreign key xuyên ranh giới cũng không mặc nhiên được đánh giá chỉ bằng phép kiểm chứng type dependency của module. Nếu nhóm đặt quy tắc sở hữu dữ liệu, cần bổ sung các phép kiểm tra hay review kiến trúc phù hợp.
+`ApplicationModules.verify()` does not inspect or evaluate the business semantics of these transactions. A schema with cross-boundary foreign keys is likewise not automatically flagged solely by module type-dependency checks. If the team enforces data ownership rules, add corresponding checks or architecture reviews.
 
-## 9. Vì sao cần cả hai: hình dung bằng một quality gate
+## 9. Why Both Are Needed: Visualizing a Quality Gate
 
 ```mermaid
 flowchart TD
-    CHANGE["Thay đổi code / Pull Request"] --> ARCH["Architecture test<br/>ApplicationModules.verify()"]
+    CHANGE["Code change / Pull Request"] --> ARCH["Architecture test<br/>ApplicationModules.verify()"]
     CHANGE --> UNIT["Unit / module behavior tests"]
     UNIT --> INTEG["Event + database + integration tests"]
-    ARCH --> GATE{"Tất cả kiểm tra bắt buộc đạt?"}
+    ARCH --> GATE{"All required checks pass?"}
     INTEG --> GATE
-    GATE -->|Có| PASS["Cho phép xem xét merge"]
-    GATE -->|Không| FAIL["Chặn merge và sửa nguyên nhân"]
+    GATE -->|Yes| PASS["Allow merge review"]
+    GATE -->|No| FAIL["Block merge and fix root cause"]
 ```
 
-Trong CI, chỉ cần một test kiến trúc JUnit hợp lệ bị thất bại thì job kiểm thử có thể báo đỏ, tương tự bài test hành vi. Điều quan trọng là **cả hai được thực thi và được coi là điều kiện bắt buộc** khi tích hợp mã.
+In CI, a single failing JUnit architecture test can fail the test job just like a behavioral test. What matters is that **both are executed and treated as mandatory conditions** when integrating code.
 
-Một workflow phổ biến:
+A common workflow:
 
-1. **Build và unit test:** phát hiện lỗi biên dịch, logic đơn giản, validation.
-2. **Architecture test:** chạy kiểm chứng `ApplicationModules.verify()` để tìm phụ thuộc sai ranh giới.
-3. **Module tests:** kiểm tra use case và sự kiện với `@ApplicationModuleTest`.
-4. **Database/event integration tests:** kiểm tra transaction, dữ liệu, idempotency và listener ở môi trường test được cấu hình.
-5. **Quality gate:** công bố báo cáo test, yêu cầu các job bắt buộc đạt trước khi merge.
+1. **Build and unit tests:** catch compilation errors, simple logic bugs, and validation mistakes.
+2. **Architecture tests:** run `ApplicationModules.verify()` to detect boundary-violating dependencies.
+3. **Module tests:** verify use cases and events with `@ApplicationModuleTest`.
+4. **Database/event integration tests:** verify transactions, data, idempotency, and listeners in a configured test environment.
+5. **Quality gate:** publish test reports and require mandatory jobs to pass before merging.
 
-Các lệnh sau minh họa cách chạy bộ test khi dự án có wrapper tương ứng:
+The following commands illustrate running the test suite when the project provides a wrapper:
 
 ```bash
-# Nếu dùng Maven Wrapper
+# If using Maven Wrapper
 ./mvnw test
 
-# Nếu dùng Gradle Wrapper
+# If using Gradle Wrapper
 ./gradlew test
 ```
 
-Bài kiến trúc là JUnit test nên có thể chạy trong pha test thông thường; không bắt buộc xây một hệ thống kiểm tra riêng. Nếu nhóm tách integration test sang một pha khác, quality gate cũng phải thực thi pha đó. Đừng bỏ qua test cơ sở dữ liệu chỉ vì runner CI chưa được cung cấp Docker/Testcontainers; hãy cấu hình hạ tầng test phù hợp.
+Architecture tests are JUnit tests, so they can run during the standard test phase; there is no requirement to build a separate verification system. If the team separates integration tests into another phase, the quality gate must execute that phase too. Do not skip database tests merely because the CI runner lacks Docker/Testcontainers; provision suitable test infrastructure.
 
-**Hai kiểu thất bại cần sửa khác nhau:**
+**Two failure modes require different fixes:**
 
-- Khi architecture test đỏ, điều tra **chiều phụ thuộc**, vị trí API, phần nội bộ và các quy tắc module.
-- Khi behavior test đỏ, điều tra **đầu vào, quy tắc nghiệp vụ, sự kiện, trạng thái database và transaction**.
+- When architecture tests fail, investigate **dependency direction**, API placement, internal packages, and module rules.
+- When behavior tests fail, investigate **inputs, business rules, events, database state, and transactions**.
 
-Thay đổi tên package cho qua test kiến trúc, hoặc nạp toàn bộ ứng dụng để che một phụ thuộc bất hợp lý, thường không giải quyết được nguyên nhân gốc.
+Renaming packages to sneak past architecture tests, or loading the whole application to mask an improper dependency, usually fails to address the root cause.
 
-## 10. Chiến lược thiết kế test trong một module mới
+## 10. Test Design Strategy for a New Module
 
-Khi xây module mới, cách tiếp cận hiệu quả là bắt đầu từ hai hợp đồng:
+When building a new module, an effective approach is to start from two contracts:
 
-**Hợp đồng cấu trúc** trả lời:
+The **structural contract** answers:
 
-- Module sở hữu nghiệp vụ nào?
-- API công khai của module là gì? Type nào phải ở package nội bộ?
-- Module được phép phụ thuộc vào những module nào?
-- Có nhu cầu sử dụng named interface để mở đúng một phần hợp đồng không?
+- Which business capability does the module own?
+- What is the module's public API? Which types belong in internal packages?
+- Which modules is this module allowed to depend on?
+- Is a named interface needed to expose just part of a contract?
 
-**Hợp đồng hành vi** trả lời:
+The **behavioral contract** answers:
 
-- Những trường hợp đầu vào hợp lệ và không hợp lệ là gì?
-- Use case trả kết quả hoặc thay đổi dữ liệu như thế nào?
-- Sự kiện nào phải được phát, khi nào và có những trường nào?
-- Nếu quá trình xử lý thất bại hoặc sự kiện bị lặp, trạng thái cuối cùng phải thế nào?
+- What are the valid and invalid input cases?
+- How does the use case return results or modify data?
+- Which events must be published, when, and with what fields?
+- If processing fails or an event is duplicated, what must the final state be?
 
-Sau khi xác định hai hợp đồng, tạo test tương ứng trước khi mở rộng luồng tích hợp. Thường có thể dùng một architecture test chung cho toàn ứng dụng, trong khi mỗi module sở hữu các bài unit/module test theo nghiệp vụ của nó.
+Once both contracts are defined, create the corresponding tests before expanding integration flows. Usually a single shared architecture test covers the whole application, while each module owns unit/module tests for its business rules.
 
-Ví dụ bộ kiểm tra cho `orders`:
+Example test suite for `orders`:
 
-| Test | Kỳ vọng cụ thể | Loại |
+| Test | Specific expectation | Category |
 |---|---|---|
-| `ModuleArchitectureTests` | Không tham chiếu phần nội bộ của module khác | Kiến trúc |
-| `OrdersModuleTests.rejectsNonPositiveTotal` | Tổng tiền bằng 0 gây lỗi | Hành vi module |
-| `OrdersModuleTests.emitsOrderPlacedWithCorrectData` | Sự kiện chứa đúng ID và tổng tiền | Hành vi module/sự kiện |
-| `OrderPersistenceTests` | Ghi đơn thành công hoặc rollback đúng yêu cầu | Tích hợp database |
-| `InventoryConsumptionTests` | Consumer không giữ hàng hai lần vì cùng sự kiện | Tích hợp sự kiện/database |
-| `CheckoutFlowTests` | Luồng mua hàng hoàn tất qua các module và adapter quan trọng | Tích hợp hệ thống |
+| `ModuleArchitectureTests` | No references to internal parts of other modules | Architecture |
+| `OrdersModuleTests.rejectsNonPositiveTotal` | Zero total throws an exception | Module behavior |
+| `OrdersModuleTests.emitsOrderPlacedWithCorrectData` | Event carries the right ID and total | Module/event behavior |
+| `OrderPersistenceTests` | Order persists or rolls back as required | Database integration |
+| `InventoryConsumptionTests` | Consumer does not reserve stock twice for the same event | Event/database integration |
+| `CheckoutFlowTests` | Checkout completes across key modules and adapters | System integration |
 
-Nếu test hệ thống cuối cùng xanh nhưng `ModuleArchitectureTests` đỏ, vẫn cần xử lý lỗi kiến trúc. Nếu `ModuleArchitectureTests` xanh nhưng `OrderPersistenceTests` đỏ, vẫn cần xử lý lỗi hành vi. Chính tính độc lập của hai loại bằng chứng làm bộ test có giá trị.
+If the final system test passes while `ModuleArchitectureTests` fails, the architectural defect must still be fixed. If `ModuleArchitectureTests` passes while `OrderPersistenceTests` fails, the behavioral defect must still be fixed. The independence of these two forms of evidence is what gives the test suite its value.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-**“Có `@SpringBootTest` rồi nên không cần verify kiến trúc.”** Sai. Full-context test có thể chạy đúng với phụ thuộc vòng ở mức code hoặc với một tham chiếu không mong muốn vào package nội bộ. Nó kiểm tra một tập hành vi đã viết assert, không xác lập ranh giới module.
+**"We already have `@SpringBootTest`, so we don't need architecture verification."** False. Full-context tests can run successfully even with code-level cyclic dependencies or unwanted references to internal packages. They verify explicitly asserted behaviors, not module boundaries.
 
-**“Architecture test chính là unit test.”** Không hoàn toàn. Nó thường được triển khai như một JUnit test nhanh, nhưng nội dung kiểm chứng là quan hệ kiến trúc giữa nhiều package/module, không phải đầu vào–đầu ra của một hàm.
+**"An architecture test is just a unit test."** Not quite. It is typically implemented as a fast JUnit test, yet what it verifies is architectural relationships across packages/modules rather than input–output behavior of a single function.
 
-**“Viết `@ApplicationModuleTest` thì Spring Modulith tự kiểm tra mọi quy tắc phụ thuộc.”** Không nên giả định như vậy. Hãy duy trì phép kiểm chứng `ApplicationModules.verify()` một cách tường minh, sau đó dùng module test cho các hợp đồng hành vi của module.
+**"Writing `@ApplicationModuleTest` makes Spring Modulith automatically enforce all dependency rules."** Do not assume that. Keep `ApplicationModules.verify()` explicit, and use module tests for module behavioral contracts.
 
-**“Sự kiện đã publish thì listener chắc chắn đã xử lý.”** Không. Đặc biệt với listener bất đồng bộ, listener có transaction riêng hoặc hệ thống có cơ chế retry, thời điểm xử lý thành công có thể khác thời điểm phát sự kiện.
+**"Once an event is published, the listener has definitely processed it."** No. Especially with asynchronous listeners, listeners in separate transactions, or retry mechanisms, successful processing time may differ from publication time.
 
-**“Tất cả test xanh nghĩa là kiến trúc và nghiệp vụ hoàn toàn đúng.”** Không. Test chỉ chứng minh những thuộc tính được công cụ và các assert đã viết thực sự kiểm tra. Các kịch bản biên, lỗi tích hợp chưa mô hình hóa, vấn đề vận hành và phụ thuộc động vẫn cần đánh giá bổ sung.
+**"All tests green means both architecture and business logic are 100% bug-free."** No. Tests only prove the properties checked by the tools and assertions written. Edge cases, unmodeled integration failures, operational issues, and dynamic dependencies still need additional review.
 
-**“Cần chạy toàn bộ hệ thống cho mọi hành vi.”** Không. Unit test và module test phù hợp cho nhiều quy tắc; chỉ mở rộng ngữ cảnh khi hợp đồng thực sự cần module khác, database hay adapter.
+**"We have to boot the entire system for every behavior."** No. Unit tests and module tests are well suited for many rules; expand the context only when the contract truly needs other modules, databases, or adapters.
 
-## 12. Bài tập thực hành có đối chiếu kết quả
+## 12. Guided Hands-on Exercises with Result Comparison
 
-**Bối cảnh:** Tạo một ứng dụng Spring Boot tối giản với package gốc `com.acme.shop` và hai module `orders`, `inventory`. Sử dụng các API và test Spring Modulith theo phiên bản tương thích của dự án.
+**Context:** Create a minimal Spring Boot application with root package `com.acme.shop` and two modules `orders` and `inventory`. Use Spring Modulith APIs and tests matching your project's compatible version.
 
-**Phần A — Cố tình làm sai kiến trúc nhưng giữ chức năng đúng**
+**Part A — Intentionally break architecture while keeping behavior correct**
 
-1. Tạo `inventory.internal.StockRepository` dưới dạng type `public` và để `orders` giữ một field hoặc gọi phương thức của type này.
-2. Viết một unit/module test xác nhận logic lấy tồn kho trả kết quả dự kiến.
-3. Viết `ModuleArchitectureTests` gọi `ApplicationModules.of(ShopApplication.class).verify()`.
-4. Chạy hai loại test. Giải thích vì sao chức năng có thể đúng trong khi architecture test báo vi phạm.
-5. Thay phụ thuộc nội bộ bằng hợp đồng `InventoryApi` công khai, rồi chạy lại cả hai test.
+1. Create `inventory.internal.StockRepository` as a `public` type and have `orders` hold a field of or call a method on this type.
+2. Write a unit/module test confirming that the stock-checking logic returns the expected result.
+3. Write `ModuleArchitectureTests` calling `ApplicationModules.of(ShopApplication.class).verify()`.
+4. Run both test types. Explain why behavior can pass while the architecture test reports a violation.
+5. Replace the internal dependency with a public `InventoryApi` contract, then re-run both tests.
 
-Khi thử tạo vi phạm, phải có **tham chiếu thực sự trong code đã biên dịch** (ví dụ field, constructor parameter hoặc lời gọi phương thức). Một import không sử dụng có thể bị trình biên dịch loại bỏ và không phản ánh phụ thuộc cần kiểm tra.
+When creating the intentional violation, there must be an **actual reference in compiled bytecode** (such as a field, constructor parameter, or method call). An unused import may be stripped by the compiler and will not reflect the dependency under test.
 
-**Phần B — Giữ kiến trúc đúng nhưng cố tình làm sai hành vi**
+**Part B — Keep architecture valid while intentionally breaking behavior**
 
-1. Tạo `OrderService` và `OrderPlaced` như mục 4.
-2. Viết test xác nhận `BigDecimal.ZERO` bị từ chối.
-3. Cố tình sửa điều kiện validation để chấp nhận 0.
-4. Chạy architecture test và behavior test. Dự đoán và giải thích kết quả.
-5. Sửa validation, kiểm tra sự kiện đúng ID và số tiền, rồi chạy lại.
+1. Create `OrderService` and `OrderPlaced` as in Section 4.
+2. Write a test confirming `BigDecimal.ZERO` is rejected.
+3. Intentionally change the validation condition to accept 0.
+4. Run both the architecture test and the behavior test. Predict and explain the outcomes.
+5. Fix the validation, verify the event has the right ID and amount, and re-run.
 
-**Phần C — Mở rộng sang kiểm thử tích hợp**
+**Part C — Extend into integration testing**
 
-1. Thêm repository lưu đơn hoặc listener của `inventory`.
-2. Kiểm tra dữ liệu sau thao tác thành công và khi lỗi; cân nhắc dùng Testcontainers nếu cần đặc tính database thật.
-3. Nếu listener bất đồng bộ, dùng cơ chế chờ theo sự kiện/trạng thái quan sát được thay vì `Thread.sleep(...)`.
-4. Đặt cả architecture test và các bài behavior/integration test bắt buộc vào CI, tạo lỗi có chủ đích để xác minh gate thực sự chặn thay đổi.
+1. Add an order persistence repository or an `inventory` listener.
+2. Verify persisted data on success and failure; consider Testcontainers if real database semantics are needed.
+3. If the listener is asynchronous, use event/state-based waiting instead of `Thread.sleep(...)`.
+4. Place both the architecture test and mandatory behavior/integration tests into CI, introduce an intentional violation to confirm the gate blocks the change.
 
-**Tiêu chí hoàn thành:** bạn trình bày được bằng kết quả test một trường hợp **kiến trúc đỏ – hành vi xanh**, một trường hợp **kiến trúc xanh – hành vi đỏ**, rồi sửa để cả hai cùng xanh. Cuối cùng bạn biết lớp kiểm thử nào sẽ chứng minh trạng thái dữ liệu và việc xử lý sự kiện.
+**Completion criteria:** you can demonstrate via test results one **red architecture – green behavior** case, one **green architecture – red behavior** case, and then fix both so both turn green. Finally, you know which test layer proves data state and event processing.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-**Câu 1.** Một class trong `orders` gọi trực tiếp `inventory.internal.StockRepository` nhưng phép tính tồn kho vẫn chính xác. Loại test nào có nhiệm vụ chỉ ra rủi ro thiết kế?
+**Question 1.** A class in `orders` directly calls `inventory.internal.StockRepository`, yet stock calculations remain accurate. Which test type is responsible for flagging this design risk?
 
-> **Đáp án:** Kiểm chứng kiến trúc module, chẳng hạn `ApplicationModules.verify()`; test nghiệp vụ chỉ đánh giá phép tính có thể vẫn xanh.
+> **Answer:** Module architecture verification, such as `ApplicationModules.verify()`; business tests checking only the calculation can still pass.
 
-**Câu 2.** `ApplicationModules.verify()` đã xanh. Điều đó chứng minh thanh toán có được ghi thành công khi database commit không?
+**Question 2.** `ApplicationModules.verify()` passed. Does that prove payments are persisted successfully when the database commits?
 
-> **Đáp án:** Không. Cần kiểm thử hành vi và transaction với dữ liệu/hạ tầng tương ứng.
+> **Answer:** No. You need behavioral and transaction tests against appropriate data/infrastructure.
 
-**Câu 3.** Vì sao `@ApplicationModuleTest` hữu ích hơn việc luôn mở toàn bộ context cho mọi bài test?
+**Question 3.** Why is `@ApplicationModuleTest` more useful than always booting the full context for every test?
 
-> **Đáp án:** Nó tập trung vào phạm vi module, giúp kiểm tra hợp đồng của module với tập bean phù hợp và thường giúp khoanh vùng lỗi rõ hơn. Khi cần phụ thuộc trực tiếp hoặc tích hợp rộng hơn, có thể chọn bootstrap mode hoặc kiểu test khác.
+> **Answer:** It focuses on module scope, enabling module contract verification with a tailored set of beans and typically making failure isolation clearer. When direct dependencies or broader integration are needed, you can choose another bootstrap mode or test type.
 
-**Câu 4.** Hai module dùng sự kiện, publisher test xanh. Điều gì còn cần kiểm tra?
+**Question 4.** Two modules communicate via events, and the publisher test passes. What else still needs to be verified?
 
-> **Đáp án:** Consumer nhận và xử lý đúng, idempotency, dữ liệu sau xử lý, lỗi/transaction và các tình huống bất đồng bộ nếu có.
+> **Answer:** That consumers receive and process events properly, idempotency, post-processing data state, failure/transaction handling, and any asynchronous scenarios.
 
-**Câu 5.** Quality gate trong CI nên có những điều kiện nào?
+**Question 5.** What conditions should a CI quality gate enforce?
 
-> **Đáp án:** Cần chạy tự động các bài kiến trúc và những bài hành vi/tích hợp bắt buộc, rồi báo thất bại khi bất kỳ điều kiện quan trọng nào không đạt.
+> **Answer:** Automatically run architecture tests and mandatory behavioral/integration tests, and fail whenever any critical condition is not met.
 
-## Kết luận
+## Conclusion
 
-**Kiểm chứng kiến trúc module** bảo vệ *cách các phần của ứng dụng được phép liên kết*; **kiểm thử hành vi** bảo vệ *những kết quả mà ứng dụng phải tạo ra khi chạy*. Spring Modulith hỗ trợ cả hai góc nhìn qua `ApplicationModules.verify()` và `@ApplicationModuleTest` cùng các công cụ kiểm thử sự kiện. Kết hợp thêm kiểm thử database, transaction và luồng tích hợp sẽ tạo bằng chứng đầy đủ hơn về tính đúng đắn của ứng dụng. Khi tất cả được chạy như một **quality gate trong CI**, nhóm có thể ngăn đồng thời phụ thuộc sai và hồi quy nghiệp vụ qua mỗi lần thay đổi.
+**Module architecture verification** protects *how parts of an application are allowed to connect*; **behavioral testing** protects *what outcomes the application must produce at runtime*. Spring Modulith supports both perspectives through `ApplicationModules.verify()`, `@ApplicationModuleTest`, and event-testing utilities. Combining them with database, transaction, and integration flow tests builds fuller evidence of application correctness. When everything runs as a **CI quality gate**, teams can prevent invalid dependencies and business regressions across every change.

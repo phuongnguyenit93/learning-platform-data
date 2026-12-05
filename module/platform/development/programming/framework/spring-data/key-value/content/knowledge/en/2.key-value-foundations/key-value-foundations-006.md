@@ -1,21 +1,21 @@
-# Đặc điểm lưu trữ trong tiến trình và mất dữ liệu khi khởi động lại
+# In-Process Storage Characteristics and Data Loss on Restart
 
-Spring Data KeyValue cung cấp abstraction để làm việc với entity theo mô hình keyspace–key–value. Khi dùng `MapKeyValueAdapter` mặc định, dữ liệu được giữ trong cấu trúc Map ở bộ nhớ của tiến trình Java. Cách lưu trữ này rất thuận tiện cho học tập, prototype và kiểm thử, nhưng có một hệ quả cần hiểu rõ: **dữ liệu chỉ tồn tại cùng vòng đời của vùng Map đang giữ nó**. Khi ứng dụng khởi động lại và tạo một adapter/store mới, các entry cũ không tự xuất hiện trở lại.
+Spring Data KeyValue provides an abstraction for working with entities under the keyspace–key–value model. When using the default `MapKeyValueAdapter`, data is held in a Map structure in the Java process's memory. This storage mode is very convenient for learning, prototyping, and testing, but it carries an important consequence: **data only exists for the lifetime of the Map region holding it**. When the application restarts and creates a new adapter/store, previous entries do not automatically reappear.
 
-Điều này ảnh hưởng trực tiếp đến cách thiết kế ứng dụng. Một lệnh `save()` thành công với Map adapter cho biết đối tượng đã được ghi vào cấu trúc trong bộ nhớ hiện tại. Nó không có nghĩa dữ liệu đã được ghi xuống đĩa, sao lưu hoặc có thể phục hồi sau khi tiến trình kết thúc.
+This directly affects application design. A successful `save()` call with the Map adapter means the object has been written to the current in-memory structure. It does not mean the data has been persisted to disk, backed up, or made recoverable after the process terminates.
 
-## 1. Lưu trữ trong tiến trình nghĩa là gì?
+## 1. What Does In-Process Storage Mean?
 
-Một tiến trình Java có không gian bộ nhớ riêng. Các object mà ứng dụng tạo ra và còn được tham chiếu sẽ nằm trong heap của JVM. Map adapter giữ các entry trong những cấu trúc Map thuộc tiến trình đó, vì vậy ứng dụng có thể đọc lại dữ liệu mà không cần gửi yêu cầu tới một máy chủ lưu trữ bên ngoài.
+A Java process has its own memory space. Objects created by the application that remain referenced reside on the JVM heap. The Map adapter stores entries inside Map structures belonging to that process, allowing the application to read data back without sending requests to an external storage server.
 
-Với mô hình KeyValue, có thể hình dung dữ liệu theo cấu trúc sau:
+With the KeyValue model, data can be pictured as follows:
 
 ```text
-Tiến trình Java
+Java Process
 └── Spring ApplicationContext
     └── KeyValueTemplate / Repository
         └── MapKeyValueAdapter
-            └── Store trong bộ nhớ
+            └── In-memory store
                 ├── keyspace "sessions"
                 │   ├── "session-42" -> Session(...)
                 │   └── "session-43" -> Session(...)
@@ -23,19 +23,19 @@ Tiến trình Java
                     └── "checkout-v2" -> FeatureFlag(...)
 ```
 
-Đây là sơ đồ khái niệm: mỗi keyspace nhóm các entry, mỗi key nhận diện một value trong vùng đó. `MapKeyValueAdapter` là lớp nối hạ tầng KeyValue với cấu trúc Map. Trong cấu hình Map thông thường, dữ liệu được giữ trong bộ nhớ và không có bước ghi bền vững xuống đĩa.
+This is a conceptual diagram: each keyspace groups entries, and each key identifies a value in that region. `MapKeyValueAdapter` is the class connecting the KeyValue infrastructure to the Map structure. In a standard Map configuration, data stays in memory with no durable write step to disk.
 
-Ba khái niệm cần phân biệt:
+Three concepts need to be distinguished:
 
-- **Trong tiến trình (in-process):** dữ liệu được giữ bởi object đang tồn tại trong tiến trình JVM.
-- **Trong bộ nhớ (in-memory):** dữ liệu được lưu trong RAM thay vì được ghi thành bản lưu bền vững trên thiết bị lưu trữ.
-- **Bền vững (durable):** dữ liệu có thể được phục hồi sau khi tiến trình hoặc máy chủ dừng, nhờ một cơ chế lưu trữ và phục hồi phù hợp.
+- **In-process:** data is held by objects living inside the JVM process.
+- **In-memory:** data is stored in RAM rather than written as a durable record on a storage device.
+- **Durable:** data can be recovered after the process or machine stops, thanks to an appropriate persistence and recovery mechanism.
 
-Một hệ thống có thể lưu dữ liệu trong RAM nhưng vẫn bền vững nếu có cơ chế ghi log, snapshot hoặc persistence riêng. Map adapter mặc định không tự cung cấp các cơ chế đó. Vì vậy, không nên đồng nhất hai khái niệm “đang ở RAM” và “chắc chắn mất khi tắt máy” trong mọi hệ thống; kết luận mất dữ liệu ở đây áp dụng cho Map store không có persistence bổ sung.
+A system can keep data in RAM while still being durable if it has its own logging, snapshotting, or persistence mechanism. The default Map adapter does not provide those mechanisms on its own. Therefore, do not equate "in RAM" with "guaranteed lost on shutdown" for all systems; the data-loss conclusion here applies to a Map store without additional persistence.
 
-## 2. Dữ liệu đi qua các lớp nào?
+## 2. Which Layers Does Data Pass Through?
 
-Trong ứng dụng Spring, service thường gọi repository hoặc template. Các lớp này chuyển thao tác tới adapter, rồi adapter đọc hoặc ghi vào store:
+In a Spring application, services typically call a repository or template. Those classes forward operations to the adapter, which then reads from or writes to the store:
 
 ```mermaid
 flowchart LR
@@ -43,11 +43,11 @@ flowchart LR
     SERVICE --> TEMPLATE[KeyValueTemplate]
     REPO --> TEMPLATE
     TEMPLATE --> ADAPTER[MapKeyValueAdapter]
-    ADAPTER --> STORE[Map store trong JVM]
+    ADAPTER --> STORE[In-JVM Map store]
     STORE --> ENTRY[Keyspace / Key / Value]
 ```
 
-Ví dụ entity có thể khai báo keyspace và ID như sau:
+For example, an entity can declare its keyspace and ID as follows:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -87,7 +87,7 @@ public class Session {
 }
 ```
 
-Repository có thể sử dụng các thao tác CRUD cơ bản:
+A repository can use standard CRUD operations:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -96,7 +96,7 @@ public interface SessionRepository extends CrudRepository<Session, String> {
 }
 ```
 
-Với Map repositories, ứng dụng bật cấu hình tương ứng:
+For Map repositories, the application enables the corresponding configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -108,70 +108,70 @@ public class KeyValueConfiguration {
 }
 ```
 
-Khi repository gọi `save()`, thao tác được chuyển tới hạ tầng KeyValue và adapter ghi entry vào store đang được sử dụng. Lệnh `findById()` sau đó đọc từ cùng store đó. Trong phạm vi một tiến trình và cùng một cấu hình store, thao tác đọc có thể nhìn thấy dữ liệu vừa ghi.
+When the repository calls `save()`, the operation is forwarded to the KeyValue infrastructure, and the adapter writes the entry into the store in use. Subsequent `findById()` calls read from that same store. Within a single process and the same store configuration, read operations can observe the newly written data.
 
-`@KeySpace("sessions")` xác định vùng logic cho entity; `@Id` xác định key của từng entity. Hai annotation này mô tả cách ánh xạ dữ liệu. Chúng không yêu cầu Spring tạo file, không bật ghi đĩa và cũng không tạo bản sao dữ liệu. Repository là abstraction truy cập; độ bền vẫn do adapter và backend quyết định.
+`@KeySpace("sessions")` designates the logical region for the entity; `@Id` designates each entity's key. These two annotations describe how data is mapped. They do not instruct Spring to create files, enable disk writes, or replicate data. The repository is an access abstraction; durability is still determined by the adapter and backend.
 
-## 3. Vì sao khởi động lại làm dữ liệu biến mất?
+## 3. Why Does Restarting Cause Data to Disappear?
 
-Vòng đời thông thường của ứng dụng dùng Map adapter có thể chia thành các bước:
+The typical lifecycle of an application using the Map adapter can be broken into steps:
 
-1. JVM khởi chạy và Spring tạo `ApplicationContext`.
-2. Cấu hình KeyValue tạo adapter cùng store Map trong bộ nhớ.
-3. Ứng dụng ghi các entry vào Map thông qua repository hoặc template.
-4. Các lần đọc tiếp theo trong cùng store tìm thấy những entry vừa ghi.
-5. Khi tiến trình kết thúc, vùng nhớ của tiến trình được hệ điều hành thu hồi. Store trong bộ nhớ không được lưu thành bản phục hồi.
-6. Khi ứng dụng khởi chạy lại, JVM và cấu hình tạo store mới. Store mới bắt đầu rỗng cho tới khi ứng dụng ghi dữ liệu vào.
+1. The JVM starts and Spring creates the `ApplicationContext`.
+2. KeyValue configuration creates the adapter along with an in-memory Map store.
+3. The application writes entries into the Map via a repository or template.
+4. Subsequent reads in the same store find the newly written entries.
+5. When the process terminates, the operating system reclaims the process's memory. The in-memory store is not saved as a recoverable copy.
+6. When the application starts again, the JVM and configuration create a new store. The new store starts empty until the application writes data to it.
 
-Có thể mô tả kết quả bằng ví dụ:
+This outcome can be illustrated by an example:
 
 ```java
-// Trong lần chạy thứ nhất:
+// During the first run:
 repository.save(new Session("session-42", "user-7"));
 
 boolean existsBeforeRestart = repository.findById("session-42").isPresent();
-// true: entry đang có trong Map của tiến trình hiện tại.
+// true: the entry is present in the current process's Map.
 ```
 
-Sau khi dừng rồi khởi động lại ứng dụng, nếu không có bước nạp lại dữ liệu từ một nguồn khác:
+After stopping and restarting the application, without reloading data from another source:
 
 ```java
-// Trong lần chạy mới, với Map store mới:
+// During a new run, with a new Map store:
 boolean existsAfterRestart = repository.findById("session-42").isPresent();
-// false: entry cũ không được phục hồi từ lần chạy trước.
+// false: the previous entry is not restored from the earlier run.
 ```
 
-Kết quả này là hành vi dự kiến của Map store trong bộ nhớ, không phải lỗi của `CrudRepository` hay dấu hiệu `save()` đã thất bại. Một lần `save()` thành công chỉ xác nhận thao tác trên store hiện tại đã hoàn tất.
+This result is the expected behavior of an in-memory Map store, not a bug in `CrudRepository` or a sign that `save()` failed. A successful `save()` only confirms that the operation on the current store completed.
 
-### Khởi động lại ApplicationContext và khởi động lại JVM
+### ApplicationContext Restart vs. JVM Restart
 
-Hai sự kiện này có phạm vi khác nhau:
+These two events differ in scope:
 
-| Sự kiện | Điều xảy ra với Map store mặc định |
+| Event | What happens to the default Map store |
 | --- | --- |
-| Tạo một repository mới nhưng vẫn dùng cùng adapter/store | Dữ liệu vẫn ở đó vì store chưa thay đổi. |
-| Tạo lại `ApplicationContext` và tạo adapter/store mới trong cùng JVM | Store mới thường rỗng. Nếu ứng dụng chủ động tái sử dụng cùng object Map thì dữ liệu có thể còn trong thời gian JVM tiếp tục chạy. |
-| Khởi động lại tiến trình JVM | Bộ nhớ của tiến trình cũ không còn; Map store cũ mất cùng tiến trình. |
-| Khởi động container hoặc máy mới | Nếu chỉ dùng Map trong container/tiến trình, store mới không có dữ liệu của tiến trình trước. |
+| Creating a new repository while using the same adapter/store | Data remains there because the store has not changed. |
+| Recreating `ApplicationContext` and creating a new adapter/store in the same JVM | The new store is normally empty. If the application explicitly reuses the same Map object, data may remain while the JVM continues running. |
+| Restarting the JVM process | The old process's memory is gone; the old Map store disappears with the process. |
+| Starting a new container or machine | If only an in-container/in-process Map is used, the new store does not have the previous process's data. |
 
-Điểm quyết định là vòng đời của object store và tiến trình sở hữu nó. Với cấu hình mặc định, không nên dựa vào việc giữ một object Map qua lần khởi động lại. Việc tạo một adapter mới thường cũng đồng nghĩa tạo một store mới, trừ khi ứng dụng chủ động cấp cho adapter một store dùng chung còn tồn tại trong cùng JVM.
+The deciding factor is the lifecycle of the store object and the process that owns it. With the default configuration, do not rely on preserving a Map object across restarts. Creating a new adapter usually also means creating a new store, unless the application explicitly supplies the adapter with a shared store that remains alive within the same JVM.
 
-## 4. Những tình huống có thể làm mất dữ liệu
+## 4. Situations That Can Cause Data Loss
 
-Khởi động lại có chủ đích chỉ là một trường hợp. Bất kỳ sự kiện nào kết thúc hoặc thay thế tiến trình cũng có thể làm mất dữ liệu Map:
+An intentional restart is only one case. Any event that terminates or replaces the process can wipe out Map data:
 
-- Triển khai phiên bản mới và khởi động lại ứng dụng.
-- Container bị dừng, thay thế hoặc được lập lịch chạy trên node khác.
-- Tiến trình bị crash do lỗi nghiêm trọng hoặc bị hệ điều hành kết thúc.
-- JVM dừng vì hết bộ nhớ (OutOfMemoryError) hoặc do thao tác vận hành.
-- Máy chủ khởi động lại, mất điện hoặc node bị thu hồi.
-- Hệ thống tăng hoặc giảm số instance và request được chuyển sang một tiến trình khác.
+- Deploying a new version and restarting the application.
+- A container being stopped, replaced, or rescheduled onto another node.
+- The process crashing due to a fatal error or being killed by the operating system.
+- The JVM stopping due to running out of memory (`OutOfMemoryError`) or operational action.
+- Server reboot, power loss, or node reclamation.
+- Scaling instances up or down and routing requests to a different process.
 
-Trong các trường hợp này, dữ liệu chưa được ghi sang một backend bền vững sẽ không có nguồn để phục hồi. Cơ chế graceful shutdown có thể giúp đóng tài nguyên theo đúng thứ tự, nhưng bản thân việc shutdown sạch không tự động ghi Map xuống đĩa.
+In these cases, data that has not been written to a durable backend has no source from which to recover. Graceful shutdown can close resources in an orderly sequence, but a clean shutdown by itself does not automatically write the Map to disk.
 
-## 5. Phạm vi dữ liệu khi chạy nhiều instance
+## 5. Data Scope When Running Multiple Instances
 
-Mỗi tiến trình JVM có vùng nhớ riêng. Nếu triển khai hai instance của cùng một ứng dụng, mỗi instance tạo Map store riêng:
+Each JVM process has its own memory space. If two instances of the same application are deployed, each instance creates its own Map store:
 
 ```mermaid
 flowchart TB
@@ -180,113 +180,113 @@ flowchart TB
     CLIENT --> APP2[Instance B]
     APP1 --> MAP1[Map store A]
     APP2 --> MAP2[Map store B]
-    MAP1 -. dữ liệu độc lập .- MAP2
+    MAP1 -. independent data .- MAP2
 ```
 
-Giả sử request đầu tiên được chuyển tới instance A và lưu `session-42`. Request kế tiếp có thể được chuyển tới instance B. Instance B tìm trong Map riêng nên không thấy entry mà A vừa lưu. Kết quả có thể thay đổi theo instance xử lý request, gây ra lỗi khó tái hiện nếu ứng dụng giả định mọi instance chia sẻ cùng một kho dữ liệu.
+Suppose the first request is routed to instance A and saves `session-42`. The next request may be routed to instance B. Instance B looks in its own Map and does not find the entry A just saved. Results can vary depending on which instance handles the request, causing hard-to-reproduce bugs if the application assumes all instances share a single data store.
 
-Sticky session ở load balancer có thể làm cho một client thường xuyên quay lại cùng instance, nhưng không biến Map thành kho dùng chung và cũng không bảo vệ dữ liệu khi instance đó bị thay thế. Sticky session chỉ là cách điều phối request; nó không tạo persistence hoặc replication.
+Sticky sessions on a load balancer can encourage a client to return to the same instance repeatedly, but they do not turn a Map into a shared store and do not protect data if that instance is replaced. Sticky sessions are merely a request-routing strategy; they provide neither persistence nor replication.
 
-Nếu dữ liệu cần được chia sẻ giữa nhiều instance, hãy dùng backend mà các instance cùng truy cập, chẳng hạn Redis hoặc một database phù hợp. Khi đó, mỗi instance sử dụng adapter/kết nối tới cùng backend theo cấu hình. Cần đánh giá thêm tính sẵn sàng, consistency, khả năng phục hồi và cấu hình persistence của backend đó.
+If data must be shared across multiple instances, use a backend accessed by all instances together, such as Redis or an appropriate database. Each instance then uses an adapter/connection to the same configured backend. You must also evaluate availability, consistency, recovery capabilities, and persistence configuration of that backend.
 
-## 6. An toàn đồng thời không đồng nghĩa với độ bền
+## 6. Concurrency Safety Does Not Equal Durability
 
-Map adapter mặc định sử dụng cấu trúc Map hỗ trợ truy cập đồng thời, thường là `ConcurrentHashMap`. Điều này giúp các thao tác trên cấu trúc Map an toàn hơn khi nhiều thread cùng truy cập. Tuy nhiên, có ba khái niệm khác nhau:
+The default Map adapter uses a Map structure that supports concurrent access, typically `ConcurrentHashMap`. This makes operations on the Map structure safer when accessed concurrently by multiple threads. However, there are three distinct concepts:
 
-| Khả năng | Ý nghĩa | Map trong bộ nhớ có tự cung cấp không? |
+| Capability | Meaning | Does an in-memory Map provide it automatically? |
 | --- | --- | --- |
-| Thread safety | Nhiều thread có thể truy cập cấu trúc dữ liệu theo các bảo đảm đồng thời của Map. | Có ở mức cấu trúc Map được dùng. |
-| Transaction | Một nhóm thao tác được thực hiện với bảo đảm nguyên tử và rollback theo yêu cầu. | Không thể suy ra chỉ từ việc dùng `ConcurrentHashMap`. |
-| Durability | Dữ liệu vẫn có thể phục hồi sau khi tiến trình hoặc máy dừng. | Không, với Map store mặc định. |
+| Thread safety | Multiple threads can access the data structure under the Map's concurrency guarantees. | Yes, at the level of the Map structure used. |
+| Transactions | A group of operations executes with atomicity and rollback guarantees as requested. | Cannot be inferred merely from using `ConcurrentHashMap`. |
+| Durability | Data remains recoverable after the process or machine stops. | No, for the default Map store. |
 
-Ví dụ, một thao tác đọc rồi cập nhật rồi ghi lại có thể gồm nhiều bước. Việc từng lời gọi Map an toàn đồng thời không tự động biến cả chuỗi thao tác thành một transaction. Tương tự, việc nhiều thread nhìn thấy một entry vừa ghi không có nghĩa entry đó đã được lưu trên đĩa.
+For example, a read-modify-write flow can consist of multiple steps. Thread safety of individual Map calls does not automatically turn the entire sequence into a transaction. Likewise, multiple threads observing a newly written entry does not mean that entry has been persisted to disk.
 
-## 7. Giới hạn bộ nhớ và vòng đời entry
+## 7. Memory Limits and Entry Lifecycle
 
-Map store chiếm RAM của tiến trình. Khi số lượng entry hoặc kích thước value tăng, mức tiêu thụ heap cũng tăng. Nếu ứng dụng không xóa những entry hết giá trị sử dụng, Map có thể tiếp tục giữ tham chiếu tới chúng và làm bộ nhớ không được thu hồi như mong muốn.
+A Map store consumes the process's RAM. As the number of entries or value sizes grow, heap usage increases as well. If the application does not remove entries that are no longer needed, the Map can retain references to them and prevent memory from being reclaimed as expected.
 
-Một số điểm cần tính đến:
+Several points to account for:
 
-- **Dung lượng:** ước lượng số entry, kích thước trung bình của value và phần overhead của object/Map.
-- **Vòng đời:** xác định lúc nào entry cần được cập nhật hoặc xóa. Không giả định Map tự hết hạn entry theo TTL nếu chưa có cơ chế triển khai cụ thể.
-- **Giới hạn tiến trình:** bộ nhớ Map dùng chung heap với phần còn lại của ứng dụng; dữ liệu tăng có thể làm tăng áp lực GC hoặc dẫn tới hết heap.
-- **Khả năng quan sát:** theo dõi số entry, dung lượng heap, tốc độ tăng dữ liệu và tỷ lệ thao tác đọc/ghi.
-- **Dọn dẹp:** xóa entry khi không còn cần thiết và kiểm thử các đường đi tạo, cập nhật, hết hạn và xóa dữ liệu.
+- **Capacity:** estimate the entry count, average value size, and object/Map overhead.
+- **Lifecycle:** determine when an entry should be updated or deleted. Do not assume the Map automatically expires entries by TTL unless a specific expiration mechanism is implemented.
+- **Process limits:** Map memory shares the heap with the rest of the application; growing data can increase GC pressure or lead to heap exhaustion.
+- **Observability:** monitor entry counts, heap usage, data growth rate, and read/write operation ratios.
+- **Cleanup:** remove entries when no longer needed and test creation, update, expiration, and deletion paths.
 
-Map adapter là lựa chọn hợp lý cho dữ liệu nhỏ, ngắn hạn và có thể tái tạo. Nó không phù hợp làm nguồn dữ liệu chính cho giỏ hàng, đơn hàng, phiên làm việc hoặc trạng thái nghiệp vụ cần sống qua lần triển khai, trừ khi ứng dụng chấp nhận rõ ràng việc mất dữ liệu và có cơ chế tái tạo tương ứng.
+The Map adapter is a sensible choice for small, short-lived, recreatable data. It is not suitable as the primary data source for shopping carts, orders, sessions, or business state that must survive deployments, unless the application explicitly accepts data loss and provides a corresponding recreation mechanism.
 
-## 8. Khi nào Map adapter là lựa chọn phù hợp?
+## 8. When Is the Map Adapter the Right Choice?
 
-Map adapter có giá trị trong những tình huống mà tính đơn giản và tốc độ phát triển quan trọng hơn độ bền:
+The Map adapter is valuable in situations where simplicity and development speed matter more than durability:
 
-- Bài thực hành để hiểu entity, keyspace, ID, repository và `KeyValueTemplate`.
-- Prototype hoặc demo có dữ liệu mẫu được tạo lại mỗi lần khởi động.
-- Cache tạm trong một tiến trình, khi ứng dụng có thể lấy lại dữ liệu từ nguồn chính.
-- Kiểm thử service hoặc repository mà không cần cài đặt database ngoài.
-- Công cụ nội bộ có dữ liệu chỉ cần tồn tại trong một phiên chạy.
+- Hands-on exercises to understand entities, keyspaces, IDs, repositories, and `KeyValueTemplate`.
+- Prototypes or demos whose sample data is regenerated on every startup.
+- Temporary in-process caches when the application can refetch data from the primary source.
+- Testing services or repositories without setting up an external database.
+- Internal tools whose data only needs to live for a single run.
 
-Ngay cả với cache, cần xác định rõ cache miss sẽ được xử lý như thế nào. Ứng dụng phải có nguồn dữ liệu gốc hoặc quy trình tái tạo giá trị; Map không nên trở thành nơi duy nhất giữ dữ liệu quan trọng nếu dữ liệu đó cần tồn tại lâu hơn tiến trình.
+Even with caches, define clearly how cache misses will be handled. The application must have an authoritative source of data or a regeneration workflow; the Map should not become the sole holder of critical data if that data needs to outlive the process.
 
-## 9. Khi cần giữ dữ liệu qua lần khởi động lại
+## 9. When Data Must Survive Restarts
 
-Nếu dữ liệu phải sống qua deploy, crash hoặc thay đổi instance, hãy chọn backend có khả năng lưu trữ bền vững. Spring Data KeyValue cung cấp abstraction và điểm mở rộng; bản thân module không biến một Map trong RAM thành kho bền vững.
+If data must survive deployments, crashes, or instance replacements, choose a backend with durable storage capabilities. Spring Data KeyValue provides the abstraction and extension points; the module itself does not turn an in-RAM Map into a durable store.
 
-Một số hướng thiết kế:
+Several design directions:
 
-| Nhu cầu | Hướng xử lý |
+| Need | Approach |
 | --- | --- |
-| Dữ liệu nghiệp vụ cần lưu lâu dài, truy vấn và ràng buộc quan hệ | Dùng database quan hệ với Spring Data JPA hoặc JDBC. |
-| Dữ liệu document cần truy vấn theo cấu trúc document | Dùng MongoDB với Spring Data MongoDB. |
-| Dữ liệu key-value dùng chung qua mạng, cần TTL hoặc cấu trúc Redis | Dùng Spring Data Redis và cấu hình Redis theo yêu cầu persistence, replication và phục hồi. |
-| Muốn tiếp tục mô hình KeyValue với một backend khác | Cung cấp adapter/store phù hợp với backend và xác minh semantics của đọc, ghi, xóa, query và độ bền. |
-| Dữ liệu tạm, có thể tạo lại và chỉ cần trong một tiến trình | Tiếp tục dùng Map adapter. |
+| Business data requiring long-term retention, querying, and relational constraints | Use a relational database with Spring Data JPA or JDBC. |
+| Document data requiring document-structure querying | Use MongoDB with Spring Data MongoDB. |
+| Key-value data shared over the network, needing TTL or Redis structures | Use Spring Data Redis and configure Redis for persistence, replication, and recovery needs. |
+| Continuing with the KeyValue model on another backend | Provide an adapter/store suited to the backend and verify read, write, delete, query, and durability semantics. |
+| Transient, recreatable data needed only within one process | Continue using the Map adapter. |
 
-Một backend có hỗ trợ persistence cũng cần được cấu hình đúng. Ví dụ, Redis có các cơ chế persistence và replication có chính sách cùng giới hạn riêng. Chỉ chuyển sang Redis chưa đủ để kết luận mọi lần ghi đều được bảo vệ trước mọi sự cố. Hãy xác định mức mất dữ liệu tối đa chấp nhận được, chính sách snapshot/AOF, backup, replication và quy trình khôi phục.
+A backend that supports persistence also requires proper configuration. For instance, Redis persistence and replication mechanisms come with their own policies and trade-offs. Switching to Redis alone is not enough to conclude every write is protected against every failure. Define maximum acceptable data loss, snapshot/AOF policies, backups, replication, and recovery procedures.
 
-Nếu tự triển khai adapter, cần xác minh tối thiểu các hành vi sau:
+If implementing a custom adapter, verify at least the following behaviors:
 
-1. Entry được ghi ở đâu và dữ liệu có tồn tại qua lần khởi động lại không?
-2. Nhiều instance có truy cập cùng một dữ liệu không?
-3. Thao tác ghi thành công được xác nhận ở thời điểm nào: trong bộ nhớ, sau khi ghi log hay sau khi backend xác nhận bền vững?
-4. Điều gì xảy ra khi backend mất kết nối giữa chừng hoặc tiến trình dừng trong lúc ghi?
-5. Có cơ chế backup, restore, migration và quan sát lỗi hay không?
+1. Where are entries written, and does data survive restarts?
+2. Can multiple instances access the same data?
+3. When is a write acknowledged as successful: in memory, after writing to a log, or after the backend confirms durability?
+4. What happens if the backend loses connectivity mid-operation or the process stops during a write?
+5. Are there mechanisms for backup, restore, migration, and error observability?
 
-## 10. Kiểm chứng hành vi mất dữ liệu bằng một thử nghiệm nhỏ
+## 10. Verifying Data Loss Behavior with a Small Experiment
 
-Có thể xác minh giới hạn của Map adapter bằng một thử nghiệm thủ công:
+You can verify the Map adapter's limitation with a manual experiment:
 
-1. Khởi chạy ứng dụng với Map repositories và một `SessionRepository`.
-2. Lưu entity có ID cố định, ví dụ `session-42`.
-3. Đọc lại entity trong cùng lần chạy và xác nhận repository tìm thấy dữ liệu.
-4. Dừng hoàn toàn tiến trình ứng dụng.
-5. Khởi chạy lại ứng dụng, không chạy seed dữ liệu và không kết nối backend ngoài.
-6. Tìm `session-42` một lần nữa; repository sẽ không tìm thấy entry từ tiến trình cũ.
+1. Start the application with Map repositories and a `SessionRepository`.
+2. Save an entity with a fixed ID, such as `session-42`.
+3. Read the entity back in the same run and confirm the repository finds the data.
+4. Stop the application process completely.
+5. Start the application again without seeding data and without connecting an external backend.
+6. Look up `session-42` again; the repository will not find the entry from the previous process.
 
-Đoạn mã minh họa hai phép kiểm tra trong từng lần chạy:
+The code snippet illustrates the two checks across runs:
 
 ```java
-// Sau khi lưu trong lần chạy đầu tiên:
+// After saving during the first run:
 repository.save(new Session("session-42", "user-7"));
 boolean foundInFirstRun = repository.findById("session-42").isPresent();
 // true
 
-// Trong lần chạy tiếp theo, không thực hiện save/seed trước phép kiểm tra:
+// During the next run, without running save/seed before the check:
 boolean foundInSecondRun = repository.findById("session-42").isPresent();
 // false
 ```
 
-Hai phép kiểm tra thuộc hai lần chạy riêng biệt. Nếu đặt chúng liên tiếp trong cùng một tiến trình và cùng store thì giá trị thứ hai vẫn là `true`, vì entry còn trong Map. Khi thử nghiệm, hãy chắc chắn tiến trình cũ đã dừng và lần chạy mới không nạp lại dữ liệu từ fixture, file hoặc backend khác.
+The two checks belong to two separate runs. If placed consecutively in the same process and the same store, the second value remains `true` because the entry is still in the Map. When testing, ensure the old process has stopped and the new run does not reload data from fixtures, files, or another backend.
 
-Một lỗi thường gặp trong demo là ứng dụng tự tạo dữ liệu mẫu mỗi khi khởi động. Sau restart, dữ liệu xuất hiện trở lại khiến người học tưởng Map đã giữ dữ liệu. Thực tế, ứng dụng đã tạo một entry mới có cùng ID. Để phân biệt, hãy kiểm tra log seed, thời điểm tạo entity hoặc tắt bước khởi tạo dữ liệu mẫu trong lần chạy thứ hai.
+A common demo mistake is having the application auto-generate sample data on every startup. After a restart, the data reappears, leading learners to believe the Map preserved it. In reality, the application created a new entry with the same ID. To tell them apart, inspect seeding logs, entity creation timestamps, or disable sample data initialization during the second run.
 
-## 11. Những nguyên tắc thiết kế cần nhớ
+## 11. Design Principles to Remember
 
-- Xem Map store là dữ liệu tạm gắn với vòng đời của object store và tiến trình sở hữu nó.
-- Không diễn giải kết quả `save()` thành cam kết ghi bền vững.
-- Không dùng Map mặc định làm nguồn dữ liệu duy nhất cho dữ liệu nghiệp vụ cần phục hồi sau restart.
-- Không giả định các instance ứng dụng chia sẻ cùng Map hoặc tự đồng bộ dữ liệu.
-- Phân biệt thread safety, transaction và durability; một thuộc tính không tự mang lại hai thuộc tính còn lại.
-- Xác định giới hạn dung lượng, chính sách xóa và cách tái tạo dữ liệu.
-- Khi cần persistence, chọn backend và cấu hình cơ chế phục hồi dựa trên mức mất dữ liệu mà nghiệp vụ chấp nhận.
+- Treat the Map store as transient data tied to the lifetime of the store object and its owning process.
+- Do not interpret the result of `save()` as a guarantee of durable persistence.
+- Do not use the default Map as the sole data source for business data that must be recovered after a restart.
+- Do not assume application instances share the same Map or automatically synchronize data.
+- Distinguish thread safety, transactions, and durability; one property does not automatically confer the other two.
+- Define capacity limits, deletion policies, and data recreation strategies.
+- When persistence is needed, select a backend and configure recovery mechanisms based on the data loss tolerance accepted by the business.
 
-Hiểu đúng vòng đời của dữ liệu trong tiến trình giúp chọn Map adapter đúng mục đích. Nó là công cụ tốt để học và thử nghiệm abstraction KeyValue, trong khi các yêu cầu về lưu trữ lâu dài, chia sẻ nhiều instance và khôi phục sự cố cần được giải quyết ở backend có độ bền phù hợp.
+Understanding the lifecycle of in-process data helps you use the Map adapter for its intended purpose. It is a great tool for learning and experimenting with the KeyValue abstraction, while requirements for long-term storage, multi-instance sharing, and failure recovery must be solved with a backend offering appropriate durability.

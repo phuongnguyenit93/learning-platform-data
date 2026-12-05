@@ -1,29 +1,29 @@
-# Bean webSessionManager và cấu hình thay thế kho phiên
+# The `webSessionManager` Bean and Replacing the Session Store
 
-Trong ứng dụng Spring WebFlux, trạng thái phiên được biểu diễn bằng `WebSession`. WebFlux không dùng `HttpSession` và Servlet `Filter` để quản lý session như ứng dụng MVC/Servlet. Thay vào đó, WebFlux lấy một `WebSessionManager` để tìm hoặc tạo phiên cho mỗi `ServerWebExchange`. Manager này dùng `WebSessionStore` để thao tác với kho phiên và `WebSessionIdResolver` để đọc/ghi định danh phiên qua cookie hoặc header.
+In a Spring WebFlux application, session state is represented by `WebSession`. WebFlux does not use `HttpSession` and a Servlet `Filter` to manage sessions like MVC/Servlet applications do. Instead, WebFlux obtains a `WebSessionManager` to find or create a session for each `ServerWebExchange`. This manager uses `WebSessionStore` to interact with the session store and `WebSessionIdResolver` to read/write the session identifier via cookies or headers.
 
-Spring Session tích hợp với WebFlux bằng `ReactiveSessionRepository`. Adapter `SpringSessionWebSessionStore` chuyển đổi giữa repository reactive và hợp đồng `WebSessionStore` của Spring WebFlux. Vì vậy, ứng dụng có thể thay kho lưu session mà vẫn tiếp tục dùng API `WebSession` trong controller, handler và Spring Security.
+Spring Session integrates with WebFlux using `ReactiveSessionRepository`. The `SpringSessionWebSessionStore` adapter bridges between the reactive repository and Spring WebFlux's `WebSessionStore` contract. As a result, an application can swap out the session store while continuing to use the `WebSession` API in controllers, handlers, and Spring Security.
 
-## 1. Các thành phần trong quản lý WebSession
+## 1. Components in WebSession management
 
-Các thành phần chính có vai trò riêng:
+The main components each have their own role:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `WebSession` | API phiên của WebFlux: ID, attributes, thời điểm tạo/truy cập, idle timeout, invalidate và save |
-| `WebSessionManager` | Tìm hoặc tạo `WebSession` cho một `ServerWebExchange` |
-| `DefaultWebSessionManager` | Manager mặc định, phối hợp resolver và store |
-| `WebSessionStore` | Hợp đồng lưu trữ mà WebFlux manager sử dụng để tạo, tìm, cập nhật và xóa WebSession |
-| `SpringSessionWebSessionStore` | Adapter của Spring Session nối `ReactiveSessionRepository` với `WebSessionStore` |
-| `ReactiveSessionRepository` | API reactive tạo, tìm, lưu và xóa session trong kho dữ liệu |
-| `WebSessionIdResolver` | Đọc session ID từ request và ghi/xóa ID trên response |
-| `CookieWebSessionIdResolver` | Resolver dùng cookie để truyền session ID |
+| `WebSession` | WebFlux session API: ID, attributes, creation/access times, idle timeout, invalidate, and save |
+| `WebSessionManager` | Finds or creates a `WebSession` for a `ServerWebExchange` |
+| `DefaultWebSessionManager` | Default manager, coordinating the resolver and store |
+| `WebSessionStore` | Storage contract used by the WebFlux manager to create, find, update, and delete `WebSession` |
+| `SpringSessionWebSessionStore` | Spring Session adapter connecting `ReactiveSessionRepository` to `WebSessionStore` |
+| `ReactiveSessionRepository` | Reactive API to create, find, save, and delete sessions in the data store |
+| `WebSessionIdResolver` | Reads the session ID from the request and writes/clears the ID on the response |
+| `CookieWebSessionIdResolver` | Resolver that uses cookies to transmit the session ID |
 
-Trong quá trình xử lý request, WebFlux lấy `WebSessionManager` từ application context. Manager gọi resolver để lấy session ID, sau đó dùng store để nạp session. Nếu không có session hợp lệ, manager có thể tạo phiên mới khi ứng dụng cần. Khi response hoàn tất, các thay đổi được lưu qua store và repository theo vòng đời WebSession.
+During request processing, WebFlux retrieves `WebSessionManager` from the application context. The manager calls the resolver to obtain the session ID, then uses the store to load the session. If no valid session exists, the manager can create a new session when the application needs one. When the response completes, changes are persisted via the store and repository following the `WebSession` lifecycle.
 
-## 2. WebSessionManager là điểm nối của WebFlux
+## 2. WebSessionManager is WebFlux's connection point
 
-`WebSessionManager` có phương thức cốt lõi `getSession(ServerWebExchange)`, trả về `Mono<WebSession>`. Vì kết quả là `Mono`, thao tác lấy session nằm trong reactive pipeline và không yêu cầu chặn thread để chờ database hoặc Redis.
+`WebSessionManager` has the core method `getSession(ServerWebExchange)`, returning `Mono<WebSession>`. Because the result is a `Mono`, obtaining the session stays inside the reactive pipeline and does not require blocking a thread waiting on a database or Redis.
 
 ```java
 public interface WebSessionManager {
@@ -31,9 +31,9 @@ public interface WebSessionManager {
 }
 ```
 
-Đoạn mã trên minh họa hợp đồng API. `ServerWebExchange` đại diện cho request/response hiện tại trong WebFlux. Các thành phần phía trên như controller, WebFilter hoặc Spring Security có thể truy cập session thông qua exchange.
+The snippet above illustrates the API contract. `ServerWebExchange` represents the current request/response in WebFlux. Higher-level components such as controllers, `WebFilter`, or Spring Security can access the session through the exchange.
 
-Ví dụ controller đọc và cập nhật một thuộc tính:
+Example of a controller reading and updating an attribute:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -70,28 +70,28 @@ class WebFluxSessionController {
 }
 ```
 
-`exchange.getSession()` trả về `Mono<WebSession>`. Việc gọi `save()` tường minh trong ví dụ làm rõ điểm lưu; WebFlux/Spring Session cũng quản lý việc lưu phiên theo vòng đời request/response và trạng thái session. Hãy giữ các thao tác repository bên trong reactive chain, không gọi `block()` trong controller hoặc WebFilter.
+`exchange.getSession()` returns `Mono<WebSession>`. Calling `save()` explicitly in the example highlights the persistence point; WebFlux/Spring Session also manages saving the session along with the request/response lifecycle and session state. Keep repository operations inside the reactive chain, and do not call `block()` inside a controller or `WebFilter`.
 
-## 3. ReactiveSessionRepository và SpringSessionWebSessionStore
+## 3. ReactiveSessionRepository and SpringSessionWebSessionStore
 
-`ReactiveSessionRepository<S extends Session>` là abstraction lưu trữ phiên theo kiểu reactive. Các thao tác chính thường gồm:
+`ReactiveSessionRepository<S extends Session>` is the reactive session storage abstraction. Key operations typically include:
 
-| Phương thức | Kết quả | Ý nghĩa |
+| Method | Return type | Meaning |
 |---|---|---|
-| `createSession()` | `Mono<S>` | Tạo session mới |
-| `findById(String id)` | `Mono<S>` | Tìm session theo ID; có thể rỗng nếu không tồn tại/hết hạn |
-| `save(S session)` | `Mono<Void>` | Lưu session hoặc thay đổi của session |
-| `deleteById(String id)` | `Mono<Void>` | Xóa session theo ID |
+| `createSession()` | `Mono<S>` | Create a new session |
+| `findById(String id)` | `Mono<S>` | Find a session by ID; may be empty if missing/expired |
+| `save(S session)` | `Mono<Void>` | Save the session or its changes |
+| `deleteById(String id)` | `Mono<Void>` | Delete a session by ID |
 
-Repository không phải là `SessionRepository` imperative dùng cho Servlet. `JdbcIndexedSessionRepository` triển khai API đồng bộ; `ReactiveSessionRepository` yêu cầu các thao tác trả về publisher reactive. Hai hợp đồng này không thể thay thế trực tiếp cho nhau.
+This repository is not the imperative `SessionRepository` used for Servlet. `JdbcIndexedSessionRepository` implements a synchronous API; `ReactiveSessionRepository` requires operations that return reactive publishers. These two contracts are not directly interchangeable.
 
-`SpringSessionWebSessionStore<S>` là adapter do Spring Session cung cấp. Nó nhận một `ReactiveSessionRepository<S>` và triển khai `WebSessionStore` để `DefaultWebSessionManager` làm việc với WebSession. Nhờ adapter, ứng dụng không cần tự viết mã chuyển đổi giữa `WebSession` và `Session` của Spring Session.
+`SpringSessionWebSessionStore<S>` is the adapter provided by Spring Session. It accepts a `ReactiveSessionRepository<S>` and implements `WebSessionStore` so `DefaultWebSessionManager` can work with `WebSession`. With this adapter, the application does not need to write custom conversion code between `WebSession` and Spring Session's `Session`.
 
-## 4. Để Spring Session cấu hình WebSessionManager mặc định
+## 4. Letting Spring Session configure the default WebSessionManager
 
-Với ứng dụng muốn dùng tích hợp tiêu chuẩn, `@EnableSpringWebSession` bật hỗ trợ Spring Session cho WebFlux. Ứng dụng cung cấp một bean `ReactiveSessionRepository`; cấu hình Spring Session tạo adapter và manager để WebFlux sử dụng.
+For applications wanting the standard integration, `@EnableSpringWebSession` enables Spring Session support for WebFlux. The application provides a `ReactiveSessionRepository` bean; Spring Session configuration creates the adapter and manager for WebFlux to use.
 
-Ví dụ repository in-memory phục vụ phát triển hoặc kiểm thử:
+Example of an in-memory repository for development or testing:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -114,15 +114,15 @@ class InMemoryWebSessionConfiguration {
 }
 ```
 
-Repository in-memory phù hợp để minh họa API, kiểm thử đơn giản hoặc chạy một instance. Dữ liệu không được chia sẻ giữa các process và có thể mất khi ứng dụng khởi động lại. Không dùng repository này làm kho session dùng chung cho production nhiều instance.
+The in-memory repository is suitable for demonstrating the API, simple testing, or running a single instance. Data is not shared across processes and can be lost when the application restarts. Do not use this repository as the shared session store for multi-instance production.
 
-Khi dùng `@EnableSpringWebSession`, hãy để cấu hình Spring Session cung cấp `WebSessionManager` mặc định. Chỉ khai báo manager riêng khi có yêu cầu thay đổi cách quản lý session và đã xác định rõ bean mặc định được đăng ký như thế nào trong phiên bản đang dùng.
+When using `@EnableSpringWebSession`, let Spring Session's configuration provide the default `WebSessionManager`. Only declare your own manager when you need to change how sessions are managed and have verified how the default bean is registered in the version you are using.
 
-## 5. Thay kho phiên bằng Redis reactive
+## 5. Replacing the session store with reactive Redis
 
-Đối với ứng dụng WebFlux cần chia sẻ session giữa nhiều instance, Redis là lựa chọn phổ biến. Spring Session Data Redis cung cấp tích hợp reactive riêng cho WebFlux thông qua `@EnableRedisWebSession` và `ReactiveRedisSessionRepository`.
+For WebFlux applications that need to share sessions across multiple instances, Redis is a common choice. Spring Session Data Redis provides dedicated reactive integration for WebFlux via `@EnableRedisWebSession` and `ReactiveRedisSessionRepository`.
 
-Ví dụ cấu hình cơ bản:
+Basic configuration example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -131,13 +131,13 @@ import org.springframework.session.data.redis.config.annotation.web.server.Enabl
 @Configuration
 @EnableRedisWebSession(maxInactiveIntervalInSeconds = 1800)
 class RedisWebSessionConfiguration {
-    // RedisConnectionFactory/reactive Redis infrastructure được cấu hình trong context.
+    // RedisConnectionFactory/reactive Redis infrastructure is configured in the context.
 }
 ```
 
-Annotation dành cho WebFlux nằm trong package `org.springframework.session.data.redis.config.annotation.web.server`. Không nhầm với `@EnableRedisHttpSession` dành cho Servlet. Cấu hình reactive tạo repository phù hợp và tích hợp với WebSession manager. Timeout trong ví dụ là 30 phút tính theo idle timeout.
+The annotation for WebFlux resides in the `org.springframework.session.data.redis.config.annotation.web.server` package. Do not confuse it with `@EnableRedisHttpSession` for Servlet. The reactive configuration creates the appropriate repository and integrates with the `WebSession` manager. The timeout in this example is 30 minutes measured as idle timeout.
 
-Với Spring Boot, có thể cấu hình kết nối Redis và thời hạn phiên bằng các property được phiên bản Boot hỗ trợ:
+With Spring Boot, you can configure the Redis connection and session timeout using properties supported by your Boot version:
 
 ```yaml
 spring:
@@ -151,13 +151,13 @@ spring:
       namespace: storefront:web-sessions
 ```
 
-Kiểm tra property metadata của đúng phiên bản Spring Boot/Spring Session. Tên property và cơ chế auto-configuration có thể thay đổi giữa các release. Hãy xác nhận ứng dụng đang tạo reactive repository và WebSession manager tương ứng, không phải repository Servlet.
+Check the property metadata of your exact Spring Boot/Spring Session version. Property names and auto-configuration mechanisms can vary across releases. Verify that the application is creating the reactive repository and corresponding `WebSession` manager, not a Servlet repository.
 
-## 6. Tự khai báo bean webSessionManager khi cần thay store
+## 6. Declaring a custom webSessionManager bean when replacing the store
 
-Nếu cần tự điều khiển `WebSessionStore` hoặc resolver, có thể tạo `DefaultWebSessionManager` và đặt adapter `SpringSessionWebSessionStore` vào manager. Trong trường hợp này, application context chỉ nên có một manager được WebFlux sử dụng. Không đồng thời đăng ký một manager mặc định từ annotation và một manager tùy chỉnh mà không có cơ chế thay thế rõ ràng.
+If you need direct control over `WebSessionStore` or the resolver, you can create a `DefaultWebSessionManager` and set the `SpringSessionWebSessionStore` adapter on it. In this case, the application context should have only one manager used by WebFlux. Do not simultaneously register a default manager from an annotation and a custom manager without a clear replacement mechanism.
 
-Ví dụ sau minh họa wiring manager với một reactive repository:
+The following example illustrates wiring the manager with a reactive repository:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -200,13 +200,13 @@ class CustomWebSessionManagerConfiguration {
 }
 ```
 
-Đây là cấu hình thủ công cho trường hợp ứng dụng tự sở hữu bean `WebSessionManager`. Bean `ReactiveSessionRepository` phải được cung cấp riêng. Có thể dùng repository in-memory trong môi trường thử nghiệm hoặc repository reactive Redis trong production. Nếu dùng `@EnableRedisWebSession` hay `@EnableSpringWebSession` vốn đã đăng ký manager, hãy theo cơ chế tùy chỉnh/ghi đè được tài liệu đúng phiên bản hỗ trợ thay vì thêm manager thứ hai.
+This is a manual configuration for cases where the application owns the `WebSessionManager` bean itself. The `ReactiveSessionRepository` bean must be provided separately. You can use an in-memory repository in test environments or a reactive Redis repository in production. If using `@EnableRedisWebSession` or `@EnableSpringWebSession` which already registers a manager, follow the customization/override mechanism documented for your exact version rather than adding a second manager.
 
-`secure(true)` phù hợp khi ứng dụng chạy qua HTTPS. Trong môi trường local HTTP, có thể dùng cấu hình profile phát triển riêng; không hạ cấu hình production chỉ để tiện kiểm thử. Nếu chạy sau reverse proxy, cần cấu hình forwarded headers và proxy tin cậy để scheme HTTPS được nhận diện chính xác.
+`secure(true)` is appropriate when the application runs over HTTPS. In a local HTTP environment, use a separate development profile configuration; do not downgrade production configuration just for testing convenience. If running behind a reverse proxy, configure forwarded headers and trusted proxies so the HTTPS scheme is recognized accurately.
 
-## 7. Thay resolver cookie bằng header
+## 7. Replacing the cookie resolver with a header resolver
 
-`WebSessionIdResolver` độc lập với repository. Có thể giữ nguyên Redis repository nhưng thay cách truyền session ID từ cookie sang header. Ví dụ resolver header:
+`WebSessionIdResolver` is independent of the repository. You can keep the Redis repository unchanged while switching how the session ID is transmitted from cookies to headers. Example header resolver:
 
 ```java
 import org.springframework.web.server.session.HeaderWebSessionIdResolver;
@@ -216,48 +216,48 @@ HeaderWebSessionIdResolver resolver =
 manager.setSessionIdResolver(resolver);
 ```
 
-Header resolver có thể phù hợp với một số API client không dùng cookie jar. Tuy nhiên, session ID vẫn là credential dạng bearer; phải bảo vệ header qua HTTPS, không ghi header vào access log và không đưa ID vào URL. Cần cân nhắc CSRF theo cách trình duyệt gửi credential: cookie tự động được đính kèm có đặc tính rủi ro khác với header do client chủ động thiết lập.
+A header resolver can suit certain API clients that do not use a cookie jar. However, the session ID remains a bearer credential; protect the header over HTTPS, do not log the header in access logs, and do not place the ID in URLs. Consider CSRF based on how browsers send credentials: automatically attached cookies have different risk characteristics than headers explicitly set by a client.
 
-Với cookie resolver, cần cấu hình `HttpOnly`, `Secure`, `SameSite`, `Path` và domain theo kiến trúc. Cookie session ID không nên được đọc bằng JavaScript khi không có yêu cầu đặc biệt.
+With a cookie resolver, configure `HttpOnly`, `Secure`, `SameSite`, `Path`, and domain according to your architecture. Session ID cookies should not be readable by JavaScript without a specific requirement.
 
-## 8. Thay đổi kho phiên không đồng nghĩa thay API WebSession
+## 8. Changing the session store does not mean changing the WebSession API
 
-Điểm mạnh của `WebSessionManager` và `WebSessionStore` là tách API phiên khỏi backend. Controller tiếp tục thao tác `WebSession`; repository có thể đổi từ in-memory sang Redis hoặc một implementation reactive khác.
+The strength of `WebSessionManager` and `WebSessionStore` is decoupling the session API from the backend. Controllers continue using `WebSession`; the repository can change from in-memory to Redis or another reactive implementation.
 
-| Thay đổi | Thành phần cần thay |
+| Change | Component to change |
 |---|---|
-| Từ in-memory sang Redis reactive | `ReactiveSessionRepository` và cấu hình Redis; manager có thể giữ nguyên nếu adapter không đổi |
-| Đổi cookie name hoặc thuộc tính cookie | `WebSessionIdResolver` |
-| Dùng header thay cookie | `WebSessionIdResolver` |
-| Tùy chỉnh cách tạo/tìm phiên | `WebSessionManager` hoặc `WebSessionStore` |
-| Dùng định dạng session riêng | `ReactiveSessionRepository` và serializer của backend |
-| Thay đổi API controller | Thường không cần nếu vẫn dùng `WebSession` |
+| From in-memory to reactive Redis | `ReactiveSessionRepository` and Redis configuration; manager can stay the same if the adapter does not change |
+| Changing cookie name or cookie attributes | `WebSessionIdResolver` |
+| Using headers instead of cookies | `WebSessionIdResolver` |
+| Customizing how sessions are created/found | `WebSessionManager` or `WebSessionStore` |
+| Using a custom session format | `ReactiveSessionRepository` and backend serializer |
+| Changing controller APIs | Usually unnecessary if still using `WebSession` |
 
-Không nên viết lại controller để gọi trực tiếp Redis khi chỉ cần thay backend session. Điều đó làm ứng dụng phụ thuộc cấu trúc lưu trữ và khó chuyển repository về sau.
+Do not rewrite controllers to call Redis directly when only the session backend needs to change. Doing so couples the application to the storage layout and makes switching repositories difficult later.
 
-## 9. Giới hạn JDBC trong WebFlux
+## 9. JDBC limitations in WebFlux
 
-Spring Session JDBC tiêu chuẩn dùng `JdbcIndexedSessionRepository`, một repository đồng bộ dành cho Servlet session. Nó không triển khai `ReactiveSessionRepository` và không thể cắm trực tiếp vào `SpringSessionWebSessionStore`.
+Standard Spring Session JDBC uses `JdbcIndexedSessionRepository`, a synchronous repository designed for Servlet sessions. It does not implement `ReactiveSessionRepository` and cannot be plugged directly into `SpringSessionWebSessionStore`.
 
-Nếu ứng dụng WebFlux cần lưu phiên trong một cơ sở dữ liệu quan hệ, hãy chọn giải pháp có API reactive, ví dụ một `ReactiveSessionRepository` tùy chỉnh xây trên R2DBC. Không gọi JDBC blocking trực tiếp trên event-loop thread, không dùng `.block()` trong WebFlux và không giả định bọc một lệnh JDBC trong `Mono.fromCallable()` sẽ biến driver đồng bộ thành non-blocking.
+If a WebFlux application needs to store sessions in a relational database, choose a solution with a reactive API, such as a custom `ReactiveSessionRepository` built on R2DBC. Do not call blocking JDBC directly on event-loop threads, do not use `.block()` in WebFlux, and do not assume wrapping a JDBC call in `Mono.fromCallable()` turns a synchronous driver into a non-blocking one.
 
-Trong trường hợp chuyển tiếp bắt buộc dùng JDBC, tác vụ blocking phải được cô lập khỏi event loop bằng scheduler phù hợp như `boundedElastic`, có giới hạn concurrency và connection pool. Cách này chỉ cô lập blocking; nó không biến JDBC thành driver reactive và cần đánh giá kỹ throughput, timeout và áp lực thread. Với hệ thống mới, ưu tiên repository reactive thực sự.
+In transitional cases where JDBC must be used, blocking work must be isolated off the event loop using a suitable scheduler such as `boundedElastic`, with bounded concurrency and connection pools. This only isolates blocking; it does not make JDBC a reactive driver and requires carefully evaluating throughput, timeouts, and thread pressure. For new systems, prefer a truly reactive repository.
 
-## 10. Tích hợp với Spring Security reactive
+## 10. Integration with reactive Spring Security
 
-Spring Security WebFlux dùng `SecurityContextRepository` reactive để lưu và khôi phục `SecurityContext`. Khi chính sách bảo mật lưu context trong WebSession, repository thường dùng là `WebSessionServerSecurityContextRepository`.
+Spring Security WebFlux uses a reactive `SecurityContextRepository` to save and restore `SecurityContext`. When security policy stores the context in `WebSession`, the commonly used repository is `WebSessionServerSecurityContextRepository`.
 
-Khi `WebSessionManager` được cấu hình đúng, Spring Security và controller cùng truy cập WebSession theo cùng một luồng quản lý. Trong môi trường nhiều instance, Redis repository dùng chung giúp request được chuyển sang node khác vẫn có thể khôi phục context.
+When `WebSessionManager` is configured properly, Spring Security and controllers access `WebSession` through the same management flow. In a multi-instance environment, a shared Redis repository allows requests routed to another node to still restore the context.
 
-Không dùng `HttpSessionSecurityContextRepository` hoặc Servlet `SecurityContextPersistenceFilter` trong ứng dụng WebFlux thuần reactive. Hãy dùng cấu hình Spring Security reactive và kiểm tra chính sách session creation phù hợp với ứng dụng.
+Do not use `HttpSessionSecurityContextRepository` or Servlet `SecurityContextPersistenceFilter` in a purely reactive WebFlux application. Use reactive Spring Security configuration and verify a session creation policy appropriate for the application.
 
-Nếu dùng bearer token stateless, ứng dụng có thể không cần tạo WebSession cho request đó. Tránh vô tình gọi `exchange.getSession()` trong filter logging hoặc tracing nếu không cần, vì thao tác này có thể khởi tạo session và tạo cookie không mong muốn tùy cách session được sử dụng.
+If using stateless bearer tokens, the application may not need to create a `WebSession` for that request. Avoid accidentally calling `exchange.getSession()` in logging or tracing filters when unnecessary, as doing so can initialize a session and emit unwanted cookies depending on how sessions are used.
 
-## 11. Session ID rotation, timeout và invalidate
+## 11. Session ID rotation, timeout, and invalidation
 
-`WebSession` cung cấp các thao tác như `changeSessionId()`, `setMaxIdleTime(Duration)` và `invalidate()`. Đây là API reactive; thao tác lưu/xóa phải được kết nối vào pipeline.
+`WebSession` provides operations such as `changeSessionId()`, `setMaxIdleTime(Duration)`, and `invalidate()`. These are reactive APIs; save/delete operations must be wired into the pipeline.
 
-Ví dụ kết thúc session:
+Example of terminating a session:
 
 ```java
 Mono<Void> logout(ServerWebExchange exchange) {
@@ -266,66 +266,66 @@ Mono<Void> logout(ServerWebExchange exchange) {
 }
 ```
 
-Trong ứng dụng Spring Security, nên dùng logout handler reactive để dọn `SecurityContext`, session và cookie theo cấu hình bảo mật. Không chỉ xóa cookie ở client mà bỏ session ở repository, và không chỉ xóa session server mà quên xử lý cookie resolver.
+In a Spring Security application, use a reactive logout handler to clear `SecurityContext`, the session, and cookies according to security configuration. Do not merely delete the cookie on the client while leaving the session in the repository, and do not merely delete the server session while forgetting to handle the cookie resolver.
 
-Idle timeout của WebSession thường được lưu cùng session và áp dụng khi repository xử lý request. Nó không thay thế absolute timeout. Nếu cần giới hạn tổng thời gian đăng nhập, lưu timestamp xác thực và kiểm tra trên mỗi request được bảo vệ.
+`WebSession` idle timeout is normally stored with the session and enforced when the repository processes requests. It does not replace an absolute timeout. If you need to cap total login duration, store an authentication timestamp and check it on every protected request.
 
-## 12. Nhiều instance cùng dùng một reactive repository
+## 12. Multiple instances sharing a reactive repository
 
-Để session được chia sẻ khi load balancer chuyển request giữa các instance, mọi node cần thống nhất:
+For sessions to be shared when a load balancer routes requests across instances, all nodes must agree on:
 
-- Cùng Redis deployment hoặc reactive repository dùng chung.
-- Cùng namespace, serializer và định dạng session attributes.
-- Cùng cookie name, path, domain, SameSite và cách resolver đọc ID.
-- Cùng idle timeout, absolute timeout và chính sách xác thực.
-- Cùng phiên bản Spring Session/Spring Security hoặc khả năng tương thích dữ liệu trong rolling deployment.
+- The same Redis deployment or shared reactive repository.
+- The same namespace, serializer, and session attribute format.
+- The same cookie name, path, domain, `SameSite`, and how the resolver reads IDs.
+- The same idle timeout, absolute timeout, and authentication policy.
+- The same Spring Session/Spring Security version or data compatibility during rolling deployments.
 
-Repository in-memory chỉ lưu dữ liệu trong process nên không thể chia sẻ giữa các node. Sticky session ở load balancer cũng không thay thế kho dùng chung: khi node restart hoặc failover, dữ liệu in-memory có thể mất.
+An in-memory repository only keeps data inside a single process, so it cannot be shared across nodes. Sticky sessions at the load balancer do not replace a shared store either: when a node restarts or fails over, in-memory data can be lost.
 
-Không để một node dùng reactive Redis repository trong khi node khác dùng in-memory repository hoặc một namespace khác. Người dùng có thể đăng nhập thành công ở node A nhưng bị xem là chưa có session ở node B.
+Do not let one node use a reactive Redis repository while another node uses an in-memory repository or a different namespace. A user could log in successfully on node A yet be treated as having no session on node B.
 
-## 13. Kiểm thử WebSessionManager và thay kho phiên
+## 13. Testing WebSessionManager and replacing the session store
 
-Kiểm thử nên xác nhận cả API WebFlux lẫn backend repository. Có thể dùng `WebTestClient` để kiểm tra cookie và request nối tiếp, cùng Redis test instance cho tích hợp thực tế.
+Tests should verify both the WebFlux API and the backend repository. You can use `WebTestClient` to inspect cookies and sequential requests, alongside a test Redis instance for real integration testing.
 
-Các kịch bản quan trọng:
+Key scenarios:
 
-1. **Tạo phiên:** gửi request tạo attribute và xác nhận response phát hành cookie session ID theo resolver.
-2. **Đọc lại phiên:** gửi request tiếp theo cùng cookie và xác nhận attribute được khôi phục.
-3. **Thay repository:** ghi bằng một request và xác nhận repository nhận đúng thao tác create/save/find/delete.
-4. **Cookie policy:** kiểm tra `HttpOnly`, `Secure`, `SameSite`, `Path` và tên cookie.
-5. **Header resolver:** nếu dùng header, xác nhận request đọc ID và response phát ID đúng header.
-6. **Invalidate:** logout, xác nhận session bị xóa và cookie/header được xử lý phù hợp.
-7. **Idle timeout:** đặt timeout ngắn và xác nhận session không còn được chấp nhận sau khoảng không hoạt động.
-8. **Nhiều instance:** tạo session qua node A, gửi cookie tới node B và xác nhận dữ liệu được chia sẻ.
-9. **Spring Security:** xác nhận SecurityContext và principal được khôi phục qua request reactive tiếp theo.
-10. **Non-blocking:** kiểm tra không có `.block()` hoặc JDBC blocking trên event-loop thread.
+1. **Create session:** send a request that sets an attribute and confirm the response issues a session ID cookie per the resolver.
+2. **Read session back:** send a subsequent request with the same cookie and confirm the attribute is restored.
+3. **Swap repository:** write via a request and confirm the repository receives the proper create/save/find/delete operations.
+4. **Cookie policy:** verify `HttpOnly`, `Secure`, `SameSite`, `Path`, and cookie name.
+5. **Header resolver:** if using headers, verify requests read the ID and responses emit the ID in the right header.
+6. **Invalidate:** log out, confirm the session is deleted, and confirm the cookie/header is handled appropriately.
+7. **Idle timeout:** configure a short timeout and confirm the session is no longer accepted after the inactivity period.
+8. **Multiple instances:** create a session via node A, send the cookie to node B, and confirm data is shared.
+9. **Spring Security:** verify `SecurityContext` and principal are restored across subsequent reactive requests.
+10. **Non-blocking:** verify there are no `.block()` calls or blocking JDBC on event-loop threads.
 
-Với repository tùy chỉnh, có thể dùng test double để xác nhận các phương thức reactive được gọi đúng. Nhưng test double không xác minh TTL, serialization hoặc tính chia sẻ. Cần integration test với Redis/R2DBC/database tương ứng trước khi triển khai.
+With a custom repository, you can use test doubles to verify that reactive methods are invoked properly. However, test doubles do not verify TTL, serialization, or sharing. Integration tests with Redis/R2DBC/the actual database are required before deployment.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common errors and how to resolve them
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Mỗi request tạo session mới | Cookie không được gửi lại, resolver khác nhau hoặc repository không tìm thấy ID | Kiểm tra `Set-Cookie`, request cookie/header và namespace |
-| Bean `WebSessionManager` bị trùng | Kết hợp annotation auto-config với manager tùy chỉnh | Kiểm tra bean theo type/name; chỉ giữ một manager được WebFlux sử dụng |
-| Session có ở node A nhưng không có ở B | Dùng repository in-memory, namespace khác hoặc serializer khác | So sánh repository và cấu hình giữa các node |
-| Lỗi kiểu khi dùng repository | Inject `SessionRepository` imperative thay vì `ReactiveSessionRepository` | Kiểm tra generic type và implementation được tạo |
-| WebFlux bị chậm hoặc treo event loop | Gọi `.block()` hoặc dùng JDBC blocking trên event loop | Kiểm tra thread dump, BlockHound/test và reactive chain |
-| Cookie không xuất hiện qua HTTPS proxy | Scheme không được nhận diện hoặc resolver/cookie policy sai | Kiểm tra forwarded headers, proxy trust và `Secure` |
-| Spring Security không giữ đăng nhập | Dùng Servlet security repository hoặc session manager không đúng | Kiểm tra reactive SecurityContextRepository và WebSessionManager |
-| Logout nhưng ID cũ còn được gửi | Cookie path/domain khi xóa không khớp hoặc chưa invalidate session | Kiểm tra logout handler, repository và response cookie |
+| Every request creates a new session | Cookie not sent back, mismatched resolvers, or repository cannot find ID | Inspect `Set-Cookie`, request cookie/header, and namespace |
+| Duplicate `WebSessionManager` bean | Combining auto-config annotation with a custom manager | Inspect beans by type/name; keep only one manager used by WebFlux |
+| Session exists on node A but not on B | Using an in-memory repository, different namespace, or different serializer | Compare repository and configuration across nodes |
+| Type error when using repository | Injecting imperative `SessionRepository` instead of `ReactiveSessionRepository` | Check generic types and the implementation being created |
+| WebFlux slows down or stalls the event loop | Calling `.block()` or using blocking JDBC on the event loop | Inspect thread dumps, BlockHound/tests, and reactive chains |
+| Cookie does not appear behind HTTPS proxy | Scheme not recognized or wrong resolver/cookie policy | Check forwarded headers, proxy trust, and `Secure` |
+| Spring Security does not preserve login | Using Servlet security repository or wrong session manager | Check reactive `SecurityContextRepository` and `WebSessionManager` |
+| Logout happens but old ID is still sent | Cookie path/domain mismatch on deletion or session not invalidated | Check logout handler, repository, and response cookies |
 
-Khi điều tra, ghi nhận request correlation ID, tên instance, loại repository và kết quả tìm session. Không log session ID, cookie value, SecurityContext hoặc toàn bộ session attributes.
+During investigation, log a request correlation ID, instance name, repository type, and session lookup outcome. Never log session IDs, cookie values, `SecurityContext`, or full session attributes.
 
-## 15. Nguyên tắc triển khai
+## 15. Implementation principles
 
-- WebFlux dùng `WebSession` và `WebSessionManager`; Servlet dùng `HttpSession` và `SessionRepositoryFilter`.
-- `WebSessionManager` phối hợp `WebSessionIdResolver` và `WebSessionStore` để tìm/tạo phiên.
-- `SpringSessionWebSessionStore` nối `ReactiveSessionRepository` với WebFlux `WebSessionStore`.
-- Dùng `@EnableSpringWebSession` cho tích hợp reactive tổng quát hoặc `@EnableRedisWebSession` cho Redis reactive theo phiên bản hỗ trợ.
-- Khi tự khai báo bean `webSessionManager`, bảo đảm chỉ có một manager được WebFlux sử dụng và repository được cung cấp đúng kiểu reactive.
-- `JdbcIndexedSessionRepository` đồng bộ không phải reactive repository; dùng R2DBC/custom reactive repository nếu cần lưu quan hệ trong WebFlux.
-- Giữ thao tác session trong reactive pipeline; không chặn event loop bằng `.block()` hoặc JDBC blocking.
-- Đồng bộ repository, cookie resolver, serializer và timeout giữa các instance.
-- Kiểm thử cookie, đọc/ghi, invalidate, timeout, Spring Security và đọc chéo node bằng WebTestClient cùng backend thực tế.
+- WebFlux uses `WebSession` and `WebSessionManager`; Servlet uses `HttpSession` and `SessionRepositoryFilter`.
+- `WebSessionManager` coordinates `WebSessionIdResolver` and `WebSessionStore` to find/create sessions.
+- `SpringSessionWebSessionStore` connects `ReactiveSessionRepository` to WebFlux `WebSessionStore`.
+- Use `@EnableSpringWebSession` for generic reactive integration or `@EnableRedisWebSession` for reactive Redis per supported version.
+- When declaring a custom `webSessionManager` bean, ensure WebFlux uses only one manager and that the repository provided is the right reactive type.
+- Synchronous `JdbcIndexedSessionRepository` is not a reactive repository; use R2DBC or a custom reactive repository if relational storage is needed in WebFlux.
+- Keep session operations inside the reactive pipeline; do not block the event loop with `.block()` or blocking JDBC.
+- Align repository, cookie resolver, serializer, and timeout across all instances.
+- Test cookies, read/write, invalidation, timeout, Spring Security, and cross-node reads using `WebTestClient` against the real backend.

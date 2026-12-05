@@ -1,55 +1,55 @@
-# Writer không an toàn khi dùng nhiều thread trong Spring Batch
+# Unsafe Writers Under Multiple Threads in Spring Batch
 
-Khi một Spring Batch job chuyển từ chạy tuần tự sang **multi-threaded step**, nhiều chunk có thể gọi cùng một `ItemWriter` tại những thời điểm chồng lấn. Writer hoạt động đúng với một thread chưa chắc hoạt động đúng khi nhiều thread cùng ghi: dòng bị mất, file bị hỏng, biến đếm sai, cập nhật trùng hoặc trạng thái checkpoint không còn phản ánh dữ liệu đã ghi.
+When a Spring Batch job moves from sequential execution to a **multi-threaded step**, multiple chunks can invoke the same `ItemWriter` at overlapping times. A writer that behaves correctly on a single thread is not guaranteed to work properly when multiple threads write concurrently: lines get dropped, files get corrupted, counters drift, updates duplicate, or checkpoint state stops matching written data.
 
-Bài này thuộc chương **An toàn luồng** của module `SPRING_BATCH_SCALING_OPERATIONS`. Để mở rộng các workload lớn bằng multi-threaded step, parallel steps, partitioning hoặc worker phân tán, ta cần phân biệt **thread safety**, **tính đúng của transaction**, **idempotency** và **khả năng restart**; đo nút thắt thực tế trước khi chọn cách sửa và mức song song.
+This lesson belongs to the **Thread Safety** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. To scale large workloads using multi-threaded steps, parallel steps, partitioning, or distributed workers, we must distinguish **thread safety**, **transaction correctness**, **idempotency**, and **restartability**, and measure real bottlenecks before choosing a fix and concurrency level.
 
-## 1. Vấn đề xuất hiện khi nào?
+## 1. When Does the Problem Appear?
 
-`ItemWriter<T>` nhận một `Chunk<? extends T>` và thực hiện thao tác ghi. Trong Spring Batch 5.x, phương thức chính có chữ ký:
+`ItemWriter<T>` receives a `Chunk<? extends T>` and performs write operations. In Spring Batch 5.x, the primary method has the signature:
 
 ```java
 void write(Chunk<? extends T> chunk) throws Exception;
 ```
 
-Ở step tuần tự, thông thường chỉ một chunk được ghi tại một thời điểm. Với **multi-threaded step**, executor có thể xử lý nhiều chunk đồng thời trong **cùng một `StepExecution`**. Nếu step dùng cùng một writer instance, các lời gọi `write(...)` có thể chạy chồng lên nhau.
+In a sequential step, typically only one chunk is written at a time. With a **multi-threaded step**, the executor can process multiple chunks concurrently within **a single `StepExecution`**. If the step uses a single writer instance, `write(...)` calls can overlap.
 
 ```mermaid
 flowchart TD
     S["Multi-threaded step (1 StepExecution)"] --> T1["Thread A: chunk 1"]
     S --> T2["Thread B: chunk 2"]
     S --> T3["Thread C: chunk 3"]
-    T1 --> W["Cùng một ItemWriter instance"]
+    T1 --> W["Same ItemWriter instance"]
     T2 --> W
     T3 --> W
-    W --> O["File / Database / API đích"]
+    W --> O["Target File / Database / API"]
 ```
 
-**Điểm cần phân biệt:** trong **local partitioning**, manager tạo nhiều `StepExecution` worker, mỗi partition có `ExecutionContext` riêng. Khi writer được tạo bằng `@StepScope`, mỗi worker `StepExecution` nhận một instance riêng. Trái lại, `@StepScope` của một **multi-threaded step không partition** chỉ tạo một instance **cho cả step execution**, không tạo một writer cho mỗi thread.
+**Important distinction:** in **local partitioning**, the manager creates multiple worker `StepExecution`s, each partition having its own `ExecutionContext`. When a writer is defined with `@StepScope`, each worker `StepExecution` receives its own instance. By contrast, `@StepScope` on an **unpartitioned multi-threaded step** creates only one instance **for the entire step execution**, not one writer per thread.
 
-| Mô hình | Đơn vị chia việc | Writer có thể bị chia sẻ khi nào? |
+| Model | Unit of work distribution | When can the writer be shared? |
 | --- | --- | --- |
-| Step tuần tự | Một chunk tại một thời điểm | Thường không có ghi đồng thời trong cùng step |
-| Multi-threaded step | Nhiều chunk trong một `StepExecution` | Các thread cùng gọi một writer |
-| Parallel steps | Nhiều step độc lập | Nếu các step cùng tham chiếu singleton writer hoặc cùng tài nguyên đích |
-| Local partitioning | Mỗi partition là một `StepExecution` | Nếu dùng singleton writer, hoặc nhiều instance ghi chung file/record |
-| Remote partitioning | Các worker ở nhiều process/máy | Có thể không chia sẻ Java object nhưng vẫn tranh chấp cùng DB, file hoặc API |
+| Sequential step | One chunk at a time | Typically no concurrent writes within the same step |
+| Multi-threaded step | Multiple chunks inside one `StepExecution` | Threads invoke the same writer concurrently |
+| Parallel steps | Multiple independent steps | If steps reference the same singleton writer or target resource |
+| Local partitioning | Each partition is a `StepExecution` | If using a singleton writer, or multiple instances writing to the same file/record |
+| Remote partitioning | Workers across processes/machines | Do not share Java objects, yet still contend on the same DB, file, or API |
 
-Vì thế, câu hỏi “writer có thread-safe không?” cần xét **cả instance trong JVM lẫn tài nguyên đích dùng chung**.
+Therefore, asking "is the writer thread-safe?" requires checking **both the in-JVM instance and the shared target resource**.
 
-## 2. Ba loại lỗi thường bị trộn lẫn
+## 2. Three Failure Modes That Are Often Confused
 
-| Vấn đề | Bản chất | Triệu chứng |
+| Issue | Root nature | Symptoms |
 | --- | --- | --- |
-| **Java thread safety** | Nhiều thread truy cập trạng thái mutable mà không đồng bộ | Mất cập nhật, hỏng bộ đệm, race condition |
-| **Transaction/concurrency correctness** | Các transaction hoặc thao tác ngoài DB không được phối hợp | Lost update, lock conflict, ghi một phần, đảo thứ tự |
-| **Restart và idempotency** | Cùng bản ghi/side effect có thể được thực thi lại | Duplicate event, ghi file trùng, thanh toán hai lần |
+| **Java thread safety** | Multiple threads access mutable state without synchronization | Lost updates, corrupted buffers, race conditions |
+| **Transaction/concurrency correctness** | DB transactions or external operations are not coordinated | Lost updates, lock conflicts, partial writes, out-of-order effects |
+| **Restart and idempotency** | The same record/side effect can be executed more than once | Duplicate events, duplicate file rows, double payments |
 
-Một writer **thread-safe** có thể vẫn tạo side effect trùng nếu message được gửi trước khi transaction DB rollback. Ngược lại, một câu `UPDATE` idempotent chưa khiến biến `ArrayList` dùng chung trở nên thread-safe. Cần kiểm tra từng tầng riêng.
+A **thread-safe** writer can still produce duplicate side effects if a message is sent before a DB transaction rolls back. Conversely, an idempotent `UPDATE` statement does not make a shared `ArrayList` thread-safe. Each layer must be verified independently.
 
-## 3. Ví dụ writer không an toàn: bộ đếm và danh sách dùng chung
+## 3. Unsafe Writer Example: Shared Counter and List
 
-Giả sử muốn ghi log nghiệp vụ theo thứ tự nhận chunk:
+Suppose we want to record a business log in chunk arrival order:
 
 ```java
 import java.util.ArrayList;
@@ -79,50 +79,50 @@ public final class UnsafeAuditWriter implements ItemWriter<Invoice> {
 }
 ```
 
-Code trên có ít nhất ba lỗi trong môi trường concurrent:
+This code has at least three bugs under concurrency:
 
-1. `++nextSequence` là thao tác đọc–cộng–ghi, **không atomic**. Hai thread có thể cùng đọc cùng một giá trị rồi phát ra sequence trùng.
-2. `ArrayList` không hỗ trợ nhiều thread cùng `add` mà không có cơ chế đồng bộ. Dữ liệu có thể mất hoặc cấu trúc bên trong không còn nhất quán.
-3. `snapshot()` chạy trong lúc writer đang sửa danh sách cũng có nguy cơ đọc một trạng thái không nhất quán.
+1. `++nextSequence` is a read–modify–write operation, **not atomic**. Two threads can read the same value and emit duplicate sequence numbers.
+2. `ArrayList` does not support concurrent `add` calls from multiple threads without synchronization. Data can be lost or its internal structure corrupted.
+3. Calling `snapshot()` while the writer is modifying the list also risks reading an inconsistent state.
 
-Ngay cả khi thay `nextSequence` bằng `AtomicLong` và danh sách bằng collection concurrent, thứ tự các dòng thu được **vẫn phụ thuộc lịch chạy thread**, không nhất thiết bằng thứ tự `id` đầu vào. Nếu nghiệp vụ yêu cầu thứ tự tăng dần toàn cục, phải thiết kế lại cách tổ chức đầu ra.
+Even if `nextSequence` is replaced with `AtomicLong` and the list with a concurrent collection, the order of collected lines **still depends on thread scheduling**, not necessarily the input `id` order. If business rules require globally ascending order, the output organization must be redesigned.
 
-Ví dụ tương tự trong thực tế là một writer giữ `StringBuilder`, `BufferedWriter`, con trỏ file, batch buffer hoặc bộ đếm chung trong field; nhiều thread gọi `write` sẽ cùng sửa các field đó.
+A realistic equivalent is a writer holding a `StringBuilder`, `BufferedWriter`, file pointer, batch buffer, or shared counter in fields; multiple threads calling `write` mutate those fields concurrently.
 
-## 4. Writer nào cần thận trọng?
+## 4. Which Writers Require Extra Caution?
 
-Không thể kết luận một writer thread-safe chỉ bằng tên lớp. Phải đọc hợp đồng công khai của implementation, xem field nào mutable, lifecycle nào giữ trạng thái và có delegate nào bên dưới.
+You cannot conclude a writer is thread-safe from its class name alone. You must read the implementation's public contract, see which fields are mutable, which lifecycle hooks hold state, and which delegates lie underneath.
 
-| Loại writer | Rủi ro chính khi dùng chung | Hướng kiểm tra/xử lý |
+| Writer type | Main risk when shared | How to check/handle |
 | --- | --- | --- |
-| `FlatFileItemWriter` | Buffer, vị trí file, restart state, tài nguyên file chung | Xem như stateful; ưu tiên file riêng theo partition hoặc đồng bộ ghi và kiểm thử restart |
-| Custom writer có `List`, `Map`, counter, buffer | Race khi cập nhật state | Loại bỏ shared mutable state, dùng đồng bộ đúng phạm vi hoặc instance riêng |
-| `JdbcBatchItemWriter` | Implementation được thiết kế thread-safe sau khi cấu hình xong; vẫn có rủi ro từ SQL/DB | Không mutate cấu hình khi chạy; kiểm tra lock, idempotency và transaction |
-| Writer gọi REST/message broker | HTTP client có thể thread-safe, nhưng side effect chưa chắc idempotent | Idempotency key, retry/backoff, giới hạn concurrency, outbox nếu phù hợp |
-| `CompositeItemWriter` | Phụ thuộc các delegate và tài nguyên mà chúng truy cập | Kiểm tra từng delegate; composite không tự giải quyết race trong delegate |
-| Writer dùng `ItemStream` | `open/update/close` và `ExecutionContext` có state checkpoint | Xác định rõ ai sở hữu state và cách restart; kiểm thử failure |
+| `FlatFileItemWriter` | Buffer, file position, restart state, shared file resource | Treat as stateful; prefer one file per partition or synchronize writes and test restarts |
+| Custom writer with `List`, `Map`, counter, buffer | Races when updating state | Eliminate shared mutable state, synchronize at the right scope, or use isolated instances |
+| `JdbcBatchItemWriter` | Implementation designed to be thread-safe after configuration; SQL/DB risks remain | Do not mutate configuration at runtime; verify locking, idempotency, and transactions |
+| Writer calling REST/message broker | HTTP client may be thread-safe, yet side effects may not be idempotent | Idempotency keys, retry/backoff, concurrency caps, outbox if appropriate |
+| `CompositeItemWriter` | Depends on delegates and the resources they access | Audit every delegate; composite does not fix races inside delegates |
+| Writer implementing `ItemStream` | `open/update/close` and `ExecutionContext` carry checkpoint state | Clarify who owns state and how restarts work; test failures |
 
-**Ví dụ quan trọng:** `JdbcBatchItemWriter` thường có thể được dùng bởi nhiều thread **sau khi đã cấu hình đầy đủ**, nhưng không có nghĩa hai transaction cập nhật cùng một dòng DB luôn an toàn về nghiệp vụ. Thread safety của Java object và tính đúng khi tranh chấp SQL là hai điều khác nhau.
+**Key distinction:** `JdbcBatchItemWriter` can generally be called by multiple threads **after full configuration**, but that does not mean two transactions updating the same DB row are always business-safe. Java object thread safety and SQL contention correctness are two separate things.
 
-## 5. Dấu hiệu nhận biết writer có race condition
+## 5. Signs That a Writer Has a Race Condition
 
-Các lỗi concurrency thường không xuất hiện trong thử nghiệm với một thread. Khi tăng từ 1 lên 4 hoặc 8 thread, có thể gặp:
+Concurrency bugs often stay hidden in single-threaded tests. When scaling from 1 to 4 or 8 threads, you may observe:
 
-- File xuất có số dòng ít hơn input hoặc một vài dòng bị dính vào nhau.
-- ID/sequence trùng hoặc thiếu dù `JobExecution` vẫn báo `COMPLETED`.
-- Kết quả không ổn định: chạy lại cùng dataset nhưng hash/số lượng/thứ tự đầu ra khác nhau.
-- `NullPointerException`, `ConcurrentModificationException` hoặc lỗi I/O xuất hiện ngẫu nhiên.
-- `WRITE_COUNT` của Spring Batch không khớp dữ liệu nghiệp vụ thực sự đã commit ở đích.
-- Restart sinh dòng trùng hoặc ghi đè file đã hoàn tất của một partition khác.
-- Ghi vào API bên ngoài bị gửi lặp sau rollback, timeout hoặc retry.
+- Output files have fewer lines than the input or lines get interleaved/concatenated.
+- Duplicate or missing IDs/sequences even though `JobExecution` still reports `COMPLETED`.
+- Non-deterministic outputs: re-running the same dataset produces different hashes, counts, or orderings.
+- `NullPointerException`, `ConcurrentModificationException`, or random I/O errors.
+- Spring Batch's `WRITE_COUNT` does not match the business records actually committed at the destination.
+- Restarts generate duplicate rows or overwrite a completed file from another partition.
+- Writes to external APIs are sent multiple times after rollbacks, timeouts, or retries.
 
-**Không phải dấu hiệu nào cũng chứng minh nguyên nhân là Java race.** DB trigger, isolation level, dữ liệu nguồn thay đổi, đọc trùng chunk, transaction rollback và định tuyến partition sai cũng có thể gây triệu chứng tương tự. Phải dùng kiểm tra bất biến dữ liệu và quan sát theo `StepExecution` để khoanh vùng.
+**Not every symptom proves a Java race condition.** DB triggers, isolation levels, mutating source data, duplicate chunk reads, transaction rollbacks, and wrong partition routing can produce similar symptoms. Use data invariant checks and per-`StepExecution` observability to isolate the root cause.
 
-## 6. Cách 1: dùng writer vốn an toàn để gọi đồng thời
+## 6. Approach 1: Use a Writer Designed for Concurrent Calls
 
-Với nhu cầu cập nhật database, `JdbcBatchItemWriter` là một lựa chọn phổ biến. Sau khi dựng bean xong, tránh thay đổi cấu hình writer trong lúc job chạy; cho từng chunk thực thi trong transaction do Spring Batch quản lý.
+For database updates, `JdbcBatchItemWriter` is a common choice. Once the bean is built, avoid mutating its configuration while the job runs; let each chunk execute inside the transaction managed by Spring Batch.
 
-Ví dụ dùng Spring Batch 5.x với các `Invoice` chỉ mang `id`, và cột `processed` trong bảng `invoices`:
+Spring Batch 5.x example with `Invoice` carrying `id` and a `processed` column in the `invoices` table:
 
 ```java
 import javax.sql.DataSource;
@@ -147,29 +147,29 @@ class InvoiceWriterConfiguration {
                      """)
                 .itemSqlParameterSourceProvider(
                         item -> new MapSqlParameterSource("id", item.id()))
-                // Cập nhật lại bản ghi đã xử lý có thể ảnh hưởng 0 dòng.
+                // Re-updating an already-processed record may affect 0 rows.
                 .assertUpdates(false)
                 .build();
     }
 }
 ```
 
-Để ví dụ trên chạy, cơ sở dữ liệu cần có bảng `invoices(id, processed, ...)`; `Invoice` là record đã định nghĩa ở mục 3. Điều kiện `processed = FALSE` giúp thao tác cập nhật dễ chạy lại, nhưng **`assertUpdates(false)` không được dùng để che giấu mọi lỗi 0 dòng trong production**. Nếu nghiệp vụ yêu cầu mỗi lệnh phải cập nhật đúng một bản ghi, hãy định nghĩa rõ tình huống nào được phép 0 dòng và cảnh báo khi có sai lệch.
+For the example above to run, the database needs an `invoices(id, processed, ...)` table; `Invoice` is the record defined in Section 3. The `processed = FALSE` predicate helps make updates safe to re-run, yet **`assertUpdates(false)` must not be used to mask all zero-row failures in production**. If business rules require every command to update exactly one record, clearly define when 0 rows is valid and alert on discrepancies.
 
-Một writer JDBC thread-safe **không loại bỏ** các vấn đề sau:
+A thread-safe JDBC writer **does not eliminate** the following problems:
 
-- Hai chunk cùng chọn/ghi một ID do reader hoặc phạm vi partition bị sai.
-- Transaction deadlock hay lock wait khi có tranh chấp trên bảng/index.
-- Các side effect bên ngoài database bị phát lại sau retry hoặc crash.
-- Mất thứ tự ghi toàn cục khi nhiều chunk commit không theo thứ tự đọc.
+- Two chunks selecting/writing the same ID due to a faulty reader or overlapping partition ranges.
+- Transaction deadlocks or lock waits when contending on tables/indexes.
+- Side effects outside the database being replayed after retries or crashes.
+- Loss of global write ordering when chunks commit out of read order.
 
-Vì vậy phải thiết kế câu SQL, uniqueness constraint, transaction và idempotency cùng với Java thread safety.
+Therefore, SQL statements, uniqueness constraints, transactions, and idempotency must be designed alongside Java thread safety.
 
-## 7. Cách 2: đồng bộ các lời gọi write với SynchronizedItemStreamWriter
+## 7. Approach 2: Synchronize Write Calls with `SynchronizedItemStreamWriter`
 
-Khi cần tận dụng writer có sẵn nhưng chưa thread-safe (ví dụ một số writer giữ trạng thái khi xuất file), Spring Batch cung cấp `SynchronizedItemStreamWriter` để **serialize các lời gọi `write(...)`** của delegate.
+When reusing an existing writer that is not thread-safe (such as stateful file writers), Spring Batch provides `SynchronizedItemStreamWriter` to **serialize `write(...)` calls** on its delegate.
 
-Ví dụ cấu hình writer ghi CSV trong Spring Batch 5.x:
+Example configuring a CSV writer in Spring Batch 5.x:
 
 ```java
 import org.springframework.batch.item.file.FlatFileItemWriter;
@@ -203,34 +203,34 @@ class InvoiceCsvExportConfiguration {
 }
 ```
 
-Khi cấu hình step, truyền `invoiceCsvWriter` vào `.writer(...)`; **không truyền đồng thời delegate và wrapper vào các step chạy song song** nếu chúng còn ghi cùng file. Thư mục `output` phải có sẵn hoặc được chuẩn bị trước, và không để hai job instance độc lập cùng ghi đường dẫn đó.
+When configuring the step, pass `invoiceCsvWriter` to `.writer(...)`; **do not pass both the delegate and the wrapper to parallel steps** if they write to the same file. The `output` directory must already exist or be prepared beforehand, and two independent job instances must not write to the same path simultaneously.
 
-### Giới hạn của việc bọc synchronized writer
+### Limitations of Wrapping with a Synchronized Writer
 
-Wrapper giải quyết một vấn đề hẹp: **không để hai lời gọi `write(...)` của cùng wrapper thực hiện đồng thời**. Nó có những giới hạn quan trọng:
+The wrapper solves a narrow problem: **preventing two `write(...)` calls on the same wrapper from executing concurrently**. It has important limitations:
 
-1. `write(...)` được gọi tuần tự, nên phần ghi vốn là nút thắt **không có speedup theo worker**. Reader/processor có thể vẫn chạy đồng thời nhưng các thread sẽ xếp hàng tại writer.
-2. Wrapper không biến writer hoặc side effect thành một giao dịch chung với DB, message broker hay hệ thống file.
-3. Với writer stateful có `ItemStream.open/update/close` và lưu checkpoint, phải kiểm tra toàn bộ **lifecycle và restart**. Serialize `write` một mình không chứng minh rằng update state, commit chunk và restart đều nhất quán.
-4. Đầu ra vẫn có thể theo thứ tự chunk **hoàn tất trước**, khác thứ tự bản ghi gốc. `synchronized` không tự sắp xếp dữ liệu.
-5. Nếu reader dùng chung cũng không thread-safe, bọc writer không sửa được lỗi phía reader.
+1. `write(...)` is called sequentially, so if writing is the bottleneck there is **no speedup with more workers**. Reader/processor may still run concurrently, but threads will queue at the writer.
+2. The wrapper does not combine the writer or external side effects into a single shared transaction with a DB, message broker, or filesystem.
+3. For stateful writers with `ItemStream.open/update/close` and checkpointing, the full **lifecycle and restart** behavior must be checked. Serializing `write` alone does not prove state updates, chunk commits, and restarts are consistent.
+4. Output can still follow the order of chunks that **finish first**, differing from input record order. `synchronized` does not sort data.
+5. If the shared reader is also not thread-safe, wrapping the writer does not fix reader-side bugs.
 
-Đây là cách phù hợp khi muốn bảo vệ một writer chưa an toàn để triển khai có kiểm soát hoặc khi phần reader/processor mới là chi phí lớn, còn ghi rất nhanh. Nếu viết file chiếm hầu hết thời gian, nên chuyển sang thiết kế **mỗi partition một file riêng**.
+This approach fits when protecting an unsafe writer for controlled execution or when reader/processor cost dominates while writing is very fast. If writing files accounts for most of the runtime, switch to a **one file per partition** design.
 
-## 8. Cách 3: writer riêng cho từng partition
+## 8. Approach 3: Dedicated Writer per Partition
 
-Với **partitioning**, mỗi partition sở hữu một `StepExecution` và `ExecutionContext` riêng. Dùng `@StepScope` để tạo writer theo từng `StepExecution`, đồng thời chọn tài nguyên đầu ra **không trùng nhau**.
+With **partitioning**, each partition owns a separate `StepExecution` and `ExecutionContext`. Use `@StepScope` to instantiate a writer per `StepExecution`, and assign **non-overlapping** output resources.
 
-Ví dụ manager đưa trường `outputFile` vào context:
+For example, the manager places an `outputFile` entry in each context:
 
 ```java
-// Bên trong Partitioner: mỗi key gắn với đường dẫn riêng và ổn định.
+// Inside Partitioner: each key is bound to an isolated and stable path.
 ExecutionContext context = new ExecutionContext();
 context.putString("outputFile", "output/run-42/invoices-p003.csv");
 partitions.put("p003", context);
 ```
 
-Bean writer lấy đường dẫn từ context:
+The writer bean reads the path from the context:
 
 ```java
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -257,7 +257,7 @@ class InvoicePartitionWriterConfiguration {
 }
 ```
 
-Giả sử có `p000`, `p001`, `p002` và `p003`, mỗi context phải dùng đường dẫn khác nhau:
+Suppose there are `p000`, `p001`, `p002`, and `p003`; each context must specify a distinct path:
 
 ```text
 output/run-42/invoices-p000.csv
@@ -266,30 +266,30 @@ output/run-42/invoices-p002.csv
 output/run-42/invoices-p003.csv
 ```
 
-**Vì sao an toàn hơn?** Mỗi partition có writer instance và file riêng, nên các thread không tranh chấp cùng bộ đệm và con trỏ file. Sau khi các worker hoàn tất, một step tổng hợp riêng có thể ghép file theo thứ tự xác định; tránh cho nhiều partition tự append vào cùng một file đích.
+**Why is this safer?** Each partition has its own writer instance and file, so threads never contend on the same buffer or file pointer. Once all workers finish, a separate aggregation step can merge the files in deterministic order; avoid having multiple partitions append directly to a single shared file.
 
-Các điều kiện triển khai:
+Deployment requirements:
 
-- Tên file cần **duy nhất giữa các partition và giữa các job instance chạy đồng thời**, nhưng giữ **ổn định khi restart cùng job instance**.
-- Đảm bảo thư mục tồn tại và có quyền ghi trước khi mở file.
-- Không dựa vào `Thread.currentThread().getName()` để đặt tên file: thread có thể được tái sử dụng hoặc thay đổi sau restart.
-- Không sinh random filename mỗi lần `write`/restart nếu không có mapping bền vững tới partition gốc.
-- `@StepScope` chỉ cô lập instance theo `StepExecution`. Nếu trong **một partition step** lại chạy nhiều thread cùng lúc, writer scoped đó vẫn có thể nhận ghi đồng thời.
-- Nếu worker nằm ở các máy khác nhau, địa chỉ file cần phù hợp với hệ thống lưu trữ và khả năng truy cập của step tổng hợp.
+- Filenames must be **unique across partitions and across concurrently running job instances**, while remaining **stable when restarting the same job instance**.
+- Ensure directories exist and have write permissions before opening files.
+- Never rely on `Thread.currentThread().getName()` to name files: threads can be reused or differ after restart.
+- Never generate a random filename on every `write`/restart without a durable mapping back to the original partition.
+- `@StepScope` only isolates instances per `StepExecution`. If **a single partition step** itself runs multiple threads concurrently, that scoped writer can still receive concurrent writes.
+- If workers run on different hosts, file paths must suit shared storage and remain accessible to the aggregation step.
 
-Lưu ý: ghi file không tự rollback khi transaction DB rollback. Dù mỗi partition có file riêng, vẫn phải kiểm tra tương thích với checkpoint của `FlatFileItemWriter` và thiết kế khi worker lỗi giữa chừng.
+Note: file writes do not automatically roll back when a DB transaction rolls back. Even with per-partition files, compatibility with `FlatFileItemWriter` checkpoints and mid-run worker failures must still be tested.
 
-## 9. Cách 4: thay đổi thiết kế để giảm shared mutable state
+## 9. Approach 4: Redesign to Reduce Shared Mutable State
 
-Nếu writer tự viết có field lưu trạng thái qua các chunk, cân nhắc:
+If a custom writer keeps stateful fields across chunks, consider:
 
-1. **Biến state cục bộ vào `write(...)`** khi không cần chia sẻ giữa các lời gọi; data transformation nên là hàm thuần, không giữ buffer chung.
-2. **Dùng writer có tài nguyên độc lập cho từng partition** và context xác định; chọn cách này khi có thể chia vùng dữ liệu/đầu ra.
-3. **Sử dụng API đồng thời có hợp đồng rõ** (ví dụ `AtomicLong` cho counter, queue concurrent) nếu thật sự cần state chung; vẫn phải chứng minh thứ tự, transaction và checkpoint đúng.
-4. **Serialize khu vực ghi bắt buộc tuần tự** khi không thể loại bỏ tài nguyên chung; đo contention trước khi cho thêm worker.
-5. **Dùng cơ chế bền vững cho side effect ngoài DB** như transactional outbox, idempotency key, unique business key và retry có backoff.
+1. **Making state local to `write(...)`** when it does not need to persist across calls; data formatting/transformation should be pure without shared buffers.
+2. **Using writers with independent resources per partition** and deterministic contexts; prefer this when input/output domains can be partitioned.
+3. **Using concurrency APIs with clear contracts** (such as `AtomicLong` for counters or concurrent queues) if shared state is genuinely needed; ordering, transactions, and checkpoints must still be proven right.
+4. **Serializing inherently sequential write sections** when a shared resource cannot be removed; measure contention before adding more workers.
+5. **Using durable mechanisms for non-DB side effects** such as transactional outbox, idempotency keys, unique business keys, and retries with backoff.
 
-Ví dụ thao tác cập nhật một dòng với điều kiện idempotent:
+Example of a single-row update with an idempotent condition:
 
 ```sql
 UPDATE invoices
@@ -298,58 +298,58 @@ WHERE id = :id
   AND processed = FALSE;
 ```
 
-Nếu nhiều worker có thể xử lý cùng một `id`, phép cập nhật có điều kiện giúp tránh cập nhật trạng thái nhiều lần, nhưng không tự ngăn việc gửi hai email, ghi hai file hoặc tạo hai payment ngoài transaction. Ở những nơi này, cần idempotency gắn với định danh nghiệp vụ bền vững.
+If multiple workers can encounter the same `id`, the conditional update prevents flipping the flag multiple times, but does not by itself stop two emails, two files, or two payments outside the transaction. Those cases require idempotency bound to a durable business identifier.
 
-## 10. Vì sao synchronized và @StepScope không phải thuốc chữa mọi lỗi?
+## 10. Why `synchronized` and `@StepScope` Are Not Silver Bullets
 
-Ba cơ chế xử lý các phạm vi khác nhau:
+Different mechanisms address different boundaries:
 
-| Cơ chế | Đảm bảo chính | Điều không đảm bảo |
+| Mechanism | Primary guarantee | What it does not guarantee |
 | --- | --- | --- |
-| `synchronized` quanh `write` | Một critical section của writer tại một thời điểm trong cùng JVM/object | Thứ tự nghiệp vụ, DB rollback, không trùng side effect |
-| `@StepScope` | Instance riêng cho mỗi `StepExecution` | Instance riêng cho từng thread của cùng một step execution |
-| Partition range không chồng lấn | Hai partition không được giao cùng bản ghi nguồn theo thiết kế | Không có xung đột ở DB table khác, index, file hay API |
-| JDBC writer thread-safe | Java implementation có thể được gọi từ nhiều thread theo hợp đồng của lớp | Transaction isolation và nghiệp vụ đúng khi concurrent |
-| Unique constraint/idempotency key | Hạn chế một số hiệu ứng trùng tại hệ thống đích | Reader/file buffer sẽ thread-safe |
+| `synchronized` around `write` | One critical section of the writer at a time within the same JVM/object | Business ordering, DB rollback, deduplicated external side effects |
+| `@StepScope` | Separate instance per `StepExecution` | Separate instance per thread within the same step execution |
+| Non-overlapping partition ranges | Two partitions are not assigned the same source records by design | No conflicts on other DB tables, indexes, files, or APIs |
+| Thread-safe JDBC writer | Java implementation can be called from multiple threads per class contract | Transaction isolation and business correctness under concurrency |
+| Unique constraint/idempotency key | Limits certain duplicate effects at the target system | Thread-safe readers or file buffers |
 
-Một sơ đồ quyết định đơn giản:
+A simple decision flow:
 
 ```mermaid
 flowchart TD
-    A["Writer chạy trong môi trường nhiều thread?"] --> B{"Có state mutable / resource chung?"}
-    B -- Không --> C["Kiểm tra contract thread safety và nghiệp vụ"]
-    B -- Có --> D{"Có chia output theo partition được không?"}
-    D -- Có --> E["StepScope + writer/output riêng"]
-    D -- Không --> F{"Ghi đồng bộ có đáp ứng throughput?"}
-    F -- Có --> G["Synchronized writer + kiểm thử restart"]
-    F -- Không --> H["Thiết kế lại output, staging/outbox hoặc fan-in step"]
+    A["Writer running in a multi-threaded environment?"] --> B{"Mutable state / shared resource?"}
+    B -- No --> C["Verify thread-safety contract and business logic"]
+    B -- Yes --> D{"Can output be split per partition?"}
+    D -- Yes --> E["StepScope + isolated writer/output"]
+    D -- No --> F{"Does synchronized writing meet throughput?"}
+    F -- Yes --> G["Synchronized writer + restart testing"]
+    F -- No --> H["Redesign output, staging/outbox, or fan-in step"]
     C --> I["Stress test correctness + retry/restart"]
     E --> I
     G --> I
     H --> I
 ```
 
-## 11. Checkpoint, restart và thứ tự dữ liệu
+## 11. Checkpoints, Restarts, and Data Ordering
 
-### 11.1. Ghi thành công chưa chắc đã được checkpoint
+### 11.1. A Successful Write Is Not Necessarily Checkpointed
 
-Trong chunk-oriented processing, Spring Batch quản lý transaction và lưu trạng thái của reader/writer (nếu thực hiện `ItemStream`) vào `ExecutionContext`. Một external side effect có thể xảy ra trước khi metadata được commit. Khi worker chết và restart, cùng chunk có thể được thực thi lại.
+In chunk-oriented processing, Spring Batch manages transactions and saves reader/writer state (when implementing `ItemStream`) into `ExecutionContext`. An external side effect can happen before metadata commits. When a worker crashes and restarts, the same chunk can be executed again.
 
-Ví dụ:
+Example:
 
 ```text
-Chunk C đọc 100 bản ghi
-  -> Writer gửi 100 message ra broker ngoài transaction
-  -> Gửi xong, DB transaction rollback
-  -> Restart đọc lại chunk C
-  -> 100 message có thể bị gửi lần nữa
+Chunk C reads 100 records
+  -> Writer sends 100 messages to broker outside transaction
+  -> Sending finishes, DB transaction rolls back
+  -> Restart re-reads chunk C
+  -> 100 messages may be sent again
 ```
 
-Ngay cả khi writer chỉ có một thread, tình huống này vẫn có thể xảy ra. Khắc phục bằng idempotency ở consumer hoặc cơ chế outbox/transaction phù hợp, tùy mức bảo đảm giao nhận cần thiết.
+Even with a single-threaded writer, this scenario can happen. Solve it with consumer idempotency or an outbox/transactional mechanism matching required delivery guarantees.
 
-### 11.2. Không nhầm lẫn giữa thread-safe và giữ nguyên thứ tự
+### 11.2. Do Not Confuse Thread Safety with Order Preservation
 
-Giả sử chunk chứa các ID:
+Suppose chunks contain IDs:
 
 ```text
 Chunk A: 1..100
@@ -357,36 +357,36 @@ Chunk B: 101..200
 Chunk C: 201..300
 ```
 
-Trong multi-threaded step, `Chunk C` có thể xử lý xong trước `Chunk A`. Synchronized writer sẽ ghi từng chunk một, **nhưng thứ tự các chunk ghi phụ thuộc thời điểm chúng tới lock**. Nếu file phải sắp tăng theo ID, hãy partition và ghép file theo thứ tự, sort sau khi xuất, hoặc chọn mô hình xử lý tuần tự ở chặng yêu cầu order.
+In a multi-threaded step, `Chunk C` can finish processing before `Chunk A`. A synchronized writer writes one chunk at a time, **but chunk write order depends on when each reaches the lock**. If the file must be sorted ascending by ID, partition and merge files in order, sort after export, or use sequential processing on the order-sensitive stage.
 
-### 11.3. Lưu trạng thái writer không đúng có thể gây mất dữ liệu
+### 11.3. Improper Writer State Saving Can Cause Data Loss
 
-`FlatFileItemWriter` theo dõi trạng thái đầu ra phục vụ restart; khi nhiều thread ghi/chốt checkpoint trong một `StepExecution`, phải kiểm tra tính nhất quán giữa vị trí file và những chunk đã commit. Không tự động đặt `saveState(false)` chỉ để làm biến mất cảnh báo đồng bộ: điều đó có thể làm job **không thể restart chính xác** từ checkpoint cũ.
+`FlatFileItemWriter` tracks output state for restarts; when multiple threads write or update checkpoints within one `StepExecution`, consistency between file position and committed chunks must be verified. Do not blindly set `saveState(false)` just to silence synchronization warnings: doing so can make the job **unable to restart accurately** from prior checkpoints.
 
-Với mô hình phân vùng theo file, hãy bảo đảm output path, partition key và snapshot đầu vào được giữ ổn định trong cùng `JobInstance`. Khi restart, các partition đã hoàn thành thường được bỏ qua theo chính sách mặc định, còn partition lỗi có thể thực thi lại.
+With file-based partitioning, keep output paths, partition keys, and input snapshots stable within the same `JobInstance`. On restart, already-completed partitions are typically skipped under default policy, while failed partitions can re-execute.
 
-## 12. Kiểm chứng thread safety: phải đo kết quả thực, không chỉ nhìn log
+## 12. Verifying Thread Safety: Measure Actual Outputs, Not Just Logs
 
-Một quy trình kiểm thử gọn nhưng đủ sức phát hiện lỗi:
+A concise yet effective testing process:
 
-1. **Chuẩn bị dữ liệu cố định** có N bản ghi duy nhất; lưu danh sách PK/ID làm chuẩn.
-2. Chạy baseline với **1 worker** và thu đầu ra/kiểm tra số bản ghi đúng.
-3. Lặp lại cùng workload với **2, 4, 8 worker**, nhiều lượt và có dữ liệu/tải đủ lớn để tăng khả năng các lời gọi `write` chồng lấn.
-4. Kiểm tra bất biến nghiệp vụ: số dòng, số ID khác nhau, uniqueness, checksum nếu hợp lý, không có file bị hỏng hoặc record thiếu/trùng.
-5. Cố tình tạo chậm ở writer/DB hoặc cho chunk có thời gian xử lý khác nhau để bộc lộ race và đảo thứ tự. Không dựa vào một lần chạy thành công.
-6. Tạo lỗi/rollback/crash tại các điểm có thể kiểm soát, restart **cùng `JobInstance`** và kiểm tra đầu ra cuối cùng.
-7. Thu `StepExecution` status, `READ_COUNT`/`WRITE_COUNT`, `ROLLBACK_COUNT`, throughput, connection wait, lock contention và thời gian chờ writer lock.
+1. **Prepare a fixed dataset** with N unique records; store the reference list of PKs/IDs.
+2. Run a baseline with **1 worker** and capture output/verify exact record counts.
+3. Repeat the same workload with **2, 4, and 8 workers**, across multiple runs and sufficient data/load to encourage overlapping `write` calls.
+4. Check business invariants: row count, distinct ID count, uniqueness, checksums where applicable, and zero corrupted files or missing/duplicate records.
+5. Intentionally inject slowdowns in the writer/DB or varying chunk processing times to expose races and order inversions. Never rely on a single green run.
+6. Trigger errors/rollbacks/crashes at controlled points, restart **the same `JobInstance`**, and verify final output.
+7. Collect `StepExecution` status, `READ_COUNT`/`WRITE_COUNT`, `ROLLBACK_COUNT`, throughput, connection wait times, lock contention, and writer lock wait times.
 
-Với kết quả lưu vào bảng có business key `invoice_id`, có thể đối chiếu:
+When outputs go to a table with business key `invoice_id`, you can reconcile with:
 
 ```sql
--- Số bản ghi thực sự có kết quả (không thay thế bước xác minh input).
+-- Records that actually have output (does not replace input verification).
 SELECT COUNT(*) AS total_rows,
        COUNT(DISTINCT invoice_id) AS unique_invoices
 FROM invoice_export_result
 WHERE run_id = :runId;
 
--- Những invoice bị ghi nhiều hơn một lần.
+-- Invoices written more than once.
 SELECT invoice_id, COUNT(*) AS occurrences
 FROM invoice_export_result
 WHERE run_id = :runId
@@ -394,70 +394,70 @@ GROUP BY invoice_id
 HAVING COUNT(*) > 1;
 ```
 
-Các truy vấn chỉ là ví dụ kiểm tra nếu hệ thống có bảng kết quả như trên. Muốn phát hiện bản ghi **thiếu**, còn phải đối chiếu tập ID đầu vào chuẩn với tập ID đầu ra, không chỉ so `COUNT(*)`. Nếu bảng đích có unique constraint, duplicate insert có thể bị reject; log và số lần retry lúc đó là tín hiệu quan trọng.
+These queries are only example checks if your system has such a result table. To detect **missing** records, you must also diff the expected input ID set against the output ID set, not merely compare `COUNT(*)`. If the target table has a unique constraint, duplicate inserts may be rejected; logs and retry counts are crucial signals in that case.
 
-Không coi `JobExecution=COMPLETED` hay `WRITE_COUNT=N` là bằng chứng đủ: counter có thể đếm item đã qua writer, trong khi side effect ngoài transaction chưa bảo đảm tính bền vững và uniqueness.
+Never treat `JobExecution=COMPLETED` or `WRITE_COUNT=N` as sufficient proof: counters may reflect items passed to the writer while non-transactional side effects lack durability or uniqueness guarantees.
 
-## 13. Cân bằng thread safety và hiệu năng
+## 13. Balancing Thread Safety and Performance
 
-Một writer khóa toàn bộ `write` có thể an toàn về mặt truy cập bộ đệm nhưng biến phần ghi thành nút thắt. Hãy đo **thời gian chờ khóa writer** trước và sau khi bọc synchronized.
+A writer locking the entire `write` method may protect its internal buffers while turning writing into a bottleneck. Measure **writer lock wait time** before and after wrapping with synchronization.
 
-| Quan sát | Giải thích khả dĩ | Điều chỉnh |
+| Observation | Possible explanation | Adjustment |
 | --- | --- | --- |
-| Thêm thread nhưng throughput không tăng, writer lock wait cao | Writer đang serialize mọi chunk | Chia file/output theo partition, tối ưu ghi hoặc giảm thread |
-| Writer lock wait thấp, DB CPU và lock wait cao | Nút thắt ở SQL/DB | Index/query/transaction, giảm tranh chấp và pool sizing |
-| CPU app bão hòa nhưng writer nhàn | Reader/processor CPU-bound | Tối ưu tính toán, số worker gần CPU hiệu dụng |
-| Đầu ra đủ nhưng thứ tự sai | Chunk hoàn tất khác thứ tự đầu vào | Fan-in có sắp xếp hoặc xử lý tuần tự ở chặng order-sensitive |
-| Chạy thường đúng, restart sinh duplicate | Side effect không idempotent hoặc checkpoint sai | Outbox/idempotency, kiểm tra `ItemStream` và commit |
-| Mỗi partition có writer riêng nhưng file vẫn hỏng | Nhiều partition trỏ cùng resource | Sửa quy tắc tạo output path và cô lập theo partition |
+| Adding threads does not raise throughput; writer lock wait is high | Writer is serializing every chunk | Split files/outputs by partition, optimize writes, or reduce threads |
+| Writer lock wait is low; DB CPU and lock wait are high | Bottleneck is in SQL/DB | Tune indexes/queries/transactions, reduce contention, and size pools |
+| App CPU saturated while writer is idle | Reader/processor is CPU-bound | Optimize computation, align worker count with effective CPU |
+| All outputs present but out of order | Chunks complete out of input order | Ordered fan-in or sequential processing for order-sensitive stages |
+| Normal runs succeed; restarts create duplicates | Non-idempotent side effects or broken checkpoints | Outbox/idempotency, audit `ItemStream` and commit boundaries |
+| Each partition has its own writer yet files still corrupt | Multiple partitions target the same resource | Fix output path generation and isolate per partition |
 
-Đối với workload lớn, **song song hóa reader/processor và giữ chặng ghi tuần tự** có thể hợp lý nếu xử lý nặng còn ghi nhẹ. Ngược lại, nếu writer chiếm phần lớn thời gian, cần tách output theo partition hoặc đổi kiến trúc lưu trữ; tăng số thread đơn thuần không giúp vượt qua chặng ghi chung.
+For large workloads, **parallelizing reader/processor while keeping the write stage sequential** can make sense when processing is heavy and writing is lightweight. Conversely, if the writer dominates total runtime, split outputs by partition or change the storage architecture; simply adding threads will not bypass a shared write bottleneck.
 
-## 14. Các tình huống thực tế
+## 14. Practical Scenarios
 
-### Tình huống A: Xuất hàng triệu bản ghi ra một CSV
+### Scenario A: Exporting Millions of Records to One CSV
 
-Một `FlatFileItemWriter` singleton nhận dữ liệu từ nhiều thread. Sau khi bật executor, thỉnh thoảng thiếu dòng và file không theo thứ tự mong muốn. Nếu chỉ thêm `synchronized`, có thể tránh hai lời gọi `write` chồng nhau nhưng vẫn không bảo đảm thứ tự dữ liệu và cách phục hồi file.
+A singleton `FlatFileItemWriter` receives data from multiple threads. After enabling an executor, rows occasionally go missing and the file is unordered. Simply adding `synchronized` avoids overlapping `write` calls, yet still fails to guarantee data ordering or clean file recovery.
 
-**Hướng triển khai:** chuyển sang partitioning; tạo writer scoped theo từng partition, mỗi partition ghi một file tên ổn định. Cuối job, chạy step tổng hợp có sắp thứ tự rõ ràng và chỉ công bố file kết quả sau khi xác minh đủ partition.
+**Implementation direction:** switch to partitioning; create a `@StepScope` writer per partition writing to a stable per-partition filename. At the end of the job, run an explicit, ordered merge step and publish the final file only after verifying all partitions completed.
 
-### Tình huống B: Cập nhật trạng thái hàng triệu hóa đơn
+### Scenario B: Updating Status of Millions of Invoices
 
-Writer sử dụng `JdbcBatchItemWriter` với SQL cập nhật theo PK. Bean có thể an toàn khi gọi đồng thời, nhưng nếu hai worker được chia range chồng nhau, việc cập nhật không độc lập. Ngoài kiểm tra Java thread safety, phải xác minh partition không overlap và dùng ràng buộc DB/idempotency phù hợp.
+The writer uses `JdbcBatchItemWriter` with an update SQL keyed by PK. The bean can be called concurrently, yet if two workers receive overlapping ranges, their updates are not independent. Beyond Java thread safety, you must verify non-overlapping partitions and apply appropriate DB constraints/idempotency.
 
-**Hướng triển khai:** chia primary key range không giao nhau, kiểm tra transaction/DB locks, dùng SQL nhất quán; điều chỉnh concurrency theo JDBC pool và DB capacity.
+**Implementation direction:** split non-overlapping primary key ranges, check transactions/DB locks, use consistent SQL, and tune concurrency to match the JDBC pool and DB capacity.
 
-### Tình huống C: Gửi yêu cầu thanh toán hoặc thông báo qua API
+### Scenario C: Sending Payment Requests or Notifications via API
 
-HTTP client có thể được chia sẻ giữa các thread, nhưng timeout khiến client không biết server đã xử lý hay chưa. Retry có thể gửi cùng lệnh thêm lần nữa.
+An HTTP client can be shared across threads, yet timeouts leave the client uncertain whether the server processed the request. Retries can send the same command again.
 
-**Hướng triển khai:** đặt idempotency key theo lệnh nghiệp vụ, yêu cầu server đích xử lý lặp an toàn, có circuit breaker/backoff và theo dõi retry. Không dùng synchronized trong JVM như một cơ chế chống gửi trùng xuyên máy hoặc sau restart.
+**Implementation direction:** attach a deterministic idempotency key per business command, require the target server to handle repeated requests safely, add circuit breakers/backoff, and monitor retries. Do not use in-JVM `synchronized` as a cross-machine or post-restart deduplication mechanism.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Câu 1.** Một multi-threaded step dùng `@StepScope FlatFileItemWriter`. Vì sao chưa thể kết luận có một writer cho mỗi thread?
+**Question 1.** A multi-threaded step uses a `@StepScope FlatFileItemWriter`. Why can't we conclude there is one writer per thread?
 
-**Đáp án:** `@StepScope` tạo instance theo `StepExecution`. Multi-threaded step vẫn chỉ có một `StepExecution` cho các thread xử lý chunk, nên instance đó có thể được chia sẻ.
+**Answer:** `@StepScope` creates one instance per `StepExecution`. A multi-threaded step still has a single `StepExecution` shared across chunk worker threads, so that instance can be shared.
 
-**Câu 2.** Bọc `SynchronizedItemStreamWriter` có bảo đảm file CSV được sắp theo PK?
+**Question 2.** Does wrapping with `SynchronizedItemStreamWriter` guarantee the CSV file is sorted by PK?
 
-**Đáp án:** Không. Nó serialize `write`, nhưng các chunk có thể đến writer theo thứ tự khác với thứ tự đọc. Cần cơ chế sắp xếp hoặc ghép kết quả theo thứ tự xác định.
+**Answer:** No. It serializes `write`, but chunks can reach the writer in a different order from read order. A sorting mechanism or deterministic ordered merge is required.
 
-**Câu 3.** `JdbcBatchItemWriter` được thiết kế thread-safe thì có cần kiểm tra partition overlap, DB lock và retry không?
+**Question 3.** If `JdbcBatchItemWriter` is designed to be thread-safe, do we still need to check partition overlap, DB locks, and retries?
 
-**Đáp án:** Có. Java thread safety không thay thế transaction correctness, idempotency và thiết kế phân chia công việc.
+**Answer:** Yes. Java thread safety does not replace transaction correctness, idempotency, and proper work partitioning.
 
-**Câu 4.** Khi restart job gửi message ngoài DB, người nhận thấy message trùng dù writer chỉ có một thread. Đây nhất thiết là lỗi thread safety?
+**Question 4.** When restarting a job that sends messages outside the DB, recipients observe duplicate messages even though the writer uses only one thread. Is this necessarily a thread-safety bug?
 
-**Đáp án:** Không. Có thể là lỗi giữa thời điểm gửi side effect và thời điểm commit/checkpoint. Cần idempotency hoặc cơ chế giao nhận có bảo đảm phù hợp.
+**Answer:** No. It can happen between sending the side effect and committing/checkpointing. Idempotency or an appropriate guaranteed-delivery mechanism is required.
 
-## 16. Tài liệu đối chiếu
+## 16. References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): kiến trúc multi-threaded step, parallel step và partitioning.
-- [Spring Batch Reference — Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers.html): các implementation của `ItemReader`/`ItemWriter`.
-- [Spring Batch API — ItemWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/ItemWriter.html): hợp đồng `write(Chunk<? extends T>)`.
-- [Spring Batch API — SynchronizedItemStreamWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/support/SynchronizedItemStreamWriter.html): wrapper đồng bộ ghi.
-- [Spring Batch API — JdbcBatchItemWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/database/JdbcBatchItemWriter.html): writer JDBC và điều kiện thread safety sau cấu hình.
-- [Spring Batch API — FlatFileItemWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/file/FlatFileItemWriter.html): writer file và trạng thái đầu ra phục vụ restart.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel step, and partitioning architectures.
+- [Spring Batch Reference — Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers.html): `ItemReader`/`ItemWriter` implementations.
+- [Spring Batch API — ItemWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/ItemWriter.html): `write(Chunk<? extends T>)` contract.
+- [Spring Batch API — SynchronizedItemStreamWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/support/SynchronizedItemStreamWriter.html): synchronized write wrapper.
+- [Spring Batch API — JdbcBatchItemWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/database/JdbcBatchItemWriter.html): JDBC writer and post-configuration thread-safety conditions.
+- [Spring Batch API — FlatFileItemWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/file/FlatFileItemWriter.html): file writer and output state for restarts.
 
-**Ghi nhớ:** trước khi tăng số thread, xác định writer có giữ state mutable hoặc chia sẻ cùng resource không. Chọn writer đáp ứng contract đồng thời, cô lập instance/tài nguyên theo partition, hoặc đồng bộ khu vực ghi khi thật sự cần; sau đó kiểm tra **đủ dữ liệu, không trùng side effect, restart đúng và throughput thực tế**. Thread safety là điều kiện cần để mở rộng Spring Batch an toàn, nhưng phải đi cùng transaction và thiết kế vận hành.
+> **Takeaway:** before increasing thread counts, verify whether your writer holds mutable state or shares a resource. Pick a writer that satisfies the concurrency contract, isolate instances/resources per partition, or synchronize the write boundary only when justified; then verify **data completeness, zero duplicate side effects, accurate restarts, and measured throughput**. Thread safety is necessary for scaling Spring Batch safely, but it must go hand in hand with transaction and operational design.

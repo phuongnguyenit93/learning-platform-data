@@ -1,118 +1,118 @@
-# Multi-query trả nhiều đoạn trùng và tăng nhiễu ngữ cảnh
+# Multi-Query Returns Duplicate Passages and Increases Context Noise
 
-Multi-query giúp RAG tìm bằng chứng bằng nhiều cách diễn đạt của cùng một câu hỏi. Một câu hỏi gốc có thể được mở rộng thành các truy vấn về từ đồng nghĩa, thuật ngữ chuyên ngành, nguyên nhân, điều kiện hoặc cách diễn đạt khác. Retriever chạy từng truy vấn rồi hợp nhất kết quả. Cách này tăng khả năng tìm thấy tài liệu liên quan, nhưng cũng dễ trả về cùng một đoạn nhiều lần hoặc nhiều chunk gần như giống nhau.
+Multi-query helps RAG locate evidence using multiple phrasings of the same question. An original question can be expanded into queries targeting synonyms, domain terminology, causes, conditions, or alternative phrasings. The retriever runs each query and merges the results. This improves the chance of finding relevant documents, yet also easily returns the same passage multiple times or many nearly identical chunks.
 
-Nếu ứng dụng nối tất cả kết quả thành một context, prompt có thể chứa nhiều bản lặp của cùng một ý. Những đoạn quan trọng khác bị đẩy khỏi giới hạn token, model chú ý quá mức vào một nguồn, chi phí tăng và câu trả lời có thể trở nên thiên lệch. Vấn đề thường xuất hiện khi số query variant tăng, chunking có overlap lớn hoặc bước hợp nhất không nhận diện được danh tính tài liệu ổn định.
+If the application simply concatenates all results into one context, the prompt can contain multiple repetitions of the same point. Other important passages get pushed out of the token limit, the model over-attends to a single source, cost rises, and answers can become biased. The problem typically surfaces when the number of query variants grows, chunking has large overlap, or the merge step fails to recognize stable document identity.
 
-Trong module **SPRING_AI_RAG**, cần chẩn đoán vấn đề ở cả ba lớp: chất lượng query expansion, cách retrieval xếp hạng và cách ứng dụng hợp nhất/chọn context. Tăng `topK` hoặc thêm query variant mà không đo độ đa dạng có thể làm nhiễu nặng hơn.
+In the **SPRING_AI_RAG** module, you must diagnose this issue across all three layers: query expansion quality, retrieval ranking behavior, and how the application merges/selects context. Raising `topK` or adding query variants without measuring diversity can worsen noise.
 
-## Nhận diện triệu chứng
+## Recognizing Symptoms
 
-Một câu hỏi về chính sách MFA có thể được mở rộng thành:
+A question about MFA policy might be expanded into:
 
-- “Điều kiện bật MFA cho tài khoản quản trị là gì?”
-- “Quản trị viên cần xác thực đa yếu tố khi nào?”
-- “MFA requirement for privileged accounts”
-- “Trường hợp miễn MFA cho service account”
+- "What are the conditions for enabling MFA on administrator accounts?"
+- "When do administrators need multi-factor authentication?"
+- "MFA requirement for privileged accounts"
+- "Cases exempt from MFA for service accounts"
 
-Các truy vấn có thể cùng trả về chunk `policy-access-v3#4.2`. Nếu ứng dụng ghép kết quả theo thứ tự nhận được, chunk này có thể xuất hiện bốn lần. Một số chunk khác từ cùng tài liệu cũng có thể chỉ khác vài câu do overlap.
+These queries may all return chunk `policy-access-v3#4.2`. If the application appends results in arrival order, this chunk may appear four times. Other chunks from the same document may also differ by only a few sentences due to overlap.
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-- Prompt context có nhiều đoạn cùng `documentId`, `chunkId` hoặc cùng source/page.
-- Số lượng candidate tăng theo số query variant nhưng số tài liệu duy nhất tăng rất ít.
-- Nhiều token được dùng để lặp lại một quy tắc hoặc một đoạn văn.
-- Một tài liệu chiếm phần lớn context dù câu hỏi cần bằng chứng từ nhiều nguồn.
-- Kết quả cuối có nhiều đoạn tương tự, trong khi một khía cạnh của câu hỏi bị thiếu.
-- Latency và chi phí tăng sau khi bật multi-query nhưng chất lượng câu trả lời không tăng tương ứng.
+- Prompt context contains multiple passages sharing the same `documentId`, `chunkId`, or source/page.
+- Candidate count grows with query variant count while unique document count barely increases.
+- Many tokens are spent repeating a single rule or paragraph.
+- One document dominates the context even though the question needs evidence from multiple sources.
+- Final results contain many similar passages while one aspect of the question is missing.
+- Latency and cost climb after enabling multi-query without a corresponding gain in answer quality.
 
-### Phân biệt các loại trùng lặp
+### Distinguishing Types of Duplication
 
-Không phải mọi kết quả giống nhau đều có thể loại bỏ bằng cùng một quy tắc.
+Not every similar result can be dropped using the same rule.
 
-| Loại | Ví dụ | Cách xử lý ban đầu |
+| Type | Example | Initial Handling |
 |---|---|---|
-| Trùng chính xác | Cùng `Document.id` xuất hiện từ nhiều query | Gộp thành một kết quả, giữ thông tin query nào tìm thấy |
-| Trùng định danh nguồn | Cùng `sourceId`, version, chunk/page nhưng ID index khác nhau | Dùng khóa nguồn ổn định để nhận diện |
-| Trùng nội dung sau chuẩn hóa | Nội dung giống nhau, khác khoảng trắng hoặc định dạng | So sánh fingerprint sau chuẩn hóa |
-| Chunk chồng lấn | Hai chunk kề nhau lặp phần lớn câu văn do overlap | Giữ đoạn bổ sung hoặc gom theo parent/source |
-| Gần trùng ngữ nghĩa | Hai đoạn diễn đạt lại cùng một ý | Dùng near-duplicate detection có ngưỡng và ràng buộc |
-| Bằng chứng độc lập cùng kết luận | Hai tài liệu khác nguồn xác nhận cùng một quy tắc | Thường giữ cả hai nếu độ tin cậy hoặc tính độc lập có giá trị |
+| Exact duplicate | Same `Document.id` returned by multiple queries | Merge into one result, retaining which queries found it |
+| Source-identity duplicate | Same `sourceId`, version, chunk/page but different index IDs | Use a stable source key to identify |
+| Post-normalization duplicate | Identical text differing only in whitespace or formatting | Compare normalized fingerprints |
+| Overlapping chunks | Two adjacent chunks repeat most sentences due to overlap | Keep incremental info or merge by parent/source |
+| Semantic near-duplicate | Two passages rephrase the same point | Use thresholded, constrained near-duplicate detection |
+| Independent corroborating evidence | Two distinct sources confirm the same rule | Usually keep both when credibility or independence matters |
 
-Đặc biệt, hai tài liệu cùng nói “MFA bắt buộc” có thể là bằng chứng độc lập từ chính sách và hướng dẫn kiểm toán. Loại một trong hai có thể làm giảm khả năng kiểm chứng. Mục tiêu là giảm lặp vô ích, không xóa mất sự corroboration từ các nguồn có thẩm quyền.
+In particular, two documents both stating "MFA is mandatory" may be independent evidence from a policy and an audit guide. Dropping one can weaken verifiability. The goal is to cut useless repetition, not erase corroboration from authoritative sources.
 
-## Đo mức trùng lặp trước khi sửa
+## Measuring Duplication Before Fixing
 
-Trước tiên, ghi lại kết quả từng query variant thay vì chỉ log danh sách đã hợp nhất. Với mỗi request, lưu các trường không nhạy cảm:
+First, record results per query variant instead of logging only the merged list. For each request, store non-sensitive fields:
 
-- ID của query gốc và query variant.
-- Số candidate mỗi variant trả về.
-- `Document.id`, `sourceId`, version, chunk/section và rank.
-- Điểm similarity nếu retriever cung cấp.
-- Số ID duy nhất sau hợp nhất.
-- Số nguồn duy nhất và số chunk duy nhất.
-- Số token context trước/sau deduplication.
-- Số bằng chứng bắt buộc được bao phủ sau khi chọn context.
-- Thời gian expansion, retrieval, fusion, reranking và context assembly.
+- IDs of the original query and query variants.
+- Candidate count returned by each variant.
+- `Document.id`, `sourceId`, version, chunk/section, and rank.
+- Similarity score if provided by the retriever.
+- Unique ID count after merging.
+- Unique source count and unique chunk count.
+- Context token count before/after deduplication.
+- Count of mandatory evidence items covered after context selection.
+- Time spent in expansion, retrieval, fusion, reranking, and context assembly.
 
-Không ghi raw query hoặc nội dung tài liệu vào log nếu chúng có thể chứa PII, bí mật hoặc dữ liệu nội bộ. Dùng trace ID, query ID giả lập, document ID đã được phép và số liệu tổng hợp.
+Do not log raw queries or document content if they may contain PII, secrets, or internal data. Use trace IDs, synthetic query IDs, authorized document IDs, and aggregate statistics.
 
-### Duplicate ratio và unique evidence ratio
+### Duplicate Ratio and Unique Evidence Ratio
 
-Giả sử có \(M\) query variant, mỗi variant trả một danh sách candidate. Gọi \(C\) là tổng số lượt xuất hiện của candidate và \(U\) là số identity duy nhất:
+Suppose there are \(M\) query variants, each returning a candidate list. Let \(C\) be the total number of candidate occurrences and \(U\) be the number of unique identities:
 
 \[
 \text{Duplicate Ratio} = \frac{C-U}{C}
 \]
 
-Khi \(C=0\), báo chỉ số là không có dữ liệu thay vì chia cho 0.
+When \(C=0\), report the metric as unavailable rather than dividing by 0.
 
 \[
 \text{Unique Result Ratio} = \frac{U}{C}
 \]
 
-Ví dụ 4 query variant trả tổng cộng 32 lượt candidate nhưng chỉ có 12 document identity khác nhau:
+For example, 4 query variants return a total of 32 candidate entries across only 12 distinct document identities:
 
-- Duplicate ratio = \((32-12)/32 = 0{,}625\), tức 62,5%.
-- Unique result ratio = \(12/32 = 0{,}375\), tức 37,5%.
+- Duplicate ratio = \((32-12)/32 = 0.625\), or 62.5%.
+- Unique result ratio = \(12/32 = 0.375\), or 37.5%.
 
-Hai chỉ số này đo sự lặp theo identity. Chúng chưa cho biết 12 tài liệu đó có hữu ích hay không; cần kết hợp relevance, evidence coverage và chất lượng câu trả lời.
+These two metrics measure identity-level repetition. They do not yet reveal whether those 12 documents are useful; combine them with relevance, evidence coverage, and answer quality.
 
-### Đo mức tập trung vào một nguồn
+### Measuring Single-Source Concentration
 
-Có thể thống kê tỷ lệ candidate hoặc token context đến từ từng `sourceId`. Nếu một nguồn chiếm gần hết context, hãy kiểm tra xem đó là do nguồn này thực sự là tài liệu chuẩn hay do các query variant cùng tìm một đoạn.
+You can track the percentage of candidates or context tokens coming from each `sourceId`. If one source occupies nearly the entire context, verify whether that is because it is genuinely the authoritative document or because query variants repeatedly hit the same passage.
 
-Một chỉ số đơn giản:
+A simple metric:
 
 \[
 \text{Source Share}(s)=
-\frac{\text{số kết quả được chọn từ nguồn }s}
-{\text{tổng số kết quả được chọn}}
+\frac{\text{number of selected results from source } s}
+{\text{total number of selected results}}
 \]
 
-Source share cao không tự động là lỗi. Nếu một chính sách chính thức là nguồn duy nhất có thẩm quyền, tỷ lệ cao có thể hợp lý. Cần đối chiếu với yêu cầu bằng chứng của truy vấn.
+A high source share is not automatically a bug. If one official policy is the sole authoritative source, a high share may be reasonable. Cross-check against the query's evidence requirements.
 
-## Các nguyên nhân thường gặp
+## Common Causes
 
-### Query expansion tạo các biến thể quá giống nhau
+### Query Expansion Produces Overly Similar Variants
 
-Nếu LLM tạo năm câu chỉ khác cách đảo từ, retriever thực hiện năm lần tìm gần như cùng một không gian. Nên yêu cầu mỗi variant đại diện cho một góc tìm kiếm cụ thể, chẳng hạn điều kiện, ngoại lệ, quy trình hoặc thuật ngữ thay thế. Loại các variant trùng với câu hỏi gốc hoặc trùng lẫn nhau trước khi gọi retriever.
+If the LLM generates five sentences that merely shuffle words, the retriever searches nearly the same vector neighborhood five times. Require each variant to represent a distinct search angle, such as conditions, exceptions, procedures, or alternative terminology. Drop variants identical to the original question or to each other before calling the retriever.
 
-Không cần cố định số lượng query variant lớn. Với câu hỏi đơn giản, một query gốc có thể đủ. Với câu hỏi nhiều khía cạnh, có thể tạo một số ít variant có mục đích rõ ràng. Số lượng nên được điều chỉnh theo lợi ích biên đo được.
+You do not need a large fixed number of query variants. For simple questions, the original query alone may suffice. For multi-faceted questions, generate a small number of clearly targeted variants. Tune the count based on measured marginal gain.
 
-### Overlap khi chia chunk quá lớn
+### Chunking Overlap Too Large
 
-Chunking overlap giúp giữ ngữ cảnh ở ranh giới, nhưng nhiều chunk liên tiếp có thể chứa phần văn bản giống nhau. Khi nhiều query tìm thấy các chunk kề nhau, context lặp tăng nhanh. Kiểm tra `chunkSize`, `overlap`, parent ID và cách parser cắt tiêu đề/bảng trước khi thay đổi retrieval.
+Chunking overlap preserves boundary context, yet many consecutive chunks can share overlapping text. When multiple queries hit adjacent chunks, context repetition grows quickly. Inspect `chunkSize`, `overlap`, parent IDs, and how the parser splits headings/tables before changing retrieval.
 
-Không giảm overlap một cách máy móc. Nếu giảm quá nhiều, câu trả lời có thể mất điều kiện hoặc phần giải thích nằm ở chunk liền kề. Đo cả duplicate ratio và evidence coverage sau khi thay chunking.
+Do not reduce overlap mechanically. Reducing it too much can drop conditions or explanations sitting in adjacent chunks. Measure both duplicate ratio and evidence coverage after changing chunking.
 
-### Document identity không ổn định
+### Unstable Document Identity
 
-Nếu mỗi lần ingest tạo ID mới, cùng một chunk có thể xuất hiện như hai tài liệu khác nhau. Tương tự, adapter có thể trả ID nội bộ khác nhau cho bản sao từ cùng nguồn. Cần lưu identity ổn định từ source, version và chunk locator.
+If every ingestion run generates a fresh ID, the same chunk can appear as two different documents. Likewise, an adapter might return different internal IDs for copies from the same source. Persist a stable identity derived from source, version, and chunk locator.
 
-### Nối danh sách thay vì hợp nhất
+### Appending Lists Instead of Merging
 
-Một lỗi phổ biến là:
+A common bug looks like this:
 
 ~~~java
 List<Document> contextDocuments = new ArrayList<>();
@@ -121,111 +121,111 @@ for (String query : expandedQueries) {
 }
 ~~~
 
-Đoạn mã này nối nguyên danh sách. Nó không loại duplicate, không giữ rank provenance và không giới hạn số tài liệu toàn cục. Khi có \(M\) query variant và mỗi truy vấn lấy \(K\) kết quả, candidate pool có thể lên tới \(M \times K\).
+This snippet naively concatenates lists. It does not deduplicate, does not preserve rank provenance, and imposes no global document cap. With \(M\) query variants and \(K\) results per query, the candidate pool can reach \(M \times K\).
 
-### Hợp nhất theo score không phù hợp
+### Inappropriate Score-Based Merging
 
-Điểm similarity từ các query khác nhau không nhất thiết phản ánh cùng một thang đo, đặc biệt khi dùng nhiều retriever, filter hoặc index. Sắp xếp tất cả kết quả chỉ bằng score rồi cắt top K có thể thiên lệch về query tạo score lớn hơn. Dùng rank fusion như Reciprocal Rank Fusion (RRF) là lựa chọn thường hữu ích khi cần kết hợp thứ hạng từ nhiều danh sách.
+Similarity scores from different queries do not necessarily reflect the same scale, especially across multiple retrievers, filters, or indexes. Sorting all results solely by score and slicing the top K can bias toward whichever query yields larger raw scores. Using rank fusion such as Reciprocal Rank Fusion (RRF) is often useful when combining rankings across multiple lists.
 
-### Filter và quyền truy cập không nhất quán
+### Inconsistent Filters and Access Controls
 
-Nếu các query variant không áp dụng cùng tenant, ACL, language hoặc time filter, tập kết quả có thể lẫn tài liệu ngoài phạm vi. Deduplication không phải cơ chế phân quyền. Mỗi lần retrieval phải chạy trong cùng security context và filter được xác thực phía máy chủ.
+If query variants do not apply the exact same tenant, ACL, language, or time filters, the result pool can mix out-of-scope documents. Deduplication is not an authorization mechanism. Every retrieval call must run under the same server-validated security context and filters.
 
-## Quy trình xử lý đề xuất
+## Recommended Processing Pipeline
 
-Pipeline hợp nhất có thể tổ chức như sau:
+A merging pipeline can be structured as follows:
 
 ~~~mermaid
 flowchart TD
-    Q["Câu hỏi gốc"] --> E["Sinh query variants có mục đích"]
-    E --> V["Loại variant trùng"]
-    V --> R["Retrieve riêng từng variant"]
-    R --> I["Gắn query ID, rank và source identity"]
-    I --> D["Gộp duplicate chính xác"]
+    Q["Original question"] --> E["Generate targeted query variants"]
+    E --> V["Remove duplicate variants"]
+    V --> R["Retrieve each variant separately"]
+    R --> I["Attach query ID, rank, and source identity"]
+    I --> D["Merge exact duplicates"]
     D --> F["Rank fusion (RRF)"]
     F --> N["Near-duplicate / sibling chunk handling"]
-    N --> X["Rerank tập hợp"]
-    X --> S["Diversify và áp dụng context budget"]
-    S --> C["Context có provenance"]
+    N --> X["Rerank merged pool"]
+    X --> S["Diversify and apply context budget"]
+    S --> C["Context with provenance"]
     C --> A["Answer generation"]
 ~~~
 
-Thứ tự chi tiết có thể thay đổi tùy backend. Điểm quan trọng là giữ provenance từng candidate, hợp nhất trước khi tạo context, rồi xếp hạng/chọn tập cuối trong một ngân sách toàn cục.
+Exact step ordering may vary by backend. What matters is preserving provenance for each candidate, merging before constructing context, and ranking/selecting the final set within a global budget.
 
-### Bước 1: Kiểm tra chất lượng query variant
+### Step 1: Checking Query Variant Quality
 
-Giữ query gốc làm một nhánh retrieval. Các variant bổ sung phải mở rộng phạm vi tìm kiếm theo mục tiêu cụ thể. Loại các variant rỗng, quá dài, trùng nguyên văn hoặc chỉ khác dấu câu/whitespace.
+Keep the original query as one retrieval branch. Additional variants must broaden search coverage toward specific goals. Discard variants that are empty, overly long, verbatim duplicates, or differ only in punctuation/whitespace.
 
-Nên lưu `variantType` như `synonym`, `procedure`, `exception`, `terminology` hoặc `subquestion`. Khi phân tích, có thể biết loại variant nào tạo ra bằng chứng mới. Không để LLM tự đưa filter ACL hoặc tenant vào query text; filter phải được truyền bằng cấu hình đáng tin cậy.
+Store a `variantType` such as `synonym`, `procedure`, `exception`, `terminology`, or `subquestion`. During analysis, this shows which variant types contribute new evidence. Never let the LLM inject ACL or tenant filters into query text; pass filters via trusted configuration.
 
-### Bước 2: Giữ identity và provenance
+### Step 2: Preserving Identity and Provenance
 
-Mỗi candidate cần giữ:
+Every candidate should retain:
 
-- Document identity ổn định.
-- Query variant đã tìm thấy nó.
-- Rank trong danh sách của variant.
-- Source, version và chunk locator.
-- Điểm retriever nếu có, nhưng không dùng score khác thang như thể tương đương.
+- Stable document identity.
+- Which query variant retrieved it.
+- Rank within that variant's list.
+- Source, version, and chunk locator.
+- Retriever score if available, without treating cross-scale scores as equivalent.
 
-Identity nên phản ánh một đơn vị bằng chứng trong một phiên bản nguồn cụ thể. Một khóa có thể là `tenantId + sourceId + version + chunkId`. Nếu `Document.id` đã duy nhất và ổn định trên các lần ingest, có thể dùng ID đó. Không gộp hai phiên bản tài liệu khác nhau chỉ vì chúng cùng `sourceId`.
+Identity should represent a unit of evidence within a specific source version. One key scheme is `tenantId + sourceId + version + chunkId`. If `Document.id` is already unique and stable across ingestions, you may use that ID. Never merge two different versions of a document solely because they share `sourceId`.
 
-Nếu không có identity đáng tin cậy, giữ candidate riêng và phát cảnh báo metadata thiếu. Không hash text một cách mù quáng để thay thế ID vì hai nguồn độc lập có thể trích dẫn cùng một câu.
+If reliable identity is absent, keep candidates separate and emit a missing-metadata warning. Never blindly hash text as an ID substitute, because two independent sources may quote the same sentence.
 
-### Bước 3: Gộp duplicate chính xác
+### Step 3: Merging Exact Duplicates
 
-Khi cùng một identity xuất hiện từ nhiều query variant, chỉ giữ một bản trong candidate list đã hợp nhất. Lưu tập `matchedQueryIds` và các rank để biết nó được tìm thấy bởi bao nhiêu nhánh.
+When the same identity appears from multiple query variants, keep only one entry in the merged candidate list. Record the `matchedQueryIds` set and ranks to track how many branches found it.
 
-Không chỉ giữ bản đầu tiên rồi bỏ thông tin còn lại. Một tài liệu được nhiều truy vấn độc lập tìm thấy có thể là tín hiệu relevance hữu ích. Có thể dùng số lần xuất hiện làm tín hiệu phụ, nhưng cần giới hạn để một tài liệu không thắng chỉ vì có nhiều query paraphrase giống nhau.
+Do not just keep the first occurrence and discard the rest of the signal. A document found by multiple independent queries can be a useful relevance signal. Appearance count can serve as a secondary signal, but cap it so a document does not win merely because several paraphrased queries look alike.
 
-### Bước 4: Rank fusion
+### Step 4: Rank Fusion
 
-RRF kết hợp thứ hạng từ nhiều danh sách mà không cần so sánh trực tiếp điểm similarity. Với document \(d\):
+RRF combines rankings from multiple lists without comparing raw similarity scores directly. For document \(d\):
 
 \[
 \operatorname{RRF}(d)=
 \sum_{q \in Q_d}\frac{w_q}{k+\operatorname{rank}_q(d)}
 \]
 
-Trong đó:
+Where:
 
-- \(Q_d\) là các query variant đã tìm thấy \(d\).
-- \(\operatorname{rank}_q(d)\) là thứ hạng của \(d\) trong danh sách truy xuất cho query \(q\), bắt đầu từ 1.
-- \(w_q\) là trọng số của query; có thể cho query gốc trọng số cao hơn nếu cần.
-- \(k\) là hằng số làm giảm chênh lệch giữa các rank đầu.
+- \(Q_d\) is the set of query variants that retrieved \(d\).
+- \(\operatorname{rank}_q(d)\) is the rank of \(d\) in the retrieval list for query \(q\), starting at 1.
+- \(w_q\) is the weight of the query; the original query can be given a higher weight if desired.
+- \(k\) is a constant smoothing differences among top ranks.
 
-RRF không đảm bảo kết quả tốt nếu query variants kém chất lượng. Nó chỉ giúp kết hợp rank ổn định hơn khi score không cùng thang đo. Cần đánh giá nhiều giá trị \(k\), trọng số query gốc và candidate depth trên tập test.
+RRF does not guarantee good results if query variants are low quality. It simply fuses ranks more stably when scores are on incomparable scales. Evaluate multiple values of \(k\), original-query weights, and candidate depths on a test set.
 
-### Bước 5: Xử lý chunk gần trùng
+### Step 5: Handling Near-Duplicate Chunks
 
-Sau exact deduplication, kiểm tra các chunk gần trùng:
+After exact deduplication, examine near-duplicate chunks:
 
-- Cùng parent document, cùng version và locator liền kề: cân nhắc gộp hoặc chọn đoạn bổ sung.
-- Nội dung giống nhau sau chuẩn hóa: cân nhắc fingerprint để nhận diện bản sao.
-- Gần trùng ngữ nghĩa: dùng similarity của nội dung hoặc MinHash/SimHash, nhưng chỉ gộp khi cùng ngữ cảnh nguồn và không mất điều kiện quan trọng.
-- Khác nguồn hoặc khác phiên bản: giữ riêng nếu chúng có giá trị đối chiếu.
+- Same parent document, same version, and adjacent locators: consider merging or picking the complementary passage.
+- Identical content after normalization: consider fingerprints to detect copies.
+- Semantic near-duplicates: use content similarity or MinHash/SimHash, merging only when sharing source context and without losing critical conditions.
+- Different sources or versions: keep separate if they provide comparative value.
 
-Một ngưỡng cosine similarity cao không đủ để gộp mọi đoạn. Hai đoạn có thể giống chủ đề nhưng một đoạn nêu quy tắc chung, đoạn kia nêu ngoại lệ. Trước khi loại, cần xem mức overlap và phần thông tin bổ sung.
+A high cosine similarity threshold is not enough to merge arbitrary passages. Two passages may share a topic while one states the general rule and the other states an exception. Inspect overlap and incremental information before dropping either.
 
-### Bước 6: Rerank và đa dạng hóa
+### Step 6: Reranking and Diversification
 
-Sau khi hợp nhất, reranker có thể đánh giá candidate trong tương quan với câu hỏi gốc. Tiếp theo, chọn context có cân bằng giữa relevance, diversity và source authority.
+After merging, a reranker can score candidates relative to the original question. Next, select context balancing relevance, diversity, and source authority.
 
-Cách chọn có thể gồm:
+Selection techniques may include:
 
-- Giới hạn số chunk tối đa từ một source hoặc parent.
-- Giữ ít nhất một đoạn cho mỗi subquestion/evidence requirement quan trọng.
-- Dùng Maximum Marginal Relevance (MMR) để cân bằng relevance và novelty.
-- Giữ các nguồn độc lập khi chúng xác nhận một kết luận quan trọng.
-- Áp dụng token budget toàn cục sau khi đã hợp nhất.
+- Capping maximum chunks from a single source or parent.
+- Retaining at least one passage per key subquestion/evidence requirement.
+- Using Maximum Marginal Relevance (MMR) to balance relevance and novelty.
+- Retaining independent sources when they corroborate an important conclusion.
+- Applying a global token budget after merging.
 
-Không đặt giới hạn một chunk trên mỗi tài liệu trong mọi trường hợp. Câu hỏi quy trình hoặc multi-hop có thể cần nhiều đoạn từ cùng một tài liệu. Giới hạn phải dựa trên mức độ bao phủ bằng chứng.
+Do not enforce a universal limit of one chunk per document in every scenario. Procedural or multi-hop questions may need multiple passages from the same document. Limits must be guided by evidence coverage.
 
-## Ví dụ Java với Spring AI
+## Java Examples with Spring AI
 
-Các ví dụ sau dùng `Document`, `Query` và `DocumentRetriever` của Spring AI. Các lớp điều phối, query variant, identity và fusion là logic ứng dụng, có thể đặt quanh retriever hiện có. Cách cấu hình query expander cụ thể phụ thuộc phiên bản Spring AI và thành phần expansion mà dự án sử dụng.
+The following examples use Spring AI's `Document`, `Query`, and `DocumentRetriever`. Orchestration, query variants, identity, and fusion are application logic that can wrap an existing retriever. Exact query expander configuration depends on the Spring AI version and expansion component used in your project.
 
-### Mô hình query variant và candidate
+### Query Variant and Candidate Models
 
 ~~~java
 import java.util.List;
@@ -249,9 +249,9 @@ public record QueryRetrievalResult(
 ) {}
 ~~~
 
-`id` cần ổn định trong phạm vi một request. `type` giúp phân tích nhánh query nào mang lại bằng chứng mới. `weight` có thể đặt cao hơn cho câu hỏi gốc; không lấy trọng số từ nội dung do model sinh ra nếu chưa qua policy của ứng dụng.
+`id` must be stable within a single request. `type` helps analyze which query branch brings new evidence. `weight` can be higher for the original question; do not accept weights from model-generated output without passing application policy.
 
-### Retrieve riêng từng variant và giữ rank
+### Retrieving Each Variant Separately and Preserving Rank
 
 ~~~java
 import java.util.ArrayList;
@@ -295,11 +295,11 @@ public class MultiQueryExecutor {
 }
 ~~~
 
-Đoạn mã giả định mỗi lần `retrieve` dùng cùng security context và filter đã cấu hình trong retriever. Nếu tenant hoặc ACL filter được truyền theo request, hãy dùng một abstraction nhận filter đã xác thực và bảo đảm filter giống nhau cho mọi variant. Không để query expansion thay đổi quyền truy cập.
+This snippet assumes each `retrieve` call uses the same security context and filters configured in the retriever. If tenant or ACL filters are passed per request, use an abstraction accepting validated filters and ensure the exact same filters apply to every variant. Never let query expansion alter access permissions.
 
-### Tạo document identity
+### Building Document Identity
 
-Metadata cần được chuẩn hóa khi ingest. Ví dụ một document có `tenantId`, `sourceId`, `version` và `chunkId`:
+Metadata must be normalized during ingestion. For example, a document carrying `tenantId`, `sourceId`, `version`, and `chunkId`:
 
 ~~~java
 import java.util.Map;
@@ -344,11 +344,11 @@ public final class DocumentIdentity {
 }
 ~~~
 
-Nếu `sourceId` có thể thay đổi khi di chuyển tài liệu, cần dùng ID nguồn bất biến do ingestion quản lý. Nếu một source chứa nhiều phiên bản, phải giữ `version` trong identity để truy vấn lịch sử không bị gộp nhầm với bản hiện hành. Với dữ liệu thiếu identity, không gộp tự động.
+If `sourceId` can change when documents are moved, use an immutable source ID managed by ingestion. If a source has multiple versions, keep `version` in the identity so historical queries are not merged erroneously with the current version. For data lacking identity, do not auto-merge.
 
-### Gộp kết quả trùng chính xác
+### Merging Exact Duplicate Results
 
-Ví dụ dưới đây gộp cùng identity và lưu query variant đã tìm thấy tài liệu:
+The example below merges matching identities and records which query variants found the document:
 
 ~~~java
 import java.util.ArrayList;
@@ -382,7 +382,7 @@ public final class ExactDeduplicator {
             for (RankedHit hit : result.hits()) {
                 String identity = DocumentIdentity.of(hit.document());
 
-                // Không có khóa ổn định thì giữ candidate riêng.
+                // Keep candidate separate if there is no stable key.
                 if (identity == null) {
                     identity = "unkeyed:" + result.variant().id()
                             + ":" + (++unkeyedSequence);
@@ -440,11 +440,11 @@ public final class ExactDeduplicator {
 }
 ~~~
 
-Đây là exact deduplication theo identity. `appearances` là số lần document xuất hiện trong các danh sách; `matchedQueryIds` là số nhánh query duy nhất đã tìm thấy nó. Hai số này khác nhau nếu một variant trả duplicate nội bộ. Trong production, nên loại duplicate nội bộ của từng danh sách trước hoặc giữ cả hai thống kê để phát hiện lỗi adapter.
+This performs exact deduplication by identity. `appearances` is how many times the document appeared across lists; `matchedQueryIds` is how many distinct query branches found it. These two numbers differ if a single variant returned internal duplicates. In production, deduplicate within each variant list first or keep both counts to detect adapter bugs.
 
-### Hợp nhất thứ hạng bằng RRF
+### Fusing Ranks with RRF
 
-RRF dùng rank thay vì cộng trực tiếp similarity score:
+RRF uses rank rather than summing raw similarity scores:
 
 ~~~java
 import java.util.ArrayList;
@@ -490,7 +490,7 @@ public final class ReciprocalRankFusion {
                             + ":" + (++unkeyedSequence);
                 }
 
-                // Một document chỉ đóng góp một rank trong mỗi variant.
+                // Each document contributes at most one rank per variant.
                 if (!seenInVariant.add(identity)) {
                     continue;
                 }
@@ -537,49 +537,49 @@ public final class ReciprocalRankFusion {
 }
 ~~~
 
-Để dùng trọng số query gốc cao hơn, đặt `weight` của variant gốc lớn hơn 1 và giữ các variant khác ở trọng số đã chọn. Hãy kiểm tra thứ hạng trên tập evaluation. RRF score là điểm fusion nội bộ, không phải xác suất relevance và không nên so sánh trực tiếp giữa các lần chạy có cấu hình khác nhau.
+To weight the original query higher, set the original variant's `weight` greater than 1 while keeping other variants at chosen weights. Verify rankings on an evaluation set. The RRF score is an internal fusion score, not a relevance probability, and should not be compared directly across runs with different configurations.
 
-## Near-duplicate và chunk overlap
+## Near-Duplicates and Chunk Overlap
 
-Exact deduplication không loại được hai chunk khác ID nhưng lặp phần lớn nội dung. Có thể triển khai theo nhiều mức:
+Exact deduplication does not remove two chunks with different IDs that repeat most of the same text. You can layer handling at multiple levels:
 
-### Fingerprint nội dung sau chuẩn hóa
+### Normalized Content Fingerprints
 
-Chuẩn hóa khoảng trắng, ký tự xuống dòng và định dạng không mang ý nghĩa rồi tính hash để nhận diện bản sao gần như y hệt. Không xóa dấu tiếng Việt, số, ngày tháng hoặc ký hiệu kỹ thuật một cách tùy tiện; những thay đổi đó có thể làm hai đoạn khác nghĩa trở thành giống nhau.
+Normalize whitespace, line breaks, and non-semantic formatting, then hash to identify nearly identical copies. Never arbitrarily strip Vietnamese diacritics, numbers, dates, or technical symbols; such edits can make two differently meaningful passages look identical.
 
-Fingerprint nên được tính trong ingestion và lưu cùng version. Khi hai chunk có cùng fingerprint, có thể xem xét giữ một bản và lưu liên kết tới các source attribution nếu chúng thực sự là bản sao.
+Compute fingerprints during ingestion and store them alongside version metadata. When two chunks share the same fingerprint, consider keeping one copy and linking source attributions if they are genuinely copies.
 
-### Đo overlap của chunk
+### Measuring Chunk Overlap
 
-Với hai chunk từ cùng parent document và cùng version, có thể so sánh token shingles hoặc câu chung để ước lượng phần trùng. Nếu phần lớn nội dung giống nhau và một chunk chỉ thêm vài câu ở cuối, chọn chunk bao phủ phần thông tin cần thiết hơn hoặc ghép đoạn theo parent với giới hạn token.
+For two chunks from the same parent document and same version, compare token shingles or shared sentences to estimate overlap. If most content overlaps and one chunk merely adds a few trailing sentences, keep the chunk covering the needed information better or merge passages by parent within the token limit.
 
-Không gộp qua ranh giới version. Một chính sách sửa một từ “phải” thành “có thể” là thay đổi quan trọng dù phần lớn nội dung còn lại giống hệt.
+Never merge across version boundaries. A policy changing a single word from "must" to "may" is a critical change even when the rest of the text is identical.
 
-### Near-duplicate theo ngữ nghĩa
+### Semantic Near-Duplicates
 
-Embedding similarity có thể phát hiện các đoạn diễn đạt khác nhau nhưng cùng ý. Tuy nhiên, ngưỡng quá thấp sẽ gộp nhầm điều kiện, ngoại lệ hoặc kết luận trái ngược. Chỉ dùng như tín hiệu kết hợp:
+Embedding similarity can spot differently worded passages expressing the same point. However, too low a threshold will erroneously merge conditions, exceptions, or opposite conclusions. Use it only as a combined signal:
 
-- Cùng tenant, nguồn hoặc nhóm tài liệu có quan hệ rõ.
-- Cùng phiên bản hoặc khoảng hiệu lực tương thích.
-- Similarity vượt ngưỡng được đánh giá trên dữ liệu thực.
-- Có kiểm tra phần thông tin bổ sung trước khi loại.
+- Same tenant, source, or clearly related document group.
+- Same version or compatible validity window.
+- Similarity exceeding a threshold validated on real data.
+- Inspection of incremental information before dropping.
 
-Nếu hai nguồn độc lập xác nhận cùng một yêu cầu, giữ provenance của cả hai hoặc biểu diễn chúng thành một evidence item có nhiều citation. Không âm thầm xóa nguồn thứ hai.
+If two independent sources confirm the same requirement, preserve provenance for both or represent them as one evidence item carrying multiple citations. Never silently discard the second source.
 
-## Chọn context có đa dạng và nằm trong token budget
+## Selecting Diverse Context Within Token Budgets
 
-Sau khi deduplicate và fusion, ứng dụng vẫn cần chọn một tập context phù hợp. Candidate pool có thể còn nhiều đoạn liên quan nhưng vượt giới hạn token. Chọn top K đơn thuần theo score dễ khiến nhiều đoạn cùng nguồn chiếm hết ngân sách.
+Even after deduplication and fusion, the application still needs to choose a suitable context set. The candidate pool may still contain many relevant passages exceeding the token limit. Naively picking top K by score easily lets multiple chunks from one source fill the entire budget.
 
-Một chiến lược thực tế:
+A practical strategy:
 
-1. Bảo đảm các evidence requirement quan trọng có ít nhất một candidate.
-2. Chọn tài liệu có relevance cao.
-3. Phạt candidate quá giống nội dung đã chọn.
-4. Giới hạn số chunk từ cùng parent/source nếu không làm mất bằng chứng.
-5. Tính token budget trên nội dung thực tế sau sanitize và thêm citation metadata.
-6. Dừng khi hết ngân sách hoặc không còn candidate có giá trị biên đủ lớn.
+1. Ensure key evidence requirements have at least one candidate.
+2. Pick documents with high relevance.
+3. Penalize candidates overly similar to already-selected content.
+4. Cap chunks from the same parent/source if doing so does not lose evidence.
+5. Measure token budget on the actual sanitized text plus citation metadata.
+6. Stop when the budget is exhausted or no remaining candidate adds sufficient marginal value.
 
-MMR là một cách xếp hạng tham khảo:
+MMR is a reference ranking method:
 
 \[
 \operatorname{MMR}(d)=
@@ -587,42 +587,42 @@ MMR là một cách xếp hạng tham khảo:
 -(1-\lambda)\max_{s \in S}\operatorname{Sim}(d,s)
 \]
 
-Trong đó \(S\) là tập đã chọn, \(\operatorname{Rel}\) đo mức liên quan với câu hỏi, \(\operatorname{Sim}\) đo độ giống với các đoạn đã chọn và \(\lambda\) điều chỉnh giữa relevance và diversity. MMR không thay thế ACL, freshness filter hoặc evidence coverage.
+Where \(S\) is the selected set, \(\operatorname{Rel}\) measures relevance to the query, \(\operatorname{Sim}\) measures similarity to already-selected passages, and \(\lambda\) tunes between relevance and diversity. MMR does not replace ACLs, freshness filters, or evidence coverage.
 
-### Ví dụ chọn giới hạn theo nguồn
+### Example Source-Capped Selection
 
-Giả sử context budget cho phép 6 chunk. Candidate sau fusion có:
+Suppose the context budget allows 6 chunks. Candidates after fusion are:
 
-| Candidate | Nguồn | Relevance | Vai trò |
+| Candidate | Source | Relevance | Role |
 |---|---|---:|---|
-| A | Policy v3 | 0,96 | Quy tắc chính |
-| B | Policy v3 | 0,94 | Lặp phần lớn A |
-| C | Policy v3 | 0,91 | Ngoại lệ |
-| D | Audit guide v2 | 0,88 | Cách kiểm tra tuân thủ |
-| E | Runbook v1 | 0,84 | Quy trình xử lý |
-| F | Policy v3 | 0,82 | Lặp B |
-| G | FAQ | 0,79 | Ví dụ diễn giải |
+| A | Policy v3 | 0.96 | Core rule |
+| B | Policy v3 | 0.94 | Mostly repeats A |
+| C | Policy v3 | 0.91 | Exceptions |
+| D | Audit guide v2 | 0.88 | Compliance check steps |
+| E | Runbook v1 | 0.84 | Remediation procedure |
+| F | Policy v3 | 0.82 | Repeats B |
+| G | FAQ | 0.79 | Explanatory example |
 
-Nếu chỉ lấy top 6, Policy v3 chiếm 4/6 vị trí. Nếu B và F lặp A, context có thể giữ A, C, D, E và G; chỗ còn lại dùng cho bằng chứng bổ sung tốt nhất. Quyết định này cần xét câu hỏi: nếu chỉ hỏi quy tắc và ngoại lệ, C có giá trị; nếu hỏi quy trình audit, D và E cũng bắt buộc.
+Taking just the top 6 lets Policy v3 occupy 4 of 6 slots. Since B and F repeat A, context can keep A, C, D, E, and G, leaving the remaining slot for the best complementary evidence. This decision depends on the question: if asking only about rules and exceptions, C is valuable; if asking about audit procedures, D and E are mandatory too.
 
-## Kiểm thử để tránh tái phát
+## Testing to Prevent Recurrence
 
-Tạo fixture có cùng document được trả về từ nhiều query variant, chunk overlap, hai phiên bản cùng source và hai nguồn độc lập có nội dung tương tự.
+Build fixtures containing the same document returned by multiple query variants, overlapping chunks, two versions of the same source, and two independent sources with similar content.
 
-| Test case | Đầu vào | Kết quả cần xác nhận |
+| Test Case | Input | Expected Verification |
 |---|---|---|
-| Cùng ID qua nhiều variant | Một document xuất hiện trong 3 danh sách | Context cuối chỉ có một bản; query provenance gồm cả 3 variant |
-| Duplicate nội bộ một variant | Cùng ID lặp trong một danh sách | Chỉ đóng góp một rank cho variant đó |
-| Khác version | Cùng source/chunk nhưng version khác | Không bị gộp thành một evidence |
-| Không có stable ID | Document thiếu ID và source metadata | Giữ candidate riêng, không gộp nhầm |
-| Chunk overlap | Hai chunk cùng parent, overlap lớn | Quy tắc near-duplicate giữ phần thông tin bổ sung |
-| Nguồn độc lập | Hai nguồn xác nhận cùng kết luận | Citation/provenance của cả hai vẫn còn |
-| ACL/tenant | Variant truy vấn với cùng filter đã xác thực | Không có document ngoài tenant trong candidate hoặc context |
-| Query variant rỗng/trùng | Expansion trả query lặp | Loại trước retrieval, giảm số lần gọi |
-| Candidate vượt budget | Nhiều đoạn có token count lớn | Context không vượt ngân sách và giữ evidence bắt buộc |
-| Không có kết quả | Tất cả retriever trả danh sách rỗng | Trả trạng thái thiếu bằng chứng, không tạo context giả |
+| Same ID across variants | One document appears in 3 lists | Final context keeps one copy; query provenance includes all 3 variants |
+| Internal duplicates in one variant | Same ID repeats within a single list | Contributes at most one rank for that variant |
+| Different versions | Same source/chunk but different version | Not merged into a single evidence item |
+| No stable ID | Document lacks ID and source metadata | Candidates kept separate, not erroneously merged |
+| Chunk overlap | Two chunks, same parent, high overlap | Near-duplicate rule retains incremental information |
+| Independent sources | Two sources confirm the same conclusion | Citations/provenance of both remain intact |
+| ACL/tenant | Variants query with the same validated filter | No cross-tenant documents in candidates or context |
+| Empty/duplicate query variants | Expansion produces duplicate queries | Filtered before retrieval, reducing calls |
+| Candidates exceed budget | Many passages with high token counts | Context stays within budget and retains mandatory evidence |
+| No results | All retrievers return empty lists | Returns insufficient-evidence status, no fabricated context |
 
-### Ví dụ kiểm thử exact deduplication
+### Example Exact Deduplication Test
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -639,7 +639,7 @@ class ExactDeduplicatorTest {
     void shouldMergeSameDocumentFoundByDifferentVariants() {
         Document policy = new Document(
                 "doc-42",
-                "MFA bắt buộc cho tài khoản quản trị.",
+                "MFA is mandatory for administrator accounts.",
                 Map.of(
                         "tenantId", "tenant-a",
                         "sourceId", "access-policy",
@@ -647,9 +647,9 @@ class ExactDeduplicatorTest {
                         "chunkId", "4.2"));
 
         QueryVariant original =
-                new QueryVariant("q0", "MFA cho admin", "original", 1.5);
+                new QueryVariant("q0", "MFA for admin", "original", 1.5);
         QueryVariant synonym =
-                new QueryVariant("q1", "Xác thực đa yếu tố", "synonym", 1.0);
+                new QueryVariant("q1", "Multi-factor authentication", "synonym", 1.0);
 
         List<QueryRetrievalResult> input = List.of(
                 new QueryRetrievalResult(original,
@@ -668,67 +668,67 @@ class ExactDeduplicatorTest {
 }
 ~~~
 
-Test này chứng minh cùng một identity chỉ tạo một `MergedHit`, nhưng vẫn giữ số lần xuất hiện và query provenance. Cần thêm test xác nhận hai version khác nhau tạo hai identity khác nhau.
+This test proves the same identity produces only one `MergedHit`, while still preserving appearance count and query provenance. Add another test verifying that two different versions produce two distinct identities.
 
-### Theo dõi regression
+### Monitoring Regressions
 
-Trên tập evaluation, theo dõi trước và sau khi sửa:
+On the evaluation set, track before and after the fix:
 
-- Recall@K, MRR và nDCG.
-- Evidence coverage cho câu hỏi nhiều khía cạnh.
-- Duplicate ratio và unique result ratio.
-- Source diversity và tỷ lệ context từ một source.
-- Context token count và tỷ lệ token lặp.
-- Answer correctness, groundedness và citation accuracy.
-- Latency, số model call và chi phí.
+- Recall@K, MRR, and nDCG.
+- Evidence coverage for multi-faceted questions.
+- Duplicate ratio and unique result ratio.
+- Source diversity and percentage of context from a single source.
+- Context token count and duplicate token ratio.
+- Answer correctness, groundedness, and citation accuracy.
+- Latency, model call count, and cost.
 
-Không chỉ tối ưu duplicate ratio. Nếu loại quá mạnh, số chunk giảm nhưng Recall và evidence coverage cũng giảm. Chọn cấu hình dựa trên chất lượng câu trả lời cùng độ đa dạng và chi phí.
+Do not optimize duplicate ratio alone. If deduplication is too aggressive, chunk count drops while Recall and evidence coverage drop as well. Choose configuration based on answer quality alongside diversity and cost.
 
-## Cách chẩn đoán theo dấu hiệu
+## Symptom-Based Diagnostics
 
-| Dấu hiệu trong trace | Nguyên nhân có thể | Hướng xử lý |
+| Sign in Trace | Possible Cause | Remediation |
 |---|---|---|
-| Variant nào cũng trả cùng top documents | Query variants quá giống hoặc retriever ít phân biệt | Cải thiện variant theo khía cạnh và đo marginal gain |
-| Một document lặp với cùng ID | Chưa exact-deduplicate | Gộp theo identity và giữ query provenance |
-| Cùng nội dung nhưng ID khác | Ingestion sinh ID không ổn định hoặc có bản sao | Chuẩn hóa source/version/chunk identity |
-| Các chunk liền kề lặp nhiều câu | Overlap lớn hoặc chunk boundary không phù hợp | Kiểm tra chunk size/overlap và xử lý sibling chunks |
-| Top results thiên về một query | Nối danh sách hoặc score fusion lệch | Dùng RRF hoặc fusion đã đánh giá |
-| Một source chiếm gần hết context | Chưa có diversity/source cap hoặc source thực sự là chuẩn | Kiểm tra relevance, authority và evidence requirement |
-| Context giảm nhưng answer quality cũng giảm | Deduplication quá mạnh | Giữ ngoại lệ, version và nguồn độc lập |
-| Candidate chứa tài liệu tenant khác | Filter không nhất quán hoặc identity chỉ dùng ID cục bộ | Sửa ACL/filter trước retrieval và kiểm tra backend |
-| Token budget vượt sau khi merge | Chỉ giới hạn K cho từng variant | Áp dụng giới hạn toàn cục sau fusion |
-| Latency tăng theo số variant | Retrieval chạy nhiều lần hoặc gọi tuần tự | Giới hạn variants, chạy song song có bounded concurrency |
+| Every variant returns the same top documents | Query variants too similar or retriever lacks discrimination | Diversify variants by angle and measure marginal gain |
+| One document repeats with the same ID | Missing exact deduplication | Merge by identity and keep query provenance |
+| Same content but different IDs | Ingestion generates unstable IDs or copies exist | Standardize source/version/chunk identity |
+| Adjacent chunks repeat many sentences | Large overlap or poor chunk boundaries | Inspect chunk size/overlap and handle sibling chunks |
+| Top results skew toward one query | List concatenation or skewed score fusion | Use RRF or evaluated fusion |
+| One source occupies nearly all context | Missing diversity/source cap or source is truly canonical | Check relevance, authority, and evidence requirements |
+| Context shrinks, yet answer quality drops | Overly aggressive deduplication | Keep exceptions, versions, and independent sources |
+| Candidates contain another tenant's documents | Inconsistent filters or identity uses only local ID | Fix ACL/filters before retrieval and inspect backend |
+| Token budget exceeded after merging | K capped only per variant | Apply global cap after fusion |
+| Latency scales with variant count | Sequential retrieval calls | Cap variants, run in parallel with bounded concurrency |
 
-Nếu chạy retrieval song song, đặt giới hạn concurrency và timeout cho từng nhánh. Không tạo số lượng task không giới hạn từ đầu ra LLM. Khi một nhánh thất bại, ghi nhận partial failure và quyết định có thể tiếp tục với các nhánh còn lại theo SLA hay phải báo lỗi.
+If running retrieval in parallel, enforce concurrency limits and per-branch timeouts. Never spawn unbounded tasks from LLM output. When a branch fails, log partial failure and decide whether to proceed with remaining branches under SLA or return an error.
 
-## Các lỗi khắc phục thường gặp
+## Common Remediation Mistakes
 
-| Cách sửa sai | Vì sao gây hại | Cách làm phù hợp |
+| Wrong Fix | Why It Causes Harm | Proper Approach |
 |---|---|---|
-| Giảm topK của mọi query ngay lập tức | Có thể mất bằng chứng cần thiết cho từng khía cạnh | Đo per-query recall rồi giới hạn candidate pool toàn cục |
-| Chỉ giữ document xuất hiện nhiều lần nhất | Có thể thiên lệch do variant paraphrase | Dùng rank fusion và trọng số variant có kiểm soát |
-| Gộp mọi đoạn có cosine similarity cao | Có thể xóa ngoại lệ hoặc điều kiện quan trọng | Kết hợp similarity với source/version và phần thông tin bổ sung |
-| Gộp theo sourceId mà bỏ version | Làm mất khả năng truy vấn lịch sử | Dùng identity có version và locator |
-| Loại nguồn thứ hai vì cùng kết luận | Mất bằng chứng độc lập và citation | Giữ nhiều provenance khi nguồn có giá trị |
-| Dùng score từ nhiều query như cùng thang | Thứ hạng bị chi phối bởi scale khác nhau | Dùng rank fusion hoặc chuẩn hóa có kiểm chứng |
-| Chỉ dedupe ở bước dựng prompt | Candidate metrics và reranking vẫn bị nhiễu | Hợp nhất trước rerank, sau đó chọn context |
-| Bỏ metadata để giảm context | Mất ACL, citation và truy nguyên | Tách metadata nội bộ khỏi phần text gửi model |
-| Chạy variant song song không giới hạn | Queue, rate limit và chi phí tăng đột biến | Bounded concurrency và ngân sách query |
+| Lowering `topK` on all queries immediately | Can lose evidence needed for individual facets | Measure per-query recall, then cap global candidate pool |
+| Keeping only documents appearing most often | Can bias toward paraphrased variants | Use rank fusion and controlled variant weights |
+| Merging all passages with high cosine similarity | Can delete important exceptions or conditions | Combine similarity with source/version and incremental info |
+| Merging by `sourceId` while ignoring version | Breaks historical queries | Use identity with version and locator |
+| Dropping a second source for reaching the same conclusion | Loses independent corroboration and citations | Keep multiple provenances when sources add value |
+| Treating scores from multiple queries as one scale | Ranking skewed by differing scales | Use rank fusion or verified normalization |
+| Deduplicating only at prompt assembly | Candidate metrics and reranking remain noisy | Merge before rerank, then select context |
+| Stripping metadata to save context | Loses ACLs, citations, and traceability | Separate internal metadata from model-facing text |
+| Running unbounded parallel variants | Queueing, rate limits, and cost spikes | Bounded concurrency and query budgets |
 
-## Checklist vận hành
+## Operational Checklist
 
-- Giữ câu hỏi gốc và chỉ tạo variant có mục tiêu tìm kiếm rõ.
-- Loại query variant rỗng hoặc trùng trước khi retrieval.
-- Ghi riêng candidate list, rank và query provenance của từng variant.
-- Dùng document identity ổn định có tenant, source, version và chunk locator phù hợp.
-- Exact-deduplicate trước khi fusion và giữ `matchedQueryIds`.
-- Dùng RRF hoặc phương pháp rank fusion được đánh giá khi score không cùng thang.
-- Xử lý chunk overlap và near-duplicate có xét source/version và thông tin bổ sung.
-- Giữ các nguồn độc lập khi chúng cung cấp bằng chứng xác nhận có giá trị.
-- Rerank, diversify và áp dụng token budget toàn cục sau hợp nhất.
-- Duy trì ACL, tenant, freshness và language filter nhất quán ở mọi query branch.
-- Theo dõi duplicate ratio, unique evidence ratio, source share, context tokens và answer quality.
-- Kiểm thử duplicate, version, identity thiếu, ACL, empty results và context budget.
-- Giới hạn concurrency và số query variant để kiểm soát latency, quota và chi phí.
+- Keep the original question and generate only variants with clear search objectives.
+- Remove empty or duplicate query variants prior to retrieval.
+- Record each variant's candidate list, ranks, and query provenance separately.
+- Use stable document identities including tenant, source, version, and suitable chunk locators.
+- Exact-deduplicate before fusion and retain `matchedQueryIds`.
+- Use RRF or an evaluated rank fusion method when scores lack a shared scale.
+- Handle chunk overlap and near-duplicates while checking source/version and incremental content.
+- Keep independent sources when they provide valuable corroborating evidence.
+- Rerank, diversify, and enforce a global token budget after merging.
+- Maintain consistent ACL, tenant, freshness, and language filters across every query branch.
+- Monitor duplicate ratio, unique evidence ratio, source share, context tokens, and answer quality.
+- Test duplicates, versions, missing identity, ACLs, empty results, and context budgets.
+- Bound concurrency and query variant counts to control latency, quota, and cost.
 
-Multi-query chỉ có ích khi các nhánh truy vấn bổ sung được bằng chứng mới. Khi ứng dụng lưu rank và provenance, gộp theo identity ổn định, fusion thứ hạng, xử lý chunk gần trùng có kiểm soát và chọn context theo relevance cùng evidence coverage, hệ thống Spring AI RAG có thể giảm đoạn lặp mà vẫn giữ được nguồn độc lập, điều kiện quan trọng và chất lượng câu trả lời.
+Multi-query helps only when additional query branches contribute new evidence. When the application retains ranks and provenance, merges by stable identity, fuses rankings, handles near-duplicate chunks safely, and selects context by relevance and evidence coverage, a Spring AI RAG system can cut duplicate passages while preserving independent sources, critical conditions, and answer quality.

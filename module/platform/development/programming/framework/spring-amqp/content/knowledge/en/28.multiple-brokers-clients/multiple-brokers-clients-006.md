@@ -1,42 +1,42 @@
-# Cô lập khách hàng bằng virtual host, tài khoản hoặc broker trong Spring AMQP
+# Isolating Clients with Virtual Hosts, Accounts, or Brokers in Spring AMQP
 
-Một nền tảng phục vụ nhiều khách hàng (multi-tenant) có thể dùng RabbitMQ để nhận yêu cầu, phát sự kiện và xử lý công việc qua `RabbitTemplate`, `@RabbitListener`. Nếu mọi khách hàng đều dùng cùng exchange, queue và tài khoản RabbitMQ, một cấu hình sai có thể khiến ứng dụng đọc nhầm message, gửi message sang sai khách hàng hoặc khiến hàng đợi của một khách hàng làm ảnh hưởng đến khách hàng khác.
+A multi-tenant platform can use RabbitMQ to receive requests, emit events, and process jobs via `RabbitTemplate` and `@RabbitListener`. If every tenant shares the same exchanges, queues, and RabbitMQ account, a single misconfiguration can cause the application to read the wrong message, route messages to the wrong customer, or let one customer's backlog degrade another's experience.
 
-Trong chương **Nhiều broker và khách hàng** của **SPRING_AMQP**, ba biện pháp cô lập cần phân biệt là:
+In the **Multiple Brokers and Clients** chapter of **SPRING_AMQP**, the three isolation mechanisms to distinguish are:
 
-1. **Virtual host (vhost):** tạo namespace riêng cho exchange, queue, binding và permission.
-2. **Tài khoản và quyền truy cập:** giới hạn một ứng dụng/khách hàng được kết nối tới vhost nào, và được cấu hình, publish, consume tài nguyên nào.
-3. **Broker hoặc cluster riêng:** tách hạ tầng RabbitMQ để tăng cô lập tài nguyên, vùng ảnh hưởng sự cố và quyền quản trị.
+1. **Virtual host (vhost):** creates a separate namespace for exchanges, queues, bindings, and permissions.
+2. **Accounts and access permissions:** restricts which vhost an application/client can connect to, and which resources it can configure, publish to, or consume from.
+3. **Dedicated broker or cluster:** separates RabbitMQ infrastructure to increase resource isolation, blast-radius containment, and administrative boundaries.
 
-Các cách này có thể dùng kết hợp. Một kiến trúc thường dùng là **mỗi khách hàng có vhost riêng, user riêng**, còn các khách hàng đòi hỏi mức cô lập cao hơn được bố trí trên broker/cluster riêng. Bài học làm rõ các mức bảo vệ thực sự, giới hạn của từng cách và cách cấu hình nhiều `ConnectionFactory` trong Spring AMQP mà không nối nhầm tenant.
+These approaches can be combined. A common architecture gives **each tenant its own vhost and its own user**, while placing tenants with stricter isolation requirements on dedicated brokers/clusters. This lesson clarifies the actual guarantees, limits of each approach, and how to configure multiple `ConnectionFactory` beans in Spring AMQP without cross-wiring tenants.
 
-## 1. Cần cô lập những gì?
+## 1. What Needs to Be Isolated?
 
-Giả sử nền tảng phục vụ khách hàng **Alpha** và **Beta**. Mỗi khách hàng có sự kiện tạo đơn và worker xử lý:
+Suppose a platform serves customers **Alpha** and **Beta**. Each customer has order-created events and worker processing:
 
 ```text
-Alpha: order.created -> xử lý đơn của Alpha
-Beta : order.created -> xử lý đơn của Beta
+Alpha: order.created -> process Alpha's order
+Beta : order.created -> process Beta's order
 ```
 
-Những yêu cầu thường gặp:
+Common requirements:
 
-| Khía cạnh | Câu hỏi cần giải quyết | Cơ chế RabbitMQ liên quan |
+| Aspect | Question to answer | Relevant RabbitMQ mechanism |
 |---|---|---|
-| **Dữ liệu và định tuyến** | Worker Alpha có thể đọc queue Beta không? | Vhost, queue/exchange, binding, permission |
-| **Quyền truy cập** | Credential Alpha có thể publish hoặc tạo queue của Beta không? | User, quyền theo vhost và tên tài nguyên |
-| **Tài nguyên** | Queue Beta tăng đột biến có làm broker Alpha chậm đi không? | Giới hạn, giám sát, broker/cluster riêng |
-| **Sự cố** | Một broker mất kết nối ảnh hưởng bao nhiêu khách hàng? | Phân vùng hạ tầng, recovery, failover |
-| **Quản trị** | Ai được tạo user, đổi policy hoặc xem thông tin vận hành? | User tags, quyền quản trị, phân quyền hạ tầng |
-| **Nghiệp vụ** | Message của Alpha có thể làm code cập nhật dữ liệu Beta không? | Kiểm tra tenant ở ứng dụng, database authorization, idempotency |
+| **Data and routing** | Can Alpha's worker read Beta's queue? | Vhost, queue/exchange, binding, permissions |
+| **Access control** | Can Alpha's credentials publish to or create Beta's queue? | Users, permissions per vhost and resource name |
+| **Resources** | Does a spike in Beta's queue slow down Alpha's broker? | Limits, monitoring, dedicated broker/cluster |
+| **Incidents** | How many customers are affected when one broker loses connectivity? | Infrastructure partitioning, recovery, failover |
+| **Administration** | Who can create users, change policies, or view operational metrics? | User tags, admin permissions, infrastructure RBAC |
+| **Business logic** | Could Alpha's message trick code into updating Beta's data? | App-level tenant checks, database authorization, idempotency |
 
-**Cô lập ở RabbitMQ chỉ bảo vệ phần message broker.** Một ứng dụng dùng đúng vhost Alpha vẫn có thể ghi nhầm database Beta nếu code định tuyến dữ liệu sai. Vì vậy cần kiểm tra tenant ở cả tầng nhận yêu cầu, chọn kết nối, xử lý payload và truy cập dữ liệu nghiệp vụ.
+**Isolation in RabbitMQ only protects the message broker layer.** An application using Alpha's vhost can still write to Beta's database if application code routes data improperly. Therefore, validate the tenant across request intake, connection selection, payload handling, and business data access.
 
-## 2. Virtual host là ranh giới namespace và quyền
+## 2. Virtual Hosts Are Namespace and Permission Boundaries
 
-RabbitMQ vhost là một **không gian tên logic**. Exchange, queue và binding trong `tenant_alpha` khác với exchange, queue và binding cùng tên trong `tenant_beta`.
+A RabbitMQ vhost is a **logical namespace**. Exchanges, queues, and bindings inside `tenant_alpha` are distinct from exchanges, queues, and bindings of the same name inside `tenant_beta`.
 
-Ví dụ cả hai vhost cùng có:
+For example, both vhosts might have:
 
 ```text
 Exchange: tenant.events
@@ -44,11 +44,11 @@ Queue:    tenant.requests
 Binding:  routing key = created
 ```
 
-Chúng vẫn là những tài nguyên khác nhau. Một message publish đến exchange `tenant.events` bên vhost Alpha không tự xuất hiện trong queue cùng tên của vhost Beta.
+They remain completely separate resources. A message published to `tenant.events` inside Alpha's vhost never appears automatically in the same-named queue in Beta's vhost.
 
 ```mermaid
 flowchart TB
-    subgraph BR["Một RabbitMQ broker hoặc cluster"]
+    subgraph BR["One RabbitMQ broker or cluster"]
         subgraph A["vhost tenant_alpha"]
             AX["exchange tenant.events"] -->|created| AQ["queue tenant.requests"]
         end
@@ -56,52 +56,52 @@ flowchart TB
             BX["exchange tenant.events"] -->|created| BQ["queue tenant.requests"]
         end
     end
-    CA["Alpha app / credential Alpha"] --> AX
-    CB["Beta app / credential Beta"] --> BX
+    CA["Alpha app / Alpha credentials"] --> AX
+    CB["Beta app / Beta credentials"] --> BX
 ```
 
-Một connection AMQP được tạo với **một virtual host cụ thể**. Ứng dụng không chuyển vhost bằng cách đổi routing key hoặc header của message đang gửi. Muốn làm việc với vhost khác, cần connection được cấu hình cho vhost đó và có credential hợp lệ.
+An AMQP connection is opened against **one specific virtual host**. An application cannot switch vhosts by changing a routing key or a message header on an outgoing message. Working with a different vhost requires a connection configured for that vhost with valid credentials.
 
-### Vhost bảo vệ những gì?
+### What Does a Vhost Protect?
 
-- Tách tên exchange, queue và binding: cùng tên không gây xung đột giữa hai vhost.
-- Quyền `configure`, `write`, `read` được kiểm tra **trong phạm vi từng vhost**.
-- Consumer của vhost này không tự subscribe được queue ở vhost khác.
-- Các khai báo topology như queue, exchange, binding được thực hiện trong vhost của connection tạo chúng.
+- Separates exchange, queue, and binding names: identical names do not collide across two vhosts.
+- Evaluates `configure`, `write`, and `read` permissions **within each vhost's scope**.
+- Consumers on one vhost cannot subscribe to queues in another vhost.
+- Topology declarations such as queues, exchanges, and bindings occur inside the vhost of the connection that created them.
 
-### Vhost không bảo vệ những gì?
+### What Does a Vhost Not Protect?
 
-- **CPU, RAM, đĩa, network và tài nguyên của node/cluster** vẫn được chia sẻ. Một tenant tạo backlog lớn có thể làm tăng áp lực lên broker dùng chung.
-- Sự cố broker, disk alarm hoặc network partition có thể ảnh hưởng đồng thời nhiều vhost.
-- Vhost không thay thế phân quyền quản trị broker, hệ thống secret hoặc việc cách ly database.
-- RabbitMQ không tự chuyển message qua các vhost. Muốn liên thông phải xây cầu nối có chủ đích (ví dụ Shovel/Federation hoặc ứng dụng chuyển tiếp) và kiểm soát quyền của nó.
+- **CPU, RAM, disk, network, and node/cluster resources** remain shared. One tenant building a huge backlog can put pressure on the shared broker.
+- Broker outages, disk alarms, or network partitions can impact multiple vhosts simultaneously.
+- A vhost does not replace broker admin permissions, secret management, or database isolation.
+- RabbitMQ does not automatically transfer messages between vhosts. Cross-vhost communication requires an intentional bridge (such as Shovel/Federation or an application relay) with controlled permissions.
 
-Vhost là ranh giới tốt để **cô lập định tuyến và phân quyền logic**, nhưng chưa phải một biên tài nguyên vật lý độc lập.
+A vhost is a strong boundary for **logical routing and permission isolation**, not an independent physical resource boundary.
 
-## 3. User, permission và giới hạn của cách chia sẻ vhost
+## 3. Users, Permissions, and Limits of Sharing a Vhost
 
-RabbitMQ user là một danh tính được cấu hình trên broker/cluster. **User và vhost không phải một-một về mặt kỹ thuật**: một user có thể được cấp quyền trên nhiều vhost, và một vhost có thể có nhiều user.
+A RabbitMQ user is an identity configured on a broker/cluster. **Users and vhosts are not technically one-to-one**: one user can be granted permissions on multiple vhosts, and one vhost can have multiple users.
 
-Quyền AMQP thông dụng được gán theo ba nhóm biểu thức chính quy:
+Standard AMQP permissions are assigned via three regular expressions:
 
-| Quyền | Tác dụng điển hình |
+| Permission | Typical effect |
 |---|---|
-| `configure` | Khai báo, xóa hoặc thay đổi tài nguyên như queue/exchange theo quy tắc permission |
-| `write` | Publish tới exchange và thực hiện một số thao tác ghi/liên kết cần quyền tương ứng |
-| `read` | Đọc/consume từ queue và những thao tác đọc cần quyền tương ứng |
+| `configure` | Declare, delete, or modify resources such as queues/exchanges per permission rules |
+| `write` | Publish to exchanges and perform certain write/binding operations requiring write access |
+| `read` | Read/consume from queues and perform read operations requiring read access |
 
-Những quyền này gắn với **tên tài nguyên**, không phải một bộ lọc bảo mật đọc `tenantId` trong JSON body. Các thao tác binding có kiểm tra quyền phù hợp với cả tài nguyên nguồn và đích; khi cấp quyền cần kiểm tra cả use case publish, consume và declare topology.
+These permissions apply to **resource names**, not a security filter inspecting `tenantId` inside a JSON body. Binding operations check permissions on both source and destination resources; when granting permissions, verify publish, consume, and topology declaration use cases alike.
 
-### 3.1. Vhost riêng + user riêng: lựa chọn cơ bản
+### 3.1. Dedicated Vhost + Dedicated User: The Baseline Option
 
-Ví dụ các bước provisioning khi hai user đã được tạo an toàn:
+Example provisioning steps once the two users are securely created:
 
 ```bash
 rabbitmqctl add_vhost tenant_alpha
 rabbitmqctl add_vhost tenant_beta
 
-# Giả định app_alpha và app_beta đã được cấp tài khoản/secret riêng.
-# Ba regex lần lượt là configure, write, read.
+# Assume app_alpha and app_beta already have separate accounts/secrets.
+# The three regexes are configure, write, and read respectively.
 rabbitmqctl set_permissions -p tenant_alpha app_alpha \
   '^tenant\..*' '^tenant\..*' '^tenant\..*'
 rabbitmqctl set_permissions -p tenant_beta app_beta \
@@ -111,73 +111,73 @@ rabbitmqctl list_user_permissions app_alpha
 rabbitmqctl list_user_permissions app_beta
 ```
 
-Lệnh `set_permissions` minh họa quy tắc cho các tài nguyên được đặt tên bắt đầu bằng `tenant.`. Các tài nguyên minh họa `tenant.events` và `tenant.requests` phù hợp quy tắc này. Khi triển khai, nên để pipeline quản lý secret/IaC tạo user, khai báo vhost và cấp quyền; tránh truyền mật khẩu thật trực tiếp trên command line hoặc lưu trong tài liệu.
+`set_permissions` illustrates rules for resources prefixed with `tenant.`. The sample resources `tenant.events` and `tenant.requests` match this pattern. In deployment, let secret management/IaC pipelines create users, declare vhosts, and assign permissions; avoid passing real passwords directly on the command line or storing them in documentation.
 
-Một yêu cầu bảo mật quan trọng là **không cấp app_alpha quyền trên tenant_beta**. Nếu username hoặc secret của Alpha bị lộ, kẻ sử dụng credential ấy không thể tự động truy cập Beta chỉ vì hai vhost nằm trên cùng broker.
+A critical security rule is **never grant `app_alpha` permissions on `tenant_beta`**. If Alpha's username or secret leaks, anyone using those credentials must not automatically access Beta merely because both vhosts live on the same broker.
 
-Trong môi trường production, nhiều hệ thống còn phân biệt:
+In production, many systems further separate:
 
-- **Provisioning identity**: có quyền `configure` cần thiết để tạo exchange, queue và binding.
-- **Runtime identity**: chỉ có quyền `write` hoặc `read` phù hợp với nhiệm vụ publish/consume khi topology đã được tạo sẵn.
+- **Provisioning identity**: holds the `configure` permission needed to create exchanges, queues, and bindings.
+- **Runtime identity**: holds only `write` or `read` permissions needed for publishing/consuming once topology is pre-provisioned.
 
-Nếu ứng dụng dùng `RabbitAdmin` để tự khai báo tài nguyên, credential dùng cho admin phải có quyền `configure` thích hợp. Không thể vừa vô hiệu hoàn toàn quyền declare của runtime vừa kỳ vọng chính runtime tự tạo exchange/queue bằng `RabbitAdmin`.
+If the application uses `RabbitAdmin` to auto-declare resources, the admin's credentials must have appropriate `configure` permissions. You cannot strip all declare rights from the runtime identity while expecting runtime `RabbitAdmin` to create exchanges/queues.
 
-### 3.2. Nhiều user trong cùng một vhost
+### 3.2. Multiple Users in the Same Vhost
 
-Cũng có thể đặt Alpha và Beta trong một vhost, tách bằng tên:
+You can also place Alpha and Beta in one vhost, separated by name:
 
 ```text
 alpha.events, alpha.requests
 beta.events,  beta.requests
 ```
 
-Rồi cấp regex tương ứng cho từng user. Cách này có thể hữu ích khi cần ít vhost, nhưng **phức tạp hơn về quản trị quyền**:
+And grant matching regexes per user. This helps when minimizing vhosts, yet is **harder to administer securely**:
 
-- Các ứng dụng có đặc quyền rộng `.*` có thể vô tình truy cập tài nguyên của tenant khác.
-- Những queue/exchange dùng chung, default exchange, bindings và hệ thống topology tự động cần được xét trong cả ba quyền.
-- Tên tài nguyên do khách hàng điều khiển trực tiếp dễ tạo lỗi quy ước hoặc làm biểu thức quyền không còn khớp ý định.
-- Một cấu hình sai ở chung vhost có thể tạo thêm binding làm sai đường định tuyến.
+- Broad `.*` grants can let an application accidentally access another tenant's resources.
+- Shared queues/exchanges, the default exchange, bindings, and auto-topology tools must all be accounted for across all three permissions.
+- Client-controlled resource names easily violate naming conventions or break permission regexes.
+- A misconfiguration in a shared vhost can add a binding that misroutes traffic.
 
-Không nên xem tiền tố tên queue là một biên bảo mật nếu mọi service cùng dùng **một user được cấp quyền rộng**. Khi cần tách khách hàng theo quyền, vhost riêng kết hợp user riêng thường dễ kiểm tra và vận hành hơn.
+Do not treat queue-name prefixes as a security boundary if every service uses **a single over-privileged user**. When isolating tenants by permissions, dedicated vhosts paired with dedicated users are much easier to audit and operate.
 
-### 3.3. Quản trị viên là một phạm vi khác
+### 3.3. Administrators Are a Separate Scope
 
-RabbitMQ có cơ chế user tags và quyền quản trị. Một ứng dụng bình thường không cần quyền quản trị broker chỉ để gửi/nhận message. Đặc quyền quản trị cần được cấp theo nhiệm vụ và kiểm soát riêng.
+RabbitMQ uses user tags and administrative permissions. A normal application does not need broker admin privileges just to send/receive messages. Administrative privileges should be scoped by role and controlled separately.
 
-Không sử dụng cùng credential quản trị cho mọi tenant. Nếu một user có quyền trên nhiều vhost hoặc có quyền quản trị quá rộng, **vhost không còn là biên truy cập cho chính danh tính đó**.
+Never share the same admin credentials across all tenants. If one user holds permissions across multiple vhosts or overly broad admin tags, **vhosts cease to be an access boundary for that identity**.
 
-## 4. Khi nào cần broker hoặc cluster riêng?
+## 4. When Do You Need a Dedicated Broker or Cluster?
 
-Nếu nhu cầu vượt quá cô lập định tuyến, cần xem xét **mỗi tenant một RabbitMQ deployment riêng**, hoặc phân tenant vào các nhóm broker/cluster có chính sách vận hành riêng.
+When requirements go beyond routing isolation, consider **one dedicated RabbitMQ deployment per tenant**, or grouping tenants onto brokers/clusters with tailored operational policies.
 
-| Mô hình | Cô lập định tuyến/quyền | Cô lập tài nguyên và sự cố | Chi phí và độ phức tạp |
+| Model | Routing/permission isolation | Resource and incident isolation | Cost and complexity |
 |---|---|---|---|
-| Cùng vhost, nhiều user và regex | Phụ thuộc cấu hình ACL chặt chẽ | Rất thấp | Ít hạ tầng; dễ cấp nhầm quyền |
-| **Mỗi tenant một vhost + user** | Tốt ở cấp namespace và permission | Vẫn dùng chung tài nguyên broker/cluster | Phải quản lý nhiều vhost, user, connection |
-| Nhiều broker/cluster, mỗi nhóm tenant vài vhost | Tốt nếu cấp quyền đúng | Tốt hơn giữa các nhóm độc lập | Thêm chi phí vận hành, routing và quan sát |
-| **Mỗi tenant một broker/cluster riêng** | Rất rõ ràng nếu hạ tầng tách biệt | Mạnh nhất trong các lựa chọn này | Tốn tài nguyên, backup, HA và vận hành |
+| Same vhost, multiple users and regexes | Relies on strict ACL hygiene | Very low | Minimal infrastructure; easy to misconfigure permissions |
+| **Dedicated vhost + user per tenant** | Strong at namespace and permission level | Still shares broker/cluster resources | Must manage many vhosts, users, and connections |
+| Multiple brokers/clusters, a few vhosts per tenant group | Strong if permissions are right | Better between independent groups | Extra operational, routing, and observability overhead |
+| **Dedicated broker/cluster per tenant** | Very clear when infrastructure is separated | Strongest among these options | Higher cost for resources, backups, HA, and operations |
 
-Lưu ý RabbitMQ **cluster** không đơn giản là nhiều node độc lập: các node trong cùng cluster chia sẻ nhiều thành phần cấu hình và trạng thái logic. Việc đặt client vào hai node khác nhau **của cùng cluster** không tương đương hai broker/cluster cô lập hoàn toàn. Nếu mục tiêu là ranh giới lỗi và tài nguyên mạnh, nên cân nhắc deployment/cluster độc lập.
+Note that a RabbitMQ **cluster** is not simply independent servers: nodes in one cluster share configuration and logical state. Pointing clients to two different nodes **of the same cluster** does not equal two completely isolated brokers/clusters. If strong failure and resource boundaries are the goal, consider independent deployments/clusters.
 
-Những tình huống thường khiến phải tách broker/cluster:
+Situations that commonly justify separating brokers/clusters:
 
-- Một khách hàng có lưu lượng, queue backlog hoặc yêu cầu lưu trữ vượt trội.
-- Cần SLO, kế hoạch bảo trì, vùng triển khai hoặc hạn mức tài nguyên riêng.
-- Cần tách tác động của sự cố vận hành và nâng cấp phiên bản RabbitMQ.
-- Chính sách dữ liệu, hợp đồng hoặc yêu cầu an toàn buộc có ranh giới hạ tầng mạnh.
+- One customer has outsized throughput, queue backlog, or storage demands.
+- Separate SLOs, maintenance windows, deployment regions, or resource quotas are required.
+- Operational incidents and RabbitMQ version upgrades must be isolated.
+- Data policies, contracts, or security mandates require strong infrastructure boundaries.
 
-Ngay cả deployment riêng vẫn phải thiết kế HA, backup, bảo mật, quota và xác nhận giao nhận phù hợp. “Broker riêng” không tự làm message thành exactly-once hoặc loại bỏ lỗi ứng dụng.
+Even a dedicated deployment still needs proper HA, backups, security, quotas, and delivery acknowledgments. A "dedicated broker" does not automatically turn delivery into exactly-once or eliminate application bugs.
 
-## 5. Spring AMQP: cô lập bằng nhiều ConnectionFactory
+## 5. Spring AMQP: Isolating with Multiple ConnectionFactory Beans
 
-Trong ứng dụng Spring Boot thường có một `ConnectionFactory` và một `RabbitTemplate` mặc định. Khi xử lý nhiều tenant ở các vhost hoặc broker khác nhau, nên tạo **mỗi đích AMQP một `CachingConnectionFactory` riêng**, sau đó gắn từng `RabbitTemplate` và listener container factory vào đúng connection factory.
+A typical Spring Boot app has one default `ConnectionFactory` and one `RabbitTemplate`. When serving multiple tenants across different vhosts or brokers, create **a separate `CachingConnectionFactory` per AMQP target**, then bind each `RabbitTemplate` and listener container factory to the matching connection factory.
 
-Ví dụ dưới đây dùng:
+The example below uses:
 
 - Vhost `tenant_alpha`, user `app_alpha`.
 - Vhost `tenant_beta`, user `app_beta`.
-- Cùng tên exchange `tenant.events`, queue `tenant.requests`, routing key `created` ở **mỗi vhost**.
-- Cùng máy RabbitMQ trong demo. Đổi host/port của một tenant nếu dùng broker riêng.
+- The same names—exchange `tenant.events`, queue `tenant.requests`, routing key `created`—in **each vhost**.
+- The same RabbitMQ host in this demo. Change one tenant's host/port when using separate brokers.
 
 ```mermaid
 flowchart LR
@@ -191,9 +191,9 @@ flowchart LR
     VB --> LB[betaListenerFactory]
 ```
 
-### 5.1. Dependency và cấu hình
+### 5.1. Dependencies and Configuration
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -201,7 +201,7 @@ dependencies {
 }
 ```
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 app:
@@ -220,9 +220,9 @@ app:
       password: ${AMQP_BETA_PASSWORD}
 ```
 
-Hai biến môi trường phải được cấp bằng secret manager hoặc cơ chế phù hợp. Không dùng chung `guest/guest` cho multi-tenant production. Nếu mỗi tenant có broker riêng, thêm TLS, certificate verification, timeout, DNS, credential và cấu hình kết nối theo hạ tầng của từng tenant.
+Both environment variables must be supplied by a secret manager or equivalent mechanism. Never share `guest/guest` in multi-tenant production. If each tenant has its own broker, add TLS, certificate verification, timeouts, DNS, credentials, and connection settings matching each tenant's infrastructure.
 
-### 5.2. Khai báo hai ConnectionFactory và RabbitTemplate
+### 5.2. Declaring Two ConnectionFactory and RabbitTemplate Beans
 
 ```java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -281,15 +281,15 @@ public class TenantConnectionConfig {
 }
 ```
 
-Ở ví dụ này, mỗi template có connection factory và vhost cố định. **Không gửi yêu cầu của Beta bằng `alphaTemplate`** rồi hy vọng routing key hoặc header `tenantId=beta` sẽ khiến RabbitMQ chuyển sang vhost Beta.
+In this example, each template has a fixed connection factory and vhost. **Do not send Beta's requests using `alphaTemplate`** hoping a routing key or a `tenantId=beta` header will make RabbitMQ switch to Beta's vhost.
 
-Khi đã khai báo nhiều `ConnectionFactory` và `RabbitTemplate`, các bean Spring Boot khác có thể không suy ra được một bean mặc định duy nhất. Mọi điểm injection nên dùng `@Qualifier` rõ ràng; chỉ đặt `@Primary` nếu ứng dụng thực sự có một tenant mặc định được quy định và kiểm soát. Khi tự tạo factory như trên, phải cấu hình các tính năng connection timeout, TLS, metrics và publisher confirms cho **từng** factory theo yêu cầu, thay vì giả định mọi thuộc tính `spring.rabbitmq.*` được áp dụng tự động.
+Once multiple `ConnectionFactory` and `RabbitTemplate` beans exist, other Spring Boot beans may fail to resolve a single default bean. Every injection point should use explicit `@Qualifier`; only add `@Primary` if the application genuinely defines and governs a default tenant. When manually constructing factories like this, configure connection timeouts, TLS, metrics, and publisher confirms on **each** factory as required rather than assuming `spring.rabbitmq.*` properties apply automatically.
 
-### 5.3. RabbitAdmin phải khai báo topology ở đúng vhost
+### 5.3. RabbitAdmin Must Declare Topology in the Right Vhost
 
-`RabbitAdmin` dùng connection factory của nó để khai báo exchange, queue, binding. Nếu có hai admin mà đều auto-declare mọi bean topology, các tài nguyên có thể được khai báo vào sai vhost hoặc bị lặp không mong muốn.
+`RabbitAdmin` uses its connection factory to declare exchanges, queues, and bindings. If two admins both auto-declare every topology bean, resources can end up declared in the wrong vhost or duplicated unexpectedly.
 
-Một cách kiểm soát là bật **explicit declarations only** cho từng admin và đánh dấu tài nguyên thuộc admin nào:
+One way to control this is enabling **explicit declarations only** on each admin and tagging each resource with its owning admin:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -353,13 +353,13 @@ public class TenantTopologyConfig {
 }
 ```
 
-`setExplicitDeclarationsOnly(true)` yêu cầu admin chỉ khai báo những tài nguyên gắn với nó; `setAdminsThatShouldDeclare(...)` ghi rõ quyền sở hữu khai báo. Vì vậy, dù hai bộ topology có **tên RabbitMQ giống nhau**, mỗi `RabbitAdmin` vẫn làm việc trong vhost của mình.
+`setExplicitDeclarationsOnly(true)` tells the admin to declare only resources explicitly bound to it; `setAdminsThatShouldDeclare(...)` records declaration ownership. Thus, even though both topology sets have **identical RabbitMQ names**, each `RabbitAdmin` operates strictly inside its own vhost.
 
-**Lưu ý bảo mật:** ví dụ cho phép app tự khai báo topology nên app user cần permission `configure` phù hợp. Với production muốn giảm đặc quyền runtime, có thể tạo topology trước bằng pipeline/IaC có credential riêng; lúc đó thay đổi chiến lược khai báo của `RabbitAdmin` cho phù hợp và để consumer/publisher dùng credential hạn chế hơn.
+**Security note:** this example lets the app auto-declare topology, so the app user needs appropriate `configure` permissions. In production environments aiming to minimize runtime privileges, pre-create topology via pipeline/IaC with dedicated credentials; then adjust `RabbitAdmin`'s declaration strategy accordingly and give consumers/publishers more restricted credentials.
 
-### 5.4. Hai listener container factory độc lập
+### 5.4. Two Independent Listener Container Factories
 
-`@RabbitListener` chọn container factory bằng tên bean. Container factory dùng connection factory riêng sẽ tạo consumer bên vhost tương ứng:
+`@RabbitListener` selects its container factory by bean name. A container factory backed by a dedicated connection factory creates consumers inside the matching vhost:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.EnableRabbit;
@@ -397,7 +397,7 @@ public class TenantListenerConfig {
 }
 ```
 
-Hai listener cùng lắng nghe tên queue `tenant.requests` nhưng **ở hai vhost khác nhau**:
+Two listeners both subscribe to the queue name `tenant.requests`, yet **in two different vhosts**:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -411,7 +411,7 @@ public class TenantListeners {
             queues = TenantTopologyConfig.QUEUE,
             containerFactory = "alphaListenerFactory")
     public void processAlpha(String eventId) {
-        // Kiểm tra và ghi trạng thái nghiệp vụ trong phạm vi tenant Alpha.
+        // Validate and persist business state within tenant Alpha's scope.
         System.out.println("Alpha event: " + eventId);
     }
 
@@ -420,17 +420,17 @@ public class TenantListeners {
             queues = TenantTopologyConfig.QUEUE,
             containerFactory = "betaListenerFactory")
     public void processBeta(String eventId) {
-        // Kiểm tra và ghi trạng thái nghiệp vụ trong phạm vi tenant Beta.
+        // Validate and persist business state within tenant Beta's scope.
         System.out.println("Beta event: " + eventId);
     }
 }
 ```
 
-Nếu hai method trên dùng **cùng** connection factory và cùng queue thật, chúng sẽ trở thành competing consumers, tức RabbitMQ phân phối message giữa các method. Việc dùng hai factory khác vhost giúp chúng đọc hai queue hoàn toàn độc lập.
+If these two methods used the **same** connection factory and the same physical queue, they would become competing consumers—meaning RabbitMQ would distribute messages across both methods. Using two vhost-specific factories makes them read from completely independent queues.
 
-### 5.5. Chọn đúng template ở phía gửi
+### 5.5. Selecting the Right Template on the Sending Side
 
-Đặt việc chọn tenant ở một lớp rõ ràng, dựa trên thông tin tenant đã **xác thực và được cấp quyền**, không lấy trực tiếp bất kỳ chuỗi `tenantId` nào trong message body để đổi sang credential khác:
+Place tenant selection in an explicit layer based on **authenticated and authorized** tenant info—never trust an arbitrary `tenantId` string from a message body to switch credentials:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -451,7 +451,7 @@ public class TenantEventPublisher {
 
     public void publishCreated(Tenant tenant, String eventId) {
         if (eventId == null || eventId.isBlank()) {
-            throw new IllegalArgumentException("eventId trống");
+            throw new IllegalArgumentException("eventId is blank");
         }
         RabbitTemplate template = switch (tenant) {
             case ALPHA -> alphaTemplate;
@@ -468,27 +468,27 @@ public class TenantEventPublisher {
 }
 ```
 
-Ví dụ gọi `publishCreated(Tenant.ALPHA, "evt-123")` sẽ gửi đến exchange `tenant.events` trong vhost Alpha; `publishCreated(Tenant.BETA, "evt-456")` gửi đến exchange cùng tên trong vhost Beta. Code nhận tenant hợp lệ từ tầng nghiệp vụ có xác thực; enum chỉ giới hạn những đích ứng dụng đã đăng ký.
+For example, calling `publishCreated(Tenant.ALPHA, "evt-123")` sends to `tenant.events` in Alpha's vhost; `publishCreated(Tenant.BETA, "evt-456")` sends to the same-named exchange in Beta's vhost. The code receives a validated tenant from an authenticated business layer; the enum restricts destinations to registered tenants.
 
-Đây là ví dụ dùng `SimpleMessageConverter` với payload String. Nếu gửi DTO/JSON, cần cấu hình converter tương thích trên template và listener của mỗi tenant, cùng với version schema và contract lỗi.
+This example uses `SimpleMessageConverter` with a String payload. When sending JSON/DTOs, configure compatible converters on each tenant's template and listener, alongside schema versioning and error contracts.
 
-## 6. Nhiều broker: thay đổi gì trong code?
+## 6. Multiple Brokers: What Changes in Code?
 
-Về mặt Spring AMQP, **vhost ở cùng broker và vhost ở broker khác đều được lựa chọn qua `ConnectionFactory`**. Nếu Beta chuyển sang broker độc lập, thay `host`/`port`, TLS, credential và `virtual-host` của `betaConnectionFactory`; template, admin và listener factory Beta vẫn dùng bean này.
+From Spring AMQP's standpoint, **a vhost on the same broker and a vhost on a different broker are both selected via `ConnectionFactory`**. If Beta moves to an independent broker, update `host`/`port`, TLS, credentials, and `virtual-host` on `betaConnectionFactory`; Beta's template, admin, and listener factory continue referencing that bean.
 
-Tuy nhiên, chuyển broker có những việc hạ tầng không tự giải quyết:
+However, moving to a separate broker introduces infrastructure work that code alone does not handle:
 
-- Exchange, queue, binding, policies, users và quyền phải được khai báo đúng ở broker/cluster đích.
-- Queue cũ và queue mới không tự đồng bộ message chỉ vì có cùng tên.
-- In-flight và message chưa ack có thể cần quy trình drain, cutover hoặc phục hồi; đối soát trạng thái nghiệp vụ là bắt buộc với tác vụ quan trọng.
-- Việc producer đổi đích trong lúc vẫn còn message gửi tới broker cũ có thể tạo khoảng trống hoặc bản sao nếu thiếu kế hoạch chuyển đổi.
-- DLQ, publisher confirms và quy trình replay phải được tính tới khi di chuyển.
+- Exchanges, queues, bindings, policies, users, and permissions must be provisioned on the target broker/cluster.
+- Old and new queues do not automatically synchronize messages merely because they share a name.
+- In-flight and unacked messages may need draining, cutover, or recovery procedures; business-state reconciliation is mandatory for critical workflows.
+- Switching producers while messages are still arriving on the old broker can cause gaps or duplicates without a cutover plan.
+- DLQs, publisher confirms, and replay procedures must be accounted for during migration.
 
-Không nên tạo một cơ chế “tự động thử broker khác khi publish lỗi” cho dữ liệu khách hàng nếu broker dự phòng chưa được thiết kế để chứa **cùng topology, dữ liệu và trạng thái**. Việc failover ngẫu nhiên sang broker khác có thể khiến tenant mất dấu message hoặc xử lý trùng.
+Never build an "automatically try another broker when publish fails" mechanism for tenant data unless the standby broker is engineered to hold **the same topology, data, and state**. Ad-hoc failover to another broker can cause a tenant to lose track of messages or process duplicates.
 
-## 7. Không trộn quyền AMQP với danh tính nghiệp vụ
+## 7. Do Not Conflate AMQP Permissions with Business Identity
 
-RabbitMQ user xác thực **connection**; nó không tự xác thực từng trường trong payload. Một message có:
+A RabbitMQ user authenticates **a connection**; it does not validate individual payload fields. A message containing:
 
 ```json
 {
@@ -498,28 +498,28 @@ RabbitMQ user xác thực **connection**; nó không tự xác thực từng tr�
 }
 ```
 
-không có nghĩa người gửi được phép thao tác với Beta. Nếu message đến qua connection hoặc queue Alpha, consumer Alpha phải kiểm tra hợp đồng tenant; không được tự dùng `tenantId=beta` để cập nhật DB Beta.
+does not mean the sender is authorized to act on Beta. If a message arrives over Alpha's connection or queue, Alpha's consumer must enforce the tenant contract—it must never blindly use `tenantId=beta` to update Beta's database.
 
-Các biện pháp bổ sung:
+Additional safeguards:
 
-1. **Định tuyến theo tenant đã xác thực:** lớp API/service xác minh tenant được phép trước khi chọn `RabbitTemplate`.
-2. **Ràng buộc listener với tenant rõ ràng:** listener Alpha chỉ thực thi logic và truy cập dữ liệu Alpha; không lấy tenant từ payload làm nguồn quyền duy nhất.
-3. **Dữ liệu có khóa duy nhất theo tenant:** ví dụ unique key `(tenant_id, event_id)` khi nhiều tenant dùng chung database, giúp chống nhầm ID và hỗ trợ idempotency.
-4. **Header chỉ dùng làm metadata:** header `tenantId`, `correlationId` hoặc `messageId` phục vụ quan sát nhưng không mặc định là chứng cứ xác thực.
-5. **Nếu có dữ liệu nhạy cảm:** áp dụng TLS, quản lý credential, audit quyền và chính sách lưu giữ phù hợp.
+1. **Route by authenticated tenant:** the API/service layer verifies the allowed tenant before choosing a `RabbitTemplate`.
+2. **Bind listeners explicitly to a tenant:** Alpha's listener executes only Alpha's logic and accesses only Alpha's data; never treat payload tenant fields as the sole authorization source.
+3. **Tenant-scoped unique keys:** e.g., unique key `(tenant_id, event_id)` when multiple tenants share a database, preventing ID collisions and supporting idempotency.
+4. **Treat headers purely as metadata:** `tenantId`, `correlationId`, or `messageId` headers help observability, not authentication proof.
+5. **For sensitive data:** enforce TLS, secret management, permission audits, and appropriate retention policies.
 
-Một sơ đồ vận hành đúng:
+A proper operational sequence:
 
 ```mermaid
 sequenceDiagram
-    participant U as Request đã xác thực
+    participant U as Authenticated request
     participant S as Tenant routing service
     participant A as Alpha RabbitTemplate
     participant B as Beta RabbitTemplate
-    participant RA as Vhost Alpha
-    participant RB as Vhost Beta
-    U->>S: Gửi sự kiện với quyền tenant cụ thể
-    S->>S: Kiểm tra tenant được phép
+    participant RA as Alpha Vhost
+    participant RB as Beta Vhost
+    U->>S: Send event with specific tenant authority
+    S->>S: Verify allowed tenant
     alt Tenant Alpha
         S->>A: publishCreated(ALPHA, eventId)
         A->>RA: basic.publish
@@ -529,88 +529,88 @@ sequenceDiagram
     end
 ```
 
-Nếu ứng dụng chạy với hàng nghìn tenant, tạo sẵn hàng nghìn `CachingConnectionFactory` có thể tiêu tốn connection, channel, listener thread và bộ nhớ. Khi đó cần thiết kế quản lý lifecycle, giới hạn số kết nối và chiến lược phân bổ tenant theo broker/vhost; không tạo connection factory mới cho mỗi HTTP request.
+If an application serves thousands of tenants, pre-creating thousands of `CachingConnectionFactory` beans can exhaust connections, channels, listener threads, and memory. In that case, design lifecycle management, connection caps, and tenant-to-broker/vhost sharding strategies; never instantiate a new connection factory per HTTP request.
 
-## 8. Publisher confirm, ack, retry và dead-letter theo từng tenant
+## 8. Publisher Confirms, ACKs, Retries, and Dead-Lettering per Tenant
 
-Cô lập tenant không làm mất những quy tắc độ tin cậy cơ bản của RabbitMQ.
+Tenant isolation does not waive RabbitMQ's fundamental reliability rules.
 
-| Giai đoạn | Điều cần làm |
+| Stage | What to do |
 |---|---|
-| Publish | Cấu hình publisher confirm trên **đúng connection factory**; dùng `CorrelationData` nếu theo dõi từng publish |
-| Định tuyến | Xác minh exchange/queue/binding trong **đúng vhost**; cân nhắc mandatory/returns để phát hiện unroutable publish |
-| Consumer | Cấu hình ack phù hợp; chỉ xác nhận thành công khi đã hoàn tất xử lý cần thiết |
-| Retry | Giới hạn retry và backoff theo đặc điểm tenant; phân biệt lỗi xử lý message với lỗi connection |
-| Dead-letter | Tạo DLX/DLQ đúng trong vhost tenant; message không tự chuyển sang DLQ của vhost khác |
-| Idempotency | Sử dụng khóa nghiệp vụ bao gồm tenant khi cần; chống tác động lặp sau redelivery hoặc retry |
-| Recovery | Mỗi listener container có chính sách reconnect/BackOff; một broker mất kết nối không nên khiến code chuyển nhầm message sang tenant khác |
+| Publish | Enable publisher confirms on **the right connection factory**; use `CorrelationData` if tracking individual publishes |
+| Routing | Verify exchanges/queues/bindings in **that exact vhost**; consider mandatory/returns to detect unroutable publishes |
+| Consumer | Configure proper ACKs; only acknowledge after required processing finishes |
+| Retry | Bound retries and backoff per tenant profile; distinguish message-processing errors from connection errors |
+| Dead-letter | Create DLX/DLQ inside the tenant's vhost; messages never auto-route to another vhost's DLQ |
+| Idempotency | Include tenant in business keys where needed; guard against repeated side effects after redeliveries or retries |
+| Recovery | Each listener container has its own reconnect/backoff policy; one broker disconnecting must not make code misroute messages to another tenant |
 
-Nếu cấu hình publisher confirms, hãy lưu ý `RabbitTemplate.convertAndSend()` trả về không có nghĩa broker hoặc consumer đã xử lý xong. Confirm `ack` chỉ xác nhận broker xử lý publish; consumer ack và kết quả nghiệp vụ là các bước khác.
+When publisher confirms are enabled, remember that `RabbitTemplate.convertAndSend()` returning does not mean the broker or consumer finished processing. A confirm `ack` only confirms broker handling of the publish; consumer ACK and business commit are separate steps.
 
-Ngay cả khi Alpha và Beta có vhost riêng, cả hai vẫn có thể chịu tác động từ một broker bị quá tải. Hãy áp dụng mức hạn chế tải, quota hoặc broker riêng khi một tenant có lưu lượng lớn; cần kiểm tra các giới hạn của phiên bản RabbitMQ và hạ tầng đang dùng.
+Even when Alpha and Beta have separate vhosts, both can still suffer from an overloaded shared broker. Enforce rate limits, quotas, or dedicated brokers when a tenant generates high volume; check limits of your RabbitMQ version and infrastructure.
 
-## 9. Kiểm tra phân quyền và cô lập thực tế
+## 9. Testing Permissions and Isolation in Practice
 
-Không nên chỉ kiểm tra hai phương thức Java riêng lẻ. Cần thử **kết nối thật với RabbitMQ**, bao gồm trường hợp được phép và không được phép.
+Do not test only two isolated Java methods. Test **against a real RabbitMQ broker**, covering both allowed and forbidden cases.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Alpha publish `tenant.events` trong `tenant_alpha` | Chỉ consumer Alpha nhận message |
-| Beta publish cùng tên exchange trong `tenant_beta` | Chỉ consumer Beta nhận message |
-| Kết nối dùng `app_alpha` vào `tenant_beta` | Bị từ chối khi chưa được cấp permission trên Beta |
-| User Alpha thử consume queue Beta qua connection Alpha | Không thể truy cập queue Beta, dù trùng tên tài nguyên |
-| Runtime user thiếu `configure` nhưng app tự declare queue | Declare thất bại; cần quyền phù hợp hoặc provisioning riêng |
-| Sửa nhầm `containerFactory` Beta thành Alpha | Integration test phát hiện nhận sai vhost hoặc cạnh tranh queue |
-| Hai admin cùng khai báo topology | Chỉ admin được gán mới khai báo vào vhost tương ứng |
-| Broker chung bị quá tải | Cả hai tenant có thể bị ảnh hưởng; không giả định vhost là ranh giới tài nguyên |
-| Broker Beta độc lập bị mất kết nối | Alpha vẫn hoạt động khi hạ tầng Alpha thực sự độc lập |
-| Producer bị timeout rồi retry | Không có tác động lặp nhờ event ID/idempotency |
-| Message lỗi bị đưa DLQ | Kiểm tra DLQ thuộc đúng vhost và không làm lộ payload khách hàng khác |
+| Alpha publishes to `tenant.events` in `tenant_alpha` | Only Alpha's consumer receives the message |
+| Beta publishes to the same exchange name in `tenant_beta` | Only Beta's consumer receives the message |
+| Connecting with `app_alpha` to `tenant_beta` | Rejected unless Beta permissions were explicitly granted |
+| Alpha user tries consuming Beta's queue over Alpha's connection | Cannot reach Beta's queue despite identical resource names |
+| Runtime user lacks `configure` while app auto-declares queue | Declaration fails; requires proper permissions or separate provisioning |
+| Beta's `containerFactory` mistakenly changed to Alpha | Integration test catches reading from wrong vhost or competing on queue |
+| Two admins declare topology | Only the assigned admin declares in its corresponding vhost |
+| Shared broker overloaded | Both tenants may be impacted; do not assume vhosts isolate physical resources |
+| Independent Beta broker loses connection | Alpha continues running when Alpha's infrastructure is truly independent |
+| Producer times out then retries | No duplicate side effects thanks to event ID/idempotency |
+| Failed message lands in DLQ | Verify DLQ is in the right vhost and does not leak another customer's payload |
 
-Có thể dùng RabbitMQ Management UI/API và các lệnh như `rabbitmqctl list_vhosts`, `rabbitmqctl list_permissions -p tenant_alpha`, `rabbitmqctl list_user_permissions app_alpha` để kiểm tra. Các metric/queue list cần luôn được gắn nhãn **vhost** hoặc broker; chỉ nhìn queue name không đủ khi hai vhost có tài nguyên cùng tên.
+You can use the RabbitMQ Management UI/API and commands like `rabbitmqctl list_vhosts`, `rabbitmqctl list_permissions -p tenant_alpha`, and `rabbitmqctl list_user_permissions app_alpha` to verify. Metrics and queue listings must always be tagged with **vhost** or broker; queue name alone is ambiguous when two vhosts share resource names.
 
-## 10. Quan sát và vận hành nhiều khách hàng
+## 10. Multi-Tenant Observability and Operations
 
-Một hệ thống có nhiều connection, listener container và vhost cần biết **tenant nào đang gặp lỗi** thay vì một metric chung cho cả ứng dụng:
+A system with many connections, listener containers, and vhosts must know **which tenant is failing** instead of relying on one application-wide metric:
 
-- Broker/cluster endpoint, vhost, queue, consumer count, queue depth và số message unacked.
-- Số lần publish, publisher confirm `ack/nack`, returned message và độ trễ publish theo tenant.
-- Listener throughput, retry, dead-letter, redelivery và tỷ lệ xử lý lỗi theo tenant.
-- Số connection/channel mở, pool/channel cache và lỗi authentication/permission.
-- Dấu hiệu một tenant chiếm quá nhiều memory, disk hoặc gây backlog lớn.
-- Kết quả phục hồi sau broker restart, chuyển đổi credential và thay đổi topology.
+- Broker/cluster endpoint, vhost, queue, consumer count, queue depth, and unacked count.
+- Publish counts, publisher confirm `ack/nack`, returned messages, and publish latency per tenant.
+- Listener throughput, retries, dead-letters, redeliveries, and processing error rates per tenant.
+- Open connection/channel counts, pool/channel cache stats, and authentication/permission errors.
+- Signs of one tenant consuming excessive memory, disk, or creating large backlogs.
+- Recovery outcomes after broker restarts, credential rotations, and topology changes.
 
-Để giám sát có thể mở rộng, cần kiểm soát cardinality của các nhãn metric nếu số tenant rất lớn; log phải loại bỏ mật khẩu, access token và payload nhạy cảm. Mỗi lần cấp quyền hoặc chuyển tenant sang broker khác nên được audit.
+To keep monitoring scalable, control metric label cardinality when tenant counts are large; strip passwords, access tokens, and sensitive payloads from logs. Audit every permission change or tenant migration across brokers.
 
-### Runbook khi một tenant không nhận được message
+### Runbook When a Tenant Receives No Messages
 
-1. Kiểm tra **đúng broker, vhost và credential** mà `RabbitTemplate` dùng.
-2. Xác nhận exchange, queue, binding và routing key ở **cùng vhost đó**.
-3. Kiểm tra `@RabbitListener(containerFactory=...)` và số consumer của queue.
-4. Kiểm tra quyền `configure/write/read` và lỗi declare/publish/consume.
-5. Xem publisher confirm/return, queue ready/unacked, exception và DLQ để xác định message đang ở bước nào.
-6. Nếu chuyển broker hoặc khôi phục message, đối soát event ID và trạng thái nghiệp vụ trước khi replay.
+1. Verify **the exact broker, vhost, and credentials** used by `RabbitTemplate`.
+2. Confirm the exchange, queue, binding, and routing key inside **that same vhost**.
+3. Check `@RabbitListener(containerFactory=...)` and the queue's consumer count.
+4. Check `configure/write/read` permissions and declare/publish/consume errors.
+5. Inspect publisher confirms/returns, queue ready/unacked counts, exceptions, and DLQ to locate where the message stopped.
+6. If migrating brokers or recovering messages, reconcile event IDs and business state before replaying.
 
-Không nên khắc phục lỗi bằng cách gán `.*` trên mọi vhost cho tất cả user: cách này có thể che giấu lỗi cấu hình đồng thời làm mất ý nghĩa cô lập quyền.
+Never "fix" errors by granting `.*` across every vhost to all users: that hides configuration bugs while destroying permission isolation.
 
-## 11. Chọn kiến trúc theo yêu cầu
+## 11. Choosing an Architecture Based on Requirements
 
-| Bối cảnh | Thiết kế gợi ý | Điểm cần đánh đổi |
+| Context | Recommended design | Trade-offs |
 |---|---|---|
-| Ít tenant, yêu cầu phân quyền rõ, tải vừa | **Vhost riêng + user riêng** trong một broker/cluster | Chia sẻ tài nguyên; phải quản lý provisioning |
-| Một vài tenant có tải hoặc SLO cao | Dùng broker/cluster riêng cho các tenant đó | Tăng chi phí nhưng giảm vùng ảnh hưởng |
-| Nhiều tenant nhỏ, ngân sách tài nguyên hạn chế | Nhóm tenant theo phân khúc và áp dụng ACL có kiểm chứng | Cần đánh giá rủi ro dùng chung vhost/connection |
-| Tenant có yêu cầu quản trị hoặc lưu trữ độc lập | Deployment/cluster riêng, credential và vận hành riêng | Quản lý HA, backup, nâng cấp và monitoring riêng |
-| Một service cần đọc từ broker A, publish sang broker B | Hai `ConnectionFactory` cùng hai template/container factory tách biệt | Không có giao dịch ACID xuyên hai broker; cần outbox và idempotency nếu nghiệp vụ yêu cầu |
+| Few tenants, clear permissions, moderate load | **Dedicated vhost + user** in one broker/cluster | Shared resources; provisioning must be managed |
+| A few tenants with high load or strict SLOs | Dedicated broker/cluster for those tenants | Higher cost, smaller blast radius |
+| Many small tenants, tight resource budget | Group tenants by tier and enforce verified ACLs | Must evaluate risks of shared vhost/connections |
+| Tenants requiring independent governance or storage | Dedicated deployment/cluster, credentials, and operations | Separate HA, backups, upgrades, and monitoring |
+| One service reading from broker A and publishing to broker B | Two `ConnectionFactory` beans with separate templates/container factories | No cross-broker ACID transaction; requires outbox and idempotency if business rules demand |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Hai queue tên `tenant.requests` ở hai virtual host khác nhau có phải cùng một queue không?
-2. Nếu đã tạo hai user riêng nhưng cả hai đều được cấp `.*` trên cùng vhost, mức cô lập thực sự là gì?
-3. Vhost riêng có ngăn tenant Beta gây áp lực CPU hoặc disk lên broker dùng chung không?
-4. Trong Spring AMQP, tại sao phải gắn `RabbitTemplate`, `RabbitAdmin` và `@RabbitListener` vào đúng `ConnectionFactory`?
-5. Vì sao không nên cho `RabbitAdmin` của Alpha tự khai báo topology của Beta?
-6. Nếu chuyển Beta sang broker mới, queue và message cũ có tự đi theo không? Cần kiểm tra những gì?
-7. Vì sao header `tenantId` trong message không đủ để xác minh quyền truy cập dữ liệu nghiệp vụ?
+1. Are two queues named `tenant.requests` in two different virtual hosts the same queue?
+2. If you create two separate users yet grant both `.*` on the same vhost, what is the actual level of isolation?
+3. Does a dedicated vhost stop tenant Beta from putting CPU or disk pressure on a shared broker?
+4. In Spring AMQP, why must `RabbitTemplate`, `RabbitAdmin`, and `@RabbitListener` each be wired to the right `ConnectionFactory`?
+5. Why should Alpha's `RabbitAdmin` not auto-declare Beta's topology?
+6. If Beta moves to a new broker, do old queues and messages follow automatically? What must you check?
+7. Why is a `tenantId` header inside a message insufficient to verify authorization to modify business data?
 
-**Ghi nhớ:** **virtual host cô lập namespace, tài khoản và permission cô lập quyền truy cập, broker/cluster riêng tăng cô lập tài nguyên và sự cố**. Trong Spring AMQP, mỗi đích tenant cần connection factory, template, listener factory và cấu hình topology khớp nhau. Kiểm tra định tuyến, giới hạn quyền, producer confirms, consumer ack, retry, dead-letter và idempotency theo từng tenant để việc xử lý nhiều khách hàng vừa an toàn vừa đáng tin cậy.
+**Key takeaways:** **virtual hosts isolate namespaces, accounts and permissions isolate access, and dedicated brokers/clusters strengthen resource and incident isolation**. In Spring AMQP, each tenant target needs matching connection factory, template, listener factory, and topology configuration. Verify routing, least-privilege permissions, producer confirms, consumer ACKs, retries, dead-lettering, and idempotency per tenant so multi-client processing stays both secure and reliable.

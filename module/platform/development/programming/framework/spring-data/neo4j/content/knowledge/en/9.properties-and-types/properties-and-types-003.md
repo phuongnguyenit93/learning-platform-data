@@ -1,14 +1,14 @@
-# Property không tồn tại, giá trị null và kiểu nguyên thủy Java
+# Non-Existent Properties, Null Values, and Java Primitives
 
-Khi ánh xạ dữ liệu giữa Neo4j và Java, một trường có thể không có property trong node, có thể được đọc thành `null`, hoặc có thể mang một giá trị mặc định như `0` hay `false`. Những trạng thái này ảnh hưởng trực tiếp tới kết quả truy vấn Cypher và cách Spring Data Neo4j (SDN) ánh xạ entity.
+When mapping data between Neo4j and Java, a field may not have a property on the node, may be read as `null`, or may hold a default value like `0` or `false`. These states directly affect Cypher query results and how Spring Data Neo4j (SDN) maps entities.
 
-Neo4j không lưu property có giá trị `null`: gán `null` cho một property sẽ xóa property đó khỏi node hoặc relationship. Vì vậy, trong graph đã lưu, “property không tồn tại” và “property có giá trị null” không phải hai trạng thái dữ liệu riêng biệt. Khi đọc vào Java, kiểu tham chiếu như `Integer` có thể biểu diễn trạng thái không có giá trị bằng `null`, còn kiểu nguyên thủy như `int` luôn có một giá trị số và không thể giữ trạng thái đó.
+Neo4j does not store properties with a `null` value: assigning `null` to a property deletes that property from the node or relationship. Therefore, in the stored graph, "non-existent property" and "property with a null value" are not two separate data states. When read into Java, a reference type like `Integer` can represent the missing-value state using `null`, whereas a primitive type like `int` always holds a numeric value and cannot represent that state.
 
-Bài học này giải thích semantics của property trong Neo4j, cách kiểm tra giá trị null bằng Cypher, khác biệt giữa Java primitive và wrapper, cùng cách thiết kế entity và luồng cập nhật để không vô tình biến dữ liệu thiếu thành giá trị mặc định.
+This lesson explains property semantics in Neo4j, how to check for null values in Cypher, differences between Java primitives and wrappers, and how to design entities and update flows so missing data is not accidentally turned into default values.
 
-## 1. Property trong Neo4j có thể tồn tại hoặc không tồn tại
+## 1. Properties in Neo4j Can Exist or Not Exist
 
-Neo4j lưu thuộc tính trên node và relationship dưới dạng các cặp tên–giá trị. Ví dụ, một node `Person` có thể chứa `name`, `age` và `email`:
+Neo4j stores attributes on nodes and relationships as name–value pairs. For example, a `Person` node may contain `name`, `age`, and `email`:
 
 ```cypher
 CREATE (p:Person {
@@ -19,7 +19,7 @@ CREATE (p:Person {
 });
 ```
 
-Một node khác có thể chưa có `email`:
+Another node might not have `email` yet:
 
 ```cypher
 CREATE (p:Person {
@@ -29,48 +29,48 @@ CREATE (p:Person {
 });
 ```
 
-Trong node thứ hai, property `email` không tồn tại. Neo4j không lưu một cặp `email = null` để biểu diễn trạng thái này. Nếu một biểu thức Cypher đọc `p.email`, kết quả là `null` vì không tìm thấy property.
+In the second node, the `email` property does not exist. Neo4j does not store an `email = null` pair to represent this state. If a Cypher expression reads `p.email`, the result is `null` because the property is not found.
 
-Một số thao tác thường gặp:
+Some common operations:
 
-| Thao tác | Trạng thái sau thao tác |
+| Operation | State After Operation |
 |---|---|
-| `SET p.age = 28` | Property `age` tồn tại và có giá trị `28` |
-| `SET p.age = 0` | Property `age` tồn tại và có giá trị `0` |
-| `SET p.age = null` | Property `age` bị xóa |
-| `REMOVE p.age` | Property `age` bị xóa |
-| Đọc `p.age` khi property không tồn tại | Biểu thức trả về `null` |
+| `SET p.age = 28` | Property `age` exists and has value `28` |
+| `SET p.age = 0` | Property `age` exists and has value `0` |
+| `SET p.age = null` | Property `age` is deleted |
+| `REMOVE p.age` | Property `age` is deleted |
+| Reading `p.age` when the property does not exist | Expression returns `null` |
 
-Điểm quan trọng: `0`, `false` và chuỗi rỗng `''` là những giá trị thực có thể lưu. Chúng khác với việc property không tồn tại. Không dùng các giá trị này để thay thế cho `null` trừ khi đó thực sự là quy tắc nghiệp vụ.
+Important point: `0`, `false`, and the empty string `''` are real storable values. They differ from a non-existent property. Do not use these values as substitutes for `null` unless that is genuinely a business rule.
 
-## 2. Đọc và lọc property null bằng Cypher
+## 2. Reading and Filtering Null Properties with Cypher
 
-Trong Cypher, dùng `IS NULL` và `IS NOT NULL` để kiểm tra property:
+In Cypher, use `IS NULL` and `IS NOT NULL` to check properties:
 
 ```cypher
-// Tìm người chưa có email.
+// Find people without an email.
 MATCH (p:Person)
 WHERE p.email IS NULL
 RETURN p.personId, p.name;
 
-// Tìm người đã có email.
+// Find people who have an email.
 MATCH (p:Person)
 WHERE p.email IS NOT NULL
 RETURN p.personId, p.email;
 ```
 
-Không viết `p.email = null` để kiểm tra giá trị thiếu:
+Do not write `p.email = null` to check for missing values:
 
 ```cypher
-// Không dùng phép so sánh này để tìm property thiếu.
+// Do not use this comparison to find missing properties.
 MATCH (p:Person)
 WHERE p.email = null
 RETURN p;
 ```
 
-Trong logic ba giá trị của Cypher, phép so sánh với `null` cho kết quả `null`, không phải `true` hoặc `false`. Mệnh đề `WHERE` chỉ giữ các dòng có điều kiện là `true`, do đó truy vấn trên không trả về các node thiếu email. Dùng `IS NULL` là cách đúng.
+In Cypher's three-valued logic, a comparison with `null` evaluates to `null`, not `true` or `false`. The `WHERE` clause only keeps rows where the condition evaluates to `true`, so the query above returns no nodes missing an email. Using `IS NULL` is the correct approach.
 
-Để xem property nào thực sự có mặt, có thể kiểm tra map thuộc tính của node:
+To see which properties are actually present, you can inspect the node's property map:
 
 ```cypher
 MATCH (p:Person)
@@ -80,11 +80,11 @@ RETURN p.personId AS personId,
        properties(p) AS storedProperties;
 ```
 
-`keys(p)` trả về tên các property đang được lưu trên node; `properties(p)` trả về map các property hiện có. Với property của node đã lưu, `p.email IS NULL` tương ứng với việc property không có giá trị, còn `'email' IN keys(p)` cho biết key có hiện diện hay không.
+`keys(p)` returns the names of properties currently stored on the node; `properties(p)` returns a map of the existing properties. For stored node properties, `p.email IS NULL` corresponds to the property having no value, while `'email' IN keys(p)` indicates whether the key is present.
 
-## 3. Gán null là xóa property
+## 3. Setting Null Deletes the Property
 
-Giả sử một người đổi địa chỉ email và ứng dụng muốn xóa email cũ. Có thể dùng:
+Suppose a person changes their email address and the application wants to delete the old email. You can use:
 
 ```cypher
 MATCH (p:Person {personId: 'P-100'})
@@ -92,7 +92,7 @@ SET p.email = null
 RETURN p.personId, p.email;
 ```
 
-Sau câu lệnh này, property `email` không còn tồn tại. Cách viết tường minh tương đương là:
+After this statement, the `email` property no longer exists. An explicit equivalent is:
 
 ```cypher
 MATCH (p:Person {personId: 'P-100'})
@@ -100,7 +100,7 @@ REMOVE p.email
 RETURN p.personId, p.email;
 ```
 
-`SET property = null` hữu ích khi tham số đến từ ứng dụng có thể là null. Ví dụ repository query nhận tham số `email`:
+`SET property = null` is useful when a parameter coming from the application can be null. For example, a repository query receiving an `email` parameter:
 
 ```java
 public interface PersonEmailView {
@@ -109,7 +109,7 @@ public interface PersonEmailView {
 }
 ```
 
-Thêm phương thức sau vào repository tương ứng:
+Add the following method to the corresponding repository:
 
 ```java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -127,25 +127,25 @@ PersonEmailView updateEmail(
 );
 ```
 
-Khi tham số `$email` là `null`, Neo4j xóa property `email`. Nếu nghiệp vụ yêu cầu giữ nguyên email khi client không gửi trường đó, service phải phân biệt “không gửi trường” với “gửi trường có giá trị null” trước khi gọi query. Không thể suy ra hai ý định này chỉ từ giá trị `String` sau khi framework đã bind cả hai thành `null`.
+When the `$email` parameter is `null`, Neo4j deletes the `email` property. If business logic requires keeping the existing email when the client omits that field, the service must distinguish "field not sent" from "field sent with value null" before calling the query. You cannot infer these two intents solely from the `String` value once the framework has bound both to `null`.
 
-## 4. Java primitive không biểu diễn được null
+## 4. Java Primitives Cannot Represent Null
 
-Java có hai nhóm kiểu dữ liệu thường gặp khi ánh xạ property:
+Java has two common data type categories when mapping properties:
 
-- **Primitive:** `int`, `long`, `double`, `boolean` và các kiểu nguyên thủy khác. Biến primitive luôn có giá trị; nó không thể nhận `null`.
-- **Wrapper/reference:** `Integer`, `Long`, `Double`, `Boolean`, `String` và các kiểu đối tượng. Biến có thể nhận `null`.
+- **Primitive:** `int`, `long`, `double`, `boolean`, and other primitive types. A primitive variable always holds a value; it cannot hold `null`.
+- **Wrapper/reference:** `Integer`, `Long`, `Double`, `Boolean`, `String`, and object types. Variables can hold `null`.
 
-Giá trị mặc định của primitive khi một field chưa được gán là:
+The default value of a primitive when a field has not been assigned is:
 
-| Kiểu | Giá trị mặc định |
+| Type | Default Value |
 |---|---:|
 | `byte`, `short`, `int`, `long` | `0` |
 | `float`, `double` | `0.0` |
-| `char` | ký tự `\u0000` |
+| `char` | `\u0000` character |
 | `boolean` | `false` |
 
-Ví dụ:
+Example:
 
 ```java
 public class PersonFlags {
@@ -157,13 +157,13 @@ public class PersonFlags {
 }
 ```
 
-Nếu các field trên được tạo bằng constructor mặc định và chưa được gán, `age` là `0`, `verified` là `false`, còn `score` và `marketingOptIn` là `null`. Primitive không có trạng thái thứ ba để biểu diễn “chưa biết” hoặc “không được cung cấp”.
+If the fields above are created by the default constructor and remain unassigned, `age` is `0`, `verified` is `false`, while `score` and `marketingOptIn` are `null`. Primitives lack a third state to represent "unknown" or "not provided".
 
-Vì vậy, nếu `0` là tuổi hợp lệ hoặc `false` là lựa chọn có ý nghĩa, dùng primitive có thể làm mất thông tin: ứng dụng không biết giá trị `0`/`false` đến từ dữ liệu đã lưu hay chỉ là giá trị mặc định của Java. Với property có thể thiếu, wrapper thường phù hợp hơn.
+Therefore, if `0` is a valid age or `false` is a meaningful choice, using a primitive can lose information: the application cannot tell whether `0`/`false` came from stored data or is merely Java's default value. For properties that may be missing, wrappers are usually more appropriate.
 
-## 5. Ánh xạ property tùy chọn trong Spring Data Neo4j
+## 5. Mapping Optional Properties in Spring Data Neo4j
 
-Trong SDN, entity là mô hình Java của node. Với một property có thể không tồn tại, hãy dùng kiểu tham chiếu tương ứng:
+In SDN, an entity is the Java model of a node. For a property that may not exist, use the corresponding reference type:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -179,7 +179,7 @@ public class Person {
     private String personId;
     private String name;
 
-    // Có thể chưa được lưu trên node.
+    // May not be stored on the node yet.
     private Integer age;
     private Boolean verified;
     private String email;
@@ -201,9 +201,9 @@ public class Person {
 }
 ```
 
-Khi node không có property `age`, `verified` hoặc `email`, các field tham chiếu tương ứng có thể được biểu diễn bằng `null` trong entity được ánh xạ. Điều này giúp service phân biệt dữ liệu thiếu với giá trị `0` hoặc `false` đã được lưu.
+When a node lacks the `age`, `verified`, or `email` property, the corresponding reference fields can be represented as `null` in the mapped entity. This helps the service distinguish missing data from stored `0` or `false` values.
 
-Nếu thuộc tính bắt buộc và ứng dụng luôn gán giá trị ngay khi tạo node, primitive có thể là lựa chọn phù hợp:
+If a property is required and the application always assigns a value upon node creation, a primitive can be an appropriate choice:
 
 ```java
 @Node("Account")
@@ -214,7 +214,7 @@ public class Account {
 
     private String accountNumber;
 
-    // Quy tắc miền dữ liệu yêu cầu hai thuộc tính này luôn có giá trị.
+    // Domain rules require these two properties to always have values.
     private int loginCount;
     private boolean enabled;
 
@@ -223,13 +223,13 @@ public class Account {
 }
 ```
 
-Với `loginCount` và `enabled`, hãy đặt giá trị ban đầu theo nghiệp vụ khi tạo account, ví dụ `0` và `true` hoặc `false` theo chính sách. Không dựa vào giá trị mặc định của JVM để thay thế bước khởi tạo nghiệp vụ. Nếu dữ liệu cũ có thể thiếu các property này, cần migration/backfill trước khi chuyển entity sang primitive.
+For `loginCount` and `enabled`, set initial business values when creating an account, such as `0` and `true` or `false` according to policy. Do not rely on JVM defaults as a substitute for business initialization. If legacy data might be missing these properties, perform a migration/backfill before switching the entity to primitives.
 
-Lưu ý: `@Id` và `@GeneratedValue` trong ví dụ chỉ minh họa định danh node. Các getter, setter và constructor khác được lược bớt. Khi dùng constructor mapping hoặc record, hãy bảo đảm constructor cũng xử lý đúng trường hợp property không tồn tại; quy tắc “primitive không nhận null” vẫn áp dụng.
+Note: `@Id` and `@GeneratedValue` in the examples only illustrate node identity. Other getters, setters, and constructors are omitted. When using constructor mapping or records, ensure the constructor also handles missing properties properly; the "primitives cannot accept null" rule still applies.
 
-## 6. Tránh biến dữ liệu thiếu thành giá trị mặc định
+## 6. Avoiding Turning Missing Data into Default Values
 
-Một lỗi dễ gặp là dùng primitive cho dữ liệu tùy chọn rồi hiểu giá trị mặc định là dữ liệu thật. Ví dụ:
+A common mistake is using primitives for optional data and then interpreting the default value as real data. For example:
 
 ```java
 public class Profile {
@@ -237,9 +237,9 @@ public class Profile {
 }
 ```
 
-Nếu `age` không được lưu trên node, một field `int` mới tạo có giá trị `0`. Khi service trả `age = 0`, client có thể hiểu nhầm rằng tuổi của người dùng thực sự bằng 0.
+If `age` is not stored on the node, a newly created `int` field has the value `0`. When the service returns `age = 0`, the client might mistakenly assume the user's age is actually 0.
 
-Sửa mô hình thành:
+Fix the model to:
 
 ```java
 public class Profile {
@@ -247,9 +247,9 @@ public class Profile {
 }
 ```
 
-Lúc này, `null` có thể biểu diễn dữ liệu chưa có; `0` vẫn là một giá trị số cụ thể. Ở tầng API, hãy quyết định cách biểu diễn `null` trong JSON theo hợp đồng của ứng dụng.
+Now, `null` can represent unavailable data; `0` remains a specific numeric value. At the API layer, decide how `null` should be represented in JSON according to the application's contract.
 
-Không nên thay mọi `null` bằng `0`, `false` hoặc `""` chỉ để tránh null check. Chỉ dùng giá trị mặc định khi nó có ý nghĩa nghiệp vụ rõ ràng. Nếu cần giá trị mặc định khi đọc, có thể dùng `coalesce` trong Cypher:
+Do not replace every `null` with `0`, `false`, or `""` just to avoid null checks. Only use a default value when it has clear business meaning. If you need a default value when reading, you can use `coalesce` in Cypher:
 
 ```cypher
 MATCH (p:Person)
@@ -258,19 +258,19 @@ RETURN p.personId AS personId,
        coalesce(p.age, 18) AS ageForDisplay;
 ```
 
-`coalesce` chỉ tạo giá trị thay thế trong kết quả truy vấn; nó không ghi `18` trở lại node. Nhờ vậy, dữ liệu lưu trữ vẫn giữ trạng thái thiếu. Chỉ dùng fallback này nếu `18` thực sự là giá trị phù hợp cho mục đích hiển thị hoặc tính toán đang thực hiện.
+`coalesce` only produces a fallback value in the query result; it does not write `18` back to the node. Thus, stored data preserves its missing state. Only use this fallback if `18` is genuinely an appropriate value for the current display or calculation purpose.
 
-## 7. Phân biệt không gửi trường và yêu cầu xóa trường
+## 7. Distinguishing Field Omission from Field Deletion Requests
 
-Trong API cập nhật kiểu PATCH, có ba ý định thường gặp:
+In PATCH-style update APIs, there are three common intents:
 
-1. Client không gửi `email`: giữ nguyên email hiện tại.
-2. Client gửi `email: null`: xóa email hiện tại.
-3. Client gửi `email: "new@example.com"`: cập nhật email mới.
+1. Client omits `email`: keep the current email.
+2. Client sends `email: null`: delete the current email.
+3. Client sends `email: "new@example.com"`: update to the new email.
 
-Nếu DTO chỉ có `String email`, sau khi deserialize, cả trường hợp không gửi và gửi `null` có thể cùng trở thành `null`. Service khi đó không đủ thông tin để phân biệt hai ý định.
+If the DTO only has `String email`, after deserialization both omitting the field and sending `null` may become `null`. The service then lacks enough information to distinguish the two intents.
 
-Một DTO có thể lưu trạng thái hiện diện riêng:
+A DTO can track presence state separately:
 
 ```java
 public class UpdatePersonRequest {
@@ -287,26 +287,26 @@ public class UpdatePersonRequest {
 }
 ```
 
-Ứng dụng cần cấu hình deserialization hoặc setter để `emailProvided` chỉ thành `true` khi key `email` xuất hiện trong JSON, kể cả khi giá trị của key là `null`. Một lựa chọn khác là dùng kiểu dữ liệu hỗ trợ tri-state như `JsonNullable<T>` từ thư viện phù hợp. Chỉ dùng `Optional<String>` cho field DTO nếu framework và hợp đồng API định nghĩa rõ cách phân biệt missing với explicit null; `Optional` đơn thuần thường không tự giải quyết được cả hai trạng thái.
+The application must configure deserialization or setters so that `emailProvided` becomes `true` only when the `email` key appears in JSON, even if the key's value is `null`. Another option is using a tri-state type such as `JsonNullable<T>` from an appropriate library. Only use `Optional<String>` for a DTO field if the framework and API contract explicitly define how to distinguish missing from explicit null; plain `Optional` usually does not solve both states on its own.
 
-Service có thể xử lý theo trạng thái:
+The service can handle it by state:
 
 ```java
 if (request.isEmailProvided()) {
-    // email null: xóa property trong Neo4j.
-    // email khác null: ghi giá trị mới.
+    // null email: delete the property in Neo4j.
+    // non-null email: write the new value.
     personRepository.updateEmail(personId, request.getEmail());
 }
-// emailProvided=false: không cập nhật property.
+// emailProvided=false: do not update the property.
 ```
 
-Quy tắc này giúp tránh xóa dữ liệu ngoài ý muốn khi client chỉ cập nhật một trường khác, chẳng hạn tên hiển thị.
+This rule prevents accidental data deletion when a client only updates another field, such as display name.
 
-## 8. Mô hình hóa trạng thái nghiệp vụ khi cần nhiều hơn null
+## 8. Modeling Business States When More Than Null Is Needed
 
-Trong Neo4j, property thiếu và property được gán null không thể được lưu như hai trạng thái riêng. Nếu nghiệp vụ cần phân biệt “chưa xác minh”, “không áp dụng” và “đã xác minh có giá trị”, hãy mô hình hóa trạng thái đó thành một property riêng.
+In Neo4j, a missing property and a property assigned null cannot be stored as two distinct states. If business logic needs to distinguish "unverified", "not applicable", and "verified with value", model that status as a separate property.
 
-Ví dụ hồ sơ ngày sinh:
+Birth date profile example:
 
 ```cypher
 CREATE (p:Person {
@@ -315,7 +315,7 @@ CREATE (p:Person {
 });
 ```
 
-Khi người dùng cung cấp ngày sinh:
+When the user provides a birth date:
 
 ```cypher
 MATCH (p:Person {personId: 'P-200'})
@@ -323,7 +323,7 @@ SET p.birthDate = date('1995-04-12'),
     p.birthDateStatus = 'KNOWN';
 ```
 
-Khi xác định thông tin không áp dụng:
+When the information is determined to be not applicable:
 
 ```cypher
 MATCH (p:Person {personId: 'P-200'})
@@ -331,7 +331,7 @@ REMOVE p.birthDate
 SET p.birthDateStatus = 'NOT_APPLICABLE';
 ```
 
-Ở đây, `birthDateStatus` lưu trạng thái nghiệp vụ; `birthDate` chỉ tồn tại khi có ngày cụ thể. Ứng dụng có thể dùng enum Java để giới hạn giá trị hợp lệ:
+Here, `birthDateStatus` stores the business state; `birthDate` only exists when there is a specific date. The application can use a Java enum to restrict valid values:
 
 ```java
 public enum BirthDateStatus {
@@ -341,11 +341,11 @@ public enum BirthDateStatus {
 }
 ```
 
-Đừng dùng một ngày giả như `1900-01-01` hoặc số `-1` để đại diện cho thiếu dữ liệu. Giá trị giả có thể bị hiểu nhầm là dữ liệu thật trong truy vấn, báo cáo hoặc tích hợp.
+Do not use a sentinel date like `1900-01-01` or `-1` to represent missing data. Sentinel values can be mistaken for real data in queries, reports, or integrations.
 
-## 9. Kiểm tra property thiếu trong công cụ truy vấn
+## 9. Checking Missing Properties in Query Tools
 
-Neo4j Browser và Cypher Shell có thể xác minh trạng thái property trực tiếp. Ví dụ tìm các node Person chưa có tuổi:
+Neo4j Browser and Cypher Shell can verify property states directly. For example, finding Person nodes without an age:
 
 ```cypher
 MATCH (p:Person)
@@ -355,7 +355,7 @@ RETURN p.personId AS personId,
        'age' IN keys(p) AS hasAge;
 ```
 
-Tìm các node có tuổi:
+Finding nodes with an age:
 
 ```cypher
 MATCH (p:Person)
@@ -364,7 +364,7 @@ RETURN p.personId, p.age
 ORDER BY p.age;
 ```
 
-Đặt giá trị tuổi cho một người:
+Setting an age value for a person:
 
 ```cypher
 MATCH (p:Person {personId: 'P-100'})
@@ -372,7 +372,7 @@ SET p.age = 29
 RETURN p.personId, p.age;
 ```
 
-Xóa tuổi:
+Deleting age:
 
 ```cypher
 MATCH (p:Person {personId: 'P-100'})
@@ -381,35 +381,35 @@ RETURN p.personId, p.age,
        'age' IN keys(p) AS hasAge;
 ```
 
-Sau thao tác xóa, `p.age` trả về `null` và `hasAge` là `false`. Nếu thay bằng `SET p.age = 0`, `hasAge` sẽ là `true` và giá trị được trả về là `0`.
+After the delete operation, `p.age` returns `null` and `hasAge` is `false`. If replaced with `SET p.age = 0`, `hasAge` will be `true` and the returned value will be `0`.
 
-## 10. Quy tắc lựa chọn kiểu Java
+## 10. Rules for Choosing Java Types
 
-| Yêu cầu dữ liệu | Kiểu Java nên cân nhắc | Lý do |
+| Data Requirement | Recommended Java Type | Reason |
 |---|---|---|
-| Tuổi có thể chưa biết | `Integer` | Biểu diễn được `null` và số `0` |
-| Cờ xác minh có thể chưa được xác định | `Boolean` | Phân biệt `null`, `true` và `false` |
-| Bộ đếm luôn có giá trị và được khởi tạo rõ ràng | `long` hoặc `int` | Giá trị luôn tồn tại theo quy tắc miền dữ liệu |
-| Trạng thái bật/tắt bắt buộc | `boolean` | Phù hợp khi ứng dụng luôn xác định true/false |
-| Email tùy chọn | `String` | Có thể biểu diễn `null`; chuỗi rỗng vẫn là giá trị riêng |
-| Ngày tùy chọn | `LocalDate` | Có thể biểu diễn `null` khi chưa có ngày |
+| Age that may be unknown | `Integer` | Can represent `null` and `0` |
+| Verification flag that may be unset | `Boolean` | Distinguishes `null`, `true`, and `false` |
+| Counter always having a value and explicitly initialized | `long` or `int` | Value always exists per domain rules |
+| Required toggle status | `boolean` | Appropriate when the application always defines true/false |
+| Optional email | `String` | Can represent `null`; empty string remains a distinct value |
+| Optional date | `LocalDate` | Can represent `null` when no date is present |
 
-Một số nguyên tắc thực hành:
+Some practical principles:
 
-1. Dùng wrapper cho property có thể thiếu hoặc chưa được biết.
-2. Dùng primitive cho property bắt buộc, luôn có giá trị và được khởi tạo rõ ràng.
-3. Không dựa vào giá trị mặc định của JVM để thay thế quy tắc nghiệp vụ.
-4. Dùng `IS NULL`/`IS NOT NULL` trong Cypher thay vì so sánh bằng `= null`.
-5. Nhớ rằng `SET property = null` xóa property khỏi graph.
-6. Với PATCH, lưu trạng thái hiện diện của field để phân biệt không cập nhật và yêu cầu xóa.
-7. Nếu cần nhiều trạng thái nghiệp vụ, mô hình hóa bằng enum hoặc property trạng thái riêng.
+1. Use wrappers for properties that may be missing or unknown.
+2. Use primitives for required properties that always have a value and are explicitly initialized.
+3. Do not rely on JVM default values to replace business rules.
+4. Use `IS NULL`/`IS NOT NULL` in Cypher instead of comparing with `= null`.
+5. Remember that `SET property = null` deletes the property from the graph.
+6. For PATCH operations, store field presence state to distinguish skipping an update from a deletion request.
+7. When multiple business states are needed, model them with an enum or a dedicated status property.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Neo4j lưu một property có giá trị `null` như thế nào?
-2. Khác biệt giữa `SET p.age = 0` và `SET p.age = null` là gì?
-3. Vì sao `WHERE p.email = null` không phải cách đúng để tìm node chưa có email?
-4. Khi property `age` không tồn tại, field Java kiểu `int` có thể gây hiểu nhầm gì?
-5. Khi nào nên dùng `Integer` thay cho `int` trong một entity SDN?
-6. Trong một API PATCH, làm sao phân biệt client không gửi `email` với client gửi `email: null`?
-7. Nếu cần phân biệt `UNKNOWN` và `NOT_APPLICABLE`, vì sao nên lưu một property trạng thái riêng?
+1. How does Neo4j store a property with a `null` value?
+2. What is the difference between `SET p.age = 0` and `SET p.age = null`?
+3. Why is `WHERE p.email = null` not the right way to find nodes without an email?
+4. When the `age` property does not exist, what misunderstanding can a Java field of type `int` cause?
+5. When should you use `Integer` instead of `int` in an SDN entity?
+6. In a PATCH API, how do you distinguish a client omitting `email` from a client sending `email: null`?
+7. If you need to distinguish `UNKNOWN` and `NOT_APPLICABLE`, why should you store a dedicated status property?

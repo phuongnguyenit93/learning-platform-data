@@ -1,39 +1,39 @@
-# Mono, Flux và vòng đời đăng ký thực hiện thao tác
+# Mono, Flux, and the Operation Execution Subscription Lifecycle
 
-Trong **SPRING_DATA_COUCHBASE**, chuyển từ repository đồng bộ sang API reactive không chỉ là thay kiểu trả về `Customer` bằng `Mono<Customer>` hoặc `List<Customer>` bằng `Flux<Customer>`. Điều cốt lõi là thay đổi cách một thao tác được **mô tả, đăng ký thực hiện, phát kết quả, xử lý lỗi và kết thúc**. Với Project Reactor, việc tạo publisher chưa đồng nghĩa dữ liệu đã được đọc hoặc ghi; ai đăng ký (*subscribe*), khi nào đăng ký, có bao nhiêu lần đăng ký và khi nào hủy có thể ảnh hưởng trực tiếp đến thao tác Couchbase.
+In **SPRING_DATA_COUCHBASE**, moving from a synchronous repository to a reactive API is not just replacing return type `Customer` with `Mono<Customer>` or `List<Customer>` with `Flux<Customer>`. The core shift is changing how an operation is **described, subscribed to for execution, emitted as results, handled on error, and terminated**. With Project Reactor, constructing a publisher does not mean data has already been read or written; who subscribes, when they subscribe, how many subscriptions occur, and when cancellation happens can directly affect Couchbase operations.
 
-Bài thuộc chương **Truy cập phản ứng**, tập trung vào **`Mono`, `Flux` và vòng đời đăng ký thực hiện thao tác**. Các ví dụ sử dụng `ReactiveCouchbaseRepository` và nhắc đến `ReactiveCouchbaseTemplate` khi cần truy vấn linh hoạt. Kiến thức này là nền tảng cho việc xây dựng tầng truy cập Couchbase bằng document mapping, repository và SQL++ trên bucket/scope/collection; đồng thời giúp tránh các hiểu nhầm về index, TTL, CAS, giao dịch và consistency khi hệ thống chạy bất đồng bộ.
+This lesson belongs to the **Reactive Access** chapter and focuses on **`Mono`, `Flux`, and the operation execution subscription lifecycle**. Examples use `ReactiveCouchbaseRepository` and mention `ReactiveCouchbaseTemplate` when flexible querying is needed. This knowledge underpins building the Couchbase access layer using document mapping, repositories, and SQL++ over buckets/scopes/collections, while helping avoid misconceptions about indexes, TTL, CAS, transactions, and consistency when the system runs asynchronously.
 
-> **Nguyên tắc quan trọng:** Với một publisher reactive thông thường, **việc trả về publisher là cách bàn giao công việc; subscription mới là cách yêu cầu công việc diễn ra**. Tuy vậy, không được suy ra từ nguyên tắc này rằng mọi publisher đều cold, mọi thao tác có thể hủy hoàn toàn ở server, hoặc mỗi subscription chỉ tạo đúng một mutation trong mọi tình huống.
+> **Core principle:** For a typical reactive publisher, **returning the publisher is how you hand off work; subscribing is how you request the work to run**. However, do not deduce from this principle that every publisher is cold, every server operation can be completely cancelled, or every subscription produces exactly one mutation in all situations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `Mono<T>`, `Flux<T>` và các tín hiệu `onSubscribe`, `request`, `onNext`, `onComplete`, `onError`, `cancel`.
-2. Giải thích sự khác nhau giữa **assembly** (xây pipeline) và **subscription** (đăng ký tiêu thụ).
-3. Mô tả vòng đời đọc, lưu và xóa document bằng reactive repository; biết khi nào kết quả chưa được xác nhận.
-4. Sử dụng `map`, `flatMap`, `switchIfEmpty`, `then` và `doFinally` đúng mục đích.
-5. Tránh gọi `subscribe()` hoặc `block()` tùy tiện trong service và WebFlux controller.
-6. Hiểu cold publisher, hot publisher, `Mono.defer`, `cache` và tác động của **đăng ký nhiều lần** đối với thao tác ghi.
-7. Phân biệt backpressure tại Reactor với `LIMIT`/`ORDER BY` và khả năng stream của Couchbase Query Service.
-8. Xử lý lỗi, timeout, retry và cancellation mà không làm mất dấu một mutation có thể đã thực thi.
-9. Kiểm tra subscription, kết quả rỗng, lỗi và tín hiệu huỷ bằng `StepVerifier`.
-10. Phân biệt vấn đề vòng đời reactive với index lag, TTL, CAS, transaction và lỗi mapping của Spring Data Couchbase.
+1. Distinguish `Mono<T>`, `Flux<T>`, and the signals `onSubscribe`, `request`, `onNext`, `onComplete`, `onError`, and `cancel`.
+2. Explain the difference between **assembly** (building the pipeline) and **subscription** (subscribing to consume).
+3. Describe the lifecycle of reading, saving, and deleting documents via a reactive repository, and recognize when results are not yet confirmed.
+4. Use `map`, `flatMap`, `switchIfEmpty`, `then`, and `doFinally` for their intended purposes.
+5. Avoid arbitrary `subscribe()` or `block()` calls in services and WebFlux controllers.
+6. Understand cold publishers, hot publishers, `Mono.defer`, `cache`, and the impact of **multiple subscriptions** on write operations.
+7. Distinguish Reactor backpressure from SQL++ `LIMIT`/`ORDER BY` and Couchbase Query Service streaming behavior.
+8. Handle errors, timeouts, retries, and cancellation without losing track of a mutation that may have already executed.
+9. Test subscriptions, empty results, errors, and cancel signals with `StepVerifier`.
+10. Distinguish reactive lifecycle issues from index lag, TTL, CAS, transactions, and Spring Data Couchbase mapping errors.
 
-## 2. Reactive Streams: hợp đồng giữa publisher và subscriber
+## 2. Reactive Streams: The Contract Between Publisher and Subscriber
 
-Một publisher là nguồn phát tín hiệu, subscriber là bên đăng ký nhận tín hiệu và điều khiển nhu cầu. Project Reactor triển khai các khái niệm Reactive Streams bằng `Mono` và `Flux`.
+A publisher is a source emitting signals; a subscriber is the consumer registering to receive signals and regulating demand. Project Reactor implements Reactive Streams concepts with `Mono` and `Flux`.
 
-| Thành phần | Vai trò | Điều cần nhớ |
+| Component | Role | Key point to remember |
 | --- | --- | --- |
-| `Publisher<T>` | Nguồn biểu diễn luồng dữ liệu/tín hiệu | Không nhất thiết có dữ liệu ngay khi biến Java được tạo. |
-| `Subscriber<T>` | Tiêu thụ tín hiệu | Có quyền yêu cầu số phần tử và hủy subscription. |
-| `Subscription` | Kết nối giữa publisher và subscriber | Cung cấp `request(n)` và `cancel()`. |
-| `Mono<T>` | Phát tối đa một phần tử | Có thể rỗng hoặc lỗi. |
-| `Flux<T>` | Phát từ không đến nhiều phần tử | Có thể dài, hữu hạn hoặc vô hạn tùy nguồn. |
+| `Publisher<T>` | Source representing a stream of data/signals | Does not necessarily hold data when the Java variable is created. |
+| `Subscriber<T>` | Signal consumer | Controls element demand and can cancel the subscription. |
+| `Subscription` | Link between publisher and subscriber | Provides `request(n)` and `cancel()`. |
+| `Mono<T>` | Emits at most one element | Can complete empty or with an error. |
+| `Flux<T>` | Emits zero to many elements | Can be short, finite, or unbounded depending on the source. |
 
-Các tín hiệu cơ bản:
+Core signals:
 
 ```text
 Publisher                           Subscriber
@@ -42,15 +42,15 @@ Publisher                           Subscriber
     |------------- onSubscribe --------->|
     |<------------- request(n) -----------|
     |------------- onNext(item) -------->|   0..N
-    |------------- onComplete ---------->|   thành công
-    |                 hoặc               |
-    |------------- onError(error) ------>|   thất bại
-    |<-------------- cancel --------------|   hủy tiêu thụ
+    |------------- onComplete ---------->|   success
+    |                 or                 |
+    |------------- onError(error) ------>|   failure
+    |<-------------- cancel --------------|   stop consuming
 ```
 
-`onComplete` và `onError` là hai kiểu kết thúc **loại trừ nhau** của một subscription bình thường. `cancel` là hành động của bên tiêu thụ nhằm dừng yêu cầu tín hiệu tiếp theo; nó **không** phải lời cam kết rằng một lệnh Couchbase đã gửi đi sẽ bị hoàn tác.
+`onComplete` and `onError` are **mutually exclusive** terminal signals for a normal subscription. `cancel` is an action by the consumer to stop requesting further signals; it is **not** a guarantee that a Couchbase command already sent will be undone.
 
-### 2.1. `Mono` và `Flux` không cho phép phát giá trị `null`
+### 2.1. `Mono` and `Flux` Cannot Emit `null` Values
 
 ```java
 Mono<Customer> oneCustomer = Mono.just(customer);
@@ -63,9 +63,9 @@ Flux<Customer> manyCustomers = Flux.just(c1, c2, c3);
 Flux<Customer> none = Flux.empty();
 ```
 
-Các biến `customer`, `c1`, `c2`, `c3` giả định đã có đối tượng Java **không null**. `Mono.just(null)` không phải cách biểu diễn không có dữ liệu; dùng `Mono.empty()` hoặc `Mono.justOrEmpty(value)` khi giá trị có thể null.
+Variables `customer`, `c1`, `c2`, `c3` are assumed to be **non-null** Java objects. `Mono.just(null)` is not the way to represent missing data; use `Mono.empty()` or `Mono.justOrEmpty(value)` when a value might be null.
 
-Điều này khác với JSON:
+This differs from JSON:
 
 ```json
 {
@@ -74,21 +74,21 @@ Các biến `customer`, `c1`, `c2`, `c3` giả định đã có đối tượng 
 }
 ```
 
-Document tồn tại và có field `phone` là JSON `null`; một publisher trả về entity tương ứng vẫn có thể phát **một** `Customer`. Chỉ khi **không có entity kết quả** thì `findById` thường hoàn tất rỗng.
+The document exists and has a `phone` field set to JSON `null`; a publisher returning the corresponding entity can still emit **one** `Customer`. Only when **there is no result entity** does `findById` typically complete empty.
 
-### 2.2. Những kiểu kết thúc cần phân biệt
+### 2.2. Termination Types to Distinguish
 
-| Tình huống | Tín hiệu ví dụ | Ý nghĩa |
+| Scenario | Example signal | Meaning |
 | --- | --- | --- |
-| Đọc được document | `onNext(customer)` rồi `onComplete` | Đọc thành công và có kết quả. |
-| Không có ID phù hợp | `onComplete` không phát item | Thao tác không có kết quả, không nhất thiết là lỗi. |
-| Query thất bại | `onError(exception)` | Lỗi cần được chuyển lên hoặc xử lý theo chính sách. |
-| Client bỏ yêu cầu | `cancel` | Subscriber không còn muốn nhận tiếp; mutation phía server có thể vẫn tiếp tục. |
-| Kết quả nhiều dòng | Nhiều `onNext` rồi `onComplete` | `Flux` hữu hạn, có thể đòi hỏi giới hạn ở query. |
+| Document read | `onNext(customer)` then `onComplete` | Read succeeded with a result. |
+| No matching ID | `onComplete` with no item emitted | Operation yielded no result, not necessarily an error. |
+| Query failure | `onError(exception)` | Error must be propagated or handled per policy. |
+| Client aborts request | `cancel` | Subscriber no longer wants further items; server-side mutation may still proceed. |
+| Multi-row result | Multiple `onNext` then `onComplete` | Finite `Flux`, may require query-side limits. |
 
-## 3. Assembly, subscription và execution là ba mốc khác nhau
+## 3. Assembly, Subscription, and Execution Are Three Distinct Milestones
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Customer> lookup = repository.findById(customerId);
@@ -97,28 +97,28 @@ Mono<String> code = lookup
     .map(Customer::getCustomerCode);
 ```
 
-Dòng đầu lấy một publisher từ repository; dòng sau xây pipeline biến đổi. Với các thao tác reactive repository điển hình, công việc I/O được thực hiện khi publisher được subscribe. Tuy nhiên, **việc đánh giá tham số, validate input hoặc dựng query object** vẫn có thể xảy ra lúc gọi method, tùy implementation. Vì vậy nói “không có bất kỳ code nào chạy trước subscribe” là quá rộng.
+The first line obtains a publisher from the repository; the next builds a transformation pipeline. For typical reactive repository operations, I/O work runs when the publisher is subscribed to. However, **argument evaluation, input validation, or query object construction** can still execute when the method is invoked, depending on the implementation. Therefore, claiming "no code whatsoever runs before subscribe" is overly broad.
 
-Một cách chia pha:
+One way to divide the phases:
 
 ```mermaid
 flowchart TD
-  A[Assembly: xây Mono/Flux] --> B[Trả publisher cho tầng gọi]
-  B --> C{Có subscriber không?}
-  C -- Không --> D[Không có tín hiệu kết quả để tiêu thụ]
-  C -- Có --> E[onSubscribe + demand]
-  E --> F[Thực thi I/O Couchbase theo implementation]
-  F --> G{Kết quả?}
-  G -- Có dữ liệu --> H[onNext]
+  A[Assembly: build Mono/Flux] --> B[Return publisher to caller]
+  B --> C{Is there a subscriber?}
+  C -- No --> D[No result signals to consume]
+  C -- Yes --> E[onSubscribe + demand]
+  E --> F[Execute Couchbase I/O per implementation]
+  F --> G{Outcome?}
+  G -- Has data --> H[onNext]
   H --> I[onComplete]
-  G -- Không có --> I
-  G -- Lỗi --> J[onError]
-  E --> K[Subscriber cancel]
+  G -- No data --> I
+  G -- Error --> J[onError]
+  E --> K[Subscriber cancels]
 ```
 
-**Mốc nghiệp vụ:** `Mono<Customer> saveResult = repository.save(customer);` **chưa phải chứng cứ đã lưu**. Chỉ sau khi publisher được subscribe và hoàn tất thành công mới có cơ sở để báo thao tác thành công theo hợp đồng SDK/repository.
+**Business milestone:** `Mono<Customer> saveResult = repository.save(customer);` **is not proof that the document has been saved**. Only after the publisher is subscribed to and completes successfully do you have grounds to report the operation succeeded under the SDK/repository contract.
 
-### 3.1. Ví dụ với nguồn Reactor thuần để thấy thời điểm thực thi
+### 3.1. Pure Reactor Source Example Showing Execution Timing
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -133,16 +133,16 @@ Mono<Integer> pipeline = Mono.fromSupplier(
 // Assembly:
 System.out.println(counter.get()); // 0
 
-// Khi pipeline được subscribe:
-Integer first = pipeline.block();   // Trong demo/test, kết quả 1.
-Integer second = pipeline.block();  // Subscription khác, kết quả 2.
+// When the pipeline is subscribed to:
+Integer first = pipeline.block();   // In a demo/test, returns 1.
+Integer second = pipeline.block();  // Another subscription, returns 2.
 ```
 
-Đoạn trên minh họa **cold publisher Reactor thuần**, không gọi Couchbase. `block()` chỉ được dùng trong ví dụ chạy một lần hoặc test; trong request WebFlux không nên dùng như vậy. Hai lần `block()` tạo hai subscription riêng đối với nguồn này.
+The snippet above illustrates a **pure Reactor cold publisher**, without calling Couchbase. `block()` is only for one-off demos or tests; do not use it like this inside WebFlux requests. Calling `block()` twice creates two separate subscriptions on this source.
 
-## 4. Mô hình dữ liệu và repository được dùng trong bài
+## 4. Data Model and Repository Used in This Lesson
 
-Giả sử CRM lưu khách hàng tại bucket `app`, scope `crm`, collection `customers`:
+Suppose a CRM stores customers in bucket `app`, scope `crm`, collection `customers`:
 
 ```json
 {
@@ -154,7 +154,7 @@ Giả sử CRM lưu khách hàng tại bucket `app`, scope `crm`, collection `cu
 }
 ```
 
-Couchbase quản lý document ID riêng, ví dụ `customer::tenant-a::C001`. Một entity tham khảo:
+Couchbase manages the document ID separately, such as `customer::tenant-a::C001`. A reference entity:
 
 ```java
 package example.crm;
@@ -200,13 +200,13 @@ public class Customer {
 
     public String getCustomerCode() { return customerCode; }
 
-    // Constructor nghiệp vụ và getters/setters khác lược bỏ.
+    // Business constructors and other getters/setters omitted.
 }
 ```
 
-`@Id` ánh xạ khóa document; `@Field` ánh xạ property Java sang tên JSON. `@Version` được dùng cho optimistic locking/CAS theo khả năng Spring Data Couchbase phiên bản ứng dụng, **không** tự biểu diễn số phiên bản nghiệp vụ hoặc field JSON thông thường.
+`@Id` maps the document key; `@Field` maps Java properties to JSON field names. `@Version` is used for optimistic locking/CAS as supported by the application's Spring Data Couchbase version, **not** as a standalone business version counter or ordinary JSON field.
 
-Repository reactive:
+Reactive repository:
 
 ```java
 package example.crm;
@@ -224,11 +224,11 @@ public interface CustomerRepository
 }
 ```
 
-Chữ ký `findByTenantIdAndStatus` dùng tên **property Java**. Khi truy vấn theo field, Spring Data Couchbase thường dùng SQL++ với index. Các keyword/query type nâng cao và API phải được xác minh trên đúng phiên bản ứng dụng.
+The signature `findByTenantIdAndStatus` uses **Java property** names. When querying by fields, Spring Data Couchbase typically uses SQL++ with an index. Advanced keywords/query types and APIs must be verified on the exact version used by the application.
 
-## 5. Vòng đời của một thao tác đọc theo ID
+## 5. Lifecycle of a Read-by-ID Operation
 
-Giả sử service cần lấy một customer theo ID và trả thông báo rõ nếu không có:
+Suppose a service needs to fetch a customer by ID and return a clear message if missing:
 
 ```java
 import java.util.NoSuchElementException;
@@ -242,46 +242,46 @@ public Mono<Customer> getRequiredCustomer(String id) {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Service **trả** `Mono<Customer>`, không tự subscribe.
-2. Tầng gọi subscribe vào publisher.
-3. Repository thực hiện truy cập theo document ID theo cơ chế SDK phù hợp.
-4. Nếu document tồn tại, subscriber nhận một `Customer` rồi hoàn tất.
-5. Nếu không tồn tại, `switchIfEmpty` kích hoạt publisher lỗi.
-6. Nếu Couchbase trả lỗi I/O, lỗi được truyền qua `onError`; `switchIfEmpty` **không** biến lỗi này thành “không có customer”.
+1. The service **returns** `Mono<Customer>` without subscribing itself.
+2. The caller subscribes to the publisher.
+3. The repository performs a lookup by document ID using the appropriate SDK mechanism.
+4. If the document exists, the subscriber receives one `Customer` and completes.
+5. If it does not exist, `switchIfEmpty` activates the error publisher.
+6. If Couchbase returns an I/O error, the error propagates via `onError`; `switchIfEmpty` **does not** turn that error into "customer does not exist."
 
-`switchIfEmpty` là một operator xử lý **nguồn rỗng**, khác với `onErrorResume` dùng cho **nguồn lỗi**.
+`switchIfEmpty` handles an **empty source**, whereas `onErrorResume` handles an **error source**.
 
-### 5.1. Phân biệt lỗi và không tìm thấy
+### 5.1. Distinguish Errors from Not Found
 
-Một service đọc document không nên viết:
+A document-reading service should not write:
 
 ```java
-// Anti-pattern: lỗi kết nối hoặc quyền truy cập bị che thành "không có".
+// Anti-pattern: connection or permission errors are masked as "not found".
 return repository.findById(id)
     .onErrorResume(error -> Mono.empty());
 ```
 
-Cách này có thể khiến API trả HTTP 404 dù Couchbase đang gặp sự cố. Hãy phân loại lỗi theo khả năng phục hồi; không dùng “rỗng” làm fallback chung cho mọi lỗi.
+This can cause the API to return HTTP 404 even when Couchbase is experiencing an outage. Classify errors by recoverability; never use "empty" as a blanket fallback for all errors.
 
-### 5.2. Đọc theo ID và truy vấn theo field khác nhau
+### 5.2. Reading by ID and Querying by Field Differ
 
-`findById(id)` thường đi qua **key-value** theo khóa document. `findByTenantIdAndStatus(...)` thường chuyển thành truy vấn **SQL++** trên các field:
+`findById(id)` typically goes through **key-value** by document key. `findByTenantIdAndStatus(...)` typically translates to a **SQL++** query over fields:
 
 ```sql
--- SQL++ minh họa logic, không phải câu nguyên văn framework sinh.
+-- SQL++ illustrating intent, not the literal statement generated by the framework.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`tenant_id` = $tenantId
   AND c.`status` = $status;
 ```
 
-Query Service có thể cần secondary index, và chỉ mục có thể chưa phản ánh một lần ghi mới. `Mono`/`Flux` không tự làm hai đường đọc này có cùng mức nhất quán.
+The Query Service may require a secondary index, and the index may not yet reflect a recent write. `Mono`/`Flux` do not automatically give these two read paths the same consistency level.
 
-## 6. Vòng đời của một truy vấn `Flux`
+## 6. Lifecycle of a `Flux` Query
 
-Một method:
+A method:
 
 ```java
 Flux<Customer> findByTenantIdAndStatus(
@@ -290,9 +290,9 @@ Flux<Customer> findByTenantIdAndStatus(
 );
 ```
 
-có thể phát 0, 1 hoặc nhiều customer. Vì `Flux` là một luồng, subscriber có thể nhận từng item theo lịch phát và mức demand; không nên giả định tất cả document được tải xong ngay khi tạo biến `Flux`.
+can emit 0, 1, or many customers. Because `Flux` is a stream, the subscriber can receive items incrementally according to emission timing and demand; do not assume all documents are already loaded when the `Flux` variable is created.
 
-Ví dụ biến đổi từng customer thành mã:
+Example mapping each customer to its code:
 
 ```java
 Flux<String> codes = repository
@@ -300,11 +300,11 @@ Flux<String> codes = repository
     .map(Customer::getCustomerCode);
 ```
 
-`map` xử lý **mỗi `onNext`**, không tự tạo truy vấn mới cho từng item. Nếu nguồn không phát item nào, hàm trong `map` không được gọi.
+`map` runs **for each `onNext`**, without issuing a new query per item. If the source emits nothing, the function inside `map` is never called.
 
-### 6.1. Không có `ORDER BY` thì không được cam kết thứ tự
+### 6.1. Without `ORDER BY`, Ordering Is Not Guaranteed
 
-Một `Flux` của kết quả SQL++ không tự phát theo thứ tự ID, thời điểm ghi hoặc theo index nếu statement không có `ORDER BY`. Nếu UI cần danh sách khách hàng theo mã tăng dần, phải sắp xếp ở phía query thông qua API được phiên bản hỗ trợ và index phù hợp.
+A `Flux` of SQL++ results does not automatically emit in ID order, write order, or index order unless the statement has `ORDER BY`. If the UI needs customers sorted by code ascending, sort at the query layer using an API supported by your version and an appropriate index.
 
 ```text
 WHERE tenant_id = ?
@@ -313,15 +313,15 @@ ORDER BY customer_code ASC
 LIMIT 20
 ```
 
-Việc gọi `sort(...)` trên Reactor có thể phải thu thập nhiều phần tử trước khi phát, không phải thay thế tương đương cho `ORDER BY` được thực thi trong Couchbase với index.
+Calling Reactor's `sort(...)` may have to collect many elements before emitting, and is not an equivalent substitute for `ORDER BY` executed inside Couchbase with an index.
 
-### 6.2. Luồng hữu hạn nhưng tập kết quả vẫn có thể quá lớn
+### 6.2. A Finite Stream Can Still Have Too Many Results
 
-`Flux<Customer>` biểu diễn nhiều document; nó **không** tự đặt giới hạn an toàn. Nếu truy vấn khớp hàng trăm nghìn document, phải thiết kế phân trang hoặc giới hạn ở backend để tránh áp lực network, bộ nhớ và thời gian truy vấn.
+`Flux<Customer>` represents multiple documents; it **does not** enforce a safe upper bound automatically. If a query matches hundreds of thousands of documents, design backend pagination or limits to avoid network, memory, and query-time pressure.
 
-## 7. Dùng các hook để quan sát vòng đời publisher
+## 7. Using Hooks to Observe the Publisher Lifecycle
 
-Reactor có các operator giúp quan sát subscription, item, kết thúc và huỷ:
+Reactor provides operators to observe subscription, items, termination, and cancellation:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -337,20 +337,20 @@ Flux<Customer> observed = repository
     .doFinally(signal -> logger.debug("final signal {}", signal));
 ```
 
-`logger` là một logger do ứng dụng cung cấp; đoạn code minh họa vị trí đặt hook, không phải Java file độc lập. Không log nội dung customer đầy đủ hoặc tham số nhạy cảm theo mặc định.
+`logger` is an application-provided logger; the snippet illustrates hook placement, not a standalone Java file. Do not log full customer contents or sensitive parameters by default.
 
-| Hook | Khi nào chạy? | Điều không nên suy diễn |
+| Hook | When does it run? | What not to infer |
 | --- | --- | --- |
-| `doOnSubscribe` | Có subscription vào đoạn pipeline này | Database đã hoàn tất thao tác. |
-| `doOnRequest` | Downstream gửi demand | Server chỉ quét đúng số item được request. |
-| `doOnNext` | Có item được phát | Pipeline đã hoàn tất thành công. |
-| `doOnComplete` | `Flux` hoàn tất bình thường | Có ít nhất một item được trả về. |
-| `doOnError` | Có lỗi tại đoạn pipeline tương ứng | Lỗi đã được xử lý hoặc tự retry. |
-| `doFinally` | Pipeline kết thúc theo complete/error/cancel | Mutation phía Couchbase đã commit/rollback. |
+| `doOnSubscribe` | When a subscription reaches this pipeline segment | That the database operation has finished. |
+| `doOnRequest` | Downstream sends demand | That the server scans only the exact requested count. |
+| `doOnNext` | An item is emitted | That the pipeline has completed successfully. |
+| `doOnComplete` | `Flux` completes normally | That at least one item was returned. |
+| `doOnError` | An error occurs at the corresponding segment | That the error was handled or retried automatically. |
+| `doFinally` | Pipeline terminates via complete/error/cancel | That Couchbase mutations committed or rolled back. |
 
-### 7.1. `doOnSuccess` của `Mono` có thể nhận `null`
+### 7.1. `Mono.doOnSuccess` Can Receive `null`
 
-Với `Mono`, `doOnSuccess` được gọi khi hoàn tất **thành công**, kể cả thành công rỗng. Khi rỗng, consumer nhận `null` như một thông báo **không có giá trị phát**, chứ không phải một `onNext(null)`.
+For `Mono`, `doOnSuccess` is invoked upon **successful** completion, including empty completion. When empty, the consumer receives `null` as a notification of **no emitted value**, rather than an `onNext(null)`.
 
 ```java
 Mono<Customer> lookedUp = repository.findById(id)
@@ -363,19 +363,19 @@ Mono<Customer> lookedUp = repository.findById(id)
     });
 ```
 
-Nếu chỉ muốn quan sát entity thực sự được phát, dùng `doOnNext`. Nếu muốn quan sát mọi kết thúc, dùng `doFinally`, đồng thời xét loại tín hiệu của nó.
+If you only want to observe an actually emitted entity, use `doOnNext`. If you want to observe every termination, use `doFinally` and inspect its signal type.
 
-### 7.2. `doOnNext` và `doOnError` không nên chứa side effect nghiệp vụ trọng yếu
+### 7.2. `doOnNext` and `doOnError` Should Not Hold Critical Business Side Effects
 
-Các hook dạng `doOn...` phù hợp cho quan sát, metrics và logging có kiểm soát. Không dùng chúng như nguồn chân lý duy nhất cho giao dịch thanh toán, audit bắt buộc hoặc thao tác ghi khác mà phải có bảo đảm chính xác.
+`doOn...` hooks are suited for observability, metrics, and controlled logging. Do not use them as the sole source of truth for payment transactions, mandatory audits, or other write operations requiring correctness guarantees.
 
-Vì publisher có thể được subscribe lại, retry hoặc hủy, side effect trong `doOnNext` có thể được kích hoạt nhiều lần hoặc không đủ lần so với điều kiện nghiệp vụ. Khi cần ghi dữ liệu, hãy dùng một operation được compose bằng `flatMap`/`then` với idempotency và kiểm tra kết quả.
+Because a publisher can be re-subscribed, retried, or cancelled, side effects inside `doOnNext` may trigger multiple times or fewer times than business rules require. When you need to write data, use a composed operation via `flatMap`/`then` with idempotency and outcome verification.
 
-## 8. Cold publisher, hot publisher và `defer`
+## 8. Cold Publishers, Hot Publishers, and `defer`
 
-### 8.1. Cold publisher: công việc thường bắt đầu theo từng subscription
+### 8.1. Cold Publishers: Work Typically Starts per Subscription
 
-Với nguồn Reactor thuần:
+With a pure Reactor source:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -386,11 +386,11 @@ AtomicInteger count = new AtomicInteger();
 Mono<Integer> cold = Mono.fromSupplier(count::incrementAndGet);
 ```
 
-Mỗi subscription vào `cold` gọi supplier một lần (trừ khi bị thay đổi bởi operator cache/share hoặc những cơ chế khác). Với một publisher repository đọc/ghi thông thường, nhiều subscription **có thể** dẫn đến nhiều lần thực hiện operation tương ứng. Cần kiểm chứng semantics cụ thể của API và chuỗi operator.
+Each subscription to `cold` invokes the supplier once (unless altered by cache/share operators or other mechanisms). With a typical reactive repository read/write publisher, multiple subscriptions **can** trigger multiple executions of the corresponding operation. Verify the exact semantics of the API and operator chain.
 
-### 8.2. `Mono.just` đánh giá tham số ngay khi tạo
+### 8.2. `Mono.just` Evaluates Its Argument Eagerly at Creation
 
-So sánh:
+Compare:
 
 ```java
 Mono<Integer> eager = Mono.just(counter.incrementAndGet());
@@ -398,9 +398,9 @@ Mono<Integer> eager = Mono.just(counter.incrementAndGet());
 Mono<Integer> lazy = Mono.fromSupplier(counter::incrementAndGet);
 ```
 
-Ở `eager`, `counter.incrementAndGet()` được **gọi ngay** khi xây publisher. Ở `lazy`, supplier chạy khi subscribe. Điều này khác với câu “mọi code đặt trong một dòng tạo Mono đều chỉ chạy lúc subscribe”.
+In `eager`, `counter.incrementAndGet()` is **called immediately** when building the publisher. In `lazy`, the supplier runs on subscription. This contradicts claims like "every line creating a Mono only executes on subscribe."
 
-Một cách rõ ràng để trì hoãn **việc tạo publisher từ một lời gọi khác** là `Mono.defer`:
+An explicit way to defer **creating a publisher from another call** is `Mono.defer`:
 
 ```java
 Mono<Customer> deferred = Mono.defer(
@@ -408,57 +408,57 @@ Mono<Customer> deferred = Mono.defer(
 );
 ```
 
-`defer` gọi supplier cho từng subscription, tạo một publisher mới mỗi lần. Hữu ích nếu cần xác định thời điểm đánh giá tham số, đọc context hoặc dựng query tại subscription; không phải lúc nào cũng cần bọc mọi lời gọi repository bằng `defer`.
+`defer` invokes the supplier for each subscription, creating a fresh publisher each time. This is useful when you need to control when arguments are evaluated, read context, or build a query at subscription time; you do not always need to wrap every repository call in `defer`.
 
-### 8.3. Hot publisher và `cache`
+### 8.3. Hot Publishers and `cache`
 
-Một hot publisher có thể phát dữ liệu không phụ thuộc từng subscriber và subscriber mới có thể không nhìn thấy tín hiệu cũ. Các operator như `cache` có thể khiến subscription sau **dùng lại** kết quả đã phát từ một publisher nguồn thay vì chạy lại toàn bộ nguồn:
+A hot publisher can emit signals independently of individual subscribers, and late subscribers may miss earlier signals. Operators like `cache` can cause subsequent subscriptions to **reuse** signals already emitted by an upstream publisher instead of re-running the entire source:
 
 ```java
 Mono<Customer> cached = repository.findById(id).cache();
 ```
 
-`cache()` có thể giữ cả giá trị rỗng hoặc tín hiệu lỗi theo semantics của operator. Không dùng nó như cache phân tán hoặc cơ chế đảm bảo ghi chính xác một lần. Đặc biệt không dùng `cache()` để “sửa” quy trình ghi có thể bị lặp do retry hoặc nhiều request: một kết quả cache cũ có thể không phản ánh document đã thay đổi, TTL hoặc CAS mới.
+`cache()` can also retain empty results or error signals depending on operator semantics. Do not use it as a distributed cache or a mechanism to guarantee exactly-once writes. In particular, never use `cache()` to "fix" a write flow that might repeat due to retries or multiple requests: a stale cached result may fail to reflect updated documents, TTL, or new CAS values.
 
-## 9. Đăng ký nhiều lần và nguy cơ lặp thao tác ghi
+## 9. Multiple Subscriptions and the Risk of Duplicate Writes
 
-Xét publisher lưu document:
+Consider a save-document publisher:
 
 ```java
 Mono<Customer> saveOperation = repository.save(customer);
 ```
 
-Nếu cùng publisher được subscribe hai lần:
+If the same publisher is subscribed to twice:
 
 ```java
 saveOperation.subscribe();
 saveOperation.subscribe();
 ```
 
-thì với nguồn cold thông thường, hai subscription **có thể khởi động hai lần ghi**. Tác động cụ thể phụ thuộc repository implementation, kiểu insert/upsert, CAS, cùng một đối tượng mutable và trạng thái tài liệu tại thời điểm thực thi. Không xem hai subscription là một thao tác ghi duy nhất.
+then with a typical cold source, two subscriptions **can trigger two writes**. The exact effect depends on the repository implementation, insert vs. upsert mode, CAS, shared mutable objects, and document state at execution time. Never treat two subscriptions as a single write operation.
 
-Đặc biệt nguy hiểm với:
+This is especially dangerous for:
 
-- Thao tác insert-only hoặc tạo ID mới mỗi lần.
-- Tăng điểm/tăng số dư theo read-modify-write.
-- Gửi notification hoặc audit trong pipeline.
-- Kích hoạt job sau khi controller đã return publisher.
-- Thêm `retry` mà không có idempotency.
+- Insert-only operations or operations generating a new ID each time.
+- Read-modify-write increments to points or balances.
+- Sending notifications or audits inside a pipeline.
+- Triggering a background job after a controller returns a publisher.
+- Adding `retry` without idempotency.
 
-### 9.1. Một anti-pattern phổ biến trong service
+### 9.1. A Common Anti-Pattern in Services
 
 ```java
-// Không nên làm trong service WebFlux.
+// Do not do this in a WebFlux service.
 public Mono<Customer> create(Customer customer) {
     Mono<Customer> operation = repository.save(customer);
-    operation.subscribe();     // Subscription thứ nhất.
-    return operation;          // Controller có thể subscribe lần thứ hai.
+    operation.subscribe();     // First subscription.
+    return operation;          // Controller may subscribe a second time.
 }
 ```
 
-Vấn đề là service vừa tự subscribe, vừa bàn giao publisher cho tầng gọi. Có thể ghi trùng, race hoặc hai outcome khác nhau.
+The issue is that the service both subscribes itself and hands the publisher back to the caller. This can cause duplicate writes, races, or diverging outcomes.
 
-Cách đúng:
+Proper approach:
 
 ```java
 public Mono<Customer> create(Customer customer) {
@@ -466,23 +466,23 @@ public Mono<Customer> create(Customer customer) {
 }
 ```
 
-Tầng điều phối HTTP hoặc job được quản lý sẽ quyết định subscription và theo dõi kết quả. Nếu nghiệp vụ cần ghi đúng một lần trước khi trả response, hãy compose các bước trong **một pipeline** và xác nhận theo tín hiệu hoàn tất.
+The HTTP orchestrator or managed job runner controls the subscription and tracks the outcome. If business logic must write once before returning a response, compose the steps in **a single pipeline** and confirm via the completion signal.
 
-### 9.2. Tác vụ nền cũng cần chủ sở hữu vòng đời
+### 9.2. Background Tasks Also Need a Lifecycle Owner
 
-Không có nghĩa `subscribe()` bị cấm trong mọi ứng dụng. Một thành phần chủ động vận hành job có thể subscribe với:
+This does not mean `subscribe()` is forbidden everywhere in an application. A component explicitly running background jobs can subscribe with:
 
-- Chủ sở hữu rõ ràng (scheduler/job service).
-- Quản lý `Disposable`, dừng theo lifecycle.
-- Callback lỗi và metrics.
-- Giới hạn retry, concurrency và thời gian.
-- Khả năng kiểm tra mutation outcome.
+- A clear owner (scheduler/job service).
+- Managed `Disposable` tied to shutdown lifecycle.
+- Error callbacks and metrics.
+- Limits on retries, concurrency, and duration.
+- Verification of mutation outcomes.
 
-Nhưng trong service được WebFlux gọi, kiểu “fire-and-forget bằng `subscribe()` rồi trả ngay” thường làm mất khả năng báo lỗi và gắn thao tác vào request gốc.
+However, inside services called by WebFlux, "fire-and-forget via `subscribe()` and return immediately" usually loses error reporting and breaks correlation with the originating request.
 
-## 10. Khi nào subscriber thực sự đến từ WebFlux?
+## 10. When Does the Subscriber Actually Come from WebFlux?
 
-Một controller WebFlux có thể **return publisher**:
+A WebFlux controller can **return the publisher**:
 
 ```java
 package example.crm;
@@ -515,33 +515,33 @@ public class CustomerController {
 }
 ```
 
-Ở đây WebFlux chịu trách nhiệm subscribe publisher trong quá trình xử lý response; controller không cần gọi `block()` hoặc `subscribe()`. Nếu document không tồn tại, nguồn `Mono` rỗng và `defaultIfEmpty` cung cấp response 404.
+Here WebFlux takes responsibility for subscribing to the publisher during response handling; the controller does not need to call `block()` or `subscribe()`. If the document does not exist, the source `Mono` is empty and `defaultIfEmpty` supplies a 404 response.
 
-**Lưu ý bảo mật:** Endpoint minh họa chưa xử lý phân quyền theo tenant. Trong ứng dụng thực tế cần lấy tenant từ context xác thực, đối chiếu document đã đọc và tránh trả entity chứa field nội bộ không cần thiết.
+**Security note:** The illustrative endpoint does not enforce tenant authorization. In a real application, extract the tenant from the authenticated context, verify the retrieved document, and avoid returning entities containing unnecessary internal fields.
 
-### 10.1. Client ngắt kết nối và cancellation
+### 10.1. Client Disconnects and Cancellation
 
-Khi client hủy request hoặc đóng kết nối, downstream có thể cancel subscription. Nhưng:
+When a client aborts a request or closes the connection, downstream may cancel the subscription. However:
 
-- Lệnh đọc Query Service có thể đã gửi và tiêu thụ tài nguyên.
-- Lệnh ghi có thể đã hoàn tất ở Couchbase trước lúc subscriber ngắt.
-- Việc cancel **không mặc định rollback** mutation hoặc transaction.
-- HTTP response không đến được client **không chứng minh thao tác chưa xảy ra**.
+- A Query Service read may already have been sent and consumed resources.
+- A write command may already have completed in Couchbase before the subscriber disconnected.
+- Cancellation **does not roll back by default** any mutation or transaction.
+- Failure of an HTTP response to reach the client **does not prove the operation did not occur**.
 
-Với thao tác ghi quan trọng, phải thiết kế idempotency key, trạng thái công việc hoặc cơ chế xác nhận và retry theo nghiệp vụ. Không dựa duy nhất vào việc nhận được tín hiệu complete phía HTTP client để suy luận mutation.
+For critical writes, design idempotency keys, job states, or business-level confirmation and retry mechanisms. Never rely solely on whether the HTTP client received a completion signal to deduce mutation state.
 
-## 11. Kết hợp nhiều thao tác: `map`, `flatMap`, `then`
+## 11. Composing Multiple Operations: `map`, `flatMap`, `then`
 
-### 11.1. `map` dành cho phép biến đổi đồng bộ
+### 11.1. `map` Is for Synchronous Transformations
 
 ```java
 Mono<String> code = repository.findById(id)
     .map(Customer::getCustomerCode);
 ```
 
-`map` chỉ chạy khi nguồn phát item. Nếu nguồn rỗng, pipeline `code` cũng rỗng.
+`map` only runs when the source emits an item. If the source is empty, the `code` pipeline is also empty.
 
-### 11.2. `flatMap` khi bước tiếp theo trả publisher
+### 11.2. `flatMap` When the Next Step Returns a Publisher
 
 ```java
 Mono<Customer> saved = repository.findById(id)
@@ -551,36 +551,36 @@ Mono<Customer> saved = repository.findById(id)
     .flatMap(customer -> repository.save(customer));
 ```
 
-Đây là ví dụ về **kiểu dữ liệu**; nếu cần thay đổi document, phải cập nhật property có chủ đích và xem CAS trước khi `save`. `flatMap` làm subscriber nhận kết quả từ publisher của `save`, thay vì nhận một `Mono<Mono<Customer>>`.
+This illustrates **type composition**; when modifying a document, deliberately update properties and account for CAS before calling `save`. `flatMap` flattens the pipeline so the subscriber receives the result of `save`'s publisher rather than a `Mono<Mono<Customer>>`.
 
-### 11.3. `then` chờ hoàn tất, nhưng không giữ giá trị
+### 11.3. `then` Waits for Completion Without Keeping the Value
 
 ```java
 Mono<Void> deleted = repository.deleteById(id).then();
 ```
 
-`then()` chuyển kết quả thành publisher chỉ quan tâm việc hoàn tất; nếu thao tác xóa phát lỗi, lỗi vẫn lan truyền. Không dùng `then()` để khẳng định đã xóa một document vốn không tồn tại nếu hợp đồng của `deleteById` không bảo đảm cách xử lý đó.
+`then()` turns the result into a publisher focused purely on completion; if the delete operation emits an error, that error still propagates. Do not use `then()` to assert that a nonexistent document was deleted if `deleteById`'s contract does not guarantee that behavior.
 
-Một chuỗi hai bước:
+A two-step chain:
 
 ```java
 Mono<Customer> savedThenRead = repository.save(customer)
     .flatMap(saved -> repository.findById(saved.getId()));
 ```
 
-tạo thứ tự **save hoàn tất rồi mới đọc theo ID** trong pipeline. Nó **không** tự tạo một transaction hay đảm bảo truy vấn SQL++ theo field nhìn thấy ghi đó nếu index chưa cập nhật.
+enforces the order **save completes before reading by ID** within the pipeline. It **does not** create a transaction or guarantee that a SQL++ field query sees that write if the index has not updated yet.
 
-### 11.4. Bẫy `zip` với publisher rỗng
+### 11.4. The `zip` Trap with Empty Publishers
 
-`Mono.zip(a, b)` cần item từ mỗi nguồn để tạo tuple. Nếu một nguồn kết thúc rỗng, kết quả zip có thể rỗng; với một số tình huống, không phải mọi nguồn bên trong đều được subscribe hoặc hoàn tất như người viết mong đợi.
+`Mono.zip(a, b)` requires an item from every source to build a tuple. If one source completes empty, the zipped result can be empty; in some situations, not every inner source may be subscribed to or completed as the author expected.
 
-Do đó không dùng `zip` như cách bắt buộc **hai mutation không có payload** phải chạy hết. Với yêu cầu “chờ cả hai kết thúc”, phải chọn toán tử dành cho completion và kiểm tra thứ tự/concurrency, nhưng nếu cần tính nguyên tử nhiều document thì Reactor operator vẫn **không** thay thế Couchbase transaction.
+Therefore, do not use `zip` to force **two payloadless mutations** to run to completion. When you need to "wait for both to finish," choose a completion-oriented operator and check ordering/concurrency, keeping in mind that Reactor operators still **do not** replace Couchbase transactions when multi-document atomicity is required.
 
-## 12. Backpressure và `request(n)`
+## 12. Backpressure and `request(n)`
 
-Reactive Streams cho phép subscriber gửi tín hiệu demand bằng `request(n)`. Một subscriber chỉ muốn một item có thể yêu cầu một item trước, rồi yêu cầu tiếp khi sẵn sàng. Điều này có ích với pipeline dài và nguồn có khả năng phản ứng với nhu cầu.
+Reactive Streams allows a subscriber to signal demand via `request(n)`. A subscriber wanting only one item can request one first, then request more when ready. This helps with long pipelines and demand-aware sources.
 
-Ví dụ `StepVerifier` cho nguồn Reactor thuần:
+`StepVerifier` example on a pure Reactor source:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -594,9 +594,9 @@ StepVerifier.create(Flux.just(1, 2, 3), 0)
     .verifyComplete();
 ```
 
-Test bắt đầu với demand bằng 0, sau đó yêu cầu 1 và 2 phần tử. Đây là **test ngữ nghĩa Reactive Streams**, không phải bằng chứng Couchbase chỉ đọc một hoặc hai document từ index tương ứng.
+The test starts with zero demand, then requests 1 and 2 elements. This tests **Reactive Streams semantics**, not proof that Couchbase read only one or two documents from the corresponding index.
 
-### 12.1. Backpressure không đồng nghĩa `LIMIT` ở SQL++
+### 12.1. Backpressure Does Not Mean SQL++ `LIMIT`
 
 ```java
 Flux<Customer> preview = repository
@@ -604,9 +604,9 @@ Flux<Customer> preview = repository
     .take(10);
 ```
 
-`take(10)` giới hạn tối đa 10 item truyền xuống subscriber và có thể cancel upstream. Nhưng Query Service có thể đã lập kế hoạch hoặc bắt đầu thực thi một truy vấn lớn; backpressure trên Reactor **không tự viết thêm `LIMIT 10`** vào SQL++.
+`take(10)` caps downstream delivery at 10 items and can cancel upstream. However, the Query Service may already have planned or started executing a large query; Reactor backpressure **does not automatically append `LIMIT 10`** to SQL++.
 
-Nếu bài toán là “lấy 10 document mới nhất”, cần:
+If the requirement is "fetch the 10 newest documents," you need:
 
 ```text
 WHERE tenant_id = ?
@@ -615,9 +615,9 @@ ORDER BY created_at DESC, customer_code ASC
 LIMIT 10
 ```
 
-và một index phù hợp; sau đó mới dùng `Flux` để tiêu thụ kết quả. Khả năng biểu đạt `Top10`/`Pageable` từ repository reactive phải được xác minh ở phiên bản Spring Data Couchbase đang dùng.
+and a suitable index; only then consume the results with `Flux`. Whether `Top10`/`Pageable` can be expressed in a reactive repository must be verified against your Spring Data Couchbase version.
 
-### 12.2. Các operator có thể tích lũy bộ nhớ
+### 12.2. Operators That Can Accumulate Memory
 
 ```java
 Mono<java.util.List<Customer>> all = repository
@@ -625,13 +625,13 @@ Mono<java.util.List<Customer>> all = repository
     .collectList();
 ```
 
-`collectList()` phải tích lũy mọi item trước khi phát một danh sách. Với query lớn, nó có thể gây áp lực bộ nhớ tương tự việc tải `List` không giới hạn trong code đồng bộ. Các operator `buffer`, `sort`, `groupBy` cũng cần xem xét tính chất lưu đệm và mức song song.
+`collectList()` must buffer every item before emitting a single list. On large queries, it can create memory pressure similar to loading an unbounded `List` in synchronous code. Operators like `buffer`, `sort`, and `groupBy` must also be evaluated for buffering and concurrency behavior.
 
-Không dùng khẩu hiệu “Flux luôn streaming, nên memory gần như bằng 0” nếu pipeline vẫn chứa thao tác tích lũy lớn.
+Do not repeat the slogan "Flux is always streaming, so memory is near zero" if the pipeline still contains large buffering operators.
 
-## 13. Concurrency và thứ tự kết quả
+## 13. Concurrency and Result Ordering
 
-Với một luồng ID:
+Given a stream of IDs:
 
 ```java
 Flux<String> ids = Flux.just("c01", "c02", "c03");
@@ -642,27 +642,27 @@ Flux<Customer> customers = ids.flatMap(
 );
 ```
 
-Tham số `4` giới hạn số publisher bên trong mà `flatMap` có thể đồng thời xử lý theo API Reactor. Kết quả **có thể không giữ thứ tự** đầu vào vì request `c03` có thể hoàn tất trước `c01`.
+The argument `4` caps how many inner publishers `flatMap` may process concurrently per Reactor's API. Results **may not preserve input order** because the request for `c03` can finish before `c01`.
 
-Khi yêu cầu giữ thứ tự:
+When input order must be preserved:
 
 ```java
 Flux<Customer> sequential = ids.concatMap(repository::findById);
 ```
 
-`concatMap` thực thi các inner publisher theo thứ tự nối tuần tự; `flatMapSequential` có thể chủ động subscribe nhiều inner nhưng giữ thứ tự phát theo nguồn. Đổi lại, việc giữ thứ tự có thể tăng thời gian chờ hoặc buffering. Chọn theo mục tiêu nghiệp vụ và năng lực Couchbase.
+`concatMap` executes inner publishers sequentially one after another; `flatMapSequential` can subscribe to multiple inner publishers eagerly while keeping source emission order. In return, preserving order can increase wait time or buffering. Choose based on business requirements and Couchbase capacity.
 
-### 13.1. Đừng bật concurrency lớn không giới hạn
+### 13.1. Do Not Enable Unbounded High Concurrency
 
-Với một job xử lý hàng nghìn document, `flatMap(repo::save)` không có điều khiển concurrency có thể tạo tải lớn, xung đột CAS hoặc chiếm tài nguyên mạng. Đặt giới hạn có cơ sở, kiểm soát retry và quan sát latency/index; reactive không làm cluster tự tăng năng lực vô hạn.
+For a job processing thousands of documents, `flatMap(repo::save)` without concurrency control can cause heavy load, CAS conflicts, or network saturation. Set a reasoned concurrency limit, control retries, and monitor latency/indexes; reactive does not give the cluster infinite capacity.
 
-### 13.2. Thứ tự xử lý trong một pipeline không tạo nguyên tử nhiều document
+### 13.2. Ordering Within a Pipeline Does Not Make Multi-Document Writes Atomic
 
-`concatMap` giúp các bước trong pipeline được xử lý tuần tự. Nó không làm một nhóm ghi thành transaction; nếu bước thứ ba lỗi, hai bước trước có thể đã commit thành công. Nếu nghiệp vụ cần all-or-nothing, phải dùng transaction API được Couchbase SDK/Spring Data hỗ trợ theo đúng phiên bản.
+`concatMap` ensures steps in a pipeline execute sequentially. It does not turn a group of writes into a transaction; if the third step fails, the first two may already have committed. If the business requires all-or-nothing semantics, use the transaction API supported by your exact Couchbase SDK/Spring Data version.
 
-## 14. Error, timeout và retry ảnh hưởng vòng đời thế nào?
+## 14. How Do Errors, Timeouts, and Retries Affect the Lifecycle?
 
-### 14.1. Phân biệt không có dữ liệu với lỗi query
+### 14.1. Distinguish Missing Data from Query Errors
 
 ```java
 Mono<Customer> result = repository.findById(id)
@@ -671,20 +671,20 @@ Mono<Customer> result = repository.findById(id)
     ));
 ```
 
-`switchIfEmpty` chỉ chạy khi nguồn **hoàn tất rỗng**. Khi lỗi timeout, quyền, index, CAS hoặc mạng, tín hiệu là `onError` và phải được xử lý theo phân loại phù hợp.
+`switchIfEmpty` only runs when the source **completes empty**. On timeout, permission, index, CAS, or network errors, the signal is `onError` and must be handled according to error classification.
 
 Anti-pattern:
 
 ```java
-// Không làm khi lỗi database cần được báo lên.
+// Do not do this when database errors must be surfaced.
 Flux<Customer> data = repository
     .findByTenantIdAndStatus(tenantId, "ACTIVE")
     .onErrorResume(error -> Flux.empty());
 ```
 
-Nó biến sự cố cơ sở dữ liệu thành câu trả lời “không có dữ liệu”.
+This turns a database outage into a "no data" response.
 
-### 14.2. `timeout` không chắc chặn mutation đã gửi đi
+### 14.2. `timeout` May Not Stop an Already-Sent Mutation
 
 ```java
 import java.time.Duration;
@@ -693,63 +693,63 @@ Mono<Customer> attempted = repository.save(customer)
     .timeout(Duration.ofSeconds(3));
 ```
 
-Nếu pipeline không nhận tín hiệu trong thời hạn, `timeout` phát lỗi timeout tới downstream và có thể hủy subscription upstream. Nhưng **lệnh ghi có thể đã được Couchbase xử lý**, dù phản hồi tới client bị trễ hoặc thất lạc. Không dùng một lỗi timeout làm bằng chứng chắc chắn document chưa được ghi.
+If the pipeline receives no signal within the deadline, `timeout` emits a timeout error downstream and can cancel the upstream subscription. However, **the write may already have been processed by Couchbase**, even if the response to the client was delayed or lost. Never use a timeout error as proof that the document was not written.
 
-### 14.3. Retry thường là subscription mới
+### 14.3. Retries Are Typically New Subscriptions
 
 ```java
 Mono<Customer> retried = repository.findById(id)
     .retry(2);
 ```
 
-Khi lỗi phù hợp với operator, retry sẽ resubscribe upstream. Với nguồn cold, điều đó có thể khởi động lại công việc I/O. Ví dụ trên là minh họa cú pháp, **không phải chính sách retry production**: nó chưa phân loại lỗi, chưa có backoff và có thể thử lại cả những lỗi không tạm thời.
+When an error matches the operator, retry re-subscribes upstream. With cold sources, that can restart the I/O work. The snippet above illustrates syntax, **not a production retry policy**: it lacks error classification, backoff, and may retry non-transient errors.
 
-Với mutation, retry mù quáng có nguy cơ:
+For mutations, blind retries risk:
 
-- Gửi một ghi lần thứ hai khi ghi lần đầu đã thành công nhưng response timeout.
-- Gây xung đột CAS hoặc đè dữ liệu mới.
-- Tạo hai thông báo/event liên quan nếu các bước side effect lặp.
-- Khiến audit đếm sai số lần ghi.
+- Sending a second write when the first write succeeded but its response timed out.
+- Causing CAS conflicts or overwriting newer data.
+- Triggering duplicate notifications/events if side-effect steps repeat.
+- Skewing audit write counts.
 
-Chỉ retry những lỗi thực sự tạm thời, theo SDK/operation được xác minh và **đã có chiến lược idempotency**. Đọc lại trạng thái cuối khi cần, thay vì tự động bắn lại object cũ vô hạn.
+Only retry genuinely transient errors per verified SDK/operation behavior and **with an idempotency strategy in place**. Re-read final state when needed instead of blindly re-sending stale objects endlessly.
 
-### 14.4. `onErrorResume` không phải cơ chế phục hồi mọi lỗi
+### 14.4. `onErrorResume` Is Not a Catch-All Recovery Mechanism
 
-Có thể dùng `onErrorResume` để chuyển một loại lỗi đã biết sang một phản hồi hợp lệ, nhưng phải phân biệt rõ và để những lỗi bất ngờ tiếp tục được báo. Không đặt `onErrorResume(e -> Mono.empty())` ở cuối mọi pipeline chỉ nhằm “giữ hệ thống không báo lỗi”.
+You can use `onErrorResume` to map a known error type to a valid fallback response, but distinguish errors clearly and let unexpected failures propagate. Do not append `onErrorResume(e -> Mono.empty())` at the end of every pipeline just to "keep the system from throwing errors."
 
-## 15. Cancellation: huỷ subscriber không đồng nghĩa rollback
+## 15. Cancellation: Subscriber Cancellation Does Not Mean Rollback
 
-Khi subscriber gọi `cancel()`, upstream có thể ngừng phát item hoặc hủy một yêu cầu đang chờ. Nhưng Couchbase có thể đã nhận lệnh hoặc thậm chí commit mutation.
+When a subscriber calls `cancel()`, upstream may stop emitting items or cancel a pending request. However, Couchbase may already have received the command or even committed the mutation.
 
-Xét tình huống:
+Consider this timeline:
 
 ```text
-T0: WebFlux đã subscribe vào repository.save(customer)
-T1: SDK gửi mutation tới Couchbase
-T2: Client đóng kết nối / downstream cancel
-T3: Server có thể đã ghi thành công
-T4: Client không nhận response
+T0: WebFlux subscribed to repository.save(customer)
+T1: SDK sent mutation to Couchbase
+T2: Client closed connection / downstream cancelled
+T3: Server may already have written successfully
+T4: Client receives no response
 ```
 
-Kết luận đúng là: **client không biết chắc trạng thái cuối**, không phải “ghi thất bại” hay “ghi chắc chắn thành công”.
+The accurate conclusion is: **the client does not know the final state for certain**, neither "write failed" nor "write definitely succeeded."
 
-### 15.1. Phân biệt cancel với lỗi
+### 15.1. Distinguish Cancel from Error
 
-`doFinally` có thể quan sát tín hiệu cuối cùng dạng `CANCEL`, `ON_ERROR` hoặc `ON_COMPLETE` ở đoạn pipeline tương ứng. Nhưng `CANCEL` chỉ phản ánh vòng đời publisher tại vị trí quan sát; nó không đo trực tiếp outcome ở Couchbase.
+`doFinally` can observe terminal signals such as `CANCEL`, `ON_ERROR`, or `ON_COMPLETE` at that pipeline location. However, `CANCEL` only reflects the publisher lifecycle at the observation point; it does not directly measure the Couchbase server outcome.
 
-Với thao tác có tác động quan trọng, dùng cơ chế idempotency, document ID xác định, CAS/transaction khi cần và API kiểm tra trạng thái cuối. Hệ thống không thể xây bảo đảm exactly-once chỉ bằng một operator Reactor.
+For high-impact operations, use idempotency mechanisms, deterministic document IDs, CAS/transactions when needed, and a final-state lookup API. A system cannot achieve exactly-once guarantees using a single Reactor operator.
 
-### 15.2. Tài nguyên phải được quản lý theo lifecycle
+### 15.2. Resources Must Be Managed by Lifecycle
 
-Các pipeline dài, luồng nhiều item và nguồn bên ngoài có thể giữ tài nguyên. Với các nguồn cần quản lý tài nguyên riêng, Reactor có các mẫu như `usingWhen`; tuy nhiên không tự bọc mọi thao tác Spring Data repository trong quản lý connection thủ công nếu SDK đã chịu trách nhiệm điều phối tài nguyên.
+Long-running pipelines, multi-item streams, and external sources can hold resources. For sources requiring explicit resource management, Reactor provides patterns like `usingWhen`; however, do not wrap every Spring Data repository call in manual connection management when the SDK already manages connection resources.
 
-Tầng job/scheduler chủ động subscribe cần quản lý `Disposable` và dừng hợp lý khi ứng dụng shutdown. Với WebFlux, framework thường quản lý subscription của HTTP response.
+A job/scheduler layer that subscribes proactively should track its `Disposable` and stop cleanly on application shutdown. With WebFlux, the framework generally manages the HTTP response subscription.
 
-## 16. Reactor Context và thông tin theo request
+## 16. Reactor Context and Per-Request Information
 
-Trong reactive, một pipeline có thể đi qua nhiều thread hoặc scheduler, nên **`ThreadLocal` đơn thuần** không phải cách đáng tin cậy để mang thông tin tenant, trace ID hoặc security context từ đầu đến cuối.
+In reactive code, a pipeline can hop across multiple threads or schedulers, so **plain `ThreadLocal`** is not a reliable way to carry tenant IDs, trace IDs, or security context end to end.
 
-Reactor cung cấp **`Context`** gắn với subscription, cho phép đọc giá trị mà không truyền qua mọi đối số hàm. Ví dụ Reactor thuần:
+Reactor provides **`Context`** attached to a subscription, allowing values to be read without threading them through every method parameter. Pure Reactor example:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -763,23 +763,23 @@ Mono<String> result = tenantName
     .contextWrite(Context.of("tenantId", "tenant-a"));
 ```
 
-Khi `result` được subscribe, `deferContextual` đọc giá trị của key `tenantId` trong Context. Đây không phải hướng dẫn đặt **quyền truy cập** tùy ý từ input người dùng vào Context. Tenant phải được xác thực/ủy quyền ở tầng bảo mật, và mọi query cần ràng buộc tenant theo chính sách server-side.
+When `result` is subscribed to, `deferContextual` reads the value of key `tenantId` from the Context. This is not guidance to put arbitrary **access permissions** from user input into Context. The tenant must be authenticated/authorized at the security layer, and every query must enforce tenant constraints per server-side policy.
 
-### 16.1. Context không phải transaction tự động
+### 16.1. Context Is Not an Automatic Transaction
 
-Có thể dùng Context cho correlation ID và thông tin phân quyền có kiểm soát. Nhưng nó không tự thêm điều kiện tenant vào mọi query, không tự quản lý Cassandra/Couchbase session, và không biến hai publisher thành một transaction. Khi dùng reactive security/transaction integration, phải dựa vào cơ chế chính thức của framework và phiên bản hỗ trợ.
+Context can carry correlation IDs and controlled authorization metadata. However, it does not automatically inject tenant filters into every query, manage sessions on its own, or turn two publishers into a transaction. When using reactive security or transaction integration, rely on official framework mechanisms supported by your version.
 
-## 17. `subscribeOn`, `publishOn` và vấn đề blocking
+## 17. `subscribeOn`, `publishOn`, and Blocking Issues
 
-Reactor có các operator lập lịch:
+Reactor provides scheduling operators:
 
-- `subscribeOn` ảnh hưởng ngữ cảnh subscription/upstream theo cấu trúc pipeline.
-- `publishOn` chuyển ngữ cảnh xử lý downstream sau vị trí đó.
-- Scheduler không quyết định query Couchbase có index hay không hoặc mutation có CAS hay không.
+- `subscribeOn` affects the subscription/upstream execution context based on pipeline structure.
+- `publishOn` switches the downstream processing context after that operator.
+- Schedulers do not determine whether a Couchbase query has an index or whether a mutation uses CAS.
 
-**Không nên bọc một reactive repository đang non-blocking vào `boundedElastic()` chỉ với mục tiêu “làm nó reactive hơn”.** SDK và Spring Data đã có cơ chế xử lý I/O riêng; đổi scheduler không tự cải thiện tốc độ query.
+**Do not wrap an already non-blocking reactive repository in `boundedElastic()` just to "make it more reactive."** The SDK and Spring Data already handle I/O asynchronously; changing schedulers does not inherently speed up queries.
 
-Nếu phải tích hợp một thư viện **blocking** chưa có API reactive, có thể cô lập công việc blocking theo mẫu:
+If you must integrate a **blocking** library without a reactive API, you can isolate the blocking work like this:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -791,40 +791,40 @@ Mono<String> legacy = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`legacyBlockingClient` là đối tượng minh họa; ví dụ cho thấy cách di chuyển một lời gọi blocking ra scheduler được thiết kế cho blocking. Vẫn phải đặt giới hạn tải và cân nhắc chuyển sang API không blocking thực sự nếu có.
+`legacyBlockingClient` is an illustrative object; the example shows offloading a blocking call onto a scheduler designed for blocking work. You must still set load limits and consider migrating to a true non-blocking API if available.
 
-### 17.1. Vì sao `block()` là bẫy trong WebFlux?
+### 17.1. Why Is `block()` a Trap in WebFlux?
 
-`block()` đợi kết quả bằng cách chặn thread gọi. Nếu dùng trên event-loop xử lý request, nó có thể phá khả năng phục vụ nhiều kết nối đồng thời, gây lỗi thread hoặc deadlock tùy cách dùng.
+`block()` waits for a result by blocking the calling thread. Used on request-handling event-loop threads, it can destroy concurrent connection throughput, trigger thread errors, or cause deadlocks depending on usage.
 
-Trong test đồng bộ có kiểm soát, `block()` có thể hữu ích. Trong controller/service reactive nên **trả publisher**, để framework subscribe và chuyển response.
+In controlled synchronous tests, `block()` can be useful. In reactive controllers and services, **return the publisher** and let the framework subscribe and write the response.
 
-## 18. Đọc sau ghi: phân biệt lifecycle với consistency
+## 18. Read After Write: Distinguishing Lifecycle from Consistency
 
-Một pipeline:
+A pipeline:
 
 ```java
 Mono<Customer> roundTrip = repository.save(customer)
     .flatMap(saved -> repository.findById(saved.getId()));
 ```
 
-đảm bảo thứ tự tín hiệu **save thành công trước khi gọi findById** trong đường đi không lỗi của pipeline. Nhưng điều đó không có nghĩa mọi truy vấn field đều nhìn thấy document ngay.
+ensures the signal order **save succeeds before invoking findById** along the non-error path of the pipeline. However, that does not mean every field-based query sees the document immediately.
 
-Ví dụ:
+Example:
 
 ```text
-save(customer)                          -> KV mutation thành công
-findById(saved.id)                      -> KV đọc theo document ID
-findByTenantIdAndStatus(...)            -> SQL++ qua Query Service/index
+save(customer)                          -> KV mutation succeeds
+findById(saved.id)                      -> KV read by document ID
+findByTenantIdAndStatus(...)            -> SQL++ via Query Service/index
 ```
 
-Query SQL++ có thể chưa thấy document mới vì index chưa cập nhật tại scan consistency thông thường. Khi cần đọc ngay theo field, đánh giá query scan consistency như mức tương đương `REQUEST_PLUS` nếu SDK/Spring Data phiên bản sử dụng hỗ trợ, hoặc thiết kế đọc theo ID.
+The SQL++ query may not see the new document yet because the index has not updated under normal scan consistency. When immediate read-after-write by field is needed, evaluate a scan consistency such as the equivalent of `REQUEST_PLUS` if supported by your SDK/Spring Data version, or design the flow to read by ID.
 
-**Đừng nhầm:** “Publisher chưa được subscribe” và “SQL++ index chưa cập nhật” đều có thể khiến bạn không thấy kết quả, nhưng nguyên nhân và cách xử lý khác hẳn nhau.
+**Do not confuse:** "The publisher was never subscribed to" and "the SQL++ index has not caught up yet" can both yield no results, yet their causes and fixes are completely different.
 
-### 18.1. Index cho query reactive
+### 18.1. Indexes for Reactive Queries
 
-Giả sử entity có discriminator `_class` và truy vấn lọc tenant/status, index minh họa:
+Suppose the entity has discriminator `_class` and the query filters on tenant/status; an illustrative index is:
 
 ```sql
 CREATE INDEX ix_customer_type_tenant_status
@@ -835,7 +835,7 @@ ON `app`.`crm`.`customers`(
 );
 ```
 
-Index này chỉ là điểm xuất phát. Thực tế query creator có thể sinh discriminator/alias/projection khác hoặc cấu hình bỏ discriminator; cần lấy SQL++ thật và dùng `EXPLAIN`:
+This index is only a starting point. In practice, the query creator may generate a different discriminator/alias/projection or be configured without a discriminator; capture the actual SQL++ and run `EXPLAIN`:
 
 ```sql
 EXPLAIN
@@ -845,19 +845,19 @@ WHERE c.`tenant_id` = "tenant-a"
   AND c.`status` = "ACTIVE";
 ```
 
-Không có index tốt, một pipeline non-blocking vẫn có thể phải đợi Query Service scan rất nhiều document.
+Without a good index, a non-blocking pipeline can still wait while the Query Service scans a huge number of documents.
 
-## 19. TTL, CAS và transaction trong vòng đời reactive
+## 19. TTL, CAS, and Transactions in the Reactive Lifecycle
 
-### 19.1. TTL: hoàn tất rỗng không nhất thiết do lỗi đăng ký
+### 19.1. TTL: Empty Completion Is Not Necessarily a Subscription Bug
 
-Một document hết hạn theo TTL có thể không còn tìm thấy ở lần subscribe sau. Hai subscription vào cùng `findById` ở hai thời điểm có thể quan sát hai kết quả khác nhau nếu document hết hạn giữa chừng.
+A document that expires by TTL may no longer be found on a later subscription. Two subscriptions to the same `findById` at different times can observe different outcomes if the document expires in between.
 
-Ngược lại, nếu publisher bị `cache()` và giữ kết quả cũ, subscriber có thể nhận entity đã cache dù document hiện không còn tồn tại. Vì vậy cần phân biệt cache ở tầng Reactor với trạng thái thật của Couchbase.
+Conversely, if a publisher is wrapped with `cache()` and retains an old result, subscribers can receive a cached entity even after the document no longer exists. Always distinguish Reactor-layer caching from the actual state in Couchbase.
 
-### 19.2. CAS: optimistic locking không tự biến mất khi dùng `Mono`
+### 19.2. CAS: Optimistic Locking Does Not Disappear with `Mono`
 
-Hai pipeline có thể cùng đọc document ở version/CAS cũ. Khi ghi, cơ chế optimistic locking (ví dụ `@Version` trên entity, theo phiên bản hỗ trợ) có thể từ chối một thao tác do xung đột.
+Two pipelines can read the same document at an older version/CAS. On write, optimistic locking (for example `@Version` on the entity, depending on version support) can reject one operation due to a conflict.
 
 ```text
 Request A: read customer with CAS V1
@@ -866,19 +866,19 @@ Request A: save -> success, CAS changes
 Request B: save with stale CAS -> conflict
 ```
 
-Operator `flatMap` chỉ định thứ tự trong **một** pipeline; nó không khóa document giữa các request. Khi xử lý CAS conflict, cần quy tắc nghiệp vụ về đọc lại/tính lại và retry giới hạn; không gửi lại object cũ vô hạn.
+`flatMap` only enforces ordering within **one** pipeline; it does not lock the document across concurrent requests. When handling CAS conflicts, define business rules for controlled re-reads/recomputations and bounded retries; do not endlessly resend the stale object.
 
-### 19.3. Transaction: nhiều publisher không có nghĩa một giao dịch
+### 19.3. Transactions: Multiple Publishers Do Not Equal One Transaction
 
-`Mono.when(saveA, saveB)` hoặc `saveA.then(saveB)` chỉ phối hợp signals. Không có cam kết all-or-nothing nếu một thao tác hoàn tất còn thao tác kia thất bại.
+`Mono.when(saveA, saveB)` or `saveA.then(saveB)` only coordinates signals. There is no all-or-nothing guarantee if one operation succeeds and the other fails.
 
-Nếu nghiệp vụ cần thay đổi nguyên tử trên nhiều document, dùng API transaction phù hợp với Couchbase SDK và Spring Data Couchbase phiên bản hiện tại. Phải kiểm tra cách gắn transaction context trong reactive pipeline, giới hạn thao tác hỗ trợ và xử lý lỗi/rollback thực tế. Không chỉ thêm `@Transactional` rồi giả định mọi đường SDK/reactive đều tham gia cùng một transaction.
+If business logic needs atomic changes across multiple documents, use the transaction API supported by your current Couchbase SDK and Spring Data Couchbase versions. Verify how transaction context attaches in a reactive pipeline, which operations are supported, and how errors/rollbacks behave in practice. Do not simply add `@Transactional` and assume every SDK/reactive path joins the same transaction.
 
-## 20. Kiểm thử vòng đời bằng `StepVerifier`
+## 20. Testing Lifecycle Behavior with `StepVerifier`
 
-`reactor-test` cung cấp `StepVerifier` để kiểm tra publisher phát tín hiệu đúng. Điểm khác so với một unit test Java thông thường là bạn kiểm tra **sự kiện phát và kết thúc**, không chỉ giá trị trả về ngay lập tức.
+`reactor-test` provides `StepVerifier` to verify that a publisher emits the expected signals. Unlike a typical synchronous Java unit test, you assert **emission and termination events**, not just an immediate return value.
 
-### 20.1. Test `Mono` có item, rỗng và lỗi
+### 20.1. Testing `Mono` with Value, Empty, and Error
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -911,9 +911,9 @@ class MonoSignalTest {
 }
 ```
 
-Các test này không cần Couchbase; chúng chứng minh semantics Reactor cơ bản.
+These tests do not require Couchbase; they verify core Reactor semantics.
 
-### 20.2. Test sự trì hoãn và số lần subscription
+### 20.2. Testing Deferral and Subscription Count
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -948,9 +948,9 @@ class SubscriptionLifecycleTest {
 }
 ```
 
-Kiểm thử này cho thấy **assembly không chạy supplier**, nhưng hai lần subscribe làm supplier chạy hai lần. Đừng sao chép nguyên kỳ vọng đó cho mọi publisher hot/cached hoặc mọi implementation Couchbase; nếu bài toán cần biết chính xác số mutation, hãy test tích hợp trên phiên bản repository thật.
+This test shows that **assembly does not run the supplier**, while two subscriptions execute the supplier twice. Do not copy that exact expectation blindly to hot/cached publishers or every Couchbase implementation; if a use case depends on exact mutation counts, run integration tests against the real repository version.
 
-### 20.3. Test cancellation
+### 20.3. Testing Cancellation
 
 ```java
 import reactor.core.publisher.Flux;
@@ -961,11 +961,11 @@ StepVerifier.create(Flux.<String>never())
     .verify();
 ```
 
-`Flux.never()` không phát item và không tự hoàn tất. Test chủ động cancel rồi verify điều khiển tín hiệu; nó **không** mô phỏng việc Couchbase rollback một mutation.
+`Flux.never()` emits no items and never completes on its own. The test explicitly cancels and verifies signal control; it **does not** simulate Couchbase rolling back a mutation.
 
-### 20.4. Integration test với reactive Couchbase
+### 20.4. Integration Testing with Reactive Couchbase
 
-Giả sử một test collection đã có document `customer::tenant-a::C001`:
+Suppose a test collection contains document `customer::tenant-a::C001`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1005,107 +1005,107 @@ class CustomerRepositoryIT {
 }
 ```
 
-Đây là **khung test**, chỉ chạy được khi ứng dụng đã có dependency test, Couchbase test cluster, mapping và fixture đúng. Dùng bucket/scope/collection riêng cho test; không tạo hay xóa dữ liệu khách hàng thật.
+This is a **test skeleton**; it only runs once the application has test dependencies, a Couchbase test cluster, proper mappings, and fixtures. Use a dedicated test bucket/scope/collection; never create or delete real customer data.
 
-### 20.5. Kiểm thử query theo field phải xét index lag
+### 20.5. Field Query Tests Must Account for Index Lag
 
-Nếu test seed document qua key-value rồi gọi ngay `findByTenantIdAndStatus(...)`, query SQL++ có thể chưa thấy mutation. Hãy cấu hình scan consistency hoặc cơ chế chờ có điều kiện/timeout được version hỗ trợ; không dùng `Thread.sleep(1000)` cố định rồi suy luận mọi thất bại là do Reactor.
+If a test seeds a document via key-value and immediately invokes `findByTenantIdAndStatus(...)`, the SQL++ query may not see the mutation yet. Configure scan consistency or conditional waiting with a timeout supported by your version; do not use a fixed `Thread.sleep(1000)` and blame Reactor for every failure.
 
-## 21. Bảng lỗi vận hành và cách chẩn đoán
+## 21. Operational Issues and Diagnostics Table
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Remediation |
 | --- | --- | --- |
-| Gọi `save` nhưng document không xuất hiện | Publisher chưa được subscribe/tiêu thụ; hoặc query index chưa thấy ghi | Kiểm tra owner subscription, mutation outcome, KV read, scan consistency. |
-| Một document bị ghi hai lần | Hai subscription, retry, side effect lặp | Trả publisher một lần, quản lý job, idempotency và CAS. |
-| `findById` trả rỗng | ID không tồn tại, TTL hết hạn, sai namespace | Phân biệt empty với onError; kiểm tra ID/TTL/collection. |
-| HTTP 404 khi database lỗi | `onErrorResume(... -> Mono.empty())` | Không nuốt lỗi hệ thống; phân loại lỗi. |
-| Query theo field rỗng nhưng KV có dữ liệu | Index lag, discriminator, mapping, namespace | Xem SQL++ thật, index, consistency. |
-| Flux tiêu thụ 10 item nhưng query vẫn chậm | `take(10)` không đồng nghĩa SQL++ `LIMIT 10` | Giới hạn ở server, thêm sort/index. |
-| Dữ liệu bị phát sai thứ tự | `flatMap` chạy đồng thời hoặc SQL++ không có `ORDER BY` | `concatMap` khi cần thứ tự xử lý; sort tại Query Service. |
-| Job treo hoặc RAM tăng | `collectList`/`buffer` lớn, upstream chậm, block event loop | Giới hạn dữ liệu, quan sát demand/concurrency, loại blocking. |
-| Timeout nhưng document đã được tạo | Lệnh ghi hoàn tất sau/hơn mức chờ của subscriber | Kiểm tra trạng thái/idempotency trước retry. |
-| Client cancel nhưng dữ liệu đã đổi | Cancel không rollback mutation | Thiết kế state machine/transaction/idempotency theo nghiệp vụ. |
-| `Mono.zip` không chạy như mong đợi | Một nguồn rỗng hoặc phối hợp publisher sai | Chọn operator đúng cho giá trị vs completion. |
-| CAS conflict khi save | Hai request đọc cùng phiên bản document | Chính sách xử lý optimistic locking, re-read có kiểm soát. |
-| Test đôi khi fail | Index lag, fixture dùng chung, TTL, nhiều subscription | Cô lập fixture, chờ theo điều kiện, đo signals và query options. |
+| `save` called but document does not appear | Publisher not subscribed/consumed; or query index has not seen the write | Check subscription owner, mutation outcome, KV read, scan consistency. |
+| A document is written twice | Two subscriptions, retry, repeated side effect | Return publisher once, manage jobs, enforce idempotency and CAS. |
+| `findById` returns empty | Missing ID, expired TTL, wrong namespace | Distinguish empty from `onError`; check ID/TTL/collection. |
+| HTTP 404 during database outage | `onErrorResume(... -> Mono.empty())` | Do not swallow system errors; classify errors properly. |
+| Field query is empty while KV has data | Index lag, discriminator, mapping, namespace | Inspect actual SQL++, indexes, and consistency. |
+| Flux consumes 10 items yet query is slow | `take(10)` is not SQL++ `LIMIT 10` | Limit server-side, add sorting/index. |
+| Data emitted out of order | `flatMap` concurrent execution or SQL++ lacks `ORDER BY` | Use `concatMap` when processing order matters; sort at Query Service. |
+| Job hangs or RAM spikes | Large `collectList`/`buffer`, slow upstream, blocked event loop | Bound data, monitor demand/concurrency, eliminate blocking. |
+| Timeout yet document was created | Write completed after/beyond subscriber deadline | Check state/idempotency before retrying. |
+| Client cancels yet data changed | Cancel does not roll back mutations | Design state machines/transactions/idempotency per business rules. |
+| `Mono.zip` behaves unexpectedly | One source empty or wrong publisher coordination | Pick the right operator for values vs. completion. |
+| CAS conflict on save | Two requests read the same document version | Define optimistic locking policy and controlled re-reads. |
+| Flaky tests | Index lag, shared fixtures, TTL, multiple subscriptions | Isolate fixtures, wait conditionally, measure signals and query options. |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài A — Assembly hay execution?
+### Exercise A — Assembly or Execution?
 
 ```java
 Mono<Customer> saved = repository.save(customer);
 return saved;
 ```
 
-Câu hỏi: Khi return, có thể khẳng định document đã được ghi xong không?
+Question: Upon returning, can you assert that the document has finished being written?
 
-**Đáp án:** Không. Với flow reactive thông thường, thao tác cần được subscribe và hoàn tất thành công; return chỉ bàn giao publisher. Phải dựa vào tín hiệu hoàn tất/outcome, không suy luận từ việc object `Mono` đã được tạo.
+**Answer:** No. In a standard reactive flow, the operation must be subscribed to and complete successfully; returning only hands off the publisher. Rely on completion signals/outcomes, not on the fact that the `Mono` object was created.
 
-### Bài B — Hai subscription
+### Exercise B — Two Subscriptions
 
-Một service gọi `saveOperation.subscribe()` rồi cũng return `saveOperation` cho controller. Có rủi ro gì?
+A service calls `saveOperation.subscribe()` and also returns `saveOperation` to the controller. What is the risk?
 
-**Đáp án:** Có thể có hai subscription và hai lần thực hiện thao tác nếu nguồn cold. Lỗi, cancellation và lifecycle trở nên khó theo dõi; cần trả publisher mà không tự subscribe trong service.
+**Answer:** There can be two subscriptions and two executions of the operation if the source is cold. Errors, cancellation, and lifecycle become hard to track; return the publisher without subscribing inside the service.
 
-### Bài C — Empty hay lỗi?
+### Exercise C — Empty or Error?
 
-Một `Mono<Customer>` hoàn tất mà không phát item. Có thể kết luận Couchbase đang mất kết nối không?
+A `Mono<Customer>` completes without emitting an item. Can you conclude that Couchbase lost connectivity?
 
-**Đáp án:** Không. Empty là một kiểu hoàn tất thành công không có giá trị; lỗi kết nối phải được quan sát ở `onError`. Nếu ứng dụng chuyển tất cả lỗi thành empty thì chính code đã làm mất sự khác biệt đó.
+**Answer:** No. Empty is a successful completion without a value; connectivity errors must be observed on `onError`. If application code converts all errors into empty, the code itself erased that distinction.
 
-### Bài D — Cancellation
+### Exercise D — Cancellation
 
-Client đóng kết nối khi request ghi customer đang chạy. Có thể xem document chắc chắn chưa được tạo không?
+A client closes the connection while a customer write request is in flight. Can you treat the document as definitely not created?
 
-**Đáp án:** Không. Mutation có thể đã gửi đến/hoàn tất ở server. Cần idempotency key, CAS hoặc API kiểm tra trạng thái cuối theo nghiệp vụ; cancel không đồng nghĩa rollback.
+**Answer:** No. The mutation may already have reached or completed on the server. You need idempotency keys, CAS, or a business final-state check API; cancellation does not mean rollback.
 
-### Bài E — `Flux.take(20)`
+### Exercise E — `Flux.take(20)`
 
-Query trả nhiều khách hàng và downstream dùng `take(20)`. Nó có thay cho `LIMIT 20` trong SQL++ không?
+A query returns many customers and downstream chains `.take(20)`. Does this replace `LIMIT 20` in SQL++?
 
-**Đáp án:** Không. `take` giới hạn tín hiệu phát tới subscriber; muốn giảm tải Query Service phải xác minh query-side limit và index.
+**Answer:** No. `take` limits signals delivered to the subscriber; to reduce Query Service load, verify a query-side limit and index.
 
-### Bài F — Nối thao tác
+### Exercise F — Chaining Operations
 
-`Mono<Customer>` được `map(customer -> repository.save(customer))`, tạo ra kiểu dữ liệu gì?
+`Mono<Customer>` has `.map(customer -> repository.save(customer))` applied; what type does it produce?
 
-**Đáp án:** Một `Mono<Mono<Customer>>` vì hàm callback trả thêm publisher. Dùng `flatMap` nếu mục tiêu là đưa tín hiệu save vào cùng pipeline.
+**Answer:** A `Mono<Mono<Customer>>` because the callback returns another publisher. Use `flatMap` if the goal is to flatten the save signals into the same pipeline.
 
-### Bài G — Reactive Context
+### Exercise G — Reactive Context
 
-Có thể lấy tenant từ query parameter rồi đặt vào `Context` và coi như đã xác thực tenant không?
+Can you take a tenant from a query parameter, put it in `Context`, and treat the tenant as authenticated?
 
-**Đáp án:** Không. Context là cơ chế lan truyền dữ liệu theo subscription, không phải xác thực hay phân quyền. Tenant phải đến từ nguồn được server xác thực và mọi query cần kiểm soát tenant.
+**Answer:** No. Context is a mechanism for propagating data along a subscription, not authentication or authorization. The tenant must come from a server-authenticated source, and every query must enforce tenant isolation.
 
-### Bài H — Ghi rồi tìm
+### Exercise H — Write Then Query
 
-`save` complete, `findById` thấy document nhưng `findByTenantIdAndStatus` chưa thấy. Lỗi nằm ở Reactor không?
+`save` completes and `findById` sees the document, yet `findByTenantIdAndStatus` does not see it yet. Is the bug in Reactor?
 
-**Đáp án:** Chưa đủ bằng chứng. Hai đường KV và SQL++ dùng cơ chế index/consistency khác nhau. Kiểm tra JSON, discriminator, namespace và query scan consistency.
+**Answer:** Not enough evidence. KV and SQL++ paths use different indexing/consistency mechanisms. Check JSON fields, discriminator, namespace, and query scan consistency.
 
-### Bảng kiểm trước khi đưa pipeline reactive vào sản xuất
+### Production Readiness Checklist for Reactive Pipelines
 
-| Câu hỏi | Điều cần xác minh |
+| Question | What to verify |
 | --- | --- |
-| Ai sở hữu subscription? | Controller WebFlux/job service có lifecycle rõ; service không fire-and-forget. |
-| Có thao tác nào chạy trước subscribe? | Phân biệt assembly với Java code eager hoặc `Mono.just`. |
-| Có thể subscribe lại/retry không? | Mutation có idempotency/CAS và xử lý kết quả phù hợp. |
-| Empty khác error chưa? | Không nuốt timeout, index hoặc quyền thành kết quả rỗng. |
-| Có `block()` trong request reactive không? | Tránh chặn event loop; cô lập API blocking cần thiết. |
-| Có tách `map` và `flatMap` đúng kiểu không? | Không tạo publisher lồng hoặc bỏ quên inner publisher. |
-| `doOn...` chỉ dùng để quan sát chứ không làm giao dịch? | Side effect nghiệp vụ được compose có outcome rõ ràng. |
-| Có biết cancellation ảnh hưởng thế nào? | Không giả định rollback mutation do client disconnect. |
-| `take`/backpressure có bị nhầm với SQL++ `LIMIT` không? | Kiểm tra query-side limit, sort, index và `EXPLAIN`. |
-| Flux có bị `collectList`/`buffer` không giới hạn không? | Đảm bảo giới hạn dữ liệu và bộ nhớ. |
-| `flatMap` có concurrency phù hợp? | Kiểm soát tải và thứ tự kết quả khi cần. |
-| Tenant/context có được xác thực? | Không dựa vào context do client tự khai báo. |
-| Query theo field có index và consistency đúng? | Phân biệt query lag với publisher chưa subscribe. |
-| CAS/TTL/transaction đã được test? | Đảm bảo xung đột, hết hạn và nhiều thao tác được xử lý đúng. |
-| Test đã kiểm tra signals chưa? | `StepVerifier`, test empty/error/cancel, integration test Couchbase. |
+| Who owns the subscription? | WebFlux controller/job service with a clear lifecycle; no fire-and-forget in services. |
+| Does anything run before subscribe? | Distinguish assembly from eager Java code or `Mono.just`. |
+| Can it re-subscribe or retry? | Mutations have idempotency/CAS and proper outcome handling. |
+| Are empty and error separated? | Do not swallow timeouts, index, or permission failures as empty results. |
+| Is `block()` used in reactive requests? | Avoid blocking the event loop; isolate necessary blocking APIs. |
+| Are `map` and `flatMap` typed properly? | No nested publishers or abandoned inner publishers. |
+| Are `doOn...` used only for observation, not transactions? | Business side effects are composed with clear outcomes. |
+| Is cancellation impact understood? | Do not assume client disconnects roll back mutations. |
+| Are `take`/backpressure confused with SQL++ `LIMIT`? | Verify query-side limits, sorts, indexes, and `EXPLAIN`. |
+| Does Flux use unbounded `collectList`/`buffer`? | Ensure bounded data and memory usage. |
+| Does `flatMap` have appropriate concurrency? | Control load and preserve order when required. |
+| Are tenant/context values authenticated? | Never rely on self-declared client context. |
+| Do field queries have the right index and consistency? | Distinguish query lag from an unsubscribed publisher. |
+| Are CAS/TTL/transactions tested? | Ensure conflicts, expirations, and multi-op flows behave properly. |
+| Do tests verify signals? | `StepVerifier`, empty/error/cancel tests, Couchbase integration tests. |
 
-## 23. Ghi nhớ
+## 23. Summary
 
-**`Mono` biểu diễn tối đa một kết quả, `Flux` biểu diễn nhiều kết quả; cả hai truyền tín hiệu theo vòng đời subscription.** Đối với truy cập Couchbase reactive thông thường, xây một pipeline không đồng nghĩa truy vấn đã hoàn tất. Chủ sở hữu subscription phải rõ ràng, service nên **return publisher**, còn WebFlux hoặc job được quản lý sẽ tiêu thụ và theo dõi outcome.
+**`Mono` represents at most one result, `Flux` represents many results; both emit signals according to the subscription lifecycle.** For typical reactive Couchbase access, building a pipeline does not mean the query has completed. Subscription ownership must be explicit: services should **return publishers**, while WebFlux or a managed job consumes them and tracks outcomes.
 
-Các bẫy quan trọng gồm **đăng ký lặp làm mutation có thể chạy lại**, **nuốt lỗi thành empty**, **chặn luồng bằng `block()`**, **xem `take(n)` là `LIMIT n`**, **cho rằng cancel rollback ghi**, và **nhầm thứ tự trong pipeline với transaction hoặc index consistency**. Thiết kế đúng phải kết hợp Reactor signals với semantics thực của Couchbase KV/SQL++, document mapping, scope/collection, index, TTL, CAS và giao dịch. Mục tiêu là truy cập dữ liệu **đúng, có thể xác nhận kết quả, chịu tải tốt và dễ chẩn đoán**, chứ không chỉ dùng kiểu trả về reactive.
+Critical pitfalls include **duplicate subscriptions re-running mutations**, **swallowing errors as empty**, **blocking threads with `block()`**, **treating `take(n)` as `LIMIT n`**, **assuming cancel rolls back writes**, and **confusing pipeline ordering with transactions or index consistency**. Sound design pairs Reactor signals with real Couchbase KV/SQL++ semantics, document mapping, scopes/collections, indexes, TTL, CAS, and transactions. The goal is data access that is **accurate, verifiable in outcome, resilient under load, and easy to diagnose**, rather than merely adopting reactive return types.

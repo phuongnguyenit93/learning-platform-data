@@ -1,27 +1,27 @@
-# Cài đặt getServiceInstanceBinding() và trả dữ liệu liên kết được phép
+# Implementing getServiceInstanceBinding() and returning permitted binding data
 
-Trong Open Service Broker API (OSB API), sau khi tạo service binding, platform có thể cần đọc lại thông tin liên kết đã được broker cấp. Ví dụ, platform khôi phục dữ liệu sau khi restart, đồng bộ lại cấu hình consumer hoặc kiểm tra credentials hiện hành. Broker hỗ trợ thao tác này qua endpoint **GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}**.
+In the Open Service Broker API (OSB API), after creating a service binding, the platform may need to re-read the binding information previously issued by the broker. For example, the platform may be recovering data after a restart, resynchronizing consumer configuration, or verifying current credentials. A broker supports this operation through the **GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}** endpoint.
 
-Với Spring Cloud Open Service Broker (SCOSB), nghiệp vụ đọc binding được triển khai qua phương thức **getServiceInstanceBinding()** của **ServiceInstanceBindingService**. Phương thức tra cứu binding đã tồn tại, kiểm tra quyền truy cập và trả về đúng dữ liệu liên kết được phép công bố cho binding đó. Nó không tạo binding mới, không cấp credentials mới một cách ngẫu nhiên và không thu hồi quyền truy cập.
+With Spring Cloud Open Service Broker (SCOSB), binding retrieval logic is implemented via the **getServiceInstanceBinding()** method of **ServiceInstanceBindingService**. The method looks up the existing binding, verifies access permissions, and returns the exact binding data permitted to be exposed for that binding. It does not create a new binding, randomly generate new credentials, or revoke access permissions.
 
-Bài học thuộc module **SPRING_CLOUD_SERVICE_BROKER**, tập trung vào hợp đồng GET binding, capability **bindings_retrievable**, request/response model của SCOSB, cách lưu và đọc credentials an toàn, phạm vi dữ liệu được trả về, xử lý binding không tồn tại và kiểm thử.
+This lesson belongs to the **SPRING_CLOUD_SERVICE_BROKER** module and focuses on the GET binding contract, the **bindings_retrievable** capability, SCOSB request/response models, how to securely store and read credentials, the scope of returned data, handling non-existent bindings, and testing.
 
-## 1. Khi nào platform cần đọc lại service binding?
+## 1. When does a platform need to re-read a service binding?
 
-Khi platform tạo binding, broker thường trả credentials hoặc thông tin kết nối để ứng dụng sử dụng service. Trong vòng đời vận hành, platform có thể cần lấy lại dữ liệu đó. Một số tình huống thường gặp:
+When a platform creates a binding, the broker typically returns credentials or connection details for the application to use the service. During operational lifecycles, the platform may need to retrieve that data again. Some common scenarios include:
 
-- Platform khôi phục trạng thái sau khi restart hoặc phục hồi dữ liệu điều khiển.
-- Một thành phần quản trị cần đồng bộ lại binding metadata đã được broker cấp.
-- Platform cần xác minh binding hiện có trước khi tiếp tục một quy trình.
-- Platform muốn lấy lại dữ liệu binding theo API thay vì dựa hoàn toàn vào bản response đã lưu từ lần bind trước.
+- The platform restores state after a restart or recovers control-plane data.
+- An administrative component needs to resynchronize binding metadata previously issued by the broker.
+- The platform needs to verify an existing binding before continuing a workflow.
+- The platform wants to retrieve binding data via API rather than relying solely on the response saved from the previous bind call.
 
-OSB API định nghĩa endpoint:
+The OSB API defines the endpoint:
 
 ~~~http
 GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v2/service_instances/instance-pg-100/service_bindings/binding-app-204
@@ -29,27 +29,27 @@ X-Broker-API-Version: 2.17
 Authorization: Basic <broker-credentials>
 ~~~
 
-Trong đó:
+Where:
 
-- **instance_id** xác định service instance mà binding thuộc về.
-- **binding_id** xác định một binding cụ thể của instance đó.
-- **GET** là thao tác đọc dữ liệu liên kết hiện có.
-- Broker trả thông tin binding theo response contract của OSB API và capability mà broker công bố trong catalog.
+- **instance_id** identifies the service instance to which the binding belongs.
+- **binding_id** identifies a specific binding of that instance.
+- **GET** is an operation to read existing binding data.
+- The broker returns binding information according to the OSB API response contract and the capabilities advertised by the broker in its catalog.
 
-Một service instance có thể có nhiều binding cho nhiều ứng dụng hoặc consumer khác nhau. Vì vậy, chỉ tra cứu bằng instance ID là chưa đủ. Broker cần xác định đúng cặp **instance_id + binding_id** và kiểm tra binding thuộc đúng tenant, consumer và service instance.
+A service instance can have multiple bindings for different applications or consumers. Therefore, looking up by instance ID alone is insufficient. The broker must identify the exact **instance_id + binding_id** pair and verify that the binding belongs to the right tenant, consumer, and service instance.
 
-## 2. Phân biệt bindable và bindings_retrievable
+## 2. Distinguishing bindable and bindings_retrievable
 
-Trong catalog OSB API, hai thuộc tính có ý nghĩa khác nhau:
+In the OSB API catalog, two attributes have different meanings:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| **bindable** | Offering có hỗ trợ tạo service binding hay không |
-| **bindings_retrievable** | Broker có hỗ trợ đọc lại một service binding bằng GET endpoint hay không |
+| **bindable** | Whether the offering supports creating service bindings |
+| **bindings_retrievable** | Whether the broker supports re-reading a service binding via the GET endpoint |
 
-Một service có thể hỗ trợ tạo binding nhưng không hỗ trợ truy xuất lại dữ liệu binding. Ví dụ, broker chỉ lưu hash của credential sau khi trả response lần đầu, không có cách lấy lại mật khẩu gốc và cũng không thể tái tạo an toàn. Khi đó, broker có thể đặt **bindable=true** nhưng **bindings_retrievable=false**.
+A service may support creating bindings without supporting retrieving binding data again. For example, the broker might store only a hash of the credential after returning the initial response, having no way to retrieve the original password and no way to safely regenerate it. In that case, the broker can set **bindable=true** but **bindings_retrievable=false**.
 
-Nếu broker triển khai đầy đủ khả năng GET binding, có thể công bố:
+If the broker fully implements GET binding capability, it can advertise:
 
 ~~~json
 {
@@ -72,11 +72,11 @@ Nếu broker triển khai đầy đủ khả năng GET binding, có thể công 
 }
 ~~~
 
-**bindings_retrievable** là capability ở cấp service offering. Nó thông báo cho platform rằng broker hỗ trợ endpoint GET binding đối với offering đó. Không nên bật cờ này nếu broker chưa thể truy xuất các trường dữ liệu mà response binding cần cung cấp.
+**bindings_retrievable** is a service-offering-level capability. It informs the platform that the broker supports the GET binding endpoint for that offering. Do not enable this flag if the broker cannot yet retrieve the data fields that the binding response must provide.
 
-### Khai báo trong Spring Cloud Open Service Broker
+### Declaring in Spring Cloud Open Service Broker
 
-Trong model **ServiceDefinition**, có thể khai báo capability bằng builder tương ứng:
+In the **ServiceDefinition** model, the capability can be declared using the corresponding builder:
 
 ~~~java
 import java.util.List;
@@ -105,84 +105,84 @@ Catalog catalog = Catalog.builder()
         .build();
 ~~~
 
-Tên builder và cách serialize field cần được xác minh theo phiên bản SCOSB đang dùng. Về mặt hợp đồng, **bindingsRetrievable(true)** tương ứng với capability **bindings_retrievable** trong catalog. Nếu chưa hỗ trợ GET binding, giữ giá trị false hoặc giá trị mặc định của model.
+Builder names and field serialization behavior must be verified against the SCOSB version in use. Contractually, **bindingsRetrievable(true)** corresponds to the **bindings_retrievable** capability in the catalog. If GET binding is not yet supported, keep it false or the model's default value.
 
-## 3. Request và response của getServiceInstanceBinding()
+## 3. Request and response of getServiceInstanceBinding()
 
-SCOSB cung cấp các model cho thao tác truy xuất binding:
+SCOSB provides models for the binding retrieval operation:
 
-- **GetServiceInstanceBindingRequest**: chứa định danh service instance và binding, cùng các thông tin service/plan/context mà framework có thể cung cấp.
-- **GetServiceInstanceBindingResponse**: biểu diễn dữ liệu binding trả về platform, chẳng hạn credentials và các thuộc tính response được OSB API hỗ trợ.
+- **GetServiceInstanceBindingRequest**: contains the service instance and binding identifiers, along with service/plan/context details that the framework may provide.
+- **GetServiceInstanceBindingResponse**: represents the binding data returned to the platform, such as credentials and response attributes supported by the OSB API.
 
-Phương thức trong **ServiceInstanceBindingService** có dạng:
+The method in **ServiceInstanceBindingService** has the form:
 
 ~~~java
 Mono<GetServiceInstanceBindingResponse> getServiceInstanceBinding(
         GetServiceInstanceBindingRequest request);
 ~~~
 
-Đây là phương thức reactive. Khi repository hoặc secret vault trả về publisher, có thể ghép các bước tra cứu và xây dựng response bằng Reactor mà không chặn thread.
+This is a reactive method. When the repository or secret vault returns a publisher, lookup and response-building steps can be composed with Reactor without blocking threads.
 
-Request thường cung cấp những thông tin quan trọng sau:
+The request typically provides the following key information:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 |---|---|
-| service instance ID | Tìm instance sở hữu binding |
-| binding ID | Tìm binding cần truy xuất |
-| service definition | Xác định offering và capability liên quan nếu framework cung cấp |
-| plan information | Xác định plan của instance |
-| context/originating identity | Cung cấp ngữ cảnh platform hoặc caller khi có |
+| service instance ID | Locate the instance that owns the binding |
+| binding ID | Locate the binding to retrieve |
+| service definition | Identify the offering and related capabilities if provided by the framework |
+| plan information | Identify the instance's plan |
+| context/originating identity | Provide platform or caller context when available |
 
-Tên accessor cụ thể có thể thay đổi giữa các phiên bản. Trong implementation, chỉ lấy những dữ liệu cần thiết từ request model; các thông tin về tenant và quyền phải được xác minh bằng ngữ cảnh xác thực đáng tin cậy.
+Specific accessor names may vary across versions. In the implementation, only extract the required data from the request model; tenant and permission details must be verified using a trusted authentication context.
 
-Response có thể chứa các trường theo hợp đồng binding:
+The response may contain fields according to the binding contract:
 
-| Trường response | Mục đích |
+| Response field | Purpose |
 |---|---|
-| **credentials** | Thông tin xác thực dành riêng cho consumer của binding |
-| **syslog_drain_url** | URL nhận log nếu service cung cấp khả năng syslog drain |
-| **route_service_url** | URL đích nếu service cung cấp route service |
-| **volume_mounts** | Danh sách volume mount nếu service hỗ trợ |
-| **endpoints** | Metadata endpoint nếu phiên bản API và model đang dùng hỗ trợ |
+| **credentials** | Authentication details specific to the binding's consumer |
+| **syslog_drain_url** | Log destination URL if the service provides syslog drain capability |
+| **route_service_url** | Target URL if the service provides a route service |
+| **volume_mounts** | List of volume mounts if the service supports them |
+| **endpoints** | Endpoint metadata if supported by the API version and model in use |
 
-Không phải binding nào cũng cần tất cả trường. Chỉ trả những trường mà service thực sự cung cấp và platform được phép nhận.
+Not every binding needs all fields. Return only the fields that the service actually provides and the platform is permitted to receive.
 
-## 4. Phân biệt GET binding với create binding
+## 4. Distinguishing GET binding from create binding
 
-GET binding là thao tác đọc lại kết quả của một binding đã tồn tại. Nó khác với create binding ở cả side effect lẫn trách nhiệm.
+GET binding is an operation to re-read the result of an existing binding. It differs from create binding in both side effects and responsibilities.
 
-| Nội dung | Create binding | Get binding |
+| Aspect | Create binding | Get binding |
 |---|---|---|
-| Mục tiêu | Tạo quyền truy cập cho consumer | Đọc lại dữ liệu binding đã cấp |
-| Tạo credential | Có thể tạo credential mới | Không tạo credential mới chỉ vì GET |
-| Ghi dữ liệu | Tạo binding record và secret reference | Thông thường chỉ đọc |
-| Provider call | Có thể gọi provider để tạo user/role | Không cần gọi provider nếu dữ liệu đã lưu đầy đủ |
-| Response | Trả thông tin vừa tạo | Trả thông tin hiện hành của binding |
-| Retry | Cần idempotency để tránh tạo credential trùng | Cần ổn định và không có side effect |
-| Khi binding không tồn tại | Tạo mới nếu request hợp lệ | Trả lỗi not found theo hợp đồng |
+| Goal | Create access permissions for a consumer | Re-read already issued binding data |
+| Credential creation | May create new credentials | Does not create new credentials just because of GET |
+| Data writes | Creates binding record and secret reference | Usually read-only |
+| Provider call | May call provider to create user/role | No need to call provider if stored data is complete |
+| Response | Returns newly created information | Returns current binding information |
+| Retry | Requires idempotency to avoid creating duplicate credentials | Must be stable and side-effect-free |
+| When binding does not exist | Creates a new one if request is valid | Returns not-found error per contract |
 
-Nếu mỗi lần GET lại tạo username/password mới, platform có thể nhận credentials khác với credentials mà consumer đang sử dụng. Điều đó gây lỗi kết nối và có thể làm lộ nhiều credential không cần thiết. Việc rotate credential phải là một nghiệp vụ riêng có kiểm soát; GET chỉ đọc phiên bản credential hiện hành được liên kết với binding.
+If every GET generated a new username/password, the platform could receive credentials different from the credentials the consumer is using. That causes connection failures and can unnecessarily expose multiple credentials. Credential rotation must be a separate, controlled workflow; GET only reads the current credential version associated with the binding.
 
-## 5. Thiết kế dữ liệu binding để có thể truy xuất
+## 5. Designing binding data for retrievability
 
-Để hỗ trợ GET binding, broker phải lưu đủ thông tin để tái tạo response mà không phải suy đoán hoặc tạo credential mới. Một binding record có thể có cấu trúc:
+To support GET binding, the broker must store enough information to reconstruct the response without guessing or creating new credentials. A binding record can have the structure:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| binding_id | Định danh binding do platform gửi |
-| instance_id | Service instance sở hữu binding |
-| tenant_id | Tenant/organization sở hữu binding |
-| service_id, plan_id | Offering và plan liên quan |
-| consumer_id | Consumer/app được cấp quyền |
-| state | Trạng thái binding, ví dụ ACTIVE hoặc REVOKING |
-| credentials_secret_ref | Tham chiếu đến secret được lưu an toàn |
-| syslog_drain_url | URL đã cấp nếu có |
-| route_service_url | URL đã cấp nếu có |
-| volume_mounts | Metadata volume mount nếu có |
-| credential_version | Phiên bản credential hiện hành |
-| created_at, updated_at | Thời điểm tạo và cập nhật |
+| binding_id | Binding identifier sent by the platform |
+| instance_id | Service instance owning the binding |
+| tenant_id | Tenant/organization owning the binding |
+| service_id, plan_id | Associated offering and plan |
+| consumer_id | Consumer/app granted access |
+| state | Binding state, e.g., ACTIVE or REVOKING |
+| credentials_secret_ref | Reference to the securely stored secret |
+| syslog_drain_url | Provisioned URL if applicable |
+| route_service_url | Provisioned URL if applicable |
+| volume_mounts | Volume mount metadata if applicable |
+| credential_version | Current credential version |
+| created_at, updated_at | Creation and update timestamps |
 
-Ví dụ mô hình Java nội bộ:
+Example internal Java model:
 
 ~~~java
 import java.time.Instant;
@@ -214,11 +214,11 @@ public enum BindingState {
 }
 ~~~
 
-Đây là mô hình nội bộ minh họa. Ứng dụng có thể lưu các trường trong nhiều bảng hoặc kết hợp database với secret manager. Điều quan trọng là mỗi binding phải có quan hệ rõ ràng với service instance, tenant và consumer.
+This is an illustrative internal model. The application may store the fields across multiple tables or combine a database with a secret manager. The key point is that each binding must have a clear relationship to its service instance, tenant, and consumer.
 
-### Không lưu credential plaintext trong bảng binding
+### Do not store plaintext credentials in the binding table
 
-Một thiết kế an toàn thường lưu credential trong secret manager hoặc một kho mã hóa, còn database chỉ lưu tham chiếu:
+A secure design typically stores credentials in a secret manager or an encrypted store, while the database stores only the reference:
 
 ~~~text
 binding record
@@ -239,15 +239,15 @@ secret manager
     database = orders
 ~~~
 
-Nếu broker chỉ lưu password hash thì không thể trả lại password gốc qua GET binding. Hash phù hợp cho xác minh password, nhưng không thể khôi phục secret. Vì vậy, nếu offering yêu cầu **bindings_retrievable=true** và response cần credentials, broker phải có thiết kế lưu trữ hoặc cơ chế tái tạo an toàn đáp ứng yêu cầu đó.
+If the broker stores only a password hash, it cannot return the original password via GET binding. Hashing is suitable for password verification, but cannot recover secrets. Therefore, if an offering requires **bindings_retrievable=true** and the response requires credentials, the broker must have a storage design or secure deterministic reconstruction mechanism that satisfies that requirement.
 
-Không nên mã hóa secret bằng một khóa hard-code trong source code hoặc lưu khóa giải mã cạnh ciphertext trong cùng bảng. Dùng secret manager/KMS, phân quyền đọc tối thiểu, rotation và audit truy cập.
+Do not encrypt secrets with a hardcoded key in source code or store the decryption key next to the ciphertext in the same table. Use a secret manager/KMS, least-privilege read permissions, rotation, and access auditing.
 
-## 6. Cài đặt getServiceInstanceBinding() trong Spring
+## 6. Implementing getServiceInstanceBinding() in Spring
 
-Nên tách phần tra cứu binding khỏi controller và khỏi logic tạo binding. Service đọc binding record, kiểm tra trạng thái và quyền, lấy credentials từ secret vault rồi chuyển thành response model.
+Binding lookup should be separated from the controller and from binding creation logic. The service reads the binding record, verifies state and permissions, retrieves credentials from the secret vault, and transforms them into the response model.
 
-Ví dụ repository:
+Repository example:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -260,7 +260,7 @@ public interface BindingRepository {
 }
 ~~~
 
-Ví dụ secret vault:
+Secret vault example:
 
 ~~~java
 import java.util.Map;
@@ -272,7 +272,7 @@ public interface BindingSecretStore {
 }
 ~~~
 
-Component xử lý lookup:
+Lookup handler component:
 
 ~~~java
 import java.util.Map;
@@ -330,27 +330,27 @@ public class BindingLookupService {
 }
 ~~~
 
-Đây là component minh họa phần tra cứu. Trong implementation đầy đủ, phương thức **getServiceInstanceBinding()** của class triển khai **ServiceInstanceBindingService** có thể ủy quyền cho component này; class adapter vẫn cần triển khai các phương thức lifecycle khác theo phiên bản SCOSB đang dùng.
+This is an illustrative lookup component. In a complete implementation, the **getServiceInstanceBinding()** method of the class implementing **ServiceInstanceBindingService** can delegate to this component; the adapter class still needs to implement the other lifecycle methods required by the SCOSB version in use.
 
-Các builder method cho syslog drain URL, route service URL, volume mounts hoặc field mở rộng có thể khác theo version của model. Chỉ thêm các field mà phiên bản framework và OSB API đang dùng hỗ trợ.
+Builder methods for syslog drain URL, route service URL, volume mounts, or extension fields may vary by model version. Only include fields supported by the framework and OSB API version in use.
 
-### Phân tích luồng xử lý
+### Processing flow analysis
 
-1. Lấy instance ID và binding ID từ request model.
-2. Xác thực quyền đọc binding trong ngữ cảnh platform/caller.
-3. Truy vấn binding theo cả instance ID và binding ID.
-4. Chỉ chấp nhận binding ở trạng thái có thể truy xuất, thường là ACTIVE.
-5. Dùng secret reference đã lưu để đọc credentials hiện hành.
-6. Xây dựng **GetServiceInstanceBindingResponse** với những trường được phép trả về.
-7. Trả response mà không tạo hoặc thu hồi tài nguyên.
+1. Extract the instance ID and binding ID from the request model.
+2. Verify read permission within the platform/caller context.
+3. Query the binding by both instance ID and binding ID.
+4. Accept only bindings in a retrievable state, typically ACTIVE.
+5. Use the stored secret reference to read the current credentials.
+6. Build **GetServiceInstanceBindingResponse** with only the permitted return fields.
+7. Return the response without creating or revoking resources.
 
-Truy vấn kết hợp hai ID ngăn trường hợp một binding thuộc instance A bị trả về khi platform gửi instance B. Trong môi trường multi-tenant, nên thêm tenant scope vào câu truy vấn hoặc đảm bảo authorization layer đã ràng buộc tenant trước khi đọc record.
+Querying by the combination of both IDs prevents a binding belonging to instance A from being returned when the platform sends instance B. In a multi-tenant environment, include tenant scope in the query or ensure the authorization layer enforces tenant constraints before reading the record.
 
-## 7. Chỉ trả dữ liệu liên kết được phép
+## 7. Returning only permitted binding data
 
-Không phải mọi dữ liệu mà broker lưu đều được phép trả cho platform. Response cần được xây dựng từ allowlist các trường thuộc hợp đồng binding.
+Not every piece of data stored by the broker is permitted to be returned to the platform. The response must be built from an allowlist of fields belonging to the binding contract.
 
-Ví dụ credentials cho một ứng dụng PostgreSQL:
+Example credentials for a PostgreSQL application:
 
 ~~~json
 {
@@ -365,9 +365,9 @@ Ví dụ credentials cho một ứng dụng PostgreSQL:
 }
 ~~~
 
-Đây là credentials dành riêng cho binding **binding-app-204**. Không trả user quản trị database, password của binding khác, provider API token hoặc thông tin kết nối nội bộ không dành cho consumer.
+These are credentials dedicated specifically to binding **binding-app-204**. Do not return the database admin user, another binding's password, provider API tokens, or internal connection details not intended for the consumer.
 
-Một response có thể bao gồm metadata bổ sung khi service hỗ trợ:
+A response may include additional metadata when supported by the service:
 
 ~~~json
 {
@@ -383,62 +383,62 @@ Một response có thể bao gồm metadata bổ sung khi service hỗ trợ:
 }
 ~~~
 
-Các trường URL trong ví dụ chỉ là dữ liệu minh họa. Chỉ trả **syslog_drain_url** hoặc **route_service_url** khi offering thực sự hỗ trợ chức năng đó và URL đã được kiểm tra theo chính sách của broker. Với volume service, chỉ trả các mount entry được cấp cho binding đó.
+The URL fields in the example are illustrative data only. Return **syslog_drain_url** or **route_service_url** only when the offering actually supports that capability and the URL has been validated against the broker's policy. For volume services, return only the mount entries provisioned for that binding.
 
-### Không trả toàn bộ binding record
+### Do not return the entire binding record
 
-Các trường sau thường là dữ liệu nội bộ và không nên đưa vào response:
+The following fields are typically internal data and should not be included in the response:
 
-- provider resource ID và provider account ID.
-- tenant ID nội bộ nếu không thuộc hợp đồng response.
-- secret reference hoặc đường dẫn secret manager.
-- access token dùng để broker gọi provider.
-- thông tin xác thực quản trị hoặc credential của consumer khác.
-- trạng thái nội bộ, lock token, retry counter và stack trace.
-- endpoint quản trị hoặc địa chỉ mạng không dành cho consumer.
+- provider resource ID and provider account ID.
+- internal tenant ID if not part of the response contract.
+- secret reference or secret manager path.
+- access tokens used by the broker to call the provider.
+- administrative authentication details or credentials of another consumer.
+- internal state, lock tokens, retry counters, and stack traces.
+- administrative endpoints or network addresses not intended for the consumer.
 
-Response DTO nên được tạo tường minh từ allowlist. Tránh serialize trực tiếp entity database hoặc object provider vì chúng có thể chứa field nội bộ mới được thêm trong tương lai.
+The response DTO should be explicitly constructed from an allowlist. Avoid serializing database entities or provider objects directly because they may contain newly added internal fields in the future.
 
-## 8. Bảo đảm credentials nhất quán qua các lần GET
+## 8. Ensuring consistent credentials across GET calls
 
-Platform có thể gọi GET binding nhiều lần. Với cùng một binding đang ACTIVE, broker phải có hành vi ổn định và có thể dự đoán.
+The platform may call GET binding multiple times. For the same ACTIVE binding, the broker must behave stably and predictably.
 
-Một số nguyên tắc:
+Several principles:
 
-- GET không tự sinh username/password mới.
-- Credentials trả về phải là credential hiện hành được gắn với binding.
-- Nếu credential đã được rotate qua một quy trình riêng, binding record phải trỏ đến phiên bản hiện hành.
-- Không trả credential đã bị revoke.
-- Không trả dữ liệu của binding khác dù cùng service instance.
-- Nếu secret store tạm thời không truy cập được, trả lỗi server phù hợp; không thay bằng credentials rỗng hoặc secret giả.
-- Không ghi response credentials vào log.
+- GET does not automatically generate a new username/password.
+- Returned credentials must be the current credentials associated with the binding.
+- If credentials were rotated through a separate workflow, the binding record must point to the current version.
+- Do not return revoked credentials.
+- Do not return data belonging to another binding even on the same service instance.
+- If the secret store is temporarily unreachable, return an appropriate server error; do not substitute empty credentials or dummy secrets.
+- Do not log response credentials.
 
-Nếu provider chỉ cho đọc credential một lần lúc tạo user, broker cần thiết kế từ trước cách lưu an toàn để hỗ trợ fetch. Có thể lưu ciphertext trong vault, hoặc dùng cơ chế credential có thể tái tạo một cách xác định và an toàn. Không thể dùng hash một chiều để phục hồi password.
+If the provider only allows reading credentials once at user creation time, the broker must design in advance how to store them securely to support fetch. It can store ciphertext in a vault, or use a mechanism that deterministically and securely reproduces credentials. A one-way hash cannot be used to recover a password.
 
-Nếu hệ thống không thể cung cấp lại credentials một cách an toàn, không nên công bố **bindings_retrievable=true**. Capability phải phản ánh đúng khả năng thực tế của broker.
+If the system cannot securely provide credentials again, do not advertise **bindings_retrievable=true**. The capability must accurately reflect the broker's actual abilities.
 
-## 9. Xử lý binding không tồn tại hoặc không còn hoạt động
+## 9. Handling non-existent or inactive bindings
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Tình huống | Hướng xử lý |
+| Scenario | Handling approach |
 |---|---|
-| Service instance không tồn tại | Trả lỗi not found theo mapping OSB API |
-| Binding ID không tồn tại trong instance | Trả lỗi not found |
-| Binding tồn tại nhưng thuộc instance khác | Không trả dữ liệu binding đó |
-| Binding đã REVOKED | Không trả credentials đã thu hồi |
-| Binding đang REVOKING | Áp dụng chính sách nhất quán; thường không trả secret mới nếu quyền đã bị chặn |
-| Secret reference không tồn tại | Ghi nhận lỗi dữ liệu/vault; không trả credentials rỗng như thể thành công |
-| Secret manager tạm lỗi | Trả lỗi server có thể retry, không tạo binding mới |
-| Caller không có quyền | Trả lỗi authorization phù hợp và không tiết lộ binding của tenant khác |
+| Service instance does not exist | Return not-found error per OSB API mapping |
+| Binding ID does not exist under the instance | Return not-found error |
+| Binding exists but belongs to another instance | Do not return that binding's data |
+| Binding is REVOKED | Do not return revoked credentials |
+| Binding is REVOKING | Apply a consistent policy; usually do not return secrets again once access has been blocked |
+| Secret reference does not exist | Record data/vault error; do not return empty credentials as if successful |
+| Secret manager temporary failure | Return a retryable server error; do not create a new binding |
+| Caller lacks permission | Return appropriate authorization error and do not disclose bindings of another tenant |
 
-Không nên trả HTTP 200 với object credentials rỗng khi binding không tồn tại. Platform có thể hiểu nhầm rằng binding hợp lệ nhưng không cần credentials. Cần dùng exception mapping của SCOSB và OSB API version đang triển khai để trả status phù hợp.
+Do not return HTTP 200 with an empty credentials object when the binding does not exist. The platform may misunderstand that the binding is valid and needs no credentials. Use the exception mapping of SCOSB and the implemented OSB API version to return the appropriate status.
 
-Nếu không tìm thấy binding, cũng không nên tự động gọi create binding. GET là thao tác đọc. Tạo binding mới phải đi qua endpoint bind và quy trình xác thực riêng.
+If the binding is not found, also do not automatically invoke create binding. GET is a read operation. Creating a new binding must go through the bind endpoint and its own validation flow.
 
-## 10. Kết hợp với vòng đời bind và unbind
+## 10. Integrating with the bind and unbind lifecycle
 
-GET binding chỉ có ý nghĩa khi broker quản lý được vòng đời binding.
+GET binding only makes sense when the broker properly manages the binding lifecycle.
 
 ~~~mermaid
 stateDiagram-v2
@@ -455,44 +455,44 @@ stateDiagram-v2
     REVOKED --> [*]
 ~~~
 
-Khi bind thành công, broker nên lưu binding record và secret reference trước hoặc đồng bộ với thời điểm trả response để GET có thể đọc lại ngay sau đó. Nếu response bind trả credentials nhưng database chưa lưu secret, platform có thể nhận được credential mà broker không thể truy xuất lại.
+When bind succeeds, the broker should persist the binding record and secret reference before or synchronously with returning the response so that GET can read it immediately afterward. If the bind response returns credentials before the database has persisted the secret, the platform could receive credentials that the broker cannot retrieve later.
 
-Khi unbind:
+When unbinding:
 
-1. Chuyển binding sang trạng thái REVOKING hoặc trạng thái tương đương.
-2. Chặn các lần fetch credentials mới theo chính sách bảo mật.
-3. Gọi provider để revoke user, role hoặc credential.
-4. Xác nhận credential không còn hiệu lực.
-5. Xóa hoặc đánh dấu secret không còn sử dụng theo chính sách retention.
-6. Đánh dấu binding REVOKED và hoàn tất operation.
+1. Transition the binding to REVOKING or an equivalent state.
+2. Block new credential fetches according to security policy.
+3. Call the provider to revoke the user, role, or credentials.
+4. Verify that the credentials are no longer valid.
+5. Delete or mark the secret unused per retention policy.
+6. Mark the binding REVOKED and complete the operation.
 
-Sau khi unbind hoàn tất, GET binding không được trả lại credentials đã bị revoke. Cần xử lý race condition giữa GET và unbind: ví dụ một request GET bắt đầu trước khi unbind nhưng secret được đọc sau khi credential đã bị thu hồi. Có thể dùng version/state check, transaction hoặc kiểm tra lại trạng thái ngay trước khi tạo response để tránh trả secret cũ sau khi quyền truy cập đã bị chặn.
+After unbind completes, GET binding must not return revoked credentials. Race conditions between GET and unbind must be handled: for example, a GET request starts before unbind, but the secret is read after the credentials have been revoked. Use version/state checks, transactions, or re-check state right before building the response to avoid returning old secrets after access has been blocked.
 
-## 11. Bảo mật và phân quyền
+## 11. Security and authorization
 
-Credentials là dữ liệu nhạy cảm. Endpoint GET binding cần được bảo vệ như endpoint cấp credential, không phải một endpoint đọc metadata công khai.
+Credentials are sensitive data. The GET binding endpoint must be protected like a credential-issuing endpoint, not a public metadata read endpoint.
 
-Các biện pháp nên có:
+Measures to include:
 
-- Xác thực platform bằng cơ chế broker đã cấu hình.
-- Kiểm tra quyền truy cập service instance và binding theo tenant/consumer.
-- Tra cứu binding bằng instance ID, binding ID và tenant scope.
-- Chỉ trả credentials thuộc đúng binding.
-- Dùng secret manager hoặc mã hóa mạnh khi lưu credential.
-- Giới hạn quyền đọc secret cho service identity của broker.
-- Audit việc đọc secret nhưng không ghi secret vào audit log.
-- Không đưa password, token, private key hoặc secret reference vào description và log.
-- Giới hạn tốc độ truy xuất để tránh dò binding ID.
-- Dùng TLS cho kết nối giữa platform và broker.
-- Không tiết lộ sự tồn tại của binding thuộc tenant khác qua thông báo lỗi quá chi tiết.
+- Authenticate the platform using the broker's configured mechanism.
+- Verify access permissions to the service instance and binding by tenant/consumer.
+- Look up the binding by instance ID, binding ID, and tenant scope.
+- Return only credentials belonging to the exact binding.
+- Use a secret manager or strong encryption when storing credentials.
+- Restrict secret read permissions to the broker's service identity.
+- Audit secret reads without writing the secrets themselves into audit logs.
+- Do not include passwords, tokens, private keys, or secret references in descriptions or logs.
+- Rate-limit retrieval to prevent binding ID enumeration.
+- Use TLS for connections between the platform and the broker.
+- Do not disclose the existence of bindings belonging to other tenants through overly detailed error messages.
 
-Nếu một binding được cấp cho app A, app B không được đọc credentials của app A chỉ vì cùng chia sẻ một service instance. Binding ID không phải bằng chứng ủy quyền. Broker cần ràng buộc record với consumer và xác minh caller theo ngữ cảnh đã xác thực.
+If a binding was issued to app A, app B must not read app A's credentials simply because they share a service instance. A binding ID is not proof of authorization. The broker must bind the record to its consumer and verify the caller against the authenticated context.
 
-## 12. Kiểm thử getServiceInstanceBinding()
+## 12. Testing getServiceInstanceBinding()
 
-Nên kiểm thử cả component lookup và HTTP endpoint. Các test cần chứng minh broker trả đúng dữ liệu, không lộ secret của binding khác và không tạo side effect.
+Both the lookup component and the HTTP endpoint should be tested. Tests must prove that the broker returns the right data, does not leak secrets from other bindings, and produces no side effects.
 
-Ví dụ unit test với JUnit, Mockito và StepVerifier:
+Example unit test with JUnit, Mockito, and StepVerifier:
 
 ~~~java
 import static org.mockito.Mockito.when;
@@ -554,71 +554,70 @@ class BindingLookupServiceTest {
 }
 ~~~
 
-Các factory **TestBindings.active()** và model repository là thành phần test giả định. Builder/accessor chính xác của SCOSB cần đối chiếu theo version dependency thực tế.
+The **TestBindings.active()** factory and repository model are hypothetical test components. Exact SCOSB builders/accessors must be verified against the actual dependency version.
 
-Bộ test nên bổ sung:
+The test suite should also cover:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Binding ACTIVE và secret có trong vault | Trả đúng credentials của binding |
-| Binding ID không tồn tại | Trả lỗi not found |
-| Instance ID không khớp binding | Không trả dữ liệu |
-| Caller không có quyền | Từ chối truy cập trước khi đọc secret |
-| Binding REVOKED | Không trả credentials |
-| Binding đang REVOKING | Áp dụng chính sách chặn fetch đã định |
-| Secret store timeout | Trả lỗi server phù hợp, không trả credentials giả |
-| Secret reference bị thiếu | Ghi nhận lỗi dữ liệu, không trả object rỗng |
-| Gọi GET nhiều lần | Không tạo credential mới và không gọi provider bind |
-| Hai binding cùng instance | Mỗi binding chỉ nhận credentials của chính nó |
-| Credential đã rotate | Trả phiên bản hiện hành theo binding record |
-| GET chạy đồng thời với unbind | Không trả credential sau khi quyền đã bị revoke |
-| Response serialization | Không có provider ID, secret reference hoặc field nội bộ |
+| Binding ACTIVE and secret exists in vault | Returns the exact credentials of the binding |
+| Binding ID does not exist | Returns not-found error |
+| Instance ID does not match binding | Does not return data |
+| Caller lacks permission | Denies access before reading the secret |
+| Binding REVOKED | Does not return credentials |
+| Binding REVOKING | Applies defined fetch-blocking policy |
+| Secret store timeout | Returns appropriate server error, does not return dummy credentials |
+| Missing secret reference | Records data error, does not return empty object |
+| Multiple GET calls | Does not create new credentials and does not call provider bind |
+| Two bindings on the same instance | Each binding receives only its own credentials |
+| Rotated credentials | Returns the current version according to the binding record |
+| GET running concurrently with unbind | Does not return credentials after access is revoked |
+| Response serialization | No provider ID, secret reference, or internal fields present |
 
-HTTP integration test nên gọi trực tiếp endpoint GET binding qua controller SCOSB, xác minh path, status, response JSON, capability catalog và exception mapping. Một test quan trọng là kiểm tra service offering chỉ công bố **bindings_retrievable=true** khi GET binding thực sự hoạt động.
+HTTP integration tests should call the GET binding endpoint directly through the SCOSB controller, verifying the path, status, response JSON, catalog capability, and exception mapping. An important test is verifying that a service offering only advertises **bindings_retrievable=true** when GET binding actually works.
 
-## 13. Lỗi thường gặp khi triển khai
+## 13. Common implementation mistakes
 
-**Bật bindings_retrievable nhưng chỉ lưu password hash.** Hash không thể khôi phục credential để trả lại. Cần thiết kế secret storage trước khi công bố capability.
+**Enabling bindings_retrievable while storing only password hashes.** Hashes cannot recover credentials to return them. Design secret storage before advertising the capability.
 
-**Tra cứu chỉ bằng binding_id.** Một binding có thể bị truy xuất nhầm qua instance khác. Dùng truy vấn theo cả instance ID và binding ID, thêm tenant scope.
+**Looking up only by binding_id.** A binding may be mistakenly retrieved through another instance. Query by both instance ID and binding ID, plus tenant scope.
 
-**Tạo credential mới trong GET.** Platform có thể nhận một password không khớp với credential consumer đang dùng. GET phải trả dữ liệu hiện hành của binding.
+**Creating new credentials inside GET.** The platform could receive a password that does not match the credentials the consumer is using. GET must return the binding's current data.
 
-**Serialize trực tiếp entity database.** Response có thể làm lộ tenant ID, provider resource ID hoặc secret reference. Dùng response DTO và allowlist field.
+**Serializing database entities directly.** The response could leak tenant ID, provider resource ID, or secret references. Use a response DTO and field allowlist.
 
-**Trả credentials của service instance thay vì binding.** Một instance có nhiều consumer; mỗi binding cần credential và quyền riêng. Không dùng một credential quản trị chung cho tất cả ứng dụng.
+**Returning service instance credentials instead of binding credentials.** An instance has multiple consumers; each binding needs its own credentials and permissions. Do not use a single shared admin credential for all applications.
 
-**Không phối hợp GET với unbind.** GET có thể trả secret đã bị thu hồi hoặc sắp thu hồi. Cần state check và xử lý race condition.
+**Not coordinating GET with unbind.** GET could return secrets that have already been revoked or are about to be revoked. Perform state checks and handle race conditions.
 
-**Trả HTTP 200 với credentials rỗng khi không tìm thấy.** Platform có thể hiểu nhầm binding còn hợp lệ. Hãy trả lỗi phù hợp với OSB API.
+**Returning HTTP 200 with empty credentials when not found.** The platform may misinterpret that the binding is still valid. Return an error compliant with the OSB API.
 
-**Ghi credentials vào log để debug.** Log thường có phạm vi truy cập rộng và retention dài. Chỉ log binding ID, correlation ID, kết quả và mã lỗi đã chuẩn hóa.
+**Logging credentials for debugging.** Logs often have broad access scope and long retention. Only log binding ID, correlation ID, outcome, and standardized error codes.
 
-## 14. Quy trình triển khai thực tế
+## 14. Practical implementation workflow
 
-Khi bổ sung khả năng truy xuất binding, có thể triển khai theo trình tự:
+When adding binding retrieval capability, you can implement in this order:
 
-1. Xác định service offering có cần hỗ trợ GET binding hay không.
-2. Chỉ bật **bindings_retrievable** khi broker có thể trả dữ liệu binding hiện hành.
-3. Thiết kế binding record với quan hệ instance, tenant, consumer và secret reference.
-4. Chọn secret manager hoặc cơ chế mã hóa đáp ứng khả năng khôi phục credentials.
-5. Xây dựng repository truy vấn theo instance ID và binding ID.
-6. Xây dựng authorization check trước khi đọc secret.
-7. Implement **getServiceInstanceBinding()** trong **ServiceInstanceBindingService** hoặc ủy quyền cho lookup component.
-8. Tạo response từ allowlist các trường credentials và metadata được phép.
-9. Đồng bộ fetch với trạng thái rotate/unbind và chính sách retention.
-10. Kiểm thử unit, HTTP integration, authorization, secret handling và race condition.
-11. Xác minh platform đích hỗ trợ capability và phiên bản OSB API đang công bố.
+1. Determine whether the service offering needs to support GET binding.
+2. Enable **bindings_retrievable** only when the broker can return current binding data.
+3. Design the binding record with relationships to instance, tenant, consumer, and secret reference.
+4. Choose a secret manager or encryption mechanism that satisfies credential recovery requirements.
+5. Build a repository querying by instance ID and binding ID.
+6. Build authorization checks before reading secrets.
+7. Implement **getServiceInstanceBinding()** in **ServiceInstanceBindingService** or delegate to a lookup component.
+8. Construct the response from an allowlist of permitted credentials and metadata fields.
+9. Synchronize fetch with rotate/unbind state and retention policy.
+10. Test unit behavior, HTTP integration, authorization, secret handling, and race conditions.
+11. Verify that the target platform supports the capability and advertised OSB API version.
 
-## Kết luận
+## Conclusion
 
-**getServiceInstanceBinding()** cho phép platform đọc lại dữ liệu của một binding đã tồn tại qua endpoint **GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}**. Trong Spring Cloud Open Service Broker, triển khai phương thức này qua **ServiceInstanceBindingService**, truy vấn đúng binding theo instance ID và binding ID, kiểm tra quyền, đọc credentials từ kho bí mật và xây dựng response chỉ gồm các trường được phép. Capability **bindings_retrievable** trong catalog phải phản ánh đúng khả năng lưu và khôi phục dữ liệu của broker. Khi GET không tạo side effect, credentials được bảo vệ và trạng thái binding được đồng bộ với rotate/unbind, platform có thể khôi phục thông tin liên kết mà không làm sai lệch quyền truy cập của consumer.
+**getServiceInstanceBinding()** allows the platform to re-read data for an existing binding via the **GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}** endpoint. In Spring Cloud Open Service Broker, implement this method via **ServiceInstanceBindingService**, query the right binding by instance ID and binding ID, check permissions, read credentials from the secret vault, and build a response containing only permitted fields. The **bindings_retrievable** capability in the catalog must accurately reflect the broker's ability to store and recover data. When GET has no side effects, credentials are protected, and binding state is synchronized with rotate/unbind, the platform can recover binding details without distorting consumer access permissions.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — GET service binding, bindings_retrievable và response binding.
-- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — ServiceInstanceBindingService và request/response model.
-- [Spring Cloud Open Service Broker — ServiceInstanceBindingService API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/service/ServiceInstanceBindingService.html) — contract xử lý vòng đời binding.
-- [Spring Cloud Open Service Broker — GetServiceInstanceBindingResponse API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/model/binding/GetServiceInstanceBindingResponse.html) — model response khi truy xuất binding.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — lưu trữ, truy cập, rotation và audit secret.
-
+- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — GET service binding, bindings_retrievable, and binding responses.
+- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — ServiceInstanceBindingService and request/response models.
+- [Spring Cloud Open Service Broker — ServiceInstanceBindingService API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/service/ServiceInstanceBindingService.html) — binding lifecycle handling contract.
+- [Spring Cloud Open Service Broker — GetServiceInstanceBindingResponse API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/model/binding/GetServiceInstanceBindingResponse.html) — response model when retrieving a binding.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — storing, accessing, rotating, and auditing secrets.

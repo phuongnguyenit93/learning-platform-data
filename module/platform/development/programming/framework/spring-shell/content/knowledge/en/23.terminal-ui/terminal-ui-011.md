@@ -1,31 +1,31 @@
-# Đóng giao diện, khôi phục terminal và giải phóng tài nguyên
+# Closing the UI, Restoring the Terminal, and Releasing Resources
 
-Một màn hình Terminal UI có thể chạy đúng khi người dùng hoàn thành tác vụ nhưng vẫn để lại terminal ở trạng thái bất thường nếu luồng kết thúc không được xử lý đầy đủ. Biểu hiện thường gặp là con trỏ biến mất, ký tự nhập không hiển thị, phím Enter không xuống dòng như bình thường hoặc tiến trình vẫn giữ thread sau khi giao diện đã đóng.
+A Terminal UI screen may work fine while the user completes a task, yet still leave the terminal in an abnormal state if the shutdown path is not handled properly. Common symptoms include a missing cursor, typed characters not echoing, Enter not advancing lines normally, or the process keeping threads alive after the UI has closed.
 
-Trong Spring Shell 3.3, cần quản lý riêng vòng lặp giao diện, event loop, subscription, ViewComponentExecutor và đối tượng JLine Terminal. Mỗi thành phần có cách kết thúc khác nhau. TerminalUI điều phối giao diện và vòng lặp sự kiện; Terminal là tài nguyên cấp thấp hơn; Spring ApplicationContext quản lý vòng đời của các bean được cấu hình tự động.
+In Spring Shell 3.3, you must separately manage the UI loop, event loop, subscriptions, ViewComponentExecutor, and the JLine Terminal instance. Each component shuts down differently. TerminalUI coordinates the UI and event loop; Terminal is a lower-level resource; the Spring ApplicationContext manages the lifecycle of auto-configured beans.
 
-Bài học sử dụng Spring Shell 3.3.x và JLine 3. Mục tiêu là kết thúc giao diện có chủ đích, khôi phục thuộc tính terminal khi ứng dụng tự thay đổi chúng và giải phóng tài nguyên đúng theo quyền sở hữu.
+This lesson uses Spring Shell 3.3.x and JLine 3. The goal is to terminate the UI intentionally, restore terminal attributes when the application modifies them, and release resources according to ownership.
 
-## 1. Phân biệt các vòng đời
+## 1. Distinguishing Lifecycles
 
-Không nên xem một lệnh “đóng UI” là thao tác đóng tất cả tài nguyên. Spring Shell có nhiều đối tượng cùng tham gia vào một màn hình:
+Do not treat a "close UI" action as closing every resource. Multiple objects participate in a Spring Shell screen:
 
-| Thành phần | Trách nhiệm | Cách kết thúc |
+| Component | Responsibility | How It Terminates |
 |---|---|---|
-| `TerminalUI` | Điều phối view, event loop, phím và chuột | Gửi thông điệp interrupt để thoát `run()` |
-| `EventLoop` | Nhận và phân phối sự kiện | Kết thúc vòng lặp; dispose các subscription đã đăng ký với `onDestroy(...)` |
-| `ViewComponent` | Chạy một view trong vùng giao diện | Gọi `exit()` hoặc chờ/cancel lần chạy bất đồng bộ |
-| `ViewComponentExecutor` | Chạy view bất đồng bộ | Gọi `close()` khi ứng dụng sở hữu executor |
-| JLine `Terminal` | Quản lý input, output và trạng thái terminal của hệ điều hành | Gọi `close()` khi chủ sở hữu kết thúc terminal |
-| Spring `ApplicationContext` | Quản lý bean và tài nguyên của ứng dụng | Đóng context khi ứng dụng kết thúc |
+| `TerminalUI` | Coordinates views, event loop, keys, and mouse | Dispatch an interrupt message to exit `run()` |
+| `EventLoop` | Receives and dispatches events | Ends the loop; disposes subscriptions registered with `onDestroy(...)` |
+| `ViewComponent` | Runs a view inside a terminal region | Call `exit()` or await/cancel the async run |
+| `ViewComponentExecutor` | Runs a view asynchronously | Call `close()` when the application owns the executor |
+| JLine `Terminal` | Manages OS terminal input, output, and state | Call `close()` when the terminal's owner finishes |
+| Spring `ApplicationContext` | Manages application beans and resources | Closes the context when the application exits |
 
-Các lớp này không thay thế nhau. Ví dụ, dừng `TerminalUI.run()` không có nghĩa là terminal đã được đóng. Ngược lại, đóng terminal khi event loop vẫn đang đọc input có thể làm giao diện lỗi hoặc khiến shell chính không thể tiếp tục sử dụng terminal.
+These classes do not substitute for one another. For instance, stopping `TerminalUI.run()` does not mean the terminal is closed. Conversely, closing the terminal while the event loop is still reading input can crash the UI or prevent the main shell from continuing to use the terminal.
 
-Hãy xác định ai tạo và sở hữu mỗi đối tượng trước khi quyết định nơi gọi `close()`.
+Identify who created and owns each object before deciding where to call `close()`.
 
-## 2. TerminalUI chạy theo kiểu blocking
+## 2. TerminalUI Runs Blocking
 
-`TerminalUI` là thành phần điều phối terminal, event loop, key/mouse event và cây view. Có thể tạo nó bằng `TerminalUIBuilder`:
+`TerminalUI` coordinates the terminal, event loop, key/mouse events, and view tree. You can create it with `TerminalUIBuilder`:
 
 ```java
 TerminalUI ui = terminalUIBuilder.build();
@@ -38,15 +38,15 @@ ui.setRoot(root, true);
 ui.run();
 ```
 
-`ui.run()` là thao tác blocking. Phương thức chỉ trả về khi vòng lặp giao diện kết thúc. Vì vậy, command gọi `run()` sẽ giữ luồng hiện tại cho tới khi có tín hiệu kết thúc phù hợp.
+`ui.run()` is a blocking operation. It returns only after the UI loop ends. Therefore, the command calling `run()` holds the current thread until an appropriate termination signal arrives.
 
-Trong API Spring Shell 3.3, `TerminalUI` không triển khai `AutoCloseable` và không có phương thức `close()`. Không gọi `ui.close()` hoặc tự giả định rằng đóng đối tượng `TerminalUI` sẽ giải phóng terminal. Hãy kết thúc event loop theo cơ chế sự kiện, sau đó xử lý các tài nguyên mà ứng dụng sở hữu.
+In the Spring Shell 3.3 API, `TerminalUI` does not implement `AutoCloseable` and has no `close()` method. Do not call `ui.close()` or assume closing a `TerminalUI` object releases the terminal. Terminate the event loop via the event mechanism, then handle resources owned by the application.
 
-## 3. Yêu cầu TerminalUI thoát bằng interrupt message
+## 3. Requesting TerminalUI Exit with an Interrupt Message
 
-`EventLoop` nhận các message thông qua `dispatch(...)`. Spring Shell cung cấp `ShellMessageBuilder.ofInterrupt()` để tạo message yêu cầu vòng lặp giao diện dừng.
+`EventLoop` receives messages via `dispatch(...)`. Spring Shell provides `ShellMessageBuilder.ofInterrupt()` to create a message asking the UI loop to stop.
 
-Ví dụ, đăng ký Ctrl+Q làm phím thoát:
+For example, binding Ctrl+Q as the exit key:
 
 ```java
 import org.springframework.shell.component.message.ShellMessageBuilder;
@@ -99,22 +99,22 @@ public class DashboardCommand {
 }
 ```
 
-Khi người dùng nhấn Ctrl+Q:
+When the user presses Ctrl+Q:
 
-1. `keyEvents()` phát ra `KeyEvent`.
-2. Bộ lọc nhận tổ hợp Ctrl+Q.
-3. Callback gửi `ofInterrupt()` vào event loop.
-4. `ui.run()` kết thúc khi vòng lặp thoát.
+1. `keyEvents()` emits a `KeyEvent`.
+2. The filter matches the Ctrl+Q combination.
+3. The callback dispatches `ofInterrupt()` into the event loop.
+4. `ui.run()` returns when the loop exits.
 
-`eventLoop.onDestroy(quitOnCtrlQ)` đăng ký subscription để event loop tự dispose khi nó kết thúc. `finally` vẫn dispose subscription nếu `run()` thoát do exception hoặc một đường điều khiển khác. Gọi `dispose()` lần nữa là an toàn với `Disposable`.
+`eventLoop.onDestroy(quitOnCtrlQ)` registers the subscription so the event loop disposes it automatically when ending. `finally` also disposes the subscription in case `run()` exits via an exception or another control path. Calling `dispose()` more than once is safe on a `Disposable`.
 
-Không dùng `Thread.stop()` để kết thúc UI. Cắt ngang thread có thể bỏ qua phần khôi phục terminal, làm hỏng trạng thái dùng chung hoặc để lại tài nguyên chưa được giải phóng.
+Never use `Thread.stop()` to terminate the UI. Abruptly killing a thread can bypass terminal restoration, corrupt shared state, or leave resources unreleased.
 
-## 4. Gắn subscription và tác vụ nền với event loop
+## 4. Tying Subscriptions and Background Tasks to the Event Loop
 
-Một view có thể đăng ký nhiều nguồn sự kiện: phím, chuột, resize, timer hoặc luồng dữ liệu từ service. Nếu subscription tiếp tục sống sau khi view đóng, callback vẫn có thể cập nhật giao diện đã kết thúc hoặc giữ tham chiếu tới object không còn cần thiết.
+A view may subscribe to many event sources: keys, mouse, resize, timers, or data streams from services. If a subscription stays alive after the view closes, callbacks can still mutate a closed UI or retain references to objects no longer needed.
 
-`EventLoop.onDestroy(Disposable)` cho phép gắn một Reactor `Disposable` vào vòng đời event loop:
+`EventLoop.onDestroy(Disposable)` attaches a Reactor `Disposable` to the event loop's lifecycle:
 
 ```java
 Disposable updates = inventoryService.watchChanges()
@@ -122,15 +122,15 @@ Disposable updates = inventoryService.watchChanges()
         update -> eventLoop.dispatch(
             ShellMessageBuilder.ofRedraw()
         ),
-        error -> log.warn("Không thể nhận cập nhật inventory", error)
+        error -> log.warn("Unable to receive inventory updates", error)
     );
 
 eventLoop.onDestroy(updates);
 ```
 
-Khi event loop kết thúc, subscription được dispose. Nếu một tác vụ có nhiều subscription, có thể gom chúng vào `Disposables.composite()` rồi đăng ký composite với `onDestroy(...)`.
+When the event loop ends, the subscription is disposed. If a task has multiple subscriptions, group them into a `Disposables.composite()` and register the composite with `onDestroy(...)`.
 
-Ví dụ:
+Example:
 
 ```java
 import reactor.core.Disposable;
@@ -146,20 +146,20 @@ subscriptions.add(inventoryService.watchChanges()
 eventLoop.onDestroy(subscriptions);
 ```
 
-Chỉ đăng ký những tác vụ thật sự thuộc về vòng đời của view. Tác vụ nền cần tiếp tục chạy sau khi người dùng đóng màn hình phải được quản lý bởi một service hoặc lifecycle khác, không gắn nhầm vào event loop.
+Only register tasks that genuinely belong to the view's lifecycle. Background tasks that must continue running after the user closes the screen must be managed by a separate service or lifecycle, not mistakenly bound to the event loop.
 
-## 5. Khôi phục thuộc tính terminal sau khi thay đổi
+## 5. Restoring Terminal Attributes After Modification
 
-Terminal có các thuộc tính điều khiển cách hệ điều hành xử lý input, chẳng hạn:
+A terminal has attributes controlling how the operating system processes input, such as:
 
-- `ECHO`: có hiển thị ký tự người dùng nhập hay không.
-- `ICANON`: xử lý input theo dòng hay theo từng ký tự.
-- `ISIG`: có chuyển các ký tự điều khiển như Ctrl+C thành signal hay không.
-- `VMIN` và `VTIME`: điều kiện trả dữ liệu khi đọc ở chế độ non-canonical.
+- `ECHO`: whether typed characters are echoed back.
+- `ICANON`: whether input is processed line-by-line or character-by-character.
+- `ISIG`: whether control characters like Ctrl+C are converted into signals.
+- `VMIN` and `VTIME`: read return conditions in non-canonical mode.
 
-Nếu ứng dụng tự chuyển terminal sang raw mode hoặc thay đổi thuộc tính input, cần lưu trạng thái ban đầu và khôi phục trong `finally`.
+If the application switches the terminal into raw mode or alters input attributes itself, save the initial state and restore it in `finally`.
 
-JLine cung cấp `enterRawMode()`. Phương thức trả về `Attributes` ban đầu để ứng dụng khôi phục sau đó:
+JLine provides `enterRawMode()`. It returns the original `Attributes` so the application can restore them later:
 
 ```java
 import org.jline.terminal.Attributes;
@@ -169,11 +169,11 @@ public void runRawOperation(Terminal terminal) throws Exception {
     Attributes originalAttributes = terminal.enterRawMode();
 
     try {
-        terminal.writer().println("Đang ở raw mode. Nhấn một phím để tiếp tục.");
+        terminal.writer().println("In raw mode. Press any key to continue.");
         terminal.writer().flush();
 
         int key = terminal.reader().read();
-        terminal.writer().printf("Mã phím: %d%n", key);
+        terminal.writer().printf("Key code: %d%n", key);
         terminal.writer().flush();
     }
     finally {
@@ -183,15 +183,15 @@ public void runRawOperation(Terminal terminal) throws Exception {
 }
 ```
 
-Khôi phục trong `finally` để vẫn thực hiện khi thao tác đọc input hoặc xử lý nghiệp vụ ném exception.
+Restore in `finally` so restoration still runs if reading input or business logic throws an exception.
 
-Không tự chuyển terminal sang raw mode nếu JLine hoặc thành phần Spring Shell đang sử dụng terminal đã quản lý chế độ input đó. Chỉ thay đổi thuộc tính khi ứng dụng thực sự cần quyền điều khiển thấp hơn và hiểu tác động của từng flag.
+Do not switch the terminal into raw mode manually if JLine or the Spring Shell component using the terminal already manages that input mode. Modify attributes only when the application truly needs lower-level control and understands the effect of each flag.
 
-## 6. Không đóng terminal dùng chung của Spring Shell
+## 6. Do Not Close Spring Shell's Shared Terminal
 
-Trong ứng dụng Spring Shell 3.3 có auto-configuration JLine, bean `org.jline.terminal.Terminal` được tạo bởi `JLineShellAutoConfiguration`. Bean này khai báo `destroyMethod="close"`, nên Spring sẽ gọi `close()` khi ApplicationContext được đóng.
+In a Spring Shell 3.3 application with JLine auto-configuration, the `org.jline.terminal.Terminal` bean is created by `JLineShellAutoConfiguration`. This bean declares `destroyMethod="close"`, so Spring invokes `close()` when the ApplicationContext closes.
 
-Ví dụ command nhận terminal qua constructor:
+Example command receiving the terminal via constructor:
 
 ```java
 import org.jline.terminal.Terminal;
@@ -207,29 +207,29 @@ public class TerminalStatus {
     }
 
     public void printStatus() {
-        terminal.writer().println("Terminal đang hoạt động.");
+        terminal.writer().println("Terminal is active.");
         terminal.writer().flush();
     }
 }
 ```
 
-Command chỉ đang mượn terminal dùng chung. Khi màn hình riêng kết thúc nhưng shell vẫn tiếp tục hoạt động, không gọi `terminal.close()` trong `finally`. Nếu đóng terminal ở đây, prompt, command tiếp theo và các thành phần khác của shell có thể không còn input/output hợp lệ.
+The command is merely borrowing the shared terminal. When a dedicated screen ends while the shell continues running, do not call `terminal.close()` in `finally`. Closing the terminal here can leave the prompt, subsequent commands, and other shell components without valid I/O.
 
-Trong trường hợp này, trách nhiệm được chia như sau:
+In this setup, responsibilities are divided as follows:
 
-- Command kết thúc vòng lặp `TerminalUI`.
-- Các subscription của view được dispose.
-- Các thuộc tính terminal do command tự thay đổi được khôi phục.
-- Spring tiếp tục giữ terminal để shell dùng cho command tiếp theo.
-- Khi ứng dụng đóng ApplicationContext, Spring gọi `Terminal.close()` theo cấu hình bean.
+- The command terminates the `TerminalUI` loop.
+- View subscriptions are disposed.
+- Terminal attributes modified by the command are restored.
+- Spring keeps the terminal open for the shell to use on subsequent commands.
+- When the application closes the ApplicationContext, Spring invokes `Terminal.close()` per the bean configuration.
 
-Đóng một view không đồng nghĩa đóng shell.
+Closing a view does not mean closing the shell.
 
-## 7. Đóng terminal do ứng dụng tự tạo
+## 7. Closing an Application-Created Terminal
 
-Nếu ứng dụng tự tạo terminal bằng `TerminalBuilder`, ứng dụng sở hữu tài nguyên đó và phải đóng nó khi hoàn tất.
+If the application creates its own terminal via `TerminalBuilder`, the application owns that resource and must close it when finished.
 
-Có thể dùng try-with-resources:
+You can use try-with-resources:
 
 ```java
 import org.jline.terminal.Terminal;
@@ -247,20 +247,20 @@ public void runStandaloneUi() throws Exception {
         ui.configure(root);
         ui.setRoot(root, true);
 
-        // Gắn handler gửi ShellMessageBuilder.ofInterrupt()
-        // vào EventLoop trước khi chạy UI.
+        // Attach handler sending ShellMessageBuilder.ofInterrupt()
+        // to EventLoop before running the UI.
         ui.run();
     }
 }
 ```
 
-Khi khối `try` kết thúc, `Terminal.close()` được gọi kể cả khi `ui.run()` ném exception. Terminal cần được đóng sau khi vòng lặp giao diện đã kết thúc, vì UI còn sử dụng terminal để đọc input và ghi output.
+When the `try` block exits, `Terminal.close()` is invoked even if `ui.run()` throws an exception. The terminal must be closed only after the UI loop has finished, since the UI uses it to read input and write output.
 
-Không tạo một system terminal mới trong mỗi lần mở màn hình nếu ứng dụng đã có terminal dùng chung từ Spring. JLine làm việc với terminal của tiến trình; nhiều đối tượng cùng điều khiển một terminal có thể xung đột về input, cursor và trạng thái.
+Do not create a new system terminal every time a screen opens if the application already has a shared terminal from Spring. JLine interacts with the process terminal; multiple instances driving the same terminal can conflict over input, cursor, and state.
 
-## 8. Dùng ViewComponent cho giao diện không toàn màn hình
+## 8. Using ViewComponent for Non-Fullscreen UIs
 
-`ViewComponent` chạy một view trong chế độ không chiếm toàn bộ màn hình. Có thể xây dựng nó qua `ViewComponentBuilder` được Spring Shell auto-configure:
+`ViewComponent` runs a view in non-fullscreen mode. You can construct it via the auto-configured `ViewComponentBuilder`:
 
 ```java
 import org.springframework.shell.component.ViewComponent;
@@ -279,7 +279,7 @@ public class StatusPanel {
 
     public void show() {
         BoxView view = new BoxView();
-        view.setTitle("Trạng thái");
+        view.setTitle("Status");
 
         ViewComponent component = viewComponentBuilder.build(view);
         component.runBlocking();
@@ -287,32 +287,32 @@ public class StatusPanel {
 }
 ```
 
-`runBlocking()` chạy vòng lặp của component trên luồng hiện tại. Khi muốn kết thúc component, gọi `component.exit()` từ hành động của view hoặc logic điều khiển phù hợp. Phương thức này yêu cầu vòng lặp component thoát; nó không đóng terminal dùng chung.
+`runBlocking()` runs the component loop on the current thread. To finish the component, call `component.exit()` from a view action or appropriate control logic. This method asks the component loop to exit; it does not close the shared terminal.
 
-Với cách chạy bất đồng bộ:
+For asynchronous execution:
 
 ```java
 ViewComponent component = viewComponentBuilder.build(view);
 ViewComponent.ViewComponentRun run = component.runAsync();
 
-// Có thể tiếp tục công việc khác trong lúc view đang hiển thị.
+// You can continue other work while the view is displayed.
 
 run.await();
 ```
 
-`ViewComponentRun` cung cấp:
+`ViewComponentRun` provides:
 
-- `await()`: chờ component kết thúc.
-- `cancel()`: hủy lần chạy bất đồng bộ.
-- `isDone()`: kiểm tra lần chạy đã hoàn tất hay chưa.
+- `await()`: waits for the component to finish.
+- `cancel()`: cancels the asynchronous run.
+- `isDone()`: checks whether the run has completed.
 
-Ưu tiên `component.exit()` cho đường thoát bình thường do người dùng chọn. Dùng `cancel()` khi cần hủy một lần chạy bất đồng bộ. Hãy chờ hoặc xác nhận trạng thái kết thúc trước khi đóng executor hay tài nguyên mà view đang sử dụng.
+Prefer `component.exit()` for normal user-initiated exit paths. Use `cancel()` when an asynchronous run must be aborted. Always await or confirm completion before closing executors or resources used by the view.
 
-## 9. Giải phóng ViewComponentExecutor
+## 9. Releasing ViewComponentExecutor
 
-`ViewComponentExecutor` chạy view trên một thread để command không phải block trong lúc component hoạt động. Class này triển khai `AutoCloseable` và có `close()` để giải phóng executor.
+`ViewComponentExecutor` runs a view on a thread so the command does not block while the component is active. This class implements `AutoCloseable` and provides `close()` to release the executor.
 
-Nếu ứng dụng tự tạo executor, hãy đóng nó:
+If the application creates the executor itself, close it:
 
 ```java
 import org.jline.terminal.Terminal;
@@ -345,21 +345,21 @@ public void runOwnedComponent(
 }
 ```
 
-Ví dụ này chỉ áp dụng khi executor được tạo và sở hữu trong cùng phạm vi. Khi dùng `ViewComponentBuilder` được inject từ Spring, builder sử dụng `ViewComponentExecutor` do `TerminalUIAutoConfiguration` cung cấp. Hãy để ApplicationContext quản lý bean đó; không tự đóng executor dùng chung sau mỗi command.
+This example applies only when the executor is created and owned within the same scope. When using a Spring-injected `ViewComponentBuilder`, the builder uses the `ViewComponentExecutor` provided by `TerminalUIAutoConfiguration`. Let the ApplicationContext manage that bean; do not close the shared executor after every command.
 
-`ViewComponentExecutor.stop()` có thể dừng component đã được executor khởi chạy. `close()` đóng executor và nên được gọi sau khi các lần chạy đã hoàn tất hoặc đã được hủy.
+`ViewComponentExecutor.stop()` stops a component launched by the executor. `close()` shuts down the executor and should be called after runs have completed or been cancelled.
 
-## 10. Khôi phục màn hình và output sau khi UI kết thúc
+## 10. Restoring Screen and Output After the UI Ends
 
-Sau khi UI toàn màn hình dừng, shell thường cần tiếp tục hiển thị prompt. Một số nguyên tắc giúp chuyển lại giao diện gọn gàng:
+After a full-screen UI stops, the shell typically needs to resume displaying its prompt. A few practices keep the transition clean:
 
-- Kết thúc event loop trước khi command ghi thông báo cuối.
-- Khôi phục các thuộc tính terminal mà ứng dụng đã tự thay đổi.
-- Ghi newline nếu giao diện vừa kết thúc ở giữa dòng.
-- Flush writer để output cuối được đẩy ra terminal.
-- Không xóa màn hình hoặc phát chuỗi điều khiển tùy tiện nếu shell chính sắp hiển thị prompt.
+- Terminate the event loop before the command prints its final message.
+- Restore any terminal attributes modified by the application.
+- Write a newline if the UI ended mid-line.
+- Flush the writer so final output reaches the terminal.
+- Do not clear the screen or emit arbitrary control sequences if the main shell is about to show its prompt.
 
-Ví dụ phần kết thúc command:
+Example command cleanup:
 
 ```java
 Attributes originalAttributes = terminal.getAttributes();
@@ -370,7 +370,7 @@ try {
 finally {
     quitSubscription.dispose();
 
-    // Chỉ khôi phục trạng thái mà command này đã thay đổi.
+    // Only restore state that this command modified.
     terminal.setAttributes(originalAttributes);
 
     terminal.writer().println();
@@ -378,129 +378,128 @@ finally {
 }
 ```
 
-Không dùng đoạn khôi phục `setAttributes(...)` nếu command chưa từng thay đổi thuộc tính terminal hoặc nếu một thành phần khác đang sở hữu thay đổi đó. Chỉ khôi phục trạng thái do chính phạm vi code của bạn tạo ra.
+Do not call `setAttributes(...)` to restore state if the command never altered terminal attributes or if another component owns that change. Only restore state introduced within your own scope.
 
-Nếu view sử dụng màu, cursor hoặc chế độ hiển thị đặc biệt, hãy kiểm tra kết quả trên terminal emulator mục tiêu. Không phải terminal nào cũng hỗ trợ cùng bộ capability; cung cấp cách hiển thị dự phòng khi cần.
+If a view uses colors, cursor changes, or special display modes, verify the outcome on the target terminal emulator. Not all terminals support the same capabilities; provide fallback rendering when needed.
 
-## 11. Đóng giao diện khi có exception hoặc signal
+## 11. Closing the UI on Exceptions or Signals
 
-Luồng thoát bình thường không phải đường duy nhất. `ui.run()` có thể kết thúc do lỗi khi xử lý view, lỗi đọc terminal hoặc tín hiệu ngắt.
+Normal exit is not the only path. `ui.run()` can end due to errors during view handling, terminal read errors, or interrupt signals.
 
-Hãy giữ các thao tác dọn dẹp trong `finally`:
+Keep cleanup operations inside `finally`:
 
-- Dispose subscription và timer của view.
-- Khôi phục thuộc tính terminal đã thay đổi.
-- Dừng component đang chạy bất đồng bộ.
-- Ghi output cuối và flush nếu terminal vẫn sử dụng được.
-- Để Spring đóng bean terminal khi ApplicationContext kết thúc.
+- Dispose view subscriptions and timers.
+- Restore modified terminal attributes.
+- Stop asynchronously running components.
+- Write final output and flush if the terminal is still usable.
+- Let Spring close the terminal bean when the ApplicationContext ends.
 
-Không nuốt exception chỉ để tránh lỗi hiển thị. Nếu cần thông báo, hãy log exception ở tầng phù hợp rồi để cơ chế xử lý lỗi của command tiếp tục hoạt động.
+Do not swallow exceptions just to hide display errors. If reporting is needed, log the exception at the appropriate layer and let the command's error-handling flow continue.
 
-Với Ctrl+C hoặc signal hệ điều hành, cần xác định rõ ứng dụng muốn hủy view, kết thúc shell hay dừng toàn bộ tiến trình. Không nên tự thay handler của JLine thành bỏ qua signal. Nếu đăng ký handler riêng, hãy giữ và khôi phục handler trước đó theo API JLine mà ứng dụng đang dùng.
+For Ctrl+C or OS signals, clarify whether the application wants to cancel the view, exit the shell, or terminate the whole process. Avoid replacing JLine's signal handler simply to ignore signals. If registering a custom handler, retain and restore the previous handler using the JLine API your application uses.
 
-## 12. Phân biệt đóng view và đóng ApplicationContext
+## 12. Distinguishing Closing a View from Closing ApplicationContext
 
-Spring Shell quản lý tài nguyên theo vòng đời ApplicationContext. Lệnh `quit` hoặc `exit` mặc định yêu cầu shell kết thúc và đóng Spring application context. Khi context đóng, Spring thực hiện các callback destroy của bean, trong đó có JLine `Terminal` được cấu hình với `destroyMethod="close"`.
+Spring Shell manages resources according to the ApplicationContext lifecycle. The built-in `quit` or `exit` command requests the shell to exit and closes the Spring application context. When the context closes, Spring runs bean destroy callbacks, including JLine `Terminal` configured with `destroyMethod="close"`.
 
-Nếu chỉ muốn đóng một dashboard rồi quay về prompt, đừng đóng context. Hãy kết thúc `TerminalUI` hoặc `ViewComponent`, dispose subscription và trả quyền điều khiển về command handler.
+If you only want to close a dashboard and return to the prompt, do not close the context. Terminate `TerminalUI` or `ViewComponent`, dispose subscriptions, and return control to the command handler.
 
-Nếu ứng dụng cần kết thúc hoàn toàn:
+If the application needs to exit completely:
 
-1. Yêu cầu UI loop dừng.
-2. Chờ component bất đồng bộ kết thúc hoặc hủy nó.
-3. Dispose subscription và tác vụ gắn với view.
-4. Trả quyền điều khiển về shell.
-5. Để cơ chế quit/exit đóng ApplicationContext.
-6. Spring đóng các bean có lifecycle cleanup, bao gồm terminal dùng chung.
+1. Request the UI loop to stop.
+2. Wait for or cancel asynchronous components.
+3. Dispose subscriptions and view-bound tasks.
+4. Return control to the shell.
+5. Let the standard quit/exit mechanism close the ApplicationContext.
+6. Spring closes beans with lifecycle cleanup, including the shared terminal.
 
-Không gọi `System.exit()` để thay thế quy trình này. `System.exit()` có thể kết thúc JVM trước khi Spring và các tài nguyên khác hoàn tất cleanup.
+Do not call `System.exit()` as a substitute for this flow. `System.exit()` can terminate the JVM before Spring and other resources finish cleaning up.
 
-## 13. Kiểm thử vòng đời và khôi phục terminal
+## 13. Testing Lifecycle and Terminal Restoration
 
-Một bài kiểm thử chỉ xác nhận nội dung UI xuất hiện là chưa đủ. Cần kiểm tra cả đường thoát và trạng thái sau khi đóng.
+A test that only verifies UI content renders is not enough. You must also test exit paths and post-close state.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| Người dùng nhấn Ctrl+Q | `TerminalUI.run()` kết thúc |
-| View phát sinh exception | Subscription được dispose và thuộc tính terminal được khôi phục |
-| Component chạy blocking | `exit()` kết thúc vòng lặp |
-| Component chạy async | `await()` hoàn tất hoặc `cancel()` được gọi |
-| View có subscription nền | Subscription được dispose khi event loop kết thúc |
-| Command kết thúc nhưng shell còn chạy | Terminal dùng chung vẫn hoạt động |
-| ApplicationContext đóng | JLine terminal bean được đóng |
-| Terminal do ứng dụng tạo | `close()` được gọi khi khối sở hữu kết thúc |
+| User presses Ctrl+Q | `TerminalUI.run()` terminates |
+| View throws an exception | Subscriptions are disposed and terminal attributes are restored |
+| Blocking component | `exit()` ends the loop |
+| Async component | `await()` completes or `cancel()` is invoked |
+| View with background subscription | Subscription is disposed when the event loop finishes |
+| Command finishes while shell continues | Shared terminal remains operational |
+| ApplicationContext closes | JLine terminal bean is closed |
+| Application-created terminal | `close()` is called when the owning block finishes |
 
-Với kiểm thử thuộc tính terminal, lưu lại trạng thái trước khi thay đổi:
+To test terminal attributes, save state before modifying:
 
 ```java
 Attributes before = terminal.getAttributes();
 
 try {
-    // Chạy thao tác hoặc UI cần thay đổi terminal.
+    // Run operation or UI that modifies terminal.
 }
 finally {
     terminal.setAttributes(before);
 }
 
 Attributes after = terminal.getAttributes();
-// So sánh các flag quan trọng giữa before và after.
+// Compare important flags between before and after.
 ```
 
-Với kiểm thử tương tác thực tế, dùng pseudo-terminal (PTY) để gửi Ctrl+Q, Ctrl+C và kiểm tra prompt sau khi giao diện thoát. Terminal giả lập dựa trên stream có thể kiểm tra logic event loop và output, nhưng không chứng minh terminal hệ điều hành đã khôi phục đúng thuộc tính.
+For realistic interactive tests, use a pseudo-terminal (PTY) to send Ctrl+Q or Ctrl+C and inspect the prompt after the UI exits. Stream-based mock terminals can verify event-loop logic and output, but they do not prove the OS terminal properly restored its attributes.
 
-Cũng nên kiểm thử đường exception: cho view hoặc callback ném lỗi có kiểm soát rồi xác minh `finally` vẫn dispose subscription và khôi phục trạng thái.
+Also test the exception path: have a view or callback throw a controlled error and verify `finally` still disposes subscriptions and restores state.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-**Gọi `ui.close()` sau `ui.run()`.** `TerminalUI` của Spring Shell 3.3 không có API `close()`. Kết thúc loop bằng interrupt message và dọn dẹp các tài nguyên liên quan.
+**Calling `ui.close()` after `ui.run()`.** Spring Shell 3.3 `TerminalUI` has no `close()` API. Terminate the loop via an interrupt message and clean up associated resources.
 
-**Đóng terminal trong mỗi command.** Terminal do Spring quản lý được shell dùng chung. Đóng nó khi command riêng kết thúc sẽ làm hỏng các command tiếp theo.
+**Closing the terminal inside every command.** The Spring-managed terminal is shared by the shell. Closing it when a single command finishes breaks subsequent commands.
 
-**Không dispose subscription.** Reactive stream có thể giữ thread, callback và tham chiếu tới view cũ. Dùng `EventLoop.onDestroy(...)` hoặc `finally`.
+**Forgetting to dispose subscriptions.** Reactive streams can retain threads, callbacks, and references to stale views. Use `EventLoop.onDestroy(...)` or `finally`.
 
-**Chỉ dọn dẹp khi người dùng thoát bình thường.** Exception có thể bỏ qua đoạn code phía sau `run()`. Đặt cleanup trong `finally`.
+**Cleaning up only on normal user exit.** Exceptions can skip code after `run()`. Place cleanup inside `finally`.
 
-**Thay đổi raw mode mà không khôi phục.** `ECHO` hoặc `ICANON` có thể giữ trạng thái sai sau khi view đóng. Lưu `Attributes` ban đầu và gọi `setAttributes(...)` trong `finally`.
+**Switching to raw mode without restoring.** `ECHO` or `ICANON` may remain in the wrong state after the view closes. Save the initial `Attributes` and call `setAttributes(...)` in `finally`.
 
-**Đóng ViewComponentExecutor quá sớm.** Executor có thể còn task đang chạy. Hãy kết thúc hoặc cancel component rồi mới đóng executor.
+**Closing ViewComponentExecutor too early.** The executor may still have running tasks. Finish or cancel the component before closing the executor.
 
-**Dùng `cancel()` cho mọi đường thoát.** `cancel()` là hủy lần chạy async. Với lựa chọn thoát bình thường, dùng `ViewComponent.exit()` để yêu cầu vòng lặp kết thúc.
+**Using `cancel()` for every exit path.** `cancel()` aborts an async run. For normal user-initiated exits, use `ViewComponent.exit()` to ask the loop to finish.
 
-**Gọi `System.exit()` từ view.** JVM có thể dừng trước khi Spring đóng context và tài nguyên. Hãy kết thúc UI, quay lại shell rồi dùng luồng quit/exit chuẩn.
+**Calling `System.exit()` from a view.** The JVM may exit before Spring closes the context and resources. Exit the UI, return to the shell, and use the standard quit/exit flow.
 
-**Tạo nhiều system terminal.** Các terminal cùng điều khiển một phiên terminal của JVM có thể xung đột. Ưu tiên bean terminal dùng chung do Spring Shell cung cấp.
+**Creating multiple system terminals.** Multiple terminals driving the same JVM terminal session can conflict. Prefer the shared terminal bean provided by Spring Shell.
 
-**Bỏ qua terminal không hỗ trợ capability.** Màu, cursor và chế độ màn hình có thể khác nhau giữa terminal emulator. Kiểm tra capability và có fallback.
+**Ignoring unsupported terminal capabilities.** Colors, cursors, and screen modes vary across terminal emulators. Check capabilities and provide fallbacks.
 
-## 15. Checklist trước khi phát hành Terminal UI
+## 15. Terminal UI Pre-Release Checklist
 
-- [ ] Xác định rõ terminal được Spring quản lý hay do ứng dụng tự tạo.
-- [ ] Tạo UI từ `TerminalUIBuilder` hoặc `ViewComponentBuilder` phù hợp.
-- [ ] Có phím hoặc hành động yêu cầu kết thúc vòng lặp.
-- [ ] Dùng `ShellMessageBuilder.ofInterrupt()` để thoát `TerminalUI.run()`.
-- [ ] Gắn subscription vào `EventLoop.onDestroy(...)`.
-- [ ] Dispose subscription trong `finally` để bao phủ cả exception.
-- [ ] Gọi `ViewComponent.exit()` cho đường thoát bình thường.
-- [ ] Với async component, chờ hoặc cancel lần chạy trước khi giải phóng executor.
-- [ ] Lưu và khôi phục `Attributes` nếu code tự thay đổi terminal mode.
-- [ ] Không đóng terminal dùng chung từ command riêng.
-- [ ] Đóng terminal do ứng dụng tạo bằng try-with-resources.
-- [ ] Để Spring đóng bean terminal khi ApplicationContext kết thúc.
-- [ ] Flush output sau thông báo cuối và khôi phục prompt.
-- [ ] Kiểm thử đường thoát bình thường, exception và signal.
-- [ ] Kiểm thử trên PTY hoặc terminal emulator của hệ điều hành mục tiêu.
+- [ ] Clearly identify whether the terminal is managed by Spring or created by the application.
+- [ ] Build the UI from `TerminalUIBuilder` or `ViewComponentBuilder` as appropriate.
+- [ ] Provide a key or action to request loop termination.
+- [ ] Use `ShellMessageBuilder.ofInterrupt()` to exit `TerminalUI.run()`.
+- [ ] Register subscriptions with `EventLoop.onDestroy(...)`.
+- [ ] Dispose subscriptions in `finally` to cover exception paths.
+- [ ] Call `ViewComponent.exit()` for normal exit paths.
+- [ ] For async components, await or cancel the run before releasing the executor.
+- [ ] Save and restore `Attributes` if code modifies terminal mode directly.
+- [ ] Never close the shared terminal from an individual command.
+- [ ] Close application-created terminals via try-with-resources.
+- [ ] Let Spring close the terminal bean when the ApplicationContext closes.
+- [ ] Flush output after final messages and restore the prompt.
+- [ ] Test normal exit, exception, and signal paths.
+- [ ] Test on a PTY or the target OS terminal emulator.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Spring Shell 3.3 API — TerminalUI](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUI.html): `run()`, `getEventLoop()`, `configure(...)` và `setRoot(...)`.
-- [Spring Shell 3.3 API — TerminalUIBuilder](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUIBuilder.html): tạo và cấu hình `TerminalUI`.
-- [Spring Shell 3.3 API — EventLoop](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/event/EventLoop.html): event stream và `onDestroy(Disposable)`.
-- [Spring Shell 3.3 API — ShellMessageBuilder](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/message/ShellMessageBuilder.html): tạo interrupt message bằng `ofInterrupt()`.
-- [Spring Shell 3.3 API — JLineShellAutoConfiguration](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/JLineShellAutoConfiguration.html): bean `Terminal` với `destroyMethod="close"`.
-- [Spring Shell 3.3 API — TerminalUIAutoConfiguration](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/TerminalUIAutoConfiguration.html): các bean builder và executor cho Terminal UI.
-- [Spring Shell 3.3 API — ViewComponent](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/ViewComponent.html), [ViewComponentExecutor](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/ViewComponentExecutor.html) và [ViewComponentRun](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/ViewComponent.ViewComponentRun.html): kết thúc view và quản lý lần chạy bất đồng bộ.
-- [JLine 3 — Terminal](https://jline.org/versions/3.x/docs/terminal/): tạo và quản lý terminal, tín hiệu, capability và vòng đời tài nguyên.
-- [JLine 3 — Terminal Attributes](https://jline.org/versions/3.x/docs/advanced/terminal-attributes/): lưu, thay đổi và khôi phục thuộc tính terminal.
+- [Spring Shell 3.3 API — TerminalUI](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUI.html): `run()`, `getEventLoop()`, `configure(...)`, and `setRoot(...)`.
+- [Spring Shell 3.3 API — TerminalUIBuilder](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUIBuilder.html): creating and configuring `TerminalUI`.
+- [Spring Shell 3.3 API — EventLoop](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/event/EventLoop.html): event streams and `onDestroy(Disposable)`.
+- [Spring Shell 3.3 API — ShellMessageBuilder](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/message/ShellMessageBuilder.html): creating interrupt messages via `ofInterrupt()`.
+- [Spring Shell 3.3 API — JLineShellAutoConfiguration](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/JLineShellAutoConfiguration.html): `Terminal` bean with `destroyMethod="close"`.
+- [Spring Shell 3.3 API — TerminalUIAutoConfiguration](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/TerminalUIAutoConfiguration.html): builder and executor beans for Terminal UI.
+- [Spring Shell 3.3 API — ViewComponent](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/ViewComponent.html), [ViewComponentExecutor](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/ViewComponentExecutor.html), and [ViewComponentRun](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/ViewComponent.ViewComponentRun.html): terminating views and managing async runs.
+- [JLine 3 — Terminal](https://jline.org/versions/3.x/docs/terminal/): creating and managing terminals, signals, capabilities, and resource lifecycles.
+- [JLine 3 — Terminal Attributes](https://jline.org/versions/3.x/docs/advanced/terminal-attributes/): saving, modifying, and restoring terminal attributes.
 
-Một giao diện chỉ được xem là kết thúc đúng khi vòng lặp đã dừng, các subscription và tác vụ riêng của view đã được giải phóng, trạng thái terminal do ứng dụng thay đổi đã được khôi phục và tài nguyên được đóng bởi đúng chủ sở hữu. Giữ terminal dùng chung cho tới khi Spring Shell kết thúc ApplicationContext để người dùng có thể quay lại prompt và tiếp tục làm việc.
-
+A UI is only cleanly closed when its loop has stopped, view-specific subscriptions and tasks have been released, terminal state modified by the application has been restored, and resources have been closed by their rightful owners. Keep the shared terminal open until Spring Shell closes the ApplicationContext so users can return to the prompt and keep working.

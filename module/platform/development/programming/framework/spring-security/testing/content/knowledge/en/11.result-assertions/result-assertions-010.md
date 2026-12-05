@@ -1,40 +1,40 @@
-# Xác minh trạng thái phiên, cookie hoặc repository khi cần
+# Verifying Session, Cookie, or Repository State When Needed
 
-## 1. Khi nào cần kiểm tra phiên và nơi lưu Authentication?
+## 1. When Should You Check Sessions and Where `Authentication` Is Stored?
 
-Một test có thể xác nhận request hiện tại đã được xác thực bằng `authenticated()`, nhưng điều đó chưa chứng minh người dùng vẫn đăng nhập ở request kế tiếp. Ví dụ, request đăng nhập trả 302 và có Authentication trong kết quả; nếu `SecurityContext` không được lưu đúng cách, request tiếp theo có thể trở thành anonymous.
+A test can confirm the current request is authenticated via `authenticated()`, yet that alone does not prove the user stays logged in on the next request. For example, a login request returns 302 and carries an `Authentication` in its result; if `SecurityContext` is not saved properly, the next request may become anonymous.
 
-Kiểm thử phiên và nơi lưu ngữ cảnh bảo mật giúp xác nhận các hành vi có trạng thái:
+Testing sessions and security-context storage verifies stateful behavior:
 
-- Sau khi đăng nhập thành công, request tiếp theo dùng cùng session vẫn nhận đúng người dùng.
-- Sau khi đăng xuất, phiên hoặc ngữ cảnh xác thực không còn được dùng để cấp quyền.
-- Cookie xác thực của ứng dụng được phát hành với thuộc tính đúng và được gửi lại theo cơ chế dự kiến.
-- `SecurityContextRepository` lưu và nạp `SecurityContext` theo chính sách của ứng dụng.
-- API stateless không vô tình phụ thuộc vào HTTP session để duy trì Authentication.
-- Với WebFlux, `WebSession` và repository Reactive duy trì ngữ cảnh qua nhiều request theo đúng cấu hình.
+- After a successful login, a follow-up request using the same session still resolves the expected user.
+- After logout, the session or authentication context can no longer grant access.
+- The application's authentication cookie is issued with the proper attributes and sent back via the expected mechanism.
+- `SecurityContextRepository` saves and loads `SecurityContext` according to the application's policy.
+- Stateless APIs do not accidentally depend on an HTTP session to retain `Authentication`.
+- In WebFlux, `WebSession` and the Reactive repository preserve context across multiple requests as configured.
 
-Trong module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive. Bài thuộc chương **Khẳng định kết quả** này mở rộng phép kiểm tra kết quả của một request sang **vòng đời giữa nhiều request**.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson in the **Result Assertions** chapter extends single-request assertions to **multi-request lifecycles**.
 
-Không phải endpoint nào cũng cần session. API dùng Bearer token stateless thường xác thực từng request; trong trường hợp đó, điều cần chứng minh có thể là session không được tạo hoặc không được dùng để lưu SecurityContext. Chọn phép kiểm tra dựa trên kiến trúc thực tế.
+Not every endpoint needs a session. Stateless Bearer-token APIs typically authenticate each request independently; in that case, what needs proving may be that no session is created or used to store `SecurityContext`. Choose checks based on the actual architecture.
 
-## 2. Phân biệt session, cookie và repository
+## 2. Distinguishing Session, Cookie, and Repository
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| HTTP session | Trạng thái phía server gắn với một client qua nhiều request | `HttpSession`, `MockHttpSession` |
-| Cookie | Dữ liệu client gửi lại để server nhận diện session hoặc thông tin xác thực | `JSESSIONID`, cookie ứng dụng `APP_AUTH` |
-| `SecurityContextRepository` | Cơ chế nạp/lưu `SecurityContext` giữa các request | `HttpSessionSecurityContextRepository`, `NullSecurityContextRepository` |
-| Spring Session `SessionRepository` | Lưu trữ session vào backend như Redis hoặc JDBC | Repository Redis/JDBC |
+| HTTP session | Server-side state tied to a client across multiple requests | `HttpSession`, `MockHttpSession` |
+| Cookie | Data the client sends back so the server recognizes the session or authentication info | `JSESSIONID`, application cookie `APP_AUTH` |
+| `SecurityContextRepository` | Mechanism to load/save `SecurityContext` across requests | `HttpSessionSecurityContextRepository`, `NullSecurityContextRepository` |
+| Spring Session `SessionRepository` | Persists sessions to a backend such as Redis or JDBC | Redis/JDBC repository |
 
-Một cookie session thường chỉ mang session ID. Dữ liệu Authentication được lưu ở server trong session thông qua SecurityContextRepository; không nên mặc định toàn bộ đối tượng Authentication được gửi xuống browser trong cookie.
+A session cookie usually carries only a session ID. `Authentication` data is stored server-side in the session through `SecurityContextRepository`; you should not assume the entire `Authentication` object is sent to the browser in a cookie.
 
-`SecurityContextRepository` không đồng nghĩa với Spring Session `SessionRepository`:
+`SecurityContextRepository` is not the same as Spring Session's `SessionRepository`:
 
-- `SecurityContextRepository` quản lý vòng đời ngữ cảnh bảo mật.
-- `SessionRepository` của Spring Session quản lý dữ liệu phiên và nơi lưu phiên.
-- Ứng dụng có thể dùng HTTP session mặc định mà không cần Spring Session, hoặc thay backend lưu session bằng Redis/JDBC mà vẫn giữ nguyên logic SecurityContextRepository.
+- `SecurityContextRepository` manages the security context lifecycle.
+- Spring Session's `SessionRepository` manages session data and the backing store.
+- An application can use the default HTTP session without Spring Session, or swap the session backend to Redis/JDBC while keeping the `SecurityContextRepository` logic unchanged.
 
-Sơ đồ tổng quát cho ứng dụng Servlet stateful:
+General flow for a stateful Servlet application:
 
 ~~~mermaid
 sequenceDiagram
@@ -43,57 +43,57 @@ sequenceDiagram
     participant R as SecurityContextRepository
     participant S as HttpSession
     participant C as Controller
-    B->>F: POST /login với credentials
+    B->>F: POST /login with credentials
     F->>R: saveContext(Authentication)
-    R->>S: lưu SecurityContext
+    R->>S: save SecurityContext
     F-->>B: redirect + session cookie
     B->>F: GET /api/me + session cookie
     F->>R: load SecurityContext
-    R->>S: đọc SecurityContext
-    R-->>F: Authentication đã lưu
-    F->>C: request đã xác thực
-    C-->>B: response theo danh tính
+    R->>S: read SecurityContext
+    R-->>F: saved Authentication
+    F->>C: authenticated request
+    C-->>B: identity-based response
 ~~~
 
-Trong MockMvc, ta có thể kiểm tra cùng một session qua nhiều request mà không cần chạy browser thật. Với WebFlux, cơ chế tương ứng sử dụng `WebSession` và repository Reactive.
+In MockMvc, we can test the same session across multiple requests without running a real browser. In WebFlux, the equivalent mechanism uses `WebSession` and the Reactive repository.
 
-## 3. Chính sách tạo session trong Spring Security
+## 3. Session Creation Policies in Spring Security
 
-`SessionCreationPolicy` điều khiển cách Spring Security sử dụng HTTP session:
+`SessionCreationPolicy` controls how Spring Security uses HTTP sessions:
 
-| Chính sách | Hành vi | Trường hợp thường dùng |
+| Policy | Behavior | Typical Use Case |
 | --- | --- | --- |
-| `ALWAYS` | Luôn tạo session | Ứng dụng chủ động cần session cho mọi request |
-| `IF_REQUIRED` | Chỉ tạo khi cần | Ứng dụng web stateful |
-| `NEVER` | Không tự tạo session nhưng có thể dùng session đã tồn tại | Hệ thống khác tạo session và Security dùng lại |
-| `STATELESS` | Không tạo hoặc dùng HTTP session để lấy SecurityContext | REST API xác thực độc lập từng request bằng token |
+| `ALWAYS` | Always creates a session | Application explicitly requires a session for every request |
+| `IF_REQUIRED` | Creates only when needed | Stateful web applications |
+| `NEVER` | Does not create a session itself, but may use an existing one | Another system creates the session and Security reuses it |
+| `STATELESS` | Does not create or use an HTTP session to obtain `SecurityContext` | REST APIs authenticating each request independently via tokens |
 
-Cấu hình stateful:
+Stateful configuration:
 
 ~~~java
 http.sessionManagement(session -> session
         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED));
 ~~~
 
-Cấu hình stateless:
+Stateless configuration:
 
 ~~~java
 http.sessionManagement(session -> session
         .sessionCreationPolicy(SessionCreationPolicy.STATELESS));
 ~~~
 
-`STATELESS` có nghĩa Spring Security không dùng HTTP session để lưu/khôi phục SecurityContext. Nó không ngăn mọi thành phần ứng dụng tự tạo session cho mục đích khác. Nếu muốn kiểm tra request không có session, cần chắc chắn controller, request cache, CSRF repository và filter tùy chỉnh không tạo session ngoài dự kiến.
+`STATELESS` means Spring Security does not use an HTTP session to store/restore `SecurityContext`. It does not prevent every application component from creating a session for another purpose. If you want to verify a request creates no session, ensure controllers, request caches, CSRF repositories, and custom filters do not unexpectedly create one.
 
-- `IF_REQUIRED` không đảm bảo mọi request đều tạo session.
-- `NEVER` vẫn có thể đọc session đã tồn tại và SecurityContext được lưu trong đó.
-- `STATELESS` thường đi kèm `NullSecurityContextRepository` và request cache stateless, nhưng hãy kiểm tra cấu hình filter chain thực tế.
-- Chính sách session của Spring Security và cơ chế lưu session của container/Spring Session là hai lớp cấu hình khác nhau.
+- `IF_REQUIRED` does not guarantee every request creates a session.
+- `NEVER` can still read an existing session and any `SecurityContext` stored inside it.
+- `STATELESS` typically pairs with `NullSecurityContextRepository` and a stateless request cache, though you should check the actual filter chain configuration.
+- Spring Security's session policy and the container/Spring Session storage mechanism are two distinct configuration layers.
 
-## 4. Kiểm tra session được duy trì giữa hai request với MockMvc
+## 4. Testing Session Persistence Across Two Requests with MockMvc
 
-### 4.1. Chuẩn bị ứng dụng form login
+### 4.1. Setting Up the Form Login Application
 
-Giả sử ứng dụng có form login và endpoint đọc thông tin người dùng:
+Suppose the application has form login and an endpoint reading user info:
 
 ~~~java
 @Configuration
@@ -136,9 +136,9 @@ class AccountController {
 }
 ~~~
 
-Các lớp cần nằm trong phạm vi component scan của ứng dụng. `{noop}` chỉ phục vụ dữ liệu demo; ứng dụng thực tế cần PasswordEncoder phù hợp.
+The classes must lie within the application's component scan scope. `{noop}` is only for demo data; real applications need an appropriate `PasswordEncoder`.
 
-Cấu hình MockMvc:
+MockMvc setup:
 
 ~~~java
 @SpringBootTest
@@ -150,11 +150,11 @@ class SessionPersistenceTest {
 }
 ~~~
 
-`@AutoConfigureMockMvc` tích hợp Spring Security filter chain. Nếu tự dựng MockMvc bằng `webAppContextSetup(context)`, hãy áp dụng `springSecurity()`.
+`@AutoConfigureMockMvc` integrates the Spring Security filter chain. If you build MockMvc manually with `webAppContextSetup(context)`, apply `springSecurity()`.
 
-### 4.2. Đăng nhập rồi gửi request kế tiếp với cùng MockHttpSession
+### 4.2. Logging In and Sending the Next Request with the Same `MockHttpSession`
 
-`formLogin()` tạo request đăng nhập theo form login đã cấu hình. Sau khi đăng nhập thành công, lấy session từ request kết quả và gửi lại session đó ở request tiếp theo:
+`formLogin()` creates a login request matching the configured form login. After a successful login, extract the session from the result request and pass it to the next request:
 
 ~~~java
 @Test
@@ -177,16 +177,16 @@ void authenticatedSessionIsReusedOnNextRequest() throws Exception {
 }
 ~~~
 
-Test có hai request độc lập:
+This test has two independent requests:
 
-1. Request đầu gửi credentials và tạo trạng thái đăng nhập.
-2. Request sau không gửi lại username/password; nó dùng cùng `MockHttpSession` để Spring Security khôi phục Authentication.
+1. The first request sends credentials and establishes the logged-in state.
+2. The second request does not resend username/password; it uses the same `MockHttpSession` so Spring Security restores the `Authentication`.
 
-Nếu request thứ hai vẫn nhận username `mai`, đây là bằng chứng tích hợp rằng SecurityContext đã được lưu và nạp lại qua cơ chế session đang cấu hình. Nó mạnh hơn việc chỉ gọi `authenticated()` trên request đăng nhập đầu tiên.
+If the second request still resolves username `mai`, that is integration evidence that `SecurityContext` was saved and reloaded through the configured session mechanism. This is stronger than only calling `authenticated()` on the initial login request.
 
-`MockHttpSession` là đối tượng session mô phỏng của Spring Test. Trong MockMvc, nên truyền session bằng `.session(session)` để kiểm tra trạng thái phiên. Không cần tự tạo header `Cookie: JSESSIONID` cho trường hợp này.
+`MockHttpSession` is Spring Test's simulated session object. In MockMvc, pass the session with `.session(session)` to verify session state. You do not need to manually craft a `Cookie: JSESSIONID` header for this case.
 
-### 4.3. Kiểm tra session không được tạo khi không cần
+### 4.3. Checking That No Session Is Created When Unneeded
 
 ~~~java
 @Test
@@ -199,13 +199,13 @@ void publicRequestDoesNotCreateSession() throws Exception {
 }
 ~~~
 
-Test này chỉ đúng khi toàn bộ filter chain và endpoint không cần session. Nếu CSRF, request cache hoặc thành phần ứng dụng tạo session, kết quả có thể khác.
+This test holds only when the entire filter chain and endpoint do not require a session. If CSRF, request cache, or an application component creates a session, the outcome may differ.
 
-## 5. Kiểm tra session fixation khi đăng nhập
+## 5. Testing Session Fixation on Login
 
-Session fixation là tình huống kẻ tấn công biết trước session ID của nạn nhân và cố gắng khiến nạn nhân tiếp tục dùng ID đó sau khi đăng nhập. Spring Security cung cấp session fixation protection; với Servlet container hỗ trợ Servlet 3.1+, chiến lược mặc định thường đổi session ID khi xác thực thành công.
+Session fixation occurs when an attacker knows a victim's session ID beforehand and tries to keep the victim using that same ID after logging in. Spring Security provides session fixation protection; on Servlet 3.1+ containers, the default strategy typically changes the session ID upon successful authentication.
 
-Có thể kiểm tra hành vi đổi ID khi ứng dụng sử dụng chiến lược `changeSessionId`:
+You can verify the ID change when the application uses the `changeSessionId` strategy:
 
 ~~~java
 @Test
@@ -230,11 +230,11 @@ void sessionIdChangesAfterAuthentication() throws Exception {
 }
 ~~~
 
-Test này giả định ứng dụng giữ session trước đăng nhập và sử dụng session fixation strategy đổi ID. Nếu ứng dụng cấu hình `newSession` hoặc chiến lược khác, hãy xác minh đúng hành vi tương ứng. Không kiểm tra ID đổi nếu ứng dụng chủ động tắt session fixation protection.
+This test assumes the application keeps the pre-login session and uses a session fixation strategy that changes the ID. If the application configures `newSession` or another strategy, verify the corresponding behavior. Do not assert an ID change if the application deliberately disables session fixation protection.
 
-## 6. Kiểm tra logout và kết thúc phiên
+## 6. Testing Logout and Session Termination
 
-Đăng xuất cần xóa SecurityContext và thực hiện các thao tác kết thúc phiên theo cấu hình. Với form login mặc định, Spring Security thường xử lý logout qua `POST /logout` và yêu cầu CSRF token.
+Logout must clear `SecurityContext` and perform configured session-termination actions. With default form login, Spring Security typically handles logout via `POST /logout` and requires a CSRF token.
 
 ~~~java
 @Test
@@ -255,37 +255,37 @@ void logoutClearsAuthentication() throws Exception {
 }
 ~~~
 
-Matcher trên logout result xác nhận request logout không còn Authentication đã xác thực. Nếu ứng dụng cấu hình logout URL, success handler hoặc response JSON riêng, hãy điều chỉnh status và response theo hợp đồng thực tế.
+The matcher on the logout result confirms the logout request no longer holds an authenticated `Authentication`. If the application customizes the logout URL, success handler, or JSON response, adjust the status and response assertions to match the actual contract.
 
-Để kiểm tra request sau logout, hãy gửi một request mới mà không tái sử dụng trạng thái session đã bị vô hiệu hóa, hoặc dùng integration test với client cookie jar thật. Không dựa vào một đối tượng MockHttpSession đã invalid để mô phỏng chính xác mọi hành vi của servlet container sau khi browser gửi lại session ID cũ.
+To test a request after logout, send a fresh request without reusing the invalidated session state, or use an integration test with a real client cookie jar. Do not rely on an already-invalidated `MockHttpSession` object to simulate every behavior of a real servlet container when a browser resends an old session ID.
 
-Các thao tác logout thường cần xác minh thêm khi ứng dụng dùng:
+Additional logout actions often worth verifying when used by the application:
 
-- Cookie xác thực riêng: cookie bị xóa hoặc hết hạn theo hợp đồng.
-- Remember-me: cookie remember-me bị xóa.
-- Token revocation: refresh token hoặc server-side token record bị thu hồi.
-- Spring Session: session bị invalidate hoặc xóa khỏi repository.
-- Logout handler tùy chỉnh: cache, audit hoặc token store được cập nhật đúng.
+- Custom authentication cookie: cookie is deleted or expired per contract.
+- Remember-me: remember-me cookie is cleared.
+- Token revocation: refresh token or server-side token record is revoked.
+- Spring Session: session is invalidated or deleted from the repository.
+- Custom logout handler: cache, audit, or token store is updated properly.
 
-## 7. Cookie trong MockMvc: phân biệt JSESSIONID và cookie ứng dụng
+## 7. Cookies in MockMvc: Distinguishing `JSESSIONID` from Application Cookies
 
-### 7.1. MockMvc quản lý session bằng MockHttpSession
+### 7.1. MockMvc Manages Sessions with `MockHttpSession`
 
-Trong server Servlet thực tế, browser gửi session ID qua cookie thường có tên `JSESSIONID`. Tuy nhiên, MockMvc mô phỏng request/response trong bộ nhớ, không chạy browser hoặc servlet container thật qua socket. Response không nhất thiết phát hành cookie JSESSIONID giống môi trường triển khai.
+In a real Servlet server, browsers send the session ID via a cookie commonly named `JSESSIONID`. However, MockMvc simulates requests/responses in memory rather than running a real browser or servlet container over sockets. Responses do not necessarily emit a `JSESSIONID` cookie identical to deployment environments.
 
-Với test session persistence, dùng:
+For session persistence tests, using:
 
 ~~~java
 mockMvc.perform(get("/api/me").session(session))
 ~~~
 
-là cách trực tiếp để tái sử dụng session mô phỏng. Không nên tự dựng cookie JSESSIONID từ session ID rồi xem đó là kiểm tra end-to-end của container.
+is the direct way to reuse the simulated session. Do not manually construct a `JSESSIONID` cookie from a session ID and treat it as an end-to-end container test.
 
-Nếu cần kiểm tra cookie do **ứng dụng tự phát hành** (ví dụ `APP_AUTH`, `refresh_token` hoặc cookie remember-me), hãy kiểm tra response cookie và gửi lại cookie đó trong request tiếp theo.
+If you need to test a cookie **issued by the application itself** (such as `APP_AUTH`, `refresh_token`, or a remember-me cookie), inspect the response cookie and send that cookie back in the subsequent request.
 
-### 7.2. Kiểm tra thuộc tính cookie ứng dụng
+### 7.2. Checking Application Cookie Attributes
 
-Giả sử endpoint đăng nhập hoặc filter tùy chỉnh phát hành cookie `APP_AUTH`:
+Suppose a login endpoint or custom filter issues an `APP_AUTH` cookie:
 
 ~~~java
 @Test
@@ -306,22 +306,22 @@ void authenticationCookieHasExpectedSecurityAttributes() throws Exception {
 }
 ~~~
 
-Đây là ví dụ giả định endpoint `/test/auth-cookie` thuộc test fixture và phát hành cookie với các thuộc tính đã nêu. Cookie thật cần được cấu hình để dùng HTTPS khi `Secure=true`; kiểm tra `SameSite` qua `Set-Cookie` vì API Servlet Cookie không đồng nhất giữa các phiên bản về thuộc tính này.
+This example assumes a `/test/auth-cookie` test-fixture endpoint that issues the cookie with those attributes. Real cookies must be configured for HTTPS when `Secure=true`; check `SameSite` via `Set-Cookie` because the Servlet `Cookie` API varies across versions for this attribute.
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `HttpOnly` | JavaScript phía client không đọc được cookie qua `document.cookie` |
-| `Secure` | Browser chỉ gửi cookie qua kết nối HTTPS |
-| `SameSite` | Hạn chế cookie được gửi trong ngữ cảnh cross-site |
-| `Path` | Giới hạn đường dẫn request nhận cookie |
-| `Max-Age` / `Expires` | Quy định thời gian cookie tồn tại |
-| `Domain` | Giới hạn host nhận cookie |
+| `HttpOnly` | Client-side JavaScript cannot read the cookie via `document.cookie` |
+| `Secure` | Browser only sends the cookie over HTTPS connections |
+| `SameSite` | Restricts sending the cookie in cross-site contexts |
+| `Path` | Restricts request paths that receive the cookie |
+| `Max-Age` / `Expires` | Defines the cookie lifetime |
+| `Domain` | Restricts hosts that receive the cookie |
 
-Chọn `SameSite=Lax`, `Strict` hoặc `None` theo luồng đăng nhập và tích hợp cross-site; `SameSite=None` cần `Secure` theo quy tắc browser hiện đại.
+Choose `SameSite=Lax`, `Strict`, or `None` based on your login flow and cross-site integration; `SameSite=None` requires `Secure` under modern browser rules.
 
-### 7.3. Gửi lại cookie ứng dụng
+### 7.3. Resending the Application Cookie
 
-Nếu authentication filter của ứng dụng đọc cookie `APP_AUTH`, có thể lấy cookie từ response trước và gửi lại:
+If the application's authentication filter reads the `APP_AUTH` cookie, retrieve the cookie from the previous response and send it back:
 
 ~~~java
 @Test
@@ -340,41 +340,41 @@ void applicationCookieCanBePresentedOnNextRequest() throws Exception {
 }
 ~~~
 
-Test này chỉ đúng nếu ứng dụng có cơ chế đọc và xác minh cookie `APP_AUTH`. Spring Security không tự động coi mọi cookie tùy ý là Authentication. Nếu cookie chứa JWT, filter/resolver của ứng dụng phải trích xuất token, xác minh token và tạo Authentication trước khi request được phân quyền.
+This test works only if the application has a mechanism to read and verify the `APP_AUTH` cookie. Spring Security does not automatically treat arbitrary cookies as `Authentication`. If the cookie contains a JWT, the application's filter/resolver must extract the token, verify it, and create an `Authentication` before authorization runs.
 
-Với cookie chứa refresh token, hãy kiểm tra riêng endpoint refresh, rotation, expiration và revocation theo thiết kế token.
+For cookies holding refresh tokens, separately test the refresh endpoint, rotation, expiration, and revocation according to your token design.
 
-## 8. Xác minh SecurityContextRepository khi cần
+## 8. Verifying `SecurityContextRepository` When Needed
 
-### 8.1. Repository làm gì?
+### 8.1. What Does the Repository Do?
 
-`SecurityContextRepository` là abstraction để lưu và nạp `SecurityContext`:
+`SecurityContextRepository` is the abstraction for saving and loading `SecurityContext`:
 
-| Repository | Hành vi chính | Dùng khi |
+| Repository | Primary Behavior | When Used |
 | --- | --- | --- |
-| `HttpSessionSecurityContextRepository` | Lưu SecurityContext trong HTTP session | Ứng dụng Servlet stateful |
-| `RequestAttributeSecurityContextRepository` | Lưu context trong request attribute để dùng trong các dispatch của cùng request | Cần giữ context qua error/async dispatch |
-| `NullSecurityContextRepository` | Không lưu/khôi phục context | SecurityContext stateless |
-| `DelegatingSecurityContextRepository` | Kết hợp nhiều repository | Cấu hình Servlet mặc định thường kết hợp request attribute và HTTP session |
+| `HttpSessionSecurityContextRepository` | Stores `SecurityContext` in the HTTP session | Stateful Servlet applications |
+| `RequestAttributeSecurityContextRepository` | Stores context in request attributes for dispatches within the same request | Preserving context across error/async dispatches |
+| `NullSecurityContextRepository` | Does not save/restore context | Stateless `SecurityContext` |
+| `DelegatingSecurityContextRepository` | Combines multiple repositories | Default Servlet config often combines request attributes and HTTP session |
 
-Trong các phiên bản Spring Security hiện đại, `SecurityContextHolderFilter` nạp context từ repository; việc lưu context được thực hiện rõ ràng bởi cơ chế xác thực hoặc thành phần được cấu hình. Khi xây authentication mechanism tùy chỉnh, cần bảo đảm nó gọi lưu context qua repository theo đúng vòng đời.
+In modern Spring Security versions, `SecurityContextHolderFilter` loads context from the repository; saving the context is performed explicitly by the authentication mechanism or configured component. When building a custom authentication mechanism, ensure it saves the context through the repository according to the proper lifecycle.
 
-### 8.2. Ưu tiên kiểm tra round-trip
+### 8.2. Prefer Round-Trip Testing
 
-Cách kiểm tra tích hợp có giá trị nhất thường là:
+The most valuable integration check is usually:
 
-1. Gửi request đăng nhập thành công.
-2. Lấy session hoặc cookie được phát hành.
-3. Gửi request mới kèm trạng thái phiên đó.
-4. Khẳng định username/authority được khôi phục.
+1. Send a successful login request.
+2. Capture the issued session or cookie.
+3. Send a new request carrying that session state.
+4. Assert that the username/authorities are restored.
 
-Test này chứng minh hợp đồng công khai của repository: context đã lưu có thể được nạp ở request sau. Nó không phụ thuộc tên session attribute nội bộ hoặc cấu trúc implementation.
+This test proves the repository's public contract: saved context can be loaded on a later request. It does not depend on internal session attribute names or implementation details.
 
-Không nên đọc trực tiếp attribute nội bộ như `SPRING_SECURITY_CONTEXT` để chứng minh ứng dụng hoạt động. Hãy dùng request tiếp theo và result matcher.
+Avoid reading internal attributes such as `SPRING_SECURITY_CONTEXT` directly to prove the application works. Use a follow-up request and result matchers instead.
 
-### 8.3. Khi cần kiểm tra custom repository được gọi
+### 8.3. When You Need to Verify a Custom Repository Was Called
 
-Nếu ứng dụng tự triển khai `SecurityContextRepository` và cần xác minh nó nhận lệnh lưu context, có thể dùng spy trong test. Ví dụ giả định repository được khai báo thành bean riêng và gắn vào filter chain:
+If the application implements a custom `SecurityContextRepository` and you need to confirm it receives save calls, you can use a spy in tests. Suppose the repository is declared as its own bean and wired into the filter chain:
 
 ~~~java
 @Bean
@@ -397,7 +397,7 @@ SecurityFilterChain securityFilterChain(
 }
 ~~~
 
-Với Spring Framework 6.2+ có thể dùng `@MockitoSpyBean`:
+With Spring Framework 6.2+ you can use `@MockitoSpyBean`:
 
 ~~~java
 @SpringBootTest
@@ -424,19 +424,19 @@ class RepositoryInteractionTest {
 }
 ~~~
 
-Các import Mockito/AssertJ và Servlet API được lược bớt. Với Spring Boot cũ chưa có `@MockitoSpyBean`, dùng cơ chế spy bean tương ứng của phiên bản đó.
+Mockito/AssertJ and Servlet API imports are omitted. For older Spring Boot versions without `@MockitoSpyBean`, use the corresponding spy-bean mechanism for that version.
 
-Spy xác nhận phương thức `saveContext` được gọi; nó không tự chứng minh dữ liệu có thể khôi phục sau request. Khi yêu cầu là session persistence, hãy ưu tiên test round-trip ở mục 4.2. Không xác minh quá chặt số lần gọi hoặc chi tiết nội bộ nếu chúng không thuộc hợp đồng của custom repository.
+A spy confirms `saveContext` was called; it does not prove on its own that data can be restored on subsequent requests. When session persistence is the requirement, prefer the round-trip test in section 4.2. Do not over-verify invocation counts or internal details unless they are part of the custom repository's contract.
 
-### 8.4. Spring Session repository khác SecurityContextRepository
+### 8.4. Spring Session Repository vs. `SecurityContextRepository`
 
-Nếu dùng Spring Session để lưu session vào Redis/JDBC, repository backend quản lý session record. SecurityContextRepository vẫn quyết định cách SecurityContext được gắn với session. Một test tích hợp có thể đăng nhập, giữ session ID/cookie và gửi request kế tiếp để chứng minh dữ liệu được phục hồi qua backend đang cấu hình.
+When using Spring Session to persist sessions to Redis/JDBC, the backend repository manages session records. `SecurityContextRepository` still controls how `SecurityContext` attaches to the session. An integration test can log in, retain the session ID/cookie, and send a follow-up request to prove data is restored through the configured backend.
 
-Không dùng unit test mock SessionRepository để kết luận Redis/JDBC round-trip hoạt động. Muốn kiểm tra backend, cần integration test với cấu hình repository thật hoặc test container phù hợp.
+Do not use unit tests mocking `SessionRepository` to conclude that Redis/JDBC round-trips work. To test the backend, write integration tests against the real repository configuration or an appropriate test container.
 
-## 9. Kiểm tra ứng dụng stateless không lưu Authentication vào session
+## 9. Verifying Stateless Applications Do Not Store `Authentication` in a Session
 
-Với API resource server dùng JWT và `SessionCreationPolicy.STATELESS`, mỗi request cần mang token hợp lệ. Test có thể xác nhận request có JWT giả lập được phép, nhưng request kế tiếp không có JWT vẫn anonymous và session không được dùng:
+For a resource server API using JWT and `SessionCreationPolicy.STATELESS`, each request must carry a valid token. Tests can confirm that a request with a mocked JWT is permitted, while a subsequent request without a JWT remains anonymous and no session is used:
 
 ~~~java
 @Test
@@ -455,15 +455,15 @@ void statelessJwtRequestDoesNotCreateOrReuseHttpSession() throws Exception {
 }
 ~~~
 
-Ví dụ giả định resource server đã cấu hình `SessionCreationPolicy.STATELESS`, endpoint `/api/me` yêu cầu xác thực và request cache/CSRF không tạo session cho GET. `jwt()` giả lập Authentication cho request đầu; nó không xác minh JWT chữ ký thật. Test thứ hai không dùng lại Authentication, nên phải bị từ chối.
+This example assumes the resource server is configured with `SessionCreationPolicy.STATELESS`, `/api/me` requires authentication, and request cache/CSRF do not create a session on `GET`. `jwt()` mocks `Authentication` for the first request; it does not verify a real JWT signature. The second test does not reuse `Authentication` and must be denied.
 
-Nếu request stateless vẫn tạo session, hãy xem xét filter tùy chỉnh, request cache, CSRF token repository hoặc controller. Đừng quy mọi session creation cho SecurityContextRepository.
+If a stateless request still creates a session, inspect custom filters, request cache, CSRF token repository, or controllers. Do not blame `SecurityContextRepository` for every session creation.
 
-## 10. WebFlux: WebSession và repository Reactive
+## 10. WebFlux: `WebSession` and Reactive Repositories
 
-Ứng dụng Reactive dùng `WebSession` thay cho Servlet `HttpSession`. Spring Security Reactive có abstraction `ServerSecurityContextRepository`; implementation stateful thường dùng `WebSessionServerSecurityContextRepository`, còn cấu hình stateless có thể dùng `NoOpServerSecurityContextRepository`.
+Reactive applications use `WebSession` instead of Servlet `HttpSession`. Spring Security Reactive provides the `ServerSecurityContextRepository` abstraction; stateful setups typically use `WebSessionServerSecurityContextRepository`, whereas stateless configurations can use `NoOpServerSecurityContextRepository`.
 
-Khi WebFlux dùng cookie-based WebSession ID resolver, cookie mặc định thường tên `SESSION`; ứng dụng có thể đổi tên hoặc dùng header resolver. `WebTestClient` không nên được xem như browser tự động giữ cookie qua mọi lần gọi độc lập. Để kiểm tra session continuity, lấy cookie từ response đăng nhập rồi gửi lại trong request tiếp theo.
+When WebFlux uses a cookie-based `WebSession` ID resolver, the default cookie is usually named `SESSION`; applications may rename it or use a header resolver. `WebTestClient` should not be assumed to automatically persist cookies across independent exchanges like a browser. To test session continuity, capture the cookie from the login response and resend it in the next request.
 
 ~~~java
 @Test
@@ -494,58 +494,58 @@ void reactiveLoginSessionIsReusedOnNextRequest() {
 }
 ~~~
 
-Đây là ví dụ cho WebFlux form login; endpoint, credentials, redirect và tên cookie phải khớp cấu hình ứng dụng. Nếu dùng `HeaderWebSessionIdResolver` hoặc cookie name tùy chỉnh, hãy gửi đúng header/cookie tương ứng.
+This is an example for WebFlux form login; endpoint, credentials, redirect, and cookie name must match the application's configuration. If using `HeaderWebSessionIdResolver` or a custom cookie name, send the corresponding header/cookie.
 
-`mockUser()` trên WebTestClient tạo danh tính thử nghiệm cho request được mutate. Nếu dùng `mockUser()` lại ở request thứ hai, test chỉ chứng minh cả hai request đều được gắn user giả lập; nó không chứng minh WebSession đã lưu và khôi phục SecurityContext. Muốn kiểm tra persistence, hãy đăng nhập qua flow thật của ứng dụng và tái sử dụng session cookie.
+`mockUser()` on `WebTestClient` creates a test identity for the mutated exchange. Calling `mockUser()` again on the second request only proves both exchanges received a mocked user; it does not prove `WebSession` saved and restored `SecurityContext`. To test persistence, log in through the application's real flow and reuse the session cookie.
 
-Với cấu hình Reactive stateless, dùng `NoOpServerSecurityContextRepository` và gửi JWT cho từng request. `mockJwt()` hữu ích để kiểm tra authorization với danh tính giả lập, nhưng không chứng minh token decoder hoặc việc lưu session.
+For stateless Reactive setups, use `NoOpServerSecurityContextRepository` and send a JWT on each request. `mockJwt()` is useful for testing authorization with a mocked identity, but does not verify token decoders or session storage.
 
-## 11. Ma trận chọn assertion theo kiến trúc
+## 11. Matrix for Choosing Assertions by Architecture
 
-| Kiến trúc | Trạng thái cần kiểm tra | Cách kiểm tra phù hợp |
+| Architecture | State to Verify | Appropriate Testing Approach |
 | --- | --- | --- |
-| Servlet form login stateful | Authentication được duy trì qua request | `MockHttpSession` lấy từ login result, gửi lại bằng `.session(session)` |
-| Servlet logout | Context bị xóa, session kết thúc theo policy | `logout()` và matcher xác nhận logout result không còn authenticated |
-| Servlet custom auth cookie | Cookie được phát hành và gửi lại | `getCookie(...)`, thuộc tính cookie và `.cookie(cookie)` |
-| Servlet HTTP Basic stateless | Mỗi request xác thực từ credentials | Gửi `httpBasic(...)` ở từng request; không giả định session |
-| Servlet JWT stateless | Không lưu SecurityContext trong HttpSession | `STATELESS`, request không JWT bị từ chối, kiểm tra không có session nếu policy yêu cầu |
-| Custom SecurityContextRepository | Gọi save/load và round-trip đúng | Integration test nhiều request; spy khi cần kiểm tra tương tác |
-| Spring Session Redis/JDBC | Session tồn tại qua backend | Integration test với session ID/cookie và backend thật |
-| WebFlux form login stateful | SecurityContext khôi phục qua WebSession | Đăng nhập, lấy cookie `SESSION`, gửi lại trong request sau |
-| WebFlux stateless JWT | Không lưu context vào WebSession | `NoOpServerSecurityContextRepository`, JWT cho từng request |
+| Stateful Servlet form login | `Authentication` persists across requests | `MockHttpSession` from login result, resent via `.session(session)` |
+| Servlet logout | Context cleared, session ended per policy | `logout()` and matcher verifying the logout result is no longer authenticated |
+| Servlet custom auth cookie | Cookie issued and sent back | `getCookie(...)`, cookie attributes, and `.cookie(cookie)` |
+| Stateless Servlet HTTP Basic | Each request authenticates from credentials | Send `httpBasic(...)` on every request; do not assume a session |
+| Stateless Servlet JWT | `SecurityContext` not saved in `HttpSession` | `STATELESS`, request without JWT denied, verify no session if required by policy |
+| Custom `SecurityContextRepository` | Save/load called and round-trip works | Multi-request integration test; spy when verifying interactions |
+| Spring Session Redis/JDBC | Session persists across backend | Integration test with session ID/cookie and real backend |
+| Stateful WebFlux form login | `SecurityContext` restored via `WebSession` | Log in, capture `SESSION` cookie, resend in follow-up request |
+| Stateless WebFlux JWT | Context not stored in `WebSession` | `NoOpServerSecurityContextRepository`, JWT per request |
 
-Không nên thêm test session cho endpoint chỉ xác thực độc lập từng request nếu kiến trúc không sử dụng session. Khi đó, test cần tập trung vào token validation, authorization và việc không phụ thuộc session.
+Do not add session tests for endpoints that authenticate each request independently when the architecture does not use sessions. In that case, focus tests on token validation, authorization, and lack of session reliance.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Login request authenticated nhưng request kế tiếp anonymous | SecurityContext không được lưu, session không được gửi lại hoặc repository không được gắn vào filter chain | Kiểm tra save/load và truyền cùng session/cookie |
-| MockMvc không có cookie JSESSIONID | MockMvc không chạy browser/container thật | Dùng `.session(MockHttpSession)` để kiểm tra session persistence |
-| Test dùng `@WithMockUser` rồi kết luận session được duy trì | Annotation tạo SecurityContext cho test, không mô phỏng login rồi lưu session | Thực hiện login và gửi request tiếp theo với session |
-| Cookie có nhưng request sau vẫn anonymous | Filter không đọc cookie, token hết hạn/sai hoặc cookie không được gửi đúng path/domain | Kiểm tra authentication resolver và round-trip cookie |
-| Cookie thiếu HttpOnly/Secure/SameSite | Cookie serializer hoặc response handler cấu hình thiếu thuộc tính | Kiểm tra `Set-Cookie` và cấu hình phát hành cookie |
-| JWT stateless vẫn tạo session | Filter/request cache/CSRF/controller khác tạo session | Kiểm tra toàn bộ filter chain và session policy |
-| Spy không thấy `saveContext` | Spy sai bean hoặc authentication mechanism dùng repository khác | Kiểm tra bean được gắn vào `HttpSecurity` |
-| Test Redis session pass với mock nhưng production fail | Mock không kiểm tra backend thực | Chạy integration test với repository/backend thật |
-| WebFlux request thứ hai mất đăng nhập | Không gửi lại WebSession ID hoặc resolver khác cookie mặc định | Truyền cookie/header session đúng cấu hình |
+| Login request is authenticated, next request is anonymous | `SecurityContext` not saved, session not resent, or repository not wired into filter chain | Check save/load and pass the same session/cookie |
+| MockMvc lacks a `JSESSIONID` cookie | MockMvc does not run a real browser/container | Use `.session(MockHttpSession)` to test session persistence |
+| Test uses `@WithMockUser` and concludes session persists | Annotation creates `SecurityContext` for the test rather than running login and saving session | Perform login and send the next request with the session |
+| Cookie is present yet subsequent request is anonymous | Filter does not read cookie, token expired/invalid, or cookie sent to wrong path/domain | Check authentication resolver and cookie round-trip |
+| Cookie lacks `HttpOnly`/`Secure`/`SameSite` | Cookie serializer or response handler omits attributes | Inspect `Set-Cookie` and cookie-issuing configuration |
+| Stateless JWT still creates a session | Another filter/request cache/CSRF/controller creates a session | Audit the entire filter chain and session policy |
+| Spy never sees `saveContext` | Wrong bean spied or authentication mechanism uses another repository | Check which bean is wired into `HttpSecurity` |
+| Redis session test passes with mock but fails in production | Mock does not test the real backend | Run integration tests with a real repository/backend |
+| Second WebFlux request loses login | `WebSession` ID not resent or resolver uses something other than the default cookie | Send the configured session cookie/header |
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Dùng một ứng dụng form login và một API JWT để thực hiện:
+Using a form-login application and a JWT API, complete the following:
 
-1. Đăng nhập bằng MockMvc, lấy `MockHttpSession`, gửi request `/api/me` tiếp theo với cùng session và xác nhận username vẫn là `mai`.
-2. Cấu hình session fixation protection và kiểm tra session ID thay đổi sau khi đăng nhập thành công.
-3. Gọi logout bằng session đã đăng nhập, xác nhận request logout không còn authenticated và kiểm tra cookie/session được xóa theo policy.
-4. Với cookie `APP_AUTH` do ứng dụng phát hành, kiểm tra `HttpOnly`, `Secure`, `SameSite`, `Path` và round-trip cookie qua request tiếp theo.
-5. Cấu hình custom `SecurityContextRepository`; kiểm tra login gọi `saveContext` và request sau khôi phục đúng Authentication.
-6. Cấu hình `SessionCreationPolicy.STATELESS`; kiểm tra request có JWT giả lập được phép, request tiếp theo không có JWT bị từ chối và không dựa vào HTTP session.
-7. Với WebFlux form login, lấy cookie `SESSION` sau login rồi gửi lại để kiểm tra WebSession persistence. So sánh với `mockUser()` trên hai request độc lập.
-8. Nếu dùng Spring Session Redis/JDBC, viết integration test kiểm tra session round-trip qua backend thật.
+1. Log in with MockMvc, obtain the `MockHttpSession`, send a follow-up `/api/me` request with the same session, and assert the username is still `mai`.
+2. Configure session fixation protection and verify the session ID changes after a successful login.
+3. Call logout with the logged-in session, verify the logout request is no longer authenticated, and check that cookies/sessions are cleared per policy.
+4. For an application-issued `APP_AUTH` cookie, verify `HttpOnly`, `Secure`, `SameSite`, `Path`, and cookie round-trip on the next request.
+5. Configure a custom `SecurityContextRepository`; verify login calls `saveContext` and a follow-up request restores the expected `Authentication`.
+6. Configure `SessionCreationPolicy.STATELESS`; verify a request with a mocked JWT is allowed, a follow-up request without a JWT is rejected, and no HTTP session is relied upon.
+7. With WebFlux form login, capture the `SESSION` cookie after login and resend it to verify `WebSession` persistence. Compare that with using `mockUser()` on two independent exchanges.
+8. If using Spring Session Redis/JDBC, write an integration test verifying session round-trips through the real backend.
 
-**Tiêu chí hoàn thành:** Người học phân biệt được session, cookie và repository; kiểm tra được SecurityContext qua nhiều request; biết khi nào dùng MockHttpSession, cookie round-trip hoặc repository spy; đồng thời không nhầm danh tính giả lập cho từng request với phiên đăng nhập được duy trì.
+**Completion criteria:** The learner distinguishes session, cookie, and repository; tests `SecurityContext` across multiple requests; knows when to use `MockHttpSession`, cookie round-trips, or repository spies; and does not confuse per-request mocked identities with persisted login sessions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Security — SecurityContext Persistence](https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html)
 - [Spring Security — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
@@ -556,4 +556,4 @@ Dùng một ứng dụng form login và một API JWT để thực hiện:
 - [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html)
 - [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html)
 
-Các ví dụ lược bớt import thông thường. Tùy đoạn mã, cần thêm `HttpHeaders`, `MediaType`, `Cookie`, `MockHttpSession`, `MvcResult`, `Authentication`, `SecurityContextRepository`, `HttpServletRequest`, `HttpServletResponse`, `ResponseCookie`, `EntityExchangeResult`, `BodyInserters`, các static import của MockMvc/SecurityMockMvc, Mockito và AssertJ.
+Examples omit routine imports. Depending on the snippet, you will need `HttpHeaders`, `MediaType`, `Cookie`, `MockHttpSession`, `MvcResult`, `Authentication`, `SecurityContextRepository`, `HttpServletRequest`, `HttpServletResponse`, `ResponseCookie`, `EntityExchangeResult`, `BodyInserters`, as well as MockMvc/SecurityMockMvc, Mockito, and AssertJ static imports.

@@ -1,17 +1,17 @@
-# Quản lý nhiều ContextSource, Template và nhóm Repository
+# Managing Multiple ContextSources, Templates, and Repository Groups
 
-Một ứng dụng có thể cần truy cập nhiều LDAP directory: chẳng hạn directory nhân sự, directory đối tác hoặc các directory riêng cho từng khách hàng. Mỗi directory có thể dùng máy chủ, base DN, tài khoản bind, schema và chính sách bảo mật khác nhau. Nếu tất cả repository cùng dùng một cấu hình LDAP mặc định, ứng dụng rất dễ truy vấn nhầm nguồn dữ liệu hoặc ghi dữ liệu vào sai directory.
+An application may need to access multiple LDAP directories: for instance, an employee directory, a partner directory, or dedicated per-customer directories. Each directory may use a different server, base DN, bind account, schema, and security policy. If every repository shares a single default LDAP configuration, the application can easily query the wrong data source or write data into the wrong directory.
 
-Spring Data LDAP cho phép tách cấu hình theo từng nhóm repository. Mỗi nhóm có một `ContextSource` mô tả kết nối tới directory, một `LdapTemplate` sử dụng `ContextSource` đó và một vùng package chứa các repository tương ứng. Thuộc tính `ldapTemplateRef` của `@EnableLdapRepositories` liên kết repository với đúng template.
+Spring Data LDAP lets you separate configuration per repository group. Each group has a `ContextSource` describing the directory connection, an `LdapTemplate` using that `ContextSource`, and a package containing its repositories. The `ldapTemplateRef` attribute on `@EnableLdapRepositories` binds each repository group to the right template.
 
-## Quan hệ giữa các thành phần
+## Relationships Among Components
 
-- `ContextSource` cung cấp thông tin để tạo LDAP context, bao gồm URL máy chủ, base DN và thông tin xác thực. `LdapContextSource` là một triển khai thường dùng.
-- `LdapTemplate` thực hiện các thao tác LDAP thông qua một `ContextSource` cụ thể, chẳng hạn tìm kiếm, đọc entry, thêm, sửa hoặc xóa entry.
-- `@EnableLdapRepositories` kích hoạt việc tạo repository cho một package và chỉ định bean `LdapTemplate` mà các repository trong package đó sử dụng.
-- Entity được ánh xạ bằng các annotation ODM như `@Entry`, `@Id` và `@Attribute`.
+- `ContextSource` supplies the details to create LDAP contexts, including server URL, base DN, and authentication credentials. `LdapContextSource` is a commonly used implementation.
+- `LdapTemplate` executes LDAP operations through a specific `ContextSource`, such as searching, reading entries, adding, modifying, or deleting entries.
+- `@EnableLdapRepositories` enables repository creation for a package and specifies the `LdapTemplate` bean that repositories in that package use.
+- Entities are mapped using ODM annotations such as `@Entry`, `@Id`, and `@Attribute`.
 
-Một ứng dụng có hai directory có thể tổ chức luồng truy cập như sau:
+An application with two directories can organize its access flow as follows:
 
 ```mermaid
 flowchart TD
@@ -25,18 +25,18 @@ flowchart TD
     G --> I[(Partner LDAP)]
 ```
 
-Mỗi nhánh có cấu hình và phạm vi dữ liệu riêng. Lớp service có thể gọi cả hai repository khi một chức năng nghiệp vụ cần tổng hợp dữ liệu, nhưng mỗi repository vẫn chỉ làm việc với directory đã được gắn cho nó.
+Each branch has its own configuration and data scope. The service layer can call both repositories when a business feature aggregates data, while each repository still talks only to its assigned directory.
 
-## Khai báo hai nhóm cấu hình
+## Declaring Two Configuration Groups
 
-Giả sử ứng dụng cần truy cập directory nhân sự và directory đối tác. Hãy đặt repository vào hai package riêng để việc quét repository có ranh giới rõ ràng:
+Suppose the application needs access to an employee directory and a partner directory. Place repositories in two separate packages so repository scanning has clear boundaries:
 
 ```text
 com.acme.directory.employee.repository
 com.acme.directory.partner.repository
 ```
 
-Tạo một lớp cấu hình cho directory nhân sự. Ví dụ dưới đây dùng property bên ngoài để cung cấp URL, base DN và thông tin bind:
+Create a configuration class for the employee directory. The example below uses external properties for the URL, base DN, and bind credentials:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -78,7 +78,7 @@ public class EmployeeDirectoryConfiguration {
 }
 ```
 
-Directory đối tác có cấu hình độc lập và trỏ tới package repository thứ hai:
+The partner directory has an independent configuration pointing to the second repository package:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -120,9 +120,9 @@ public class PartnerDirectoryConfiguration {
 }
 ```
 
-Hai lớp cấu hình có thể đặt trong cùng application context. Spring tạo mỗi bean theo tên riêng; `@Qualifier` bảo đảm mỗi `LdapTemplate` nhận đúng `ContextSource`, còn `ldapTemplateRef` gắn mỗi nhóm repository với đúng template. Việc khai báo package riêng cũng tránh để hai cấu hình cùng quét và đăng ký một repository.
+Both configuration classes can live in the same application context. Spring creates each bean under its own name; `@Qualifier` ensures each `LdapTemplate` receives the right `ContextSource`, and `ldapTemplateRef` binds each repository group to the right template. Separate packages also prevent both configurations from scanning and registering the same repository.
 
-Các property có thể được khai báo trong `application.yml` hoặc nguồn cấu hình tương đương:
+Properties can be declared in `application.yml` or an equivalent configuration source:
 
 ```yaml
 app:
@@ -139,11 +139,11 @@ app:
       password: ${LDAP_PARTNER_PASSWORD}
 ```
 
-Trong môi trường thật, URL nên dùng LDAPS hoặc StartTLS theo chính sách của hệ thống. Mật khẩu nên được cấp từ biến môi trường hoặc secret manager; không commit thông tin xác thực vào repository mã nguồn.
+In production environments, URLs should use LDAPS or StartTLS per system policy. Passwords should come from environment variables or a secret manager; never commit credentials to the source repository.
 
-## Ánh xạ entity và tạo repository theo directory
+## Mapping Entities and Creating Repositories per Directory
 
-Entity của directory nhân sự có thể được ánh xạ như sau. `base` trong `@Entry` là nhánh tương đối bên dưới base DN đã cấu hình trong `ContextSource`:
+The employee directory entity can be mapped as follows. `base` in `@Entry` is a relative branch beneath the base DN configured on `ContextSource`:
 
 ```java
 package com.acme.directory.employee.model;
@@ -165,11 +165,11 @@ public class Employee {
     @Attribute(name = "mail")
     private String email;
 
-    // Constructors, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Repository tương ứng nằm trong package đã khai báo ở `EmployeeDirectoryConfiguration`:
+The corresponding repository resides in the package declared in `EmployeeDirectoryConfiguration`:
 
 ```java
 package com.acme.directory.employee.repository;
@@ -183,7 +183,7 @@ public interface EmployeeRepository extends LdapRepository<Employee> {
 }
 ```
 
-Entity và repository của directory đối tác được đặt trong package đối tác, với mapping phù hợp schema của directory đó. Ví dụ, nếu directory đối tác lưu contact dưới `ou=contacts`, entity có thể khai báo:
+The partner directory's entity and repository go in the partner package, mapped to match that directory's schema. For instance, if the partner directory stores contacts under `ou=contacts`, the entity can be declared as:
 
 ```java
 package com.acme.directory.partner.model;
@@ -202,11 +202,11 @@ public class PartnerContact {
     @Attribute(name = "cn")
     private String commonName;
 
-    // Constructors, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Repository tương ứng mở rộng `LdapRepository<PartnerContact>`:
+The corresponding repository extends `LdapRepository<PartnerContact>`:
 
 ```java
 package com.acme.directory.partner.repository;
@@ -218,11 +218,11 @@ public interface PartnerContactRepository extends LdapRepository<PartnerContact>
 }
 ```
 
-Không nên tái sử dụng một entity cho hai directory nếu cấu trúc objectClass, tên attribute hoặc nhánh DN khác nhau. Tách entity giúp mapping thể hiện đúng schema của từng nguồn và tránh việc một thay đổi schema ngoài ý muốn ảnh hưởng nhóm repository còn lại.
+Avoid reusing a single entity across two directories if `objectClass` structures, attribute names, or DN branches differ. Separating entities ensures each mapping reflects its source's schema accurately and keeps an unexpected schema change from breaking the other repository group.
 
-## Kết hợp nhiều repository ở tầng nghiệp vụ
+## Combining Multiple Repositories in the Business Layer
 
-Service có thể nhận các repository theo kiểu constructor injection và phối hợp kết quả:
+A service can receive repositories via constructor injection and combine their results:
 
 ```java
 package com.acme.application;
@@ -250,46 +250,46 @@ public class DirectoryLookupService {
         return employeeRepository.findByCommonName(commonName);
     }
 
-    // Các phương thức nghiệp vụ khác có thể gọi repository đối tác
-    // rồi chuyển kết quả thành DTO chung để trả về cho ứng dụng.
+    // Other business methods can call the partner repository
+    // and map results into a shared DTO for the application.
 }
 ```
 
-Khi cần gọi trực tiếp `LdapTemplate` thay vì repository, hãy inject đúng bean bằng `@Qualifier`, ví dụ `@Qualifier("partnerLdapTemplate")`. Khi ứng dụng có nhiều bean cùng kiểu `LdapTemplate` hoặc `ContextSource`, inject chỉ dựa vào kiểu sẽ gây lỗi không xác định được bean. Có thể đánh dấu một bean là `@Primary` nếu thực sự có một directory mặc định, nhưng các điểm truy cập cần nguồn cụ thể vẫn nên dùng `@Qualifier` hoặc `ldapTemplateRef` tường minh.
+When calling `LdapTemplate` directly instead of a repository, inject the exact bean with `@Qualifier`, such as `@Qualifier("partnerLdapTemplate")`. When multiple beans of type `LdapTemplate` or `ContextSource` exist, autowiring by type alone fails with an ambiguous bean error. You may mark one bean `@Primary` if there genuinely is a default directory, but call sites needing a specific source should still use `@Qualifier` or `ldapTemplateRef` explicitly.
 
-Repository chỉ truy vấn trong directory được cấu hình cho nó. Nếu chức năng cần tìm trên nhiều directory, service phải gọi từng repository rồi tổng hợp kết quả. LDAP không tự thực hiện join giữa hai máy chủ độc lập; cần quy định cách xử lý bản ghi trùng, thứ tự ưu tiên nguồn và phân trang cho từng truy vấn.
+A repository only queries the directory configured for it. If a feature must search across multiple directories, the service must invoke each repository and aggregate the results. LDAP does not natively join across two independent servers; define duplicate handling, source precedence, and per-query pagination explicitly.
 
-## Những điểm cần kiểm soát khi vận hành
+## Operational Controls to Maintain
 
-| Điểm kiểm soát | Cách thực hiện |
+| Control Point | How to Implement |
 |---|---|
-| Chọn đúng directory | Đặt tên bean rõ nghĩa, dùng `@Qualifier` và cấu hình `ldapTemplateRef` cho từng package repository. |
-| Phạm vi DN | Xác định base DN ở `ContextSource`; kiểm tra `@Entry.base` là nhánh tương đối đúng với directory đó. |
-| Schema | Dùng entity riêng khi objectClass hoặc attribute giữa các directory khác nhau. |
-| Quyền truy cập | Cấp tài khoản bind theo nguyên tắc quyền tối thiểu; tách tài khoản đọc và ghi nếu nghiệp vụ yêu cầu. |
-| Bảo mật kết nối | Dùng LDAPS hoặc StartTLS, xác minh chứng thư máy chủ và quản lý bí mật ngoài mã nguồn. |
-| Bộ lọc tìm kiếm | Ưu tiên derived query hoặc `LdapQueryBuilder`; không nối trực tiếp dữ liệu đầu vào vào chuỗi LDAP filter. |
-| Kết nối và tải | Theo dõi timeout, lỗi bind, số kết nối và thời gian truy vấn riêng cho từng directory; cấu hình pooling độc lập nếu cần. |
-| Tính nhất quán | Xem thao tác trên các directory là các bước độc lập; thiết kế retry, tính idempotent và bù trừ khi cần phối hợp nhiều lần ghi. |
+| Selecting the right directory | Name beans clearly, use `@Qualifier`, and configure `ldapTemplateRef` per repository package. |
+| DN scope | Configure base DN on `ContextSource`; verify `@Entry.base` is the right relative branch for that directory. |
+| Schema | Use separate entities when `objectClass` or attributes differ across directories. |
+| Access permissions | Grant bind accounts least-privilege rights; separate read and write accounts if business rules require. |
+| Connection security | Use LDAPS or StartTLS, verify server certificates, and keep secrets out of source code. |
+| Search filters | Prefer derived queries or `LdapQueryBuilder`; never concatenate raw input directly into LDAP filter strings. |
+| Connections and load | Monitor timeouts, bind failures, connection counts, and query latency separately per directory; configure independent pooling if needed. |
+| Consistency | Treat operations across directories as independent steps; design retries, idempotency, and compensation when coordinating multiple writes. |
 
-Một DN có thể chỉ duy nhất trong một directory. Khi tổng hợp dữ liệu, không nên dùng DN làm khóa toàn cục nếu nhiều directory có thể chứa cùng cấu trúc DN. Hãy gắn thêm định danh nguồn hoặc chuyển dữ liệu sang một mô hình DTO có trường chỉ rõ directory xuất xứ.
+A DN may only be unique within one directory. When aggregating data, avoid using DN as a global key if multiple directories can share identical DN structures. Attach a source identifier or map records into a DTO with an explicit originating directory field.
 
-Các thao tác ghi trên hai LDAP server riêng biệt không tạo thành một giao dịch nguyên tử chung. Nếu bước ghi thứ hai thất bại sau khi bước thứ nhất thành công, tầng nghiệp vụ cần ghi nhận trạng thái từng bước và quyết định retry hoặc thực hiện thao tác bù. Không nên giả định một `@Transactional` thông thường có thể rollback đồng thời nhiều directory độc lập.
+Writes across two separate LDAP servers do not form a single atomic transaction. If the second write fails after the first succeeds, the business layer must track per-step status and decide whether to retry or execute a compensating action. Never assume a standard `@Transactional` annotation rolls back multiple independent directories together.
 
-## Kiểm thử cấu hình nhiều directory
+## Testing Multi-Directory Configurations
 
-Kiểm thử tích hợp nên khởi chạy hai LDAP server độc lập hoặc hai directory cô lập. Tạo dữ liệu nhận diện riêng trong từng directory, sau đó xác minh:
+Integration tests should start two independent LDAP servers or two isolated directories. Seed distinct identifying entries in each directory, then verify:
 
-1. `EmployeeRepository` chỉ đọc và ghi dữ liệu trên employee directory.
-2. `PartnerContactRepository` chỉ đọc và ghi dữ liệu trên partner directory.
-3. Một DN giống nhau ở hai directory vẫn được xử lý như hai bản ghi thuộc hai nguồn khác nhau.
-4. Sai URL, sai thông tin bind, lỗi chứng thư hoặc timeout được báo cáo đúng theo directory gặp lỗi.
-5. Các thao tác tìm kiếm sử dụng thuộc tính và objectClass phù hợp với schema của từng directory.
+1. `EmployeeRepository` reads and writes only in the employee directory.
+2. `PartnerContactRepository` reads and writes only in the partner directory.
+3. Identical DNs in both directories are still treated as two records from two distinct sources.
+4. Bad URLs, wrong bind credentials, certificate errors, or timeouts are reported under the failing directory.
+5. Search operations use attributes and `objectClass` values matching each directory's schema.
 
-Nên kiểm thử cả đường đọc và đường ghi, vì cấu hình sai có thể không lộ ra khi hai directory tình cờ chứa dữ liệu tương tự. Log và metric cũng nên gắn tên directory hoặc tên template để việc chẩn đoán không phải suy đoán request đã đi tới máy chủ nào.
+Test both read and write paths, because misconfigurations may stay hidden when two directories happen to contain similar test data. Logs and metrics should also tag the directory or template name so troubleshooting never guesses which server a request reached.
 
-## Khi nào nên tách ContextSource và Template?
+## When Should You Separate ContextSource and Template?
 
-Tách riêng khi các nguồn có URL, base DN, thông tin xác thực, schema, quyền truy cập hoặc vòng đời vận hành khác nhau. Nếu nhiều nhóm repository thực sự dùng chung một directory, cùng base DN và cùng chính sách truy cập, chúng có thể dùng chung một `ContextSource` và `LdapTemplate`, đồng thời vẫn được tổ chức thành các package repository riêng khi điều đó giúp phân chia miền nghiệp vụ.
+Separate them when sources differ in URL, base DN, credentials, schema, access permissions, or operational lifecycle. If multiple repository groups genuinely share the exact same directory, base DN, and access policy, they can share one `ContextSource` and `LdapTemplate` while still being organized into separate repository packages where domain separation helps.
 
-Thiết kế tốt giúp mỗi repository có một đường đi rõ ràng tới directory đích. Khi thêm directory mới, tạo cấu hình, template, package repository và mapping entity tương ứng; sau đó bổ sung kiểm thử xác nhận dữ liệu không đi nhầm nguồn.
+A clean design gives every repository a clear, unambiguous path to its target directory. When onboarding a new directory, add its configuration, template, repository package, and entity mappings, then add tests confirming data never routes to the wrong source.

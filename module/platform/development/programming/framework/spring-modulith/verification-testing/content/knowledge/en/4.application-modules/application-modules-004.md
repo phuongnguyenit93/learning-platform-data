@@ -1,42 +1,42 @@
-# Đọc tên và base package của module
+# Reading Module Names and Base Packages
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng `ApplicationModules` để lấy từng `ApplicationModule` đã phát hiện trong ứng dụng Spring Modulith.
-- Phân biệt **định danh logic** (`getIdentifier()`), **tên hiển thị** (`getDisplayName()`) và **package nền** (`getBasePackage()`).
-- Đọc tên package đầy đủ bằng `getBasePackage().getName()` để ghi log, kiểm tra và đối chiếu ranh giới mã nguồn.
-- Tùy chỉnh tên hiển thị bằng `@ApplicationModule(displayName = ...)` mà không làm thay đổi package nền.
-- Viết kiểm thử JUnit bảo vệ metadata module và đưa kiểm tra này vào quality gate CI.
+- Use `ApplicationModules` to retrieve each `ApplicationModule` detected in a Spring Modulith application.
+- Distinguish between **logical identifier** (`getIdentifier()`), **display name** (`getDisplayName()`), and **base package** (`getBasePackage()`).
+- Read the full package name with `getBasePackage().getName()` for logging, verification, and cross-checking source code boundaries.
+- Customize the display name with `@ApplicationModule(displayName = ...)` without altering the base package.
+- Write JUnit tests to protect module metadata and integrate this check into the CI quality gate.
 
-Trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**, việc đọc đúng metadata của module là cơ sở để xác định ranh giới kiến trúc trước khi chạy `verify()` và kiểm thử hành vi với `@ApplicationModuleTest`. Cùng một module có thể mang ba dạng thông tin khác nhau: tên dùng để định danh, tên dành cho con người và địa chỉ package trong mã nguồn.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** track, reading module metadata accurately is the basis for identifying architectural boundaries before running `verify()` and testing behavior with `@ApplicationModuleTest`. The same module can carry three different forms of information: a name used for identification, a name meant for humans, and a package address in source code.
 
-## 1. Ba thông tin không nên nhầm lẫn
+## 1. Three Pieces of Information Not to Confuse
 
-Xét một module quản lý đơn hàng:
+Consider an order management module:
 
-| Thông tin | API | Ví dụ | Mục đích |
+| Information | API | Example | Purpose |
 | --- | --- | --- | --- |
-| Định danh logic | `module.getIdentifier()` | `orders` | Nhận diện module trong mô hình, dùng khi tra cứu và khai báo phụ thuộc |
-| Tên hiển thị | `module.getDisplayName()` | `Quản lý đơn hàng` | Diễn giải cho người đọc, tài liệu hoặc báo cáo |
-| Package nền | `module.getBasePackage().getName()` | `com.acme.bookstore.orders` | Xác định phạm vi package mà module sở hữu |
+| Logical identifier | `module.getIdentifier()` | `orders` | Identify the module in the model, used for lookups and dependency declarations |
+| Display name | `module.getDisplayName()` | `Order Management` | Readable description for readers, documentation, or reports |
+| Base package | `module.getBasePackage().getName()` | `com.acme.bookstore.orders` | Identify the package scope owned by the module |
 
-Ba giá trị này **có liên quan nhưng không đồng nhất**. Tên hiển thị có thể đổi cho dễ đọc mà package nền không đổi; package nền là tên đầy đủ theo quy tắc đặt package của Java; định danh logic phục vụ việc gọi tên một module theo cách Spring Modulith nhận diện.
+These three values are **related but not identical**. The display name can be changed for readability without changing the base package; the base package is the full name following Java package naming rules; the logical identifier serves to name a module the way Spring Modulith recognizes it.
 
-Ví dụ, dòng báo cáo:
+For example, the report lines:
 
 ```text
 ID: orders
-Tên hiển thị: Quản lý đơn hàng
+Display name: Order Management
 Base package: com.acme.bookstore.orders
 ```
 
-đều mô tả **cùng một module**, không phải ba module khác nhau.
+all describe **the same module**, not three different modules.
 
-## 2. Ví dụ xuyên suốt: ứng dụng Bookstore
+## 2. Running Example: Bookstore Application
 
-Giả sử ứng dụng có package gốc `com.acme.bookstore`:
+Suppose the application has the root package `com.acme.bookstore`:
 
 ```text
 src/main/java/com/acme/bookstore/
@@ -56,7 +56,7 @@ src/main/java/com/acme/bookstore/
         └── DeliveryService.java
 ```
 
-Lớp ứng dụng:
+Application class:
 
 ```java
 // src/main/java/com/acme/bookstore/BookstoreApplication.java
@@ -74,7 +74,7 @@ public class BookstoreApplication {
 }
 ```
 
-Với cơ chế phát hiện mặc định của Spring Modulith, các package con trực tiếp `catalog`, `orders`, `shipping` tạo thành ba application module. Các package `catalog.internal` và `orders.internal` nằm **bên trong** module tương ứng.
+With Spring Modulith's default detection mechanism, the direct sub-packages `catalog`, `orders`, and `shipping` form three application modules. The `catalog.internal` and `orders.internal` packages reside **inside** their respective modules.
 
 ```mermaid
 flowchart TD
@@ -86,11 +86,11 @@ flowchart TD
     S --> SI["shipping.internal"]
 ```
 
-Nếu dùng chiến lược phát hiện khác, kết quả có thể thay đổi. Vì vậy, luôn kiểm tra metadata thực tế bằng `ApplicationModules` thay vì suy đoán chỉ từ tên thư mục.
+If a different detection strategy is used, the result may change. Therefore, always verify the actual metadata via `ApplicationModules` rather than guessing solely from directory names.
 
-## 3. Lấy `ApplicationModules` để đọc metadata
+## 3. Obtaining `ApplicationModules` to Read Metadata
 
-Một bài kiểm thử JUnit 5 tối thiểu:
+A minimal JUnit 5 test:
 
 ```java
 // src/test/java/com/acme/bookstore/ModuleMetadataTests.java
@@ -117,19 +117,19 @@ class ModuleMetadataTests {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `ApplicationModules.of(BookstoreApplication.class)` tạo mô hình module từ package của lớp ứng dụng.
-2. `modules.forEach(...)` duyệt các `ApplicationModule` đã phát hiện.
-3. Mỗi module cung cấp thông tin logic, hiển thị và package nền.
+1. `ApplicationModules.of(BookstoreApplication.class)` builds the module model from the application class's package.
+2. `modules.forEach(...)` iterates over the detected `ApplicationModule` instances.
+3. Each module provides logical, display, and base package information.
 
-Đây là **kiểm tra cấu trúc tĩnh**; không cần `@SpringBootTest`, kết nối cơ sở dữ liệu, HTTP server hay message broker chỉ để đọc metadata.
+This is a **static structural check**; `@SpringBootTest`, database connections, an HTTP server, or a message broker are not needed just to read metadata.
 
-Lưu ý phiên bản: `getIdentifier()` có từ Spring Modulith **1.3**. Với các phiên bản cũ hơn, cần đối chiếu Javadoc của đúng phiên bản dự án thay vì sao chép nguyên ví dụ. Nội dung bài dùng API Spring Modulith hiện hành.
+Version note: `getIdentifier()` was introduced in Spring Modulith **1.3**. For older versions, check the Javadoc for the exact project version rather than copying the example verbatim. This lesson uses the current Spring Modulith API.
 
-## 4. Đọc tên logic của module: `getIdentifier()`
+## 4. Reading a Module's Logical Name: `getIdentifier()`
 
-`getIdentifier()` trả về một `ApplicationModuleIdentifier`, không phải một `String`. Khi in trực tiếp, `toString()` thường biểu diễn giá trị định danh:
+`getIdentifier()` returns an `ApplicationModuleIdentifier`, not a `String`. When printed directly, `toString()` typically represents the identifier value:
 
 ```java
 ApplicationModules modules =
@@ -141,7 +141,7 @@ modules.stream()
         .forEach(System.out::println);
 ```
 
-Danh sách dự kiến với cấu hình mặc định:
+Expected list with default configuration:
 
 ```text
 catalog
@@ -149,35 +149,35 @@ orders
 shipping
 ```
 
-Trong ứng dụng được cấu hình theo cách khác, định danh có thể không đơn giản là đoạn package cuối. Vì thế **không nên tự cắt chuỗi** `com.acme.bookstore.orders` để suy ra ID hoặc giả định mọi cấu hình đều dùng ID ngắn `orders`.
+In an application configured differently, the identifier might not simply be the last package segment. Therefore, **do not manually slice the string** `com.acme.bookstore.orders` to infer the ID or assume every configuration uses the short ID `orders`.
 
-Nếu cần tìm lại module từ định danh:
+If you need to look up the module again by identifier:
 
 ```java
 var orders = modules.getModuleByName("orders")
         .orElseThrow(() ->
-                new IllegalStateException("Không tìm thấy module orders"));
+                new IllegalStateException("Orders module not found"));
 
 System.out.println(orders.getIdentifier());
 ```
 
-`getModuleByName("orders")` dùng định danh logic thực tế, **không dùng tên hiển thị**. Nếu ID thay đổi do cấu hình phát hiện module, hãy đọc danh sách ID trước rồi cập nhật khóa tra cứu tương ứng.
+`getModuleByName("orders")` uses the actual logical identifier, **not the display name**. If the ID changes due to module detection configuration, read the ID list first and then update the lookup key accordingly.
 
-## 5. Đọc tên hiển thị: `getDisplayName()`
+## 5. Reading the Display Name: `getDisplayName()`
 
-Tên hiển thị được sử dụng khi cần mô tả module theo ngôn ngữ tự nhiên. Không nên coi đây là khóa logic hoặc cố định cách Spring Modulith sinh tên mặc định, vì tên hiển thị có thể được tùy chỉnh.
+The display name is used when you need to describe the module in natural language. Do not treat it as a logical key or hardcode assumptions about how Spring Modulith generates default names, because the display name can be customized.
 
-Trong ví dụ, khai báo tên hiển thị cho `orders` tại **package nền của module**:
+In this example, declare a display name for `orders` in the **module's base package**:
 
 ```java
 // src/main/java/com/acme/bookstore/orders/package-info.java
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Quản lý đơn hàng"
+        displayName = "Order Management"
 )
 package com.acme.bookstore.orders;
 ```
 
-Sau đó đọc:
+Then read it:
 
 ```java
 ApplicationModules modules =
@@ -190,29 +190,29 @@ System.out.println(orders.getDisplayName());
 System.out.println(orders.getBasePackage().getName());
 ```
 
-Kết quả mong đợi, nếu không có cấu hình thay đổi định danh hoặc package:
+Expected output, assuming no configuration alters the identifier or package:
 
 ```text
 orders
-Quản lý đơn hàng
+Order Management
 com.acme.bookstore.orders
 ```
 
-Chỉ có **tên hiển thị** được thay đổi bằng `displayName`. Package Java vẫn là `com.acme.bookstore.orders` và ID logic mặc định vẫn là `orders`.
+Only the **display name** was changed via `displayName`. The Java package remains `com.acme.bookstore.orders` and the default logical ID remains `orders`.
 
-Nếu thêm module `shipping` hoặc sửa hiển thị của module `catalog`, hãy đọc kết quả thay vì đoán việc viết hoa hoặc chuyển đổi tên có dấu. Một báo cáo ổn định nên phân biệt dữ liệu dùng để máy so sánh (ID, package) với dữ liệu dùng để hiển thị (display name).
+If you add a `shipping` module or edit the display name of `catalog`, read the actual output rather than guessing capitalization or diacritic conversion. A reliable report should separate machine-comparable data (ID, package) from human-facing display data (display name).
 
-### Khi nào đặt tên hiển thị tùy chỉnh?
+### When Should You Set a Custom Display Name?
 
-- Module có tên kỹ thuật ngắn, ví dụ `orders`, nhưng cần tên rõ nghĩa trong tài liệu cho nhóm nghiệp vụ.
-- Mã nguồn dùng package tiếng Anh nhưng báo cáo kiến trúc dùng tiếng Việt.
-- Hai module có tên tương đối gần nhau và cần cách diễn giải khác biệt.
+- The module has a short technical name, such as `orders`, but needs a clearer name in documentation for business stakeholders.
+- The source code uses English packages, while the architecture report uses Vietnamese.
+- Two modules have relatively similar names and need distinct descriptions.
 
-Không nên đổi tên hiển thị để **che** ranh giới chưa tốt. Ví dụ, package `common` mang quá nhiều trách nhiệm thì đặt display name thật đẹp vẫn không giải quyết được vấn đề kiến trúc.
+Do not rename the display name to **mask** poor boundaries. For example, if a `common` package carries too many responsibilities, giving it a nice display name still does not fix the architectural problem.
 
-## 6. Đọc base package: `getBasePackage().getName()`
+## 6. Reading the Base Package: `getBasePackage().getName()`
 
-`module.getBasePackage()` trả về đối tượng **`org.springframework.modulith.core.JavaPackage`**, không phải chuỗi. Để lấy tên package Java đầy đủ, gọi tiếp `getName()`:
+`module.getBasePackage()` returns an **`org.springframework.modulith.core.JavaPackage`** object, not a string. To obtain the full Java package name, call `getName()`:
 
 ```java
 ApplicationModules modules =
@@ -226,7 +226,7 @@ System.out.println(basePackage);
 // com.acme.bookstore.orders
 ```
 
-Đối tượng `JavaPackage` còn có `getLocalName()`, trả về **đoạn cuối** của tên package:
+The `JavaPackage` object also has `getLocalName()`, which returns the **last segment** of the package name:
 
 ```java
 String fullName = orders.getBasePackage().getName();
@@ -236,23 +236,23 @@ System.out.println(fullName);  // com.acme.bookstore.orders
 System.out.println(localName); // orders
 ```
 
-Trong cấu trúc này, local name tình cờ giống ID logic. Đây không phải hợp đồng bắt buộc giữa `getIdentifier()` và `getLocalName()`, nhất là trong dự án có tùy chỉnh phát hiện hoặc tên module đầy đủ.
+In this structure, the local name happens to match the logical ID. This is not a mandatory contract between `getIdentifier()` and `getLocalName()`, especially in projects with custom detection or fully qualified module names.
 
-**Base package không phải đường dẫn file hệ điều hành.** Giá trị `com.acme.bookstore.orders` là tên package Java; ở dự án Maven hoặc Gradle tiêu chuẩn, mã nguồn có thể được bố trí trong `src/main/java/com/acme/bookstore/orders`, nhưng nguồn được biên dịch, mã tạo ra hoặc các module nhiều source set có thể được tổ chức khác.
+**A base package is not an operating system file path.** The value `com.acme.bookstore.orders` is a Java package name; in a standard Maven or Gradle project, the source code may live in `src/main/java/com/acme/bookstore/orders`, but compiled sources, generated code, or multi-source-set modules may be laid out differently.
 
-### Base package xác định ranh giới gì?
+### What Boundary Does the Base Package Define?
 
-Trong cách tổ chức module mặc định:
+In the default module organization:
 
-- Các kiểu công khai nằm **trực tiếp** trong `com.acme.bookstore.orders` tạo nên giao diện công khai mặc định của module `orders`.
-- Các kiểu thuộc `com.acme.bookstore.orders.internal` vẫn nằm trong module `orders`, nhưng là phần nội bộ theo quy tắc encapsulation mặc định.
-- Module khác không mặc nhiên được phép phụ thuộc vào `orders.internal` chỉ vì Java cho phép import một kiểu được khai báo `public`.
+- Public types placed **directly** in `com.acme.bookstore.orders` form the default public interface of the `orders` module.
+- Types belonging to `com.acme.bookstore.orders.internal` still belong to the `orders` module, but are internal under the default encapsulation rules.
+- Other modules are not implicitly allowed to depend on `orders.internal` merely because Java permits importing a type declared `public`.
 
-Có thể dùng **named interface** hoặc cấu hình module mở để điều chỉnh bề mặt công khai trong những trường hợp có chủ đích. Tuy nhiên, tên của base package vẫn biểu diễn vị trí nền của module; việc công bố thêm API không biến package con thành một module ngang hàng.
+You can use **named interfaces** or open module configuration to adjust the public surface in intentional cases. However, the base package name still represents the module's root location; exposing additional APIs does not turn a sub-package into a sibling module.
 
-## 7. Xuất bảng metadata dễ kiểm tra
+## 7. Printing an Easy-to-Inspect Metadata Table
 
-Log `System.out::println` nguyên một đối tượng `ApplicationModule` có thể khó đọc và không ổn định. Với báo cáo kiến trúc, nên chọn ba trường rõ ràng và **sắp xếp theo ID**:
+Logging `System.out::println` on an entire `ApplicationModule` object can be hard to read and unstable. For architectural reports, select three clear fields and **sort by ID**:
 
 ```java
 package com.acme.bookstore;
@@ -282,20 +282,20 @@ class ModuleReportTests {
 }
 ```
 
-Đầu ra minh họa (tên hiển thị mặc định của các module khác có thể khác):
+Illustrative output (default display names of other modules may vary):
 
 ```text
-ID       | Display name    | Base package
-catalog  | Catalog         | com.acme.bookstore.catalog
-orders   | Quản lý đơn hàng| com.acme.bookstore.orders
-shipping | Shipping        | com.acme.bookstore.shipping
+ID       | Display name     | Base package
+catalog  | Catalog          | com.acme.bookstore.catalog
+orders   | Order Management | com.acme.bookstore.orders
+shipping | Shipping         | com.acme.bookstore.shipping
 ```
 
-Sắp xếp theo ID giúp dễ đối chiếu hai lần chạy và giảm nhiễu khi xem log CI. Đừng kiểm thử bằng cách so sánh cả khối văn bản xuất từ console: một thay đổi định dạng không liên quan kiến trúc có thể làm test thất bại.
+Sorting by ID makes it easy to compare two runs and reduces noise when reading CI logs. Do not test by comparing the entire console output text block: an unrelated formatting change can cause the test to fail.
 
-## 8. Viết kiểm thử metadata để ngăn hồi quy
+## 8. Writing Metadata Tests to Prevent Regressions
 
-Giả sử nhóm đã thống nhất ba module và package nền của chúng. Một bài kiểm thử JUnit có thể xác minh toàn bộ phép ánh xạ **ID → base package**:
+Suppose the team has agreed on the three modules and their base packages. A JUnit test can verify the entire **ID → base package** mapping:
 
 ```java
 package com.acme.bookstore;
@@ -332,30 +332,30 @@ class ModuleMetadataContractTests {
 }
 ```
 
-Bài test này phát hiện **thiếu module**, **thừa module** hoặc **module bị chuyển package nền**. Nó không phụ thuộc thứ tự duyệt vì so sánh `Map`.
+This test detects **missing modules**, **extra modules**, or **modules whose base package moved**. It does not depend on iteration order because it compares a `Map`.
 
-Với module có tên hiển thị là hợp đồng báo cáo, có thể kiểm tra thêm:
+For modules whose display name is part of a reporting contract, you can also assert:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-// Trong một phương thức @Test, sau khi khởi tạo "modules":
+// Inside a @Test method, after initializing "modules":
 var orders = modules.getModuleByName("orders").orElseThrow();
 
-assertEquals("Quản lý đơn hàng", orders.getDisplayName());
+assertEquals("Order Management", orders.getDisplayName());
 assertEquals("com.acme.bookstore.orders",
         orders.getBasePackage().getName());
 ```
 
-Chỉ assert display name khi nhóm **có chủ ý** yêu cầu chuỗi đó. Nếu ứng dụng thay đổi ngôn ngữ của tên hiển thị thường xuyên, giữ assertion cứng cho ID/base package là đủ để bảo vệ ranh giới.
+Only assert the display name when the team **intentionally** requires that exact string. If the application frequently changes the language of display names, keeping strict assertions on ID/base package is enough to protect boundaries.
 
-### Bài test metadata bổ sung được gì cho `verify()`?
+### What Do Metadata Tests Add to `verify()`?
 
-`verify()` kiểm tra các vi phạm kiến trúc trong mô hình đã được nhận diện, chẳng hạn phụ thuộc vòng hoặc truy cập trái phép vào phần nội bộ. Nó **không tự biết** nhóm phát triển mong muốn chính xác ba module `catalog`, `orders`, `shipping`.
+`verify()` checks for architectural violations within the detected model, such as cyclic dependencies or unauthorized access to internal parts. It **does not inherently know** that the development team expects the exact three modules `catalog`, `orders`, and `shipping`.
 
-Nếu một refactor vô tình gộp `orders` và `shipping` vào một module `business`, việc kiểm tra quan hệ phụ thuộc trên mô hình mới có thể không báo lỗi theo đúng kỳ vọng kiến trúc ban đầu. Bài test metadata phát hiện thay đổi cấu trúc này.
+If a refactor accidentally merges `orders` and `shipping` into a `business` module, checking dependency relationships on the new model might not report errors according to the original architectural expectations. Metadata tests detect this structural change.
 
-Cách ghép hai lớp kiểm tra:
+How to combine both verification layers:
 
 ```java
 package com.acme.bookstore;
@@ -372,52 +372,52 @@ class ModuleArchitectureTests {
 }
 ```
 
-Khi đưa cả `ModuleMetadataContractTests` và `ModuleArchitectureTests` vào CI, ta vừa kiểm tra **mô hình được phát hiện có đúng phạm vi**, vừa kiểm tra **phụ thuộc giữa các module đã phát hiện có hợp lệ**.
+When both `ModuleMetadataContractTests` and `ModuleArchitectureTests` are included in CI, you verify both that **the detected model has the right scope** and that **dependencies between the detected modules are valid**.
 
-## 9. Lỗi thường gặp khi đọc metadata
+## 9. Common Pitfalls When Reading Metadata
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `getDisplayName()` khác tên package cuối | Tên hiển thị đã được tùy chỉnh hoặc được thư viện diễn giải | Đọc `getIdentifier()` nếu cần khóa logic; đọc `getBasePackage().getName()` nếu cần package |
-| Tra cứu bằng `getModuleByName("Quản lý đơn hàng")` không thấy | Dùng display name thay cho ID | Tra cứu bằng định danh logic, thường là `orders` trong ví dụ |
-| Báo cáo chỉ in `orders` mà thiếu package đầy đủ | Sử dụng `getLocalName()` hoặc tự cắt chuỗi package | Dùng `getBasePackage().getName()` |
-| Base package không khớp thiết kế | Package bị di chuyển hoặc chiến lược phát hiện module đổi | Đối chiếu package gốc và cấu hình phát hiện |
-| Xuất hiện module `common` ngoài dự kiến | Có package `common` trực tiếp dưới package gốc | Xem lại trách nhiệm và vị trí package đó |
-| `verify()` xanh dù danh sách module bị gộp | Mô hình đã phát hiện không khớp tập module mong đợi | Thêm test assertion ánh xạ ID → package |
-| Code dùng `getIdentifier()` không biên dịch | Phiên bản Spring Modulith quá cũ | Tra Javadoc phiên bản đang dùng; nâng cấp nếu phù hợp |
+| `getDisplayName()` differs from the last package segment | The display name was customized or interpreted by the library | Read `getIdentifier()` for a logical key; read `getBasePackage().getName()` for the package |
+| Lookup via `getModuleByName("Order Management")` finds nothing | Display name was used instead of the ID | Look up by logical identifier, usually `orders` in this example |
+| Report prints only `orders` without the full package | `getLocalName()` was used or package string was manually sliced | Use `getBasePackage().getName()` |
+| Base package does not match design | Package was moved or module detection strategy changed | Compare root package and detection configuration |
+| Unexpected `common` module appears | There is a `common` package directly under the root package | Review that package's responsibility and placement |
+| `verify()` passes even though modules were merged | The detected model does not match the expected module set | Add a test asserting the ID → package mapping |
+| Code using `getIdentifier()` fails to compile | Spring Modulith version is too old | Check the Javadoc for the version in use; upgrade if appropriate |
 
-Một số dự án cấu hình phát hiện **chỉ các package được đánh dấu tường minh** hoặc bổ sung package gốc khác. Trong những trường hợp đó, không nên suy luận module chỉ từ thư mục dưới `@SpringBootApplication`: dữ liệu lấy từ `ApplicationModules` mới phản ánh mô hình Spring Modulith đang sử dụng.
+Some projects configure detection for **explicitly annotated packages only** or add other root packages. In such cases, do not infer modules solely from folders under `@SpringBootApplication`: data retrieved from `ApplicationModules` reflects the model Spring Modulith is actually using.
 
-## 10. Bài thực hành
+## 10. Hands-On Exercise
 
-**Bối cảnh:** Một nhóm đang xây dựng quality gate kiến trúc cho hệ thống Bookstore. Họ muốn biết rõ mỗi module được nhận diện bằng ID gì, hiển thị ra sao và sở hữu package nào.
+**Context:** A team is building an architectural quality gate for the Bookstore system. They want to know clearly what ID each module is recognized by, how it is displayed, and which package it owns.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo `BookstoreApplication` và các package `catalog`, `orders`, `shipping` theo ví dụ ở mục 2.
-2. Trong `ModuleMetadataTests`, dùng `ApplicationModules.of(BookstoreApplication.class)` để in ID, display name và base package đầy đủ cho từng module.
-3. Thêm `package-info.java` vào `orders` với `displayName = "Quản lý đơn hàng"`; quan sát trường nào đổi và trường nào giữ nguyên.
-4. So sánh kết quả `getBasePackage().getName()` với `getBasePackage().getLocalName()`; giải thích khác biệt.
-5. Viết `ModuleMetadataContractTests` so sánh tập ánh xạ ID → base package như mục 8.
-6. Tạm chuyển `shipping` xuống `business.shipping`, chạy test và đọc sự khác biệt về ID/package; sau đó khôi phục thiết kế.
-7. Chạy bổ sung bài test `ApplicationModules.of(...).verify()` để phân biệt thất bại do **metadata sai** với thất bại do **phụ thuộc sai**.
+1. Create `BookstoreApplication` and the `catalog`, `orders`, and `shipping` packages as shown in section 2.
+2. In `ModuleMetadataTests`, use `ApplicationModules.of(BookstoreApplication.class)` to print the ID, display name, and full base package for each module.
+3. Add `package-info.java` to `orders` with `displayName = "Order Management"`; observe which field changes and which fields stay the same.
+4. Compare the output of `getBasePackage().getName()` with `getBasePackage().getLocalName()`; explain the difference.
+5. Write `ModuleMetadataContractTests` comparing the ID → base package mapping as shown in section 8.
+6. Temporarily move `shipping` under `business.shipping`, run the tests, and observe the differences in ID/package; then restore the design.
+7. Run an additional `ApplicationModules.of(...).verify()` test to distinguish failures caused by **wrong metadata** from failures caused by **invalid dependencies**.
 
-**Tiêu chí hoàn thành:** Bạn có thể giải thích vì sao `orders`, `Quản lý đơn hàng` và `com.acme.bookstore.orders` cùng mô tả một module; đọc đúng kiểu và giá trị của ba API; viết được kiểm thử phát hiện thay đổi package nền ngoài ý muốn.
+**Completion Criteria:** You can explain why `orders`, `Order Management`, and `com.acme.bookstore.orders` all describe the same module; read the exact types and values of the three APIs; and write tests that detect unintended base package changes.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao `getBasePackage()` không thể coi như một `String` thuần?
-2. Khi đổi `displayName` ở `package-info.java`, ID logic và package nền có bắt buộc đổi theo không?
-3. Vì sao code tra cứu module nên dùng `getIdentifier()` thay vì `getDisplayName()`?
-4. `getLocalName()` và `getName()` của `JavaPackage` khác nhau thế nào?
-5. Một module được đổi từ `com.acme.bookstore.orders` sang `com.acme.bookstore.sales.orders` nhưng các phụ thuộc vẫn hợp lệ. Kiểm thử nào có thể giúp phát hiện thay đổi ranh giới ngoài ý muốn?
-6. Tại sao test metadata và `verify()` vẫn cần thêm `@ApplicationModuleTest` hoặc integration test khi có luồng sự kiện và database?
+1. Why can `getBasePackage()` not be treated as a plain `String`?
+2. When `displayName` is changed in `package-info.java`, do the logical ID and base package necessarily change as well?
+3. Why should module lookup code use `getIdentifier()` instead of `getDisplayName()`?
+4. How do `getLocalName()` and `getName()` on `JavaPackage` differ?
+5. A module is moved from `com.acme.bookstore.orders` to `com.acme.bookstore.sales.orders` while all dependencies remain valid. Which test can help detect this unintended boundary change?
+6. Why do metadata tests and `verify()` still need to be supplemented by `@ApplicationModuleTest` or integration tests when event flows and databases are involved?
 
-## Tổng kết
+## Summary
 
-`ApplicationModule` cung cấp ba thông tin quan trọng: **`getIdentifier()`** để nhận diện module, **`getDisplayName()`** để hiển thị và **`getBasePackage().getName()`** để biết tên package Java đầy đủ của module. Những giá trị này trả lời ba câu hỏi khác nhau; dùng đúng từng giá trị giúp tránh lỗi tra cứu và giả định sai ranh giới. Đưa assertion ánh xạ ID → package vào CI cùng `verify()` để phát hiện cả thay đổi cấu trúc module ngoài dự kiến lẫn phụ thuộc kiến trúc không hợp lệ; `@ApplicationModuleTest` và các bài kiểm thử tích hợp tiếp tục bảo vệ hành vi runtime.
+`ApplicationModule` provides three important pieces of information: **`getIdentifier()`** to identify the module, **`getDisplayName()`** for display, and **`getBasePackage().getName()`** to obtain the module's full Java package name. These values answer three distinct questions; using each one properly prevents lookup errors and wrong boundary assumptions. Put ID → package mapping assertions into CI alongside `verify()` to catch both unexpected module structure changes and invalid architectural dependencies; `@ApplicationModuleTest` and integration tests continue to protect runtime behavior.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — ApplicationModule API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)
 - [Spring Modulith — JavaPackage API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/JavaPackage.html)

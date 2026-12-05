@@ -1,16 +1,16 @@
-# Dọn ngữ cảnh sau test để tránh rò rỉ danh tính
+# Clearing Context After Tests to Prevent Identity Leakage
 
-Một bài test chạy với người dùng `lan` và kết thúc thành công. Nhưng bài test kế tiếp, vốn định kiểm tra request vô danh, lại nhìn thấy `lan` trong `SecurityContextHolder`. Đây là dấu hiệu trạng thái bảo mật đã vượt ra ngoài phạm vi mà bài test sở hữu.
+A test runs as user `lan` and passes. However, the very next test—intended to verify an anonymous request—sees `lan` inside `SecurityContextHolder`. This is a clear sign that security state has escaped the scope owned by the first test.
 
-Spring Security dùng context để gắn `Authentication` với luồng xử lý hiện tại. Trên Servlet, chiến lược mặc định thường lưu context bằng `ThreadLocal`; JUnit và các executor có thể tái sử dụng cùng một thread cho nhiều công việc. Nếu test tự đặt context mà không dọn, danh tính cũ có thể ảnh hưởng đến assertion, dịch vụ hoặc request tiếp theo. Vì vậy, **dọn context là một phần của tính cô lập giữa các bài kiểm thử**.
+Spring Security uses a context to bind `Authentication` to the current execution thread. On Servlet, the default strategy typically stores the context via `ThreadLocal`; JUnit and executors can reuse the same thread across multiple tasks. If a test sets a context without clearing it, the stale identity can affect subsequent assertions, services, or requests. Therefore, **context cleanup is an essential part of test isolation**.
 
-Bài học thuộc chương **Ngữ cảnh và vòng đời** của module **SPRING_SECURITY_TESTING**, tập trung vào cơ chế dọn tự động của `WithSecurityContextTestExecutionListener`, cách sử dụng `TestSecurityContextHolder.clearContext()` và `SecurityContextHolder.clearContext()`, quy tắc `@AfterEach`/`try-finally`, cũng như ranh giới của request Servlet, thread pool và Reactive. Mục tiêu là kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` mà không để danh tính của test này tác động tới test khác.
+This lesson belongs to the **Context and Lifecycle** chapter of the **SPRING_SECURITY_TESTING** module, focusing on automatic cleanup by `WithSecurityContextTestExecutionListener`, how to use `TestSecurityContextHolder.clearContext()` and `SecurityContextHolder.clearContext()`, `@AfterEach`/`try-finally` conventions, and boundaries for Servlet requests, thread pools, and Reactive pipelines. The goal is to verify authentication, authorization, and HTTP protection with `spring-security-test` without one test's identity leaking into another.
 
-## 1. Rò rỉ danh tính là gì?
+## 1. What Is Identity Leakage?
 
-Rò rỉ danh tính xảy ra khi một test hoặc một tác vụ đặt `Authentication` vào context nhưng không dọn hoặc khôi phục trạng thái đúng lúc. Một test sau đó vô tình đọc lại context cũ và chạy với người dùng, role hoặc authority không thuộc về nó.
+Identity leakage occurs when a test or task places an `Authentication` into the context but fails to clear or restore state on time. A subsequent test unintentionally reads the stale context and executes with a user, role, or authority that does not belong to it.
 
-Ví dụ sai:
+Faulty example:
 
 ~~~java
 @Test
@@ -23,91 +23,91 @@ void testAsLan() {
 
     SecurityContextHolder.getContext().setAuthentication(authentication);
 
-    // Assertions cho người dùng lan.
-    // Không có bước cleanup.
+    // Assertions for user lan.
+    // No cleanup step.
 }
 ~~~
 
-Nếu thread chạy test được tái sử dụng, `SecurityContextHolder` vẫn có thể giữ context đã đặt. Test tiếp theo có thể không còn bắt đầu từ trạng thái mong muốn.
+If the test runner thread is reused, `SecurityContextHolder` may still hold the context that was set. The next test may no longer start from the expected clean state.
 
-Một tình huống khác là dùng test holder:
+Another scenario involves the test holder:
 
 ~~~java
 TestSecurityContextHolder.setAuthentication(authentication);
 ~~~
 
-Lệnh này đặt authentication vào cả `TestSecurityContextHolder` và `SecurityContextHolder`. Nếu chỉ dọn một holder, trạng thái test có thể vẫn còn trong holder kia.
+This call places the authentication into both `TestSecurityContextHolder` and `SecurityContextHolder`. Clearing only one holder can leave test state behind in the other.
 
-Rò rỉ có thể gây ra các triệu chứng:
+Leakage can cause symptoms such as:
 
-- Test vô danh bất ngờ đọc được tên người dùng của test trước.
-- Ca kiểm thử thiếu quyền lại được phép vì role cũ còn tồn tại.
-- Assertion về `Authentication` phụ thuộc thứ tự chạy test.
-- Test chạy riêng thì PASS nhưng chạy cả suite lại FAIL.
-- Một tác vụ chạy trong thread pool nhận context không thuộc request/tác vụ hiện tại.
+- An anonymous test unexpectedly reads the username from a previous test.
+- An unauthorized test case passes because a leftover role remains active.
+- Assertions on `Authentication` depend on test execution order.
+- A test passes when run in isolation but fails when running the full suite.
+- A task running on a thread pool picks up a context that does not belong to the current request or task.
 
-## 2. Ai dọn context trong vòng đời test?
+## 2. Who Clears the Context in the Test Lifecycle?
 
-Khi Spring TestContext được sử dụng cùng `spring-security-test` và listener bảo mật mặc định được đăng ký, `WithSecurityContextTestExecutionListener` chịu trách nhiệm dọn context sau mỗi phương thức test. Listener này xử lý các annotation như `@WithMockUser`, `@WithAnonymousUser`, `@WithUserDetails` và annotation tùy biến dựa trên `@WithSecurityContext`.
+When Spring TestContext is used with `spring-security-test` and the default security listener is registered, `WithSecurityContextTestExecutionListener` is responsible for clearing the context after each test method. This listener handles annotations such as `@WithMockUser`, `@WithAnonymousUser`, `@WithUserDetails`, and custom annotations meta-annotated with `@WithSecurityContext`.
 
-Trình tự điển hình với JUnit Jupiter:
+Typical sequence with JUnit Jupiter:
 
 ~~~text
 Spring TestContext: beforeTestMethod
   └─ WithSecurityContextTestExecutionListener
-       └─ thiết lập context nếu test có annotation bảo mật
+       └─ sets up context if the test has a security annotation
 JUnit Jupiter: @BeforeEach
 JUnit Jupiter: @Test
 JUnit Jupiter: @AfterEach
 Spring TestContext: afterTestMethod
   └─ WithSecurityContextTestExecutionListener
        └─ TestSecurityContextHolder.clearContext()
-            ├─ dọn TestSecurityContextHolder
-            └─ dọn SecurityContextHolder
+            ├─ clears TestSecurityContextHolder
+            └─ clears SecurityContextHolder
 ~~~
 
-Điều quan trọng: `@AfterEach` chạy trước callback `afterTestMethod` của Spring TestContext. Do đó, khi dùng `@WithMockUser` theo cơ chế listener mặc định, authentication do annotation tạo thường vẫn có thể đọc được trong `@AfterEach` (trừ khi code test đã thay đổi hoặc xóa nó). Listener dọn sau đó.
+Key detail: `@AfterEach` runs before Spring TestContext's `afterTestMethod` callback. Consequently, when using `@WithMockUser` under the default listener mechanism, the annotation-created authentication can still be read inside `@AfterEach` (unless test code modified or cleared it). The listener cleans up afterward.
 
-Với test dùng annotation, bạn thường **không cần tự dọn lại context** chỉ vì đã dùng `@WithMockUser`. Hãy để listener quản lý vòng đời. Tuy nhiên, nếu test tự thay đổi holder, tự đặt context ngoài cơ chế annotation hoặc không chạy listener mặc định, cần chủ động quản lý cleanup.
+For annotation-based tests, you normally **do not need to clear the context manually** just because you used `@WithMockUser`. Let the listener manage the lifecycle. However, if a test mutates the holder directly, sets a context outside the annotation mechanism, or runs without the default listener, you must manage cleanup explicitly.
 
-Listener chỉ dọn trạng thái bảo mật. Nó không xóa dữ liệu fixture, không rollback transaction ngoài cơ chế transaction test, không đóng executor do test tạo và không hoàn nguyên biến static của ứng dụng.
+The listener only clears security state. It does not delete fixture data, roll back transactions outside the test transaction mechanism, shut down executors created by the test, or reset application static variables.
 
-## 3. Phân biệt hai phương thức clearContext()
+## 3. Distinguishing the Two clearContext() Methods
 
-Spring Security có hai API thường được dùng khi cleanup. Tên gần giống nhau nhưng phạm vi khác nhau:
+Spring Security provides two APIs commonly used during cleanup. Their names are similar, but their scopes differ:
 
-| API | Phạm vi dọn | Khi nào dùng |
+| API | Cleanup scope | When to use |
 | --- | --- | --- |
-| `SecurityContextHolder.clearContext()` | Dọn context của `SecurityContextHolder` trên chiến lược/luồng hiện tại | Test hoặc mã ứng dụng tự đặt trực tiếp vào security holder |
-| `TestSecurityContextHolder.clearContext()` | Dọn context trong `TestSecurityContextHolder` **và** `SecurityContextHolder` | Test đã dùng test holder hoặc cần xóa toàn bộ trạng thái test security |
+| `SecurityContextHolder.clearContext()` | Clears the context in `SecurityContextHolder` on the current strategy/thread | Tests or application code that wrote directly to the security holder |
+| `TestSecurityContextHolder.clearContext()` | Clears the context in both `TestSecurityContextHolder` **and** `SecurityContextHolder` | Tests that used the test holder or need to clear all test security state |
 
-Ví dụ:
+Example:
 
 ~~~java
-// Khi chỉ đặt trực tiếp vào SecurityContextHolder:
+// When setting directly on SecurityContextHolder:
 SecurityContextHolder.setContext(context);
 try {
-    // Thực hiện phần kiểm thử cần context.
+    // Execute the test code that requires the context.
 } finally {
     SecurityContextHolder.clearContext();
 }
 
-// Khi đặt qua TestSecurityContextHolder:
+// When setting via TestSecurityContextHolder:
 TestSecurityContextHolder.setContext(context);
 try {
-    // Thực hiện phần kiểm thử cần context.
+    // Execute the test code that requires the context.
 } finally {
     TestSecurityContextHolder.clearContext();
 }
 ~~~
 
-Nếu gọi `SecurityContextHolder.clearContext()` sau khi đã dùng `TestSecurityContextHolder.setContext(...)`, test holder có thể vẫn giữ context. Một request tiếp theo được cấp lại context từ test holder có thể khôi phục danh tính cũ. Vì vậy, hãy chọn API dọn tương ứng với API thiết lập.
+If you call `SecurityContextHolder.clearContext()` after calling `TestSecurityContextHolder.setContext(...)`, the test holder may still retain the context. A subsequent request fed from the test holder could restore the old identity. Always match the cleanup API to the setup API.
 
-Không nên assert rằng `SecurityContextHolder.getContext()` trả về `null` sau khi gọi `clearContext()`. Với chiến lược mặc định, lần gọi `getContext()` tiếp theo có thể tạo một context trống mới. Nếu muốn kiểm tra trạng thái, hãy đọc `getAuthentication()` và xác minh nó chưa có giá trị.
+Do not assert that `SecurityContextHolder.getContext()` returns `null` after calling `clearContext()`. Under the default strategy, the next call to `getContext()` creates a new empty context. If you want to verify state, read `getAuthentication()` and verify it has no value.
 
-## 4. Dùng @AfterEach cho context tự thiết lập
+## 4. Using @AfterEach for Manually Configured Contexts
 
-Nếu test tự tạo context trong `@BeforeEach` hoặc trong thân test, có thể dùng `@AfterEach` để dọn:
+If a test creates a context manually in `@BeforeEach` or in the test body, `@AfterEach` can be used to clear it:
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -147,9 +147,9 @@ class ManualContextCleanupTest {
 }
 ~~~
 
-Trong ví dụ này, test tự quản lý `SecurityContextHolder` và dọn đúng holder ở `@AfterEach`. Nếu đổi sang `TestSecurityContextHolder.setAuthentication(...)` hoặc `setContext(...)`, hãy đổi cleanup thành `TestSecurityContextHolder.clearContext()`.
+In this example, the test manages `SecurityContextHolder` directly and clears that same holder in `@AfterEach`. If you switch to `TestSecurityContextHolder.setAuthentication(...)` or `setContext(...)`, change the cleanup call to `TestSecurityContextHolder.clearContext()`.
 
-Một mẫu khác là đặt context ngay trong test rồi dùng `try/finally`:
+Another pattern is setting the context directly inside the test with `try/finally`:
 
 ~~~java
 @Test
@@ -168,20 +168,20 @@ void cleanupRunsEvenWhenAssertionFails() {
         assertThat(SecurityContextHolder.getContext()
                 .getAuthentication().getName()).isEqualTo("lan");
 
-        // Những assertion khác có thể ném lỗi.
+        // Other assertions may throw errors.
     } finally {
         SecurityContextHolder.clearContext();
     }
 }
 ~~~
 
-`finally` bảo đảm cleanup được thực hiện ngay cả khi assertion hoặc lời gọi nghiệp vụ ném exception. Đây là cách tốt khi context chỉ cần tồn tại trong một đoạn code nhỏ và bạn muốn giới hạn chính xác phạm vi của nó.
+`finally` guarantees cleanup executes even when an assertion or business call throws an exception. This is ideal when the context only needs to exist for a small block of code and you want to bound its scope precisely.
 
-## 5. Dùng TestSecurityContextHolder đúng cách
+## 5. Using TestSecurityContextHolder Properly
 
-`TestSecurityContextHolder` được thiết kế để hỗ trợ kiểm thử Spring Security, nhất là khi kết hợp với MockMvc. Nó lưu context dự kiến của test, đồng thời cập nhật `SecurityContextHolder` trên thread hiện tại. Request postprocessor `testSecurityContext()` có thể sử dụng context đó để cấp cho một request MockMvc.
+`TestSecurityContextHolder` is designed to support Spring Security tests, especially alongside `MockMvc`. It holds the test's expected context while also updating `SecurityContextHolder` on the current thread. The `testSecurityContext()` request post-processor can use that context to populate a `MockMvc` request.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -214,13 +214,13 @@ class TestHolderCleanupTest {
 }
 ~~~
 
-Trong ví dụ đơn giản này, `finally` làm cho phạm vi của context rất rõ. Có thể đặt cleanup trong `@AfterEach` nếu cả lớp thống nhất cách thiết lập context và mọi test đều đi qua JUnit lifecycle.
+In this simple example, `finally` makes the context's scope unmistakable. Cleanup can live in `@AfterEach` if the entire class follows the same context setup pattern and every test goes through the JUnit lifecycle.
 
-Nếu dùng `@WithMockUser`, listener bảo mật sẽ tự tạo và dọn context. Nếu test chủ động gọi `TestSecurityContextHolder.setAuthentication(...)` để ghi đè người dùng do annotation tạo, hãy xác định ai là chủ sở hữu cuối cùng của context và dọn đúng nơi. Tránh vừa để listener quản lý, vừa tự dọn ở nhiều callback không cần thiết khiến thứ tự khó hiểu.
+If using `@WithMockUser`, the security listener creates and clears the context automatically. If a test intentionally calls `TestSecurityContextHolder.setAuthentication(...)` to override the annotation-created user, determine which layer owns the final context and clean up in the right place. Avoid letting both the listener and multiple redundant callbacks clean up unnecessarily, which obscures execution order.
 
-## 6. Khi test có @WithMockUser, không cần cleanup thủ công thông thường
+## 6. With @WithMockUser, Manual Cleanup Is Normally Unnecessary
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -251,45 +251,45 @@ class ListenerManagedCleanupTest {
 
     @AfterEach
     void observeBeforeListenerCleanup() {
-        // Callback này chạy trước afterTestMethod.
-        // Nếu test dùng @WithMockUser và không tự clear,
-        // authentication của test hiện tại vẫn thường còn ở đây.
+        // This callback runs before afterTestMethod.
+        // If a test uses @WithMockUser and did not clear manually,
+        // the current test's authentication is normally still present here.
     }
 }
 ~~~
 
-Mỗi test được listener chuẩn bị context theo annotation của chính nó, và listener dọn sau phương thức. Không nên thêm một `@AfterEach` chỉ để gọi `SecurityContextHolder.clearContext()` trong mọi test dùng annotation, trừ khi test có lý do tự quản lý/ghi đè trạng thái.
+For each test, the listener prepares the context according to that method's annotation and clears it after the method. You should not add an `@AfterEach` just to call `SecurityContextHolder.clearContext()` in every annotation-driven test unless the test has a reason to manage or override state manually.
 
-Cần giữ hạ tầng Spring TestContext mặc định. Nếu `@TestExecutionListeners` tùy chỉnh thay thế danh sách listener mặc định, `WithSecurityContextTestExecutionListener` có thể không còn được gọi. Khi đó, đừng giả định `@WithMockUser` tự dọn; hãy khôi phục listener mặc định bằng merge mode thích hợp hoặc cấu hình đầy đủ các listener cần thiết.
+Keep the default Spring TestContext infrastructure intact. If a custom `@TestExecutionListeners` replaces the default listener list, `WithSecurityContextTestExecutionListener` may no longer be invoked. In that case, do not assume `@WithMockUser` cleans up after itself; restore the default listeners via the appropriate merge mode or explicitly declare all required listeners.
 
-## 7. Dọn context của HTTP request Servlet
+## 7. Clearing Context for Servlet HTTP Requests
 
-Trong ứng dụng Servlet, Spring Security quản lý context theo vòng đời request. Filter chain tải context cho request, cho phép các authentication/authorization filter sử dụng nó, rồi dọn context khỏi holder khi quá trình xử lý kết thúc.
+In Servlet applications, Spring Security manages context per request lifecycle. The filter chain loads the context for the request, allows authentication/authorization filters to use it, and clears the context from the holder when processing finishes.
 
-Có thể mô tả khái quát:
+At a high level:
 
 ~~~text
-HTTP request bắt đầu
+HTTP request begins
     │
     ▼
 SecurityContextHolderFilter
-    └─ nạp SecurityContext cho request
+    └─ loads SecurityContext for the request
     │
 Authentication / Authorization filters
-    └─ sử dụng hoặc thay đổi context
+    └─ use or modify the context
     │
 Controller / handler
-    └─ xử lý request
+    └─ processes the request
     │
-Kết thúc filter chain (kể cả khi có exception)
-    └─ SecurityContextHolder được clear trong finally
+End of filter chain (even on exception)
+    └─ SecurityContextHolder is cleared in finally
     │
 HTTP response
 ~~~
 
-Đây là cơ chế khác với cleanup của test listener. Listener dọn context của **phương thức test**; security filter chain dọn context của **HTTP request**. Không nên trông chờ request filter dọn trạng thái mà test đã đặt trực tiếp trên thread JUnit trước khi gọi request, nhất là khi test holder có thể còn giữ context để cấp lại cho request kế tiếp.
+This is a different mechanism from the test listener's cleanup. The listener clears the **test method's** context; the security filter chain clears the **HTTP request's** context. Do not expect a request filter to clear state that the test placed directly on the JUnit thread before dispatching the request, especially when the test holder may still retain a context to supply to the next request.
 
-Khi dùng `MockMvc`, hãy tích hợp Spring Security đúng cách:
+When using `MockMvc`, integrate Spring Security properly:
 
 ~~~java
 mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
@@ -297,9 +297,9 @@ mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
         .build();
 ~~~
 
-Hoặc dùng Spring Boot `@AutoConfigureMockMvc` với security filter được bật. Khi đó, mỗi request đi qua filter chain và context của request được quản lý theo vòng đời filter. Nếu tự dựng `standaloneSetup` thiếu filter, test có thể không kiểm tra cleanup hoặc authorization ở HTTP layer.
+Or use Spring Boot's `@AutoConfigureMockMvc` with security filters enabled. Then every request passes through the filter chain and its request context is managed by the filter lifecycle. Building `standaloneSetup` without filters means tests may skip both cleanup and HTTP-layer authorization checks.
 
-Ví dụ kiểm tra người dùng riêng cho từng request:
+Example testing distinct users per request:
 
 ~~~java
 mockMvc.perform(get("/api/reports")
@@ -311,23 +311,23 @@ mockMvc.perform(get("/api/reports")
         .andExpect(status().isUnauthorized());
 ~~~
 
-Đoạn trên giả định endpoint yêu cầu xác thực, HTTP Basic entry point trả `401` cho anonymous và MockMvc đã tích hợp filter. Request thứ hai được cấp danh tính anonymous tường minh, không nên phụ thuộc vào trạng thái còn sót lại từ request thứ nhất.
+This snippet assumes the endpoint requires authentication, the HTTP Basic entry point returns `401` for anonymous requests, and `MockMvc` has filters integrated. The second request is explicitly given an anonymous identity and should not rely on leftover state from the first request.
 
-## 8. Ranh giới thread pool và tác vụ bất đồng bộ
+## 8. Thread Pool Boundaries and Asynchronous Tasks
 
-`SecurityContextHolder` mặc định dùng `MODE_THREADLOCAL` trên Servlet. Mỗi thread có context riêng, nhưng thread pool tái sử dụng worker thread cho nhiều tác vụ. Nếu tác vụ tự đặt context rồi không dọn, tác vụ chạy sau trên cùng worker có thể đọc nhầm danh tính.
+`SecurityContextHolder` defaults to `MODE_THREADLOCAL` on Servlet. Each thread has its own context, yet thread pools reuse worker threads across many tasks. If a task sets a context without clearing it, a later task running on the same worker may read the wrong identity.
 
-Một tác vụ không được bọc có thể có dạng:
+An unwrapped task might look like:
 
 ~~~java
 executor.submit(() -> {
     SecurityContextHolder.setContext(context);
     return service.readReport();
-    // Nếu không clear trong finally, worker có thể giữ context.
+    // Without clearing in finally, the worker may retain the context.
 });
 ~~~
 
-Nếu tự quản lý context trong worker, cần cleanup ngay trong chính tác vụ:
+If managing context manually inside a worker, clear it inside the task itself:
 
 ~~~java
 executor.submit(() -> {
@@ -340,9 +340,9 @@ executor.submit(() -> {
 });
 ~~~
 
-Spring Security cung cấp các wrapper như `DelegatingSecurityContextRunnable`, `DelegatingSecurityContextCallable`, `DelegatingSecurityContextExecutor` và `DelegatingSecurityContextExecutorService`. Các wrapper thiết lập context phù hợp trước khi chạy tác vụ và dọn context trong quá trình kết thúc tác vụ, giúp tránh rò rỉ trên thread pool.
+Spring Security provides wrappers such as `DelegatingSecurityContextRunnable`, `DelegatingSecurityContextCallable`, `DelegatingSecurityContextExecutor`, and `DelegatingSecurityContextExecutorService`. These wrappers set the appropriate context before running the task and clear it when the task finishes, preventing leaks on thread pools.
 
-Ví dụ dùng executor service trong một bài test có `@WithMockUser`:
+Example using an executor service in a test with `@WithMockUser`:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -386,24 +386,24 @@ class AsyncSecurityContextTest {
 }
 ~~~
 
-Ví dụ giả định luồng gửi tác vụ hiện tại có authentication của `lan` khi `submit` được gọi; wrapper chụp context theo cơ chế của nó và đặt vào worker khi thực thi. Khi tác vụ hoàn tất, wrapper khôi phục/dọn trạng thái worker để không làm nhiễm tác vụ kế tiếp. Trong code ứng dụng, hãy cấu hình executor phù hợp với cách truyền context mong muốn thay vì tự sao chép ThreadLocal.
+This example assumes the submitting thread currently holds `lan`'s authentication when `submit` is called; the wrapper captures the context according to its mechanism and applies it on the worker during execution. Once the task completes, the wrapper restores/clears the worker's state so it does not taint the next task. In production code, configure an executor suited to the desired context propagation rather than manually copying ThreadLocals.
 
-Không nên chuyển toàn JVM sang `MODE_GLOBAL` để tránh lỗi context; cũng không nên dựa vào `MODE_INHERITABLETHREADLOCAL` như giải pháp chung cho thread pool. Inheritable thread-local sao chép giá trị tại thời điểm tạo thread, không giải quyết đúng vòng đời của từng tác vụ được gửi vào worker tái sử dụng.
+Do not switch the entire JVM to `MODE_GLOBAL` to mask context bugs; likewise, do not rely on `MODE_INHERITABLETHREADLOCAL` as a general solution for thread pools. Inheritable thread-local copies values only at thread creation time and does not match the lifecycle of individual tasks submitted to reused workers.
 
-## 9. Cleanup trong Reactive khác với ThreadLocal
+## 9. Cleanup in Reactive Differs from ThreadLocal
 
-Trong WebFlux, Spring Security sử dụng Reactor Context để truyền security context theo subscriber/pipeline. Đây không phải một ThreadLocal gắn cố định với thread. Khi một subscription kết thúc, context gắn với subscription đó không tự trở thành context mặc định của một subscription mới.
+In WebFlux, Spring Security uses Reactor Context to pass security context per subscriber/pipeline. It is not a ThreadLocal pinned to a single thread. When a subscription completes, the context attached to that subscription does not automatically become the default context of a new subscription.
 
-Tuy nhiên, vẫn cần tránh:
+Even so, you should still avoid:
 
-- Lưu `Authentication` hoặc `SecurityContext` vào biến static/global.
-- Tự tái sử dụng một Reactor Context chứa danh tính cũ cho request khác.
-- Chia sẻ đối tượng context mutable giữa các pipeline độc lập.
-- Giả định việc dọn `SecurityContextHolder` trên thread JUnit sẽ dọn Reactor Context của một pipeline.
+- Storing `Authentication` or `SecurityContext` in static or global variables.
+- Reusing a Reactor Context holding an old identity for a different request.
+- Sharing a mutable context object across independent pipelines.
+- Assuming that clearing `SecurityContextHolder` on the JUnit thread clears a pipeline's Reactor Context.
 
-Với reactive method security test, listener `ReactorContextTestExecutionListener` hỗ trợ cung cấp context test. Với HTTP Reactive, `WebTestClient` và các configurer Spring Security cung cấp danh tính ở phạm vi request. Hãy dùng đúng API theo mô hình Reactive thay vì áp dụng cleanup ThreadLocal một cách máy móc.
+For reactive method security tests, `ReactorContextTestExecutionListener` assists in providing the test context. For Reactive HTTP, `WebTestClient` and Spring Security configurers provide per-request identity. Use the APIs built for the Reactive model instead of mechanically applying ThreadLocal cleanup patterns.
 
-Ví dụ request WebTestClient cấp user cho riêng request:
+Example `WebTestClient` request supplying a user for a single request:
 
 ~~~java
 webTestClient.mutateWith(mockUser("lan").roles("READER"))
@@ -412,71 +412,71 @@ webTestClient.mutateWith(mockUser("lan").roles("READER"))
         .expectStatus().isOk();
 ~~~
 
-Khi request kết thúc, context thuộc pipeline/request được quản lý theo vòng đời Reactive. Nếu test tự tạo context hoặc giữ tham chiếu để dùng lại, phải bảo đảm không chia sẻ danh tính đó sang test khác.
+When the request finishes, the pipeline/request context is governed by the Reactive lifecycle. If a test manually constructs a context or retains a reference for reuse, make sure that identity is never shared across tests.
 
-## 10. Test song song và chiến lược SecurityContextHolder
+## 10. Parallel Tests and SecurityContextHolder Strategy
 
-JUnit hoặc build tool có thể chạy test song song. Mặc định `MODE_THREADLOCAL` giúp các thread độc lập có context riêng, nhưng không bảo vệ khỏi việc một test để lại context trên thread sẽ được tái sử dụng. Các vấn đề thường đến từ:
+JUnit or build tools can execute tests in parallel. Default `MODE_THREADLOCAL` gives independent threads separate contexts, yet it does not protect against a test leaving a context behind on a thread that is later reused. Issues commonly arise from:
 
-- Test dùng biến static lưu `Authentication` hoặc `SecurityContext`.
-- Test đổi chiến lược `SecurityContextHolder` trong lúc các test khác đang chạy.
-- Tác vụ async không dọn context trên worker thread.
-- Một test thủ công dùng `setContext` nhưng thiếu cleanup.
-- Test dùng chung một context mutable giữa nhiều luồng.
+- Tests storing `Authentication` or `SecurityContext` in static fields.
+- Tests switching the `SecurityContextHolder` strategy while other tests are running.
+- Async tasks failing to clear context on worker threads.
+- A manual test calling `setContext` without cleanup.
+- Tests sharing a mutable context across multiple threads.
 
-Không thay đổi `SecurityContextHolder.setStrategyName(...)` trong từng phương thức test. Đây là cấu hình chiến lược tĩnh ở phạm vi JVM, có thể ảnh hưởng đến các test chạy song song và những thành phần đã giữ strategy trước đó. Nếu ứng dụng cần chiến lược khác, hãy cấu hình ở mức ứng dụng và kiểm thử riêng, không bật/tắt liên tục theo từng test.
+Never call `SecurityContextHolder.setStrategyName(...)` inside individual test methods. It is a JVM-wide static strategy configuration that can disrupt parallel tests and components that already cached the previous strategy. If an application requires a different strategy, configure it at the application level and test it in isolation rather than toggling it per test.
 
-Nếu một test cần tạm thay context rồi khôi phục trạng thái trước đó, hãy lưu context hiện hành trước khi thay và phục hồi trong `finally`. Tuy nhiên, với test độc lập, cách đơn giản và an toàn hơn thường là tạo context mới, sử dụng trong phạm vi test rồi `clearContext()`. Đừng chia sẻ cùng một `SecurityContext` mutable giữa các test chỉ để tiết kiệm vài dòng setup.
+If a test needs to swap the context temporarily and restore the prior state, capture the current context beforehand and restore it in `finally`. However, for independent tests, the simpler and safer approach is to create a fresh context, use it within the test scope, and call `clearContext()`. Never share a single mutable `SecurityContext` across tests just to save a few lines of setup.
 
-## 11. Những lỗi cleanup thường gặp
+## 11. Common Cleanup Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Test anonymous đọc được user của test trước | Test trước tự đặt context nhưng không clear | Dùng `@AfterEach` hoặc `try/finally` |
-| Đã gọi `SecurityContextHolder.clearContext()` nhưng request sau vẫn có user cũ | `TestSecurityContextHolder` vẫn giữ context | Dùng `TestSecurityContextHolder.clearContext()` |
-| Test có `@WithMockUser` bị rò rỉ khi chạy cả suite | Listener mặc định bị thay thế hoặc test tự ghi đè context | Kiểm tra `WithSecurityContextTestExecutionListener` và cleanup của phần code thủ công |
-| `@AfterEach` vẫn thấy Authentication | Listener dọn ở `afterTestMethod` sau `@AfterEach` | Đây là thứ tự thông thường; kiểm tra ở callback/test phù hợp |
-| Test chạy riêng PASS nhưng suite FAIL | Thread hoặc executor được tái sử dụng, trạng thái cũ tồn tại | Dọn holder và worker task, bỏ biến static |
-| Request đầu dùng đúng user, request sau dùng nhầm user | Test holder hoặc request postprocessor giữ context ngoài ý muốn | Cấp danh tính rõ cho từng request và dọn test holder |
-| Worker thread đọc user của tác vụ trước | Tác vụ tự set context mà không clear | Dùng DelegatingSecurityContext wrapper hoặc finally |
-| Test Reactive thấy context cũ | Chia sẻ context/Authentication qua biến toàn cục hoặc tái dùng pipeline sai cách | Giữ context theo subscription/request và tránh mutable global state |
-| Dùng `@DirtiesContext` nhưng lỗi vẫn còn | Context bảo mật nằm ở holder/thread hoặc worker, không chỉ ở ApplicationContext | Dọn đúng holder và executor |
+| Anonymous test reads the user from the previous test | Previous test set context manually without clearing | Use `@AfterEach` or `try/finally` |
+| Called `SecurityContextHolder.clearContext()` yet the next request still sees the old user | `TestSecurityContextHolder` still holds the context | Call `TestSecurityContextHolder.clearContext()` |
+| Test with `@WithMockUser` leaks when running the full suite | Default listener was replaced or test overwrote context manually | Check `WithSecurityContextTestExecutionListener` and cleanup in manual code |
+| `@AfterEach` still sees `Authentication` | Listener cleans up in `afterTestMethod`, which runs after `@AfterEach` | That is normal ordering; check at the appropriate callback/test |
+| Test passes alone but fails in the suite | Thread or executor was reused with stale state still present | Clear holders and worker tasks; remove static state |
+| First request uses the right user, second request uses the wrong user | Test holder or request post-processor unintentionally kept context | Specify identity per request and clear the test holder |
+| Worker thread reads user from a previous task | Task set context without clearing it | Use `DelegatingSecurityContext` wrappers or `finally` |
+| Reactive test sees stale context | Sharing context/`Authentication` via global state or misusing pipelines | Keep context scoped per subscription/request and avoid mutable global state |
+| Added `@DirtiesContext` but the failure persists | Security context lives on holders/threads or workers, not just in `ApplicationContext` | Clear the proper holders and executors |
 
-## 12. Quy trình kiểm tra tính cô lập
+## 12. Isolation Verification Checklist
 
-Khi nghi ngờ rò rỉ danh tính, thực hiện lần lượt:
+When you suspect identity leakage, check each step in order:
 
-1. Tìm mọi nơi gọi `SecurityContextHolder.setContext(...)`, `setAuthentication(...)` hoặc `TestSecurityContextHolder.setContext(...)`.
-2. Với mỗi điểm thiết lập thủ công, xác định API cleanup tương ứng.
-3. Kiểm tra cleanup có chạy khi assertion thất bại hay exception xảy ra; ưu tiên `try/finally` hoặc callback cleanup phù hợp.
-4. Kiểm tra `@WithMockUser` và listener mặc định có còn hoạt động trong Spring TestContext hay không.
-5. Kiểm tra executor/task wrapper và bảo đảm worker thread được dọn sau tác vụ.
-6. Kiểm tra các biến static, singleton mutable và việc thay đổi chiến lược holder toàn cục.
-7. Chạy riêng test và chạy lại cả lớp/suite; thay đổi thứ tự test để tìm phụ thuộc ngầm.
-8. Với MockMvc, xác minh filter chain đã được tích hợp; với WebTestClient, kiểm tra context theo Reactor pipeline.
+1. Locate every call to `SecurityContextHolder.setContext(...)`, `setAuthentication(...)`, or `TestSecurityContextHolder.setContext(...)`.
+2. For each manual setup point, verify the matching cleanup API is called.
+3. Verify cleanup executes even when an assertion fails or an exception is thrown; prefer `try/finally` or an appropriate cleanup callback.
+4. Confirm `@WithMockUser` and the default listeners are still active in Spring TestContext.
+5. Inspect executors/task wrappers and ensure worker threads are cleaned up after each task.
+6. Check for static variables, mutable singletons, and global holder strategy changes.
+7. Run the test standalone and then across the full class/suite; vary test order to uncover hidden dependencies.
+8. For `MockMvc`, verify the filter chain is integrated; for `WebTestClient`, inspect context propagation along the Reactor pipeline.
 
-Có thể viết một test kiểm tra trạng thái ban đầu bằng cách assert `SecurityContextHolder.getContext().getAuthentication()` là `null` trước khi thiết lập context, nhưng assertion đó chỉ hợp lệ nếu không có listener/extension khác đã đặt danh tính. Không dùng thứ tự chạy test để tạo điều kiện cho test khác; mỗi bài phải tự thiết lập và dọn trạng thái mà nó sở hữu.
+You can write a test checking initial state by asserting `SecurityContextHolder.getContext().getAuthentication()` is `null` before setting a context, though that assertion is only valid if no other listener or extension has already set an identity. Never rely on test execution order to establish preconditions for another test; every test must set up and clean up the state it owns.
 
-## 13. Bài thực hành
+## 13. Practice Exercise
 
-Tạo hai bài test độc lập:
+Create two independent tests:
 
-- Bài thứ nhất đặt `Authentication` của `lan` trực tiếp vào `SecurityContextHolder` và kiểm tra dịch vụ đọc được tên người dùng.
-- Bài thứ hai giả lập người dùng anonymous và xác minh một hành động yêu cầu `ROLE_READER` bị từ chối.
+- The first test sets `lan`'s `Authentication` directly in `SecurityContextHolder` and verifies a service reads the username.
+- The second test mocks an anonymous user and verifies an action requiring `ROLE_READER` is denied.
 
-Thực hiện các biến thể:
+Try these variations:
 
-1. Bỏ cleanup ở bài thứ nhất, chạy cả hai bài và quan sát nguy cơ phụ thuộc thread/test order.
-2. Thêm `@AfterEach` gọi `SecurityContextHolder.clearContext()`; chạy lại suite.
-3. Đổi bài thứ nhất sang `TestSecurityContextHolder.setAuthentication(...)`, nhưng tạm chỉ gọi `SecurityContextHolder.clearContext()`. Giải thích vì sao test holder vẫn có thể giữ danh tính.
-4. Đổi cleanup thành `TestSecurityContextHolder.clearContext()` và xác minh cả hai holder được dọn.
-5. Chuyển phần thiết lập vào một helper dùng `try/finally`, cố tình làm assertion thất bại và quan sát cleanup vẫn chạy.
-6. Gửi một tác vụ qua `DelegatingSecurityContextExecutorService`; xác minh worker thấy user mong đợi và không giữ context sau khi tác vụ kết thúc.
-7. Dùng `MockMvc` và `WebTestClient` để xác minh mỗi request có danh tính được cấp riêng, không phụ thuộc request trước.
+1. Omit cleanup in the first test, run both tests, and observe the risk of thread/test-order dependency.
+2. Add an `@AfterEach` calling `SecurityContextHolder.clearContext()`; rerun the suite.
+3. Change the first test to `TestSecurityContextHolder.setAuthentication(...)`, while temporarily calling only `SecurityContextHolder.clearContext()`. Explain why the test holder can still retain the identity.
+4. Switch cleanup to `TestSecurityContextHolder.clearContext()` and verify both holders are cleared.
+5. Move setup into a helper using `try/finally`, intentionally force an assertion failure, and observe that cleanup still executes.
+6. Submit a task through `DelegatingSecurityContextExecutorService`; verify the worker sees the expected user and does not retain the context after completion.
+7. Use `MockMvc` and `WebTestClient` to verify each request receives its own explicitly supplied identity without depending on the previous request.
 
-Kết quả cần đạt: mỗi test bắt đầu với trạng thái đã biết, chỉ dùng danh tính mà test đó yêu cầu, và kết thúc mà không để lại context ngoài phạm vi sở hữu. Đó là điều kiện quan trọng để bộ kiểm thử xác thực, phân quyền và bảo vệ HTTP có thể chạy ổn định theo từng test, từng lớp và toàn bộ suite.
+Desired outcome: every test starts in a known state, uses only the identity requested by that test, and finishes without leaving context outside its ownership boundary. That is essential for authentication, authorization, and HTTP protection test suites to run reliably per test, per class, and across the entire suite.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security API — TestSecurityContextHolder](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/test/context/TestSecurityContextHolder.html)

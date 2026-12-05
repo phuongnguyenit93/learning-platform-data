@@ -1,66 +1,66 @@
-# Thiết lập timeout, pool và giới hạn đồng thời theo hạ tầng
+# Configuring Timeouts, Pools, and Concurrency Limits for Your Infrastructure
 
-Trong chương **Triển khai** của **SPRING_DATA_LDAP**, kết nối LDAP không chỉ cần đúng URL, DN và thông tin Bind. Một ứng dụng Java có thể hoạt động tốt khi thử với vài tài khoản, nhưng chậm hoặc ngừng đáp ứng khi triển khai nhiều replica, có hàng trăm request đồng thời, LDAP server quá tải hoặc đường truyền bị ngắt. Ba nhóm tham số cần phối hợp là:
+In the **Deployment** chapter of **SPRING_DATA_LDAP**, an LDAP connection requires more than just the right URL, DN, and Bind credentials. A Java application may work well when tested with a few accounts, yet slow down or stop responding when deployed across multiple replicas, handling hundreds of concurrent requests, facing an overloaded LDAP server, or experiencing dropped network links. Three groups of parameters must work together:
 
-1. **Timeout:** một thao tác được phép chờ đến mức nào ở từng bước kết nối, Bind, Search và tại API?
-2. **Pool:** ứng dụng có thể tái sử dụng bao nhiêu kết nối/context, trong điều kiện an toàn nào?
-3. **Giới hạn đồng thời:** tại một thời điểm có tối đa bao nhiêu thao tác được gửi tới directory để không vượt khả năng của cả client lẫn server?
+1. **Timeouts:** how long an operation is allowed to wait at each step—connection, Bind, Search, and at the API layer?
+2. **Pools:** how many connections/contexts can the application reuse, and under what safe conditions?
+3. **Concurrency limits:** at any point in time, how many operations at most can be sent to the directory without exceeding either the client's or server's capacity?
 
-Spring Data LDAP cung cấp mô hình `LdapRepository` và ánh xạ `@Entry`/`@Id`/`@Attribute`; Spring LDAP cung cấp `LdapTemplate` và `ContextSource`. Các API này sử dụng directory có DN phân cấp, `objectClass` và schema, nhưng **không tự biết** ngân sách CPU, số kết nối tối đa, timeout của load balancer hay số replica triển khai trong môi trường của bạn. Vì vậy phải thiết kế cấu hình theo dữ liệu đo thực tế và khả năng của hạ tầng.
+Spring Data LDAP provides the `LdapRepository` model and `@Entry`/`@Id`/`@Attribute` mappings; Spring LDAP provides `LdapTemplate` and `ContextSource`. These APIs work against directories with hierarchical DNs, `objectClass`, and schemas, but **they have no built-in knowledge** of your CPU budget, maximum connection limits, load balancer timeouts, or deployed replica count. You must therefore design configuration from real measurements and infrastructure capacity.
 
-**Mục tiêu:** phân biệt đúng các lớp timeout; nhận diện các lựa chọn pooling và trường hợp không nên pool; tính ngân sách đồng thời theo số replica; áp dụng backpressure, giới hạn Search và retry có kiểm soát; quan sát, kiểm thử và triển khai cấu hình an toàn.
+**Objectives:** properly distinguish timeout layers; recognize pooling options and when not to pool; calculate concurrency budgets across replicas; apply backpressure, Search limits, and controlled retries; and observe, test, and roll out safe configurations.
 
-## 1. Nhìn luồng một request LDAP trước khi chọn con số
+## 1. Trace an LDAP Request Flow Before Picking Numbers
 
-Một request HTTP tra cứu nhân viên có thể đi qua các bước sau:
+An HTTP request looking up an employee might pass through the following steps:
 
 ```mermaid
 flowchart LR
     U["HTTP request"] --> A["Application service"]
     A --> G["Concurrency guard / budget"]
     G --> P["Borrow context / connection"]
-    P --> N["DNS, TCP, TLS, Bind khi cần"]
+    P --> N["DNS, TCP, TLS, Bind when needed"]
     N --> Q["LdapRepository / LdapTemplate Search"]
     Q --> L[("LDAP server / proxy")]
-    L --> R["Map entry thành Java DTO"]
+    L --> R["Map entry to Java DTO"]
     R --> U
 ```
 
-Không phải request nào cũng mở kết nối và Bind mới; khi tái sử dụng context, một số bước có thể được bỏ qua hoặc đã xảy ra trước đó. Tuy nhiên, các bước **tìm được context**, **gửi LDAP request** và **chờ phản hồi** vẫn tiêu tốn tài nguyên. Một request ở tầng HTTP có thể tạo **nhiều** LDAP operation, ví dụ tìm DN người dùng, tìm nhóm rồi đọc thuộc tính.
+Not every request opens a new connection and Binds; when reusing a context, some steps may be skipped or already completed earlier. However, **acquiring a context**, **sending the LDAP request**, and **waiting for the response** still consume resources. A single HTTP-layer request can trigger **multiple** LDAP operations—for instance, looking up a user's DN, searching groups, and reading attributes.
 
-Các lớp giới hạn giải quyết các vấn đề khác nhau:
+Different limit layers solve different problems:
 
-| Cơ chế | Chủ yếu kiểm soát | Không bảo đảm |
+| Mechanism | Primarily Controls | Does Not Guarantee |
 | --- | --- | --- |
-| **Connect timeout** | Thời gian chờ thiết lập kết nối mạng tới endpoint | Giới hạn tổng thời gian cả request HTTP hoặc LDAP Search |
-| **Read timeout** | Thời gian chờ dữ liệu/phản hồi từ socket theo provider | Server hoàn tất toàn bộ Search trước deadline nghiệp vụ |
-| **Search time limit** | Giới hạn thời gian được yêu cầu cho thao tác Search | DNS, bắt tay TLS, mượn context và bước xử lý sau Search |
-| **Pool size** | Số connection/context có thể duy trì và tái sử dụng trong một phạm vi pool | Số LDAP operation đang chạy đồng thời trên toàn bộ cluster |
-| **Concurrency limit** | Số công việc LDAP ứng dụng cho phép thực thi đồng thời | Một kết nối đã mượn sẽ không chậm, hoặc directory sẽ không từ chối query |
-| **Request deadline** | Ngân sách thời gian hoàn tất một use case/application request | Hủy được tức thì mọi thao tác JNDI đang chờ I/O |
+| **Connect timeout** | Time spent waiting to establish a network connection to the endpoint | Bounding the total duration of an HTTP request or LDAP Search |
+| **Read timeout** | Time spent waiting for socket data/responses per provider behavior | The server completing the entire Search before the business deadline |
+| **Search time limit** | Requested time limit for a Search operation | DNS, TLS handshake, borrowing a context, and post-Search processing |
+| **Pool size** | Number of connections/contexts maintained and reused within one pool scope | Total concurrent LDAP operations across the whole cluster |
+| **Concurrency limit** | Number of LDAP tasks the application allows to run concurrently | That a borrowed connection will not be slow, or the directory will not reject queries |
+| **Request deadline** | Time budget to finish one use case/application request | Immediately aborting every JNDI operation blocked on I/O |
 
-**Không có một con số timeout duy nhất cho toàn hệ thống.** Một call có thể chịu nhiều deadline, và một timeout ở tầng ngoài không tự cắt được socket đang treo ở tầng trong.
+**There is no single timeout number for the entire system.** One call can be subject to multiple deadlines, and an outer timeout does not automatically interrupt a socket hanging at an inner layer.
 
-## 2. Phân biệt các loại timeout ở LDAP client
+## 2. Distinguishing LDAP Client Timeout Types
 
-### 2.1. Timeout kết nối TCP và timeout chờ phản hồi
+### 2.1. TCP Connect Timeout and Response Read Timeout
 
-Với **LDAP provider của JNDI trong JDK**, các thuộc tính môi trường thường dùng là:
+For the **JDK JNDI LDAP provider**, common environment properties are:
 
-| Thuộc tính JNDI | Đơn vị | Ý nghĩa thực tế |
+| JNDI Property | Unit | Practical Meaning |
 | --- | --- | --- |
-| `com.sun.jndi.ldap.connect.timeout` | **Mili giây** | Giới hạn chờ tạo kết nối TCP mới tới LDAP endpoint theo khả năng của provider |
-| `com.sun.jndi.ldap.read.timeout` | **Mili giây** | Giới hạn chờ đọc phản hồi LDAP trên kết nối theo cơ chế của provider |
+| `com.sun.jndi.ldap.connect.timeout` | **Milliseconds** | Wait limit for establishing a new TCP connection to the LDAP endpoint, per provider support |
+| `com.sun.jndi.ldap.read.timeout` | **Milliseconds** | Wait limit for reading an LDAP response on the connection, per provider behavior |
 
-Hai tên này là **thuộc tính của LDAP provider JNDI cụ thể**, không phải hằng số của giao thức LDAP hay cấu hình bắt buộc của mọi client. Chúng có hiệu lực theo cơ chế provider/JDK được sử dụng; với client hoặc provider khác phải xem tài liệu tương ứng.
+These two names are **properties of a specific JNDI LDAP provider**, not constants of the LDAP protocol or mandatory settings across every client. They take effect according to the provider/JDK in use; for other clients or providers, consult their documentation.
 
-Ví dụ đặt connect timeout là `2_000` ms và read timeout là `4_000` ms. Nếu endpoint không mở cổng, ứng dụng không nên treo quá lâu để chờ TCP. Nếu socket đã mở nhưng server ngừng gửi phản hồi, giới hạn đọc phải giúp application thread thoát khỏi chờ vô hạn.
+For example, set connect timeout to `2_000` ms and read timeout to `4_000` ms. If the endpoint's port is unreachable, the application should not hang indefinitely waiting on TCP. If the socket opens but the server stops replying, the read limit helps the application thread escape unbounded waiting.
 
-**Điều quan trọng:** một giá trị read timeout không bảo đảm **toàn bộ** Search luôn kết thúc trong chừng đó thời gian. Search có nhiều entry có thể gửi dữ liệu thành các đợt; khoảng chờ của từng lần đọc và timeout tổng thể là hai khái niệm khác nhau. DNS, TLS handshake, xử lý referral và việc mượn context cũng có các đặc tính riêng. Đặt deadline ở tầng use case nếu cần giới hạn toàn bộ công việc.
+**Key point:** a read timeout does not guarantee the **entire** Search finishes within that duration. Searches returning many entries can stream results in chunks; the wait per read and the overall timeout are two different concepts. DNS, TLS handshakes, referral chasing, and context borrowing also have their own characteristics. Enforce a use-case deadline when you need to bound the whole operation.
 
-### 2.2. Search time limit không phải socket timeout
+### 2.2. Search Time Limit Is Not a Socket Timeout
 
-JNDI `SearchControls` cho phép cấu hình giới hạn thời gian tìm kiếm:
+JNDI `SearchControls` lets you configure a search time limit:
 
 ```java
 import javax.naming.directory.SearchControls;
@@ -68,19 +68,19 @@ import javax.naming.directory.SearchControls;
 SearchControls controls = new SearchControls();
 controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
 controls.setCountLimit(100L);
-controls.setTimeLimit(2_500); // 2500 ms cho Search, không phải 2500 giây
+controls.setTimeLimit(2_500); // 2500 ms for Search, not 2500 seconds
 controls.setReturningAttributes(new String[]{"uid", "cn", "mail"});
 ```
 
-Ở đây:
+Here:
 
-- `setTimeLimit(2_500)` đặt **2.500 mili giây** cho SearchControls; provider chuyển yêu cầu sang thao tác LDAP tương ứng.
-- LDAP giao thức có trường `timeLimit` với đơn vị **giây**; cách làm tròn/chuyển đổi phụ thuộc provider. Không giả định độ chính xác tới từng mili giây của giới hạn phía server.
-- Server có thể trả mã LDAP **`3 timeLimitExceeded`** nếu Search vượt giới hạn do server áp dụng.
-- Socket timeout ở phía Java có thể xảy ra **mà không có** phản hồi LDAP, nên không được tự gắn mã `3` cho mọi lần timeout.
-- `setCountLimit(100)` không phải phân trang và không có nghĩa toàn bộ directory chỉ có 100 entry.
+- `setTimeLimit(2_500)` sets **2,500 milliseconds** on `SearchControls`; the provider translates the request into the corresponding LDAP operation.
+- The LDAP protocol carries a `timeLimit` field in **seconds**; rounding/conversion depends on the provider. Never assume millisecond-exact enforcement on the server side.
+- The server may return LDAP code **`3 timeLimitExceeded`** if the Search exceeds the server-enforced limit.
+- A Java-side socket timeout can occur **without** any LDAP response, so never automatically assign code `3` to every timeout.
+- `setCountLimit(100)` is not pagination and does not mean the whole directory has only 100 entries.
 
-Tương tự, `LdapQueryBuilder` có thể diễn đạt giới hạn ngay trong query:
+Similarly, `LdapQueryBuilder` can express limits directly in the query:
 
 ```java
 import org.springframework.ldap.query.LdapQuery;
@@ -97,32 +97,32 @@ LdapQuery query = LdapQueryBuilder.query()
     .and("uid").is(uid);
 ```
 
-`uid` phải được đưa vào filter thông qua API builder/escape an toàn, thay vì nối chuỗi thô. Base `ou=people` là DN tương đối khi `ContextSource.base=dc=example,dc=org`. Cấu hình timeout **không thay** việc chọn base, scope và filter hiệu quả.
+`uid` must be passed into the filter via the builder/safe escaping API instead of raw string concatenation. Base `ou=people` is a relative DN when `ContextSource.base=dc=example,dc=org`. Timeout settings **do not replace** choosing an efficient base, scope, and filter.
 
-### 2.3. Timeout của pool và deadline ở tầng ứng dụng
+### 2.3. Pool Timeouts and Application-Layer Deadlines
 
-Nếu sử dụng pool có giới hạn, ứng dụng cần đặt **thời gian chờ mượn connection/context**. Khi pool đã hết connection, chờ vô hạn làm backlog tăng và chiếm hết request thread. Pool-specific API thường có khái niệm `maxWait`/borrow wait nhưng **tên và đơn vị chính xác phụ thuộc implementation**; không thể dùng `SearchControls.setTimeLimit` để đặt timeout mượn pool.
+If using a bounded pool, the application needs a **wait timeout for borrowing a connection/context**. When a pool is exhausted, waiting indefinitely builds up a backlog and consumes request threads. Pool-specific APIs often expose a `maxWait`/borrow wait concept, though **the exact name and unit depend on the implementation**; you cannot use `SearchControls.setTimeLimit` to configure pool borrow wait timeouts.
 
-Một request có thể còn các tầng timeout:
+A single request can span multiple timeout layers:
 
-| Tầng | Ví dụ | Khi vượt giới hạn |
+| Layer | Example | When Exceeded |
 | --- | --- | --- |
-| API gateway / reverse proxy | 8 giây cho một request | Client có thể nhận 504/timeout dù LDAP vẫn còn đang chạy |
-| Application use case | Deadline 6 giây cho tra cứu | Service dừng chờ hoặc trả lỗi theo chính sách; cần phối hợp timeout tầng dưới |
-| Chờ permit/backpressure | Tối đa 200 ms | Từ chối/đợi xử lý lại có kiểm soát nếu LDAP đang hết ngân sách |
-| Mượn context từ pool | Tối đa 300 ms, nếu pool hỗ trợ | Báo pool exhausted hoặc timeout mượn |
-| Kết nối mới | 2 giây | Báo transport/connect failure |
-| Chờ phản hồi | 4 giây | Báo read timeout theo provider |
-| Search server-side | Khoảng 2,5 giây yêu cầu | Có thể nhận `timeLimitExceeded` hoặc trả dữ liệu một phần |
+| API gateway / reverse proxy | 8 seconds for one request | Client may receive 504/timeout even while LDAP is still running |
+| Application use case | 6-second lookup deadline | Service stops waiting or fails per policy; align lower-layer timeouts |
+| Permit/backpressure wait | Up to 200 ms | Controlled rejection/retry deferral if LDAP budget is exhausted |
+| Pool context borrow | Up to 300 ms, if pool supports it | Reports pool exhausted or borrow timeout |
+| New connection | 2 seconds | Reports transport/connect failure |
+| Response wait | 4 seconds | Reports provider read timeout |
+| Server-side Search | ~2.5 seconds requested | May return `timeLimitExceeded` or partial results |
 
-**Các giá trị trong bảng chỉ là ví dụ thiết kế, không phải mặc định được đề xuất cho mọi hệ thống.** Các giới hạn có thể chồng lấn, không cộng máy móc thành một tổng chính xác. Với retry, failover hoặc nhiều LDAP operation trong một request, thời gian cộng dồn có thể vượt ngân sách dù mỗi thao tác riêng lẻ vẫn tuân thủ timeout.
+**The values in this table are design examples only, not recommended defaults for every system.** Limits can overlap rather than adding up neatly to an exact sum. With retries, failovers, or multiple LDAP operations per request, cumulative time can exceed the budget even if each individual operation stays within its timeout.
 
-## 3. Cấu hình JNDI timeout trong Spring LDAP
+## 3. Configuring JNDI Timeouts in Spring LDAP
 
-Giả sử ứng dụng Spring Boot dùng một directory với base DN `dc=example,dc=org` và kết nối qua LDAPS:
+Suppose a Spring Boot application uses a directory with base DN `dc=example,dc=org` over LDAPS:
 
 ```yaml
-# application.yml — ví dụ endpoint/credential, không phải cấu hình pool.
+# application.yml — endpoint/credential example, not pool configuration.
 spring:
   ldap:
     urls: ldaps://directory.example.org:636
@@ -131,9 +131,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-`spring.ldap.urls` quyết định endpoint; `spring.ldap.base` là DN gốc; `spring.ldap.username` là danh tính Bind của tài khoản dịch vụ. Chúng **khác nhau** với timeout của JNDI và khác với base của từng query/repository. Cần dùng LDAPS hoặc StartTLS đã xác minh CA/hostname; không hạ cấp về simple Bind không mã hóa để vượt lỗi timeout/certificate.
+`spring.ldap.urls` determines the endpoint; `spring.ldap.base` is the root DN; `spring.ldap.username` is the service account's Bind identity. These are **distinct** from JNDI timeouts and from individual query/repository bases. Use LDAPS or StartTLS with verified CA/hostname checks; never downgrade to unencrypted simple Bind to bypass timeout/certificate errors.
 
-Ví dụ cấu hình trực tiếp một `LdapContextSource` với các thuộc tính môi trường JNDI:
+Example of configuring an `LdapContextSource` directly with JNDI environment properties:
 
 ```java
 import java.util.Map;
@@ -152,24 +152,24 @@ public final class DirectoryContextFactory {
             "com.sun.jndi.ldap.connect.timeout", "2000",
             "com.sun.jndi.ldap.read.timeout", "4000"
         ));
-        source.setPooled(false); // chưa bật JNDI pooling
+        source.setPooled(false); // JNDI pooling not enabled
         source.afterPropertiesSet();
         return source;
     }
 }
 ```
 
-Đây là ví dụ **tạo ContextSource để minh họa chính sách timeout**, không phải chỉ dẫn để tạo context mới mỗi khi request đến. Trong ứng dụng Spring, thông thường nên khai báo một bean `ContextSource` được container quản lý hoặc cấu hình properties của Boot khi phiên bản hỗ trợ, và **không** tạo nguồn kết nối mới ở từng request.
+This is an example of **creating a ContextSource to illustrate timeout policy**, not an instruction to create a new context per incoming request. In a Spring application, you typically declare a container-managed `ContextSource` bean or configure Boot properties when supported by your version, and **never** instantiate a new connection source on every request.
 
-Nếu ứng dụng đã được Spring Boot tự cấu hình `ContextSource`, thêm bean tự định nghĩa có thể khiến auto-configuration thay đổi. Cần xác minh bean mà `LdapRepository`, `LdapTemplate` và thành phần xác thực đang dùng. Các tài khoản LDAP dùng để tra cứu và xác thực người dùng có thể cần **ContextSource và chính sách pooling khác nhau**.
+If Spring Boot already auto-configures `ContextSource`, adding a custom bean can alter auto-configuration. Verify which bean `LdapRepository`, `LdapTemplate`, and authentication components actually use. Lookup accounts and user-authentication accounts may require **different ContextSources and pooling policies**.
 
-**Lưu ý quan trọng với JNDI:** provider của JDK là phần hạ tầng thực thi; thuộc tính `com.sun.jndi.ldap.*` không phải chuẩn LDAP công bố cho mọi thư viện Java. Khi nâng JDK/provider, cần chạy thử timeout thật bằng cách chặn mạng hoặc làm server chậm, không chỉ kiểm tra biến cấu hình đã được nạp.
+**Important note on JNDI:** the JDK provider is the underlying runtime layer; `com.sun.jndi.ldap.*` properties are not a universal LDAP standard across every Java library. When upgrading the JDK/provider, test real timeouts by blocking network traffic or slowing the server, not merely checking that config properties loaded.
 
-## 4. Pool thực chất tái sử dụng tài nguyên nào?
+## 4. What Resources Does a Pool Actually Reuse?
 
-Khi kết nối LDAP, client thường phải thực hiện TCP, TLS, có thể Bind và tạo context. Với lưu lượng đều, mỗi request mở/đóng kết nối mới có thể tạo chi phí mạng, handshake TLS, CPU và giới hạn socket/file descriptor. Pool giúp **tái sử dụng** các kết nối hoặc context hợp lệ thay vì liên tục tạo chúng.
+When connecting to LDAP, a client typically performs TCP, TLS, possibly a Bind, and creates a context. Under steady traffic, opening and closing a new connection per request incurs network cost, TLS handshakes, CPU, and socket/file descriptor pressure. A pool **reuses** valid connections or contexts instead of recreating them constantly.
 
-### 4.1. Pool connection/context khác một hàng đợi vô hạn
+### 4.1. A Connection/Context Pool Is Not an Infinite Queue
 
 ```text
 Application threads       Pool / ContextSource       LDAP Directory
@@ -179,36 +179,36 @@ Application threads       Pool / ContextSource       LDAP Directory
      request D  ────────> wait / reject when capacity exhausted
 ```
 
-Một pool có thể giới hạn **connection được quản lý trong pool**, nhưng bản thân nó không bảo đảm toàn cluster chỉ có số connection đó:
+A pool can cap **connections managed inside that pool**, but by itself does not guarantee the entire cluster uses only that many connections:
 
-- Một JVM có thể có nhiều `ContextSource`, nhiều pool, các connection tạo ngoài pool hoặc nhiều danh tính Bind.
-- Một ứng dụng có nhiều replica; mỗi replica có pool riêng.
-- Referral hoặc failover có thể mở connection tới endpoint khác.
-- Health check, batch job, LDAP authentication theo người dùng và tác vụ quản trị có thể dùng connection riêng.
+- One JVM may have multiple `ContextSource` beans, multiple pools, unpooled connections, or multiple Bind identities.
+- An application has multiple replicas; each replica has its own pool.
+- Referrals or failovers can open connections to other endpoints.
+- Health checks, batch jobs, per-user LDAP authentication, and admin tasks may use separate connections.
 
-Do đó, **pool size và concurrency limit phải được xem xét cùng nhau**. Pool quá lớn dễ làm LDAP server cạn connection/thread; pool quá nhỏ tạo hàng đợi và tăng latency dù server vẫn còn năng lực.
+Therefore, **pool size and concurrency limits must be reasoned about together**. An oversized pool can exhaust LDAP server connections/threads; an undersized pool builds queues and adds latency even while the server has spare capacity.
 
-### 4.2. Các lựa chọn pooling thường gặp
+### 4.2. Common Pooling Options
 
-| Cách triển khai | Đặc điểm | Cần kiểm tra |
+| Implementation | Characteristics | What to Verify |
 | --- | --- | --- |
-| **Không dùng pool** | Mỗi context dùng vòng đời kết nối riêng; đơn giản về trạng thái | TCP/TLS/Bind overhead, lượng kết nối mới, latency |
-| **JNDI LDAP connection pooling** | Khả năng tái sử dụng connection của JDK LDAP provider | Thuộc tính provider, phân nhóm theo connection identity, TLS/StartTLS, max size/idle timeout và điều kiện đủ để pool |
-| **Spring LDAP pooling module** | Pool context ở tầng Spring LDAP, có thể hỗ trợ giới hạn borrow/validation theo phiên bản và module | Phiên bản dependency, cấu hình pool, validation, idle eviction, timeout mượn, TLS |
-| **Pool do client thư viện khác cung cấp** | Thông số và kiểu connection riêng | Không dùng nhầm thuộc tính JNDI cho thư viện không dựa trên JNDI |
+| **No pooling** | Each context has its own connection lifecycle; simple state model | TCP/TLS/Bind overhead, new connection rate, latency |
+| **JNDI LDAP connection pooling** | Connection reuse provided by the JDK LDAP provider | Provider properties, grouping by connection identity, TLS/StartTLS, max size/idle timeout, and eligibility for pooling |
+| **Spring LDAP pooling module** | Pools contexts at the Spring LDAP layer; may support borrow limits/validation by version and module | Dependency version, pool configuration, validation, idle eviction, borrow timeout, TLS |
+| **Pool provided by another client library** | Distinct settings and connection model | Do not apply JNDI properties to a non-JNDI library |
 
-Không nên xếp **JNDI pool** chồng lên **Spring LDAP pool** khi chưa hiểu rõ vòng đời và cơ chế giới hạn. Hai tầng pool lồng nhau có thể khó dự đoán lượng connection, trạng thái Bind và cách phát hiện connection chết.
+Never stack **JNDI pooling** underneath **Spring LDAP pooling** without fully understanding their lifecycles and limit semantics. Two nested pool layers make connection counts, Bind state, and dead-connection detection unpredictable.
 
-### 4.3. JNDI pooling và các thuộc tính dễ nhầm
+### 4.3. JNDI Pooling and Commonly Confused Properties
 
-Đối với JDK JNDI LDAP provider, việc yêu cầu dùng JNDI pool thường liên quan thuộc tính môi trường:
+For the JDK JNDI LDAP provider, requesting JNDI pooling typically involves the environment property:
 
 ```java
-// Minh họa thuộc tính môi trường của một LDAP Context.
+// Illustrative environment property on an LDAP Context.
 env.put("com.sun.jndi.ldap.connect.pool", "true");
 ```
 
-Một số thông số pool phía JNDI được thiết lập bằng **JVM system properties**, ví dụ:
+Several JNDI pool parameters are configured via **JVM system properties**, for example:
 
 ```text
 -Dcom.sun.jndi.ldap.connect.pool.maxsize=16
@@ -216,80 +216,80 @@ Một số thông số pool phía JNDI được thiết lập bằng **JVM syste
 -Dcom.sun.jndi.ldap.connect.pool.timeout=60000
 ```
 
-**Đừng nhầm `connect.pool.timeout` với connect timeout hay read timeout.** Nó liên quan thời gian tồn tại/nhàn rỗi trong pool của provider, không phải giới hạn một LDAP Search chạy bao lâu. Các cấu hình JNDI pool có phạm vi trong JVM và phân nhóm kết nối theo **connection identity** (địa chỉ, xác thực, thiết lập giao thức liên quan). Vì vậy `maxsize=16` **không nên được coi là trần 16 connection cho toàn bộ ứng dụng**, đặc biệt nếu có nhiều identity/endpoint. Chế độ pool của từng kiểu TLS hoặc authentication cũng có điều kiện riêng; không mặc định bật thuộc tính là mọi connection sẽ được pool.
+**Do not confuse `connect.pool.timeout` with connect timeout or read timeout.** It governs idle lifetime inside the provider's pool, not how long an LDAP Search can run. JNDI pool settings are JVM-scoped and group connections by **connection identity** (address, authentication, relevant protocol settings). Thus `maxsize=16` **must not be treated as a ceiling of 16 connections for the entire application**, especially with multiple identities or endpoints. Each TLS or authentication mode also has specific pooling eligibility rules; never assume setting the property means every connection gets pooled.
 
-Đặc biệt, khi dùng **LDAPS** và muốn pooling theo JNDI, phải xác minh JDK provider hỗ trợ protocol/authentication của connection đó và đã cấu hình lựa chọn protocol pool phù hợp. Đừng suy luận rằng một socket TLS được tái sử dụng chỉ vì URL bắt đầu bằng `ldaps://`.
+In particular, when using **LDAPS** and intending to use JNDI pooling, verify that the JDK provider supports pooling for that protocol/authentication combination and that the appropriate pool protocol option is set. Never infer that a TLS socket is being reused simply because the URL starts with `ldaps://`.
 
-### 4.4. StartTLS và connection state: không tái sử dụng tùy tiện
+### 4.4. StartTLS and Connection State: Do Not Reuse Arbitrarily
 
-**StartTLS** bắt đầu từ một kết nối LDAP rồi nâng cấp **chính kết nối đó** sang TLS trước khi gửi thông tin xác thực. Kết nối LDAP còn có trạng thái Bind, controls, referral và có thể có các thao tác mở rộng. Pooling sai có nguy cơ tái sử dụng context không đúng trạng thái hoặc dùng lại một kết nối chưa được thiết lập TLS đúng quy trình.
+**StartTLS** begins on a plain LDAP connection and upgrades **that exact connection** to TLS before sending credentials. An LDAP connection also carries Bind state, controls, referrals, and potentially extended operations. Improper pooling risks reusing a context in the wrong state or reusing a connection where TLS was not properly established.
 
-Với Spring LDAP khi dùng chiến lược StartTLS, cần **tắt JNDI pooling** theo hướng dẫn của phiên bản thư viện/chiến lược và kiểm tra vòng đời TLS khi mượn/trả context. Ví dụ `source.setPooled(false)` là một biện pháp cần thiết ở mức `ContextSource`. Không bật pooling chỉ vì thấy throughput tăng trên máy phát triển.
+With Spring LDAP when using a StartTLS strategy, **disable JNDI pooling** per your library version/strategy guidance and verify the TLS lifecycle on context borrow/return. For example, `source.setPooled(false)` is a necessary safeguard at the `ContextSource` level. Never enable pooling simply because local dev throughput looks higher.
 
-Nếu có yêu cầu tái sử dụng connection StartTLS, chỉ áp dụng khi **pool implementation thực sự hỗ trợ, bảo đảm TLS và Bind state đúng**, có kiểm thử tương thích với JDK/server đang dùng. Nếu không, ưu tiên tính đúng và bảo mật thay vì giảm handshake.
+If StartTLS connection reuse is required, only adopt it when **the pool implementation genuinely supports it and preserves TLS and Bind state**, backed by compatibility testing against your JDK and server. Otherwise, prioritize correctness and security over saving handshakes.
 
-### 4.5. Service Bind khác user Bind
+### 4.5. Service Bind vs. User Bind
 
-Ứng dụng thường có một tài khoản `directory-reader` dùng tìm kiếm, nhưng quá trình đăng nhập của người dùng có thể thực hiện **Bind bằng credential của từng user**. Không được dùng một kết nối đã Bind với danh tính A để chạy truy vấn mang quyền của B chỉ vì chúng có cùng URL.
+Applications often use a `directory-reader` account for searches, while user logins perform **Binds using each user's own credentials**. Never use a connection bound as identity A to execute a query requiring identity B's permissions merely because both share the same URL.
 
-Đối với luồng xác thực, phải xét cách Spring Security LDAP tạo và đóng context, trạng thái authentication, TLS và quyền. Pool đọc danh bạ bằng **service account** không đương nhiên phù hợp với hàng nghìn danh tính user khác nhau. Nếu pool có identity riêng cho mỗi user, số connection có thể tăng mạnh hơn dự kiến.
+For authentication flows, inspect how Spring Security LDAP creates and closes contexts, authentication state, TLS, and permissions. A directory-reading pool for a **service account** is not automatically appropriate for thousands of distinct user identities. Pooling separate connections per user identity can cause connection counts to grow far beyond expectations.
 
-## 5. Giới hạn đồng thời dựa trên ngân sách thực của directory
+## 5. Sizing Concurrency Limits from Your Directory's Actual Budget
 
-**Concurrency** là số công việc đang thực hiện đồng thời, không phải số request mỗi giây và cũng không hoàn toàn bằng số socket. Một LDAP server có thể giữ nhiều kết nối nhưng chỉ chịu tốt một số lượng Search phức tạp cùng lúc.
+**Concurrency** is the number of operations executing simultaneously, not requests per second and not strictly the socket count. An LDAP server may hold many open sockets while only handling a bounded number of complex Searches concurrently.
 
-Một phép ước lượng ban đầu sử dụng **định luật Little**:
+An initial estimate uses **Little's Law**:
 
 \[
 L \approx \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số LDAP operation **đang xử lý trung bình**.
-- `λ`: tốc độ đến trung bình, đơn vị **operation/giây**.
-- `W`: thời gian xử lý trung bình của một operation, đơn vị **giây**.
+- `L`: **average number of in-flight** LDAP operations.
+- `λ`: average arrival rate, in **operations/second**.
+- `W`: average processing time per operation, in **seconds**.
 
-Ví dụ hệ thống dự kiến **300 LDAP operation/giây** được phân bố đều lên **4 replica**, và thời gian trung bình một operation ở trạng thái ổn định là **80 ms = 0,08 giây**:
+For example, suppose a system expects **300 LDAP operations/second** spread evenly across **4 replicas**, and steady-state average operation time is **80 ms = 0.08 seconds**:
 
 ```text
-Trung bình mỗi replica:   300 / 4 = 75 operation/giây
-Concurrent trung bình:    75 × 0,08 = 6 operation/replica
+Average per replica:      300 / 4 = 75 operations/second
+Average concurrency:      75 × 0.08 = 6 operations/replica
 
-Giả sử đặt trần thử nghiệm 16 operation đồng thời/replica:
-Giới hạn tổng do app kiểm soát: 4 × 16 = 64 in-flight operation
+Suppose an experimental cap of 16 concurrent operations/replica:
+Total app-enforced cap:   4 × 16 = 64 in-flight operations
 ```
 
-`6` là **mức trung bình**, không phải con số pool tối ưu hay đủ cho mọi burst. Trần 16 chỉ là **giả định thử nghiệm** để đo tải, không phải kết luận an toàn. Nếu directory chỉ chịu được 40 Search nặng đồng thời, 64 vẫn là quá cao. Nếu còn 20 instance từ một dịch vụ khác đang truy cập cùng LDAP cluster, ngân sách thực của ứng dụng này phải nhỏ hơn.
+`6` is an **average**, not the optimal pool size or sufficient for every burst. A cap of `16` is only a **test hypothesis** for load testing, not a safety guarantee. If the directory only sustains 40 heavy concurrent Searches, `64` is still too high. If another 20 instances from a different service hit the same LDAP cluster, this application's real budget must be smaller.
 
-### 5.1. Những câu hỏi phải trả lời trước khi sizing
+### 5.1. Questions to Answer Before Sizing
 
-1. **Directory cho phép bao nhiêu connection và Search song song** theo tài liệu/đo tải? Có giới hạn riêng cho account Bind, IP, frontend, backend hoặc OU không?
-2. **Bao nhiêu replica** có thể chạy tối đa khi autoscale, rollout chồng lấp hoặc chạy batch? Tính cả số pod tạm trong rolling deployment.
-3. **Mỗi request HTTP phát sinh bao nhiêu LDAP operation?** Ví dụ một request tra user rồi tra 5 group không phải một operation.
-4. **Tỉ lệ Search/Bind/Modify/Delete** ra sao? Search subtree rộng khác hẳn lookup theo DN hoặc Modify một attribute.
-5. **Độ trễ trung bình và p95/p99** tại tải thực? Công thức Little dùng **thời gian trung bình**; p95/p99 dùng để đánh giá tail latency và chọn headroom, không thay trực tiếp vào công thức trung bình mà coi là kết quả chính xác.
-6. **Còn những client nào khác dùng chung directory?** IAM, HR sync, Linux NSS/SSSD, monitoring, job provisioning, ứng dụng ngoài nhóm.
-7. **Khi directory chậm 5–10 lần** vì replication hoặc tải, số in-flight sẽ tăng đến đâu nếu không có guard?
+1. **How many concurrent connections and Searches does the directory allow** per docs/load tests? Are there separate limits per Bind account, IP, frontend, backend, or OU?
+2. **How many replicas** can run at peak during autoscaling, overlapping rollouts, or batch runs? Include temporary pods during rolling deployments.
+3. **How many LDAP operations does one HTTP request generate?** For example, looking up a user and then 5 groups is not one operation.
+4. **What is the Search/Bind/Modify/Delete mix?** A wide subtree Search differs completely from a DN lookup or single-attribute Modify.
+5. **What are average and p95/p99 latencies** under realistic load? Little's formula uses **average time**; use p95/p99 to evaluate tail latency and pick headroom, rather than plugging p99 directly into the average formula as if it were exact.
+6. **What other clients share the directory?** IAM, HR sync, Linux NSS/SSSD, monitoring, provisioning jobs, external teams' apps.
+7. **When the directory slows down 5–10x** due to replication or load, how high will in-flight requests climb without a guard?
 
-**Đặt trần theo ngân sách toàn hạ tầng, rồi chia cho các replica.** Không suy luận trần chỉ dựa trên số CPU của ứng dụng; điểm nghẽn có thể nằm ở LDAP server, mạng, TLS hoặc index của filter.
+**Set caps from the cluster-wide budget, then divide across replicas.** Never derive caps solely from the application's CPU count; the bottleneck may be the LDAP server, network, TLS, or filter indexes.
 
-### 5.2. Không có một pool size chung cho mọi loại operation
+### 5.2. There Is No Single Pool Size for Every Operation Type
 
-| Operation | Đặc điểm tải | Cách đặt giới hạn |
+| Operation | Load Characteristics | How to Set Limits |
 | --- | --- | --- |
-| `lookup` theo DN | Thường ngắn nếu server và index tốt | Có thể dùng luồng đọc chung với trần vừa phải |
-| `search` theo thuộc tính | Phụ thuộc index, base/scope và số entry trả về | Giới hạn size/time và concurrency riêng cho truy vấn rộng |
-| `bind` cho login | Có chi phí xác thực, dễ tạo burst vào giờ cao điểm | Quản lý rate limit/chính sách login độc lập với pool service account |
-| `modify`/`add`/`delete` | Ghi, ảnh hưởng schema/ACL/replication | Giới hạn nhỏ hơn theo rủi ro và hạ tầng; xử lý retry an toàn |
-| `modify_dn` rename/move | Có thể đổi DN của entry/subtree và ảnh hưởng tham chiếu | Tách luồng quản trị, giới hạn thấp, audit đầy đủ |
-| Đồng bộ hàng loạt | Rất nhiều entry và có thể tạo backlog | Chia batch, checkpoint, backoff và ngân sách riêng với API tương tác |
+| `lookup` by DN | Usually short if server and indexes are healthy | Can share a general read lane with a moderate cap |
+| `search` by attribute | Depends on indexes, base/scope, and returned entry count | Set dedicated size/time limits and concurrency caps for broad queries |
+| `bind` for login | Has authentication cost; bursts during peak login hours | Manage login rate limits/policies independently of the service-account pool |
+| `modify`/`add`/`delete` | Writes; impacts schema/ACL/replication | Smaller caps based on risk and infrastructure; handle retries safely |
+| `modify_dn` rename/move | Can rename entries/subtrees and affect references | Separate admin lane, low cap, full audit logging |
+| Bulk synchronization | Huge entry counts and potential backlogs | Batch, checkpoint, backoff, and isolate budget from interactive APIs |
 
-Tránh để job đồng bộ chiếm hết pool khiến luồng đăng nhập và API tra cứu mất khả năng phản hồi. Khi cần, dùng **bulkhead** theo nhóm chức năng và giới hạn chung cho toàn bộ client LDAP trong replica.
+Prevent sync jobs from exhausting the pool and starving logins and lookup APIs. When needed, use **bulkheads** per functional group alongside an overall cap across all LDAP clients inside each replica.
 
-## 6. Ví dụ giới hạn in-flight trong adapter Spring Data LDAP
+## 6. Example of In-Flight Limiting in a Spring Data LDAP Adapter
 
-Một cách dễ kiểm soát ở tầng Java là **`Semaphore`** để giới hạn số lời gọi LDAP đang thực thi. Ví dụ dưới đây dùng trần **16** và chỉ chờ **200 ms** để lấy permit; đây là giá trị minh họa, phải hiệu chỉnh theo năng lực hạ tầng.
+A straightforward Java-layer control is a **`Semaphore`** limiting concurrent executing LDAP calls. The example below uses a cap of **16** and waits at most **200 ms** for a permit; these are illustrative values that must be tuned to infrastructure capacity.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -299,7 +299,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public final class LdapConcurrencyGuard {
-    // Dùng một bean chung trong một JVM, không tạo mới mỗi request.
+    // Use one shared bean per JVM; do not instantiate per request.
     private final Semaphore permits = new Semaphore(16, true);
 
     public <T> T execute(Supplier<T> ldapOperation) {
@@ -335,254 +335,254 @@ class DirectoryCapacityException extends RuntimeException {
 }
 ```
 
-Ví dụ sử dụng ở adapter gọi repository:
+Example usage in an adapter calling a repository:
 
 ```java
 import java.util.List;
 
-// guard và repository được inject qua constructor của adapter.
+// guard and repository are injected via the adapter's constructor.
 List<PersonEntry> people = guard.execute(
     () -> personRepository.findByUid(uid)
 );
 ```
 
-Ý nghĩa và giới hạn:
+Meaning and limitations:
 
-- Mỗi lần `execute` **giữ một permit** trong suốt lời gọi đồng bộ, kể cả lúc chờ mượn context, chờ mạng và ánh xạ kết quả.
-- `finally` trả permit ngay cả khi LDAP ném ngoại lệ; không để một exception làm giảm trần vĩnh viễn.
-- `tryAcquire` giới hạn thời gian chờ, tạo **backpressure** thay vì xếp một hàng đợi vô hạn.
-- Đây là **giới hạn trong một JVM/replica**, không phải distributed semaphore trên toàn cluster. Khi autoscale từ 4 lên 10 replica, trần lý thuyết tăng từ 64 lên 160 nếu cấu hình vẫn là 16.
-- Guard chỉ có hiệu lực nếu **mọi đường gọi LDAP cần bảo vệ đều đi qua nó**. Truy vấn khác chạy trực tiếp trên `LdapTemplate`, Spring Security LDAP hay batch job ngoài guard vẫn có thể gây tải.
-- `Semaphore` không ngắt một socket đang bị treo và không tự đặt connect/read timeout; phải phối hợp hai cơ chế.
+- Each `execute` call **holds one permit** for the entire synchronous call, including waiting to borrow a context, network I/O, and result mapping.
+- `finally` releases the permit even when LDAP throws an exception; never let an exception permanently leak capacity.
+- `tryAcquire` bounds wait time, creating **backpressure** instead of an unbounded queue.
+- This is a **per-JVM/replica limit**, not a cluster-wide distributed semaphore. Autoscaling from 4 to 10 replicas raises the theoretical cap from 64 to 160 if the per-replica setting stays 16.
+- The guard only protects **call paths routed through it**. Other queries calling `LdapTemplate` directly, Spring Security LDAP, or unguarded batch jobs can still add load.
+- `Semaphore` does not abort a hung socket and does not configure connect/read timeouts; combine both mechanisms.
 
-Đối với hệ thống cần thống kê, khi không lấy được permit hãy tăng metric `directory.ldap.rejected{reason="capacity"}` với nhãn hữu hạn và trả lỗi dependency-overloaded theo hợp đồng API (ví dụ HTTP 503 hoặc 429 tùy chính sách). Không im lặng chuyển trường hợp quá tải thành “không tìm thấy entry”.
+For observability, when a permit cannot be acquired, increment a bounded-label metric like `directory.ldap.rejected{reason="capacity"}` and return a dependency-overloaded error per your API contract (e.g., HTTP 503 or 429 depending on policy). Never silently turn overload into “entry not found.”
 
-### 6.1. Những rủi ro của queue dài
+### 6.1. The Risks of Long Queues
 
-Một pool có trần 16 nhưng 500 request đang chờ borrow có thể khiến ứng dụng giữ nhiều thread và RAM, sau đó **tất cả cùng timeout**. Đặt **hàng đợi chờ hữu hạn**, giới hạn thời gian chờ và cơ chế từ chối sớm. Với API có tần suất lớn, bulkhead + rate limit ở gateway thường bảo vệ tốt hơn chỉ tăng pool size.
+A pool capped at 16 with 500 requests waiting to borrow can tie up threads and memory, and then **all time out together**. Enforce **bounded wait queues**, wait timeouts, and early rejection. For high-rate APIs, bulkheads + gateway rate limiting protect better than simply enlarging the pool.
 
-Ngân sách tải phải tính cả thời gian xử lý request khi LDAP không sẵn sàng; nếu timeout quá dài, số request treo sẽ tăng rất nhanh. Đó là lý do connect/read timeout, pool wait và concurrency cap phải được thử trong **cùng kịch bản sự cố**.
+Load budgets must account for request handling time when LDAP is unavailable; if timeouts are too long, hung requests pile up rapidly. That is why connect/read timeouts, pool wait, and concurrency caps must be tested together in the **same failure scenario**.
 
-## 7. Pool và guard phải phù hợp với topology triển khai
+## 7. Pools and Guards Must Match Deployment Topology
 
-### 7.1. Nhiều replica: không quên autoscaling và rolling deployment
+### 7.1. Multiple Replicas: Remember Autoscaling and Rolling Deployments
 
-Ví dụ một cluster có:
+Consider a cluster with:
 
 ```text
-Đường API tra cứu:
-  Replica hiện tại: 4
-  Replica tối đa khi autoscale: 8
+Lookup API path:
+  Current replicas: 4
+  Max replicas on autoscale: 8
   Concurrency limit / replica: 12
 
-Ngân sách tối đa khi chạy 8 replica:
-  8 × 12 = 96 LDAP operation đồng thời do guard quản lý
+Max budget at 8 replicas:
+  8 × 12 = 96 concurrent LDAP operations managed by the guard
 
-Nếu rolling update cho phép thêm 2 pod tạm:
-  10 × 12 = 120 operation đồng thời có thể xảy ra
+If rolling updates allow 2 extra surge pods:
+  10 × 12 = 120 concurrent operations possible
 ```
 
-Nếu directory chỉ được cấp ngân sách **80 operation đồng thời** cho ứng dụng này, cấu hình `12/replica` có thể vượt trần khi scale. Cần giảm trần theo số replica tối đa, dùng cơ chế điều phối hạn mức toàn cụm nếu yêu cầu nghiêm ngặt, hoặc điều chỉnh autoscaling và phân chia ngân sách với các client khác.
+If the directory only allocates a budget of **80 concurrent operations** to this application, `12/replica` can breach the ceiling when scaling. Lower the per-replica cap based on max replicas, use cluster-wide quota coordination if strict enforcement is required, or tune autoscaling and budget sharing with other clients.
 
-**Pool size không tự chia theo replica.** Nếu mỗi replica cho phép 32 connection, 8 replica có thể tạo nhiều connection hơn dự kiến; nếu còn connection cho health check và user Bind, số socket tiếp tục tăng. Mọi tính toán cần tính ở mức **toàn deployment** và ở mức **từng LDAP endpoint/identity**.
+**Pool size is not divided automatically across replicas.** If each replica allows 32 connections, 8 replicas can open far more connections than expected; adding connections for health checks and user Binds increases socket counts further. Always calculate both **deployment-wide** and **per-LDAP-endpoint/identity**.
 
-### 7.2. Replica dùng nhiều endpoint và failover
+### 7.2. Multiple Endpoints and Failover
 
-Với cấu hình `spring.ldap.urls` có nhiều LDAP URL, cách client chọn endpoint và hành vi failover phụ thuộc `ContextSource`/provider. Không mặc định:
+When `spring.ldap.urls` lists multiple LDAP URLs, endpoint selection and failover behavior depend on `ContextSource`/the provider. Never assume:
 
-- Mỗi server đều có capacity bằng nhau.
-- Mọi endpoint cùng dữ liệu và cùng naming context.
-- Referral sẽ tự đi qua TLS và credentials phù hợp.
-- Một request Modify bị timeout chắc chắn chưa ghi.
-- Connection pool sẽ tự phát hiện tất cả socket đã bị load balancer đóng khi idle.
+- Every server has identical capacity.
+- Every endpoint holds identical data and naming contexts.
+- Referrals automatically traverse with the right TLS and credentials.
+- A timed-out Modify request definitely did not write.
+- The connection pool automatically detects every idle socket closed by a load balancer.
 
-Khi failover sang một node còn sống, **toàn bộ lưu lượng có thể dồn vào ít node hơn**. Một cụm hai server không có nghĩa có thể luôn dùng tối đa 2 lần ngân sách của một server: lúc một node lỗi, node còn lại phải chịu được lượng request sau khi áp backpressure.
+When failing over to a surviving node, **all traffic may concentrate onto fewer nodes**. A two-server cluster does not mean you can always sustain 2x one server's budget: when one node goes down, the surviving node must withstand the load remaining after backpressure.
 
-Đối với thao tác ghi, cần phân biệt timeout trước khi gửi, timeout trong khi chờ response và lỗi server trả cụ thể. Nếu `modify`/`modify_dn` đã hoàn tất ở server rồi mất phản hồi, retry mù có thể ghi hai lần hoặc tạo xung đột. Hãy thiết kế idempotency, read-back, đối soát DN/thuộc tính và cơ chế retry theo từng loại thao tác.
+For write operations, distinguish timeouts before sending, timeouts waiting for a response, and explicit server errors. If `modify`/`modify_dn` completed on the server before the response was lost, blind retries can double-write or create conflicts. Design idempotency, read-back verification, DN/attribute reconciliation, and operation-specific retry logic.
 
-### 7.3. Kubernetes và health probe
+### 7.3. Kubernetes and Health Probes
 
-Một probe chỉ xác minh tiến trình web còn chạy **không chứng minh LDAP có thể phục vụ nghiệp vụ**. Ngược lại, đặt **mọi** liveness probe phải Bind/Search LDAP có thể khiến hàng loạt pod restart cùng lúc khi directory bị sự cố, làm outage nặng hơn.
+A probe that only checks whether the web process is alive **does not prove LDAP can serve business operations**. Conversely, requiring **every** liveness probe to Bind/Search LDAP can trigger mass simultaneous pod restarts during a directory outage, worsening the incident.
 
-Phân biệt:
+Distinguish clearly:
 
-- **Liveness:** tiến trình Java còn hoạt động; thường không nên phụ thuộc trực tiếp vào việc LDAP tạm chậm.
-- **Readiness:** ứng dụng có sẵn sàng nhận request cần LDAP không, theo chính sách; có thể dùng tín hiệu dependency có cache ngắn và timeout chặt để tránh probe gây tải.
-- **Startup:** cho ứng dụng thời gian khởi động/khởi tạo kết nối phù hợp, không biến sự cố LDAP thành vòng restart không kiểm soát.
+- **Liveness:** the Java process is still healthy; generally should not depend directly on temporary LDAP slowness.
+- **Readiness:** whether the app is ready to serve LDAP-dependent traffic per policy; may use a short-cached dependency signal with tight timeouts so probes do not generate load.
+- **Startup:** gives the app sufficient time to start and initialize connections without turning an LDAP outage into an uncontrolled restart loop.
 
-Nếu dùng probe LDAP, sử dụng một truy vấn nhẹ, hạn chế tần suất, timeout ngắn và không lộ credential. Đồng thời có metric riêng cho dependency health thay vì dùng mỗi probe làm nguồn quan sát.
+If you use an LDAP probe, keep it lightweight, rate-limited, tightly timed out, and free of exposed credentials. Also emit dedicated dependency health metrics instead of relying solely on probes for observability.
 
-## 8. Tối ưu query trước khi tăng pool
+## 8. Optimize Queries Before Enlarging the Pool
 
-Pool lớn không cứu được một Search quá rộng hoặc filter không có chỉ mục. Với mô hình LDAP phân cấp, nhiều sự cố hiệu năng xuất phát từ cấu trúc query:
+A large pool cannot rescue an overly broad Search or an unindexed filter. In hierarchical LDAP models, many performance bottlenecks stem from query structure:
 
-| Chỗ tối ưu | Ví dụ | Tác động |
+| Optimization Target | Example | Impact |
 | --- | --- | --- |
-| **Search base** | `ou=people` thay vì toàn bộ `dc=example,dc=org` khi chỉ tìm nhân viên | Giảm nhánh phải xét và rủi ro lấy nhầm entry |
-| **Search scope** | `ONELEVEL` khi chỉ cần con trực tiếp; `SUBTREE` khi thực sự cần OU con | Tránh duyệt các cấp không cần |
-| **Filter** | `(&(objectClass=inetOrgPerson)(uid=lan))` | Giới hạn entry theo schema và thuộc tính |
-| **Chỉ mục phía directory** | `uid`, `mail` hoặc `memberUid` theo workload | Giảm số entry server cần duyệt, tùy LDAP server |
-| **Projection** | Chỉ lấy `uid`, `cn`, `mail` | Giảm payload và mapper overhead |
-| **Count/time limit** | `countLimit(100)`, `timeLimit(2500)` | Giới hạn một truy vấn nhưng **không** chứng minh danh sách đầy đủ |
-| **Paged results** | LDAP paging khi server hỗ trợ | Giảm payload từng trang; cần xử lý cookie và kết quả cuối |
-| **Cache phù hợp** | Cache hồ sơ hiếm đổi với TTL có kiểm soát | Giảm số operation, nhưng cần chính sách freshness và invalidation |
+| **Search base** | `ou=people` instead of all of `dc=example,dc=org` when searching employees | Reduces branches scanned and risk of matching unintended entries |
+| **Search scope** | `ONELEVEL` when only direct children are needed; `SUBTREE` when sub-OUs are truly needed | Avoids traversing unnecessary levels |
+| **Filter** | `(&(objectClass=inetOrgPerson)(uid=lan))` | Constrains entries by schema and indexed attribute |
+| **Directory-side indexes** | `uid`, `mail`, or `memberUid` matched to workload | Reduces entries the server must inspect, per LDAP server |
+| **Projection** | Request only `uid`, `cn`, `mail` | Shrinks payload and mapper overhead |
+| **Count/time limits** | `countLimit(100)`, `timeLimit(2500)` | Bounds a single query, though **does not** prove completeness |
+| **Paged results** | LDAP paging when supported by the server | Limits per-page payload; requires handling cookies and final completeness |
+| **Targeted caching** | Cache rarely changing profiles with controlled TTL | Cuts operation volume, but requires freshness and invalidation policies |
 
-**Không dùng cache tùy tiện cho quyền truy cập** (group membership, trạng thái account) vì dữ liệu quyền đã thay đổi có thể cần có hiệu lực nhanh. Với đồng bộ số lượng lớn, phải xử lý đúng size/time limit, referral và partial result trước khi quyết định xóa/thu hồi dựa trên sự vắng mặt của entry.
+**Never cache access-control data casually** (group memberships, account status), as permission changes may need to take effect quickly. For large-scale syncs, properly handle size/time limits, referrals, and `PartialResultException` before deciding to delete/revoke accounts based on an entry's absence.
 
-### 8.1. Chống filter injection và DN injection ngay trong truy vấn hiệu năng
+### 8.1. Prevent Filter Injection and DN Injection in Performance-Critical Queries
 
-Một số tối ưu dựa vào filter động. Đừng nối chuỗi `"(uid=" + userInput + ")"` hoặc tạo DN bằng `"uid=" + userInput + ",ou=people"`. Dùng `LdapQueryBuilder`/filter builder cho giá trị filter, `LdapNameBuilder` cho DN, giới hạn tên thuộc tính được phép tìm và thực hiện phân quyền.
+Some optimizations build dynamic filters. Never concatenate `"(uid=" + userInput + ")"` or construct DNs with `"uid=" + userInput + ",ou=people"`. Use `LdapQueryBuilder`/filter builders for filter values, `LdapNameBuilder` for DNs, restrict searchable attribute names, and enforce authorization.
 
-Một filter rộng do input bị khai thác có thể khiến server phải xử lý nhiều entry ngoài ý muốn. **An toàn truy vấn và capacity planning liên quan trực tiếp nhau.**
+An exploited filter via malicious input can force the server to scan huge numbers of unintended entries. **Query security and capacity planning are directly linked.**
 
-## 9. Retry, circuit breaker và bulkhead: chọn theo loại lỗi
+## 9. Retries, Circuit Breakers, and Bulkheads: Choose by Error Type
 
-Khi LDAP chậm hoặc ngừng hoạt động, retry không có kiểm soát có thể tạo **retry storm**: càng nhiều client thất bại lại càng tăng tải lên directory.
+When LDAP slows down or goes down, uncontrolled retries can trigger a **retry storm**: more failing clients generate even more load on the directory.
 
-| Tình huống | Retry? | Lưu ý |
+| Scenario | Retry? | Notes |
 | --- | --- | --- |
-| TCP connect timeout/connection refused | Có thể thử lại với giới hạn ngắn, backoff và jitter | Tôn trọng request deadline, tránh nhân tải ở mọi replica |
-| LDAP mã `51 busy` hoặc `52 unavailable` | Có thể cân nhắc theo chính sách server và use case | Không retry vô hạn; nên kết hợp circuit breaker |
-| LDAP mã `49 invalidCredentials` | **Không** retry tự động liên tiếp cùng credential | Có thể làm khóa account, tăng tải và che lỗi secret |
-| LDAP mã `50 insufficientAccessRights` | Thường không retry | Phải xử lý ACL/quyền, không phải sự cố tạm thời |
-| LDAP mã `32 noSuchObject` | Thường không retry ngay | Kiểm tra DN/base và dữ liệu, không biến thành lỗi network |
-| LDAP mã `65 objectClassViolation` | Không retry mù | Sửa schema hoặc payload |
-| LDAP mã `68 entryAlreadyExists` | Không retry tạo y hệt một cách mù quáng | Kiểm tra xung đột/định danh |
-| Read-only Search bị lỗi mạng | Có thể retry có giới hạn khi an toàn | Vẫn cần kiểm tra giới hạn và completeness |
-| Modify/Add/Delete/Modify DN mất phản hồi | **Không retry mù** | Có thể server đã thực hiện; đọc lại/đối soát hoặc dùng idempotency |
+| TCP connect timeout/connection refused | Can retry with a tight cap, backoff, and jitter | Respect request deadlines; avoid amplifying load across replicas |
+| LDAP code `51 busy` or `52 unavailable` | May consider per server policy and use case | Never retry indefinitely; pair with a circuit breaker |
+| LDAP code `49 invalidCredentials` | **Do not** auto-retry repeatedly with the same credentials | Can lock accounts, add load, and mask secret issues |
+| LDAP code `50 insufficientAccessRights` | Generally do not retry | Fix ACLs/permissions; not a transient error |
+| LDAP code `32 noSuchObject` | Generally do not retry immediately | Check DN/base and data; do not treat as a network failure |
+| LDAP code `65 objectClassViolation` | Do not retry blindly | Fix schema or payload |
+| LDAP code `68 entryAlreadyExists` | Do not blindly retry identical creates | Handle identifier/conflict resolution |
+| Read-only Search network failure | Bounded retry when safe | Still check limits and completeness |
+| Modify/Add/Delete/Modify DN response lost | **Do not retry blindly** | Server may have already applied it; read back/reconcile or use idempotency |
 
-**Circuit breaker** giúp không tiếp tục gọi endpoint liên tục khi dependency đã lỗi; **bulkhead** giới hạn số công việc đang chạy; **retry** chỉ dùng với lỗi có khả năng tạm thời và còn ngân sách thời gian. Không có cơ chế nào trong ba cơ chế tự kiểm soát mọi vấn đề nếu số replica và pool chưa được tính toán.
+**Circuit breakers** stop calling a failing endpoint repeatedly; **bulkheads** cap concurrent work; **retries** are only for likely transient errors with remaining time budget. None of the three solves capacity problems if replica counts and pools are unbudgeted.
 
-## 10. Giám sát để biết cấu hình có phù hợp hay không
+## 10. Monitoring to Verify Whether Configuration Fits
 
-Đừng chỉ xem CPU của ứng dụng. Nên có **metrics, logs và traces** ở ranh giới LDAP adapter/`ContextSource` cùng số liệu từ directory:
+Do not watch application CPU alone. Collect **metrics, logs, and traces** at the LDAP adapter/`ContextSource` boundary alongside directory metrics:
 
-| Tín hiệu | Cách nhóm | Cho biết điều gì? |
+| Signal | Grouping | What It Tells You |
 | --- | --- | --- |
-| `ldap_operation_duration` | Operation, endpoint ID, outcome | p50/p95/p99 Search/Bind/Modify; độ trễ tăng theo tải |
-| `ldap_operation_inflight` | Operation hoặc pool/endpoint ID | Số LDAP call đang chạy, đã gần concurrency cap chưa |
-| `ldap_capacity_rejected_total` | Lý do `capacity`/`wait_timeout` | Lượng request bị từ chối sớm thay vì treo |
-| `ldap_pool_active`, `idle`, `waiters` | Pool ID | Pool có hết context hoặc giữ quá nhiều connection nhàn rỗi không |
-| `ldap_connect_errors_total` | Endpoint ID, error family | DNS/TCP/TLS/timeout, không gán bừa LDAP result code |
-| `ldap_result_total` | Operation, **result code thật** nếu thu được | LDAP trả `0`/`3`/`4`/`49`/`50`/`51`/`52` ... |
-| `ldap_retry_total` | Operation, error family | Retry storm hoặc thao tác failover quá nhiều |
-| Số open connection / CPU / query latency của server | Theo node/cluster | Nút nghẽn tại LDAP backend thay vì Java client |
+| `ldap_operation_duration` | Operation, endpoint ID, outcome | p50/p95/p99 Search/Bind/Modify; latency rising with load |
+| `ldap_operation_inflight` | Operation or pool/endpoint ID | Active LDAP calls; proximity to concurrency cap |
+| `ldap_capacity_rejected_total` | Reason `capacity`/`wait_timeout` | Requests rejected early instead of hanging |
+| `ldap_pool_active`, `idle`, `waiters` | Pool ID | Whether the pool is exhausting contexts or holding too many idle connections |
+| `ldap_connect_errors_total` | Endpoint ID, error family | DNS/TCP/TLS/timeouts, without fabricating LDAP result codes |
+| `ldap_result_total` | Operation, **actual result code** if received | LDAP returns `0`/`3`/`4`/`49`/`50`/`51`/`52` ... |
+| `ldap_retry_total` | Operation, error family | Retry storms or excessive failover operations |
+| Server open connections / CPU / query latency | Per node/cluster | Bottleneck at the LDAP backend rather than Java client |
 
-Nếu pool implementation không phát sẵn một gauge nào đó, phải instrument phù hợp hoặc **để trống**, không dựng con số từ giả định. Không phải mọi exception của Spring LDAP đều công bố một trường numeric LDAP result code; nếu không có LDAP response, ghi `error_family=transport` hoặc `tls` và `result_code=unavailable`.
+If a pool implementation does not emit a given gauge natively, instrument it properly or **leave it unset**—never fabricate numbers from assumptions. Not every Spring LDAP exception exposes a numeric LDAP result code; when no LDAP response arrived, record `error_family=transport` or `tls` and `result_code=unavailable`.
 
-**Cardinality phải hữu hạn:** không dùng UID, DN, email, chuỗi filter, password, raw exception message, trace ID hoặc referral URL làm metric label. Log chỉ nên chứa mã yêu cầu, endpoint ID, operation và nhóm lỗi đã chuẩn hóa. Với thao tác ghi nhạy cảm, audit có thể giữ thông tin DN trong kho được bảo vệ riêng theo chính sách dữ liệu.
+**Keep cardinality bounded:** never use UIDs, DNs, emails, filter strings, passwords, raw exception messages, trace IDs, or referral URLs as metric labels. Logs should only record request IDs, endpoint IDs, operations, and normalized error groups. For sensitive writes, audit logs may retain DN info in a separately protected store per data policy.
 
-### 10.1. Ví dụ metric và tiêu chí cảnh báo
+### 10.1. Example Metrics and Alerting Criteria
 
-Các ngưỡng sau **không phải SLO chung**, cần hiệu chỉnh sau load test:
+The thresholds below are **not universal SLOs** and must be calibrated from load tests:
 
-- **Pool wait tăng liên tục** dù LDAP latency không tăng: kiểm tra pool/guard quá nhỏ hoặc backlog lớn.
-- **p95/p99 LDAP Search tăng cùng CPU server:** kiểm tra filter, chỉ mục, Search scope và quá nhiều concurrency trước khi tăng pool.
-- **Connection refused/TLS error tăng đột ngột:** kiểm tra listener, firewall, DNS, certificate rotation và truststore; không tắt TLS validation.
-- **Tỉ lệ bị từ chối vì capacity tăng:** kiểm tra autoscale, các job đồng bộ đồng thời và ngân sách server.
-- **`bind` mã 49 tăng:** kiểm tra secret rotation hoặc luồng xác thực, không nhầm là lỗi connection pool.
-- **`search` mã 3/4 tăng:** giới hạn Search đang bị chạm; không được âm thầm xem danh sách bị cắt là đầy đủ.
+- **Pool wait climbs steadily** while LDAP latency stays flat: check for an undersized pool/guard or large backlog.
+- **p95/p99 LDAP Search rises alongside server CPU:** inspect filters, indexes, Search scope, and excessive concurrency before enlarging the pool.
+- **Sudden spike in connection refused/TLS errors:** inspect listeners, firewalls, DNS, certificate rotation, and truststores; never disable TLS validation.
+- **Capacity-rejection rate rises:** check autoscaling, concurrent sync jobs, and server budgets.
+- **`bind` code 49 rises:** check secret rotation or authentication flows; do not mistake it for a connection pool error.
+- **`search` code 3/4 rises:** Search limits are being hit; never silently treat truncated lists as complete.
 
-Đặt dashboard riêng cho **tổng số replica thực tế** và **số request từ ứng dụng khác** nếu có dữ liệu; một replica đơn lẻ ổn không đồng nghĩa toàn cụm đang trong ngân sách LDAP.
+Create dedicated dashboards for **actual total replica count** and **traffic from other applications** where available; one healthy replica does not guarantee the entire cluster stays within the LDAP budget.
 
-## 11. Kịch bản lựa chọn cấu hình theo hạ tầng
+## 11. Configuration Scenarios by Infrastructure
 
-### 11.1. Ứng dụng nhỏ, ít request, directory gần
+### 11.1. Small App, Low Traffic, Nearby Directory
 
-Ứng dụng chỉ có 1–2 instance và vài request mỗi giây. Ưu tiên cấu hình TLS, connect/read timeout và SearchControls rõ ràng, **chưa cần pool phức tạp** nếu phép đo cho thấy chi phí tạo kết nối chấp nhận được. Giữ concurrency guard nhỏ để tránh sự cố khi job bất ngờ chạy nhiều. Đơn giản trong vận hành có thể giá trị hơn cải thiện vài mili giây.
+The app has only 1–2 instances and a few requests per second. Prioritize clear TLS, connect/read timeouts, and `SearchControls`; **no complex pool is needed yet** if measurements show connection setup cost is acceptable. Keep a small concurrency guard to prevent surprises when unexpected jobs run. Operational simplicity can outweigh shaving a few milliseconds.
 
-### 11.2. API tra cứu lưu lượng lớn, service Bind cố định
+### 11.2. High-Throughput Lookup API, Fixed Service Bind
 
-Ứng dụng có nhiều replica, mỗi request thực hiện Search ngắn. Có thể cân nhắc một **pool đã được kiểm chứng tương thích với LDAPS**, đặt kích thước vừa đủ cho tải đỉnh và max borrow wait ngắn. Dùng guard để kiểm soát in-flight, tính tổng ngân sách theo replica tối đa, và đo active/idle pool cùng LDAP p99. Không để một tác vụ export toàn directory dùng cùng ngân sách với API tương tác.
+The app runs multiple replicas, each request executing a short Search. Consider a **pool verified to be compatible with LDAPS**, sized for peak load with a short max borrow wait. Use a guard to bound in-flight calls, budget across max replicas, and monitor pool active/idle counts alongside LDAP p99. Never let a full-directory export share the same budget as interactive APIs.
 
-### 11.3. Xác thực người dùng qua LDAP Bind
+### 11.3. User Authentication via LDAP Bind
 
-Trong luồng login, mỗi người dùng có credential và trạng thái Bind riêng. Ưu tiên phân tách chính sách khỏi pool dành cho service account. Cần bảo đảm không tái sử dụng context với danh tính sai, giới hạn rate login và số request xác thực đồng thời, TLS và timeout hợp lý. Chú ý chính sách account lockout: **retry liên tiếp mật khẩu sai có thể gây tác động bảo mật**.
+In login flows, each user has distinct credentials and Bind state. Separate its policy from the service-account pool. Ensure contexts are never reused across wrong identities, rate-limit logins and concurrent auth requests, and configure proper TLS and timeouts. Watch account lockout policies: **repeated retries with wrong passwords can cause security and lockout impacts**.
 
-### 11.4. StartTLS với LDAP directory nội bộ
+### 11.4. StartTLS with an Internal LDAP Directory
 
-Với StartTLS, không bật JNDI pool mặc định chỉ để tiết kiệm handshake. Xác minh chiến lược StartTLS khởi tạo TLS trước Bind và quản lý connection state đúng, rồi đo chi phí của cách không pool. Khi cần tối ưu, chỉ dùng pooling strategy có hỗ trợ StartTLS và kiểm thử an toàn đầy đủ, hoặc cân nhắc chuyển endpoint sang LDAPS nếu chính sách hạ tầng cho phép.
+With StartTLS, do not enable JNDI pooling by default just to save handshakes. Verify that the StartTLS strategy upgrades TLS before Binding and manages connection state properly, then measure unpooled cost. When optimization is needed, only use a pooling strategy that explicitly supports StartTLS and is thoroughly safety-tested, or consider switching endpoints to LDAPS if infrastructure policy allows.
 
-### 11.5. Batch đồng bộ hàng trăm nghìn entry
+### 11.5. Batch Sync of Hundreds of Thousands of Entries
 
-Tách hẳn ngân sách job với API, dùng Search base/filter có chỉ mục, paging khi hỗ trợ, checkpoint, giới hạn tốc độ và backoff. **Không** xử lý size/time limit, referral hoặc `PartialResultException` bằng cách bỏ qua rồi kết luận đã quét hết directory. Nếu dữ liệu chưa đầy đủ, không thực hiện bước xóa/thu hồi tài khoản dựa trên phép so sánh thiếu kết quả.
+Isolate the job's budget from APIs, use indexed Search bases/filters, paging where supported, checkpoints, rate limits, and backoff. **Never** ignore size/time limits, referrals, or `PartialResultException` and assume the directory was scanned completely. If data is incomplete, never perform account deletions or revocations based on incomplete comparisons.
 
-## 12. Kiểm thử trước khi đưa cấu hình lên production
+## 12. Testing Configuration Before Production Rollout
 
-Kiểm thử cần có cả **directory thử nghiệm** lẫn **đặc tính hạ tầng** tương tự môi trường thật. Mock repository giúp kiểm tra logic ứng dụng, nhưng không đo được handshake TLS, giới hạn kết nối phía server, độ trễ LDAP thật hay hành vi JNDI pool.
+Testing requires both a **test directory** and **infrastructure characteristics** resembling production. Mock repositories verify application logic, but cannot measure TLS handshakes, server connection limits, real LDAP latency, or JNDI pool behavior.
 
-| Ca thử | Cách tạo điều kiện | Điều cần xác minh |
+| Test Case | How to Reproduce | What to Verify |
 | --- | --- | --- |
-| Kết nối TCP bị từ chối | Endpoint sai/cổng test đóng | Connect timeout/lỗi rõ ràng; request không treo quá lâu |
-| TLS certificate/hostname lỗi | CA test không tin cậy hoặc hostname sai | Kết nối bị từ chối an toàn, không fallback sang plaintext |
-| Server nhận kết nối nhưng không trả lời | Mô phỏng LDAP read bị chậm/treo | Read timeout và deadline phía application hoạt động |
-| Search chạy chậm | Base rộng, nhiều entry hoặc áp server limit | Search time limit, code 3 (nếu có response) và xử lý partial đúng |
-| Vượt count limit | Nhiều entry hơn `countLimit` | Không mặc định kết quả đã đầy đủ |
-| Pool hết context | Nhiều request đồng thời hơn pool limit | Wait timeout/reject sớm, không làm thread queue vô hạn |
-| Connection idle bị server/LB đóng | Đóng socket sau idle timeout | Pool validation/eviction xử lý connection chết, không tạo chuỗi lỗi kéo dài |
-| Tăng số replica | Scale từ 2 lên 4, 8 pod | Tổng concurrent LDAP operation/socket không vượt ngân sách |
-| Rolling deploy trùng replica | Cũ và mới chạy song song một khoảng | Headroom đủ cho số pod tăng tạm thời |
-| LDAP node lỗi | Dừng một node, chuyển sang node khác | Không tạo failover/retry storm; phục hồi có kiểm soát |
-| Nhiều Search và batch đồng thời | Bật job export lúc API có tải | Bulkhead bảo vệ API, pool/queue không bị job chiếm hết |
-| Authentication user Bind | Nhiều user đăng nhập đồng thời | Không lẫn danh tính; bảo vệ mật khẩu, rate limit, pool đúng kiểu |
-| StartTLS | Nâng cấp TLS rồi Bind | Không gửi credential trước TLS, không pool sai trạng thái |
-| Modify/Modify DN timeout sau khi server nhận lệnh | Mô phỏng mất phản hồi | Không retry mù, có kiểm tra trạng thái entry sau đó |
-| Referral sang server khác | Naming context phân bố ở hai endpoint | Không bypass TLS/ACL; timeout và completeness được kiểm soát |
-| Lọc input đặc biệt | UID chứa ký tự filter đặc biệt theo schema cho phép | Filter builder escape an toàn; không gây Search toàn directory |
+| TCP connection refused | Wrong endpoint/closed test port | Clear connect timeout/error; requests do not hang excessively |
+| TLS certificate/hostname error | Untrusted test CA or mismatched hostname | Connection safely rejected, no fallback to plaintext |
+| Server accepts TCP but never replies | Simulate slow/hung LDAP reads | Read timeout and application deadline trigger properly |
+| Slow Search | Broad base, many entries, or server limits | Search time limit, code 3 (if returned), and proper partial handling |
+| Exceeding count limit | More entries than `countLimit` | Results are not assumed complete |
+| Pool context exhaustion | Concurrent requests exceeding pool limit | Wait timeout/early rejection without unbounded thread queuing |
+| Idle connection closed by server/LB | Close socket after idle timeout | Pool validation/eviction cleans dead connections without prolonged error streaks |
+| Scaling replicas | Scale from 2 to 4, 8 pods | Total concurrent LDAP operations/sockets stay within budget |
+| Rolling deploy replica overlap | Old and new run concurrently briefly | Enough headroom for temporary surge pods |
+| LDAP node outage | Stop one node, fail over to another | No failover/retry storm; controlled recovery |
+| Concurrent Search and batch | Trigger export job under API load | Bulkhead protects API; pool/queue not starved by job |
+| User Bind authentication | Many concurrent user logins | No identity mix-up; password protection, rate limits, proper pooling |
+| StartTLS | Upgrade TLS then Bind | No credentials sent before TLS; no invalid-state pooling |
+| Modify/Modify DN timeout after server receives command | Simulate dropped response | No blind retry; entry state reconciled afterward |
+| Cross-server referral | Naming contexts split across two endpoints | No TLS/ACL bypass; timeouts and completeness controlled |
+| Special filter inputs | UID containing special filter chars allowed by schema | Filter builder escapes safely; no full-directory Search triggered |
 
-### 12.1. Thử tải theo từng bước
+### 12.1. Stepwise Load Testing
 
-1. **Lấy baseline** với một replica và truy vấn đại diện: đo RPS, latency trung bình/p95/p99, Search count, connection mới/giây.
-2. **Tăng concurrency từng mức** (ví dụ 2, 4, 8, 16, 32) trong điều kiện data set đã biết, không chỉnh đồng thời mọi biến.
-3. **Quan sát điểm gãy**: p95 tăng mạnh, lỗi 51/52, pool waiters tăng, CPU server cao, timeout hoặc số response rỗng bất thường.
-4. **Thử autoscale/failover và batch**: đảm bảo tổng mức tải dưới ngân sách, cả khi chỉ còn một LDAP node.
-5. **Chọn headroom**: đặt guard và pool nhỏ hơn điểm gãy, tính thêm tải của client khác; cập nhật khi số replica hoặc workload đổi.
-6. **Thử lại với TLS, account, schema và referral thực tế**: dữ liệu 10 người trên local không đại diện Search 100.000 entry hoặc topology nhiều domain.
+1. **Establish a baseline** with one replica and representative queries: measure RPS, mean/p95/p99 latency, Search counts, and new connections/second.
+2. **Increase concurrency in steps** (e.g., 2, 4, 8, 16, 32) on a known dataset without changing all variables at once.
+3. **Observe breaking points:** sharp p95 spikes, codes 51/52, rising pool waiters, high server CPU, timeouts, or unusual empty responses.
+4. **Test autoscale/failover and batch runs:** ensure total load stays within budget, even with only one LDAP node left.
+5. **Choose headroom:** set guards and pools below the breaking point, accounting for other clients; update whenever replica counts or workloads change.
+6. **Retest with production-like TLS, accounts, schema, and referrals:** 10 local test users do not represent searching 100,000 entries or multi-domain topologies.
 
-Một kết quả load test chỉ có giá trị khi ghi rõ số replica, loại operation, kích thước dữ liệu, endpoint, tỉ lệ cache hit, timeout, pool policy và lỗi quan sát được. Không đưa một con số `maxPool=50` từ dự án khác sang ứng dụng mới mà không kiểm chứng.
+A load test report is only meaningful when it states replica count, operation mix, dataset size, endpoints, cache hit rate, timeouts, pool policy, and observed errors. Never copy a number like `maxPool=50` from another project without verifying it.
 
-### 12.2. Đơn vị đo và phạm vi áp dụng
+### 12.2. Units and Scope
 
-Đây là những sai lầm dễ xuất hiện lúc triển khai:
+Common mistakes that surface during deployment:
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| `read.timeout=4000` nghĩa toàn HTTP request tối đa 4 giây | Đây là timeout đọc LDAP phía provider, không bao trùm queue, retry, TLS, mapper |
-| `SearchControls.timeLimit(2500)` là 2.500 giây | Java API dùng **mili giây**, 2.500 ms = 2,5 giây |
-| JNDI `connect.pool.timeout=60000` là connect timeout 60 giây | Đây là thuộc tính timeout/idle của **pool**, không phải `connect.timeout` |
-| Pool tối đa 16 tức cluster chỉ có 16 connection | Pool có phạm vi JVM/connection identity; còn replica, endpoint và identity khác |
-| Tăng pool sẽ giảm mọi lỗi `sizeLimitExceeded` | Size limit phụ thuộc query/server, không giải quyết bằng thêm socket |
-| Semaphore 16 bảo đảm LDAP cluster chỉ có 16 operation | Semaphore ví dụ chỉ giới hạn trong **một replica** và các call đi qua nó |
-| Search 0 entry tức directory đang lỗi | Search thành công không khớp filter có thể trả 0 entry; phải phân biệt mã LDAP |
-| Timeout Modify nghĩa chắc chắn chưa ghi | Server có thể đã commit trước khi phản hồi bị mất; cần đối soát |
-| Liveness phải thất bại khi LDAP tạm chậm | Điều này có thể tạo vòng restart hàng loạt, khiến sự cố nặng hơn |
+| `read.timeout=4000` means max 4s for the whole HTTP request | It is the provider's LDAP read timeout, not covering queues, retries, TLS, or mapping |
+| `SearchControls.timeLimit(2500)` is 2,500 seconds | The Java API uses **milliseconds**; 2,500 ms = 2.5 seconds |
+| JNDI `connect.pool.timeout=60000` is a 60s connect timeout | It is the **pool** idle/eviction timeout, not `connect.timeout` |
+| Max pool size 16 means 16 connections cluster-wide | Pool scope is per JVM/connection identity; multiply by replicas, endpoints, and identities |
+| Enlarging the pool fixes `sizeLimitExceeded` errors | Size limits depend on the query/server, not adding more sockets |
+| Semaphore 16 guarantees only 16 operations cluster-wide | The example semaphore only caps **one replica** and calls routed through it |
+| Search returning 0 entries means the directory is down | A successful Search matching no filter returns 0 entries; inspect LDAP codes |
+| Modify timeout means the write definitely did not happen | The server may have committed before the response dropped; reconcile state |
+| Liveness must fail whenever LDAP is temporarily slow | This can cause mass restart loops, making outages worse |
 
-## 13. Checklist triển khai
+## 13. Deployment Checklist
 
-1. **Bảo mật kết nối:** LDAPS hoặc StartTLS bắt buộc, chứng chỉ/hostname được xác minh, secret không nằm trong repository/log.
-2. **Phân biệt timeout:** đặt connect/read timeout của đúng provider, SearchControls limit, pool borrow wait và deadline ứng dụng; thử nghiệm chúng bằng lỗi thực.
-3. **Chọn một mô hình pooling có chủ đích:** không lồng nhiều pool mà không hiểu; kiểm tra LDAPS, StartTLS, Bind identity, idle eviction và validation.
-4. **Tính số replica tối đa:** kể cả autoscale, rolling deployment, batch, client khác và tình huống mất một LDAP node.
-5. **Giới hạn in-flight/queue:** dùng bulkhead/guard và wait timeout; từ chối sớm thay vì chờ không giới hạn.
-6. **Ưu tiên tối ưu query:** base, scope, filter đã escape, schema/index, projection, size/time limit, paging đúng hợp đồng.
-7. **Retry theo operation và lỗi:** backoff/jitter/circuit breaker cho lỗi tạm thời; không retry mù với credential sai hoặc write không rõ outcome.
-8. **Theo dõi thật:** latency p95/p99, pool active/idle/waiters, rejected, in-flight, TLS/connect/read errors và mã LDAP nếu có response.
-9. **Đặt health probe đúng mục đích:** không khiến toàn bộ replica restart vì directory tạm quá tải.
-10. **Load/failure test trước rollout:** kiểm chứng cấu hình dưới tải đỉnh, TLS, failover, pool exhaustion, referral và thao tác ghi.
+1. **Secure connections:** mandatory LDAPS or StartTLS, verified certificates/hostnames, no secrets in repositories or logs.
+2. **Separate timeout layers:** set provider connect/read timeouts, `SearchControls` limits, pool borrow waits, and application deadlines; verify with real fault tests.
+3. **Pick an intentional pooling model:** never stack pools blindly; verify LDAPS, StartTLS, Bind identity, idle eviction, and validation.
+4. **Calculate peak replicas:** include autoscaling, rolling deployments, batch jobs, other clients, and single-node LDAP loss.
+5. **Bound in-flight calls and queues:** use bulkheads/guards and wait timeouts; reject early instead of queuing unboundedly.
+6. **Optimize queries first:** base, scope, escaped filters, schemas/indexes, projections, size/time limits, and contract-compliant paging.
+7. **Retry by operation and error:** backoff/jitter/circuit breakers for transient errors; never blindly retry bad credentials or uncertain writes.
+8. **Monitor real signals:** p95/p99 latency, pool active/idle/waiters, rejections, in-flight calls, TLS/connect/read errors, and LDAP codes when returned.
+9. **Configure probes appropriately:** avoid restarting all replicas due to transient directory overload.
+10. **Load/failure test before rollout:** verify configuration under peak load, TLS, failover, pool exhaustion, referrals, and write operations.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **`com.sun.jndi.ldap.connect.timeout` và `read.timeout` giống nhau không?** Không. Một cái hạn chế chờ thiết lập kết nối, cái kia hạn chế chờ đọc phản hồi theo provider.
-2. **`SearchControls.setTimeLimit(2500)` có giới hạn toàn request HTTP 2,5 giây không?** Không. Nó áp dụng cho phép Search; request còn các bước khác và có thể có retry.
-3. **Vì sao `com.sun.jndi.ldap.connect.pool.timeout` không phải connect timeout?** Vì đó là cấu hình vòng đời/idle của pool JNDI, không phải giới hạn tạo TCP connection.
-4. **Tại sao pool size 16 không đồng nghĩa toàn cluster có 16 kết nối?** Vì nhiều replica, endpoint, identity, pool và client khác nhau tạo connection riêng.
-5. **Với 75 LDAP operation/giây và thời gian trung bình 80 ms, số in-flight trung bình gần bao nhiêu?** Khoảng 6 theo `L = λ × W`; vẫn cần headroom và kiểm thử peak.
-6. **Có nên bật JNDI pooling mặc định khi sử dụng StartTLS?** Không. Cần quản lý trạng thái TLS/Bind và kiểm tra khả năng pooling phù hợp, thường phải tắt JNDI pooling với chiến lược StartTLS.
-7. **Semaphore giới hạn điều gì?** Số lời gọi đi qua guard đang chạy đồng thời **trong replica đó**; không thay socket timeout và không tự chia ngân sách toàn cluster.
-8. **Khi pool cạn, có nên cho mọi request chờ vô hạn không?** Không. Dùng timeout mượn/queue hữu hạn và backpressure để tránh sập ứng dụng.
-9. **Tăng pool có giải quyết Search base quá rộng hay filter không có index không?** Không. Phải tối ưu query và cấu trúc directory trước.
-10. **Vì sao không retry ngay Modify DN sau socket timeout?** Vì server có thể đã đổi DN thành công; cần tra cứu và đối soát trạng thái trước khi gửi lại.
-11. **Vì sao tính thêm rolling deployment khi chia concurrency budget?** Vì pod cũ và mới có thể cùng chạy, làm tăng tổng số LDAP call đồng thời tạm thời.
-12. **Một hệ thống có 8 replica, mỗi replica cap 12, có thể có tối đa bao nhiêu call qua guard đang chạy?** Tối đa 96, chưa tính client/call khác không qua guard.
+1. **Are `com.sun.jndi.ldap.connect.timeout` and `read.timeout` the same?** No. One bounds waiting to establish a connection; the other bounds waiting to read a response per provider support.
+2. **Does `SearchControls.setTimeLimit(2500)` cap an entire HTTP request at 2.5 seconds?** No. It applies to the Search operation; the request has other steps and possibly retries.
+3. **Why is `com.sun.jndi.ldap.connect.pool.timeout` not a connect timeout?** Because it governs JNDI pool lifecycle/idle eviction, not TCP connection establishment.
+4. **Why does a pool size of 16 not mean 16 connections cluster-wide?** Because multiple replicas, endpoints, identities, pools, and separate clients open their own connections.
+5. **At 75 LDAP operations/second and 80 ms average duration, roughly how many operations are in-flight on average?** Around 6 by `L = λ × W`; headroom and peak testing are still required.
+6. **Should JNDI pooling be enabled by default with StartTLS?** No. TLS/Bind state must be managed and pooling support verified; typically JNDI pooling is disabled with StartTLS strategies.
+7. **What does the `Semaphore` limit?** Concurrent calls routed through the guard **within that replica**; it does not replace socket timeouts or distribute cluster budgets.
+8. **When the pool is exhausted, should every request wait indefinitely?** No. Use borrow timeouts/bounded queues and backpressure to avoid crashing the app.
+9. **Does enlarging the pool fix an overly broad Search base or an unindexed filter?** No. Optimize the query and directory structure first.
+10. **Why not immediately retry `Modify DN` after a socket timeout?** Because the server may have already renamed the DN; look up and reconcile state before resending.
+11. **Why include rolling deployments when sizing concurrency budgets?** Because old and new pods overlap briefly, temporarily raising total concurrent LDAP calls.
+12. **In a system with 8 replicas capped at 12 each, what is the max guarded concurrency?** Up to 96, excluding unguarded calls and other clients.
 
-**Ghi nhớ:** Thiết lập **timeout, pool và giới hạn đồng thời** cho SPRING_DATA_LDAP là bài toán của **cả hạ tầng**, không phải một tham số cấu hình đơn lẻ. Timeout chặn chờ quá lâu; pooling giảm chi phí tạo connection khi được dùng đúng với TLS/Bind; concurrency guard và backpressure bảo vệ LDAP server trước burst và số replica lớn. Hãy dựa trên đo tải, ngân sách toàn cluster, kiểm thử sự cố và ngữ nghĩa từng LDAP operation để chọn giới hạn an toàn, thay vì tăng pool hoặc retry vô hạn khi directory chậm.
+**Takeaway:** Configuring **timeouts, pools, and concurrency limits** for SPRING_DATA_LDAP is an **infrastructure-wide** design problem, not a single config knob. Timeouts prevent hanging indefinitely; pooling reduces connection overhead when paired safely with TLS and Bind identity; concurrency guards and backpressure protect the LDAP server from bursts and large replica counts. Base safe limits on load measurements, cluster-wide budgets, fault tests, and operation semantics rather than enlarging pools or retrying endlessly when the directory slows down.

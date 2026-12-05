@@ -1,25 +1,25 @@
-# `QueryEngine`, `CriteriaAccessor` và `SortAccessor` trong thực thi truy vấn
+# `QueryEngine`, `CriteriaAccessor`, and `SortAccessor` in Query Execution
 
-Khi ứng dụng gọi `KeyValueTemplate.find(...)`, `count(...)`, `exists(...)` hoặc `findInRange(...)`, yêu cầu truy vấn cần được diễn giải trước khi adapter có thể đọc dữ liệu. Trong kiến trúc Spring Data KeyValue, `QueryEngine` điều phối việc thực thi truy vấn; `CriteriaAccessor` và `SortAccessor` cung cấp cách truy cập phần điều kiện và thông tin sắp xếp từ đối tượng query. Các thành phần này kết nối mô hình truy vấn chung với cách adapter cụ thể đọc và xử lý value.
+When an application calls `KeyValueTemplate.find(...)`, `count(...)`, `exists(...)`, or `findInRange(...)`, the query request must be interpreted before the adapter can read data. In the Spring Data KeyValue architecture, `QueryEngine` coordinates query execution; `CriteriaAccessor` and `SortAccessor` provide access to the filter criteria and sorting information from the query object. These components connect the generic query model with how a concrete adapter reads and processes values.
 
-Hiểu ranh giới trách nhiệm của chúng giúp phân tích luồng truy vấn, nhận biết nơi cần mở rộng khi query engine mặc định không đáp ứng yêu cầu, và tránh nhầm lẫn giữa điều kiện lọc, thứ tự kết quả, metadata entity và thao tác vật lý trên store.
+Understanding their boundaries of responsibility helps trace query execution flows, identify where to extend when the default query engine does not meet requirements, and avoid confusing filter criteria, result ordering, entity metadata, and physical store operations.
 
-## 1. Bức tranh tổng thể của một truy vấn
+## 1. Overall Picture of a Query
 
-Một truy vấn qua `KeyValueTemplate` thường đi qua các thành phần sau:
+A query through `KeyValueTemplate` typically passes through the following components:
 
-1. **API gọi truy vấn**: service hoặc repository yêu cầu tìm, đếm, kiểm tra tồn tại hay lấy một khoảng kết quả.
-2. **Query object**: chứa điều kiện, thông tin sort và các giới hạn truy vấn cần thiết.
-3. **Mapping metadata**: xác định kiểu entity, keyspace, ID và cách chuyển đổi dữ liệu.
-4. **QueryEngine**: điều phối việc diễn giải query và thực thi theo kiểu entity được yêu cầu.
-5. **CriteriaAccessor**: cung cấp phần tiêu chí lọc từ query để engine xử lý.
-6. **SortAccessor**: cung cấp thông tin sắp xếp để engine áp dụng nếu query có yêu cầu sort.
-7. **KeyValueAdapter**: truy cập dữ liệu thực tế trong keyspace của backend.
-8. **Mapping/conversion**: chuyển kết quả thành entity mà ứng dụng mong đợi.
+1. **Query caller API**: a service or repository requests find, count, existence check, or a result range.
+2. **Query object**: holds filter conditions, sort details, and any required query limits.
+3. **Mapping metadata**: identifies the entity type, keyspace, ID, and data conversion rules.
+4. **QueryEngine**: coordinates interpreting the query and executing it for the requested entity type.
+5. **CriteriaAccessor**: provides the filter criteria from the query for the engine to process.
+6. **SortAccessor**: provides sorting information for the engine to apply if the query requests sorting.
+7. **KeyValueAdapter**: accesses actual data in the backend's keyspace.
+8. **Mapping/conversion**: converts results into the entity expected by the application.
 
 ```mermaid
 flowchart TD
-    A["Service hoặc Repository"] --> B["KeyValueTemplate"]
+    A["Service or Repository"] --> B["KeyValueTemplate"]
     B --> C["Query object"]
     B --> D["Mapping metadata: entity / keyspace"]
     C --> E["QueryEngine"]
@@ -29,16 +29,16 @@ flowchart TD
     E --> H["KeyValueAdapter"]
     F --> H
     G --> H
-    H --> I["Các value trong keyspace"]
+    H --> I["Values in keyspace"]
     I --> J["Mapping / conversion"]
-    J --> K["Kết quả entity"]
+    J --> K["Entity results"]
 ```
 
-Sơ đồ thể hiện vai trò logic. Chi tiết lời gọi giữa các lớp và việc một engine có thể thực hiện một số bước trực tiếp hay thông qua helper phụ thuộc phiên bản Spring Data KeyValue và implementation cụ thể.
+The diagram shows logical roles. Call details between classes and whether an engine performs certain steps directly or through helpers depend on the Spring Data KeyValue version and concrete implementation.
 
-## 2. Query object mang thông tin gì?
+## 2. What Information Does the Query Object Carry?
 
-Query object biểu diễn yêu cầu đọc dữ liệu theo một cấu trúc có thể được template và query engine xử lý. Với KeyValue, `KeyValueQuery` có thể được tạo từ `Criteria`:
+A query object represents a data read request in a structure that templates and query engines can process. With KeyValue, `KeyValueQuery` can be constructed from `Criteria`:
 
 ```java
 import org.springframework.data.keyvalue.core.query.Criteria;
@@ -50,28 +50,28 @@ KeyValueQuery<Criteria> query = new KeyValueQuery<>(
 );
 ```
 
-Query trên biểu diễn điều kiện logic tương đương:
+This query expresses the logical condition equivalent to:
 
 ```text
 status = "ACTIVE" AND age > 18
 ```
 
-Query object có thể mang thêm thông tin sort hoặc giới hạn/range tùy API và cách xây dựng query. Query object mô tả *cần tìm gì*; nó không trực tiếp đọc Map, không tự xác định backend vật lý và cũng không chứa sẵn danh sách entity kết quả.
+The query object can also carry sorting or limit/range details depending on the API and how the query is constructed. The query object describes *what to find*; it does not read the Map directly, does not resolve the physical backend itself, and does not already hold the resulting entity list.
 
-## 3. `QueryEngine` điều phối thực thi
+## 3. `QueryEngine` Coordinates Execution
 
-`QueryEngine` là thành phần trung tâm diễn giải query và phối hợp các bước cần thiết để trả về kết quả. Có thể hiểu trách nhiệm của engine qua các nhiệm vụ sau:
+`QueryEngine` is the central component interpreting a query and coordinating the steps needed to return results. The engine's responsibilities can be understood through these tasks:
 
-- Nhận query cùng kiểu entity mà caller yêu cầu.
-- Lấy thông tin điều kiện từ query thông qua cơ chế truy cập Criteria.
-- Lấy thông tin sắp xếp khi query có yêu cầu sort.
-- Phối hợp với adapter để đọc dữ liệu trong keyspace tương ứng.
-- Áp dụng điều kiện và các giới hạn truy vấn theo khả năng của engine/adapter.
-- Trả kết quả theo hình dạng mà thao tác gọi yêu cầu.
+- Receiving the query along with the entity type requested by the caller.
+- Extracting condition details from the query via the Criteria access mechanism.
+- Extracting sort details when the query requests sorting.
+- Coordinating with the adapter to read data in the corresponding keyspace.
+- Applying conditions and query limits according to engine/adapter capabilities.
+- Returning results in the shape required by the invoked operation.
 
-Engine không thay thế `KeyValueAdapter`. Adapter chịu trách nhiệm giao tiếp với cấu trúc lưu trữ; engine chịu trách nhiệm hiểu và thực thi ý nghĩa của query trên dữ liệu đó. Việc tách hai trách nhiệm này cho phép cùng một abstraction truy vấn được sử dụng với các adapter khác nhau, miễn là adapter và engine đáp ứng hợp đồng tương thích.
+The engine does not replace `KeyValueAdapter`. The adapter is responsible for communicating with the storage structure; the engine is responsible for understanding and executing the meaning of the query over that data. Separating these two duties allows the same query abstraction to be used with different adapters, provided the adapter and engine satisfy a compatible contract.
 
-Có thể hình dung luồng xử lý ở mức khái niệm:
+The processing flow can be visualized conceptually:
 
 ```text
 execute(query, entityType, operation):
@@ -85,13 +85,13 @@ execute(query, entityType, operation):
     return applyOperation(operation, ordered)
 ```
 
-Đây là pseudocode mô tả trách nhiệm, không phải chữ ký API Java để sao chép vào ứng dụng. Tùy adapter, engine có thể đẩy một phần điều kiện, sort hoặc giới hạn xuống backend thay vì đọc toàn bộ value rồi xử lý trong bộ nhớ.
+This is pseudocode illustrating responsibilities, not a Java API signature to copy into an application. Depending on the adapter, the engine may push down part of the criteria, sorting, or limits to the backend rather than reading all values and processing them in memory.
 
-## 4. `CriteriaAccessor`: truy cập điều kiện lọc
+## 4. `CriteriaAccessor`: Accessing Filter Conditions
 
-`CriteriaAccessor` tập trung vào phần điều kiện của query. Query engine cần biết caller yêu cầu lọc theo property nào, toán tử gì và giá trị so sánh là gì. Accessor giúp engine lấy hoặc diễn giải phần Criteria theo hợp đồng của query model.
+`CriteriaAccessor` focuses on the condition part of a query. The query engine needs to know which property the caller wants to filter on, which operator, and what comparison value. The accessor helps the engine extract or interpret the Criteria part according to the query model's contract.
 
-Ví dụ:
+Example:
 
 ```java
 Criteria criteria = Criteria.where("status").is("ACTIVE")
@@ -100,30 +100,30 @@ Criteria criteria = Criteria.where("status").is("ACTIVE")
 KeyValueQuery<Criteria> query = new KeyValueQuery<>(criteria);
 ```
 
-Điều kiện có thể bao gồm:
+Conditions can include:
 
-- So sánh bằng, chẳng hạn `is("ACTIVE")`.
-- So sánh lớn hơn hoặc nhỏ hơn nếu query engine hỗ trợ.
-- Nhiều điều kiện kết hợp bằng `and` hoặc `or`.
-- Điều kiện trên nhiều property của entity.
+- Equality comparisons, such as `is("ACTIVE")`.
+- Greater-than or less-than comparisons if supported by the query engine.
+- Multiple conditions combined via `and` or `or`.
+- Conditions across multiple entity properties.
 
-Accessor không tự bảo đảm mọi toán tử Criteria đều hoạt động trên mọi adapter. Khả năng cuối cùng phụ thuộc query engine thực thi biểu thức và adapter cung cấp dữ liệu theo cách engine có thể đánh giá.
+The accessor does not itself guarantee every Criteria operator works across every adapter. Final capabilities depend on the query engine evaluating the expression and the adapter supplying data in a way the engine can evaluate.
 
-### Property path và metadata
+### Property Path and Metadata
 
-Tên property trong Criteria cần phù hợp với mô hình entity:
+Property names in Criteria must match the entity model:
 
 ```java
 Criteria.where("status").is("ACTIVE");
 ```
 
-`status` là property của entity, không phải keyspace, ID hay tên cột SQL. Với property lồng nhau, collection hoặc kiểu dữ liệu đặc biệt, cách phân giải path phụ thuộc mapping và khả năng query engine. Không nên giả định mọi adapter hỗ trợ đầy đủ nested property như nhau.
+`status` is an entity property, not a keyspace, ID, or SQL column name. For nested properties, collections, or special data types, path resolution depends on mapping and query engine capabilities. Do not assume all adapters support nested properties identically.
 
-## 5. `SortAccessor`: truy cập yêu cầu sắp xếp
+## 5. `SortAccessor`: Accessing Sorting Requirements
 
-`SortAccessor` chịu trách nhiệm cung cấp thông tin sort gắn với query để engine biết kết quả cần được sắp xếp theo property nào và theo chiều nào.
+`SortAccessor` is responsible for providing sort details attached to a query so the engine knows which properties and directions results should be ordered by.
 
-Ví dụ về ý định sắp xếp:
+Example of sorting intent:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -134,29 +134,29 @@ Sort sort = Sort.by(
 );
 ```
 
-Sort trên yêu cầu sắp xếp tăng dần theo `lastName`, sau đó theo `id`. Thêm tiêu chí phụ duy nhất như ID giúp thứ tự ổn định hơn khi nhiều entity có cùng họ.
+This Sort requests ascending order by `lastName`, then by `id`. Adding a unique secondary criterion such as ID makes ordering more deterministic when multiple entities share the same last name.
 
-Trong kiến trúc truy vấn, `SortAccessor` giúp tách phần đọc yêu cầu sort khỏi phần thực thi cụ thể. Query engine có thể chuyển thông tin sort thành comparator hoặc cấu trúc tương ứng mà adapter hỗ trợ. Với backend có khả năng sort riêng, implementation có thể chuyển yêu cầu xuống backend; với adapter xử lý trong bộ nhớ, engine có thể sắp xếp các kết quả sau khi đọc.
+In the query architecture, `SortAccessor` separates reading the sort request from concrete execution. The query engine can translate sort details into a comparator or an equivalent structure supported by the adapter. With a backend that has native sorting, the implementation can push the request down to the backend; with an in-memory adapter, the engine can sort results after reading.
 
-Không nên coi việc query có chứa `Sort` là bằng chứng adapter đã thực hiện sort ở tầng lưu trữ. Cần xem khả năng và hợp đồng của engine/adapter cụ thể.
+Do not treat the presence of `Sort` in a query as proof that the adapter executed sorting at the storage layer. Check the capabilities and contract of the specific engine/adapter.
 
-## 6. Criteria và Sort là hai mối quan tâm độc lập
+## 6. Criteria and Sort Are Independent Concerns
 
-Điều kiện xác định entity nào được giữ lại; sort xác định thứ tự của các entity đó. Hai yêu cầu có thể cùng xuất hiện trong một query nhưng không thay thế nhau.
+Criteria determines which entities are retained; Sort determines the order of those entities. Both requirements can appear in the same query, yet neither replaces the other.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Answers Question | Example |
 |---|---|---|
-| Criteria | Entity nào phù hợp? | `status = ACTIVE` |
-| Sort | Kết quả được xếp theo thứ tự nào? | `lastName ASC, id ASC` |
-| Range/limit | Lấy đoạn nào trong kết quả? | `offset = 20`, `rows = 10` |
-| Entity type | Đọc loại đối tượng nào? | `Person.class` |
-| Keyspace metadata | Đọc vùng logic nào? | `people` |
+| Criteria | Which entities match? | `status = ACTIVE` |
+| Sort | In what order are results arranged? | `lastName ASC, id ASC` |
+| Range/limit | Which slice of results to take? | `offset = 20`, `rows = 10` |
+| Entity type | What kind of object to read? | `Person.class` |
+| Keyspace metadata | Which logical region to read? | `people` |
 
-Thứ tự logic thường là xác định tập kết quả phù hợp, áp dụng thứ tự cần thiết, sau đó giới hạn khoảng nếu API yêu cầu. Việc adapter có thể tối ưu hoặc đẩy các bước xuống backend hay không phụ thuộc implementation.
+The logical order is usually to determine the matching result set, apply required ordering, and then apply range limits if requested by the API. Whether the adapter can optimize or push steps down to the backend depends on the implementation.
 
-## 7. QueryEngine phục vụ nhiều thao tác
+## 7. QueryEngine Serves Multiple Operations
 
-Các API template khác nhau có thể dựa trên cùng mô hình query:
+Different template APIs can rely on the same query model:
 
 ```java
 Iterable<Person> found = template.find(query, Person.class);
@@ -173,85 +173,85 @@ Iterable<Person> range = template.findInRange(
 );
 ```
 
-Các thao tác dùng chung ý nghĩa của query và kiểu entity, nhưng kết quả khác nhau:
+These operations share the query semantics and entity type, while returning different results:
 
-- `find` trả về entity khớp điều kiện.
-- `count` trả về số entity khớp.
-- `exists` trả lời có ít nhất một entity khớp hay không.
-- `findInRange` trả về một khoảng kết quả theo offset và số dòng được yêu cầu.
+- `find` returns matching entities.
+- `count` returns the number of matching entities.
+- `exists` answers whether at least one entity matches.
+- `findInRange` returns a slice of results according to the requested offset and row count.
 
-Việc dùng chung query model giúp tiêu chí lọc được diễn đạt nhất quán. Tuy nhiên, nếu dữ liệu thay đổi giữa các lần gọi, kết quả `find`, `count` và `exists` riêng rẽ có thể phản ánh các thời điểm khác nhau.
+Sharing the query model allows filter criteria to be expressed consistently. However, if data changes between calls, separate `find`, `count`, and `exists` calls may reflect different points in time.
 
-## 8. Vai trò của KeyValueAdapter
+## 8. Role of KeyValueAdapter
 
-Adapter là ranh giới giữa query engine và backend key-value. Các thao tác lưu, đọc, cập nhật, xóa và truy cập theo keyspace/ID được thực hiện qua adapter. Adapter có thể giữ value trong Map của JVM hoặc kết nối với một kiểu store khác.
+The adapter is the boundary between the query engine and the key-value backend. Store, read, update, delete, and keyspace/ID access operations go through the adapter. An adapter may hold values in a JVM Map or connect to another store type.
 
-Ví dụ về cấu trúc Map lồng nhau:
+Example of a nested Map structure:
 
 ```text
-Map bao ngoài
-  "people" -> Map bên trong
+Outer Map
+  "people" -> Inner Map
                 "p-101" -> Person(...)
                 "p-102" -> Person(...)
-  "orders" -> Map bên trong
+  "orders" -> Inner Map
                 "o-201" -> Order(...)
 ```
 
-Khi query nhắm tới `Person.class`, mapping metadata xác định keyspace `people`; adapter cung cấp dữ liệu thuộc vùng đó. Query engine và accessor xử lý điều kiện cùng sort trên tập dữ liệu mà adapter cung cấp.
+When a query targets `Person.class`, mapping metadata resolves the `people` keyspace; the adapter supplies data belonging to that region. The query engine and accessors process criteria and sorting over the dataset provided by the adapter.
 
-Map adapter giúp minh họa rõ luồng thực thi nhưng có giới hạn:
+The Map adapter clearly illustrates the execution flow, but comes with limitations:
 
-- Truy vấn theo property có thể phải duyệt nhiều value nếu không có index.
-- Sort trong bộ nhớ tiêu tốn CPU và có thể cần thêm bộ nhớ cho tập kết quả.
-- Offset lớn có thể làm tăng công sức bỏ qua kết quả trước khoảng cần lấy.
-- Dữ liệu trong Map của JVM thường mất khi tiến trình dừng hoặc khởi động lại.
-- Nhiều instance có store riêng nếu không có cơ chế chia sẻ khác.
+- Querying by property may have to scan many values without an index.
+- In-memory sorting consumes CPU and may require extra memory for the result set.
+- Large offsets can increase the work needed to skip entries before the requested slice.
+- Data in a JVM Map is normally lost when the process stops or restarts.
+- Multiple instances have separate stores unless another sharing mechanism is configured.
 
-QueryEngine không thể tự tạo ra index, giao dịch hoặc độ bền mà adapter/backend không cung cấp.
+QueryEngine cannot fabricate indexes, transactions, or durability that the adapter/backend does not provide.
 
-## 9. Khi nào cần thay đổi QueryEngine hoặc accessor?
+## 9. When Should You Change QueryEngine or Accessors?
 
-Nếu query model chung không thể biểu đạt hoặc thực thi yêu cầu đặc thù của backend, có thể cần mở rộng ở điểm phù hợp. Trước khi làm, cần xác định phần nào thực sự thiếu:
+If the general query model cannot express or execute a backend-specific requirement, you may need an extension at the right point. Before doing so, identify which part is actually missing:
 
-- **Thiếu biểu đạt điều kiện:** xem xét query model, Criteria hoặc cách accessor cung cấp điều kiện.
-- **Thiếu cách diễn giải điều kiện:** xem xét query engine/query creator tương ứng.
-- **Thiếu khả năng sắp xếp:** xem xét SortAccessor và khả năng sort của adapter.
-- **Thiếu thao tác lưu trữ:** xem xét hợp đồng `KeyValueAdapter` hoặc adapter tùy chỉnh.
-- **Thiếu mapping kiểu dữ liệu:** xem xét mapping context và converter.
+- **Missing condition expression:** inspect the query model, Criteria, or how the accessor supplies conditions.
+- **Missing condition interpretation:** inspect the corresponding query engine/query creator.
+- **Missing sorting capability:** inspect SortAccessor and the adapter's sorting support.
+- **Missing storage operation:** inspect the `KeyValueAdapter` contract or custom adapter.
+- **Missing data-type mapping:** inspect the mapping context and converters.
 
-Không nên thay toàn bộ query engine nếu chỉ cần bổ sung cách đọc một loại điều kiện. Ngược lại, thay accessor không đủ nếu backend không có thao tác cần thiết hoặc query engine không biết cách dùng thông tin đó.
+Do not replace the entire query engine if you only need to add support for reading one type of condition. Conversely, changing an accessor is not enough if the backend lacks the required operation or the query engine does not know how to use that information.
 
-Các điểm mở rộng cụ thể có thể khác giữa các phiên bản Spring Data KeyValue. Cần đối chiếu API của phiên bản dự án đang dùng trước khi triển khai custom implementation; không sao chép chữ ký từ một phiên bản khác mà chưa kiểm tra.
+Specific extension points can differ across Spring Data KeyValue versions. Verify the API of the version your project uses before implementing a custom solution; do not copy signatures from another version without checking.
 
-## 10. Trình tự phân tích lỗi truy vấn
+## 10. Sequence for Analyzing Query Errors
 
-Khi query trả sai kết quả hoặc không thực thi được, nên lần theo ranh giới trách nhiệm:
+When a query returns wrong results or fails to execute, trace along the responsibility boundaries:
 
-1. **Kiểm tra query đầu vào:** điều kiện, property path, toán tử và sort có đúng ý định không?
-2. **Kiểm tra entity type:** template có nhận đúng `Person.class` hoặc kiểu cần truy vấn không?
-3. **Kiểm tra mapping metadata:** keyspace và metadata property có được phân giải như mong đợi không?
-4. **Kiểm tra CriteriaAccessor:** engine có nhận đúng điều kiện từ query không?
-5. **Kiểm tra SortAccessor:** yêu cầu sort có được trích xuất và chuyển đúng chiều/property không?
-6. **Kiểm tra QueryEngine:** điều kiện, sort, range và thao tác find/count/exists được phối hợp đúng không?
-7. **Kiểm tra adapter:** dữ liệu có nằm trong keyspace mong đợi và adapter có cung cấp đúng value không?
-8. **Kiểm tra conversion:** kết quả có được ánh xạ về đúng kiểu entity và giữ được thông tin cần thiết không?
+1. **Check the input query:** are conditions, property paths, operators, and sort as intended?
+2. **Check the entity type:** did the template receive the right `Person.class` or target type?
+3. **Check mapping metadata:** are keyspace and property metadata resolved as expected?
+4. **Check CriteriaAccessor:** did the engine obtain the intended conditions from the query?
+5. **Check SortAccessor:** were sort requirements extracted and translated with the right direction/property?
+6. **Check QueryEngine:** are criteria, sort, range, and find/count/exists coordinated properly?
+7. **Check the adapter:** does the data reside in the expected keyspace and does the adapter return the right values?
+8. **Check conversion:** are results mapped back to the right entity type with required fields preserved?
 
-Cách chia bước này giúp khoanh vùng lỗi. Ví dụ, query không tìm thấy dữ liệu có thể do sai property hoặc keyspace, không nhất thiết do adapter không có dữ liệu. Kết quả sắp xếp sai có thể do sort không được hỗ trợ hoặc không được áp dụng ở đúng tầng.
+Breaking debugging into these steps isolates faults. For example, a query finding no data could be caused by a wrong property or keyspace rather than missing data in the adapter. Incorrectly ordered results could mean sorting is unsupported or not applied at the right layer.
 
-## 11. Kiểm thử riêng từng trách nhiệm
+## 11. Testing Each Responsibility Separately
 
-Nên có kiểm thử ở nhiều mức để tránh chỉ xác minh một kết quả cuối mà không biết thành phần nào chịu trách nhiệm:
+Tests should span multiple levels to avoid verifying only a final outcome without knowing which component is responsible:
 
-| Mức kiểm thử | Điều cần xác nhận |
+| Test Level | What to Verify |
 |---|---|
-| Query construction | Criteria và Sort biểu diễn đúng yêu cầu |
-| Accessor | Engine lấy đúng điều kiện và sort từ query |
-| Query engine | Điều kiện, thứ tự và range được phối hợp đúng |
-| Adapter | Dữ liệu đúng keyspace được đọc và trả về |
-| Mapping | Kết quả có đúng kiểu entity và property |
-| Integration | Lời gọi từ `KeyValueTemplate` cho kết quả đúng trên adapter thực tế |
+| Query construction | Criteria and Sort represent the requirement accurately |
+| Accessor | Engine extracts the right criteria and sort from the query |
+| Query engine | Criteria, ordering, and range are coordinated properly |
+| Adapter | Data in the right keyspace is read and returned |
+| Mapping | Results have the expected entity type and properties |
+| Integration | Calls from `KeyValueTemplate` yield right results on the real adapter |
 
-Ví dụ kiểm thử tích hợp ở mức template:
+Example template-level integration test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -291,35 +291,35 @@ class PersonQueryEngineIntegrationTest {
 }
 ```
 
-Ví dụ minh họa cần một Spring test context có `KeyValueTemplate`, adapter và entity tương ứng. Nếu test dùng chung Map store, cần dọn dữ liệu hoặc dùng ID riêng. Để kiểm tra sort, hãy tạo các entity có giá trị sort trùng nhau và xác minh cả tiêu chí phụ nếu adapter hỗ trợ.
+This illustrative example requires a Spring test context with `KeyValueTemplate`, an adapter, and the corresponding entity. If tests share a Map store, clean up data or use distinct IDs. To test sorting, create entities with tied sort values and verify the tie-breaker criterion as well if supported by the adapter.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**Cho rằng CriteriaAccessor truy cập trực tiếp database.** Vai trò của accessor là cung cấp/diễn giải phần điều kiện từ query model; adapter mới là ranh giới truy cập store.
+**Assuming CriteriaAccessor accesses the database directly.** The accessor's role is to provide/interpret the condition portion from the query model; the adapter is the store access boundary.
 
-**Cho rằng SortAccessor tự sắp xếp dữ liệu.** Accessor cung cấp thông tin sort; query engine hoặc backend tương ứng thực hiện việc sắp xếp.
+**Assuming SortAccessor sorts data itself.** The accessor supplies sort metadata; the query engine or corresponding backend performs the sorting.
 
-**Cho rằng QueryEngine chính là adapter.** Engine điều phối thực thi query; adapter thao tác với backend key-value.
+**Assuming QueryEngine is the adapter.** The engine coordinates query execution; the adapter interacts with the key-value backend.
 
-**Cho rằng mọi query đều được đẩy xuống backend.** Một số engine/adapter có thể xử lý điều kiện hoặc sort trong bộ nhớ.
+**Assuming every query is pushed down to the backend.** Some engines/adapters evaluate conditions or sorting in memory.
 
-**Cho rằng Sort luôn ổn định.** Nếu tiêu chí sort không phân biệt các entity có cùng giá trị, thứ tự giữa chúng có thể không xác định. Thêm tiêu chí phụ duy nhất khi cần.
+**Assuming Sort is always deterministic.** If sort criteria do not distinguish entities with equal values, their relative order may be undefined. Add a unique secondary criterion when needed.
 
-**Cho rằng thay accessor có thể bổ sung mọi tính năng.** Accessor không tự tạo ra khả năng lưu trữ, index hoặc toán tử mà engine/adapter không hỗ trợ.
+**Assuming swapping an accessor adds arbitrary features.** An accessor cannot invent storage capabilities, indexes, or operators that the engine/adapter does not support.
 
-**Dùng API nội bộ mà không khóa phiên bản.** Điểm mở rộng có thể thay đổi giữa các phiên bản Spring Data; kiểm tra chữ ký và hợp đồng của phiên bản thực tế.
+**Using internal APIs without pinning versions.** Extension points can change between Spring Data versions; verify signatures and contracts for your actual version.
 
-## 13. Checklist đọc kiến trúc query
+## 13. Checklist for Reading Query Architecture
 
-- Query object chứa đúng Criteria và Sort theo yêu cầu.
-- Entity type được truyền chính xác.
-- Mapping metadata phân giải đúng keyspace và property.
-- CriteriaAccessor cung cấp đúng điều kiện cho engine.
-- SortAccessor cung cấp đúng thứ tự và chiều sắp xếp.
-- QueryEngine phối hợp điều kiện, sort, range và thao tác cần thực hiện.
-- Adapter đọc dữ liệu đúng keyspace và tuân thủ hợp đồng lưu trữ.
-- Mapping/conversion trả về đúng entity type.
-- Đã kiểm thử trên adapter mục tiêu, không chỉ dựa trên giả định từ API chung.
-- Các giới hạn về index, sort, offset, đồng thời và độ bền đã được đánh giá.
+- The query object holds the right Criteria and Sort as required.
+- The entity type is passed accurately.
+- Mapping metadata resolves the right keyspace and properties.
+- CriteriaAccessor supplies the right criteria to the engine.
+- SortAccessor supplies the right ordering and direction.
+- QueryEngine coordinates criteria, sort, range, and the target operation.
+- The adapter reads data from the right keyspace and honors the storage contract.
+- Mapping/conversion returns the expected entity type.
+- Tested against the target adapter, not merely assumed from generic APIs.
+- Limits regarding indexes, sorting, offsets, concurrency, and durability have been evaluated.
 
-`QueryEngine`, `CriteriaAccessor` và `SortAccessor` tạo thành các ranh giới trách nhiệm quan trọng trong việc chuyển một query model thành thao tác đọc dữ liệu. Khi tách rõ điều kiện, sắp xếp, điều phối thực thi, mapping và truy cập adapter, ta có thể hiểu chính xác truy vấn đang được xử lý ở tầng nào và chọn đúng điểm mở rộng khi cần.
+`QueryEngine`, `CriteriaAccessor`, and `SortAccessor` establish key responsibility boundaries in turning a query model into a data read operation. When filtering, sorting, execution coordination, mapping, and adapter access are clearly separated, you can pinpoint which layer handles each part of a query and pick the right extension point when needed.

@@ -1,35 +1,35 @@
-# Cluster, node và các dịch vụ dữ liệu, truy vấn, chỉ mục trong Couchbase
+# Cluster, Nodes, and Data, Query, and Index Services in Couchbase
 
-> **Chương:** Nền tảng Couchbase  
-> **Ngữ cảnh học tập:** Spring Data Couchbase — xây dựng tầng truy cập dữ liệu bằng document mapping, repository, CouchbaseTemplate và truy vấn SQL++.
+> **Chapter:** Couchbase Foundations  
+> **Learning context:** Spring Data Couchbase — building the data access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **cluster**, **node**, **service** với **bucket**, **scope** và **collection**; biết mỗi khái niệm giải quyết vấn đề nào.
-- Giải thích đường đi của thao tác **key-value (KV)** so với truy vấn **SQL++** và vai trò riêng của Data, Query, Index Service.
-- Đọc một cấu hình cluster có nhiều node, đánh giá cơ bản khả năng chịu lỗi, phân phối tải và nhu cầu chỉ mục.
-- Thiết kế chỉ mục ban đầu cho một truy vấn, biết dùng `EXPLAIN` để kiểm chứng và hiểu tính nhất quán giữa ghi KV với đọc qua SQL++.
-- Liên hệ các thao tác của **Spring Data Couchbase** với dịch vụ Couchbase phía sau để xử lý lỗi và tối ưu hiệu năng đúng chỗ.
+- Distinguish **cluster**, **node**, and **service** from **bucket**, **scope**, and **collection**, and know which problem each concept solves.
+- Explain the execution path of a **key-value (KV)** operation versus a **SQL++** query, and the distinct roles of the Data, Query, and Index Services.
+- Read a multi-node cluster configuration and perform a basic assessment of fault tolerance, load distribution, and index requirements.
+- Design an initial index for a query, use `EXPLAIN` to verify it, and understand consistency between KV writes and SQL++ reads.
+- Map **Spring Data Couchbase** operations to the underlying Couchbase services to handle errors and optimize performance in the right place.
 
-## 2. Bức tranh tổng thể: cluster, node, service và dữ liệu
+## 2. The Big Picture: Cluster, Nodes, Services, and Data
 
-**Couchbase cluster** là một nhóm máy chủ Couchbase cùng quản lý tập dữ liệu và các dịch vụ xử lý. Một **node** là một máy chủ/instance tham gia cluster. Mỗi node có thể chạy một hoặc nhiều **service** (dịch vụ), chẳng hạn Data, Query và Index. Các node trao đổi thông tin để ứng dụng có thể truy cập cluster qua SDK.
+A **Couchbase cluster** is a group of Couchbase servers that jointly manage a dataset and processing services. A **node** is a server/instance participating in the cluster. Each node can run one or more **services**, such as Data, Query, and Index. Nodes exchange cluster information so applications can access the cluster through the SDK.
 
-Ở lớp tổ chức dữ liệu, ta thường gặp:
+At the data organization layer, you will commonly encounter:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Cluster** | Nhóm node cùng vận hành và phân phối các dịch vụ | Cluster cho hệ thống bán hàng |
-| **Node** | Một thành viên của cluster, có CPU/RAM/đĩa và dịch vụ được gán | `cb-1`, `cb-2`, `cb-3` |
-| **Service** | Thành phần thực thi một chức năng: giữ tài liệu, xử lý SQL++, quản lý chỉ mục… | Data, Query, Index |
-| **Bucket** | Không gian lưu trữ dữ liệu có cấu hình tài nguyên, replica và chính sách ở mức bucket | `shop` |
-| **Scope** | Nhóm logic các collection trong một bucket | `sales` |
-| **Collection** | Tập hợp các document cùng miền nghiệp vụ; mỗi document có khóa riêng | `orders`, `customers` |
-| **Document** | Bản ghi JSON cùng **document ID** duy nhất trong collection | ID `order::1001` |
+| **Cluster** | A group of nodes operating together and distributing services | Cluster for an e-commerce system |
+| **Node** | A member of the cluster with CPU/RAM/disk and assigned services | `cb-1`, `cb-2`, `cb-3` |
+| **Service** | A component executing a specific function: storing documents, processing SQL++, managing indexes, etc. | Data, Query, Index |
+| **Bucket** | A data storage namespace with bucket-level resource, replica, and policy configurations | `shop` |
+| **Scope** | A logical grouping of collections within a bucket | `sales` |
+| **Collection** | A set of documents in the same business domain; each document has its own key | `orders`, `customers` |
+| **Document** | A JSON record with a unique **document ID** within the collection | ID `order::1001` |
 
-Ví dụ đường dẫn đầy đủ một collection là `shop.sales.orders`, tương ứng bucket `shop`, scope `sales`, collection `orders`. Một document trong collection này có thể có nội dung:
+For example, the full path of a collection is `shop.sales.orders`, corresponding to bucket `shop`, scope `sales`, and collection `orders`. A document in this collection might contain:
 
 ~~~json
 {
@@ -41,101 +41,101 @@ Ví dụ đường dẫn đầy đủ một collection là `shop.sales.orders`, 
 }
 ~~~
 
-**Lưu ý:** `order::1001` là *document ID* nằm ở metadata, không mặc nhiên là trường JSON trong document. Trong SQL++, có thể lấy ID bằng `META(o).id`.
+**Note:** `order::1001` is the *document ID* stored in metadata; it is not by default a JSON field inside the document. In SQL++, you can retrieve the ID using `META(o).id`.
 
-Phân cấp bucket/scope/collection là cách **tổ chức dữ liệu**; cluster/node/service là cách **triển khai xử lý**. Một collection không thuộc cố định một node: các phần dữ liệu của bucket được phân phối giữa những Data node.
+The bucket/scope/collection hierarchy is how **data is organized**; cluster/node/service is how **processing is deployed**. A collection is not pinned to a single node: partitions of a bucket's data are distributed across the Data nodes.
 
-## 3. Ba dịch vụ cốt lõi
+## 3. The Three Core Services
 
-### 3.1. Data Service — lưu và truy cập document theo khóa
+### 3.1. Data Service — Storing and Accessing Documents by Key
 
-Data Service quản lý các document và thao tác KV như `get`, `insert`, `upsert`, `replace`, `remove`. Dữ liệu của bucket được chia thành các **vBucket** (phân vùng logic). Tại một thời điểm, mỗi vBucket có bản **active** ở một Data node; nếu bucket được cấu hình replica, còn có các bản sao vBucket trên node khác.
+The Data Service manages documents and KV operations such as `get`, `insert`, `upsert`, `replace`, and `remove`. A bucket's data is partitioned into **vBuckets** (logical partitions). At any given time, each vBucket has an **active** copy on one Data node; if the bucket is configured with replicas, replica vBuckets also exist on other nodes.
 
-Điều này giúp Couchbase:
+This enables Couchbase to:
 
-- Phân phối document theo khóa trên nhiều Data node, phục vụ nhiều thao tác KV song song.
-- Phục hồi hoạt động khi một Data node hỏng nếu có replica phù hợp để chuyển vai trò.
-- Chuyển phân vùng khi thêm, bớt hoặc cân bằng lại node.
+- Distribute documents by key across multiple Data nodes and serve many KV operations in parallel.
+- Recover operations when a Data node fails if an appropriate replica is available to take over.
+- Move partitions when adding, removing, or rebalancing nodes.
 
-SDK định tuyến yêu cầu KV đến node giữ phân vùng active tương ứng với khóa, thay vì gửi tất cả thao tác đến một máy chủ trung tâm. Data Service sử dụng bộ nhớ và lưu trữ bền vững để phục vụ dữ liệu; **không nên giả định mọi document đều phải nằm hoàn toàn trong RAM**.
+The SDK routes KV requests directly to the node holding the active partition for that key, rather than sending all operations through a central server. The Data Service uses both memory and persistent storage to serve data; **you should not assume every document must reside completely in RAM**.
 
-Ví dụ: `repository.findById("order::1001")` hoặc `repository.save(order)` thường dựa vào đường KV. Nếu thao tác theo một ID đã biết, KV thường phù hợp hơn việc viết một truy vấn SQL++ chỉ để tìm đúng document đó.
+For example, `repository.findById("order::1001")` or `repository.save(order)` typically uses the KV path. When operating on a known ID, KV is usually much better suited than writing a SQL++ query just to look up that single document.
 
-### 3.2. Query Service — phân tích và thực thi SQL++
+### 3.2. Query Service — Parsing and Executing SQL++
 
-Query Service nhận câu lệnh **SQL++** (trước đây thường được nhắc tới với tên N1QL), phân tích cú pháp, lập kế hoạch thực thi, truy cập chỉ mục/dữ liệu khi cần và trả về các dòng kết quả. Nó giúp truy vấn theo trường JSON, lọc, sắp xếp, gom nhóm và nối dữ liệu mà không cần biết trước document ID.
+The Query Service receives **SQL++** statements (previously often referred to as N1QL), parses the syntax, generates an execution plan, accesses indexes/data as needed, and returns result rows. It enables querying by JSON fields, filtering, sorting, grouping, and joining data without knowing document IDs ahead of time.
 
-Ví dụ: “Tìm 20 đơn đã thanh toán gần nhất của khách thuê `tenant-42`” phù hợp với SQL++, vì phải lọc theo `tenantId`, `status` và sắp xếp theo `createdAt`.
+For example: "Find the 20 most recent paid orders for tenant `tenant-42`" fits SQL++, because you need to filter by `tenantId` and `status`, and sort by `createdAt`.
 
-Query Service chủ yếu thực hiện vai trò **điều phối truy vấn**. Nó không thay thế Data Service làm nơi lưu document và không tự đảm bảo mọi điều kiện lọc đều có chỉ mục tốt. Một cluster có thể có nhiều Query node để chia tải và tăng khả năng sẵn sàng.
+The Query Service primarily acts as a **query coordinator**. It does not replace the Data Service as the document store, nor does it automatically guarantee a good index exists for every filter condition. A cluster can have multiple Query nodes to share load and improve availability.
 
-### 3.3. Index Service — tổ chức chỉ mục cho truy vấn
+### 3.3. Index Service — Organizing Indexes for Queries
 
-Index Service tạo, cập nhật và phục vụ **Global Secondary Index (GSI)** trên các collection. Nó nhận luồng thay đổi dữ liệu và xây dựng cấu trúc chỉ mục để Query Service có thể tìm các document phù hợp mà không phải quét toàn bộ dữ liệu.
+The Index Service creates, updates, and serves **Global Secondary Indexes (GSIs)** on collections. It consumes the data mutation stream and builds index structures so the Query Service can locate matching documents without scanning all data.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-- **Primary index**: có thể phục vụ những truy vấn không có chỉ mục thứ cấp phù hợp, nhưng thường tốn tài nguyên nếu dùng như giải pháp mặc định cho tải lớn.
-- **Secondary index**: đánh chỉ mục các trường và biểu thức cụ thể; nên thiết kế từ những truy vấn thực tế.
-- **Covering index**: chứa đủ thông tin cần cho một truy vấn, giúp tránh bước `Fetch` lấy toàn bộ document từ Data Service trong kế hoạch thực thi tương ứng.
+- **Primary index**: can serve queries that lack a matching secondary index, but is usually resource-intensive if relied upon as a default under heavy load.
+- **Secondary index**: indexes specific fields and expressions; should be designed from actual queries.
+- **Covering index**: contains all the information needed for a query, avoiding the `Fetch` step of retrieving full documents from the Data Service in the corresponding execution plan.
 
-**Index Service phục vụ SQL++**, không phải điều kiện tiên quyết cho `get(documentId)` qua KV. Ngược lại, một truy vấn SQL++ thông thường có thể cần chỉ mục hợp lệ để lập kế hoạch; thiếu chỉ mục phù hợp có thể khiến truy vấn thất bại hoặc chọn kế hoạch rất tốn kém.
+**The Index Service serves SQL++**, and is not a prerequisite for `get(documentId)` over KV. Conversely, a typical SQL++ query may require a valid index for query planning; lacking a suitable index can cause the query to fail or choose a very expensive plan.
 
-Một số phiên bản/triển khai Couchbase còn có Search, Analytics hoặc Eventing Service với nhiệm vụ riêng. **Full-text Search** không đồng nghĩa với Index Service dùng cho GSI của SQL++.
+Some Couchbase editions or deployments also include Search, Analytics, or Eventing Services for specialized tasks. **Full-text Search** is not the same as the Index Service used for SQL++ GSIs.
 
-## 4. Hai đường đi của một yêu cầu từ Spring Data Couchbase
+## 4. Two Request Paths from Spring Data Couchbase
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng<br/>Spring Data / Couchbase SDK"]
-    D["Data Service<br/>Document và KV"]
-    Q["Query Service<br/>SQL++ và kế hoạch"]
+    A["Application<br/>Spring Data / Couchbase SDK"]
+    D["Data Service<br/>Documents and KV"]
+    Q["Query Service<br/>SQL++ and planning"]
     I["Index Service<br/>GSI"]
-    A -->|"get / upsert theo ID"| D
-    D -->|"Kết quả KV"| A
-    A -->|"Truy vấn SQL++"| Q
+    A -->|"get / upsert by ID"| D
+    D -->|"KV result"| A
+    A -->|"SQL++ query"| Q
     Q -->|"Index scan"| I
-    I -->|"Khóa / giá trị được lập chỉ mục"| Q
-    Q -->|"Fetch document nếu cần"| D
+    I -->|"Indexed keys / values"| Q
+    Q -->|"Fetch document if needed"| D
     D -->|"Document"| Q
-    Q -->|"Các dòng kết quả"| A
+    Q -->|"Result rows"| A
 ~~~
 
-**Đường KV:** khi đã có document ID, SDK xác định vBucket và Data node phù hợp. Không cần đi qua Query hoặc Index Service.
+**The KV path:** once the document ID is known, the SDK determines the target vBucket and Data node. It does not need to go through the Query or Index Service.
 
-**Đường SQL++:** Query Service nhận câu lệnh, dùng chỉ mục được chọn để tìm dữ liệu; tùy kế hoạch, nó có thể yêu cầu Data Service lấy document đầy đủ. Với covering index phù hợp, bước đọc document bổ sung có thể không cần thiết.
+**The SQL++ path:** the Query Service receives the statement and uses the selected index to locate matching data; depending on the plan, it may request full documents from the Data Service. With an appropriate covering index, that extra document fetch step may be unnecessary.
 
-Hệ quả thực tế: độ trễ KV tăng có thể là vấn đề Data node, phân vùng, I/O hoặc mạng; còn SQL++ chậm cần kiểm tra thêm Query node, **kế hoạch thực thi** và sức khỏe của Index Service. Không nên kết luận “Couchbase chậm” chỉ từ một phép đo chung.
+Practical consequence: increased KV latency may point to a Data node, partitioning, I/O, or network issue; whereas slow SQL++ requires inspecting the Query node, the **execution plan**, and Index Service health as well. You should not conclude "Couchbase is slow" from a single generic metric.
 
-## 5. Phân phối service lên node và khả năng chịu lỗi
+## 5. Distributing Services Across Nodes and Fault Tolerance
 
-Couchbase cho phép đặt nhiều service chung trên node (**multi-dimensional scaling**), hoặc dùng các node chuyên trách khi khối lượng công việc lớn. Ví dụ một cluster ba node:
+Couchbase allows placing multiple services together on a node (**multi-dimensional scaling**), or dedicating nodes to specific services when workloads grow. Consider an illustrative three-node cluster:
 
-| Node | Service minh họa | Vai trò |
+| Node | Example Services | Role |
 |---|---|---|
-| `cb-1` | Data, Query | Giữ một phần dữ liệu; tiếp nhận SQL++ |
-| `cb-2` | Data, Index | Giữ một phần dữ liệu; xây dựng/phục vụ GSI |
-| `cb-3` | Data, Query, Index | Giữ dữ liệu; bổ sung năng lực Query và Index |
+| `cb-1` | Data, Query | Holds part of the data; handles SQL++ requests |
+| `cb-2` | Data, Index | Holds part of the data; builds/serves GSIs |
+| `cb-3` | Data, Query, Index | Holds data; adds Query and Index capacity |
 
-Đây chỉ là **mô hình để phân tích**, không phải cấu hình production áp dụng cho mọi tải. Dung lượng tài nguyên và số node còn phụ thuộc dữ liệu, số truy vấn, SLA, replica, khả năng mất một node và dịch vụ khác đang chạy.
+This is only an **analytical example**, not a production configuration suitable for every workload. Resource sizing and node counts depend on data volume, query rate, SLAs, replicas, single-node failure tolerance, and other running services.
 
-Các tình huống cần phân biệt:
+Scenarios to distinguish:
 
-| Tình huống | Tác động có thể xảy ra | Cách thiết kế/ứng phó |
+| Scenario | Potential Impact | Design / Mitigation |
 |---|---|---|
-| Một **Data node** lỗi | Các vBucket active của node đó không còn phục vụ trên node cũ | Cấu hình replica dữ liệu và quy trình failover/phục hồi phù hợp |
-| Một **Query node** lỗi | Yêu cầu SQL++ đến node đó bị gián đoạn | Có Query node khác để SDK/ứng dụng chuyển hướng và retry có kiểm soát |
-| Một **Index node** lỗi | Chỉ mục chỉ nằm trên node đó có thể không khả dụng; SQL++ chịu ảnh hưởng | Bố trí index replica hoặc cơ chế phục hồi phù hợp và kiểm tra khả năng tiếp quản |
-| Tăng/giảm Data node | Phân vùng có thể cần di chuyển; I/O, CPU, mạng tăng trong quá trình chuyển | Lập kế hoạch **rebalance**, theo dõi tải và đủ dung lượng trống |
-| Bùng nổ truy vấn có `ORDER BY`/`JOIN` | Query/Index tiêu tốn CPU, RAM và có thể phát sinh fetch/sort nhiều | Tối ưu câu lệnh, GSI, covering, phân phối service và giới hạn tải |
+| One **Data node** fails | Active vBuckets on that node can no longer be served from the old node | Configure data replicas and appropriate failover/recovery procedures |
+| One **Query node** fails | SQL++ requests sent to that node are interrupted | Have other Query nodes so the SDK/application can reroute and retry cleanly |
+| One **Index node** fails | Indexes located only on that node may become unavailable; SQL++ is affected | Configure index replicas or appropriate recovery mechanisms and verify takeover capability |
+| Adding/removing Data nodes | Partitions may need to migrate; I/O, CPU, and network usage rise during transfer | Plan **rebalance**, monitor load, and maintain sufficient headroom |
+| Spike in queries with `ORDER BY`/`JOIN` | Query/Index consume CPU and RAM and may trigger heavy fetches/sorts | Optimize queries, GSIs, covering indexes, service placement, and load limits |
 
-**Replica dữ liệu** và **replica chỉ mục** là hai cấu hình khác nhau: bản sao document không tự động thay thế bản sao GSI. Tương tự, **rebalance** là phân phối lại dữ liệu/khối lượng công việc theo thành viên cluster; **failover** là chuyển xử lý khi node không thể tiếp tục phục vụ. Hai thao tác có mục đích và rủi ro vận hành khác nhau.
+**Data replicas** and **index replicas** are two separate configurations: document replicas do not automatically replace GSI replicas. Likewise, **rebalance** redistributes data/workloads across cluster members; **failover** shifts responsibility when a node can no longer serve requests. The two operations have different purposes and operational risks.
 
-Replica và failover cũng **không thay thế backup**: xóa nhầm, ghi sai dữ liệu hoặc lỗi logic có thể lan sang bản sao. Khi cần bảo vệ dữ liệu dài hạn phải có quy trình backup/restore và kiểm tra khôi phục độc lập.
+Replicas and failover also **do not replace backups**: accidental deletes, bad writes, or logic bugs propagate to replicas as well. Long-term data protection requires a dedicated backup/restore process and independent recovery testing.
 
-## 6. Ví dụ SQL++ và thiết kế chỉ mục theo truy vấn
+## 6. SQL++ Example and Query-Driven Index Design
 
-Giả sử mỗi document trong `shop.sales.orders` có `type = "order"`. Câu hỏi nghiệp vụ: lấy 20 đơn `PAID` mới nhất của một tenant.
+Suppose every document in `shop.sales.orders` has `type = "order"`. Business question: retrieve the 20 newest `PAID` orders for a tenant.
 
 ~~~sql
 SELECT
@@ -151,9 +151,9 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Ứng dụng truyền tham số `tenantId = "tenant-42"`, `status = "PAID"`. Tham số giúp tách dữ liệu đầu vào khỏi câu lệnh, tránh tự ghép chuỗi SQL++.
+The application passes parameters `tenantId = "tenant-42"` and `status = "PAID"`. Parameters separate input data from the statement and avoid manually concatenating SQL++ strings.
 
-Một chỉ mục khởi đầu để xem xét:
+An initial index to consider:
 
 ~~~sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -161,14 +161,14 @@ ON `shop`.`sales`.`orders`(tenantId, status, createdAt)
 WHERE type = "order";
 ~~~
 
-Cách đọc thiết kế:
+How to read this design:
 
-1. `tenantId` và `status` xuất hiện trong điều kiện bằng (`=`), giúp thu hẹp tập ứng viên.
-2. `createdAt` hỗ trợ truy cập theo thời gian và có thể giúp giảm chi phí sắp xếp tùy kế hoạch.
-3. `WHERE type = "order"` tạo **partial index**: chỉ lập chỉ mục document thỏa điều kiện đó. Query muốn dùng index này phải chứng minh được điều kiện tương ứng.
-4. Kế hoạch vẫn có thể cần `Fetch` để đọc `total` vì trường này chưa có trong khóa chỉ mục.
+1. `tenantId` and `status` appear in equality predicates (`=`), narrowing the candidate set.
+2. `createdAt` supports time-based access and can help reduce sorting overhead depending on the plan.
+3. `WHERE type = "order"` creates a **partial index**: only documents matching that predicate are indexed. Queries intending to use this index must satisfy the corresponding predicate.
+4. The plan may still require a `Fetch` to read `total` because that field is not in the index keys.
 
-Nếu đây là truy vấn được gọi rất nhiều, có thể đánh giá một index bao phủ hơn:
+If this query is called very frequently, you can evaluate a broader covering index:
 
 ~~~sql
 CREATE INDEX ix_orders_tenant_status_created_total
@@ -176,9 +176,9 @@ ON `shop`.`sales`.`orders`(tenantId, status, createdAt, total)
 WHERE type = "order";
 ~~~
 
-Không nên mặc định tạo cả hai chỉ mục. Chỉ mục rộng hơn tốn không gian lưu trữ và chi phí cập nhật khi document thay đổi. Quyết định dựa trên số lần đọc/ghi, thống kê và kế hoạch thực thi thực tế.
+Do not create both indexes by default. A wider index consumes more storage and incurs higher update cost whenever documents change. Base the decision on read/write volume, statistics, and actual execution plans.
 
-Dùng `EXPLAIN` để kiểm chứng kế hoạch:
+Use `EXPLAIN` to verify the plan:
 
 ~~~sql
 EXPLAIN
@@ -191,15 +191,15 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Trong kết quả, tìm tên index được chọn, các toán tử scan, `Fetch`, `Order` và số lượng/cách phân phối xử lý nếu có. `EXPLAIN` là **kế hoạch**, còn số liệu độ trễ và tài nguyên dưới tải thật mới xác nhận hiệu quả. Một truy vấn chạy nhanh trên 100 document chưa chứng minh sẽ chạy tốt trên hàng triệu document.
+In the output, look for the chosen index name, scan operators, `Fetch`, `Order`, and distribution details if present. `EXPLAIN` shows the **plan**, while latency and resource metrics under realistic load confirm actual effectiveness. A query that runs fast on 100 documents does not prove it will scale to millions of documents.
 
-**Lỗi thiết kế phổ biến:** tạo primary index để mọi truy vấn “chạy được”, sau đó bỏ qua chi phí quét; tạo quá nhiều secondary index khiến tốc độ ghi giảm; hay dùng partial index `WHERE type = "order"` trong khi truy vấn sinh ra không có điều kiện `type` nên optimizer không thể sử dụng.
+**Common design mistakes:** creating a primary index just so every query "works" and ignoring scan cost; creating too many secondary indexes that slow down writes; or defining a partial index with `WHERE type = "order"` when the generated query omits the `type` predicate so the optimizer cannot use it.
 
-## 7. Kết nối với Spring Data Couchbase
+## 7. Connecting with Spring Data Couchbase
 
-Spring Data Couchbase cung cấp document mapping, `CouchbaseRepository` và `CouchbaseTemplate` để truy cập Couchbase từ ứng dụng Java. Phần trừu tượng ở Java không xóa bỏ các ranh giới giữa service.
+Spring Data Couchbase provides document mapping, `CouchbaseRepository`, and `CouchbaseTemplate` to access Couchbase from Java applications. The Java abstraction layer does not eliminate the underlying service boundaries.
 
-Ví dụ mapping một document vào collection `sales.orders`:
+Example mapping a document to the `sales.orders` collection:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -227,11 +227,11 @@ public class OrderDocument {
     @Field
     private Long total;
 
-    // Constructor và getter/setter được lược bớt để tập trung vào mapping.
+    // Constructors and getters/setters omitted to focus on mapping.
 }
 ~~~
 
-Repository ví dụ:
+Example repository:
 
 ~~~java
 import java.util.List;
@@ -245,28 +245,28 @@ public interface OrderRepository
 }
 ~~~
 
-Liên hệ với kiến trúc:
+Mapping to the architecture:
 
-| Thao tác ứng dụng | Đường thực thi thường gặp | Điểm cần lưu ý |
+| Application Operation | Typical Execution Path | Key Considerations |
 |---|---|---|
-| `findById(id)` | KV → Data Service | ID và collection đúng; tối ưu cho truy cập một document |
-| `save(document)` / `deleteById(id)` | KV → Data Service | CAS/độ bền ghi, xung đột cập nhật và TTL khi cần |
-| `findByTenantIdAndStatus(...)` | SQL++ → Query, Index và có thể Data | Phải có GSI khớp điều kiện truy vấn được **Spring Data sinh thực tế** |
-| `CouchbaseTemplate` với truy vấn tùy chỉnh | Phụ thuộc API được gọi | Thao tác theo ID có thể là KV; truy vấn theo field thường dùng SQL++ |
+| `findById(id)` | KV → Data Service | Correct ID and collection; optimal for single-document lookup |
+| `save(document)` / `deleteById(id)` | KV → Data Service | CAS/write durability, update conflicts, and TTL when needed |
+| `findByTenantIdAndStatus(...)` | SQL++ → Query, Index, and possibly Data | Must have a GSI matching the query predicates **actually generated by Spring Data** |
+| `CouchbaseTemplate` with custom queries | Depends on the API called | Operations by ID can use KV; field-based queries typically use SQL++ |
 
-**Chi tiết quan trọng:** Spring Data Couchbase có thể thêm điều kiện phân biệt loại entity, thường dựa trên trường như `_class`. Vì vậy index ví dụ dựa trên `type = "order"` ở phần trước **không chắc phù hợp** với truy vấn repository tự sinh. Hãy xem SQL++ thực sự được thực thi, xác định các điều kiện trên `_class`/`type` rồi tạo index tương ứng; sau đó kiểm tra bằng `EXPLAIN`. Tên trường, mapping và cú pháp cấu hình cần đối chiếu phiên bản Spring Data Couchbase của dự án.
+**Important detail:** Spring Data Couchbase may add a type discriminator predicate, commonly based on a field like `_class`. Therefore, the example index based on `type = "order"` above **may not match** an auto-generated repository query. Inspect the actual SQL++ executed, identify the `_class`/`type` predicates, create the matching index, and verify it with `EXPLAIN`. Field names, mappings, and configuration syntax should be checked against your project's Spring Data Couchbase version.
 
-Trong ứng dụng Spring Boot, kết nối thường được thiết lập qua cấu hình kết nối cluster, thông tin xác thực và bucket; SDK sẽ khám phá các node/service từ cluster. Nếu dùng Couchbase Capella hoặc TLS, dùng endpoint và cơ chế kết nối được môi trường triển khai cung cấp. Không nhúng mật khẩu thật trong mã nguồn.
+In a Spring Boot application, connections are typically configured via the cluster connection string, credentials, and bucket; the SDK discovers cluster nodes/services automatically. When using Couchbase Capella or TLS, use the endpoint and connection mechanism provided by your deployment environment. Never hardcode real passwords in source code.
 
-## 8. Nhất quán: vì sao vừa ghi xong có thể chưa thấy qua SQL++?
+## 8. Consistency: Why a Just-Written Document May Not Appear in SQL++
 
-Đây là điểm dễ gây hiểu nhầm khi chuyển từ cơ sở dữ liệu quan hệ sang Couchbase.
+This is a common source of confusion when moving from relational databases to Couchbase.
 
-- Sau khi một thao tác ghi KV được xác nhận, dữ liệu đã được xử lý theo mức durability được chọn. Truy cập KV theo đúng document ID có đường đọc trực tiếp qua Data Service.
-- GSI được cập nhật từ luồng thay đổi của dữ liệu và có thể **trễ một khoảng thời gian** so với ghi KV. Vì vậy truy vấn SQL++ ở chế độ mặc định có thể chưa trả về document vừa ghi.
-- Query Service hỗ trợ các mức **scan consistency**. `not_bounded` ưu tiên độ trễ; `request_plus` đợi chỉ mục bắt kịp các thay đổi có trước lúc yêu cầu truy vấn được bắt đầu, thường đổi lấy thêm thời gian chờ. `at_plus`/mutation-state là lựa chọn có mục tiêu hơn trong các API hỗ trợ.
+- Once a KV write is acknowledged, the data has been processed according to the selected durability level. KV reads by exact document ID read directly through the Data Service.
+- GSIs are updated asynchronously from the data mutation stream and can **lag slightly** behind KV writes. Therefore, a SQL++ query using the default consistency mode may not yet return a newly written document.
+- The Query Service supports **scan consistency** levels. `not_bounded` prioritizes low latency; `request_plus` waits for indexes to catch up with mutations made before the query request started, usually trading off extra wait time. `at_plus`/mutation-state offers a more targeted option in APIs that support it.
 
-Ví dụ với Couchbase Java SDK để minh họa tùy chọn truy vấn:
+Example with the Couchbase Java SDK illustrating the query option:
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -282,56 +282,56 @@ cluster.query(
         .scanConsistency(QueryScanConsistency.REQUEST_PLUS));
 ~~~
 
-Đây là ví dụ **SDK** để làm rõ thuộc tính nhất quán; khi dùng Spring Data, cần chọn API/cấu hình tương ứng với phiên bản đang triển khai. `request_plus` không tự biến toàn bộ một chuỗi thao tác thành transaction, cũng không thay thế khóa phiên bản CAS.
+This is an **SDK** example to clarify the consistency property; when using Spring Data, choose the corresponding API/configuration for your version. `request_plus` does not turn a sequence of operations into a transaction, nor does it replace CAS version locking.
 
-Ngoài ra, cần phân biệt:
+Additionally, distinguish these concepts:
 
-- **CAS (Compare-And-Swap)**: token phiên bản giúp phát hiện/kiểm soát cập nhật cạnh tranh trên document.
-- **TTL/expiry**: quy định tuổi thọ document; document hết hạn ảnh hưởng Data và rồi đến chỉ mục/truy vấn.
-- **Durability**: mức đảm bảo ghi được xác nhận tại các bản sao/đĩa theo chính sách.
-- **Transaction**: cơ chế cho thao tác nhiều document cần tính nguyên tử; có yêu cầu và chi phí riêng.
+- **CAS (Compare-And-Swap)**: a version token used to detect/control concurrent updates on a document.
+- **TTL/expiry**: defines document lifetime; expired documents affect Data and subsequently indexes/queries.
+- **Durability**: the guarantee level at which writes are acknowledged across replicas/disk according to policy.
+- **Transaction**: a mechanism for multi-document operations requiring atomicity; comes with its own requirements and overhead.
 
-Các chủ đề này liên quan đến thiết kế tầng truy cập dữ liệu nhưng không phải chức năng thay thế của Query hay Index Service.
+These topics relate to data access layer design, not replacement capabilities of the Query or Index Service.
 
-## 9. Vận hành và theo dõi theo từng dịch vụ
+## 9. Operations and Service-by-Service Monitoring
 
-Khi tối ưu hệ thống, hãy gắn triệu chứng với đúng lớp:
+When tuning a system, map symptoms to the right layer:
 
-| Dấu hiệu | Nơi kiểm tra đầu tiên | Câu hỏi chẩn đoán |
+| Symptom | Where to Check First | Diagnostic Questions |
 |---|---|---|
-| `get`/`upsert` chậm | Data node, mạng, dung lượng/I/O, hàng đợi KV | Chậm ở một khóa/vBucket hay toàn cluster? Có rebalance/failover không? |
-| Truy vấn SQL++ chậm | Query Service, `EXPLAIN`, Index Service | Có scan quá rộng, `Fetch` nhiều, sort nặng, thiếu index hay không? |
-| Vừa ghi xong nhưng truy vấn chưa thấy | Scan consistency, tiến độ cập nhật GSI | Query đang dùng `not_bounded` hay cần `request_plus`? |
-| Tốc độ ghi giảm sau khi thêm chỉ mục | Index Service và tài nguyên Data | Có quá nhiều index, index quá rộng hoặc tồn đọng cập nhật không? |
-| Lỗi truy vấn sau mất node | Query/Index availability, routing, replica | Có Query node thay thế và bản sao index đang hoạt động không? |
+| Slow `get`/`upsert` | Data nodes, network, capacity/I/O, KV queues | Is latency high on one key/vBucket or cluster-wide? Is a rebalance/failover running? |
+| Slow SQL++ query | Query Service, `EXPLAIN`, Index Service | Is there an overly broad scan, heavy `Fetch`, heavy sort, or missing index? |
+| Write succeeded but query misses it | Scan consistency, GSI catch-up progress | Is the query using `not_bounded` when it needs `request_plus`? |
+| Write throughput drops after adding indexes | Index Service and Data resources | Are there too many indexes, overly wide indexes, or mutation backlogs? |
+| Query errors after node loss | Query/Index availability, routing, replicas | Are standby Query nodes and active index replicas available? |
 
-Các chỉ số có ích gồm: độ trễ thao tác KV; CPU/RAM/đĩa của từng loại node; kích thước dữ liệu và replica; số truy vấn, timeout và truy vấn chậm; thời gian thực thi từng toán tử; tình trạng/độ trễ cập nhật GSI; tiến độ rebalance. Không tăng tài nguyên ngẫu nhiên trước khi xác định service đang nghẽn.
+Useful metrics include: KV operation latency; CPU/RAM/disk per node type; data and replica sizes; query count, timeouts, and slow queries; per-operator execution time; GSI status/mutation lag; and rebalance progress. Do not blindly scale up resources before identifying which service is the bottleneck.
 
-**Quy tắc cấu hình cơ bản:**
+**Basic configuration rules:**
 
-1. Phân tách quyền truy cập theo vai trò (RBAC): tài khoản ứng dụng chỉ nên có quyền đọc/ghi hoặc truy vấn cần thiết; việc tạo index dùng quyền quản trị thích hợp.
-2. Cấu hình replica dữ liệu, index availability và số Query node theo mục tiêu chịu lỗi cụ thể; kiểm tra kịch bản một node không khả dụng.
-3. Theo dõi tài nguyên trong lúc rebalance, tạo index và chạy tải đồng thời; đây đều có thể là công việc nặng.
-4. Ưu tiên KV cho truy cập bằng ID; sử dụng SQL++ và GSI khi tìm theo thuộc tính; tạo chỉ mục từ truy vấn thật.
-5. Dùng TLS/endpoint thích hợp, giám sát, backup và diễn tập khôi phục như một phần của thiết kế vận hành.
+1. Enforce role-based access control (RBAC): application accounts should only have the read/write or query permissions they need; index creation should use appropriate administrative privileges.
+2. Size data replicas, index availability, and Query node counts according to explicit fault-tolerance goals; test single-node unavailability scenarios.
+3. Monitor resources during concurrent rebalance, index builds, and live traffic; all of these can be heavy workloads.
+4. Prefer KV for ID-based access; use SQL++ and GSIs for attribute-based queries; design indexes from real queries.
+5. Use TLS/appropriate endpoints, monitoring, backups, and restore drills as part of your operational design.
 
-## 10. Bài tập tình huống
+## 10. Scenario Exercises
 
-**Tình huống A — chọn đường truy cập.** API `GET /orders/order::1001` có ID cụ thể, chỉ cần nội dung document. Bạn chọn `findById` hay SQL++ `WHERE META().id = ...`? **Gợi ý:** `findById` đi qua KV, tránh thêm chi phí lập kế hoạch Query/Index không cần thiết.
+**Scenario A — choosing the access path.** An endpoint `GET /orders/order::1001` receives a specific ID and only needs the document body. Would you choose `findById` or SQL++ `WHERE META().id = ...`? **Hint:** `findById` uses KV, avoiding unnecessary Query/Index planning overhead.
 
-**Tình huống B — một API danh sách chậm.** API lọc `tenantId`, `status` và sắp xếp `createdAt`. Dùng `EXPLAIN` kiểm tra index được chọn và các toán tử `Fetch`/`Order`. Đề xuất index phù hợp, kiểm tra query thực tế của Spring Data có thêm `_class` hay không, rồi đo trên dữ liệu đủ lớn.
+**Scenario B — a slow listing API.** An API filters by `tenantId` and `status`, and sorts by `createdAt`. Use `EXPLAIN` to inspect the selected index and `Fetch`/`Order` operators. Propose an appropriate index, check whether Spring Data's actual query includes `_class`, and benchmark on a sufficiently large dataset.
 
-**Tình huống C — đọc sau ghi.** Ứng dụng `save(order)` thành công nhưng ngay sau đó `findByTenantIdAndStatus(...)` chưa thấy đơn. Nêu lý do tại sao đây có thể là vấn đề độ trễ cập nhật GSI; cân nhắc `request_plus`/mutation-state cho luồng cần đọc ngay, hoặc đọc KV theo ID nếu đã biết ID.
+**Scenario C — read after write.** The application calls `save(order)` successfully, but an immediate `findByTenantIdAndStatus(...)` call does not yet see the order. Explain why this can be caused by GSI update lag; consider `request_plus`/mutation-state for flows requiring immediate visibility, or KV lookup by ID if the ID is already known.
 
-**Tình huống D — mất một node.** Cluster có ba Data node nhưng chỉ một Index node. Khi Index node lỗi, KV có thể vẫn hoạt động, trong khi SQL++ gặp lỗi vì không còn bản index khả dụng. Hãy giải thích vì sao chỉ tăng replica bucket không sửa được sự cố Index Service và đề xuất phương án tăng khả dụng chỉ mục.
+**Scenario D — losing a node.** A cluster has three Data nodes but only one Index node. When the Index node fails, KV operations may continue working while SQL++ queries fail because no index copy is available. Explain why increasing bucket replicas alone does not fix the Index Service outage and propose a way to increase index availability.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Self-Check Questions
 
-1. **Node khác bucket thế nào?** Node là thành viên hạ tầng chạy service; bucket là không gian dữ liệu được phân phối trên Data node.
-2. **Query Service có lưu toàn bộ document không?** Không; Data Service quản lý dữ liệu, Query Service điều phối truy vấn và có thể đọc document từ Data.
-3. **Mọi thao tác đọc có cần GSI không?** Không; `get` theo ID dùng KV. SQL++ theo thuộc tính thường cần GSI phù hợp.
-4. **Vì sao thêm Index node không nhất thiết làm `get(id)` nhanh hơn?** `get(id)` không dùng Index Service.
-5. **Vì sao SQL++ có thể chưa thấy document vừa ghi?** GSI có thể chưa cập nhật xong; cần hiểu scan consistency của truy vấn.
-6. **Replica vBucket có thay thế index replica và backup không?** Không; đó là ba cơ chế phục vụ mục đích khác nhau.
+1. **How does a node differ from a bucket?** A node is an infrastructure member running services; a bucket is a logical data space distributed across Data nodes.
+2. **Does the Query Service store all documents?** No; the Data Service manages data storage, while the Query Service coordinates queries and fetches documents from Data when needed.
+3. **Does every read operation require a GSI?** No; `get` by ID uses KV. SQL++ queries by attributes typically require a matching GSI.
+4. **Why doesn't adding an Index node necessarily speed up `get(id)`?** `get(id)` does not use the Index Service.
+5. **Why might SQL++ miss a newly written document?** The GSI may not have finished updating yet; you need to understand query scan consistency.
+6. **Do vBucket replicas replace index replicas and backups?** No; those are three distinct mechanisms serving different purposes.
 
-Khi nắm được sự khác biệt giữa **Data để lưu/KV**, **Query để thực thi SQL++** và **Index để thu hẹp phạm vi truy vấn**, bạn sẽ biết nên điều chỉnh repository, câu lệnh, chỉ mục hay topology cluster khi xây dựng tầng truy cập Couchbase bằng Spring Data.
+Once you understand the distinction between **Data for storage/KV**, **Query for SQL++ execution**, and **Index for narrowing query scope**, you will know whether to tune repositories, queries, indexes, or cluster topology when building a Couchbase data access layer with Spring Data.

@@ -1,53 +1,53 @@
-# Lấy danh sách bản sao từ tài nguyên endpoint
+# Retrieving Replica Lists from Endpoint Resources
 
-> Chương: Khám phá dịch vụ — Module: SPRING_CLOUD_KUBERNETES.
+> Chapter: Service Discovery — Module: SPRING_CLOUD_KUBERNETES.
 
-Một ứng dụng đặt hàng cần biết dịch vụ `catalog` hiện có những địa chỉ backend nào để quan sát hoặc lựa chọn một đích gọi. Đọc `Deployment.spec.replicas` chỉ cho biết số Pod mong muốn. Đọc địa chỉ ClusterIP của Service chỉ cho biết điểm truy cập chung. Để thấy những đích mạng cụ thể đứng sau Service, cần đọc tài nguyên endpoint hoặc sử dụng `DiscoveryClient` chuyển dữ liệu đó thành `ServiceInstance`.
+An order application needs to know which backend addresses the `catalog` service currently has in order to observe them or choose a call target. Reading `Deployment.spec.replicas` only tells you the desired Pod count. Reading the Service's ClusterIP only tells you the shared access point. To see the concrete network targets behind a Service, you need to read endpoint resources or use `DiscoveryClient` to convert that data into `ServiceInstance` objects.
 
-Bài này tập trung vào phần khám phá dịch vụ trong Spring Cloud Kubernetes: đi từ Service đến danh sách địa chỉ, hiểu điều kiện đưa một địa chỉ vào danh sách và đọc kết quả trong ứng dụng Spring. Đây là dữ liệu đầu vào có thể dùng cho Spring Cloud LoadBalancer. ConfigMap, Secret và Configuration Watcher phục vụ bài toán cấu hình; không cần thêm các thành phần đó chỉ để liệt kê backend.
+This lesson focuses on the service discovery portion of Spring Cloud Kubernetes: going from a Service to an address list, understanding the conditions for including an address in the list, and reading the results in a Spring application. This is the input data that can feed Spring Cloud LoadBalancer. ConfigMaps, Secrets, and Configuration Watcher serve configuration concerns; there is no need to add those components just to list backends.
 
-## 1. Mục tiêu và giả định của ví dụ
+## 1. Objectives and assumptions of the example
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt số replica mong muốn, số Pod và số đích mạng có thể khám phá.
-- Đọc các nhóm địa chỉ và cổng của `Endpoints`, cũng như các địa chỉ trong `EndpointSlice`.
-- Chọn địa chỉ sẵn sàng, ghép đúng cổng backend và tránh đếm trùng.
-- Gọi `DiscoveryClient.getInstances("catalog")` và giải thích từng kết quả.
-- Đối chiếu dữ liệu Kubernetes với kết quả Spring khi thiếu backend hoặc gặp lỗi quyền.
+- Distinguish between desired replica count, Pod count, and discoverable network target count.
+- Read the address groups and ports of `Endpoints`, as well as the addresses in `EndpointSlice`.
+- Select ready addresses, pair them with the right backend port, and avoid double-counting.
+- Call `DiscoveryClient.getInstances("catalog")` and explain each result.
+- Reconcile Kubernetes data with Spring output when backends are missing or permission errors occur.
 
-Ví dụ dùng namespace `shop`, Service `catalog` và các Pod ứng dụng nghe HTTP tại cổng `8080`. Các địa chỉ `10.42.x.x` bên dưới là dữ liệu minh họa. Các manifest trong bài dùng để đọc cấu trúc; chỉ những phần được ghi rõ là cấu hình triển khai mới dành cho việc áp dụng vào môi trường thực hành.
+The example uses the `shop` namespace, the `catalog` Service, and application Pods listening for HTTP on port `8080`. The `10.42.x.x` addresses below are illustrative data. The manifests in this lesson are for reading structure; only the parts explicitly marked as deployment configuration are intended for applying in a lab environment.
 
-Ví dụ Java sử dụng cú pháp `record`, phù hợp với Java 17 trở lên. Ứng dụng quan sát chạy trong cluster, có Spring Web và một implementation Kubernetes DiscoveryClient. Khi khai báo dependency, cần dùng bộ phiên bản Spring Boot, Spring Cloud và Spring Cloud Kubernetes tương thích do dự án quản lý.
+The Java examples use `record` syntax, suitable for Java 17 and later. The observer application runs inside the cluster with Spring Web and a Kubernetes DiscoveryClient implementation. When declaring dependencies, use the compatible Spring Boot, Spring Cloud, and Spring Cloud Kubernetes versions managed by your project.
 
-## 2. “Bản sao” trong kết quả khám phá thực chất là gì?
+## 2. What is a "replica" in discovery results?
 
-Trong bài này, một bản sao được khám phá thường tương ứng với một địa chỉ Pod và một cổng ứng dụng. Tuy nhiên, đơn vị mạng và đơn vị triển khai không luôn trùng nhau.
+In this lesson, a discovered replica typically corresponds to a Pod address and an application port. However, the network unit and deployment unit do not always coincide.
 
-| Khái niệm | Ví dụ | Ý nghĩa khi đọc danh sách |
+| Concept | Example | Meaning when reading the list |
 | --- | --- | --- |
-| Replica mong muốn | `Deployment.spec.replicas: 3` | Mục tiêu của controller, chưa chứng minh có ba backend nhận được yêu cầu |
-| Pod | `catalog-a` | Đơn vị chạy container; Pod có thể đang khởi động hoặc chưa Ready |
-| Service | `shop/catalog` | Danh tính ổn định, định nghĩa selector và các cổng phục vụ |
-| ClusterIP và Service port | `10.96.20.10:80` | Điểm truy cập chung của Service |
-| Đích mạng backend | `10.42.1.11:8080/TCP` | Địa chỉ và cổng cụ thể được công bố qua tài nguyên endpoint |
-| `ServiceInstance` | `host=10.42.1.11`, `port=8080` | Góc nhìn khám phá của Spring đối với một đích dịch vụ |
+| Desired replicas | `Deployment.spec.replicas: 3` | Controller target; does not prove three backends can receive requests |
+| Pod | `catalog-a` | Unit running containers; a Pod may be starting up or not Ready |
+| Service | `shop/catalog` | Stable identity defining the selector and serving ports |
+| ClusterIP and Service port | `10.96.20.10:80` | Shared access point of the Service |
+| Backend network target | `10.42.1.11:8080/TCP` | Specific address and port published via endpoint resources |
+| `ServiceInstance` | `host=10.42.1.11`, `port=8080` | Spring's discovery view of a service target |
 
-Hãy xét một Deployment mong muốn ba replica:
+Consider a Deployment desiring three replicas:
 
-| Pod | Pod IP | Trạng thái tại thời điểm quan sát |
+| Pod | Pod IP | Status at observation time |
 | --- | --- | --- |
 | `catalog-a` | `10.42.1.11` | Ready |
 | `catalog-b` | `10.42.2.12` | Ready |
-| `catalog-c` | `10.42.3.13` | Chưa Ready |
+| `catalog-c` | `10.42.3.13` | Not Ready |
 
-Với chính sách thông thường chỉ nhận địa chỉ sẵn sàng, danh sách ứng viên HTTP có hai phần tử. Điều này không mâu thuẫn với `replicas: 3`. Một Pod đang khởi động có thể đã có IP nhưng chưa nên nhận yêu cầu nghiệp vụ.
+With the typical policy of accepting only ready addresses, the HTTP candidate list has two elements. This does not contradict `replicas: 3`. A starting Pod may already have an IP while not yet being ready to receive business requests.
 
-Cũng không nên suy ngược rằng hai địa chỉ luôn là hai Pod: có thể gặp nhiều họ địa chỉ, nhiều cổng hoặc backend không phải Pod. Khi cần đếm Pod thật sự, phải xem tham chiếu Pod và UID, thay vì chỉ đếm dòng địa chỉ.
+Nor should you infer backwards that two addresses always mean two Pods: there can be multiple address families, multiple ports, or non-Pod backends. When you need an actual Pod count, inspect the Pod reference and UID rather than just counting address lines.
 
-## 3. Từ Service đến tài nguyên endpoint
+## 3. From Service to endpoint resources
 
-Service sau ánh xạ cổng truy cập `80` tới cổng có tên `http` trên các Pod mang nhãn `app: catalog`. Trong ví dụ, cổng có tên đó trên Pod là `8080`:
+The following Service maps access port `80` to the port named `http` on Pods carrying the label `app: catalog`. In this example, that named port on the Pod is `8080`:
 
 ```yaml
 apiVersion: v1
@@ -65,31 +65,31 @@ spec:
       targetPort: http
 ```
 
-Với Service có selector, Kubernetes duy trì tài nguyên endpoint dựa trên các Pod phù hợp. `port: 80` là cổng của Service; khi kết nối thẳng đến Pod, địa chỉ đúng trong tình huống này là `PodIP:8080`. Không lấy `PodIP` rồi tự ghép với `80`. Cách Service liên kết selector, cổng và backend được mô tả trong [tài liệu Service của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/).
+For a Service with a selector, Kubernetes maintains endpoint resources based on matching Pods. `port: 80` is the Service port; when connecting directly to a Pod, the right address in this scenario is `PodIP:8080`. Do not take `PodIP` and arbitrarily pair it with `80`. How a Service connects selectors, ports, and backends is described in the [Kubernetes Service documentation](https://kubernetes.io/docs/concepts/services-networking/service/).
 
 ```mermaid
 flowchart LR
-    S["Service shop/catalog"] --> E["Endpoints hoặc các EndpointSlice"]
+    S["Service shop/catalog"] --> E["Endpoints or EndpointSlices"]
     E --> D["Kubernetes DiscoveryClient"]
-    D --> I["Danh sách ServiceInstance"]
-    I --> O["Quan sát backend"]
-    I --> L["Lựa chọn đích qua LoadBalancer nếu cần"]
-    E -. "địa chỉ được công bố" .-> A["10.42.1.11:8080"]
-    E -. "địa chỉ được công bố" .-> B["10.42.2.12:8080"]
+    D --> I["ServiceInstance list"]
+    I --> O["Backend observation"]
+    I --> L["Target selection via LoadBalancer if needed"]
+    E -. "published address" .-> A["10.42.1.11:8080"]
+    E -. "published address" .-> B["10.42.2.12:8080"]
 ```
 
-Đây là sơ đồ luồng thông tin khám phá. Nó không biểu diễn rằng mọi HTTP request đều đi qua API server. API server cung cấp dữ liệu điều khiển; kết nối tới backend diễn ra trên đường mạng ứng dụng.
+This is a discovery data-flow diagram. It does not mean every HTTP request goes through the API server. The API server supplies control-plane data; connections to backends occur over the application network path.
 
-Kubernetes có hai dạng tài nguyên thường gặp:
+Kubernetes has two commonly encountered resource types:
 
-- `Endpoints` thuộc core API `v1`, hữu ích khi đọc cấu hình hoặc hệ thống cũ.
-- `EndpointSlice` thuộc `discovery.k8s.io/v1`, chia tập backend thành nhiều đối tượng.
+- `Endpoints` in the core `v1` API, useful when inspecting older configurations or legacy systems.
+- `EndpointSlice` in `discovery.k8s.io/v1`, splitting the backend set across multiple objects.
 
-`Endpoints` đã bị đánh dấu deprecated từ Kubernetes 1.33 và có thể bị cắt dữ liệu khi Service có hơn 1.000 backend. Khi thiết kế mới, nên ưu tiên đường đọc EndpointSlice nếu implementation đang dùng hỗ trợ. Không giả định mặc định của thư viện đã tự đổi theo lựa chọn này. Xem [giới hạn của Endpoints](https://kubernetes.io/docs/concepts/services-networking/service/#endpoints-deprecated).
+`Endpoints` has been marked deprecated since Kubernetes 1.33 and can have its data truncated when a Service has more than 1,000 backends. For new designs, prefer the EndpointSlice path if the implementation in use supports it. Do not assume the library default automatically switches to this choice. See [Endpoints limitations](https://kubernetes.io/docs/concepts/services-networking/service/#endpoints-deprecated).
 
-## 4. Đọc cấu trúc Endpoints
+## 4. Reading the Endpoints structure
 
-Đối với Service có selector trong ví dụ, đối tượng `Endpoints` cùng tên và namespace có thể mang dữ liệu rút gọn như sau:
+For the Service with a selector in the example, the `Endpoints` object with the same name and namespace may carry abbreviated data like the following:
 
 ```yaml
 apiVersion: v1
@@ -121,39 +121,39 @@ subsets:
         port: 8080
 ```
 
-Có thể đọc đối tượng thực tế bằng lệnh:
+You can inspect the live object with the command:
 
 ```powershell
 kubectl -n shop get endpoints catalog -o yaml
 ```
 
-Trong từng `subset`, `addresses` chứa địa chỉ được đánh dấu sẵn sàng, `notReadyAddresses` tách các địa chỉ chưa sẵn sàng, còn `ports` áp dụng cho nhóm đó. Một địa chỉ có thể kết hợp với nhiều cổng. `targetRef` giúp truy ngược tới đối tượng backend, nếu có. Đây là cấu trúc của [EndpointSubset trong Kubernetes API](https://kubernetes.io/docs/reference/kubernetes-api/core/endpoints-v1/#EndpointSubset).
+Within each `subset`, `addresses` holds addresses marked as ready, `notReadyAddresses` separates unready addresses, and `ports` applies to that group. A single address can be paired with multiple ports. `targetRef` lets you trace back to the backend object, if present. This is the structure of [EndpointSubset in the Kubernetes API](https://kubernetes.io/docs/reference/kubernetes-api/core/endpoints-v1/#EndpointSubset).
 
-Để lập danh sách HTTP của snapshot trên, ta chọn cổng `http/TCP` trong chính subset, ghép nó với hai địa chỉ thuộc `addresses`, rồi thu được:
+To build the HTTP list from the snapshot above, pick the `http/TCP` port within the same subset, pair it with the two addresses in `addresses`, and obtain:
 
 ```text
 10.42.1.11:8080/TCP
 10.42.2.12:8080/TCP
 ```
 
-Một cách duyệt rõ ràng là:
+A clear traversal algorithm is:
 
 ```text
-với mỗi subset:
-    chọn port có name = http và protocol = TCP trong subset này
-    nếu thiếu hoặc không xác định duy nhất được port: báo vấn đề cấu hình
-    với mỗi address thuộc subset.addresses:
-        thêm (namespace, service, address.ip, port.port, protocol)
-loại các đích mạng trùng nhau
+for each subset:
+    select the port with name = http and protocol = TCP in this subset
+    if missing or not uniquely determined: report configuration issue
+    for each address in subset.addresses:
+        add (namespace, service, address.ip, port.port, protocol)
+deduplicate matching network targets
 ```
 
-Ví dụ mở rộng: subset thứ hai có địa chỉ `10.42.4.14` và cổng `http:9090`. Kết quả cần thêm là `10.42.4.14:9090`; không được gán `8080` cho địa chỉ này chỉ vì subset đầu tiên có cổng `8080`.
+Extended example: a second subset has address `10.42.4.14` and port `http:9090`. The resulting entry must be `10.42.4.14:9090`; do not assign `8080` to this address just because the first subset had port `8080`.
 
-Vì vậy, đọc riêng `subsets[0]` hoặc lấy một cổng dùng chung cho toàn bộ đối tượng đều có thể làm sai danh sách.
+Therefore, reading only `subsets[0]` or extracting a single shared port for the entire object can produce an inaccurate list.
 
-## 5. Đọc EndpointSlice và tổng hợp toàn bộ backend
+## 5. Reading EndpointSlices and aggregating all backends
 
-Một snapshot EndpointSlice tương đương có thể là:
+An equivalent EndpointSlice snapshot could look like:
 
 ```yaml
 apiVersion: discovery.k8s.io/v1
@@ -201,42 +201,42 @@ endpoints:
       name: catalog-c
 ```
 
-Đừng tìm EndpointSlice theo tên bằng đúng tên Service. Hãy chọn tất cả slice có nhãn liên kết với Service:
+Do not look up an EndpointSlice by exact Service name. Select all slices carrying the label linking them to the Service:
 
 ```powershell
 kubectl -n shop get endpointslices -l kubernetes.io/service-name=catalog -o wide
 kubectl -n shop get endpointslices -l kubernetes.io/service-name=catalog -o yaml
 ```
 
-Một Service có thể liên quan nhiều slice, với các cổng hoặc họ địa chỉ khác nhau. Phải duyệt tất cả slice phù hợp và loại đích mạng trùng; trong lúc cập nhật, cùng một endpoint có thể xuất hiện ở nhiều slice. Cơ chế liên kết và yêu cầu tổng hợp này được giải thích trong [tài liệu EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+A Service can be associated with multiple slices, with different ports or address families. You must iterate over all matching slices and deduplicate network targets; during updates, the same endpoint can appear in multiple slices. This linking mechanism and aggregation requirement are explained in the [EndpointSlices documentation](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-### 5.1. Chọn endpoint theo điều kiện
+### 5.1. Selecting endpoints by condition
 
-| Điều kiện | Cách đọc |
+| Condition | How to interpret |
 | --- | --- |
-| `ready` | Endpoint được đánh dấu có thể nhận lưu lượng thông thường |
-| `serving` | Backend còn khả năng phục vụ, hữu ích khi xem quá trình kết thúc |
-| `terminating` | Endpoint đang trong quá trình kết thúc |
+| `ready` | Endpoint is marked able to receive normal traffic |
+| `serving` | Backend is still capable of serving, useful when observing termination |
+| `terminating` | Endpoint is in the process of terminating |
 
-Theo hợp đồng API, giá trị `ready` bị bỏ trống được diễn giải như `true`; `terminating` bị bỏ trống được diễn giải như `false`. Với bài toán tự chọn ứng viên cho yêu cầu mới, ví dụ này dùng chính sách: `ready` không phải `false` và `terminating` không phải `true`. Đây là chính sách của ví dụ, không phải cam kết mọi phiên bản DiscoveryClient lọc giống hệt. Xem [EndpointConditions](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/#EndpointConditions).
+By the API contract, an omitted `ready` value is interpreted as `true`; an omitted `terminating` value is interpreted as `false`. For choosing candidates for new requests, this example uses the policy: `ready` is not `false` and `terminating` is not `true`. This is the example's policy, not a guarantee that every DiscoveryClient version filters identically. See [EndpointConditions](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/#EndpointConditions).
 
-Có một ngoại lệ cần hiểu khi diễn giải sức khỏe: nếu Service bật `publishNotReadyAddresses`, các endpoint có thể được công bố là ready dù Pod chưa thực sự sẵn sàng phục vụ nghiệp vụ. Do đó, luôn đọc điều kiện endpoint cùng cấu hình Service, không biến chữ `ready` thành bằng chứng rằng một HTTP request chắc chắn thành công. [Kubernetes mô tả ngoại lệ này trong điều kiện ready](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#ready).
+There is an exception to understand when interpreting health: if a Service enables `publishNotReadyAddresses`, endpoints can be published as ready even though the Pod is not actually ready to serve business traffic. Thus, always read endpoint conditions alongside the Service configuration, and do not turn the word `ready` into proof that an HTTP request will certainly succeed. [Kubernetes describes this exception under the ready condition](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#ready).
 
-### 5.2. Khóa loại trùng phụ thuộc mục tiêu
+### 5.2. Deduplication key depends on the goal
 
-Nếu mục tiêu là danh sách đích mạng, một khóa phù hợp là:
+If the goal is a list of network targets, a suitable key is:
 
 ```text
 (namespace, serviceName, addressType, address, port, protocol)
 ```
 
-Nếu mục tiêu là số Pod, hãy cân nhắc khóa `(namespace, targetRef.uid)` khi `targetRef` thực sự trỏ tới Pod và có UID. Không gộp mọi endpoint thiếu UID thành cùng một Pod; cần giữ chúng trong nhóm chưa xác định được danh tính.
+If the goal is a Pod count, consider the key `(namespace, targetRef.uid)` when `targetRef` actually points to a Pod and has a UID. Do not merge every endpoint lacking a UID into the same Pod; keep them in an unidentified group.
 
-Ví dụ tự kiểm tra cách đếm: một Pod có một IPv4 và một IPv6 có thể đóng góp hai địa chỉ mạng nhưng vẫn chỉ là một Pod. Một backend có cổng HTTP và cổng quản trị cũng không vì vậy trở thành hai replica ứng dụng.
+Self-check example for counting: a Pod with one IPv4 and one IPv6 address can contribute two network addresses while still being a single Pod. Likewise, a backend exposing an HTTP port and a management port does not become two application replicas.
 
-## 6. Tự dựng danh sách từ EndpointSlice bằng PowerShell
+## 6. Building the list manually from EndpointSlices with PowerShell
 
-Đoạn sau là ví dụ dành cho người học chạy bằng tài khoản có quyền đọc namespace `shop`. Nó lấy toàn bộ slice của `catalog`, chọn IPv4 và cổng `http/TCP`, lọc endpoint theo chính sách đã nêu rồi loại trùng. Việc chỉ lấy IPv4 là lựa chọn có chủ ý cho bài thực hành này, không phải bộ đọc tổng quát cho mọi cluster.
+The following snippet is an example for learners running with an account permitted to read the `shop` namespace. It retrieves all slices for `catalog`, picks IPv4 and the `http/TCP` port, filters endpoints according to the policy stated above, and deduplicates them. Selecting only IPv4 is an intentional choice for this lab exercise, not a general-purpose reader for every cluster.
 
 ```powershell
 $namespace = 'shop'
@@ -247,7 +247,7 @@ $raw = kubectl -n $namespace get endpointslices `
     -l "kubernetes.io/service-name=$serviceName" -o json
 
 if ($LASTEXITCODE -ne 0) {
-    throw 'Không đọc được EndpointSlice; kiểm tra kết nối và RBAC.'
+    throw 'Unable to read EndpointSlice; check connectivity and RBAC.'
 }
 
 $sliceList = ($raw -join "`n") | ConvertFrom-Json
@@ -264,7 +264,7 @@ $candidates = foreach ($slice in @($sliceList.items)) {
     })
 
     if ($ports.Count -ne 1) {
-        throw "Slice $($slice.metadata.name): không xác định duy nhất cổng HTTP."
+        throw "Slice $($slice.metadata.name): unable to uniquely identify HTTP port."
     }
 
     foreach ($endpoint in @($slice.endpoints)) {
@@ -293,20 +293,20 @@ $instances = @($candidates | Sort-Object `
     Namespace, Service, AddressType, Address, Port, Protocol -Unique)
 
 $instances | Format-Table
-"Số đích HTTP IPv4: $($instances.Count)"
+"Number of IPv4 HTTP targets: $($instances.Count)"
 ```
 
-Với snapshot mẫu, đầu ra mong đợi là hai đích `10.42.1.11:8080` và `10.42.2.12:8080`. Đây là kết quả suy ra từ dữ liệu minh họa, không phải log chạy trên một cluster cụ thể.
+With the sample snapshot, the expected output is the two targets `10.42.1.11:8080` and `10.42.2.12:8080`. This result is derived from the illustrative data, not a log run against a specific cluster.
 
-Điểm cần quan sát trong mã là `$ports` được chọn bên trong vòng lặp từng slice. Một Service sử dụng named target port có thể có backend trên các cổng số khác nhau; cấu trúc mã này giữ đúng liên kết giữa địa chỉ và cổng của từng nhóm.
+Notice in the code that `$ports` is selected inside the per-slice loop. A Service using a named target port can have backends on different numeric ports; this code structure preserves the correct pairing between addresses and ports in each group.
 
-Lỗi API được báo bằng exception, thay vì bị biến thành “không có bản sao”. Nếu chỉ nhận được danh sách rỗng sau một lần đọc thành công, vẫn cần kiểm tra selector, namespace, họ địa chỉ và tên cổng trước khi kết luận toàn bộ ứng dụng đã dừng.
+API errors are surfaced as exceptions instead of being turned into "no replicas". If you receive an empty list after a successful read, still check the selector, namespace, address family, and port name before concluding the entire application has stopped.
 
-## 7. Đưa dữ liệu vào Spring DiscoveryClient
+## 7. Feeding data into Spring DiscoveryClient
 
-Trong ứng dụng Spring, thường nên dùng abstraction `DiscoveryClient` nếu nhu cầu chỉ là lấy các instance dịch vụ. Cách này giảm phần mã tự duyệt tài nguyên Kubernetes trong ứng dụng nghiệp vụ.
+In a Spring application, it is usually better to use the `DiscoveryClient` abstraction if the goal is simply to obtain service instances. This reduces custom Kubernetes resource-traversal code inside business applications.
 
-Ví dụ dưới dùng Fabric8, không triển khai thêm DiscoveryServer. Hai dependency cần có trong một dự án Spring Boot đã quản lý BOM tương thích là:
+The example below uses Fabric8 without deploying an additional DiscoveryServer. The two dependencies required in a Spring Boot project with a compatible BOM are:
 
 ```xml
 <dependency>
@@ -319,7 +319,7 @@ Ví dụ dưới dùng Fabric8, không triển khai thêm DiscoveryServer. Hai d
 </dependency>
 ```
 
-Cấu hình sau chọn namespace `shop`, yêu cầu dùng EndpointSlice và giữ địa chỉ chưa sẵn sàng ngoài danh sách khám phá:
+The following configuration selects the `shop` namespace, requests EndpointSlices, and keeps unready addresses out of the discovery list:
 
 ```yaml
 spring:
@@ -337,11 +337,11 @@ spring:
         primary-port-name: http
 ```
 
-`primary-port-name` giúp chọn cổng khi Service có nhiều cổng; nếu Service có nhãn `primary-port-name`, cần kiểm tra cả giá trị nhãn đó. Việc bật EndpointSlice cũng đòi hỏi quyền đọc đúng API group. Các tùy chọn và starter ở đây được mô tả trong [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html); hãy đối chiếu nhánh tài liệu tương ứng với phiên bản thư viện của dự án.
+`primary-port-name` helps pick the port when a Service has multiple ports; if a Service carries a `primary-port-name` label, check that label value as well. Enabling EndpointSlices also requires permission to read the corresponding API group. The options and starters here are documented in [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html); check the documentation branch matching your project's library version.
 
-`spring.application.name: order-service` đặt tên ứng dụng gọi. Nó không tạo hoặc đổi tên Service `catalog` trong Kubernetes. Tên truyền cho `getInstances` trong ví dụ vẫn là tên Service cần khám phá: `catalog`.
+`spring.application.name: order-service` names the calling application. It does not create or rename the `catalog` Service in Kubernetes. The name passed to `getInstances` in the example remains the Service name to discover: `catalog`.
 
-Ứng dụng chính đặt trong package cha của controller bên dưới:
+The main application class is placed in a parent package of the controller below:
 
 ```java
 package example.discovery;
@@ -359,7 +359,7 @@ public class DiscoveryApplication {
 }
 ```
 
-Controller quan sát chỉ lấy thông tin từ danh sách khám phá, không gửi yêu cầu đến backend:
+The observer controller only reads data from the discovery list without sending requests to the backends:
 
 ```java
 package example.discovery;
@@ -415,7 +415,7 @@ public class CatalogDiscoveryController {
 }
 ```
 
-Một phần phản hồi minh họa có thể là:
+An illustrative response payload might be:
 
 ```json
 {
@@ -442,15 +442,15 @@ Một phần phản hồi minh họa có thể là:
 }
 ```
 
-Các `instanceId` trong JSON là giá trị giả lập; không viết mã phụ thuộc hình thức chuỗi đó. Dùng nó như một định danh do implementation cung cấp, thay vì tự phân tích chuỗi để suy tên Pod.
+The `instanceId` values in the JSON are mocked placeholders; do not write code that depends on that string format. Treat it as an implementation-supplied identifier rather than parsing the string to deduce a Pod name.
 
-`observedAt` là thời điểm controller tạo phản hồi. Nó không phải thời điểm Kubernetes xác nhận sức khỏe backend, cũng không chứng minh cache vừa được đồng bộ. `instanceCount` là kích thước danh sách quan sát được, không phải trường replica của Deployment.
+`observedAt` is the time the controller created the response. It is not the time Kubernetes verified backend health, nor does it prove the cache was just synchronized. `instanceCount` is the size of the observed list, not the Deployment's replica field.
 
-Endpoint `/internal/discovery/catalog` dành cho thực hành hoặc quan sát nội bộ; nếu đưa vào hệ thống thật, đặt sau cơ chế xác thực và giới hạn truy cập vì phản hồi chứa địa chỉ mạng bên trong.
+The `/internal/discovery/catalog` endpoint is intended for lab exercises or internal observation; if deployed in a real system, place it behind authentication and access restrictions because the response reveals internal network addresses.
 
-## 8. Cấp quyền đọc cho ứng dụng quan sát
+## 8. Granting read permissions to the observer application
 
-Một cấu hình triển khai minh họa dùng ServiceAccount riêng như sau:
+An illustrative deployment configuration uses a dedicated ServiceAccount as follows:
 
 ```yaml
 apiVersion: v1
@@ -487,7 +487,7 @@ roleRef:
   name: discovery-reader
 ```
 
-Trong Pod template của Deployment chạy `order-service`, cần chỉ định:
+In the Pod template of the Deployment running `order-service`, specify:
 
 ```yaml
 spec:
@@ -496,13 +496,13 @@ spec:
       serviceAccountName: discovery-reader
 ```
 
-Đoạn cuối là phần cần ghép vào Deployment hiện có, không phải một manifest Deployment đầy đủ.
+This final snippet is a patch to merge into the existing Deployment, not a complete Deployment manifest.
 
-Role minh họa có quyền đọc `pods` để đáp ứng các implementation hoặc tính năng metadata cần truy cập Pod; một chương trình chỉ tự đọc EndpointSlice như mục 6 không tự động cần quyền đó. Nếu dùng đường `Endpoints` cũ, bổ sung quyền đọc `endpoints` trong core API group theo nhu cầu thực tế.
+The illustrative Role grants read access to `pods` to satisfy implementations or metadata features that access Pods; a program that only reads EndpointSlices directly as in section 6 does not automatically need that permission. If using the legacy `Endpoints` path, add read access for `endpoints` in the core API group as needed.
 
-Role chỉ có hiệu lực trong namespace `shop`; RoleBinding nối quyền đó với ServiceAccount. Quyền `get` một đối tượng không thay thế `list` và `watch` mà client có thể dùng để khởi tạo và duy trì dữ liệu. Không cần quyền sửa tài nguyên hay đọc Secret cho ví dụ này. Xem [hợp đồng Role và RoleBinding](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+The Role only takes effect within the `shop` namespace; the RoleBinding links that permission to the ServiceAccount. Having `get` on a single object does not replace `list` and `watch`, which clients may use to initialize and maintain data. No write permissions or Secret read permissions are needed for this example. See the [Role and RoleBinding contract](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Có thể kiểm tra quyền bằng tài khoản quản trị được phép impersonate ServiceAccount:
+You can verify permissions with an administrative account allowed to impersonate the ServiceAccount:
 
 ```powershell
 kubectl auth can-i list services -n shop --as=system:serviceaccount:shop:discovery-reader
@@ -510,11 +510,11 @@ kubectl auth can-i list endpointslices.discovery.k8s.io -n shop --as=system:serv
 kubectl auth can-i watch endpointslices.discovery.k8s.io -n shop --as=system:serviceaccount:shop:discovery-reader
 ```
 
-Nếu tài khoản của bạn không có quyền impersonation, yêu cầu người vận hành thực hiện phép kiểm tra đó. Việc `kubectl get` thành công bằng tài khoản cá nhân không chứng minh Pod ứng dụng cũng đọc được API.
+If your account lacks impersonation permission, ask an operator to run that check. Succeeding with `kubectl get` under a personal account does not prove the application Pod can read the API.
 
-## 9. Đối chiếu kết quả khi backend thay đổi
+## 9. Reconciling results when backends change
 
-Giả sử môi trường thực hành đã có Deployment `catalog`, Service ở mục 3 và Pod template khai báo đúng cổng `http:8080`. Tiến hành quan sát theo thứ tự:
+Assume the lab environment already has the `catalog` Deployment, the Service from section 3, and a Pod template declaring port `http:8080`. Observe in order:
 
 ```powershell
 kubectl -n shop get service catalog -o yaml
@@ -522,69 +522,69 @@ kubectl -n shop get pods -l app=catalog -o wide
 kubectl -n shop get endpointslices -l kubernetes.io/service-name=catalog -o yaml
 ```
 
-Đầu tiên, đối chiếu selector của Service với nhãn Pod và đối chiếu tên target port. Sau đó ghi nhận địa chỉ nào được công bố, trạng thái của chúng và cổng backend thực tế. Cuối cùng so với phản hồi `/internal/discovery/catalog` của ứng dụng quan sát.
+First, compare the Service's selector with the Pod labels and verify the target port name. Next, note which addresses are published, their conditions, and the actual backend port. Finally, compare against the `/internal/discovery/catalog` response from the observer application.
 
-Trong một namespace thực hành được phép thay đổi số replica, có thể tăng số Pod và theo dõi:
+In a lab namespace where changing the replica count is allowed, you can scale up Pods and watch:
 
 ```powershell
 kubectl -n shop scale deployment catalog --replicas=4
 kubectl -n shop get pods -l app=catalog -w
 ```
 
-Dùng một cửa sổ terminal khác để quan sát tài nguyên endpoint:
+Use another terminal window to watch the endpoint resources:
 
 ```powershell
 kubectl -n shop get endpointslices -l kubernetes.io/service-name=catalog -w
 ```
 
-Sau khi kết thúc quan sát, dừng lệnh watch bằng `Ctrl+C`. Nếu bài thực hành yêu cầu khôi phục số replica, đưa Deployment về giá trị đã ghi nhận trước khi thay đổi.
+Once observation is complete, stop the watch command with `Ctrl+C`. If the lab requires restoring the replica count, return the Deployment to the value recorded before the change.
 
-Ví dụ diễn biến hợp lý khi tăng từ ba lên bốn replica:
+Example of a plausible progression when scaling from three to four replicas:
 
-| Thời điểm minh họa | Pod được tạo | Pod sẵn sàng | Đích HTTP có thể thấy sau khi dữ liệu hội tụ |
+| Illustrative point in time | Pods created | Ready Pods | HTTP targets visible after convergence |
 | --- | --- | --- | --- |
-| Trước khi tăng | 3 | 3 | 3 |
-| Pod mới vừa có IP | 4 | 3 | 3 |
-| Pod mới vượt readiness | 4 | 4 | 4 |
+| Before scaling | 3 | 3 | 3 |
+| New Pod just received an IP | 4 | 3 | 3 |
+| New Pod passes readiness | 4 | 4 | 4 |
 
-Các dòng là ví dụ để giải thích, không phải cam kết thời gian cập nhật. Có độ trễ giữa trạng thái Pod, tài nguyên endpoint và dữ liệu client quan sát được. Hãy lấy các snapshot gần nhau về thời gian; đừng so dữ liệu trước khi scale với kết quả sau khi scale rồi coi đó là lỗi khám phá.
+These rows are illustrative examples for explanation, not guarantees of update timing. There is latency between Pod status, endpoint resources, and data observed by the client. Take snapshots close together in time; do not compare pre-scale data against post-scale results and treat the difference as a discovery bug.
 
-Nếu muốn thử tình huống không Ready, dùng backend thực hành có readiness probe và cơ chế làm probe thất bại một cách kiểm soát. Không tắt readiness chỉ để làm số instance bằng số replica mong muốn.
+If you want to test a Not Ready scenario, use a lab backend with a readiness probe and a controlled way to fail the probe. Do not disable readiness just to force the instance count to equal the desired replica count.
 
-## 10. Chẩn đoán danh sách thiếu hoặc sai
+## 10. Diagnosing missing or wrong lists
 
-| Hiện tượng | Điều cần kiểm tra trước | Cách hiểu phù hợp |
+| Symptom | What to check first | Proper interpretation |
 | --- | --- | --- |
-| Không có slice của `catalog` | Namespace, Service có selector hay không, nhãn Pod | Có thể đang tìm nhầm phạm vi hoặc chưa có backend được công bố |
-| Slice có địa chỉ nhưng danh sách HTTP rỗng | `ready`, `terminating`, `addressType`, tên và giao thức cổng | Bộ lọc có thể loại hết địa chỉ; chưa đủ để kết luận không còn Pod |
-| API trả `403 Forbidden` | RoleBinding, ServiceAccount thực tế, API group và verb bị từ chối | Đây là lỗi quyền, cần xử lý riêng với kết quả rỗng hợp lệ |
-| Spring thấy ít instance hơn số replica | Readiness, phạm vi discovery, snapshot và độ trễ | Số mục tiêu triển khai khác với tập backend hiện được khám phá |
-| Có đúng IP nhưng gọi không được | Cổng backend, HTTP/HTTPS, listener và NetworkPolicy | Dữ liệu khám phá đúng vẫn chưa bảo đảm đường truyền thành công |
-| Số đích tăng bất thường | Nhiều cổng, dual-stack, trùng slice hoặc nhiều namespace | Cần xác định lại đơn vị đếm và khóa loại trùng |
-| Danh sách giữ địa chỉ cũ lâu | Watch bị ngắt, lỗi đồng bộ, lớp cache hoặc danh sách tự lưu | Kiểm tra nguồn dữ liệu và log trước khi thay đổi thời gian cache |
+| No slices for `catalog` | Namespace, whether Service has a selector, Pod labels | You may be searching the wrong scope or no backends are published yet |
+| Slice has addresses but HTTP list is empty | `ready`, `terminating`, `addressType`, port name and protocol | Filters may exclude all addresses; not enough to conclude no Pods exist |
+| API returns `403 Forbidden` | RoleBinding, effective ServiceAccount, denied API group and verb | This is a permission error; handle separately from a valid empty list |
+| Spring sees fewer instances than replicas | Readiness, discovery scope, snapshot, and latency | Desired deployment count differs from currently discovered backends |
+| Correct IP but calls fail | Backend port, HTTP/HTTPS, listener, and NetworkPolicy | Accurate discovery data does not guarantee network reachability |
+| Target count jumps unexpectedly | Multiple ports, dual-stack, duplicate slices, or multiple namespaces | Redefine the counting unit and deduplication key |
+| List retains stale addresses for long | Dropped watch, sync error, caching layer, or self-managed list | Inspect data source and logs before tuning cache durations |
 
-Đối với `403`, đọc chính tài nguyên bị từ chối trong log. Quyền đọc `endpoints` không đồng nghĩa quyền đọc `endpointslices`, vì chúng thuộc hai nhóm API khác nhau.
+For `403`, read the exact denied resource in the logs. Permission to read `endpoints` does not grant permission to read `endpointslices`, as they belong to different API groups.
 
-Với lỗi kết nối, thử từ vị trí chạy ứng dụng gọi. Việc máy cá nhân không truy cập được Pod IP không tự chứng minh Pod IP đó bị sai; đường mạng của máy cá nhân có thể khác với đường mạng bên trong cluster.
+For connection errors, test from where the calling application runs. A workstation failing to reach a Pod IP does not prove that Pod IP is wrong; the workstation's network path can differ from the path inside the cluster.
 
-Không bắt mọi exception rồi trả danh sách rỗng để “ứng dụng vẫn chạy”. Cách xử lý đó khiến lỗi API, lỗi quyền và tình huống không còn backend trở nên khó phân biệt.
+Do not catch every exception and return an empty list just to "keep the app running". Doing so makes API failures, permission errors, and true zero-backend states indistinguishable.
 
-## 11. Dùng danh sách khám phá đúng mục đích
+## 11. Using the discovery list for its intended purpose
 
-Danh sách endpoint phù hợp để quan sát backend, cung cấp ứng viên cho một bộ cân bằng tải hoặc đối chiếu hành vi khi Pod thay đổi. Nó không nên trở thành danh sách IP được sao chép vào cấu hình cố định.
+An endpoint list is suitable for observing backends, supplying candidates to a load balancer, or cross-checking behavior when Pods change. It should not become an IP list copied into static configuration.
 
-Nếu ứng dụng chỉ cần gọi `http://catalog.shop.svc:80`, Service và DNS Kubernetes có thể đã đáp ứng nhu cầu. Chỉ thêm Spring Cloud Kubernetes DiscoveryClient khi cần danh sách instance hoặc cần tích hợp abstraction khám phá của Spring. Chỉ thêm Spring Cloud LoadBalancer khi thực sự cần ứng dụng tham gia lựa chọn instance.
+If the application only needs to call `http://catalog.shop.svc:80`, a Kubernetes Service and DNS may already meet the need. Only add Spring Cloud Kubernetes DiscoveryClient when you need an instance list or Spring discovery abstraction integration. Only add Spring Cloud LoadBalancer when the application genuinely needs to participate in instance selection.
 
-Một danh sách có hai instance cũng không nói rằng instance đầu tiên là đích tốt nhất. Không mặc định lấy `getInstances("catalog").get(0)` cho mọi yêu cầu; thứ tự quan sát không phải thuật toán phân phối tải, và danh sách có thể rỗng.
+A list with two instances does not imply the first instance is the best target. Do not default to `getInstances("catalog").get(0)` for every request; observation order is not a load distribution algorithm, and the list may be empty.
 
-Đối với triển khai có cache, tránh lưu vô thời hạn kết quả `getInstances` trong một biến rồi tái sử dụng. Khi Pod bị thay thế, địa chỉ cũ cần được loại khỏi tập ứng viên. Discovery phản ánh trạng thái quan sát được; timeout, xử lý lỗi kết nối và chính sách thử lại phù hợp vẫn thuộc trách nhiệm của luồng gọi dịch vụ.
+For cached implementations, avoid storing `getInstances` results indefinitely in a variable and reusing them. When Pods are replaced, stale addresses must be removed from the candidate set. Discovery reflects observed state; timeouts, connection error handling, and an appropriate retry policy remain the responsibility of the service call path.
 
-Configuration Watcher theo dõi thay đổi cấu hình không phải công cụ cập nhật danh sách backend trong bài này. Không thêm quyền đọc ConfigMap hoặc Secret để sửa một lỗi thiếu quyền EndpointSlice.
+Configuration Watcher, which tracks configuration changes, is not a tool for updating backend lists in this lesson. Do not add ConfigMap or Secret read permissions to fix a missing EndpointSlice permission error.
 
-## 12. Những điểm cần nhớ
+## 12. Key takeaways
 
-- Bắt đầu từ Service và namespace cần khám phá; đi tiếp tới tài nguyên endpoint liên quan.
-- Với `Endpoints`, giữ quan hệ địa chỉ–cổng trong từng subset. Với EndpointSlice, tổng hợp tất cả slice của Service.
-- Chọn cổng backend và trạng thái endpoint theo mục tiêu sử dụng; đừng lấy Service port ghép tùy ý với Pod IP.
-- Đếm đích mạng và đếm Pod là hai phép đo khác nhau; `replicas` còn là một số liệu khác nữa.
-- `DiscoveryClient.getInstances` cung cấp góc nhìn Spring về tập instance quan sát được. Dùng RBAC đúng phạm vi và phân biệt lỗi đọc API với danh sách rỗng hợp lệ.
+- Start from the Service and namespace to discover, then follow through to the associated endpoint resources.
+- With `Endpoints`, preserve the address-to-port relationship within each subset. With EndpointSlices, aggregate all slices for the Service.
+- Filter backend ports and endpoint conditions according to your intended use; never pair a Service port arbitrarily with a Pod IP.
+- Counting network targets and counting Pods are two different measurements; `replicas` is yet another metric.
+- `DiscoveryClient.getInstances` provides Spring's view of the observed instance set. Scope RBAC properly and distinguish API read errors from a valid empty list.

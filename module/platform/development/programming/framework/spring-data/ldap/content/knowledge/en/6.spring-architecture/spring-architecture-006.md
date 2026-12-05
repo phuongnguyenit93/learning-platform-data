@@ -1,14 +1,14 @@
-# ObjectDirectoryMapper và cơ chế ánh xạ ODM
+# ObjectDirectoryMapper and the ODM Mapping Mechanism
 
-Trong **Spring Data LDAP**, một LDAP entry không phải là một hàng trong bảng SQL. Entry có **Distinguished Name (DN)** để định vị trong cây thư mục, nhiều thuộc tính có thể đa trị, và một hay nhiều `objectClass` quy định cấu trúc hợp lệ. Để lập trình viên không phải tự đọc từng `javax.naming.directory.Attribute` cho mọi truy vấn, Spring LDAP cung cấp **Object–Directory Mapping (ODM)**: cơ chế chuyển đổi giữa LDAP entry và đối tượng Java. Thành phần trung tâm của cơ chế này được gọi là **`ObjectDirectoryMapper`**.
+In **Spring Data LDAP**, an LDAP entry is not a row in an SQL table. An entry has a **Distinguished Name (DN)** that locates it in the directory tree, multiple attributes that can be multi-valued, and one or more `objectClass` values governing its valid structure. So developers do not have to manually read each `javax.naming.directory.Attribute` for every query, Spring LDAP provides **Object–Directory Mapping (ODM)**: the mechanism for converting between LDAP entries and Java objects. The central component of this mechanism is **`ObjectDirectoryMapper`**.
 
-Trong chương **Kiến trúc Spring**, bài học này giải thích vị trí, trách nhiệm và luồng xử lý của `ObjectDirectoryMapper`; cách kết hợp `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`; quan hệ với `LdapTemplate` và `LdapRepository`; sự khác biệt giữa ODM và `AttributesMapper`/`ContextMapper`; và những vấn đề cần kiểm thử liên quan DN, schema, CRUD, LDAP filter, quyền truy cập và bảo mật kết nối.
+Within the **Spring Architecture** chapter, this lesson explains the position, responsibilities, and processing flow of `ObjectDirectoryMapper`; how `@Entry`, `@Id`, `@Attribute`, and `@DnAttribute` work together; its relationship with `LdapTemplate` and `LdapRepository`; the differences between ODM and `AttributesMapper`/`ContextMapper`; and what must be tested regarding DNs, schemas, CRUD, LDAP filters, access permissions, and connection security.
 
-**Ý chính:** ODM giúp **ánh xạ dữ liệu**, chứ không tạo LDAP schema, không tự xác định quyền truy cập, không sinh DN tùy ý, không giải quyết đồng bộ hoặc cho phép ứng dụng xem entry ngoài phạm vi directory.
+**Core idea:** ODM handles **data mapping**; it does not create LDAP schemas, determine access permissions on its own, generate arbitrary DNs, solve synchronization, or allow the application to view entries outside the directory's scope.
 
-## 1. Bắt đầu từ một LDAP entry thật
+## 1. Starting from a Real LDAP Entry
 
-Giả sử một directory phục vụ naming context `dc=example,dc=org` với các nhánh:
+Suppose a directory serves the naming context `dc=example,dc=org` with the following branches:
 
 ```text
 dc=example,dc=org
@@ -21,7 +21,7 @@ dc=example,dc=org
     └── cn=svc-reader
 ```
 
-Một entry theo LDIF:
+An entry in LDIF:
 
 ```ldif
 dn: uid=u1001,ou=people,dc=example,dc=org
@@ -37,20 +37,20 @@ mail: an.nguyen@example.org
 telephoneNumber: +84-28-0000-1234
 ```
 
-Entry này có những đặc điểm mà Java object cần mô tả đúng:
+This entry has characteristics that a Java object must represent accurately:
 
-- **`dn`** là tên phân biệt hiện tại: `uid=u1001,ou=people,dc=example,dc=org`.
-- **RDN** `uid=u1001` là thành phần tên đặt dưới parent `ou=people`.
-- **`objectClass`** là thuộc tính đa trị; ở ví dụ này các class có quan hệ kế thừa theo schema thông dụng.
-- **`uid`, `cn`, `sn`, `mail`** là thuộc tính LDAP, không phải các cột trong bảng quan hệ.
-- **Schema** quyết định thuộc tính bắt buộc, thuộc tính tùy chọn, kiểu giá trị và matching rule.
-- Các thao tác đọc/ghi còn bị giới hạn bởi **ACL** và quyền của tài khoản đã bind với server.
+- **`dn`** is the current distinguished name: `uid=u1001,ou=people,dc=example,dc=org`.
+- **RDN** `uid=u1001` is the name component placed beneath the parent `ou=people`.
+- **`objectClass`** is a multi-valued attribute; in this example, the classes follow a standard inheritance hierarchy in the schema.
+- **`uid`, `cn`, `sn`, `mail`** are LDAP attributes, not columns in a relational table.
+- The **Schema** governs required attributes, optional attributes, value types, and matching rules.
+- Read/write operations are further constrained by **ACLs** and the permissions of the account bound to the server.
 
-Khi cần biến entry này thành một `DirectoryPerson`, ta có hai cách: tự ánh xạ bằng mapper thủ công hoặc để cơ chế ODM dựa trên annotation làm phần lớn công việc.
+When turning this entry into a `DirectoryPerson`, we have two options: map it manually with a custom mapper, or let the annotation-driven ODM mechanism do most of the work.
 
-## 2. ODM giải quyết vấn đề gì?
+## 2. What Problem Does ODM Solve?
 
-Một ứng dụng có thể gọi `LdapTemplate.search(...)` và tự lấy dữ liệu từ `Attributes`:
+An application can call `LdapTemplate.search(...)` and extract values directly from `Attributes`:
 
 ```java
 AttributesMapper<PersonView> mapper = attributes ->
@@ -59,35 +59,35 @@ AttributesMapper<PersonView> mapper = attributes ->
                 (String) attributes.get("cn").get());
 ```
 
-Cách này phù hợp nếu chỉ cần **DTO nhỏ**. Tuy nhiên, khi ứng dụng có nhiều query, thao tác CRUD và hàng chục thuộc tính, việc lặp lại mã đọc từng attribute gây ra các vấn đề:
+This approach works well when only a **small DTO** is needed. However, when an application has many queries, CRUD operations, and dozens of attributes, repeating attribute-reading code introduces problems:
 
-1. Tên property Java có thể khác tên LDAP: `commonName` ↔ `cn`, `surname` ↔ `sn`.
-2. Cần giữ DN của entry mà không nhầm DN với thuộc tính `uid`.
-3. Mỗi mapping phải xử lý thuộc tính thiếu, đa trị và kiểu giá trị.
-4. Các thao tác tạo/sửa entry cần chuyển field của object ngược thành các thuộc tính LDAP hợp lệ.
-5. Dễ có sai lệch giữa cách ánh xạ khi đọc với khi ghi.
+1. Java property names may differ from LDAP names: `commonName` ↔ `cn`, `surname` ↔ `sn`.
+2. The entry's DN must be preserved without confusing the DN with the `uid` attribute.
+3. Every mapping must handle missing attributes, multi-valued attributes, and value types.
+4. Create/update operations must convert object fields back into valid LDAP attributes.
+5. Mapping logic can easily drift between reading and writing.
 
-**ODM** tập trung phần mô tả mapping vào entity có annotation, để cùng một hợp đồng mapping được dùng nhất quán trong nhiều đường truy cập.
+**ODM** centralizes the mapping description on an annotated entity so the same mapping contract is used consistently across multiple access paths.
 
-### ODM khác ORM như thế nào?
+### How does ODM differ from ORM?
 
-| Khía cạnh | ORM/JPA | LDAP ODM |
+| Aspect | ORM/JPA | LDAP ODM |
 |---|---|---|
-| Nguồn dữ liệu | Bảng, hàng, cột, quan hệ SQL | Directory Information Tree (DIT), entry, attribute |
-| Địa chỉ của object | Thường là primary key | **DN**, có thể thay đổi khi move/rename |
-| Mô tả kiểu bản ghi | Entity/table/column | `objectClass` và LDAP schema |
-| Quan hệ | Foreign key, join, cascade | DN tham chiếu, member/group, cấu trúc phân cấp |
-| Ngôn ngữ truy vấn | SQL/JPQL/Criteria | LDAP search filter + base DN + scope |
-| Ghi dữ liệu | INSERT/UPDATE/DELETE SQL | LDAP add/modify/delete/modifyDN |
-| Bảo mật truy cập | Cơ chế database + ứng dụng | LDAP bind, ACL, TLS + ứng dụng |
+| Data source | SQL tables, rows, columns, relations | Directory Information Tree (DIT), entries, attributes |
+| Object address | Typically a primary key | **DN**, which can change on move/rename |
+| Record type description | Entity/table/column | `objectClass` and LDAP schema |
+| Relationships | Foreign keys, joins, cascades | DN references, member/group, hierarchical structure |
+| Query language | SQL/JPQL/Criteria | LDAP search filter + base DN + scope |
+| Writing data | SQL INSERT/UPDATE/DELETE | LDAP add/modify/delete/modifyDN |
+| Access security | Database + application mechanisms | LDAP bind, ACLs, TLS + application |
 
-**Không coi `@Entry` là `@Table` đổi tên.** Một cây LDAP có thể chứa nhiều naming context, các entry không nhất thiết cùng bộ thuộc tính, và không có cơ chế join/cascade JPA tương đương được ODM tự động cung cấp.
+**Do not treat `@Entry` as a renamed `@Table`.** An LDAP tree can contain multiple naming contexts, entries do not necessarily share the exact same set of attributes, and ODM does not automatically provide JPA-style joins or cascades.
 
-## 3. `ObjectDirectoryMapper` đứng ở đâu trong kiến trúc Spring LDAP?
+## 3. Where Does `ObjectDirectoryMapper` Sit in the Spring LDAP Architecture?
 
-Về mặt trách nhiệm, `ObjectDirectoryMapper` là thành phần **chuyển đổi giữa LDAP entry và Java object dựa trên metadata ODM**. Trong các bản Spring LDAP có hỗ trợ ODM, thư viện cung cấp implementation mặc định để đọc annotation trên class/entity và thực hiện mapping.
+In terms of responsibilities, `ObjectDirectoryMapper` is the component that **converts between LDAP entries and Java objects based on ODM metadata**. In Spring LDAP versions with ODM support, the library provides a default implementation that reads annotations on the class/entity and performs the mapping.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
                   Business Service
@@ -111,29 +111,29 @@ Sơ đồ khái niệm:
         LDAP server (schema + ACL + TLS)
 ```
 
-Sơ đồ diễn tả **luồng trách nhiệm**, không khẳng định mọi lời gọi repository hay mọi thao tác của `LdapTemplate` đều đi qua `ObjectDirectoryMapper`. Chẳng hạn:
+The diagram depicts **the flow of responsibilities**; it does not assert that every repository call or every `LdapTemplate` operation goes through `ObjectDirectoryMapper`. For example:
 
-- `ldapTemplate.findByDn(dn, DirectoryPerson.class)` và các thao tác ODM sẽ dùng mapping của entity.
-- `ldapTemplate.lookup(dn, AttributesMapper<T>)` dùng **mapper được truyền vào** để tạo DTO, không tự lấy `@Entry` của entity bất kỳ.
-- `ldapTemplate.search(query, ContextMapper<T>)` dùng `ContextMapper` do ứng dụng cung cấp.
-- `LdapRepository` cung cấp tầng repository dựa trên mapping và các thao tác LDAP tương ứng, nhưng vẫn phụ thuộc `ContextSource` và cấu hình truy vấn.
+- `ldapTemplate.findByDn(dn, DirectoryPerson.class)` and ODM operations use the entity's mapping.
+- `ldapTemplate.lookup(dn, AttributesMapper<T>)` uses the **supplied mapper** to build a DTO rather than consulting `@Entry` on an entity.
+- `ldapTemplate.search(query, ContextMapper<T>)` uses the `ContextMapper` provided by the application.
+- `LdapRepository` provides a repository layer built on the mapping and corresponding LDAP operations, while still depending on `ContextSource` and query configuration.
 
-### Nhiệm vụ và giới hạn của ObjectDirectoryMapper
+### Responsibilities and limits of ObjectDirectoryMapper
 
-| Thực hiện | Không tự thực hiện |
+| Does | Does NOT do on its own |
 |---|---|
-| Đọc annotation ODM trên entity được hỗ trợ | Tạo/sửa LDAP schema |
-| Liên kết tên LDAP attribute với Java property | Quyết định user HTTP nào được xem dữ liệu |
-| Chuyển DN vào property `@Id` | Cấp DN từ sequence SQL hoặc bảo đảm DN không đổi |
-| Ánh xạ giá trị thuộc tính hợp lệ sang field Java | Giải quyết mọi khác biệt schema giữa OpenLDAP/AD |
-| Hỗ trợ ánh xạ đối tượng thành dữ liệu LDAP để ghi | Tự bảo đảm transaction xuyên nhiều LDAP entry |
-| Tái sử dụng metadata mapping qua các thao tác ODM | Thương lượng TLS hoặc quyết định credential bind |
+| Reads ODM annotations on supported entities | Create/modify the LDAP schema |
+| Binds LDAP attribute names to Java properties | Decide which HTTP user is allowed to view data |
+| Maps the DN into the `@Id` property | Generate DNs from an SQL sequence or guarantee immutable DNs |
+| Maps valid attribute values to Java fields | Resolve all schema differences between OpenLDAP and AD |
+| Supports mapping objects into LDAP data for writes | Guarantee transactions across multiple LDAP entries |
+| Reuses mapping metadata across ODM operations | Negotiate TLS or decide bind credentials |
 
-Trong ứng dụng thông thường, lập trình viên **không cần gọi trực tiếp phương thức nội bộ của `ObjectDirectoryMapper`**. Điều quan trọng là khai báo entity đúng và chọn các API ODM của Spring LDAP; khi cần hành vi riêng, phải kiểm tra extension point và contract đúng theo phiên bản thư viện đang dùng.
+In typical applications, developers **do not need to call internal `ObjectDirectoryMapper` methods directly**. What matters is declaring entities accurately and choosing the right Spring LDAP ODM APIs; when custom behavior is required, check the extension points and contracts for the exact library version in use.
 
-## 4. Khai báo một entity ODM hoàn chỉnh
+## 4. Declaring a Complete ODM Entity
 
-Dưới đây là class Java minh họa cho entry `inetOrgPerson` ở `ou=people`:
+Below is a Java class illustrating an `inetOrgPerson` entry under `ou=people`:
 
 ```java
 import javax.naming.Name;
@@ -169,7 +169,7 @@ public class DirectoryPerson {
     private String email;
 
     public DirectoryPerson() {
-        // Constructor không tham số cho ODM.
+        // No-arg constructor for ODM.
     }
 
     public Name getDn() { return dn; }
@@ -198,35 +198,35 @@ public class DirectoryPerson {
 }
 ```
 
-Ý nghĩa annotation:
+Meaning of the annotations:
 
-| Annotation | Tác dụng |
+| Annotation | Effect |
 |---|---|
-| `@Entry(base = ...)` | Nêu base tương đối trong cấu hình ODM, phù hợp cây directory mục tiêu |
-| `@Entry(objectClasses = ...)` | Mô tả các `objectClass` tương ứng của entry |
-| `@Id` trên `Name dn` | Nhận dạng DN của entry trong mapping |
-| `@Attribute(name = "uid")` | Liên kết LDAP attribute `uid` với Java field `uid` |
-| `@Attribute(name = "cn")` | Liên kết LDAP `cn` với field `commonName` |
-| `@Attribute(name = "mail")` | Liên kết LDAP `mail` với field `email` |
+| `@Entry(base = ...)` | Specifies the relative base in ODM configuration, matching the target directory tree |
+| `@Entry(objectClasses = ...)` | Describes the entry's corresponding `objectClass` values |
+| `@Id` on `Name dn` | Identifies the entry's DN in the mapping |
+| `@Attribute(name = "uid")` | Maps LDAP attribute `uid` to Java field `uid` |
+| `@Attribute(name = "cn")` | Maps LDAP `cn` to field `commonName` |
+| `@Attribute(name = "mail")` | Maps LDAP `mail` to field `email` |
 
-**Hai loại ánh xạ khác nhau:** `@Id` chứa **DN**, còn `@Attribute` chứa **giá trị thuộc tính**. `uid` có thể là một phần RDN nhưng chỉ giá trị `u1001` không đủ thay cho `uid=u1001,ou=people` trong một context base cụ thể.
+**Two different kinds of mapping:** `@Id` holds the **DN**, whereas `@Attribute` holds an **attribute value**. `uid` can be part of an RDN, yet the value `u1001` alone is not enough to substitute for `uid=u1001,ou=people` under a given context base.
 
-### `javax.naming.Name` không phải `jakarta.persistence.Id`
+### `javax.naming.Name` is not `jakarta.persistence.Id`
 
-JNDI `javax.naming.Name` là kiểu của **Java SE**, vẫn được dùng khi ứng dụng chuyển sang Spring Framework 6 / Spring Boot 3. Hãy import `org.springframework.ldap.odm.annotations.Id` thay vì `jakarta.persistence.Id`. Đừng dùng một entity JPA rồi mong Spring LDAP tự hiểu các annotation JPA thành LDAP attributes.
+JNDI `javax.naming.Name` is a **Java SE** type and continues to be used when applications upgrade to Spring Framework 6 / Spring Boot 3. Import `org.springframework.ldap.odm.annotations.Id` instead of `jakarta.persistence.Id`. Never take a JPA entity and expect Spring LDAP to interpret JPA annotations as LDAP attributes.
 
-## 5. Từ LDAP entry sang Java object: chiều đọc
+## 5. From LDAP Entry to Java Object: The Read Path
 
-Xét entry đầu bài và entity `DirectoryPerson`. Khi một thao tác ODM yêu cầu tìm entry:
+Consider the entry from the start of the lesson and the `DirectoryPerson` entity. When an ODM operation searches for an entry:
 
-1. **`ContextSource`** cung cấp một context JNDI đã cấu hình endpoint, base và danh tính bind.
-2. **`LdapTemplate`** thực hiện search/lookup theo DN, search scope và filter cần thiết.
-3. Directory trả về DN và các LDAP attributes được cho phép.
-4. **ODM/ObjectDirectoryMapper** chọn metadata của `DirectoryPerson`, tạo instance và điền các property từ thuộc tính trả về.
-5. Field `@Id Name dn` được đặt theo DN mà tầng mapping quản lý; tên tương đối hay cách biểu diễn phải được đối chiếu với context base thực tế.
-6. Kết quả là object Java mà service có thể sử dụng theo contract của ứng dụng.
+1. **`ContextSource`** provides a JNDI context configured with the endpoint, base, and bind identity.
+2. **`LdapTemplate`** performs the search/lookup using the required DN, search scope, and filter.
+3. The directory returns the DN and permitted LDAP attributes.
+4. **ODM/ObjectDirectoryMapper** selects `DirectoryPerson`'s metadata, instantiates the object, and populates properties from the returned attributes.
+5. The `@Id Name dn` field is set to the DN managed by the mapping layer; whether it is relative or how it is represented must be checked against the actual context base.
+6. The result is a Java object the service can use according to the application's contract.
 
-Minh họa ánh xạ:
+Mapping illustration:
 
 ```text
 LDAP result                                 Java DirectoryPerson
@@ -239,9 +239,9 @@ givenName: An                        -----> givenName: "An"
 mail: an.nguyen@example.org          -----> email: "an.nguyen@example.org"
 ```
 
-Ví dụ giả định `LdapContextSource` dùng base `dc=example,dc=org`. Vì thế `Name` dùng trong API thường là DN **tương đối với context base**: `uid=u1001,ou=people`. Đừng tự ghép thêm `dc=example,dc=org` nếu API đang mong DN tương đối; cũng không nên cho rằng một `@Id` luôn là DN tuyệt đối trên mọi cấu hình.
+This example assumes `LdapContextSource` uses base `dc=example,dc=org`. Thus the `Name` used in the API is typically a DN **relative to the context base**: `uid=u1001,ou=people`. Do not manually append `dc=example,dc=org` when the API expects a relative DN; nor should you assume `@Id` is always an absolute DN across every configuration.
 
-### Lookup bằng `LdapTemplate.findByDn`
+### Lookup with `LdapTemplate.findByDn`
 
 ```java
 import javax.naming.Name;
@@ -266,15 +266,15 @@ public final class DirectoryPersonReader {
 }
 ```
 
-`LdapNameBuilder` tạo DN từ các thành phần, escape RDN đúng cú pháp. Với input chứa dấu phẩy, tự nối chuỗi kiểu `"uid=" + uid + ",ou=people"` có thể làm hỏng DN. **Escape DN không giống escape LDAP filter**, và cũng không thay thế kiểm tra quyền người gọi.
+`LdapNameBuilder` constructs DNs from components and escapes RDNs with valid syntax. For inputs containing commas, manual string concatenation like `"uid=" + uid + ",ou=people"` can corrupt the DN. **DN escaping is not the same as LDAP filter escaping**, nor does it replace caller authorization checks.
 
-Nếu entry không tồn tại, LDAP API có thể ném exception hoặc trả giá trị không tìm thấy tùy thao tác; service phải phân biệt **not found**, lỗi ACL, authentication và timeout. Không gộp mọi exception thành `null`.
+If the entry does not exist, the LDAP API may throw an exception or return a not-found result depending on the operation; the service must distinguish **not found**, ACL errors, authentication errors, and timeouts. Never collapse all exceptions into `null`.
 
-## 6. Truy vấn theo thuộc tính: ODM vẫn cần base và LDAP filter
+## 6. Querying by Attribute: ODM Still Needs a Base and LDAP Filter
 
-Không phải lúc nào ứng dụng cũng biết DN hiện tại. Một người có thể chuyển OU hoặc được đổi RDN. Khi chỉ biết `uid`, cần **search theo thuộc tính trong phạm vi được phép**.
+The application does not always know the current DN. A person might move to another OU or have their RDN renamed. When only `uid` is known, you must **search by attribute within the allowed scope**.
 
-Ví dụ đọc các `DirectoryPerson` theo `uid` bằng Spring LDAP ODM:
+Example reading `DirectoryPerson` instances by `uid` using Spring LDAP ODM:
 
 ```java
 import java.util.List;
@@ -305,16 +305,16 @@ public final class DirectoryPeopleSearch {
 }
 ```
 
-Ở đây có **hai cơ chế cùng hoạt động**:
+Here **two mechanisms work together**:
 
-- `query().base("ou=people").where("uid").is(uid)` mô tả **phạm vi và LDAP filter**; API builder hỗ trợ escape giá trị trong filter.
-- `find(q, DirectoryPerson.class)` yêu cầu **ODM** ánh xạ những entry tìm được thành `DirectoryPerson`.
+- `query().base("ou=people").where("uid").is(uid)` describes the **scope and LDAP filter**; the builder API handles escaping values inside the filter.
+- `find(q, DirectoryPerson.class)` instructs **ODM** to map matching entries into `DirectoryPerson`.
 
-`ObjectDirectoryMapper` **không tự quyết định search base hoặc filter nghiệp vụ**. Tầng query vẫn cần bảo đảm danh tính, quyền, search scope và giới hạn số lượng. Truy vấn cùng `uid` ở hai OU khác nhau có thể trả nhiều entry, do đó không mặc định `uid` duy nhất trên mọi naming context.
+`ObjectDirectoryMapper` **does not decide the search base or business filter on its own**. The query layer must still enforce identity, permissions, search scope, and result limits. Querying the same `uid` across two different OUs can return multiple entries, so never assume `uid` is globally unique across all naming contexts.
 
-## 7. `LdapRepository` sử dụng metadata ODM ra sao?
+## 7. How Does `LdapRepository` Use ODM Metadata?
 
-`LdapRepository` cung cấp tầng abstraction thân thiện hơn cho các truy vấn lặp lại. Nó sử dụng metadata của entity, các cơ chế truy vấn và thao tác LDAP tương ứng; ý nghĩa ánh xạ vẫn gắn với `@Entry`, `@Id` và `@Attribute`.
+`LdapRepository` provides a friendlier abstraction layer for repetitive queries. It uses entity metadata, query mechanisms, and corresponding LDAP operations; mapping semantics remain tied to `@Entry`, `@Id`, and `@Attribute`.
 
 ```java
 import java.util.List;
@@ -329,7 +329,7 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Cách gọi:
+Usage:
 
 ```java
 import java.util.List;
@@ -340,35 +340,35 @@ Name id = LdapNameBuilder.newInstance("ou=people")
         .add("uid", "u1001")
         .build();
 
-// Tìm theo DN:
+// Find by DN:
 var byDn = repository.findById(id);
 
-// Tìm theo LDAP attribute được @Attribute mapping:
+// Find by LDAP attribute mapped via @Attribute:
 List<DirectoryPerson> byUid = repository.findByUid("u1001");
 ```
 
-| API | Dữ liệu đầu vào | Mục đích |
+| API | Input data | Purpose |
 |---|---|---|
-| `findById(Name)` | DN của entry | Định vị đúng entry hiện tại |
-| `findByUid(String)` | Giá trị thuộc tính `uid` | Search theo điều kiện thuộc tính |
-| `findBySurname(String)` | Giá trị property `surname` | Mapping tới LDAP attribute `sn` |
-| `LdapTemplate.find(query, type)` | Base, filter, scope | Search động và map bằng ODM |
+| `findById(Name)` | Entry DN | Locate the exact current entry |
+| `findByUid(String)` | Value of `uid` attribute | Search by attribute condition |
+| `findBySurname(String)` | Value of `surname` property | Maps to LDAP attribute `sn` |
+| `LdapTemplate.find(query, type)` | Base, filter, scope | Dynamic search and ODM mapping |
 
-Tập keyword của **query derivation** phụ thuộc phiên bản Spring Data LDAP, không nên tự suy rằng mọi keyword/biểu thức của Spring Data JPA đều hoạt động giống hệt. Với filter phức tạp, nhóm AND/OR/NOT hoặc kiểm soát search scope đặc thù, `LdapTemplate` và filter builder thường làm ý đồ rõ hơn.
+The supported **query derivation** keywords depend on the Spring Data LDAP version; do not assume every Spring Data JPA keyword or expression works identically. For complex filters, AND/OR/NOT groupings, or fine-grained search scope control, `LdapTemplate` and the filter builder usually express intent more clearly.
 
-**Repository không “đứng ngoài” cấu hình kết nối:** repository vẫn truy cập LDAP thông qua infrastructure do ứng dụng cấu hình. Nếu ứng dụng có nhiều `LdapTemplate` hoặc `ContextSource` (ví dụ đọc/ghi tách biệt), cần xác minh repository factory thực sự sử dụng bean nào; chú thích entity không quyết định tài khoản bind.
+**Repositories do not sit "outside" connection configuration:** repositories still access LDAP through the infrastructure configured by the application. If an application has multiple `LdapTemplate` or `ContextSource` beans (such as separate read/write sources), verify which bean the repository factory actually uses; entity annotations do not decide the bind account.
 
-## 8. So sánh `ObjectDirectoryMapper` với `AttributesMapper` và `ContextMapper`
+## 8. Comparing `ObjectDirectoryMapper` with `AttributesMapper` and `ContextMapper`
 
-Cùng là “mapper”, nhưng chúng phục vụ **các mức abstraction khác nhau**.
+Although all are "mappers", they serve **different abstraction levels**.
 
-| Công cụ | Input | Output/mục tiêu | Phù hợp khi |
+| Tool | Input | Output / goal | Best suited when |
 |---|---|---|---|
-| **ODM/ObjectDirectoryMapper** | LDAP entry, DN và metadata của class `@Entry` | Entity Java được ánh xạ tự động, và hỗ trợ chiều ghi | Có entity dùng nhiều lần qua repository/ODM |
-| **`AttributesMapper<T>`** | `javax.naming.directory.Attributes` | DTO hoặc giá trị tùy ứng dụng | Chỉ cần vài thuộc tính, không cần toàn entity |
-| **`ContextMapper<T>`** | Context entry, thường là `DirContextOperations` | DTO linh hoạt, có thể đọc DN và metadata context | Cần DN hoặc thông tin entry ngoài attributes thông thường |
+| **ODM/ObjectDirectoryMapper** | LDAP entry, DN, and metadata of an `@Entry` class | Automatically mapped Java entity, plus write-path support | An entity is reused across repositories/ODM operations |
+| **`AttributesMapper<T>`** | `javax.naming.directory.Attributes` | Application-specific DTO or value | Only a few attributes are needed, not a full entity |
+| **`ContextMapper<T>`** | Entry context, typically `DirContextOperations` | Flexible DTO able to read DN and context metadata | You need the DN or entry metadata beyond plain attributes |
 
-Ví dụ `AttributesMapper`:
+`AttributesMapper` example:
 
 ```java
 import java.util.List;
@@ -393,9 +393,9 @@ List<PersonSummary> results =
         ldapTemplate.search(q, mapper);
 ```
 
-Đây là **đoạn minh họa đặt bên trong một method có sẵn biến `ldapTemplate`**, không phải một Java source file hoàn chỉnh. Với LDAP attribute tùy chọn cần kiểm tra `attrs.get(...) == null`, và giá trị nhị phân/đa trị phải được xử lý theo schema.
+This is an **illustrative snippet placed inside a method that already has an `ldapTemplate` variable**, not a complete Java source file. For optional LDAP attributes, check `attrs.get(...) == null`, and handle binary/multi-valued values according to the schema.
 
-Ví dụ `ContextMapper` để lấy tên:
+`ContextMapper` example to retrieve the name:
 
 ```java
 import org.springframework.ldap.core.ContextMapper;
@@ -408,18 +408,18 @@ ContextMapper<String> nameMapper = context -> {
 };
 ```
 
-**Lựa chọn thực tế:**
+**Practical choice:**
 
-- Nếu muốn một domain object được truy vấn và cập nhật bằng các API ODM, dùng `@Entry` + `ObjectDirectoryMapper` qua `LdapTemplate`/repository.
-- Nếu endpoint chỉ trả 2–3 field từ một LDAP search, một `AttributesMapper` rõ ràng có thể gọn và giảm dữ liệu giữ trong bộ nhớ.
-- Nếu cần tên DN/current context để đối chiếu hoặc xuất dữ liệu, xem xét `ContextMapper`.
-- Đừng ánh xạ cả entity có nhiều thuộc tính nhạy cảm khi API chỉ cần `uid` và `cn`; giới hạn **requested attributes** và DTO ở tầng truy vấn.
+- If you want a domain object queried and updated with ODM APIs, use `@Entry` + `ObjectDirectoryMapper` via `LdapTemplate`/repository.
+- If an endpoint only returns 2–3 fields from an LDAP search, an explicit `AttributesMapper` is concise and reduces memory overhead.
+- If you need the DN/current context for reconciliation or export, consider `ContextMapper`.
+- Do not map an entire entity full of sensitive attributes when the API only needs `uid` and `cn`; restrict **requested attributes** and DTO fields at the query layer.
 
-## 9. Chiều ngược: từ entity Java thành dữ liệu LDAP để ghi
+## 9. The Reverse Path: From Java Entity to LDAP Data for Writes
 
-ODM không chỉ dành cho đọc. Với các API hỗ trợ ghi entity, Spring LDAP sử dụng metadata để chuyển dữ liệu trên Java object thành LDAP attributes/entry operations tương ứng.
+ODM is not just for reading. For APIs that support writing entities, Spring LDAP uses metadata to convert data on the Java object into corresponding LDAP attributes and entry operations.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
 Java DirectoryPerson
@@ -432,14 +432,14 @@ Java DirectoryPerson
    ODM mapping / conversion
           │
           ▼
- LDAP add / modify (tùy API)
+ LDAP add / modify (depending on API)
           │
           ▼
-  LDAP server kiểm tra
-  schema + ACL + DN + quyền ghi
+  LDAP server checks
+  schema + ACL + DN + write permission
 ```
 
-Ví dụ chuẩn bị một entry mới:
+Example preparing a new entry:
 
 ```java
 DirectoryPerson person = new DirectoryPerson();
@@ -453,18 +453,18 @@ person.setGivenName("Chi");
 person.setEmail("chi.le@example.org");
 ```
 
-Đây mới là **dữ liệu đầu vào**, chưa phải thao tác tạo entry. Trong môi trường được phép ghi, các phương thức ODM như `ldapTemplate.create(person)` / `ldapTemplate.update(person)` (khi được phiên bản Spring LDAP hỗ trợ) hoặc thao tác của repository có thể sử dụng mapping để gửi request. Nhưng **phải kiểm tra contract cụ thể của từng method** để biết cách xác định create/update và thuộc tính nào được thay thế.
+This is only the **input data**, not yet the entry-creation operation. In a write-enabled environment, ODM methods such as `ldapTemplate.create(person)` / `ldapTemplate.update(person)` (when supported by your Spring LDAP version) or repository operations can use the mapping to send requests. However, **check each method's specific contract** to see how create vs. update is determined and which attributes are replaced.
 
-### Các điều kiện mà ObjectDirectoryMapper không thể bỏ qua
+### Conditions ObjectDirectoryMapper cannot bypass
 
-1. **Parent DN phải tồn tại:** `ou=people,dc=example,dc=org` phải có sẵn.
-2. **Entry DN không được va chạm:** add không âm thầm ghi đè entry đã có.
-3. **Object classes hợp lệ:** server kiểm tra schema và thuộc tính MUST/MAY.
-4. **Bind account đủ quyền:** reader không được tạo hoặc sửa entry chỉ vì entity đã được mapping.
-5. **Giá trị phải đúng kiểu:** binary, đa trị, syntax đặc thù AD, thứ tự và cấu trúc liên kết.
-6. **DN được chọn theo nghiệp vụ:** ODM không tự tạo UID từ database sequence.
+1. **Parent DN must exist:** `ou=people,dc=example,dc=org` must already be present.
+2. **Entry DN must not collide:** add does not silently overwrite an existing entry.
+3. **Valid object classes:** the server checks the schema and MUST/MAY attributes.
+4. **Bind account must have sufficient rights:** a reader cannot create or modify entries simply because an entity is mapped.
+5. **Values must match expected types:** binary, multi-valued, AD-specific syntax, ordering, and link structures.
+6. **DN is chosen by business logic:** ODM does not auto-generate UIDs from a database sequence.
 
-Với các thay đổi nhỏ, ví dụ chỉ sửa `mail`, có thể chọn **`LdapTemplate.modifyAttributes`** với `ModificationItem` thay vì cập nhật nguyên entity, để tránh việc vô tình thay những thuộc tính không nằm trong phạm vi nghiệp vụ.
+For small updates, such as changing only `mail`, you may choose **`LdapTemplate.modifyAttributes`** with `ModificationItem` instead of updating the entire entity, avoiding accidental changes to attributes outside the business scope.
 
 ```java
 import javax.naming.Name;
@@ -480,40 +480,40 @@ ModificationItem replaceMail = new ModificationItem(
         DirContext.REPLACE_ATTRIBUTE,
         new BasicAttribute("mail", "an.new@example.org"));
 
-// Chỉ chạy trong workflow ghi đã được xác thực và phân quyền.
+// Run only inside an authenticated and authorized write workflow.
 // writeLdapTemplate.modifyAttributes(
 //         dn, new ModificationItem[] { replaceMail });
 ```
 
-**Không có “dirty checking JPA” tự động áp dụng cho mọi object LDAP.** Trước khi gọi update, cần hiểu API đang thực hiện **LDAP modify operation** nào, danh sách thuộc tính bị thay đổi và cách xử lý null/collection. Không dựa vào việc sửa field Java rồi đợi một transaction ORM tự flush thay đổi.
+**There is no automatic "JPA dirty checking" applied to every LDAP object.** Before calling update, understand which **LDAP modify operation** the API executes, which attributes are modified, and how nulls/collections are handled. Do not rely on mutating Java fields and waiting for an ORM transaction to flush changes automatically.
 
-## 10. `@DnAttribute` và việc dựng DN từ property
+## 10. `@DnAttribute` and Building DNs from Properties
 
-Khi entry sử dụng RDN `uid=u1001`, giá trị thuộc tính `uid` có quan hệ với tên entry. ODM có annotation `@DnAttribute` để mô tả quan hệ này trong các mapping phù hợp.
+When an entry uses the RDN `uid=u1001`, the value of the `uid` attribute relates to the entry's name. ODM provides the `@DnAttribute` annotation to describe this relationship in applicable mappings.
 
 ```java
 import org.springframework.ldap.odm.annotations.Attribute;
 import org.springframework.ldap.odm.annotations.DnAttribute;
 
-// Bên trong class có @Entry và @Id Name dn:
+// Inside a class annotated with @Entry and @Id Name dn:
 @Attribute(name = "uid")
 @DnAttribute(value = "uid")
 private String uid;
 ```
 
-Cần phân biệt:
+Distinguish between:
 
-- `@Id Name dn` lưu **tên của toàn entry** theo quy ước context.
-- `@DnAttribute` mô tả property có giá trị liên quan tới một **RDN component**.
-- `@Attribute` mô tả ánh xạ sang LDAP attribute có tên tương ứng.
+- `@Id Name dn` stores the **name of the entire entry** according to context conventions.
+- `@DnAttribute` describes a property whose value corresponds to an **RDN component**.
+- `@Attribute` describes mapping to the LDAP attribute of the given name.
 
-`@DnAttribute` có thể hữu ích khi ODM cần dựng DN cho entry mới từ các property được đánh dấu. Tuy vậy nó **không** thay thế `@Id`, không tự đảm bảo UID duy nhất và không phải lý do để ánh xạ mọi field thành DN component.
+`@DnAttribute` can be useful when ODM needs to construct a DN for a new entry from annotated properties. However, it **does not** replace `@Id`, does not guarantee UID uniqueness on its own, and is not a reason to turn every field into a DN component.
 
-Khi DN có nhiều RDN cùng attribute type hoặc khi schema/server sử dụng `CN=...` thay vì `UID=...` (thường gặp ở AD), cần xác định đúng vị trí của thành phần DN và kiểm thử mapping theo tài liệu phiên bản Spring LDAP cụ thể.
+When a DN contains multiple RDNs of the same attribute type, or when the schema/server uses `CN=...` instead of `UID=...` (common in AD), specify the exact position of the DN component and test the mapping against the documentation for your specific Spring LDAP version.
 
-## 11. Thuộc tính đa trị, kiểu nhị phân và giá trị không có
+## 11. Multi-Valued Attributes, Binary Types, and Missing Values
 
-LDAP entry có thể có một hay nhiều giá trị cho cùng attribute. Ví dụ nhóm:
+An LDAP entry can have one or many values for the same attribute. Group example:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -524,7 +524,7 @@ member: uid=u1001,ou=people,dc=example,dc=org
 member: uid=u1002,ou=people,dc=example,dc=org
 ```
 
-Với các mapping ODM, **collection** cần biểu diễn đúng thuộc tính đa trị; không lấy giá trị đầu tiên rồi làm mất các giá trị còn lại. Mô hình minh họa:
+With ODM mappings, a **collection** must properly represent multi-valued attributes; never take only the first value and drop the rest. Illustrative model:
 
 ```java
 import java.util.Set;
@@ -560,19 +560,19 @@ public class DirectoryGroup {
 }
 ```
 
-Ví dụ trên giả định mapping tập giá trị `member` sang collection được **phiên bản ODM hỗ trợ** và directory cho phép đọc membership. Tùy loại dữ liệu và yêu cầu cập nhật, cần xác minh kiểu phần tử phù hợp, cách xử lý null/empty, và liệu server kiểm tra DN membership thế nào.
+The example above assumes mapping multi-valued `member` to a collection is **supported by your ODM version** and the directory permits reading membership. Depending on data types and update requirements, verify the appropriate element type, null/empty handling, and how the server validates membership DNs.
 
-### Ba tình huống dễ sai
+### Three common pitfalls
 
-**1. Thuộc tính vắng mặt:** `mail` là optional ở nhiều schema. Nếu entry không có `mail` hoặc ACL che thuộc tính, field Java có thể không có giá trị. Không mặc định một string rỗng và một thuộc tính không tồn tại có ý nghĩa giống nhau khi ghi lại.
+**1. Missing attributes:** `mail` is optional in many schemas. If an entry lacks `mail` or an ACL hides it, the Java field may have no value. Do not assume an empty string and an absent attribute mean the same thing when writing back.
 
-**2. Thuộc tính đa trị:** nhóm có nhiều `member`. Tầng mapping và cập nhật phải giữ semantics của **set giá trị**, tránh tình huống ghi một giá trị mới nhưng xóa nhầm phần tử khác.
+**2. Multi-valued attributes:** groups have multiple `member` values. The mapping and update layer must preserve **set-of-values** semantics, avoiding situations where adding one new value accidentally erases existing entries.
 
-**3. Nhị phân:** `objectGUID` của Active Directory và một số thuộc tính ảnh/chứng chỉ thường trả dạng byte array hoặc dữ liệu đặc thù. **Đừng ép tất cả attribute sang `String`**; việc hiển thị binary thành chuỗi và ghi lại có thể làm hỏng dữ liệu. Nếu cần converter riêng, kiểm tra cơ chế hỗ trợ/extension point của phiên bản thư viện.
+**3. Binary values:** Active Directory's `objectGUID` and certain photo/certificate attributes are typically returned as byte arrays or specialized formats. **Do not force every attribute into a `String`**; stringifying binary data and writing it back can corrupt it. If custom converters are needed, inspect the library version's supported extension points.
 
-## 12. ODM không tự ánh xạ quan hệ như JPA
+## 12. ODM Does Not Automatically Map Relationships Like JPA
 
-Với nhóm `cn=developers`, các giá trị `member` chứa **DN tham chiếu**. ODM có thể giúp ánh xạ chúng vào field Java, nhưng **không tự tải mọi `DirectoryPerson` tương ứng như một quan hệ `@OneToMany` JPA**.
+For the group `cn=developers`, `member` values contain **reference DNs**. ODM can map them into a Java field, but it **does not automatically load every corresponding `DirectoryPerson` like a JPA `@OneToMany` relationship**.
 
 ```text
 DirectoryGroup.memberDns
@@ -580,98 +580,98 @@ DirectoryGroup.memberDns
     └── "uid=u1002,ou=people,dc=example,dc=org"
          │
          ▼
-  Nếu cần Person object:
-  ứng dụng chủ động lookup/search
-  theo phạm vi + ACL được phép
+  If Person objects are needed:
+  application explicitly looks up/searches
+  within permitted scope + ACL
 ```
 
-Các vấn đề ứng dụng phải tự xử lý:
+Issues the application must handle itself:
 
-- **DN được đổi khi move/rename:** thuộc tính tham chiếu có thể cần kiểm tra cập nhật theo cơ chế server.
-- **Nhóm lồng nhau:** cần thuật toán và giới hạn độ sâu nếu nghiệp vụ yêu cầu mở rộng group membership.
-- **ACL:** đọc được group không đồng nghĩa đọc được mọi thuộc tính của member.
-- **Hiệu năng:** lặp lookup từng member có thể tạo N+1 LDAP operations; cần đo và tối ưu theo server.
-- **Tránh chu kỳ:** quan hệ nhóm lồng nhau có thể tạo đồ thị, không phải cây object Java tự động an toàn.
-- **Ràng buộc schema:** một số group objectClass yêu cầu tối thiểu một member; quy tắc xóa/cập nhật không giống một bảng join SQL.
+- **DNs change on move/rename:** referencing attributes may need update checks depending on server mechanisms.
+- **Nested groups:** algorithms and depth limits are required if business logic expands nested group memberships.
+- **ACLs:** being able to read a group does not mean being able to read all attributes of every member.
+- **Performance:** looping lookups per member can cause N+1 LDAP operations; measure and optimize for your server.
+- **Avoiding cycles:** nested group relationships can form a graph, not a guaranteed acyclic Java object tree.
+- **Schema constraints:** some group objectClasses require at least one member; deletion/update rules are not like an SQL join table.
 
-## 13. DN, rename/move và vòng đời của entity
+## 13. DN, Rename/Move, and Entity Lifecycle
 
-Một trong những khác biệt lớn nhất giữa ODM và ORM là `@Id Name` giữ **DN có thể thay đổi** khi entry được đổi RDN hoặc di chuyển.
+One of the biggest differences between ODM and ORM is that `@Id Name` holds a **DN that can change** when an entry's RDN is renamed or moved.
 
 ```text
-Trước: uid=u1001,ou=people,dc=example,dc=org
-Sau:   uid=u1001,ou=contractors,dc=example,dc=org
+Before: uid=u1001,ou=people,dc=example,dc=org
+After:  uid=u1001,ou=contractors,dc=example,dc=org
 ```
 
-Khi người dùng chuyển OU, entry có thể vẫn đại diện cho cùng một người, nhưng:
+When a user moves to another OU, the entry may still represent the same person, yet:
 
-- `DirectoryPerson.getDn()` đã tải trước đó có thể giữ DN cũ.
-- `repository.findById(oldDn)` không còn tìm được entry hiện tại.
-- Caches và dữ liệu đích keyed bằng DN có thể tạo duplicate hoặc orphan.
-- Nếu ứng dụng đang tìm riêng dưới `ou=people`, entry sau move đã **ra khỏi phạm vi**, dù tồn tại ở nhánh khác.
+- A previously loaded `DirectoryPerson.getDn()` still holds the old DN.
+- `repository.findById(oldDn)` no longer finds the current entry.
+- Caches and target records keyed by DN can create duplicates or orphans.
+- If the application searches strictly under `ou=people`, the moved entry is now **out of scope**, even though it exists in another branch.
 
-**Không đổi trường `dn` trên Java object rồi mặc định `save()` sẽ thực hiện LDAP modifyDN/rename.** Đổi vị trí entry cần workflow riêng, kiểm tra quyền, DN đích và API rename thích hợp (ví dụ `LdapTemplate.rename`), sau đó đọc lại để xác minh.
+**Do not mutate the `dn` field on a Java object and assume `save()` performs an LDAP modifyDN/rename.** Relocating an entry requires a dedicated workflow, checking permissions, target DN, and the appropriate rename API (such as `LdapTemplate.rename`), followed by reading back to verify.
 
-Trong bài toán đồng bộ danh tính, cân nhắc khóa liên kết **ổn định hơn DN** khi server cung cấp, ví dụ `entryUUID` ở một số LDAP directory hoặc `objectGUID` ở AD. Ngữ nghĩa vòng đời/migration của các ID này phụ thuộc sản phẩm; không tự coi một ID server là toàn cục bất biến trong mọi thao tác.
+In identity synchronization problems, consider a correlation key **more stable than DN** when provided by the server, such as `entryUUID` in some LDAP directories or `objectGUID` in AD. Lifecycle/migration semantics of these IDs depend on the product; never assume a server ID is globally immutable across every operation.
 
-## 14. Mapping, search scope và LDAP filter là các lớp khác nhau
+## 14. Mapping, Search Scope, and LDAP Filters Are Separate Layers
 
-Giả sử có entity mapping `@Entry(base = "ou=people")` nhưng hệ thống đang tìm dưới sai suffix. ODM vẫn có thể đúng **hoàn toàn** trong khi truy vấn không tìm thấy entry. Khi chẩn đoán cần tách:
+Suppose an entity maps `@Entry(base = "ou=people")`, yet the system searches under the wrong suffix. ODM can be **100% correct** while the query still finds zero entries. When diagnosing, separate:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Endpoint | Đang kết nối tới LDAP server/domain controller nào? |
-| Naming context | Server phục vụ suffix/partition chứa entry không? |
-| Context base | `LdapContextSource.setBase(...)` có đúng không? |
-| Search base/scope | Truy vấn có bắt đầu ở OU đúng, tìm sâu tới mức cần không? |
-| Filter | Điều kiện `uid`/`objectClass`/AND/OR có thực sự khớp? |
-| ACL | Principal bind có quyền thấy entry/attribute không? |
-| Schema | Attribute có tên, kiểu, object class phù hợp không? |
-| ODM mapping | Field `@Attribute`/`@Id` có khớp kết quả search không? |
+| Endpoint | Which LDAP server/domain controller are we connecting to? |
+| Naming context | Does the server host the suffix/partition containing the entry? |
+| Context base | Is `LdapContextSource.setBase(...)` set correctly? |
+| Search base/scope | Does the query start at the right OU and search deep enough? |
+| Filter | Do the `uid`/`objectClass`/AND/OR conditions actually match? |
+| ACL | Does the bind principal have permission to see the entry/attributes? |
+| Schema | Do attributes match the expected names, types, and object classes? |
+| ODM mapping | Do `@Attribute`/`@Id` fields match the search results? |
 
-**LDAP filter phải được escape theo giá trị:** dùng `LdapQueryBuilder` hoặc `EqualsFilter` cho user input; đừng xây chuỗi kiểu `"(uid=" + input + ")"`. **DN phải được escape theo RDN:** dùng `LdapNameBuilder` thay vì nối chuỗi.
+**LDAP filters must be value-escaped:** use `LdapQueryBuilder` or `EqualsFilter` for user input; never build strings like `"(uid=" + input + ")"`. **DNs must be RDN-escaped:** use `LdapNameBuilder` instead of string concatenation.
 
-Giới hạn query cũng quan trọng. Ngay cả khi entity chỉ có bốn field, một search với base quá rộng và filter `(objectClass=*)` vẫn có thể đọc nhiều entry. ODM không tự giới hạn mức sử dụng tài nguyên.
+Query limits also matter. Even if an entity only has four fields, a search with an overly broad base and filter `(objectClass=*)` can still read vast numbers of entries. ODM does not cap resource usage automatically.
 
-## 15. Bảo mật khi dùng ODM và repository
+## 15. Security When Using ODM and Repositories
 
-ODM không tạo bảo mật nếu tầng kết nối và phân quyền chưa được thiết kế đúng. Với ứng dụng Spring Data LDAP:
+ODM does not provide security if the connection and authorization layers are poorly designed. For Spring Data LDAP applications:
 
-1. **LDAPS hoặc StartTLS:** xác minh chuỗi chứng chỉ và hostname; không fallback SIMPLE bind qua cleartext.
-2. **Tài khoản bind tối thiểu:** search service sử dụng tài khoản chỉ đọc các entry/attribute được phép; nghiệp vụ write dùng danh tính khác với quyền hẹp khi cần.
-3. **Service authorization:** controller không được trực tiếp expose `repository.save` hoặc `delete` theo request tự do; kiểm tra ai được xem/sửa entry nào.
-4. **Mapping thuộc tính cần thiết:** không yêu cầu hoặc trả về password hash, token, SID, ACL và dữ liệu cá nhân không cần dùng.
-5. **Chống LDAP injection:** dùng filter builder và DN builder; không cho client tự gửi raw filter, raw base DN hoặc tên thuộc tính nhạy cảm.
-6. **Kiểm soát logging:** log loại operation, thời gian, mã lỗi và correlation ID; hạn chế log toàn bộ DN và giá trị email.
-7. **Audit thao tác ghi:** ghi nhận chủ thể, trường được sửa, kết quả LDAP và lý do nghiệp vụ, có che thông tin riêng tư.
-8. **Khác biệt server:** AD, OpenLDAP và các directory khác có object class, attribute, permission và quy tắc password riêng; annotation không xóa khác biệt đó.
+1. **LDAPS or StartTLS:** verify certificate chains and hostnames; never fall back to SIMPLE bind over cleartext.
+2. **Least-privilege bind accounts:** search services should use an account restricted to reading permitted entries/attributes; write workflows should use a separate identity with narrowly scoped rights when needed.
+3. **Service authorization:** controllers must never directly expose `repository.save` or `delete` to arbitrary requests; verify who is allowed to view/edit which entry.
+4. **Map only needed attributes:** do not request or return password hashes, tokens, SIDs, ACLs, or unnecessary personal data.
+5. **Prevent LDAP injection:** use filter builders and DN builders; never accept raw filters, raw base DNs, or sensitive attribute names from clients.
+6. **Logging controls:** log operation type, duration, error codes, and correlation IDs; avoid logging full DNs and email values.
+7. **Audit write operations:** record the actor, modified fields, LDAP outcome, and business reason, masking private details.
+8. **Server differences:** AD, OpenLDAP, and other directories have distinct object classes, attributes, permissions, and password rules; annotations do not erase those differences.
 
-Nếu `LdapTemplate.find(...)` thành công nhưng field `email` rỗng, không được tự kết luận mapper lỗi: có thể thuộc tính thực sự thiếu hoặc bị ACL che. Cần xác minh bằng tài khoản thử nghiệm được phép và schema của directory.
+If `LdapTemplate.find(...)` succeeds yet the `email` field is null, do not immediately conclude the mapper is broken: the attribute may genuinely be absent or hidden by an ACL. Verify with an authorized test account and the directory's schema.
 
-## 16. Các lỗi thường gặp và cách xử lý
+## 16. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân cần xem xét | Cách xử lý |
+| Symptom | Causes to check | How to handle |
 |---|---|---|
-| `@Id` được khai báo bằng `String` | ODM mong DN kiểu `javax.naming.Name` | Đổi sang `Name`, import đúng Spring LDAP `Id` |
-| Field `commonName` không có dữ liệu | Quên `@Attribute(name="cn")` hoặc ACL che `cn` | Đối chiếu tên LDAP thực, schema và ACL |
-| Entity map được nhưng `findById` trả rỗng | DN tương đối sai hoặc entry đã đổi OU | So DN hiện tại với context base và `@Entry` |
-| Lỗi khi lưu entry mới | Parent không tồn tại, DN trùng, thiếu `sn`/`cn` | Kiểm tra schema, OU và quyền add |
-| `update` làm thay đổi nhiều field hơn dự kiến | Hiểu sai semantics cập nhật của API | Dùng modifyAttributes có allowlist cho patch hẹp |
-| `mail` null | Thuộc tính optional/ACL | Thiết kế field tùy chọn; không ghi lại null tùy tiện |
-| Nhóm mất member | Ánh xạ/ghi đa trị sai | Kiểm tra collection và thao tác add/remove value |
-| Binary attribute bị hỏng | Ép `byte[]` thành `String` | Sử dụng kiểu/converter phù hợp |
-| Rename sinh entry trùng | Đổi `@Id` rồi save thay vì rename | Dùng workflow modifyDN/rename |
-| Repository dùng bind account khác dự tính | Nhiều ContextSource/LdapTemplate không cấu hình rõ | Kiểm tra wiring và test ACL |
-| Tài khoản có ở server nhưng search không thấy | Base/scope/filter sai hoặc quyền không đủ | Kiểm tra RootDSE, DN, scope và search log |
-| LDAPS/StartTLS lỗi | Truststore, hostname, handshake hoặc policy | Xử lý ở tầng transport, không đổ lỗi cho ODM |
+| `@Id` declared as `String` | ODM expects DN of type `javax.naming.Name` | Change to `Name`, import the right Spring LDAP `Id` |
+| `commonName` field has no data | Forgot `@Attribute(name="cn")` or ACL hides `cn` | Check actual LDAP name, schema, and ACLs |
+| Entity maps, yet `findById` returns empty | Wrong relative DN or entry moved OU | Compare current DN against context base and `@Entry` |
+| Error saving a new entry | Parent missing, duplicate DN, missing `sn`/`cn` | Check schema, OU, and add permissions |
+| `update` modifies more fields than expected | Misunderstood API update semantics | Use `modifyAttributes` with an allowlist for narrow patches |
+| `mail` is null | Optional attribute / ACL | Design field as optional; avoid blindly writing back null |
+| Group loses members | Incorrect multi-valued mapping/write | Check collection type and add/remove value operations |
+| Binary attribute corrupted | Coerced `byte[]` to `String` | Use appropriate field type/converter |
+| Rename creates duplicate entry | Edited `@Id` and called save instead of rename | Use modifyDN/rename workflow |
+| Repository uses unexpected bind account | Multiple ContextSource/LdapTemplate beans ambiguously wired | Check wiring and test ACLs |
+| Account exists on server but search misses it | Wrong base/scope/filter or insufficient permissions | Check RootDSE, DN, scope, and search logs |
+| LDAPS/StartTLS error | Truststore, hostname, handshake, or policy | Fix at transport layer; do not blame ODM |
 
-Khi debug, ưu tiên kiểm tra **entry LDAP gốc và cấu hình truy vấn**, rồi mới kết luận vấn đề nằm ở mapper. Một lỗi schema hoặc ACL cần thông báo phù hợp, không che thành “đối tượng không tồn tại”.
+When debugging, check the **raw LDAP entry and query configuration** first before blaming the mapper. Schema or ACL errors need appropriate error reporting rather than being masked as "object not found".
 
-## 17. Kiểm thử ODM từ unit test tới directory thực
+## 17. Testing ODM from Unit Tests to a Real Directory
 
-### 17.1. Kiểm thử DN builder
+### 17.1. Testing the DN builder
 
-Để tránh sai DN trước khi mapping:
+To prevent DN errors before mapping:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -706,99 +706,99 @@ class DirectoryDnTest {
 }
 ```
 
-Unit test này chỉ kiểm tra DN parsing/escaping. Nó chưa chứng minh ODM tạo entity thành công hoặc directory có ACL đúng.
+This unit test only verifies DN parsing/escaping. It does not prove ODM creates entities successfully or that the directory has proper ACLs.
 
-### 17.2. Kiểm thử với directory
+### 17.2. Testing against a directory
 
-Tạo directory thử nghiệm với schema hỗ trợ `inetOrgPerson`, entry `uid=u1001` trong `ou=people` và tài khoản bind có quyền đọc. Ma trận kiểm thử:
+Set up a test directory with a schema supporting `inetOrgPerson`, entry `uid=u1001` under `ou=people`, and a bind account with read permissions. Test matrix:
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| `findByDn` đúng DN | Trả `DirectoryPerson` với `@Id` và attributes tương ứng |
-| `repository.findById` | Trả đúng entity hoặc không thấy theo DN hiện tại |
-| `find(query, DirectoryPerson.class)` | Ánh xạ nhiều entry trong base/filter phù hợp |
-| Property Java đổi tên | `@Attribute(name="cn")` vẫn đọc đúng LDAP `cn` |
-| Thiếu `mail` | Mapper xử lý field tùy chọn |
-| Có nhiều `member` | Mapping không làm mất các giá trị đa trị |
-| DN có dấu phẩy | Parser và builder xử lý đúng RDN |
-| DN trùng UID khác OU | Không nhầm hai entry thành một |
-| Rename/move | ID cũ hết hiệu lực, DN mới phản ánh đúng |
-| Entry vi phạm schema khi ghi | Server từ chối; ứng dụng phân loại lỗi |
-| Reader thử ghi | LDAP ACL từ chối, dù service có object hợp lệ |
-| TLS/hostname không hợp lệ | Không kết nối, không fallback cleartext |
+| `findByDn` with valid DN | Returns `DirectoryPerson` with matching `@Id` and attributes |
+| `repository.findById` | Returns matching entity or empty depending on current DN |
+| `find(query, DirectoryPerson.class)` | Maps multiple entries matching base/filter |
+| Renamed Java property | `@Attribute(name="cn")` still reads LDAP `cn` properly |
+| Missing `mail` | Mapper handles optional field cleanly |
+| Multiple `member` values | Mapping preserves all multi-valued entries |
+| DN containing comma | Parser and builder handle RDN escaping properly |
+| Same UID in different OUs | Does not conflate two distinct entries into one |
+| Rename/move | Old ID stops matching; new DN reflects new location |
+| Schema-violating entry on write | Server rejects; application classifies the error |
+| Reader attempts write | LDAP ACL rejects even if service passes a valid object |
+| Invalid TLS/hostname | Connection refused; no cleartext fallback |
 
-**Không chỉ dùng mock `LdapTemplate`.** Mock chứng minh logic service nhưng không chứng minh schema LDAP, entry thực, kết quả ODM mapping hay ACL. Với test ghi, chỉ dùng account và dữ liệu giả lập được phép; sau mỗi thao tác phải đọc lại entry và dọn dữ liệu test theo quy trình an toàn.
+**Do not rely solely on mocking `LdapTemplate`.** Mocks verify service logic, not LDAP schemas, real entries, ODM mapping behavior, or ACLs. For write tests, use only authorized test accounts and synthetic data; read back entries and clean up test data safely after each run.
 
-### 17.3. Đối chiếu mapping theo từng thuộc tính
+### 17.3. Cross-checking mapping attribute by attribute
 
-Khi test thất bại, thu hẹp bằng một entry đã biết:
+When a test fails, narrow down using a known entry:
 
-1. Dùng client LDAP đáng tin để đọc đúng DN/base và thuộc tính cần thiết.
-2. Kiểm tra `objectClass` và các thuộc tính bắt buộc tồn tại.
-3. Dùng `LdapTemplate.lookup(dn, AttributesMapper)` để xem mapper thủ công có đọc được giá trị không.
-4. Thử `LdapTemplate.findByDn(dn, Entity.class)` với cùng context.
-5. So trường nào lệch (DN, name, kiểu, null, collection, converter), sau đó sửa mapping.
-6. Thử repository khi ODM qua `LdapTemplate` đã đúng để tách lỗi repository wiring/query derivation.
+1. Use a trusted LDAP client to read the exact DN/base and required attributes.
+2. Verify `objectClass` and required attributes exist.
+3. Use `LdapTemplate.lookup(dn, AttributesMapper)` to check whether a manual mapper reads the values.
+4. Try `LdapTemplate.findByDn(dn, Entity.class)` using the same context.
+5. Compare which field diverges (DN, name, type, null, collection, converter), then fix the mapping.
+6. Test the repository once ODM via `LdapTemplate` succeeds, isolating repository wiring/query derivation issues.
 
-Trình tự này giúp biết lỗi nằm ở **server/schema**, **search/context**, **ODM metadata** hay **repository configuration**.
+This sequence pinpoints whether the fault lies in **server/schema**, **search/context**, **ODM metadata**, or **repository configuration**.
 
-## 18. Hiệu năng và thiết kế entity lâu dài
+## 18. Performance and Long-Term Entity Design
 
-ODM giảm mã lặp, nhưng **không làm LDAP search tự nhanh hơn**. Tốc độ chịu ảnh hưởng của:
+ODM reduces boilerplate, yet **does not make LDAP searches inherently faster**. Speed depends on:
 
-- Search base, scope, filter và index thuộc tính trên directory server.
-- Số entry tìm được, số thuộc tính được trả về và kích thước thuộc tính đa trị/binary.
-- Số lần kết nối, bind, TLS handshake, pooling và timeout.
-- Việc service truy vấn bổ sung để lấy member DN hoặc nhóm.
-- Khối lượng ánh xạ object khi trả nhiều entry.
+- Search base, scope, filters, and attribute indexes on the directory server.
+- Number of matched entries, number of returned attributes, and size of multi-valued/binary attributes.
+- Connection count, binds, TLS handshakes, pooling, and timeouts.
+- Extra queries made by services to resolve member DNs or groups.
+- Object mapping overhead when returning large result sets.
 
-Nếu một REST API chỉ cần tên và UID để hiển thị danh sách, thường không cần tải cả membership, certificate hoặc hàng trăm attributes vào entity rồi trả ra response. Có thể dùng **DTO mapper** và giới hạn requested attributes thay vì ODM đầy đủ.
+If a REST API only needs names and UIDs for a list view, you usually do not need to load memberships, certificates, or hundreds of attributes into an entity before building the response. Use a **DTO mapper** and limit requested attributes instead of full ODM entities.
 
-**Không giả định mapping quan hệ tự động:** nếu mỗi user lại lookup thêm 10 nhóm, số LDAP operations có thể tăng tuyến tính. Đo độ trễ ở từng tầng, số request thực, pool wait và server search time; không tối ưu bằng việc chỉ tăng số kết nối.
+**Do not assume automatic relationship mapping:** if each user triggers 10 additional group lookups, LDAP operations grow linearly. Measure per-layer latency, actual request counts, pool wait time, and server search time; do not optimize merely by increasing connection counts.
 
-Với nhiều loại entry (user, group, service account), nên tạo **entity mapping riêng** và chỉ gán `@Entry` cho schema chính xác. Không tạo một entity khổng lồ cố chứa mọi objectClass rồi phụ thuộc vào null để phân loại trong runtime.
+With multiple entry types (users, groups, service accounts), create **separate mapped entities** and attach `@Entry` to the exact schema. Never build a giant catch-all entity trying to hold every objectClass and relying on nulls to classify types at runtime.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-Một hệ thống có hai entry:
+A system has two entries:
 
 ```text
 uid=u1001,ou=people,dc=example,dc=org
 cn=Developers,ou=groups,dc=example,dc=org
 ```
 
-Entry user có `objectClass=inetOrgPerson`, `uid=u1001`, `cn=An Nguyen`, `sn=Nguyen`; group có `objectClass=groupOfNames`, `cn=Developers` và hai giá trị `member`. Context base của Spring LDAP là `dc=example,dc=org`.
+The user entry has `objectClass=inetOrgPerson`, `uid=u1001`, `cn=An Nguyen`, `sn=Nguyen`; the group has `objectClass=groupOfNames`, `cn=Developers`, and two `member` values. Spring LDAP's context base is `dc=example,dc=org`.
 
-Hãy trả lời:
+Answer the following:
 
-1. `ObjectDirectoryMapper` chịu trách nhiệm gì trong chiều đọc entity, và thành phần nào thực hiện LDAP search?
-2. Tại sao field `@Id` phải là `Name` thay vì giá trị `uid`?
-3. Nên dùng `@Entry` và `@Attribute` thế nào để Java property `commonName` đọc được LDAP `cn`?
-4. Khi chỉ cần DTO `uid` + `cn`, dùng `AttributesMapper` có lợi gì so với tạo entity ODM đầy đủ?
-5. Dùng `LdapTemplate.findByDn` và `LdapTemplate.search(query, mapper)` khác nhau ra sao?
-6. Vì sao `repository.findByUid("u1001")` không đồng nghĩa `findById(...)`?
-7. Nếu user chuyển sang `ou=contractors`, điều gì xảy ra với DN đã lưu và tác vụ sync?
-8. Nếu group chứa nhiều `member`, phải chọn kiểu Java và kiểm thử như thế nào để không mất giá trị?
-9. Nếu cập nhật một field `mail`, vì sao có thể cần `modifyAttributes` thay vì cập nhật cả entity?
-10. Khi mapper “không thấy mail”, làm sao phân biệt thiếu thuộc tính, ACL và mapping lỗi?
+1. What is `ObjectDirectoryMapper` responsible for on the read path, and which component actually executes the LDAP search?
+2. Why must the `@Id` field be of type `Name` rather than holding the `uid` value?
+3. How should `@Entry` and `@Attribute` be configured so Java property `commonName` reads LDAP `cn`?
+4. When only a `uid` + `cn` DTO is needed, what advantage does `AttributesMapper` have over creating a full ODM entity?
+5. How do `LdapTemplate.findByDn` and `LdapTemplate.search(query, mapper)` differ?
+6. Why is `repository.findByUid("u1001")` not synonymous with `findById(...)`?
+7. If the user moves to `ou=contractors`, what happens to stored DNs and sync jobs?
+8. If a group contains multiple `member` values, what Java type and tests should be chosen to avoid losing values?
+9. When updating a single `mail` field, why might `modifyAttributes` be preferable to updating the entire entity?
+10. When a mapper "does not see mail", how do you distinguish a missing attribute, an ACL restriction, and a mapping bug?
 
-**Gợi ý tự đối chiếu:** `ObjectDirectoryMapper` phụ trách **chuyển đổi dữ liệu** theo annotation; `LdapTemplate` và hạ tầng JNDI thực hiện thao tác LDAP. DN là địa chỉ entry; `uid` chỉ là thuộc tính nghiệp vụ. `AttributesMapper` phù hợp DTO nhỏ, ODM phù hợp entity dùng lặp lại. Update và rename là các thao tác LDAP khác nhau. Với dữ liệu tùy chọn/đa trị, cần kiểm chứng schema và quyền thật.
+**Self-check hints:** `ObjectDirectoryMapper` handles **data conversion** from annotations; `LdapTemplate` and the JNDI layer execute LDAP operations. DN is the entry address; `uid` is merely a business attribute. `AttributesMapper` fits small DTOs, while ODM fits reused entities. Update and rename are distinct LDAP operations. For optional/multi-valued data, verify against the real schema and permissions.
 
-## 20. Checklist và tổng kết
+## 20. Checklist and Summary
 
-Trước khi đưa một entity ODM vào ứng dụng Spring Data LDAP, kiểm tra:
+Before introducing an ODM entity into a Spring Data LDAP application, verify:
 
-- [ ] Phân biệt rõ **`ObjectDirectoryMapper`**, `LdapTemplate`, `LdapRepository`, `ContextSource` và LDAP server.
-- [ ] Entity có `@Entry` và `@Id Name`; import đúng `org.springframework.ldap.odm.annotations`.
-- [ ] Các field dùng `@Attribute(name=...)` khớp tên LDAP thực và schema.
-- [ ] `@DnAttribute` chỉ dùng khi property thực sự liên quan RDN theo contract ODM.
-- [ ] Hiểu **DN tương đối** theo context base và ảnh hưởng khi đổi RDN/OU.
-- [ ] Chọn ODM hay `AttributesMapper`/`ContextMapper` phù hợp lượng dữ liệu và thao tác.
-- [ ] Thuộc tính vắng mặt, đa trị, binary được ánh xạ và kiểm thử đúng kiểu.
-- [ ] Search có base/filter/scope an toàn; dùng LDAP filter builder/DN builder thay vì nối chuỗi input.
-- [ ] Ghi dữ liệu theo schema, ACL và workflow nghiệp vụ; không giả định JPA dirty checking.
-- [ ] Có tài khoản LDAP quyền tối thiểu, kết nối LDAPS/StartTLS xác minh chứng chỉ và audit thao tác ghi.
-- [ ] Đã test với directory, gồm findByDn, repository, rename, thuộc tính thiếu, ACL và lỗi TLS.
-- [ ] Có metric để phân biệt chi phí search LDAP với chi phí mapping object.
+- [ ] Clearly distinguish **`ObjectDirectoryMapper`**, `LdapTemplate`, `LdapRepository`, `ContextSource`, and the LDAP server.
+- [ ] Entity has `@Entry` and `@Id Name`; properly imports `org.springframework.ldap.odm.annotations`.
+- [ ] Fields use `@Attribute(name=...)` matching actual LDAP attribute names and schema.
+- [ ] `@DnAttribute` is used only when a property genuinely corresponds to an RDN per the ODM contract.
+- [ ] Understand **relative DNs** with respect to the context base and the impact of changing RDN/OU.
+- [ ] Choose ODM vs. `AttributesMapper`/`ContextMapper` to match data volume and operation needs.
+- [ ] Missing, multi-valued, and binary attributes are mapped and tested with appropriate types.
+- [ ] Searches use safe base/filter/scope; use LDAP filter/DN builders instead of concatenating user input.
+- [ ] Writes respect schema, ACLs, and business workflows; do not assume JPA dirty checking.
+- [ ] Least-privilege LDAP account, LDAPS/StartTLS with certificate verification, and write-operation auditing are in place.
+- [ ] Tested against a directory, covering `findByDn`, repository methods, rename, missing attributes, ACLs, and TLS failures.
+- [ ] Metrics exist to separate LDAP search cost from object mapping overhead.
 
-**Kết luận:** `ObjectDirectoryMapper` là mắt xích giúp Spring LDAP biến một LDAP entry có DN, `objectClass` và nhiều attributes thành Java entity theo metadata ODM, và hỗ trợ chiều ngược khi ghi. Nó hoạt động cùng `LdapTemplate` và repository chứ **không thay thế** tầng truy vấn, kết nối, schema hay ACL. Hiểu ranh giới này giúp xây ứng dụng Spring Data LDAP dễ bảo trì, dùng đúng mapping, an toàn khi CRUD và chẩn đoán lỗi chính xác hơn.
+**Conclusion:** `ObjectDirectoryMapper` is the link enabling Spring LDAP to turn an LDAP entry—with its DN, `objectClass`, and attributes—into a Java entity via ODM metadata, and back again on writes. It works alongside `LdapTemplate` and repositories rather than **replacing** the query, connection, schema, or ACL layers. Understanding this boundary helps you build maintainable Spring Data LDAP applications with accurate mappings, safe CRUD operations, and precise diagnostics.

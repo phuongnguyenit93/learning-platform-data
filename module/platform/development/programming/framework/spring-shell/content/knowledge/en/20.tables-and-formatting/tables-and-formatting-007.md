@@ -1,46 +1,46 @@
-# Thay đổi package bảng khi tích hợp vào JLine ở 4.x
+# Table Package Changes When Integrated into JLine in 4.x
 
-Khi nâng Spring Shell từ 3.x lên 4.x, các lớp tạo bảng vẫn giữ vai trò quen thuộc nhưng package và module chứa chúng đã thay đổi. Các API từng nằm trong **org.springframework.shell.table** của module **spring-shell-table** được chuyển sang **org.springframework.shell.jline.tui.table** trong module **spring-shell-jline**.
+When upgrading Spring Shell from 3.x to 4.x, table-building classes keep their familiar roles, but their packages and containing module changed. APIs that previously lived in **org.springframework.shell.table** within the **spring-shell-table** module moved to **org.springframework.shell.jline.tui.table** in the **spring-shell-jline** module.
 
-Thay đổi này gắn với việc Spring Shell 4 tách JLine khỏi module core. **spring-shell-core** không còn phụ thuộc JLine; ứng dụng muốn dùng JLine console phải khai báo module JLine. Vì thư viện bảng được tích hợp vào module này, ứng dụng dùng Table API cũng cần dependency phù hợp.
+This change is tied to Spring Shell 4 separating JLine from the core module. **spring-shell-core** no longer depends on JLine; applications wanting the JLine console must declare the JLine module. Because the table library is bundled into that module, applications using the Table API also need the corresponding dependency.
 
-Bài này tập trung vào việc di chuyển import, cập nhật dependency và tiếp tục tạo bảng bằng **TableModel**, **TableModelBuilder**, **TableBuilder** và **Table** trong Spring Shell 4.x.
+This lesson focuses on migrating imports, updating dependencies, and continuing to build tables with **TableModel**, **TableModelBuilder**, **TableBuilder**, and **Table** in Spring Shell 4.x.
 
-## 1. Điều gì thay đổi trong Spring Shell 4?
+## 1. What Changed in Spring Shell 4?
 
-Trong Spring Shell 3.x, API bảng được đóng gói riêng:
+In Spring Shell 3.x, the table API was packaged separately:
 
 ~~~text
 Module: spring-shell-table
 Package: org.springframework.shell.table
 ~~~
 
-Từ Spring Shell 4, module bảng được gộp vào module tích hợp JLine:
+Starting in Spring Shell 4, the table module was merged into the JLine integration module:
 
 ~~~text
 Module: spring-shell-jline
 Package: org.springframework.shell.jline.tui.table
 ~~~
 
-Đây là thay đổi về vị trí module và namespace Java. Các lớp chính như **Table**, **TableBuilder**, **TableModel**, **TableModelBuilder**, **BorderStyle** và **Tables** vẫn là các thành phần của Spring Shell, nhưng được import từ package mới.
+This is a module location and Java namespace change. Core classes such as **Table**, **TableBuilder**, **TableModel**, **TableModelBuilder**, **BorderStyle**, and **Tables** remain Spring Shell components, imported from the new package.
 
-| Thành phần | Spring Shell 3.x | Spring Shell 4.x |
+| Component | Spring Shell 3.x | Spring Shell 4.x |
 |---|---|---|
-| Artifact chứa API bảng | spring-shell-table | spring-shell-jline |
-| Package API bảng | org.springframework.shell.table | org.springframework.shell.jline.tui.table |
-| Package của Table | org.springframework.shell.table.Table | org.springframework.shell.jline.tui.table.Table |
-| Package của TableBuilder | org.springframework.shell.table.TableBuilder | org.springframework.shell.jline.tui.table.TableBuilder |
-| Package của TableModel | org.springframework.shell.table.TableModel | org.springframework.shell.jline.tui.table.TableModel |
-| Package của TableModelBuilder | org.springframework.shell.table.TableModelBuilder | org.springframework.shell.jline.tui.table.TableModelBuilder |
-| Package của BorderStyle | org.springframework.shell.table.BorderStyle | org.springframework.shell.jline.tui.table.BorderStyle |
+| Artifact containing table API | spring-shell-table | spring-shell-jline |
+| Table API package | org.springframework.shell.table | org.springframework.shell.jline.tui.table |
+| Table class | org.springframework.shell.table.Table | org.springframework.shell.jline.tui.table.Table |
+| TableBuilder class | org.springframework.shell.table.TableBuilder | org.springframework.shell.jline.tui.table.TableBuilder |
+| TableModel class | org.springframework.shell.table.TableModel | org.springframework.shell.jline.tui.table.TableModel |
+| TableModelBuilder class | org.springframework.shell.table.TableModelBuilder | org.springframework.shell.jline.tui.table.TableModelBuilder |
+| BorderStyle class | org.springframework.shell.table.BorderStyle | org.springframework.shell.jline.tui.table.BorderStyle |
 
-Spring Shell 4 cũng tách JLine khỏi core. Core có thể chạy bằng **SystemShellRunner** và Java Console mà không cần JLine. Nếu cần JLine console hoặc Table API của Spring Shell, hãy thêm **spring-shell-jline**.
+Spring Shell 4 also decouples JLine from core. Core can run with **SystemShellRunner** and Java Console without JLine. If you need the JLine console or Spring Shell's Table API, add **spring-shell-jline**.
 
-## 2. Cập nhật dependency
+## 2. Updating Dependencies
 
 ### 2.1. Gradle
 
-Trong dự án Spring Shell 3.x, dependency bảng thường được khai báo riêng:
+In Spring Shell 3.x projects, the table dependency was often declared separately:
 
 ~~~gradle
 dependencies {
@@ -48,7 +48,7 @@ dependencies {
 }
 ~~~
 
-Khi chuyển sang Spring Shell 4.x, bỏ dependency module cũ và khai báo module JLine:
+When moving to Spring Shell 4.x, remove the old module dependency and declare the JLine module:
 
 ~~~gradle
 dependencies {
@@ -58,7 +58,7 @@ dependencies {
 
 ### 2.2. Maven
 
-Với Maven, dependency ở Spring Shell 4.x có dạng:
+With Maven, the dependency in Spring Shell 4.x looks like:
 
 ~~~xml
 <dependency>
@@ -67,23 +67,23 @@ Với Maven, dependency ở Spring Shell 4.x có dạng:
 </dependency>
 ~~~
 
-Hãy dùng Spring Shell BOM hoặc dependency management của Spring Boot để quản lý phiên bản đồng bộ. Không tự chọn một phiên bản JLine riêng nếu Spring Shell đã quản lý phiên bản tương thích.
+Use the Spring Shell BOM or Spring Boot dependency management to keep versions aligned. Do not pin a separate JLine version manually when Spring Shell already manages a compatible version.
 
-Spring Shell 4 dựa trên Spring Framework 7 và hỗ trợ Spring Boot 4 trở lên. Nếu ứng dụng còn ở Spring Boot 3, cần lập kế hoạch nâng nền tảng trước khi chuyển toàn bộ sang Spring Shell 4.
+Spring Shell 4 is based on Spring Framework 7 and supports Spring Boot 4 and later. If an application is still on Spring Boot 3, plan the platform upgrade before migrating fully to Spring Shell 4.
 
-### 2.3. Core không tự kéo JLine vào nữa
+### 2.3. Core No Longer Pulls In JLine Automatically
 
-Trong Spring Shell 3, ứng dụng có thể vô tình nhận được JLine thông qua dependency bắc cầu. Sang 4.x, không nên dựa vào điều đó:
+In Spring Shell 3, applications could implicitly receive JLine through transitive dependencies. In 4.x, do not rely on that:
 
-- **spring-shell-core** cung cấp command model và shell core, không phụ thuộc JLine.
-- **spring-shell-jline** cung cấp tích hợp JLine và các API bảng của Spring Shell.
-- Module **spring-shell-table** riêng không còn là nơi khai báo API bảng trong kiến trúc 4.x.
+- **spring-shell-core** provides the command model and shell core, with no JLine dependency.
+- **spring-shell-jline** provides JLine integration and Spring Shell's table APIs.
+- A standalone **spring-shell-table** module is no longer where the table API lives in the 4.x architecture.
 
-Nếu ứng dụng chỉ dùng console chuẩn của JDK và không cần Table API của Spring Shell, có thể không thêm module JLine. Nếu cần bảng từ package mới, phải có **spring-shell-jline** trên classpath.
+If an application uses only the standard JDK console and does not need Spring Shell's Table API, you can omit the JLine module. If you need tables from the new package, **spring-shell-jline** must be on the classpath.
 
-## 3. Chuyển import từ 3.x sang 4.x
+## 3. Migrating Imports from 3.x to 4.x
 
-Với các lớp bảng, quy tắc di chuyển chính là đổi package gốc:
+For table classes, the primary migration rule is updating the root package:
 
 ~~~java
 // Spring Shell 3.x
@@ -117,20 +117,20 @@ import org.springframework.shell.jline.tui.table.TextWrapper;
 import org.springframework.shell.jline.tui.table.Tables;
 ~~~
 
-Các lớp khác trong package bảng cũng theo quy tắc tương tự, gồm **ArrayTableModel**, **BeanListTableModel**, **CellMatchers**, **AbsoluteWidthSizeConstraints**, **AutoSizeConstraints**, **NoWrapSizeConstraints**, **MapFormatter**, **SimpleHorizontalAligner** và **SimpleVerticalAligner**.
+Other classes in the table package follow the same rule, including **ArrayTableModel**, **BeanListTableModel**, **CellMatchers**, **AbsoluteWidthSizeConstraints**, **AutoSizeConstraints**, **NoWrapSizeConstraints**, **MapFormatter**, **SimpleHorizontalAligner**, and **SimpleVerticalAligner**.
 
-Không đổi package của các lớp này sang **org.jline**. Package mới vẫn thuộc Spring Shell; phần **jline.tui** cho biết API bảng nằm trong module tích hợp JLine.
+Do not change these classes' package to **org.jline**. The new package still belongs to Spring Shell; the **jline.tui** segment indicates that the table API resides in the JLine integration module.
 
-## 4. Tạo bảng bằng TableModelBuilder và TableBuilder
+## 4. Building Tables with TableModelBuilder and TableBuilder
 
-Mô hình bảng tách dữ liệu khỏi cách trình bày:
+The table model separates data from presentation:
 
-- **TableModel** cung cấp số hàng, số cột và giá trị tại từng ô.
-- **TableModelBuilder** giúp tạo TableModel theo từng hàng và từng giá trị.
-- **TableBuilder** cấu hình viền, formatter, kích thước, wrapping và alignment.
-- **Table** giữ model cùng các chiến lược trình bày và tạo chuỗi kết quả bằng render.
+- **TableModel** provides row counts, column counts, and cell values.
+- **TableModelBuilder** constructs a TableModel row by row and value by value.
+- **TableBuilder** configures borders, formatters, sizing, wrapping, and alignment.
+- **Table** holds the model along with presentation strategies and produces the output string via render.
 
-Ví dụ sau dùng package mới của Spring Shell 4:
+The following example uses the new Spring Shell 4 package:
 
 ~~~java
 import org.springframework.shell.jline.tui.table.BorderStyle;
@@ -147,16 +147,16 @@ public class ProjectTableFactory {
         TableModel model = new TableModelBuilder<String>()
                 .addRow()
                     .addValue("ID")
-                    .addValue("Tên dự án")
-                    .addValue("Trạng thái")
+                    .addValue("Project Name")
+                    .addValue("Status")
                 .addRow()
                     .addValue("42")
                     .addValue("Learning Platform")
-                    .addValue("Đang chạy")
+                    .addValue("Running")
                 .addRow()
                     .addValue("57")
                     .addValue("CLI Toolkit")
-                    .addValue("Đang kiểm thử")
+                    .addValue("Testing")
                 .build();
 
         Table table = new TableBuilder(model)
@@ -168,13 +168,13 @@ public class ProjectTableFactory {
 }
 ~~~
 
-**TableModelBuilder** tạo một hàng mới bằng **addRow()**; các lời gọi **addValue()** tiếp theo điền giá trị cho hàng đó. **build()** trả về TableModel. Sau đó, **TableBuilder** nhận model, thêm viền cho header và tạo Table.
+**TableModelBuilder** starts a new row with **addRow()**; subsequent **addValue()** calls populate values for that row. **build()** returns the TableModel. Then **TableBuilder** takes the model, adds a header border, and builds the Table.
 
-Phương thức **render(100)** nhận tổng chiều rộng khả dụng tính theo cột ký tự. Giá trị này cần được chọn theo terminal hoặc bố cục mà ứng dụng muốn hỗ trợ. Không giả định bảng tự biết chiều rộng cửa sổ nếu ứng dụng không truyền thông tin đó.
+The **render(100)** method takes the total available width in character columns. Choose this value based on the terminal or layout the application intends to support. Do not assume the table automatically knows the window width unless the application passes it in.
 
-## 5. Dùng bảng trong command Spring Shell 4
+## 5. Using Tables in Spring Shell 4 Commands
 
-Một command có thể trả về chuỗi bảng đã render:
+A command can return the rendered table string:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -191,7 +191,7 @@ class ProjectCommands {
 
     @Command(
             name = "project-list",
-            description = "Hiển thị danh sách dự án."
+            description = "Display the list of projects."
     )
     public String list() {
         return tableFactory.renderProjects();
@@ -199,47 +199,47 @@ class ProjectCommands {
 }
 ~~~
 
-Command chỉ chịu trách nhiệm gọi thành phần tạo bảng và trả nội dung đã render. Có thể tách việc lấy dữ liệu vào application service rồi truyền danh sách kết quả vào factory để dễ kiểm thử.
+The command is responsible only for invoking the table builder component and returning the rendered content. You can isolate data retrieval into an application service and pass the result list to the factory for easier testing.
 
-Nếu command cần ghi nhiều phần output theo thời gian, có thể dùng **CommandContext.outputWriter()**. Với kết quả bảng đơn lẻ, trả về String thường gọn hơn và tránh việc vừa ghi writer vừa trả về cùng nội dung.
+If a command needs to stream multiple output parts over time, you can use **CommandContext.outputWriter()**. For a single table result, returning a String is usually cleaner and avoids both writing to the writer and returning the same content.
 
-## 6. Các chiến lược định dạng vẫn có trong package mới
+## 6. Formatting Strategies Remain Available in the New Package
 
-API bảng hỗ trợ nhiều bước xử lý để chuyển dữ liệu thành các dòng hiển thị:
+The table API supports multiple processing steps to turn data into display lines:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Formatter** | Chuyển giá trị thô thành nội dung văn bản của ô |
-| **SizeConstraints** | Xác định độ rộng tối thiểu và tối đa của ô |
-| **TextWrapper** | Chia hoặc cắt nội dung khi ô bị giới hạn chiều rộng |
-| **Aligner** | Căn trái, giữa, phải hoặc căn dọc nội dung |
-| **CellMatcher** | Chọn các ô hoặc cột áp dụng chiến lược |
-| **BorderStyle** | Chọn kiểu ký tự dùng để vẽ viền |
-| **BorderSpecification** | Xác định các cạnh viền được áp dụng cho ô |
+| **Formatter** | Converts a raw value into cell text content |
+| **SizeConstraints** | Determines minimum and maximum cell width |
+| **TextWrapper** | Wraps or crops content when cell width is constrained |
+| **Aligner** | Aligns content left, center, right, or vertically |
+| **CellMatcher** | Selects cells or columns to receive a strategy |
+| **BorderStyle** | Chooses the character set used to draw borders |
+| **BorderSpecification** | Specifies which border edges apply to cells |
 
-Khi tạo **TableBuilder** chỉ với model, chiến lược mặc định sẽ:
+When creating **TableBuilder** with only a model, the default strategies will:
 
-- Dùng **toString()** để định dạng giá trị.
-- Cố gắng sử dụng phần không gian tối đa cho các ô.
-- Tách dòng tại khoảng trắng khi cần xác định kích thước.
-- Wrap văn bản theo dấu cách.
-- Căn trái nội dung.
+- Use **toString()** to format values.
+- Attempt to make maximum use of available space for cells.
+- Break lines at whitespace when sizing.
+- Wrap text at spaces.
+- Left-align content.
 
-Đây là mặc định hữu ích cho bảng đơn giản. Với dữ liệu phức tạp, hãy chỉ định formatter, size constraint, wrapper hoặc aligner riêng cho những ô cần cách hiển thị khác.
+These defaults work well for simple tables. For complex data, specify custom formatters, size constraints, wrappers, or aligners for cells that need different presentation.
 
-## 7. Chọn kiểu viền phù hợp với terminal
+## 7. Choosing a Terminal-Compatible Border Style
 
-**BorderStyle** cung cấp các kiểu viền có sẵn:
+**BorderStyle** provides built-in border styles:
 
-| Kiểu | Đặc điểm | Khi nên dùng |
+| Style | Characteristics | When to use |
 |---|---|---|
-| **oldschool** | Dùng ký tự ASCII phổ biến như pipe và dấu gạch ngang | Terminal hạn chế font hoặc môi trường không chắc hỗ trợ box drawing |
-| **fancy_light** | Dùng ký tự box drawing nét mảnh | Giao diện terminal hiện đại |
-| **fancy_heavy** | Dùng ký tự box drawing nét đậm | Muốn nhấn mạnh đường viền |
-| **fancy_double** | Dùng đường viền đôi | Bảng cần phân tách trực quan rõ |
-| **air** | Dùng khoảng trắng để tách cột | Bảng gọn, ít đường kẻ |
+| **oldschool** | Uses common ASCII characters such as pipes and dashes | Terminals with limited fonts or environments where box-drawing support is uncertain |
+| **fancy_light** | Uses light box-drawing characters | Modern terminal interfaces |
+| **fancy_heavy** | Uses heavy box-drawing characters | When strong border emphasis is desired |
+| **fancy_double** | Uses double-line borders | Tables needing strong visual separation |
+| **air** | Uses whitespace to separate columns | Compact tables with minimal line art |
 
-Ví dụ:
+Example:
 
 ~~~java
 Table table = new TableBuilder(model)
@@ -247,42 +247,42 @@ Table table = new TableBuilder(model)
         .build();
 ~~~
 
-Kiểu fancy dùng ký tự Unicode box drawing. Hãy kiểm tra font, encoding và terminal emulator mục tiêu. Nếu môi trường chạy không hiển thị được các glyph đó, dùng **oldschool** để giữ khả năng đọc.
+Fancy styles use Unicode box-drawing characters. Check target fonts, encoding, and terminal emulators. If the runtime environment cannot render those glyphs, use **oldschool** to preserve readability.
 
-## 8. Giới hạn chiều rộng và wrapping
+## 8. Width Limits and Wrapping
 
-Table API render bảng với chiều rộng được truyền vào:
+The Table API renders the table to the supplied width:
 
 ~~~java
 String output = table.render(80);
 ~~~
 
-Chiều rộng cần tính đến cả nội dung, khoảng đệm và ký tự viền. Nếu đặt quá nhỏ, nội dung có thể bị wrap thành nhiều dòng; nếu quá lớn, bảng có thể tràn khỏi terminal.
+Width must account for content, padding, and border characters. If set too small, content can wrap into many lines; if set too large, the table can overflow the terminal.
 
-Một số lưu ý:
+Key notes:
 
-- **AutoSizeConstraints** cố gắng tìm khoảng rộng phù hợp và có thể tách dòng theo khoảng trắng.
-- **NoWrapSizeConstraints** giữ nguyên dòng dài nhất, có thể làm bảng rộng hơn terminal.
-- **AbsoluteWidthSizeConstraints** đặt chiều rộng cố định cho ô.
-- **TextWrapper** quyết định nội dung được wrap hoặc crop như thế nào.
-- Nội dung không có dấu cách, như URL hoặc mã dài, có thể không wrap theo cách người dùng mong muốn.
+- **AutoSizeConstraints** tries to find a fitting width range and can break lines at whitespace.
+- **NoWrapSizeConstraints** preserves the longest line, which can make the table wider than the terminal.
+- **AbsoluteWidthSizeConstraints** assigns a fixed width to cells.
+- **TextWrapper** governs how content is wrapped or cropped.
+- Content without spaces, such as URLs or long codes, may not wrap as users expect.
 
-Khi bảng hiển thị văn bản tiếng Việt, cần kiểm thử với dấu Unicode và font terminal thực tế. Độ rộng hiển thị của ký tự không luôn bằng số UTF-16 code unit của Java String. Tránh tự căn lề bằng **String.length()** trước khi đưa dữ liệu vào Table API.
+When tables display Vietnamese text, test with Unicode diacritics and real terminal fonts. Character display width does not always equal the Java String UTF-16 code unit count. Avoid padding alignment manually with **String.length()** before passing data into the Table API.
 
-## 9. Chuyển đổi code cũ theo từng bước
+## 9. Step-by-Step Legacy Code Migration
 
-Khi nâng một dự án đang dùng Spring Shell 3.x, thực hiện lần lượt:
+When upgrading a project currently on Spring Shell 3.x, proceed step by step:
 
-1. Nâng nền tảng tương thích lên Spring Boot 4 và Spring Framework 7 theo yêu cầu của Spring Shell 4.
-2. Bỏ dependency **spring-shell-table** cũ.
-3. Thêm **spring-shell-jline** nếu ứng dụng cần JLine hoặc Table API.
-4. Đổi import từ **org.springframework.shell.table** sang **org.springframework.shell.jline.tui.table**.
-5. Giữ nguyên tên lớp bảng và rà soát các import của mọi kiểu được dùng, kể cả formatter, matcher, aligner và size constraint.
-6. Biên dịch lại để phát hiện những lớp hoặc package còn sót.
-7. Chạy kiểm thử bảng với dữ liệu rỗng, dữ liệu dài, Unicode và chiều rộng terminal khác nhau.
-8. Kiểm tra runner mà ứng dụng sử dụng; Spring Shell 4 có **SystemShellRunner** dùng Java Console và **JLineShellRunner** dùng module JLine.
+1. Upgrade the platform baseline to Spring Boot 4 and Spring Framework 7 as required by Spring Shell 4.
+2. Remove the old **spring-shell-table** dependency.
+3. Add **spring-shell-jline** if the application needs JLine or the Table API.
+4. Change imports from **org.springframework.shell.table** to **org.springframework.shell.jline.tui.table**.
+5. Keep table class names as-is and review imports for all types used, including formatters, matchers, aligners, and size constraints.
+6. Recompile to catch any remaining old classes or packages.
+7. Run table tests with empty data, long values, Unicode, and varying terminal widths.
+8. Verify which runner the application uses; Spring Shell 4 has **SystemShellRunner** using Java Console and **JLineShellRunner** using the JLine module.
 
-Ví dụ thay đổi import thường gặp:
+Common import diff example:
 
 ~~~diff
 - import org.springframework.shell.table.Table;
@@ -293,65 +293,65 @@ Ví dụ thay đổi import thường gặp:
 + import org.springframework.shell.jline.tui.table.TableModelBuilder;
 ~~~
 
-Không cần viết lại toàn bộ logic dựng model chỉ vì package thay đổi. Trước tiên, cập nhật dependency và import; sau đó mới xử lý những khác biệt API khác mà compiler hoặc kiểm thử chỉ ra.
+You do not need to rewrite all model-building logic just because packages changed. First, update dependencies and imports; then address any other API differences surfaced by the compiler or tests.
 
-## 10. Lỗi thường gặp khi chuyển package
+## 10. Common Errors During Package Migration
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Không tìm thấy package org.springframework.shell.table | Code còn import package 3.x | Đổi sang org.springframework.shell.jline.tui.table |
-| Không tìm thấy artifact spring-shell-table | Module bảng đã được gộp vào module JLine | Dùng spring-shell-jline |
-| Table API không có trên classpath | Chỉ khai báo spring-shell-core | Thêm spring-shell-jline nếu cần API bảng |
-| Import từ org.jline không biên dịch | Nhầm package Spring Shell table với API JLine trực tiếp | Import các lớp bảng từ org.springframework.shell.jline.tui.table |
-| Code dùng SystemShellRunner nhưng không có Table API | Core không kéo JLine vào | Thêm module JLine hoặc chọn thư viện bảng khác |
-| Bảng tràn terminal | Truyền render width quá lớn hoặc dùng NoWrapSizeConstraints | Tính width theo terminal và chọn wrapper phù hợp |
-| Nội dung dài không xuống dòng | Chuỗi không có ranh giới từ hoặc dùng no-wrap | Cung cấp TextWrapper phù hợp hoặc giới hạn nội dung |
-| Bảng có ký tự viền thành ô vuông | Font hoặc terminal thiếu glyph box drawing | Dùng BorderStyle.oldschool hoặc kiểm tra font |
-| Cột căn sai với tiếng Việt | Đo chuỗi bằng số code unit | Dùng Table API và kiểm tra độ rộng hiển thị trên terminal |
-| Bảng hiển thị nội dung object không mong muốn | Formatter mặc định gọi toString() | Đăng ký Formatter riêng cho kiểu dữ liệu đó |
+| Package org.springframework.shell.table not found | Code still imports the 3.x package | Switch to org.springframework.shell.jline.tui.table |
+| Artifact spring-shell-table not found | Table module was merged into the JLine module | Use spring-shell-jline |
+| Table API missing from classpath | Only spring-shell-core is declared | Add spring-shell-jline if you need the table API |
+| Imports from org.jline fail to compile | Confused Spring Shell's table package with direct JLine APIs | Import table classes from org.springframework.shell.jline.tui.table |
+| Code uses SystemShellRunner without Table API | Core does not pull in JLine | Add the JLine module or pick another table library |
+| Table overflows terminal | Render width passed is too large or NoWrapSizeConstraints is used | Compute width from terminal and choose an appropriate wrapper |
+| Long content does not wrap | String lacks word boundaries or uses no-wrap | Supply an appropriate TextWrapper or bound content |
+| Table border glyphs show as boxes/squares | Font or terminal lacks box-drawing glyphs | Use BorderStyle.oldschool or check the font |
+| Vietnamese columns misalign | Measuring strings by code unit count | Use the Table API and verify display width in the terminal |
+| Table displays unwanted object string | Default formatter calls toString() | Register a custom Formatter for that type |
 
-## 11. Kiểm thử sau khi nâng cấp
+## 11. Post-Upgrade Testing
 
-Kiểm thử cần xác nhận cả dependency, model và kết quả hiển thị:
+Tests should verify dependencies, models, and rendered appearance:
 
-1. **Dependency:** ứng dụng biên dịch với spring-shell-jline và không còn phụ thuộc module spring-shell-table cũ.
-2. **Imports:** tất cả lớp bảng được tham chiếu từ package mới.
-3. **Model:** số hàng, số cột và giá trị từng ô đúng với dữ liệu đầu vào.
-4. **Header:** viền header và thứ tự cột được giữ như mong muốn.
-5. **Empty data:** bảng rỗng hoặc chỉ có header hiển thị theo quy tắc của ứng dụng.
-6. **Null:** ô null không gây lỗi formatter và có cách hiển thị nhất quán.
-7. **Long text:** nội dung dài được wrap hoặc crop đúng.
-8. **Unicode:** tiếng Việt, combining mark và ký tự ngoài BMP không làm lệch cột.
-9. **Terminal width:** kiểm tra nhiều giá trị render width, bao gồm cửa sổ hẹp.
-10. **Border style:** kiểm tra oldschool và kiểu fancy trên terminal mục tiêu.
-11. **Command integration:** command trả về hoặc ghi đúng chuỗi bảng, không trộn thông báo ngoài ý muốn.
-12. **Runner:** xác nhận ứng dụng dùng đúng runner và dependency JLine đã được nạp khi cần.
+1. **Dependency:** the application compiles with spring-shell-jline and no longer depends on the old spring-shell-table module.
+2. **Imports:** all table classes are referenced from the new package.
+3. **Model:** row counts, column counts, and cell values match input data.
+4. **Header:** header borders and column ordering are preserved as intended.
+5. **Empty data:** empty tables or header-only views behave according to application rules.
+6. **Null:** null cells do not trigger formatter errors and render consistently.
+7. **Long text:** long content wraps or crops properly.
+8. **Unicode:** Vietnamese text, combining marks, and non-BMP characters do not skew columns.
+9. **Terminal width:** test across multiple render widths, including narrow windows.
+10. **Border style:** test both oldschool and fancy styles on target terminals.
+11. **Command integration:** commands return or write the exact table string without mixing unintended messages.
+12. **Runner:** confirm the application uses the right runner and JLine dependency is loaded when required.
 
-Nên giữ một số test đầu ra chuẩn cho những bảng quan trọng. Khi nâng phiên bản Spring Shell hoặc JLine, so sánh kết quả để phát hiện thay đổi về wrapping, border hoặc alignment.
+Keep golden output tests for critical tables. When upgrading Spring Shell or JLine versions, compare outputs to catch changes in wrapping, borders, or alignment.
 
-## 12. Checklist migration
+## 12. Migration Checklist
 
-- [ ] Đã chuyển dependency từ spring-shell-table sang spring-shell-jline.
-- [ ] Đã cập nhật mọi import của org.springframework.shell.table.
-- [ ] Đã kiểm tra các lớp Table, TableBuilder, TableModel và TableModelBuilder.
-- [ ] Đã kiểm tra BorderStyle, BorderSpecification và CellMatcher.
-- [ ] Đã kiểm tra Formatter, Aligner, SizeConstraints và TextWrapper.
-- [ ] Đã dùng Spring Shell dependency management để giữ phiên bản tương thích.
-- [ ] Đã chọn SystemShellRunner hoặc JLineShellRunner theo nhu cầu.
-- [ ] Đã kiểm tra render width và wrapping.
-- [ ] Đã kiểm tra font và Unicode box drawing.
-- [ ] Đã chạy test trên dữ liệu thực tế và terminal mục tiêu.
+- [ ] Switched dependency from spring-shell-table to spring-shell-jline.
+- [ ] Updated all org.springframework.shell.table imports.
+- [ ] Verified Table, TableBuilder, TableModel, and TableModelBuilder classes.
+- [ ] Verified BorderStyle, BorderSpecification, and CellMatcher.
+- [ ] Verified Formatter, Aligner, SizeConstraints, and TextWrapper.
+- [ ] Used Spring Shell dependency management to keep versions compatible.
+- [ ] Selected SystemShellRunner or JLineShellRunner as needed.
+- [ ] Tested render width and wrapping.
+- [ ] Checked fonts and Unicode box drawing.
+- [ ] Ran tests with realistic data and target terminals.
 
-Điểm cốt lõi của migration là API bảng vẫn thuộc Spring Shell, nhưng đã chuyển vào module tích hợp JLine. Khi dependency và package được cập nhật đúng, phần lớn code dựng model và cấu hình TableBuilder có thể tiếp tục được sử dụng; phần còn lại cần được xác minh bằng biên dịch và kiểm thử trên terminal thật.
+The core takeaway of this migration is that the table API still belongs to Spring Shell, but now lives in the JLine integration module. Once dependencies and packages are updated properly, most model-building and TableBuilder configuration code continues to work; verify the remainder through compilation and testing on real terminals.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — module spring-shell-table được gộp vào spring-shell-jline và package bảng được chuyển sang org.springframework.shell.jline.tui.table.
-- [Spring Shell 4.0.4 API — Package org.springframework.shell.jline.tui.table](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/package-summary.html) — danh sách lớp và interface của API bảng mới.
-- [Spring Shell 4.0.3 API — Table](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html) — model và phương thức render theo chiều rộng khả dụng.
-- [Spring Shell 4.0.3 API — TableBuilder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html) — cấu hình border và xây dựng Table.
-- [Spring Shell 4.0.4 API — TableModelBuilder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModelBuilder.html) — thêm hàng, thêm giá trị và tạo TableModel.
-- [Spring Shell 4.0.4 API — BorderStyle](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/BorderStyle.html) — các kiểu viền ASCII và Unicode box drawing.
-- [Spring Shell 4.0.3 API — Tables](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Tables.html) — tiện ích cấu hình bảng, bao gồm hiển thị Map dạng key-value.
-- [Spring Shell 4.0.3 API — TableModel](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModel.html) — hợp đồng truy xuất số hàng, số cột và giá trị ô.
-- [Spring Shell 4.0.3 API — TableBuilder CellMatcherStub](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.CellMatcherStub.html) — tùy chỉnh formatter, aligner, wrapper và size constraint theo ô.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — spring-shell-table module merged into spring-shell-jline and table package moved to org.springframework.shell.jline.tui.table.
+- [Spring Shell 4.0.4 API — Package org.springframework.shell.jline.tui.table](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/package-summary.html) — list of classes and interfaces in the new table API.
+- [Spring Shell 4.0.3 API — Table](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html) — model and render method for available width.
+- [Spring Shell 4.0.3 API — TableBuilder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html) — border configuration and building a Table.
+- [Spring Shell 4.0.4 API — TableModelBuilder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModelBuilder.html) — adding rows, adding values, and creating a TableModel.
+- [Spring Shell 4.0.4 API — BorderStyle](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/BorderStyle.html) — ASCII and Unicode box-drawing border styles.
+- [Spring Shell 4.0.3 API — Tables](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Tables.html) — table configuration utilities, including key-value Map display.
+- [Spring Shell 4.0.3 API — TableModel](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModel.html) — contract for retrieving row counts, column counts, and cell values.
+- [Spring Shell 4.0.3 API — TableBuilder CellMatcherStub](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.CellMatcherStub.html) — per-cell customization of formatter, aligner, wrapper, and size constraints.

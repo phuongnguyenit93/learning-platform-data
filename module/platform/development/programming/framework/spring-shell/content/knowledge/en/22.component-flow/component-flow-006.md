@@ -1,24 +1,24 @@
-# Điều kiện dừng luồng và bước đích không hợp lệ
+# Flow Termination Conditions and Invalid Target Steps
 
-ComponentFlow trong Spring Shell 3.x nối nhiều component nhập liệu thành một quy trình tương tác. Mặc định, các component chạy theo thứ tự khai báo trong builder. Khi cần rẽ nhánh, mỗi component có thể khai báo hàm `next` để chọn ID của component tiếp theo.
+ComponentFlow in Spring Shell 3.x chains multiple input components into an interactive workflow. By default, components run in the order declared in the builder. When branching is needed, each component can declare a `next` function to select the ID of the next component.
 
-Hai kết quả của `next` có ý nghĩa đặc biệt: trả về `null` là dừng flow có chủ đích; trả về ID không tồn tại cũng làm flow dừng ngay tại component hiện tại. Kết quả thứ hai dễ bị nhầm với một nhánh kết thúc bình thường, trong khi nguyên nhân có thể chỉ là lỗi đánh máy hoặc đổi tên component nhưng quên cập nhật target.
+Two return values of `next` have special meaning: returning `null` intentionally stops the flow; returning a non-existent ID also stops the flow immediately at the current component. The second outcome is easily mistaken for a normal terminal branch, when the actual cause might just be a typo or renaming a component while forgetting to update its target.
 
-Bài học giải thích cách Spring Shell 3.x điều khiển thứ tự component, cách dừng flow, cách chọn target hợp lệ, cách đọc kết quả sau khi flow kết thúc và cách kiểm thử các nhánh. Trọng tâm là tránh việc một ID sai khiến quy trình dừng sớm mà không có thông báo rõ ràng.
+This lesson explains how Spring Shell 3.x controls component order, how to stop a flow, how to choose valid targets, how to read results after the flow finishes, and how to test branches. The focus is on preventing a wrong ID from silently ending the workflow early without a clear message.
 
-## 1. ComponentFlow tổ chức các bước tương tác
+## 1. ComponentFlow organizes interactive steps
 
-Một flow thường gồm nhiều component như:
+A flow typically consists of multiple components such as:
 
-- `StringInput` để nhập chuỗi.
-- `PathInput` để nhập đường dẫn.
-- `ConfirmationInput` để xác nhận.
-- `SingleItemSelector` để chọn một mục.
-- `MultiItemSelector` để chọn nhiều mục.
+- `StringInput` for entering strings.
+- `PathInput` for entering paths.
+- `ConfirmationInput` for confirmation.
+- `SingleItemSelector` for selecting one item.
+- `MultiItemSelector` for selecting multiple items.
 
-Trong mô hình builder, mỗi component được thêm bằng phương thức như `withStringInput("projectName")` hoặc `withSingleItemSelector("action")`. Chuỗi truyền vào phương thức này là ID của component trong flow.
+In the builder model, each component is added using a method such as `withStringInput("projectName")` or `withSingleItemSelector("action")`. The string passed into this method is the component's ID within the flow.
 
-Ví dụ:
+Example:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone()
@@ -32,18 +32,18 @@ ComponentFlow flow = componentFlowBuilder.clone()
         .build();
 ~~~
 
-Trong ví dụ, `projectName` và `confirm` là ID dùng để lưu kết quả, tham chiếu component và điều hướng. `name("Project name")` chỉ đặt nhãn hiển thị cho người dùng; nó không đổi ID.
+In this example, `projectName` and `confirm` are IDs used to store results, reference components, and navigate. `name("Project name")` only sets the display label for the user; it does not change the ID.
 
-Nếu không khai báo `next`, flow chạy theo thứ tự các component được thêm vào builder: `projectName` trước, rồi `confirm`.
+Without declaring `next`, the flow runs in the order components were added to the builder: `projectName` first, then `confirm`.
 
-## 2. Thứ tự mặc định và điều hướng bằng next
+## 2. Default order and navigation with next
 
-Spring Shell 3.1.6 mô tả hai quy tắc:
+Spring Shell 3.1.6 describes two rules:
 
-1. Thứ tự thực thi thông thường của component giống thứ tự khai báo trong builder.
-2. Có thể chọn nơi tiếp tục bằng cách trả về ID component đích từ hàm `next`.
+1. Normal execution order of components matches the declaration order in the builder.
+2. You can choose where to continue by returning the target component ID from the `next` function.
 
-Ví dụ một flow không rẽ nhánh:
+Example of a non-branching flow:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone().reset()
@@ -61,9 +61,9 @@ ComponentFlow flow = componentFlowBuilder.clone().reset()
 ComponentFlow.ComponentFlowResult result = flow.run();
 ~~~
 
-Người dùng nhập lần lượt tên, họ và xác nhận. Đây là thứ tự mặc định vì builder không khai báo hàm `next` để thay đổi đường đi.
+The user enters first name, last name, and confirmation in turn. This is the default order because the builder does not declare a `next` function to alter the path.
 
-Khi thêm `next`, flow có thể bỏ qua component kế tiếp theo thứ tự hoặc chuyển đến component khác:
+When adding `next`, the flow can skip the next sequential component or jump to another component:
 
 ~~~java
 .withStringInput("firstName")
@@ -72,21 +72,21 @@ Khi thêm `next`, flow có thể bỏ qua component kế tiếp theo thứ tự 
     .and()
 ~~~
 
-Sau khi component `firstName` hoàn tất, hàm `next` trả về ID `confirm`. Flow chuyển đến component có ID đó nếu nó tồn tại trong flow đã build.
+After the `firstName` component completes, the `next` function returns the ID `confirm`. The flow moves to the component with that ID if it exists in the built flow.
 
-## 3. Hợp đồng của hàm next
+## 3. Contract of the next function
 
-Các interface spec trong Spring Shell 3.x khai báo `next(Function<context, String>)`. Hàm nhận context của component vừa chạy và trả về một chuỗi:
+Spec interfaces in Spring Shell 3.x declare `next(Function<context, String>)`. The function receives the context of the component that just ran and returns a string:
 
-| Kết quả của next | Hành vi |
+| Result of next | Behavior |
 |---|---|
-| ID của component tồn tại trong flow | Chuyển đến component có ID đó |
-| `null` | Dừng flow tại component hiện tại |
-| ID không tồn tại | Dừng flow tại component hiện tại |
+| ID of an existing component in the flow | Moves to the component with that ID |
+| `null` | Stops the flow at the current component |
+| Non-existent ID | Stops the flow at the current component |
 
-Các spec có phương thức `next` gồm:
+Specs that have the `next` method include:
 
-| Spec | Kiểu context truyền vào |
+| Spec | Context type passed in |
 |---|---|
 | `StringInputSpec` | `StringInput.StringInputContext` |
 | `PathInputSpec` | `PathInput.PathInputContext` |
@@ -94,13 +94,13 @@ Các spec có phương thức `next` gồm:
 | `SingleItemSelectorSpec` | `SingleItemSelector.SingleItemSelectorContext` |
 | `MultiItemSelectorSpec` | `MultiItemSelector.MultiItemSelectorContext` |
 
-Do đó, hàm `next` có thể quyết định đường đi dựa trên câu trả lời vừa nhận. Ví dụ, xác nhận `true` có thể chuyển đến bước triển khai, còn `false` trả `null` để dừng flow.
+Therefore, the `next` function can decide the path based on the answer just received. For example, confirming `true` can transition to the deployment step, while `false` returns `null` to stop the flow.
 
-Tài liệu API mô tả cả `null` và ID không tồn tại đều là điều kiện dừng. API không mô tả việc ID sai sẽ tự động ném một exception riêng để báo lỗi điều hướng. Vì vậy, không nên dựa vào exception của framework để phát hiện lỗi đánh máy trong ID.
+The API documentation describes both `null` and a non-existent ID as termination conditions. The API does not state that a wrong ID will automatically throw a dedicated exception to report a navigation error. Therefore, do not rely on framework exceptions to catch typos in IDs.
 
-## 4. Dừng flow có chủ đích bằng null
+## 4. Intentionally stopping the flow with null
 
-Dừng flow là một phần bình thường của thiết kế nhánh. Ví dụ, người dùng không muốn tiếp tục thì có thể trả về `null`:
+Stopping the flow is a normal part of branch design. For example, if the user does not want to continue, you can return `null`:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone().reset()
@@ -121,15 +121,15 @@ ComponentFlow flow = componentFlowBuilder.clone().reset()
         .build();
 ~~~
 
-Nếu người dùng xác nhận, flow chuyển đến `createProject`. Nếu người dùng từ chối, `next` trả `null` và flow kết thúc sau bước xác nhận.
+If the user confirms, the flow moves to `createProject`. If the user declines, `next` returns `null` and the flow ends after the confirmation step.
 
-Trong trường hợp này, `null` là một quyết định nghiệp vụ rõ ràng. Nó không phải lỗi cấu hình. Nên đặt điều kiện dừng ở nhánh mà người đọc có thể nhận ra, chẳng hạn từ kết quả confirmation hoặc lựa chọn “Cancel”.
+In this case, `null` is an explicit business decision. It is not a configuration error. Place termination conditions on branches where readers can easily recognize them, such as from a confirmation result or a “Cancel” choice.
 
-Đừng trả `null` chỉ vì không biết ID nào phải dùng. Nếu chưa xác định được nhánh tiếp theo, hãy kiểm tra dữ liệu và báo lỗi ở tầng ứng dụng thay vì biến lỗi logic thành kết thúc im lặng.
+Do not return `null` simply because you do not know which ID to use. If the next branch cannot be determined, validate the data and report an error at the application layer rather than turning a logic bug into a silent termination.
 
-## 5. Bước đích không tồn tại cũng làm flow dừng
+## 5. A non-existent target step also stops the flow
 
-Một lỗi dễ gặp là trả về ID không trùng với ID đã khai báo:
+A common mistake is returning an ID that does not match the declared ID:
 
 ~~~java
 .withSingleItemSelector("action")
@@ -149,26 +149,26 @@ Một lỗi dễ gặp là trả về ID không trùng với ID đã khai báo:
     .and()
 ~~~
 
-Lựa chọn “Create project” trả về `createProject`, nhưng component được khai báo là `create-project`. Hai chuỗi không giống nhau.
+The “Create project” option returns `createProject`, whereas the component was declared as `create-project`. The two strings do not match.
 
-Khi người dùng chọn “Create project”, target `createProject` không tồn tại. Theo hợp đồng của `next`, flow dừng tại selector. Component nhập chi tiết dự án không chạy.
+When the user selects “Create project”, the target `createProject` does not exist. Under `next`'s contract, the flow stops at the selector. The project details input component never runs.
 
-Đây là lỗi điều hướng, không phải lỗi nhập liệu của người dùng. Người dùng chọn đúng mục hiển thị; cấu hình của flow mới là phần không nhất quán.
+This is a navigation bug, not a user input error. The user chose the displayed option properly; the flow configuration itself is inconsistent.
 
-### 5.1. ID không hợp lệ khác với component không được chạy do nhánh
+### 5.1. Invalid ID vs. component skipped by a branch
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Nhánh kết thúc hợp lệ:** hàm `next` trả `null` theo chủ đích.
-- **Nhánh bỏ qua hợp lệ:** hàm `next` trả ID của một component khác đã khai báo.
-- **Target không hợp lệ:** hàm `next` trả ID không được khai báo; flow cũng dừng, nhưng thường là lỗi cấu hình.
-- **Component không nằm trên nhánh được chọn:** component có tồn tại nhưng không được thực thi vì đường đi không dẫn đến nó.
+- **Valid terminal branch:** `next` intentionally returns `null`.
+- **Valid skip branch:** `next` returns the ID of another declared component.
+- **Invalid target:** `next` returns an undeclared ID; the flow also stops, but this is usually a configuration bug.
+- **Component not on the chosen branch:** the component exists but is not executed because the path does not lead to it.
 
-Một component không chạy chưa đủ để kết luận ID bị sai. Hãy kiểm tra giá trị trả về của `next` và danh sách ID trong builder.
+A component not running is not enough by itself to conclude an ID is wrong. Check the return value of `next` and the list of IDs in the builder.
 
-## 6. ID component và nhãn hiển thị là hai giá trị khác nhau
+## 6. Component ID and display label are two different values
 
-Một nguyên nhân gây lỗi target là nhầm ID với tên hiển thị:
+One cause of target errors is confusing the ID with the display name:
 
 ~~~java
 .withStringInput("environmentId")
@@ -176,21 +176,21 @@ Một nguyên nhân gây lỗi target là nhầm ID với tên hiển thị:
     .and()
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- ID là `environmentId`.
-- Nhãn hiển thị là `Environment`.
+- The ID is `environmentId`.
+- The display label is `Environment`.
 
-Nếu `next` trả về `Environment`, flow sẽ tìm component có ID đó. Nó không tìm theo nhãn hiển thị. Nếu không có ID `Environment`, flow dừng.
+If `next` returns `Environment`, the flow searches for a component with that ID. It does not search by display label. If no ID `Environment` exists, the flow stops.
 
-Nên dùng quy ước đặt ID thống nhất:
+Adopt a consistent ID naming convention:
 
-- Dùng camelCase hoặc kebab-case nhất quán.
-- ID ngắn, mô tả vai trò của component.
-- Không thay đổi ID tùy tiện sau khi đã được dùng trong các hàm `next`.
-- Tập trung ID vào hằng số để giảm lỗi gõ sai.
+- Use camelCase or kebab-case consistently.
+- Keep IDs short and descriptive of the component's role.
+- Do not change IDs arbitrarily once they are referenced in `next` functions.
+- Centralize IDs into constants to reduce typos.
 
-Ví dụ:
+Example:
 
 ~~~java
 private static final String STEP_ACTION = "action";
@@ -199,7 +199,7 @@ private static final String STEP_OPEN_PROJECT = "openProject";
 private static final String STEP_FINISH = "finish";
 ~~~
 
-Dùng cùng hằng số khi khai báo component và khi trả target:
+Use the same constants when declaring components and when returning targets:
 
 ~~~java
 .withSingleItemSelector(STEP_ACTION)
@@ -211,11 +211,11 @@ Dùng cùng hằng số khi khai báo component và khi trả target:
     .and()
 ~~~
 
-Cách này giúp IDE hỗ trợ rename và giảm nguy cơ một chuỗi target không còn khớp với component.
+This gives IDE rename support and lowers the risk of a target string getting out of sync with its component.
 
-## 7. Ví dụ rẽ nhánh hoàn chỉnh bằng selector
+## 7. Complete branching example using a selector
 
-Ví dụ sau tạo flow cho phép người dùng chọn tạo mới hoặc mở một dự án hiện có.
+The following example builds a flow allowing the user to choose creating a new project or opening an existing one.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -263,15 +263,15 @@ public class ProjectWizard {
 }
 ~~~
 
-Map truyền vào `selectItems` dùng nhãn làm key và giá trị được chọn làm item. Trong ví dụ, item chính là ID của component đích.
+The map passed to `selectItems` uses the label as the key and the selected value as the item. In this example, the item is the target component's ID.
 
-Khi người dùng chọn “Create a project”, `getResultItem()` trả item `createProject`. Khi chọn “Open an existing project”, nó trả `openProject`.
+When the user selects “Create a project”, `getResultItem()` returns the item `createProject`. When selecting “Open an existing project”, it returns `openProject`.
 
-Mỗi nhánh kết thúc bằng `null` sau khi thu thập dữ liệu cần thiết. Nếu một item trong map chứa ID viết sai, flow sẽ dừng ngay sau selector thay vì hiển thị component tương ứng.
+Each branch ends with `null` after collecting the needed data. If an item in the map contains a misspelled ID, the flow stops right after the selector instead of displaying the corresponding component.
 
-## 8. Dùng context để chọn target an toàn
+## 8. Using context to choose targets safely
 
-Hàm `next` nhận context riêng của component. Với selector đơn, `getResultItem()` trả về `Optional`. Nên xử lý trường hợp không có item được chọn thay vì gọi `get()` trực tiếp:
+The `next` function receives the component's specific context. For a single selector, `getResultItem()` returns an `Optional`. Handle the case where no item is selected instead of calling `get()` directly:
 
 ~~~java
 .next(ctx -> ctx.getResultItem()
@@ -279,7 +279,7 @@ Hàm `next` nhận context riêng của component. Với selector đơn, `getRes
         .orElse(null))
 ~~~
 
-Với string input, có thể dùng `getResultValue()` để đọc kết quả:
+For string input, you can use `getResultValue()` to read the result:
 
 ~~~java
 .withStringInput("environment")
@@ -300,13 +300,13 @@ Với string input, có thể dùng `getResultValue()` để đọc kết quả:
     .and()
 ~~~
 
-Nếu người dùng nhập giá trị ngoài các trường hợp đã định nghĩa, ví dụ `dev`, đoạn code trả `null` và flow dừng. Điều này có thể là nhánh kết thúc mong muốn, nhưng nếu `dev` cần có bước riêng thì trả `null` sẽ làm mất bước đó.
+If the user enters a value outside the defined cases, such as `dev`, the snippet returns `null` and the flow stops. That might be an intended terminal branch, but if `dev` needs its own step, returning `null` drops that step.
 
-Khi input không hợp lệ cần được yêu cầu nhập lại, hãy dùng validation hoặc thông báo lỗi của component phù hợp. Không dùng `next` như một cơ chế thay thế validation.
+When invalid input requires re-prompting, use validation or error messages from the appropriate component. Do not use `next` as a substitute for validation.
 
-## 9. Kiểm tra target trước khi trả về
+## 9. Checking targets before returning
 
-Vì ID không tồn tại cũng làm flow dừng, ứng dụng nên kiểm tra target động trước khi trả nó. Có thể tạo một tập ID hợp lệ:
+Because a non-existent ID also stops the flow, the application should check dynamic targets before returning them. You can create a set of valid IDs:
 
 ~~~java
 import java.util.Set;
@@ -318,7 +318,7 @@ private static final Set<String> VALID_TARGETS = Set.of(
 
 private static String checkedTarget(String target) {
     if (target == null) {
-        return null; // Dừng flow có chủ đích.
+        return null; // Intentionally stop the flow.
     }
 
     if (!VALID_TARGETS.contains(target)) {
@@ -330,7 +330,7 @@ private static String checkedTarget(String target) {
 }
 ~~~
 
-Sau đó sử dụng:
+Then use it:
 
 ~~~java
 .next(ctx -> checkedTarget(
@@ -339,13 +339,13 @@ Sau đó sử dụng:
                 .orElse(null)))
 ~~~
 
-Hàm kiểm tra giữ nguyên ý nghĩa của `null` nhưng phát hiện ID không được khai báo. Exception ở đây do ứng dụng chủ động ném ra; đó không phải exception được Spring Shell tự ném khi nhận target không tồn tại.
+The check preserves the meaning of `null` while catching undeclared IDs. Here, the exception is thrown intentionally by the application; it is not an exception automatically thrown by Spring Shell upon receiving a non-existent target.
 
-Danh sách `VALID_TARGETS` phải được cập nhật cùng với builder. Nếu ID được tạo động, hãy xây dựng tập hợp từ cùng nguồn dữ liệu dùng để khai báo component để tránh hai danh sách bị lệch nhau.
+`VALID_TARGETS` must be kept in sync with the builder. If IDs are generated dynamically, build the set from the same data source used to declare the components so the two lists do not drift apart.
 
-## 10. Dùng hằng số để tránh lệch ID
+## 10. Using constants to prevent ID mismatches
 
-Một cách khác là khai báo các ID ở một nơi duy nhất:
+Another approach is to declare IDs in a single place:
 
 ~~~java
 private static final String ACTION = "action";
@@ -354,7 +354,7 @@ private static final String OPEN_PROJECT = "openProject";
 private static final String REVIEW_PROJECT = "reviewProject";
 ~~~
 
-Dùng hằng số cả ở builder và trong hàm điều hướng:
+Use the constants in both the builder and navigation functions:
 
 ~~~java
 .withSingleItemSelector(ACTION)
@@ -376,13 +376,13 @@ Dùng hằng số cả ở builder và trong hàm điều hướng:
     .and()
 ~~~
 
-Cách này tạo ra một luồng hội tụ: cả hai nhánh đều chuyển tới bước review. Khi đổi tên component, compiler sẽ giúp tìm những vị trí tham chiếu bằng hằng số.
+This creates a converging flow: both branches move to the review step. When renaming a component, the compiler helps locate references using the constants.
 
-Không nên tạo ID từ nhãn hiển thị bằng cách nối chuỗi hoặc chuyển chữ hoa/thường trong nhiều nơi. Một quy tắc chuẩn hóa khác nhau giữa chỗ khai báo và chỗ trả target có thể gây ra ID không tồn tại.
+Do not construct IDs from display labels via string concatenation or case conversion in multiple places. A different normalization rule between declaration and target return can produce a non-existent ID.
 
-## 11. Kết quả flow sau khi dừng
+## 11. Flow results after stopping
 
-`ComponentFlow.run()` trả về `ComponentFlow.ComponentFlowResult`. Kết quả có phương thức `getContext()` để lấy context tổng hợp của flow.
+`ComponentFlow.run()` returns `ComponentFlow.ComponentFlowResult`. The result has `getContext()` to obtain the flow's aggregated context.
 
 ~~~java
 import org.springframework.shell.component.context.ComponentContext;
@@ -397,11 +397,11 @@ if (context.containsKey("action")) {
 }
 ~~~
 
-Các component có `storeResult` mặc định là `true` sẽ tự lưu kết quả vào `ComponentContext` bằng ID được truyền khi tạo component. Có thể tắt hành vi này bằng `storeResult(false)` nếu ứng dụng không muốn lưu kết quả tự động.
+Components whose `storeResult` defaults to `true` automatically save their result into `ComponentContext` under the ID passed when creating the component. You can turn off this behavior with `storeResult(false)` if the application does not want automatic result storage.
 
-Nếu flow dừng giữa chừng, chỉ nên đọc những giá trị đã được tạo. Một component bị bỏ qua do rẽ nhánh có thể chưa có giá trị trong context. Dùng `containsKey` trước khi đọc để tránh giả định mọi bước đều đã chạy.
+If the flow stops early, read only the values that were produced. A component skipped due to branching may not have a value in the context. Use `containsKey` before reading to avoid assuming every step ran.
 
-Ví dụ:
+Example:
 
 ~~~java
 ComponentFlow.ComponentFlowResult result = flow.run();
@@ -412,13 +412,13 @@ String projectName = context.containsKey("createProject")
         : null;
 ~~~
 
-Không suy ra nhánh đã chạy chỉ từ thứ tự khai báo. Hãy đọc kết quả hoặc lưu một giá trị trạng thái rõ ràng khi cần xử lý tiếp sau flow.
+Do not infer which branch ran solely from declaration order. Read the result or store an explicit state value when post-flow processing needs it.
 
-## 12. Builder dùng lại và reset cấu hình
+## 12. Reusing builders and resetting configuration
 
-Trong ứng dụng Spring, `ComponentFlow.Builder` thường được inject. Builder có các phương thức `clone()` và `reset()`.
+In Spring applications, `ComponentFlow.Builder` is usually injected. The builder has `clone()` and `reset()` methods.
 
-Ví dụ trong tài liệu Spring Shell:
+Example from the Spring Shell documentation:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone()
@@ -432,38 +432,38 @@ ComponentFlow flow = componentFlowBuilder.clone()
         .build();
 ~~~
 
-`clone().reset()` tạo builder riêng cho lần cấu hình flow hiện tại và xóa các cấu hình component đã thêm trước đó vào bản clone.
+`clone().reset()` creates a dedicated builder for the current flow configuration and clears component configurations previously added to the clone.
 
-Khi một service tạo nhiều flow khác nhau, nên bắt đầu bằng builder clone và reset. Điều này tránh vô tình mang cấu hình component từ lần tạo flow trước sang lần tiếp theo.
+When one service creates multiple different flows, start by cloning and resetting the builder. This prevents accidentally carrying over component configurations from a previous flow creation into the next one.
 
-Việc reset builder không kiểm tra các target trong `next`. ID vẫn phải được bảo đảm trùng với các component được khai báo trong lần build đó.
+Resetting the builder does not validate targets in `next`. You must still ensure IDs match the components declared in that build.
 
-## 13. Phân biệt dừng flow với lỗi trong component
+## 13. Distinguishing flow termination from component errors
 
-Một flow có thể dừng vì nhiều lý do:
+A flow can stop for several reasons:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 |---|---|
-| `next` trả `null` | Kết thúc nhánh theo chủ đích |
-| `next` trả ID không tồn tại | Flow dừng vì target không hợp lệ |
-| `next` trả ID hợp lệ | Flow chuyển đến component đích |
-| Component chạy xong và không có `next` | Tiếp tục theo thứ tự mặc định |
-| Component phát sinh exception | Lỗi trong lúc component xử lý; không phải điều kiện dừng điều hướng |
-| Người dùng nhập giá trị không hợp lệ | Cần xử lý ở validation/input component |
+| `next` returns `null` | Intentional branch termination |
+| `next` returns non-existent ID | Flow stops due to invalid target |
+| `next` returns valid ID | Flow transitions to target component |
+| Component finishes and has no `next` | Continues in default order |
+| Component throws an exception | Error during component processing; not a navigation stop condition |
+| User enters an invalid value | Should be handled in validation/input component |
 
-Không nên dùng các khái niệm này thay thế nhau. Ví dụ, một đường dẫn không tồn tại do người dùng nhập là vấn đề xác thực dữ liệu của `PathInput` hoặc nghiệp vụ; trả target `null` để dừng flow không tự biến đường dẫn đó thành hợp lệ.
+Do not use these concepts interchangeably. For example, a non-existent path entered by the user is a data validation concern for `PathInput` or business logic; returning target `null` to stop the flow does not make that path valid.
 
-Tương tự, exception từ một component hoặc callback không phải là một target ID không tồn tại. Hãy xem stack trace và thông báo lỗi nếu flow dừng do exception.
+Similarly, an exception from a component or callback is not a non-existent target ID. Inspect the stack trace and error message if the flow stops due to an exception.
 
-## 14. Thiết kế điều kiện dừng rõ ràng
+## 14. Designing clear termination conditions
 
-Một flow dễ bảo trì nên phân biệt rõ ba kết quả:
+A maintainable flow should clearly separate three outcomes:
 
-- Tiếp tục tới một bước cụ thể.
-- Kết thúc bình thường.
-- Dữ liệu hoặc cấu hình không hợp lệ.
+- Continue to a specific step.
+- Finish normally.
+- Invalid data or configuration.
 
-Có thể dùng hàm định tuyến riêng để tránh nhồi quá nhiều logic vào lambda:
+You can use a dedicated routing method to avoid stuffing too much logic into a lambda:
 
 ~~~java
 import org.springframework.shell.component.ConfirmationInput;
@@ -479,7 +479,7 @@ private String nextAfterConfirmation(
 }
 ~~~
 
-Gắn hàm này vào component:
+Attach this method to the component:
 
 ~~~java
 .withConfirmationInput("confirmPublish")
@@ -488,7 +488,7 @@ Gắn hàm này vào component:
     .and()
 ~~~
 
-Nếu có nhiều nhánh, dùng switch expression hoặc một phương thức định tuyến:
+If there are many branches, use a switch expression or a routing method:
 
 ~~~java
 private String nextAfterAction(String action) {
@@ -502,27 +502,27 @@ private String nextAfterAction(String action) {
 }
 ~~~
 
-Trong ví dụ, `cancel` là kết thúc có chủ đích; giá trị khác không được hỗ trợ là lỗi dữ liệu và được báo riêng. Sau đó, cần bảo đảm các ID `projectDetails` và `projectId` thực sự được khai báo trong builder.
+In the example, `cancel` is an intentional termination; any other unsupported value is a data error and is reported explicitly. Afterward, make sure the IDs `projectDetails` and `projectId` are actually declared in the builder.
 
-## 15. Tránh vòng lặp điều hướng ngoài ý muốn
+## 15. Avoiding unintended navigation loops
 
-Khi thiết kế flow có nhiều nhánh, hãy kiểm tra đường đi để tránh quay lại một component mà không có điều kiện thay đổi trạng thái.
+When designing a flow with multiple branches, inspect paths to avoid returning to a component without a condition that changes state.
 
-Ví dụ logic định tuyến có thể trả về một ID đã chạy trước đó. Nếu nhánh đó tiếp tục trả lại cùng ID ở lần sau, quy trình có nguy cơ lặp lại.
+For example, routing logic might return an ID that already ran earlier. If that branch keeps returning the same ID next time, the workflow risks looping.
 
-Để kiểm soát:
+To stay in control:
 
-- Vẽ các bước và mũi tên trước khi viết builder.
-- Chỉ tạo đường quay lại khi có mục đích cho người dùng sửa dữ liệu.
-- Bảo đảm điều kiện thoát khỏi nhánh lặp có thể đạt được.
-- Kiểm thử trường hợp người dùng chọn lại hoặc nhập lại cùng giá trị.
-- Ghi nhận số lần lặp nếu flow có thể lặp theo dữ liệu bên ngoài.
+- Sketch steps and arrows before writing the builder.
+- Create backward paths only when intentionally allowing the user to revise data.
+- Ensure exit conditions from any loop branch are reachable.
+- Test cases where the user re-selects or re-enters the same value.
+- Track iteration counts if a flow can loop based on external data.
 
-Không nên giả định mọi ID hợp lệ đều dẫn đến một flow kết thúc. ID tồn tại chỉ chứng minh component đích có trong flow; tính kết thúc còn phụ thuộc logic của các hàm `next` tiếp theo.
+Do not assume every valid ID leads to a terminating flow. An existing ID only proves the target component is in the flow; termination also depends on the logic of subsequent `next` functions.
 
-## 16. Kiểm thử các nhánh và điều kiện dừng
+## 16. Testing branches and termination conditions
 
-Nên kiểm thử hàm định tuyến độc lập trước. Ví dụ:
+Test the routing function independently first. Example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -551,77 +551,77 @@ class ProjectFlowRoutingTests {
 }
 ~~~
 
-Bên cạnh unit test cho logic điều hướng, cần kiểm thử tích hợp flow:
+Alongside unit tests for routing logic, run flow integration tests:
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Expected result to verify |
 |---|---|
-| Chọn nhánh A | Component A được chạy |
-| Chọn nhánh B | Component B được chạy |
-| Trả `null` | Flow dừng ở bước hiện tại |
-| Trả ID sai | Flow dừng; test phát hiện cấu hình sai |
-| Trả ID đúng nhưng component chưa chạy trước đó | Flow chuyển đến đúng component |
-| Một nhánh hội tụ | Các nhánh cùng đi đến component chung |
-| Component bị bỏ qua | Kết quả của component đó không bị giả định là có |
-| Callback định tuyến ném exception | Lỗi được phát hiện và báo rõ |
-| Builder tạo nhiều flow liên tiếp | Flow mới không thừa component từ flow cũ |
+| Choose branch A | Component A runs |
+| Choose branch B | Component B runs |
+| Return `null` | Flow stops at the current step |
+| Return wrong ID | Flow stops; test detects misconfiguration |
+| Return valid ID for unexecuted component | Flow jumps to the right component |
+| Converging branch | Branches both lead to the shared component |
+| Skipped component | Result of that component is not assumed to exist |
+| Routing callback throws exception | Error is detected and clearly reported |
+| Builder creates multiple flows sequentially | New flow does not inherit components from old flow |
 
-Để kiểm thử lỗi target, hãy tạo một test cố ý trả về ID sai và xác nhận flow kết thúc trước bước mong đợi. Trong code production, nên bổ sung kiểm tra target để lỗi cấu hình không bị nhầm với nhánh kết thúc bình thường.
+To test target errors, write a test that intentionally returns a wrong ID and verify the flow terminates before the expected step. In production code, add target checking so configuration bugs are not mistaken for normal terminal branches.
 
-## 17. Quy trình chẩn đoán khi flow dừng sớm
+## 17. Diagnostic workflow when a flow stops early
 
-Khi người dùng nói wizard kết thúc ngay sau một lựa chọn, hãy kiểm tra theo thứ tự:
+When a user reports that the wizard ended right after a selection, check in order:
 
-1. Xác định component cuối cùng đã hiển thị.
-2. Tìm hàm `next` được gắn vào component đó.
-3. Ghi nhận chính xác chuỗi mà hàm `next` trả về.
-4. So sánh chuỗi đó với ID truyền vào các phương thức `with...Input(id)` và `with...Selector(id)`.
-5. Kiểm tra trường hợp `null` có phải nhánh kết thúc được thiết kế hay không.
-6. Kiểm tra `name()` có bị nhầm với ID hay không.
-7. Kiểm tra builder có được reset trước khi tạo flow mới hay không.
-8. Kiểm tra kết quả trong `ComponentFlowResult.getContext()` để biết các bước nào đã lưu dữ liệu.
-9. Nếu target đúng, xem exception hoặc lỗi trong component thay vì tiếp tục điều tra điều hướng.
+1. Identify the last component displayed.
+2. Locate the `next` function attached to that component.
+3. Note the exact string returned by `next`.
+4. Compare that string against IDs passed to `with...Input(id)` and `with...Selector(id)`.
+5. Check whether `null` is an intentionally designed terminal branch.
+6. Check whether `name()` was confused with the ID.
+7. Check whether the builder was reset before creating the new flow.
+8. Inspect results in `ComponentFlowResult.getContext()` to see which steps stored data.
+9. If the target is right, look for exceptions or errors inside the component instead of continuing to debug navigation.
 
-Một log hữu ích trong giai đoạn phát triển là ghi lại ID target trước khi trả về. Không ghi dữ liệu nhạy cảm của input nếu context có chứa mật khẩu hoặc thông tin cá nhân.
+A useful log during development is recording the target ID before returning it. Do not log sensitive input data if the context holds passwords or personal information.
 
-## 18. Những lỗi thường gặp
+## 18. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Flow dừng ngay sau selector | Giá trị item không trùng ID component | So sánh map item với ID trong builder |
-| Chọn đúng nhãn nhưng không tới bước mong đợi | Nhầm nhãn `name()` với component ID | Trả về ID từ `with...Input(id)` |
-| Nhánh cancel chạy tiếp | Hàm `next` trả ID thay vì `null` | Trả `null` khi cần kết thúc |
-| Flow kết thúc im lặng sau khi đổi tên bước | Một hàm `next` còn giữ ID cũ | Dùng hằng số và kiểm tra target |
-| Component được khai báo nhưng không xuất hiện | Nhánh hiện tại không dẫn đến ID đó | Kiểm tra đồ thị điều hướng |
-| Dữ liệu của bước bị bỏ qua là `null` | Component không chạy hoặc `storeResult` tắt | Kiểm tra `containsKey` và cấu hình lưu kết quả |
-| Flow mới có bước thừa từ lần trước | Dùng lại builder mà không clone/reset | Bắt đầu bằng `componentFlowBuilder.clone().reset()` |
-| Không phân biệt kết thúc và lỗi cấu hình | Dùng `null` cho mọi trường hợp không nhận diện được | Chỉ dùng `null` cho kết thúc có chủ đích; báo lỗi với dữ liệu lạ |
-| Hàm next truy cập kết quả bằng get() gây lỗi | Context chưa có item được chọn | Dùng `Optional.map(...).orElse(null)` |
-| Flow quay lại bước cũ liên tục | Điều kiện định tuyến không thay đổi | Thiết kế điều kiện thoát và kiểm thử nhánh lặp |
+| Flow stops right after selector | Item value does not match component ID | Compare map items with IDs in builder |
+| Selecting right label does not reach expected step | Confused `name()` label with component ID | Return ID from `with...Input(id)` |
+| Cancel branch keeps running | `next` returns an ID instead of `null` | Return `null` when termination is needed |
+| Flow silently ends after renaming a step | A `next` function still holds the old ID | Use constants and validate targets |
+| Component declared but never appears | Current branch does not lead to that ID | Inspect navigation graph |
+| Skipped step data is `null` | Component did not run or `storeResult` is off | Check `containsKey` and result storage settings |
+| New flow has leftover steps from previous run | Reusing builder without clone/reset | Start with `componentFlowBuilder.clone().reset()` |
+| Cannot distinguish termination from config error | Using `null` for any unrecognized case | Use `null` only for intentional stops; report errors for unexpected data |
+| `next` reads result via `get()` and fails | Context has no selected item | Use `Optional.map(...).orElse(null)` |
+| Flow repeatedly returns to previous step | Routing condition does not change | Design exit condition and test loop branch |
 
-## 19. Bài thực hành: wizard tạo dự án có nhánh
+## 19. Practice exercise: branching project creation wizard
 
-Tạo wizard với các bước:
+Build a wizard with these steps:
 
-- `action`: chọn tạo mới, mở dự án hoặc hủy.
-- `projectDetails`: nhập tên dự án mới.
-- `projectId`: nhập ID dự án hiện có.
-- `confirm`: xác nhận thao tác.
-- `finish`: bước kết thúc hoặc hiển thị kết quả.
+- `action`: choose create new, open project, or cancel.
+- `projectDetails`: enter new project name.
+- `projectId`: enter existing project ID.
+- `confirm`: confirm operation.
+- `finish`: final step or display result.
 
-Yêu cầu:
+Requirements:
 
-1. Khai báo tất cả component với ID riêng biệt.
-2. Dùng map selector để trả về ID của nhánh.
-3. Dùng `next` để chuyển từ `action` đến đúng bước.
-4. Trả `null` khi người dùng chọn hủy.
-5. Sau khi nhập thông tin, chuyển tới bước xác nhận.
-6. Nếu xác nhận, chuyển đến `finish`.
-7. Nếu từ chối, kết thúc flow.
-8. Viết unit test cho từng giá trị của hàm định tuyến.
-9. Tạo một test với ID sai để nhận biết flow dừng sớm.
-10. Thêm kiểm tra target hợp lệ trong code production.
+1. Declare all components with distinct IDs.
+2. Use a selector map to return branch IDs.
+3. Use `next` to move from `action` to the appropriate step.
+4. Return `null` when the user chooses cancel.
+5. After entering details, move to the confirmation step.
+6. If confirmed, move to `finish`.
+7. If declined, end the flow.
+8. Write unit tests for every value of the routing function.
+9. Write a test with a wrong ID to observe early flow termination.
+10. Add valid-target checking in production code.
 
-Kịch bản mong đợi:
+Expected scenario:
 
 ~~~text
 Choose an action
@@ -638,32 +638,32 @@ Confirm?
 Project inventory-api is ready.
 ~~~
 
-Nếu chọn “Open an existing project”, flow hỏi ID dự án. Nếu chọn “Cancel”, flow dừng ngay sau selector và không hỏi thêm dữ liệu.
+If “Open an existing project” is chosen, the flow asks for the project ID. If “Cancel” is chosen, the flow stops right after the selector without asking for further data.
 
-## 20. Checklist trước khi hoàn thiện ComponentFlow
+## 20. Checklist before finalizing ComponentFlow
 
-- [ ] Mỗi component có ID duy nhất và ổn định.
-- [ ] Không nhầm ID với nhãn hiển thị trong `name()`.
-- [ ] Hiểu thứ tự mặc định theo builder.
-- [ ] Chỉ dùng `next` khi cần rẽ nhánh hoặc kết thúc rõ ràng.
-- [ ] Mọi target không phải `null` đều trỏ tới ID đã khai báo.
-- [ ] `null` chỉ biểu diễn điều kiện dừng có chủ đích.
-- [ ] Giá trị selector được ánh xạ đúng sang ID component.
-- [ ] Dùng `Optional` an toàn khi đọc kết quả selector.
-- [ ] Kiểm tra target động trước khi trả về.
-- [ ] Dùng `clone().reset()` khi tạo flow từ builder được inject.
-- [ ] Kiểm tra `storeResult` nếu cần đọc dữ liệu sau flow.
-- [ ] Không giả định component bị bỏ qua đã có kết quả.
-- [ ] Kiểm thử tất cả nhánh, nhánh hủy và target sai.
-- [ ] Kiểm tra điều kiện kết thúc nếu có đường quay lại bước cũ.
+- [ ] Every component has a unique and stable ID.
+- [ ] IDs are not confused with display labels in `name()`.
+- [ ] Default builder order is understood.
+- [ ] `next` is used only when branching or explicit termination is needed.
+- [ ] Every non-`null` target points to a declared ID.
+- [ ] `null` represents intentional termination only.
+- [ ] Selector values map accurately to component IDs.
+- [ ] `Optional` is used safely when reading selector results.
+- [ ] Dynamic targets are checked before returning.
+- [ ] `clone().reset()` is used when building flows from an injected builder.
+- [ ] `storeResult` is verified if data must be read after the flow.
+- [ ] Skipped components are not assumed to have results.
+- [ ] All branches, cancellation branch, and invalid targets are tested.
+- [ ] Termination conditions are verified if any path loops back to an earlier step.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Trong Spring Shell 3.x, `ComponentFlow` chạy component theo thứ tự builder nếu không có điều hướng tùy chỉnh. Hàm `next` cho phép trả về ID của bước tiếp theo. Trả `null` là cách dừng flow có chủ đích; trả về ID không tồn tại cũng khiến flow dừng ngay tại component hiện tại.
+In Spring Shell 3.x, `ComponentFlow` executes components in builder order when there is no custom navigation. The `next` function allows returning the ID of the next step. Returning `null` intentionally stops the flow; returning a non-existent ID also causes the flow to stop immediately at the current component.
 
-Vì hai trường hợp này có cùng hành vi dừng, lỗi gõ sai ID có thể trông giống một nhánh kết thúc hợp lệ. Hãy dùng hằng số cho ID, kiểm tra target động, tách rõ cancel với lỗi cấu hình và kiểm thử từng đường đi. Sau khi flow kết thúc, dùng `ComponentFlowResult.getContext()` để đọc các giá trị đã được lưu và không giả định những component bị bỏ qua đã tạo kết quả.
+Because both cases share the same stopping behavior, a typo in an ID can look like a valid terminal branch. Use constants for IDs, validate dynamic targets, distinguish cancellation from configuration errors, and test every path. After the flow finishes, use `ComponentFlowResult.getContext()` to read saved values and never assume skipped components produced results.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1.6 Reference: Components Flow](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
 - [Spring Shell 3.1 API: `ComponentFlow`](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/ComponentFlow.html)
@@ -676,4 +676,3 @@ Vì hai trường hợp này có cùng hành vi dừng, lỗi gõ sai ID có th�
 - [Spring Shell 3.1 API: `MultiItemSelectorSpec`](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/MultiItemSelectorSpec.html)
 - [Spring Shell 3.1 API: `ComponentContext`](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/context/ComponentContext.html)
 - [Spring Shell 3.1 API: `ResultMode`](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/ResultMode.html)
-

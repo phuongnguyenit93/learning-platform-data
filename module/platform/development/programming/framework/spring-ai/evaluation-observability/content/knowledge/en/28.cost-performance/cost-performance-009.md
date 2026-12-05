@@ -1,82 +1,82 @@
-# Giám sát quota, rate limit và tăng chi phí bất thường
+# Monitoring Quotas, Rate Limits, and Cost Anomalies
 
-Một ứng dụng Spring AI có thể hoạt động bình thường trong môi trường thử nghiệm nhưng gặp lỗi khi traffic tăng: provider trả `429`, hàng đợi request dài lên, retry làm số lần gọi model tăng và hóa đơn tăng nhanh hơn số người dùng. Nếu chỉ theo dõi CPU hoặc tổng số request, nhóm vận hành khó biết hệ thống đang chạm giới hạn RPM, TPM, số request đồng thời hay ngân sách của provider.
+A Spring AI application can run smoothly in testing yet hit failures as traffic grows: the provider returns `429`, request queues grow long, retries multiply model calls, and bills rise faster than user counts. Monitoring only CPU or total request count makes it hard for operations teams to tell whether the system is hitting RPM, TPM, concurrent request limits, or provider budgets.
 
-Giám sát quota và chi phí cần kết hợp dữ liệu từ ứng dụng, provider và hệ thống billing. Ứng dụng biết request nào gọi model nào, tenant nào sử dụng và token usage thực tế; provider biết giới hạn tài khoản và trạng thái rate limit; billing cho biết chi phí đã được ghi nhận. Không có một nguồn đơn lẻ nào luôn phản ánh đầy đủ cả ba góc nhìn.
+Quota and cost monitoring must combine data from the application, provider, and billing system. The application knows which request called which model, which tenant triggered it, and actual token usage; the provider knows account limits and rate-limit state; billing knows recorded charges. No single source consistently captures all three views.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quota, rate limit, concurrency limit và budget.
-- Đo request, token, retry, lỗi `429` và mức sử dụng theo provider/model.
-- Thiết kế backoff, jitter, queue và concurrency control để tránh retry storm.
-- Ước tính chi phí theo usage và bảng giá có phiên bản.
-- Phát hiện bất thường bằng tốc độ tiêu thụ, baseline và phân khúc traffic.
-- Thiết lập dashboard, cảnh báo và runbook xử lý khi gần chạm giới hạn.
+- Distinguish quotas, rate limits, concurrency limits, and budgets.
+- Measure requests, tokens, retries, `429` errors, and utilization by provider/model.
+- Design backoff, jitter, queues, and concurrency controls to prevent retry storms.
+- Estimate costs using usage and versioned price tables.
+- Detect anomalies using burn rate, baselines, and traffic segmentation.
+- Configure dashboards, alerts, and runbooks for approaching limits.
 
-## 1. Hiểu các loại giới hạn
+## 1. Understanding Limit Types
 
-Các nhà cung cấp model có thể áp dụng nhiều loại giới hạn cùng lúc. Tên gọi và cách tính khác nhau giữa provider, model, region, project hoặc deployment. Luôn đối chiếu quota thực tế của tài khoản và API đang sử dụng.
+Model providers can enforce multiple limits simultaneously. Names and calculation rules vary across providers, models, regions, projects, and deployments. Always verify the actual quotas of the account and API you are using.
 
-| Loại giới hạn | Đơn vị thường gặp | Ý nghĩa vận hành |
+| Limit type | Common unit | Operational meaning |
 |---|---|---|
-| RPM (requests per minute) | Request/phút | Giới hạn số lần gọi trong một cửa sổ thời gian |
-| TPM (tokens per minute) | Token/phút | Giới hạn tổng token input và/hoặc output theo cách provider quy định |
-| RPD (requests per day) | Request/ngày | Giới hạn số lần gọi trong ngày hoặc chu kỳ billing |
-| TPD (tokens per day) | Token/ngày | Giới hạn token trong một ngày hoặc chu kỳ |
-| Concurrent requests | Request đồng thời | Giới hạn số request đang được xử lý cùng lúc |
-| Context window | Token trong một request | Giới hạn tổng token mà một lần gọi model có thể nhận hoặc sinh |
-| Spend/budget limit | Tiền theo kỳ | Ngưỡng ngân sách hoặc giới hạn chi tiêu của project/tài khoản |
-| Application rate limit | Request hoặc token theo tenant/user | Giới hạn do chính ứng dụng đặt để chia sẻ tài nguyên công bằng |
+| RPM (requests per minute) | Requests/minute | Caps calls within a time window |
+| TPM (tokens per minute) | Tokens/minute | Caps combined input and/or output tokens per provider rules |
+| RPD (requests per day) | Requests/day | Caps calls per day or billing cycle |
+| TPD (tokens per day) | Tokens/day | Caps tokens per day or cycle |
+| Concurrent requests | In-flight requests | Caps requests executing simultaneously |
+| Context window | Tokens per request | Caps total tokens a single model call can accept or generate |
+| Spend/budget limit | Dollars per period | Budget threshold or spend cap for a project/account |
+| Application rate limit | Requests or tokens per tenant/user | Application-enforced cap for fair resource sharing |
 
-Quota và rate limit có liên quan nhưng không đồng nghĩa. Quota thường biểu thị lượng tài nguyên được cấp trong một chu kỳ hoặc mức sử dụng được phép. Rate limit giới hạn tốc độ tiêu thụ tài nguyên trong cửa sổ ngắn. Một hệ thống có thể còn quota theo tháng nhưng vẫn bị từ chối vì đã vượt TPM trong phút hiện tại. Tương tự, budget cảnh báo hoặc giới hạn chi tiêu không nhất thiết đồng bộ tức thời với request API.
+Quotas and rate limits are related but not synonymous. A quota usually represents total resources allocated over a cycle or allowable consumption. A rate limit caps consumption speed within a short window. A system can have ample monthly quota left yet still be rejected for breaching TPM in the current minute. Likewise, budget alerts or spend limits do not necessarily synchronize instantaneously with API requests.
 
-Phân biệt thêm ba loại giới hạn:
+Also distinguish three limit categories:
 
-- **Hard limit:** vượt ngưỡng sẽ bị từ chối hoặc không thể tiếp tục cho đến khi quota được cấp lại hoặc thay đổi.
-- **Soft limit:** ngưỡng cảnh báo để nhóm vận hành giảm tốc độ, điều chỉnh model hoặc xin tăng quota.
-- **Application limit:** giới hạn do hệ thống tự đặt, ví dụ mỗi tenant tối đa 20 request/phút hoặc tối đa một ngân sách token/ngày.
+- **Hard limit:** crossing the threshold results in rejection or inability to proceed until quota resets or increases.
+- **Soft limit:** warning threshold prompting operators to throttle load, swap models, or request quota increases.
+- **Application limit:** self-imposed system cap, such as max 20 requests/minute per tenant or a daily token budget.
 
-Không suy luận quota chỉ từ một mã lỗi. `429` thường báo hiệu rate limit hoặc quota, nhưng nguyên nhân cụ thể cần đọc error code, response body đã được lọc và các header giới hạn mà provider cung cấp. Một lỗi billing hoặc quota hết chu kỳ có cách xử lý khác với một burst TPM ngắn.
+Never infer quota status from a single error code. `429` typically signals a rate limit or quota issue, yet pinpointing the exact cause requires reading the error code, filtered response body, and limit headers supplied by the provider. A billing exhaustion or periodic quota depletion requires different handling than a brief TPM burst.
 
-## 2. Xây dựng mô hình usage cho ứng dụng Spring AI
+## 2. Building a Usage Model for a Spring AI Application
 
-Mỗi lần gọi model nên tạo được một bản ghi usage có liên kết với request, model và mục đích sử dụng. Một schema tối thiểu có thể gồm:
+Every model call should emit a usage record linked to the request, model, and purpose. A minimal schema might contain:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `request_id` | Tra cứu request trong log/trace; không dùng làm metric label |
-| `provider`, `model`, `deployment` | Phân biệt nơi tiêu thụ quota |
-| `operation` | Chat, embedding, rerank hoặc tác vụ AI khác |
-| `tenant_tier` hoặc `tenant_group` | Phân tích phân bổ tài nguyên theo nhóm có cardinality hữu hạn |
-| `prompt_tokens`, `completion_tokens`, `total_tokens` | Đo mức tiêu thụ token thực tế khi provider trả usage |
-| `attempt`, `retry_count` | Phân biệt lần gọi đầu và retry |
-| `status`, `error_code`, `http_status` | Phân tích kết quả và nguyên nhân thất bại |
-| `duration_ms`, `queue_wait_ms` | Đo thời gian xử lý và thời gian chờ |
-| `pricing_version`, `estimated_cost` | Tính chi phí theo bảng giá được áp dụng |
-| `timestamp`, `environment`, `release_id` | Phân tích theo thời gian và phiên bản triển khai |
+| `request_id` | Look up requests in logs/traces; never use as a metric label |
+| `provider`, `model`, `deployment` | Identify where quota was consumed |
+| `operation` | Chat, embedding, rerank, or other AI operation |
+| `tenant_tier` or `tenant_group` | Analyze resource distribution across bounded-cardinality groups |
+| `prompt_tokens`, `completion_tokens`, `total_tokens` | Measure actual token consumption when provider supplies usage |
+| `attempt`, `retry_count` | Distinguish initial calls from retries |
+| `status`, `error_code`, `http_status` | Analyze outcomes and failure causes |
+| `duration_ms`, `queue_wait_ms` | Measure processing time and wait time |
+| `pricing_version`, `estimated_cost` | Compute costs under the applied price table |
+| `timestamp`, `environment`, `release_id` | Analyze across time and deployment versions |
 
-Ghi các định danh chi tiết như `request_id`, `trace_id`, `conversation_ref` trong log hoặc trace. Với metrics, chỉ dùng label có tập giá trị hữu hạn như provider, model, operation, environment, status hoặc tenant tier. Nếu tạo label cho từng user hoặc tenant ID, số chuỗi time series có thể tăng theo quy mô người dùng và làm quá tải backend metrics.
+Record fine-grained identifiers such as `request_id`, `trace_id`, and `conversation_ref` in logs or traces. In metrics, use only bounded-value labels such as provider, model, operation, environment, status, or tenant tier. Creating labels per user or tenant ID scales time series with user count and can overload the metrics backend.
 
-### 2.1. Đo request, token và retry
+### 2.1. Measuring Requests, Tokens, and Retries
 
-Những metric cơ bản nên có:
+Essential metrics to maintain:
 
-| Metric gợi ý | Loại | Dùng để |
+| Suggested metric | Type | Purpose |
 |---|---|---|
-| `spring.ai.provider.requests` | Counter | Tổng số lần gọi provider theo status |
-| `spring.ai.provider.tokens` | DistributionSummary hoặc Counter | Phân phối hoặc tổng token theo chiều input/output |
-| `spring.ai.provider.retries` | Counter | Số lần retry do timeout, rate limit hoặc lỗi tạm thời |
-| `spring.ai.provider.rate.limited` | Counter | Số response bị rate limit |
-| `spring.ai.provider.request.duration` | Timer | Latency của provider call |
-| `spring.ai.provider.queue.wait` | Timer | Thời gian request chờ được cấp slot |
-| `spring.ai.provider.inflight` | Gauge | Số request đang chạy |
-| `spring.ai.cost.estimated` | Counter hoặc DistributionSummary | Chi phí ước tính theo currency và model |
+| `spring.ai.provider.requests` | Counter | Total provider calls by status |
+| `spring.ai.provider.tokens` | DistributionSummary or Counter | Token distribution or totals across input/output dimensions |
+| `spring.ai.provider.retries` | Counter | Retry counts due to timeouts, rate limits, or transient errors |
+| `spring.ai.provider.rate.limited` | Counter | Number of rate-limited responses |
+| `spring.ai.provider.request.duration` | Timer | Provider call latency |
+| `spring.ai.provider.queue.wait` | Timer | Time a request waits for a slot |
+| `spring.ai.provider.inflight` | Gauge | Active in-flight requests |
+| `spring.ai.cost.estimated` | Counter or DistributionSummary | Estimated cost by currency and model |
 
-Tên metric là quy ước nội bộ để minh họa. Khi dùng Micrometer, tên metric có thể được chuẩn hóa theo registry và backend. Thống nhất naming convention và đơn vị trước khi tạo dashboard.
+Metric names are illustrative internal conventions. When using Micrometer, names can be normalized according to your registry and backend. Standardize naming conventions and units before building dashboards.
 
-### 2.2. Ví dụ ghi usage bằng Micrometer
+### 2.2. Example Recording Usage with Micrometer
 
-Ví dụ sau minh họa cách ghi số token, request và rate limit bằng `MeterRegistry`. `promptTokens` và `completionTokens` phải lấy từ usage metadata của response provider; không tự suy ra số token từ số ký tự.
+The example below illustrates recording tokens, requests, and rate limits using `MeterRegistry`. `promptTokens` and `completionTokens` must come from provider response usage metadata; never infer token counts from character length.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -131,215 +131,215 @@ public class ProviderUsageMetrics {
 }
 ```
 
-Trong ứng dụng thật, hãy ghi cả request thành công, lỗi provider, timeout và retry. Nếu một request được retry ba lần, metric provider request phản ánh ba lần gọi thực tế; metric request nghiệp vụ chỉ phản ánh một request từ người dùng. Tách hai khái niệm giúp thấy retry đang làm tăng tải và chi phí như thế nào.
+In real applications, record successes, provider errors, timeouts, and retries alike. If one request retries three times, provider request metrics reflect three actual calls, whereas business request metrics reflect one user request. Separating these two concepts reveals how retries amplify load and cost.
 
-Khi dùng Spring AI, có thể lấy usage từ `ChatResponse` metadata nếu provider và phiên bản Spring AI đang dùng trả dữ liệu này. Tên kiểu, getter và khả năng cung cấp usage thay đổi theo phiên bản/provider; hãy kiểm tra API cụ thể của dự án. Nếu provider không trả usage cho một response lỗi hoặc streaming chưa hoàn tất, ghi trạng thái thiếu dữ liệu thay vì giả định bằng 0.
+With Spring AI, usage can be extracted from `ChatResponse` metadata when supported by your provider and Spring AI version. Exact type names, getters, and availability vary by release/provider; check your project's specific API. If a provider omits usage on an error response or incomplete stream, record a missing-data state rather than defaulting to 0.
 
-## 3. Đọc tín hiệu rate limit và quota từ provider
+## 3. Reading Rate-Limit and Quota Signals from Providers
 
-Khi một request bị từ chối, cần lưu đủ metadata để phân loại nguyên nhân. Các header có thể có tùy provider:
+When a request is rejected, persist enough metadata to classify the root cause. Possible provider headers include:
 
-- Giới hạn request hoặc token cho cửa sổ hiện tại.
-- Mức sử dụng còn lại trong cửa sổ.
-- Thời điểm hoặc khoảng thời gian reset.
-- `Retry-After` chỉ định thời gian nên chờ trước khi thử lại.
-- Request ID do provider cấp để hỗ trợ tra cứu phía nhà cung cấp.
+- Request or token limit for the current window.
+- Remaining allowance in the window.
+- Reset timestamp or duration.
+- `Retry-After` indicating how long to wait before retrying.
+- Provider-issued request ID to assist vendor support lookups.
 
-Không phải provider nào cũng trả mọi header và tên header không thống nhất. Hãy xây dựng adapter theo provider để đọc những trường được tài liệu chính thức hỗ trợ. Không ghi nguyên response body nếu nó có thể chứa nội dung request hoặc dữ liệu nhạy cảm; chỉ lưu error code, status, các header quota được allowlist và provider request ID.
+Not every provider returns every header, and header names are not uniform. Build provider-specific adapters reading officially documented fields. Never log raw response bodies if they could contain request content or sensitive data; log only error codes, status, allowlisted quota headers, and provider request IDs.
 
-### 3.1. Phân loại lỗi trước khi retry
+### 3.1. Classifying Errors Before Retrying
 
-| Tình huống | Dấu hiệu thường gặp | Hướng xử lý |
+| Scenario | Common indicators | Action |
 |---|---|---|
-| Rate limit ngắn hạn | `429`, error code giới hạn tốc độ, có thể có `Retry-After` | Chờ theo chỉ dẫn, backoff và giới hạn retry |
-| Quota cạn theo chu kỳ | `429` hoặc mã quota, reset ở thời điểm xa hơn | Đưa vào queue hoặc giảm tải đến khi reset; xem xét tăng quota |
-| Budget/billing exhausted | Error code billing hoặc budget | Dừng request không thiết yếu, kiểm tra budget/account; retry liên tục không giải quyết được |
-| Context quá dài | Lỗi input/token limit hoặc request validation | Giảm context, chia nhỏ hoặc chọn model có context window phù hợp |
-| Authentication/permission | `401` hoặc `403` | Kiểm tra credential và quyền; không retry tự động như lỗi tạm thời |
-| Provider unavailable | `5xx`, connection reset hoặc timeout | Retry có giới hạn, circuit breaker và fallback nếu phù hợp |
-| Request không hợp lệ | `400` hoặc lỗi validation | Sửa request; không retry nguyên trạng |
+| Short-term rate limit | `429`, rate-limit error code, possibly `Retry-After` | Wait as instructed, back off, and cap retries |
+| Periodic quota exhausted | `429` or quota code, distant reset timestamp | Queue or shed load until reset; consider quota increase |
+| Budget/billing exhausted | Billing or budget error code | Stop non-essential requests, check budget/account; retrying endlessly won't help |
+| Context too long | Input/token limit or request validation error | Trim context, split input, or pick a larger-context model |
+| Authentication/permission | `401` or `403` | Verify credentials and permissions; never auto-retry as transient |
+| Provider unavailable | `5xx`, connection resets, or timeouts | Bounded retries, circuit breaker, and fallback if suitable |
+| Invalid request | `400` or validation error | Fix request; never retry unchanged |
 
-Status code chỉ là một phần của bằng chứng. Cần dùng error code có cấu trúc của provider và phân loại theo hợp đồng API. Một số dịch vụ có thể trả `429` cho nhiều loại quota khác nhau; đừng giả định tất cả đều reset sau một giây.
+Status codes are only part of the evidence. Inspect the provider's structured error codes and classify per the API contract. Some services return `429` for several distinct quota types; never assume all of them reset after one second.
 
-### 3.2. Theo dõi mức sử dụng quota
+### 3.2. Tracking Quota Utilization
 
-Nếu provider cung cấp limit và remaining, có thể tính tỷ lệ sử dụng:
+When a provider reports limit and remaining values, utilization can be computed as:
 
 \[
 \text{Utilization} = \frac{\text{Limit} - \text{Remaining}}{\text{Limit}} \times 100\%
 \]
 
-Ví dụ limit 100.000 token/phút, remaining 15.000 token thì utilization theo cửa sổ hiện tại là 85%. Chỉ tính khi limit và remaining cùng đơn vị, cùng phạm vi và cùng cửa sổ. Nếu provider không cung cấp remaining, ước tính từ usage của ứng dụng và ghi rõ đó là số ước tính.
+For example, with a limit of 100,000 tokens/minute and 15,000 tokens remaining, utilization in the current window is 85%. Compute this only when limit and remaining share the same unit, scope, and window. If the provider omits remaining values, estimate from application usage and explicitly label it as an estimate.
 
-Không coi một snapshot utilization là dự báo chính xác. Nếu traffic tăng đột ngột, remaining có thể thay đổi ngay sau khi đọc. Dashboard nên hiển thị timestamp, cửa sổ quota và nguồn dữ liệu.
+Never treat a utilization snapshot as a precise forecast. If traffic spikes suddenly, remaining capacity can drop immediately after reading. Dashboards should show the timestamp, quota window, and data source.
 
-## 4. Điều phối tải và xử lý 429 an toàn
+## 4. Load Shaping and Handling 429s Safely
 
-Khi nhiều request cùng gọi một model, chỉ retry từng request một cách độc lập có thể tạo retry storm: càng bị giới hạn thì càng có nhiều request gửi lại, khiến tình trạng xấu hơn. Cần kết hợp rate limiter, queue, giới hạn concurrency và retry policy.
+When many requests call the same model concurrently, having each request retry independently can trigger a retry storm: the more throttled requests are, the more retries fire, worsening congestion. Combine rate limiters, queues, concurrency caps, and retry policies.
 
-### 4.1. Token bucket và giới hạn theo nhiều chiều
+### 4.1. Token Buckets and Multi-Dimensional Limits
 
-Token bucket là một cách điều tiết tốc độ phổ biến. Bucket có dung lượng tối đa và được nạp token theo tốc độ cố định. Mỗi request lấy một hoặc nhiều token trước khi chạy; nếu không đủ, request chờ hoặc bị từ chối theo chính sách.
+Token buckets are a common rate-shaping mechanism. A bucket has a maximum capacity and refills at a fixed rate. Each request acquires one or more tokens before running; if insufficient tokens exist, the request waits or is rejected per policy.
 
-Với model API, chi phí của request phụ thuộc độ dài input và output dự kiến. Có thể ước tính số token cần reserve trước khi gọi, sau đó đối soát với usage thực tế khi response hoàn tất. Đây chỉ là cơ chế điều phối nội bộ; quota provider vẫn là nguồn giới hạn cuối cùng.
+For model APIs, request cost depends on input length and expected output. You can estimate tokens to reserve before calling, then reconcile against actual usage once the response completes. This is strictly an internal shaping mechanism; provider quotas remain the ultimate authority.
 
-Nên cân nhắc giới hạn ở các phạm vi:
+Consider enforcing limits across these scopes:
 
-- Toàn provider/project để tránh tổng tải vượt quota chia sẻ.
-- Theo model hoặc deployment vì mỗi model có giới hạn riêng.
-- Theo operation như chat, embedding và rerank.
-- Theo tenant tier hoặc nhóm nghiệp vụ để bảo đảm công bằng.
-- Theo request concurrency để giới hạn số lời gọi đang chạy.
+- Across the provider/project to keep total load within shared quotas.
+- Per model or deployment, since each model carries its own limits.
+- Per operation such as chat, embedding, and rerank.
+- Per tenant tier or business group to ensure fairness.
+- By request concurrency to cap simultaneously running calls.
 
-Nếu có nhiều instance ứng dụng, limiter chỉ chạy trong bộ nhớ từng instance sẽ không đảm bảo tổng tải toàn hệ thống. Cần một limiter phân tán hoặc gateway chung nếu quota được chia sẻ giữa các instance. Đồng thời phải tính đến giới hạn của chính kho limiter để nó không trở thành điểm nghẽn.
+Across multiple application instances, an in-memory per-instance limiter cannot enforce cluster-wide load limits. Use a distributed limiter or shared gateway whenever quotas are shared across instances. Also account for limits on the limiter store itself so it does not become a bottleneck.
 
-### 4.2. Backoff và jitter
+### 4.2. Backoff and Jitter
 
-Khi lỗi là tạm thời và có thể retry, dùng exponential backoff với jitter để các request không cùng thức dậy tại một thời điểm. Công thức full jitter thường dùng:
+When errors are transient and retryable, apply exponential backoff with jitter so requests do not wake up in lockstep. A common full-jitter formula is:
 
 \[
 \text{delay}_n = U(0, \min(\text{cap}, \text{base} \times 2^n))
 \]
 
-Trong đó `U(0, x)` là số ngẫu nhiên đều từ 0 đến x, `base` là thời gian chờ ban đầu và `cap` là giới hạn tối đa. Nếu response có `Retry-After`, hãy tôn trọng giá trị đó theo tài liệu provider; có thể thêm jitter nhỏ sau thời gian tối thiểu để tránh đồng loạt retry.
+Where `U(0, x)` is a uniform random draw between 0 and `x`, `base` is initial delay, and `cap` is maximum delay. When a response includes `Retry-After`, honor that value per provider docs; you can add slight jitter after the minimum wait to prevent synchronized retry waves.
 
-Một retry policy cần có:
+A retry policy should specify:
 
-- Số lần retry tối đa.
-- Deadline tổng của request và timeout mỗi lần gọi.
-- Backoff cap và jitter.
-- Danh sách lỗi có thể retry; không retry lỗi validation, auth hoặc billing không thể phục hồi.
-- Giới hạn số request retry đồng thời.
-- Cơ chế ghi retry count và nguyên nhân vào metrics/log.
+- Maximum retry attempts.
+- Overall request deadline and per-attempt timeout.
+- Backoff cap and jitter.
+- Allowlist of retryable errors; never retry unrecoverable validation, auth, or billing errors.
+- Cap on concurrent retry requests.
+- Recording of retry counts and reasons in metrics/logs.
 
-Với tool có side effect như tạo đơn hàng hoặc hoàn tiền, phải dùng idempotency key hoặc cơ chế chống thực thi lặp trước khi retry. Việc gọi model để sinh văn bản thường ít rủi ro side effect hơn, nhưng vẫn tiêu tốn quota và chi phí ở mỗi lần thử.
+For tools with side effects such as placing orders or issuing refunds, require idempotency keys or duplicate-execution guards before retrying. Text-generation model calls carry lower side-effect risk, yet still consume quota and money on every attempt.
 
-### 4.3. Queue, concurrency và circuit breaker
+### 4.3. Queues, Concurrency, and Circuit Breakers
 
-Nếu rate limiter cho phép request chờ, hãy giới hạn độ dài queue và thời gian chờ tối đa. Khi queue đầy, trả lỗi có kiểm soát hoặc dùng fallback đã được phê duyệt. Không giữ request vô thời hạn vì nó có thể hết deadline trước khi được xử lý.
+If a rate limiter lets requests wait, bound queue length and maximum wait time. When the queue fills, return a controlled error or route to an approved fallback. Never hold requests indefinitely, as they can miss user deadlines before being served.
 
-Semaphore hoặc bulkhead giới hạn số lời gọi đồng thời đến một provider/model. Circuit breaker tạm dừng lời gọi khi provider liên tục lỗi, giúp hệ thống không tiếp tục dồn tải vào dependency đang suy giảm. Khi circuit half-open, chỉ cho một số probe nhỏ để kiểm tra phục hồi.
+Semaphores or bulkheads limit simultaneous calls to a provider/model. Circuit breakers temporarily halt calls when a provider errors repeatedly, keeping the system from hammering a degraded dependency. In the half-open state, allow only a few probe requests to test recovery.
 
-Fallback model có thể duy trì khả năng phục vụ nhưng cần xem xét chất lượng, context window, giá và quota riêng của model dự phòng. Không chuyển toàn bộ traffic sang model rẻ hoặc model dự phòng mà không đo lại quality và usage.
+Fallback models can preserve availability, provided you verify quality, context window, pricing, and dedicated quotas of the backup model. Never shift all traffic onto a cheaper or fallback model without re-measuring quality and usage.
 
-## 5. Tính chi phí theo usage và bảng giá có phiên bản
+## 5. Calculating Cost from Usage and Versioned Price Tables
 
-Chi phí cần được ước tính từ usage thực tế và bảng giá đúng thời điểm. Với model tính giá theo token, công thức đơn giản:
+Costs must be estimated from actual usage and the price table active at the time. For token-billed models, a simple formula is:
 
 \[
 \text{Cost} = \frac{T_{in} \times P_{in}}{10^6} + \frac{T_{out} \times P_{out}}{10^6}
 \]
 
-Trong đó:
+Where:
 
-- (T_{in}): số input token.
-- (T_{out}): số output token.
-- (P_{in}), (P_{out}): giá trên một triệu token theo currency và pricing version tương ứng.
+- (T_{in}): input tokens.
+- (T_{out}): output tokens.
+- (P_{in}), (P_{out}): prices per million tokens in the corresponding currency and pricing version.
 
-Một số provider có giá riêng cho cached input, reasoning token, image/audio token, batch request, tool hoặc model variant. Công thức thực tế phải theo bảng giá provider và cách họ tính billable usage. Không giả định mọi token đều cùng một đơn giá.
+Some providers have separate rates for cached input, reasoning tokens, image/audio tokens, batch requests, tools, or model variants. The actual formula must follow the provider's price sheet and billable usage rules. Never assume all tokens share a single unit rate.
 
-Ví dụ minh họa: một model có giá giả định 2 USD/triệu input token và 8 USD/triệu output token. Một request dùng 800 input token và 200 output token:
+Illustrative example: a model has a hypothetical price of 2 USD/million input tokens and 8 USD/million output tokens. One request uses 800 input tokens and 200 output tokens:
 
 \[
 \text{Cost} = \frac{800 \times 2}{1,000,000} + \frac{200 \times 8}{1,000,000} = 0.0032\text{ USD}
 \]
 
-Con số này là ước tính theo bảng giá giả định, chưa bao gồm thuế, phí bổ sung, cache hoặc các thành phần billing khác.
+This figure is an estimate from hypothetical pricing, excluding taxes, surcharges, caching, or other billing items.
 
-### 5.1. Lưu pricing version
+### 5.1. Storing Pricing Versions
 
-Không hard-code một đơn giá vĩnh viễn trong code. Lưu bảng giá với các trường:
+Never hard-code permanent unit prices in source code. Store price tables with fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `provider`, `model`, `deployment` | Phạm vi giá áp dụng |
-| `input_price_per_million` | Giá input token |
-| `output_price_per_million` | Giá output token |
-| `cached_input_price` | Giá cached token nếu có |
-| `currency` | Đơn vị tiền tệ |
-| `effective_from`, `effective_to` | Khoảng hiệu lực |
-| `pricing_version`, `source_checked_at` | Phiên bản và thời điểm đối chiếu |
+| `provider`, `model`, `deployment` | Applicable price scope |
+| `input_price_per_million` | Input token price |
+| `output_price_per_million` | Output token price |
+| `cached_input_price` | Cached token price if applicable |
+| `currency` | Currency unit |
+| `effective_from`, `effective_to` | Validity window |
+| `pricing_version`, `source_checked_at` | Version and verification timestamp |
 
-Mỗi usage record nên gắn `pricing_version`. Khi provider đổi giá, lịch sử chi phí vẫn có thể tái tính theo bảng giá tại thời điểm request. Nếu dùng giá quy đổi nội bộ hoặc discount theo hợp đồng, cần lưu riêng giá niêm yết và giá thực trả để tránh nhầm lẫn.
+Every usage record should tag `pricing_version`. When providers revise prices, historical costs can still be recomputed under the price table active at request time. When using internal FX conversions or contract discounts, store list prices separately from net paid prices to prevent confusion.
 
-### 5.2. Phân biệt chi phí ước tính và billing thực tế
+### 5.2. Distinguishing Estimated Cost from Actual Billing
 
-Ứng dụng thường có thể tính ước tính gần thời gian thực từ usage. Billing thực tế của provider có thể cập nhật trễ và bao gồm điều chỉnh, discount, cache, batch, phí công cụ hoặc quy tắc làm tròn. Hãy hiển thị hai chỉ số riêng:
+Applications can usually compute near-real-time estimates from usage. Actual provider billing can lag and include adjustments, discounts, caching, batch rates, tool fees, or rounding rules. Display two separate metrics:
 
-- `estimated_cost`: tính từ usage ứng dụng và pricing version.
-- `billed_cost`: lấy từ báo cáo billing chính thức của provider.
+- `estimated_cost`: computed from application usage and `pricing_version`.
+- `billed_cost`: sourced from official provider billing reports.
 
-Định kỳ đối soát theo ngày hoặc chu kỳ billing. Chênh lệch lớn có thể do usage thiếu, request lỗi vẫn bị tính phí, retry, token loại đặc biệt, model mapping sai hoặc pricing version không đúng.
+Reconcile periodically by day or billing cycle. Large gaps can stem from missing usage, billed error requests, retries, special token types, wrong model mappings, or outdated pricing versions.
 
-## 6. Phát hiện tăng chi phí bất thường
+## 6. Detecting Abnormal Cost Spikes
 
-Tổng chi phí tăng chưa chắc là bất thường nếu số request hoặc người dùng tăng tương ứng. Cần theo dõi cả chi phí tuyệt đối và chi phí trên mỗi đơn vị công việc.
+Higher total spend is not necessarily anomalous if requests or users grew proportionally. Track both absolute spend and cost per unit of work.
 
-Các chỉ số nên theo dõi:
+Metrics to watch:
 
-- Tổng chi phí theo giờ/ngày/tháng và tốc độ tiêu thụ ngân sách.
-- Cost/request, cost/successful task và cost/tenant tier.
-- Input token và output token trung bình, p95 và phân phối.
-- Retry rate, fallback rate, số lần gọi model trên một request nghiệp vụ.
-- Tỷ lệ cache hit nếu provider hoặc ứng dụng có caching.
-- Tỷ lệ request không tạo ra kết quả hữu ích nhưng vẫn tiêu thụ token.
+- Hourly/daily/monthly total spend and budget burn rate.
+- Cost/request, cost/successful task, and cost/tenant tier.
+- Mean, p95, and distribution of input tokens and output tokens.
+- Retry rate, fallback rate, and model calls per business request.
+- Cache hit rate if the provider or application uses caching.
+- Share of requests producing no useful output while still burning tokens.
 
-### 6.1. Baseline và ngưỡng bất thường
+### 6.1. Baselines and Anomaly Thresholds
 
-Một cách đơn giản là so sánh giá trị hiện tại với baseline cùng khung giờ hoặc cùng ngày trong tuần. Ví dụ:
+A simple method compares current values against a baseline for the same hour of day or day of week. For example:
 
 \[
 \text{Relative change} = \frac{\text{Current} - \text{Baseline}}{\max(\text{Baseline}, \epsilon)} \times 100\%
 \]
 
-Trong đó ε là ngưỡng nhỏ để tránh chia cho 0. Chỉ dùng relative change khi baseline đủ lớn; khi baseline thấp, cần thêm ngưỡng tuyệt đối.
+Where `ε` is a small floor preventing division by zero. Use relative change only when the baseline is large enough; at low baselines, pair with an absolute threshold.
 
-Có thể bắt đầu bằng các rule:
+You can start with rules like:
 
-- Cost/hour vượt 150% median của các giờ tương đương trong 7 ngày gần nhất và vượt mức tiền tối thiểu.
-- Cost/request tăng hơn 30% so với baseline sau khi traffic và model mix đã được tính đến.
-- Output tokens p95 tăng mạnh trong khi số request gần như không đổi.
-- Retry rate hoặc model calls/business request tăng liên tục.
-- Forecast cuối kỳ vượt budget được cấp.
+- Cost/hour exceeds 150% of the median for comparable hours over the past 7 days and exceeds a minimum dollar floor.
+- Cost/request rises more than 30% above baseline after accounting for traffic and model mix.
+- Output token p95 jumps sharply while request count remains nearly flat.
+- Retry rate or model calls/business request climbs steadily.
+- End-of-period spend forecast exceeds allocated budget.
 
-Đây là ngưỡng minh họa. Cần hiệu chỉnh bằng dữ liệu lịch sử, ngày cao điểm, campaign và chu kỳ nghiệp vụ. Không tạo cảnh báo chỉ dựa trên một phần trăm nếu lượng mẫu quá nhỏ.
+These thresholds are illustrative. Calibrate using historical data, peak days, campaigns, and business cycles. Never trigger alerts on a percentage alone when sample size is tiny.
 
-### 6.2. Những nguyên nhân phổ biến
+### 6.2. Common Root Causes
 
-| Dấu hiệu | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Input tokens/request tăng | Prompt dài, lịch sử chat không giới hạn, RAG trả quá nhiều chunk | Prompt version, message count, top-k, context size |
-| Output tokens/request tăng | Thiếu max output, prompt yêu cầu giải thích dài, model behavior đổi | Generation config, finish reason, output length |
-| Provider calls/request tăng | Retry storm, tool loop, gọi model nhiều vòng | Trace span, retry count, tool call sequence |
-| Chi phí tăng dù request không đổi | Model/deployment đắt hơn, pricing đổi, token mix thay đổi | Model mapping, pricing version, billing report |
-| Một tenant chiếm phần lớn quota | Burst traffic, batch job, automation lỗi hoặc lạm dụng | Usage theo tenant tier, route và thời điểm |
-| Cost tăng cùng error rate | Retry khi lỗi provider, timeout nhưng request vẫn bị tính phí | Provider request ID, retry, timeout và billing reconciliation |
-| Embedding cost tăng | Re-index lặp lại, ingest trùng hoặc batch không giới hạn | Job schedule, document count, embedding request rate |
+| Input tokens/request increase | Long prompts, unbounded chat history, RAG returning too many chunks | Prompt version, message count, `top-k`, context size |
+| Output tokens/request increase | Missing `max_output_tokens`, prompt asking for long explanations, changed model behavior | Generation config, finish reason, output length |
+| Provider calls/request increase | Retry storms, tool loops, multi-round model calls | Trace spans, retry counts, tool call sequences |
+| Cost rises while requests stay flat | More expensive model/deployment, price change, shifted token mix | Model mapping, pricing version, billing reports |
+| One tenant consumes most quota | Traffic bursts, batch jobs, buggy automation, or abuse | Usage by tenant tier, route, and timestamp |
+| Cost rises alongside error rate | Retrying provider errors, timeouts still billed by provider | Provider request IDs, retries, timeouts, and billing reconciliation |
+| Embedding cost rises | Repeated re-indexing, duplicate ingestion, or unbounded batches | Job schedules, document counts, embedding request rates |
 
-Không kết luận có hành vi lạm dụng chỉ từ một spike. Hãy kiểm tra traffic hợp lệ, lịch batch, release mới và thay đổi bảng giá trước khi khóa tenant hoặc giảm quota.
+Do not conclude abuse from a single spike. Check legitimate traffic, batch schedules, recent releases, and pricing changes before throttling tenants or cutting quotas.
 
-## 7. Dashboard và cảnh báo quota/cost
+## 7. Quota and Cost Dashboards and Alerts
 
-Một dashboard hiệu quả nên có các panel sau:
+An effective dashboard should include these panels:
 
-| Panel | Nội dung | Mục tiêu |
+| Panel | Contents | Goal |
 |---|---|---|
-| Quota utilization | RPM/TPM used, remaining, reset time | Biết còn bao nhiêu capacity trong cửa sổ |
-| Provider responses | 2xx, 429, 5xx, timeout theo provider/model | Nhận diện rate limit và lỗi dependency |
-| Token consumption | Input/output token theo phút và theo model | Dự báo TPM và cost |
-| Concurrency/queue | In-flight, queue depth, wait duration | Phát hiện nghẽn trước khi bị từ chối |
-| Retry/fallback | Retry rate, attempts/request, fallback rate | Nhận diện retry storm và model switching |
-| Cost | Cost/hour, day-to-date, month-to-date, forecast | Theo dõi burn rate và budget |
-| Unit economics | Cost/request, cost/successful task | Biết hiệu quả chi tiêu |
-| Tenant distribution | Usage theo tier hoặc nhóm tenant | Phát hiện mất cân bằng tài nguyên |
+| Quota utilization | RPM/TPM used, remaining, reset time | See remaining headroom in current windows |
+| Provider responses | 2xx, 429, 5xx, timeouts by provider/model | Spot rate limits and dependency failures |
+| Token consumption | Input/output tokens per minute and per model | Forecast TPM and spend |
+| Concurrency/queues | In-flight count, queue depth, wait duration | Detect congestion before rejections begin |
+| Retries/fallbacks | Retry rate, attempts/request, fallback rate | Detect retry storms and model switching |
+| Cost | Cost/hour, day-to-date, month-to-date, forecast | Track burn rate and budgets |
+| Unit economics | Cost/request, cost/successful task | Measure spending efficiency |
+| Tenant distribution | Usage by tier or tenant group | Spot resource imbalances |
 
-Hiển thị provider, model, deployment, environment và khoảng thời gian đang xem. Với quota, hiển thị đơn vị, cửa sổ reset và timestamp của lần cập nhật cuối. Nếu quota không có API để đọc remaining, gắn nhãn “ước tính từ usage” trên dashboard.
+Display the provider, model, deployment, environment, and time window under view. For quotas, show units, reset windows, and last-updated timestamps. When a provider lacks an API to read remaining quota, label it "estimated from usage" on the dashboard.
 
-### 7.1. Ví dụ truy vấn PromQL
+### 7.1. Example PromQL Queries
 
-Các truy vấn dưới đây giả định exporter đã tạo metric tương ứng. Tên metric thực tế phụ thuộc Micrometer registry và quy tắc đặt tên backend.
+The queries below assume an exporter emits matching metrics. Actual metric names depend on the Micrometer registry and backend naming rules.
 
-Tỷ lệ response rate limited trong 5 phút:
+5-minute rate-limited response ratio:
 
 ```promql
 sum(rate(spring_ai_provider_requests_total{status="rate_limited"}[5m]))
@@ -347,7 +347,7 @@ sum(rate(spring_ai_provider_requests_total{status="rate_limited"}[5m]))
 clamp_min(sum(rate(spring_ai_provider_requests_total[5m])), 1)
 ```
 
-Tốc độ input token theo model:
+Input token rate by model:
 
 ```promql
 sum by (model) (
@@ -363,38 +363,38 @@ sum(rate(spring_ai_provider_retries_total[5m]))
 clamp_min(sum(rate(spring_ai_provider_requests_total[5m])), 1)
 ```
 
-Metric từ `DistributionSummary` có thể được xuất thành `_sum` và `_count`; xác nhận tên thực tế qua endpoint metrics hoặc backend trước khi dùng query. Nếu muốn hiển thị token trung bình mỗi request, dùng tỷ lệ tổng token với số request tương ứng trong cùng khoảng thời gian.
+Metrics from `DistributionSummary` may export as `_sum` and `_count`; confirm exact names via the metrics endpoint or backend before using queries. To display average tokens per request, divide total token rate by the matching request rate over the same window.
 
-### 7.2. Ngưỡng cảnh báo tham khảo
+### 7.2. Reference Alert Thresholds
 
-| Mức | Điều kiện ví dụ | Hành động |
+| Severity | Example condition | Action |
 |---|---|---|
-| Warning | Quota utilization trên 70% trong nhiều cửa sổ liên tiếp | Kiểm tra dự báo traffic và batch job |
-| High | Quota utilization trên 85% hoặc 429 bắt đầu tăng | Giảm tốc độ, giới hạn concurrency, kiểm tra retry |
-| Critical | Quota trên 95%, 429 kéo dài hoặc budget burn vượt forecast | Ưu tiên traffic quan trọng, tạm dừng tác vụ không thiết yếu, kích hoạt runbook |
-| Cost anomaly | Cost/hour vượt baseline và ngưỡng tuyệt đối | Phân tích model, tenant, retry, token và release |
-| Budget forecast | Dự báo chi tiêu vượt budget trước cuối kỳ | Thông báo owner, giảm tải hoặc xin điều chỉnh budget |
+| Warning | Quota utilization above 70% over consecutive windows | Check traffic forecasts and batch jobs |
+| High | Quota utilization above 85% or 429s beginning to rise | Throttle rate, cap concurrency, inspect retries |
+| Critical | Quota above 95%, sustained 429s, or burn rate exceeding forecast | Prioritize critical traffic, pause non-essential tasks, trigger runbook |
+| Cost anomaly | Cost/hour exceeds baseline and absolute floor | Inspect models, tenants, retries, tokens, and releases |
+| Budget forecast | Projected spend exceeds budget before period end | Notify owner, shed load, or request budget adjustment |
 
-Không chỉ cảnh báo khi đã nhận 429. Utilization và tốc độ tiêu thụ có thể báo trước sự cố. Ngưỡng 70/85/95% chỉ là ví dụ; quota có thể reset theo rolling window hoặc được provider điều chỉnh, vì vậy phải dùng cửa sổ phù hợp.
+Do not alert only after receiving 429s. Utilization and burn rate give early warning before outages. Thresholds of 70/85/95% are examples; quotas may reset on rolling windows or be adjusted by providers, so match your window carefully.
 
-## 8. Bảo vệ ngân sách ở tầng ứng dụng
+## 8. Application-Layer Budget Protection
 
-Provider budget thường không thay thế được cơ chế kiểm soát chi phí theo nghiệp vụ. Ứng dụng có thể cần ngân sách riêng cho tenant, feature hoặc loại tác vụ.
+Provider budgets generally cannot replace business-level cost controls. Applications often require dedicated budgets per tenant, feature, or task type.
 
-Một policy có thể gồm:
+A policy might include:
 
-- Giới hạn request/phút và token/ngày theo tenant tier.
-- Ngân sách chi phí theo tháng cho từng nhóm tính năng.
-- Giới hạn số lần gọi model trong một request nghiệp vụ.
-- Giới hạn độ dài lịch sử hội thoại và số chunk RAG.
-- Giới hạn `max_output_tokens` theo loại tác vụ.
-- Dành capacity cho tác vụ ưu tiên cao; trì hoãn hoặc từ chối tác vụ batch khi gần chạm quota.
+- Requests/minute and tokens/day limits per tenant tier.
+- Monthly cost budgets per feature group.
+- Cap on model calls within a single business request.
+- Limits on conversation history length and RAG chunk counts.
+- `max_output_tokens` caps per task type.
+- Reserved capacity for high-priority tasks; deferring or rejecting batch tasks near quota limits.
 
-### 8.1. Reserve và reconcile token
+### 8.1. Reserving and Reconciling Tokens
 
-Trước khi gọi model, ứng dụng có thể ước tính token input và reserve một phần budget cho output tối đa. Sau khi response hoàn tất, reconcile reservation bằng usage thực tế. Nếu request thất bại, xử lý reservation theo chính sách provider và dữ liệu billing; không mặc định mọi request lỗi đều không bị tính phí.
+Before calling a model, the application can estimate input tokens and reserve budget for maximum output. After the response completes, reconcile the reservation against actual usage. If the request fails, handle the reservation per provider policy and billing data; never assume all failed requests are free.
 
-Ví dụ luồng:
+Example flow:
 
 ```mermaid
 sequenceDiagram
@@ -414,76 +414,76 @@ sequenceDiagram
     end
 ```
 
-Reservation phải có TTL để giải phóng nếu worker chết hoặc request timeout. Dùng transaction hoặc cơ chế idempotent để một request retry không trừ budget hai lần ở tầng nghiệp vụ. Mỗi attempt gọi provider vẫn phải được ghi nhận riêng vì có thể phát sinh chi phí.
+Reservations need a TTL to release capacity if a worker dies or a request times out. Use transactions or idempotent logic so retrying a request does not deduct business-level budget twice. Each provider call attempt must still be recorded individually because it may incur charges.
 
-### 8.2. Công bằng giữa các tenant
+### 8.2. Fairness Across Tenants
 
-Nếu mọi tenant dùng chung một limiter, một tenant có traffic lớn có thể chiếm hết capacity. Có thể kết hợp global limit với per-tier/per-tenant budget. Với tenant có mức ưu tiên cao, dành capacity tối thiểu hoặc hàng đợi riêng. Khi từ chối request, trả lỗi có thể xử lý được như `429` cùng thông tin retry phù hợp ở tầng ứng dụng; không tiết lộ quota nội bộ của tenant khác.
+If all tenants share a single limiter, one high-traffic tenant can monopolize capacity. Combine a global limit with per-tier/per-tenant budgets. For high-priority tenants, dedicate minimum capacity or separate queues. When rejecting requests, return an actionable error such as `429` with appropriate application-level retry guidance; never expose another tenant's internal quota details.
 
-## 9. Runbook xử lý sự cố quota hoặc cost spike
+## 9. Runbook for Quota or Cost Spike Incidents
 
-Khi dashboard cảnh báo, xử lý theo thứ tự để giảm thiểu tác động và giữ lại bằng chứng:
+When dashboards alert, respond in sequence to contain impact and preserve evidence:
 
-1. **Xác nhận tín hiệu:** kiểm tra thời điểm, provider, model, deployment, quota window và mức độ ảnh hưởng.
-2. **Phân loại lỗi:** xem status, provider error code, reset time, `Retry-After` và request ID của provider.
-3. **Đánh giá traffic:** kiểm tra request rate, token rate, concurrency, queue depth và tenant tier.
-4. **Kiểm tra retry:** xác định số attempt trên mỗi request, backoff, timeout và vòng lặp tool/model.
-5. **Kiểm tra cost driver:** phân tích input/output token, model mix, pricing version, batch/embedding job và billing report.
-6. **Giảm tải có mục tiêu:** trì hoãn batch, giới hạn tenant/route, giảm concurrency hoặc chuyển sang model dự phòng đã được đánh giá.
-7. **Bảo vệ chất lượng:** giữ traffic quan trọng và kiểm tra chất lượng fallback; tránh thay model chỉ vì rẻ hơn mà không có đánh giá.
-8. **Theo dõi phục hồi:** quan sát 429, queue, latency, usage và cost sau thay đổi.
-9. **Đối soát:** so sánh estimated cost với billing thực tế, ghi lại chênh lệch và nguyên nhân.
-10. **Phòng ngừa:** cập nhật quota plan, limiter, alert threshold, budget hoặc release gate nếu nguyên nhân đến từ thay đổi ứng dụng.
+1. **Confirm the signal:** verify timestamp, provider, model, deployment, quota window, and blast radius.
+2. **Classify the error:** inspect status, provider error code, reset time, `Retry-After`, and provider request ID.
+3. **Assess traffic:** inspect request rate, token rate, concurrency, queue depth, and tenant tier.
+4. **Inspect retries:** check attempts per request, backoff, timeouts, and tool/model loops.
+5. **Inspect cost drivers:** analyze input/output tokens, model mix, pricing version, batch/embedding jobs, and billing reports.
+6. **Shed load selectively:** defer batches, throttle noisy tenants/routes, lower concurrency, or switch to an evaluated fallback model.
+7. **Protect quality:** prioritize critical traffic and verify fallback quality; avoid switching models solely for lower price without evaluation.
+8. **Monitor recovery:** watch 429s, queues, latency, usage, and cost after changes.
+9. **Reconcile:** compare estimated cost against actual billing, documenting variances and causes.
+10. **Prevent recurrence:** update quota plans, limiters, alert thresholds, budgets, or release gates if caused by an application change.
 
-Nếu quota đã hết theo chu kỳ hoặc billing budget đã cạn, retry liên tục không làm capacity xuất hiện trở lại. Hãy dừng retry, thông báo owner và chọn phương án đã được phê duyệt. Nếu provider có reset time rõ ràng, queue có thể trì hoãn request đến sau reset nhưng phải tôn trọng deadline nghiệp vụ.
+If a periodic quota or billing budget is exhausted, relentless retrying will not conjure new capacity. Halt retries, notify owners, and execute an approved mitigation. If the provider supplies a clear reset time, queues may delay requests until after reset, provided business deadlines allow.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đếm request mà không đo token | Không dự báo được TPM hoặc cost | Thu thập input/output usage từ response metadata |
-| Gộp request nghiệp vụ với provider attempts | Retry làm sai số lượng và unit cost | Tách business request và provider call metrics |
-| Retry mọi lỗi `429` ngay lập tức | Retry storm và tiếp tục vượt rate limit | Phân loại error, tôn trọng Retry-After, backoff và cap |
-| Chỉ dùng limiter trong từng instance | Tổng tải nhiều replica vẫn vượt quota chung | Dùng gateway hoặc distributed limiter |
-| Hard-code giá model | Ước tính lịch sử sai khi giá thay đổi | Quản lý pricing version và effective date |
-| Coi estimated cost là hóa đơn | Sai lệch với billing thực tế | Đối soát theo billing export và ghi rõ nguồn |
-| Alert chỉ theo phần trăm | Nhiễu khi baseline hoặc sample nhỏ | Kết hợp ngưỡng tuyệt đối, minimum sample và forecast |
-| Dùng user/tenant ID làm metric label | Cardinality bùng nổ | Dùng log/trace để truy vết; metric nhóm theo tier |
-| Fallback sang model rẻ không kiểm thử | Chất lượng hoặc safety suy giảm | Đánh giá fallback trước và theo dõi riêng |
+| Counting only requests without tokens | Cannot forecast TPM or cost | Collect input/output usage from response metadata |
+| Mixing business requests with provider attempts | Retries distort counts and unit costs | Separate business request and provider call metrics |
+| Retrying every `429` immediately | Retry storms and continued rate-limit breaches | Classify errors, honor `Retry-After`, backoff, and caps |
+| Running limiters only inside each instance | Combined replica load exceeds shared quotas | Use a shared gateway or distributed limiter |
+| Hard-coding model prices | Historical estimates break when prices change | Manage pricing versions and effective dates |
+| Treating estimated costs as invoices | Diverges from actual billing | Reconcile against billing exports and label sources |
+| Alerting purely on percentages | Noisy on small baselines or small samples | Combine absolute floors, minimum samples, and forecasts |
+| Using user/tenant IDs as metric labels | Cardinality explodes | Keep IDs in logs/traces; group metrics by tier |
+| Failing over to a cheap model untested | Quality or safety degrades | Evaluate fallbacks upfront and monitor separately |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Một dịch vụ hỗ trợ khách hàng có hai model deployment: model chính dùng cho câu trả lời chất lượng cao và model dự phòng có chi phí thấp hơn. Traffic tăng gấp đôi trong một giờ; dashboard báo TPM utilization 92%, rate limit response 4%, retry rate tăng và cost/hour cao gấp 1,8 lần baseline.
+A customer support service runs two model deployments: a primary model for high-quality answers and a lower-cost fallback model. Traffic doubles within an hour; dashboards report 92% TPM utilization, 4% rate-limited responses, rising retry rates, and cost/hour at 1.8x baseline.
 
-Hãy thực hiện các nhiệm vụ:
+Complete these tasks:
 
-1. Thiết kế metric cho business request, provider attempts, input/output tokens, 429, retry, concurrency và queue wait.
-2. Xác định metadata cần ghi để phân biệt quota theo provider/model/deployment.
-3. Đề xuất retry policy có `Retry-After`, exponential backoff, jitter, deadline và max attempts.
-4. Thiết kế limiter toàn hệ thống cùng per-tenant tier để bảo đảm fairness.
-5. Tính estimated cost/request bằng bảng giá có version và mô tả cách đối soát billing.
-6. Đề xuất rule phát hiện cost anomaly, có baseline, ngưỡng tuyệt đối và minimum sample.
-7. Viết runbook lựa chọn giữa giảm tải, queue, fallback và tạm dừng batch job.
-8. Đưa ra điều kiện để xác nhận hệ thống đã phục hồi và không làm suy giảm chất lượng câu trả lời.
+1. Design metrics for business requests, provider attempts, input/output tokens, 429s, retries, concurrency, and queue wait.
+2. Identify metadata fields needed to isolate quotas by provider/model/deployment.
+3. Propose a retry policy with `Retry-After`, exponential backoff, jitter, deadlines, and max attempts.
+4. Design a system-wide limiter paired with per-tenant tiers for fairness.
+5. Calculate estimated cost/request using versioned price tables and describe billing reconciliation.
+6. Propose a cost-anomaly detection rule with a baseline, absolute floor, and minimum sample size.
+7. Write a runbook choosing among load shedding, queueing, fallback, and pausing batch jobs.
+8. Define criteria to confirm recovery without degrading answer quality.
 
-**Tiêu chí tự kiểm tra:** nhóm vận hành có thể biết quota nào đang gần cạn, model/deployment nào gây ra tải, retry có khuếch đại vấn đề không, chi phí tăng do traffic hay do unit cost, tenant nào cần điều tiết và khi nào có thể mở lại traffic bình thường.
+**Self-verification criteria:** operators can tell which quota is nearing exhaustion, which model/deployment drives load, whether retries amplify the issue, whether spend rose from traffic or unit cost, which tenant needs throttling, and when normal traffic can safely resume.
 
-## 12. Checklist production
+## 12. Production Checklist
 
-- [ ] Quota được phân loại theo RPM, TPM, concurrency, daily limit và budget.
-- [ ] Metric tách business request khỏi provider attempts.
-- [ ] Input/output token usage được thu thập khi provider cung cấp.
-- [ ] Provider status, error code, Retry-After và reset metadata được ghi có chọn lọc.
-- [ ] Metrics labels có cardinality thấp; request/user ID nằm trong log hoặc trace.
-- [ ] Retry có backoff, jitter, max attempts và deadline.
-- [ ] Queue, concurrency limiter và circuit breaker có giới hạn rõ ràng.
-- [ ] Limiter phù hợp với số instance và phạm vi quota được chia sẻ.
-- [ ] Cost estimation dùng pricing version, currency và effective date.
-- [ ] Estimated cost được đối soát với billing thực tế.
-- [ ] Dashboard hiển thị utilization, 429, retry, tokens, queue và cost forecast.
-- [ ] Alert kết hợp ngưỡng, baseline, minimum sample và mức độ ảnh hưởng.
-- [ ] Có budget theo tenant/feature và chính sách ưu tiên traffic.
-- [ ] Fallback model đã được đánh giá chất lượng và giới hạn chi phí.
-- [ ] Runbook có owner, hành động giảm tải và tiêu chí phục hồi.
+- [ ] Quotas are categorized by RPM, TPM, concurrency, daily limits, and budgets.
+- [ ] Metrics separate business requests from provider attempts.
+- [ ] Input/output token usage is collected whenever provided by the vendor.
+- [ ] Provider statuses, error codes, `Retry-After`, and reset metadata are selectively recorded.
+- [ ] Metric labels stay low-cardinality; request/user IDs live in logs or traces.
+- [ ] Retries enforce backoff, jitter, max attempts, and deadlines.
+- [ ] Queues, concurrency limiters, and circuit breakers have explicit limits.
+- [ ] Limiters match instance count and shared quota scopes.
+- [ ] Cost estimation uses pricing versions, currencies, and effective dates.
+- [ ] Estimated costs reconcile against actual billing.
+- [ ] Dashboards show utilization, 429s, retries, tokens, queues, and cost forecasts.
+- [ ] Alerts combine thresholds, baselines, minimum samples, and impact severity.
+- [ ] Per-tenant/per-feature budgets and traffic priority policies exist.
+- [ ] Fallback models are quality-evaluated and cost-bounded.
+- [ ] Runbooks define owners, load-shedding steps, and recovery criteria.
 
-Giám sát quota và chi phí hiệu quả cần nhìn đồng thời tốc độ request, token usage, retry, concurrency, giá model và hành vi theo tenant. Khi các tín hiệu được liên kết bằng metadata phiên bản và request trace, nhóm vận hành có thể phát hiện sớm giới hạn, xác định nguồn tăng chi phí và điều tiết tải mà vẫn giữ chất lượng dịch vụ Spring AI.
+Effective quota and cost monitoring requires watching request rates, token usage, retries, concurrency, model prices, and per-tenant behavior simultaneously. When signals are linked via version metadata and request traces, operations teams can spot limits early, isolate cost drivers, and throttle load while preserving Spring AI service quality.

@@ -1,91 +1,91 @@
-# Các cờ bindable, instances_retrievable và bindings_retrievable
+# The bindable, instances_retrievable, and bindings_retrievable flags
 
-Trong Open Service Broker API (OSB API), catalog không chỉ liệt kê tên dịch vụ và các plan. Mỗi service definition còn công bố những khả năng mà broker hỗ trợ. Ba cờ `bindable`, `instances_retrievable` và `bindings_retrievable` cho platform biết có thể tạo binding cho dịch vụ hay truy vấn lại thông tin instance và binding đã tồn tại hay không.
+In the Open Service Broker API (OSB API), the catalog does not merely list service names and plans. Each service definition also advertises the capabilities supported by the broker. The three flags `bindable`, `instances_retrievable`, and `bindings_retrievable` inform the platform whether bindings can be created for the service or whether existing instance and binding details can be retrieved.
 
-Ba cờ này mô tả các capability ở cấp service trong catalog. Chúng là hợp đồng giữa broker và platform: khi công bố một capability, broker phải triển khai đúng endpoint và duy trì đủ dữ liệu để thực hiện hành vi đó. Việc đặt cờ thành `true` trong catalog không tự tạo ra chức năng nếu service implementation và persistence chưa hỗ trợ.
+These three flags describe service-level capabilities in the catalog. They form a contract between the broker and the platform: when advertising a capability, the broker must implement the corresponding endpoint and maintain sufficient data to perform that behavior. Setting a flag to `true` in the catalog does not create the functionality if the service implementation and persistence layer do not support it.
 
-## 1. Phân biệt ba capability
+## 1. Distinguishing the three capabilities
 
-| Cờ trong catalog | Câu hỏi mà platform cần biết | Hành vi được công bố | Endpoint chính |
+| Flag in catalog | Question the platform needs answered | Advertised behavior | Primary endpoint |
 |---|---|---|---|
-| `bindable` | Service instance có thể được bind với consumer không? | Cho phép tạo và xóa service binding | `PUT` và `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` |
-| `instances_retrievable` | Broker có thể trả thông tin của một instance đã tạo không? | Cho phép platform fetch service instance | `GET /v2/service_instances/{instance_id}` |
-| `bindings_retrievable` | Broker có thể trả thông tin của một binding đã tạo không? | Cho phép platform fetch service binding | `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}` |
+| `bindable` | Can service instances be bound to consumers? | Allows creating and deleting service bindings | `PUT` and `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` |
+| `instances_retrievable` | Can the broker return details of a created instance? | Allows the platform to fetch a service instance | `GET /v2/service_instances/{instance_id}` |
+| `bindings_retrievable` | Can the broker return details of a created binding? | Allows the platform to fetch a service binding | `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}` |
 
-Điểm cần nhớ là `bindable` nói về khả năng tạo và thu hồi quyền truy cập; `bindings_retrievable` nói về khả năng đọc lại thông tin binding. Một service có thể cho phép bind nhưng không hỗ trợ fetch binding. Tương tự, khả năng fetch instance độc lập với khả năng binding.
+The key point to remember is that `bindable` addresses creating and revoking access; `bindings_retrievable` addresses reading back binding details. A service can allow binding without supporting binding retrieval. Likewise, instance retrieval capability is independent of binding capability.
 
-Trong JSON catalog, tên field dùng snake_case theo OSB API. Trong Java model của Spring Cloud Open Service Broker, builder sử dụng camelCase tương ứng như `bindable`, `instancesRetrievable()` và `bindingsRetrievable()`.
+In JSON catalogs, field names use snake_case per the OSB API. In Spring Cloud Open Service Broker Java models, builders use the corresponding camelCase methods such as `bindable`, `instancesRetrievable()`, and `bindingsRetrievable()`.
 
-## 2. bindable: service có hỗ trợ binding hay không?
+## 2. bindable: does the service support binding?
 
-`bindable` cho biết service có thể tạo service binding cho một consumer hay không. Binding là mối liên kết giữa service instance và ứng dụng, route hoặc consumer khác. Ví dụ với PostgreSQL, instance biểu diễn database đã provision; binding tạo một database user riêng và trả thông tin kết nối để ứng dụng truy cập database.
+`bindable` indicates whether the service can create service bindings for a consumer. A binding is an association between a service instance and an application, route, or other consumer. For example, with PostgreSQL, an instance represents a provisioned database; a binding creates a dedicated database user and returns connection details so an application can access the database.
 
-Khi `bindable: true`, platform có thể gọi:
+When `bindable: true`, the platform can invoke:
 
-- `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` để tạo binding.
-- `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` để thu hồi binding.
+- `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` to create a binding.
+- `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` to revoke a binding.
 
-Broker cần xử lý các request đó thông qua binding service. Khi tạo binding, broker thường xác minh instance đang hoạt động, xác thực consumer, tạo credentials hoặc quyền truy cập, lưu trạng thái binding và trả thông tin cần thiết. Khi xóa binding, broker thu hồi đúng credentials hoặc quyền đã tạo.
+The broker must handle those requests through its binding service. When creating a binding, the broker typically verifies that the instance is active, authenticates the consumer, creates credentials or access permissions, persists binding state, and returns the required information. When deleting a binding, the broker revokes the exact credentials or permissions that were created.
 
-Khi `bindable: false`, service không công bố khả năng binding. Platform không nên cung cấp thao tác bind cho service đó. Điều này không có nghĩa là service không thể được provision. Ví dụ, broker có thể tạo một bucket lưu trữ hoặc một tài nguyên được sử dụng thông qua cơ chế truy cập bên ngoài platform, mà không cần tạo binding riêng cho từng ứng dụng.
+When `bindable: false`, the service does not advertise binding capability. The platform should not offer bind operations for that service. This does not mean the service cannot be provisioned. For instance, the broker may create a storage bucket or a resource accessed through an external mechanism outside the platform, without requiring per-application bindings.
 
-`bindable` là capability của service definition, vì vậy broker cần bảo đảm hành vi nhất quán với các plan của service đó. Nếu một nhóm plan có mô hình tiêu thụ hoàn toàn khác, hãy thiết kế service offering và capability sao cho catalog không hứa một thao tác mà một plan không thể thực hiện.
+`bindable` is a capability of the service definition, so the broker must guarantee consistent behavior across the service's plans. If a group of plans has an entirely different consumption model, design the service offerings and capabilities so the catalog never promises an operation that a plan cannot perform.
 
-## 3. instances_retrievable: có thể fetch service instance
+## 3. instances_retrievable: service instances can be fetched
 
-`instances_retrievable` cho biết broker có hỗ trợ đọc lại thông tin của một service instance thông qua endpoint fetch hay không.
+`instances_retrievable` indicates whether the broker supports reading back information about a service instance through the fetch endpoint.
 
-Khi `instances_retrievable: true`, platform có thể gọi:
+When `instances_retrievable: true`, the platform can invoke:
 
 ```http
 GET /v2/service_instances/inst-7f31?service_id=postgresql&plan_id=standard
 X-Broker-API-Version: 2.16
 ```
 
-Broker trả thông tin của instance đã provision theo response schema của OSB, chẳng hạn `dashboard_url`, `parameters`, `metadata` hoặc thông tin phù hợp khác mà broker quản lý và được phép tiết lộ. Endpoint này hữu ích khi platform cần đồng bộ hoặc kiểm tra lại trạng thái và metadata của instance.
+The broker returns details of the provisioned instance following the OSB response schema, such as `dashboard_url`, `parameters`, `metadata`, or other relevant information managed and allowed to be disclosed by the broker. This endpoint is useful when the platform needs to synchronize or re-verify instance state and metadata.
 
-Để công bố capability này, broker cần triển khai phần fetch instance, tra cứu đúng ID và dựng response từ trạng thái đã lưu. Không nên phụ thuộc hoàn toàn vào provider đang sẵn sàng tại thời điểm fetch; broker thường cần lưu service ID, plan ID, provider resource ID, parameters cần thiết và trạng thái instance trong repository bền vững.
+To advertise this capability, the broker must implement instance retrieval, look up the exact ID, and construct the response from persisted state. Do not rely solely on the provider being available at fetch time; the broker generally needs to persist the service ID, plan ID, provider resource ID, relevant parameters, and instance state in a durable repository.
 
-Khi `instances_retrievable` không được công bố hoặc có giá trị `false`, platform không được dựa vào endpoint GET instance như một khả năng của service. Điều đó không ngăn platform tạo, cập nhật hoặc xóa instance qua các operation tương ứng. Fetch instance là một capability đọc riêng.
+When `instances_retrievable` is omitted or set to `false`, the platform must not rely on the GET instance endpoint as a service capability. This does not prevent the platform from creating, updating, or deleting instances through their respective operations. Instance fetching is a separate read capability.
 
-## 4. bindings_retrievable: có thể fetch service binding
+## 4. bindings_retrievable: service bindings can be fetched
 
-`bindings_retrievable` cho biết broker có hỗ trợ truy vấn thông tin của một binding đã được tạo hay không.
+`bindings_retrievable` indicates whether the broker supports querying details of an already created binding.
 
-Khi `bindings_retrievable: true`, platform có thể gọi:
+When `bindings_retrievable: true`, the platform can invoke:
 
 ```http
 GET /v2/service_instances/inst-7f31/service_bindings/bind-a902?service_id=postgresql&plan_id=standard
 X-Broker-API-Version: 2.16
 ```
 
-Broker tìm binding thuộc đúng instance và trả response theo schema OSB. Với app binding, response có thể chứa `credentials`; với các kiểu binding khác, response có thể chứa những thông tin như `syslog_drain_url`, `route_service_url`, `volume_mounts` hoặc dữ liệu binding tương ứng. Broker chỉ trả những field phù hợp với loại binding đã tạo.
+The broker locates the binding belonging to the right instance and returns a response following the OSB schema. For app bindings, the response may contain `credentials`; for other binding types, the response may contain fields such as `syslog_drain_url`, `route_service_url`, `volume_mounts`, or corresponding binding data. The broker returns only fields appropriate for the created binding type.
 
-Khả năng fetch binding đòi hỏi broker lưu hoặc có thể tái tạo an toàn dữ liệu đã trả khi bind. Nếu credentials chỉ được sinh một lần rồi bị mất, broker không thể trung thực công bố `bindings_retrievable: true` cho một contract yêu cầu trả lại thông tin binding. Có thể lưu secret trong secret manager và giữ `secret_reference` trong binding record; endpoint fetch đọc secret qua tham chiếu và trả response qua kết nối đã xác thực.
+Binding retrieval requires the broker to store or safely reconstruct the data returned at bind time. If credentials are generated once and then discarded, the broker cannot honestly advertise `bindings_retrievable: true` for a contract that expects binding details to be returned again. Secrets can be stored in a secret manager while keeping a `secret_reference` in the binding record; the fetch endpoint reads the secret via that reference and returns the response over an authenticated connection.
 
-Khi `bindings_retrievable` không được công bố hoặc có giá trị `false`, platform không nên gọi GET binding như một capability của service. Điều này không ngăn việc tạo hoặc xóa binding khi `bindable: true`.
+When `bindings_retrievable` is omitted or set to `false`, the platform should not invoke GET binding as a service capability. This does not prevent creating or deleting bindings when `bindable: true`.
 
-Vì response fetch binding có thể chứa credentials, endpoint này phải được bảo vệ bằng xác thực platform, TLS, phân quyền và kiểm soát log. Capability fetch không có nghĩa là ứng dụng cuối được phép gọi endpoint broker để đọc credentials của binding khác.
+Because the fetch binding response may contain credentials, this endpoint must be protected by platform authentication, TLS, authorization, and log controls. The fetch capability does not mean end-user applications are allowed to call the broker endpoint to read credentials of other bindings.
 
-## 5. Các cờ độc lập và ma trận cấu hình
+## 5. Independent flags and configuration matrix
 
-Ba cờ thể hiện ba câu hỏi khác nhau. Một số cấu hình hợp lý thường gặp:
+The three flags represent three distinct questions. Several common valid combinations include:
 
-| `bindable` | `instances_retrievable` | `bindings_retrievable` | Ý nghĩa |
+| `bindable` | `instances_retrievable` | `bindings_retrievable` | Meaning |
 |---|---|---|---|
-| `false` | `false` | `false` | Service có thể provision/deprovision nhưng không hỗ trợ binding hoặc fetch instance/binding |
-| `true` | `false` | `false` | Có thể bind/unbind, nhưng platform không có capability fetch instance hoặc binding |
-| `true` | `true` | `false` | Có thể bind/unbind và fetch instance; không hỗ trợ fetch binding |
-| `true` | `true` | `true` | Hỗ trợ binding, fetch instance và fetch binding |
-| `false` | `true` | `false` | Service không hỗ trợ binding nhưng platform vẫn có thể fetch instance |
+| `false` | `false` | `false` | Service can be provisioned/deprovisioned but does not support binding or fetching instances/bindings |
+| `true` | `false` | `false` | Can bind/unbind, but platform has no instance or binding fetch capability |
+| `true` | `true` | `false` | Can bind/unbind and fetch instances; does not support fetching bindings |
+| `true` | `true` | `true` | Supports binding, fetching instances, and fetching bindings |
+| `false` | `true` | `false` | Service does not support binding, yet the platform can still fetch instances |
 
-`bindings_retrievable: true` thường chỉ có ý nghĩa khi service có binding để truy vấn; vì vậy cấu hình `bindable: false` kết hợp với `bindings_retrievable: true` là không nhất quán về mặt nghiệp vụ và nên tránh. Các cờ fetch không thay thế cho `bindable`, và không nên suy luận một cờ từ cờ còn lại.
+`bindings_retrievable: true` generally only makes sense when the service has bindings to query; therefore, combining `bindable: false` with `bindings_retrievable: true` is inconsistent in business semantics and should be avoided. Fetch flags do not substitute for `bindable`, and one flag should not be inferred from another.
 
-Một ví dụ quan trọng là `bindable=true`, `bindings_retrievable=false`: platform vẫn tạo và xóa binding bình thường, nhưng không được giả định rằng có thể GET binding để lấy lại credentials. Nếu platform hoặc quy trình vận hành cần fetch credentials sau khi tạo binding bất đồng bộ, broker cần xem xét công bố và triển khai `bindings_retrievable=true`.
+An important example is `bindable=true`, `bindings_retrievable=false`: the platform still creates and deletes bindings normally, but must not assume it can GET the binding to retrieve credentials again. If the platform or operational workflows need to fetch credentials after asynchronous binding creation, the broker should consider advertising and implementing `bindings_retrievable=true`.
 
-## 6. Catalog JSON minh họa
+## 6. Illustrative catalog JSON
 
-Ví dụ dưới đây công bố PostgreSQL hỗ trợ binding và fetch cả instance lẫn binding:
+The example below advertises PostgreSQL with support for binding and fetching both instances and bindings:
 
 ```json
 {
@@ -110,7 +110,7 @@ Ví dụ dưới đây công bố PostgreSQL hỗ trợ binding và fetch cả i
 }
 ```
 
-Một dịch vụ không cần binding có thể công bố:
+A service that does not require binding might advertise:
 
 ```json
 {
@@ -135,13 +135,13 @@ Một dịch vụ không cần binding có thể công bố:
 }
 ```
 
-Trong JSON catalog, `bindable` là field boolean bắt buộc của service definition. `instances_retrievable` và `bindings_retrievable` là các capability tùy chọn; broker chỉ nên công bố `true` khi endpoint và dữ liệu tương ứng thực sự được hỗ trợ. Khi capability không được khai báo, platform không nên giả định tính năng đó có sẵn.
+In JSON catalogs, `bindable` is a required boolean field on the service definition. `instances_retrievable` and `bindings_retrievable` are optional capabilities; the broker should advertise `true` only when the corresponding endpoints and data are truly supported. When a capability is not declared, the platform should not assume that feature is available.
 
-## 7. Khai báo capability trong Spring Cloud Open Service Broker
+## 7. Declaring capabilities in Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker biểu diễn service offering bằng `ServiceDefinition`. Các tên property Java dùng camelCase, còn khi serialize thành catalog OSB chúng tương ứng với tên field snake_case.
+Spring Cloud Open Service Broker represents service offerings with `ServiceDefinition`. Java property names use camelCase, and when serialized to the OSB catalog they correspond to snake_case field names.
 
-Ví dụ khai báo catalog bằng builder:
+Example declaring the catalog with builders:
 
 ```java
 @Configuration
@@ -173,19 +173,19 @@ public class BrokerCatalogConfiguration {
 }
 ```
 
-Nếu service không hỗ trợ binding, khai báo `.bindable(false)`. Nếu không hỗ trợ fetch instance hoặc fetch binding, không bật các property retrieval tương ứng. Hãy giữ catalog phản ánh chính xác các service implementation đang được đăng ký trong ứng dụng.
+If the service does not support binding, declare `.bindable(false)`. If it does not support fetching instances or bindings, do not enable the corresponding retrieval properties. Keep the catalog accurately aligned with the service implementations registered in the application.
 
-### 7.1. Liên kết capability với service interface
+### 7.1. Linking capabilities to service interfaces
 
-Trong Spring Cloud Open Service Broker, các service interface chịu trách nhiệm thực hiện hành vi mà catalog công bố:
+In Spring Cloud Open Service Broker, service interfaces are responsible for executing the behavior advertised by the catalog:
 
-| Capability | Interface | Phương thức tiêu biểu cần hỗ trợ |
+| Capability | Interface | Typical methods to support |
 |---|---|---|
 | `bindable` | `ServiceInstanceBindingService` | `createServiceInstanceBinding()`, `deleteServiceInstanceBinding()` |
 | `instances_retrievable` | `ServiceInstanceService` | `getServiceInstance()` |
 | `bindings_retrievable` | `ServiceInstanceBindingService` | `getServiceInstanceBinding()` |
 
-Ví dụ skeleton cho service hỗ trợ fetch instance và binding:
+Example skeleton for a service supporting instance retrieval and binding:
 
 ```java
 @Service
@@ -210,9 +210,9 @@ public class PostgreSqlInstanceService implements ServiceInstanceService {
 }
 ```
 
-`InstanceRepository`, entity và cách ánh xạ response trong ví dụ là thành phần do ứng dụng định nghĩa. Đoạn code chỉ minh họa phương thức fetch; class hoàn chỉnh còn phải triển khai các phương thức nghiệp vụ bắt buộc khác của `ServiceInstanceService` theo phiên bản thư viện. Trong implementation thực tế, cần dùng đúng kiểu lỗi OSB và response fields phù hợp với phiên bản thư viện. Không đưa dữ liệu nội bộ hoặc secret không được phép tiết lộ vào response fetch.
+`InstanceRepository`, entities, and response mapping in the example are application-defined components. The code snippet only illustrates the fetch method; a complete class must also implement the other required business methods of `ServiceInstanceService` per the library version. In production implementations, use the proper OSB error types and response fields appropriate for your library version. Never expose internal data or unauthorized secrets in fetch responses.
 
-Binding service phải triển khai `createServiceInstanceBinding()` và `deleteServiceInstanceBinding()` khi `bindable=true`. Nếu `bindings_retrievable=true`, service cũng phải triển khai `getServiceInstanceBinding()` và truy xuất dữ liệu binding tương ứng. Ví dụ cấu trúc xử lý:
+The binding service must implement `createServiceInstanceBinding()` and `deleteServiceInstanceBinding()` when `bindable=true`. If `bindings_retrievable=true`, the service must also implement `getServiceInstanceBinding()` and retrieve the corresponding binding data. Example processing structure:
 
 ```java
 @Service
@@ -242,26 +242,26 @@ public class PostgreSqlBindingService implements ServiceInstanceBindingService {
 }
 ```
 
-Đây là skeleton minh họa luồng đọc; một class triển khai interface còn phải cung cấp các phương thức bắt buộc khác theo phiên bản thư viện. `CredentialStore` và `BindingRepository` là abstraction của ứng dụng, không phải API mặc định được cung cấp bởi OSB.
+This is a skeleton illustrating the read flow; a class implementing the interface must also provide the other required methods per the library version. `CredentialStore` and `BindingRepository` are application abstractions, not default APIs provided by OSB.
 
-## 8. Phân biệt fetch endpoint với last_operation
+## 8. Distinguishing fetch endpoints from last_operation
 
-Một nhầm lẫn thường gặp là cho rằng `instances_retrievable` hoặc `bindings_retrievable` quyết định luôn việc platform có thể polling operation hay không. Thực tế, fetch resource và polling operation là hai hành vi khác nhau.
+A common misconception is assuming `instances_retrievable` or `bindings_retrievable` also determines whether the platform can poll operations. In reality, fetching a resource and polling an operation are two distinct behaviors.
 
-| Endpoint | Capability liên quan | Mục đích |
+| Endpoint | Related capability | Purpose |
 |---|---|---|
-| `GET /v2/service_instances/{instance_id}` | `instances_retrievable` | Đọc thông tin instance |
-| `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `bindings_retrievable` | Đọc thông tin binding |
-| `GET /v2/service_instances/{instance_id}/last_operation` | Operation async của instance | Kiểm tra provision/update/deprovision đã hoàn tất chưa |
-| `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation` | Operation async của binding | Kiểm tra bind/unbind đã hoàn tất chưa |
+| `GET /v2/service_instances/{instance_id}` | `instances_retrievable` | Read instance information |
+| `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `bindings_retrievable` | Read binding information |
+| `GET /v2/service_instances/{instance_id}/last_operation` | Async instance operation | Check whether provision/update/deprovision has completed |
+| `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation` | Async binding operation | Check whether bind/unbind has completed |
 
-Ví dụ, broker có thể công bố `instances_retrievable=false` nhưng vẫn hỗ trợ provision bất đồng bộ. Khi trả `202 Accepted`, broker vẫn phải cung cấp trạng thái qua endpoint `last_operation` theo giao thức. Tương tự, `bindings_retrievable=false` không loại bỏ nghĩa vụ trả trạng thái cho một binding operation bất đồng bộ.
+For example, a broker can advertise `instances_retrievable=false` while still supporting asynchronous provisioning. When returning `202 Accepted`, the broker must still report status through the `last_operation` endpoint per the protocol. Similarly, `bindings_retrievable=false` does not remove the obligation to report status for an asynchronous binding operation.
 
-`last_operation` trả trạng thái operation như `in progress`, `succeeded` hoặc `failed`. Fetch endpoint trả thông tin tài nguyên. Một operation thành công không đồng nghĩa platform có thể fetch resource nếu capability retrieval chưa được công bố.
+`last_operation` returns operation state such as `in progress`, `succeeded`, or `failed`. Fetch endpoints return resource details. A successful operation does not imply the platform can fetch the resource if the retrieval capability has not been advertised.
 
-## 9. Vòng đời và dữ liệu cần lưu
+## 9. Lifecycle and data that must be persisted
 
-Ba capability ảnh hưởng trực tiếp đến dữ liệu broker cần duy trì:
+These three capabilities directly influence the data the broker must maintain:
 
 ```mermaid
 flowchart TD
@@ -273,9 +273,9 @@ flowchart TD
     BIND[Create / Delete binding]
     FI[GET service instance]
     FB[GET service binding]
-    NO_BIND[Không hỗ trợ binding]
-    NO_FI[Không công bố fetch instance]
-    NO_FB[Không công bố fetch binding]
+    NO_BIND[Binding not supported]
+    NO_FI[Instance fetch not advertised]
+    NO_FB[Binding fetch not advertised]
     CAT --> B
     CAT --> I
     CAT --> R
@@ -287,58 +287,58 @@ flowchart TD
     R -->|false| NO_FB
 ```
 
-Repository của broker thường cần các dữ liệu sau:
+The broker's repository typically requires the following data:
 
-| Bản ghi | Dữ liệu tối thiểu hữu ích | Capability/operation được hỗ trợ |
+| Record | Minimum useful data | Supported capability/operation |
 |---|---|---|
-| Service instance | `service_instance_id`, `service_id`, `plan_id`, provider resource ID, trạng thái, parameters được lưu | Provision, update, deprovision; fetch khi `instances_retrievable=true` |
-| Service binding | `binding_id`, `service_instance_id`, consumer, loại binding, secret reference, trạng thái | Bind/unbind; fetch khi `bindings_retrievable=true` |
-| Operation | Operation ID, loại operation, tài nguyên liên quan, trạng thái, mô tả lỗi | Polling cho operation bất đồng bộ |
+| Service instance | `service_instance_id`, `service_id`, `plan_id`, provider resource ID, state, persisted parameters | Provision, update, deprovision; fetch when `instances_retrievable=true` |
+| Service binding | `binding_id`, `service_instance_id`, consumer, binding type, secret reference, state | Bind/unbind; fetch when `bindings_retrievable=true` |
+| Operation | Operation ID, operation type, related resource, state, error description | Polling for asynchronous operations |
 
-Nếu broker không công bố fetch instance hoặc binding, vẫn cần lưu trạng thái tối thiểu để thực hiện update, delete, retry và đối soát. Không nên chỉ lưu dữ liệu khi capability retrieval bật: deprovision và unbind vẫn cần tra cứu provider resource ID hoặc secret reference.
+Even if the broker does not advertise instance or binding retrieval, it must still persist minimal state to perform updates, deletions, retries, and reconciliation. Do not persist data only when retrieval capabilities are enabled: deprovision and unbind still need to look up provider resource IDs or secret references.
 
-## 10. Thay đổi capability và tương thích với tài nguyên đang tồn tại
+## 10. Changing capabilities and compatibility with existing resources
 
-Capability trong catalog có thể được platform cache hoặc đọc lại theo chu kỳ. Thay đổi một cờ có thể làm thay đổi các thao tác platform cho phép người dùng thực hiện. Vì vậy, thay đổi capability cần được xem là thay đổi contract:
+Capabilities in the catalog may be cached or periodically re-read by the platform. Changing a flag can alter which operations the platform allows users to invoke. Therefore, capability changes must be treated as contract changes:
 
-- Trước khi chuyển `bindable` từ `true` sang `false`, cần xác định cách xử lý các binding đã tồn tại và bảo đảm vẫn có quy trình thu hồi quyền truy cập.
-- Trước khi tắt `instances_retrievable`, xác định platform hoặc công cụ vận hành có còn phụ thuộc vào endpoint fetch instance hay không.
-- Trước khi tắt `bindings_retrievable`, bảo đảm không có quy trình cần fetch lại credentials hoặc metadata binding đã tạo.
-- Khi bật một cờ retrieval, triển khai endpoint, persistence và quyền truy cập trước khi công bố catalog mới.
-- Khi triển khai nhiều replica, bảo đảm các replica cùng phục vụ một catalog version và cùng truy cập trạng thái nhất quán.
+- Before changing `bindable` from `true` to `false`, determine how existing bindings will be handled and ensure access revocation workflows remain available.
+- Before disabling `instances_retrievable`, verify whether the platform or operational tooling still depends on the instance fetch endpoint.
+- Before disabling `bindings_retrievable`, ensure no workflow needs to re-fetch credentials or metadata of previously created bindings.
+- When enabling a retrieval flag, implement the endpoint, persistence, and access controls before publishing the new catalog.
+- When deploying multiple replicas, ensure all replicas serve the same catalog version and access consistent state.
 
-Không xóa metadata hoặc secret của instance/binding chỉ vì catalog hiện tại đã tắt capability fetch. Những tài nguyên đã tồn tại vẫn cần được update, unbind hoặc deprovision theo vòng đời OSB.
+Never delete instance/binding metadata or secrets just because the current catalog has disabled a fetch capability. Existing resources still need to be updated, unbound, or deprovisioned across the OSB lifecycle.
 
-## 11. Lỗi cấu hình thường gặp
+## 11. Common configuration mistakes
 
-| Cấu hình hoặc implementation sai | Hệ quả | Cách khắc phục |
+| Misconfiguration or wrong implementation | Consequence | Fix |
 |---|---|---|
-| `bindable=true` nhưng không có binding service hoạt động | Platform hiển thị chức năng bind nhưng request thất bại | Triển khai create/delete binding và kiểm thử end-to-end trước khi bật cờ |
-| `bindable=false` nhưng tài liệu hoặc UI hướng dẫn bind | Platform và broker có contract mâu thuẫn | Đồng bộ catalog, tài liệu và hành vi thực tế |
-| `instances_retrievable=true` nhưng không lưu dữ liệu instance | GET không thể trả kết quả ổn định sau restart | Lưu instance metadata và provider reference bền vững |
-| `bindings_retrievable=true` nhưng credentials đã mất | Fetch binding không thể trả dữ liệu đã cấp | Lưu secret reference hoặc cơ chế tái tạo an toàn |
-| Nhầm `bindings_retrievable` với `bindable` | Tắt fetch binding làm mất khả năng bind hoặc ngược lại | Cấu hình và kiểm thử từng capability riêng |
-| Nhầm retrieval flag với async polling | Broker bỏ qua last operation khi trả 202 | Triển khai polling theo operation độc lập với fetch capability |
-| Trả credentials cho binding ID không thuộc instance trong path | Có nguy cơ truy cập chéo tenant/tài nguyên | Tra cứu bằng cả instance ID và binding ID, kiểm tra quyền |
-| Tắt capability nhưng xóa dữ liệu tài nguyên cũ | Update/delete/retry không thể hoàn thành | Giữ dữ liệu cần thiết đến khi tài nguyên được thu hồi |
+| `bindable=true` without a working binding service | Platform displays bind functionality but requests fail | Implement create/delete binding and test end-to-end before enabling the flag |
+| `bindable=false` while docs or UI instruct to bind | Platform and broker have contradictory contracts | Synchronize catalog, documentation, and actual behavior |
+| `instances_retrievable=true` without persisting instance data | GET cannot return stable results after restart | Persist instance metadata and provider references durably |
+| `bindings_retrievable=true` when credentials were discarded | Fetch binding cannot return issued data | Store a secret reference or safe reconstruction mechanism |
+| Confusing `bindings_retrievable` with `bindable` | Disabling binding fetch breaks binding or vice versa | Configure and test each capability independently |
+| Confusing retrieval flags with async polling | Broker omits `last_operation` when returning 202 | Implement operation polling independently of fetch capabilities |
+| Returning credentials for a binding ID not belonging to the path's instance | Risk of cross-tenant/cross-resource access | Look up by both instance ID and binding ID, and check authorization |
+| Disabling capability and deleting old resource data | Update/delete/retry cannot complete | Retain necessary data until resources are deprovisioned |
 
-## 12. Checklist trước khi công bố catalog
+## 12. Checklist before publishing the catalog
 
-- [ ] `bindable` phản ánh chính xác service có hỗ trợ create/delete binding hay không.
-- [ ] Nếu `instances_retrievable=true`, endpoint GET instance đã được triển khai và có dữ liệu bền vững.
-- [ ] Nếu `bindings_retrievable=true`, endpoint GET binding đã được triển khai và có thể trả thông tin binding an toàn.
-- [ ] Không suy luận `bindings_retrievable` từ `bindable` hoặc ngược lại.
-- [ ] Các endpoint `last_operation` vẫn hoạt động cho operation async, độc lập với fetch flags.
-- [ ] GET binding kiểm tra cả `instance_id` và `binding_id`.
-- [ ] Credentials được bảo vệ, lưu bằng secret store hoặc cơ chế mã hóa thích hợp.
-- [ ] Catalog được kiểm thử cùng controller/service implementation và platform client.
-- [ ] Quy trình thay đổi capability có tính đến instance và binding đang tồn tại.
+- [ ] `bindable` accurately reflects whether the service supports creating/deleting bindings.
+- [ ] If `instances_retrievable=true`, the GET instance endpoint is implemented with durable data.
+- [ ] If `bindings_retrievable=true`, the GET binding endpoint is implemented and returns binding info securely.
+- [ ] `bindings_retrievable` is never inferred from `bindable` or vice versa.
+- [ ] `last_operation` endpoints work for async operations independently of fetch flags.
+- [ ] GET binding checks both `instance_id` and `binding_id`.
+- [ ] Credentials are protected and stored using a secret store or appropriate encryption.
+- [ ] The catalog is tested alongside controller/service implementations and platform clients.
+- [ ] Capability change procedures account for existing instances and bindings.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Open Service Broker API Specification — Service object and catalog](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md)
 - [Open Service Broker API — Repository](https://github.com/cloudfoundry/servicebroker)
 - [Spring Cloud Open Service Broker — Reference Guide](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/)
 - [Spring Cloud Open Service Broker — API documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/)
 
-Các tên field trong catalog dùng chuẩn OSB API: `bindable`, `instances_retrievable` và `bindings_retrievable`. Ví dụ Java minh họa cách khai báo các property tương ứng trong `ServiceDefinition`; khi triển khai cần đối chiếu đúng phiên bản Spring Cloud Open Service Broker mà dự án đang sử dụng.
+Field names in the catalog follow the OSB API standard: `bindable`, `instances_retrievable`, and `bindings_retrievable`. The Java examples illustrate declaring the corresponding properties in `ServiceDefinition`; when implementing, cross-check against the exact Spring Cloud Open Service Broker version used in your project.

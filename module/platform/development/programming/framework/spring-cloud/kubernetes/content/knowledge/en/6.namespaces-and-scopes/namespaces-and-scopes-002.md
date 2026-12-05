@@ -1,40 +1,40 @@
-# Cấu hình namespace tường minh theo từng chức năng
+# Explicit Namespace Configuration per Feature
 
-## 1. Namespace không nên bị để mặc định
+## 1. Namespaces should not be left to default
 
-Trong Kubernetes, namespace là phạm vi logic cho các tài nguyên namespaced. Ứng dụng Spring trong `SPRING_CLOUD_KUBERNETES` có thể dùng namespace cho Deployment, Service, ConfigMap, Secret, ServiceAccount, Role và discovery. Nếu một thành phần tự dùng namespace mặc định còn thành phần khác dùng namespace được cấu hình, ứng dụng có thể khởi động nhưng đọc nhầm resource hoặc nhận danh sách rỗng.
+In Kubernetes, a namespace is a logical scope for namespaced resources. A Spring application in `SPRING_CLOUD_KUBERNETES` can use namespaces for Deployment, Service, ConfigMap, Secret, ServiceAccount, Role, and discovery. If one component uses a default namespace while another uses a configured namespace, the application may start up but read the wrong resource or receive an empty list.
 
-Namespace tường minh không nhất thiết nghĩa mọi chức năng phải ở một namespace khác nhau. Nó nghĩa mỗi chức năng có nguồn namespace rõ ràng, được kiểm tra và có quyền tương ứng.
+Explicit namespace configuration does not necessarily mean every feature must be in a different namespace. It means each feature has a clear namespace source, is verified, and has corresponding permissions.
 
 ```mermaid
 flowchart TD
-    App[Ứng dụng Spring] --> Discovery[Discovery namespace]
+    App[Spring Application] --> Discovery[Discovery namespace]
     App --> Config[ConfigMap namespace]
     App --> Secret[Secret namespace]
-    App --> Runtime[Pod và Service namespace]
-    Discovery --> RBAC1[Quyền discovery]
-    Config --> RBAC2[Quyền ConfigMap]
-    Secret --> RBAC3[Quyền Secret]
+    App --> Runtime[Pod and Service namespace]
+    Discovery --> RBAC1[Discovery permissions]
+    Config --> RBAC2[ConfigMap permissions]
+    Secret --> RBAC3[Secret permissions]
 ```
 
-## 2. Phân loại chức năng và resource
+## 2. Classifying features and resources
 
-| Chức năng | Resource thường dùng | Namespace cần xác định |
+| Feature | Commonly used resources | Namespace to specify |
 | --- | --- | --- |
-| Chạy workload | Deployment, ReplicaSet, Pod | Namespace triển khai |
-| Gọi service | Service, EndpointSlice | Namespace service đích |
-| Discovery | Service hoặc resource discovery | Namespace được phép tìm |
-| Cấu hình | ConfigMap | Namespace cấu hình |
-| Dữ liệu nhạy cảm | Secret | Namespace Secret |
-| Danh tính | ServiceAccount | Namespace của Pod |
-| Quyền namespaced | Role, RoleBinding | Namespace được bảo vệ |
-| Theo dõi thay đổi | ConfigMap/Secret watcher | Namespace resource được watch |
+| Running workload | Deployment, ReplicaSet, Pod | Deployment namespace |
+| Calling service | Service, EndpointSlice | Target service namespace |
+| Discovery | Service or discovery resource | Allowed namespaces to search |
+| Configuration | ConfigMap | Configuration namespace |
+| Sensitive data | Secret | Secret namespace |
+| Identity | ServiceAccount | Pod namespace |
+| Namespaced permissions | Role, RoleBinding | Protected namespace |
+| Watching changes | ConfigMap/Secret watcher | Namespace of watched resources |
 
-Một ứng dụng có thể dùng cùng `orders-test` cho mọi chức năng, nhưng vẫn nên ghi rõ để không phụ thuộc default. Nếu discovery đọc nhiều namespace còn Secret chỉ đọc một namespace, hai scope đó cần được biểu diễn và cấp quyền riêng.
+An application may use the same `orders-test` for every feature, yet you should still specify it explicitly so you do not rely on defaults. If discovery reads multiple namespaces while Secret only reads one namespace, those two scopes must be represented and granted permissions separately.
 
-## 3. Namespace của Deployment và Pod
+## 3. Namespace of Deployment and Pod
 
-Deployment, Pod, Service và ConfigMap thường là tài nguyên namespaced. Namespace của Pod được xác định khi Pod được tạo từ template của Deployment; `serviceAccountName` được tìm trong namespace của Pod.
+Deployment, Pod, Service, and ConfigMap are typically namespaced resources. A Pod's namespace is determined when the Pod is created from the Deployment's template; `serviceAccountName` is looked up in the Pod's namespace.
 
 ```yaml
 apiVersion: apps/v1
@@ -58,31 +58,31 @@ spec:
           image: registry.example.invalid/team/order-service:replace-me
 ```
 
-Pod không tự chuyển sang namespace khác vì ứng dụng đặt một property runtime. Việc chuyển workload là quyết định của manifest hoặc controller triển khai. ServiceAccount `order-service` trong `orders-test` khác ServiceAccount cùng tên trong `orders-prod`; client Kubernetes dùng identity của Pod nên hai thông tin phải được kiểm tra cùng nhau.
+A Pod does not automatically move to another namespace because the application sets a runtime property. Moving a workload is a decision of the manifest or deployment controller. The `order-service` ServiceAccount in `orders-test` is different from a ServiceAccount of the same name in `orders-prod`; the Kubernetes client uses the Pod's identity, so both pieces of information must be checked together.
 
-## 4. Service và DNS theo namespace
+## 4. Service and DNS by namespace
 
-Service DNS ngắn thường được phân giải trong namespace hiện tại. Khi gọi Service ở namespace khác, chỉ rõ namespace trong tên DNS:
+Short Service DNS names are usually resolved in the current namespace. When calling a Service in another namespace, explicitly specify the namespace in the DNS name:
 
 ```text
 http://inventory-service.orders-test.svc:8080
 http://inventory-service.orders-prod.svc:8080
 ```
 
-Profile cluster có thể đặt URL tường minh:
+A cluster profile can set explicit URLs:
 
 ```yaml
 inventory:
   base-url: http://inventory-service.orders-test.svc:8080
 ```
 
-Service selector chỉ tìm Pod trong namespace của chính Service. Nếu `order-service` ở `orders-test` gọi Service cùng tên ở `orders-prod`, đó là request qua DNS tới namespace khác, không phải selector chéo namespace.
+A Service selector only matches Pods in the Service's own namespace. If `order-service` in `orders-test` calls a Service of the same name in `orders-prod`, that is a DNS request to another namespace, not a cross-namespace selector.
 
-Cross-namespace call cần được xem xét về NetworkPolicy, routing, audit, ownership và nguy cơ gọi nhầm môi trường. URL đầy đủ làm ý định rõ hơn so với tên Service ngắn.
+Cross-namespace calls need to be evaluated for NetworkPolicy, routing, auditing, ownership, and the risk of calling the wrong environment. A full URL makes the intent clearer than a short Service name.
 
-## 5. Discovery namespace tường minh
+## 5. Explicit discovery namespace
 
-DiscoveryClient có thể tìm service trong namespace hiện tại, một namespace chỉ định hoặc nhiều namespace tùy implementation và version. Không nên giả định property của một release áp dụng cho mọi release.
+DiscoveryClient can search for services in the current namespace, a designated namespace, or multiple namespaces depending on the implementation and version. Do not assume a property from one release applies to every release.
 
 ```yaml
 spring:
@@ -93,22 +93,22 @@ spring:
         namespace: orders-test
 ```
 
-Đoạn trên minh họa ý tưởng; tên property và khả năng nhiều namespace phải được đối chiếu với version đã chọn. Nếu property không được hỗ trợ, ứng dụng có thể bỏ qua nó và dùng default.
+The snippet above illustrates the idea; property names and multi-namespace support must be cross-checked against the selected version. If a property is not supported, the application may ignore it and use the default.
 
-Khi discovery đọc nhiều namespace, cần trả lời:
+When discovery reads multiple namespaces, you must answer:
 
-- Namespace nào được phép tìm?
-- Resource nào được đọc để tạo ServiceInstance?
-- Có lọc theo label hay annotation không?
-- Pod chưa readiness có bị loại không?
-- ServiceAccount có quyền ở mọi namespace không?
-- Một namespace lỗi làm discovery fail toàn bộ hay được bỏ qua?
+- Which namespaces are allowed to be searched?
+- Which resources are read to create a ServiceInstance?
+- Is there filtering by labels or annotations?
+- Are Pods that are not ready excluded?
+- Does the ServiceAccount have permissions in every namespace?
+- Does an error in one namespace fail discovery entirely or get skipped?
 
-Scope rộng làm tăng quyền và số request API. Nếu chỉ cần gọi hai service trong `orders-test`, một namespace cụ thể dễ bảo vệ hơn đọc toàn cluster.
+A broad scope increases permissions and the number of API requests. If you only need to call two services in `orders-test`, a specific namespace is easier to secure than reading the entire cluster.
 
-## 6. ConfigMap namespace tường minh
+## 6. Explicit ConfigMap namespace
 
-ConfigMap phải nằm trong namespace mà Pod tham chiếu hoặc integration được cấu hình để đọc. Với `envFrom`, tên ConfigMap được phân giải trong namespace của Pod:
+A ConfigMap must reside in the namespace that the Pod references or that the integration is configured to read. With `envFrom`, the ConfigMap name is resolved in the Pod's namespace:
 
 ```yaml
 apiVersion: v1
@@ -135,13 +135,13 @@ spec:
                 name: order-settings
 ```
 
-Deployment ở `orders-prod` không thể chỉ tham chiếu `order-settings` ở `orders-test` qua `configMapRef`. Muốn dùng cấu hình khác namespace, cần tạo bản sao được quản lý ở namespace đích hoặc để integration đọc API với quyền rõ ràng.
+A Deployment in `orders-prod` cannot simply reference `order-settings` in `orders-test` via `configMapRef`. To use configuration from another namespace, you need to create a managed copy in the target namespace or have the integration read via the API with explicit permissions.
 
-Nếu Spring Cloud Kubernetes đọc ConfigMap qua API, namespace cấu hình cho integration và namespace resource phải khớp. Phân biệt `NotFound` với `Forbidden`; hai lỗi cần cách xử lý khác nhau.
+If Spring Cloud Kubernetes reads ConfigMaps via the API, the namespace configured for the integration and the resource namespace must match. Distinguish `NotFound` from `Forbidden`; the two errors require different handling.
 
-## 7. Secret namespace và dữ liệu nhạy cảm
+## 7. Secret namespace and sensitive data
 
-Secret của database ở `orders-test` không tự dùng được cho Pod ở `orders-prod` chỉ vì cùng tên:
+A database Secret in `orders-test` cannot automatically be used by a Pod in `orders-prod` just because it has the same name:
 
 ```yaml
 apiVersion: v1
@@ -155,13 +155,13 @@ stringData:
   password: replace-me
 ```
 
-Manifest chỉ minh họa cấu trúc; không commit password thật. Namespace giúp phân vùng quản trị nhưng không thay thế mã hóa lưu trữ, RBAC và redaction log.
+The manifest only illustrates the structure; do not commit real passwords. Namespaces help partition administration, but do not replace encryption at rest, RBAC, and log redaction.
 
-Nếu integration đọc Secret qua API, chỉ cấp quyền ở namespace chứa Secret. Nếu dùng env hoặc volume, Pod spec và kubelet phân phối dữ liệu; ứng dụng không cần quyền API chỉ để đọc giá trị đã mount.
+If the integration reads Secrets via the API, only grant permissions in the namespace containing the Secret. If using env or volumes, the Pod spec and kubelet distribute the data; the application does not need API permissions just to read mounted values.
 
-## 8. RBAC theo namespace chức năng
+## 8. RBAC by feature namespace
 
-Role namespaced chỉ cấp quyền trong namespace của Role. RoleBinding cũng được tạo trong namespace để gán quyền:
+A namespaced Role only grants permissions within the Role's namespace. A RoleBinding is also created in that namespace to assign permissions:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -190,26 +190,26 @@ roleRef:
   name: order-config-reader
 ```
 
-Subject là ServiceAccount của Pod; Role là quyền trong `orders-test`. Nếu discovery cần đọc Service ở `inventory-test`, phải cấp quyền ở namespace đó hoặc dùng thiết kế cluster-scoped có lý do rõ ràng.
+The subject is the Pod's ServiceAccount; the Role represents permissions in `orders-test`. If discovery needs to read Services in `inventory-test`, you must grant permissions in that namespace or use a cluster-scoped design with clear justification.
 
-Không giải quyết lỗi cross-namespace bằng `cluster-admin`. Ghi rõ mỗi chức năng cần resource nào, verb nào và namespace nào.
+Do not resolve cross-namespace errors with `cluster-admin`. Explicitly document which resource, which verb, and which namespace each feature requires.
 
-## 9. Configuration Watcher và scope
+## 9. Configuration Watcher and scope
 
-Watcher cần biết resource và namespace được theo dõi. Nếu ConfigMap `order-settings` ở `orders-test`, watcher phải đọc đúng namespace đó. Nếu watcher chạy trong Pod riêng, ServiceAccount của watcher có thể khác ServiceAccount của ứng dụng.
+The watcher needs to know which resources and namespaces are being watched. If the `order-settings` ConfigMap is in `orders-test`, the watcher must read that exact namespace. If the watcher runs in a separate Pod, the watcher's ServiceAccount may differ from the application's ServiceAccount.
 
 ```text
-Watcher ServiceAccount → get/list/watch ConfigMap trong orders-test
-Ứng dụng ServiceAccount → quyền discovery hoặc Secret của ứng dụng
+Watcher ServiceAccount → get/list/watch ConfigMap in orders-test
+Application ServiceAccount → discovery or Secret permissions for the application
 ```
 
-Không gộp mọi quyền vào ServiceAccount của ứng dụng chỉ vì watcher và ứng dụng cùng hệ thống. Tách identity giúp audit và thu hồi quyền dễ hơn.
+Do not combine all permissions into the application's ServiceAccount just because the watcher and the application are in the same system. Separating identities makes auditing and revoking permissions easier.
 
-Event watch, reconnect và resync có thể phụ thuộc version. Scope rộng khiến watcher nhận nhiều event hơn và tăng chi phí API. Chọn phạm vi nhỏ nhất đáp ứng refresh.
+Watch events, reconnects, and resyncs may depend on version. A broad scope causes the watcher to receive more events and increases API cost. Choose the smallest scope that satisfies refresh requirements.
 
-## 10. Namespace và profile Spring
+## 10. Namespace and Spring profiles
 
-Profile giúp local, test và cluster dùng namespace rõ ràng:
+Profiles help local, test, and cluster environments use clear namespaces:
 
 ```yaml
 # application-local.yml
@@ -229,35 +229,35 @@ inventory:
   base-url: http://inventory-service.orders-test.svc:8080
 ```
 
-`app.target-namespace` là property của ứng dụng trong ví dụ, không phải property cam kết của Spring Cloud Kubernetes. Nếu integration có property namespace riêng, phải dùng đúng tên được version hỗ trợ.
+`app.target-namespace` is an application property in the example, not a guaranteed Spring Cloud Kubernetes property. If the integration has its own namespace property, you must use the exact name supported by the version.
 
-Không đặt namespace production cứng trong image. Deployment hoặc ConfigMap của môi trường nên truyền giá trị. Đồng thời không để mặc định rỗng rồi để client tự đoán khi việc đoán có thể đọc nhầm resource.
+Do not hardcode the production namespace inside the image. The environment's Deployment or ConfigMap should supply the value. At the same time, do not leave it empty by default and let the client guess when guessing could read the wrong resource.
 
-## 11. Cấu hình một namespace cho mỗi mục tiêu
+## 11. Configure one namespace per target
 
-| Mục tiêu | Cấu hình tường minh |
+| Target | Explicit configuration |
 | --- | --- |
-| Chạy Pod | `metadata.namespace` của Deployment |
-| Gọi Service | URL có Service và namespace |
-| Đọc ConfigMap | Tên và namespace ConfigMap |
-| Đọc Secret | Tên và namespace Secret |
-| Discovery | Danh sách namespace được phép tìm |
-| Watcher | Namespace và resource cần watch |
-| RBAC | Role/RoleBinding trong namespace liên quan |
+| Running Pod | `metadata.namespace` of Deployment |
+| Calling Service | URL with Service and namespace |
+| Reading ConfigMap | ConfigMap name and namespace |
+| Reading Secret | Secret name and namespace |
+| Discovery | List of allowed namespaces to search |
+| Watcher | Namespace and resources to watch |
+| RBAC | Role/RoleBinding in the relevant namespace |
 
-Không dùng một biến `NAMESPACE` cho mọi chức năng nếu các chức năng có scope khác nhau. Nếu mọi chức năng thật sự cùng namespace, vẫn ghi rõ namespace trong manifest, profile hoặc cấu hình triển khai để contract có thể review.
+Do not use a single `NAMESPACE` variable for every feature if the features have different scopes. If all features truly share the same namespace, still explicitly declare the namespace in manifests, profiles, or deployment configs so the contract can be reviewed.
 
-## 12. Chẩn đoán lỗi namespace
+## 12. Diagnosing namespace errors
 
-| Hiện tượng | Kiểm tra trước |
+| Symptom | Check first |
 | --- | --- |
-| ConfigMap not found | Pod namespace, tên và namespace integration |
-| Secret không bind | Secret có trong namespace Pod không, key đúng không |
-| `403 Forbidden` | ServiceAccount, RoleBinding và namespace Role |
-| Discovery rỗng | Scope, quyền list/watch, Service và readiness |
-| Gọi nhầm môi trường | URL DNS, profile active và ConfigMap |
-| Watcher không nhận event | Scope, quyền watch và reconnect |
-| Service không có endpoint | Service namespace, selector và readiness |
+| ConfigMap not found | Pod namespace, integration name and namespace |
+| Secret not bound | Whether the Secret is in the Pod's namespace, whether the key is correct |
+| `403 Forbidden` | ServiceAccount, RoleBinding, and Role namespace |
+| Empty discovery | Scope, list/watch permissions, Service, and readiness |
+| Calling wrong environment | DNS URL, active profile, and ConfigMap |
+| Watcher not receiving events | Scope, watch permissions, and reconnect |
+| Service has no endpoints | Service namespace, selector, and readiness |
 
 ```text
 kubectl get deployment order-service -n orders-test
@@ -269,35 +269,35 @@ kubectl auth can-i get configmap/order-settings \
   -n orders-test
 ```
 
-Luôn chỉ rõ `-n` khi kiểm tra tài nguyên namespaced. Một lệnh thành công trong namespace mặc định không chứng minh workload test hoặc production đúng.
+Always specify `-n` when inspecting namespaced resources. A command succeeding in the default namespace does not prove the test or production workload is correct.
 
-## 13. Cross-namespace có chủ đích
+## 13. Intentional cross-namespace access
 
-Cross-namespace có thể hợp lệ, nhưng cần ghi rõ namespace nguồn, namespace đích, Service name, port, NetworkPolicy, timeout, audit và ownership.
+Cross-namespace access can be valid, but you must explicitly specify the source namespace, target namespace, Service name, port, NetworkPolicy, timeout, auditing, and ownership.
 
 ```text
 order-service.orders-test.svc → inventory-service.shared.svc
 ```
 
-Không để cross-namespace xảy ra chỉ vì tên Service ngắn được resolve theo search domain. URL đầy đủ giảm nguy cơ gọi nhầm service cùng tên.
+Do not let cross-namespace calls happen simply because a short Service name gets resolved via search domains. A full URL reduces the risk of calling the wrong service with the same name.
 
-Cross-namespace đọc ConfigMap hoặc Secret qua API cần quyền ở namespace đích. Nếu chỉ cần dữ liệu cấu hình, sao chép có kiểm soát vào namespace workload thường dễ audit hơn cấp quyền đọc chéo rộng.
+Reading a ConfigMap or Secret cross-namespace via the API requires permissions in the target namespace. If only configuration data is needed, controlled copying into the workload namespace is often easier to audit than granting broad cross-namespace read permissions.
 
-## 14. Namespace và Spring Cloud LoadBalancer
+## 14. Namespace and Spring Cloud LoadBalancer
 
-LoadBalancer nhận ServiceInstance từ discovery hoặc nguồn khác. Namespace phải được quyết định trước khi tạo danh sách instance. Nếu cùng service name tồn tại ở nhiều namespace, tên ngắn có thể tạo ambiguity.
+LoadBalancer receives a ServiceInstance from discovery or another source. The namespace must be decided before building the instance list. If the same service name exists in multiple namespaces, a short name can create ambiguity.
 
 ```text
-DiscoveryClient → ServiceInstance thuộc scope đã chọn
-Spring Cloud LoadBalancer → chọn instance
-HTTP client → endpoint được chọn
+DiscoveryClient → ServiceInstance within the selected scope
+Spring Cloud LoadBalancer → selects an instance
+HTTP client → selected endpoint
 ```
 
-Test cần xác minh instance thuộc namespace đúng, port đúng và Pod đủ readiness. Thêm LoadBalancer không sửa lỗi discovery scope; nó chỉ chọn trong danh sách nguồn discovery cung cấp.
+Tests need to verify that instances belong to the right namespace, use the right port, and that Pods have passed readiness. Adding LoadBalancer does not fix discovery scope errors; it only selects from the source list provided by discovery.
 
-## 15. Namespace trong integration test
+## 15. Namespace in integration tests
 
-Integration test nên dùng namespace riêng như `orders-it-<run-id>`. Tài nguyên test, ServiceAccount và Role cùng nằm trong scope rõ ràng; cleanup theo namespace hoặc label.
+Integration tests should use a dedicated namespace such as `orders-it-<run-id>`. Test resources, ServiceAccounts, and Roles all reside within a clear scope; cleanup is done by namespace or label.
 
 ```yaml
 apiVersion: v1
@@ -309,75 +309,74 @@ metadata:
     purpose: integration
 ```
 
-Không chạy test đọc Secret production. Không dùng namespace mặc định cho run song song nếu fixture có thể trùng tên. Nếu test cần discovery nhiều namespace, tạo namespace đích giả lập và cấp quyền đúng phạm vi.
+Do not run tests that read production Secrets. Do not use the default namespace for parallel runs if fixtures can collide in name. If a test needs multi-namespace discovery, create simulated target namespaces and grant permissions with the appropriate scope.
 
-## 16. Giới hạn bản phát hành
+## 16. Release limitations
 
-Tên property cho namespace, hỗ trợ nhiều namespace và behavior discovery/config có thể thay đổi theo version. Khi nâng Spring Cloud Kubernetes:
+Property names for namespaces, multi-namespace support, and discovery/config behavior can change across versions. When upgrading Spring Cloud Kubernetes:
 
-1. Đọc configuration reference của version mới.
-2. Kiểm tra property namespace còn được hỗ trợ không.
-3. Xác định default namespace và cách in-cluster client lấy namespace.
-4. Kiểm tra RBAC cần resource và verb nào.
-5. Test resource ở namespace khác nhau.
-6. Kiểm tra cross-namespace URL và watcher.
+1. Read the configuration reference of the new version.
+2. Check whether the namespace property is still supported.
+3. Determine the default namespace and how the in-cluster client obtains the namespace.
+4. Check which resources and verbs RBAC requires.
+5. Test resources in different namespaces.
+6. Verify cross-namespace URLs and watchers.
 
-Không copy property từ blog cũ rồi kết luận client đang dùng namespace tường minh. Startup log, dependency graph và integration test mới cung cấp bằng chứng phù hợp.
+Do not copy a property from an old blog post and conclude the client is using an explicit namespace. Startup logs, the dependency graph, and integration tests provide the proper evidence.
 
-## 17. Quy trình cấu hình
+## 17. Configuration workflow
 
 ```mermaid
 flowchart LR
-    Func[Chức năng] --> Scope[Xác định namespace]
-    Scope --> Resource[Xác định resource]
-    Resource --> Identity[Chọn ServiceAccount]
-    Identity --> RBAC[Cấp Role tối thiểu]
-    RBAC --> Config[Cấu hình starter/profile]
-    Config --> Test[Test namespace riêng]
-    Test --> Runtime[Quan sát runtime và audit]
+    Func[Feature] --> Scope[Determine namespace]
+    Scope --> Resource[Identify resource]
+    Resource --> Identity[Choose ServiceAccount]
+    Identity --> RBAC[Grant minimal Role]
+    RBAC --> Config[Configure starter/profile]
+    Config --> Test[Test isolated namespace]
+    Test --> Runtime[Observe runtime and audit]
 ```
 
-Quy trình thực tế:
+Practical workflow:
 
-1. Liệt kê discovery, config, Secret, watcher và service call.
-2. Ghi namespace của từng resource.
-3. Xác định resource namespaced hay cluster-scoped.
-4. Chọn ServiceAccount theo workload hoặc watcher.
-5. Cấp quyền tối thiểu ở namespace cần thiết.
-6. Ghi URL Service đầy đủ khi cross-namespace.
-7. Đặt profile và property tường minh.
-8. Test `NotFound`, `Forbidden`, discovery rỗng và gọi nhầm namespace.
-9. Review log để không lộ Secret.
+1. List discovery, config, Secret, watcher, and service calls.
+2. Record the namespace of each resource.
+3. Determine whether each resource is namespaced or cluster-scoped.
+4. Choose a ServiceAccount per workload or watcher.
+5. Grant minimal permissions in the required namespaces.
+6. Write full Service URLs when crossing namespaces.
+7. Set explicit profiles and properties.
+8. Test `NotFound`, `Forbidden`, empty discovery, and wrong-namespace calls.
+9. Review logs to ensure Secrets are not leaked.
 
-## 18. Tự kiểm tra
+## 18. Self-check
 
-### Namespace của Pod được lấy từ đâu?
+### Where is a Pod's namespace taken from?
 
-Namespace được khai báo trên resource tạo Pod, thường là Deployment. Ứng dụng không tự chuyển Pod bằng property runtime.
+The namespace is declared on the resource that creates the Pod, usually a Deployment. An application cannot move a Pod on its own via a runtime property.
 
-### Service có chọn Pod ở namespace khác không?
+### Does a Service select Pods in another namespace?
 
-Service selector hoạt động trong namespace của Service. Muốn gọi service khác namespace, client dùng DNS hoặc endpoint cross-namespace theo thiết kế.
+A Service selector operates within the Service's namespace. To call a service in another namespace, the client uses DNS or cross-namespace endpoints according to the design.
 
-### ConfigMap cùng tên ở hai namespace có giống nhau không?
+### Are ConfigMaps with the same name in two namespaces the same?
 
-Không. Đó là hai resource khác nhau; Pod chỉ tham chiếu đúng resource trong phạm vi được thiết kế.
+No. They are two different resources; a Pod only references the exact resource within its designed scope.
 
-### Role ở `orders-test` có cấp quyền cho `orders-prod` không?
+### Does a Role in `orders-test` grant permissions in `orders-prod`?
 
-Không. Role namespaced chỉ cấp quyền trong namespace của nó. Cross-namespace cần quyền ở namespace đích hoặc thiết kế cluster-scoped có kiểm soát.
+No. A namespaced Role only grants permissions within its own namespace. Cross-namespace access requires permissions in the target namespace or a controlled cluster-scoped design.
 
-### Vì sao discovery có thể trả rỗng?
+### Why can discovery return empty?
 
-Client có thể tìm sai namespace, bị lọc bởi selector, thiếu quyền list/watch hoặc không thấy Service ready. Kiểm tra scope và RBAC trước khi thêm starter.
+The client may be searching the wrong namespace, filtered out by selectors, lacking list/watch permissions, or seeing no ready Services. Check scope and RBAC before adding starters.
 
-### Có nên dùng một biến namespace cho mọi chức năng?
+### Should a single namespace variable be used for all features?
 
-Chỉ khi mọi chức năng thực sự cùng phạm vi. Nếu discovery, Secret hoặc watcher có scope khác, cấu hình riêng giúp tránh assumption ngầm.
+Only when all features truly share the same scope. If discovery, Secret, or watcher have different scopes, separate configurations help avoid hidden assumptions.
 
-## Kết luận
+## Conclusion
 
-Cấu hình namespace tường minh giúp mỗi chức năng của `SPRING_CLOUD_KUBERNETES` có phạm vi, resource và quyền rõ ràng. Deployment/Pod có namespace runtime; Service cần DNS và selector đúng phạm vi; ConfigMap và Secret phải ở namespace được tham chiếu; DiscoveryClient và Configuration Watcher cần scope được version hỗ trợ; RBAC phải cấp quyền theo namespace thực tế.
+Explicit namespace configuration gives each feature of `SPRING_CLOUD_KUBERNETES` a clear scope, resource set, and permissions. Deployments/Pods have a runtime namespace; Services require properly scoped DNS and selectors; ConfigMaps and Secrets must be in the referenced namespace; DiscoveryClient and Configuration Watcher need a scope supported by the version; and RBAC must grant permissions according to actual namespaces.
 
-Hãy biến namespace thành một phần của contract triển khai, không để client tự đoán từ context local hoặc default. Khi tách rõ scope, identity và resource, lỗi `NotFound`, `Forbidden`, discovery rỗng và gọi nhầm môi trường sẽ dễ phát hiện và sửa đúng lớp hơn.
-
+Make namespaces part of the deployment contract rather than letting the client guess from local contexts or defaults. When scope, identity, and resources are clearly separated, `NotFound`, `Forbidden`, empty discovery, and wrong-environment calls become much easier to detect and fix at the right layer.

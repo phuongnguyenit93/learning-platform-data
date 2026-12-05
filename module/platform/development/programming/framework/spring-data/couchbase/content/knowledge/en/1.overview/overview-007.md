@@ -1,23 +1,23 @@
-# Lựa chọn truy cập đồng bộ hoặc phản ứng trong Spring Data Couchbase
+# Choosing Synchronous vs. Reactive Access in Spring Data Couchbase
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Một ứng dụng Spring có thể làm việc với Couchbase qua API **đồng bộ (synchronous/blocking)** hoặc **phản ứng (reactive/non-blocking)**. Cả hai đều có thể đọc và ghi JSON document, truy cập theo document ID, thực thi truy vấn SQL++ và khai thác các khả năng của Couchbase. Tuy nhiên, chúng khác nhau ở **cách quản lý luồng thực thi, cách biểu diễn kết quả và cách phối hợp nhiều thao tác I/O**.
+A Spring application can interact with Couchbase via **synchronous (blocking)** or **reactive (non-blocking)** APIs. Both can read and write JSON documents, access records by document ID, execute SQL++ queries, and leverage Couchbase features. However, they differ in **how execution threads are managed, how results are represented, and how multiple I/O operations are composed**.
 
-Bài học thuộc chương **Tổng quan** của module `SPRING_DATA_COUCHBASE`. Sau bài học, bạn có thể:
+This lesson belongs to the **Overview** chapter of the `SPRING_DATA_COUCHBASE` module. After this lesson, you will be able to:
 
-- Phân biệt lời gọi đồng bộ trả kết quả trực tiếp với API phản ứng trả về `Mono` hoặc `Flux`.
-- Hiểu vì sao reactive cải thiện khả năng phục vụ nhiều request I/O đồng thời, nhưng không tự làm một thao tác Couchbase đơn lẻ nhanh hơn.
-- Chọn giữa `CouchbaseRepository`, `CouchbaseTemplate` và biến thể reactive; biết khi nào dùng Couchbase Java SDK.
-- Viết các service CRUD, truy vấn SQL++ và cập nhật với optimistic locking ở hai phong cách.
-- Nhận ra các lỗi blocking trong WebFlux, lạm dụng `subscribe()`, thiếu kiểm soát đồng thời, sai vị trí timeout và retry.
-- Đặt lựa chọn API trong thiết kế bucket/scope/collection, index, TTL, CAS, transaction, consistency và vận hành thực tế.
+- Distinguish synchronous calls returning values directly from reactive APIs returning `Mono` or `Flux`.
+- Understand why reactive improves concurrency under heavy I/O, yet does not automatically make an individual Couchbase operation faster.
+- Choose between `CouchbaseRepository`, `CouchbaseTemplate`, and their reactive variants, and know when to use the Couchbase Java SDK.
+- Write CRUD services, SQL++ queries, and optimistic-locking updates in both styles.
+- Spot common pitfalls: blocking inside WebFlux, misusing `subscribe()`, missing concurrency bounds, and misplaced timeouts or retries.
+- Place API selection within bucket/scope/collection design, indexes, TTL, CAS, transactions, consistency, and real-world operations.
 
-Trong ngữ cảnh này, **“phản ứng” là cách gọi của reactive programming**, không có nghĩa Couchbase tự kích hoạt các hành động nghiệp vụ khi dữ liệu đổi.
+In this context, **"reactive" refers to reactive programming**, not Couchbase automatically triggering business actions when data changes.
 
-## 2. Ví dụ dẫn nhập: cùng một nhu cầu, hai mô hình thực thi
+## 2. Introductory Example: Same Requirement, Two Execution Models
 
-Giả sử hệ thống thương mại điện tử nhận yêu cầu mở giỏ hàng của khách. Document có key metadata `cart::u-123` trong collection `shop.sales.carts`:
+Suppose an e-commerce system receives a request to open a customer's shopping cart. The document has metadata key `cart::u-123` in collection `shop.sales.carts`:
 
 ~~~json
 {
@@ -31,20 +31,20 @@ Giả sử hệ thống thương mại điện tử nhận yêu cầu mở giỏ
 }
 ~~~
 
-API đồng bộ có thể gọi `repository.findById("cart::u-123")` rồi nhận `Optional<Cart>`. Trong lúc chờ dữ liệu từ Couchbase, **luồng đang gọi bị chặn** cho đến khi có kết quả hoặc lỗi.
+A synchronous API might call `repository.findById("cart::u-123")` and receive `Optional<Cart>`. While waiting for Couchbase to respond, **the calling thread is blocked** until a result or error arrives.
 
-API reactive có thể gọi `reactiveRepository.findById("cart::u-123")` và nhận `Mono<Cart>`. `Mono` biểu diễn một thao tác có thể phát ra **0 hoặc 1 kết quả**, hoặc lỗi; quá trình thực thi I/O được điều phối bất đồng bộ khi có subscription. Luồng gọi có thể tiếp tục phục vụ công việc khác trong lúc chờ.
+A reactive API might call `reactiveRepository.findById("cart::u-123")` and receive `Mono<Cart>`. `Mono` represents an operation that can emit **0 or 1 result**, or an error; I/O execution is coordinated asynchronously once subscribed. The calling thread is free to serve other work while waiting.
 
 ~~~mermaid
 sequenceDiagram
     participant C as HTTP handler
-    participant T as Thread thực thi
+    participant T as Execution thread
     participant DB as Couchbase
-    Note over C,DB: Đồng bộ
+    Note over C,DB: Synchronous
     C->>T: findById(key)
     T->>DB: KV get
-    Note over T: Thread chờ kết quả
-    DB-->>T: Document / lỗi
+    Note over T: Thread waits for result
+    DB-->>T: Document / error
     T-->>C: Optional<Cart>
 ~~~
 
@@ -55,66 +55,66 @@ sequenceDiagram
     participant DB as Couchbase
     H->>R: findById(key) -> Mono<Cart>
     R-->>H: Publisher
-    Note over R: Subscribe theo request
-    R->>DB: KV get bất đồng bộ
-    Note over H: Không giữ thread chờ network
-    DB-->>R: Document / lỗi
-    R-->>H: Tín hiệu onNext/onComplete hoặc onError
+    Note over R: Subscribe per request
+    R->>DB: Asynchronous KV get
+    Note over H: Does not hold thread waiting on network
+    DB-->>R: Document / error
+    R-->>H: onNext/onComplete or onError signal
 ~~~
 
-Đây là sơ đồ khái niệm, không mô tả chính xác mọi thread hoặc mỗi callback của SDK. Điểm cốt lõi: **blocking** giữ thread chờ I/O; **non-blocking** biểu diễn công việc bằng tín hiệu và callback để hệ thống điều phối tốt hơn khi số thao tác chờ mạng tăng.
+These are conceptual diagrams, not exact depictions of every SDK thread or callback. The core point: **blocking** holds a thread waiting on I/O; **non-blocking** models work with signals and callbacks so the runtime schedules efficiently as concurrent network waits grow.
 
-## 3. So sánh synchronous và reactive
+## 3. Comparing Synchronous and Reactive
 
-| Tiêu chí | Đồng bộ | Reactive |
+| Criterion | Synchronous | Reactive |
 | --- | --- | --- |
-| Phong cách gọi | Gọi rồi chờ hoàn thành | Tạo pipeline, thực thi khi có subscription |
-| Kiểu kết quả | Entity, `Optional<T>`, `List<T>`, exception | `Mono<T>`, `Flux<T>`, tín hiệu hoàn tất/lỗi |
-| Cách chờ mạng | Thread gọi thường bị chặn | Không cần giữ thread chờ I/O theo cách blocking |
-| Ghép nhiều thao tác | Lệnh tuần tự, vòng lặp, future riêng | `map`, `flatMap`, `zip`, `concatMap`, v.v. |
-| Xử lý lỗi | `try/catch` ở điểm gọi | `onErrorResume`, `onErrorMap`, `retryWhen`, error signal |
-| Kiểm soát đồng thời | Thread pool, queue, timeout | Scheduler, concurrency operators, backpressure, timeout |
-| Độ dễ đọc với CRUD đơn giản | Thường trực quan | Cần hiểu lifecycle và các operator |
-| Hợp với Spring MVC truyền thống | Rất thường gặp | Có thể tích hợp, nhưng cần cân nhắc lợi ích |
-| Hợp với WebFlux xuyên suốt | Chỉ khi cô lập blocking đúng chỗ | Phù hợp với mô hình non-blocking |
-| Thay đổi query/index Couchbase | Không | Không |
-| CAS, TTL, transaction, consistency | Phải thiết kế | Vẫn phải thiết kế |
+| Invocation style | Call and wait for completion | Build pipeline, execute upon subscription |
+| Return types | Entity, `Optional<T>`, `List<T>`, exception | `Mono<T>`, `Flux<T>`, completion/error signals |
+| Network waiting | Calling thread typically blocked | Does not hold threads in blocking I/O wait |
+| Composing operations | Sequential statements, loops, explicit futures | `map`, `flatMap`, `zip`, `concatMap`, etc. |
+| Error handling | `try/catch` at call site | `onErrorResume`, `onErrorMap`, `retryWhen`, error signals |
+| Concurrency control | Thread pools, queues, timeouts | Schedulers, concurrency operators, backpressure, timeouts |
+| Readability for simple CRUD | Generally straightforward | Requires understanding lifecycles and operators |
+| Fit with traditional Spring MVC | Very common | Can integrate, but evaluate benefits carefully |
+| Fit with end-to-end WebFlux | Only when blocking is properly isolated | Natural fit for non-blocking model |
+| Changes Couchbase queries/indexes | No | No |
+| CAS, TTL, transactions, consistency | Must be designed | Still must be designed |
 
-**Không nên chọn reactive chỉ vì tin rằng nó làm `findById` nhanh hơn.** Lợi ích thường đến từ hiệu quả sử dụng thread khi có nhiều I/O đang chờ đồng thời, giúp hệ thống giữ khả năng phục vụ dưới tải phù hợp. Nếu nút thắt là CPU của Query Service, chỉ mục thiếu, hot document hoặc băng thông mạng, đổi kiểu trả về thành `Mono` không giải quyết được nguyên nhân.
+**Do not choose reactive believing it makes `findById` faster.** Gains typically come from thread efficiency when many I/O operations wait concurrently, helping the system sustain throughput under load. If the bottleneck is Query Service CPU, missing indexes, hot documents, or network bandwidth, changing the return type to `Mono` does not fix the root cause.
 
-## 4. Spring Data Couchbase có những API tương ứng nào?
+## 4. Which Corresponding APIs Does Spring Data Couchbase Offer?
 
-| Tầng truy cập | API đồng bộ | API reactive |
+| Access Layer | Synchronous API | Reactive API |
 | --- | --- | --- |
 | Repository | `CouchbaseRepository<T, ID>` | `ReactiveCouchbaseRepository<T, ID>` |
 | Template | `CouchbaseTemplate` | `ReactiveCouchbaseTemplate` |
 | Java SDK | SDK synchronous API | SDK reactive/async API |
-| Một document | `Optional<T>` hoặc entity | `Mono<T>` |
-| Nhiều document | `List<T>` hoặc một kết quả tuần tự | `Flux<T>` |
+| Single document | `Optional<T>` or entity | `Mono<T>` |
+| Multiple documents | `List<T>` or sequential result | `Flux<T>` |
 
-Repository tiện cho CRUD và derived query; Template giúp lập trình các thao tác và truy vấn trên entity linh hoạt hơn; SDK trực tiếp thích hợp khi cần KV options, sub-document operation, Search Service hoặc chức năng SDK chuyên biệt. **Sự khác biệt giữa đồng bộ và reactive tồn tại ở cả ba tầng**; đừng nhầm “dùng Template” với “dùng reactive”.
+Repositories are convenient for CRUD and derived queries; Templates give more flexibility for programmatic entity operations and queries; direct SDK calls fit when you need KV options, sub-document operations, the Search Service, or specialized SDK capabilities. **The synchronous vs. reactive distinction exists across all three layers**; never confuse "using Template" with "using reactive."
 
-Một luồng điển hình:
+A typical flow:
 
 ~~~mermaid
 flowchart TD
-    S["Application Service"] --> A{"Chọn mô hình"}
-    A -->|Đồng bộ| R["CouchbaseRepository / CouchbaseTemplate"]
+    S["Application Service"] --> A{"Choose model"}
+    A -->|Synchronous| R["CouchbaseRepository / CouchbaseTemplate"]
     A -->|Reactive| RR["ReactiveCouchbaseRepository / ReactiveCouchbaseTemplate"]
-    S --> SDKD["SDK trực tiếp nếu cần"]
+    S --> SDKD["Direct SDK if needed"]
     R --> SDK["Couchbase Java SDK"]
     RR --> SDK
     SDKD --> SDK
     SDK --> CB[("Couchbase cluster")]
-    CB --> KV["KV theo document ID"]
-    CB --> Q["SQL++ qua query/index"]
+    CB --> KV["KV by document ID"]
+    CB --> Q["SQL++ via query/index"]
 ~~~
 
-Repository, Template và SDK có thể dùng cùng Couchbase cluster. Điều kiện để đọc cùng một document là **trỏ đúng bucket, scope, collection và document ID**, đồng thời tương thích quy tắc mapping. Thay đổi phong cách API không làm document chuyển sang kho dữ liệu khác.
+Repository, Template, and SDK can share the same Couchbase cluster. Reading the same document requires **pointing to the exact bucket, scope, collection, and document ID** with compatible mapping rules. Switching API styles does not move documents to a different store.
 
-## 5. Chuẩn bị entity và cấu hình ví dụ
+## 5. Preparing the Example Entity and Configuration
 
-Giả sử ứng dụng đã cấu hình bucket `shop` và có collection `sales.carts`. JSON body của Cart được ánh xạ thành POJO Java:
+Assume the application configures bucket `shop` and uses collection `sales.carts`. The Cart JSON body maps to a Java POJO:
 
 ~~~java
 import java.util.List;
@@ -182,12 +182,12 @@ public class Cart {
 }
 ~~~
 
-- `@Document` và `@Field` tham gia object–document mapping.
-- `@Id` biểu diễn **document key metadata**, không cần tự thêm field `id` vào body.
-- `@Version` tích hợp optimistic locking qua **CAS** của Couchbase. Nó không tự mở transaction nhiều document.
-- Nếu muốn sử dụng `sales.carts` thay vì `_default._default`, cần cấu hình scope/collection mapping tương thích với phiên bản Spring Data. Cấu hình chỉ có bucket name là chưa đủ để tự chọn collection này.
+- `@Document` and `@Field` participate in object–document mapping.
+- `@Id` represents the **document key metadata**, with no need to manually add an `id` field into the body.
+- `@Version` integrates optimistic locking via Couchbase **CAS**. It does not open a multi-document transaction.
+- To target `sales.carts` instead of `_default._default`, configure scope/collection mapping compatible with your Spring Data version. Configuring only the bucket name is not enough to select that collection.
 
-Dependency và cấu hình phải khớp phiên bản Spring Boot đang dùng. Ví dụ Gradle cho ứng dụng truy cập đồng bộ:
+Dependencies and configuration must match the Spring Boot version in use. Gradle example for a synchronous application:
 
 ~~~groovy
 dependencies {
@@ -195,7 +195,7 @@ dependencies {
 }
 ~~~
 
-Với ứng dụng ưu tiên repository reactive, có thể sử dụng starter reactive tương ứng nếu có trong phiên bản Spring Boot đang dùng:
+For an application prioritizing reactive repositories, you can use the reactive starter if provided by your Spring Boot version:
 
 ~~~groovy
 dependencies {
@@ -203,7 +203,7 @@ dependencies {
 }
 ~~~
 
-Trong thực tế, không cần thêm cả hai starter nếu stack đã cung cấp mọi thành phần cần thiết. Ví dụ cấu hình connection cho bucket:
+In practice, you do not need both starters if your chosen stack already provides all required components. Example connection configuration for the bucket:
 
 ~~~yaml
 spring:
@@ -216,11 +216,11 @@ spring:
       bucket-name: shop
 ~~~
 
-Đây là dữ liệu cấu hình minh họa; hãy cấp credentials qua secret/environment của môi trường chạy. Cluster, bucket, scope/collection và quyền tài khoản phải được thiết lập. Không tạo kết nối Couchbase mới cho từng request; dùng bean/client được ứng dụng quản lý và tái sử dụng.
+These are illustrative configuration values; supply real credentials via runtime secrets or environment variables. The cluster, bucket, scope/collection, and account permissions must be provisioned. Never create a new Couchbase connection per request; use the application-managed, reused beans/clients.
 
-## 6. Cách viết đồng bộ: Repository và Service
+## 6. Synchronous Style: Repository and Service
 
-Định nghĩa một repository:
+Defining a repository:
 
 ~~~java
 import java.util.List;
@@ -233,7 +233,7 @@ public interface CartRepository
 }
 ~~~
 
-Service đồng bộ:
+Synchronous service:
 
 ~~~java
 import java.util.List;
@@ -262,34 +262,34 @@ public class CartService {
 }
 ~~~
 
-`getCart` trả `Optional<Cart>` sau khi lời gọi I/O hoàn thành. `saveCart` trả entity đã lưu hoặc ném exception. `activeCarts` trả cả danh sách theo điều kiện.
+`getCart` returns `Optional<Cart>` once the I/O call finishes. `saveCart` returns the saved entity or throws an exception. `activeCarts` returns the full matching list.
 
-**Sự khác biệt về đường dữ liệu:**
+**Difference in data paths:**
 
-- `findById("cart::u-123")` biết key chính xác → thường là truy cập KV.
-- `findByStatus("ACTIVE")` lọc field JSON → thường sinh SQL++ và cần secondary index phù hợp.
+- `findById("cart::u-123")` knows the exact key → typically KV access.
+- `findByStatus("ACTIVE")` filters a JSON field → typically generates SQL++ and needs a matching secondary index.
 
-Ví dụ index SQL++ cho collection `shop.sales.carts`:
+Example SQL++ index for collection `shop.sales.carts`:
 
 ~~~sql
 CREATE INDEX ix_carts_status
 ON `shop`.`sales`.`carts`(status);
 ~~~
 
-Index được chọn theo truy vấn thật; nếu Spring Data thêm discriminator type hoặc có thêm các điều kiện khác, index cần được kiểm tra bằng `EXPLAIN`. Không vì dùng Repository mà Couchbase tự tạo index tối ưu.
+Index selection depends on the actual query; if Spring Data adds a type discriminator or additional predicates, verify the index with `EXPLAIN`. Simply using a Repository does not make Couchbase create optimal indexes automatically.
 
-### 6.1. Khi nào đồng bộ là lựa chọn hợp lý?
+### 6.1. When Is Synchronous a Sensible Choice?
 
-- Ứng dụng đang dùng Spring MVC và mô hình request-per-thread thông thường.
-- Phần lớn thao tác đơn giản, tải vừa phải; đội ngũ ưu tiên logic tuần tự dễ đọc và debug.
-- Hệ thống dùng nhiều thư viện blocking khác, nên một pipeline reactive sẽ phải chuyển đổi liên tục.
-- Số lượng kết nối và thread được sizing tốt; dữ liệu truy cập đã có key/index phù hợp.
+- The application runs Spring MVC with the standard request-per-thread model.
+- Most operations are straightforward under moderate load, and the team prioritizes readable sequential logic and simple debugging.
+- The system relies on many other blocking libraries, so a reactive pipeline would constantly bridge blocking calls.
+- Connection pools and thread pools are properly sized, and data access already has appropriate keys/indexes.
 
-**Đồng bộ không có nghĩa kém chất lượng**. Nó là lựa chọn đúng khi mô hình hoạt động đáp ứng yêu cầu độ trễ, throughput, mức dùng tài nguyên và khả năng bảo trì.
+**Synchronous does not mean lower quality.** It is the right choice whenever it meets latency, throughput, resource utilization, and maintainability requirements.
 
-## 7. Cách viết reactive: Repository và pipeline Reactor
+## 7. Reactive Style: Repository and Reactor Pipelines
 
-Repository reactive:
+Reactive repository:
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -302,7 +302,7 @@ public interface ReactiveCartRepository
 }
 ~~~
 
-Service reactive:
+Reactive service:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -331,18 +331,18 @@ public class ReactiveCartService {
 }
 ~~~
 
-Các kiểu dữ liệu biểu đạt **hợp đồng kết quả**:
+Return types express **result contracts**:
 
-| Kiểu | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 | --- | --- | --- |
-| `Mono<Cart>` | Có thể có 0 hoặc 1 cart, hoặc lỗi | Đọc theo ID, save một entity |
-| `Flux<Cart>` | Luồng 0..n cart, hoặc lỗi | Truy vấn nhiều cart |
-| `Mono<Void>` | Quan tâm hoàn tất hoặc lỗi, không cần giá trị | Xóa document |
-| `Mono<List<Cart>>` | Gom một luồng hữu hạn thành list | Khi API thật sự cần danh sách nhỏ, có giới hạn |
+| `Mono<Cart>` | 0 or 1 cart, or an error | Read by ID, save an entity |
+| `Flux<Cart>` | Stream of 0..n carts, or an error | Query multiple carts |
+| `Mono<Void>` | Completion or error, no value | Delete document |
+| `Mono<List<Cart>>` | Collect a bounded stream into a list | When an API genuinely needs a small, bounded list |
 
-Ở reactive Repository, việc trả `Mono` không tự “ghi vào database ngay” khi hàm trả về. Theo mô hình Publisher của Reactor, chuỗi xử lý được kích hoạt bởi **subscription**; với WebFlux, framework thường subscribe cho kết quả do handler trả về. Không tự gọi `subscribe()` trong service chỉ để khởi động và bỏ qua kết quả vì rất dễ đánh mất lỗi, lifecycle request và khả năng kiểm soát transaction.
+With a reactive Repository, returning `Mono` does not "write to the database immediately" when the Java method returns. Under Reactor's Publisher model, execution is triggered by **subscription**; in WebFlux, the framework subscribes to the value returned by the handler. Never call `subscribe()` inside a service just to fire-and-forget, as that easily loses errors, request lifecycle binding, and transaction coordination.
 
-### 7.1. Reactive Controller không cần gọi `block()`
+### 7.1. A Reactive Controller Never Needs `block()`
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -373,17 +373,17 @@ public class CartController {
 }
 ~~~
 
-Framework nhận `Mono<Cart>` và chịu trách nhiệm subscription, mã hóa HTTP response và truyền lỗi theo pipeline. Cần áp dụng xác thực, phân quyền và validation input ở tầng phù hợp. Một document ID suy ra từ customerId không tự bảo đảm người gọi được xem giỏ của khách hàng đó.
+The framework receives `Mono<Cart>` and manages subscription, HTTP response serialization, and error propagation through the pipeline. Apply authentication, authorization, and input validation at the appropriate layer. Deriving a document ID from `customerId` does not guarantee the caller is authorized to view that customer's cart.
 
-### 7.2. `map` khác `flatMap`
+### 7.2. `map` vs. `flatMap`
 
 ~~~java
 Mono<Cart> cartMono = carts.findById("cart::u-123");
 
-// Chỉ đổi giá trị trong bộ nhớ, không làm thao tác Couchbase mới:
+// Transform value in memory only, no new Couchbase operation:
 Mono<String> status = cartMono.map(Cart::getStatus);
 
-// Kết hợp thao tác Couchbase thứ hai phải dùng flatMap:
+// Chaining a second Couchbase operation must use flatMap:
 Mono<Cart> saved = carts.findById("cart::u-123")
         .flatMap(cart -> {
             cart.setStatus("CHECKOUT");
@@ -391,15 +391,15 @@ Mono<Cart> saved = carts.findById("cart::u-123")
         });
 ~~~
 
-`map` dùng cho biến đổi đồng bộ một giá trị. Khi lambda trả về `Mono` của một I/O tiếp theo, dùng `flatMap` để nối pipeline. Dùng `map(cart -> carts.save(cart))` sẽ tạo `Mono<Mono<Cart>>`, không tự làm công việc lưu theo cách mong muốn.
+`map` performs a synchronous in-memory transformation. When a lambda returns a `Mono` representing another I/O operation, use `flatMap` to flatten and chain the pipeline. Calling `map(cart -> carts.save(cart))` produces `Mono<Mono<Cart>>` and does not execute the save as intended.
 
-**Không có dirty checking kiểu JPA.** Dù đồng bộ hay reactive, đổi một field Java object không tự cập nhật Couchbase. Phải gọi `save` hoặc operation ghi rõ ràng.
+**There is no JPA-style dirty checking.** Whether synchronous or reactive, mutating a Java field does not automatically update Couchbase. You must call `save` or an explicit write operation.
 
-## 8. Trường hợp cần nhiều request Couchbase: phối hợp thay vì chặn
+## 8. When Multiple Couchbase Requests Are Needed: Compose Instead of Blocking
 
-Giả sử trang tổng quan của khách hàng cần đồng thời đọc hồ sơ và giỏ hàng theo ID; hai document độc lập và đều có key.
+Suppose a customer overview page needs to read both the profile and the cart by ID concurrently; the two documents are independent and both keys are known.
 
-Ví dụ một service có hai reactive repository:
+Example service with two reactive repositories:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -418,9 +418,9 @@ public Mono<CustomerDashboard> loadDashboard(
 }
 ~~~
 
-Ví dụ giả định `profiles`, `carts` đã được inject và `CustomerDashboard` là DTO nhận hai entity. `Mono.zip` có thể điều phối subscription tới hai Publisher, cho phép chúng tiến hành đồng thời thay vì bắt buộc chờ xong hồ sơ mới bắt đầu đọc giỏ. **Nếu một nguồn hoàn tất rỗng**, `zip` có thể hoàn tất không phát ra dashboard; phải quyết định mặc định giỏ rỗng hoặc trả lỗi tùy nghiệp vụ.
+This assumes `profiles` and `carts` are injected and `CustomerDashboard` is a DTO taking both entities. `Mono.zip` subscribes to both Publishers, allowing them to execute concurrently instead of waiting for the profile read to finish before starting the cart read. **If either source completes empty**, `zip` completes without emitting a dashboard; decide whether to supply a default empty cart or fail according to business rules.
 
-Trong service đồng bộ, cách trực quan thường là:
+In a synchronous service, the straightforward version is:
 
 ~~~java
 Customer profile = profiles.findById(profileId).orElseThrow();
@@ -428,13 +428,13 @@ Cart cart = carts.findById(cartId).orElseThrow();
 return new CustomerDashboard(profile, cart);
 ~~~
 
-Hai câu này chạy tuần tự trên thread gọi, trừ khi ứng dụng chủ động bổ sung cơ chế song song khác. Reactive giúp biểu đạt pipeline bất đồng bộ, nhưng không đảm bảo mỗi truy vấn riêng lẻ giảm latency. Nếu cần chặn tuần tự vì ràng buộc nghiệp vụ, dùng `flatMap`/`concatMap` phù hợp thay vì song song hóa mù quáng.
+These two lines run sequentially on the calling thread unless the application explicitly introduces concurrency. Reactive makes asynchronous composition expressive, though it does not guarantee lower latency for each individual query. When sequential execution is required by business constraints, use `flatMap`/`concatMap` appropriately instead of parallelizing blindly.
 
-## 9. Backpressure, giới hạn đồng thời và phân trang
+## 9. Backpressure, Concurrency Bounds, and Pagination
 
-**Backpressure** trong Reactive Streams cho phép downstream thể hiện mức nhu cầu tiêu thụ dữ liệu. Tuy vậy, không nên suy rằng một truy vấn SQL++ bị đánh `Flux` sẽ khiến Couchbase Server chỉ tạo từng hàng khi client yêu cầu. Hành vi phân trang, prefetch, buffering và khả năng hủy truy vấn phụ thuộc client, driver và API thực tế.
+**Backpressure** in Reactive Streams allows downstream consumers to signal demand. Still, do not assume returning a `Flux` from a SQL++ query makes Couchbase Server produce rows one by one only on demand. Pagination, prefetching, buffering, and query cancellation depend on the client, driver, and underlying API.
 
-Ví dụ sau khi có danh sách ID, cần đọc từng document:
+Example of loading each document given a list of IDs:
 
 ~~~java
 import java.util.List;
@@ -444,26 +444,26 @@ public Flux<Cart> loadCarts(List<String> cartIds) {
     return Flux.fromIterable(cartIds)
             .flatMap(
                     id -> carts.findById(id),
-                    8 // giới hạn tối đa số inner Publisher đang hoạt động
+                    8 // limit maximum concurrent active inner Publishers
             );
 }
 ~~~
 
-Tham số `8` minh họa giới hạn concurrency; giá trị thực cần đo theo connection pool, khả năng đáp ứng của Couchbase, kích thước document và tải đồng thời. `flatMap` có thể trả kết quả **không theo thứ tự đầu vào**. Nếu phải giữ thứ tự, cân nhắc `flatMapSequential` hoặc `concatMap`, với đánh đổi về tốc độ/độ đồng thời.
+The parameter `8` illustrates concurrency bounding; tune the actual limit based on connection pools, Couchbase capacity, document size, and overall concurrent load. `flatMap` can emit items **out of input order**. If order must be preserved, consider `flatMapSequential` or `concatMap`, trading off throughput/concurrency.
 
-Những nguyên tắc quan trọng:
+Key guidelines:
 
-- Dùng `LIMIT`/phân trang hợp lý cho truy vấn SQL++ ngay từ nguồn; không nạp hàng trăm nghìn document rồi mới lọc tại Java.
-- `collectList()` gom toàn bộ dữ liệu về bộ nhớ. Chỉ dùng khi biết luồng hữu hạn và số phần tử đủ nhỏ.
-- Đặt giới hạn kết quả và mức đồng thời cho tác vụ tải dữ liệu hàng loạt.
-- Nếu kết quả đến từ Search Service, phải cân nhắc giữ ranking và loại bỏ document đã xóa trong thời gian hydrate.
-- Quan sát query plan, độ trễ Index/Query Service và heap usage, thay vì chỉ kiểm tra số thread.
+- Apply `LIMIT` and proper pagination in SQL++ at the source; never load hundreds of thousands of documents into Java just to filter them.
+- `collectList()` buffers all items in memory. Use it only when the stream is known to be finite and small.
+- Cap result counts and concurrency for bulk loading tasks.
+- When hydrating results from the Search Service, preserve ranking and handle documents deleted between search and KV hydration.
+- Monitor query plans, Index/Query Service latency, and heap usage rather than looking only at thread counts.
 
-## 10. Những lỗi khi trộn blocking và reactive
+## 10. Mistakes When Mixing Blocking and Reactive
 
-### 10.1. `Mono.just(blockingCall())` vẫn chặn
+### 10.1. `Mono.just(blockingCall())` Still Blocks
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 Mono<Cart> getCart(String id) {
@@ -471,9 +471,9 @@ Mono<Cart> getCart(String id) {
 }
 ~~~
 
-Lệnh `findById` chạy **ngay trong lúc xây `Mono.just`**, làm thread bị chặn. Nó không biến operation thành non-blocking.
+`findById` runs **eagerly when constructing `Mono.just`**, blocking the calling thread. It does not make the operation non-blocking.
 
-**Một giải pháp chuyển tiếp khi chưa thay được API blocking** là hoãn gọi và chạy trên scheduler dành cho blocking:
+**A transitional workaround when a blocking API cannot yet be replaced** is deferring execution onto a scheduler dedicated to blocking tasks:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -486,22 +486,22 @@ Mono<Cart> getCartWithLegacyClient(String id) {
 }
 ~~~
 
-Cách này giúp tránh block event-loop, nhưng **vẫn tiêu tốn thread để chờ I/O** và sử dụng bounded scheduler có giới hạn. Khi xây pipeline WebFlux lâu dài, nên dùng reactive repository/SDK thay vì biến mọi thao tác blocking thành task scheduler.
+This keeps the event loop unblocked, yet it **still consumes a thread waiting on I/O** and relies on a bounded scheduler. For long-lived WebFlux pipelines, use reactive repositories/SDKs rather than offloading every blocking call onto a scheduler.
 
-### 10.2. `block()` phá pipeline
+### 10.2. `block()` Breaks the Pipeline
 
-**Sai trong một handler WebFlux:**
+**Wrong inside a WebFlux handler:**
 
 ~~~java
 Cart cart = reactiveRepository.findById(id).block();
 return cart;
 ~~~
 
-`block()` chờ kết quả và có thể làm tắc luồng xử lý request hoặc gây lỗi trên thread không cho phép blocking. Thay vào đó, trả `Mono<Cart>` cho WebFlux hoặc compose bằng các operator.
+`block()` waits synchronously for the result and can stall request handling or throw exceptions on non-blocking threads. Instead, return `Mono<Cart>` to WebFlux or compose operators.
 
-### 10.3. Không tự subscribe trong service
+### 10.3. Never Call `subscribe()` Manually Inside a Service
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 public void updateStatus(Cart cart) {
@@ -509,30 +509,30 @@ public void updateStatus(Cart cart) {
 }
 ~~~
 
-Method trả trước khi thao tác được xác nhận; lỗi có thể bị bỏ qua và việc hủy request/transaction không còn được điều phối thống nhất. **Đúng hơn**, trả `Mono<Cart>` hoặc `Mono<Void>`, để tầng gọi quyết định kết hợp và subscribe.
+The method returns before the write is confirmed; errors can be swallowed, and request cancellation or transaction coordination breaks down. **Better:** return `Mono<Cart>` or `Mono<Void>` so the caller composes and subscribes properly.
 
-### 10.4. Chọn sai `Mono` và `Flux`
+### 10.4. Choosing the Wrong `Mono` vs. `Flux`
 
-Tìm khách hàng theo email có thể trả **nhiều document** nếu dữ liệu chưa bảo đảm uniqueness. Khai báo `Mono<Customer>` chỉ phù hợp khi hợp đồng dữ liệu chắc chắn 0..1 kết quả. Với query nhiều kết quả, dùng `Flux<Customer>` hoặc trả trang dữ liệu có giới hạn.
+Searching customers by email can return **multiple documents** if uniqueness is not enforced. Declaring `Mono<Customer>` is only valid when the data contract guarantees 0..1 result. For multi-result queries, use `Flux<Customer>` or return a bounded page.
 
-### 10.5. Retry mà không làm mới dữ liệu
+### 10.5. Retrying Without Refreshing Data
 
-Khi xảy ra CAS conflict, gọi retry trực tiếp trên cùng `save(cart)` với phiên bản cũ thường chỉ lặp lại xung đột. Cần **đọc lại**, áp dụng lại thay đổi nghiệp vụ trên version mới rồi retry có giới hạn, tránh lặp tác dụng phụ.
+On a CAS conflict, blindly retrying the exact same `save(cart)` with the stale version simply repeats the conflict. You must **re-read**, reapply the business change onto the fresh version, and perform a bounded retry without repeating side effects.
 
-## 11. CAS và optimistic locking ở hai phong cách
+## 11. CAS and Optimistic Locking in Both Styles
 
-Giả sử hai tab trình duyệt cùng thêm sản phẩm vào giỏ:
+Suppose two browser tabs add items to the same cart concurrently:
 
 ~~~text
-T0: Tab A đọc cart, CAS=C1
-T1: Tab B đọc cart, CAS=C1
-T2: Tab A thêm SKU-X, save -> thành công, CAS=C2
-T3: Tab B thêm SKU-Y trên dữ liệu cũ, save với C1 -> conflict
+T0: Tab A reads cart, CAS=C1
+T1: Tab B reads cart, CAS=C1
+T2: Tab A adds SKU-X, save -> succeeds, CAS=C2
+T3: Tab B adds SKU-Y on stale data, save with C1 -> conflict
 ~~~
 
-Couchbase quản lý CAS cho document. Spring Data có thể dùng `@Version` để phát hiện khi document đã thay đổi. Đây là cơ chế quan trọng vì reactive thường làm **nhiều request I/O đồng thời**, nhưng đồng bộ cũng có race condition tương tự.
+Couchbase manages CAS per document. Spring Data can use `@Version` to detect when a document has changed. This is crucial because reactive flows often drive **high concurrent I/O**, though synchronous services face the exact same race conditions.
 
-Service reactive cập nhật có chủ đích:
+Reactive service performing an explicit update:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -548,15 +548,15 @@ public Mono<Cart> markCheckout(String customerId) {
 }
 ~~~
 
-Khi `save` gặp optimistic locking failure, error signal phải được xử lý theo hợp đồng API: trả HTTP 409, yêu cầu refresh hoặc thử lại có giới hạn. Có thể dùng `Mono.defer` để tạo **mỗi lần retry là một lần đọc và áp dụng lại mutation**, thay vì retry thao tác ghi trên entity cũ. Tuy nhiên, chỉ retry an toàn khi nghiệp vụ idempotent và không lặp lại thanh toán, trừ tiền hay phát thông báo.
+When `save` fails with an optimistic locking error, handle the error signal per API contract: return HTTP 409, ask for a refresh, or perform a bounded retry. You can use `Mono.defer` so **each retry re-reads and reapplies the mutation**, rather than retrying a write with the stale entity. Still, retry only when the operation is idempotent and will not duplicate payments, debits, or notifications.
 
-Với SDK, có thể dùng option CAS trong `replace` hoặc sub-document operation. Việc sử dụng SDK reactive không tự bỏ qua yêu cầu bảo vệ CAS, TTL hay durability.
+With the SDK, pass CAS options on `replace` or sub-document operations. Using the reactive SDK does not bypass the need for CAS, TTL, or durability protection.
 
-## 12. SQL++, secondary index và nhất quán truy vấn
+## 12. SQL++, Secondary Indexes, and Query Consistency
 
-Nếu đã biết key `cart::u-123`, cả Repository đồng bộ và reactive có thể đi qua KV mà **không cần secondary index**. Nếu cần “tất cả giỏ ACTIVE cập nhật trong 24 giờ”, cần truy vấn theo field, thường qua SQL++ và một index phù hợp.
+When key `cart::u-123` is known, both synchronous and reactive Repositories can use KV **without needing a secondary index**. When you need "all ACTIVE carts updated in the last 24 hours", you must query by fields, typically via SQL++ and an appropriate index.
 
-Ví dụ SQL++ (minh họa, không phải SQL++ Spring Data chắc chắn sinh):
+Illustrative SQL++ example (not guaranteed to be the exact SQL++ generated by Spring Data):
 
 ~~~sql
 SELECT META(c).id AS documentId,
@@ -568,22 +568,22 @@ ORDER BY c.updatedAt DESC
 LIMIT 50;
 ~~~
 
-Index khởi đầu có thể là:
+A starter index might be:
 
 ~~~sql
 CREATE INDEX ix_carts_status_updated
 ON `shop`.`sales`.`carts`(status, updatedAt DESC);
 ~~~
 
-Trường `updatedAt` ở đây là dữ liệu nghiệp vụ **do ứng dụng phải ghi** nếu muốn truy vấn theo nó; Couchbase không tự thêm field này vào mọi JSON. Thiết kế index thực tế cần xem `EXPLAIN`, query được sinh ra, điều kiện discriminator và độ chọn lọc.
+Here `updatedAt` is business data that **the application must populate** if you want to query on it; Couchbase does not automatically inject that field into every JSON body. Real index design should check `EXPLAIN`, generated queries, discriminator predicates, and selectivity.
 
-**Reactive không thay đổi cơ chế cập nhật secondary index.** Sau khi ghi qua KV, query SQL++ với scan consistency mặc định có thể tạm thời chưa thấy document mới. Khi cần read-your-writes ở query, nghiên cứu tùy chọn như `request_plus` hoặc consistency theo mutation state/token nếu API và phiên bản hỗ trợ, rồi đo ảnh hưởng độ trễ. Điều tương tự áp dụng với truy vấn Search Service khi Search index được cập nhật độc lập: nó không trở nên đồng bộ chỉ vì client trả về `Flux`.
+**Reactive does not alter how secondary indexes update.** After a KV write, a SQL++ query using default scan consistency may temporarily omit the new document. When read-your-writes is required in queries, evaluate options like `request_plus` or mutation-state/token consistency where supported by your API and version, and measure the latency impact. The same applies to Search Service queries since Search indexes update independently: they do not become synchronous simply because the client returns a `Flux`.
 
-## 13. Timeout, hủy, xử lý lỗi và quan sát
+## 13. Timeouts, Cancellation, Error Handling, and Observability
 
-Trong code đồng bộ, các thao tác Couchbase thường hoàn tất bằng kết quả hoặc ném exception. Trong reactive, lỗi đi qua **`onError`**; timeout và cancellation cũng phải được xử lý xuyên suốt pipeline.
+In synchronous code, Couchbase operations complete with a value or throw an exception. In reactive code, errors flow through **`onError`**; timeouts and cancellation must also propagate cleanly through the pipeline.
 
-Ví dụ giới hạn thời gian ở ranh giới service:
+Example enforcing a timeout at the service boundary:
 
 ~~~java
 import java.time.Duration;
@@ -595,137 +595,137 @@ public Mono<Cart> getCartWithTimeout(String id) {
 }
 ~~~
 
-`timeout` làm Publisher phát lỗi nếu không có tín hiệu theo thời hạn. Tuy nhiên, không nên mặc định việc hủy Publisher bảo đảm truy vấn đang chạy ở server bị dừng tức thì; **timeout cấp SDK/request**, cancel propagation và chính sách retry của ứng dụng phải được xem xét cùng nhau.
+`timeout` emits an error if no signal arrives within the deadline. However, do not assume cancelling a Publisher immediately aborts a running query on the server; **SDK/request-level timeouts**, cancellation propagation, and application retry policies must be evaluated together.
 
-Xử lý lỗi theo nhóm cụ thể:
+Handle errors by category:
 
-- Document không tồn tại: biến thành 404 hoặc một giá trị vắng mặt đúng hợp đồng; `Mono.empty()` không nhất thiết là lỗi.
-- CAS conflict: có thể trả 409 hoặc retry có kiểm soát sau khi đọc lại.
-- Timeout/kết nối lỗi: áp dụng policy retry có giới hạn và backoff khi thao tác an toàn.
-- Lỗi query/index: kiểm tra index, quyền, cú pháp SQL++ và query plan; không biến mọi lỗi thành danh sách rỗng.
-- Lỗi xác thực/phân quyền: báo lỗi đúng và không log credential hay dữ liệu nhạy cảm.
+- Document not found: map to 404 or an absent value per contract; `Mono.empty()` is not always an error.
+- CAS conflict: return 409 or run a controlled retry after re-reading.
+- Timeout/connection error: apply bounded retry with backoff when operations are safe to retry.
+- Query/index error: check indexes, permissions, SQL++ syntax, and query plans; never turn every error into an empty list.
+- Authentication/authorization error: report appropriately without logging credentials or sensitive data.
 
-**Không nên gọi `onErrorResume(e -> Mono.empty())` cho mọi lỗi.** Cách đó có thể che mất lỗi hệ thống và trả kết quả “không có dữ liệu” giả.
+**Never use `onErrorResume(e -> Mono.empty())` as a catch-all.** That hides system failures behind fake "no data" responses.
 
-Chỉ số vận hành nên có:
+Operational metrics to monitor:
 
-| Chỉ số | Giúp trả lời |
+| Metric | Helps Answer |
 | --- | --- |
-| Request rate, p50/p95/p99 latency | Hệ thống có đáp ứng SLA dưới tải không? |
-| Active requests, số thread/scheduler queue | Đang chờ blocking hay có bão hòa scheduler không? |
-| KV latency và timeout | Data Service hoặc mạng có vấn đề? |
-| SQL++ query latency, index scan/fetch | Index có thực sự phục vụ truy vấn? |
-| CAS conflict rate | Document nào bị cập nhật cạnh tranh? |
-| Error rate và retry count | Chính sách retry có khuếch đại tải? |
-| CPU/heap/GC và cluster resource | Nút thắt ở ứng dụng hay Couchbase? |
+| Request rate, p50/p95/p99 latency | Is the system meeting SLAs under load? |
+| Active requests, thread/scheduler queue counts | Are threads blocked or schedulers saturated? |
+| KV latency and timeouts | Is the Data Service or network degraded? |
+| SQL++ query latency, index scans/fetches | Are indexes actually serving the queries? |
+| CAS conflict rate | Which documents experience write contention? |
+| Error rate and retry count | Are retry policies amplifying load? |
+| CPU/heap/GC and cluster resources | Is the bottleneck in the app or Couchbase? |
 
-## 14. TTL, durability và transaction không phụ thuộc reactive
+## 14. TTL, Durability, and Transactions Are Independent of Reactive
 
 ### 14.1. TTL
 
-TTL/expiry là metadata cho phép document tự hết hạn, phù hợp session, mã tạm hoặc giỏ khách vãng lai theo quy tắc sản phẩm. Chỉ thêm field JSON `expiresAt` không tự biến field đó thành expiry thực tế. Với cả API đồng bộ và reactive, cần hiểu option expiry, việc cập nhật có giữ hạn cũ hay thay và chính sách theo version SDK/Spring Data.
+TTL/expiry is metadata enabling automatic document expiration, useful for sessions, temporary codes, or guest carts per product rules. Merely adding an `expiresAt` JSON field does not turn it into real expiry. In both synchronous and reactive APIs, check expiry options, whether updates preserve or reset existing expiry, and exact behavior per SDK/Spring Data version.
 
 ### 14.2. Durability
 
-Durability liên quan mức xác nhận ghi bền khi mutation thành công. Chọn theo mức rủi ro và yêu cầu nghiệp vụ, không phụ thuộc method trả entity ngay hay trả `Mono<Entity>`. Mức durability cao hơn có thể tăng độ trễ và ảnh hưởng throughput.
+Durability governs write persistence acknowledgment guarantees when a mutation succeeds. Choose it based on risk and business requirements, regardless of whether a method returns an entity directly or `Mono<Entity>`. Higher durability levels can increase latency and impact throughput.
 
-### 14.3. Transaction
+### 14.3. Transactions
 
-Một lệnh `save` trên một document khác với giao dịch đa document. Nếu tạo đơn hàng và trừ tồn kho cùng lúc, cần giao dịch hoặc workflow bù trừ phù hợp. Couchbase có API transaction trong các phiên bản hỗ trợ, nhưng **không tự suy từ việc một service reactive có `@Transactional` rằng mọi `Mono`/`Flux` đều nằm trong cùng transaction**. Phải kiểm tra transaction manager, cách đặt transaction boundary và khả năng tích hợp của bộ Spring Data/SDK/Server đang sử dụng.
+A single `save` on one document differs from a multi-document transaction. Creating an order while deducting inventory requires an appropriate transaction or compensating workflow. Couchbase offers transaction APIs in supported versions, but **do not assume placing `@Transactional` on a reactive service puts every `Mono`/`Flux` inside the same transaction**. Verify transaction managers, transaction boundary placement, and integration support for your exact Spring Data/SDK/Server versions.
 
-### 14.4. CAS và reactive concurrency
+### 14.4. CAS and Reactive Concurrency
 
-Reactive tạo điều kiện phát sinh nhiều I/O đồng thời; nó không làm mọi cập nhật trở nên serializable. Số lượng consumer, concurrency của `flatMap` và optimistic locking phải được thiết kế cùng domain invariant. Với giỏ hàng đang được sửa liên tục, hiệu năng có thể bị hạn chế bởi **một document nóng**, chứ không phải bởi số thread.
+Reactive makes it easy to generate high concurrent I/O; it does not make concurrent updates serializable. Consumer counts, `flatMap` concurrency, and optimistic locking must be designed together with domain invariants. For a heavily edited cart, throughput may be capped by **a single hot document** rather than thread count.
 
-## 15. Hướng dẫn ra quyết định
+## 15. Decision Guide
 
-Chọn từ **workload và kiến trúc hiện tại**, thay vì chọn từ tên công nghệ.
+Choose based on **your workload and current architecture**, rather than technology buzzwords.
 
 ~~~mermaid
 flowchart TD
-    A{"Ứng dụng đang dùng mô hình nào?"}
-    A -->|Spring MVC, phần lớn dependencies blocking| B["Ưu tiên API đồng bộ"]
-    A -->|WebFlux hoặc pipeline I/O non-blocking| C{"Các dependency chính có reactive API?"}
-    C -->|Có| D["Ưu tiên Reactive Repository/Template/SDK"]
-    C -->|Chưa đủ| E["Cô lập blocking tạm thời; cân nhắc migration"]
-    B --> F["Đo latency/throughput/thread usage"]
+    A{"Which model does the app use?"}
+    A -->|Spring MVC, mostly blocking dependencies| B["Prefer synchronous APIs"]
+    A -->|WebFlux or non-blocking I/O pipeline| C{"Do key dependencies have reactive APIs?"}
+    C -->|Yes| D["Prefer Reactive Repository/Template/SDK"]
+    C -->|Not enough yet| E["Isolate blocking temporarily; consider migration"]
+    B --> F["Measure latency/throughput/thread usage"]
     D --> F
     E --> F
-    F --> G{"Nút thắt chủ yếu?"}
-    G -->|Index / SQL++ / Couchbase Server| H["Tối ưu query, index và cluster"]
-    G -->|Quá nhiều thread chờ I/O| I["Xem xét pipeline reactive"]
-    G -->|CAS conflict / hot key| J["Xem lại aggregate và concurrency"]
+    F --> G{"Primary bottleneck?"}
+    G -->|Index / SQL++ / Couchbase Server| H["Optimize queries, indexes, and cluster"]
+    G -->|Too many threads waiting on I/O| I["Evaluate reactive pipeline"]
+    G -->|CAS conflicts / hot keys| J["Review aggregates and concurrency"]
 ~~~
 
-### 15.1. Ma trận lựa chọn cho các trường hợp thực tế
+### 15.1. Selection Matrix for Real-World Cases
 
-| Trường hợp | Gợi ý | Lý do |
+| Case | Recommendation | Rationale |
 | --- | --- | --- |
-| Ứng dụng CRUD nội bộ, vài chục request/giây, Spring MVC | Đồng bộ Repository | Đơn giản, đủ nhu cầu nếu đáp ứng số liệu |
-| API WebFlux phục vụ rất nhiều request độc lập có I/O mạng | Reactive Repository/Template | Tận dụng non-blocking khi chờ Couchbase |
-| Batch đồng bộ đang tích hợp nhiều JDBC/SDK blocking | Đồng bộ hoặc chạy song song có kiểm soát | Tránh chuyển cả pipeline phức tạp chỉ vì một dependency |
-| API đọc hồ sơ và giỏ hàng cùng lúc | Reactive với `Mono.zip` nếu stack phù hợp | Ghép các I/O độc lập dễ đọc |
-| Truy vấn SQL++ chậm do thiếu index | Thiết kế index/query plan | Đổi sang reactive không khắc phục |
-| Lưu giỏ có xung đột CAS thường xuyên | Thiết kế aggregate và retry có điều kiện | Mô hình concurrency quan trọng hơn loại API |
-| Search + lấy chi tiết 100 kết quả | Reactive có giới hạn đồng thời/phân trang | Tránh tạo 100 request KV đồng thời không kiểm soát |
-| Service đòi hỏi transaction nhiều document | Xác nhận hỗ trợ transaction ở phiên bản đang dùng | Đảm bảo semantics trước khi chọn phong cách gọi |
+| Internal CRUD app, dozens of req/s, Spring MVC | Synchronous Repository | Simple and sufficient if metrics meet targets |
+| WebFlux API serving many independent network-bound requests | Reactive Repository/Template | Leverages non-blocking waits on Couchbase |
+| Synchronous batch job integrating many blocking JDBC/SDK calls | Synchronous or controlled parallelism | Avoid rewriting an entire pipeline just for one dependency |
+| API reading profile and cart concurrently | Reactive with `Mono.zip` if stack fits | Clean composition of independent I/O |
+| Slow SQL++ query due to missing index | Fix indexes and query plan | Switching to reactive does not fix it |
+| Cart saves hitting frequent CAS conflicts | Redesign aggregates and conditional retries | Concurrency model matters more than API style |
+| Search + hydrating 100 results | Reactive with concurrency limits/pagination | Avoid firing 100 unbounded concurrent KV requests |
+| Service requiring multi-document transactions | Verify transaction support in current versions | Confirm semantics before picking call style |
 
-**Câu hỏi cần trả lời trước khi quyết định:**
+**Questions to answer before deciding:**
 
-1. Hệ thống có thật sự thiếu thread do đang chờ I/O không?
-2. Các thành phần chính (HTTP, database, message broker) có API non-blocking xuyên suốt không?
-3. Query thực tế đi KV hay SQL++? Index đã phù hợp chưa?
-4. Số lượng kết quả tối đa và mức đồng thời cần kiểm soát là bao nhiêu?
-5. Những mutation nào cần CAS, TTL, durability hoặc transaction?
-6. Đội ngũ có khả năng debug operator chains, cancellation, timeout và lỗi reactive không?
-7. Kết quả load test nào cho thấy lựa chọn đáp ứng tốt hơn trên tải đại diện?
+1. Is the system genuinely thread-starved from waiting on I/O?
+2. Do primary dependencies (HTTP, database, message broker) offer end-to-end non-blocking APIs?
+3. Do real queries hit KV or SQL++? Are indexes already appropriate?
+4. What maximum result sizes and concurrency limits must be enforced?
+5. Which mutations require CAS, TTL, durability, or transactions?
+6. Is the team equipped to debug operator chains, cancellation, timeouts, and reactive errors?
+7. What load-test results demonstrate better behavior under representative traffic?
 
-## 16. Bài tập áp dụng
+## 16. Practice Exercise
 
-Một ứng dụng học trực tuyến dùng Couchbase lưu hồ sơ, tiến độ học và phiên truy cập. Hệ thống có bốn tình huống:
+An online learning application uses Couchbase to store student profiles, learning progress, and access sessions. There are four scenarios:
 
-1. **API MVC tải tiến độ theo cặp (studentId, courseId).** Đã biết document key, mức tải thấp.
-2. **API WebFlux tải đồng thời hồ sơ và 5 khóa học gần nhất.** Có truy vấn theo field cần index.
-3. **Bộ xử lý nền cập nhật tiến độ bài học từ nhiều thiết bị.** Một document có thể bị cập nhật cạnh tranh.
-4. **Session tạm hết hạn sau 15 phút.** Người dùng không được dùng session quá hạn.
+1. **MVC API loading progress by `(studentId, courseId)`.** Document key is known, low traffic.
+2. **WebFlux API concurrently loading profile and 5 most recent courses.** Requires field query needing an index.
+3. **Background processor updating lesson progress from multiple devices.** One document may receive competing writes.
+4. **Temporary session expires after 15 minutes.** Users must not be able to use expired sessions.
 
-Hãy lựa chọn API và cơ chế cho từng tình huống.
+Choose the API and mechanisms for each scenario.
 
-| Tình huống | Gợi ý giải pháp | Điểm cần xác minh |
+| Scenario | Suggested Solution | Points to Verify |
 | --- | --- | --- |
-| 1 | Đồng bộ Repository `findById` theo key đã quy ước | Không cần reactive nếu chưa có vấn đề thread |
-| 2 | Reactive Repository/Template, ghép `zip`/`flatMap` và query có phân trang | Index, bảo toàn lỗi/empty, giới hạn đồng thời |
-| 3 | `@Version`/CAS, đọc lại và retry có giới hạn | Không làm mất cập nhật, giữ invariant “tiến độ không lùi” |
-| 4 | TTL/expiry thật sự trên document session | Hành vi khi cập nhật và tính đúng đắn xác thực session |
+| 1 | Synchronous Repository `findById` using deterministic key | No need for reactive without thread pressure |
+| 2 | Reactive Repository/Template, compose `zip`/`flatMap` and paginated query | Indexes, empty/error handling, concurrency limits |
+| 3 | `@Version`/CAS, re-read, and bounded retry | Prevent lost updates; preserve "progress never goes backward" invariant |
+| 4 | Real TTL/expiry on the session document | Update behavior and session validation correctness |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1.** `Mono<Cart>` có nghĩa `findById` chạy nhanh hơn `Optional<Cart>` không?
+**1.** Does `Mono<Cart>` mean `findById` runs faster than `Optional<Cart>`?
 
-*Không. Mono mô tả mô hình kết quả bất đồng bộ; hiệu năng còn phụ thuộc I/O, index, tải và runtime.*
+*No. `Mono` models an asynchronous result contract; performance still depends on I/O, indexes, load, and runtime.*
 
-**2.** Vì sao `Mono.just(syncRepository.findById(id))` không non-blocking?
+**2.** Why is `Mono.just(syncRepository.findById(id))` not non-blocking?
 
-*Bởi lời gọi đồng bộ được thực thi trước khi Mono được tạo.*
+*Because the synchronous call executes eagerly before `Mono` is even created.*
 
-**3.** Có nên gọi `subscribe()` trong service để “chắc chắn lưu” không?
+**3.** Should you call `subscribe()` inside a service to "make sure the save runs"?
 
-*Thông thường không. Trả Publisher về tầng điều phối, để framework hoặc boundary phù hợp subscribe và xử lý lỗi.*
+*Usually no. Return the Publisher to the orchestrating layer so the framework or proper boundary subscribes and handles errors.*
 
-**4.** `flatMap` có giữ nguyên thứ tự kết quả khi nhiều inner Publisher chạy đồng thời không?
+**4.** Does `flatMap` preserve result order when multiple inner Publishers run concurrently?
 
-*Không bảo đảm. Nếu cần thứ tự, cân nhắc `flatMapSequential`/`concatMap` và chấp nhận đánh đổi.*
+*Not guaranteed. If ordering matters, consider `flatMapSequential`/`concatMap` and accept the trade-offs.*
 
-**5.** Khi `@Version` báo conflict, retry lại cùng `save` với entity cũ đã đủ chưa?
+**5.** When `@Version` reports a conflict, is retrying the same `save` with the stale entity enough?
 
-*Chưa. Cần đọc lại trạng thái mới, áp dụng lại thay đổi một cách an toàn và giới hạn số lần thử.*
+*No. Re-read fresh state, reapply the change safely, and bound retry attempts.*
 
-**6.** API reactive có làm secondary index cập nhật ngay khi `save` hoàn tất không?
+**6.** Does a reactive API cause secondary indexes to update immediately when `save` completes?
 
-*Không. Tính nhất quán truy vấn SQL++/Search phải được thiết kế riêng.*
+*No. SQL++/Search query consistency must be designed separately.*
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Đồng bộ và reactive là hai cách tổ chức việc chờ và phối hợp I/O với Couchbase**, không phải hai kiểu database khác nhau. Với CRUD theo ID trong Spring MVC hoặc service có tải vừa phải, `CouchbaseRepository` đồng bộ thường đơn giản và phù hợp. Trong WebFlux hay ứng dụng có rất nhiều I/O đồng thời, `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate` và SDK reactive giúp xây dựng pipeline non-blocking, quản lý kết quả qua `Mono`/`Flux` và kiểm soát concurrency.
+**Synchronous and reactive are two ways of organizing I/O waiting and coordination with Couchbase**, not two different databases. For ID-based CRUD in Spring MVC or moderate-load services, synchronous `CouchbaseRepository` is typically simple and appropriate. In WebFlux or high-concurrency I/O applications, `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate`, and the reactive SDK help build non-blocking pipelines, model results with `Mono`/`Flux`, and control concurrency.
 
-Dù chọn cách nào, tầng truy cập Spring Data Couchbase vẫn phải thiết kế đúng **bucket/scope/collection, document ID, index SQL++, CAS, TTL, transaction, consistency, timeout và quyền truy cập**. Quyết định tốt nhất dựa trên workload và số liệu vận hành: reactive giúp sử dụng thread hiệu quả hơn khi chờ mạng, còn index, thiết kế document và bất biến nghiệp vụ mới quyết định liệu dữ liệu được truy cập nhanh và chính xác hay không.
+Whichever style you choose, the Spring Data Couchbase access layer still requires sound design for **bucket/scope/collection, document IDs, SQL++ indexes, CAS, TTL, transactions, consistency, timeouts, and authorization**. The best choice comes from workload characteristics and operational telemetry: reactive improves thread utilization during network waits, while indexes, document design, and business invariants ultimately govern fast and accurate data access.

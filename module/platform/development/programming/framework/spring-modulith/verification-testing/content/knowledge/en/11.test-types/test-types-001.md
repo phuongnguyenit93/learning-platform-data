@@ -1,55 +1,55 @@
-# Unit test cho logic không phụ thuộc Spring
+# Unit Testing Logic Without Spring
 
-> **Chương:** Test types  
-> **Phạm vi:** Spring Modulith — verification & testing  
-> **Trọng tâm:** Kiểm thử nhanh, độc lập cho quy tắc nghiệp vụ thuần Java nằm bên trong một application module.
+> **Chapter:** Test types  
+> **Scope:** Spring Modulith — verification & testing  
+> **Focus:** Fast, isolated testing for pure Java business rules inside an application module.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện phần logic của một module có thể kiểm thử bằng cách khởi tạo đối tượng Java trực tiếp, không cần Spring ApplicationContext.
-- Viết unit test bằng JUnit Jupiter (JUnit 5) cho kết quả, các trường hợp biên, ngoại lệ và bất biến nghiệp vụ.
-- Dùng fake hoặc stub để cô lập một dependency thông qua interface khi đối tượng được kiểm thử cần cộng tác với thành phần khác.
-- Phân biệt điều unit test chứng minh được với kiểm tra ranh giới module bằng `ApplicationModules.verify()` và kiểm thử tích hợp bằng `@ApplicationModuleTest`.
-- Đặt unit test vào quality gate của CI để phát hiện hồi quy sớm.
+- Identify the parts of a module's logic that can be tested by instantiating Java objects directly, without a Spring `ApplicationContext`.
+- Write unit tests with JUnit Jupiter (JUnit 5) for outputs, edge cases, exceptions, and business invariants.
+- Use a fake or stub to isolate a dependency through an interface when the object under test needs to collaborate with another component.
+- Distinguish what unit tests prove from module boundary verification via `ApplicationModules.verify()` and integration testing via `@ApplicationModuleTest`.
+- Place unit tests into a CI quality gate to catch regressions early.
 
-Trong kiến trúc Spring Modulith, mỗi application module sở hữu một phần chức năng nghiệp vụ. Dù module được lắp ráp bằng Spring, các phép tính, quyết định và quy tắc miền nghiệp vụ bên trong module thường có thể là Java thuần. **Unit test nên bắt đầu từ phần logic này.** Việc bỏ qua Spring ở cấp test giúp vòng phản hồi ngắn, lỗi dễ khoanh vùng và bộ test ít phụ thuộc cấu hình môi trường.
+In a Spring Modulith architecture, each application module owns a slice of business functionality. Even though modules are wired together by Spring, the calculations, decisions, and domain business rules inside a module can often be plain Java. **Unit tests should start with this logic.** Skipping Spring at this test level keeps feedback loops short, makes failures easy to isolate, and keeps the test suite less dependent on environment configuration.
 
-## 2. Unit test thuần Java kiểm tra điều gì?
+## 2. What Do Pure Java Unit Tests Verify?
 
-Một unit test cô lập **đơn vị hành vi nhỏ nhất có ý nghĩa**, chẳng hạn phương thức tính phí, chính sách chiết khấu, điều kiện đủ tư cách xử lý đơn, hoặc việc chuyển trạng thái của một aggregate.
+A unit test isolates **the smallest meaningful unit of behavior**, such as a fee calculation method, a discount policy, an order eligibility condition, or an aggregate state transition.
 
-| Thuộc tính | Unit test không phụ thuộc Spring |
+| Attribute | Spring-independent unit test |
 | --- | --- |
-| Đối tượng được kiểm thử (SUT) | Class, record, hàm hoặc domain service Java thuần |
-| Khởi tạo | Dùng `new`, constructor, factory; không cần bean container |
-| Đầu vào | Tham số, value object, fake/stub của interface |
-| Quan sát | Giá trị trả về, ngoại lệ, trạng thái, lời gọi cộng tác khi cần |
-| Không cần | `@SpringBootTest`, `@ApplicationModuleTest`, database, HTTP server, message broker |
-| Thế mạnh | Nhanh, tất định, thông báo lỗi sát quy tắc nghiệp vụ |
-| Giới hạn | Chưa xác nhận cấu hình bean, transaction, persistence, event delivery hoặc quy tắc phụ thuộc giữa các module |
+| Subject Under Test (SUT) | Plain Java class, record, function, or domain service |
+| Instantiation | Using `new`, constructor, or factory; no bean container required |
+| Inputs | Parameters, value objects, interface fakes/stubs |
+| Observations | Return values, exceptions, state, collaborator invocations when needed |
+| Not required | `@SpringBootTest`, `@ApplicationModuleTest`, database, HTTP server, message broker |
+| Strengths | Fast, deterministic, failure messages closely aligned with business rules |
+| Limitations | Does not verify bean configuration, transactions, persistence, event delivery, or cross-module dependency rules |
 
-Ví dụ trong module `order`: phép tính tổng tiền và giảm giá có thể được kiểm thử độc lập. Nhưng test đó **không tự phát hiện** module `order` có lỡ import một class `internal` của module `inventory` hay không. Đó là trách nhiệm của bài kiểm tra kiến trúc.
+For example, in the `order` module: subtotal and discount calculations can be tested in isolation. However, that test **does not automatically detect** whether the `order` module accidentally imports an `internal` class from the `inventory` module. That is the responsibility of architecture verification tests.
 
-### Dấu hiệu nên tách logic ra khỏi Spring
+### Signs Logic Should Be Separated from Spring
 
-- Một phương thức dùng nhiều nhánh `if`, `switch`, phép tính hoặc quy tắc miền nghiệp vụ nhưng lại nằm trực tiếp trong `@RestController` hoặc một class phụ thuộc quá nhiều bean.
-- Logic có thể được mô tả bằng quan hệ **đầu vào → kết quả** mà không cần gọi database hoặc gửi sự kiện thật.
-- Cùng một quy tắc cần chạy trong nhiều luồng xử lý, nhưng muốn kiểm thử nó mà không khởi tạo cả module.
+- A method uses many `if` branches, `switch` statements, calculations, or domain business rules while living directly inside a `@RestController` or a class that depends on too many beans.
+- The logic can be described as an **input → output** relationship without querying a real database or publishing real events.
+- The same rule needs to run across multiple execution flows, and you want to test it without booting the entire module.
 
-Có thể tách quy tắc đó thành class thuần Java và để tầng ứng dụng Spring gọi class này. **Không cần gắn `@Component` hay `@Service` vào mọi class nghiệp vụ**; Spring chỉ cần biết cách tạo và nối các đối tượng thực sự cần quản lý.
+You can extract that rule into a plain Java class and have the Spring application layer call it. **There is no need to annotate every business class with `@Component` or `@Service`**; Spring only needs to know how to create and wire the objects it actually needs to manage.
 
-## 3. Ví dụ xuyên suốt: tính tiền đơn hàng
+## 3. Running Example: Order Price Calculation
 
-Giả sử module `order` có quy tắc minh họa:
+Suppose the `order` module has the following illustrative rules:
 
-1. Mỗi dòng hàng có đơn giá không âm và số lượng nguyên dương.
-2. Đơn hàng phải chứa ít nhất một dòng.
-3. `STANDARD` không được giảm giá; `GOLD` được giảm 10% trên tổng tiền trước giảm.
-4. Tổng phải trả bằng tổng trước giảm trừ mức giảm.
+1. Each order line has a non-negative unit price and a positive integer quantity.
+2. An order must contain at least one line.
+3. `STANDARD` receives no discount; `GOLD` receives a 10% discount on the subtotal.
+4. The total payable equals the subtotal minus the discount.
 
-Đây là **quy tắc ví dụ**, không phải giả định về chính sách thật của bất kỳ hệ thống nào. Ta cài đặt nó bằng Java 17+ và `BigDecimal` để tránh sai số nhị phân của `double` khi làm việc với tiền.
+These are **example rules**, not assumptions about any real system's policy. We implement them using Java 17+ and `BigDecimal` to avoid the binary floating-point inaccuracies of `double` when working with money.
 
 **`src/main/java/com/example/order/domain/OrderLine.java`**
 
@@ -78,7 +78,7 @@ public record OrderLine(BigDecimal unitPrice, int quantity) {
 }
 ~~~
 
-Validation đặt ở constructor của `OrderLine` giúp ngăn một dòng hàng không hợp lệ ngay khi được tạo. Các test nghiệp vụ khác nhờ đó có thể giả định đối tượng đầu vào thỏa bất biến cơ bản.
+Placing validation in the `OrderLine` constructor prevents an invalid order line from ever being constructed. Other business tests can therefore assume input objects satisfy basic invariants.
 
 **`src/main/java/com/example/order/domain/OrderPriceCalculator.java`**
 
@@ -128,20 +128,20 @@ public final class OrderPriceCalculator {
 }
 ~~~
 
-`OrderPriceCalculator` chỉ phụ thuộc JDK và các kiểu trong cùng module. Không có `@Autowired`, `ApplicationContext`, `Repository` hay kết nối hạ tầng. Do đó có thể tạo SUT bằng `new OrderPriceCalculator()` ngay trong bài test.
+`OrderPriceCalculator` depends only on the JDK and types within the same module. There is no `@Autowired`, `ApplicationContext`, `Repository`, or infrastructure connection. Thus, the SUT can be instantiated directly with `new OrderPriceCalculator()` inside the test.
 
-### Thiết kế ca kiểm thử trước khi viết mã test
+### Designing Test Cases Before Writing Test Code
 
-| Kịch bản | Đầu vào | Kết quả mong đợi |
+| Scenario | Input | Expected result |
 | --- | --- | --- |
-| Cộng nhiều dòng | 2 × 10.000 và 1 × 5.000, `STANDARD` | Tạm tính 25.000, giảm 0, tổng 25.000 |
-| Áp dụng hạng khách hàng | 1 × 10.000, `GOLD` | Giảm 1.000, tổng 9.000 |
-| Hạng không giảm | 1 × 10.000, `STANDARD` | Giảm 0, tổng 10.000 |
-| Đơn hàng rỗng | Danh sách rỗng | `IllegalArgumentException` |
-| Số lượng không hợp lệ | 0 hoặc số âm | `IllegalArgumentException` khi tạo `OrderLine` |
-| Đơn giá âm | `-1` | `IllegalArgumentException` khi tạo `OrderLine` |
+| Sum multiple lines | 2 × 10,000 and 1 × 5,000, `STANDARD` | Subtotal 25,000, discount 0, total 25,000 |
+| Apply customer tier | 1 × 10,000, `GOLD` | Discount 1,000, total 9,000 |
+| Non-discounted tier | 1 × 10,000, `STANDARD` | Discount 0, total 10,000 |
+| Empty order | Empty list | `IllegalArgumentException` |
+| Invalid quantity | 0 or negative number | `IllegalArgumentException` when creating `OrderLine` |
+| Negative unit price | `-1` | `IllegalArgumentException` when creating `OrderLine` |
 
-## 4. Unit test với JUnit 5
+## 4. Unit Testing with JUnit 5
 
 **`src/test/java/com/example/order/domain/OrderPriceCalculatorTest.java`**
 
@@ -232,25 +232,25 @@ class OrderPriceCalculatorTest {
 }
 ~~~
 
-Trong test này:
+In this test:
 
-- **Arrange:** tạo `OrderLine`, `CustomerTier` và đối tượng `OrderPriceCalculator`.
-- **Act:** gọi `calculate(...)` hoặc constructor có bất biến cần kiểm tra.
-- **Assert:** đối chiếu tổng tiền, mức giảm, tổng phải trả hoặc kiểu ngoại lệ.
+- **Arrange:** create `OrderLine`, `CustomerTier`, and the `OrderPriceCalculator` instance.
+- **Act:** invoke `calculate(...)` or the constructor whose invariants need to be verified.
+- **Assert:** compare the subtotal, discount, total payable, or expected exception type.
 
-`@ParameterizedTest` giúp cùng một quy tắc được kiểm tra với nhiều bộ dữ liệu mà không lặp toàn bộ thân test. Hai phép so sánh `BigDecimal("10.0").equals(BigDecimal("10.00"))` và `compareTo(...) == 0` có ý nghĩa khác nhau: `equals` còn xét `scale`, còn `compareTo` so sánh giá trị số. Ví dụ sử dụng `compareTo` vì hợp đồng nghiệp vụ ở đây quy định **số tiền**, chưa quy định độ dài phần thập phân khi hiển thị.
+`@ParameterizedTest` allows the same rule to be verified across multiple datasets without duplicating the test body. `BigDecimal("10.0").equals(BigDecimal("10.00"))` and `compareTo(...) == 0` have different meanings: `equals` also considers `scale`, whereas `compareTo` compares numeric value. The example uses `compareTo` because the business contract here specifies **monetary amounts**, not display decimal scale.
 
-Lưu ý: nếu ứng dụng có yêu cầu làm tròn theo đơn vị tiền tệ, hãy viết rõ chính sách `RoundingMode` và thêm test cho các mốc làm tròn. Không tự thêm làm tròn vào ví dụ này vì đầu bài chưa có yêu cầu đó.
+Note: if the application requires rounding to a currency unit, explicitly specify the `RoundingMode` policy and add tests for rounding boundaries. Do not add rounding arbitrarily to this example since the specification does not require it.
 
-### Dependency tối thiểu để chạy test
+### Minimal Dependencies to Run Tests
 
-Một dự án Spring Boot có thể đã có `spring-boot-starter-test`, trong đó bao gồm các công cụ kiểm thử cần thiết theo phiên bản do Boot quản lý. Test thuần Java ở trên **không sử dụng** Spring Test Context dù bộ thư viện test có mặt trên classpath.
+A Spring Boot project likely already includes `spring-boot-starter-test`, which bundles the necessary testing tools at versions managed by Boot. The plain Java test above **does not use** the Spring Test Context even when the test library suite is present on the classpath.
 
-Nếu dự án dùng JUnit Jupiter độc lập, cần JUnit Jupiter API/engine và phần `junit-jupiter-params` cho `@ParameterizedTest`; cấu hình runner để thực thi bằng JUnit Platform (ví dụ `useJUnitPlatform()` với Gradle). Không cần `@SpringBootTest` chỉ để được chạy qua test runner.
+If the project uses JUnit Jupiter standalone, you need the JUnit Jupiter API/engine and `junit-jupiter-params` for `@ParameterizedTest`, plus test runner configuration for JUnit Platform (for example `useJUnitPlatform()` in Gradle). You do not need `@SpringBootTest` just to be picked up by the test runner.
 
-## 5. Khi logic có dependency: dùng port và fake
+## 5. When Logic Has Dependencies: Using Ports and Fakes
 
-Trong thực tế, tầng ứng dụng của module `order` có thể cần tra hạng khách hàng từ một nguồn bên ngoài. Nếu quy tắc tính tiền vẫn nằm trong `OrderPriceCalculator`, ta có thể đặt một **port** cho việc tra cứu và thay bằng fake/stub khi unit test.
+In practice, the application layer of the `order` module may need to look up a customer's tier from an external source. If the pricing rules still live in `OrderPriceCalculator`, we can define a **port** for the lookup and substitute a fake/stub during unit testing.
 
 **`src/main/java/com/example/order/application/CustomerTierLookup.java`**
 
@@ -334,59 +334,59 @@ class QuoteUseCaseTest {
 }
 ~~~
 
-Ở đây, lambda là stub cho `CustomerTierLookup`: nó cung cấp kết quả cố định, đồng thời kiểm tra ID được chuyển tới port. Ta không cần database thật hoặc một Spring bean của adapter.
+Here, the lambda serves as a stub for `CustomerTierLookup`: it supplies a fixed result while asserting the ID passed to the port. We do not need a real database or a Spring adapter bean.
 
-Có thể dùng Mockito với `mock(...)`, `when(...)` và `verify(...)` khi lời gọi hoặc tương tác là một phần quan trọng của hợp đồng. Tuy nhiên, đừng mock `OrderPriceCalculator` trong bài test `QuoteUseCase` nếu mục tiêu là chứng minh cả việc kết nối các quy tắc thuần Java. Cần xác định rõ **SUT** và chỉ thay những dependency làm test mất tính độc lập hoặc khó kiểm soát.
+You can use Mockito with `mock(...)`, `when(...)`, and `verify(...)` when calls or interactions are an important part of the contract. However, do not mock `OrderPriceCalculator` in the `QuoteUseCase` test if the goal is to prove that the plain Java rules wire together properly. Clearly identify the **SUT** and only replace dependencies that make the test non-isolated or hard to control.
 
-> **Ranh giới quan trọng:** Đặt interface và domain class đúng phạm vi công khai cho phép của từng application module. Dùng fake để unit test **không cho phép** module khác phụ thuộc vào package `internal` của module này. Quy tắc đó cần được xác minh riêng ở cấp kiến trúc.
+> **Important boundary:** Place interfaces and domain classes within the allowed public scope of each application module. Using fakes for unit testing **does not allow** another module to depend on this module's `internal` package. That rule must be verified separately at the architecture level.
 
-## 6. Cách chọn test phù hợp trong Spring Modulith
+## 6. Choosing the Right Test in Spring Modulith
 
-| Câu hỏi cần trả lời | Kiểu kiểm thử phù hợp | Spring context? |
+| Question to answer | Appropriate test type | Spring context? |
 | --- | --- | --- |
-| Với đơn giá, số lượng và hạng khách, tổng tiền có đúng không? | Unit test JUnit thuần Java | Không |
-| Port nhận đúng ID khách và kết quả được dùng để tính giá? | Unit test với fake/mock | Không |
-| Một module có phụ thuộc sai module khác, tạo vòng phụ thuộc hoặc truy cập package bị che giấu không? | Kiểm tra kiến trúc bằng `ApplicationModules.of(Application.class).verify()` | Không cần chạy toàn bộ ứng dụng theo kiểu integration test |
-| Bean của module có được cấu hình, inject đúng và thực thi trong Spring không? | `@ApplicationModuleTest` | Có |
-| Repository, transaction, sự kiện xuất bản/tiếp nhận có vận hành đúng với hạ tầng không? | Integration test/module test phù hợp, đôi khi cần database hoặc broker | Thường có |
+| Given unit price, quantity, and customer tier, is the total correct? | Plain Java JUnit unit test | No |
+| Does the port receive the right customer ID and is its result used to calculate the price? | Unit test with fake/mock | No |
+| Does a module depend on the wrong module, create a dependency cycle, or access a hidden package? | Architecture check via `ApplicationModules.of(Application.class).verify()` | No need to boot the full app like an integration test |
+| Are the module's beans configured, injected properly, and executed within Spring? | `@ApplicationModuleTest` | Yes |
+| Do repositories, transactions, and event publishing/consumption work properly with infrastructure? | Appropriate integration/module test, sometimes requiring a database or broker | Usually yes |
 
-`@ApplicationModuleTest` có mục đích khởi tạo ngữ cảnh ứng dụng cho module cần kiểm thử, theo các tùy chọn phạm vi của Spring Modulith. Nó rất hữu ích cho kiểm thử tích hợp, nhưng việc dùng nó cho mọi phép tính thuần Java khiến test chậm hơn và làm lỗi cấu hình môi trường che khuất lỗi quy tắc nghiệp vụ.
+`@ApplicationModuleTest` is designed to initialize the application context for the module under test according to Spring Modulith's scope options. It is very useful for integration testing, but using it for every plain Java calculation slows tests down and lets environment configuration errors obscure business rule failures.
 
-`ApplicationModules.verify()` kiểm tra mô hình module và quy tắc kiến trúc; nó không chứng minh công thức chiết khấu đúng. Ngược lại, toàn bộ các unit test ở phần 4 có thể xanh trong khi cấu trúc module vi phạm quy tắc phụ thuộc. **Quality gate nên có cả unit test và architecture verification**, sau đó thêm module/integration test cho đường đi thực qua Spring và hạ tầng.
+`ApplicationModules.verify()` checks the module model and architectural rules; it does not prove that a discount formula is right. Conversely, all the unit tests in section 4 can pass while the module structure violates dependency rules. **A quality gate should include both unit tests and architecture verification**, then add module/integration tests for real execution paths through Spring and infrastructure.
 
-### Các lỗi thường gặp
+### Common Mistakes
 
-1. **Gắn `@SpringBootTest` lên mọi test:** biến một phép tính nhỏ thành việc kiểm tra khởi tạo context; thời gian chạy và nguyên nhân lỗi khó dự đoán hơn.
-2. **Mock cả đối tượng chứa quy tắc đang cần kiểm chứng:** test chỉ xác nhận mock trả dữ liệu đã cấu hình, không bảo vệ quy tắc nghiệp vụ.
-3. **Chỉ thử ca thành công:** bỏ sót input rỗng, giá trị biên, null và chính sách xử lý dữ liệu bất hợp lệ.
-4. **Đồng nhất unit test với ranh giới module:** test thuần Java không tự cấm truy cập cross-module sai.
-5. **Dùng ngày giờ, random, network hoặc database thật trong unit test:** kết quả dễ thay đổi; nên truyền `Clock`, nguồn số ngẫu nhiên hoặc port qua constructor khi thực sự cần.
-6. **Dùng `BigDecimal.equals` không chủ đích:** test có thể thất bại do khác `scale` dù hai giá trị tiền bằng nhau; hoặc ngược lại bỏ qua yêu cầu định dạng nếu `scale` là một phần hợp đồng.
+1. **Putting `@SpringBootTest` on every test:** turns a small calculation into a context startup check; run times and failure root causes become harder to predict.
+2. **Mocking the very object that holds the rule under test:** the test only confirms the mock returns configured data and does not protect the business rule.
+3. **Testing only the happy path:** missing empty inputs, boundary values, nulls, and invalid-data handling policies.
+4. **Conflating unit tests with module boundaries:** plain Java tests do not prevent invalid cross-module access on their own.
+5. **Using real dates/times, randomness, network, or databases in unit tests:** results become flaky; pass `Clock`, random sources, or ports via constructor when truly needed.
+6. **Using `BigDecimal.equals` unintentionally:** tests can fail due to differing `scale` even when two monetary values are numerically equal; or conversely miss formatting requirements if `scale` is part of the contract.
 
-## 7. Đưa test vào CI và tổ chức bộ test
+## 7. Integrating Tests into CI and Organizing the Test Suite
 
-Theo cấu trúc Maven/Gradle thông dụng, đặt test dưới `src/test/java`, giữ package tương ứng với class cần kiểm thử và đặt tên dễ nhận biết như `OrderPriceCalculatorTest`. Bước `test` trong pipeline chạy unit test mỗi khi có commit hoặc pull request. Nếu dự án có thêm bài kiểm tra `ApplicationModules.verify()` và `@ApplicationModuleTest`, bảo đảm chúng cũng nằm trong các job kiểm tra phù hợp; chia nhóm theo tốc độ khi số lượng test tăng.
+Following standard Maven/Gradle conventions, place tests under `src/test/java`, mirror the package of the class under test, and choose clear names like `OrderPriceCalculatorTest`. The `test` step in the pipeline runs unit tests on every commit or pull request. If the project also has `ApplicationModules.verify()` and `@ApplicationModuleTest` suites, make sure they are placed in appropriate check jobs as well, grouping by execution speed as the test count grows.
 
-Một quality gate có thể vận hành theo thứ tự:
+A quality gate can run in this order:
 
-1. **Unit tests:** chạy nhanh và thường xuyên cho domain logic; không cần dịch vụ ngoài.
-2. **Architecture verification:** chặn phụ thuộc module sai, vòng phụ thuộc và vi phạm phạm vi truy cập.
-3. **Module/integration tests:** kiểm tra wiring, database, sự kiện và giao tiếp giữa các phần đã tích hợp.
-4. **Chấp nhận thay đổi** khi các bước bắt buộc đều xanh; lỗi phải hiển thị rõ test và điều kiện thất bại.
+1. **Unit tests:** run fast and frequently for domain logic; no external services needed.
+2. **Architecture verification:** block invalid module dependencies, dependency cycles, and visibility violations.
+3. **Module/integration tests:** verify wiring, database, events, and communication between integrated parts.
+4. **Accept the change** when all required stages pass; failures must clearly display the failing test and condition.
 
-Đừng diễn giải việc unit test xanh là bằng chứng hoàn tất kiểm thử hệ thống. Nó chỉ xác nhận các hành vi được mô tả bởi test trong phạm vi các dependency đã cô lập.
+Do not interpret passing unit tests as proof that system-wide testing is complete. They only verify the behaviors described by the tests within the scope of isolated dependencies.
 
-## 8. Bài thực hành
+## 8. Hands-On Exercises
 
-Mở rộng ví dụ mà không khởi tạo Spring:
+Extend the example without starting Spring:
 
-- Thêm hạng khách `SILVER` được giảm 5%; viết test cho cả `STANDARD`, `SILVER` và `GOLD` trước khi sửa logic.
-- Xác định hành vi của đơn giá bằng 0 và một dòng có `null`; bổ sung test theo hợp đồng bạn chọn.
-- Thêm quy tắc mức giảm tối đa nếu bài toán yêu cầu, rồi kiểm thử trường hợp tổng tiền bằng, nhỏ hơn và lớn hơn ngưỡng.
-- Tạo một implementation khác của `CustomerTierLookup` dùng dữ liệu trong bộ nhớ để kiểm thử `QuoteUseCase` với nhiều khách hàng; giải thích khi nào fake hữu ích hơn mock.
+- Add a `SILVER` customer tier with a 5% discount; write tests for `STANDARD`, `SILVER`, and `GOLD` before updating the logic.
+- Define the behavior for a zero unit price and a `null` line; add tests matching your chosen contract.
+- Add a maximum discount cap rule if required by the problem, then test cases where the subtotal is equal to, below, and above the threshold.
+- Create another implementation of `CustomerTierLookup` backed by in-memory data to test `QuoteUseCase` across multiple customers; explain when a fake is more useful than a mock.
 
-**Tiêu chí tự kiểm tra:** Mỗi test tự chuẩn bị dữ liệu, không phụ thuộc thứ tự chạy, không đọc môi trường ngoài, có tên mô tả hành vi và thất bại khi cố ý làm sai chính sách chiết khấu. Khi chạy riêng class test, bạn không cần khởi động Spring hay cấp database.
+**Self-check criteria:** Each test prepares its own data, does not depend on execution order, does not read external environment state, has a behavior-describing name, and fails if the discount policy is intentionally broken. When running the test class standalone, you do not need to start Spring or provision a database.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong Spring Modulith, unit test thuần Java là tầng bảo vệ đầu tiên cho **logic nghiệp vụ bên trong module**. Hãy giữ quy tắc dễ gọi và dễ kiểm tra bằng dữ liệu đầu vào trực tiếp; dùng port và fake khi cần cô lập collaborator. Sau đó bổ sung **kiểm tra kiến trúc** để giữ ranh giới module và **kiểm thử tích hợp** để xác nhận Spring, persistence, transaction và sự kiện hoạt động đúng khi ghép hệ thống.
+In Spring Modulith, plain Java unit tests are the first line of defense for **business logic inside a module**. Keep rules easy to invoke and verify with direct input data; use ports and fakes when you need to isolate collaborators. Then complement them with **architecture verification** to preserve module boundaries and **integration tests** to confirm Spring, persistence, transactions, and events work together when assembled.

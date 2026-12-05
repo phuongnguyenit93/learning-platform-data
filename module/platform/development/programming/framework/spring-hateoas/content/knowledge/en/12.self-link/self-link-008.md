@@ -1,14 +1,14 @@
-# Thiếu self link
+# Missing Self Links
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể nhận biết response hypermedia bị thiếu liên kết `self`, xác định các nguyên nhân thường gặp và bổ sung liên kết này bằng Spring HATEOAS. Bạn cũng có thể phân biệt `self` của một tài nguyên với `self` của collection, kiểm tra href được tạo từ mapping controller và viết kiểm thử để ngăn lỗi tái diễn.
+After this lesson, you will be able to recognize hypermedia responses that are missing a `self` link, identify common causes, and add the link using Spring HATEOAS. You will also be able to distinguish a resource's `self` link from a collection's `self` link, verify the `href` generated from controller mappings, and write tests to prevent regressions.
 
-## 1. Self link có vai trò gì?
+## 1. What role does a self link play?
 
-Relation `self` trỏ đến chính tài nguyên hoặc representation đang được mô tả. Nó giúp client nhận diện địa chỉ chuẩn để truy cập lại tài nguyên, làm mới dữ liệu hoặc lưu tham chiếu đến tài nguyên đó.
+The `self` relation points to the resource or representation currently being described. It tells clients the canonical address for re-accessing the resource, refreshing data, or storing a reference to that resource.
 
-Ví dụ response HAL của một đơn hàng:
+Example HAL response for an order:
 
 ```json
 {
@@ -25,15 +25,15 @@ Ví dụ response HAL của một đơn hàng:
 }
 ```
 
-Link `self` trỏ đến đơn hàng hiện tại. Link `customer` trỏ đến tài nguyên liên quan. Hai link có vai trò khác nhau: client có thể theo `self` để truy cập lại đơn hàng và theo `customer` để khám phá thông tin khách hàng.
+The `self` link points to the current order. The `customer` link points to a related resource. The two links have distinct roles: clients can follow `self` to re-access the order and follow `customer` to discover customer information.
 
-Nếu response không có `self`, client vẫn có thể đọc dữ liệu và dùng các link khác, nhưng thiếu một cách điều hướng trực tiếp, nhất quán về chính tài nguyên hiện tại. Điều này đặc biệt bất tiện với client tổng quát, cache hoặc công cụ duyệt API vốn dựa vào relation thay vì tự ghép URL.
+If a response lacks `self`, clients can still read the payload and use other links, but they lose a direct, consistent way to navigate back to the current resource itself. This is particularly inconvenient for generic clients, caches, or API browsers that rely on relations rather than assembling URLs manually.
 
-## 2. Nhận biết response thiếu self link
+## 2. Recognizing a response missing a self link
 
-Với HAL, self link thường nằm tại `_links.self.href`. Một response có thể thiếu self link theo một số dạng:
+In HAL, the self link typically lives at `_links.self.href`. A response can be missing a self link in several ways:
 
-**Chỉ có link liên quan:**
+**Only related links are present:**
 
 ```json
 {
@@ -47,7 +47,7 @@ Với HAL, self link thường nằm tại `_links.self.href`. Một response c�
 }
 ```
 
-**Có links nhưng dùng relation khác:**
+**Links exist, but a different relation is used:**
 
 ```json
 {
@@ -60,9 +60,9 @@ Với HAL, self link thường nằm tại `_links.self.href`. Một response c�
 }
 ```
 
-Trong ví dụ thứ hai, client không tìm thấy relation chuẩn `self`, dù URL có thể trỏ đến chính đơn hàng. Relation `current` không tự động có cùng semantics với `self`.
+In the second example, the client cannot find the standard `self` relation, even though the URL points to the order itself. The `current` relation does not automatically carry the same semantics as `self`.
 
-**Không có phần hypermedia:**
+**No hypermedia section at all:**
 
 ```json
 {
@@ -71,26 +71,26 @@ Trong ví dụ thứ hai, client không tìm thấy relation chuẩn `self`, dù
 }
 ```
 
-Response này là JSON dữ liệu thông thường. Nếu API cam kết trả HAL, cần kiểm tra media type, message converter và kiểu đối tượng controller trả về.
+This response is plain data JSON. If the API promises HAL, check the media type, message converters, and the return type of the controller method.
 
-## 3. Những nguyên nhân thường gặp
+## 3. Common causes
 
-Self link thường bị thiếu do cách tạo representation hoặc cấu hình response:
+Self links are commonly missing due to how representations are built or how responses are configured:
 
-1. **Tạo EntityModel mà không truyền link.** `EntityModel.of(order)` chỉ bao dữ liệu. Nó không tự suy ra endpoint cần dùng làm self link.
-2. **Assembler chỉ thêm link liên quan.** Assembler có thể thêm `customer`, `orders` hoặc `payment` nhưng quên `self`.
-3. **Dùng relation tùy chỉnh cho chính tài nguyên.** Ví dụ `withRel("current")` tạo relation `current`, không phải `self`.
-4. **Tạo URL bằng chuỗi hoặc tham số sai.** Href có thể thiếu path variable, dùng sai mapping hoặc trỏ nhầm tài nguyên.
-5. **Trả về DTO hoặc entity thuần.** Nếu controller không trả một hypermedia model, Spring HATEOAS không có danh sách link để tuần tự hóa.
-6. **Kiểm tra nhầm định dạng response.** Nếu client nhận JSON thông thường thay vì HAL, cấu trúc `_links` sẽ không xuất hiện theo cách mong đợi.
+1. **Creating an `EntityModel` without passing links.** `EntityModel.of(order)` only wraps data. It cannot infer which endpoint should serve as the self link.
+2. **The assembler adds only related links.** An assembler might add `customer`, `orders`, or `payment` while forgetting `self`.
+3. **Using a custom relation for the resource itself.** For instance, `withRel("current")` creates a `current` relation, not `self`.
+4. **Building URLs via strings or wrong arguments.** The `href` might miss a path variable, use the wrong mapping, or point to the wrong resource.
+5. **Returning a plain DTO or entity.** If the controller does not return a hypermedia model, Spring HATEOAS has no link collection to serialize.
+6. **Checking the wrong response format.** If the client receives plain JSON instead of HAL, the `_links` structure will not appear as expected.
 
-Khi chẩn đoán, hãy kiểm tra từ controller đến assembler và response thực tế. Xác định controller trả kiểu gì, assembler tạo những relation nào và request đang thương lượng media type nào.
+When diagnosing, inspect from the controller down to the assembler and actual HTTP response. Verify what type the controller returns, which relations the assembler attaches, and which media type the request negotiates.
 
-## 4. Bổ sung self link bằng linkTo và methodOn
+## 4. Adding a self link with linkTo and methodOn
 
-Với Spring MVC, cách thông dụng là dùng `WebMvcLinkBuilder`. `methodOn(...)` tham chiếu phương thức controller, còn `linkTo(...)` tạo href dựa trên mapping và tham số của phương thức đó.
+With Spring MVC, the standard approach is to use `WebMvcLinkBuilder`. `methodOn(...)` references the controller method, while `linkTo(...)` generates the `href` from that method's mapping and arguments.
 
-Ví dụ controller:
+Example controller:
 
 ```java
 @RestController
@@ -115,7 +115,7 @@ public class OrderController {
 }
 ```
 
-Assembler luôn thêm relation `self` khi tạo model:
+The assembler always attaches the `self` relation when creating the model:
 
 ```java
 @Component
@@ -133,7 +133,7 @@ public class OrderModelAssembler
 }
 ```
 
-Các import liên quan:
+Relevant imports:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -144,13 +144,13 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ```
 
-Điểm quan trọng là `withSelfRel()` tạo relation chuẩn `self`. Tham chiếu đến `getOrder(order.getId())` giúp href sử dụng đúng mapping và định danh của đơn hàng đang được chuyển thành representation.
+The key point is that `withSelfRel()` creates the standard `self` relation. Referencing `getOrder(order.getId())` ensures the `href` uses the exact mapping and identifier of the order being turned into a representation.
 
-Nếu controller đổi mapping từ `/orders/{id}` sang một đường dẫn khác, link builder có thể theo mapping mới khi ứng dụng được cập nhật. Cách này giảm lỗi do tự ghép chuỗi URL trong assembler.
+If the controller changes its mapping from `/orders/{id}` to another path, the link builder automatically follows the new mapping when the application is updated. This avoids bugs caused by assembling URL strings manually in the assembler.
 
-## 5. Bổ sung self link trực tiếp vào model
+## 5. Adding a self link directly to the model
 
-Nếu không cần một assembler riêng, có thể thêm link vào model ngay tại nơi tạo response:
+If you do not need a dedicated assembler, you can add the link to the model right where the response is constructed:
 
 ```java
 @GetMapping("/{id}")
@@ -166,9 +166,9 @@ public EntityModel<Order> getOrder(@PathVariable UUID id) {
 }
 ```
 
-Cách này phù hợp với controller nhỏ hoặc ví dụ đơn giản. Khi nhiều endpoint cùng tạo một loại representation, nên gom quy tắc vào assembler để tránh mỗi controller tạo self link theo một cách khác nhau.
+This fits small controllers or simple examples. When multiple endpoints construct the same kind of representation, centralize the rules in an assembler so controllers do not build self links inconsistently.
 
-Có thể thêm cả self link và link liên quan:
+You can add both a self link and related links:
 
 ```java
 return EntityModel.of(
@@ -180,16 +180,16 @@ return EntityModel.of(
 );
 ```
 
-Ở đây `self` trỏ đến đơn hàng hiện tại, còn `collection` trỏ đến danh sách chứa đơn hàng. Không dùng một link thay cho cả hai quan hệ.
+Here `self` points to the current order, while `collection` points to the list containing it. Do not use a single link to represent both relations.
 
-## 6. Self link của collection và của từng phần tử
+## 6. Collection self link and item self links
 
-Một response collection có thể cần self link ở hai cấp:
+A collection response may need self links at two levels:
 
-- Self link của collection trỏ đến endpoint trả danh sách.
-- Self link của từng phần tử trỏ đến endpoint chi tiết của phần tử đó.
+- The collection's self link points to the endpoint returning the list.
+- Each element's self link points to that element's detail endpoint.
 
-Ví dụ HAL:
+Example HAL:
 
 ```json
 {
@@ -221,7 +221,7 @@ Ví dụ HAL:
 }
 ```
 
-Assembler của từng phần tử có thể thêm self link như sau:
+The item assembler can add the self link as follows:
 
 ```java
 @Component
@@ -239,7 +239,7 @@ public class OrderModelAssembler
 }
 ```
 
-Controller tạo collection và thêm self link cấp collection:
+The controller creates the collection and adds the collection-level self link:
 
 ```java
 @GetMapping
@@ -254,26 +254,26 @@ public CollectionModel<EntityModel<Order>> getOrders() {
 }
 ```
 
-Nếu chỉ thêm self link cho collection, từng phần tử có thể vẫn thiếu self link. Ngược lại, nếu chỉ thêm self link cho các phần tử, client không có link chuẩn để truy cập lại toàn bộ collection. Hãy xác định rõ response có những cấp tài nguyên nào và bổ sung self link ở đúng cấp.
+If you only add a self link to the collection, individual items may still lack self links. Conversely, if you only add self links to items, clients have no standard link to reload the entire collection. Identify which resource levels exist in the response and add self links at the appropriate levels.
 
-## 7. Kiểm tra mapping và href
+## 7. Checking mappings and hrefs
 
-Khi self link vẫn không đúng sau khi thêm `withSelfRel()`, kiểm tra các yếu tố sau:
+When a self link is still incorrect after adding `withSelfRel()`, check the following:
 
-- Phương thức được truyền vào `methodOn` có phải endpoint đọc đúng tài nguyên không?
-- Path variable có nhận đúng ID của đối tượng hiện tại không?
-- Controller có mapping ở cấp lớp như `@RequestMapping("/orders")` không?
-- Link builder có được dùng đúng stack web không? Spring MVC dùng `WebMvcLinkBuilder`; WebFlux dùng API link builder tương ứng.
-- Ứng dụng có chạy sau reverse proxy hoặc context path khiến absolute href cần forwarded header không?
-- Request có yêu cầu đúng media type HAL và ứng dụng có cấu hình converter phù hợp không?
+- Does the method passed to `methodOn` refer to the right resource-reading endpoint?
+- Does the path variable receive the current object's exact ID?
+- Does the controller have a class-level mapping such as `@RequestMapping("/orders")`?
+- Is the link builder matched to the web stack? Spring MVC uses `WebMvcLinkBuilder`; WebFlux uses the corresponding link builder API.
+- Is the application behind a reverse proxy or context path where absolute hrefs need forwarded headers?
+- Is the request asking for the HAL media type and is the application configured with the right converter?
 
-Không nên sửa lỗi bằng cách gắn cứng `http://localhost:8080/orders/42` vào assembler. Địa chỉ đó có thể sai ở staging, production hoặc sau proxy. Link builder từ mapping controller thường là lựa chọn phù hợp cho endpoint nội bộ.
+Do not fix issues by hardcoding `http://localhost:8080/orders/42` in the assembler. That address will break in staging, production, or behind a proxy. A link builder derived from controller mappings is usually the right choice for internal endpoints.
 
-Nếu API dùng URI tương đối, client cần phân giải href theo URI cơ sở của response. Nếu API công bố absolute URI, cần bảo đảm scheme và host là địa chỉ public mà client truy cập được.
+If the API uses relative URIs, clients must resolve `href` against the response's base URI. If the API publishes absolute URIs, ensure scheme and host reflect the public address clients can reach.
 
-## 8. Kiểm thử self link bằng MockMvc
+## 8. Testing self links with MockMvc
 
-Kiểm thử response HAL nên xác nhận relation `self` tồn tại và href trỏ đến đúng tài nguyên:
+Tests on HAL responses should verify that the `self` relation exists and its `href` points to the right resource:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -286,7 +286,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
                     "/orders/" + orderId)));
 ```
 
-Nếu API trả collection, kiểm tra cả self link của collection và từng phần tử:
+If the API returns a collection, verify both the collection's self link and each element's self link:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -297,42 +297,41 @@ mockMvc.perform(get("/orders")
             .exists());
 ```
 
-Có thể bổ sung các kiểm thử sau:
+You can add the following assertions:
 
-1. ID khác nhau tạo self href tương ứng với từng tài nguyên.
-2. Collection rỗng vẫn có self link cấp collection.
-3. Mọi phần tử trong collection đều có self link nếu hợp đồng API yêu cầu.
-4. Self href vẫn đúng khi mapping controller thay đổi.
-5. Response trả đúng media type mà client yêu cầu.
+1. Different IDs produce self hrefs matching each respective resource.
+2. Empty collections still include a collection-level self link.
+3. Every item in a collection carries a self link when required by the API contract.
+4. Self hrefs remain accurate when controller mappings change.
+5. Responses return the exact media type requested by the client.
 
-Nên kiểm tra relation và phần URI có ý nghĩa theo hợp đồng, tránh khóa cứng scheme hoặc host của môi trường kiểm thử nếu chúng không phải phần hợp đồng công khai.
+Assert the relations and meaningful URI portions per the contract, avoiding hardcoding test environment schemes or hosts unless they are part of the public contract.
 
-## 9. Những lỗi cần tránh
+## 9. Mistakes to avoid
 
-**Chỉ trả về entity hoặc DTO thuần trong endpoint hypermedia.** Khi API cam kết representation HAL, hãy trả một kiểu model Spring HATEOAS hoặc representation tùy chỉnh có links.
+**Returning plain entities or DTOs from hypermedia endpoints.** When an API promises HAL representations, return a Spring HATEOAS model type or a custom representation supporting links.
 
-**Giả định EntityModel tự tạo self link.** `EntityModel.of(order)` không biết controller nào đại diện cho đối tượng đó. Hãy thêm link rõ ràng.
+**Assuming `EntityModel` creates a self link automatically.** `EntityModel.of(order)` does not know which controller represents that object. Add the link explicitly.
 
-**Dùng relation khác thay cho self.** `current`, `detail` hoặc `resource` không có semantics tương đương relation chuẩn `self`.
+**Using another relation instead of `self`.** `current`, `detail`, or `resource` do not share the standard semantics of `self`.
 
-**Thêm self link trỏ sai cấp.** Link của collection và link của từng item cần trỏ đến đúng endpoint tương ứng.
+**Adding a self link pointing to the wrong level.** The collection link and each item link must point to their respective endpoints.
 
-**Tự ghép href từ ID.** Cách này dễ lệch mapping, context path và cấu hình triển khai. Ưu tiên `linkTo(methodOn(...))`.
+**Concatenating hrefs from IDs.** This easily drifts out of sync with mappings, context paths, and deployment configuration. Prefer `linkTo(methodOn(...))`.
 
-**Cho rằng self link là cơ chế bảo mật.** Self link chỉ chỉ ra URI của tài nguyên. Server vẫn phải xác thực, phân quyền và kiểm tra trạng thái khi nhận request.
+**Treating a self link as a security mechanism.** A self link merely exposes a resource's URI. The server must still enforce authentication, authorization, and state checks when receiving requests.
 
-## 10. Checklist xử lý thiếu self link
+## 10. Checklist for troubleshooting missing self links
 
-Khi response HAL thiếu `_links.self`, có thể kiểm tra theo trình tự:
+When a HAL response lacks `_links.self`, check in order:
 
-1. Xác nhận client đang yêu cầu media type HAL và response có `Content-Type` phù hợp.
-2. Xác nhận controller trả về `EntityModel`, `CollectionModel` hoặc representation model có hỗ trợ links.
-3. Kiểm tra assembler có gọi `withSelfRel()` hay thêm relation `self` hay không.
-4. Xác nhận `methodOn` tham chiếu đúng phương thức và đúng ID.
-5. Kiểm tra self link cấp collection và self link của từng phần tử riêng biệt.
-6. Dùng MockMvc kiểm tra relation và href thực tế.
+1. Confirm the client requests the HAL media type and the response carries the matching `Content-Type`.
+2. Confirm the controller returns `EntityModel`, `CollectionModel`, or a representation model supporting links.
+3. Check whether the assembler calls `withSelfRel()` or adds the `self` relation.
+4. Verify `methodOn` references the right method and the right ID.
+5. Check the collection-level self link and item-level self links separately.
+6. Use MockMvc to inspect the actual relations and hrefs.
 
-## Kết luận
+## Conclusion
 
-Self link là relation trỏ đến chính tài nguyên hoặc representation hiện tại. Spring HATEOAS không tự biết endpoint của mọi đối tượng domain khi bạn chỉ gọi `EntityModel.of(order)`; hãy bổ sung `withSelfRel()` bằng `linkTo(methodOn(...))` trong assembler hoặc controller. Với collection, kiểm tra cả self link cấp danh sách và self link của từng phần tử. Kiểm thử `_links.self.href` giúp bảo vệ khả năng điều hướng và tính nhất quán của hợp đồng hypermedia.
-
+A self link is the relation pointing to the current resource or representation. Spring HATEOAS does not automatically know every domain object's endpoint when you only call `EntityModel.of(order)`; add `withSelfRel()` via `linkTo(methodOn(...))` in an assembler or controller. For collections, verify both the list-level self link and each item's self link. Testing `_links.self.href` protects navigability and consistency across your hypermedia contract.

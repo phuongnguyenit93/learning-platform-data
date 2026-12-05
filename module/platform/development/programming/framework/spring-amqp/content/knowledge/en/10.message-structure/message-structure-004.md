@@ -1,23 +1,23 @@
-# Delivery mode và ý nghĩa thông điệp persistent
+# Delivery mode and the meaning of persistent messages
 
-Một message được publish thành công tới RabbitMQ có chắc còn tồn tại sau khi broker khởi động lại? Câu trả lời phụ thuộc vào **delivery mode của message**, **độ bền của queue**, **cơ chế lưu trữ của loại queue**, và cách producer nhận xác nhận từ broker. Chỉ nhìn thấy chữ `persistent` trong message properties là chưa đủ để kết luận message không thể mất.
+Is a message successfully published to RabbitMQ guaranteed to survive a broker restart? The answer depends on the **message's delivery mode**, the **queue's durability**, the **storage mechanism of the queue type**, and how the producer receives confirmation from the broker. Simply seeing the word `persistent` in message properties is not enough to conclude that a message cannot be lost.
 
-Bài học thuộc chương **Cấu trúc thông điệp** của module **SPRING_AMQP**. Chúng ta sẽ đi từ thuộc tính `delivery_mode` của AMQP 0-9-1 đến cách Spring AMQP biểu diễn thuộc tính này bằng `MessageDeliveryMode`; thực hành với `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; sau đó đặt nó trong bức tranh xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát hệ thống để xây dựng xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Message Structure** chapter of the **SPRING_AMQP** module. We will progress from the AMQP 0-9-1 `delivery_mode` property to how Spring AMQP represents it with `MessageDeliveryMode`; practice with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings; and then place it in the broader picture of delivery confirmations, retries, dead-lettering, transactions, and observability to build reliable asynchronous processing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `delivery_mode=1` (non-persistent) và `delivery_mode=2` (persistent) trên AMQP 0-9-1.
-- Chỉ định và kiểm tra `MessageDeliveryMode` khi gửi message bằng `RabbitTemplate`.
-- Giải thích vì sao một **persistent message** được gửi vào **non-durable queue** vẫn có thể mất sau broker restart.
-- Hiểu quan hệ giữa delivery mode, durable queue, publisher confirms và consumer ACK.
-- Xác định các tình huống persistent message vẫn có nguy cơ mất hoặc được xử lý trùng.
-- Chọn cấu hình và kiểm chứng với workload thực tế thay vì suy luận từ một thuộc tính.
+- Distinguish between `delivery_mode=1` (non-persistent) and `delivery_mode=2` (persistent) in AMQP 0-9-1.
+- Specify and inspect `MessageDeliveryMode` when sending messages with `RabbitTemplate`.
+- Explain why a **persistent message** sent to a **non-durable queue** can still be lost after a broker restart.
+- Understand the relationship between delivery mode, durable queues, publisher confirms, and consumer ACKs.
+- Identify scenarios where persistent messages can still be lost or processed twice.
+- Choose configurations and verify them with realistic workloads instead of inferring from a single property.
 
-> **Phạm vi:** Nội dung nói về RabbitMQ qua **AMQP 0-9-1** với Spring AMQP. Queue type như classic, quorum và RabbitMQ streams có cách lưu trữ khác nhau; không suy diễn toàn bộ ngữ nghĩa của `delivery_mode` từ classic queue sang mọi loại queue. Ví dụ sử dụng `spring-boot-starter-amqp` và payload `String` cho dễ quan sát.
+> **Scope:** This content covers RabbitMQ over **AMQP 0-9-1** with Spring AMQP. Queue types such as classic, quorum, and RabbitMQ streams have different storage mechanisms; do not extrapolate all `delivery_mode` semantics of classic queues to every queue type. Examples use `spring-boot-starter-amqp` and `String` payloads for ease of observation.
 
-## 1. Delivery mode nằm ở đâu trong message?
+## 1. Where does delivery mode live in a message?
 
-Một message AMQP có **body** và tập **properties/headers**. Body chứa dữ liệu nghiệp vụ; properties truyền các thông tin như content type, message ID, correlation ID, expiration, priority và **delivery mode**.
+An AMQP message has a **body** and a set of **properties/headers**. The body carries business data; properties carry metadata such as content type, message ID, correlation ID, expiration, priority, and **delivery mode**.
 
 ```mermaid
 flowchart LR
@@ -27,70 +27,70 @@ flowchart LR
     Q --> C[Spring listener]
 ```
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Body | `{"orderId":"O-123"}` | Nội dung sự kiện/công việc. |
-| `contentType` | `application/json` | Gợi ý định dạng payload để bên nhận chuyển đổi. |
-| `messageId` | `6d1f…` | Định danh message cho truy vết hoặc chống trùng nếu ứng dụng sử dụng. |
-| `correlationId` | `req-42` | Ghép message vào luồng nghiệp vụ/request tương ứng. |
-| `deliveryMode` | `PERSISTENT` | Yêu cầu broker xử lý độ bền message theo semantics của queue. |
-| Routing key | `order.created` | Tham số publish để exchange định tuyến; không phải thuộc tính delivery mode. |
+| Body | `{"orderId":"O-123"}` | Event/job content. |
+| `contentType` | `application/json` | Payload format hint so the receiver can convert it. |
+| `messageId` | `6d1f…` | Message identifier for tracing or deduplication if used by the application. |
+| `correlationId` | `req-42` | Associates the message with a corresponding business flow/request. |
+| `deliveryMode` | `PERSISTENT` | Requests the broker to handle message durability per queue semantics. |
+| Routing key | `order.created` | Publish argument for exchange routing; not a delivery mode property. |
 
-Ở mức AMQP 0-9-1, delivery mode là thuộc tính của **basic content properties**:
+At the AMQP 0-9-1 level, delivery mode is a property of **basic content properties**:
 
-| AMQP `delivery_mode` | Spring AMQP `MessageDeliveryMode` | Ý nghĩa |
+| AMQP `delivery_mode` | Spring AMQP `MessageDeliveryMode` | Meaning |
 | --- | --- | --- |
-| `1` | `NON_PERSISTENT` | Message không yêu cầu bảo đảm độ bền qua restart theo cơ chế persistent messaging. |
-| `2` | `PERSISTENT` | Message được đánh dấu để broker lưu bền vững khi loại queue và cấu hình hỗ trợ. |
-| Không thiết lập | Phụ thuộc cách client/converter khởi tạo message | Không được tự giả định luôn là persistent; cần xem hành vi thực tế. |
+| `1` | `NON_PERSISTENT` | The message does not request durability guarantees across restarts under persistent messaging semantics. |
+| `2` | `PERSISTENT` | The message is marked for durable broker storage when supported by the queue type and configuration. |
+| Unset | Depends on how the client/converter initializes the message | Never assume it is always persistent; inspect actual behavior. |
 
-**Delivery mode được đặt trên từng message khi publish**, không phải thuộc tính chung của exchange, queue hay `@RabbitListener`. Hai message đi vào cùng queue có thể được publish với các delivery mode khác nhau nếu loại queue hỗ trợ.
+**Delivery mode is set per message at publish time**, not as a global property of an exchange, queue, or `@RabbitListener`. Two messages entering the same queue can be published with different delivery modes if the queue type supports it.
 
-## 2. Persistent có nghĩa gì và không có nghĩa gì?
+## 2. What does persistent mean, and what does it not mean?
 
-Đối với **classic queue**, có thể hiểu:
+For **classic queues**, this can be understood as:
 
-- **Persistent message** là message được đánh dấu `delivery_mode=2` để RabbitMQ lưu theo cơ chế persistent storage nếu nó được định tuyến vào durable queue.
-- **Non-persistent message** không có cùng bảo đảm tồn tại qua broker restart. Broker vẫn có thể ghi dữ liệu transient xuống đĩa do cơ chế quản lý tài nguyên; `NON_PERSISTENT` không đồng nghĩa với “không bao giờ đụng tới disk”.
-- **Durable queue** có định nghĩa được duy trì sau broker restart, nhưng thuộc tính `durable=true` không tự chuyển mọi transient message trong queue thành persistent.
+- A **persistent message** is marked `delivery_mode=2` so RabbitMQ persists it to storage when routed to a durable queue.
+- A **non-persistent message** does not carry the same guarantee of surviving a broker restart. The broker may still page transient messages to disk due to resource management; `NON_PERSISTENT` does not mean “never touches disk”.
+- A **durable queue** keeps its definition across a broker restart, but `durable=true` does not automatically convert transient messages in that queue into persistent ones.
 
-### 2.1. Ma trận queue durability × message delivery mode
+### 2.1. Queue durability × message delivery mode matrix
 
-| Queue | Message | Kỳ vọng khi broker restart |
+| Queue | Message | Expectation on broker restart |
 | --- | --- | --- |
-| **Non-durable** | `NON_PERSISTENT` | Queue biến mất; message không còn khả dụng. |
-| **Non-durable** | `PERSISTENT` | Queue vẫn biến mất; persistent flag không cứu được message khỏi việc queue bị xóa. |
-| **Durable** | `NON_PERSISTENT` | Định nghĩa queue có thể tồn tại, nhưng không nên kỳ vọng message transient sống qua restart. |
-| **Durable** | `PERSISTENT` | Là tổ hợp cơ bản để message được phục hồi sau restart **theo bảo đảm của queue/broker**, không phải cam kết tuyệt đối trong mọi loại lỗi. |
+| **Non-durable** | `NON_PERSISTENT` | The queue disappears; the message is no longer available. |
+| **Non-durable** | `PERSISTENT` | The queue still disappears; the persistent flag cannot save the message when the queue is deleted. |
+| **Durable** | `NON_PERSISTENT` | The queue definition survives, but transient messages should not be expected to survive a restart. |
+| **Durable** | `PERSISTENT` | The foundational combination for messages to be recovered after a restart **per queue/broker guarantees**, not an absolute promise across every failure mode. |
 
-Ma trận là mô hình nền tảng cho classic queue. Với **quorum queue**, broker sử dụng cơ chế lưu trữ/replication riêng và không nên dùng `delivery_mode=1` như cách chắc chắn né ghi đĩa. Với **stream**, mục tiêu là log lưu trữ có retention và replay; delivery mode của classic queue không mô tả đầy đủ semantics của stream.
+This matrix is the foundational model for classic queues. With **quorum queues**, the broker uses its own storage/replication mechanism, and `delivery_mode=1` should not be used as a guaranteed way to avoid disk writes. With **streams**, the model is an append-only log with retention and replay; classic queue `delivery_mode` does not fully describe stream semantics.
 
-### 2.2. Độ bền của exchange và binding cũng có liên quan
+### 2.2. Exchange and binding durability also matter
 
-Để publisher gửi message tới đúng queue **sau** khi hệ thống phục hồi:
+For a publisher to send messages to the right queue **after** recovery:
 
-1. Exchange được khai báo với các thuộc tính durability phù hợp.
-2. Queue đích tồn tại sau restart hoặc được tái khai báo đúng trước khi producer bắt đầu publish.
-3. Binding nối exchange tới queue vẫn hợp lệ hoặc được khai báo lại đúng.
-4. Message được route tới queue và đáp ứng yêu cầu lưu trữ theo queue type.
+1. The exchange is declared with appropriate durability attributes.
+2. The target queue survives the restart or is properly redeclared before the producer starts publishing.
+3. The binding connecting the exchange to the queue remains valid or is properly redeclared.
+4. Messages are routed to the queue and satisfy the storage requirements of that queue type.
 
-Việc dùng `RabbitTemplate.convertAndSend("orders.x", "order.created", body)` không tự tạo ra exchange, queue và binding. Spring AMQP có thể dùng `RabbitAdmin` để khai báo tài nguyên từ các bean tương ứng, nhưng quá trình này phụ thuộc kết nối, quyền và cấu hình.
+Calling `RabbitTemplate.convertAndSend("orders.x", "order.created", body)` does not automatically create exchanges, queues, and bindings. Spring AMQP can use `RabbitAdmin` to declare resources from corresponding beans, but this depends on connections, permissions, and configuration.
 
-### 2.3. Persistent không có nghĩa “không bao giờ mất”
+### 2.3. Persistent does not mean “never lost”
 
-Một số tình huống quan trọng:
+Several critical scenarios:
 
-- **Publisher không nhận xác nhận rõ ràng:** ứng dụng có thể gửi rồi mất kết nối trước khi biết broker đã chấp nhận và lưu message.
-- **Exchange định tuyến không thành công:** message persistent vẫn có thể không đến queue nào nếu routing key/binding sai và không có tuyến dự phòng.
-- **Node lưu queue hoặc ổ đĩa hỏng:** một classic queue chỉ nằm trên một node không tự có replica ở node khác; persistent flag không khôi phục phần dữ liệu đã mất.
-- **TTL, max-length, dead-letter hoặc admin xóa queue:** message persistent vẫn có thể hết hạn, bị loại bỏ, chuyển sang nơi khác hoặc mất khi queue bị xóa.
-- **Consumer nhận nhưng chưa hoàn tất xử lý:** message còn phải đi qua ACK/NACK/requeue; persistence không quyết định tính đúng đắn của side effect.
+- **Publisher receives no explicit confirmation:** the application may send and lose connection before knowing whether the broker accepted and stored the message.
+- **Exchange routing fails:** a persistent message still reaches no queue if the routing key/binding is wrong and there is no fallback route.
+- **Queue node or disk fails:** a classic queue residing on a single node has no automatic replicas on other nodes; the persistent flag cannot recover lost disk data.
+- **TTL, max-length, dead-lettering, or admin deletes the queue:** persistent messages can still expire, be evicted, move elsewhere, or be lost when the queue is deleted.
+- **Consumer receives but fails to finish processing:** the message must still go through ACK/NACK/requeue; persistence does not guarantee the correctness of business side effects.
 
-**Tóm lại, persistent là một điều kiện thuộc lớp lưu trữ message**, không phải bảo đảm end-to-end rằng “không mất, không trùng và chỉ xử lý một lần”.
+**In summary, persistent is a condition at the message storage layer**, not an end-to-end guarantee of “zero loss, zero duplicates, and exactly-once processing”.
 
-## 3. Đặt delivery mode bằng Spring AMQP
+## 3. Setting delivery mode with Spring AMQP
 
-Trong Spring AMQP, `MessageDeliveryMode` là enum thuộc `org.springframework.amqp.core`:
+In Spring AMQP, `MessageDeliveryMode` is an enum in `org.springframework.amqp.core`:
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -99,11 +99,11 @@ MessageDeliveryMode persistent = MessageDeliveryMode.PERSISTENT;
 MessageDeliveryMode transientMode = MessageDeliveryMode.NON_PERSISTENT;
 ```
 
-Ứng dụng Spring AMQP thường tạo message persistent theo mặc định khi dùng `RabbitTemplate` và converter mặc định; tuy nhiên **không dựa vào mặc định của mọi converter/thư viện và mọi cấu hình**. Khi độ bền là một phần hợp đồng giao tiếp, hãy thiết lập rõ delivery mode, và kiểm tra kết quả trên broker/test.
+Spring AMQP applications commonly produce persistent messages by default when using `RabbitTemplate` and the default converter; however, **do not rely blindly on defaults across every converter, library, and configuration**. When durability is part of the communication contract, set delivery mode explicitly and verify the behavior in broker/integration tests.
 
-### 3.1. `convertAndSend` với `MessagePostProcessor`
+### 3.1. `convertAndSend` with `MessagePostProcessor`
 
-Phổ biến nhất là gửi object và chỉnh properties trước khi publish:
+Most commonly, you send an object and adjust properties before publishing:
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -133,9 +133,9 @@ public class OrderEventPublisher {
 }
 ```
 
-`MessagePostProcessor` nhận `org.springframework.amqp.core.Message` đã được converter tạo ra và cho phép chỉnh thuộc tính trước khi đưa tới RabbitMQ client. Đoạn code dùng ID nghiệp vụ làm `messageId` chỉ để minh họa; hệ thống thật cần phân biệt ID của **event/message** với ID của **đối tượng nghiệp vụ** nếu một đơn có nhiều event.
+`MessagePostProcessor` receives the `org.springframework.amqp.core.Message` built by the converter and allows adjusting properties before handing it to the RabbitMQ client. Using the business ID as `messageId` here is purely illustrative; production systems need to distinguish the **event/message** ID from the **business entity** ID when an order emits multiple events.
 
-Nếu business event chỉ mang tính tạm, có thể gửi non-persistent:
+If a business event is purely ephemeral, it can be sent non-persistently:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -147,11 +147,11 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-**Chú ý:** Non-persistent không đồng nghĩa bảo đảm “nhanh hơn” với mọi queue/workload. Trên quorum queue, broker có thể vẫn ghi dữ liệu theo cơ chế của nó; chỉ benchmark mới cho biết lợi ích thực tế.
+**Note:** Non-persistent does not guarantee “faster” performance for every queue or workload. On quorum queues, the broker may still persist entries per its protocol; only benchmarking reveals the real impact.
 
-### 3.2. Xây dựng `Message` trực tiếp rồi `send`
+### 3.2. Building a `Message` directly and calling `send`
 
-Nếu cần kiểm soát body, content type và delivery mode:
+When you need explicit control over body, content type, and delivery mode:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -175,9 +175,9 @@ public void sendRaw(RabbitTemplate template) {
 }
 ```
 
-Lưu ý tên `Message` ở đây là **Spring AMQP Message**, không phải `org.springframework.messaging.Message`. Hai abstraction có mục đích khác nhau; tránh import nhầm.
+Note that `Message` here is **Spring AMQP Message**, not `org.springframework.messaging.Message`. The two abstractions serve different purposes; avoid importing the wrong one.
 
-### 3.3. Khai báo một exchange, queue và binding phù hợp
+### 3.3. Declaring a matching exchange, queue, and binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -214,15 +214,15 @@ class OrderMessageTopology {
 }
 ```
 
-`new DirectExchange("orders.events.x", true, false)` minh họa exchange durable, không auto-delete. `orders.audit.q` là một **durable classic queue**. Khi cấu hình này được khai báo thành công và producer gửi message `PERSISTENT`, ta có nền tảng cơ bản để kỳ vọng message được lưu qua broker restart, với những giới hạn đã nêu.
+`new DirectExchange("orders.events.x", true, false)` declares a durable, non-auto-delete exchange. `orders.audit.q` is a **durable classic queue**. When this configuration is declared successfully and the producer sends `PERSISTENT` messages, you have the basic foundation to expect messages to survive a broker restart, within the limitations noted earlier.
 
-> Nếu queue đã tồn tại nhưng là quorum queue hoặc có arguments khác, sửa code thành `classic` có thể gây `PRECONDITION_FAILED`. Thử nghiệm với tên queue mới, không đổi queue type trên một queue đang có backlog.
+> If the queue already exists as a quorum queue or with different arguments, changing code to `classic` can trigger `PRECONDITION_FAILED`. Test with a new queue name rather than changing queue type on a queue that already holds a backlog.
 
-## 4. Consumer nhìn thấy delivery mode thế nào?
+## 4. How does the consumer observe delivery mode?
 
-Một consumer Spring AMQP nhận message từ queue bằng `@RabbitListener`. Listener không quyết định cách message đã được ghi trước đó: delivery mode là quyết định ở phía **producer khi publish**, kết hợp với cách **broker lưu message**.
+A Spring AMQP consumer receives messages from a queue using `@RabbitListener`. The listener does not decide how the message was previously stored: delivery mode is decided by the **producer at publish time**, combined with how the **broker stores the message**.
 
-Ví dụ nhận raw AMQP message:
+Example receiving a raw AMQP message:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -244,39 +244,39 @@ class OrderAuditListener {
                 "id=%s, receivedDeliveryMode=%s, body=%s%n",
                 props.getMessageId(), received, body);
 
-        // Sau bước kiểm tra idempotency, xử lý và ghi nhận nghiệp vụ.
+        // After idempotency check, process and persist business state.
     }
 }
 ```
 
-Spring AMQP phân biệt thuộc tính **outgoing** `getDeliveryMode()` và thuộc tính **received** `getReceivedDeliveryMode()`. Khi cần kiểm tra delivery mode của message đã nhận, hãy dùng `getReceivedDeliveryMode()`. Đừng suy luận từ giá trị mặc định trên một `MessageProperties` mới khởi tạo ở phía gửi.
+Spring AMQP distinguishes the **outgoing** property `getDeliveryMode()` from the **received** property `getReceivedDeliveryMode()`. When inspecting the delivery mode of a received message, use `getReceivedDeliveryMode()`. Do not infer it from the default value of a newly instantiated `MessageProperties` on the sending side.
 
-**Đừng đặt lại delivery mode ở listener rồi nghĩ message trong queue được nâng cấp độ bền.** Khi consumer đã nhận message, storage và delivery của broker đã diễn ra. Nếu consumer muốn phát tiếp một message mới (ví dụ kết quả xử lý hoặc message chuyển sang một queue khác), nó phải quyết định delivery mode của **lần publish mới**.
+**Do not reset delivery mode in a listener expecting the message in the queue to be upgraded to persistent.** By the time the consumer receives the message, broker storage and delivery have already occurred. If the consumer wants to emit a new downstream message (such as a processing result or forwarding to another queue), it must set the delivery mode on that **new publish**.
 
-### 4.1. `@RabbitListener` chỉ nhận payload
+### 4.1. `@RabbitListener` receiving payload only
 
-Nếu listener chỉ cần payload:
+If the listener only needs the payload:
 
 ```java
 @RabbitListener(queues = "orders.audit.q")
 public void onOrder(String orderId) {
-    // Xử lý nội dung, container sẽ ACK theo acknowledge mode.
+    // Process content; container will ACK per acknowledge mode.
 }
 ```
 
-Việc nhận được `String` không có nghĩa message thiếu properties; converter đã trích body để truyền vào method. Khi cần kiểm tra metadata delivery mode, chuyển sang nhận `Message` hoặc dùng API/header binding phù hợp của Spring AMQP.
+Receiving a `String` does not mean the message lacked properties; the converter extracted the body to pass to the method. When you need to inspect delivery mode metadata, switch to receiving `Message` or use Spring AMQP's appropriate header/API bindings.
 
-## 5. Ba lớp xác nhận thường bị nhầm với persistence
+## 5. Three confirmation layers often confused with persistence
 
-Để bảo đảm delivery đáng tin cậy, phải phân biệt:
+To achieve reliable delivery, distinguish the following mechanisms:
 
-| Cơ chế | Ai gửi và ai nhận? | Giúp trả lời câu hỏi nào? | Không đảm bảo điều gì? |
+| Mechanism | Who sends and who receives? | What question does it answer? | What does it NOT guarantee? |
 | --- | --- | --- | --- |
-| **Persistent delivery mode** | Producer gắn property, broker xử lý khi lưu. | Message có được yêu cầu lưu bền vững không? | Broker đã nhận hay xử lý xong chưa. |
-| **Publisher confirm** | Broker phản hồi cho publisher. | Broker đã xử lý publish tới mức xác nhận theo queue type chưa? | Consumer đã hoàn tất nghiệp vụ chưa. |
-| **Publisher return** | Broker trả message không route được nếu `mandatory` và điều kiện phù hợp. | Message có bị unroutable không? | Mọi subscriber đã nhận và xử lý chưa. |
-| **Consumer ACK** | Consumer/container xác nhận với broker. | Delivery này đã được consumer xác nhận, để broker có thể loại bỏ theo semantics của queue chưa? | Side effect ngoài broker đã exactly-once chưa. |
-| **Business acknowledgement** | Hệ thống nghiệp vụ ghi trạng thái/thông báo. | Công việc đã hoàn thành theo hợp đồng nghiệp vụ chưa? | Thay thế được các xác nhận ở tầng AMQP. |
+| **Persistent delivery mode** | Producer sets property, broker acts on storage. | Was the message requested to be stored durably? | Whether the broker received it or finished processing. |
+| **Publisher confirm** | Broker responds to publisher. | Has the broker handled the publish up to the queue type's confirmation point? | Whether the consumer finished business processing. |
+| **Publisher return** | Broker returns an unroutable message when `mandatory` and conditions apply. | Was the message unroutable? | Whether every subscriber received and processed it. |
+| **Consumer ACK** | Consumer/container confirms to broker. | Has this delivery been acknowledged by the consumer so the broker can remove it per queue semantics? | Whether external side effects were exactly-once. |
+| **Business acknowledgement** | Business system records status/notification. | Is the work complete per the business contract? | Does not replace AMQP-layer confirmations. |
 
 ```mermaid
 sequenceDiagram
@@ -286,28 +286,28 @@ sequenceDiagram
     participant C as Consumer
     participant DB as Business DB
     P->>X: basic.publish + delivery_mode=2
-    X->>Q: Route + broker lưu theo queue semantics
+    X->>Q: Route + broker stores per queue semantics
     Q-->>P: Publisher confirm
     Q->>C: basic.deliver
-    C->>DB: Xử lý nghiệp vụ
-    DB-->>C: Commit thành công
+    C->>DB: Execute business logic
+    DB-->>C: Commit succeeded
     C-->>Q: basic.ack
-    Note over P,Q: Confirm không đồng nghĩa consumer ACK
-    Note over C,DB: ACK có thể bị mất sau DB commit
+    Note over P,Q: Confirm does not mean consumer ACK
+    Note over C,DB: ACK can be lost after DB commit
 ```
 
-### 5.1. Tại sao publisher confirms quan trọng?
+### 5.1. Why do publisher confirms matter?
 
-Nếu producer chỉ gọi:
+If a producer simply calls:
 
 ```java
 rabbitTemplate.convertAndSend(
         "orders.events.x", "order.created", "O-123");
 ```
 
-thì việc method hoàn thành không đồng nghĩa broker đã lưu message bền vững. Có thể xảy ra lỗi kết nối giữa thời điểm publish được gửi và thời điểm broker chấp nhận. Producer cần xác định rõ cách phát hiện thất bại và xử lý tình huống kết quả chưa biết.
+the method returning does not mean the broker stored the message durably. A connection failure can occur between the moment the publish is written and the moment the broker accepts it. The producer must explicitly detect failures and handle uncertain outcomes.
 
-Spring Boot thường hỗ trợ:
+Spring Boot commonly supports:
 
 ```yaml
 spring:
@@ -318,13 +318,13 @@ spring:
       mandatory: true
 ```
 
-- `publisher-confirm-type: correlated` bật cơ chế publisher confirms có liên kết tới publish/correlation data.
-- `publisher-returns: true` bật cơ chế nhận returned message từ broker.
-- `mandatory: true` yêu cầu broker trả message không được route khi không có queue phù hợp, thay vì âm thầm bỏ qua theo cơ chế mặc định.
+- `publisher-confirm-type: correlated` enables publisher confirms linked to publish/correlation data.
+- `publisher-returns: true` enables receiving returned messages from the broker.
+- `mandatory: true` instructs the broker to return unroutable messages when no matching queue exists, instead of silently dropping them by default.
 
-Ứng dụng còn cần **đăng ký xử lý kết quả confirm/return** hoặc chờ future của `CorrelationData` để quyết định phản ứng. Chỉ khai báo property chưa tự tạo retry, persistence ở phía producer hay xử lý lỗi nghiệp vụ.
+The application must also **register confirm/return handlers** or await the `CorrelationData` future to decide how to react. Merely declaring properties does not automatically create retries, producer-side persistence, or business error handling.
 
-Ví dụ một nơi cấu hình callback tập trung:
+Example centralizing callback registration:
 
 ```java
 import jakarta.annotation.PostConstruct;
@@ -344,68 +344,68 @@ class PublishFeedback {
         rabbitTemplate.setConfirmCallback((correlationData, ack, cause) -> {
             if (!ack) {
                 System.err.println("Broker NACK: " + cause);
-                // Ghi sự kiện lỗi, retry có kiểm soát hoặc cảnh báo.
+                // Record failure event, perform controlled retry, or alert.
             }
         });
 
         rabbitTemplate.setReturnsCallback(returned -> {
             System.err.println(
                     "Unroutable message: " + returned.getReplyText());
-            // Xác minh exchange/routing key/binding.
+            // Verify exchange/routing key/binding.
         });
     }
 }
 ```
 
-Một `RabbitTemplate` chỉ có thể có callback confirm/return đăng ký theo cơ chế tương ứng; không để nhiều component độc lập lần lượt thay callback của nhau. Trong hệ thống thật nên quản lý correlation ID, metrics, retry policy và trạng thái publisher ở một nơi rõ ràng. `jakarta.annotation.PostConstruct` là namespace tương ứng với các dòng Spring Boot hiện đại; phiên bản legacy cần dùng package phù hợp.
+A single `RabbitTemplate` can only hold one confirm/return callback per its callback model; do not let multiple independent components overwrite each other's callbacks. In production systems, manage correlation IDs, metrics, retry policies, and publisher state in one clear place. `jakarta.annotation.PostConstruct` is the namespace for modern Spring Boot lines; legacy versions must use the matching package.
 
-**Persistent + publisher confirm** tăng độ tin cậy giữa producer và broker: với message durable được route vào queue hỗ trợ, confirm phản ánh mức broker đã tiếp nhận/lưu theo cơ chế của nó. Nó vẫn không thay thế replication, backup hay xử lý lỗi consumer.
+**Persistent + publisher confirm** strengthens reliability between producer and broker: for a durable message routed into a supporting queue, a confirm reflects that the broker accepted/stored it per its mechanism. It still does not replace replication, backups, or consumer error handling.
 
-### 5.2. Chuyện gì xảy ra khi publish không có queue nhận?
+### 5.2. What happens when publishing with no matching queue?
 
-Giả sử message có `delivery_mode=2` nhưng producer dùng routing key `order.cretaed` (gõ nhầm) trong khi binding là `order.created`.
+Suppose a message has `delivery_mode=2`, but the producer uses routing key `order.cretaed` (a typo) while the binding is `order.created`.
 
 ```mermaid
 flowchart LR
     P[Persistent publish] --> X[Exchange]
-    X -->|Không có binding phù hợp| U[Unroutable]
+    X -->|No matching binding| U[Unroutable]
     U -->|mandatory=true| R[Returned message]
-    U -->|mandatory=false, không có alternate route| D[Không đến queue nào]
+    U -->|mandatory=false, no alternate route| D[Reaches no queue]
 ```
 
-Persistent flag **không tự sửa lỗi routing**. Cần validate exchange, binding, routing key và cấu hình `mandatory`/returns hoặc alternate exchange theo nhu cầu. Một broker có thể confirm publish được chấp nhận dù nó không định tuyến đến queue bạn mong muốn; đừng dùng confirm như bằng chứng duy nhất của delivery đến subscriber.
+The persistent flag **does not fix routing errors**. You must validate exchanges, bindings, routing keys, and configure `mandatory`/returns or an alternate exchange as needed. A broker can confirm a publish as accepted even when it did not route to your intended queue; never use confirms as sole proof of delivery to a subscriber.
 
-### 5.3. ACK và xử lý trùng message
+### 5.3. ACK and duplicate message handling
 
-Ví dụ consumer:
+Consumer scenario:
 
-1. Nhận message persistent có `messageId=E-1001`.
-2. Cập nhật database thành công.
-3. Process chết **trước khi ACK tới broker**.
-4. Broker còn giữ delivery chưa được ACK, nên có thể giao lại message.
-5. Consumer khác nhận lại `E-1001` và có nguy cơ cập nhật lần nữa.
+1. Receives a persistent message with `messageId=E-1001`.
+2. Updates the database successfully.
+3. Process crashes **before ACK reaches the broker**.
+4. The broker still holds the unacknowledged delivery and can redeliver the message.
+5. Another consumer receives `E-1001` again and risks applying the update a second time.
 
-Persistent **không cung cấp exactly-once processing**. Để giảm tác động của redelivery, consumer cần idempotency theo event/job ID, unique constraint, trạng thái nghiệp vụ và transaction trong database khi phù hợp.
+Persistent **does not provide exactly-once processing**. To mitigate redeliveries, consumers need idempotency keyed by event/job ID, unique constraints, business state checks, and database transactions where appropriate.
 
-### 5.4. Giao dịch RabbitMQ và database
+### 5.4. RabbitMQ transactions and databases
 
-Spring AMQP có cơ chế transaction cho RabbitMQ channel và có thể phối hợp với Spring transaction management tùy cấu hình, nhưng **không mặc định có distributed transaction nguyên tử** giữa broker và database. Nếu cần lưu dữ liệu đơn hàng và publish một sự kiện liên quan một cách nhất quán, hãy đánh giá **transactional outbox**, idempotent consumer hoặc cơ chế đảm bảo nhất quán khác; persistent flag không giải quyết bài toán dual-write.
+Spring AMQP provides transaction support for RabbitMQ channels and can coordinate with Spring transaction management depending on configuration, yet there is **no default atomic distributed transaction** between broker and database. If you need to persist order data and publish a related event consistently, evaluate **transactional outbox**, idempotent consumers, or other consistency patterns; the persistent flag does not solve the dual-write problem.
 
-## 6. Queue type có thể thay đổi ý nghĩa thực tiễn
+## 6. Queue types can change practical semantics
 
-Không phải queue type nào cũng diễn giải delivery mode theo cùng cách.
+Not every queue type interprets delivery mode the exact same way.
 
-| Queue type | Đặc trưng liên quan durability | Điều nên lưu ý |
+| Queue type | Durability characteristics | What to note |
 | --- | --- | --- |
-| **Classic queue** | Queue có dữ liệu trên một node; với durable queue, persistent message được lưu theo cơ chế bền vững của broker. | Có thể mất tính khả dụng hoặc dữ liệu khi node/đĩa chứa queue hỏng. |
-| **Quorum queue** | Queue replicated bằng quorum và cơ chế ghi log/persistence riêng. | Không dùng flag `NON_PERSISTENT` để suy ra không ghi disk; kiểm tra quorum, số replica và publisher confirms. |
-| **Stream** | Dữ liệu được lưu dạng log với retention và offset/replay. | Retention, replication và offset quan trọng hơn cách hiểu đơn giản của classic `delivery_mode`. |
+| **Classic queue** | Queue data lives on a single node; for durable queues, persistent messages are stored using the broker's persistent store. | Can lose availability or data if the node/disk holding the queue fails. |
+| **Quorum queue** | Replicated queue via quorum with its own log/persistence mechanism. | Do not use `NON_PERSISTENT` to assume zero disk writes; inspect quorum, replica count, and publisher confirms. |
+| **Stream** | Data stored as a log with retention and offset/replay. | Retention, replication, and offsets matter more than the simple classic `delivery_mode` view. |
 
-Với hệ thống yêu cầu chịu được lỗi node ở mức queue, chỉ tăng `durable=true` hoặc `delivery_mode=2` không biến classic queue thành replicated queue. Cần lựa chọn queue type phù hợp; nếu chuyển từ classic sang quorum, phải lập kế hoạch **tạo queue mới và migration backlog**. Không đổi `x-queue-type` trên queue đang tồn tại rồi mong dữ liệu tự chuyển.
+For systems requiring node-level fault tolerance at the queue layer, merely setting `durable=true` or `delivery_mode=2` does not turn a classic queue into a replicated queue. Choose the right queue type; if migrating from classic to quorum, plan to **create a new queue and migrate the backlog**. Do not change `x-queue-type` on an existing queue expecting data to convert automatically.
 
-### 6.1. Một message persistent có thể vẫn bị dead-letter
+### 6.1. A persistent message can still be dead-lettered
 
-Delivery mode không miễn trừ message khỏi TTL, giới hạn độ dài queue hay cơ chế reject:
+Delivery mode does not exempt a message from TTL, queue max-length limits, or rejections:
 
 ```java
 @Bean
@@ -418,56 +418,56 @@ Queue limitedAuditQueue() {
 }
 ```
 
-Nếu message không được xử lý trong TTL của queue, broker có thể dead-letter nó (nếu có DLX hợp lệ) hoặc loại bỏ. **Persistent không đồng nghĩa lưu vô thời hạn**. Trong production, TTL và DLX nên ưu tiên broker policy khi cần thay đổi linh hoạt, thay vì luôn ghi cứng `x-*` trong `QueueBuilder`.
+If the message is not processed within the queue's TTL, the broker may dead-letter it (if a valid DLX exists) or drop it. **Persistent does not mean stored forever**. In production, prefer broker policies for TTL and DLX when dynamic updates are needed, rather than always hardcoding `x-*` arguments in `QueueBuilder`.
 
-Đoạn code này là một **ví dụ cấu hình thay thế**; không khai báo cùng tên `orders.audit.q` với nhiều thuộc tính khác nhau trong cùng hệ thống để tránh xung đột.
+This snippet is an **alternative configuration example**; do not declare the same name `orders.audit.q` with conflicting attributes in the same system.
 
-## 7. Khi nào chọn persistent và non-persistent?
+## 7. When to choose persistent vs. non-persistent?
 
-Lựa chọn delivery mode nên xuất phát từ **mức độ chấp nhận mất dữ liệu** và cách hệ thống khôi phục công việc, thay vì chọn chỉ để giảm latency.
+Choosing delivery mode should stem from **acceptable data loss tolerance** and how the system recovers work, rather than trying to shave latency blindly.
 
-| Nghiệp vụ | Lựa chọn ban đầu | Lý do và điều kiện |
+| Use case | Initial choice | Rationale and conditions |
 | --- | --- | --- |
-| Lệnh xử lý đơn hàng | `PERSISTENT` vào durable queue; cân nhắc quorum | Không muốn mất command khi broker restart; cần confirm, idempotency và HA phù hợp. |
-| Công việc xuất hóa đơn | `PERSISTENT` vào durable queue | Side effect quan trọng; cần retry giới hạn, DLQ và trạng thái nghiệp vụ. |
-| Gửi email giao dịch | Thường `PERSISTENT` | Cần khôi phục backlog, nhưng vẫn phải tránh gửi trùng. |
-| Telemetry heartbeat có thể gửi lại | Có thể `NON_PERSISTENT` nếu queue type và kiến trúc phù hợp | Mất vài heartbeat có thể chấp nhận; mục tiêu là tín hiệu hiện tại. |
-| Trạng thái UI ngắn hạn, có nguồn sự thật khác | Có thể `NON_PERSISTENT` | Dữ liệu có thể tái tạo; cần TTL hoặc cơ chế thay thế khi mất. |
-| Sự kiện audit cần giữ lâu để replay | Không chỉ phụ thuộc delivery mode; xem stream/event store | Cần retention, offset, schema và chiến lược phục hồi lịch sử. |
+| Order processing command | `PERSISTENT` to a durable queue; consider quorum | Must not lose commands on broker restart; requires confirms, idempotency, and proper HA. |
+| Invoice generation job | `PERSISTENT` to a durable queue | Critical side effect; requires bounded retries, DLQ, and business state tracking. |
+| Transactional email sending | Usually `PERSISTENT` | Backlog recovery needed, while still guarding against duplicate emails. |
+| Resendable telemetry heartbeat | Can be `NON_PERSISTENT` if queue type and architecture fit | Losing a few heartbeats is acceptable; current signal matters most. |
+| Short-lived UI state with another source of truth | Can be `NON_PERSISTENT` | Data can be reconstructed; needs TTL or replacement strategy on loss. |
+| Audit events kept long-term for replay | Does not rely on delivery mode alone; consider streams/event stores | Needs retention, offsets, schemas, and historical replay strategy. |
 
-Với dữ liệu nghiệp vụ quan trọng, chọn `PERSISTENT` thường là **bước khởi đầu**, sau đó đánh giá queue type, replication, xác nhận publish, xử lý trùng và backup. Với telemetry có thể mất, chọn `NON_PERSISTENT` cũng không đồng nghĩa không cần cảnh báo: backlog có thể đầy, consumer chết hoặc broker flow control vẫn ảnh hưởng hệ thống.
+For critical business data, choosing `PERSISTENT` is typically the **starting point**, followed by evaluating queue type, replication, publish confirms, deduplication, and backups. For droppable telemetry, choosing `NON_PERSISTENT` does not eliminate the need for alerts: growing backlogs, dead consumers, or broker flow control still affect the system.
 
-### 7.1. Không đánh đồng persistent với throughput thấp
+### 7.1. Do not equate persistent with low throughput
 
-Ghi message bền vững có thể tác động đến disk I/O và thời gian broker xác nhận publish. Tuy nhiên, hiệu năng thực tế còn phụ thuộc batching, kích thước message, network, cấu hình queue, publisher confirms, consumer throughput và tài nguyên broker.
+Persisting messages can impact disk I/O and broker publish-confirm latency. However, actual performance also depends on batching, message size, network, queue configuration, publisher confirms, consumer throughput, and broker resources.
 
-**Cách đo hợp lý:** chạy hai workload có cùng payload size, tốc độ publish và consumer count; thay riêng delivery mode trên **loại queue có semantics so sánh được**; quan sát throughput, p95 latency, disk I/O, memory alarms và số message ready/unacked. Không suy kết quả cho quorum/stream chỉ từ benchmark classic queue.
+**How to benchmark properly:** run two workloads with identical payload sizes, publish rates, and consumer counts; vary only delivery mode on a **queue type with comparable semantics**; observe throughput, p95 latency, disk I/O, memory alarms, and ready/unacked counts. Do not extrapolate quorum/stream behavior solely from classic queue benchmarks.
 
-## 8. Thiết kế một luồng publish an toàn hơn
+## 8. Designing a safer publish flow
 
-Một luồng publish đáng tin cậy cần trả lời ba câu hỏi:
+A reliable publish flow must answer three questions:
 
-1. **Trước publish:** Bản ghi nguồn của message ở đâu? Nếu publisher chết trước khi gửi, có cách nào phát lại không?
-2. **Khi publish:** Message được đánh dấu persistent chưa? Exchange/binding/queue có đúng không? Broker đã confirm chưa? Message có bị return không?
-3. **Sau publish:** Nếu consumer lỗi, timeout hoặc xử lý trùng, làm sao phát hiện và khôi phục mà không tạo side effect hai lần?
+1. **Before publish:** Where is the source record of the message? If the publisher crashes before sending, is there a way to replay it?
+2. **During publish:** Is the message marked persistent? Are the exchange/binding/queue correct? Did the broker confirm? Was the message returned?
+3. **After publish:** If the consumer fails, times out, or processes duplicates, how do you detect and recover without executing side effects twice?
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu nghiệp vụ] --> B[Ghi trạng thái / outbox nếu cần]
-    B --> C[Publish message PERSISTENT]
+    A[Receive business request] --> B[Persist state / outbox if needed]
+    B --> C[Publish PERSISTENT message]
     C --> D{Broker confirm?}
-    D -->|NACK hoặc chưa rõ| E[Ghi lỗi, tra cứu trạng thái, retry có kiểm soát]
-    D -->|ACK| F{Có returned message?}
-    F -->|Có| G[Kiểm tra routing/binding/queue]
-    F -->|Không| H[Consumer xử lý có idempotency]
-    H --> I{Thành công?}
-    I -->|Có| J[ACK và lưu trạng thái nghiệp vụ]
-    I -->|Không| K[Retry giới hạn hoặc DLQ]
+    D -->|NACK or unknown| E[Log error, check state, controlled retry]
+    D -->|ACK| F{Returned message?}
+    F -->|Yes| G[Inspect routing/binding/queue]
+    F -->|No| H[Consumer processes idempotently]
+    H --> I{Succeeded?}
+    I -->|Yes| J[ACK and save business state]
+    I -->|No| K[Bounded retry or DLQ]
 ```
 
-Sơ đồ là luồng **khái niệm**, không phải thứ tự callback tuyệt đối trong mọi tình huống bất đồng bộ. Với publisher confirms/returns, code phải xử lý tương quan giữa kết quả return và confirm cho từng publish. Một confirm ACK của broker không đồng nghĩa listener đã nhận. Nhánh “chưa rõ” cũng phải tính đến khả năng broker **đã** nhận message trước khi kết nối mất; retry có thể tạo message trùng.
+This diagram is a **conceptual** flow, not a strict callback ordering in every asynchronous scenario. With publisher confirms/returns, code must correlate return results and confirms for each publish. A broker confirm ACK does not mean the listener has received the message. The “unknown” branch must also account for the possibility that the broker **already** accepted the message before the connection dropped; retries can create duplicate messages.
 
-### 8.1. Đặt message ID và correlation ID để truy vết
+### 8.1. Setting message ID and correlation ID for tracing
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -481,27 +481,27 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-Các giá trị ID chỉ là ví dụ. Đối với nghiệp vụ thật, ID cần duy nhất theo **event/job occurrence**, không dùng một ID chung cho mọi sự kiện của cùng một đối tượng. RabbitMQ không tự khử trùng lặp message chỉ vì `messageId` giống nhau; idempotency cần được triển khai trong ứng dụng và/hoặc kho lưu trạng thái.
+These ID values are illustrative only. In production, IDs must be unique per **event/job occurrence**, not one shared ID across every event of the same entity. RabbitMQ does not automatically deduplicate messages just because `messageId` is identical; idempotency must be implemented in the application and/or state store.
 
-### 8.2. Tính thời gian lưu message theo nhu cầu
+### 8.2. Sizing retention time according to business needs
 
-Persistent không biến queue thành nơi lưu trữ vô hạn. Message có thể tồn tại lâu hơn nhu cầu xử lý, gây backlog lớn và tốn tài nguyên.
+Persistent does not turn a queue into infinite storage. Messages can linger longer than they are useful, causing huge backlogs and exhausting resources.
 
-Ví dụ:
+Examples:
 
-- Sự kiện “đơn hàng đã tạo” để cập nhật sổ kế toán: có thể cần giữ đến khi xử lý được và có cơ chế phục hồi khi quá hạn.
-- Lệnh gửi OTP chỉ có giá trị vài phút: dù publish persistent, vẫn cần TTL ngắn hợp lý; gửi OTP đã hết hiệu lực sau nhiều giờ không có ích.
-- Audit log cần giữ nhiều tháng: cân nhắc event store hoặc stream, không mặc định dùng một work queue để lưu lịch sử đã xử lý.
+- An “order created” event for ledger updates: may need retention until processed, with recovery mechanisms when overdue.
+- An OTP delivery command valid for only a few minutes: even if published persistently, it still needs a short, sensible TTL; sending an OTP hours later is useless.
+- Audit logs retained for months: consider an event store or stream rather than using a work queue as processed history storage.
 
-TTL, max-length, DLX và policy phải phù hợp với **giá trị nghiệp vụ** của message. Cần đặc biệt chú ý khi thay TTL/overflow trên queue có backlog: persistent message vẫn có thể hết hạn hoặc bị loại theo chính sách mới.
+TTL, max-length, DLX, and policies should reflect the **business value** of messages. Pay special attention when changing TTL or overflow settings on queues with an existing backlog: persistent messages can still expire or be dropped under the new policy.
 
-## 9. Thực hành: so sánh persistent và non-persistent
+## 9. Hands-on: comparing persistent and non-persistent
 
-Các bài dưới đây cần **RabbitMQ test riêng**, ví dụ vhost độc lập và hai queue chỉ dành cho thực hành. Không thử restart/xóa queue đang giữ dữ liệu nghiệp vụ.
+The exercises below require a **dedicated test RabbitMQ instance**, such as an isolated vhost and two queues strictly for lab use. Never test restarts or queue deletions on queues holding production business data.
 
-### 9.1. Chuẩn bị topology
+### 9.1. Preparing the topology
 
-Tạo hai queue classic có tên riêng: `lab.delivery.durable.q` (durable) và `lab.delivery.temporary.q` (non-durable), đồng thời tạo một direct exchange durable để gửi thử nghiệm:
+Create two distinctly named classic queues: `lab.delivery.durable.q` (durable) and `lab.delivery.temporary.q` (non-durable), along with a durable direct exchange for test publishing:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -552,9 +552,9 @@ public class DeliveryModeLabConfig {
 }
 ```
 
-**Lưu ý thiết kế lab:** nếu đang có listener tự động tiêu thụ hai queue, hãy dừng chúng trước khi thử restart broker. Nếu consumer đã ACK message, queue trống sau restart là kết quả bình thường, không phản ánh message persistent hay transient.
+**Lab design note:** if active listeners are automatically consuming these two queues, stop them before testing a broker restart. If consumers have already ACKed the messages, an empty queue after restart is expected and does not test persistent vs. transient survival.
 
-### 9.2. Publisher gửi các message có delivery mode rõ ràng
+### 9.2. Publisher sending messages with explicit delivery modes
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -581,101 +581,101 @@ public class DeliveryModeLabPublisher {
 }
 ```
 
-Gọi `send(...)` để tạo bốn trường hợp:
+Call `send(...)` to create four cases:
 
-| Trường hợp | Routing key | Mode | Ý định |
+| Case | Routing key | Mode | Intent |
 | --- | --- | --- | --- |
-| A | `durable` | `PERSISTENT` | Persistent trong durable queue. |
-| B | `durable` | `NON_PERSISTENT` | Transient trong durable queue. |
-| C | `temporary` | `PERSISTENT` | Persistent trong non-durable queue. |
-| D | `temporary` | `NON_PERSISTENT` | Transient trong non-durable queue. |
+| A | `durable` | `PERSISTENT` | Persistent in a durable queue. |
+| B | `durable` | `NON_PERSISTENT` | Transient in a durable queue. |
+| C | `temporary` | `PERSISTENT` | Persistent in a non-durable queue. |
+| D | `temporary` | `NON_PERSISTENT` | Transient in a non-durable queue. |
 
-Trước khi thử restart, dùng RabbitMQ Management UI xác nhận cả hai queue đã tồn tại, mỗi queue có **hai message ready** và không có consumer đang nhận message. Nếu chưa đạt, kiểm tra routing key, bindings và callback confirm/return trước.
+Before testing a restart, use the RabbitMQ Management UI to confirm both queues exist, each holds **two ready messages**, and no consumer is attached. If not, check routing keys, bindings, and confirm/return callbacks first.
 
-### 9.3. Khởi động lại broker test có kiểm soát
+### 9.3. Controlled restart of the test broker
 
-Với môi trường test (không dùng production), thực hiện **broker restart bình thường** sau khi các publish đã được xác nhận đầy đủ:
+In a test environment (never production), perform a **clean broker restart** after all publishes have been fully confirmed:
 
-1. Ghi lại số message ready/unacked và tên queue.
-2. Chờ publisher confirms cho các message đã gửi, để tránh nhầm trường hợp message chưa tới broker.
-3. Dừng hoặc restart RabbitMQ theo cách được hỗ trợ bởi môi trường test.
-4. Sau khi broker sẵn sàng, xem lại queue và message.
+1. Record the ready/unacked counts and queue names.
+2. Wait for publisher confirms on the sent messages to rule out messages that never reached the broker.
+3. Stop or restart RabbitMQ using the method supported by your test environment.
+4. Once the broker is ready, inspect the queues and messages again.
 
-Kỳ vọng với classic queue:
+Expected results for classic queues:
 
-| Trường hợp | Sau broker restart bình thường |
+| Case | After clean broker restart |
 | --- | --- |
-| A — durable + persistent | Message **được kỳ vọng** còn trong queue nếu broker đã xác nhận và storage hoạt động đúng. |
-| B — durable + non-persistent | Queue còn, nhưng message transient không được đảm bảo sống sót; trong test điển hình sẽ không còn. |
-| C — non-durable + persistent | Queue non-durable biến mất; message không còn trong queue sau restart. |
-| D — non-durable + non-persistent | Queue và message biến mất. |
+| A — durable + persistent | The message **is expected** to remain in the queue if confirmed by the broker and storage is healthy. |
+| B — durable + non-persistent | The queue remains, but transient messages are not guaranteed to survive; in a typical test they are gone. |
+| C — non-durable + persistent | The non-durable queue disappears; the message is no longer in the queue after restart. |
+| D — non-durable + non-persistent | Both queue and message disappear. |
 
-**Lưu ý tự khai báo lại queue:** Nếu ứng dụng Spring Boot còn chạy, `RabbitAdmin` có thể tự tạo lại `lab.delivery.temporary.q` sau khi broker kết nối lại. Khi đó bạn có thể thấy queue đã xuất hiện nhưng **trống**, chứ không phải queue tồn tại xuyên restart. Phân biệt việc broker **phục hồi queue** với việc **ứng dụng tạo lại queue**.
+**Note on automatic queue redeclaration:** If the Spring Boot application stays running, `RabbitAdmin` may automatically recreate `lab.delivery.temporary.q` once the broker reconnects. You may see the queue reappear **empty**, rather than surviving across the restart. Distinguish between the broker **recovering a queue** and the **application redeclaring a queue**.
 
-Kết quả test restart bình thường không chứng minh hệ thống chịu được **mất hoàn toàn node/volume** hoặc partition. Đó là kịch bản khác, liên quan replication/quorum và vận hành broker.
+A clean restart test does not prove the system survives **total node/volume loss** or partitions. That is a separate scenario involving replication/quorum and broker operations.
 
-### 9.4. Thử redelivery mà không restart broker
+### 9.4. Testing redelivery without restarting the broker
 
-Đưa một persistent message vào durable queue; để consumer nhận mà chưa ACK rồi đóng connection của consumer trước khi xử lý hoàn tất. Quan sát message được giao lại cho consumer khác hoặc cho lần kết nối sau, tùy cấu hình requeue/recovery.
+Send a persistent message to a durable queue; let a consumer receive it without ACKing, then close the consumer connection before processing completes. Observe the message being redelivered to another consumer or upon reconnection, depending on requeue/recovery configuration.
 
-Trường hợp này kiểm chứng **consumer acknowledgment và redelivery**, không phải bản thân delivery mode. Một message transient cũng có thể được redeliver khi broker vẫn đang chạy; **redelivery và persistence là hai khía cạnh độc lập**.
+This scenario verifies **consumer acknowledgement and redelivery**, not delivery mode itself. A transient message can also be redelivered while the broker stays up; **redelivery and persistence are two independent dimensions**.
 
-### 9.5. Thử lỗi routing
+### 9.5. Testing routing errors
 
-Publish một message `PERSISTENT` với routing key `missing-binding` vào `lab.delivery.x`, bật `mandatory` + publisher returns. Kiểm tra returned message và confirm tương ứng. Từ đó chứng minh việc đặt delivery mode 2 không giúp message tự tìm đúng queue khi cấu hình binding sai.
+Publish a `PERSISTENT` message with routing key `missing-binding` to `lab.delivery.x`, with `mandatory` + publisher returns enabled. Inspect the returned message and corresponding confirm. This demonstrates that setting delivery mode 2 does not help a message find a queue when bindings are misconfigured.
 
-## 10. Các lỗi hiểu nhầm thường gặp
+## 10. Common misconceptions
 
-| Phát biểu hoặc triệu chứng | Giải thích chính xác hơn |
+| Statement or symptom | More accurate explanation |
 | --- | --- |
-| “Queue durable rồi thì mọi message đều persistent.” | Durability của queue và delivery mode của message là hai thuộc tính độc lập, nhất là với classic queue. |
-| “Message persistent thì gửi vào queue nào cũng sống qua restart.” | Non-durable queue biến mất qua restart; không thể kỳ vọng message còn nếu queue biến mất. |
-| “Set `delivery_mode=2` là đã có exactly-once.” | Persistent chỉ nói về lưu trữ; ACK thất lạc và retry vẫn có thể khiến xử lý trùng. |
-| “`convertAndSend` trả về là broker đã ghi đĩa.” | Cần publisher confirms và xem semantics của queue/broker. |
-| “Publisher confirm ACK chứng minh listener xử lý thành công.” | Confirm từ broker không phải consumer ACK hay xác nhận nghiệp vụ. |
-| “Message persistent không bao giờ hết hạn.” | TTL, max-length và chính sách dead-letter vẫn áp dụng. |
-| “Trong Spring listener, `getDeliveryMode()` luôn là mode lúc publish.” | Khi nhận message, thường cần xem `getReceivedDeliveryMode()`. |
-| “Non-persistent chắc chắn không dùng disk.” | Broker có thể ghi transient message ra disk vì quản lý tài nguyên; không có bảo đảm durability mới là khác biệt. |
-| “Dùng RabbitMQ cluster là classic queue đã replicated.” | Classic queue không tự replicate dữ liệu sang các node khác; đánh giá quorum queue cho HA. |
-| “Retry publish nếu không nhận confirm thì không thể bị trùng.” | Broker có thể đã chấp nhận publish rồi nhưng confirm bị mất; retry cần idempotency. |
+| “Once a queue is durable, every message is persistent.” | Queue durability and message delivery mode are independent properties, especially for classic queues. |
+| “A persistent message survives restart in any queue.” | Non-durable queues vanish across restarts; messages cannot survive if their queue disappears. |
+| “Setting `delivery_mode=2` gives exactly-once.” | Persistent only addresses storage; lost ACKs and retries can still cause duplicate processing. |
+| “When `convertAndSend` returns, the broker has written to disk.” | Publisher confirms are required, along with understanding queue/broker semantics. |
+| “A publisher confirm ACK proves the listener processed successfully.” | Broker confirm is neither a consumer ACK nor business confirmation. |
+| “Persistent messages never expire.” | TTL, max-length, and dead-letter policies still apply. |
+| “In a Spring listener, `getDeliveryMode()` is always the publish mode.” | When receiving a message, inspect `getReceivedDeliveryMode()`. |
+| “Non-persistent definitely never uses disk.” | The broker may page transient messages to disk for resource management; lack of durability guarantees is the real difference. |
+| “A RabbitMQ cluster means classic queues are replicated.” | Classic queues do not automatically replicate data to other nodes; evaluate quorum queues for HA. |
+| “Retrying publish when no confirm arrives cannot create duplicates.” | The broker may have already accepted the publish while the confirm was lost; retries require idempotency. |
 
-## 11. Checklist thiết kế và vận hành
+## 11. Design and operations checklist
 
-Trước khi đưa một message flow quan trọng vào production, xác minh:
+Before taking a critical message flow into production, verify:
 
-1. **Payload contract:** message ID, schema/content type, version và correlation ID được định nghĩa rõ; có cơ chế đọc payload cũ.
-2. **Delivery mode:** publisher chủ động dùng `PERSISTENT` cho nghiệp vụ cần độ bền; không phụ thuộc mơ hồ vào converter mặc định.
-3. **Broker topology:** exchange, queue, binding, routing key, queue type và durability được khai báo nhất quán; các thuộc tính đã tồn tại được xử lý theo migration có kiểm soát.
-4. **Publisher feedback:** bật publisher confirms phù hợp; nhận biết NACK, returned message, kết quả chưa rõ và quyết định retry.
-5. **Consumer behavior:** ACK đúng thời điểm; xử lý lỗi, idempotency, retry, DLQ và timeout được kiểm thử.
-6. **Message retention:** TTL, max-length, overflow và DLX phản ánh nhu cầu nghiệp vụ; tránh loại message ngoài dự kiến.
-7. **HA và phục hồi:** xác định rõ nguy cơ mất node, disk, cluster partition; chọn classic/quorum/stream theo mức chịu lỗi và ngân sách tài nguyên.
-8. **Quan sát:** dashboard theo dõi publish/confirm/return, message ready/unacked, consumer count, redelivery, DLQ, độ trễ xử lý và alarms bộ nhớ/đĩa.
-9. **Thử nghiệm failure:** kiểm tra broker restart, consumer chết trước ACK, publisher mất confirm, routing sai và replay/retry có kiểm soát.
+1. **Payload contract:** message ID, schema/content type, version, and correlation ID are clearly defined; backward-compatible reading is supported.
+2. **Delivery mode:** publisher explicitly sets `PERSISTENT` for durability-critical flows instead of relying ambiguously on converter defaults.
+3. **Broker topology:** exchanges, queues, bindings, routing keys, queue types, and durability are declared consistently; changes to existing queue attributes follow controlled migrations.
+4. **Publisher feedback:** appropriate publisher confirms are enabled; NACKs, returned messages, and uncertain outcomes are handled with bounded retries.
+5. **Consumer behavior:** ACKs happen at the right time; error handling, idempotency, retries, DLQs, and timeouts are tested.
+6. **Message retention:** TTL, max-length, overflow, and DLX match business needs to prevent unexpected message drops.
+7. **HA and recovery:** node loss, disk loss, and cluster partition risks are evaluated; classic/quorum/stream is chosen based on fault tolerance and resource budget.
+8. **Observability:** dashboards track publishes/confirms/returns, ready/unacked counts, consumer counts, redeliveries, DLQs, processing latency, and memory/disk alarms.
+9. **Failure testing:** test broker restarts, consumer crashes before ACK, lost publisher confirms, misrouting, and controlled replays/retries.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Trên AMQP 0-9-1, `delivery_mode=1` và `delivery_mode=2` khác nhau thế nào?
-2. Vì sao durable queue + transient message không tương đương với durable queue + persistent message?
-3. Persistent message gửi vào non-durable queue có đủ để giữ dữ liệu qua restart không?
-4. Trong Spring AMQP, cần dùng API nào để đặt delivery mode khi gọi `convertAndSend(...)`?
-5. Trên consumer, vì sao nên kiểm tra `getReceivedDeliveryMode()`?
-6. Publisher confirms khác consumer ACK ở đâu và mỗi cơ chế kiểm soát rủi ro nào?
-7. Vì sao persistent message vẫn có thể bị xóa bởi TTL hoặc max-length?
-8. Nếu database đã commit nhưng consumer chết trước ACK, xử lý lại cần tính đến điều gì?
-9. Vì sao một broker cluster không đồng nghĩa classic queue có bản sao trên nhiều node?
-10. Trong kịch bản gửi vào exchange mà không có binding phù hợp, delivery mode có giúp khôi phục message được không?
+1. In AMQP 0-9-1, how do `delivery_mode=1` and `delivery_mode=2` differ?
+2. Why is durable queue + transient message not equivalent to durable queue + persistent message?
+3. Is sending a persistent message into a non-durable queue enough to preserve data across a restart?
+4. In Spring AMQP, which API sets delivery mode when calling `convertAndSend(...)`?
+5. On the consumer side, why should you inspect `getReceivedDeliveryMode()`?
+6. How do publisher confirms differ from consumer ACKs, and what risk does each control?
+7. Why can a persistent message still be removed by TTL or max-length?
+8. If the database commits but the consumer crashes before ACK, what must reprocessing account for?
+9. Why does a RabbitMQ cluster not automatically mean a classic queue has replicas on multiple nodes?
+10. When sending to an exchange with no matching binding, can delivery mode recover the message?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `Message`, `MessageProperties` và `MessagePostProcessor`.
-- [Spring AMQP — RabbitTemplate Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html#template-confirms): xác nhận publish, callback và trả message không được route.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): durability, publisher confirms, consumer ACK và khôi phục khi có lỗi.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): xác nhận ở hai chiều của luồng message.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue durability, queue type và vòng đời queue.
-- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): lưu trữ/khả năng sẵn sàng của classic queue.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replicated queues và semantics lưu trữ.
-- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL và queue expiration.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): định tuyến message bị dead-letter.
+- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `Message`, `MessageProperties`, and `MessagePostProcessor`.
+- [Spring AMQP — RabbitTemplate Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html#template-confirms): publish confirms, callbacks, and unroutable message returns.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): durability, publisher confirms, consumer ACKs, and failure recovery.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirmations on both sides of the message flow.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue durability, queue types, and queue lifecycle.
+- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): classic queue storage and availability.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replicated queues and storage semantics.
+- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL and queue expiration.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): routing dead-lettered messages.
 
-**Điểm ghi nhớ:** `MessageDeliveryMode.PERSISTENT` yêu cầu broker đối xử với message như dữ liệu cần lưu bền vững theo semantics của queue. Với classic queue, cần **durable queue và persistent message** làm nền tảng; để tin cậy hơn còn cần **publisher confirms, kiểm tra routing, consumer ACK, idempotency, retry, dead-letter, HA và giám sát**. Persistent flag không tự cung cấp bảo đảm exactly-once hoặc miễn nhiễm mọi hình thức mất dữ liệu.
+**Key takeaway:** `MessageDeliveryMode.PERSISTENT` instructs the broker to treat the message as durable data according to queue semantics. For classic queues, **durable queue plus persistent message** forms the baseline; higher reliability also requires **publisher confirms, routing verification, consumer ACKs, idempotency, retries, dead-lettering, HA, and monitoring**. The persistent flag alone does not provide exactly-once guarantees or immunity from all forms of data loss.

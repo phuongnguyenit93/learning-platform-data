@@ -1,21 +1,21 @@
-# Thực hiện put, get, contains và delete theo khóa cùng keyspace
+# Implementing put, get, contains, and delete by Key and Keyspace
 
-Một `KeyValueAdapter` là lớp kết nối giữa abstraction Spring Data KeyValue và cơ chế lưu trữ cụ thể. Khi tự xây adapter, bốn thao tác nền tảng cần được xác định rõ là `put`, `get`, `contains` và `delete`. Mỗi thao tác nhận một ID cùng tên keyspace để định vị entry. Vì vậy, địa chỉ logic của dữ liệu là cặp **(keyspace, ID)** chứ không chỉ là ID riêng lẻ.
+A `KeyValueAdapter` is the bridge between the Spring Data KeyValue abstraction and a specific storage mechanism. When building a custom adapter, the four foundational operations that must be clearly defined are `put`, `get`, `contains`, and `delete`. Each operation receives an ID along with a keyspace name to locate an entry. Thus, the logical address of data is the **(keyspace, ID)** pair, not the ID alone.
 
-Ví dụ, sản phẩm có ID `42` trong keyspace `products` và khách hàng có ID `42` trong keyspace `customers` là hai entry độc lập. Adapter phải giữ được sự phân tách này, quy định nhất quán kết quả khi key không tồn tại và xử lý an toàn khi nhiều luồng cùng truy cập.
+For example, a product with ID `42` in the `products` keyspace and a customer with ID `42` in the `customers` keyspace are two independent entries. The adapter must maintain this separation, consistently define the result when a key does not exist, and handle concurrent multi-threaded access safely.
 
-## 1. Vai trò của KeyValueAdapter
+## 1. Role of KeyValueAdapter
 
-Spring Data KeyValue chia trách nhiệm thành các lớp:
+Spring Data KeyValue separates responsibilities into layers:
 
-- **Entity và mapping metadata:** xác định kiểu đối tượng, thuộc tính `@Id` và keyspace.
-- **`KeyValueTemplate`:** cung cấp API thao tác ở mức đối tượng và điều phối các thành phần KeyValue.
-- **`KeyValueAdapter`:** thực hiện thao tác lưu trữ ở mức ID, value và keyspace.
-- **Backend:** nơi giữ dữ liệu, ví dụ Map trong bộ nhớ hoặc một kho lưu trữ do ứng dụng tích hợp.
+- **Entity and mapping metadata:** determines the object type, `@Id` property, and keyspace.
+- **`KeyValueTemplate`:** provides an object-level API and coordinates KeyValue components.
+- **`KeyValueAdapter`:** executes storage operations at the ID, value, and keyspace level.
+- **Backend:** where data resides, such as an in-memory Map or an application-integrated store.
 
-Adapter là abstraction mức thấp. Nó không nên tự quyết định quy tắc nghiệp vụ của `Product`, `Customer` hoặc các entity khác. Nhiệm vụ của nó là thực hiện đúng hợp đồng lưu trữ theo keyspace và ID được truyền vào.
+The adapter is a low-level abstraction. It should not enforce business rules for `Product`, `Customer`, or other entities on its own. Its job is to fulfill the storage contract for the keyspace and ID passed to it.
 
-Các thao tác chính của `KeyValueAdapter` có dạng:
+The core operations of `KeyValueAdapter` have the form:
 
 ```java
 Object put(Object id, Object item, String keyspace);
@@ -24,11 +24,11 @@ boolean contains(Object id, String keyspace);
 Object delete(Object id, String keyspace);
 ```
 
-Interface còn có các thao tác quản lý tập dữ liệu như `getAllOf`, `deleteAllOf`, `clear` và `destroy`. Khi triển khai interface, cần đáp ứng toàn bộ hợp đồng của phiên bản Spring Data KeyValue mà dự án đang dùng.
+The interface also includes collection-management operations such as `getAllOf`, `deleteAllOf`, `clear`, and `destroy`. When implementing the interface, you must satisfy the entire contract of the Spring Data KeyValue version used by your project.
 
-## 2. Mô hình dữ liệu theo keyspace và ID
+## 2. Data Model by Keyspace and ID
 
-Một cách triển khai đơn giản là dùng Map lồng nhau:
+A simple way to implement this is using nested Maps:
 
 ```text
 store
@@ -39,7 +39,7 @@ store
     └── 42 -> Customer(...)
 ```
 
-Map ngoài ánh xạ tên keyspace tới một Map con. Map con ánh xạ ID tới value. Cách tổ chức này giữ riêng hai chiều định danh mà không cần nối chuỗi keyspace và ID thành một chuỗi duy nhất.
+The outer Map maps a keyspace name to an inner Map. The inner Map maps an ID to a value. This organization keeps the two identifier dimensions separate without concatenating keyspace and ID into a single string.
 
 | Keyspace | ID | Value | Entry |
 |---|---|---|---|
@@ -47,55 +47,55 @@ Map ngoài ánh xạ tên keyspace tới một Map con. Map con ánh xạ ID t�
 | `products` | `43` | Product B | `(products, 43)` |
 | `customers` | `42` | Customer A | `(customers, 42)` |
 
-Nếu ghép keyspace và ID thành chuỗi, ví dụ `keyspace + ":" + id`, cần quy tắc escaping hoặc encoding rõ ràng. Nếu không, ký tự phân tách xuất hiện trong ID có thể gây va chạm. Map lồng nhau giữ hai thành phần riêng nên dễ kiểm soát hơn.
+If combining keyspace and ID into a string, such as `keyspace + ":" + id`, explicit escaping or encoding rules are required. Otherwise, a delimiter appearing inside an ID can cause collisions. Nested Maps keep the two components separate and are therefore easier to control.
 
-## 3. Hợp đồng của bốn thao tác
+## 3. Contract of the Four Operations
 
-### 3.1. put — thêm mới hoặc thay thế value
+### 3.1. put — Insert or Replace a Value
 
-`put(id, item, keyspace)` lưu value tại entry được xác định bởi keyspace và ID. Với semantics giống `Map.put`, nếu entry đã tồn tại thì value mới thay thế value cũ; giá trị trước đó được trả về. Nếu entry chưa tồn tại, value được thêm mới và kết quả trả về là `null`.
+`put(id, item, keyspace)` stores the value at the entry identified by keyspace and ID. With `Map.put`-like semantics, if the entry already exists, the new value replaces the old value and the previous value is returned. If the entry does not exist yet, the value is added and the return value is `null`.
 
-Ví dụ:
+Example:
 
 ```java
 adapter.put("42", product, "products");
 ```
 
-Thao tác này chỉ ảnh hưởng tới `(products, 42)`. Một entry `(customers, 42)` không bị thay đổi.
+This operation affects only `(products, 42)`. An entry `(customers, 42)` remains unchanged.
 
-### 3.2. get — đọc value
+### 3.2. get — Read a Value
 
-`get(id, keyspace)` trả về value đang được lưu tại entry tương ứng. Nếu keyspace hoặc ID không tồn tại, adapter trả `null` theo semantics thường dùng của KeyValue adapter.
+`get(id, keyspace)` returns the value currently stored at the corresponding entry. If the keyspace or ID does not exist, the adapter returns `null` according to standard KeyValue adapter semantics.
 
 ```java
 Object value = adapter.get("42", "products");
 ```
 
-Vì `null` thường được dùng để biểu diễn không tìm thấy, implementation nên quy định rõ có cho phép lưu value null hay không. Ví dụ dưới đây từ chối null value để kết quả `get` không nhập nhằng giữa “không có entry” và “entry có value null”.
+Because `null` is commonly used to represent "not found", the implementation should clearly define whether null values are allowed to be stored. The example below rejects null values so that the result of `get` is never ambiguous between "entry absent" and "entry with null value".
 
-### 3.3. contains — kiểm tra sự hiện diện
+### 3.3. contains — Check Presence
 
-`contains(id, keyspace)` trả về `true` nếu entry tồn tại, kể cả khi value có thể được biểu diễn theo một cách đặc biệt ở backend. Với implementation từ chối null value, `contains` là cách kiểm tra sự hiện diện rõ ràng mà không phải đọc và xử lý object.
+`contains(id, keyspace)` returns `true` if the entry exists, even if the value may have a special backend representation. For an implementation that rejects null values, `contains` is an explicit presence check without reading and processing the object.
 
 ```java
 boolean exists = adapter.contains("42", "products");
 ```
 
-`contains` chỉ kiểm tra trong keyspace đã truyền. Cùng ID ở keyspace khác không làm kết quả của truy vấn này thành `true`.
+`contains` checks only within the supplied keyspace. The same ID in another keyspace does not make this query return `true`.
 
-### 3.4. delete — xóa một entry
+### 3.4. delete — Remove an Entry
 
-`delete(id, keyspace)` loại bỏ entry tương ứng và trả về value đã bị xóa. Nếu entry không tồn tại, kết quả trả về là `null`.
+`delete(id, keyspace)` removes the corresponding entry and returns the removed value. If the entry does not exist, the return value is `null`.
 
 ```java
 Object removed = adapter.delete("42", "products");
 ```
 
-Thao tác này không xóa entry có cùng ID ở keyspace khác. Xóa toàn bộ một keyspace là trách nhiệm của thao tác riêng như `deleteAllOf(keyspace)`.
+This operation does not delete entries with the same ID in other keyspaces. Deleting an entire keyspace is the responsibility of a separate operation such as `deleteAllOf(keyspace)`.
 
-## 4. Triển khai adapter dựa trên ConcurrentHashMap
+## 4. Implementing an Adapter Based on ConcurrentHashMap
 
-Ví dụ sau triển khai bốn thao tác chính và các phương thức quản lý store còn lại. Dùng `ConcurrentHashMap` giúp thao tác đơn lẻ trên từng Map được bảo vệ theo hợp đồng của cấu trúc concurrent; điều đó không tạo transaction cho nhiều thao tác kết hợp.
+The following example implements the four main operations and the remaining store-management methods. Using `ConcurrentHashMap` protects individual operations on each Map under the concurrent structure's contract; it does not create transactions across multiple combined operations.
 
 ```java
 import java.util.ArrayList;
@@ -181,31 +181,31 @@ public final class ConcurrentMapKeyValueAdapter implements KeyValueAdapter {
 }
 ```
 
-Implementation áp dụng một số chính sách có chủ đích:
+The implementation applies several intentional policies:
 
-- Keyspace null hoặc rỗng bị từ chối.
-- ID null và value null bị từ chối.
-- Đọc/xóa ở keyspace chưa được tạo trả về `null`; `contains` trả `false`.
-- `getAllOf` trả snapshot không cho sửa cấu trúc store nội bộ.
-- `deleteAllOf` xóa các entry trong một keyspace; `clear` xóa mọi keyspace.
-- `destroy` giải phóng dữ liệu trong bộ nhớ của adapter này.
+- Null or blank keyspaces are rejected.
+- Null IDs and null values are rejected.
+- Reading/deleting in an uncreated keyspace returns `null`; `contains` returns `false`.
+- `getAllOf` returns a snapshot that does not expose internal store mutation.
+- `deleteAllOf` clears entries in one keyspace; `clear` clears all keyspaces.
+- `destroy` frees the in-memory data of this adapter.
 
-Đây là một implementation minh họa cho store trong bộ nhớ. Khi triển khai adapter production, hãy đối chiếu chữ ký interface với phiên bản Spring Data KeyValue đang dùng và thay chính sách vòng đời theo yêu cầu sở hữu tài nguyên thực tế.
+This is an illustrative implementation for an in-memory store. When implementing a production adapter, check the interface signatures against your Spring Data KeyValue version and adapt the lifecycle policy to actual resource-ownership requirements.
 
-## 5. Vì sao dùng Map lồng nhau thay vì một Map duy nhất?
+## 5. Why Use Nested Maps Instead of a Single Map?
 
-Có thể dùng một Map duy nhất với composite key, nhưng Map lồng nhau làm rõ namespace và đơn giản hóa các thao tác theo keyspace:
+A single Map with composite keys can be used, but nested Maps clarify namespaces and simplify per-keyspace operations:
 
-- `get` và `contains` truy cập Map con của keyspace trước.
-- `deleteAllOf` chỉ cần xóa nội dung của Map con tương ứng.
-- `getAllOf` chỉ trả values trong một keyspace.
-- Hai entity có cùng ID nhưng khác keyspace không va chạm.
+- `get` and `contains` access the keyspace's sub-Map first.
+- `deleteAllOf` only needs to clear the corresponding sub-Map's contents.
+- `getAllOf` returns only values in a single keyspace.
+- Two entities with the same ID in different keyspaces never collide.
 
-Với backend ngoài bộ nhớ, cách biểu diễn vật lý có thể khác. Adapter có thể mã hóa keyspace vào prefix, column family, collection hoặc namespace của backend. Điều quan trọng là semantics quan sát được vẫn phân biệt được keyspace và ID.
+For off-heap or external backends, the physical representation may differ. The adapter may encode the keyspace into a prefix, column family, collection, or backend namespace. What matters is that observable semantics still distinguish keyspace and ID.
 
-## 6. Kiểm thử bốn thao tác cốt lõi
+## 6. Testing the Four Core Operations
 
-Kiểm thử nên xác nhận cả kết quả trả về lẫn trạng thái sau thao tác:
+Tests should verify both return values and post-operation state:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -263,11 +263,11 @@ class ConcurrentMapKeyValueAdapterTest {
 }
 ```
 
-Các test này nhắm trực tiếp vào adapter nên không cần tạo toàn bộ Spring context. Khi tích hợp với `KeyValueTemplate`, cần thêm integration test để xác minh template truyền đúng ID, keyspace và entity value xuống adapter.
+These tests target the adapter directly and do not require starting a full Spring context. When integrating with `KeyValueTemplate`, add integration tests to verify that the template passes the expected ID, keyspace, and entity value down to the adapter.
 
-## 7. Tích hợp adapter với KeyValueTemplate
+## 7. Integrating the Adapter with KeyValueTemplate
 
-Trong ứng dụng Spring, đăng ký adapter và template dưới dạng bean để container quản lý vòng đời và dependency:
+In a Spring application, register the adapter and template as beans so the container manages their lifecycles and dependencies:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -290,29 +290,29 @@ class CustomKeyValueConfiguration {
 }
 ```
 
-`KeyValueTemplate` sử dụng adapter để thực hiện các thao tác theo metadata entity. Từ tầng service, ưu tiên gọi template hoặc repository thay vì gọi trực tiếp `put`/`delete` trên adapter; như vậy mapping ID, keyspace và các cơ chế tích hợp của template được giữ đúng ranh giới.
+`KeyValueTemplate` uses the adapter to execute operations according to entity metadata. From the service layer, prefer calling the template or repository rather than calling `put`/`delete` directly on the adapter; this keeps ID mapping, keyspace resolution, and the template's integration hooks at the proper boundary.
 
-Việc bật repository cho một custom adapter phụ thuộc repository registrar/configuration extension mà ứng dụng sử dụng. `@EnableMapRepositories` dành cho Map store tích hợp sẵn; không nên giả định annotation đó tự cấu hình repository cho mọi adapter tùy chỉnh. Nếu xây một store module hoàn chỉnh, cần cung cấp cấu hình repository phù hợp hoặc dùng template trực tiếp.
+Enabling repositories for a custom adapter depends on the repository registrar/configuration extension the application uses. `@EnableMapRepositories` is for the built-in Map store; do not assume that annotation configures repositories for every custom adapter automatically. If building a complete store module, provide an appropriate repository configuration or use the template directly.
 
-## 8. Quy tắc key và value cần thống nhất
+## 8. Key and Value Rules to Standardize
 
-Một adapter cần định nghĩa rõ các quy tắc sau:
+An adapter needs to clearly define the following rules:
 
-**ID phải ổn định.** Nếu ID là object tùy chỉnh dùng làm key trong Map, `equals()` và `hashCode()` phải nhất quán. Không sửa các trường tham gia `hashCode()` sau khi object đã được lưu làm key.
+**IDs must be stable.** If an ID is a custom object used as a Map key, `equals()` and `hashCode()` must be consistent. Do not mutate fields participating in `hashCode()` after the object has been stored as a key.
 
-**Kiểu ID phải nhất quán.** `42` kiểu `Integer`, `42L` kiểu `Long` và `"42"` kiểu `String` có thể là các key khác nhau. Đừng dựa vào chuyển đổi ngầm để làm chúng tương đương.
+**ID types must be consistent.** `42` as `Integer`, `42L` as `Long`, and `"42"` as `String` can be distinct keys. Do not rely on implicit conversion to treat them as equivalent.
 
-**Keyspace phải chuẩn hóa.** Quyết định có phân biệt chữ hoa/thường hay không, có cho phép khoảng trắng hay không và dùng một quy tắc nhất quán ở mọi thao tác.
+**Keyspaces must be normalized.** Decide whether keyspaces are case-sensitive, whether whitespace is allowed, and apply one consistent rule across all operations.
 
-**Null cần có chính sách.** Nếu `get` trả null khi không có entry, từ chối null value giúp tránh nhập nhằng. Nếu backend cần lưu null, phải dùng thêm trạng thái hiện diện hoặc một wrapper để phân biệt rõ.
+**Nulls need a clear policy.** If `get` returns null when no entry exists, rejecting null values avoids ambiguity. If the backend must store null, an extra presence state or a wrapper must be used to distinguish them clearly.
 
-**Value có thể mutable.** Adapter Map giữ reference tới object; sửa object sau `get` có thể làm thay đổi trạng thái trong store mà không qua `put`. Backend serialize/copy có thể có semantics khác. Hãy quyết định rõ adapter lưu reference hay snapshot.
+**Values may be mutable.** A Map adapter holds references to objects; mutating an object after `get` can alter state in the store without going through `put`. Serialized/copying backends can have different semantics. Decide explicitly whether the adapter stores references or snapshots.
 
-## 9. Đồng thời và giới hạn nguyên tử
+## 9. Concurrency and Atomicity Limits
 
-`ConcurrentHashMap` làm cho thao tác đơn lẻ như `get`, `put`, `containsKey` và `remove` an toàn hơn khi nhiều thread cùng truy cập. Tuy nhiên, nó không tự làm một chuỗi thao tác trở thành nguyên tử.
+`ConcurrentHashMap` makes single operations like `get`, `put`, `containsKey`, and `remove` safer under multi-threaded access. However, it does not automatically make a sequence of operations atomic.
 
-Ví dụ không bảo đảm duy nhất:
+Example that does not guarantee uniqueness:
 
 ```java
 if (!adapter.contains("42", "products")) {
@@ -320,53 +320,53 @@ if (!adapter.contains("42", "products")) {
 }
 ```
 
-Hai thread có thể cùng thấy key chưa tồn tại trước khi một thread thực hiện `put`. Nếu cần thao tác tạo mới chỉ khi chưa tồn tại, adapter nên cung cấp một operation nguyên tử riêng hoặc backend có primitive tương ứng. Interface cơ bản `contains` rồi `put` không tự tạo check-and-set.
+Two threads can both observe that the key does not yet exist before either thread executes `put`. If an insert-only-if-absent operation is required, the adapter should expose a dedicated atomic operation or rely on a corresponding backend primitive. The basic `contains` then `put` interface does not create check-and-set on its own.
 
-Tương tự, `deleteAllOf` và `clear` không phải transaction. Trong lúc xóa một keyspace, thread khác có thể tiếp tục ghi entry. Nếu cần snapshot nhất quán hoặc ngăn ghi đồng thời trong lúc clear, phải bổ sung cơ chế đồng bộ phù hợp với yêu cầu và phạm vi nhiều instance.
+Similarly, `deleteAllOf` and `clear` are not transactions. While clearing a keyspace, another thread may continue writing entries. If a consistent snapshot or blocking concurrent writes during clear is required, add synchronization appropriate for the requirements and multi-instance scope.
 
-Thread safety của Map cũng không bảo vệ các field bên trong object value. Nếu nhiều thread nhận cùng một reference rồi sửa entity, cần thiết kế immutable value, copy khi đọc/ghi hoặc cơ chế đồng bộ ở tầng nghiệp vụ.
+Map thread-safety also does not protect fields inside value objects. If multiple threads receive the same reference and mutate the entity, design immutable values, copy on read/write, or synchronize at the business layer.
 
-## 10. Vòng đời và độ bền dữ liệu
+## 10. Lifecycle and Data Durability
 
-Adapter ví dụ giữ dữ liệu trong heap của JVM. Khi context đóng và bean bị hủy, `destroy()` gọi `clear()` để giải phóng dữ liệu do adapter quản lý. Dữ liệu cũng có thể mất khi tiến trình dừng hoặc bị khởi động lại.
+The example adapter keeps data in the JVM heap. When the context closes and the bean is destroyed, `destroy()` calls `clear()` to release data managed by the adapter. Data is also lost when the process stops or restarts.
 
-Nếu adapter tùy chỉnh kết nối backend ngoài tiến trình, `destroy()` cần đóng tài nguyên do adapter sở hữu như client hoặc connection pool. Không đóng một client được bean khác quản lý hoặc đang được chia sẻ nếu adapter không sở hữu nó.
+If a custom adapter connects to an out-of-process backend, `destroy()` must close resources owned by the adapter such as clients or connection pools. Do not close a client managed by another bean or shared elsewhere if the adapter does not own it.
 
-Triển khai `KeyValueAdapter` không tự cung cấp transaction, persistence, replication hoặc backup. Đây là trách nhiệm của backend và cấu hình adapter. Khi thay Map bằng backend bền vững, cần kiểm tra semantics của `put`, `delete`, lỗi kết nối, serialization, consistency và durability.
+Implementing `KeyValueAdapter` does not provide transactions, persistence, replication, or backups by itself. Those are responsibilities of the backend and adapter configuration. When replacing the Map with a durable backend, verify the semantics of `put`, `delete`, connection errors, serialization, consistency, and durability.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ dùng ID làm key toàn cục | Hai entity khác keyspace có thể ghi đè nhau | Định vị bằng cả keyspace và ID. |
-| Ghép chuỗi keyspace/ID không có encoding | Có thể tạo composite key va chạm | Dùng Map lồng nhau hoặc encoding có quy tắc. |
-| `get` trả null nhưng vẫn cho phép lưu null value | Không phân biệt được entry vắng mặt và value null | Từ chối null hoặc bổ sung trạng thái hiện diện. |
-| `contains` rồi `put` để bảo đảm duy nhất | Race condition giữa hai thao tác | Dùng thao tác nguyên tử hoặc constraint backend. |
-| Trả trực tiếp Map con từ `getAllOf` | Caller có thể sửa store ngoài hợp đồng | Trả snapshot hoặc view có kiểm soát. |
-| Cho rằng ConcurrentHashMap tạo transaction | Chuỗi nhiều thao tác vẫn có thể xen kẽ | Bổ sung đồng bộ/atomic operation hoặc backend transaction. |
-| Không đóng client trong `destroy` | Rò rỉ tài nguyên kết nối | Đóng đúng tài nguyên mà adapter sở hữu. |
+| Using only ID as a global key | Two entities in different keyspaces can overwrite each other | Address by both keyspace and ID. |
+| Concatenating keyspace/ID without encoding | Can produce colliding composite keys | Use nested Maps or rule-based encoding. |
+| `get` returns null while still allowing null values | Cannot distinguish absent entry from null value | Reject null or add presence state. |
+| `contains` then `put` to enforce uniqueness | Race condition between the two operations | Use an atomic operation or backend constraint. |
+| Returning the inner Map directly from `getAllOf` | Callers can mutate the store outside the contract | Return a snapshot or controlled view. |
+| Assuming ConcurrentHashMap provides transactions | Multi-step sequences can still interleave | Add synchronization/atomic operations or backend transactions. |
+| Failing to close clients in `destroy` | Connection resource leaks | Close the exact resources owned by the adapter. |
 
-## 12. Bài tập và checklist
+## 12. Exercises and Checklist
 
-**Bài 1 — Bốn thao tác:** triển khai `put`, `get`, `contains`, `delete` và viết test cho key tồn tại, key vắng mặt, thay thế value và xóa.
+**Exercise 1 — Four operations:** implement `put`, `get`, `contains`, `delete` and write tests for existing keys, missing keys, value replacement, and deletion.
 
-**Bài 2 — Keyspace độc lập:** lưu Product và Customer cùng ID `42` ở hai keyspace. Xóa Product và xác nhận Customer còn nguyên.
+**Exercise 2 — Independent keyspaces:** store a Product and a Customer with the same ID `42` in two keyspaces. Delete the Product and verify the Customer remains intact.
 
-**Bài 3 — Chính sách null:** thử ID null, keyspace rỗng và value null. Ghi rõ adapter từ chối hay chấp nhận từng trường hợp.
+**Exercise 3 — Null policy:** test a null ID, blank keyspace, and null value. Document whether the adapter rejects or accepts each case.
 
-**Bài 4 — Kiểu ID:** lưu ID `42` dưới các kiểu Integer, Long và String; quan sát semantics equals/hashCode và xác định quy tắc chuẩn hóa cần dùng.
+**Exercise 4 — ID types:** store ID `42` as Integer, Long, and String; observe equals/hashCode semantics and define the normalization rule to use.
 
-**Bài 5 — Đồng thời:** chạy nhiều thread gọi `contains` rồi `put` cùng một key. Quan sát race condition và đề xuất một operation nguyên tử.
+**Exercise 5 — Concurrency:** run multiple threads calling `contains` then `put` on the same key. Observe the race condition and propose an atomic operation.
 
-**Bài 6 — Tích hợp template:** đăng ký adapter và `KeyValueTemplate` thành bean, sau đó kiểm tra entity metadata ánh xạ đúng ID/keyspace xuống adapter.
+**Exercise 6 — Template integration:** register the adapter and `KeyValueTemplate` as beans, then verify that entity metadata maps ID/keyspace properly down to the adapter.
 
-- [ ] Tôi hiểu `KeyValueAdapter` nằm ở đâu trong kiến trúc Spring Data KeyValue.
-- [ ] Tôi triển khai đúng `put`, `get`, `contains` và `delete` theo `(keyspace, ID)`.
-- [ ] Tôi phân biệt cùng ID ở keyspace khác nhau.
-- [ ] Tôi quy định rõ hành vi khi key không tồn tại và khi value null.
-- [ ] Tôi giữ ID có `equals()`/`hashCode()` ổn định.
-- [ ] Tôi không nhầm thread-safe operation với transaction.
-- [ ] Tôi quản lý `getAllOf`, `deleteAllOf`, `clear` và `destroy`.
-- [ ] Tôi kiểm thử adapter độc lập và khi tích hợp với template.
+- [ ] I understand where `KeyValueAdapter` fits in the Spring Data KeyValue architecture.
+- [ ] I properly implement `put`, `get`, `contains`, and `delete` by `(keyspace, ID)`.
+- [ ] I isolate identical IDs across different keyspaces.
+- [ ] I explicitly define behavior for missing keys and null values.
+- [ ] I keep IDs with stable `equals()`/`hashCode()`.
+- [ ] I do not confuse thread-safe operations with transactions.
+- [ ] I manage `getAllOf`, `deleteAllOf`, `clear`, and `destroy`.
+- [ ] I test the adapter both standalone and integrated with the template.
 
-Một custom adapter tốt giữ đúng ranh giới giữa keyspace và ID, định nghĩa nhất quán kết quả của từng thao tác và kiểm soát rõ chính sách null, đồng thời, vòng đời. Khi bốn thao tác nền tảng hoạt động đúng, `KeyValueTemplate` có thể dựa trên adapter để cung cấp API ở mức entity mà không phải biết chi tiết cấu trúc lưu trữ bên dưới.
+A well-designed custom adapter maintains clean boundaries between keyspaces and IDs, defines consistent results for every operation, and explicitly controls policies around nulls, concurrency, and lifecycle. Once the four foundational operations work properly, `KeyValueTemplate` can rely on the adapter to deliver an entity-level API without needing to know details of the underlying storage structure.

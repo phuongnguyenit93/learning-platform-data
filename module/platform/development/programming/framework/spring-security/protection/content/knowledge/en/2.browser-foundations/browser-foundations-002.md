@@ -1,22 +1,22 @@
-# Khái niệm site và sự khác biệt với origin
+# The Site Concept and How It Differs from Origin
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong bảo mật trình duyệt, **site** và **origin** đều mô tả phạm vi của một địa chỉ web nhưng được dùng cho những quyết định khác nhau. Sau bài này, bạn có thể:
+In browser security, **site** and **origin** both describe the scope of a web address but are used for different decisions. After this lesson, you can:
 
-- Xác định **site** của URL HTTP/HTTPS theo cách xét **schemeful same-site**, bao gồm scheme và miền có thể đăng ký.
-- Phân biệt **same-origin**, **cross-origin**, **same-site** và **cross-site**, kể cả khi khác subdomain, port hoặc giao thức.
-- Giải thích vai trò của **Public Suffix List** trong cách trình duyệt xác định ranh giới site.
-- Phân tích tác động của site đến **SameSite cookie**, **CSRF**, **Fetch Metadata**, đồng thời nhận diện vì sao **CORS** vẫn cần thiết cho những yêu cầu cùng site nhưng khác origin.
-- Vận dụng các khái niệm này khi kiểm tra API có cookie phiên trong Spring Security trên **Servlet** và **Reactive (WebFlux)**.
+- Determine the **site** of an HTTP/HTTPS URL using **schemeful same-site** evaluation, including scheme and registrable domain.
+- Distinguish **same-origin**, **cross-origin**, **same-site**, and **cross-site**, including when subdomains, ports, or protocols differ.
+- Explain the role of the **Public Suffix List** in how browsers determine site boundaries.
+- Analyze how site affects **SameSite cookies**, **CSRF**, and **Fetch Metadata**, while recognizing why **CORS** is still required for same-site but cross-origin requests.
+- Apply these concepts when testing APIs with session cookies in Spring Security on **Servlet** and **Reactive (WebFlux)**.
 
-## 1. Nhắc lại origin: ranh giới gồm ba thành phần
+## 1. Recap of Origin: A Three-Component Boundary
 
-Với URL HTTP/HTTPS thông thường:
+For regular HTTP/HTTPS URLs:
 
 **Origin = (scheme, host, port)**
 
-Ví dụ:
+Example:
 
 ~~~text
 https://api.example.com:8443/v1/orders?limit=20
@@ -26,7 +26,7 @@ scheme       host         port
 Origin: https://api.example.com:8443
 ~~~
 
-Hai URL **same-origin** nếu scheme, host và port giống nhau sau khi chuẩn hóa. Cổng mặc định của HTTPS là 443 và của HTTP là 80; các cổng mặc định thường được lược bỏ khi biểu diễn origin.
+Two URLs are **same-origin** if their scheme, host, and port match after normalization. The default port is 443 for HTTPS and 80 for HTTP; default ports are typically omitted when representing an origin.
 
 ~~~text
 https://app.example.com           ≡ https://app.example.com:443
@@ -35,170 +35,170 @@ https://app.example.com           ≠ https://api.example.com
 https://app.example.com           ≠ http://app.example.com
 ~~~
 
-**Path, query và fragment không nằm trong origin.** Same-Origin Policy giới hạn một số khả năng đọc và tương tác giữa các origin, còn CORS là cơ chế máy chủ cho phép trình duyệt đọc phản hồi cross-origin có kiểm soát.
+**Path, query, and fragment are not part of the origin.** The Same-Origin Policy restricts certain read and interaction capabilities across origins, while CORS is the mechanism by which a server allows a browser to read cross-origin responses in a controlled manner.
 
-Tuy nhiên, **site** áp dụng một phép so sánh khác: subdomain và port không nhất thiết khiến hai địa chỉ thuộc hai site khác nhau.
+However, **site** applies a different comparison: different subdomains and ports do not necessarily place two addresses in different sites.
 
-## 2. Site là gì?
+## 2. What Is a Site?
 
-Trong những phép kiểm tra **same-site** hiện đại của trình duyệt, site thường được xác định dưới dạng:
+In modern browser **same-site** checks, a site is typically defined as:
 
 **Schemeful site = (scheme, registrable domain)**
 
-Trong đó:
+Where:
 
-- **Scheme** là giao thức của URL, thông thường là http hoặc https.
-- **Registrable domain** là miền có thể đăng ký, thường được mô tả bằng công thức **eTLD+1**: phần hậu tố công cộng (effective top-level domain) cộng thêm một nhãn tên miền trực tiếp phía trước nó.
-- **Port không được dùng để phân biệt site.** Các subdomain khác nhau cùng nằm dưới một miền có thể đăng ký thường được xem là cùng site.
+- **Scheme** is the URL's protocol, typically http or https.
+- **Registrable domain** is the domain that can be registered, often described by the formula **eTLD+1**: the public suffix (effective top-level domain) plus the one domain label immediately preceding it.
+- **Port is not used to distinguish sites.** Different subdomains under the same registrable domain are generally considered same-site.
 
-Xét ba URL:
+Consider three URLs:
 
 ~~~text
 https://app.example.com/dashboard
 https://api.example.com:8443/orders
 https://cdn.example.com/assets/logo.png
 
-Registrable domain của cả ba: example.com
-Scheme của cả ba:              https
+Registrable domain of all three: example.com
+Scheme of all three:              https
 
-=> Cả ba thuộc site: https://example.com
-=> Ba URL có thể thuộc ba origin khác nhau.
+=> All three belong to site: https://example.com
+=> The three URLs can belong to three different origins.
 ~~~
 
-Điều này không có nghĩa trình duyệt tự động tin cậy mọi subdomain của example.com. **Same-site là một quan hệ phân loại; nó không đồng nghĩa cùng quyền truy cập dữ liệu.**
+This does not mean the browser automatically trusts every subdomain of example.com. **Same-site is a classification relationship; it does not imply shared data access rights.**
 
-### 2.1. Vì sao cần Public Suffix List?
+### 2.1. Why Is the Public Suffix List Needed?
 
-Không thể tìm miền có thể đăng ký bằng cách lấy cố định hai thành phần cuối của hostname.
+You cannot find the registrable domain by simply taking the last two labels of a hostname.
 
-Ví dụ:
+Example:
 
-| Host | Hậu tố công cộng | Miền có thể đăng ký | Schemeful site nếu dùng HTTPS |
+| Host | Public suffix | Registrable domain | Schemeful site if using HTTPS |
 | --- | --- | --- | --- |
 | app.example.com | com | example.com | https://example.com |
 | api.example.co.uk | co.uk | example.co.uk | https://example.co.uk |
 | shop.example.com.vn | com.vn | example.com.vn | https://example.com.vn |
 | news.example.org | org | example.org | https://example.org |
 
-**Public Suffix List (PSL)** là danh sách được trình duyệt và nhiều thư viện dùng để phân biệt phần hậu tố công cộng với phần miền mà một chủ thể có thể đăng ký hoặc quản lý. Với tên miền **shop.example.co.uk**, hậu tố công cộng là **co.uk** nên miền có thể đăng ký là **example.co.uk**; chỉ lấy hai nhãn cuối sẽ nhầm thành co.uk.
+The **Public Suffix List (PSL)** is a list used by browsers and many libraries to separate the public suffix from the domain portion that an entity can register or manage. For **shop.example.co.uk**, the public suffix is **co.uk**, so the registrable domain is **example.co.uk**; taking only the last two labels would mistakenly yield co.uk.
 
-PSL còn có thể chứa **hậu tố riêng (private suffix)** dành cho nền tảng lưu trữ nhiều người thuê. Ví dụ, khi áp dụng mục liên quan tới **github.io** trong PSL, hai host **alice.github.io** và **bob.github.io** không được coi là cùng site chỉ vì cùng kết thúc bằng github.io. Việc hỗ trợ và cách dùng phần private suffix phụ thuộc cơ chế, thư viện và trình duyệt; khi triển khai cần dùng nguồn xác định miền có thể đăng ký phù hợp với môi trường thực tế.
+The PSL can also contain **private suffixes** for multi-tenant hosting platforms. For example, when applying the **github.io** entry in the PSL, **alice.github.io** and **bob.github.io** are not treated as same-site merely because both end in github.io. Support for and handling of private suffixes depend on the mechanism, library, and browser; when implementing, use a registrable-domain source that matches the actual environment.
 
-**Không viết thuật toán bảo mật kiểu** “lấy hai nhãn cuối hostname”, cũng không dùng kiểm tra chuỗi có hậu tố giống nhau để xác định site đáng tin cậy. Ngoài ra, PSL phân định ranh giới tên miền, **không chứng minh ai sở hữu hoặc kiểm soát website**.
+**Do not write security logic like** "take the last two labels of the hostname", nor use suffix string matching to determine trusted sites. Furthermore, the PSL defines domain boundaries; it **does not prove who owns or controls a website**.
 
-### 2.2. Với localhost, địa chỉ IP và host đặc biệt
+### 2.2. Localhost, IP Addresses, and Special Hosts
 
-Không phải host nào cũng có registrable domain theo PSL. Khi không xác định được miền có thể đăng ký, trình duyệt dùng các quy tắc dựa trên **host** tương ứng cho những phép so sánh site có liên quan.
+Not every host has a registrable domain under the PSL. When a registrable domain cannot be determined, browsers apply corresponding **host**-based rules for relevant site comparisons.
 
-Ví dụ với các URL HTTP thông thường:
+Examples with standard HTTP URLs:
 
 ~~~text
-http://localhost:3000   và http://localhost:8080
-=> Same-site (cùng scheme và host localhost), cross-origin (khác port).
+http://localhost:3000   and http://localhost:8080
+=> Same-site (same scheme and localhost host), cross-origin (different port).
 
-http://localhost:3000   và http://127.0.0.1:3000
-=> Khác host, không cùng site theo phép so sánh thông thường.
+http://localhost:3000   and http://127.0.0.1:3000
+=> Different hosts, not same-site under standard comparison.
 
-http://127.0.0.1:3000  và http://127.0.0.1:8080
+http://127.0.0.1:3000  and http://127.0.0.1:8080
 => Same-site, cross-origin.
 ~~~
 
-Một hostname và địa chỉ IP có thể trỏ về cùng máy nhưng không vì thế trở thành cùng origin hoặc cùng site. Cũng không nên dùng giả định “cùng mạng nội bộ” để suy ra same-site.
+A hostname and an IP address may point to the same machine, yet that does not make them same-origin or same-site. Nor should you assume "same internal network" implies same-site.
 
-## 3. So sánh site và origin qua ví dụ
+## 3. Comparing Site and Origin Through Examples
 
-Giả sử trang hiện tại là **https://app.example.com/dashboard**, sử dụng cổng HTTPS mặc định 443.
+Suppose the current page is **https://app.example.com/dashboard**, using the default HTTPS port 443.
 
-| URL đích | So với trang: origin | So với trang: site | Giải thích |
+| Target URL | Relative to page: origin | Relative to page: site | Explanation |
 | --- | --- | --- | --- |
-| https://app.example.com/account | Same-origin | Same-site | Cả scheme, host, port đều trùng; chỉ đổi path. |
-| https://app.example.com:443/api | Same-origin | Same-site | Cổng mặc định 443 tương đương cổng bị lược bỏ. |
-| https://app.example.com:8443/api | Cross-origin | Same-site | Port đổi; site không xét port. |
-| https://api.example.com/api | Cross-origin | Same-site | Host/subdomain đổi; registrable domain và scheme trùng. |
-| https://example.com/ | Cross-origin | Same-site | Host khác nhưng cùng registrable domain example.com. |
-| http://app.example.com/api | Cross-origin | Cross-site | Scheme khác; schemeful site tính cả giao thức. |
-| https://app.example.net/api | Cross-origin | Cross-site | Miền có thể đăng ký khác. |
-| https://app.example.com.evil.test/ | Cross-origin | Cross-site | Đây là host dưới evil.test, không phải subdomain của example.com. |
+| https://app.example.com/account | Same-origin | Same-site | Scheme, host, and port all match; only path changes. |
+| https://app.example.com:443/api | Same-origin | Same-site | Default port 443 is equivalent to omitted port. |
+| https://app.example.com:8443/api | Cross-origin | Same-site | Port changes; site ignores port. |
+| https://api.example.com/api | Cross-origin | Same-site | Host/subdomain changes; registrable domain and scheme match. |
+| https://example.com/ | Cross-origin | Same-site | Different host, but same registrable domain example.com. |
+| http://app.example.com/api | Cross-origin | Cross-site | Scheme differs; schemeful site includes protocol. |
+| https://app.example.net/api | Cross-origin | Cross-site | Different registrable domain. |
+| https://app.example.com.evil.test/ | Cross-origin | Cross-site | This is a host under evil.test, not a subdomain of example.com. |
 
-Từ bảng này có thể rút ra:
+From this table, we can conclude:
 
-- **Same-origin thường kéo theo same-site** trong các trường hợp HTTP/HTTPS thông thường.
-- **Same-site không kéo theo same-origin**: hai subdomain hoặc hai port khác nhau vẫn có thể thuộc cùng site.
-- **Cross-site kéo theo cross-origin** trong các ví dụ thông thường ở đây.
-- Hai URL cùng hostname nhưng khác http/https là **cross-site** khi dùng cách xét schemeful site.
+- **Same-origin generally implies same-site** in standard HTTP/HTTPS cases.
+- **Same-site does not imply same-origin**: two different subdomains or two different ports can still belong to the same site.
+- **Cross-site implies cross-origin** in the standard examples here.
+- Two URLs with the same hostname but different http/https schemes are **cross-site** under schemeful site evaluation.
 
-### 3.1. Schemeful same-site khác cách xét cũ
+### 3.1. Schemeful Same-Site Differs from Older Definitions
 
-Khái niệm **schemeful same-site** coi **http://example.com** và **https://example.com** là hai site khác nhau. Một số tài liệu cũ mô tả site mà không xét scheme (schemeless site), nên có thể kết luận hai URL đó là same-site.
+The **schemeful same-site** concept treats **http://example.com** and **https://example.com** as two different sites. Some older documentation describes site without considering scheme (schemeless site), which could conclude those two URLs are same-site.
 
-Khi phân tích SameSite cookie trong các trình duyệt hiện đại, hãy tính cả scheme. HSTS có thể giúp trình duyệt nâng cấp kết nối lên HTTPS theo chính sách đã biết, nhưng **không làm http và https thành cùng origin**.
+When analyzing SameSite cookies in modern browsers, include the scheme. HSTS can help browsers upgrade connections to HTTPS according to a known policy, but it **does not make http and https the same origin**.
 
-### 3.2. Đừng nhầm site với tổ chức, địa chỉ IP hoặc tên thương hiệu
+### 3.2. Do Not Confuse Site with Organization, IP Address, or Brand Name
 
-Hai miền **shop.example.com** và **api.example.com** thường cùng site, ngay cả khi được triển khai trên những máy chủ hay dịch vụ cloud khác nhau. Ngược lại, **example.com** và **example.net** là hai site khác nhau ngay cả khi thuộc một công ty, dùng chung chứng chỉ wildcard trong phạm vi cho phép, hoặc cùng trỏ đến một địa chỉ IP.
+The two domains **shop.example.com** and **api.example.com** are typically same-site, even if deployed on different servers or cloud providers. Conversely, **example.com** and **example.net** are two different sites even if owned by the same company, sharing a wildcard/multi-domain certificate where applicable, or pointing to the same IP address.
 
-Site là ranh giới được trình duyệt tính từ URL và quy tắc hậu tố tên miền, không phải kết quả nhận diện một doanh nghiệp.
+A site is a boundary computed by the browser from the URL and domain suffix rules, not the result of identifying a business entity.
 
-## 4. Vì sao trình duyệt cần cả site và origin?
+## 4. Why Do Browsers Need Both Site and Origin?
 
-Hai khái niệm hỗ trợ những cơ chế bảo vệ khác nhau:
+The two concepts support different protection mechanisms:
 
-| Cơ chế | Ranh giới quan trọng | Câu hỏi chính |
+| Mechanism | Key boundary | Primary question |
 | --- | --- | --- |
-| **Same-Origin Policy (SOP)** | Origin | JavaScript từ origin A có được đọc dữ liệu/DOM thuộc origin B không? |
-| **CORS** | Origin | Máy chủ có cho phép JavaScript từ Origin A đọc phản hồi của origin B không? |
-| **SameSite cookie** | Site, kèm ngữ cảnh yêu cầu | Cookie có đủ điều kiện gửi khi yêu cầu diễn ra từ ngữ cảnh cùng site hay khác site không? |
-| **Fetch Metadata: Sec-Fetch-Site** | Quan hệ origin/site với ngữ cảnh yêu cầu | Yêu cầu được khởi tạo trong ngữ cảnh same-origin, same-site, cross-site hay một số ngữ cảnh none? |
-| **CSRF defense** | Nhiều tín hiệu, không chỉ site | Yêu cầu thay đổi trạng thái có thực sự xuất phát từ tương tác được ứng dụng cho phép không? |
+| **Same-Origin Policy (SOP)** | Origin | Can JavaScript from origin A read data/DOM belonging to origin B? |
+| **CORS** | Origin | Does the server allow JavaScript from Origin A to read the response of origin B? |
+| **SameSite cookie** | Site, plus request context | Is the cookie eligible to be sent when a request occurs from a same-site or cross-site context? |
+| **Fetch Metadata: Sec-Fetch-Site** | Origin/site relationship to request context | Was the request initiated in a same-origin, same-site, cross-site, or none context? |
+| **CSRF defense** | Multiple signals, not just site | Did the state-changing request genuinely originate from an interaction authorized by the application? |
 
-Ví dụ cùng một request:
+Example of a single request:
 
 ~~~text
-Trang nguồn:  https://app.example.com/dashboard
-API đích:     https://api.example.com/orders
+Source page:  https://app.example.com/dashboard
+Target API:   https://api.example.com/orders
 
-Quan hệ site:     SAME-SITE
-Quan hệ origin:   CROSS-ORIGIN
+Site relationship:     SAME-SITE
+Origin relationship:   CROSS-ORIGIN
 ~~~
 
-Trình duyệt vẫn áp dụng CORS cho mã JavaScript cần đọc phản hồi API, **mặc dù hai địa chỉ cùng site**. Mặt khác, SameSite cookie sẽ nhìn nhận yêu cầu theo ngữ cảnh site thay vì đơn giản hỏi hai host có giống nhau không.
+The browser still applies CORS to JavaScript that needs to read the API response, **even though the two addresses are same-site**. On the other hand, SameSite cookies evaluate the request by site context rather than simply asking whether the two hosts are identical.
 
-## 5. Site và SameSite cookie
+## 5. Site and SameSite Cookies
 
-Cookie có nhiều thuộc tính độc lập. Trong bài này, quan trọng nhất là **SameSite**, nhưng cần phân biệt với Domain, Path, Secure và HttpOnly.
+Cookies have multiple independent attributes. In this lesson, the most important is **SameSite**, though it must be distinguished from Domain, Path, Secure, and HttpOnly.
 
-### 5.1. Ba giá trị SameSite
+### 5.1. The Three SameSite Values
 
-| Thuộc tính | Quy tắc điển hình | Tình huống sử dụng |
+| Attribute | Typical rule | Use case |
 | --- | --- | --- |
-| **SameSite=Strict** | Chỉ gửi trong ngữ cảnh same-site theo quy tắc cookie tương ứng. | Cookie nhạy cảm khi ứng dụng chấp nhận việc không gửi cookie khi người dùng đi vào từ site khác. |
-| **SameSite=Lax** | Gửi trong ngữ cảnh same-site; với cross-site, thường cho phép các điều hướng cấp cao nhất dùng phương thức an toàn như GET. | Thiết lập cân bằng phổ biến cho nhiều ứng dụng web. |
-| **SameSite=None** | Không giới hạn gửi theo same-site/cross-site bởi thuộc tính này; với trình duyệt hiện đại phải dùng cùng **Secure**. | Luồng cần cookie trong ngữ cảnh cross-site, vẫn chịu chính sách chặn cookie bên thứ ba. |
+| **SameSite=Strict** | Sent only in same-site contexts according to the corresponding cookie rules. | Sensitive cookies where the application accepts not sending the cookie when a user arrives from another site. |
+| **SameSite=Lax** | Sent in same-site contexts; for cross-site, typically allowed on top-level navigations using safe methods such as GET. | Common balanced setting for many web applications. |
+| **SameSite=None** | Not restricted between same-site and cross-site by this attribute; modern browsers require **Secure** alongside it. | Flows requiring cookies in cross-site contexts, still subject to third-party cookie blocking policies. |
 
-Ví dụ phản hồi tạo cookie phiên:
+Example response setting a session cookie:
 
 ~~~http
 HTTP/1.1 200 OK
 Set-Cookie: session_id=opaque-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Khi trình duyệt gửi request, cookie chỉ đi kèm nếu **toàn bộ quy tắc liên quan** đều phù hợp. SameSite không quyết định cookie được gửi độc lập với Domain, Path, Secure, thời hạn cookie hoặc chính sách trình duyệt.
+When the browser sends a request, a cookie is included only if **all relevant rules** are satisfied. SameSite does not determine whether a cookie is sent independently of Domain, Path, Secure, cookie expiration, or browser policies.
 
-Một số trình duyệt mặc định xử lý cookie không khai báo SameSite theo kiểu Lax; có thể tồn tại ngoại lệ tương thích tạm thời đối với cookie mới tạo. Vì vậy, với ứng dụng bảo mật, hãy đặt chính sách SameSite **tường minh**, không dựa vào hành vi mặc định hoặc ngoại lệ của một trình duyệt.
+Some browsers default cookies without a declared SameSite attribute to Lax-like handling; temporary compatibility exceptions may exist for newly created cookies. Therefore, for secure applications, set the SameSite policy **explicitly** instead of relying on default behavior or browser-specific exceptions.
 
-### 5.2. Cross-origin nhưng same-site: cookie có được gửi không?
+### 5.2. Cross-Origin Yet Same-Site: Will the Cookie Be Sent?
 
-Giả sử:
+Suppose:
 
 ~~~text
 Frontend: https://app.example.com
 API:      https://api.example.com
-Cookie:   session_id do https://api.example.com thiết lập
+Cookie:   session_id set by https://api.example.com
 ~~~
 
-Nếu cookie là host-only cookie của **api.example.com** và có SameSite=Strict hoặc Lax, trình duyệt vẫn có thể gửi nó tới API trong yêu cầu được khởi tạo từ app.example.com, vì cả hai URL thường **same-site**. Host-only cookie có thể được gửi **đến đúng host API** dù JavaScript ở host frontend không thể đọc cookie đó.
+If the cookie is a host-only cookie of **api.example.com** with SameSite=Strict or Lax, the browser can still send it to the API in a request initiated from app.example.com, because both URLs are typically **same-site**. A host-only cookie can be sent **to the API host itself** even though JavaScript on the frontend host cannot read that cookie.
 
-Tuy nhiên, API vẫn là **cross-origin** so với frontend. Với fetch, chế độ credentials mặc định là **same-origin**; frontend muốn gửi cookie tới API cross-origin thường cần yêu cầu rõ ràng:
+However, the API is still **cross-origin** relative to the frontend. With fetch, the default credentials mode is **same-origin**; a frontend wishing to send cookies to a cross-origin API usually needs to request it explicitly:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/me", {
@@ -206,13 +206,13 @@ const response = await fetch("https://api.example.com/api/me", {
 });
 
 if (!response.ok) {
-  throw new Error("Không đọc được dữ liệu người dùng");
+  throw new Error("Could not read user data");
 }
 
 const profile = await response.json();
 ~~~
 
-Để JavaScript đọc được phản hồi khi yêu cầu có credentials, API phải cấu hình CORS phù hợp, chẳng hạn:
+For JavaScript to read the response when the request includes credentials, the API must configure CORS appropriately, for example:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -220,13 +220,13 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-**Không dùng** Access-Control-Allow-Origin: * cùng với yêu cầu có credentials. Cũng cần nhớ rằng **credentials: "include" không vượt qua SameSite**, Domain/Path, Secure hay chính sách chặn cookie của trình duyệt.
+**Do not use** Access-Control-Allow-Origin: * with credentialed requests. Also remember that **credentials: "include" does not bypass SameSite**, Domain/Path, Secure, or the browser's cookie-blocking policies.
 
-### 5.3. Domain và Path khác với Site
+### 5.3. Domain and Path Differ from Site
 
-Cookie **host-only** (không khai báo Domain) được ràng buộc với host thiết lập cookie, ví dụ **api.example.com**. Cookie có **Domain=example.com** có thể được gửi tới những host thuộc phạm vi example.com theo quy tắc cookie, bao gồm nhiều subdomain.
+A **host-only** cookie (no Domain attribute declared) is bound to the host that set the cookie, e.g. **api.example.com**. A cookie with **Domain=example.com** can be sent to hosts within the example.com scope according to cookie rules, including multiple subdomains.
 
-Nhưng SameSite vẫn được xét riêng:
+However, SameSite is still evaluated separately:
 
 ~~~http
 Set-Cookie: session_id=...; Path=/; Secure; HttpOnly; SameSite=Lax
@@ -236,71 +236,71 @@ Set-Cookie: session_id=...; Path=/; Secure; HttpOnly; SameSite=Lax
 Set-Cookie: shared_pref=...; Domain=example.com; Path=/; Secure; SameSite=Lax
 ~~~
 
-Cookie thứ nhất chỉ dành cho host đặt cookie; cookie thứ hai có phạm vi host rộng hơn. Cả hai đều có giá trị SameSite=Lax, nhưng điều đó **không** khiến chúng có phạm vi gửi giống nhau.
+The first cookie is only for the host that set it; the second has a broader host scope. Both have SameSite=Lax, yet that does **not** give them the same sending scope.
 
-Với cookie phiên nhạy cảm, ưu tiên phạm vi host hẹp khi có thể. Cookie có tiền tố **__Host-** còn yêu cầu Secure, Path=/ và không có Domain (cùng các điều kiện chấp nhận của trình duyệt), qua đó hạn chế mở rộng cookie sang subdomain:
+For sensitive session cookies, prefer narrow host scope whenever possible. Cookies with the **__Host-** prefix also require Secure, Path=/, and no Domain attribute (along with browser acceptance conditions), thereby preventing the cookie from being broadened to subdomains:
 
 ~~~http
 Set-Cookie: __Host-session=opaque-value; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-Không nên nhầm **Domain=example.com** với “same-site”: một thuộc tính xác định **host có thể nhận cookie**, thuộc tính còn lại điều chỉnh **ngữ cảnh khởi tạo yêu cầu**.
+Do not confuse **Domain=example.com** with "same-site": one attribute determines **which hosts may receive the cookie**, while the other governs **the context initiating the request**.
 
-### 5.4. Ngữ cảnh trang ở cấp cao và iframe
+### 5.4. Top-Level Page Context and Iframes
 
-Với SameSite cookie, “site của request” không phải lúc nào cũng được tính chỉ bằng cách so URL trang nguồn và URL đích. Trình duyệt còn xét **ngữ cảnh tài liệu**, chẳng hạn site của trang cấp cao nhất và các khung nhúng liên quan. Một iframe được nhúng trong site bên ngoài có thể chịu ràng buộc cross-site ngay cả khi JavaScript bên trong iframe gọi API cùng miền với nó.
+For SameSite cookies, the "site of the request" is not always computed solely by comparing the source page URL and target URL. Browsers also consider the **document context**, such as the site of the top-level page and relevant embedded frames. An iframe embedded in an external site may be subject to cross-site restrictions even when JavaScript inside the iframe calls an API on the same domain.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trang cấp cao nhất: https://external.test
+Top-level page: https://external.test
     └── iframe: https://app.example.com
             └── fetch https://api.example.com
 ~~~
 
-Không được suy ra rằng cookie SameSite=Strict sẽ được gửi chỉ vì app.example.com và api.example.com có cùng registrable domain; **ngữ cảnh iframe được nhúng từ external.test** có thể khiến phép xét same-site của cookie khác với ví dụ trang cấp cao nhất cùng site.
+Do not assume a SameSite=Strict cookie will be sent just because app.example.com and api.example.com share the same registrable domain; **the iframe context embedded from external.test** can cause the cookie's same-site evaluation to differ from a same-site top-level page example.
 
-Ngoài ra, SameSite=None; Secure vẫn có thể bị ảnh hưởng bởi chính sách cookie bên thứ ba, cơ chế phân vùng cookie và các hạn chế quyền riêng tư của trình duyệt. Vì vậy, phải thử nghiệm hành vi cookie trên trình duyệt và luồng nhúng thực tế.
+Additionally, SameSite=None; Secure can still be affected by third-party cookie policies, cookie partitioning mechanisms, and browser privacy restrictions. Always test cookie behavior on actual browsers and embedding flows.
 
-## 6. SameSite giúp chống CSRF nhưng không thay thế CSRF token
+## 6. SameSite Helps Mitigate CSRF but Does Not Replace CSRF Tokens
 
-**Cross-Site Request Forgery (CSRF)** xảy ra khi một website hoặc nội dung không đáng tin cậy khiến trình duyệt của người dùng đã xác thực gửi một thao tác ngoài ý muốn đến ứng dụng đích.
+**Cross-Site Request Forgery (CSRF)** occurs when an untrusted website or content causes an authenticated user's browser to send an unintended action to a target application.
 
-Ví dụ, người dùng đăng nhập tại **https://bank.example**, sau đó truy cập trang giả mạo ở **https://evil.test**. Nếu một request gây tác dụng phụ được gửi kèm thông tin xác thực tự động như cookie phiên, server có nguy cơ xử lý thao tác dù người dùng không chủ ý thực hiện.
+For example, a user logs into **https://bank.example**, then visits a malicious page at **https://evil.test**. If a request with side effects is sent along with automatic credentials like a session cookie, the server risks processing the action even though the user did not intend to perform it.
 
-Thuộc tính SameSite có thể ngăn cookie tham gia nhiều yêu cầu **cross-site**, từ đó giảm bề mặt CSRF. Nhưng nó **không phải giải pháp đầy đủ**, vì:
+The SameSite attribute can prevent cookies from being included in many **cross-site** requests, thereby reducing the CSRF surface. However, it is **not a complete solution**, because:
 
-1. Có các luồng cần chấp nhận cookie cross-site, ví dụ tích hợp nhúng hoặc xác thực liên miền.
-2. Những request **same-site nhưng cross-origin** có thể đến từ subdomain bị kiểm soát bởi bên không đáng tin cậy.
-3. SameSite và khả năng gửi cookie còn phụ thuộc kiểu điều hướng, phương thức HTTP, ngữ cảnh nhúng và hành vi trình duyệt.
-4. Cấu hình sai endpoint (ví dụ dùng GET cho thao tác thay đổi trạng thái) vẫn có thể tạo rủi ro.
+1. There are flows that must accept cross-site cookies, such as embedded integrations or cross-domain authentication.
+2. **Same-site yet cross-origin** requests can come from a subdomain controlled by an untrusted party.
+3. SameSite and cookie delivery also depend on navigation type, HTTP method, embedding context, and browser behavior.
+4. Misconfigured endpoints (e.g., using GET for state-changing operations) can still create risk.
 
-Ví dụ một kẻ tấn công kiểm soát **https://untrusted.example.com** trong cùng registrable domain có thể cố gửi một biểu mẫu tới **https://api.example.com/transfer**. Với trang cấp cao nhất, hai origin khác nhau nhưng **same-site**, nên chỉ dựa vào cookie SameSite không đủ để chặn request đó. SOP/CORS có thể cản việc đọc kết quả, nhưng **không phải bảo đảm rằng request gây tác dụng phụ chưa được gửi**.
+For example, an attacker controlling **https://untrusted.example.com** within the same registrable domain could attempt to submit a form to **https://api.example.com/transfer**. For a top-level page, the two origins differ yet are **same-site**, so relying solely on SameSite cookies is insufficient to block that request. SOP/CORS may prevent reading the result, but that **does not guarantee the side-effect request was never sent**.
 
-Khi bảo vệ ứng dụng dùng cookie phiên:
+When protecting an application that uses session cookies:
 
-- Dùng **CSRF token** cho các thao tác thay đổi trạng thái và xác thực token phía máy chủ.
-- Duy trì yêu cầu xác thực/phân quyền cho từng endpoint, kể cả khi request đến từ same-site.
-- Dùng SameSite, Secure và HttpOnly phù hợp để củng cố bảo vệ cookie.
-- Có thể bổ sung kiểm tra **Origin**/**Referer**, Fetch Metadata và chính sách về request có nội dung/kiểu dữ liệu được chấp nhận, tùy mô hình rủi ro.
-- Không xử lý thao tác nguy hiểm bằng GET, HEAD hoặc những phương thức dự kiến chỉ để đọc.
+- Use **CSRF tokens** for state-changing operations and validate the token server-side.
+- Maintain authentication/authorization checks on every endpoint, even when requests come from same-site.
+- Use SameSite, Secure, and HttpOnly appropriately to harden cookie protection.
+- Optionally supplement with **Origin**/**Referer** checks, Fetch Metadata, and policies on accepted request bodies/content types depending on the threat model.
+- Do not process dangerous operations via GET, HEAD, or methods intended to be read-only.
 
-**CORS không phải cơ chế chống CSRF.** CORS chủ yếu quy định JavaScript được đọc phản hồi cross-origin ra sao. Một biểu mẫu hoặc cơ chế gửi request khác vẫn có thể đến máy chủ dù trình duyệt không cho mã nguồn bên ngoài đọc phản hồi.
+**CORS is not a CSRF defense.** CORS primarily governs how JavaScript can read cross-origin responses. A form or other request mechanism can still reach the server even when the browser forbids external code from reading the response.
 
-## 7. Fetch Metadata cho biết yêu cầu same-site hay cross-site
+## 7. Fetch Metadata Indicates Whether a Request Is Same-Site or Cross-Site
 
-Trình duyệt hiện đại thường có thể gửi các header **Sec-Fetch-*** để server hiểu ngữ cảnh khởi tạo request. Một header hữu ích là **Sec-Fetch-Site**.
+Modern browsers can typically send **Sec-Fetch-*** headers so the server understands the context that initiated a request. One useful header is **Sec-Fetch-Site**.
 
-Các giá trị thường gặp:
+Common values:
 
-| Sec-Fetch-Site | Ý nghĩa |
+| Sec-Fetch-Site | Meaning |
 | --- | --- |
-| **same-origin** | Ngữ cảnh khởi tạo và đích thuộc cùng origin. |
-| **same-site** | Khác origin nhưng cùng site. |
-| **cross-site** | Ngữ cảnh khởi tạo và đích khác site. |
-| **none** | Request không có site khởi tạo thông thường, ví dụ điều hướng do người dùng trực tiếp kích hoạt. |
+| **same-origin** | The initiating context and target belong to the same origin. |
+| **same-site** | Different origin, but same site. |
+| **cross-site** | The initiating context and target belong to different sites. |
+| **none** | A request without a regular initiating site, such as user-initiated direct navigation. |
 
-Trong ví dụ frontend gọi API khác subdomain:
+In the example of a frontend calling an API on a different subdomain:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -309,34 +309,34 @@ Origin: https://app.example.com
 Sec-Fetch-Site: same-site
 ~~~
 
-Header **Origin** cho biết origin nguồn trong ngữ cảnh request phù hợp; **Sec-Fetch-Site** cho biết **quan hệ** giữa nguồn và đích. Giá trị same-site **không đồng nghĩa** same-origin và cũng **không xác thực** người gửi.
+The **Origin** header indicates the source origin in relevant request contexts; **Sec-Fetch-Site** indicates the **relationship** between source and target. A same-site value **does not mean** same-origin, nor does it **authenticate** the sender.
 
-Có thể sử dụng Fetch Metadata như một lớp bổ sung để từ chối những request nguy hiểm **cross-site** không mong muốn. Tuy nhiên:
+Fetch Metadata can be used as an additional layer to reject unwanted dangerous **cross-site** requests. However:
 
-- Không phải mọi client/trình duyệt hoặc request đều cung cấp header.
-- Các HTTP client ngoài trình duyệt có thể giả lập nhiều header; đây không phải chứng chỉ danh tính.
-- Chính sách chỉ từ chối **cross-site** sẽ không tự ngăn request từ một subdomain không đáng tin cậy nhưng **same-site**.
-- Kiểm tra Fetch Metadata không thay thế CSRF token, authentication, authorization và kiểm tra nghiệp vụ.
+- Not all clients/browsers or requests provide the header.
+- Non-browser HTTP clients can spoof many headers; this is not an identity credential.
+- A policy that only rejects **cross-site** will not automatically block requests from an untrusted **same-site** subdomain.
+- Checking Fetch Metadata does not replace CSRF tokens, authentication, authorization, and business validation.
 
-Khi ứng dụng có các endpoint công khai, liên kết từ bên ngoài hoặc tích hợp bên thứ ba, phải thiết kế chính sách phù hợp thay vì chặn mọi request khác site một cách máy móc.
+When an application has public endpoints, external links, or third-party integrations, design an appropriate policy rather than mechanically blocking every cross-site request.
 
-## 8. Áp dụng vào Spring Security với Servlet và Reactive
+## 8. Applying This to Spring Security with Servlet and Reactive
 
-Giả sử hệ thống sử dụng:
+Suppose a system uses:
 
 ~~~text
-Trang frontend:  https://app.example.com
-API Spring:     https://api.example.com
-Cơ chế phiên:   session cookie đặt bởi API
+Frontend page:  https://app.example.com
+Spring API:     https://api.example.com
+Session mechanism: session cookie set by the API
 ~~~
 
-Hai endpoint **same-site, cross-origin**. Hệ thống phải xử lý đồng thời ba việc:
+The two endpoints are **same-site, cross-origin**. The system must handle three things simultaneously:
 
-1. **CORS** cho phép JavaScript ở https://app.example.com đọc phản hồi của API.
-2. **Cookie/session** chỉ được gửi khi phạm vi cookie và chế độ credentials tương thích.
-3. **Spring Security** vẫn phải xác thực, phân quyền và bảo vệ CSRF cho request thay đổi trạng thái.
+1. **CORS** allows JavaScript at https://app.example.com to read the API response.
+2. **Cookies/sessions** are sent only when cookie scope and credentials mode are compatible.
+3. **Spring Security** must still perform authentication, authorization, and CSRF protection for state-changing requests.
 
-### 8.1. Ví dụ Servlet (Spring Security 6.x)
+### 8.1. Servlet Example (Spring Security 6.x)
 
 ~~~java
 import java.util.List;
@@ -360,7 +360,7 @@ class ServletSecurityConfig {
                 .cors(Customizer.withDefaults())
                 .authorizeHttpRequests(auth ->
                         auth.anyRequest().authenticated())
-                // CSRF mặc định của Spring Security vẫn được giữ.
+                // Spring Security's default CSRF protection is preserved.
                 .build();
     }
 
@@ -381,13 +381,13 @@ class ServletSecurityConfig {
 }
 ~~~
 
-Cấu hình minh họa giới hạn origin được phép và đường dẫn **/api/**. Khi triển khai thực tế, cần khai báo thêm phương thức và header theo nhu cầu hợp lệ của API. Với ứng dụng dựa trên cookie/session, **giữ CSRF protection** cho POST và các thao tác thay đổi trạng thái; phải có cách cấp và gửi CSRF token phù hợp với frontend.
+This configuration illustrates restricting allowed origins and the **/api/** path. In production, declare additional methods and headers according to the API's legitimate needs. For cookie/session-based applications, **keep CSRF protection** for POST and other state-changing operations; you must provide a mechanism to issue and submit CSRF tokens compatible with the frontend.
 
-CORS cần được xử lý trước các bộ lọc có thể từ chối **OPTIONS preflight**, vì preflight thông thường không mang cookie phiên.
+CORS needs to be processed before filters that might reject an **OPTIONS preflight**, since preflight requests normally do not carry session cookies.
 
-### 8.2. Ví dụ Reactive (Spring WebFlux)
+### 8.2. Reactive Example (Spring WebFlux)
 
-Với WebFlux, API CORS source nằm trong gói **org.springframework.web.cors.reactive**:
+With WebFlux, the CORS source APIs live in the **org.springframework.web.cors.reactive** package:
 
 ~~~java
 import java.util.List;
@@ -411,7 +411,7 @@ class ReactiveSecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .authorizeExchange(auth ->
                         auth.anyExchange().authenticated())
-                // CSRF mặc định vẫn được giữ.
+                // Default CSRF protection is preserved.
                 .build();
     }
 
@@ -432,11 +432,11 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-**Lưu ý:** Hai đoạn code là hai ví dụ cấu hình **cho hai stack khác nhau**; chọn một stack phù hợp với ứng dụng. Không trộn nhầm lớp CorsConfigurationSource thuộc servlet và reactive. Việc cho phép origin cụ thể **không** cấp quyền truy cập API nếu authentication, authorization hoặc kiểm tra CSRF thất bại.
+**Note:** The two code snippets are configuration examples **for two different stacks**; choose the stack that matches your application. Do not mix up the servlet and reactive CorsConfigurationSource classes. Allowing a specific origin does **not** grant API access if authentication, authorization, or CSRF validation fails.
 
-### 8.3. Tình huống thường gặp: cùng site nhưng vẫn lỗi CORS
+### 8.3. Common Scenario: Same-Site Yet Still Getting a CORS Error
 
-Frontend gửi:
+Frontend sends:
 
 ~~~javascript
 await fetch("https://api.example.com/api/orders", {
@@ -450,18 +450,18 @@ await fetch("https://api.example.com/api/orders", {
 });
 ~~~
 
-Đoạn code giả định **csrfToken đã được ứng dụng cấp hợp lệ**. Trình duyệt có thể gửi preflight OPTIONS vì nội dung application/json và header X-CSRF-TOKEN. Một tình huống thất bại là OPTIONS bị bộ lọc bảo mật từ chối trước khi CORS trả lời. Khi đó DevTools có thể báo lỗi CORS dù app và API **same-site**.
+The snippet assumes **csrfToken has already been validly issued by the application**. The browser may send an OPTIONS preflight because of the application/json content type and X-CSRF-TOKEN header. One failure scenario is that OPTIONS is rejected by a security filter before CORS responds. DevTools will then report a CORS error even though the app and API are **same-site**.
 
-Các bước chẩn đoán:
+Diagnostic steps:
 
-1. Xem **Network → OPTIONS**, đối chiếu Origin, Access-Control-Request-Method và Access-Control-Request-Headers với chính sách CORS của API.
-2. Nếu preflight bị 401/403 hoặc redirect không phù hợp, kiểm tra vị trí xử lý CORS trong security filter chain.
-3. Nếu preflight đạt nhưng POST bị 403, kiểm tra CSRF token và quyền truy cập; không kết luận mọi 403 đều do CORS.
-4. Nếu API trả 200 nhưng frontend không đọc được dữ liệu, kiểm tra Access-Control-Allow-Origin và Access-Control-Allow-Credentials.
-5. Nếu backend không thấy cookie, kiểm tra **credentials: "include"**, Domain, Path, Secure, SameSite, môi trường iframe và chính sách cookie của trình duyệt.
-6. Nếu dùng reverse proxy, kiểm tra URL/Origin mà trình duyệt thực sự dùng, cũng như cấu hình scheme/host/port và CORS header trên proxy.
+1. Check **Network → OPTIONS**, comparing Origin, Access-Control-Request-Method, and Access-Control-Request-Headers against the API's CORS policy.
+2. If the preflight receives 401/403 or an unexpected redirect, inspect where CORS is handled in the security filter chain.
+3. If the preflight succeeds but POST returns 403, check the CSRF token and permissions; do not assume every 403 is caused by CORS.
+4. If the API returns 200 but the frontend cannot read the data, check Access-Control-Allow-Origin and Access-Control-Allow-Credentials.
+5. If the backend does not see the cookie, check **credentials: "include"**, Domain, Path, Secure, SameSite, iframe environment, and browser cookie policies.
+6. If using a reverse proxy, check the actual URL/Origin used by the browser, as well as scheme/host/port and CORS header settings on the proxy.
 
-Có thể quan sát phản hồi preflight từ server bằng:
+You can observe the preflight response from the server with:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/orders" \
@@ -470,71 +470,71 @@ curl -i -X OPTIONS "https://api.example.com/api/orders" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-Lệnh curl giúp **quan sát HTTP header**, nhưng curl **không thực thi SOP hoặc CORS** theo cách trình duyệt làm. Với Windows PowerShell, dùng **curl.exe** nếu cần tránh bí danh curl của PowerShell.
+The curl command helps **inspect HTTP headers**, but curl **does not enforce SOP or CORS** the way a browser does. On Windows PowerShell, use **curl.exe** if needed to avoid PowerShell's curl alias.
 
-## 9. Tình huống bảo mật: subdomain bị chiếm quyền
+## 9. Security Scenario: Compromised Subdomain
 
-Giả sử doanh nghiệp có ba ứng dụng:
+Suppose an organization has three applications:
 
 ~~~text
-https://app.example.com       (trang chính)
-https://api.example.com       (API cần cookie phiên)
-https://blog.example.com      (blog do bên thứ ba vận hành)
+https://app.example.com       (main site)
+https://api.example.com       (API requiring session cookies)
+https://blog.example.com      (blog operated by a third party)
 ~~~
 
-Theo phép so sánh schemeful site, cả ba đều thuộc **https://example.com**. Nhưng nếu blog cho phép chèn script tùy ý hoặc bị tấn công, script từ blog có thể tạo request **same-site nhưng cross-origin** tới API.
+Under schemeful site comparison, all three belong to **https://example.com**. However, if the blog allows arbitrary script injection or is compromised, scripts from the blog can issue **same-site yet cross-origin** requests to the API.
 
-Điều này dẫn đến ba kết luận:
+This leads to three conclusions:
 
-- **SameSite cookie không đủ** để coi mọi request từ blog là hợp lệ: quan hệ same-site không chứng minh hai ứng dụng cùng mức tin cậy.
-- **CORS cần giới hạn origin cụ thể**. Nếu phản chiếu tùy tiện mọi Origin hoặc cho phép tất cả subdomain với credentials, blog có thể đọc những phản hồi nhạy cảm không nên đọc được.
-- **CSRF token, authentication và authorization vẫn bắt buộc** cho các thao tác thay đổi trạng thái dùng cookie phiên. Chỉ dựa vào Sec-Fetch-Site: same-site để bỏ qua xác thực yêu cầu cũng là quyết định nguy hiểm.
+- **SameSite cookies are not enough** to treat every request from the blog as legitimate: a same-site relationship does not prove two applications share the same trust level.
+- **CORS must restrict specific origins**. If you blindly reflect any Origin or allow all subdomains with credentials, the blog could read sensitive responses it should never see.
+- **CSRF tokens, authentication, and authorization remain mandatory** for state-changing operations using session cookies. Relying solely on Sec-Fetch-Site: same-site to bypass request validation is also a dangerous decision.
 
-Trong kiến trúc nhiều tenant hoặc nhiều subdomain không cùng mức tin cậy, xem xét tách ứng dụng không đáng tin cậy sang **registrable domain** riêng, đồng thời giới hạn phạm vi cookie bằng cách dùng host-only cookie và thiết kế chính sách CORS riêng cho API.
+In multi-tenant architectures or setups with subdomains at different trust levels, consider separating untrusted applications into their own **registrable domain**, while narrowing cookie scope with host-only cookies and designing a dedicated CORS policy for the API.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-### Tình huống 1 — Khác port
+### Scenario 1 — Different Port
 
-Trang **https://localhost:3000** gọi **https://localhost:8443/api**. Hai URL có same-origin và same-site không? Nếu fetch muốn đọc JSON, có cần CORS không?
+The page **https://localhost:3000** calls **https://localhost:8443/api**. Are the two URLs same-origin and same-site? If fetch needs to read JSON, is CORS required?
 
-**Gợi ý đáp án:** Cross-origin vì khác port; same-site trong ngữ cảnh host localhost và scheme https giống nhau. Fetch đọc phản hồi cross-origin vẫn cần cấu hình CORS phù hợp.
+**Suggested answer:** Cross-origin because the ports differ; same-site given the same localhost host and https scheme. Fetch reading a cross-origin response still requires an appropriate CORS configuration.
 
-### Tình huống 2 — Khác giao thức
+### Scenario 2 — Different Protocol
 
-Trang **http://app.example.com** gọi **https://api.example.com**. Hai URL có same-site không khi dùng schemeful same-site?
+The page **http://app.example.com** calls **https://api.example.com**. Are the two URLs same-site under schemeful same-site?
 
-**Gợi ý đáp án:** Không. Dù cùng registrable domain example.com, scheme http và https khác nhau nên cross-site; đồng thời cũng cross-origin.
+**Suggested answer:** No. Even though they share the registrable domain example.com, the schemes http and https differ, making them cross-site; they are also cross-origin.
 
-### Tình huống 3 — Hậu tố công cộng
+### Scenario 3 — Public Suffix
 
-Hai host **pay.example.co.uk** và **docs.example.co.uk** đều dùng HTTPS. Chúng có same-site không? Phải dựa vào phần nào để biết điều đó?
+Both hosts **pay.example.co.uk** and **docs.example.co.uk** use HTTPS. Are they same-site? What must you rely on to determine this?
 
-**Gợi ý đáp án:** Có, theo cách xét thông thường: đều thuộc registrable domain example.co.uk và cùng scheme https. Cần nhận ra co.uk là public suffix thông qua PSL, không lấy máy móc hai nhãn cuối.
+**Suggested answer:** Yes, under standard evaluation: both belong to the registrable domain example.co.uk and share the https scheme. You must recognize co.uk as a public suffix via the PSL rather than mechanically taking the last two labels.
 
-### Tình huống 4 — Cookie cross-origin cùng site
+### Scenario 4 — Same-Site Cross-Origin Cookie
 
-Frontend **https://app.example.com** gọi API **https://api.example.com** qua fetch, sử dụng cookie phiên mà API đã đặt cho host api.example.com với SameSite=Strict. Cookie có thể được gửi không, và chỉ đặt SameSite=Strict đã đủ chưa?
+Frontend **https://app.example.com** calls API **https://api.example.com** via fetch, using a session cookie that the API set for host api.example.com with SameSite=Strict. Can the cookie be sent, and is setting SameSite=Strict alone enough?
 
-**Gợi ý đáp án:** Có thể được gửi trong ngữ cảnh same-site phù hợp, miễn các quy tắc cookie và chế độ credentials cho phép. Vì vẫn cross-origin, fetch cần credentials phù hợp và API cần CORS cho phản hồi có credentials. SameSite=Strict không thay thế CSRF token hoặc kiểm tra quyền.
+**Suggested answer:** It can be sent in an appropriate same-site context, provided cookie rules and credentials mode allow it. Because it is still cross-origin, fetch needs appropriate credentials and the API needs CORS for credentialed responses. SameSite=Strict does not replace CSRF tokens or authorization checks.
 
-### Tình huống 5 — CSRF từ subdomain
+### Scenario 5 — CSRF from a Subdomain
 
-**https://untrusted.example.com** có thể tạo form gửi POST đến **https://api.example.com**. Cả hai cùng HTTPS. Bật SameSite=Lax có chắc ngăn được CSRF không?
+**https://untrusted.example.com** can create a form submitting POST to **https://api.example.com**. Both use HTTPS. Does enabling SameSite=Lax guarantee CSRF protection?
 
-**Gợi ý đáp án:** Không. Đây thường là yêu cầu same-site dù cross-origin. Trong mô hình phiên cookie, server phải kiểm tra CSRF token hoặc biện pháp chống CSRF phù hợp; đồng thời bảo vệ endpoint bằng authentication và authorization.
+**Suggested answer:** No. This is typically a same-site request even though it is cross-origin. In a cookie-session model, the server must validate a CSRF token or appropriate anti-CSRF measure, while protecting the endpoint with authentication and authorization.
 
-### Tình huống 6 — Fetch Metadata
+### Scenario 6 — Fetch Metadata
 
-Một request đến API có **Sec-Fetch-Site: same-site** và **Origin: https://cms.example.com**, trong khi API ở **https://api.example.com**. Có nên bỏ qua CSRF token vì header đã cho biết same-site không?
+A request arrives at the API with **Sec-Fetch-Site: same-site** and **Origin: https://cms.example.com**, while the API is at **https://api.example.com**. Should you skip CSRF token validation because the header indicates same-site?
 
-**Gợi ý đáp án:** Không. same-site chỉ cho biết quan hệ site, không xác nhận người dùng chủ ý thực hiện thao tác hoặc origin có đáng tin cậy không. Cần đánh giá mức tin cậy của cms, áp dụng chính sách CSRF và phân quyền như thiết kế.
+**Suggested answer:** No. same-site only indicates the site relationship; it does not confirm the user intentionally performed the action or whether that origin is trustworthy. Evaluate the trust level of cms, and apply CSRF policy and authorization as designed.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- **Origin = scheme + host + port.** Origin được dùng để xác định ranh giới SOP và cơ chế CORS.
-- **Schemeful site = scheme + registrable domain** đối với miền HTTP/HTTPS thông thường; việc xác định registrable domain phụ thuộc Public Suffix List. Với host không có registrable domain, phải dùng quy tắc phù hợp cho host đó.
-- **Same-site có thể vẫn cross-origin** khi khác subdomain hoặc port. **HTTP và HTTPS khác site** theo cách xét schemeful.
-- **SameSite cookie dựa trên ngữ cảnh site** và các điều kiện cookie khác; **CORS dựa trên origin** và điều chỉnh quyền JavaScript đọc phản hồi.
-- **Same-site không đồng nghĩa đáng tin cậy.** Một subdomain bị chiếm quyền có thể cùng site với API nhạy cảm.
-- Khi dùng Spring Security trên **Servlet hoặc Reactive**, hãy kết hợp CORS đúng origin, chính sách cookie phù hợp, CSRF protection, authentication và authorization. Phân biệt rõ lỗi CORS, cookie, CSRF và quyền truy cập khi chẩn đoán.
+- **Origin = scheme + host + port.** Origin defines the SOP boundary and CORS mechanism.
+- **Schemeful site = scheme + registrable domain** for standard HTTP/HTTPS domains; determining the registrable domain relies on the Public Suffix List. For hosts without a registrable domain, apply the appropriate host-based rules.
+- **Same-site can still be cross-origin** when subdomains or ports differ. **HTTP and HTTPS are different sites** under schemeful evaluation.
+- **SameSite cookies depend on site context** and other cookie conditions; **CORS depends on origin** and governs JavaScript's permission to read responses.
+- **Same-site does not mean trustworthy.** A compromised subdomain can share a site with a sensitive API.
+- When using Spring Security on **Servlet or Reactive**, combine origin-accurate CORS, appropriate cookie policies, CSRF protection, authentication, and authorization. Clearly distinguish CORS, cookie, CSRF, and permission errors during troubleshooting.

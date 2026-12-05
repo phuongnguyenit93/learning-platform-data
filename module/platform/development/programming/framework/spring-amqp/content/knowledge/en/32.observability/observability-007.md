@@ -1,45 +1,45 @@
-# Theo dõi confirm nack, return, retry và dead-letter
+# Monitoring Confirm NACK, Return, Retry, and Dead-Lettering
 
-> **Chương:** Quan sát hệ thống  
-> **Module:** SPRING_AMQP — tích hợp RabbitMQ với Spring AMQP bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding; vận hành acknowledgment, retry, dead-letter, giao dịch và observability để xử lý bất đồng bộ đáng tin cậy.
+> **Chapter:** Observability  
+> **Module:** SPRING_AMQP — integrating RabbitMQ with Spring AMQP via `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings; operating acknowledgements, retries, dead-lettering, transactions, and observability for reliable asynchronous processing.
 >
-> **Phạm vi:** RabbitMQ **AMQP 0-9-1** với Spring Boot 3.x / Spring AMQP 3.x. Bài phân biệt tín hiệu của **producer**, **consumer** và **broker**; từ đó thiết kế metrics, log, trace, cảnh báo và phương án đối soát. Với Spring Boot 4.x / Spring AMQP 4.x, phải kiểm tra tên thuộc tính và API theo phiên bản.
+> **Scope:** RabbitMQ **AMQP 0-9-1** with Spring Boot 3.x / Spring AMQP 3.x. This lesson separates signals from **producer**, **consumer**, and **broker** to design metrics, logs, traces, alerts, and reconciliation strategies. For Spring Boot 4.x / Spring AMQP 4.x, check version-specific property names and APIs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đúng ý nghĩa **publisher confirm ACK/NACK**, **publisher return**, **consumer basic.ack/basic.nack**, retry và dead-letter.
-2. Phân biệt **publish đã được broker xác nhận**, **message đã được route**, **consumer đã xử lý thành công** và **nghiệp vụ đã commit**.
-3. Cấu hình `RabbitTemplate` với correlated publisher confirms, mandatory returns và `CorrelationData` để đo **kết quả publish theo từng event**.
-4. Gắn metrics/traces cho `@RabbitListener`; đo số lần retry, retry exhausted, latency, delivery trùng và lỗi handler.
-5. Đọc `x-death`, nhận diện nguyên nhân dead-letter, đo DLQ backlog/age mà không hiểu nhầm nó là bộ đếm mọi retry.
-6. Thiết kế dashboard/alert và runbook xử lý **confirm NACK, unroutable return, timeout, retry storm, DLQ tăng**.
-7. Kiểm thử fault injection để chứng minh mỗi tín hiệu được phát đúng và không đánh dấu message “thành công” quá sớm.
+1. Explain the exact meanings of **publisher confirm ACK/NACK**, **publisher return**, **consumer `basic.ack`/`basic.nack`**, retries, and dead-lettering.
+2. Distinguish **broker-confirmed publish**, **routed message**, **successful consumer processing**, and **committed business state**.
+3. Configure `RabbitTemplate` with correlated publisher confirms, mandatory returns, and `CorrelationData` to measure **publish outcomes per event**.
+4. Instrument `@RabbitListener` with metrics/traces; track retry counts, retry exhaustion, latency, duplicate deliveries, and handler errors.
+5. Read `x-death`, identify dead-letter causes, and measure DLQ backlog/age without mistaking it for a counter of all retries.
+6. Design dashboards, alerts, and runbooks for **confirm NACKs, unroutable returns, timeouts, retry storms, and growing DLQs**.
+7. Run fault-injection tests proving each signal fires properly and avoiding premature "success" markers.
 
-### Bối cảnh bài học
+### Lesson Context
 
-Dịch vụ Order phát `OrderCreated` qua `RabbitTemplate` vào direct exchange `orders.events.x`, routing key `order.created`. Dịch vụ Projection dùng `@RabbitListener` đọc `orders.created.q` và cập nhật database. Message hỏng được dead-letter tới `orders.created.dlq`.
+An Order service emits `OrderCreated` via `RabbitTemplate` to direct exchange `orders.events.x` with routing key `order.created`. A Projection service uses `@RabbitListener` to read `orders.created.q` and update its database. Failed messages are dead-lettered to `orders.created.dlq`.
 
-Khi dashboard báo “send success 100%”, một số đơn vẫn không có dữ liệu bên Projection. Nguyên nhân có thể là **publisher return**, producer chỉ đếm số lần gọi `send()`, consumer thất bại sau vài lần retry, hoặc message đã vào DLQ. Muốn biết nguyên nhân, phải đo **nhiều giai đoạn độc lập** thay vì một cờ `success`.
+When a dashboard reports "send success 100%", some orders still lack data in Projection. The cause might be a **publisher return**, a producer counting only `send()` calls, consumer failures after a few retries, or messages landing in the DLQ. Finding out requires measuring **multiple independent stages** instead of a single `success` flag.
 
-## 2. Cùng chữ ACK/NACK nhưng hai chiều khác nhau
+## 2. Same Words ACK/NACK, Two Opposite Directions
 
-| Tín hiệu | Ai gửi cho ai? | Nó trả lời câu hỏi gì? | Không chứng minh điều gì? |
+| Signal | Who sends to whom? | What question does it answer? | What does it NOT prove? |
 |---|---|---|---|
-| **Publisher confirm ACK** | RabbitMQ → producer, trên publisher channel | Broker đã xử lý publish theo điều kiện của queue/exchange liên quan | Không chứng minh message route vào **queue mong đợi** nếu không kiểm tra return; không chứng minh consumer đã chạy |
-| **Publisher confirm NACK** | RabbitMQ → producer | Broker không nhận trách nhiệm xử lý một hoặc nhiều publish | Không cho biết đầy đủ trạng thái nghiệp vụ ở consumer/DB |
-| **`basic.return`** | RabbitMQ → producer khi `mandatory=true` | Message không route được tới queue phù hợp (và không được xử lý qua một route thay thế đủ điều kiện) | Không có nghĩa publisher confirm sẽ là NACK |
-| **Consumer `basic.ack`** | Consumer → RabbitMQ | Consumer xác nhận delivery đã hoàn tất trách nhiệm ở broker | Không phải publisher confirm ACK; không tự đảm bảo DB và broker cùng commit nguyên tử |
-| **Consumer `basic.nack`/`basic.reject`** | Consumer → RabbitMQ | Delivery bị từ chối; có thể requeue hoặc dead-letter | Không phải publisher confirm NACK |
-| **Retry in listener** | Spring Retry → callback handler | Ứng dụng thử xử lý lại cùng delivery trong một luồng retry | Không phải một lần broker requeue/dead-letter mới |
-| **Dead-letter** | Broker → dead-letter exchange | Message rời queue nguồn do reject/expiration/limit theo policy | Không bảo đảm queue đích đã nhận bền vững trong mọi cấu hình |
+| **Publisher confirm ACK** | RabbitMQ → producer, on publisher channel | Broker handled the publish under applicable exchange/queue rules | Does not prove the message routed to the **expected queue** without checking returns; does not prove consumer ran |
+| **Publisher confirm NACK** | RabbitMQ → producer | Broker declined responsibility for one or more publishes | Does not reveal full business state on consumer/DB |
+| **`basic.return`** | RabbitMQ → producer when `mandatory=true` | Message could not route to a matching queue (and was not handled via an eligible alternate route) | Does not mean publisher confirm will be a NACK |
+| **Consumer `basic.ack`** | Consumer → RabbitMQ | Consumer confirms delivery completed its broker-side responsibility | Not a publisher confirm ACK; does not make DB and broker commit atomically |
+| **Consumer `basic.nack`/`basic.reject`** | Consumer → RabbitMQ | Delivery rejected; may be requeued or dead-lettered | Not a publisher confirm NACK |
+| **Retry in listener** | Spring Retry → handler callback | App retries processing the same delivery within one retry flow | Not a new broker requeue/dead-letter cycle |
+| **Dead-letter** | Broker → dead-letter exchange | Message left source queue due to reject/expiration/limit policy | Does not guarantee the target queue persisted it safely in every config |
 
-**Kết luận sớm:** “confirm ACK”, “không bị return” và “consumer ACK” là **ba cột kiểm chứng khác nhau**, chưa kể business transaction commit.
+**Early takeaway:** "confirm ACK", "not returned", and "consumer ACK" are **three separate verification pillars**, before even counting the business transaction commit.
 
-### 2.1. Một trường hợp dễ nhầm: return trước confirm ACK
+### 2.1. A Common Misconception: Return Before Confirm ACK
 
-Khi publish bắt buộc định tuyến (`mandatory=true`) tới exchange **đang tồn tại** nhưng không có binding tới queue nào:
+When publishing with mandatory routing (`mandatory=true`) to an **existing** exchange that has no matching queue binding:
 
 ```mermaid
 sequenceDiagram
@@ -47,92 +47,92 @@ sequenceDiagram
     participant X as RabbitMQ Exchange
     participant Q as Queue
     P->>X: basic.publish(mandatory=true, eventId=E42)
-    X--xQ: Không có binding khớp
+    X--xQ: No matching binding
     X-->>P: basic.return(replyText=NO_ROUTE)
     X-->>P: Publisher confirm basic.ack
     Note over P: return=true; confirm ACK=true
-    Note over P: Publish không vào queue đích
+    Note over P: Publish did not enter target queue
 ```
 
-RabbitMQ có thể phát **confirm ACK sau return** vì broker đã xác định message là unroutable và xử lý nó theo giao thức. Vì vậy:
+RabbitMQ can send a **confirm ACK after the return** because the broker determined the message is unroutable and handled it according to protocol. Therefore:
 
-- **Sai:** “`ack=true` nên đơn hàng chắc chắn đã được worker nhận”.
-- **Đúng:** “Broker ACK publish nhưng message bị returned; routing thất bại. Phải sửa exchange/binding/routing key”.
+- **Wrong:** "`ack=true`, so the order was definitely received by a worker."
+- **Right:** "Broker ACKed the publish, yet the message was returned; routing failed. Fix the exchange/binding/routing key."
 
-Với Spring AMQP và correlated confirms + returns, `CorrelationData.getReturned()` được điền **trước khi confirm future hoàn tất**. Do đó có thể kiểm tra cả hai khi xử lý `getFuture()`.
+With Spring AMQP correlated confirms + returns, `CorrelationData.getReturned()` is populated **before the confirm future completes**. Thus you can inspect both when handling `getFuture()`.
 
-### 2.2. Publisher NACK hiếm hơn return
+### 2.2. Publisher NACK Is Rarer Than Return
 
-Broker-generated publisher `basic.nack` thường dành cho những trường hợp lỗi nội bộ khiến broker không thể nhận trách nhiệm publish. Nó **không** được dùng thay cho việc message không có route. Ngoài ra Spring có thể tổng hợp kết quả NACK khi channel/connection đóng lúc còn confirm outstanding, với `reason` thể hiện nguyên nhân phía framework. **`reason` có thể null** đối với một số broker-generated NACK.
+Broker-generated publisher `basic.nack` is typically reserved for internal broker errors where the broker cannot take responsibility for a publish. It is **not** used to report an unroutable message. Additionally, Spring may synthesize a NACK result when the channel/connection closes while confirms are still outstanding, with `reason` describing the framework-side cause. **`reason` can be null** on some broker-generated NACKs.
 
-Đừng lấy “không thấy NACK” làm chỉ số duy nhất về sức khỏe publish. Phần lớn lỗi route phải được phát hiện bằng return; connection mất có thể tạo trạng thái **UNKNOWN**.
+Do not rely on "zero NACKs" as the sole metric of publish health. Most routing failures must be caught via returns; connection drops can leave outcomes in an **UNKNOWN** state.
 
-### 2.3. Sự kiện phát sinh trên hai tuyến
+### 2.3. Signals Across Two Paths
 
 ```mermaid
 flowchart TD
     P["Producer: RabbitTemplate.send"]
-    P --> PUB{"Kết quả publisher"}
-    PUB -->|ACK + no return| ROUTED["Broker xử lý publish"]
-    PUB -->|ACK + return| NR["Unroutable: sửa routing"]
-    PUB -->|NACK| NK["Publish không được xác nhận thành công"]
-    PUB -->|Timeout / disconnect| UN["UNKNOWN: đối soát eventId"]
+    P --> PUB{"Publisher result"}
+    PUB -->|ACK + no return| ROUTED["Broker handled publish"]
+    PUB -->|ACK + return| NR["Unroutable: fix routing"]
+    PUB -->|NACK| NK["Publish not confirmed"]
+    PUB -->|Timeout / disconnect| UN["UNKNOWN: reconcile eventId"]
     ROUTED --> Q["Work Queue"]
     Q --> C["@RabbitListener"]
     C -->|Handler + DB commit OK| A["Consumer ACK"]
-    C -->|Lỗi tạm thời| R["Retry có giới hạn / backoff"]
-    R -->|Thành công| A
-    R -->|Hết retry| X["Reject requeue=false"]
+    C -->|Transient error| R["Bounded retry / backoff"]
+    R -->|Success| A
+    R -->|Retries exhausted| X["Reject requeue=false"]
     X --> D["DLX -> DLQ"]
-    D --> OPS["Phân loại / sửa / replay có kiểm soát"]
+    D --> OPS["Triage / fix / controlled replay"]
 ```
 
-Đường này là mô hình logic, không phải lời hứa atomic end-to-end. Đặc biệt, mất xác nhận sau khi broker đã nhận message có thể dẫn đến duplicate khi producer retry; mất consumer ACK sau DB commit có thể dẫn đến redelivery.
+This diagram is a logical model, not an end-to-end atomic promise. In particular, losing confirmation after the broker already accepted the message can produce duplicates on producer retry; losing a consumer ACK after DB commit can trigger redelivery.
 
-## 3. Thiết kế một “sổ cái tín hiệu” theo eventId
+## 3. Designing a "Signal Ledger" by `eventId`
 
-Mỗi nghiệp vụ cần ít nhất hai nhóm ID:
+Every business flow needs at least two groups of IDs:
 
-| Trường | Định nghĩa | Giữ ổn định qua retry/replay? | Nên dùng làm metric label? |
+| Field | Definition | Stable across retry/replay? | Use as metric label? |
 |---|---|---|---|
-| `eventId` | ID nghiệp vụ duy nhất của sự kiện | **Có**; giữ nguyên khi phát lại cùng event | **Không**: cardinality rất cao |
-| `aggregateId`/`orderId` | Đơn hàng/thực thể mà event áp dụng | **Có** | Không trong metric chung |
-| `publishAttemptId` | ID một lần thử publish riêng | **Không**, tạo mới cho mỗi lần thử | Không |
-| `CorrelationData.id` | ID giúp Spring ghép confirm với publish | Unique cho từng in-flight publish attempt | Không |
-| `traceId`/`spanId` | Quan hệ các thao tác trong distributed trace | Theo trace context | Không dùng như metric label |
-| `exchange`, `routingKey` | Nơi gửi và khóa routing | Theo route | Có thể, nếu tập giá trị được kiểm soát và hữu hạn |
-| `queue`, `listenerId` | Nơi tiêu thụ và handler | Theo cấu hình | Có thể, nếu bounded cardinality |
-| `deliveryTag` | ID delivery **trong channel hiện tại** | **Không**; thay đổi khi redelivery | Không |
-| `retryAttempt`/`retry_count` | Lần thử xử lý theo quy tắc của ứng dụng | Theo chính sách, cần làm rõ nguồn | Nên dùng nhóm số/histogram, không nhãn tùy ý |
+| `eventId` | Unique business ID of the event | **Yes**; keep identical when replaying the same event | **No**: very high cardinality |
+| `aggregateId`/`orderId` | Order/entity affected by the event | **Yes** | Not in general metrics |
+| `publishAttemptId` | ID of a single publish attempt | **No**, regenerated per attempt | No |
+| `CorrelationData.id` | ID Spring uses to match confirms to publishes | Unique per in-flight publish attempt | No |
+| `traceId`/`spanId` | Relationship across operations in a distributed trace | Follows trace context | Do not use as metric labels |
+| `exchange`, `routingKey` | Target exchange and routing key | Per route | Possible if values are strictly bounded |
+| `queue`, `listenerId` | Consuming queue and handler | Per config | Possible if cardinality is bounded |
+| `deliveryTag` | Delivery ID **within the current channel** | **No**; changes on redelivery | No |
+| `retryAttempt`/`retry_count` | Processing attempt per application policy | Per policy; clarify source | Prefer numeric buckets/histograms, not arbitrary labels |
 
-Không dùng riêng `messageId` hay `deliveryTag` làm nguồn chân lý của business idempotency nếu producer không giữ ID ổn định. Đặt `eventId` trong body/header và dùng khóa duy nhất ở consumer database.
+Never rely solely on `messageId` or `deliveryTag` as the source of truth for business idempotency unless producers guarantee stable IDs. Put `eventId` in the payload/header and enforce a unique key in the consumer database.
 
-### 3.1. Chuỗi trạng thái nên ghi nhận
+### 3.1. State Sequence to Record
 
 ```text
 event_created
   -> publish_attempt_started
-  -> publish_sent (gọi send không ném lỗi)
+  -> publish_sent (send call did not throw)
   -> publish_confirm_ack / publish_confirm_nack / publish_returned
-  -> [hoặc publish_outcome_unknown: timeout, connection lost]
+  -> [or publish_outcome_unknown: timeout, connection lost]
   -> listener_delivery
   -> listener_attempt_failed / listener_attempt_succeeded
   -> retry_exhausted / dead_lettered / business_committed
   -> consumer_ack
 ```
 
-Đây là một **event audit/log model**, không khẳng định các trạng thái luôn tuyến tính. Return và confirm ACK có thể xảy ra cho **cùng publish attempt**; retry attempt và dead-letter có thể tách nhiều giai đoạn; một event có thể có nhiều publish attempts.
+This is an **event audit/log model**, not a claim that states are always linear. A return and confirm ACK can happen for **the same publish attempt**; retry attempts and dead-lettering can span multiple stages; one event can have multiple publish attempts.
 
-### 3.2. Quy tắc cardinality
+### 3.2. Cardinality Rules
 
-Trong metrics dùng labels ít giá trị: `app`, `result`, `exchange`, `queue`, `listener_id`, `exception_family` đã chuẩn hóa. Trong structured logs/traces lưu `eventId`, `correlationId`, `orderId` và stack trace đã được redaction. Không gắn payload, exception message nguyên văn, request ID hoặc routing key do người dùng tùy ý tạo vào metric label.
+In metrics, keep low-cardinality labels: `app`, `result`, `exchange`, `queue`, `listener_id`, and normalized `exception_family`. In structured logs/traces, record `eventId`, `correlationId`, `orderId`, and redacted stack traces. Never put raw payloads, verbatim exception messages, request IDs, or arbitrary user-supplied routing keys into metric labels.
 
-## 4. Cấu hình Spring Boot: có confirm và return thật
+## 4. Spring Boot Configuration: Real Confirms and Returns
 
-Ví dụ ứng dụng Spring Boot 3.x sử dụng RabbitMQ AMQP 0-9-1:
+Spring Boot 3.x application example using RabbitMQ AMQP 0-9-1:
 
 ```xml
-<!-- pom.xml: Spring Boot quản lý versions qua BOM -->
+<!-- pom.xml: Spring Boot manages versions via its BOM -->
 <dependencies>
     <dependency>
         <groupId>org.springframework.boot</groupId>
@@ -154,7 +154,7 @@ Ví dụ ứng dụng Spring Boot 3.x sử dụng RabbitMQ AMQP 0-9-1:
 ```
 
 ```yaml
-# application.yml — cấu hình mẫu cho bài thực hành
+# application.yml — sample configuration for the hands-on lab
 spring:
   application:
     name: order-service
@@ -183,17 +183,17 @@ management:
       application: order-service
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `publisher-confirm-type=correlated` cho phép nhận kết quả publisher ACK/NACK theo `CorrelationData`.
-- `publisher-returns=true` cho phép nhận `basic.return` trên connection factory.
-- `template.mandatory=true` yêu cầu broker trả message không định tuyến được (thay vì âm thầm bỏ theo luồng không mandatory).
-- `default-requeue-rejected=false` ngăn listener exception mặc định trở thành requeue nóng; **phải cấu hình DLX/DLQ** nếu muốn giữ lại message bị reject.
-- Actuator/Prometheus cho phép thu thập metrics từ app; nên bảo vệ endpoint bằng auth/network controls, không để lộ công khai dữ liệu nội bộ.
+- `publisher-confirm-type=correlated` enables publisher ACK/NACK results tied to `CorrelationData`.
+- `publisher-returns=true` enables `basic.return` callbacks on the connection factory.
+- `template.mandatory=true` instructs the broker to return unroutable messages (instead of silently dropping them as non-mandatory publishes).
+- `default-requeue-rejected=false` prevents listener exceptions from creating a hot requeue loop by default; **you must configure a DLX/DLQ** if rejected messages must be retained.
+- Actuator/Prometheus exposes app metrics; protect endpoints with authentication and network controls rather than exposing internal metadata publicly.
 
-Đừng bật `channelTransacted=true` trên publisher channel rồi đồng thời kỳ vọng publisher confirms: RabbitMQ **không hỗ trợ confirm mode và transactional mode trên cùng channel**. Nếu dùng BE1PC với AMQP channel transaction, mô hình quan sát commit khác publisher confirm.
+Never set `channelTransacted=true` on a publisher channel while also expecting publisher confirms: RabbitMQ **does not support confirm mode and transactional mode on the same channel**. If using BE1PC with AMQP channel transactions, commit observability differs from publisher confirms.
 
-## 5. Topology cho work queue và DLQ
+## 5. Topology for Work Queue and DLQ
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -238,23 +238,23 @@ public class OrderTopology {
 }
 ```
 
-Ở production, RabbitMQ **policy** thường tiện hơn hardcode `x-dead-letter-exchange` để thay đổi cấu hình mà không phải redeclare queue đang tồn tại với arguments mới. Ví dụ chỉ để minh họa; queue/exchange phải tồn tại trên đúng vhost và quyền `configure`/`write`/`read` phải phù hợp.
+In production, RabbitMQ **policies** are often more convenient than hardcoding `x-dead-letter-exchange` so configuration can change without redeclaring existing queues with new arguments. This example is illustrative; queues/exchanges must exist on the right vhost with proper `configure`/`write`/`read` permissions.
 
-**Quan trọng:** DLX cũng là một cơ chế publish nội bộ của broker. Dead-letter **có thể thất bại** nếu exchange/binding/queue đích không sẵn sàng. RabbitMQ thường dead-letter mà **không bật publisher confirms nội bộ** theo mặc định; quorum queue có lựa chọn **at-least-once dead-lettering** với điều kiện cấu hình phù hợp. Đừng khẳng định “message đã bị reject thì chắc chắn đã lưu an toàn trong DLQ”.
+**Important:** DLX is itself an internal broker publish. Dead-lettering **can fail** if the destination exchange/binding/queue is unavailable. By default RabbitMQ dead-letters **without internal publisher confirms**; quorum queues offer **at-least-once dead-lettering** under appropriate configuration. Never assume "rejected means safely stored in the DLQ".
 
-## 6. Theo dõi kết quả publisher theo từng lần gửi
+## 6. Tracking Publisher Outcomes Per Send
 
-### 6.1. Chọn callback hoặc CorrelationData future
+### 6.1. Choosing Callbacks or `CorrelationData` Futures
 
-Spring `RabbitTemplate` có:
+Spring's `RabbitTemplate` provides:
 
-- `setConfirmCallback((correlationData, ack, cause) -> ...)` cho publisher confirm.
-- `setReturnsCallback(returned -> ...)` cho returned message.
-- `CorrelationData.getFuture()` và `CorrelationData.getReturned()` để theo dõi từng publish attempt.
+- `setConfirmCallback((correlationData, ack, cause) -> ...)` for publisher confirms.
+- `setReturnsCallback(returned -> ...)` for returned messages.
+- `CorrelationData.getFuture()` and `CorrelationData.getReturned()` to track individual publish attempts.
 
-Mỗi `RabbitTemplate` chỉ có **một confirm callback** và **một returns callback**. Không để các bean khác nhau lần lượt đăng ký callback trên cùng template rồi ghi đè nhau. Với pipeline cần đo theo từng event, ví dụ dưới dùng **CorrelationData future**, tránh nhầm callback tổng hợp với callback của một attempt.
+Each `RabbitTemplate` supports only **one confirm callback** and **one returns callback**. Never have multiple beans overwrite callbacks on the same template. For per-event measurement pipelines, the example below uses **`CorrelationData` futures**, avoiding confusion between aggregate callbacks and single-attempt tracking.
 
-### 6.2. Publisher có metrics/structured logs
+### 6.2. Publisher with Metrics and Structured Logs
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -297,7 +297,7 @@ public class ObservableOrderPublisher {
             json.getBytes(StandardCharsets.UTF_8), properties
         );
 
-        // Một correlationId riêng cho từng publish attempt.
+        // Separate correlationId per publish attempt.
         String attemptId = UUID.randomUUID().toString();
         CorrelationData correlation = new CorrelationData(attemptId);
         long start = System.nanoTime();
@@ -311,7 +311,7 @@ public class ObservableOrderPublisher {
                 correlation
             );
         } catch (AmqpException sendError) {
-            // Lỗi đồng bộ: không đồng nghĩa broker chắc chắn chưa nhận.
+            // Synchronous failure: does not guarantee the broker did not receive it.
             metrics.counter("app.rabbit.publish.send_error").increment();
             log.error(
                 "rabbit.publish.send_error eventId={} attemptId={}",
@@ -325,12 +325,12 @@ public class ObservableOrderPublisher {
             .whenComplete((confirm, failure) -> {
                 final String outcome;
                 if (failure != null) {
-                    // Timeout / connection failure: kết quả có thể UNKNOWN.
+                    // Timeout / connection failure: outcome may be UNKNOWN.
                     outcome = "unknown";
                 } else if (!confirm.isAck()) {
                     outcome = "nack";
                 } else if (correlation.getReturned() != null) {
-                    // Có thể broker vừa ACK vừa trả NO_ROUTE.
+                    // Broker may both ACK and return NO_ROUTE.
                     outcome = "returned";
                 } else {
                     outcome = "ack_no_return";
@@ -365,20 +365,20 @@ public class ObservableOrderPublisher {
 }
 ```
 
-**Cách đọc kết quả:** `ack_no_return` nghĩa là broker xác nhận publish và không ghi nhận return trên attempt này theo cơ chế đã cấu hình. Nó **không** chứng minh Projection đã xử lý. `returned` nghĩa là message không route được như dự kiến dù broker có thể confirm ACK. `nack` là broker/framework không xác nhận thành công. `unknown` nghĩa là callback timeout hoặc lỗi khiến kết quả không chắc chắn.
+**How to read the outcomes:** `ack_no_return` means the broker confirmed the publish and no return was recorded on this attempt under the configured mode. It does **not** prove Projection processed it. `returned` means the message could not be routed as expected even though the broker may have confirm-ACKed. `nack` means broker/framework did not confirm success. `unknown` means the callback timed out or errored, leaving the outcome uncertain.
 
-**Lưu ý production:** `CompletableFuture.orTimeout` hoàn tất future bằng exception khi quá hạn; một broker confirm đến muộn không nên được dùng để “lật” trạng thái business event từ UNKNOWN sang ACK bằng cách sửa metric cũ. Hãy giữ một bảng/audit pending nếu cần đối soát kết quả muộn; không retry mù. Với instance crash trước callback, metrics sẽ thiếu kết quả: **trạng thái pending cần nằm ở nguồn lưu bền vững** nếu có yêu cầu không mất event (ví dụ transactional outbox).
+**Production note:** `CompletableFuture.orTimeout` completes the future exceptionally on expiry; a late-arriving broker confirm should not "flip" a business event from UNKNOWN to ACK by mutating old metrics. Keep a pending audit/table if late outcomes must be reconciled; never retry blindly. If an instance crashes before the callback fires, metrics miss the outcome: **pending state must live in durable storage** when zero event loss is required (e.g., transactional outbox).
 
-### 6.3. CorrelationData và returned headers
+### 6.3. `CorrelationData` and Returned Headers
 
-Nếu dùng publisher returns, `CorrelationData` phải có ID unique cho mỗi in-flight attempt để Spring gắn đúng returned message. RabbitMQ sẽ gửi `basic.return` **trước** publisher confirm khi message unroutable và mandatory, và Spring bảo đảm trường returned được điền trước khi confirm future hoàn tất trong chế độ tương ứng.
+When using publisher returns, `CorrelationData` must carry a unique ID per in-flight attempt so Spring can attach the returned message accurately. RabbitMQ sends `basic.return` **before** the publisher confirm when a mandatory message is unroutable, and Spring guarantees the returned field is populated before the confirm future completes in correlated mode.
 
-Một `RabbitTemplate.ReturnsCallback` chung có thể đo tổng số returns trên toàn template; nhưng để gán **eventId** cho return, phải lấy message properties/header của returned message hoặc dựa vào `CorrelationData.getReturned()`. Tránh ghi payload thô vào log nếu nó chứa PII, token hoặc dữ liệu tài chính.
+A global `RabbitTemplate.ReturnsCallback` can count total returns across the template; however, to attribute a return to an **`eventId`**, extract properties/headers from the returned message or inspect `CorrelationData.getReturned()`. Avoid logging raw payloads if they contain PII, tokens, or financial data.
 
-### 6.4. Nếu cần một callback toàn template
+### 6.4. If You Need a Template-Wide Callback
 
 ```java
-// Gắn MỘT lần vào RabbitTemplate được quản lý; minh họa API:
+// Attach ONCE to a managed RabbitTemplate; API illustration:
 rabbitTemplate.setConfirmCallback((correlation, ack, cause) -> {
     if (!ack) {
         log.warn("Publisher NACK corrId={} cause={}",
@@ -395,23 +395,23 @@ rabbitTemplate.setReturnsCallback(returned -> {
 });
 ```
 
-Đây là **đoạn minh họa nhúng trong configuration bean**: giả định `rabbitTemplate` và `log` đã có sẵn. Không đồng thời dùng đoạn này để đếm lại **cùng một** publisher outcome đã được đếm qua future ở mục 6.2, nếu không dashboard có thể đếm đôi. Chọn một nguồn đếm chuẩn và thiết kế callback cho toàn template có chủ sở hữu duy nhất.
+This is an **illustrative snippet embedded in a configuration bean**, assuming `rabbitTemplate` and `log` exist. Do not simultaneously use this to re-count **the same** publisher outcome already counted by the future in Section 6.2, or dashboards will double-count. Pick one canonical counting source and assign a single owner for template-wide callbacks.
 
-## 7. Quan sát @RabbitListener và các lần retry
+## 7. Observing `@RabbitListener` and Retries
 
-Mỗi **delivery** có thể gây nhiều **handler attempts**, nhất là khi Spring Retry thực hiện retry tại chỗ. Đếm mỗi `@RabbitListener` invocation như một broker redelivery là sai.
+Each **delivery** can trigger multiple **handler attempts**, especially when Spring Retry retries in-process. Counting every `@RabbitListener` invocation as a broker redelivery is wrong.
 
-### 7.1. Ba cấp cần đo
+### 7.1. Three Levels to Measure
 
-| Cấp | Mốc đếm | Ý nghĩa |
+| Level | Measurement point | Meaning |
 |---|---|---|
-| Broker delivery | RabbitMQ giao message cho consumer | Một lần giao thực tế; `redelivered` biểu thị lần giao lại theo broker |
-| Handler attempt | Ứng dụng chạy body của listener | Có thể nhiều lần cho một delivery nếu dùng stateless retry |
-| Business commit | Transaction DB hoặc side effect thành công | Kết quả thực tế; nên có business audit và idempotency |
+| Broker delivery | RabbitMQ delivers message to consumer | One actual delivery; `redelivered` indicates broker-side redelivery |
+| Handler attempt | App executes listener body | May run multiple times per delivery when using stateless retry |
+| Business commit | DB transaction or side effect succeeds | Actual outcome; should have business audit and idempotency |
 
-Vì vậy, dashboard cần chỉ số riêng: `delivery.redelivered`, `listener.attempt.failure`, `retry.exhausted`, `business.commit.success`, `duplicate.suppressed`.
+Therefore, dashboards need distinct metrics: `delivery.redelivered`, `listener.attempt.failure`, `retry.exhausted`, `business.commit.success`, and `duplicate.suppressed`.
 
-### 7.2. Container có retry hữu hạn và DLQ
+### 7.2. Container with Bounded Retry and DLQ
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -466,13 +466,13 @@ public class ObservedListenerConfig {
 }
 ```
 
-Trong ví dụ, retry **stateless** xảy ra trong listener advice với backoff hữu hạn. `maxRetries(2)` biểu diễn **hai lần thử lại** theo retry builder bên cạnh lần xử lý ban đầu; cần xác minh con số thực bằng test và metric handler attempt khi nâng version. Khi recoverer ném `AmqpRejectAndDontRequeueException`, container reject không requeue để broker dead-letter nếu DLX/binding phù hợp.
+In this example, **stateless** retries run inside listener advice with bounded backoff. `maxRetries(2)` expresses **two retries** per the retry builder alongside the initial attempt; verify the exact count via tests and handler attempt metrics when upgrading versions. When the recoverer throws `AmqpRejectAndDontRequeueException`, the container rejects without requeue so the broker dead-letters it if DLX/bindings are configured.
 
-**Điều cần tránh:** recoverer mặc định hoặc một recoverer trả về bình thường có thể coi message đã được xử lý và container ack nó, **không tự vào DLQ**. Nếu dùng `RepublishMessageRecoverer`, message được **ứng dụng publish lại** vào exchange khác; đó không phải broker `x-death` mặc định. Khi cần đảm bảo republish lỗi được broker nhận, cân nhắc `RepublishMessageRecovererWithConfirms` và kiểm thử route/return.
+**What to avoid:** the default recoverer or a recoverer that returns normally treats the message as handled so the container ACKs it, **without sending it to the DLQ**. When using `RepublishMessageRecoverer`, the **application republishes** the message to another exchange; that does not create broker `x-death` by default. When error republishing must be confirmed by the broker, consider `RepublishMessageRecovererWithConfirms` and test routes/returns.
 
-Với DB transaction bên ngoài và rollback cần đi qua broker, **stateful retry** có thể phù hợp hơn stateless; đừng copy cấu hình ví dụ này sang workflow có transaction quan trọng mà không xác minh semantics. Với listener bất đồng bộ (`CompletableFuture`, Kotlin `suspend`), cần kiểm tra advice/ack lifecycle theo phiên bản và không kỳ vọng retry đồng bộ tự bắt được lỗi phát sinh sau callback.
+With an outer DB transaction whose rollback must go back through the broker, **stateful retry** may fit better than stateless; never copy this sample configuration into critical transactional workflows without verifying semantics. For async listeners (`CompletableFuture`, Kotlin `suspend`), verify advice/ACK lifecycle in your version and do not expect synchronous retry to catch errors occurring after callback return.
 
-### 7.3. Handler đo attempts và kết quả nghiệp vụ
+### 7.3. Handler Measuring Attempts and Business Outcomes
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -507,9 +507,9 @@ public class ObservedOrderListener {
         boolean redelivered =
             raw.getMessageProperties().isRedelivered();
         if (redelivered) {
-            // Đếm theo delivery nếu không dùng retry advice ở tầng method;
-            // ở ví dụ này callback có thể chạy nhiều lần cho một delivery.
-            // Vì vậy tên metric là attempt.redelivered, không phải delivery count.
+            // Counts per delivery if method-level retry advice is not used;
+            // in this example the callback may run multiple times for one delivery.
+            // Thus the metric is named attempt.redelivered, not delivery count.
             metrics.counter(
                 "app.rabbit.listener.attempt.redelivered",
                 "queue", OrderRoutes.WORK
@@ -527,71 +527,71 @@ public class ObservedOrderListener {
                 "app.rabbit.listener.attempt.result",
                 "outcome", "failed"
             ).increment();
-            throw ex; // Để advice/container quyết định retry/reject.
+            throw ex; // Let advice/container decide retry/reject.
         }
     }
 }
 ```
 
-`ProjectionService` là service nghiệp vụ cần viết riêng; nó chỉ được trả về thành công sau khi transaction cần thiết commit. Nếu đã xử lý `eventId` từ trước, nó phải bỏ qua side effect trùng và trả về theo idempotency policy. Tác dụng phụ HTTP/DB ngoài transaction cần quản lý riêng.
+`ProjectionService` is a business service you implement separately; it must return normally only after required transactions commit. If an `eventId` was already applied earlier, it must skip duplicate side effects and return per idempotency policy. HTTP/DB side effects outside the transaction must be managed explicitly.
 
-**Điểm tinh tế:** Với retry advice gọi lại cùng listener method, counter `attempt.redelivered` đo số **attempts trên một delivery có redelivered flag**, không phải số broker deliveries độc lập. Nếu cần đếm delivery chính xác, đặt instrumentation ở container/consumer receive boundary hoặc broker metrics, không đặt đếm đó trong handler bị retry.
+**Subtlety:** When retry advice re-invokes the same listener method, `attempt.redelivered` counts **attempts on a delivery marked redelivered**, not independent broker deliveries. To count exact deliveries, place instrumentation at the container/consumer receive boundary or use broker metrics, rather than counting inside a retried handler.
 
-### 7.4. Khi nào nên đếm consumer nack?
+### 7.4. When Should You Count Consumer NACKs?
 
-Trong chế độ `AcknowledgeMode.AUTO` của listener container, app thường **không gọi trực tiếp `basicNack`**. Lỗi handler có thể được chuyển thành reject/nack theo policy. Khi đó nguồn đếm “consumer nack/reject” chính xác có thể là:
+Under the listener container's `AcknowledgeMode.AUTO`, the app normally **does not call `basicNack` directly**. Handler exceptions translate to reject/nack per policy. Accurate sources for "consumer nack/reject" counts include:
 
-- Metric broker về nack/reject/delivery theo queue hoặc node, nếu plugin/collector phiên bản đó xuất đúng metric.
-- Log/callback của listener error/recoverer phân loại nguyên nhân.
-- Quarantine/DLQ arrival và `x-death.reason`.
+- Broker metrics for nack/reject/deliveries by queue or node, if your plugin/collector version exports them.
+- Listener error/recoverer logs or callbacks classifying the cause.
+- Quarantine/DLQ arrivals and `x-death.reason`.
 
-Không dùng `failed attempts = consumer nacks`: ba lần thử trong handler có thể chỉ dẫn tới **một** lần reject cuối cùng.
+Never assume `failed attempts = consumer nacks`: three attempts inside the handler can result in **one** final reject.
 
-## 8. Dead-letter: đo cái gì, đọc x-death thế nào?
+## 8. Dead-Lettering: What to Measure and How to Read `x-death`
 
-RabbitMQ dead-letter một message từ source queue khi có một trong các sự kiện thường gặp:
+RabbitMQ dead-letters a message from a source queue upon one of these common events:
 
-1. Consumer reject/nack với `requeue=false`.
-2. Message TTL hết hạn.
-3. Queue vượt giới hạn độ dài và policy overflow khiến message bị loại.
-4. Quorum queue vượt **delivery limit** của nó.
+1. Consumer rejects/nacks with `requeue=false`.
+2. Message TTL expires.
+3. Queue exceeds length limits and overflow policy drops/dead-letters it.
+4. Quorum queue exceeds its **delivery limit**.
 
-RabbitMQ bổ sung metadata dead-letter vào headers và có thể thay exchange/routing key trên hành trình mới.
+RabbitMQ adds dead-letter metadata to headers and may change the exchange/routing key on the new path.
 
-### 8.1. Metadata quan trọng
+### 8.1. Important Metadata
 
-| Metadata | Ý nghĩa | Giới hạn |
+| Metadata | Meaning | Limitation |
 |---|---|---|
-| `x-death` | Lịch sử dead-letter của message, nén theo cặp **queue + reason** | Không phải tổng số lần retry tại chỗ, không đếm mọi lần requeue |
-| `x-first-death-queue` | Queue đầu tiên dead-letter message | Giữ lịch sử nguồn ban đầu |
-| `x-first-death-reason` | Lý do dead-letter đầu tiên | Không thay đổi theo những lần dead-letter sau |
-| `x-last-death-queue` | Queue dead-letter gần nhất | Có thể thay đổi qua nhiều hop |
-| `x-last-death-reason` | Lý do dead-letter gần nhất | Chỉ nói về dead-letter hop gần nhất |
-| `x-delivery-count` | Metadata của quorum queues theo phiên bản và delivery-limit semantics | Không đồng nghĩa số lần handler retry trong Spring |
-| `retry_count` | Header/metadata ứng dụng hoặc Spring AMQP cho một số mô hình republish retry | Phải xác định ai tăng và phiên bản; không cộng mù với x-death |
+| `x-death` | Dead-letter history of the message, collapsed by **queue + reason** pair | Not total in-process retries; does not count every requeue |
+| `x-first-death-queue` | First queue that dead-lettered the message | Preserves initial origin |
+| `x-first-death-reason` | Reason for the first dead-lettering | Does not change on subsequent dead-letter hops |
+| `x-last-death-queue` | Most recent dead-lettering queue | Can change across multiple hops |
+| `x-last-death-reason` | Most recent dead-lettering reason | Reflects only the latest dead-letter hop |
+| `x-delivery-count` | Quorum queue metadata per version and delivery-limit semantics | Not synonymous with Spring handler retry count |
+| `retry_count` | Application or Spring AMQP header/metadata in some republish retry flows | Must verify who increments it and version behavior; never blindly add to `x-death` |
 
-`x-death.reason` thường gặp: `rejected`, `expired`, `maxlen`, `delivery_limit`. `x-death` được gộp theo **queue và reason**, nên một item với `count=3` không có nghĩa là đây là retry lần 3 của business event nếu message đã đi qua nhiều queue/hop khác.
+Common `x-death.reason` values: `rejected`, `expired`, `maxlen`, `delivery_limit`. `x-death` entries are grouped by **queue and reason**, so an entry with `count=3` does not mean it is the 3rd retry of the business event if the message hopped across multiple queues.
 
-Từ RabbitMQ 4.0, broker không tin các `x-death` client tự gửi như một nguồn lịch sử broker. Đừng cố tự tạo header `x-death` để giả lập retry count khi republish. Spring AMQP 3.2 có hỗ trợ `retry_count` để phục vụ luồng retry qua broker; code và dashboard phải kiểm tra nguồn giá trị này trong version đang dùng.
+Since RabbitMQ 4.0, the broker does not trust client-supplied `x-death` headers as broker history. Never forge `x-death` headers to fake retry counts when republishing. Spring AMQP 3.2 supports `retry_count` for broker-mediated retry flows; verify the source of that header in your running version before relying on it in code or dashboards.
 
-### 8.2. Tại sao chỉ đo DLQ depth chưa đủ?
+### 8.2. Why Measuring DLQ Depth Alone Is Not Enough
 
-`messages_ready` trong DLQ cho biết số message hiện đang chờ. Nó **không phải tốc độ message mới bị dead-letter** nếu có worker liên tục drain DLQ, không chứng minh mọi message dead-letter đều tới nơi, và không cho biết sự kiện lỗi cũ nhất đã tồn tại bao lâu.
+`messages_ready` in the DLQ shows how many messages are currently waiting. It is **not the rate of newly dead-lettered messages** if a worker drains the DLQ continuously, does not prove every dead-lettered message arrived, and does not show how old the oldest failed event is.
 
-Nên đo bốn tín hiệu:
+Measure four signals:
 
-- **DLQ depth:** bao nhiêu message đang ở DLQ (ready và, khi cần, unacked).
-- **DLQ ingress rate:** bao nhiêu message mới được chuyển vào DLQ trong mỗi cửa sổ thời gian (dựa trên metric broker phù hợp hoặc collector/audit riêng).
-- **Oldest DLQ message age:** thời gian từ lúc message bắt đầu chờ điều tra; tùy collector, cần lưu `firstFailedAt` vì message `timestamp` của producer không đồng nghĩa lúc dead-letter.
-- **Dead-letter reason distribution:** tỷ lệ `rejected`, `expired`, `maxlen`, `delivery_limit` và đường đi của từng source queue.
+- **DLQ depth:** how many messages are currently in the DLQ (ready and, if relevant, unacked).
+- **DLQ ingress rate:** how many new messages entered the DLQ per window (from matching broker metrics or a dedicated collector/audit).
+- **Oldest DLQ message age:** how long the oldest message has been waiting for triage; store `firstFailedAt` since producer `timestamp` is not dead-letter time.
+- **Dead-letter reason distribution:** breakdown of `rejected`, `expired`, `maxlen`, `delivery_limit`, and paths per source queue.
 
-**Không tạo listener “chỉ để quan sát” mà trả về bình thường trên DLQ**: với AUTO ack nó sẽ tiêu thụ/xóa message trong DLQ. Nếu cần chuyên trách quarantine, chỉ ack sau khi **ghi lại bản sao/metadata bền vững**, và phải có quy trình replay.
+**Never create a "logging-only" listener on the DLQ that returns normally**: under AUTO ack it will consume and delete messages from the DLQ. If you run a dedicated quarantine service, ACK only after **persisting a durable copy/metadata**, and pair it with a replay workflow.
 
-### 8.3. Cách kiểm tra headers trong một message đã cách ly
+### 8.3. Inspecting Headers on a Quarantined Message
 
 ```java
-// Khi một quarantine consumer đã thực sự có trách nhiệm
-// nhận và lưu message vào kho bền vững trước khi ack:
+// When a quarantine consumer is genuinely responsible
+// for receiving and persisting the message durably before ack:
 MessageProperties props = raw.getMessageProperties();
 Object xDeath = props.getHeaders().get("x-death");
 Object firstReason =
@@ -608,27 +608,27 @@ log.info(
 );
 ```
 
-Đây là **code fragment** trong một handler đã được thiết kế, không phải một listener tự đăng ký để xóa DLQ. Khi log `x-death`, tránh ghi raw payload/stack trace chứa dữ liệu nhạy cảm; normalize reason/queue trước khi dùng làm metric labels.
+This is a **code fragment** inside a properly designed handler, not a listener registered just to drain a DLQ. When logging `x-death`, avoid logging raw payloads/stack traces containing sensitive data; normalize reason/queue names before using them as metric labels.
 
-### 8.4. Cần biết broker dead-letter cũng có thể thất bại
+### 8.4. Remember Broker Dead-Lettering Can Fail Too
 
-Nếu DLX không tồn tại, binding sai hoặc target queue không sẵn sàng, message có thể không xuất hiện trong DLQ như kỳ vọng. RabbitMQ **quorum queues** có cơ chế at-least-once dead-lettering dùng publisher confirms nội bộ khi cấu hình phù hợp; cấu hình mặc định của nhiều queue không có bảo đảm này. Vì vậy, ngoài depth nên kiểm tra broker logs/metrics về dead-letter thất bại và **kiểm thử thực tế** đường đi từ source queue tới DLQ.
+If the DLX does not exist, a binding is wrong, or the target queue is unavailable, messages may never reach the DLQ as expected. RabbitMQ **quorum queues** support at-least-once dead-lettering using internal publisher confirms when properly configured; default settings on many queues do not provide that guarantee. Therefore, alongside depth, monitor broker logs/metrics for dead-letter failures and **actually test** the path from source queue to DLQ.
 
-## 9. Micrometer Observation, metrics broker và distributed tracing
+## 9. Micrometer Observation, Broker Metrics, and Distributed Tracing
 
-### 9.1. Đừng nhầm ba nguồn dữ liệu
+### 9.1. Do Not Confuse Three Data Sources
 
-| Nguồn | Quan sát được | Không thể tự quan sát |
+| Source | Can observe | Cannot observe by itself |
 |---|---|---|
-| **RabbitMQ Prometheus plugin** | Connections, channels, queue backlog, deliver/ack/nack/return/routing theo mức chi tiết plugin cung cấp | Business transaction commit hoặc eventId cụ thể |
-| **Spring AMQP / Micrometer** | Latency và outcome của template/listener, observations/traces, custom application counters | Mọi dead-letter hop ở broker khi app không nhìn thấy |
-| **Database/business audit** | Event đã áp dụng, duplicate bị chặn, version nghiệp vụ, outbox pending/sent | Trạng thái network/broker confirm nếu không lưu riêng |
+| **RabbitMQ Prometheus plugin** | Connections, channels, queue backlog, deliver/ack/nack/return/routing at the plugin's configured detail level | Business transaction commits or individual `eventId`s |
+| **Spring AMQP / Micrometer** | Template/listener latency and outcomes, observations/traces, custom application counters | Broker-internal dead-letter hops invisible to the app |
+| **Database / business audit** | Applied events, suppressed duplicates, business version, outbox pending/sent | Network/broker confirm state unless explicitly stored |
 
-Một dashboard đáng tin cậy phải kết nối cả ba lớp này. Nếu chỉ thấy `queue_ready=0`, message có thể đã xử lý xong, bị dead-letter, bị routing sai hoặc chưa được publish.
+A reliable dashboard connects all three layers. Seeing `queue_ready=0` alone could mean messages finished processing, were dead-lettered, misrouted, or were never published.
 
-### 9.2. Bật Micrometer Observation
+### 9.2. Enabling Micrometer Observation
 
-Từ Spring AMQP 3.0, `RabbitTemplate` và listener containers hỗ trợ Micrometer Observation. Với template/factory custom bean, có thể bật:
+Since Spring AMQP 3.0, `RabbitTemplate` and listener containers support Micrometer Observation. For custom template/factory beans:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -647,88 +647,88 @@ class RabbitObservationConfiguration {
         return template;
     }
 
-    // Có thể tích hợp observationEnabled vào factory ở mục 7.2,
-    // tránh đăng ký thêm factory cùng tên hay tạo listener trùng.
+    // observationEnabled can be folded into the factory in Section 7.2,
+    // avoiding duplicate factories with the same name or duplicate listeners.
 }
 ```
 
-Trong mục 7.2, `factory.setObservationEnabled(true)` đã bật observation cho annotated listener dùng factory đó. **Observation thay thế các Micrometer timers tự động riêng của container** khi được bật, tránh đếm trùng giữa timer legacy và timer của observation. Các meter mặc định không đo hết NACK/return/retry exhaustion: cần custom counters từ phần 6–8.
+In Section 7.2, `factory.setObservationEnabled(true)` enabled observation for annotated listeners using that factory. **Observation replaces the container's built-in legacy Micrometer timers** when enabled, preventing double-counting between legacy and observation timers. Default meters do not capture NACKs/returns/retry exhaustion: add the custom counters from Sections 6–8.
 
-Micrometer Observation còn hỗ trợ context propagation và tracing tùy `ObservationRegistry`/tracing bridge được cấu hình. Một trace nối producer → consumer giúp xem thời gian chờ và xử lý, nhưng nếu retry/republish tạo message mới phải thiết kế propagation/correlation phù hợp, không giả định mọi retry tự giữ cùng trace.
+Micrometer Observation also supports context propagation and tracing depending on the configured `ObservationRegistry` and tracing bridge. A trace linking producer → consumer shows wait and processing intervals, yet if retries/republishes create new messages, design propagation/correlation intentionally rather than assuming every retry preserves the same trace.
 
-### 9.3. Broker metrics: một cách triển khai
+### 9.3. Broker Metrics: One Deployment Approach
 
-RabbitMQ có plugin `rabbitmq_prometheus` để xuất các metrics node/connection/queue. Việc bật plugin là thao tác quản trị **ngoài ứng dụng**, ví dụ trên môi trường test:
+RabbitMQ provides the `rabbitmq_prometheus` plugin to export node/connection/queue metrics. Enabling the plugin is an administrative action **outside the application**, e.g. in a test environment:
 
 ```bash
 rabbitmq-plugins enable rabbitmq_prometheus
 ```
 
-Collector có thể scrape endpoint Prometheus của RabbitMQ trên port phù hợp (thường `15692`). Tên series và mức độ chi tiết (per-queue vs aggregate, detailed family) phụ thuộc phiên bản/plugin và endpoint được scrape. Không sao chép một biểu thức PromQL bất kỳ rồi khẳng định nó có sẵn trong mọi RabbitMQ.
+A collector scrapes RabbitMQ's Prometheus endpoint on the configured port (typically `15692`). Exact series names and granularity (per-queue vs. aggregate, detailed families) depend on version/plugin and scraped endpoint. Never copy an arbitrary PromQL expression assuming it exists identically in every RabbitMQ setup.
 
-Ứng dụng Spring Boot có thể mở `/actuator/prometheus` (nếu đã expose và có registry). **Bảo vệ endpoint**, tách metric của ứng dụng với metric broker, gắn labels `environment`/`app`/`queue` từ danh sách cấu hình có kiểm soát.
+Spring Boot apps can expose `/actuator/prometheus` (when enabled with the Prometheus registry). **Secure the endpoint**, separate application metrics from broker metrics, and attach `environment`/`app`/`queue` labels from a controlled allowlist.
 
-### 9.4. Bảng mapping tín hiệu và nguồn đo
+### 9.4. Mapping Signals to Measurement Sources
 
-| Signal | Nguồn đề xuất | Nhãn/metadata | Mục tiêu |
+| Signal | Suggested source | Labels / metadata | Goal |
 |---|---|---|---|
-| Publish attempts | Custom Micrometer counter | app, exchange | Bao nhiêu attempt producer đã khởi tạo |
-| Publisher ACK/NACK/RETURN/UNKNOWN | `CorrelationData` future và optional callbacks | outcome, exchange | Tách route lỗi, NACK và timeout |
-| Publish confirm latency | Custom timer | outcome, exchange | Đo thời gian từ send tới outcome |
-| Listener processing latency | Spring Observation | listener id, destination | Biết xử lý nhanh/chậm và error |
-| Handler failed attempts | Custom counter trong handler/retry layer | exception family, listener id | Tìm lỗi lặp trong Spring Retry |
-| Retry exhausted | MessageRecoverer / retry listener | queue, cause family | Đo số event vượt retry budget |
-| Consumer redeliveries | RabbitMQ metric + header `redelivered` | queue / eventId trong log | Điều tra mất ack/consumer crash |
-| Nack/reject | Broker metrics và container error handler | queue, reason | Chẩn đoán requeue nóng hoặc reject |
-| DLQ ready/unacked | Broker metrics | queue/vhost | Đo backlog chờ xử lý |
-| Dead-letter ingress/failure | Broker metric/log hoặc quarantine audit | source queue, reason | Phát hiện source queue đang thải message |
-| Business processed/deduplicated | DB/inbox + custom counter | consumer logical name | Kiểm chứng hiệu ứng nghiệp vụ |
-| Outbox pending age | DB query + metrics | event type, status | Phát hiện DB đã commit nhưng sự kiện chưa publish |
+| Publish attempts | Custom Micrometer counter | app, exchange | How many send attempts the producer initiated |
+| Publisher ACK/NACK/RETURN/UNKNOWN | `CorrelationData` future and optional callbacks | outcome, exchange | Separate routing errors, NACKs, and timeouts |
+| Publish confirm latency | Custom timer | outcome, exchange | Measure time from send to outcome |
+| Listener processing latency | Spring Observation | listener id, destination | Spot fast/slow handlers and errors |
+| Handler failed attempts | Custom counter in handler/retry layer | exception family, listener id | Catch recurring failures inside Spring Retry |
+| Retry exhausted | `MessageRecoverer` / retry listener | queue, cause family | Count events exhausting retry budget |
+| Consumer redeliveries | RabbitMQ metrics + `redelivered` header | queue / `eventId` in logs | Investigate lost ACKs / consumer crashes |
+| Nack/reject | Broker metrics and container error handler | queue, reason | Diagnose hot requeues or rejects |
+| DLQ ready/unacked | Broker metrics | queue/vhost | Measure backlog awaiting triage |
+| Dead-letter ingress/failure | Broker metric/log or quarantine audit | source queue, reason | Detect source queues shedding messages |
+| Business processed/deduplicated | DB/inbox + custom counter | logical consumer name | Verify real business effects |
+| Outbox pending age | DB query + metrics | event type, status | Catch events committed to DB but not yet published |
 
-## 10. Dashboard và SLO phải trả lời đúng câu hỏi
+## 10. Dashboards and SLOs Must Answer the Right Questions
 
-### 10.1. Dashboard producer
+### 10.1. Producer Dashboard
 
-Hiển thị **theo thời gian**, không chỉ tổng số từ khi app start:
+Show rates **over time**, not just cumulative totals since startup:
 
-- Tổng `publish.attempt` và tốc độ attempt/s.
-- `publish.result` chia `ack_no_return`, `returned`, `nack`, `unknown`.
-- p50/p95/p99 `publish.confirm.latency`, số pending confirm và channel/connection errors.
-- Tỷ lệ `returned / attempts` theo exchange/routing config.
-- Outbox pending count/age nếu event gắn với database transaction.
+- Total `publish.attempt` and attempts/s.
+- `publish.result` split into `ack_no_return`, `returned`, `nack`, and `unknown`.
+- p50/p95/p99 `publish.confirm.latency`, pending confirm count, and channel/connection errors.
+- `returned / attempts` ratio by exchange/routing configuration.
+- Outbox pending count/age if events originate from database transactions.
 
-Định nghĩa **“publish accepted”** cho ứng dụng phải có điều kiện rõ ràng, chẳng hạn publisher ACK **và** không có return trên mandatory publish tới route mong đợi. Ngay cả vậy, để đo “đã xử lý xong” vẫn cần consumer/DB audit.
+Define **"publish accepted"** rigorously—for instance, publisher ACK **and** no return on a mandatory publish to the expected route. Even then, proving "fully processed" still requires consumer/DB audits.
 
-### 10.2. Dashboard consumer
+### 10.2. Consumer Dashboard
 
-- Handler attempts/s, failure attempts/s, retry exhausted/s.
-- Handler latency p95/p99, concurrency, prefetch, DB/HTTP downstream latency.
-- Consumer ACK/NACK/reject/redeliver theo broker.
-- DLQ ingress/depth/oldest age và phân bố `x-death.reason`.
-- Số `eventId` đã xử lý một lần và số duplicate bị chặn.
-- Queue ready/unacked và consumer count; không gộp “ready=0” với “mọi đơn đã hoàn tất”.
+- Handler attempts/s, failure attempts/s, and retry exhausted/s.
+- Handler latency p95/p99, concurrency, prefetch, and downstream DB/HTTP latency.
+- Consumer ACK/NACK/reject/redeliver rates from the broker.
+- DLQ ingress/depth/oldest age and `x-death.reason` breakdown.
+- Count of unique `eventId`s applied once and duplicates suppressed.
+- Queue ready/unacked and consumer count; never equate `ready=0` with "all orders finished".
 
-### 10.3. Các ngưỡng cảnh báo minh họa
+### 10.3. Illustrative Alert Thresholds
 
-| Điều kiện | Mức thử nghiệm (tự hiệu chỉnh) | Tác động và người xử lý |
+| Condition | Lab threshold (tune to baseline) | Impact and owner |
 |---|---|---|
-| Publisher NACK > 0 trong 5 phút | Cảnh báo sau khi vượt baseline | Producer/broker team; kiểm tra broker internal errors |
-| Returned > 0 ở route phải có binding | Cảnh báo sớm | Platform/topology team; có khả năng mất event đích |
-| UNKNOWN tăng liên tục | Theo số event chưa đối soát và tuổi pending | SRE/on-call; kiểm tra network/confirm latency, outbox |
-| Retry exhausted > 0 | Theo SLO nghiệp vụ | Consumer owner; phân loại exception và DLQ |
-| DLQ oldest age vượt 15 phút | Ví dụ cho luồng có SLA ngắn | Ops phải triage/replay; ngưỡng thực tế tùy nghiệp vụ |
-| DLQ ingress tăng nhanh | Rate cao hơn baseline | Kiểm tra schema drift, dependency outage, poison message |
-| Redelivery spike sau broker restart | Có thể chấp nhận ngắn hạn | Đảm bảo idempotency và không có duplicate side effect |
-| Publish success cao nhưng business success thấp | Đối soát eventId/outbox và read model | Điều tra routing, consumers, transaction |
+| Publisher NACK > 0 over 5 minutes | Alert above baseline | Producer/broker team; inspect internal broker errors |
+| Returned > 0 on a route that must have a binding | Early warning | Platform/topology team; risk of dropped destination events |
+| UNKNOWN rising steadily | Based on unreconciled count and pending age | SRE/on-call; check network/confirm latency, outbox |
+| Retry exhausted > 0 | Per business SLO | Consumer owner; classify exceptions and inspect DLQ |
+| DLQ oldest age exceeds 15 minutes | Example for low-latency SLA | Ops must triage/replay; tune threshold to business SLA |
+| DLQ ingress spiking | Rate above baseline | Check schema drift, dependency outage, poison messages |
+| Redelivery spike after broker restart | Short-term spike may be acceptable | Verify idempotency and zero duplicate side effects |
+| High publish success yet low business success | Reconcile `eventId`/outbox and read model | Investigate routing, consumers, transactions |
 
-Những ngưỡng là **ví dụ**, không phải RabbitMQ default hay SLO chuẩn. Dùng burn-rate/cửa sổ nhiều mức cho SLA quan trọng và tránh cảnh báo trùng lặp giữa broker/app.
+These thresholds are **examples**, not RabbitMQ defaults or standard SLOs. Use multi-window burn-rate alerts for critical SLAs and avoid duplicate alerts across broker and app layers.
 
-### 10.4. PromQL mẫu trên custom counters
+### 10.4. Sample PromQL on Custom Counters
 
-Với `MeterRegistry.counter("app.rabbit.publish.result", "outcome", ...)` của ví dụ, Prometheus thường hiển thị tên theo dạng `app_rabbit_publish_result_total` (phụ thuộc registry/naming convention):
+With `MeterRegistry.counter("app.rabbit.publish.result", "outcome", ...)` from the example, Prometheus typically exposes `app_rabbit_publish_result_total` (depending on registry/naming conventions):
 
 ```promql
-# Tốc độ publisher kết quả bất thường trong 5 phút:
+# Rate of abnormal publisher outcomes over 5 minutes:
 sum by (outcome) (
   rate(app_rabbit_publish_result_total{
     outcome=~"nack|returned|unknown"
@@ -737,105 +737,105 @@ sum by (outcome) (
 ```
 
 ```promql
-# Tốc độ retry exhausted của listener:
+# Listener retry-exhausted rate:
 sum by (queue) (
   rate(app_rabbit_retry_exhausted_total[5m])
 )
 ```
 
-Hai query chỉ minh họa **custom metric đã được code khai báo**. Phải kiểm tra `/actuator/prometheus` để xác nhận exact series name, labels và aggregation trước khi tạo alert. Nếu ứng dụng restart, Counter reset; dùng `rate/increase` chứ không so sánh raw Counter đơn lẻ giữa các instance.
+Both queries only illustrate **custom metrics declared in the sample code**. Check `/actuator/prometheus` to verify exact series names, labels, and aggregations before creating alerts. When an app restarts, Counters reset; use `rate/increase` instead of comparing raw Counter values across instances.
 
-## 11. Phân tích tình huống thực tế
+## 11. Real-World Scenario Analysis
 
-### 11.1. Publisher ACK nhưng consumer không thấy event
+### 11.1. Publisher ACK Yet Consumer Never Sees the Event
 
-**Dấu hiệu:** `publish.result=ack_no_return` nhưng không có `business.processed` tương ứng.
+**Symptom:** `publish.result=ack_no_return` while no matching `business.processed` appears.
 
-Kiểm tra tuần tự:
+Check in sequence:
 
-1. Producer có dùng đúng exchange/routing key, vhost và template mandatory/returns thật không?
-2. Message có đang nằm trong queue ready/unacked hoặc đã bị consumer xử lý/ack trước khi ghi audit không?
-3. Message có đi qua alternate exchange, retry queue hoặc DLQ không?
-4. Consumer có bị lỗi connection/permission/missing queue, concurrency=0 hoặc xử lý chậm không?
-5. DB/inbox có đã ghi nhận eventId nhưng dashboard business metric bị mất do app crash/metric reset không?
+1. Did the producer actually use the intended exchange/routing key, vhost, and `mandatory`/returns settings?
+2. Is the message sitting in ready/unacked, or did a consumer process/ack it before audit logging?
+3. Did the message go through an alternate exchange, retry queue, or DLQ?
+4. Does the consumer have connection/permission/missing-queue errors, concurrency=0, or slow processing?
+5. Did the DB/inbox record `eventId` while the business metric was lost to an app crash or counter reset?
 
-**Không kết luận message “mất” chỉ từ queue hiện rỗng**; queue trống có thể vì message đã xử lý và ack.
+**Never declare a message "lost" simply because the queue is empty now**; an empty queue often means the message was processed and acked.
 
-### 11.2. Returned nhiều nhưng NACK bằng 0
+### 11.2. Many Returns Yet Zero NACKs
 
-**Dấu hiệu:** Publisher result `returned` tăng; confirm NACK gần như bằng 0.
+**Symptom:** Publisher `returned` climbs while confirm NACK stays near 0.
 
-Hướng xử lý: kiểm tra binding/routing key, có queue được khai báo sau exchange không, vhost, queue đổi tên khi deployment, mandatory returns có được xử lý không. Đây là **lỗi routing**, không phải tự động broker failure. Đừng “fix” bằng tăng retry producer vô hạn khi route vẫn sai.
+Action: inspect bindings/routing keys, whether the queue was declared after the exchange, vhost, deployment queue renames, and mandatory return handling. This is a **routing bug**, not automatically a broker failure. Never "fix" it by retrying publishes infinitely while the route remains broken.
 
-### 11.3. Retry attempts tăng nhưng DLQ không tăng
+### 11.3. Retry Attempts Climb Yet DLQ Does Not Grow
 
-Các khả năng:
+Possibilities:
 
-- Retry stateless trong cùng delivery đang chạy; chưa chạm giới hạn.
-- Recoverer trả về bình thường và container đã ack event, không reject.
-- `defaultRequeueRejected=true`/`ImmediateRequeueAmqpException` tạo requeue nóng.
-- DLX/binding sai, message không tới DLQ.
-- DLQ có consumer tự động drain; depth ổn định che ingress.
-- Metrics đang đếm handler attempts, không phải số message cuối cùng bị reject.
+- Stateless retry is still running within the same delivery and has not hit the limit yet.
+- The recoverer returned normally so the container acked the event instead of rejecting it.
+- `defaultRequeueRejected=true`/`ImmediateRequeueAmqpException` created a hot requeue loop.
+- DLX/binding is misconfigured, so messages never reach the DLQ.
+- A consumer is automatically draining the DLQ; flat depth hides ingress.
+- Metrics count handler attempts rather than final rejected messages.
 
-Kiểm tra retry budget, recoverer, container requeue policy, `x-death`, broker logs và đường routing DLX/DLQ. Không bật lại tất cả message khi chưa biết nguyên nhân.
+Inspect retry budget, recoverer, container requeue policy, `x-death`, broker logs, and DLX/DLQ routing. Never bulk-replay everything before finding the root cause.
 
-### 11.4. DLQ tăng vì expired, không phải consumer lỗi
+### 11.4. DLQ Grows Because of `expired`, Not Consumer Exceptions
 
-Nếu `x-death.reason=expired` tăng, message có thể hết TTL trong retry queue hoặc work queue dù listener hoàn toàn không ném exception. Phải đo tuổi queue/backlog, TTL và downstream capacity; tăng `maxRetries` của Spring không sửa được message TTL hết hạn trước khi listener thấy nó.
+If `x-death.reason=expired` climbs, messages may be hitting TTL in a retry or work queue even when the listener throws zero exceptions. Measure queue age/backlog, TTLs, and downstream capacity; raising Spring `maxRetries` will not fix messages expiring before a listener ever sees them.
 
-### 11.5. Consumer đã commit DB nhưng mất ACK
+### 11.5. Consumer Committed DB Then Lost ACK
 
-RabbitMQ có thể redeliver sau khi connection mất. `redelivered=true` và duplicate-suppressed metric tăng không nhất thiết là lỗi business mới, có thể là cơ chế khôi phục đúng. Điều quan trọng là **số side effect thực tế có bị lặp không** và consumer có tiếp tục ACK sau khi nhận biết duplicate không.
+RabbitMQ may redeliver after connection loss. Rising `redelivered=true` and duplicate-suppressed metrics are not necessarily a new business error—they may show recovery working properly. What matters is whether **actual side effects duplicated** and whether the consumer ACKs cleanly after recognizing the duplicate.
 
-## 12. Runbook xử lý sự cố: từ tín hiệu đến hành động
+## 12. Incident Runbook: From Signal to Action
 
-| Tín hiệu đầu tiên | Điều tra ngay | Hành động khôi phục | Chứng cứ kết thúc sự cố |
+| Initial signal | Immediate investigation | Recovery action | Closure evidence |
 |---|---|---|---|
-| **Publisher NACK** | Confirm reason, broker/channel logs, node health | Phân loại transient vs cấu hình; retry có kiểm soát khi outcome xác định | Số event được xác nhận, không còn pending |
-| **Unroutable return** | Exchange, binding, routing key, vhost, deployment | Khôi phục binding/topology, replay từ nguồn bền vững | Return rate về baseline, event xuất hiện ở consumer audit |
-| **Confirm timeout/UNKNOWN** | Network, broker resource alarms, connection close, pending confirms | Đối soát theo eventId; không tự đánh dấu FAILED tuyệt đối | Kết quả từng event được phân loại hoặc đưa vào reconciliation |
-| **Handler retry storm** | Exception class, downstream outage, retry policy | Circuit breaker/backoff/quarantine; giảm concurrency nếu cần | Retry rate giảm, business commit phục hồi |
-| **DLQ ingress tăng** | Source queue, reason, schema, retention | Sửa nguyên nhân, lọc/replay theo batch có kiểm soát | DLQ age/depth giảm và duplicate side effects không tăng |
-| **Dead-letter không tới DLQ** | DLX tồn tại? Binding/permission? Target quorum khỏe? | Sửa topology, bật at-least-once DLX khi đáp ứng điều kiện và cần thiết | Fault test source -> target thành công |
+| **Publisher NACK** | Confirm reason, broker/channel logs, node health | Separate transient vs. config errors; controlled retry once outcome is clear | Events confirmed, zero pending |
+| **Unroutable return** | Exchange, binding, routing key, vhost, deployment | Restore binding/topology; replay from durable source | Return rate back to baseline; events appear in consumer audit |
+| **Confirm timeout / UNKNOWN** | Network, broker resource alarms, connection closes, pending confirms | Reconcile by `eventId`; never mark definitively FAILED | Each event classified or routed to reconciliation |
+| **Handler retry storm** | Exception class, downstream outage, retry policy | Circuit breaker/backoff/quarantine; lower concurrency if needed | Retry rate drops; business commits recover |
+| **DLQ ingress rising** | Source queue, reason, schema, retention | Fix root cause; filter and replay in controlled batches | DLQ age/depth drops with no duplicate side effects |
+| **Dead-letters missing from DLQ** | Does DLX exist? Bindings/permissions? Target quorum healthy? | Fix topology; enable at-least-once DLX where supported and needed | Fault test source → target succeeds |
 
-### 12.1. Bảo vệ quá trình replay
+### 12.1. Safeguarding the Replay Process
 
-Không nên dùng nút “replay all DLQ” không có kiểm soát. Quy trình tốt:
+Avoid an uncontrolled "replay all DLQ" button. Better workflow:
 
-1. Snapshot mẫu lỗi và phân loại `x-death.reason`, business `eventId`, schema/version.
-2. Sửa lỗi hoặc xác định event nào đã được downstream xử lý.
-3. Tạo `replayBatchId` để audit và giới hạn tốc độ.
-4. Dùng publisher confirms/returns khi republish.
-5. Giữ `eventId` nghiệp vụ ổn định; consumer kiểm tra idempotency.
-6. Theo dõi tỷ lệ thành công, duplicate, DLQ mới và pause nếu lỗi tái diễn.
+1. Sample failed messages and classify `x-death.reason`, business `eventId`, and schema/version.
+2. Fix the bug or identify which events were already applied downstream.
+3. Generate a `replayBatchId` for auditing and rate-limit the replay.
+4. Use publisher confirms/returns when republishing.
+5. Keep business `eventId` stable; consumers enforce idempotency.
+6. Monitor success rate, duplicates, and fresh DLQ entries; pause immediately if errors recur.
 
-Nếu producer DB commit rồi mất xác nhận, **transactional outbox** giúp giữ ý định phát event; publisher và consumer vẫn phải xử lý duplicate. Quá trình replay của DLQ không tự bảo đảm exactly-once end-to-end.
+If the producer DB commits and confirmation is lost, a **transactional outbox** preserves publish intent; producer and consumer must still handle duplicates. Replaying from a DLQ does not by itself guarantee end-to-end exactly-once processing.
 
-## 13. Kiểm thử observability: lỗi phải tạo được tín hiệu
+## 13. Testing Observability: Failures Must Emit Signals
 
-Thực hiện trên broker/vhost/queue **thử nghiệm**, có dashboard và structured logs. Với mỗi test, lưu `eventId` và `attemptId` để ghép chứng cứ producer, broker, consumer.
+Run on a **test** broker/vhost/queue with dashboards and structured logs enabled. For each test, record `eventId` and `attemptId` to correlate producer, broker, and consumer evidence.
 
-| Test | Cách gây tình huống | Kỳ vọng chính |
+| Test | How to trigger | Primary expectation |
 |---|---|---|
-| **T1 — Happy path** | Gửi event đúng exchange, routing key; consumer commit | Publisher `ack_no_return`, listener success, DB có business marker |
-| **T2 — Unroutable** | Publish mandatory đến exchange tồn tại nhưng không có binding khớp | Có `basic.return`/result `returned`; publisher confirm vẫn có thể ACK |
-| **T3 — Exchange không tồn tại** | Publish tới exchange tên sai trong test | Broker channel exception, có thể synthetic NACK/đóng channel; **không mặc định có basic.return** |
-| **T4 — Broker publish NACK/sự cố** | Fault injection broker/channel trong môi trường test | `nack` hoặc `unknown` có lý do; không đánh dấu consumer processed |
-| **T5 — Mất connection trước confirm** | Ngắt connection đúng lúc in-flight | Future timeout/exception; outcome UNKNOWN, cần reconciliation |
-| **T6 — Handler transient failure** | DB timeout một vài lần rồi phục hồi | Failed attempts tăng, retry sau backoff, cuối cùng success |
-| **T7 — Retry exhausted** | Handler luôn ném exception | `retry.exhausted` tăng, reject không requeue, đi vào DLQ theo binding |
-| **T8 — JSON/schema poison** | Gửi payload không hợp lệ | Phân loại non-retryable nếu policy có; message được quarantine/DLQ, không hot loop |
-| **T9 — TTL expired** | Để message hết TTL trong queue thử | Dead-letter reason `expired`, không gọi listener thành công |
-| **T10 — Quorum delivery limit** | Cho message redeliver vượt giới hạn được cấu hình | `delivery_limit` dead-letter theo broker version/settlement semantics |
-| **T11 — DLX sai routing** | Dùng binding DLQ không phù hợp trong test | Không được coi source reject là bằng chứng DLQ đã nhận; broker logs/metrics báo thiếu |
-| **T12 — DB commit rồi mất consumer ACK** | Fault injection sau commit trước ack | Redelivery có thể xảy ra; idempotency chặn side effect trùng |
-| **T13 — DLQ auto-drain** | Dùng quarantine service ack sau khi lưu bền vững | Depth có thể thấp dù ingress cao; dashboard vẫn phát hiện từ audit |
-| **T14 — Metrics reset** | Restart service rồi so sánh Counter | Rate queries hoạt động; không cộng raw counters sai |
+| **T1 — Happy path** | Send valid event to right exchange/routing key; consumer commits | Publisher `ack_no_return`, listener success, DB has business marker |
+| **T2 — Unroutable** | Mandatory publish to existing exchange with no matching binding | `basic.return` / `returned` outcome; publisher confirm may still ACK |
+| **T3 — Missing exchange** | Publish to a nonexistent exchange name in test | Broker channel exception, possible synthetic NACK/channel close; **do not expect `basic.return`** |
+| **T4 — Broker publish NACK / fault** | Inject broker/channel fault in test | `nack` or `unknown` with reason; never marked consumer processed |
+| **T5 — Disconnect before confirm** | Drop connection while confirm is in flight | Future timeout/exception; outcome UNKNOWN, requires reconciliation |
+| **T6 — Transient handler failure** | DB times out a few times then recovers | Failed attempts rise, retries with backoff, eventually succeeds |
+| **T7 — Retry exhausted** | Handler always throws exception | `retry.exhausted` rises, rejected without requeue, routed to DLQ via binding |
+| **T8 — JSON/schema poison** | Send malformed payload | Classified non-retryable if policy exists; quarantined/DLQ with no hot loop |
+| **T9 — TTL expired** | Let message expire via TTL in a test queue | Dead-letter reason `expired`, never reaches successful listener |
+| **T10 — Quorum delivery limit** | Redeliver message past configured limit | `delivery_limit` dead-lettering per broker version/settlement semantics |
+| **T11 — Broken DLX routing** | Misconfigure DLQ binding in test | Do not treat source reject as proof DLQ received it; broker logs/metrics show failure |
+| **T12 — DB commit then lost consumer ACK** | Fault injection after commit before ack | Redelivery may occur; idempotency blocks duplicate side effects |
+| **T13 — DLQ auto-drain** | Quarantine service acks after durable persistence | Depth may stay low despite high ingress; audit still surfaces it |
+| **T14 — Metrics reset** | Restart service and compare Counters | Rate queries remain valid; raw counters are not naively summed |
 
-### 13.1. Checklist đọc kết quả
+### 13.1. Result Verification Checklist
 
-Với **mỗi** test, ghi:
+For **each** test, record:
 
 ```text
 eventId, publishAttemptId, traceId, exchange, routingKey, queue
@@ -848,28 +848,28 @@ business DB transaction committed? duplicate suppressed?
 broker/server/client version and observability instrumentation version
 ```
 
-Nếu một test **không tái hiện được chính xác cửa sổ lỗi** (ví dụ confirm mất sau khi broker đã ghi message), không nên ghi “PASS: xác nhận không mất message” chỉ vì không thấy NACK. Ghi rõ **UNKNOWN** và cách đối soát dựa trên eventId.
+If a test **cannot reproduce the exact failure window** (for example losing a confirm after the broker already persisted the message), never record "PASS: confirmed zero message loss" solely because no NACK appeared. Record **UNKNOWN** and the `eventId`-based reconciliation step.
 
-### 13.2. Tự kiểm tra kiến thức
+### 13.2. Self-Check Knowledge Questions
 
-1. Vì sao RabbitMQ có thể gửi `basic.return` và publisher confirm ACK cho **cùng một** message?
-2. Publisher NACK khác consumer `basic.nack(requeue=false)` ở đâu?
-3. `CorrelationData.id` và `eventId` có nên dùng chung một giá trị qua mọi lần retry không? Vì sao?
-4. Nếu handler được Spring Retry gọi ba lần cho một delivery, có phải broker đã redeliver ba lần?
-5. Vì sao `x-death.count` không phải tổng số lần ứng dụng retry?
-6. Nếu DLQ depth bằng 0 nhưng deadline replay bị vi phạm, còn những khả năng nào?
-7. Vì sao publisher confirm ACK không thể chứng minh consumer DB transaction đã commit?
-8. Lỗi kết nối sau publish nhưng trước confirm được phân loại là FAILED hay UNKNOWN?
-9. Vì sao một listener chỉ dùng để log DLQ có thể làm mất dữ liệu điều tra?
-10. Quarantine/replay phải giữ ID nào ổn định để ngăn side effect trùng?
+1. Why can RabbitMQ send `basic.return` and a publisher confirm ACK for **the exact same** message?
+2. How does a publisher NACK differ from a consumer `basic.nack(requeue=false)`?
+3. Should `CorrelationData.id` and `eventId` share the exact same value across all retries? Why or why not?
+4. If Spring Retry invokes a handler three times for one delivery, did the broker redeliver three times?
+5. Why is `x-death.count` not the total number of application retries?
+6. If DLQ depth is 0 yet replay SLAs are breached, what possibilities remain?
+7. Why can't a publisher confirm ACK prove the consumer DB transaction committed?
+8. Is a connection drop after publish but before confirm classified as FAILED or UNKNOWN?
+9. Why can a DLQ listener that only logs messages destroy investigative data?
+10. Which ID must quarantine/replay keep stable to prevent duplicate side effects?
 
-## 14. Ghi nhớ và tài liệu tham khảo
+## 14. Key Takeaways and Official References
 
-**Theo dõi Spring AMQP không chỉ là bật một chỉ số “success”.** Publisher có **confirm ACK/NACK** và **return** riêng; consumer có **delivery, handler attempts, retry, ack/nack**; broker có **dead-letter/queue state**; database có **business commit và idempotency**. Những tín hiệu này phải được kết nối bằng eventId/correlationId trong audit và tracing, đồng thời tách khỏi metric labels có cardinality cao.
+**Observing Spring AMQP means far more than turning on one "success" metric.** Producers have separate **confirm ACK/NACK** and **return** signals; consumers have **deliveries, handler attempts, retries, and ack/nack**; the broker has **dead-letter and queue state**; the database holds **business commits and idempotency**. Link these signals via `eventId`/`correlationId` in audits and traces while keeping high-cardinality IDs out of metric labels.
 
-Khi xử lý sự cố, **đừng nhầm ACK với đã định tuyến, return với NACK, retry với redelivery, hay DLQ depth với tổng số dead-letter events**. Sử dụng correlated confirms + mandatory returns, retry budget + recoverer rõ ràng, DLQ/retention/monitoring và kịch bản kiểm thử kết quả UNKNOWN. Cách thiết kế này giúp hệ thống bất đồng bộ đáng tin cậy và có khả năng điều tra đến cấp sự kiện.
+During incidents, **never confuse ACK with routed, return with NACK, retry with redelivery, or DLQ depth with total dead-lettered events**. Use correlated confirms + mandatory returns, explicit retry budgets + recoverers, DLQ retention/monitoring, and tests covering UNKNOWN outcomes. That design keeps asynchronous systems reliable and investigable down to individual events.
 
-**Tài liệu chính thức:**
+**Official references:**
 
 - Spring AMQP — RabbitTemplate, Publisher Confirms and Returns: https://docs.spring.io/spring-amqp/reference/amqp/template.html
 - Spring AMQP — Resilience, Retry, Recoverers: https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html

@@ -1,58 +1,58 @@
-# Script schema theo hệ quản trị cơ sở dữ liệu
+# Database-Specific Schema Scripts
 
-Spring Session JDBC lưu `HttpSession` vào các bảng quan hệ dùng chung để nhiều instance của ứng dụng Spring có thể đọc và cập nhật cùng một phiên. Để repository hoạt động, database phải có schema tương thích với Spring Session. Schema gồm bảng metadata phiên, bảng thuộc tính phiên, khóa chính, khóa ngoại và các index phục vụ tìm phiên, dọn phiên hết hạn và tra cứu theo principal.
+Spring Session JDBC stores `HttpSession` in shared relational tables so multiple instances of a Spring application can read and update the same session. For the repository to work, the database must have a schema compatible with Spring Session. The schema includes a session metadata table, a session attributes table, primary keys, foreign keys, and indexes supporting session lookup, expired session cleanup, and principal-based lookup.
 
-Spring Session cung cấp các script schema theo từng hệ quản trị cơ sở dữ liệu (DBMS). Khác biệt giữa các script chủ yếu nằm ở kiểu dữ liệu nhị phân, cú pháp DDL, engine và quy tắc đặt tên của từng database. Không nên lấy nguyên script của PostgreSQL chạy trên MySQL hoặc SQL Server; cần dùng script đúng dialect và đúng phiên bản Spring Session.
+Spring Session provides schema scripts tailored to each database management system (DBMS). Differences between scripts lie primarily in binary data types, DDL syntax, storage engines, and naming rules of each database. Never take a PostgreSQL script verbatim and run it on MySQL or SQL Server; use the script matching your exact dialect and Spring Session version.
 
-## 1. Hai bảng cốt lõi của Spring Session JDBC
+## 1. The Two Core Tables of Spring Session JDBC
 
-Schema mặc định thường có hai bảng:
+The default schema typically contains two tables:
 
-| Bảng | Vai trò | Dữ liệu chính |
+| Table | Role | Core data |
 |---|---|---|
-| `SPRING_SESSION` | Lưu metadata và định danh phiên | ID nội bộ, session ID, thời điểm tạo, lần truy cập gần nhất, timeout, thời điểm hết hạn, principal name |
-| `SPRING_SESSION_ATTRIBUTES` | Lưu từng thuộc tính của phiên | Khóa liên kết đến phiên, tên thuộc tính và dữ liệu đã tuần tự hóa |
+| `SPRING_SESSION` | Stores session metadata and identifiers | Internal ID, session ID, creation time, last access time, timeout, expiration time, principal name |
+| `SPRING_SESSION_ATTRIBUTES` | Stores individual session attributes | Foreign key linking to session, attribute name, and serialized data |
 
-Một số cột quan trọng trong `SPRING_SESSION`:
+Important columns in `SPRING_SESSION`:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| `PRIMARY_ID` | Khóa chính nội bộ của bản ghi session |
-| `SESSION_ID` | Định danh phiên mà client mang trong cookie hoặc header |
-| `CREATION_TIME` | Thời điểm tạo phiên, thường lưu dạng epoch milliseconds |
-| `LAST_ACCESS_TIME` | Thời điểm truy cập gần nhất, thường lưu dạng epoch milliseconds |
-| `MAX_INACTIVE_INTERVAL` | Khoảng không hoạt động tối đa, tính bằng giây |
-| `EXPIRY_TIME` | Mốc hết hạn được tính từ metadata thời gian |
-| `PRINCIPAL_NAME` | Tên principal để tra cứu phiên theo người dùng khi repository hỗ trợ index |
+| `PRIMARY_ID` | Internal primary key of the session record |
+| `SESSION_ID` | Session identifier carried by the client in a cookie or header |
+| `CREATION_TIME` | Session creation timestamp, usually stored as epoch milliseconds |
+| `LAST_ACCESS_TIME` | Most recent access timestamp, usually stored as epoch milliseconds |
+| `MAX_INACTIVE_INTERVAL` | Maximum inactivity interval, in seconds |
+| `EXPIRY_TIME` | Expiration timestamp computed from timing metadata |
+| `PRINCIPAL_NAME` | Principal name for looking up sessions by user when the repository supports indexing |
 
-`PRIMARY_ID` và `SESSION_ID` có mục đích khác nhau. `PRIMARY_ID` liên kết bản ghi metadata với các thuộc tính trong bảng con. `SESSION_ID` là giá trị định danh phiên được dùng để tìm phiên từ request. Thông thường `SESSION_ID` có unique index, còn `PRIMARY_ID` là primary key.
+`PRIMARY_ID` and `SESSION_ID` serve different purposes. `PRIMARY_ID` links the metadata record with attributes in the child table. `SESSION_ID` is the session identifier value used to locate the session from requests. Typically `SESSION_ID` has a unique index, while `PRIMARY_ID` is the primary key.
 
-Trong `SPRING_SESSION_ATTRIBUTES`, mỗi thuộc tính được lưu thành một hàng. Khóa chính ghép thường gồm `SESSION_PRIMARY_ID` và `ATTRIBUTE_NAME`. Khóa ngoại `SESSION_PRIMARY_ID` tham chiếu `SPRING_SESSION.PRIMARY_ID`; `ON DELETE CASCADE` giúp xóa các hàng thuộc tính khi bản ghi phiên bị xóa, nếu database và schema đang dùng hỗ trợ hành vi đó.
+In `SPRING_SESSION_ATTRIBUTES`, each attribute is stored as a row. The composite primary key typically comprises `SESSION_PRIMARY_ID` and `ATTRIBUTE_NAME`. The foreign key `SESSION_PRIMARY_ID` references `SPRING_SESSION.PRIMARY_ID`; `ON DELETE CASCADE` deletes attribute rows when the session record is deleted, if the active database and schema support that behavior.
 
-## 2. Vì sao cần script riêng theo DBMS?
+## 2. Why Are Separate Scripts Needed per DBMS?
 
-Các hệ quản trị có kiểu dữ liệu nhị phân và cú pháp DDL khác nhau. Thuộc tính session sau khi serialize là dữ liệu byte, nên cột `ATTRIBUTE_BYTES` phải dùng kiểu nhị phân phù hợp với database.
+Database management systems differ in binary data types and DDL syntax. After serialization, session attributes are byte payloads, so the `ATTRIBUTE_BYTES` column must use a binary type suited to the database.
 
-| DBMS | Kiểu dữ liệu nhị phân thường thấy trong schema Spring Session |
+| DBMS | Binary data type commonly seen in Spring Session schemas |
 |---|---|
 | PostgreSQL | `BYTEA` |
-| MySQL/MariaDB | `BLOB` theo script tương ứng; một số ứng dụng có thể cần kiểu dung lượng lớn hơn theo chính sách dữ liệu |
+| MySQL/MariaDB | `BLOB` in the matching script; some applications may need larger types depending on data policy |
 | Oracle | `BLOB` |
 | Microsoft SQL Server | `VARBINARY(MAX)` |
-| H2 | `BINARY LARGE OBJECT` hoặc kiểu tương ứng trong script của phiên bản |
+| H2 | `BINARY LARGE OBJECT` or the matching type in the version's script |
 | DB2 | `BLOB` |
 
-Các script cũng có thể khác về kiểu chuỗi, giới hạn độ dài, cú pháp index, engine lưu trữ và cách đặt tên constraint. Vì vậy, dùng script đi kèm đúng phiên bản thư viện là cách khởi đầu an toàn hơn tự viết một schema chung rồi hy vọng mọi DBMS chấp nhận.
+Scripts may also differ in string types, length limits, index syntax, storage engines, and constraint naming conventions. Therefore, using the script bundled with the exact library version is a safer starting point than writing one generic schema and hoping every DBMS accepts it.
 
-## 3. Các script schema được đóng gói cùng Spring Session
+## 3. Schema Scripts Bundled with Spring Session
 
-Module `spring-session-jdbc` cung cấp các tài nguyên schema cho những database được hỗ trợ. Các script thường nằm trong package resource:
+The `spring-session-jdbc` module ships schema resources for supported databases. Scripts usually reside in the resource package:
 
 ```text
 org/springframework/session/jdbc/
 ```
 
-Tên file thường theo mẫu `schema-<platform>.sql`, ví dụ:
+Filenames typically follow the `schema-<platform>.sql` pattern, for example:
 
 ```text
 org/springframework/session/jdbc/schema-postgresql.sql
@@ -61,13 +61,13 @@ org/springframework/session/jdbc/schema-oracle.sql
 org/springframework/session/jdbc/schema-sqlserver.sql
 ```
 
-Danh sách chính xác phụ thuộc phiên bản Spring Session đang dùng. Hãy kiểm tra nội dung JAR `spring-session-jdbc` trong dependency cache hoặc artifact được đóng gói của chính dự án. Không suy đoán tên file chỉ từ tên DBMS; cũng không sao chép script từ một phiên bản khác mà chưa đối chiếu.
+The exact list depends on the Spring Session version in use. Inspect the contents of the `spring-session-jdbc` JAR in your project's dependency cache or packaged artifact. Do not guess filenames solely from the DBMS name; nor should you copy scripts from a different version without comparing them.
 
-Các script này tạo schema theo quy ước Spring Session, gồm bảng phiên, bảng thuộc tính và các index cần thiết. Khi nâng phiên bản Spring Session, so sánh script schema của phiên bản mới với schema đang triển khai để biết có thay đổi cần migration hay không.
+These scripts create the schema per Spring Session conventions, including the session table, attributes table, and required indexes. When upgrading Spring Session, compare the new version's schema script against your deployed schema to see whether migration changes are needed.
 
-## 4. Ví dụ schema cho PostgreSQL
+## 4. PostgreSQL Schema Example
 
-Ví dụ dưới đây minh họa cấu trúc cốt lõi theo dialect PostgreSQL. Script chính thức được đóng gói trong đúng phiên bản Spring Session vẫn là nguồn tham chiếu cuối cùng:
+The example below illustrates the core structure in PostgreSQL dialect. The official script bundled in your exact Spring Session version remains the authoritative reference:
 
 ```sql
 CREATE TABLE SPRING_SESSION (
@@ -101,15 +101,15 @@ CREATE TABLE SPRING_SESSION_ATTRIBUTES (
 );
 ```
 
-`BYTEA` là kiểu dữ liệu nhị phân của PostgreSQL. Index trên `SESSION_ID` hỗ trợ tra cứu phiên theo ID; index `EXPIRY_TIME` hỗ trợ tìm bản ghi hết hạn để cleanup; index `PRINCIPAL_NAME` hỗ trợ truy vấn phiên theo principal khi tính năng đó được dùng.
+`BYTEA` is PostgreSQL's binary data type. The index on `SESSION_ID` supports looking up sessions by ID; the `EXPIRY_TIME` index supports finding expired records for cleanup; the `PRINCIPAL_NAME` index supports querying sessions by principal when that feature is used.
 
-Tên bảng và index ở ví dụ là tên mặc định phổ biến. Nếu ứng dụng cấu hình tên bảng khác hoặc dùng schema database riêng, phải bảo đảm mọi câu lệnh repository, script và migration cùng trỏ đến một cấu trúc nhất quán.
+Table and index names in this example are common defaults. If the application configures different table names or uses a custom database schema, ensure all repository statements, scripts, and migrations point to a consistent structure.
 
-## 5. Ví dụ schema cho MySQL và MariaDB
+## 5. MySQL and MariaDB Schema Example
 
-MySQL/MariaDB dùng kiểu `BLOB` cho cột dữ liệu nhị phân trong script tương ứng. Với khóa ngoại và `ON DELETE CASCADE`, bảng thường cần engine hỗ trợ foreign key như InnoDB.
+MySQL/MariaDB uses `BLOB` for the binary data column in its corresponding script. With foreign keys and `ON DELETE CASCADE`, tables generally require a storage engine supporting foreign keys such as InnoDB.
 
-Phần bảng thuộc tính có thể có dạng:
+The attributes table portion may look like:
 
 ```sql
 CREATE TABLE SPRING_SESSION_ATTRIBUTES (
@@ -125,13 +125,13 @@ CREATE TABLE SPRING_SESSION_ATTRIBUTES (
 ) ENGINE=InnoDB;
 ```
 
-Nếu session attribute có thể lớn hơn giới hạn của kiểu `BLOB` mà script sử dụng, cần đánh giá dung lượng thực tế và cân nhắc kiểu dữ liệu lớn hơn theo khả năng DBMS. Không tự đổi sang `LONGTEXT` hoặc kiểu ký tự vì dữ liệu được lưu là byte đã serialize, không phải chuỗi văn bản tùy ý. Khi thay đổi kiểu cột, kiểm thử serializer, migration và backup/restore.
+If session attributes can exceed the size limit of the `BLOB` type used by the script, evaluate actual sizes and consider a larger data type supported by the DBMS. Never switch to `LONGTEXT` or character types because stored data consists of serialized bytes, not arbitrary text strings. When altering column types, test serializers, migrations, and backup/restore.
 
-Với MySQL, cũng kiểm tra collation và charset của các cột chuỗi, quy tắc so sánh `SESSION_ID` và `PRINCIPAL_NAME`, engine của cả hai bảng, phiên bản database và giới hạn index. Dùng script của Spring Session cho đúng DBMS/version làm điểm bắt đầu, sau đó điều chỉnh bằng migration được kiểm soát nếu cần.
+With MySQL, also check collation and charset of string columns, comparison rules for `SESSION_ID` and `PRINCIPAL_NAME`, the engine of both tables, database version, and index limits. Use Spring Session's script for the exact DBMS/version as your starting point, then adjust through controlled migrations if needed.
 
-## 6. Khác biệt ở Oracle và SQL Server
+## 6. Differences in Oracle and SQL Server
 
-Oracle thường dùng `BLOB` cho `ATTRIBUTE_BYTES`; kiểu chuỗi và quy tắc tên object có thể khác với các database dùng `VARCHAR`. SQL Server dùng `VARBINARY(MAX)` cho dữ liệu nhị phân lớn và có cú pháp DDL/index riêng. Ví dụ minh họa kiểu cột:
+Oracle typically uses `BLOB` for `ATTRIBUTE_BYTES`; string types and object naming rules can differ from databases using `VARCHAR`. SQL Server uses `VARBINARY(MAX)` for large binary data and has its own DDL/index syntax. Illustrative column type examples:
 
 ```sql
 -- Oracle
@@ -143,27 +143,27 @@ ATTRIBUTE_BYTES BLOB NOT NULL
 ATTRIBUTE_BYTES VARBINARY(MAX) NOT NULL
 ```
 
-Đây chỉ là phần kiểu cột, không phải script tạo schema hoàn chỉnh cho hai hệ quản trị. Dùng file `schema-oracle.sql` hoặc `schema-sqlserver.sql` được đóng gói cùng phiên bản Spring Session của dự án để có đúng cú pháp primary key, index, constraint và kiểu dữ liệu.
+These are only column definitions, not complete schema creation scripts for those two systems. Use the `schema-oracle.sql` or `schema-sqlserver.sql` file bundled with your project's Spring Session version to get the exact primary key, index, constraint, and data type syntax.
 
-Với Oracle, lưu ý quy tắc viết hoa/thường và cách database xử lý identifier không đặt trong dấu quote. Với SQL Server, kiểm tra schema owner, collation, giới hạn tên object và quyền tạo index/constraint. Nếu triển khai trên database có schema riêng như `APP_SESSION`, migration cần tạo bảng trong đúng schema và tài khoản runtime cần quyền tương ứng.
+With Oracle, pay attention to uppercase/lowercase rules and how the database handles unquoted identifiers. With SQL Server, verify schema owner, collation, object name limits, and permissions to create indexes/constraints. When deploying to a database with a dedicated schema such as `APP_SESSION`, migrations must create tables in the right schema and the runtime account needs matching permissions.
 
-## 7. Hiểu các index trong schema
+## 7. Understanding Indexes in the Schema
 
-Các index tiêu chuẩn phục vụ các truy vấn thường xuyên của repository:
+Standard indexes serve the repository's frequent queries:
 
-| Index | Cột | Mục đích |
+| Index | Column | Purpose |
 |---|---|---|
-| Unique index trên `SESSION_ID` | `SESSION_ID` | Tìm một phiên theo ID và ngăn trùng định danh |
-| Index hết hạn | `EXPIRY_TIME` | Tìm các phiên đã đến hạn để dọn |
-| Index principal | `PRINCIPAL_NAME` | Tìm các phiên thuộc một principal |
+| Unique index on `SESSION_ID` | `SESSION_ID` | Look up one session by ID and prevent duplicate identifiers |
+| Expiration index | `EXPIRY_TIME` | Find due sessions for cleanup |
+| Principal index | `PRINCIPAL_NAME` | Find sessions belonging to a principal |
 
-Không xóa index chỉ vì ứng dụng hiện chưa có màn hình quản lý phiên. Repository hoặc tính năng tích hợp có thể cần index đó cho cleanup hay truy vấn khác. Nếu muốn bỏ index để giảm chi phí ghi, phải đo workload, kiểm tra SQL mà repository phát ra và xác nhận tính năng liên quan không còn phụ thuộc.
+Do not drop an index just because the application currently has no session management screen. The repository or integrated features may need that index for cleanup or other queries. If considering dropping an index to lower write overhead, measure the workload, inspect SQL issued by the repository, and verify related features no longer depend on it.
 
-Index trên `PRINCIPAL_NAME` đặc biệt hữu ích khi dùng repository JDBC có khả năng tra cứu phiên theo principal hoặc tích hợp quản lý phiên đồng thời. Nếu hệ thống chỉ dùng tra cứu theo session ID, index vẫn có thể tồn tại trong schema mặc định; giữ schema chuẩn giúp tránh khác biệt khó bảo trì khi nâng cấp.
+The index on `PRINCIPAL_NAME` is especially helpful when using a JDBC repository capable of looking up sessions by principal or integrating concurrent session management. If the system only uses session ID lookups, the index may still exist in the default schema; keeping the standard schema avoids hard-to-maintain differences during upgrades.
 
-## 8. Tạo schema tự động bằng Spring Boot
+## 8. Automatic Schema Creation with Spring Boot
 
-Spring Boot có thể khởi tạo schema Spring Session JDBC từ script classpath. Cấu hình thường gặp:
+Spring Boot can initialize the Spring Session JDBC schema from classpath scripts. Common configuration:
 
 ```yaml
 spring:
@@ -173,32 +173,32 @@ spring:
       initialize-schema: embedded
 ```
 
-`initialize-schema` điều khiển việc chạy script tạo schema. Các giá trị thường gặp gồm:
+`initialize-schema` controls execution of the schema creation script. Common values include:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `embedded` | Chỉ tự khởi tạo cho embedded database được nhận diện |
-| `always` | Luôn chạy script khởi tạo theo cấu hình |
-| `never` | Không tự chạy script khởi tạo |
+| `embedded` | Automatically initializes only for recognized embedded databases |
+| `always` | Always executes the configured initialization script |
+| `never` | Does not automatically run initialization scripts |
 
-Tên thuộc tính, giá trị mặc định và cách xác định platform phụ thuộc phiên bản Spring Boot. Một số cấu hình dùng resource mặc định có placeholder platform; có thể chỉ định script riêng bằng thuộc tính `spring.session.jdbc.schema` nếu phiên bản hỗ trợ. Kiểm tra metadata cấu hình của đúng phiên bản Boot trước khi áp dụng.
+Property names, defaults, and platform detection depend on the Spring Boot version. Some configurations use a default resource containing a platform placeholder; you can specify a custom script via `spring.session.jdbc.schema` if supported by your version. Check configuration metadata for your exact Boot version before applying.
 
-Trong môi trường local hoặc test dùng H2, `embedded` có thể thuận tiện để tạo bảng tự động. Với production, thường nên quản lý schema bằng Flyway hoặc Liquibase để kiểm soát phiên bản, thứ tự migration, audit và rollback. Khi công cụ migration đã quản lý bảng, đặt `initialize-schema: never` để tránh Boot chạy lại script tạo bảng khi khởi động.
+In local or test environments using H2, `embedded` can conveniently create tables automatically. For production, manage schemas with Flyway or Liquibase to control versioning, migration order, auditing, and rollbacks. When a migration tool manages tables, set `initialize-schema: never` so Boot does not re-run table creation scripts on startup.
 
-Không để nhiều cơ chế cùng tạo một schema. Nếu Flyway đã tạo `SPRING_SESSION`, việc Boot chạy lại `CREATE TABLE` có thể làm ứng dụng khởi động thất bại vì bảng đã tồn tại.
+Do not let multiple mechanisms create the same schema. If Flyway has already created `SPRING_SESSION`, Boot attempting to run `CREATE TABLE` again can cause startup failure because the table already exists.
 
-## 9. Quản lý schema bằng Flyway hoặc Liquibase
+## 9. Managing the Schema with Flyway or Liquibase
 
-Với production, nên đặt script schema vào migration của dự án, ví dụ:
+For production, place the schema script inside project migrations, for example:
 
 ```text
 src/main/resources/db/migration/
   V001__create_spring_session_tables.sql
 ```
 
-Migration phải dùng DDL đúng DBMS của môi trường triển khai. Nếu dự án hỗ trợ nhiều database, có thể duy trì migration theo từng vendor hoặc dùng cơ chế placeholder/changelog có điều kiện của công cụ migration. Không dùng cùng một file DDL nếu kiểu nhị phân hoặc cú pháp index không tương thích giữa các hệ quản trị.
+Migrations must use DDL matching the deployment environment's DBMS. If a project supports multiple databases, maintain vendor-specific migrations or use conditional placeholders/changelogs in your migration tool. Never share a single DDL file if binary types or index syntax are incompatible across database engines.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 spring:
@@ -208,15 +208,15 @@ spring:
       initialize-schema: never
 ```
 
-Flyway/Liquibase chạy trước khi ứng dụng cần truy cập repository. Tài khoản migration có thể cần quyền tạo bảng, index và constraint; tài khoản runtime nên chỉ có quyền đọc/ghi/xóa cần thiết. Tách hai tài khoản giúp giới hạn quyền của ứng dụng khi chạy thường xuyên.
+Flyway/Liquibase runs before the application needs to access the repository. The migration account may require privileges to create tables, indexes, and constraints; the runtime account should only hold the read/write/delete privileges required. Separating the two accounts limits application privileges during routine operation.
 
-Khi nâng Spring Session, so sánh schema script của phiên bản mới với schema đang dùng. Nếu có thay đổi, tạo migration tăng dần, thử trên bản sao database và kiểm tra cả phiên đang tồn tại. Không sửa trực tiếp migration đã chạy trên môi trường dùng chung; tạo migration mới để lịch sử schema có thể tái lập.
+When upgrading Spring Session, compare the new version's schema script with the active schema. If changes exist, create incremental migrations, test against a database copy, and verify active existing sessions. Never edit a migration that has already run in shared environments; create a new migration so schema history stays reproducible.
 
-## 10. Cấu hình tên bảng hoặc schema riêng
+## 10. Configuring Custom Table or Schema Names
 
-Mặc định, Spring Session JDBC dùng tên bảng `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`. Nếu cần đổi tên để tránh xung đột hoặc đặt trong schema riêng, cấu hình table name và đảm bảo DDL tạo đúng các tên tương ứng.
+By default, Spring Session JDBC uses table names `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`. If renaming is needed to avoid conflicts or place tables in a dedicated schema, configure the table name and ensure DDL creates matching names.
 
-Ví dụ với annotation:
+Example using annotation:
 
 ```java
 @Configuration
@@ -225,86 +225,86 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Tên bảng thuộc tính thường được tạo dựa trên quy ước của repository và table name cấu hình; hãy xác minh chính xác trong phiên bản đang dùng. Không chỉ đổi tên bảng metadata mà quên bảng attributes, foreign key hoặc index.
+The attributes table name is typically derived from the repository's convention and configured table name; verify the exact convention in your active version. Never rename only the metadata table while forgetting the attributes table, foreign keys, or indexes.
 
-Với schema database riêng, ví dụ `APP_DATA`, có thể cần qualify tên bảng trong DDL hoặc cấu hình search path/default schema của tài khoản database. Kiểm tra cách JDBC repository tạo SQL; một số cấu hình dùng tên bảng không qualify và phụ thuộc default schema của connection. Tên bảng và schema phải giống nhau giữa migration, tài khoản runtime và repository.
+With a dedicated database schema, such as `APP_DATA`, you may need to qualify table names in DDL or configure the database account's search path/default schema. Check how the JDBC repository constructs SQL; some configurations use unqualified table names and depend on the connection's default schema. Table and schema names must match across migrations, runtime accounts, and the repository.
 
-Tránh dùng tên trùng từ khóa SQL hoặc tên chứa ký tự cần quote. Nếu phải quote identifier, xác minh quy tắc quote của DBMS và cách repository tạo SQL động. Tên đơn giản gồm chữ và dấu gạch dưới thường dễ vận hành hơn.
+Avoid names colliding with SQL keywords or names requiring quoting. If identifiers must be quoted, verify DBMS quoting rules and how the repository generates dynamic SQL. Simple names made of letters and underscores are usually easier to operate.
 
-## 11. Quyền database và thứ tự khởi tạo
+## 11. Database Permissions and Initialization Order
 
-Tài khoản chạy ứng dụng cần quyền cần thiết trên cả hai bảng: đọc, chèn, cập nhật, xóa và truy cập index theo cách DBMS yêu cầu. Tài khoản migration cần quyền tạo bảng, index, khóa chính, khóa ngoại và thay đổi schema. Không nên cấp quyền DBA hoặc quyền quản trị toàn database cho ứng dụng chỉ để Spring Session hoạt động.
+The application runtime account needs required permissions on both tables: reading, inserting, updating, deleting, and accessing indexes as required by the DBMS. The migration account needs privileges to create tables, indexes, primary keys, foreign keys, and alter schemas. Never grant DBA or full database administrative privileges to the application merely so Spring Session can operate.
 
-Trong triển khai, bảo đảm thứ tự:
+During deployment, ensure the proper sequence:
 
-1. Database server sẵn sàng và database/schema đích tồn tại.
-2. Migration tạo bảng, index và constraint thành công.
-3. Tài khoản runtime có quyền trên schema.
-4. Ứng dụng khởi động và tạo `DataSource`/`JdbcIndexedSessionRepository`.
-5. Health check xác nhận kết nối và thao tác repository cơ bản.
+1. Database server is ready and target database/schema exists.
+2. Migration creates tables, indexes, and constraints successfully.
+3. Runtime account has permissions on the schema.
+4. Application starts and initializes `DataSource`/`JdbcIndexedSessionRepository`.
+5. Health check confirms connectivity and basic repository operations.
 
-Nếu ứng dụng khởi động trước migration, request đầu tiên có thể lỗi với thông báo thiếu bảng hoặc cột. Trong cụm nhiều instance, migration nên chạy như một bước triển khai có điều phối, không để mọi node đồng thời chạy DDL không kiểm soát.
+If the application starts before migrations run, the first request may fail with missing table or column errors. In a multi-instance cluster, migrations should run as a coordinated deployment step rather than having every node run DDL concurrently without coordination.
 
-## 12. Kiểm tra schema sau khi tạo
+## 12. Verifying the Schema After Creation
 
-Sau khi chạy script, kiểm tra tối thiểu:
+After running scripts, perform at least these checks:
 
-- Có đủ hai bảng `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`.
-- Kiểu dữ liệu của các cột khớp dialect và script của phiên bản Spring Session.
-- `PRIMARY_ID` là khóa chính; `SESSION_ID` có unique index.
-- Có index trên `EXPIRY_TIME` và `PRINCIPAL_NAME` theo schema được chọn.
-- Khóa ngoại attributes tham chiếu đúng `SPRING_SESSION.PRIMARY_ID`.
-- `ON DELETE CASCADE` hoạt động đúng nếu script định nghĩa.
-- Tài khoản runtime có quyền đọc/ghi/xóa.
-- Các cột thời gian và timeout có độ rộng/kiểu phù hợp, không bị chuyển thành chuỗi.
+- Both `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES` tables exist.
+- Column data types match the dialect and Spring Session version's script.
+- `PRIMARY_ID` is the primary key; `SESSION_ID` has a unique index.
+- Indexes exist on `EXPIRY_TIME` and `PRINCIPAL_NAME` per the chosen schema.
+- The attributes foreign key accurately references `SPRING_SESSION.PRIMARY_ID`.
+- `ON DELETE CASCADE` works properly if defined in the script.
+- The runtime account has read/write/delete permissions.
+- Timestamp and timeout columns have suitable width/types and were not converted to strings.
 
-Có thể dùng metadata của database (`information_schema`, catalog của Oracle hoặc SQL Server) để xác nhận bảng và index. Cú pháp truy vấn metadata khác nhau theo DBMS; nên viết script kiểm tra riêng cho từng vendor nếu quy trình triển khai hỗ trợ nhiều database.
+You can query database metadata (`information_schema`, Oracle catalog, or SQL Server catalog) to confirm tables and indexes. Metadata query syntax varies by DBMS; write vendor-specific verification scripts if your deployment pipeline supports multiple databases.
 
-## 13. Kiểm thử repository với database thật
+## 13. Testing the Repository Against a Real Database
 
-Một schema được tạo thành công chưa đủ chứng minh Spring Session có thể lưu và khôi phục phiên. Hãy chạy integration test dùng DBMS giống production hoặc container test cùng loại:
+A successfully created schema alone does not prove Spring Session can save and restore sessions. Run integration tests using a production-like DBMS or matching test container:
 
-1. Khởi động ứng dụng với `DataSource` và schema đã migration.
-2. Gửi request tạo session và đặt một thuộc tính.
-3. Xác nhận response phát session ID theo cookie/header resolver.
-4. Gửi request tiếp theo với định danh đó và đọc lại thuộc tính.
-5. Gọi logout và xác nhận phiên không còn được khôi phục.
-6. Kiểm tra bản ghi trong hai bảng và hành vi xóa cascade.
-7. Chờ phiên hết hạn hoặc dùng timeout ngắn trong test để xác nhận cleanup.
-8. Nếu có nhiều instance, tạo phiên qua instance A và khôi phục qua instance B.
+1. Start the application with `DataSource` and the migrated schema.
+2. Send a request creating a session and setting an attribute.
+3. Confirm the response issues a session ID per the cookie/header resolver.
+4. Send a subsequent request with that identifier and read back the attribute.
+5. Trigger logout and confirm the session can no longer be restored.
+6. Inspect records in both tables and verify cascade deletion behavior.
+7. Wait for expiration or use a short test timeout to verify cleanup.
+8. With multiple instances, create a session via instance A and restore it via instance B.
 
-Test dùng H2 có thể phát hiện lỗi cơ bản nhưng không thay thế test trên PostgreSQL, MySQL, Oracle hoặc SQL Server nếu production dùng DBMS đó. Các khác biệt về BLOB, index, collation, transaction isolation, identifier và DDL có thể chỉ xuất hiện trên database đích.
+H2 tests can catch basic bugs but do not replace tests on PostgreSQL, MySQL, Oracle, or SQL Server when production uses those engines. Differences in BLOBs, indexes, collation, transaction isolation, identifiers, and DDL may surface only on the target database.
 
-Không nên dùng `MockHttpSession` để xác minh schema JDBC; mock không truy cập bảng. Test tích hợp phải đi qua `SessionRepositoryFilter` hoặc repository JDBC thật.
+Do not use `MockHttpSession` to validate the JDBC schema; mocks never touch tables. Integration tests must go through `SessionRepositoryFilter` or the real JDBC repository.
 
-## 14. Lỗi thường gặp khi áp dụng script
+## 14. Common Errors When Applying Scripts
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra và xử lý |
+| Symptom | Possible cause | Verification and resolution |
 |---|---|---|
-| `Table SPRING_SESSION not found` | Script chưa chạy, chạy sai schema hoặc ứng dụng dùng datasource khác | Kiểm tra migration history, default schema và `DataSource` hiệu lực |
-| Lỗi kiểu dữ liệu `BLOB`/binary | Dùng script của DBMS khác hoặc driver không tương thích | Dùng schema script đúng platform và driver phù hợp |
-| Lỗi cú pháp khi tạo index | Cú pháp DDL khác vendor hoặc identifier cần quote | Đối chiếu script đi kèm đúng phiên bản và DBMS |
-| Không xóa được session do foreign key | Bảng attributes không có cascade hoặc constraint tạo sai | Kiểm tra FK tham chiếu `PRIMARY_ID` và hành vi cascade |
-| Tra cứu session chậm | Thiếu index trên `SESSION_ID`, `EXPIRY_TIME` hoặc `PRINCIPAL_NAME` | Kiểm tra execution plan và index theo schema chuẩn |
-| Ứng dụng lỗi khi khởi động do bảng đã tồn tại | Boot initialization và Flyway/Liquibase cùng chạy | Chọn một cơ chế sở hữu schema; thường tắt initialize-schema khi dùng migration |
-| Có bảng nhưng insert/update bị từ chối | Tài khoản runtime thiếu quyền hoặc schema owner không đúng | Cấp quyền tối thiểu trên đúng schema |
-| Test H2 chạy nhưng production lỗi | DDL/kiểu dữ liệu khác DBMS | Chạy integration test với cùng loại database production |
-| Nâng Spring Session rồi repository lỗi SQL | Schema hiện tại không còn tương thích hoặc script phiên bản mới có thay đổi | So sánh schema và tạo migration có kiểm soát |
+| `Table SPRING_SESSION not found` | Script not executed, run in wrong schema, or app uses different datasource | Check migration history, default schema, and effective `DataSource` |
+| `BLOB`/binary data type errors | Used script for another DBMS or incompatible driver | Use platform-appropriate schema script and matching driver |
+| Syntax error creating indexes | Vendor-specific DDL differences or identifiers need quoting | Compare against script bundled with exact version and DBMS |
+| Cannot delete session due to foreign key | Attributes table lacks cascade or constraint built wrongly | Verify FK references `PRIMARY_ID` and cascade behavior |
+| Slow session lookup | Missing indexes on `SESSION_ID`, `EXPIRY_TIME`, or `PRINCIPAL_NAME` | Check execution plans and indexes against standard schema |
+| App fails startup due to table already existing | Both Boot initialization and Flyway/Liquibase ran | Choose one schema owner; usually disable `initialize-schema` when using migrations |
+| Tables exist but insert/update rejected | Runtime account lacks privileges or wrong schema owner | Grant least-privilege permissions on the exact schema |
+| H2 tests pass but production fails | DDL/data type differences across DBMS | Run integration tests against the production database engine |
+| Repository SQL errors after upgrading Spring Session | Current schema is incompatible or new version script changed | Compare schemas and create a controlled migration |
 
-Không sửa lỗi bằng cách tự thêm cột hoặc xóa index ngay trên production khi chưa hiểu truy vấn repository và phiên bản thư viện. Tạo migration có review, thử trên bản sao dữ liệu và xác minh rollback/backup trước khi áp dụng.
+Never fix issues by manually adding columns or dropping indexes directly in production without understanding repository queries and library versions. Create a reviewed migration, test on a data copy, and verify rollback/backup before applying.
 
-## 15. Checklist triển khai
+## 15. Deployment Checklist
 
-- [ ] Xác định DBMS và phiên bản database thực tế.
-- [ ] Dùng schema script đi kèm đúng phiên bản `spring-session-jdbc`.
-- [ ] Kiểm tra kiểu cột nhị phân của `ATTRIBUTE_BYTES`.
-- [ ] Có đủ primary key, unique index, index expiry/principal và foreign key.
-- [ ] Dùng Flyway/Liquibase hoặc cơ chế schema initialization có chủ sở hữu rõ ràng.
-- [ ] Không để Boot và công cụ migration cùng tạo schema.
-- [ ] Cấu hình đúng tên bảng/schema nếu dùng quy ước riêng.
-- [ ] Tách quyền migration và quyền runtime theo nguyên tắc tối thiểu.
-- [ ] Kiểm thử tạo, đọc, cập nhật, hết hạn và xóa session trên DBMS đích.
-- [ ] Kiểm thử khôi phục phiên giữa các instance cùng dùng database.
-- [ ] So sánh schema khi nâng phiên bản Spring Session và không sửa migration đã chạy.
+- [ ] Identify the actual DBMS and database version.
+- [ ] Use the schema script bundled with the exact `spring-session-jdbc` version.
+- [ ] Verify the binary column type of `ATTRIBUTE_BYTES`.
+- [ ] Ensure primary key, unique index, expiry/principal indexes, and foreign key are present.
+- [ ] Use Flyway/Liquibase or a schema initialization mechanism with clear ownership.
+- [ ] Do not let Boot and the migration tool create the schema simultaneously.
+- [ ] Configure table/schema names properly if using custom naming conventions.
+- [ ] Separate migration privileges and runtime privileges following least privilege.
+- [ ] Test creating, reading, updating, expiring, and deleting sessions on the target DBMS.
+- [ ] Test restoring sessions across instances sharing the database.
+- [ ] Compare schemas when upgrading Spring Session and never edit already-executed migrations.
 
-Script schema theo DBMS là nền tảng để Spring Session JDBC lưu metadata và thuộc tính phiên đúng cách. Chọn script theo database và phiên bản thư viện, giữ nguyên các khóa/index cần thiết, quản lý thay đổi bằng migration và kiểm thử trên đúng hệ quản trị production. Khi schema, repository và cấu hình `DataSource` thống nhất, các instance có thể dùng chung phiên Servlet qua JDBC với vòng đời và cleanup có thể dự đoán.
+Database-specific schema scripts are the foundation for Spring Session JDBC to store session metadata and attributes accurately. Pick the script matching your database and library version, preserve required keys and indexes, manage changes via migrations, and test against the actual production DBMS. When the schema, repository, and `DataSource` configuration align, instances can share Servlet sessions over JDBC with predictable lifecycles and cleanup.

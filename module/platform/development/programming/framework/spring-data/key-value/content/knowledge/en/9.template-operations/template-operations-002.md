@@ -1,25 +1,25 @@
-# Chèn đối tượng bằng insert với ID tự xác định hoặc truyền tường minh
+# Inserting Objects Using insert with Self-Determined or Explicit IDs
 
-Spring Data KeyValue cung cấp hai cách chèn entity qua **KeyValueOperations** hoặc **KeyValueTemplate**: gọi `insert(entity)` để template lấy ID từ metadata của entity, hoặc gọi `insert(entity, id)` để truyền key một cách tường minh. Cả hai cách đều ghi value vào keyspace được xác định từ kiểu entity.
+Spring Data KeyValue provides two ways to insert an entity via **KeyValueOperations** or **KeyValueTemplate**: calling `insert(entity)` so the template reads the ID from entity metadata, or calling `insert(entity, id)` to pass the key explicitly. Both approaches write the value into the keyspace resolved from the entity type.
 
-Cần phân biệt việc template **đọc ID đã có trên entity** với việc **tạo ID mới**. Lời gọi `insert(entity)` không tự sinh một mã định danh nghiệp vụ. Ứng dụng phải chuẩn bị ID trước, hoặc truyền ID vào overload thứ hai. Nếu entity có thuộc tính `@Id` và đồng thời truyền ID riêng, hãy giữ hai giá trị nhất quán để tránh lưu object dưới một key nhưng bên trong object lại mang ID khác.
+You must distinguish between the template **reading an ID already present on the entity** and **generating a new ID**. Calling `insert(entity)` does not automatically generate a business identifier. The application must prepare the ID beforehand, or pass the ID into the second overload. If the entity has an `@Id` property and an explicit ID is also passed, keep both values consistent to avoid storing an object under one key while its internal ID holds another value.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích hai overload `insert(entity)` và `insert(entity, id)`.
-- Mô tả cách KeyValueTemplate xác định keyspace và ID khi chèn entity.
-- Phân biệt ID lấy từ metadata entity với ID được truyền tường minh.
-- Tạo ID ở tầng ứng dụng khi entity cần một định danh mới.
-- Nhận biết lỗi trùng key và trường hợp ID trong object không khớp key lưu trữ.
-- Chọn thao tác insert hoặc update phù hợp với mục đích.
+- Explain the two overloads `insert(entity)` and `insert(entity, id)`.
+- Describe how KeyValueTemplate resolves the keyspace and ID when inserting an entity.
+- Distinguish between an ID read from entity metadata and an explicitly passed ID.
+- Generate IDs at the application layer when an entity needs a new identifier.
+- Recognize duplicate key errors and cases where the ID inside an object does not match the stored key.
+- Choose the appropriate insert or update operation for your intent.
 
-## 1. Địa chỉ lưu trữ gồm keyspace và key
+## 1. Storage Address Consists of Keyspace and Key
 
-Spring Data KeyValue định vị một bản ghi bằng cặp **(keyspace, key)**. Keyspace xác định vùng dữ liệu của loại entity; key xác định bản ghi trong vùng đó.
+Spring Data KeyValue locates a record using the **(keyspace, key)** pair. The keyspace identifies the data region for the entity type; the key identifies the record within that region.
 
-Ví dụ entity Product:
+Example Product entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -51,160 +51,160 @@ public class Product {
 }
 ~~~
 
-Với entity có ID là **SKU-01**, keyspace là **products**, địa chỉ logic là:
+For an entity with ID **SKU-01** and keyspace **products**, the logical address is:
 
 \[
 (\text{keyspace}, \text{key}) = (\text{products}, \text{SKU-01})
 \]
 
-ID **SKU-01** có thể xuất hiện trong keyspace khác mà không xung đột với bản ghi Product, vì keyspace là một phần của địa chỉ.
+The ID **SKU-01** can appear in another keyspace without conflicting with the Product record, because the keyspace is part of the address.
 
-## 2. Chèn bằng ID trên entity: insert(entity)
+## 2. Inserting with the Entity's ID: insert(entity)
 
-Khi gọi overload một tham số:
+When calling the single-parameter overload:
 
 ~~~java
-Product product = new Product("SKU-01", "Bàn phím");
+Product product = new Product("SKU-01", "Keyboard");
 
 Product inserted = operations.insert(product);
 ~~~
 
-KeyValueTemplate đọc metadata của kiểu entity, xác định keyspace, rồi lấy giá trị ID từ thuộc tính định danh được nhận diện bởi mapping metadata. Với ví dụ trên:
+KeyValueTemplate reads the entity type's metadata, resolves the keyspace, and then retrieves the ID value from the identifier property recognized by the mapping metadata. In the example above:
 
-- Keyspace lấy từ **@KeySpace("products")**.
-- Key lấy từ thuộc tính **id** được đánh dấu **@Id**.
-- Value là object Product được chèn.
+- The keyspace comes from **@KeySpace("products")**.
+- The key comes from the **id** property annotated with **@Id**.
+- The value is the Product object being inserted.
 
-Luồng xử lý khái niệm:
+Conceptual processing flow:
 
 ~~~mermaid
 flowchart TD
-    A["insert(product)"] --> B["Đọc metadata của Product"]
-    B --> C["Xác định keyspace: products"]
-    B --> D["Đọc ID: SKU-01"]
-    C --> E["Gọi KeyValueAdapter"]
+    A["insert(product)"] --> B["Read Product metadata"]
+    B --> C["Resolve keyspace: products"]
+    B --> D["Read ID: SKU-01"]
+    C --> E["Call KeyValueAdapter"]
     D --> E
-    E --> F["Chèn value tại (products, SKU-01)"]
-    F --> G["Trả entity đã chèn"]
+    E --> F["Insert value at (products, SKU-01)"]
+    F --> G["Return inserted entity"]
 ~~~
 
-### ID phải có trước khi gọi insert
+### The ID Must Exist Before Calling insert
 
-Overload này cần entity có ID hợp lệ. Nếu ID chưa được gán, template không có key để định vị bản ghi. Spring Data KeyValue không nên được hiểu là tự động sinh ID cho mọi entity. Nếu ứng dụng cần ID mới, hãy tạo ID bằng cơ chế của ứng dụng trước khi gọi insert.
+This overload requires the entity to have a valid ID. If the ID has not been assigned, the template has no key to locate the record. Spring Data KeyValue should not be assumed to auto-generate IDs for every entity. If the application needs a new ID, generate the ID using the application's mechanism before calling insert.
 
-Ví dụ dùng UUID:
+Example using UUID:
 
 ~~~java
 import java.util.UUID;
 
 String id = UUID.randomUUID().toString();
 
-Product product = new Product(id, "Bàn phím");
+Product product = new Product(id, "Keyboard");
 operations.insert(product);
 ~~~
 
-Cách sinh ID nên phù hợp với miền nghiệp vụ. Có thể dùng UUID, mã do hệ thống cấp hoặc ID từ nguồn dữ liệu ngoài. Điều quan trọng là ID duy nhất trong keyspace và ổn định sau khi entity được lưu.
+The ID generation strategy should fit the business domain. You can use a UUID, a system-issued code, or an ID from an external data source. What matters is that the ID is unique within the keyspace and remains stable after the entity is stored.
 
-## 3. Chèn bằng ID truyền tường minh: insert(entity, id)
+## 3. Inserting with an Explicit ID: insert(entity, id)
 
-Overload hai tham số cho phép caller cung cấp key riêng:
+The two-parameter overload allows the caller to supply a separate key:
 
 ~~~java
-Product product = new Product("SKU-01", "Bàn phím");
+Product product = new Product("SKU-01", "Keyboard");
 
 Product inserted =
     operations.insert(product, "SKU-01");
 ~~~
 
-Template vẫn xác định keyspace từ metadata của kiểu Product, nhưng dùng đối số thứ hai làm key cho thao tác chèn. Cách này hữu ích khi ID đến từ nguồn bên ngoài hoặc khi mô hình lưu trữ sử dụng key do service quản lý.
+The template still resolves the keyspace from the Product type's metadata, but uses the second argument as the key for the insert operation. This approach is useful when the ID comes from an external source or when the storage model uses service-managed keys.
 
-Một ví dụ khác là nhận mã từ hệ thống danh mục:
+Another example is receiving a code from a catalog system:
 
 ~~~java
 String catalogCode = "CAT-2026-0042";
 
-Product product = new Product(catalogCode, "Bàn phím cơ");
+Product product = new Product(catalogCode, "Mechanical keyboard");
 
 operations.insert(product, catalogCode);
 ~~~
 
-### ID truyền tường minh có tự cập nhật thuộc tính @Id không?
+### Does the Explicit ID Automatically Update the @Id Property?
 
-Không nên giả định đối số ID sẽ tự gán ngược vào thuộc tính **@Id** của object. Đối số đó chỉ định key được sử dụng cho thao tác lưu trữ. Vì vậy, nếu entity có ID riêng, hãy truyền cùng giá trị:
+Do not assume that the ID argument will automatically be written back into the object's **@Id** property. That argument specifies the key used for the storage operation. Therefore, if the entity has its own ID, pass the same value:
 
 ~~~java
 String id = "SKU-01";
-Product product = new Product(id, "Bàn phím");
+Product product = new Product(id, "Keyboard");
 
 operations.insert(product, id);
 ~~~
 
-Nếu truyền một ID khác:
+If you pass a different ID:
 
 ~~~java
-Product product = new Product("SKU-01", "Bàn phím");
+Product product = new Product("SKU-01", "Keyboard");
 
 operations.insert(product, "SKU-99");
 ~~~
 
-thì key lưu trữ có thể là **SKU-99**, trong khi **product.getId()** vẫn trả về **SKU-01**. Điều này làm cho object và địa chỉ lưu trữ không nhất quán. Khi đọc bằng key **SKU-99**, entity nhận được vẫn có thể mang ID **SKU-01**. Nếu sau đó gọi overload update tự lấy ID từ entity, thao tác có thể nhắm tới key **SKU-01**.
+then the stored key may be **SKU-99**, while **product.getId()** still returns **SKU-01**. This makes the object and its storage address inconsistent. When reading by the key **SKU-99**, the returned entity may still carry the ID **SKU-01**. If you later call the update overload that reads the ID from the entity itself, the operation may target the key **SKU-01**.
 
-Chỉ dùng ID tường minh khác ID trên object khi đây là thiết kế có chủ đích, đã xác định rõ cách đọc, cập nhật và xóa. Với entity có **@Id**, thông thường nên giữ hai giá trị giống nhau.
+Only use an explicit ID different from the object's ID when this is an intentional design with clearly defined read, update, and delete handling. For entities with **@Id**, you should normally keep both values identical.
 
-## 4. Khi nào nên dùng từng overload?
+## 4. When Should Each Overload Be Used?
 
-| Tình huống | Cách gọi | Nguồn key |
+| Scenario | Call | Key Source |
 |---|---|---|
-| Entity đã có thuộc tính ID được ánh xạ | `insert(entity)` | ID lấy từ metadata entity |
-| ID được tạo ở service trước khi tạo entity | `insert(entity)` | ID đã gán vào entity |
-| ID đến từ hệ thống ngoài và không nằm trong entity | `insert(entity, externalId)` | Đối số ID tường minh |
-| Entity có ID và cần chỉ định rõ key lưu trữ | `insert(entity, id)` | Đối số ID; nên khớp với ID trên entity |
-| Muốn thay đổi bản ghi đã có | Dùng thao tác update phù hợp | Key của entity hoặc ID được truyền tường minh |
+| Entity already has a mapped ID property | `insert(entity)` | ID read from entity metadata |
+| ID is generated in the service before creating the entity | `insert(entity)` | ID already assigned to the entity |
+| ID comes from an external system and is not inside the entity | `insert(entity, externalId)` | Explicit ID argument |
+| Entity has an ID and the storage key must be specified explicitly | `insert(entity, id)` | ID argument; should match the ID on the entity |
+| Want to modify an existing record | Use the appropriate update operation | Entity key or explicitly passed ID |
 
-Hai overload có cùng mục tiêu là chèn một value vào keyspace. Khác biệt nằm ở nguồn key mà template sử dụng.
+Both overloads share the same goal of inserting a value into a keyspace. The difference lies in the key source used by the template.
 
-## 5. Xử lý ID trùng
+## 5. Handling Duplicate IDs
 
-Insert dành cho việc tạo một bản ghi mới. Nếu key đã tồn tại trong cùng keyspace, thao tác chèn có thể phát sinh **DuplicateKeyException** thay vì âm thầm thay thế bản ghi hiện có.
+Insert is intended for creating a new record. If the key already exists in the same keyspace, the insert operation can throw **DuplicateKeyException** instead of silently replacing the existing record.
 
-Ví dụ:
+Example:
 
 ~~~java
-operations.insert(new Product("SKU-01", "Bàn phím"));
+operations.insert(new Product("SKU-01", "Keyboard"));
 
-// Một lần insert khác cùng keyspace và key:
-operations.insert(new Product("SKU-01", "Bàn phím khác"));
+// Another insert with the same keyspace and key:
+operations.insert(new Product("SKU-01", "Another keyboard"));
 ~~~
 
-Lần chèn thứ hai xung đột vì cả hai object đều hướng tới địa chỉ **(products, SKU-01)**.
+The second insert conflicts because both objects target the address **(products, SKU-01)**.
 
-Cùng chuỗi key trong hai keyspace khác nhau không phải trường hợp trùng địa chỉ:
+The same key string in two different keyspaces is not an address conflict:
 
 - **(products, SKU-01)**
 - **(customers, SKU-01)**
 
-### Không dùng insert như thao tác upsert
+### Do Not Use insert as an Upsert Operation
 
-Nếu mục đích là thay đổi value của một bản ghi đã tồn tại, hãy dùng thao tác cập nhật theo hợp đồng của adapter, chẳng hạn **update(entity)** hoặc overload nhận ID tường minh nếu API đang dùng hỗ trợ. Insert và update diễn đạt hai ý định khác nhau: tạo bản ghi mới và thay đổi bản ghi đã có.
+If the goal is to change the value of an existing record, use the update operation per the adapter's contract, such as **update(entity)** or the overload taking an explicit ID if supported by the API in use. Insert and update express two different intents: creating a new record and modifying an existing record.
 
-Nếu nghiệp vụ cần hành vi upsert, hãy định nghĩa rõ cách xử lý khi key tồn tại hoặc chưa tồn tại. Đừng dựa vào tác dụng phụ của một adapter cụ thể để suy ra rằng insert luôn ghi đè.
+If the business logic requires upsert behavior, explicitly define how to handle cases where the key exists or does not exist. Do not rely on a side effect of a specific adapter to assume that insert always overwrites.
 
-## 6. Chọn nguồn ID và kiểm tra tính hợp lệ
+## 6. Choosing the ID Source and Validating Input
 
-Trước khi chèn, service nên đảm bảo ID:
+Before inserting, the service should ensure the ID:
 
-1. Không null và không rỗng.
-2. Có đúng kiểu mà entity hoặc adapter mong đợi.
-3. Được chuẩn hóa theo một quy tắc thống nhất.
-4. Duy nhất trong keyspace.
-5. Không thay đổi tùy tiện sau khi entity đã được lưu.
+1. Is not null and not blank.
+2. Has the exact type expected by the entity or adapter.
+3. Is normalized according to a consistent rule.
+4. Is unique within the keyspace.
+5. Does not change arbitrarily after the entity is stored.
 
-Ví dụ kiểm tra ID chuỗi trước khi tạo entity:
+Example validating a string ID before creating the entity:
 
 ~~~java
 public Product createProduct(String id, String name) {
     if (id == null || id.isBlank()) {
-        throw new IllegalArgumentException("Product ID không được để trống");
+        throw new IllegalArgumentException("Product ID must not be blank");
     }
 
     Product product = new Product(id, name);
@@ -212,23 +212,23 @@ public Product createProduct(String id, String name) {
 }
 ~~~
 
-Nếu ID được tạo tự động ở tầng service, có thể đóng gói việc tạo ID vào một factory hoặc thành phần chuyên trách. Điều đó giúp mọi đường tạo entity tuân theo cùng một quy tắc.
+If IDs are auto-generated at the service layer, you can encapsulate ID generation in a factory or dedicated component. That helps ensure every entity creation path follows the same rule.
 
-### ID từ request và ID trong object
+### ID from Request vs. ID in Object
 
-Khi API nhận ID từ nhiều nguồn, ví dụ ID trên URL và ID trong payload, cần kiểm tra chúng nhất quán trước khi insert hoặc update. Không nên âm thầm dùng một giá trị để tìm và giá trị còn lại để ghi.
+When an API receives an ID from multiple sources, such as a URL path ID and a payload ID, verify their consistency before inserting or updating. Do not silently use one value for lookup and the other for writing.
 
-Với thao tác tạo mới, hợp đồng API thường chọn một nguồn ID duy nhất:
+For create operations, API contracts usually choose a single source of ID:
 
-- Client cung cấp ID và service xác thực rồi gán vào entity.
-- Service tự sinh ID rồi tạo entity.
-- Một hệ thống ngoài cấp ID và service truyền ID đó rõ ràng vào template.
+- The client supplies the ID and the service validates and assigns it to the entity.
+- The service generates the ID itself and creates the entity.
+- An external system issues the ID and the service passes that ID explicitly to the template.
 
-Chọn một quy tắc nhất quán giúp tránh lưu entity dưới key không tương ứng với định danh nghiệp vụ.
+Choosing one consistent rule avoids storing an entity under a key that does not correspond to its business identifier.
 
-## 7. Ví dụ service với hai cách insert
+## 7. Service Example with Both Insert Approaches
 
-Ví dụ service hỗ trợ hai luồng tạo sản phẩm: một luồng dùng ID đã nằm trong entity, một luồng nhận ID bên ngoài.
+Example of a service supporting two product creation flows: one using an ID already inside the entity, and one receiving an external ID.
 
 ~~~java
 import java.util.UUID;
@@ -255,7 +255,7 @@ public class ProductCatalog {
 
     public Product createWithExternalId(String externalId, String name) {
         if (externalId == null || externalId.isBlank()) {
-            throw new IllegalArgumentException("External ID không hợp lệ");
+            throw new IllegalArgumentException("Invalid external ID");
         }
 
         Product product = new Product(externalId, name);
@@ -265,36 +265,35 @@ public class ProductCatalog {
 }
 ~~~
 
-Trong phương thức thứ nhất, service tạo ID rồi gán vào entity; template lấy ID từ metadata entity. Trong phương thức thứ hai, service truyền rõ ID vào overload hai tham số. Vì entity cũng được khởi tạo với cùng external ID, key lưu trữ và ID bên trong object nhất quán.
+In the first method, the service generates the ID and assigns it to the entity; the template retrieves the ID from entity metadata. In the second method, the service passes the ID explicitly to the two-parameter overload. Because the entity is also initialized with the same external ID, the stored key and the ID inside the object are consistent.
 
-Nếu ứng dụng không cần ID trong payload, hãy bỏ thuộc tính đó khỏi DTO tạo mới và để service quản lý việc sinh ID. Nếu cần giữ ID từ hệ thống ngoài, hãy kiểm tra định dạng và quyền sử dụng ID trước khi ghi.
+If the application does not need an ID in the payload, omit that field from the creation DTO and let the service manage ID generation. If an ID from an external system must be preserved, validate its format and usage authorization before writing.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-**Gọi insert khi ID chưa có.** Overload `insert(entity)` cần đọc được ID từ entity. Hãy tạo ID trước hoặc truyền ID tường minh.
+**Calling insert when the ID is missing.** The `insert(entity)` overload needs to read the ID from the entity. Generate the ID beforehand or pass the ID explicitly.
 
-**Cho rằng insert tự sinh ID.** Template lấy ID từ metadata; nó không thay thế cơ chế cấp ID của ứng dụng.
+**Assuming insert auto-generates IDs.** The template reads the ID from metadata; it does not replace the application's ID issuance mechanism.
 
-**Truyền ID tường minh khác ID trên entity.** Key lưu trữ và ID khi đọc lại object có thể không khớp. Hãy đồng bộ hai giá trị hoặc thiết kế rõ việc dùng external key.
+**Passing an explicit ID different from the entity's ID.** The stored key and the ID when reading the object back may not match. Synchronize both values or explicitly design for external key usage.
 
-**Dùng insert để ghi đè.** Insert là thao tác chèn bản ghi mới; key đã tồn tại có thể dẫn đến DuplicateKeyException. Dùng update hoặc quy trình upsert đã định nghĩa khi cần cập nhật.
+**Using insert to overwrite.** Insert is for creating a new record; an existing key can lead to DuplicateKeyException. Use update or a defined upsert workflow when updating is needed.
 
-**Chỉ kiểm tra ID trên entity mà quên keyspace.** ID chỉ duy nhất trong phạm vi keyspace. Cùng ID ở keyspace khác là địa chỉ khác.
+**Checking only the entity ID while forgetting the keyspace.** An ID is only unique within a keyspace. The same ID in another keyspace is a different address.
 
-**Thay đổi ID sau khi chèn.** Đổi ID có thể khiến thao tác update tiếp theo nhắm tới key khác, trong khi bản ghi cũ vẫn tồn tại. Hãy coi ID là ổn định hoặc triển khai quy trình di chuyển có xác minh.
+**Changing the ID after insertion.** Changing the ID can cause a subsequent update operation to target a different key while the old record remains. Treat IDs as immutable or implement a verified migration workflow.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. `insert(product)` lấy ID từ đâu?
-2. `insert(product, "SKU-99")` sử dụng giá trị nào làm key?
-3. Đối số ID tường minh có nên được kỳ vọng tự gán vào thuộc tính **@Id** không?
-4. Vì sao hai lần insert cùng keyspace và key có thể phát sinh DuplicateKeyException?
-5. Nếu entity có ID null nhưng service đã có external ID, có thể dùng overload nào?
-6. Khi nào nên dùng update thay cho insert?
+1. Where does `insert(product)` read the ID from?
+2. Which value does `insert(product, "SKU-99")` use as the key?
+3. Should the explicit ID argument be expected to automatically assign itself to the **@Id** property?
+4. Why can two inserts with the same keyspace and key throw DuplicateKeyException?
+5. If an entity has a null ID but the service already has an external ID, which overload can be used?
+6. When should update be used instead of insert?
 
-**Gợi ý trả lời:** overload một tham số đọc ID từ metadata entity; overload hai tham số dùng ID truyền vào; không giả định template tự sửa thuộc tính ID trên object; insert tạo bản ghi mới nên key trùng là xung đột; dùng overload insert(entity, id); update dành cho bản ghi cần thay đổi theo hợp đồng adapter.
+**Answer hints:** the single-parameter overload reads the ID from entity metadata; the two-parameter overload uses the passed-in ID; do not assume the template modifies the ID property on the object; insert creates a new record so duplicate keys conflict; use the insert(entity, id) overload; update is for records that need to be modified per the adapter contract.
 
-## Kết luận
+## Conclusion
 
-Spring Data KeyValue hỗ trợ chèn entity bằng ID lấy từ metadata qua **insert(entity)** hoặc bằng key được cung cấp tường minh qua **insert(entity, id)**. Template xác định keyspace từ kiểu entity và dùng nguồn ID tương ứng để định vị value. Lời gọi insert không thay thế cơ chế sinh ID của ứng dụng; hãy chuẩn bị ID hợp lệ, giữ ID trên entity khớp key truyền vào khi có **@Id**, xử lý key trùng và dùng update cho mục đích cập nhật bản ghi đã tồn tại.
-
+Spring Data KeyValue supports inserting entities using metadata-derived IDs via **insert(entity)** or explicitly supplied keys via **insert(entity, id)**. The template resolves the keyspace from the entity type and uses the corresponding ID source to locate the value. Calling insert does not replace application-level ID generation; prepare valid IDs, keep the entity's ID aligned with the passed key when **@Id** is present, handle duplicate keys, and use update when modifying existing records.

@@ -1,18 +1,18 @@
-# Phân trang, sắp xếp và fluent query theo phiên bản
+# Pagination, Sorting, and Version-Dependent Fluent Queries
 
-Query by Example (QBE) trong Spring Data Neo4j (SDN) cho phép tạo điều kiện tìm kiếm từ một entity mẫu (probe) và bộ quy tắc so khớp (ExampleMatcher). Khi kết quả có nhiều node, ứng dụng thường cần sắp xếp, phân trang hoặc chỉ lấy một phần dữ liệu. Spring Data cung cấp các overload QBE nhận Sort và Pageable; các phiên bản Spring Data Commons mới hơn còn có fluent query API để kết hợp sort, giới hạn, phân trang và chọn kiểu kết quả ngay tại nơi gọi repository.
+Query by Example (QBE) in Spring Data Neo4j (SDN) lets you create search conditions from a sample entity (probe) and matching rules (ExampleMatcher). When results contain many nodes, the application often needs to sort, paginate, or fetch only a subset of data. Spring Data provides QBE overloads accepting Sort and Pageable; newer versions of Spring Data Commons also offer a fluent query API to combine sorting, limiting, pagination, and result type selection right at the repository call site.
 
-Cần kiểm tra phiên bản Spring Data Commons mà dự án thực sự đang chạy. Không phải mọi phiên bản SDN đều cung cấp cùng một tập phương thức QBE. Bài học này trình bày cách phân trang và sắp xếp với QBE, cách dùng fluent query khi có hỗ trợ, cách chọn API tương thích và những giới hạn cần cân nhắc khi probe có quan hệ graph.
+You should check which Spring Data Commons version the project is actually running. Not every SDN version provides the same set of QBE methods. This lesson covers how to paginate and sort with QBE, how to use fluent queries when supported, how to pick compatible APIs, and the limitations to consider when probes involve graph relationships.
 
-## Ôn lại cấu trúc Query by Example
+## Reviewing Query by Example Structure
 
-Một truy vấn QBE gồm ba thành phần:
+A QBE query has three components:
 
-- **Probe:** entity mẫu chứa các giá trị muốn tìm.
-- **ExampleMatcher:** quy định cách so khớp từng property, ví dụ chính xác, chứa chuỗi con hoặc không phân biệt hoa thường.
-- **Example:** kết hợp probe và matcher thành đối tượng truy vấn.
+- **Probe:** the sample entity containing the values to search for.
+- **ExampleMatcher:** defines how each property is matched, such as exact, substring contains, or case-insensitive.
+- **Example:** combines the probe and matcher into a query object.
 
-Giả sử ứng dụng quản lý nhân viên:
+Suppose an application manages employees:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -49,7 +49,7 @@ public class Person {
 }
 ~~~
 
-Repository cần kế thừa Neo4jRepository:
+The repository needs to extend Neo4jRepository:
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -58,7 +58,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Tạo probe và matcher:
+Creating the probe and matcher:
 
 ~~~java
 import org.springframework.data.domain.Example;
@@ -77,13 +77,13 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Person> example = Example.of(probe, matcher);
 ~~~
 
-Các property khác có giá trị null được bỏ qua theo mặc định. lastName được so khớp theo chuỗi con, không phân biệt hoa thường; active được so khớp chính xác với true. matchingAll() yêu cầu tất cả điều kiện có trong probe đều phải khớp.
+Other properties with null values are ignored by default. lastName is matched as a case-insensitive substring; active is matched exactly against true. matchingAll() requires all conditions present in the probe to match.
 
-QBE phù hợp với bộ lọc được hình thành từ các property đơn giản. Nó không thay thế một trình dựng truy vấn Cypher tổng quát: điều kiện có nhóm ngoặc phức tạp, traversal nhiều nhánh, aggregation hoặc quy tắc trên nhiều relationship thường cần @Query hay Neo4jClient.
+QBE fits filters formed from simple properties. It does not replace a general-purpose Cypher query builder: conditions with complex parenthesized groups, multi-branch traversals, aggregations, or rules across multiple relationships usually require @Query or Neo4jClient.
 
-## Sắp xếp kết quả bằng Sort
+## Sorting Results with Sort
 
-Có thể truyền Sort vào overload findAll(Example, Sort):
+You can pass Sort into the findAll(Example, Sort) overload:
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -97,11 +97,11 @@ Sort sort = Sort.by(
 Iterable<Person> people = personRepository.findAll(example, sort);
 ~~~
 
-Các tên trong Sort.Order là property Java của entity, không phải tên label, tên relationship hay tên cột SQL. Ví dụ lastName và employeeCode phải tồn tại trên Person.
+The names in Sort.Order are the entity's Java properties, not label names, relationship names, or SQL column names. For instance, lastName and employeeCode must exist on Person.
 
-Nên thêm một tiêu chí duy nhất ở cuối thứ tự sắp xếp, chẳng hạn employeeCode. Nếu chỉ sắp xếp theo lastName, nhiều người có cùng họ có thể đổi vị trí tương đối giữa các lần truy vấn. Một thứ tự có khóa phân biệt giúp phân trang ổn định hơn.
+You should add a unique criterion at the end of the sort order, such as employeeCode. If you only sort by lastName, multiple people sharing the same last name may change relative positions across queries. An ordering with a tie-breaking key makes pagination more stable.
 
-Có thể chọn chiều giảm dần:
+You can choose descending order:
 
 ~~~java
 Sort newestFirst = Sort.by(
@@ -110,13 +110,13 @@ Sort newestFirst = Sort.by(
 );
 ~~~
 
-Ví dụ trên sắp xếp tuổi giảm dần, rồi mã nhân viên tăng dần. Với property có thể null, cần xác định cách xử lý giá trị thiếu phù hợp với database và yêu cầu giao diện; không nên giả định mọi kiểu sắp xếp sẽ xử lý null giống nhau.
+The example above sorts by age descending, then employeeCode ascending. For nullable properties, determine how missing values should be handled to match database behavior and UI requirements; do not assume every sort implementation handles nulls identically.
 
-Nếu cần sort theo property nằm sâu trong relationship, hãy kiểm tra hỗ trợ của phiên bản SDN thay vì mặc định rằng Sort có thể traversal mọi đường dẫn graph. Khi việc sắp xếp phụ thuộc node liên quan hoặc một phép tính Cypher, dùng custom query sẽ thể hiện rõ pattern và thứ tự hơn.
+If you need to sort by a property nested in a relationship, verify support in your SDN version rather than assuming Sort can traverse arbitrary graph paths. When sorting depends on related nodes or a Cypher calculation, using a custom query expresses the pattern and ordering more clearly.
 
-## Phân trang bằng Pageable
+## Paginating with Pageable
 
-QBE có overload nhận Pageable và trả về Page:
+QBE has an overload that accepts Pageable and returns a Page:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -134,9 +134,9 @@ Pageable pageable = PageRequest.of(0, 20, sort);
 Page<Person> firstPage = personRepository.findAll(example, pageable);
 ~~~
 
-PageRequest.of(page, size, sort) dùng chỉ số trang bắt đầu từ 0. Với trang đầu tiên có 20 phần tử, page là 0 và size là 20. Trang kế tiếp là PageRequest.of(1, 20, sort).
+PageRequest.of(page, size, sort) uses a 0-based page index. For the first page with 20 elements, page is 0 and size is 20. The next page is PageRequest.of(1, 20, sort).
 
-Một Page<Person> cung cấp cả nội dung và metadata:
+A Page<Person> provides both content and metadata:
 
 ~~~java
 import java.util.List;
@@ -148,18 +148,18 @@ boolean hasNext = firstPage.hasNext();
 boolean hasPrevious = firstPage.hasPrevious();
 ~~~
 
-| Phương thức | Thông tin |
+| Method | Information |
 |---|---|
-| getContent() | Các entity trong trang hiện tại |
-| getNumber() | Chỉ số trang hiện tại, bắt đầu từ 0 |
-| getSize() | Kích thước trang được yêu cầu |
-| getNumberOfElements() | Số phần tử thực tế trong trang |
-| getTotalElements() | Tổng số kết quả phù hợp |
-| getTotalPages() | Tổng số trang |
-| hasNext() | Có trang tiếp theo hay không |
-| hasPrevious() | Có trang trước đó hay không |
+| getContent() | Entities in the current page |
+| getNumber() | Current page index, starting from 0 |
+| getSize() | Requested page size |
+| getNumberOfElements() | Actual number of elements in the page |
+| getTotalElements() | Total number of matching results |
+| getTotalPages() | Total number of pages |
+| hasNext() | Whether there is a next page |
+| hasPrevious() | Whether there is a previous page |
 
-Để tạo API response, có thể chuyển Page thành DTO thay vì trả trực tiếp entity persistence:
+To build an API response, you can convert Page to a DTO instead of returning persistence entities directly:
 
 ~~~java
 public record PersonPageResponse(
@@ -173,9 +173,9 @@ public record PersonPageResponse(
 }
 ~~~
 
-Hãy giới hạn kích thước trang ở tầng ứng dụng. Không nên để client gửi một size quá lớn khiến truy vấn tải quá nhiều node hoặc relationship. Với trang rất sâu, offset pagination có thể tốn chi phí do database phải bỏ qua nhiều kết quả trước khi trả trang được yêu cầu.
+Limit the page size at the application layer. Do not allow clients to send an excessively large size that causes the query to load too many nodes or relationships. For very deep pages, offset pagination can be expensive because the database must skip many results before returning the requested page.
 
-### Ví dụ service phân trang QBE
+### QBE Pagination Service Example
 
 ~~~java
 import org.springframework.data.domain.Example;
@@ -230,15 +230,15 @@ public class PersonSearchService {
 }
 ~~~
 
-Service kiểm tra page và size trước khi gọi repository, sau đó tạo probe từ dữ liệu tìm kiếm. Giá trị null được bỏ qua; nếu lastName có nội dung, matcher áp dụng quy tắc chứa chuỗi con. Nếu active có giá trị, nó được so khớp chính xác.
+The service validates page and size before calling the repository, then constructs the probe from the search parameters. Null values are ignored; if lastName has content, the matcher applies the substring contains rule. If active has a value, it is matched exactly.
 
-MAX_PAGE_SIZE = 100 là chính sách minh họa, không phải giới hạn cố định của SDN. Chọn mức tối đa theo kích thước entity, số relationship cần tải, độ phức tạp truy vấn và tải database.
+MAX_PAGE_SIZE = 100 is an illustrative policy, not a fixed SDN limit. Choose the maximum based on entity size, number of relationships to load, query complexity, and database load.
 
-## Fluent query API cho Query by Example
+## Fluent Query API for Query by Example
 
-Các phiên bản Spring Data Commons mới hơn cung cấp phương thức findBy(Example, Function) trong QueryByExampleExecutor. API này cho phép cấu hình kết quả ngay tại nơi gọi repository: sắp xếp, giới hạn, phân trang hoặc chuyển sang projection.
+Newer Spring Data Commons versions provide the findBy(Example, Function) method in QueryByExampleExecutor. This API lets you configure results directly at the repository call site: sorting, limiting, pagination, or switching to a projection.
 
-Ví dụ phân trang bằng fluent query:
+Example paginating with a fluent query:
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -261,7 +261,7 @@ Page<Person> page = personRepository.findBy(
 );
 ~~~
 
-Có thể cấu hình sort ngay trong fluent query:
+You can configure sorting right inside the fluent query:
 
 ~~~java
 import java.util.List;
@@ -278,22 +278,22 @@ List<Person> firstTen = personRepository.findBy(
 );
 ~~~
 
-Fluent query hữu ích khi cùng một probe cần nhiều cách lấy kết quả mà không phải tạo nhiều repository method. Một số terminal operation thường dùng gồm:
+Fluent queries are useful when the same probe needs multiple ways of retrieving results without creating multiple repository methods. Common terminal operations include:
 
-| Operation | Kết quả |
+| Operation | Result |
 |---|---|
-| all() | Tất cả kết quả phù hợp |
-| first() | Kết quả đầu tiên hoặc rỗng |
-| one() | Tối đa một kết quả; lỗi nếu có nhiều hơn một |
-| page(pageable) | Một trang cùng metadata tổng số |
-| slice(pageable) | Một lát kết quả, thường không cần tổng số phần tử |
-| stream() | Stream kết quả; cần đóng stream sau khi dùng |
-| count() | Số kết quả phù hợp |
-| exists() | Có ít nhất một kết quả phù hợp hay không |
+| all() | All matching results |
+| first() | First result or empty |
+| one() | At most one result; error if more than one |
+| page(pageable) | A page with total count metadata |
+| slice(pageable) | A slice of results, usually without requiring total element count |
+| stream() | Stream of results; must be closed after use |
+| count() | Number of matching results |
+| exists() | Whether at least one matching result exists |
 
-Các operation và kiểu trả về cụ thể phụ thuộc API fluent query trong phiên bản Spring Data Commons được quản lý bởi dự án. Khi cần projection, API cũng có thể cung cấp as(...) và project(...); hãy kiểm tra kiểu projection và khả năng mapping mà phiên bản SDN đang dùng hỗ trợ.
+Specific operations and return types depend on the fluent query API in the Spring Data Commons version managed by the project. When projections are needed, the API may also provide as(...) and project(...); check which projection types and mapping capabilities your SDN version supports.
 
-Ví dụ giới hạn một kết quả:
+Example limiting to a single result:
 
 ~~~java
 import java.util.Optional;
@@ -306,7 +306,7 @@ Optional<Person> firstMatch = personRepository.findBy(
 );
 ~~~
 
-Ví dụ chỉ kiểm tra có kết quả hay không:
+Example checking only whether a result exists:
 
 ~~~java
 boolean hasMatch = personRepository.findBy(
@@ -315,26 +315,26 @@ boolean hasMatch = personRepository.findBy(
 );
 ~~~
 
-Callback của findBy cần trả về kết quả cuối cùng như Page, List, Optional hoặc boolean. Không giữ fluent query để sử dụng sau callback; nó được thiết kế để cấu hình và thực thi trong phạm vi lời gọi findBy.
+The findBy callback must return the final result such as Page, List, Optional, or boolean. Do not retain the fluent query for use outside the callback; it is designed to be configured and executed within the scope of the findBy call.
 
-## Khác biệt API theo phiên bản Spring Data
+## API Differences Across Spring Data Versions
 
-QBE cơ bản và fluent query không xuất hiện cùng thời điểm. Khi nâng cấp hoặc bảo trì ứng dụng, hãy xác định API nào có trong dependency thực tế thay vì chỉ dựa vào ví dụ trên mạng.
+Basic QBE and fluent queries were not introduced at the same time. When upgrading or maintaining an application, identify which APIs are present in the actual dependencies rather than relying solely on online examples.
 
-| Năng lực | Spring Data Commons trước 2.6 | Spring Data Commons 2.6 trở lên |
+| Capability | Spring Data Commons before 2.6 | Spring Data Commons 2.6 and later |
 |---|---|---|
-| Example, ExampleMatcher | Có | Có |
-| findAll(example) | Có | Có |
-| findAll(example, sort) | Có | Có |
-| findAll(example, pageable) | Có | Có |
-| findBy(example, queryFunction) fluent API | Chưa có trong API QBE chuẩn | Có |
-| Cấu hình sort/page qua fluent query | Không dùng được qua findBy | Có, tùy terminal operation và module hỗ trợ |
+| Example, ExampleMatcher | Yes | Yes |
+| findAll(example) | Yes | Yes |
+| findAll(example, sort) | Yes | Yes |
+| findAll(example, pageable) | Yes | Yes |
+| findBy(example, queryFunction) fluent API | Not yet in standard QBE API | Yes |
+| Configuring sort/page via fluent query | Unavailable through findBy | Yes, depending on terminal operation and module support |
 
-Spring Data Commons 2.6 bổ sung fluent query API cho Query by Example. Các bản Spring Data Commons mới hơn tiếp tục phát triển API này. Tuy nhiên, việc có method trong Commons không tự bảo đảm mọi hành vi projection hoặc query đặc thù đều được hỗ trợ giống nhau ở từng module SDN. Hãy kiểm tra phiên bản SDN tương thích và API thực tế của repository.
+Spring Data Commons 2.6 added the fluent query API for Query by Example. Newer Spring Data Commons releases continue to evolve this API. However, having a method in Commons does not automatically guarantee that every specialized projection or query behavior is supported identically in every SDN module. Check the compatible SDN version and the repository's actual API.
 
-Spring Boot quản lý một bộ phiên bản Spring Data thông qua dependency management. Khi dùng Spring Boot, ưu tiên phiên bản SDN và Spring Data Commons do BOM của Boot quản lý; không tự nâng riêng spring-data-commons lên một phiên bản khác nếu chưa xác minh tính tương thích. Phiên bản Boot chỉ là dấu hiệu để tra dependency, không thay thế việc kiểm tra phiên bản đã resolve.
+Spring Boot manages a coordinated set of Spring Data versions through dependency management. When using Spring Boot, prefer the SDN and Spring Data Commons versions managed by Boot's BOM; do not upgrade spring-data-commons independently to a different version without verifying compatibility. The Boot version is only a clue for looking up dependencies, not a substitute for checking the resolved versions.
 
-Có thể kiểm tra dependency trong dự án bằng các lệnh sau:
+You can inspect dependencies in your project with the following commands:
 
 ~~~bash
 # Maven
@@ -345,103 +345,102 @@ mvn dependency:tree -Dincludes=org.springframework.data:spring-data-commons,org.
 ./gradlew dependencyInsight --dependency spring-data-neo4j --configuration runtimeClasspath
 ~~~
 
-Nếu phiên bản Commons thấp hơn 2.6 hoặc repository không có method findBy(Example, Function), dùng các overload QBE cơ bản như findAll(example, pageable) và findAll(example, sort). Đây là cách tương thích rộng hơn và vẫn đáp ứng phân trang, sắp xếp.
+If the Commons version is below 2.6 or the repository lacks the findBy(Example, Function) method, use basic QBE overloads such as findAll(example, pageable) and findAll(example, sort). This approach is more broadly compatible and still handles pagination and sorting.
 
-Khi nâng cấp, không chỉ sửa compile error. Hãy kiểm tra lại:
+When upgrading, do not just fix compilation errors. Re-verify:
 
-- Method fluent query có sẵn trên repository interface hay không.
-- Kiểu trả về Page, Slice, Optional hoặc projection có được hỗ trợ đúng không.
-- Sort theo property của entity có hoạt động như mong đợi không.
-- Query được tạo ra có giữ đúng điều kiện QBE và mapping graph không.
-- Các integration test chạy với đúng phiên bản Neo4j và SDN đang triển khai.
+- Whether fluent query methods are available on the repository interface.
+- Whether return types like Page, Slice, Optional, or projections are supported properly.
+- Whether sorting by entity properties works as expected.
+- Whether generated queries preserve QBE conditions and graph mapping correctly.
+- That integration tests run against the exact Neo4j and SDN versions being deployed.
 
-## Probe, giá trị mặc định và giới hạn so khớp
+## Probes, Default Values, and Matching Limitations
 
-QBE lấy các giá trị trong probe để tạo điều kiện. Vì vậy, cách khai báo kiểu Java ảnh hưởng trực tiếp đến điều kiện tìm kiếm.
+QBE takes values from the probe to build conditions. Therefore, how Java types are declared directly affects search criteria.
 
-### Null và primitive default
+### Null and Primitive Defaults
 
-Các property null thường được bỏ qua theo mặc định. Tuy nhiên, primitive như boolean và int luôn có giá trị mặc định (false và 0), nên chúng có thể trở thành điều kiện ngoài ý muốn.
+Null properties are normally ignored by default. However, primitives like boolean and int always have default values (false and 0), so they can become unintended conditions.
 
-Ví dụ nếu probe có:
+For example, if the probe has:
 
 ~~~java
 private boolean active;
 private int age;
 ~~~
 
-Một probe mới có thể mang active = false và age = 0. QBE có thể hiểu đây là giá trị cần so khớp, dù người dùng không yêu cầu lọc hai trường đó. Với bộ lọc tùy chọn, wrapper Boolean và Integer thường phù hợp hơn vì có thể để null khi không muốn áp dụng điều kiện.
+A new probe can carry active = false and age = 0. QBE may treat these as values to match against, even if the user did not ask to filter on those two fields. For optional filters, wrapper types Boolean and Integer are usually better because they can remain null when no condition should be applied.
 
-Nếu muốn loại một property khỏi probe, có thể dùng withIgnorePaths("age"). Đừng dựa vào việc khởi tạo entity rồi hy vọng mọi giá trị mặc định sẽ tự bị bỏ qua.
+If you want to exclude a property from the probe, you can use withIgnorePaths("age"). Do not rely on instantiating an entity and hoping all default values will automatically be ignored.
 
-### matchingAll và matchingAny
+### matchingAll and matchingAny
 
-- matchingAll() yêu cầu tất cả property có giá trị trong probe đều phải khớp (logic AND).
-- matchingAny() cho phép một trong các property có giá trị khớp (logic OR).
+- matchingAll() requires all populated properties in the probe to match (AND logic).
+- matchingAny() allows any one of the populated properties to match (OR logic).
 
-Ví dụ:
+Example:
 
 ~~~java
 ExampleMatcher anyFieldMatches = ExampleMatcher.matchingAny()
     .withIgnorePaths("active", "age");
 ~~~
 
-Với probe chứa cả firstName và lastName, matcher này tìm entity khớp ít nhất một trong các property được xét. Đây là OR trên các điều kiện được chọn; nó không cung cấp cách biểu đạt tùy ý các nhóm logic như (firstName = ? AND active = true) OR (lastName = ? AND age > ?). Với điều kiện nhóm phức tạp, dùng Cypher tường minh.
+With a probe containing both firstName and lastName, this matcher finds entities matching at least one of the considered properties. This is an OR across selected conditions; it does not provide a way to express arbitrary logic groups such as (firstName = ? AND active = true) OR (lastName = ? AND age > ?). For complex grouped conditions, use explicit Cypher.
 
-### Giới hạn với relationship và cấu trúc graph
+### Limitations with Relationships and Graph Structure
 
-QBE thuận tiện cho điều kiện property đơn giản trên probe, nhưng không phải công cụ để mô tả mọi pattern graph. Các truy vấn cần:
+QBE is convenient for simple property conditions on a probe, but it is not a tool for describing arbitrary graph patterns. Queries requiring:
 
-- Traversal nhiều cấp hoặc nhiều nhánh relationship.
-- Điều kiện trên relationship property.
-- Aggregation, path hoặc subquery.
-- Điều kiện OR/AND có nhóm ngoặc tùy ý.
-- Sắp xếp theo một phép tính hoặc node liên quan phức tạp.
+- Multi-level or multi-branch relationship traversals.
+- Conditions on relationship properties.
+- Aggregations, paths, or subqueries.
+- OR/AND conditions with arbitrary parenthesized grouping.
+- Sorting by a calculation or complex related nodes.
 
-nên được biểu đạt bằng @Query hoặc Neo4jClient. Không giả định rằng đặt một object relationship vào probe sẽ tự tạo đúng traversal và điều kiện graph mà nghiệp vụ cần. Kiểm tra hỗ trợ cụ thể của SDN version và viết integration test cho mapping quan hệ.
+should be expressed with @Query or Neo4jClient. Do not assume that placing a relationship object inside a probe will automatically generate the exact traversal and graph conditions the business logic requires. Check the specific SDN version's support and write integration tests for relationship mapping.
 
-## Khi nào dùng QBE, fluent query hay Cypher?
+## When to Use QBE, Fluent Query, or Cypher?
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 |---|---|
-| Tìm theo vài property đơn giản do người dùng nhập | QBE với ExampleMatcher |
-| Tìm và sắp xếp theo property của entity | findAll(example, sort) |
-| Phân trang cùng tổng số kết quả | findAll(example, pageable) |
-| Cần giới hạn, sắp xếp hoặc phân trang linh hoạt tại nơi gọi | Fluent query nếu Commons/SDN hỗ trợ |
-| Chỉ cần một kết quả đầu tiên hoặc kiểm tra tồn tại | findOne(example) hoặc fluent first()/exists() |
-| Lọc qua nhiều relationship hoặc điều kiện Cypher đặc thù | @Query hoặc Neo4jClient |
-| Trả dữ liệu tổng hợp cho màn hình | DTO/projection với truy vấn tường minh |
+| Searching by a few simple properties entered by the user | QBE with ExampleMatcher |
+| Searching and sorting by entity properties | findAll(example, sort) |
+| Paginating with total result count | findAll(example, pageable) |
+| Flexible limiting, sorting, or pagination at the call site | Fluent query if supported by Commons/SDN |
+| Needing only a single first result or existence check | findOne(example) or fluent first()/exists() |
+| Filtering across multiple relationships or specialized Cypher conditions | @Query or Neo4jClient |
+| Returning aggregated data for a UI screen | DTO/projection with an explicit query |
 
-QBE giúp giảm mã khi tiêu chí tìm kiếm thay đổi theo các trường người dùng nhập. Fluent query bổ sung cách điều khiển kết quả tại nơi gọi, nhưng không thay đổi giới hạn cốt lõi của QBE. Khi yêu cầu truy vấn đã trở thành một pattern graph cụ thể, Cypher thường dễ kiểm tra và tối ưu hơn.
+QBE reduces boilerplate when search criteria vary based on the fields a user enters. Fluent queries add call-site control over results, but do not alter the core limitations of QBE. Once a query requirement becomes a specific graph pattern, Cypher is usually easier to verify and optimize.
 
-## Những lỗi thường gặp
+## Common Errors
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Error | Consequence | Resolution |
 |---|---|---|
-| Dùng fluent findBy với Spring Data Commons cũ | Không biên dịch hoặc repository không có method | Kiểm tra dependency đã resolve; dùng findAll(example, pageable/sort) nếu chưa hỗ trợ |
-| Tự nâng riêng Spring Data Commons | Có thể lệch phiên bản với SDN và Spring Boot | Ưu tiên dependency management của Spring Boot |
-| Sort theo tên label hoặc relationship type | Không khớp property của entity | Dùng tên property Java hợp lệ |
-| Chỉ sort theo trường không duy nhất | Thứ tự giữa các trang có thể thay đổi | Thêm property định danh làm tiêu chí phụ |
-| Dùng primitive trong probe cho bộ lọc tùy chọn | Giá trị mặc định false hoặc 0 bị dùng làm điều kiện | Dùng wrapper hoặc withIgnorePaths |
-| Đưa relationship vào probe và kỳ vọng traversal tùy ý | Điều kiện graph có thể không được biểu đạt như mong muốn | Dùng @Query hoặc Neo4jClient |
-| Dùng matchingAny() để thay cho biểu thức logic nhóm | Không thể biểu đạt chính xác các nhóm AND/OR phức tạp | Viết Cypher với ngoặc rõ ràng |
-| Trả Page khi chỉ cần biết còn dữ liệu hay không | Phát sinh chi phí đếm tổng | Cân nhắc Slice hoặc lấy thêm một phần tử |
-| Không giới hạn page size | Tải quá nhiều dữ liệu trong một request | Xác thực và đặt page size tối đa |
+| Using fluent findBy with an older Spring Data Commons | Fails to compile or repository lacks the method | Check resolved dependencies; use findAll(example, pageable/sort) if unsupported |
+| Upgrading Spring Data Commons independently | Version mismatch with SDN and Spring Boot | Prefer Spring Boot's dependency management |
+| Sorting by label or relationship type name | Does not match an entity property | Use valid Java property names |
+| Sorting only by a non-unique field | Order between pages may shift | Add an identifying property as a secondary sort key |
+| Using primitives in probes for optional filters | Default false or 0 used as a condition | Use wrappers or withIgnorePaths |
+| Putting relationships in a probe expecting arbitrary traversal | Graph conditions may not be expressed as intended | Use @Query or Neo4jClient |
+| Using matchingAny() as a substitute for grouped logic expressions | Cannot accurately express complex AND/OR groups | Write Cypher with explicit parentheses |
+| Returning Page when only checking if more data exists | Incurs total-count overhead | Consider Slice or fetching one extra element |
+| Not capping page size | Loads too much data in one request | Validate and set a maximum page size |
 
-## Bài tập thực hành
+## Practice Exercise
 
-Với entity Person có employeeCode, firstName, lastName, email, active và age, hãy thực hiện:
+Using a Person entity with employeeCode, firstName, lastName, email, active, and age, perform the following:
 
-1. Tạo probe để tìm người có họ chứa chuỗi nhập vào, không phân biệt hoa thường.
-2. Kết hợp điều kiện active = true bằng matchingAll().
-3. Dùng Sort sắp xếp theo họ, tên và employeeCode.
-4. Dùng PageRequest.of(0, 20, sort) và đọc totalElements, totalPages, hasNext.
-5. Thử thay Boolean bằng boolean trong probe để quan sát ảnh hưởng của giá trị mặc định.
-6. Dùng matchingAny() với firstName và lastName, sau đó giải thích phạm vi OR mà matcher tạo ra.
-7. Kiểm tra phiên bản Spring Data Commons trong dependency và thử fluent findBy(example, query -> query.page(pageable)) nếu API có sẵn.
-8. Dùng fluent query để lấy 10 kết quả đầu tiên theo employeeCode.
-9. Thử một bộ lọc cần traversal sang Department; giải thích vì sao QBE có thể không đủ và viết lại bằng @Query.
-10. Viết integration test cho trang đầu, trang cuối, page size không hợp lệ và trường hợp không có kết quả.
+1. Create a probe to find people whose last name contains the input string, case-insensitively.
+2. Combine the condition active = true using matchingAll().
+3. Use Sort to order by last name, first name, and employeeCode.
+4. Use PageRequest.of(0, 20, sort) and read totalElements, totalPages, and hasNext.
+5. Try replacing Boolean with boolean in the probe to observe the impact of default values.
+6. Use matchingAny() with firstName and lastName, then explain the OR scope produced by the matcher.
+7. Check the Spring Data Commons version in your dependencies and try fluent findBy(example, query -> query.page(pageable)) if the API is available.
+8. Use a fluent query to fetch the first 10 results ordered by employeeCode.
+9. Try a filter requiring traversal to Department; explain why QBE may be insufficient and rewrite it using @Query.
+10. Write integration tests for the first page, last page, invalid page size, and no-results case.
 
-Khi dùng Query by Example trong Spring Data Neo4j, hãy tạo probe và matcher rõ ràng, chọn Sort có thứ tự ổn định và dùng Pageable khi cần metadata phân trang. Chỉ sử dụng fluent query khi phiên bản Spring Data Commons và module SDN của dự án hỗ trợ; nếu API chưa có, các overload QBE cơ bản vẫn cung cấp phân trang và sắp xếp cần thiết.
-
+When using Query by Example in Spring Data Neo4j, build probes and matchers explicitly, choose a Sort with stable ordering, and use Pageable when pagination metadata is needed. Only use fluent queries when your project's Spring Data Commons and SDN module versions support them; if the API is not yet available, the basic QBE overloads still provide the necessary pagination and sorting.

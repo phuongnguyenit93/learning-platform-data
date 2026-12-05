@@ -1,38 +1,38 @@
-# PrintWriter từ CommandContext trong mô hình 4.x
+# PrintWriter from CommandContext in the 4.x Model
 
-Trong Spring Shell 4.x, một command có thể ghi nội dung trực tiếp vào shell thông qua **PrintWriter** lấy từ **CommandContext**. Đây là cách được khuyến nghị khi command cần chủ động điều khiển nhiều dòng output, định dạng bảng, in kết quả theo từng phần hoặc tạo dữ liệu có cấu trúc. Thay vì ghi thẳng vào **System.out**, command dùng writer mà Spring Shell cung cấp cho lần gọi hiện tại.
+In Spring Shell 4.x, a command can write content directly to the shell through the **PrintWriter** obtained from **CommandContext**. This is the recommended approach when a command needs to actively control multi-line output, format tables, print results incrementally, or generate structured data. Instead of writing directly to **System.out**, the command uses the writer Spring Shell supplies for the current invocation.
 
-API này thuộc package **org.springframework.shell.core.command**. **CommandContext** là record chứa thông tin runtime của lần thực thi command, trong đó có **outputWriter()** trả về **java.io.PrintWriter**. API CommandContext được giới thiệu từ Spring Shell 4.0.0.
+This API lives in the **org.springframework.shell.core.command** package. **CommandContext** is a record containing runtime information for a command execution, including **outputWriter()** which returns **java.io.PrintWriter**. The CommandContext API was introduced in Spring Shell 4.0.0.
 
 ```java
 @Command(name = "hello")
 public void hello(CommandContext context) {
-    context.outputWriter().println("Xin chào!");
+    context.outputWriter().println("Hello!");
     context.outputWriter().flush();
 }
 ```
 
-Đoạn code ngắn trên thể hiện hai thao tác cốt lõi:
+That short snippet demonstrates two core operations:
 
-1. Lấy writer từ **context.outputWriter()**.
-2. Ghi nội dung bằng các phương thức của **PrintWriter**, sau đó gọi **flush()** khi cần đẩy dữ liệu ra ngay.
+1. Obtain the writer from **context.outputWriter()**.
+2. Write content using **PrintWriter** methods, then call **flush()** when data must be pushed out immediately.
 
-## 1. CommandContext cung cấp writer nào?
+## 1. Which Writer Does CommandContext Provide?
 
-Trong Spring Shell 4.x, CommandContext là record có các thành phần chính:
+In Spring Shell 4.x, CommandContext is a record with these main components:
 
-| Thành phần | Kiểu | Vai trò |
+| Component | Type | Role |
 | --- | --- | --- |
-| **parsedInput()** | ParsedInput | Kết quả phân tích command người dùng đã nhập |
-| **commandRegistry()** | CommandRegistry | Registry chứa các command đã đăng ký |
-| **outputWriter()** | PrintWriter | Ghi nội dung của command vào shell output |
-| **inputReader()** | InputReader | Đọc dữ liệu người dùng nhập trong command |
+| **parsedInput()** | ParsedInput | Parsed result of the command entered by the user |
+| **commandRegistry()** | CommandRegistry | Registry containing registered commands |
+| **outputWriter()** | PrintWriter | Writes command content to the shell output |
+| **inputReader()** | InputReader | Reads additional user input during the command |
 
-Ngoài các accessor của record, context còn cung cấp các phương thức tiện ích như **getOptionByName(...)**, **getOptionByLongName(...)**, **getOptionByShortName(...)** và **getArgumentByIndex(...)**.
+In addition to the record accessors, the context provides helper methods such as **getOptionByName(...)**, **getOptionByLongName(...)**, **getOptionByShortName(...)**, and **getArgumentByIndex(...)**.
 
-Trong bài này, trọng tâm là **outputWriter()**. Nó trả về một PrintWriter đã được gắn với ngữ cảnh thực thi shell. Command sử dụng writer đó để gửi văn bản đến đầu ra mà Spring Shell đang quản lý.
+In this lesson, the focus is **outputWriter()**. It returns a PrintWriter bound to the shell execution context. Commands use that writer to send text to the output managed by Spring Shell.
 
-Import trong Spring Shell 4.0.3:
+Imports in Spring Shell 4.0.3:
 
 ```java
 import java.io.PrintWriter;
@@ -40,11 +40,11 @@ import java.io.PrintWriter;
 import org.springframework.shell.core.command.CommandContext;
 ```
 
-Không tự tạo **new PrintWriter(System.out)** để thay thế writer được cấp. Làm như vậy sẽ bỏ qua writer gắn với lần thực thi command và có thể khiến nội dung không đi theo cùng luồng output mà shell, test hoặc runner đang quản lý.
+Do not construct **new PrintWriter(System.out)** as a substitute for the provided writer. Doing so bypasses the writer bound to the command execution and can prevent content from going through the same output stream managed by the shell, tests, or runner.
 
-## 2. Khi nào dùng outputWriter và khi nào return giá trị?
+## 2. When to Use outputWriter vs. Returning a Value?
 
-Với command annotation, Spring Shell có thể tự in giá trị mà method trả về. Nếu command chỉ cần trả một chuỗi ngắn, cách đó đơn giản:
+With annotated commands, Spring Shell can automatically print the value returned by the method. If a command only needs to return a short string, that approach is simple:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -55,22 +55,22 @@ public class GreetingCommands {
 
     @Command(name = "hello")
     public String hello() {
-        return "Xin chào từ Spring Shell";
+        return "Hello from Spring Shell";
     }
 }
 ```
 
-Khi method trả về một giá trị, Spring Shell chuyển giá trị đó thành shell output. Vì vậy, command không cần tự gọi **System.out.println(...)**.
+When a method returns a value, Spring Shell turns that value into shell output. Consequently, the command does not need to call **System.out.println(...)** itself.
 
-Dùng **CommandContext.outputWriter()** khi command cần kiểm soát cách ghi:
+Use **CommandContext.outputWriter()** when the command needs control over how output is written:
 
-- In nhiều dòng theo trình tự cụ thể.
-- In bảng hoặc báo cáo có căn cột.
-- Ghi từng phần kết quả khi xử lý dữ liệu.
-- Tạo output JSON, CSV hoặc định dạng văn bản do ứng dụng quy định.
-- Chủ động gọi **flush()** để đẩy nội dung trước khi command hoàn tất.
+- Printing multiple lines in a specific order.
+- Printing aligned tables or reports.
+- Writing partial results while processing data.
+- Generating JSON, CSV, or an application-defined text format.
+- Explicitly calling **flush()** to push content before the command completes.
 
-Ví dụ method trả void và tự ghi:
+Example of a void method writing directly:
 
 ```java
 import java.io.PrintWriter;
@@ -85,19 +85,19 @@ public class ReportCommands {
     @Command(name = "report summary")
     public void summary(CommandContext context) {
         PrintWriter out = context.outputWriter();
-        out.println("Báo cáo tổng quan");
-        out.println("Số dự án: 12");
-        out.println("Trạng thái: READY");
+        out.println("Summary report");
+        out.println("Project count: 12");
+        out.println("Status: READY");
         out.flush();
     }
 }
 ```
 
-Tránh vừa ghi toàn bộ kết quả bằng outputWriter() vừa trả về một chuỗi chứa lại cùng nội dung. Nếu method có return value, Spring Shell có thể in thêm giá trị đó sau phần đã ghi, khiến output bị lặp hoặc khó dự đoán. Hãy chọn một cách làm chủ đạo cho mỗi command.
+Avoid both writing the full result with outputWriter() and returning a string containing the same content. If the method has a return value, Spring Shell may print that value after what was already written, causing duplicated or unpredictable output. Choose one primary approach per command.
 
-## 3. Lấy writer một lần và tái sử dụng trong command
+## 3. Retrieve the Writer Once and Reuse It Inside the Command
 
-Có thể lấy writer ra biến cục bộ để code dễ đọc:
+You can store the writer in a local variable for cleaner code:
 
 ```java
 @Command(name = "project status")
@@ -111,19 +111,19 @@ public void status(CommandContext context) {
 }
 ```
 
-Việc gán vào biến cục bộ giúp:
+Assigning it to a local variable helps:
 
-- Giảm lặp **context.outputWriter()** ở nhiều dòng.
-- Dễ truyền writer vào một helper được gọi ngay trong command.
-- Làm rõ mọi output của command đang đi qua cùng một writer.
+- Reduce repeated **context.outputWriter()** calls across lines.
+- Pass the writer easily into a helper called within the command.
+- Make clear that all command output flows through the same writer.
 
-Ví dụ tách phần trình bày thành helper:
+Example extracting presentation into a helper:
 
 ```java
 private void printProject(PrintWriter out, Project project) {
-    out.println("Mã dự án: " + project.id());
-    out.println("Tên dự án: " + project.name());
-    out.println("Trạng thái: " + project.status());
+    out.println("Project ID: " + project.id());
+    out.println("Project name: " + project.name());
+    out.println("Status: " + project.status());
 }
 
 @Command(name = "project show")
@@ -136,31 +136,31 @@ public void show(CommandContext context) {
 }
 ```
 
-Helper chỉ nhận writer để trình bày dữ liệu. Nó không cần biết writer đến từ terminal, test hay một runner khác.
+The helper only takes a writer to present data. It does not need to know whether the writer comes from a terminal, a test, or another runner.
 
-Không lưu CommandContext hoặc PrintWriter vào field của một Spring singleton để dùng cho lần gọi command sau. Context mô tả một lần thực thi cụ thể; hãy lấy writer trong method xử lý command và truyền nó xuống các helper chỉ trong phạm vi lời gọi đó.
+Do not store CommandContext or PrintWriter in a field of a Spring singleton for reuse across subsequent command invocations. The context describes one specific execution; obtain the writer inside the command handler method and pass it down to helpers only within the scope of that invocation.
 
-## 4. Các phương thức ghi thường dùng
+## 4. Common Writing Methods
 
-**PrintWriter** là lớp tiện ích của JDK để ghi văn bản và dữ liệu đã định dạng. Những phương thức thường dùng gồm:
+**PrintWriter** is a JDK utility class for writing text and formatted data. Commonly used methods include:
 
-| Phương thức | Tác dụng | Ví dụ |
+| Method | Effect | Example |
 | --- | --- | --- |
-| **print(value)** | Ghi giá trị, không tự thêm dòng mới | **out.print("Đang chạy");** |
-| **println(value)** | Ghi giá trị rồi kết thúc dòng | **out.println("Hoàn tất");** |
-| **write(text)** | Ghi chuỗi ký tự, không tự thêm dòng mới | **out.write("READY");** |
-| **append(text)** | Nối thêm ký tự hoặc chuỗi | **out.append("OK");** |
-| **printf(format, args...)** | Ghi chuỗi theo format | **out.printf("Tổng: %d%n", total);** |
-| **format(format, args...)** | Ghi chuỗi theo format | **out.format("%-12s %d%n", name, count);** |
-| **flush()** | Đẩy dữ liệu đang đệm ra đích | **out.flush();** |
-| **checkError()** | Flush và kiểm tra trạng thái lỗi ghi | **boolean failed = out.checkError();** |
+| **print(value)** | Writes value without adding a newline | **out.print("Running");** |
+| **println(value)** | Writes value and terminates the line | **out.println("Done");** |
+| **write(text)** | Writes a string without adding a newline | **out.write("READY");** |
+| **append(text)** | Appends characters or a string | **out.append("OK");** |
+| **printf(format, args...)** | Writes a formatted string | **out.printf("Total: %d%n", total);** |
+| **format(format, args...)** | Writes a formatted string | **out.format("%-12s %d%n", name, count);** |
+| **flush()** | Flushes buffered data to the destination | **out.flush();** |
+| **checkError()** | Flushes and checks write error status | **boolean failed = out.checkError();** |
 
-### print và println
+### print and println
 
-**print(...)** không tự kết thúc dòng:
+**print(...)** does not automatically end the line:
 
 ```java
-out.print("Đang xử lý ");
+out.print("Processing ");
 out.print(25);
 out.println("%");
 out.flush();
@@ -169,21 +169,21 @@ out.flush();
 Output:
 
 ```text
-Đang xử lý 25%
+Processing 25%
 ```
 
-**println(...)** ghi giá trị rồi dùng ký tự phân cách dòng của hệ điều hành. Khi muốn mỗi thông tin nằm trên một dòng riêng, đây là lựa chọn dễ đọc nhất:
+**println(...)** writes the value followed by the operating system's line separator. When each piece of information belongs on its own line, this is the most readable choice:
 
 ```java
-out.println("Tên: api-service");
-out.println("Trạng thái: RUNNING");
-out.println("Phiên bản: 1.4.2");
+out.println("Name: api-service");
+out.println("Status: RUNNING");
+out.println("Version: 1.4.2");
 out.flush();
 ```
 
-### write và append
+### write and append
 
-**write(...)** ghi đúng chuỗi được truyền vào, không tự thêm dòng mới:
+**write(...)** writes the exact string passed without appending a newline:
 
 ```java
 out.write("id,name,status\n");
@@ -191,35 +191,35 @@ out.write("P101,Portal,READY\n");
 out.flush();
 ```
 
-**append(...)** hữu ích khi ghép nhiều đoạn văn bản:
+**append(...)** is handy when chaining multiple text segments:
 
 ```java
-out.append("Dự án ")
+out.append("Project ")
         .append(project.id())
-        .append(" đã chuyển sang ")
+        .append(" transitioned to ")
         .append(project.status())
         .println();
 out.flush();
 ```
 
-**append(...)** trả lại chính writer, nên có thể nối chuỗi lời gọi. Với dữ liệu cần định dạng phức tạp, **printf(...)** thường dễ đọc hơn.
+**append(...)** returns the writer itself, allowing chained calls. For data requiring complex formatting, **printf(...)** is usually easier to read.
 
-## 5. Định dạng output bằng printf và format
+## 5. Formatting Output with printf and format
 
-**printf(...)** dùng format string tương tự **String.format(...)**. Ví dụ, **%s** dành cho chuỗi, **%d** dành cho số nguyên, **%f** dành cho số thực và **%n** tạo ký tự kết thúc dòng theo nền tảng:
+**printf(...)** uses format strings similar to **String.format(...)**. For example, **%s** is for strings, **%d** for integers, **%f** for floating-point numbers, and **%n** inserts the platform line separator:
 
 ```java
-out.printf("Dự án: %s%n", project.name());
-out.printf("Số tác vụ: %d%n", taskCount);
-out.printf("Tỷ lệ hoàn tất: %.1f%%%n", completionRate);
+out.printf("Project: %s%n", project.name());
+out.printf("Task count: %d%n", taskCount);
+out.printf("Completion rate: %.1f%%%n", completionRate);
 out.flush();
 ```
 
-Trong format string, **%%** tạo ký tự **%** theo nghĩa đen. Vì vậy, **%.1f%%** hiển thị số thực với một chữ số thập phân rồi thêm dấu phần trăm.
+Inside a format string, **%%** produces a literal **%** character. Thus, **%.1f%%** displays a floating-point number with one decimal place followed by a percent sign.
 
-### Căn cột cho báo cáo
+### Aligning Columns for Reports
 
-Có thể dùng độ rộng trường để tạo bảng văn bản:
+You can use field widths to build text tables:
 
 ```java
 out.printf("%-12s %-24s %10s%n", "ID", "PROJECT", "TASKS");
@@ -228,7 +228,7 @@ out.printf("%-12s %-24s %10d%n", "P102", "Inventory API", 7);
 out.flush();
 ```
 
-Output minh họa:
+Sample output:
 
 ```text
 ID           PROJECT                       TASKS
@@ -236,17 +236,17 @@ P101         Customer Portal                  18
 P102         Inventory API                     7
 ```
 
-Trong format:
+In the format string:
 
-- **%-12s** căn trái chuỗi trong vùng rộng 12 ký tự.
-- **%-24s** căn trái tên dự án trong vùng rộng 24 ký tự.
-- **%10d** căn phải số nguyên trong vùng rộng 10 ký tự.
+- **%-12s** left-aligns the string in a 12-character field.
+- **%-24s** left-aligns the project name in a 24-character field.
+- **%10d** right-aligns the integer in a 10-character field.
 
-Độ rộng format tính theo đơn vị ký tự mà formatter sử dụng, không đảm bảo mọi ký tự Unicode chiếm đúng một ô hiển thị terminal. Nếu bảng có tiếng Việt, emoji hoặc ký tự CJK, cần kiểm tra trực tiếp trên terminal mục tiêu; với bảng phức tạp, cân nhắc thư viện bảng có hỗ trợ độ rộng hiển thị Unicode.
+Format widths are measured in the character units used by the formatter, which does not guarantee that every Unicode character occupies exactly one terminal display cell. If a table contains accented characters, emoji, or CJK characters, test directly on the target terminal; for complex tables, consider a table library that supports Unicode display width.
 
-### Chọn Locale khi định dạng số
+### Choosing a Locale When Formatting Numbers
 
-**printf(...)** có overload nhận **Locale**. Dùng locale tường minh khi muốn kết quả nhất quán giữa máy chạy:
+**printf(...)** has an overload accepting a **Locale**. Use an explicit locale when results must stay consistent across machines:
 
 ```java
 import java.util.Locale;
@@ -259,114 +259,114 @@ out.printf(
 out.flush();
 ```
 
-**Locale.ROOT** hữu ích cho output kỹ thuật hoặc dữ liệu máy đọc vì không phụ thuộc locale mặc định của máy. Nếu đang tạo báo cáo dành cho người dùng, có thể chọn locale phù hợp với ngôn ngữ và quy ước số mà ứng dụng công bố.
+**Locale.ROOT** is useful for technical output or machine-readable data because it does not depend on the host's default locale. When generating user-facing reports, you can pick the locale matching the language and numeric conventions declared by the application.
 
-## 6. Ghi output nhiều phần và thời điểm flush
+## 6. Writing Multi-Part Output and When to Flush
 
-**PrintWriter** có thể ghi qua một lớp đệm. **flush()** yêu cầu writer đẩy phần dữ liệu đang đệm xuống đích hiện tại. Tài liệu Spring Shell minh họa việc gọi **flush()** sau khi ghi output.
+**PrintWriter** may write through a buffer. **flush()** instructs the writer to push buffered data to its current destination. Spring Shell documentation illustrates calling **flush()** after writing output.
 
-Ví dụ ghi nhiều dòng rồi flush một lần:
+Example writing multiple lines and flushing once:
 
 ```java
 PrintWriter out = context.outputWriter();
 
-out.println("Đang kiểm tra cấu hình...");
-out.println("Đang kết nối repository...");
-out.println("Đã tải 42 dự án.");
+out.println("Checking configuration...");
+out.println("Connecting to repository...");
+out.println("Loaded 42 projects.");
 out.flush();
 ```
 
-Với output theo từng mốc, flush sau mỗi nhóm thông tin cần người dùng nhìn thấy ngay:
+For milestone-based output, flush after each group of messages the user needs to see immediately:
 
 ```java
-out.println("Bắt đầu đồng bộ...");
+out.println("Starting synchronization...");
 out.flush();
 
 syncService.prepare();
-out.println("Đã chuẩn bị dữ liệu.");
+out.println("Data prepared.");
 out.flush();
 
 syncService.execute();
-out.println("Đồng bộ hoàn tất.");
+out.println("Synchronization complete.");
 out.flush();
 ```
 
-Không cần gọi **flush()** sau từng ký tự hoặc từng thao tác nhỏ nếu có thể gom nhiều dòng. Flush quá thường xuyên có thể làm giảm hiệu năng. Hãy flush tại ranh giới có ý nghĩa: sau một báo cáo, sau một nhóm kết quả hoặc sau thông báo tiến độ mà người dùng cần thấy ngay.
+There is no need to call **flush()** after every character or tiny operation when multiple lines can be batched. Flushing too frequently can hurt performance. Flush at meaningful boundaries: after a report, after a group of results, or after a progress update that the user needs to see right away.
 
-### Phân biệt newline và flush
+### Distinguishing Newline from Flush
 
-**println(...)** kết thúc dòng; điều đó không đồng nghĩa chắc chắn dữ liệu đã được flush. Tự động flush phụ thuộc cách writer được tạo. Vì command không nên giả định cấu hình auto-flush của writer do framework cung cấp, hãy gọi **flush()** tường minh khi cần bảo đảm dữ liệu được đẩy ra.
+**println(...)** ends a line; that does not guarantee the data has been flushed. Auto-flushing depends on how the writer was created. Because a command should not assume the auto-flush configuration of the framework-provided writer, call **flush()** explicitly whenever data must be pushed out.
 
-## 7. Kiểm tra lỗi ghi với checkError()
+## 7. Checking Write Errors with checkError()
 
-Khác với nhiều API ghi dữ liệu khác, các phương thức của **PrintWriter** không ném **IOException** khi thao tác ghi thất bại. PrintWriter giữ trạng thái lỗi nội bộ; có thể kiểm tra bằng **checkError()**.
+Unlike many other writing APIs, **PrintWriter** methods do not throw **IOException** when a write operation fails. PrintWriter tracks an internal error flag that can be inspected with **checkError()**.
 
 ```java
 PrintWriter out = context.outputWriter();
-out.println("Đã xuất báo cáo.");
+out.println("Report exported.");
 out.flush();
 
 if (out.checkError()) {
-    logger.warn("Không thể ghi đầy đủ output của command.");
+    logger.warn("Unable to write complete command output.");
 }
 ```
 
-**checkError()** cũng flush writer nếu writer chưa đóng, sau đó trả về **true** nếu đã xảy ra lỗi ghi. Điều này hữu ích khi output đi qua pipe hoặc terminal đã đóng. Không nên giả định rằng mọi lần gọi **println(...)** đều ném exception nếu thiết bị đầu ra gặp sự cố.
+**checkError()** also flushes the writer if it is not closed, then returns **true** if a write error has occurred. This is useful when output flows through a pipe or a closed terminal. Do not assume that every **println(...)** call throws an exception if the output device fails.
 
-Với output thông thường, không cần kiểm tra sau từng dòng. Với thao tác xuất dữ liệu quan trọng hoặc output lớn, kiểm tra ở cuối một đơn vị ghi hợp lý để có thể phát hiện lỗi và ghi log.
+For routine output, checking after every single line is unnecessary. For critical data exports or large outputs, check at the end of a logical write unit so errors can be detected and logged.
 
-## 8. Không đóng writer do CommandContext cung cấp
+## 8. Do Not Close the Writer Provided by CommandContext
 
-Command không tạo PrintWriter này và không sở hữu tài nguyên bên dưới. Vì vậy, không gọi **close()** trên **context.outputWriter()**:
+The command did not create this PrintWriter and does not own the underlying resource. Therefore, do not call **close()** on **context.outputWriter()**:
 
 ```java
-// Không nên làm:
+// Do not do this:
 try (PrintWriter out = context.outputWriter()) {
-    out.println("Kết quả");
+    out.println("Result");
 }
 ```
 
-Đóng writer có thể đóng luôn luồng output mà shell đang sử dụng cho lần thực thi hiện tại hoặc những hoạt động tiếp theo. Hãy chỉ ghi và flush; để framework quản lý vòng đời writer.
+Closing the writer can close the output stream the shell uses for the current execution or subsequent operations. Only write and flush; let the framework manage the writer's lifecycle.
 
-Nếu command tự mở file để ghi báo cáo, đó là tài nguyên riêng của ứng dụng. Khi đó dùng **Files.newBufferedWriter(...)**, **BufferedWriter** hoặc **PrintWriter** tự tạo cho file, rồi đóng tài nguyên do command tạo bằng try-with-resources. Không nhầm writer của file với writer của shell.
+If the command opens a file itself to write a report, that is an application-owned resource. In that case, use **Files.newBufferedWriter(...)**, **BufferedWriter**, or a self-created **PrintWriter** for the file, and close the command-created resource with try-with-resources. Do not confuse the file's writer with the shell's writer.
 
-Ví dụ ghi file riêng:
+Example writing a separate file:
 
 ```java
 Path reportFile = Path.of("report.txt");
 
 try (BufferedWriter fileWriter = Files.newBufferedWriter(reportFile)) {
-    fileWriter.write("Báo cáo dự án");
+    fileWriter.write("Project report");
     fileWriter.newLine();
-    fileWriter.write("Trạng thái: READY");
+    fileWriter.write("Status: READY");
 }
 
 context.outputWriter().println(
-        "Đã lưu báo cáo tại " + reportFile.toAbsolutePath()
+        "Saved report to " + reportFile.toAbsolutePath()
 );
 context.outputWriter().flush();
 ```
 
-**BufferedWriter** ở đây thuộc quyền quản lý của command và được đóng sau khi ghi. **context.outputWriter()** vẫn được giữ nguyên để thông báo kết quả cho shell.
+Here, **BufferedWriter** is owned by the command and closed after writing. **context.outputWriter()** remains intact to report the outcome to the shell.
 
-## 9. Vì sao nên dùng outputWriter thay cho System.out?
+## 9. Why Prefer outputWriter Over System.out?
 
-JDK cho phép ghi trực tiếp bằng **System.out**, nhưng Spring Shell khuyến nghị lấy **PrintWriter** từ **CommandContext**. Lý do là writer được cung cấp trong context thuộc luồng output của lần thực thi command.
+The JDK allows writing directly with **System.out**, but Spring Shell recommends obtaining **PrintWriter** from **CommandContext**. The reason is that the writer provided in the context belongs to the output stream of that command invocation.
 
-| Cách ghi | Đặc điểm | Khuyến nghị |
+| Writing Mechanism | Characteristics | Recommendation |
 | --- | --- | --- |
-| **context.outputWriter()** | Ghi qua shell output writer của command | Ưu tiên trong command |
-| **System.out.println(...)** | Ghi thẳng vào standard output của JVM | Tránh dùng để in kết quả command |
-| Logger | Ghi thông tin chẩn đoán theo cấu hình logging | Dùng cho log vận hành |
-| Writer tự tạo cho file | Ghi dữ liệu vào file do ứng dụng quản lý | Dùng khi cần xuất file riêng |
+| **context.outputWriter()** | Writes through the command's shell output writer | Preferred inside commands |
+| **System.out.println(...)** | Writes straight to JVM standard output | Avoid for printing command results |
+| Logger | Writes diagnostic info according to logging config | Use for operational logs |
+| Self-created file writer | Writes data to an application-managed file | Use when exporting separate files |
 
-Ghi trực tiếp vào **System.out** có thể khiến nội dung đi ngoài luồng output mà shell hoặc test đang thu thập. Khi test command, output ghi qua CommandContext có thể được quan sát thông qua test infrastructure của Spring Shell; nội dung ghi trực tiếp ra standard output có thể không nằm trong cùng kết quả kiểm thử.
+Writing directly to **System.out** can send content outside the output stream collected by the shell or test harness. When testing commands, output written via CommandContext can be observed through Spring Shell's test infrastructure; content written straight to standard output may not appear in the same test result.
 
-Không dùng PrintWriter để ghi byte nhị phân. Nó là writer ký tự. Nếu command cần tạo archive, ảnh hoặc file nhị phân, hãy dùng API byte stream hoặc **Files** để ghi file.
+Do not use PrintWriter to write binary bytes. It is a character writer. If a command needs to produce archives, images, or binary files, use byte stream APIs or **Files** to write the file.
 
-## 10. Ghi JSON hoặc CSV qua outputWriter
+## 10. Writing JSON or CSV via outputWriter
 
-Khi command được dùng trong script, output có thể là dữ liệu để một chương trình khác parse. Có thể serialize dữ liệu thành chuỗi rồi ghi qua writer:
+When a command is used in scripts, its output may serve as data for another program to parse. You can serialize data into a string and write it via the writer:
 
 ```java
 @Command(name = "project export-json")
@@ -379,7 +379,7 @@ public void exportJson(CommandContext context) throws JsonProcessingException {
 }
 ```
 
-Với CSV, có thể ghi header và từng bản ghi:
+For CSV, you can write the header and each record:
 
 ```java
 @Command(name = "project export-csv")
@@ -399,15 +399,15 @@ public void exportCsv(CommandContext context) {
 }
 ```
 
-Hàm **csv(...)** cần escape dấu nháy kép và bao trường trong dấu nháy khi giá trị chứa dấu phẩy, dấu nháy hoặc ký tự xuống dòng. Ví dụ minh họa trên giả định ứng dụng đã có hàm escape CSV đúng chuẩn; không nên nối chuỗi CSV trực tiếp với dữ liệu tùy ý.
+The **csv(...)** helper must escape double quotes and wrap fields in quotes whenever values contain commas, quotes, or newlines. The illustration above assumes the application already provides a compliant CSV escaping function; do not concatenate CSV strings directly with arbitrary data.
 
-Nếu output là hợp đồng máy đọc, chỉ ghi dữ liệu đã công bố vào writer. Đưa thông tin debug, lời chào hoặc thông báo trạng thái sang logger. Banner, prompt hoặc log từ cấu hình ứng dụng cũng có thể làm hỏng dữ liệu nếu chúng được ghi cùng stream; cần cấu hình runner và logging phù hợp với chế độ non-interactive.
+If output is a machine-readable contract, write only the published data to the writer. Move debug details, greetings, or status messages to a logger. Banners, prompts, or logs from application configuration can also corrupt data if written to the same stream; configure runners and logging appropriately for non-interactive mode.
 
-## 11. Tách phần trình bày khỏi service nghiệp vụ
+## 11. Separating Presentation from Business Services
 
-Service nên trả dữ liệu hoặc kết quả nghiệp vụ. Command chịu trách nhiệm chuyển dữ liệu thành output shell. Cách phân chia này giúp service có thể được dùng từ REST API, batch job, test hoặc command khác mà không phụ thuộc vào CommandContext.
+Services should return business data or domain results. Commands are responsible for turning data into shell output. This separation allows services to be reused from REST APIs, batch jobs, tests, or other commands without depending on CommandContext.
 
-Ví dụ service trả dữ liệu:
+Example service returning data:
 
 ```java
 public record ProjectSummary(
@@ -418,7 +418,7 @@ public record ProjectSummary(
 }
 ```
 
-Command định dạng dữ liệu bằng writer:
+The command formats the data using the writer:
 
 ```java
 @Command(name = "project summary")
@@ -440,15 +440,15 @@ public void summary(CommandContext context) {
 }
 ```
 
-Service không biết PrintWriter là gì. Command có thể thay đổi format bảng mà không sửa quy tắc lấy dữ liệu hoặc nghiệp vụ của service.
+The service has no knowledge of PrintWriter. The command can change table formatting without modifying how data is fetched or business rules in the service.
 
-## 12. Dùng writer trong command khai báo và command lập trình
+## 12. Using the Writer in Declarative and Programmatic Commands
 
-Spring Shell 4.x hỗ trợ hai cách định nghĩa command. Cả hai đều có thể sử dụng **CommandContext.outputWriter()**.
+Spring Shell 4.x supports two ways of defining commands. Both can use **CommandContext.outputWriter()**.
 
-### Annotation model
+### Annotation Model
 
-Đặt **@Command** trên method của một Spring bean:
+Place **@Command** on a method of a Spring bean:
 
 ```java
 import java.io.PrintWriter;
@@ -470,11 +470,11 @@ public class BuildCommands {
 }
 ```
 
-Trong ứng dụng Spring Boot, auto-configuration đăng ký các command annotation được tìm thấy trong application context. Nếu không dùng Spring Boot, cần bật đăng ký command bằng **@EnableCommand** trên cấu hình phù hợp.
+In a Spring Boot application, auto-configuration registers annotated commands found in the application context. Without Spring Boot, enable command registration with **@EnableCommand** on an appropriate configuration class.
 
-### Programmatic model
+### Programmatic Model
 
-Có thể khai báo command bằng bean **Command** và dùng **AbstractCommand**:
+You can declare a command as a **Command** bean using **AbstractCommand**:
 
 ```java
 import java.io.PrintWriter;
@@ -491,7 +491,7 @@ public class BuildCommandConfiguration {
 
     @Bean
     Command buildReport() {
-        return new AbstractCommand("build report", "In báo cáo build") {
+        return new AbstractCommand("build report", "Print build report") {
             @Override
             public ExitStatus doExecute(CommandContext context) {
                 PrintWriter out = context.outputWriter();
@@ -505,13 +505,13 @@ public class BuildCommandConfiguration {
 }
 ```
 
-**AbstractCommand** cũng cung cấp helper **println(message, commandContext)** cho trường hợp chỉ cần in một thông báo. Khi cần nhiều dòng, format hoặc flush chủ động, lấy PrintWriter ra sẽ linh hoạt hơn.
+**AbstractCommand** also provides the helper **println(message, commandContext)** when only a single message needs to be printed. When multiple lines, formatting, or explicit flushing are required, grabbing the PrintWriter is more flexible.
 
-## 13. Kiểm thử outputWriter
+## 13. Testing outputWriter
 
-Khi kiểm thử command trong Spring Shell 4.x, có thể dùng **ShellTestClient** để gửi command và nhận **ShellScreen**. Output được ghi qua **CommandContext.outputWriter()** là nội dung thuộc shell output mà test client có thể kiểm tra.
+When testing commands in Spring Shell 4.x, you can use **ShellTestClient** to send commands and receive **ShellScreen**. Output written via **CommandContext.outputWriter()** becomes part of the shell output that the test client can inspect.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -524,40 +524,40 @@ void printsBuildReport() throws Exception {
 }
 ```
 
-Nên kiểm tra những nội dung quan trọng mà người dùng cần nhìn thấy, không phụ thuộc vào toàn bộ khoảng trắng hoặc căn lề nếu đó không phải hợp đồng output. Với báo cáo dạng bảng, có thể kiểm tra header và một số giá trị tiêu biểu.
+Assert on the important content users need to see rather than relying on exact whitespace or padding unless that is part of the output contract. For tabular reports, you can assert on headers and representative values.
 
-Nếu command ghi bằng **System.out**, test client có thể không thu được nội dung theo cách giống writer do shell cấp. Vì vậy, dùng outputWriter() cũng giúp test command nhất quán với cách command xuất nội dung khi chạy trong shell.
+If a command writes with **System.out**, the test client might not capture the content the same way as the shell-provided writer. Therefore, using outputWriter() also keeps command tests consistent with how the command writes output inside the shell.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Output không xuất hiện ngay | Chưa flush writer | Gọi **flush()** sau nhóm nội dung cần hiển thị |
-| Nội dung xuất hiện hai lần | Vừa ghi qua writer vừa return lại cùng chuỗi | Chọn một cách xuất output cho command |
-| Output không xuất hiện trong ShellScreen | Ghi trực tiếp bằng System.out | Dùng **context.outputWriter()** |
-| Command sau không ghi được output | Command trước đã gọi close() trên writer của context | Không đóng writer do framework cung cấp |
-| Format bảng bị lệch | Độ rộng cột không đủ hoặc Unicode có độ rộng hiển thị khác | Điều chỉnh format và kiểm tra terminal thực tế |
-| Phần trăm hiển thị sai dấu thập phân | Dùng locale mặc định không phù hợp | Dùng **printf(Locale.ROOT, ...)** hoặc locale mong muốn |
-| Không bắt được IOException | PrintWriter không ném IOException từ các phương thức ghi thông thường | Dùng **checkError()** khi cần kiểm tra lỗi |
-| JSON/CSV không parse được | Trộn log, prompt hoặc thông báo tự do vào output | Giữ writer cho dữ liệu; chuyển log sang logger và dùng non-interactive mode |
-| Writer được dùng sau khi command kết thúc | Lưu writer vào bean hoặc truyền sang tác vụ nền kéo dài | Giữ writer trong phạm vi command; dùng cơ chế output phù hợp cho tác vụ nền |
+| Output does not appear immediately | Writer was not flushed | Call **flush()** after content groups that should be shown |
+| Content appears twice | Both writing via writer and returning the same string | Pick one output approach for the command |
+| Output missing from ShellScreen | Writing directly with System.out | Use **context.outputWriter()** |
+| Next command cannot write output | Previous command called close() on the context's writer | Do not close framework-provided writers |
+| Table formatting is misaligned | Insufficient column width or Unicode characters have different display width | Adjust format and test on the real terminal |
+| Percentages show wrong decimal separator | Using an unsuitable default locale | Use **printf(Locale.ROOT, ...)** or the desired locale |
+| IOException not caught | PrintWriter does not throw IOException from standard write methods | Use **checkError()** when write errors must be checked |
+| JSON/CSV fails to parse | Mixing logs, prompts, or free-form messages into output | Keep writer for data; move logs to logger and use non-interactive mode |
+| Writer used after command finishes | Storing writer in a bean or passing to a long-lived background task | Keep writer scoped to command; use an appropriate output channel for background tasks |
 
-## 15. Checklist sử dụng PrintWriter từ CommandContext
+## 15. Checklist for Using PrintWriter from CommandContext
 
-- Lấy writer bằng **context.outputWriter()** trong method command.
-- Ưu tiên writer này thay cho **System.out** khi ghi nội dung command.
-- Dùng **println(...)** cho các dòng riêng biệt.
-- Dùng **printf(...)** hoặc **format(...)** để căn cột và định dạng số.
-- Dùng locale tường minh nếu output cần ổn định giữa các máy.
-- Gọi **flush()** sau một nhóm output hoặc mốc tiến độ cần hiển thị ngay.
-- Dùng **checkError()** nếu cần phát hiện lỗi ghi.
-- Không gọi **close()** trên writer do framework cung cấp.
-- Không giữ CommandContext hoặc writer trong field của singleton.
-- Không trộn log chẩn đoán vào JSON/CSV mà command xuất.
-- Tách service nghiệp vụ khỏi lớp trình bày terminal.
-- Kiểm tra output bằng **ShellTestClient** và **ShellScreen**.
+- Obtain the writer with **context.outputWriter()** inside the command method.
+- Prefer this writer over **System.out** when writing command output.
+- Use **println(...)** for separate lines.
+- Use **printf(...)** or **format(...)** to align columns and format numbers.
+- Use an explicit locale if output must be consistent across machines.
+- Call **flush()** after an output group or progress milestone that must appear immediately.
+- Use **checkError()** if write failures must be detected.
+- Never call **close()** on the framework-provided writer.
+- Never store CommandContext or the writer in a singleton field.
+- Never mix diagnostic logs into JSON/CSV output emitted by a command.
+- Keep business services separate from the terminal presentation layer.
+- Verify output using **ShellTestClient** and **ShellScreen**.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html)
 - [Spring Shell 4.0.3 — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html)

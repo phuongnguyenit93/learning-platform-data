@@ -1,34 +1,34 @@
-# Giới hạn phiên đồng thời theo yêu cầu bảo vệ tài khoản
+# Concurrent session limits per account protection requirements
 
-> **Chương:** Session và cookie  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — phòng vệ HTTP và trình duyệt trong Spring Security (CSRF, CORS, headers, CSP, HSTS, HTTP firewall, session/cookie) trên cả Servlet và Reactive.  
-> **Trọng tâm:** giới hạn số **phiên đăng nhập đã xác thực** của một tài khoản, định nghĩa chính sách khi đăng nhập vượt giới hạn, theo dõi session registry, xử lý đăng xuất/timeout, vận hành nhiều node và kiểm thử tình huống chiếm tài khoản.  
-> **Đối tượng:** ứng dụng Spring Security dùng session cookie (`HttpSession` hoặc `WebSession`), không mặc định áp dụng cho mọi loại bearer JWT.
+> **Chapter:** Sessions and cookies  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser defenses in Spring Security (CSRF, CORS, headers, CSP, HSTS, HTTP firewall, session/cookie) across both Servlet and Reactive.  
+> **Focus:** limiting the number of **authenticated login sessions** for an account, defining policies when logins exceed the limit, tracking the session registry, handling logout/timeout, operating across multiple nodes, and testing account takeover scenarios.  
+> **Audience:** Spring Security applications using session cookies (`HttpSession` or `WebSession`); not applicable by default to all types of bearer JWTs.
 
-Một tài khoản có thể đăng nhập trên điện thoại, laptop và một trình duyệt công cộng. Nếu chính sách yêu cầu **tối đa hai phiên hoạt động**, chuyện gì xảy ra khi một thiết bị thứ ba đăng nhập? Giữ phiên đầu và chặn thiết bị mới, hay cho thiết bị mới vào rồi thu hồi phiên ít được sử dụng nhất? Khi người dùng đóng tab mà không logout, tài khoản có bị khóa đăng nhập mãi không? Khi hai yêu cầu login chạy đồng thời qua hai backend instances, giới hạn có còn đúng không?
+An account may sign in on a phone, a laptop, and a public browser. If the policy requires **at most two active sessions**, what happens when a third device signs in? Keep the first session and block the new device, or let the new device in and revoke the least recently used session? When a user closes a tab without logging out, is the account locked out of signing in forever? When two login requests run concurrently across two backend instances, is the limit still enforced accurately?
 
-Bài này xây lời giải theo thứ tự **yêu cầu bảo vệ tài khoản → mô hình phiên → cơ chế Spring Security → lựa chọn registry/store → bài test → vận hành và khôi phục**. Chỉ đặt `maximumSessions(1)` chưa đủ nếu danh tính principal không ổn định, session lifecycle event bị bỏ sót hoặc ứng dụng chạy nhiều node với registry riêng lẻ.
+This lesson builds the solution in the order **account protection requirements -> session model -> Spring Security mechanism -> registry/store choice -> tests -> operations and recovery**. Merely setting `maximumSessions(1)` is not enough if principal identity is unstable, session lifecycle events are missed, or the application runs across multiple nodes with isolated registries.
 
-## 1. “Phiên đồng thời” thực sự được tính thế nào?
+## 1. How is a "concurrent session" actually counted?
 
-Một **phiên đăng nhập đã xác thực** thường là một session ID đang được registry gắn với một `principal`, có thể phục hồi `Authentication` trên request. Giới hạn `N` trong Spring Security không mặc nhiên là giới hạn:
+An **authenticated login session** is typically a session ID currently bound to a `principal` in the registry that can restore `Authentication` on a request. A limit of `N` in Spring Security does not automatically mean a limit on:
 
-| Đối tượng | Có phải một phiên đồng thời? | Vì sao dễ nhầm? |
+| Subject | Is it a concurrent session? | Why is it easy to confuse? |
 | --- | --- | --- |
-| Hai cửa sổ cùng một browser profile, dùng chung session cookie | **Thường là một phiên** | Nhiều tab/window không tự tạo nhiều session IDs. |
-| Incognito/private profile khác cookie jar | **Thường là phiên khác** | Không chia session cookie với profile thường. |
-| Hai trình duyệt/thiết bị riêng biệt | **Thường là hai phiên** | Mỗi browser giữ cookie riêng. |
-| Hai request HTTP chạy song song trong cùng session | **Không phải hai phiên** | Đây là *concurrent requests*, không phải *concurrent logins*. |
-| Một session trước login được đổi ID nhờ fixation protection | **Không nên đếm thành hai phiên đã xác thực** | Registry phải quản lý ID sau khi rotation. |
-| OAuth2 login trên cùng ứng dụng rồi đăng nhập ở IdP | **Hai hệ thống session khác nhau** | RP registry không tự biết/tước session SSO bên IdP. |
-| Bearer access token của mobile app không dùng server session | **Không tự được đếm** | Phải có hệ thống token issuance/revocation riêng. |
-| Một `HttpSession` tạo ra để giữ CSRF trước login | **Không mặc nhiên là phiên đã authenticated** | Registry concurrent-login theo principal thường đăng ký sau auth thành công. |
+| Two windows in the same browser profile sharing a session cookie | **Usually one session** | Multiple tabs/windows do not automatically create multiple session IDs. |
+| Incognito/private profile with a separate cookie jar | **Usually a different session** | Does not share session cookies with the regular profile. |
+| Two separate browsers/devices | **Usually two sessions** | Each browser holds its own cookies. |
+| Two HTTP requests running in parallel within the same session | **Not two sessions** | These are *concurrent requests*, not *concurrent logins*. |
+| A pre-login session whose ID changes due to fixation protection | **Should not be counted as two authenticated sessions** | The registry must manage the ID after rotation. |
+| OAuth2 login on the same app after signing in at the IdP | **Two separate session systems** | The RP registry does not automatically know about or revoke the SSO session at the IdP. |
+| Mobile app bearer access token without a server session | **Not automatically counted** | Requires a separate token issuance/revocation system. |
+| An `HttpSession` created to hold CSRF before login | **Not automatically an authenticated session** | The concurrent-login registry by principal typically registers after successful auth. |
 
-**Điểm mấu chốt:** Đếm **authenticated sessions theo định danh người dùng đáng tin cậy**, không đếm tab, IP, User-Agent hoặc số request. Một user có thể dùng nhiều thiết bị chung NAT/IP; một kẻ tấn công có thể đổi User-Agent, proxy và IP. Các thông tin đó chỉ giúp **đánh giá rủi ro**, không nên là khóa duy nhất của session registry.
+**Key point:** Count **authenticated sessions by a trustworthy user identifier**, not tabs, IPs, User-Agents, or request counts. One user may use multiple devices behind the same NAT/IP; an attacker can rotate User-Agents, proxies, and IPs. Such signals only help **assess risk** and should not serve as the sole key in the session registry.
 
-### 1.1. Browser cookie ≠ bản ghi registry
+### 1.1. Browser cookie != registry record
 
-Browser có thể giữ cookie `SESSION=A` nhưng bản ghi phiên A trong store đã hết TTL. Ngược lại, registry trong bộ nhớ node A có thể vẫn nhớ A sau khi browser đã xóa cookie nhưng không gửi logout event. **Cả trạng thái phiên thực trong store và registry phải được đồng bộ/thu dọn đúng**.
+A browser may hold cookie `SESSION=A`, while session A's record in the store has already expired by TTL. Conversely, an in-memory registry on node A may still remember A after the browser cleared its cookie without sending a logout event. **Both actual session state in the store and the registry must be synchronized/cleaned up properly**.
 
 ```mermaid
 flowchart LR
@@ -37,54 +37,54 @@ flowchart LR
     S --> R["SessionRegistry / ReactiveSessionRegistry"]
     S --> Store["HttpSession / WebSession store"]
     R --> P["Principal: user-42 -> A, B"]
-    Store --> A["A/B có tồn tại, chưa timeout, SecurityContext hợp lệ?"]
-    P --> D["Chính sách maximumSessions = 2"]
+    Store --> A["Do A/B exist, not timed out, valid SecurityContext?"]
+    P --> D["Policy maximumSessions = 2"]
     A --> D
 ```
 
-Registry cho biết *ai có bao nhiêu sessions được theo dõi*; store và security filter xác minh quyền thực của từng request. Không suy từ một bảng registry rằng mọi phiên vẫn còn authenticated, cũng không dùng `Set-Cookie` như dữ liệu duy nhất để quyết định chính sách.
+The registry tells *who has how many tracked sessions*; the store and security filters verify the actual privilege of each request. Do not infer from a registry table alone that every session is still authenticated, nor rely on `Set-Cookie` as the sole data source for policy decisions.
 
-## 2. Threat model: giới hạn phiên giải quyết vấn đề gì?
+## 2. Threat model: what problem does session limiting solve?
 
-**Mục đích bảo vệ tài khoản có thể gồm:**
+**Account protection goals may include:**
 
-1. **Giảm số phiên còn quyền sau khi mật khẩu bị chia sẻ hoặc bị lộ:** nếu nạn nhân có thể thu hồi phiên lạ, hậu quả được giới hạn.
-2. **Phát hiện đăng nhập bất thường:** tạo sự kiện “phiên mới làm phiên khác bị hết hạn”, gửi thông báo bảo mật có nội dung không nhạy cảm.
-3. **Thực thi yêu cầu nghiệp vụ:** ví dụ một tài khoản học viên tối đa hai thiết bị; tài khoản vận hành tài chính chỉ một phiên.
-4. **Hỗ trợ quản lý thiết bị:** người dùng xem và đăng xuất những phiên không còn sử dụng.
-5. **Kiểm soát vòng đời sau thay đổi mật khẩu, khóa tài khoản hoặc phát hiện xâm nhập:** thu hồi các phiên đã được đăng ký.
+1. **Reducing the number of active privileged sessions after password sharing or compromise:** if the victim can revoke unfamiliar sessions, impact is contained.
+2. **Detecting unusual logins:** emitting a "new session caused another session to expire" event and sending non-sensitive security notifications.
+3. **Enforcing business requirements:** for example, a student account limited to at most two devices; a financial operations account limited to one session.
+4. **Supporting device management:** letting users view and sign out of sessions they are no longer using.
+5. **Lifecycle control after password changes, account lockouts, or intrusion detection:** revoking registered sessions.
 
-**Nhưng giới hạn phiên không thay thế:**
+**However, session limits do not replace:**
 
-- MFA/WebAuthn, xác thực đăng nhập thích nghi, quản lý mật khẩu và rate limiting.
-- CSRF protection cho request browser tự gửi session cookie.
-- `Secure`/`HttpOnly`/`SameSite`, HTTPS/HSTS, CSP/chống XSS và HTTP firewall.
-- Session fixation protection (đổi ID lúc login).
-- TTL/idle timeout, absolute max lifetime và server-side invalidation.
-- Thu hồi **JWT/access token/refresh token** nếu ứng dụng còn dùng token độc lập session.
-- Thu hồi session tại **Identity Provider** (OIDC/SAML SSO) hoặc app khác.
+- MFA/WebAuthn, adaptive login authentication, password management, and rate limiting.
+- CSRF protection for requests where the browser automatically sends session cookies.
+- `Secure`/`HttpOnly`/`SameSite`, HTTPS/HSTS, CSP/XSS defense, and HTTP firewall.
+- Session fixation protection (rotating the ID at login).
+- TTL/idle timeout, absolute max lifetime, and server-side invalidation.
+- Revoking **JWT/access tokens/refresh tokens** if the application also uses tokens independent of sessions.
+- Revoking sessions at the **Identity Provider** (OIDC/SAML SSO) or other applications.
 
-**Chọn `maximumSessions(1)` không tự chặn hijacking:** nếu attacker **đánh cắp chính cookie ID A** và replay, cả nạn nhân và attacker có thể đang dùng **một** session A, registry vẫn chỉ đếm một phiên. Cần bảo vệ ID, phát hiện bất thường và cơ chế thu hồi/multi-factor riêng.
+**Choosing `maximumSessions(1)` does not automatically block hijacking:** if an attacker **steals cookie ID A itself** and replays it, both victim and attacker may be using **one** session A, and the registry still counts only one session. Separate ID protection, anomaly detection, and revocation/multi-factor mechanisms are required.
 
-### 2.1. Giới hạn quá chặt có thể tăng rủi ro UX và hỗ trợ
+### 2.1. Overly strict limits can increase UX and support risk
 
-Với chính sách “từ chối login mới”, một user quên logout ở máy cũ có thể không vào được tài khoản dù password/MFA hợp lệ. Nếu ứng dụng không có **cơ chế tự phục hồi an toàn**, họ có thể bị khóa cho tới khi phiên cũ timeout hoặc nhờ support. Trái lại, “đăng nhập mới thay phiên cũ” có thể được attacker dùng để liên tục đẩy người dùng hợp lệ ra ngoài.
+With a "reject new login" policy, a user who forgets to log out on an old machine may be unable to access their account even with a valid password/MFA. If the application lacks a **safe self-recovery mechanism**, they may stay locked out until the old session times out or contact support. Conversely, "new login replaces old session" can be abused by an attacker to repeatedly kick out the legitimate user.
 
-Vì thế **chọn chiến lược tràn phiên phải dựa vào mục tiêu bảo vệ**, không chọn đơn giản vì một API có sẵn.
+Therefore, **choosing the session-overflow strategy must be based on protection goals**, not simply picked because an API is available.
 
-## 3. Hai chiến lược: thay phiên cũ hay chặn login mới?
+## 3. Two strategies: replace the old session or block the new login?
 
-| Khi vượt giới hạn | **Cho login mới, hết hạn phiên cũ** | **Giữ phiên cũ, chặn login mới** |
+| When the limit is exceeded | **Allow new login, expire old session** | **Keep old session, block new login** |
 | --- | --- | --- |
-| Spring Security Servlet | `maximumSessions(N)`; mặc định không ngăn login mới. | `maximumSessions(N).maxSessionsPreventsLogin(true)`. |
-| Spring Security Reactive (6.3+) | `maximumSessions(SessionLimit.of(N))`; mặc định invalidate phiên ít dùng nhất. | `maximumSessionsExceededHandler(new PreventLoginMaximumSessionsExceededHandler())`. |
-| Phiên A trên thiết bị cũ | Bị đánh dấu expired/invalidated theo cơ chế stack, request sau không được authenticated. | Vẫn có hiệu lực nếu chưa timeout/thu hồi vì nguyên nhân khác. |
-| Phiên B khi login mới | Được xác thực, lưu registry khi thành công. | Auth attempt bị từ chối theo handler; không được cấp phiên authenticated mới. |
-| Ưu điểm | Người dùng đổi thiết bị dễ dàng; giảm trường hợp bị khóa vì quên logout. | Bảo vệ phiên đang hoạt động, phù hợp chính sách nghiêm ngặt hoặc thiết bị đã đăng ký. |
-| Rủi ro/UX | Kẻ đã biết credential có thể “đá” user; cần cảnh báo và MFA. | Có thể gây denial-of-service về khả năng login; cần recovery/revoke workflow. |
-| Thích hợp | Ứng dụng tiêu dùng, thay thiết bị thường xuyên, hỗ trợ minh bạch. | Quản trị nhạy cảm, thiết bị vận hành cố định, yêu cầu kiểm soát mạnh. |
+| Spring Security Servlet | `maximumSessions(N)`; does not prevent new logins by default. | `maximumSessions(N).maxSessionsPreventsLogin(true)`. |
+| Spring Security Reactive (6.3+) | `maximumSessions(SessionLimit.of(N))`; invalidates least recently used session by default. | `maximumSessionsExceededHandler(new PreventLoginMaximumSessionsExceededHandler())`. |
+| Session A on old device | Marked expired/invalidated per the stack mechanism; subsequent requests are not authenticated. | Remains valid unless timed out or revoked for another reason. |
+| Session B on new login | Authenticated and saved in registry upon success. | Auth attempt is rejected per the handler; no new authenticated session is granted. |
+| Advantages | Users switch devices easily; reduces lockouts from forgetting to log out. | Protects active sessions; fits strict policies or registered devices. |
+| Risks/UX | An actor knowing credentials can "kick" the user; requires alerts and MFA. | Can cause login denial-of-service; requires a recovery/revoke workflow. |
+| Suitable for | Consumer apps, frequent device switching, transparent support. | Sensitive administration, fixed operational devices, strong control requirements. |
 
-### 3.1. Ví dụ giới hạn một phiên
+### 3.1. Single-session limit example
 
 ```mermaid
 sequenceDiagram
@@ -92,83 +92,83 @@ sequenceDiagram
     participant B as Browser B
     participant S as Spring Security
     participant R as Session registry
-    A->>S: POST /login + CSRF hợp lệ
-    S->>R: Register A cho user-42
-    S-->>A: Login thành công; cookie A
-    B->>S: POST /login + CSRF hợp lệ
-    S->>R: User-42 đang có A; limit=1
+    A->>S: POST /login + valid CSRF
+    S->>R: Register A for user-42
+    S-->>A: Login succeeded; cookie A
+    B->>S: POST /login + valid CSRF
+    S->>R: User-42 currently has A; limit=1
     alt Evict old / allow new
         S->>R: Expire/Invalidate A, register B
-        S-->>B: Login thành công; cookie B
-        A->>S: GET /account với A
+        S-->>B: Login succeeded; cookie B
+        A->>S: GET /account with A
         S-->>A: Session expired / redirect / unauthorized
     else Prevent new login
-        S-->>B: Login thất bại do maximum sessions
-        A->>S: GET /account với A
-        S-->>A: Vẫn authenticated
+        S-->>B: Login failed due to maximum sessions
+        A->>S: GET /account with A
+        S-->>A: Still authenticated
     end
 ```
 
-Trạng thái HTTP cụ thể **không luôn là 401/403/429**: form login thường redirect tới trang lỗi đăng nhập, Servlet session expired có thể redirect `expiredUrl`; API JSON có thể dùng strategy tùy chỉnh. Không tự map “quá giới hạn” thành `429 Too Many Requests` như một quy tắc của Spring Security: đây là **auth/session policy**, không nhất thiết rate limiting.
+The exact HTTP status **is not always 401/403/429**: form login typically redirects to a login error page, Servlet expired sessions may redirect to `expiredUrl`, and JSON APIs may use a custom strategy. Do not automatically map "limit exceeded" to `429 Too Many Requests` as a rule of Spring Security: this is an **auth/session policy**, not necessarily rate limiting.
 
-### 3.2. Chọn session nào bị thay?
+### 3.2. Which session gets replaced?
 
-Khi cho login mới, Spring Security thông thường chọn **phiên ít được sử dụng gần đây nhất** (*least recently used*, LRU) dựa trên thông tin last request. Không phải luôn là phiên được tạo lâu nhất, cũng không chắc là “thiết bị đã ngắt mạng”. Timestamp có thể chịu ảnh hưởng của polling/background requests; cần test với luồng sử dụng thực.
+When allowing a new login, Spring Security typically selects the **least recently used** (LRU) session based on last-request information. It is not always the earliest-created session, nor necessarily the "offline device". Timestamps can be affected by polling/background requests; test against real usage flows.
 
-Nếu chính sách yêu cầu **thiết bị đã phê duyệt**, **phiên trusted** hoặc **quyền ưu tiên**, phải thiết kế rule riêng có đầy đủ audit, không dựa vào LRU như một security classification.
+If policy requires **approved devices**, **trusted sessions**, or **priority roles**, design custom rules with full auditing rather than treating LRU as a security classification.
 
-## 4. Đưa yêu cầu nghiệp vụ thành một policy có thể test
+## 4. Turning business requirements into a testable policy
 
-Trước khi viết code, mô tả cụ thể:
+Before writing code, specify concretely:
 
-| Phân khúc | Ví dụ limit | Chiến lược | Yêu cầu hỗ trợ |
+| Segment | Example limit | Strategy | Support requirements |
 | --- | --- | --- | --- |
-| Người dùng cá nhân | 2–3 (giả định, không phải khuyến nghị chuẩn) | Thay phiên ít dùng hoặc cho chủ động quản lý. | Trang “Thiết bị đang đăng nhập”, thông báo phiên bị thay. |
-| Tài khoản hỗ trợ nội bộ | 1–2 (ví dụ) | Chặn phiên mới hoặc step-up authentication. | Cơ chế recovery không cần chờ helpdesk khi thiết bị mất. |
-| Quản trị nhạy cảm | 1 (ví dụ) | Chặn login mới + MFA; revoke khi cần. | Audit, quyền hỗ trợ đặc biệt, chính sách emergency access. |
-| Service account / API machine-to-machine | **Không gắn số phiên browser máy móc** | Token/service credentials policy riêng. | Rotation, mTLS, token revocation và quản lý secrets. |
+| Individual users | 2–3 (illustrative, not a standard recommendation) | Replace least recently used or allow active management. | "Signed-in devices" page, session-replaced notification. |
+| Internal support accounts | 1–2 (example) | Block new session or step-up authentication. | Recovery mechanism without waiting on helpdesk when a device is lost. |
+| Sensitive administration | 1 (example) | Block new login + MFA; revoke when needed. | Audit, privileged support roles, emergency access policy. |
+| Service account / machine-to-machine API | **Do not mechanically attach browser session counts** | Separate token/service credentials policy. | Rotation, mTLS, token revocation, and secrets management. |
 
-Các con số minh họa phải được tổ chức xác định theo **rủi ro, usability, quy định và năng lực vận hành**. Định nghĩa *principal key* phải ổn định (`userId`/subject duy nhất), không dựa vào tên hiển thị có thể trùng hoặc đổi.
+Illustrative numbers must be determined by the organization based on **risk, usability, regulations, and operational capacity**. Define a *principal key* that is stable (unique `userId`/subject), not based on a display name that can collide or change.
 
-### 4.1. Các câu hỏi bắt buộc có đáp án
+### 4.1. Questions that must have answers
 
-- Đếm theo **account ID**, identity provider subject hay username? Nếu tenant A và tenant B cùng username, chúng có bị đếm chung không?
-- Limit áp dụng cho **đăng nhập bằng form**, OAuth2 login, remember-me, HTTP Basic, custom authentication, mobile clients hay chỉ một vài luồng?
-- Một browser có **hai tab** chỉ là một phiên hay sản phẩm đòi **mỗi thiết bị**? Nếu cần device enrollment thì registry session không đủ.
-- Một phiên cũ bị hết hạn **khi nào**, người dùng nhận thông báo gì và có thể lưu dữ liệu chưa gửi không?
-- Thời gian idle timeout, absolute lifetime, logout events, xử lý browser crash?
-- Có thể thu hồi **tất cả phiên trừ phiên hiện tại** không? Ai được phép gọi?
-- Ứng dụng có nhiều replicas/regions? Registry/store có **consistent view** không?
-- Nếu registry/store không khả dụng, chính sách **fail-open hay fail-closed** được chấp thuận?
-- Những API dùng bearer token/JWT có đi cùng một cơ chế revocation hay không?
+- Count by **account ID**, identity provider subject, or username? If tenant A and tenant B share a username, are they counted together?
+- Does the limit apply to **form login**, OAuth2 login, remember-me, HTTP Basic, custom authentication, mobile clients, or only certain flows?
+- Is one browser with **two tabs** just one session, or does the product demand **per device**? If device enrollment is needed, a session registry is insufficient.
+- **When** does an old session expire, what notification does the user see, and can they save unsent data?
+- What are the idle timeout, absolute lifetime, logout events, and browser-crash handling?
+- Can the user revoke **all sessions except the current one**? Who is allowed to call it?
+- Does the app have multiple replicas/regions? Do the registry/store have a **consistent view**?
+- If the registry/store is unavailable, is **fail-open or fail-closed** accepted?
+- Do APIs using bearer tokens/JWTs have a matching revocation mechanism?
 
-Không trả lời những câu hỏi này rồi mới phát hiện trong production rằng “một user mở hai tab bị tính hai phiên” hoặc “Redis dùng chung nhưng hai node vẫn cho bốn phiên”.
+Failing to answer these questions upfront leads to discovering in production that "opening two tabs counts as two sessions" or "shared Redis still allows four sessions across two nodes."
 
-## 5. Luồng xử lý chung trong Spring Security
+## 5. General processing flow in Spring Security
 
-Trong **Servlet**, các authentication mechanisms theo cấu hình gọi `SessionAuthenticationStrategy` khi xác thực thành công. Concurrent control sử dụng `SessionRegistry` và `ConcurrentSessionControlAuthenticationStrategy`; việc đăng ký session được phối hợp với session fixation strategy và `RegisterSessionAuthenticationStrategy`. `ConcurrentSessionFilter` kiểm tra session bị đánh dấu expired trên những request phù hợp.
+In **Servlet**, configured authentication mechanisms invoke `SessionAuthenticationStrategy` upon successful authentication. Concurrent control uses `SessionRegistry` and `ConcurrentSessionControlAuthenticationStrategy`; session registration coordinates with the session fixation strategy and `RegisterSessionAuthenticationStrategy`. `ConcurrentSessionFilter` checks sessions marked expired on matching requests.
 
-Trong **Reactive WebFlux** (Spring Security 6.3+), concurrent session control tích hợp bằng `ServerAuthenticationSuccessHandler`, với `ConcurrentSessionControlServerAuthenticationSuccessHandler` và `RegisterSessionServerAuthenticationSuccessHandler`, lưu thông tin trong `ReactiveSessionRegistry`.
+In **Reactive WebFlux** (Spring Security 6.3+), concurrent session control integrates via `ServerAuthenticationSuccessHandler`, with `ConcurrentSessionControlServerAuthenticationSuccessHandler` and `RegisterSessionServerAuthenticationSuccessHandler`, storing data in `ReactiveSessionRegistry`.
 
-| Thành phần | Servlet | Reactive WebFlux |
+| Component | Servlet | Reactive WebFlux |
 | --- | --- | --- |
 | Security DSL | `HttpSecurity.sessionManagement(...)` | `ServerHttpSecurity.sessionManagement(...).concurrentSessions(...)` |
 | Session object | `HttpSession` | `WebSession` |
-| Theo dõi active sessions | `SessionRegistry`; mặc định `SessionRegistryImpl` in-memory | `ReactiveSessionRegistry`; `InMemoryReactiveSessionRegistry` |
-| Điều kiện đạt limit | `ConcurrentSessionControlAuthenticationStrategy` | `ConcurrentSessionControlServerAuthenticationSuccessHandler` |
-| Đăng ký phiên khi auth thành công | `RegisterSessionAuthenticationStrategy` | `RegisterSessionServerAuthenticationSuccessHandler` |
-| Hết hạn phiên cũ | `SessionInformation.expireNow()`, `ConcurrentSessionFilter` | `InvalidateLeastUsedServerMaximumSessionsExceededHandler` và store/session registry |
-| Chặn login mới | `maxSessionsPreventsLogin(true)` | `PreventLoginMaximumSessionsExceededHandler` |
-| Multi-node session registry | `SpringSessionBackedSessionRegistry` hoặc implementation distributed | `SpringSessionBackedReactiveSessionRegistry` hoặc distributed implementation |
-| Cookie gửi tới client | Servlet container/Spring Session serializer | `CookieWebSessionIdResolver` |
+| Active session tracking | `SessionRegistry`; default in-memory `SessionRegistryImpl` | `ReactiveSessionRegistry`; `InMemoryReactiveSessionRegistry` |
+| Limit-reached handling | `ConcurrentSessionControlAuthenticationStrategy` | `ConcurrentSessionControlServerAuthenticationSuccessHandler` |
+| Session registration on auth success | `RegisterSessionAuthenticationStrategy` | `RegisterSessionServerAuthenticationSuccessHandler` |
+| Expiring old session | `SessionInformation.expireNow()`, `ConcurrentSessionFilter` | `InvalidateLeastUsedServerMaximumSessionsExceededHandler` and store/session registry |
+| Blocking new login | `maxSessionsPreventsLogin(true)` | `PreventLoginMaximumSessionsExceededHandler` |
+| Multi-node session registry | `SpringSessionBackedSessionRegistry` or distributed implementation | `SpringSessionBackedReactiveSessionRegistry` or distributed implementation |
+| Cookie sent to client | Servlet container/Spring Session serializer | `CookieWebSessionIdResolver` |
 
-**Lưu ý Spring Security 6+:** `SessionManagementFilter` không còn mặc định được đặt trong chain như đời cũ. Các authentication mechanisms phải tích hợp session strategy khi hoàn tất login. **Một custom authentication filter/controller tự set `SecurityContext` mà không gọi strategy và persist context phù hợp có thể vượt giới hạn phiên.**
+**Spring Security 6+ note:** `SessionManagementFilter` is no longer added to the chain by default as in older versions. Authentication mechanisms must integrate session strategies when completing login. **A custom authentication filter/controller that sets `SecurityContext` manually without invoking the strategy and persisting context appropriately can bypass session limits.**
 
-## 6. Servlet — cấu hình cho phép phiên mới và hết hạn phiên cũ
+## 6. Servlet — configuring to allow a new session and expire the old session
 
-Đối với Spring Security Servlet, `maximumSessions(1)` đặt giới hạn **một authenticated session cho một principal**. Khi login trên cookie jar B thành công, phiên A sẽ bị đánh dấu expired; request tiếp theo của A bị xử lý như expired session.
+For Spring Security Servlet, `maximumSessions(1)` sets a limit of **one authenticated session per principal**. When login on cookie jar B succeeds, session A is marked expired; A's next request is handled as an expired session.
 
-Ví dụ ứng dụng form login trên HTTPS:
+Form-login application example over HTTPS:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -185,7 +185,7 @@ class ServletEvictOldSessionSecurity {
 
     @Bean
     SessionRegistry sessionRegistry() {
-        // Chỉ phù hợp một node hoặc bài test đơn giản.
+        // Only suitable for a single node or simple tests.
         return new SessionRegistryImpl();
     }
 
@@ -214,32 +214,32 @@ class ServletEvictOldSessionSecurity {
 }
 ```
 
-Trong ví dụ, `HttpSessionEventPublisher` gửi lifecycle events từ Servlet container để registry biết session nào đã destroyed/expired; `SessionRegistryImpl` theo dõi sessions trong **memory node hiện tại**. Trang `/session-expired` là một URL ứng dụng cần tự cung cấp (ví dụ page hướng dẫn đăng nhập lại), không mặc nhiên là trang có sẵn chỉ nhờ gọi `expiredUrl(...)`.
+In this example, `HttpSessionEventPublisher` publishes lifecycle events from the Servlet container so the registry knows which sessions have been destroyed/expired; `SessionRegistryImpl` tracks sessions in the **current node's memory**. The `/session-expired` page is an application URL you must provide (e.g., a page guiding the user to sign in again)—it does not exist automatically just from calling `expiredUrl(...)`.
 
-### 6.1. Khi thực tế có hai lần login
+### 6.1. When two logins actually occur
 
-| Sự kiện | Registry và session | Kết quả user nhìn thấy |
+| Event | Registry and session | Result seen by user |
 | --- | --- | --- |
-| Browser A POST login (CSRF hợp lệ) | A được đăng ký. | A vào tài khoản. |
-| Browser B POST login cùng principal | Limit 1 → A bị đánh dấu expired; B được đăng ký. | B vào tài khoản. |
-| Browser A GET /account với cookie A | `ConcurrentSessionFilter` thấy expired và áp strategy. | A chuyển tới `/session-expired`/logout tùy thiết kế. |
-| Browser B GET /account với cookie B | B còn active. | B được phục vụ nếu còn Authentication và quyền. |
+| Browser A POST login (valid CSRF) | A is registered. | A enters the account. |
+| Browser B POST login same principal | Limit 1 -> A is marked expired; B is registered. | B enters the account. |
+| Browser A GET /account with cookie A | `ConcurrentSessionFilter` sees expired and applies strategy. | A redirects to `/session-expired`/logout depending on design. |
+| Browser B GET /account with cookie B | B remains active. | B is served if Authentication and permissions remain valid. |
 
-**Không hứa “A bị cắt kết nối ngay lập tức” ở mọi kênh:** request đang chạy, WebSocket đã thiết lập, long-polling/stream hoặc asynchronous tasks không nhất thiết bị ngắt ngay ở thời điểm B login. Cần thêm chính sách cho kênh realtime/những giao dịch dài nếu yêu cầu bảo vệ nghiêm ngặt.
+**Do not promise "A is disconnected immediately" on every channel:** in-flight requests, established WebSockets, long-polling/streams, or asynchronous tasks are not necessarily aborted at the instant B logs in. Additional policies are required for realtime channels/long-running transactions if strict protection is needed.
 
-### 6.2. Chọn URL hết phiên và trải nghiệm frontend
+### 6.2. Choosing the expired-session URL and frontend experience
 
-Mẫu thông báo an toàn:
+Safe notification template:
 
-> Phiên đăng nhập này đã kết thúc vì tài khoản được đăng nhập trên một phiên khác. Nếu bạn không nhận ra hoạt động này, hãy đổi mật khẩu, xem danh sách phiên và liên hệ hỗ trợ.
+> This login session ended because the account was signed in on another session. If you do not recognize this activity, change your password, review active sessions, and contact support.
 
-Không tự ghi tên thiết bị/địa chỉ IP chi tiết của phiên B vào thông báo A nếu chưa có xác minh thông tin và privacy policy. Tránh thông báo tiết lộ account tồn tại ở endpoint công khai.
+Do not include session B's device name or detailed IP address in A's message without verification and a privacy policy. Avoid messages that reveal account existence on public endpoints.
 
-**API JSON** không nên chỉ phụ thuộc vào redirect HTML `expiredUrl`: một `fetch` có thể nhận HTML login page 200 sau redirect thay vì JSON lỗi. Có thể dùng `expiredSessionStrategy(...)` cho `401` và mã lỗi ứng dụng rõ ràng, trong khi form login dùng UX riêng.
+**JSON APIs** should not rely solely on an HTML redirect `expiredUrl`: a `fetch` call may receive a `200` login HTML page after redirect instead of an error JSON. Use `expiredSessionStrategy(...)` for `401` and an explicit application error code, while form login uses its own UX.
 
-### 6.3. JSON expired-session strategy cho API Servlet
+### 6.3. JSON expired-session strategy for Servlet APIs
 
-Ví dụ nếu **toàn bộ protected API** cần JSON khi session bị đẩy ra:
+Example if the **entire protected API** needs JSON when a session is evicted:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -247,7 +247,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.MediaType;
 import org.springframework.security.web.session.SessionInformationExpiredStrategy;
 
-// Dùng THAY CHO .expiredUrl("/session-expired") trên concurrency DSL:
+// Use INSTEAD OF .expiredUrl("/session-expired") on the concurrency DSL:
 SessionInformationExpiredStrategy jsonExpired = event -> {
     HttpServletResponse response = event.getResponse();
     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
@@ -256,18 +256,18 @@ SessionInformationExpiredStrategy jsonExpired = event -> {
     response.setHeader("Cache-Control", "no-store");
     response.getWriter().write(
         "{\"code\":\"SESSION_REPLACED\","
-        + "\"message\":\"Phiên đã kết thúc\"}");
+        + "\"message\":\"Session has ended\"}");
 };
 
-// Trong .maximumSessions(1) ... :
+// Inside .maximumSessions(1) ... :
 // .expiredSessionStrategy(jsonExpired)
 ```
 
-Đây là **đoạn tích hợp** trong Java config có đúng dependency, không phải một class hoàn chỉnh độc lập. **Không cấu hình đồng thời `expiredUrl` và `expiredSessionStrategy` rồi kỳ vọng cả hai luôn chạy**: chọn strategy phù hợp nội dung response. Không đưa session IDs, principal names hoặc stack traces vào JSON. `401` ở đây là **một hợp đồng API do ứng dụng chọn**, không phải HTTP status mặc định bắt buộc khi mọi lần vượt limit.
+This is an **integration snippet** inside Java config with proper dependencies, not a standalone complete class. **Do not configure both `expiredUrl` and `expiredSessionStrategy` expecting both to always run**: choose the strategy matching the response content. Do not include session IDs, principal names, or stack traces in JSON. `401` here is **an API contract chosen by the application**, not a mandatory default HTTP status whenever any limit is exceeded.
 
-## 7. Servlet — chặn lần đăng nhập mới và giữ phiên hiện tại
+## 7. Servlet — blocking new logins and keeping the current session
 
-Nếu yêu cầu chính sách “thiết bị đang hoạt động phải được giữ nguyên trừ khi chủ tài khoản chủ động thu hồi”, dùng:
+If policy requires "the active device must remain intact unless the account owner explicitly revokes it," use:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -310,30 +310,30 @@ class ServletPreventNewSessionSecurity {
 }
 ```
 
-**Đây là phương án thay thế hoàn toàn mục 6**, không đăng ký cả hai `SecurityFilterChain` có matcher giống nhau. Khi B cố login, Spring Security có thể phát `SessionAuthenticationException` và chuyển tới *authentication failure URL* của form login; A vẫn authenticated.
+**This completely replaces Section 6**; do not register both `SecurityFilterChain` beans with the same matcher. When B tries to log in, Spring Security may throw `SessionAuthenticationException` and redirect to form login's *authentication failure URL*; A remains authenticated.
 
-### 7.1. Phải có đường thoát cho người mất thiết bị
+### 7.1. Must have an escape hatch for lost devices
 
-Một chính sách chỉ chặn login mới mà không có đường phục hồi có thể bị lợi dụng gây **account lockout**:
+A policy that only blocks new logins without a recovery path can be abused to cause **account lockout**:
 
-- A đang ở thiết bị đã mất, không thể bấm logout.
-- User thay mật khẩu nhưng cơ chế hiện hành không tự invalidate mọi session.
-- A hết thời gian làm việc nhưng session store chưa timeout vì heartbeat.
-- Một actor biết mật khẩu/MFA đăng nhập chiếm slot duy nhất.
+- A is on a lost device and cannot click logout.
+- The user changes their password, but the current mechanism does not automatically invalidate all sessions.
+- A stops working, yet the session store has not timed out due to heartbeats.
+- An actor knowing the password/MFA signs in and occupies the sole slot.
 
-Thiết kế **quy trình thu hồi an toàn**: xác thực lại bằng MFA/WebAuthn/step-up, người dùng chọn revoke phiên cũ (hoặc revoke-all); có audit và thông báo; không để anonymous caller tự thu hồi sessions của username bất kỳ.
+Design a **safe revocation flow**: re-authenticate with MFA/WebAuthn/step-up, allow the user to revoke the old session (or revoke-all); enforce auditing and notifications; never allow anonymous callers to arbitrarily revoke sessions for any username.
 
-### 7.2. Phân biệt lỗi login do policy và do credentials
+### 7.2. Distinguishing policy login errors from credential errors
 
-Không mô tả “sai mật khẩu” khi credentials đã hợp lệ nhưng bị từ chối vì limit. Cũng không tiết lộ các phiên của một tài khoản chưa xác thực, tránh account enumeration. Có thể đưa mã lỗi chung ở form sau **khi xác thực hợp lệ**, hướng tới trang quản lý thiết bị; mọi thông điệp chi tiết cần được bảo vệ chống CSRF, rate limiting và abuse.
+Do not display "wrong password" when credentials are valid but rejected due to the session limit. Nor reveal existing sessions for an unauthenticated account, avoiding account enumeration. You can return a generic error code on the form **after valid authentication**, guiding to a device management page; any detailed messages must be protected against CSRF, rate limiting, and abuse.
 
-**Không sửa bằng cách giảm `server.servlet.session.timeout` xuống vài giây**: timeout thấp làm mất UX và tạo thêm cửa sổ race, không thay một recovery flow được thiết kế.
+**Do not "fix" this by lowering `server.servlet.session.timeout` to a few seconds**: tiny timeouts ruin UX and introduce more race windows, and do not substitute for a properly designed recovery flow.
 
-## 8. Servlet — SessionRegistry và vòng đời session
+## 8. Servlet — SessionRegistry and session lifecycle
 
-`SessionRegistry` là abstraction theo dõi principal → danh sách `SessionInformation`. `SessionRegistryImpl` là triển khai **in-memory**; nó cần nhận lifecycle events để không đếm các sessions đã kết thúc mãi mãi.
+`SessionRegistry` is the abstraction tracking principal -> list of `SessionInformation`. `SessionRegistryImpl` is an **in-memory** implementation; it must receive lifecycle events so it does not keep counting ended sessions forever.
 
-### 8.1. Xem và hết hạn sessions của một principal (chỉ trong service có kiểm soát)
+### 8.1. Inspecting and expiring a principal's sessions (only in a controlled service)
 
 ```java
 import org.springframework.security.core.session.SessionInformation;
@@ -361,13 +361,13 @@ public final class AccountSessionService {
 }
 ```
 
-**Cảnh báo:** `expireNow()` **đánh dấu expired trong registry**, không bảo đảm destroy vật lý session store và chấm dứt ngay các kết nối đang mở. Với registry Servlet in-memory, request tiếp theo của session đó được `ConcurrentSessionFilter` nhận biết. Nếu cần **thu hồi ngay ở backend** hoặc multi-node, phối hợp với session repository/invalidation và kiểm thử semantics của implementation.
+**Warning:** `expireNow()` **marks expired in the registry**; it does not guarantee physical destruction in the session store or immediate termination of open connections. With an in-memory Servlet registry, the next request for that session is detected by `ConcurrentSessionFilter`. If **immediate backend revocation** or multi-node enforcement is needed, coordinate with the session repository/invalidation and test the implementation's semantics.
 
-Đừng phát triển `POST /admin/revoke?username=...` cho bất kỳ authenticated user nào. Dịch vụ quản lý sessions phải có **ownership check, CSRF, step-up authentication, audit, rate limiting**; registry có thể lưu principal object với `equals/hashCode` riêng.
+Do not expose `POST /admin/revoke?username=...` to arbitrary authenticated users. Session management services must enforce **ownership checks, CSRF, step-up authentication, auditing, and rate limiting**; the registry may store principal objects with custom `equals/hashCode`.
 
-### 8.2. `HttpSessionEventPublisher` và lỗi “không bao giờ hết slot”
+### 8.2. `HttpSessionEventPublisher` and the "slots never free up" bug
 
-Ví dụ bean:
+Bean example:
 
 ```java
 @Bean
@@ -376,25 +376,25 @@ HttpSessionEventPublisher httpSessionEventPublisher() {
 }
 ```
 
-Spring Boot thường auto-register `HttpSessionListener` bean ở Servlet container. Không tự vừa khai bean **vừa** đăng ký listener tương đương trong `web.xml` mà không kiểm tra lifecycle events trùng lặp. Với `SessionRegistryImpl`, session destroyed event là quan trọng để session cũ không tiếp tục bị đếm; trong Spring Session/Redis, event delivery và indexing có cơ chế riêng cần kiểm thử.
+Spring Boot normally auto-registers an `HttpSessionListener` bean in the Servlet container. Do not both declare the bean **and** register an equivalent listener in `web.xml` without checking for duplicate lifecycle events. With `SessionRegistryImpl`, the session destroyed event is essential so old sessions do not remain counted; in Spring Session/Redis, event delivery and indexing have their own mechanisms that must be tested.
 
-### 8.3. Principal equality không ổn định là lỗi logic
+### 8.3. Unstable principal equality is a logic bug
 
-`SessionRegistryImpl` dùng principal như key trong cấu trúc map. Nếu mỗi lần login trả một instance `UserDetails` mới nhưng `equals()`/`hashCode()` dựa trên object identity, hai lần đăng nhập của **cùng account** có thể bị coi là hai principals khác nhau và không áp giới hạn.
+`SessionRegistryImpl` uses the principal as a key in a map structure. If each login returns a new `UserDetails` instance whose `equals()`/`hashCode()` relies on object identity, two logins of the **same account** may be treated as two different principals and evade the limit.
 
-Với custom `UserDetails`, cần bảo đảm equality phản ánh **định danh ổn định và bất biến**; tránh lấy danh sách roles thay đổi, tên hiển thị hay mutable fields làm `hashCode`. Đối với multi-tenant, key nên bao gồm **tenant + account ID** để không đếm chung tài khoản ở hai tenants vô tình có username giống nhau.
+For custom `UserDetails`, ensure equality reflects a **stable and immutable identifier**; avoid using mutable role lists, display names, or mutable fields in `hashCode`. For multi-tenant apps, the key should include **tenant + account ID** so accounts in two tenants that happen to share a username are not counted together.
 
-**Không đưa password/hash, OTP hoặc dữ liệu nhạy cảm vào `equals/hashCode/toString`**. Nếu dùng principal object để expose device list, redaction là yêu cầu riêng.
+**Never include password/hash, OTP, or sensitive data in `equals/hashCode/toString`**. If principal objects are used to expose a device list, redaction is a separate requirement.
 
-### 8.4. Session fixation và concurrency phải dùng cùng ID sau login
+### 8.4. Session fixation and concurrency must use the post-login ID
 
-Khi user có session ẩn danh A và login thành công, Spring Security có thể đổi ID thành B bằng `changeSessionId()`. Registry cần ghi nhận ID sau khi rotation, không đếm A và B như hai phiên authenticated. Nếu tự xây login filter, trình tự quan trọng là **authenticate → áp session authentication strategy gồm kiểm tra limit/fixation/registration → lưu SecurityContext** theo integration của Spring Security version đang dùng.
+When a user has anonymous session A and logs in successfully, Spring Security may rotate the ID to B via `changeSessionId()`. The registry must record the rotated ID rather than counting A and B as two authenticated sessions. If building a custom login filter, the critical sequence is **authenticate -> apply session authentication strategy including limit check/fixation/registration -> save SecurityContext** per the Spring Security version in use.
 
-Đừng tự tạo `HttpSession` và gọi `registry.registerNewSession(...)` riêng mà bỏ qua strategies/cookies/CSRF: có thể dẫn đến ghost sessions, chưa xoay session ID hoặc sai thứ tự kiểm tra.
+Do not manually create an `HttpSession` and call `registry.registerNewSession(...)` separately while bypassing strategies/cookies/CSRF: doing so can leave ghost sessions, skip session ID rotation, or invert check ordering.
 
-## 9. Servlet nhiều node — Spring Session backed registry
+## 9. Multi-node Servlet — Spring Session backed registry
 
-Một deployment có hai pods A và B:
+A deployment with two pods A and B:
 
 ```mermaid
 flowchart TB
@@ -406,14 +406,14 @@ flowchart TB
     N2 --> S
     N1 --> R1["In-memory SessionRegistryImpl node 1"]
     N2 --> R2["In-memory SessionRegistryImpl node 2"]
-    R1 -. "Không tự đồng bộ" .- R2
+    R1 -. "Not automatically synchronized" .- R2
 ```
 
-Ngay cả khi `HttpSession` được lưu vào **cùng Redis**, **`SessionRegistryImpl` trên hai node vẫn là hai registry riêng** nếu không được thay bằng một triển khai shared. Khi B login vào node 2, node 2 có thể không thấy phiên A do node 1 đã đăng ký; giới hạn `maximumSessions(1)` vì thế **không bảo đảm toàn cluster**.
+Even when `HttpSession` is stored in the **same Redis**, **`SessionRegistryImpl` on the two nodes are still two separate registries** unless replaced with a shared implementation. When B logs in on node 2, node 2 may not see session A registered by node 1; `maximumSessions(1)` is therefore **not guaranteed cluster-wide**.
 
-### 9.1. Dùng `SpringSessionBackedSessionRegistry` khi phù hợp
+### 9.1. Using `SpringSessionBackedSessionRegistry` when appropriate
 
-Spring Session cung cấp `SpringSessionBackedSessionRegistry` để truy vấn sessions từ `FindByIndexNameSessionRepository`:
+Spring Session provides `SpringSessionBackedSessionRegistry` to query sessions from `FindByIndexNameSessionRepository`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -434,41 +434,41 @@ class SharedServletSessionRegistryConfig {
 }
 ```
 
-**Điều kiện:** phải có Spring Session module/repository thực hỗ trợ `FindByIndexNameSessionRepository` và principal index được tạo đúng; dùng **bean registry này** trong Servlet security chain `.maximumSessions(...).sessionRegistry(registry)`. Không khai thêm `SessionRegistryImpl` bean cùng tên rồi để injection nhập nhằng.
+**Prerequisites:** an actual Spring Session module/repository supporting `FindByIndexNameSessionRepository` must be present and the principal index must be populated correctly; use **this registry bean** in the Servlet security chain `.maximumSessions(...).sessionRegistry(registry)`. Do not also declare a `SessionRegistryImpl` bean of the same type and create ambiguous injection.
 
-**Giới hạn API quan trọng:** `SpringSessionBackedSessionRegistry.getAllPrincipals()` không được hỗ trợ vì Spring Session không lưu toàn bộ principal enumeration theo API đó. Nếu muốn trang admin liệt kê mọi account/sessions, **không** dựa vào method này: xây dữ liệu chỉ mục/management riêng có phân quyền, tối thiểu hóa dữ liệu và chính sách xóa.
+**Important API limitation:** `SpringSessionBackedSessionRegistry.getAllPrincipals()` is unsupported because Spring Session does not maintain full principal enumeration for that API. If you want an admin page listing all accounts/sessions, do **not** rely on this method: build a separate management index with authorization, data minimization, and a deletion policy.
 
-### 9.2. Principal index phải đáng tin
+### 9.2. The principal index must be reliable
 
-Spring Session tìm sessions theo principal name. Với Redis/JDBC, index phụ thuộc repository và Spring Security integration. Nếu lưu `Authentication` thủ công, sửa serialization hoặc tạo principal name không ổn định, session có thể tồn tại nhưng **không được trả về từ `findByPrincipalName(...)`**.
+Spring Session looks up sessions by principal name. With Redis/JDBC, the index depends on the repository and Spring Security integration. If you save `Authentication` manually, alter serialization, or produce an unstable principal name, a session may exist yet **not be returned by `findByPrincipalName(...)`**.
 
 Test:
 
-- User login vào node 1 → session được lập chỉ mục theo account key ổn định.
-- Query repository qua node 2 → tìm được session.
-- Login vào node 2 → chính sách limit nhìn thấy active session ở node 1.
-- Logout/expiry ở một node → node còn lại không đếm ghost session.
-- Tài khoản tenant A và B trùng username không bị gộp chung nếu policy là theo tenant.
+- User logs in on node 1 -> session is indexed by a stable account key.
+- Query the repository from node 2 -> session is found.
+- Log in on node 2 -> limit policy sees the active session on node 1.
+- Logout/expiry on one node -> the other node does not count a ghost session.
+- Accounts in tenant A and B with the same username are not merged if policy is per-tenant.
 
-**Không tự gắn principal index theo giá trị client gửi** (`?username=...`, cookie `USER_ID`). Registry phải lấy định danh từ **Authentication đã được xác thực**.
+**Never populate the principal index from client-supplied values** (`?username=...`, cookie `USER_ID`). The registry must take identity from the **verified `Authentication`**.
 
-### 9.3. “Có shared Redis” không phải bảo đảm tuyệt đối chống race
+### 9.3. "Having shared Redis" is not an absolute guarantee against races
 
-Ngay cả khi registry được backed bởi store phân tán, **hai login đồng thời ở hai nodes** có thể đọc cùng số sessions trước khi cả hai cập nhật. Nếu hệ thống đòi **hard limit luôn đúng ở mọi millisecond**, cần review atomic check-and-register, transaction/lock per account, idempotency, độ trễ replication và cách xử lý failover theo implementation đang triển khai.
+Even when the registry is backed by a distributed store, **two simultaneous logins on two nodes** can read the same session count before either writes. If the system requires a **hard limit accurate at every millisecond**, review atomic check-and-register, per-account transactions/locks, idempotency, replication lag, and failover handling for the implementation in use.
 
-Đừng tự thêm Redis lock toàn hệ thống không TTL hoặc gọi các lệnh quét `KEYS *` trong production: gây nghẽn store và có thể tự khóa account. Sử dụng thiết kế atomic có timeouts/fencing và test race thực tế khi mức bảo đảm pháp lý/nghiệp vụ yêu cầu.
+Do not add system-wide Redis locks without TTL or run `KEYS *` scans in production: this stalls the store and can lock out accounts. Use atomic designs with timeouts/fencing and test real concurrency races when legal/business guarantees require it.
 
-### 9.4. Idle timeout, registry cleanup và cookie expiry
+### 9.4. Idle timeout, registry cleanup, and cookie expiry
 
-`server.servlet.session.timeout`/Redis TTL ảnh hưởng session store, trong khi `Max-Age` của cookie là tuổi browser giữ ID. Session có thể hết server TTL nhưng browser còn cookie; ID đó phải bị coi là unauthenticated.
+`server.servlet.session.timeout`/Redis TTL affects the session store, whereas cookie `Max-Age` is how long the browser keeps the ID. A session may expire by server TTL while the browser still holds the cookie; that ID must be treated as unauthenticated.
 
-Khi dùng Spring Session, đánh giá session-expired events, principal indexing cleanup và cách store xử lý xóa/invalidations. **Không đặt event publisher của Servlet như giải pháp duy nhất cho ghost sessions ở cluster**; phải kiểm tra đúng loại repository và luồng events mà ứng dụng dùng.
+When using Spring Session, evaluate session-expired events, principal indexing cleanup, and how the store handles deletions/invalidations. **Do not treat Servlet event publishers as the sole fix for ghost sessions in a cluster**; inspect the exact repository type and event pipeline your application uses.
 
-## 10. Reactive WebFlux — giới hạn một phiên với Spring Security 6.3+
+## 10. Reactive WebFlux — single-session limit in Spring Security 6.3+
 
-Spring Security hỗ trợ **Reactive concurrent sessions control từ 6.3**. API này **khác** Servlet: không gọi `HttpSecurity.maximumSessions(int)`, không dùng `HttpSessionEventPublisher`, không dùng `SessionRegistryImpl`.
+Spring Security supports **Reactive concurrent sessions control starting in 6.3**. This API **differs** from Servlet: do not call `HttpSecurity.maximumSessions(int)`, do not use `HttpSessionEventPublisher`, and do not use `SessionRegistryImpl`.
 
-Ví dụ **cho login mới, invalidate phiên ít dùng nhất**:
+Example **allowing new login, invalidating the least recently used session**:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -487,7 +487,7 @@ class ReactiveEvictOldSessionSecurity {
 
     @Bean
     ReactiveSessionRegistry reactiveSessionRegistry() {
-        // Chỉ phù hợp một node/demo; multi-node cần registry chia sẻ.
+        // Only suitable for single node/demo; multi-node requires a shared registry.
         return new InMemoryReactiveSessionRegistry();
     }
 
@@ -507,13 +507,13 @@ class ReactiveEvictOldSessionSecurity {
 }
 ```
 
-Spring Security dùng `ReactiveSessionRegistry` để theo dõi các phiên đăng ký. Mặc định, khi đạt limit sẽ sử dụng chiến lược **`InvalidateLeastUsedServerMaximumSessionsExceededHandler`**; handler invalidates những phiên ít dùng theo framework semantics và loại chúng khỏi `WebSessionStore` tương ứng.
+Spring Security uses `ReactiveSessionRegistry` to track registered sessions. By default, reaching the limit invokes **`InvalidateLeastUsedServerMaximumSessionsExceededHandler`**, which invalidates least recently used sessions per framework semantics and removes them from the corresponding `WebSessionStore`.
 
-**Không sao chép vào Spring Security 6.2 hoặc cũ hơn:** các API `SessionLimit`, `ReactiveSessionRegistry` và DSL `concurrentSessions(...)` ở trên yêu cầu dòng hỗ trợ 6.3+. Kiểm tra Spring Boot BOM/Spring Security dependencies mà dự án thực dùng.
+**Do not copy into Spring Security 6.2 or earlier:** `SessionLimit`, `ReactiveSessionRegistry`, and the `concurrentSessions(...)` DSL above require 6.3+ support. Check the actual Spring Boot BOM/Spring Security dependencies used by the project.
 
-### 10.1. Reactive session cookie cần policy riêng
+### 10.1. Reactive session cookies need their own policy
 
-Ví dụ cho Spring Boot Reactive hỗ trợ properties session:
+Example session properties supported by Spring Boot Reactive:
 
 ```yaml
 server:
@@ -528,13 +528,13 @@ server:
       timeout: 30m
 ```
 
-Cookie flags **không thay giới hạn phiên**. `HttpOnly` hạn chế JS đọc ID, `Secure` yêu cầu HTTPS, `SameSite=Lax` giúp một số luồng điều hướng; limit được thực thi khi authentication được ghi vào `WebSession` và registry. Đặt `__Host-SESSION` cần `Path=/` và **không `Domain`** trong header thực.
+Cookie flags **do not replace session limits**. `HttpOnly` restricts JS from reading the ID, `Secure` requires HTTPS, and `SameSite=Lax` helps certain navigation flows; the limit is enforced when authentication is written into `WebSession` and the registry. Setting `__Host-SESSION` requires `Path=/` and **no `Domain`** in the actual header.
 
-Không dùng `server.servlet.session.cookie.*` cho ứng dụng chỉ chạy WebFlux rồi tưởng đã cấu hình được `WebSession`. Với Spring Session Reactive, phải xác định `WebSessionIdResolver`/`WebSessionManager` thực tế.
+Do not set `server.servlet.session.cookie.*` on a pure WebFlux app assuming you configured `WebSession`. With Spring Session Reactive, verify the actual `WebSessionIdResolver`/`WebSessionManager`.
 
-## 11. Reactive — chặn login mới khi đủ giới hạn
+## 11. Reactive — blocking new logins when at the limit
 
-Để giữ phiên cũ và từ chối login B, dùng **`PreventLoginServerMaximumSessionsExceededHandler`**:
+To preserve the old session and reject login B, use **`PreventLoginServerMaximumSessionsExceededHandler`**:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -575,72 +575,72 @@ class ReactivePreventNewLoginSecurity {
 }
 ```
 
-**Lưu ý tên API:** một số ví dụ văn bản rút gọn tên thành `PreventLoginMaximumSessionsExceededHandler`; Javadoc class thực ở package `org.springframework.security.web.server.authentication` là **`PreventLoginServerMaximumSessionsExceededHandler`**. Chọn đúng class của version phụ thuộc và xem imports từ IDE/Javadoc, không sao chép thiếu tên.
+**API name note:** some prose examples shorten the name to `PreventLoginMaximumSessionsExceededHandler`; the actual Javadoc class in package `org.springframework.security.web.server.authentication` is **`PreventLoginServerMaximumSessionsExceededHandler`**. Pick the exact class for your dependency version and inspect imports via IDE/Javadoc rather than copying an incomplete name.
 
-Handler `handle(...)` trả `Mono` lỗi với `SessionAuthenticationException` khi vượt limit. Hình thức trả lỗi cho client phụ thuộc authentication failure handler và request; không mặc định mọi SPA sẽ nhận JSON `409`/`429`.
+The handler's `handle(...)` method returns an error `Mono` with `SessionAuthenticationException` when the limit is exceeded. How the error is rendered to the client depends on the authentication failure handler and request; do not assume every SPA receives JSON `409`/`429`.
 
-**Không bật hai cấu hình Reactive ở mục 10 và 11 cùng lúc.** Chúng là **hai phương án thay thế**, không phải hai filter chains cùng có matcher mọi request.
+**Do not enable both Reactive configurations in Sections 10 and 11 simultaneously.** They are **two alternatives**, not two filter chains matching all requests.
 
-### 11.1. Giữ reactive pipeline non-blocking
+### 11.1. Keeping the reactive pipeline non-blocking
 
-Khi tùy chỉnh `ServerMaximumSessionsExceededHandler` hoặc registry, sử dụng Reactor `Mono`/`Flux` và API repository reactive; không gọi JDBC blocking/`Thread.sleep`/`Mono.block()` trên Netty event loop. Không `subscribe()` thủ công chỉ để ghi event session vì có thể mất lỗi, phá thứ tự và làm policy không được thực thi đúng.
+When customizing `ServerMaximumSessionsExceededHandler` or the registry, use Reactor `Mono`/`Flux` and reactive repository APIs; never call blocking JDBC/`Thread.sleep`/`Mono.block()` on the Netty event loop. Do not call `subscribe()` manually just to record a session event, as that can drop errors, break ordering, and prevent the policy from being enforced properly.
 
-### 11.2. Kiểm soát login flow có success handler custom
+### 11.2. Controlling login flows with custom success handlers
 
-Spring Security Reactive gắn concurrent-control handlers vào những authentication mechanisms thông thường như form login, OAuth2 login, HTTP Basic **khi chúng không bị thay success handler theo cách loại bỏ integration**. Nếu gọi:
+Spring Security Reactive wires concurrent-control handlers into standard authentication mechanisms such as form login, OAuth2 login, and HTTP Basic **when their success handler is not replaced in a way that discards the integration**. Calling:
 
 ```java
-// CẢNH BÁO: tự thay toàn bộ success handler có thể làm
-// concurrent-session control không được gắn vào form login.
+// WARNING: replacing the entire success handler may prevent
+// concurrent-session control from being wired into form login.
 .formLogin(login -> login.authenticationSuccessHandler(
     new RedirectServerAuthenticationSuccessHandler("/")))
 ```
 
-thì có thể **bỏ qua concurrent control** dù `sessionManagement().concurrentSessions(...)` vẫn hiện diện. Ưu tiên API thêm success handler vào danh sách của framework (nếu version hỗ trợ) hoặc tự phối hợp các concurrent/register handlers đúng thứ tự; luôn test login thật trên **hai browser contexts**.
+can **bypass concurrent control** even though `sessionManagement().concurrentSessions(...)` is still present. Prefer overloads that append a success handler to the framework list (if supported by your version) or compose the concurrent/register handlers in the proper order; always test real login across **two browser contexts**.
 
-## 12. Reactive — giới hạn động theo Authentication
+## 12. Reactive — dynamic limits by Authentication
 
-API `SessionLimit` của Reactive là một function từ `Authentication` tới `Mono<Integer>`; `Mono.empty()` biểu thị không giới hạn. Có thể áp policy khác cho nhóm tài khoản:
+Reactive's `SessionLimit` API is a function from `Authentication` to `Mono<Integer>`; `Mono.empty()` represents unlimited. Different policies can apply per account group:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.web.server.authentication.SessionLimit;
 import reactor.core.publisher.Mono;
 
-// Phương thức được gọi trong lớp @Configuration.
+// Method called inside a @Configuration class.
 private SessionLimit accountSessionLimits() {
     return authentication -> {
         var authorities = authentication.getAuthorities();
 
         if (authorities.contains(
                 new SimpleGrantedAuthority("ROLE_SERVICE_UNLIMITED"))) {
-            return Mono.empty(); // UNLIMITED theo quy tắc này.
+            return Mono.empty(); // UNLIMITED under this rule.
         }
         if (authorities.contains(
                 new SimpleGrantedAuthority("ROLE_ADMIN"))) {
-            return Mono.just(1); // Admin chỉ một phiên.
+            return Mono.just(1); // Admin: only one session.
         }
-        return Mono.just(3); // User thường tối đa ba phiên.
+        return Mono.just(3); // Regular user: maximum three sessions.
     };
 }
 
-// Thay .maximumSessions(SessionLimit.of(1)) bằng:
+// Replace .maximumSessions(SessionLimit.of(1)) with:
 // .maximumSessions(accountSessionLimits())
 ```
 
-Đây là **ví dụ policy minh họa**, không phải khuyến nghị cho phép mọi service account không giới hạn. Quyết định giới hạn cần dựa trên yêu cầu bảo vệ thực, không coi role là bằng chứng thiết bị đáng tin. **Không** lấy limit từ cookie `MAX_SESSIONS=999` hoặc `?role=admin` do client gửi.
+This is an **illustrative policy example**, not a recommendation to grant all service accounts unlimited sessions. Limit decisions must follow actual protection requirements rather than treating roles as trusted device proof. **Never** read limits from a client-sent cookie `MAX_SESSIONS=999` or `?role=admin`.
 
-### 12.1. Thay đổi quyền trong một phiên đã tồn tại
+### 12.1. Authority changes during an existing session
 
-Nếu user được thăng quyền giữa phiên, **giới hạn động có thể được đánh giá ở thời điểm authentication success**, không mặc nhiên kiểm tra lại trên mọi request. Chính sách buộc “admin phải chỉ một phiên ngay sau khi đổi role” cần event-driven session revocation hoặc reauthentication/step-up và test đảm bảo các phiên cũ bị thu hồi.
+If a user is promoted mid-session, **the dynamic limit may be evaluated at authentication success time**, not re-checked automatically on every request. A policy requiring "admins must immediately drop to one session upon role change" requires event-driven session revocation or reauthentication/step-up and tests verifying old sessions are revoked.
 
-### 12.2. Principal identity vẫn phải nhất quán
+### 12.2. Principal identity must still remain consistent
 
-`ReactiveSessionRegistry` cũng theo dõi sessions theo principal. Khi tạo `Authentication` custom, không để principal key phụ thuộc mutable fields hoặc object identity khác nhau giữa login requests; với principal từ OAuth2, cân nhắc `issuer + subject + tenant` làm identity ổn định. Tên hiển thị/OIDC email có thể thay đổi hoặc trùng; không dùng để vô tình gộp hai users.
+`ReactiveSessionRegistry` also tracks sessions by principal. When constructing a custom `Authentication`, do not make the principal key depend on mutable fields or differing object identities across login requests; for OAuth2 principals, consider `issuer + subject + tenant` as a stable identity. Display names/OIDC emails can change or collide; do not use them and accidentally merge two users.
 
-## 13. Reactive nhiều node — Spring Session backed registry
+## 13. Multi-node Reactive — Spring Session backed registry
 
-`InMemoryReactiveSessionRegistry` **không chia sẻ state giữa pods**, dù `WebSession` có thể được lưu trong Redis. Spring Session có `SpringSessionBackedReactiveSessionRegistry` (Spring Session 3.3+ theo Javadoc) tích hợp với indexed reactive session repository:
+`InMemoryReactiveSessionRegistry` **does not share state between pods**, even though `WebSession` may be stored in Redis. Spring Session provides `SpringSessionBackedReactiveSessionRegistry` (Spring Session 3.3+ per Javadoc) integrated with an indexed reactive session repository:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -664,11 +664,11 @@ class SharedReactiveSessionRegistryConfig {
 }
 ```
 
-**Điều kiện:** repository phải hỗ trợ các interfaces cần thiết; principal index phải phản ánh danh tính từ `Authentication`; các node phải dùng cùng cấu hình/namespace và session serialization/version tương thích. Trong deployment này **không khai thêm `InMemoryReactiveSessionRegistry`**.
+**Prerequisites:** the repository must implement the required interfaces; the principal index must reflect the identity from `Authentication`; nodes must use the same configuration/namespace and compatible session serialization/versions. In this deployment, **do not also declare `InMemoryReactiveSessionRegistry`**.
 
-Spring Session backed registry giúp nhìn sessions ở quy mô cluster, nhưng phải kiểm thử login cùng lúc trên hai nodes, refresh last-access, revoke, TTL, eventual consistency và hành vi khi Redis lỗi. Nếu sản phẩm đòi limit cứng tuyệt đối, cần cơ chế atomic coordination phù hợp thay vì chỉ suy từ “đã dùng Redis”.
+A Spring Session backed registry provides cluster-wide session visibility, but you must test simultaneous logins on two nodes, last-access refresh, revocation, TTL, eventual consistency, and behavior when Redis fails. If the product demands an absolute hard limit, appropriate atomic coordination is required rather than assuming "Redis handles it."
 
-### 13.1. Không trộn Servlet và Reactive repositories
+### 13.1. Do not mix Servlet and Reactive repositories
 
 | Servlet | Reactive |
 | --- | --- |
@@ -678,39 +678,39 @@ Spring Session backed registry giúp nhìn sessions ở quy mô cluster, nhưng 
 | `HttpSession` | `WebSession` |
 | `HttpSecurity` | `ServerHttpSecurity` |
 
-Đây là hai stacks khác nhau; có cả `spring-webmvc` và `spring-webflux` trên classpath không có nghĩa Boot đang chạy cả hai loại session infrastructure. Kiểm tra actual web application type và filters đang hoạt động.
+These are two separate stacks; having both `spring-webmvc` and `spring-webflux` on the classpath does not mean Boot runs both types of session infrastructure. Check the actual web application type and active filters.
 
-### 13.2. Thu hồi Reactive sessions đã đăng ký
+### 13.2. Revoking registered Reactive sessions
 
-Theo hướng dẫn Spring Security, muốn invalidate sessions của user cần phối hợp `ReactiveSessionRegistry` với store, không chỉ sửa cookie browser:
+Per the Spring Security guide, invalidating a user's sessions requires coordinating `ReactiveSessionRegistry` with the store rather than just editing browser cookies:
 
 ```text
 load registered sessions for authenticated principal
-    -> invalidate từng ReactiveSessionInformation
+    -> invalidate each ReactiveSessionInformation
     -> remove corresponding session from WebSessionStore
-    -> bảo đảm request tiếp theo không phục hồi SecurityContext
-    -> ghi audit event không chứa raw session ID
+    -> ensure subsequent requests do not restore SecurityContext
+    -> record audit event without raw session ID
 ```
 
-Tùy runtime và Spring Session integration, dùng API store/repository tương ứng (xem `WebSessionStore` trong hướng dẫn chính thức). **Không** tự gọi `session.invalidate()` rồi không chain publisher; trong Reactive phải **return/compose Mono** để các thao tác thật được thực thi. Khi revoke-by-user, phải giới hạn quyền truy cập bằng verified principal/step-up, không dùng username từ query làm target mà thiếu authorization.
+Depending on runtime and Spring Session integration, use the corresponding store/repository API (see `WebSessionStore` in the official guide). **Do not** call `session.invalidate()` without chaining the publisher; in Reactive you must **return/compose the `Mono`** so operations actually execute. For revoke-by-user, restrict authorization using the verified principal/step-up rather than accepting an unverified query username as target.
 
-## 14. Authentication mechanisms nào thực sự được áp giới hạn?
+## 14. Which authentication mechanisms actually enforce the limit?
 
-Một lỗ hổng phổ biến không nằm trong `maximumSessions` mà nằm ở **đường đi authentication**.
+A common vulnerability lies not in `maximumSessions` itself, but in **authentication paths**.
 
-| Cơ chế | Servlet | Reactive | Điều cần xác nhận |
+| Mechanism | Servlet | Reactive | What to verify |
 | --- | --- | --- | --- |
-| Form login mặc định | Hỗ trợ qua session authentication strategy. | Tích hợp concurrent success handlers trên phiên bản hỗ trợ. | Login thật với hai cookie jars. |
-| OAuth2/OIDC login ở RP | Phải gắn với authentication strategy khi thành công. | Có tích hợp sẵn trong cơ chế theo docs nếu không thay success handler theo cách mất handlers. | RP session registry có ghi nhận B sau OAuth2 callback không? |
-| HTTP Basic | Tùy filter/security context persistence và phiên bản. | Docs Reactive mô tả tích hợp với HTTP Basic khi auth success được xử lý. | Có stateful session thật hay mỗi request tạo một auth success? |
-| Remember-me | Có thể kích hoạt session authentication control theo chain/strategy. | Tùy cơ chế authentication và handler đang dùng. | Có bỏ qua CSRF/cookie/limit khi tự động login lại không? |
-| Login controller tự viết | **Không bảo đảm** nếu chỉ set `SecurityContext`. | **Không bảo đảm** nếu chỉ gọi `ReactiveAuthenticationManager`. | Strategy/registry, context persistence, session ID rotation có chạy không? |
-| JWT bearer resource server stateless | **Không tự giới hạn bằng session registry.** | **Không tự giới hạn bằng reactive session registry.** | Cần quản lý token issuance, refresh token, grant revocation riêng. |
-| SAML2 login | Tùy cụ thể phiên bản/authentication integration. | Tùy stack/support. | Validate giao thức, registry và logout; không suy từ một `SecurityFilterChain` chung. |
+| Default form login | Supported via session authentication strategy. | Integrated with concurrent success handlers on supported versions. | Real login with two cookie jars. |
+| OAuth2/OIDC login at RP | Must invoke the authentication strategy upon success. | Built into the mechanism per docs unless the success handler is replaced in a way that drops handlers. | Does the RP session registry record B after the OAuth2 callback? |
+| HTTP Basic | Depends on filter/security context persistence and version. | Reactive docs describe HTTP Basic integration when auth success is handled. | Is there a real stateful session, or does every request produce an auth success? |
+| Remember-me | Can trigger session authentication control per chain/strategy. | Depends on authentication mechanism and handlers in use. | Does auto-relogin bypass CSRF/cookies/limits? |
+| Custom login controller | **Not guaranteed** if it only sets `SecurityContext`. | **Not guaranteed** if it only calls `ReactiveAuthenticationManager`. | Do strategy/registry, context persistence, and session ID rotation execute? |
+| Stateless JWT bearer resource server | **Not limited by session registry.** | **Not limited by reactive session registry.** | Requires separate token issuance, refresh token, and grant revocation management. |
+| SAML2 login | Depends on specific version/authentication integration. | Depends on stack/support. | Validate protocol, registry, and logout; do not infer from one generic `SecurityFilterChain`. |
 
-### 14.1. OAuth2/OIDC: RP session khác IdP session
+### 14.1. OAuth2/OIDC: RP session vs. IdP session
 
-Khi user login vào ứng dụng `app.example.test` qua IdP `login.identity.test`, có thể có **hai cookies/sessions**:
+When a user logs into `app.example.test` via IdP `login.identity.test`, there may be **two cookies/sessions**:
 
 ```mermaid
 flowchart LR
@@ -718,62 +718,62 @@ flowchart LR
     Browser --> IdP["Identity Provider login.identity.test"]
     RP --> R["RP session registry: A/B"]
     IdP --> I["IdP session store: SSO-C"]
-    R -. "Không tự thu hồi" .- I
+    R -. "Does not auto-revoke" .- I
 ```
 
-`maximumSessions(1)` của RP **không hủy session SSO-C tại IdP**. Khi A bị đá khỏi RP, IdP có thể vẫn giữ SSO và người dùng được đăng nhập lại rất nhanh, tùy OIDC prompt/policy. Nếu yêu cầu bảo vệ là **logout toàn hệ sinh thái**, cần OIDC back-channel/front-channel logout hoặc giao thức revocation phù hợp, verify issuer/audience/signature, phối hợp các RPs. Không lộ auth code/`state`/session ID trong log.
+`maximumSessions(1)` on the RP **does not destroy SSO session SSO-C at the IdP**. When A is kicked out of the RP, the IdP may still hold SSO and let the user sign back in seamlessly depending on OIDC prompt/policy. If the protection requirement is **ecosystem-wide logout**, implement OIDC back-channel/front-channel logout or an appropriate revocation protocol, verify issuer/audience/signature, and coordinate across RPs. Do not expose auth codes/`state`/session IDs in logs.
 
-**Cảnh báo Strict/Lax/None:** `SameSite=Strict` có thể không gửi cookie RP ở top-level GET OAuth callback cross-site, làm mất request `state`; `Lax` thường phù hợp GET callback. `form_post` cross-site POST là tình huống khác cần thiết kế cookie + CSRF + protocol validation riêng. Lỗi cookie scope không được “sửa” bằng cách bỏ `state`/PKCE/nonce.
+**Strict/Lax/None warning:** `SameSite=Strict` may withhold the RP cookie on cross-site top-level GET OAuth callbacks, losing the `state` request; `Lax` typically works for GET callbacks. Cross-site `form_post` POST is a different case requiring dedicated cookie + CSRF + protocol validation design. Cookie scope errors must never be "fixed" by disabling `state`/PKCE/nonce.
 
-### 14.2. Custom authentication success handler có thể vô hiệu giới hạn
+### 14.2. Custom authentication success handlers can disable limits
 
-Trong Reactive, nếu tự đặt `authenticationSuccessHandler(...)` thay thế toàn bộ handler của `formLogin`, các handler do concurrent session DSL cung cấp có thể **không còn được chạy**. Spring Security docs có ví dụ minh họa chính vấn đề này; khi cần thêm logic, dùng overload thêm success handler vào danh sách (nếu version hỗ trợ), thay vì thay thế một cách mù quáng.
+In Reactive, if you configure `authenticationSuccessHandler(...)` replacing the entire `formLogin` handler, the handlers installed by the concurrent session DSL may **no longer execute**. Spring Security docs explicitly illustrate this pitfall; when extra logic is needed, use overloads that add a success handler to the list (if supported by your version) rather than blindly replacing it.
 
-Trong Servlet, custom `UsernamePasswordAuthenticationFilter` phải gọi `SessionAuthenticationStrategy` hợp lệ và persist `SecurityContext` với `SecurityContextRepository` đúng. Các logout/login handlers tự viết cũng phải đồng bộ registry/store. Cần test **mọi authentication entry point**: login form, OAuth2 callback, API login custom, remember-me và đường phục hồi tài khoản.
+In Servlet, a custom `UsernamePasswordAuthenticationFilter` must invoke the valid `SessionAuthenticationStrategy` and persist `SecurityContext` with the proper `SecurityContextRepository`. Custom logout/login handlers must likewise stay synchronized with registry/store. Test **every authentication entry point**: login form, OAuth2 callback, custom login API, remember-me, and account recovery paths.
 
-### 14.3. WebSocket/SSE và request đang chạy
+### 14.3. WebSocket/SSE and in-flight requests
 
-Giới hạn số phiên browser HTTP không phải **số kết nối WebSocket**. Một phiên A có thể thiết lập STOMP/WebSocket trước khi B login; đánh dấu A expired không đồng nghĩa mọi socket tự đóng ngay. Nếu nghiệp vụ nhạy cảm, ở message boundary cần xác minh quyền/khả năng phiên bị thu hồi, có cơ chế disconnect và test thực; không chỉ kiểm tra lúc HTTP handshake.
+Limiting HTTP browser sessions is not limiting **WebSocket connections**. Session A may establish STOMP/WebSocket before B logs in; marking A expired does not mean every open socket immediately closes. For sensitive business actions, verify permissions/revocation status at the message boundary, implement disconnect handling, and test it directly rather than checking only at HTTP handshake time.
 
-**Hệ thống streaming/giao dịch dài** có thể cần token/permission checks trong từng thao tác, cancellation và idempotency để tránh tiếp tục hoàn thành giao dịch sau khi session đã bị thu hồi.
+**Streaming/long-running transaction systems** may need per-operation token/permission checks, cancellation, and idempotency so transactions do not finish after the session has been revoked.
 
-## 15. Device management: thiết kế trang “Các phiên đang đăng nhập”
+## 15. Device management: designing the "Active Sessions" page
 
-Một sản phẩm có limit nên có giao diện giúp chủ tài khoản hiểu và kiểm soát các phiên:
+A product enforcing limits should give account owners an interface to understand and control sessions:
 
-| Trường hiển thị | Cách thu thập an toàn | Không nên làm |
+| Displayed field | Safe collection method | Avoid |
 | --- | --- | --- |
-| Loại thiết bị/browser gần đúng | User-Agent parse thành nhãn generic, ghi khi login. | Xem User-Agent là danh tính thiết bị bất biến. |
-| Thời gian đăng nhập/hoạt động gần nhất | Registry/store metadata đã kiểm soát. | Hiển thị chính xác những sự kiện nhạy cảm không cần thiết. |
-| Vị trí gần đúng (nếu thật sự cần) | Tùy chọn dựa trên IP với privacy policy/độ chính xác có giới hạn. | Gắn nhãn “kẻ tấn công” chỉ từ IP thay đổi. |
-| “Phiên này” | So với session ID server-side của request hiện tại. | Gửi raw ID xuống frontend để so sánh bằng JS. |
-| Hành động revoke | Token/ID nội bộ mờ, ánh xạ server-side và ownership check. | `DELETE /sessions/{rawSessionId}` công khai không phân quyền. |
-| Lý do phiên kết thúc | Mã sự kiện `SESSION_REPLACED`, `REVOKED_BY_OWNER`, `EXPIRED_IDLE`. | Thông báo tiết lộ thông tin account/thiết bị cho anonymous. |
+| Approximate device/browser type | Parse User-Agent into generic labels at login time. | Treating User-Agent as an immutable device identity. |
+| Login time / last activity | Controlled registry/store metadata. | Exposing unnecessarily precise sensitive event details. |
+| Approximate location (if truly needed) | Optional IP-based estimate with privacy policy/bounded precision. | Labeling an IP change as "attacker" automatically. |
+| "This session" | Compare against the current request's server-side session ID. | Sending the raw ID to the frontend for JS comparison. |
+| Revoke action | Opaque internal token/ID mapped server-side with ownership check. | Public unauthenticated/unauthorized `DELETE /sessions/{rawSessionId}`. |
+| Reason session ended | Event codes `SESSION_REPLACED`, `REVOKED_BY_OWNER`, `EXPIRED_IDLE`. | Messages leaking account/device info to anonymous callers. |
 
-### 15.1. Thu hồi một phiên khác: nguyên tắc bảo vệ
+### 15.1. Revoking another session: protection principles
 
-Một endpoint `POST /account/sessions/revoke` nên:
+A `POST /account/sessions/revoke` endpoint should:
 
-1. Yêu cầu user đang authenticated và có **CSRF token hợp lệ** khi dựa vào cookie.
-2. Kiểm tra **ownership**: phiên target thực sự thuộc tài khoản của `Authentication` hiện tại.
-3. Với hành động “thu hồi tất cả phiên”, yêu cầu **reauthentication/step-up MFA** theo mức rủi ro; không dùng một username tự truyền làm quyền.
-4. Thu hồi **server-side** trong registry/session store, không chỉ set cookie `Max-Age=0` cho browser hiện tại (browser khác không thể nhận header xóa đó).
-5. Có idempotency khi session đã hết hạn, xử lý race với login mới và ghi audit **không chứa session ID**.
-6. Không xóa những phiên service accounts/tenants khác do trùng tên hiển thị.
+1. Require an authenticated user and a **valid CSRF token** when cookie-based.
+2. Check **ownership**: the target session truly belongs to the current `Authentication`'s account.
+3. For "revoke all sessions," require **reauthentication/step-up MFA** commensurate with risk; never accept a self-supplied username as authorization.
+4. Revoke **server-side** in the registry/session store, not merely setting `Max-Age=0` on the current browser (other browsers will never receive that deletion header).
+5. Support idempotency if the session already expired, handle races with new logins, and log audit events **without session IDs**.
+6. Never delete sessions belonging to other service accounts/tenants due to matching display names.
 
-**Không lộ raw session ID:** frontend chỉ cần một **opaque management handle** được cấp ở trang authenticated, ánh xạ tới ID thật trên backend theo TTL/quyền; hoặc backend nhận lựa chọn device qua một short-lived signed reference. Nếu dùng handle có thể đoán/tuần tự, vẫn cần ownership check và rate limiting.
+**Never expose raw session IDs:** the frontend only needs an **opaque management handle** issued on the authenticated page and mapped backend-side with TTL/ownership checks, or a short-lived signed reference for device selection. Even if handles are sequential/guessable, ownership checks and rate limiting are still mandatory.
 
-### 15.2. Password reset và security events
+### 15.2. Password reset and security events
 
-“Đổi mật khẩu” **không mặc nhiên làm mọi session đã xác thực biến mất** trong mọi cấu hình. Nếu policy yêu cầu revoke-all khi đổi password, disable account, revoke MFA device hoặc phát hiện credential breach, phải gọi đúng API session registry/store và revoke token độc lập. Khi sử dụng OAuth2 Resource Server hoặc refresh tokens, quản lý các token grants đó riêng.
+"Changing password" **does not automatically make all existing authenticated sessions vanish** in every setup. If policy requires revoke-all on password change, account disablement, MFA device revocation, or detected credential breach, invoke the appropriate session registry/store APIs and revoke independent tokens explicitly. If using an OAuth2 Resource Server or refresh tokens, manage those token grants separately.
 
-Với chiến lược *prevent new login*, **recovery flow không nên cấp quyền cho attacker giữ slot**: yêu cầu step-up, xác minh ownership và có thông báo/alert. Với *evict old*, thông báo login mới giúp user biết phiên bị thay nhưng tránh gửi thông tin nhạy cảm về thiết bị không đáng tin.
+Under a *prevent new login* strategy, the **recovery flow must not leave an attacker holding the slot**: require step-up, verify ownership, and trigger alerts/notifications. Under *evict old*, new-login alerts notify the user that a session was replaced while avoiding leaking sensitive details to untrusted devices.
 
-## 16. Kiểm thử Servlet bằng hai sessions thật trong MockMvc
+## 16. Testing Servlet with two real sessions in MockMvc
 
-**Không dùng `@WithMockUser`/`mockUser()` để kiểm thử concurrent login**: các helper đó cấp Authentication trực tiếp cho request test, không chạy form login/authentication success strategy. Cần thực hiện **POST login thật** từ hai cookie jars, xác minh quyền sau login.
+**Do not use `@WithMockUser`/`mockUser()` to test concurrent login**: those helpers inject Authentication directly into the test request and bypass form login and authentication success strategies. Perform **real POST logins** from two cookie jars and verify access afterward.
 
-### 16.1. Controller protected làm đích kiểm tra
+### 16.1. Protected controller target for verification
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -790,11 +790,11 @@ class ProtectedAccountController {
 }
 ```
 
-Trong môi trường test, định nghĩa user bằng `UserDetailsService` hoặc authentication provider thật của app. Không dùng account production trong CI.
+In tests, define users with `UserDetailsService` or the app's real authentication provider. Never use production accounts in CI.
 
-### 16.2. Test “login B đẩy A ra”
+### 16.2. Test "login B evicts A"
 
-Đặt cấu hình **`ServletEvictOldSessionSecurity`** của mục 6 trong test context, có `MockMvc` và Spring Security Test:
+Configure **`ServletEvictOldSessionSecurity`** from Section 6 in the test context, with `MockMvc` and Spring Security Test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -833,18 +833,18 @@ class EvictOldSessionMvcTest {
                 formLogin().user("alice").password("test-password"))
             .andExpect(authenticated());
 
-        // Phải có request mới trên A để ConcurrentSessionFilter xử lý.
+        // A new request on A is required for ConcurrentSessionFilter to process.
         mvc.perform(get("/account").session(a))
             .andExpect(unauthenticated());
     }
 }
 ```
 
-Đây là test minh họa dựa trên **Spring Security Test formLogin request builder**; cần fixture user `alice/test-password` và đúng `SecurityFilterChain`, endpoint `/account`. Nếu test project bật CSRF tùy chỉnh, builder/test client phải cấp token phù hợp. Không tạo hai form login requests bằng cách **tái sử dụng cùng `MockHttpSession`**: như vậy bạn có thể chỉ đăng nhập lại trong một phiên.
+This is an illustrative test based on the **Spring Security Test `formLogin` request builder**; it requires user fixture `alice/test-password`, the appropriate `SecurityFilterChain`, and the `/account` endpoint. If the test project enables custom CSRF, the builder/test client must supply the token. Do not send two form login requests by **reusing the same `MockHttpSession`**: doing so may simply re-authenticate within one session.
 
-### 16.3. Test “B bị từ chối, A vẫn còn”
+### 16.3. Test "B is rejected, A stays intact"
 
-Đặt cấu hình **`ServletPreventNewSessionSecurity`** của mục 7 vào **một test application context khác**, không load cả hai security configs:
+Place **`ServletPreventNewSessionSecurity`** from Section 7 into **a separate test application context**, without loading both security configs:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -856,7 +856,7 @@ import static org.springframework.security.test.web.servlet.response.SecurityMoc
 import static org.springframework.security.test.web.servlet.response.SecurityMockMvcResultMatchers.unauthenticated;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
-// Trong test class có MockMvc mvc.
+// Inside a test class with MockMvc mvc.
 @Test
 void secondLoginIsPrevented() throws Exception {
     MvcResult first = mvc.perform(
@@ -876,19 +876,19 @@ void secondLoginIsPrevented() throws Exception {
 }
 ```
 
-Test cần **isolated application context** hoặc reset session registry giữa cases để không có sessions dư. Đừng cho các test song song đăng nhập cùng user `alice` khi dùng registry shared; test sẽ bị flaky vì can thiệp trạng thái của nhau.
+Tests need an **isolated application context** or a session registry reset between cases so leftover sessions do not remain. Do not run parallel tests logging in as the same user `alice` against a shared registry; tests will flake due to interfering state.
 
-### 16.4. Test khác biệt một cookie jar / hai cookie jars
+### 16.4. Testing the difference between one cookie jar and two cookie jars
 
-**Negative test quan trọng:** user mở hai tab trong cùng browser profile, cả hai dùng cookie `SESSION=A` → registry chỉ có một phiên. Khi user mở Incognito/Firefox khác, cookie jar khác → login tạo B, và policy mới thực sự bị kích hoạt.
+**Important negative test:** a user opens two tabs in the same browser profile, both sharing cookie `SESSION=A` -> the registry only has one session. When the user opens Incognito/a separate Firefox profile with a different cookie jar -> login creates B, and only then is the policy triggered.
 
-Một kiểm thử chỉ gọi `POST /login` hai lần trong cùng `MockHttpSession` không thể xác minh số phiên trên nhiều thiết bị; phải dùng hai clients/sessions độc lập.
+A test that calls `POST /login` twice within the same `MockHttpSession` cannot verify multi-device session counting; two independent clients/sessions must be used.
 
-## 17. Reactive: kiểm thử registry và luồng đăng nhập thật
+## 17. Reactive: testing the registry and real login flows
 
-### 17.1. StepVerifier kiểm tra lưu/đọc registry
+### 17.1. StepVerifier testing registry save/read
 
-Đây là **unit test registry**, không thay kiểm thử `ServerHttpSecurity` authentication:
+This is a **registry unit test**, not a replacement for testing `ServerHttpSecurity` authentication:
 
 ```java
 import java.time.Instant;
@@ -927,36 +927,36 @@ class ReactiveRegistryUnitTest {
 }
 ```
 
-Khi thêm registry vào app thực, Spring Security concurrent login handlers mới chịu trách nhiệm **kiểm tra limit và invalidate sessions**. Unit test trên chỉ kiểm tra `saveSessionInformation`/`getAllSessions`/`removeSessionInformation`.
+When the registry is wired into a real app, Spring Security's concurrent login handlers take responsibility for **enforcing limits and invalidating sessions**. The unit test above only checks `saveSessionInformation`/`getAllSessions`/`removeSessionInformation`.
 
-### 17.2. WebTestClient integration — tách cookie jars
+### 17.2. WebTestClient integration — separate cookie jars
 
-Với `@SpringBootTest(webEnvironment = RANDOM_PORT)` và ứng dụng có `ReactiveEvictOldSessionSecurity`, tạo **hai clients độc lập** hoặc hai cookie jars. Flow cần thực thi:
+With `@SpringBootTest(webEnvironment = RANDOM_PORT)` and an app running `ReactiveEvictOldSessionSecurity`, create **two independent clients** or two cookie jars. Flow to execute:
 
 ```text
 Client A:
-  GET /login              -> token CSRF + cookie session A (nếu được tạo)
-  POST /login             -> credential + CSRF đúng, nhận cookie authenticated A
+  GET /login              -> CSRF token + session A cookie (if created)
+  POST /login             -> valid credentials + CSRF, receives authenticated cookie A
   GET /account            -> 200 "alice"
 
 Client B:
-  GET /login              -> token CSRF/cookie riêng
-  POST /login             -> cùng user "alice" + CSRF hợp lệ
-  GET /account            -> 200 "alice" (policy evict old)
+  GET /login              -> separate CSRF token/cookie
+  POST /login             -> same user "alice" + valid CSRF
+  GET /account            -> 200 "alice" (evict old policy)
 
 Client A:
-  GET /account            -> không còn Authentication (policy evict old)
+  GET /account            -> no longer has Authentication (evict old policy)
 
-Policy prevent new:
-  Client B POST /login    -> thất bại do limit
-  Client A GET /account   -> vẫn authenticated
+Prevent new policy:
+  Client B POST /login    -> fails due to limit
+  Client A GET /account   -> still authenticated
 ```
 
-**Không chỉ dùng `mutateWith(mockUser("alice"))`**: mock authentication có thể bỏ qua handler đăng ký session. Cần test login thật và giữ nguyên `Set-Cookie` theo từng client. Với WebTestClient, test code cần **tự quản cookie jar hoặc dùng browser E2E**; không giả định mọi WebTestClient tự lưu/gửi cookies giữa các exchanges.
+**Do not rely only on `mutateWith(mockUser("alice"))`**: mock authentication may bypass session registration handlers. Perform real logins and preserve `Set-Cookie` per client. With `WebTestClient`, test code must **manage cookie jars explicitly or use browser E2E**; do not assume every `WebTestClient` automatically stores/sends cookies across exchanges.
 
-### 17.3. Playwright với hai browser contexts
+### 17.3. Playwright with two browser contexts
 
-Hai `browser.newContext()` cho hai cookie jars tách biệt. Ví dụ cho app test có form labels `Username`/`Password`, nút `Sign in`, redirect `/account` và `/session-expired` khi bị thay phiên:
+Two `browser.newContext()` calls provide two isolated cookie jars. Example for a test app with `Username`/`Password` labels, a `Sign in` button, and redirects to `/account` and `/session-expired` upon eviction:
 
 ```typescript
 import { test, expect } from "@playwright/test";
@@ -990,17 +990,17 @@ test("new login replaces session from another browser context",
   });
 ```
 
-Đây là **mẫu E2E cho Servlet `expiredUrl`** ở mục 6, không áp nguyên URL vào WebFlux hoặc policy prevent-new; các stacks có failure UX khác. Form login thực phải có CSRF token và test accounts. Không dump cookies từ Playwright vào logs/screenshot vì `HttpOnly` chỉ chặn page JavaScript, **test runner vẫn có thể thấy giá trị ID**.
+This is an **E2E template for Servlet `expiredUrl`** in Section 6, not applicable verbatim to WebFlux or prevent-new policies; different stacks have different failure UX. Real form logins must have CSRF tokens and test accounts. Do not dump cookies from Playwright into logs/screenshots because `HttpOnly` only blocks page JavaScript—**the test runner can still see cookie ID values**.
 
-### 17.4. Test WebFlux khi registry không cùng node
+### 17.4. Testing WebFlux when the registry is on different nodes
 
-Với Reactive multi-node, cấu hình session store dùng chung và `SpringSessionBackedReactiveSessionRegistry`, đặt LB test để lần A login tới node 1 và lần B tới node 2, rồi gọi A lần nữa qua cả hai nodes. Kỳ vọng không có thêm Authentication vượt limit; nếu test chỉ chạy trên một node, không thể chứng minh distributed behavior.
+For multi-node Reactive, configure a shared session store and `SpringSessionBackedReactiveSessionRegistry`, arrange the test LB so login A hits node 1 and login B hits node 2, then call A again across both nodes. Verify no extra Authentication exceeds the limit; running tests against a single node cannot prove distributed behavior.
 
-## 18. Giới hạn phiên trong thực tế: race conditions, consistency, failure modes
+## 18. Session limits in practice: race conditions, consistency, failure modes
 
-### 18.1. Hai login cùng lúc có thể cùng thấy “còn chỗ”
+### 18.1. Two simultaneous logins may both see "an open slot"
 
-Một policy đơn giản “đọc danh sách phiên → kiểm tra count → thêm phiên” có thể bị race:
+A naive policy "read session list -> check count -> insert session" is vulnerable to races:
 
 ```mermaid
 sequenceDiagram
@@ -1013,294 +1013,294 @@ sequenceDiagram
     R-->>B: 0
     A->>R: Register session A
     B->>R: Register session B
-    Note over R: Nếu không có atomic coordination, count có thể thành 2
+    Note over R: Without atomic coordination, count may become 2
 ```
 
-Đây là **một minh họa race của mô hình triển khai thiếu atomicity**, không phải khẳng định mọi implementation của Spring Session đều bị race như nhau. Với một yêu cầu limit cứng ở môi trường cluster, phải **stress test đúng repository và version**, rồi thêm cơ chế transaction/lock per principal/conditional update hoặc reconciler phù hợp khi cần.
+This illustrates **a race in a non-atomic implementation model**, not a claim that every Spring Session implementation behaves identically. For a hard limit requirement in a clustered environment, **stress test your exact repository and version**, then add per-principal transactions/locks, conditional updates, or a reconciler as needed.
 
-Tránh transaction giữ khóa theo thời gian user nhập MFA/password; **chỉ đồng bộ đoạn quyết định/register ngắn**. Có giới hạn thời gian/TTL, quản lý lỗi và phân tích deadlock. Nếu dùng eventual consistency, định nghĩa thời gian cho phép có số phiên vượt ngưỡng và policy cleanup.
+Avoid holding transaction locks across the time a user spends entering MFA/passwords; **synchronize only the brief decision/registration critical section**. Enforce lock timeouts/TTLs, handle failures, and analyze deadlock risk. If using eventual consistency, define the acceptable window for exceeding the threshold and a cleanup policy.
 
-### 18.2. Registry không khả dụng: fail-open hay fail-closed?
+### 18.2. Registry unavailable: fail-open or fail-closed?
 
-| Khi registry/store bị lỗi | Fail-open | Fail-closed |
+| When registry/store errors occur | Fail-open | Fail-closed |
 | --- | --- | --- |
-| Đăng nhập mới | Cho vào tạm thời, có thể vượt limit. | Từ chối đăng nhập để bảo vệ giới hạn. |
-| Ảnh hưởng | Bảo đảm “không quá N” yếu đi, khó thu hồi tất cả. | Người dùng hợp lệ có thể mất khả năng đăng nhập. |
-| Use case phù hợp | Một số ứng dụng ưu tiên availability và có reconciliation. | Một số hệ thống yêu cầu compliance/rủi ro cao. |
-| Yêu cầu đi kèm | Audit, cảnh báo, TTL ngắn, reconcile khi store hồi phục. | Recovery flow, SLO cho store, tránh lockout quy mô lớn. |
+| New login | Admitted temporarily; limit may be exceeded. | Login rejected to protect the limit. |
+| Impact | "At most N" guarantee weakens; harder to revoke all sessions. | Legitimate users may lose login access. |
+| Suitable use case | Applications prioritizing availability with reconciliation. | Systems with strict compliance or high-risk requirements. |
+| Accompanying requirements | Auditing, alerting, short TTLs, reconcile when store recovers. | Recovery flow, store SLOs, avoiding mass lockouts. |
 
-**Không có lựa chọn đúng cho mọi hệ thống.** Phải có quyết định từ security/product/compliance và kiểm thử chaos/failure, thay vì mặc định catch exception rồi âm thầm cho login khi Redis down.
+**There is no one-size-fits-all choice.** Security/product/compliance must decide explicitly and run chaos/failure tests rather than silently catching exceptions and letting logins through when Redis is down.
 
-### 18.3. Eventual invalidation và request đang chạy
+### 18.3. Eventual invalidation and in-flight requests
 
-Khi A bị expire bởi login B, những request đang chạy của A có thể đã vượt authentication filter và đang thao tác nghiệp vụ; logic không nhất thiết dừng tức thì. Với nghiệp vụ rủi ro cao:
+When A is expired by login B, A's in-flight requests may have already passed the authentication filter and be executing business logic; execution does not necessarily stop instantaneously. For high-risk operations:
 
-- Kiểm tra trạng thái/authorization **tại transaction boundary** hoặc action quan trọng.
-- Dùng idempotency keys, transaction authorization và chống replay.
-- Khi revoke một quyền nhạy cảm, ưu tiên server-side permission checks không chỉ dựa vào context snapshot cũ.
-- Có cơ chế đóng kênh WebSocket/SSE nếu chính sách cần, đồng thời xử lý tác vụ background đã được tạo.
+- Check session status/authorization **at transaction boundaries** or sensitive actions.
+- Use idempotency keys, transaction authorization, and replay protection.
+- When revoking a sensitive privilege, prefer server-side permission checks rather than trusting a stale context snapshot alone.
+- Close WebSocket/SSE channels if policy requires it, and handle already-spawned background tasks.
 
-**Đừng tuyên bố “logout tất cả phiên có hiệu lực trên mọi kết nối ngay lập tức”** trừ khi có test cụ thể cho HTTP, WebSocket, tokens và tasks trên tất cả nodes.
+**Never claim "logging out all sessions takes effect on every connection instantly"** unless specifically tested across HTTP, WebSocket, tokens, and tasks on all nodes.
 
-### 18.4. Session timeout vs heartbeats/polling
+### 18.4. Session timeout vs. heartbeats/polling
 
-Last-request timestamp có thể được cập nhật do AJAX polling/heartbeat, khiến một tab bị bỏ quên vẫn trông “hoạt động”, gây bất ngờ khi chọn LRU. Đặt idle timeout/absolute lifetime theo threat model, cân nhắc `session idle` khác `business user activity`. Không tự kéo TTL vô hạn chỉ vì frontend cứ gọi /health hoặc polling.
+Last-request timestamps can be refreshed by AJAX polling/heartbeats, making an abandoned tab appear "active" and causing surprises during LRU eviction. Configure idle timeout/absolute lifetime per the threat model, distinguishing `session idle` from `business user activity`. Do not extend TTLs indefinitely just because the frontend polls `/health` or background endpoints.
 
-Nếu dùng Spring Session Redis, kiểm tra TTL, cleanup, session expiration events và data-index refresh. Monitoring nên nhận ra **registry count khác session store count** thay vì chỉ ghi “last login success”.
+When using Spring Session Redis, verify TTLs, cleanup, session expiration events, and data-index refresh. Monitoring should detect **drift between registry counts and session store counts** rather than logging only "last login success."
 
-## 19. Observability, security logging và audit
+## 19. Observability, security logging, and audit
 
-Để vận hành giới hạn phiên, tối thiểu cần những sự kiện:
+To operate session limits safely, emit at least these events:
 
-| Sự kiện | Dữ liệu log an toàn có thể ghi | Không ghi |
+| Event | Safe log data to record | Never log |
 | --- | --- | --- |
-| `SESSION_REGISTERED` | account key đã pseudonymize, auth flow, policy limit, timestamp, request ID. | Raw session ID, cookie value, password, access token. |
-| `SESSION_LIMIT_EXCEEDED` | policy name, count trước/trong event, action evict/reject. | Danh sách cookie IDs, tên thiết bị nhạy cảm chưa kiểm chứng. |
-| `SESSION_EVICTED` | reason enum, account pseudonym, source flow, node. | Session ID/địa chỉ IP chi tiết của người khác đưa vào UI. |
-| `SESSION_REVOKED_BY_OWNER` | actor/target ownership verified boolean, policy, timestamp. | Token reset/recovery, nội dung OAuth `state`. |
-| `SESSION_EXPIRED_IDLE` | loại TTL/timeout, store type, node. | Raw `Set-Cookie`/`Cookie` hoặc stack trace chứa credential. |
-| `SESSION_REGISTRY_ERROR` | repository/operation, error class, fail-open/closed status. | Redis secrets, connection strings có password. |
+| `SESSION_REGISTERED` | pseudonymized account key, auth flow, policy limit, timestamp, request ID. | Raw session ID, cookie value, password, access token. |
+| `SESSION_LIMIT_EXCEEDED` | policy name, count before/during event, evict/reject action. | List of cookie IDs, unverified sensitive device names. |
+| `SESSION_EVICTED` | reason enum, account pseudonym, source flow, node. | Another user's session ID or detailed IP exposed in UI. |
+| `SESSION_REVOKED_BY_OWNER` | actor/target ownership verified boolean, policy, timestamp. | Reset/recovery tokens, OAuth `state` contents. |
+| `SESSION_EXPIRED_IDLE` | TTL/timeout type, store type, node. | Raw `Set-Cookie`/`Cookie` or stack traces containing credentials. |
+| `SESSION_REGISTRY_ERROR` | repository/operation, error class, fail-open/closed status. | Redis secrets, connection strings with passwords. |
 
-Đo các chỉ số **tổng hợp**, không tạo metric label theo session ID/user ID để tránh cardinality vô hạn:
+Measure **aggregated metrics**, avoiding metric labels keyed by session ID or user ID to prevent unbounded cardinality:
 
-- `security_session_active_count` theo application/tenant bucket.
-- `security_session_limit_rejections_total` theo policy/flow.
-- `security_session_evictions_total` theo reason.
-- `security_session_registry_lookup_errors_total` và latency.
+- `security_session_active_count` by application/tenant bucket.
+- `security_session_limit_rejections_total` by policy/flow.
+- `security_session_evictions_total` by reason.
+- `security_session_registry_lookup_errors_total` and latency.
 - `security_session_revoke_failures_total`.
-- `security_session_count_drift` từ reconciliation test/ops, khi có thể.
+- `security_session_count_drift` from reconciliation tests/ops when available.
 
-Các tên là **gợi ý metric do ứng dụng định nghĩa**, không mặc định được Spring Security/Actuator tạo ra. Ứng dụng phải instrument có chủ đích, không suy từ dashboard trống rằng chưa từng có session evictions.
+These names are **application-defined metric suggestions**, not emitted automatically by Spring Security/Actuator. Applications must instrument intentionally rather than assuming an empty dashboard means zero session evictions occurred.
 
-### 19.1. Thông báo bảo mật cho người dùng
+### 19.1. Security notifications to users
 
-Khi phát hiện phiên mới hoặc phiên bị thay:
+When a new session or replaced session is detected:
 
-1. Gửi thông báo **không chứa cookie/session ID**.
-2. Thông tin vừa đủ: thời gian, loại trình duyệt gần đúng, “đăng nhập mới” hoặc “phiên cũ đã kết thúc”.
-3. Nếu user không nhận ra, dẫn tới trang đăng nhập first-party/đổi mật khẩu/MFA và revoke sessions.
-4. Không chèn nút “revoke all” bằng GET không CSRF hoặc link có token quyền cao tồn tại lâu.
-5. Có rate limit alert, tránh attacker tạo notification storm bằng cách liên tục đăng nhập/đẩy phiên.
+1. Send notifications **without cookie/session IDs**.
+2. Provide sufficient context: time, approximate browser type, "new sign-in" or "previous session ended."
+3. If the user does not recognize it, direct them to the first-party sign-in/password change/MFA page and session revocation.
+4. Never embed a "revoke all" action via an un-CSRF-protected GET request or long-lived high-privilege token link.
+5. Rate-limit alerts to prevent attackers from causing notification storms via repeated logins/evictions.
 
-### 19.2. Sự kiện audit không là “bằng chứng pháp lý tuyệt đối”
+### 19.2. Audit events are not "absolute forensic proof"
 
-Một User-Agent có thể bị giả mạo; IP theo NAT/VPN thay đổi; mốc last access có độ trễ. Nếu sản phẩm hiển thị “Thiết bị Windows ở thành phố X”, cần ghi rõ đây chỉ là **ước lượng**. Nếu tổ chức không có nhu cầu định vị, không cần thu thập chỉ vì làm trang quản lý phiên.
+A User-Agent can be spoofed; IPs change behind NAT/VPN; last-access timestamps have lag. If the product displays "Windows device in city X," state clearly that this is only an **estimate**. If the organization has no geolocation need, do not collect it merely to populate a session management page.
 
-## 20. Ma trận kiểm thử hồi quy bảo vệ tài khoản
+## 20. Account protection regression test matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| S01 | Limit 1, login A lần đầu | A authenticated, registry đếm một phiên. |
-| S02 | Limit 1, B login cùng principal, policy evict | B authenticated, A bị expired/invalidate theo stack. |
-| S03 | Sau S02, A gửi GET protected mới | A không còn authenticated; UX expired-session phù hợp. |
-| S04 | Sau S02, B GET protected | B vẫn authenticated. |
-| S05 | Limit 1, B login, policy prevent | B bị từ chối; A vẫn authenticated. |
-| S06 | Limit 2, login A và B | Cả hai active. |
-| S07 | Limit 2, C login, policy evict | Chỉ những phiên theo lựa chọn LRU bị expire; có tối đa hai active. |
-| S08 | Limit 2, C login, policy prevent | C bị chặn; A/B còn active. |
-| S09 | Hai tabs cùng browser cookie A | Không tự đếm thành hai sessions. |
-| S10 | Hai browser contexts độc lập | Session IDs/registry records khác nhau. |
-| S11 | GET /login hoặc /csrf tạo anonymous session | Không mặc nhiên đếm như authenticated session. |
-| S12 | Session fixation A-guest → B-auth | Registry không giữ hai phiên authenticated vì A→B rotation. |
-| S13 | UserDetails custom có equality ổn định | Cùng account được giới hạn xuyên các lần login. |
-| S14 | UserDetails dựa object identity (negative test) | Phát hiện false multiple principals/session cap bypass. |
-| S15 | Tenant A và B trùng username | Không đếm chung nếu policy theo tenant+account. |
-| S16 | Servlet session destroyed event/logout | `SessionRegistryImpl` dọn bản ghi; slot được giải phóng. |
-| S17 | Browser đóng không logout, session store chưa timeout | Registry vẫn có thể đếm phiên đến khi TTL/event; có recovery. |
-| S18 | A hết idle timeout | Login mới không bị chặn bởi ghost session sau cleanup đúng. |
-| S19 | A heartbeat liên tục | Phân tích LRU/TTL theo real request activity, không coi idle tuyệt đối. |
-| S20 | Servlet expiredUrl HTML | Browser A thấy trang hướng dẫn rõ; API không nhận HTML bất ngờ. |
-| S21 | Servlet JSON expiredSessionStrategy | Trả code `SESSION_REPLACED` + no-store, không lộ credential. |
-| S22 | Reactive 6.3+ SessionLimit.of(1) | Handler limit chạy sau form login thật. |
-| S23 | Reactive prevent handler | B bị chặn; A vẫn có quyền. |
-| S24 | Reactive custom success handler | Concurrent handlers không bị vô tình bỏ qua. |
-| S25 | Reactive custom `SessionLimit` theo role | Chính sách 1/3/unlimited được tính từ Authentication tin cậy. |
-| S26 | Custom Servlet authentication filter | `SessionAuthenticationStrategy` và context persistence được gọi. |
-| S27 | OAuth2 login trên RP | RP registry đếm đúng session, không giả định đã logout IdP. |
-| S28 | OAuth2 callback state/PKCE sai | Login fail closed, không đăng ký phiên authenticated. |
-| S29 | Resource server JWT stateless | Không coi cookie session registry là cơ chế revoke JWT. |
-| S30 | Spring Session backed registry node 1/2 | Node 2 nhìn sessions từ node 1 và áp limit. |
-| S31 | Hai login race đúng một account qua hai nodes | Đo oversubscription và đáp ứng atomicity policy. |
-| S32 | Redis/session registry outage | Fail-open/fail-closed theo policy đã duyệt, có alert/audit. |
-| S33 | Revoke own other session | Chỉ phiên thuộc principal hiện tại bị thu hồi, có CSRF/step-up phù hợp. |
-| S34 | Revoke session của người khác bằng forged handle | Bị từ chối dù handle biết được. |
-| S35 | Revoke all sau password change | Sessions server-side bị thu hồi, browser cookie cũ không phục hồi Authentication. |
-| S36 | Long-running task/WebSocket sau session revoke | Hành vi tuân theo yêu cầu transaction/message-boundary policy. |
-| S37 | User có session A ở mobile và B web | Đếm đúng hai phiên nếu đều stateful và cùng registry scope. |
-| S38 | Bị mất thiết bị với policy prevent-new | Có recovery flow đã xác minh, không khóa user vô thời hạn. |
-| S39 | Anonymous thử đọc danh sách sessions | Không lộ thông tin tài khoản/device enumeration. |
-| S40 | Session/cookie ID xuất hiện trong CI/debug logs | Test redaction phát hiện và ngăn lộ credential. |
+| S01 | Limit 1, first login A | A authenticated, registry counts one session. |
+| S02 | Limit 1, B logs in with same principal, evict policy | B authenticated, A expired/invalidated per stack. |
+| S03 | After S02, A sends new protected GET | A no longer authenticated; appropriate expired-session UX. |
+| S04 | After S02, B GET protected | B remains authenticated. |
+| S05 | Limit 1, B logs in, prevent policy | B rejected; A remains authenticated. |
+| S06 | Limit 2, login A and B | Both active. |
+| S07 | Limit 2, C logs in, evict policy | Only sessions per LRU selection expire; at most two active. |
+| S08 | Limit 2, C logs in, prevent policy | C blocked; A/B remain active. |
+| S09 | Two tabs sharing browser cookie A | Do not automatically count as two sessions. |
+| S10 | Two independent browser contexts | Separate session IDs/registry records. |
+| S11 | GET `/login` or `/csrf` creates anonymous session | Not counted by default as an authenticated session. |
+| S12 | Session fixation A-guest -> B-auth | Registry does not retain two authenticated sessions from A->B rotation. |
+| S13 | Custom `UserDetails` with stable equality | Same account is limited across logins. |
+| S14 | `UserDetails` using object identity (negative test) | Detects false multiple principals / session cap bypass. |
+| S15 | Tenant A and B share username | Not counted together if policy is per tenant+account. |
+| S16 | Servlet session destroyed event/logout | `SessionRegistryImpl` cleans record; slot freed. |
+| S17 | Browser closed without logout, session store not yet timed out | Registry may still count session until TTL/event; recovery works. |
+| S18 | A hits idle timeout | New login not blocked by ghost session after proper cleanup. |
+| S19 | A sends continuous heartbeats | Analyzes LRU/TTL against real request activity, not assuming absolute idleness. |
+| S20 | Servlet HTML `expiredUrl` | Browser A sees clear guidance page; APIs do not receive unexpected HTML. |
+| S21 | Servlet JSON `expiredSessionStrategy` | Returns `SESSION_REPLACED` code + `no-store`, no credential leakage. |
+| S22 | Reactive 6.3+ `SessionLimit.of(1)` | Limit handler runs after real form login. |
+| S23 | Reactive prevent handler | B blocked; A retains privilege. |
+| S24 | Reactive custom success handler | Concurrent handlers are not accidentally skipped. |
+| S25 | Reactive custom `SessionLimit` by role | 1/3/unlimited policies computed from trusted `Authentication`. |
+| S26 | Custom Servlet authentication filter | `SessionAuthenticationStrategy` and context persistence invoked. |
+| S27 | OAuth2 login on RP | RP registry counts session accurately; does not assume IdP logged out. |
+| S28 | Invalid OAuth2 callback state/PKCE | Login fails closed; no authenticated session registered. |
+| S29 | Stateless JWT resource server | Cookie session registry not treated as JWT revocation. |
+| S30 | Spring Session backed registry nodes 1/2 | Node 2 sees sessions from node 1 and enforces limit. |
+| S31 | Two racing logins on one account across two nodes | Measures oversubscription and meets atomicity policy. |
+| S32 | Redis/session registry outage | Fail-open/fail-closed per approved policy with alert/audit. |
+| S33 | Revoke own other session | Only session belonging to current principal revoked, with CSRF/step-up. |
+| S34 | Revoke another user's session via forged handle | Rejected even if handle is guessed/known. |
+| S35 | Revoke all after password change | Server-side sessions revoked; old browser cookie cannot restore `Authentication`. |
+| S36 | Long-running task/WebSocket after session revoke | Behavior complies with transaction/message-boundary policy. |
+| S37 | User holds mobile session A and web session B | Counted accurately as two sessions if both stateful and sharing registry scope. |
+| S38 | Lost device under prevent-new policy | Verified recovery flow exists; user not locked out indefinitely. |
+| S39 | Anonymous caller attempts to list sessions | No account/device enumeration leakage. |
+| S40 | Session/cookie ID appears in CI/debug logs | Redaction test catches and prevents credential exposure. |
 
-**Không chạy 40 trường hợp trên một cookie jar/test account/registry duy nhất** rồi coi kết quả ổn định. Các case thay đổi policy phải có **test contexts/profiles riêng**, fixture user IDs khác nhau, cleanup session store, và test phân tán chỉ chạy khi có ít nhất hai backend nodes thực.
+**Do not run all 40 cases against a single cookie jar, test account, and registry** and assume stability. Cases changing policy must use **separate test contexts/profiles**, distinct fixture user IDs, session store cleanup, and distributed tests only when at least two real backend nodes exist.
 
-## 21. Chẩn đoán sự cố: giới hạn phiên không hoạt động
+## 21. Troubleshooting: session limits not working
 
-| Triệu chứng | Khả năng cao | Cách điều tra |
+| Symptom | Likely cause | How to investigate |
 | --- | --- | --- |
-| B đăng nhập thành công nhưng A không bị hết hạn | Không bật DSL, principal khác key, custom success handler bỏ registration, registry tách node. | Kiểm tra security chain đang được match, authentication flow, registry bean và sessions sau login. |
-| B bị từ chối dù chỉ có một browser tab | Browser chưa logout và server còn phiên; registry ghost record, anonymous/account principal bị nhầm. | Kiểm tra sessions thực/TTL, event publisher và recovery. |
-| Mở thêm tab Chrome mà không tăng count | Hai tab chung cookie jar. | Dùng Incognito/Firefox/context riêng cho concurrency test. |
-| B login vào node 2 và không thấy A ở node 1 | `SessionRegistryImpl`/`InMemoryReactiveSessionRegistry` per-node. | Dùng Spring Session backed registry đúng stack, test qua LB. |
-| Login thành công A/B cùng lúc vượt limit | Race check-then-register/replication delay. | Stress test multi-node, atomic coordination khi policy đòi hard limit. |
-| Logout rồi vẫn bị “đã đủ thiết bị” | Session destroyed event thiếu, registry không cleanup, principal index stale. | Kiểm tra `HttpSessionEventPublisher` hoặc session store expiry event/index. |
-| App bị đăng xuất liên tục dù user chỉ dùng một máy | Session ID bị rotate quá thường xuyên, reverse proxy/cookie scope sai, session store không lưu, auth success handler chạy lại. | Quan sát cookie name/scope, SecurityContext persistence, login events, registry. |
-| `maxSessionsPreventsLogin(true)` không chặn custom login | Custom filter/controller không gọi SessionAuthenticationStrategy. | Tích hợp đúng strategy, request cache, fixation và registry; test login thật. |
-| WebFlux `maximumSessions` không compile | Dùng Spring Security trước 6.3 hoặc sai package `SessionLimit`. | Kiểm tra BOM, import `org.springframework.security.web.server.authentication.SessionLimit`. |
-| WebFlux PreventLogin handler không tìm thấy | Dùng tên class rút gọn trong ví dụ hoặc phiên bản cũ. | Import `PreventLoginServerMaximumSessionsExceededHandler` từ package web.server.authentication. |
-| Spring Session backed registry thiếu principal | `FindByIndexNameSessionRepository` không có index hoặc principal key không nhất quán. | Kiểm tra server-side index/security context, không tin query params. |
-| Gọi `getAllPrincipals()` với SpringSessionBackedSessionRegistry lỗi | Method không được hỗ trợ. | Tránh phụ thuộc enumeration; xây management index riêng. |
-| Reactives sessions không thực sự bị revoke | `Mono` không được compose/subscribe bởi framework, store chưa xóa. | Return publisher, dùng API registry + WebSessionStore phù hợp. |
-| WebSocket vẫn nhận messages sau khi A expired | Realtime connection không tự bị đóng theo HTTP session limit. | Kiểm tra quyền ở message/action boundary và thực hiện disconnect. |
-| Login bị reject sau đổi password | Password update không đồng nghĩa invalidate sessions; policy prevent giữ slot. | Revoke sessions có step-up trước khi cho login mới. |
-| OAuth2 login lại ngay sau khi RP session A bị expire | IdP SSO cookie còn hiệu lực. | Thiết kế OIDC logout/back-channel, không giả định RP tự xóa IdP. |
-| API nhận `302`/HTML thay vì JSON khi A bị thay | Servlet `expiredUrl` dành cho browser. | Dùng expiredSessionStrategy API, test content type và status. |
-| Session ID A/B hiển thị trong logs | HTTP header logging, exception body hoặc CI dumps. | Redact Cookie/Set-Cookie, đừng log raw IDs, tránh metric labels theo user. |
+| B logs in successfully but A is not expired | DSL not enabled, different principal key, custom success handler skips registration, isolated per-node registries. | Inspect matched security chain, auth flow, registry bean, and registered sessions after login. |
+| B rejected despite only one browser tab | Browser never logged out and server still holds session; stale registry ghost record, anonymous/account principal confusion. | Inspect active sessions/TTL, event publisher, and recovery. |
+| Opening another Chrome tab does not raise count | Two tabs share one cookie jar. | Use Incognito/Firefox/separate context for concurrency tests. |
+| B logs into node 2 and misses A on node 1 | Per-node `SessionRegistryImpl`/`InMemoryReactiveSessionRegistry`. | Use stack-appropriate Spring Session backed registry and test via LB. |
+| Simultaneous A/B logins exceed limit | Check-then-register race / replication lag. | Multi-node stress tests; atomic coordination if hard limit is required. |
+| Still shows "device limit reached" after logout | Missing session destroyed event, registry not cleaned up, stale principal index. | Check `HttpSessionEventPublisher` or session store expiry events/index. |
+| App repeatedly logs user out on a single machine | Session ID rotated too often, misconfigured reverse proxy/cookie scope, session store not persisting, auth success handler re-running. | Inspect cookie name/scope, `SecurityContext` persistence, login events, registry. |
+| `maxSessionsPreventsLogin(true)` fails to block custom login | Custom filter/controller does not invoke `SessionAuthenticationStrategy`. | Wire strategy, request cache, fixation, and registry properly; test real login. |
+| WebFlux `maximumSessions` fails to compile | Spring Security older than 6.3 or wrong `SessionLimit` package. | Check BOM, import `org.springframework.security.web.server.authentication.SessionLimit`. |
+| WebFlux PreventLogin handler not found | Shortened class name copied from prose or older version. | Import `PreventLoginServerMaximumSessionsExceededHandler` from `web.server.authentication`. |
+| Spring Session backed registry missing principal | `FindByIndexNameSessionRepository` missing index or inconsistent principal key. | Inspect server-side index/security context; never trust query params. |
+| Calling `getAllPrincipals()` on `SpringSessionBackedSessionRegistry` fails | Method is unsupported. | Avoid enumeration dependency; build a separate management index. |
+| Reactive sessions not actually revoked | `Mono` not composed/subscribed by framework; store record undeleted. | Return the publisher; use appropriate registry + `WebSessionStore` APIs. |
+| WebSocket still receives messages after A expired | Realtime connection is not automatically closed by HTTP session limits. | Check authorization at message/action boundaries and trigger disconnect. |
+| Login rejected after password change | Password update did not invalidate sessions; prevent policy keeps old slot occupied. | Revoke sessions with step-up before allowing new login. |
+| OAuth2 logs back in immediately after RP session A expires | IdP SSO cookie still valid. | Design OIDC logout/back-channel; do not assume RP clears IdP sessions. |
+| API receives `302`/HTML instead of JSON when A is replaced | Servlet `expiredUrl` is intended for browsers. | Use `expiredSessionStrategy` API and test content type/status. |
+| Session ID A/B appears in logs | HTTP header logging, exception bodies, or CI dumps. | Redact `Cookie`/`Set-Cookie`, never log raw IDs, avoid per-user metric labels. |
 
-### 21.1. Thứ tự debug có hệ thống
+### 21.1. Systematic debugging order
 
-1. **Xác minh authentication flow**: form login, OAuth2, custom filter, Basic, remember-me hay stateless JWT?
-2. **Kiểm tra hai cookie jars**: session A/B có thực sự khác ID không, đã rotate sau login chưa?
-3. **Kiểm tra principal key**: accountId/tenant và `equals/hashCode` có ổn định không?
-4. **Xác nhận security DSL có hiệu lực** trên đúng `SecurityFilterChain`/`SecurityWebFilterChain` của login request.
-5. **Kiểm tra registry/store**: active count, expired flag, session TTL, cleanup events và node scope.
-6. **Kiểm tra handler response**: evict hay reject, expired URL/JSON, user được thông báo và recovery ra sao?
-7. **Kiểm tra concurrency phân tán**: hai login cùng lúc có vượt hard limit không; failover/Redis outage được xử lý theo policy?
-8. **Kiểm tra bảo vệ khác**: CSRF, session fixation, MFA, authorization, cookie flags, CORS/SSO.
+1. **Verify authentication flow**: form login, OAuth2, custom filter, Basic, remember-me, or stateless JWT?
+2. **Inspect two cookie jars**: do sessions A and B truly have distinct IDs and rotate after login?
+3. **Check principal key**: are accountId/tenant and `equals/hashCode` stable?
+4. **Confirm security DSL applies** to the exact `SecurityFilterChain`/`SecurityWebFilterChain` handling the login request.
+5. **Inspect registry/store**: active count, expired flag, session TTL, cleanup events, and node scope.
+6. **Check handler response**: evict or reject, expired URL/JSON, how users are notified and recover?
+7. **Check distributed concurrency**: can two simultaneous logins bypass a hard limit; is Redis outage/failover handled per policy?
+8. **Check complementary defenses**: CSRF, session fixation, MFA, authorization, cookie flags, CORS/SSO.
 
-Không bắt đầu bằng việc tắt CSRF, xóa toàn bộ Redis session keys hoặc bỏ `HttpOnly` trên cookie: những hành động đó **không sửa mô hình registry** và có thể tạo lỗ hổng mới.
+Never start by disabling CSRF, flushing all Redis session keys, or removing `HttpOnly` from cookies: those actions **do not fix the registry model** and can introduce new vulnerabilities.
 
-## 22. Bài thực hành từ cơ bản đến production-like
+## 22. Hands-on labs from basic to production-like
 
-**Bối cảnh:** xây một ứng dụng quản lý tài khoản có `GET /account` chỉ dành cho authenticated users, `POST /login` và `POST /logout` theo Spring Security; CSRF bật và cookie session có `Secure; HttpOnly; SameSite=Lax` trên HTTPS.
+**Context:** build an account management app with `GET /account` for authenticated users only, `POST /login`, and `POST /logout` via Spring Security; CSRF enabled and session cookies configured with `Secure; HttpOnly; SameSite=Lax` over HTTPS.
 
-### Bài 1 — Chứng minh hai tab không phải hai sessions
+### Lab 1 — Prove two tabs are not two sessions
 
-1. Login bằng Chrome profile thường và mở thêm tab vào `/account`.
-2. Ghi nhận **cùng session cookie** được browser tự gửi khi scope khớp.
-3. Mở cửa sổ Incognito hoặc Firefox với cookie jar riêng, đăng nhập cùng account.
-4. So sánh registry count trong test service, **không ghi raw cookie value**.
+1. Log in using a regular Chrome profile and open another tab to `/account`.
+2. Observe the **same session cookie** automatically sent by the browser when scope matches.
+3. Open an Incognito window or Firefox with a separate cookie jar and sign in to the same account.
+4. Compare the registry count in a test service, **without logging raw cookie values**.
 
-**Tiêu chí đạt:** hai tabs chung jar thường chỉ là một authenticated session; một context mới có cookie riêng mới được tính như một session khác.
+**Pass criteria:** two tabs sharing a jar normally constitute one authenticated session; only a new context with separate cookies counts as another session.
 
-### Bài 2 — Servlet cho login mới, đẩy phiên cũ
+### Lab 2 — Servlet allowing new login, evicting old session
 
-1. Khai `HttpSessionEventPublisher` và `SessionRegistryImpl` trong **một test application context**.
-2. Bật `maximumSessions(1)`, `expiredUrl("/session-expired")`, `csrf` và `formLogin`.
-3. Login A và B bằng hai contexts độc lập.
-4. GET `/account` từ B được authenticated, từ A được xử lý expired khi có request mới.
-5. Logout B, bảo đảm session state bị thu hồi và registry được cleanup.
+1. Declare `HttpSessionEventPublisher` and `SessionRegistryImpl` in **one test application context**.
+2. Enable `maximumSessions(1)`, `expiredUrl("/session-expired")`, `csrf`, and `formLogin`.
+3. Log in A and B using two independent contexts.
+4. `GET /account` from B is authenticated; A is handled as expired on a new request.
+5. Log out B, ensuring session state is revoked and the registry is cleaned up.
 
-**Tiêu chí đạt:** A không có quyền sau khi B login; B vẫn có quyền; thông báo không chứa ID/password.
+**Pass criteria:** A loses access after B logs in; B retains access; notifications contain no IDs/passwords.
 
-### Bài 3 — Servlet chặn login mới
+### Lab 3 — Servlet blocking new logins
 
-1. Chuyển sang context riêng cấu hình `maxSessionsPreventsLogin(true)`.
-2. Login A thành công.
-3. Login B cùng account bị từ chối; A vẫn vào `/account` được.
-4. Từ một cơ chế management **được xác minh** hoặc sau khi A logout/timeout, xác nhận B có thể login.
-5. Mô phỏng người dùng làm mất thiết bị A; kiểm tra recovery bằng step-up, không cần support đọc cookie của họ.
+1. Switch to a separate context configuring `maxSessionsPreventsLogin(true)`.
+2. Log in A successfully.
+3. Login B with the same account is rejected; A can still access `/account`.
+4. Via a **verified** management mechanism or after A logs out/times out, confirm B can log in.
+5. Simulate the user losing device A; test recovery via step-up without support reading their cookie.
 
-**Tiêu chí đạt:** chính sách không khiến account bị khóa vô thời hạn, đồng thời không cho anonymous user thu hồi tùy ý phiên của người khác.
+**Pass criteria:** the policy does not lock out the account indefinitely, nor allow anonymous users to arbitrarily revoke another user's sessions.
 
-### Bài 4 — Spring Session Redis/JDBC Servlet
+### Lab 4 — Spring Session Redis/JDBC Servlet
 
-1. Thay `SessionRegistryImpl` bằng `SpringSessionBackedSessionRegistry`, repository có principal index.
-2. Chạy **hai backend nodes** với session store chung, cân bằng tải theo test có thể định tuyến tới node cụ thể.
-3. A login qua node 1, B login qua node 2 và kiểm tra policy từ cả hai nodes.
-4. Logout/timeout ở node 1, kiểm tra node 2 giải phóng slot.
-5. Cố tình đăng nhập A/B đồng thời nhiều lượt; đo race và đánh giá mức bảo đảm của store implementation.
+1. Replace `SessionRegistryImpl` with `SpringSessionBackedSessionRegistry` backed by a repository supporting principal indexing.
+2. Run **two backend nodes** sharing a session store, with a test load balancer able to route to specific nodes.
+3. A logs in via node 1, B logs in via node 2, and verify policy from both nodes.
+4. Log out/time out on node 1 and verify node 2 frees the slot.
+5. Intentionally run simultaneous A/B logins repeatedly; measure races and evaluate store implementation guarantees.
 
-**Tiêu chí đạt:** giới hạn được áp giữa nodes, lỗi index/TTL được phát hiện, không dùng `getAllPrincipals()` để liệt kê tùy tiện.
+**Pass criteria:** limits apply across nodes, index/TTL issues are caught, and `getAllPrincipals()` is not used for arbitrary enumeration.
 
-### Bài 5 — WebFlux 6.3+ cho login mới, evict cũ
+### Lab 5 — WebFlux 6.3+ allowing new login, evicting old
 
-1. Dùng `ServerHttpSecurity.sessionManagement().concurrentSessions(...)` với `SessionLimit.of(1)`.
-2. Dùng `InMemoryReactiveSessionRegistry` để chạy single-node test.
-3. Test StepVerifier cho registry; sau đó **form login thật** từ hai WebTestClient cookie jars/Playwright contexts.
-4. Xác nhận A bị invalidate khi B login theo handler mặc định.
-5. Kiểm tra `Mono` trong custom handlers/revocation được compose, không `block()` trên event loop.
+1. Use `ServerHttpSecurity.sessionManagement().concurrentSessions(...)` with `SessionLimit.of(1)`.
+2. Use `InMemoryReactiveSessionRegistry` for single-node tests.
+3. Write a `StepVerifier` test for the registry, then run **real form logins** from two `WebTestClient` cookie jars/Playwright contexts.
+4. Verify A is invalidated when B logs in per the default handler.
+5. Verify `Mono` pipelines in custom handlers/revocation are properly composed with no `block()` on the event loop.
 
-**Tiêu chí đạt:** cả unit test và browser/integration test pass, không đánh đồng `mutateWith(mockUser())` với login thật.
+**Pass criteria:** both unit tests and browser/integration tests pass without equating `mutateWith(mockUser())` to real login.
 
-### Bài 6 — WebFlux ngăn login mới và phân hạn theo user
+### Lab 6 — WebFlux blocking new logins and per-user limits
 
-1. Chạy một profile riêng có `PreventLoginServerMaximumSessionsExceededHandler`.
-2. Test B không được login khi A còn active.
-3. Thay `SessionLimit.of(1)` bằng function cho các roles/tenants theo yêu cầu bảo vệ.
-4. Thử principal khác username nhưng cùng internal account ID (nếu hệ thống dùng nhiều identities) và xác minh policy không bị bypass.
-5. Nếu dùng Spring Session Reactive, thay memory registry bằng `SpringSessionBackedReactiveSessionRegistry` và lặp kiểm thử hai nodes.
+1. Run a separate profile with `PreventLoginServerMaximumSessionsExceededHandler`.
+2. Test that B cannot log in while A remains active.
+3. Replace `SessionLimit.of(1)` with a function per roles/tenants according to protection requirements.
+4. Test principals with different usernames sharing the same internal account ID (if multiple identities exist) and verify limits cannot be bypassed.
+5. If using Spring Session Reactive, replace the in-memory registry with `SpringSessionBackedReactiveSessionRegistry` and repeat two-node testing.
 
-**Tiêu chí đạt:** giới hạn dựa trên `Authentication` tin cậy, không dựa client-controlled cookie/role.
+**Pass criteria:** limits rely on trusted `Authentication`, not client-controlled cookies/roles.
 
-### Bài 7 — Thay mật khẩu, thu hồi thiết bị và cảnh báo
+### Lab 7 — Password change, device revocation, and alerts
 
-1. User có sessions A/B, thực hiện đổi mật khẩu và xác thực step-up.
-2. Thu hồi tất cả sessions theo chính sách (có thể loại phiên hiện tại nếu sản phẩm cho phép).
-3. Thử replay A/B từ hai clients độc lập: không còn quyền.
-4. Test user cố revoke session của account khác bằng một management handle giả mạo.
-5. Kiểm tra audit/metrics **không log credential**, email cảnh báo không kèm raw ID.
+1. User has sessions A/B, changes password, and completes step-up authentication.
+2. Revoke all sessions per policy (optionally excluding the current session if product allows).
+3. Attempt to replay A/B from two independent clients: neither retains privilege.
+4. Test a user attempting to revoke another account's session using a forged management handle.
+5. Verify audit/metrics **log no credentials** and alert emails omit raw IDs.
 
-**Tiêu chí đạt:** ownership/CSRF/step-up/rate limiting có hiệu lực, cookie cũ không thể hồi sinh Authentication.
+**Pass criteria:** ownership/CSRF/step-up/rate limiting hold; old cookies cannot resurrect `Authentication`.
 
-### Bài 8 — OAuth2, realtime và failure injection
+### Lab 8 — OAuth2, realtime, and failure injection
 
-1. Login qua OIDC Authorization Code Flow và xác nhận **RP** session được registry đếm.
-2. Login lần B làm A expired nhưng kiểm tra SSO session ở IdP **có thể vẫn còn**; lập chính sách logout riêng.
-3. Mở WebSocket ở A, sau khi B login gửi message nhạy cảm; xác nhận rule message-boundary không cho A tiếp tục quyền ngoài policy.
-4. Mô phỏng registry/store unavailable, xác nhận hành vi fail-open/fail-closed đã được tổ chức quyết định.
-5. Cố tình tạo hai login race cùng account, đo consistency và bảo đảm không có privilege escalation.
+1. Log in via OIDC Authorization Code Flow and confirm the **RP** session is counted by the registry.
+2. Log in a second time B causing A to expire, while verifying the SSO session at the IdP **may still exist**; define a dedicated logout policy.
+3. Open a WebSocket on A, log in B, then send a sensitive message; verify message-boundary rules block A from acting outside policy.
+4. Simulate registry/store unavailability and confirm fail-open/fail-closed matches the organization's decision.
+5. Deliberately trigger concurrent login races on one account, measure consistency, and confirm no privilege escalation.
 
-**Tiêu chí đạt:** các điểm không nằm trong giới hạn mặc định được nhận diện rõ, không có tuyên bố “maxSessions đã revoke cả JWT, IdP và WebSocket”.
+**Pass criteria:** gaps outside default limits are explicitly identified without claiming "`maxSessions` already revokes JWTs, IdPs, and WebSockets."
 
-### Tự đánh giá
+### Self-assessment
 
-1. Vì sao hai tabs cùng browser profile thường vẫn chỉ là một phiên?
-2. Vì sao `maximumSessions(1)` không ngăn một attacker replay **cùng session cookie A** đã bị đánh cắp?
-3. `maxSessionsPreventsLogin(true)` khác mặc định như thế nào về **người dùng bị mất phiên** và **nguy cơ bị khóa đăng nhập**?
-4. `SessionRegistryImpl` cần `HttpSessionEventPublisher` trong tình huống nào? Vì sao Spring Session multi-node vẫn cần shared registry?
-5. Vì sao principal `equals/hashCode` có thể làm limit bị bypass?
-6. Vì sao `SpringSessionBackedSessionRegistry.getAllPrincipals()` không phù hợp để xây dashboard enumeration?
-7. Vì sao Reactive cần `SessionLimit.of(1)` và `ReactiveSessionRegistry`, không thể thay bằng Servlet `HttpSecurity`?
-8. Trong WebFlux, vì sao custom authentication success handler có thể bỏ qua concurrent control?
-9. Vì sao OAuth2 logout ở RP không mặc nhiên logout session SSO của IdP?
-10. Vì sao một phiên bị marked expired chưa chắc ngắt WebSocket và request đang chạy ngay lập tức?
-11. Nếu Redis mất kết nối, fail-open hay fail-closed là quyết định bảo mật hay quyết định thuần kỹ thuật?
-12. Kiểm thử race ở hai pods khác gì kiểm thử MockMvc một JVM?
+1. Why do two tabs in the same browser profile usually remain a single session?
+2. Why does `maximumSessions(1)` fail to stop an attacker from replaying the **same stolen session cookie A**?
+3. How does `maxSessionsPreventsLogin(true)` differ from the default regarding **displaced users** and **login lockout risk**?
+4. In what scenario does `SessionRegistryImpl` need `HttpSessionEventPublisher`? Why does multi-node Spring Session still require a shared registry?
+5. How can principal `equals/hashCode` allow session limits to be bypassed?
+6. Why is `SpringSessionBackedSessionRegistry.getAllPrincipals()` unsuitable for building an enumeration dashboard?
+7. Why does Reactive require `SessionLimit.of(1)` and `ReactiveSessionRegistry` rather than Servlet `HttpSecurity`?
+8. In WebFlux, why might a custom authentication success handler bypass concurrent session control?
+9. Why does OAuth2 logout at the RP not automatically log out the IdP SSO session?
+10. Why does marking a session expired not necessarily terminate WebSockets and in-flight requests immediately?
+11. If Redis loses connectivity, is fail-open or fail-closed a security decision or purely a technical one?
+12. How does race testing across two pods differ from MockMvc testing inside one JVM?
 
-## 23. Checklist trước khi đưa vào production
+## 23. Pre-production checklist
 
-| Câu hỏi nghiệm thu | Cần có bằng chứng |
+| Acceptance question | Evidence required |
 | --- | --- |
-| Policy limit theo user/tenant đã được security/product chốt chưa? | Tài liệu policy, use cases, exception rules và UX. |
-| Mọi authentication mechanisms chính đều chịu limit? | Login tests cho form/OAuth2/custom login/remember-me nếu dùng. |
-| Hai sessions độc lập được tạo đúng cách? | Hai cookie jars, không dùng hai tabs cùng cookie jar. |
-| Servlet session events và principal equality hoạt động? | Logout/timeout tests và registry count đúng. |
-| Reactive version hỗ trợ concurrency DSL và handler đúng? | BOM/javadoc, compile test ở version thực. |
-| Multi-node registry có shared view? | Test login/expire trên 2+ replicas và indexed session store. |
-| Hard-limit cần atomic guarantee? | Load/race test, chiến lược transaction/coordination. |
-| Cookie flags, HTTPS, SameSite, Path/Domain hợp lệ? | Browser/network response `Set-Cookie` thực qua gateway. |
-| Session fixation, CSRF, authz vẫn bật? | Bị từ chối khi CSRF sai/quyền sai, session ID A không còn quyền B. |
-| Password reset và revoke-all xử lý token ngoài session? | Test sessions + OAuth tokens/refresh tokens riêng nếu dùng. |
-| Thiết bị bị mất có đường recovery? | Test E2E có step-up và audit. |
-| WebSocket/async/IdP được xử lý theo scope policy? | Integration tests ngoài HTTP sessions. |
-| Có quan sát được limit hit và registry failure? | Metrics, alerts và failure injection. |
-| Không rò raw IDs/credentials trong logs? | Redaction tests ở app, proxy, APM, CI. |
+| Are per-user/tenant limit policies finalized by security/product? | Policy docs, use cases, exception rules, and UX specs. |
+| Are all primary authentication mechanisms subject to the limit? | Login tests for form/OAuth2/custom login/remember-me if used. |
+| Are two independent sessions created properly? | Two cookie jars, not two tabs in one cookie jar. |
+| Do Servlet session events and principal equality work? | Logout/timeout tests and accurate registry counts. |
+| Does the Reactive version support the concurrency DSL and right handler? | BOM/Javadoc and compile tests on the target version. |
+| Does the multi-node registry have a shared view? | Login/expire tests across 2+ replicas and indexed session store. |
+| Do hard limits have atomic guarantees if required? | Load/race tests and transaction/coordination strategy. |
+| Are cookie flags, HTTPS, SameSite, Path/Domain valid? | Real `Set-Cookie` browser/network responses through gateway. |
+| Are session fixation, CSRF, and authz still active? | Rejected on bad CSRF/authz; session ID A has no B privilege. |
+| Do password resets and revoke-all handle out-of-session tokens? | Separate tests for sessions + OAuth/refresh tokens if used. |
+| Does a lost device have a recovery path? | E2E test with step-up and auditing. |
+| Are WebSocket/async/IdP covered per policy scope? | Integration tests beyond HTTP sessions. |
+| Are limit hits and registry failures observable? | Metrics, alerts, and failure injection. |
+| Are raw IDs/credentials absent from logs? | Redaction tests across app, proxy, APM, and CI. |
 
-Nếu một ô chưa có bằng chứng, kết luận đúng là **“chưa xác minh”**, không phải “đã bảo vệ” chỉ vì DSL có `maximumSessions`.
+If any row lacks evidence, the truthful conclusion is **"unverified,"** not "protected" merely because the DSL contains `maximumSessions`.
 
-## 24. Tổng kết
+## 24. Summary
 
-- **Giới hạn phiên đồng thời đếm các authenticated sessions theo principal**, không đếm tabs, số request, IP hay thiết bị một cách đáng tin tuyệt đối.
-- Có hai chính sách: **cho login mới và đẩy phiên ít dùng**, hoặc **chặn login mới, giữ phiên cũ**. Lựa chọn phải tính tới trải nghiệm, denial-of-service và recovery.
-- **Servlet:** `HttpSecurity.sessionManagement().maximumSessions(N)`; `maxSessionsPreventsLogin(true)` để chặn login; `HttpSessionEventPublisher` và `SessionRegistry` theo dõi vòng đời. `SessionRegistryImpl` là in-memory.
-- **Reactive WebFlux 6.3+:** `ServerHttpSecurity.sessionManagement().concurrentSessions(...maximumSessions(SessionLimit.of(N)))`; `ReactiveSessionRegistry`/`InMemoryReactiveSessionRegistry`; `PreventLoginServerMaximumSessionsExceededHandler` để chặn login mới.
-- **Multi-node:** Spring Session có `SpringSessionBackedSessionRegistry` và `SpringSessionBackedReactiveSessionRegistry`; cần indexed repository, principal key ổn định, kiểm thử cleanup và race. Shared session store **không tự biến registry in-memory thành shared**.
-- **Custom login và OAuth2:** phải xác minh đúng các authentication success handlers/strategies tham gia registry. RP session limit **không tự revoke IdP sessions**; JWT/WebSocket/async có policy riêng.
-- **Bảo vệ account cần đầy đủ vòng đời:** session fixation protection, `Secure`/`HttpOnly`/`SameSite`, HTTPS, CSRF, authorization, timeout, MFA, revoke và audit. Limit một phiên **không chặn attacker dùng lại chính session ID bị đánh cắp**.
-- **Kiểm thử phân tầng:** MockMvc/WebTestClient với login thật, StepVerifier cho registry, browser hai cookie jars, multi-node Redis/JDBC và failure/race tests. Không dùng `@WithMockUser` làm bằng chứng concurrency control.
-- **Vận hành có trách nhiệm:** không log session ID; không để user bị khóa vì mất thiết bị; cảnh báo nhưng không tiết lộ dữ liệu phiên của account khác.
+- **Concurrent session limits count authenticated sessions by principal**, not tabs, request counts, IPs, or devices with absolute reliability.
+- There are two policies: **allow new login and evict least recently used**, or **block new login and keep old session**. The choice must weigh UX, denial-of-service, and recovery.
+- **Servlet:** `HttpSecurity.sessionManagement().maximumSessions(N)`; `maxSessionsPreventsLogin(true)` to block logins; `HttpSessionEventPublisher` and `SessionRegistry` track lifecycle. `SessionRegistryImpl` is in-memory.
+- **Reactive WebFlux 6.3+:** `ServerHttpSecurity.sessionManagement().concurrentSessions(...maximumSessions(SessionLimit.of(N)))`; `ReactiveSessionRegistry`/`InMemoryReactiveSessionRegistry`; `PreventLoginServerMaximumSessionsExceededHandler` to block new logins.
+- **Multi-node:** Spring Session offers `SpringSessionBackedSessionRegistry` and `SpringSessionBackedReactiveSessionRegistry`; requires an indexed repository, stable principal keys, cleanup testing, and race testing. A shared session store **does not automatically make an in-memory registry shared**.
+- **Custom login and OAuth2:** verify the right authentication success handlers/strategies participate in the registry. RP session limits **do not automatically revoke IdP sessions**; JWT/WebSocket/async require separate policies.
+- **Account protection spans the full lifecycle:** session fixation protection, `Secure`/`HttpOnly`/`SameSite`, HTTPS, CSRF, authorization, timeouts, MFA, revocation, and auditing. A single-session limit **does not block an attacker replaying the stolen session ID itself**.
+- **Layered testing:** MockMvc/WebTestClient with real logins, `StepVerifier` for the registry, two-cookie-jar browsers, multi-node Redis/JDBC, and failure/race tests. Never use `@WithMockUser` as proof of concurrency control.
+- **Responsible operations:** never log session IDs; never lock users out over lost devices; send alerts without disclosing other sessions' sensitive account data.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring Security — Servlet Authentication Persistence and Session Management (Concurrent Sessions Control)](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
 - [Spring Security — Reactive Concurrent Sessions Control (Spring Security 6.3+)](https://docs.spring.io/spring-security/reference/reactive/authentication/concurrent-sessions-control.html)

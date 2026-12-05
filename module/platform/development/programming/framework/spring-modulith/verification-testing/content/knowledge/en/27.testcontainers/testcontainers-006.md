@@ -1,32 +1,32 @@
-# Wait strategy và thời điểm dependency sẵn sàng
+# Wait Strategies and Dependency Readiness Timing
 
-## 1. Xác định đúng thời điểm “ready” trước khi kiểm thử module
+## 1. Pinpointing When "Ready" Happens Before Module Testing
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu của kiểm thử là bảo vệ ranh giới module bằng `ApplicationModules` và các quy tắc phụ thuộc, đồng thời dùng `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp để chặn hồi quy trong CI.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, testing aims to protect module boundaries using `ApplicationModules` and dependency rules, while using `@ApplicationModuleTest`, event testing, database testing, and integration checks to prevent regressions in CI.
 
-Với Testcontainers, **container đã được tạo hoặc đang chạy không đồng nghĩa dependency đã đủ sẵn sàng cho một phép kiểm thử cụ thể**.
+With Testcontainers, **a created or running container does not mean the dependency is ready enough for a specific test**.
 
-Ví dụ PostgreSQL vừa khởi động có thể ở trạng thái Docker `running` nhưng chưa chấp nhận kết nối JDBC từ tiến trình JUnit. Một Kafka broker có thể mở cổng TCP nhưng topic chưa được khai báo hoặc consumer vẫn chưa được gán partition. Một REST service có thể mở port `8080` nhưng chưa hoàn tất khởi tạo cache, migration hoặc dependency upstream.
+For example, a newly started PostgreSQL instance may be in Docker `running` state while not yet accepting JDBC connections from the JUnit process. A Kafka broker may have its TCP port open before topics are declared or consumers are assigned partitions. A REST service may bind port `8080` before finishing cache initialization, migrations, or upstream dependency wiring.
 
-Chủ đề **“Wait strategy và thời điểm dependency sẵn sàng”** vì vậy cần trả lời hai câu hỏi riêng:
+The topic **"Wait Strategies and Dependency Readiness Timing"** therefore answers two distinct questions:
 
-1. **Testcontainers phải đợi tín hiệu nào trước khi trả về từ `container.start()`?**
-2. **JUnit/Spring Modulith phải đợi điều kiện nào trước khi kết luận nghiệp vụ đã hoàn tất?**
+1. **Which signal must Testcontainers wait for before returning from `container.start()`?**
+2. **Which condition must JUnit/Spring Modulith wait for before concluding the business flow succeeded?**
 
-> **Nguyên tắc:** chọn tín hiệu hoàn tất ở **đúng tầng**. Testcontainers chờ *hạ tầng có thể sử dụng*; Spring Boot bootstrap và migration chuẩn bị *ứng dụng*; `Scenario` hoặc phép kiểm tích hợp chờ *kết quả nghiệp vụ*.
+> **Principle:** pick a completion signal at the **right layer**. Testcontainers waits for *usable infrastructure*; Spring Boot bootstrapping and migrations prepare the *application*; `Scenario` or integration assertions wait for *business outcomes*.
 
-Không sử dụng `Thread.sleep(...)` như một phép chứng minh readiness.
+Never use `Thread.sleep(...)` as proof of readiness.
 
-## 2. Sáu mốc thời gian: không được đánh đồng
+## 2. Six Milestones: Do Not Conflate Them
 
-| Mốc | Tín hiệu | Có thể kiểm chứng bằng | Vẫn chưa được bảo đảm |
+| Milestone | Signal | Verifiable By | What Is Still Not Guaranteed |
 | --- | --- | --- | --- |
-| **T0 — Container created** | Docker tạo container | Container ID/logs | Tiến trình đã chạy |
-| **T1 — Process running** | Docker state `running` | `StartupCheckStrategy` | Service đã mở port |
-| **T2 — Network listening** | Port được map và mở | `Wait.forListeningPort()` | Service xử lý request/query hợp lệ |
-| **T3 — Protocol ready** | HTTP 200, Redis PONG, JDBC query... | HTTP/log/healthcheck wait hoặc client probe | Schema/topic/consumer nghiệp vụ đã sẵn |
-| **T4 — Application initialized** | Spring beans, migration, topic/binding, consumer assignment | Spring bootstrap + assertion theo dependency | Event nghiệp vụ đã xử lý |
-| **T5 — Business completed** | DB `READY` đã commit, event đầu ra, broker record đúng ID | `Scenario` hoặc Awaitility theo trạng thái | Các side effect nằm ngoài contract |
+| **T0 — Container created** | Docker creates the container | Container ID/logs | Process is running |
+| **T1 — Process running** | Docker state `running` | `StartupCheckStrategy` | Service opened a port |
+| **T2 — Network listening** | Port mapped and open | `Wait.forListeningPort()` | Service handles valid requests/queries |
+| **T3 — Protocol ready** | HTTP 200, Redis PONG, JDBC query... | HTTP/log/healthcheck wait or client probe | Business schema/topics/consumers ready |
+| **T4 — Application initialized** | Spring beans, migrations, topics/bindings, consumer assignment | Spring bootstrap + per-dependency assertions | Business event processed |
+| **T5 — Business completed** | Committed DB `READY`, output event, broker record with matching ID | `Scenario` or state-based Awaitility | Side effects outside the contract |
 
 ```mermaid
 flowchart LR
@@ -41,27 +41,27 @@ flowchart LR
     J["Scenario / broker assertion"] -.-> F
 ```
 
-**Tầng nào nên là điều kiện của `container.start()`?** Thông thường là T2 hoặc T3. **Tầng nào thuộc module test?** T4 và đặc biệt là T5. Không cố dùng một log line lúc container khởi động để thay assertion nghiệp vụ được thực hiện sau stimulus.
+**Which layer belongs to `container.start()`?** Typically T2 or T3. **Which layer belongs to module tests?** T4 and especially T5. Never try to use a container startup log line in place of a post-stimulus business assertion.
 
-### Ví dụ triệu chứng
+### Example Symptoms
 
-- `Connection refused` sau `start()`: có thể port chưa thực sự truy cập được từ JVM hoặc container đã dừng.
-- `relation "shipments" does not exist`: PostgreSQL có thể đã ready nhưng migration/schema chưa đúng.
-- Kafka producer gửi được nhưng test consumer timeout: broker có thể đã ready nhưng consumer chưa được assign partition.
-- `Scenario` timeout dù DB query hoạt động: listener có thể chưa được bootstrap, transaction nguồn chưa commit, predicate sai hoặc task async lỗi.
+- `Connection refused` after `start()`: the port may not truly be reachable from the JVM or the container already stopped.
+- `relation "shipments" does not exist`: PostgreSQL may be ready while migrations/schema are missing or misconfigured.
+- Kafka producer sends successfully yet the test consumer times out: the broker may be ready while the consumer lacks partition assignment.
+- `Scenario` times out even though DB queries work: the listener may not be bootstrapped, source transaction uncommitted, predicate wrong, or async task failing.
 
-## 3. Phân biệt `WaitStrategy` với `StartupCheckStrategy`
+## 3. Distinguishing `WaitStrategy` from `StartupCheckStrategy`
 
-Tài liệu Testcontainers phân biệt rõ:
+Testcontainers documentation draws a clear line:
 
-| API | Câu hỏi | Kịch bản phù hợp |
+| API | Question | Suitable Scenario |
 | --- | --- | --- |
-| `WaitStrategy` qua `waitingFor(...)` | “Tiến trình bên trong container **đã sử dụng được chưa**?” | Chờ port, HTTP endpoint, Docker HEALTHCHECK, log hoặc nhiều tín hiệu kết hợp |
-| `StartupCheckStrategy` qua `withStartupCheckStrategy(...)` | “Container **đạt trạng thái chạy mong muốn chưa**?” | Daemon chạy dài hạn hoặc job chạy một lần rồi exit code 0 |
-| `withStartupTimeout(...)` trên wait strategy | “Chờ tín hiệu readiness **tối đa bao lâu**?” | Giới hạn thời gian khởi động của dependency |
-| `Scenario.andWaitAtMost(...)` | “**Sau stimulus**, business outcome xuất hiện trước deadline không?” | Chờ event/state của application module |
+| `WaitStrategy` via `waitingFor(...)` | "Is the process inside the container **usable yet**?" | Waiting for a port, HTTP endpoint, Docker HEALTHCHECK, log line, or combined signals |
+| `StartupCheckStrategy` via `withStartupCheckStrategy(...)` | "Has the container **reached its expected running state**?" | Long-lived daemon or one-shot job exiting with code 0 |
+| `withStartupTimeout(...)` on a wait strategy | "**How long at most** to wait for the readiness signal?" | Bounding dependency startup duration |
+| `Scenario.andWaitAtMost(...)` | "**After the stimulus**, does the business outcome appear before the deadline?" | Waiting for application module events/state |
 
-Theo tài liệu Testcontainers, `GenericContainer` thông thường đợi **cổng được map đầu tiên** bắt đầu lắng nghe, với timeout mặc định khoảng **60 giây**. Đây là một phép kiểm network cơ bản, **không phải** chứng nhận service đã sẵn sàng đầy đủ.
+According to Testcontainers documentation, `GenericContainer` normally waits for **the first mapped port** to begin listening, with a default timeout around **60 seconds**. This is a basic network check—**not** certification that the service is fully operational.
 
 ```java
 GenericContainer<?> server =
@@ -69,13 +69,13 @@ GenericContainer<?> server =
                 .withExposedPorts(80);
 ```
 
-Khi không cấu hình `waitingFor(...)` khác, Testcontainers sử dụng readiness check mặc định. Code trên chỉ là cấu hình container, cần import `org.testcontainers.containers.GenericContainer` và `org.testcontainers.utility.DockerImageName`.
+When no other `waitingFor(...)` is set, Testcontainers uses its default readiness check. The snippet above is container configuration only and requires importing `org.testcontainers.containers.GenericContainer` and `org.testcontainers.utility.DockerImageName`.
 
-**Không dùng** `new OneShotStartupCheckStrategy()` cho PostgreSQL/Kafka daemon: chúng cần **tiếp tục chạy**, không phải exit code 0 rồi dừng.
+**Do not use** `new OneShotStartupCheckStrategy()` for PostgreSQL/Kafka daemons: they must **keep running**, not exit 0 and terminate.
 
-## 4. Khi nào `Wait.forListeningPort()` là đủ?
+## 4. When Is `Wait.forListeningPort()` Sufficient?
 
-`Wait.forListeningPort()` có ích khi service chỉ cần chấp nhận kết nối TCP hoặc khi đã có kiểm chứng protocol riêng ở tầng test.
+`Wait.forListeningPort()` is useful when a service only needs to accept TCP connections or when dedicated protocol verification happens at the test layer.
 
 ```java
 import org.testcontainers.containers.GenericContainer;
@@ -89,24 +89,24 @@ GenericContainer<?> redis =
                         .withStartupTimeout(Duration.ofSeconds(60)));
 ```
 
-`Duration` trong đoạn trên là `java.time.Duration`. Đây là mẫu ngắn minh họa; nếu điều kiện đúng của bài test yêu cầu thực thi lệnh Redis, nên bổ sung phép probe `PING` sau khi container start.
+`Duration` above is `java.time.Duration`. This is a short illustrative snippet; if the test requires executing Redis commands, add a `PING` probe after the container starts.
 
-### Giới hạn của port wait
+### Limits of Port Waits
 
-Port mở có thể chỉ phản ánh socket đã bind, trong khi:
+An open port may simply reflect a bound socket while:
 
-- Server chưa load xong cấu hình;
-- Database đang recovery hoặc chưa chấp nhận transaction;
-- HTTP service chưa hoàn tất initial cache;
-- Kafka broker chưa tạo topic;
-- Consumer chưa tham gia group;
-- Migration còn đang chạy trong process khác.
+- The server has not finished loading configuration;
+- The database is in recovery or not yet accepting transactions;
+- An HTTP service has not finished warming initial caches;
+- A Kafka broker has not created topics yet;
+- A consumer has not joined its group;
+- Migrations are still running in another process.
 
-**Sai lầm thường gặp:** tăng `withStartupTimeout` từ 60 lên 180 giây rồi mặc định cho rằng port wait sẽ kiểm chứng được các điều kiện trên. Kéo dài thời gian chờ **không làm thay đổi định nghĩa readiness**.
+**Common mistake:** raising `withStartupTimeout` from 60 to 180 seconds and assuming a port wait will verify any of the conditions above. Extending the timeout **does not change the definition of readiness**.
 
-## 5. HTTP wait: một phép kiểm thực sự vào endpoint
+## 5. HTTP Wait: A Real Endpoint Check
 
-Với HTTP service, `Wait.forHttp(path)` thường có ý nghĩa hơn mở port vì nó gọi endpoint và kiểm tra status. Ví dụ JUnit 5 **độc lập và có thể chạy** với Nginx:
+For HTTP services, `Wait.forHttp(path)` is usually more meaningful than an open port because it calls an endpoint and checks the status code. **Standalone, runnable** JUnit 5 example with Nginx:
 
 ```java
 package com.acme.testing;
@@ -157,20 +157,20 @@ class HttpWaitStrategyTests {
 }
 ```
 
-**Phân tích:**
+**Breakdown:**
 
-1. `@Container static`: JUnit extension start container trước test method và stop sau lớp.
-2. `withExposedPorts(80)`: Testcontainers map port trong container tới port host động.
-3. `Wait.forHttp("/")`: thực hiện HTTP check tại endpoint `/`.
-4. `forStatusCode(200)`: chỉ coi HTTP 200 là ready.
-5. `withStartupTimeout(Duration.ofSeconds(90))`: giới hạn chờ T3, **không ép container ngủ 90 giây**.
-6. Test thực hiện thêm request để chứng minh HTTP endpoint có thể truy cập từ JVM.
+1. `@Container static`: the JUnit extension starts the container before test methods and stops it after the class.
+2. `withExposedPorts(80)`: Testcontainers maps the container port to a dynamic host port.
+3. `Wait.forHttp("/")`: performs an HTTP check against `/`.
+4. `forStatusCode(200)`: considers only HTTP 200 as ready.
+5. `withStartupTimeout(Duration.ofSeconds(90))`: caps waiting at T3; **does not force the container to sleep 90 seconds**.
+6. The test executes a real request proving the HTTP endpoint is reachable from the JVM.
 
-**Đặt `Wait.forHttp("/actuator/health/readiness")` khi nào?** Khi **image thực sự phục vụ endpoint đó**, và endpoint phản ánh các dependency cần sẵn sàng. Đây không phải endpoint mặc định của Nginx; không copy nguyên path Actuator vào ví dụ Nginx.
+**When should you use `Wait.forHttp("/actuator/health/readiness")`?** When **the image actually serves that endpoint** and the endpoint reflects the required dependencies. That is not a default Nginx endpoint; do not blindly copy Actuator paths into an Nginx example.
 
-### Nhiều status code và TLS
+### Multiple Status Codes and TLS
 
-Testcontainers hỗ trợ:
+Testcontainers supports:
 
 ```java
 Wait.forHttp("/")
@@ -178,18 +178,18 @@ Wait.forHttp("/")
         .forStatusCode(301);
 ```
 
-Và:
+And:
 
 ```java
 Wait.forHttp("/health")
         .usingTls();
 ```
 
-Chỉ chấp nhận `401`/`302` khi đó là contract readiness có chủ đích. Nếu chấp nhận mọi status từ server, test có thể đánh dấu **ready khi app đang lỗi**.
+Only accept `401`/`302` when that is an intentional readiness contract. Accepting arbitrary status codes can mark an app **ready while it is actually broken**.
 
-## 6. Log wait: hữu ích, nhưng log line chưa chắc là readiness bền vững
+## 6. Log Wait: Useful, Yet Log Lines Are Not Always Durable Readiness
 
-`Wait.forLogMessage(regex, times)` thích hợp với image có log startup ổn định, ví dụ Redis công bố “Ready to accept connections”.
+`Wait.forLogMessage(regex, times)` fits images with stable startup logs, such as Redis announcing "Ready to accept connections."
 
 ```java
 package com.acme.testing;
@@ -228,24 +228,24 @@ class RedisLogReadinessTests {
 }
 ```
 
-Đây là hai tầng kiểm chứng khác nhau:
+These are two distinct verification layers:
 
-- `Wait.forLogMessage(...)` đợi đúng thông báo khởi động.
-- `redis-cli ping` xác nhận **một thao tác protocol có nghĩa** còn thực hiện được.
+- `Wait.forLogMessage(...)` waits for the startup announcement.
+- `redis-cli ping` confirms **a meaningful protocol operation** succeeds.
 
-### Các bẫy của log wait
+### Pitfalls of Log Waits
 
-- Regex quá rộng như `".*started.*"` có thể khớp dòng không liên quan.
-- Log format thay đổi khi nâng version image hoặc log level.
-- `times` sai làm timeout dù service đã sẵn sàng; một số image ghi log “ready” hơn một lần trong quá trình restart/init.
-- Log báo “started” nhưng listener socket/host networking vẫn chưa nhận request.
-- Regex không có `\\n` hoặc escape sai trong Java string có thể khiến pattern không khớp.
+- Overly broad regexes like `".*started.*"` can match unrelated lines.
+- Log formats change across image upgrades or log levels.
+- Wrong `times` count causes timeouts even when the service is ready; some images log "ready" more than once during init/restart cycles.
+- Logs may say "started" while the listener socket or host networking still isn't accepting requests.
+- Missing `\\n` or improper escaping in Java strings can prevent patterns from matching.
 
-**Khuyến nghị:** dùng log wait nếu log message là hợp đồng khởi động ổn định của image; khi cần đảm bảo truy cập được từ JVM, bổ sung protocol probe hoặc lựa chọn chiến lược có điều kiện mạnh hơn.
+**Recommendation:** use log waits when the log message is a stable image startup contract; whenever JVM reachability must be guaranteed, add a protocol probe or pick a stronger wait strategy.
 
-## 7. Docker HEALTHCHECK: khi image định nghĩa được “healthy”
+## 7. Docker HEALTHCHECK: When the Image Defines "Healthy"
 
-Nếu image có **Docker HEALTHCHECK** đáng tin cậy, Testcontainers có:
+When an image provides a reliable **Docker HEALTHCHECK**, Testcontainers offers:
 
 ```java
 GenericContainer<?> service =
@@ -256,28 +256,28 @@ GenericContainer<?> service =
                         .withStartupTimeout(Duration.ofSeconds(120)));
 ```
 
-Đây là **mẫu cấu hình cho image riêng của dự án**, không phải image mẫu có thể kéo từ registry công khai. Điều kiện tiên quyết: image/container thực sự cấu hình Docker healthcheck có thể chuyển sang trạng thái `healthy`.
+This is a **configuration pattern for your project's own image**, not a public registry sample image. Prerequisite: the image/container actually defines a Docker healthcheck capable of transitioning to `healthy`.
 
-Ví dụ ý tưởng Dockerfile:
+Illustrative Dockerfile concept:
 
 ```dockerfile
 HEALTHCHECK --interval=5s --timeout=2s --retries=12 \
   CMD wget -q -O /dev/null http://localhost:8080/actuator/health/readiness || exit 1
 ```
 
-Dockerfile này giả định image có `wget` và ứng dụng cung cấp endpoint Actuator readiness. Nếu điều kiện không đúng, healthcheck sẽ fail dù process vẫn đang chạy.
+This Dockerfile assumes the image includes `wget` and the application exposes the Actuator readiness endpoint. If either assumption fails, the healthcheck fails even while the process runs.
 
-**Phải phân biệt:**
+**Distinguish clearly:**
 
-- `Wait.forHealthcheck()` đọc **Docker health status**.
-- `Wait.forHttp(...)` tự gửi HTTP request tới endpoint.
-- Spring Boot Actuator `/actuator/health/readiness` là **HTTP endpoint của ứng dụng**, không tự biến thành Docker HEALTHCHECK nếu Dockerfile/container không khai báo healthcheck.
+- `Wait.forHealthcheck()` reads the **Docker health status**.
+- `Wait.forHttp(...)` sends HTTP requests directly to an endpoint.
+- Spring Boot Actuator `/actuator/health/readiness` is an **application HTTP endpoint**; it does not automatically become a Docker HEALTHCHECK unless the Dockerfile/container declares one.
 
-Một healthcheck lỏng như `ps -ef | grep java` không chứng minh ứng dụng sử dụng được database hay broker.
+A loose healthcheck like `ps -ef | grep java` does not prove the application can use its database or broker.
 
-## 8. Kết hợp nhiều readiness signal với `WaitAllStrategy`
+## 8. Combining Multiple Readiness Signals with `WaitAllStrategy`
 
-Có hệ thống cần cả **port mở** và **tín hiệu ứng dụng**. `WaitAllStrategy` cho phép kết hợp nhiều wait strategies:
+Some systems require both an **open port** and an **application signal**. `WaitAllStrategy` combines multiple wait strategies:
 
 ```java
 import java.time.Duration;
@@ -299,23 +299,23 @@ GenericContainer<?> nginx =
                                         Duration.ofSeconds(90)));
 ```
 
-**Khi nào đáng kết hợp?**
+**When is combining worthwhile?**
 
-- Một HTTP check có thể trả status đúng nhưng cần xác nhận thêm port/service khác.
-- Một log signal báo init hoàn tất nhưng vẫn cần endpoint trả lời.
-- Một ứng dụng cung cấp riêng health endpoint và một điểm kết nối thứ hai.
+- An HTTP check returns the right status, yet another port/service also needs confirmation.
+- A log signal reports init finished, yet an endpoint must also respond.
+- An application exposes both a health endpoint and a secondary listener port.
 
-**Không nên lạm dụng:** với Nginx ở ví dụ này, HTTP 200 vốn thường đã đủ, nên thêm port strategy chủ yếu mang tính minh họa. Tổ hợp nhiều wait conditions sẽ khó bảo trì nếu một điều kiện không thuộc contract service.
+**Avoid overuse:** with Nginx here, HTTP 200 is normally sufficient on its own, so adding the port strategy is mostly illustrative. Stacking redundant wait conditions hurts maintainability if one condition isn't part of the service's contract.
 
-Đặc biệt, `WaitAllStrategy` có nhiều chế độ quản lý timeout theo API phiên bản. Đừng giả định cấu hình mỗi inner strategy tự động cộng dồn thành một deadline chính xác; hãy đo khi cần và đặt **giới hạn trên rõ ràng**.
+Specifically, `WaitAllStrategy` has multiple timeout modes depending on API version. Do not assume inner strategy timeouts automatically add up to an exact total deadline; measure when needed and set an **explicit upper bound**.
 
-## 9. Startup strategy cho daemon khác one-shot job
+## 9. Startup Strategy for Daemons vs. One-Shot Jobs
 
-Testcontainers mặc định kiểm tra container **đang chạy và chưa exit**. Điều này phù hợp PostgreSQL, Kafka, Redis, Nginx và đa số services dài hạn.
+By default, Testcontainers checks that a container **is running and has not exited**. This fits PostgreSQL, Kafka, Redis, Nginx, and most long-lived services.
 
-Nhưng một container chạy migration, seed hoặc lệnh kiểm tra schema có thể **exit code 0 rồi kết thúc đúng chủ đích**. Với loại container này, điều kiện “process vẫn running” là **sai**.
+However, a container running a migration, seed script, or schema check may **exit with code 0 intentionally**. For such containers, requiring "process still running" is **wrong**.
 
-Testcontainers có `OneShotStartupCheckStrategy`:
+Testcontainers provides `OneShotStartupCheckStrategy`:
 
 ```java
 import java.time.Duration;
@@ -331,38 +331,38 @@ GenericContainer<?> job =
                                 .withTimeout(Duration.ofSeconds(20)));
 
 job.start();
-// Thành công khi job thoát với exit code 0 trong timeout.
+// Succeeds when the job exits with code 0 within the timeout.
 ```
 
-Đây là ví dụ **minh họa startup check**, không chạy migration database thật. Với một migration job production, exit code 0 cũng chưa đủ nếu script không thực sự kiểm tra schema; test phải kiểm tra bảng/constraint sau job.
+This example **illustrates the startup check**, not a real database migration. For a production migration job, exit code 0 isn't enough if the script didn't validate the schema; tests should verify tables/constraints afterward.
 
-### Lỗi thường gặp
+### Common Mistakes
 
-- **Daemon** PostgreSQL + one-shot strategy: không thể mong database exit 0 rồi vẫn phục vụ JDBC.
-- **One-shot job** + chỉ chờ port: job có thể không mở port nào.
-- **Log wait** “migrated” trong khi lệnh migration exit code 1: log từng xuất hiện không đồng nghĩa job thành công.
-- **Chờ job xong** nhưng không đảm bảo Spring datasource đọc đúng schema do job tạo.
+- **Daemon** PostgreSQL + one-shot strategy: you cannot expect a database to exit 0 and still serve JDBC.
+- **One-shot job** + port wait only: the job may never open a port.
+- **Log wait** for `"migrated"` when the migration exited with code 1: seeing a log line earlier does not mean the job succeeded.
+- **Waiting for job completion** without verifying the Spring datasource reads the exact schema the job created.
 
-Không dùng one-shot strategy cho toàn bộ `@ApplicationModuleTest`: ứng dụng Spring/JUnit không phải một container one-shot của Testcontainers.
+Never use a one-shot strategy for an entire `@ApplicationModuleTest`: a Spring/JUnit application is not a Testcontainers one-shot container.
 
-## 10. Chọn timeout đúng tầng, không tăng mù quáng
+## 10. Choosing Timeouts at the Right Layer Instead of Raising Them Blindly
 
-Có ít nhất **ba deadline độc lập** trong một test có PostgreSQL + async listener:
+There are at least **three independent deadlines** in a test with PostgreSQL + async listeners:
 
-| Deadline | Áp dụng vào | Triệu chứng khi hết hạn |
+| Deadline | Applies To | Symptom on Expiry |
 | --- | --- | --- |
-| **Container readiness timeout** | Testcontainers chờ DB/Kafka/Nginx sẵn sàng | Container start fail, logs startup/port/health |
-| **Spring bootstrap / migration timeout** | Context, migration, connection pool, client init | `ApplicationContext` load fail, Flyway/JDBC exception |
-| **Business wait timeout** | `Scenario.andWaitAtMost(...)` hoặc Awaitility | Event/state không xuất hiện, listener/predicate cần điều tra |
+| **Container readiness timeout** | Testcontainers waiting for DB/Kafka/Nginx | Container start fails; check startup/port/health logs |
+| **Spring bootstrap / migration timeout** | Context, migrations, connection pool, client init | `ApplicationContext` load fails; Flyway/JDBC exception |
+| **Business wait timeout** | `Scenario.andWaitAtMost(...)` or Awaitility | Event/state missing; investigate listener/predicate |
 
-Ví dụ:
+Example:
 
 ```java
-// Container: hạ tầng có thể khởi động.
+// Container: infrastructure can start up.
 .waitingFor(Wait.forHttp("/")
         .withStartupTimeout(Duration.ofSeconds(90)));
 
-// Module test: sau stimulus, nghiệp vụ phải hoàn tất đúng điều kiện.
+// Module test: after stimulus, business flow must satisfy condition.
 scenario.publish(new OrderPaid(orderId))
         .andWaitAtMost(Duration.ofSeconds(7))
         .forStateChange(
@@ -371,49 +371,49 @@ scenario.publish(new OrderPaid(orderId))
         .andVerify(status -> assertThat(status).contains("READY"));
 ```
 
-Hai đoạn ở trên thuộc **hai vị trí cấu hình khác nhau**, được ghép để so sánh; không copy liên tiếp vào một method Java.
+These two snippets belong in **two separate configuration sites**, placed side by side for comparison; never paste them back-to-back into a single Java method.
 
-**Khi timeout xuất hiện:**
+**When a timeout occurs:**
 
-- Hết hạn trong `container.start()` → kiểm tra Docker image, port, health endpoint, log/strategy.
-- Fail khi tạo `DataSource`/migration → xem JDBC endpoint, credential, schema, readiness protocol.
-- Timeout trong `Scenario` → xem listener Spring, transaction commit, executor, query supplier, correlation ID.
-- CI job hết toàn bộ thời gian → xem tổng startup + bootstrap + nhiều timeout test; không giải quyết bằng một tham số duy nhất.
+- Expires inside `container.start()` → inspect Docker image, ports, health endpoints, logs/strategy.
+- Fails creating `DataSource`/migrations → check JDBC endpoint, credentials, schema, protocol readiness.
+- Times out inside `Scenario` → check Spring listeners, transaction commits, executors, query suppliers, correlation IDs.
+- Whole CI job times out → examine combined startup + bootstrap + multiple test timeouts; never try fixing everything with one knob.
 
-**Không có timeout 5 s hoặc 120 s đúng cho mọi dự án**. Chọn deadline từ độ trễ quan sát được trên runner CI và độ biến thiên hợp lý; phải đủ ngắn để báo lỗi, đủ dài cho khởi động hợp lệ.
+**There is no universal 5 s or 120 s timeout for all projects.** Pick deadlines from observed CI runner latencies plus reasonable variance: short enough to fail fast, long enough for valid startups.
 
-## 11. PostgreSQL: “ready” của database không phải “schema đã tồn tại”
+## 11. PostgreSQL: Database "Ready" Does Not Mean "Schema Exists"
 
-PostgreSQL Testcontainers cung cấp container type chuyên biệt `PostgreSQLContainer`. Theo implementation của Testcontainers, nó có sẵn **wait strategy chuyên biệt dựa trên log readiness**, khác với mặc định chỉ đợi first mapped port. Không nên thay nó bằng `Wait.forListeningPort()` đơn giản mà không cân nhắc có thể làm **giảm độ mạnh** của điều kiện khởi động.
+PostgreSQL Testcontainers provides the specialized `PostgreSQLContainer` type. By Testcontainers' implementation, it already includes a **dedicated log-based readiness wait strategy**, unlike the generic default that only waits on the first mapped port. Do not replace it with a bare `Wait.forListeningPort()` without considering that doing so **weakens** the startup check.
 
-**Tuy vậy**, một thông báo readiness từ database process chưa luôn chứng minh JVM trên host đã truy cập được mapped port hoặc ứng dụng đã có schema. Trên một số runtime Docker có lớp chuyển tiếp port, có thể có độ trễ rất ngắn giữa process “ready” và host JDBC reachable. Vì vậy, phép kiểm đầu tiên nên thực hiện **JDBC handshake/query thực** qua `DataSource`.
+**Even so**, a readiness message from the database process does not always prove the host JVM can reach the mapped port or that the application schema exists. On some Docker runtimes with port-forwarding layers, a brief lag can exist between process "ready" and host JDBC reachability. Therefore, your first check should run a **real JDBC handshake/query** via `DataSource`.
 
-### Ba phép kiểm riêng
+### Three Separate Checks
 
-1. **Service**: container start theo wait strategy của Postgres type.
-2. **Connection**: `DataSource.getConnection()`, metadata và `SELECT 1`.
-3. **Schema**: bảng/migration `shipments` đã tồn tại trong đúng schema.
+1. **Service**: container starts using the Postgres container's wait strategy.
+2. **Connection**: `DataSource.getConnection()`, metadata, and `SELECT 1`.
+3. **Schema**: `shipments` table/migrations exist in the right schema.
 
 ```sql
--- Khi DataSource đã kết nối:
+-- Once DataSource is connected:
 SELECT 1;
 
 SELECT to_regclass('public.shipments') IS NOT NULL;
 ```
 
-Nếu JDBC kết nối thành công nhưng query thứ hai trả `false`, vấn đề là **migration/schema**, không phải đơn thuần port wait.
+If JDBC connects successfully yet the second query returns `false`, the issue is **migrations/schema**, not port waits.
 
-### Có nên dùng `Thread.sleep(2000)` sau `postgres.start()`?
+### Should You Use `Thread.sleep(2000)` After `postgres.start()`?
 
-Không. Với lỗi mapped port chưa thể truy cập, cần xác định lỗi trong readiness/host networking rồi dùng protocol-level retry phù hợp hoặc nâng Testcontainers/runtime khi có bản sửa. Với schema chưa tồn tại, sửa migration; sleep không làm một migration bị thiếu tự xuất hiện.
+No. For unreachable mapped ports, diagnose the readiness/host networking bug and apply proper protocol-level retries or upgrade Testcontainers/runtime when fixed. For missing schemas, fix migrations; sleeping will never make a missing migration appear.
 
-## 12. Spring Boot quản lý dependency readiness trong `@ApplicationModuleTest`
+## 12. Spring Boot Managing Dependency Readiness in `@ApplicationModuleTest`
 
-Khi Testcontainers được khai báo thành **Spring bean**, Spring Boot quản lý lifecycle để container được start trước những bean phụ thuộc và stop sau khi các bean đó bị destroy. Điều này phù hợp với Spring TestContext cache: một `ApplicationContext` có thể được tái sử dụng giữa nhiều test.
+When Testcontainers is declared as a **Spring bean**, Spring Boot manages its lifecycle so the container starts before dependent beans and stops after those beans are destroyed. This integrates cleanly with Spring TestContext caching: one `ApplicationContext` can be reused across multiple tests.
 
-### Cấu hình PostgreSQL cho module shipping
+### PostgreSQL Setup for the Shipping Module
 
-Ví dụ dùng **Testcontainers Java 2.x** và Spring Boot `@ServiceConnection`.
+Example using **Testcontainers Java 2.x** and Spring Boot `@ServiceConnection`.
 
 `src/test/java/com/acme/shipping/ShippingPostgresInfra.java`:
 
@@ -431,7 +431,7 @@ class ShippingPostgresInfra {
     @Bean
     @ServiceConnection
     PostgreSQLContainer postgres() {
-        // Giữ wait strategy chuyên biệt sẵn có của PostgreSQLContainer.
+        // Keep PostgreSQLContainer's built-in specialized wait strategy.
         return new PostgreSQLContainer("postgres:17-alpine")
                 .withDatabaseName("shipping_test")
                 .withUsername("test")
@@ -440,30 +440,30 @@ class ShippingPostgresInfra {
 }
 ```
 
-Lớp test:
+Test class:
 
 ```java
 @ApplicationModuleTest
 @Import(ShippingPostgresInfra.class)
 class ShippingReadyTests {
-    // Các test kết nối và nghiệp vụ sẽ triển khai bên dưới.
+    // Connectivity and business tests implemented below.
 }
 ```
 
-**Điểm quan trọng:**
+**Key points:**
 
-- `@ServiceConnection` tạo connection details để Spring Boot cấu hình datasource.
-- Không cần `@Testcontainers` và `@Container` khi container là Spring bean.
-- Không gọi `postgres.start()` thủ công trong `@Bean`; Spring Boot chịu trách nhiệm start.
-- `@Import` nạp test configuration vào context của **module shipping**.
-- `@ApplicationModuleTest` giới hạn bean của module, nhưng **không thay đổi cơ chế readiness của PostgreSQL**.
-- Khi context được cache, container có thể được dùng lại; dữ liệu DB không tự reset.
+- `@ServiceConnection` builds connection details for Spring Boot to configure the datasource.
+- `@Testcontainers` and `@Container` are unnecessary when the container is a Spring bean.
+- Never call `postgres.start()` manually inside `@Bean`; Spring Boot manages startup.
+- `@Import` loads the test configuration into the **shipping module** context.
+- `@ApplicationModuleTest` scopes module beans, yet **does not alter PostgreSQL's readiness mechanism**.
+- When the context is cached, the container can be reused; DB data does not auto-reset.
 
-Nếu dự án sử dụng Testcontainers 1.x, artifact/import của `PostgreSQLContainer` khác. Ví dụ trên chỉ dùng API 2.x; dependency phải đồng bộ với Spring Boot BOM/parent phù hợp.
+If your project uses Testcontainers 1.x, the `PostgreSQLContainer` artifact/import differs. The example above uses 2.x APIs only; dependencies must align with a compatible Spring Boot BOM/parent.
 
-### Cách nối qua `@DynamicPropertySource`
+### Wiring via `@DynamicPropertySource`
 
-Một hướng thay thế là JUnit-managed container:
+An alternative is a JUnit-managed container:
 
 ```java
 @Testcontainers
@@ -483,21 +483,21 @@ class ShippingDynamicPropertiesTests {
 }
 ```
 
-Đoạn minh họa cần imports của JUnit/Testcontainers, `@DynamicPropertySource` và `DynamicPropertyRegistry`. Nó không tự chứng minh schema đã sẵn. **Lưu ý lifecycle:** JUnit có thể stop `static @Container` khi lớp test kết thúc trong khi Spring context còn cache; vì vậy với nhiều Spring test classes, Spring-managed container bean thường dễ quản lý hơn.
+This snippet requires JUnit/Testcontainers, `@DynamicPropertySource`, and `DynamicPropertyRegistry` imports. It does not by itself prove the schema is ready. **Lifecycle note:** JUnit may stop `static @Container` when the test class ends while the Spring context remains cached; therefore, across multiple Spring test classes, a Spring-managed container bean is usually easier to manage.
 
-**Không coi `@ServiceConnection`/`@DynamicPropertySource` là wait strategy.** Chúng đưa endpoint vào Spring, không xác định service đã đủ sẵn sàng ở tầng nghiệp vụ.
+**Do not treat `@ServiceConnection`/`@DynamicPropertySource` as wait strategies.** They inject endpoints into Spring; they do not verify that services are ready at the business layer.
 
-## 13. Ví dụ hoàn chỉnh: kiểm chứng ba mốc của module shipping
+## 13. Complete Example: Verifying Three Milestones in the Shipping Module
 
-Giả sử `shipping` nhận `OrderPaid` rồi tạo shipment `READY` trong PostgreSQL. Ta kiểm chứng:
+Suppose `shipping` receives `OrderPaid` and creates a `READY` shipment in PostgreSQL. We verify:
 
-- PostgreSQL **thật** có thể trả lời query;
-- Schema `shipments` được migration tạo;
-- Listener Spring Modulith đã commit `READY` sau event.
+- **Real** PostgreSQL answers queries;
+- The `shipments` schema was created by migrations;
+- The Spring Modulith listener committed `READY` after the event.
 
 ### 13.1. Migration
 
-Trong hệ thống có Flyway/Liquibase phù hợp, migration ví dụ:
+In a system with Flyway/Liquibase configured, example migration:
 
 ```sql
 CREATE TABLE shipments (
@@ -506,9 +506,9 @@ CREATE TABLE shipments (
 );
 ```
 
-Tên file/version migration phải theo cấu hình thực của dự án; không tạo `V1` trùng với migration đã tồn tại.
+Migration filename/version must match your project's real setup; never create a `V1` colliding with existing migrations.
 
-### 13.2. Public event contract
+### 13.2. Public Event Contract
 
 `src/main/java/com/acme/order/OrderPaid.java`:
 
@@ -520,9 +520,9 @@ import java.util.UUID;
 public record OrderPaid(UUID orderId) {}
 ```
 
-Event này là API công khai của module `order`. Không để module `shipping` import lớp `com.acme.order.internal.*`.
+This event is part of the `order` module's public API. Never let `shipping` import `com.acme.order.internal.*`.
 
-### 13.3. Repository và listener thuộc module shipping
+### 13.3. Repository and Listener in the Shipping Module
 
 `src/main/java/com/acme/shipping/ShipmentRepository.java`:
 
@@ -593,7 +593,7 @@ class ShippingHandler {
 }
 ```
 
-### 13.4. JUnit/Spring Modulith test tách hai loại readiness
+### 13.4. JUnit/Spring Modulith Test Separating Both Kinds of Readiness
 
 `src/test/java/com/acme/shipping/ShippingReadinessModuleTests.java`:
 
@@ -661,62 +661,62 @@ class ShippingReadinessModuleTests {
 }
 ```
 
-**Phân tích phép kiểm đầu:**
+**Analysis of the first test:**
 
-- `getDatabaseProductName()` xác định đang nối PostgreSQL thật, không phải H2.
-- `SELECT 1` xác nhận JDBC query thực thi được tại thời điểm test.
-- `to_regclass('public.shipments')` kiểm tra schema được migration tạo.
-- Nếu test fail ở đoạn nào, có thể khoanh vùng **kết nối** hoặc **migration** trước khi điều tra nghiệp vụ.
+- `getDatabaseProductName()` confirms we are connected to real PostgreSQL, not H2.
+- `SELECT 1` verifies JDBC queries execute at test time.
+- `to_regclass('public.shipments')` checks the schema created by migrations.
+- If a failure happens here, you can isolate **connectivity** or **migrations** before investigating business logic.
 
-**Phân tích phép kiểm thứ hai:**
+**Analysis of the second test:**
 
-- `Scenario.publish` tạo stimulus trong transaction phù hợp với transactional event listener.
-- `@ApplicationModuleListener` chạy sau commit trong transaction riêng, bất đồng bộ.
-- `forStateChange(...)` đọc lại DB tới khi thấy `READY`; **không** chỉ kiểm tra port hoặc sự tồn tại của một Spring event.
-- `andWaitAtMost` là deadline của **nghiệp vụ**, không phải startup timeout của PostgreSQL.
-- `andCleanup` xóa row theo đúng `orderId` trong transaction riêng sau Scenario, vì dữ liệu đã commit không tự rollback theo test JUnit.
+- `Scenario.publish` emits the stimulus in a transaction compatible with transactional event listeners.
+- `@ApplicationModuleListener` executes asynchronously after commit in its own transaction.
+- `forStateChange(...)` re-reads the DB until `READY` appears; it does **not** settle for an open port or the mere existence of a Spring event.
+- `andWaitAtMost` is the **business deadline**, not PostgreSQL's startup timeout.
+- `andCleanup` deletes the row by exact `orderId` in a separate transaction after the Scenario finishes, since committed data does not automatically roll back with JUnit tests.
 
-**Điều kiện chạy:** cần datasource, JDBC driver, transaction manager, migration, Docker-compatible runtime và các Testcontainers/Spring dependencies tương thích. Test STEP 4 chỉ được soạn để sử dụng, **không chạy Gradle/Maven ở giai đoạn này**.
+**Execution prerequisites:** requires datasource, JDBC driver, transaction manager, migrations, a Docker-compatible runtime, and compatible Testcontainers/Spring dependencies. STEP 4 tests are authored for usage and **Gradle/Maven is not executed at this stage**.
 
-## 14. Dependency readiness với Kafka: broker ready chưa đủ
+## 14. Dependency Readiness with Kafka: Broker Ready Is Not Enough
 
-Kafka minh họa rõ sự khác nhau giữa T3 và T4/T5:
+Kafka illustrates the difference between T3 and T4/T5 clearly:
 
-1. Testcontainers khởi động Kafka container.
-2. Spring Kafka tạo producer/consumer/admin connections.
-3. `KafkaAdmin`/`NewTopic` chuẩn bị topic.
-4. Listener container tham gia consumer group và được assign partition.
-5. Producer gửi message của stimulus.
-6. Consumer nhận record hoặc cập nhật DB, test mới có bằng chứng nghiệp vụ.
+1. Testcontainers starts the Kafka container.
+2. Spring Kafka establishes producer/consumer/admin connections.
+3. `KafkaAdmin`/`NewTopic` creates topics.
+4. Listener containers join consumer groups and receive partition assignments.
+5. The producer sends the stimulus message.
+6. Only once the consumer receives the record or updates the DB does the test have business proof.
 
-**Broker mở port** không bảo đảm consumer đã có partition assignment. Nếu test gửi ngay rồi consumer group mới được tạo với `auto-offset-reset=latest`, message đến trước assignment có thể bị bỏ qua.
+**An open broker port** does not guarantee the consumer already has partition assignments. If the test sends immediately while a brand-new consumer group uses `auto-offset-reset=latest`, messages arriving before assignment can be skipped.
 
-### Tách hai điều kiện
+### Separating Both Conditions
 
 ```java
-// Hạ tầng broker được Spring Boot khởi tạo qua KafkaContainer.
-// Code này chạy sau khi đã có bean KafkaListenerEndpointRegistry.
+// Broker infrastructure initialized by Spring Boot via KafkaContainer.
+// Runs once KafkaListenerEndpointRegistry bean is available.
 var listener = registry.getListenerContainer("shippingProbe");
 assertThat(listener).isNotNull();
 ```
 
-`registry` là bean `org.springframework.kafka.config.KafkaListenerEndpointRegistry` được inject, còn `shippingProbe` là `id` của một `@KafkaListener` thực trong ứng dụng/test configuration. Việc `getListenerContainer(...) != null` chỉ chứng minh listener **đã được đăng ký**, chưa chứng minh partition được assign.
+`registry` is an injected `org.springframework.kafka.config.KafkaListenerEndpointRegistry` bean, and `shippingProbe` is the `id` of a real `@KafkaListener` in application/test config. `getListenerContainer(...) != null` only proves the listener **is registered**, not that partitions are assigned.
 
-Khi test có dependency `spring-kafka-test`, có thể chờ assignment:
+When the test has the `spring-kafka-test` dependency, you can wait for assignment:
 
 ```java
 import org.springframework.kafka.test.utils.ContainerTestUtils;
 
-// registry.getListenerContainer("shippingProbe") trả MessageListenerContainer.
+// registry.getListenerContainer("shippingProbe") returns MessageListenerContainer.
 var listener = registry.getListenerContainer("shippingProbe");
 assertThat(listener).isNotNull();
 
 ContainerTestUtils.waitForAssignment(listener, 1);
 ```
 
-Phép chờ này thuộc **readiness của consumer**, khác với việc chờ message cụ thể. Đối số `1` là số partition kỳ vọng trong ví dụ topic test một partition; phải thay bằng cấu hình thật của test.
+This wait belongs to **consumer readiness**, distinct from waiting for a specific message. Argument `1` is the expected partition count in this single-partition test topic example; replace it with your test's real configuration.
 
-Sau khi consumer ready, mới kích hoạt stimulus và đợi **record có correlation ID** hoặc **state đã commit**. Có thể dùng Awaitility với test probe:
+Once the consumer is ready, trigger the stimulus and wait for the **record with correlation ID** or **committed state**. You can use Awaitility with a test probe:
 
 ```java
 await().atMost(Duration.ofSeconds(10))
@@ -724,19 +724,19 @@ await().atMost(Duration.ofSeconds(10))
                 assertThat(probe.findByOrderId(orderId)).isPresent());
 ```
 
-`probe` là test-only consumer/record store do dự án định nghĩa; `await()` là Awaitility. **Không** dùng `Scenario.andWaitForEventOfType(...)` để kết luận Kafka đã nhận message: API đó quan sát Spring application events.
+`probe` is a project-defined test-only consumer/record store; `await()` is Awaitility. **Never** use `Scenario.andWaitForEventOfType(...)` to conclude Kafka received a message: that API observes Spring application events.
 
-### RabbitMQ tương tự nhưng khác protocol
+### RabbitMQ Is Similar Yet Protocol-Different
 
-Với RabbitMQ, container/process healthy chưa chứng minh exchange/queue/binding đúng. Test nên khai báo topology qua Spring AMQP (ví dụ `RabbitAdmin` + `Queue`/`Binding`), rồi thực hiện publish/consume thật, assert payload/ack khi đó là contract.
+With RabbitMQ, a healthy container/process does not prove exchanges/queues/bindings are valid. Tests should declare topology via Spring AMQP (e.g., `RabbitAdmin` + `Queue`/`Binding`), then execute real publish/consume cycles and assert payload/acks when contracted.
 
-**Quy tắc:** broker readiness là điều kiện khởi đầu; **destination topology và consumer readiness** là điều kiện tiếp theo; **message nghiệp vụ đúng** mới là kết quả cuối.
+**Rule:** broker readiness is the starting condition; **destination topology and consumer readiness** come next; **valid business messages** are the final outcome.
 
-## 15. Nhiều containers: `dependsOn(...)` và giới hạn của thứ tự start
+## 15. Multiple Containers: `dependsOn(...)` and Startup Ordering Limits
 
-Một container ứng dụng có thể cần Redis/PostgreSQL trước khi chính nó start. Testcontainers hỗ trợ `GenericContainer.dependsOn(otherContainer)` để điều phối dependency trước khi start container phụ thuộc.
+An application container may need Redis/PostgreSQL before starting itself. Testcontainers supports `GenericContainer.dependsOn(otherContainer)` to coordinate dependencies before starting a dependent container.
 
-Ví dụ cú pháp:
+Syntax example:
 
 ```java
 GenericContainer<?> redis =
@@ -752,85 +752,85 @@ GenericContainer<?> nginx =
                 .waitingFor(Wait.forHttp("/").forStatusCode(200));
 ```
 
-Ví dụ này chỉ minh họa API **thứ tự khởi động**, không có nghĩa Nginx thật sự cần Redis. Khi gọi `nginx.start()`, Testcontainers khởi động dependency theo cơ chế này.
+This example only illustrates the **startup ordering** API; it does not imply Nginx actually needs Redis. When `nginx.start()` is called, Testcontainers starts dependencies accordingly.
 
-**Các giới hạn quan trọng:**
+**Important limitations:**
 
-- `dependsOn(...)` không tự tạo Spring bean dependency hoặc JPA repository.
-- Nó không tạo schema Flyway hay Kafka topic.
-- Nó không đảm bảo consumer đã subscribe.
-- Container chạy trong Docker network cần dùng đúng **network alias/port nội bộ**, không dùng mapped host port của JVM để thay địa chỉ container-to-container.
-- Nếu dùng Spring-managed container beans, Spring Boot có thể khởi động container theo thứ tự `sequential` hoặc `parallel` tùy cấu hình; đừng bật parallel khi việc khởi tạo có dependency thực tế chưa được mô hình hóa rõ.
+- `dependsOn(...)` does not create Spring bean dependencies or JPA repositories.
+- It does not create Flyway schemas or Kafka topics.
+- It does not guarantee consumers have subscribed.
+- Containers communicating inside a Docker network must use **network aliases/internal ports**, not JVM-side mapped host ports for container-to-container traffic.
+- When using Spring-managed container beans, Spring Boot may start containers sequentially or in parallel depending on configuration; do not enable parallel startup if initialization has real unmodeled dependencies.
 
-**Đừng biến tất cả container thành một chuỗi chờ dài** nếu chúng không thực sự phụ thuộc nhau. Có thể cho services độc lập start song song để cải thiện CI; những phụ thuộc có quan hệ nhân quả cần được khai báo/kiểm chứng riêng.
+**Avoid chaining every container into a long sequential queue** if they do not genuinely depend on each other. Independent services can start in parallel to speed up CI, while causal dependencies must be explicitly declared and verified.
 
-## 16. Anti-pattern và cách sửa
+## 16. Anti-Patterns and Fixes
 
-| Anti-pattern | Vì sao sai | Cách sửa |
+| Anti-Pattern | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| `Thread.sleep(5000)` sau `container.start()` | Delay tùy ý, vẫn có thể chưa ready hoặc lãng phí | Chọn `WaitStrategy` đúng tín hiệu |
-| Chỉ đợi Docker `running` rồi query DB | Process running chưa chứng minh JDBC reachable | Dùng readiness phù hợp + JDBC query |
-| Chờ port 5432 rồi assume schema đầy đủ | Port mở không tạo table | Migration + kiểm tra table/constraint |
-| `Wait.forHttp("/health")` cho image không có endpoint | Chờ điều kiện không bao giờ đạt | Xác nhận API readiness đúng image |
-| Log regex `".*started.*"` quá rộng | Dễ pass từ một dòng không phản ánh service ready | Regex đặc thù hoặc protocol check |
-| Thay default PostgreSQL wait bằng port-only | Có thể yếu hơn wait strategy chuyên biệt | Giữ default, test JDBC/schema ở tầng phù hợp |
-| `withStartupTimeout` rất lớn để che lỗi | Tăng delay nhưng không sửa tín hiệu sai | Xác định lỗi container vs migration vs business |
-| Kafka ready rồi assert consumer nhận ngay | Consumer group/topic có thể chưa ready | Chờ assignment và record đúng ID |
-| Chờ `OrderPaid` do chính test phát | Pass trước khi module shipping xử lý | Chờ output event hoặc DB state |
-| Chờ record tồn tại nhưng vẫn `PENDING` | Predicate quá yếu | Predicate `status == READY` |
-| Supplier polling giữ snapshot cũ | Không quan sát dữ liệu đã commit | Query mới mỗi lượt |
-| Dùng `@DirtiesContext` để “sửa” Docker readiness | Context reset không xử lý root cause | Sửa lifecycle/wait/endpoints |
-| Dùng `@ServiceConnection` nhưng quên migration | Connection details chỉ cấu hình endpoint | Chạy Flyway/Liquibase đúng datasource |
-| Cleanup DB trước khi listener commit | Có thể đua với transaction listener | Chờ state đã commit rồi cleanup theo ID |
+| `Thread.sleep(5000)` after `container.start()` | Arbitrary delay; may still not be ready or wastes time | Pick a `WaitStrategy` matching the real signal |
+| Wait only for Docker `running` then query DB | Process running does not prove JDBC reachability | Use proper readiness + JDBC query |
+| Wait on port 5432 and assume schema exists | Open port does not create tables | Run migrations + verify tables/constraints |
+| `Wait.forHttp("/health")` on an image without that endpoint | Waits on an impossible condition | Verify exact readiness endpoint on the image |
+| Overly broad log regex `".*started.*"` | Easily matches lines before service is ready | Use specific regex or protocol check |
+| Replacing PostgreSQL's default wait with port-only | May be weaker than the specialized wait strategy | Keep default; test JDBC/schema at the right layer |
+| Huge `withStartupTimeout` to hide errors | Increases delay without fixing wrong signal | Distinguish container vs. migration vs. business errors |
+| Kafka ready then immediately assert consumer received | Consumer group/topic may not be ready | Wait for assignment and matching ID record |
+| Waiting on `OrderPaid` emitted by the test itself | Passes before `shipping` processes anything | Wait for output event or DB state |
+| Waiting for row existence while still `PENDING` | Predicate too weak | Predicate `status == READY` |
+| Polling supplier holding a stale snapshot | Fails to observe committed data | Run a fresh query each poll |
+| Using `@DirtiesContext` to "fix" Docker readiness | Context reset doesn't fix root cause | Fix lifecycle/waits/endpoints |
+| Using `@ServiceConnection` while forgetting migrations | Connection details only supply endpoints | Run Flyway/Liquibase against the right datasource |
+| Cleaning up DB before listener commits | Races with transactional listener | Wait for committed state, then clean up by ID |
 
-### Một quy trình chẩn đoán tối giản
+### Minimal Diagnostic Flowchart
 
 ```mermaid
 flowchart TD
-    A["Test fail hoặc timeout"] --> B{"Fail ở container.start()?"}
-    B -->|"Có"| C["Kiểm tra image / Docker / startup check / wait strategy"]
-    B -->|"Không"| D{"Fail khi Spring bootstrap?"}
-    D -->|"Có"| E["DataSource / broker connection / migration / bean scope"]
-    D -->|"Không"| F{"Business Scenario timeout?"}
-    F -->|"Có"| G["Listener / commit / matcher / consumer assignment / state predicate"]
-    F -->|"Không"| H["Assertion payload / cleanup / test isolation"]
+    A["Test fails or times out"] --> B{"Failed in container.start()?"}
+    B -->|"Yes"| C["Check image / Docker / startup check / wait strategy"]
+    B -->|"No"| D{"Failed during Spring bootstrap?"}
+    D -->|"Yes"| E["DataSource / broker connection / migrations / bean scope"]
+    D -->|"No"| F{"Business Scenario timeout?"}
+    F -->|"Yes"| G["Listener / commit / matcher / consumer assignment / state predicate"]
+    F -->|"No"| H["Payload assertion / cleanup / test isolation"]
 ```
 
-Đọc **root cause** và log của tầng lỗi tương ứng; không thay mọi lỗi bằng “tăng timeout”.
+Read the **root cause** and logs at the failing layer; never answer every error with "raise the timeout."
 
-## 17. CI: quan sát readiness thay vì đoán
+## 17. CI: Observe Readiness Instead of Guessing
 
-Khi bài test pass local nhưng fail CI, hãy thu thập **thời điểm và tín hiệu**:
+When a test passes locally yet fails in CI, gather **timestamps and signals**:
 
-| Dữ liệu quan sát | Ý nghĩa |
+| Observation | Meaning |
 | --- | --- |
-| Thời gian pull/start image | Docker/network/runner resource |
-| Container logs và `getLogs()` | Lỗi init hoặc readiness line |
-| Host/mapped port (không log credentials) | Kiểm tra endpoint đúng |
-| HTTP status / Docker health status | Readiness service |
-| JDBC `SELECT 1` và migration logs | DB connection/schema |
+| Image pull/start duration | Docker/network/runner resources |
+| Container logs and `getLogs()` | Init failures or readiness lines |
+| Host/mapped port (never log credentials) | Verify correct endpoint |
+| HTTP status / Docker health status | Service readiness |
+| JDBC `SELECT 1` and migration logs | DB connection/schema |
 | Kafka topic + partition assignment | Client/subscription readiness |
-| `orderId`, event payload, state query | Business completion và correlation |
-| Thời điểm hết hạn container wait/Scenario | Xác định tầng timeout |
+| `orderId`, event payload, state queries | Business completion and correlation |
+| Timestamp of container wait / Scenario expiry | Pinpoints timeout layer |
 
-### Log khi container chưa ready
+### Logging When a Container Fails to Become Ready
 
-Testcontainers có API `container.getLogs()` và `followOutput(...)`. Dùng có chủ đích để đọc nguyên nhân service không đạt readiness. Tránh in connection passwords, token hoặc dữ liệu bí mật lên CI logs.
+Testcontainers provides `container.getLogs()` and `followOutput(...)`. Use them intentionally to inspect why a service never reached readiness. Avoid printing connection passwords, tokens, or secrets into CI logs.
 
-**Không dùng `getLogs()` như cơ chế polling thủ công thay cho `WaitStrategy`.** Logs là công cụ chẩn đoán; wait strategy là cơ chế chuẩn hóa điều kiện.
+**Never use `getLogs()` as a manual polling loop replacing `WaitStrategy`.** Logs are a diagnostic tool; wait strategies are the standardized readiness mechanism.
 
-### Các nguyên nhân thường gặp trên CI
+### Frequent CI Causes
 
-- Docker-compatible runtime không hoạt động, thiếu quyền hoặc image pull bị giới hạn;
-- Runner thiếu RAM/CPU làm init DB/Kafka chậm;
-- HTTP endpoint readiness phụ thuộc dịch vụ chưa sẵn sàng;
-- Port forwarding trên Docker Desktop/VM có độ trễ;
-- Testcontainers/JUnit lifecycle dừng container trước khi Spring cached context dùng xong;
-- Migration chạy vào datasource khác;
-- Test chạy song song xóa fixture hoặc tranh consumer group;
-- Event listener lỗi trên thread async nhưng stack trace không xuất hiện ở assertion thread.
+- Docker-compatible runtime down, lacking permissions, or throttled image pulls;
+- Runner starved of RAM/CPU slowing DB/Kafka init;
+- HTTP readiness endpoint depending on an unready downstream service;
+- Port-forwarding lag on Docker Desktop/VMs;
+- Testcontainers/JUnit lifecycle stopping a container before a cached Spring context finishes with it;
+- Migrations running against the wrong datasource;
+- Parallel tests deleting fixtures or competing for a consumer group;
+- Event listener throwing on an async thread whose stack trace never appears on the assertion thread.
 
-### Quality gate cần tách kiến trúc và runtime
+### Quality Gate Must Separate Architecture from Runtime
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -845,60 +845,60 @@ class ModuleArchitectureVerificationTests {
 }
 ```
 
-`Application.class` là Spring Boot application class thật. `ApplicationModules.verify()` phát hiện vi phạm ranh giới module, không cần Docker; nó không chứng minh PostgreSQL ready hoặc event đã xử lý.
+`Application.class` is the real Spring Boot application class. `ApplicationModules.verify()` catches module boundary violations without Docker; it does not prove PostgreSQL is ready or events were handled.
 
-Tầng còn lại dùng `@ApplicationModuleTest` + Testcontainers để xác minh transaction, SQL/schema và tích hợp. Một pipeline nên giữ cả hai thay vì dùng test “container ready” để thay thế test kiến trúc hoặc test nghiệp vụ.
+The complementary layer uses `@ApplicationModuleTest` + Testcontainers to verify transactions, SQL/schemas, and integrations. Keep both in the pipeline rather than substituting "container ready" tests for architecture or business tests.
 
-## 18. Checklist chọn chiến lược chờ
+## 18. Checklist for Choosing Wait Strategies
 
-- [ ] Đã ghi rõ dependency thực sự cần **port**, **protocol**, **health**, **schema**, **subscription** hay **business state**.
-- [ ] Phân biệt `StartupCheckStrategy` với `WaitStrategy`.
-- [ ] Dùng `Wait.forHttp(...)` khi image có endpoint readiness đúng contract.
-- [ ] Dùng `Wait.forLogMessage(...)` chỉ khi log format ổn định và đủ tin cậy.
-- [ ] Dùng `Wait.forHealthcheck()` khi image có Docker HEALTHCHECK đúng.
-- [ ] Tránh thay wait strategy chuyên biệt của PostgreSQL bằng port-only không có lý do.
-- [ ] Có deadline cho hạ tầng, nhưng không dùng deadline như một delay cố định.
-- [ ] `@ServiceConnection`/`@DynamicPropertySource` trỏ đúng container đang sống.
-- [ ] Spring TestContext/JUnit container lifecycle không làm stale endpoint.
-- [ ] Migration/schema và các bean module đã khởi tạo trước test nghiệp vụ.
-- [ ] Broker test biết topic/queue và consumer assignment là mốc riêng.
-- [ ] `Scenario` chờ event/state **đầu ra**, không chờ event input do test tự phát.
-- [ ] State supplier đọc dữ liệu mới, predicate phản ánh trạng thái cuối.
-- [ ] Có cleanup theo correlation ID sau transaction đã commit.
-- [ ] Khi timeout, có logs và biết chính xác tầng nào thất bại.
-- [ ] CI chạy `ApplicationModules.verify()` riêng với test tích hợp.
+- [ ] Documented whether the dependency actually requires **port**, **protocol**, **health**, **schema**, **subscription**, or **business state**.
+- [ ] Distinguished `StartupCheckStrategy` from `WaitStrategy`.
+- [ ] Used `Wait.forHttp(...)` when the image exposes a contractually valid readiness endpoint.
+- [ ] Used `Wait.forLogMessage(...)` only when the log format is stable and trustworthy.
+- [ ] Used `Wait.forHealthcheck()` when the image defines a proper Docker HEALTHCHECK.
+- [ ] Avoided replacing PostgreSQL's specialized wait strategy with port-only without cause.
+- [ ] Set an infrastructure deadline without treating it as a fixed sleep delay.
+- [ ] `@ServiceConnection`/`@DynamicPropertySource` points to a live container.
+- [ ] Spring TestContext / JUnit container lifecycles do not produce stale endpoints.
+- [ ] Migrations/schema and module beans initialized before business assertions.
+- [ ] Broker tests treat topics/queues and consumer assignments as distinct milestones.
+- [ ] `Scenario` waits for **output** events/state, not the input event the test itself published.
+- [ ] State supplier reads fresh data, and predicate checks final state.
+- [ ] Cleanup runs by correlation ID after committed transactions.
+- [ ] On timeout, logs exist and pinpoint the exact failing layer.
+- [ ] CI runs `ApplicationModules.verify()` separately from integration tests.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-1. **Phân loại:** Đặt từng trạng thái “Docker running”, “JDBC SELECT 1 thành công”, “Flyway tạo shipments”, “Shipment READY” vào đúng tầng T1–T5.
-2. **Port vs HTTP:** Dùng `GenericContainer` Nginx, chuyển từ `Wait.forListeningPort()` sang `Wait.forHttp("/")`; giải thích sự khác nhau.
-3. **HTTP lỗi:** Thay endpoint `/` bằng `/does-not-exist` và chỉ chấp nhận HTTP 200. Dự đoán lỗi ở container startup hay assertion?
-4. **Log regex:** Redis đổi thông điệp log. Vì sao test có thể timeout mặc dù Redis PONG? Hãy thiết kế protocol check thay thế.
-5. **HEALTHCHECK:** Vì sao `Wait.forHealthcheck()` không tự hoạt động nếu Docker image chưa khai báo `HEALTHCHECK`?
-6. **WaitAll:** Dùng `WaitAllStrategy` để kết hợp port và HTTP; nói rõ trường hợp nào hai tín hiệu thực sự có giá trị độc lập.
-7. **One-shot:** Một container chạy migration rồi exit code 0. Vì sao default “must stay running” không phù hợp? Dùng startup strategy nào?
-8. **PostgreSQL:** Container đã báo ready nhưng `DataSource` đôi lúc `Connection refused` trên CI. Cần kiểm tra những gì trước khi thêm sleep?
-9. **Schema:** `SELECT 1` thành công nhưng `relation "shipments" does not exist`. Đây là lỗi wait strategy hay migration?
-10. **Module scope:** Test chạy trong module `order`, listener `shipping` không có trong context. PostgreSQL container ready có sửa được lỗi đó không?
-11. **Scenario:** Viết `scenario.publish(new OrderPaid(id))` đợi `statusOf(id) == READY` và cleanup theo ID, không `Thread.sleep`.
-12. **Kafka:** Broker open port nhưng `@KafkaListener` chưa có partition. Test cần thêm bước nào trước khi publish?
-13. **Two timeouts:** Container có deadline 90 s, Scenario có deadline 7 s. Hai số đó quản lý phần nào của quy trình?
-14. **Chạy song song:** Test A dọn toàn bảng khi B đang chờ shipment. Vì sao cả hai container đều healthy nhưng B timeout?
-15. **CI runbook:** Thiết kế bảng log/thời điểm cho container start, Spring bootstrap, schema migration và business wait.
-16. **Quality gate:** Một test chứng minh Kafka ready nhưng module shipping import `order.internal` sai. Phép kiểm nào phát hiện vi phạm?
+1. **Classification:** Place "Docker running", "JDBC SELECT 1 succeeds", "Flyway creates shipments", and "Shipment READY" into the right T1–T5 layers.
+2. **Port vs. HTTP:** Using an Nginx `GenericContainer`, switch from `Wait.forListeningPort()` to `Wait.forHttp("/")`; explain the difference.
+3. **HTTP failure:** Change `/` to `/does-not-exist` while accepting only HTTP 200. Predict whether the failure happens at container startup or in the test assertion.
+4. **Log regex:** Redis changes a log message. Why can a test time out even though Redis responds `PONG`? Design a replacement protocol check.
+5. **HEALTHCHECK:** Why doesn't `Wait.forHealthcheck()` work automatically if the Docker image omits `HEALTHCHECK`?
+6. **WaitAll:** Use `WaitAllStrategy` to combine port and HTTP checks; specify when two signals truly provide independent value.
+7. **One-shot:** A container runs migrations and exits 0. Why is default "must stay running" unsuitable? Which startup strategy fits?
+8. **PostgreSQL:** The container reports ready, yet `DataSource` occasionally throws `Connection refused` in CI. What should you inspect before adding any sleep?
+9. **Schema:** `SELECT 1` succeeds yet `relation "shipments" does not exist`. Is this a wait strategy bug or a migration bug?
+10. **Module scope:** A test runs in `order`, and `shipping`'s listener is missing from the context. Can a ready PostgreSQL container fix that?
+11. **Scenario:** Write `scenario.publish(new OrderPaid(id))` waiting for `statusOf(id) == READY` with ID-scoped cleanup and no `Thread.sleep`.
+12. **Kafka:** The broker port is open, yet `@KafkaListener` lacks partitions. What step must the test perform before publishing?
+13. **Two timeouts:** Container startup has a 90 s deadline; Scenario has a 7 s deadline. Which part of the flow does each number govern?
+14. **Parallelism:** Test A wipes the whole table while B is waiting for a shipment. Why does B time out even though both containers are healthy?
+15. **CI runbook:** Design a timing/log table covering container start, Spring bootstrap, schema migrations, and business waits.
+16. **Quality gate:** A test proves Kafka is ready while `shipping` illegally imports `order.internal`. Which check catches the violation?
 
-**Định hướng đáp án:** (1) process/protocol/schema/business; (2) port khác HTTP 200; (3) startup wait timeout; (4) log brittle, dùng PING/health; (5) thiếu Docker health status; (6) khi cần hai điều kiện độc lập; (7) `OneShotStartupCheckStrategy`; (8) mapped port/lifecycle/driver/logs; (9) migration; (10) không, sửa module bootstrap; (11) `andWaitForStateChange`; (12) topic và assignment; (13) infrastructure vs business; (14) fixture state leakage; (15) tách tầng; (16) `ApplicationModules.verify()`.
+**Answer guidance:** (1) process/protocol/schema/business; (2) open port differs from HTTP 200; (3) startup wait timeout; (4) brittle logs—use PING/health; (5) missing Docker health status; (6) when two independent conditions are needed; (7) `OneShotStartupCheckStrategy`; (8) mapped ports/lifecycle/driver/logs; (9) migration; (10) no—fix module bootstrap; (11) `andWaitForStateChange`; (12) topics and assignment; (13) infrastructure vs. business; (14) fixture state leakage; (15) layer separation; (16) `ApplicationModules.verify()`.
 
-## Tài liệu tham khảo
+## References
 
-- [Testcontainers Java — Waiting for containers to start or be ready](https://java.testcontainers.org/features/startup_and_waits/): default port wait, HTTP, log, healthcheck, startup check, `dependsOn`.
-- [Testcontainers Java — Container logs](https://java.testcontainers.org/features/container_logs/): `getLogs()` và `followOutput(...)`.
-- [Testcontainers Java — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): typed PostgreSQL container và connection settings.
-- [Testcontainers Java — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers`, `static @Container` và lifecycle.
-- [Testcontainers Java — WaitAllStrategy Javadoc](https://javadoc.io/static/org.testcontainers/testcontainers/2.0.5/org/testcontainers/containers/wait/strategy/WaitAllStrategy.html): kết hợp nhiều wait strategies và timeout mode.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): container beans, `@ServiceConnection` và thứ tự lifecycle trong Spring context.
-- [Spring Kafka — KafkaListener Lifecycle Management](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/kafkalistener-lifecycle.html): `KafkaListenerEndpointRegistry` và trạng thái listener.
-- [Spring Kafka — Testing Applications](https://docs.spring.io/spring-kafka/reference/testing.html): `ContainerTestUtils.waitForAssignment(...)` và consumer readiness.
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, event/state wait và cleanup.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener` và transaction/event handling.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` cho quality gate kiến trúc.
+- [Testcontainers Java — Waiting for containers to start or be ready](https://java.testcontainers.org/features/startup_and_waits/): default port wait, HTTP, log, healthcheck, startup checks, `dependsOn`.
+- [Testcontainers Java — Container logs](https://java.testcontainers.org/features/container_logs/): `getLogs()` and `followOutput(...)`.
+- [Testcontainers Java — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): typed PostgreSQL container and connection settings.
+- [Testcontainers Java — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers`, `static @Container`, and lifecycle.
+- [Testcontainers Java — WaitAllStrategy Javadoc](https://javadoc.io/static/org.testcontainers/testcontainers/2.0.5/org/testcontainers/containers/wait/strategy/WaitAllStrategy.html): combining multiple wait strategies and timeout modes.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): container beans, `@ServiceConnection`, and lifecycle ordering in the Spring context.
+- [Spring Kafka — KafkaListener Lifecycle Management](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/kafkalistener-lifecycle.html): `KafkaListenerEndpointRegistry` and listener state.
+- [Spring Kafka — Testing Applications](https://docs.spring.io/spring-kafka/reference/testing.html): `ContainerTestUtils.waitForAssignment(...)` and consumer readiness.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, event/state waits, and cleanup.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener` and transaction/event handling.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` for architectural quality gates.

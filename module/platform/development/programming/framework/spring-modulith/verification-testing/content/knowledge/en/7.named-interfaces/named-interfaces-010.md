@@ -1,16 +1,16 @@
-# Lỗi khi kiểu nội bộ lọt vào public API
+# Failures when internal types leak into the public API
 
-Trong Spring Modulith, một application module có thể công bố API thông qua **package gốc** hoặc **named interface**. Ranh giới này mất ý nghĩa nếu API bên ngoài làm lộ **kiểu nội bộ** như entity JPA, repository, adapter, đối tượng cấu hình hoặc exception gắn với cơ chế triển khai. Người tiêu thụ sẽ phụ thuộc vào những thứ mà module sở hữu vốn muốn thay đổi độc lập.
+In Spring Modulith, an application module can expose APIs through its **root package** or **named interfaces**. That boundary loses its value if the external API leaks **internal types** such as JPA entities, repositories, adapters, configuration objects, or exceptions tied to implementation details. Consumers end up coupled to things the owning module wants to evolve independently.
 
-Bài học thuộc chương **Named interfaces** của **SPRING_MODULITH_VERIFICATION_TESTING**. Chúng ta sẽ nhận diện các kiểu rò rỉ, phân biệt lỗi Java với lỗi kiến trúc và lỗi runtime, sửa hợp đồng qua DTO/port rõ ràng, sau đó kiểm chứng bằng `ApplicationModules`, `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu/tích hợp và **quality gate trong CI**.
+This lesson belongs to the **Named interfaces** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. We will identify leaking types, distinguish Java errors from architectural errors and runtime errors, fix contracts with clean DTOs/ports, and then verify with `ApplicationModules`, `@ApplicationModuleTest`, event tests, database/integration tests, and a **CI quality gate**.
 
-> **Ý chính:** `@NamedInterface` công bố một tập kiểu thuộc API kiến trúc; nó **không tự chứng minh chữ ký API sạch**, không tự kiểm tra bảo mật dữ liệu và không thay Java visibility. Cần thiết kế hợp đồng có chủ đích, kiểm chứng phụ thuộc giữa các module và bổ sung các phép kiểm tra chất lượng API.
+> **Key point:** `@NamedInterface` exposes a set of types belonging to the architectural API; it **does not automatically prove API signatures are clean**, does not check data security, and does not replace Java visibility. You must design contracts intentionally, verify cross-module dependencies, and add API quality checks.
 
-## 1. “Lọt vào public API” có thể xảy ra ở đâu?
+## 1. Where can "leaking into the public API" happen?
 
-Một kiểu nội bộ “lọt ra ngoài” không nhất thiết được sử dụng trực tiếp trong phần mã của module khác. Đôi khi nó chỉ xuất hiện ở **chữ ký public** của interface/facade nằm trong named interface; đôi khi người phát triển chuyển chính repository lên package công bố để giải quyết một lỗi truy cập.
+An internal type "leaking out" does not necessarily appear directly in another module's code. Sometimes it appears only in the **public signature** of an interface/facade inside a named interface; other times a developer moves the repository itself into an exposed package to resolve an access error.
 
-Giả sử ứng dụng có module `order` sở hữu dữ liệu đơn hàng và module `shipping` cần tra cứu trạng thái để chuẩn bị giao hàng.
+Suppose an application has an `order` module owning order data and a `shipping` module that needs to look up status to prepare delivery.
 
 ```text
 com.acme.shop
@@ -21,57 +21,57 @@ com.acme.shop
 │   │   ├── OrderStatusQueries.java ← public contract
 │   │   └── OrderStatus.java        ← public DTO
 │   └── internal/
-│       ├── OrderEntity.java        ← entity JPA
+│       ├── OrderEntity.java        ← JPA entity
 │       ├── OrderRepository.java    ← Spring Data repository
 │       └── JpaOrderStatusQueries.java
 └── shipping/
-    ├── package-info.java           ← chỉ được dùng order::tracking
+    ├── package-info.java           ← allowed to use order::tracking only
     └── ShippingPreparationService.java
 ```
 
-Trong một **closed application module** theo mô hình thông thường, các kiểu public ở package gốc `order` là **API mặc định**; các subpackage như `order.internal` không tự trở thành API. Named interface `tracking` cho phép công bố có chọn lọc những kiểu trong `order.tracking`.
+In a standard **closed application module**, public types in the `order` root package form the **default API**; subpackages such as `order.internal` do not automatically become API. The `tracking` named interface selectively exposes types inside `order.tracking`.
 
-### Hai hướng rò rỉ chủ yếu
+### Two main leak directions
 
-| Hướng rò rỉ | Ví dụ | Nguy cơ |
+| Leak direction | Example | Risk |
 | --- | --- | --- |
-| **Đưa chính kiểu nội bộ ra vùng được công bố** | Chuyển `OrderRepository` vào `order.tracking` hoặc package gốc `order` | Module khác có thể phụ thuộc vào chi tiết persistence |
-| **Cho kiểu nội bộ xuất hiện trong chữ ký của API được công bố** | `OrderStatusQueries.findById()` trả `Optional<OrderEntity>` | Module khác phải biết entity dù interface API nằm đúng package |
+| **Placing the internal type itself into an exposed area** | Moving `OrderRepository` into `order.tracking` or the `order` root package | Other modules can depend on persistence details |
+| **Letting an internal type appear in an exposed API's signature** | `OrderStatusQueries.findById()` returns `Optional<OrderEntity>` | Other modules must know the entity even though the API interface sits in the right package |
 
-Hai hướng trên liên quan nhưng **không đồng nhất**. Kiểm chứng cấu trúc có thể phát hiện một module tiêu thụ tham chiếu kiểu không công bố, nhưng một kiểu nội bộ nằm trong chữ ký public **mà chưa được module khác tham chiếu** có thể cần kiểm tra hợp đồng bổ sung.
+These two directions are related yet **not identical**. Structural verification can catch a consuming module referencing an unexposed type, whereas an internal type sitting in a public signature **not yet referenced by another module** may require additional contract checks.
 
-## 2. Tại sao Java `public` không phải ranh giới Spring Modulith?
+## 2. Why is Java `public` not a Spring Modulith boundary?
 
-Xét ba mức truy cập:
+Consider three access levels:
 
-| Mức | Cơ chế | Điều được đảm bảo |
+| Level | Mechanism | What is guaranteed |
 | --- | --- | --- |
-| Java | `public`, package-private, `private` | Một kiểu/phương thức có thể được mã Java khác truy cập theo luật ngôn ngữ hay không |
-| Module cung cấp | Package gốc hoặc `@NamedInterface` | Kiểu nào được coi là API được công bố của application module |
-| Module tiêu thụ | `@ApplicationModule(allowedDependencies = ...)` | Phần API/module nào người tiêu thụ có quyền phụ thuộc |
+| Java | `public`, package-private, `private` | Whether a type/method can be accessed by other Java code under language rules |
+| Providing module | Root package or `@NamedInterface` | Which types count as exposed APIs of the application module |
+| Consuming module | `@ApplicationModule(allowedDependencies = ...)` | Which APIs/modules the consumer has permission to depend on |
 
-Một `public class OrderEntity` bên trong `order.internal` có thể biên dịch khi `shipping` import nó nếu các kiểu và classpath cho phép. Nhưng với `order` là closed module, quan hệ đó **không thuộc API được công bố**, nên `ApplicationModules.verify()` có thể phát hiện vi phạm.
+A `public class OrderEntity` inside `order.internal` can compile when imported by `shipping` if types and classpath permit. Yet because `order` is a closed module, that relationship **is not part of the exposed API**, so `ApplicationModules.verify()` can report a violation.
 
-Ngược lại, nếu `OrderEntity` có mức hiển thị package-private, Java có thể chặn truy cập từ `shipping` **trước khi** test kiến trúc chạy. Không nên diễn giải lỗi biên dịch này là một thông báo do Spring Modulith phát ra.
+Conversely, if `OrderEntity` has package-private visibility, Java blocks access from `shipping` **before** the architecture test runs. Do not misinterpret that compilation error as a message emitted by Spring Modulith.
 
-**Mở package API** bằng `@NamedInterface` không làm những kiểu `private` hay package-private tự trở thành `public`; đồng thời không có nghĩa mọi lớp `public` ở các subpackage khác cũng được công bố.
+**Opening an API package** with `@NamedInterface` does not automatically make `private` or package-private types `public`; nor does it mean `public` classes in other subpackages become exposed.
 
-## 3. Ví dụ sai: facade public trả về entity nội bộ
+## 3. Bad example: public facade returning an internal entity
 
-Đầu tiên, module `order` công bố named interface `tracking`. File `src/main/java/com/acme/shop/order/tracking/package-info.java`:
+First, the `order` module exposes the `tracking` named interface. File `src/main/java/com/acme/shop/order/tracking/package-info.java`:
 
 ```java
 /**
- * API tra cứu trạng thái đơn hàng cho các module nghiệp vụ khác.
+ * Order status lookup API for other business modules.
  */
 @org.springframework.modulith.NamedInterface("tracking")
 package com.acme.shop.order.tracking;
 ```
 
-Một lập trình viên viết interface:
+A developer writes the interface:
 
 ```java
-// KHÔNG NÊN DÙNG: order/tracking/OrderStatusQueries.java
+// DO NOT USE: order/tracking/OrderStatusQueries.java
 package com.acme.shop.order.tracking;
 
 import com.acme.shop.order.internal.OrderEntity;
@@ -83,10 +83,10 @@ public interface OrderStatusQueries {
 }
 ```
 
-Giả sử `OrderEntity` là public để ví dụ này biên dịch:
+Assume `OrderEntity` is `public` so this example compiles:
 
 ```java
-// order/internal/OrderEntity.java — minh họa kiểu lưu trữ
+// order/internal/OrderEntity.java — persistence type illustration
 package com.acme.shop.order.internal;
 
 import jakarta.persistence.Entity;
@@ -113,10 +113,10 @@ public class OrderEntity {
 }
 ```
 
-Interface `OrderStatusQueries` **đúng vị trí công bố**, nhưng `Optional<OrderEntity>` trong chữ ký đã làm hợp đồng kéo theo kiểu từ `order.internal`. Nếu `shipping` cần thao tác với kết quả, nó bị buộc biết về entity:
+The `OrderStatusQueries` interface sits in **the right exposed location**, yet `Optional<OrderEntity>` in its signature pulls the contract into `order.internal`. If `shipping` needs to work with the result, it is forced to know about the entity:
 
 ```java
-// VÍ DỤ PHỤ THUỘC SAI Ở PHÍA shipping
+// EXAMPLE OF INVALID DEPENDENCY ON shipping'S SIDE
 package com.acme.shop.shipping;
 
 import com.acme.shop.order.tracking.OrderStatusQueries;
@@ -138,21 +138,21 @@ class BadShippingService {
 }
 ```
 
-Vì `shipping` thực sự tham chiếu `OrderEntity`, kiểm chứng kiến trúc có cơ sở phát hiện rằng nó đã phụ thuộc vào phần nội bộ của closed module `order`.
+Because `shipping` actually references `OrderEntity`, architectural verification has grounds to report that it depends on an internal part of the closed `order` module.
 
-### Hậu quả tiềm ẩn
+### Potential consequences
 
-1. **Ràng buộc persistence:** thay entity, tên thuộc tính hoặc mapping JPA kéo theo sửa module `shipping`.
-2. **Lazy-loading và transaction:** người tiêu thụ truy cập quan hệ JPA sau transaction có thể gặp vấn đề nạp dữ liệu lười hoặc giao dịch không đúng phạm vi.
-3. **Rò rỉ dữ liệu:** entity thường có nhiều trường hơn nhu cầu thật, ví dụ thông tin thanh toán hoặc dữ liệu cá nhân.
-4. **Quyền nghiệp vụ bị bỏ qua:** nếu repository hoặc entity mutable được công bố, module khác có thể chỉnh sửa mà không đi qua service chịu trách nhiệm kiểm tra quy tắc.
-5. **Hồi quy lan rộng:** refactor nội bộ không còn độc lập; các test module tiêu thụ có thể hỏng vì thay đổi lẽ ra chỉ thuộc `order`.
+1. **Persistence coupling:** changing entities, field names, or JPA mappings forces edits in `shipping`.
+2. **Lazy loading and transactions:** consumers accessing JPA associations outside a transaction can hit lazy-loading failures or improper transaction scoping.
+3. **Data leakage:** entities often carry more fields than actually needed, such as payment details or personal data.
+4. **Bypassed business rules:** if repositories or mutable entities are exposed, other modules can mutate state without going through the responsible domain service.
+5. **Cascading regressions:** internal refactoring is no longer independent; consuming module tests can break from changes meant to stay internal to `order`.
 
-Không phải mọi hậu quả trên sẽ xảy ra ở mọi ứng dụng; chúng là **rủi ro do lộ chi tiết triển khai**, cần được phòng ngừa từ thiết kế API.
+Not every consequence above hits every application; they are **risks caused by exposing implementation details** that should be prevented at API design time.
 
-## 4. Sửa đúng: dùng DTO thuộc named interface
+## 4. Proper fix: use a DTO inside the named interface
 
-Thay vì trả entity, tạo một **kiểu giá trị công khai tối thiểu** trong chính named interface.
+Instead of returning an entity, create a **minimal public value type** inside the same named interface.
 
 ```java
 // order/tracking/OrderStatus.java
@@ -160,14 +160,14 @@ package com.acme.shop.order.tracking;
 
 import java.util.UUID;
 
-/** Dữ liệu tối thiểu phục vụ nghiệp vụ chuẩn bị giao hàng. */
+/** Minimal data serving shipping preparation logic. */
 public record OrderStatus(
         UUID orderId,
         String state
 ) {}
 ```
 
-Sửa hợp đồng:
+Update the contract:
 
 ```java
 // order/tracking/OrderStatusQueries.java
@@ -176,15 +176,15 @@ package com.acme.shop.order.tracking;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Tra cứu trạng thái; không công bố entity hoặc repository. */
+/** Status lookup; does not expose entities or repositories. */
 public interface OrderStatusQueries {
     Optional<OrderStatus> findById(UUID orderId);
 }
 ```
 
-**Vì sao DTO cần đặt trong cùng phần API được công bố?** Nó xuất hiện trong kiểu trả về của `OrderStatusQueries`, nên module `shipping` phải tham chiếu được `OrderStatus` mà không cần đi qua package nội bộ.
+**Why must the DTO reside in the same exposed API part?** It appears in the return type of `OrderStatusQueries`, so `shipping` must be able to reference `OrderStatus` without reaching into internal packages.
 
-Module `order` tự ánh xạ entity sang DTO. Ví dụ adapter trong `order.internal`:
+The `order` module maps the entity to the DTO itself. Example adapter in `order.internal`:
 
 ```java
 // order/internal/JpaOrderStatusQueries.java
@@ -216,7 +216,7 @@ class JpaOrderStatusQueries implements OrderStatusQueries {
 }
 ```
 
-Đoạn adapter giả định `OrderRepository` có phương thức `findById(UUID)` tương ứng (chẳng hạn một Spring Data repository). Repository và entity vẫn do `order` sở hữu, còn `shipping` chỉ nhận `OrderStatus`. Cần bổ sung các kiểu repository, cấu hình datasource và dữ liệu test thực tế để chạy ví dụ đầy đủ.
+The adapter assumes `OrderRepository` has a corresponding `findById(UUID)` method (e.g., a Spring Data repository). Both repository and entity stay owned by `order`, while `shipping` receives only `OrderStatus`. Add repository types, datasource configuration, and real test data to run the full example.
 
 ```mermaid
 flowchart LR
@@ -231,13 +231,13 @@ flowchart LR
         ADAPTER --> DB
     end
     C -->|"order::tracking"| API
-    C -.->|"không phụ thuộc"| ADAPTER
-    C -.->|"không phụ thuộc"| DB
+    C -.->|"does not depend on"| ADAPTER
+    C -.->|"does not depend on"| DB
 ```
 
-## 5. Giới hạn module tiêu thụ bằng `allowedDependencies`
+## 5. Restricting the consuming module with `allowedDependencies`
 
-Đặt `src/main/java/com/acme/shop/shipping/package-info.java`:
+Place `src/main/java/com/acme/shop/shipping/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -246,7 +246,7 @@ flowchart LR
 package com.acme.shop.shipping;
 ```
 
-Bên `shipping`, chỉ dùng các kiểu công khai thuộc `order::tracking`:
+On `shipping`'s side, use only public types belonging to `order::tracking`:
 
 ```java
 // shipping/ShippingPreparationService.java
@@ -273,64 +273,64 @@ public class ShippingPreparationService {
 }
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-| Tham chiếu từ `shipping` | Trạng thái kỳ vọng | Lý do |
+| Reference from `shipping` | Expected status | Reason |
 | --- | --- | --- |
-| `order.tracking.OrderStatusQueries` | **Hợp lệ** | Thuộc named interface `order::tracking` |
-| `order.tracking.OrderStatus` | **Hợp lệ** | DTO thuộc cùng named interface |
-| `order.internal.OrderEntity` | **Vi phạm** | Kiểu của subpackage nội bộ không được công bố |
-| `order.internal.OrderRepository` | **Vi phạm** | Repository là chi tiết triển khai |
-| Một kiểu public trong package gốc `order` | **Không hợp lệ với quyền hiện tại** | API mặc định khác named interface `tracking` |
-| Một kiểu thuộc `order::events` (nếu tồn tại) | **Không hợp lệ với quyền hiện tại** | `shipping` chỉ được phép dùng `tracking` |
+| `order.tracking.OrderStatusQueries` | **Valid** | Belongs to named interface `order::tracking` |
+| `order.tracking.OrderStatus` | **Valid** | DTO belonging to the same named interface |
+| `order.internal.OrderEntity` | **Violation** | Type from an unexposed internal subpackage |
+| `order.internal.OrderRepository` | **Violation** | Repository is an implementation detail |
+| A public type in `order`'s root package | **Invalid under current permissions** | Default API differs from the `tracking` named interface |
+| A type in `order::events` (if present) | **Invalid under current permissions** | `shipping` may only use `tracking` |
 
-Nếu không khai báo `allowedDependencies`, module tiêu thụ vẫn phải tuân thủ API được công bố của các closed module, nhưng không bị giới hạn bởi danh sách quyền riêng này. Khai báo chính xác `order::tracking` tạo ranh giới **hẹp hơn**.
+Without declaring `allowedDependencies`, a consuming module must still obey exposed APIs of closed modules, yet is not bounded by this dedicated allowlist. Declaring `order::tracking` explicitly creates a **narrower** boundary.
 
-## 6. Các đường rò rỉ khó phát hiện hơn
+## 6. Harder-to-spot leak paths
 
-Không chỉ kiểu trả về trực tiếp: bất kỳ chỗ nào trong hợp đồng public khiến người tiêu thụ phải biết một kiểu nội bộ đều đáng kiểm tra.
+It is not only direct return types: any spot in a public contract forcing consumers to know an internal type deserves checking.
 
-| Vị trí | Ví dụ thiết kế sai | Cách sửa |
+| Location | Flawed design example | Fix |
 | --- | --- | --- |
-| **Tham số** | `void confirm(OrderEntity entity)` | Truyền `UUID orderId` hoặc command DTO công khai |
-| **Kiểu trả về** | `OrderEntity get(UUID id)` | Trả `OrderStatus` hoặc DTO nghiệp vụ |
-| **Generic** | `List<OrderEntity>`, `Optional<InternalPrice>`, `Page<OrderEntity>` | Dùng collection/DTO hợp đồng; tránh gắn người tiêu thụ với persistence |
-| **Checked exception** | `throws InternalOrderException` | Dùng exception thuộc hợp đồng hoặc mô hình kết quả nghiệp vụ |
-| **Kế thừa interface** | `public interface OrderApi extends InternalRepository` | Công bố interface nghiệp vụ độc lập |
-| **Record component** | `record OrderChanged(OrderEntity order)` | Dùng định danh và các giá trị thực sự cần phát |
-| **Annotation/public metadata** | Annotation trên kiểu công khai tham chiếu cấu hình triển khai riêng | Đánh giá mức cần thiết, loại bỏ phụ thuộc không thuộc hợp đồng |
-| **API mặc định** | Chuyển `OrderRepository` lên package gốc `order` | Để ở `order.internal`; chỉ giữ façade công khai ở root nếu thật sự cần |
-| **Package named interface** | Đặt `JpaOrderStatusQueries` hoặc `OrderRepository` vào `order.tracking` | Giữ riêng contract package và internal implementation |
+| **Parameters** | `void confirm(OrderEntity entity)` | Pass `UUID orderId` or a public command DTO |
+| **Return type** | `OrderEntity get(UUID id)` | Return `OrderStatus` or a domain DTO |
+| **Generics** | `List<OrderEntity>`, `Optional<InternalPrice>`, `Page<OrderEntity>` | Use contract collections/DTOs; avoid coupling consumers to persistence |
+| **Checked exceptions** | `throws InternalOrderException` | Use a contract exception or a domain result model |
+| **Interface inheritance** | `public interface OrderApi extends InternalRepository` | Expose an independent domain interface |
+| **Record components** | `record OrderChanged(OrderEntity order)` | Use identifiers and values actually needed by subscribers |
+| **Annotations/public metadata** | Annotation on a public type referencing internal configuration | Assess necessity and remove non-contract dependencies |
+| **Default API** | Moving `OrderRepository` up to `order`'s root package | Keep in `order.internal`; keep only public facades at root if truly needed |
+| **Named interface package** | Placing `JpaOrderStatusQueries` or `OrderRepository` into `order.tracking` | Separate contract packages from internal implementations |
 
-Ví dụ generic vẫn là rò rỉ:
+Generics are still a leak:
 
 ```java
-// KHÔNG NÊN DÙNG
+// DO NOT USE
 public interface OrderHistory {
     java.util.List<com.acme.shop.order.internal.OrderEntity> listRecent();
 }
 ```
 
-Mặc dù caller có thể chỉ dùng `var` mà không import trực tiếp `OrderEntity`, chữ ký API đã gắn hợp đồng vào kiểu nội bộ. Bài test `verify()` **không nên được xem là bảo đảm duy nhất** cho việc phát hiện mọi trường hợp này: nếu chưa có quan hệ phụ thuộc chéo module được phân tích thành vi phạm, có thể cần thêm bài test kiểm tra chữ ký và review kiến trúc.
+Even if callers only use `var` without importing `OrderEntity` directly, the API signature ties the contract to an internal type. The `verify()` test **should not be treated as the sole guarantee** for catching all such cases: if no cross-module dependency has triggered a violation yet, you may need signature checks and architectural review as well.
 
-### Rò rỉ dữ liệu qua kiểu sự kiện
+### Data leaks through event types
 
-Nếu `order` phát sự kiện:
+If `order` publishes an event:
 
 ```java
-// KHÔNG NÊN DÙNG TRONG API events
+// DO NOT USE IN THE events API
 public record OrderPaid(
         com.acme.shop.order.internal.OrderEntity entity
 ) {}
 ```
 
-Module nghe sự kiện sẽ phụ thuộc vào persistence model; event cũng có thể gặp rủi ro serialization hoặc thay đổi schema khi xử lý bất đồng bộ. Hợp đồng tốt hơn là một record mang `orderId`, thời điểm phát sinh và các giá trị nghiệp vụ thiết yếu, thuộc một named interface như `order::events` nếu cần công bố riêng.
+Event-listening modules become coupled to the persistence model; events also risk serialization issues or schema breakage during asynchronous processing. A better contract is a record carrying `orderId`, timestamp, and essential business values, placed in a named interface like `order::events` if exposed separately.
 
-Không nên phát cả entity JPA chỉ vì hệ thống cùng chạy trong một JVM. Truyền **định danh và value object công khai** giúp giảm ảnh hưởng refactor và tránh vô tình phân phối dữ liệu không cần thiết.
+Do not publish entire JPA entities simply because the system runs in a single JVM. Passing **identifiers and public value objects** reduces refactoring blast radius and avoids accidentally distributing unnecessary data.
 
-## 7. Kiểm chứng cấu trúc bằng `ApplicationModules.verify()`
+## 7. Structural verification with `ApplicationModules.verify()`
 
-Viết test JUnit cho mô hình module:
+Write a JUnit test for the module model:
 
 ```java
 // src/test/java/com/acme/shop/ModulithArchitectureTest.java
@@ -348,35 +348,35 @@ class ModulithArchitectureTest {
 }
 ```
 
-Lớp `ShopApplication` ở `com.acme.shop` được gắn `@SpringBootApplication`; các package `order`, `shipping` là application module theo cấu hình mặc định. Giả định dự án có dependency Spring Modulith core và JUnit cần thiết.
+`ShopApplication` in `com.acme.shop` is annotated with `@SpringBootApplication`; packages `order` and `shipping` are application modules by default convention. Assume the project includes the necessary Spring Modulith core and JUnit dependencies.
 
-`verify()` kiểm tra các quy tắc cấu trúc quan trọng, bao gồm **truy cập phần nội bộ của closed module**, giới hạn `allowedDependencies` và **vòng phụ thuộc giữa các module**. Đây là phép kiểm tra mô hình phụ thuộc, không đòi hỏi chạy truy vấn database hoặc khởi tạo toàn bộ `ApplicationContext` chỉ để đánh giá ranh giới.
+`verify()` checks essential structural rules, including **access to internal parts of closed modules**, `allowedDependencies` constraints, and **dependency cycles between modules**. This checks the dependency model without executing database queries or booting the entire `ApplicationContext` just to evaluate boundaries.
 
-### Thí nghiệm PASS/FAIL có kiểm soát
+### Controlled PASS/FAIL experiments
 
-| Thử nghiệm | Thay đổi | Kỳ vọng |
+| Experiment | Change | Expectation |
 | --- | --- | --- |
-| **A — Baseline** | `shipping` chỉ tham chiếu `OrderStatusQueries` và `OrderStatus` | PASS nếu toàn ứng dụng hợp lệ |
-| **B — Truy cập entity** | `shipping` khai báo field/chữ ký kiểu `order.internal.OrderEntity` khi nó đủ `public` | FAIL do phụ thuộc vào phần chưa công bố |
-| **C — Truy cập repository** | `shipping` sử dụng kiểu `order.internal.OrderRepository` public giả lập | FAIL do phụ thuộc nội bộ |
-| **D — Mở sai quyền** | `shipping` tham chiếu kiểu `order::events`, chỉ cho phép `order::tracking` | FAIL do vượt `allowedDependencies` |
-| **E — Rút công bố** | Xóa tạm `@NamedInterface("tracking")` nhưng vẫn dùng `OrderStatusQueries` | FAIL vì package không còn là API công bố |
-| **F — Rò rỉ chữ ký chưa được tiêu thụ** | Thêm `OrderEntity` vào chữ ký một API nhưng không có module ngoài nào dùng kiểu đó | Không được mặc định là FAIL; cần kiểm tra chữ ký API bổ sung |
-| **G — Khôi phục** | Đưa DTO trở lại API, bỏ tham chiếu sai, khôi phục `allowedDependencies` | PASS nếu mô hình hợp lệ |
+| **A — Baseline** | `shipping` references only `OrderStatusQueries` and `OrderStatus` | PASS if the whole application is valid |
+| **B — Accessing entity** | `shipping` declares a field/signature of type `order.internal.OrderEntity` when made `public` | FAIL due to depending on unexposed internals |
+| **C — Accessing repository** | `shipping` uses a simulated `public` `order.internal.OrderRepository` | FAIL due to internal dependency |
+| **D — Exceeding permissions** | `shipping` references a type in `order::events` while only `order::tracking` is allowed | FAIL due to exceeding `allowedDependencies` |
+| **E — Revoking exposure** | Temporarily remove `@NamedInterface("tracking")` while still using `OrderStatusQueries` | FAIL because the package is no longer an exposed API |
+| **F — Unconsumed signature leak** | Add `OrderEntity` to an API signature with no external module using it yet | Must not be assumed to FAIL automatically; requires extra API signature checks |
+| **G — Restore** | Return the DTO to the API, remove invalid references, restore `allowedDependencies` | PASS if the model is valid |
 
-Các kết quả là **kỳ vọng của bài thực hành**, không phải kết quả đã thực thi trên repository này. Trong B và C, nếu kiểu nội bộ là package-private, Java có thể báo lỗi biên dịch trước khi test kiến trúc chạy. Hãy dùng class `public` giả lập cho thí nghiệm, sau đó xóa nó hoặc đưa mã về trạng thái đúng.
+Results are **practice expectations**, not execution outputs run on this repository. In B and C, if the internal type is package-private, Java reports a compile error before the architecture test runs. Use a simulated `public` class for the experiment, then remove it or return the code to its valid state.
 
-**Không nên chỉ thêm dòng `import` không sử dụng** để kiểm tra: quan hệ phụ thuộc thực tế có thể không còn trong bytecode. Hãy tham chiếu kiểu bằng field, tham số, kết quả trả về hoặc lời gọi để thử nghiệm rõ ràng.
+**Do not just add an unused `import` line** to test: the actual dependency may not survive in bytecode. Reference the type via a field, parameter, return type, or call to test unambiguously.
 
-### Cảnh báo quan trọng về giới hạn phát hiện
+### Critical warning about detection limits
 
-`ApplicationModules.verify()` trả lời: *“các phụ thuộc giữa các module có tuân thủ ranh giới đã khai báo không?”* Nó **không phải bộ kiểm tra đầy đủ cho mọi thiết kế API public**. Nếu một repository bị chuyển vào package vốn đã mang `@NamedInterface`, công cụ có thể coi đó là API **hợp lệ theo khai báo** và không biết rằng nhóm kiến trúc **không muốn** công bố repository.
+`ApplicationModules.verify()` answers: *"do cross-module dependencies obey declared boundaries?"* It is **not a complete check for every public API design flaw**. If a repository is moved into a package already annotated with `@NamedInterface`, the tool may treat it as an API **valid by declaration**, unaware that the architecture team **did not intend** to expose a repository.
 
-Tương tự, một chữ ký API chứa kiểu nội bộ có thể là lỗi thiết kế ngay cả khi chưa có module tiêu thụ nào tạo ra một phụ thuộc bị báo vi phạm. Vì vậy, **PASS không đồng nghĩa với “public API không bao giờ lộ kiểu nội bộ”**.
+Likewise, an API signature containing an internal type is a design flaw even before any consuming module creates a flagged dependency. Thus, **PASS does not equate to "the public API never leaks internal types"**.
 
-## 8. Thêm một phép kiểm tra chữ ký API chuyên biệt
+## 8. Adding a dedicated API signature check
 
-Để chặn việc một phương thức cụ thể vô tình trả về kiểu thuộc `.internal.`, có thể bổ sung test phản xạ nhỏ:
+To prevent a specific method from accidentally returning a type under `.internal.`, you can add a small reflection test:
 
 ```java
 // src/test/java/com/acme/shop/order/OrderTrackingContractTest.java
@@ -404,27 +404,27 @@ class OrderTrackingContractTest {
 }
 ```
 
-Với `Optional<OrderStatus>`, test đạt. Với `Optional<com.acme.shop.order.internal.OrderEntity>`, test này báo lỗi **ngay cả khi `shipping` chưa tham chiếu trực tiếp tới entity**.
+With `Optional<OrderStatus>`, this test passes. With `Optional<com.acme.shop.order.internal.OrderEntity>`, it fails **even before `shipping` directly references the entity**.
 
-Đây là một **minh họa kiểm tra một chữ ký cụ thể**, không phải giải pháp tổng quát: nó chưa kiểm tra toàn bộ phương thức, tham số, kế thừa, exception, generic lồng sâu, annotation hay các public type mới. Để kiểm soát API lớn, có thể dùng reflection/ArchUnit hoặc các phép kiểm tra hợp đồng chuyên biệt, triển khai theo quy tắc của dự án và yêu cầu danh mục kiểu được phép công bố.
+This is an **illustration checking one specific signature**, not a universal solution: it does not yet inspect all methods, parameters, inheritance, exceptions, deeply nested generics, annotations, or newly added public types. To govern a large API, use reflection/ArchUnit or dedicated contract checks implemented per project rules and an allowlist of exposed API types.
 
-Một chính sách thực tế cho code review là: **mọi public type trong package API và mọi kiểu tùy chỉnh xuất hiện trong chữ ký API phải được xem xét**. Những kiểu bên ngoài như `String`, `UUID` hoặc `Optional` của JDK không phải chi tiết nội bộ; các kiểu nghiệp vụ tùy chỉnh cần thuộc phần hợp đồng phù hợp hoặc là dependency chung được chấp nhận có chủ đích.
+A practical code review policy is: **every public type in an API package and every custom type appearing in an API signature must be reviewed**. External JDK types like `String`, `UUID`, or `Optional` are not internal details; custom business types must belong to the appropriate contract or be intentionally accepted shared dependencies.
 
-## 9. Kiểm thử hành vi sau khi loại bỏ kiểu bị rò rỉ
+## 9. Testing behavior after removing leaked types
 
-Refactor từ `OrderEntity` sang `OrderStatus` không chỉ thay chữ ký. Cần xác nhận dữ liệu trả về và các chức năng module vẫn đúng.
+Refactoring from `OrderEntity` to `OrderStatus` changes more than signatures. Verify that returned data and module functions remain accurate.
 
-| Phép thử | Phạm vi | Câu hỏi |
+| Check | Scope | Question |
 | --- | --- | --- |
-| **Java compile** | Module cung cấp và tiêu thụ | Imports, method return type và DTO mới có khớp không? |
-| **`ApplicationModules.verify()`** | Cấu trúc module | `shipping` có còn phụ thuộc `order.internal` không? |
-| **Contract signature test** | API public | Chữ ký `OrderStatusQueries` có xuất hiện kiểu `.internal.` không? |
-| **`@ApplicationModuleTest`** | Wiring và logic module `order` | Bean `OrderStatusQueries` có sẵn, mapping DTO có đúng? |
-| **Database/integration** | Entity, repository, transaction | Trạng thái persisted có chuyển thành `OrderStatus` chính xác? |
-| **Event test** | Sự kiện công bố | Event payload không mang entity; listener xử lý đúng? |
-| **Tích hợp liên module** | `order` và `shipping` | `shipping` chuẩn bị giao hàng qua API công bố đúng cách? |
+| **Java compile** | Providing and consuming modules | Do imports, method return types, and the new DTO align? |
+| **`ApplicationModules.verify()`** | Module structure | Does `shipping` still depend on `order.internal`? |
+| **Contract signature test** | Public API | Does `OrderStatusQueries`'s signature contain `.internal.` types? |
+| **`@ApplicationModuleTest`** | `order` module wiring and logic | Is the `OrderStatusQueries` bean available, and is DTO mapping accurate? |
+| **Database/integration** | Entities, repositories, transactions | Does persisted state convert accurately to `OrderStatus`? |
+| **Event tests** | Exposed events | Do event payloads omit entities; do listeners handle them properly? |
+| **Cross-module integration** | `order` and `shipping` | Does `shipping` prepare delivery via the exposed API properly? |
 
-Ví dụ một bài test bootstrapping module:
+Example module bootstrapping test:
 
 ```java
 // src/test/java/com/acme/shop/order/OrderModuleTest.java
@@ -450,107 +450,107 @@ class OrderModuleTest {
 }
 ```
 
-Ví dụ giả định adapter đã được Spring quản lý và môi trường kiểm thử có repository/datasource hoặc test double thích hợp để module khởi động. **Bean tồn tại** không chứng minh mapping đúng. Cần thêm test với một đơn đã lưu, một mã không tồn tại và các tình huống dữ liệu thay đổi để xác nhận `OrderStatus` phản ánh đúng hợp đồng.
+The example assumes the adapter is Spring-managed and the test environment provides a suitable repository/datasource or test double so the module can boot. **A bean existing** does not prove mapping is right. Add tests with a persisted order, a missing ID, and changing data cases to confirm `OrderStatus` fulfills the contract accurately.
 
-Nếu phát sự kiện, test cần kiểm tra payload của record công khai, điều kiện phát, transaction và khả năng xử lý lại theo yêu cầu hệ thống. Một DTO đẹp về mặt cấu trúc vẫn có thể làm lộ **dữ liệu nhạy cảm** qua field, vì vậy cần review ý nghĩa và quyền sử dụng của từng trường.
+If events are published, tests must verify the public record payload, emission conditions, transactions, and replay handling per system requirements. A structurally clean DTO can still expose **sensitive data** via its fields, so review the meaning and permission of every field.
 
-## 10. Quality gate CI chặn rò rỉ trước khi hợp nhất
+## 10. CI quality gate blocking leaks before merge
 
-Đưa test kiến trúc, test hợp đồng API và các test hành vi bắt buộc vào pipeline.
+Include architecture tests, API contract tests, and mandatory behavioral tests in the pipeline.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc Maven:
+Or Maven:
 
 ```bash
 mvn test
 ```
 
-Các bước chất lượng nên bảo đảm:
+Quality steps should guarantee:
 
-1. **Compile PASS:** mọi module tiêu thụ mã và DTO công khai mới mà không tham chiếu kiểu cũ.
-2. **Architecture PASS:** `ApplicationModules.verify()` không phát hiện phụ thuộc tới `order.internal`, giới hạn `allowedDependencies` được duy trì và không có vòng phụ thuộc.
-3. **API contract PASS:** các kiểm tra chuyên biệt về chữ ký và tập kiểu được công bố không phát hiện kiểu nội bộ trong bề mặt API.
-4. **Behavior PASS:** test `@ApplicationModuleTest`, repository, sự kiện và tích hợp chứng minh API mới có hành vi đúng.
-5. **Review PASS:** người duyệt xác nhận không đặt thêm entity/repository/adapter trong named interface hoặc package gốc chỉ để làm mất lỗi biên dịch/kiến trúc.
+1. **Compile PASS:** all modules consume the new public code and DTOs without referencing old types.
+2. **Architecture PASS:** `ApplicationModules.verify()` detects no dependencies on `order.internal`, `allowedDependencies` restrictions hold, and no dependency cycles exist.
+3. **API contract PASS:** dedicated signature and exposed-type checks find no internal types in the API surface.
+4. **Behavior PASS:** `@ApplicationModuleTest`, repository, event, and integration tests prove the new API behaves properly.
+5. **Review PASS:** reviewers confirm no entities, repositories, or adapters were placed in named interfaces or the root package just to eliminate compile/architecture errors.
 
-Một job kiểm thử thất bại phải khiến **CI quality gate thất bại**. Không nên biến lỗi cấu trúc thành cảnh báo được bỏ qua, và cũng không nên chuyển module thành open hoặc mở rộng vô điều kiện `allowedDependencies` để CI xanh.
+A failing test job must cause the **CI quality gate to fail**. Never downgrade structural failures into ignored warnings, and do not switch modules to open or widen `allowedDependencies` unconditionally just to turn CI green.
 
-### Vì sao phải review cả package gốc?
+### Why must you review the root package too?
 
-Trong closed module, các kiểu public ở **package gốc** thường thuộc API mặc định. Do đó đưa `OrderRepository` từ `order.internal` lên `order` cũng có thể **vô tình công bố** kiểu đó mà không cần `@NamedInterface`. Khi kiểm tra API, luôn rà soát **cả named interfaces và unnamed interface**.
+In a closed module, public types in the **root package** generally belong to the default API. Therefore, moving `OrderRepository` from `order.internal` up to `order` can also **accidentally expose** that type without `@NamedInterface`. When auditing APIs, always inspect **both named interfaces and the unnamed interface**.
 
-## 11. Quy trình khắc phục khi phát hiện rò rỉ
+## 11. Remediation workflow when a leak is discovered
 
-Một quy trình sửa có thể áp dụng trong pull request:
+A repair workflow suitable for a pull request:
 
-1. **Xác định nơi rò rỉ:** kiểu nội bộ nằm trực tiếp trong package công bố hay đi qua chữ ký/generic/event payload?
-2. **Liệt kê người tiêu thụ:** module nào import kiểu đó, gọi phương thức nào, dựa vào trường nào?
-3. **Xác định thông tin thực sự cần:** ví dụ `shipping` chỉ cần `orderId` và `state`, không cần `OrderEntity`.
-4. **Thiết kế kiểu hợp đồng:** tạo `OrderStatus` trong `order.tracking`, định nghĩa trạng thái và mã lỗi hợp lý, loại bỏ chi tiết persistence.
-5. **Ánh xạ trong module sở hữu:** `JpaOrderStatusQueries` chuyển entity sang DTO; không buộc người tiêu thụ tự đọc repository.
-6. **Đồng bộ module tiêu thụ:** sửa import, chữ ký và code `shipping` để chỉ dùng `order::tracking`.
-7. **Kiểm chứng ba lớp:** biên dịch, `ApplicationModules.verify()`, contract signature test và các bài test hành vi liên quan.
-8. **Đặt quality gate:** duy trì kiểm tra ở CI để kiểu nội bộ không lọt lại vào API ở lần refactor kế tiếp.
+1. **Locate the leak:** does the internal type sit directly in an exposed package or travel through a signature, generic, or event payload?
+2. **List consumers:** which modules import that type, call which methods, and rely on which fields?
+3. **Identify truly needed data:** e.g., `shipping` only needs `orderId` and `state`, not `OrderEntity`.
+4. **Design the contract type:** create `OrderStatus` in `order.tracking`, define reasonable statuses and error codes, and strip persistence details.
+5. **Map inside the owning module:** `JpaOrderStatusQueries` converts entities to DTOs; never force consumers to read repositories themselves.
+6. **Sync consuming modules:** update imports, signatures, and code in `shipping` to use only `order::tracking`.
+7. **Verify across three layers:** compile, `ApplicationModules.verify()`, contract signature tests, and relevant behavioral tests.
+8. **Enforce a quality gate:** maintain CI checks so internal types cannot sneak back into the API in future refactorings.
 
-Nếu kiểu nội bộ từng được dùng rộng rãi, việc rút bỏ có thể là thay đổi API không tương thích. Cần phối hợp cập nhật mọi module tiêu thụ và đánh giá chính sách phiên bản nếu module còn được phân phối như thư viện độc lập.
+If the internal type was previously used widely, removing it may be a breaking API change. Coordinate updates across all consuming modules and evaluate versioning policies if the module is also distributed as a standalone library.
 
-## 12. Sai lầm thường gặp và cách tránh
+## 12. Common mistakes and how to avoid them
 
-**“Entity được khai báo `public`, vậy có thể trả từ API.”** Java visibility không chứng minh đó là hợp đồng kiến trúc tốt. Entity thường gắn với database và phạm vi transaction; nên chuyển sang DTO.
+**"The entity is declared `public`, so it can be returned from the API."** Java visibility does not prove it is a sound architectural contract. Entities are tied to databases and transaction scopes; convert them to DTOs instead.
 
-**“Nếu `OrderStatusQueries` thuộc `order::tracking`, mọi kiểu trả về của nó đều được phép.”** Không. Named interface không tự công bố `order.internal.OrderEntity` chỉ vì interface hợp lệ tham chiếu tới nó.
+**"If `OrderStatusQueries` belongs to `order::tracking`, any return type on it is allowed."** No. A named interface does not automatically expose `order.internal.OrderEntity` just because a valid interface references it.
 
-**“`verify()` PASS chứng minh không có bất kỳ rò rỉ API nào.”** Không. Nó chủ yếu kiểm tra quan hệ phụ thuộc theo mô hình; muốn chặn kiểu nội bộ trong chữ ký chưa được tiêu thụ, cần kiểm tra chữ ký và review riêng.
+**"`verify()` PASSING proves there are zero API leaks."** No. It primarily checks dependency relationships per the model; blocking internal types in unconsumed signatures requires separate signature checks and reviews.
 
-**“Cứ chuyển repository sang `order.tracking` để hết vi phạm.”** Làm vậy có thể biến repository thành API được công bố; test kiến trúc không biết đội ngũ muốn giữ repository nội bộ. Cần thiết kế một hợp đồng nghiệp vụ thay thế.
+**"Just move the repository to `order.tracking` to eliminate the violation."** Doing so turns the repository into an exposed API; the architecture test cannot know the team intended to keep repositories internal. Design a replacement business contract instead.
 
-**“Chỉ kiểm tra `import` trong source là đủ.”** Không. Kiểu nội bộ có thể xuất hiện trong generic, inheritance, event payload hoặc lời gọi trực tiếp. Một import thừa cũng có thể không tạo quan hệ phụ thuộc trong bytecode.
+**"Checking `import` statements in source is enough."** No. Internal types can appear in generics, inheritance, event payloads, or direct calls. An unused import might also leave no dependency in bytecode.
 
-**“DTO là an toàn tuyệt đối.”** Không. DTO có thể chứa quá nhiều dữ liệu, tham chiếu collection mutable hoặc làm sai semantics. Phải chọn trường cần thiết và test bảo mật/hành vi tương ứng.
+**"DTOs are completely safe."** No. DTOs can carry too much data, hold mutable collections, or misrepresent semantics. Select necessary fields carefully and add corresponding security/behavioral tests.
 
-**“Thêm wildcard vào `allowedDependencies` là cách sửa hợp lệ.”** Quyền rộng hơn không sửa được vấn đề công bố sai loại kiểu, và có thể che khuất vi phạm. Hãy giữ quyền tối thiểu và sửa API ở module sở hữu.
+**"Adding a wildcard to `allowedDependencies` is a valid fix."** Broader permissions do not fix exposing the wrong kind of type, and can mask violations. Keep permissions minimal and fix the API in the owning module.
 
-## 13. Bài thực hành: phát hiện và loại bỏ entity khỏi hợp đồng
+## 13. Practice exercise: detecting and removing an entity from a contract
 
-### Đề bài
+### Prompt
 
-Module `order` công bố `order::tracking`. Bản đầu của `OrderStatusQueries` trả `Optional<OrderEntity>`, nên module `shipping` phụ thuộc vào `order.internal`. Nhiệm vụ là đưa API về hợp đồng ổn định và ngăn hồi quy.
+The `order` module exposes `order::tracking`. The initial version of `OrderStatusQueries` returns `Optional<OrderEntity>`, causing `shipping` to depend on `order.internal`. Your task is to move the API to a stable contract and prevent regressions.
 
-### Các bước
+### Steps
 
-1. **Tạo ranh giới ban đầu:** `order/tracking/package-info.java` khai báo `@NamedInterface("tracking")`; `shipping/package-info.java` cho phép `order::tracking`.
-2. **Tạo lỗi:** cho `OrderStatusQueries.findById` trả `Optional<OrderEntity>` với entity public trong `order.internal`; viết `shipping` tham chiếu thật đến `OrderEntity`.
-3. **Kiểm chứng lỗi:** chạy `ApplicationModules.of(ShopApplication.class).verify()` và giải thích vì sao phụ thuộc của `shipping` vi phạm ranh giới.
-4. **Sửa kiểu hợp đồng:** tạo record `OrderStatus` gồm `orderId` và `state` trong `order.tracking`; đổi interface trả `Optional<OrderStatus>`.
-5. **Sửa implementation:** adapter nội bộ ánh xạ entity sang DTO, không để repository lộ qua chữ ký public.
-6. **Sửa người tiêu thụ:** `shipping` chỉ import `OrderStatusQueries` và `OrderStatus`; chạy lại test kiến trúc.
-7. **Đặt kiểm tra API chuyên biệt:** viết test xác nhận generic return type của `findById` không chứa `.internal.`; mở rộng khi dự án có nhiều API.
-8. **Thử hồi quy khác:** tạm thêm một repository public vào package `order.tracking`. Thảo luận vì sao `verify()` có thể vẫn PASS và vì sao code review/danh mục API bắt buộc phải chặn.
-9. **Khóa CI:** chạy compile, architecture test, contract test, module/database/event/integration tests phù hợp; bảo đảm mọi lỗi bắt buộc làm job thất bại.
+1. **Create initial boundaries:** `order/tracking/package-info.java` declares `@NamedInterface("tracking")`; `shipping/package-info.java` permits `order::tracking`.
+2. **Introduce the flaw:** make `OrderStatusQueries.findById` return `Optional<OrderEntity>` using a public entity in `order.internal`; write code in `shipping` that actually references `OrderEntity`.
+3. **Verify the failure:** run `ApplicationModules.of(ShopApplication.class).verify()` and explain why `shipping`'s dependency violates boundaries.
+4. **Fix the contract type:** create the `OrderStatus` record with `orderId` and `state` in `order.tracking`; change the interface to return `Optional<OrderStatus>`.
+5. **Fix the implementation:** an internal adapter maps entity to DTO without exposing repositories through public signatures.
+6. **Fix the consumer:** `shipping` imports only `OrderStatusQueries` and `OrderStatus`; re-run the architecture test.
+7. **Add a dedicated API check:** write a test confirming the generic return type of `findById` does not contain `.internal.`; generalize as the project grows more APIs.
+8. **Test another regression:** temporarily place a public repository into `order.tracking`. Discuss why `verify()` may still PASS and why code review/API catalog checks must block it.
+9. **Lock in CI:** run compilation, architecture tests, contract tests, and appropriate module/database/event/integration tests; ensure mandatory failures fail the job.
 
-### Tự đánh giá
+### Self-assessment
 
-**1. Kiểu `public` ở `order.internal` có tự trở thành API module không?** Không. Closed module vẫn coi subpackage chưa công bố là nội bộ.
+**1. Does a `public` type in `order.internal` automatically become a module API?** No. Closed modules still treat unexposed subpackages as internal.
 
-**2. Vì sao `Optional<OrderEntity>` là rò rỉ, dù `OrderStatusQueries` ở đúng named interface?** Vì chữ ký public buộc người tiêu thụ phụ thuộc vào một kiểu triển khai không thuộc hợp đồng được công bố.
+**2. Why is `Optional<OrderEntity>` a leak even though `OrderStatusQueries` is in the right named interface?** Because the public signature forces consumers to depend on an implementation type outside the exposed contract.
 
-**3. Vì sao `OrderStatus` cần nằm ở `order.tracking`?** Vì người tiêu thụ phải tham chiếu được kiểu trả về mà không đi vào `order.internal`.
+**3. Why must `OrderStatus` live in `order.tracking`?** Because consumers must be able to reference the return type without entering `order.internal`.
 
-**4. Vì sao phải kiểm tra riêng chữ ký API?** Vì vi phạm có thể nằm trong hợp đồng chưa tạo ra phụ thuộc chéo module bị `verify()` phát hiện; test kiến trúc không thay thế một chính sách kiểm duyệt bề mặt API.
+**4. Why must API signatures be checked separately?** Because a flaw can sit in a contract before any cross-module dependency is detected by `verify()`; architecture tests do not replace an API surface review policy.
 
-**5. Loại test nào xác nhận mapping entity sang DTO đúng?** Test module, database và integration với dữ liệu đại diện; `verify()` chỉ kiểm chứng cấu trúc phụ thuộc.
+**5. Which tests verify that entity-to-DTO mapping is correct?** Module, database, and integration tests with representative data; `verify()` checks dependency structure only.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-**Một named interface sạch phải công bố đúng các kiểu mà module ngoài cần, đồng thời tránh làm lộ entity, repository, adapter và các kiểu nội bộ qua chữ ký, generic, exception hoặc event payload.** Giữ implementation ở `internal`, dùng DTO/port thuộc phần API công bố, hạn chế quyền bên tiêu thụ bằng **`allowedDependencies`**. Chạy **`ApplicationModules.verify()`** để kiểm chứng quan hệ phụ thuộc; bổ sung **kiểm tra chữ ký API** và **`@ApplicationModuleTest`**, test sự kiện, database, tích hợp để bảo vệ cả cấu trúc và hành vi trong **CI quality gate**.
+**A clean named interface must expose strictly the types external modules need, while avoiding leaking entities, repositories, adapters, and internal types through signatures, generics, exceptions, or event payloads.** Keep implementations in `internal`, use DTOs/ports inside the exposed API, and restrict consumer permissions with **`allowedDependencies`**. Run **`ApplicationModules.verify()`** to verify dependency relationships; complement it with **API signature checks**, **`@ApplicationModuleTest`**, event, database, and integration tests to protect both structure and behavior in the **CI quality gate**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Application Modules và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Reference — Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

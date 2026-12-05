@@ -1,27 +1,27 @@
-# Quản lý nhiều module Spring Data trong cùng ứng dụng
+# Managing Multiple Spring Data Modules in the Same Application
 
-Trong chương **Repository** của **SPRING_DATA_COUCHBASE**, một ứng dụng không nhất thiết chỉ dùng Couchbase. Nhiều hệ thống lưu hồ sơ khách hàng ở Couchbase để tận dụng document mapping, truy cập KV và SQL++, nhưng lưu đơn hàng trong PostgreSQL bằng Spring Data JPA, hoặc đồng thời sử dụng Spring Data MongoDB, Redis hay Elasticsearch cho những nhu cầu khác.
+In the **Repository** chapter of **SPRING_DATA_COUCHBASE**, an application does not necessarily use Couchbase alone. Many systems store customer profiles in Couchbase to leverage document mapping, KV access, and SQL++, while storing orders in PostgreSQL with Spring Data JPA, or simultaneously using Spring Data MongoDB, Redis, or Elasticsearch for other needs.
 
-Việc thêm nhiều module Spring Data đem lại API repository nhất quán, nhưng cũng tạo ra những câu hỏi cấu hình: **repository này thuộc datastore nào, entity được ánh xạ bởi module nào, bộ quét repository có chạy chồng lên nhau không, và transaction bao phủ những thao tác nào?**
+Adding multiple Spring Data modules brings a consistent repository API, yet also raises configuration questions: **which datastore does this repository belong to, which module maps this entity, do repository scanners overlap, and which operations does a transaction cover?**
 
-Bài học giải thích các nguyên tắc quản lý nhiều module Spring Data trong cùng một ứng dụng Spring Boot, tập trung vào tổ hợp **Spring Data Couchbase + Spring Data JPA**. Những nguyên tắc này cũng giúp quản lý CouchbaseTemplate, bucket/scope/collection, truy vấn SQL++, index, TTL, CAS và lựa chọn API reactive trong kiến trúc nhiều nguồn dữ liệu.
+This lesson explains the principles for managing multiple Spring Data modules in the same Spring Boot application, focusing on the **Spring Data Couchbase + Spring Data JPA** combination. These principles also help manage `CouchbaseTemplate`, bucket/scope/collection, SQL++ queries, indexes, TTL, CAS, and choosing reactive APIs in a multi-datastore architecture.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao Spring Data cần **strict repository configuration mode** khi classpath có nhiều Spring Data module.
-- Sử dụng repository interface chuyên biệt và annotation domain để xác định repository thuộc Couchbase, JPA hay datastore khác.
-- Tổ chức package và dùng `@EnableCouchbaseRepositories`/`@EnableJpaRepositories` khi cần giới hạn phạm vi quét rõ ràng.
-- Phân biệt entity Couchbase `@Document` với JPA `@Entity`, kể cả các annotation `@Id` và `@Version` có cùng tên nhưng khác ngữ nghĩa.
-- Cấu hình các kết nối độc lập mà không nhầm Couchbase collection với bảng JPA.
-- Hiểu vì sao `@Transactional` **không tự tạo giao dịch nguyên tử xuyên Couchbase và PostgreSQL**.
-- Lựa chọn outbox, eventual consistency, saga hoặc cơ chế đối soát khi cần đồng bộ hai nguồn dữ liệu.
-- Kiểm thử bootstrap, query, index, lỗi transaction và tình huống repository không được nhận diện đúng.
+- Explain why Spring Data needs **strict repository configuration mode** when multiple Spring Data modules exist on the classpath.
+- Use store-specific repository interfaces and domain annotations to identify whether a repository belongs to Couchbase, JPA, or another datastore.
+- Organize packages and use `@EnableCouchbaseRepositories`/`@EnableJpaRepositories` when explicit scanning boundaries are needed.
+- Distinguish Couchbase `@Document` entities from JPA `@Entity` entities, including `@Id` and `@Version` annotations that share names yet differ in semantics.
+- Configure independent connections without confusing a Couchbase collection with a JPA table.
+- Understand why `@Transactional` **does not automatically create an atomic transaction across Couchbase and PostgreSQL**.
+- Choose outbox, eventual consistency, saga, or reconciliation mechanisms when synchronizing two datastores.
+- Test bootstrap, queries, indexes, transaction failures, and scenarios where repositories are misassigned.
 
-## 2. Một ứng dụng, nhiều Spring Data module
+## 2. One Application, Multiple Spring Data Modules
 
-Ví dụ Gradle Groovy DSL:
+Gradle Groovy DSL example:
 
 ```groovy
 dependencies {
@@ -31,47 +31,47 @@ dependencies {
 }
 ```
 
-Dự án dùng Spring Boot thường quản lý phiên bản dependency qua BOM. Ví dụ này chỉ minh họa **hai module dữ liệu**, chưa gồm các dependency web, test hoặc observability.
+Projects using Spring Boot typically manage dependency versions via a BOM. This example illustrates only **the two data modules**, omitting web, test, or observability dependencies.
 
-Spring Data Commons cung cấp các khái niệm chung như `Repository`, `CrudRepository`, `Pageable` và quy ước derived query. Tuy nhiên, hai module có cách ánh xạ và truy cập rất khác nhau:
+Spring Data Commons provides shared abstractions such as `Repository`, `CrudRepository`, `Pageable`, and derived query conventions. However, the two modules differ substantially in mapping and access:
 
-| Tiêu chí | Spring Data Couchbase | Spring Data JPA |
+| Criterion | Spring Data Couchbase | Spring Data JPA |
 | --- | --- | --- |
-| Kiểu dữ liệu | JSON document | Hàng trong bảng quan hệ |
+| Data model | JSON document | Row in a relational table |
 | Repository | `CouchbaseRepository<T, ID>` | `JpaRepository<T, ID>` |
-| Entity mapping | `@Document` của Couchbase | `@Entity` của Jakarta Persistence |
-| Định danh | Document key qua Spring Data `@Id` | Primary key qua JPA `@Id` |
+| Entity mapping | Couchbase `@Document` | Jakarta Persistence `@Entity` |
+| Identifier | Document key via Spring Data `@Id` | Primary key via JPA `@Id` |
 | Namespace | Bucket / scope / collection | Database / schema / table |
-| Đọc theo ID | Thường qua KV | Qua JPA/ORM và SQL |
-| Lọc theo trường | SQL++ và Couchbase index | JPQL/SQL và RDBMS index |
-| Lạc quan khi ghi | CAS/`@Version` của Spring Data Couchbase | Optimistic version của JPA |
-| Expiration | TTL của Couchbase | Không mặc nhiên có cùng TTL |
-| Transaction | Couchbase transactions theo API được hỗ trợ | JPA transaction manager của datasource |
+| Read by ID | Typically via KV | Via JPA/ORM and SQL |
+| Filter by fields | SQL++ and Couchbase indexes | JPQL/SQL and RDBMS indexes |
+| Optimistic writes | CAS/`@Version` from Spring Data Couchbase | JPA optimistic version |
+| Expiration | Couchbase TTL | No default equivalent TTL |
+| Transactions | Couchbase transactions via supported APIs | Datasource JPA transaction manager |
 
-Tên `save` hay `findById` giống nhau **không có nghĩa đường thực thi, ngữ nghĩa insert/update, phạm vi transaction hoặc hiệu năng giống nhau**.
+Identical method names like `save` or `findById` **do not mean identical execution paths, insert/update semantics, transaction scope, or performance**.
 
-## 3. Strict repository configuration mode
+## 3. Strict Repository Configuration Mode
 
-Khi nhiều module Spring Data cùng hiện diện, framework phải xác định **repository factory** phù hợp cho mỗi interface. Spring Data có thể chuyển sang chế độ nhận diện chặt hơn, thường gọi là *strict repository configuration mode*.
+When multiple Spring Data modules are present, the framework must determine the right **repository factory** for each interface. Spring Data switches to a stricter identification mode, commonly referred to as *strict repository configuration mode*.
 
-Log có thể xuất hiện nội dung như sau:
+Logs may show a message such as:
 
 ```text
 Multiple Spring Data modules found,
 entering strict repository configuration mode
 ```
 
-Đây là **thông báo**, không nhất thiết là lỗi. Lỗi xảy ra khi Spring Data không thể xác định an toàn repository ứng viên thuộc datastore nào, hoặc khi nhiều cấu hình quét cùng một repository dẫn đến bean trùng.
+This is an **informational message**, not necessarily an error. Errors occur when Spring Data cannot safely assign a candidate repository to a datastore, or when multiple configurations scan the same repository and produce duplicate beans.
 
-### 3.1. Ba tín hiệu để phân định module
+### 3.1. Three Signals for Module Disambiguation
 
-1. **Interface repository chuyên biệt:** `CouchbaseRepository`, `JpaRepository`, `MongoRepository`... thể hiện rõ module mong muốn.
-2. **Annotation đặc thù của domain:** Couchbase `@Document`, JPA `@Entity`... giúp nhận diện entity thuộc store nào.
-3. **Phạm vi repository scanning:** cấu hình rõ mỗi module chỉ quét package repository của chính mình.
+1. **Store-specific repository interfaces:** `CouchbaseRepository`, `JpaRepository`, `MongoRepository`... clearly indicate the intended module.
+2. **Store-specific domain annotations:** Couchbase `@Document`, JPA `@Entity`... help identify which store owns the entity.
+3. **Repository scanning boundaries:** explicitly configure each module to scan only its own repository package.
 
-Các tín hiệu này cần được sử dụng nhất quán. Đường dẫn package không phải dữ liệu tự động định danh datastore; nó có ý nghĩa khi được đặt trong cấu hình scan tương ứng.
+Use these signals consistently. A package path alone is not automatic datastore metadata; it takes effect when paired with matching scan configuration.
 
-### 3.2. Ví dụ repository mơ hồ
+### 3.2. Example of an Ambiguous Repository
 
 ```java
 package com.example.shop.shared;
@@ -83,9 +83,9 @@ public interface AmbiguousRepository
 }
 ```
 
-Nếu `UnmarkedRecord` không mang annotation đặc thù và classpath có cả Couchbase lẫn JPA, Spring Data có thể không có đủ căn cứ để gán interface vào một module. Một interface quá chung dùng `Repository<...>` cũng có rủi ro tương tự.
+If `UnmarkedRecord` carries no store-specific annotation and both Couchbase and JPA are on the classpath, Spring Data may lack sufficient evidence to assign the interface to a module. An overly generic interface extending `Repository<...>` carries the same risk.
 
-Nên viết rõ:
+Instead, declare explicitly:
 
 ```java
 package com.example.shop.customer.couchbase;
@@ -97,7 +97,7 @@ public interface CustomerRepository
 }
 ```
 
-Và repository thuộc JPA:
+And the JPA repository:
 
 ```java
 package com.example.shop.order.jpa;
@@ -109,9 +109,9 @@ public interface OrderRepository
 }
 ```
 
-## 4. Thiết kế package theo ranh giới datastore
+## 4. Package Design Along Datastore Boundaries
 
-Cấu trúc đề xuất:
+Recommended structure:
 
 ```text
 com.example.shop
@@ -132,19 +132,19 @@ com.example.shop
     └── OrderCustomerSyncService.java
 ```
 
-Cách tổ chức này đảm bảo:
+This organization ensures:
 
-- Repository Couchbase nằm trong `customer.couchbase`, dễ đặt vào phạm vi quét của Couchbase.
-- Repository JPA nằm trong `order.jpa`, dễ đặt vào phạm vi quét JPA.
-- Mỗi persistence entity có mapping và lifecycle riêng.
-- Service có thể phối hợp nhiều repository, nhưng phải chủ động quản lý tính nhất quán.
-- Khi mở rộng thêm MongoDB hoặc Elasticsearch, có thể thêm adapter/package riêng thay vì trộn mọi repository vào một package không phân biệt.
+- Couchbase repositories live under `customer.couchbase`, easy to place within Couchbase scanning scope.
+- JPA repositories live under `order.jpa`, easy to place within JPA scanning scope.
+- Each persistence entity has its own mapping and lifecycle.
+- Services can coordinate multiple repositories, while taking explicit responsibility for consistency.
+- When adding MongoDB or Elasticsearch later, separate adapters/packages can be added rather than mixing all repositories in an undifferentiated package.
 
-Đây là **quy ước kiến trúc**, không phải cấu trúc folder bắt buộc của Spring.
+This is an **architectural convention**, not a mandatory folder layout enforced by Spring.
 
-## 5. Entity Couchbase và repository của nó
+## 5. The Couchbase Entity and Its Repository
 
-Giả sử dữ liệu khách hàng đặt tại bucket `appdata`, scope `sales`, collection `customers`.
+Suppose customer data is stored in bucket `appdata`, scope `sales`, collection `customers`.
 
 ```java
 package com.example.shop.customer.couchbase;
@@ -219,12 +219,12 @@ public class CustomerDocument {
 }
 ```
 
-Các annotation cần chú ý:
+Annotations to watch:
 
-- `org.springframework.data.couchbase.core.mapping.Document`: đây là document Couchbase, **không** phải annotation MongoDB dù cùng tên `Document`.
-- `org.springframework.data.annotation.Id`: đánh dấu **document key**, ví dụ `customer::tenant-a::C102`.
-- `@Scope` và `@Collection`: xác định đích lưu trữ bên trong bucket; không tự tạo scope/collection.
-- `org.springframework.data.annotation.Version`: phục vụ optimistic locking dựa trên CAS; không phải JPA version.
+- `org.springframework.data.couchbase.core.mapping.Document`: this is a Couchbase document, **not** MongoDB's annotation despite sharing the name `Document`.
+- `org.springframework.data.annotation.Id`: marks the **document key**, e.g., `customer::tenant-a::C102`.
+- `@Scope` and `@Collection`: specify the storage target inside the bucket; they do not create the scope/collection automatically.
+- `org.springframework.data.annotation.Version`: serves CAS-based optimistic locking; it is not JPA's version annotation.
 
 Repository:
 
@@ -244,11 +244,11 @@ public interface CustomerRepository
 }
 ```
 
-`findById` nhận một **document key hoàn chỉnh** và thường dùng đường KV. Các phương thức `findByTenantId...` lọc theo trường JSON và thường thực thi bằng SQL++; chúng cần index và có thể chịu ảnh hưởng scan consistency.
+`findById` accepts a **complete document key** and typically uses the KV path. Methods like `findByTenantId...` filter by JSON fields and usually execute via SQL++; they require indexes and may be subject to scan consistency.
 
-## 6. Entity JPA cần mapping độc lập
+## 6. JPA Entities Need Independent Mapping
 
-Ví dụ đơn hàng nằm trong bảng PostgreSQL:
+Example order stored in a PostgreSQL table:
 
 ```java
 package com.example.shop.order.jpa;
@@ -290,7 +290,7 @@ public class OrderEntity {
 }
 ```
 
-Repository JPA:
+JPA Repository:
 
 ```java
 package com.example.shop.order.jpa;
@@ -305,15 +305,15 @@ public interface OrderRepository
 }
 ```
 
-Ở đây `OrderEntity.customerKey` chỉ lưu một **tham chiếu nghiệp vụ** đến document key của customer. PostgreSQL không tự tạo foreign key đến một document Couchbase; JPA cũng không tự join SQL với SQL++ như join hai bảng trong một RDBMS.
+Here `OrderEntity.customerKey` merely stores a **business reference** to the customer's document key. PostgreSQL does not enforce a foreign key to a Couchbase document; nor does JPA automatically join SQL with SQL++ like joining two tables in one RDBMS.
 
-**Không nên gắn đồng thời `@Entity` JPA và `@Document` Couchbase lên cùng class** chỉ để chia sẻ cấu trúc dữ liệu. Cách này làm ranh giới module mơ hồ và có thể tạo vấn đề về mapping, lifecycle, version và repo discovery.
+**Do not place both JPA `@Entity` and Couchbase `@Document` on the same class** just to share data structure. That blurs module boundaries and creates issues with mapping, lifecycle, versioning, and repository discovery.
 
-Nếu hai store cùng cần một số thuộc tính, chia sẻ **DTO/domain model không phụ thuộc persistence**, sau đó chuyển đổi sang `CustomerDocument` hoặc `OrderEntity` tại adapter thích hợp.
+If both stores share some properties, share a **persistence-agnostic DTO/domain model**, then convert to `CustomerDocument` or `OrderEntity` at the respective adapter.
 
-## 7. Cấu hình quét repository rõ ràng
+## 7. Explicit Repository Scanning Configuration
 
-Ví dụ cấu hình tường minh:
+Explicit configuration example:
 
 ```java
 package com.example.shop.config;
@@ -333,20 +333,20 @@ public class RepositoryConfiguration {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Couchbase repository scanner quét package `customer.couchbase` và các package con của nó.
-2. JPA repository scanner quét package `order.jpa` và các package con tương ứng.
-3. Mỗi interface được tạo bởi đúng factory, đúng store.
-4. Các bean hạ tầng như Couchbase operations, datasource và JPA entity manager vẫn phải được cấu hình hợp lệ.
+1. The Couchbase repository scanner scans `customer.couchbase` and its subpackages.
+2. The JPA repository scanner scans `order.jpa` and its corresponding subpackages.
+3. Each interface is instantiated by the right factory for the right store.
+4. Infrastructure beans such as Couchbase operations, datasource, and JPA entity manager must still be properly configured.
 
-Trong Spring Boot, nhiều trường hợp auto-configuration tự quét repository đúng nhờ interface chuyên biệt và các điều kiện phát hiện module. **Không phải ứng dụng đa module nào cũng bắt buộc dùng hai annotation `@Enable...Repositories`.** Cấu hình tường minh hữu ích nhất khi package phức tạp, nhiều module có entity mơ hồ hoặc các lần quét chồng nhau.
+In Spring Boot, auto-configuration often scans repositories accurately thanks to specialized interfaces and module detection rules. **Not every multi-module app requires explicit `@Enable...Repositories` annotations.** Explicit configuration is most helpful when package layouts are complex, multiple modules have ambiguous entities, or scans overlap.
 
-Không nên vừa bật nhiều cấu hình quét rộng vừa bật các cấu hình quét hẹp rồi mặc định mọi bean sẽ được tạo đúng một lần. Kiểm tra behavior của Spring Boot và Spring Data đang dùng.
+Do not mix broad scanners with narrow scanners and assume every bean will be created exactly once. Verify the behavior of your Spring Boot and Spring Data versions.
 
-### Sử dụng `basePackageClasses`
+### Using `basePackageClasses`
 
-Trong các phiên bản hỗ trợ, có thể tham chiếu class làm mốc thay cho chuỗi package:
+In supported versions, you can reference marker classes instead of package strings:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -360,11 +360,11 @@ public class RepositoryConfiguration {
 }
 ```
 
-Ví dụ này giả định đã import `CustomerRepository` và `OrderRepository` đúng package. Nếu tên hoặc khả năng của attribute thay đổi theo phiên bản, đối chiếu API tương ứng trước khi áp dụng.
+This example assumes `CustomerRepository` and `OrderRepository` are imported from their respective packages. If attribute names or behavior vary by version, check the corresponding API reference before applying.
 
-## 8. Cấu hình kết nối là trách nhiệm riêng của mỗi store
+## 8. Connection Configuration Is Each Store's Own Responsibility
 
-Ví dụ `application.yml` cho môi trường phát triển:
+Development `application.yml` example:
 
 ```yaml
 spring:
@@ -387,21 +387,21 @@ spring:
       ddl-auto: validate
 ```
 
-Đây là ví dụ định hướng, **không phải cấu hình production**. Trong môi trường thực, dùng secret manager, TLS, quyền tối thiểu, timeout, connection pool và các kiểm soát vận hành phù hợp. Tên property chính xác cần được xác minh với phiên bản Spring Boot của dự án.
+This is a guiding example, **not a production configuration**. In real environments, use a secret manager, TLS, least-privilege permissions, timeouts, connection pooling, and operational controls. Exact property names should be verified against your project's Spring Boot version.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- `spring.couchbase`: thông số cluster/kết nối Couchbase.
-- `spring.data.couchbase.bucket-name`: bucket cho Spring Data Couchbase.
-- `@Scope`/`@Collection`: scope và collection trong Couchbase; **không phải** JPA schema/table.
-- `spring.datasource`/`spring.jpa`: JDBC datasource và cấu hình ORM.
-- `@Table(name = "orders")`: bảng PostgreSQL; **không** phải Couchbase collection.
+- `spring.couchbase`: Couchbase cluster/connection settings.
+- `spring.data.couchbase.bucket-name`: bucket for Spring Data Couchbase.
+- `@Scope`/`@Collection`: scope and collection in Couchbase; **not** JPA schema/table.
+- `spring.datasource`/`spring.jpa`: JDBC datasource and ORM settings.
+- `@Table(name = "orders")`: PostgreSQL table; **not** a Couchbase collection.
 
-Nếu ứng dụng dùng nhiều Couchbase buckets/clusters, đây còn là bài toán **nhiều Couchbase operations/template**, khác với việc cài thêm một module JPA. Chỉ tách package chưa đủ để ánh xạ hai cluster; cần cấu hình operations và repository đúng đích theo phiên bản Spring Data.
+If an application uses multiple Couchbase buckets/clusters, that is additionally a **multi-Couchbase-operations/template** problem, distinct from adding a JPA module. Separating packages alone is not enough to route to two clusters; configure operations and repositories per target according to your Spring Data version.
 
-## 9. `@Id`, `@Version`, `save` và transaction không thể suy từ tên chung
+## 9. `@Id`, `@Version`, `save`, and Transactions Cannot Be Inferred from Shared Names
 
-Cả Couchbase và JPA đều có `@Id`, `@Version`, `save` và `findById` nhưng ý nghĩa cụ thể khác nhau.
+Both Couchbase and JPA have `@Id`, `@Version`, `save`, and `findById`, yet their concrete semantics differ.
 
 ```java
 CustomerDocument customer =
@@ -414,20 +414,20 @@ OrderEntity order =
             .orElseThrow();
 ```
 
-| Câu hỏi | Couchbase | JPA |
+| Question | Couchbase | JPA |
 | --- | --- | --- |
-| ID định vị ở đâu? | Key của document trong collection | Primary key trong bảng |
-| `save` làm gì? | Ghi theo entity/document state, có thể liên quan insert/replace/upsert và CAS | Persist/merge theo JPA entity state |
-| `@Version` là gì? | Metadata/CAS được Spring Data sử dụng | Optimistic locking version theo ORM |
-| Có TTL tự động? | Có thể cấu hình expiration của document | Không mặc định cùng cơ chế |
-| Query theo trường | SQL++ với Couchbase index | JPQL/SQL với RDBMS index |
-| Giao dịch là của ai? | Couchbase transaction context được hỗ trợ | JPA transaction manager |
+| Where does the ID locate records? | Document key in a collection | Primary key in a table |
+| What does `save` do? | Writes by entity/document state; may involve insert/replace/upsert and CAS | Persist/merge per JPA entity state |
+| What is `@Version`? | Metadata/CAS used by Spring Data | ORM optimistic locking version |
+| Automatic TTL? | Document expiration can be configured | No default equivalent mechanism |
+| Field queries | SQL++ with Couchbase indexes | JPQL/SQL with RDBMS indexes |
+| Whose transaction? | Supported Couchbase transaction context | JPA transaction manager |
 
-Đừng tạo một generic service giả định rằng tất cả `CrudRepository` có semantics giống nhau. API chung giúp chia sẻ *mẫu tổ chức*, không xóa đi đặc tính riêng của datastore.
+Do not build a generic service assuming all `CrudRepository` implementations share identical semantics. Common APIs allow sharing *structural patterns*, without erasing datastore-specific characteristics.
 
-## 10. Một service gọi Couchbase và JPA: không có atomic commit chung
+## 10. One Service Calling Couchbase and JPA: No Shared Atomic Commit
 
-Ví dụ nghiệp vụ đặt hàng, lưu đơn hàng ở PostgreSQL và ghi dấu trạng thái trên document khách hàng ở Couchbase:
+Example order placement workflow: saving the order in PostgreSQL and updating a status flag on the customer document in Couchbase:
 
 ```java
 package com.example.shop.integration;
@@ -455,7 +455,7 @@ public class CheckoutService {
         CustomerDocument customer = customers.findById(customerKey)
                 .orElseThrow(() ->
                         new IllegalArgumentException(
-                                "Customer không tồn tại"));
+                                "Customer does not exist"));
 
         OrderEntity order =
                 orders.save(new OrderEntity(customerKey, "NEW"));
@@ -468,80 +468,80 @@ public class CheckoutService {
 }
 ```
 
-Đoạn mã minh họa **rủi ro nhất quán**, chưa phải cách triển khai tốt cho nghiệp vụ production. Một lỗi sau `orders.save` có thể khiến đơn hàng đã được commit ở PostgreSQL nhưng thay đổi customer ở Couchbase không thành công. Ngay cả thứ tự commit có thể khác tùy phạm vi transaction thực tế.
+This snippet illustrates **consistency risk**, not a production-ready implementation. An error after `orders.save` can leave the order committed in PostgreSQL while the Couchbase customer update fails. Even the commit order can vary depending on actual transaction boundaries.
 
-### Vì sao không chỉ thêm `@Transactional`?
+### Why Is Adding `@Transactional` Not Enough?
 
-`@Transactional` sử dụng **transaction manager được chọn** cho thao tác tham gia transaction. Trong ứng dụng nhiều datastore:
+`@Transactional` uses the **selected transaction manager** for participating operations. In a multi-datastore application:
 
-- JPA thường dùng một transaction manager gắn với datasource quan hệ.
-- Couchbase có cơ chế transaction riêng theo API/manager được hỗ trợ ở phiên bản dùng.
-- Nếu tồn tại nhiều transaction manager, thiếu lựa chọn cụ thể có thể dẫn đến nhập nhằng hoặc chọn manager không đúng.
-- **Transaction JPA không tự bao bọc Couchbase mutation**, và transaction Couchbase không tự quản lý PostgreSQL.
-- Hai transaction managers riêng biệt không tự trở thành một distributed transaction ACID.
+- JPA normally uses a transaction manager bound to the relational datasource.
+- Couchbase has its own transaction mechanism per the supported API/manager in your version.
+- When multiple transaction managers exist, failing to specify one explicitly can cause ambiguity or select the wrong manager.
+- **A JPA transaction does not automatically wrap Couchbase mutations**, and a Couchbase transaction does not manage PostgreSQL.
+- Two separate transaction managers do not automatically form an ACID distributed transaction.
 
 ```mermaid
 flowchart TD
     A["CheckoutService"] --> B["orders.save"]
     A --> C["customers.save"]
     B --> D["JPA/PostgreSQL transaction"]
-    C --> E["Couchbase mutation hoặc transaction"]
-    D --> F["Commit có thể thành công"]
-    E --> G["Commit có thể thất bại"]
-    F --> H["Trạng thái hai store có thể lệch"]
+    C --> E["Couchbase mutation or transaction"]
+    D --> F["Commit may succeed"]
+    E --> G["Commit may fail"]
+    F --> H["State of the two stores may diverge"]
     G --> H
     H --> I["Outbox / saga / reconciliation"]
 ```
 
-Couchbase transaction chỉ bảo vệ những thao tác Couchbase nằm **trong transaction context** và được API hỗ trợ. Nó không mặc nhiên biến một service phối hợp JPA + Couchbase thành transaction xuyên hai hệ thống.
+A Couchbase transaction only protects Couchbase operations executing **inside the transaction context** via supported APIs. It does not automatically turn a service coordinating JPA + Couchbase into a cross-system transaction.
 
-## 11. Chiến lược nhất quán xuyên datastore
+## 11. Cross-Datastore Consistency Strategies
 
-| Nhu cầu | Chiến lược thường phù hợp | Rủi ro phải xử lý |
+| Requirement | Usually suitable strategy | Risks to handle |
 | --- | --- | --- |
-| Chỉ tổng hợp dữ liệu để đọc | Service gọi cả hai repository | Timeout, kết quả không cùng snapshot |
-| Một store là nguồn dữ liệu chuẩn, store kia là read model | Outbox/event-driven update | Eventual consistency, retry, sự kiện trùng |
-| Workflow nhiều bước có trạng thái trung gian | Saga/state machine | Bù trừ, idempotency, lỗi kéo dài |
-| Bất biến chỉ nằm trong Couchbase | Couchbase transaction | Mọi mutation cần tham gia context |
-| Bất biến chỉ nằm trong RDBMS | JPA transaction | Phạm vi datasource và transaction manager |
-| Cần bất biến ngay lập tức trên hai store | Xem lại ranh giới dữ liệu và kiến trúc | Không giả định ACID xuyên store nếu thiếu cơ chế được chứng minh |
+| Aggregate data for reads only | Service calls both repositories | Timeouts, results not from a single snapshot |
+| One store is system of record, the other is a read model | Outbox / event-driven update | Eventual consistency, retries, duplicate events |
+| Multi-step workflow with intermediate states | Saga / state machine | Compensations, idempotency, prolonged failures |
+| Invariant strictly inside Couchbase | Couchbase transaction | All mutations must participate in context |
+| Invariant strictly inside RDBMS | JPA transaction | Datasource and transaction manager boundaries |
+| Need immediate invariant across both stores | Revisit data boundaries and architecture | Never assume cross-store ACID without a proven mechanism |
 
-### 11.1. Ví dụ outbox khi JPA là nguồn sự thật
+### 11.1. Outbox Example When JPA Is the Source of Truth
 
-Luồng khả thi:
+Viable flow:
 
 ```text
-Trong một JPA transaction:
+Inside a JPA transaction:
   INSERT orders
   INSERT outbox_events
           |
           v
-Dispatcher phát event
+Dispatcher publishes event
           |
           v
-Consumer cập nhật Couchbase
+Consumer updates Couchbase
           |
           v
-Đánh dấu đã xử lý / đối soát
+Mark processed / reconcile
 ```
 
-- Outbox event được ghi **cùng transaction JPA** với đơn hàng, tránh mất sự kiện khi order đã commit.
-- Consumer Couchbase phải dùng `eventId` hoặc version để xử lý **idempotent**.
-- Nếu event phát hai lần, mutation không được nhân đôi điểm hoặc trạng thái.
-- Nếu Couchbase tạm không hoạt động, hệ thống cần retry theo backoff, dead-letter/escalation và đối soát.
-- Sự nhất quán là **eventual**: ứng dụng phải chấp nhận khoảng trễ cập nhật read model.
+- The outbox event is written in the **same JPA transaction** as the order, preventing lost events when the order commits.
+- The Couchbase consumer must use `eventId` or version for **idempotent** processing.
+- If an event is delivered twice, the mutation must not double-increment points or corrupt state.
+- If Couchbase is temporarily unavailable, the system needs backoff retries, dead-letter/escalation handling, and reconciliation.
+- Consistency is **eventual**: the application must tolerate a replication delay for the read model.
 
-Outbox không tự tạo exactly-once delivery; nó cung cấp nền tảng để xử lý delivery ít nhất một lần một cách an toàn.
+Outbox does not magically create exactly-once delivery; it provides the foundation to handle at-least-once delivery safely.
 
-### 11.2. Khi nào nên ưu tiên một nguồn sự thật?
+### 11.2. When to Prefer a Single Source of Truth?
 
-Nếu nghiệp vụ thực sự cần một ràng buộc chặt xuyên nhiều entity tại thời điểm commit, đặt các entity chịu cùng bất biến trong một ranh giới transaction được hỗ trợ thường đơn giản hơn cố ép hai datastore cùng commit. Có thể dùng một store làm nguồn sự thật và dùng store kia cho read model/tìm kiếm/tối ưu truy cập.
+If business logic genuinely requires a strict cross-entity constraint at commit time, placing the entities sharing that invariant within one supported transaction boundary is usually simpler than forcing two datastores to commit together. You can keep one store as the source of truth and use the other for read models, search, or access optimization.
 
-## 12. Cấu hình module đúng chưa đủ: Couchbase vẫn có index, TTL và CAS
+## 12. Correct Module Configuration Is Not Enough: Couchbase Still Has Indexes, TTL, and CAS
 
-Sau khi repository bootstrap thành công, từng phương thức Couchbase vẫn có yêu cầu vận hành riêng.
+Once repositories bootstrap cleanly, each Couchbase operation still carries its own operational requirements.
 
-### Đọc theo document key
+### Reading by Document Key
 
 ```java
 CustomerDocument customer =
@@ -550,9 +550,9 @@ CustomerDocument customer =
             .orElseThrow();
 ```
 
-`findById` thường truy cập KV theo key. Không cần SQL++ secondary index để định vị key.
+`findById` normally accesses KV by key. No SQL++ secondary index is required to locate the key.
 
-### Tìm theo JSON qua SQL++
+### Searching JSON via SQL++
 
 ```java
 List<CustomerDocument> result =
@@ -560,26 +560,26 @@ List<CustomerDocument> result =
                 "tenant-a", "ACTIVE");
 ```
 
-Query này thường dùng SQL++ và cần index phù hợp:
+This query typically uses SQL++ and requires an appropriate index:
 
 ```sql
 CREATE INDEX ix_customers_tenant_status
 ON `appdata`.`sales`.`customers` (tenantId, status);
 ```
 
-Index tạo trên collection Couchbase không thay thế index RDBMS của JPA. Cần xem `EXPLAIN` và query thực tế; Spring Data có thể thêm điều kiện loại entity hoặc metadata khi mapping.
+An index created on a Couchbase collection does not replace JPA's RDBMS indexes. Inspect `EXPLAIN` and the actual query; Spring Data may add entity type discrimination or metadata predicates during mapping.
 
-### TTL và tính nhất quán
+### TTL and Consistency
 
-Document Couchbase có TTL có thể hết hạn, khiến KV lookup không còn tìm thấy; bảng JPA không tự hết hạn theo cùng cơ chế. Các query SQL++ có thể dùng index cập nhật bất đồng bộ, nên số liệu theo thuộc tính có thể chậm thấy một mutation mới ở mức scan consistency thấp.
+Couchbase documents with TTL can expire, causing KV lookups to return empty; JPA tables do not automatically expire via the same mechanism. SQL++ queries can use asynchronously updated indexes, so attribute-based counts or reads may lag behind recent writes under low scan consistency.
 
-### CAS và `@Version`
+### CAS and `@Version`
 
-Couchbase `@Version` có thể bảo vệ ghi khi CAS còn khớp. JPA `@Version` bảo vệ entity quan hệ theo cơ chế ORM. **Hai phiên bản này độc lập**, không thể dùng CAS Couchbase để rollback JPA hay ngược lại.
+Couchbase `@Version` protects writes while CAS matches. JPA `@Version` protects relational entities via ORM mechanisms. **These two versions are independent**; Couchbase CAS cannot roll back JPA, nor vice versa.
 
-## 13. Khi nào dùng CouchbaseTemplate, khi nào dùng repository?
+## 13. When to Use `CouchbaseTemplate`, When to Use Repository?
 
-Repository lý tưởng cho CRUD, derived query và phân tách interface. Khi cần thao tác KV tùy chỉnh, điều kiện ghi, TTL cụ thể hoặc truy vấn nâng cao, ứng dụng có thể dùng `CouchbaseTemplate`/operations hoặc SDK phù hợp.
+Repositories are ideal for CRUD, derived queries, and clean interfaces. When you need custom KV operations, write preconditions, explicit TTLs, or advanced queries, the application can use `CouchbaseTemplate`/operations or the appropriate SDK.
 
 ```java
 package com.example.shop.customer.couchbase;
@@ -603,55 +603,55 @@ public class CustomerWriteService {
 }
 ```
 
-`insertById` thể hiện ý định insert-only trên key. API và chữ ký fluent operations cần xác minh với Spring Data Couchbase version đang dùng.
+`insertById` expresses insert-only intent on the key. Fluent operations APIs and signatures should be verified on your Spring Data Couchbase version.
 
-Ở phía JPA, `EntityManager` là API của ORM, không thể thực hiện SQL++ Couchbase:
+On the JPA side, `EntityManager` is the ORM API and cannot execute Couchbase SQL++:
 
 ```java
 import jakarta.persistence.EntityManager;
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
 ```
 
-Nếu nhiều bean `CouchbaseTemplate`/operations cùng kiểu tồn tại do cấu hình nhiều cluster, sử dụng qualifier/mapping phù hợp; `@Primary` không phải cách giải quyết gốc rễ việc repository bị nhận diện sai datastore.
+If multiple `CouchbaseTemplate`/operations beans of the same type exist due to multi-cluster configuration, use proper qualifiers/mappings; `@Primary` is not a root fix for misassigned datastore repositories.
 
-## 14. Lỗi thường gặp khi bật nhiều Spring Data module
+## 14. Common Errors When Enabling Multiple Spring Data Modules
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Log “Multiple Spring Data modules found” | Framework bật strict mode | Đây có thể chỉ là thông tin |
-| “Could not safely identify store assignment” | Repository chung, entity thiếu store annotation | Dùng interface chuyên biệt và annotation đúng |
-| Không có bean `CustomerRepository` | Couchbase package không được scan hoặc thiếu hạ tầng | Kiểm tra `@EnableCouchbaseRepositories`, log và kết nối |
-| Không có bean `OrderRepository` | JPA package ngoài vùng quét hoặc bootstrap lỗi | Kiểm tra `@EnableJpaRepositories` và entity mapping |
-| Bean repository bị trùng | Các cấu hình quét cùng package/interface | Thu hẹp vùng quét, bỏ cấu hình chồng |
-| JPA báo “not a managed type” | `@Entity` hoặc entity scan chưa đúng | Kiểm tra import, JPA entity scanning |
-| Couchbase `findById` trả trống | Sai key, bucket/scope/collection hoặc TTL | Kiểm tra đích mapping và key đầy đủ |
-| Couchbase derived query báo thiếu index | SQL++ chưa có index phù hợp | Tạo index đúng collection, xem `EXPLAIN` |
-| Hai transaction managers khiến `@Transactional` nhập nhằng | Không chọn manager rõ | Phân định transaction per store |
-| JPA commit rồi Couchbase fail | Không có cross-store atomic commit | Thiết kế outbox/saga/reconciliation |
-| Test một module đỗ nhưng cả app khởi động lỗi | Slice test chưa bao quát cấu hình khác | Thêm integration test bootstrap đa module |
+| Log "Multiple Spring Data modules found" | Framework enables strict mode | Often informational only |
+| "Could not safely identify store assignment" | Generic repository, entity missing store annotation | Use specialized interface and proper annotation |
+| Missing `CustomerRepository` bean | Couchbase package not scanned or missing infrastructure | Check `@EnableCouchbaseRepositories`, logs, and connection |
+| Missing `OrderRepository` bean | JPA package outside scan scope or bootstrap error | Check `@EnableJpaRepositories` and entity mapping |
+| Duplicate repository bean | Overlapping scanners on the same package/interface | Narrow scan scopes and remove duplicate configs |
+| JPA reports "not a managed type" | `@Entity` or entity scan misconfigured | Verify imports and JPA entity scanning |
+| Couchbase `findById` returns empty | Wrong key, bucket/scope/collection, or TTL | Check mapping target and full key |
+| Couchbase derived query reports missing index | SQL++ lacks matching index | Create index on the right collection; inspect `EXPLAIN` |
+| Two transaction managers make `@Transactional` ambiguous | No explicit manager selected | Separate transactions per store |
+| JPA commits then Couchbase fails | No cross-store atomic commit | Design outbox/saga/reconciliation |
+| Single-module test passes but full app fails startup | Slice test did not cover other configurations | Add multi-module bootstrap integration test |
 
-Không khắc phục các lỗi trên chỉ bằng cách tắt strict mode hoặc thêm `@Primary` tùy tiện. Cần xác định **repository thuộc store nào** và **đang được tạo bởi factory nào**.
+Do not fix these issues merely by disabling strict mode or sprinkling `@Primary`. Identify **which store each repository belongs to** and **which factory creates it**.
 
-## 15. Kiểm thử nhiều module một cách có hệ thống
+## 15. Testing Multiple Modules Systematically
 
-### 15.1. Kiểm thử riêng từng adapter
+### 15.1. Testing Each Adapter Separately
 
 Couchbase:
 
-- `@Document`/`@Id`/`@Scope`/`@Collection` ánh xạ đúng.
-- Repository `CouchbaseRepository<CustomerDocument, String>` khởi tạo.
-- `findById` sử dụng key đúng; derived query SQL++ có index.
-- CAS/`@Version` xử lý cập nhật đồng thời; TTL theo chính sách.
+- `@Document`/`@Id`/`@Scope`/`@Collection` map accurately.
+- `CouchbaseRepository<CustomerDocument, String>` initializes.
+- `findById` uses the right key; SQL++ derived queries have indexes.
+- CAS/`@Version` handles concurrent updates; TTL follows policy.
 
 JPA:
 
-- `@Entity`, bảng và ID đúng.
-- `JpaRepository<OrderEntity, Long>` được quét và khởi tạo.
-- Query, transaction, optimistic locking và schema migration hoạt động.
+- `@Entity`, table, and ID are correct.
+- `JpaRepository<OrderEntity, Long>` is scanned and initialized.
+- Queries, transactions, optimistic locking, and schema migrations work.
 
-### 15.2. Kiểm thử bootstrap đồng thời
+### 15.2. Testing Combined Bootstrap
 
-Ví dụ integration test cho môi trường thử nghiệm có cả Couchbase và PostgreSQL:
+Example integration test for a test environment running both Couchbase and PostgreSQL:
 
 ```java
 package com.example.shop;
@@ -681,25 +681,25 @@ class MultiModuleBootstrapTest {
 }
 ```
 
-Test này chỉ xác nhận **cả hai repository bean có mặt**, không tự chứng minh transaction, namespace hay query chính xác. Cần thêm integration test thực sự ghi/đọc hai datastore test và so sánh kết quả. Có thể dùng Testcontainers hoặc hạ tầng kiểm thử được cấp trước.
+This test only confirms **both repository beans exist**; it does not prove transactions, namespaces, or queries are accurate. Add real integration tests that write/read both test datastores and compare outcomes. Testcontainers or pre-provisioned test infrastructure can be used.
 
-### 15.3. Kiểm thử failure mode xuyên store
+### 15.3. Testing Cross-Store Failure Modes
 
-Thử các tình huống có kiểm soát:
+Test controlled failure scenarios:
 
-1. PostgreSQL ghi thành công, Couchbase không truy cập được.
-2. Couchbase ghi thành công, JPA transaction rollback.
-3. Outbox event được phát hai lần sau timeout.
-4. Consumer cập nhật Couchbase xong nhưng mất acknowledgment.
-5. Couchbase document hết hạn TTL giữa hai bước.
-6. SQL++ chưa thấy mutation mới do scan consistency.
-7. CAS Couchbase và optimistic locking JPA đều phát sinh xung đột trong các request riêng.
+1. PostgreSQL write succeeds; Couchbase is unreachable.
+2. Couchbase write succeeds; JPA transaction rolls back.
+3. Outbox event is delivered twice after a timeout.
+4. Consumer updates Couchbase, then acknowledgment is lost.
+5. Couchbase document expires via TTL between two steps.
+6. SQL++ has not yet seen a recent mutation due to scan consistency.
+7. Couchbase CAS and JPA optimistic locking both raise conflicts in separate requests.
 
-Xác minh **trạng thái cuối cùng và cơ chế phục hồi**, không chỉ kiểm tra rằng một method ném hay không ném exception.
+Verify **final state and recovery mechanisms**, not merely whether a method throws or does not throw an exception.
 
-## 16. Reactive repository khi ứng dụng còn có JPA blocking
+## 16. Reactive Repositories When the Application Also Uses Blocking JPA
 
-Spring Data Couchbase cung cấp `ReactiveCouchbaseRepository` để dùng mô hình publisher:
+Spring Data Couchbase provides `ReactiveCouchbaseRepository` for publisher-based models:
 
 ```java
 package com.example.shop.customer.couchbase;
@@ -714,48 +714,48 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-Reactive repository cũng phải được **scan và gán đúng store**, với cấu hình repository/operations tương ứng ở version đang dùng. Việc bật repository imperative không nhất thiết tự cấu hình toàn bộ reactive repositories.
+Reactive repositories must also be **scanned and assigned to the right store**, with matching repository/operations configuration for your version. Enabling imperative repositories does not necessarily configure all reactive repositories automatically.
 
-Trong khi đó, JPA truyền thống thường dựa trên JDBC/ORM **blocking**. Nếu dùng Spring WebFlux, không gọi blocking JPA trực tiếp trên event-loop rồi kỳ vọng toàn luồng là non-blocking. Cần một ranh giới scheduler phù hợp hoặc kiến trúc xử lý riêng; đồng thời hiểu rằng reactive Couchbase **không tạo transaction chung** với JPA.
+Meanwhile, traditional JPA normally relies on **blocking** JDBC/ORM. With Spring WebFlux, never call blocking JPA directly on event-loop threads and expect the entire pipeline to stay non-blocking. Establish an appropriate scheduler boundary or separate processing architecture, and remember that reactive Couchbase **does not share a transaction** with JPA.
 
-Tránh `block()` tùy tiện trong pipeline reactive. Những yêu cầu về index, TTL, scan consistency, CAS và quyền truy cập vẫn tồn tại dù phương thức trả `Mono` hay `Flux`.
+Avoid calling `block()` arbitrarily inside a reactive pipeline. Index, TTL, scan consistency, CAS, and permission requirements still apply whether methods return `Mono` or `Flux`.
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-Chuẩn bị ứng dụng Spring Boot thử nghiệm có Couchbase bucket `appdata`, scope `sales`, collection `customers` và PostgreSQL database `shop` với bảng `orders`.
+Prepare a test Spring Boot application with Couchbase bucket `appdata`, scope `sales`, collection `customers`, and PostgreSQL database `shop` with table `orders`.
 
-1. Thêm dependencies Couchbase/JPA/PostgreSQL và quản lý phiên bản qua Spring Boot.
-2. Tách package `customer.couchbase` và `order.jpa`, không đặt mọi repository vào một package `shared`.
-3. Tạo `CustomerDocument` có annotation Couchbase và `OrderEntity` có annotation JPA.
-4. Khai báo `CustomerRepository extends CouchbaseRepository`, `OrderRepository extends JpaRepository`.
-5. Khởi động và đọc log strict repository mode. Đảm bảo không có cảnh báo store assignment.
-6. Nếu cần, thêm `@EnableCouchbaseRepositories` và `@EnableJpaRepositories` với package không chồng nhau.
-7. Tạo document key `customer::tenant-a::C102` và một order JPA tham chiếu key đó; đọc lại từ từng repository.
-8. Gọi derived query `findByTenantId`, thiết kế index SQL++ tương ứng và quan sát `EXPLAIN`.
-9. Mô phỏng sai package scanning trong môi trường thử nghiệm, quan sát lỗi bootstrap rồi khôi phục.
-10. Mô phỏng Couchbase failure sau khi JPA save và xác minh **không có bảo đảm rollback cả hai**.
-11. Thiết kế outbox event để đồng bộ trạng thái đơn hàng sang Couchbase, có event ID và xử lý trùng.
-12. Nếu sử dụng WebFlux, tạo reactive Couchbase repository và xác minh ranh giới với JPA blocking.
+1. Add Couchbase/JPA/PostgreSQL dependencies and manage versions through Spring Boot.
+2. Separate `customer.couchbase` and `order.jpa` packages; do not put all repositories into a `shared` package.
+3. Create `CustomerDocument` with Couchbase annotations and `OrderEntity` with JPA annotations.
+4. Declare `CustomerRepository extends CouchbaseRepository` and `OrderRepository extends JpaRepository`.
+5. Boot the app and inspect strict repository mode logs. Ensure there are no store-assignment warnings.
+6. If needed, add `@EnableCouchbaseRepositories` and `@EnableJpaRepositories` with non-overlapping packages.
+7. Create document key `customer::tenant-a::C102` and a JPA order referencing that key; read both back from their respective repositories.
+8. Call derived query `findByTenantId`, design the corresponding SQL++ index, and inspect `EXPLAIN`.
+9. Intentionally misconfigure package scanning in the test environment, observe the bootstrap error, and restore it.
+10. Simulate a Couchbase failure after JPA save and verify there is **no automatic rollback across both**.
+11. Design an outbox event to sync order status to Couchbase, including an event ID and duplicate handling.
+12. If using WebFlux, create a reactive Couchbase repository and verify the boundary with blocking JPA.
 
-Không thử phá cấu hình hoặc xóa dữ liệu trên môi trường production. Mọi thao tác ghi/xóa nên thực hiện trên dữ liệu thử nghiệm có thể tạo lại.
+Never break configurations or delete data in production. Perform all writes/deletes on reproducible test data.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Khi nào Spring Data áp dụng strict repository configuration mode? Thông báo đó có luôn là lỗi không?
-2. Vì sao `CrudRepository` chung có thể nhập nhằng khi Couchbase và JPA cùng tồn tại?
-3. Interface chuyên biệt và giới hạn package scan giúp xác định store như thế nào?
-4. `@Document` Couchbase và `@Document` MongoDB khác nhau ở đâu?
-5. Vì sao không nên annotate đồng thời `@Entity` JPA và `@Document` Couchbase trên cùng class nếu không có thiết kế đặc biệt?
-6. `@EnableCouchbaseRepositories` có tự tạo bucket/scope/collection hay secondary index không?
-7. Vì sao `findById` Couchbase và JPA có cùng tên nhưng khác cơ chế?
-8. `@Version` JPA và CAS Couchbase có tạo chung một phiên bản dữ liệu xuyên hai hệ thống không?
-9. `@Transactional` trên service có bảo đảm PostgreSQL và Couchbase cùng commit hoặc cùng rollback không?
-10. Outbox và idempotency giải quyết vấn đề gì khi đồng bộ hai datastore?
-11. Khi nào nên dùng `CouchbaseTemplate` thay vì repository?
-12. Có những rủi ro nào khi kết hợp reactive Couchbase với blocking JPA?
+1. When does Spring Data activate strict repository configuration mode? Is that log message always an error?
+2. Why can a generic `CrudRepository` become ambiguous when Couchbase and JPA coexist?
+3. How do specialized interfaces and package scan boundaries help identify the target store?
+4. How do Couchbase `@Document` and MongoDB `@Document` differ?
+5. Why should you not annotate the same class with both JPA `@Entity` and Couchbase `@Document` without a special design?
+6. Does `@EnableCouchbaseRepositories` automatically create buckets/scopes/collections or secondary indexes?
+7. Why do Couchbase `findById` and JPA `findById` share a name yet use different mechanisms?
+8. Do JPA `@Version` and Couchbase CAS create a shared data version across the two systems?
+9. Does `@Transactional` on a service guarantee PostgreSQL and Couchbase commit or roll back together?
+10. What problems do outbox and idempotency solve when synchronizing two datastores?
+11. When should you use `CouchbaseTemplate` instead of a repository?
+12. What risks arise when combining reactive Couchbase with blocking JPA?
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Quản lý nhiều Spring Data module là quản lý ranh giới datastore.** Dùng repository interface chuyên biệt, annotation entity đúng import, package scanning không chồng chéo và hạ tầng kết nối được cấu hình cho từng store. Couchbase có document key, bucket/scope/collection, truy vấn SQL++, index, TTL và CAS; JPA có entity/table, ORM và transaction manager của nguồn dữ liệu quan hệ.
+**Managing multiple Spring Data modules is managing datastore boundaries.** Use specialized repository interfaces, properly imported entity annotations, non-overlapping package scanning, and connection infrastructure configured per store. Couchbase has document keys, buckets/scopes/collections, SQL++ queries, indexes, TTL, and CAS; JPA has entities/tables, ORM, and relational datasource transaction managers.
 
-Không giả định `save`, `findById` và `@Transactional` có cùng semantics ở mọi module. Nếu một nghiệp vụ cần cập nhật cả Couchbase lẫn JPA, phải thiết kế **nguồn sự thật, eventual consistency, outbox/saga, idempotency và cơ chế đối soát** phù hợp thay vì mặc định có distributed transaction. Kiểm thử bootstrap đa module cùng các tình huống lỗi thực tế giúp hệ thống Spring Data Couchbase dễ bảo trì, nhất quán và vận hành an toàn.
+Do not assume `save`, `findById`, and `@Transactional` carry identical semantics across modules. When business logic must update both Couchbase and JPA, design **a clear source of truth, eventual consistency, outbox/saga, idempotency, and reconciliation** instead of assuming a distributed transaction exists. Testing multi-module bootstrap alongside realistic failure modes keeps a Spring Data Couchbase system maintainable, consistent, and safe to operate.

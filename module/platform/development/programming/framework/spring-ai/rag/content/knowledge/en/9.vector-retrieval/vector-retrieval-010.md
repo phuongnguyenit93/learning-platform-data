@@ -1,40 +1,40 @@
-# Kiểm tra trực tiếp đoạn truy xuất trước khi gọi mô hình sinh
+# Inspecting Retrieved Passages Directly Before Calling the Generative Model
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), mô hình ngôn ngữ chỉ có thể tạo câu trả lời có căn cứ nếu bước truy xuất cung cấp đúng bằng chứng. Một câu trả lời sai đôi khi bắt nguồn từ prompt hoặc mô hình sinh, nhưng cũng có thể do reader trích xuất thiếu nội dung, chunking tách mất điều kiện, embedding không phù hợp, filter sai hoặc vector store trả về những đoạn chỉ gần chủ đề.
+In a Retrieval-Augmented Generation (RAG) application, a language model can produce grounded answers only if the retrieval step supplies the right evidence. A wrong answer sometimes stems from the prompt or generative model, yet it can also come from a reader extracting incomplete content, chunking splitting off conditions, unsuitable embeddings, faulty filters, or the vector store returning passages that are merely topically adjacent.
 
-Vì vậy, trước khi gọi mô hình sinh, cần có khả năng quan sát trực tiếp những đoạn mà retriever tìm được. Hãy xem câu hỏi thực tế, filter đã áp dụng, danh sách `Document` trả về, nội dung từng đoạn, metadata nguồn và điểm xếp hạng nếu backend cung cấp. Bước này giúp xác định hệ thống đã tìm đúng bằng chứng hay chưa, đồng thời tránh tiêu tốn token và chi phí generation cho một tập ngữ cảnh không đạt yêu cầu.
+Therefore, before calling the generative model, you need the ability to inspect directly what the retriever found. Examine the actual query, applied filters, returned `Document` list, passage texts, source metadata, and ranking scores if provided by the backend. This step verifies whether the system found the right evidence while avoiding spending tokens and generation cost on an inadequate context set.
 
-Spring AI cho phép gọi `VectorStore` trực tiếp để thực hiện similarity search. Đây là cách thuận tiện để kiểm tra retrieval độc lập với `ChatClient` hoặc advisor kết hợp retrieval và generation. Bài học này hướng dẫn cách tạo một luồng kiểm tra, đọc kết quả có hệ thống, nhận biết các tín hiệu xếp hạng, điều chỉnh `topK` và ngưỡng tương đồng, kiểm tra filter quyền truy cập và quyết định khi nào mới chuyển các đoạn đã xác minh sang mô hình sinh.
+Spring AI lets you call `VectorStore` directly to run similarity search. This is a convenient way to inspect retrieval independently of `ChatClient` or an advisor that bundles retrieval and generation. This lesson guides you through creating an inspection flow, systematically reading results, recognizing ranking signals, tuning `topK` and similarity thresholds, verifying access-permission filters, and deciding when verified passages should proceed to the generative model.
 
-## 1. Tách retrieval khỏi generation để tìm đúng nguyên nhân
+## 1. Separating Retrieval from Generation to Isolate Root Causes
 
-Một pipeline RAG cơ bản có thể được nhìn thành hai phần:
+A basic RAG pipeline can be viewed in two parts:
 
-- **Retrieval:** nhận câu hỏi, tạo embedding cho truy vấn, tìm các chunk trong vector store, áp dụng filter và xếp hạng kết quả.
-- **Generation:** tổ chức các chunk thành context, ghép prompt và gọi mô hình ngôn ngữ để tạo câu trả lời.
+- **Retrieval:** receives the question, creates a query embedding, searches chunks in the vector store, applies filters, and ranks results.
+- **Generation:** organizes chunks into context, assembles the prompt, and calls the language model to produce an answer.
 
-Khi kiểm tra trực tiếp retrieval, ứng dụng vẫn có thể gọi embedding model để biến câu hỏi thành vector. Điều cần tách riêng là lời gọi mô hình sinh (chat/generative model). Mục tiêu là biết chính xác những đoạn nào sẽ được đưa vào prompt trước khi phát sinh chi phí generation.
+When inspecting retrieval directly, the application may still call the embedding model to turn the question into a vector. What you separate is the call to the generative model (chat/generative model). The goal is knowing exactly which passages will enter the prompt before incurring generation cost.
 
 ```mermaid
 flowchart TD
-    Q[Câu hỏi người dùng] --> N[Chuẩn hóa hoặc viết lại truy vấn]
-    N --> F[Xác định filter quyền truy cập]
-    F --> E[Embedding truy vấn]
+    Q[User question] --> N[Normalize or rewrite query]
+    N --> F[Determine access-permission filter]
+    F --> E[Embed query]
     E --> V[VectorStore similarity search]
-    V --> R[Danh sách Document truy xuất]
-    R --> I[Kiểm tra text, metadata và xếp hạng]
-    I --> D{Bằng chứng đủ phù hợp?}
-    D -->|Chưa| T[Điều tra retrieval và điều chỉnh]
+    V --> R[Retrieved Document list]
+    R --> I[Inspect text, metadata, and ranking]
+    I --> D{Evidence sufficient?}
+    D -->|No| T[Investigate retrieval and adjust]
     T --> N
-    D -->|Đạt| C[Context assembly]
-    C --> G[Chat model sinh câu trả lời]
+    D -->|Yes| C[Context assembly]
+    C --> G[Chat model generates answer]
 ```
 
-Nếu gọi một thành phần gộp cả retrieval và generation, chẳng hạn một advisor trả lời câu hỏi dựa trên vector store, việc quan sát trung gian có thể khó hơn. Trong giai đoạn phát triển và chẩn đoán, gọi `VectorStore` trực tiếp giúp xem kết quả trước khi gửi bất kỳ chunk nào đến `ChatClient`.
+If you invoke a component that bundles retrieval and generation together, such as an advisor answering questions from a vector store, intermediate inspection becomes harder. During development and diagnostics, calling `VectorStore` directly lets you inspect results before sending any chunks to `ChatClient`.
 
-## 2. Truy xuất trực tiếp bằng VectorStore
+## 2. Direct Retrieval with VectorStore
 
-Spring AI cung cấp `VectorStore` với thao tác tìm kiếm tương đồng. Một ví dụ cơ bản:
+Spring AI provides `VectorStore` with similarity search operations. A basic example:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -46,22 +46,22 @@ SearchRequest request = SearchRequest.builder()
 List<Document> retrieved = vectorStore.similaritySearch(request);
 ```
 
-Đoạn mã minh họa cách tạo `SearchRequest` và lấy danh sách `Document`. Tên phương thức, builder và cách cấu hình filter có thể thay đổi theo phiên bản Spring AI; hãy đối chiếu dependency mà dự án đang sử dụng. Một số phiên bản cũ có API cấu hình khác.
+This snippet illustrates constructing a `SearchRequest` and retrieving a list of `Document` objects. Method names, builders, and filter configuration can vary across Spring AI versions; check the exact dependency used by your project. Some older releases have different configuration APIs.
 
-Lời gọi này thực hiện truy xuất. Tùy cấu hình, vector store có thể gọi embedding model để tạo vector cho câu hỏi, sau đó tìm kiếm trong index. Nó chưa gọi mô hình sinh câu trả lời. Đây là điểm tách hữu ích để kiểm tra chất lượng retrieval độc lập.
+This call performs retrieval. Depending on configuration, the vector store may invoke the embedding model to vectorize the question, then search the index. It has not called the generative model yet. This is a clean seam for evaluating retrieval quality independently.
 
-### 2.1. `topK` và similarity threshold
+### 2.1. `topK` and Similarity Threshold
 
-Hai tham số thường cần thử nghiệm:
+Two parameters commonly need experimentation:
 
-- `topK` giới hạn số kết quả tối đa trả về. Giá trị lớn hơn có thể tăng khả năng chứa bằng chứng đúng, nhưng cũng có thể đưa thêm đoạn nhiễu vào context.
-- `similarityThreshold` đặt ngưỡng tương đồng tối thiểu theo semantics của Spring AI và vector store implementation. Kết quả thấp hơn ngưỡng có thể bị loại.
+- `topK` caps the maximum number of returned results. Larger values increase the likelihood of capturing valid evidence, yet may introduce extra noise into context.
+- `similarityThreshold` sets the minimum similarity threshold according to the semantics of Spring AI and the vector store implementation. Results below the threshold may be excluded.
 
-Không nên mặc định `topK = 5` hay một ngưỡng cố định phù hợp với mọi index. Chọn chúng dựa trên bộ câu hỏi kiểm thử, embedding model, kích thước chunk, backend và ngân sách context.
+Do not default to `topK = 5` or assume one fixed threshold fits every index. Choose them based on a test question set, embedding model, chunk size, backend, and context budget.
 
-### 2.2. Thêm filter vào truy vấn
+### 2.2. Adding Filters to the Query
 
-Nếu kho tri thức có nhiều tenant hoặc nhóm quyền, truy vấn phải giới hạn dữ liệu ngay tại bước retrieval. Ví dụ minh họa một filter theo tenant:
+If the knowledge base spans multiple tenants or permission groups, queries must constrain data directly at the retrieval step. Illustrative example of a tenant filter:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -72,13 +72,13 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ```
 
-Filter phải được tạo từ danh tính và quyền đã xác thực ở phía máy chủ. Không ghép trực tiếp giá trị `tenant_id` do client gửi vào biểu thức filter. Cú pháp filter, kiểu dữ liệu hỗ trợ và khả năng kết hợp điều kiện phụ thuộc vector store; cần kiểm tra adapter và backend cụ thể.
+Filters must be built from server-side authenticated identity and permissions. Never concatenate a client-submitted `tenant_id` directly into the filter expression. Filter syntax, supported data types, and condition composition depend on the vector store; verify against the specific adapter and backend.
 
-Khi debug, ghi nhận filter logic đã dùng cùng mã định danh phạm vi phù hợp, nhưng không log dữ liệu nhạy cảm. Hãy kiểm tra cả hai phía: truy vấn đúng tenant phải tìm được tài liệu được phép; truy vấn của tenant khác không được trả về tài liệu đó.
+When debugging, log the applied filter logic and appropriate scope identifiers without logging sensitive data. Test both directions: a valid tenant query must find authorized documents; another tenant's query must never return those documents.
 
-## 3. Quan sát từng kết quả Document
+## 3. Inspecting Each Returned Document
 
-Khi nhận danh sách `Document`, hãy kiểm tra ít nhất ID, nội dung và metadata. Ví dụ:
+Upon receiving the `Document` list, inspect at least ID, text content, and metadata. Example:
 
 ```java
 List<Document> retrieved = vectorStore.similaritySearch(request);
@@ -96,86 +96,86 @@ for (int index = 0; index < retrieved.size(); index++) {
 }
 ```
 
-Đây là ví dụ kiểm tra trong môi trường phát triển. API getter có thể khác theo phiên bản Spring AI. Trong môi trường có dữ liệu thật, không nên in toàn bộ text và metadata nhạy cảm vào log. Có thể tạo một diagnostic view chỉ hiển thị ID, số ký tự, tiêu đề, vị trí nguồn, phiên bản và một đoạn preview đã được che dữ liệu.
+This is a development-time inspection example. Getter APIs may differ across Spring AI versions. In environments with real data, avoid printing full texts and sensitive metadata into logs. Instead, build a diagnostic view showing ID, character count, title, source location, version, and a redacted preview snippet.
 
-### 3.1. Các trường cần đọc
+### 3.1. Fields to Inspect
 
-| Trường | Câu hỏi kiểm tra |
+| Field | Verification Question |
 |---|---|
-| `id` | ID có ổn định và duy nhất không? Có thể truy ngược đến chunk không? |
-| `text` | Đoạn có thực sự chứa bằng chứng trả lời câu hỏi không? Có mất điều kiện hoặc ngoại lệ không? |
-| `document_id` | Đoạn thuộc tài liệu nào? |
-| `document_version` | Đó có phải phiên bản đang có hiệu lực không? |
-| `title`, `section_path` | Chủ đề và mục chứa đoạn có đúng không? |
-| `source_uri`, `page_number` hoặc `location` | Có thể mở và định vị nguồn gốc không? |
-| `tenant_id`, `access_groups` | Đoạn có nằm trong phạm vi người dùng được phép xem không? |
-| `chunk_index` | Đoạn đứng ở vị trí nào trong tài liệu? |
+| `id` | Is the ID stable and unique? Can it trace back to the chunk? |
+| `text` | Does the passage actually contain evidence answering the question? Are conditions or exceptions missing? |
+| `document_id` | Which document does the passage belong to? |
+| `document_version` | Is it the currently effective version? |
+| `title`, `section_path` | Are the topic and containing section accurate? |
+| `source_uri`, `page_number`, or `location` | Can the original source be opened and located? |
+| `tenant_id`, `access_groups` | Is the passage within the user's permitted viewing scope? |
+| `chunk_index` | Where does this passage sit within the document? |
 
-Không phải backend nào cũng trả về đầy đủ các trường hoặc cùng kiểu metadata. Nếu một trường cần cho citation hoặc bảo mật bị thiếu, hãy xác định đó là lỗi reader, transformer, schema index hay adapter trước khi generation.
+Not every backend returns all fields or identical metadata types. If a field needed for citations or security is missing, determine whether the bug sits in the reader, transformer, index schema, or adapter before moving to generation.
 
-### 3.2. Đọc nội dung, không chỉ đọc tiêu đề
+### 3.2. Read the Body Text, Not Just the Title
 
-Một kết quả có tiêu đề trùng với câu hỏi vẫn có thể không chứa bằng chứng cần thiết. Hãy đọc phần text để kiểm tra:
+A result whose title matches the question may still lack the required evidence. Read the body text to verify:
 
-- Đoạn có trả lời trực tiếp câu hỏi hay chỉ nói về chủ đề liên quan?
-- Có con số, đơn vị, đối tượng áp dụng và điều kiện đi kèm không?
-- Có ngoại lệ hoặc phần phủ định nằm ở chunk khác không?
-- Nội dung có bị cắt giữa câu, bảng, danh sách hoặc code block không?
-- Có dấu hiệu parser làm sai thứ tự, lặp header/footer hoặc trộn phiên bản không?
+- Does the passage directly answer the question, or merely discuss a related topic?
+- Are numbers, units, applicable subjects, and accompanying conditions intact?
+- Are exceptions or negations located in another chunk?
+- Was content cut off mid-sentence, mid-table, mid-list, or mid-code-block?
+- Are there signs of parser ordering errors, repeated headers/footers, or mixed versions?
 
-Ví dụ, câu hỏi “Thời hạn xử lý yêu cầu hoàn tiền là bao lâu?” có thể nhận được một chunk chứa tiêu đề “Hoàn tiền” nhưng nội dung chỉ nói về điều kiện đủ tư cách hoàn tiền. Đó là kết quả liên quan chủ đề, nhưng chưa phải bằng chứng cho thời hạn xử lý.
+For example, the question “What is the processing SLA for refund requests?” might retrieve a chunk titled “Refunds” whose text covers only refund eligibility criteria. That is topically related, yet not evidence for the processing SLA.
 
-## 4. Điểm similarity và thứ hạng kết quả
+## 4. Similarity Scores and Result Rankings
 
-Một số vector store trả thêm điểm similarity, distance hoặc thông tin xếp hạng qua metadata hay API native. Tuy nhiên, không nên giả định mọi `Document` do `VectorStore.similaritySearch` trả về đều có một trường score thống nhất.
+Some vector stores attach similarity scores, distances, or ranking info via metadata or native APIs. However, never assume every `Document` returned by `VectorStore.similaritySearch` carries a standardized score field.
 
-Khi backend cung cấp score, cần hiểu đúng semantics:
+When the backend provides scores, interpret their semantics accurately:
 
-- Một số backend trả **similarity**, trong đó giá trị cao hơn thường biểu thị gần nhau hơn.
-- Một số backend trả **distance**, trong đó giá trị thấp hơn thường biểu thị gần nhau hơn.
-- Một số backend chuyển đổi distance thành score hoặc chuẩn hóa theo cách riêng.
-- Thang điểm và ý nghĩa có thể phụ thuộc metric như cosine, dot product hoặc Euclidean distance.
+- Some backends return **similarity**, where higher values generally indicate closer matches.
+- Some backends return **distance**, where lower values generally indicate closer matches.
+- Some backends transform distance into a score or apply custom normalization.
+- Score scale and meaning may depend on metrics such as cosine, dot product, or Euclidean distance.
 
-Không so sánh trực tiếp score giữa hai vector database, hai metric hoặc hai embedding model nếu chưa xác nhận cách tính. Một score `0.82` không tự động có nghĩa là kết quả đúng 82%. Score chỉ là tín hiệu xếp hạng, không phải xác suất câu trả lời chính xác.
+Never directly compare scores across two vector databases, two metrics, or two embedding models without confirming how they are computed. A score of `0.82` does not automatically mean the result is 82% right. Scores are ranking signals, not answer accuracy probabilities.
 
-Nếu cần score để debug, hãy lấy từ trường được backend hoặc adapter tài liệu hóa, ghi rõ tên metric và hướng tốt hơn (cao hơn hay thấp hơn). Không tự suy ra score từ thứ tự trong danh sách. Thứ hạng cho biết backend đã sắp xếp kết quả thế nào; nó không cho biết khoảng cách giữa hai kết quả.
+If you need scores for debugging, read them from the field documented by the backend or adapter, and note the metric name and better direction (higher or lower). Never infer scores from list position. Rank tells you how the backend ordered results; it does not tell you the gap between two results.
 
-## 5. Đánh giá độ liên quan của từng đoạn
+## 5. Evaluating Each Passage's Relevance
 
-Một cách thực hành hữu ích là đọc từng kết quả và gán nhãn thủ công trong giai đoạn đánh giá. Có thể dùng rubric đơn giản:
+A practical habit during evaluation is reading each result and labeling it manually. You can use a simple rubric:
 
-| Nhãn | Ý nghĩa | Hành động gợi ý |
+| Label | Meaning | Recommended Action |
 |---|---|---|
-| `DIRECT` | Đoạn chứa bằng chứng trực tiếp cho câu hỏi | Giữ làm context ứng viên |
-| `SUPPORTING` | Đoạn bổ sung điều kiện, định nghĩa hoặc ngoại lệ | Giữ nếu cần trả lời đầy đủ |
-| `RELATED` | Cùng chủ đề nhưng không hỗ trợ kết luận được hỏi | Cân nhắc loại khỏi context |
-| `IRRELEVANT` | Không liên quan đến ý định câu hỏi | Điều tra retrieval hoặc loại bỏ |
-| `CONFLICTING` | Mâu thuẫn với đoạn khác hoặc phiên bản khác | Kiểm tra nguồn, thời điểm và chính sách ưu tiên |
+| `DIRECT` | Passage contains direct evidence for the question | Keep as context candidate |
+| `SUPPORTING` | Passage adds necessary conditions, definitions, or exceptions | Keep when needed for completeness |
+| `RELATED` | Same topic, but does not support the queried conclusion | Consider excluding from context |
+| `IRRELEVANT` | Unrelated to the question's intent | Investigate retrieval or discard |
+| `CONFLICTING` | Contradicts another passage or another version | Check source, effective date, and precedence policy |
 
-Ví dụ với câu hỏi “Nhân viên thử việc có được nghỉ phép năm không?”:
+Example for the question “Are probationary employees eligible for annual leave?”:
 
-| Kết quả | Nội dung tìm được | Nhận xét |
+| Result | Retrieved Content | Assessment |
 |---|---|---|
-| Chunk A | “Nhân viên chính thức được nghỉ 12 ngày phép năm...” | `RELATED`; chưa trả lời phạm vi nhân viên thử việc |
-| Chunk B | “Thời gian thử việc không tính vào thâm niên...” | Có thể `SUPPORTING`, cần xem chính sách liên quan |
-| Chunk C | “Nhân viên thử việc được áp dụng quyền nghỉ...” | `DIRECT` nếu đúng tài liệu và phiên bản |
-| Chunk D | “Quy trình gửi đơn xin nghỉ...” | `RELATED`; chỉ hữu ích nếu câu hỏi hỏi cách thực hiện |
+| Chunk A | “Full-time employees receive 12 days of annual leave...” | `RELATED`; does not address probationary employees |
+| Chunk B | “Probationary periods do not count toward tenure...” | Possibly `SUPPORTING`; inspect related policy |
+| Chunk C | “Probationary employees are granted leave entitlements...” | `DIRECT` if from the right document and version |
+| Chunk D | “Procedure for submitting leave requests...” | `RELATED`; helpful only if asked how to apply |
 
-Rubric này không thay thế đánh giá tự động hoặc chuyên gia nghiệp vụ. Nó giúp người phát triển phát hiện nhanh khi top K chứa nhiều đoạn gần chủ đề nhưng thiếu bằng chứng trực tiếp.
+This rubric does not replace automated evaluation or domain experts. It helps developers quickly spot when the top K contains many topically adjacent chunks yet lacks direct evidence.
 
-## 6. Kiểm tra tập kết quả trước khi generation
+## 6. Checking the Result Set Before Generation
 
-Sau khi đọc từng đoạn, hãy đánh giá cả tập kết quả:
+After inspecting individual passages, evaluate the result set as a whole:
 
-- Có ít nhất một đoạn `DIRECT` không?
-- Các đoạn `SUPPORTING` có bổ sung điều kiện cần thiết không?
-- Có đoạn nào lặp nội dung hoặc cùng trỏ đến một phần nguồn không?
-- Có mâu thuẫn giữa các phiên bản hoặc tài liệu không?
-- Các đoạn có thuộc đúng tenant và nhóm quyền không?
-- Tổng số token của context dự kiến có phù hợp giới hạn mô hình không?
-- Mỗi nhận định dự kiến trong câu trả lời có thể gắn với một hoặc nhiều chunk cụ thể không?
+- Is there at least one `DIRECT` passage?
+- Do `SUPPORTING` passages supply the necessary conditions?
+- Do any passages duplicate content or point to the exact same source region?
+- Are there conflicts across versions or documents?
+- Do all passages belong to the right tenant and permission groups?
+- Does the projected context token total fit model limits?
+- Can every planned claim in the answer be tied to one or more specific chunks?
 
-Có thể đặt một cổng chất lượng trước generation. Ví dụ, nếu không có đoạn trực tiếp hoặc hỗ trợ đủ mạnh, pipeline trả trạng thái `INSUFFICIENT_EVIDENCE` và không gọi chat model. Nếu có bằng chứng mâu thuẫn, có thể chuyển sang quy trình ưu tiên phiên bản hoặc yêu cầu người dùng làm rõ.
+You can place a quality gate before generation. For example, if no sufficiently strong direct or supporting passage exists, the pipeline returns `INSUFFICIENT_EVIDENCE` and skips calling the chat model. If conflicting evidence exists, route to a version-precedence flow or ask the user for clarification.
 
 ```java
 if (retrieved.isEmpty()) {
@@ -195,174 +195,174 @@ GenerationRequest context = contextAssembler.assemble(question, evidence);
 return answerGenerator.generate(context);
 ```
 
-`relevanceEvaluator`, `evidenceGate`, `RetrievedPassage` và `AnswerResult` là các kiểu nội bộ minh họa, không phải API có sẵn của Spring AI. Ứng dụng có thể thực hiện cổng chất lượng bằng quy tắc metadata, reranker, model đánh giá hoặc kiểm tra nghiệp vụ. Với các luồng quan trọng, cần xác định tiêu chí rõ ràng và kiểm thử để tránh từ chối quá nhiều câu hỏi hợp lệ.
+`relevanceEvaluator`, `evidenceGate`, `RetrievedPassage`, and `AnswerResult` are illustrative internal types, not built-in Spring AI APIs. Applications can implement quality gates using metadata rules, rerankers, evaluator models, or business checks. For critical workflows, define clear criteria and test thoroughly to avoid rejecting too many valid questions.
 
-## 7. Điều chỉnh topK và threshold dựa trên bằng chứng
+## 7. Tuning topK and Threshold Based on Evidence
 
-Khi retrieval không đạt, hãy thay đổi từng tham số và so sánh trên cùng bộ câu hỏi.
+When retrieval underperforms, change one parameter at a time and compare on the exact same question set.
 
-### 7.1. Khi topK quá thấp
+### 7.1. When topK Is Too Low
 
-Nếu bằng chứng đúng thường nằm ngay sau vị trí cuối cùng được lấy, tăng `topK` có thể cải thiện recall. Nhưng cần kiểm tra context budget: lấy nhiều chunk hơn không có nghĩa là nên gửi tất cả cho LLM. Có thể truy xuất nhiều ứng viên rồi rerank và chọn tập nhỏ hơn.
+If valid evidence consistently sits just past the cutoff position, increasing `topK` can raise recall. Keep an eye on context budget: fetching more chunks does not mean sending all of them to the LLM. Retrieve more candidates, then rerank and select a smaller subset.
 
-### 7.2. Khi topK quá cao
+### 7.2. When topK Is Too High
 
-Nếu danh sách có nhiều chunk `RELATED` hoặc `IRRELEVANT`, giảm `topK`, tăng chất lượng query, thêm filter, dùng hybrid search hoặc reranking. Tránh gửi quá nhiều đoạn nhiễu khiến mô hình chú ý sai bằng chứng.
+If the list contains many `RELATED` or `IRRELEVANT` chunks, lower `topK`, improve query quality, add filters, or adopt hybrid search or reranking. Avoid sending excessive noise that distracts the model's attention away from key evidence.
 
-### 7.3. Khi threshold quá cao
+### 7.3. When Threshold Is Too High
 
-Nếu câu hỏi diễn đạt khác với tài liệu nhưng bằng chứng đúng không xuất hiện, ngưỡng quá cao có thể loại kết quả phù hợp. Hạ threshold trong môi trường đánh giá và kiểm tra recall, đồng thời quan sát mức tăng của kết quả nhiễu.
+If questions use different phrasing from the documentation and valid evidence fails to appear, an overly high threshold may be discarding matching results. Lower the threshold in your evaluation environment and measure recall while watching how much noise increases.
 
-### 7.4. Khi threshold quá thấp
+### 7.4. When Threshold Is Too Low
 
-Nếu top K chứa nhiều đoạn chỉ liên quan lỏng lẻo, threshold thấp có thể làm tăng noise. Tăng ngưỡng có thể cải thiện precision nhưng cũng có nguy cơ loại bằng chứng đúng. Cần xác định threshold theo metric và backend thực tế, không sao chép một con số giữa các hệ thống.
+If top K includes many loosely related passages, a low threshold may let noise through. Raising the threshold can improve precision, though it risks dropping valid evidence. Calibrate the threshold against your actual metric and backend rather than copying a number from another system.
 
-Một ma trận thử nghiệm đơn giản:
+A simple experimental matrix:
 
-| Lần thử | topK | Threshold | Mục tiêu |
+| Run | topK | Threshold | Goal |
 |---|---:|---:|---|
-| A | 5 | 0.75 | Baseline nghiêm ngặt |
-| B | 10 | 0.75 | Kiểm tra bằng chứng nằm ngoài top 5 |
-| C | 10 | 0.60 | Kiểm tra ảnh hưởng của threshold thấp hơn |
-| D | 5 | 0.60 | Kiểm tra giảm noise khi giữ topK nhỏ |
+| A | 5 | 0.75 | Strict baseline |
+| B | 10 | 0.75 | Check whether evidence sits outside top 5 |
+| C | 10 | 0.60 | Test impact of a lower threshold |
+| D | 5 | 0.60 | Check noise reduction while keeping topK small |
 
-Các giá trị trong bảng chỉ là ví dụ cho một thử nghiệm. Chỉ số cần so sánh gồm Recall@K, Precision@K, MRR/nDCG, tỷ lệ câu hỏi có đủ bằng chứng, token context và chất lượng câu trả lời sau generation.
+Values in the table are illustrative test settings only. Metrics to compare include Recall@K, Precision@K, MRR/nDCG, rate of sufficiently evidenced questions, context tokens, and post-generation answer quality.
 
-## 8. Kiểm tra filter và quyền truy cập bằng truy vấn trực tiếp
+## 8. Verifying Filters and Access Permissions via Direct Queries
 
-Một retrieval đúng về ngữ nghĩa vẫn có thể sai nghiêm trọng nếu trả về tài liệu người dùng không được phép xem. Vì vậy, trong diagnostic view cần kiểm tra filter và metadata quyền cùng với nội dung.
+Semantically accurate retrieval is still a serious bug if it returns documents the user is not authorized to view. Therefore, inspect filters and permission metadata alongside content in your diagnostic view.
 
-Hãy thử ít nhất các trường hợp:
+Test at least these cases:
 
-1. Người dùng thuộc tenant A hỏi về tài liệu tenant A: kết quả có chứa tài liệu được phép không?
-2. Người dùng tenant A hỏi một câu có nội dung tương tự tài liệu tenant B: kết quả có loại dữ liệu tenant B không?
-3. Người dùng không thuộc access group của một tài liệu: chunk đó có bị loại ngay tại retrieval không?
-4. Tài liệu vừa bị thu hồi quyền: index, cache và các bản sao liên quan có được cập nhật không?
-5. Filter metadata thiếu hoặc sai kiểu: hệ thống có fail closed theo chính sách không?
+1. User in tenant A asks about tenant A documents: do results contain the permitted documents?
+2. User in tenant A asks a question similar in content to tenant B documents: do results exclude tenant B data?
+3. User outside a document's access group: is that chunk excluded right at retrieval?
+4. Document permissions were recently revoked: are indexes, caches, and related replicas updated?
+5. Missing or wrongly typed metadata filter: does the system fail closed per policy?
 
-Không lấy toàn bộ kết quả rồi lọc ở giao diện hoặc chỉ dựa vào prompt yêu cầu LLM không tiết lộ nội dung. Filter phải được áp dụng trong truy vấn hoặc một lớp kiểm soát truy cập tương đương trước khi nội dung được đưa vào context.
+Never retrieve all results and filter in the UI, or rely solely on prompting the LLM not to reveal restricted content. Filters must be enforced in the query or an equivalent access-control layer before content enters the context.
 
-## 9. Kiểm tra truy vấn và cách diễn đạt
+## 9. Inspecting the Query and Phrasing
 
-Kết quả không liên quan đôi khi xuất phát từ câu truy vấn. Một câu hỏi ngắn có thể thiếu chủ thể hoặc bối cảnh. Ví dụ, “Còn trường hợp online?” phụ thuộc vào lượt hội thoại trước. Nếu gửi nguyên câu này đến embedding model, retrieval có thể tìm những tài liệu chứa từ “online” nhưng không liên quan đến chủ đề đang hỏi.
+Irrelevant results sometimes originate from the query itself. A short question may lack a subject or context. For example, “What about online orders?” depends on the prior conversation turn. Sending that raw sentence to an embedding model may retrieve documents containing the word “online” unrelated to the topic at hand.
 
-Có thể kiểm tra riêng các dạng truy vấn:
+You can inspect each query form separately:
 
-- Câu hỏi gốc do người dùng gửi.
-- Câu hỏi đã chuẩn hóa khoảng trắng, thuật ngữ hoặc lỗi gõ.
-- Câu hỏi đã viết lại thành truy vấn độc lập dựa trên lịch sử hội thoại.
-- Nhiều truy vấn con nếu câu hỏi có nhiều ý hoặc cần tìm bằng chứng từ nhiều nguồn.
+- Original question submitted by the user.
+- Query normalized for whitespace, terminology, or typos.
+- Standalone query rewritten using conversation history.
+- Multiple sub-queries when a question has multiple parts or requires cross-source evidence.
 
-Trong diagnostic log, giữ cả câu hỏi gốc và truy vấn thực sự gửi đến retriever, nhưng áp dụng chính sách bảo vệ dữ liệu. Khi thử query rewriting, so sánh kết quả retrieval trước và sau để xác định việc viết lại có giữ đúng ý định hay làm lệch câu hỏi.
+In diagnostic logs, preserve both the original question and the actual query sent to the retriever, subject to data protection rules. When testing query rewriting, compare retrieval results before and after to verify rewriting preserves intent rather than drifting off-topic.
 
-Ví dụ:
+Example:
 
-| Dạng | Truy vấn |
+| Form | Query |
 |---|---|
-| Câu hỏi gốc | “Còn trường hợp mua online thì sao?” |
-| Ngữ cảnh hội thoại | Lượt trước đang hỏi về điều kiện đổi trả |
-| Truy vấn độc lập | “Điều kiện đổi trả sản phẩm khi mua hàng online là gì?” |
+| Original question | “What about online purchases?” |
+| Conversation context | Previous turn asked about return eligibility |
+| Standalone query | “What are the product return conditions for online purchases?” |
 
-Nếu truy vấn viết lại giúp tìm đúng tài liệu, hãy lưu dấu vết để có thể điều tra. Không được bỏ câu hỏi gốc khỏi context generation nếu mô hình cần hiểu ý định và sắc thái người dùng.
+When a rewritten query finds the right documents, log the trace for debugging. Do not drop the original question from generation context if the model needs the user's exact intent and nuance.
 
-## 10. Khi cần hybrid search hoặc reranking
+## 10. When Hybrid Search or Reranking Is Needed
 
-Vector search hữu ích khi câu hỏi và tài liệu dùng cách diễn đạt khác nhau, nhưng có thể yếu với mã lỗi, số hiệu điều khoản, tên trường hoặc chuỗi chính xác. Nếu kết quả vector không chứa bằng chứng dù tài liệu có từ khóa chính xác, hãy thử:
+Vector search excels when questions and documents use different phrasing, yet can struggle with error codes, clause numbers, field names, or exact strings. If vector results miss evidence even though the document contains exact keywords, try:
 
-- **Keyword search:** tìm cụm từ, mã lỗi hoặc số hiệu điều khoản chính xác.
-- **Hybrid search:** kết hợp điểm vector và điểm từ khóa theo cơ chế của backend.
-- **Reranking:** lấy một tập ứng viên rộng hơn rồi xếp hạng lại theo mức độ liên quan với câu hỏi cụ thể.
-- **Query expansion:** tạo thêm biến thể truy vấn có kiểm soát để bao phủ thuật ngữ đồng nghĩa.
+- **Keyword search:** match exact phrases, error codes, or clause numbers.
+- **Hybrid search:** combine vector and keyword scores via backend mechanisms.
+- **Reranking:** retrieve a broader candidate pool and re-score against the specific question.
+- **Query expansion:** generate controlled query variants to cover synonymous terminology.
 
-Khi debug, xem riêng danh sách trước và sau reranking. Nếu bằng chứng đúng có trong candidate set nhưng bị đẩy xuống thấp, vấn đề nằm ở ranking. Nếu bằng chứng không xuất hiện ngay từ đầu, cần kiểm tra ingestion, embedding, filter hoặc query.
+When debugging, inspect lists separately before and after reranking. If the right evidence sits in the candidate pool yet ranks low, the issue is ranking. If evidence never appears at all, inspect ingestion, embeddings, filters, or the query.
 
-Không nên thêm nhiều kỹ thuật cùng lúc rồi chỉ quan sát câu trả lời cuối. Hãy thay đổi từng bước để biết cải tiến nào tạo ra tác động.
+Avoid adding multiple techniques at once and only checking the final answer. Change one step at a time to isolate which improvement drives the effect.
 
-## 11. Bộ dữ liệu kiểm thử retrieval
+## 11. Retrieval Test Dataset
 
-Để đánh giá ổn định, tạo bộ câu hỏi có nhãn bằng chứng chuẩn. Mỗi trường hợp nên lưu:
+For stable evaluation, build a question set labeled with gold evidence. Each case should store:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| `question_id` | ID câu hỏi kiểm thử |
-| `question` | Câu hỏi nguyên gốc |
-| `query_variant` | Truy vấn sau chuẩn hóa/rewriting nếu có |
-| `expected_document_ids` | Tài liệu có bằng chứng liên quan |
-| `expected_chunk_ids` | Chunk chuẩn nếu xác định được |
-| `required_facts` | Những dữ kiện phải xuất hiện trong bằng chứng |
-| `tenant_scope` | Phạm vi truy cập dùng trong test |
-| `answerable` | Câu hỏi có thể trả lời từ kho tri thức hay không |
+| `question_id` | Test question ID |
+| `question` | Original question |
+| `query_variant` | Normalized/rewritten query if applicable |
+| `expected_document_ids` | Documents containing relevant evidence |
+| `expected_chunk_ids` | Gold chunks if identified |
+| `required_facts` | Facts that must appear in the evidence |
+| `tenant_scope` | Access scope used in the test |
+| `answerable` | Whether the question is answerable from the corpus |
 
-Bao gồm câu hỏi trực tiếp, câu hỏi dùng từ đồng nghĩa, câu hỏi đa bước, câu hỏi cần kết hợp nhiều tài liệu, câu hỏi mơ hồ và câu hỏi không có bằng chứng. Bộ test cũng cần có trường hợp hai tài liệu mâu thuẫn hoặc tài liệu cũ và mới cùng tồn tại.
+Include direct questions, synonym questions, multi-step questions, multi-document synthesis questions, ambiguous questions, and unanswerable questions. The test suite should also cover conflicting documents and coexisting old and new editions.
 
-### 11.1. Recall@K và Precision@K
+### 11.1. Recall@K and Precision@K
 
-Nếu có tập chunk liên quan đã gán nhãn, có thể đo:
+When gold relevant chunks are labeled, you can measure:
 
 \[
-Recall@K = \frac{\text{số chunk liên quan được tìm thấy trong top K}}{\text{tổng số chunk liên quan chuẩn}}
+Recall@K = \frac{\text{number of relevant chunks found in top K}}{\text{total number of gold relevant chunks}}
 \]
 
 \[
-Precision@K = \frac{\text{số chunk liên quan trong top K}}{K}
+Precision@K = \frac{\text{number of relevant chunks in top K}}{K}
 \]
 
-Trong thực tế, nếu retriever trả ít hơn K kết quả, cần thống nhất cách tính mẫu số precision (K hay số kết quả thực tế) và dùng cùng quy ước cho mọi lần so sánh. Có thể bổ sung MRR hoặc nDCG để đánh giá thứ tự xếp hạng, đặc biệt khi bằng chứng tốt nhất cần xuất hiện sớm.
+In practice, when the retriever returns fewer than K results, standardize the precision denominator (K vs. actual returned count) and apply the same convention across all comparisons. Add MRR or nDCG to evaluate rank order, especially when the best evidence must appear early.
 
-### 11.2. Đánh giá trường hợp không có câu trả lời
+### 11.2. Evaluating Unanswerable Cases
 
-Một retriever tốt không chỉ tìm được bằng chứng mà còn phải cho phép nhận ra khi kho tri thức không có câu trả lời. Đưa câu hỏi không thể trả lời vào bộ test và kiểm tra hệ thống không lấy những đoạn gần chủ đề làm bằng chứng giả. Có thể đánh giá tỷ lệ từ chối đúng và tỷ lệ từ chối nhầm cùng với recall/precision.
+A good retriever not only finds evidence when present, it also enables recognizing when the knowledge base lacks an answer. Include unanswerable questions in the test suite and check that the system does not treat topically adjacent chunks as false evidence. Measure both true-refusal rate and false-refusal rate alongside recall/precision.
 
-## 12. Diagnostic view an toàn cho môi trường phát triển
+## 12. Safe Diagnostic View for Development Environments
 
-Một màn hình hoặc endpoint nội bộ để kiểm tra retrieval có thể hiển thị:
+An internal screen or endpoint for inspecting retrieval can display:
 
-- Câu hỏi gốc và truy vấn đã chuẩn hóa.
-- Filter logic hoặc phạm vi quyền đã áp dụng.
-- `topK`, threshold, embedding model và vector store/index.
-- Số kết quả, thứ hạng và score/metric nếu backend cung cấp.
-- Chunk ID, document ID, phiên bản, title, section path và vị trí nguồn.
-- Preview nội dung đã được che dữ liệu.
-- Nhãn relevance do người đánh giá gán.
-- Quyết định cổng chất lượng: đủ bằng chứng, thiếu bằng chứng hay có xung đột.
+- Original question and normalized query.
+- Applied filter logic or permission scope.
+- `topK`, threshold, embedding model, and vector store/index.
+- Result count, rank, and score/metric if supplied by the backend.
+- Chunk ID, document ID, version, title, section path, and source location.
+- Redacted content preview.
+- Relevance label assigned by reviewers.
+- Quality-gate decision: sufficient evidence, insufficient evidence, or conflict.
 
-Chỉ cấp quyền truy cập diagnostic view cho người có nhiệm vụ phù hợp. Nội dung chunk có thể chứa dữ liệu cá nhân, bí mật kinh doanh hoặc tài liệu hạn chế. Không mở endpoint debug công khai và không để người dùng tự thay filter nhằm đọc dữ liệu ngoài phạm vi.
+Grant access to the diagnostic view strictly to authorized personnel. Chunk content may contain personal data, trade secrets, or restricted documents. Never expose a public debug endpoint and never let users edit filters arbitrarily to read out-of-scope data.
 
-Trong môi trường production, ưu tiên trace và metric tổng hợp. Nếu cần lưu payload retrieval để điều tra, hãy giới hạn thời gian lưu, kiểm soát quyền và che thông tin nhạy cảm. Diagnostic logging không nên trở thành một bản sao không kiểm soát của kho tri thức.
+In production, favor traces and aggregate metrics. If retrieval payloads must be saved for investigation, enforce short retention, access controls, and sensitive-data redaction. Diagnostic logging must never become an uncontrolled replica of the knowledge base.
 
-## 13. Các lỗi thường gặp và cách xác định tầng gây lỗi
+## 13. Common Issues and Identifying the Faulty Layer
 
-| Biểu hiện | Nguyên nhân có thể | Kiểm tra tiếp theo |
+| Symptom | Possible Cause | Next Check |
 |---|---|---|
-| Không có kết quả | Index rỗng, embedding lỗi, filter quá chặt hoặc threshold quá cao | Kiểm tra trạng thái index, query embedding, filter và threshold |
-| Có kết quả nhưng sai chủ đề | Query mơ hồ, chunk quá rộng hoặc embedding không phù hợp | Đọc text, thử query rewrite và kiểm tra chunk boundary |
-| Đúng tài liệu nhưng sai phiên bản | Metadata version thiếu hoặc filter active-version sai | Kiểm tra trạng thái tài liệu và metadata index |
-| Đoạn liên quan nhưng thiếu dữ kiện | Chunk tách mất điều kiện hoặc đoạn hỗ trợ nằm ở vị trí khác | Kiểm tra chunk liền kề, heading và cấu trúc nguồn |
-| Score cao nhưng đoạn không trả lời | Score chỉ đo tương đồng theo metric, không đo tính đầy đủ bằng chứng | Gán nhãn relevance thủ công và kiểm tra ranking |
-| Đoạn đúng nằm ngoài top K | topK thấp hoặc ranking chưa phù hợp | Tăng candidate K và thử reranking |
-| Kết quả tenant khác xuất hiện | Filter quyền không được áp dụng hoặc metadata sai | Dừng generation, kiểm tra access policy và filter ở backend |
-| Citation không định vị được | Metadata nguồn hoặc vị trí bị mất | Kiểm tra reader, transformer và ánh xạ ID |
-| Kết quả thay đổi giữa các lần chạy | Index đang cập nhật, dữ liệu không ổn định hoặc cấu hình khác nhau | Ghi model, index version, filter và tham số truy vấn |
+| No results | Empty index, embedding failure, overly strict filter, or threshold too high | Check index status, query embedding, filters, and threshold |
+| Results off-topic | Ambiguous query, overly broad chunks, or unsuitable embedding | Read text, test query rewrite, and inspect chunk boundaries |
+| Right document, wrong version | Missing version metadata or wrong active-version filter | Inspect document status and metadata index |
+| Relevant passage missing facts | Chunk split off conditions or supporting passage sits elsewhere | Check adjacent chunks, headings, and source structure |
+| High score yet passage does not answer | Score measures metric similarity, not evidence sufficiency | Manually label relevance and inspect ranking |
+| Correct passage outside top K | topK too low or suboptimal ranking | Increase candidate K and test reranking |
+| Another tenant's results appear | Permission filter not applied or wrong metadata | Halt generation; inspect backend access policy and filters |
+| Citation cannot locate source | Source or location metadata lost | Check reader, transformer, and ID mapping |
+| Results change across runs | Index updating, unstable data, or differing config | Log model, index version, filters, and query parameters |
 
-Khi điều tra một câu trả lời sai, lưu dấu vết của một request: câu hỏi gốc, query thực tế, phạm vi quyền, tham số search, danh sách chunk, metadata và quyết định relevance. Sau đó xác định bằng chứng đúng đã vắng mặt ở giai đoạn nào. Chỉ khi retrieval đã cung cấp đủ bằng chứng mới nên chuyển sang kiểm tra prompt và generation.
+When investigating a wrong answer, capture a single-request trace: original question, actual query, permission scope, search parameters, chunk list, metadata, and relevance decisions. Then pinpoint at which stage valid evidence dropped out. Only move on to checking prompts and generation once retrieval is confirmed to supply sufficient evidence.
 
-## 14. Quy trình thực hành trước khi gọi mô hình sinh
+## 14. Practical Workflow Before Calling the Generative Model
 
-Với một câu hỏi cụ thể, có thể làm theo trình tự:
+For a given question, you can follow this sequence:
 
-1. Ghi nhận câu hỏi gốc và xác định truy vấn thực tế sẽ gửi đến retriever.
-2. Xác minh danh tính, tenant và nhóm quyền; tạo filter từ dữ liệu tin cậy.
-3. Gọi `VectorStore.similaritySearch` trực tiếp với `topK` và threshold đã chọn.
-4. Hiển thị danh sách kết quả theo thứ hạng, ID, text preview và metadata nguồn.
-5. Đọc từng đoạn, gán nhãn `DIRECT`, `SUPPORTING`, `RELATED`, `IRRELEVANT` hoặc `CONFLICTING`.
-6. Kiểm tra phiên bản, vị trí nguồn và phạm vi quyền của từng chunk.
-7. Nếu chưa đủ bằng chứng, điều chỉnh query, filter, chunking, topK hoặc threshold và chạy lại.
-8. Nếu có đủ bằng chứng, loại đoạn nhiễu, khử trùng lặp và dựng context trong ngân sách token.
-9. Chỉ sau đó mới gọi `ChatClient` hoặc thành phần generation.
-10. Lưu trace và kết quả đánh giá theo chính sách dữ liệu của ứng dụng.
+1. Record the original question and determine the actual query sent to the retriever.
+2. Verify identity, tenant, and permission groups; construct filters from trusted data.
+3. Call `VectorStore.similaritySearch` directly with the chosen `topK` and threshold.
+4. Display results ordered by rank, ID, text preview, and source metadata.
+5. Read each passage and label it `DIRECT`, `SUPPORTING`, `RELATED`, `IRRELEVANT`, or `CONFLICTING`.
+6. Verify each chunk's version, source location, and permission scope.
+7. If evidence is insufficient, adjust the query, filters, chunking, topK, or threshold and re-run.
+8. Once evidence suffices, drop noisy passages, deduplicate, and assemble context within the token budget.
+9. Only then invoke `ChatClient` or the generation component.
+10. Store traces and evaluation results according to the application's data policy.
 
-Một nguyên tắc hữu ích là luôn giữ một ví dụ retrieval tốt và một ví dụ retrieval thất bại trong bộ kiểm thử. Khi thay embedding model, chunking, filter hoặc vector database, chạy lại hai nhóm này để phát hiện hồi quy trước khi thay đổi được đưa vào sử dụng.
+A helpful rule of thumb is keeping one passing retrieval case and one failing retrieval case in your test suite. Whenever changing the embedding model, chunking, filters, or vector database, re-run both groups to catch regressions before rolling changes out.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra trực tiếp kết quả truy xuất giúp tách lỗi retrieval khỏi lỗi generation. Với Spring AI, có thể gọi `VectorStore.similaritySearch` để xem các `Document` trước khi gọi mô hình sinh, rồi kiểm tra nội dung, metadata, nguồn, quyền và score theo semantics của backend. Hãy đánh giá từng đoạn và toàn bộ tập bằng chứng, điều chỉnh `topK` và threshold trên bộ câu hỏi có nhãn, đồng thời giữ filter quyền ở ngay bước truy xuất. Chỉ chuyển sang generation khi context có đủ bằng chứng phù hợp, truy vết được và nằm trong ngân sách xử lý.
+Inspecting retrieval results directly separates retrieval bugs from generation bugs. With Spring AI, you can call `VectorStore.similaritySearch` to examine `Document` results before invoking a generative model, then check text, metadata, sources, permissions, and backend-specific score semantics. Evaluate each passage and the overall evidence set, tune `topK` and thresholds on a labeled question set, and keep permission filters directly inside the retrieval step. Proceed to generation only when context holds sufficient, traceable evidence within your processing budget.

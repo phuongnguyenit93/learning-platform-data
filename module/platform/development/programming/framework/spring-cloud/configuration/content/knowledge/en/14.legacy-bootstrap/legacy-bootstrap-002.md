@@ -1,44 +1,44 @@
-# Khi nào bootstrap.yml được đọc và cách kích hoạt cơ chế cũ
+# When `bootstrap.yml` Is Read and How to Enable the Legacy Mechanism
 
-Trong các phiên bản Spring Cloud đời đầu, Config Client thường lấy cấu hình từ Config Server thông qua một cơ chế khởi tạo riêng gọi là **bootstrap context**. File `bootstrap.yml` chứa những thông tin cần có trước khi Spring Boot tạo application context chính, chẳng hạn tên ứng dụng, profile và địa chỉ Config Server.
+In early Spring Cloud versions, the Config Client typically fetched configuration from the Config Server through a separate initialization mechanism called the **bootstrap context**. The `bootstrap.yml` file contains information needed before Spring Boot creates the main application context, such as the application name, profile, and Config Server address.
 
-Từ Spring Boot 2.4 và các release train Spring Cloud hiện đại, Config Data API cùng `spring.config.import` trở thành cách tích hợp được khuyến nghị. Bootstrap context không còn tự động bật trong các dòng Spring Cloud mới. Tuy vậy, một số hệ thống cũ vẫn cần cơ chế này vì phụ thuộc vào bootstrap listener, bootstrap property source hoặc thư viện mở rộng được xây dựng quanh nó.
+Starting with Spring Boot 2.4 and modern Spring Cloud release trains, the Config Data API along with `spring.config.import` became the recommended integration approach. The bootstrap context is no longer enabled automatically in newer Spring Cloud lines. However, some legacy systems still require this mechanism because they depend on bootstrap listeners, bootstrap property sources, or extension libraries built around it.
 
-Bài viết giải thích thời điểm `bootstrap.yml` được đọc, điều kiện kích hoạt bootstrap context, cách Config Client dùng thông tin trong file để liên hệ Config Server, thứ tự cấu hình và cách chuyển dần sang Config Data import.
+This article explains when `bootstrap.yml` is read, the conditions for enabling the bootstrap context, how the Config Client uses the information in the file to contact the Config Server, configuration precedence, and how to gradually migrate to Config Data import.
 
-## 1. Bootstrap context là gì?
+## 1. What Is the Bootstrap Context?
 
-Bootstrap context là một Spring ApplicationContext cha được tạo trước application context chính. Mục tiêu của nó là nạp các thiết lập cần thiết để chuẩn bị môi trường cho ứng dụng, đặc biệt là các property source từ hệ thống cấu hình bên ngoài.
+The bootstrap context is a parent Spring ApplicationContext created before the main application context. Its purpose is to load the settings needed to prepare the environment for the application, especially property sources from external configuration systems.
 
-Luồng khởi tạo ở chế độ bootstrap truyền thống có thể hình dung như sau:
+The initialization flow in traditional bootstrap mode can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A[Khởi động JVM] --> B[Bootstrap listener]
-    B --> C[Tạo bootstrap context]
-    C --> D[Đọc bootstrap.yml]
-    D --> E[Khởi tạo Config Client]
-    E --> F[Gọi Config Server]
-    F --> G[Nhận remote PropertySources]
-    G --> H[Tạo application context chính]
-    H --> I[Hợp nhất Environment]
-    I --> J[Bind properties và tạo beans]
+    A[JVM starts] --> B[Bootstrap listener]
+    B --> C[Create bootstrap context]
+    C --> D[Read bootstrap.yml]
+    D --> E[Initialize Config Client]
+    E --> F[Call Config Server]
+    F --> G[Receive remote PropertySources]
+    G --> H[Create main application context]
+    H --> I[Merge Environment]
+    I --> J[Bind properties and create beans]
 ```
 
-Bootstrap context đóng vai trò chuẩn bị dữ liệu trước khi ứng dụng chính hoàn tất quá trình khởi tạo. Application context chính kế thừa môi trường và có thể sử dụng các property source đã được nạp ở giai đoạn bootstrap.
+The bootstrap context prepares data before the main application completes its initialization process. The main application context inherits the environment and can use the property sources loaded during the bootstrap phase.
 
-Cách tổ chức parent-child này từng giúp Config Client lấy được cấu hình tập trung trước khi các bean nghiệp vụ được tạo. Nhờ đó, những thiết lập như datasource URL, timeout hoặc feature flag có thể được binding ngay trong lần khởi động đầu tiên.
+This parent-child organization historically enabled the Config Client to fetch centralized configuration before business beans were created. As a result, settings such as datasource URLs, timeouts, or feature flags could be bound on initial startup.
 
-## 2. Khi nào bootstrap.yml được đọc?
+## 2. When Is `bootstrap.yml` Read?
 
-`bootstrap.yml` được đọc như cấu hình bootstrap khi bootstrap mechanism được kích hoạt. Trong các dự án Spring Cloud cũ, cơ chế này thường được bật tự động bởi các starter thuộc hệ sinh thái Spring Cloud. Từ Spring Cloud 2020.0 trở đi, bootstrap context mặc định không còn tự động hoạt động như trước.
+`bootstrap.yml` is read as bootstrap configuration when the bootstrap mechanism is enabled. In older Spring Cloud projects, this mechanism was typically enabled automatically by starters in the Spring Cloud ecosystem. Starting from Spring Cloud 2020.0 onward, the bootstrap context is no longer active by default.
 
-Có hai cách phổ biến để kích hoạt cơ chế cũ trong các phiên bản còn hỗ trợ:
+There are two common ways to enable the legacy mechanism in versions that still support it:
 
-1. Thêm dependency `spring-cloud-starter-bootstrap` vào ứng dụng.
-2. Đặt `spring.cloud.bootstrap.enabled=true` trước khi Spring Boot tạo application context chính, thường bằng system property hoặc environment variable.
+1. Add the `spring-cloud-starter-bootstrap` dependency to the application.
+2. Set `spring.cloud.bootstrap.enabled=true` before Spring Boot creates the main application context, usually via a system property or environment variable.
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -47,27 +47,27 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Dependency version nên được quản lý qua Spring Cloud BOM tương thích với Spring Boot, tránh chỉ định một phiên bản starter độc lập không khớp release train.
+The dependency version should be managed through a Spring Cloud BOM compatible with Spring Boot, avoiding specifying an arbitrary standalone starter version that does not match the release train.
 
-Hoặc bật bằng JVM system property:
+Or enable via a JVM system property:
 
 ```bash
 java -Dspring.cloud.bootstrap.enabled=true -jar orders-service.jar
 ```
 
-Hoặc bằng environment variable:
+Or via an environment variable:
 
 ```bash
 SPRING_CLOUD_BOOTSTRAP_ENABLED=true
 ```
 
-Thiết lập kích hoạt phải có mặt đủ sớm để bootstrap listener nhận biết. Nếu đặt `spring.cloud.bootstrap.enabled=true` trong chính `application.yml` được đọc sau khi bootstrap đã kết thúc, thiết lập đó đến quá muộn để bật cơ chế bootstrap cho lần khởi động hiện tại.
+The activation setting must be present early enough for the bootstrap listener to recognize it. If `spring.cloud.bootstrap.enabled=true` is placed inside `application.yml` itself, which is read after bootstrap has finished, that setting arrives too late to enable the bootstrap mechanism for the current startup.
 
-Khi bootstrap mechanism không được kích hoạt, không nên giả định Spring Boot sẽ tự đọc `bootstrap.yml` như một file cấu hình thông thường. Với ứng dụng hiện đại, hãy chuyển thông tin kết nối Config Server sang cấu hình Config Data phù hợp.
+When the bootstrap mechanism is not enabled, do not assume Spring Boot will automatically read `bootstrap.yml` as an ordinary configuration file. For modern applications, move Config Server connection details to the appropriate Config Data configuration.
 
-## 3. Đặt bootstrap.yml ở đâu?
+## 3. Where Should `bootstrap.yml` Be Placed?
 
-File thường nằm trong classpath của ứng dụng client, ví dụ:
+The file is usually placed on the client application's classpath, for example:
 
 ```text
 orders-service/
@@ -78,7 +78,7 @@ orders-service/
             └── application.yml
 ```
 
-Một cấu hình bootstrap tối thiểu:
+A minimal bootstrap configuration:
 
 ```yaml
 spring:
@@ -92,39 +92,39 @@ spring:
       label: release-2026.11
 ```
 
-Các thuộc tính chính:
+Key properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `spring.application.name` | Tên ứng dụng; thường được dùng làm application name khi yêu cầu cấu hình |
-| `spring.cloud.config.uri` | Địa chỉ Config Server |
-| `spring.cloud.config.name` | Tên application được yêu cầu; có thể dùng khi tên cấu hình từ xa khác tên ứng dụng |
-| `spring.cloud.config.profile` | Profile mà Config Client yêu cầu |
-| `spring.cloud.config.label` | Branch, tag hoặc revision Git được yêu cầu |
+| `spring.application.name` | Application name; typically used as the application name when requesting configuration |
+| `spring.cloud.config.uri` | Config Server address |
+| `spring.cloud.config.name` | Requested application name; useful when the remote configuration name differs from the application name |
+| `spring.cloud.config.profile` | Profile requested by the Config Client |
+| `spring.cloud.config.label` | Requested Git branch, tag, or revision |
 
-Nếu không khai báo `spring.cloud.config.name`, Config Client thường sử dụng `spring.application.name`. Nếu không khai báo profile hoặc label riêng, client sử dụng profile đang hoạt động và label mặc định theo cấu hình server/client.
+If `spring.cloud.config.name` is not declared, the Config Client typically uses `spring.application.name`. If no separate profile or label is declared, the client uses the active profile and default label according to server/client configuration.
 
-Không nên hard-code token, mật khẩu hoặc private key trong `bootstrap.yml`. File này thường được đóng gói cùng ứng dụng và có thể xuất hiện trong artifact. Credential kết nối Config Server nên được cấp qua secret manager, environment variable được bảo vệ hoặc cơ chế xác thực workload của nền tảng.
+Do not hard-code tokens, passwords, or private keys in `bootstrap.yml`. This file is usually packaged with the application and may appear in the artifact. Credentials for connecting to the Config Server should be provided via a secret manager, protected environment variables, or the platform's workload authentication mechanism.
 
-## 4. Phân biệt bootstrap.yml và application.yml
+## 4. Distinguishing `bootstrap.yml` and `application.yml`
 
-Hai file có vai trò khác nhau trong mô hình bootstrap truyền thống.
+The two files have different roles in the traditional bootstrap model.
 
-`bootstrap.yml` thường chứa thiết lập phục vụ quá trình bootstrap:
+`bootstrap.yml` typically contains settings serving the bootstrap phase:
 
-- Tên ứng dụng dùng để tra cứu cấu hình.
-- Địa chỉ Config Server.
-- Profile và label cần yêu cầu.
-- Các thiết lập bootstrap khác cần có trước application context chính.
+- Application name used to look up configuration.
+- Config Server address.
+- Profile and label to request.
+- Other bootstrap settings needed before the main application context.
 
-`application.yml` thường chứa cấu hình của chính ứng dụng:
+`application.yml` typically contains configuration for the application itself:
 
-- Port HTTP.
-- Cấu hình logging.
-- Các thiết lập mặc định của thành phần nghiệp vụ.
-- Các thuộc tính có thể được remote configuration ghi đè theo chính sách.
+- HTTP port.
+- Logging configuration.
+- Default settings for business components.
+- Properties that can be overridden by remote configuration according to policy.
 
-Ví dụ:
+Example:
 
 ```yaml
 # bootstrap.yml
@@ -149,17 +149,17 @@ orders:
     read-timeout: 5s
 ```
 
-Tách hai file giúp phân biệt thông tin cần để tìm Config Server với cấu hình ứng dụng. Nếu Config Server trả về `orders.http.read-timeout=10s`, giá trị remote có thể thay thế giá trị local theo thứ tự ưu tiên và chính sách override đang áp dụng.
+Separating the two files helps distinguish information needed to locate the Config Server from application configuration. If the Config Server returns `orders.http.read-timeout=10s`, the remote value can replace the local value according to precedence order and the active override policy.
 
-## 5. Bootstrap property source và thứ tự ưu tiên
+## 5. Bootstrap Property Sources and Precedence Order
 
-Bootstrap context tạo ra các property source và đưa chúng vào môi trường của application context chính. Cần phân biệt property source đến từ file `bootstrap.yml` với property source được Config Server trả về.
+The bootstrap context creates property sources and adds them to the main application context's environment. Distinguish the property source coming from `bootstrap.yml` from property sources returned by the Config Server.
 
-- Các thuộc tính từ `bootstrap.yml` được đưa vào child context theo quy tắc của bootstrap mechanism. Trong mô hình truyền thống, cấu hình cục bộ của application context như `application.yml` có thể ghi đè các giá trị khai báo trong `bootstrap.yml`.
-- Các remote property source từ Config Server có chính sách ưu tiên riêng. Theo mặc định, remote source thường có độ ưu tiên cao hơn cấu hình local; khả năng local override phụ thuộc các thuộc tính do server gửi như `spring.cloud.config.allowOverride`, `overrideNone` và `overrideSystemProperties`.
-- Biến môi trường, system properties và command-line arguments vẫn tham gia vào Spring Environment theo quy tắc ưu tiên của Spring Boot và chính sách remote override.
+- Properties from `bootstrap.yml` are passed into the child context according to the bootstrap mechanism's rules. In the traditional model, local configuration of the application context such as `application.yml` can override values declared in `bootstrap.yml`.
+- Remote property sources from the Config Server have their own precedence policy. By default, remote sources generally have higher precedence than local configuration; whether local overrides are permitted depends on properties sent by the server such as `spring.cloud.config.allowOverride`, `overrideNone`, and `overrideSystemProperties`.
+- Environment variables, system properties, and command-line arguments still participate in the Spring Environment according to Spring Boot's precedence rules and the remote override policy.
 
-Ví dụ, bootstrap file xác định địa chỉ server:
+For example, the bootstrap file specifies the server address:
 
 ```yaml
 spring:
@@ -168,7 +168,7 @@ spring:
       uri: http://config-server:8888
 ```
 
-Application file có thể chứa một giá trị nghiệp vụ mặc định:
+The application file may contain a default business value:
 
 ```yaml
 orders:
@@ -176,7 +176,7 @@ orders:
     read-timeout: 5s
 ```
 
-Config Server trả về:
+Config Server returns:
 
 ```yaml
 orders:
@@ -184,11 +184,11 @@ orders:
     read-timeout: 10s
 ```
 
-Không nên suy ra giá trị cuối cùng chỉ từ việc key nằm trong file nào. Hãy xem remote property source, các cờ override và Environment ở client. Thứ tự chi tiết có thể khác theo phiên bản Spring Cloud và cách các nguồn được đăng ký.
+Do not infer the final value solely from which file contains the key. Inspect the remote property source, override flags, and the client's Environment. Exact ordering details may vary depending on the Spring Cloud version and how sources are registered.
 
-## 6. Thiết lập Config Client với bootstrap mechanism
+## 6. Setting Up Config Client with the Bootstrap Mechanism
 
-Một ứng dụng Config Client dùng bootstrap có thể khai báo dependency:
+A Config Client application using bootstrap can declare these dependencies:
 
 ```xml
 <dependency>
@@ -202,9 +202,9 @@ Một ứng dụng Config Client dùng bootstrap có thể khai báo dependency:
 </dependency>
 ```
 
-Dependency đầu tiên cung cấp Config Client; dependency thứ hai bật bootstrap context ở những phiên bản hỗ trợ cơ chế này.
+The first dependency provides the Config Client; the second dependency enables the bootstrap context in versions supporting this mechanism.
 
-Ví dụ cấu hình đầy đủ hơn:
+A more complete configuration example:
 
 ```yaml
 # bootstrap.yml
@@ -220,15 +220,15 @@ spring:
       fail-fast: true
 ```
 
-`fail-fast: true` yêu cầu ứng dụng thất bại khi không lấy được cấu hình từ xa theo cơ chế client tương ứng. Đây là lựa chọn phù hợp nếu cấu hình trung tâm là bắt buộc để ứng dụng hoạt động đúng.
+`fail-fast: true` tells the application to fail when remote configuration cannot be fetched according to the corresponding client mechanism. This is the right choice if centralized configuration is mandatory for the application to function properly.
 
-Có thể thêm retry nếu dự án đã cấu hình các dependency và thuộc tính retry tương thích với phiên bản Spring Cloud Config đang sử dụng. Retry giúp xử lý trường hợp Config Server vừa khởi động hoặc kết nối tạm thời gián đoạn; nó không thay thế việc kiểm tra health và khả năng sẵn sàng của server.
+Retry can be added if the project has configured retry dependencies and properties compatible with the Spring Cloud Config version in use. Retry helps handle cases where the Config Server is just starting up or the connection is temporarily interrupted; it does not replace checking server health and availability.
 
-## 7. Cấu hình profile, label và tên ứng dụng
+## 7. Configuring Profile, Label, and Application Name
 
-Config Client truyền application, profile và label để Config Server chọn tập cấu hình.
+The Config Client passes application, profile, and label so the Config Server selects the configuration set.
 
-Ví dụ:
+Example:
 
 ```text
 application = orders-service
@@ -236,70 +236,70 @@ profile     = prod
 label       = release-2026.11
 ```
 
-Config Server có thể được kiểm tra bằng endpoint:
+The Config Server can be tested using its endpoint:
 
 ```bash
 curl http://localhost:8888/orders-service/prod/release-2026.11
 ```
 
-Nếu tên ứng dụng không đúng, server có thể trả về cấu hình chung mà thiếu file riêng của ứng dụng. Nếu profile không đúng, client có thể nhận giá trị dev trong khi đang chạy production. Nếu label không được ghim, server có thể dùng default label và trả revision khác với dự kiến.
+If the application name is incorrect, the server may return shared configuration while missing the application-specific file. If the profile is wrong, the client may receive dev values while running in production. If the label is not pinned, the server may use the default label and return a different revision than expected.
 
-Trong hệ thống cũ, cần kiểm tra các giá trị bootstrap đã được nạp trước khi Config Client gửi request. Log khởi động và endpoint Environment của Config Server giúp xác nhận request thực tế.
+In legacy systems, verify which bootstrap values were loaded before the Config Client sends its request. Startup logs and the Config Server's Environment endpoint help confirm the actual request.
 
-## 8. Kiểm tra bootstrap có thực sự hoạt động
+## 8. Verifying That Bootstrap Is Actually Working
 
-Có thể xác nhận theo từng lớp:
+You can verify layer by layer:
 
-1. Kiểm tra dependency tree để biết `spring-cloud-starter-bootstrap` có trong runtime classpath hay không.
-2. Nếu dùng cờ kích hoạt, xác nhận system property hoặc environment variable có mặt trước khi JVM khởi động.
-3. Bật log phù hợp cho Spring Cloud Config Client và bootstrap trong môi trường phát triển.
-4. Khởi động ứng dụng và kiểm tra log có bước gọi Config Server hay không.
-5. Gọi endpoint Environment của Config Server với đúng application/profile/label.
-6. Kiểm tra Environment và bean `@ConfigurationProperties` phía client.
+1. Check the dependency tree to see whether `spring-cloud-starter-bootstrap` is on the runtime classpath.
+2. If using an activation flag, confirm the system property or environment variable is present before the JVM starts.
+3. Enable appropriate logging for Spring Cloud Config Client and bootstrap in development environments.
+4. Start the application and check the logs for the step that calls the Config Server.
+5. Call the Config Server's Environment endpoint with the exact application/profile/label.
+6. Inspect the Environment and `@ConfigurationProperties` beans on the client side.
 
-Có thể kiểm tra health của server:
+You can check server health:
 
 ```bash
 curl http://localhost:8888/actuator/health
 ```
 
-Và kiểm tra cấu hình được server trả về:
+And inspect the configuration returned by the server:
 
 ```bash
 curl http://localhost:8888/orders-service/prod/main
 ```
 
-Nếu ứng dụng không gọi Config Server, kiểm tra bootstrap mechanism đã được kích hoạt và dependency tương thích chưa. Nếu có gọi nhưng nhận sai cấu hình, kiểm tra application name, profile, label, Git revision và thứ tự property source.
+If the application does not call the Config Server, check whether the bootstrap mechanism is enabled and the dependencies are compatible. If it does call the server but receives the wrong configuration, check the application name, profile, label, Git revision, and property source ordering.
 
-Không expose toàn bộ Environment hoặc ConfigProps endpoint công khai để debug. Những endpoint này có thể tiết lộ URL nội bộ và dữ liệu nhạy cảm; chỉ bật trong mạng quản trị với xác thực và phân quyền phù hợp.
+Do not expose the full Environment or ConfigProps endpoints publicly for debugging. Those endpoints can reveal internal URLs and sensitive data; enable them only on an administrative network with proper authentication and authorization.
 
-## 9. Những lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `bootstrap.yml` không được đọc | Bootstrap context chưa bật trong release train hiện tại | Thêm starter tương thích hoặc bật cờ từ JVM/environment |
-| `spring.cloud.bootstrap.enabled` không có tác dụng | Đặt trong application.yml, quá muộn để bootstrap listener nhận biết | Đặt qua system property hoặc environment trước khi khởi động |
-| Config Client không gọi Config Server | Thiếu starter Config Client, sai URI hoặc bootstrap không hoạt động | Kiểm tra dependency, bootstrap settings và log |
-| Nhận cấu hình của ứng dụng khác | `spring.application.name` hoặc `spring.cloud.config.name` sai | Xác nhận application name trong request |
-| Nhận profile không mong muốn | Profile active khác với bootstrap profile | Kiểm tra profile thực tế và request |
-| Không nhận revision Git mong đợi | Label không được chỉ định hoặc branch/tag không tồn tại | Kiểm tra `spring.cloud.config.label` và endpoint |
-| Local value không ghi đè remote | Remote override policy không cho phép | Kiểm tra các cờ override được đặt ở phía server |
-| Ứng dụng khởi động thiếu cấu hình | Fail-fast bị tắt hoặc nguồn từ xa không bắt buộc | Xác định cấu hình có phải dependency bắt buộc hay không |
+| `bootstrap.yml` is not read | Bootstrap context is not enabled in the current release train | Add a compatible starter or enable the flag from JVM/environment |
+| `spring.cloud.bootstrap.enabled` has no effect | Placed in application.yml, too late for the bootstrap listener to detect | Set via system property or environment before startup |
+| Config Client does not call Config Server | Missing Config Client starter, wrong URI, or bootstrap not active | Check dependencies, bootstrap settings, and logs |
+| Receives another application's config | Incorrect `spring.application.name` or `spring.cloud.config.name` | Confirm the application name in the request |
+| Receives unexpected profile | Active profile differs from bootstrap profile | Check actual active profile and request |
+| Does not receive expected Git revision | Label is not specified or branch/tag does not exist | Check `spring.cloud.config.label` and endpoint |
+| Local value does not override remote | Remote override policy does not allow it | Check override flags configured on the server side |
+| Application starts with missing config | Fail-fast is disabled or remote source is optional | Determine whether configuration is a mandatory dependency |
 
-## 10. Khi nào nên giữ bootstrap mechanism?
+## 10. When Should You Keep the Bootstrap Mechanism?
 
-Có thể giữ bootstrap trong thời gian chuyển đổi nếu:
+You can keep bootstrap during a transition period if:
 
-- Ứng dụng cũ phụ thuộc bootstrap listener hoặc bootstrap property source.
-- Một thư viện nội bộ cần bootstrap context để nạp cấu hình trước application context.
-- Chưa thể chuyển toàn bộ cấu hình và kiểm thử sang Config Data import trong một lần phát hành.
-- Phiên bản Spring Boot/Spring Cloud hiện tại vẫn hỗ trợ bootstrap theo ma trận tương thích của dự án.
+- A legacy application depends on bootstrap listeners or bootstrap property sources.
+- An internal library needs the bootstrap context to load configuration before the application context.
+- All configuration and testing cannot yet be migrated to Config Data import in a single release.
+- The current Spring Boot/Spring Cloud versions still support bootstrap according to the project's compatibility matrix.
 
-Nếu giữ cơ chế cũ, cần pin phiên bản Spring Boot và Spring Cloud tương thích, kiểm thử nâng cấp và ghi rõ dependency bật bootstrap. Không nên dựa vào hành vi mặc định cũ trong một dự án đã nâng cấp release train.
+If keeping the legacy mechanism, pin compatible Spring Boot and Spring Cloud versions, test upgrades, and explicitly document the dependency enabling bootstrap. Do not rely on legacy default behavior in a project that has upgraded its release train.
 
-## 11. Chuyển từ bootstrap.yml sang Config Data import
+## 11. Migrating from `bootstrap.yml` to Config Data Import
 
-Với ứng dụng hiện đại, cách tích hợp Config Server được khuyến nghị là khai báo `spring.config.import` trong `application.yml`:
+For modern applications, the recommended way to integrate Config Server is declaring `spring.config.import` in `application.yml`:
 
 ```yaml
 spring:
@@ -314,32 +314,31 @@ spring:
       label: release-2026.11
 ```
 
-Cách mới không yêu cầu bootstrap context để gọi Config Server. Config Data loader xử lý import trong quá trình nạp cấu hình của Spring Boot.
+The new approach does not require a bootstrap context to call the Config Server. The Config Data loader processes the import during Spring Boot's configuration loading phase.
 
-Một lộ trình chuyển đổi an toàn:
+A safe migration path:
 
-1. Kiểm tra phiên bản Spring Boot và Spring Cloud tương thích với Config Data API.
-2. Liệt kê các thuộc tính đang đặt trong `bootstrap.yml`.
-3. Chuyển tên ứng dụng, profile, label và Config Server URI sang cấu hình phù hợp trong `application.yml` hoặc biến môi trường.
-4. Thay dependency bootstrap bằng cấu hình Config Client hiện đại nếu không còn thư viện nào phụ thuộc bootstrap context.
-5. Khai báo `spring.config.import=configserver:...`; quyết định rõ Config Server là bắt buộc hay optional.
-6. Kiểm tra lại thứ tự property source, remote override, profile và label.
-7. Chạy integration test với Config Server và kiểm tra giá trị binding trước khi triển khai.
-8. Chỉ gỡ bootstrap starter sau khi xác nhận không còn thành phần nào cần bootstrap context.
+1. Check Spring Boot and Spring Cloud versions compatible with the Config Data API.
+2. List all properties currently placed in `bootstrap.yml`.
+3. Move the application name, profile, label, and Config Server URI to appropriate settings in `application.yml` or environment variables.
+4. Replace the bootstrap dependency with modern Config Client configuration if no remaining libraries depend on the bootstrap context.
+5. Declare `spring.config.import=configserver:...`; explicitly decide whether the Config Server is required or optional.
+6. Re-verify property source ordering, remote overrides, profiles, and labels.
+7. Run integration tests against the Config Server and verify bound values before deploying.
+8. Remove the bootstrap starter only after confirming no components still need the bootstrap context.
 
-Không nên đồng thời duy trì hai cơ chế nạp cấu hình mà không có lý do rõ ràng. Việc trộn bootstrap cũ và Config Data import có thể tạo nhiều lần gọi Config Server hoặc các property source trùng nhau, khiến thứ tự ưu tiên khó giải thích.
+Do not maintain both configuration loading mechanisms simultaneously without a clear reason. Mixing legacy bootstrap and Config Data import can cause multiple calls to the Config Server or duplicate property sources, making precedence order hard to explain.
 
-## 12. Nguyên tắc vận hành
+## 12. Operational Principles
 
-- Chỉ bật bootstrap context khi ứng dụng hoặc thư viện thực sự cần cơ chế cũ.
-- Dùng `spring-cloud-starter-bootstrap` hoặc cờ kích hoạt sớm theo phiên bản hỗ trợ.
-- Đặt `bootstrap.yml` trong classpath của client và chỉ giữ các thiết lập cần cho bootstrap.
-- Dùng application name, profile và label rõ ràng để xác định cấu hình từ xa.
-- Phân biệt bootstrap property source với remote property source; kiểm tra precedence thực tế.
-- Đặt fail-fast và retry theo mức độ bắt buộc của Config Server.
-- Không lưu credential dạng rõ trong bootstrap.yml hoặc artifact.
-- Bảo vệ log, Actuator và endpoint cấu hình.
-- Lập kế hoạch chuyển sang `spring.config.import` khi nâng cấp Spring Boot/Spring Cloud.
+- Enable the bootstrap context only when the application or a library genuinely needs the legacy mechanism.
+- Use `spring-cloud-starter-bootstrap` or an early activation flag as supported by your version.
+- Place `bootstrap.yml` on the client classpath and keep only settings needed for bootstrap.
+- Use explicit application name, profile, and label to identify remote configuration.
+- Distinguish bootstrap property sources from remote property sources; verify actual precedence.
+- Configure fail-fast and retry according to how critical the Config Server is.
+- Never store plaintext credentials in `bootstrap.yml` or artifacts.
+- Protect logs, Actuator, and configuration endpoints.
+- Plan to migrate to `spring.config.import` when upgrading Spring Boot/Spring Cloud.
 
-Bootstrap context là cơ chế lịch sử quan trọng của Spring Cloud Config Client. Nó cho phép ứng dụng nạp thông tin kết nối và cấu hình từ xa trước khi application context chính được tạo. Hiểu thời điểm kích hoạt, nguồn thuộc tính và thứ tự ưu tiên giúp duy trì hệ thống cũ an toàn, đồng thời tạo cơ sở để chuyển sang Config Data import mà không làm thay đổi hành vi cấu hình ngoài dự kiến.
-
+The bootstrap context is an important historical mechanism of Spring Cloud Config Client. It allowed applications to load connection information and remote configuration before the main application context was created. Understanding activation timing, property sources, and precedence order helps maintain legacy systems safely while establishing a foundation to migrate to Config Data import without unexpected configuration behavior changes.

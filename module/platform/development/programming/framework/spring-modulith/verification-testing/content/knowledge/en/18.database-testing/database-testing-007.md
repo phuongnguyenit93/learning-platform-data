@@ -1,58 +1,58 @@
-# Test migration và version schema
+# Testing Migrations and Schema Versioning
 
-Một ứng dụng Spring Modulith có thể chạy rất tốt trên database mới dựng từ đầu, nhưng lỗi ngay khi triển khai trên database đã tồn tại hai năm. Nguyên nhân có thể là migration thêm cột `NOT NULL` không backfill dữ liệu cũ, index mới không tạo được vì bản ghi trùng, hoặc phiên bản ứng dụng cũ vẫn đang truy vấn cột vừa bị xóa. Các bài test CRUD thông thường không nhất thiết phát hiện những sai sót này.
+A Spring Modulith application can run smoothly on a freshly initialized database, yet fail immediately when deployed against a two-year-old production database. Common causes include a migration adding a `NOT NULL` column without backfilling legacy rows, a new index failing due to duplicate legacy records, or an older application instance still querying a dropped column. Ordinary CRUD tests do not necessarily catch these flaws.
 
-Ngược lại, việc chỉ thấy Flyway/Liquibase báo “migration thành công” cũng **chưa đủ** để kết luận schema tương thích với module, dữ liệu nghiệp vụ được bảo toàn, hay ứng dụng đang triển khai nhiều phiên bản có thể cùng sử dụng database an toàn. Ta cần kiểm tra cả **lịch sử schema**, **đường nâng cấp từ dữ liệu thật có hình dạng cũ**, **ràng buộc database**, **contract của consumer** và **thứ tự triển khai**.
+Conversely, merely seeing Flyway or Liquibase report “migration succeeded” is **not sufficient** to conclude the schema matches the module, business data is preserved, or multiple coexisting application versions can share the database safely. You must verify **schema history**, **upgrade paths from realistic legacy data**, **database constraints**, **consumer contracts**, and **deployment ordering**.
 
-Bài **“Test migration và version schema”** thuộc chương **Database testing** của **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu của học phần là rèn kỹ năng kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, quy tắc phụ thuộc giữa các module, `@ApplicationModuleTest`, kiểm thử database/sự kiện/tích hợp và quality gate CI. Ở đây ta tập trung vào migration và version schema, đồng thời làm rõ khi nào một thay đổi DDL của module có thể vô tình phá module khác.
+The lesson **“Testing Migrations and Schema Versioning”** belongs to the **Database testing** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. This module's goal is building proficiency in verifying architectural boundaries with `ApplicationModules`, module dependency rules, `@ApplicationModuleTest`, database/event/integration tests, and CI quality gates. Here we focus on migrations and schema versioning, while clarifying when a module's DDL change can accidentally break another module.
 
-> **Luận điểm chính:** Test tạo schema mới và test nâng cấp schema cũ là **hai phép thử khác nhau**. Cả hai cần chạy trên database engine phù hợp, nhưng vẫn chưa thay thế được kiểm thử tương thích ứng dụng hoặc kiểm thử bảo toàn dữ liệu.
+> **Core thesis:** Testing fresh schema creation and testing legacy schema upgrades are **two different experiments**. Both must run on an appropriate database engine, yet neither replaces application compatibility testing or data-preservation verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **schema version**, **application version**, **migration script version**, **database engine version** và **event contract version**.
-2. Xây dựng lịch sử migration có thể kiểm chứng bằng Flyway hoặc Liquibase, hiểu trạng thái và checksum trong bảng lịch sử.
-3. Viết bài test **fresh migration** từ database trống và bài test **upgrade migration** từ một version cũ có dữ liệu đã commit.
-4. Kiểm tra backfill, `NOT NULL`, `UNIQUE`, `CHECK`, foreign key, index, dữ liệu thời gian và các quy tắc bảo toàn dữ liệu sau migration.
-5. Phân biệt **migration chạy được**, **application mapping dùng được** và **nghiệp vụ hoạt động đúng**.
-6. Thiết kế migration theo kiểu **expand → migrate data → contract** khi có khả năng triển khai ứng dụng nhiều phiên bản.
-7. Tránh xung đột migration giữa application modules dùng cùng datasource và cùng schema history.
-8. Kết hợp `@ApplicationModuleTest`, PostgreSQL/Testcontainers, `ApplicationModules.verify()`, event/integration tests và CI.
+1. Explain the differences among **schema version**, **application version**, **migration script version**, **database engine version**, and **event contract version**.
+2. Maintain a verifiable migration history with Flyway or Liquibase, understanding states and checksums in the history table.
+3. Write **fresh migration** tests from an empty database and **upgrade migration** tests from an older version with committed data.
+4. Verify backfills, `NOT NULL`, `UNIQUE`, `CHECK`, foreign keys, indexes, temporal data, and post-migration data-preservation invariants.
+5. Distinguish **migration executes**, **application mapping works**, and **domain behavior works properly**.
+6. Design **expand → migrate data → contract** migrations when multiple application versions may run concurrently.
+7. Avoid migration collisions across application modules sharing a datasource and schema history.
+8. Combine `@ApplicationModuleTest`, PostgreSQL/Testcontainers, `ApplicationModules.verify()`, event/integration tests, and CI.
 
-## 2. “Version schema” thực sự là version của điều gì?
+## 2. What Does “Schema Version” Actually Mean?
 
-Trong một ứng dụng có nhiều module, một chữ “version” có thể chỉ những đối tượng rất khác nhau:
+In a multi-module application, the word “version” can refer to very different things:
 
-| Loại version | Ví dụ | Điều nó mô tả |
+| Version kind | Example | What it describes |
 | --- | --- | --- |
-| **Application release** | `shop-service 2.8.0` | Bộ mã, dependency và cấu hình đang deploy |
-| **Database engine** | PostgreSQL 16 | Tính năng SQL, transaction/isolation, extension được hỗ trợ |
-| **Migration version** | Flyway `V2` | Một bước thay đổi schema/dữ liệu đã được quản lý |
-| **Schema state** | Có cột `expires_at`, index `idx_active_reservation_expiry` | Trạng thái cấu trúc database thực sự |
-| **Migration history state** | `V1` thành công, `V2` thành công; checksum khớp | Lịch sử những thay đổi công cụ đã ghi nhận |
-| **Domain/event contract version** | `StockReservedV2` | Dữ kiện/semantics mà consumer hiểu |
+| **Application release** | `shop-service 2.8.0` | The deployed codebase, dependencies, and configuration |
+| **Database engine** | PostgreSQL 16 | Supported SQL features, transaction/isolation behavior, extensions |
+| **Migration version** | Flyway `V2` | A managed schema/data change step |
+| **Schema state** | Has column `expires_at`, index `idx_active_reservation_expiry` | Actual structural state of the database |
+| **Migration history state** | `V1` succeeded, `V2` succeeded; checksums match | History of changes recorded by the migration tool |
+| **Domain/event contract version** | `StockReservedV2` | Facts and semantics understood by consumers |
 
-**Không có một quy luật bắt buộc** rằng application version `2.8.0` phải dùng migration `V2.8.0`. Một release có thể có nhiều migration; một migration có thể được triển khai trước phiên bản code phụ thuộc vào nó.
+**There is no mandatory rule** that application version `2.8.0` must correspond to migration `V2.8.0`. One release can introduce multiple migrations; one migration can ship ahead of the code that depends on it.
 
-Schema history có ích nhưng **không phải bằng chứng tuyệt đối rằng schema thực giống mong đợi**. Nếu ai đó sửa bảng thủ công ngoài migration, history có thể vẫn ghi version đúng. Vì vậy cần kết hợp **history validation** và **assertion trên schema thực**.
+Schema history is helpful yet **never absolute proof that the real schema matches expectations**. If someone edits a table manually outside migrations, the history table may still report the expected version. Therefore, combine **history validation** with **assertions against the actual schema**.
 
-### 2.1. Dấu hiệu schema drift
+### 2.1. Signs of Schema Drift
 
-**Schema drift** xảy ra khi database thực khác cấu trúc mà migration được quản lý giả định. Ví dụ:
+**Schema drift** occurs when the actual database diverges from the structure assumed by managed migrations. Examples:
 
-- Production được thêm một index thủ công nhưng test database không có.
-- DBA đổi kiểu cột ngoài lịch sử Flyway.
-- Một môi trường đã áp dụng `V3`, môi trường khác đang ở `V2`.
-- Script `V1` đã chạy được sửa nội dung sau đó, khiến checksum lệch.
-- Chạy `hibernate.hbm2ddl.auto=create` trên test nhưng production dùng DDL từ migration.
+- An index was added manually in production yet is missing in the test database.
+- A DBA altered a column type outside Flyway history.
+- One environment applied `V3` while another sits at `V2`.
+- An already-applied `V1` script was edited afterward, causing a checksum mismatch.
+- Tests run `hibernate.hbm2ddl.auto=create` while production relies on migration DDL.
 
-Không thể chữa mọi drift bằng cách “thêm một đoạn SQL vào fixture”. Cần phát hiện nguyên nhân và đưa thay đổi về một lịch sử có thể review, tái hiện.
+You cannot cure every drift by “adding an extra SQL snippet to a fixture.” Find the root cause and bring changes back into a reviewable, reproducible history.
 
-## 3. Ví dụ xuyên suốt: Inventory bổ sung hạn giữ hàng
+## 3. Running Example: Inventory Adds Reservation Expiration
 
-Ứng dụng bán hàng có các application module:
+An e-commerce application has these application modules:
 
 ```text
 com/example/shop/
@@ -78,20 +78,20 @@ com/example/shop/
     └── internal/StockReservedListener.java
 ```
 
-`inventory` sở hữu tồn khả dụng và phiếu giữ. `ordering` gọi API `InventoryReservations`; `fulfillment` xử lý sự kiện công khai. Không module nào được tự sửa bảng `stock_reservation` chỉ vì bảng cùng nằm trong một PostgreSQL vật lý.
+`inventory` owns available stock and reservation holds. `ordering` invokes `InventoryReservations`; `fulfillment` handles published events. No other module may edit `stock_reservation` merely because tables sit in the same physical PostgreSQL instance.
 
-**Yêu cầu thay đổi:** ở schema `V1`, một reservation chỉ có thời điểm tạo `created_at` và trạng thái. Từ `V2`, reservation đang `ACTIVE` phải có `expires_at` để job nhả hàng hết hạn tìm nhanh hơn.
+**Change requirement:** in schema `V1`, a reservation has only `created_at` and `status`. Starting in `V2`, `ACTIVE` reservations must carry `expires_at` so expiration cleanup jobs can locate them quickly.
 
-Quyết định migration có thể là:
+A migration plan might specify:
 
-- Với bản ghi `ACTIVE` đã tồn tại, backfill `expires_at = created_at + 15 phút`.
-- Với bản ghi `RELEASED`, để `expires_at = NULL` vì nó không còn thời hạn giữ hiệu lực.
-- Thêm constraint: **reservation `ACTIVE` không được thiếu `expires_at`**.
-- Thêm partial index để tìm những reservation `ACTIVE` đến hạn.
+- For existing `ACTIVE` rows, backfill `expires_at = created_at + 15 minutes`.
+- For `RELEASED` rows, leave `expires_at = NULL` since they no longer carry an active hold window.
+- Add a constraint: **an `ACTIVE` reservation must not lack `expires_at`**.
+- Add a partial index to speed up finding due `ACTIVE` reservations.
 
-Quy tắc backfill `15 phút` là **quyết định nghiệp vụ ví dụ**, không được sao chép sang production nếu chính sách sản phẩm không cho phép. Có hệ thống phải dùng thời hạn cấu hình tại thời điểm tạo, cần kiểm tra dữ liệu lịch sử hoặc quy trình chuyển đổi riêng.
+The `15 minutes` backfill rule is an **illustrative domain decision**—never copy it to production unless product policy permits it. Some systems require reading the configured expiration policy at creation time, inspecting historical records, or running a dedicated conversion process.
 
-### 3.1. Dòng dependency được phép
+### 3.1. Permitted Dependency Flow
 
 ```mermaid
 flowchart LR
@@ -103,11 +103,11 @@ flowchart LR
     I -->|"publish StockReserved"| E
 ```
 
-Ở đồ thị Java, Fulfillment **phụ thuộc kiểu event công khai** của Inventory. Ở luồng runtime, Inventory **phát event** sang Fulfillment. Migration thuộc trách nhiệm dữ liệu của Inventory, không làm quyền truy cập repository tự động mở cho Ordering hoặc Fulfillment.
+In the Java graph, Fulfillment **depends on Inventory's public event type**. At runtime, Inventory **emits events** toward Fulfillment. Migrations belong to Inventory's data responsibilities and never grant Ordering or Fulfillment direct repository access.
 
-## 4. Định nghĩa `V1`: schema cũ cần nâng cấp
+## 4. Defining `V1`: Legacy Schema Requiring Upgrade
 
-Giả sử production dùng PostgreSQL và Flyway, với bộ migration minh họa:
+Assume production uses PostgreSQL and Flyway with an illustrative migration set:
 
 ```text
 src/main/resources/
@@ -116,9 +116,9 @@ src/main/resources/
     └── V2__add_reservation_expiry.sql
 ```
 
-Đây là **hai tên file mẫu cho ứng dụng nhỏ**. Trong ứng dụng thật đã có nhiều migration, phải dùng version chưa được sử dụng trong **cùng Flyway schema history**, không tạo `V1` mới trùng version đang có.
+These are **two sample filenames for a small application**. In a real application with existing migrations, pick an unused version in the **same Flyway schema history**—never create a new `V1` colliding with an existing version.
 
-Nội dung `V1__create_inventory.sql`:
+Contents of `V1__create_inventory.sql`:
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -144,159 +144,159 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Lưu ý:
+Notes:
 
-1. `inventory_stock` chỉ thể hiện tồn khả dụng đơn giản; việc giảm tồn an toàn khi đồng thời là trách nhiệm service/SQL/transaction và test khác.
-2. `stock_reservation` có `request_id UNIQUE` để hỗ trợ phát hiện yêu cầu lặp.
-3. Trạng thái `ACTIVE`/`RELEASED` thể hiện hợp đồng của **ví dụ**, chưa có lịch sử trạng thái đầy đủ.
-4. `TIMESTAMPTZ` phù hợp với PostgreSQL; kiểm thử migration này trên H2 không chứng minh nó chạy đúng trên PostgreSQL.
-5. `created_at` cần được định nghĩa rõ là thời điểm thực (UTC/offset semantics); không lưu một chuỗi thời gian tùy theo timezone máy CI.
+1. `inventory_stock` models simple available stock; safe concurrent stock decrement belongs to service/SQL/transaction design and separate tests.
+2. `stock_reservation` includes `request_id UNIQUE` to aid duplicate-request detection.
+3. `ACTIVE`/`RELEASED` states reflect the **example's** contract without a full state history.
+4. `TIMESTAMPTZ` targets PostgreSQL; testing this migration on H2 does not prove it works on PostgreSQL.
+5. `created_at` must represent a true instant (UTC/offset semantics), never a local timestamp tied to a CI runner's timezone.
 
-## 5. Định nghĩa `V2`: expand, backfill và ràng buộc mới
+## 5. Defining `V2`: Expand, Backfill, and New Constraint
 
-Nội dung `V2__add_reservation_expiry.sql`:
+Contents of `V2__add_reservation_expiry.sql`:
 
 ```sql
--- 1) EXPAND: thêm cột nullable để bản ghi cũ vẫn hợp lệ.
+-- 1) EXPAND: add nullable column so legacy rows remain valid.
 ALTER TABLE stock_reservation
     ADD COLUMN expires_at TIMESTAMPTZ;
 
--- 2) BACKFILL: chỉ những reservation đang ACTIVE cần hạn giữ.
+-- 2) BACKFILL: only ACTIVE reservations need an expiration time.
 UPDATE stock_reservation
    SET expires_at = created_at + INTERVAL '15 minutes'
  WHERE status = 'ACTIVE'
    AND expires_at IS NULL;
 
--- 3) ENFORCE: mỗi ACTIVE reservation phải có expires_at.
+-- 3) ENFORCE: every ACTIVE reservation must have expires_at.
 ALTER TABLE stock_reservation
     ADD CONSTRAINT ck_active_reservation_expiry
     CHECK (status <> 'ACTIVE' OR expires_at IS NOT NULL);
 
--- 4) SUPPORT QUERY: hỗ trợ tìm ACTIVE reservations theo hạn.
+-- 4) SUPPORT QUERY: speed up finding ACTIVE reservations by expiry.
 CREATE INDEX idx_active_reservation_expiry
     ON stock_reservation(expires_at)
     WHERE status = 'ACTIVE';
 ```
 
-Migration có thể chạy trên database sạch đã qua `V1` **và** database `V1` có bản ghi lịch sử. Tuy nhiên, **khả năng chạy SQL** mới là điều kiện đầu tiên; bài test còn phải kiểm tra:
+This migration runs on both a fresh database after `V1` **and** a `V1` database containing historical rows. However, **SQL executability** is only the first condition; tests must also verify:
 
-- `ACTIVE` cũ được backfill đúng theo policy.
-- `RELEASED` cũ còn `expires_at = NULL`.
-- `reservation_id`, `request_id`, `sku`, `quantity`, `status`, `created_at` không bị thay đổi.
-- Constraint mới từ chối ghi `ACTIVE` mà thiếu hạn.
-- Partial index thực sự tồn tại và có tên/định nghĩa mong đợi.
-- Đường lưu mới của Inventory cấp `expires_at` cho reservation `ACTIVE`, không chỉ dựa vào backfill cũ.
+- Legacy `ACTIVE` rows are backfilled per policy.
+- Legacy `RELEASED` rows retain `expires_at = NULL`.
+- `reservation_id`, `request_id`, `sku`, `quantity`, `status`, and `created_at` are preserved unchanged.
+- The new constraint rejects writing `ACTIVE` without an expiry.
+- The partial index actually exists with the expected name and definition.
+- Inventory's new write path sets `expires_at` for new `ACTIVE` reservations rather than relying on legacy backfill.
 
-### 5.1. Vì sao không thêm `NOT NULL` trực tiếp?
+### 5.1. Why Not Add `NOT NULL` Directly?
 
-Nếu `V1` đã có các hàng cũ, lệnh:
+If `V1` already contains legacy rows, the command:
 
 ```sql
--- Phản mẫu nếu chưa có backfill hoặc default nghiệp vụ đúng.
+-- Anti-pattern if no backfill or valid business default exists.
 ALTER TABLE stock_reservation
     ADD COLUMN expires_at TIMESTAMPTZ NOT NULL;
 ```
 
-có thể bị database từ chối ngay hoặc gây yêu cầu giá trị mặc định không phù hợp. Với nghiệp vụ trên, `RELEASED` hợp lệ khi `expires_at` rỗng, nên `NOT NULL` cho toàn cột còn **sai nghĩa nghiệp vụ**. Constraint có điều kiện phù hợp hơn.
+fails immediately on existing rows or forces an inappropriate default value. Under the rules above, `RELEASED` is valid with an empty `expires_at`, so column-wide `NOT NULL` is also **domain-incorrect**. A conditional constraint fits better.
 
-### 5.2. Vì sao index không đủ bảo vệ quy tắc?
+### 5.2. Why Is an Index Not Enough to Enforce the Rule?
 
-`idx_active_reservation_expiry` giúp truy vấn, nhưng **không** bảo đảm một reservation Active có expiry. Đó là nhiệm vụ của constraint. Hơn nữa, sự tồn tại của index không chứng minh query planner sẽ sử dụng index hoặc performance ở production sẽ đạt SLA; cần test/benchmark với dữ liệu và thống kê có hình dạng thực tế.
+`idx_active_reservation_expiry` accelerates queries, yet **does not** guarantee an Active reservation carries an expiry. That is the constraint's job. Furthermore, an index existing does not prove the query planner will choose it or that production performance meets SLAs; realistic data shapes and statistics are needed for performance tests/benchmarks.
 
-### 5.3. Các yêu cầu trước khi deploy `V2`
+### 5.3. Prerequisites Before Deploying `V2`
 
-1. Chốt chính sách đối với reservation lịch sử.
-2. Kiểm tra dữ liệu bẩn ở `V1`: trạng thái ngoài tập cho phép, thời điểm null/tràn, duplicate.
-3. Xác định ứng dụng cũ có thực hiện INSERT `ACTIVE` mà không cấp `expires_at` khi chạy song song với phiên bản mới hay không.
-4. Nếu có triển khai rolling/blue-green, **không được áp constraint mới quá sớm** khi code cũ vẫn có quyền ghi theo schema cũ.
-5. Kiểm tra chi phí UPDATE hàng loạt, thời gian giữ lock và tác động đến truy cập production.
+1. Finalize policy for historical reservations.
+2. Audit dirty data in `V1`: unexpected statuses, null/out-of-range timestamps, duplicates.
+3. Determine whether older application instances still `INSERT` `ACTIVE` without `expires_at` while running alongside the new release.
+4. During rolling/blue-green deployments, **never apply the new constraint too early** while old code can still write under the old schema.
+5. Evaluate bulk `UPDATE` cost, lock duration, and impact on production traffic.
 
-Ví dụ `V2` lý tưởng cho **migration nguyên tử khi ứng dụng dừng/không còn writer cũ**. Đối với deployment không downtime, ta sẽ cần chia giai đoạn ở mục về expand–contract.
+This `V2` example suits **an atomic migration while the app is stopped or no old writers remain**. For zero-downtime deployments, split phases as covered in the expand–contract section.
 
-## 6. Flyway ghi nhớ version schema như thế nào?
+## 6. How Does Flyway Remember Schema Versions?
 
-Flyway dùng bảng lịch sử schema, thường là `flyway_schema_history` khi không đổi cấu hình. Những cột điển hình gồm version, description, script, checksum, thời điểm thực thi và kết quả thành công/thất bại theo khả năng của engine.
+Flyway maintains a schema history table, usually `flyway_schema_history` by default. Typical columns include version, description, script, checksum, execution timestamp, and success/failure outcome per engine capabilities.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
-Database trống
+Empty database
    |
    +-- V1__create_inventory.sql
    |      -> tables + constraints
-   |      -> ghi lịch sử V1
+   |      -> record V1 history
    |
    +-- V2__add_reservation_expiry.sql
           -> column + backfill + check + index
-          -> ghi lịch sử V2
+          -> record V2 history
 ```
 
-Khi khởi động lại trên database đã migrate:
+On restart against an already-migrated database:
 
-- Flyway đối chiếu những migration đã áp dụng với các migration khả dụng.
-- Những version đã áp dụng thành công thông thường không bị thực thi lại.
-- Checksum giúp phát hiện việc **nội dung migration có phiên bản đã áp dụng** bị sửa sau đó.
-- Migration mới chưa áp dụng được chọn chạy theo chính sách version/ordering.
+- Flyway compares applied migrations against available migrations.
+- Successfully applied versions are normally not re-executed.
+- Checksums detect **post-hoc edits to already-applied versioned scripts**.
+- Pending migrations execute according to version/ordering policy.
 
-### 6.1. Migration version khác deployment version
+### 6.1. Migration Versions Differ from Deployment Versions
 
-Ví dụ `V1`, `V2` là **version Flyway**, không phải version của module Java hoặc tài liệu lesson. Một service release có thể triển khai `V2` trước khi bật code dùng `expires_at`, và một release tiếp theo mới dừng hỗ trợ code cũ.
+`V1` and `V2` are **Flyway versions**, not Java module versions or lesson numbers. A service release might deploy `V2` before enabling code that relies on `expires_at`, and a subsequent release might retire legacy code support.
 
-### 6.2. Kiểm tra checksum là bắt buộc nhưng chưa đủ
+### 6.2. Checksum Validation Is Essential Yet Insufficient
 
-Nếu developer sửa một `V1` đã được áp dụng trên production:
+If a developer modifies a `V1` script already applied to production:
 
 ```text
-V1 ban đầu → checksum A
-V1 trong repository hôm nay → checksum B
+Original V1 → checksum A
+V1 in repository today → checksum B
 ```
 
-Validation có thể báo mismatch. Cách xử lý thông thường là **không sửa lịch sử đã được triển khai**, mà tạo migration mới có chủ đích. Không tự gọi `repair()` trong CI để “làm biến mất” sự khác biệt: repair thay đổi metadata history theo chính sách, **không biến schema thực thành cấu trúc mong muốn**.
+Validation reports a mismatch. Standard practice is **never editing deployed history scripts**; add a new intentional migration instead. Never run `repair()` automatically in CI to “make the mismatch vanish”: repair updates history metadata per policy and **never transforms the real schema into the desired state**.
 
-### 6.3. `validate`, `migrate`, `info`, `clean` phục vụ mục đích khác nhau
+### 6.3. `validate`, `migrate`, `info`, `clean` Serve Different Purposes
 
-| Lệnh/API Flyway | Công dụng | Lưu ý |
+| Flyway command/API | Purpose | Notes |
 | --- | --- | --- |
-| `migrate()` | Áp dụng các migration pending theo cấu hình | Không phải bằng chứng các invariant nghiệp vụ còn đúng |
-| `validate()` | Kiểm tra tính nhất quán lịch sử và migration resolved | Không phải diff đầy đủ mọi table/index |
-| `info()` | Xem trạng thái/version migration được nhận diện | Chỉ phản ánh những location/history đã cấu hình |
-| `repair()` | Sửa một số trạng thái/metadata migration theo quy tắc Flyway | **Không** chạy tự động để che checksum mismatch |
-| `clean()` | Xóa các object thuộc schemas được cấu hình | **Nguy hiểm**, chỉ sử dụng có chủ đích trên DB test dùng riêng |
+| `migrate()` | Applies pending migrations per configuration | Does not prove business invariants still hold |
+| `validate()` | Checks consistency between history and resolved migrations | Not a full diff of all tables/indexes |
+| `info()` | Reports recognized migration statuses/versions | Reflects only configured locations/history |
+| `repair()` | Repairs certain migration metadata/states per Flyway rules | **Never** run automatically to mask checksum mismatches |
+| `clean()` | Drops all objects in configured schemas | **Dangerous**; use deliberately only on dedicated test DBs |
 
-Trên shared/staging/production database, **không** dùng `clean()` như cách reset fixture. Với Testcontainers, một database mới cho mỗi scenario thường dễ hiểu và an toàn hơn.
+On shared, staging, or production databases, **never** use `clean()` as a fixture reset. With Testcontainers, starting a fresh database per scenario is clearer and safer.
 
-## 7. Thiết lập môi trường kiểm thử PostgreSQL thật
+## 7. Setting Up a Real PostgreSQL Test Environment
 
-Khi production dùng PostgreSQL, migration có `TIMESTAMPTZ`, partial index và PostgreSQL SQL syntax nên được kiểm tra trên PostgreSQL thật, ví dụ qua Testcontainers.
+When production uses PostgreSQL and migrations include `TIMESTAMPTZ`, partial indexes, and PostgreSQL SQL syntax, test on real PostgreSQL—such as via Testcontainers.
 
-Những dependency thường cần (chọn version tương thích qua BOM của dự án):
+Typical required dependencies (align versions via the project's BOM):
 
 - Spring Boot starter test, Spring Modulith test starter.
-- PostgreSQL JDBC driver và Spring JDBC/JPA nếu test service/repository.
-- Flyway Core và module hỗ trợ database phù hợp với phiên bản Flyway dùng.
+- PostgreSQL JDBC driver and Spring JDBC/JPA when testing services/repositories.
+- Flyway Core and the database support module matching your Flyway version.
 - Testcontainers JUnit Jupiter + PostgreSQL.
-- Spring Boot Testcontainers integration nếu dùng `@ServiceConnection` (Spring Boot 3.1+).
-- Docker-compatible container runtime trong máy phát triển và CI.
+- Spring Boot Testcontainers integration if using `@ServiceConnection` (Spring Boot 3.1+).
+- A Docker-compatible container runtime locally and in CI.
 
-Không nên trộn version Maven/Gradle bằng cách sao chép các con số từ nhiều tài liệu thuộc nhiều thế hệ Spring Boot. API import, Flyway database support và cơ chế test connection cần khớp với dependency thực tế.
+Avoid mixing Maven/Gradle versions copied from articles targeting different Spring Boot generations. API imports, Flyway database modules, and test connection wiring must match your actual dependencies.
 
-### 7.1. Cấu hình Boot minh họa
+### 7.1. Illustrative Boot Configuration
 
 ```properties
-# Test profile; chỉ minh họa, cần áp vào test resources của dự án.
+# Test profile; illustrative only, adapt to your project's test resources.
 spring.flyway.enabled=true
 spring.flyway.locations=classpath:db/migration
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Giải thích:
+Explanation:
 
-- Flyway là **nguồn tạo/nâng cấp schema**.
-- Hibernate `validate` có thể phát hiện một số lệch entity–schema; không tự tạo bảng để test xanh giả.
-- `validate` của Hibernate **khác** `Flyway.validate()`: cái đầu so khớp một số mapping; cái sau đối chiếu metadata lịch sử migration.
-- Không đồng thời bật `ddl-auto=create-drop` khi mục tiêu là kiểm tra schema do Flyway tạo.
+- Flyway is the **sole creator/upgrader of schemas**.
+- Hibernate `validate` catches certain entity–schema drifts without creating tables that produce false-green tests.
+- Hibernate's `validate` **differs** from `Flyway.validate()`: the former checks ORM mappings; the latter checks migration history metadata.
+- Never enable `ddl-auto=create-drop` when testing Flyway-created schemas.
 
-### 7.2. Một lớp test khởi động PostgreSQL
+### 7.2. A Test Class Booting PostgreSQL
 
 ```java
 package com.example.shop.inventory;
@@ -316,21 +316,21 @@ class InventoryFreshSchemaTests {
     static PostgreSQLContainer<?> postgres =
         new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Các bài @Test ở mục tiếp theo dùng Flyway + JdbcTemplate.
+    // The @Test methods in the next section use Flyway + JdbcTemplate.
 }
 ```
 
-Đoạn trên là **khung cấu hình**, chưa có assertion. `@ServiceConnection` kết nối container với datasource của Spring Boot trong những phiên bản được hỗ trợ; không tự viết migration, tự tạo fixture hay tự xác nhận version. `postgres:16-alpine` chỉ là hình mẫu pin major version: hãy chọn version, extension và collation gần production.
+This is a **configuration skeleton**, without assertions yet. `@ServiceConnection` wires the container into Spring Boot's datasource in supported versions; it does not write migrations, seed fixtures, or validate versions. `postgres:16-alpine` is an example pinning major version: match version, extensions, and collation close to production.
 
-Nếu dự án không dùng `@ServiceConnection`, có thể cấu hình datasource qua `@DynamicPropertySource`. Đừng đồng thời wiring cả hai theo cách mâu thuẫn.
+If your project does not use `@ServiceConnection`, configure datasource properties via `@DynamicPropertySource`. Do not wire both mechanisms in conflicting ways.
 
-## 8. Test 1 — dựng database mới từ toàn bộ migration
+## 8. Test 1 — Building a Fresh Database from All Migrations
 
-**Fresh migration test** trả lời câu hỏi:
+A **fresh migration test** answers:
 
-> Khi có một PostgreSQL database sạch và bộ migration hiện tại, ứng dụng có khởi tạo được schema hoàn chỉnh để module hoạt động không?
+> Given an empty PostgreSQL database and the current migration set, can the application initialize a complete schema supporting the module?
 
-Với hai file `V1` và `V2` mẫu, Spring Boot/Flyway sẽ khởi chạy cả hai khi context được tạo. Có thể thêm assertion vào lớp ở mục 7:
+With sample files `V1` and `V2`, Spring Boot/Flyway runs both when creating the context. Add assertions to the class from Section 7:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -340,13 +340,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-// Đặt các trường/method sau BÊN TRONG InventoryFreshSchemaTests.
+// Place the following fields/methods INSIDE InventoryFreshSchemaTests.
 @Autowired Flyway flyway;
 @Autowired JdbcTemplate jdbc;
 
 @Test
 void freshDatabaseReachesExpectedMigration() {
-    // Giả định test fixture chỉ chứa V1 và V2 của ví dụ.
+    // Assumes test fixtures contain only the example's V1 and V2.
     flyway.validate();
     assertThat(flyway.info().current().getVersion().getVersion())
         .isEqualTo("2");
@@ -369,58 +369,58 @@ void freshDatabaseReachesExpectedMigration() {
 }
 ```
 
-**Giới hạn của ví dụ:** Assertion version `"2"` đúng nếu database test chỉ resolve hai migration này; trong ứng dụng thật có nhiều module/migration, latest version toàn hệ thống có thể khác. Khi đó hãy assert version **được kỳ vọng cho toàn schema history** hoặc kiểm tra một migration cụ thể đã được áp dụng, thay vì cứng nhắc xem `V2` là version cuối.
+**Limitation of this example:** asserting version `"2"` holds if the test DB resolves only these two migrations; in real multi-module apps, the latest system-wide version differs. Assert the **expected version for the full schema history** or check that a specific migration is applied rather than hardcoding `V2` as final.
 
-`Flyway.validate()` có thể throw exception nếu metadata không hợp lệ. Các query `information_schema` và `pg_indexes` chỉ kiểm tra **có column/index**, chưa chứng minh mọi thuộc tính của chúng chính xác.
+`Flyway.validate()` throws if metadata is invalid. Queries against `information_schema` and `pg_indexes` only confirm **column/index existence**, not all of their attributes.
 
-### 8.1. Kiểm tra thuộc tính thay vì chỉ kiểm tra tên
+### 8.1. Inspect Properties, Not Just Names
 
-Một column tên `expires_at` tồn tại không bảo đảm:
+A column named `expires_at` existing does not guarantee:
 
-- Nó là kiểu `TIMESTAMPTZ` như yêu cầu.
-- Constraint `ck_active_reservation_expiry` được tạo.
-- Partial index có predicate đúng.
-- Các giá trị được backfill chính xác.
+- It has the required `TIMESTAMPTZ` type.
+- Constraint `ck_active_reservation_expiry` was created.
+- The partial index has the exact predicate.
+- Values were backfilled accurately.
 
-Cần thêm assertion trên `information_schema`, PostgreSQL catalogs và **hành vi ghi dữ liệu sai bị từ chối**. Những bài kiểm tra này có thể quan trọng hơn một assertion tên index đơn thuần.
+Add assertions against `information_schema`, PostgreSQL catalogs, and **actual constraint rejections on invalid writes**. Those checks often matter more than a plain index-name check.
 
-### 8.2. Thử idempotency của công cụ migration
+### 8.2. Testing Migration Tool Idempotency
 
-Khi tất cả version đã được áp dụng, chạy `migrate()` lần nữa với cùng cấu hình thường không cần áp dụng thêm migration. Có thể kiểm tra kết quả hoặc trạng thái history sau lần gọi tiếp theo.
+Once all versions are applied, invoking `migrate()` again with the same config should apply zero additional migrations. You can verify the result or history state after a second run.
 
-**Không nhầm idempotency của runner** với khả năng chạy lại trực tiếp từng SQL file: `CREATE TABLE` không có `IF NOT EXISTS` có thể lỗi nếu chạy thủ công hai lần, nhưng Flyway **không cần** chạy lại version đã đánh dấu thành công. Không thêm `IF NOT EXISTS` khắp nơi chỉ để che lịch sử bị trôi.
+**Do not confuse runner idempotency** with re-running raw SQL files manually: a `CREATE TABLE` without `IF NOT EXISTS` fails if run twice manually, yet Flyway **does not** re-run versions already recorded as successful. Never scatter `IF NOT EXISTS` everywhere just to mask drifted history.
 
-## 9. Test 2 — nâng cấp từ `V1` đã có dữ liệu
+## 9. Test 2 — Upgrading from `V1` Already Containing Data
 
-Fresh migration chỉ chạy `V1` rồi `V2` trên database **chưa có reservation**. Nó không kiểm tra đường backfill dữ liệu lịch sử. Đây là lý do cần **upgrade migration test**.
+A fresh migration runs `V1` then `V2` on a database with **zero reservations**. It never exercises historical data backfilling. That is why an **upgrade migration test** is necessary.
 
-### 9.1. Kịch bản đầu vào chính xác
+### 9.1. Exact Input Scenario
 
-Trước khi chạy `V2`:
+Before running `V2`:
 
 ```text
 inventory_stock:
   SKU-01, available = 8
 
-stock_reservation (schema V1):
+stock_reservation (V1 schema):
   R-A, status ACTIVE,   created_at = 2026-01-01T10:00:00Z
   R-B, status RELEASED, created_at = 2026-01-01T08:00:00Z
 ```
 
-Sau khi chạy `V2`:
+After running `V2`:
 
 ```text
 R-A.expires_at = 2026-01-01T10:15:00Z
 R-B.expires_at = NULL
-2 reservations vẫn tồn tại với ID/request/SKU/quantity cũ
-Schema history: V1 + V2 đã áp dụng thành công
+2 reservations still exist with original ID/request/SKU/quantity
+Schema history: V1 + V2 applied successfully
 ```
 
-Test cần bảo đảm **chỉ `V1` được áp dụng trước khi seed**, rồi mới nâng cấp lên `V2`. Nếu Spring Boot tự migrate tới bản mới trước lúc seed, test không còn tái hiện đường upgrade như production.
+Tests must ensure **only `V1` is applied prior to seeding**, and only then upgrade to `V2`. If Spring Boot auto-migrates to the latest version before seeding, the test no longer reproduces a production upgrade.
 
-### 9.2. Tách test upgrade khỏi Boot auto migration
+### 9.2. Separating Upgrade Tests from Boot Auto-Migration
 
-Một cách dễ kiểm soát là dùng một **JUnit/Testcontainers test độc lập**, tự cấu hình Flyway theo hai chặng. Ví dụ dưới dùng **cùng resource migration production** và một PostgreSQL container:
+A well-controlled approach uses a **standalone JUnit/Testcontainers test** driving Flyway in two explicit stages. The example below uses **the exact production migration resources** against a PostgreSQL container:
 
 ```java
 package com.example.shop.inventory;
@@ -451,7 +451,7 @@ class InventoryUpgradeMigrationTests {
         );
         var jdbc = new JdbcTemplate(datasource);
 
-        // CHẶNG 1: database mới nhưng CHỈ chạy tới schema V1.
+        // STAGE 1: fresh database, but migrate ONLY up to V1 schema.
         Flyway v1 = Flyway.configure()
             .dataSource(datasource)
             .locations("classpath:db/migration")
@@ -459,7 +459,7 @@ class InventoryUpgradeMigrationTests {
             .load();
         v1.migrate();
 
-        // Tiền điều kiện: dữ liệu theo CHÍNH schema V1.
+        // Precondition: data matching the EXACT V1 schema.
         jdbc.update("""
             INSERT INTO inventory_stock(sku, available)
             VALUES ('SKU-01', 8)
@@ -477,7 +477,7 @@ class InventoryUpgradeMigrationTests {
                'SKU-01', 1, 'RELEASED', '2026-01-01T08:00:00Z')
             """);
 
-        // CHẶNG 2: chạy toàn bộ những migration còn pending.
+        // STAGE 2: apply all remaining pending migrations.
         Flyway latest = Flyway.configure()
             .dataSource(datasource)
             .locations("classpath:db/migration")
@@ -509,36 +509,36 @@ class InventoryUpgradeMigrationTests {
 }
 ```
 
-**Giả định của bài test:**
+**Test assumptions:**
 
-- `db/migration` trong test chỉ chứa **V1 và V2 mẫu**; trong ứng dụng có thêm version, cần điều chỉnh stage/expected version.
-- Không có Spring Boot auto migration chạy song song vì đây là JUnit/Testcontainers class độc lập.
-- Container dùng một database mới, không có state từ test khác.
-- Flyway và JDBC driver hỗ trợ PostgreSQL đúng phiên bản.
-- Các câu `jdbc.update(...)` được thực hiện ngoài Spring-managed transaction, nên thông thường đã commit trước bước `latest.migrate()`.
-- `V2` thật sự là source migration production được test, không phải script “đơn giản hóa” chỉ cho test.
+- `db/migration` in the test contains only the **sample V1 and V2**; in real apps with more versions, adjust target stages and expected versions.
+- No Spring Boot auto-migration runs concurrently because this is a standalone JUnit/Testcontainers class.
+- The container starts a fresh database with no leftover state from other tests.
+- Flyway and the JDBC driver match the PostgreSQL version.
+- `jdbc.update(...)` calls run outside a Spring-managed transaction and commit prior to `latest.migrate()`.
+- `V2` is genuinely the production migration under test, not a “simplified” test-only script.
 
-Với migration version phức tạp (`V2026.11.26.1`, v.v.), thay `"1"` và `"2"` bằng version thực đã xác định. Không dùng `target("1")` trên một database production hiện có; ví dụ chỉ chạy trên database test tạm.
+With complex version schemes (`V2026.11.26.1`, etc.), replace `"1"` and `"2"` with the exact target versions. Never run `target("1")` on an existing production database; this example is strictly for ephemeral test databases.
 
-### 9.3. Còn thiếu assertion nào?
+### 9.3. Which Assertions Are Still Missing?
 
-Bài test trên chứng minh backfill hai trạng thái cơ bản. Để đầy đủ hơn:
+The test above verifies backfilling two basic statuses. For greater thoroughness:
 
-1. Assert `reservation_id`, `request_id`, `sku`, `quantity` và `created_at` không thay đổi.
-2. Assert `available` của `inventory_stock` vẫn bằng `8`.
-3. Assert constraint mới từ chối `ACTIVE` thiếu `expires_at`.
-4. Assert `RELEASED` với `expires_at = NULL` vẫn hợp lệ.
-5. Assert query tìm ACTIVE hết hạn cho kết quả đúng.
-6. Kiểm tra index predicate nếu hiệu năng và đường query là yêu cầu.
-7. Nếu có nhiều tenant/kho/trạng thái, đưa vào fixture đại diện cho dữ liệu lịch sử thực.
+1. Assert `reservation_id`, `request_id`, `sku`, `quantity`, and `created_at` remained untouched.
+2. Assert `inventory_stock.available` still equals `8`.
+3. Assert the new constraint rejects `ACTIVE` missing `expires_at`.
+4. Assert `RELEASED` with `expires_at = NULL` remains valid.
+5. Assert queries for expired `ACTIVE` rows return expected results.
+6. Inspect the index predicate when query paths and performance matter.
+7. Include multiple tenants/warehouses/statuses representing realistic historical data if applicable.
 
-**Điểm học thuật:** “Upgrade SQL chạy không lỗi” chỉ là điều kiện cần; **sự bảo toàn ý nghĩa dữ liệu** mới là điều kiện đủ ở tầng nghiệp vụ.
+**Key insight:** “Upgrade SQL ran without error” is only a necessary condition; **preserving data semantics** is the sufficient condition at the domain level.
 
-## 10. Test constraint sau migration
+## 10. Testing Constraints After Migration
 
-Một cách xác minh quy tắc của `V2` là thử ghi dữ liệu sai trên database đã migrate hoàn chỉnh.
+One way to verify `V2`'s rules is attempting invalid writes on the migrated database.
 
-### 10.1. Chèn ACTIVE không có expiry phải thất bại
+### 10.1. Inserting `ACTIVE` Without Expiry Must Fail
 
 ```java
 @Test
@@ -556,11 +556,11 @@ void activeReservationWithoutExpiryIsRejected() {
 }
 ```
 
-Các import cần có: `org.springframework.dao.DataAccessException` và `org.assertj.core.api.Assertions.assertThatThrownBy`. Đoạn này là **method rút gọn**; phải đặt trong lớp test có `JdbcTemplate jdbc`, đã seed `SKU-01`, đã áp dụng `V2`, và không dùng test-managed transaction nếu muốn đọc tiếp sau lỗi mà không gặp transaction aborted của PostgreSQL.
+Required imports: `org.springframework.dao.DataAccessException` and `org.assertj.core.api.Assertions.assertThatThrownBy`. This is a **trimmed method**; place it in a test class with `JdbcTemplate jdbc`, `SKU-01` seeded, `V2` applied, and no enclosing test-managed transaction if you plan to query afterward without hitting PostgreSQL's aborted-transaction state.
 
-Nếu PostgreSQL từ chối SQL bên trong một transaction đang mở, transaction đó thường bị đánh dấu lỗi cho tới rollback. Hãy rollback trước khi đọc lại hậu điều kiện, hoặc để `JdbcTemplate` thao tác auto-commit từng statement trong bài test phù hợp.
+If PostgreSQL rejects SQL inside an open transaction, that transaction stays aborted until rolled back. Roll back before re-reading postconditions, or let `JdbcTemplate` auto-commit individual statements in that test.
 
-### 10.2. Chèn RELEASED không có expiry được phép
+### 10.2. Inserting `RELEASED` Without Expiry Is Allowed
 
 ```sql
 INSERT INTO stock_reservation
@@ -573,58 +573,58 @@ VALUES
    '2026-01-01T11:00:00Z', NULL);
 ```
 
-Viết assertion sau INSERT để chứng minh database chấp nhận trạng thái hợp lệ. Không đặt một câu INSERT kỳ vọng thất bại vào script seed chung; nó sẽ làm mọi bài test không liên quan đỏ ngay từ bước chuẩn bị.
+Assert after the `INSERT` to prove the database accepts valid states. Never put an intentionally failing `INSERT` inside a shared seed script; it would break every unrelated test during setup.
 
-### 10.3. Ràng buộc mới còn phải đúng với code mới
+### 10.3. New Constraints Must Also Match New Code
 
-Một database đã qua `V2` sẽ từ chối INSERT `ACTIVE` thiếu `expires_at`. Test schema có thể xanh, nhưng **service JPA cũ** chưa map cột mới sẽ thất bại khi tạo reservation. Do đó phải có `@ApplicationModuleTest` gọi API `InventoryReservations.reserve(...)` với implementation mới và DB đã migrate; chỉ test trực tiếp SQL không kiểm tra hợp đồng Java/JPA của module.
+A `V2`-migrated database rejects inserting `ACTIVE` without `expires_at`. Schema tests can pass while **older JPA service code** unaware of the new column fails when creating reservations. Therefore, maintain `@ApplicationModuleTest` tests calling `InventoryReservations.reserve(...)` with the new implementation against the migrated DB; raw SQL tests alone do not verify the module's Java/JPA contract.
 
-## 11. Kiểm tra data preservation và backfill quy mô lớn
+## 11. Verifying Data Preservation and Large-Scale Backfills
 
-Migration có thể đúng với hai hàng nhưng sai với dữ liệu production có hàng triệu reservation, timestamp bất thường hoặc trạng thái lịch sử.
+A migration can pass on two rows yet fail against production data containing millions of reservations, unusual timestamps, or legacy states.
 
-### 11.1. Bất biến dữ liệu trước và sau nâng cấp
+### 11.1. Data Invariants Before and After Upgrade
 
-| Bất biến | Trước upgrade | Sau upgrade |
+| Invariant | Before upgrade | After upgrade |
 | --- | --- | --- |
-| Số reservation | `N` | Vẫn `N`, trừ khi migration có policy rõ làm thay đổi |
-| Khóa `reservation_id` | Tập `R` | Không mất/nhân đôi ID |
-| `request_id` unique | Đã bảo vệ | Tiếp tục bảo vệ |
-| Tổng số lượng đã ghi | `SUM(quantity)` | Không bị thay đổi vô ý |
-| ACTIVE reservation | Có `created_at` | Có `expires_at` theo policy |
-| RELEASED reservation | Không có expiry | Vẫn hợp lệ, không ép thời hạn vô nghĩa |
-| `inventory_stock.available` | Giá trị trước | Không đổi nếu migration chỉ thêm expiry |
+| Reservation count | `N` | Still `N`, unless migration explicitly changes counts per policy |
+| `reservation_id` keys | Set `R` | No lost or duplicated IDs |
+| `request_id` uniqueness | Enforced | Continues to be enforced |
+| Total reserved quantity | `SUM(quantity)` | Never accidentally altered |
+| `ACTIVE` reservations | Have `created_at` | Have `expires_at` per policy |
+| `RELEASED` reservations | Lack expiry | Remain valid without bogus expiration |
+| `inventory_stock.available` | Prior values | Unchanged when migration only adds expiry |
 
-Một bài test có thể chụp **tập ID và giá trị business columns** vào bộ dữ liệu nhỏ trước migration, rồi so sánh sau migration. Không chỉ kiểm tra `COUNT(*)`: một migration lỗi có thể xóa một hàng và nhân đôi một hàng khác nhưng tổng count vẫn như cũ.
+A test can snapshot **IDs and business column values** for a small dataset prior to migration, then compare afterward. Never check `COUNT(*)` alone: a buggy migration could drop one row and duplicate another while leaving total count unchanged.
 
-### 11.2. Chọn fixture theo rủi ro
+### 11.2. Risk-Driven Fixture Selection
 
-- ACTIVE có thời điểm tạo bình thường.
-- RELEASED có thời điểm tạo cũ.
-- ACTIVE có `created_at` gần thời điểm hiện tại theo clock test kiểm soát.
-- Bản ghi lâu đời mà policy hết hạn cần xem xét đặc biệt.
-- Trường hợp timezone/offset khác nhau nhưng cùng instant.
-- Bản ghi đã được xử lý lặp với cùng request (nếu schema cũ cho phép).
-- Dữ liệu cũ vi phạm giả định mới mà migration không thể tự chữa.
+- `ACTIVE` with ordinary creation timestamps.
+- `RELEASED` with older creation timestamps.
+- `ACTIVE` with `created_at` near the current test-clock instant.
+- Long-lived records requiring special expiration policy consideration.
+- Records using differing timezone offsets representing the same instant.
+- Previously retried rows with matching request attributes (if permitted under legacy schema).
+- Legacy data violating new assumptions that the migration cannot auto-repair.
 
-Không sinh dữ liệu ngẫu nhiên không kiểm soát rồi gọi đó là realistic. Fixture cần được **giải thích**, có kỳ vọng được xác định và chạy lặp lại được.
+Never generate uncontrolled random data and call it “realistic.” Fixtures should be **explainable**, have explicit expected outcomes, and run repeatably.
 
-### 11.3. Data migration không phải chỉ `UPDATE` hàng loạt
+### 11.3. Data Migrations Are Not Just Bulk `UPDATE`s
 
-Một bước backfill thực có thể phải:
+A real backfill step may need to:
 
-- Chuẩn hóa giá trị enum cũ trước khi thêm `CHECK`.
-- Hợp nhất các bản ghi duplicate trước khi tạo unique index.
-- Chuyển timestamp local thành UTC dựa trên timezone theo tenant.
-- Thay khóa định danh string bằng UUID và giữ mapping cũ.
-- Tách bảng lớn, tạo foreign key, điền khóa ở bảng con.
-- Dịch dữ liệu nhạy cảm sang cấu trúc lưu mới.
+- Normalize legacy enum strings before adding a `CHECK`.
+- Deduplicate conflicting rows before creating a unique index.
+- Convert local timestamps to UTC using per-tenant timezones.
+- Replace string identifiers with UUIDs while preserving legacy mappings.
+- Split a large table, establish foreign keys, and populate child keys.
+- Migrate sensitive fields into a new storage structure.
 
-Những thao tác này cần **test đầy đủ trường hợp biên và kiểm tra conservation invariants**, không chỉ assert migration “không ném exception”.
+These transformations require **thorough edge-case tests and conservation-invariant assertions**, not merely checking that migration “threw no exception.”
 
-## 12. Schema version và mô hình ORM phải khớp
+## 12. Schema Versions and ORM Models Must Match
 
-Giả sử entity ở `inventory.internal.persistence` được cập nhật:
+Suppose the entity in `inventory.internal.persistence` is updated:
 
 ```java
 @Entity
@@ -646,31 +646,31 @@ class StockReservationEntity {
 }
 ```
 
-Đây là **trích đoạn**, không đầy đủ các trường/constructor/mapping cần thiết để chạy. Nó chỉ minh họa cột mới ở tầng JPA.
+This is an **excerpt**, missing fields/constructors/mappings needed to compile. It only illustrates adding the new column at the JPA layer.
 
-### 12.1. Hibernate `validate` chứng minh điều gì?
+### 12.1. What Does Hibernate `validate` Prove?
 
-`spring.jpa.hibernate.ddl-auto=validate` có thể kiểm tra một số sai lệch giữa mapping của entity với table/column/type. Nhưng nó **không phải schema diff đầy đủ**:
+`spring.jpa.hibernate.ddl-auto=validate` checks certain mismatches between entity mappings and tables/columns/types. Yet it **is not a complete schema diff**:
 
-- Không bảo đảm mọi index có đúng predicate.
-- Không tự chứng minh check constraint bảo vệ invariant.
-- Không kiểm tra dữ liệu lịch sử được backfill đúng.
-- Không chứng minh transaction/concurrency semantics.
-- Không tự phát hiện mọi thay đổi SQL được viết trong `JdbcTemplate` hoặc native query.
+- It does not guarantee indexes carry the right predicates.
+- It does not prove check constraints protect invariants.
+- It does not check whether historical rows were backfilled properly.
+- It does not prove transaction/concurrency semantics.
+- It does not verify SQL written in `JdbcTemplate` or native queries.
 
-Sự phối hợp phù hợp là **Flyway migrate/validate + assertion schema/constraint + module test qua repository/service**.
+The right combination is **Flyway migrate/validate + schema/constraint assertions + module tests through repositories/services**.
 
-### 12.2. Đừng thay migration bằng `ddl-auto=create-drop` trong test
+### 12.2. Never Replace Migrations with `ddl-auto=create-drop` in Tests
 
-Nếu Hibernate tự tạo `expires_at` dựa trên entity mới, test có thể xanh dù script `V2` thiếu `ALTER TABLE`. Khi production dùng Flyway, deploy sẽ lỗi. Muốn test migration, hãy chạy **migration chính thức** trên database mới/cũ và chỉ dùng Hibernate `validate` để bổ sung tín hiệu.
+If Hibernate generates `expires_at` from the new entity, tests can pass even though `V2` is missing `ALTER TABLE`. When production uses Flyway, deployment fails. To test migrations, run **official migrations** against fresh and legacy databases and use Hibernate `validate` only as a supplementary check.
 
-### 12.3. Data model API không phải JPA entity
+### 12.3. Public API Models Are Not JPA Entities
 
-Consumer của Inventory nên dùng DTO/record được công bố, không phải `StockReservationEntity`. Khi schema đổi từ `created_at` sang `expires_at` hoặc thay kiểu ID, module Ordering/Fulfillment không nên phải sửa JPA query của Inventory. **Ranh giới module** giúp thay đổi schema có phạm vi hợp lý.
+Inventory consumers should rely on published DTOs/records, not `StockReservationEntity`. When the schema changes from `created_at` to `expires_at` or swaps ID types, Ordering and Fulfillment should not need to rewrite Inventory JPA queries. **Module boundaries** keep schema changes properly scoped.
 
-## 13. `@ApplicationModuleTest` sau migration: phép thử hợp đồng thực
+## 13. `@ApplicationModuleTest` After Migration: Testing the Real Contract
 
-Một database tạo được cột không chứng minh service mới ghi giá trị hợp lệ. Viết module test theo luồng công khai:
+A database having the right column does not prove the new service writes valid values. Write a module test exercising the public flow:
 
 ```java
 package com.example.shop.inventory;
@@ -721,10 +721,10 @@ class InventoryV2ModuleTests {
 }
 ```
 
-Lớp test này **giả định API và implementation Inventory V2** đã tồn tại:
+This test class **assumes the Inventory V2 API and implementation** already exist:
 
 ```java
-// Các record/interface minh họa trong inventory.reservations:
+// Illustrative records/interfaces in inventory.reservations:
 public record ReserveStock(String sku, int quantity, UUID requestId) {}
 public record ReservationReceipt(UUID reservationId) {}
 public interface InventoryReservations {
@@ -732,35 +732,35 @@ public interface InventoryReservations {
 }
 ```
 
-Ví dụ fixture `src/test/resources/fixtures/inventory/stock-three.sql`:
+Example fixture `src/test/resources/fixtures/inventory/stock-three.sql`:
 
 ```sql
--- Dành cho DB/schema test riêng, chạy tuần tự.
+-- For isolated test DB/schema, run sequentially.
 DELETE FROM stock_reservation;
 DELETE FROM inventory_stock;
 INSERT INTO inventory_stock(sku, available) VALUES ('SKU-01', 3);
 ```
 
-Ví dụ còn cần import type/bean, Flyway migration tạo schema, datasource, policy expiry và test infrastructure thích hợp. Nếu triển khai có database chung và test song song, **không dùng cleanup toàn bảng** như trên; hãy cô lập schema hoặc chọn khóa test riêng.
+This example also needs type/bean imports, Flyway migrations creating the schema, datasource wiring, expiration policy, and test infrastructure. In setups sharing a database across parallel tests, **do not run whole-table cleanups** as shown above; isolate schemas or use per-test keys.
 
-### 13.1. Vì sao test này cần chạy sau migration?
+### 13.1. Why Must This Test Run After Migrations?
 
-Nếu service mới insert `ACTIVE` mà bỏ `expires_at`, constraint ở `V2` sẽ từ chối. Test lộ lỗi khi gọi **API thực qua Spring bean**, thay vì chỉ nhìn thấy column có mặt. Hậu điều kiện xác minh cả business state (available) và dữ liệu reservation.
+If the updated service inserts `ACTIVE` while forgetting `expires_at`, the `V2` constraint rejects it. The test catches the defect when calling **the real API via the Spring bean**, rather than just checking column presence. Postconditions verify both business state (`available`) and reservation data.
 
-### 13.2. Không vô tình bọc test trong transaction rollback
+### 13.2. Do Not Accidentally Wrap Tests in a Rolling-Back Transaction
 
-Khi muốn xác minh service **commit** và listener sau commit, không đặt `@Transactional` lên lớp test. Với `@Transactional` ở cấp test, service `REQUIRED` có thể tham gia test transaction và chưa commit khi assertion chạy. Một module test transaction mặc định rollback vẫn hữu ích cho kiểm tra logic/fixture isolation, nhưng không là bằng chứng commit production.
+When verifying service **commits** and post-commit listeners, avoid putting `@Transactional` on the test class. With test-level `@Transactional`, a `REQUIRED` service joins the test transaction and has not committed when assertions run. A default-rollback module test remains useful for logic/fixture isolation, yet never proves production commits.
 
-### 13.3. `@ApplicationModuleTest` kiểm soát bean, không kiểm soát schema
+### 13.3. `@ApplicationModuleTest` Scopes Beans, Not Schemas
 
-Đặt test trong package module Inventory giúp bootstrap Inventory theo cấu hình. Tuy nhiên datasource/Flyway vẫn có thể migrate **toàn schema ứng dụng**, không tự migrate riêng Inventory. Khi kiểm thử Ordering với dependency trực tiếp Inventory, cần đảm bảo các migration và fixture của module liên quan tương thích với phạm vi test.
+Placing tests in Inventory's module package bootstraps Inventory per configuration. Still, datasource/Flyway settings may migrate **the entire application schema**, not just Inventory tables. When testing Ordering with direct dependency Inventory, ensure migrations and fixtures for participating modules align with the test scope.
 
-## 14. Kiểm thử lịch sử migration và checksum có kiểm soát
+## 14. Controlled Testing of Migration History and Checksums
 
-Một test nên kiểm tra **cơ chế versioning** chứ không chỉ DDL:
+Tests should verify the **versioning mechanism**, not only DDL:
 
 ```java
-// Khi đã có @Autowired Flyway flyway và DB test đã migrate.
+// With @Autowired Flyway flyway and a migrated test DB.
 @Test
 void schemaHistoryIsValid() {
     flyway.validate();
@@ -768,117 +768,117 @@ void schemaHistoryIsValid() {
 }
 ```
 
-Đây là một **assertion cơ bản**, cần mở rộng theo lịch sử thực của dự án. Ví dụ nếu một migration từng bị thay nội dung sau khi chạy, validate có thể báo checksum mismatch.
+This is a **baseline assertion** to adapt to your project's real history. For example, if a migration script was modified after execution, `validate()` flags a checksum mismatch.
 
-### 14.1. Không sửa migration đã triển khai
+### 14.1. Never Edit Already-Deployed Migrations
 
-Một workflow khuyến nghị:
+Recommended workflow:
 
-1. `V1` đã được áp dụng ở môi trường dùng chung hoặc production.
-2. Phát hiện muốn đổi constraint/index của `V1`.
-3. **Không sửa file `V1`**, vì checksum/lịch sử bị khác.
-4. Thêm `V2`, `V3`, ... để mô tả thay đổi tiếp theo.
-5. Viết fresh test và upgrade test từ version cũ.
-6. Khi có drift bất thường, điều tra lịch sử, không tự repair để làm CI xanh.
+1. `V1` has already been applied in a shared environment or production.
+2. You need to adjust a `V1` constraint or index.
+3. **Do not edit `V1`**, because checksums/history will diverge.
+4. Add `V2`, `V3`, ... describing subsequent changes.
+5. Write fresh tests and upgrade tests from prior versions.
+6. Whenever unexpected drift occurs, investigate history rather than running repair just to turn CI green.
 
-### 14.2. Một thay đổi không thể replay từ đầu
+### 14.2. Changes That Cannot Replay from Scratch
 
-Ví dụ `V3` giả định cột `expires_at` đã có nhưng quên phụ thuộc logic `V2`, hoặc một script chạy dựa vào bảng tạo thủ công. Nếu chỉ test trên database developer đã có sẵn, nó có thể thành công. **Fresh migration trên DB trống** phát hiện chuỗi thiếu bước; **upgrade migration từ một version được hỗ trợ** phát hiện dữ liệu cũ và thứ tự phụ thuộc.
+Suppose `V3` assumes `expires_at` already exists while forgetting a logical dependency on `V2`, or relies on a table created manually. If tested only against a developer's pre-existing database, it might pass. **Fresh migrations on an empty DB** catch missing steps in the chain; **upgrade migrations from supported versions** catch legacy rows and dependency ordering.
 
-### 14.3. Nguy cơ với version `outOfOrder`
+### 14.3. Risks of `outOfOrder` Versioning
 
-Flyway có chính sách liên quan migration được phát hiện trễ với version thấp hơn những version đã áp dụng. Không nên bật khả năng chạy `outOfOrder` vô điều kiện để hợp thức hóa việc hai nhóm triển khai các version xung đột. Cần thống nhất versioning toàn bộ schema history hoặc tách lịch sử theo thiết kế, rồi test đường nâng cấp thực.
+Flyway has configuration handling late-discovered migrations with lower version numbers than already-applied ones. Never enable `outOfOrder` unconditionally to paper over version conflicts between teams. Align versioning across a shared schema history—or explicitly isolate histories—and test the real upgrade path.
 
-## 15. Expand–contract: schema phải tương thích với ứng dụng nào?
+## 15. Expand–Contract: Which Application Version Must the Schema Support?
 
-Migration có thể chạy thành công mà vẫn làm ứng dụng cũ ngừng hoạt động. Điều này đặc biệt quan trọng khi deploy rolling update, blue/green hoặc nhiều instance của một modular monolith cùng dùng database.
+A migration can execute cleanly and still break older application instances. This matters especially during rolling updates, blue/green deploys, or multi-instance modular monolith deployments sharing one database.
 
-Ví dụ thay đổi `expires_at`:
+Example with the `expires_at` change:
 
 ```text
-Phiên bản ứng dụng A (cũ):
+Application version A (old):
   INSERT stock_reservation(... status='ACTIVE', created_at)
-  không biết cột expires_at.
+  unaware of expires_at column.
 
-Phiên bản ứng dụng B (mới):
+Application version B (new):
   INSERT (... status='ACTIVE', created_at, expires_at)
-  dùng expires_at để xử lý hết hạn.
+  uses expires_at to process expirations.
 ```
 
-Nếu áp luôn constraint ở `V2` như mục 5 **trước khi tất cả instance A ngừng ghi**, những request do A xử lý có thể thất bại dù migration SQL chạy tốt. Đây là lỗi **tương thích runtime**, không phải lỗi cú pháp DDL.
+Applying the `V2` constraint from Section 5 **before all A instances stop writing** causes requests handled by A to fail even though the migration SQL succeeded. That is a **runtime compatibility failure**, not a DDL syntax bug.
 
-### 15.1. Tách migration thành ba pha
+### 15.1. Splitting Migrations into Three Phases
 
-Với deployment không downtime, có thể chia thay đổi thành nhiều bước có version riêng:
+For zero-downtime deployments, break changes into separately versioned steps:
 
 ```text
-PHA EXPAND:
+EXPAND PHASE:
   V2a: ADD COLUMN expires_at NULLABLE
-       chưa thêm constraint bắt buộc cho ACTIVE
-       giữ cột/hành vi cũ còn dùng được.
+       omit mandatory constraint for ACTIVE yet
+       keep legacy columns/behavior working.
 
-PHA CHUYỂN TIẾP:
-  Deploy code B đọc expires_at nếu có; có fallback hợp lệ cho record cũ.
-  Writer B bắt đầu ghi expires_at.
-  Writer A có thể vẫn ghi NULL trong giai đoạn cùng chạy.
-  Backfill có kiểm soát, chạy lại/tiếp tục cho đến khi hết dữ liệu cần chuyển.
+TRANSITION PHASE:
+  Deploy code B reading expires_at when present; keep valid fallback for old rows.
+  Writer B begins populating expires_at.
+  Writer A may still write NULL during coexistence.
+  Controlled backfill runs/resumes until no rows need conversion.
 
-PHA CONTRACT:
-  Xác nhận không còn writer A.
-  Xác nhận tất cả ACTIVE đã có expires_at.
-  Migration mới thêm CHECK/NOT NULL phù hợp và tối ưu index.
-  Release sau có thể xóa fallback nếu không còn cần.
+CONTRACT PHASE:
+  Verify zero A writers remain.
+  Verify all ACTIVE rows have expires_at.
+  New migration adds CHECK/NOT NULL and optimizes indexes.
+  Later release may remove fallback code once unneeded.
 ```
 
-Đây là **một kế hoạch phát hành**, không phải gợi ý đặt ba lệnh SQL vào cùng một migration rồi gọi là zero downtime. Giữa các pha phải có bước xác nhận dữ liệu và điều kiện sẵn sàng của từng phiên bản application.
+This is **a rollout plan**, not a suggestion to put all three SQL blocks in one migration and call it zero downtime. Between phases, verify data readiness and instance versions explicitly.
 
-### 15.2. Ma trận tương thích code/schema
+### 15.2. Code/Schema Compatibility Matrix
 
-| Application code | Schema V1 | Schema expand | Schema contract cuối |
+| Application code | V1 schema | Expand schema | Final contract schema |
 | --- | --- | --- | --- |
-| **A – cũ** | Phù hợp | Thường phù hợp nếu chỉ thêm cột nullable | Có thể lỗi khi INSERT ACTIVE |
-| **B – mới** | Có thể lỗi nếu query cột mới | Phù hợp nếu được viết để hỗ trợ chuyển tiếp | Phù hợp |
-| **C – chỉ hỗ trợ V2 đầy đủ** | Không phù hợp | Có thể lỗi nếu dữ liệu chưa backfill | Phù hợp |
+| **A – old** | Compatible | Usually compatible if only adding nullable columns | Fails on inserting `ACTIVE` |
+| **B – new** | Fails if querying new column | Compatible when coded for transition | Compatible |
+| **C – V2-only** | Incompatible | Fails if data is not yet backfilled | Compatible |
 
-Các ô trên là **kỳ vọng thiết kế cần chứng minh**, không phải bảo đảm áp dụng cho mọi SQL/JPA mapping. Nếu app A dùng `SELECT *`, native result mapping, `INSERT` không chỉ định danh sách cột hoặc trigger phức tạp, ngay cả việc thêm cột nullable cũng có thể cần kiểm thử tương thích.
+These cells represent **design expectations to prove**, not guarantees for all SQL/JPA mappings. If app A uses `SELECT *`, native result mappings, column-less `INSERT`s, or complex triggers, even adding a nullable column demands compatibility testing.
 
-### 15.3. Test tương thích thật chứ không chỉ đọc bảng
+### 15.3. Test Compatibility for Real, Not Just on Paper
 
-Một ma trận integration test có thể:
+An integration test matrix can:
 
-1. Dựng schema ở trạng thái expand.
-2. Chạy đường INSERT/UPDATE của code A (hoặc adapter/contract cũ được giữ trong test).
-3. Chạy đường ghi mới của code B.
-4. Đọc lại cả dữ liệu A và B bằng code B.
-5. Chạy backfill, assert không còn ACTIVE thiếu expiry.
-6. Thêm constraint contract và xác nhận code B tiếp tục chạy.
-7. Đảm bảo code A đã được ngừng trước khi áp bước không còn tương thích.
+1. Initialize the schema in the expand state.
+2. Execute code A's write path (or preserved legacy contract/adapter in tests).
+3. Execute code B's new write path.
+4. Read both A and B rows using code B.
+5. Run backfill and assert zero `ACTIVE` rows lack expiry.
+6. Apply contract constraints and confirm code B continues working.
+7. Confirm code A is retired before applying incompatible steps.
 
-Để chạy **hai binary application khác version** thật sự, thường cần một integration environment/pipeline riêng; một module test chỉ dùng code hiện tại không thể tự chứng minh binary cũ vẫn chạy được.
+Running **two genuinely distinct application binaries** usually requires a dedicated integration environment/pipeline; a module test compiled against current code alone cannot prove an older binary still runs safely.
 
-## 16. Backfill online: dữ liệu lớn và lock cũng là điều cần test
+## 16. Online Backfills: Large Datasets and Locks Need Testing Too
 
-Trên database nhỏ, lệnh `UPDATE stock_reservation ...` có thể xong tức thì. Trên production với nhiều triệu bản ghi, cùng lệnh có thể:
+On a tiny database, `UPDATE stock_reservation ...` finishes instantly. On production with millions of rows, the same statement can:
 
-- Tạo transaction rất lớn, sinh WAL/bloat và tiêu thụ nhiều tài nguyên.
-- Giữ lock kéo dài khiến request tạo/nhả reservation bị ảnh hưởng.
-- Làm tăng replication lag hoặc thời gian phục hồi.
-- Đụng vào record đang được worker xử lý.
-- Phải chạy lại sau khi job dừng giữa chừng.
+- Create a massive transaction, generating WAL/bloat and exhausting resources.
+- Hold locks long enough to stall live reservation/release requests.
+- Spike replication lag or recovery time.
+- Collide with rows actively updated by workers.
+- Need safe resumption if the job aborts mid-run.
 
-Vì vậy cần phân biệt **schema migration** ngắn với **data backfill** có thể cần job vận hành riêng và được chia lô.
+Separate short **schema migrations** from **data backfills** that may require dedicated batched operational jobs.
 
-### 16.1. Nguyên tắc cho một backfill nhiều batch
+### 16.1. Principles for Multi-Batch Backfills
 
-- Chọn một khóa ổn định, ví dụ `reservation_id`, để phân trang/batch.
-- Chỉ cập nhật những hàng còn thiếu giá trị: `WHERE expires_at IS NULL AND status='ACTIVE'`.
-- Thiết kế thao tác **có thể chạy lại** mà không ghi đè expiry đã được code mới tạo.
-- Giới hạn số hàng mỗi batch, kích thước transaction và mức độ tranh chấp.
-- Có metrics: còn bao nhiêu ACTIVE thiếu hạn, số bản ghi xử lý/phút, lỗi từng batch.
-- Phải xác định có **writer cũ** tiếp tục tạo hàng NULL trong thời gian backfill hay không.
-- Khi kết thúc, kiểm tra số hàng cần sửa bằng query và xác minh readiness trước constraint.
+- Pick a stable key such as `reservation_id` for pagination/batching.
+- Update only rows still missing values: `WHERE expires_at IS NULL AND status='ACTIVE'`.
+- Make operations **safe to re-run** without overwriting expirations written by new code.
+- Bound batch row counts, transaction sizes, and contention.
+- Track metrics: remaining `ACTIVE` rows lacking expiry, rows/minute, per-batch errors.
+- Check whether **legacy writers** are still inserting `NULL` rows during backfill.
+- Afterward, query remaining gaps to verify readiness before tightening constraints.
 
-Query đo tiến độ:
+Progress query:
 
 ```sql
 SELECT count(*) AS missing_active_expiry
@@ -886,11 +886,11 @@ FROM stock_reservation
 WHERE status = 'ACTIVE' AND expires_at IS NULL;
 ```
 
-Đối với migration nhỏ và downtime được chấp nhận, một câu UPDATE trong migration có thể đủ. Với batch online, nên có kế hoạch test **resume sau lỗi**, **chạy lại không làm hỏng dữ liệu**, và **cạnh tranh với writer**; không mặc định Flyway chỉ cần chạy một script dài là an toàn.
+For small tables with acceptable maintenance windows, a single migration `UPDATE` may suffice. For online batches, plan tests for **resuming after failure**, **re-running without corrupting new data**, and **concurrency with live writers**—never assume running one giant Flyway script is automatically safe.
 
-### 16.2. Kiểm tra idempotency của backfill
+### 16.2. Testing Backfill Idempotency
 
-Giả sử đã backfill `expires_at` lần đầu:
+Suppose an initial backfill ran:
 
 ```sql
 UPDATE stock_reservation
@@ -898,62 +898,62 @@ SET expires_at = created_at + INTERVAL '15 minutes'
 WHERE status = 'ACTIVE' AND expires_at IS NULL;
 ```
 
-Một lần chạy lại không được thay đổi những reservation mới đã có hạn khác theo chính sách. Test cần:
+Re-running it must never overwrite newer reservations carrying policy-specific expirations. Tests should:
 
-1. Seed một ACTIVE cũ `expires_at=NULL`.
-2. Seed một ACTIVE mới có `expires_at` không phải `created_at + 15 phút`.
-3. Chạy batch.
-4. Assert hàng cũ được bổ sung, hàng mới **giữ nguyên expiry**.
-5. Chạy batch thêm lần nữa và assert trạng thái không đổi.
+1. Seed a legacy `ACTIVE` row with `expires_at=NULL`.
+2. Seed a new `ACTIVE` row with `expires_at` differing from `created_at + 15 minutes`.
+3. Run the backfill batch.
+4. Assert the legacy row is backfilled and the new row **retains its expiry**.
+5. Run the batch again and assert state remains unchanged.
 
-Đó là **idempotency nghiệp vụ của data conversion**, khác với việc Flyway chỉ chạy một migration version một lần.
+That is **business idempotency of data conversion**, distinct from Flyway executing a versioned migration only once.
 
-### 16.3. Tại sao constraint nên đến sau readiness check?
+### 16.3. Why Should Constraints Wait Until Readiness Checks Pass?
 
-Nếu code cũ vẫn ghi ACTIVE thiếu expiry, thêm CHECK có điều kiện sẽ từ chối những INSERT mới của code cũ. Một số tính năng PostgreSQL như `ADD CONSTRAINT ... NOT VALID` cho phép hoãn validate **dữ liệu đã tồn tại**, nhưng constraint đó vẫn có thể **được áp trên thao tác ghi mới**; `NOT VALID` không phải cách giữ writer cũ hoạt động mãi mãi.
+If legacy code still inserts `ACTIVE` rows without expiry, adding a conditional `CHECK` rejects those new inserts. PostgreSQL features such as `ADD CONSTRAINT ... NOT VALID` defer validating **existing rows**, yet still enforce the constraint on **new writes**; `NOT VALID` is not a way to keep legacy writers alive indefinitely.
 
-Khi triển khai không downtime, cần xử lý **cả dữ liệu cũ lẫn các writer đang sống**, rồi mới áp constraint phù hợp. Query `COUNT(*) = 0` tại một thời điểm không đủ nếu một instance cũ vẫn có thể tạo thêm hàng NULL ngay sau đó.
+During zero-downtime rollouts, address **both historical data and active writers** before enforcing strict constraints. A single point-in-time `COUNT(*) = 0` is insufficient if an old instance can insert another `NULL` row seconds later.
 
-## 17. Transaction DDL và lỗi migration không giống nhau ở mọi engine
+## 17. DDL Transactions and Migration Failures Differ Across Engines
 
-Một nguy cơ của migration là **thất bại giữa chừng**. Mức độ có thể rollback DDL phụ thuộc database và loại câu lệnh.
+A key migration risk is **failing mid-way**. How cleanly DDL rolls back depends on the database engine and statement type.
 
-### 17.1. PostgreSQL transactional DDL thường có lợi
+### 17.1. PostgreSQL Transactional DDL Often Helps
 
-Nhiều DDL của PostgreSQL có thể thực thi trong transaction. Nếu một migration gồm nhiều câu lệnh hợp lệ để chạy transactional và một câu cuối lỗi, những thay đổi trước đó có thể được rollback cùng transaction. Tuy nhiên:
+Many PostgreSQL DDL statements execute inside transactions. If a transactional migration has multiple valid statements and the final one fails, earlier statements roll back cleanly. Still:
 
-- Không phải **mọi** lệnh PostgreSQL đều cho phép trong transaction.
-- Lệnh như `CREATE INDEX CONCURRENTLY` có ràng buộc riêng về transaction.
-- Flyway có cấu hình/chính sách thực thi migration trong transaction phụ thuộc loại migration và engine.
-- Khi chạy migration non-transactional, lỗi có thể để lại object/state cần phục hồi có chủ đích.
+- Not **every** PostgreSQL command is allowed inside a transaction.
+- Statements like `CREATE INDEX CONCURRENTLY` carry specific transaction restrictions.
+- Flyway's transactional execution policy depends on migration type and database engine.
+- Non-transactional migration failures can leave partial objects requiring deliberate recovery.
 
-**Không suy rằng** mọi SQL migration lỗi đều tự rollback sạch trên PostgreSQL, càng không suy như vậy với MySQL/Oracle/DB khác.
+**Never assume** every failed SQL migration rolls back cleanly on PostgreSQL—and even less so on MySQL, Oracle, or other databases.
 
-### 17.2. Test phục hồi migration thất bại
+### 17.2. Testing Failed Migration Recovery
 
-Một suite chuyên dụng có thể:
+A dedicated suite can:
 
-1. Dựng database test tại schema V1.
-2. Thực thi một migration **cố ý lỗi** trên database tạm để quan sát trạng thái.
-3. Assert không bị mất dữ liệu cần bảo vệ và hiểu những object còn lại.
-4. Kiểm tra Flyway/Liquibase history sau lỗi.
-5. Thử quy trình phục hồi được tổ chức phê duyệt (fix script/version mới hoặc vận hành thủ công có kiểm soát).
+1. Initialize a test database at schema `V1`.
+2. Execute a **deliberately failing** migration against the ephemeral DB to observe resulting state.
+3. Assert protected data is unharmed and inspect leftover objects.
+4. Inspect Flyway/Liquibase history after failure.
+5. Exercise the organization-approved recovery path (a fix script/new version or controlled manual intervention).
 
-**Không tạo hay sửa một migration lỗi trong thư mục production để làm bài test**. Dùng test-only location/database cho thí nghiệm failure hoặc một bộ fixture migration chuyên biệt; STEP_4 bài học này chỉ mô tả cách làm, không tạo file ngoài bài Markdown.
+**Never create or alter a broken migration inside production folders for testing**. Use test-only locations/databases or dedicated migration test fixtures; this lesson only describes the technique without creating files outside Markdown.
 
-### 17.3. Rollback migration không đồng nghĩa rollback business transaction
+### 17.3. Migration Rollback Is Not Business Transaction Rollback
 
-Khi Flyway chạy DDL, đó là một bước vòng đời **triển khai schema**. Khi `InventoryReservations.reserve(...)` giữ hàng, đó là một bước vòng đời **nghiệp vụ**. Một bài `@Transactional` test thông thường chỉ rollback dữ liệu thuộc test-managed transaction; nó **không** là cách reset schema version về V1 để chạy lại upgrade test.
+When Flyway runs DDL, that is a **schema deployment** lifecycle step. When `InventoryReservations.reserve(...)` holds stock, that is a **business** lifecycle step. An ordinary `@Transactional` test rolls back only data inside its test-managed transaction; it **does not** reset schema version back to `V1` to re-run upgrade tests.
 
-Muốn test nâng cấp từ V1, hãy tạo database/schema test tại V1 bằng công cụ migration như mục 9, thay vì kỳ vọng `@Rollback` tự làm cột `expires_at` biến mất.
+To test upgrading from `V1`, build a test database/schema at `V1` via the migration tool as in Section 9, rather than expecting `@Rollback` to make `expires_at` disappear.
 
-## 18. Nhiều module, một datasource: ai sở hữu migration history?
+## 18. Multiple Modules, One Datasource: Who Owns Migration History?
 
-Trong Spring Modulith, application modules là **ranh giới code/nghiệp vụ**, không mặc định có một database schema riêng. Một ứng dụng có thể sử dụng một datasource và một Flyway schema history chung.
+In Spring Modulith, application modules are **code/domain boundaries**, not separate database schemas by default. One application may share a single datasource and a single Flyway schema history.
 
-### 18.1. Cạm bẫy khi mỗi module đều có `V1`
+### 18.1. The Trap of Every Module Having Its Own `V1`
 
-Ví dụ tổ chức tài nguyên:
+Example resource layout:
 
 ```text
 db/migration/
@@ -962,18 +962,18 @@ db/migration/
 └── billing/V1__create_payments.sql
 ```
 
-Nếu **cùng một Flyway instance/history** quét cả ba location, ba script cùng version `V1` là một **xung đột version**, không phải ba luồng migration hoàn toàn độc lập.
+If **a single Flyway instance/history** scans all three locations, three `V1` scripts cause a **version collision**, not three independent migration streams.
 
-Có hai chiến lược chính:
+Two main strategies exist:
 
-| Chiến lược | Cách hoạt động | Điều cần test |
+| Strategy | How it works | What to test |
 | --- | --- | --- |
-| **Một lịch sử migration toàn ứng dụng** | Dùng một chuỗi version duy nhất cho các thay đổi dù đến từ module khác nhau | Không trùng version, thứ tự phụ thuộc DDL, fresh/upgrade toàn schema |
-| **Lịch sử tách riêng** | Flyway instances/history tables và có thể schema/datasource riêng theo cấu hình rõ ràng | Mỗi lịch sử được migrate đúng, quyền/lock/config, tương thích khi module cần dữ liệu module khác |
+| **Single app-wide migration history** | One unique version sequence across changes from all modules | No duplicate versions, DDL dependency order, fresh/upgrade across full schema |
+| **Separate histories** | Explicitly configured Flyway instances/history tables and potentially separate schemas/datasources | Each history migrates properly, privileges/locks/configs, cross-module data compatibility |
 
-Không có quy tắc “cứ một Spring Modulith module thì tự có một Flyway history”. Nếu tách instances trên cùng DB, vẫn cần đánh giá collision về object name, schema history table, thứ tự migrate và khả năng phụ thuộc dữ liệu.
+There is no rule saying “one Spring Modulith module automatically gets its own Flyway history.” Even when separating instances on one DB, evaluate object name collisions, history tables, migration ordering, and data dependencies.
 
-### 18.2. Ví dụ một chuỗi toàn ứng dụng
+### 18.2. Example App-Wide Sequence
 
 ```text
 V001__inventory_stock.sql
@@ -983,22 +983,22 @@ V004__inventory_reservation_expiry.sql
 V005__ordering_add_confirmation.sql
 ```
 
-Chủ sở hữu nghiệp vụ mỗi bảng vẫn rõ, nhưng việc **cấp version và sắp xếp triển khai** được điều phối toàn ứng dụng. Đây là lựa chọn dễ kiểm soát khi chỉ có một datasource, một process boot và một schema history.
+Each table's domain owner remains clear while **version assignment and rollout ordering** are coordinated app-wide. This is straightforward to govern when using one datasource, one boot process, and one schema history.
 
-### 18.3. Khi một module phụ thuộc schema module khác
+### 18.3. When One Module's Schema Depends on Another's
 
-Ví dụ migration Ordering tạo foreign key tới Inventory, hoặc một materialized view Reporting join Billing/Ordering. Dù có thể triển khai, chúng tạo coupling cấp database:
+For example, an Ordering migration adds a foreign key to Inventory, or a Reporting materialized view joins Billing and Ordering. Even if deployable, this creates database-level coupling:
 
-- DDL phải có thứ tự để bảng đích tồn tại trước.
-- Migration đổi cột ở Inventory có thể làm view/report của module khác lỗi.
-- Nếu định tách database về sau, phải thay đổi cơ chế toàn vẹn/truy vấn.
-- `ApplicationModules.verify()` có thể **không nhìn thấy** quan hệ SQL thuần trong migration.
+- DDL ordering must ensure target tables exist first.
+- Column changes in Inventory can break another module's views/reports.
+- Splitting databases later requires replacing integrity/query mechanisms.
+- `ApplicationModules.verify()` may **not see** pure SQL dependencies inside migrations.
 
-Vì vậy cần **review quyền sở hữu schema**, integration/contract tests cho consumer của dữ liệu, và test fresh/upgrade toàn schema. Một index hoặc foreign key “thuộc folder nào” không thay thế được phân tích chủ sở hữu thay đổi.
+Therefore, enforce **schema ownership reviews**, consumer integration/contract tests, and full-schema fresh/upgrade tests. Putting a file in a folder does not replace analyzing who owns each schema change.
 
-## 19. Kiểm chứng ranh giới Java bằng Spring Modulith
+## 19. Verifying Java Boundaries with Spring Modulith
 
-Migration test xanh không bảo đảm Ordering đang truy cập Inventory qua API đúng. Bài test kiến trúc:
+Passing migration tests do not guarantee Ordering calls Inventory through the right API. Architecture test:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -1016,7 +1016,7 @@ class ModularityTests {
 }
 ```
 
-Khai báo interface công khai của Inventory:
+Inventory's public interface declaration:
 
 ```java
 // inventory/reservations/package-info.java
@@ -1024,7 +1024,7 @@ Khai báo interface công khai của Inventory:
 package com.example.shop.inventory.reservations;
 ```
 
-Và quyền của Ordering:
+And Ordering's allowance:
 
 ```java
 // ordering/package-info.java
@@ -1034,7 +1034,7 @@ Và quyền của Ordering:
 package com.example.shop.ordering;
 ```
 
-Nếu Fulfillment nghe event:
+If Fulfillment listens to events:
 
 ```java
 // inventory/events/package-info.java
@@ -1050,69 +1050,69 @@ package com.example.shop.inventory.events;
 package com.example.shop.fulfillment;
 ```
 
-`verify()` giúp chặn vòng phụ thuộc, tham chiếu package nội bộ của closed module và phụ thuộc không được `allowedDependencies` cho phép. Nhưng nó **không**:
+`verify()` prevents dependency cycles, references to closed-module internals, and disallowed `allowedDependencies`. However, it **does not**:
 
-- Chạy Flyway/Liquibase.
-- So checksum migration.
-- Đọc `flyway_schema_history`.
-- Xác minh `expires_at` đã backfill.
-- Phát hiện mọi câu SQL string ghi chéo bảng module khác.
-- Đảm bảo event `StockReserved` được listener xử lý đúng sau commit.
+- Execute Flyway/Liquibase.
+- Check migration checksums.
+- Read `flyway_schema_history`.
+- Verify `expires_at` backfills.
+- Catch every SQL string writing across module tables.
+- Guarantee `StockReserved` is processed properly by post-commit listeners.
 
-Hai lớp test độc lập cần được CI kiểm tra **cùng nhau**.
+Both independent test layers must run **together** in CI.
 
-### 19.1. Migration không cấp quyền repository
+### 19.1. Migrations Do Not Grant Repository Access
 
-Việc `ordering` và `inventory` cùng dùng PostgreSQL không cho Ordering quyền inject `inventory.internal.StockReservationRepository`. Quyền nghiệp vụ chỉ được công bố qua `InventoryReservations`, `InventoryAvailability` hoặc event/read model có chủ đích.
+Sharing PostgreSQL between `ordering` and `inventory` does not give Ordering permission to inject `inventory.internal.StockReservationRepository`. Business access must flow exclusively through `InventoryReservations`, `InventoryAvailability`, or intentional events/read models.
 
-Nếu sau migration Ordering cần `expires_at`, hãy xem nó thực sự cần:
+If Ordering later needs `expires_at` after migration, clarify whether it truly needs:
 
-- **Query API** do Inventory trả hạn giữ.
-- Một DTO `ReservationReceipt` có hạn giữ được công bố.
-- Event mới/cập nhật `StockReserved` có thời hạn phù hợp.
-- Hay read model do Ordering sở hữu theo hợp đồng.
+- A **Query API** on Inventory returning hold expiration.
+- An updated `ReservationReceipt` DTO exposing expiration.
+- A new/updated `StockReserved` event carrying expiration.
+- Or an Ordering-owned read model per contract.
 
-Không đưa `StockReservationEntity` JPA ra public API chỉ để caller đọc cột mới.
+Never expose the JPA `StockReservationEntity` on the public API just so callers can read a new column.
 
-## 20. Schema change và event publication registry
+## 20. Schema Changes and the Event Publication Registry
 
-Spring Modulith có thể dùng cơ chế **Event Publication Registry** với persistence thích hợp để ghi nhận event publication dành cho transactional listeners và theo dõi việc hoàn tất. Điều này bổ sung **schema hạ tầng** bên cạnh các bảng nghiệp vụ.
+Spring Modulith can use an **Event Publication Registry** backed by persistence to record event publications for transactional listeners and track completion. This adds **infrastructure schema tables** alongside business tables.
 
-Nếu nâng cấp version Spring Modulith, thay module lưu publication (JDBC/JPA, v.v.) hoặc đổi cấu trúc lưu event, cần kiểm tra:
+When upgrading Spring Modulith versions, changing publication persistence modules (JDBC/JPA, etc.), or changing event storage structure, verify:
 
-1. Database có bảng/index/schema phục vụ publication registry đúng với dependency/configuration hiện tại không?
-2. Migration hạ tầng đã chạy **trước** khi listener/registry cần sử dụng chưa?
-3. Những publication chưa hoàn thành từ phiên bản cũ có được đọc/tiếp tục xử lý không?
-4. Payload event cũ có còn được consumer mới giải mã và hiểu đúng không?
-5. Việc retry/republication có tạo side effect trùng không?
-6. Nếu producer rollback, publication nào được coi là hợp lệ theo transaction semantics cấu hình?
+1. Does the database have the publication registry tables/indexes/schemas matching the active dependencies/configuration?
+2. Did infrastructure migrations run **before** listeners/registry operations needed them?
+3. Can incomplete publications from older releases still be read and resumed?
+4. Can new consumers still deserialize and understand legacy event payloads?
+5. Do retries/republications avoid duplicate side effects?
+6. When a producer rolls back, which publications count as valid under configured transaction semantics?
 
-### 20.1. Test event không thay thế test schema
+### 20.1. Event Tests Do Not Replace Schema Tests
 
-`PublishedEvents` trong `@ApplicationModuleTest` cho biết application events đã được publish trong phạm vi test, **không tự chứng minh**:
+`PublishedEvents` inside `@ApplicationModuleTest` confirms application events were published within test scope, **without proving**:
 
-- Publication đã được ghi bền vững vào registry.
-- DDL của registry đã migrate đúng.
-- Consumer async đã hoàn thành.
-- Khi restart, publication chưa hoàn thành có thể được khôi phục.
+- Publications were durably persisted to the registry.
+- Registry DDL migrated cleanly.
+- Async consumers finished.
+- Incomplete publications recover cleanly after restarts.
 
-Các case cần được kiểm chứng trong integration test với đúng persistence/retry infrastructure. Không tự giả định chỉ dùng `@ApplicationModuleListener` là có **exactly-once processing**.
+Verify those behaviors in integration tests with real persistence/retry infrastructure. Never assume `@ApplicationModuleListener` alone yields **exactly-once processing**.
 
-### 20.2. `AFTER_COMMIT` và version schema
+### 20.2. `AFTER_COMMIT` and Schema Versions
 
-Giả sử Inventory phát `StockReserved` sau khi lưu phiếu giữ; Fulfillment cập nhật read model. Khi thêm `expires_at`, cần kiểm tra:
+Suppose Inventory emits `StockReserved` after saving a hold and Fulfillment updates a read model. When adding `expires_at`, verify:
 
-- API producer commit dữ liệu có expiry đúng.
-- Event payload có/không có expiry được xác định bằng một hợp đồng có version hoặc compatibility rule.
-- Listener nhận sự kiện cũ sau khi consumer mới deploy có thể xử lý.
-- Listener nếu viết database sau commit có transaction riêng phù hợp và schema consumer đã được migrate.
-- Nếu listener fail, retry không tạo bản ghi mới trùng cho cùng `reservationId`.
+- The producer API commits valid expiration data.
+- Whether event payloads carry expiry is governed by versioned contracts or compatibility rules.
+- Listeners receiving older events after a consumer upgrade still handle them cleanly.
+- Post-commit DB-writing listeners use appropriate separate transactions and migrated consumer schemas.
+- Retries after listener failure do not insert duplicate rows for the same `reservationId`.
 
-**Database schema version** và **event schema version** là hai hợp đồng khác nhau, dù có thể thay đổi trong cùng release.
+**Database schema version** and **event schema version** are separate contracts even when changed in the same release.
 
-## 21. Tương thích contract khi consumer không ở cùng schema
+## 21. Contract Compatibility When Consumers Do Not Share the Schema
 
-Một thay đổi schema **nội bộ** không nên bắt các module khác sửa theo, nếu contract công khai không đổi. Ví dụ:
+An **internal** schema change must not force other modules to change when public contracts stay intact. For example:
 
 ```java
 // inventory/reservations/ReservationReceipt.java
@@ -1127,336 +1127,336 @@ public record ReservationReceipt(
 ) {}
 ```
 
-Nếu trước đây `ReservationReceipt` chỉ có một trường, việc thêm `expiresAt` có thể là **thay đổi breaking ở cấp constructor/source/binary/API**, dù database migration đã chạy tốt. Consumer phải được kiểm tra biên dịch và hành vi theo contract; trong một số tình huống cần API mới, constructor tương thích hoặc rollout có kiểm soát.
+If `ReservationReceipt` previously had only one field, adding `expiresAt` can be a **constructor/source/binary/API breaking change**, even if the database migration succeeded. Check consumer compilation and contract behavior; some cases require a new API, backward-compatible constructors, or a staged rollout.
 
-### 21.1. Migration nội bộ không đồng nghĩa API luôn backward compatible
+### 21.1. Internal Migrations Do Not Guarantee Backward-Compatible Semantics
 
-Một số thay đổi có thể làm API đổi semantics mà không đổi signature:
+Some changes alter API semantics without changing signatures:
 
-- Trước đây reservation được giữ vô hạn, sau này hết hạn sau 15 phút.
-- Trước đây `reserve` trả thành công ngay, nay có trạng thái pending.
-- Trước đây event `StockReserved` luôn gắn một SKU, nay gắn warehouse-specific allocation.
+- Previously holds never expired; now they expire after 15 minutes.
+- Previously `reserve` returned immediate confirmation; now it returns a pending state.
+- Previously `StockReserved` referenced a single SKU; now it carries warehouse-specific allocation.
 
-Đó là thay đổi **hành vi nghiệp vụ**; cần consumer contract test và event/integration tests. `ApplicationModules.verify()` kiểm tra cấu trúc dependency, không kiểm chứng semantics của kết quả.
+These are **domain behavior** changes requiring consumer contract tests and event/integration tests. `ApplicationModules.verify()` checks dependency structure, not outcome semantics.
 
-### 21.2. Test Ordering qua module API
+### 21.2. Testing Ordering via Module APIs
 
-Với Ordering phụ thuộc trực tiếp Inventory:
+With Ordering depending directly on Inventory:
 
 ```java
 @ApplicationModuleTest(
     mode = BootstrapMode.DIRECT_DEPENDENCIES
 )
 class OrderingInventoryCompatibilityTests {
-    // Seed dữ liệu hợp lệ theo schema mới.
-    // Gọi PlaceOrder/Ordering API.
-    // Assert kết quả giữ hàng, trạng thái đơn và lỗi được xử lý.
+    // Seed valid data matching the new schema.
+    // Invoke PlaceOrder/Ordering API.
+    // Assert reservation outcome, order state, and error handling.
 }
 ```
 
-Import: `org.springframework.modulith.test.ApplicationModuleTest` và `org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode`. Đây là **khung thiết kế**, chưa phải test có assertion. Nếu Ordering còn phụ thuộc Pricing/Catalog, bootstrap mode có thể kéo thêm dependency; chuẩn bị fixture/schema và chọn scope có chủ đích.
+Imports: `org.springframework.modulith.test.ApplicationModuleTest` and `org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode`. This is a **design skeleton**, not an assertion-backed test yet. If Ordering also depends on Pricing/Catalog, this bootstrap mode may load those modules too; prepare required fixtures/schemas and choose scope deliberately.
 
-## 22. Liquibase: một cách quản lý lịch sử khác
+## 22. Liquibase: Another History Management Mechanism
 
-Một số hệ thống dùng **Liquibase** thay vì Flyway. Mục tiêu test không đổi: dựng mới, nâng cấp dữ liệu lịch sử, kiểm tra constraint, tương thích code và phân quyền sở hữu schema.
+Some systems use **Liquibase** instead of Flyway. Testing goals remain identical: fresh creation, historical data upgrades, constraints, code compatibility, and schema ownership.
 
-Khái niệm cần phân biệt:
+Key correspondences:
 
-| Flyway | Liquibase | Ý nghĩa |
+| Flyway | Liquibase | Meaning |
 | --- | --- | --- |
-| Versioned migration `V1`, `V2` | `changeSet` trong changelog | Bước thay đổi được quản lý |
-| `flyway_schema_history` | `DATABASECHANGELOG` | Lịch sử những bước đã được áp dụng |
-| Checksum migration | Checksum changeSet | Phát hiện thay đổi ngoài ý muốn đối với history |
-| Migration lock/history policy | `DATABASECHANGELOGLOCK` và chính sách changelog | Giúp điều phối quá trình áp dụng |
-| `migrate`, `validate` | `update`, `validate` và cơ chế tương ứng | Áp dụng/kiểm tra metadata theo công cụ |
+| Versioned migration `V1`, `V2` | `changeSet` in changelog | Managed change step |
+| `flyway_schema_history` | `DATABASECHANGELOG` | History of applied steps |
+| Migration checksum | changeSet checksum | Detects unintended edits to history |
+| Migration lock/history policy | `DATABASECHANGELOGLOCK` and changelog policy | Coordinates execution |
+| `migrate`, `validate` | `update`, `validate` and equivalents | Applies/checks tool metadata |
 
-Với Liquibase, danh tính changeSet thông thường gắn với `id`, `author` và đường dẫn/logical file path; thay tên file/changelog có thể ảnh hưởng cách công cụ nhận diện lịch sử. Context/labels/preconditions cũng có thể khiến một changeSet chạy ở môi trường này nhưng không chạy ở môi trường khác. **Test phải dùng cùng changelog và điều kiện cấu hình** với môi trường cần kiểm chứng.
+In Liquibase, changeSet identity typically binds to `id`, `author`, and file/logicalFilePath; renaming files/changelogs affects history recognition. Contexts, labels, and preconditions can also make a changeSet run in one environment and skip in another. **Tests must run the exact same changelog and conditions** as the target environment.
 
-### 22.1. Test nâng cấp Liquibase
+### 22.1. Liquibase Upgrade Testing
 
-Chiến lược:
+Strategy:
 
-1. Dựng database test sạch với changelog đến release trước.
-2. Seed dữ liệu cũ ở cấu trúc cũ.
-3. Chạy `update` với changelog hiện tại.
-4. Kiểm tra `DATABASECHANGELOG`, table/column/constraint và data preservation.
-5. Khởi động module code hiện tại và chạy use case thực.
+1. Initialize a clean test database using the changelog up to the prior release.
+2. Seed legacy data in the legacy structure.
+3. Run `update` with the current changelog.
+4. Verify `DATABASECHANGELOG`, tables/columns/constraints, and data preservation.
+5. Boot current module code and run real use cases.
 
-Không cần vừa bật Flyway vừa bật Liquibase cùng quản lý **một bộ DDL** nếu dự án không có chiến lược tách trách nhiệm rõ. Hai runner cùng tạo bảng có thể gây lỗi hoặc drift.
+Do not enable both Flyway and Liquibase against **the same DDL set** without a strict separation plan; two runners building overlapping tables invite collisions and drift.
 
-### 22.2. Rollback script của Liquibase không phải lời hứa mất mát dữ liệu bằng không
+### 22.2. Liquibase Rollback Scripts Do Not Promise Zero Data Loss
 
-Liquibase có hỗ trợ định nghĩa/kiểm tra rollback theo những loại changeSet, nhưng một migration xóa cột hoặc đổi giá trị nghiệp vụ **có thể không đảo ngược được dữ liệu đã mất** chỉ bằng lệnh rollback. Cần phân loại thay đổi reversible/non-reversible và có kế hoạch backup, restore hoặc forward fix.
+Liquibase supports rollback definitions for certain changeSets, yet a migration dropping a column or transforming business values **cannot necessarily recover lost data** via rollback commands alone. Classify changes as reversible vs. non-reversible and maintain backup, restore, or forward-fix plans.
 
-Trong nhiều hệ thống, **forward-only migration** cùng các bước expand–contract được review cẩn thận thường thực tế hơn việc yêu cầu mọi thay đổi có rollback hoàn hảo.
+In many systems, carefully reviewed **forward-only migrations** paired with expand–contract steps are far more practical than assuming every change has a lossless rollback.
 
-## 23. Quản lý version khi có nhiều nhánh phát triển
+## 23. Managing Versions Across Parallel Development Branches
 
-Hai nhánh phát triển song song có thể cùng tạo:
+Two parallel branches may both add:
 
 ```text
 branch A: V004__inventory_expiry.sql
 branch B: V004__payment_audit.sql
 ```
 
-Khi merge, một schema history chung có hai migration `V004`. Đây là **xung đột version**, không phải vấn đề sẽ tự được sửa khi chạy lần đầu.
+Upon merging, a shared schema history now contains two `V004` migrations. That is a **version collision**, not something that resolves itself on first run.
 
-### 23.1. Quy tắc CI hữu ích
+### 23.1. Helpful CI Rules
 
-- Chỉ có một cơ chế/cách cấp version migration cho Flyway history chung.
-- Kiểm tra uniqueness của version ở những location được quét.
-- Mỗi PR chạy fresh migration trên DB sạch.
-- Với thay đổi schema rủi ro, chạy upgrade test từ một hoặc nhiều version release đang được hỗ trợ.
-- Không bật `outOfOrder` để chữa conflict khi chưa phân tích trình tự áp dụng thực.
-- Không sửa file migration đã được deploy để thay logic; thêm version mới.
-- Khi phát hiện checksum mismatch, dừng pipeline và điều tra.
+- Enforce a single versioning convention for a shared Flyway history.
+- Check version uniqueness across all scanned locations.
+- Run fresh migrations on a clean DB on every PR.
+- For risky schema changes, run upgrade tests from one or more supported release versions.
+- Never turn on `outOfOrder` to patch conflicts without analyzing actual execution order.
+- Never edit deployed migration files to change logic; add a new version.
+- Fail the pipeline immediately and investigate on any checksum mismatch.
 
-### 23.2. Version timestamp có luôn giải quyết được conflict?
+### 23.2. Do Timestamp Versions Always Prevent Conflicts?
 
-Tên version dạng timestamp giúp giảm nguy cơ hai nhánh chọn cùng số, nhưng không giải quyết:
+Timestamp-based versions reduce the chance of two branches picking the same number, yet do not solve:
 
-- Clock/format khác nhau.
-- Migration A phụ thuộc bảng do B tạo nhưng version A lại chạy trước.
-- Một migration dùng chính sách tương thích sai khi triển khai rolling.
-- Hai nhóm cùng sở hữu một bảng và sửa constraint mâu thuẫn.
+- Clock or formatting differences.
+- Migration A depending on a table created by B while A's version sorts earlier.
+- Migrations violating compatibility during rolling deployments.
+- Two teams modifying constraints on the same table in conflicting ways.
 
-**Version không thay thế review dependency dữ liệu.** Migration liên module cần có owner, hợp đồng rõ và test thứ tự.
+**Version numbers never replace data-dependency reviews.** Cross-module migrations require explicit owners, contracts, and ordering tests.
 
-## 24. CI quality gate: từng lớp bảo vệ điều gì?
+## 24. CI Quality Gates: What Each Layer Protects
 
-Một quality gate tốt chạy các phép thử khác nhau theo độ rủi ro, không chỉ chạy `mvn test` rồi hy vọng mọi migration đã được kiểm tra.
+A strong quality gate runs distinct checks by risk rather than running `mvn test` and hoping migrations are covered.
 
 ```text
 Pull request
   |
   +-- Compile / domain unit tests
-  |       → Logic nghiệp vụ, validation, mapping
+  |       → Business logic, validation, mappings
   |
   +-- ModularityTests
   |       → ApplicationModules.verify()
-  |       → Chặn dependency sai và vòng module
+  |       → Block bad dependencies and module cycles
   |
   +-- Fresh schema test (PostgreSQL/Testcontainers)
-  |       → Từ DB trống áp dụng toàn bộ migrations
-  |       → Flyway/Liquibase history và schema constraints
+  |       → Apply full migrations from empty DB
+  |       → Flyway/Liquibase history and schema constraints
   |
   +-- Upgrade schema tests
-  |       → DB ở version release cũ + dữ liệu lịch sử
-  |       → Chạy migration mới, assert bảo toàn dữ liệu
+  |       → Old release DB + historical data
+  |       → Apply new migrations, assert data preservation
   |
-  +-- @ApplicationModuleTest với DB đã migrate
-  |       → API module + repository/entity/transaction
+  +-- @ApplicationModuleTest on migrated DB
+  |       → Module APIs + repositories/entities/transactions
   |
   +-- Compatibility / event / integration tests
-  |       → Rolling deploy, event registry, consumer, retry
+  |       → Rolling deploys, event registry, consumers, retries
   |
-  +-- Những gate bắt buộc đạt → xét merge/release
+  +-- Required gates pass → eligible for merge/release
 ```
 
-### 24.1. Đừng để container lỗi rồi âm thầm chuyển sang H2
+### 24.1. Never Silently Fall Back to H2 When Containers Fail
 
-Nếu production chạy PostgreSQL và migration dùng partial index/`TIMESTAMPTZ`/DDL riêng của PostgreSQL, một bài test H2 xanh không thay thế được PostgreSQL Testcontainers. CI runner phải có container runtime được hỗ trợ, image và dependency được pin, và đủ tài nguyên.
+If production runs PostgreSQL and migrations use partial indexes/`TIMESTAMPTZ`/PostgreSQL-specific DDL, a green H2 test never replaces PostgreSQL Testcontainers. CI runners must provide a supported container runtime, pinned images/dependencies, and sufficient resources.
 
-Khi hạ tầng container không sẵn sàng, job nên **fail rõ ràng** hoặc ghi trạng thái không thể kiểm chứng; không coi một engine khác là kết quả tương đương để cho qua quality gate.
+When container infrastructure is unavailable, the job must **fail explicitly** or report unverifiable status—never treat another database engine as equivalent to pass the gate.
 
-### 24.2. Đừng để test không được discover
+### 24.2. Never Let Tests Go Undiscovered
 
-Kiểm tra test runner (JUnit Jupiter, Maven Surefire/Failsafe hoặc Gradle task) có thực thi:
+Confirm your test runner (JUnit Jupiter, Maven Surefire/Failsafe, or Gradle tasks) actually executes:
 
 - `ModularityTests`.
 - `InventoryFreshSchemaTests`.
 - `InventoryUpgradeMigrationTests`.
-- Module test dùng repository thật.
-- Các integration test cho consumer và transaction.
+- Module tests with real repositories.
+- Consumer and transaction integration tests.
 
-Một test class nằm trong repository nhưng bị skip bởi tag/profile hoặc stage không bắt buộc không tạo quality gate thực sự.
+A test class sitting in the repository while skipped by tags, profiles, or non-blocking stages provides zero real gate protection.
 
-### 24.3. Matrix lựa chọn theo thay đổi
+### 24.3. Change-Based Selection Matrix
 
-| Thay đổi | Fresh migration | Upgrade | Module DB | Contract/event |
+| Change | Fresh migration | Upgrade | Module DB | Contract/event |
 | --- | :---: | :---: | :---: | :---: |
-| Thêm nullable column không ai dùng ngay | Có | Nên có | Có | Nếu contract ảnh hưởng |
-| Thêm `NOT NULL`/`CHECK` trên dữ liệu cũ | **Có** | **Bắt buộc cho release cũ hỗ trợ** | **Có** | Nếu semantics đổi |
-| Tạo unique index trên bảng đã có hàng | Có | **Bắt buộc** với dữ liệu duplicate đại diện | Có | Idempotency nếu liên quan |
-| Rename/drop column | Có | **Bắt buộc** | Có | **Bắt buộc** nếu consumer cũ cần |
-| Data backfill phức tạp | Có | **Bắt buộc** với nhiều edge cases | Có | Nếu dữ liệu được công bố |
-| Thay migration engine/locations | **Có** | **Có** | Có | Khi infrastructure ảnh hưởng |
-| Thay publication registry schema | Có | Có với publication cũ | Có | **Có**, retry/restart |
-| Đổi payload `StockReserved` | Không nhất thiết | Không nhất thiết | Có | **Bắt buộc** |
-| Chuyển bảng giữa module | Có | **Có** | **Có** | **Có**, cộng architecture review |
+| Adding an unused nullable column | Yes | Recommended | Yes | If contracts affected |
+| Adding `NOT NULL`/`CHECK` over legacy rows | **Yes** | **Required for supported legacy releases** | **Yes** | If semantics change |
+| Creating a unique index on existing rows | Yes | **Required** with representative duplicates | Yes | Idempotency if relevant |
+| Renaming/dropping a column | Yes | **Required** | Yes | **Required** if legacy consumers need it |
+| Complex data backfill | Yes | **Required** with edge cases | Yes | If exposed externally |
+| Changing migration engine/locations | **Yes** | **Yes** | **Yes** | When infrastructure affected |
+| Changing publication registry schema | Yes | Yes for legacy publications | Yes | **Yes**, retries/restarts |
+| Changing `StockReserved` payload | Not necessarily | Not necessarily | Yes | **Required** |
+| Moving tables between modules | Yes | **Yes** | **Yes** | **Yes**, plus architecture review |
 
-“Bắt buộc” ở bảng là khuyến nghị chất lượng cho trường hợp có dữ liệu/release tương ứng, không phải một quy tắc pháp lý hoặc tính năng tự động được Spring Modulith bật sẵn.
+“Required” in this table denotes a quality recommendation for releases/data matching that scenario, not a legal mandate or automatic Spring Modulith feature.
 
-## 25. Khi nào test performance hoặc lock migration?
+## 25. When to Test Migration Performance or Locking
 
-Các bài test chức năng trên DB vài hàng không đo được thời gian tạo index trên bảng lớn. Nếu deployment có SLA chặt hoặc dữ liệu production lớn:
+Functional tests over a handful of rows cannot measure index-creation time on huge tables. When deployments face strict SLAs or large production datasets:
 
-1. Tạo dữ liệu test có **hình dạng/khối lượng đại diện** trong môi trường staging cô lập.
-2. Đo thời gian migrate và mức độ lock/blocking.
-3. Kiểm tra timeout, connection pool, replication lag, tài nguyên DB.
-4. Kiểm tra query plan/truy vấn sau khi thêm index.
-5. Xác định chiến lược rollout, batch size và rollback/forward fix.
-6. Không chạy tải test khổng lồ trên database production khi chưa có quy trình an toàn.
+1. Generate test data with **representative shape and volume** in an isolated staging environment.
+2. Measure migration duration and lock/blocking behavior.
+3. Monitor timeouts, connection pools, replication lag, and DB resources.
+4. Inspect query plans/queries after adding indexes.
+5. Finalize rollout strategy, batch sizes, and rollback/forward-fix plans.
+6. Never run massive load tests against a live production database without safe controls.
 
-### 25.1. Functional gate và performance gate khác nhau
+### 25.1. Functional Gates Differ from Performance Gates
 
 | Functional schema test | Performance/operational migration rehearsal |
 | --- | --- |
-| Database nhỏ, nhanh, chạy mỗi PR | Database dữ liệu lớn, có thể chạy trước release |
-| Bắt syntax/history/constraint/backfill lỗi | Bắt lock, tốc độ và giới hạn vận hành |
-| Thường dùng Testcontainers trong CI | Có thể cần staging với cấu hình phần cứng gần thật |
-| Không chứng minh SLA dưới tải production | Không thay thế test logic chính xác |
+| Small DB, fast, runs on every PR | Large dataset, typically runs pre-release |
+| Catches syntax/history/constraint/backfill bugs | Catches locks, runtime duration, and operational limits |
+| Usually uses Testcontainers in CI | Often requires staging hardware close to production |
+| Does not prove SLA under production load | Does not replace functional correctness tests |
 
-Không cần mọi PR chạy migration trên hàng triệu dòng, nhưng những thay đổi bảng lớn hoặc lock-sensitive không nên chỉ dựa vào bài test 2 rows để phê duyệt triển khai.
+Every PR need not migrate millions of rows, yet high-risk changes to large or lock-sensitive tables should never rely solely on a 2-row test for deployment sign-off.
 
-## 26. Các lỗi thường gặp và cách tìm nguyên nhân
+## 26. Common Pitfalls and How to Find Root Causes
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng điều tra |
+| Symptom | Likely cause | How to investigate |
 | --- | --- | --- |
-| Fresh DB migrate xanh, prod deploy đỏ | Không test upgrade với dữ liệu cũ | Dựng Vn-1 + seed dữ liệu lịch sử rồi chạy Vn |
-| `V2` fail khi thêm constraint | Backfill thiếu hàng hoặc policy không phù hợp | Query dữ liệu vi phạm, tách giai đoạn migration |
-| Checksum mismatch | Script đã áp dụng bị chỉnh sửa | So lịch sử Git/DB, tạo migration mới nếu cần; không tự repair |
-| Duplicate version | Nhiều module/branch cùng dùng `V4` | Điều phối một version sequence hoặc histories tách biệt |
-| Flyway history xanh nhưng index thiếu | Schema bị sửa ngoài migration hoặc config/location khác | Kiểm tra catalog/schema và history thật |
-| H2 xanh, PostgreSQL lỗi migration | Khác dialect/kiểu/index | Test engine production-type |
-| JPA test xanh nhưng deploy thiếu cột | Hibernate tự tạo schema test | Chỉ dùng migration để dựng schema, `ddl-auto=validate` |
-| App cũ fail sau migration | Constraint/drop column contract quá sớm | Expand–contract, test code/schema matrix |
-| Backfill xong lại xuất hiện NULL | Writer cũ vẫn tạo dữ liệu chưa chuyển | Ngừng/chuyển writer, chạy lại backfill, readiness check |
-| Migration chạy lâu, request timeout | Lock/transaction lớn/index build | Test vận hành, batch, đánh giá concurrent index |
-| Module test báo thiếu bean | Bootstrap mode không nạp dependency | Kiểm tra `STANDALONE`/`DIRECT_DEPENDENCIES`, không nới tùy tiện |
-| `verify()` xanh nhưng SQL chéo bảng | Dependency ẩn trong SQL string | Review ownership/DB privilege/contract tests |
-| Event registry lỗi sau deploy | Chưa migrate schema infrastructure hoặc version không tương thích | Kiểm tra persistence module, registry history và old publications |
-| Upgrade test đột nhiên không còn kiểm tra V1 | Boot đã auto-migrate tới latest trước seed | Dùng test programmatic Flyway stage riêng |
-| Thử rollback SQL lỗi nhưng SELECT cũng lỗi | PostgreSQL transaction bị aborted | Rollback rồi đọc bằng transaction mới |
-| Rerun test đỏ do trùng request ID | Fixture/cleanup không cô lập | Unique ID, schema/container riêng, cleanup theo FK |
+| Fresh DB migrates cleanly, prod deploy fails | Never tested upgrades with legacy rows | Boot Vn-1 + seed legacy data, then run Vn |
+| `V2` fails adding constraint | Incomplete backfill or mismatched policy | Query offending rows; split migration phases |
+| Checksum mismatch | Applied script was edited afterward | Compare Git/DB history, add new migration if needed; never auto-repair |
+| Duplicate version | Multiple modules/branches picked `V4` | Coordinate one version sequence or isolate histories |
+| Flyway history green yet index missing | Schema modified out-of-band or wrong locations/config | Inspect DB catalogs/schemas and real history |
+| H2 passes, PostgreSQL migration fails | Dialect/type/index mismatch | Test on production-type engine |
+| JPA tests pass yet deploy lacks columns | Hibernate auto-created test schema | Use migrations only for schema creation, `ddl-auto=validate` |
+| Legacy app fails after migration | Contract constraint/drop applied too early | Expand–contract, test code/schema compatibility matrix |
+| `NULL` rows reappear after backfill | Legacy writers still inserting unconverted data | Retire/upgrade writers, re-run backfill, re-verify readiness |
+| Migration stalls, requests time out | Heavy locks/transactions/index builds | Operational testing, batching, evaluate concurrent indexing |
+| Module test fails with missing beans | Bootstrap mode excludes dependency | Check `STANDALONE`/`DIRECT_DEPENDENCIES`; avoid relaxing blindly |
+| `verify()` passes yet cross-table SQL exists | Dependency hidden in SQL strings | Review ownership/DB privileges/contract tests |
+| Event registry fails after deploy | Infrastructure schema unmigrated or incompatible version | Inspect persistence module, registry history, legacy publications |
+| Upgrade test stops testing `V1` | Boot auto-migrated to latest before seeding | Use standalone programmatic staged Flyway test |
+| Re-reading after SQL error fails too | PostgreSQL transaction marked aborted | Roll back first, query in a fresh transaction |
+| Re-running test fails on duplicate request ID | Unisolated fixtures/cleanup | Unique IDs, separate schema/container, FK-ordered cleanup |
 
-### 26.1. Quy trình debug theo thứ tự
+### 26.1. Ordered Debugging Sequence
 
-1. **Đang nối tới database nào?** URL, engine, version, schema, user và profile?
-2. **Ai tạo schema?** Flyway, Liquibase, Hibernate DDL hay script init?
-3. **Migration locations nào được scan?** Có đúng resource mới không?
-4. **History ghi những version nào?** `current`, pending, failed, checksum mismatch?
-5. **Dữ liệu cũ có hình dạng nào?** Có NULL, duplicate, out-of-range hoặc trạng thái legacy?
-6. **Migration lỗi ở lệnh nào?** DDL, data conversion, index, constraint hay lock?
-7. **Code phiên bản nào đang chạy?** Có instance cũ còn ghi theo contract trước?
-8. **Schema thực khác gì?** Table, column, type, constraint, index, trigger và permission?
-9. **Transaction có rollback được không?** DDL transactional hay non-transactional?
-10. **Có module khác phụ thuộc SQL không?** Review ownership và compatibility.
-11. **Test setup có đúng Vn-1 trước seed không?** Hay auto migration đã chạy toàn bộ?
-12. **Kết quả test chứng minh điều gì?** Fresh, upgrade, mapping, business hay compatibility?
+1. **Which database are we connected to?** URL, engine, version, schema, user, and active profiles?
+2. **Who created the schema?** Flyway, Liquibase, Hibernate DDL, or init scripts?
+3. **Which migration locations are scanned?** Are updated resources picked up?
+4. **What versions are in history?** `current`, pending, failed, checksum mismatches?
+5. **What does legacy data look like?** Any `NULL`s, duplicates, out-of-range values, or legacy statuses?
+6. **Which statement failed?** DDL, data conversion, index, constraint, or lock?
+7. **Which code versions are running?** Are older instances still writing the old contract?
+8. **How does the actual schema differ?** Tables, columns, types, constraints, indexes, triggers, and permissions?
+9. **Can the transaction roll back?** Transactional vs. non-transactional DDL?
+10. **Do other modules depend on this SQL?** Review ownership and compatibility.
+11. **Did test setup truly stop at `Vn-1` before seeding?** Or did auto-migration run everything?
+12. **What did the test actually prove?** Fresh install, upgrade, mapping, business logic, or compatibility?
 
-Tránh sửa test để xanh khi chưa chứng minh database thực sự ở version mà test tuyên bố.
+Avoid tweaking tests to turn green before proving the database is actually at the version the test claims.
 
-## 27. Bài thực hành: nâng cấp module Seating từ V1 sang V3
+## 27. Hands-On Exercise: Upgrading the Seating Module from V1 to V3
 
-Một hệ thống đặt vé có:
+A ticketing system has:
 
-- `seating`: sở hữu ghế, phiếu giữ và invariant **không có hai phiếu giữ còn hiệu lực cho cùng một ghế/suất diễn**.
-- `booking`: gọi `SeatHolds.hold(...)` qua named interface.
-- `payment`: lắng nghe event `BookingPlaced` được Booking công bố để tạo yêu cầu thanh toán idempotent.
+- `seating`: owns seats, holds, and the invariant **no two active holds for the same seat/show**.
+- `booking`: calls `SeatHolds.hold(...)` via a named interface.
+- `payment`: listens to `BookingPlaced` published by Booking to create idempotent payment requests.
 
-**Schema V1:** `seat_hold(hold_id, request_id, show_id, seat_id, status, created_at)`; trạng thái `ACTIVE` và `RELEASED`, chưa có hạn giữ.
+**V1 schema:** `seat_hold(hold_id, request_id, show_id, seat_id, status, created_at)`; statuses `ACTIVE` and `RELEASED`, with no expiration yet.
 
-**Yêu cầu V2:** thêm `expires_at`, backfill cho ACTIVE theo chính sách, tạo query/index hỗ trợ expiration.
+**V2 requirement:** add `expires_at`, backfill `ACTIVE` rows per policy, and add query/index support for expirations.
 
-**Yêu cầu V3:** áp constraint phù hợp và chuẩn bị bỏ đường đọc cũ sau khi phiên bản ứng dụng cũ ngừng hoạt động.
+**V3 requirement:** enforce appropriate constraints and prepare to drop legacy read paths once older app instances retire.
 
-### 27.1. Nhiệm vụ
+### 27.1. Tasks
 
-1. Thiết kế `V1` có PK/FK và unique `request_id`; xác định dữ liệu nào thuộc Seating.
-2. Thiết kế migration expand `V2` thêm `expires_at` nullable.
-3. Thiết kế backfill từ dữ liệu cũ; nêu chính sách cho ACTIVE và RELEASED.
-4. Viết một test **fresh migration** chạy V1→V2→V3 trên PostgreSQLContainer.
-5. Viết một test **upgrade**: chỉ chạy V1, seed hai phiếu giữ, chạy V2→V3 rồi assert dữ liệu được giữ nguyên.
-6. Viết test constraint để ACTIVE thiếu `expires_at` bị từ chối sau V3.
-7. Nếu rolling deployment, lập ma trận app cũ/mới với schema expand/contract và chỉ ra thời điểm an toàn để áp constraint.
-8. Viết `@ApplicationModuleTest` gọi `SeatHolds.hold(...)` trên DB đã migrate và assert expiry được lưu đúng.
-9. Thiết kế integration test khi một `SeatHeld` event bị retry sau khi event publication registry nâng cấp.
-10. Viết `ApplicationModules.verify()` để chặn Booking import `seating.internal.SeatHoldRepository`.
-11. Thiết kế các quality gates của PR/release, gồm migration checksum và dữ liệu lịch sử.
+1. Design `V1` with PK/FK and unique `request_id`; specify which data belongs to Seating.
+2. Design expand migration `V2` adding nullable `expires_at`.
+3. Design legacy data backfill; state policies for `ACTIVE` and `RELEASED`.
+4. Write a **fresh migration** test running `V1→V2→V3` on `PostgreSQLContainer`.
+5. Write an **upgrade** test: run only `V1`, seed two holds, run `V2→V3`, and assert existing data is preserved.
+6. Write a constraint test rejecting `ACTIVE` without `expires_at` after `V3`.
+7. Under rolling deployment, build an old/new app matrix across expand/contract schemas and identify when applying the constraint is safe.
+8. Write an `@ApplicationModuleTest` calling `SeatHolds.hold(...)` on the migrated DB and asserting expiry is persisted properly.
+9. Design an integration test for a `SeatHeld` event retried after upgrading the event publication registry.
+10. Write `ApplicationModules.verify()` blocking Booking from importing `seating.internal.SeatHoldRepository`.
+11. Design PR/release quality gates covering migration checksums and historical data.
 
-### 27.2. Một định hướng triển khai an toàn
+### 27.2. Safe Rollout Direction
 
 ```text
 Release R1:
-  DB V1; app cũ đọc/ghi không có expires_at
+  DB V1; old app reads/writes without expires_at
 
 Release R2 (expand):
-  V2: thêm cột NULLABLE
-  App mới bắt đầu ghi expires_at
-  App cũ vẫn có thể ghi trong thời gian overlap
+  V2: add NULLABLE column
+  New app begins writing expires_at
+  Old app may still write during overlap window
 
 Backfill / readiness:
-  Chuyển các hàng ACTIVE thiếu expires_at theo policy
-  Xác minh không còn writer cũ
-  Kiểm tra count NULL = 0
+  Populate missing expires_at on ACTIVE rows per policy
+  Verify zero old writers remain
+  Verify NULL count = 0
 
 Release R3 (contract):
-  V3: thêm constraint thích hợp
-  App mới sử dụng đường đọc mới
-  Sau khi tương thích được bảo đảm mới bỏ fallback cũ
+  V3: add strict constraint
+  New app uses new read path
+  Drop legacy fallback only after compatibility is confirmed
 ```
 
-Đây là **thứ tự có điều kiện**, không phải cứ qua một ngày là đủ an toàn để nâng version. Các yếu tố cần kiểm tra gồm replica cũ, queue delayed jobs, scheduled tasks và các clients vẫn ghi schema cũ.
+This is a **gated sequence**, not merely waiting a day before bumping versions. Check old replicas, queued delayed jobs, scheduled tasks, and clients still writing under the legacy schema.
 
-### 27.3. Bảng nghiệm thu tối thiểu
+### 27.3. Minimum Acceptance Matrix
 
-| Ca test | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Fresh V1→V3 | Schema có cột, check/index; history hợp lệ |
-| Upgrade V1 có dữ liệu | Giữ ID và trạng thái; backfill ACTIVE đúng; RELEASED còn hợp lệ |
-| V3 constraint | ACTIVE thiếu hạn bị từ chối, RELEASED không có hạn được phép nếu contract cho phép |
-| Service sau V3 | `SeatHolds.hold()` tạo phiếu giữ có thời hạn qua API công khai |
-| Concurrent hold | Không có hai phiếu giữ hợp lệ cho cùng ghế/suất |
-| Event retry | Consumer không tạo hai tác dụng phụ cho cùng event/booking ID |
-| Architecture | Booking không dùng repository/entity nội bộ Seating |
-| Rolling compatibility | App đang được phép sống trong pha expand vẫn đọc/ghi an toàn |
+| Fresh `V1→V3` | Schema has column, checks/indexes; history valid |
+| Upgrade `V1` with data | Preserves IDs and statuses; `ACTIVE` backfilled properly; `RELEASED` valid |
+| `V3` constraint | `ACTIVE` without expiry rejected; `RELEASED` without expiry allowed if contract permits |
+| Service after `V3` | `SeatHolds.hold()` creates expiring holds via public API |
+| Concurrent hold | Never two valid holds for the same seat/show |
+| Event retry | Consumer never creates two side effects for the same event/booking ID |
+| Architecture | Booking uses zero internal Seating repositories/entities |
+| Rolling compatibility | Coexisting apps during expand phase read/write safely |
 
-**Câu hỏi phản biện:** Nếu migration V3 có `CHECK` nhưng một instance cũ vẫn tạo ACTIVE thiếu hạn, hệ thống có an toàn không? **Không**: constraint sẽ bảo vệ chất lượng dữ liệu bằng cách từ chối ghi, nhưng ứng dụng cũ có thể phát sinh lỗi người dùng. Thiết kế deployment phải bảo vệ cả schema invariant và khả năng hoạt động của ứng dụng trong giai đoạn chuyển đổi.
+**Review question:** If `V3` includes the `CHECK` constraint yet an old instance still creates `ACTIVE` without expiry, is the system safe? **No**: the constraint protects data quality by rejecting writes, yet legacy app users experience runtime failures. Deployment planning must protect both schema invariants and live application availability throughout transition.
 
-## 28. Checklist trước khi phê duyệt một migration
+## 28. Checklist Before Approving a Migration
 
-- [ ] Biết schema version được quản lý bằng Flyway/Liquibase nào và location/history nào.
-- [ ] Phân biệt version migration, release ứng dụng, engine và contract event.
-- [ ] Script đã deploy **không bị sửa lại**; thay đổi tiếp theo có migration version mới.
-- [ ] Không có version trùng giữa module/branch trong một schema history.
-- [ ] Dựng schema mới từ đầu bằng migration chính thức thành công trên engine production-type.
-- [ ] Có test nâng cấp từ **mỗi đường release cũ còn hỗ trợ** hoặc tập đại diện có căn cứ.
-- [ ] Fixture upgrade có dữ liệu cũ **đã commit** trước khi migration mới chạy.
-- [ ] Test chứng minh bảo toàn ID, liên kết, row count và những dữ kiện nghiệp vụ quan trọng.
-- [ ] Backfill có policy rõ, xử lý trạng thái cũ, NULL, duplicate, timezone và giá trị biên.
-- [ ] Dữ liệu chuyển đổi có thể chạy lại/resume khi quy mô yêu cầu và không ghi đè dữ liệu mới.
-- [ ] Các constraint/index/foreign key được kiểm tra trên database thật, không chỉ xem history.
-- [ ] `Flyway.validate()` hoặc Liquibase validation nằm trong quy trình thích hợp.
-- [ ] Hibernate/JPA mapping được kiểm tra trên schema do migration tạo, không dựa vào `ddl-auto=create-drop`.
-- [ ] `@ApplicationModuleTest` gọi **API module thực** sau migration để kiểm tra đường ghi/đọc.
-- [ ] `ApplicationModules.verify()` chạy trong CI để ngăn import nội bộ/cycle/allowedDependencies sai.
-- [ ] SQL/migration đọc/ghi bảng module khác đã được review theo ownership và compatibility contract.
-- [ ] Với rolling deploy, có kế hoạch expand–contract và ma trận code/schema version.
-- [ ] Constraint contract không áp khi writer cũ còn có thể ghi dữ liệu không hợp lệ.
-- [ ] Migration lớn có đánh giá lock, timeout, batch/backfill và chi phí operational.
-- [ ] Không tự `repair()`, `clean()` hay bật `outOfOrder` để che lỗi lịch sử trong CI/production.
-- [ ] Event publication registry và consumer contracts được test nếu nâng version ảnh hưởng đến chúng.
-- [ ] Test after-commit, retry/idempotency không bị test transaction rollback mặc định che sai.
-- [ ] CI có runtime Testcontainers, migration/version tests thực sự được discover và là gate bắt buộc.
-- [ ] Có kế hoạch xử lý khi migration lỗi giữa chừng hoặc không thể rollback mất mát dữ liệu.
+- [ ] Know which tool (Flyway/Liquibase) and which locations/history manage the schema version.
+- [ ] Distinguish migration version, application release, engine version, and event contract version.
+- [ ] Already-deployed scripts are **never edited**; subsequent changes use new migration versions.
+- [ ] No version collisions across modules/branches sharing one schema history.
+- [ ] Fresh schema creation from official migrations succeeds on a production-type engine.
+- [ ] Upgrade tests cover **every supported legacy release path** or a justified representative set.
+- [ ] Upgrade fixtures contain legacy data **committed** before applying new migrations.
+- [ ] Tests prove preservation of IDs, relationships, row counts, and critical business fields.
+- [ ] Backfills have explicit policies covering legacy states, `NULL`s, duplicates, timezones, and boundary values.
+- [ ] Data conversions can re-run/resume cleanly at scale without overwriting newer rows.
+- [ ] Constraints, indexes, and foreign keys are verified on a real database, not just via history tables.
+- [ ] `Flyway.validate()` or Liquibase validation runs in the appropriate workflow.
+- [ ] Hibernate/JPA mappings are validated against migration-built schemas, never `ddl-auto=create-drop`.
+- [ ] `@ApplicationModuleTest` invokes **real module APIs** post-migration to verify read/write paths.
+- [ ] `ApplicationModules.verify()` runs in CI to block internal imports, cycles, and disallowed dependencies.
+- [ ] SQL/migrations touching another module's tables are reviewed for ownership and compatibility contracts.
+- [ ] Rolling deployments have an expand–contract plan and a code/schema compatibility matrix.
+- [ ] Contract constraints are never enforced while older writers can still produce invalid rows.
+- [ ] Large migrations assess locking, timeouts, batched backfills, and operational costs.
+- [ ] Never use `repair()`, `clean()`, or `outOfOrder` automatically in CI/production to hide history errors.
+- [ ] Event publication registry and consumer contracts are tested when upgrades affect them.
+- [ ] After-commit and retry/idempotency tests are not masked by default-rollback test transactions.
+- [ ] CI provides Testcontainers runtime, genuinely discovers migration/version tests, and enforces them as required gates.
+- [ ] Recovery plans exist if a migration fails mid-way or cannot roll back data loss automatically.
 
-## 29. Tóm tắt và sơ đồ quyết định
+## 29. Summary and Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A["Có thay đổi schema/module data?"] --> B{"Đã có migration<br/>được quản lý?"}
-    B -->|Chưa| C["Định nghĩa migration + owner + version"]
-    B -->|Rồi| D["Fresh migration trên DB trống"]
+    A["Schema or module data change?"] --> B{"Managed migration<br/>exists?"}
+    B -->|No| C["Define migration + owner + version"]
+    B -->|Yes| D["Fresh migration on empty DB"]
     C --> D
-    D --> E{"Có dữ liệu cũ<br/>hoặc release đang hỗ trợ?"}
-    E -->|Có| F["Upgrade test từ version cũ + fixture lịch sử"]
-    E -->|Không| G["Schema constraints và module test"]
+    D --> E{"Legacy data or<br/>supported releases exist?"}
+    E -->|Yes| F["Upgrade test from prior version + historical fixtures"]
+    E -->|No| G["Schema constraints and module tests"]
     F --> G
-    G --> H{"Rolling deploy hoặc<br/>consumer phụ thuộc?"}
-    H -->|Có| I["Expand–contract + compatibility/event tests"]
-    H -->|Không| J["Architecture + CI quality gate"]
+    G --> H{"Rolling deploy or<br/>dependent consumers?"}
+    H -->|Yes| I["Expand–contract + compatibility/event tests"]
+    H -->|No| J["Architecture + CI quality gates"]
     I --> J
 ```
 
-**Ghi nhớ:** Một migration đáng tin phải vượt qua ít nhất **ba lớp chứng minh**: (1) **schema được tạo và version history hợp lệ**; (2) **database cũ có thể nâng cấp mà không làm sai dữ liệu**; (3) **module và consumer dùng schema mới đúng hợp đồng trong thời gian triển khai thực tế**. `@ApplicationModuleTest` kiểm chứng hành vi module trên schema đã migrate; `ApplicationModules.verify()` kiểm chứng quan hệ Java/named interface; còn Testcontainers, event/integration tests và CI nối những bằng chứng đó với database và workflow thật. Chỉ khi các lớp bảo vệ cùng đạt, việc tăng version schema mới có thể được xem là một thay đổi có kiểm soát thay vì một phép thử may rủi trên production.
+**Takeaway:** A trustworthy migration must clear at least **three layers of proof**: (1) **the schema builds and version history is valid**; (2) **legacy databases upgrade without corrupting data**; (3) **modules and consumers work with the new schema under real deployment timing**. `@ApplicationModuleTest` verifies module behavior on the migrated schema; `ApplicationModules.verify()` verifies Java/named-interface boundaries; and Testcontainers, event/integration tests, and CI connect that evidence to real databases and workflows. Only when all defense layers pass together is a schema version bump a controlled change rather than a gamble in production.

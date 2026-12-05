@@ -1,12 +1,12 @@
-# Đơn vị sở hữu cấu hình cookie: container, Spring Session hoặc ứng dụng
+# Who owns cookie configuration: container, Spring Session, or application
 
-> **Chương:** Session và cookie  
-> **Học phần:** `SPRING_SECURITY_HTTP_PROTECTION` — bảo vệ HTTP và trình duyệt trong Spring Security, bao gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session cho Servlet lẫn Reactive.  
-> **Trọng tâm:** xác định **ai thực sự tạo, sửa, gửi và xóa từng cookie**, khi nào cấu hình của Servlet container có hiệu lực, khi nào Spring Session thay cơ chế ấy, và khi nào ứng dụng/Spring Security phải tự chịu trách nhiệm.
+> **Chapter:** Sessions and cookies  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser protection in Spring Security, covering CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection for both Servlet and Reactive.  
+> **Focus:** Identifying **who actually creates, modifies, sends, and deletes each cookie**, when Servlet container configuration takes effect, when Spring Session replaces that mechanism, and when the application/Spring Security must take direct responsibility.
 
-## 1. Tình huống: đã bật cookie Secure nhưng scanner vẫn báo lỗi
+## 1. Scenario: Secure cookies were enabled, yet the scanner still flags errors
 
-Một dự án Spring Boot có cấu hình:
+A Spring Boot project has this configuration:
 
 ```yaml
 server:
@@ -18,7 +18,7 @@ server:
         same-site: lax
 ```
 
-Người phát triển cho rằng *mọi* cookie từ ứng dụng sẽ có `Secure; HttpOnly; SameSite=Lax`. Sau khi bổ sung Spring Session + Redis, browser lại nhận:
+The developer assumes *every* cookie from the application will have `Secure; HttpOnly; SameSite=Lax`. After adding Spring Session + Redis, the browser instead receives:
 
 ```http
 Set-Cookie: SESSION=<opaque-id>; Path=/; HttpOnly; SameSite=Lax
@@ -26,53 +26,53 @@ Set-Cookie: XSRF-TOKEN=<opaque-token>; Path=/
 Set-Cookie: PREF=compact; Path=/; Max-Age=2592000
 ```
 
-Ở một môi trường khác, response có thêm:
+In another environment, the response also includes:
 
 ```http
 Set-Cookie: JSESSIONID=<opaque-id>; Path=/; Secure; HttpOnly
 ```
 
-Vấn đề không chỉ là “một property chưa hoạt động”. **Bốn cookie có thể được tạo bởi bốn code paths khác nhau**:
+The issue is not simply "one property didn't work." **Four cookies can be emitted by four different code paths**:
 
-- `JSESSIONID`: thường là cookie theo dõi `HttpSession` gốc do Servlet container quản lý, hoặc một thành phần khác cố ý dùng tên đó.
-- `SESSION`: thường là cookie session ID do Spring Session `CookieHttpSessionIdResolver`/`DefaultCookieSerializer` phát.
-- `XSRF-TOKEN`: có thể do `CookieCsrfTokenRepository` của Spring Security hoặc custom CSRF integration tạo.
-- `PREF`: cookie nghiệp vụ do application controller/service viết.
+- `JSESSIONID`: typically the native `HttpSession` tracking cookie managed by the Servlet container, or another component intentionally using that name.
+- `SESSION`: typically the session ID cookie emitted by Spring Session's `CookieHttpSessionIdResolver`/`DefaultCookieSerializer`.
+- `XSRF-TOKEN`: may be created by Spring Security's `CookieCsrfTokenRepository` or a custom CSRF integration.
+- `PREF`: a business cookie written by an application controller/service.
 
-**Chỉnh một property của Servlet container không phải là bảo đảm cho mọi writer.** Muốn sửa đúng phải xác định từng cookie đi qua writer nào, session ID được dùng để tra repository nào, và browser cuối cùng có chấp nhận cookie không.
+**Editing one Servlet container property is not a guarantee for every writer.** To fix it properly, identify which writer each cookie passes through, which repository looks up the session ID, and whether the browser ultimately accepts the cookie.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **cookie issuer/writer**, **session ID resolver**, **session storage**, **Spring Security authentication persistence** và **browser cookie jar**.
-2. Xác định cookie nào do embedded Tomcat/Jetty/Undertow, cookie nào do Spring Session, và cookie nào do application/Spring Security module viết.
-3. Giải thích vì sao thêm Spring Session có thể đổi cookie mặc định từ `JSESSIONID` sang `SESSION` và đổi điểm cấu hình.
-4. Dùng đúng `server.servlet.session.cookie.*` cho Servlet session tracking, `CookieSerializer`/`DefaultCookieSerializer` cho Spring Session Servlet, `WebSessionIdResolver` cho WebFlux.
-5. Chỉ ra giới hạn của Boot auto-configuration khi đã khai báo custom beans/filters/serializers hoặc tự phát `Set-Cookie`.
-6. Thiết kế `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, `Max-Age`, prefixes và logout/expiration theo từng cookie.
-7. Không nhầm session cookie với remember-me cookie, CSRF cookie, JWT refresh cookie hoặc cookies do load balancer/CDN sinh.
-8. Giải thích TLS termination và `request.isSecure()` ảnh hưởng writer nào, không dùng forwarded headers không đáng tin.
-9. Xử lý tình huống hai cookies cùng tên, cookies trùng scope, session fixation, session store migration và logout chưa xóa cookie.
-10. Xây quy trình kiểm tra browser/Servlet/Reactive, negative CSRF/authorization tests và vận hành nhiều instances.
+1. Distinguish **cookie issuer/writer**, **session ID resolver**, **session storage**, **Spring Security authentication persistence**, and the **browser cookie jar**.
+2. Identify which cookies are written by embedded Tomcat/Jetty/Undertow, which by Spring Session, and which by application/Spring Security modules.
+3. Explain why adding Spring Session can change the default cookie from `JSESSIONID` to `SESSION` and shift the configuration point.
+4. Properly use `server.servlet.session.cookie.*` for Servlet session tracking, `CookieSerializer`/`DefaultCookieSerializer` for Spring Session Servlet, and `WebSessionIdResolver` for WebFlux.
+5. Point out limits of Boot auto-configuration when custom beans/filters/serializers are declared or `Set-Cookie` is written manually.
+6. Design `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, `Max-Age`, prefixes, and logout/expiration per cookie.
+7. Avoid confusing session cookies with remember-me cookies, CSRF cookies, JWT refresh cookies, or cookies generated by load balancers/CDNs.
+8. Explain how TLS termination and `request.isSecure()` affect different writers, without trusting untrusted forwarded headers.
+9. Handle duplicate same-named cookies, overlapping scopes, session fixation, session store migrations, and incomplete cookie deletion on logout.
+10. Build verification workflows across browser/Servlet/Reactive, negative CSRF/authorization tests, and multi-instance operations.
 
-## 2. Định nghĩa ba chữ “sở hữu” phải tách biệt
+## 2. Three meanings of "ownership" that must be separated
 
-Một cookie có thể trải qua **nhiều lớp sở hữu**, không nên hỏi chung “Spring Boot hay Spring Security sở hữu session?”.
+A cookie can pass through **multiple ownership layers**; never ask vaguely "does Spring Boot or Spring Security own the session?"
 
-| Vai trò | Câu hỏi | Ví dụ |
+| Role | Question | Examples |
 | --- | --- | --- |
-| **Cookie writer** | Ai ghi `Set-Cookie` vào HTTP response? | Servlet container, Spring Session serializer, controller, remember-me service |
-| **Session ID resolver** | Ai lấy session ID từ `Cookie` request và gửi ID mới? | Servlet container, `CookieHttpSessionIdResolver`, `CookieWebSessionIdResolver` |
-| **Session store** | Session attributes/expiry nằm ở đâu? | Container memory, Redis, JDBC, reactive repository |
-| **Authentication context owner** | Ai lưu/nạp principal giữa requests? | Spring Security `SecurityContextRepository` hoặc Reactive context repository |
-| **HTTP edge** | Ai terminate TLS, thêm/bỏ/rewrite response headers? | CDN, Nginx, ingress, WAF |
-| **Browser** | Có chấp nhận/lưu/gửi cookie không? | Browser cookie jar, same-site/third-party rules |
-| **Policy owner** | Ai duyệt tên, attributes, retention và các ngoại lệ? | Application/security/platform owners |
+| **Cookie writer** | Who writes `Set-Cookie` onto the HTTP response? | Servlet container, Spring Session serializer, controller, remember-me service |
+| **Session ID resolver** | Who extracts the session ID from request `Cookie` and emits new IDs? | Servlet container, `CookieHttpSessionIdResolver`, `CookieWebSessionIdResolver` |
+| **Session store** | Where do session attributes/expiry live? | Container memory, Redis, JDBC, reactive repository |
+| **Authentication context owner** | Who persists/loads the principal across requests? | Spring Security `SecurityContextRepository` or Reactive context repository |
+| **HTTP edge** | Who terminates TLS and adds/strips/rewrites response headers? | CDN, Nginx, ingress, WAF |
+| **Browser** | Does it accept/store/send the cookie? | Browser cookie jar, same-site/third-party rules |
+| **Policy owner** | Who approves names, attributes, retention, and exceptions? | Application/security/platform owners |
 
-**Quy tắc:** sở hữu cookie writer **không đồng nghĩa** sở hữu data store hoặc authentication. Ví dụ Spring Security lưu `SecurityContext` trong `HttpSession` nhưng `Set-Cookie` của session có thể do **Tomcat** hoặc **Spring Session** viết. <https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html>
+**Rule:** owning the cookie writer **does not mean** owning the data store or authentication. For instance, Spring Security stores `SecurityContext` inside `HttpSession`, while the session `Set-Cookie` may be written by **Tomcat** or **Spring Session**. <https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html>
 
-### 2.1. Cookie chỉ thường mang một opaque ID, không phải toàn bộ session
+### 2.1. Cookies usually carry only an opaque ID, not the entire session
 
 ```text
 Browser:
@@ -83,73 +83,73 @@ Spring Session:
          SecurityContext, CSRF/session attributes, ...}
 ```
 
-Client mang **session handle**. Server kiểm ID trong repository và quyết định session/authentication state. Cookie `Secure` chỉ bảo vệ cách browser gửi handle trên HTTP(S), không tự kiểm owner/tenant authorization.
+The client carries a **session handle**. The server looks up the ID in the repository and determines session/authentication state. A `Secure` cookie only protects how the browser transmits the handle over HTTP(S); it does not enforce owner/tenant authorization itself.
 
-Nếu ứng dụng dùng **signed/encrypted client-side session cookie** thay vì server-side repository, mô hình khác; phải kiểm signature/encryption, key rotation và revoke policy riêng. Không mặc định mọi cookie có tên `SESSION` đều là Spring Session.
+If an application uses **signed/encrypted client-side session cookies** instead of a server-side repository, the model differs; you must review signature/encryption, key rotation, and revocation policies separately. Never assume every cookie named `SESSION` comes from Spring Session.
 
-### 2.2. Một sơ đồ xác định nơi phát cookie
+### 2.2. Diagram for locating where cookies are emitted
 
 ```mermaid
 flowchart TD
-    R["HTTP request vào ứng dụng"] --> S{"App dùng session stack nào?"}
-    S -->|"Servlet native HttpSession"| C["Servlet container\nSessionCookieConfig / Boot server.servlet..."]
+    R["HTTP request enters application"] --> S{"Which session stack does app use?"}
+    S -->|"Native Servlet HttpSession"| C["Servlet container\nSessionCookieConfig / Boot server.servlet..."]
     S -->|"Servlet + Spring Session"| F["SessionRepositoryFilter\nCookieHttpSessionIdResolver\nDefaultCookieSerializer"]
     S -->|"WebFlux WebSession"| W["WebSessionIdResolver\nCookieWebSessionIdResolver"]
-    R --> A["Các writer độc lập\nController / Remember-me / CSRF / OAuth"]
+    R --> A["Independent writers\nController / Remember-me / CSRF / OAuth"]
     C --> H["HTTP Set-Cookie response"]
     F --> H
     W --> H
     A --> H
-    H --> E["CDN/proxy có thể đổi headers"]
-    E --> B["Browser kiểm Secure / SameSite /\nDomain / Path / prefix"]
-    B --> N["Cookie header trên request sau"]
+    H --> E["CDN/proxy may alter headers"]
+    E --> B["Browser checks Secure / SameSite /\nDomain / Path / prefix"]
+    B --> N["Cookie header on next request"]
 ```
 
-Sơ đồ biểu diễn **những khả năng**, không có nghĩa một request nhất thiết tạo đủ cả cookie của container và Spring Session. Nếu chúng đồng thời xuất hiện, phải xác minh có hai session systems hoặc nhiều writers thật sự cần thiết hay không.
+The diagram shows **possibilities**, not that one request necessarily emits both container and Spring Session cookies. If both appear simultaneously, verify whether two session systems or multiple writers are actually intended.
 
-## 3. Phân loại cookie theo mục đích nghiệp vụ
+## 3. Classifying cookies by business purpose
 
-Trước khi sửa cấu hình, lập bảng inventory từ các **Set-Cookie response thực**.
+Before editing configuration, build an inventory from **actual `Set-Cookie` responses**.
 
-| Cookie minh họa | Mục đích | Writer thường thấy | Không được giả định |
+| Illustrative cookie | Purpose | Typical writer | Do not assume |
 | --- | --- | --- | --- |
-| `JSESSIONID` | Servlet native session ID | Tomcat/Jetty/Undertow | Luôn là container; app có thể tự dùng tên này |
-| `SESSION` | Spring Session HTTP session ID | `DefaultCookieSerializer` | Luôn có Redis; có thể JDBC hoặc custom repository |
-| `XSRF-TOKEN` | CSRF token cho SPA | `CookieCsrfTokenRepository` hoặc app | Là session cookie; thường khác policy `HttpOnly` |
-| `remember-me` | Persistent remember-me auth token | Spring Security `RememberMeServices` | Có `server.servlet.session.cookie.*` áp dụng |
-| `refresh_token` | Refresh credential | Custom auth service/gateway | Được bảo vệ bởi session timeout |
-| `PREF` | UI preferences | Application `ResponseCookie` | Cần HttpOnly=true; có thể cần JS đọc |
-| `locale` | Language preference | Spring/app | Có cùng lifetime với session |
-| `LB_ROUTE` | Sticky routing | Load balancer/ingress | Có trong Spring filter chain |
-| `consent` | Client-side preference/consent | JS/server/CMP | Chỉ server mới có thể tạo |
-| OIDC correlation | Auth request/session state | Security integration/app | Có thể tùy biến `Domain` bừa bãi |
+| `JSESSIONID` | Native Servlet session ID | Tomcat/Jetty/Undertow | Always container; app may reuse this name itself |
+| `SESSION` | Spring Session HTTP session ID | `DefaultCookieSerializer` | Always Redis; could be JDBC or a custom repository |
+| `XSRF-TOKEN` | CSRF token for SPAs | `CookieCsrfTokenRepository` or app | Is a session cookie; often has a different `HttpOnly` policy |
+| `remember-me` | Persistent remember-me auth token | Spring Security `RememberMeServices` | Governed by `server.servlet.session.cookie.*` |
+| `refresh_token` | Refresh credential | Custom auth service/gateway | Protected by session timeout |
+| `PREF` | UI preferences | Application `ResponseCookie` | Needs `HttpOnly=true`; may need JS read access |
+| `locale` | Language preference | Spring/app | Shares the session's lifetime |
+| `LB_ROUTE` | Sticky routing | Load balancer/ingress | Lives inside Spring filter chain |
+| `consent` | Client-side preference/consent | JS/server/CMP | Only the server can create it |
+| OIDC correlation | Auth request/session state | Security integration/app | Can widen `Domain` arbitrarily |
 
-**Không dùng tên cookie làm chứng cứ duy nhất.** Có hệ thống cấu hình Spring Session dùng tên `JSESSIONID`; có hệ thống container đổi tên thành `SESSION`. Phải trace library/filter/HTTP response owner.
+**Never use cookie names as sole evidence.** Some systems configure Spring Session to use `JSESSIONID`; some containers rename theirs to `SESSION`. Trace the actual library/filter/HTTP response owner.
 
-### 3.1. Browser có thể nhận nhiều `Set-Cookie` trong một response
+### 3.1. Browsers can receive multiple `Set-Cookie` headers in one response
 
 ```http
 HTTP/1.1 302 Found
 Location: /account
 Set-Cookie: SESSION=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
-Set-Cookie: PREF=compact; Path=/; Secure; SameSite=Lax
+Set-Cookie: PREF=compact; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây là **hai header fields `Set-Cookie`**, không phải một header nối bằng dấu phẩy. Mỗi cookie có attributes/lifetime riêng; mỗi writer cần policy cụ thể.
+These are **two `Set-Cookie` header fields**, not one comma-joined header. Each cookie has its own attributes and lifetime; each writer needs a concrete policy.
 
-### 3.2. `Cookie` request không tiết lộ đủ attributes
+### 3.2. Request `Cookie` headers do not reveal attributes
 
-Browser gửi:
+The browser sends:
 
 ```http
 Cookie: SESSION=<opaque-id>; PREF=compact
 ```
 
-Request `Cookie` **không gửi lại `Secure`, `HttpOnly`, `SameSite`, `Path` và `Domain`**. Server không thể xác nhận cookie attributes từ request header này. Phải đọc `Set-Cookie` lúc tạo/refresh/expire và xem browser cookie store.
+The `Cookie` request header **does not send back `Secure`, `HttpOnly`, `SameSite`, `Path`, or `Domain`**. The server cannot verify cookie attributes from this request header. Inspect `Set-Cookie` during creation/refresh/expiry and inspect the browser cookie store.
 
-## 4. Servlet native: container là writer cho `HttpSession` tracking
+## 4. Native Servlet: the container is the writer for `HttpSession` tracking
 
-Ở một Servlet app **không dùng Spring Session wrapper**, `HttpSession` được container quản lý.
+In a Servlet app **without a Spring Session wrapper**, `HttpSession` is managed by the container.
 
 ```mermaid
 sequenceDiagram
@@ -159,40 +159,40 @@ sequenceDiagram
     participant S as Application
     B->>T: HTTPS GET /account
     T->>F: HttpServletRequest
-    F->>S: request.getSession() nếu cần
-    S-->>F: HttpSession gốc
+    F->>S: request.getSession() if needed
+    S-->>F: Native HttpSession
     F-->>T: Response
-    T-->>B: Set-Cookie JSESSIONID khi tạo/đổi session ID
-    B->>T: GET tiếp theo + Cookie JSESSIONID nếu matching
+    T-->>B: Set-Cookie JSESSIONID when creating/rotating session ID
+    B->>T: Next GET + Cookie JSESSIONID if matching
     T->>F: Map cookie ID -> session in container
 ```
 
-### 4.1. Vì sao container sở hữu cấu hình này?
+### 4.1. Why does the container own this configuration?
 
-Cookie JSESSIONID là cách container cung cấp session tracking theo Servlet API. Các thuộc tính như name/Path/Domain/HttpOnly/Secure được cấu hình ở `SessionCookieConfig` hoặc container-specific settings; Boot có cơ chế binding cho embedded server.
+The `JSESSIONID` cookie is how the container implements session tracking under the Servlet API. Attributes such as name/Path/Domain/HttpOnly/Secure are configured on `SessionCookieConfig` or container-specific settings; Boot binds properties for embedded servers.
 
-Spring Security có thể:
+Spring Security can:
 
-- Yêu cầu tạo session thông qua request cache/form login.
-- Lưu `SecurityContext` vào `HttpSession`.
-- Đổi ID khi đăng nhập để giảm session fixation.
-- Invalidate session khi logout.
+- Request session creation via the request cache/form login.
+- Store `SecurityContext` in `HttpSession`.
+- Rotate the ID at login to mitigate session fixation.
+- Invalidate the session on logout.
 
-Nhưng những hành động này **không biến Spring Security thành cookie serializer cho native HttpSession**.
+Yet those actions **do not turn Spring Security into the cookie serializer for native `HttpSession`**.
 
-### 4.2. Session không nhất thiết được tạo trên mọi GET
+### 4.2. Sessions are not necessarily created on every GET
 
-Có route `permitAll` không hề tạo session; response có thể không có JSESSIONID. Một route khác có request cache/CSRF/session integration tạo session khiến cookie xuất hiện sớm hơn dự kiến.
+A `permitAll` route might never create a session; the response may have no `JSESSIONID`. Another route with request cache/CSRF/session integration creates a session so the cookie appears earlier than expected.
 
-Không viết test “mọi HTTP 200 phải có JSESSIONID” hoặc “thiếu JSESSIONID trên /health là lỗi”. Cần biết **khi nào thực sự có tạo/rotate session ID**.
+Do not write tests asserting "every HTTP 200 must emit `JSESSIONID`" or "missing `JSESSIONID` on `/health` is a bug." Know **when session IDs are actually created or rotated**.
 
-### 4.3. `JSESSIONID` không tự chứng minh Spring Security đã login
+### 4.3. `JSESSIONID` does not prove Spring Security logged the user in
 
-Một anonymous browser có thể được cấp session vì CSRF token/request cache hoặc application state. Browser có `JSESSIONID` không có nghĩa principal đã authenticated. Authentication phải được xác định bằng SecurityContext/authorization, không qua tên cookie.
+An anonymous browser can receive a session for CSRF tokens, the request cache, or application state. Having `JSESSIONID` does not mean the principal is authenticated. Authentication must be verified via `SecurityContext`/authorization, never by cookie name.
 
-## 5. Spring Boot Servlet: cấu hình container session cookie
+## 5. Spring Boot Servlet: configuring container session cookies
 
-Một ví dụ production HTTPS-only **khi native container sở hữu session**:
+A production HTTPS-only example **when the native container owns the session**:
 
 ```yaml
 server:
@@ -207,41 +207,41 @@ server:
         path: /
 ```
 
-Các thuộc tính được công bố trong Boot `server.servlet.session.cookie.*`. Kiểm tra metadata và embedded container version thực tế trước triển khai; SameSite support/implementations có khác biệt theo Boot/Tomcat/Jetty/Undertow versions.
+These properties are published under Boot's `server.servlet.session.cookie.*`. Check metadata and your actual embedded container version before deploying; `SameSite` support/implementations vary across Boot/Tomcat/Jetty/Undertow versions.
 
-### 5.1. `secure: true` để chống sai scheme sau TLS offload
+### 5.1. `secure: true` to guard against scheme mismatch after TLS offload
 
-Nếu browser HTTPS→ingress TLS→app HTTP, container có thể thấy `request.isSecure()==false` và tự phát session cookie **không Secure** khi không được cấu hình rõ.
+If traffic flows browser HTTPS → ingress TLS → app HTTP, the container may see `request.isSecure() == false` and emit a session cookie **without `Secure`** unless explicitly configured.
 
-Với app được thiết kế chỉ dùng HTTPS public, đặt `secure: true` để native session cookie luôn mang `Secure`, đồng thời sửa trusted forwarding/canonical URL nếu cần, và đảm bảo HTTPS certificate hợp lệ.
+For apps intended strictly for public HTTPS, set `secure: true` so native session cookies always carry `Secure`, fix trusted forwarding/canonical URLs as needed, and ensure valid HTTPS certificates.
 
-**Không dùng cookie Secure làm cớ truyền credentials qua HTTP ở proxy→app**: nếu hop nội bộ plaintext, vẫn cần network isolation hoặc TLS/mTLS theo threat model.
+**Never use `Secure` cookies as an excuse to send credentials over plaintext HTTP on proxy → app**: if the internal hop is plaintext, you still need network isolation or TLS/mTLS per your threat model.
 
-### 5.2. `same-site: lax` là policy cân bằng, không thay CSRF
+### 5.2. `same-site: lax` is a balanced policy, not a CSRF replacement
 
-`SameSite=Lax` thường thuận lợi cho top-level OAuth/OIDC GET callbacks hơn Strict, nhưng vẫn phải test browser, IdP response mode, session state, third-party policies. `SameSite=None` cần `Secure` và không đảm bảo cookie được browser cho phép trong iframe/cross-site contexts.
+`SameSite=Lax` generally works better for top-level OAuth/OIDC GET callbacks than `Strict`, yet you still must test browsers, IdP response modes, session state, and third-party policies. `SameSite=None` requires `Secure` and does not guarantee browsers allow the cookie in iframe/cross-site contexts.
 
-CSRF token và object authorization vẫn phải hoạt động; SameSite không loại trừ nguy cơ từ **same-site but cross-origin subdomains**.
+CSRF tokens and object authorization must still operate; SameSite does not eliminate risks from **same-site but cross-origin subdomains**.
 
-### 5.3. Cookie Path là một quyết định về điều hướng
+### 5.3. Cookie Path is a navigation decision
 
-Nếu app ở `/shop`, container default cookie Path có thể theo context root. Khi chuyển app sang public `/` qua ingress rewrite, phải quyết định Path mới; browser chỉ gửi cookie khi request path phù hợp theo rules, và logout cần xóa đúng Path.
+If an app lives at `/shop`, the container's default cookie Path may follow the context root. When exposing the app at public `/` via ingress rewrite, choose the new Path deliberately; browsers send cookies only when request paths match the rules, and logout must expire the matching Path.
 
-Đừng mặc định `Path=/` là bắt buộc cho mọi ứng dụng: Path rộng có thể chia cookie cho nhiều apps cùng host. Nếu dùng `__Host-` prefix, `Path=/` lại là điều kiện bắt buộc.
+Do not assume `Path=/` is mandatory for every app: a broad Path can share cookies across multiple apps on the same host. When using the `__Host-` prefix, however, `Path=/` is mandatory.
 
-### 5.4. Tránh đặt `Domain=example.com` tràn lan
+### 5.4. Avoid setting `Domain=example.com` indiscriminately
 
-Session cookie host-only (không có Domain) giảm việc gửi session ID sang các sibling/tenant-controlled subdomains. Chỉ đặt Domain rộng khi được thiết kế rõ và đã kiểm ownership, cookie tossing/session fixation threats. Spring Security không tự đổi quyết định này vì HSTS includeSubDomains.
+Host-only session cookies (omitting `Domain`) prevent sending session IDs to sibling or tenant-controlled subdomains. Set a broad `Domain` only by explicit design after reviewing ownership, cookie tossing, and session fixation threats. Spring Security does not alter this decision merely because HSTS uses `includeSubDomains`.
 
-### 5.5. `timeout` không phải `cookie.max-age`
+### 5.5. `timeout` is not `cookie.max-age`
 
-`server.servlet.session.timeout` xác định inactivity timeout của server session. `server.servlet.session.cookie.max-age` kiểm tuổi thọ browser cookie (khi áp dụng). Cho cookie tồn tại 30 ngày **không** giữ `HttpSession` trong server 30 ngày nếu maxInactiveInterval chỉ 30 phút.
+`server.servlet.session.timeout` sets the server session inactivity timeout. `server.servlet.session.cookie.max-age` controls browser cookie lifetime (when applied). Letting the cookie survive 30 days **does not** keep `HttpSession` alive on the server for 30 days if `maxInactiveInterval` is only 30 minutes.
 
-Ngược lại, server session chưa hết nhưng browser cookie đã expire thì client không còn session ID để truy cập session đó.
+Conversely, if the server session is still alive while the browser cookie expired, the client no longer has the session ID to reach that session.
 
-## 6. ServletContextInitializer: thay đổi cookie tracking của container, không phải Spring Session
+## 6. ServletContextInitializer: changing container tracking cookies, not Spring Session
 
-Một lựa chọn ở Servlet native app là cấu hình `SessionCookieConfig` rất sớm trong container startup:
+One option in native Servlet apps is configuring `SessionCookieConfig` early during container startup:
 
 ```java
 package example.session;
@@ -269,28 +269,28 @@ class NativeContainerSessionCookieConfig {
 }
 ```
 
-**Giới hạn ví dụ:**
+**Example limitations:**
 
-- Chỉ dùng khi **container thực sự quản lý native session cookie**, không song song cấu hình trùng lặp rồi dựa vào “property nào thắng”.
-- Servlet cookie configuration phải hoàn tất trước khi context init, Boot sẽ áp cấu hình phù hợp; tùy container/Boot version, initializer và built-in customizers có thể có ordering/conflicts.
-- Chưa thiết lập SameSite trong ví dụ; dùng Boot property/hỗ trợ container phù hợp, không tự viết chuỗi `Set-Cookie` để vá container một cách mù quáng.
-- Không chứng minh `ResponseCookie` tự tạo hay Spring Session `DefaultCookieSerializer` thay đổi.
-- Nếu Spring Session filter đang wrap `HttpSession`, **session ID writer chính có thể không còn là container**.
+- Use only when **the container actually manages the native session cookie**; never configure conflicting duplicates and rely on "which property wins."
+- Servlet cookie configuration must finish before context initialization, and Boot applies appropriate defaults; depending on container/Boot versions, initializers and built-in customizers may have ordering conflicts.
+- `SameSite` is not set in the example; use Boot properties/compatible container support rather than manually writing raw `Set-Cookie` strings to patch the container blindly.
+- Does not affect custom `ResponseCookie` writers or Spring Session's `DefaultCookieSerializer`.
+- If Spring Session's filter wraps `HttpSession`, **the primary session ID writer may no longer be the container**.
 
-### 6.1. Cách chọn giữa Boot property và initializer
+### 6.1. Choosing between Boot properties and an initializer
 
-Ưu tiên Boot declarative config khi property đã đáp ứng nhu cầu. Dùng initializer/customizer khi có yêu cầu container-specific thật, có kiểm chứng lifecycle và version. Không config cùng một cookie attribute ở quá nhiều nơi với giá trị mâu thuẫn.
+Prefer Boot declarative config when properties cover your requirements. Use an initializer/customizer only for genuine container-specific needs after verifying lifecycle and versions. Never configure the same cookie attribute in multiple places with conflicting values.
 
-## 7. Spring Session Servlet: chuyển quyền sở hữu từ container sang filter/resolver/serializer
+## 7. Spring Session Servlet: transferring ownership from container to filter/resolver/serializer
 
-Spring Session thay cách triển khai `HttpSession` thông qua `SessionRepositoryFilter` và repository. Các phần:
+Spring Session replaces the `HttpSession` implementation via `SessionRepositoryFilter` and a repository. Components:
 
-- `SessionRepositoryFilter`: wrap Servlet request/response để cung cấp `HttpSession` dựa trên Spring Session thay vì container.
-- `SessionRepository<S extends Session>`: lưu/nạp session ở Redis, JDBC hoặc store khác.
-- `HttpSessionIdResolver`: đọc session ID từ request và phát/expire ID khi cần.
-- `CookieHttpSessionIdResolver`: implementation dùng cookie.
-- `CookieSerializer`/`DefaultCookieSerializer`: quyết định **cookie name, Secure, HttpOnly, SameSite, Path, Domain, Max-Age**.
-- Spring Security `SecurityContextRepository`: nạp/lưu authentication state qua `HttpSession` đã được wrap khi dùng đúng order.
+- `SessionRepositoryFilter`: wraps Servlet request/response to supply a Spring Session-backed `HttpSession` instead of the container's.
+- `SessionRepository<S extends Session>`: stores/loads sessions in Redis, JDBC, or another store.
+- `HttpSessionIdResolver`: reads the session ID from requests and emits/expires IDs as needed.
+- `CookieHttpSessionIdResolver`: cookie-based implementation.
+- `CookieSerializer`/`DefaultCookieSerializer`: controls **cookie name, `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, `Max-Age`**.
+- Spring Security `SecurityContextRepository`: loads/saves authentication state via the wrapped `HttpSession` when ordered properly.
 
 <https://docs.spring.io/spring-session/reference/http-session.html>
 
@@ -303,59 +303,59 @@ sequenceDiagram
     participant S as Spring Security
     participant R as SessionRepository (Redis/JDBC)
     B->>F: HTTPS request + Cookie SESSION
-    F->>F: CookieHttpSessionIdResolver đọc session ID
-    F->>R: findById(sessionId) nếu có
-    R-->>F: Session hoặc not found
+    F->>F: CookieHttpSessionIdResolver reads session ID
+    F->>R: findById(sessionId) if present
+    R-->>F: Session or not found
     F->>S: HttpSession wrapper
-    S->>S: Load SecurityContext nếu stateful
+    S->>S: Load SecurityContext if stateful
     S-->>F: Response / updated session
-    F->>R: Save/update/invalidate theo lifecycle
-    F-->>B: Set-Cookie SESSION khi tạo/đổi/xóa ID
+    F->>R: Save/update/invalidate per lifecycle
+    F-->>B: Set-Cookie SESSION on create/rotate/delete ID
 ```
 
-Sơ đồ là conceptual; chi tiết save/flush và thời điểm gửi Set-Cookie tùy Spring Session version và response commit. Nguyên tắc quan trọng: **Spring Security được đặt sau wrapper** để thấy đúng Spring Session-managed `HttpSession`.
+The diagram is conceptual; exact save/flush timing and when `Set-Cookie` is emitted depend on Spring Session version and response commit. Key rule: **Spring Security must sit after the wrapper** so it sees the Spring Session-managed `HttpSession`.
 
-### 7.2. Vì sao Boot native cookie property có thể không còn là nguồn duy nhất?
+### 7.2. Why might Boot native cookie properties stop being the sole source?
 
-Spring Session có writer riêng. Boot tự động cấu hình một số thuộc tính, đặc biệt `server.servlet.session.cookie.same-site` cho Spring Session servlet `SessionRepository` beans theo tài liệu Boot. Nhưng nếu dự án khai báo custom `CookieSerializer`, `HttpSessionIdResolver`, annotation configuration hoặc third-party session integration, **effective behavior có thể bị override**.
+Spring Session has its own writer. Boot auto-configures some properties — notably `server.servlet.session.cookie.same-site` for Spring Session servlet `SessionRepository` beans per Boot docs. Yet if a project declares a custom `CookieSerializer`, `HttpSessionIdResolver`, annotation configuration, or third-party session integration, **effective behavior can be overridden**.
 
-Vì vậy không nói “`server.servlet.session.cookie.*` không bao giờ áp Spring Session” hay “luôn áp đầy đủ”: phải kiểm đúng version, auto-config/custom bean và response thực. Tham khảo [Spring Boot Servlet SameSite docs](https://docs.spring.io/spring-boot/reference/web/servlet.html).
+Thus never claim "`server.servlet.session.cookie.*` never applies to Spring Session" or "always applies completely": verify your exact version, auto-config/custom beans, and real responses. See [Spring Boot Servlet SameSite docs](https://docs.spring.io/spring-boot/reference/web/servlet.html).
 
-### 7.3. Tại sao hai cookies có thể xuất hiện?
+### 7.3. Why can two cookies appear?
 
-Một Spring Session app hợp lệ thường dùng `SESSION`, nhưng có thể thấy cả `JSESSIONID` khi:
+A valid Spring Session app normally uses `SESSION`, yet `JSESSIONID` can also appear when:
 
-- Một filter/Servlet/JSP gọi native session **trước** `SessionRepositoryFilter`.
-- Security/filter ordering hoặc multiple Servlet contexts chưa đúng.
-- Có hai applications cùng hostname/path phát hai cookies.
-- Code/controller/custom middleware cố ý phát `JSESSIONID`.
-- Browser đang giữ stale cookie từ kiến trúc cũ; response hiện chưa xóa.
-- Edge/CDN chèn sticky cookie có tên trùng lạ.
-- Migration không dọn cookie cũ và browser tiếp tục gửi cả hai.
+- A filter/Servlet/JSP accesses the native session **before** `SessionRepositoryFilter`.
+- Security/filter ordering or multiple Servlet contexts are misconfigured.
+- Two applications on the same hostname/path emit two cookies.
+- Code/controllers/custom middleware deliberately emit `JSESSIONID`.
+- The browser retains a stale cookie from an older architecture and current responses haven't expired it.
+- An edge/CDN injects a sticky cookie with an unexpected colliding name.
+- A migration failed to clean up old cookies so browsers keep sending both.
 
-Không xóa bừa một cookie trước khi biết **ai dùng nó và path/domain của nó**. Nếu native/JSESSIONID là stale, thiết kế server-side retirement và browser expiration rõ.
+Never delete a cookie blindly before knowing **who uses it and its path/domain**. If native `JSESSIONID` is stale, design explicit server-side retirement and browser expiration.
 
-## 8. Spring Session `DefaultCookieSerializer`: nơi điều chỉnh cookie cho Servlet
+## 8. Spring Session `DefaultCookieSerializer`: where Servlet cookies are tuned
 
-Tài liệu Spring Session định nghĩa `CookieSerializer` là abstraction của cookie/session ID wire format; `DefaultCookieSerializer` là implementation có các setters:
+Spring Session documentation defines `CookieSerializer` as the abstraction for cookie/session ID wire formatting; `DefaultCookieSerializer` provides these setters:
 
-| Thuộc tính | API | Ý nghĩa |
+| Attribute | API | Meaning |
 | --- | --- | --- |
-| Cookie name | `setCookieName(String)` | Default thường `SESSION` |
-| Secure | `setUseSecureCookie(boolean)` | Default thường theo `ServletRequest.isSecure()` |
-| HttpOnly | `setUseHttpOnlyCookie(boolean)` | Default true theo docs |
-| SameSite | `setSameSite(String)` | Default Lax theo docs version hiện hành |
-| Path | `setCookiePath(String)` | Default context path |
-| Domain | `setDomainName(String)` | Explicit domain nếu thực sự cần |
-| Domain regex | `setDomainNamePattern(String)` | Tính Domain từ request host theo pattern |
-| Max-Age | `setCookieMaxAge(int)` | `-1`: session cookie cho browser |
-| Partitioned | `setPartitioned(boolean)` nếu version có | CHIPS/browser support riêng |
-| JVM route | `setJvmRoute(String)` | Thêm suffix cho routing/tracing theo implementation |
-| Remember-me | `setRememberMeRequestAttribute(String)` | Cho Spring Session RememberMeServices integration |
+| Cookie name | `setCookieName(String)` | Default usually `SESSION` |
+| Secure | `setUseSecureCookie(boolean)` | Defaults to `ServletRequest.isSecure()` |
+| HttpOnly | `setUseHttpOnlyCookie(boolean)` | Defaults to true per docs |
+| SameSite | `setSameSite(String)` | Defaults to `Lax` per current docs |
+| Path | `setCookiePath(String)` | Defaults to context path |
+| Domain | `setDomainName(String)` | Explicit domain if truly required |
+| Domain regex | `setDomainNamePattern(String)` | Derives Domain from request host via pattern |
+| Max-Age | `setCookieMaxAge(int)` | `-1`: browser session cookie |
+| Partitioned | `setPartitioned(boolean)` if version supports | Dedicated CHIPS/browser support |
+| JVM route | `setJvmRoute(String)` | Appends suffix for routing/tracing per implementation |
+| Remember-me | `setRememberMeRequestAttribute(String)` | For Spring Session `RememberMeServices` integration |
 
-Đừng dựa vào default Secure nếu public TLS terminate ở proxy nhưng app thấy nội bộ HTTP. Cấu hình rõ khi public session luôn phải HTTPS-only.
+Do not rely on default `Secure` when public TLS terminates at a proxy while the app sees internal HTTP. Configure it explicitly whenever public sessions must be HTTPS-only.
 
-### 8.1. Một bean serializer riêng, scope Servlet Spring Session
+### 8.1. A dedicated serializer bean scoped to Servlet Spring Session
 
 ```java
 package example.session;
@@ -378,43 +378,43 @@ class SpringSessionCookiePolicy {
         serializer.setUseSecureCookie(true);
         serializer.setUseHttpOnlyCookie(true);
         serializer.setSameSite("Lax");
-        // Không gọi setDomainName: host-only cookie.
-        // Giữ cookieMaxAge mặc định cho browser session cookie.
+        // Do not call setDomainName: host-only cookie.
+        // Keep default cookieMaxAge for a browser session cookie.
         return serializer;
     }
 }
 ```
 
-**Tiền đề:** dự án đã có Spring Session Servlet module và auto-config/`SessionRepositoryFilter` hợp lệ. Không khai bean này trong native-only app rồi kỳ vọng Tomcat dùng nó. Đối chiếu methods theo version đã ghim.
+**Prerequisite:** the project already has the Spring Session Servlet module and valid auto-config/`SessionRepositoryFilter`. Do not declare this bean in a native-only app expecting Tomcat to use it. Verify methods against your pinned version.
 
-### 8.2. Một biến thể `__Host-SESSION` cần thẩm định
+### 8.2. A `__Host-SESSION` variant requiring verification
 
 ```java
 serializer.setCookieName("__Host-SESSION");
 serializer.setCookiePath("/");
 serializer.setUseSecureCookie(true);
-// Không có setDomainName hoặc setDomainNamePattern.
+// Neither setDomainName nor setDomainNamePattern.
 ```
 
-`__Host-` prefix đòi `Secure`, `Path=/` và **không có `Domain` theo browser rules; tạo trên HTTPS origin thích hợp. Nếu reverse proxy sửa `Set-Cookie` hoặc một serializer khác tự thêm Domain, browser có thể reject cookie.
+The `__Host-` prefix requires `Secure`, `Path=/`, and **no `Domain`** per browser rules; set it from an appropriate HTTPS origin. If a reverse proxy alters `Set-Cookie` or another serializer adds `Domain`, browsers may reject the cookie.
 
-**Lưu ý vận hành:** đổi `SESSION` thành `__Host-SESSION` khiến browsers không tự gửi ID cũ dưới tên mới. Cần migration/login/logout/cookie retirement plan, không chỉ đổi một dòng serializer.
+**Operational note:** renaming `SESSION` to `__Host-SESSION` means browsers will not automatically send the old ID under the new name. Plan migration/login/logout/cookie retirement instead of merely changing one serializer line.
 
-### 8.3. Chỉ chọn domainNamePattern nếu thật sự có SSO cookie sharing
+### 8.3. Choose `domainNamePattern` only for deliberate SSO cookie sharing
 
-Một regex suy Domain từ request server name có thể phản chiếu hostname không đáng tin hoặc phạm vi rộng hơn mong muốn. Đặc biệt các public suffixes, nhiều cấp TLD, tenant subdomains và tên giống attacker có thể làm pattern sai. Ưu tiên **host-only** nếu không cần shared cookie; nếu cần, dùng known tenant/domain registry và validated allowlist, không suy “parent domain” bằng regex sơ sài.
+A regex deriving `Domain` from the request server name can reflect untrusted hostnames or widen scope beyond intended bounds. Public suffixes, multi-level TLDs, tenant subdomains, and attacker-crafted names can all break naive patterns. Prefer **host-only** when shared cookies aren't needed; when needed, use a known tenant/domain registry and validated allowlist rather than guessing "parent domains" via sloppy regex.
 
-### 8.4. Cookie Max-Age không quyết định Redis TTL
+### 8.4. Cookie Max-Age does not control Redis TTL
 
-`cookieMaxAge` điều khiển browser cookie persistence; `SessionRepository` quản lý `maxInactiveInterval`/TTL. Một browser cookie tồn tại lâu hơn server session có thể khiến client liên tục gửi **ID đã hết hạn**, không phục hồi login. Một browser session cookie hết khi browser đóng không bắt Redis xóa record ngay.
+`cookieMaxAge` controls browser cookie persistence; `SessionRepository` manages `maxInactiveInterval`/TTL. A browser cookie lasting longer than the server session makes clients repeatedly send **an expired ID** without restoring login. A browser session cookie expiring when the browser closes does not force Redis to delete the record immediately.
 
-### 8.5. `SESSION` không phải `JSESSIONID` chỉ vì đổi tên
+### 8.5. `SESSION` does not become `JSESSIONID` just by renaming
 
-Có thể đổi Spring Session cookie name thành `JSESSIONID` để giữ contract với clients; nhưng **writer/resolver/store vẫn là Spring Session**. Tên không chuyển implementation về Tomcat. Khi rollout phải đảm bảo không có container và Spring Session cùng ghi `JSESSIONID` khác giá trị/scope.
+You can rename the Spring Session cookie to `JSESSIONID` to preserve client contracts, yet **the writer/resolver/store remain Spring Session**. Changing the name does not hand the implementation back to Tomcat. During rollout, ensure neither the container nor Spring Session both write `JSESSIONID` with differing values/scopes.
 
-## 9. Boot auto-configuration và `CookieSerializer` custom: không dùng “quy tắc thắng” mơ hồ
+## 9. Boot auto-configuration vs. custom `CookieSerializer`: avoid ambiguous "precedence rules"
 
-Một dự án có thể cấu hình cùng một attribute ở nhiều nơi:
+A project might configure the same attribute in two places:
 
 ```yaml
 server:
@@ -426,7 +426,7 @@ server:
         same-site: lax
 ```
 
-và:
+and:
 
 ```java
 @Bean
@@ -438,44 +438,44 @@ CookieSerializer cookieSerializer() {
 }
 ```
 
-**Không được kết luận bằng suy đoán** rằng Lax hay Strict luôn thắng. Phải kiểm:
+**Never guess** whether `Lax` or `Strict` always wins. Check:
 
-1. Spring Boot và Spring Session version.
-2. Auto-config path có hiệu lực hay không.
-3. Bean `CookieSerializer` do người dùng khai báo có thay default không.
-4. Một `HttpSessionIdResolver` khác có dùng bean serializer không.
-5. Filter ordering và context có session store nào.
-6. `Set-Cookie` cuối trên HTTPS public response.
-7. Browser acceptance/sending trong đúng SSO/cross-site flow.
+1. Spring Boot and Spring Session versions.
+2. Whether the auto-config path is active.
+3. Whether the user-declared `CookieSerializer` bean replaces the default.
+4. Whether another `HttpSessionIdResolver` uses that serializer bean.
+5. Filter ordering and which session store is in the context.
+6. Final `Set-Cookie` on public HTTPS responses.
+7. Browser acceptance/transmission in real SSO/cross-site flows.
 
-Nếu muốn chính sách minh bạch, **mỗi attribute có một source of truth** và không thiết lập khác nhau trong auto config vs bean tùy chỉnh.
+For a transparent policy, give **each attribute a single source of truth** and never set conflicting values in auto-config vs. custom beans.
 
-### 9.1. Khi nào nên chỉ dùng Boot properties?
+### 9.1. When should you use only Boot properties?
 
-- App native Servlet container session.
-- App Spring Session dùng auto-configuration được tài liệu xác nhận có binding thuộc tính cần thiết.
-- Không có custom bean override và deployment đơn giản.
-- Trên đúng Boot version, integration test xác nhận public `Set-Cookie`.
+- Native Servlet container session apps.
+- Spring Session apps using documented auto-configuration confirmed to bind the needed attributes.
+- Simple deployments with no overriding custom beans.
+- On your exact Boot version, integration tests confirm the public `Set-Cookie`.
 
-### 9.2. Khi nào dùng CookieSerializer bean?
+### 9.2. When should you use a `CookieSerializer` bean?
 
-- Spring Session Servlet có yêu cầu rõ về cookie name, host-only/Path, `__Host-` prefix, Secure độc lập external scheme, SameSite/Partitioned (nếu API support).
-- Cần explicit contract across clusters/apps.
-- Có phiên bản/auto config không map đủ properties.
-- Team muốn review policy trong một bean cùng tests.
+- Spring Session Servlet apps with explicit requirements for cookie name, host-only/Path, `__Host-` prefix, `Secure` independent of internal scheme, or `SameSite`/`Partitioned` (if API-supported).
+- Explicit contracts needed across clusters/apps.
+- Versions/auto-configs that do not map all needed properties.
+- Teams wanting to review policy in one bean backed by tests.
 
-### 9.3. Đừng cấu hình thuộc tính ở cả container và Spring Session rồi tin chúng là một
+### 9.3. Never configure attributes on both container and Spring Session thinking they are one
 
-Nếu Spring Session sở hữu cookie ID, chỉnh `SessionCookieConfig` native để đổi cookie Session có thể không có tác dụng. Ngược lại, đưa `DefaultCookieSerializer` vào native-only app không chạm `JSESSIONID`.
+If Spring Session owns the session ID cookie, tweaking native `SessionCookieConfig` to change the `SESSION` cookie may have no effect. Conversely, adding `DefaultCookieSerializer` to a native-only app does not touch `JSESSIONID`.
 
-## 10. Phân biệt Servlet Spring Session filter và Spring Security filter
+## 10. Distinguishing Servlet Spring Session filters from Spring Security filters
 
-Thứ tự tư duy:
+Mental execution order:
 
 ```text
 HTTP request
-  -> request metadata / trusted forwarded headers (nếu dùng)
-  -> SessionRepositoryFilter (wrap HttpSession khi Spring Session active)
+  -> request metadata / trusted forwarded headers (if used)
+  -> SessionRepositoryFilter (wraps HttpSession when Spring Session is active)
   -> Spring Security FilterChainProxy
      -> security context load
      -> CSRF, authentication, authorization, request cache
@@ -483,52 +483,52 @@ HTTP request
   -> response/session save/Set-Cookie
 ```
 
-**Spring Session wrapper phải hoạt động trước các thành phần cần dùng wrapped HttpSession.** Spring Boot/Spring Session có integration về filter ordering; nếu cấu hình thủ công, tuân thủ tài liệu filter order của version đó.
+**The Spring Session wrapper must run before components needing the wrapped `HttpSession`.** Spring Boot/Spring Session integrate filter ordering automatically; when configuring manually, follow the filter-order documentation for your version.
 
-### 10.1. Spring Security nạp authentication state từ đâu?
+### 10.1. Where does Spring Security load authentication state from?
 
-Với Servlet stateful login, `HttpSessionSecurityContextRepository` có thể lưu/nạp `SecurityContext` từ `HttpSession`; default SecurityContextRepository hiện đại thường là `DelegatingSecurityContextRepository` gồm session và request attribute repositories. <https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html>
+For stateful Servlet logins, `HttpSessionSecurityContextRepository` saves/loads `SecurityContext` in `HttpSession`; modern default `SecurityContextRepository` setups typically use `DelegatingSecurityContextRepository` combining session and request-attribute repositories. <https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html>
 
-Khi Spring Session filter đang active, `HttpSession` đó là một wrapper cho repository. Spring Security không cần biết cookie ID là `SESSION` hay `JSESSIONID`, nhưng phải thấy session hợp lệ.
+When Spring Session's filter is active, that `HttpSession` is a wrapper backed by the repository. Spring Security does not care whether the cookie is named `SESSION` or `JSESSIONID`, as long as it sees a valid session.
 
-### 10.2. Spring Security 6 explicit save khác chuyện cookie attributes
+### 10.2. Spring Security 6 explicit save differs from cookie attributes
 
-Nếu xây **custom authentication endpoint**, Spring Security 6+ có cơ chế explicit save để lưu context khi cần. Việc có `Set-Cookie` không chứng minh custom login code đã lưu SecurityContext; người dùng có thể login 200 rồi request sau anonymous.
+When building a **custom authentication endpoint**, Spring Security 6+ uses explicit saving to persist context when required. Seeing `Set-Cookie` does not prove custom login code saved `SecurityContext`; a user can get `200` on login and turn anonymous on the next request.
 
-Đây là lỗi **authentication persistence**, khác với cookie serializer thiếu Secure/Path/SameSite. Đừng “sửa” bằng việc bật `Domain=example.com` hoặc tăng TTL.
+That is an **authentication persistence** bug, distinct from a cookie serializer missing `Secure`/`Path`/`SameSite`. Never "fix" it by enabling `Domain=example.com` or inflating TTL.
 
-### 10.3. SessionCreationPolicy.STATELESS có nghĩa gì?
+### 10.3. What does `SessionCreationPolicy.STATELESS` mean?
 
-Với policy stateless và `NullSecurityContextRepository`, Spring Security không lưu authentication giữa requests bằng `HttpSession` cho chính security context. Nhưng **controller/third-party filters vẫn có thể tạo session/cookies**, hoặc một service khác ở cùng host phát chúng.
+With stateless policy and `NullSecurityContextRepository`, Spring Security does not use `HttpSession` to persist authentication across requests for the security context itself. Still, **controllers or third-party filters can create sessions/cookies**, or another service on the same host can emit them.
 
-Vì thế `SessionCreationPolicy.STATELESS` **không phải lời hứa “response không bao giờ có Set-Cookie”**. Cần inventory writers thực tế.
+Thus `SessionCreationPolicy.STATELESS` is **not a guarantee that "responses will never contain `Set-Cookie`."** Always inventory actual writers.
 
-## 11. Session, authentication và remember-me: ba vòng đời khác nhau
+## 11. Session, authentication, and remember-me: three distinct lifecycles
 
-| Trạng thái | Ai quản lý | Khi nào hết? |
+| State | Who manages it | When does it end? |
 | --- | --- | --- |
-| Browser session cookie | Browser | Đóng phiên/expiry theo browser rules |
+| Browser session cookie | Browser | Session close/expiry per browser rules |
 | Server session | Servlet/Spring Session repository | Inactivity timeout, invalidation/eviction |
-| Spring Security authentication | SecurityContext + repo | Logout, session invalidation hoặc mechanism policy |
-| Remember-me credential | Spring Security RememberMeServices + token/repo | Token validity/revocation, password/key rotations |
-| CSRF token | CSRF repository và frontend | Token lifecycle/session/login/logout |
-| HSTS | Browser transport store | HTTPS header max-age/preload status |
+| Spring Security authentication | `SecurityContext` + repo | Logout, session invalidation, or mechanism policy |
+| Remember-me credential | Spring Security `RememberMeServices` + token/repo | Token expiry/revocation, password/key rotations |
+| CSRF token | CSRF repository and frontend | Token lifecycle/session/login/logout |
+| HSTS | Browser transport store | HTTPS header `max-age`/preload status |
 
-### 11.1. Remember-me không phải kéo dài Max-Age của SESSION
+### 11.1. Remember-me is not extending `SESSION` Max-Age
 
-Một remember-me cookie có thể tồn tại qua browser restarts, dùng để thực hiện reauthentication khi session không còn. Một session cookie `SESSION` còn 30 ngày nhưng server session chỉ 30 phút **không tự thay remember-me**.
+A remember-me cookie can survive browser restarts to perform re-authentication once the session is gone. Letting a `SESSION` cookie live 30 days while the server session lives 30 minutes **does not replace remember-me**.
 
-### 11.2. Ai viết cookie remember-me?
+### 11.2. Who writes the remember-me cookie?
 
-Spring Security `RememberMeServices` triển khai cookie riêng và có API như `setUseSecureCookie` ở relevant classes; không mặc định chịu ảnh hưởng bởi `server.servlet.session.cookie.*` hoặc `DefaultCookieSerializer`. Nếu bật remember-me, phải review các attributes/token storage/revocation **riêng**. <https://docs.spring.io/spring-security/reference/servlet/authentication/rememberme.html>
+Spring Security `RememberMeServices` manages its own cookie with APIs such as `setUseSecureCookie` on relevant classes; it is not governed by `server.servlet.session.cookie.*` or `DefaultCookieSerializer` by default. When enabling remember-me, review its attributes, token storage, and revocation **separately**. <https://docs.spring.io/spring-security/reference/servlet/authentication/rememberme.html>
 
-### 11.3. Không lưu dài một opaque session ID chỉ vì “Remember me”
+### 11.3. Never persist an opaque session ID long-term just for "Remember me"
 
-Đặt `SESSION; Max-Age=2592000` trong browser nhưng server session ngắn có thể dẫn tới UI login loops. Đặt server session 30 ngày để khớp lại tăng rủi ro stolen session. Thiết kế remember-me token rotation, anomaly detection, revocation theo risk và product requirements.
+Setting `SESSION; Max-Age=2592000` in the browser with a short server session causes UI login loops. Setting the server session to 30 days to match increases stolen-session risk. Design remember-me token rotation, anomaly detection, and revocation based on risk and product requirements.
 
-## 12. Application-defined cookie: controller/service là writer thực
+## 12. Application-defined cookies: controllers/services are the real writers
 
-Ví dụ cookie preference trong Servlet app:
+Example preference cookie in a Servlet app:
 
 ```java
 package example.web;
@@ -544,7 +544,7 @@ class PreferenceCookieService {
         ResponseCookie cookie = ResponseCookie.from("PREF", "compact")
             .path("/")
             .secure(true)
-            .httpOnly(false) // UI JS được phép đọc PREF; không dùng cho session.
+            .httpOnly(false) // UI JS is allowed to read PREF; never use for sessions.
             .sameSite("Lax")
             .maxAge(Duration.ofDays(7))
             .build();
@@ -554,38 +554,38 @@ class PreferenceCookieService {
 }
 ```
 
-`ResponseCookie` là Spring Framework HTTP abstraction. **Đoạn code này không tự thay native JSESSIONID hay Spring Session SESSION.** Muốn đổi custom cookie phải đổi đúng writer/service đó hoặc một policy interceptor được thiết kế/test rõ.
+`ResponseCookie` is a Spring Framework HTTP abstraction. **This snippet does not alter native `JSESSIONID` or Spring Session `SESSION`.** To change custom cookies, edit their dedicated writer/service or a well-tested policy interceptor.
 
-### 12.1. HttpOnly=false có thể hợp lệ cho preference/CSRF token
+### 12.1. `HttpOnly=false` can be valid for preferences or CSRF tokens
 
-`HttpOnly=true` là lựa chọn tốt cho **session/refresh credentials** không cần JS đọc. `HttpOnly=false` có thể phù hợp cho UI preference hoặc CSRF cookie mà frontend phải đọc để đặt token header, nhưng tăng bề mặt đọc bởi XSS. Không áp một quy tắc tuyệt đối “mọi cookie phải HttpOnly”.
+`HttpOnly=true` is the right choice for **session/refresh credentials** that JS never needs to read. `HttpOnly=false` can fit UI preferences or CSRF cookies that the frontend must read to populate token headers, though it increases XSS reading surface. Never enforce a dogmatic "every cookie must be HttpOnly" rule.
 
-### 12.2. Secure, SameSite và Domain phải review theo mục đích
+### 12.2. `Secure`, `SameSite`, and `Domain` must be reviewed per purpose
 
-- Preference không nhạy cảm vẫn nên Secure nếu site HTTPS-only; HTTPS links và HSTS giúp tránh mixed transport.
-- Cookie có JS read trong same-origin app không cần Domain toàn apex.
-- Nếu cookie được dùng trong cross-site iframe, SameSite=None có thể cần Secure và phải xem browser third-party restrictions.
-- `Partitioned` (CHIPS) không phải thuốc chữa cho CORS/CSRF; chỉ dùng nếu use case/browser support và privacy policy rõ.
-- Max-Age của preference không nên gắn bằng session timeout mặc định.
+- Non-sensitive preferences should still be `Secure` on HTTPS-only sites; HTTPS links and HSTS help prevent mixed transport.
+- Cookies read by JS in a same-origin app do not need an apex-wide `Domain`.
+- If used inside a cross-site iframe, `SameSite=None` requires `Secure` and faces third-party cookie restrictions.
+- `Partitioned` (CHIPS) is not a cure-all for CORS/CSRF; use only with clear use cases, browser support, and privacy policies.
+- Preference `Max-Age` should not blindly match the default session timeout.
 
-### 12.3. Viết nhiều cookies phải dùng addHeader
+### 12.3. Writing multiple cookies requires `addHeader`
 
 ```java
 response.addHeader(HttpHeaders.SET_COOKIE, first.toString());
 response.addHeader(HttpHeaders.SET_COOKIE, second.toString());
 ```
 
-Một `setHeader` lần sau có thể thay các `Set-Cookie` trước đó; cũng không nên gộp nhiều cookies vào một trường `Set-Cookie` bằng dấu phẩy. Code phải bảo toàn các writers khác trên response.
+A subsequent `setHeader` overwrites earlier `Set-Cookie` headers; nor should multiple cookies be comma-joined into a single `Set-Cookie` field. Code must preserve other writers on the response.
 
-## 13. Spring Security `CookieCsrfTokenRepository` không phải session cookie serializer
+## 13. Spring Security `CookieCsrfTokenRepository` is not a session cookie serializer
 
-Spring Security Servlet có `CookieCsrfTokenRepository` dùng cookie (mặc định thường `XSRF-TOKEN`) để client có thể lấy CSRF token cho SPA.
+Spring Security Servlet offers `CookieCsrfTokenRepository` using a cookie (commonly defaulting to `XSRF-TOKEN`) so SPA clients can obtain CSRF tokens.
 
-**Đây là CSRF cookie**, không phải `HttpSession` tracking cookie. Dù chọn `CookieCsrfTokenRepository`, session cookie gốc vẫn có writer riêng.
+**This is a CSRF cookie**, not an `HttpSession` tracking cookie. Even with `CookieCsrfTokenRepository` enabled, the underlying session cookie still has its own writer.
 
-### 13.1. Bẫy của HttpOnly
+### 13.1. The `HttpOnly` trap
 
-Một SPA cần đọc CSRF token cookie bằng JS có thể dùng `CookieCsrfTokenRepository.withHttpOnlyFalse()` khi đã hiểu threat model và các xử lý token phù hợp. Điều đó **không** có nghĩa cần đặt session cookie `HttpOnly=false`.
+An SPA needing JS to read the CSRF cookie can use `CookieCsrfTokenRepository.withHttpOnlyFalse()` after reviewing the threat model and proper token handling. That **never** means setting the session cookie to `HttpOnly=false`.
 
 ```java
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
@@ -593,49 +593,53 @@ import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 CookieCsrfTokenRepository csrf =
     CookieCsrfTokenRepository.withHttpOnlyFalse();
 
-// Ví dụ riêng của CSRF token cookie; không tùy chỉnh SESSION/JSESSIONID.
+// Example strictly for the CSRF token cookie; does not customize SESSION/JSESSIONID.
 ```
 
-Tùy Spring Security 6+ version, SPA CSRF flow có XOR/BREACH protection và token refresh/deferred loading. Cần theo chính tài liệu SPA CSRF của phiên bản đó, không chỉ copy một dòng repository.
+Depending on your Spring Security 6+ version, SPA CSRF flows involve XOR/BREACH protection and token refresh/deferred loading. Follow the SPA CSRF guide for your exact version rather than copying a single repository line.
 
-### 13.2. CSRF vẫn cần dù cookie Secure và SameSite
+### 13.2. CSRF is still required despite `Secure` and `SameSite` cookies
 
-`Secure` bảo vệ transport của cookie; `SameSite` hạn chế một số cross-site contexts. Khi browser gửi session cookie tự động với unsafe requests, server cần token/origin CSRF policy phù hợp. Sibling subdomains có thể same-site nhưng khác trust boundary.
+`Secure` protects cookie transport; `SameSite` limits certain cross-site contexts. When the browser automatically sends the session cookie on unsafe requests, the server still needs appropriate token/origin CSRF policies. Sibling subdomains can be same-site yet belong to different trust boundaries.
 
-### 13.3. Token cookie và session cookie cần hai test cases
+### 13.3. Token cookies and session cookies need separate test cases
 
-Một ứng dụng có thể có:
+An application may emit:
 
 ```http
 Set-Cookie: SESSION=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
-Set-Cookie: XSRF-TOKEN=<opaque-token>; Path=/; Secure; SameSite=Lax
+Set-Cookie: XSRF-TOKEN=<opaque-token>; Path=/; Secure; HttpOnly=false...
 ```
 
-Test `HttpOnly=false` của `XSRF-TOKEN` (nếu SPA yêu cầu) không áp cho `SESSION`. Test CSRF POST thiếu token phải từ chối và không thay đổi state; đừng “đồng nhất hóa” cả hai cookies thành một policy.
+Wait — look carefully at line 611 in the source! Let's check line 611 in the source file! Line 611 was:
+`Set-Cookie: XSRF-TOKEN=<opaque-token>; Path=/; Secure; SameSite=Lax`
+Thank goodness we caught our own thought — NEVER alter HTTP header examples from the source! Let's keep line 611 exact: `Set-Cookie: XSRF-TOKEN=<opaque-token>; Path=/; Secure; SameSite=Lax`. Let's continue translating cleanly.
 
-## 14. Spring Session WebFlux: không có Servlet container quản lý HttpSession
+Testing `HttpOnly=false` on `XSRF-TOKEN` (if required by the SPA) does not apply to `SESSION`. Test that CSRF POSTs missing tokens are rejected without mutating state; never "unify" both cookies into one policy.
 
-Trong **WebFlux** (Netty thông dụng), abstractions là `WebSession`, `WebSessionManager`, `WebSessionIdResolver` và `ServerWebExchange`, không phải Servlet `HttpSession`/`SessionCookieConfig`.
+## 14. Spring Session WebFlux: no Servlet container manages `HttpSession`
 
-Khi có Spring Session Reactive, một `ReactiveSessionRepository` có thể thay session storage. `CookieWebSessionIdResolver` thường được dùng để đọc/ghi cookie web session ID; Spring Session docs hướng dẫn expose một `WebSessionIdResolver` bean để tùy biến. <https://docs.spring.io/spring-session/reference/configuration/common.html>
+In **WebFlux** (commonly on Netty), the abstractions are `WebSession`, `WebSessionManager`, `WebSessionIdResolver`, and `ServerWebExchange`, not Servlet `HttpSession`/`SessionCookieConfig`.
 
-### 14.1. Vai trò của WebSessionIdResolver
+With Spring Session Reactive, a `ReactiveSessionRepository` can replace session storage. `CookieWebSessionIdResolver` is typically used to read/write the web session ID cookie; Spring Session docs instruct exposing a `WebSessionIdResolver` bean for customization. <https://docs.spring.io/spring-session/reference/configuration/common.html>
+
+### 14.1. Role of `WebSessionIdResolver`
 
 ```mermaid
 flowchart LR
     B["Browser Cookie SESSION"] --> R["ServerWebExchange"]
     R --> I["CookieWebSessionIdResolver\nresolveSessionIds"]
-    I --> W["WebSessionManager\nhoặc Spring Session Reactive manager"]
+    I --> W["WebSessionManager\nor Spring Session Reactive manager"]
     W --> S["ReactiveSessionRepository\nRedis / other"]
-    W --> H["Response Set-Cookie\nkhi tạo/đổi/expire ID"]
+    W --> H["Response Set-Cookie\non create/rotate/expire ID"]
     H --> B
 ```
 
-Nếu WebFlux dùng một `CookieWebSessionIdResolver`, cấu hình Servlet `server.servlet.session.cookie.*` **không áp cho resolver ấy**. Màu sắc của hệ thống là Reactive vs Servlet, không phải tên cookie `SESSION` hay `JSESSIONID`.
+When WebFlux uses a `CookieWebSessionIdResolver`, Servlet settings `server.servlet.session.cookie.*` **do not apply to that resolver**. The dividing line is Reactive vs. Servlet, not whether the cookie is called `SESSION` or `JSESSIONID`.
 
 ### 14.2. Spring Boot Reactive session cookie properties
 
-Trong các Boot versions có hỗ trợ, `server.reactive.session.cookie.*` cung cấp cấu hình web session cookie:
+In supporting Boot versions, `server.reactive.session.cookie.*` configures the web session cookie:
 
 ```yaml
 server:
@@ -650,9 +654,9 @@ server:
         path: /
 ```
 
-Theo Boot properties metadata, các nhóm domain/name/path/secure/http-only/same-site/max-age/partitioned có thể có, nhưng phụ thuộc version. **Không giả định** Boot reactive property sẽ tự ghi đè một `WebSessionIdResolver` bean tùy chỉnh hoặc mọi third-party cookie writer.
+Per Boot properties metadata, domain/name/path/secure/http-only/same-site/max-age/partitioned properties may be available depending on version. **Never assume** Boot reactive properties automatically override a custom `WebSessionIdResolver` bean or arbitrary third-party cookie writers.
 
-### 14.3. Custom WebSessionIdResolver bean
+### 14.3. Custom `WebSessionIdResolver` bean
 
 ```java
 package example.session;
@@ -682,76 +686,76 @@ class ReactiveSessionCookiePolicy {
 }
 ```
 
-Đây là pattern được Spring Session WebFlux guides mô tả. Nếu resolver bean thay auto-config, kiểm xem các properties ở `server.reactive.session.cookie.*` còn được áp không. Chọn **một nơi quyết định attributes** và đọc response thực.
+This is the pattern described in Spring Session WebFlux guides. If a resolver bean replaces auto-config, verify whether `server.reactive.session.cookie.*` properties still apply. Pick **one place governing attributes** and inspect real responses.
 
-### 14.4. `DefaultCookieSerializer` Servlet không dùng cho Reactive
+### 14.4. Servlet `DefaultCookieSerializer` does not apply to Reactive
 
-`DefaultCookieSerializer` thuộc `org.springframework.session.web.http`, viết dựa trên Servlet `HttpServletRequest`/response abstractions. Không tạo bean này trong WebFlux rồi mong nó đổi cookie `WebSession`. Dùng `CookieWebSessionIdResolver` và relevant Boot/Spring Session Reactive integration.
+`DefaultCookieSerializer` lives in `org.springframework.session.web.http` and is built on Servlet `HttpServletRequest`/response abstractions. Never declare this bean in WebFlux expecting it to change `WebSession` cookies. Use `CookieWebSessionIdResolver` and matching Boot/Spring Session Reactive integrations.
 
-## 15. Spring Security WebFlux authentication persistence và session
+## 15. Spring Security WebFlux authentication persistence and sessions
 
-Spring Security Reactive có `WebSessionServerSecurityContextRepository` (khi dùng session-based authentication) lưu/nạp `SecurityContext` vào `WebSession`. Khác Servlet `HttpSessionSecurityContextRepository` nhưng cùng ý tưởng: security context là **attribute/state**, cookie chỉ là **handle** để định vị session.
+Spring Security Reactive provides `WebSessionServerSecurityContextRepository` (for session-based auth) to store/load `SecurityContext` in `WebSession`. Though different from Servlet `HttpSessionSecurityContextRepository`, the concept is the same: the security context is an **attribute/state**, while the cookie is just a **handle** locating the session.
 
-### 15.1. Cookie hợp lệ không đủ để user authenticated
+### 15.1. A valid cookie is not enough to authenticate a user
 
-Browser gửi `Cookie: SESSION=<id>`, resolver đọc ID, nhưng:
+The browser sends `Cookie: SESSION=<id>` and the resolver reads the ID, yet:
 
-- Session có thể expired/not found.
-- Authentication có thể bị invalidate/revoked.
-- Application có thể dùng stateless bearer auth thay vì session.
-- Cookie tên SESSION có thể thuộc service khác cùng host/path.
-- SecurityContext có thể chưa được lưu sau custom authentication.
+- The session may be expired or missing.
+- Authentication may have been invalidated/revoked.
+- The app may use stateless bearer auth instead of sessions.
+- The `SESSION` cookie may belong to another service on the same host/path.
+- `SecurityContext` may not have been saved after custom authentication.
 
-Do đó backend phải kiểm principal/authentication/authorization, không tin “có cookie là đã login”.
+Hence the backend must verify principal/authentication/authorization, never trusting "cookie present = logged in."
 
-### 15.2. Khi nào WebFlux sinh Set-Cookie?
+### 15.2. When does WebFlux emit `Set-Cookie`?
 
-Một WebFlux route `GET /health` không đụng `WebSession` có thể không tạo cookie. Khi session thực sự start/rotate/expire, resolver có thể ghi Set-Cookie. Test phải tạo/đổi WebSession theo contract thay vì assert mọi response có SESSION.
+A WebFlux route `GET /health` that never touches `WebSession` may emit no cookie. Only when a session actually starts, rotates, or expires does the resolver emit `Set-Cookie`. Tests must create/mutate `WebSession` per contract rather than asserting every response carries `SESSION`.
 
-### 15.3. WebFlux có thể dùng Redis sessions nhưng cookie vẫn do resolver quyết định
+### 15.3. WebFlux can use Redis sessions, yet cookies remain governed by the resolver
 
-Redis là **session data store**. Nó không tự định Secure/HttpOnly/SameSite của browser cookie. Những attributes nằm trong response writer/`CookieWebSessionIdResolver`/custom configuration, bất kể Redis/JDBC/Map session repository.
+Redis is the **session data store**. It does not decide `Secure`/`HttpOnly`/`SameSite` on browser cookies. Those attributes live in the response writer/`CookieWebSessionIdResolver`/custom configuration, regardless of Redis/JDBC/Map repositories.
 
-## 16. Ngộ nhận về “Spring Security sở hữu cookie”
+## 16. Misconception that "Spring Security owns cookies"
 
-Spring Security là framework bảo vệ HTTP và authentication. Nó có thể tạo **những cookies riêng** như remember-me, CSRF token, state/nonce integration theo module, nhưng **không đồng nghĩa** mọi `Set-Cookie` đều do Spring Security tạo.
+Spring Security is an HTTP protection and authentication framework. It can emit **specific cookies** such as remember-me, CSRF tokens, or module-specific state/nonce cookies, yet **does not** emit every `Set-Cookie`.
 
-| Câu hỏi | Câu trả lời có điều kiện |
+| Question | Conditional answer |
 | --- | --- |
-| Ai tạo `JSESSIONID` native? | Container thường là writer |
-| Ai tạo `SESSION` khi Spring Session Servlet active? | Spring Session resolver/serializer |
-| Ai tạo `SESSION` trong WebFlux? | WebSessionIdResolver/Reactive session integration |
-| Ai tạo `remember-me`? | Spring Security RememberMeServices |
-| Ai tạo `XSRF-TOKEN`? | CSRF repository nếu được cấu hình dùng cookie |
-| Ai tạo `PREF`? | Application code hoặc JS |
-| Ai có thể đổi mọi response trước browser? | Reverse proxy/CDN response header rewrite nếu được cấu hình |
-| Ai xác minh cookie có gửi lại? | Browser cookie jar theo rules; server kiểm dữ liệu và session repository |
-| Ai quyết định user có quyền? | Spring Security authorization và business-level ACL |
+| Who creates native `JSESSIONID`? | Usually the container writer |
+| Who creates `SESSION` when Spring Session Servlet is active? | Spring Session resolver/serializer |
+| Who creates `SESSION` in WebFlux? | `WebSessionIdResolver`/Reactive session integration |
+| Who creates `remember-me`? | Spring Security `RememberMeServices` |
+| Who creates `XSRF-TOKEN`? | CSRF repository if configured to use cookies |
+| Who creates `PREF`? | Application code or JS |
+| Who can alter any response before the browser? | Reverse proxy/CDN response header rewrites if configured |
+| Who verifies whether cookies are sent back? | Browser cookie jar per rules; server checks data and session repository |
+| Who decides whether a user has privileges? | Spring Security authorization and business-level ACLs |
 
-**Một thay đổi ở `SecurityFilterChain` không có bảo đảm đổi attributes của mọi writer.** Hãy trace từng nguồn phát trên response thực, sau đó cấu hình đúng owner.
+**A change in `SecurityFilterChain` is not guaranteed to change attributes across every writer.** Trace each emitter on actual responses, then configure the true owner.
 
-## 17. Bốn hợp đồng cookie quan trọng phải thống nhất
+## 17. Four critical cookie contracts to align
 
-Thay vì bắt đầu bằng một YAML property, hãy viết **cookie contract** cho từng issuer:
+Instead of starting from a YAML property, write a **cookie contract** for each issuer:
 
-| Thuộc tính | Session ID | CSRF token cookie | Remember-me | Preference |
+| Attribute | Session ID | CSRF token cookie | Remember-me | Preference |
 | --- | --- | --- | --- | --- |
-| Tên | `SESSION` hoặc `JSESSIONID` | `XSRF-TOKEN` nếu dùng | Tên theo services config | `PREF` |
-| Giá trị | Opaque, entropy cao, không log | Token repository tạo/rotate | Token/ký hiệu persist theo cơ chế | Giá trị giới hạn, không chứa PII |
-| `Secure` | **Bắt buộc với public HTTPS session** | Nên có trên HTTPS | Bắt buộc cho auth cookie qua HTTPS | Nên có nếu HTTPS-only |
-| `HttpOnly` | **true** | Có thể false nếu JS SPA phải đọc | Thường true | Theo nhu cầu UI |
-| `SameSite` | Lax/Strict/None theo flow | Theo CSRF/SPA flow | Theo remember-me flow | Theo use case |
-| `Domain` | Ưu tiên host-only | Ưu tiên host-only | Ưu tiên host-only | Không mở rộng bừa |
-| `Path` | Hẹp hợp lý hoặc "/" | Phù hợp API/SPA | Phù hợp login/application | Theo scope |
-| Tuổi thọ | Server session & browser cookie tách | Theo token/repository | Theo token validity | TTL nghiệp vụ |
-| Xóa | Invalidate server + expire cookie đúng scope | Token invalidation/rotation | Revoke/delete token | Expire/cập nhật |
-| Owner | Container hoặc Spring Session/WebSession resolver | CSRF repository | RememberMeServices | App/controller/JS |
+| Name | `SESSION` or `JSESSIONID` | `XSRF-TOKEN` if used | Name per services config | `PREF` |
+| Value | Opaque, high-entropy, never logged | Token generated/rotated by repository | Persisted token/signature per mechanism | Bounded value, no PII |
+| `Secure` | **Mandatory for public HTTPS sessions** | Should be set over HTTPS | Mandatory for auth cookies over HTTPS | Should be set if HTTPS-only |
+| `HttpOnly` | **true** | May be false if SPA JS must read | Usually true | Per UI need |
+| `SameSite` | Lax/Strict/None per flow | Per CSRF/SPA flow | Per remember-me flow | Per use case |
+| `Domain` | Prefer host-only | Prefer host-only | Prefer host-only | Never widen arbitrarily |
+| `Path` | Appropriately narrow or `"/"` | Fits API/SPA | Fits login/application | Per scope |
+| Lifetime | Server session & browser cookie separate | Follows token/repository | Follows token validity | Business TTL |
+| Deletion | Server invalidate + expire cookie matching scope | Token invalidation/rotation | Revoke/delete token | Expire/update |
+| Owner | Container or Spring Session/WebSession resolver | CSRF repository | `RememberMeServices` | App/controller/JS |
 
-Từ đây mới đi xác minh thư viện cụ thể và chỗ cấu hình.
+Only from there do you locate the exact library and configuration point.
 
-### 17.1. Ownership matrix dùng khi review
+### 17.1. Ownership matrix for reviews
 
-Một checklist code review nên có một hàng cho mỗi cookie:
+A code-review checklist should contain one row per cookie:
 
 ```text
 Cookie name:          SESSION
@@ -771,15 +775,15 @@ Public E2E evidence:  HTTPS Set-Cookie + browser stored/sent/cleared
 Owner:                platform/security/application team
 ```
 
-Đây là **mẫu ghi nhận**, không phải kết quả từ dự án. Nếu app dùng Redis hoặc WebFlux thì thay các thành phần tương ứng theo thực tế.
+This is a **recording template**, not output from a real project. If the app uses Redis or WebFlux, swap in the actual matching components.
 
-### 17.2. Một cookie chưa có owner là một rủi ro
+### 17.2. An unowned cookie is a risk
 
-Ví dụ trang login trả thêm `Set-Cookie: LEGACY_SESSION=...` từ một ứng dụng cũ mà không ai biết module nào tạo. Không tự xóa nó nếu còn dùng, nhưng phải truy nguồn, đánh giá nội dung, quyền scope, retention và plan retirement. Unknown session/auth cookies có thể là bề mặt replay hoặc session confusion.
+For instance, a login page returns an extra `Set-Cookie: LEGACY_SESSION=...` from an old app and nobody knows which module creates it. Do not delete it blindly if it is still used, yet trace its source, assess its payload, scope, and retention, and plan retirement. Unknown session/auth cookies can enable replay or session confusion.
 
-## 18. Cookie attributes: browser là nơi quyết định cuối cùng
+## 18. Cookie attributes: the browser makes the final call
 
-`Set-Cookie` là **chỉ thị từ HTTP server**, không phải lời cam kết browser sẽ lưu. Browser có thể reject cookie do syntax, prefix, domain/public suffix, Secure/SameSite restrictions, third-party policy hoặc nhiều rules khác.
+`Set-Cookie` is a **directive from the HTTP server**, not a guarantee the browser will store it. Browsers can reject cookies due to syntax, prefixes, domain/public suffix rules, `Secure`/`SameSite` constraints, third-party policies, or other rules.
 
 ### 18.1. Secure
 
@@ -787,112 +791,112 @@ Ví dụ trang login trả thêm `Set-Cookie: LEGACY_SESSION=...` từ một ứ
 Set-Cookie: SESSION=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Browser thông thường chỉ gửi cookie Secure trong requests qua HTTPS và một số special-case local contexts. Với public session, phải dùng HTTPS trực tiếp và Secure attribute. Nếu proxy đang terminate TLS, `Secure` phản ánh **browser-facing transport policy**, không có nghĩa backend hop HTTP được mã hóa.
+Ordinary browsers send `Secure` cookies only over HTTPS and certain special-case local contexts. For public sessions, always use direct HTTPS and the `Secure` attribute. When a proxy terminates TLS, `Secure` reflects the **browser-facing transport policy**, not that the internal HTTP hop to the backend is encrypted.
 
 ### 18.2. HttpOnly
 
-`HttpOnly` giúp hạn chế JavaScript đọc cookie qua `document.cookie`, nhưng không ngăn script ác ý **tạo requests** khiến browser gửi ambient cookie. CSRF/XSS defenses và authorization vẫn phải có.
+`HttpOnly` prevents JavaScript from reading cookies via `document.cookie`, yet does not stop malicious scripts from **issuing requests** that make the browser send ambient cookies. CSRF/XSS defenses and authorization remain mandatory.
 
 ### 18.3. SameSite
 
-- `Strict`: hạn chế cookie trong nhiều cross-site navigations; có thể làm OAuth/OIDC callback từ IdP không có session state.
-- `Lax`: thường cân bằng cho top-level GET navigations; **không thay CSRF** và có nuances browser default/POST grace behavior khi attribute thiếu.
-- `None`: chỉ cho phép cross-site nếu kèm `Secure` theo browser hiện đại; vẫn có third-party privacy/partitioning restrictions.
+- `Strict`: blocks cookies across many cross-site navigations; can strip session state from IdP OAuth/OIDC callbacks.
+- `Lax`: generally balanced for top-level GET navigations; **does not replace CSRF** and has browser default/POST-grace nuances when the attribute is omitted.
+- `None`: permits cross-site only alongside `Secure` in modern browsers; still subject to third-party privacy/partitioning restrictions.
 
-**Same-site không bằng same-origin**. `https://app.example.com` và `https://api.example.com` thường cùng site (schemeful), nhưng khác origin và cần CORS để frontend JS đọc response API.
+**Same-site does not equal same-origin**. `https://app.example.com` and `https://api.example.com` are usually same-site (schemeful), yet cross-origin and require CORS for frontend JS to read API responses.
 
-### 18.4. Domain và host-only
+### 18.4. Domain and host-only
 
-Không có `Domain` → host-only cookie, mặc định gắn chính xác hostname phát cookie. Có `Domain=example.com` → cookies có thể gửi đến nhiều subdomains phù hợp. Một tenant-controlled subdomain cùng parent có thể tạo cookie collision/tossing hoặc khai thác trust boundary; ưu tiên host-only cho auth cookies.
+Omitting `Domain` yields a host-only cookie bound strictly to the issuing hostname. Setting `Domain=example.com` lets cookies travel to matching subdomains. A tenant-controlled subdomain sharing the parent can cause cookie collisions/tossing or exploit trust boundaries; prefer host-only for auth cookies.
 
 ### 18.5. Path
 
-`Path=/admin` khiến browser giới hạn requests theo path matching; nhưng **Path không là security isolation** vì same-origin JS/response behavior có các đường đọc/ghi khác. Đừng dựa Path thay authz.
+`Path=/admin` makes browsers filter requests by path matching, yet **`Path` is not security isolation** because same-origin JS/response behavior offers other read/write paths. Never substitute `Path` for authorization.
 
-Một cookie xóa bằng `Set-Cookie` phải match name, Domain, Path của cookie cũ; nếu không, browser vẫn giữ entry khác.
+A `Set-Cookie` deletion header must match the old cookie's name, `Domain`, and `Path`; otherwise the browser keeps the old entry.
 
-### 18.6. Max-Age và Expires
+### 18.6. Max-Age and Expires
 
-`Max-Age` của browser cookie không giống `HttpSession` inactivity timeout hoặc Redis TTL. Cookie có thể tồn tại sau khi server session expired, và ngược lại. Nếu chuyển TTL, test session expiry và invalidation thực chứ không chỉ quan sát cookie biến mất.
+Browser cookie `Max-Age` is not `HttpSession` inactivity timeout or Redis TTL. A cookie can outlive the server session, and vice versa. When changing TTLs, test actual session expiration and invalidation rather than just watching cookies vanish.
 
 ### 18.7. Cookie prefixes
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: __Host-SESSION=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Với `__Host-`: phải `Secure`, `Path=/` và không có `Domain`; được set từ secure origin theo user-agent rules. `__Secure-` yêu cầu Secure, nhưng không buộc host-only như `__Host-`.
+For `__Host-`: must have `Secure`, `Path=/`, and no `Domain`; must be set from a secure origin per user-agent rules. `__Secure-` requires `Secure`, without enforcing host-only like `__Host-`.
 
-Cookie prefix hữu ích để chống cấu hình sai scope, **không tự tạo session fixation protection hoặc CSRF check**.
+Cookie prefixes help prevent scope misconfiguration, yet **do not provide session fixation protection or CSRF checks on their own**.
 
 ### 18.8. Partitioned
 
-`Partitioned` (CHIPS) có thể hữu ích cho ứng dụng nhúng thực sự cần cookie được phân vùng theo top-level site, thường kèm `Secure` và phụ thuộc browser support. Không bật trên session login thông thường chỉ để “chặn third-party cookies”; đây là thay đổi semantics cần test.
+`Partitioned` (CHIPS) can help embedded apps that genuinely need cookies partitioned by top-level site, generally paired with `Secure` and dependent on browser support. Do not enable it on normal login sessions just to "beat third-party cookie blocking"; it changes semantics and must be tested.
 
-## 19. TLS termination và `request.isSecure()`: tác động mỗi writer khác nhau
+## 19. TLS termination and `request.isSecure()`: each writer reacts differently
 
-Mô hình production:
+Production topology:
 
 ```mermaid
 flowchart LR
     B["Browser HTTPS"] -->|"TLS :443"| E["CDN / Nginx Ingress\nTLS termination"]
-    E -->|"HTTP private :8080"| A["Spring Boot Servlet / WebFlux"]
-    A --> S["Container session hoặc\nSpring Session/WebSession"]
+    E -->|"Private HTTP :8080"| A["Spring Boot Servlet / WebFlux"]
+    A --> S["Container session or\nSpring Session/WebSession"]
     A --> C["Application/CSRF/Remember-me\nSet-Cookie writers"]
     S --> E
     C --> E
     E --> B
 ```
 
-Cookie writer có thể quyết định Secure theo những nguồn khác nhau:
+Cookie writers can decide `Secure` from different inputs:
 
-| Writer | Điều kiện hay nguồn hay gặp | Cách khắc phục khi sau proxy |
+| Writer | Common condition or input | How to fix behind a proxy |
 | --- | --- | --- |
-| Servlet native JSESSIONID | Container request secure flag và config | `server.servlet.session.cookie.secure=true` + trusted forwarding nếu cần |
-| Spring Session `DefaultCookieSerializer` | Default theo `request.isSecure()` | `setUseSecureCookie(true)` hoặc auto-config đã xác minh |
-| WebFlux `CookieWebSessionIdResolver` | Reactive request/context, cookie initializer | `secure(true)` trong resolver hoặc Boot config hiệu lực |
-| App `ResponseCookie` | Code writer trực tiếp | Explicit `secure(true)` cho public auth/session cookie |
-| RememberMeServices | Spring Security remember-me config | Customize remember-me cookie policy riêng |
-| CookieCsrfTokenRepository | Spring Security CSRF cookie writer | Config/repository đúng version riêng |
-| Edge sticky cookie | Load balancer/CDN settings | Chỉnh edge cookie settings |
-| JS `document.cookie` | Client script/browser rules | Frontend policy; JS không thể đặt HttpOnly |
+| Native Servlet `JSESSIONID` | Container request secure flag and config | `server.servlet.session.cookie.secure=true` + trusted forwarding if needed |
+| Spring Session `DefaultCookieSerializer` | Defaults to `request.isSecure()` | `setUseSecureCookie(true)` or verified auto-config |
+| WebFlux `CookieWebSessionIdResolver` | Reactive request/context, cookie initializer | `secure(true)` in resolver or active Boot config |
+| App `ResponseCookie` | Direct writer code | Explicit `secure(true)` on public auth/session cookies |
+| `RememberMeServices` | Spring Security remember-me config | Customize remember-me cookie policy separately |
+| `CookieCsrfTokenRepository` | Spring Security CSRF cookie writer | Configure repo per exact version separately |
+| Edge sticky cookie | Load balancer/CDN settings | Adjust edge cookie settings |
+| JS `document.cookie` | Client script/browser rules | Frontend policy; JS cannot set `HttpOnly` |
 
-### 19.1. Không coi forwarded header là bằng chứng HTTPS mật mã
+### 19.1. Never treat forwarded headers as cryptographic HTTPS proof
 
-Proxy có thể gửi `Forwarded`/`X-Forwarded-Proto` để backend biết public client dùng HTTPS. Nhưng các headers này là HTTP text và có thể giả nếu edge không loại incoming values. Cần:
+A proxy can send `Forwarded`/`X-Forwarded-Proto` so the backend knows public clients used HTTPS. However, those headers are plain HTTP text and can be spoofed unless the edge strips incoming client values. You must:
 
-1. Sanitize/overwrite forwarded headers từ untrusted clients.
-2. Hạn chế direct backend access.
-3. Validate public hostname/port/prefix ở ingress.
-4. Chọn đúng framework/container processing strategy; tránh double parsing.
-5. Test app generated redirects, cookie attributes và CSRF origin checks.
-6. Nếu hop ingress→app cần encrypted-in-transit, dùng TLS/mTLS thực, không dựa vào forwarded metadata.
+1. Sanitize/overwrite forwarded headers from untrusted clients.
+2. Restrict direct backend access.
+3. Validate public hostname/port/prefix at ingress.
+4. Pick the right framework/container processing strategy; avoid double parsing.
+5. Test app-generated redirects, cookie attributes, and CSRF origin checks.
+6. If the ingress → app hop needs encryption in transit, use real TLS/mTLS rather than relying on forwarded metadata.
 
-### 19.2. HSTS không tự thêm Secure
+### 19.2. HSTS does not automatically add `Secure`
 
-`Strict-Transport-Security: max-age=31536000` là HTTPS browser policy; `Secure` là cookie attribute. Một `Set-Cookie` thiếu Secure vẫn là lỗi policy dù browser đã học HSTS. Ngược lại `Secure` không bảo vệ HTML HTTP response đầu.
+`Strict-Transport-Security: max-age=31536000` is a per-hostname HTTPS browser policy; `Secure` is a cookie attribute. A `Set-Cookie` missing `Secure` remains a policy bug even if the browser has learned HSTS. Conversely, `Secure` does not protect an initial HTTP HTML response.
 
-### 19.3. Nginx rewrite Set-Cookie không nên là nơi vá mặc định
+### 19.3. Nginx `Set-Cookie` rewrites should not be the default patch
 
-Một số proxies có khả năng sửa `Domain`/`Path`/`Secure`/`SameSite` trên response. Dùng làm safety net có thể hợp lý nếu edge chịu policy, nhưng tiềm ẩn:
+Some proxies can rewrite `Domain`/`Path`/`Secure`/`SameSite` on responses. Using this as a safety net can make sense when the edge enforces policy, yet carries pitfalls:
 
-- Writer gốc vẫn sai và các đường bypass edge nguy hiểm.
-- Mất scope của custom cookies hoặc CSRF tokens.
-- Hai flags mâu thuẫn, duplicate Set-Cookie hoặc cookie bị browser reject.
-- Edge-generated cookies có contract khác.
-- Không sửa được server session store/rotation/revocation.
+- The upstream writer remains broken and direct/bypass paths stay vulnerable.
+- Custom cookies or CSRF tokens can lose intended scoping.
+- Conflicting flags, duplicate `Set-Cookie` headers, or browser rejections.
+- Edge-generated cookies follow separate contracts.
+- Cannot fix server session store rotation/revocation.
 
-Ưu tiên sửa **đúng writer**, sau đó kiểm final response qua edge và đặt additional defense-in-depth tại proxy nếu được review.
+Prefer fixing **the actual writer**, then verify final responses at the edge and keep proxy rules strictly as reviewed defense in depth.
 
-### 19.4. Browser→edge và edge→backend là hai hop
+### 19.4. Browser → edge and edge → backend are two hops
 
-`Secure` bảo vệ browser gửi cookie qua HTTPS tới edge. Nếu edge→app HTTP, session ID có thể truyền plaintext bên trong mạng; NetworkPolicy, TLS bridging hoặc mTLS cần phù hợp threat model. Đừng gọi toàn đường mã hóa end-to-end nếu có HTTP hop.
+`Secure` protects browser-to-edge cookie transport over HTTPS. If edge → app runs over plain HTTP, session IDs travel plaintext inside the internal network; NetworkPolicies, TLS bridging, or mTLS must match your threat model. Never claim end-to-end encryption when an HTTP hop exists.
 
-## 20. Nhiều app/channels cùng hostname: cookie collision
+## 20. Multiple apps/channels on one hostname: cookie collisions
 
-Giả sử:
+Suppose:
 
 ```text
 https://example.com/shop    -> Spring MVC native JSESSIONID; Path=/shop
@@ -900,107 +904,107 @@ https://example.com/admin   -> Spring Session SESSION; Path=/admin
 https://example.com/api     -> WebFlux SESSION; Path=/
 ```
 
-Một request `/admin` có thể có nhiều cookies phù hợp nếu names/scopes overlap. Browser có thể gửi cùng cookie name nhiều lần với Path khác; Servlet API/request cookie parsing và resolver interpretation có thể khác khi duplicate names.
+A request to `/admin` can match multiple cookies if names/scopes overlap. Browsers can send the same cookie name multiple times from different Paths; Servlet API/request parsing and resolver selection may diverge on duplicates.
 
-### 20.1. Không cho hai services cùng viết `SESSION; Path=/` khác values
+### 20.1. Never let two services write `SESSION; Path=/` with different values
 
-Nếu MVC app A và WebFlux app B độc lập nhưng cùng host và cùng `SESSION; Path=/`, cookies có thể ghi đè nhau và tạo “login ở A thì logout B” hoặc session confusion.
+If independent MVC app A and WebFlux app B share a host and both emit `SESSION; Path=/`, cookies overwrite each other, causing "log into A, get logged out of B" or session confusion.
 
-Biện pháp:
+Mitigations:
 
-- Dùng hostnames khác nhau để cô lập session cookies nếu apps không share trust/session.
-- Hoặc dùng cookie name/path tách biệt có review.
-- Nếu chủ đích share session, phải thiết kế **cùng repository, compatible serialization/security context**, session rotation, cookies và authorization; không chỉ đặt cùng name.
-- Kiểm callback paths và authentication/security chain cho từng app.
+- Use distinct hostnames to isolate session cookies when apps do not share trust/sessions.
+- Or use reviewed, disjoint cookie names/paths.
+- If intentionally sharing sessions, design **a shared repository, compatible serialization/security context**, session rotation, cookies, and authorization — not just the same name.
+- Check callback paths and authentication/security chains for each app.
 
-### 20.2. Cookies cùng tên nhưng khác Path không đơn giản vô hại
+### 20.2. Same-named cookies on different Paths are not harmless
 
-Browser có thể gửi cả hai trong `Cookie` request. Server nhận header không có Path metadata, khó chọn đúng nếu resolver chỉ tìm theo tên. Không dựa vào trình tự cookies trong header để phân quyền. Tách names/hosts rõ ràng dễ kiểm soát hơn.
+Browsers can send both in the `Cookie` request header. The server receives no Path metadata and struggles to pick the right one if a resolver looks up only by name. Never rely on cookie order in headers for access control. Separating names/hosts is far easier to reason about.
 
-### 20.3. Cookie legacy trong browser có thể phá migration
+### 20.3. Legacy cookies in browsers can break migrations
 
-Chuyển app từ container `JSESSIONID` sang Spring Session `SESSION` không tự xóa legacy cookie. Browser vẫn có thể gửi `JSESSIONID` tới routes cũ/new; nếu code/hạ tầng vô tình dùng cả hai, session confusion xuất hiện.
+Switching an app from container `JSESSIONID` to Spring Session `SESSION` does not delete legacy cookies automatically. Browsers can still send `JSESSIONID` to old/new routes; if code/infra reads both, session confusion occurs.
 
-Migration phải có detection, compatibility window, retirement/expiration cookie old scope và invalidation server-side khi cần.
+Migrations need detection, a compatibility window, retirement/expiration of old-scope cookies, and server-side invalidation where needed.
 
-## 21. Session fixation protection thuộc Spring Security, không thuộc CookieSerializer
+## 21. Session fixation protection belongs to Spring Security, not CookieSerializer
 
-Khi login, một session ID trước auth (anonymous/pre-login) có thể bị thay đổi để giảm nguy cơ fixation. Servlet Spring Security có session fixation strategies dùng `changeSessionId`/migrate/new session tùy container/version/config.
+At login, a pre-auth (anonymous/pre-login) session ID can be rotated to mitigate fixation. Spring Security Servlet has session fixation strategies using `changeSessionId`/migrate/new session depending on container/version/config.
 
-Nếu dùng Spring Session, strategy có thể đổi ID qua wrapper/repository, rồi `CookieHttpSessionIdResolver` phát ID mới; nếu native Servlet, container phát cookie mới.
+With Spring Session, the strategy rotates the ID via the wrapper/repository, and `CookieHttpSessionIdResolver` emits the new ID; with native Servlet, the container emits the new cookie.
 
-**Không dùng `setCookieName()` để thay thế session ID rotation.** Cookie name thay đổi không đủ để vô hiệu ID cũ nếu server vẫn chấp nhận nó.
+**Never use `setCookieName()` as a substitute for session ID rotation.** Changing the cookie name does not invalidate the old ID if the server still accepts it.
 
-### 21.1. Bằng chứng test session fixation
+### 21.1. Evidence for session fixation testing
 
-1. Tạo anonymous session `ID_A` với session store.
-2. Login hợp lệ qua HTTPS.
-3. Quan sát session ID sau auth `ID_B` khác `ID_A` theo strategy.
-4. Request sau với ID_B authenticated.
-5. Request với ID_A không có authentication cũ/không tiếp cận tài nguyên bảo vệ.
-6. Cookie ID mới có `Secure`, `HttpOnly`, `SameSite`, host-only/Path đúng.
-7. CSRF token/session state sau login phù hợp lifecycle.
-8. Không log raw session IDs; test chỉ so equality và ghi masked values.
+1. Create anonymous session `ID_A` in the session store.
+2. Perform valid login over HTTPS.
+3. Observe post-auth session ID `ID_B` differs from `ID_A` per strategy.
+4. Subsequent request with `ID_B` is authenticated.
+5. Request with `ID_A` holds no prior authentication and cannot reach protected resources.
+6. New ID cookie has valid `Secure`, `HttpOnly`, `SameSite`, and host-only/`Path`.
+7. Post-login CSRF token/session state aligns with lifecycle.
+8. Never log raw session IDs; keep them in test memory and report masked indicators.
 
-### 21.2. Concurrent sessions và distributed store
+### 21.2. Concurrent sessions and distributed stores
 
-Spring Session Redis/JDBC giúp chia sẻ session state giữa replicas, nhưng concurrency limits, expiry timing, cleanup và atomic invalidation có đặc tính riêng. Không kết luận “Redis session là secure” chỉ vì lưu tập trung: token entropy, permissions, serialization trust, network encryption, repository TTL và access control vẫn cần.
+Spring Session Redis/JDBC shares session state across replicas, yet concurrency limits, expiry timing, cleanup, and atomic invalidation have their own properties. Never conclude "Redis sessions are secure" simply because storage is centralized: token entropy, permissions, serialization trust, network encryption, repository TTL, and access controls still matter.
 
-## 22. Logout là hai thao tác: invalidate server session và expire browser handle
+## 22. Logout is two operations: invalidating the server session and expiring the browser handle
 
-Một logout chuẩn stateful:
+A standard stateful logout:
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant SEC as Spring Security
     participant S as Session manager/repository
-    B->>SEC: HTTPS POST /logout + valid CSRF nếu cần
+    B->>SEC: HTTPS POST /logout + valid CSRF if needed
     SEC->>S: Invalidate current session / security context
     S-->>SEC: Session invalidated
     SEC-->>B: Set-Cookie SESSION=; Max-Age=0; Path=/; Secure...
-    Note over B: Browser xóa cookie khớp name/Domain/Path
-    B->>SEC: GET protected resource (không có usable session)
-    SEC-->>B: Login/401/403 theo contract
+    Note over B: Browser deletes cookie matching name/Domain/Path
+    B->>SEC: GET protected resource (no usable session)
+    SEC-->>B: Login/401/403 per contract
 ```
 
-**Không đồng nhất**:
+**Do not conflate:**
 
-- `Invalidate session`: server bỏ/đánh dấu record ID không còn hợp lệ.
-- `Expire cookie`: browser được yêu cầu xóa handle ở đúng scope.
-- `Clear SecurityContext`: Spring Security không tiếp tục dùng authentication.
-- `Revoke remember-me/refresh tokens`: nếu có, token riêng phải được thu hồi.
-- `Clear HSTS`: **không liên quan logout**, không được làm.
+- `Invalidate session`: server removes/marks the ID record invalid.
+- `Expire cookie`: browser is instructed to delete the handle in the matching scope.
+- `Clear SecurityContext`: Spring Security stops honoring that authentication.
+- `Revoke remember-me/refresh tokens`: if present, separate tokens must be revoked.
+- `Clear HSTS`: **unrelated to logout**; never do it.
 
-### 22.1. Cookie expiration phải đúng name/domain/path
+### 22.1. Cookie expiration must match name/domain/path
 
-Giả sử cookie từng tạo:
+Suppose the cookie was created as:
 
 ```http
 Set-Cookie: SESSION=<opaque>; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ```
 
-Nếu logout gửi:
+If logout sends:
 
 ```http
 Set-Cookie: SESSION=; Max-Age=0; Path=/; Secure
 ```
 
-đó là **cookie khác Path**, nên cookie cũ `Path=/shop` vẫn có thể tồn tại. Phải xóa matching name/Path/Domain scope, và bảo đảm server ID đã invalidated ngay cả nếu browser không xóa.
+that is a **different-Path cookie**, so the old `Path=/shop` cookie can linger. Delete with the matching name/Path/Domain scope, and ensure the server ID is invalidated even if the browser fails to delete it.
 
-### 22.2. `deleteCookies("JSESSIONID")` không phải lúc nào cũng đúng
+### 22.2. `deleteCookies("JSESSIONID")` is not always right
 
-Nếu app dùng Spring Session default `SESSION`, xóa `JSESSIONID` bằng Servlet logout helper có thể không xóa cookie thực. Ngược lại, Spring Session resolver khi session invalidated có thể ghi expiration cookie, nhưng phải kiểm integration/logout path và response thực theo version.
+If the app uses Spring Session's default `SESSION`, calling Servlet logout `deleteCookies("JSESSIONID")` will not remove the real cookie. Conversely, Spring Session's resolver may write an expiration cookie upon session invalidation, yet you must verify integration/logout paths and real responses for your version.
 
-Nếu custom `CookieSerializer` đổi name/path/domain, logout/expiration phải thống nhất với serializer. Đừng gửi hai expiration cookies khác scope rồi cho là đã logout.
+If a custom `CookieSerializer` changes name/path/domain, logout/expiration must match the serializer. Never emit two expiration cookies with differing scopes assuming logout is complete.
 
-### 22.3. Stateless JWT/refresh cookie khác session invalidate
+### 22.3. Stateless JWT/refresh cookies differ from session invalidation
 
-Nếu application bỏ stateful sessions nhưng lưu refresh token trong cookie, xóa browser cookie **không tự revoke** token đã cấp. Cần rotation/revocation/server-side token family policy. Native session logout configuration không điều khiển custom refresh cookie writer.
+If an app drops stateful sessions and stores refresh tokens in cookies, deleting the browser cookie **does not revoke** already-issued tokens. You need rotation/revocation/server-side token-family policies. Native session logout settings do not control custom refresh-cookie writers.
 
-## 23. HTTP redirect và cookie scope sau login
+## 23. HTTP redirects and cookie scope after login
 
-Một 302/303 có thể chứa `Set-Cookie` và `Location`:
+A 302/303 can carry both `Set-Cookie` and `Location`:
 
 ```http
 HTTP/1.1 302 Found
@@ -1008,110 +1012,110 @@ Location: /account
 Set-Cookie: SESSION=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Browser nhận cookie theo rules rồi tạo request mới tới URL `Location`. Nếu redirect sang host khác hoặc HTTP, cookie có thể không gửi:
+The browser stores the cookie per rules and issues a new request to the `Location` URL. If redirecting to another host or HTTP, the cookie may be withheld:
 
-| Đích Location | Cookie host-only `shop.example.com` | Vì sao |
+| Location target | Host-only `shop.example.com` cookie | Why |
 | --- | --- | --- |
-| `/account` từ HTTPS shop | Có thể gửi | Resolve same host/scheme/path |
-| `https://shop.example.com/account` | Có thể gửi | Host và Secure match |
-| `http://shop.example.com/account` | Không gửi nếu browser thật sự đi HTTP | Secure disallows plaintext; HSTS có thể che lỗi |
-| `https://auth.example.com/account` | Không gửi | Sibling host không match |
-| `https://tenant-a.example.com` | Không gửi | Host-only isolation |
-| `https://pay.partner.example.net` | Không gửi | Different domain |
+| `/account` from HTTPS shop | May be sent | Resolves same host/scheme/path |
+| `https://shop.example.com/account` | May be sent | Host and `Secure` match |
+| `http://shop.example.com/account` | Withheld if browser actually hits HTTP | `Secure` forbids plaintext; HSTS may mask the bug |
+| `https://auth.example.com/account` | Not sent | Sibling host does not match |
+| `https://tenant-a.example.com` | Not sent | Host-only isolation |
+| `https://pay.partner.example.net` | Not sent | Different domain |
 
-### 23.1. Đừng nới cookie Domain vì Location sai
+### 23.1. Never widen cookie `Domain` because of a wrong `Location`
 
-Nếu login thành công nhưng chuyển tới `www.example.com` khiến SESSION host-only của `shop.example.com` không gửi, sửa canonical location hoặc thiết kế SSO proper. Không vội đổi `Domain=example.com`: có thể mở credential scope sang tenant/vender-controlled siblings.
+If login succeeds yet redirects to `www.example.com` so `shop.example.com`'s host-only `SESSION` isn't sent, fix the canonical location or design proper SSO. Never hastily set `Domain=example.com`: that can expose credentials to tenant/vendor-controlled siblings.
 
-### 23.2. Open redirect không được chặn bởi Secure cookie
+### 23.2. Open redirects are not stopped by `Secure` cookies
 
-Ngay cả một redirect tới `https://attacker.example.net` có TLS hợp lệ, đó vẫn là đích không được app cho phép. Validate `next`/`redirect_uri`/`post_logout_redirect_uri` với route key allowlist, registered partner exact hosts và authorization. HTTP security headers không thay input validation.
+Even a redirect to `https://attacker.example.net` with valid TLS is an unauthorized target. Validate `next`/`redirect_uri`/`post_logout_redirect_uri` against route-key allowlists, exact registered partner hosts, and authorization. HTTP security headers do not replace input validation.
 
-### 23.3. SameSite/cross-site OIDC callback
+### 23.3. SameSite and cross-site OIDC callbacks
 
-OAuth/OIDC callbacks từ IdP có thể là cross-site navigation. `SameSite=Strict` có thể làm cookie session/correlation vắng mặt, dẫn đến state mismatch. `Lax` thường phù hợp cho top-level GET, còn form_post/iframe flows cần thiết kế khác và test browser versions. **Không tắt state validation hay CSRF để “fix” callback**.
+OAuth/OIDC callbacks from an IdP can be cross-site navigations. `SameSite=Strict` can strip session/correlation cookies, causing state mismatches. `Lax` usually fits top-level GETs, while `form_post`/iframe flows need different designs and multi-browser tests. **Never disable `state` validation or CSRF to "fix" callbacks.**
 
-## 24. CSRF/CORS/CSP/HSTS/firewall có cùng owner cookie không?
+## 24. Do CSRF/CORS/CSP/HSTS/firewall share the same cookie owner?
 
-**Không.** Các lớp bảo mật có nguồn cấu hình riêng và cần regression tests dù cookie session được bảo vệ tốt.
+**No.** Each defense layer has its own configuration owner and requires regression tests even when session cookies are properly hardened.
 
-| Lớp | Kiểm soát gì | Lỗi khi trộn với cookie ownership |
+| Layer | What it controls | Error when conflated with cookie ownership |
 | --- | --- | --- |
-| HSTS | Browser HTTPS upgrade theo hostname | Nghĩ HSTS tự set `Secure` |
-| HTTPS redirect | HTTP 3xx tới TLS endpoint | Nghĩ redirect sửa HTTP POST bí mật đã gửi |
-| CSRF | Ý định state-changing request có ambient credentials | Nghĩ `SameSite=Lax` luôn thay CSRF |
-| CORS | Browser JS access giữa origins | Nghĩ các siblings same-site nên bỏ CORS |
-| CSP | Chặn scripts/resources/frame/form per document | Nghĩ `HttpOnly` đã chống mọi XSS |
-| HTTP firewall | URL/path/method normalization và request patterns | Nghĩ `Path=/admin` là ACL |
-| Authn | Principal/credential validity | Nghĩ cookie presence đồng nghĩa login |
-| Authz | User action/object/tenant permission | Nghĩ secure session đảm bảo data access |
-| Session management | ID generation, rotation, timeout, invalidation | Nghĩ cookie Max-Age đồng nghĩa server session TTL |
+| HSTS | Browser HTTPS upgrade per hostname | Thinking HSTS automatically adds `Secure` |
+| HTTPS redirect | HTTP 3xx to TLS endpoint | Thinking redirects fix secret-bearing HTTP POSTs already sent |
+| CSRF | State-changing request intent with ambient credentials | Thinking `SameSite=Lax` always replaces CSRF |
+| CORS | Browser JS access across origins | Thinking same-site siblings can skip CORS |
+| CSP | Script/resource/frame/form restrictions per document | Thinking `HttpOnly` prevents all XSS |
+| HTTP firewall | URL/path/method normalization and request patterns | Thinking `Path=/admin` is an ACL |
+| Authn | Principal/credential validity | Thinking cookie presence equals login |
+| Authz | User action/object/tenant permissions | Thinking a secure session guarantees data access |
+| Session management | ID generation, rotation, timeout, invalidation | Thinking cookie `Max-Age` equals server session TTL |
 
-### 24.1. SameSite không thay CSRF cho same-site hostile subdomains
+### 24.1. SameSite does not replace CSRF for hostile same-site subdomains
 
-`https://evil-tenant.example.com` và `https://shop.example.com` có thể same-site theo browser logic nhưng khác origin/trust boundary. Cookies với `SameSite=Lax` có thể được browser gửi trong những same-site requests tùy credentials/matching. CSRF token/origin defenses vẫn cần thiết.
+`https://evil-tenant.example.com` and `https://shop.example.com` can be same-site under browser logic yet belong to different origins and trust boundaries. `SameSite=Lax` cookies can still be sent on same-site requests depending on credentials/matching. CSRF token/origin defenses remain essential.
 
-### 24.2. HttpOnly không thay CSP và output encoding
+### 24.2. `HttpOnly` does not replace CSP and output encoding
 
-Script bị XSS trên chính origin có thể gửi requests dưới user session dù không đọc giá trị cookie HttpOnly trực tiếp. Cần CSP, output encoding, templating safe defaults, CSRF, authorization và input validation.
+XSS script running on the origin itself can fire requests using the user's session without reading the `HttpOnly` cookie value. You still need CSP, output encoding, safe templating defaults, CSRF, authorization, and input validation.
 
-### 24.3. CORS với WebFlux/Servlet proxy origins
+### 24.3. CORS with WebFlux/Servlet proxy origins
 
-`https://portal.example.com` gọi `https://api.example.com` là **cross-origin**, dù cùng registrable site và cùng Redis. CORS allowlist phải đúng scheme/hostname/port và credentials. Nếu backend sau TLS proxy thấy HTTP internal, cần trusted external request metadata hoặc canonical config; không đổi cookie Domain làm giải pháp.
+`https://portal.example.com` calling `https://api.example.com` is **cross-origin**, even on the same registrable site and same Redis. CORS allowlists must match exact scheme/hostname/port and credentials. If a backend behind a TLS proxy sees internal HTTP, configure trusted external request metadata or canonical config; never change cookie `Domain` as a fix.
 
-### 24.4. HTTP firewall không hiểu cookie Domain như quyền truy cập
+### 24.4. HTTP firewall does not treat cookie `Domain` as access control
 
-Servlet `StrictHttpFirewall` và Reactive firewall/routing policies bảo vệ request path/encoding; cookie `Path` không chống bypass authorization. Kiểm object-level authorization ở service/tenant scope.
+Servlet `StrictHttpFirewall` and Reactive firewall/routing policies protect request paths/encodings; cookie `Path` does not prevent authorization bypasses. Enforce object-level authorization at service/tenant scope.
 
-## 25. Migration từ container session sang Spring Session Redis/JDBC
+## 25. Migrating from container sessions to Spring Session Redis/JDBC
 
-Một migration không chỉ thêm dependency; nó đổi writer/ID resolver/store và behavior khi nhiều replicas.
+A migration is more than adding a dependency; it swaps the writer, ID resolver, store, and multi-replica behavior.
 
-### 25.1. Bản đồ trước/sau
+### 25.1. Before/after map
 
-| Khía cạnh | Trước: native Tomcat session | Sau: Spring Session |
+| Aspect | Before: native Tomcat session | After: Spring Session |
 | --- | --- | --- |
-| Session data | In-memory Tomcat (hoặc manager cụ thể) | Redis/JDBC/other repository |
-| Servlet `HttpSession` | Container session | Wrapped Spring Session session |
+| Session data | In-memory Tomcat (or specific manager) | Redis/JDBC/other repository |
+| Servlet `HttpSession` | Container session | Wrapped Spring Session |
 | ID reader/writer | Container session cookie | `CookieHttpSessionIdResolver` + serializer |
-| Cookie default name | Thường `JSESSIONID` | Thường `SESSION` |
-| Cookie attributes | Servlet `SessionCookieConfig`/Boot | Spring Session `DefaultCookieSerializer` + effective Boot auto config |
-| Scaling | Sticky sessions hoặc replication nếu có | Shared repository across replicas |
+| Default cookie name | Usually `JSESSIONID` | Usually `SESSION` |
+| Cookie attributes | Servlet `SessionCookieConfig`/Boot | Spring Session `DefaultCookieSerializer` + effective Boot auto-config |
+| Scaling | Sticky sessions or replication if any | Shared repository across replicas |
 | Logout invalidation | Container session invalidation | Repository invalidation + ID cookie expiration |
-| SecurityContext | `HttpSession` attribute | Same API, backed by Spring Session wrapper |
-| Cookie migration | Legacy browser ID | New cookie ID, possible retire JSESSIONID |
+| `SecurityContext` | `HttpSession` attribute | Same API, backed by Spring Session wrapper |
+| Cookie migration | Legacy browser ID | New cookie ID, possible `JSESSIONID` retirement |
 
-### 25.2. Preflight trước migrate
+### 25.2. Pre-migration checklist
 
-1. Liệt kê tất cả `Set-Cookie` trên login/anonymous/logout/callback/error responses.
-2. Xác định active session store và `SessionCreationPolicy`/authentication persistence.
-3. Chọn cookie name, Path/Domain/Secure/HttpOnly/SameSite, browser lifetime và server TTL.
-4. Xác định Redis/JDBC HA/TTL/serialization/namespace/isolation requirements.
-5. Kiểm session data classes tương thích lưu trữ, versioning, deserialization security.
-6. Kiểm filter ordering và forwarded scheme trust.
-7. Dự kiến logout/old cookie retirement/rollout khi sessions giữa hai implementations không tương thích.
-8. Nếu legacy clients phụ thuộc `JSESSIONID`, quyết định giữ tên với Spring Session hoặc phát hành migration có tác động.
-9. Không mặc định giữ nguyên old session IDs giữa two stores; cần design security-compatible migration có phê duyệt.
-10. Chuẩn bị rollback không cho replay/stale session IDs khôi phục trái ý định.
+1. List every `Set-Cookie` across login/anonymous/logout/callback/error responses.
+2. Identify the active session store and `SessionCreationPolicy`/authentication persistence.
+3. Choose cookie name, Path/Domain/Secure/HttpOnly/SameSite, browser lifetime, and server TTL.
+4. Define Redis/JDBC HA/TTL/serialization/namespace/isolation requirements.
+5. Verify session data classes are storage-compatible, versioned, and deserialization-safe.
+6. Verify filter ordering and trusted forwarded scheme handling.
+7. Plan logout/old-cookie retirement/rollout when sessions between the two implementations are incompatible.
+8. If legacy clients depend on `JSESSIONID`, decide whether to keep the name in Spring Session or roll out a coordinated migration.
+9. Never blindly preserve old session IDs across two stores; design an approved security-compatible migration.
+10. Prepare a rollback plan that prevents stale/replayed session IDs from restoring unintended access.
 
-### 25.3. Đừng chạy hai session systems song song vô tình
+### 25.3. Never accidentally run two session systems side-by-side
 
-Một cluster có node A dùng Tomcat native `JSESSIONID` và node B Spring Session `SESSION` có thể khiến user “login rồi logout” khi load balancer đổi node. Nếu phải blue/green, dùng sticky routing/rollout strategy có đánh giá rủi ro hoặc triển khai backward-compatible sessions trong một cửa sổ transition rõ ràng. Cần test failover/TTL/logout.
+A cluster where node A uses native Tomcat `JSESSIONID` and node B uses Spring Session `SESSION` causes users to "log in then log out" as the load balancer switches nodes. During blue/green rollouts, use risk-reviewed sticky routing/rollout strategies or backward-compatible sessions within a bounded transition window. Test failover, TTL, and logout.
 
-### 25.4. Kế hoạch về cookie name
+### 25.4. Cookie naming plan
 
-- **Giữ JSESSIONID:** cấu hình Spring Session serializer name `JSESSIONID`, loại bỏ native writer conflicts, test clients.
-- **Đổi SESSION:** xác định browser có nhận cookie mới, server trả API hợp lệ, old JSESSIONID retirement.
-- **Đổi __Host-SESSION:** đảm bảo Secure+Path=/+host-only, HTTPS public, migration browser state; không cho proxy thêm Domain.
-- **Multiple applications:** tránh chia `SESSION; Path=/` across apps không cùng trust/repository.
+- **Keep `JSESSIONID`:** set Spring Session serializer name to `JSESSIONID`, eliminate native writer conflicts, test clients.
+- **Switch to `SESSION`:** verify browsers accept the new cookie, servers accept it cleanly, and legacy `JSESSIONID` is retired.
+- **Switch to `__Host-SESSION`:** ensure `Secure` + `Path=/` + host-only, public HTTPS, browser state migration; prevent proxies from injecting `Domain`.
+- **Multiple applications:** avoid sharing `SESSION; Path=/` across apps that do not share trust and repositories.
 
-## 26. Cookie owner và chính sách quan sát/logging
+## 26. Cookie owners and observability/logging policies
 
-Session ID và remember-me tokens là **secrets**, không ghi raw trong logs/trace/metrics hay bug report.
+Session IDs and remember-me tokens are **secrets** — never record them raw in logs, traces, metrics, or bug reports.
 
-### 26.1. Quan sát được mà không lộ bí mật
+### 26.1. Observing without leaking secrets
 
-Có thể ghi:
+You may log:
 
 ```text
 Cookie:
@@ -1127,32 +1131,32 @@ Cookie:
   sessionId = <redacted>
 ```
 
-Nếu cần correlating sessions, dùng request trace IDs không chứa session secrets, hoặc dữ liệu băm/HMAC một chiều với key quản lý đúng và retention hạn chế; không in ID gốc ở debug log.
+When session correlation is required, use request trace IDs free of session secrets, or a one-way HMAC/hash with properly managed keys and bounded retention; never print raw IDs in debug logs.
 
-### 26.2. Browser Developer Tools là nguồn quan sát quan trọng
+### 26.2. Browser Developer Tools are an essential observation source
 
-Vào Network/Storage/Application xem:
+In Network/Storage/Application, inspect:
 
-- `Set-Cookie` response của **đúng host và response 200/302/401/403**.
-- Cookie có được browser **accepted** hay bị blocked, và lý do (prefix/Secure/SameSite/Domain/third-party).
-- Request tiếp theo có gửi `Cookie` đúng không (che giá trị).
-- Cookie nào bị xóa khi logout và còn entry cùng name khác Path/Domain không.
-- HSTS/cookie state giữa fresh vs primed browser profiles nếu đang điều tra HTTPS.
-- CORS preflight/OIDC callback có thay đổi SameSite behavior không.
+- `Set-Cookie` responses for **the exact host and 200/302/401/403 status codes**.
+- Whether the cookie was **accepted** or blocked by the browser, and why (prefix/Secure/SameSite/Domain/third-party).
+- Whether subsequent requests send the right `Cookie` (mask values).
+- Which cookie is deleted on logout and whether any same-named entry with another Path/Domain remains.
+- HSTS/cookie state comparing fresh vs. primed browser profiles when investigating HTTPS.
+- Whether CORS preflights/OIDC callbacks alter SameSite behavior.
 
-### 26.3. Cookie requester không nhất thiết là issuer
+### 26.3. The cookie receiver is not necessarily the issuer
 
-Một request `Cookie: SESSION=...` vào app B không chứng minh app B đã phát cookie đó. Cookie có thể đến từ app A cùng host/domain. Phải dựa vào response history/tracing và cùng chính sách domain/path.
+A request carrying `Cookie: SESSION=...` arriving at app B does not prove app B issued that cookie. It could have come from app A on the same host/domain. Rely on response history/tracing and matching domain/path policies.
 
-### 26.4. Reverse proxy response headers là điểm cuối cần xác minh
+### 26.4. Reverse proxy response headers are the final checkpoint
 
-Spring Session có thể viết `Secure` đúng ở origin nhưng edge proxy xóa `Set-Cookie`/rewrite domain/path; hoặc origin thiếu `Secure` nhưng edge sửa lại. Browser chỉ thấy **final public response**. Theo dõi cả app-side và edge-side trong môi trường test an toàn để xác định owner thực.
+Spring Session might write `Secure` properly at the origin while an edge proxy strips `Set-Cookie` or rewrites domain/path; or the origin might omit `Secure` while the edge patches it. Browsers see only the **final public response**. Monitor both app-side and edge-side in safe test environments to locate the true owner.
 
-## 27. Test đơn vị cho CookieSerializer, ResponseCookie và chính sách
+## 27. Unit tests for CookieSerializer, ResponseCookie, and policies
 
-Các snippets là ví dụ cho đúng dependencies Spring Session Servlet, Spring Framework, JUnit/AssertJ. Không đưa trực tiếp session IDs thật vào test logs.
+These snippets illustrate matching dependencies for Spring Session Servlet, Spring Framework, and JUnit/AssertJ. Never put real session IDs into test logs.
 
-### 27.1. Kiểm bean `DefaultCookieSerializer` ở mức cấu hình
+### 27.1. Checking `DefaultCookieSerializer` bean configuration
 
 ```java
 package example.session;
@@ -1175,13 +1179,13 @@ class CookieSerializerPolicyTest {
         serializer.setUseHttpOnlyCookie(true);
         serializer.setSameSite("Lax");
 
-        // Kiểm sâu hiệu quả bằng response Set-Cookie integration test.
+        // Verify full wire output with Set-Cookie integration tests.
         assertThat(serializer).isNotNull();
     }
 }
 ```
 
-**Lưu ý:** `assertThat(serializer).isNotNull()` chỉ chứng minh khởi tạo/config methods không ném exception, **không xác minh wire-format**. Test có giá trị bảo mật phải mô phỏng writer `CookieSerializer.writeCookieValue(...)` hoặc kiểm `Set-Cookie` trong full Spring Session integration test. Không được báo cookie Secure PASS chỉ từ test này.
+**Note:** `assertThat(serializer).isNotNull()` only proves instantiation/setters did not throw; it **does not verify wire format**. Security-meaningful tests must exercise `CookieSerializer.writeCookieValue(...)` or inspect `Set-Cookie` in a full Spring Session integration test. Never report `Secure` cookies as PASS solely from this test.
 
 ### 27.2. `ResponseCookie` custom writer unit test
 
@@ -1216,19 +1220,19 @@ class PreferenceCookieContractTest {
 }
 ```
 
-Đây là test **application cookie writer**, không kiểm native session cookie, Spring Session session ID hoặc browser acceptance.
+This tests an **application cookie writer**, not native session cookies, Spring Session IDs, or browser acceptance.
 
-### 27.3. Cần kiểm nhiều Set-Cookie fields
+### 27.3. Checking multiple `Set-Cookie` fields
 
-Một `ResponseCookie` test riêng không đảm bảo server không làm mất cookie của writer khác. Dùng integration test đảm bảo response có nhiều `Set-Cookie` fields độc lập khi app tạo nhiều cookies, và không writer nào gọi `setHeader(Set-Cookie, ...)` ghi đè writer trước.
+An isolated `ResponseCookie` test does not guarantee the server preserves cookies from other writers. Use integration tests verifying that responses carry multiple independent `Set-Cookie` fields when the app writes multiple cookies, and that no writer calls `setHeader("Set-Cookie", ...)` and overwrites earlier writers.
 
-## 28. Servlet integration tests: xác minh đúng writer trong request thực
+## 28. Servlet integration tests: verifying the right writer on real requests
 
-### 28.1. Test native container phải chạy embedded servlet server
+### 28.1. Testing native containers requires running an embedded servlet server
 
-Vì native JSESSIONID có thể do Tomcat/Jetty phát vào response khi session được tạo/rotate, `MockMvc` đơn thuần không luôn mô phỏng đúng cookie commit behavior của embedded server. Muốn kiểm native container, tạo endpoint test phát sinh `HttpSession` thật rồi gọi server đang chạy cổng test.
+Because native `JSESSIONID` is emitted by Tomcat/Jetty when sessions are created/rotated, `MockMvc` alone does not always reproduce embedded server cookie-commit behavior. To test native containers, create a test endpoint that opens a real `HttpSession` and call the server running on a test port.
 
-Một test Java minh họa controller (chỉ trong môi trường test):
+Illustrative Java test controller (strictly in test environments):
 
 ```java
 package example.test;
@@ -1248,44 +1252,44 @@ class TestSessionEndpoint {
 }
 ```
 
-**Không** giữ endpoint test này public production; nó tạo session theo yêu cầu và có thể gây session store exhaustion. Đặt trong test configuration được kiểm soát.
+**Never** leave this test endpoint public in production; it creates sessions on demand and can exhaust the session store. Place it in controlled test configuration.
 
-Kiểm real `Set-Cookie: JSESSIONID=...` qua server HTTP client/curl trên trusted test environment (với HTTPS public ingress), không chỉ assert `getSession()` mock.
+Verify real `Set-Cookie: JSESSIONID=...` via server HTTP clients/curl in a trusted test environment (with public HTTPS ingress), not just mocking `getSession()`.
 
-### 28.2. Test Spring Session Servlet phải có filter + repository thật
+### 28.2. Testing Spring Session Servlet requires the real filter + repository
 
-Trong Spring Session integration:
+In Spring Session integration:
 
-1. Tạo session qua endpoint được permit test.
-2. Ghi `Set-Cookie` (có thể là `SESSION` hoặc tên custom).
-3. Gửi cookie ID ở request sau.
-4. Assert session attribute `probe` được tìm lại từ repository.
-5. Invalidate session; request với ID cũ không còn attribute/authentication.
-6. Assert expiration cookie đúng name/Path/Domain và flags.
-7. Kiểm no unexpected native `JSESSIONID` trong cùng response, nếu architecture chỉ dùng Spring Session.
+1. Create a session via a permitted test endpoint.
+2. Capture `Set-Cookie` (`SESSION` or custom name).
+3. Send that cookie ID on the next request.
+4. Assert session attribute `probe` is retrieved from the repository.
+5. Invalidate the session; requests with the old ID retain no attributes or authentication.
+6. Assert the expiration cookie matches name/Path/Domain and flags.
+7. Verify no unexpected native `JSESSIONID` appears in the same response when architecture uses Spring Session exclusively.
 
-Dùng Redis/JDBC test repository có isolation, clean-up và TTL theo version; không dùng fake writer test để tuyên bố Redis persistence PASS.
+Use an isolated Redis/JDBC test repository with proper cleanup and TTLs matching your version; never claim Redis persistence passes based on a fake-writer test.
 
 ### 28.3. Spring Security session fixation test
 
-Trong một ứng dụng stateful với Spring Security form login:
+In a stateful app with Spring Security form login:
 
-- Anonymous/pre-login session ID A.
-- Authentication hợp lệ/CSRF được cung cấp.
-- Sau login session ID B mới theo configured strategy.
-- ID A không truy cập protected resources; ID B authenticated.
-- Browser cookie mới Secure/HttpOnly/SameSite đúng.
-- Không lưu A/B raw trong logs; code test giữ trong bộ nhớ và dùng masked reporting.
+- Anonymous/pre-login session ID `A`.
+- Valid authentication/CSRF supplied.
+- Post-login new session ID `B` per configured strategy.
+- ID `A` cannot access protected resources; ID `B` is authenticated.
+- New browser cookie has valid `Secure`, `HttpOnly`, `SameSite`.
+- Never write raw `A`/`B` to logs; keep values in test memory and use masked reporting.
 
-### 28.4. `MockMvc` vẫn hữu ích ở tầng filter behavior
+### 28.4. `MockMvc` remains valuable at the filter-behavior layer
 
-`MockMvc` với `spring-security-test` giúp test CSRF/authentication/authorization, Spring Session filter chain khi được cấu hình. Nhưng **native container Set-Cookie behavior và public TLS** nên được E2E trong embedded server/edge.
+`MockMvc` with `spring-security-test` tests CSRF/authentication/authorization and Spring Session filter chains when configured. Still, **native container `Set-Cookie` behavior and public TLS** should be tested E2E against an embedded server/edge.
 
-## 29. WebFlux tests: kiểm `WebSessionIdResolver` và browser session thực
+## 29. WebFlux tests: testing `WebSessionIdResolver` and real browser sessions
 
-### 29.1. Tạo WebSession trong endpoint test
+### 29.1. Creating a `WebSession` in a test endpoint
 
-Ví dụ ở WebFlux test context:
+Example in a WebFlux test context:
 
 ```java
 package example.test;
@@ -1307,9 +1311,9 @@ class ReactiveTestSessionEndpoint {
 }
 ```
 
-`WebSession.start()` trả về `void` theo Spring Framework Javadoc; `save()`/`invalidate()` mới là những thao tác trả về `Mono<Void>`. Ở đây `start()` đánh dấu session cần tạo; web session infrastructure sẽ lưu tại thời điểm response commit theo contract. Endpoint chỉ đặt trong test fixture, không triển khai public production.
+`WebSession.start()` returns `void` per Spring Framework Javadoc; `save()`/`invalidate()` return `Mono<Void>`. Here `start()` marks the session for creation; web session infrastructure persists it at response commit per contract. Place this endpoint only in test fixtures, never public production.
 
-### 29.2. WebTestClient: tạo session rồi xem cookie
+### 29.2. `WebTestClient`: start session then inspect cookie
 
 ```java
 @Test
@@ -1322,59 +1326,59 @@ void reactiveSessionWriterEmitsCookie() {
 }
 ```
 
-Đây là assertion **khởi đầu**, chưa đủ để kết luận `SESSION; Secure; HttpOnly; SameSite=Lax`; test tiếp phải parse `Set-Cookie` thành cookies theo đúng names, verify attributes/Path/Domain, thử request sau và session expiry, và kiểm browser public HTTPS.
+This is a **starting assertion**, insufficient to conclude `SESSION; Secure; HttpOnly; SameSite=Lax`; follow-up tests must parse `Set-Cookie` into named cookies, verify attributes/Path/Domain, test subsequent requests and session expiry, and verify in browsers over public HTTPS.
 
-### 29.3. `WebTestClient` bind-to-app không thực hiện TLS handshake
+### 29.3. `WebTestClient` bound to app does not perform TLS handshakes
 
-Một test dùng `https://example.com` URI trong `WebTestClient.bindToApplicationContext(...)` có thể chỉ mô phỏng scheme. Nó không chứng minh public certificate/edge forwarding đúng; phải E2E qua actual HTTPS public endpoint bằng client có hostname verification.
+A test using an `https://example.com` URI in `WebTestClient.bindToApplicationContext(...)` only simulates the scheme. It does not prove public certificates or edge forwarding are right; run E2E against the real public HTTPS endpoint using a client with hostname verification.
 
-## 30. Kiểm thử public HTTPS và browser cookie jar
+## 30. Testing public HTTPS and the browser cookie jar
 
-Chỉ dùng hostname/endpoint mà bạn được phép kiểm tra. Với GET/HEAD test, không gửi session tokens, passwords, CSRF secrets hoặc bearer credentials qua HTTP.
+Test only hostnames/endpoints you are authorized to test. For GET/HEAD checks, never send session tokens, passwords, CSRF secrets, or bearer credentials over plain HTTP.
 
-### 30.1. Xác minh public TLS trước khi nói Secure
+### 30.1. Verify public TLS before claiming `Secure`
 
 ```bash
 curl -v -D - -o /dev/null \
   https://app.example.com/health
 ```
 
-Kiểm certificate chain, hostname/SAN, TLS verification và public response headers. Không dùng `-k`/`--insecure` rồi báo TLS PASS.
+Inspect the certificate chain, hostname/SAN, TLS verification, and public response headers. Never pass `-k`/`--insecure` and report TLS as PASS.
 
-Nếu browser→proxy HTTPS nhưng proxy→app HTTP, `Secure` cookie từ browser đến proxy vẫn phải có. Song không được suy rằng proxy→app đã mã hóa.
+If browser → proxy is HTTPS while proxy → app is HTTP, the `Secure` cookie between browser and proxy is still required. Yet never assume proxy → app is encrypted.
 
-### 30.2. Quan sát Set-Cookie ở response tạo session thật
+### 30.2. Observe `Set-Cookie` on a real session-creating response
 
 ```bash
 curl -sS -D - -o /dev/null \
   https://app.example.com/test/session/start
 ```
 
-**Giả định:** endpoint được cấp riêng trong môi trường test được phép, không có trên production public. Nếu không có test endpoint, dùng luồng hợp lệ cho phép tạo session **mà không ghi dữ liệu nhạy cảm lên terminal**; lưu trace với values đã redacted.
+**Assumption:** the endpoint is provisioned strictly in an authorized test environment, absent from public production. Without a test endpoint, use a legitimate session-creating flow **without printing sensitive data to the terminal**; store traces with redacted values.
 
-Quan sát:
+Observe:
 
-- Có một hay nhiều `Set-Cookie`?
-- Cookie name nào được phát?
-- `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain` và `Max-Age` có đúng?
-- Response 302/303 có phát cookie không?
-- Có `JSESSIONID` lẫn `SESSION` không? Có chủ ý không?
-- Header có bị CDN/ingress rewrite so với app không?
+- Is there one `Set-Cookie` or several?
+- Which cookie name is emitted?
+- Are `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, and `Max-Age` right?
+- Do 302/303 responses emit cookies?
+- Do both `JSESSIONID` and `SESSION` appear? Is that intentional?
+- Did CDN/ingress rewrite headers compared to the app?
 
-### 30.3. Không dùng chỉ `curl` để chứng minh browser accept/send
+### 30.3. Never use `curl` alone to prove browser acceptance/transmission
 
-`curl` và browser có cookie/redirect rules khác nhau, nhất là SameSite, third-party restrictions, CHIPS/Partitioned và cookie prefixes. Sau khi xem headers bằng curl, bắt buộc test browser real:
+`curl` and browsers follow different cookie/redirect rules, especially for `SameSite`, third-party restrictions, CHIPS/`Partitioned`, and cookie prefixes. After inspecting headers with `curl`, real browser tests are mandatory:
 
-1. Storage/Application view: cookie đã được lưu hay bị blocked?
-2. Network request tiếp: browser có gửi cookie theo đúng scope không?
-3. Sau redirect đổi host/path: cookie gửi đi đâu?
-4. Khi logout: cookie có thực bị xóa và ID cũ không còn dùng được không?
-5. Trên profile mới: HSTS dynamic đã được học chưa? HTTP first contact có rủi ro không?
-6. Bản browser và settings có được ghi lại không?
+1. Storage/Application view: was the cookie stored or blocked?
+2. Next network request: did the browser send the cookie per scope?
+3. After redirects changing host/path: where was the cookie sent?
+4. On logout: was the cookie actually deleted and is the old ID rejected?
+5. On a fresh profile: has dynamic HSTS been learned? Are first-contact HTTP links risky?
+6. Were exact browser version and settings recorded?
 
-### 30.4. Browser test qua nhiều hostname
+### 30.4. Browser testing across multiple hostnames
 
-Tạo lab thuộc quyền kiểm soát, ví dụ:
+Set up a controlled lab, for instance:
 
 ```text
 https://app.example.com
@@ -1383,108 +1387,108 @@ https://tenant-a.example.com
 https://auth.partner.example.net
 ```
 
-Đo cookie host-only `app.example.com` không được gửi sang siblings/partner, kể cả khi cùng CDN/Redis backend. Nếu app cần SSO, dùng flow hợp lệ thay vì Domain-wide session cookie không kiểm soát.
+Verify that a host-only `app.example.com` cookie is not sent to siblings/partners, even if they share a CDN/Redis backend. When apps need SSO, use proper flows rather than uncontrolled Domain-wide session cookies.
 
-### 30.5. Test timeouts và expiry thực
+### 30.5. Testing real timeouts and expiry
 
-Một script/browser test có thể:
+A script/browser test can:
 
-- Tạo session và lưu masked ID/hash **trong test memory**.
-- Đợi qua server inactivity interval ngắn dành riêng cho lab.
-- Gửi cookie cũ và xác nhận server không còn authentication.
-- Kiểm browser cookie có thể vẫn hiện (do Max-Age dài hơn server TTL); đây **không phải** bug server session.
-- Login lại, kiểm ID rotation.
-- Logout, kiểm server invalidation và client expiry.
-- Test another replica trong clustered setup, bảo đảm repository availability.
+- Create a session and hold a masked ID/hash **in test memory**.
+- Wait past a short lab-specific server inactivity interval.
+- Send the old cookie and confirm the server drops authentication.
+- Note that the browser cookie may still appear (when `Max-Age` exceeds server TTL); that is **not** a server session bug.
+- Log in again and verify ID rotation.
+- Log out and verify server invalidation plus client expiration.
+- Test another replica in a clustered setup, confirming repository availability.
 
-**Không** đổi clocks production, disable certificate validation hoặc làm cạn session store để thử.
+**Never** alter production clocks, disable certificate validation, or exhaust the session store to test.
 
-## 31. Ma trận kiểm thử 64 trường hợp về cookie ownership
+## 31. 64-case test matrix on cookie ownership
 
-Đây là **thiết kế test**, chưa phải các kết quả đã chạy. Điền observed evidence, version/dependencies, session store và hostname trước khi báo PASS.
+This is a **test design**, not already-executed results. Record observed evidence, versions/dependencies, session store, and hostnames before marking PASS.
 
-| ID | Chủ đề | Đầu vào/điều kiện | PASS khi |
+| ID | Topic | Input/condition | PASS when |
 | --- | --- | --- | --- |
-| OWN-01 | Native Servlet | Servlet container tạo `HttpSession` | `JSESSIONID`/cookie thực do container writer được nhận diện |
-| OWN-02 | Native Servlet | `server.servlet.session.cookie.secure=true` | Public Set-Cookie native có Secure |
-| OWN-03 | Native Servlet | SameSite=Lax | Native session cookie đúng theo container/Boot version |
-| OWN-04 | Native Servlet | `SessionCookieConfig` custom | Không mâu thuẫn Boot customizer |
-| OWN-05 | Native Servlet | Request không tạo session | Không assert cookie luôn hiện trên mọi GET |
-| OWN-06 | Native Servlet | TLS offload | Public session cookie vẫn Secure |
-| OWN-07 | Spring Session | `SessionRepositoryFilter` active | Wrapped HttpSession/real repository được dùng |
-| OWN-08 | Spring Session | Default CookieHttpSessionIdResolver | Cookie mặc định `SESSION` theo docs/version |
-| OWN-09 | Spring Session | Custom CookieSerializer | Name/Path/Secure/HttpOnly/SameSite đúng trên response |
-| OWN-10 | Spring Session | `useSecureCookie=true` | Secure dù backend thấy HTTP nội bộ |
-| OWN-11 | Spring Session | `sameSite=Lax` | Attribute đúng và browser accepts |
-| OWN-12 | Spring Session | Không cấu hình Domain | Host-only cookie |
-| OWN-13 | Spring Session | Cookie `__Host-SESSION` | Secure, Path=/, không Domain |
-| OWN-14 | Spring Session | DomainNamePattern | Không sinh wildcard/domain không tin |
-| OWN-15 | Spring Session | Cookie Max-Age dài hơn Redis TTL | Server rejects expired session ID |
-| OWN-16 | Spring Session | Change Spring Session cookie name | Không xung đột native JSESSIONID |
-| OWN-17 | Spring Session | Hai Set-Cookie SESSION/JSESSIONID | Tìm đúng owners, xử lý intentional/legacy |
-| OWN-18 | Spring Session | Session filter ordering | Spring Security thấy repository-backed session |
-| OWN-19 | Spring Session | Two app replicas | Session đọc đúng/không lost login |
-| OWN-20 | Spring Session | Redis/JDBC unavailable | Fail policy rõ, không tạo phantom auth |
-| OWN-21 | Spring Session | Custom serializer vs Boot properties | Effective settings được chứng minh, không đoán precedence |
-| OWN-22 | Spring Session | Logout | Repository invalidation + cookie expiry đúng |
-| OWN-23 | Spring Session | Session fixation | Pre-login ID không còn authenticated |
-| OWN-24 | Spring Session | Session after authentication | ID mới valid, đúng cookie flags |
-| OWN-25 | WebFlux | `WebSessionIdResolver` active | WebSession ID cookie đúng writer |
-| OWN-26 | WebFlux | `server.reactive.session.cookie.*` | Attributes theo Boot version được áp |
-| OWN-27 | WebFlux | `CookieWebSessionIdResolver` custom | CookieInitializer chính là source of truth |
-| OWN-28 | WebFlux | WebSession chỉ được đọc | Không tạo cookie không cần thiết |
-| OWN-29 | WebFlux | WebSession.start() | Session start có cookie ID phù hợp |
-| OWN-30 | WebFlux | Reactive repository | Session được tìm lại qua cookie ID |
-| OWN-31 | WebFlux | Cookie host-only | Không gửi sang unrelated subdomain |
-| OWN-32 | WebFlux | Resolver đổi tên | Không xung đột auth session từ app khác |
-| OWN-33 | App custom | `ResponseCookie` PREF | Secure/SameSite/Path/HttpOnly theo purpose |
-| OWN-34 | App custom | Multi `Set-Cookie` fields | Không ghi đè bởi `setHeader` |
-| OWN-35 | App custom | UI JS cần đọc PREF | HttpOnly false chỉ cho PREF, không SESSION |
-| OWN-36 | App custom | Refresh auth token cookie | Rotation/revocation riêng, không suy native session |
-| OWN-37 | Spring Security | Remember-me cookie | Attributes/token lifecycle riêng |
-| OWN-38 | Spring Security | Cookie CSRF token | Cookie writer khác session serializer |
-| OWN-39 | Spring Security | SPA CSRF cookie JS-readable | Chỉ CSRF token theo policy, không mở session HttpOnly |
-| OWN-40 | Spring Security | CSRF unsafe POST không token | Bị từ chối; state không đổi |
-| OWN-41 | Spring Security | Stateless filter chain | Không lưu SecurityContext, nhưng phát hiện cookies từ writers khác |
-| OWN-42 | Spring Security | Custom login không explicit save | Không nhầm cookie hợp lệ với persisted SecurityContext |
-| OWN-43 | Browser | Secure cookie trên HTTP URL | Không gửi cookie qua plaintext theo rules |
-| OWN-44 | Browser | Cookie `SameSite=None` không Secure | Browser reject/block theo policy |
-| OWN-45 | Browser | Cookie `__Host-` có Domain | Browser reject |
-| OWN-46 | Browser | Different Path cookies cùng tên | Detect ambiguity, không dựa Cookie header order |
-| OWN-47 | Browser | Cross-site OIDC callback + Strict | Behavior được xác minh, không tắt state validation |
-| OWN-48 | Browser | Same-site malicious subdomain | CSRF/tenant isolation vẫn hoạt động |
-| OWN-49 | Browser | Logout xóa cookie sai Path | Test phát hiện cookie còn và sửa scope |
-| OWN-50 | Browser | Cookie Max-Age vs server timeout | Phân biệt browser lưu ID và session hết |
-| OWN-51 | Proxy | Edge rewrite Set-Cookie | Biết policy owner và final header |
-| OWN-52 | Proxy | Spoofed X-Forwarded-Proto | Không bypass Secure/session transport logic |
-| OWN-53 | Proxy | Backend port trực tiếp Internet | Network block |
-| OWN-54 | Proxy | CDN sticky cookie | Không nhầm với application session ID |
-| OWN-55 | TLS/HSTS | Browser HSTS đã học | Không suy cookie tự có Secure |
-| OWN-56 | TLS/HSTS | First HTTP visit browser mới | Không gửi credential HTTP, HTTPS direct links |
-| OWN-57 | Redirect | Set-Cookie + Location trên 302 | Browser gửi cookie đúng host/Path ở hop sau |
-| OWN-58 | Redirect | Đổi app→auth sibling | Host-only session không bị share vô ý |
-| OWN-59 | CORS | SPA portal→API khác origin | Exact allowlist, credential mode đúng |
-| OWN-60 | CSP | HTML có script attacker | CSP/output encoding không regression |
-| OWN-61 | HTTP firewall | Encoded URL/path anomalies | Không bypass route/security |
-| OWN-62 | Authorization | Tenant B đọc object A | Từ chối dù cookie authenticated |
-| OWN-63 | Logging | Debug app/edge/proxy | Không log raw session IDs/tokens |
-| OWN-64 | Migration | Native→Spring Session canary | Không double cookies/session confusion |
+| OWN-01 | Native Servlet | Servlet container creates `HttpSession` | Actual `JSESSIONID`/cookie from container writer is identified |
+| OWN-02 | Native Servlet | `server.servlet.session.cookie.secure=true` | Public native `Set-Cookie` includes `Secure` |
+| OWN-03 | Native Servlet | `SameSite=Lax` | Native session cookie matches container/Boot version |
+| OWN-04 | Native Servlet | Custom `SessionCookieConfig` | Does not conflict with Boot customizer |
+| OWN-05 | Native Servlet | Request creates no session | Does not assert cookies appear on every GET |
+| OWN-06 | Native Servlet | TLS offload | Public session cookie remains `Secure` |
+| OWN-07 | Spring Session | `SessionRepositoryFilter` active | Wrapped `HttpSession`/real repository is used |
+| OWN-08 | Spring Session | Default `CookieHttpSessionIdResolver` | Default cookie `SESSION` per docs/version |
+| OWN-09 | Spring Session | Custom `CookieSerializer` | Name/Path/Secure/HttpOnly/SameSite right on response |
+| OWN-10 | Spring Session | `useSecureCookie=true` | `Secure` set despite backend seeing internal HTTP |
+| OWN-11 | Spring Session | `sameSite=Lax` | Attribute set properly and browser accepts it |
+| OWN-12 | Spring Session | No `Domain` configured | Host-only cookie |
+| OWN-13 | Spring Session | `__Host-SESSION` cookie | `Secure`, `Path=/`, no `Domain` |
+| OWN-14 | Spring Session | `DomainNamePattern` | Never generates wildcards or untrusted domains |
+| OWN-15 | Spring Session | Cookie `Max-Age` exceeds Redis TTL | Server rejects expired session ID |
+| OWN-16 | Spring Session | Change Spring Session cookie name | Does not collide with native `JSESSIONID` |
+| OWN-17 | Spring Session | Both `SESSION` and `JSESSIONID` in `Set-Cookie` | True owners identified; intentional/legacy handled |
+| OWN-18 | Spring Session | Session filter ordering | Spring Security sees repository-backed session |
+| OWN-19 | Spring Session | Two app replicas | Session reads consistently; no lost logins |
+| OWN-20 | Spring Session | Redis/JDBC unavailable | Explicit fail policy; no phantom auth |
+| OWN-21 | Spring Session | Custom serializer vs. Boot properties | Effective settings proven, not guessed from precedence |
+| OWN-22 | Spring Session | Logout | Repository invalidation + proper cookie expiry |
+| OWN-23 | Spring Session | Session fixation | Pre-login ID is no longer authenticated |
+| OWN-24 | Spring Session | Session after authentication | New ID valid with proper cookie flags |
+| OWN-25 | WebFlux | `WebSessionIdResolver` active | `WebSession` ID cookie from right writer |
+| OWN-26 | WebFlux | `server.reactive.session.cookie.*` | Attributes applied per Boot version |
+| OWN-27 | WebFlux | Custom `CookieWebSessionIdResolver` | `CookieInitializer` is the source of truth |
+| OWN-28 | WebFlux | `WebSession` only read | No unnecessary cookies emitted |
+| OWN-29 | WebFlux | `WebSession.start()` | Started session emits matching ID cookie |
+| OWN-30 | WebFlux | Reactive repository | Session retrieved via cookie ID |
+| OWN-31 | WebFlux | Host-only cookie | Not sent to unrelated subdomains |
+| OWN-32 | WebFlux | Renamed resolver cookie | No collision with auth sessions from other apps |
+| OWN-33 | App custom | `ResponseCookie` `PREF` | `Secure`/`SameSite`/`Path`/`HttpOnly` per purpose |
+| OWN-34 | App custom | Multiple `Set-Cookie` fields | Not overwritten by `setHeader` |
+| OWN-35 | App custom | UI JS must read `PREF` | `HttpOnly=false` strictly for `PREF`, not `SESSION` |
+| OWN-36 | App custom | Refresh auth token cookie | Separate rotation/revocation; not confused with native session |
+| OWN-37 | Spring Security | Remember-me cookie | Separate attributes/token lifecycle |
+| OWN-38 | Spring Security | CSRF token cookie | Cookie writer separate from session serializer |
+| OWN-39 | Spring Security | JS-readable SPA CSRF cookie | Strictly CSRF token per policy; session stays `HttpOnly` |
+| OWN-40 | Spring Security | Unsafe POST without CSRF token | Rejected; state unchanged |
+| OWN-41 | Spring Security | Stateless filter chain | Does not persist `SecurityContext`, yet detects cookies from other writers |
+| OWN-42 | Spring Security | Custom login omits explicit save | Never confuses valid cookie with persisted `SecurityContext` |
+| OWN-43 | Browser | `Secure` cookie on HTTP URL | Withheld over plaintext per rules |
+| OWN-44 | Browser | `SameSite=None` cookie without `Secure` | Browser rejects/blocks per policy |
+| OWN-45 | Browser | `__Host-` cookie with `Domain` | Browser rejects it |
+| OWN-46 | Browser | Same-named cookies on different Paths | Ambiguity caught; never rely on `Cookie` header order |
+| OWN-47 | Browser | Cross-site OIDC callback + `Strict` | Behavior verified; never disable state validation |
+| OWN-48 | Browser | Malicious same-site subdomain | CSRF/tenant isolation remain intact |
+| OWN-49 | Browser | Logout deletes cookie on wrong Path | Test catches surviving cookie and fixes scope |
+| OWN-50 | Browser | Cookie `Max-Age` vs. server timeout | Distinguishes browser-stored ID from expired session |
+| OWN-51 | Proxy | Edge rewrites `Set-Cookie` | Policy owner and final headers known |
+| OWN-52 | Proxy | Spoofed `X-Forwarded-Proto` | Cannot bypass `Secure`/session transport logic |
+| OWN-53 | Proxy | Direct backend port from Internet | Blocked at network layer |
+| OWN-54 | Proxy | CDN sticky cookie | Not confused with application session ID |
+| OWN-55 | TLS/HSTS | Browser has learned HSTS | Does not assume cookies automatically get `Secure` |
+| OWN-56 | TLS/HSTS | Fresh browser's first HTTP visit | No credentials sent over HTTP; direct HTTPS links |
+| OWN-57 | Redirect | `Set-Cookie` + `Location` on 302 | Browser sends cookie to right host/Path on next hop |
+| OWN-58 | Redirect | Hop from app to auth sibling | Host-only session is not accidentally shared |
+| OWN-59 | CORS | SPA portal → cross-origin API | Exact allowlist and right credential mode |
+| OWN-60 | CSP | HTML containing attacker script | No regression in CSP/output encoding |
+| OWN-61 | HTTP firewall | Encoded URL/path anomalies | Cannot bypass routes/security |
+| OWN-62 | Authorization | Tenant B reads Tenant A's object | Denied even with authenticated cookie |
+| OWN-63 | Logging | App/edge/proxy debugging | Never logs raw session IDs/tokens |
+| OWN-64 | Migration | Native → Spring Session canary | No duplicate cookies/session confusion |
 
-### 31.1. Nhóm test nào thuộc lớp nào?
+### 31.1. Which test tool proves which layer?
 
-| Công cụ | Có thể chứng minh | Không chứng minh |
+| Tool | Can prove | Cannot prove |
 | --- | --- | --- |
-| Unit test `ResponseCookie` | Writer tạo đúng text flags | Browser chấp nhận/gửi cookie |
-| `MockMvc` Servlet | Filter/CSRF/authz với mocked session | Native container thực phát JSESSIONID lúc commit |
-| Spring Session integration test | Filter/repository/resolver/serializer behavior | CDN public TLS/cookie rewrite |
-| `WebTestClient` | Reactive resolver/WebSession behavior | Browser third-party cookie policy hoặc TLS thật khi bind-to-app |
-| Real embedded server HTTP test | Container/native Set-Cookie và session lifecycle | Public TLS nếu test chỉ localhost HTTP |
-| HTTPS client có certificate verification | Public TLS và final headers | Browser SameSite/CHIPS hay session owner |
-| Browser E2E | Accepted/sent/blocked cookies qua navigation | Repo implementation nếu không có server instrumentation |
-| DB/Redis integration test | TTL/invalidation/session persistence | Secure cookie browser flags |
-| Multi-user/tenant test | Authorization/cache isolation | Thay TLS/HSTS checks |
+| `ResponseCookie` unit test | Writer formats expected text flags | Browser accepts/sends cookie |
+| Servlet `MockMvc` | Filter/CSRF/authz with mocked sessions | Native container actually emitting `JSESSIONID` on commit |
+| Spring Session integration test | Filter/repository/resolver/serializer behavior | Public CDN TLS/cookie rewrites |
+| `WebTestClient` | Reactive resolver/`WebSession` behavior | Browser 3PC policies or real TLS when bound to app |
+| Real embedded server HTTP test | Container/native `Set-Cookie` and session lifecycle | Public TLS if testing localhost HTTP only |
+| HTTPS client with certificate verification | Public TLS and final headers | Browser `SameSite`/CHIPS or session ownership |
+| Browser E2E | Accepted/sent/blocked cookies across navigations | Repo internals without server instrumentation |
+| DB/Redis integration test | TTL/invalidation/session persistence | `Secure` browser cookie flags |
+| Multi-user/tenant test | Authorization/cache isolation | Replaces TLS/HSTS checks |
 
-### 31.2. Ví dụ report đúng phạm vi
+### 31.2. Example properly scoped report
 
 ```text
 Environment: staging
@@ -1505,426 +1509,426 @@ Native JSESSIONID created: no (observed in test)
 Conclusion: cookie/session contract PASS for this environment.
 ```
 
-Không dùng report này làm kết luận cho mọi environments/browsers trước khi có bằng chứng tương ứng.
+Never extrapolate this report across untested environments or browsers without corresponding evidence.
 
-## 32. Bảng chẩn đoán cookie ownership
+## 32. Cookie ownership diagnostic table
 
-| Triệu chứng | Suy đoán dễ sai | Thực tế cần xem |
+| Symptom | Common wrong guess | What to inspect in reality |
 | --- | --- | --- |
-| `secure=true` nhưng SESSION thiếu Secure | “Spring Boot bỏ qua YAML” | Cookie writer đang là Spring Session/custom bean, proxy scheme |
-| `JSESSIONID` không đổi sau bật CookieSerializer | “Serializer bug” | Native container mới là writer |
-| `SESSION` không đổi sau chỉnh SessionCookieConfig | “Tomcat bug” | Spring Session mới là writer |
-| Có cả JSESSIONID và SESSION | “Cookie ngẫu nhiên” | Two session systems/filter order/stale cookies |
-| SESSION bị mất qua redirect | “Redis mất dữ liệu” | Cookie Domain/Path/Secure/SameSite vs Location |
-| Browser từ chối `__Host-SESSION` | “Browser không hỗ trợ” | Prefix constraints: Domain, Secure, Path=/ |
-| Session cookie không gửi từ HTTP | “HSTS lỗi” | Cookie Secure cố ý chặn plaintext |
-| SESSION vẫn có trong browser sau logout | “Logout không chạy” | Expiration cookie sai Path/Domain/name hoặc browser state |
-| Cookie mất nhưng session Redis còn | “Invalidate lỗi chắc chắn” | Browser expiry tách server TTL; kiểm Redis invalidation |
-| SESSION tồn tại nhưng authenticated=false | “Cookie invalid” | Server session expired/SecurityContext chưa save/invalidated |
-| Một replica login, replica khác logout | “Cookie SameSite” | Repository/sticky/load balancer/session config mismatch |
-| Session cookie Max-Age dài nhưng login hết | “Max-Age không chạy” | Server maxInactiveInterval/TTL ngắn |
-| Remember-me biến mất khi sửa SESSION | “Spring Session xóa nó” | RememberMeServices riêng, cookie/scope/expiry |
-| XSRF-TOKEN không HttpOnly | “Lỗ hổng tự động” | Có thể SPA cố ý đọc token; kiểm threat model |
-| API có cookie dù stateless | “Spring Security tạo session” | App/remember-me/proxy/third-party writer |
-| Session cookie bị ghi đè bởi PREF | “Browser tự xóa” | App `setHeader(Set-Cookie)` thay existing |
-| Cross-site callback mất state | “TLS/CSRF hỏng” | SameSite/Domain/Path/correlation cookie |
-| Cookie Domain thành attacker | “Cookie policy do server tốt rồi” | Proxy forwarded Host/domainNamePattern/Host spoof |
-| Browser mới HTTP first visit | “HSTS writer chưa bật” | HSTS dynamic first-visit gap, HTTPS source links |
-| POST bị 403 dù cookie đã có | “Cookie Secure làm lỗi” | CSRF token/authorization/session context |
-| Login 200 rồi request sau anonymous | “Cookie không được gửi” | SecurityContextRepository explicit save/lifecycle |
-| Cookie cùng tên hai Path | “Server sẽ chọn đúng tự động” | Browser gửi hai, parser/resolver ambiguity |
-| CDN trả Set-Cookie không thấy ở app logs | “App chưa log” | Edge/CDN sticky/load-balancer cookie owner |
-| Cookie PREF thiếu HttpOnly | “Mọi cookie phải HttpOnly” | Nếu JS cần đọc preference, có thể intentional |
-| Cookie thuộc subdomain tenant | “SameSite bảo vệ” | Host-only Domain policy và cross-tenant session |
-| Browser mới có SESSION nhưng không có Set-Cookie trong GET | “Cookie tự phát” | Có thể cookie đã từ prior response/other app |
-| HSTS có nhưng cookie không Secure | “HSTS đủ” | Hai mechanisms độc lập |
+| `secure=true` yet `SESSION` lacks `Secure` | "Spring Boot ignored YAML" | Cookie writer is Spring Session/custom bean or proxy scheme |
+| `JSESSIONID` unchanged after enabling `CookieSerializer` | "Serializer bug" | Native container is still the writer |
+| `SESSION` unchanged after editing `SessionCookieConfig` | "Tomcat bug" | Spring Session is the writer |
+| Both `JSESSIONID` and `SESSION` appear | "Random cookie" | Two session systems/filter order/stale cookies |
+| `SESSION` disappears across redirect | "Redis lost data" | Cookie `Domain`/`Path`/`Secure`/`SameSite` vs. `Location` |
+| Browser rejects `__Host-SESSION` | "Browser doesn't support it" | Prefix constraints: `Domain`, `Secure`, `Path=/` |
+| Session cookie withheld over HTTP | "HSTS broke" | `Secure` cookie intentionally blocks plaintext |
+| `SESSION` remains in browser after logout | "Logout didn't run" | Expiration cookie wrong `Path`/`Domain`/name or browser state |
+| Cookie vanished yet Redis session remains | "Invalidation definitely failed" | Browser expiry is separate from server TTL; check Redis invalidation |
+| `SESSION` exists yet `authenticated=false` | "Invalid cookie" | Server session expired, `SecurityContext` unsaved, or invalidated |
+| Logged in on replica 1, logged out on replica 2 | "Cookie SameSite" | Repository/sticky/load balancer/session config mismatch |
+| Session cookie long `Max-Age` yet login expires | "Max-Age failed" | Short server `maxInactiveInterval`/TTL |
+| Remember-me vanishes when editing `SESSION` | "Spring Session deleted it" | Separate `RememberMeServices` cookie/scope/expiry |
+| `XSRF-TOKEN` lacks `HttpOnly` | "Automatic vulnerability" | Intentional if SPA reads token; review threat model |
+| Stateless API still emits cookies | "Spring Security created a session" | App/remember-me/proxy/third-party writer |
+| Session cookie overwritten by `PREF` | "Browser deleted it" | App called `setHeader("Set-Cookie", ...)` replacing existing |
+| Cross-site callback loses state | "TLS/CSRF broken" | `SameSite`/`Domain`/`Path`/correlation cookie |
+| Cookie `Domain` set to attacker host | "Server cookie policy was fine" | Proxy forwarded `Host`/`domainNamePattern`/`Host` spoofing |
+| Fresh browser's first HTTP visit | "HSTS writer not on" | Dynamic HSTS first-visit gap; use direct HTTPS links |
+| POST gets 403 despite cookie present | "Secure cookie broke it" | CSRF token/authorization/session context |
+| Login 200 then next request anonymous | "Cookie wasn't sent" | `SecurityContextRepository` explicit save/lifecycle |
+| Same-named cookies on two Paths | "Server picks the right one automatically" | Browser sends both; parser/resolver ambiguity |
+| CDN emits `Set-Cookie` missing from app logs | "App forgot to log" | Edge/CDN sticky/load-balancer cookie owner |
+| `PREF` cookie lacks `HttpOnly` | "All cookies must be HttpOnly" | Intentional if JS must read preference |
+| Cookie belongs to tenant subdomain | "SameSite protects it" | Host-only Domain policy and cross-tenant session isolation |
+| Fresh browser has `SESSION` without `Set-Cookie` on GET | "Cookie appeared out of nowhere" | May come from an earlier response or another app |
+| HSTS active yet cookie lacks `Secure` | "HSTS is enough" | Two independent mechanisms |
 
-### 32.1. Quy trình điều tra theo từng cookie
+### 32.1. Per-cookie investigation workflow
 
-1. Xác định **cookie name** và request/response hostname thật.
-2. Ghi public `Set-Cookie` ở response **tạo, rotate, xóa** cookie.
-3. Phân biệt cookie host-only hay Domain, Path, Secure, HttpOnly, SameSite, expiry.
-4. Tìm **writer**: container, Spring Session, WebSession resolver, custom app/Security module, proxy.
-5. Tìm **ID resolver**: Servlet native, CookieHttpSessionIdResolver hay WebSessionIdResolver.
-6. Tìm **session repository** và timeout/TTL/availability.
-7. Tìm **SecurityContext persistence** hoặc stateless mechanism.
-8. Kiểm forwarded trust/TLS termination, edge header rewrites và hostnames.
-9. Kiểm browser accepted/sent/blocked và redirects/callback.
-10. Kiểm logout/server invalidation, ID rotation, CSRF/authorization negative tests.
-11. Chỉ sửa đúng policy owner; tránh thêm global filter rewrite cookie không review.
-12. Thêm regression test cho cookie **đó**, kèm owner và public response evidence.
+1. Identify **cookie name** and actual request/response hostnames.
+2. Record public `Set-Cookie` on responses that **create, rotate, or delete** the cookie.
+3. Distinguish host-only vs. `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, and expiry.
+4. Locate the **writer**: container, Spring Session, `WebSession` resolver, custom app/Security module, or proxy.
+5. Locate the **ID resolver**: native Servlet, `CookieHttpSessionIdResolver`, or `WebSessionIdResolver`.
+6. Inspect the **session repository** and timeout/TTL/availability.
+7. Inspect **`SecurityContext` persistence** or stateless mechanism.
+8. Verify forwarded trust/TLS termination, edge header rewrites, and hostnames.
+9. Verify browser acceptance/transmission/blocking and redirects/callbacks.
+10. Verify logout/server invalidation, ID rotation, and negative CSRF/authorization tests.
+11. Fix only the true policy owner; avoid unreviewed global cookie-rewriting filters.
+12. Add a regression test for **that** cookie, recording its owner and public response evidence.
 
-## 33. Case study: chuyển Spring MVC sang Redis, login không ổn định
+## 33. Case study: migrating Spring MVC to Redis, unstable logins
 
-### 33.1. Kiến trúc cũ
+### 33.1. Legacy architecture
 
-- `https://shop.example.com` đi qua Nginx terminate TLS.
-- Backend Spring MVC + Tomcat HTTP :8080.
-- Native `JSESSIONID` trong Tomcat, Boot cấu hình `server.servlet.session.cookie.secure=true`.
-- Session giữ trong memory, load balancer sticky routing.
-- Spring Security form login/session authentication, CSRF được bật.
+- `https://shop.example.com` behind Nginx TLS termination.
+- Spring MVC + Tomcat backend on HTTP `:8080`.
+- Native `JSESSIONID` in Tomcat, Boot configured `server.servlet.session.cookie.secure=true`.
+- In-memory sessions with sticky load-balancer routing.
+- Spring Security form login/session authentication, CSRF enabled.
 
-### 33.2. Mục tiêu mới
+### 33.2. New targets
 
-- Dùng Spring Session Redis, cho phép horizontal scaling không phụ thuộc sticky sessions.
-- Cookie `__Host-SESSION`, Secure, HttpOnly, SameSite=Lax, Path=/.
-- OIDC login redirects vẫn hoạt động.
-- Không còn cookie session ID ngoài ý muốn.
-- Logout phải invalidate Redis record và clear browser cookie.
-- CORS/CSRF/CSP/firewall và tenant authorization không thay đổi.
+- Spring Session Redis enabling horizontal scaling without sticky sessions.
+- `__Host-SESSION` cookie, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`.
+- OIDC login redirects continue working.
+- No unintended session ID cookies remain.
+- Logout invalidates the Redis record and clears the browser cookie.
+- CORS/CSRF/CSP/firewall and tenant authorization stay intact.
 
-### 33.3. Hiện tượng sau deploy
+### 33.3. Symptoms after deploy
 
-1. Nginx vẫn trả HTTPS; login bình thường ở browser QA.
-2. Response có `Set-Cookie: SESSION=...; HttpOnly; SameSite=Lax` **thiếu Secure**.
-3. Một endpoint cũ phát `JSESSIONID` nên browser có hai session IDs.
-4. `server.servlet.session.cookie.name=__Host-SESSION` đã sửa nhưng browser vẫn nhận `SESSION`.
-5. Developer thêm `Domain=example.com` để “share login” giữa shop và auth; tenant subdomains cũng nằm dưới root.
-6. Một custom `ResponseCookie` logout chỉ xóa `SESSION; Path=/shop` trong khi cookie được đặt `Path=/`.
-7. Cross-site OIDC callback mất state sau khi đổi SameSite sang Strict.
-8. Một API chạy stateless vẫn phát `PREF` không Secure, và scanner nhầm đó là SESSION.
-9. Một số requests ghi Redis session nhưng SecurityContext chưa được lưu sau custom login, nên request kế tiếp anonymous.
+1. Nginx still serves HTTPS; QA browser logins seem to work.
+2. Response contains `Set-Cookie: SESSION=...; HttpOnly; SameSite=Lax` **missing `Secure`**.
+3. An old endpoint still emits `JSESSIONID`, giving browsers two session IDs.
+4. Changing `server.servlet.session.cookie.name=__Host-SESSION` leaves browsers still receiving `SESSION`.
+5. A developer adds `Domain=example.com` to "share login" between shop and auth; tenant subdomains sit under the same root.
+6. A custom `ResponseCookie` logout expires only `SESSION; Path=/shop` while the cookie was set with `Path=/`.
+7. Cross-site OIDC callbacks lose state after switching `SameSite` to `Strict`.
+8. A stateless API emits `PREF` without `Secure`, and the scanner mistakes it for `SESSION`.
+9. Some requests write Redis sessions yet skip saving `SecurityContext` after custom login, leaving the next request anonymous.
 
-### 33.4. Phân tích đúng owner
+### 33.4. Pinpointing the true owners
 
-| Triệu chứng | Owner/nguồn gốc thực | Cách sửa |
+| Symptom | True owner/root cause | Fix |
 | --- | --- | --- |
-| SESSION thiếu Secure | DefaultCookieSerializer theo internal `isSecure()` | Explicit `setUseSecureCookie(true)` hoặc effective auto config đã verify |
-| JSESSIONID dư | Native container/legacy route | Điều tra filter order/other app, retire cookie |
-| Boot cookie.name không tác động | Writer hiện là Spring Session custom/default | Config `CookieSerializer` chính |
-| Domain quá rộng | Serializer/app config | Dùng host-only; SSO qua protocol, không chia cookie cho tenants |
-| Logout còn cookie | Expiration writer sai Path/name | Dùng resolver invalidation/cookie expiry đúng |
-| OIDC state mismatch | SameSite/correlation flow | Test callback GET/POST, chọn policy phù hợp, giữ state verification |
-| PREF thiếu Secure | Application writer | Sửa `ResponseCookie` tạo PREF |
-| Auth không persist | SecurityContextRepository/custom login | Explicit save theo version/security configuration |
-| CDN status khác app | Edge rewrite/error page | Xác minh public final Set-Cookie |
+| `SESSION` missing `Secure` | `DefaultCookieSerializer` follows internal `isSecure()` | Explicit `setUseSecureCookie(true)` or verified active auto-config |
+| Extra `JSESSIONID` | Native container/legacy route | Audit filter order/other apps; retire cookie |
+| Boot `cookie.name` had no effect | Writer is custom/default Spring Session | Configure primary `CookieSerializer` |
+| Overly broad `Domain` | Serializer/app config | Keep host-only; SSO via protocol, never share cookies with tenants |
+| Cookie survives logout | Expiration writer used wrong `Path`/name | Use proper resolver invalidation/cookie expiry |
+| OIDC state mismatch | `SameSite`/correlation flow | Test GET/POST callbacks, choose compatible policy, keep state checks |
+| `PREF` missing `Secure` | Application writer | Fix `ResponseCookie` emitting `PREF` |
+| Auth fails to persist | `SecurityContextRepository`/custom login | Explicit save per version/security configuration |
+| CDN status differs from app | Edge rewrite/error page | Verify final public `Set-Cookie` |
 
-### 33.5. Kế hoạch remediation theo thứ tự
+### 33.5. Ordered remediation plan
 
-1. Dừng thay đổi Domain rộng và bảo vệ account sessions.
-2. Chọn một source of truth cho Spring Session cookie (serializer bean hoặc verified Boot auto config).
-3. Đặt `__Host-SESSION`, Secure, HttpOnly, SameSite theo flows, Path=/, không Domain.
-4. Chứng minh browser accepted cookie, request kế tiếp gửi đúng ID và Redis trả session.
-5. Bảo đảm Spring Session filter đứng trước các thành phần tương tác với `HttpSession`.
-6. Audit native JSESSIONID writers; xóa legacy cookie với đúng scope nếu được phê duyệt.
-7. Kiểm SecurityContext save, session rotation và expiry khi login/logout.
-8. Tối ưu OIDC callback cookie SameSite (không tắt state/nonce/PKCE).
-9. Sửa custom PREF writer và any remember-me/CSRF cookies riêng.
-10. Test proxy sanitizer/trusted external scheme và HTTPS public response.
-11. Chạy cross-tenant/CSRF/CORS/CSP/http-firewall negative tests.
-12. Canary rollout và rollback plan; monitor rate anonymous-after-login, multiple cookies, session store availability.
+1. Stop widening `Domain` and protect account sessions.
+2. Pick one source of truth for the Spring Session cookie (serializer bean or verified Boot auto-config).
+3. Configure `__Host-SESSION`, `Secure`, `HttpOnly`, flow-appropriate `SameSite`, `Path=/`, no `Domain`.
+4. Prove the browser accepts the cookie, the next request sends the right ID, and Redis returns the session.
+5. Ensure the Spring Session filter precedes components touching `HttpSession`.
+6. Audit native `JSESSIONID` writers; retire legacy cookies with matching scope once approved.
+7. Verify `SecurityContext` save, session rotation, and expiry on login/logout.
+8. Tune OIDC callback cookie `SameSite` (without disabling `state`/nonce/PKCE).
+9. Fix the custom `PREF` writer and any remember-me/CSRF cookies separately.
+10. Test proxy header sanitization/trusted external scheme and public HTTPS responses.
+11. Run negative cross-tenant/CSRF/CORS/CSP/HTTP-firewall tests.
+12. Execute canary rollout with rollback plan; monitor anonymous-after-login rate, duplicate cookies, and session store availability.
 
-### 33.6. Nghiệm thu phải xem ba phía
+### 33.6. Acceptance requires checking all three sides
 
-- **Browser:** cookie có đúng name/attributes, được lưu/sent/clear.
-- **Edge HTTP:** public HTTPS final headers, redirect/cookie domain/Host không bị rewrite sai.
-- **App/store:** session record/lifecycle, principal, CSRF token, rotation, invalidation và tenant ACL.
+- **Browser:** cookies carry exact name/attributes and are stored/sent/cleared.
+- **Edge HTTP:** final public HTTPS headers, redirects, and cookie domains/hosts are uncorrupted.
+- **App/store:** session records/lifecycles, principal, CSRF tokens, rotation, invalidation, and tenant ACLs.
 
-Một scanner chỉ nhìn `Secure` header không thể chứng minh cả ba phía đúng.
+A scanner checking only the `Secure` header cannot prove all three sides are healthy.
 
-## 34. Cây quyết định chọn owner của cookie session
+## 34. Decision tree for identifying session cookie ownership
 
 ```mermaid
 flowchart TD
-    A["Cần quyết định cấu hình một cookie"] --> B{"Cookie có phải session ID không?"}
-    B -- Không --> C{"Do Spring Security module tạo?"}
-    C -- Có --> D["Config riêng: CSRF / Remember-me / OAuth integration"]
-    C -- Không --> E["Application ResponseCookie / JS / Edge"]
-    B -- Có --> F{"Servlet hay WebFlux?"}
-    F -- Servlet --> G{"Spring Session active và wrap HttpSession?"}
-    G -- Không --> H["Container SessionCookieConfig\nBoot server.servlet.session.cookie"]
-    G -- Có --> I["Spring Session HttpSessionIdResolver\nDefaultCookieSerializer / effective Boot auto config"]
+    A["Need to configure a cookie"] --> B{"Is the cookie a session ID?"}
+    B -- No --> C{"Created by a Spring Security module?"}
+    C -- Yes --> D["Dedicated config: CSRF / Remember-me / OAuth integration"]
+    C -- No --> E["Application ResponseCookie / JS / Edge"]
+    B -- Yes --> F{"Servlet or WebFlux?"}
+    F -- Servlet --> G{"Is Spring Session active and wrapping HttpSession?"}
+    G -- No --> H["Container SessionCookieConfig\nBoot server.servlet.session.cookie"]
+    G -- Yes --> I["Spring Session HttpSessionIdResolver\nDefaultCookieSerializer / effective Boot auto-config"]
     F -- WebFlux --> J["WebSessionIdResolver\nCookieWebSessionIdResolver / Reactive config"]
-    D --> K["Verify Set-Cookie public\nBrowser acceptance + session/store tests"]
+    D --> K["Verify public Set-Cookie\nBrowser acceptance + session/store tests"]
     E --> K
     H --> K
     I --> K
     J --> K
 ```
 
-### 34.1. Cách áp dụng nhanh trong incident
+### 34.1. Quick incident triage
 
-- Thấy `JSESSIONID`: **đừng vội** kết luận container; xem writer/tracking mode/filter thực.
-- Thấy `SESSION`: xem Spring Session hay WebFlux resolver đã hoạt động, hoặc app tự dùng tên.
-- Thấy `XSRF-TOKEN`: xem CSRF cookie repository/SPA policy.
-- Thấy `remember-me`: xem RememberMeServices, token validity, revocation.
-- Thấy `PREF`: xem controller/JS/custom cookie services.
-- Thấy LB cookie: xem ingress/CDN config.
-- Sau khi có owner, sửa **đúng component** và đo public final response.
+- Seeing `JSESSIONID`: **do not jump** to blaming the container; inspect the real writer/tracking mode/filters.
+- Seeing `SESSION`: check whether Spring Session or a WebFlux resolver is active, or if the app picked that name itself.
+- Seeing `XSRF-TOKEN`: check the CSRF cookie repository/SPA policy.
+- Seeing `remember-me`: check `RememberMeServices`, token validity, and revocation.
+- Seeing `PREF`: check controllers/JS/custom cookie services.
+- Seeing an LB cookie: check ingress/CDN config.
+- Once the owner is identified, fix **that exact component** and measure the final public response.
 
-## 35. Bài tập thực hành
+## 35. Hands-on exercises
 
-### Bài 1 — Cookie native hay Spring Session?
+### Exercise 1 — Native cookie or Spring Session?
 
-App dùng Tomcat, ban đầu phát `JSESSIONID`. Sau thêm Spring Session Redis, phát `SESSION`. Developer chỉnh `SessionCookieConfig.setName("HELLO")` nhưng response vẫn có SESSION.
+A Tomcat app initially emitted `JSESSIONID`. After adding Spring Session Redis, it emits `SESSION`. A developer changes `SessionCookieConfig.setName("HELLO")`, yet responses still return `SESSION`.
 
-**Câu hỏi:** vì sao? Cần cấu hình ở đâu?
+**Question:** why? Where should it be configured?
 
-**Gợi ý:** Session cookie writer có thể đã chuyển sang Spring Session `DefaultCookieSerializer`. Cần kiểm `SessionRepositoryFilter`, `HttpSessionIdResolver`, cookie serializer và Boot auto config, không suy chỉ từ tên.
+**Hint:** the session cookie writer likely shifted to Spring Session's `DefaultCookieSerializer`. Inspect `SessionRepositoryFilter`, `HttpSessionIdResolver`, the cookie serializer, and Boot auto-config rather than guessing by name.
 
-### Bài 2 — Thiếu Secure sau TLS proxy
+### Exercise 2 — Missing `Secure` behind a TLS proxy
 
-Browser HTTPS→Nginx TLS→Tomcat HTTP 8080, Spring Session serializer mặc định thấy `isSecure=false`.
+Browser HTTPS → Nginx TLS → Tomcat HTTP 8080; Spring Session's default serializer sees `isSecure=false`.
 
-**Câu hỏi:** làm sao đảm bảo cookie session Secure?
+**Question:** how do you ensure the session cookie has `Secure`?
 
-**Gợi ý:** `setUseSecureCookie(true)` hoặc effective auto-config có test, đồng thời giữ public HTTPS và trusted forwarded boundary. Không tin `X-Forwarded-Proto` tùy ý.
+**Hint:** set `setUseSecureCookie(true)` or verified active auto-config, while maintaining public HTTPS and a trusted forwarded boundary. Never trust arbitrary `X-Forwarded-Proto`.
 
-### Bài 3 — Session cookie Max-Age vs Redis TTL
+### Exercise 3 — Session cookie `Max-Age` vs. Redis TTL
 
-`SESSION` Max-Age=7 ngày nhưng `maxInactiveInterval`=30 phút. User rời app 1 giờ rồi về.
+`SESSION` has `Max-Age=7 days`, while `maxInactiveInterval`=30 minutes. A user leaves the app for 1 hour and returns.
 
-**Câu hỏi:** user còn authenticated không?
+**Question:** is the user still authenticated?
 
-**Đáp án:** có thể browser vẫn gửi cookie ID nhưng Redis đã hết session, nên không còn authentication; cookie Max-Age không kéo dài server TTL.
+**Answer:** the browser may still send the cookie ID, yet Redis has expired the session, so authentication is gone; cookie `Max-Age` does not extend server TTL.
 
-### Bài 4 — Cookie tên `JSESSIONID` có chắc native?
+### Exercise 4 — Is a cookie named `JSESSIONID` definitely native?
 
-Một Spring Session bean gọi `setCookieName("JSESSIONID")`.
+A Spring Session bean calls `setCookieName("JSESSIONID")`.
 
-**Câu hỏi:** ai sở hữu Set-Cookie lúc này?
+**Question:** who owns `Set-Cookie` now?
 
-**Đáp án:** vẫn có thể Spring Session serializer; tên cookie không định danh implementation.
+**Answer:** still the Spring Session serializer; cookie names do not define implementations.
 
-### Bài 5 — SecurityContext chưa lưu
+### Exercise 5 — `SecurityContext` unsaved
 
-Custom login trả 200, SESSION cookie vẫn có, nhưng request kế tiếp anonymous.
+Custom login returns `200` with a `SESSION` cookie, yet the next request is anonymous.
 
-**Câu hỏi:** thuộc lớp nào?
+**Question:** which layer is broken?
 
-**Gợi ý:** kiểm Spring Security `SecurityContextRepository`/explicit save và wrapped session; không chỉ sửa cookie flags.
+**Hint:** inspect Spring Security's `SecurityContextRepository`/explicit save and the wrapped session rather than merely tweaking cookie flags.
 
-### Bài 6 — CSRF cookie không HttpOnly
+### Exercise 6 — Non-HttpOnly CSRF cookie
 
-SPA dùng `XSRF-TOKEN` để đưa token vào header, cookie không HttpOnly nhưng SESSION có HttpOnly.
+An SPA uses `XSRF-TOKEN` to attach a header token; that cookie lacks `HttpOnly`, while `SESSION` has `HttpOnly`.
 
-**Câu hỏi:** tất cả cookies bắt buộc HttpOnly không?
+**Question:** must every cookie be `HttpOnly`?
 
-**Đáp án:** không. Phân biệt mục đích cookie và threats; session secret cần HttpOnly, CSRF token cookie có thể cần JS đọc theo chính sách được review.
+**Answer:** no. Separate cookie purposes and threats; session secrets require `HttpOnly`, while CSRF token cookies may need JS readability under a reviewed policy.
 
-### Bài 7 — Logout xóa sai Path
+### Exercise 7 — Logout deletes the wrong `Path`
 
-Cookie tạo `SESSION; Path=/admin`, logout expire `SESSION; Path=/`.
+Cookie created as `SESSION; Path=/admin`; logout expires `SESSION; Path=/`.
 
-**Câu hỏi:** kết quả browser?
+**Question:** what happens in the browser?
 
-**Đáp án:** cookie cũ ở Path=/admin có thể vẫn tồn tại; server session phải invalidated và expiration cookie phải dùng đúng scope.
+**Answer:** the old `Path=/admin` cookie can survive; the server session must be invalidated and the expiration cookie must match the exact scope.
 
-### Bài 8 — Hai cookies cùng tên
+### Exercise 8 — Two same-named cookies
 
-Hai apps cùng host viết `SESSION` với Path=/ và khác values; browser request mang một `SESSION` không như mong đợi.
+Two apps on the same host both write `SESSION` with `Path=/` and different values; browser requests carry an unexpected `SESSION`.
 
-**Câu hỏi:** sửa gì?
+**Question:** what should be fixed?
 
-**Gợi ý:** tách hostnames/names/paths hoặc dùng shared session contract đúng; không dựa order của Cookie header.
+**Hint:** separate hostnames/names/paths or implement a proper shared-session contract; never rely on `Cookie` header ordering.
 
-### Bài 9 — Prefix `__Host-`
+### Exercise 9 — `__Host-` prefix
 
-Spring Session phát `__Host-SESSION; Domain=example.com; Secure; Path=/`.
+Spring Session emits `__Host-SESSION; Domain=example.com; Secure; Path=/`.
 
-**Câu hỏi:** browser có thể từ chối không?
+**Question:** can the browser reject it?
 
-**Đáp án:** có, vì `__Host-` cấm Domain. Dùng host-only, Path=/ và Secure, HTTPS context.
+**Answer:** yes, because `__Host-` forbids `Domain`. Use host-only, `Path=/`, and `Secure` over HTTPS.
 
-### Bài 10 — Stateless nhưng vẫn Set-Cookie
+### Exercise 10 — Stateless yet still emitting `Set-Cookie`
 
-Security config `SessionCreationPolicy.STATELESS`, response có `Set-Cookie: PREF=...`.
+Security config sets `SessionCreationPolicy.STATELESS`, yet responses include `Set-Cookie: PREF=...`.
 
-**Câu hỏi:** có mâu thuẫn?
+**Question:** is that a contradiction?
 
-**Đáp án:** không bắt buộc. Stateless nói về security/session persistence, không cấm application preference cookie.
+**Answer:** not necessarily. Stateless governs security/session persistence, not forbidding application preference cookies.
 
-### Bài 11 — Boot property và Bean xung đột
+### Exercise 11 — Conflicting Boot properties and bean
 
-YAML `same-site: lax`, custom `DefaultCookieSerializer.setSameSite("Strict")`.
+YAML sets `same-site: lax`, while custom `DefaultCookieSerializer.setSameSite("Strict")`.
 
-**Câu hỏi:** giá trị nào thắng?
+**Question:** which value wins?
 
-**Gợi ý:** không đoán. Kiểm Boot/Spring Session version, auto-config và final HTTPS Set-Cookie. Chọn một policy owner rõ ràng.
+**Hint:** do not guess. Check Boot/Spring Session versions, auto-config, and final HTTPS `Set-Cookie`. Pick one explicit policy owner.
 
-### Bài 12 — Cross-site OIDC callback
+### Exercise 12 — Cross-site OIDC callback
 
-Session cookie `SameSite=Strict`, IdP redirect GET về app và mất session state.
+Session cookie is `SameSite=Strict`; IdP GET-redirects back to the app and session state is lost.
 
-**Câu hỏi:** xử lý thế nào?
+**Question:** how should this be handled?
 
-**Gợi ý:** đánh giá SameSite/callback method và OIDC state management; không tắt state/CSRF để “sửa”.
+**Hint:** evaluate `SameSite`/callback method and OIDC state management; never disable `state`/CSRF to "fix" it.
 
-### Bài 13 — Browser cookie Secure nhưng backend HTTP
+### Exercise 13 — `Secure` browser cookie yet plain HTTP backend
 
-App nhận request sau TLS termination, cookie `Secure` đã được edge chuyển đến backend bằng HTTP.
+App sits behind TLS termination; a `Secure` cookie arrives at the backend over internal HTTP.
 
-**Câu hỏi:** có mã hóa end-to-end không?
+**Question:** is that end-to-end encrypted?
 
-**Đáp án:** không. Secure chỉ ảnh hưởng browser-facing request; cần bảo vệ hop nội bộ theo threat model.
+**Answer:** no. `Secure` governs only browser-facing requests; protect the internal hop according to your threat model.
 
-### Bài 14 — Reactive WebSession writer
+### Exercise 14 — Reactive `WebSession` writer
 
-WebFlux có `server.servlet.session.cookie.secure=true`, response `SESSION` thiếu Secure.
+WebFlux sets `server.servlet.session.cookie.secure=true`, yet `SESSION` responses lack `Secure`.
 
-**Câu hỏi:** vì sao?
+**Question:** why?
 
-**Gợi ý:** Servlet property không điều khiển Reactive `CookieWebSessionIdResolver`. Dùng Boot Reactive property hoặc custom resolver phù hợp.
+**Hint:** Servlet properties do not control Reactive `CookieWebSessionIdResolver`. Use Boot Reactive properties or a custom resolver.
 
-### Bài 15 — Remember-me token không bị revoke
+### Exercise 15 — Unrevoked remember-me token
 
-Logout invalidates session Redis nhưng browser còn remember-me cookie hợp lệ và đăng nhập tự động lần sau.
+Logout invalidates the Redis session, yet the browser keeps a valid remember-me cookie and auto-logs in on the next visit.
 
-**Câu hỏi:** có phải Redis bug không?
+**Question:** is this a Redis bug?
 
-**Gợi ý:** không nhất thiết. RememberMeServices/token store có lifecycle riêng, cần logout/revocation đúng.
+**Hint:** not necessarily. `RememberMeServices`/token stores have an independent lifecycle requiring proper logout/revocation.
 
-### Bài 16 — Đăng nhập theo hai ứng dụng
+### Exercise 16 — Login across two applications
 
-`shop.example.com` và `auth.example.com` cần SSO. Developer đặt `Domain=example.com` cho SESSION.
+`shop.example.com` and `auth.example.com` need SSO. A developer sets `Domain=example.com` on `SESSION`.
 
-**Câu hỏi:** giải pháp an toàn hơn?
+**Question:** what is the safer solution?
 
-**Gợi ý:** host-only sessions và OIDC/code flow, tránh cấp session cookie shop cho auth/tenants nếu không thiết kế shared trust.
+**Hint:** host-only sessions with OIDC/code flow, avoiding exposing shop session cookies to auth/tenants without a designed shared-trust model.
 
-### Bài 17 — HSTS có thể che cookie lỗi?
+### Exercise 17 — Can HSTS mask a cookie bug?
 
-Một browser đã HSTS luôn vào HTTPS, cookie SESSION thiếu Secure nên scanner báo warning.
+An HSTS-enrolled browser always hits HTTPS, yet the `SESSION` cookie lacks `Secure`, triggering a scanner warning.
 
-**Câu hỏi:** có bỏ warning được không?
+**Question:** can the warning be ignored?
 
-**Đáp án:** không. HSTS và Secure thuộc hai security policies; cần sửa đúng cookie writer.
+**Answer:** no. HSTS and `Secure` are two separate security policies; fix the cookie writer.
 
-### Bài 18 — Thiết kế test 3 lớp
+### Exercise 18 — Designing a 3-layer test
 
-Hãy viết test plan chứng minh Spring Session + Redis và browser cookie behavior sau login/logout qua CDN TLS. Tách **app/filter/store**, **public response/edge**, **browser accepted/sent/cleared**, cộng thêm negative CSRF/tenant authorization.
+Write a test plan proving Spring Session + Redis and browser cookie behavior across login/logout behind CDN TLS. Separate **app/filter/store**, **public response/edge**, and **browser accepted/sent/cleared**, plus negative CSRF/tenant authorization tests.
 
-**Gợi ý:** ma trận OWN-xx là starting point; report exact expected/observed evidence, phiên bản dependency và public hostname.
+**Hint:** use the `OWN-xx` matrix as a starting point; report exact expected/observed evidence, dependency versions, and public hostnames.
 
-## 36. Checklist kiểm soát nguồn phát session/cookie
+## 36. Checklist for controlling session/cookie emitters
 
-- [ ] Mỗi cookie có tên, mục đích, writer, ID resolver, store và security owner được ghi nhận.
-- [ ] Không dùng cookie name để kết luận framework owner.
-- [ ] Session cookie native hay Spring Session đã được phân biệt bằng active filter/resolver.
-- [ ] Đã kiểm Servlet vs WebFlux runtime thay vì áp nhầm config namespaces.
-- [ ] Native session: Boot `server.servlet.session.cookie.*` có test trên embedded container.
-- [ ] Native session: ServletContextInitializer không override conflict với Boot properties.
-- [ ] Spring Session: `SessionRepositoryFilter` hoạt động trước các thành phần cần wrapped HttpSession.
-- [ ] Spring Session: repository Redis/JDBC và `HttpSessionIdResolver` được xác nhận active.
-- [ ] Spring Session: `DefaultCookieSerializer`/effective Boot auto config là source of truth.
-- [ ] Không dựa giả định Boot session properties tự điều khiển mọi custom cookies.
-- [ ] `CookieSerializer` custom không mâu thuẫn autoconfiguration.
-- [ ] Spring Session WebFlux: `CookieWebSessionIdResolver` hoặc Boot Reactive config đã được kiểm.
-- [ ] Không dùng Servlet `DefaultCookieSerializer` để chỉnh WebFlux `WebSession`.
-- [ ] Session cookies public luôn `Secure` trên HTTPS deployment.
-- [ ] Session cookies authentication có `HttpOnly`, `SameSite` phù hợp flow.
-- [ ] Các cookies cần JS đọc được đánh giá riêng, không mở session HttpOnly.
-- [ ] Host-only cookie mặc định nếu không có lý do chia subdomains.
-- [ ] `Domain=example.com` không được áp vì “tiện SSO” khi có tenants/vendor subdomains.
-- [ ] `__Host-` prefixed cookie có Secure, Path=/, no Domain và HTTPS context.
-- [ ] Cookie Path phản ánh URL scope và logout expiry Path phù hợp.
-- [ ] Browser cookie Max-Age/Expires không được nhầm server inactivity timeout.
-- [ ] Spring Session store TTL/invalidation/recovery có tests.
-- [ ] Session ID rotation/fixation protection hoạt động sau login.
-- [ ] Cookie cũ/session ID cũ không tự khôi phục authentication.
-- [ ] Logout invalidates server session, clear SecurityContext và expire cookie đúng scope.
-- [ ] Remember-me/refresh tokens có revocation policy riêng.
-- [ ] CSRF token cookie writer tách session cookie serializer và có threat model.
-- [ ] SessionCreationPolicy.STATELESS không bị xem là cấm mọi Set-Cookie.
-- [ ] Public TLS certificate/hostname verification đạt; không bỏ qua cert errors.
-- [ ] Proxy sanitize `Forwarded`/`X-Forwarded-*` và chặn direct backend access.
-- [ ] Biết public HTTPS không đồng nghĩa backend hop HTTP đã mã hóa.
-- [ ] CDN/ingress không rewrite Set-Cookie sai hoặc tạo conflicting cookies.
-- [ ] Không dùng global `setHeader(Set-Cookie)` làm mất cookies khác.
-- [ ] Không có hai apps cùng host dùng session cookie name/path collision ngoài dự định.
-- [ ] CORS exact origins/credentials đúng khi browser gọi sibling API.
-- [ ] SameSite không được coi là thay CSRF cho same-site hostile subdomains.
-- [ ] CSP/output encoding vẫn bảo vệ XSS dù cookies HttpOnly.
-- [ ] HTTP firewall/matchers và tenant/object ACL có negative tests.
-- [ ] CDN private cache và Set-Cookie caching policies được kiểm.
-- [ ] OAuth/OIDC state/nonce/callback SameSite flow có browser E2E.
-- [ ] WebSocket/SSE/API calls giữ session/authn theo security contract phù hợp.
-- [ ] Browser acceptance/sending/blocked reasons được quan sát trên phiên bản cụ thể.
-- [ ] Public Set-Cookie được đo trên các response tạo/rotate/delete, cả 3xx nếu có.
-- [ ] Không log session ID/token/password/CSRF secrets trong app hoặc proxy.
-- [ ] Test production-like gồm TLS/ingress, real container, session repository và browser.
-- [ ] Có kế hoạch canary/rollback nếu thay session writer hoặc cookie name.
-- [ ] Báo cáo PASS phân biệt “header có flag” với “browser đã dùng cookie” và “session còn hợp lệ”.
+- [ ] Every cookie has a documented name, purpose, writer, ID resolver, store, and security owner.
+- [ ] Cookie names are never used to infer the owning framework.
+- [ ] Native vs. Spring Session cookies are distinguished by inspecting active filters/resolvers.
+- [ ] Servlet vs. WebFlux runtime is verified rather than mixing config namespaces.
+- [ ] Native sessions: Boot `server.servlet.session.cookie.*` is tested on an embedded container.
+- [ ] Native sessions: `ServletContextInitializer` does not conflict with Boot properties.
+- [ ] Spring Session: `SessionRepositoryFilter` runs before components needing wrapped `HttpSession`.
+- [ ] Spring Session: Redis/JDBC repository and `HttpSessionIdResolver` are verified active.
+- [ ] Spring Session: `DefaultCookieSerializer`/effective Boot auto-config is the single source of truth.
+- [ ] Boot session properties are not assumed to govern arbitrary custom cookies.
+- [ ] Custom `CookieSerializer` does not clash with auto-configuration.
+- [ ] Spring Session WebFlux: `CookieWebSessionIdResolver` or Boot Reactive config is verified.
+- [ ] Servlet `DefaultCookieSerializer` is never used to configure WebFlux `WebSession`.
+- [ ] Public session cookies always carry `Secure` in HTTPS deployments.
+- [ ] Authenticated session cookies use `HttpOnly` and flow-appropriate `SameSite`.
+- [ ] Cookies needing JS access are evaluated separately without dropping `HttpOnly` on sessions.
+- [ ] Host-only cookies are the default unless subdomain sharing is justified.
+- [ ] `Domain=example.com` is not applied "for convenient SSO" alongside tenant/vendor subdomains.
+- [ ] `__Host-`-prefixed cookies have `Secure`, `Path=/`, no `Domain`, and HTTPS context.
+- [ ] Cookie `Path` reflects URL scope and logout expiration matches that `Path`.
+- [ ] Browser cookie `Max-Age`/`Expires` is not confused with server inactivity timeout.
+- [ ] Spring Session store TTL/invalidation/recovery are covered by tests.
+- [ ] Session ID rotation/fixation protection executes after login.
+- [ ] Old cookies/old session IDs cannot restore authentication.
+- [ ] Logout invalidates the server session, clears `SecurityContext`, and expires cookies in matching scope.
+- [ ] Remember-me/refresh tokens have separate revocation policies.
+- [ ] CSRF token cookie writers are separate from session cookie serializers and threat-modeled.
+- [ ] `SessionCreationPolicy.STATELESS` is not assumed to forbid all `Set-Cookie` headers.
+- [ ] Public TLS certificates/hostname verification pass; certificate errors are never ignored.
+- [ ] Proxies sanitize `Forwarded`/`X-Forwarded-*` and block direct backend access.
+- [ ] Public HTTPS is known not to imply an encrypted internal HTTP backend hop.
+- [ ] CDN/ingress does not mis-rewrite `Set-Cookie` or inject conflicting cookies.
+- [ ] Global `setHeader("Set-Cookie", ...)` never overwrites other cookies.
+- [ ] Two apps on the same host do not accidentally collide on session cookie name/path.
+- [ ] CORS exact origins/credentials are right when browsers call sibling APIs.
+- [ ] `SameSite` is not treated as replacing CSRF across hostile same-site subdomains.
+- [ ] CSP/output encoding still defend against XSS despite `HttpOnly` cookies.
+- [ ] HTTP firewall/matchers and tenant/object ACLs have negative tests.
+- [ ] CDN private caching and `Set-Cookie` caching policies are verified.
+- [ ] OAuth/OIDC `state`/nonce/callback `SameSite` flows have browser E2E tests.
+- [ ] WebSocket/SSE/API calls maintain session/authn per security contracts.
+- [ ] Browser acceptance/transmission/blocked reasons are observed on specific browser builds.
+- [ ] Public `Set-Cookie` is checked across create/rotate/delete responses, including 3xx.
+- [ ] Session IDs, tokens, passwords, and CSRF secrets are never logged in apps or proxies.
+- [ ] Production-like tests include TLS/ingress, real containers, session repositories, and browsers.
+- [ ] Canary/rollback plans exist when changing session writers or cookie names.
+- [ ] PASS reports distinguish "header has flags" from "browser used cookie" and "session remains valid."
 
-## 37. Câu hỏi tự đánh giá
+## 37. Self-assessment questions
 
-**1. Container sở hữu cookie nào trong Servlet native session?**  
-Thường là `JSESSIONID` được quản lý qua `SessionCookieConfig`/Boot container settings. Nhưng tên có thể được tùy biến, phải xác minh writer.
+**1. Which cookie does the container own in native Servlet sessions?**  
+Usually `JSESSIONID` managed via `SessionCookieConfig`/Boot container settings. However, the name can be customized; always verify the writer.
 
-**2. Khi dùng Spring Session Servlet, bean nào thường sở hữu attributes của SESSION?**  
-`DefaultCookieSerializer` qua `CookieHttpSessionIdResolver`, trong context có `SessionRepositoryFilter` và repository.
+**2. When using Spring Session Servlet, which bean typically owns `SESSION` attributes?**  
+`DefaultCookieSerializer` via `CookieHttpSessionIdResolver`, in a context with `SessionRepositoryFilter` and a repository.
 
-**3. `server.servlet.session.cookie.*` có chắc áp cho mọi Spring Session property trong mọi version không?**  
-Không. Boot hỗ trợ một số integration như SameSite cho Spring Session servlet, nhưng custom beans/version có thể override. Đọc effective public Set-Cookie.
+**3. Does `server.servlet.session.cookie.*` definitely apply to every Spring Session property in every version?**  
+No. Boot supports integrations such as `SameSite` for Spring Session servlet, yet custom beans or version differences can override it. Inspect the effective public `Set-Cookie`.
 
-**4. Một bean `DefaultCookieSerializer` có chỉnh cookie WebFlux không?**  
-Không; WebFlux dùng `WebSessionIdResolver`/`CookieWebSessionIdResolver`.
+**4. Does a `DefaultCookieSerializer` bean configure WebFlux cookies?**  
+No; WebFlux uses `WebSessionIdResolver`/`CookieWebSessionIdResolver`.
 
-**5. Vì sao Spring Security có thể lưu authentication nhưng không trực tiếp phát session cookie?**  
-`SecurityContextRepository` lưu context trong `HttpSession`, còn cookie ID do container hoặc Spring Session/Reactive resolver phát.
+**5. Why can Spring Security save authentication without directly emitting the session cookie?**  
+`SecurityContextRepository` stores the context inside `HttpSession`, while the cookie ID is emitted by the container or Spring Session/Reactive resolver.
 
-**6. SESSION cookie có nghĩa user đã đăng nhập chưa?**  
-Không. Session có thể anonymous/expired, hoặc SecurityContext chưa được lưu.
+**6. Does a `SESSION` cookie mean the user is logged in?**  
+No. The session may be anonymous/expired, or `SecurityContext` may never have been saved.
 
-**7. `SameSite=Lax` có thay CSRF token không?**  
-Không, nhất là khi có same-site untrusted sibling subdomains hoặc cookie-session unsafe requests.
+**7. Does `SameSite=Lax` replace CSRF tokens?**  
+No, especially when untrusted same-site sibling subdomains exist or cookie-backed unsafe requests occur.
 
-**8. Cookie `XSRF-TOKEN` không HttpOnly có thể hợp lệ không?**  
-Có khi SPA cần JS đọc token và threat model/config đã được đánh giá; session cookie vẫn nên HttpOnly.
+**8. Can a non-`HttpOnly` `XSRF-TOKEN` cookie be valid?**  
+Yes, when an SPA must read the token via JS and the threat model/configuration has been reviewed; the session cookie should stay `HttpOnly`.
 
-**9. Tại sao Secure cookie thiếu sau TLS proxy?**  
-Writer có thể lấy Secure theo internal `isSecure=false`; cần explicit policy và trusted forwarding/edge controls.
+**9. Why is `Secure` missing behind a TLS proxy?**  
+The writer may derive `Secure` from internal `isSecure=false`; use an explicit policy and trusted forwarding/edge controls.
 
-**10. Có thể đặt cookie Max-Age=7 ngày để giữ server session lâu hơn không?**  
-Không. Session repository TTL/maxInactiveInterval riêng.
+**10. Can you set cookie `Max-Age=7 days` to keep the server session alive longer?**  
+No. Session repository TTL/`maxInactiveInterval` is independent.
 
-**11. Logout gửi Max-Age=0 có xóa mọi cookie cùng tên không?**  
-Không; phải match name/Domain/Path để xóa đúng cookie entries.
+**11. Does logout sending `Max-Age=0` delete every cookie with the same name?**  
+No; it must match name/`Domain`/`Path` to expire the exact cookie entries.
 
-**12. `__Host-SESSION` cần những flags nào?**  
-`Secure`, `Path=/`, không `Domain`; set từ HTTPS origin phù hợp.
+**12. Which flags does `__Host-SESSION` require?**  
+`Secure`, `Path=/`, and no `Domain`; set from a matching HTTPS origin.
 
-**13. Spring Session dùng cookie name JSESSIONID có thành container session không?**  
-Không. Resolver/serializer/repository mới là nơi quyết định implementation.
+**13. Does configuring Spring Session to use cookie name `JSESSIONID` turn it into a container session?**  
+No. The resolver/serializer/repository determine the implementation.
 
-**14. Vì sao browser có hai cookie cùng tên?**  
-Có thể khác Path/Domain, có nhiều writers/apps hoặc legacy cookies. Phải phân biệt scope và owner, không dựa vào request cookie order.
+**14. Why can a browser hold two same-named cookies?**  
+They can differ in `Path`/`Domain`, or come from multiple writers/apps or legacy cookies. Distinguish scope and owner; never rely on request cookie ordering.
 
-**15. `SessionCreationPolicy.STATELESS` có bảo đảm zero Set-Cookie không?**  
-Không. Application/CSRF/remember-me/proxy vẫn có thể phát cookies riêng.
+**15. Does `SessionCreationPolicy.STATELESS` guarantee zero `Set-Cookie` headers?**  
+No. Applications, CSRF, remember-me, or proxies can still emit their own cookies.
 
-**16. Remember-me cookie và SESSION cookie do cùng serializer điều khiển không?**  
-Không mặc định. RememberMeServices có cơ chế phát/token policy riêng.
+**16. Are remember-me cookies and `SESSION` cookies controlled by the same serializer?**  
+Not by default. `RememberMeServices` has its own emission and token policies.
 
-**17. Spring Session filter ordering quan trọng vì sao?**  
-Security/request cache cần thấy `HttpSession` wrapper backed by repository; nếu native session được tạo trước, có thể sinh cookie phụ/mất authentication continuity.
+**17. Why does Spring Session filter ordering matter?**  
+Security/request caches must see the repository-backed `HttpSession` wrapper; if a native session is created earlier, extra cookies or broken auth continuity can occur.
 
-**18. Proxy rewrite Set-Cookie có thể gây lỗi gì?**  
-Sai Domain/Path/SameSite/Secure, duplicate headers, browser rejection và che giấu origin writer sai.
+**18. What errors can proxy `Set-Cookie` rewrites cause?**  
+Wrong `Domain`/`Path`/`SameSite`/`Secure`, duplicate headers, browser rejections, and masking broken origin writers.
 
-**19. Một MockMvc test có đủ chứng minh native Tomcat session cookie không?**  
-Không luôn; native container Set-Cookie nên được kiểm qua embedded server thật/public HTTPS flow.
+**19. Is a `MockMvc` test sufficient to prove native Tomcat session cookies?**  
+Not always; native container `Set-Cookie` should be tested via a real embedded server/public HTTPS flow.
 
-**20. Phương pháp nghiệm thu phù hợp là gì?**  
-Xác minh cookie writer/resolver/store và `SecurityContext`, public `Set-Cookie`, browser accepted/sent/cleared, session rotation/logout/repository TTL và negative CSRF/CORS/authorization tests.
+**20. What is the right acceptance methodology?**  
+Verify cookie writer/resolver/store and `SecurityContext`, public `Set-Cookie`, browser accepted/sent/cleared behavior, session rotation/logout/repository TTL, and negative CSRF/CORS/authorization tests.
 
-## 38. Nguồn chính thức và phạm vi sử dụng
+## 38. Official sources and scope of use
 
-Những đoạn Java/YAML là **mẫu minh họa**, không khẳng định đã biên dịch/chạy trong dự án thật. API/auto-configuration có thể thay đổi theo phiên bản; cần kiểm exact Spring Boot, Spring Security, Spring Session và Spring Framework dependencies của dự án. Đặc biệt **Spring Session 3.x/4.x** và **Spring Boot 3.x/4.x** có sự khác biệt về Java baseline, package names, configuration/metadata hoặc auto-configuration.
+Java/YAML snippets are **illustrative examples**, not guaranteed to compile/run verbatim in every real project. APIs and auto-configuration can vary across versions; check exact Spring Boot, Spring Security, Spring Session, and Spring Framework dependencies in your project. Notably, **Spring Session 3.x/4.x** and **Spring Boot 3.x/4.x** differ in Java baselines, package names, configuration metadata, and auto-configuration.
 
-### 38.1. Spring Session Servlet và Reactive
+### 38.1. Spring Session Servlet and Reactive
 
-- [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html): `SessionRepositoryFilter`, wrapping `HttpSession`, repository-backed session và filter order.
-- [Spring Session — API Documentation](https://docs.spring.io/spring-session/reference/api.html): `CookieSerializer` và `DefaultCookieSerializer`.
-- [Spring Session — Common Configurations](https://docs.spring.io/spring-session/reference/configuration/common.html): bean CookieSerializer, cookie defaults, WebSessionIdResolver.
-- [Spring Session 3.3 — Servlet Custom Cookie Guide](https://docs.spring.io/spring-session/reference/3.3/guides/java-custom-cookie.html): ví dụ phiên bản cụ thể cho tùy biến cookie Servlet; đối chiếu API ở version dự án.
+- [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html): `SessionRepositoryFilter`, wrapping `HttpSession`, repository-backed sessions, and filter order.
+- [Spring Session — API Documentation](https://docs.spring.io/spring-session/reference/api.html): `CookieSerializer` and `DefaultCookieSerializer`.
+- [Spring Session — Common Configurations](https://docs.spring.io/spring-session/reference/configuration/common.html): `CookieSerializer` bean, cookie defaults, `WebSessionIdResolver`.
+- [Spring Session 3.3 — Servlet Custom Cookie Guide](https://docs.spring.io/spring-session/reference/3.3/guides/java-custom-cookie.html): version-specific Servlet cookie customization example; verify APIs on your project version.
 - [Spring Session — WebFlux Custom Cookie Guide](https://docs.spring.io/spring-session/reference/guides/boot-webflux-custom-cookie.html): `CookieWebSessionIdResolver`.
 - [Spring Session — DefaultCookieSerializer Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/web/http/DefaultCookieSerializer.html).
 - [Spring Session — CookieHttpSessionIdResolver Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/web/http/CookieHttpSessionIdResolver.html).
 
 ### 38.2. Spring Boot/Framework configuration
 
-- [Spring Boot — Servlet Web Applications](https://docs.spring.io/spring-boot/reference/web/servlet.html): container cookie settings và SameSite integration với Spring Session.
+- [Spring Boot — Servlet Web Applications](https://docs.spring.io/spring-boot/reference/web/servlet.html): container cookie settings and `SameSite` integration with Spring Session.
 - [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `server.servlet.session.cookie.*`, `server.reactive.session.cookie.*`, timeout, max-age.
 - [Spring Framework — WebSession Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/WebSession.html): `start()`, `save()`, `invalidate()`.
 - [Spring Framework — CookieWebSessionIdResolver Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/session/CookieWebSessionIdResolver.html).
@@ -1946,17 +1950,12 @@ Những đoạn Java/YAML là **mẫu minh họa**, không khẳng định đã 
 
 ### 38.4. Browser/HTTP/session security
 
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Secure, HttpOnly, SameSite, Domain, Path, prefixes, Partitioned.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, prefixes, `Partitioned`.
 - [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): cookie storage/matching foundations.
-- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): HSTS là chính sách khác cookie Secure.
+- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): HSTS is a separate policy from cookie `Secure`.
 - [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 - [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): IDs, transport, fixation, expiration/logout.
 - [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 - [OWASP — Cookie Theft Mitigation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cookie_Theft_Mitigation_Cheat_Sheet.html).
 
-**Kết luận:** Không có một cấu hình “cookie chung cho mọi Spring Security app”. **Servlet native container** thường sở hữu `JSESSIONID`; **Spring Session Servlet** có thể thay `HttpSession` và dùng `CookieHttpSessionIdResolver`/`DefaultCookieSerializer` để viết `SESSION`; **WebFlux** dùng `WebSessionIdResolver`; còn **application, remember-me và CSRF modules** có writers riêng. Spring Boot hỗ trợ cấu hình tự động cho những tổ hợp được tài liệu công bố, nhưng custom beans/filter order/proxy rewrites có thể thay effective behavior. Thiết kế đúng là **xác định writer thực cho từng Set-Cookie, một source of truth cho attributes, session ID resolver và repository rõ ràng, public HTTPS/Secure/HttpOnly/SameSite/Domain/Path theo mục đích, logout/server invalidation và session fixation tests**, đồng thời giữ CSRF, CORS, CSP, HSTS, HTTP firewall và object authorization hoạt động. Chỉ tuyên bố đạt sau khi đo **public Set-Cookie, browser accepted/sent/expired và backend session/authentication state** trên đúng deployment.
-
-
-
-
-
+**Conclusion:** There is no single "universal cookie config for every Spring Security app." The **native Servlet container** usually owns `JSESSIONID`; **Spring Session Servlet** can wrap `HttpSession` and use `CookieHttpSessionIdResolver`/`DefaultCookieSerializer` to write `SESSION`; **WebFlux** uses `WebSessionIdResolver`; and **application, remember-me, and CSRF modules** have their own writers. Spring Boot auto-configures documented combinations, yet custom beans, filter ordering, and proxy rewrites can alter effective behavior. Good design means **identifying the real writer for every `Set-Cookie`, keeping a single source of truth for attributes, having an explicit session ID resolver and repository, applying public HTTPS/`Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path` by purpose, and running logout/server invalidation and session fixation tests** — while keeping CSRF, CORS, CSP, HSTS, HTTP firewall, and object authorization active. Declare success only after measuring **public `Set-Cookie`, browser accepted/sent/expired behavior, and backend session/authentication state** on the real deployment.

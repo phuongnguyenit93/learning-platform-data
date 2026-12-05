@@ -1,12 +1,12 @@
-# Tách hợp đồng reactive khỏi khả năng I/O không chặn của driver
+# Separating the Reactive Contract from Non-Blocking Driver I/O
 
-Một phương thức trả về `Mono<Order>` cho biết cách bên gọi nhận kết quả. Nó chưa đủ để kết luận rằng lúc truy vấn cơ sở dữ liệu, ứng dụng không giữ một thread chờ I/O. Tương tự, đổi `List<Order>` thành `Flux<Order>` không tự thay đổi cách driver mở kết nối, gửi câu lệnh hoặc đọc dữ liệu.
+A method returning `Mono<Order>` describes how the caller receives the result. It is not enough to conclude that when querying the database, the application does not hold a thread waiting on I/O. Likewise, changing `List<Order>` to `Flux<Order>` does not automatically change how the driver opens connections, sends statements, or reads data.
 
-Trong phần **Repository reactive** của **Spring Data Commons**, cần phân biệt ba tầng: hợp đồng repository, cách thực thi pipeline và khả năng I/O của module/driver thực tế. Phân biệt đúng giúp lựa chọn repository, mở rộng truy vấn và tích hợp các abstraction chung mà không gán cho mọi kho dữ liệu những khả năng giống nhau.
+In the **Reactive Repositories** section of **Spring Data Commons**, three layers must be distinguished: the repository contract, pipeline execution, and the I/O capabilities of the actual module/driver. Making this distinction correctly helps you choose repositories, extend queries, and integrate shared abstractions without attributing identical capabilities to every data store.
 
-## 1. Hợp đồng reactive mô tả điều gì?
+## 1. What Does the Reactive Contract Describe?
 
-Spring Data Commons cung cấp các abstraction repository reactive. Ví dụ, `ReactiveCrudRepository<T, ID>` mô tả các thao tác CRUD bằng kiểu reactive của Reactor:
+Spring Data Commons provides reactive repository abstractions. For example, `ReactiveCrudRepository<T, ID>` describes CRUD operations using Reactor reactive types:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -21,144 +21,144 @@ public interface OrderRepository
 }
 ```
 
-Ở đây, `Order` là domain type đã được mapping theo module cụ thể. Derived query `findByStatus` chỉ hoạt động khi module đó hỗ trợ việc phân tích và thực thi truy vấn tương ứng.
+Here, `Order` is a domain type mapped according to a specific module. The derived query `findByStatus` only works when that module supports parsing and executing the corresponding query.
 
-Các kiểu trả về thể hiện quy ước về luồng kết quả:
+The return types express conventions about the result stream:
 
-| Kiểu | Ý nghĩa về số phần tử | Không tự khẳng định |
+| Type | Meaning About Element Count | Does Not Guarantee by Itself |
 |---|---|---|
-| `Mono<T>` | Không có hoặc có một phần tử, hoặc kết thúc bằng lỗi | Công việc bên trong dùng I/O không chặn |
-| `Flux<T>` | Không có, có một hoặc nhiều phần tử, hoặc kết thúc bằng lỗi | Driver đọc từng hàng mà không buffer |
-| `Publisher<T>` | Hợp đồng phát tín hiệu theo Reactive Streams | Cơ chế triển khai là event loop hay thread chờ |
+| `Mono<T>` | Zero or one element, or terminates with an error | Internal work uses non-blocking I/O |
+| `Flux<T>` | Zero, one, or many elements, or terminates with an error | Driver reads row-by-row without buffering |
+| `Publisher<T>` | Contract emitting signals per Reactive Streams | Execution mechanism is an event loop or a waiting thread |
 
-Repository reactive cho phép bên gọi ghép thao tác bằng `map`, `flatMap`, `switchIfEmpty` hoặc các toán tử khác. Nó giúp biểu diễn tín hiệu dữ liệu, lỗi, kết thúc và hủy theo một mô hình chung.
+Reactive repositories let callers compose operations with `map`, `flatMap`, `switchIfEmpty`, or other operators. They help express data, error, completion, and cancellation signals under a unified model.
 
-Tuy nhiên, interface trong Commons không phải driver cơ sở dữ liệu. Module persistence phải cung cấp phần triển khai repository và kết nối nó với hạ tầng truy cập dữ liệu phù hợp. Không thể chỉ đổi một repository JPA thành `ReactiveCrudRepository` rồi mặc định Spring Data JPA sẽ tạo implementation reactive tương ứng.
+However, interfaces in Commons are not database drivers. A persistence module must provide the repository implementation and connect it to appropriate data access infrastructure. You cannot merely switch a JPA repository to `ReactiveCrudRepository` and assume Spring Data JPA will generate a reactive implementation.
 
-## 2. Ba câu hỏi độc lập cần trả lời
+## 2. Three Independent Questions to Answer
 
-Khi gặp một API trả về `Mono` hoặc `Flux`, hãy đặt ba câu hỏi:
+Whenever you encounter an API returning `Mono` or `Flux`, ask three questions:
 
-1. **Hợp đồng:** kết quả được biểu diễn và kết hợp theo giao thức nào?
-2. **Thực thi:** công việc chạy khi nào, trên thread nào, và ở đâu có thao tác chặn?
-3. **Tài nguyên:** module, driver, connection pool và đường I/O có thực sự hỗ trợ không chặn không?
+1. **Contract:** By what protocol are results represented and composed?
+2. **Execution:** When does work run, on which threads, and where do blocking operations occur?
+3. **Resources:** Do the module, driver, connection pool, and I/O path genuinely support non-blocking operation?
 
-Ví dụ sau đặt một lời gọi chặn vào vỏ reactive:
+The following example wraps a blocking call in a reactive shell:
 
 ```java
 Mono<Order> result = Mono.fromCallable(() -> legacyGateway.load(id));
 ```
 
-Giả sử `legacyGateway.load(id)` gọi JDBC đồng bộ. Khi callable được thực thi, thread chạy nó vẫn chờ truy vấn hoàn tất. Publisher có tính trì hoãn thực thi, nhưng I/O bên trong vẫn chặn.
+Suppose `legacyGateway.load(id)` calls synchronous JDBC. When the callable executes, the thread running it still waits for the query to finish. The publisher defers execution, but the internal I/O remains blocking.
 
-Ngược lại, một repository R2DBC với driver phù hợp có thể nhận kết quả I/O qua cơ chế bất đồng bộ, không giữ một thread riêng chỉ để chờ mỗi thao tác socket. Dù vậy, một hàm mapping tùy biến trong pipeline vẫn có thể gọi API chặn và làm hỏng đặc tính của toàn bộ đường xử lý.
+Conversely, an R2DBC repository with a suitable driver can receive I/O results asynchronously without tying up a dedicated thread just to wait for each socket operation. Even so, a custom mapping function inside the pipeline can still call a blocking API and compromise the characteristics of the entire processing path.
 
-Một ứng dụng có thể có hợp đồng reactive ở mọi chữ ký nhưng vẫn chứa I/O chặn ở nhiều tầng. Muốn kết luận về đường xử lý, phải xét các tầng cùng nhau.
+An application can have reactive contracts on every signature while still containing blocking I/O across multiple layers. To draw conclusions about a processing path, you must examine all layers together.
 
-## 3. Blocking, asynchronous và non-blocking không đồng nghĩa
+## 3. Blocking, Asynchronous, and Non-Blocking Are Not Synonymous
 
-### 3.1. I/O chặn
+### 3.1. Blocking I/O
 
-Trong mô hình chặn, lời gọi chưa trả về cho tới khi có kết quả hoặc lỗi. Thread gọi bị chiếm dụng trong thời gian chờ thao tác.
+In a blocking model, a call does not return until a result or error is ready. The calling thread is occupied while waiting for the operation.
 
-JDBC và đường truy cập JPA thông thường có mô hình thực thi đồng bộ như vậy. Việc hệ quản trị cơ sở dữ liệu xử lý câu lệnh ở một máy khác không khiến lời gọi phía ứng dụng tự trở thành không chặn.
+JDBC and standard JPA access paths follow this synchronous execution model. The fact that the database management system processes the statement on another machine does not automatically make the application-side call non-blocking.
 
-### 3.2. Bất đồng bộ bằng cách chuyển sang worker
+### 3.2. Asynchronous by Offloading to a Worker
 
-Có thể chuyển một tác vụ chặn sang executor rồi trả ngay một đối tượng đại diện kết quả. Bên gọi không phải chờ tại chỗ, nhưng worker vẫn bị chiếm dụng trong lúc I/O diễn ra.
+You can offload a blocking task to an executor and immediately return a handle representing the result. The caller does not wait in place, yet a worker thread is still occupied while the I/O takes place.
 
-Ví dụ tương đương về ý tưởng:
+Conceptually equivalent flow:
 
 ```text
-Thread nhận request:
-    giao công việc sang worker
-    tiếp tục phục vụ việc khác
+Request-receiving thread:
+    hands off work to worker
+    continues serving other work
 
 Worker:
-    gọi JDBC
-    chờ JDBC trả về
-    chuyển kết quả cho pipeline
+    calls JDBC
+    waits for JDBC to return
+    forwards result to pipeline
 ```
 
-Đây là cách tích hợp hữu ích, nhưng số tác vụ có thể chờ đồng thời vẫn liên hệ với số worker, connection pool và dung lượng hàng đợi.
+This is a useful integration technique, but the number of tasks that can wait concurrently remains tied to the worker count, connection pool, and queue capacity.
 
-### 3.3. I/O không chặn
+### 3.3. Non-Blocking I/O
 
-Một đường I/O không chặn phù hợp không yêu cầu giữ một thread chỉ để đợi từng thao tác mạng hoàn thành. Hạ tầng được thông báo khi có tiến triển và tiếp tục xử lý phần công việc sẵn sàng.
+A proper non-blocking I/O path does not require holding a thread just to wait for each network operation to complete. The infrastructure is notified when progress occurs and resumes processing ready work.
 
-Điều đó không có nghĩa:
+That does not mean:
 
-- Không dùng thread nào.
-- Không cần connection pool.
-- Cơ sở dữ liệu xử lý truy vấn nhanh hơn về mặt thuật toán.
-- Không có hàng đợi hoặc giới hạn tài nguyên.
-- Mọi công việc CPU trong pipeline được tự động chia đều.
+- Zero threads are used.
+- No connection pool is needed.
+- The database processes queries algorithmically faster.
+- There are no queues or resource limits.
+- All CPU work in the pipeline is automatically balanced evenly.
 
-Một truy vấn không có index vẫn có thể chậm dù driver không chặn. Một phép tính CPU nặng chạy trên event loop vẫn có thể làm chậm nhiều request khác.
+An unindexed query can still be slow even with a non-blocking driver. Heavy CPU computation running on an event loop can still stall many other requests.
 
-## 4. Vai trò của Commons, module và driver
+## 4. Roles of Commons, Modules, and Drivers
 
 ```mermaid
 flowchart TD
-    A[Controller hoặc service reactive] --> B[Hợp đồng repository trong Commons]
-    B --> C[Implementation của module Spring Data]
-    C --> D[API client và driver]
-    D --> E[Giao thức kết nối tới kho dữ liệu]
-    E --> F[Kho dữ liệu thực thi truy vấn]
+    A[Reactive controller or service] --> B[Repository contract in Commons]
+    B --> C[Spring Data module implementation]
+    C --> D[Client API and driver]
+    D --> E[Connection protocol to data store]
+    E --> F[Data store executes query]
 ```
 
-Mỗi tầng có một trách nhiệm riêng:
+Each layer has a distinct responsibility:
 
-| Tầng | Trách nhiệm chính | Cần kiểm tra điều gì? |
+| Layer | Primary Responsibility | What to Check |
 |---|---|---|
-| Commons | Interface repository, metadata và các hợp đồng dùng chung | Kiểu trả về và khả năng kết hợp thao tác |
-| Module Spring Data | Mapping, query derivation, persistence và tích hợp repository | Có implementation reactive cho loại kho này không? |
-| Driver/client | Gửi lệnh, nhận kết quả, quản lý I/O theo API của nó | Đường truy cập sử dụng có không chặn không? |
-| Connection pool | Giới hạn và cấp phát kết nối | Hết kết nối thì chờ, timeout và tạo áp lực ngược ra sao? |
-| Kho dữ liệu | Thực thi câu lệnh, khóa, giao dịch và lưu trữ | Truy vấn tốn tài nguyên gì, có bị khóa hay không? |
+| Commons | Repository interfaces, metadata, and shared contracts | Return types and operation composability |
+| Spring Data module | Mapping, query derivation, persistence, and repository integration | Is there a reactive implementation for this store type? |
+| Driver/client | Sending commands, receiving results, managing I/O per its API | Is the access path used non-blocking? |
+| Connection pool | Limiting and allocating connections | When connections run out, how does it wait, time out, and apply backpressure? |
+| Data store | Statement execution, locks, transactions, and storage | What resources does the query consume, and can it block on locks? |
 
-Ví dụ về cách đọc kiến trúc:
+Examples of how to read the architecture:
 
-- **Spring Data JPA + JDBC:** đường persistence thông thường là imperative và chặn.
-- **Spring Data JDBC + JDBC driver:** đổi sang abstraction mapping khác không tự biến JDBC thành I/O không chặn.
-- **Spring Data R2DBC + R2DBC driver phù hợp:** cung cấp đường truy cập relational reactive; cần cấu hình đúng driver, pool và transaction tương ứng.
-- **Repository reactive của một document store:** cần dùng đúng phần tích hợp reactive và client phù hợp của module; cùng một kho dữ liệu có thể có cả API imperative lẫn reactive.
+- **Spring Data JPA + JDBC:** the standard persistence path is imperative and blocking.
+- **Spring Data JDBC + JDBC driver:** switching to a different mapping abstraction does not turn JDBC into non-blocking I/O.
+- **Spring Data R2DBC + suitable R2DBC driver:** provides a reactive relational access path; requires proper driver, pool, and transaction configuration.
+- **Reactive repository of a document store:** requires using the module's reactive integration and appropriate client; the same data store may offer both imperative and reactive APIs.
 
-Không phải cứ cơ sở dữ liệu quan hệ là bắt buộc truy cập chặn, và không phải cứ kho dữ liệu phi quan hệ là mặc nhiên không chặn. Khả năng nằm ở đường client/driver được sử dụng, bên cạnh hỗ trợ của module.
+Relational databases are not inherently forced into blocking access, nor are non-relational stores automatically non-blocking. The capability resides in the client/driver path being used alongside module support.
 
-Các khả năng khác cũng không tự đồng nhất giữa hai API: derived query, projection, auditing, transaction, phân trang và kiểu cập nhật phải được đối chiếu với module cụ thể. Commons cung cấp abstraction chung chứ không buộc mọi implementation hỗ trợ cùng một tập hành vi.
+Other capabilities are not automatically uniform across both API styles either: derived queries, projections, auditing, transactions, pagination, and update styles must be verified against the specific module. Commons provides shared abstractions rather than forcing every implementation to support the exact same behavior set.
 
-## 5. Ba cách bọc một API chặn và ý nghĩa của từng cách
+## 5. Three Ways to Wrap a Blocking API and What Each Means
 
-Giả sử `legacyGateway.load(id)` là lời gọi chặn, trả về `Order`.
+Suppose `legacyGateway.load(id)` is a blocking call returning `Order`.
 
-### 5.1. Mono.just không trì hoãn lời gọi đối số
+### 5.1. Mono.just Does Not Defer Argument Evaluation
 
 ```java
 Mono<Order> order = Mono.just(legacyGateway.load(id));
 ```
 
-Java phải đánh giá `legacyGateway.load(id)` trước khi gọi `Mono.just(...)`. Vì vậy:
+Java must evaluate `legacyGateway.load(id)` before invoking `Mono.just(...)`. Therefore:
 
-1. Lời gọi chặn xảy ra ngay trên thread hiện tại.
-2. Kết quả mới được đưa vào `Mono`.
-3. Nếu lời gọi ném exception, lỗi có thể xảy ra trước khi tạo publisher như người viết mong muốn.
+1. The blocking call executes immediately on the current thread.
+2. Only then is the result placed into `Mono`.
+3. If the call throws an exception, the error occurs before creating the publisher, contrary to what the author may expect.
 
-Gắn `subscribeOn(...)` sau đoạn này không thể quay ngược thời gian để di chuyển lời gọi đã thực thi.
+Attaching `subscribeOn(...)` afterward cannot turn back time to relocate a call that already executed.
 
-Nếu nguồn trả về `null`, `Mono.just(...)` cũng không phải cách biểu diễn hợp lệ cho phần tử đó. Trường hợp không có dữ liệu cần được chuyển thành tín hiệu rỗng hoặc lỗi theo hợp đồng của ứng dụng.
+If the source returns `null`, `Mono.just(...)` is also not a valid way to represent that element. Missing data must be translated into an empty signal or an error per the application's contract.
 
-### 5.2. fromCallable trì hoãn thực thi nhưng không tự chuyển thread
+### 5.2. fromCallable Defers Execution but Does Not Switch Threads
 
 ```java
 Mono<Order> order = Mono.fromCallable(() -> legacyGateway.load(id));
 ```
 
-Lời gọi được đặt trong callable, nên không chạy ngay khi lắp pipeline. Khi subscription dẫn tới thực thi callable, nó vẫn có thể chạy trên thread đang xử lý subscription nếu không có ranh giới scheduler thích hợp.
+The call is placed inside a callable, so it does not run when assembling the pipeline. When subscription triggers the callable, it can still run on the thread handling the subscription unless an appropriate scheduler boundary is set.
 
-Nếu thread đó là event loop phục vụ nhiều kết nối, JDBC có thể giữ thread này trong khi chờ, làm chậm cả những request khác. Lười thực thi và không chặn là hai thuộc tính khác nhau.
+If that thread is an event loop serving many connections, JDBC can hold this thread while waiting, slowing down other requests as well. Lazy execution and non-blocking are two different properties.
 
-### 5.3. fromCallable kết hợp boundedElastic là một cầu nối
+### 5.3. fromCallable Combined with boundedElastic Acts as a Bridge
 
 ```java
 import reactor.core.publisher.Mono;
@@ -170,25 +170,25 @@ Mono<OrderDto> loadLegacyOrder(String id) {
 }
 ```
 
-Ở đây, `legacyService.loadOrderDto(id)` đại diện cho một đơn vị công việc imperative. Scheduler dành cho tác vụ có thể chặn giúp cách ly lời gọi khỏi event loop trong luồng thông thường.
+Here, `legacyService.loadOrderDto(id)` represents an imperative unit of work. A scheduler meant for potentially blocking tasks helps isolate the call from the event loop in normal flows.
 
-Cần hiểu đúng mức bảo đảm:
+Understand the exact level of guarantee:
 
-- Thread worker vẫn có thể bị chặn trong lúc chờ driver.
-- Scheduler có giới hạn tài nguyên; tải vượt khả năng phải chờ hoặc bị từ chối theo cấu hình.
-- Connection pool vẫn có giới hạn riêng.
-- Timeout hoặc cancellation ở pipeline không bảo đảm lời gọi JDBC đang chạy sẽ dừng ngay.
-- Nếu callable trả về `null`, `Mono.fromCallable` hoàn thành rỗng; cần xử lý trạng thái không tìm thấy theo hợp đồng mong muốn.
+- A worker thread can still be blocked while waiting for the driver.
+- The scheduler has resource limits; excess load must wait or be rejected per configuration.
+- The connection pool still has its own limits.
+- Pipeline timeout or cancellation does not guarantee an in-flight JDBC call stops immediately.
+- If the callable returns `null`, `Mono.fromCallable` completes empty; handle the not-found state according to the desired contract.
 
-Nếu dùng JPA, nên thực hiện truy cập và chuyển sang DTO trong ranh giới imperative/transaction thích hợp. Không trả một entity chưa nạp đủ thuộc tính rồi để lazy loading âm thầm gọi JDBC trên event loop ở bước sau.
+If using JPA, perform the access and DTO conversion within an appropriate imperative/transactional boundary. Do not return an under-initialized entity and let lazy loading silently invoke JDBC on the event loop later.
 
-Cầu nối này phù hợp khi di chuyển hệ thống từng phần hoặc khi một thư viện chỉ có API đồng bộ. Nó không biến driver cũ thành driver không chặn.
+This bridge is suitable during incremental system migration or when a library only exposes a synchronous API. It does not turn an old driver into a non-blocking driver.
 
-## 6. subscribeOn và publishOn không sửa được mọi đường chặn
+## 6. subscribeOn and publishOn Cannot Fix Every Blocking Path
 
-`subscribeOn` tác động tới nơi subscription và phần công việc nguồn liên quan được thực thi. `publishOn` chuyển phần xử lý tín hiệu phía sau ranh giới của nó sang scheduler khác.
+`subscribeOn` affects where subscription and its associated upstream source work execute. `publishOn` switches signal processing downstream of its boundary to another scheduler.
 
-Ví dụ sau vẫn để lời gọi chặn ở phía trước ranh giới chuyển xử lý tín hiệu:
+The following example still leaves the blocking call upstream of the signal-switching boundary:
 
 ```java
 Mono.defer(() -> Mono.just(legacyGateway.load(id)))
@@ -196,24 +196,24 @@ Mono.defer(() -> Mono.just(legacyGateway.load(id)))
         .map(this::toDto);
 ```
 
-Trong ví dụ này, supplier của `defer` được gọi khi subscribe ở phía trước `publishOn`. Lời gọi chặn thực hiện để tạo publisher bên trong trước khi tín hiệu kết quả được chuyển sang scheduler khác. Với nguồn blocking, mẫu `fromCallable(...).subscribeOn(...)` thể hiện rõ chủ đích cách ly công việc chặn; không nên dựa vào tên một toán tử chuyển scheduler mà bỏ qua vị trí thực thi của nguồn.
+In this example, the `defer` supplier is called upon subscription upstream of `publishOn`. The blocking call runs to construct the inner publisher before the result signal switches to another scheduler. For blocking sources, the `fromCallable(...).subscribeOn(...)` pattern clearly expresses the intent to isolate blocking work; do not rely on a scheduler-switching operator's name while overlooking where the source executes.
 
-Ngược lại, gắn `subscribeOn` vào một driver đã có I/O bất đồng bộ không có nghĩa toàn bộ thread xử lý mạng bên trong driver sẽ được chuyển sang scheduler đó. Driver có cơ chế thực thi và event loop riêng; scheduler của Reactor không tự viết lại cơ chế I/O của driver.
+Conversely, attaching `subscribeOn` to a driver that already uses asynchronous I/O does not mean all network-handling threads inside the driver are moved onto that scheduler. The driver has its own execution mechanism and event loop; Reactor schedulers do not rewrite the driver's I/O internals.
 
-Khi cần quyết định scheduler, hãy xác định chính xác đoạn công việc:
+When deciding on schedulers, identify the exact work segment:
 
-| Đoạn công việc | Cách suy nghĩ phù hợp |
+| Work Segment | Appropriate Way to Reason |
 |---|---|
-| Lời gọi thư viện chặn | Cách ly trong ranh giới worker có giới hạn |
-| Mapping nhỏ, không I/O | Có thể xử lý trực tiếp trong pipeline |
-| Tính toán CPU nặng | Cần ngân sách CPU và scheduler phù hợp; không giữ event loop lâu |
-| Driver reactive thực thụ | Giữ pipeline hợp thành; tránh thêm ranh giới scheduler không cần thiết |
+| Blocking library call | Isolate within a bounded worker boundary |
+| Small mapping, no I/O | Can run directly in the pipeline |
+| Heavy CPU computation | Needs a CPU budget and suitable scheduler; do not hold the event loop long |
+| Truly reactive driver | Keep the pipeline composed; avoid unnecessary scheduler boundaries |
 
-Không cần chuyển mọi toán tử sang thread khác. Mỗi lần chuyển có chi phí và không tự mang lại khả năng chịu tải tốt hơn.
+You do not need to switch every operator to another thread. Every thread hop has overhead and does not by itself improve capacity.
 
-## 7. Một pipeline repository reactive hợp thành
+## 7. A Composed Reactive Repository Pipeline
 
-Giả sử `OrderRepository` được một module reactive hợp lệ cung cấp implementation, và `Order.confirmed()` chỉ thực hiện quy tắc domain trong bộ nhớ rồi trả về trạng thái mới:
+Suppose `OrderRepository` is implemented by a valid reactive module, and `Order.confirmed()` only applies in-memory domain rules and returns a new state:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -221,68 +221,68 @@ import reactor.core.publisher.Mono;
 Mono<Order> confirm(String id) {
     return repository.findById(id)
             .switchIfEmpty(Mono.error(
-                    new IllegalArgumentException("Không tìm thấy đơn hàng")))
+                    new IllegalArgumentException("Order not found")))
             .map(Order::confirmed)
             .flatMap(repository::save);
 }
 ```
 
-Đường xử lý giữ publisher từ repository xuyên suốt tới bên gọi. Không có lời gọi `block()` để biến kết quả thành giá trị đồng bộ giữa pipeline.
+The processing path preserves the publisher from the repository all the way to the caller. There is no `block()` call turning the result into a synchronous value mid-pipeline.
 
-Tuy nhiên, chữ ký đúng chưa đủ. Nếu `Order.confirmed()` gọi một SDK đồng bộ qua mạng, pipeline vẫn có đoạn chặn trong `map`. Nếu `save` là một custom repository fragment dùng JDBC bên trong, cần đánh giá fragment đó riêng.
+However, right signatures alone are not enough. If `Order.confirmed()` calls a synchronous SDK over the network, the pipeline still has a blocking segment inside `map`. If `save` is a custom repository fragment using JDBC internally, that fragment must be evaluated separately.
 
-Một service thường nên trả publisher để tầng sở hữu vòng đời request hoặc công việc thực hiện subscription. Gọi `subscribe()` thủ công trong service rồi trả kết quả thành công ngay có thể tách việc ghi dữ liệu khỏi luồng xử lý lỗi, cancellation và transaction của bên gọi.
+A service should generally return the publisher so the layer owning the request or task lifecycle performs the subscription. Calling `subscribe()` manually inside a service and immediately returning success can detach the write operation from the caller's error handling, cancellation, and transaction flow.
 
-Cũng không mặc định mọi publisher luôn là cold hoặc mọi lần subscribe đều có cùng hành vi. Với các publisher truy cập dữ liệu dạng cold thường gặp, subscription mới có thể thực hiện thao tác mới. Việc gọi `block()` để đọc tạm rồi để framework subscribe lần nữa có thể dẫn tới hai lần truy vấn hoặc hai lần ghi, tùy publisher.
+Also do not assume every publisher is always cold or that every subscription behaves identically. With typical cold data-access publishers, a new subscription can perform a new operation. Calling `block()` for an interim read and then letting the framework subscribe again can trigger two queries or two writes, depending on the publisher.
 
-## 8. Backpressure không phải chứng chỉ I/O không chặn
+## 8. Backpressure Is Not a Certificate of Non-Blocking I/O
 
-Reactive Streams cho phép bên nhận yêu cầu số phần tử thông qua demand. Cơ chế đó điều phối việc phát phần tử, nhưng không chứng minh driver không chặn.
+Reactive Streams allows the receiver to request elements via demand. That mechanism regulates element emission, but does not prove the driver is non-blocking.
 
-Một adapter có thể:
+An adapter could:
 
-1. Chạy một truy vấn JDBC chặn.
-2. Đọc toàn bộ kết quả vào `List`.
-3. Phát các phần tử từ List theo demand.
+1. Run a blocking JDBC query.
+2. Read the entire result set into a `List`.
+3. Emit elements from that list according to demand.
 
-Ở tầng cuối, số phần tử phát có thể được điều tiết. Tuy nhiên, truy vấn đã chặn và toàn bộ dữ liệu có thể đã nằm trong bộ nhớ trước đó.
+At the final layer, element emission may be paced. Yet the query already blocked and the entire dataset may already reside in memory beforehand.
 
-Ví dụ cần đọc cẩn thận:
+An example to read carefully:
 
 ```java
 Flux<Order> orders = Flux.fromIterable(legacyRepository.findAll());
 ```
 
-Lời gọi `findAll()` vẫn được đánh giá trước khi `Flux.fromIterable` nhận collection. Kể cả trì hoãn bằng `defer`, driver chặn vẫn không thay đổi bản chất.
+The `findAll()` call is still evaluated before `Flux.fromIterable` receives the collection. Even if deferred with `defer`, a blocking driver does not change its nature.
 
-### 8.1. Demand phía ứng dụng khác với việc đọc từ kho dữ liệu
+### 8.1. Application-Side Demand Differs from Data Store Reads
 
-Với driver reactive, cần xem khả năng thực tế về cursor, batch, fetch, buffer và giao thức. Không phải mọi `request(n)` đều được ánh xạ thành “cơ sở dữ liệu chỉ thực hiện đúng n hàng công việc”.
+With reactive drivers, inspect actual capabilities regarding cursors, batching, fetching, buffering, and wire protocols. Not every `request(n)` maps to "the database only performs work for n rows".
 
-Ví dụ:
+For example:
 
 ```java
 repository.findByStatus("CONFIRMED")
         .limitRate(64);
 ```
 
-`limitRate(64)` điều chỉnh yêu cầu giữa các đoạn publisher. Nó không tự thêm `LIMIT 64` vào truy vấn, không thay thế phân trang và không bảo đảm driver chỉ giữ đúng 64 bản ghi trong bộ nhớ.
+`limitRate(64)` adjusts requests between publisher segments. It does not automatically add `LIMIT 64` to the query, does not replace pagination, and does not guarantee the driver keeps at most 64 records in memory.
 
-### 8.2. collectList thay đổi hồ sơ sử dụng bộ nhớ
+### 8.2. collectList Changes the Memory Profile
 
 ```java
 Mono<java.util.List<Order>> all = repository.findAll().collectList();
 ```
 
-Pipeline có thể vẫn dùng I/O không chặn, nhưng `collectList()` cần tích lũy các phần tử trước khi phát List cuối. Với tập dữ liệu lớn, vấn đề bộ nhớ vẫn tồn tại.
+The pipeline may still use non-blocking I/O, yet `collectList()` must accumulate elements before emitting the final `List`. For large datasets, memory pressure remains.
 
-Nếu nghiệp vụ cần xử lý theo luồng, nên giữ dạng `Flux` tới nơi tiêu thụ phù hợp. Nếu cần một tập hữu hạn, hãy giới hạn bằng điều kiện truy vấn, phân trang hoặc cơ chế đọc từng phần mà module hỗ trợ. Không suy ra rằng một publisher nhiều phần tử luôn đồng nghĩa streaming có bộ nhớ cố định.
+If business logic needs stream processing, keep the `Flux` form until an appropriate consumer. If a finite set is needed, bound it using query conditions, pagination, or chunked reading supported by the module. Do not infer that a multi-element publisher always implies constant-memory streaming.
 
-## 9. Không chặn vẫn cần kiểm soát đồng thời và connection pool
+## 9. Non-Blocking Still Needs Concurrency Control and Connection Pools
 
-Driver reactive không làm số kết nối trở thành vô hạn. Khi pool hết kết nối, request có thể chờ theo cơ chế của pool, timeout hoặc thất bại. Việc chờ không giữ thread vẫn tiêu thụ bộ nhớ, giữ trạng thái công việc và ảnh hưởng độ trễ.
+A reactive driver does not make the connection count infinite. When the pool runs out of connections, requests may wait according to pool mechanics, time out, or fail. Waiting without holding a thread still consumes memory, retains task state, and affects latency.
 
-Ví dụ với một tập ID hữu hạn:
+Example with a finite set of IDs:
 
 ```java
 Flux<Order> loadOrders(java.util.List<String> ids) {
@@ -291,22 +291,22 @@ Flux<Order> loadOrders(java.util.List<String> ids) {
 }
 ```
 
-Tham số `8` giới hạn số inner publisher được subscribe đồng thời theo toán tử này. Nó không phải giới hạn toàn cục của ứng dụng và không bảo đảm tổng số kết nối luôn bằng hoặc nhỏ hơn 8 khi còn nhiều request khác.
+The parameter `8` limits how many inner publishers this operator subscribes to concurrently. It is not an application-wide global limit and does not guarantee total connections stay at or below 8 when multiple other requests arrive.
 
-Cũng cần nhớ:
+Also keep in mind:
 
-- `flatMap` không bảo toàn thứ tự kết quả như một phép xử lý tuần tự.
-- Một inner publisher không nhất thiết tương ứng chính xác một kết nối trong mọi implementation.
-- Buffer/prefetch ở các tầng khác vẫn ảnh hưởng tài nguyên.
-- Tăng concurrency vượt khả năng kho dữ liệu có thể tăng hàng đợi và độ trễ thay vì tăng throughput.
+- `flatMap` does not preserve result order like sequential processing.
+- One inner publisher does not necessarily map 1-to-1 to a single connection in every implementation.
+- Buffering and prefetching in other layers still affect resources.
+- Increasing concurrency beyond the data store's capacity can increase queuing and latency instead of throughput.
 
-Nếu cần giữ thứ tự hoặc chỉ thực hiện một thao tác tại một thời điểm, phải chọn toán tử phù hợp với yêu cầu đó. Đừng dùng `parallel()` hoặc tăng worker chỉ vì phương thức trả về `Flux`.
+If ordering is required or only one operation should run at a time, choose an operator matching that requirement. Do not use `parallel()` or increase workers merely because a method returns `Flux`.
 
-## 10. Transaction cũng phải khớp mô hình thực thi
+## 10. Transactions Must Match the Execution Model Too
 
-Trong đường imperative thông thường, tài nguyên transaction thường được gắn với thread. Trong đường reactive, transaction cần được truyền theo context của chuỗi thực thi thay vì giả định mọi công việc nằm trên một thread.
+In standard imperative paths, transaction resources are typically bound to a thread. In reactive paths, transactions must propagate via the execution pipeline's context rather than assuming all work stays on one thread.
 
-Với hạ tầng reactive transaction phù hợp, có thể áp dụng `TransactionalOperator`:
+With suitable reactive transaction infrastructure, you can apply `TransactionalOperator`:
 
 ```java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -317,7 +317,7 @@ Mono<Order> confirmInTransaction(
 
     Mono<Order> work = repository.findById(id)
             .switchIfEmpty(Mono.error(
-                    new IllegalArgumentException("Không tìm thấy đơn hàng")))
+                    new IllegalArgumentException("Order not found")))
             .map(Order::confirmed)
             .flatMap(repository::save);
 
@@ -325,119 +325,119 @@ Mono<Order> confirmInTransaction(
 }
 ```
 
-Ví dụ giả định repository tham gia đúng reactive transaction manager và tài nguyên mà operator quản lý. Việc bọc publisher không tạo transaction chung cho bất kỳ driver hoặc kho dữ liệu nào được gọi bên trong.
+The example assumes the repository participates in the proper reactive transaction manager and resources managed by the operator. Wrapping a publisher does not create a shared transaction across arbitrary drivers or data stores invoked inside.
 
-Những suy luận cần tránh:
+Inferences to avoid:
 
-- Bao một lời gọi JDBC bằng `Mono` không làm nó tự tham gia reactive transaction.
-- Đặt một transaction imperative ở phương thức tạo publisher không chứng minh transaction đó còn hoạt động khi publisher chạy sau này.
-- Chuyển công việc sang scheduler khác không tự chuyển các tài nguyên gắn với thread sang đó.
-- Một reactive transaction không mặc nhiên bao phủ nhiều cơ sở dữ liệu hoặc một lời gọi HTTP.
+- Wrapping a JDBC call in `Mono` does not make it join a reactive transaction automatically.
+- Placing an imperative transaction on a method that constructs a publisher does not prove that transaction remains active when the publisher runs later.
+- Switching work to another scheduler does not automatically move thread-bound resources along with it.
+- A reactive transaction does not automatically span multiple databases or an HTTP call.
 
-Nếu phải dùng cầu nối blocking, hãy giữ toàn bộ đơn vị công việc blocking và transaction imperative của nó trong ranh giới được thiết kế rõ, chẳng hạn gọi một service transactional qua proxy ngay bên trong callable. Không chia một persistence context imperative qua nhiều bước reactive chạy trên các thread bất kỳ.
+If a blocking bridge must be used, keep the entire blocking unit of work and its imperative transaction inside a clearly designed boundary, such as invoking a transactional proxy directly inside the callable. Do not span an imperative persistence context across multiple reactive steps running on arbitrary threads.
 
-## 11. Timeout, cancellation và retry cần được hiểu ở đúng tầng
+## 11. Timeout, Cancellation, and Retry Must Be Understood at the Right Layer
 
 ### Timeout
 
-Một toán tử timeout có thể ngừng chờ kết quả và phát lỗi xuống pipeline. Điều đó không đủ để kết luận rằng câu lệnh phía máy chủ đã dừng. Có thể cần query timeout hoặc cơ chế hủy mà driver và kho dữ liệu hỗ trợ.
+A timeout operator can stop waiting for a result and emit an error downstream. That alone does not prove the server-side statement stopped. A query timeout or cancellation mechanism supported by the driver and data store may be needed.
 
 ### Cancellation
 
-Cancellation là tín hiệu yêu cầu không tiếp tục cung cấp dữ liệu. Driver có thể giải phóng tài nguyên hoặc gửi yêu cầu hủy theo khả năng của nó. Việc xử lý không phải lúc nào cũng tức thời, và một tác dụng phụ phía máy chủ có thể đã xảy ra.
+Cancellation is a signal requesting no further data. The driver may release resources or send a cancel request according to its capabilities. Processing is not always instantaneous, and a server-side side effect may already have occurred.
 
-Đối với lời gọi blocking đã được chuyển sang worker, không nên giả định hủy subscription sẽ ngắt an toàn thao tác đang chạy. API đồng bộ và driver phải thực sự hỗ trợ cách dừng tương ứng.
+For blocking calls offloaded to a worker, do not assume cancelling a subscription safely interrupts the running operation. The synchronous API and driver must genuinely support the corresponding interruption.
 
 ### Retry
 
-Retry thường kéo theo subscription lại. Nếu publisher thực hiện thao tác ghi, subscription lại có thể thực hiện ghi lần nữa. Đặc tính không chặn không cung cấp idempotency hoặc bảo đảm chỉ ghi đúng một lần.
+Retry typically involves re-subscribing. If the publisher performs a write operation, re-subscribing can perform the write again. Non-blocking behavior does not provide idempotency or exactly-once write guarantees.
 
-Vì vậy, thiết kế retry cần xét loại lỗi, transaction, khóa nghiệp vụ và khả năng chống thực thi lặp. Một timeout ở phía ứng dụng không chứng minh thao tác trước đó chưa commit.
+Therefore, retry design must account for error types, transactions, business locks, and duplicate-execution protection. An application-side timeout does not prove the previous operation failed to commit.
 
-## 12. Cách đánh giá một đường truy cập dữ liệu
+## 12. How to Evaluate a Data Access Path
 
-Có thể bắt đầu bằng việc lập bản đồ ngắn cho luồng xử lý:
+You can start by mapping the processing flow briefly:
 
 ```text
 Request
-    → xác thực và lấy context
+    → authentication and context retrieval
     → service
-    → repository hoặc custom fragment
+    → repository or custom fragment
     → client/driver
     → connection pool
-    → kho dữ liệu
-    → mapping và xử lý kết quả
+    → data store
+    → mapping and result handling
     → response
 ```
 
-Với mỗi đoạn, xác định:
+For each segment, identify:
 
-1. API là imperative, asynchronous hay reactive?
-2. Công việc có gọi mạng, file, khóa đồng bộ hoặc thao tác chặn nào không?
-3. Công việc chạy trên event loop, worker hay executor riêng?
-4. Ai giới hạn số tác vụ đang chờ và tài nguyên được giữ?
-5. Khi lỗi, hủy hoặc timeout, ai giải phóng tài nguyên?
+1. Is the API imperative, asynchronous, or reactive?
+2. Does the work perform network, file, synchronized lock, or any blocking operations?
+3. Does the work run on an event loop, worker, or dedicated executor?
+4. What limits the number of in-flight tasks and held resources?
+5. On error, cancellation, or timeout, what releases the resources?
 
-Khi đánh giá bằng quan sát runtime, không chỉ nhìn tên thread hoặc chữ ký phương thức. Một worker đang chờ I/O và một event loop đang xử lý kết quả có thể cùng xuất hiện trong ứng dụng hybrid. Cần nối quan sát đó với đúng lời gọi và driver.
+When evaluating via runtime observation, do not look solely at thread names or method signatures. A worker waiting on I/O and an event loop processing results can coexist in a hybrid application. Connect those observations to the exact calls and drivers.
 
-Các tín hiệu có ích gồm:
+Useful signals include:
 
-| Tín hiệu | Điều có thể nhận ra |
+| Signal | What Can Be Identified |
 |---|---|
-| Thread dump hoặc profiler | Đường gọi có giữ thread trong API chặn hay không |
-| Độ trễ event loop | Công việc chặn hoặc CPU nặng có ảnh hưởng xử lý chung không |
-| Số kết nối đang dùng và số yêu cầu chờ pool | Nút thắt có nằm ở tài nguyên kết nối không |
-| Hàng đợi scheduler và số tác vụ chờ | Cầu nối blocking có đang quá tải không |
-| Bộ nhớ và số phần tử tích lũy | Có đọc quá nhiều hoặc buffer quá lớn không |
-| Throughput, độ trễ đuôi và lỗi dưới tải đại diện | Thiết kế có đáp ứng mục tiêu thực tế không |
+| Thread dump or profiler | Whether call paths hold threads inside blocking APIs |
+| Event loop latency | Whether blocking work or heavy CPU stalls shared processing |
+| Active connections and pool waiters | Whether the bottleneck lies in connection resources |
+| Scheduler queues and pending tasks | Whether a blocking bridge is overloaded |
+| Memory and accumulated elements | Whether too much is read or buffered |
+| Throughput, tail latency, and errors under representative load | Whether the design meets real-world targets |
 
-Một benchmark tải thấp trả lời nhanh chưa chứng minh đường I/O không chặn. Ngược lại, một đường không chặn có thể chậm do truy vấn, khóa hoặc tài nguyên máy chủ. Cần đánh giá cơ chế thực thi và hiệu quả vận hành như hai khía cạnh liên quan nhưng không đồng nhất.
+Fast responses in a low-load benchmark do not prove a non-blocking I/O path. Conversely, a non-blocking path can be slow due to queries, locks, or server resources. Evaluate execution mechanics and operational efficiency as two related but distinct aspects.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Nhận định hoặc cách làm | Vấn đề | Cách xử lý |
+| Claim or Practice | Problem | How to Handle |
 |---|---|---|
-| “Trả về Mono nên chắc chắn không chặn” | Kiểu trả về không xác định cơ chế I/O | Kiểm tra implementation và driver |
-| Dùng `Mono.just(blockingCall())` | Lời gọi chạy trước khi publisher được tạo | Dùng nguồn trì hoãn và ranh giới scheduler nếu cần cầu nối |
-| Chỉ dùng `fromCallable` trên event loop | Đã trì hoãn nhưng chưa cách ly công việc chặn | Đưa công việc chặn sang worker có giới hạn |
-| Dùng `boundedElastic` rồi gọi đó là driver reactive | Worker vẫn phải chờ I/O | Mô tả đúng đây là cầu nối blocking |
-| Đổi repository JPA sang interface reactive | Module không tự có implementation phù hợp | Chọn stack hỗ trợ hoặc giữ adapter rõ ràng |
-| Thêm `block()` trong service WebFlux | Giữ thread và cắt tính hợp thành | Trả publisher và dùng toán tử kết hợp |
-| Gọi `subscribe()` rồi trả thành công ngay | Tách kết quả, lỗi và transaction khỏi request | Để tầng sở hữu vòng đời subscribe |
-| Dùng `collectList()` với dữ liệu không giới hạn | Tăng bộ nhớ dù I/O có thể không chặn | Giới hạn truy vấn hoặc xử lý theo luồng |
-| Tăng concurrency theo ý muốn | Pool và kho dữ liệu vẫn có giới hạn | Chọn ngân sách đồng thời và đo dưới tải |
-| Nghĩ timeout đồng nghĩa truy vấn chưa ghi | Kết quả ghi có thể đã xảy ra | Thiết kế timeout, retry và idempotency theo từng tầng |
+| "It returns Mono so it must be non-blocking" | Return type does not determine I/O mechanism | Check the implementation and driver |
+| Using `Mono.just(blockingCall())` | Call runs before the publisher is constructed | Use a deferred source and scheduler boundary if a bridge is needed |
+| Using only `fromCallable` on an event loop | Deferred, but blocking work is not isolated | Move blocking work to a bounded worker |
+| Using `boundedElastic` and calling it a reactive driver | Worker still waits on I/O | Describe this accurately as a blocking bridge |
+| Switching a JPA repository to a reactive interface | Module does not provide a matching implementation | Choose a supported stack or keep an explicit adapter |
+| Adding `block()` in a WebFlux service | Holds a thread and breaks composability | Return the publisher and compose with operators |
+| Calling `subscribe()` and returning success immediately | Detaches results, errors, and transactions from the request | Let the lifecycle-owning layer subscribe |
+| Using `collectList()` on unbounded data | Memory grows even if I/O is non-blocking | Bound queries or process as a stream |
+| Increasing concurrency arbitrarily | Pool and data store still have limits | Choose a concurrency budget and measure under load |
+| Thinking timeout means the query did not write | The write may already have occurred | Design timeout, retry, and idempotency per layer |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Tình huống 1: Repository trả Mono nhưng bên trong gọi JPA
+### Scenario 1: Repository Returns Mono but Calls JPA Internally
 
-Một custom repository fragment dùng `Mono.fromCallable(() -> jpaRepository.findById(id))` và không cấu hình scheduler.
+A custom repository fragment uses `Mono.fromCallable(() -> jpaRepository.findById(id))` without configuring a scheduler.
 
-**Phân tích:** API đã biểu diễn kết quả bằng publisher và trì hoãn lời gọi. JPA vẫn là đường blocking; nếu callable chạy trên event loop thì event loop vẫn bị giữ. Cần cách ly đơn vị công việc imperative hoặc chuyển sang đường persistence thực sự hỗ trợ reactive theo yêu cầu.
+**Analysis:** The API represents the result as a publisher and defers the call. JPA remains a blocking path; if the callable executes on the event loop, the event loop is still held. Isolate the imperative unit of work or switch to a persistence path that genuinely supports reactive access per requirements.
 
-### Tình huống 2: Đã dùng driver không chặn nhưng gọi SDK đồng bộ trong map
+### Scenario 2: Non-Blocking Driver Used, but Synchronous SDK Called Inside map
 
-Repository R2DBC trả `Mono<Order>`, sau đó `map` gọi một SDK vận chuyển đồng bộ qua mạng.
+An R2DBC repository returns `Mono<Order>`, and then `map` calls a synchronous shipping SDK over the network.
 
-**Phân tích:** Phần truy vấn có thể không chặn, nhưng pipeline có đoạn I/O chặn ở SDK. Cần dùng API không chặn tương ứng hoặc đặt cầu nối có giới hạn cho đoạn đó; không gán đặc tính của driver cơ sở dữ liệu cho mọi dependency.
+**Analysis:** The query portion may be non-blocking, yet the pipeline has blocking I/O at the SDK call. Use a corresponding non-blocking API or place a bounded bridge around that segment; do not attribute the database driver's properties to every dependency.
 
-### Tình huống 3: Flux phát theo demand sau khi đã đọc toàn bộ List
+### Scenario 3: Flux Emits by Demand After Reading a Full List
 
-Một adapter thực hiện `findAll()` bằng JDBC rồi mới chuyển List sang Flux.
+An adapter runs `findAll()` via JDBC and then converts the `List` into a `Flux`.
 
-**Phân tích:** Việc phát phần tử có thể theo demand, nhưng truy vấn vẫn chặn và bộ nhớ đã được cấp cho toàn bộ kết quả. Backpressure ở cuối không thay đổi quá khứ thực thi ở nguồn.
+**Analysis:** Element emission may follow demand, yet the query still blocked and memory was already allocated for the full result. Downstream backpressure does not alter the past execution at the source.
 
-### Tình huống 4: Reactive pool hết kết nối
+### Scenario 4: Reactive Pool Runs Out of Connections
 
-Ứng dụng có driver không chặn, nhưng nhiều request phải chờ lấy connection và độ trễ tăng mạnh.
+The application uses a non-blocking driver, yet many requests wait to acquire connections and latency spikes sharply.
 
-**Phân tích:** I/O không chặn không loại bỏ giới hạn pool. Cần đánh giá thời gian giữ connection, transaction dài, concurrency, timeout và năng lực kho dữ liệu. Tăng số thread không tự tạo thêm năng lực truy vấn.
+**Analysis:** Non-blocking I/O does not eliminate pool limits. Evaluate connection hold duration, long transactions, concurrency, timeouts, and data store capacity. Adding more threads does not create additional query capacity.
 
-### Tình huống 5: Timeout sau một thao tác ghi
+### Scenario 5: Timeout After a Write Operation
 
-Client không nhận được kết quả trước timeout nên ứng dụng retry publisher ghi dữ liệu.
+A client does not receive a result before timeout, so the application retries the write publisher.
 
-**Phân tích:** Lần ghi trước có thể chưa chạy, đang chạy hoặc đã commit. Kiểu reactive không giải quyết sự không chắc chắn đó. Cần khóa định danh yêu cầu, quy tắc idempotency và cách đối soát phù hợp.
+**Analysis:** The previous write might not have run yet, might still be running, or might already have committed. Reactive types do not resolve that uncertainty. You need request-identifier keys, idempotency rules, and appropriate reconciliation.
 
-Khi lựa chọn repository reactive, hãy giữ hai kết luận riêng: **hợp đồng reactive cho phép hợp thành luồng tín hiệu; I/O không chặn phụ thuộc implementation của module, driver và toàn bộ đường xử lý.** Scheduler có thể cách ly một điểm chặn, còn backpressure có thể điều tiết luồng phần tử; mỗi cơ chế giải quyết một vấn đề cụ thể và cần được sử dụng đúng phạm vi.
+When choosing a reactive repository, keep two conclusions separate: **reactive contracts enable signal-stream composition; non-blocking I/O depends on the module implementation, driver, and entire processing path.** Schedulers can isolate a blocking point, and backpressure can regulate element flow; each mechanism solves a specific problem and must be applied within its proper scope.

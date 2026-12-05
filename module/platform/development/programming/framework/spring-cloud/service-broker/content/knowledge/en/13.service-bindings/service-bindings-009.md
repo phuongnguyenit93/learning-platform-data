@@ -1,19 +1,19 @@
-# Cấp phát tài khoản riêng cho từng binding hoặc dùng chung có kiểm soát
+# Provisioning dedicated accounts per binding or controlled sharing
 
-## Bối cảnh
+## Context
 
-Trong Open Service Broker API (OSB API), service instance là tài nguyên được cấp phát cho một ứng dụng hoặc một phạm vi sử dụng. Binding tạo mối liên kết giữa instance đó với một consumer, thường là ứng dụng cần kết nối tới database, cache, message broker hoặc dịch vụ bên ngoài. Broker trả thông tin kết nối và credential trong response của thao tác tạo binding.
+In the Open Service Broker API (OSB API), a service instance is a resource provisioned for an application or usage scope. A binding creates the association between that instance and a consumer, usually an application needing to connect to a database, cache, message broker, or external service. The broker returns connection details and credentials in the response of the binding creation operation.
 
-Một service instance có thể được nhiều ứng dụng hoặc nhiều thành phần của cùng một ứng dụng sử dụng. Khi đó, broker phải chọn cách cấp danh tính truy cập:
+A single service instance may be used by multiple applications or multiple components of the same application. In that case, the broker must choose how to issue access identities:
 
-- **Tài khoản riêng cho từng binding:** mỗi binding có principal, user hoặc credential riêng, với quyền được giới hạn theo nhu cầu của consumer.
-- **Dùng chung có kiểm soát:** nhiều binding cùng sử dụng một danh tính backend hoặc một nhóm quyền chung, nhưng broker vẫn quản lý phạm vi sử dụng, secret, mapping và khả năng thu hồi.
+- **Dedicated account per binding:** each binding has its own principal, user, or credentials, with permissions scoped to that consumer's needs.
+- **Controlled sharing:** multiple bindings share a backend identity or common permission group, while the broker still manages usage scope, secrets, mappings, and revocability.
 
-Quyết định này ảnh hưởng trực tiếp tới bảo mật, audit, khả năng thu hồi độc lập, vận hành khi rotate secret và mức độ phức tạp của provider adapter. Trong service broker triển khai bằng Spring Cloud Open Service Broker, logic cấp credential nên nằm trong application service và adapter hạ tầng; lớp OSB chỉ nhận request model và trả response model theo hợp đồng.
+This decision directly impacts security, auditing, independent revocation, secret rotation operations, and provider adapter complexity. In a service broker implemented with Spring Cloud Open Service Broker, credential issuance logic should reside in the application service and infrastructure adapters; the OSB layer only accepts the request model and returns the response model per contract.
 
-## 1. Binding là ranh giới cấp quyền cho consumer
+## 1. Binding is the consumer authorization boundary
 
-Platform tạo binding bằng request tới endpoint:
+The Platform creates a binding by sending a request to the endpoint:
 
 ~~~http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}
@@ -21,14 +21,14 @@ X-Broker-API-Version: 2.17
 Content-Type: application/json
 ~~~
 
-Trong đó:
+Where:
 
-- service instance ID xác định tài nguyên mà consumer muốn sử dụng.
-- binding ID xác định một liên kết cụ thể giữa instance và consumer.
-- request có thể chứa app GUID, bind_resource, parameters và context tùy nền tảng.
-- response trả thông tin kết nối cần thiết cho consumer, thường nằm trong trường credentials.
+- service instance ID identifies the resource the consumer wants to use.
+- binding ID identifies a specific link between the instance and consumer.
+- the request may contain app GUID, `bind_resource`, `parameters`, and `context` depending on the platform.
+- the response returns the connection details needed by the consumer, usually inside the `credentials` field.
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -47,13 +47,13 @@ Content-Type: application/json
 }
 ~~~
 
-Response thực tế phụ thuộc loại service và schema mà consumer mong đợi. Ví dụ trên minh họa database binding; broker chỉ trả những thuộc tính cần thiết để consumer kết nối. Không đưa thông tin nội bộ không cần thiết hoặc secret của tài khoản quản trị provider vào response.
+The actual response depends on the service type and schema expected by the consumer. The example above illustrates a database binding; the broker returns only the attributes needed for the consumer to connect. Do not include unnecessary internal details or secrets of provider administrative accounts in the response.
 
-Binding là một đơn vị cấp quyền có vòng đời riêng. Khi Platform yêu cầu unbind, broker phải biết chính xác credential, role, token hoặc mapping nào thuộc binding đó để thu hồi đúng phạm vi.
+A binding is an authorization unit with its own lifecycle. When the Platform requests an unbind, the broker must know precisely which credential, role, token, or mapping belongs to that binding so it can revoke the exact scope.
 
-## 2. Mô hình tài khoản riêng cho từng binding
+## 2. Dedicated account per binding model
 
-Với mô hình này, mỗi binding được cấp một principal riêng ở provider. Nếu một database instance có ba binding, broker tạo ba user hoặc credential độc lập:
+In this model, each binding is issued its own principal at the provider. If a database instance has three bindings, the broker creates three independent users or credentials:
 
 ~~~text
 Service instance: orders-db
@@ -71,24 +71,24 @@ Service instance: orders-db
         +-- secret: secret-report
 ~~~
 
-Các tài khoản có thể truy cập cùng một database nhưng nhận quyền khác nhau. API có thể được phép đọc và ghi một số bảng; worker có quyền cập nhật trạng thái xử lý; reporting chỉ được đọc dữ liệu đã công bố.
+The accounts can access the same database while receiving different permissions. The API may be allowed to read and write certain tables; the worker has permission to update processing states; reporting is restricted to reading published data.
 
-### Quy trình cấp phát
+### Provisioning workflow
 
-1. Nhận binding request và xác định service instance.
-2. Kiểm tra instance đang ở trạng thái cho phép binding.
-3. Xác minh caller, Platform scope, app identity và quyền bind.
-4. Tải policy quyền tương ứng với service/plan và loại consumer.
-5. Sinh principal hoặc credential mới có entropy đủ mạnh.
-6. Tạo tài khoản ở provider với quyền tối thiểu.
-7. Lưu binding record và secret theo cách bảo vệ được việc retry.
-8. Trả credentials trong CreateServiceInstanceBindingResponse.
+1. Receive the binding request and identify the service instance.
+2. Verify the instance is in a bindable state.
+3. Verify caller, Platform scope, app identity, and bind authorization.
+4. Load the permission policy matching the service/plan and consumer type.
+5. Generate a new principal or credential with sufficiently strong entropy.
+6. Create the account at the provider with least privilege.
+7. Persist the binding record and secret in a way that supports retries safely.
+8. Return credentials in `CreateServiceInstanceBindingResponse`.
 
-Nếu tạo tài khoản provider thành công nhưng ghi binding record thất bại, broker cần có cơ chế reconcile hoặc cleanup tài khoản mồ côi. Nếu lưu record trước khi provider tạo tài khoản, record phải có trạng thái trung gian để worker có thể tiếp tục hoặc bù trừ khi lỗi.
+If creating the provider account succeeds but writing the binding record fails, the broker must have a mechanism to reconcile or clean up orphan accounts. If the record is saved before the provider creates the account, the record must hold an intermediate state so a worker can continue or compensate on failure.
 
-### Ví dụ phân quyền PostgreSQL
+### PostgreSQL authorization example
 
-Một cách triển khai là tạo role dùng chung chỉ chứa quyền, sau đó tạo login role riêng cho mỗi binding:
+One implementation approach is to create a shared role holding only permissions, then create a dedicated login role for each binding:
 
 ~~~sql
 CREATE ROLE orders_runtime NOLOGIN;
@@ -100,29 +100,29 @@ CREATE ROLE orders_api_a81f LOGIN PASSWORD '<unique-secret>' INHERIT;
 GRANT orders_runtime TO orders_api_a81f;
 ~~~
 
-Role orders_runtime gom nhóm quyền chuẩn. Mỗi binding có login riêng nên broker có thể thu hồi một consumer mà không cần thay password của các consumer khác. Trong production, cần quản lý default privileges cho object mới, quyền sequence, schema, function và các giới hạn theo tenant. Không ghép identifier từ input không tin cậy trực tiếp vào câu lệnh SQL; dùng quy tắc sinh tên và quoting an toàn của provider.
+The `orders_runtime` role groups standard permissions. Each binding has its own login so the broker can revoke one consumer without changing passwords for other consumers. In production, manage default privileges for new objects, sequence permissions, schemas, functions, and tenant-level limits. Never concatenate identifiers from untrusted input directly into SQL statements; use safe naming rules and provider quoting.
 
-### Ưu điểm và chi phí
+### Benefits and costs
 
-| Khía cạnh | Tài khoản riêng |
+| Aspect | Dedicated account |
 |---|---|
-| Cô lập | Có thể giới hạn quyền theo consumer hoặc binding |
-| Audit | Dễ truy dấu hoạt động theo principal |
-| Unbind | Thu hồi một binding mà không ảnh hưởng binding khác |
-| Rotation | Có thể rotate từng credential độc lập |
-| Sự cố lộ secret | Phạm vi ảnh hưởng thường nhỏ hơn |
-| Tài nguyên | Tăng số lượng user, role, token hoặc connection identity |
-| Vận hành | Cần quản lý quota, naming, cleanup và vòng đời credential |
+| Isolation | Permissions can be scoped per consumer or binding |
+| Audit | Easy to trace activity by principal |
+| Unbind | Revoke one binding without affecting other bindings |
+| Rotation | Each credential can be rotated independently |
+| Secret exposure incident | Blast radius is usually smaller |
+| Resources | Increases the number of users, roles, tokens, or connection identities |
+| Operations | Requires managing quotas, naming, cleanup, and credential lifecycle |
 
-Mô hình này thường phù hợp khi service instance được nhiều ứng dụng độc lập sử dụng, dữ liệu nhạy cảm, cần audit theo consumer hoặc có yêu cầu thu hồi riêng từng binding.
+This model is usually suitable when a service instance is used by multiple independent applications, handles sensitive data, requires per-consumer auditing, or requires independent revocation per binding.
 
-## 3. Mô hình dùng chung có kiểm soát
+## 3. Controlled sharing model
 
-Không phải provider nào cũng hỗ trợ tạo user riêng với chi phí thấp. Một số dịch vụ có giới hạn số principal, thời gian tạo credential dài hoặc chỉ cung cấp một service account cho mỗi instance. Trong những trường hợp đó, có thể dùng chung một danh tính backend hoặc nhóm quyền, nhưng phải phân biệt ba thiết kế khác nhau.
+Not every provider supports creating separate users at low cost. Some services limit the number of principals, have long credential creation times, or provide only a single service account per instance. In such cases, a backend identity or permission group may be shared, but three distinct designs must be differentiated.
 
-### 3.1. Dùng chung một credential cho mọi binding
+### 3.1. Sharing a single credential across all bindings
 
-Mọi binding nhận cùng username/password hoặc token:
+Every binding receives the same username/password or token:
 
 ~~~text
 Service instance: shared-cache
@@ -134,19 +134,19 @@ Service instance: shared-cache
   +-- binding-report -+
 ~~~
 
-Thiết kế này đơn giản và giảm số lượng principal. Tuy nhiên, nó có giới hạn bảo mật lớn:
+This design is simple and reduces the number of principals. However, it has major security limitations:
 
-- Provider nhìn thấy cùng một principal cho mọi consumer.
-- Audit không phân biệt được consumer nào thực hiện thao tác.
-- Unbind một binding không thể thu hồi credential mà không làm hỏng các binding còn lại.
-- Nếu secret bị lộ ở một consumer, mọi consumer dùng chung secret đều bị ảnh hưởng.
-- Rotation thường phải phối hợp cập nhật tất cả consumer.
+- The provider sees the exact same principal for all consumers.
+- Audits cannot distinguish which consumer performed an action.
+- Unbinding one binding cannot revoke the credential without breaking the remaining bindings.
+- If the secret is leaked at one consumer, every consumer sharing the secret is impacted.
+- Rotation usually requires coordinating updates across all consumers.
 
-Vì vậy, chỉ nên dùng khi các consumer thuộc cùng một trust boundary, có cùng mức quyền và chấp nhận tác động thu hồi/rotation đồng loạt. Không nên chọn chỉ vì cách này dễ triển khai.
+Therefore, use this only when consumers belong to the same trust boundary, share the same permission level, and accept simultaneous revocation/rotation impacts. Never choose it merely because it is easy to implement.
 
-### 3.2. Dùng chung quyền backend nhưng credential riêng theo binding
+### 3.2. Shared backend permissions with per-binding credentials
 
-Đây thường là lựa chọn cân bằng hơn. Các binding cùng sử dụng một nhóm quyền hoặc một service account nền, nhưng mỗi binding nhận một credential/token riêng được gateway hoặc credential broker ánh xạ về quyền backend đó.
+This is often a more balanced choice. Bindings share a permission group or underlying service account, yet each binding receives its own credential/token that a gateway or credential broker maps back to that backend permission.
 
 ~~~text
 binding-api    -> token-api    --+
@@ -159,48 +159,48 @@ binding-report -> token-report --+       |
                                   service instance
 ~~~
 
-Credential gateway cần xác thực token, kiểm tra binding ID, áp dụng policy và ghi audit trước khi thực hiện truy cập backend. Khi unbind, broker thu hồi token hoặc mapping của binding đó. Các binding khác tiếp tục hoạt động.
+The credential gateway must authenticate the token, verify the binding ID, enforce policy, and record audits before accessing the backend. On unbind, the broker revokes that binding's token or mapping. Other bindings continue working.
 
-Lưu ý: nếu consumer kết nối trực tiếp tới database bằng cùng username/password, việc lưu riêng ba bản copy của cùng secret không tạo ra ba danh tính. Muốn thu hồi độc lập, provider phải hỗ trợ token riêng, proxy identity, role riêng hoặc một lớp gateway có thể nhận diện từng consumer.
+Note: if consumers connect directly to the database using the same username/password, storing three separate copies of the same secret does not create three identities. To enable independent revocation, the provider must support distinct tokens, proxy identities, distinct roles, or a gateway layer capable of identifying each consumer.
 
-### 3.3. Dùng chung một role quyền, tạo login riêng
+### 3.3. Sharing a permission role, creating separate logins
 
-Một biến thể hữu ích cho database là dùng một role không đăng nhập làm nhóm quyền, nhưng vẫn tạo login role riêng cho từng binding. Về mặt quyền, các binding dùng chung policy; về mặt danh tính, mỗi binding vẫn độc lập.
+A useful variant for databases is using a non-login role as a permission group while still creating a separate login role for each binding. In terms of permissions, bindings share the policy; in terms of identity, each binding remains independent.
 
-Mô hình này tránh lặp lại GRANT ở từng tài khoản và vẫn giữ được audit/revocation theo login. Nó thường dễ vận hành hơn việc dùng một username/password duy nhất.
+This model avoids repeating `GRANT` statements for every account while still preserving per-login auditing and revocation. It is generally easier to operate than using a single shared username/password.
 
-## 4. So sánh và chọn mô hình
+## 4. Comparison and choosing a model
 
-| Tiêu chí | Credential chung hoàn toàn | Quyền backend chung, token riêng | Principal riêng theo binding |
+| Criterion | Fully shared credential | Shared backend permissions, per-binding token | Dedicated principal per binding |
 |---|---|---|---|
-| Số principal backend | Một | Có thể một | Nhiều |
-| Phân biệt consumer | Hạn chế | Theo token/mapping | Theo principal |
-| Thu hồi một binding | Khó nếu cùng secret trực tiếp | Có thể thu hồi token riêng | Thu hồi principal riêng |
-| Rotation độc lập | Không | Có nếu gateway hỗ trợ | Có |
-| Audit | Thường chỉ thấy shared identity | Gateway ghi theo token/binding | Provider ghi theo principal |
-| Chi phí provider | Thấp | Thấp đến trung bình | Cao hơn |
-| Độ phức tạp | Thấp lúc đầu, khó khi vận hành | Cần gateway và policy | Cần quản lý nhiều principal |
-| Phạm vi ảnh hưởng khi lộ secret | Tất cả binding | Một token nếu mapping được cô lập | Thường một binding |
+| Backend principal count | One | Possibly one | Many |
+| Consumer distinction | Limited | By token/mapping | By principal |
+| Revoking one binding | Hard if sharing the direct secret | Can revoke individual token | Revoke dedicated principal |
+| Independent rotation | No | Yes if gateway supports it | Yes |
+| Audit | Usually shows only shared identity | Gateway logs by token/binding | Provider logs by principal |
+| Provider cost | Low | Low to medium | Higher |
+| Complexity | Low initially, hard in operations | Requires gateway and policies | Requires managing many principals |
+| Secret exposure blast radius | All bindings | One token if mapping is isolated | Usually one binding |
 
-### Câu hỏi quyết định
+### Decision questions
 
-Trước khi chọn mô hình, broker nên trả lời:
+Before selecting a model, the broker should answer:
 
-1. Provider có hỗ trợ nhiều user/role/token cho một instance không?
-2. Có thể cấp quyền khác nhau theo consumer không?
-3. Khi unbind, có thể vô hiệu hóa duy nhất credential của binding đó không?
-4. Có cần audit theo app hoặc binding ID không?
-5. Secret có được consumer lưu lâu dài hay được cấp ngắn hạn?
-6. Có giới hạn số principal, connection hoặc token trên mỗi instance không?
-7. Nếu shared credential bị lộ, kế hoạch rotation ảnh hưởng bao nhiêu ứng dụng?
+1. Does the provider support multiple users/roles/tokens per instance?
+2. Is it necessary to grant different permissions per consumer?
+3. On unbind, is it necessary to invalidate only that binding's credential?
+4. Is auditing required per app or per binding ID?
+5. Are secrets stored long-term by consumers or issued short-lived?
+6. Are there limits on principals, connections, or tokens per instance?
+7. If a shared credential is leaked, how many applications are affected by the rotation plan?
 
-Nếu cần revocation độc lập hoặc audit theo consumer, credential dùng chung hoàn toàn thường không đáp ứng yêu cầu. Hãy ưu tiên principal riêng hoặc token riêng có mapping được kiểm soát.
+If independent revocation or per-consumer auditing is needed, fully shared credentials usually do not meet requirements. Prefer dedicated principals or dedicated tokens with controlled mappings.
 
-## 5. Quản lý binding record và secret
+## 5. Managing binding records and secrets
 
-Broker cần lưu trạng thái binding để hỗ trợ retry, retrieve (nếu được triển khai), unbind, rotation và điều tra sự cố.
+The broker must store binding state to support retries, retrieval (if implemented), unbind, rotation, and incident investigation.
 
-Một mô hình dữ liệu tham khảo:
+A reference data model:
 
 ~~~text
 ServiceBinding
@@ -220,23 +220,23 @@ ServiceBinding
   requestFingerprint
 ~~~
 
-credentialMode có thể là DEDICATED_PRINCIPAL, SHARED_TOKEN hoặc SHARED_CREDENTIAL. Không lưu password dạng plaintext trong database thông thường. Có thể lưu secret trong secret manager và chỉ giữ secret reference; nếu broker phải trả lại đúng credentials khi xử lý retry, cần lưu secret ở dạng mã hóa có thể giải mã bởi service được cấp quyền. Hash một chiều phù hợp cho xác minh password nhưng không đủ để trả lại password ban đầu cho Platform khi retry.
+`credentialMode` can be `DEDICATED_PRINCIPAL`, `SHARED_TOKEN`, or `SHARED_CREDENTIAL`. Do not store plaintext passwords in an ordinary database. Secrets can be stored in a secret manager while keeping only the secret reference; if the broker must return the exact credentials when handling retries, store the secret encrypted so an authorized service can decrypt it. A one-way hash works for password verification, yet is insufficient for returning the original password to the Platform on retry.
 
-Các nguyên tắc bảo vệ:
+Protection principles:
 
-- Mã hóa secret khi lưu trữ bằng KMS hoặc secret manager.
-- Hạn chế service account nào được đọc secret và ghi audit việc truy cập.
-- Không ghi credentials, authorization header hoặc binding response đầy đủ vào log.
-- Không đưa secret vào metric label, trace attribute hoặc exception message.
-- Không trả lại credential của binding khác khi lookup theo binding ID.
-- Phân vùng dữ liệu theo Platform/tenant nếu broker phục vụ nhiều nền tảng.
-- Đặt retention cho secret đã revoke và xóa theo chính sách.
+- Encrypt secrets at rest using KMS or a secret manager.
+- Restrict which service accounts can read secrets and audit access.
+- Do not write credentials, authorization headers, or full binding responses to logs.
+- Do not include secrets in metric labels, trace attributes, or exception messages.
+- Never return another binding's credentials when looking up by binding ID.
+- Partition data by Platform/tenant if the broker serves multiple platforms.
+- Set retention for revoked secrets and purge them per policy.
 
-## 6. Sinh credential và nguyên tắc least privilege
+## 6. Credential generation and least privilege
 
-Credential cho mỗi binding cần được sinh bằng bộ sinh số ngẫu nhiên an toàn mật mã. Không dùng timestamp, instance ID, binding ID hoặc chuỗi ngẫu nhiên thông thường làm password. Tên principal có thể được tạo từ prefix và một phần định danh ngẫu nhiên, nhưng secret phải độc lập với tên.
+Credentials for each binding must be generated using a cryptographically secure random number generator. Do not use timestamps, instance IDs, binding IDs, or ordinary random strings as passwords. Principal names can be built from a prefix and a random identifier suffix, but the secret must be independent of the name.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 private static final SecureRandom RANDOM = new SecureRandom();
@@ -252,35 +252,35 @@ static String newSecret(int length) {
 }
 ~~~
 
-Ví dụ này minh họa cách dùng SecureRandom; production nên dùng thư viện hoặc secret manager đã được chuẩn hóa, độ dài và alphabet phù hợp với giới hạn của provider. Tránh modulo bias khi tự viết bộ sinh tùy biến nếu yêu cầu bảo mật cao; ưu tiên API sinh password/token chuyên dụng.
+This example illustrates using `SecureRandom`; production should use standardized libraries or a secret manager with length and alphabet compatible with provider constraints. Avoid modulo bias when writing custom generators if security requirements are high; prefer dedicated password/token generation APIs.
 
-Least privilege có nghĩa là mỗi binding chỉ nhận quyền cần cho chức năng của consumer:
+Least privilege means each binding receives only the permissions needed for the consumer's function:
 
-| Consumer | Quyền ví dụ |
+| Consumer | Example permissions |
 |---|---|
-| API backend | SELECT/INSERT/UPDATE trên bảng nghiệp vụ được phép |
-| Background worker | Đọc job và cập nhật trạng thái xử lý |
-| Reporting | SELECT trên view hoặc schema báo cáo |
-| Migration job | Quyền DDL tạm thời trong cửa sổ migration, không cấp thường trực |
-| Monitoring | Quyền đọc metric hoặc health metadata, không đọc dữ liệu nghiệp vụ |
+| API backend | `SELECT`/`INSERT`/`UPDATE` on permitted business tables |
+| Background worker | Read jobs and update processing status |
+| Reporting | `SELECT` on reporting views or schemas |
+| Migration job | Temporary DDL privileges during migration window, not permanent |
+| Monitoring | Read metrics or health metadata, no access to business data |
 
-Không cấp quyền superuser hoặc quyền quản trị instance cho ứng dụng chỉ vì dễ cấu hình. Nếu provider chỉ có thể cấp một nhóm quyền cố định, broker cần mô tả rõ giới hạn đó trong catalog/service documentation.
+Do not grant superuser or instance admin permissions to applications merely for convenience. If the provider can only grant a fixed permission group, the broker must clearly document that limitation in the catalog/service documentation.
 
-## 7. Idempotency khi tạo binding
+## 7. Idempotency when creating bindings
 
-Platform có thể retry PUT binding khi response bị timeout hoặc mất kết nối. Broker cần bảo đảm một binding ID không tạo nhiều principal hoặc nhiều credential ngoài ý muốn.
+The Platform may retry `PUT` binding on response timeout or connection loss. The broker must ensure a single binding ID does not spawn multiple unintended principals or credentials.
 
-Khóa định danh nghiệp vụ thường gồm Platform ID, service instance ID và binding ID. Request fingerprint có thể bao gồm app GUID, bind_resource, parameters và policy có ảnh hưởng tới kết quả.
+The business key typically includes Platform ID, service instance ID, and binding ID. The request fingerprint can include app GUID, `bind_resource`, `parameters`, and policies affecting the outcome.
 
-Quy tắc:
+Rules:
 
-- Nếu binding ID chưa tồn tại, tạo binding theo policy.
-- Nếu binding ID đã tồn tại và request fingerprint giống nhau, trả lại kết quả của binding hiện có theo contract.
-- Nếu binding ID đã tồn tại nhưng request khác về consumer hoặc quyền, trả lỗi conflict phù hợp.
-- Nếu provider đã tạo principal nhưng broker chưa lưu kết quả, tìm principal theo binding tag/operation ID và reconcile trước khi tạo mới.
-- Nếu hai request cùng binding ID chạy đồng thời, unique constraint và transaction phải bảo vệ việc tạo binding.
+- If the binding ID does not exist, create the binding per policy.
+- If the binding ID already exists and the request fingerprint matches, return the existing binding's result per contract.
+- If the binding ID exists but the request differs in consumer or permissions, return an appropriate conflict error.
+- If the provider created the principal but the broker has not saved the result yet, look up the principal by binding tag/operation ID and reconcile before creating a new one.
+- If two requests with the same binding ID run concurrently, unique constraints and transactions must protect binding creation.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 BindingResult bind(BindCommand command) {
@@ -300,68 +300,68 @@ BindingResult bind(BindCommand command) {
 }
 ~~~
 
-Đây là pseudocode mô tả quy tắc, không phải API class của Spring Cloud Open Service Broker. Việc tạo provider principal và lưu binding record có thể không nằm trong cùng transaction. Cần dùng trạng thái trung gian, idempotency key phía provider nếu có, tag nhận diện và reconciliation để xử lý lỗi giữa hai bước.
+This is pseudocode illustrating the rules, not an API class from Spring Cloud Open Service Broker. Creating the provider principal and saving the binding record may not sit inside the same transaction. Use intermediate states, provider-side idempotency keys if available, identifying tags, and reconciliation to handle failures between the two steps.
 
-## 8. Unbind và thu hồi quyền
+## 8. Unbind and revoking permissions
 
-Platform yêu cầu xóa binding qua endpoint DELETE tương ứng. Khi nhận unbind, broker phải thu hồi đúng tài khoản, token hoặc mapping thuộc binding đó.
+The Platform requests binding deletion through the corresponding `DELETE` endpoint. Upon receiving unbind, the broker must revoke the exact account, token, or mapping belonging to that binding.
 
-### Với principal riêng
+### With dedicated principals
 
-1. Tải binding theo Platform ID, instance ID và binding ID.
-2. Kiểm tra quyền và trạng thái.
-3. Vô hiệu hóa login/token trước hoặc theo thứ tự an toàn của provider.
-4. Xóa role/user hoặc thu hồi credential.
-5. Xác minh principal không còn truy cập được.
-6. Đánh dấu binding REVOKED/DELETED và dọn secret theo retention policy.
+1. Load the binding by Platform ID, instance ID, and binding ID.
+2. Verify permissions and state.
+3. Disable login/token first or follow the provider's safe ordering.
+4. Drop the role/user or revoke credentials.
+5. Verify the principal can no longer access the service.
+6. Mark the binding `REVOKED`/`DELETED` and clean up secrets per retention policy.
 
-Nếu xóa user thất bại do còn session hoặc object ownership, broker có thể phải terminate session, chuyển ownership hoặc revoke login trước rồi mới drop principal. Không bỏ qua lỗi provider và đánh dấu binding đã xóa khi credential vẫn còn hiệu lực.
+If deleting a user fails due to active sessions or object ownership, the broker may need to terminate sessions, reassign ownership, or revoke login before dropping the principal. Never ignore provider errors and mark a binding deleted while credentials remain active.
 
-### Với credential dùng chung hoàn toàn
+### With fully shared credentials
 
-Không được xóa shared principal khi chỉ một binding bị unbind vì các binding khác vẫn phụ thuộc vào nó. Broker chỉ có thể xóa mapping nội bộ nếu mapping đó có ý nghĩa độc lập; nếu tất cả consumer dùng trực tiếp cùng password, việc vô hiệu hóa password sẽ ảnh hưởng tất cả.
+Do not delete the shared principal when only one binding is unbound, because other bindings still depend on it. The broker can only remove an internal mapping if that mapping has independent enforcement; if all consumers use the exact same password directly, invalidating the password affects everyone.
 
-Điều này làm lộ giới hạn cốt lõi của shared credential: không thể thu hồi độc lập một binding nếu provider không có lớp định danh riêng. Nếu yêu cầu thu hồi riêng xuất hiện, cần chuyển sang token/principal riêng hoặc thực hiện rotation toàn bộ và phối hợp cập nhật mọi consumer.
+This exposes the core limitation of shared credentials: an individual binding cannot be revoked independently if the provider lacks a per-consumer identity layer. If individual revocation becomes necessary, migrate to per-binding tokens/principals or perform full rotation and coordinate updates across all consumers.
 
-### Với shared backend và token riêng
+### With shared backend and dedicated tokens
 
-Unbind chỉ cần revoke token/mapping của binding đó ở gateway, sau đó xác nhận token không còn được chấp nhận. Shared backend identity vẫn được giữ cho các binding còn lại. Gateway phải kiểm tra trạng thái token tại mỗi lần xác thực hoặc dùng cơ chế cache có thời hạn đủ ngắn để việc revoke có hiệu lực đúng yêu cầu.
+Unbind only needs to revoke that binding's token/mapping at the gateway, then confirm the token is no longer accepted. The shared backend identity stays intact for remaining bindings. The gateway must check token status on every authentication or use a cache with a short enough TTL so revocation takes effect as required.
 
-## 9. Rotation credential
+## 9. Credential rotation
 
-Credential có thể cần rotate khi hết hạn, nghi ngờ bị lộ, thay đổi chính sách hoặc theo lịch định kỳ. Rotation phải tránh khoảng thời gian mà consumer không thể kết nối.
+Credentials may need rotation upon expiration, suspected compromise, policy changes, or a periodic schedule. Rotation must avoid downtime where consumers cannot connect.
 
-Một quy trình rotation an toàn:
+A safe rotation workflow:
 
-1. Tạo credential mới hoặc token mới cho binding.
-2. Lưu secret mới vào secret manager với trạng thái PENDING.
-3. Cập nhật binding state để nhận diện credential generation mới.
-4. Phân phối secret mới qua cơ chế binding/Platform được hỗ trợ.
-5. Xác nhận consumer đã sử dụng credential mới hoặc hoàn tất cửa sổ chuyển đổi.
-6. Thu hồi credential cũ.
-7. Đánh dấu generation mới ACTIVE và ghi audit.
+1. Create a new credential or token for the binding.
+2. Save the new secret into the secret manager in `PENDING` state.
+3. Update binding state to track the new credential generation.
+4. Distribute the new secret through the supported binding/Platform mechanism.
+5. Confirm consumers are using the new credential or complete the transition window.
+6. Revoke the old credential.
+7. Mark the new generation `ACTIVE` and record an audit entry.
 
-Nếu Platform không tự động cập nhật secret trong ứng dụng, broker cần xác định quy trình operator/rebind/redeploy tương ứng. Không thu hồi credential cũ trước khi consumer có thể chuyển sang credential mới, trừ khi sự cố bảo mật yêu cầu khóa khẩn cấp.
+If the Platform does not automatically update secrets in applications, the broker must define the corresponding operator/rebind/redeploy procedure. Do not revoke the old credential before consumers can switch to the new one, unless a security incident demands emergency lockout.
 
-Với tài khoản riêng, rotation có thể thực hiện theo từng binding. Với shared credential hoàn toàn, rotation thường ảnh hưởng tất cả binding cùng lúc. Với token riêng ánh xạ tới shared backend, có thể rotate token của một binding độc lập nếu gateway hỗ trợ.
+With dedicated accounts, rotation can happen per binding. With fully shared credentials, rotation typically impacts all bindings at once. With dedicated tokens mapped to a shared backend, a single binding's token can be rotated independently if the gateway supports it.
 
-## 10. Tích hợp với Spring Cloud Open Service Broker
+## 10. Integration with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction cho binding lifecycle. Ứng dụng triển khai ServiceInstanceBindingService để xử lý tạo và xóa binding; request model cung cấp service instance ID, binding ID, app/resource context và parameters theo phiên bản thư viện.
+Spring Cloud Open Service Broker provides abstractions for the binding lifecycle. Applications implement `ServiceInstanceBindingService` to handle binding creation and deletion; the request model provides service instance ID, binding ID, app/resource context, and parameters per the library version.
 
-Một kiến trúc nên tách các trách nhiệm:
+A clean architecture separates responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Binding service implementation | Nhận OSB request và trả response model |
-| Binding policy | Chọn dedicated principal, shared token hoặc mô hình dùng chung |
-| Credential provisioner | Sinh principal/token và áp dụng quyền |
-| Secret store | Lưu secret an toàn và cấp lại khi retry hợp lệ |
-| Binding repository | Lưu binding ID, owner, credential mode và trạng thái |
-| Provider adapter | Gọi database, cache, gateway hoặc API Kubernetes/cloud |
-| Unbind service | Thu hồi đúng credential hoặc mapping |
+| Binding service implementation | Receive OSB requests and return response models |
+| Binding policy | Choose dedicated principal, shared token, or shared model |
+| Credential provisioner | Generate principals/tokens and apply permissions |
+| Secret store | Store secrets securely and re-supply on valid retries |
+| Binding repository | Persist binding ID, owner, credential mode, and state |
+| Provider adapter | Call database, cache, gateway, or Kubernetes/cloud APIs |
+| Unbind service | Revoke the exact credential or mapping |
 
-Ví dụ Java minh họa:
+Illustrative Java example:
 
 ~~~java
 @Service
@@ -391,51 +391,51 @@ class DatabaseBindingService implements ServiceInstanceBindingService {
 }
 ~~~
 
-Đây là ví dụ định hướng; method signature và accessor có thể khác theo phiên bản dependency. Hãy dùng interface và response builder đúng với Spring Cloud Open Service Broker đang cài đặt. Application service chịu trách nhiệm chọn mô hình credential, tạo principal, lưu secret và kiểm tra idempotency. Binding service chỉ chuyển request/response qua ranh giới OSB.
+This is a directional example; method signatures and accessors may differ by dependency version. Use the interfaces and response builders matching your installed Spring Cloud Open Service Broker version. The application service is responsible for selecting the credential model, creating principals, saving secrets, and checking idempotency. The binding service merely translates requests/responses across the OSB boundary.
 
-### Không để provider adapter quyết định policy bảo mật
+### Do not let the provider adapter decide security policy
 
-Adapter có thể biết provider hỗ trợ bao nhiêu user, role hoặc token, nhưng policy về quyền consumer thuộc application/domain layer. Ví dụ adapter PostgreSQL tạo role; adapter Redis tạo ACL user; adapter API gateway cấp token. Cả ba nhận một lệnh đã được policy chuẩn hóa, không tự cấp quyền rộng hơn vì provider API thuận tiện.
+The adapter may know how many users, roles, or tokens the provider supports, yet consumer permission policy belongs in the application/domain layer. For example, a PostgreSQL adapter creates roles; a Redis adapter creates ACL users; an API gateway adapter issues tokens. All three receive a policy-normalized command and never grant broader permissions simply because a provider API makes it convenient.
 
-## 11. Kiểm thử
+## 11. Testing
 
-Kiểm thử phải xác minh cả credential response, trạng thái provider và khả năng thu hồi.
+Testing must verify credential responses, provider state, and revocation capability.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Tạo binding riêng | Principal/secret mới chỉ thuộc binding đó |
-| Hai binding cùng instance | Không dùng chung credential nếu policy yêu cầu dedicated |
-| Binding cùng role quyền | Quyền nhất quán nhưng login principal khác nhau |
-| Shared token | Token có mapping riêng và revoke độc lập |
-| Shared credential trực tiếp | Tài liệu hóa rằng unbind không thể thu hồi riêng |
-| Retry cùng binding ID | Trả lại credential hiện có, không tạo principal thứ hai |
-| Cùng binding ID nhưng app/parameters khác | Conflict theo policy |
-| Provider create thành công, DB save lỗi | Reconcile hoặc cleanup principal mồ côi |
-| Unbind principal riêng | Credential bị vô hiệu hóa và principal được thu hồi |
-| Unbind một shared token | Token đó bị revoke, token khác vẫn hoạt động |
-| Rotation | Credential mới hoạt động trước khi credential cũ bị thu hồi theo policy |
-| Secret handling | Không có password/token trong log, trace hoặc exception |
-| Cross-tenant access | Không thể đọc hoặc thu hồi binding của tenant khác |
+| Create dedicated binding | New principal/secret belongs only to that binding |
+| Two bindings on same instance | No shared credentials when policy requires dedicated |
+| Bindings sharing a permission role | Consistent permissions yet distinct login principals |
+| Shared token | Token has its own mapping and revokes independently |
+| Direct shared credential | Documented that unbind cannot revoke individually |
+| Retry same binding ID | Returns existing credentials, does not create a second principal |
+| Same binding ID with different app/parameters | Conflict per policy |
+| Provider create succeeds, DB save fails | Reconcile or clean up orphan principal |
+| Unbind dedicated principal | Credential disabled and principal revoked |
+| Unbind one shared token | That token is revoked; other tokens keep working |
+| Rotation | New credential works before old credential is revoked per policy |
+| Secret handling | No passwords/tokens in logs, traces, or exceptions |
+| Cross-tenant access | Cannot read or revoke another tenant's binding |
 
-Nên có integration test qua HTTP endpoint thực của framework để kiểm tra response credentials theo OSB API. Unit test tập trung vào policy chọn credential mode, quyền và fingerprint. Adapter test kiểm tra lệnh tạo/revoke principal hoặc token. Với shared credential, cần test rõ tác động của rotation và unbind để tránh giả định sai rằng mỗi binding có thể thu hồi độc lập.
+Include integration tests through the framework's actual HTTP endpoints to verify `credentials` responses per OSB API. Unit tests focus on credential mode selection policy, permissions, and fingerprints. Adapter tests verify principal or token creation/revocation commands. For shared credentials, explicitly test rotation and unbind impacts to avoid mistakenly assuming each binding can be revoked independently.
 
-## 12. Checklist triển khai production
+## 12. Production deployment checklist
 
-- [ ] Mỗi binding có binding ID và record riêng trong phạm vi Platform/instance.
-- [ ] Policy xác định rõ dedicated principal, shared token hay shared credential.
-- [ ] Ưu tiên credential riêng khi cần audit hoặc thu hồi độc lập.
-- [ ] Nếu dùng chung hoàn toàn, xác định rõ trust boundary và tác động rotation/revoke đồng loạt.
-- [ ] Nếu dùng chung backend, token/mapping của từng binding phải có thể revoke độc lập.
-- [ ] Quyền được cấp theo least privilege và đúng loại consumer.
-- [ ] Credential được sinh bằng nguồn ngẫu nhiên an toàn và không suy ra từ ID.
-- [ ] Secret được lưu trong secret manager hoặc mã hóa bằng KMS.
-- [ ] Retry cùng binding ID không tạo principal hoặc token trùng.
-- [ ] Unbind thu hồi đúng phạm vi và xác minh credential không còn hiệu lực.
-- [ ] Rotation có generation, giai đoạn chuyển tiếp và thời điểm revoke credential cũ.
-- [ ] Không ghi secret vào log, trace, metric hoặc error description.
-- [ ] Có audit theo binding ID, principal/token và hành động cấp phát/thu hồi.
-- [ ] Có reconciliation cho principal mồ côi và thao tác provider thất bại một phần.
+- [ ] Every binding has its own binding ID and record scoped by Platform/instance.
+- [ ] Policy clearly defines dedicated principal, shared token, or shared credential.
+- [ ] Dedicated credentials are preferred when auditing or independent revocation is required.
+- [ ] If fully shared, trust boundary and simultaneous rotation/revocation impact are clearly defined.
+- [ ] If sharing a backend, each binding's token/mapping can be revoked independently.
+- [ ] Permissions are granted following least privilege and matching consumer type.
+- [ ] Credentials are generated with a secure random source and not derived from IDs.
+- [ ] Secrets are stored in a secret manager or encrypted via KMS.
+- [ ] Retries with the same binding ID do not create duplicate principals or tokens.
+- [ ] Unbind revokes the exact scope and confirms the credentials are no longer valid.
+- [ ] Rotation includes generations, a transition phase, and old credential revocation timing.
+- [ ] Secrets are never written to logs, traces, metrics, or error descriptions.
+- [ ] Auditing tracks binding ID, principal/token, and grant/revoke actions.
+- [ ] Reconciliation handles orphan principals and partial provider failures.
 
-## Kết luận
+## Conclusion
 
-Cấp tài khoản riêng cho từng binding tạo ranh giới bảo mật rõ ràng: mỗi consumer có principal hoặc credential riêng, có thể audit, rotate và thu hồi độc lập. Dùng chung có thể giảm chi phí và giới hạn số principal, nhưng chỉ an toàn khi broker kiểm soát được phạm vi consumer và khả năng revoke. Nếu mọi binding nhận cùng username/password trực tiếp, unbind một binding không thể vô hiệu hóa riêng credential đó. Một phương án cân bằng là dùng chung nhóm quyền backend nhưng cấp login role hoặc token riêng cho từng binding. Trong Spring Cloud Open Service Broker, hãy đặt policy ở application service, lưu binding state và secret bền vững, xử lý retry idempotent và thu hồi đúng credential khi unbind để bảo vệ service instance trên Cloud Foundry, Kubernetes và các Platform OSB API khác.
+Provisioning dedicated accounts per binding establishes a clear security boundary: each consumer has its own principal or credentials that can be audited, rotated, and revoked independently. Sharing can reduce cost and limit principal counts, yet is safe only when the broker controls consumer scope and revocability. If all bindings receive the exact same username/password directly, unbinding one binding cannot invalidate that credential individually. A balanced option is sharing a backend permission group while issuing separate login roles or tokens per binding. In Spring Cloud Open Service Broker, place policy in the application service, persist binding state and secrets durably, handle retries idempotently, and revoke the exact credentials on unbind to protect service instances across Cloud Foundry, Kubernetes, and other OSB API platforms.

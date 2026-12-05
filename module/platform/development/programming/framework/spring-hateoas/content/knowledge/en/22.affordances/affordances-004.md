@@ -1,12 +1,12 @@
-# Affordance cho POST trong Spring HATEOAS
+# Affordances for POST in Spring HATEOAS
 
-Một liên kết hypermedia thông thường cho máy khách biết tài nguyên nào có thể được truy cập và quan hệ của liên kết đó. Nhưng khi API cho phép tạo đơn hàng, gửi yêu cầu hoàn tiền hoặc hủy một đơn hàng, chỉ có URI là chưa đủ: máy khách còn cần biết thao tác dùng HTTP method nào, gửi dữ liệu gì và gửi đến đâu.
+A regular hypermedia link tells the client which resource can be accessed and the relation of that link. However, when an API allows creating an order, submitting a refund request, or canceling an order, a URI alone is not enough: the client also needs to know which HTTP method the operation uses, what data to send, and where to send it.
 
-**Affordance** bổ sung mô tả về hành động có thể thực hiện trên một tài nguyên. Với Spring HATEOAS, có thể gắn affordance vào Link bằng API Affordances. Khi response được xuất dưới dạng **HAL-FORMS**, các hành động này được biểu diễn thành các template trong phần _templates. Bài này tập trung vào affordance dùng **POST**, đặc biệt là tạo tài nguyên mới và thực hiện một lệnh nghiệp vụ.
+**Affordances** add a description of an action that can be performed on a resource. With Spring HATEOAS, affordances can be attached to a Link using the Affordances API. When the response is rendered as **HAL-FORMS**, these actions are represented as templates in the _templates section. This lesson focuses on **POST** affordances, specifically creating a new resource and executing a business command.
 
-## 1. Link và affordance giải quyết hai câu hỏi khác nhau
+## 1. Links and Affordances Answer Different Questions
 
-Một Link có href và relation. Nó cho máy khách biết đích đến và ý nghĩa của quan hệ:
+A Link has an href and a relation. It tells the client the target and the meaning of the relation:
 
 ~~~json
 {
@@ -18,37 +18,37 @@ Một Link có href và relation. Nó cho máy khách biết đích đến và �
 }
 ~~~
 
-Máy khách biết có thể đi tới collection đơn hàng tại /orders, nhưng chưa biết có thể gửi POST để tạo đơn hàng hay không, dữ liệu nào cần gửi và trường nào bắt buộc.
+The client knows it can navigate to the orders collection at /orders, yet does not know whether it can send a POST to create an order, what data needs to be sent, or which fields are required.
 
-Affordance bổ sung thông tin hành động:
+An affordance adds action information:
 
-- HTTP method, chẳng hạn POST.
-- URI đích của thao tác.
-- Kiểu dữ liệu đầu vào và các thuộc tính có thể gửi.
-- Kiểu representation đầu ra khi được khai báo.
-- Metadata hỗ trợ máy khách dựng form hoặc request phù hợp.
+- HTTP method, such as POST.
+- Target URI of the operation.
+- Input data type and properties that can be sent.
+- Output representation type when declared.
+- Metadata helping the client build a form or appropriate request.
 
-Có thể phân biệt:
+We can distinguish:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Link | Công bố đích đến và relation |
-| Affordance | Mô tả hành động có thể thực hiện trên đích đến |
-| Controller endpoint | Nhận request và thực thi nghiệp vụ |
-| HAL-FORMS template | Tuần tự hóa affordance thành metadata mà máy khách có thể đọc |
+| Link | Advertises the target and relation |
+| Affordance | Describes an action that can be performed on the target |
+| Controller endpoint | Receives requests and executes business logic |
+| HAL-FORMS template | Serializes the affordance into machine-readable metadata |
 
-Affordance không thay thế endpoint. Nó mô tả khả năng mà server công bố; request thực tế vẫn được xử lý bởi controller và các lớp nghiệp vụ.
+An affordance does not replace an endpoint. It describes a capability advertised by the server; actual requests are still handled by the controller and business layers.
 
-## 2. Vì sao POST thường cần affordance?
+## 2. Why Does POST Often Need Affordances?
 
-POST được dùng cho nhiều loại thao tác. Hai tình huống phổ biến:
+POST is used for many kinds of operations. Two common scenarios are:
 
-1. **Tạo tài nguyên:** POST lên collection, ví dụ POST /orders để tạo đơn hàng mới.
-2. **Thực hiện hành động:** POST lên một endpoint hành động, ví dụ POST /orders/42/cancel để yêu cầu hủy đơn hàng.
+1. **Creating a resource:** POST to a collection, such as POST /orders to create a new order.
+2. **Executing an action:** POST to an action endpoint, such as POST /orders/42/cancel to request order cancellation.
 
-Với cả hai tình huống, máy khách cần biết request body có cấu trúc nào và gửi đến endpoint nào.
+In both scenarios, the client needs to know what structure the request body has and which endpoint to send it to.
 
-Ví dụ tạo đơn hàng:
+Order creation example:
 
 ~~~http
 POST /orders
@@ -66,7 +66,7 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ yêu cầu hủy đơn:
+Order cancellation request example:
 
 ~~~http
 POST /orders/42/cancel
@@ -77,24 +77,24 @@ Content-Type: application/json
 }
 ~~~
 
-Các ví dụ trên minh họa hai contract khác nhau. Request tạo đơn có thông tin khách hàng và mặt hàng; request hủy đơn có thể nhận lý do hủy. Không nên dùng chung một DTO đầu vào chỉ vì cả hai endpoint đều dùng POST.
+The examples above illustrate two different contracts. The order creation request includes customer and item details; the cancellation request can accept a cancellation reason. You should not share a single input DTO just because both endpoints use POST.
 
-## 3. Affordances API trong Spring HATEOAS
+## 3. The Affordances API in Spring HATEOAS
 
-Spring HATEOAS cung cấp lớp Affordances để bổ sung hành động vào một Link. Các phương thức thường gặp:
+Spring HATEOAS provides the Affordances class to add actions to a Link. Common methods:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| Affordances.of(link) | Bắt đầu khai báo affordance cho một link |
-| afford(HttpMethod.POST) | Bắt đầu affordance thủ công với HTTP method cụ thể |
-| andAffordance(afford(methodOn(...))) | Gắn affordance suy ra từ phương thức controller vào Link |
-| withInput(Type.class) | Khai báo kiểu dữ liệu đầu vào |
-| withOutput(Type.class) | Khai báo kiểu representation đầu ra khi cần |
-| withInputMediaType(...) | Khai báo media type của request body khi tạo affordance thủ công |
-| withName(...) | Đặt tên template |
-| toLink() | Trả về Link có affordance đã khai báo khi dùng API thủ công |
+| Affordances.of(link) | Begin declaring affordances for a link |
+| afford(HttpMethod.POST) | Begin a manual affordance with a specific HTTP method |
+| andAffordance(afford(methodOn(...))) | Attach an affordance inferred from a controller method to a Link |
+| withInput(Type.class) | Declare the input data type |
+| withOutput(Type.class) | Declare the output representation type when needed |
+| withInputMediaType(...) | Declare the request body media type when creating a manual affordance |
+| withName(...) | Set the template name |
+| toLink() | Return the Link with declared affordances when using the manual API |
 
-Các import thường dùng với Spring MVC:
+Common imports with Spring MVC:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -107,7 +107,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 ~~~
 
-Khi tham chiếu phương thức controller, Spring HATEOAS có thể suy ra mapping và metadata của request/response:
+When referencing a controller method, Spring HATEOAS can infer the mapping and request/response metadata:
 
 ~~~java
 Link collectionWithCreate = linkTo(
@@ -116,9 +116,9 @@ Link collectionWithCreate = linkTo(
     .andAffordance(afford(methodOn(OrderController.class).create(null)));
 ~~~
 
-Lời gọi afford(methodOn(...)) tạo metadata từ phương thức POST được tham chiếu. Giá trị null chỉ là đối số placeholder cho request body khi mô tả phương thức; methodOn không gọi thân controller và không tạo đơn hàng.
+Calling afford(methodOn(...)) generates metadata from the referenced POST method. The null value is only a placeholder argument for the request body when describing the method; methodOn does not invoke the controller body and does not create an order.
 
-Khi cần khai báo thủ công, dùng API Affordances:
+When manual declaration is needed, use the Affordances API:
 
 ~~~java
 Link collection = linkTo(
@@ -133,11 +133,11 @@ Link createOrder = Affordances.of(collection)
     .toLink();
 ~~~
 
-Ở cách thủ công này, withInput và withOutput cung cấp kiểu dữ liệu cho template; withInputMediaType khai báo kiểu request body; toLink() trả về Link đã gắn affordance. Có thể thêm withName(...) nếu muốn đặt tên template tường minh. Nếu muốn framework tự phân tích mapping và kiểu payload từ controller, dùng cách andAffordance(afford(methodOn(...))) ở ví dụ trước.
+In this manual approach, withInput and withOutput supply the data types for the template; withInputMediaType declares the request body type; toLink() returns the Link with the affordance attached. You can add withName(...) if you want to name the template explicitly. If you want the framework to inspect mappings and payload types automatically from the controller, use the andAffordance(afford(methodOn(...))) approach shown earlier.
 
-## 4. Khai báo endpoint POST tạo đơn hàng
+## 4. Declaring a POST Endpoint to Create Orders
 
-Trước tiên, controller cần có endpoint POST thực sự. Ví dụ dùng DTO đầu vào riêng:
+First, the controller needs an actual POST endpoint. Example using dedicated input DTOs:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -159,7 +159,7 @@ public record CreateOrderLineRequest(
 ) {}
 ~~~
 
-Các annotation validation mô tả điều kiện dữ liệu mà server kiểm tra khi nhận request. Với ứng dụng dùng Spring Boot 2 hoặc Java EE namespace cũ, package validation có thể là javax.validation thay vì jakarta.validation.
+Validation annotations describe data constraints checked by the server when receiving requests. For applications using Spring Boot 2 or the older Java EE namespace, the validation package may be javax.validation instead of jakarta.validation.
 
 Controller:
 
@@ -182,8 +182,8 @@ public class OrderController {
 
     @GetMapping
     public CollectionModel<EntityModel<OrderDto>> all() {
-        // Phần truy vấn danh sách được rút gọn trong ví dụ.
-        throw new UnsupportedOperationException("Ví dụ minh họa");
+        // List querying is abbreviated in this example.
+        throw new UnsupportedOperationException("Illustrative example");
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -204,13 +204,13 @@ public class OrderController {
 }
 ~~~
 
-Endpoint nhận request body, kiểm tra dữ liệu, gọi service và trả về tài nguyên vừa tạo. Với trường hợp tạo tài nguyên thành công, HTTP 201 Created cùng Location header thường phù hợp. Representation trả về có thể chứa link self của tài nguyên mới.
+The endpoint receives the request body, validates the data, calls the service, and returns the newly created resource. For successful resource creation, HTTP 201 Created along with a Location header is usually appropriate. The returned representation can contain the self link of the new resource.
 
-Affordance chỉ mô tả endpoint này cho máy khách. Nó không tạo ra mapping POST, không gọi service và không tự sinh response 201.
+An affordance only describes this endpoint to clients. It does not create the POST mapping, does not call the service, and does not automatically produce a 201 response.
 
-## 5. Gắn affordance POST vào link collection
+## 5. Attaching a POST Affordance to a Collection Link
 
-Sau khi có endpoint POST, API có thể công bố khả năng tạo đơn hàng ngay trên representation collection.
+Once the POST endpoint exists, the API can advertise the ability to create orders directly on the collection representation.
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -252,23 +252,23 @@ public class OrderCollectionAssembler {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. Link collection được tạo từ mapping của phương thức all.
-2. afford(methodOn(...).create(null)) tham chiếu phương thức POST tạo đơn.
-3. andAffordance gắn mô tả thao tác POST vào link collection.
-4. Spring HATEOAS phân tích kiểu request body và response từ chữ ký controller.
-5. CollectionModel trả về các đơn hàng và link collection có affordance.
+1. The collection link is created from the mapping of the all method.
+2. afford(methodOn(...).create(null)) references the order-creation POST method.
+3. andAffordance attaches the POST operation description to the collection link.
+4. Spring HATEOAS inspects the request body and response types from the controller signature.
+5. CollectionModel returns the orders and the collection link with the affordance.
 
-Nếu collection được trả về từ controller, hãy dùng assembler này để tạo representation. Máy khách có thể đọc link collection và affordance tạo mới từ cùng một response.
+When the collection is returned from the controller, use this assembler to build the representation. Clients can read the collection link and the creation affordance from the same response.
 
-Không nên thêm affordance POST nếu endpoint chưa tồn tại hoặc không khả dụng trong contract hiện tại. Metadata công bố cần phản ánh đúng mapping mà server có thể xử lý.
+Do not add a POST affordance if the endpoint does not exist yet or is unavailable in the current contract. Advertised metadata must accurately reflect mappings that the server can handle.
 
-## 6. HAL-FORMS biểu diễn POST affordance như thế nào?
+## 6. How Does HAL-FORMS Represent a POST Affordance?
 
-HAL-FORMS là một media type hypermedia có thể biểu diễn link và các template hành động. Khi một Link có affordance được tuần tự hóa thành HAL-FORMS, metadata hành động được đặt trong _templates.
+HAL-FORMS is a hypermedia media type that can represent links and action templates. When a Link with affordances is serialized into HAL-FORMS, action metadata is placed in _templates.
 
-Ví dụ minh họa cho template tạo đơn hàng:
+Illustrative example for the create-order template:
 
 ~~~json
 {
@@ -299,27 +299,27 @@ Ví dụ minh họa cho template tạo đơn hàng:
 }
 ~~~
 
-Template cho máy khách biết:
+The template tells the client:
 
-- Phương thức cần dùng là POST.
-- Các thuộc tính đầu vào được công bố.
-- Những thuộc tính nào được đánh dấu bắt buộc.
-- Link hoặc target liên quan xác định nơi gửi thao tác.
+- The HTTP method to use is POST.
+- The advertised input properties.
+- Which properties are marked as required.
+- The associated link or target specifying where to send the operation.
 
-Đây là cấu trúc minh họa để giải thích HAL-FORMS. Tên template, target, contentType và metadata property thực tế phụ thuộc affordance, cấu hình serializer và kiểu dữ liệu được khai báo.
+This is an illustrative structure to explain HAL-FORMS. Actual template names, target, contentType, and property metadata depend on the affordance, serializer configuration, and declared data types.
 
-Máy khách cần đọc template thay vì tự suy luận rằng mọi collection đều hỗ trợ POST hoặc tự đoán tên field của request.
+Clients should read the template rather than assuming every collection supports POST or guessing request field names.
 
-## 7. Chọn media type để công bố affordance
+## 7. Choosing the Media Type to Advertise Affordances
 
-HAL JSON thông thường chủ yếu công bố link và embedded resource. Để gửi metadata biểu mẫu của affordance, API có thể trả về HAL-FORMS:
+Regular HAL JSON mainly advertises links and embedded resources. To send form metadata for affordances, the API can return HAL-FORMS:
 
 ~~~http
 GET /orders
 Accept: application/prs.hal-forms+json
 ~~~
 
-Trong Spring HATEOAS, media type có hằng số tương ứng:
+In Spring HATEOAS, the media type has corresponding constants:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -334,7 +334,7 @@ import org.springframework.hateoas.config.HypermediaType;
 class HypermediaConfiguration {}
 ~~~
 
-Controller có thể khai báo media type sản xuất:
+The controller can declare the produced media types:
 
 ~~~java
 import org.springframework.hateoas.MediaTypes;
@@ -348,13 +348,13 @@ public CollectionModel<EntityModel<OrderDto>> all() {
 }
 ~~~
 
-Nếu endpoint cần hỗ trợ nhiều định dạng, có thể cấu hình content negotiation để trả về HAL-FORMS hoặc HAL JSON theo Accept header. Cần kiểm thử đúng media type mà máy khách yêu cầu.
+If the endpoint needs to support multiple formats, configure content negotiation to return HAL-FORMS or HAL JSON based on the Accept header. Be sure to test the exact media type requested by the client.
 
-HAL-FORMS mở rộng ý tưởng của HAL nhưng là một media type riêng, không thể xem hai định dạng là thay thế trực tiếp cho nhau. Một response HAL JSON vẫn có thể chứa link collection, nhưng máy khách sẽ không nhận được cấu trúc template HAL-FORMS giống như response được tuần tự hóa theo media type HAL-FORMS.
+HAL-FORMS extends the ideas of HAL, yet is a separate media type; the two formats cannot be treated as direct drop-in replacements for each other. A HAL JSON response can still contain the collection link, but the client will not receive the HAL-FORMS template structure like a response serialized with the HAL-FORMS media type.
 
-## 8. Affordance cho POST hành động trên một tài nguyên
+## 8. Affordances for Action POSTs on a Resource
 
-POST không chỉ dùng để tạo tài nguyên mới. Một số API dùng POST cho hành động nghiệp vụ, ví dụ hủy đơn hàng hoặc xác nhận thanh toán.
+POST is not only used to create new resources. Some APIs use POST for business actions, such as canceling an order or confirming a payment.
 
 Request DTO:
 
@@ -384,7 +384,7 @@ public ResponseEntity<EntityModel<OrderDto>> cancel(
 }
 ~~~
 
-Khi đơn hàng có thể hủy, assembler có thể gắn affordance vào link self:
+When the order can be canceled, the assembler can attach the affordance to the self link:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -403,61 +403,61 @@ if (order.canBeCancelled()) {
 return EntityModel.of(orderMapper.toDto(order), self);
 ~~~
 
-Ở đây, link self vẫn dẫn đến tài nguyên đơn hàng. Affordance bổ sung mô tả thao tác POST cancel mà controller cung cấp. Nếu trạng thái đơn hàng không cho phép hủy, response không công bố affordance đó.
+Here, the self link still points to the order resource. The affordance adds the description of the POST cancel operation provided by the controller. If the order state does not allow cancellation, the response does not advertise that affordance.
 
-Vì URI của thao tác cancel khác href của link self, HAL-FORMS có thể đưa target riêng vào template để máy khách gửi POST đến /orders/{id}/cancel. Với thao tác tạo đơn, target thường trùng href của link collection nên thuộc tính target có thể được lược bỏ.
+Because the URI of the cancel operation differs from the href of the self link, HAL-FORMS can include a separate target in the template so the client sends POST to /orders/{id}/cancel. For the order-creation operation, the target usually matches the href of the collection link, so the target property can be omitted.
 
-Việc không công bố affordance không phải cơ chế bảo mật. Endpoint cancel vẫn phải kiểm tra quyền, trạng thái và điều kiện nghiệp vụ tại thời điểm nhận request.
+Omitting an affordance is not a security mechanism. The cancel endpoint must still check permissions, state, and business conditions at the time the request arrives.
 
-## 9. Metadata đầu vào và validation
+## 9. Input Metadata and Validation
 
-Khi khai báo affordance thủ công, withInput(CreateOrderRequest.class) cho Spring HATEOAS biết kiểu dữ liệu mà thao tác POST nhận. Khi tham chiếu trực tiếp phương thức controller bằng afford(methodOn(...)), framework phân tích tham số request body và kiểu response từ chữ ký phương thức.
+When declaring an affordance manually, withInput(CreateOrderRequest.class) tells Spring HATEOAS the data type accepted by the POST operation. When directly referencing a controller method via afford(methodOn(...)), the framework inspects the request body parameter and response type from the method signature.
 
-Nếu controller khai báo consumes = application/json, Spring HATEOAS có thể đưa contentType tương ứng vào HAL-FORMS template. Khi dùng API thủ công, withInputMediaType(MediaType.APPLICATION_JSON) cung cấp cùng thông tin đó.
+If the controller declares consumes = application/json, Spring HATEOAS can include the corresponding contentType in the HAL-FORMS template. When using the manual API, withInputMediaType(MediaType.APPLICATION_JSON) provides the same information.
 
-Khi thiết kế DTO đầu vào:
+When designing input DTOs:
 
-- Dùng kiểu dữ liệu cụ thể, có tên field rõ ràng.
-- Tách DTO tạo mới khỏi DTO đọc hoặc DTO cập nhật nếu contract khác nhau.
-- Dùng validation annotation để server kiểm tra dữ liệu.
-- Chỉ đưa các trường mà máy khách được phép gửi vào input type.
-- Tránh dùng trực tiếp JPA entity làm request body.
+- Use concrete types with clear field names.
+- Separate creation DTOs from read DTOs or update DTOs if their contracts differ.
+- Use validation annotations so the server checks incoming data.
+- Include only fields the client is allowed to submit in the input type.
+- Avoid using a JPA entity directly as the request body.
 
-HAL-FORMS có thể chuyển một số metadata Bean Validation thành thuộc tính của form:
+HAL-FORMS can translate some Bean Validation metadata into form properties:
 
-| Annotation/metadata | Thuộc tính HAL-FORMS có thể tạo |
+| Annotation/metadata | HAL-FORMS property that may be generated |
 |---|---|
 | @NotNull | required |
 | @Pattern | regex |
-| @Size, @Min, @Max, @DecimalMin, @DecimalMax | min hoặc max |
-| @Email hoặc kiểu dữ liệu tương ứng | type phù hợp, chẳng hạn email |
+| @Size, @Min, @Max, @DecimalMin, @DecimalMax | min or max |
+| @Email or corresponding data type | appropriate type, such as email |
 
-Bean Validation vẫn phải được thực thi ở server. Không phải mọi annotation hoặc custom validator đều được chuyển thành một quy tắc tương tác trong HAL-FORMS. Máy khách có thể dùng metadata để dựng form, nhưng server vẫn là nơi quyết định request có hợp lệ hay không.
+Bean Validation must still be enforced on the server. Not every annotation or custom validator is converted into an interactive rule in HAL-FORMS. Clients can use metadata to build forms, yet the server remains the authority deciding whether a request is valid.
 
-Nếu API có enum, collection lồng nhau, giá trị mặc định hoặc quy tắc phụ thuộc trạng thái, hãy kiểm tra JSON HAL-FORMS được sinh ra và tài liệu hóa các giới hạn mà template không thể diễn đạt đầy đủ.
+If the API involves enums, nested collections, default values, or state-dependent rules, inspect the generated HAL-FORMS JSON and document any constraints that templates cannot fully express.
 
-## 10. Mô tả output và response của POST
+## 10. Describing POST Output and Responses
 
-Một thao tác POST có thể trả về nhiều kiểu kết quả:
+A POST operation can return several kinds of results:
 
-| Kết quả | HTTP response thường gặp | Ý nghĩa |
+| Outcome | Common HTTP response | Meaning |
 |---|---|---|
-| Tạo tài nguyên đồng bộ | 201 Created | Tài nguyên mới đã được tạo; thường kèm Location |
-| Chấp nhận xử lý nền | 202 Accepted | Yêu cầu được nhận nhưng chưa hoàn tất |
-| Hoàn tất thao tác không có body | 204 No Content | Thao tác thành công, không trả representation |
-| Trả kết quả nghiệp vụ | 200 OK | Server trả representation kết quả |
+| Synchronous resource creation | 201 Created | New resource created; usually accompanied by Location |
+| Accepted for background processing | 202 Accepted | Request accepted but not yet completed |
+| Completed operation with no body | 204 No Content | Operation succeeded, no representation returned |
+| Returning business result | 200 OK | Server returns a result representation |
 
-Affordance có thể mô tả kiểu output bằng withOutput(...) khi cần khai báo rõ representation đầu ra. Tuy nhiên, metadata đó không thay thế status code, response header hoặc nội dung response thực tế.
+An affordance can describe the output type with withOutput(...) when the output representation needs to be explicitly declared. However, that metadata does not replace the actual status code, response headers, or response body.
 
-Ví dụ tạo tài nguyên nên trả 201 và Location trỏ tới tài nguyên vừa tạo. Nếu POST chỉ khởi động một tác vụ nền, response có thể là 202 cùng link tới trạng thái tác vụ. Hãy thiết kế response theo semantics HTTP và contract của endpoint.
+For example, resource creation should return 201 and a Location pointing to the newly created resource. If POST only starts a background task, the response can be 202 with a link to the task status. Design responses according to HTTP semantics and the endpoint's contract.
 
-## 11. POST và khả năng gửi lặp
+## 11. POST and Retry Safety
 
-POST không mặc nhiên có tính idempotent. Nếu máy khách gửi lại cùng một request do timeout hoặc mất kết nối, server có thể tạo nhiều tài nguyên hoặc thực hiện hành động nhiều lần.
+POST is not idempotent by default. If a client resends the same request due to a timeout or lost connection, the server might create multiple resources or execute an action multiple times.
 
-Affordance chỉ mô tả cách gọi thao tác; nó không bảo đảm thao tác an toàn khi gửi lặp. Với nghiệp vụ nhạy cảm như tạo đơn hàng, thanh toán hoặc hoàn tiền, có thể cần cơ chế idempotency key hoặc mã yêu cầu duy nhất do server quản lý.
+An affordance only describes how to invoke the operation; it does not guarantee that the operation is safe to retry. For sensitive business operations such as creating orders, payments, or refunds, an idempotency key mechanism or server-managed unique request identifier may be needed.
 
-Ví dụ header:
+Header example:
 
 ~~~http
 POST /orders
@@ -465,13 +465,13 @@ Idempotency-Key: 4b1e9a0c-unique-request-key
 Content-Type: application/json
 ~~~
 
-Nếu contract sử dụng idempotency key, cần tài liệu hóa cách gửi, phạm vi duy nhất, thời gian lưu và response khi máy khách gửi lại cùng key. Không nên cho rằng HAL-FORMS tự sinh hoặc quản lý cơ chế này.
+If the contract uses an idempotency key, document how to send it, its uniqueness scope, retention duration, and the response when the client resends the same key. Do not assume HAL-FORMS automatically generates or manages this mechanism.
 
-## 12. Kiểm thử affordance POST
+## 12. Testing POST Affordances
 
-Nên kiểm tra cả endpoint thực thi POST lẫn metadata affordance được công bố trong response HAL-FORMS.
+You should test both the endpoint executing POST and the affordance metadata advertised in the HAL-FORMS response.
 
-Kiểm tra media type và template:
+Checking the media type and template:
 
 ~~~java
 mockMvc.perform(
@@ -489,7 +489,7 @@ mockMvc.perform(
     ).exists());
 ~~~
 
-Kiểm tra endpoint tạo đơn:
+Checking the order creation endpoint:
 
 ~~~java
 mockMvc.perform(
@@ -513,44 +513,44 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Với dự án Java trước phiên bản 15, hãy tạo request JSON bằng ObjectMapper hoặc chuỗi phù hợp thay vì dùng text block.
+For Java projects prior to version 15, build the JSON request using ObjectMapper or appropriate strings instead of a text block.
 
-Kiểm tra affordance hành động theo trạng thái:
+Testing state-based action affordances:
 
-- Đơn hàng có thể hủy: template POST cancel xuất hiện.
-- Đơn hàng đã giao hoặc đã hủy: template cancel không xuất hiện.
-- Request hủy thiếu reason: server trả lỗi validation theo contract.
-- Người gọi không có quyền: server từ chối request dù đã biết URI.
-- Gửi request hợp lệ: trạng thái đơn hàng thay đổi theo nghiệp vụ.
+- Order can be canceled: the POST cancel template appears.
+- Shipped or already canceled order: the cancel template does not appear.
+- Cancel request missing reason: server returns a validation error per contract.
+- Caller lacks permission: server rejects the request even if the URI is known.
+- Valid request sent: order state changes according to business rules.
 
-Ngoài ra, cần xác nhận target và method trong template trỏ đến đúng endpoint. Chỉ kiểm tra template có tồn tại là chưa đủ.
+In addition, verify that the target and method in the template point to the right endpoint. Checking only that the template exists is not enough.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Chỉ công bố link collection mà không mô tả POST | Máy khách không biết cách tạo tài nguyên | Gắn affordance với input type |
-| Có affordance nhưng chưa có endpoint | Máy khách gửi request vào route không tồn tại | Triển khai mapping POST trước |
-| Dùng sai input DTO | Template công bố field không khớp request | Dùng DTO đầu vào đúng với @RequestBody |
-| Nhầm HAL JSON với HAL-FORMS | Máy khách không thấy template affordance | Trả đúng media type HAL-FORMS |
-| Gắn affordance hủy cho mọi đơn hàng | Công bố hành động không khả dụng | Kiểm tra trạng thái trước khi gắn |
-| Dùng affordance như authorization | Request trực tiếp vẫn có thể vượt qua nếu endpoint không kiểm tra | Kiểm tra quyền tại server |
-| Cho rằng validation metadata bảo đảm request hợp lệ | Client có thể gửi dữ liệu sai | Validate lại bằng Bean Validation và nghiệp vụ |
-| Cho rằng POST an toàn khi retry | Có thể tạo trùng hoặc thực hiện lặp hành động | Thiết kế idempotency khi cần |
+| Advertising only the collection link without describing POST | Client does not know how to create the resource | Attach an affordance with the input type |
+| Having an affordance without an endpoint | Client sends requests to a non-existent route | Implement the POST mapping first |
+| Using the wrong input DTO | Template advertises fields that do not match the request | Use the input DTO matching @RequestBody |
+| Confusing HAL JSON with HAL-FORMS | Client does not see affordance templates | Return the HAL-FORMS media type |
+| Attaching the cancel affordance to all orders | Advertises an unavailable action | Check state before attaching |
+| Using affordances as authorization | Direct requests can still bypass if the endpoint does not check | Enforce permission checks on the server |
+| Assuming validation metadata guarantees valid requests | Clients can send invalid data | Re-validate with Bean Validation and business rules |
+| Assuming POST is safe on retry | May create duplicates or repeat actions | Design idempotency when needed |
 
-## 14. Quy trình thiết kế Affordance cho POST
+## 14. Workflow for Designing POST Affordances
 
-Khi công bố một thao tác POST bằng Spring HATEOAS, hãy thực hiện theo trình tự:
+When advertising a POST operation with Spring HATEOAS, follow these steps:
 
-1. Xác định POST dùng để tạo tài nguyên hay thực hiện hành động nghiệp vụ.
-2. Thiết kế endpoint, HTTP status và response theo semantics HTTP.
-3. Tạo DTO đầu vào riêng và xác định các trường bắt buộc.
-4. Dùng linkTo và methodOn để tạo link cơ sở theo mapping controller.
-5. Dùng andAffordance(afford(methodOn(...))) để lấy metadata từ phương thức POST, hoặc Affordances.of(link).afford(HttpMethod.POST) để khai báo thủ công.
-6. Với cách khai báo thủ công, dùng withInput(...), withInputMediaType(...) và withOutput(...) nếu cần mô tả kiểu dữ liệu và media type.
-7. Trả response HAL-FORMS khi máy khách cần đọc form template.
-8. Chỉ công bố affordance khi thao tác khả dụng trong ngữ cảnh hiện tại.
-9. Kiểm tra authorization, validation và quy tắc nghiệp vụ tại endpoint.
-10. Kiểm thử cả template được công bố và request POST thực tế.
+1. Determine whether POST is used to create a resource or execute a business action.
+2. Design the endpoint, HTTP status, and response according to HTTP semantics.
+3. Create a dedicated input DTO and identify required fields.
+4. Use linkTo and methodOn to create the base link from the controller mapping.
+5. Use andAffordance(afford(methodOn(...))) to derive metadata from the POST method, or Affordances.of(link).afford(HttpMethod.POST) to declare it manually.
+6. With manual declaration, use withInput(...), withInputMediaType(...), and withOutput(...) if data types and media types need to be described.
+7. Return a HAL-FORMS response when clients need to read form templates.
+8. Advertise the affordance only when the operation is available in the current context.
+9. Enforce authorization, validation, and business rules at the endpoint.
+10. Test both the advertised template and the actual POST request.
 
-Affordance cho POST giúp API mô tả rõ một hành động có thể thực hiện, gồm đích đến, HTTP method và dữ liệu đầu vào. Khi kết hợp Affordances với controller mapping và HAL-FORMS, máy khách có thể khám phá thao tác tạo tài nguyên hoặc lệnh nghiệp vụ ngay từ response. Server vẫn chịu trách nhiệm xác thực, kiểm tra dữ liệu, áp dụng quy tắc nghiệp vụ và trả response đúng contract.
+Affordances for POST help an API clearly describe an available action, including its target, HTTP method, and input data. When combining Affordances with controller mappings and HAL-FORMS, clients can discover resource creation operations or business commands directly from the response. The server remains responsible for authenticating, validating data, enforcing business rules, and returning responses that match the contract.

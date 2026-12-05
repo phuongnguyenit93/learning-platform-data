@@ -1,31 +1,31 @@
-# Phân biệt xóa, vô hiệu hóa, đổi tên và di chuyển entry
+# Distinguishing Delete, Disable, Rename, and Move Operations on Entries
 
-## 1. Bốn hành động giống nhau trên giao diện nhưng rất khác trong LDAP
+## 1. Four Actions That Look Similar in the UI but Are Very Different in LDAP
 
-Trong một hệ thống quản lý nhân sự, quản trị viên có thể chọn **Xóa tài khoản**, **Vô hiệu hóa**, **Đổi tên đăng nhập** hoặc **Chuyển bộ phận**. Trên giao diện, chúng đều có vẻ là một lần “cập nhật người dùng”. Tuy nhiên, trong thư mục LDAP, chúng mang ngữ nghĩa rất khác nhau:
+In an HR management system, an administrator might choose **Delete Account**, **Disable**, **Change Username**, or **Transfer Department**. In the UI, all of them look like a "user update." In an LDAP directory, however, they carry very different semantics:
 
-- **Xóa (delete):** loại bỏ entry khỏi cây LDAP bằng thao tác Delete.
-- **Vô hiệu hóa (disable):** giữ entry nhưng áp dụng chính sách ngăn tài khoản đăng nhập hoặc ngăn hệ thống sử dụng nó; **không có một thuộc tính disable chung cho mọi LDAP server**.
-- **Đổi tên (rename):** đổi RDN của entry bằng thao tác Modify DN, chẳng hạn `uid=linh` thành `uid=linh2`.
-- **Di chuyển (move):** thay đổi parent DN bằng Modify DN, chẳng hạn từ `ou=engineering` sang `ou=finance`.
+- **Delete:** removes the entry from the LDAP tree via a Delete operation.
+- **Disable:** retains the entry while applying a policy that prevents the account from logging in or stops systems from using it; **there is no single universal disable attribute across all LDAP servers**.
+- **Rename:** changes the entry's RDN via a Modify DN operation, such as `uid=linh` to `uid=linh2`.
+- **Move:** changes the parent DN via Modify DN, such as from `ou=engineering` to `ou=finance`.
 
-Trong module **SPRING_DATA_LDAP**, ứng dụng dùng Spring Data LDAP `LdapRepository`/ODM và Spring LDAP `LdapTemplate` để tìm kiếm, ánh xạ `objectClass`/schema, CRUD, cập nhật DN, filter an toàn và kiểm thử directory. Đặc biệt ở chương **Đồng bộ dữ liệu**, lựa chọn sai một trong bốn hành động có thể dẫn đến xóa nhầm tài khoản, tạo bản ghi trùng, mất tham chiếu nhóm hoặc cấp lại quyền cho tài khoản đáng lẽ đã khóa.
+In the **SPRING_DATA_LDAP** module, applications use Spring Data LDAP `LdapRepository`/ODM and Spring LDAP `LdapTemplate` for searching, `objectClass`/schema mapping, CRUD, DN updates, safe filters, and directory testing. Specifically in the **Data Synchronization** chapter, picking the wrong one among these four actions can lead to accidentally deleting accounts, creating duplicate records, breaking group references, or re-granting access to an account that should have stayed locked.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt rõ ảnh hưởng lên **entry, DN, xác thực, group membership, identifier và hệ thống downstream**.
-2. Ánh xạ bốn thao tác thành LDAP Delete, Modify, Modify DN và chính sách vô hiệu hóa riêng của directory.
-3. Dùng `LdapTemplate.unbind`, `modifyAttributes` và `rename` đúng mục đích.
-4. Phân biệt `@Id Name`, `@DnAttribute`, `entryUUID` và `objectGUID` khi đồng bộ.
-5. Xử lý biến động khi một entry **rời khỏi search scope**, không vội kết luận entry đã bị xóa.
-6. Thiết kế sự kiện đồng bộ, checkpoint, xử lý idempotent, xóa logic, reconciliation và audit.
-7. Xây integration test kiểm tra cả trường hợp được phép và bị từ chối, không tác động directory production.
+1. Clearly distinguish the impact on **entry, DN, authentication, group membership, identifiers, and downstream systems**.
+2. Map the four operations to LDAP Delete, Modify, Modify DN, and directory-specific disablement policies.
+3. Use `LdapTemplate.unbind`, `modifyAttributes`, and `rename` for their proper purposes.
+4. Distinguish `@Id Name`, `@DnAttribute`, `entryUUID`, and `objectGUID` during synchronization.
+5. Handle cases where an entry **leaves the search scope** without jumping to the conclusion that it was deleted.
+6. Design sync events, checkpoints, idempotent processing, logical deletion, reconciliation, and auditing.
+7. Build integration tests covering both allowed and rejected cases without touching the production directory.
 
-## 2. Cây ví dụ và bảng so sánh nhanh
+## 2. Example Tree and Quick Comparison Table
 
-Giả sử directory:
+Suppose the directory is:
 
 ```text
 dc=example,dc=org
@@ -41,7 +41,7 @@ dc=example,dc=org
     └── uid=svc-sync
 ```
 
-Người dùng Linh:
+User Linh:
 
 ```ldif
 dn: uid=linh,ou=engineering,ou=people,dc=example,dc=org
@@ -55,7 +55,7 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Nhóm developers có thể chứa tham chiếu DN:
+The `developers` group may contain DN references:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -66,66 +66,66 @@ member: uid=linh,ou=engineering,ou=people,dc=example,dc=org
 member: uid=an,ou=engineering,ou=people,dc=example,dc=org
 ```
 
-| Hành động | LDAP operation/chính sách | Entry còn không? | DN thay đổi? | Có tự chặn đăng nhập? |
+| Action | LDAP Operation / Policy | Entry Remains? | DN Changes? | Automatically Blocks Login? |
 | --- | --- | --- | --- | --- |
-| **Xóa** | Delete (`DelRequest`) | Không còn như entry thường sau khi Delete thành công; server có thể có tombstone/retention riêng. | DN không còn trỏ tới entry cũ. | Không còn entry để bind theo DN cũ; tác động tới token/session ngoài LDAP tùy hệ thống. |
-| **Vô hiệu hóa** | Modify một flag/chính sách **được server/app hỗ trợ** | Có. | Thường không. | **Chỉ khi** hệ thống xác thực thực sự thực thi chính sách. |
-| **Đổi tên** | Modify DN: `newrdn` mới | Có, tại tên mới. | Có, RDN đổi. | Không mặc nhiên; quyền và định danh đăng nhập phải được đánh giá riêng. |
-| **Di chuyển** | Modify DN: `newSuperior` mới | Có, tại OU mới. | Có, parent DN đổi. | Không mặc nhiên; ACL kế thừa/nhóm có thể đổi hiệu lực. |
+| **Delete** | Delete (`DelRequest`) | No longer exists as a regular entry after Delete succeeds; server may have vendor-specific tombstones/retention. | DN no longer points to the old entry. | No entry left to bind by old DN; impact on external tokens/sessions depends on the system. |
+| **Disable** | Modify a flag/policy **supported by the server/app** | Yes. | Usually no. | **Only when** the authentication system actually enforces the policy. |
+| **Rename** | Modify DN: new `newrdn` | Yes, under the new name. | Yes, RDN changes. | Not by default; login privileges and identifiers must be evaluated separately. |
+| **Move** | Modify DN: new `newSuperior` | Yes, under the new OU. | Yes, parent DN changes. | Not by default; inherited ACLs/groups may change effect. |
 
-**Kết luận quan trọng:** `rename` hoặc `move` không phải “xóa rồi tạo người dùng khác” theo semantics LDAP thông thường. Nhưng một **implementation framework** hoặc workflow thay thế bằng Delete+Add có thể làm mất identity/metadata, nên phải kiểm tra chính xác API được dùng.
+**Key takeaway:** `rename` or `move` is not "delete and recreate another user" under standard LDAP semantics. However, a **framework implementation** or workflow that substitutes Delete+Add can lose identity/metadata, so you must verify the exact API used.
 
-## 3. Phân biệt DN và định danh ổn định
+## 3. Distinguishing DN from Stable Identifiers
 
-**DN** là tên phân cấp mô tả *entry đang nằm ở đâu*, ví dụ:
+A **DN** is a hierarchical name describing *where an entry lives*, for example:
 
 ```text
 uid=linh,ou=engineering,ou=people,dc=example,dc=org
 ```
 
-DN bao gồm nhiều **RDN**:
+A DN consists of multiple **RDNs**:
 
 ```text
 uid=linh,ou=engineering,ou=people,dc=example,dc=org
 ^^^^^^^^ ^^^^^^^^^^^^^^ ^^^^^^^^^ ^^^^^^^^^^^^^^^^^
-RDN user   RDN department RDN people    naming context
+user RDN  dept RDN      people RDN  naming context
 ```
 
-Giá trị `uid` là một thuộc tính nhận diện trong ứng dụng, nhưng chưa chắc duy nhất trên mọi naming context. DN có thể **đổi** khi rename hoặc move.
+The `uid` value is an identifying attribute in applications, though not necessarily unique across all naming contexts. A DN can **change** on rename or move.
 
-Một số directory cung cấp định danh entry tương đối ổn định:
+Some directories provide relatively stable entry identifiers:
 
-- **`entryUUID`:** operational attribute theo RFC 4530, thường được dùng trong hệ LDAP như OpenLDAP; cách đọc và vòng đời phụ thuộc server.
-- **`objectGUID`:** attribute định danh đối tượng của Active Directory, thường lấy dưới dạng binary; **không đồng nhất kiểu/format** với `entryUUID`.
-- **ID nghiệp vụ:** khóa ổn định do hệ thống cấp phát, ví dụ `employeeId`, chỉ đáng tin nếu có quy tắc uniqueness, không tái sử dụng và kiểm soát quyền sửa.
+- **`entryUUID`:** operational attribute per RFC 4530, commonly used in LDAP servers like OpenLDAP; readability and lifecycle depend on the server.
+- **`objectGUID`:** Active Directory object identifier attribute, typically read in binary form; **differs in type/format** from `entryUUID`.
+- **Business ID:** a system-issued stable key, such as `employeeId`, trustworthy only with uniqueness, non-reuse, and write-control rules.
 
-### 3.1. Vì sao không nên dùng DN làm khóa duy nhất của bản sao?
+### 3.1. Why Shouldn't DN Be the Sole Primary Key of a Replica?
 
 ```text
-Trước:
+Before:
   stableId=8f... , DN=uid=linh,ou=engineering,ou=people,...
 
-Sau khi đổi bộ phận:
+After changing departments:
   stableId=8f... , DN=uid=linh,ou=finance,ou=people,...
 ```
 
-Nếu database downstream lưu `DN` làm primary key và đồng bộ bằng cách “DN cũ biến mất + DN mới xuất hiện”, có thể tạo **hai tài khoản** hoặc đánh mất lịch sử. Với event đáng tin và identifier ổn định, hệ thống nên cập nhật **đường dẫn DN** của cùng đối tượng, thay vì mặc định tạo identity mới.
+If a downstream database stores `DN` as the primary key and syncs via "old DN disappeared + new DN appeared," it can create **two accounts** or lose history. With reliable events and a stable identifier, the system should update the **DN path** on the same object instead of defaulting to creating a new identity.
 
-**Không** suy ra `entryUUID` luôn được bảo toàn khi một chương trình thực hiện Delete+Add: entry tạo lại thường là một đối tượng mới. Khi đồng bộ qua những directory không có chung identifier, cần khóa liên kết được thiết kế và kiểm soát riêng.
+**Never** assume `entryUUID` is preserved when a program performs Delete+Add: a recreated entry is usually a new object. When syncing across directories without a shared identifier, a dedicated, controlled correlation key is required.
 
-## 4. Xóa entry: Delete là thao tác loại bỏ đối tượng
+## 4. Deleting an Entry: Delete Removes the Object
 
-### 4.1. Ngữ nghĩa LDAP Delete
+### 4.1. LDAP Delete Semantics
 
-Theo RFC 4511, DeleteRequest mang DN của entry cần loại bỏ. Trong điều kiện thông thường:
+Per RFC 4511, `DeleteRequest` carries the DN of the entry to remove. Under normal conditions:
 
-- Nếu entry tồn tại, là **leaf** và tài khoản bind có quyền xóa, server có thể xóa thành công.
-- Nếu entry có **subordinate entries**, phép Delete thông thường bị từ chối (`notAllowedOnNonLeaf`), trừ khi có tính năng riêng hoặc client thực hiện xóa đệ quy.
-- Nếu DN không tồn tại, server có thể trả `noSuchObject`.
-- Nếu ACL không cho phép, server có thể trả `insufficientAccessRights`.
-- Server/ứng dụng có thể hỗ trợ tombstone, soft-delete hoặc retention đặc thù, **không phải behavior chung của mọi LDAP server**.
+- If the entry exists, is a **leaf**, and the bind account has delete permission, the server can delete it successfully.
+- If the entry has **subordinate entries**, standard Delete is rejected (`notAllowedOnNonLeaf`), unless a special control/feature or recursive client delete is used.
+- If the DN does not exist, the server may return `noSuchObject`.
+- If ACLs disallow it, the server may return `insufficientAccessRights`.
+- Servers/applications may implement tombstones, soft-delete, or custom retention—**not universal behavior across all LDAP servers**.
 
-### 4.2. Spring LDAP: unbind
+### 4.2. Spring LDAP: `unbind`
 
 ```java
 import javax.naming.Name;
@@ -136,17 +136,17 @@ Name dn = LdapNameBuilder.newInstance("ou=engineering,ou=people")
     .add("uid", "lab-user")
     .build();
 
-// Chỉ ví dụ trên directory test, đúng một entry không có con:
+// Test-directory example only, for a single leaf entry:
 ldapTemplate.unbind(dn);
 ```
 
-Nếu `spring.ldap.base=dc=example,dc=org`, `dn` ở trên là **DN tương đối**. Không thêm `dc=example,dc=org` một lần nữa.
+If `spring.ldap.base=dc=example,dc=org`, `dn` above is a **relative DN**. Do not append `dc=example,dc=org` a second time.
 
-Spring LDAP còn hỗ trợ `unbind(Name, boolean recursive)`. **Tránh `recursive=true` trong nghiệp vụ xóa tài khoản người dùng thông thường**: nó có thể xóa cả cây con khi DN đích là OU. Cần giới hạn role/ACL, xác minh DN và có phê duyệt rõ ràng với mọi thao tác xóa nhiều entry.
+Spring LDAP also provides `unbind(Name, boolean recursive)`. **Avoid `recursive=true` in routine user-account deletion**: if the target DN happens to be an OU, it can wipe the entire subtree. Restrict roles/ACLs, validate DNs, and require explicit approval for any multi-entry deletion.
 
-### 4.3. Repository delete
+### 4.3. Repository Delete
 
-Entity ODM:
+ODM entity:
 
 ```java
 import javax.naming.Name;
@@ -170,7 +170,7 @@ public class PersonEntry {
     private String sn;
 
     public PersonEntry() {}
-    // Bổ sung getters/setters khi triển khai thực tế.
+    // Add getters/setters in actual implementation.
 }
 ```
 
@@ -180,66 +180,66 @@ import org.springframework.data.ldap.repository.LdapRepository;
 public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 
-// Nếu đã biết Name của entry và đã được duyệt xóa:
+// Once the entry Name is known and deletion is approved:
 // personRepository.deleteById(dn);
 ```
 
-`deleteById` thuộc repository CRUD, không phải soft-delete. Nó không tự cập nhật SQL database, xóa phiên đăng nhập ứng dụng hay đảm bảo mọi nhóm đang tham chiếu DN được sửa.
+`deleteById` is repository CRUD, not a soft-delete. It does not automatically update SQL databases, terminate application login sessions, or fix groups referencing that DN.
 
-### 4.4. Xóa không đồng nghĩa thu hồi mọi quyền tức thì
+### 4.4. Deleting Does Not Instantly Revoke All Access
 
-Ngay cả khi entry đã bị xóa, một hệ thống khác có thể đã:
+Even after an entry is deleted, another system may already have:
 
-- Phát hành **access token** còn hiệu lực hoặc có session cache.
-- Đồng bộ user sang database riêng và chưa nhận được sự kiện xóa.
-- Lưu nhóm/ACL độc lập không tự được cập nhật.
-- Có cache positive authorization hoặc quyền trong ứng dụng downstream.
+- Issued a valid **access token** or cached session.
+- Synced the user to its own database and not yet received the delete event.
+- Stored independent groups/ACLs that are not updated automatically.
+- Cached positive authorization grants in a downstream application.
 
-Vì vậy quy trình offboarding phải tính việc **thu hồi token, session, secret và quyền downstream**, không chỉ gọi `ldapTemplate.unbind` rồi coi như hoàn tất.
+Thus an offboarding workflow must account for **revoking tokens, sessions, secrets, and downstream permissions**, rather than calling `ldapTemplate.unbind` and considering the job done.
 
-## 5. Vô hiệu hóa: giữ entry nhưng chặn chức năng được chỉ định
+## 5. Disabling: Keeping the Entry While Blocking Designated Capabilities
 
-LDAP chuẩn **không định nghĩa một thao tác “disable user” áp dụng cho tất cả directory**. Đây thường là:
+Standard LDAP **does not define a single "disable user" operation applicable to all directories**. Disablement is typically:
 
-1. Một attribute/chính sách xác thực **đặc thù server**, được server thực thi trong Bind hoặc account policy.
-2. Một attribute trạng thái **nghiệp vụ**, được ứng dụng đọc và dùng để chặn quyền sử dụng.
-3. Phối hợp cả hai, cộng với thu hồi session/token và quyền downstream.
+1. A **server-specific** authentication attribute/policy enforced by the server during Bind or account checks.
+2. A **business** status attribute read and enforced by applications to block usage.
+3. A combination of both, paired with revoking sessions/tokens and downstream access.
 
-### 5.1. “Đánh dấu inactive” khác “không thể bind”
+### 5.1. "Marked Inactive" Differs from "Unable to Bind"
 
-Giả sử một ứng dụng có extension schema cho phép:
+Suppose an application has a schema extension allowing:
 
 ```ldif
 appAccountState: disabled
 ```
 
-Nếu client ghi trường này nhưng **server xác thực và các ứng dụng khác không kiểm tra nó**, user có thể vẫn đăng nhập bình thường. `appAccountState` trong bài này là **tên giả định của schema tùy chỉnh**, không phải LDAP attribute chuẩn có sẵn; không thể ghi nó vào entry `inetOrgPerson` nếu directory chưa cho phép.
+If a client writes this field while **the authentication server and other apps ignore it**, the user can still log in normally. In this lesson, `appAccountState` is a **hypothetical custom schema attribute**, not a built-in standard LDAP attribute; you cannot write it to an `inetOrgPerson` entry unless the directory permits it.
 
-Ngược lại, một directory có cơ chế khóa tài khoản riêng có thể từ chối Bind mà **không cần xóa entry**. Các hệ thống downstream vẫn cần được cấu hình đọc trạng thái và từ chối hoạt động khi cần.
+Conversely, a directory with its own account-locking mechanism can reject Bind **without deleting the entry**. Downstream systems must still be configured to read the status and reject operations as needed.
 
-### 5.2. Ví dụ policy vô hiệu hóa theo loại directory
+### 5.2. Example Disablement Policies by Directory Type
 
-| Directory / ứng dụng | Cơ chế cần xét | Điều không nên giả định |
+| Directory / Application | Mechanism to Consider | What Not to Assume |
 | --- | --- | --- |
-| **Active Directory** | Bit `ACCOUNTDISABLE = 0x0002` của `userAccountControl`. | Không được ghi đè toàn bộ flags thành một số cố định; phải giữ các bit khác. |
-| **OpenLDAP với ppolicy** | Các cơ chế password/account policy, bao gồm trạng thái khóa do overlay quản lý và quy tắc vận hành. | Không có generic `accountDisabled=true` sẵn có trên mọi OpenLDAP. |
-| **Directory có schema mở rộng** | Attribute trạng thái do quản trị viên cấp và policy server/ứng dụng sử dụng. | Chỉ có field `status` trong LDAP không tự khiến Bind bị từ chối. |
-| **Ứng dụng Spring Boot** | Kiểm tra trạng thái trước authorization/đưa vào projection, đồng thời chặn session/token theo chính sách. | `@PreAuthorize` không sửa quyền LDAP server hay tự thu hồi token đã cấp. |
+| **Active Directory** | `ACCOUNTDISABLE = 0x0002` bit on `userAccountControl`. | Never overwrite all flags with a hardcoded number; preserve existing bits. |
+| **OpenLDAP with `ppolicy`** | Password/account policy mechanisms, including overlay-managed lock state and operational rules. | There is no built-in generic `accountDisabled=true` across every OpenLDAP instance. |
+| **Directory with custom schema** | Admin-provisioned status attribute enforced by server/app policy. | Merely storing a `status` field in LDAP does not automatically reject Bind. |
+| **Spring Boot application** | Check status prior to authorization/projection, while revoking sessions/tokens per policy. | `@PreAuthorize` does not modify LDAP server rights or auto-revoke issued tokens. |
 
-**Lưu ý Active Directory:** để disable một account, cần **bật** bit `0x0002` trong tập `userAccountControl` hiện hữu:
+**Active Directory note:** to disable an account, **set** bit `0x0002` in the existing `userAccountControl` value:
 
 ```java
 int ACCOUNTDISABLE = 0x0002;
-int currentFlags = 0x0200;    // Ví dụ đơn giản: NORMAL_ACCOUNT.
+int currentFlags = 0x0200;    // Simple example: NORMAL_ACCOUNT.
 int disabledFlags = currentFlags | ACCOUNTDISABLE;
-// disabledFlags = 0x0202 trong ví dụ này.
+// disabledFlags = 0x0202 in this example.
 ```
 
-Không dùng `0x0202` cho mọi đối tượng: những account khác nhau có flags khác nhau. Việc đọc rồi REPLACE flags cũng có nguy cơ **lost update** nếu một actor khác đồng thời thay flags. Trong production nên áp dụng quy trình quản trị AD/chính sách thích hợp, kiểm tra quyền và concurrency, không dùng admin bind toàn cục làm shortcut.
+Never write `0x0202` blindly for every object: different accounts carry different flags. Reading and issuing REPLACE on flags also risks a **lost update** if another actor modifies flags concurrently. In production, use proper AD management/policy workflows with permission and concurrency checks rather than taking a global admin bind shortcut.
 
-### 5.3. Ví dụ Spring LDAP cập nhật trạng thái nghiệp vụ
+### 5.3. Spring LDAP Example Updating a Business Status
 
-Chỉ áp dụng nếu directory test có object class/attribute `appAccountState` được quản trị viên định nghĩa và ứng dụng thực sự thực thi trạng thái:
+Applies only if the test directory defines and permits `appAccountState` and the application actually enforces that status:
 
 ```java
 import javax.naming.Name;
@@ -260,68 +260,68 @@ ModificationItem disabled = new ModificationItem(
 ldapTemplate.modifyAttributes(dn, new ModificationItem[] {disabled});
 ```
 
-Phép Modify trên **giữ DN và entry**. Nó **chỉ ghi attribute**, chưa phải bằng chứng rằng LDAP Bind bị chặn. Để xác minh vô hiệu hóa thật sự, cần integration test theo **cơ chế xác thực** của directory và ứng dụng: thử auth theo policy, xác nhận bị từ chối, sau đó thử lại sau khi re-enable nếu quy trình cho phép.
+This Modify operation **preserves the DN and entry**. It **only writes an attribute** and is not yet proof that LDAP Bind is blocked. To verify true disablement, run an integration test against the directory's and application's **authentication mechanism**: attempt auth per policy, confirm rejection, then re-test after re-enabling if allowed by the workflow.
 
-### 5.4. Vô hiệu hóa và khôi phục (re-enable)
+### 5.4. Disable and Re-Enable
 
-Một lý do nên dùng disable thay vì delete là có thể giữ:
+One reason to prefer disable over delete is preserving:
 
-- DN, `entryUUID`/`objectGUID` và các attribute lịch sử được phép giữ.
-- Liên kết nghiệp vụ và cơ chế audit (tùy product và policy).
-- Khả năng bật lại user theo quy trình phê duyệt.
+- The DN, `entryUUID`/`objectGUID`, and permitted historical attributes.
+- Business associations and audit mechanisms (depending on product and policy).
+- Ability to re-enable the user via an approval workflow.
 
-Nhưng **khả năng khôi phục không đồng nghĩa nên giữ tất cả dữ liệu mãi mãi**. Cần chính sách retention, privacy, phân quyền đọc và thời hạn xóa sau khi hết nhu cầu.
+However, **recoverability does not mean keeping all data forever**. Define retention, privacy, read-access, and eventual deletion policies once data is no longer needed.
 
-### 5.5. Chuyển entry sang ou=disabled không phải cơ chế khóa phổ quát
+### 5.5. Moving an Entry to `ou=disabled` Is Not a Universal Locking Mechanism
 
 ```text
-Trước: uid=linh,ou=people,dc=example,dc=org
-Sau:   uid=linh,ou=disabled,dc=example,dc=org
+Before: uid=linh,ou=people,dc=example,dc=org
+After:  uid=linh,ou=disabled,dc=example,dc=org
 ```
 
-Đây là một **Move (Modify DN)**. Nó chỉ vô hiệu hóa **nếu** cơ chế xác thực/authorization được cấu hình từ chối entry ở OU mới hoặc một policy tương đương. Nếu Bind by DN ở OU mới vẫn hợp lệ và password không bị chặn, tài khoản **vẫn có thể đăng nhập**.
+This is a **Move (Modify DN)**. It disables access **only if** the authentication/authorization mechanism is configured to reject entries under the new OU or enforces an equivalent policy. If Bind by DN in the new OU still succeeds and the password isn't blocked, the account **can still log in**.
 
-Do đó, cần mô tả move-to-disabled OU như một **quy tắc triển khai cụ thể**, không phải định nghĩa của “disable”.
+Therefore, describe moving to a disabled OU as a **specific deployment convention**, not the definition of "disable."
 
-## 6. Đổi tên: Modify DN thay RDN
+## 6. Renaming: Modify DN Changing the RDN
 
-Giả sử nhân viên đổi UID từ `linh` sang `linh2` nhưng vẫn thuộc bộ phận engineering.
+Suppose an employee's UID changes from `linh` to `linh2` while remaining in the engineering department.
 
 ```text
-Trước:
+Before:
   uid=linh,ou=engineering,ou=people,dc=example,dc=org
 
-Sau:
+After:
   uid=linh2,ou=engineering,ou=people,dc=example,dc=org
 
-Parent DN giữ nguyên; RDN của entry thay đổi.
+Parent DN stays the same; the entry's RDN changes.
 ```
 
-### 6.1. Protocol: ModifyDNRequest
+### 6.1. Protocol: `ModifyDNRequest`
 
-RFC 4511 định nghĩa:
+RFC 4511 defines:
 
 ```text
 ModifyDNRequest {
-  entry:        DN cũ
-  newrdn:       RDN mới
+  entry:        old DN
+  newrdn:       new RDN
   deleteoldrdn: BOOLEAN
-  newSuperior:  DN parent mới (optional)
+  newSuperior:  new parent DN (optional)
 }
 ```
 
-Khi chỉ đổi tên cùng OU:
+When only renaming within the same OU:
 
 ```text
 entry        = uid=linh,ou=engineering,ou=people,dc=example,dc=org
 newrdn       = uid=linh2
 deleteoldrdn = TRUE
-newSuperior  = (không có)
+newSuperior  = (none)
 ```
 
-`deleteoldrdn` quyết định có loại bỏ giá trị RDN cũ khỏi entry (theo semantics LDAP) hay giữ lại. Đây là khác biệt giữa **đường dẫn DN** và **tập giá trị attribute** trong entry. Không tự giả định mọi JNDI provider hoặc server có cùng default khi client không cho chọn tham số; kiểm tra cấu hình/phương thức và kết quả thực tế.
+`deleteoldrdn` determines whether the old RDN attribute value is removed from the entry (per LDAP semantics) or retained. This distinguishes the **DN path** from the entry's **attribute value set**. Never assume every JNDI provider or server shares the same default when the client omits the flag; verify configuration/methods and actual outcomes.
 
-### 6.2. Spring LDAP rename
+### 6.2. Spring LDAP `rename`
 
 ```java
 import javax.naming.Name;
@@ -338,12 +338,12 @@ Name newDn = LdapNameBuilder.newInstance("ou=engineering,ou=people")
 ldapTemplate.rename(oldDn, newDn);
 ```
 
-`LdapTemplate.rename(Name, Name)` là API được Spring LDAP cung cấp để đổi tên/di chuyển entry. Trong hầu hết triển khai JNDI LDAP, nó sử dụng thao tác rename/Modify DN thay vì **client tự tạo entry mới rồi xóa entry cũ**. Cần kiểm tra các giới hạn server, parent OU, `deleteOldRdn`, quyền ACL và các thành viên nhóm có DN cũ.
+`LdapTemplate.rename(Name, Name)` is the API provided by Spring LDAP to rename/move an entry. Across most JNDI LDAP implementations, it executes a rename/Modify DN operation rather than **the client creating a new entry and deleting the old one**. Verify server constraints, parent OU, `deleteOldRdn`, ACL permissions, and group members holding the old DN.
 
-**Không** đổi `uid` chỉ bằng:
+**Do not** rename `uid` solely via:
 
 ```java
-// Không đủ để đổi tên entry:
+// Insufficient to rename the entry:
 ldapTemplate.modifyAttributes(oldDn, new ModificationItem[] {
     new ModificationItem(
         DirContext.REPLACE_ATTRIBUTE,
@@ -351,35 +351,35 @@ ldapTemplate.modifyAttributes(oldDn, new ModificationItem[] {
 });
 ```
 
-Thay attribute `uid` không tự đổi DN đang là `uid=linh,...`. Trường hợp này có thể gây sai ràng buộc naming, lỗi schema hoặc không đạt yêu cầu đồng bộ.
+Modifying the `uid` attribute does not automatically change the DN `uid=linh,...`. This can violate naming constraints, trigger schema errors, or fail synchronization requirements.
 
-### 6.3. Rename có đồng nghĩa đổi username?
+### 6.3. Does Renaming Always Mean Changing Username?
 
-Không nhất thiết. Ở một số hệ thống, username đăng nhập là `uid`, ở hệ khác là `sAMAccountName`, `userPrincipalName` hoặc ID khác. Vì vậy, sau Modify DN phải xác định:
+Not necessarily. In some systems the login username is `uid`; in others it is `sAMAccountName`, `userPrincipalName`, or another ID. Therefore, after Modify DN, check:
 
-- Thuộc tính login được ứng dụng dùng có thay đổi không?
-- Search filter đăng nhập có cần cập nhật?
-- Group membership hoặc ACL lưu full DN có cần cập nhật?
-- Client cache DN cũ có được vô hiệu hóa không?
-- Stable ID của entry có được giữ không?
+- Did the login attribute used by the application change?
+- Does the login search filter need updating?
+- Do group memberships or ACLs storing full DNs need updating?
+- Are client caches holding the old DN invalidated?
+- Was the entry's stable ID preserved?
 
-Đừng đồng nhất **đổi RDN** với **đổi mọi định danh ứng dụng**.
+Never equate **changing an RDN** with **changing every application identifier**.
 
-## 7. Di chuyển: Modify DN thay parent DN
+## 7. Moving: Modify DN Changing the Parent DN
 
-Giả sử Linh chuyển từ engineering sang finance nhưng giữ UID.
+Suppose Linh transfers from engineering to finance while keeping her UID.
 
 ```text
-Trước:
+Before:
   uid=linh,ou=engineering,ou=people,dc=example,dc=org
 
-Sau:
+After:
   uid=linh,ou=finance,ou=people,dc=example,dc=org
 
-RDN = uid=linh giữ nguyên; parent DN đổi.
+RDN = uid=linh stays the same; parent DN changes.
 ```
 
-### 7.1. Spring LDAP move bằng rename
+### 7.1. Spring LDAP Move via `rename`
 
 ```java
 Name oldDn = LdapNameBuilder.newInstance("ou=engineering,ou=people")
@@ -393,43 +393,43 @@ Name newDn = LdapNameBuilder.newInstance("ou=finance,ou=people")
 ldapTemplate.rename(oldDn, newDn);
 ```
 
-Ở mức LDAP, phép này sử dụng `ModifyDNRequest` với `newSuperior` trỏ tới parent mới (nếu server hỗ trợ yêu cầu). Tên API Java vẫn là `rename` dù ý nghĩa nghiệp vụ là **move**.
+At the LDAP protocol level, this uses `ModifyDNRequest` with `newSuperior` pointing to the new parent (if supported by the server). The Java API method name remains `rename` even though the business operation is a **move**.
 
-Để move thành công:
+For a move to succeed:
 
-1. Parent OU đích `ou=finance,...` phải tồn tại và cho phép entry type đó.
-2. ACL của bind account phải cho phép các quyền cần thiết ở vùng nguồn và vùng đích.
-3. DN mới chưa được sử dụng bởi entry khác.
-4. Directory/backend phải hỗ trợ move trong phạm vi yêu cầu; di chuyển giữa nhiều naming context/server có thể không được hỗ trợ.
-5. Các chính sách kế thừa theo OU, group và hệ thống downstream phải được đánh giá sau move.
+1. Target parent OU `ou=finance,...` must exist and allow that entry type.
+2. The bind account's ACLs must grant the necessary permissions on both source and target branches.
+3. The new DN must not already be occupied by another entry.
+4. The directory/backend must support moves within the requested scope; moving across naming contexts/servers may not be supported.
+5. OU-inherited policies, groups, and downstream systems must be evaluated after the move.
 
-### 7.2. Di chuyển có thể làm đổi quyền dù account vẫn còn
+### 7.2. Moving Can Change Permissions Even Though the Account Still Exists
 
 ```text
 ou=engineering
-  ACL cho phép đọc hồ sơ kỹ thuật, có rule riêng
+  ACLs allow reading engineering records, with specific rules
 
 ou=finance
-  ACL giới hạn dữ liệu tài chính, có rule kế thừa khác
+  ACLs restrict financial data, with different inherited rules
 ```
 
-Nếu server áp ACL theo subtree/parent, move có thể làm **quyền đọc/ghi** khác đi. Một số hệ thống dùng OU để tìm user theo phạm vi, nên move có thể khiến người dùng **rời một search scope và xuất hiện ở scope khác** mà không hề bị xóa.
+If the server applies ACLs by subtree/parent, a move can change **read/write permissions**. Some systems scope user lookups by OU, so a move can make a user **leave one search scope and appear in another** without ever being deleted.
 
-Việc mô hình dữ liệu chứa `department` attribute **không đồng nghĩa** move OU. Một tổ chức có thể chỉ thay attribute `department` nhưng giữ DN; phải dựa vào contract nghiệp vụ thay vì suy diễn.
+Having a `department` attribute in the data model **does not imply** an OU move. An organization may update the `department` attribute while keeping the DN fixed; follow the business contract rather than guessing.
 
-### 7.3. Không move giữa hai server bằng một lệnh nếu topology không hỗ trợ
+### 7.3. Never Move Across Two Servers with One Command If the Topology Does Not Support It
 
-Nếu A và B là hai LDAP server thuộc naming context độc lập, `ldapTemplate.rename` có thể trả referral/error thay vì di chuyển thật. Quy trình cross-directory migration thường cần **provision trên B, xác minh, chuyển phụ thuộc, thu hồi trên A** và reconcile — đây là **nhiều thao tác** không mặc nhiên nguyên tử.
+If A and B are two LDAP servers with independent naming contexts, `ldapTemplate.rename` may return a referral or error instead of actually moving the entry. Cross-directory migration usually requires **provisioning on B, verifying, migrating dependencies, deprovisioning on A**, and reconciling—which is **multiple operations**, not automatically atomic.
 
-Trong migration, không tuyên bố stable ID được giữ nếu quá trình thực tế là tạo một entry mới trên B. Có thể cần một khóa liên kết nghiệp vụ hoặc mapping ID cũ/mới.
+During migration, never claim stable IDs are preserved if the process actually creates a new entry on B. You may need a business correlation key or an old-to-new ID mapping.
 
-## 8. Cú pháp LDIF để phân biệt Modify, Modify DN và Delete
+## 8. LDIF Syntax to Distinguish Modify, Modify DN, and Delete
 
-LDIF change records giúp nhìn rõ từng ý định. Những ví dụ sau **chỉ dùng ở directory test**, không chạy trên người dùng thật.
+LDIF change records make each intent explicit. The examples below are **for test directories only**—never run them against real users.
 
-### 8.1. Vô hiệu hóa theo attribute tùy chỉnh
+### 8.1. Disabling via a Custom Attribute
 
-Yêu cầu directory đã định nghĩa và cho phép `appAccountState`:
+Requires the directory to define and permit `appAccountState`:
 
 ```ldif
 dn: uid=lab-user,ou=engineering,ou=people,dc=example,dc=org
@@ -438,7 +438,7 @@ replace: appAccountState
 appAccountState: disabled
 ```
 
-Đây là **Modify attributes**, không phải LDAP Delete hay Modify DN. Chỉ có hiệu quả ngăn đăng nhập khi authentication policy xử lý attribute đó.
+This is **Modify attributes**, not LDAP Delete or Modify DN. It blocks login only when the authentication policy evaluates that attribute.
 
 ### 8.2. Rename
 
@@ -449,7 +449,7 @@ newrdn: uid=lab-renamed
 deleteoldrdn: 1
 ```
 
-Chỉ thay RDN, parent giữ nguyên.
+Only changes the RDN; the parent stays the same.
 
 ### 8.3. Move
 
@@ -461,7 +461,7 @@ deleteoldrdn: 1
 newsuperior: ou=finance,ou=people,dc=example,dc=org
 ```
 
-Chuyển parent sang finance; `newrdn` giữ tên `uid=lab-renamed`.
+Moves the parent to finance; `newrdn` retains `uid=lab-renamed`.
 
 ### 8.4. Delete
 
@@ -470,9 +470,9 @@ dn: uid=lab-renamed,ou=finance,ou=people,dc=example,dc=org
 changetype: delete
 ```
 
-Đây là xóa entry. Các công cụ như `ldapmodify` có thể áp dụng LDIF change records theo cú pháp hỗ trợ, với account test có quyền. Không gộp tất cả record này vào một script production chỉ vì muốn “thử”.
+This deletes the entry. Tools like `ldapmodify` can apply LDIF change records in supported syntax using an authorized test account. Never bundle all of these records into a production script just to "test things out."
 
-### 8.5. Kiểm chứng sau mỗi thao tác
+### 8.5. Verifying After Each Operation
 
 ```bash
 ldapsearch -LLL -x \
@@ -482,92 +482,92 @@ ldapsearch -LLL -x \
   -s base "(objectClass=*)" dn uid cn sn
 ```
 
-`ldapsearch -b` nhận **DN đầy đủ**. Khác với `LdapTemplate` nếu đã có `ContextSource.base`. Kết quả Search rỗng dưới tài khoản reader **chưa tự chứng minh** entry bị xóa: ACL có thể ẩn entry hoặc DN đã đổi.
+`ldapsearch -b` takes a **full DN**, unlike `LdapTemplate` when `ContextSource.base` is configured. An empty Search result under the reader account **does not by itself prove** the entry was deleted: ACLs could hide it or the DN may have changed.
 
-## 9. Hệ quả đối với đồng bộ dữ liệu
+## 9. Implications for Data Synchronization
 
-Một hệ thống đồng bộ có thể lấy LDAP làm nguồn và cập nhật SQL database, search index, cache, CRM hoặc IAM. Mỗi hành động phải được quy về một sự kiện nghiệp vụ có ngữ nghĩa rõ.
+A synchronization system may use LDAP as a source to update a SQL database, search index, cache, CRM, or IAM. Every action must map to a business event with clear semantics.
 
-| Tình huống | Sự kiện đồng bộ nên mô tả | Hành động downstream phù hợp |
+| Scenario | Sync Event to Emit | Appropriate Downstream Action |
 | --- | --- | --- |
-| Xóa thật | `DELETE` hoặc `DEPROVISION` theo policy, gắn stable ID. | Thu hồi quyền, xóa/ẩn/giữ bản ghi theo retention và privacy policy. |
-| Disable | `DISABLE` hoặc `STATUS_CHANGED`. | Chặn truy cập, thu hồi session/token; giữ identity nếu cần. |
-| Rename | `RENAME` có old DN/new DN và stable ID. | Cập nhật DN, khóa tên/log-in ref nếu cần; không tạo user mới khi stable ID giống. |
-| Move | `MOVE` có old parent/new parent và stable ID. | Cập nhật vị trí, scope, ACL/group refs và policy liên quan. |
-| Tạo lại sau xóa | `CREATE` với ID mới (nếu directory cấp ID mới). | Không tự nối với identity cũ chỉ vì UID/DN được tái sử dụng. |
+| Physical delete | `DELETE` or `DEPROVISION` per policy, tagged with stable ID. | Revoke access; delete/hide/retain record per retention and privacy policies. |
+| Disable | `DISABLE` or `STATUS_CHANGED`. | Block access, revoke sessions/tokens; preserve identity if required. |
+| Rename | `RENAME` with old DN/new DN and stable ID. | Update DN and login/name refs if needed; do not create a new user when stable ID matches. |
+| Move | `MOVE` with old parent/new parent and stable ID. | Update location, scope, ACL/group refs, and related policies. |
+| Recreate after delete | `CREATE` with new ID (if directory issues a new ID). | Do not auto-link to old identity merely because UID/DN was reused. |
 
-### 9.1. Vì sao “không còn trong kết quả search” là tín hiệu mơ hồ?
+### 9.1. Why "No Longer in Search Results" Is an Ambiguous Signal
 
-Giả sử sync job tìm:
+Suppose the sync job searches:
 
 ```text
 base   = ou=engineering,ou=people,dc=example,dc=org
 filter = (objectClass=inetOrgPerson)
 ```
 
-Hôm qua job thấy `uid=linh,ou=engineering,...`. Hôm nay job không thấy. Có thể xảy ra:
+Yesterday the job saw `uid=linh,ou=engineering,...`. Today it does not. Possible causes:
 
-1. User đã **bị xóa**.
-2. User đã **được move** sang `ou=finance`.
-3. User bị **rename** hoặc đổi attribute khiến filter không còn khớp.
-4. LDAP ACL thay đổi khiến tài khoản đồng bộ không còn nhìn thấy entry.
-5. Search bị timeout, page/cookie bị xử lý sai hoặc referral chưa được follow.
-6. Một replica chậm đồng bộ, directory outage hoặc truy vấn đang nhìn server khác.
+1. The user was **deleted**.
+2. The user was **moved** to `ou=finance`.
+3. The user was **renamed** or had an attribute edited so the filter no longer matches.
+4. LDAP ACLs changed, hiding the entry from the sync account.
+5. The Search timed out, mishandled a page/cookie, or failed to follow a referral.
+6. A replica lagged, the directory had an outage, or the query hit a different server.
 
-Nếu job coi mọi kết quả vắng là Delete và xóa ngay bản ghi SQL, rất dễ gây **mất dữ liệu và thu hồi sai**.
+If the job treats every absence as a Delete and immediately deletes the SQL row, **data loss and erroneous revocation** easily follow.
 
-### 9.2. Khi move ra khỏi scope, phía nhận có thể chỉ thấy delete
+### 9.2. When Moving Out of Scope, the Receiver May See Only Delete
 
-Theo RFC 4533, một entry rời khỏi **nội dung được đồng bộ** có thể xuất hiện như trạng thái **delete** trong scope của một synchronization session, dù đối tượng vẫn tồn tại ở nhánh khác. Khi entry được move vào scope mới, phía nhận có thể thấy `add`.
+Under RFC 4533, an entry leaving **the synchronized content scope** can appear as a **delete** state within that sync session's scope even though the object still exists in another branch. When an entry moves into a new scope, the receiver may see `add`.
 
-Vì vậy, **sự kiện xóa khỏi một tập kết quả đồng bộ không nhất thiết là LDAP Delete thật**. Hãy phân biệt:
+Therefore, **a delete event from a synchronized result set is not necessarily a real LDAP Delete**. Distinguish:
 
-- **Out-of-scope removal:** entry không còn thuộc tập được theo dõi.
-- **Physical deletion:** entry thực sự bị xóa khỏi directory.
-- **Policy hide:** entry không còn hiện trong kết quả do ACL/filter.
+- **Out-of-scope removal:** entry no longer belongs to the tracked set.
+- **Physical deletion:** entry was actually deleted from the directory.
+- **Policy hide:** entry disappears from results due to ACLs/filters.
 
-Nếu cần nhận biết di chuyển, phải có ổn định ID và thông tin thay đổi/cơ chế truy vấn đủ rộng theo quyền được cấp.
+To recognize moves, you need a stable ID and change metadata or query scope broad enough within authorized permissions.
 
-## 10. Đồng bộ tăng dần và detection của các loại thay đổi
+## 10. Incremental Sync and Detecting Each Change Type
 
-### 10.1. Polling theo modifyTimestamp có giới hạn
+### 10.1. `modifyTimestamp` Polling Has Limits
 
-Một job đơn giản có thể tìm những entry có `modifyTimestamp` lớn hơn watermark:
+A simple job might search for entries with `modifyTimestamp` greater than or equal to a watermark:
 
 ```text
 (&(objectClass=inetOrgPerson)(modifyTimestamp>=20261126000000Z))
 ```
 
-Nhưng chỉ dựa vào `modifyTimestamp` thường **không đủ**:
+Relying solely on `modifyTimestamp` is usually **insufficient**:
 
-- Entry đã bị Delete **không còn trả về trong Search bình thường**.
-- Entry move ra khỏi base DN không xuất hiện trong scope cũ.
-- Server có thể có độ phân giải timestamp, replication lag hoặc ACL khiến dữ liệu không đầy đủ.
-- Timestamp của operational attributes phụ thuộc directory, không nên coi chúng là change log chuẩn.
-- Nếu checkpoint chỉ lấy thời gian lớn nhất rồi không có overlap, nhiều cập nhật cùng timestamp có thể bị bỏ sót.
+- Deleted entries **are no longer returned by regular Searches**.
+- Entries moved outside the base DN vanish from the old scope.
+- Server timestamp granularity, replication lag, or ACLs can yield incomplete data.
+- Operational attribute timestamps are directory-dependent and should not be treated as a standard change log.
+- If a checkpoint stores only the maximum timestamp without overlap, concurrent updates sharing the same timestamp can be missed.
 
-Đây là lý do hệ thống cần change feed/changelog hoặc **reconciliation**, không chỉ một câu search theo thời gian.
+This is why systems need a change feed/changelog or **reconciliation**, not just a timestamp search query.
 
 ### 10.2. LDAP Sync Control (RFC 4533)
 
-RFC 4533 mô tả cơ chế **LDAP Content Synchronization Operation** với:
+RFC 4533 describes the **LDAP Content Synchronization Operation** with:
 
-- `refreshOnly`: lấy snapshot hoặc thay đổi kể từ một `syncCookie`.
-- `refreshAndPersist`: nhận refresh ban đầu rồi cập nhật liên tục khi nội dung thay đổi.
-- `syncUUID`: liên hệ các sự kiện với một ID ổn định trong phạm vi server hỗ trợ.
-- Các trạng thái `add`, `modify`, `delete`, `present` và thông điệp bổ sung theo protocol.
+- `refreshOnly`: fetches a snapshot or changes since a `syncCookie`.
+- `refreshAndPersist`: receives an initial refresh followed by continuous updates as content changes.
+- `syncUUID`: correlates events to a stable ID within supported server scope.
+- `add`, `modify`, `delete`, and `present` states plus additional protocol messages.
 
-**RFC 4533 không phải một tính năng tự có của mọi LDAP server và không đồng nghĩa `LdapRepository` cung cấp `watch()` phổ quát.** Phải xác minh server hỗ trợ control, phiên bản, ACL và cách xử lý cookie, reconnect, resync.
+**RFC 4533 is not built into every LDAP server and does not mean `LdapRepository` provides a universal `watch()`.** Verify server control support, version, ACLs, and handling of cookies, reconnects, and resyncs.
 
-### 10.3. Active Directory DirSync và các cơ chế khác
+### 10.3. Active Directory DirSync and Other Mechanisms
 
-Active Directory có **DirSync control** và những cơ chế thay đổi/đối tượng đã xóa riêng, khác với giao thức LDAP Sync RFC 4533. `uSNChanged` có semantics gắn với domain controller, không phải một counter toàn cục chung cho mọi replica.
+Active Directory offers the **DirSync control** and its own change/deleted-object mechanisms, distinct from the RFC 4533 LDAP Sync protocol. `uSNChanged` has semantics bound to a specific domain controller, not a global counter shared across all replicas.
 
-Các directory khác có thể có changelog, persistent search, event stream hoặc API quản trị riêng. Chọn cơ chế phải dựa trên **vendor và cấu hình thực tế**, không suy từ việc server “nói LDAPv3”.
+Other directories may offer changelogs, persistent search, event streams, or administrative APIs. Choose mechanisms based on the **actual vendor and configuration**, not merely because a server "speaks LDAPv3."
 
-### 10.4. Cookie và checkpoint: chỉ advance khi đã áp dụng an toàn
+### 10.4. Cookies and Checkpoints: Advance Only After Safe Application
 
-Luồng đồng bộ khái niệm:
+Conceptual sync pipeline:
 
 ```text
 Source LDAP --event(cookie, stableId, change)-->
@@ -578,47 +578,47 @@ Source LDAP --event(cookie, stableId, change)-->
            -> persist checkpoint/cookie
 ```
 
-**Không cập nhật checkpoint trước khi lưu thành công dữ liệu đích**. Nếu worker crash sau khi nhận event nhưng trước khi áp dụng, và cookie đã được advance, sự kiện có thể bị bỏ qua khi restart.
+**Never update the checkpoint before durably saving target data.** If a worker crashes after receiving an event but before applying it, and the cookie has already advanced, that event can be skipped on restart.
 
-Trong hệ có transaction đích, có thể lưu checkpoint và thay đổi dữ liệu cùng một transaction. Nếu đích không có giao dịch chung, dùng quy trình idempotent, retry, dead-letter/poison-event handling và reconciliation. Một số giao thức có yêu cầu riêng về lúc cookie biểu thị trạng thái, nên cần tuân theo contract của chính cơ chế đồng bộ.
+With a transactional target, persist the checkpoint and data changes in the same transaction. When the target lacks a shared transaction, use idempotent workflows, retries, dead-letter/poison-event handling, and reconciliation. Some protocols specify exact rules on when a cookie reflects state—follow the contract of your specific sync mechanism.
 
-## 11. Dữ liệu tombstone, recycle bin và soft delete
+## 11. Tombstones, Recycle Bin, and Soft Delete
 
-Ba khái niệm dễ bị nhầm:
+Three easily confused concepts:
 
-| Khái niệm | Bản chất | Có chuẩn chung mọi LDAP server? |
+| Concept | Nature | Standardized Across All LDAP Servers? |
 | --- | --- | --- |
-| **LDAP Delete** | Thao tác yêu cầu server loại bỏ một entry. | Có, theo RFC 4511. |
-| **Soft delete ứng dụng** | Ứng dụng giữ entry/bản ghi nhưng đánh dấu không hoạt động. | Không, phải tự thiết kế schema/policy. |
-| **Tombstone/Deleted Objects/Recycle Bin** | Cơ chế server lưu dấu vết hoặc đối tượng bị xóa để phục vụ đồng bộ/khôi phục. | Không; schema, quyền đọc và retention phụ thuộc vendor. |
+| **LDAP Delete** | Operation instructing the server to remove an entry. | Yes, per RFC 4511. |
+| **Application soft delete** | Application keeps the entry/record while marking it inactive. | No; must design schema/policy yourself. |
+| **Tombstone / Deleted Objects / Recycle Bin** | Server mechanism retaining traces or deleted objects for sync/recovery. | No; schema, read permissions, and retention are vendor-dependent. |
 
-Nếu directory hỗ trợ tombstone, điều đó **không** đồng nghĩa:
+Even if a directory supports tombstones, that **does not** mean:
 
-- Client thường có thể Search thấy tombstone bằng filter bình thường.
-- Mọi thuộc tính cũ còn nguyên để phục hồi.
-- Tombstone tồn tại vĩnh viễn hoặc đảm bảo rollback được mọi thao tác.
-- LDAP repository tự “soft delete” khi gọi `deleteById`.
+- Clients can routinely Search tombstones with ordinary filters.
+- Every old attribute remains intact for restoration.
+- Tombstones live forever or guarantee rolling back every operation.
+- An LDAP repository automatically performs a "soft delete" on `deleteById`.
 
-Tombstone của Active Directory, OpenLDAP `accesslog`/overlay hoặc các cơ chế tương tự có semantics khác nhau. Đừng ghi code dựa trên một thuộc tính `isDeleted` cho mọi LDAP server nếu server không hỗ trợ nó.
+Active Directory tombstones, OpenLDAP `accesslog`/overlays, and similar mechanisms differ in semantics. Do not write code assuming an `isDeleted` attribute exists across all LDAP servers if the server does not support it.
 
-### 11.1. Thời hạn giữ dữ liệu và quy trình deprovision
+### 11.1. Data Retention and Deprovisioning Workflow
 
-Một quy trình thường gặp:
+A typical sequence:
 
 ```text
-1. Vô hiệu hóa đăng nhập / quyền sử dụng.
-2. Thu hồi session/token/API keys và group permissions liên quan.
-3. Đồng bộ trạng thái DISABLED tới hệ thống phụ thuộc.
-4. Chờ retention/approval theo policy.
-5. Xóa entry nếu đủ điều kiện và phát sự kiện DELETE.
-6. Đối soát, audit và xóa/ẩn dữ liệu downstream theo chính sách.
+1. Disable login / usage rights.
+2. Revoke sessions/tokens/API keys and related group permissions.
+3. Sync DISABLED state to dependent systems.
+4. Wait per retention/approval policy.
+5. Delete entry when eligible and emit DELETE event.
+6. Reconcile, audit, and purge/mask downstream data per policy.
 ```
 
-Thứ tự này là **mẫu nghiệp vụ**, không phải protocol bắt buộc. Một yêu cầu bảo mật hoặc pháp lý có thể đòi hỏi thời điểm xóa khác; quyền giữ dữ liệu và cơ chế khôi phục phải được xác định theo chính sách tổ chức.
+This sequence is a **business pattern**, not a mandatory protocol rule. Security or legal mandates may require different deletion timing; retention periods and restoration processes must be defined by organizational policy.
 
-## 12. Tham chiếu DN-valued: group membership và referential integrity
+## 12. DN-Valued References: Group Membership and Referential Integrity
 
-Trong LDAP, `groupOfNames.member` thường chứa **DN đầy đủ**:
+In LDAP, `groupOfNames.member` typically stores **full DNs**:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -629,7 +629,7 @@ member: uid=linh,ou=engineering,ou=people,dc=example,dc=org
 member: uid=an,ou=engineering,ou=people,dc=example,dc=org
 ```
 
-Khi `uid=linh` đổi tên/move:
+When `uid=linh` is renamed/moved:
 
 ```text
 OLD member:
@@ -639,19 +639,19 @@ NEW DN:
   uid=linh,ou=finance,ou=people,dc=example,dc=org
 ```
 
-### 12.1. Server có tự sửa member không?
+### 12.1. Does the Server Automatically Fix `member`?
 
-**Không có bảo đảm chung trong LDAP protocol** rằng mọi thuộc tính chứa DN sẽ được server cập nhật khi một entry được rename/move/delete.
+**There is no universal guarantee in the LDAP protocol** that every attribute holding DNs will be updated by the server when an entry is renamed, moved, or deleted.
 
-- **OpenLDAP** có overlay `refint` (referential integrity) có thể cấu hình để cập nhật/xóa tham chiếu DN trong những attribute đã chọn khi `modrdn`/delete; **không phải lúc nào cũng bật**.
-- **Active Directory** có nhiều cơ chế liên kết/thuộc tính liên kết được hệ thống quản lý, nhưng không thể suy rộng cho mọi custom DN-valued attribute hoặc mọi cross-directory reference.
-- Ứng dụng lưu DN trong SQL/Redis/JWT ngoài LDAP thường phải **tự xử lý** cập nhật hoặc invalidate.
+- **OpenLDAP** provides the `refint` (referential integrity) overlay, configurable to update/remove DN references in selected attributes on `modrdn`/delete; **it is not always enabled**.
+- **Active Directory** has system-managed linking mechanisms/linked attributes, which cannot be generalized to arbitrary custom DN-valued attributes or cross-directory references.
+- Applications storing DNs in SQL/Redis/JWTs outside LDAP usually must **update or invalidate them themselves**.
 
-**Không** coi `LdapTemplate.rename(...)` đã tự sửa tham chiếu trong mọi nhóm/dịch vụ. Phải xác minh trên server thực và đối soát downstream.
+**Never** assume `LdapTemplate.rename(...)` automatically fixes references in every group or service. Verify on the real server and reconcile downstream.
 
-### 12.2. Ví dụ cập nhật một giá trị member khi server không tự xử lý
+### 12.2. Example Updating a `member` Value When the Server Does Not Handle It Automatically
 
-Nếu quản trị directory phê duyệt ứng dụng tự cập nhật đúng nhóm, có thể gửi một ModifyRequest gồm hai phần:
+If directory governance approves the application updating the group itself, you can send a two-part `ModifyRequest`:
 
 ```java
 import javax.naming.directory.BasicAttribute;
@@ -671,17 +671,17 @@ ModificationItem[] changeMembership = {
 ldapTemplate.modifyAttributes(groupDn, changeMembership);
 ```
 
-`oldFullDn` và `newFullDn` là **DN đầy đủ** được lấy/xây an toàn, còn `groupDn` là DN tương đối nếu `ContextSource.base` đã được cấu hình. Một ModifyRequest gồm nhiều `ModificationItem` trên **cùng group entry** có ngữ nghĩa nguyên tử theo RFC 4511; nó **không tạo transaction nguyên tử** giữa đổi DN user và sửa nhóm.
+`oldFullDn` and `newFullDn` are **full DNs** safely retrieved/constructed, while `groupDn` is a relative DN if `ContextSource.base` is configured. A `ModifyRequest` with multiple `ModificationItem` entries on the **same group entry** is atomic per RFC 4511; it **does not create an atomic transaction** across renaming the user and updating the group.
 
-Lưu ý server có thể đã tự cập nhật `member`; khi đó REMOVE cũ có thể trả `noSuchAttribute`. Cần thiết kế policy theo khả năng server, đọc lại/đối soát và tránh chạy hai cơ chế cạnh tranh.
+Note that the server might have already updated `member` itself; in that case, removing the old value may return `noSuchAttribute`. Design policies around server capabilities, re-read/reconcile, and avoid running two competing mechanisms.
 
-### 12.3. Nhóm có thành viên bắt buộc
+### 12.3. Groups with Mandatory Members
 
-`groupOfNames` thường có `member` là thuộc tính **MUST**. Nếu xóa entry cuối trong nhóm và overlay/application gỡ luôn giá trị `member` cuối cùng, server có thể từ chối vì schema. Đừng “fix” bằng xóa nhóm hoặc tắt schema check; dùng group class/policy phù hợp hoặc cơ chế giữ membership hợp lệ đã được duyệt.
+`groupOfNames` typically marks `member` as a **MUST** attribute. If the last member entry in a group is deleted and an overlay/application removes the final `member` value, the server may reject it on schema grounds. Do not "fix" this by deleting the group or disabling schema checks; use an appropriate group class/policy or an approved valid membership-retention rule.
 
-## 13. Spring Data LDAP repository và ODM: không nhầm update với rename
+## 13. Spring Data LDAP Repositories and ODM: Do Not Confuse Update with Rename
 
-Entity ODM giữ DN bằng `@Id Name` và có thể ánh xạ thành phần tên qua `@DnAttribute`:
+An ODM entity holds the DN via `@Id Name` and may map RDN components via `@DnAttribute`:
 
 ```java
 import javax.naming.Name;
@@ -700,36 +700,36 @@ public class SyncedPerson {
     @Attribute(name="cn") private String cn;
     @Attribute(name="sn") private String sn;
     public SyncedPerson() {}
-    // getters/setters cần thiết.
+    // Required getters/setters.
 }
 ```
 
-Với `LdapRepository.save(entity)`, phải xác định framework version và cách entity được nhận diện; **không** coi `save` là một phép Modify DN chắc chắn hoặc một workflow migration an toàn.
+With `LdapRepository.save(entity)`, verify the framework version and how entities are identified; **never** assume `save` guarantees an atomic Modify DN or a safe migration workflow.
 
-### 13.1. Đặc biệt với LdapTemplate.update(entity)
+### 13.1. Special Note on `LdapTemplate.update(entity)`
 
-Javadoc Spring LDAP cho biết khi mapper tính DN từ `@DnAttribute` và thấy DN khác `@Id`, luồng `LdapTemplate.update(Object)` có thể xử lý bằng **unbind rồi bind** tại DN mới, thay vì một LDAP Modify DN duy nhất. Điều này có những hệ quả:
+Spring LDAP Javadoc notes that when the mapper calculates a DN from `@DnAttribute` that differs from `@Id`, `LdapTemplate.update(Object)` may execute an **unbind followed by a bind** at the new DN rather than a single LDAP Modify DN. This has serious consequences:
 
-- Có khoảng thời gian entry ở DN cũ đã bị xóa nhưng entry mới chưa tạo thành công.
-- Khả năng mất `entryUUID`/metadata hoặc tạo identity mới tùy directory.
-- Nguy cơ thất bại giữa hai bước và cần bù trừ.
-- Không thể mặc định giữ referential integrity của rename chuẩn.
+- There is a window where the entry at the old DN is gone while the new entry is not yet created.
+- Potential loss of `entryUUID`/metadata or creation of a new identity depending on the directory.
+- Risk of failure between the two steps requiring compensation.
+- Cannot assume referential integrity of a standard rename is preserved.
 
-Do đó, với bài toán **đổi tên/di chuyển cần bảo toàn identity**, ưu tiên dùng `LdapTemplate.rename(oldDn,newDn)` hoặc giải pháp được server/framework xác minh, rồi xử lý những attribute/mapping thay đổi riêng theo nghiệp vụ. **Không tự suy ra** từ tên `update` rằng nó sẽ thực hiện Modify DN nguyên tử.
+Therefore, for **renames/moves that must preserve identity**, prefer `LdapTemplate.rename(oldDn,newDn)` or a server/framework-verified approach, then handle attribute/mapping updates separately per business rules. **Never assume** from the name `update` that it performs an atomic Modify DN.
 
-### 13.2. Phân biệt ba API
+### 13.2. Distinguishing the APIs
 
-| API | Mục đích | Cảnh báo |
+| API | Purpose | Warning |
 | --- | --- | --- |
-| `ldapTemplate.modifyAttributes(dn, mods)` | Sửa attribute của entry hiện hữu. | Không tự đổi DN/OU, không phải disable chuẩn. |
-| `ldapTemplate.rename(oldDn, newDn)` | Đổi RDN hoặc parent DN (Modify DN theo provider). | Cần quyền Move/Rename, parent hợp lệ và xử lý references. |
-| `ldapTemplate.unbind(dn)` | Xóa entry. | Phá hủy entry trong phạm vi thao tác; không phải soft delete. |
-| `ldapTemplate.update(entity)` | ODM cập nhật entity, có thể xử lý đổi DN theo logic framework. | **Kiểm tra implementation**; khác Modify DN trực tiếp. |
-| `repository.save(entity)` | Lưu entity theo semantics Spring Data LDAP. | Không tự đảm bảo retention, soft delete, distributed transaction. |
+| `ldapTemplate.modifyAttributes(dn, mods)` | Modifies attributes of an existing entry. | Does not change DN/OU automatically; not a standard disable. |
+| `ldapTemplate.rename(oldDn, newDn)` | Changes RDN or parent DN (Modify DN per provider). | Requires Move/Rename rights, valid parent, and reference handling. |
+| `ldapTemplate.unbind(dn)` | Deletes an entry. | Destroys the entry within scope; not a soft delete. |
+| `ldapTemplate.update(entity)` | ODM entity update; may handle DN changes per framework logic. | **Check implementation**; differs from direct Modify DN. |
+| `repository.save(entity)` | Persists entity per Spring Data LDAP semantics. | Does not automatically enforce retention, soft delete, or distributed transactions. |
 
-## 14. Thiết kế sự kiện đồng bộ theo stable ID
+## 14. Designing Sync Events Around Stable IDs
 
-Một model sự kiện do ứng dụng định nghĩa có thể là:
+An application-defined event model might look like:
 
 ```json
 {
@@ -743,111 +743,111 @@ Một model sự kiện do ứng dụng định nghĩa có thể là:
 }
 ```
 
-Đây là **schema event minh họa do ứng dụng thiết kế**, không phải JSON do LDAP protocol tự phát. Trường `sourceVersion` phải giữ theo format của nguồn (cookie/USN/sequence) nếu có, không giả định các nguồn dùng cùng kiểu số.
+This is an **illustrative application-designed event schema**, not JSON natively emitted by the LDAP protocol. `sourceVersion` must preserve the source's format (cookie/USN/sequence) if present; never assume all sources use the same numeric type.
 
-### 14.1. Invariants cho consumer
+### 14.1. Consumer Invariants
 
-Một downstream consumer tốt cần:
+A sound downstream consumer ensures:
 
-- **Stable ID không đổi** khi chỉ đổi DN, nếu directory cung cấp identity ổn định và thao tác bảo toàn entry.
-- **Delete không được đồng nhất với Move** khi có bằng chứng hai event cùng stable ID.
-- **Disable không đồng nhất với Delete**: trạng thái auth thay đổi nhưng bản ghi có thể còn phục vụ audit/retention.
-- **Event lặp không gây tác động lặp**: consumer idempotent theo `eventId`/source position và trạng thái đích.
-- **Event đến sai thứ tự không ghi đè trạng thái mới**: dùng source sequence/version phù hợp.
-- **Không tự resurrect user đã bị vô hiệu hóa/xóa** chỉ vì một snapshot cũ đến muộn.
-- **Checkpoint chỉ được advance khi target đã xử lý bền vững**.
+- **Stable ID stays unchanged** when only the DN changes, provided the directory supplies stable identity and the operation preserves the entry.
+- **Delete is never conflated with Move** when two events share the same stable ID.
+- **Disable is never conflated with Delete**: auth status changes while records may remain for audit/retention.
+- **Duplicate events cause no duplicate effects**: consumer is idempotent by `eventId`/source position and target state.
+- **Out-of-order events do not overwrite newer state**: apply appropriate source sequence/version checks.
+- **Never resurrect a disabled/deleted user** just because a stale snapshot arrives late.
+- **Checkpoints advance only after durable target persistence**.
 
-### 14.2. Bảng trạng thái downstream
+### 14.2. Downstream State Table
 
-| Stable ID | DN hiện tại | Active | Deleted | Ý nghĩa |
+| Stable ID | Current DN | Active | Deleted | Meaning |
 | --- | --- | --- | --- | --- |
-| U1 | `uid=linh,ou=engineering,...` | true | false | Ban đầu. |
-| U1 | `uid=linh,ou=engineering,...` | false | false | Disabled, vẫn một entity. |
-| U1 | `uid=linh2,ou=engineering,...` | false | false | Renamed, không tự bật lại. |
-| U1 | `uid=linh2,ou=finance,...` | false | false | Moved, không tạo ID mới. |
-| U1 | (null hoặc giữ DN cuối cho audit) | false | true | Deleted theo chính sách đích. |
+| U1 | `uid=linh,ou=engineering,...` | true | false | Initial state. |
+| U1 | `uid=linh,ou=engineering,...` | false | false | Disabled; still the same entity. |
+| U1 | `uid=linh2,ou=engineering,...` | false | false | Renamed; not re-enabled automatically. |
+| U1 | `uid=linh2,ou=finance,...` | false | false | Moved; no new ID created. |
+| U1 | (null or retain final DN for audit) | false | true | Deleted per target policy. |
 
-Tập cột `Active/Deleted` này là **mô hình ứng dụng downstream**, không phải các LDAP standard attributes.
+These `Active/Deleted` columns are a **downstream application model**, not standard LDAP attributes.
 
-## 15. Lược đồ một quy trình offboarding an toàn
+## 15. Diagram of a Safe Offboarding Workflow
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu nghỉ việc] --> B{Đã xác thực và phê duyệt?}
-    B -- Không --> X[Từ chối và audit]
-    B -- Có --> C[Vô hiệu hóa quyền đăng nhập]
-    C --> D[Thu hồi token và phiên ngoài LDAP]
-    D --> E[Đồng bộ DISABLED tới hệ thống đích]
-    E --> F{Đã hết thời hạn giữ dữ liệu?}
-    F -- Chưa --> G[Giữ entry theo policy và audit]
-    F -- Rồi --> H[Xóa entry có kiểm soát]
-    H --> I[Đồng bộ DELETE và đối soát tham chiếu]
-    I --> J[Ghi nhận kết quả và kiểm tra]
+    A[Receive termination request] --> B{Authenticated and approved?}
+    B -- No --> X[Reject and audit]
+    B -- Yes --> C[Disable login access]
+    C --> D[Revoke tokens and sessions outside LDAP]
+    D --> E[Sync DISABLED to target systems]
+    E --> F{Retention period expired?}
+    F -- No --> G[Retain entry per policy and audit]
+    F -- Yes --> H[Controlled entry deletion]
+    H --> I[Sync DELETE and reconcile references]
+    I --> J[Record outcome and verify]
 ```
 
-Điểm thiết kế:
+Design notes:
 
-1. **Offboarding không phải một nút Delete duy nhất.** Quy trình có nhiều hệ thống.
-2. Mỗi bước có thể thất bại riêng. Cần trạng thái trung gian/retry, không giả định ACID xuyên LDAP, SQL và token provider.
-3. Nếu LDAP Disable thành công nhưng downstream chưa nhận được sự kiện, **đừng bật lại** chỉ vì đồng bộ lỗi; ghi nhận việc cần đối soát.
-4. Nếu Delete đã diễn ra mà downstream vẫn giữ bản ghi, reconciliation theo stable ID và retention phải phát hiện.
-5. Không đăng raw credential, full DN nhạy cảm hoặc giá trị password vào log audit công khai.
+1. **Offboarding is not a single Delete button.** The workflow spans multiple systems.
+2. Each step can fail independently. Maintain intermediate states/retries; do not assume ACID across LDAP, SQL, and token providers.
+3. If LDAP Disable succeeds but downstream fails to receive the event, **do not re-enable** just because sync errored; flag for reconciliation.
+4. If Delete occurred while downstream still holds a record, reconciliation by stable ID and retention policy must catch it.
+5. Never write raw credentials, sensitive full DNs, or password values into public audit logs.
 
-## 16. Lỗi thường gặp và cách chẩn đoán
+## 16. Common Errors and Diagnostics
 
-| Triệu chứng | Khả năng | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `NoPermissionException` / LDAP code 50 | Tài khoản bind thiếu quyền Delete/Modify/Modify DN, hoặc ACL vùng đích. | Xác minh ma trận quyền; không đổi sang admin để che lỗi. |
-| `NameNotFoundException` / code 32 | DN nguồn sai, base lặp hoặc entry đã đổi tên/di chuyển. | Kiểm tra `ContextSource.base`, RDN, source scope, server. |
-| `NameAlreadyBoundException` / code 68 | DN mới đã tồn tại. | Giải quyết xung đột; không xóa entry đích để thử lại. |
-| `ContextNotEmptyException` / code 66 | Đang Delete OU/entry có con. | Không dùng recursive delete khi chưa được phê duyệt. |
-| `SchemaViolationException` / code 65 | Rename/Move vi phạm naming/schema, Modify xóa field `MUST`. | Kiểm tra `objectClass`, `MUST`/`MAY`, DN. |
-| `CommunicationException` | TLS/DNS/timeout/network, có thể chưa biết server đã xử lý chưa. | Đối soát trạng thái bằng một kết nối mới; retry có giới hạn. |
-| Rename xong nhưng nhóm không tìm được member | Tham chiếu `member` vẫn giữ DN cũ. | Kiểm tra `refint`/linked attributes và đồng bộ refs. |
-| Move xong bản ghi SQL bị xóa | Sync job chỉ theo dõi OU nguồn, coi out-of-scope là delete thật. | Dùng stable ID và change tracking đủ phạm vi. |
-| User đã disable nhưng vẫn đăng nhập | Attribute trạng thái chỉ để hiển thị, không được authentication policy thực thi. | Cấu hình cơ chế disable thật, test bind và token revocation. |
-| User bị tạo mới sau rename | Consumer coi DN là khóa duy nhất. | Dùng stable ID, mapping old/new DN và idempotent upsert. |
-| `modifyTimestamp` không cho biết ai bị xóa | Deleted entry không có trong Search bình thường. | Change log/Sync/DirSync hoặc reconciliation được phê duyệt. |
-| LDAPS tới server A thành công nhưng referral tới B lỗi | Truststore/SAN/credential riêng của server B. | Kiểm tra policy endpoint, TLS/PKIX, Bind và ACL. |
+| `NoPermissionException` / LDAP code 50 | Bind account lacks Delete/Modify/Modify DN rights or target branch ACLs. | Check permission matrix; never switch to admin to mask errors. |
+| `NameNotFoundException` / code 32 | Wrong source DN, duplicated base, or entry already renamed/moved. | Check `ContextSource.base`, RDN, source scope, server. |
+| `NameAlreadyBoundException` / code 68 | New DN already exists. | Resolve conflict; never delete target entry just to retry. |
+| `ContextNotEmptyException` / code 66 | Attempting to Delete an OU/entry with children. | Never use recursive delete without explicit approval. |
+| `SchemaViolationException` / code 65 | Rename/Move violates naming/schema, or Modify deletes a `MUST` field. | Check `objectClass`, `MUST`/`MAY`, and DN. |
+| `CommunicationException` | TLS/DNS/timeout/network; unclear whether server processed the request. | Reconcile state over a fresh connection; retry with bounds. |
+| Rename succeeded but group lost member | `member` reference still holds old DN. | Check `refint`/linked attributes and sync references. |
+| Move caused SQL record deletion | Sync job watches only source OU and treats out-of-scope as physical delete. | Use stable ID and broad enough change tracking. |
+| User disabled yet still logs in | Status attribute is display-only and unenforced by auth policy. | Configure real disablement mechanism; test bind and token revocation. |
+| New user created after rename | Consumer treats DN as primary key. | Use stable ID, old/new DN mapping, and idempotent upserts. |
+| `modifyTimestamp` misses deletions | Deleted entries no longer appear in normal Searches. | Use vendor Change log/Sync/DirSync or approved reconciliation. |
+| LDAPS to server A works but referral to B fails | Server B's own truststore/SAN/credentials. | Check endpoint policy, TLS/PKIX, Bind, and ACLs. |
 
-### 16.1. Sau timeout, thao tác có thể đã xảy ra
+### 16.1. After a Timeout, the Operation May Have Already Succeeded
 
-Một lệnh `ldapTemplate.rename` hoặc `unbind` có thể thành công trên server nhưng client bị timeout trước khi nhận response. Khi đó:
+An `ldapTemplate.rename` or `unbind` call may succeed on the server while the client times out before receiving the response. When that happens:
 
-1. Không tự lặp Delete/Move vô hạn.
-2. Lookup theo **DN cũ và DN mới** (nếu là Move/Rename) bằng principal test đủ quyền.
-3. Đối chiếu **stable ID** để xác minh cùng một entry.
-4. Với Delete, kiểm tra change feed/tombstone/audit theo khả năng server, không chỉ search rỗng.
-5. Chỉ thực hiện bước bù trừ khi đã xác định trạng thái thực.
+1. Never blindly retry Delete/Move in an unbounded loop.
+2. Look up **both old DN and new DN** (for Move/Rename) using an adequately authorized test principal.
+3. Compare **stable IDs** to confirm whether it is the same entry.
+4. For Delete, check the change feed/tombstone/audit per server capability—not just an empty search.
+5. Execute compensating actions only after confirming actual state.
 
-Không tự suy ra “server không có entry” khi ACL, search filter hoặc replica có thể che dữ liệu.
+Never infer "entry does not exist on server" when ACLs, search filters, or replica lag might hide data.
 
-## 17. Kiểm thử tích hợp: chứng minh hành vi, không chỉ kiểm tra method
+## 17. Integration Testing: Prove Behavior, Not Just Method Calls
 
-Unit test với mock `LdapTemplate` chỉ xác minh service **đã gọi** `rename` hoặc `unbind`. Nó không chứng minh server giữ ID, tự xử lý membership hay chặn Bind sau disable. Cần integration test trên **LDAP test directory** có OU nguồn/đích, schema và ACL phù hợp.
+Unit tests with a mocked `LdapTemplate` only verify that the service **called** `rename` or `unbind`. They do not prove the server preserves IDs, updates memberships, or blocks Bind after disable. Run integration tests on an **LDAP test directory** with proper source/target OUs, schema, and ACLs.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test Matrix
 
-| Kịch bản | Hành động | Kỳ vọng |
+| Scenario | Action | Expected Result |
 | --- | --- | --- |
-| Delete leaf test user | `unbind(dn)` | Entry vắng tại DN cũ; change feed nhận deletion nếu cấu hình. |
-| Delete OU có child | `unbind(ouDn)` | Bị từ chối; không xóa cây con. |
-| Disable đúng policy | Sửa status flag server/app | Entry còn; auth thực sự bị chặn theo policy. |
-| Disable chỉ bằng field giả | Sửa attribute tùy chỉnh nhưng auth không kiểm tra | Test phải **phát hiện không đủ điều kiện disable**. |
-| Rename cùng OU | `rename(oldDn,newDn)` | DN cũ không còn, DN mới có entry. |
-| Move khác OU cùng server | `rename(oldDn,newDn)` | Entry xuất hiện dưới parent mới. |
-| Rename/Move khi DN đích trùng | Modify DN | Server từ chối; không ghi đè entry đích. |
-| Move tới OU chưa tồn tại | Modify DN | Lỗi, không tự tạo parent. |
-| Group tham chiếu DN cũ | Rename/Move | Xác minh server/overlay có update `member` hay cần reconciliation. |
-| Stable ID sau Modify DN | Đọc `entryUUID`/`objectGUID` theo vendor | ID được giữ nếu operation thực sự bảo toàn entry. |
-| Delete+Create cùng DN | Xóa rồi bind entry mới | Không mặc định đồng nhất identity cũ. |
-| Sync scope chỉ engineering | Move sang finance | Không coi entry mất khỏi scope đồng nghĩa physical delete. |
-| Timeout sau rename | Giả lập network fault lab | Reconciling old/new DN trước retry. |
-| Bind account chỉ đọc | Thử xóa/rename trên fixture | Server từ chối. |
+| Delete leaf test user | `unbind(dn)` | Entry absent at old DN; change feed receives deletion if configured. |
+| Delete OU with children | `unbind(ouDn)` | Rejected; subtree is not deleted. |
+| Disable per real policy | Update server/app status flag | Entry remains; auth is genuinely blocked per policy. |
+| Disable via fake field only | Update custom attribute ignored by auth | Test must **catch insufficient disablement**. |
+| Rename within same OU | `rename(oldDn,newDn)` | Old DN gone; new DN holds entry. |
+| Move across OUs on same server | `rename(oldDn,newDn)` | Entry appears under new parent. |
+| Rename/Move to colliding DN | Modify DN | Server rejects; does not overwrite target entry. |
+| Move to non-existent OU | Modify DN | Error; does not auto-create parent. |
+| Group referencing old DN | Rename/Move | Verify whether server/overlay updates `member` or reconciliation is needed. |
+| Stable ID after Modify DN | Read vendor `entryUUID`/`objectGUID` | ID preserved if operation actually retains the entry. |
+| Delete+Create at same DN | Delete then bind new entry | Must not silently equate with old identity. |
+| Sync scope limited to engineering | Move to finance | Must not equate out-of-scope departure with physical delete. |
+| Timeout after rename | Simulate network fault in lab | Reconcile old/new DN before retrying. |
+| Read-only bind account | Attempt delete/rename on fixture | Server rejects. |
 
-### 17.2. Ví dụ JUnit 5: rename, move rồi delete một fixture
+### 17.2. JUnit 5 Example: Rename, Move, and Delete a Fixture
 
-Đoạn sau chỉ chạy với directory test có `ou=engineering,ou=people` và `ou=finance,ou=people`; tài khoản test có quyền tạo/rename/xóa entry thử nghiệm. Test tạo UID ngẫu nhiên và dọn dẹp:
+Run the following only against a test directory containing `ou=engineering,ou=people` and `ou=finance,ou=people`, using a test account authorized to create/rename/delete test entries. The test generates a random UID and cleans up afterward:
 
 ```java
 package com.example.directory;
@@ -930,44 +930,44 @@ class DirectoryLifecycleIT {
 }
 ```
 
-**Giới hạn test:** nếu Rename thành công nhưng mạng đứt ngay trước khi client nhận response, `current` có thể vẫn trỏ DN cũ và cleanup thất bại. Vì vậy CI lab nên có job đối soát/dọn fixture theo prefix `lab...` trong **OU test được chỉ định**, không đụng dữ liệu người thật. Đoạn code minh họa chưa được biên dịch/chạy trong bước viết tài liệu.
+**Test limitation:** if Rename succeeds on the server but the network drops right before the client receives the response, `current` may still point to the old DN and cleanup can fail. Therefore, CI labs should run a reconciliation/cleanup job targeting the `lab...` prefix within the **designated test OU**, never touching real user data. The illustrative code above was not compiled or executed while authoring this document.
 
-### 17.3. Test disable phải đo hiệu lực xác thực
+### 17.3. Testing Disable Must Measure Authentication Enforcement
 
-Trên directory có cơ chế disable thật:
+On a directory with a real disable mechanism:
 
-1. Tạo một user thử nghiệm có credential riêng, không dùng mật khẩu người thật.
-2. Xác nhận xác thực thành công trước khi disable.
-3. Thực hiện đúng thao tác disable của directory/policy.
-4. Xác nhận bind/auth mới bị từ chối theo chính sách; đồng thời kiểm tra session/token đã cấp được xử lý như yêu cầu.
-5. Xác nhận entry vẫn tồn tại với stable ID phù hợp.
-6. Re-enable/cleanup sau test theo chính sách và không để account test bị lạm dụng.
+1. Create a test user with its own credentials—never use a real person's password.
+2. Confirm authentication succeeds before disabling.
+3. Execute the directory/policy's actual disable operation.
+4. Confirm new bind/auth attempts are rejected per policy, and verify issued sessions/tokens are handled as required.
+5. Confirm the entry still exists with its corresponding stable ID.
+6. Re-enable/clean up after the test per policy and prevent test account abuse.
 
-Không kết luận disable đã thành công chỉ vì query thấy `status=disabled`. Với nhiều server, chính sách khóa account và tài khoản service cần permission riêng; không tự tăng quyền LDAP để chạy test.
+Never conclude disable succeeded simply because a query shows `status=disabled`. On many servers, account-locking policies and service accounts require dedicated permissions; never escalate LDAP privileges just to run tests.
 
-## 18. Quy tắc thiết kế và vận hành an toàn
+## 18. Rules for Safe Design and Operations
 
-### 18.1. Phân quyền theo thao tác
+### 18.1. Operation-Based Least Privilege
 
-Tài khoản chỉ tra cứu nhân viên **không** nên được phép `unbind` hoặc `rename`. Tài khoản provisioner nếu cần Delete/Modify DN phải có quyền **đúng vùng DN**, không có quyền quản trị schema hoặc nhóm đặc quyền.
+An employee-lookup account must **never** be allowed to call `unbind` or `rename`. If a provisioner account needs Delete/Modify DN, scope its permissions to the **exact target DN branch**, without schema-admin or privileged-group rights.
 
-| Tài khoản | Quyền ví dụ | Quyền không nên cấp mặc định |
+| Account | Example Permissions | Permissions That Should Not Be Granted by Default |
 | --- | --- | --- |
-| `svc-people-reader` | Search/read user trong `ou=people`. | Delete, Modify DN, sửa flags auth. |
-| `svc-profile-editor` | Modify `mail`/`telephoneNumber` trong vùng đã duyệt. | Delete/move/đổi RDN. |
-| `svc-lifecycle-manager` | Disable, rename hoặc delete **chỉ theo policy và OU được duyệt**. | Quyền quản trị toàn directory, sửa nhóm admins, tạo account dịch vụ. |
+| `svc-people-reader` | Search/read users under `ou=people`. | Delete, Modify DN, editing auth flags. |
+| `svc-profile-editor` | Modify `mail`/`telephoneNumber` in approved scope. | Delete/move/RDN changes. |
+| `svc-lifecycle-manager` | Disable, rename, or delete **only per approved policy and OU**. | Directory-wide admin, editing admins group, creating service accounts. |
 
-### 18.2. Không cho client gửi DN/OU tùy ý
+### 18.2. Never Let Clients Submit Arbitrary DNs/OUs
 
-Một HTTP request không nên được phép gửi raw DN:
+An HTTP request must not be allowed to pass raw DNs:
 
 ```json
 {"targetDn":"cn=admin,ou=service-accounts,dc=example,dc=org"}
 ```
 
-Nếu use case chỉ thay đổi user ở `ou=people`, backend phải dùng `LdapNameBuilder` xây DN theo **base/OU allowlist**, kiểm tra ID, role người gọi, trạng thái yêu cầu và ACL. Tách **DN escaping** (RFC 4514) khỏi **LDAP filter escaping** (RFC 4515).
+If the use case only modifies users in `ou=people`, the backend must build DNs using `LdapNameBuilder` constrained by a **base/OU allowlist**, validating IDs, caller roles, request state, and ACLs. Keep **DN escaping** (RFC 4514) separate from **LDAP filter escaping** (RFC 4515).
 
-### 18.3. Không có giao dịch phân tán tự động
+### 18.3. No Automatic Distributed Transactions
 
 ```text
 1. ldapTemplate.rename(oldDn,newDn)
@@ -976,88 +976,88 @@ Nếu use case chỉ thay đổi user ở `ou=people`, backend phải dùng `Lda
 4. publish event to Kafka
 ```
 
-Bốn bước này không tự là một transaction ACID. Nếu bước (3) thất bại sau (1) và (2) thành công, cần trạng thái orchestration và **reconciliation/bù trừ**; không “rollback” bằng cách giả định `@Transactional` của SQL sẽ đảo ngược LDAP Delete/Modify DN.
+These four steps are not automatically an ACID transaction. If step (3) fails after (1) and (2) succeed, you need orchestration state and **reconciliation/compensation**; never try to "roll back" by assuming SQL `@Transactional` reverses LDAP Delete or Modify DN.
 
-Với Spring LDAP transaction support, có cơ chế bù trừ riêng và các giới hạn; đừng xem nó như bảo đảm ACID phân tán giữa LDAP/SQL/message broker.
+With Spring LDAP transaction support, dedicated compensating mechanisms and limits exist; do not treat it as a distributed ACID guarantee across LDAP, SQL, and a message broker.
 
-### 18.4. Audit và giám sát
+### 18.4. Auditing and Monitoring
 
-Ghi lại tối thiểu:
+Record at minimum:
 
-- Actor HTTP đã được xác thực và cấp quyền; **khác** LDAP bind identity.
-- Operation logic: `DISABLE`, `DELETE`, `RENAME`, `MOVE`.
-- Stable ID và identifier an toàn của đối tượng; old/new DN trong kho audit được bảo vệ nếu cần.
-- Request ID, source version/cookie nếu có, thời điểm và kết quả.
-- Tình trạng đồng bộ downstream, retry, checkpoint và nhu cầu đối soát.
+- Authenticated and authorized HTTP actor; **distinct** from the LDAP bind identity.
+- Logical operation: `DISABLE`, `DELETE`, `RENAME`, `MOVE`.
+- Stable ID and safe object identifier; old/new DN stored in a protected audit store if needed.
+- Request ID, source version/cookie if available, timestamp, and outcome.
+- Downstream sync status, retries, checkpoints, and reconciliation needs.
 
-Không ghi password, token, toàn bộ LDAP entry hay thông tin cá nhân vào log rộng. Dùng LDAPS/StartTLS với truststore/hostname verification; tránh follow referral chưa được phê duyệt.
+Never write passwords, tokens, full LDAP entries, or personal info into broad logs. Use LDAPS/StartTLS with truststore/hostname verification; avoid following unapproved referrals.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Gọi `deleteById` để “vô hiệu hóa”. | Entry bị xóa, khó khôi phục, mất identity. | Dùng disable policy đúng server/app. |
-| Đặt `description=disabled` rồi coi user không bind được. | User có thể vẫn xác thực. | Test chính cơ chế auth và token. |
-| Move vào `ou=disabled` rồi tuyên bố tài khoản đã khóa. | Move chỉ đổi DN, không tự khóa. | Cấu hình policy OU và test hiệu lực. |
-| Sửa `uid` attribute rồi coi DN đã đổi. | DN cũ vẫn còn; naming có thể lỗi. | Dùng Modify DN/`rename` đúng yêu cầu. |
-| Dùng `LdapTemplate.update(entity)` để move mà không biết implementation. | Có thể dùng unbind+bind, không bảo toàn identity. | Kiểm tra API/Javadoc, ưu tiên Modify DN khi cần. |
-| Đồng bộ theo DN làm primary key. | Rename/move tạo duplicate hoặc delete+create giả. | Theo dõi stable ID và DN hiện tại. |
-| Coi một entry không có trong search là đã bị Delete. | ACL/filter/out-of-scope/outage cũng gây vắng. | Change feed + reconciliation. |
-| Chỉ dùng `modifyTimestamp` để bắt Delete. | Entry xóa không còn xuất hiện trong search thường. | LDAP Sync/DirSync/changelog theo vendor. |
-| Nghĩ Rename tự sửa mọi group `member`. | Tham chiếu DN cũ có thể vẫn tồn tại. | Xác minh `refint`/linked attributes, đối soát refs. |
-| Dùng `unbind(dn,true)` khi chỉ muốn xóa user. | Có thể xóa cả cây con. | Xóa đúng leaf; giới hạn quyền/approval. |
-| Retry Rename/Delete vô hạn sau timeout. | Tạo lỗi trùng và không biết trạng thái. | Reconcile source + target trước retry. |
-| Ghi checkpoint trước khi ghi target. | Mất event khi worker crash. | Persist sau commit/idempotent apply. |
-| Disable LDAP nhưng không thu hồi token. | Session còn hiệu lực. | Kết hợp cơ chế session/token downstream. |
+| Calling `deleteById` to "disable." | Entry is deleted, hard to recover, identity lost. | Use a disable policy supported by server/app. |
+| Setting `description=disabled` and assuming bind fails. | User may still authenticate. | Test actual auth and token mechanisms. |
+| Moving to `ou=disabled` and declaring account locked. | Move only changes DN; does not lock automatically. | Configure OU policy and test enforcement. |
+| Modifying `uid` attribute and assuming DN changed. | Old DN remains; naming may break. | Use Modify DN/`rename` as required. |
+| Using `LdapTemplate.update(entity)` to move blindly. | May run unbind+bind, failing to preserve identity. | Inspect API/Javadoc; prefer Modify DN when needed. |
+| Syncing with DN as primary key. | Rename/move causes duplicates or false delete+create. | Track stable ID and current DN separately. |
+| Treating absence from search as Delete. | ACLs/filters/out-of-scope/outages also hide entries. | Combine change feed + reconciliation. |
+| Using only `modifyTimestamp` to catch Deletes. | Deleted entries disappear from regular searches. | Use vendor LDAP Sync/DirSync/changelog. |
+| Assuming Rename fixes all group `member` attributes. | Stale DN references may remain. | Verify `refint`/linked attributes and reconcile refs. |
+| Calling `unbind(dn,true)` when deleting one user. | Can wipe an entire subtree. | Delete only leaf entries; restrict permissions/approvals. |
+| Retrying Rename/Delete endlessly after timeouts. | Produces collision errors and unknown state. | Reconcile source + target before retrying. |
+| Saving checkpoint before target write. | Events lost if worker crashes. | Persist after commit / idempotent apply. |
+| Disabling in LDAP without revoking tokens. | Sessions stay valid. | Integrate downstream session/token revocation. |
 
-## 20. Bài tập và checklist
+## 20. Exercises and Checklist
 
-### Bài tập
+### Exercises
 
-1. Cho DN `uid=linh,ou=engineering,ou=people,dc=example,dc=org`. Viết DN sau khi (a) đổi RDN `uid=linh2`, (b) move sang `ou=finance`, (c) vừa đổi RDN vừa move. Operation LDAP nào dùng cho mỗi trường hợp?
-2. Giải thích tại sao cập nhật `department=finance` không nhất thiết làm entry chuyển OU.
-3. So sánh `LdapTemplate.unbind`, `modifyAttributes` và `rename` theo tác động lên entry, DN và identity.
-4. Thiết kế chính sách disable cho (a) Active Directory và (b) OpenLDAP có schema tùy chỉnh. Nêu cách kiểm chứng **Bind thật sự bị từ chối**, không chỉ kiểm tra status field.
-5. Với AD `userAccountControl` đang có nhiều flags, vì sao không nên viết trực tiếp giá trị 514 cho mọi user?
-6. Một user được move từ engineering sang finance; job chỉ sync `ou=engineering` và báo Delete. Làm sao phân biệt **out-of-scope removal** với physical deletion?
-7. Thiết kế model downstream `{stableId,currentDn,active,deleted}` và mô tả trạng thái sau Disable → Rename → Move → Delete.
-8. Khi rename `uid=linh`, một nhóm `groupOfNames` vẫn có `member` trỏ DN cũ. Bạn sẽ kiểm tra `refint` hoặc cơ chế quản lý tham chiếu khác ra sao?
-9. Nêu nguy cơ của `ldapTemplate.update(Object)` khi calculated DN khác `@Id Name` so với Modify DN trực tiếp.
-10. Hãy thiết kế integration test tạo, rename, move, delete một fixture `lab...`, có cleanup trong directory test và kiểm tra DN sau mỗi bước.
-11. Một đồng bộ viên chỉ polling `modifyTimestamp`. Liệt kê ít nhất bốn tình huống khiến cách này bỏ sót thay đổi hoặc giải thích sai sự kiện.
-12. Mô tả quy trình checkpoint/idempotent consumer khi LDAP change feed gửi event trùng, đến sai thứ tự hoặc phát sinh lỗi SQL.
-13. Khi nhận được LDAP timeout sau Rename, vì sao không thể khẳng định phép Rename thất bại? Cần truy vấn những DN và stable ID nào?
-14. Vẽ timeline offboarding gồm disable, thu hồi session, thông báo downstream, retention, delete và audit. Tại bước nào cần phê duyệt?
+1. Given DN `uid=linh,ou=engineering,ou=people,dc=example,dc=org`, write the resulting DN after (a) changing RDN to `uid=linh2`, (b) moving to `ou=finance`, and (c) both changing RDN and moving. Which LDAP operation handles each case?
+2. Explain why updating `department=finance` does not automatically move the entry to another OU.
+3. Compare `LdapTemplate.unbind`, `modifyAttributes`, and `rename` by their impact on the entry, DN, and identity.
+4. Design a disable policy for (a) Active Directory and (b) OpenLDAP with a custom schema. Explain how to verify **Bind is genuinely rejected**, not just checking a status field.
+5. With AD `userAccountControl` holding multiple flags, why shouldn't you write `514` directly for every user?
+6. A user moves from engineering to finance; a job watching only `ou=engineering` reports Delete. How do you distinguish **out-of-scope removal** from physical deletion?
+7. Design a downstream model `{stableId,currentDn,active,deleted}` and trace state transitions across Disable → Rename → Move → Delete.
+8. When renaming `uid=linh`, a `groupOfNames` group still holds `member` pointing to the old DN. How would you check `refint` or other reference-management mechanisms?
+9. Contrast the risks of `ldapTemplate.update(Object)` when the computed DN differs from `@Id Name` versus direct Modify DN.
+10. Design an integration test that creates, renames, moves, and deletes a `lab...` fixture, including test-directory cleanup and DN checks after each step.
+11. A sync job polls `modifyTimestamp` only. List at least four scenarios where this misses changes or misinterprets events.
+12. Describe a checkpoint/idempotent consumer workflow when an LDAP change feed emits duplicates, out-of-order events, or encounters SQL errors.
+13. Upon receiving an LDAP timeout after Rename, why can't you assume Rename failed? Which DNs and stable IDs must be queried?
+14. Draw an offboarding timeline covering disable, session revocation, downstream notification, retention, deletion, and audit. At which steps is approval needed?
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Biết Delete khác Disable, Rename và Move về semantics LDAP.
-- [ ] Không coi `appAccountState` hoặc `description=disabled` là cơ chế LDAP auth chuẩn.
-- [ ] Hiểu `userAccountControl`/`ACCOUNTDISABLE` là trường hợp Active Directory riêng.
-- [ ] Phân biệt DN thay đổi với stable identity của entry.
-- [ ] Dùng `LdapNameBuilder` cho DN và `LdapQueryBuilder` cho filter.
-- [ ] Không sử dụng recursive delete khi không cần thiết.
-- [ ] Có ACL theo OU/entry/operation và kiểm tra quyền HTTP caller.
-- [ ] Sau Rename/Move đã đối soát group refs và downstream records.
-- [ ] Không suy ra Delete chỉ từ một Search không thấy entry.
-- [ ] Có change feed/reconciliation để nhận biết deletion, out-of-scope và rename.
-- [ ] Checkpoint chỉ advance khi dữ liệu đích đã áp dụng an toàn.
-- [ ] Có test xác thực sau disable và test integration LDAP trên directory riêng.
-- [ ] Có kế hoạch retry, audit, retention, token revocation và phục hồi.
-- [ ] TLS/secret, referral, truststore và hostname được quản lý an toàn.
+- [ ] Understand how Delete differs from Disable, Rename, and Move in LDAP semantics.
+- [ ] Do not treat `appAccountState` or `description=disabled` as standard LDAP auth mechanisms.
+- [ ] Recognize `userAccountControl`/`ACCOUNTDISABLE` as Active Directory-specific.
+- [ ] Distinguish a changing DN from an entry's stable identity.
+- [ ] Use `LdapNameBuilder` for DNs and `LdapQueryBuilder` for filters.
+- [ ] Avoid recursive deletes when unnecessary.
+- [ ] Enforce ACLs per OU/entry/operation and validate HTTP caller permissions.
+- [ ] Reconcile group refs and downstream records after Rename/Move.
+- [ ] Never infer Delete solely from a single Search missing an entry.
+- [ ] Use a change feed/reconciliation to detect deletions, out-of-scope moves, and renames.
+- [ ] Advance checkpoints only after target data is safely persisted.
+- [ ] Have auth verification tests after disable and LDAP integration tests on a dedicated directory.
+- [ ] Have retry, audit, retention, token revocation, and recovery plans.
+- [ ] Manage TLS/secrets, referrals, truststores, and hostnames securely.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): DeleteRequest, ModifyRequest, ModifyDNRequest, `newrdn`, `deleteoldrdn`, `newSuperior` và result codes.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DN, entry, objectClass, schema và operational attributes.
-- [RFC 4530 — LDAP entryUUID](https://www.rfc-editor.org/rfc/rfc4530): định danh entry ổn định theo LDAP server hỗ trợ.
-- [RFC 4533 — LDAP Content Synchronization](https://www.rfc-editor.org/rfc/rfc4533): `refreshOnly`, `refreshAndPersist`, cookie, UUID, trạng thái add/modify/delete và out-of-scope.
-- [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): biểu diễn và escaping DN.
-- [RFC 4515 — Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515): escaping filter an toàn.
-- [Spring LDAP Javadoc — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `rename`, `unbind`, `modifyAttributes`, `update(Object)` và `delete(Object)`.
-- [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html): bù trừ cho các thao tác LDAP và giới hạn giao dịch.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository, ODM và CRUD.
-- [OpenLDAP Administrator's Guide — Referential Integrity Overlay](https://openldap.net/doc/admin26/overlays.html): `slapo-refint` cập nhật tham chiếu khi modrdn hoặc Delete.
-- [Microsoft Learn — UserAccountControl Flags](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties): bit `ACCOUNTDISABLE` và các flag của Active Directory.
-- [Microsoft Learn — Active Directory Domain Services](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/): mô hình directory, object identity, ACL và quản trị.
-- [Java SE 17 — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): `modifyAttributes` và JNDI rename/delete.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): DeleteRequest, ModifyRequest, ModifyDNRequest, `newrdn`, `deleteoldrdn`, `newSuperior`, and result codes.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DN, entry, objectClass, schema, and operational attributes.
+- [RFC 4530 — LDAP entryUUID](https://www.rfc-editor.org/rfc/rfc4530): stable entry identifier where supported by the LDAP server.
+- [RFC 4533 — LDAP Content Synchronization](https://www.rfc-editor.org/rfc/rfc4533): `refreshOnly`, `refreshAndPersist`, cookies, UUIDs, add/modify/delete states, and out-of-scope behavior.
+- [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN representation and escaping.
+- [RFC 4515 — Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515): safe filter escaping.
+- [Spring LDAP Javadoc — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `rename`, `unbind`, `modifyAttributes`, `update(Object)`, and `delete(Object)`.
+- [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html): compensating logic for LDAP operations and transaction limits.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories, ODM, and CRUD.
+- [OpenLDAP Administrator's Guide — Referential Integrity Overlay](https://openldap.net/doc/admin26/overlays.html): `slapo-refint` updating references on modrdn or Delete.
+- [Microsoft Learn — UserAccountControl Flags](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties): `ACCOUNTDISABLE` bit and Active Directory flags.
+- [Microsoft Learn — Active Directory Domain Services](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/): directory model, object identity, ACLs, and administration.
+- [Java SE 17 — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): `modifyAttributes` and JNDI rename/delete.

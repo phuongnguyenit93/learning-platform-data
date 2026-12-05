@@ -1,131 +1,131 @@
-# Ý nghĩa trường dữ liệu trong hợp đồng sự kiện Spring Modulith
+# Field Semantics in Spring Modulith Event Contracts
 
-## 1. Một trường dữ liệu trong event phải có ý nghĩa nghiệp vụ rõ ràng
+## 1. An Event Field Must Have Clear Business Meaning
 
-Trong ứng dụng Spring Boot tổ chức bằng Spring Modulith, module `orders` có thể phát sự kiện `OrderPlaced` để module `inventory` giữ hàng và module `billing` bắt đầu xử lý thanh toán. Hai module tiêu thụ không nhất thiết biết cách `orders` lưu entity, xây dựng repository hoặc quản lý transaction nội bộ. Chúng cần một **hợp đồng sự kiện** đủ rõ để hiểu *điều gì đã xảy ra* và *những dữ liệu nào được bảo đảm*.
+In a Spring Boot application structured with Spring Modulith, the `orders` module may emit an `OrderPlaced` event so that the `inventory` module reserves stock and the `billing` module begins payment processing. The two consuming modules do not need to know how `orders` stores entities, structures repositories, or manages internal transactions. They need an **event contract** clear enough to understand *what happened* and *what data is guaranteed*.
 
-Hợp đồng sự kiện không chỉ gồm tên Java class và kiểu của từng trường. Mỗi trường còn cần một **ngữ nghĩa**: trường đại diện cho thực thể hay lần xảy ra sự kiện, giá trị được chụp ở thời điểm nào, có bắt buộc không, được thay đổi theo quy tắc nào, có thể dùng để chống xử lý trùng không và ai là bên chịu trách nhiệm cung cấp.
+An event contract consists of more than a Java class name and the types of its fields. Each field also needs **semantics**: whether the field represents an entity or an event occurrence, at what point in time the value was captured, whether it is required, what rules govern changes, whether it can be used for deduplication, and who is responsible for supplying it.
 
-Ví dụ, chỉ đọc `id` hoặc `time` thì người nhận không biết đây là `orderId` hay `eventId`, thời điểm người dùng bấm nút hay thời điểm giao dịch commit. Dùng sai một trường có thể gây hậu quả nghiêm trọng ngay cả khi chương trình biên dịch thành công:
+For example, reading just `id` or `time` leaves the receiver unsure whether it is `orderId` or `eventId`, or whether the time reflects when the user clicked a button or when the transaction committed. Misusing a field can cause severe bugs even when the program compiles cleanly:
 
-- Kho dùng `eventId` thay cho `orderId` để xác định đơn hàng cần giữ hàng.
-- Thanh toán dùng tổng tiền *hiện tại* của đơn thay vì tổng tiền tại thời điểm đơn được chấp nhận.
-- Listener tạo `eventId` mới mỗi lần retry nên không còn nhận biết được sự kiện bị phát lại.
-- Hệ thống sắp thứ tự nghiệp vụ theo `occurredAt`, dù đồng hồ hoặc thứ tự thực thi không bảo đảm tương ứng với thứ tự thay đổi thực tế.
+- Inventory uses `eventId` instead of `orderId` to identify the order needing stock reservation.
+- Billing uses the order's *current* total instead of the total at the time the order was accepted.
+- A listener generates a new `eventId` on each retry, losing the ability to recognize a replayed event.
+- The system orders business updates by `occurredAt`, even though clocks or execution timing do not guarantee alignment with the true order of changes.
 
-Trong phạm vi học `SPRING_MODULITH_APPLICATION_EVENTS`, hiểu ngữ nghĩa trường dữ liệu là tiền đề cho publisher, listener, xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát giao sự kiện đáng tin cậy.
+Within the scope of `SPRING_MODULITH_APPLICATION_EVENTS`, understanding field semantics is a prerequisite for publishers, listeners, after-commit processing, the Event Publication Registry, retries, testing, and observing reliable event delivery.
 
-> **Nguyên tắc:** Mỗi trường cần trả lời được ba câu hỏi: *Nó mô tả điều gì? Giá trị được xác định tại thời điểm nào? Bên nhận được phép dựa vào bảo đảm nào của trường này?*
+> **Principle:** Every field must answer three questions: *What does it describe? At what point in time is its value determined? What guarantees about this field may the receiver rely on?*
 
-## 2. Các nhóm trường thường gặp
+## 2. Common Field Categories
 
-Không có một danh sách trường bắt buộc cho mọi Spring application event. Spring Modulith không yêu cầu mọi event phải có `eventId`, `schemaVersion` hay `correlationId`. Đội ngũ thiết kế chọn các trường theo yêu cầu nghiệp vụ, khả năng vận hành và tương thích với các bên tiêu thụ.
+There is no mandatory field list for every Spring application event. Spring Modulith does not require every event to carry `eventId`, `schemaVersion`, or `correlationId`. The design team selects fields based on business requirements, operability, and compatibility with consumers.
 
-| Nhóm | Trường ví dụ | Ý nghĩa thường dùng |
+| Category | Example Fields | Common Meaning |
 | --- | --- | --- |
-| **Danh tính sự kiện** | `eventId`, `eventType` | Phân biệt một lần xảy ra sự kiện với các lần xảy ra khác |
-| **Danh tính nghiệp vụ** | `orderId`, `paymentId`, `customerId` | Chỉ ra đối tượng hoặc thực thể nghiệp vụ bị ảnh hưởng |
-| **Thời gian** | `occurredAt`, `publishedAt`, `processedAt` | Phân biệt thời điểm xảy ra nghiệp vụ, công bố và xử lý |
-| **Nội dung nghiệp vụ** | `items`, `quantity`, `totalPayable`, `currencyCode` | Dữ kiện mà listener dùng để thực hiện trách nhiệm của mình |
-| **Ngữ cảnh luồng xử lý** | `correlationId`, `causationId` | Liên kết các sự kiện và hành động thuộc cùng quy trình |
-| **Phiên bản** | `schemaVersion`, `aggregateVersion` | Diễn đạt phiên bản hợp đồng hoặc phiên bản trạng thái thực thể |
-| **Nguồn và phạm vi** | `sourceModule`, `tenantId` | Cung cấp ngữ cảnh nguồn phát hoặc vùng dữ liệu khi thực sự cần |
+| **Event identity** | `eventId`, `eventType` | Distinguishes one event occurrence from others |
+| **Business identity** | `orderId`, `paymentId`, `customerId` | Identifies the affected business object or entity |
+| **Time** | `occurredAt`, `publishedAt`, `processedAt` | Separates business occurrence, publishing, and processing times |
+| **Business content** | `items`, `quantity`, `totalPayable`, `currencyCode` | Facts that listeners use to fulfill their responsibilities |
+| **Flow context** | `correlationId`, `causationId` | Links events and actions belonging to the same workflow |
+| **Versioning** | `schemaVersion`, `aggregateVersion` | Expresses contract version or entity state version |
+| **Source and scope** | `sourceModule`, `tenantId` | Provides emitter context or data boundary when genuinely needed |
 
-Một event nhỏ `OrderCancelled(UUID eventId, UUID orderId, Instant occurredAt)` có thể đủ cho một ứng dụng. Event khác cần thêm thông tin dòng hàng hoặc tiền tệ để bên nhận xử lý đúng trạng thái lịch sử. Đừng đưa trường vào chỉ vì chúng thường xuất hiện trong các mẫu kiến trúc.
+A small event `OrderCancelled(UUID eventId, UUID orderId, Instant occurredAt)` may suffice for one application. Another event may need line items or currency details so receivers handle historical state accurately. Do not include fields merely because they often appear in architectural templates.
 
-## 3. eventId khác gì orderId?
+## 3. How Does eventId Differ from orderId?
 
-### 3.1. eventId: định danh cho một lần xảy ra
+### 3.1. eventId: Identifier for a Single Occurrence
 
-`eventId` định danh **một sự kiện nghiệp vụ cụ thể**. Nếu cùng một đơn hàng phát sinh `OrderPlaced`, rồi `OrderPaid`, rồi `OrderShipped`, thông thường đó là **ba event khác nhau**, mỗi event có `eventId` riêng.
+`eventId` identifies **one specific business event**. If the same order emits `OrderPlaced`, then `OrderPaid`, then `OrderShipped`, those are normally **three distinct events**, each with its own `eventId`.
 
-Ví dụ:
+Example:
 
 ```text
-orderId = 7f5d... (một đơn hàng)
+orderId = 7f5d... (one order)
 
 eventId = 10a1...  OrderPlaced
 eventId = 20b2...  PaymentCompleted
 eventId = 30c3...  OrderShipped
 ```
 
-Định danh này có ích khi kiểm thử, theo dõi log, chẩn đoán và xử lý trùng lặp. Khi **giao lại chính sự kiện cũ**, listener phải nhận cùng giá trị `eventId`; nếu tạo ID mới cho mỗi lần retry, hệ thống có thể nhầm việc phát lại với một sự kiện nghiệp vụ mới.
+This identifier helps with testing, log correlation, diagnostics, and deduplication. When **redelivering the same prior event**, the listener must receive the same `eventId`; generating a new ID per retry can cause the system to mistake a replay for a new business event.
 
-Không nên hiểu `eventId` là bảo đảm giao đúng một lần. Listener vẫn cần thiết kế **idempotency** vì có thể thấy lại cùng event sau lỗi, retry hoặc các cơ chế tái công bố.
+`eventId` should not be mistaken for an exactly-once delivery guarantee. Listeners must still design **idempotency** because they may see the same event again after failures, retries, or republication mechanisms.
 
-### 3.2. orderId: định danh đối tượng nghiệp vụ
+### 3.2. orderId: Identifier for the Business Entity
 
-`orderId` định danh **đơn hàng** được event nói tới. Nó giúp người nhận biết đối tượng cần xử lý và đối chiếu với dữ liệu nghiệp vụ của mình. Nhiều event hoàn toàn có thể mang cùng `orderId` vì chúng mô tả các thay đổi khác nhau trên cùng đơn hàng.
+`orderId` identifies **the order** that the event refers to. It tells receivers which object to process and correlate with their own business data. Multiple events can legitimately carry the same `orderId` because they describe different changes to the same order.
 
-| Tình huống | `eventId` | `orderId` |
+| Scenario | `eventId` | `orderId` |
 | --- | --- | --- |
-| Tạo đơn hàng lần đầu | ID mới của `OrderPlaced` | ID của đơn mới |
-| Thanh toán đơn đó | ID mới của `PaymentCompleted` | Vẫn ID của đơn |
-| Retry xử lý `OrderPlaced` | **Giữ ID của event cũ** | Giữ ID của đơn cũ |
-| Người dùng tạo một đơn hàng khác | ID mới | ID đơn hàng mới |
+| Initial order creation | New ID for `OrderPlaced` | New order's ID |
+| Payment for that order | New ID for `PaymentCompleted` | Still the same order ID |
+| Retrying `OrderPlaced` processing | **Preserves the old event's ID** | Preserves the old order ID |
+| User creates another order | New ID | New order ID |
 
-Nếu một listener quản lý việc giữ hàng theo mỗi đơn, `orderId` có thể là khóa nghiệp vụ để bảo đảm một đơn không bị giữ hàng hai lần. `eventId` có thể đồng thời là khóa chống xử lý lặp **theo một loại sự kiện và consumer cụ thể**. Phải chọn khóa theo quy tắc nghiệp vụ; một khóa không nhất thiết phù hợp cho mọi loại listener.
+If a listener manages stock reservation per order, `orderId` can serve as the business key ensuring an order is not reserved twice. `eventId` can simultaneously serve as the deduplication key **for a specific event type and consumer**. Keys must be chosen according to business rules; one key is not automatically right for every listener.
 
-### 3.3. ID do ứng dụng thiết kế và ID của registry
+### 3.3. Application-Defined IDs vs. Registry IDs
 
-`eventId` trong record là **thuộc hợp đồng ứng dụng tự khai báo**. Đừng mặc định nó chính là ID của bản ghi Event Publication Registry. Cơ chế registry có thể theo dõi từng publication cho các transactional listener với metadata lưu trữ riêng. Ý nghĩa và cách liên hệ hai loại ID cần được xác định từ cách tích hợp thực tế.
+`eventId` inside the record belongs to **your application's self-declared contract**. Do not assume it is the ID of the Event Publication Registry record. The registry mechanism may track each publication for transactional listeners using its own storage metadata. The meaning and relationship between the two IDs must be determined from your actual integration.
 
-## 4. occurredAt, publishedAt, committedAt và processedAt
+## 4. occurredAt, publishedAt, committedAt, and processedAt
 
-Thời gian là một trong những vùng dễ gây hiểu nhầm nhất của event contract.
+Timestamps are one of the most easily misunderstood areas of an event contract.
 
-| Trường | Ý nghĩa khi được khai báo | Ai thường xác định? |
+| Field | Meaning When Declared | Who Typically Sets It? |
 | --- | --- | --- |
-| `occurredAt` | Thời điểm publisher xác định sự kiện nghiệp vụ xảy ra | Module phát |
-| `publishedAt` | Thời điểm lời gọi công bố event được thực hiện, nếu ứng dụng có ghi nhận | Publisher hoặc lớp hạ tầng quan sát |
-| `committedAt` | Thời điểm transaction được commit thành công, nếu hệ thống thực sự có nguồn thời gian này | Transaction/hạ tầng, không tự có trong event |
-| `processedAt` | Thời điểm một listener xử lý hoặc hoàn tất công việc, tùy định nghĩa | Consumer hoặc hệ thống quan sát |
+| `occurredAt` | When the publisher determined the business event occurred | Publishing module |
+| `publishedAt` | When the publish call was executed, if recorded by the application | Publisher or observability layer |
+| `committedAt` | When the transaction committed successfully, if the system actually captures this timestamp | Transaction/infrastructure, not automatically in the event |
+| `processedAt` | When a listener processed or completed its work, as defined | Consumer or observability system |
 
-Ví dụ luồng xử lý:
+Example processing flow:
 
 ```mermaid
 sequenceDiagram
     participant P as Orders Publisher
     participant T as Transaction
     participant L as Inventory Listener
-    P->>P: Tạo OrderPlaced, occurredAt = t1
-    P->>T: publishEvent trong transaction, t2
-    T-->>P: Commit thành công, t3
-    T-->>L: Kích hoạt listener sau commit
-    L->>L: Hoàn tất giữ hàng, processedAt = t4
-    Note over P,L: t1, t2, t3, t4 có thể khác nhau
+    P->>P: Create OrderPlaced, occurredAt = t1
+    P->>T: publishEvent in transaction, t2
+    T-->>P: Commit succeeds, t3
+    T-->>L: Trigger after-commit listener
+    L->>L: Complete stock reservation, processedAt = t4
+    Note over P,L: t1, t2, t3, t4 may differ
 ```
 
-Không nên viết rằng `occurredAt` luôn là thời điểm commit. Nếu tạo event bằng `clock.instant()` bên trong transaction, timestamp thường được chụp **trước** khi transaction commit và thậm chí transaction còn có thể rollback. Với listener chỉ chạy sau commit, event được xử lý khi commit thành công, nhưng `occurredAt` vẫn mang thời điểm đã được chụp.
+Do not claim that `occurredAt` is always the commit time. If the event is created with `clock.instant()` inside a transaction, the timestamp is normally captured **before** the transaction commits, and the transaction could even roll back. With a listener that runs only after commit, the event is processed once the commit succeeds, yet `occurredAt` still holds the previously captured timestamp.
 
-Nên dùng `java.time.Instant` cho mốc thời gian tuyệt đối, thống nhất cách diễn giải UTC khi lưu trữ/trao đổi. Đừng chuyển đổi `LocalDateTime` không gắn múi giờ thành thời điểm tuyệt đối nếu thiếu quy ước múi giờ rõ ràng.
+Use `java.time.Instant` for absolute timestamps, agreeing on UTC interpretation during storage and exchange. Do not convert a timezone-less `LocalDateTime` into an absolute instant without a clear timezone convention.
 
-**Không dựa vào timestamp để bảo đảm thứ tự:** đồng hồ các nút có thể lệch, hai event có thể cùng độ phân giải thời gian, listener bất đồng bộ có thể hoàn tất đảo thứ tự. Nếu thứ tự thay đổi của một thực thể quan trọng, cần thiết kế thêm cơ chế xác định phiên bản hoặc thứ tự nghiệp vụ và kiểm soát cập nhật tương ứng.
+**Do not rely on timestamps to guarantee ordering:** node clocks can drift, two events can share the same clock resolution, and asynchronous listeners can finish out of order. If the order of changes to an entity matters, design an explicit versioning or business-sequence mechanism and enforce update ordering accordingly.
 
-## 5. Dữ liệu nghiệp vụ: giá trị, đơn vị và trạng thái được chụp
+## 5. Business Data: Values, Units, and Captured State
 
-Tên trường phải gắn với **quy tắc nghiệp vụ**. Trong event `OrderPlaced`, các bên nhận có thể cần:
+Field names should align with **business rules**. In an `OrderPlaced` event, receivers may need:
 
-- `items`: những dòng hàng tại thời điểm đơn đã được chấp nhận; mỗi dòng có `productId` và `quantity`.
-- `totalPayable`: tổng số tiền người mua phải trả theo quyết định của `orders` lúc chốt đơn.
-- `currencyCode`: đơn vị tiền tệ áp dụng cho `totalPayable`, ví dụ `VND` hoặc `USD`.
+- `items`: the line items at the moment the order was accepted; each line contains `productId` and `quantity`.
+- `totalPayable`: total amount the buyer must pay as determined by `orders` when finalizing the order.
+- `currencyCode`: currency unit applying to `totalPayable`, e.g., `VND` or `USD`.
 
-### 5.1. Tránh các tên trường không đủ rõ nghĩa
+### 5.1. Avoid Ambiguous Field Names
 
-| Tên khó hiểu | Tên rõ hơn | Điều cần mô tả trong hợp đồng |
+| Confusing Name | Clearer Name | What to Document in the Contract |
 | --- | --- | --- |
-| `id` | `eventId` hoặc `orderId` | ID của event hay của đơn hàng |
-| `amount` | `totalPayable` | Có gồm thuế, phí, giảm giá không; tính tại bước nào |
-| `price` | `unitPrice` hoặc `finalUnitPrice` | Đơn giá niêm yết hay đơn giá đã áp dụng giảm giá |
-| `time` | `occurredAt` | Thời điểm nghiệp vụ xảy ra theo định nghĩa của publisher |
-| `count` | `quantity` | Số lượng sản phẩm, đơn vị đo và điều kiện hợp lệ |
-| `status` | `orderStatusAfterChange` | Trạng thái trước hay sau sự kiện |
+| `id` | `eventId` or `orderId` | Whether it is the event's ID or the order's ID |
+| `amount` | `totalPayable` | Whether tax, fees, and discounts are included; at which step it is calculated |
+| `price` | `unitPrice` or `finalUnitPrice` | List price vs. unit price after discounts |
+| `time` | `occurredAt` | When the business fact occurred per the publisher's definition |
+| `count` | `quantity` | Product quantity, unit of measure, and validity rules |
+| `status` | `orderStatusAfterChange` | State before vs. after the event |
 
-Tên tốt giảm hiểu lầm, nhưng vẫn cần phần mô tả: `totalPayable` có thể bao gồm vận chuyển hoặc không tùy miền nghiệp vụ. Không nên để từng listener tự suy diễn.
+Good names reduce confusion, yet documentation is still essential: `totalPayable` may or may not include shipping depending on the domain. Do not leave each listener to guess.
 
-### 5.2. Tiền tệ và số thập phân
+### 5.2. Currency and Decimal Numbers
 
-Nếu payload chứa tiền, nên dùng `BigDecimal` cho giá trị thập phân, thay vì `double` để tránh sai số nhị phân trong tính toán tài chính. Đồng thời **luôn diễn đạt đơn vị tiền tệ**, vì số `100` không cho biết là 100 VND hay 100 USD.
+If a payload carries money, use `BigDecimal` for decimal values instead of `double` to avoid binary floating-point rounding errors in financial calculations. Also **always express the currency unit**, because the number `100` does not say whether it is 100 VND or 100 USD.
 
 ```java
 import java.math.BigDecimal;
@@ -134,22 +134,22 @@ BigDecimal totalPayable = new BigDecimal("250000");
 String currencyCode = "VND";
 ```
 
-Đừng mặc định có thể suy ra tổng tiền bằng cách nhân `quantity` với giá trong danh mục hiện tại: giá bán, giảm giá, thuế và phí có thể đã khác sau khi đơn hàng được đặt. Nếu listener xử lý giá trị **tại thời điểm đặt hàng**, payload nên chứa chính giá trị đã chốt hoặc có hợp đồng truy vấn bản ghi lịch sử tương đương.
+Do not assume you can derive the total by multiplying `quantity` by current catalog prices: selling prices, discounts, taxes, and fees may have changed after the order was placed. If a listener operates on values **as of placement time**, the payload should include the locked-in values or use a contract querying an equivalent historical record.
 
-### 5.3. Chọn ID hay snapshot?
+### 5.3. Choosing ID-Only vs. Snapshot
 
-| Payload | Lợi ích | Giới hạn cần hiểu |
+| Payload | Benefits | Limitations to Understand |
 | --- | --- | --- |
-| Chỉ `orderId` | Event nhỏ, ít trường cần quản lý | Consumer có thể cần gọi API công khai để đọc thêm và có thể thấy trạng thái mới |
-| `orderId` kèm `items` | Kho nắm danh sách mặt hàng tại lúc xảy ra event | Hợp đồng lớn hơn, các trường cần ổn định và kiểm soát phiên bản |
-| `orderId`, `totalPayable`, `currencyCode` | Thanh toán có dữ kiện giá trị đã chốt | Publisher phải xác định rõ điều gì đã bao gồm trong tổng tiền |
-| Mang toàn bộ entity JPA `Order` | Không phù hợp làm hợp đồng giữa module | Rò rỉ nội bộ, có thể mutable/lazy, khó serializable và khó tương thích |
+| `orderId` only | Small event, fewer fields to govern | Consumer may need to call a public API to read more and might see newer state |
+| `orderId` plus `items` | Inventory has the item list at event time | Larger contract; fields require stability and versioning |
+| `orderId`, `totalPayable`, `currencyCode` | Billing receives finalized monetary facts | Publisher must clearly define what is included in the total |
+| Carrying the entire JPA `Order` entity | Unsuitable as a cross-module contract | Leaks internals, may be mutable/lazy, hard to serialize and keep compatible |
 
-Đưa **thông tin cần thiết cho các consumer** vào event, đồng thời tránh rải dữ liệu nhạy cảm, không liên quan và dễ lỗi thời khắp các module.
+Include **what consumers need** in the event while avoiding scattering sensitive, unrelated, or stale-prone data across modules.
 
-## 6. Ví dụ hợp đồng OrderPlaced bằng Java record
+## 6. Example OrderPlaced Contract as a Java Record
 
-Đây là một hợp đồng minh họa cho Java 17+ với các trường được chọn có chủ đích. `eventId` phân biệt sự kiện; `orderId` xác định đơn hàng; `occurredAt` là mốc nghiệp vụ; `lines` là snapshot dòng hàng; `totalPayable` và `currencyCode` là giá trị thanh toán đã chốt.
+This is an illustrative contract for Java 17+ with intentionally chosen fields. `eventId` distinguishes the event; `orderId` identifies the order; `occurredAt` is the business timestamp; `lines` is the line-item snapshot; `totalPayable` and `currencyCode` are the finalized payment figures.
 
 ```java
 package com.example.shop.orders.events;
@@ -184,7 +184,7 @@ public record OrderPlaced(
         if (totalPayable.signum() < 0) {
             throw new IllegalArgumentException("totalPayable must be >= 0");
         }
-        Currency.getInstance(currencyCode); // Kiểm tra mã tiền tệ hợp lệ.
+        Currency.getInstance(currencyCode); // Validate currency code.
     }
 
     public record Line(UUID productId, int quantity) {
@@ -198,18 +198,18 @@ public record OrderPlaced(
 }
 ```
 
-Trong ví dụ này, `record` bảo đảm các tham chiếu trường không được gán lại sau khi khởi tạo. `List.copyOf(lines)` tạo danh sách không thể sửa và tránh phụ thuộc vào những lần thay đổi danh sách nguồn; mỗi `Line` cũng là record gồm các thành phần bất biến.
+In this example, `record` ensures field references cannot be reassigned after construction. `List.copyOf(lines)` creates an unmodifiable list and avoids depending on subsequent mutations to the source list; each `Line` is also a record of immutable components.
 
-**Bất biến cần xét cả dữ liệu lồng nhau:** `List.copyOf` không deep-copy từng phần tử. Nếu `Line` là một class có setter hoặc chứa collection mutable, payload vẫn có thể bị thay đổi bên trong. `BigDecimal`, `UUID`, `Instant` và `String` là các kiểu phù hợp cho dữ liệu giá trị bất biến trong ví dụ này.
+**Immutability must account for nested data:** `List.copyOf` does not deep-copy elements. If `Line` were a class with setters or contained mutable collections, the payload could still be mutated internally. `BigDecimal`, `UUID`, `Instant`, and `String` are suitable types for immutable value data in this example.
 
-Quy tắc cho `totalPayable >= 0` là lựa chọn của ví dụ (chấp nhận đơn bằng 0 trong một số chương trình khuyến mãi), không phải quy tắc có sẵn của Spring Modulith. Nếu miền nghiệp vụ không cho phép đơn bằng 0, phải đổi validation tương ứng.
+The `totalPayable >= 0` rule is an example choice (allowing zero-amount orders under certain promotions), not a built-in Spring Modulith rule. If the domain forbids zero-amount orders, adjust validation accordingly.
 
-### 6.1. Publisher xác định ý nghĩa các trường ở thời điểm phát
+### 6.1. The Publisher Defines Field Semantics at Emission Time
 
-Một service trong module `orders` có thể tạo event sau khi đã ghi nhận dữ liệu đơn hàng trong transaction:
+A service in the `orders` module can construct the event after persisting order data within the transaction:
 
 ```java
-// Trích đoạn trong orders.internal.OrderService.
+// Excerpt from orders.internal.OrderService.
 @Transactional
 public UUID placeOrder(PlaceOrderCommand command) {
     Order order = repository.create(command);
@@ -221,12 +221,12 @@ public UUID placeOrder(PlaceOrderCommand command) {
         .toList();
 
     OrderPlaced event = new OrderPlaced(
-        UUID.randomUUID(),           // ID cho lần xảy ra event này.
-        order.id(),                  // ID ổn định của đơn hàng.
-        clock.instant(),            // Thời điểm chụp tại publisher.
-        lines,                      // Snapshot dòng hàng.
-        order.totalPayable(),       // Giá trị đã chốt.
-        order.currencyCode()        // Đơn vị của tổng tiền.
+        UUID.randomUUID(),           // ID for this event occurrence.
+        order.id(),                  // Stable order ID.
+        clock.instant(),            // Timestamp captured at publisher.
+        lines,                      // Line-item snapshot.
+        order.totalPayable(),       // Finalized amount.
+        order.currencyCode()        // Currency unit of totalPayable.
     );
 
     events.publishEvent(event);
@@ -234,18 +234,18 @@ public UUID placeOrder(PlaceOrderCommand command) {
 }
 ```
 
-Đây là mã minh họa: `Order`, `repository.create(...)`, `PlaceOrderCommand` và `clock`/`events` là thành phần do ứng dụng cung cấp. Cần hiện thực validation, lưu dữ liệu và transaction thực tế để chạy hoàn chỉnh.
+This is illustrative code: `Order`, `repository.create(...)`, `PlaceOrderCommand`, and `clock`/`events` are components supplied by the application. Real validation, persistence, and transactions must be implemented to run end-to-end.
 
-Một câu hỏi quan trọng là **lúc nào `OrderPlaced` thực sự mang ý nghĩa “đã đặt hàng”?** Nếu hệ thống chỉ coi đơn hợp lệ sau khi transaction commit, hãy dùng kiểu listener giao dịch phù hợp, chẳng hạn xử lý sau commit, để không thực hiện phản ứng nghiệp vụ với transaction cuối cùng bị rollback.
+A crucial question is **when does `OrderPlaced` truly mean "order placed"?** If the system considers an order valid only after the transaction commits, use an appropriate transactional listener type, such as after-commit handling, so business reactions do not execute for transactions that ultimately roll back.
 
-Đặc biệt, `ApplicationEventPublisher.publishEvent(...)` **không tự bảo đảm** mọi listener đều chạy sau commit. Một `@EventListener` thông thường mặc định chạy đồng bộ; cơ chế listener được chọn mới quyết định khi nào và ở transaction nào event được xử lý.
+In particular, `ApplicationEventPublisher.publishEvent(...)` **does not by itself guarantee** that every listener runs after commit. A standard `@EventListener` runs synchronously by default; the chosen listener mechanism determines when and in which transaction the event is processed.
 
-## 7. correlationId, causationId và thông tin truy vết
+## 7. correlationId, causationId, and Tracing Information
 
-Ngoài dữ liệu nghiệp vụ, một số hệ thống cần biết sự kiện được tạo ra **trong quy trình nào** và **do hành động/sự kiện nào gây ra**. Hai khái niệm thường được dùng:
+Beyond business data, some systems need to know **within which workflow** an event was created and **by which action/event it was caused**. Two concepts are commonly used:
 
-- **`correlationId`:** một định danh liên kết các bước của **cùng một luồng xử lý**. Ví dụ yêu cầu Checkout #A dẫn đến `OrderPlaced`, `PaymentRequested` và `PaymentCompleted` có thể dùng cùng một correlation ID.
-- **`causationId`:** định danh của **sự kiện hoặc lệnh trực tiếp dẫn đến sự kiện hiện tại**. Nếu `PaymentCompleted` được sinh ra do xử lý `PaymentRequested`, causation ID của `PaymentCompleted` có thể trỏ tới event ID của `PaymentRequested`.
+- **`correlationId`:** an identifier linking steps of **the same processing flow**. For example, Checkout request #A leading to `OrderPlaced`, `PaymentRequested`, and `PaymentCompleted` can share the same correlation ID.
+- **`causationId`:** identifier of the **event or command that directly triggered the current event**. If `PaymentCompleted` is produced while handling `PaymentRequested`, `PaymentCompleted`'s causation ID can point to `PaymentRequested`'s event ID.
 
 ```mermaid
 flowchart LR
@@ -254,34 +254,34 @@ flowchart LR
     D --> F["PaymentCompleted<br/>eventId=E3<br/>correlationId=C<br/>causationId=E2"]
 ```
 
-Những trường này là **quy ước của ứng dụng**, không phải trường bắt buộc của `ApplicationEventPublisher` hoặc mọi event Spring Modulith. Cần xác định nơi khởi tạo, cách kế thừa và thời điểm reset correlation ID. Với bước đầu tiên không có event cha, `causationId` có thể không tồn tại; đừng tạo một ID giả và gọi đó là nguyên nhân.
+These fields are **application conventions**, not fields required by `ApplicationEventPublisher` or every Spring Modulith event. Decide where correlation IDs are initialized, how they are propagated, and when they are reset. For an initial step with no parent event, `causationId` may not exist; do not invent a synthetic ID and call it the cause.
 
-**Phân biệt với `traceId`:** trace ID từ Micrometer Tracing/OpenTelemetry phục vụ quan sát luồng thực thi phân tán. Trace có thể thay đổi qua các đợt xử lý, đặc biệt khi listener được thử lại sau một khoảng thời gian. Correlation ID nghiệp vụ nên ổn định theo quy trình cần theo dõi; không mặc định trace ID và correlation ID là cùng một giá trị.
+**Distinguishing from `traceId`:** a trace ID from Micrometer Tracing/OpenTelemetry tracks distributed execution spans. Traces can change across processing attempts, especially when a listener is retried later. A business correlation ID should remain stable across the workflow being tracked; do not assume trace ID and correlation ID are the same value by default.
 
-Các trường như `sourceModule`, `initiatedBy`, `tenantId` chỉ thêm nếu tiêu thụ hoặc vận hành thật sự cần. `tenantId` cần được xác định rõ là ranh giới dữ liệu hay ngữ cảnh nghiệp vụ, và phải được đối chiếu với quyền truy cập trong triển khai thực tế.
+Fields like `sourceModule`, `initiatedBy`, and `tenantId` should only be added if consumers or operations truly require them. `tenantId` must be clearly defined as either a data boundary or business context and checked against access permissions in real deployments.
 
-## 8. schemaVersion khác gì aggregateVersion?
+## 8. How Does schemaVersion Differ from aggregateVersion?
 
-**`schemaVersion`** thể hiện phiên bản *hình dạng và ngữ nghĩa hợp đồng event* do ứng dụng quy ước, ví dụ thay đổi tên trường hoặc bổ sung thông tin. **`aggregateVersion`** (hay `orderVersion`) có thể thể hiện *phiên bản trạng thái của một aggregate nghiệp vụ* sau một thay đổi.
+**`schemaVersion`** represents the version of the *event contract's shape and semantics* defined by the application, such as renaming fields or adding information. **`aggregateVersion`** (or `orderVersion`) can represent the *state version of a business aggregate* after a change.
 
-| Trường | Đối tượng được đánh số phiên bản | Ví dụ |
+| Field | What Is Versioned? | Example |
 | --- | --- | --- |
-| `schemaVersion` | Hợp đồng của loại `OrderPlaced` | Cấu trúc v1 chỉ có `orderId`; v2 bổ sung `occurredAt` |
-| `aggregateVersion` | Trạng thái của đơn hàng | Thay đổi trạng thái đơn từ version 7 sang version 8 |
+| `schemaVersion` | Contract of the `OrderPlaced` type | Structure v1 has only `orderId`; v2 adds `occurredAt` |
+| `aggregateVersion` | State of the order | Order state transitions from version 7 to version 8 |
 
-Hai loại version **không thay thế nhau**. Một schema v2 có thể chứa event của hàng nghìn đơn với aggregate version khác nhau. Một đơn cũng có thể có các thay đổi nghiệp vụ nối tiếp nhau nhưng vẫn phát event theo cùng schema.
+The two version types **do not replace each other**. One v2 schema can carry events for thousands of orders at different aggregate versions. One order can also undergo sequential business changes while still emitting events under the same schema.
 
-Spring Modulith không tự thêm `schemaVersion` hoặc `aggregateVersion` vào mọi event record do người dùng tự định nghĩa. Chỉ dùng chúng khi hợp đồng và hệ thống tiêu thụ thật sự cần. Nếu yêu cầu xử lý có thứ tự, `aggregateVersion` có thể hỗ trợ phát hiện event cũ hoặc không liên tục; **chỉ có trường version chưa đủ bảo đảm giao sự kiện đúng thứ tự**. Consumer vẫn phải xác định chính sách khi nhận version nhảy cóc hoặc đảo thứ tự.
+Spring Modulith does not automatically add `schemaVersion` or `aggregateVersion` to user-defined event records. Use them only when the contract and consuming systems genuinely need them. If ordered processing is required, `aggregateVersion` can help detect stale or gapped events; **having a version field alone is not enough to guarantee ordered event delivery**. Consumers must still define policies for skipped or out-of-order versions.
 
-### 8.1. Thay đổi hợp đồng mà không phá vỡ consumer
+### 8.1. Changing a Contract Without Breaking Consumers
 
-Giả sử phiên bản ban đầu:
+Suppose the initial version is:
 
 ```java
 public record OrderPlacedV1(UUID eventId, UUID orderId) {}
 ```
 
-Sau đó module `billing` cần biết tổng tiền và mã tiền tệ:
+Later the `billing` module needs the total amount and currency code:
 
 ```java
 public record OrderPlacedV2(
@@ -291,86 +291,86 @@ public record OrderPlacedV2(
     String currencyCode) {}
 ```
 
-Ví dụ dùng tên V1/V2 chỉ để minh họa **hai hợp đồng không tương thích**, không yêu cầu mọi dự án phải đặt tên event theo số phiên bản.
+Using V1/V2 names here merely illustrates **two incompatible contracts**; projects are not required to put version numbers in event names.
 
-Trong Java, bổ sung thành phần vào `record` thay đổi constructor chính và những điểm tạo instance, nên cần kiểm tra mọi publisher/consumer khi build. Nếu Event Publication Registry đang lưu các publication chưa được xử lý bằng cơ chế serialization phù hợp, thay đổi record hoặc cấu hình serializer còn có thể tác động việc **khôi phục event cũ** sau khi nâng cấp.
+In Java, adding components to a `record` alters the canonical constructor and instantiation sites, so every publisher/consumer must be checked at build time. If the Event Publication Registry persists pending publications via serialization, changing the record or serializer configuration can also affect **recovering legacy events** after an upgrade.
 
-Khi đổi hợp đồng nên trả lời:
+When changing a contract, answer:
 
-1. Có consumer nào còn dùng trường hoặc ngữ nghĩa cũ?
-2. Có publication đang chờ xử lý hoặc có event lịch sử cần đọc lại không?
-3. Trường mới có giá trị mặc định **đúng về nghiệp vụ** cho dữ liệu cũ không?
-4. Có cần hỗ trợ song song hai dạng event hoặc thêm adapter chuyển đổi không?
-5. Bài kiểm thử có chứng minh được quá trình chuyển tiếp và xử lý lại sau nâng cấp không?
+1. Are any consumers still using old fields or old semantics?
+2. Are there pending publications or historical events that still need to be re-read?
+3. Does a new field have a **business-accurate** default for legacy data?
+4. Do we need to support both event shapes side by side or add a conversion adapter?
+5. Do tests prove the transition and reprocessing behavior after an upgrade?
 
-Không nên chỉ thêm một giá trị `schemaVersion` mới mà không định nghĩa cách consumer xử lý sự khác biệt giữa các schema.
+Do not merely increment a `schemaVersion` value without defining how consumers handle differences between schemas.
 
-## 9. Ý nghĩa của trường dữ liệu đối với retry và Event Publication Registry
+## 9. How Field Semantics Affect Retries and the Event Publication Registry
 
-Một listener của module `inventory` có thể lỗi sau khi giao dịch `orders` đã commit. Spring Modulith cung cấp **Event Publication Registry** để theo dõi các publication đến transactional event listener khi ứng dụng cấu hình hạ tầng lưu trữ phù hợp. Các publication chưa hoàn thành có thể được dùng làm cơ sở cho cơ chế xử lý lại theo chính sách và phiên bản đang vận hành.
+A listener in the `inventory` module can fail after the `orders` transaction has already committed. Spring Modulith provides an **Event Publication Registry** to track publications to transactional event listeners when the application configures appropriate storage infrastructure. Incomplete publications can serve as the basis for reprocessing mechanisms according to the active policies and version.
 
 ```mermaid
 sequenceDiagram
     participant O as Orders
     participant R as Publication Registry
     participant I as Inventory Listener
-    O->>O: Tạo OrderPlaced(E1, O1, t1)
-    O->>R: Ghi nhận publication theo transaction
-    O-->>O: Commit đơn
-    R-->>I: Listener nhận event E1
-    I--xR: Lỗi khi giữ hàng
-    Note over R,I: Publication chưa hoàn tất
-    R-->>I: Xử lý lại event E1 theo chính sách
-    I-->>R: Thành công, ghi nhận hoàn tất
+    O->>O: Create OrderPlaced(E1, O1, t1)
+    O->>R: Record publication in transaction
+    O-->>O: Commit order
+    R-->>I: Listener receives event E1
+    I--xR: Failure while reserving stock
+    Note over R,I: Publication incomplete
+    R-->>I: Reprocess event E1 per policy
+    I-->>R: Succeeded, mark complete
 ```
 
-Sơ đồ mang tính khái niệm và giả định registry đã tích hợp lưu trữ, khả năng gửi lại đã được thiết lập. **Không mặc định** rằng chỉ thêm annotation listener sẽ bật mọi dạng persistence và retry tự động. Cách khôi phục, lịch thử lại và hành vi cụ thể phụ thuộc vào phiên bản và cấu hình Spring Modulith.
+This diagram is conceptual and assumes the registry is backed by persistence and resubmission has been set up. **Do not assume** that simply adding a listener annotation enables all persistence and automatic retry features. Actual recovery, retry schedules, and behavior depend on the Spring Modulith version and configuration.
 
-Ý nghĩa các trường trong quá trình này:
+Field semantics during this process:
 
-- `eventId` **giữ nguyên** khi xử lý lại cùng `OrderPlaced`, giúp đối chiếu log và khử trùng.
-- `orderId` vẫn trỏ đến **cùng một đơn hàng**; listener có thể dùng nó làm khóa để tránh giữ tồn kho lặp.
-- `occurredAt` giữ thời điểm sự kiện gốc, không bị thay bằng thời điểm retry.
-- `totalPayable` và `lines` phải là snapshot bất biến, tránh trả về dữ liệu nghiệp vụ khác giữa những lần xử lý.
-- `processedAt`, thời gian retry và số lần thử lại phù hợp hơn để lưu ở **trạng thái xử lý hoặc telemetry riêng của consumer**, vì chúng là thông tin biến đổi theo mỗi lần xử lý.
+- `eventId` **stays the same** when reprocessing the same `OrderPlaced`, aiding log correlation and deduplication.
+- `orderId` still points to **the same order**; listeners can use it as a key to avoid duplicate stock reservations.
+- `occurredAt` preserves the original event time, rather than being replaced by the retry time.
+- `totalPayable` and `lines` must be immutable snapshots so different business data is not returned across attempts.
+- `processedAt`, retry timestamps, and attempt counts belong in **consumer-specific processing state or telemetry**, since they vary per attempt.
 
-Trong một hệ thống có nhiều listener, `eventId` có thể xuất hiện ở nhiều consumer. Mỗi consumer cần chính sách lưu vết và chống trùng riêng. Đừng dùng một cờ toàn cục “eventId đã xử lý” rồi ngăn các listener hợp lệ khác xử lý cùng sự kiện đó.
+In a system with multiple listeners, the same `eventId` may appear across multiple consumers. Each consumer needs its own tracking and deduplication policy. Do not use a single global "eventId processed" flag that blocks other legitimate listeners from handling the same event.
 
-## 10. Các lỗi thiết kế trường dữ liệu phổ biến
+## 10. Common Field Design Mistakes
 
-| Thiết kế có vấn đề | Rủi ro | Cách điều chỉnh |
+| Problematic Design | Risk | Adjustment |
 | --- | --- | --- |
-| `id`, `timestamp`, `data` không có mô tả | Người nhận hiểu sai ý nghĩa | Đặt tên theo ý nghĩa nghiệp vụ và bổ sung quy ước |
-| Dùng `double amount` cho tiền | Sai số tính toán thập phân | Dùng `BigDecimal` cùng `currencyCode` và quy tắc đơn vị |
-| Chỉ phát `orderId` nhưng yêu cầu xử lý giá lịch sử | Truy vấn sau có thể lấy giá mới | Mang snapshot tiền đã chốt hoặc dùng nguồn dữ liệu lịch sử hợp lệ |
-| Mang `OrderEntity`/JPA proxy trong event | Lộ nội bộ, mutation/lazy loading, khó lưu trữ | Dùng record/DTO bất biến và dữ liệu tối thiểu |
-| Đặt `occurredAt = Instant.now()` trong mỗi lần retry | Mất thời gian nghiệp vụ gốc | Tạo timestamp một lần ở publisher, giữ cùng payload khi retry |
-| Sinh `eventId` mới khi replay cùng event | Consumer khó nhận ra việc xử lý lại | Bảo toàn event ID gốc |
-| Dùng `schemaVersion` để suy ra thứ tự đơn | Nhầm phiên bản hợp đồng với phiên bản aggregate | Dùng trường thứ tự/phiên bản nghiệp vụ riêng nếu thật sự cần |
-| Đặt mật khẩu, token hoặc thông tin cá nhân dư thừa trong payload | Lộ dữ liệu qua log, registry, debug | Chỉ chứa dữ liệu cần thiết, kiểm soát lưu trữ và log |
-| Thêm `status` là trạng thái mutable không rõ thời điểm | Listener hiểu nhầm trạng thái hiện tại và sau thay đổi | Diễn đạt “trạng thái sau sự kiện” hoặc dùng loại event riêng |
+| Undocumented `id`, `timestamp`, `data` | Receivers misinterpret meaning | Name fields by business semantics and document conventions |
+| Using `double amount` for money | Floating-point decimal rounding errors | Use `BigDecimal` with `currencyCode` and unit rules |
+| Emitting only `orderId` while requiring historical price processing | Later queries may read updated prices | Carry finalized monetary snapshots or query a valid historical source |
+| Carrying `OrderEntity`/JPA proxies in events | Leaks internals, mutation/lazy loading, hard to store | Use immutable records/DTOs with minimal data |
+| Setting `occurredAt = Instant.now()` on every retry | Loses original business timestamp | Capture timestamp once at the publisher; preserve payload across retries |
+| Generating a new `eventId` when replaying the same event | Consumers struggle to recognize reprocessing | Preserve the original event ID |
+| Using `schemaVersion` to infer order sequence | Confuses contract version with aggregate version | Use a dedicated sequence/business-version field if genuinely needed |
+| Placing passwords, tokens, or excess personal data in payloads | Data leaks via logs, registry, debugging | Include only necessary data; control storage and logs |
+| Adding a mutable `status` field without point-in-time clarity | Listeners confuse current state vs. post-change state | Express "status after event" or use distinct event types |
 
-### 10.1. Không nhầm event với command
+### 10.1. Do Not Confuse Events with Commands
 
-`OrderPlaced` nên mô tả **một sự thật đã xảy ra** theo định nghĩa nghiệp vụ của `orders`. `ReserveStock` lại là một **yêu cầu thực hiện hành động**: bên nhận có thể chấp nhận hoặc từ chối. Khi đặt tên và chọn trường, hãy quyết định đây là sự kiện thông báo một thay đổi, hay là command cần kết quả.
+`OrderPlaced` should describe **a fact that has happened** per `orders`' business definition. `ReserveStock` is a **request to perform an action**: the receiver may accept or reject it. When naming events and choosing fields, decide whether you are announcing a state change or issuing a command requiring a result.
 
-Nếu đơn chỉ được xác nhận khi kho giữ hàng thành công, một listener sau commit không thể tự làm cho transaction tạo đơn đã commit bị rollback. Có thể cần API đồng bộ hoặc quy trình nhiều bước với trạng thái chờ xác nhận. Ý nghĩa trường `orderStatus` và thời điểm phát event phải phản ánh lựa chọn nghiệp vụ đó.
+If an order may only be confirmed when stock reservation succeeds, an after-commit listener cannot roll back an already-committed order-creation transaction. You may need a synchronous API or a multi-step workflow with a pending-confirmation state. The `orderStatus` field semantics and event emission timing must reflect that business choice.
 
-## 11. Kiểm thử ý nghĩa trường dữ liệu
+## 11. Testing Field Semantics
 
-Không chỉ kiểm thử kiểu Java. Cần khẳng định **mỗi trường mang đúng ngữ nghĩa** trong các đường xử lý.
+Do not test only Java types. Confirm that **every field carries the right semantics** across processing paths.
 
-| Kiểm thử | Điều cần kiểm chứng |
+| Test | What to Verify |
 | --- | --- |
-| Event contract | Trường bắt buộc được cung cấp, dữ liệu hợp lệ, tên và đơn vị đúng |
-| Publisher | `eventId` được tạo một lần; `orderId` lấy từ đơn đã tạo; `occurredAt` lấy từ `Clock` phù hợp |
-| Snapshot | Việc sửa danh sách nguồn sau khi tạo event không đổi `lines`; `totalPayable` là giá trị đã chốt |
-| Module boundary | Consumer chỉ import hợp đồng đã công bố, không dùng entity/repository nội bộ của publisher |
-| After commit | Với listener sau commit, rollback của publisher không kích hoạt xử lý nghiệp vụ |
-| Retry và idempotency | Cùng `eventId` được giao lại không tạo tác dụng phụ trùng |
-| Compatibility | Consumer vẫn hiểu được event chưa xử lý từ phiên bản cũ khi nâng cấp hợp đồng |
+| Event contract | Required fields are provided, values are valid, names and units are accurate |
+| Publisher | `eventId` is generated once; `orderId` comes from the created order; `occurredAt` uses the appropriate `Clock` |
+| Snapshot | Mutating source lists after event creation does not alter `lines`; `totalPayable` is the finalized amount |
+| Module boundaries | Consumers import only published contracts, without using publisher's internal entities/repositories |
+| After commit | With after-commit listeners, publisher rollback does not trigger business processing |
+| Retries and idempotency | Redelivering the same `eventId` produces no duplicate side effects |
+| Compatibility | Consumers still understand unprocessed legacy-version events during contract upgrades |
 
-Ví dụ JUnit cho những phần có thể kiểm thử trực tiếp:
+JUnit example for aspects testable directly:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -411,21 +411,21 @@ class OrderPlacedContractTest {
 }
 ```
 
-Đoạn test trên chỉ khẳng định một phần hợp đồng dữ liệu. Để xác minh **sau commit** và registry, cần các bài integration test chạy với transaction manager, cơ chế lưu publication và listener theo cấu hình ứng dụng.
+The test above verifies only part of the data contract. To verify **after-commit** behavior and the registry, write integration tests running with the transaction manager, publication store, and listeners configured as in the real application.
 
-## 12. Checklist thiết kế và bài tập
+## 12. Design Checklist and Exercise
 
-Trước khi một event được dùng bởi module khác, hãy tự kiểm tra:
+Before an event is consumed by another module, verify:
 
-1. **Tên event là một sự thật nghiệp vụ:** bên nhận hiểu chính xác điều gì đã xảy ra.
-2. **Tên trường nói rõ vai trò:** `eventId` khác `orderId`; `occurredAt` khác `processedAt`.
-3. **Mỗi giá trị có đơn vị và ràng buộc:** tiền có `currencyCode`; quantity xác định đơn vị và phạm vi; trạng thái có quy tắc rõ.
-4. **Payload là snapshot phù hợp:** không lộ JPA entity, tránh object mutable và dữ liệu nhạy cảm không cần thiết.
-5. **Ngữ cảnh truy vết không bị nhầm:** correlation/causation theo quy ước ứng dụng, không đồng nhất mặc định với trace ID.
-6. **Version có ý nghĩa riêng:** schema version khác aggregate version; thay đổi hợp đồng cần kế hoạch cho consumer và publication tồn đọng.
-7. **Trường phục vụ retry ổn định:** `eventId` và `occurredAt` giữ nguyên khi xử lý lại cùng event; mỗi listener có idempotency phù hợp.
-8. **Ranh giới module vẫn được bảo vệ:** event thuộc API công khai hoặc named interface thích hợp, kiểm chứng bằng `ApplicationModules.verify()`.
+1. **Event name states a business fact:** receivers know precisely what happened.
+2. **Field names clarify roles:** `eventId` differs from `orderId`; `occurredAt` differs from `processedAt`.
+3. **Every value has units and constraints:** money has `currencyCode`; quantities specify units and bounds; statuses have clear rules.
+4. **Payload is an appropriate snapshot:** no JPA entities exposed; avoid mutable objects and unnecessary sensitive data.
+5. **Tracing context is not confused:** correlation/causation follow application conventions, not equated by default with trace ID.
+6. **Versions carry distinct meanings:** schema version differs from aggregate version; contract changes plan for consumers and backlog publications.
+7. **Retry-safe fields remain stable:** `eventId` and `occurredAt` stay unchanged when reprocessing the same event; each listener has proper idempotency.
+8. **Module boundaries stay protected:** events belong to the public API or an appropriate named interface, verified with `ApplicationModules.verify()`.
 
-**Bài tập:** Thiết kế hợp đồng `PaymentCompleted` cho module `billing` và nêu ngữ nghĩa của ít nhất sáu trường. Phân biệt `paymentId`, `orderId` và `eventId`; giải thích lựa chọn `amount`/`currencyCode`, `occurredAt` và `correlationId`. Sau đó mô tả điều gì được giữ nguyên, điều gì thay đổi nếu listener của `orders` xử lý lại chính `PaymentCompleted` đó hai lần.
+**Exercise:** Design a `PaymentCompleted` contract for the `billing` module and define the semantics of at least six fields. Distinguish `paymentId`, `orderId`, and `eventId`; justify choices for `amount`/`currencyCode`, `occurredAt`, and `correlationId`. Then describe what stays the same and what changes if the `orders` listener processes that exact `PaymentCompleted` event twice.
 
-**Ghi nhớ:** Một hợp đồng sự kiện đáng tin cậy bắt đầu từ **ngữ nghĩa nhất quán của dữ liệu**: mỗi trường nói rõ nó đại diện cho sự kiện nào, thực thể nào, thời điểm nào và snapshot nào. Từ nền tảng ấy, Spring Modulith có thể phối hợp các module bằng application events; publisher, listener sau commit, Event Publication Registry, retry, idempotency, kiểm thử và quan sát mới có đủ thông tin để vận hành luồng xử lý một cách có kiểm soát.
+**Remember:** A reliable event contract starts with **consistent data semantics**: every field states clearly which event, which entity, which point in time, and which snapshot it represents. On that foundation, Spring Modulith can coordinate modules via application events; publishers, after-commit listeners, the Event Publication Registry, retries, idempotency, testing, and observability then have the information required to run processing flows under control.

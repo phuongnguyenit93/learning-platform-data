@@ -1,16 +1,16 @@
-# Nhận biết entity mới và entity đã được lưu trong Spring Data Couchbase
+# Detecting New vs. Existing Entities in Spring Data Couchbase
 
-## 1. Bài toán: có ID chưa chắc đã là document tồn tại
+## 1. The Problem: Having an ID Does Not Mean a Document Exists
 
-Trong ứng dụng Spring Data Couchbase, một đối tượng Java có thể đã mang document ID nhưng **chưa từng được ghi xuống Couchbase**. Ngược lại, một đối tượng vừa được dựng từ HTTP request có thể chứa đúng ID của document đã tồn tại nhưng **không mang CAS của phiên bản đã lưu**.
+In a Spring Data Couchbase application, a Java object may already carry a document ID while **never having been written to Couchbase**. Conversely, an object newly constructed from an HTTP request may carry the exact ID of an existing document while **lacking the CAS of the stored version**.
 
-Hãy xét một nền tảng học trực tuyến lưu tiến độ học tập theo document ID:
+Consider an online learning platform storing learning progress under the document ID:
 
 ```text
 progress::acme::learner-17::java-101
 ```
 
-Hai đoạn code sau đều tạo một đối tượng có cùng ID:
+Both snippets below create an object with the same ID:
 
 ```java
 CourseProgressDocument first = new CourseProgressDocument(
@@ -24,54 +24,54 @@ CourseProgressDocument second = new CourseProgressDocument(
 );
 ```
 
-Trong Java, `first` và `second` là hai object mới được cấp phát. Nhưng Couchbase chỉ quan tâm **document trong collection đích có ID tương ứng đã tồn tại hay chưa**. Không thể suy ra điều đó chỉ từ việc constructor vừa chạy.
+In Java, `first` and `second` are two newly allocated objects. Yet Couchbase only cares **whether a document with that ID already exists in the target collection**. You cannot infer that just from the constructor having run.
 
-Trong chương **Khóa lạc quan**, việc hiểu cách Spring Data **nhận biết entity mới** quan trọng vì nó ảnh hưởng tới đường đi của thao tác ghi: tạo mới bằng `insert`, cập nhật bằng `replace` có điều kiện CAS, hoặc `upsert` khi mô hình không sử dụng phiên bản.
+In the **Optimistic Locking** chapter, understanding how Spring Data **detects new entities** matters because it determines the write operation's path: creating via `insert`, updating via CAS-checked `replace`, or falling back to `upsert` when the model has no versioning.
 
-**Mục tiêu:** phân biệt trạng thái object Java với trạng thái thật trên database; nắm quy tắc kiểm tra `@Id`, `@Version` và `Persistable.isNew()`; hiểu chính xác lựa chọn của `CouchbaseOperations.save(...)`; xử lý ID cấp sẵn, entity detached, dữ liệu cũ, cạnh tranh, transaction và API reactive.
+**Goal:** distinguish Java object state from actual database state; master the rules for inspecting `@Id`, `@Version`, and `Persistable.isNew()`; understand the exact operation choice of `CouchbaseOperations.save(...)`; and handle pre-assigned IDs, detached entities, stale data, concurrency, transactions, and the Reactive API.
 
-## 2. Ba trạng thái cần phân biệt
+## 2. Three States That Must Be Distinguished
 
-Không nên gộp ba khái niệm sau thành một:
+Do not collapse these three concepts into one:
 
-| Khái niệm | Câu hỏi | Ai xác định? |
+| Concept | Question | Determined By |
 | --- | --- | --- |
-| **Object vừa tạo** | Java object có vừa được cấp phát bằng `new`/builder không? | JVM và mã ứng dụng |
-| **Entity được xem là mới** | Persistence framework đánh giá `isNew` như thế nào? | Spring Data metadata, `@Id`, `@Version`, `Persistable` |
-| **Document thực sự tồn tại** | Có document với key đó trong collection này không? | Couchbase tại thời điểm thao tác |
+| **Newly instantiated object** | Was the Java object just allocated via `new` or a builder? | JVM and application code |
+| **Entity considered new** | How does the persistence framework evaluate `isNew`? | Spring Data metadata, `@Id`, `@Version`, `Persistable` |
+| **Document actually exists** | Is there a document with that key in this collection? | Couchbase at operation execution time |
 
-Ví dụ:
+For example:
 
 ```text
-Object Java vừa new:           Có
-Entity version=null:          Được xem là chưa có CAS đã lưu
-ID="progress::acme::...":     Đã có chuỗi document key
-Document key này trong DB:    Có thể có, có thể không
+Newly instantiated Java object: Yes
+Entity version=null:          Treated as having no saved CAS
+ID="progress::acme::...":     Already has a document key string
+This document key in DB:      May or may not exist
 ```
 
-Một điểm rất quan trọng: **nhận biết entity mới không phải là câu truy vấn tồn tại**. Trạng thái `isNew` được suy ra từ thông tin trên entity và chiến lược mapping; nó không nhất thiết gọi `existsById(...)` để xác minh Couchbase.
+A crucial point: **new-entity detection is not an existence query**. The `isNew` state is derived from information on the entity and the mapping strategy; it does not automatically call `existsById(...)` to check Couchbase.
 
-Do đó, có thể xảy ra:
+Therefore, the following can happen:
 
-- Entity **được xem là mới**, nhưng ID đã bị một document khác chiếm: `insert` thất bại vì trùng key.
-- Entity **được xem là cũ**, nhưng document đã bị xóa hoặc hết TTL: `replace` thất bại vì không tìm thấy.
-- Entity không có thuộc tính version, `save` ngoài transaction chọn `upsert`: document có thể bị tạo hoặc thay thế mà không phát hiện lost update.
+- An entity **is considered new**, yet the ID is already occupied by another document: `insert` fails due to a duplicate key.
+- An entity **is considered existing**, yet the document was deleted or hit its TTL: `replace` fails because the document is not found.
+- An entity has no version property, and `save` outside a transaction chooses `upsert`: a document may be created or overwritten without detecting a lost update.
 
-**Nguồn dữ liệu có thẩm quyền về việc tồn tại là thao tác KV tại thời điểm thực hiện**, không phải giá trị flag trong object hoặc một lần `existsById` trước đó.
+**The authoritative source of truth for existence is the KV operation at execution time**, not a flag inside the object or a prior `existsById` check.
 
-## 3. Spring Data nhận biết entity mới như thế nào?
+## 3. How Does Spring Data Detect New Entities?
 
-Spring Data Commons hỗ trợ những cơ chế nhận biết trạng thái entity, được các module Spring Data sử dụng tùy thiết kế. Các quy tắc phổ biến là:
+Spring Data Commons provides entity state detection strategies used by Spring Data modules depending on their design. The common rules are:
 
-1. **Kiểm tra `@Version` nếu entity có khai báo:** version chưa được cấp, thường là `null` hoặc giá trị `0` theo quy tắc tương ứng, được coi là mới.
-2. **Nếu không có `@Version`, kiểm tra `@Id`:** ID chưa có, hoặc bằng giá trị khởi tạo mặc định trong trường hợp identifier primitive, thường được coi là mới.
-3. **Nếu entity triển khai `Persistable`, dùng `isNew()`:** mã ứng dụng cung cấp chính sách nhận biết trạng thái của entity.
+1. **Inspect `@Version` if declared on the entity:** an unassigned version, typically `null` or `0` per the applicable rule, is treated as new.
+2. **If there is no `@Version`, inspect `@Id`:** an absent ID, or the default initial value for primitive identifiers, is typically treated as new.
+3. **If the entity implements `Persistable`, use `isNew()`:** application code supplies the policy for determining entity state.
 
-Tuy nhiên, phải tách **cơ chế nhận biết của Spring Data Commons** khỏi **quy tắc chọn thao tác KV cụ thể của Spring Data Couchbase**. Phần 4 sẽ phân tích `CouchbaseOperations.save` theo tài liệu API Couchbase.
+However, you must separate **Spring Data Commons' detection mechanisms** from **Spring Data Couchbase's specific KV operation selection rules**. Section 4 examines `CouchbaseOperations.save` according to the Couchbase API documentation.
 
-### 3.1. Dùng `@Id` khi không có `@Version`
+### 3.1. Using `@Id` When There Is No `@Version`
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -83,24 +83,24 @@ public class UnversionedCourse {
     private String id;
     private String title;
 
-    // Constructor/getter được lược bớt.
+    // Constructors/getters omitted.
 }
 ```
 
-Theo chiến lược kiểm tra ID của Spring Data Commons:
+Under Spring Data Commons' ID-inspection strategy:
 
 ```text
-id = null             -> có thể được phân loại là entity mới
-id = "course::acme::1" -> có thể được phân loại là entity đã có ID
+id = null             -> may be classified as a new entity
+id = "course::acme::1" -> may be classified as an entity with an ID
 ```
 
-**Nhưng “đã có ID” không đồng nghĩa “document đang tồn tại”.** Với khóa do ứng dụng tự cấp, ngay từ lúc gọi constructor `id` đã khác `null` dù database chưa có gì.
+**However, "already has an ID" does not mean "the document already exists".** With application-assigned keys, `id` is already non-null as soon as the constructor runs, even though nothing is in the database yet.
 
-Đặc biệt, trong Couchbase **không có `@Version`**, thao tác `save` thông thường **ngoài transaction dùng upsert** theo tài liệu API. Vì thế, việc một entity mang ID khác `null` không khiến `save` tự kiểm tra CAS hoặc tự bảo đảm create-if-absent.
+In particular, in Couchbase **without `@Version`**, a normal `save` **outside a transaction uses `upsert`** per the API documentation. Thus, having a non-null ID on an entity does not make `save` check CAS or guarantee create-if-absent semantics.
 
-### 3.2. Dùng `@Version` để có dấu hiệu phiên bản được lưu
+### 3.2. Using `@Version` as the Saved Version Indicator
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -117,86 +117,86 @@ public class VersionedCourse {
 
     private String title;
 
-    // Constructor/getter được lược bớt.
+    // Constructors/getters omitted.
 }
 ```
 
-Với một entity vừa dựng và `version == null`, chưa có CAS của document mà mapping đã đọc hoặc lưu. Khi entity được đọc từ Couchbase bằng repository/template, CAS được ánh xạ vào thuộc tính `version`.
+When an entity is freshly constructed with `version == null`, there is no document CAS that mapping has read or saved. When the entity is read from Couchbase via a repository or template, CAS is mapped into the `version` property.
 
-Điều này phù hợp với câu hỏi “có phải bản snapshot của một document đã lưu hay chưa?”. Dù vậy, **người dùng có thể dựng một object mới với `version = null` và trùng ID đang tồn tại**, nên nó không phải phép chứng minh database chưa có document.
+This aligns with the question "is this a snapshot of a saved document?". Even so, **someone can construct a new object with `version = null` and an existing ID**, so `version == null` is not proof that the database lacks the document.
 
-### 3.3. Dùng `Persistable.isNew()` khi ứng dụng kiểm soát trạng thái
+### 3.3. Using `Persistable.isNew()` When the Application Controls State
 
-Interface của Spring Data:
+Spring Data interface:
 
 ```java
 import org.springframework.data.domain.Persistable;
 
 public interface CustomEntity extends Persistable<String> {
-    // getId() và isNew() do class triển khai.
+    // getId() and isNew() implemented by the class.
 }
 ```
 
-Khi entity triển khai `Persistable`, Spring Data Commons có thể dựa vào `isNew()` thay vì chỉ xét ID/version. Cơ chế này hữu ích cho một số trường hợp cấp ID thủ công và cần mô tả trạng thái entity một cách tường minh.
+When an entity implements `Persistable`, Spring Data Commons can rely on `isNew()` rather than inspecting ID/version alone. This is useful in some manual-ID scenarios that need explicit entity-state tracking.
 
-**Cảnh báo quan trọng:** `isNew()` là một quyết định của ứng dụng, không phải bằng chứng document tồn tại. Và không được suy ra rằng override `isNew()` sẽ **thay thế mọi quy tắc `CouchbaseTemplate.save`**: API save của Couchbase công bố logic insert/replace/upsert theo thuộc tính version và context transaction. Nếu muốn đổi ngữ nghĩa ghi thực sự, hãy kiểm chứng đường repository/template cụ thể với phiên bản đang dùng.
+**Important warning:** `isNew()` is an application decision, not proof of document existence. And never assume overriding `isNew()` **overrides all `CouchbaseTemplate.save` rules**: Couchbase's save API documents insert/replace/upsert branching based on the version property and transaction context. To change actual write semantics, verify your specific repository/template path against your library version.
 
-## 4. Quy tắc chọn thao tác của `CouchbaseOperations.save`
+## 4. Operation Selection Rules for `CouchbaseOperations.save`
 
-Đây là phần trọng tâm của bài. Tài liệu API Spring Data Couchbase mô tả lựa chọn sau cho `CouchbaseOperations.save` và các implementation như `CouchbaseTemplate`:
+This is the core of the lesson. The Spring Data Couchbase API documentation describes the following selection for `CouchbaseOperations.save` and implementations such as `CouchbaseTemplate`:
 
-| Entity và ngữ cảnh | Thao tác KV được tài liệu hóa | Ý nghĩa |
+| Entity and Context | Documented KV Operation | Meaning |
 | --- | --- | --- |
-| **Không có thuộc tính `@Version`**, ở ngoài transaction | **`upsert`** | Nếu chưa có thì tạo; nếu đã có có thể thay body |
-| **Không có `@Version`**, trong transaction được hỗ trợ | **`insert`** theo hợp đồng save được tài liệu hóa | Không giả định giống hành vi ngoài transaction |
-| **Có `@Version`**, giá trị `null` hoặc `0` | **`insert`** | Thử tạo document mới theo ID |
-| **Có `@Version`**, giá trị **khác `0`** | **`replace`** | Thử cập nhật document đã được đọc/lưu kèm CAS |
+| **No `@Version` property**, outside transaction | **`upsert`** | Creates if absent; overwrites body if present |
+| **No `@Version` property**, inside a supported transaction | **`insert`** per documented save contract | Do not assume identical behavior to outside a transaction |
+| **Has `@Version`**, value is `null` or `0` | **`insert`** | Attempts to create a new document for the ID |
+| **Has `@Version`**, value is **non-zero** | **`replace`** | Attempts to update the read/saved document with CAS |
 
-**Tại sao đặc biệt quan trọng?** Một entity có ID được cấp sẵn và `@Version Long version = null` vẫn đi theo hướng **insert**, không tự đổi thành replace chỉ vì ID khác `null`. Nếu document với ID ấy đã tồn tại, thao tác insert phải thất bại thay vì ghi đè.
+**Why is this especially important?** An entity with a pre-assigned ID and `@Version Long version = null` still takes the **insert** path; it does not turn into `replace` simply because `id` is non-null. If a document with that ID already exists, the insert fails instead of overwriting.
 
-Ngược lại, một entity không có `@Version` được ghi bằng `save` ngoài transaction có thể **upsert**. Việc đó dễ gây ghi đè nếu ứng dụng tưởng `save` luôn kiểm soát mất cập nhật.
+Conversely, an entity without `@Version` written via `save` outside a transaction can **upsert**. That easily causes overwrites if the application assumes `save` always guards against lost updates.
 
-Hai loại ngoại lệ có thể gặp:
+Two exception categories to expect:
 
-- **Trùng ID khi tạo:** Couchbase SDK báo `DocumentExistsException`; Spring Data có thể chuyển đổi sang nhóm exception của Spring, tùy API và phiên bản.
-- **CAS không khớp khi replace:** Couchbase SDK có `CasMismatchException`; Spring Data thường báo lỗi optimistic locking như `OptimisticLockingFailureException`.
+- **Duplicate ID on creation:** the Couchbase SDK throws `DocumentExistsException`; Spring Data may translate it into a Spring exception hierarchy depending on the API and version.
+- **CAS mismatch on replace:** the Couchbase SDK has `CasMismatchException`; Spring Data typically throws an optimistic locking exception such as `OptimisticLockingFailureException`.
 
-Không bắt cứng một loại exception ở mọi tầng mà chưa kiểm tra exception translation của phiên bản thư viện thực tế.
+Do not hard-code catching a single exception class across every layer without checking the exception translation of your actual library version.
 
-### 4.1. Sơ đồ quyết định ở mức cơ chế ghi
+### 4.1. Write-Mechanism Decision Diagram
 
 ```mermaid
 flowchart TD
-    A["save(entity) bằng Couchbase operations"] --> V{"Có thuộc tính @Version?"}
-    V -->|Có| C{"version == null hoặc 0?"}
-    C -->|Có| I["INSERT: chỉ tạo khi key chưa tồn tại"]
-    C -->|Không| R["REPLACE: cập nhật và dùng CAS phiên bản"]
-    V -->|Không| T{"Đang trong transaction được hỗ trợ?"}
-    T -->|Có| TI["INSERT theo hợp đồng save của template"]
-    T -->|Không| U["UPSERT: tạo mới hoặc ghi đè"]
-    I --> E["Key trùng -> lỗi tạo mới"]
-    R --> F["CAS cũ -> lỗi optimistic locking"]
-    U --> W["Không tự có bảo vệ @Version"]
+    A["save(entity) via Couchbase operations"] --> V{"Has @Version property?"}
+    V -->|Yes| C{"version == null or 0?"}
+    C -->|Yes| I["INSERT: create only if key does not exist"]
+    C -->|No| R["REPLACE: update using version CAS"]
+    V -->|No| T{"Inside a supported transaction?"}
+    T -->|Yes| TI["INSERT per template save contract"]
+    T -->|No| U["UPSERT: create or overwrite"]
+    I --> E["Duplicate key -> creation error"]
+    R --> F["Stale CAS -> optimistic locking error"]
+    U --> W["No automatic @Version protection"]
 ```
 
-Sơ đồ mô tả nhánh `save` trong các tài liệu API Couchbase hiện hành, **không phải lời hứa rằng tất cả các thao tác fluent, query, SDK hoặc mọi phiên bản Spring Data đều dùng cùng cách này**. Trong dự án thực tế cần khóa phiên bản dependency và kiểm thử đường gọi sử dụng.
+This diagram reflects the `save` branches in current Couchbase API documentation — **not a promise that every fluent operation, query, SDK call, or Spring Data version behaves identically**. In production projects, pin dependency versions and test the exact call paths you use.
 
-### 4.2. Vì sao không nên gắn nhãn “save = update”?
+### 4.2. Why You Should Not Label `save` as "Update"
 
-Trong JPA, `save` có thể liên quan `persist`/`merge` và quy tắc lifecycle của JPA. Trong Spring Data Couchbase, thao tác lưu được thực thi bằng cơ chế KV của Couchbase, có quy tắc cụ thể liên quan `@Version`.
+In JPA, `save` relates to `persist`/`merge` and JPA persistence-context lifecycle rules. In Spring Data Couchbase, saving executes via Couchbase KV operations governed by specific `@Version` rules.
 
-Không suy luận từ tên phương thức hay kinh nghiệm JPA rằng:
+Never assume from the method name or JPA habits that:
 
-- `save` luôn gọi `replace` khi `id != null`;
-- `save` luôn gọi `insert` nếu Java object vừa `new`;
-- `save` luôn bảo vệ CAS dù entity không có `@Version`;
-- `save` tự động kiểm tra database tồn tại trước khi quyết định ghi.
+- `save` always calls `replace` when `id != null`;
+- `save` always calls `insert` if the Java object was just instantiated with `new`;
+- `save` always checks CAS even when the entity has no `@Version`;
+- `save` automatically queries the database for existence before choosing how to write.
 
-Hãy đọc đúng hợp đồng API và thiết kế entity để ý nghĩa tạo/cập nhật được thể hiện rõ.
+Read the API contract carefully and design entities so creation and update intent are unambiguous.
 
-## 5. Entity mẫu: tiến độ khóa học với `@Id` và `@Version`
+## 5. Sample Entity: Course Progress with `@Id` and `@Version`
 
-Giả sử hệ thống có đúng một document tiến độ hiện hành cho mỗi bộ `tenantId + learnerId + courseId`:
+Suppose the system maintains exactly one active progress document per `tenantId + learnerId + courseId`:
 
 ```text
 progress::acme::learner-17::java-101
@@ -226,7 +226,7 @@ public class CourseProgressDocument {
     private Instant updatedAt;
 
     protected CourseProgressDocument() {
-        // Dành cho mapping.
+        // For mapping.
     }
 
     public CourseProgressDocument(String id, String tenantId,
@@ -246,7 +246,7 @@ public class CourseProgressDocument {
     public void recordProgress(int value) {
         if (value < completedLessons) {
             throw new IllegalArgumentException(
-                "Không được ghi lùi tiến độ");
+                "Progress cannot move backward");
         }
         this.completedLessons = value;
         this.updatedAt = Instant.now();
@@ -254,13 +254,13 @@ public class CourseProgressDocument {
 }
 ```
 
-Từng chi tiết phục vụ vòng đời entity:
+Every detail serves the entity lifecycle:
 
-- `id` được cấp sẵn theo key nghiệp vụ ổn định.
-- `version` là `Long` và ban đầu mặc định `null`; Spring Data sử dụng để quản lý CAS.
-- Không có public setter cho `version`. Caller không tự cộng CAS.
-- `recordProgress` áp dụng một bất biến nghiệp vụ; CAS không thay thế điều kiện “không ghi lùi”.
-- `updatedAt` là timestamp nội dung, **không** phải CAS hay tiêu chí duy nhất để xác nhận entity đã lưu.
+- `id` is pre-assigned using a deterministic business key.
+- `version` is `Long` and defaults to `null`; Spring Data uses it to manage CAS.
+- There is no public setter for `version`. Callers cannot manually increment CAS.
+- `recordProgress` enforces a business invariant; CAS does not replace the "never move backward" rule.
+- `updatedAt` is a domain timestamp, **not** CAS or the sole criterion for confirming the entity was persisted.
 
 Repository:
 
@@ -272,11 +272,11 @@ public interface CourseProgressRepository
 }
 ```
 
-Repository giả định đã được cấu hình ánh xạ tới đúng bucket/scope/collection chứa tiến độ. Tính duy nhất của document ID chỉ có ý nghĩa trong **collection đích**.
+The repository is assumed to be configured to map to the right bucket/scope/collection for progress documents. Document ID uniqueness is meaningful only within the **target collection**.
 
-## 6. Tạo document mới: `id != null` nhưng `version == null`
+## 6. Creating a New Document: `id != null` Yet `version == null`
 
-Một service tạo tiến độ lần đầu:
+A service creating progress for the first time:
 
 ```java
 String key = "progress::acme::learner-17::java-101";
@@ -285,24 +285,24 @@ CourseProgressDocument draft = new CourseProgressDocument(
     key, "acme", "learner-17", "java-101"
 );
 
-System.out.println(draft.getId());      // Key đã có.
-System.out.println(draft.getVersion()); // null: chưa có CAS lưu.
+System.out.println(draft.getId());      // Key already assigned.
+System.out.println(draft.getVersion()); // null: no saved CAS yet.
 ```
 
-Khi dùng đường `save` phù hợp với entity versioned:
+When using a `save` path suitable for versioned entities:
 
 ```java
 CourseProgressDocument saved = repository.save(draft);
 Long casAfterInsert = saved.getVersion();
 ```
 
-Theo quy tắc template đã nêu, vì `version == null`, thao tác được chọn là **insert**, không phải replace. Sau khi thành công, kết quả lưu có CAS được ánh xạ vào thuộc tính `@Version`.
+By the documented template rules, because `version == null`, the selected operation is **insert**, not replace. Once it succeeds, the saved result has CAS mapped into the `@Version` property.
 
-**Không giả định object `draft` ban đầu chắc chắn bị sửa tại chỗ.** Với entity mutable/immutable và các API khác nhau, hãy dùng giá trị trả về từ `save` hoặc tải lại khi cần phiên bản mới.
+**Do not assume the original `draft` object is guaranteed to be mutated in place.** Across mutable/immutable entities and different APIs, use the return value from `save` or reload when you need the fresh version.
 
-### 6.1. Nếu key đã có một document thì sao?
+### 6.1. What If the Key Already Has a Document?
 
-Giả sử tiến độ đã được tạo trước đó. Một request khác vẫn dựng:
+Suppose progress was created earlier. Another request still constructs:
 
 ```java
 new CourseProgressDocument(
@@ -311,21 +311,21 @@ new CourseProgressDocument(
 );
 ```
 
-Nó mang ID nhưng vẫn có `version == null`. Với entity có `@Version`, thao tác `save` dự kiến thử **insert** và gặp lỗi document đã tồn tại.
+It carries the ID but still has `version == null`. For a `@Version` entity, `save` is expected to attempt **insert** and fail with a document-already-exists error.
 
-Điều đó có ích cho nghiệp vụ “chỉ một tiến độ hiện hành”, vì tránh ghi đè document cũ bằng bản mới rỗng. Tuy nhiên, handler phải phân loại:
+This helps enforce "only one active progress document", because it avoids overwriting the existing document with an empty new one. Still, the handler must classify the situation:
 
-1. Đây là retry của một yêu cầu tạo trước đó?
-2. Đây là hai request độc lập cùng tạo một ID nghiệp vụ?
-3. Payload có giống nhau và cùng tenant không?
-4. Có cần đọc tiến độ hiện tại để phản hồi thay vì báo lỗi?
-5. Có side effect nào đã chạy trước khi thao tác thất bại không?
+1. Is this a retry of an earlier creation request?
+2. Are these two independent requests trying to create the same business ID?
+3. Do they share the same payload and the same tenant?
+4. Should the handler read the current progress to return instead of failing?
+5. Did any side effects already run before the write failed?
 
-Chỉ nhìn thấy trùng key chưa chứng minh hai request có cùng ý định. Nếu cần chống lặp hoàn chỉnh, dùng idempotency key hoặc business identifier ổn định và quy trình phục hồi phù hợp.
+Seeing a duplicate key alone does not prove two requests share the same intent. For complete deduplication, use an idempotency key or stable business identifier alongside a proper recovery workflow.
 
-### 6.2. Không dùng `existsById → save` để “chắc chắn”
+### 6.2. Do Not Use `existsById → save` to "Be Safe"
 
-Mẫu có race:
+A racy pattern:
 
 ```java
 if (!repository.existsById(key)) {
@@ -334,13 +334,13 @@ if (!repository.existsById(key)) {
 }
 ```
 
-Hai request có thể đồng thời thấy “chưa tồn tại”. Cơ chế **insert-if-absent** mới quyết định nguyên tử rằng request nào được tạo document; bước `existsById` trước đó không thay thế được thao tác ghi có điều kiện.
+Two requests can simultaneously observe "does not exist". Only atomic **insert-if-absent** decides which request wins creation; a prior `existsById` check does not replace a conditional write.
 
-Nếu ứng dụng yêu cầu tạo mới có semantics rõ ràng trong mọi hoàn cảnh, hãy dùng API insert có ràng buộc tồn tại và xử lý lỗi, thay vì coi `existsById` là một lock.
+If the application requires strict creation semantics under all conditions, use an existence-checked insert API and handle the conflict error instead of treating `existsById` as a lock.
 
-## 7. Entity đã lưu: CAS khác 0 và đường `replace`
+## 7. Saved Entity: Non-Zero CAS and the `replace` Path
 
-Khi document có sẵn, repository tải entity cùng token CAS:
+When the document already exists, the repository loads the entity along with its CAS token:
 
 ```java
 CourseProgressDocument current =
@@ -349,7 +349,7 @@ CourseProgressDocument current =
 Long observedCas = current.getVersion();
 ```
 
-Bởi vì `@Version` đã được ánh xạ từ metadata của document, `observedCas` đại diện cho **phiên bản document mà repository vừa đọc**. Cập nhật:
+Because `@Version` was mapped from document metadata, `observedCas` represents **the document version the repository just read**. Updating:
 
 ```java
 current.recordProgress(7);
@@ -357,11 +357,11 @@ CourseProgressDocument updated = repository.save(current);
 Long nextCas = updated.getVersion();
 ```
 
-Đường `save` versioned có CAS hiện hành sẽ dùng thao tác **replace** có điều kiện. Nếu document chưa bị writer khác thay đổi, update thành công và CAS đổi. Nếu CAS đã cũ, hệ thống từ chối ghi, tránh lost update.
+A versioned `save` carrying a current CAS uses a conditional **replace** operation. If no other writer modified the document, the update succeeds and CAS changes. If the CAS is stale, the write is rejected, preventing a lost update.
 
-**Không so sánh giá trị số `nextCas > observedCas`**: CAS là token opaque, không phải bộ đếm tuần tự của ứng dụng. Chỉ so phiên bản theo ngữ nghĩa token hiện hành và dùng token đó trong thao tác ghi phù hợp.
+**Do not compare numeric ordering `nextCas > observedCas`**: CAS is an opaque token, not an application sequential counter. Treat it purely as a current-version token and pass it into the appropriate write operation.
 
-### 7.1. Timeline tạo–đọc–cập nhật
+### 7.1. Create–Read–Update Timeline
 
 ```mermaid
 sequenceDiagram
@@ -382,47 +382,47 @@ sequenceDiagram
     R-->>S: saved entity (version=c1)
 ```
 
-Sơ đồ giả định một đường Spring Data thực sự thực hiện optimistic locking theo mapping và không có writer khác xen vào. Nếu có writer thay đổi document trước bước replace, nhánh thành công cuối cùng sẽ trở thành conflict.
+This diagram assumes a Spring Data path that enforces mapped optimistic locking with no interfering writers. If another writer modifies the document before the `replace` step, the final success branch becomes a conflict.
 
-## 8. Hai entity cùng ID nhưng khác trạng thái lưu
+## 8. Two Entities with the Same ID but Different Persistence States
 
-Một bảng kiểm tra giúp tránh nhầm:
+A quick reference table prevents confusion:
 
-| Entity Java | `id` | `version` | Ý nghĩa đối với save phiên bản |
+| Java Entity | `id` | `version` | Meaning for Versioned `save` |
 | --- | --- | --- | --- |
-| `new CourseProgressDocument(...)` | Đã cấp | `null` | Thử **insert** |
-| Entity vừa `save` thành công | Đã cấp | CAS khác 0 | Được dùng như snapshot đã lưu |
-| Entity từ `findById` | Đã cấp | CAS do Couchbase trả | Đường cập nhật có thể dùng **replace** |
-| DTO tự dựng lại cùng ID | Đã cấp | `null` | **Không phải** bản cập nhật an toàn; có thể đi vào insert |
-| Entity đã đọc nhưng CAS đã cũ | Đã cấp | CAS cũ | Thử replace, có thể bị từ chối |
-| Entity phiên bản cũ sau document bị xóa | Đã cấp | CAS cũ | Không được suy ra document vẫn tồn tại |
-| Entity mới với `version = 0L` | Đã cấp | `0` | Được xử lý theo nhánh **insert** trong API Couchbase đã nêu |
+| `new CourseProgressDocument(...)` | Assigned | `null` | Attempts **insert** |
+| Entity just returned by successful `save` | Assigned | Non-zero CAS | Usable as a saved snapshot |
+| Entity from `findById` | Assigned | CAS from Couchbase | Update path can use **replace** |
+| Reconstructed DTO with same ID | Assigned | `null` | **Not** a safe update; may take insert path |
+| Read entity with stale CAS | Assigned | Old CAS | Attempts replace; may be rejected |
+| Old entity after document deletion | Assigned | Old CAS | Cannot assume document still exists |
+| New entity with `version = 0L` | Assigned | `0` | Handled as **insert** per documented Couchbase API |
 
-Trường hợp **`version = 0L`** cần chú ý: theo Javadoc `CouchbaseOperations.save`, `0` hoặc `null` được dùng để chọn insert. Đừng tự đặt version bằng 0 để “reset CAS” cho một document đang có — kết quả có thể là lỗi trùng key thay vì cập nhật.
+Watch out for **`version = 0L`**: according to the `CouchbaseOperations.save` Javadoc, `0` or `null` selects insert. Never set version to `0` to "reset CAS" on an existing document — you will likely get a duplicate-key error instead of an update.
 
-### 8.1. Với primitive `long` và wrapper `Long`
+### 8.1. Primitive `long` vs. Wrapper `Long`
 
-Hai khai báo:
-
-```java
-@Version
-private long version; // Mặc định 0 khi tạo object mới.
-```
-
-và:
+Both declarations:
 
 ```java
 @Version
-private Long version; // Mặc định null.
+private long version; // Defaults to 0 when creating a new object.
 ```
 
-đều có thể biểu diễn trạng thái ban đầu cho entity mới theo quy tắc nhận biết version. Tuy nhiên, `Long` thường thể hiện rõ hơn việc **chưa có CAS được cấp**. Đây là lựa chọn thiết kế, không phải yêu cầu mọi entity phải dùng wrapper.
+and:
 
-Những class sử dụng builder, Lombok, constructor mapping, record hoặc Kotlin data class cần giữ đúng trường version khi sao chép snapshot. Nếu vô tình làm rỗng version trong một đối tượng đã lưu, code có thể biến yêu cầu update thành yêu cầu insert.
+```java
+@Version
+private Long version; // Defaults to null.
+```
 
-## 9. Không có `@Version`: nhận biết trạng thái và bảo vệ dữ liệu là hai việc khác nhau
+can represent the initial state of a new entity under version-detection rules. However, `Long` usually expresses **"no CAS assigned yet"** more clearly. This is a design choice, not a requirement that every entity use the wrapper type.
 
-Một entity không khai báo version:
+Classes using builders, Lombok, constructor mapping, records, or Kotlin data classes must preserve the `version` field when copying snapshots. Accidentally nulling out `version` on an already-saved object can turn an intended update into an insert attempt.
+
+## 9. Without `@Version`: State Detection and Data Protection Are Separate Things
+
+An entity without a version declaration:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -435,42 +435,42 @@ public class CourseNoteDocument {
 
     private String content;
 
-    // Constructor/getter được lược bớt.
+    // Constructors/getters omitted.
 }
 ```
 
-Tài liệu API `CouchbaseOperations.save` nêu rằng khi **không có version** và **không ở trong transaction**, thao tác lưu sử dụng **upsert**.
+The `CouchbaseOperations.save` API documentation states that when **there is no version** and **outside a transaction**, saving uses **upsert**.
 
-Ví dụ:
+For example:
 
 ```text
-Request A đọc note hiện tại
-Request B cập nhật note thành nội dung mới
-Request A gửi một entity mang body cũ qua save
-=> Nếu save dùng upsert không điều kiện, có thể ghi đè B
+Request A reads current note
+Request B updates note to new content
+Request A sends an entity with old body via save
+=> If save uses unconditional upsert, it can overwrite B
 ```
 
-Không nên diễn giải `@Id` khác null là “Spring Data biết record đã có và tự chống xung đột”. ID chỉ xác định **đích**. Thiếu version, tầng ghi có thể không có dấu hiệu snapshot đã cũ.
+Do not interpret a non-null `@Id` as "Spring Data knows the record exists and automatically prevents conflicts". The ID identifies only the **target**. Without a version, the write layer may have no marker of a stale snapshot.
 
-### 9.1. Trong transaction có gì khác?
+### 9.1. What Changes Inside a Transaction?
 
-Javadoc của `CouchbaseOperations.save` mô tả rằng khi entity **không có version** và thao tác nằm trong transaction được hỗ trợ, `save` dùng **insert**, không phải cùng nhánh upsert ngoài transaction. Vì vậy, không giả định hành vi lưu trong và ngoài transaction luôn giống nhau.
+The `CouchbaseOperations.save` Javadoc notes that when an entity **has no version** and the operation runs inside a supported transaction, `save` uses **insert** rather than the out-of-transaction upsert branch. Do not assume save behavior is always identical inside and outside a transaction.
 
-Tuy nhiên, transaction và optimistic locking là hai cơ chế khác nhau. Không thêm `@Transactional` của bất kỳ framework nào rồi mặc định mọi thao tác repository/SDK tự tham gia giao dịch Couchbase.
+Still, transactions and optimistic locking are different mechanisms. Never slap `@Transactional` from an arbitrary framework onto a method and assume all repository/SDK calls automatically join a Couchbase transaction.
 
-Cần kiểm tra transaction manager, API tham gia, cấu hình và phiên bản Couchbase/Spring Data thực tế.
+Verify the transaction manager, participating APIs, configuration, and actual Couchbase/Spring Data versions.
 
-### 9.2. Vì sao thêm `@Version` là một thay đổi hành vi?
+### 9.2. Why Adding `@Version` Is a Behavioral Change
 
-Chuyển từ:
+Switching from:
 
 ```java
 @Id
 private String id;
-// Không có @Version.
+// No @Version.
 ```
 
-sang:
+to:
 
 ```java
 @Id
@@ -480,67 +480,67 @@ private String id;
 private Long version;
 ```
 
-không chỉ thêm một trường cho đẹp. Nó thay đổi đường quyết định của `save` từ upsert không phiên bản sang **insert hoặc replace có điều kiện**. Đây là thay đổi có thể làm lộ những bug trước đó: entity dựng lại từ DTO thiếu CAS, cập nhật khi document đã bị xóa hoặc các writer dùng cơ chế ghi không đồng nhất.
+is not merely cosmetic. It changes `save`'s decision path from unversioned upsert to **conditional insert or replace**. That change can surface previously hidden bugs: entities rebuilt from DTOs without CAS, updates after document deletion, or writers using inconsistent write mechanisms.
 
-Một rollout nên có integration test cho create, update, stale entity và những đường ghi khác như SDK/SQL++/worker nền.
+A rollout should include integration tests for creates, updates, stale entities, and alternative writers such as SDK, SQL++, and background workers.
 
-## 10. ID tự sinh và trạng thái “new” có thể tương tác thế nào?
+## 10. How Do Generated IDs Interact with "New" State?
 
-Spring Data Couchbase hỗ trợ sinh document ID bằng `@GeneratedValue` cùng chiến lược như `GenerationStrategy.USE_ATTRIBUTES`, hoặc ứng dụng có thể cấp ID UUID trước khi lưu.
+Spring Data Couchbase supports generating document IDs with `@GeneratedValue` and strategies such as `GenerationStrategy.USE_ATTRIBUTES`, or the application can assign UUIDs before saving.
 
-Cần phân biệt:
+Separate these responsibilities:
 
-- **Gán document ID:** xác định nơi dữ liệu sẽ được lưu.
-- **Xác định trạng thái entity:** quyết định object có mang dấu hiệu một phiên bản đã lưu hay không.
-- **Chọn thao tác KV:** chọn insert, replace hay upsert theo hợp đồng API.
-- **Xử lý idempotency:** bảo đảm một yêu cầu logic retry không tạo nhiều thực thể.
+- **Assigning a document ID:** determines where the data will live.
+- **Determining entity state:** decides whether the object carries a marker of a saved version.
+- **Selecting the KV operation:** chooses insert, replace, or upsert per the API contract.
+- **Handling idempotency:** ensures a retried logical request does not create duplicate entities.
 
-### 10.1. UUID cấp sẵn không làm object thành “đã lưu”
+### 10.1. Pre-Assigned UUIDs Do Not Make an Object "Saved"
 
 ```java
 import java.util.UUID;
 
 String newId = "course::acme::" + UUID.randomUUID();
 
-// newId mới chỉ là chuỗi định danh được cấp trong bộ nhớ.
-// Nếu truyền nó vào @Id của entity có @Version Long,
-// version vẫn null cho tới khi có kết quả lưu/đọc hợp lệ.
+// newId is only an identifier string allocated in memory.
+// If passed into @Id of an entity with @Version Long,
+// version stays null until a valid save or read completes.
 ```
 
-Sinh UUID không tự ghi document; chỉ tạo chuỗi ID mới trong bộ nhớ. Ngược lại, nếu request bị retry và lần nào cũng gọi `UUID.randomUUID()`, sẽ có nhiều ID khác nhau, nên optimistic locking không phát hiện hai object là cùng một yêu cầu nghiệp vụ.
+Generating a UUID does not write a document; it only creates an ID string in memory. Conversely, if a request is retried and calls `UUID.randomUUID()` on every attempt, different IDs are generated, so optimistic locking never detects that two objects belong to the same business request.
 
-### 10.2. Khóa ghép có sẵn cũng không đảm bảo document tồn tại
+### 10.2. Pre-Computed Composite Keys Do Not Guarantee Document Existence Either
 
 ```text
 progress::acme::learner-17::java-101
 ```
 
-Đây là key xác định theo nghiệp vụ. Nó có thể chưa được tạo hoặc đã có từ một lần gửi trước. Nếu dùng entity versioned mới với `version == null`, insert sẽ kiểm tra tồn tại **ngay tại thời điểm ghi**.
+This is a deterministic business key. It might not exist yet or might already exist from a previous submission. Using a new versioned entity with `version == null`, insert checks existence **at write time**.
 
-Khi API muốn “lấy hoặc tạo tiến độ”, cần định nghĩa rõ:
+When an API wants "get or create progress", specify clearly:
 
-1. Nếu insert thành công, trả tiến độ vừa tạo.
-2. Nếu key đã có, đọc document cũ và xác minh tenant/identity.
-3. Nếu dữ liệu cũ không tương thích hoặc không có quyền, báo lỗi.
-4. Nếu luồng tạo có side effect khác, dùng cơ chế idempotency riêng.
+1. If insert succeeds, return the newly created progress.
+2. If the key already exists, read the existing document and verify tenant/identity.
+3. If the existing data is incompatible or unauthorized, return an error.
+4. If the creation flow has other side effects, use a separate idempotency mechanism.
 
-Không dùng việc biết key để suy ra entity đã được lưu.
+Never infer from knowing the key that the entity has already been persisted.
 
-## 11. `Persistable.isNew()`: khi nào cần kiểm soát tường minh?
+## 11. `Persistable.isNew()`: When Is Explicit Control Needed?
 
-Spring Data Commons cung cấp:
+Spring Data Commons provides:
 
 ```java
-// Chữ ký rút gọn của org.springframework.data.domain.Persistable.
+// Abbreviated signature of org.springframework.data.domain.Persistable.
 public interface Persistable<ID> {
     ID getId();
     boolean isNew();
 }
 ```
 
-Đây là hình thức **minh họa chữ ký phương thức**, không phải bản sao đầy đủ của source interface. Khi một domain type triển khai `Persistable`, framework có thể hỏi chính domain type xem nó có được xem là mới hay không.
+This is an **abbreviated method-signature illustration**, not a full copy of the source interface. When a domain type implements `Persistable`, the framework can ask the domain type itself whether it should be considered new.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -574,38 +574,38 @@ public class ExternallyIdentifiedEntity
         return newInstance;
     }
 
-    // Phương thức nội bộ dành cho lifecycle callback phù hợp.
+    // Internal method for an appropriate lifecycle callback.
     public void markPersisted() {
         this.newInstance = false;
     }
 }
 ```
 
-**Ví dụ trên là một mẫu cơ chế trạng thái, chưa phải entity production hoàn chỉnh.** Một field `@Transient` không được nạp từ database; khi Spring Data dựng entity từ document cũ, constructor/khởi tạo field có thể đặt `newInstance = true` trừ khi có callback phù hợp để đổi lại. Nếu quên xử lý lifecycle này, entity đã đọc từ Couchbase vẫn có thể tự nhận “mới”.
+**The example above illustrates a state-flag pattern, not a complete production entity.** A `@Transient` field is not populated from the database; when Spring Data instantiates an entity from an existing document, field initialization or the constructor may leave `newInstance = true` unless an appropriate callback flips it. If you forget that lifecycle hook, an entity loaded from Couchbase can still claim to be "new".
 
-Ngoài ra, một số kiểu property access có thể phát hiện các phương thức của `Persistable` như property; cần `@Transient` đúng chỗ và kiểm tra mapping. Khi đã có `@Version` cho Couchbase, thường **không cần tự duy trì một cờ isNew riêng** nếu mục tiêu chỉ là optimistic locking.
+In addition, some property-access modes can detect `Persistable` methods as properties; place `@Transient` accurately and verify mapping. When you already have `@Version` for Couchbase, you usually **do not need a separate `isNew` flag** if your goal is simply optimistic locking.
 
-### 11.1. Giới hạn quan trọng trong Spring Data Couchbase
+### 11.1. Crucial Limitation in Spring Data Couchbase
 
-**Không đồng nhất việc `Persistable.isNew()` trả `false` với việc `CouchbaseTemplate.save` chắc chắn dùng `replace` kèm CAS.** Javadoc Couchbase nêu logic ghi theo presence/value của `@Version`, và các API riêng có thể xử lý khác.
+**Do not equate `Persistable.isNew()` returning `false` with `CouchbaseTemplate.save` definitely using `replace` with CAS.** The Couchbase Javadoc documents write selection based on the presence/value of `@Version`, and individual APIs may behave differently.
 
-Nếu thực sự cần áp đặt “chỉ insert” hoặc “chỉ replace”, dùng API có ngữ nghĩa rõ ràng và integration test thay vì trông chờ một boolean làm điều kiện concurrency ở tầng KV.
+If you strictly require "insert only" or "replace only", use an API with explicit semantics and integration tests rather than expecting a boolean to enforce KV-level concurrency.
 
-### 11.2. Vì sao không tự viết `existsById()` trong `isNew()`?
+### 11.2. Why Not Call `existsById()` Inside `isNew()`?
 
-Đó là một cách thiết kế dễ tạo vấn đề:
+That design introduces several issues:
 
-- Lời gọi trạng thái entity trở thành thao tác I/O ngoài ý muốn.
-- Dễ dẫn tới phụ thuộc vào repository trước khi entity được quản lý.
-- Hai request vẫn có race giữa kiểm tra tồn tại và ghi.
-- Không giải quyết xung đột do CAS hoặc TTL.
-- Khi reactive, một `boolean isNew()` đồng bộ không phù hợp với một I/O async.
+- Querying entity state triggers unintended I/O.
+- It easily introduces a dependency on the repository before the entity is managed.
+- Two requests still race between the existence check and the write.
+- It does not resolve CAS or TTL conflicts.
+- In reactive code, a synchronous `boolean isNew()` does not fit asynchronous I/O.
 
-Cách đúng là **nhận biết object từ metadata**, còn **kiểm tra tạo/cập nhật thực sự bằng thao tác KV có điều kiện**.
+The proper approach is **detecting object state from metadata**, while **enforcing creation/update with conditional KV operations**.
 
-## 12. Detached entity, DTO và cập nhật từ HTTP: lỗi thường gặp
+## 12. Detached Entities, DTOs, and HTTP Updates: Common Mistakes
 
-Giả sử API có:
+Suppose an API exposes:
 
 ```http
 PUT /api/progress/acme/learner-17/java-101
@@ -614,10 +614,10 @@ Content-Type: application/json
 {"completedLessons":7}
 ```
 
-Một controller không nên tự dựng entity persistence như sau rồi coi đó là update an toàn:
+A controller must not construct a persistence entity like this and treat it as a safe update:
 
 ```java
-// Anti-pattern: có ID nhưng không mang CAS đã lưu.
+// Anti-pattern: has ID but carries no saved CAS.
 CourseProgressDocument detached = new CourseProgressDocument(
     "progress::acme::learner-17::java-101",
     "acme", "learner-17", "java-101"
@@ -627,13 +627,13 @@ detached.recordProgress(7);
 repository.save(detached);
 ```
 
-Với entity có `@Version Long version = null`, thao tác có thể đi theo đường **insert**, dù database đã có document ID đó. Nếu controller tự gán version dự đoán cũng không đúng vì CAS do Couchbase quản lý.
+For an entity with `@Version Long version = null`, the operation may take the **insert** path even though the document ID already exists in the database. Having the controller assign a guessed version is also wrong because CAS is managed by Couchbase.
 
-Cách ứng dụng cập nhật phụ thuộc vào **hợp đồng đồng thời của API**.
+How the application updates depends on the **API's concurrency contract**.
 
-### 12.1. Command áp dụng trên bản hiện tại
+### 12.1. Commands Applied to the Current Version
 
-Nếu một command được cho phép “áp dụng lên trạng thái mới nhất”, service có thể đọc entity rồi sửa:
+If a command is permitted to "apply onto the latest state", the service can read the entity and modify it:
 
 ```java
 public CourseProgressDocument recordCurrent(String id, int lessons) {
@@ -645,11 +645,11 @@ public CourseProgressDocument recordCurrent(String id, int lessons) {
 }
 ```
 
-Tuy nhiên, đây **không phải** cách bảo vệ snapshot người dùng đã xem 15 phút trước. Nó chỉ đảm bảo giữa `findById` và `save` không có writer khác sửa document mà không bị phát hiện qua CAS.
+However, this does **not** protect the snapshot a user viewed 15 minutes ago. It only guarantees that between `findById` and `save`, no other writer modified the document undetected by CAS.
 
-### 12.2. Command phải giữ phiên bản client đã xem
+### 12.2. Commands That Must Preserve the Version Seen by the Client
 
-Nếu giao diện cho người dùng sửa một snapshot, API nên trả một token phiên bản opaque (ví dụ `ETag`) khi GET và yêu cầu `If-Match` khi PUT.
+If a UI lets users edit a snapshot, the API should return an opaque version token (e.g., `ETag`) on GET and require `If-Match` on PUT.
 
 ```http
 GET /api/progress/acme/learner-17/java-101
@@ -668,59 +668,59 @@ Content-Type: application/json
 {"completedLessons":7}
 ```
 
-Server phải:
+The server must:
 
-1. Xác thực và kiểm tra quyền đối với tenant/document.
-2. Giải mã/kiểm tra token phiên bản từ client theo định dạng riêng của API.
-3. Đọc phiên bản document hiện hành.
-4. So với **phiên bản client đã xem**, không bỏ qua token.
-5. Nếu không khớp, từ chối theo tiền điều kiện, thường `412 Precondition Failed`.
-6. Nếu khớp, sửa entity đã đọc và `save` với CAS để bảo vệ race giữa kiểm tra và ghi.
+1. Authenticate and check permissions for the tenant/document.
+2. Decode/validate the client's version token per the API's own format.
+3. Read the current document version.
+4. Compare against **the version the client saw**, never ignoring the token.
+5. On mismatch, reject with a precondition error, typically `412 Precondition Failed`.
+6. On match, modify the loaded entity and `save` with CAS to guard against races between check and write.
 
-Chuỗi `opaque-version` là placeholder minh họa, không phải biểu diễn CAS do Couchbase tự phát hành thành HTTP header. Không vận chuyển CAS 64 bit qua một số JavaScript có thể mất độ chính xác; dùng mã hóa chuỗi đã được quy định rõ.
+The string `opaque-version` is an illustrative placeholder, not a CAS representation automatically issued by Couchbase as an HTTP header. Never transport a 64-bit CAS through a JavaScript number that can lose precision; use a well-defined string encoding.
 
-**Không lấy CAS mới nhất rồi im lặng cập nhật payload của form cũ.** Như vậy dễ ghi đè dữ liệu thay đổi từ trước khi request bắt đầu.
+**Do not fetch the latest CAS and silently apply an old form's payload.** Doing so easily overwrites data modified before the request even started.
 
-## 13. Xung đột, lỗi trùng ID, not-found và timeout phải được phân biệt
+## 13. Conflicts, Duplicate-ID Errors, Not-Found, and Timeouts Must Be Distinguished
 
-Khi Spring Data/Couchbase xác định một entity là mới hay đã lưu, một thao tác ghi còn phụ thuộc **trạng thái database tại thời điểm thực hiện**. Các lỗi vì thế có ý nghĩa khác nhau:
+Even after Spring Data/Couchbase determines whether an entity is new or existing, a write still depends on **database state at execution time**. Errors carry distinct meanings:
 
-| Trường hợp | Thao tác có thể gặp | Điều cần hiểu | Cách xử lý |
+| Case | Likely Operation | What to Understand | Handling |
 | --- | --- | --- | --- |
-| Entity versioned mới, ID chưa tồn tại | Insert | Tạo mới hợp lệ | Trả bản đã lưu và ID |
-| Entity versioned mới, ID đã tồn tại | Insert | Key bị chiếm | Xác minh duplicate/retry, báo conflict nếu khác yêu cầu |
-| Entity versioned cũ, CAS khớp | Replace | Bản snapshot vẫn còn hiện hành | Ghi thành công, nhận CAS mới |
-| Entity versioned cũ, CAS stale | Replace | Writer khác đã đổi document | Optimistic conflict; đọc lại/merge có chủ đích |
-| Entity versioned cũ, document bị xóa/hết TTL | Replace | Không còn document ở key này | Phân loại not-found hoặc conflict tùy API |
-| Không có version, save ngoài transaction | Upsert | Tạo hoặc thay nội dung | Không tự bảo vệ lost update |
-| Lỗi mạng sau ghi | Không biết chắc thao tác đã commit | Không thể suy ra chưa lưu | Đọc lại/đối soát trước khi retry |
-| Sai collection | Find/save tại nơi không đúng | ID có thể giống nhưng document khác | Sửa cấu hình bucket/scope/collection |
-| Sai quyền tenant | Bị từ chối hoặc nguy cơ rò rỉ | Không phải lỗi new/existing | Kiểm tra authentication/authorization |
+| New versioned entity, ID absent | Insert | Valid creation | Return saved entity and ID |
+| New versioned entity, ID present | Insert | Key occupied | Check duplicate/retry; report conflict if distinct request |
+| Existing versioned entity, CAS matches | Replace | Snapshot still current | Write succeeds; receive new CAS |
+| Existing versioned entity, stale CAS | Replace | Another writer changed document | Optimistic conflict; re-read/merge intentionally |
+| Existing versioned entity, document deleted/TTL expired | Replace | No document at this key | Classify not-found or conflict per API |
+| Unversioned, save outside transaction | Upsert | Creates or replaces content | No automatic lost-update protection |
+| Network error after write | Unknown whether committed | Cannot assume not saved | Re-read/reconcile before retrying |
+| Wrong collection | Find/save in wrong place | ID may match but different document | Fix bucket/scope/collection configuration |
+| Wrong tenant permissions | Rejected or leak risk | Not a new/existing error | Check authentication/authorization |
 
-### 13.1. CAS conflict không phải bằng chứng “entity không tồn tại”
+### 13.1. A CAS Conflict Is Not Proof That "The Entity Does Not Exist"
 
-Khi `replace` với version cũ bị từ chối, điều đó thường có nghĩa document đã **thay đổi**. Có thể document vẫn tồn tại nhưng đang mang body/metadata mới. Không khởi tạo entity mới với cùng key và version null như một “cách sửa”, vì insert sẽ bị trùng hoặc làm sai quy tắc nghiệp vụ.
+When `replace` with an old version is rejected, it usually means the document **changed**. The document likely still exists with newer body/metadata. Never create a new entity with the same key and `version = null` as a "fix" — insert will hit a duplicate key or break business rules.
 
-Ngược lại, document not-found không tự có nghĩa một yêu cầu tạo mới trước đó chưa từng thành công: document có thể đã bị xóa, hết TTL hoặc được chuyển collection.
+Conversely, document not-found does not automatically mean a prior creation never succeeded: the document may have been deleted, hit its TTL, or moved collections.
 
-### 13.2. Timeout có thể xảy ra sau commit
+### 13.2. Timeouts Can Occur After Commit
 
-Ví dụ:
+For example:
 
 ```text
-T0: save(entity) gửi insert K
-T1: Couchbase ghi thành công
-T2: Mạng ngắt trước khi client nhận kết quả
-T3: Client nghĩ save thất bại và dựng entity khác
+T0: save(entity) sends insert K
+T1: Couchbase writes successfully
+T2: Network drops before client receives result
+T3: Client assumes save failed and constructs another entity
 ```
 
-Nếu T3 dùng UUID mới, có thể tạo trùng thực thể dưới key khác. Nếu cùng key và version null, insert lại có thể bị trùng — đây không nhất thiết là lỗi dữ liệu, mà có thể là dấu hiệu lần đầu đã thành công.
+If T3 uses a new UUID, it can create a duplicate entity under a different key. With the same key and `version = null`, re-inserting can hit a duplicate-key error — not necessarily bad data, but possibly a sign the first attempt succeeded.
 
-Để xử lý an toàn, dùng key ổn định/idempotency record, tra cứu trạng thái đã lưu, xác minh identity và chỉ thực hiện lại tác dụng nghiệp vụ khi đã biết quy tắc recovery.
+To handle this safely, use a deterministic key or idempotency record, look up persisted state, verify identity, and re-run business side effects only under known recovery rules.
 
-## 14. Spring Data Repository, `CouchbaseTemplate` và SDK trực tiếp
+## 14. Spring Data Repository, `CouchbaseTemplate`, and Direct SDK
 
-Nhiều ứng dụng kết hợp ba tầng API. Chúng có những điểm giao nhau nhưng không nên coi là hoàn toàn thay thế được cho nhau.
+Many applications combine these three API layers. They overlap but should not be treated as interchangeable drop-ins.
 
 ### 14.1. Repository
 
@@ -731,17 +731,17 @@ public interface CourseProgressRepository
         extends CouchbaseRepository<CourseProgressDocument, String> {}
 ```
 
-Repository thuận tiện cho các thao tác CRUD theo entity và tích hợp mapping/optimistic locking của Spring Data khi cấu hình đúng.
+Repositories are convenient for entity CRUD operations and integrate Spring Data mapping and optimistic locking when properly configured.
 
 ### 14.2. `CouchbaseTemplate`
 
-`CouchbaseTemplate` cung cấp các thao tác ánh xạ entity và fluent operations. Riêng `CouchbaseOperations.save` được tài liệu hóa về hành vi khác nhau tùy có `@Version` và transaction. Hãy đối chiếu **đúng overload** và phiên bản sử dụng, không suy đoán từ tên phương thức.
+`CouchbaseTemplate` provides entity-mapped operations and fluent operations. Specifically, `CouchbaseOperations.save` documents different behavior depending on `@Version` and transactions. Check the **exact overload** and version in use rather than guessing from method names.
 
-Một số fluent operation như `insertById`, `replaceById`, `upsertById` biểu đạt ý định rõ hơn; không mặc nhiên cho rằng mọi đường thao tác đều tự áp dụng logic của `save`.
+Fluent operations such as `insertById`, `replaceById`, and `upsertById` express intent more explicitly; do not assume every operational path applies the exact same logic as `save`.
 
 ### 14.3. Couchbase Java SDK
 
-SDK KV làm việc với document ID, body và CAS. Nó **không đọc annotation `@Version` trên Java class Spring Data**.
+The KV SDK works with document IDs, payloads, and CAS. It **does not inspect `@Version` annotations on Spring Data Java classes**.
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -755,27 +755,27 @@ public void updateWithCas(Collection collection, String key) {
 
     body.put("completedLessons", 7);
 
-    // Dùng đúng CAS của body đã đọc.
+    // Use the exact CAS of the read body.
     collection.replace(
         key, body, replaceOptions().cas(read.cas()));
 }
 ```
 
-Đây là một minh họa KV độc lập, không phải cách thay thế mù mọi logic business. Khi dùng SDK trực tiếp xen kẽ repository, phải bảo đảm body, metadata loại entity, TTL và collection tương thích để mapping hoạt động.
+This is a standalone KV illustration, not a blind replacement for business logic. When mixing direct SDK calls with repositories, make sure payload structure, entity type metadata, expiry, and collection match so mapping continues to work.
 
-**SDK `upsert(key, body)` không tự bảo vệ lost update** chỉ vì class Java ở một lớp khác có `@Version`.
+**SDK `upsert(key, body)` does not automatically prevent lost updates** just because a Java class in another layer carries `@Version`.
 
-### 14.4. SQL++ cũng có đường cập nhật riêng
+### 14.4. SQL++ Also Has Its Own Update Path
 
-Một câu SQL++ `UPDATE` trực tiếp có thể làm thay đổi document, khiến CAS mà repository đã đọc trở nên stale. Nhưng annotation `@Version` của entity không tự trở thành điều kiện trên mọi câu SQL++ do ứng dụng viết.
+A direct SQL++ `UPDATE` statement can modify a document, rendering the CAS read by a repository stale. Yet an entity's `@Version` annotation is not automatically injected as a predicate into every SQL++ query the application writes.
 
-Khi dùng SQL++ để lọc theo `tenantId` hoặc `courseId`, cần các trường tương ứng trong body và chỉ mục phù hợp. Truy vấn theo index không thể thay thế việc xác minh tính mới/cũ bằng một token CAS tại thời điểm ghi KV.
+When filtering by `tenantId` or `courseId` in SQL++, you need the corresponding fields in the JSON body and proper indexes. Index-based querying cannot replace verifying freshness via a CAS token at KV write time.
 
-## 15. Reactive API: mỗi lần subscription có thể thực hiện lại hành động
+## 15. Reactive API: Every Subscription Can Re-execute the Action
 
-Với `ReactiveCouchbaseRepository`, logic nhận biết phiên bản entity vẫn cần được tôn trọng. Một publisher có thể được subscribe lại hoặc retry, nên phải tránh tạo entity với **key khác** cho cùng yêu cầu logic mỗi lần chạy lại.
+With `ReactiveCouchbaseRepository`, entity version detection still applies. A publisher may be resubscribed or retried, so avoid generating an entity with a **different key** for the same logical request on each re-execution.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -792,7 +792,7 @@ public Mono<CourseProgressDocument> recordProgress(
 
     return repository.findById(id)
         .switchIfEmpty(Mono.error(
-            new IllegalStateException("Tiến độ chưa tồn tại")))
+            new IllegalStateException("Progress does not exist")))
         .flatMap(entity -> {
             entity.recordProgress(completedLessons);
             return repository.save(entity);
@@ -800,97 +800,97 @@ public Mono<CourseProgressDocument> recordProgress(
 }
 ```
 
-Đây là phác thảo một method service; cần đặt nó trong class/bean thích hợp và thực hiện kiểm tra quyền tenant trước khi thao tác.
+This sketches a service method; place it inside an appropriate class/bean and enforce tenant permissions before acting.
 
-Khi gọi `retryWhen(...)`:
+When calling `retryWhen(...)`:
 
-- Retry **chỉ bước `save(staleEntity)`** có thể tiếp tục dùng version cũ.
-- Retry **cả bước tải → kiểm tra → lưu** có thể tải CAS mới, nhưng chỉ an toàn nếu phép biến đổi có thể được tái áp dụng sau khi kiểm tra điều kiện nghiệp vụ.
-- Retry một thao tác **tạo mới** không nên sinh UUID mới mỗi lần subscribe.
-- Các side effect như gửi email, charge hoặc publish event có thể bị gọi lại; chúng cần idempotency/outbox riêng.
+- Retrying **only `repository.save(staleEntity)`** keeps using the old version.
+- Retrying **the full load → validate → save** sequence fetches a fresh CAS, but is safe only if the transformation can be reapplied after rechecking business preconditions.
+- Retrying a **creation** operation must not generate a new UUID on each subscription.
+- Side effects such as sending emails, charging payments, or publishing events can run again; they need separate idempotency/outbox handling.
 
-**Reactive không tự khiến một yêu cầu idempotent hoặc một thao tác đa document thành transaction.**
+**Reactive programming does not make a request idempotent or turn multi-document operations into a transaction.**
 
-## 16. TTL và vòng đời entity không phải một thứ
+## 16. TTL and Entity Lifecycle Are Not the Same Thing
 
-Giả sử một `CourseProgressDocument` có TTL:
+Suppose a `CourseProgressDocument` has a TTL:
 
 ```text
-T0: Repository đọc K, version=c0
-T1: Document K hết hạn
-T2: Service gọi save(entity c0)
+T0: Repository reads K, version=c0
+T1: Document K expires
+T2: Service calls save(entity c0)
 ```
 
-Một entity có `@Version = c0` vẫn được xem là đã mang phiên bản cũ, nhưng **document vật lý đã biến mất**. Thao tác replace có thể thất bại vì not-found. Không được tự sửa version thành null rồi insert mới nếu API chỉ có ý định cập nhật một tiến độ hiện hành.
+An entity with `@Version = c0` is still considered to hold a prior version, yet **the physical document is gone**. The `replace` operation can fail with not-found. Do not reset `version` to `null` and insert a fresh document if the API is intended strictly to update active progress.
 
-Nếu nghiệp vụ cho phép tạo lại sau TTL, phải đặt điều kiện rõ: đây là **document mới** hay tiếp tục **cùng thực thể nghiệp vụ**? Cần kiểm tra idempotency, dữ liệu sự kiện cũ và việc tái sử dụng key.
+If the business permits recreating after TTL, clarify the rule: is this a **new document** or a continuation of **the same business entity**? Check idempotency, stale events, and key reuse.
 
-Cũng phải kiểm tra cách lệnh ghi xử lý expiry. CAS bảo vệ phiên bản, không tự bảo đảm TTL được bảo toàn hoặc gia hạn đúng chính sách.
+Also inspect how write commands handle expiry. CAS protects the version; it does not guarantee TTL is preserved or extended per business policy.
 
-## 17. Transaction và tính nguyên tử nhiều document
+## 17. Transactions and Multi-Document Atomicity
 
-Nhận biết entity mới và `@Version` đều không thay thế transaction.
+Neither new-entity detection nor `@Version` replaces transactions.
 
-Ví dụ tạo Enrollment và PaymentReservation:
+Consider creating an Enrollment and a PaymentReservation:
 
 ```text
 enrollment::acme::e-101
 payment-reservation::acme::e-101
 ```
 
-Hai entity đều có `version == null`. Nếu lưu Enrollment thành công nhưng lưu PaymentReservation thất bại, hệ thống có thể có trạng thái nửa chừng.
+Both entities have `version == null`. If saving Enrollment succeeds while saving PaymentReservation fails, the system is left in a partial state.
 
-Khi cần tất cả thay đổi cùng commit, cân nhắc **distributed ACID transactions** theo khả năng hỗ trợ của Couchbase và Spring Data, hoặc quy trình state machine/outbox/compensation có kiểm soát. Không suy diễn rằng hai lần `save` trong Java tự trở thành atomic chỉ nhờ cả hai có `@Version`.
+When all changes must commit together, consider **distributed ACID transactions** as supported by Couchbase and Spring Data, or a controlled state-machine/outbox/compensation workflow. Do not assume two Java `save` calls become atomic simply because both entities carry `@Version`.
 
-Một transaction có thể retry callback; không đặt side effect ngoài DB không-idempotent trong callback có thể bị gọi lại.
+A transaction can retry its callback; avoid non-idempotent external side effects inside callbacks that may be re-invoked.
 
-**Durability** cũng khác optimistic locking: CAS xác nhận token phiên bản còn phù hợp để ghi, còn durability xác định mức cam kết bền vững của mutation. Cả hai phải được chọn theo SLA nghiệp vụ.
+**Durability** also differs from optimistic locking: CAS checks whether the version token still allows writing, whereas durability specifies the persistence/replication guarantee for the mutation. Choose both according to business SLAs.
 
-## 18. Thêm `@Version` cho entity cũ: kế hoạch chuyển đổi
+## 18. Adding `@Version` to Legacy Entities: Migration Plan
 
-Một hệ thống legacy có thể đang dùng entity **không version**, và `save` ngoài transaction thực hiện upsert. Sau đó team muốn thêm `@Version Long version` để chống ghi đè.
+A legacy system may be using **unversioned** entities where `save` outside transactions performs `upsert`. Later the team adds `@Version Long version` to prevent overwrites.
 
-Cần chuẩn bị:
+Prepare the following steps:
 
-1. **Khảo sát đường ghi**: repository, template, SDK, SQL++, job nền, listener và các batch update.
-2. **Thêm `@Version` đúng package** vào entity và kiểm tra mapping CAS khi đọc document cũ.
-3. **Kiểm thử create** với document ID chưa tồn tại: version null và đường insert.
-4. **Kiểm thử update** trên document legacy: entity được tải phải có CAS hiện hành để đường replace hoạt động.
-5. **Kiểm thử conflict**: hai bản đọc cùng CAS, writer thứ hai không được ghi đè.
-6. **Kiểm thử DTO mapping**: builder, copy constructor, serializer và request handler không làm mất version.
-7. **Kiểm thử writer còn dùng SDK**: nếu vẫn upsert không CAS, nó có thể phá giả định optimistic locking.
-8. **Theo dõi production**: số lỗi trùng key, optimistic conflict, retry, latency, TTL và lỗi not-found tăng bất thường.
-9. **Có rollback plan** phù hợp khi các service còn dùng hai phiên bản phần mềm với chính sách ghi khác nhau.
+1. **Audit all write paths:** repositories, templates, SDK calls, SQL++, background jobs, listeners, and batch updates.
+2. **Add `@Version` from the right package** to the entity and verify CAS mapping when reading existing legacy documents.
+3. **Test creation** with non-existent document IDs: `version = null` and the insert path.
+4. **Test updates** on legacy documents: loaded entities must carry current CAS so the replace path works.
+5. **Test conflicts:** two reads with the same CAS; the second writer must not overwrite.
+6. **Test DTO mapping:** builders, copy constructors, serializers, and request handlers must not strip `version`.
+7. **Audit writers still using the SDK:** if any still call `upsert` without CAS, they can break optimistic locking assumptions.
+8. **Monitor production:** watch for unusual spikes in duplicate-key errors, optimistic conflicts, retries, latency, TTL expirations, and not-found errors.
+9. **Prepare a rollback plan** while services run two software versions with differing write policies.
 
-Không cần tự điền số phiên bản lần đầu bằng `1` cho mọi document chỉ vì vừa thêm annotation. CAS đã thuộc metadata của Couchbase; framework đọc và ánh xạ nó khi load theo đường hỗ trợ.
+You do not need to backfill a version number like `1` into every document just because you added the annotation. CAS already lives in Couchbase metadata; the framework reads and maps it when loading through supported paths.
 
-Cũng không cần đổi document ID chỉ để thêm `@Version`. Đây là thay đổi cách quản lý ghi trên **cùng document**, không phải migration namespace trừ khi có ràng buộc khác.
+Nor do you need to change document IDs just to add `@Version`. This changes write concurrency control on **the same documents**, not a namespace migration unless other constraints require it.
 
-## 19. Test thật để phân biệt new/existing
+## 19. Real Tests to Distinguish New vs. Existing Entities
 
-Tầng unit test có thể xác minh constructor đặt version null và business method hoạt động đúng. Nhưng những điều kiện insert/replace/CAS cần **integration test với Couchbase và đúng phiên bản thư viện**.
+Unit tests can verify constructors leave `version` null and domain methods behave properly. However, insert/replace/CAS behavior requires **integration tests against Couchbase and your exact library versions**.
 
-### 19.1. Ma trận kiểm thử theo trạng thái
+### 19.1. State-Based Test Matrix
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Tạo entity có ID cấp sẵn, `@Version = null` | Insert khi key chưa có |
-| Tạo entity mới trùng ID đang có | Không ghi đè, báo lỗi duplicate |
-| Đọc entity đã có qua repository | Version nhận CAS của document |
-| Save entity đã đọc và chưa bị thay đổi | Replace thành công, version mới |
-| Hai entity tải cùng phiên bản, save A rồi B | B bị từ chối do stale CAS |
-| Dựng entity mới từ DTO với cùng ID, thiếu version | Không được coi là update an toàn |
-| Entity có `@Version = 0` | Nhánh insert theo API Couchbase đã nêu |
-| Entity không version, save ngoài transaction | Hành vi upsert được kiểm thử và hiểu rõ |
-| Entity không version, save trong transaction | Kiểm tra nhánh insert theo API đang dùng |
-| Sau khi document hết TTL | Xử lý not-found, không tự upsert để che lỗi |
-| SDK upsert xen kẽ repository | Test phát hiện khả năng lost update |
-| Reactive publisher bị subscribe lại | Không sinh bản ghi nghiệp vụ mới ngoài ý định |
-| Persistable.isNew() tùy biến | Kiểm tra mapping/callback và hành vi ghi thực tế |
-| Hai collection dùng cùng ID | Phân biệt hai document vật lý |
-| Mất mạng sau insert | Recovery dùng key ổn định và đối soát trạng thái |
+| Create entity with pre-assigned ID, `@Version = null` | Inserts when key is absent |
+| Create new entity colliding with existing ID | Does not overwrite; reports duplicate error |
+| Read existing entity via repository | `version` receives document CAS |
+| Save read, unmodified-on-server entity | Replace succeeds; new version returned |
+| Two entities loaded at same version, save A then B | B rejected due to stale CAS |
+| Construct new entity from DTO with same ID, missing version | Must not be treated as a safe update |
+| Entity with `@Version = 0` | Takes insert branch per documented Couchbase API |
+| Unversioned entity, save outside transaction | Upsert behavior tested and understood |
+| Unversioned entity, save inside transaction | Verify insert branch per version in use |
+| After document expires via TTL | Handled as not-found; no silent upsert hiding error |
+| SDK `upsert` interleaved with repository | Test exposes potential lost update |
+| Reactive publisher resubscribed | Does not unintentionally spawn duplicate records |
+| Custom `Persistable.isNew()` | Verify actual mapping/callback and write behavior |
+| Two collections using same ID | Treated as two distinct physical documents |
+| Network loss after insert | Recovery uses deterministic key and reconciles state |
 
-### 19.2. Pseudocode integration test: version null và duplicate insert
+### 19.2. Integration Test Pseudocode: Null Version and Duplicate Insert
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -898,7 +898,7 @@ import org.junit.jupiter.api.Test;
 
 class CourseProgressLifecycleTest {
 
-    // Fixture thực tế inject repository và tạo/cleanup test data.
+    // Real fixture injects repository and sets up/cleans up test data.
     private CourseProgressRepository repository;
 
     @Test
@@ -916,9 +916,9 @@ class CourseProgressLifecycleTest {
 }
 ```
 
-Mã minh họa trên **chưa chạy độc lập**: test fixture phải cấu hình bean repository và xóa dữ liệu cũ, tránh trùng key giữa lần chạy. Không gọi test thành công nếu chưa có môi trường Couchbase thực tế.
+The snippet above **is not runnable standalone**: the test fixture must configure the repository bean and clean up prior data to avoid key collisions across runs. Never claim tests pass without a real Couchbase environment.
 
-### 19.3. Pseudocode integration test: hai snapshot cùng CAS
+### 19.3. Integration Test Pseudocode: Two Snapshots Sharing CAS
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -932,7 +932,7 @@ class CourseProgressConflictTest {
     void staleSnapshotMustNotOverwrite() {
         String id = "progress::test::learner-b::java-101";
 
-        // Arrange: insert mới trong fixture test, dữ liệu phải sạch.
+        // Arrange: fresh insert in test fixture; data must be clean.
         repository.save(new CourseProgressDocument(
             id, "test", "learner-b", "java-101"));
 
@@ -957,84 +957,84 @@ class CourseProgressConflictTest {
 }
 ```
 
-Đây là **khung kiểm thử**, không phải class JUnit hoàn chỉnh với dependency injection. Khi triển khai phải phù hợp exception translation và vòng đời version của phiên bản Spring Data Couchbase thực tế. Việc đọc cả `a` và `b` **trước khi A ghi** là điều kiện quan trọng để thật sự tạo stale snapshot.
+This is a **test skeleton**, not a full JUnit class with dependency injection. When implementing it, match the exception translation and version lifecycle of your actual Spring Data Couchbase version. Reading both `a` and `b` **before A writes** is essential to genuinely produce a stale snapshot.
 
-### 19.4. Test tương tác với `CouchbaseTemplate.save`
+### 19.4. Testing `CouchbaseTemplate.save` Behavior
 
-Nên có riêng một integration test chứng minh bảng ở phần 4 cho dependency thực tế:
+Maintain a dedicated integration test verifying the Section 4 table against your actual dependencies:
 
 ```text
 Versioned, version null -> INSERT
 Versioned, version CAS  -> REPLACE
 Unversioned, no txn     -> UPSERT
-Unversioned, in txn     -> kiểm tra INSERT theo hợp đồng version đang dùng
+Unversioned, in txn     -> verify INSERT per the contract of the version in use
 ```
 
-Không chỉ assert “save không ném exception”. Hãy assert document tồn tại, body sau thao tác, version được cập nhật và document không bị ghi đè trái phép khi xảy ra tranh chấp.
+Do not merely assert "save throws no exception". Assert document existence, post-operation body, updated version, and that no unauthorized overwrite occurs under contention.
 
-## 20. Bài tập tình huống: một progress bị tạo nhiều lần
+## 20. Case Study Exercise: Progress Created Multiple Times
 
-Một hệ thống khóa học có API:
+A course system exposes an API:
 
 ```http
 POST /tenants/acme/learners/learner-17/courses/java-101/progress
 ```
 
-Key của tiến độ là:
+The progress key is:
 
 ```text
 progress::acme::learner-17::java-101
 ```
 
-Có ba luồng thực thi:
+Three execution flows occur:
 
-- Request A dựng entity mới với ID như trên và `@Version Long version = null`.
-- Request B đồng thời dựng entity mới với **cùng ID** và version null.
-- Worker C trước đó đã tải document tiến độ cũ, giữ một CAS có thể đã stale.
+- Request A builds a new entity with the ID above and `@Version Long version = null`.
+- Request B concurrently builds a new entity with **the same ID** and `version = null`.
+- Worker C previously loaded an older progress document and holds a potentially stale CAS.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tại sao A và B đều là Java object mới nhưng không thể đều tạo thành công cùng document ID trong một collection?
-2. Với `@Version = null`, `save` chọn insert hay replace?
-3. Nếu A tạo thành công, B phải xử lý duplicate key như thế nào để không ghi đè A?
-4. Worker C phải dùng thông tin nào khi cập nhật để tránh lost update?
-5. Nếu document đã hết TTL, C có nên tự reset version rồi gọi save không?
-6. Nếu bỏ `@Version` khỏi entity, `save` ngoài transaction còn bảo vệ lost update giống trước không?
-7. Nếu API cần chống request lặp sau timeout, tại sao vẫn cần idempotency hoặc business key ổn định?
+1. Why can A and B both be brand-new Java objects yet not both succeed in creating the same document ID in one collection?
+2. With `@Version = null`, does `save` choose insert or replace?
+3. If A succeeds in creating it, how must B handle the duplicate-key error without overwriting A?
+4. What information must Worker C use when updating to prevent a lost update?
+5. If the document expired via TTL, should C reset `version` and call `save`?
+6. If `@Version` is removed from the entity, does `save` outside a transaction still protect against lost updates as before?
+7. If the API must prevent duplicate requests after timeouts, why are an idempotency key or stable business key still needed?
 
-**Gợi ý giải:** A và B cùng tranh một ID; insert nguyên tử cho một request thành công, request kia nhận lỗi key đã tồn tại. `@Version=null` biểu thị chưa có CAS và đi theo nhánh insert trong Couchbase save. B nên đọc document hiện tại, xác minh tenant/identity và xác định đây là retry hay conflict; không chuyển sang upsert mù. C dùng CAS đã đọc và bị từ chối nếu stale; sau đó đọc lại và đánh giá lại quy tắc nghiệp vụ. TTL có thể làm document biến mất, nên cần policy tái tạo rõ ràng. Nếu bỏ `@Version`, ngoài transaction save dùng upsert và không tự kiểm tra CAS. Retry sau timeout phải giữ cùng request/business identity.
+**Solution hints:** A and B contend for one ID; atomic insert lets one succeed while the other gets a document-exists error. `@Version = null` indicates no CAS and takes the insert branch in Couchbase `save`. B should read the current document, verify tenant/identity, and decide whether it is a retry or conflict — never switch blindly to upsert. C uses its observed CAS and is rejected if stale, then re-reads and re-evaluates business rules. TTL expiration can remove the document, requiring an explicit recreation policy. Removing `@Version` causes out-of-transaction `save` to use `upsert` with no CAS check. Retries after timeouts must preserve the same request/business identity.
 
-## 21. Checklist trước khi triển khai
+## 21. Pre-Deployment Checklist
 
-1. Đã tách rõ Java object mới, entity `isNew` và document đang tồn tại trong collection?
-2. Đã import đúng `org.springframework.data.annotation.Id` và `org.springframework.data.annotation.Version`?
-3. Entity có ID ổn định và `@Version` với kiểu phù hợp, chẳng hạn `Long`?
-4. Đã hiểu `@Version=null/0` chọn insert và version khác 0 chọn replace trong đường save Couchbase?
-5. Đã hiểu entity **không version** dùng upsert ngoài transaction và insert trong transaction theo tài liệu API?
-6. Có biết đường repository/template nào đang chạy và version dependency đã được khóa?
-7. Có kiểm tra document ID được cấp sẵn nhưng version null không gây ghi đè document cũ?
-8. Có xử lý lỗi duplicate khi create và optimistic conflict khi update theo hai chính sách khác nhau?
-9. Có phân biệt not-found do xóa/TTL với stale CAS và timeout?
-10. Có tránh `existsById → save` như một cơ chế khóa cạnh tranh?
-11. Có giữ token CAS khi entity bị copy bởi builder/DTO/mapper hoặc khi gọi save từ API?
-12. Nếu dùng `Persistable.isNew()`, đã bảo đảm lifecycle flag và mapping thật đúng?
-13. Có tránh tự cộng hoặc gán bừa version trong Java?
-14. Controller có dùng ETag/If-Match khi cần bảo vệ phiên bản mà người dùng đã xem?
-15. Các writer qua SDK, SQL++ và `CouchbaseTemplate` có tôn trọng chính sách concurrent update?
-16. Reactive retry có đọc lại CAS, kiểm tra bất biến và không tạo ID mới khi resubscribe?
-17. Với nhiều document, có transaction hoặc workflow nhất quán riêng?
-18. Có kiểm tra tenant/authorization độc lập với key và version?
-19. Có integration test cho insert, replace, duplicate, stale snapshot và TTL?
-20. Có metric cho tỷ lệ insert trùng, CAS conflict, timeout và retry?
+1. Have you clearly separated a newly allocated Java object, `isNew` entity state, and an existing document in the collection?
+2. Did you import the right `org.springframework.data.annotation.Id` and `org.springframework.data.annotation.Version`?
+3. Does the entity have a stable ID and `@Version` of an appropriate type such as `Long`?
+4. Do you understand that `@Version = null` or `0` selects `insert`, while non-zero selects `replace` in Couchbase's `save` path?
+5. Do you understand that an **unversioned** entity uses `upsert` outside a transaction and `insert` inside a transaction per the API docs?
+6. Do you know which repository/template paths run and are dependency versions pinned?
+7. Have you verified that pre-assigned IDs with `version = null` do not overwrite existing documents?
+8. Are duplicate errors on create and optimistic conflicts on update handled with distinct policies?
+9. Are not-found errors due to deletion/TTL distinguished from stale CAS and timeouts?
+10. Have you avoided `existsById → save` as a concurrency guard?
+11. Is the CAS token preserved when entities are copied by builders/DTOs/mappers or saved via APIs?
+12. If using `Persistable.isNew()`, are lifecycle flags and mapping verified thoroughly?
+13. Do you avoid manually incrementing or assigning arbitrary versions in Java?
+14. Do controllers use `ETag`/`If-Match` when protecting the version a user viewed?
+15. Do SDK, SQL++, and `CouchbaseTemplate` writers respect the concurrent update policy?
+16. Do reactive retries re-read CAS, recheck invariants, and avoid generating new IDs on resubscription?
+17. For multiple documents, do you use transactions or a separate consistency workflow?
+18. Are tenant/authorization checks enforced independently of keys and versions?
+19. Are there integration tests for insert, replace, duplicates, stale snapshots, and TTL?
+20. Are metrics tracked for duplicate inserts, CAS conflicts, timeouts, and retries?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Core Concepts / Entity State Detection Strategies](https://docs.spring.io/spring-data/couchbase/reference/6.2/repositories/core-concepts.html): mô tả cách nhận biết entity mới qua `@Id`, `@Version` và `Persistable`.
-- [Spring Data Couchbase API — CouchbaseOperations.save](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/CouchbaseOperations.html): hợp đồng lựa chọn `insert`, `replace` hoặc `upsert` phụ thuộc version và transaction.
-- [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): các thao tác template, sub-document và CAS.
-- [Spring Data Commons — Persistable](https://docs.spring.io/spring-data/couchbase/reference/data-commons/api/java/org/springframework/data/domain/Persistable.html): giao diện `getId()`/`isNew()` và lưu ý property access.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): insert-if-absent, replace, upsert, CAS và lỗi KV.
+- [Spring Data Couchbase — Core Concepts / Entity State Detection Strategies](https://docs.spring.io/spring-data/couchbase/reference/6.2/repositories/core-concepts.html): describes new-entity detection via `@Id`, `@Version`, and `Persistable`.
+- [Spring Data Couchbase API — CouchbaseOperations.save](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/CouchbaseOperations.html): contract for selecting `insert`, `replace`, or `upsert` depending on version and transactions.
+- [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): template operations, sub-documents, and CAS.
+- [Spring Data Commons — Persistable](https://docs.spring.io/spring-data/couchbase/reference/data-commons/api/java/org/springframework/data/domain/Persistable.html): `getId()`/`isNew()` interface and property-access considerations.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): insert-if-absent, replace, upsert, CAS, and KV exceptions.
 
-## Kết luận
+## Conclusion
 
-**Nhận biết entity mới không phải kiểm tra document đã tồn tại trong Couchbase.** Trong Spring Data Couchbase, `@Id` xác định khóa, còn `@Version` gắn entity với CAS của phiên bản đã lưu. Theo hợp đồng `CouchbaseOperations.save`, một entity có version `null` hoặc `0` đi vào nhánh **insert**, trong khi entity đã có CAS khác `0` đi vào nhánh **replace**; thiếu `@Version`, save ngoài transaction thường dùng **upsert**. Hiểu rõ sự khác biệt này giúp tránh hai lỗi đối nghịch: tưởng object có ID là đã lưu rồi ghi đè dữ liệu cũ, hoặc dựng lại entity thiếu CAS rồi cố cập nhật một document hiện hữu. Hãy dùng version đúng cách, thiết kế create/update/idempotency tách biệt và kiểm chứng đường repository, template, SDK, transaction, reactive qua integration test với Couchbase.
+**New-entity detection is not the same as checking whether a document exists in Couchbase.** In Spring Data Couchbase, `@Id` identifies the key, while `@Version` binds the entity to the saved version's CAS. Under the `CouchbaseOperations.save` contract, an entity with version `null` or `0` takes the **insert** branch, whereas an entity with a non-zero CAS takes the **replace** branch; without `@Version`, saving outside a transaction typically uses **upsert**. Understanding this distinction prevents two opposite bugs: assuming an object with an ID is already persisted and overwriting existing data, or constructing an entity without CAS and attempting to update an existing document. Use `@Version` properly, design creation, updates, and idempotency separately, and verify repository, template, SDK, transaction, and reactive paths through integration tests against Couchbase.

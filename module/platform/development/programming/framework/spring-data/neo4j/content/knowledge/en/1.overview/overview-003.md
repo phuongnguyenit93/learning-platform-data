@@ -1,12 +1,12 @@
-# Bản đồ khái niệm: node, label, relationship, property, entity và repository
+# Concept Map: Node, Label, Relationship, Property, Entity, and Repository
 
-Spring Data Neo4j (SDN) giúp ứng dụng Java làm việc với cơ sở dữ liệu đồ thị Neo4j thông qua các lớp miền, annotation và repository của Spring Data. Để sử dụng đúng, cần phân biệt hai lớp khái niệm: **mô hình đồ thị mà Neo4j lưu trữ** và **mô hình đối tượng mà ứng dụng Java sử dụng**.
+Spring Data Neo4j (SDN) enables Java applications to work with the Neo4j graph database through Spring Data domain classes, annotations, and repositories. To use it properly, you need to distinguish between two conceptual layers: **the graph model stored by Neo4j** and **the object model used by the Java application**.
 
-Neo4j lưu dữ liệu dưới dạng node và relationship. Label phân loại node; property lưu các giá trị trên node hoặc relationship. Trong ứng dụng, SDN ánh xạ cấu trúc đó thành entity Java và cung cấp repository để đọc, ghi dữ liệu. Repository và entity là khái niệm của tầng ứng dụng; chúng không phải thành phần vật lý của đồ thị.
+Neo4j stores data as nodes and relationships. Labels classify nodes; properties store values on nodes or relationships. In the application, SDN maps that structure into Java entities and provides repositories to read and write data. Repositories and entities are application-layer concepts; they are not physical components of the graph.
 
-## 1. Nhìn tổng thể
+## 1. Big Picture
 
-Ví dụ một người tham gia một dự án. Người và dự án là hai node; `WORKS_ON` là relationship nối chúng. Vai trò và ngày bắt đầu có thể được lưu thành property của relationship.
+Consider a person participating in a project. The person and the project are two nodes; `WORKS_ON` is the relationship connecting them. Their role and start date can be stored as properties on the relationship.
 
 ```mermaid
 flowchart LR
@@ -16,26 +16,26 @@ flowchart LR
     P --> R --> J
 ```
 
-| Khái niệm | Thuộc về | Ý nghĩa | Cách thể hiện thường gặp trong SDN |
+| Concept | Belongs To | Meaning | Typical Representation in SDN |
 |---|---|---|---|
-| Node | Neo4j | Một thực thể hoặc đối tượng trong đồ thị | Một lớp Java có `@Node` |
-| Label | Neo4j | Nhóm hoặc phân loại node | Label chính được khai báo qua `@Node` |
-| Relationship | Neo4j | Liên kết có hướng giữa hai node | Một trường có `@Relationship` |
-| Property | Neo4j | Cặp tên và giá trị gắn với node hoặc relationship | Trường Java; có thể đổi tên bằng `@Property` |
-| Entity | Spring Data / Java | Đối tượng miền được SDN ánh xạ với dữ liệu đồ thị | Lớp Java, thường được đánh dấu `@Node` |
-| Repository | Spring Data | Cổng thao tác dữ liệu theo kiểu miền | Interface kế thừa `Neo4jRepository` |
+| Node | Neo4j | An entity or object in the graph | A Java class annotated with `@Node` |
+| Label | Neo4j | A group or classification of nodes | Primary label declared via `@Node` |
+| Relationship | Neo4j | A directed link between two nodes | A field annotated with `@Relationship` |
+| Property | Neo4j | A key-value pair attached to a node or relationship | Java field; can be renamed with `@Property` |
+| Entity | Spring Data / Java | A domain object mapped by SDN to graph data | Java class, usually annotated with `@Node` |
+| Repository | Spring Data | A domain-oriented gateway for data operations | An interface extending `Neo4jRepository` |
 
-## 2. Node: đối tượng được lưu trong đồ thị
+## 2. Node: Objects Stored in the Graph
 
-**Node** là đơn vị dữ liệu cơ bản của Neo4j. Một node có thể đại diện cho người dùng, sản phẩm, đơn hàng, địa điểm, tài khoản hoặc bất kỳ đối tượng nào cần được kết nối với đối tượng khác.
+A **Node** is the fundamental unit of data in Neo4j. A node can represent a user, product, order, location, account, or any object that needs to be connected to other objects.
 
-Node có thể chứa:
+A node can contain:
 
-- Một hoặc nhiều label để phân loại node.
-- Các property mô tả node, chẳng hạn `id`, `name`, `email`.
-- Các relationship nối node đó với những node khác.
+- One or more labels to classify the node.
+- Properties describing the node, such as `id`, `name`, `email`.
+- Relationships connecting that node to other nodes.
 
-Trong SDN, một lớp Java được đánh dấu `@Node` để khai báo rằng các đối tượng của lớp đó được ánh xạ với node. Ví dụ:
+In SDN, a Java class is annotated with `@Node` to declare that objects of that class are mapped to nodes. For example:
 
 ```java
 @Node("Person")
@@ -50,9 +50,9 @@ public class Person {
 }
 ```
 
-Khi SDN ánh xạ một đối tượng `Person`, node tương ứng có label chính `Person`; các trường `id`, `name` và `email` được ánh xạ thành property theo quy tắc mapping. Ví dụ trên lược bỏ constructor, getter và setter để tập trung vào cấu trúc dữ liệu.
+When SDN maps a `Person` object, the corresponding node has the primary label `Person`; the fields `id`, `name`, and `email` are mapped to properties according to mapping rules. The example above omits constructors, getters, and setters to focus on the data structure.
 
-`@Id` xác định thuộc tính định danh mà SDN dùng để nhận diện entity. Nếu dùng mã nghiệp vụ như `person-1024`, ứng dụng phải bảo đảm mã đó duy nhất. Nên tạo unique constraint tương ứng trong Neo4j để bảo vệ tính duy nhất ở tầng dữ liệu:
+`@Id` identifies the identifier property that SDN uses to recognize the entity. If using a business code such as `person-1024`, the application must ensure that the code is unique. A corresponding unique constraint should be created in Neo4j to enforce uniqueness at the data layer:
 
 ```cypher
 CREATE CONSTRAINT person_id IF NOT EXISTS
@@ -60,15 +60,15 @@ FOR (p:Person)
 REQUIRE p.id IS UNIQUE;
 ```
 
-SDN cũng hỗ trợ cơ chế sinh định danh. Dù dùng loại định danh nào, hãy phân biệt định danh nội bộ của Neo4j với mã nghiệp vụ mà hệ thống công khai cho API hoặc tích hợp bên ngoài. Mã nghiệp vụ ổn định thường phù hợp hơn khi cần tham chiếu lâu dài giữa các hệ thống.
+SDN also supports identifier generation mechanisms. Regardless of which identifier type is used, distinguish Neo4j's internal identifier from business codes that the system exposes to APIs or external integrations. Stable business codes are usually better suited for long-term references across systems.
 
-## 3. Label: phân loại node
+## 3. Label: Classifying Nodes
 
-**Label** là nhãn gắn trên node để cho biết node thuộc nhóm nào. Ví dụ `Person`, `Project`, `Product` hoặc `Order`. Label giúp câu truy vấn Cypher xác định loại node cần tìm và giúp Neo4j áp dụng index hoặc constraint cho một nhóm node.
+A **Label** is a tag attached to a node to indicate which group it belongs to, such as `Person`, `Project`, `Product`, or `Order`. Labels help Cypher queries identify which node types to search and help Neo4j apply indexes or constraints to a group of nodes.
 
-Trong SDN, `@Node("Person")` khai báo label chính cho lớp `Person`. Nếu không chỉ định label, SDN có thể dùng tên lớp làm label mặc định. Label là phần cấu trúc của node, không phải property; vì vậy `:Person` trong Cypher khác với `{type: "Person"}`.
+In SDN, `@Node("Person")` declares the primary label for the `Person` class. If no label is specified, SDN can use the class name as the default label. A label is part of the node's structure, not a property; therefore `:Person` in Cypher is different from `{type: "Person"}`.
 
-Hai cách biểu diễn sau không tương đương:
+The following two representations are not equivalent:
 
 ```cypher
 (:Person {name: "An"})
@@ -78,21 +78,21 @@ Hai cách biểu diễn sau không tương đương:
 (:Entity {type: "Person", name: "An"})
 ```
 
-Ở ví dụ đầu, `Person` là label. Ở ví dụ sau, node mang label `Entity`, còn `Person` chỉ là giá trị của property `type`. Việc chọn label hay property phụ thuộc vào cách ứng dụng phân loại và truy vấn dữ liệu. Nếu các nhóm node có cấu trúc và quy tắc truy vấn khác nhau, label riêng thường diễn đạt mô hình rõ ràng hơn.
+In the first example, `Person` is a label. In the second example, the node carries the label `Entity`, while `Person` is merely the value of the `type` property. Choosing between a label and a property depends on how the application classifies and queries data. If node groups have distinct structures and query rules, separate labels usually express the model more clearly.
 
-Một node Neo4j có thể mang nhiều label. Khi dùng nhiều label trong mô hình SDN, cần khai báo hoặc quản lý chúng theo cơ chế mapping phù hợp với phiên bản SDN đang dùng; không nên giả định một trường property thông thường tự động trở thành label.
+A Neo4j node can carry multiple labels. When using multiple labels in an SDN model, declare or manage them according to the mapping mechanism appropriate for the SDN version in use; do not assume a regular property field automatically becomes a label.
 
-## 4. Relationship: mô tả liên kết giữa các node
+## 4. Relationship: Describing Links Between Nodes
 
-**Relationship** là liên kết giữa hai node. Mỗi relationship có một type và có hướng từ node bắt đầu đến node kết thúc. Ví dụ:
+A **Relationship** is a link between two nodes. Each relationship has a type and a direction from a start node to an end node. For example:
 
 ```cypher
 (person:Person)-[:WORKS_ON]->(project:Project)
 ```
 
-Đọc từ trái sang phải: một node `Person` có relationship `WORKS_ON` hướng tới một node `Project`. Các type thường được đặt theo tên hành động hoặc ý nghĩa nghiệp vụ, chẳng hạn `PLACED`, `CONTAINS`, `FOLLOWS` hoặc `MEMBER_OF`.
+Reading from left to right: a `Person` node has a `WORKS_ON` relationship pointing toward a `Project` node. Types are typically named after actions or domain meanings, such as `PLACED`, `CONTAINS`, `FOLLOWS`, or `MEMBER_OF`.
 
-Trong entity SDN, trường có annotation `@Relationship` khai báo một quan hệ mà entity tham gia:
+In an SDN entity, a field annotated with `@Relationship` declares a relationship in which the entity participates:
 
 ```java
 @Node("Person")
@@ -106,22 +106,22 @@ public class Person {
 }
 ```
 
-`direction` được hiểu tương đối với node đang được ánh xạ. `OUTGOING` nghĩa là relationship đi từ node `Person` tới node đích; `INCOMING` nghĩa là relationship đi vào node `Person`. Nếu bỏ qua `direction`, SDN mặc định dùng `OUTGOING`.
+`direction` is interpreted relative to the node currently being mapped. `OUTGOING` means the relationship goes from the `Person` node to the target node; `INCOMING` means the relationship points into the `Person` node. If `direction` is omitted, SDN defaults to `OUTGOING`.
 
-Trong mô hình đồ thị, relationship luôn có hướng. Khi muốn truy vấn theo cả hai chiều trong Cypher, có thể viết pattern không chỉ rõ chiều:
+In the graph model, relationships are always directed. When you want to query in either direction in Cypher, you can write a pattern without specifying directionality:
 
 ```cypher
 MATCH (a:Person)-[:KNOWS]-(b:Person)
 RETURN a, b
 ```
 
-Pattern trên tìm liên kết `KNOWS` giữa hai node bất kể hướng lưu trữ. Điều này không biến relationship trong cơ sở dữ liệu thành liên kết vô hướng.
+The pattern above finds `KNOWS` links between two nodes regardless of stored direction. This does not turn the relationship in the database into an undirected link.
 
-### Relationship có property
+### Relationships with Properties
 
-Không phải mọi thông tin liên quan đến một mối liên kết đều thuộc về node đầu hoặc node cuối. Ví dụ, `role` và `since` mô tả vai trò và thời điểm một người bắt đầu tham gia dự án. Đây là thông tin của chính relationship `WORKS_ON`.
+Not all information associated with a link belongs to the start node or the end node. For example, `role` and `since` describe a person's role and when they started participating in a project. This is information belonging to the `WORKS_ON` relationship itself.
 
-Neo4j cho phép relationship có property. Trong SDN, có thể biểu diễn loại relationship này bằng lớp được đánh dấu `@RelationshipProperties`. Trường `@TargetNode` chỉ node đích của relationship:
+Neo4j allows relationships to have properties. In SDN, this type of relationship can be represented using a class annotated with `@RelationshipProperties`. A `@TargetNode` field points to the relationship's target node:
 
 ```java
 @RelationshipProperties
@@ -139,7 +139,7 @@ public class ProjectMembership {
 }
 ```
 
-Entity nguồn khai báo tập các đối tượng relationship properties:
+The source entity declares a collection of relationship properties objects:
 
 ```java
 @Node("Person")
@@ -153,15 +153,15 @@ public class Person {
 }
 ```
 
-Ở đây, `ProjectMembership` đại diện cho relationship cùng các property của nó; `Project` là node đích. `@RelationshipId` là định danh relationship do SDN quản lý để nhận diện liên kết khi ánh xạ. Không nên dùng giá trị này như mã nghiệp vụ công khai.
+Here, `ProjectMembership` represents the relationship along with its properties; `Project` is the target node. `@RelationshipId` is a relationship identifier managed by SDN to identify the link during mapping. This value should not be used as a public business code.
 
-## 5. Property: dữ liệu mô tả node hoặc relationship
+## 5. Property: Data Describing a Node or Relationship
 
-**Property** là cặp tên và giá trị gắn với node hoặc relationship. Ví dụ, node `Person` có thể có `name`, `email`; relationship `WORKS_ON` có thể có `role`, `since`.
+A **Property** is a name-value pair attached to a node or relationship. For example, a `Person` node can have `name` and `email`; a `WORKS_ON` relationship can have `role` and `since`.
 
-Property có kiểu dữ liệu và giá trị. Neo4j hỗ trợ các kiểu giá trị cơ bản và danh sách giá trị; SDN chuyển đổi giữa các kiểu Java được hỗ trợ và kiểu dữ liệu của Neo4j. Với kiểu tùy chỉnh hoặc cấu trúc phức tạp, ứng dụng cần chọn cách chuyển đổi phù hợp thay vì giả định mọi object Java đều được lưu trực tiếp thành một property.
+Properties have a data type and a value. Neo4j supports basic value types and lists of values; SDN converts between supported Java types and Neo4j data types. For custom types or complex structures, the application must choose an appropriate conversion strategy rather than assuming any Java object can be stored directly as a property.
 
-Thông thường, tên trường Java và tên property trong Neo4j giống nhau. Dùng `@Property` khi cần ánh xạ sang tên khác:
+Normally, the Java field name and the property name in Neo4j are the same. Use `@Property` when you need to map to a different name:
 
 ```java
 @Node("Person")
@@ -175,32 +175,32 @@ public class Person {
 }
 ```
 
-Trường `name` trong Java khi đó được lưu dưới property `display_name`. Tên property cần nhất quán với dữ liệu hiện có và các câu truy vấn Cypher viết thủ công.
+The Java field `name` is then stored under the `display_name` property. Property names must remain consistent with existing data and hand-written Cypher queries.
 
-Hãy đặt property theo ý nghĩa nghiệp vụ, chọn kiểu dữ liệu phù hợp và tránh lưu cùng một thông tin ở nhiều nơi nếu không có quy tắc đồng bộ rõ ràng. Các property thường xuyên dùng để tìm kiếm hoặc ràng buộc duy nhất nên được xem xét tạo index hoặc constraint thích hợp.
+Name properties according to domain meaning, choose appropriate data types, and avoid storing the same piece of information in multiple places without clear synchronization rules. Properties frequently used for lookups or uniqueness enforcement should be considered for appropriate indexes or constraints.
 
-## 6. Entity: mô hình Java ánh xạ với đồ thị
+## 6. Entity: Java Model Mapped to the Graph
 
-**Entity** là đối tượng miền trong ứng dụng. Với SDN, lớp entity mô tả node và những relationship mà ứng dụng muốn ánh xạ. Entity thường có định danh, các trường property và các trường tham chiếu tới entity khác hoặc tới lớp relationship properties.
+An **Entity** is a domain object in the application. With SDN, an entity class describes a node and the relationships the application wants to map. An entity typically has an identifier, property fields, and fields referencing other entities or relationship properties classes.
 
-Ví dụ, `Person` và `Project` là hai entity node. `ProjectMembership` là lớp mô tả relationship có property. Khi nhìn từ Java, chúng là các object và trường tham chiếu; khi nhìn từ Neo4j, chúng tương ứng với node, relationship và property.
+For example, `Person` and `Project` are two node entities. `ProjectMembership` is a class describing a relationship with properties. Seen from Java, they are objects and reference fields; seen from Neo4j, they correspond to nodes, relationships, and properties.
 
-| Mô hình Java | Mô hình Neo4j |
+| Java Model | Neo4j Model |
 |---|---|
-| Lớp `Person` có `@Node("Person")` | Node mang label `Person` |
-| Trường `String name` | Property `name` trên node |
-| Trường `Set<Project>` có `@Relationship` | Các relationship nối tới node `Project` |
-| Lớp `ProjectMembership` có `@RelationshipProperties` | Relationship cùng các property của nó |
-| Trường `Project project` có `@TargetNode` | Node đích của relationship |
-| Trường định danh có `@Id` | Property được SDN dùng để nhận diện entity, hoặc định danh được cấu hình theo cơ chế sinh ID |
+| `Person` class with `@Node("Person")` | Node carrying the `Person` label |
+| `String name` field | `name` property on the node |
+| `Set<Project>` field with `@Relationship` | Relationships connecting to `Project` nodes |
+| `ProjectMembership` class with `@RelationshipProperties` | Relationship along with its properties |
+| `Project project` field with `@TargetNode` | Target node of the relationship |
+| Identifier field with `@Id` | Property used by SDN to identify the entity, or an identifier configured via an ID generation mechanism |
 
-Entity là góc nhìn đối tượng của ứng dụng, không phải bản sao tự động của toàn bộ đồ thị. Một entity chỉ thể hiện những property và relationship được mô hình hóa, đồng thời dữ liệu thực tế được tải còn phụ thuộc vào truy vấn và cách SDN ánh xạ kết quả. Vì vậy, không nên giả định đọc một entity sẽ tự động tải mọi node có thể đi tới từ node đó.
+An entity is the application's object-oriented view, not an automatic copy of the entire graph. An entity only exposes the properties and relationships that are modeled, and the actual data loaded also depends on the query and how SDN maps the results. Therefore, do not assume that reading one entity will automatically load every node reachable from that node.
 
-Khi thiết kế entity, hãy xác định rõ node nào là đối tượng chính của thao tác, relationship nào cần dùng trong nghiệp vụ và độ sâu dữ liệu cần đọc. Với đồ thị có nhiều liên kết hoặc chu trình, việc mô hình hóa mọi chiều tham chiếu hai chiều có thể làm object graph lớn và khó kiểm soát.
+When designing entities, clearly determine which node is the primary target of the operation, which relationships are needed in the business flow, and how deep the data needs to be read. In graphs with many connections or cycles, modeling bidirectional references everywhere can make the object graph large and difficult to control.
 
-## 7. Repository: cổng truy cập dữ liệu theo entity
+## 7. Repository: Entity-Oriented Data Access Gateway
 
-**Repository** là abstraction của Spring Data để ứng dụng thực hiện thao tác dữ liệu mà không phải viết lại các thao tác CRUD phổ biến. Với SDN, repository thường kế thừa `Neo4jRepository<Entity, IdType>`.
+A **Repository** is a Spring Data abstraction enabling the application to perform data operations without rewriting common CRUD logic. With SDN, a repository typically extends `Neo4jRepository<Entity, IdType>`.
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, String> {
@@ -212,15 +212,15 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-`Neo4jRepository<Person, String>` khai báo repository quản lý entity `Person` có kiểu định danh `String`. Repository thừa hưởng các thao tác như lưu, tìm theo ID và xóa. Phương thức `findByEmail` minh họa derived query: Spring Data suy ra truy vấn từ tên phương thức và thuộc tính entity. `@Query` dùng khi cần viết Cypher trực tiếp.
+`Neo4jRepository<Person, String>` declares a repository managing the `Person` entity with identifier type `String`. The repository inherits operations such as save, find by ID, and delete. The `findByEmail` method illustrates a derived query: Spring Data derives the query from the method name and entity properties. `@Query` is used when you need to write Cypher directly.
 
-Ví dụ Cypher trong `@Query` chỉ trả về node `p`. Nếu phương thức cần ánh xạ thêm relationship hoặc node liên quan, câu truy vấn phải trả về cấu trúc đồ thị cần thiết cho kết quả đó. Việc một node xuất hiện trong kết quả không đồng nghĩa tất cả relationship của node sẽ tự động có mặt.
+The Cypher example in `@Query` only returns node `p`. If a method needs to map additional relationships or related nodes, the query must return the graph structure required for that result. The mere appearance of a node in the result does not mean all of its relationships will automatically be present.
 
-Repository phù hợp với thao tác theo entity và các truy vấn miền thường dùng. Khi cần điều khiển Cypher chi tiết, trả về dữ liệu tổng hợp hoặc ánh xạ một projection riêng, có thể dùng `@Query` hoặc `Neo4jClient` tùy mức độ kiểm soát cần thiết.
+Repositories are well suited for entity-based operations and common domain queries. When fine-grained Cypher control, aggregated data returns, or custom projection mapping are needed, `@Query` or `Neo4jClient` can be used depending on the required level of control.
 
-## 8. Ghép các khái niệm thành một mô hình hoàn chỉnh
+## 8. Putting the Concepts Together into a Complete Model
 
-Đoạn mã dưới đây tổng hợp các khái niệm trong ví dụ người tham gia dự án. Các lớp đã lược bỏ constructor, getter, setter và import để làm rõ vai trò của annotation.
+The code below brings together the concepts from the person-participating-in-project example. The classes omit constructors, getters, setters, and imports to highlight the role of the annotations.
 
 ```java
 @Node("Person")
@@ -266,7 +266,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Có thể hình dung dữ liệu Neo4j tương ứng như sau:
+The corresponding Neo4j data can be visualized as follows:
 
 ```cypher
 CREATE (p:Person {
@@ -284,7 +284,7 @@ CREATE (p)-[:WORKS_ON {
 }]->(pr)
 ```
 
-Truy vấn relationship và property bằng Cypher:
+Querying the relationship and properties with Cypher:
 
 ```cypher
 MATCH (p:Person {id: 'person-1024'})-[r:WORKS_ON]->(pr:Project)
@@ -294,41 +294,41 @@ RETURN p.name AS person,
        pr.name AS project
 ```
 
-Đối chiếu hai cách nhìn:
+Comparing the two perspectives:
 
-- `Person` và `Project` là node trong Neo4j, được biểu diễn bằng hai lớp `@Node` trong Java.
-- `Person` và `Project` là label; `id`, `name`, `email_address` là property của node.
-- `WORKS_ON` là type của relationship; `role` và `since` là property của relationship.
-- `ProjectMembership` là lớp Java giúp SDN ánh xạ relationship có property.
-- `PersonRepository` cung cấp giao diện để ứng dụng thao tác với entity `Person`.
+- `Person` and `Project` are nodes in Neo4j, represented by two `@Node` classes in Java.
+- `Person` and `Project` are labels; `id`, `name`, and `email_address` are node properties.
+- `WORKS_ON` is the relationship type; `role` and `since` are relationship properties.
+- `ProjectMembership` is the Java class that helps SDN map a relationship with properties.
+- `PersonRepository` provides the interface for the application to operate on the `Person` entity.
 
-## 9. Luồng làm việc và các điểm cần kiểm soát
+## 9. Workflow and Control Points
 
-Một luồng dữ liệu điển hình trong ứng dụng Spring gồm các bước sau:
+A typical data flow in a Spring application consists of the following steps:
 
-1. **Thiết kế đồ thị:** xác định các loại node, label, relationship, hướng liên kết và property theo nghiệp vụ.
-2. **Khai báo entity:** tạo lớp `@Node`, định danh bằng `@Id`, ánh xạ property và khai báo relationship bằng `@Relationship`.
-3. **Khai báo repository:** kế thừa `Neo4jRepository` cho các thao tác phổ biến; bổ sung derived query hoặc `@Query` cho truy vấn cụ thể.
-4. **Thực hiện nghiệp vụ:** service gọi repository hoặc client phù hợp. Có thể đặt các thao tác cần tính nhất quán trong một phương thức `@Transactional` để chúng tham gia cùng transaction Neo4j.
-5. **Kiểm tra truy vấn:** xác nhận dữ liệu trả về đúng hình dạng cần ánh xạ, sau đó xem kế hoạch thực thi bằng `EXPLAIN` hoặc `PROFILE` khi cần tối ưu.
+1. **Design the graph:** identify node types, labels, relationships, link directions, and properties based on business requirements.
+2. **Declare entities:** create `@Node` classes, identify them with `@Id`, map properties, and declare relationships with `@Relationship`.
+3. **Declare repositories:** extend `Neo4jRepository` for common operations; add derived queries or `@Query` for specific queries.
+4. **Execute business logic:** services call the appropriate repository or client. Operations requiring consistency can be placed in a `@Transactional` method so they participate in the same Neo4j transaction.
+5. **Verify queries:** confirm that returned data has the right shape for mapping, then inspect execution plans with `EXPLAIN` or `PROFILE` when optimization is needed.
 
-Một số nguyên tắc giúp mô hình dễ bảo trì và truy vấn hiệu quả:
+Several principles help keep the model maintainable and queries efficient:
 
-- Chọn label và relationship type theo ngôn ngữ nghiệp vụ; dùng tên nhất quán giữa entity và Cypher.
-- Xác định hướng relationship từ entity sở hữu trường quan hệ. Chỉ khai báo tham chiếu ở nhiều phía khi đã hiểu cách SDN ánh xạ và cập nhật các liên kết đó.
-- Đưa dữ liệu mô tả mối liên kết vào relationship properties khi dữ liệu đó phụ thuộc vào chính mối liên kết, chẳng hạn vai trò, thời điểm tham gia hoặc số lượng.
-- Dùng `@Id` với định danh ổn định và bảo đảm tính duy nhất bằng constraint phù hợp trong Neo4j.
-- Chỉ tải những node và relationship cần cho use case. Tránh truy vấn đường đi không giới hạn hoặc trả về một đồ thị lớn khi màn hình chỉ cần vài thuộc tính.
-- Tạo index cho các property thường xuyên được dùng để tìm kiếm; dùng constraint khi cần bảo đảm tính duy nhất hoặc tính hợp lệ.
-- Dùng transaction cho nhóm thao tác phải thành công hoặc thất bại cùng nhau. Không tách các bước phụ thuộc lẫn nhau thành nhiều transaction độc lập nếu điều đó làm sai quy tắc nghiệp vụ.
+- Choose labels and relationship types using domain terminology; use consistent names across entities and Cypher.
+- Define relationship direction from the entity owning the relationship field. Only declare references on multiple sides once you understand how SDN maps and updates those links.
+- Put link-descriptive data into relationship properties when that data depends on the link itself, such as role, join date, or quantity.
+- Use `@Id` with stable identifiers and enforce uniqueness with appropriate constraints in Neo4j.
+- Load only the nodes and relationships needed for the use case. Avoid unbounded path queries or returning a large graph when the screen only needs a few attributes.
+- Create indexes for properties frequently used for searching; use constraints when uniqueness or validity must be enforced.
+- Use transactions for groups of operations that must succeed or fail together. Do not split interdependent steps into separate independent transactions if doing so violates business rules.
 
-## 10. Tự kiểm tra mức độ hiểu
+## 10. Self-Check Your Understanding
 
-1. `Person` trong `@Node("Person")` là label hay property? Vì sao?
-2. Trong `(p:Person)-[:WORKS_ON]->(pr:Project)`, node nào là node nguồn và `WORKS_ON` có hướng nào?
-3. Nếu `role` mô tả vai trò của một người trong một dự án, nên đặt property này trên node `Person`, node `Project` hay relationship `WORKS_ON`?
-4. `@RelationshipProperties` và `@TargetNode` phối hợp với nhau để biểu diễn phần nào của đồ thị?
-5. `Neo4jRepository<Person, String>` cho biết những thông tin gì về entity và định danh?
-6. Vì sao một câu truy vấn Cypher trả về node `Person` chưa chắc đã cung cấp đủ dữ liệu cho mọi relationship được khai báo trong entity?
+1. Is `Person` in `@Node("Person")` a label or a property? Why?
+2. In `(p:Person)-[:WORKS_ON]->(pr:Project)`, which node is the source node and which direction does `WORKS_ON` point?
+3. If `role` describes a person's role in a project, should this property be placed on the `Person` node, the `Project` node, or the `WORKS_ON` relationship?
+4. Which part of the graph do `@RelationshipProperties` and `@TargetNode` work together to represent?
+5. What information does `Neo4jRepository<Person, String>` convey about the entity and its identifier?
+6. Why might a Cypher query returning a `Person` node not necessarily provide enough data for every relationship declared in the entity?
 
-Khi trả lời được các câu hỏi này, người học có thể đọc một mô hình SDN và lần theo mối liên hệ từ lớp Java tới node, label, property, relationship và repository tương ứng trong Neo4j.
+Once you can answer these questions, you can read an SDN model and trace the correspondence from Java classes to their matching nodes, labels, properties, relationships, and repositories in Neo4j.

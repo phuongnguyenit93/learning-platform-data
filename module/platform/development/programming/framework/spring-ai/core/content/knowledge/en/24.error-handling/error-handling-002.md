@@ -1,112 +1,112 @@
-# Phân biệt lỗi có thể thử lại với lỗi cần sửa yêu cầu
+# Distinguishing Retryable Errors from Errors Requiring Request Fixes
 
-Khi ứng dụng Spring Boot gọi model qua Spring AI, request có thể thất bại vì mạng gián đoạn, provider quá tải, vượt rate limit, API key sai, model không hỗ trợ tham số hoặc prompt vượt giới hạn. Những lỗi này không có cùng cách khắc phục. Retry chỉ hữu ích khi nguyên nhân có khả năng tự hết; nếu request hoặc cấu hình sai, gửi lại nguyên request thường chỉ lặp lại lỗi và làm tăng độ trễ, chi phí.
+When a Spring Boot application calls a model through Spring AI, a request can fail due to network interruptions, provider overload, rate limit exhaustion, invalid API keys, unsupported parameters, or prompts exceeding limits. These errors do not share the same remedy. Retrying only helps when the root cause can resolve on its own; if the request or configuration is wrong, resending the same request typically repeats the failure while increasing latency and cost.
 
-Spring AI có hai exception tổng quát để biểu diễn tính tạm thời của lỗi truy cập model: `TransientAiException` và `NonTransientAiException`. Tuy nhiên, hành vi retry thực tế còn phụ thuộc integration, SDK của provider, HTTP client và cấu hình ứng dụng. Vì vậy, cần phân loại lỗi ở đúng tầng và kiểm tra tài liệu của provider đang dùng.
+Spring AI provides two general exceptions to represent the transience of model access errors: `TransientAiException` and `NonTransientAiException`. However, actual retry behavior also depends on the integration, provider SDK, HTTP client, and application configuration. Therefore, you must classify errors at the right layer and consult the documentation for the provider you use.
 
-Bài này thuộc module SPRING_AI_CORE, tập trung tích hợp `ChatModel`, `ChatClient`, `Prompt` và các provider vào ứng dụng Spring Boot, đồng thời xử lý lỗi, kiểm thử và quan sát đầu ra không tất định. Các ví dụ API tham chiếu Spring AI 2.1.x.
+This lesson belongs to the SPRING_AI_CORE module, focusing on integrating `ChatModel`, `ChatClient`, `Prompt`, and providers into Spring Boot applications, as well as error handling, testing, and observing non-deterministic outputs. API examples reference Spring AI 2.1.x.
 
-## 1. Hai nhóm lỗi chính
+## 1. Two Primary Error Categories
 
-### 1.1. Lỗi có thể thử lại (transient)
+### 1.1. Retryable Errors (Transient)
 
-Lỗi transient là lỗi mà cùng một thao tác có thể thành công nếu thử lại sau một khoảng thời gian mà không cần thay đổi request. Nguyên nhân thường nằm ở trạng thái tạm thời của mạng hoặc dịch vụ:
+A transient error is one where the same operation might succeed if retried after a delay without modifying the request. The cause typically lies in a temporary network or service state:
 
-- Kết nối bị reset hoặc tạm thời không thiết lập được.
-- Read timeout hoặc gateway timeout.
-- Provider trả HTTP 500, 502, 503 hoặc 504.
-- HTTP 429 do giới hạn tốc độ tạm thời, nếu quota có thể phục hồi sau thời gian chờ.
-- Provider đang triển khai, bảo trì hoặc quá tải trong thời gian ngắn.
+- Connection reset or temporarily unable to establish.
+- Read timeout or gateway timeout.
+- Provider returns HTTP 500, 502, 503, or 504.
+- HTTP 429 due to temporary rate limiting, if quota recovers after waiting.
+- Provider undergoing deployment, maintenance, or brief overload.
 
-Transient không có nghĩa chắc chắn retry sẽ thành công. Nó chỉ có nghĩa retry có cơ sở hợp lý sau khi áp dụng backoff và giới hạn số lần.
+Transient does not guarantee that a retry will succeed. It only means retrying is reasonably justified after applying backoff and attempt caps.
 
-### 1.2. Lỗi không thể khắc phục bằng cách gửi lại nguyên request (non-transient)
+### 1.2. Errors That Cannot Be Resolved by Resending the Same Request (Non-Transient)
 
-Lỗi non-transient thường tiếp tục xảy ra cho đến khi ứng dụng sửa input, quyền, cấu hình hoặc lựa chọn model:
+Non-transient errors typically keep failing until the application fixes the input, permissions, configuration, or model selection:
 
-- Prompt rỗng, sai định dạng hoặc vi phạm giới hạn đầu vào.
-- Context vượt giới hạn token của model.
-- Tham số không được model hỗ trợ hoặc nằm ngoài phạm vi hợp lệ.
-- API key sai, hết hạn hoặc thiếu quyền.
-- Tên model không tồn tại hoặc không được tài khoản bật.
-- Request dùng modality hoặc response format mà endpoint không hỗ trợ.
-- Structured output không thể chuyển đổi vì dữ liệu không hợp lệ.
+- Empty or malformed prompt, or prompt violating input limits.
+- Context exceeding the model's token limit.
+- Parameter unsupported by the model or outside valid bounds.
+- Invalid, expired, or under-privileged API key.
+- Non-existent model name or model not enabled for the account.
+- Request using a modality or response format unsupported by the endpoint.
+- Structured output failing conversion due to invalid data.
 
-Một số lỗi cần sửa prompt; một số cần sửa cấu hình hoặc quyền truy cập. Cả hai đều không nên được retry vô hạn với cùng request.
+Some errors require fixing the prompt; others require fixing configuration or access permissions. Neither should be retried infinitely with the same request.
 
-## 2. Phân biệt retry với sửa yêu cầu
+## 2. Distinguishing Retrying from Fixing the Request
 
-Bảng sau giúp chọn hành động ban đầu. Đây là hướng dẫn tổng quát; mã lỗi và error code của provider mới là căn cứ cuối cùng.
+The following table helps choose an initial action. This is general guidance; the provider's status and error codes remain the final authority.
 
-| Tình huống | Phân loại thường gặp | Hành động phù hợp |
+| Scenario | Common Classification | Appropriate Action |
 |---|---|---|
-| Connection reset, DNS tạm thời, read timeout | Transient | Retry giới hạn với backoff |
-| HTTP 500/502/503/504 | Thường transient | Retry theo retry budget và deadline |
-| HTTP 429 do rate limit | Có thể transient | Tôn trọng `Retry-After`, giảm tốc độ và thử lại |
-| HTTP 429 do quota đã cạn | Cần chờ quota hoặc thay đổi gói | Không retry liên tục; báo quota/circuit state |
-| HTTP 400 do JSON hoặc tham số sai | Non-transient | Sửa request hoặc options |
-| Context length exceeded | Non-transient cho request hiện tại | Rút gọn context, chia tài liệu hoặc chọn model phù hợp |
-| HTTP 401/403 | Non-transient | Kiểm tra API key, project, scope và quyền |
-| HTTP 404 model không tồn tại | Non-transient | Sửa tên model hoặc quyền truy cập model |
-| HTTP 413 payload quá lớn | Non-transient | Giảm kích thước file hoặc chia request |
-| HTTP 422 validation/policy | Thường non-transient | Sửa nội dung hoặc xử lý refusal theo policy |
-| Response parse thất bại | Thường không phải lỗi mạng | Kiểm tra output converter/schema; sửa prompt hoặc format |
+| Connection reset, transient DNS, read timeout | Transient | Bounded retry with backoff |
+| HTTP 500/502/503/504 | Usually transient | Retry within retry budget and deadline |
+| HTTP 429 due to rate limit | Possibly transient | Respect `Retry-After`, throttle rate, and retry |
+| HTTP 429 due to exhausted quota | Must wait for quota or change plan | Do not retry continuously; report quota/circuit state |
+| HTTP 400 due to invalid JSON or parameter | Non-transient | Fix request or options |
+| Context length exceeded | Non-transient for current request | Trim context, chunk documents, or choose a suitable model |
+| HTTP 401/403 | Non-transient | Check API key, project, scope, and permissions |
+| HTTP 404 model not found | Non-transient | Fix model name or model access permissions |
+| HTTP 413 payload too large | Non-transient | Reduce file size or split request |
+| HTTP 422 validation/policy | Usually non-transient | Fix content or handle refusal per policy |
+| Response parsing failed | Usually not a network error | Check output converter/schema; fix prompt or format |
 
-Không chỉ dựa vào HTTP status. Một provider có thể dùng 400 cho nhiều loại lỗi khác nhau hoặc dùng 429 cho cả rate limit lẫn quota. Hãy đọc error code và response body có cấu trúc của provider trong adapter, rồi ánh xạ thành loại lỗi ứng dụng.
+Do not rely solely on HTTP status. A provider might use 400 for many distinct errors or use 429 for both rate limits and quotas. Read the provider's error code and structured response body in the adapter, then map them to application error types.
 
-## 3. Exception hierarchy của Spring AI
+## 3. Spring AI Exception Hierarchy
 
-Spring AI cung cấp hai exception trong package `org.springframework.ai.retry`:
+Spring AI provides two exceptions in the `org.springframework.ai.retry` package:
 
-- `TransientAiException`: lỗi truy cập model được xem là tạm thời; một lần gọi sau có thể thành công mà không cần sửa request.
-- `NonTransientAiException`: lỗi truy cập model không tạm thời; retry cùng thao tác thường tiếp tục thất bại cho đến khi nguyên nhân được sửa.
+- `TransientAiException`: a model access error considered temporary; a subsequent call may succeed without changing the request.
+- `NonTransientAiException`: a non-temporary model access error; retrying the same operation typically keeps failing until the root cause is fixed.
 
-Ví dụ import:
+Import example:
 
 ```java
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.retry.TransientAiException;
 ```
 
-Trong các integration sử dụng retry support của Spring AI, `ResponseErrorHandler` có thể chuyển lỗi HTTP thành một trong hai loại trên. `RetryTemplate` mặc định retry `TransientAiException` và `ResourceAccessException`; `ResourceAccessException` thường đại diện cho lỗi I/O như connection refused hoặc read timeout. `NonTransientAiException` không được retry bởi chính sách này.
+In integrations that use Spring AI's retry support, `ResponseErrorHandler` can convert HTTP errors into one of these two types. `RetryTemplate` retries `TransientAiException` and `ResourceAccessException` by default; `ResourceAccessException` typically represents I/O errors such as connection refused or read timeout. `NonTransientAiException` is not retried by this policy.
 
-Không phải mọi provider đều đi qua cùng `RetryTemplate`. Một số integration dùng retry riêng của SDK. Ví dụ OpenAI Java SDK có cấu hình `spring.ai.openai.max-retries`; Anthropic và Amazon Bedrock cũng có cơ chế retry từ SDK tương ứng. Luôn xem tài liệu của đúng integration thay vì giả định `spring.ai.retry` điều khiển mọi provider.
+Not every provider goes through the same `RetryTemplate`. Some integrations use their own SDK retries. For example, the OpenAI Java SDK has `spring.ai.openai.max-retries`; Anthropic and Amazon Bedrock also have retry mechanisms from their respective SDKs. Always check the documentation of the specific integration instead of assuming `spring.ai.retry` controls every provider.
 
-## 4. Phân loại lỗi HTTP và provider code
+## 4. Classifying HTTP Errors and Provider Codes
 
-HTTP status là lớp tín hiệu đầu tiên. Error code, message có cấu trúc và ngữ cảnh request giúp xác định nguyên nhân chính xác hơn.
+HTTP status is the first layer of signals. Error codes, structured messages, and request context help pinpoint the root cause more accurately.
 
-| HTTP status | Ví dụ nguyên nhân | Quyết định gợi ý |
+| HTTP status | Example Causes | Suggested Decision |
 |---:|---|---|
-| 400 | Prompt/options sai, JSON không hợp lệ, context quá dài | Sửa request; không retry nguyên trạng |
-| 401 | API key không hợp lệ hoặc thiếu | Sửa secret/credential |
-| 403 | Không có quyền truy cập model/project | Sửa quyền hoặc model được phép |
-| 404 | Model hoặc endpoint không tồn tại | Sửa tên model/URL |
-| 408 | Request timeout phía server | Có thể retry nếu deadline còn và thao tác an toàn |
-| 409 | Xung đột trạng thái hoặc request | Đọc error code; có thể cần đồng bộ trạng thái |
-| 413 | Payload quá lớn | Giảm kích thước hoặc chia nhỏ input |
-| 422 | Dữ liệu không thể xử lý hoặc bị policy từ chối | Sửa nội dung hoặc chuyển nhánh policy |
-| 429 | Rate limit hoặc quota | Tôn trọng `Retry-After`; xác định quota còn khả năng phục hồi không |
-| 500 | Lỗi nội bộ provider | Retry có giới hạn |
-| 502/503/504 | Gateway/provider không khả dụng | Retry có backoff và deadline |
+| 400 | Invalid prompt/options, malformed JSON, context too long | Fix request; do not retry as-is |
+| 401 | Invalid or missing API key | Fix secret/credential |
+| 403 | No permission to access model/project | Fix permissions or permitted model |
+| 404 | Model or endpoint does not exist | Fix model name/URL |
+| 408 | Server-side request timeout | May retry if deadline remains and operation is safe |
+| 409 | State or request conflict | Read error code; may require state synchronization |
+| 413 | Payload too large | Reduce size or split input |
+| 422 | Unprocessable entity or rejected by policy | Fix content or route to policy branch |
+| 429 | Rate limit or quota | Respect `Retry-After`; check whether quota can recover |
+| 500 | Provider internal error | Bounded retry |
+| 502/503/504 | Gateway/provider unavailable | Retry with backoff and deadline |
 
-Các status trên không phải hợp đồng cố định giữa mọi provider. Ví dụ, policy refusal có thể được trả trong response body hoặc exception với status khác nhau. Adapter cần kiểm tra error code cụ thể, không suy ra refusal chỉ từ 400 hay 422.
+These statuses are not a fixed contract across all providers. For example, a policy refusal might be returned in the response body or via exceptions with different statuses. The adapter must inspect the specific error code rather than inferring a refusal solely from 400 or 422.
 
-### 4.1. Lưu thông tin lỗi có ích
+### 4.1. Retaining Useful Error Information
 
-Khi bắt exception, nên giữ:
+When catching exceptions, preserve:
 
-- Provider và model đã gọi.
-- HTTP status và provider error code nếu có.
-- Application request ID và provider request ID nếu có.
-- Nhóm lỗi chuẩn hóa: transient, invalid request, authentication, quota, policy hoặc unknown.
-- Thời điểm, số lần thử và thời gian chờ.
+- The provider and model called.
+- HTTP status and provider error code if available.
+- Application request ID and provider request ID if available.
+- Normalized error group: transient, invalid request, authentication, quota, policy, or unknown.
+- Timestamp, attempt count, and wait duration.
 
-Không log API key, Authorization header, toàn bộ prompt hoặc dữ liệu nhạy cảm. Message của exception có thể chứa một phần request hoặc dữ liệu provider; hãy làm sạch trước khi ghi log.
+Do not log API keys, Authorization headers, full prompts, or sensitive data. Exception messages may contain part of the request or provider data; sanitize them before logging.
 
-## 5. Cấu hình retry của Spring AI
+## 5. Spring AI Retry Configuration
 
-Với những integration sử dụng retry support của Spring AI, có thể cấu hình nhóm property `spring.ai.retry`. Ví dụ giới hạn ba lần retry và rút ngắn backoff:
+For integrations using Spring AI's retry support, you can configure the `spring.ai.retry` property group. Example limiting to three retries and shortening backoff:
 
 ```yaml
 spring:
@@ -120,98 +120,98 @@ spring:
       on-client-errors: false
 ```
 
-Trong cấu hình của Spring AI, `max-attempts` được mô tả là số lần retry sau lần gọi đầu tiên đối với retry mechanism này. Vì vậy, giá trị 3 có thể tạo tối đa bốn lần gọi: một lần ban đầu và ba lần retry. Kiểm tra tài liệu đúng phiên bản để tránh nhầm số lần thử tổng với số lần retry.
+In Spring AI's configuration, `max-attempts` is described as the number of retry attempts after the initial call for this retry mechanism. Thus, a value of 3 can produce up to four total calls: one initial call and three retries. Check the exact version's documentation to avoid confusing total attempts with retry count.
 
-Các property thường gặp:
+Common properties:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.ai.retry.max-attempts` | Số lần retry tối đa sau lần gọi đầu |
-| `spring.ai.retry.backoff.initial-interval` | Khoảng chờ ban đầu |
-| `spring.ai.retry.backoff.multiplier` | Hệ số tăng khoảng chờ theo cấp số nhân |
-| `spring.ai.retry.backoff.max-interval` | Giới hạn khoảng chờ tối đa |
-| `spring.ai.retry.on-client-errors` | Có coi lỗi HTTP 4xx là transient để retry hay không |
-| `spring.ai.retry.on-http-codes` | Danh sách HTTP status cần retry |
-| `spring.ai.retry.exclude-on-http-codes` | Danh sách HTTP status loại khỏi retry |
+| `spring.ai.retry.max-attempts` | Maximum retry attempts after the initial call |
+| `spring.ai.retry.backoff.initial-interval` | Initial wait interval |
+| `spring.ai.retry.backoff.multiplier` | Exponential backoff multiplier |
+| `spring.ai.retry.backoff.max-interval` | Maximum wait interval cap |
+| `spring.ai.retry.on-client-errors` | Whether to treat HTTP 4xx errors as transient for retry |
+| `spring.ai.retry.on-http-codes` | List of HTTP status codes to retry |
+| `spring.ai.retry.exclude-on-http-codes` | List of HTTP status codes excluded from retry |
 
-`on-client-errors` mặc định là false trong retry configuration được tài liệu Spring AI mô tả. Không bật true một cách tổng quát vì nhiều lỗi 4xx cần sửa request hoặc credential. Nếu cần retry một status đặc biệt, cấu hình allowlist rõ ràng bằng `on-http-codes` và loại trừ lỗi không nên retry bằng `exclude-on-http-codes`, sau khi kiểm tra provider contract.
+`on-client-errors` defaults to false in the retry configuration documented by Spring AI. Do not set it to true broadly because many 4xx errors require fixing the request or credentials. If a specific status must be retried, configure an explicit allowlist with `on-http-codes` and exclude non-retryable errors with `exclude-on-http-codes`, after verifying the provider contract.
 
-### 5.1. Retry riêng của provider SDK
+### 5.1. Provider SDK-Specific Retries
 
-Một số integration không sử dụng các property `spring.ai.retry` cho request của chúng:
+Some integrations do not use the `spring.ai.retry` properties for their requests:
 
-| Integration | Cơ chế retry |
+| Integration | Retry Mechanism |
 |---|---|
-| OpenAI | OpenAI Java SDK; `spring.ai.openai.max-retries` mặc định là 3 theo tài liệu integration |
-| Anthropic | Anthropic Java SDK; cấu hình retry theo property của integration/SDK |
+| OpenAI | OpenAI Java SDK; `spring.ai.openai.max-retries` defaults to 3 per integration docs |
+| Anthropic | Anthropic Java SDK; configure retries via integration/SDK properties |
 | Amazon Bedrock | AWS SDK retry strategy |
-| Các integration khác | Có thể dùng Spring AI `RetryTemplate` hoặc cơ chế riêng |
+| Other integrations | May use Spring AI `RetryTemplate` or a custom mechanism |
 
-Khi SDK và ứng dụng cùng có retry, tổng số request có thể lớn hơn dự kiến. Ví dụ, nếu SDK thử lại ba lần và tầng ngoài cũng thử lại ba lần, số lần provider nhận request có thể tăng theo tích số của hai lớp. Chỉ đặt retry ở một tầng nếu có thể; nếu phải dùng nhiều tầng, hãy tính tổng attempt budget.
+When both the SDK and the application have retries enabled, total requests can exceed expectations. For example, if the SDK retries three times and the outer layer also retries three times, the number of requests the provider receives can multiply across the two layers. Configure retry at only one layer if possible; if multiple layers must be used, calculate the total attempt budget.
 
-## 6. Exponential backoff và jitter
+## 6. Exponential Backoff and Jitter
 
-Gửi lại request ngay lập tức có thể làm provider đang quá tải nhận thêm nhiều request cùng lúc. Exponential backoff tăng thời gian chờ sau mỗi lần thất bại:
+Resending requests immediately can hit an overloaded provider with a burst of concurrent requests. Exponential backoff increases the wait duration after each failure:
 
 \[
 d_n = \min(d_{max}, d_0 \times m^{n-1})
 \]
 
-Trong đó:
+Where:
 
-- `d0`: thời gian chờ ban đầu.
-- `m`: hệ số nhân.
-- `dmax`: khoảng chờ tối đa.
-- `n`: số thứ tự lần retry.
+- `d0`: initial wait duration.
+- `m`: multiplier.
+- `dmax`: maximum wait interval.
+- `n`: retry attempt number.
 
-Ví dụ với 1 giây, hệ số 2 và giới hạn 8 giây: thời gian chờ lần lượt là 1, 2, 4, 8 giây.
+For example, with 1 second, multiplier 2, and a cap of 8 seconds: wait intervals are 1, 2, 4, and 8 seconds respectively.
 
-**Jitter** thêm một độ ngẫu nhiên nhỏ vào khoảng chờ để nhiều instance không retry cùng thời điểm. Một cách đơn giản là chọn ngẫu nhiên trong một khoảng từ 0 đến backoff đã tính. Nếu thư viện retry hiện tại không hỗ trợ jitter, có thể thêm ở tầng resilience của ứng dụng.
+**Jitter** adds small randomness to the wait interval so multiple instances do not retry at the exact same moment. A simple approach picks a random value between 0 and the computed backoff. If your current retry library does not support jitter, you can add it in the application's resilience layer.
 
-Nếu provider trả `Retry-After`, hãy tôn trọng giá trị đó theo hợp đồng HTTP/provider, đồng thời bảo đảm không vượt deadline của request hoặc job.
+If the provider returns `Retry-After`, honor that value per the HTTP/provider contract while ensuring it does not exceed the request or job deadline.
 
-## 7. Retry budget, timeout và circuit breaker
+## 7. Retry Budget, Timeouts, and Circuit Breakers
 
-Retry cần được giới hạn bởi tổng thời gian mà ứng dụng sẵn sàng chờ. Nếu mỗi lần gọi có timeout 30 giây và ứng dụng retry nhiều lần, một request HTTP có thể kéo dài hàng phút.
+Retries must be bounded by the total time the application is willing to wait. If each call has a 30-second timeout and the application retries multiple times, a single HTTP request can drag on for minutes.
 
-Thiết kế nên có:
+Your design should include:
 
-- Timeout cho kết nối và response.
-- Số lần retry tối đa.
-- Backoff tối đa và jitter.
-- Deadline tổng thể cho use case.
-- Circuit breaker để tạm ngừng gọi provider đang lỗi liên tục.
-- Bulkhead hoặc giới hạn concurrency để tránh chiếm hết thread/connection.
-- Fallback hoặc trạng thái pending nếu nghiệp vụ cho phép.
+- Timeouts for connection and response.
+- Maximum retry attempts.
+- Maximum backoff and jitter.
+- Overall deadline for the use case.
+- Circuit breaker to temporarily pause calling a consistently failing provider.
+- Bulkhead or concurrency limits to avoid exhausting threads/connections.
+- Fallback or pending state if business logic permits.
 
-Circuit breaker không phải retry. Retry thử lại một thao tác; circuit breaker ngăn gọi một dịch vụ đang được xác định là không khỏe trong một khoảng thời gian, sau đó cho phép một số request thăm dò.
+A circuit breaker is not a retry. Retry re-attempts an operation; a circuit breaker stops calling a service deemed unhealthy for a period, then lets a few probe requests through.
 
-Nếu có hàng đợi xử lý nền, hãy lưu trạng thái job và thời điểm thử tiếp theo thay vì giữ HTTP connection mở trong suốt quá trình backoff.
+If there is a background processing queue, persist the job state and next attempt timestamp instead of holding an HTTP connection open throughout backoff.
 
-## 8. Khi nào cần sửa request?
+## 8. When Should You Fix the Request?
 
-Lỗi non-transient cần một thay đổi cụ thể trước lần gọi tiếp theo. Một số cách sửa thường gặp:
+Non-transient errors require a concrete change before the next call. Common fixes:
 
-| Lỗi | Thay đổi cần làm |
+| Error | Required Change |
 |---|---|
-| Context quá dài | Rút gọn, chunk tài liệu, tóm tắt trước hoặc chọn context window lớn hơn |
-| Model không hỗ trợ option | Bỏ option hoặc chọn model có capability phù hợp |
-| Temperature/top-p không hợp lệ | Dùng giá trị nằm trong phạm vi model cho phép |
-| JSON schema không hợp lệ | Sửa schema, kiểu dữ liệu hoặc converter |
-| Input media không được hỗ trợ | Chuyển sang model/provider hỗ trợ modality hoặc chuyển đổi định dạng |
-| API key/permission lỗi | Sửa secret, project, organization hoặc quyền model |
-| Model không tồn tại | Chọn tên model đúng với endpoint và tài khoản |
-| Prompt bị policy từ chối | Xem lại mục tiêu và nội dung theo policy; không retry để né từ chối |
+| Context too long | Trim, chunk documents, pre-summarize, or pick a larger context window |
+| Model does not support option | Remove option or pick a model with matching capabilities |
+| Invalid temperature/top-p | Use values within the model's permitted range |
+| Invalid JSON schema | Fix schema, data types, or converter |
+| Unsupported input media | Switch to a modality-capable model/provider or convert format |
+| API key/permission error | Fix secret, project, organization, or model permissions |
+| Model does not exist | Choose a model name matching the endpoint and account |
+| Prompt rejected by policy | Review intent and content against policy; do not retry to evade refusal |
 
-### 8.1. Không sửa request bằng cách xóa tùy tiện nội dung
+### 8.1. Do Not Fix Requests by Arbitrarily Deleting Content
 
-Khi prompt bị từ chối, không tự động loại bỏ từ khóa nhạy cảm hoặc viết lại yêu cầu theo cách nhằm né safety filter. Hãy phân biệt nội dung không hợp lệ với nội dung hợp lệ bị nhận diện sai. Nếu người dùng có thể chỉnh sửa, trả thông báo phù hợp và cho họ chủ động điều chỉnh.
+When a prompt is rejected, do not automatically strip sensitive keywords or rewrite the request to bypass safety filters. Distinguish invalid content from legitimate content falsely flagged. If the user can edit it, return an appropriate message and let them adjust it intentionally.
 
-Với context quá dài, chỉ rút gọn phần không liên quan và giữ lại các dữ kiện cần thiết. Không cắt ngẫu nhiên đầu hoặc cuối tài liệu nếu điều đó có thể làm mất điều kiện, cảnh báo hoặc ngữ cảnh quan trọng.
+For an overly long context, trim only irrelevant portions and keep essential facts. Do not randomly truncate the start or end of a document if doing so risks losing critical conditions, warnings, or context.
 
-## 9. Xử lý exception ở service boundary
+## 9. Handling Exceptions at the Service Boundary
 
-Application service hoặc adapter nên ánh xạ exception Spring AI/provider sang lỗi ứng dụng. Ví dụ:
+The application service or adapter should map Spring AI/provider exceptions to application errors. Example:
 
 ```java
 import org.springframework.ai.retry.NonTransientAiException;
@@ -233,116 +233,116 @@ public class AiCallAdapter {
         }
         catch (TransientAiException ex) {
             throw new AiProviderTemporarilyUnavailableException(
-                "AI provider tạm thời không khả dụng", ex);
+                "AI provider is temporarily unavailable", ex);
         }
         catch (NonTransientAiException ex) {
             throw new AiRequestRejectedException(
-                "AI provider không chấp nhận request", ex);
+                "AI provider rejected the request", ex);
         }
     }
 }
 ```
 
-`AiProviderTemporarilyUnavailableException` và `AiRequestRejectedException` là exception do ứng dụng định nghĩa. Ví dụ này minh họa cách phân loại tổng quát; implementation thực tế cần xử lý cả exception từ SDK/provider và các lỗi khác như response rỗng, timeout ở HTTP client hoặc lỗi chuyển đổi.
+`AiProviderTemporarilyUnavailableException` and `AiRequestRejectedException` are application-defined exceptions. This example illustrates general classification; real implementations must handle SDK/provider exceptions as well as other failures like empty responses, HTTP client timeouts, or conversion errors.
 
-Không bắt mọi `RuntimeException` rồi đổi thành transient. Nếu không biết nguyên nhân, giữ nhóm `UNKNOWN` và ghi nhận cause để điều tra. Retry một lỗi lập trình như `NullPointerException` chỉ làm che giấu bug.
+Do not catch every `RuntimeException` and convert it to transient. If the cause is unknown, keep it in the `UNKNOWN` group and record the cause for investigation. Retrying a programming bug like `NullPointerException` only masks bugs.
 
-### 9.1. Error contract cho HTTP API
+### 9.1. Error Contract for HTTP APIs
 
-Controller nên trả mã lỗi ổn định của ứng dụng, không trả exception class hoặc message nội bộ của provider:
+Controllers should return stable application error codes rather than exception classes or internal provider messages:
 
-| Lỗi nội bộ | HTTP status gợi ý | Error code công khai |
+| Internal Error | Suggested HTTP Status | Public Error Code |
 |---|---:|---|
-| Input DTO sai | 400 | `VALIDATION_FAILED` |
-| Context/model option không hợp lệ | 422 | `AI_REQUEST_INVALID` |
-| Credential/configuration lỗi | 500 hoặc 503 theo trách nhiệm hệ thống | `AI_CONFIGURATION_ERROR` |
-| Provider tạm thời không khả dụng | 503 | `AI_PROVIDER_UNAVAILABLE` |
-| Rate limit của ứng dụng | 429 | `REQUEST_RATE_LIMITED` |
-| Quota provider hết | 503 hoặc trạng thái domain riêng | `AI_PROVIDER_QUOTA_EXCEEDED` |
-| Output rỗng/không thể chuyển đổi | 502 | `AI_INVALID_RESPONSE` |
-| Nội dung bị từ chối theo policy | 422 hoặc trạng thái domain phù hợp | `CONTENT_REJECTED` |
+| Invalid input DTO | 400 | `VALIDATION_FAILED` |
+| Invalid context/model option | 422 | `AI_REQUEST_INVALID` |
+| Credential/configuration error | 500 or 503 depending on system responsibility | `AI_CONFIGURATION_ERROR` |
+| Provider temporarily unavailable | 503 | `AI_PROVIDER_UNAVAILABLE` |
+| Application rate limit | 429 | `REQUEST_RATE_LIMITED` |
+| Provider quota exhausted | 503 or dedicated domain status | `AI_PROVIDER_QUOTA_EXCEEDED` |
+| Empty/unconvertible output | 502 | `AI_INVALID_RESPONSE` |
+| Content rejected by policy | 422 or suitable domain status | `CONTENT_REJECTED` |
 
-Đây là quy ước API gợi ý. Hãy phân biệt quota của người dùng ứng dụng với quota credential/provider. Hai tình huống có thể cần HTTP status và hướng dẫn khắc phục khác nhau.
+These are suggested API conventions. Distinguish application user quota from credential/provider quota. Those two situations may require different HTTP statuses and remediation guidance.
 
-## 10. Retry và tính idempotent
+## 10. Retries and Idempotency
 
-Một lần gọi model thường tạo kết quả mới và có thể phát sinh chi phí. Nếu client timeout, ứng dụng không biết chắc provider đã xử lý xong hay chưa. Retry có thể tạo thêm một kết quả và thêm một khoản phí.
+A model call typically produces a new result and may incur cost. If the client times out, the application does not know for sure whether the provider finished processing. Retrying can generate another result and another charge.
 
-Đối với use case có side effect, rủi ro lớn hơn:
+For use cases with side effects, the risk is higher:
 
-- Model yêu cầu gửi email hoặc tạo ticket qua tool.
-- Agent gọi tool cập nhật dữ liệu rồi request timeout trước khi nhận response.
-- Job bị worker xử lý lại sau khi worker cũ đã hoàn tất một phần.
+- The model requests sending an email or creating a ticket via a tool.
+- An agent invokes a data-mutating tool, then the request times out before receiving the response.
+- A job is reprocessed by a worker after a previous worker partially completed it.
 
-Các biện pháp:
+Mitigations:
 
-- Tạo application request ID hoặc job ID ổn định.
-- Dùng idempotency key cho API nội bộ có side effect nếu hệ thống hỗ trợ.
-- Lưu trạng thái từng bước và kết quả tool execution.
-- Kiểm tra trạng thái trước khi thực hiện lại hành động.
-- Tách bước sinh nội dung khỏi bước thực thi side effect.
-- Không retry toàn bộ agent loop khi chưa biết tool đã chạy hay chưa.
+- Generate a stable application request ID or job ID.
+- Use an idempotency key for internal APIs with side effects when supported.
+- Persist step-by-step state and tool execution results.
+- Check state before re-executing an action.
+- Separate content generation steps from side-effect execution steps.
+- Do not retry an entire agent loop without knowing whether tools have already run.
 
-Retry một lời gọi model có thể chấp nhận được nếu chỉ tạo text; retry một giao dịch thanh toán hoặc cập nhật hồ sơ mà không có idempotency có thể gây hậu quả nghiêm trọng.
+Retrying a model call may be acceptable if it only generates text; retrying a payment transaction or record update without idempotency can have severe consequences.
 
-## 11. Streaming có giới hạn retry riêng
+## 11. Streaming Has Its Own Retry Constraints
 
-Retry streaming phức tạp hơn call đồng bộ. Khi một `Flux` đã phát một phần nội dung rồi lỗi, resubscribe có thể kích hoạt một lần gọi model mới và phát lại từ đầu. Client có thể nhận nội dung trùng hoặc hai câu trả lời khác nhau nối tiếp nhau.
+Retrying streaming is more complex than synchronous calls. When a `Flux` has emitted partial content and then errors, resubscribing can trigger a new model call and stream from the beginning. The client might receive duplicate content or two different answers concatenated together.
 
-Các nguyên tắc:
+Principles:
 
-- Trước khi phát chunk đầu tiên, retry có thể được xem xét nếu publisher/provider cho phép và chưa có side effect.
-- Sau khi đã phát nội dung, không tự động retry rồi nối output mới vào stream cũ.
-- Nếu cần thử lại, kết thúc stream hiện tại với error event và tạo request/job mới có ID riêng.
-- Không giả định retry policy của provider áp dụng cho streaming; một số integration chỉ áp dụng cho API đồng bộ.
-- Khi client hủy stream, phân biệt cancellation với provider failure; cancellation không phải lý do để tự động gửi lại.
+- Before emitting the first chunk, retry may be considered if the publisher/provider allows it and no side effects occurred.
+- After content has been emitted, do not auto-retry and append new output onto the old stream.
+- If a retry is needed, terminate the current stream with an error event and create a new request/job with its own ID.
+- Do not assume the provider's retry policy applies to streaming; some integrations only apply it to synchronous APIs.
+- When a client cancels a stream, distinguish cancellation from provider failure; cancellation is not a reason to automatically resend.
 
-Với SSE, event contract nên có `requestId`, `delta`, `complete` và `error`. Không phát `complete` nếu stream kết thúc do lỗi.
+For SSE, the event contract should include `requestId`, `delta`, `complete`, and `error`. Do not emit `complete` if the stream terminated due to an error.
 
-## 12. Structured output: lỗi schema không phải lỗi mạng
+## 12. Structured Output: Schema Errors Are Not Network Errors
 
-Nếu model trả JSON sai cú pháp, sai kiểu hoặc thiếu trường, retry mạng không giải quyết được nguyên nhân. Đây là lỗi output/conversion và cần một cơ chế riêng:
+If the model returns malformed JSON, wrong types, or missing fields, network retries will not fix the root cause. This is an output/conversion error and requires a separate mechanism:
 
-1. Kiểm tra JSON Schema và kiểu Java đích.
-2. Dùng provider-native structured output khi model hỗ trợ.
-3. Dùng `validateSchema()` hoặc validation advisor nếu phù hợp để model sửa output theo lỗi schema.
-4. Chạy Bean Validation và business validation sau khi deserialize.
-5. Nếu vẫn thất bại, trả lỗi output có kiểm soát hoặc chuyển review.
+1. Verify the JSON Schema and target Java type.
+2. Use provider-native structured output when supported by the model.
+3. Use `validateSchema()` or a validation advisor if appropriate so the model repairs output based on schema errors.
+4. Run Bean Validation and business validation after deserialization.
+5. If it still fails, return a controlled output error or route for review.
 
-`validateSchema()` có thể tạo thêm lần gọi model để sửa output, nhưng đây là self-correction retry, khác với retry do lỗi mạng. Cần giới hạn số lần và tính token/cost riêng. Không dùng retry network để che giấu lỗi schema.
+`validateSchema()` may trigger additional model calls to repair output, but that is a self-correction retry, distinct from network error retries. Cap the attempt count and account for token/cost separately. Do not use network retries to mask schema errors.
 
-## 13. Provider fallback và sửa cấu hình
+## 13. Provider Fallback and Configuration Fixes
 
-Fallback sang provider khác có thể hữu ích khi provider chính tạm thời không khả dụng, nhưng không nên dùng để bỏ qua lỗi request hoặc policy refusal.
+Falling back to another provider can help when the primary provider is temporarily unavailable, but should not be used to bypass request errors or policy refusals.
 
-Trước khi fallback, kiểm tra:
+Before falling back, verify:
 
-- Provider dự phòng hỗ trợ cùng modality và capability cần thiết.
-- Prompt, model options và structured output được ánh xạ tương đương.
-- Dữ liệu được phép chuyển sang provider dự phòng theo chính sách bảo mật.
-- Quota, latency và chi phí của provider dự phòng.
-- Error category của provider chính thực sự là outage/rate limit có thể phục hồi.
+- The backup provider supports the same required modalities and capabilities.
+- Prompts, model options, and structured output map equivalently.
+- Data is permitted to be sent to the backup provider under security policies.
+- Backup provider's quota, latency, and cost.
+- The primary provider's error category is genuinely a recoverable outage/rate limit.
 
-Không fallback tự động khi API key sai, model không có quyền, schema sai hoặc nội dung bị từ chối. Những trường hợp đó cần sửa cấu hình/request hoặc xử lý theo policy.
+Do not automatically fall back when the API key is wrong, the model lacks permission, the schema is invalid, or content is refused. Those cases require fixing configuration/requests or handling per policy.
 
-## 14. Kiểm thử chiến lược retry
+## 14. Testing Retry Strategies
 
-Dùng mock/fake để kiểm tra số lần gọi và cách ánh xạ lỗi, không cần gọi model thật cho mọi tình huống.
+Use mocks/fakes to verify call counts and error mapping without calling real models for every scenario.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Lần đầu transient, lần hai thành công | Trả kết quả thành công và số lần thử đúng |
-| Transient liên tục quá budget | Dừng sau giới hạn, trả lỗi provider tạm thời |
-| Non-transient | Không retry nguyên request |
-| 401/403 | Không retry; báo lỗi cấu hình/quyền |
-| 429 có `Retry-After` | Chờ theo chính sách và không vượt deadline |
-| 429 quota cạn | Không retry liên tục; đánh dấu quota exhausted |
-| Timeout sau khi provider có thể đã xử lý | Không tạo side effect trùng; kiểm tra idempotency |
-| Stream lỗi sau một phần delta | Không nối kết quả retry vào stream cũ |
-| JSON/schema không hợp lệ | Đi vào validation/self-correction path, không phải network retry |
-| SDK và tầng ngoài đều có retry | Xác minh tổng số lần gọi thực tế không vượt ngân sách |
+| First attempt transient, second succeeds | Returns success and accurate attempt count |
+| Repeated transient exceeding budget | Stops after limit, returns temporary provider error |
+| Non-transient | Does not retry the same request |
+| 401/403 | Does not retry; reports configuration/permission error |
+| 429 with `Retry-After` | Waits per policy without exceeding deadline |
+| 429 quota exhausted | Does not retry continuously; marks quota exhausted |
+| Timeout after provider may have processed | Avoids duplicate side effects; checks idempotency |
+| Stream fails after partial deltas | Does not append retry output to old stream |
+| Invalid JSON/schema | Enters validation/self-correction path, not network retry |
+| Both SDK and outer layer have retry | Verifies actual total call count does not exceed budget |
 
-Ví dụ unit test cho service phân loại exception:
+Unit test example for an exception-classifying service:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -369,69 +369,69 @@ class AiCallAdapterTest {
 }
 ```
 
-Test trên xác minh mapping ở adapter. Test cho retry template cần kiểm tra số lần gọi và khoảng chờ bằng clock/scheduler giả hoặc policy ngắn dành riêng cho test, tránh dùng delay dài trong unit test.
+The test above verifies mapping at the adapter. Tests for the retry template should check attempt counts and wait intervals using a fake clock/scheduler or short test-specific policies, avoiding long delays in unit tests.
 
-### 14.1. Kiểm thử với provider thật
+### 14.1. Testing Against a Real Provider
 
-Integration test có chọn lọc nên xác minh:
+Selective integration tests should verify:
 
-- API key và model có quyền hoạt động.
-- Provider trả error code như tài liệu mô tả.
-- Timeout và rate limit được ánh xạ đúng.
-- Model không hỗ trợ option bị xử lý như lỗi request.
-- Provider retry SDK và Spring AI retry không bị nhân lên ngoài dự kiến.
+- API key and model have working permissions.
+- Provider returns error codes as documented.
+- Timeouts and rate limits map properly.
+- Unsupported model options are handled as request errors.
+- Provider SDK retries and Spring AI retries do not multiply unexpectedly.
 
-Không tạo tải lớn để thử rate limit trên tài khoản production. Dùng môi trường test, mock server hoặc provider sandbox nếu có.
+Do not generate heavy load to test rate limits on production accounts. Use a test environment, mock server, or provider sandbox if available.
 
-## 15. Observability và vận hành
+## 15. Observability and Operations
 
-Để hiểu retry có đang giúp hay làm hệ thống tệ hơn, theo dõi:
+To understand whether retries are helping or hurting the system, track:
 
-- Số lần gọi ban đầu và số lần retry theo provider/model.
-- Tỷ lệ transient/non-transient/unknown.
-- HTTP status và provider error code.
-- Backoff duration, timeout và tổng latency.
-- Số request bị circuit breaker chặn.
-- Tỷ lệ thành công sau retry.
-- Token usage và chi phí phát sinh từ lần gọi lặp.
-- Số lỗi output/schema riêng với lỗi kết nối.
+- Initial call count and retry count by provider/model.
+- Ratio of transient/non-transient/unknown errors.
+- HTTP status and provider error codes.
+- Backoff duration, timeout, and total latency.
+- Requests blocked by the circuit breaker.
+- Success rate after retry.
+- Token usage and costs incurred by repeated calls.
+- Output/schema error count separate from connection errors.
 
-Metrics nên dùng nhãn có cardinality thấp như provider, model family, error category và operation. Không dùng prompt, user ID hoặc request ID làm nhãn metric. Request ID phù hợp hơn trong trace/log có kiểm soát.
+Metrics should use low-cardinality labels such as provider, model family, error category, and operation. Do not use prompt, user ID, or request ID as metric labels. Request IDs belong in controlled traces/logs instead.
 
-Nếu tỷ lệ thành công sau retry thấp, hãy xem lại phân loại lỗi và provider. Nếu phần lớn retry kết thúc bằng 400/401/403, policy retry đang quá rộng hoặc adapter ánh xạ lỗi chưa đúng.
+If the post-retry success rate is low, review error classification and the provider. If most retries end in 400/401/403, the retry policy is too broad or the adapter is misclassifying errors.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remedy |
 |---|---|---|
-| Request sai vẫn được gửi nhiều lần | Coi mọi exception là transient | Chỉ retry exception/status được allowlist |
-| 429 liên tục | Không đọc `Retry-After` hoặc quota đã cạn | Chờ theo header, giảm concurrency hoặc xử lý quota |
-| 401/403 lặp lại | Credential/quyền sai | Dừng retry và sửa cấu hình |
-| Tổng số request cao hơn cấu hình | SDK và tầng ứng dụng cùng retry | Tính attempt budget toàn chuỗi và chỉ giữ một tầng retry khi có thể |
-| Request kéo dài quá lâu | Nhiều lần retry cộng timeout và backoff | Đặt deadline tổng thể và giới hạn attempts |
-| Client nhận text trùng trong stream | Resubscribe sau khi đã phát delta | Không retry rồi nối stream cũ; tạo request mới |
-| Chi phí tăng sau timeout | Provider đã xử lý nhưng client không nhận response | Dùng job ID/idempotency và theo dõi trạng thái |
-| JSON sai bị retry mạng | Nhầm lỗi conversion với lỗi transport | Dùng schema validation/self-correction riêng |
-| Fallback chạy khi request sai | Không phân biệt outage với lỗi permanent | Chỉ fallback cho lỗi provider tạm thời được xác định |
+| Bad requests keep getting resent | Treating every exception as transient | Only retry allowlisted exceptions/statuses |
+| Persistent 429 | Not reading `Retry-After` or quota exhausted | Wait per header, reduce concurrency, or handle quota |
+| Repeated 401/403 | Invalid credentials/permissions | Stop retrying and fix configuration |
+| Total requests higher than configured | Both SDK and application layer retry | Calculate end-to-end attempt budget and keep one retry layer if possible |
+| Requests take too long | Multiple retries plus timeouts and backoff | Set an overall deadline and cap attempts |
+| Client receives duplicate text in stream | Resubscribing after deltas were emitted | Do not retry and append to old stream; create a new request |
+| Costs spike after timeouts | Provider processed request, client missed response | Use job ID/idempotency and track state |
+| Malformed JSON undergoes network retry | Confusing conversion errors with transport errors | Use separate schema validation/self-correction |
+| Fallback triggers on bad requests | Not distinguishing outages from permanent errors | Only fall back for identified transient provider errors |
 
-## 17. Tự kiểm tra kiến thức
+## 17. Knowledge Self-Check
 
-1. Phân biệt `TransientAiException` và `NonTransientAiException`.
-2. Vì sao HTTP 429 có thể là rate limit tạm thời hoặc quota đã cạn?
-3. Tại sao không nên retry mọi lỗi 4xx?
-4. Những integration nào có thể dùng retry của Spring AI và integration nào dùng retry từ SDK?
-5. `spring.ai.retry.max-attempts` được tính theo số lần retry hay tổng số lần gọi trong retry mechanism được tài liệu mô tả?
-6. Exponential backoff và jitter giúp giảm tải provider như thế nào?
-7. Vì sao cần retry budget và deadline tổng thể?
-8. Phân biệt retry do lỗi mạng với self-correction retry của structured output.
-9. Vì sao retry streaming sau khi đã phát delta có thể làm client nhận nội dung trùng?
-10. Những điều kiện nào cần kiểm tra trước khi fallback sang provider khác?
+1. Distinguish `TransientAiException` and `NonTransientAiException`.
+2. Why can HTTP 429 represent either a temporary rate limit or an exhausted quota?
+3. Why should you not retry all 4xx errors?
+4. Which integrations can use Spring AI's retry, and which use SDK-provided retries?
+5. Is `spring.ai.retry.max-attempts` counted as the number of retries or total calls in the documented retry mechanism?
+6. How do exponential backoff and jitter help reduce load on a provider?
+7. Why are a retry budget and an overall deadline necessary?
+8. Distinguish network error retries from structured output self-correction retries.
+9. Why can retrying streaming after emitting deltas cause the client to receive duplicate content?
+10. What conditions must be checked before falling back to another provider?
 
-## Kết luận
+## Conclusion
 
-Retry chỉ phù hợp khi lỗi có khả năng tự phục hồi. `TransientAiException` và lỗi I/O là tín hiệu để xem xét retry; `NonTransientAiException` thường yêu cầu sửa request hoặc cấu hình. Tuy nhiên, mỗi integration có thể dùng cơ chế retry riêng, vì vậy hãy phân loại dựa trên exception, HTTP status và provider error code. Dùng backoff, jitter, `Retry-After`, retry budget và deadline để kiểm soát tải; kiểm tra idempotency để tránh side effect hoặc chi phí trùng; tách lỗi structured output và policy refusal khỏi lỗi mạng. Khi request sai, hãy sửa nguyên nhân trước khi gọi lại.
+Retry is only appropriate when an error can recover on its own. `TransientAiException` and I/O errors are signals to consider retrying; `NonTransientAiException` usually requires fixing the request or configuration. However, each integration may use a different retry mechanism, so classify based on exceptions, HTTP status, and provider error codes. Use backoff, jitter, `Retry-After`, retry budgets, and deadlines to control load; check idempotency to avoid duplicate side effects or costs; separate structured output errors and policy refusals from network errors. When a request is wrong, fix the cause before calling again.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.x – Retry guide](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/resilience/retry.html)
 - [Spring AI API – TransientAiException](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/retry/TransientAiException.html)

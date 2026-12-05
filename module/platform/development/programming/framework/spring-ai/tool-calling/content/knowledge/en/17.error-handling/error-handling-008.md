@@ -1,138 +1,138 @@
-# Xử lý nhiều công cụ khi một công cụ thất bại
+# Handling Multiple Tools When One Tool Fails
 
-Một phản hồi của mô hình có thể chứa nhiều tool call trong cùng một lượt. Ví dụ, khi người dùng hỏi tổng quan đơn hàng, mô hình có thể yêu cầu tra cứu trạng thái giao hàng, tồn kho và thông tin thanh toán. Nếu một công cụ thất bại, ứng dụng cần quyết định các công cụ còn lại có tiếp tục hay cả lượt phải dừng.
+A single model response can contain multiple tool calls in the same turn. For example, when a user asks for an order overview, the model may request shipping status, inventory, and payment details. If one tool fails, the application must decide whether the remaining tools should continue or the entire turn must stop.
 
-Spring AI 2.x cung cấp `ToolExecutionExceptionProcessor` để quyết định cách xử lý lỗi do callback ném ra: chuyển lỗi thành tool response gửi lại mô hình, hoặc ném lỗi ra caller. Với processor mặc định, thông điệp của `RuntimeException` được trả lại mô hình; checked exception và `Error` được ném ra. Vì vậy, một lỗi callback được xử lý thành thông điệp lỗi có thể để manager tiếp tục các tool call còn lại trong cùng batch.
+Spring AI 2.x provides `ToolExecutionExceptionProcessor` to decide how callback-thrown errors are handled: convert the error into a tool response sent back to the model, or throw the error to the caller. With the default processor, a `RuntimeException` message is returned to the model, while checked exceptions and `Error` are thrown. Consequently, a callback error processed into an error message allows the manager to proceed with the remaining tool calls in the same batch.
 
-Một điểm quan trọng khác: mô hình có thể phát nhiều tool call trong một response, nhưng điều đó không đồng nghĩa ứng dụng chạy chúng đồng thời. `DefaultToolCallingManager` duyệt danh sách tool call theo thứ tự và gọi từng callback. `parallelToolCalls` của model/provider điều khiển khả năng mô hình trả nhiều call trong một response; nó không tự biến việc thực thi callback phía ứng dụng thành concurrent execution.
+Another important point: the model can emit multiple tool calls in one response, but that does not mean the application executes them concurrently. `DefaultToolCallingManager` iterates through the tool call list sequentially and invokes each callback one by one. The model/provider's `parallelToolCalls` flag controls whether the model can return multiple calls in one response; it does not automatically turn application-side callback execution into concurrent execution.
 
-Trong module `SPRING_AI_TOOL_CALLING`, ứng dụng chịu trách nhiệm điều phối nhiều tool call, phân loại lỗi, bảo toàn kết quả thành công, giới hạn retry và bảo vệ side effect. Bài học này tập trung vào cách chọn chính sách tiếp tục hay dừng, cách trả lỗi có cấu trúc cho mô hình và cách kiểm thử partial success.
+In the `SPRING_AI_TOOL_CALLING` module, the application is responsible for coordinating multiple tool calls, classifying errors, preserving successful results, bounding retries, and protecting side effects. This lesson focuses on choosing between continue-on-error and fail-fast policies, returning structured errors to the model, and testing partial success.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi của một callback với lỗi cấu hình hoặc phân giải công cụ.
-- Hiểu khi nào `ToolExecutionExceptionProcessor` cho phép batch tiếp tục và khi nào lỗi làm batch dừng.
-- Chọn giữa continue-on-error và fail-fast theo nghiệp vụ.
-- Trả lỗi an toàn, có mã và có thể hành động cho mô hình.
-- Retry lỗi tạm thời mà không lặp side effect ngoài ý muốn.
-- Phân biệt nhiều tool call trong một response với thực thi song song ở phía ứng dụng.
-- Kiểm thử kết quả thành công một phần, lỗi toàn batch và giới hạn số lần gọi.
+- Distinguish a callback error from tool configuration or resolution errors.
+- Understand when `ToolExecutionExceptionProcessor` allows a batch to continue and when an error halts it.
+- Choose between continue-on-error and fail-fast based on business semantics.
+- Return safe, coded, actionable errors to the model.
+- Retry transient failures without unintentionally repeating side effects.
+- Distinguish multiple tool calls in one response from application-side parallel execution.
+- Test partial success, whole-batch failures, and call-count limits.
 
-## 1. Tình huống nhiều công cụ, một công cụ thất bại
+## 1. Scenario: Multiple Tools, One Tool Fails
 
-Giả sử assistant hỗ trợ nhân viên chăm sóc khách hàng. Để trả lời câu hỏi “Đơn ORD-104 đang ở đâu và có đủ hàng để giao không?”, mô hình có thể yêu cầu ba công cụ:
+Suppose an assistant supports customer service agents. To answer "Where is order ORD-104 and is there enough stock to ship?", the model may request three tools:
 
-1. `get_order_status`: tra cứu trạng thái đơn hàng.
-2. `get_inventory`: kiểm tra số lượng hàng.
-3. `get_payment_status`: kiểm tra thanh toán.
+1. `get_order_status`: look up order status.
+2. `get_inventory`: check inventory quantity.
+3. `get_payment_status`: check payment status.
 
-Kết quả có thể như sau:
+The outcomes might be:
 
-| Công cụ | Kết quả | Ý nghĩa |
+| Tool | Outcome | Meaning |
 |---|---|---|
-| `get_order_status` | Thành công | Đơn hàng đang chờ giao |
-| `get_inventory` | Timeout | Chưa xác minh được tồn kho |
-| `get_payment_status` | Thành công | Thanh toán đã hoàn tất |
+| `get_order_status` | Succeeded | Order is awaiting shipment |
+| `get_inventory` | Timed out | Inventory could not be verified |
+| `get_payment_status` | Succeeded | Payment is complete |
 
-Ứng dụng cần giữ hai kết quả đã có, biểu diễn lỗi tồn kho trung thực và quyết định có tiếp tục hội thoại hay dừng để caller xử lý. Không nên bỏ tất cả kết quả thành công chỉ vì một công cụ không truy cập được.
+The application should preserve the two available results, represent the inventory failure honestly, and decide whether to continue the conversation or halt for the caller to handle. You should not discard all successful results just because one tool was unreachable.
 
-Tuy nhiên, không phải mọi thao tác đều được phép tiếp tục. Nếu một tool call thất bại làm mất điều kiện tiên quyết cho các thao tác sau — ví dụ chưa xác minh quyền nhưng một công cụ khác có thể ghi dữ liệu — ứng dụng phải dừng trước khi tạo tác động phụ.
+However, not every workflow should proceed. If a failed tool call invalidates a precondition for subsequent operations — for instance, authorization failed to verify while another tool could write data — the application must stop before causing side effects.
 
-## 2. Vòng xử lý nhiều tool call
+## 2. Multi-Tool-Call Processing Loop
 
-Với `ChatClient`, `ToolCallingAdvisor` nhận phản hồi của mô hình và giao các tool call cho `ToolCallingManager`. Manager phân giải callback, thực thi chúng và tạo `ToolResponseMessage` chứa kết quả theo từng tool call ID. Advisor thêm tool response vào conversation history rồi gọi mô hình tiếp.
+With `ChatClient`, `ToolCallingAdvisor` receives the model's response and hands tool calls to `ToolCallingManager`. The manager resolves callbacks, executes them, and creates a `ToolResponseMessage` containing results keyed by each tool call ID. The advisor appends tool responses to the conversation history and invokes the model again.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant M as Mô hình
+    actor U as User
+    participant M as Model
     participant A as ToolCallingAdvisor
     participant T as ToolCallingManager
     participant C1 as Callback A
     participant C2 as Callback B
     participant C3 as Callback C
 
-    U->>A: Câu hỏi cần nhiều nguồn dữ liệu
+    U->>A: Query needing multiple data sources
     A->>M: Prompt + tool definitions
     M-->>A: ToolCall A, B, C
     A->>T: executeToolCalls(...)
     T->>C1: call(arguments A)
-    C1-->>T: Thành công
+    C1-->>T: Succeeded
     T->>C2: call(arguments B)
     C2--xT: ToolExecutionException
     T->>T: ToolExecutionExceptionProcessor
-    T-->>T: Error ToolResponse nếu processor trả message
+    T-->>T: Error ToolResponse if processor returns message
     T->>C3: call(arguments C)
-    C3-->>T: Thành công
+    C3-->>T: Succeeded
     T-->>A: ToolResponse A, B, C
-    A->>M: Conversation history đã cập nhật
-    M-->>A: Câu trả lời cuối hoặc yêu cầu tiếp
-    A-->>U: Kết quả
+    A->>M: Updated conversation history
+    M-->>A: Final answer or next request
+    A-->>U: Result
 ```
 
-Khi processor chuyển exception thành chuỗi, manager có thể thêm error response cho tool call bị lỗi rồi tiếp tục vòng duyệt. Nếu processor ném exception ra ngoài, luồng thực thi hiện tại kết thúc và các callback nằm sau lỗi đó không được gọi.
+When the processor converts an exception into a string, the manager can attach an error response for the failed tool call and continue iterating. If the processor throws an exception outward, the current execution flow ends and callbacks after that error are not invoked.
 
-## 3. Nhiều tool call không có nghĩa là chạy song song
+## 3. Multiple Tool Calls Do Not Mean Parallel Execution
 
-Mô hình có thể trả về nhiều tool call trong một assistant message. Trong `DefaultToolCallingManager`, danh sách này được duyệt theo thứ tự và callback được gọi lần lượt. Vì vậy, nếu ba callback mất lần lượt 1, 2 và 3 giây, tổng thời gian có thể gần bằng tổng thời gian của cả ba.
+The model can return multiple tool calls in one assistant message. In `DefaultToolCallingManager`, this list is traversed in order and callbacks are invoked sequentially. Thus, if three callbacks take 1, 2, and 3 seconds respectively, total latency can approach the sum of all three.
 
-| Khái niệm | Điều khiển điều gì? |
+| Concept | What does it control? |
 |---|---|
-| Model `parallelToolCalls` | Cho phép mô hình đề xuất nhiều tool call trong cùng một response |
-| `DefaultToolCallingManager` | Thực thi các callback theo thứ tự trong danh sách |
-| Concurrent execution do ứng dụng xây dựng | Chạy các tác vụ độc lập trên executor hoặc một cơ chế điều phối riêng |
+| Model `parallelToolCalls` | Permits the model to propose multiple tool calls in a single response |
+| `DefaultToolCallingManager` | Executes callbacks sequentially in list order |
+| Application-built concurrent execution | Runs independent tasks on an executor or custom orchestrator |
 
-Không bật `parallelToolCalls(true)` với kỳ vọng callback sẽ tự chạy đồng thời. Nếu các thao tác phụ thuộc nhau, cách thực thi tuần tự còn giúp giữ thứ tự nghiệp vụ rõ ràng. Nếu cần concurrency, ứng dụng phải tự thiết kế giới hạn luồng, timeout, thứ tự kết quả và cách cô lập lỗi.
+Do not enable `parallelToolCalls(true)` expecting callbacks to run concurrently on their own. When operations depend on one another, sequential execution also keeps business ordering clear. If concurrency is required, the application must explicitly design thread bounds, timeouts, result ordering, and error isolation.
 
-## 4. Ba lớp lỗi cần phân biệt
+## 4. Three Error Categories to Distinguish
 
-Không phải lỗi nào xuất hiện trong quá trình tool calling cũng đi qua `ToolExecutionExceptionProcessor`.
+Not every error occurring during tool calling passes through `ToolExecutionExceptionProcessor`.
 
-| Lớp lỗi | Ví dụ | Cách xử lý |
+| Error layer | Examples | Handling |
 |---|---|---|
-| Lỗi trong callback | Service timeout, API ngoài trả lỗi, quy tắc nghiệp vụ từ chối | Callback báo `ToolExecutionException`; processor chuyển thành error response hoặc ném ra |
-| Lỗi phân giải/cấu hình | Không tìm thấy callback, tên tool sai, schema hoặc arguments không hợp lệ trước khi gọi callback | Có thể phát sinh exception trực tiếp từ manager; không mặc định đi qua processor |
-| Lỗi điều phối/model | Model timeout, lỗi provider, lỗi advisor hoặc lỗi xây dựng response | Xử lý ở tầng gọi model/orchestrator; không xem là lỗi riêng của một callback |
+| Error inside callback | Service timeout, external API failure, business rule rejection | Callback raises `ToolExecutionException`; processor converts to error response or throws |
+| Resolution/configuration error | Callback not found, wrong tool name, invalid schema or arguments before callback invocation | May throw directly from manager; does not go through processor by default |
+| Orchestration/model error | Model timeout, provider failure, advisor error, or response construction error | Handled at model-call/orchestrator layer; not treated as a single callback failure |
 
-`ToolExecutionExceptionProcessor` xử lý lỗi thực thi được bọc trong `ToolExecutionException`. Nếu tự triển khai `ToolCallback`, hãy ném `ToolExecutionException` khi callback thất bại để framework có thể áp dụng processor. Đừng kỳ vọng mọi `IllegalStateException` từ resolver hoặc mọi lỗi trước lúc callback chạy sẽ tự biến thành một tool response.
+`ToolExecutionExceptionProcessor` handles execution failures wrapped in `ToolExecutionException`. When implementing `ToolCallback` yourself, throw `ToolExecutionException` when the callback fails so the framework can apply the processor. Do not expect every `IllegalStateException` from a resolver or pre-callback error to turn into a tool response automatically.
 
-## 5. Hành vi của processor mặc định
+## 5. Behavior of the Default Processor
 
-Spring AI cung cấp `DefaultToolExecutionExceptionProcessor`. Hành vi mặc định:
+Spring AI provides `DefaultToolExecutionExceptionProcessor`. Default behavior:
 
-- Nếu lỗi callback là `RuntimeException`, thông điệp lỗi được chuyển thành chuỗi tool result gửi lại mô hình.
-- Checked exception và `Error` được ném ra caller.
-- Có thể đặt `spring.ai.tools.throw-exception-on-error=true` để yêu cầu tool errors được ném ra caller xử lý.
+- If the callback failure is a `RuntimeException`, the error message is turned into a tool result string sent back to the model.
+- Checked exceptions and `Error` are thrown to the caller.
+- You can set `spring.ai.tools.throw-exception-on-error=true` to require tool errors to be thrown to the caller for handling.
 
 ```properties
 spring.ai.tools.throw-exception-on-error=false
 ```
 
-Với cấu hình mặc định, một callback ném `RuntimeException` được bọc thành `ToolExecutionException`; processor tạo thông điệp lỗi và manager thêm nó vào danh sách tool response. Manager tiếp tục thực thi các callback sau trong batch. Mô hình nhận cả kết quả thành công lẫn thông điệp lỗi ở vòng tiếp theo.
+With the default configuration, a callback throwing `RuntimeException` is wrapped in `ToolExecutionException`; the processor produces an error message and the manager adds it to the tool response list. The manager proceeds to execute subsequent callbacks in the batch. The model receives both successful results and error messages on the next turn.
 
-Nếu bật:
+If enabled:
 
 ```properties
 spring.ai.tools.throw-exception-on-error=true
 ```
 
-processor ném lỗi ra caller thay vì chuyển thành thông điệp cho mô hình. Batch hiện tại dừng tại lỗi đó; các tool call sau chưa chạy. Các kết quả trước lỗi có thể chưa được đóng thành `ToolExecutionResult` để gửi lại mô hình. Vì vậy, khi chọn fail-fast, ứng dụng cần có cách ghi nhận side effect và kết quả đã hoàn tất ở tầng nghiệp vụ/audit.
+the processor throws the error to the caller instead of turning it into a message for the model. The current batch stops at that failure; subsequent tool calls do not run. Results prior to the error may not be assembled into a `ToolExecutionResult` to send back to the model. Therefore, when choosing fail-fast, the application needs a way to record side effects and completed results at the business/audit layer.
 
-Một custom processor cũng có thể ném exception. Khi đó, vòng duyệt callback dừng tại vị trí processor ném lỗi. Chỉ những lỗi được processor chuyển thành chuỗi mới cho phép manager tiếp tục.
+A custom processor can also throw exceptions. When it does, callback iteration stops at the thrown error. Only errors converted into strings by the processor allow the manager to continue.
 
-## 6. Continue-on-error: tiếp tục và báo lỗi theo từng công cụ
+## 6. Continue-on-Error: Continue and Report Errors Per Tool
 
-Chọn continue-on-error khi các công cụ độc lập và một kết quả lỗi không làm mất tính hợp lệ của các kết quả khác. Ví dụ, dashboard có thể hiển thị trạng thái đơn hàng và thanh toán dù truy vấn tồn kho đang lỗi.
+Choose continue-on-error when tools are independent and one failure does not invalidate the other results. For example, a dashboard can still show order and payment status even if the inventory query failed.
 
-Một error response nên chứa:
+An error response should include:
 
-- Mã lỗi ổn định, ví dụ `UPSTREAM_TIMEOUT`.
-- Trạng thái có thể retry hay không.
-- Thông điệp an toàn, không chứa stack trace hoặc thông tin nội bộ.
-- Tool call vẫn gắn với đúng ID để mô hình biết kết quả thuộc yêu cầu nào.
+- A stable error code, such as `UPSTREAM_TIMEOUT`.
+- Whether retrying is permitted.
+- A safe message without stack traces or internal details.
+- The tool call still bound to its exact ID so the model knows which request produced the result.
 
-Có thể chuẩn hóa thông điệp lỗi trong `ToolExecutionExceptionProcessor`:
+You can standardize error messages in `ToolExecutionExceptionProcessor`:
 
 ```java
 import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
@@ -149,37 +149,37 @@ class ToolErrorConfiguration {
               "status": "ERROR",
               "code": "TOOL_EXECUTION_FAILED",
               "retryable": false,
-              "message": "Công cụ chưa thể hoàn tất yêu cầu. Hãy dùng các kết quả khác nếu có."
+              "message": "The tool could not complete the request. Use other available results if present."
             }
             """;
     }
 }
 ```
 
-Đây là chính sách mẫu trả lỗi an toàn cho mô hình. Trong ứng dụng thực tế, phân loại exception theo loại lỗi nội bộ trước khi tạo payload: timeout có thể retry, lỗi validation hoặc authorization không nên retry tự động. Không đưa `exception.getMessage()` nguyên văn ra mô hình nếu thông điệp có thể chứa SQL, URL nội bộ, token hoặc dữ liệu khách hàng.
+This is a template policy returning a safe error to the model. In a production application, classify the exception by internal error type before constructing the payload: timeouts may be retryable, while validation or authorization failures should not be retried automatically. Never pass raw `exception.getMessage()` to the model if the message could contain SQL, internal URLs, tokens, or customer data.
 
-Khi processor trả chuỗi lỗi, nó không tự retry callback. Nó chỉ chuyển lỗi thành một tool result. Mô hình có thể quyết định bước tiếp theo dựa trên kết quả đó, nhưng ứng dụng vẫn phải giới hạn số vòng và không dựa vào mô hình để bảo đảm tính an toàn của retry.
+When the processor returns an error string, it does not retry the callback itself. It merely converts the failure into a tool result. The model may decide the next step from that result, but the application must still cap loop iterations and never rely on the model to guarantee retry safety.
 
-## 7. Fail-fast: dừng cả batch khi một công cụ thất bại
+## 7. Fail-Fast: Stop the Entire Batch When One Tool Fails
 
-Chọn fail-fast khi các thao tác có quan hệ phụ thuộc hoặc khi tiếp tục có thể tạo trạng thái nghiệp vụ không nhất quán.
+Choose fail-fast when operations have dependencies or when continuing could leave business state inconsistent.
 
-Ví dụ:
+Examples:
 
-- Chưa xác minh danh tính thì không cho phép công cụ cập nhật hồ sơ chạy.
-- Không đọc được trạng thái đơn hàng thì không thực hiện hủy đơn.
-- Một bước kiểm tra hạn mức thất bại thì không tiếp tục tạo giao dịch.
-- Không xác định được tenant thì không gọi bất kỳ service nào có dữ liệu tenant.
+- If identity verification failed, do not let a profile-update tool run.
+- If order status could not be read, do not execute order cancellation.
+- If a credit-limit check failed, do not proceed to create a transaction.
+- If the tenant could not be resolved, do not call any service holding tenant data.
 
-Có thể dùng cấu hình `spring.ai.tools.throw-exception-on-error=true`, hoặc custom processor ném exception với nhóm lỗi cần dừng. Caller bắt lỗi ở tầng orchestration và trả trạng thái phù hợp cho giao diện/API.
+You can use `spring.ai.tools.throw-exception-on-error=true`, or a custom processor that throws exceptions for error categories requiring a halt. The caller catches the error at the orchestration layer and returns an appropriate status to the UI/API.
 
-Fail-fast không tự rollback những thao tác đã chạy trước đó. Nếu tool A đã cập nhật dữ liệu và tool B thất bại, việc dừng tool C không đảo ngược thay đổi của A. Muốn có tính nguyên tử, hãy đưa các bước vào một service nghiệp vụ có transaction hoặc thiết kế saga/compensation. Không dùng ranh giới một tool batch như ranh giới transaction phân tán.
+Fail-fast does not automatically roll back operations that already ran earlier. If tool A updated data and tool B failed, stopping tool C does not undo A's changes. To achieve atomicity, group steps inside a transactional business service or design a saga/compensation flow. Never treat a tool batch boundary as a distributed transaction boundary.
 
-## 8. Trả kết quả từng công cụ bằng DTO khi lỗi là kết quả nghiệp vụ
+## 8. Returning Per-Tool DTO Results When Failure Is a Business Outcome
 
-Không phải mọi trường hợp từ chối nghiệp vụ đều cần ném exception. Ví dụ, “không đủ tồn kho” hoặc “đơn hàng đã giao nên không thể hủy” là kết quả nghiệp vụ mà mô hình có thể diễn giải bình thường.
+Not every business rejection requires throwing an exception. For instance, "insufficient inventory" or "order already shipped and cannot be canceled" are normal business outcomes the model can interpret cleanly.
 
-Hãy trả DTO có trạng thái:
+Return a status-bearing DTO:
 
 ```java
 public record OperationResult(
@@ -189,7 +189,7 @@ public record OperationResult(
     Object data
 ) {
     public static OperationResult success(Object data) {
-        return new OperationResult("SUCCESS", "OK", "Thao tác thành công.", data);
+        return new OperationResult("SUCCESS", "OK", "Operation succeeded.", data);
     }
 
     public static OperationResult rejected(String code, String message) {
@@ -198,21 +198,21 @@ public record OperationResult(
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
-@Tool(description = "Kiểm tra khả năng hủy đơn hàng")
+@Tool(description = "Check whether an order can be canceled")
 public OperationResult checkCancellation(String orderId) {
     Order order = orderService.findById(orderId);
 
     if (order == null) {
-        return OperationResult.rejected("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng.");
+        return OperationResult.rejected("ORDER_NOT_FOUND", "Order not found.");
     }
 
     if (order.isShipped()) {
         return OperationResult.rejected(
             "ORDER_ALREADY_SHIPPED",
-            "Đơn hàng đã được giao cho đơn vị vận chuyển."
+            "The order has already been handed over to the carrier."
         );
     }
 
@@ -220,31 +220,31 @@ public OperationResult checkCancellation(String orderId) {
 }
 ```
 
-`REJECTED` ở đây là kết quả nghiệp vụ thành công của lần gọi công cụ: service đã kiểm tra và xác định thao tác không được phép. Hãy dùng exception cho lỗi kỹ thuật hoặc trạng thái mà tool không thể hoàn thành theo hợp đồng. Sự phân biệt này giúp mô hình không nhầm “không được phép” với “hệ thống bị lỗi”.
+Here, `REJECTED` is a successful business outcome of the tool invocation: the service checked and determined that the operation is disallowed. Reserve exceptions for technical failures or states where the tool cannot fulfill its contract. This distinction keeps the model from confusing "not permitted" with "system failure."
 
-## 9. Phân loại lỗi và chính sách retry
+## 9. Error Classification and Retry Policies
 
-Retry phải dựa trên loại lỗi, không dựa vào việc mô hình muốn thử lại. Có thể phân loại như sau:
+Retries must be driven by error category, not by the model wanting to try again. Classify errors as follows:
 
-| Nhóm lỗi | Ví dụ | Retry? | Hành động |
+| Error category | Examples | Retry? | Action |
 |---|---|---|---|
-| Validation | Thiếu SKU, định dạng ngày sai | Không | Trả lỗi đầu vào và yêu cầu sửa dữ liệu |
-| Authorization | Người dùng không có quyền | Không | Dừng thao tác và ghi nhận từ chối |
-| Not found | Đơn hàng không tồn tại | Không | Trả kết quả nghiệp vụ `NOT_FOUND` |
-| Conflict | Đơn đã giao, phiên bản dữ liệu thay đổi | Thường không | Đọc lại trạng thái hoặc yêu cầu quyết định mới |
-| Transient network | Timeout, connection reset | Có giới hạn | Retry có backoff nếu thao tác an toàn |
-| Rate limit / overload | HTTP 429, 503 | Có giới hạn | Tôn trọng `Retry-After`, backoff và jitter |
-| Unknown/internal | Lỗi không phân loại | Mặc định không tự retry | Ghi log, trả mã lỗi tổng quát |
+| Validation | Missing SKU, malformed date | No | Return input error and ask to fix data |
+| Authorization | User lacks permission | No | Stop operation and record denial |
+| Not found | Order does not exist | No | Return `NOT_FOUND` business result |
+| Conflict | Order already shipped, record version changed | Usually no | Re-read state or require a new decision |
+| Transient network | Timeout, connection reset | Bounded | Retry with backoff if operation is safe |
+| Rate limit / overload | HTTP 429, 503 | Bounded | Honor `Retry-After`, backoff, and jitter |
+| Unknown/internal | Unclassified failure | Do not auto-retry by default | Log and return generic error code |
 
-Một retry policy nên có số lần tối đa, deadline tổng, exponential backoff và jitter. Đặt timeout cho từng lần gọi để một callback không giữ cả batch vô hạn. Không retry lỗi authorization, validation hoặc lỗi nghiệp vụ chỉ vì model yêu cầu.
+A retry policy should enforce a maximum attempt count, overall deadline, exponential backoff, and jitter. Set per-call timeouts so one callback does not stall the entire batch indefinitely. Never retry authorization, validation, or business rejections merely because the model requests it.
 
-Nếu dùng Spring Retry hoặc Resilience4j bên trong service, hãy chọn một tầng chịu trách nhiệm retry. Tránh đồng thời retry trong service, callback adapter và vòng hội thoại vì số lần thực thi thực tế có thể nhân lên ngoài dự kiến.
+If using Spring Retry or Resilience4j inside services, designate a single layer responsible for retries. Avoid retrying simultaneously in the service, callback adapter, and conversation loop, as actual execution counts can multiply unexpectedly.
 
-## 10. Idempotency cho tool có side effect
+## 10. Idempotency for Tools with Side Effects
 
-Khi tool call ghi dữ liệu, gửi email, tạo thanh toán hoặc hủy đơn, retry có thể thực hiện hành động hai lần. Một timeout không chứng minh server chưa xử lý yêu cầu; response có thể bị mất sau khi side effect đã commit.
+When a tool call writes data, sends emails, creates payments, or cancels orders, retries can execute the action twice. A timeout does not prove the server never processed the request; the response may have been lost after the side effect committed.
 
-Với thao tác có thể retry, dùng idempotency key ổn định:
+For retryable operations, use a stable idempotency key:
 
 ```java
 public record PaymentCommand(
@@ -254,15 +254,15 @@ public record PaymentCommand(
 ) {}
 ```
 
-Service kiểm tra key trước khi tạo giao dịch mới. Nếu key đã được xử lý, trả lại kết quả trước đó. Key nên được tạo ở tầng ứng dụng từ workflow/request ID và định danh thao tác; không để mô hình tự tạo key tùy ý.
+The service checks the key before creating a new transaction. If the key was already processed, it returns the prior result. Generate keys at the application layer from workflow/request IDs and operation identifiers; do not let the model invent arbitrary keys.
 
-Đối với batch nhiều tool call, mỗi hành động cần key riêng. Nếu một tool thành công và tool khác lỗi, khi chạy lại batch phải nhận ra tool thành công đã hoàn tất để không lặp side effect.
+For a batch of multiple tool calls, each action needs its own key. If one tool succeeds and another fails, re-running the batch must recognize that the successful tool already completed so it does not repeat its side effect.
 
-## 11. Giữ kết quả thành công khi một công cụ thất bại
+## 11. Preserving Successful Results When One Tool Fails
 
-Với continue-on-error, mỗi tool call có tool response riêng. Response thành công giữ payload nghiệp vụ; response thất bại chứa thông điệp lỗi đã chuẩn hóa. Khi manager hoàn tất batch, `ToolCallingAdvisor` thêm các response vào conversation history theo tool call ID.
+With continue-on-error, each tool call gets its own tool response. Successful responses carry business payloads; failed responses carry normalized error messages. Once the manager finishes the batch, `ToolCallingAdvisor` appends the responses to the conversation history keyed by tool call ID.
 
-Ví dụ payload mà mô hình có thể nhận:
+Example payload the model may receive:
 
 ```json
 {
@@ -290,17 +290,17 @@ Ví dụ payload mà mô hình có thể nhận:
 }
 ```
 
-Đây là cấu trúc minh họa để giải thích partial success; Spring AI tạo `ToolResponseMessage` cho từng tool call chứ không bắt buộc dùng JSON envelope chung như ví dụ. Mỗi callback chịu trách nhiệm định dạng kết quả của chính nó.
+This structure illustrates partial success conceptually; Spring AI builds a `ToolResponseMessage` per tool call rather than requiring a shared JSON envelope like the example. Each callback is responsible for formatting its own output.
 
-Khi một processor ném lỗi ra ngoài, manager có thể dừng trước khi đóng `ToolResponseMessage` cho batch. Không giả định các response thành công đã tích lũy trước đó sẽ tự động được gửi lại mô hình. Nếu nghiệp vụ yêu cầu bảo toàn kết quả từng bước, hãy ghi chúng vào action ledger hoặc lưu kết quả ở service/orchestrator trước khi tiếp tục.
+When a processor throws an exception outward, the manager may stop before assembling a `ToolResponseMessage` for the batch. Do not assume previously accumulated successful responses will automatically be sent back to the model. If the business requires preserving per-step outcomes, write them to an action ledger or persist results in the service/orchestrator before continuing.
 
-## 12. `ToolCallLimitExceededException` là trường hợp riêng
+## 12. `ToolCallLimitExceededException` Is a Special Case
 
-`DefaultToolCallingManager` có giới hạn số lần gọi mỗi tool và tổng số tool call trong một turn. Mặc định hiện hành là 40 lần cho mỗi tool và 150 lần tổng. Khi vượt giới hạn với `ToolCallLimitBehavior.THROW`, manager ném `ToolCallLimitExceededException` có chứa `ToolExecutionResult` một phần đã được thực thi trong batch.
+`DefaultToolCallingManager` enforces per-tool and total tool call limits within a turn. Current defaults are 40 calls per tool and 150 total calls. When a limit is exceeded with `ToolCallLimitBehavior.THROW`, the manager throws `ToolCallLimitExceededException` containing the partial `ToolExecutionResult` executed in the batch.
 
-`ToolCallingAdvisor` xử lý ngoại lệ giới hạn này và trả một response cuối có finish reason riêng; các tool response đã thành công trước đó được giữ trong metadata `METADATA_PARTIAL_TOOL_RESPONSES`. Đây là hành vi đặc biệt của `ToolCallLimitExceededException`, không phải cam kết rằng mọi exception từ callback đều giữ partial result.
+`ToolCallingAdvisor` handles this limit exception and returns a final response with a dedicated finish reason; previously succeeded tool responses are preserved in `METADATA_PARTIAL_TOOL_RESPONSES` metadata. This is specific to `ToolCallLimitExceededException`, not a guarantee that every callback exception preserves partial results.
 
-Nếu muốn bỏ qua tool call vượt giới hạn, thêm error ToolResponse và tiếp tục batch, cấu hình `ToolCallLimitBehavior.RETURN_ERROR_RESPONSE`:
+If you want to skip tool calls beyond the limit, append an error `ToolResponse`, and continue the batch, configure `ToolCallLimitBehavior.RETURN_ERROR_RESPONSE`:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -311,16 +311,16 @@ ToolCallingManager manager = ToolCallingManager.builder()
     .build();
 ```
 
-Giới hạn này bảo vệ vòng lặp khỏi việc mô hình gọi công cụ quá nhiều. Nó không thay thế rate limit của service, giới hạn concurrency hoặc ngân sách theo người dùng.
+This limit protects the loop from excessive model tool calls. It does not replace service rate limits, concurrency limits, or per-user budgets.
 
-## 13. Khi nào cần thực thi đồng thời?
+## 13. When Is Concurrent Execution Needed?
 
-Nếu nhiều truy vấn độc lập và latency là vấn đề, có hai hướng:
+If multiple queries are independent and latency matters, there are two approaches:
 
-1. **Tạo một composite tool.** Một callback duy nhất gọi nhiều service độc lập bằng bounded executor, thu thập kết quả thành công và lỗi theo từng phần rồi trả một DTO tổng hợp. Cách này giữ việc điều phối song song trong một service nghiệp vụ có kiểm soát.
-2. **Tạo custom `ToolCallingManager`.** Dùng khi cần thay đổi cách thực thi mọi tool call trong batch. Implementation phải giữ đúng tool call ID, thứ tự response, `ToolContext`, observation, confirmation, limit và exception policy.
+1. **Create a composite tool.** A single callback invokes multiple independent services via a bounded executor, collects per-subtask successes and errors, and returns one aggregated DTO. This keeps parallel orchestration inside a controlled business service.
+2. **Create a custom `ToolCallingManager`.** Use this when changing how all tool calls in a batch execute. The implementation must preserve tool call IDs, response ordering, `ToolContext`, observations, confirmation, limits, and exception policies.
 
-Với composite tool, phương thức tool vẫn trả một DTO đồng bộ. Không khai báo `CompletableFuture`, `Mono` hoặc `Flux` làm kiểu trả về của `MethodToolCallback`; các kiểu bất đồng bộ/reactive không phải output schema mà mô hình có thể hiểu. Có thể dùng executor bên trong rồi chờ kết quả trong giới hạn timeout:
+With a composite tool, the tool method still returns a synchronous DTO. Never declare `CompletableFuture`, `Mono`, or `Flux` as the return type of a `MethodToolCallback`; async/reactive types are not an output schema the model understands. You can use an executor internally and wait for results within a timeout bound:
 
 ```java
 public record SubtaskResult(
@@ -348,7 +348,7 @@ public class DashboardTools {
         this.inventoryService = inventoryService;
     }
 
-    @Tool(description = "Lấy tổng quan tài khoản và tồn kho; mỗi phần có status riêng")
+    @Tool(description = "Fetch account and inventory overview; each section has its own status")
     public DashboardResult getDashboard(String accountId, String sku) {
         CompletableFuture<SubtaskResult> account = CompletableFuture
             .supplyAsync(() -> accountService.summary(accountId), dashboardExecutor)
@@ -367,61 +367,61 @@ public class DashboardTools {
 }
 ```
 
-Ví dụ chỉ minh họa cách cô lập lỗi giữa hai truy vấn độc lập. Trong production, hãy dùng executor có kích thước và queue giới hạn, timeout cho từng tác vụ, phân loại exception, truyền context bảo mật cần thiết và tránh đưa nội dung exception thô vào kết quả. Với thao tác ghi hoặc có phụ thuộc thứ tự, không chạy song song chỉ để giảm latency.
+This example only illustrates isolating errors between two independent queries. In production, use a bounded executor and queue, per-task timeouts, exception classification, proper security context propagation, and avoid putting raw exception messages into results. For write operations or order-dependent steps, do not parallelize solely to reduce latency.
 
-## 14. Custom manager và yêu cầu khi xử lý song song
+## 14. Custom Managers and Requirements for Parallel Processing
 
-Nếu viết custom `ToolCallingManager` để thực thi nhiều callback đồng thời, cần định nghĩa rõ các quy tắc sau:
+If writing a custom `ToolCallingManager` to run multiple callbacks concurrently, define these rules clearly:
 
-- **Bounded concurrency:** dùng executor có giới hạn; không tạo một thread cho mỗi tool call không giới hạn.
-- **Per-call isolation:** một callback lỗi không làm mất kết quả của callback khác nếu chính sách là collect-all.
-- **Stable mapping:** giữ `toolCallId` và ánh xạ chính xác mỗi response với request tương ứng.
-- **Ordering:** tạo response theo thứ tự tool call ban đầu nếu provider/model yêu cầu thứ tự ổn định.
-- **Timeout/cancellation:** giới hạn thời gian và xác định việc hủy các tác vụ còn lại khi fail-fast.
-- **Context propagation:** truyền `ToolContext`, security context và tracing context đúng cách; không chia sẻ mutable request state giữa các thread.
-- **Side effects:** chỉ chạy song song khi các thao tác độc lập, idempotent hoặc có cơ chế phối hợp phù hợp.
-- **Framework behavior:** giữ confirmation policy, call limits, resolver, exception processor, returnDirect và Micrometer observations.
+- **Bounded concurrency:** use a bounded executor; never spawn an unbounded thread per tool call.
+- **Per-call isolation:** one callback failure must not discard other callbacks' results if the policy is collect-all.
+- **Stable mapping:** preserve `toolCallId` and map each response accurately to its corresponding request.
+- **Ordering:** emit responses in the original tool call order if the provider/model requires deterministic ordering.
+- **Timeout/cancellation:** bound duration and define cancellation of remaining tasks on fail-fast.
+- **Context propagation:** propagate `ToolContext`, security context, and tracing context properly; never share mutable request state across threads.
+- **Side effects:** parallelize only when operations are independent, idempotent, or properly coordinated.
+- **Framework behavior:** preserve confirmation policies, call limits, resolvers, exception processors, `returnDirect`, and Micrometer observations.
 
-Không nên copy toàn bộ `DefaultToolCallingManager` chỉ để chạy nhanh hơn nếu chưa có yêu cầu đo được. Composite tool thường đơn giản hơn khi chỉ một nhóm service cần fan-out; custom manager phù hợp khi concurrency là chính sách chung của toàn bộ tool execution.
+Do not copy the entire `DefaultToolCallingManager` merely for speed without measured requirements. A composite tool is usually simpler when only one group of services needs fan-out; a custom manager fits when concurrency is a global policy across all tool execution.
 
-## 15. `returnDirect` khi một batch có nhiều công cụ
+## 15. `returnDirect` When a Batch Has Multiple Tools
 
-Thông thường, tool result được gửi lại mô hình để mô hình tổng hợp. `returnDirect = true` cho phép trả kết quả tool trực tiếp cho caller. Với nhiều tool call trong cùng một response, Spring AI chỉ áp dụng `returnDirect` khi tất cả tool trong batch đều bật metadata này. Nếu một tool không bật, kết quả batch được gửi lại mô hình.
+Normally, tool results go back to the model for synthesis. `returnDirect = true` allows returning tool results directly to the caller. With multiple tool calls in a single response, Spring AI applies `returnDirect` only when every tool in the batch enables this metadata. If any tool disables it, the batch results are sent back to the model.
 
-Khi dùng continue-on-error, hãy kiểm tra output cuối theo chính sách thực tế. Không dựa vào `returnDirect` để che lỗi của một tool hoặc giả định chỉ cần một callback bật cờ là cả batch sẽ kết thúc.
+When using continue-on-error, verify final output under your actual policy. Do not rely on `returnDirect` to hide a tool failure or assume that enabling the flag on one callback terminates the whole batch.
 
-## 16. Logging và quan sát lỗi theo từng tool
+## 16. Per-Tool Error Logging and Observability
 
-Spring AI phát Micrometer observation cho tool call với tên `spring.ai.tool`. Nên theo dõi tối thiểu:
+Spring AI emits a Micrometer observation for tool calls named `spring.ai.tool`. Track at minimum:
 
-- Tên tool và tool call ID.
-- Thời gian thực thi và trạng thái success/error.
-- Mã lỗi đã phân loại và khả năng retry.
+- Tool name and tool call ID.
+- Execution duration and success/error status.
+- Classified error code and retryability.
 - Request/workflow correlation ID.
-- Số callback thành công, thất bại và bị bỏ qua trong một batch.
-- Số lần retry và thời gian chờ.
+- Counts of succeeded, failed, and skipped callbacks in a batch.
+- Retry counts and wait durations.
 
-Không ghi toàn bộ arguments/result mặc định nếu có dữ liệu cá nhân, token hoặc thông tin nội bộ. Cấu hình include tool content chỉ sau khi đã đánh giá dữ liệu nhạy cảm, quyền truy cập trace và thời gian lưu trữ.
+Do not log full arguments/results by default if they contain personal data, tokens, or internal details. Enable tool-content inclusion only after evaluating data sensitivity, trace access controls, and retention periods.
 
-## 17. Kiểm thử nhiều công cụ khi một công cụ thất bại
+## 17. Testing Multiple Tools When One Fails
 
-Kiểm thử cần xác nhận cả chính sách exception lẫn thứ tự thực thi.
+Tests must verify both exception policy and execution ordering.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Tool A thành công, B ném RuntimeException, C thành công; processor mặc định | A và C vẫn chạy; B có error tool response |
-| Tool A thành công, B ném checked exception | Processor mặc định ném lỗi; batch dừng trước C |
-| Tool A thành công, B lỗi; `throw-exception-on-error=true` | Caller nhận exception; C không chạy |
-| Custom processor trả error string | Error response được tạo và manager tiếp tục theo thứ tự |
-| Custom processor ném exception | Batch dừng tại tool lỗi |
-| Tool name không tồn tại | Manager báo lỗi phân giải; không coi là lỗi callback có thể retry |
-| Tool A ghi dữ liệu, B lỗi | Kiểm tra action ledger và idempotency; không giả định rollback A |
-| Retry timeout | Số lần retry bị giới hạn và không lặp side effect |
-| Nhiều call độc lập qua composite tool | Một subtask lỗi không xóa kết quả subtask thành công |
-| Vượt giới hạn tool call | Hành vi đúng theo `THROW` hoặc `RETURN_ERROR_RESPONSE` |
-| Nhiều callback có returnDirect khác nhau | Kết quả chỉ direct khi tất cả callback trong batch yêu cầu |
+| Tool A succeeds, B throws `RuntimeException`, C succeeds; default processor | A and C both run; B produces an error tool response |
+| Tool A succeeds, B throws checked exception | Default processor throws error; batch stops before C |
+| Tool A succeeds, B fails; `throw-exception-on-error=true` | Caller receives exception; C does not run |
+| Custom processor returns error string | Error response is created and manager continues in order |
+| Custom processor throws exception | Batch stops at the failed tool |
+| Tool name does not exist | Manager reports resolution error; not treated as a retryable callback failure |
+| Tool A writes data, B fails | Verify action ledger and idempotency; do not assume A is rolled back |
+| Retry timeout | Retries are bounded and side effects do not duplicate |
+| Multiple independent calls via composite tool | One subtask failure does not erase successful subtask results |
+| Tool call limit exceeded | Behavior matches `THROW` or `RETURN_ERROR_RESPONSE` |
+| Multiple callbacks with mixed `returnDirect` | Result is direct only when all callbacks in the batch request it |
 
-Ví dụ test kiểm tra continue-on-error:
+Example test verifying continue-on-error:
 
 ```java
 @Test
@@ -445,37 +445,37 @@ void continuesWithNextToolWhenRuntimeFailureBecomesToolResponse() {
 }
 ```
 
-Các hàm `managerWith`, `responseWithToolCalls` và `call` là fixture của test, không phải API Spring AI. Trong test tích hợp, kiểm tra từng `ToolResponse` bằng tool call ID và nội dung, thay vì chỉ xác nhận `ToolResponseMessage` tồn tại.
+The helpers `managerWith`, `responseWithToolCalls`, and `call` are test fixtures, not Spring AI APIs. In integration tests, inspect each `ToolResponse` by tool call ID and content rather than only asserting that a `ToolResponseMessage` exists.
 
-## 18. Lỗi thường gặp
+## 18. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Một RuntimeException làm các tool sau không chạy | Custom processor ném lỗi thay vì trả error message | Chọn continue-on-error hoặc fail-fast có chủ đích |
-| Bật `parallelToolCalls` nhưng callback vẫn chạy tuần tự | Cờ điều khiển model trả nhiều tool call, không điều khiển executor phía ứng dụng | Dùng composite tool hoặc custom manager nếu cần concurrency |
-| Kết quả thành công bị mất khi batch fail-fast | Manager thoát trước khi tạo tool response message hoàn chỉnh | Ghi action result vào ledger; không dựa vào partial result trừ exception có hỗ trợ rõ ràng |
-| Mô hình tự retry thao tác ghi | Error response không nêu retryability hoặc idempotency chưa có | Trả mã lỗi rõ, giới hạn retry và dùng idempotency key |
-| Timeout bị coi là thao tác chưa chạy | Server có thể đã commit nhưng response bị mất | Tra cứu theo idempotency key trước khi chạy lại |
-| Log làm lộ dữ liệu | Ghi nguyên arguments hoặc exception message | Redact và chỉ log mã lỗi/correlation ID cần thiết |
-| Tool name sai bị coi là lỗi service | Nhầm lỗi resolver với lỗi callback | Phân loại lỗi theo tầng trước khi retry |
+| One `RuntimeException` prevents subsequent tools from running | Custom processor throws instead of returning an error message | Choose continue-on-error or fail-fast intentionally |
+| `parallelToolCalls` enabled yet callbacks run sequentially | Flag controls the model returning multiple tool calls, not an application executor | Use a composite tool or custom manager if concurrency is needed |
+| Successful results lost when batch fails fast | Manager exits before constructing a complete tool response message | Record action results in a ledger; do not rely on partial results unless explicitly supported by the exception |
+| Model retries write operations on its own | Error response omits retryability or lacks idempotency | Return clear error codes, cap retries, and use idempotency keys |
+| Timeout assumed to mean operation did not run | Server may have committed while response was lost | Look up by idempotency key before re-running |
+| Logs leak data | Logging raw arguments or exception messages | Redact and log only necessary error codes/correlation IDs |
+| Wrong tool name treated as service error | Confusing resolver failure with callback failure | Classify errors by layer before retrying |
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- Một response có nhiều tool call không có nghĩa `DefaultToolCallingManager` chạy chúng đồng thời; manager duyệt tuần tự.
-- `ToolExecutionExceptionProcessor` là điểm quyết định lỗi callback trở thành tool response hay exception cho caller.
-- Processor mặc định gửi message của `RuntimeException` lại mô hình; checked exception và `Error` được ném ra.
-- Khi processor trả error string, manager có thể tiếp tục các tool call còn lại; khi processor ném lỗi, batch dừng tại lỗi đó.
-- `spring.ai.tools.throw-exception-on-error=true` chọn hướng ném lỗi cho caller.
-- Lỗi nghiệp vụ như `NOT_FOUND` hoặc `REJECTED` thường nên là DTO kết quả; lỗi hạ tầng nên có mã và retryability riêng.
-- Retry cần bounded backoff, timeout và idempotency cho side effect.
-- `ToolCallLimitExceededException` có partial result riêng; không suy rộng hành vi đó cho mọi exception.
-- Muốn concurrency, dùng composite tool hoặc custom manager có giới hạn và cô lập lỗi.
+- Multiple tool calls in one response do not mean `DefaultToolCallingManager` executes them concurrently; the manager iterates sequentially.
+- `ToolExecutionExceptionProcessor` decides whether a callback error becomes a tool response or an exception to the caller.
+- The default processor sends `RuntimeException` messages back to the model; checked exceptions and `Error` are thrown.
+- When the processor returns an error string, the manager can continue the remaining tool calls; when the processor throws, the batch stops at that error.
+- `spring.ai.tools.throw-exception-on-error=true` selects throwing errors to the caller.
+- Business outcomes like `NOT_FOUND` or `REJECTED` should usually be result DTOs; infrastructure errors should have dedicated codes and retryability.
+- Retries require bounded backoff, timeouts, and idempotency for side effects.
+- `ToolCallLimitExceededException` carries its own partial results; do not generalize that behavior to all exceptions.
+- For concurrency, use a composite tool or a custom manager with bounds and error isolation.
 
-Khi một công cụ thất bại trong batch, hãy xác định rõ phần nào có thể tiếp tục và phần nào phải dừng. Dùng processor để quyết định cách trả lỗi, giữ kết quả theo từng tool call, phân loại retry và bảo vệ side effect bằng idempotency. Nếu cần thực thi đồng thời, thiết kế concurrency ở phía ứng dụng thay vì nhầm lẫn nó với việc mô hình phát nhiều tool call trong cùng một response.
+When one tool fails in a batch, clearly define what can continue and what must stop. Use the processor to decide how errors are returned, preserve per-tool-call results, classify retries, and protect side effects with idempotency. If concurrent execution is needed, design concurrency on the application side rather than confusing it with the model emitting multiple tool calls in a single response.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI API — ToolExecutionExceptionProcessor](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolExecutionExceptionProcessor.html)
 - [Spring AI — DefaultToolCallingManager source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/model/tool/DefaultToolCallingManager.java)
 - [Spring AI issue — Sequential execution of multiple tool calls](https://github.com/spring-projects/spring-ai/issues/5195)

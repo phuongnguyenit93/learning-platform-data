@@ -1,99 +1,99 @@
-# Chi phí list và watch khi số Pod ứng dụng tăng
+# List and Watch Overhead as Application Pod Count Grows
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Hiệu năng và độ bền** của module **SPRING_CLOUD_KUBERNETES**, bài học này giải thích vì sao mở rộng một ứng dụng Spring có thể làm tăng cả tải lên Kubernetes API server lẫn bộ nhớ trong từng JVM. Phạm vi gồm DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher và những quyết định vận hành liên quan đến RBAC, cập nhật cấu hình, sức khỏe Pod.
+In the **Performance and Resilience** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson explains why scaling a Spring application can increase both load on the Kubernetes API server and memory usage inside each JVM. The scope covers DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher, and operational decisions related to RBAC, configuration updates, and Pod health.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt chi phí lấy trạng thái ban đầu bằng list với chi phí duy trì watch.
-- Ước lượng ảnh hưởng của số replica, namespace, resource và tốc độ thay đổi đối tượng.
-- Nhận diện bão khởi động, bão reconnect và độ trễ của dữ liệu discovery.
-- Chọn tính năng Spring Cloud Kubernetes phù hợp với nhu cầu thực tế.
-- Thiết kế phép đo kiểm chứng trước khi tăng quy mô triển khai.
+- Distinguish the cost of fetching initial state via list from the cost of maintaining a watch.
+- Estimate the impact of replica count, namespaces, resources, and object change rates.
+- Identify startup storms, reconnect storms, and discovery data staleness.
+- Choose Spring Cloud Kubernetes features that match actual requirements.
+- Design verification measurements before scaling up a deployment.
 
-Các số liệu dung lượng và ngưỡng trong ví dụ đều là **giả định để tính toán**, không phải benchmark hay giới hạn Kubernetes. Ví dụ thuộc tính cần được đối chiếu với phiên bản Spring Cloud Kubernetes, Spring Cloud và thư viện client mà ứng dụng thực sự sử dụng.
+Capacity figures and thresholds in the examples are **hypothetical for calculation purposes**, not benchmarks or Kubernetes limits. Property examples should be checked against the versions of Spring Cloud Kubernetes, Spring Cloud, and the client library actually used by the application.
 
-## 1. Hai loại Pod cần đếm riêng
+## 1. Two Pod Counts to Track Separately
 
-Giả sử `checkout-api` gọi `inventory-api`:
+Suppose `checkout-api` calls `inventory-api`:
 
 ```text
-checkout-api: 80 replica
+checkout-api: 80 replicas
     |
-    | DiscoveryClient tìm các instance inventory-api
+    | DiscoveryClient finds inventory-api instances
     v
 Kubernetes API server
     |
-    +-- Service inventory-api
-    +-- EndpointSlice chứa địa chỉ các Pod inventory-api
+    +-- inventory-api Service
+    +-- EndpointSlice containing inventory-api Pod addresses
 ```
 
-Có hai đại lượng độc lập:
+There are two independent quantities:
 
-| Đại lượng | Ý nghĩa trong ví dụ | Khi tăng sẽ tác động trực tiếp đến |
+| Quantity | Meaning in the example | When increased, directly impacts |
 | --- | --- | --- |
-| Số Pod chạy client | Các replica checkout-api có kết nối Kubernetes API | Số cache, số subscription và lượt khởi tạo |
-| Số đối tượng được theo dõi | Service, EndpointSlice hoặc Pod nằm trong phạm vi discovery | Kích thước snapshot, cache và lượng cập nhật |
-| Tốc độ thay đổi đối tượng | Tạo, xóa, đổi trạng thái hoặc metadata | Lượng sự kiện phải phân phối và xử lý |
+| Number of Pods running the client | checkout-api replicas connected to the Kubernetes API | Number of caches, subscriptions, and initializations |
+| Number of watched objects | Services, EndpointSlices, or Pods within discovery scope | Snapshot size, cache size, and update volume |
+| Object change rate | Creation, deletion, status change, or metadata change | Volume of events to distribute and process |
 
-Tăng checkout-api từ 10 lên 80 replica có thể nhân tám lần số bản sao cache, ngay cả khi inventory-api vẫn chỉ có 5 Pod. Tăng inventory-api từ 5 lên 500 Pod lại làm tăng tập địa chỉ mà một client có thể phải giữ, dù checkout-api không đổi.
+Scaling checkout-api from 10 to 80 replicas can multiply the number of cache copies by eight, even if inventory-api still has only 5 Pods. Scaling inventory-api from 5 to 500 Pods increases the address set that a single client may have to hold, even if checkout-api does not change.
 
-Không được lấy tổng số Pod toàn cluster làm kích thước list của mọi client. Một ứng dụng chỉ theo dõi EndpointSlice trong một namespace sẽ có phạm vi khác với ứng dụng list toàn bộ Pod ở mọi namespace. Trước khi tính chi phí, phải xác định **ai gọi, gọi resource nào, ở đâu, với bộ lọc nào**.
+Do not treat the total number of Pods across the entire cluster as the list size for every client. An application watching only EndpointSlices in a single namespace has a different scope from one listing all Pods across all namespaces. Before calculating cost, determine **who is calling, which resource is called, where, and with which filters**.
 
-## 2. List lấy ảnh chụp, watch nhận thay đổi
+## 2. List Captures a Snapshot, Watch Receives Changes
 
-Luồng phổ biến là list một tập đối tượng, lưu `metadata.resourceVersion` của tập kết quả, rồi watch từ phiên bản đó. Watch trả các sự kiện thay đổi như `ADDED`, `MODIFIED`, `DELETED`. Nếu lịch sử đã hết và server trả `410 Gone`, client cần lấy lại trạng thái rồi mở watch mới. Đây là cơ chế được mô tả trong [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
+The common flow is to list a set of objects, store the `metadata.resourceVersion` of the result set, and then watch from that version. Watch returns change events such as `ADDED`, `MODIFIED`, and `DELETED`. If history has expired and the server returns `410 Gone`, the client needs to re-fetch state and open a new watch. This mechanism is described in [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
 
 ```mermaid
 sequenceDiagram
-    participant A as Client trong Pod Spring
+    participant A as Client in Spring Pod
     participant K as Kubernetes API server
-    participant C as Cache trong JVM
-    A->>K: LIST resource trong phạm vi cần thiết
-    K-->>A: Danh sách cùng resourceVersion
-    A->>C: Khởi tạo trạng thái cục bộ
-    A->>K: WATCH từ resourceVersion
-    K-->>A: Sự kiện thay đổi đối tượng
-    A->>C: Cập nhật cache
-    Note over A,K: Mất kết nối: thử tiếp tục watch
-    K-->>A: 410 Gone nếu phiên bản quá cũ
-    A->>K: Lấy lại trạng thái khi cần
+    participant C as Cache in JVM
+    A->>K: LIST resources in required scope
+    K-->>A: List with resourceVersion
+    A->>C: Initialize local state
+    A->>K: WATCH from resourceVersion
+    K-->>A: Object change events
+    A->>C: Update cache
+    Note over A,K: Connection lost: attempt to resume watch
+    K-->>A: 410 Gone if version is too old
+    A->>K: Re-fetch state when needed
 ```
 
-`resourceVersion` là token giao thức; không dùng nó như timestamp hay tự trừ hai giá trị để suy ra số sự kiện.
+`resourceVersion` is a protocol token; do not treat it as a timestamp or subtract two values to infer the number of events.
 
-Một số tổ hợp server/client hỗ trợ truyền trạng thái ban đầu trong watch. Khi đó không nhất thiết thấy một HTTP LIST riêng, nhưng vẫn phải truyền và dựng trạng thái ban đầu. Vì vậy, mô hình chi phí bên dưới dùng khái niệm **snapshot ban đầu**, không buộc mọi implementation có cùng chuỗi HTTP request.
+Some server/client combinations support streaming initial state within a watch. In that case, you may not see a separate HTTP LIST, but initial state still has to be transferred and built. Therefore, the cost model below uses the concept of an **initial snapshot**, without forcing every implementation to have the same sequence of HTTP requests.
 
-### Các khoản chi phí cần phân biệt
+### Cost Components to Distinguish
 
-| Hoạt động | Phía server và đường truyền | Phía ứng dụng |
+| Activity | Server and network side | Application side |
 | --- | --- | --- |
-| Snapshot ban đầu | Chuẩn bị và gửi tập kết quả | Giải mã, cấp phát object, dựng index/cache |
-| Watch đang mở | Duy trì luồng và phân phối sự kiện phù hợp | Duy trì kết nối, đọc và áp dụng sự kiện |
-| Reconnect | Thiết lập lại request/kết nối | Retry, xác thực và tiếp tục đồng bộ |
-| Relist khi cần | Gửi lại trạng thái của phạm vi theo dõi | Tái đồng bộ và xử lý dữ liệu ban đầu |
-| Truy vấn cache | Có thể không phát sinh HTTP tới Kubernetes | Tìm kiếm, lọc, tạo ServiceInstance hoặc kết quả khác |
+| Initial snapshot | Prepare and send the result set | Decode, allocate objects, build indexes/cache |
+| Active watch | Maintain the stream and distribute matching events | Maintain connection, read and apply events |
+| Reconnect | Re-establish request/connection | Retry, authenticate, and resume synchronization |
+| Relist when needed | Resend state for the watched scope | Resynchronize and process initial data |
+| Cache query | May incur no HTTP calls to Kubernetes | Search, filter, build ServiceInstance or other results |
 
-**Một lần gọi `getInstances()` không đồng nghĩa một lần list Kubernetes.** Muốn biết đường đi thực tế phải quan sát implementation và request. Tương tự, watch của nhiều replica vẫn tạo công việc phân phối và xử lý, dù mỗi replica không polling liên tục.
+**One call to `getInstances()` does not mean one Kubernetes list.** To know the actual path, you must observe the implementation and requests. Similarly, watches across many replicas still create distribution and processing work, even when each replica is not polling continuously.
 
-## 3. Mô hình định lượng cho quy hoạch dung lượng
+## 3. Quantitative Model for Capacity Planning
 
-Đặt:
+Let:
 
-| Ký hiệu | Định nghĩa |
+| Symbol | Definition |
 | --- | --- |
-| `P` | Số Pod ứng dụng đang chạy client |
-| `I` | Số pipeline theo dõi độc lập trung bình trong một Pod, kể cả các client trùng phạm vi |
-| `K` | Số phạm vi namespace trung bình mỗi pipeline |
-| `R` | Số loại resource được mỗi pipeline theo dõi |
-| `N[r]` | Số đối tượng loại r trong một phạm vi đại diện |
-| `b[r]` | Số byte trung bình của một đối tượng truyền về |
-| `m[r]` | Bộ nhớ trung bình giữ lại cho một đối tượng sau giải mã và lập index |
-| `lambda[r]` | Số thay đổi mỗi giây phù hợp với một subscription loại r |
-| `e[r]` | Số byte trung bình của một sự kiện loại r |
+| `P` | Number of application Pods running the client |
+| `I` | Average number of independent watch pipelines per Pod, including clients with overlapping scopes |
+| `K` | Average number of namespace scopes per pipeline |
+| `R` | Number of resource types watched by each pipeline |
+| `N[r]` | Number of objects of type r in a representative scope |
+| `b[r]` | Average bytes per transferred object of type r |
+| `m[r]` | Average memory retained per object after decoding and indexing |
+| `lambda[r]` | Changes per second matching a subscription of type r |
+| `e[r]` | Average bytes per event of type r |
 
-Nếu mọi Pod có cấu hình đồng nhất và mở subscription riêng theo namespace/resource, có thể ước lượng:
+If all Pods have identical configuration and open separate subscriptions per namespace/resource, you can estimate:
 
 ```text
 W ≈ P × I × K × R
@@ -101,103 +101,103 @@ W ≈ P × I × K × R
 D_initial ≈ P × I × K × Σ(N[r] × b[r])
 M_total   ≈ P × I × K × Σ(N[r] × m[r])
 
-E_delivery/giây ≈ P × I × K × Σ(lambda[r])
-D_watch/giây    ≈ P × I × K × Σ(lambda[r] × e[r])
+E_delivery/s ≈ P × I × K × Σ(lambda[r])
+D_watch/s    ≈ P × I × K × Σ(lambda[r] × e[r])
 ```
 
-`W` là số subscription logic, không phải số TCP socket chắc chắn có. HTTP/2, HTTP client và cách mở watch có thể làm số kết nối vật lý khác đi.
+`W` is the number of logical subscriptions, not necessarily the exact number of TCP sockets. HTTP/2, the HTTP client, and how watches are opened can make the physical connection count differ.
 
-Mô hình này còn giả định tập dữ liệu giữa các phạm vi tương đối giống nhau. Nếu namespace lớn nhỏ khác nhau hoặc mỗi loại resource có selector riêng, hãy cộng theo từng subscription thay vì nhân với `K`. Watch toàn namespace qua một request có thể làm số luồng ít hơn nhưng tập đối tượng lớn hơn; không được dùng cách đếm đó để kết luận tải thấp hơn.
+This model also assumes the dataset across scopes is relatively similar. If namespaces vary in size or each resource type has a different selector, sum per subscription instead of multiplying by `K`. Watching across all namespaces via a single request can reduce the number of streams while increasing the object set; do not use that stream count to conclude lower load.
 
-Các công thức là phép ước lượng do bài học xây dựng. Chúng không dự đoán chính xác CPU của API server, chi phí etcd, tác dụng của watch cache hay tỷ lệ nén mạng.
+These formulas are estimation tools constructed for this lesson. They do not precisely predict API server CPU, etcd cost, watch cache effectiveness, or network compression ratios.
 
-### Ví dụ: 120 replica cùng theo dõi một tập dữ liệu
+### Example: 120 Replicas Watching the Same Dataset
 
-Giả định mỗi replica có một pipeline với hai nhóm resource:
+Assume each replica has one pipeline with two resource groups:
 
-| Nhóm | Số object | Payload trung bình/object | Bộ nhớ giữ lại/object |
+| Group | Object count | Average payload/object | Retained memory/object |
 | --- | ---: | ---: | ---: |
 | Service | 300 | 2 KiB | 6 KiB |
 | EndpointSlice | 900 | 4 KiB | 12 KiB |
 
-Một replica nhận snapshot:
+One replica receives a snapshot of:
 
 ```text
 300 × 2 KiB + 900 × 4 KiB = 4.1015625 MiB
 ```
 
-Với 120 replica:
+With 120 replicas:
 
 ```text
-Tổng payload ban đầu ≈ 492.2 MiB
-Cache một replica   ≈ 12.3 MiB
-Tổng cache          ≈ 1,476.6 MiB ≈ 1.44 GiB
-Subscription logic  ≈ 120 × 1 × 1 × 2 = 240
+Total initial payload ≈ 492.2 MiB
+Cache per replica     ≈ 12.3 MiB
+Total cache           ≈ 1,476.6 MiB ≈ 1.44 GiB
+Logical subscriptions ≈ 120 × 1 × 1 × 2 = 240
 ```
 
-Đây chỉ là phần cache đang mô hình hóa; chưa có heap nghiệp vụ, buffer, object tạm, thread stack và bộ nhớ native.
+This is only the modeled cache portion; it does not include business heap, buffers, temporary objects, thread stacks, or native memory.
 
-Nếu mỗi replica nhận 15 sự kiện EndpointSlice/giây, mỗi sự kiện giả định 4 KiB:
+If each replica receives 15 EndpointSlice events/second, assuming 4 KiB per event:
 
 ```text
-Tổng lượt giao sự kiện = 120 × 15 = 1,800 lượt/giây
-Payload sự kiện       = 1,800 × 4 KiB ≈ 7.0 MiB/giây
+Total event deliveries = 120 × 15 = 1,800 deliveries/second
+Event payload          = 1,800 × 4 KiB ≈ 7.0 MiB/second
 ```
 
-Vẫn chỉ có 15 thay đổi gốc mỗi giây trong giả định này. Con số 1.800 biểu thị các bản sao sự kiện được phân phối đến client.
+There are still only 15 original changes per second in this assumption. The figure 1,800 represents event copies distributed to clients.
 
-Nếu cả 120 replica khởi động trong 10 giây, riêng snapshot tạo nhu cầu truyền trung bình khoảng 49,2 MiB/giây trong cửa sổ đó. Trải quá trình khởi động ra 120 giây làm con số trung bình khoảng 4,1 MiB/giây. Tổng dữ liệu gần như không đổi, nhưng áp lực tức thời khác rõ rệt.
+If all 120 replicas start within 10 seconds, snapshots alone create an average transfer demand of about 49.2 MiB/s during that window. Spreading startup over 120 seconds lowers the average to about 4.1 MiB/s. Total data is nearly unchanged, but instantaneous pressure differs markedly.
 
-### Khi nào có thể xuất hiện xu hướng bậc hai?
+### When Can a Quadratic Trend Appear?
 
-Nếu mỗi Pod theo dõi toàn bộ tập Pod ứng dụng, và chính tập đó tăng cùng số replica, ta có `N ∝ P`. Khi ấy tổng cache và payload snapshot có thể có xu hướng `P × N = O(P²)`.
+If every Pod watches the entire set of application Pods, and that set itself grows with the replica count, then `N ∝ P`. In that case, total cache and snapshot payload can tend toward `P × N = O(P²)`.
 
-Đây là hệ quả của **giả định mọi replica cùng giữ toàn bộ tập đang lớn lên**, không phải định luật rằng mọi triển khai Spring Cloud Kubernetes đều tăng chi phí bậc hai. Nếu ứng dụng chỉ giữ một tập Service nhỏ, hoặc phạm vi dữ liệu cố định, kết quả khác.
+This is a consequence of **assuming every replica holds the entire growing set**, not a law that every Spring Cloud Kubernetes deployment scales quadratically. If the application only keeps a small set of Services, or the data scope is fixed, the outcome is different.
 
-## 4. Chi phí trong Spring Cloud Kubernetes nằm ở đâu?
+## 4. Where Does Cost Sit in Spring Cloud Kubernetes?
 
-### DiscoveryClient và catalog watcher là các tầng khác nhau
+### DiscoveryClient and Catalog Watcher Are Different Layers
 
-DiscoveryClient cung cấp danh sách Service/instance; bên dưới có thể có informer và cache. Catalog watcher của Spring còn phát heartbeat theo chu kỳ để phản ánh thay đổi catalog. Thuộc tính `spring.cloud.kubernetes.discovery.catalog-services-watch-delay` điều khiển chu kỳ heartbeat, không phải chu kỳ mở Kubernetes watch hay cam kết rằng cứ mỗi chu kỳ sẽ có HTTP LIST. Xem [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+DiscoveryClient provides the list of Services/instances; underneath, there may be informers and caches. Spring's catalog watcher also emits periodic heartbeats to reflect catalog changes. The property `spring.cloud.kubernetes.discovery.catalog-services-watch-delay` controls the heartbeat interval, not the Kubernetes watch opening interval or a guarantee that an HTTP LIST occurs every interval. See [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Một bản kiểm kê nên ghi rõ:
+An inventory checklist should specify:
 
 ```text
 Pod checkout-api
-  - Kubernetes client nào được khởi tạo?
-  - Discovery đọc Service + Endpoints hay EndpointSlice?
-  - Có thêm cache Pod để lấy metadata không?
-  - Có catalog watcher không?
-  - ConfigMap/Secret được đọc khi khởi động hay được theo dõi liên tục?
-  - Có client khác do code nghiệp vụ hoặc starter khác tạo ra không?
+  - Which Kubernetes clients are initialized?
+  - Does discovery read Service + Endpoints or EndpointSlice?
+  - Is there an additional Pod cache to fetch metadata?
+  - Is catalog watcher enabled?
+  - Are ConfigMaps/Secrets read at startup or watched continuously?
+  - Are there other clients created by business code or other starters?
 ```
 
-Không coi việc thêm starter vào classpath là bằng chứng rằng chỉ có một bộ cache dùng chung. Cần kiểm tra số instance client, thread và request. Khả năng chia sẻ informer trong một JVM cũng không làm các JVM ở các Pod tự chia sẻ bộ nhớ.
+Do not treat adding a starter to the classpath as proof that only a single shared cache exists. You need to inspect client instances, threads, and requests. Sharing informers within one JVM also does not make JVMs in separate Pods automatically share memory.
 
-### ConfigMap, Secret và Configuration Watcher
+### ConfigMap, Secret, and Configuration Watcher
 
-Đọc cấu hình khi khởi động tạo tải ở thời điểm khởi động; theo dõi thay đổi tạo thêm tải kéo dài. Configuration Watcher là thành phần có thể triển khai riêng để gửi thông báo refresh qua HTTP hoặc Spring Cloud Bus. Mô hình này và các cách thông báo được mô tả trong [tài liệu Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Reading configuration at startup creates load at startup time; watching for changes adds sustained load. Configuration Watcher is a component that can be deployed separately to send refresh notifications via HTTP or Spring Cloud Bus. This model and notification mechanisms are described in [the Configuration Watcher documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Với một watcher trung tâm, thử lập hai ngân sách:
+With a central watcher, try setting two budgets:
 
 ```text
-Ngân sách A: Subscription và dữ liệu từ Kubernetes đến watcher.
-Ngân sách B: Fan-out thông báo và chi phí refresh trong ứng dụng.
+Budget A: Subscriptions and data from Kubernetes to the watcher.
+Budget B: Notification fan-out and refresh cost inside the application.
 ```
 
-Giảm subscription trong các Pod nghiệp vụ chưa chắc giảm tải refresh. Nếu một ConfigMap làm 120 replica refresh cùng lúc, vẫn có thể xuất hiện đợt cấp phát object, tạo lại bean hoặc kết nối lại hệ thống phụ thuộc. Cần đo từng phần thay vì chỉ đếm watcher.
+Reducing subscriptions in business Pods does not necessarily reduce refresh load. If one ConfigMap triggers 120 replicas to refresh at once, bursts of object allocation, bean recreation, or dependency reconnection can still occur. Measure each part rather than just counting watchers.
 
-Số replica của watcher, cơ chế HA, leader election và hành vi thông báo phải được xác minh theo bản triển khai. Không suy luận rằng tăng replica watcher sẽ tự chia nhỏ tập resource hoặc tự loại bỏ thông báo trùng.
+Watcher replica count, HA mechanism, leader election, and notification behavior must be verified for the specific deployment. Do not infer that scaling watcher replicas automatically shards the resource set or deduplicates notifications.
 
-### Spring Cloud LoadBalancer và đường gọi nghiệp vụ
+### Spring Cloud LoadBalancer and the Request Path
 
-Trong chế độ `POD`, Kubernetes LoadBalancer sử dụng DiscoveryClient để lấy instance. Chế độ `SERVICE` là một đường xử lý khác; cần xem implementation trước khi suy luận nó loại bỏ mọi truy cập API. Hai chế độ được mô tả trong [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+In `POD` mode, Kubernetes LoadBalancer uses DiscoveryClient to obtain instances. `SERVICE` mode is a different processing path; inspect the implementation before concluding it eliminates all API access. Both modes are described in [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Nếu một giao dịch gọi inventory-api ba lần, đó là ba lượt gọi nghiệp vụ. Số request tới Kubernetes phụ thuộc cách lấy danh sách instance và cache, không thể suy ra trực tiếp từ số giao dịch.
+If one transaction calls inventory-api three times, those are three business calls. The number of requests to Kubernetes depends on how the instance list is fetched and cached, and cannot be inferred directly from transaction count.
 
-## 5. Thu hẹp phạm vi trước khi chỉnh retry
+## 5. Narrow Scope Before Tuning Retries
 
-Ví dụ sau minh họa cấu hình discovery cho ứng dụng chỉ cần namespace `commerce`:
+The following example illustrates discovery configuration for an application that only needs the `commerce` namespace:
 
 ```yaml
 spring:
@@ -219,9 +219,9 @@ spring:
         include-not-ready-addresses: false
 ```
 
-Các thuộc tính trên có trong [phụ lục cấu hình Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). Ý định của ví dụ là giới hạn namespace, chọn Service có label phù hợp, dùng EndpointSlice khi được hỗ trợ và không yêu cầu metadata Pod.
+These properties are listed in the [Spring Cloud Kubernetes configuration appendix](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). The intent of the example is to restrict namespaces, select Services with matching labels, use EndpointSlices when supported, and avoid requesting Pod metadata.
 
-Label cần nằm trên **Service** được discover, chẳng hạn đoạn sau là một phần manifest của inventory-api:
+The label needs to be on the discovered **Service**; for example, the snippet below is part of the inventory-api manifest:
 
 ```yaml
 metadata:
@@ -231,35 +231,35 @@ metadata:
     discovery-scope: checkout
 ```
 
-`service-labels` không phải selector chọn Pod đứng sau Service. Việc chọn backend vẫn thuộc `Service.spec.selector`. Cũng không được giả định label của Service sẽ tự được sao chép thành selector API giống hệt cho Pod, ConfigMap, Secret hay mọi EndpointSlice.
+`service-labels` is not the selector that chooses Pods behind the Service. Backend selection still belongs to `Service.spec.selector`. Nor should you assume a Service's label is automatically copied into an identical API selector for Pods, ConfigMaps, Secrets, or all EndpointSlices.
 
-Để chứng minh thay đổi giảm tải, quan sát request URI và số object thực nhận của từng resource. Một bộ lọc áp dụng sau khi dữ liệu đã về JVM chỉ giảm kết quả xử lý tiếp theo, không giảm phần dữ liệu đã truyền.
+To prove a change reduces load, inspect the request URIs and actual object counts received per resource. A filter applied after data arrives in the JVM only reduces downstream processing results, not the data transferred over the wire.
 
-Nếu dùng HTTP DiscoveryClient với DiscoveryServer, phạm vi truy cập Kubernetes cần được đặt ở phía server. Chỉ chỉnh ứng dụng gọi HTTP không đảm bảo tập dữ liệu server theo dõi đã nhỏ lại.
+If using HTTP DiscoveryClient with DiscoveryServer, Kubernetes access scope must be configured on the server side. Changing only the application making HTTP calls does not guarantee the dataset watched by the server has shrunk.
 
-## 6. EndpointSlice giúp chia nhỏ cập nhật, không xóa hệ số replica
+## 6. EndpointSlice Splits Updates Without Removing the Replica Factor
 
-EndpointSlice chia địa chỉ backend thành nhiều đối tượng; mặc định control plane hướng tới tối đa 100 endpoint mỗi slice. Việc chia này giúp tránh một đối tượng chứa mọi địa chỉ phải được gửi lại cho từng thay đổi nhỏ. Xem [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+EndpointSlice splits backend addresses into multiple objects; by default, the control plane targets at most 100 endpoints per slice. This split avoids resending a single object containing every address for every small change. See [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Giả định một Service có 1.000 backend, được chia thành 10 slice, và một thay đổi chỉ làm cập nhật một slice:
+Assume a Service has 1,000 backends, split into 10 slices, and one change updates only one slice:
 
 ```text
-Đối tượng lớn duy nhất:
-  1 thay đổi → có thể truyền lại đối tượng chứa 1.000 địa chỉ.
+Single large object:
+  1 change → may resend an object containing 1,000 addresses.
 
-Nhiều slice:
-  1 thay đổi → trong giả định này truyền lại slice chứa 100 địa chỉ.
+Multiple slices:
+  1 change → in this assumption, resends the slice containing 100 addresses.
 ```
 
-Kết quả thực tế phụ thuộc kích thước slice, cách đóng gói endpoint và số slice cùng thay đổi. Sự kiện watch thông thường chứa object cập nhật, không phải một bản vá chỉ gồm địa chỉ vừa đổi.
+Actual results depend on slice size, endpoint packing, and how many slices change together. Normal watch events carry the updated object, not a patch containing only the changed address.
 
-Khi 120 replica cùng subscribe phạm vi đó, sự kiện phù hợp vẫn phải đến 120 nơi. EndpointSlice cải thiện kích thước đơn vị cập nhật; nó không tự làm cache trong các JVM trở thành một cache dùng chung.
+When 120 replicas subscribe to that scope, matching events still must reach 120 destinations. EndpointSlice improves the unit size of an update; it does not turn caches across JVMs into a single shared cache.
 
-Không lấy số lượng EndpointSlice thấp làm bằng chứng bộ nhớ thấp: mỗi slice còn chứa một danh sách endpoint. Cần đo cả số object và tổng số địa chỉ, payload, heap giữ lại.
+Do not take a low EndpointSlice count as proof of low memory: each slice also contains a list of endpoints. Measure object count along with total addresses, payload size, and retained heap.
 
-## 7. RBAC phải khớp với phạm vi client
+## 7. RBAC Must Match Client Scope
 
-Ví dụ dưới đây minh họa quyền discovery đọc Service và EndpointSlice trong namespace `commerce`. Nó là cấu hình nền cho đường discovery đang xét, không phải bộ quyền đầy đủ cho mọi tổ hợp tính năng.
+The example below illustrates read discovery permissions for Services and EndpointSlices in the `commerce` namespace. It is a baseline configuration for the discovery path under consideration, not a complete permission set for every feature combination.
 
 ```yaml
 apiVersion: v1
@@ -296,11 +296,11 @@ roleRef:
   name: checkout-discovery-reader
 ```
 
-Deployment cần dùng `spec.template.spec.serviceAccountName: checkout-discovery`. Nếu implementation còn đọc Pod, Endpoints hay cấu hình qua API, hãy bổ sung đúng quyền đã xác minh.
+The Deployment needs `spec.template.spec.serviceAccountName: checkout-discovery`. If the implementation also reads Pods, Endpoints, or configuration through the API, add only the verified required permissions.
 
-RoleBinding giới hạn quyền namespaced theo namespace của nó. Label selector không phải ranh giới phân quyền RBAC. Đặc biệt, quyền list/watch Secret có thể cho phép đọc nội dung Secret trong phạm vi được cấp; không thêm quyền đó chỉ để sửa lỗi discovery. Xem [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+A RoleBinding restricts namespaced permissions to its namespace. A label selector is not an RBAC authorization boundary. In particular, list/watch permission on Secrets allows reading Secret contents within the granted scope; do not add that permission just to fix a discovery error. See [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Lệnh kiểm tra minh họa dành cho môi trường thực hành:
+Illustrative verification commands for a lab environment:
 
 ```powershell
 kubectl auth can-i list services -n commerce --as=system:serviceaccount:commerce:checkout-discovery
@@ -308,101 +308,101 @@ kubectl auth can-i watch endpointslices.discovery.k8s.io -n commerce --as=system
 kubectl auth can-i list secrets -n commerce --as=system:serviceaccount:commerce:checkout-discovery
 ```
 
-Kết quả mong muốn theo Role trên là `yes`, `yes`, `no`, nếu không có binding khác cấp thêm quyền. Người chạy cần quyền impersonation cho tùy chọn `--as`.
+Expected results with the Role above are `yes`, `yes`, `no`, assuming no other binding grants additional permissions. The operator needs impersonation permission for the `--as` flag.
 
-Lỗi `403 Forbidden` kéo dài là tín hiệu sửa quyền hoặc phạm vi truy cập. Lặp lại cùng request liên tục sẽ chỉ tạo thêm tải và log.
+Repeated `403 Forbidden` errors are a signal to fix permissions or access scope. Retrying the same request continuously will only generate extra load and logs.
 
-## 8. Reconnect và relist quyết định khả năng phục hồi
+## 8. Reconnect and Relist Determine Resilience
 
-Một hệ thống khỏe cần chịu được watch bị ngắt. Điểm cần đo là tần suất reconnect, số lần phải tải lại trạng thái và thời gian cache bắt kịp.
+A healthy system needs to tolerate interrupted watches. Key points to measure are reconnect frequency, how often state must be reloaded, and cache catch-up time.
 
-| Tình huống | Điều cần phân biệt | Hướng xử lý |
+| Scenario | What to distinguish | Response |
 | --- | --- | --- |
-| Kết nối đóng theo timeout | Có thể tiếp tục từ phiên bản đã nhận | Để client library quản lý vòng đời watch |
-| Lịch sử không còn phù hợp | Cần đồng bộ lại trạng thái | Theo dõi số lần và lượng dữ liệu khởi tạo lại |
-| API trả 429 hoặc lỗi tạm thời | Quá tải hoặc giới hạn lưu lượng | Backoff, jitter, tôn trọng Retry-After khi có |
-| API trả 403 lặp lại | Quyền hay phạm vi không đúng | Sửa cấu hình/RBAC |
-| Sự kiện vào nhanh hơn xử lý | Client tụt hậu | Đo hàng đợi, CPU, GC và thời gian xử lý |
+| Connection closed by timeout | Can resume from last received version | Let the client library manage the watch lifecycle |
+| History no longer valid | State must be resynchronized | Track frequency and volume of re-initialized data |
+| API returns 429 or transient error | Overload or rate limiting | Backoff, jitter, respect Retry-After when present |
+| API returns repeated 403 | Incorrect permissions or scope | Fix configuration/RBAC |
+| Events arrive faster than processing | Client falling behind | Measure queue depth, CPU, GC, and processing time |
 
-API Priority and Fairness có thể xếp hàng hoặc từ chối request khi quá tải; list lớn và phân phối watch cũng tạo công việc cần tính đến. Cơ chế này được giải thích trong [API Priority and Fairness](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/).
+API Priority and Fairness can queue or reject requests under overload; large lists and watch fan-out also create work that must be accounted for. This mechanism is explained in [API Priority and Fairness](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/).
 
-Một chính sách retry do ứng dụng tự bổ sung có thể dùng ý tưởng:
+An application-added retry policy could follow this idea:
 
 ```text
 upperBound = min(maxDelay, baseDelay × 2^attempt)
 delay      = random(0, upperBound)
 ```
 
-Đây là thuật toán minh họa, không phải tên thuộc tính cấu hình Spring Cloud Kubernetes. Với client đã có retry, tránh bọc thêm vòng retry không kiểm soát: các tầng có thể nhân số lần thử.
+This is an illustrative algorithm, not Spring Cloud Kubernetes configuration property names. For clients that already have retries, avoid wrapping an uncontrolled outer retry loop: layers can multiply attempt counts.
 
-Một vòng phản hồi cần tránh:
-
-```text
-Nhiều Pod cùng khởi động
-  → snapshot đồng loạt
-  → API chậm, đồng bộ cache chậm
-  → timeout hoặc probe giết Pod
-  → Pod khởi động lại
-  → thêm snapshot và reconnect
-```
-
-Biện pháp nên thử là giảm đồng thời khởi động, thu hẹp phạm vi dữ liệu và đặt ngân sách startup phù hợp. Tăng timeout đơn thuần có thể che giấu tải vẫn đang tăng.
-
-Không đồng nhất `resync` của informer với relist mạng. Một vòng xử lý lại dữ liệu cache có thể tốn CPU mà không tải snapshot mới. Hãy dùng request thực tế để xác nhận thay vì suy luận từ tên log.
-
-## 9. Cache, độ mới và sức khỏe Pod
-
-### Một cache ít tốn mạng vẫn có thể trả dữ liệu cũ
-
-Một instance đã bị loại khỏi endpoint chưa chắc biến mất ngay khỏi mọi tầng. Hãy đo chuỗi thời gian:
+A feedback loop to avoid:
 
 ```text
-Trạng thái backend đổi
-  → trạng thái endpoint được cập nhật
-  → sự kiện đến client
-  → cache discovery được cập nhật
-  → danh sách instance ở LoadBalancer phản ánh thay đổi
-  → lượt chọn backend tiếp theo
+Many Pods start together
+  → simultaneous snapshots
+  → slow API, slow cache sync
+  → timeouts or probes kill Pods
+  → Pods restart
+  → more snapshots and reconnects
 ```
 
-Spring Cloud LoadBalancer có cache riêng và thuộc tính điều khiển TTL; tài liệu cũng lưu ý tránh cache trùng khi DiscoveryClient đã đảm nhiệm caching. Xem [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html#loadbalancer-caching).
+Recommended measures are reducing startup concurrency, narrowing the data scope, and setting appropriate startup budgets. Simply increasing timeouts can mask rising load.
 
-Với hệ thống cụ thể, trước khi bật/tắt cache hãy xác định tầng nào thực hiện network call, tầng nào dựng danh sách, và cơ chế invalidation. Việc một lớp dùng informer không tự chứng minh rằng mọi kết quả ở tầng trên sẽ luôn được cập nhật ngay.
+Do not equate an informer `resync` with a network relist. A pass that re-processes cached data can consume CPU without fetching a new snapshot. Use actual requests to verify rather than inferring from log wording.
 
-Đừng dùng thời điểm nhận sự kiện gần nhất làm thước đo duy nhất cho độ mới: resource có thể không thay đổi trong nhiều giờ. Cần phân biệt **không có thay đổi** với **đã mất khả năng theo dõi thay đổi**. Một sự kiện thử có kiểm soát trong môi trường thực hành giúp đo thời gian hội tụ rõ ràng hơn.
+## 9. Cache, Freshness, and Pod Health
 
-### Probe không nên gây thêm bão truy vấn
+### A Network-Cheap Cache Can Still Return Stale Data
 
-Nếu mỗi replica thực hiện một lần list trong health check mỗi 10 giây, 120 replica tạo thêm:
+An instance removed from endpoints may not disappear immediately from every layer. Measure the timeline:
 
 ```text
-120 / 10 = 12 lần list/giây
+Backend state changes
+  → endpoint status updates
+  → event arrives at client
+  → discovery cache updates
+  → LoadBalancer instance list reflects change
+  → next backend selection
 ```
 
-Đó là tải do thiết kế health check của ứng dụng. Nó có thể tồn tại song song với watch đang hoạt động tốt.
+Spring Cloud LoadBalancer has its own cache and properties controlling TTL; the documentation also notes avoiding duplicate caching when DiscoveryClient already handles caching. See [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html#loadbalancer-caching).
 
-Spring Boot khuyến nghị liveness không phụ thuộc hệ thống bên ngoài, vì lỗi dùng chung có thể khiến nhiều instance cùng bị khởi động lại. Readiness cần được chọn theo khả năng phục vụ thực tế. Xem [Spring Boot: Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+For a specific system, before enabling/disabling caches, identify which layer makes network calls, which layer builds the list, and the invalidation mechanism. The fact that one layer uses an informer does not prove every upstream result will update immediately.
 
-Đối với checkout-api có cache discovery đã đồng bộ, cần quyết định liệu mất API trong thời gian ngắn có thực sự làm ứng dụng hết khả năng xử lý hay không. Hãy kiểm tra bằng hành vi nghiệp vụ và chính sách độ cũ chấp nhận được, thay vì để một request list sâu quyết định liveness.
+Do not use the timestamp of the most recent event as the sole measure of freshness: a resource can go unchanged for hours. Distinguish **no changes** from **lost ability to watch changes**. A controlled test event in a lab environment measures convergence time much more clearly.
 
-## 10. Khi nào có thể giảm số tính năng tích hợp?
+### Probes Should Not Cause Extra Query Storms
 
-Hãy xuất phát từ thông tin ứng dụng thật sự cần:
+If every replica performs a list inside a health check every 10 seconds, 120 replicas add:
 
-| Nhu cầu | Phương án nên đánh giá | Chi phí cần tính tiếp |
+```text
+120 / 10 = 12 lists/second
+```
+
+That is load caused by the application's health check design. It can exist alongside a healthy active watch.
+
+Spring Boot recommends that liveness not depend on external systems, because a shared failure can cause many instances to restart together. Readiness should be chosen based on actual ability to serve traffic. See [Spring Boot: Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+
+For checkout-api with an already-synced discovery cache, decide whether a brief loss of the API actually renders the application unable to process requests. Verify via business behavior and acceptable staleness policy rather than letting a deep list request decide liveness.
+
+## 10. When Can You Reduce Integration Features?
+
+Start from the information the application genuinely needs:
+
+| Need | Option to evaluate | Cost to account for next |
 | --- | --- | --- |
-| Gọi một Service bằng tên ổn định | DNS và Kubernetes Service | DNS, kết nối và đường chuyển tiếp Service |
-| Chọn trực tiếp từng instance dựa vào metadata | DiscoveryClient và LoadBalancer phù hợp | Cache, subscription, độ mới của endpoint |
-| Chỉ đọc cấu hình lúc khởi động | Đọc cấu hình một lần hoặc cấu hình từ volume theo thiết kế | Tải lúc startup và quy trình cập nhật |
-| Cần cập nhật cấu hình đang chạy | Configuration Watcher/Bus theo yêu cầu | Subscription và fan-out refresh |
-| Cần tên, namespace của chính Pod | Downward API | Cách truyền và cập nhật thông tin cần dùng |
-| Nhiều ứng dụng cần cùng catalog rộng | Đánh giá DiscoveryServer dùng chung | HA, tải HTTP, cache và điểm phụ thuộc mới |
+| Call a Service by stable name | DNS and Kubernetes Service | DNS, connections, and Service forwarding path |
+| Select individual instances directly using metadata | Appropriate DiscoveryClient and LoadBalancer | Cache, subscriptions, endpoint freshness |
+| Read configuration only at startup | One-time config read or volume-mounted config by design | Startup load and update workflow |
+| Need live configuration updates | Configuration Watcher/Bus as required | Subscriptions and refresh fan-out |
+| Need Pod's own name and namespace | Downward API | How needed values are injected and updated |
+| Many applications need the same broad catalog | Evaluate shared DiscoveryServer | HA, HTTP load, caching, and new dependency point |
 
-Một Service thông thường có bản ghi DNS trỏ tới ClusterIP; ứng dụng có thể gọi tên như `inventory-api.commerce.svc.cluster.local` nếu cluster dùng domain đó. Headless Service có cách trả địa chỉ khác. Xem [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+A standard Service has a DNS record pointing to a ClusterIP; applications can call a name like `inventory-api.commerce.svc.cluster.local` if the cluster uses that domain. Headless Services return addresses differently. See [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-Dùng DNS làm thay đổi nơi ứng dụng nhận thông tin định tuyến; hạ tầng cluster vẫn có các thành phần theo dõi resource. Vì vậy, phép so sánh cần tính phần tải ứng dụng tránh được và phần hạ tầng còn đảm nhiệm.
+Using DNS changes where the application obtains routing info; cluster infrastructure still has components watching resources. Therefore, comparisons must account for application load avoided alongside infrastructure work that remains.
 
-Downward API có thể cung cấp tên và namespace của chính Pod qua `fieldRef`, giúp tránh tự truy vấn API chỉ để biết hai giá trị này. Xem [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
+The Downward API can provide the Pod's own name and namespace via `fieldRef`, avoiding API queries just to learn those two values. See [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
 
 ```yaml
 env:
@@ -416,15 +416,15 @@ env:
         fieldPath: metadata.namespace
 ```
 
-DiscoveryServer dùng chung cũng không biến chi phí thành số không. Lập ngân sách riêng cho số server, tải client HTTP, kích thước phản hồi, cache và tình huống server mất kết nối Kubernetes. Chọn phương án khi phép đo cho thấy tổng chi phí và khả năng phục hồi phù hợp.
+A shared DiscoveryServer also does not reduce cost to zero. Budget separately for server count, HTTP client load, response size, caching, and what happens when the server loses connection to Kubernetes. Choose an option when measurements show total cost and resilience are suitable.
 
-## 11. Đo tải bằng những tín hiệu nào?
+## 11. Which Signals Measure Load?
 
-### Chỉ số từ control plane
+### Control Plane Metrics
 
-Các metric thường dùng gồm `apiserver_request_total`, `apiserver_request_duration_seconds`, `apiserver_longrunning_requests` và `apiserver_response_sizes`. Tên, nhãn và độ sẵn có cần đối chiếu với [Kubernetes Metrics Reference](https://kubernetes.io/docs/reference/instrumentation/metrics/) của cluster.
+Commonly used metrics include `apiserver_request_total`, `apiserver_request_duration_seconds`, `apiserver_longrunning_requests`, and `apiserver_response_sizes`. Names, labels, and availability should be verified against your cluster's [Kubernetes Metrics Reference](https://kubernetes.io/docs/reference/instrumentation/metrics/).
 
-Ví dụ PromQL cho resource thuộc phạm vi bài học:
+Example PromQL for resources in the lesson's scope:
 
 ```promql
 sum by (resource, verb) (
@@ -465,35 +465,35 @@ sum by (resource, code) (
 )
 ```
 
-Lưu ý khi diễn giải:
+Interpretation notes:
 
-- WATCH request rate thể hiện lượt mở request, không phải số sự kiện đang chảy qua các watch.
-- Watch có thể báo lỗi bên trong stream đã mở; chỉ nhìn mã HTTP không đếm đủ mọi lỗi client gặp.
-- Các truy vấn trên gom toàn bộ client phù hợp, chưa cô lập checkout-api.
-- Chỉ số API thường không có nhãn service account hay tên Pod gọi. Muốn quy nguồn cần dữ liệu client hoặc audit do quản trị viên cấu hình.
-- Muốn ước lượng băng thông watch, bổ sung đo byte mạng và số sự kiện phía client; không suy ra trực tiếp từ request rate.
+- WATCH request rate reflects stream openings, not the number of events flowing through active watches.
+- A watch can report errors inside an already-open stream; looking only at HTTP status codes misses errors encountered by clients.
+- The queries above aggregate all matching clients and do not isolate checkout-api.
+- API metrics usually lack service account or calling Pod labels. Attribution requires client-side telemetry or administrator-configured audit logs.
+- To estimate watch bandwidth, add network byte measurements and client-side event counts; do not derive them directly from request rate.
 
-### Chỉ số cần bổ sung trong ứng dụng
+### Metrics to Add Inside the Application
 
-| Tín hiệu | Câu hỏi cần trả lời |
+| Signal | Question to answer |
 | --- | --- |
-| Thời gian đồng bộ cache ban đầu | Replica mới cần bao lâu trước khi discover được backend? |
-| Số object/endpoint trong cache | Phạm vi thực tế có đúng như thiết kế? |
-| Số lần reconnect và đồng bộ lại | Chi phí phục hồi có tăng bất thường? |
-| Thời gian xử lý sự kiện, độ sâu hàng đợi nếu có | Client có theo kịp thay đổi? |
-| Heap, allocation, GC pause và CPU | Chi phí giải mã, index và dựng kết quả lớn đến đâu? |
-| Lỗi chọn backend, timeout, độ trễ nghiệp vụ | Tối ưu control plane có làm giảm chất lượng phục vụ? |
-| Thời gian từ thay đổi backend đến kết quả discovery | Độ mới thực tế có đạt yêu cầu? |
+| Initial cache sync duration | How long does a new replica take before it can discover backends? |
+| Number of objects/endpoints in cache | Does the actual scope match the design? |
+| Reconnect and resync counts | Is recovery cost rising abnormally? |
+| Event processing time, queue depth if any | Is the client keeping up with changes? |
+| Heap, allocations, GC pauses, and CPU | How large is the cost of decoding, indexing, and building results? |
+| Backend selection errors, timeouts, business latency | Did control plane optimization degrade service quality? |
+| Time from backend change to discovery result | Does actual freshness meet requirements? |
 
-Các dòng trong bảng là tín hiệu cần thiết kế hoặc thu thập; bài học không giả định Spring tự xuất sẵn từng metric với một tên cố định. Log chẩn đoán cũng cần giới hạn thời gian và tránh ghi payload Secret.
+Rows in this table are signals to design or collect; this lesson does not assume Spring automatically exports each metric under a fixed name. Diagnostic logs should also be time-bounded and avoid logging Secret payloads.
 
-## 12. Thực hành kiểm chứng bằng từng biến độc lập
+## 12. Hands-On Verification by Varying One Variable at a Time
 
-Thực hiện trong namespace thử nghiệm với ứng dụng mẫu đã có. Các lệnh dưới đây là hướng dẫn thực hành, không phải kết quả chạy thực tế.
+Run these in a test namespace with the existing sample application. The commands below are lab instructions, not actual run outputs.
 
-### Bước 1: Chốt dữ liệu nền
+### Step 1: Establish Baseline Data
 
-Ghi lại phiên bản server/client, chế độ discovery, phạm vi namespace, số replica và cửa sổ đo. Lấy số lượng resource và backend làm mốc:
+Record server/client versions, discovery mode, namespace scope, replica count, and measurement window. Capture resource and backend counts as a baseline:
 
 ```powershell
 kubectl get services -n commerce
@@ -501,71 +501,71 @@ kubectl get endpointslices.discovery.k8s.io -n commerce -l kubernetes.io/service
 kubectl get pods -n commerce -l app=checkout-api
 ```
 
-Không dùng một kết quả `kubectl get` để kết luận cache ứng dụng đã giống server; đây mới là trạng thái tham chiếu.
+Do not use a single `kubectl get` output to conclude the application cache matches the server; this is only the reference state.
 
-### Bước 2: Tăng số client, giữ nguyên tập backend
+### Step 2: Scale Client Count, Keep Backend Set Fixed
 
-Lần lượt thử 1, 5, 20 rồi 50 replica checkout-api. Ở mỗi mức, đo riêng giai đoạn khởi động và giai đoạn ổn định.
+Test 1, 5, 20, and then 50 checkout-api replicas in turn. At each level, measure the startup phase and steady state separately.
 
-Dự đoán cần kiểm chứng: nếu mỗi replica có cache/subscription độc lập, tổng chi phí tăng theo số client, còn số object trong cache của một replica gần như không đổi.
+Prediction to verify: if each replica has an independent cache/subscription, total cost grows with client count, while object count in a single replica's cache stays roughly constant.
 
-### Bước 3: Giữ số client, tăng tập được theo dõi
+### Step 3: Hold Client Count, Grow Watched Set
 
-Giữ checkout-api ở 5 replica. Tăng số backend hoặc thêm Service thử nghiệm trong phạm vi discovery.
+Keep checkout-api at 5 replicas. Increase backend count or add test Services within the discovery scope.
 
-Dự đoán cần kiểm chứng: payload khởi tạo và heap mỗi replica tăng khi tập theo dõi lớn hơn. Số subscription có thể không đổi, nên chỉ đếm watch sẽ bỏ sót phần tăng này.
+Prediction to verify: initial payload and per-replica heap increase as the watched set grows. Subscription count may remain unchanged, so counting watches alone misses this increase.
 
-### Bước 4: Tạo thay đổi có kiểm soát
+### Step 4: Introduce Controlled Changes
 
-Thay đổi một backend trong môi trường lab, rồi ghi mốc thời gian khi endpoint tham chiếu đổi và khi ứng dụng chọn được trạng thái mới. Sau đó so sánh một rollout chậm với rollout dồn dập, giữ nguyên quy mô đích.
+Modify a backend in the lab environment, then record timestamps when the reference endpoint changes and when the application selects the new state. Then compare a slow rollout with an aggressive burst rollout, keeping the target scale the same.
 
-Một rollout có nhiều bước chuyển trạng thái; đừng giả định một Pod tạo đúng một sự kiện EndpointSlice. Hãy đo số cập nhật thực nhận.
+A rollout goes through multiple state transitions; do not assume one Pod generates exactly one EndpointSlice event. Measure actual updates received.
 
-### Bước 5: Thử mất watch tạm thời
+### Step 5: Test Temporary Watch Loss
 
-Dùng cơ chế chèn lỗi được môi trường lab cho phép để ngắt đường truy cập API của client trong thời gian giới hạn. Không dừng API server của cluster dùng chung.
+Use a fault-injection mechanism permitted in the lab environment to disrupt the client's API access path for a limited time. Do not stop the shared cluster's API server.
 
-Quan sát client có retry đều đặn hay đồng loạt, có tải lại snapshot hay tiếp tục stream, và nghiệp vụ có còn phục vụ bằng trạng thái đã biết. Sau khi khôi phục kết nối, đo thời gian hội tụ và đỉnh CPU/GC.
+Observe whether clients retry smoothly or simultaneously, whether they reload snapshots or resume streams, and whether business traffic still succeeds using known state. After restoring connectivity, measure convergence time and CPU/GC peaks.
 
-### Bước 6: Thu hẹp phạm vi và so sánh
+### Step 6: Narrow Scope and Compare
 
-Áp dụng namespace và Service label phù hợp, xác minh lại RBAC rồi lặp phép đo. Mỗi lần chỉ đổi một yếu tố để xác định nguyên nhân.
+Apply the appropriate namespace and Service labels, re-verify RBAC, and repeat the measurements. Change only one factor per run to isolate cause.
 
-Dùng bảng ghi nhận:
+Use a tracking table:
 
-| Kịch bản | Replica client | Quy mô dữ liệu | Snapshot/cache sync | LIST rate | Watch đang mở | Heap/Pod | Lỗi nghiệp vụ |
+| Scenario | Client replicas | Data scale | Snapshot/cache sync | LIST rate | Open watches | Heap/Pod | Business errors |
 | --- | ---: | --- | --- | --- | --- | --- | --- |
-| Nền | 1 | Cố định | Đo | Đo | Đo | Đo | Đo |
-| Tăng client | 20 | Như nền | Đo | Đo | Đo | Đo | Đo |
-| Tăng dữ liệu | 5 | Lớn hơn | Đo | Đo | Đo | Đo | Đo |
-| Rollout dồn | 20 | Như nền | Đo | Đo | Đo | Đo | Đo |
-| Sau thu hẹp | 20 | Có lọc | Đo | Đo | Đo | Đo | Đo |
+| Baseline | 1 | Fixed | Measure | Measure | Measure | Measure | Measure |
+| Scale clients | 20 | Same as baseline | Measure | Measure | Measure | Measure | Measure |
+| Scale data | 5 | Larger | Measure | Measure | Measure | Measure | Measure |
+| Burst rollout | 20 | Same as baseline | Measure | Measure | Measure | Measure | Measure |
+| After narrowing | 20 | Filtered | Measure | Measure | Measure | Measure | Measure |
 
-Đặt tiêu chí trước khi thử. Ví dụ giả định: p95 cache sync dưới 15 giây, độ trễ phản ánh thay đổi dưới 5 giây trong điều kiện bình thường, không tăng lỗi nghiệp vụ và không phát sinh 429 kéo dài. Điều chỉnh các số này theo SLO và ngân sách hạ tầng của hệ thống.
+Define pass criteria beforehand. Hypothetical example: p95 cache sync under 15 seconds, change reflection latency under 5 seconds under normal conditions, no increase in business errors, and no sustained 429s. Adjust these numbers to match your system's SLOs and infrastructure budget.
 
-Một phương án chỉ đạt yêu cầu khi cả tải lúc ổn định, đỉnh lúc rollout và hành vi phục hồi đều phù hợp. Số LIST giảm nhưng heap vượt giới hạn hoặc backend lỗi thời lâu hơn vẫn là kết quả cần xử lý.
+An option only passes when steady-state load, rollout peaks, and recovery behavior are all acceptable. Lower LIST counts with heap exceeding limits or stale backends persisting too long still require action.
 
-## 13. Những kết luận dễ sai và cách sửa
+## 13. Common Misconceptions and How to Correct Them
 
-| Nhận định | Cách đánh giá đúng hơn |
+| Misconception | More accurate assessment |
 | --- | --- |
-| “Watch chỉ có một request nên rất rẻ” | Đo thời gian duy trì, số sự kiện, byte và công xử lý tại mọi client |
-| “API server có cache thì JVM không cần RAM cho discovery” | Tính riêng trạng thái được giữ ở server và trong từng JVM |
-| “Tăng Pod chỉ tăng CPU nghiệp vụ” | Tính thêm số client, cache, snapshot và subscription |
-| “Lọc kết quả cuối cùng đã giảm toàn bộ tải mạng” | Xác minh bộ lọc có đi vào request và resource nào được lọc |
-| “Đổi catalog watch delay sẽ đổi mọi Kubernetes watch” | Xác định đúng tầng heartbeat, informer và HTTP request |
-| “Watch ngắt là luôn cần list lại từ đầu” | Kiểm tra khả năng tiếp tục và nhu cầu tái đồng bộ |
-| “EndpointSlice làm hết mọi vấn đề scale” | Đo payload mỗi slice cùng hệ số số client |
-| “API lỗi thì restart mọi Pod để sửa” | Đánh giá dữ liệu đã có và khả năng phục hồi để tránh bão startup |
-| “Watcher tập trung loại bỏ mọi chi phí cấu hình” | Tính cả fan-out refresh và việc nạp lại cấu hình trong từng replica |
+| “Watch is only one request so it is very cheap” | Measure hold duration, event count, bytes, and processing work across all clients |
+| “API server has a cache so the JVM needs no RAM for discovery” | Account separately for state held on the server and inside each JVM |
+| “Adding Pods only increases business CPU” | Also count clients, caches, snapshots, and subscriptions |
+| “Filtering final results eliminates all network load” | Verify whether the filter enters the request and which resources are filtered |
+| “Changing catalog watch delay changes every Kubernetes watch” | Identify the exact heartbeat, informer, and HTTP request layers |
+| “A dropped watch always requires listing from scratch” | Check resume capability and resynchronization requirements |
+| “EndpointSlice solves all scaling problems” | Measure payload per slice multiplied by the client factor |
+| “When the API fails, restart all Pods to recover” | Evaluate existing cached data and recovery behavior to avoid startup storms |
+| “A central watcher eliminates all configuration cost” | Include refresh fan-out and configuration reload inside each replica |
 
-## 14. Áp dụng vào quyết định triển khai
+## 14. Applying This to Deployment Decisions
 
-Trước khi tăng replica checkout-api, nhóm vận hành cần trả lời được bốn câu hỏi:
+Before increasing checkout-api replicas, the operations team needs to answer four questions:
 
-1. Mỗi replica tạo bao nhiêu pipeline client và theo dõi chính xác tập resource nào?
-2. Ngân sách snapshot, cache và sự kiện tăng ra sao ở quy mô đích?
-3. Khi mất watch, hệ thống phục hồi trong bao lâu và có gây đợt tải đồng loạt không?
-4. Tính năng nào cần dữ liệu Kubernetes trong JVM, tính năng nào có thể dùng khả năng sẵn có của nền tảng?
+1. How many client pipelines does each replica create, and exactly which resource set does it watch?
+2. How do snapshot, cache, and event budgets scale at target size?
+3. When a watch drops, how long does recovery take and does it cause a simultaneous load spike?
+4. Which features require Kubernetes data in the JVM, and which can use built-in platform capabilities?
 
-Với các câu trả lời và phép đo đó, việc chọn DiscoveryClient, cấu hình động, LoadBalancer hay Configuration Watcher trở thành quyết định có căn cứ. Mục tiêu là giữ được độ mới và khả năng phục hồi cần thiết, đồng thời kiểm soát chi phí nhân lên khi số Pod tăng.
+With those answers and measurements, choosing DiscoveryClient, dynamic configuration, LoadBalancer, or Configuration Watcher becomes an evidence-based decision. The goal is to maintain required freshness and resilience while keeping the multiplied cost under control as Pod count grows.

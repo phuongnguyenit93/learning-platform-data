@@ -1,25 +1,25 @@
-# Đăng nhập hoặc cập nhật cùng lúc để kiểm tra tranh chấp
+# Logging In or Updating Concurrently to Test Contention
 
-Khi một trình duyệt gửi nhiều request đồng thời, hoặc nhiều instance cùng xử lý đăng nhập cho một tài khoản, các request có thể đọc cùng một trạng thái session rồi ghi những kết quả khác nhau. Đây là nhóm lỗi tranh chấp (race condition). Chúng có thể làm vượt giới hạn số phiên, mất cập nhật, ghi đè thuộc tính hoặc để một phiên đã bị thu hồi tiếp tục được sử dụng trong một khoảng thời gian.
+When a browser sends multiple concurrent requests, or multiple instances handle logins for the same account simultaneously, those requests can read the same session state and write conflicting results. This is the race condition class of bugs. They can bypass session count limits, lose updates, overwrite attributes, or allow a revoked session to remain usable for a window of time.
 
-Spring Session lưu session trong repository như Redis hoặc JDBC để các instance chia sẻ trạng thái. Kho dùng chung giúp các node nhìn thấy dữ liệu chung, nhưng không tự biến một chuỗi đọc-sửa-ghi thành thao tác nguyên tử. Muốn kiểm tra đúng tranh chấp, cần tạo request thật sự chạy đồng thời, điều khiển điểm giao nhau một cách có chủ đích, dùng repository thật và xác nhận invariant sau khi mọi request hoàn tất.
+Spring Session stores sessions in a repository such as Redis or JDBC so instances can share state. A shared store lets nodes see common data, but it does not automatically turn a read-modify-write sequence into an atomic operation. To test contention properly, you must generate genuinely concurrent requests, control their overlap deliberately, use a real repository, and assert invariants after all requests finish.
 
-## 1. Các loại tranh chấp thường gặp
+## 1. Common Types of Contention
 
-Trong ứng dụng Spring Session, cần phân biệt ít nhất bốn nhóm:
+In a Spring Session application, distinguish at least four categories:
 
-| Nhóm | Ví dụ | Hậu quả |
+| Category | Example | Consequence |
 |---|---|---|
-| Concurrent login | Hai lần đăng nhập cùng principal trên hai node | Vượt giới hạn `maximumSessions` hoặc cả hai cùng được chấp nhận |
-| Concurrent session update | Hai request cùng đọc và sửa một session | Lost update hoặc kết quả phụ thuộc thứ tự ghi |
-| Logout/update race | Một request logout trong khi request khác đang cập nhật session | Request cũ có thể ghi lại dữ liệu hoặc tiếp tục chạy |
-| Session ID rotation race | Đổi ID sau xác thực trong khi request khác vẫn dùng ID cũ | Request thất bại, session tách đôi hoặc trạng thái cũ còn được dùng |
+| Concurrent login | Two logins for the same principal on two nodes | Exceeding `maximumSessions` or both logins being accepted |
+| Concurrent session update | Two requests reading and mutating one session | Lost updates or write-order-dependent state |
+| Logout/update race | One request logs out while another updates the session | The stale request may re-save data or keep running |
+| Session ID rotation race | Rotating ID after authentication while another request uses the old ID | Request failures, split sessions, or stale state remaining usable |
 
-Không phải mọi tranh chấp đều là lỗi của Spring Session. Có trường hợp repository hoạt động đúng theo contract nhưng nghiệp vụ đã giả định một phép cập nhật nguyên tử mà HTTP session không cung cấp. Test cần xác định invariant của ứng dụng, không chỉ kiểm tra rằng request trả HTTP 200.
+Not every race is a Spring Session bug. Sometimes the repository behaves per contract while business code assumes atomic updates that HTTP sessions do not provide. Tests must verify the application's invariants, not merely that requests return HTTP `200`.
 
-## 2. Đọc-sửa-ghi không tự động nguyên tử
+## 2. Read-Modify-Write Is Not Automatically Atomic
 
-Giả sử session chứa bộ đếm:
+Suppose a session holds a counter:
 
 ```java
 Integer count = (Integer) session.getAttribute("count");
@@ -29,9 +29,9 @@ if (count == null) {
 session.setAttribute("count", count + 1);
 ```
 
-Hai request có thể cùng đọc giá trị 0, cùng tính ra 1 và cùng lưu 1. Kết quả cuối là 1 dù đã có hai lần tăng. Đây là lost update.
+Two requests can both read `0`, both compute `1`, and both write `1`. The final result is `1` even though two increments happened. That is a lost update.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 sequenceDiagram
@@ -47,35 +47,35 @@ sequenceDiagram
     Note over R: Final count = 1, not 2
 ```
 
-Một repository có thể bảo đảm từng lệnh lưu riêng lẻ, nhưng điều đó không đồng nghĩa toàn bộ chuỗi đọc-sửa-ghi của hai request được tuần tự hóa. Không dùng session attribute làm bộ đếm chính xác, số dư, hạn mức thanh toán hoặc dữ liệu nghiệp vụ cần cập nhật nguyên tử.
+A repository may guarantee each individual save command, but that does not mean the full read-modify-write cycle across two requests is serialized. Never use session attributes for exact counters, balances, payment quotas, or business data requiring atomic updates.
 
-## 3. Vì sao kho session dùng chung vẫn có race?
+## 3. Why Does a Shared Session Store Still Have Races?
 
-Redis/JDBC dùng chung giúp nhiều instance đọc cùng nguồn dữ liệu. Tuy nhiên:
-- Hai request có thể đọc cùng phiên bản trước khi request nào ghi.
-- Một request có thể giữ snapshot cũ trong bộ nhớ trong suốt vòng đời xử lý.
-- Việc lưu session thường diễn ra khi request hoàn tất hoặc theo flush mode.
-- Hai thao tác ghi có thể đến kho theo thứ tự khác thứ tự bắt đầu request.
-- Repository không mặc nhiên cung cấp optimistic locking hoặc compare-and-set cho toàn bộ session.
+Shared Redis/JDBC lets multiple instances read from the same data source. However:
+- Two requests can read the same version before either writes.
+- A request can hold an old snapshot in memory throughout its processing lifecycle.
+- Session persistence typically occurs when the request finishes or according to the flush mode.
+- Two write operations can arrive at the store in a different order than the requests started.
+- Repositories do not provide optimistic locking or compare-and-set for the entire session by default.
 
-Vì vậy, shared store giải quyết khả năng chia sẻ trạng thái giữa node, không phải cơ chế khóa nghiệp vụ. Nếu cần cập nhật nguyên tử, hãy dùng transaction, optimistic locking, atomic operation hoặc coordinator phù hợp ở tầng dữ liệu nghiệp vụ.
+Thus, a shared store solves cross-node state sharing, not business locking. When atomic updates are needed, use transactions, optimistic locking, atomic operations, or an appropriate coordinator at the business data layer.
 
-## 4. Thiết kế test theo invariant
+## 4. Designing Tests Around Invariants
 
-Trước khi viết test, hãy mô tả điều luôn phải đúng sau khi các request kết thúc. Ví dụ:
+Before writing a test, define what must always hold true once requests complete. For example:
 
-- Với giới hạn một phiên: số session được admission cho một principal không vượt quá một.
-- Với hai cập nhật độc lập: cả hai thuộc tính phải được giữ nếu cấu hình repository và hợp đồng ứng dụng yêu cầu merge.
-- Với cùng một thuộc tính: kết quả phải theo quy tắc được định nghĩa, hoặc test phải phát hiện lost update.
-- Sau logout: request mới dùng session ID cũ không được xác thực.
-- Khi session ID được rotate: ID cũ không còn được chấp nhận theo chính sách.
-- Một principal không được làm thay đổi session của principal khác.
+- With a one-session limit: admitted sessions for a principal must not exceed one.
+- With two independent updates: both attributes must be preserved if repository configuration and application contracts require merging.
+- With the same attribute: the result must follow defined rules, or the test must demonstrate the lost update.
+- After logout: new requests using the old session ID must not be authenticated.
+- When the session ID rotates: the old ID must no longer be accepted per policy.
+- One principal must never alter another principal's session.
 
-Tránh khẳng định request A luôn thắng hoặc request B luôn thắng nếu hệ thống không quy định thứ tự. Khi không có thứ tự bảo đảm, test nên kiểm tra invariant, số bản ghi và tính nhất quán cuối cùng thay vì phụ thuộc vào lịch chạy của thread.
+Avoid asserting that request A always wins or request B always wins unless the system enforces an ordering rule. When no ordering is guaranteed, tests should check invariants, record counts, and eventual consistency rather than thread scheduling luck.
 
-## 5. Phân biệt test tuần tự và test đồng thời
+## 5. Distinguishing Sequential Tests from Concurrent Tests
 
-Một test tuần tự:
+A sequential test:
 
 ```java
 clientA.updateSession();
@@ -83,22 +83,22 @@ clientB.updateSession();
 assertFinalState();
 ```
 
-chỉ kiểm tra hai cập nhật nối tiếp. Nó không tạo ra thời điểm hai request cùng đọc một snapshot.
+only tests two back-to-back updates. It never creates the window where both requests read the same snapshot.
 
-Một test đồng thời cần:
-1. Tạo trạng thái session ban đầu.
-2. Khởi chạy ít nhất hai request độc lập.
-3. Đồng bộ chúng tại một điểm sau khi đã đọc dữ liệu cần tranh chấp.
-4. Cho cả hai tiếp tục gần như cùng lúc.
-5. Chờ cả hai hoàn tất.
-6. Đọc lại từ repository bằng request mới hoặc repository API.
-7. Kiểm tra invariant.
+A concurrency test needs to:
+1. Establish initial session state.
+2. Launch at least two independent requests.
+3. Synchronize them at a point after both have read the contested data.
+4. Release both to proceed nearly simultaneously.
+5. Wait for both to finish.
+6. Read back from the repository via a new request or repository API.
+7. Assert the invariants.
 
-Không dùng `Thread.sleep` để hy vọng hai request đụng nhau. Sleep không tạo đồng bộ xác định và làm test chập chờn theo tốc độ máy CI.
+Never use `Thread.sleep` hoping two requests collide. Sleeps do not provide deterministic synchronization and make tests flaky under varying CI speeds.
 
-## 6. Dùng CountDownLatch hoặc CyclicBarrier thay cho sleep
+## 6. Using `CountDownLatch` or `CyclicBarrier` Instead of Sleep
 
-`CountDownLatch` và `CyclicBarrier` giúp điều khiển thời điểm các worker tiếp tục:
+`CountDownLatch` and `CyclicBarrier` let you control when workers resume:
 
 ```java
 CyclicBarrier barrier = new CyclicBarrier(2);
@@ -117,13 +117,13 @@ void waitUntilBothRequestsHaveRead() {
 }
 ```
 
-Trong test-only hook, gọi `waitUntilBothRequestsHaveRead()` sau khi request đã đọc session và trước khi ghi. Khi request A và B cùng tới barrier, cả hai được thả ra để ghi.
+In a test-only hook, call `waitUntilBothRequestsHaveRead()` after a request has read the session and before it writes. Once both request A and request B reach the barrier, both are released to write.
 
-Luôn đặt timeout cho barrier. Nếu một request không đến, test phải fail có thông tin thay vì treo vô hạn. Không đưa barrier hoặc latch này vào production bean.
+Always set a timeout on the barrier. If one request fails to arrive, the test must fail informatively rather than hanging forever. Never put these barriers or latches into production beans.
 
-## 7. Dựng endpoint test-only để tạo lost update
+## 7. Building a Test-Only Endpoint to Reproduce Lost Updates
 
-Một endpoint chỉ bật trong test profile có thể đọc bộ đếm, đợi barrier rồi ghi giá trị tăng:
+An endpoint enabled only in a test profile can read a counter, wait at a barrier, and write the incremented value:
 
 ```java
 @RestController
@@ -159,13 +159,13 @@ class SessionRaceProbeController {
 }
 ```
 
-Endpoint này minh họa test hook Servlet. Nó cố ý chặn hai request sau khi đọc cùng giá trị để làm lộ lost update. Không triển khai endpoint này trong production; barrier blocking chỉ phù hợp với test server và cần đủ request threads để cả hai request tới được điểm chờ.
+This endpoint illustrates a Servlet test hook. It intentionally blocks two requests after reading the same value to expose lost updates. Never deploy this endpoint to production; barrier blocking belongs only on test servers and requires enough request worker threads so both requests can reach the wait point.
 
-## 8. Gửi hai request đồng thời bằng HTTP client
+## 8. Sending Two Concurrent Requests with an HTTP Client
 
-Để kiểm tra filter chain và cookie thật, khởi động ứng dụng bằng `@SpringBootTest(webEnvironment = RANDOM_PORT)` và gửi request qua HTTP client. Hai request cập nhật cùng một session phải dùng cùng cookie jar; hai lần đăng nhập độc lập phải dùng hai cookie jar riêng.
+To exercise the real filter chain and cookies, boot the app with `@SpringBootTest(webEnvironment = RANDOM_PORT)` and send requests over an HTTP client. Two requests updating the same session must share the same cookie jar; two independent logins must use two separate cookie jars.
 
-Ví dụ gửi hai request cùng session:
+Example sending two requests for the same session:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -187,47 +187,47 @@ assertThat(responseB.statusCode()).isEqualTo(204);
 pool.shutdownNow();
 ```
 
-`clientWithSessionCookie` là HTTP client đã nhận cookie từ request tạo session ban đầu. Hai `CompletableFuture` khởi chạy độc lập; barrier phía server mới là điểm đồng bộ bảo đảm cả hai request đã đọc trước khi ghi.
+`clientWithSessionCookie` is an HTTP client holding the cookie from the initial session-creation request. Both `CompletableFuture` tasks launch independently; the server-side barrier is the synchronization point guaranteeing both requests read before writing.
 
-Trong test thực tế, cần `try/finally` để đóng executor, và chờ future có timeout. Không dùng một `MockHttpSession` chia sẻ giữa hai request vì như vậy test có thể bỏ qua repository và không phản ánh hai lần resolve session độc lập.
+In real tests, use `try/finally` to close the executor and await futures with timeouts. Never share a single `MockHttpSession` across two requests, as doing so can bypass the repository and fail to reflect two independent session resolutions.
 
-## 9. Khởi tạo session và cookie trước khi chạy race
+## 9. Initializing the Session and Cookie Before Running the Race
 
-Trước khi gửi request đồng thời:
-1. Gửi request khởi tạo session qua endpoint test-only.
-2. Nhận `Set-Cookie` từ response.
-3. Giữ cookie trong HTTP client.
-4. Xác nhận session tồn tại trong repository nếu test cần kiểm tra store.
-5. Chỉ sau đó mới gửi hai request đồng thời.
+Before sending concurrent requests:
+1. Send a session-initialization request via a test-only endpoint.
+2. Receive `Set-Cookie` from the response.
+3. Retain the cookie in the HTTP client.
+4. Confirm the session exists in the repository if the test inspects the store.
+5. Only then dispatch the two concurrent requests.
 
-Cookie phải được lấy từ response thật. Không tự chế session ID, vì resolver có thể mã hóa ID hoặc dùng cookie name/path riêng. Nếu ứng dụng dùng CSRF, request POST phải gửi CSRF token hợp lệ; không tắt CSRF toàn cục chỉ để đơn giản hóa race test.
+Cookies must come from a real response. Never craft session IDs manually, as resolvers may encode IDs or use custom cookie names/paths. If the app uses CSRF, `POST` requests must carry valid CSRF tokens; never disable CSRF globally just to simplify a race test.
 
-## 10. Kiểm thử hai lần đăng nhập cùng principal
+## 10. Testing Two Concurrent Logins for the Same Principal
 
-Một tình huống phổ biến là giới hạn số session cho một tài khoản. Với `maximumSessions(1)`, ứng dụng có thể:
-- Từ chối lần đăng nhập mới khi đã đạt giới hạn.
-- Hoặc cho phép phiên mới và đánh dấu phiên cũ hết hạn, tùy `maxSessionsPreventsLogin`.
+A common scenario is limiting concurrent sessions per account. With `maximumSessions(1)`, the app can:
+- Reject the new login when the limit is reached.
+- Or allow the new session and mark the older session expired, depending on `maxSessionsPreventsLogin`.
 
-Test đồng thời phải xác minh chính sách thực tế sau khi cả hai lần login hoàn tất. Không chỉ assert rằng cả hai response là 2xx; cần đọc trạng thái session và thử truy cập endpoint bảo vệ bằng từng cookie.
+Concurrency tests must verify the actual policy once both logins complete. Do not assert only that both responses are `2xx`; read session state and try accessing a protected endpoint with each cookie.
 
-Nếu giới hạn là một:
-- Reject-new policy: tối đa một login thành công, phiên đã có tiếp tục dùng được.
-- Replace-old policy: một phiên được giữ theo chính sách, phiên bị thay thế phải bị từ chối ở request tiếp theo.
-- Với hai login thực sự cùng lúc, kết quả có thể phụ thuộc thứ tự admission nếu hệ thống không có coordinator nguyên tử.
+When the limit is one:
+- Reject-new policy: at most one login succeeds; the existing session stays usable.
+- Replace-old policy: one session survives per policy; the displaced session must be rejected on its next request.
+- With two truly simultaneous logins, which one survives can depend on admission order if the system has no atomic coordinator.
 
-## 11. Vì sao maximumSessions có thể bị race?
+## 11. Why Can `maximumSessions` Race?
 
-Quy trình kiểm soát session thường phải đọc các phiên của principal, đếm số lượng rồi quyết định có cho login hay không. Nếu hai node cùng đọc trước khi phiên nào được đăng ký, cả hai có thể nhìn thấy cùng một trạng thái cũ.
+Session-control flows typically read the principal's active sessions, count them, and decide whether to permit login. If two nodes both read before either session is registered, both can see the same stale state.
 
-`SpringSessionBackedSessionRegistry` giúp các node tra cứu session từ `FindByIndexNameSessionRepository` dùng chung. Tuy nhiên, registry không tự cung cấp một transaction nguyên tử bao trùm bước tra cứu, admission và lưu session mới.
+`SpringSessionBackedSessionRegistry` lets nodes query sessions from the shared `FindByIndexNameSessionRepository`. However, the registry does not automatically provide an atomic transaction spanning lookup, admission, and saving the new session.
 
-Nếu yêu cầu giới hạn cứng, cần kiểm thử và có thể bổ sung admission-control tập trung theo principal, ví dụ database row lock/unique constraint hoặc Redis Lua script. Cơ chế phải xử lý cả crash, timeout, reservation mồ côi và session ID rotation.
+If a hard cap is required, test it and consider adding centralized per-principal admission control, such as a database row lock/unique constraint or a Redis Lua script. The mechanism must also handle crashes, timeouts, orphaned reservations, and session ID rotation.
 
-## 12. Đồng bộ hai lần đăng nhập tại điểm admission
+## 12. Synchronizing Two Logins at the Admission Point
 
-Để tái hiện race có kiểm soát, có thể thêm test-only decorator quanh `SessionRegistry` hoặc admission service. Decorator chụp danh sách session hiện có cho từng login, rồi chờ cả hai login cùng đến barrier trước khi trả kết quả.
+To reproduce the race deterministically, you can wrap `SessionRegistry` or the admission service in a test-only decorator. The decorator snapshots existing sessions for each login, then waits for both logins at a barrier before returning.
 
-Ý tưởng:
+Concept:
 
 ```java
 List<SessionInformation> snapshot =
@@ -238,105 +238,105 @@ barrier.await(5, TimeUnit.SECONDS);
 return snapshot;
 ```
 
-Nếu cả hai lần login đều nhận snapshot rỗng, test tái hiện chính xác tình huống check-then-act. Hook phải được đặt đúng tại điểm kiểm tra trước khi đăng ký session mới; nếu đặt sau admission, nó không kiểm tra được race cần thiết.
+If both logins receive an empty snapshot, the test faithfully reproduces the check-then-act window. Place the hook right at the check before registering the new session; placing it after admission fails to test the intended race.
 
-Đây là test seam, không phải thay đổi production policy. Khi test dùng `SpringSessionBackedSessionRegistry` thật, delegate vẫn phải đọc repository dùng chung để phản ánh nhiều node.
+This is a test seam, not a production policy change. When testing against a real `SpringSessionBackedSessionRegistry`, the delegate must still read the shared repository to reflect multi-node behavior.
 
-## 13. Hai instance độc lập cùng dùng Redis/JDBC
+## 13. Two Independent Instances Sharing Redis/JDBC
 
-Để kiểm tra race trong cụm, cần hai application instance độc lập cùng trỏ đến một session store:
-- Cùng Redis namespace hoặc JDBC schema/table.
-- Cùng cookie name, resolver và serializer.
-- Cùng cấu hình Spring Security.
-- Cùng principal index nếu dùng `SpringSessionBackedSessionRegistry`.
-- Cùng policy `maximumSessions` và admission service.
+To test cluster-level races, run two independent application instances pointing to one session store:
+- Same Redis namespace or JDBC schema/table.
+- Same cookie name, resolver, and serializer.
+- Same Spring Security configuration.
+- Same principal index if using `SpringSessionBackedSessionRegistry`.
+- Same `maximumSessions` policy and admission service.
 
-Có thể chạy hai Spring Boot process/container riêng hoặc hai context độc lập nếu mục tiêu chỉ là kiểm tra shared repository. Khi cần chứng minh hành vi giữa JVM, phải chạy process riêng; hai context trong một JVM không tạo ranh giới process.
+You can run two separate Spring Boot processes/containers or two independent contexts if the goal is solely testing the shared repository. When proving cross-JVM behavior, run separate processes; two contexts inside one JVM do not establish a process boundary.
 
-Một request login đến A, request còn lại đến B. Sau đó kiểm tra session từ cả hai node và xác nhận invariant không phụ thuộc load balancer.
+Send one login request to A and the other to B. Afterward, inspect sessions from both nodes and verify invariants do not rely on load balancer behavior.
 
-## 14. Kiểm thử cập nhật hai thuộc tính khác nhau
+## 14. Testing Updates to Two Different Attributes
 
-Hai request cùng session có thể cập nhật hai key khác nhau, ví dụ `lastViewedProduct` và `preferredTab`. Test cần xác định repository và `SaveMode` có giữ cả hai cập nhật hay không.
+Two requests on the same session might update two distinct keys, such as `lastViewedProduct` and `preferredTab`. Tests must determine whether the repository and `SaveMode` preserve both updates.
 
-Một số repository/configuration chỉ lưu thuộc tính được đánh dấu thay đổi; cấu hình khác có thể ghi nhiều hoặc toàn bộ thuộc tính từ snapshot request. Vì vậy, kết quả phụ thuộc implementation, save mode, flush mode và thời điểm ghi.
+Some repository/configuration combinations persist only attributes marked dirty; others may write multiple or all attributes from the request snapshot. Therefore, outcomes depend on the implementation, save mode, flush mode, and write timing.
 
-Test nên:
-1. Khởi tạo session với hai thuộc tính ban đầu.
-2. Request A đọc session, chờ barrier rồi cập nhật key A.
-3. Request B đọc cùng snapshot, chờ barrier rồi cập nhật key B.
-4. Đợi cả hai response hoàn tất.
-5. Đọc session mới từ repository.
-6. Assert cả hai giá trị nếu cấu hình/hợp đồng yêu cầu merge.
+Tests should:
+1. Initialize the session with two baseline attributes.
+2. Request A reads the session, waits at the barrier, and updates key A.
+3. Request B reads the same snapshot, waits at the barrier, and updates key B.
+4. Wait for both responses to finish.
+5. Read the session fresh from the repository.
+6. Assert both values if configuration/contracts require merging.
 
-Không giả định mọi repository đều merge độc lập thuộc tính. Test trên Redis/JDBC implementation thực tế và ghi rõ cấu hình đang dùng.
+Do not assume every repository merges attributes independently. Test against the real Redis/JDBC implementation and document the exact configuration used.
 
-## 15. Kiểm thử hai request cập nhật cùng một thuộc tính
+## 15. Testing Two Requests Updating the Same Attribute
 
-Nếu cả hai request cập nhật cùng một key, cần quy định kết quả mong đợi. Ví dụ hai request cùng đọc `count=0` rồi cùng ghi `count=1`.
+If both requests update the same key, define the expected outcome. For example, both requests read `count=0` and both write `count=1`.
 
-Nếu không có versioning hoặc atomic increment, kết quả cuối có thể là 1. Đừng viết test mong 2 chỉ vì đã có hai request. Test nên chứng minh lost update hoặc xác nhận cơ chế chống lost update thực sự hoạt động.
+Without versioning or atomic increments, the final result may be `1`. Do not write a test expecting `2` merely because two requests ran. Tests should either prove the lost update or verify that a lost-update prevention mechanism actually works.
 
-Nếu ứng dụng yêu cầu tăng chính xác:
-- Đưa bộ đếm vào database với `UPDATE counter SET value = value + 1`.
-- Dùng optimistic locking với cột version.
-- Dùng atomic increment trong Redis.
-- Dùng transaction/lock theo khóa nghiệp vụ.
+If the application requires exact increments:
+- Move the counter to a database with `UPDATE counter SET value = value + 1`.
+- Use optimistic locking with a version column.
+- Use atomic increments in Redis.
+- Use transactions/locks keyed by business identifier.
 
-Session có thể giữ UI state, nhưng không nên làm nguồn sự thật cho counter cần chính xác.
+Sessions can hold UI state, but should not serve as the source of truth for counters requiring exactness.
 
-## 16. SaveMode và FlushMode ảnh hưởng gì?
+## 16. How Do `SaveMode` and `FlushMode` Affect Outcomes?
 
-Spring Session repository có các lựa chọn ảnh hưởng cách thay đổi session được ghi:
+Spring Session repositories offer options affecting how session changes are written:
 
-- `SaveMode` quyết định thuộc tính nào được xem là cần lưu.
-- `FlushMode` quyết định thời điểm thay đổi được flush xuống repository.
+- `SaveMode` governs which attributes are considered needing persistence.
+- `FlushMode` governs when changes are flushed down to the repository.
 
-Trong Redis repository, `ON_SET_ATTRIBUTE` tập trung vào thuộc tính được đặt qua `setAttribute`; `ALWAYS` có thể lưu lại nhiều trạng thái session hơn. `FlushMode.ON_SAVE` thường ghi khi request/session được lưu; chế độ immediate flush có thể ghi sớm hơn.
+In Redis repositories, `ON_SET_ATTRIBUTE` focuses on attributes set via `setAttribute`; `ALWAYS` may persist broader session state. `FlushMode.ON_SAVE` typically writes when the request/session saves; immediate flush mode can write earlier.
 
-Các mode này ảnh hưởng cửa sổ race và khả năng ghi đè, nhưng không tự tạo transaction read-modify-write nguyên tử. Khi đổi mode, hãy chạy lại test concurrent update trên repository thật. Không dùng `FlushMode.IMMEDIATE` như giải pháp thay thế khóa hoặc optimistic locking.
+These modes shift the race window and overwrite risk, but do not create atomic read-modify-write transactions. Whenever changing modes, rerun concurrent update tests against the real repository. Never treat `FlushMode.IMMEDIATE` as a substitute for locking or optimistic locking.
 
-## 17. Logout đồng thời với request cập nhật
+## 17. Logout Concurrent with an Update Request
 
-Một race quan trọng:
-1. Request A resolve session và bắt đầu xử lý.
-2. Request B logout, invalidate session và xóa repository record.
-3. Request A tiếp tục sửa session snapshot cũ.
-4. Request A hoàn tất và có thể thử lưu trạng thái.
+An important race:
+1. Request A resolves the session and begins processing.
+2. Request B logs out, invalidates the session, and deletes the repository record.
+3. Request A keeps modifying its old session snapshot.
+4. Request A finishes and may attempt to save state.
 
-Hành vi cuối phụ thuộc filter, repository, thời điểm save và cách invalidate được triển khai. Không nên giả định request đang chạy sẽ tự dừng ngay khi một request khác logout.
+The final outcome depends on the filter, repository, save timing, and how invalidation is implemented. Do not assume an in-flight request stops immediately the instant another request logs out.
 
-Test cần:
-- Tạo session và lấy cookie.
-- Dùng barrier để request A giữ session sau khi resolve.
-- Gửi logout qua request B.
-- Cho A tiếp tục và hoàn tất.
-- Gửi request thứ ba bằng cookie cũ.
-- Xác nhận request mới không được xác thực.
-- Kiểm tra repository không còn session hợp lệ theo policy.
+Tests should:
+- Create a session and capture its cookie.
+- Use a barrier so request A holds the session after resolution.
+- Issue logout through request B.
+- Allow A to resume and finish.
+- Send a third request using the old cookie.
+- Confirm the new request is not authenticated.
+- Confirm the repository no longer holds a valid session per policy.
 
-Nếu nghiệp vụ yêu cầu thu hồi tức thời, có thể cần revocation marker hoặc version check trên mỗi request nhạy cảm. Chỉ xóa cookie ở response logout là chưa đủ.
+If business rules require immediate revocation, you may need a revocation marker or version check on every sensitive request. Clearing the cookie in the logout response alone is not enough.
 
-## 18. Session fixation và đổi session ID trong lúc cạnh tranh
+## 18. Session Fixation and Session ID Rotation Under Contention
 
-Spring Security có thể thay session ID sau xác thực để chống session fixation. Khi nhiều request cùng dùng cookie cũ:
-- Một request có thể rotate ID.
-- Request khác vẫn mang ID cũ.
-- Cookie response từ các response đồng thời có thể đến browser theo thứ tự khác thứ tự xử lý.
-- Client có thể lưu cookie cuối cùng không phải ID mà ứng dụng dự định giữ.
+Spring Security can rotate the session ID after authentication to prevent session fixation. When multiple requests carry the old cookie simultaneously:
+- One request may rotate the ID.
+- Another request still carries the old ID.
+- Cookie headers from concurrent responses may reach the browser in a different order than server processing.
+- The client might end up storing a final cookie that does not match the ID the app intended to keep.
 
-Test nên xác nhận:
-- Login tạo/rotate ID theo strategy đang dùng.
-- Cookie mới được phát đúng.
-- ID cũ không tiếp tục được chấp nhận theo policy.
-- Request đang chạy với ID cũ có behavior được xác định.
-- Hai response login không khiến cookie jar kết thúc ở trạng thái bất hợp lệ.
+Tests should verify:
+- Login creates/rotates IDs per the configured strategy.
+- The new cookie is issued properly.
+- The old ID is no longer accepted per policy.
+- In-flight requests carrying the old ID behave deterministically.
+- Concurrent login responses do not leave the cookie jar in an invalid state.
 
-Dùng HTTP client có cookie jar riêng cho mỗi luồng login. Không dùng chung cookie jar giữa hai tài khoản hoặc hai client khi kiểm tra concurrent login, vì việc cập nhật cookie có thể làm nhiễu kết quả.
+Use an HTTP client with its own cookie jar per login flow. Never share one cookie jar across two accounts or two clients when testing concurrent logins, as cookie updates will contaminate the test.
 
-## 19. Cấu hình integration test với Redis Testcontainers
+## 19. Configuring Integration Tests with Redis Testcontainers
 
-Đối với Redis, dùng container thật để kiểm tra serialization, repository save và session lookup:
+For Redis, use a real container to verify serialization, repository saves, and session lookups:
 
 ```java
 @Testcontainers
@@ -357,38 +357,38 @@ class ConcurrentSessionIntegrationTest {
 }
 ```
 
-Tên property tùy Spring Boot version. Xác minh context dùng đúng `RedisIndexedSessionRepository` hoặc repository được chọn, không phải map repository. Với Spring Session Redis, session namespace và serializer phải giống production.
+Property names depend on your Spring Boot version. Verify the context loads `RedisIndexedSessionRepository` or the intended repository rather than a map repository. For Spring Session Redis, keep session namespace and serializer identical to production.
 
-Nếu cần test nhiều node, hai ứng dụng phải cùng kết nối Redis container đó. Một context đơn không kiểm tra được sự khác biệt cấu hình giữa hai node.
+To test multiple nodes, both applications must connect to that same Redis container. A single context cannot catch configuration differences between two nodes.
 
-## 20. Cấu hình integration test với JDBC
+## 20. Configuring Integration Tests with JDBC
 
-Với JDBC, dùng database tương ứng production qua Testcontainers. Kiểm tra:
-- Schema Spring Session đúng version.
-- `JdbcIndexedSessionRepository` hoặc repository được cấu hình thực tế.
-- Cùng schema/table cho các instance cần chia sẻ.
-- Transaction manager và DataSource đúng.
-- SQL không route session read sang replica cũ.
-- Attribute serialization tương thích.
-- Cleanup task không xóa session trong lúc test race.
+For JDBC, use the production-matching database via Testcontainers. Check:
+- Spring Session schema matches the dependency version.
+- `JdbcIndexedSessionRepository` or the actual configured repository is active.
+- Instances that must share sessions use the same schema/tables.
+- Transaction manager and `DataSource` are properly wired.
+- SQL does not route session reads to a lagging replica.
+- Attribute serialization is compatible.
+- Cleanup tasks do not delete sessions during race tests.
 
-H2 có thể hữu ích cho test nhanh, nhưng nếu production dùng PostgreSQL/MySQL, cần chạy concurrency integration test trên DBMS tương ứng để kiểm tra locking, isolation level và SQL semantics thật.
+H2 can help for quick checks, but if production runs PostgreSQL/MySQL, run concurrency integration tests on the corresponding DBMS to verify real locking, isolation levels, and SQL semantics.
 
-## 21. Tránh test đồng thời giả bằng mock
+## 21. Avoiding Fake Concurrency Tests with Mocks
 
-Các cách sau không chứng minh race của repository:
-- Mock `SessionRepository` chỉ trả một object cố định.
-- Dùng cùng `MockHttpSession` cho nhiều request.
-- Gọi service hai lần tuần tự.
-- Dùng `Thread.sleep` để hy vọng overlap.
-- Dùng một node local map trong khi production dùng Redis/JDBC.
-- Assert response status mà không đọc trạng thái cuối.
+The following approaches do not prove repository race behavior:
+- Mocking `SessionRepository` to return a single static object.
+- Passing the same `MockHttpSession` to multiple requests.
+- Calling a service twice sequentially.
+- Using `Thread.sleep` and hoping requests overlap.
+- Using an in-memory local map when production uses Redis/JDBC.
+- Asserting response status codes without inspecting the final state.
 
-Mock phù hợp để kiểm tra service xử lý lỗi hoặc nhánh logic. Race integration test cần repository thật, request độc lập và điểm đồng bộ sau khi đọc trạng thái.
+Mocks suit testing service error handling or branching logic. Race integration tests need a real repository, independent requests, and a synchronization barrier after reading state.
 
-## 22. Cấu trúc test race có thể tái sử dụng
+## 22. Reusable Race Test Structure
 
-Một helper có thể gửi hai request và chờ cả hai:
+A helper can dispatch two requests and await both:
 
 ```java
 <T> List<T> runConcurrently(
@@ -411,42 +411,42 @@ Một helper có thể gửi hai request và chờ cả hai:
 }
 ```
 
-Helper này chỉ khởi chạy song song; nó không bảo đảm cả hai request đã đọc cùng snapshot. Để tạo race xác định, vẫn cần barrier/latch tại điểm sau khi đọc và trước khi ghi. Dùng timeout cho cả barrier và future để test fail nhanh nếu có deadlock.
+This helper only starts tasks in parallel; it does not guarantee both requests read the same snapshot. To force a deterministic race, you still need a barrier/latch right after reading and before writing. Set timeouts on both the barrier and the futures so tests fail fast on deadlocks.
 
-Nếu một test chạy nhiều vòng, tạo barrier mới cho mỗi vòng hoặc reset đúng cách. Không chia sẻ barrier đã broken giữa các test song song.
+If a test runs multiple rounds, create a fresh barrier per round or reset it properly. Never share a broken barrier across parallel tests.
 
-## 23. Assertions sau khi race hoàn tất
+## 23. Assertions After the Race Completes
 
-Sau khi hai request hoàn tất, đọc trạng thái bằng request thứ ba hoặc repository mới. Không dùng object session trong thread A/B làm nguồn xác nhận cuối vì đó là snapshot cục bộ.
+Once both requests finish, read the state back via a third request or fresh repository lookup. Never use the session object from thread A or B as the final source of truth because those are local snapshots.
 
-Những assertion có thể cần:
-- Số session theo principal.
-- Session ID nào còn hợp lệ.
-- Thuộc tính nào tồn tại và giá trị cuối.
-- Session có bị invalidate sau logout không.
-- Cookie nào được phát và client đang giữ cookie nào.
-- Có session mồ côi hoặc admission reservation bị kẹt không.
-- Các request của principal khác có bị ảnh hưởng không.
+Assertions you may need:
+- Session count per principal.
+- Which session IDs remain valid.
+- Which attributes exist and their final values.
+- Whether the session remained invalidated after logout.
+- Which cookies were issued and which cookie the client holds.
+- Whether orphaned sessions or stuck admission reservations were left behind.
+- Whether requests for other principals were affected.
 
-Khi thứ tự ghi không được quy định, assert tập giá trị hợp lệ hoặc invariant. Không assert một thread cụ thể phải thắng chỉ vì test chạy thường xuyên theo thứ tự đó trên máy phát triển.
+When write order is unspecified, assert the valid set of outcomes or invariants. Never assert that a specific thread must win solely because that scheduling order happened often on your dev machine.
 
-## 24. Kiểm thử nhiều vòng và độ ổn định
+## 24. Multi-Round Testing and Stability
 
-Race condition có thể hiếm khi xuất hiện. Một test có barrier làm tăng khả năng tái hiện, nhưng vẫn nên:
-- Chạy nhiều lần với dữ liệu fixture mới.
-- Chạy song song các test khác để phát hiện shared state.
-- Chạy trên CI có số CPU và tốc độ khác máy phát triển.
-- Ghi nhận timeout, deadlock và kết quả cuối.
-- Giữ log đủ để biết node, principal test, session ID đã che và request correlation ID.
-- Không dùng một Redis database chung cho các pipeline không cô lập.
+Race conditions can manifest intermittently. Barrier-based tests raise reproducibility, yet you should still:
+- Run multiple iterations with fresh fixture data.
+- Run alongside other tests in parallel to expose shared state.
+- Run on CI with different CPU counts and speeds from dev machines.
+- Record timeouts, deadlocks, and final outcomes.
+- Keep enough logs to identify the node, test principal, masked session ID, and request correlation ID.
+- Avoid sharing one Redis database across unisolated pipelines.
 
-Nếu test phải chạy hàng trăm vòng, đặt giới hạn thời gian tổng và tạo namespace riêng theo test run. Không tăng số vòng vô hạn để bù cho một test không có synchronization đúng.
+If a test must run hundreds of rounds, set a total time cap and use a per-run namespace. Do not crank iteration counts infinitely to compensate for missing synchronization.
 
-## 25. Phân biệt tranh chấp session và tranh chấp dữ liệu nghiệp vụ
+## 25. Distinguishing Session Contention from Business Data Contention
 
-Session repository không phải database transaction cho toàn bộ request. Nếu hai request cùng cập nhật đơn hàng, giỏ hàng hoặc hạn mức, hãy xử lý tranh chấp tại nơi dữ liệu có thẩm quyền.
+The session repository is not a database transaction spanning the entire request. If two requests concurrently update an order, shopping cart, or quota, resolve contention where the authoritative data lives.
 
-Ví dụ optimistic locking ở entity nghiệp vụ:
+Example optimistic locking on a business entity:
 
 ```java
 @Entity
@@ -461,70 +461,69 @@ class Cart {
 }
 ```
 
-Khi hai transaction cùng cập nhật một phiên bản, một transaction có thể nhận optimistic locking failure và được retry hoặc trả conflict theo nghiệp vụ. Session chỉ giữ `cartId` để xác định giỏ hàng.
+When two transactions update the same version concurrently, one transaction receives an optimistic locking failure and can retry or return a conflict per business rules. The session holds only `cartId` to reference the cart.
 
-Không đặt `@Version` trên DTO trong session rồi kỳ vọng Spring Session tự thực thi optimistic locking. Versioning phải được thực hiện bởi repository/database nghiệp vụ có hỗ trợ điều kiện cập nhật.
+Never put `@Version` on a session DTO expecting Spring Session to enforce optimistic locking automatically. Versioning must be enforced by a business repository/database supporting conditional updates.
 
-## 26. Ma trận tình huống cần kiểm thử
+## 26. Matrix of Scenarios to Test
 
-| Tình huống | Cách tạo tranh chấp | Điều cần xác minh |
+| Scenario | How to force contention | What to verify |
 |---|---|---|
-| Hai login cùng principal | Hai client, hai node, barrier ở admission | Không vượt giới hạn theo policy |
-| Hai request tăng cùng counter | Cùng cookie, barrier sau read | Phát hiện lost update hoặc dùng atomic store |
-| Hai request sửa hai key | Cùng cookie, barrier sau read | Merge/overwrite theo SaveMode thực tế |
-| Logout và update | Một request giữ snapshot, request kia invalidate | Request mới với cookie cũ bị từ chối |
-| Session ID rotation | Login đồng thời hoặc request cũ trong lúc rotate | Cookie/ID cũ-mới theo đúng policy |
-| Hai principal khác nhau | Chạy song song | Không rò dữ liệu chéo |
-| Redis/JDBC chậm hoặc lỗi | Fault injection có kiểm soát | Error handling, timeout và không cấp quyền sai |
-| Node chết giữa save | Dừng instance tại điểm test hook | Repository và cleanup phục hồi đúng |
+| Two logins for same principal | Two clients, two nodes, barrier at admission | Limit not exceeded per policy |
+| Two requests incrementing same counter | Same cookie, barrier after read | Lost update detected or atomic store used |
+| Two requests editing two different keys | Same cookie, barrier after read | Merge/overwrite matches actual `SaveMode` |
+| Logout and update | One request holds snapshot, the other invalidates | New requests with old cookie are rejected |
+| Session ID rotation | Concurrent logins or stale request during rotation | Old/new cookie/ID handling matches policy |
+| Two different principals | Run in parallel | No cross-user data leakage |
+| Slow or failing Redis/JDBC | Controlled fault injection | Error handling, timeouts, and no false authorization |
+| Node crashes mid-save | Stop instance at test hook point | Repository and cleanup recover cleanly |
 
-## 27. Chẩn đoán lỗi thường gặp
+## 27. Diagnosing Common Failures
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Where to investigate |
 |---|---|---|
-| Hai login cùng được chấp nhận | Check-then-act không nguyên tử | Đồng bộ tại admission và kiểm tra số session cuối |
-| Counter tăng hai lần nhưng chỉ tăng một | Lost update | Barrier sau read, dùng atomic update ở domain store |
-| Thuộc tính A mất sau khi B lưu | Save mode ghi snapshot rộng hoặc stale state | Kiểm tra repository, SaveMode và FlushMode |
-| Session sống lại sau logout | Request cũ ghi lại hoặc replica/state cũ | Kiểm tra repository read path và revocation policy |
-| Test lúc pass lúc fail | Dùng sleep hoặc assertion phụ thuộc thứ tự thread | Dùng barrier và assert invariant |
-| Test deadlock | Barrier thiếu participant hoặc server thread pool quá nhỏ | Timeout barrier, tăng test server threads phù hợp |
-| Cookie cuối cùng không đúng | Dùng chung cookie jar hoặc response rotation đồng thời | Tách client và kiểm tra Set-Cookie |
-| Chỉ lỗi trên CI | Timing, connection pool hoặc topology khác | Chạy test nhiều vòng và thu thập node/request trace |
+| Both logins accepted | Non-atomic check-then-act | Synchronize at admission and inspect final session count |
+| Counter incremented twice but rose by one | Lost update | Barrier after read; move to atomic updates in domain store |
+| Attribute A vanishes after B saves | Save mode writes broad snapshot or stale state | Check repository, `SaveMode`, and `FlushMode` |
+| Session revives after logout | Stale request re-saved or lagging replica/state | Check repository read path and revocation policy |
+| Flaky pass/fail results | Using sleep or thread-order-dependent assertions | Use barriers and assert invariants |
+| Test deadlocks | Barrier missing a participant or server thread pool too small | Add barrier timeouts and raise test server threads |
+| Wrong final cookie | Shared cookie jar or concurrent rotation responses | Separate clients and inspect `Set-Cookie` |
+| Fails only in CI | Different timing, connection pool, or topology | Run multi-round tests and capture node/request traces |
 
-Không log session ID nguyên vẹn, cookie, credential hoặc SecurityContext đầy đủ. Dùng ID đã che, correlation ID và principal giả lập riêng cho test.
+Never log raw session IDs, cookies, credentials, or full `SecurityContext` objects. Use masked IDs, correlation IDs, and dedicated test principals.
 
-## 28. Quy trình triển khai test race
+## 28. Workflow for Implementing Race Tests
 
-1. Xác định invariant và chính sách login/update/logout.
-2. Chọn repository implementation giống production.
-3. Tạo fixture session và cookie qua HTTP.
-4. Dùng hai request/client độc lập.
-5. Đặt barrier sau bước đọc cần tranh chấp.
-6. Chạy request đồng thời bằng executor có giới hạn.
-7. Chờ kết quả với timeout.
-8. Đọc trạng thái cuối từ repository hoặc request mới.
-9. Assert invariant thay vì phụ thuộc thread thắng.
-10. Lặp lại test trên Redis/JDBC thật và nhiều instance nếu cần.
-11. Kiểm tra cleanup, timeout, lỗi store và node failure.
-12. Nếu phát hiện race, sửa ở đúng tầng: admission coordinator hoặc transaction dữ liệu nghiệp vụ.
+1. Define invariants and login/update/logout policies.
+2. Pick a repository implementation matching production.
+3. Create the session fixture and cookie over HTTP.
+4. Use two independent requests/clients.
+5. Place a barrier after the contested read step.
+6. Execute requests concurrently using a bounded executor.
+7. Await results with timeouts.
+8. Read final state from the repository or a fresh request.
+9. Assert invariants rather than relying on which thread wins.
+10. Repeat against real Redis/JDBC and multiple instances if needed.
+11. Verify cleanup, timeouts, store failures, and node crashes.
+12. When a race is confirmed, fix it at the right layer: admission coordinator or business data transaction.
 
-## 29. Checklist trước khi phát hành
+## 29. Pre-Release Checklist
 
-- Test dùng repository thật hoặc ghi rõ giới hạn của mock.
-- Request được chạy đồng thời, không phải tuần tự.
-- Có barrier/latch tại đúng điểm sau read, trước write/admission.
-- Không dùng `Thread.sleep` làm synchronization.
-- Login test dùng cookie jar riêng cho từng client.
-- Update test dùng cùng cookie khi cần tranh chấp cùng session.
-- Test có timeout cho barrier, future và HTTP call.
-- Session ID rotation và logout được kiểm tra.
-- Redis/JDBC namespace/schema và serializer giống production.
-- Multi-node test dùng shared store thật.
-- SaveMode/FlushMode được ghi rõ.
-- Kết quả cuối được đọc lại từ repository hoặc request mới.
-- Invariant được xác định trước và assertion không phụ thuộc thứ tự thread.
-- Dữ liệu nghiệp vụ cần atomic update nằm trong store có transaction/locking phù hợp.
-- Test cleanup an toàn và không xóa dữ liệu của test khác.
+- Tests use a real repository or explicitly document mock limitations.
+- Requests execute concurrently, not sequentially.
+- A barrier/latch sits right after read and before write/admission.
+- `Thread.sleep` is never used for synchronization.
+- Login tests use a separate cookie jar per client.
+- Update tests use the same cookie when contesting the same session.
+- Tests set timeouts on barriers, futures, and HTTP calls.
+- Session ID rotation and logout are covered.
+- Redis/JDBC namespace/schema and serializer match production.
+- Multi-node tests share a real backing store.
+- `SaveMode`/`FlushMode` settings are explicitly documented.
+- Final outcomes are read back from the repository or a fresh request.
+- Invariants are defined upfront and assertions do not rely on thread ordering.
+- Business data requiring atomic updates lives in a store with proper transactions/locking.
+- Test cleanup is safe and never deletes another test's data.
 
-Kiểm thử tranh chấp cho Spring Session phải tạo ra hai thao tác thực sự chồng lấn trên cùng principal hoặc session. Hãy dùng HTTP client độc lập, barrier/latch sau bước đọc, repository Redis/JDBC thật và assertion trên trạng thái cuối. `SpringSessionBackedSessionRegistry` giúp các node nhìn thấy session chung nhưng không tự tuần tự hóa toàn bộ admission; session repository cũng không biến read-modify-write thành transaction nghiệp vụ. Khi cần giới hạn đăng nhập cứng hoặc cập nhật chính xác, bổ sung admission-control nguyên tử hoặc chuyển phép cập nhật vào database/service có locking và versioning phù hợp.
-
+Contention testing for Spring Session must create two genuinely overlapping operations on the same principal or session. Use independent HTTP clients, post-read barriers/latches, a real Redis/JDBC repository, and assertions on the final persisted state. `SpringSessionBackedSessionRegistry` lets nodes see shared sessions but does not automatically serialize all admissions; likewise, a session repository does not turn read-modify-write into a business transaction. When strict login limits or exact updates are required, add an atomic admission coordinator or move updates into a database/service with appropriate locking and versioning.

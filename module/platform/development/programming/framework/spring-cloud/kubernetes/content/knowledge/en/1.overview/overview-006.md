@@ -1,48 +1,48 @@
-# Luồng dữ liệu từ tài nguyên Kubernetes vào ứng dụng Spring
+# Data Flow from Kubernetes Resources into a Spring Application
 
-Trong một ứng dụng Spring chạy trên Kubernetes, cấu hình, thông tin khám phá dịch vụ và trạng thái Pod không tự đi vào các bean Java chỉ vì ứng dụng đã được triển khai lên cluster. Mỗi loại dữ liệu cần một đường đi cụ thể: ai tạo tài nguyên, thành phần nào đọc tài nguyên, dữ liệu được chuyển đổi ở đâu, và lúc nào ứng dụng sử dụng giá trị đó.
+In a Spring application running on Kubernetes, configuration, service discovery data, and Pod status do not automatically enter Java beans merely because the application has been deployed to the cluster. Each type of data requires a specific path: who creates the resource, which component reads it, where the data is transformed, and when the application uses that value.
 
-Bài học thuộc chương **Tổng quan** của **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`). Mục tiêu là hiểu luồng tích hợp trước khi lựa chọn DiscoveryClient, cấu hình từ ConfigMap/Secret, Spring Cloud LoadBalancer hoặc Configuration Watcher. Khi nắm được đường đi này, bạn có thể phân biệt lỗi quyền truy cập, lỗi nạp cấu hình, lỗi cập nhật bean và lỗi kết nối dịch vụ.
+This lesson belongs to the **Overview** chapter of **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`). The goal is to understand the integration flow before choosing DiscoveryClient, configuration from ConfigMaps/Secrets, Spring Cloud LoadBalancer, or Configuration Watcher. Once you grasp this path, you can distinguish access permission errors, configuration loading errors, bean update errors, and service connectivity errors.
 
-## 1. Bản đồ tổng thể: có nhiều đường đi vào ứng dụng
+## 1. Overall Map: Multiple Paths into the Application
 
-Hãy xét dịch vụ `catalog-service` chạy trong namespace `shop`. Ứng dụng cần một lời chào cấu hình được, thông tin xác thực để gọi hệ thống khác và địa chỉ của `inventory-service`.
+Consider the `catalog-service` running in the `shop` namespace. The application needs a configurable greeting, credentials to call another system, and the address of `inventory-service`.
 
-| Nhu cầu | Dữ liệu trong Kubernetes | Cách dữ liệu đến ứng dụng | Thành phần sử dụng cuối cùng |
+| Need | Data in Kubernetes | How Data Reaches the Application | Final Consumer |
 |---|---|---|---|
-| Cấu hình nghiệp vụ | ConfigMap | Đọc qua Kubernetes API hoặc đưa vào container dưới dạng file/biến môi trường | Spring `Environment`, bean cấu hình, mã nghiệp vụ |
-| Thông tin nhạy cảm | Secret | Mount file, đưa vào biến môi trường hoặc đọc qua API khi được cho phép | Thành phần xác thực, client kết nối |
-| Khám phá dịch vụ | Service và dữ liệu endpoint liên quan | DiscoveryClient đọc qua Kubernetes API | Danh sách `ServiceInstance`, thành phần chọn đích gọi |
-| Phát hiện thay đổi cấu hình | Thay đổi ConfigMap/Secret | Watch, polling hoặc cơ chế thông báo phù hợp | Luồng refresh hoặc khởi động lại được cấu hình |
-| Kiểm tra sức khỏe | Kết quả probe của container | Kubelet thực hiện probe và cập nhật trạng thái Pod | Kubernetes quản lý readiness, restart và tập đích phục vụ |
+| Business configuration | ConfigMap | Read via Kubernetes API or injected into container as files/environment variables | Spring `Environment`, config beans, business code |
+| Sensitive data | Secret | Mounted files, injected as environment variables, or read via API when permitted | Authentication components, connection clients |
+| Service discovery | Service and related endpoint data | DiscoveryClient reads via Kubernetes API | `ServiceInstance` list, target selection components |
+| Detecting config changes | ConfigMap/Secret changes | Watch, polling, or appropriate notification mechanism | Configured refresh or restart flow |
+| Health checking | Container probe results | Kubelet executes probes and updates Pod status | Kubernetes manages readiness, restarts, and serving target sets |
 
-Các dòng trên có liên quan nhưng không thay thế nhau. Ví dụ, Pod đã sẵn sàng không có nghĩa bean cấu hình đã nhận giá trị mới; ConfigMap đã cập nhật cũng không có nghĩa client HTTP đã đổi địa chỉ đích.
+These rows are related but do not replace one another. For example, a ready Pod does not mean configuration beans have received new values; an updated ConfigMap also does not mean an HTTP client has changed its target address.
 
 ```mermaid
 flowchart LR
     CM[ConfigMap / Secret] --> API[Kubernetes API server]
-    API --> SRC[Thành phần đọc cấu hình]
+    API --> SRC[Config reading component]
     CM --> KUBELET[Kubelet]
-    KUBELET --> FILE[File hoặc biến môi trường trong container]
+    KUBELET --> FILE[Files or env vars in container]
     SRC --> ENV[Spring Environment]
-    FILE --> BOOT[Spring Boot đọc cấu hình]
+    FILE --> BOOT[Spring Boot reads config]
     BOOT --> ENV
-    ENV --> BIND[Binding và khởi tạo bean]
-    BIND --> APP[Mã nghiệp vụ]
-    SVC[Service và dữ liệu endpoint] --> API
+    ENV --> BIND[Binding and bean initialization]
+    BIND --> APP[Business code]
+    SVC[Service and endpoint data] --> API
     API --> DISC[DiscoveryClient]
     DISC --> INST[ServiceInstance]
     INST --> LB[LoadBalancer / HTTP client]
-    LB --> DEST[Dịch vụ đích]
+    LB --> DEST[Target service]
 ```
 
-Sơ đồ mô tả các đường đi có thể chọn, không yêu cầu ứng dụng bật đồng thời tất cả. Với biến môi trường, dữ liệu được thiết lập khi container khởi động; với file volume, kubelet có thể cập nhật nội dung theo cơ chế volume, nhưng Spring còn cần một cơ chế riêng để đọc và áp dụng lại.
+The diagram describes selectable paths without requiring the application to enable all of them simultaneously. With environment variables, data is set when the container starts; with file volumes, kubelet can update contents via the volume mechanism, yet Spring still needs a separate mechanism to reread and reapply them.
 
-## 2. Tài nguyên Kubernetes là nguồn dữ liệu, chưa phải thuộc tính Spring
+## 2. Kubernetes Resources Are Data Sources, Not Spring Properties Yet
 
-Một ConfigMap là đối tượng Kubernetes có metadata và các cặp khóa–giá trị. Spring không tự hiểu mọi ConfigMap trong namespace là cấu hình của ứng dụng.
+A ConfigMap is a Kubernetes object with metadata and key-value pairs. Spring does not automatically treat every ConfigMap in the namespace as the application's configuration.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -54,73 +54,73 @@ data:
   application.yaml: |
     training:
       catalog:
-        message: "Chào mừng đến với danh mục sản phẩm"
+        message: "Welcome to the product catalog"
         page-size: 20
 ```
 
-Có hai tầng biểu diễn cần phân biệt:
+Two representation layers must be distinguished:
 
-1. Ở tầng Kubernetes, `application.yaml` là tên một khóa trong `data`; giá trị của khóa là một chuỗi nhiều dòng.
-2. Sau khi một bộ đọc cấu hình phân tích chuỗi YAML, Spring mới có thể nhận các thuộc tính như `training.catalog.message` và `training.catalog.page-size`.
+1. At the Kubernetes layer, `application.yaml` is a key name under `data`; the key's value is a multiline string.
+2. Only after a configuration reader parses that YAML string can Spring receive properties such as `training.catalog.message` and `training.catalog.page-size`.
 
-Nếu chỉ lấy chuỗi từ API rồi giữ trong một biến Java, chuỗi đó chưa trở thành thuộc tính của `Environment`. Cần một thành phần nạp cấu hình và chuyển đổi đúng định dạng. Ngược lại, khi mount ConfigMap thành file, khóa `application.yaml` có thể trở thành tên file để Spring Boot đọc bằng cơ chế cấu hình ngoài ứng dụng.
+Simply fetching the string from the API and holding it in a Java variable does not turn that string into properties in `Environment`. A configuration loader and proper format parser are required. Conversely, when mounting the ConfigMap as files, the key `application.yaml` can become a filename for Spring Boot to read via external configuration.
 
-Các thông tin như `metadata.name`, `metadata.namespace`, label và annotation phục vụ định danh hoặc lựa chọn tài nguyên. Chúng không mặc nhiên được biến thành toàn bộ thuộc tính cấu hình của ứng dụng.
+Information such as `metadata.name`, `metadata.namespace`, labels, and annotations serves resource identification or selection. They are not automatically turned into all of the application's configuration properties.
 
-## 3. Đường thứ nhất: Kubernetes API → nguồn thuộc tính → bean Spring
+## 3. First Path: Kubernetes API → Property Source → Spring Bean
 
-Khi sử dụng tích hợp cấu hình qua API của Spring Cloud Kubernetes, luồng khái niệm gồm các bước sau:
+When using Spring Cloud Kubernetes API-based configuration integration, the conceptual flow consists of these steps:
 
-1. Ứng dụng xác định namespace và tên nguồn cấu hình cần đọc.
-2. Kubernetes client sử dụng thông tin kết nối và danh tính phù hợp. Trong cluster, danh tính thường gắn với ServiceAccount của Pod.
-3. API server xác thực yêu cầu và kiểm tra quyền RBAC.
-4. Thành phần cấu hình lấy ConfigMap hoặc Secret được chọn.
-5. Nội dung được chuyển thành nguồn thuộc tính mà Spring có thể đọc.
-6. Spring hợp nhất các nguồn vào `Environment` theo quy tắc của cơ chế nạp cấu hình đang dùng.
-7. Các bean được tạo và binding các thuộc tính tương ứng.
+1. The application determines the namespace and configuration source names to read.
+2. The Kubernetes client uses appropriate connection details and identity. Inside a cluster, identity is typically bound to the Pod's ServiceAccount.
+3. The API server authenticates the request and checks RBAC permissions.
+4. The configuration component fetches the selected ConfigMap or Secret.
+5. The content is converted into property sources readable by Spring.
+6. Spring merges sources into `Environment` according to the rules of the configuration loading mechanism in use.
+7. Beans are created and bound to the corresponding properties.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Spring
-    participant Loader as Thành phần nạp cấu hình
+    participant App as Spring Application
+    participant Loader as Config Loader
     participant API as Kubernetes API server
     participant Env as Spring Environment
-    participant Bean as Bean nghiệp vụ
-    App->>Loader: Khởi tạo nguồn cấu hình đã chọn
-    Loader->>API: Đọc ConfigMap/Secret theo danh tính được cấp
-    API-->>Loader: Nội dung tài nguyên hoặc lỗi truy cập
-    Loader->>Env: Đóng góp các thuộc tính đã phân tích
-    Env->>Bean: Binding khi tạo bean
-    Bean-->>App: Sử dụng giá trị cấu hình
+    participant Bean as Business Bean
+    App->>Loader: Initialize selected config source
+    Loader->>API: Read ConfigMap/Secret using granted identity
+    API-->>Loader: Resource content or access error
+    Loader->>Env: Contribute parsed properties
+    Env->>Bean: Bind during bean creation
+    Bean-->>App: Use configuration values
 ```
 
-### 3.1. Namespace và tên tài nguyên là một phần của địa chỉ dữ liệu
+### 3.1. Namespace and Resource Name Are Part of the Data Address
 
-`shop/catalog-settings` và `test/catalog-settings` là hai nguồn khác nhau. Nếu ứng dụng đọc sai namespace, ConfigMap đúng tên ở nơi khác không giúp yêu cầu thành công.
+`shop/catalog-settings` and `test/catalog-settings` are two different sources. If the application reads the wrong namespace, a correctly named ConfigMap elsewhere will not make the request succeed.
 
-Không nên suy luận rằng tên Deployment luôn là tên ConfigMap mà thư viện sẽ đọc. Tên ứng dụng, danh sách nguồn cấu hình, namespace và profile có thể tham gia quy tắc lựa chọn tùy cấu hình tích hợp. Hãy xác định rõ nguồn mong đợi trước khi chẩn đoán binding.
+Do not assume the Deployment name is always the ConfigMap name the library will read. Application name, configuration source list, namespace, and profiles can all participate in selection rules depending on the integration configuration. Clearly determine the expected source before diagnosing binding.
 
-### 3.2. Khai báo nguồn phải phù hợp với phiên bản tích hợp
+### 3.2. Source Declarations Must Match the Integration Version
 
-Các dòng Spring Boot, Spring Cloud và Spring Cloud Kubernetes có thể dùng cơ chế khởi tạo cấu hình khác nhau, chẳng hạn Config Data hoặc cơ chế bootstrap ở các cấu hình tích hợp tương ứng. Tên starter, thuộc tính kích hoạt và khả năng đọc ConfigMap/Secret phải khớp với bộ phiên bản của dự án.
+Different Spring Boot, Spring Cloud, and Spring Cloud Kubernetes release lines can use different configuration initialization mechanisms, such as Config Data or bootstrap in corresponding integration setups. Starter names, activation properties, and ConfigMap/Secret reading capabilities must match the project's version set.
 
-Vì vậy, luồng API ở đây mô tả kiến trúc, không phải một khối cấu hình có thể sao chép cho mọi phiên bản. Chỉ thêm dependency chưa đủ để kết luận ứng dụng đã đọc đúng tài nguyên. Cần kiểm tra cơ chế nạp thực tế có chạy trước khi bean cần cấu hình được tạo hay không.
+Therefore, the API flow here describes the architecture, not a configuration block you can copy across all versions. Simply adding a dependency is not enough to conclude the application is reading the right resource. You must verify whether the actual loading mechanism runs before beans needing the configuration are created.
 
-### 3.3. Một thuộc tính có thể xuất hiện trong nhiều nguồn
+### 3.3. One Property Can Appear in Multiple Sources
 
-Ví dụ, `training.catalog.page-size` có thể nằm trong file đóng gói, ConfigMap, biến môi trường hoặc tham số khởi động. Giá trị cuối cùng phụ thuộc thứ tự ưu tiên thực tế của các nguồn thuộc tính.
+For example, `training.catalog.page-size` can appear in a packaged file, a ConfigMap, an environment variable, or startup arguments. The final value depends on the actual precedence order of the property sources.
 
-Không có quy tắc chung rằng ConfigMap luôn thắng mọi nguồn khác. Khi giá trị khác dự kiến, cần tìm nguồn đã cung cấp giá trị có hiệu lực, thay vì chỉ kiểm tra rằng ConfigMap có chứa khóa đó.
+There is no universal rule that ConfigMap always overrides every other source. When a value differs from expectations, find which source actually supplied the effective value, instead of only checking that the ConfigMap contains that key.
 
-Trong môi trường kiểm thử, có thể ghi log một giá trị không nhạy cảm sau binding để đối chiếu. Tránh dump toàn bộ `Environment`, vì một số nguồn có thể chứa mật khẩu hoặc token.
+In testing environments, you can log a non-sensitive value after binding to verify. Avoid dumping the entire `Environment`, as some sources may contain passwords or tokens.
 
-## 4. Đường thứ hai: kubelet → file/biến môi trường → Spring Boot
+## 4. Second Path: kubelet → Files/Environment Variables → Spring Boot
 
-Kubernetes cũng có thể đưa dữ liệu vào container mà tiến trình Java không trực tiếp gọi API để lấy cấu hình. Đây là lựa chọn phù hợp khi chỉ cần cấu hình ngoài ứng dụng và không cần thêm tính năng khám phá hoặc theo dõi tài nguyên từ thư viện.
+Kubernetes can also deliver data into the container without the Java process calling the API directly to retrieve configuration. This is a suitable option when only external configuration is needed and library discovery or resource-watching features are unnecessary.
 
-### 4.1. Mount ConfigMap thành file
+### 4.1. Mounting a ConfigMap as Files
 
-Đoạn Pod minh họa dưới đây dùng ConfigMap đã tạo ở phần trước. Namespace `shop` và image ứng dụng phải tồn tại khi triển khai thực tế.
+The illustrative Pod snippet below uses the ConfigMap created earlier. The `shop` namespace and application image must exist in an actual deployment.
 
 ```yaml
 apiVersion: v1
@@ -145,24 +145,24 @@ spec:
         name: catalog-settings
 ```
 
-`example.invalid/catalog-service:demo` là image minh họa, cần thay bằng image của dự án. Luồng dữ liệu trong ví dụ là:
+`example.invalid/catalog-service:demo` is an illustrative image and must be replaced with the project's image. The data flow in the example is:
 
 ```text
 ConfigMap shop/catalog-settings
-  → kubelet đưa khóa application.yaml vào volume
-  → /etc/catalog-config/application.yaml trong container
-  → Spring Boot đọc thư mục cấu hình bổ sung khi khởi động
+  → kubelet projects application.yaml key into volume
+  → /etc/catalog-config/application.yaml inside container
+  → Spring Boot reads additional config location at startup
   → Environment
-  → bean ứng dụng
+  → application beans
 ```
 
-Dấu `/` cuối đường dẫn cho biết đây là một thư mục cấu hình. Tiền tố `optional:` cho phép vị trí cấu hình có thể không tồn tại; chỉ dùng khi ứng dụng thực sự chấp nhận điều đó. Nếu cấu hình là bắt buộc, cần thiết kế cách phát hiện thiếu cấu hình và dừng khởi động phù hợp.
+The trailing `/` in the path indicates a configuration directory. The `optional:` prefix permits the configuration location not to exist; use it only when the application genuinely accepts that. If configuration is mandatory, design a way to detect missing configuration and fail startup appropriately.
 
-Đường đi này sử dụng khả năng mount tài nguyên của Kubernetes và cấu hình ngoài của Spring Boot. Riêng thao tác đọc file không yêu cầu tiến trình Java gọi Kubernetes API và không cần một starter Spring Cloud Kubernetes chỉ để đọc file đó.
+This path uses Kubernetes' resource mounting capability and Spring Boot's externalized configuration. Reading the file itself does not require the Java process to call the Kubernetes API and does not require a Spring Cloud Kubernetes starter just to read that file.
 
-### 4.2. Đưa một khóa vào biến môi trường
+### 4.2. Injecting a Single Key into an Environment Variable
 
-Nếu ConfigMap có khóa đơn `CATALOG_MESSAGE`, một container có thể tham chiếu như sau:
+If a ConfigMap has a single key `CATALOG_MESSAGE`, a container can reference it like this:
 
 ```yaml
 env:
@@ -173,21 +173,21 @@ env:
         key: CATALOG_MESSAGE
 ```
 
-Đây là đoạn trích cấu hình container, giả định ConfigMap `catalog-env` đã tồn tại trong cùng namespace. `TRAINING_CATALOG_MESSAGE` có thể được Spring ánh xạ tới thuộc tính `training.catalog.message` theo quy tắc binding phù hợp.
+This is a container configuration excerpt, assuming ConfigMap `catalog-env` already exists in the same namespace. `TRAINING_CATALOG_MESSAGE` can be mapped by Spring to the property `training.catalog.message` according to standard binding rules.
 
-Biến môi trường được thiết lập khi container khởi động. Sửa ConfigMap sau đó không thay đổi biến môi trường của tiến trình Java đang chạy; cần tạo lại container/Pod để nhận giá trị môi trường mới.
+Environment variables are set when the container starts. Editing the ConfigMap afterward does not change environment variables of the running Java process; the container/Pod must be recreated to pick up new environment values.
 
-### 4.3. File thay đổi chưa có nghĩa ứng dụng đã đọc lại
+### 4.3. File Changes Do Not Mean the Application Reread Them
 
-Với volume ConfigMap thông thường, nội dung chiếu vào volume có thể được kubelet cập nhật sau một khoảng trễ. Mount bằng `subPath` không nhận cơ chế cập nhật ConfigMap như mount volume thông thường.
+With a standard ConfigMap volume, contents projected into the volume may be updated by kubelet after a delay. Mounting via `subPath` does not receive ConfigMap updates like a normal volume mount.
 
-Ngay cả khi file trên đĩa đã có nội dung mới, Spring Boot không mặc nhiên nạp lại toàn bộ cấu hình và dựng lại các bean. Phải xác định cách ứng dụng phản ứng: đọc file theo nhu cầu, refresh bằng cơ chế được hỗ trợ hoặc thay Pod bằng một lần rollout.
+Even when the file on disk has new content, Spring Boot does not automatically reload all configuration and rebuild beans. You must define how the application reacts: rereading the file on demand, refreshing via a supported mechanism, or replacing Pods through a rollout.
 
-## 5. Từ Environment đến giá trị được mã Java sử dụng
+## 5. From Environment to Values Used by Java Code
 
-`Environment` là nơi tra cứu thuộc tính. Bean nghiệp vụ mới là nơi sử dụng giá trị trong hành vi cụ thể.
+`Environment` is where properties are looked up. Business beans are where values are used in concrete behavior.
 
-Ví dụ Java minh họa binding khi khởi tạo:
+Java example illustrating binding at initialization:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -197,7 +197,7 @@ import org.springframework.stereotype.Service;
 
 @ConfigurationProperties(prefix = "training.catalog")
 public class CatalogProperties {
-    private String message = "Xin chào";
+    private String message = "Hello";
     private int pageSize = 10;
 
     public String getMessage() {
@@ -236,98 +236,98 @@ class CatalogService {
 }
 ```
 
-Đặt lớp `public CatalogProperties` trong `CatalogProperties.java`; các lớp còn lại có thể tách thành file riêng trong package ứng dụng được quét. Ví dụ tập trung vào binding ban đầu, không khai báo cơ chế refresh.
+Place `public CatalogProperties` in `CatalogProperties.java`; the remaining classes can be placed in separate files within a scanned application package. The example focuses on initial binding and does not declare a refresh mechanism.
 
-Khi nguồn cấu hình được nạp đúng, `page-size` được binding vào `pageSize`. Nếu thiếu giá trị, các giá trị mặc định trong lớp có thể được giữ lại. Trong ứng dụng thực tế, thuộc tính bắt buộc nên được kiểm tra bằng cơ chế validation hoặc kiểm tra khởi động thích hợp, tránh vận hành âm thầm với cấu hình sai.
+When the configuration source loads properly, `page-size` binds to `pageSize`. If values are missing, default values in the class may remain. In a real application, required properties should be checked with validation or appropriate startup checks to avoid silently running with bad configuration.
 
-Cần phân biệt ba tình huống:
+Three cases must be distinguished:
 
-- Bean giữ tham chiếu tới một đối tượng cấu hình; đối tượng đó có được cập nhật hay tạo lại hay không phụ thuộc cơ chế refresh.
-- Bean sao chép một giá trị sang trường khác trong constructor; thay đổi nguồn cấu hình không tự viết lại bản sao đó.
-- Bean tạo tài nguyên ngoài từ cấu hình, chẳng hạn connection pool; đổi thuộc tính không tự tái tạo pool nếu không có cơ chế quản lý vòng đời tương ứng.
+- A bean holds a reference to a configuration object; whether that object updates or is recreated depends on the refresh mechanism.
+- A bean copies a value to another field in its constructor; changing the configuration source does not rewrite that copy automatically.
+- A bean creates external resources from configuration, such as a connection pool; changing a property does not recreate the pool automatically without a corresponding lifecycle management mechanism.
 
-Bởi vậy, “đã có giá trị mới trong `Environment`” và “mọi chức năng đã sử dụng giá trị mới” là hai mốc khác nhau.
+Therefore, "the new value is in `Environment`" and "every feature is using the new value" are two different milestones.
 
-## 6. Secret đi theo luồng tương tự nhưng cần kiểm soát riêng
+## 6. Secrets Follow a Similar Flow but Need Separate Control
 
-Secret có thể được đưa vào ứng dụng qua file, biến môi trường hoặc Kubernetes API, tùy cách triển khai và tính năng được bật. Quyền đọc ConfigMap không mặc nhiên bao gồm quyền đọc Secret; khả năng đọc Secret qua API cũng không nên được coi là luôn bật.
+Secrets can be delivered to an application via files, environment variables, or the Kubernetes API, depending on deployment choices and enabled features. Permission to read ConfigMaps does not automatically include permission to read Secrets; API-based Secret reading should also not be assumed always enabled.
 
-Một giá trị nằm trong trường `data` của Secret dùng biểu diễn base64. Base64 là cách mã hóa biểu diễn dữ liệu, không phải mã hóa bảo mật. Bảo vệ Secret còn phụ thuộc quyền truy cập, cấu hình bảo vệ dữ liệu lưu trữ và cách ứng dụng xử lý giá trị sau khi đọc.
+A value in a Secret's `data` field uses base64 encoding. Base64 is a data representation encoding, not security encryption. Protecting Secrets also depends on access permissions, encryption at rest configuration, and how the application handles values after reading them.
 
-Với Secret mount thành file, ứng dụng phải thực sự đọc file đó. Một file chứa token không tự trở thành thuộc tính Spring chỉ vì tồn tại trong container; cần dùng cơ chế cấu hình phù hợp hoặc mã đọc file rõ ràng. Nếu đưa Secret vào biến môi trường, vòng đời cập nhật vẫn gắn với lần khởi động container.
+With a Secret mounted as a file, the application must actually read that file. A file containing a token does not automatically become a Spring property just by existing inside the container; an appropriate configuration mechanism or explicit file-reading code is required. If injecting a Secret into environment variables, the update lifecycle remains tied to container startup.
 
-Khi token được thay mới, hãy kiểm tra toàn bộ chuỗi:
+When a token is rotated, verify the entire chain:
 
 ```text
-Secret được cập nhật
-  → dữ liệu mới tới nơi đọc
-  → thành phần đọc nhận giá trị mới
-  → bean/client áp dụng giá trị mới
-  → yêu cầu tiếp theo dùng thông tin xác thực mới
+Secret is updated
+  → new data reaches the reader location
+  → reader component receives new value
+  → bean/client applies new value
+  → subsequent requests use new credentials
 ```
 
-Không ghi giá trị Secret ra log để chứng minh chuỗi này. Có thể đối chiếu thời điểm cập nhật, phiên bản cấu hình nghiệp vụ hoặc kết quả xác thực bằng một yêu cầu kiểm thử có kiểm soát.
+Do not log Secret values to prove this chain. You can cross-check the update timestamp, a business config version, or authentication results using a controlled test request.
 
-## 7. Luồng cập nhật: tài nguyên đổi → phát hiện → áp dụng
+## 7. Update Flow: Resource Changes → Detection → Application
 
-Configuration Watcher phục vụ việc phát hiện thay đổi và khởi phát cách cập nhật ứng dụng được cấu hình. Nó không phải là thành phần tự biến mọi bean Java thành bean cập nhật động.
+Configuration Watcher serves change detection and triggers configured application updates. It is not a component that automatically turns every Java bean into a dynamically updating bean.
 
-Tách luồng cập nhật thành bốn giai đoạn sẽ dễ quan sát hơn:
+Breaking the update flow into four stages makes it easier to observe:
 
-| Giai đoạn | Điều phải xảy ra | Bằng chứng phù hợp |
+| Stage | What Must Happen | Appropriate Evidence |
 |---|---|---|
-| Nguồn đổi | ConfigMap/Secret đã lưu nội dung mới | Metadata cập nhật và giá trị không nhạy cảm được kiểm soát |
-| Phát hiện | Watcher hoặc thành phần theo dõi thấy thay đổi liên quan | Log/sự kiện xử lý đúng tài nguyên |
-| Kích hoạt | Cơ chế thông báo, refresh hoặc khởi động lại được gọi | Log tiếp nhận, trạng thái tiến trình hoặc rollout |
-| Áp dụng | Bean và tài nguyên phụ thuộc dùng cấu hình mới | Kết quả hành vi của ứng dụng sau cập nhật |
+| Source changes | ConfigMap/Secret has saved new content | Updated metadata and controlled non-sensitive values |
+| Detection | Watcher or monitoring component sees relevant change | Logs/events processing the right resource |
+| Trigger | Notification, refresh, or restart mechanism is invoked | Reception logs, process status, or rollout |
+| Application | Beans and dependent resources use new configuration | Application behavioral output after update |
 
-Tùy mô hình, thành phần theo dõi có thể ở ngoài ứng dụng, còn ứng dụng phải có cơ chế tiếp nhận thông báo phù hợp. Không nên gộp Configuration Watcher triển khai riêng với mọi cơ chế theo dõi cấu hình trong tiến trình thành một tính năng giống nhau. Khả năng hỗ trợ, đường thông báo và cách xác định ứng dụng đích cần khớp với phiên bản tích hợp đã chọn.
+Depending on the model, the watching component may sit outside the application, while the application must have an appropriate mechanism to receive notifications. You should not lump a standalone Configuration Watcher together with every in-process config-watching mechanism as the exact same feature. Support, notification paths, and target application identification must match the chosen integration version.
 
-Các chiến lược thường cần cân nhắc là:
+Strategies to consider typically include:
 
-- **Refresh cấu hình:** phù hợp khi thuộc tính và bean liên quan hỗ trợ cập nhật; phải xác nhận hành vi của từng thành phần.
-- **Khởi động lại ứng dụng hoặc thay Pod:** nạp lại theo vòng đời khởi động; cần tính tới readiness, số replica và quá trình chuyển lưu lượng.
-- **Giữ cấu hình cố định trong vòng đời Pod:** phù hợp khi muốn kiểm soát mọi thay đổi bằng một lần triển khai mới.
+- **Configuration refresh:** suitable when properties and related beans support updates; behavior of each component must be verified.
+- **Application restart or Pod replacement:** reloads through the startup lifecycle; must account for readiness, replica count, and traffic shifting.
+- **Keeping configuration immutable over Pod lifetime:** suitable when you want every change controlled by a new deployment.
 
-Sửa ConfigMap đơn lẻ không mặc nhiên làm Deployment rollout. Nếu chọn thay Pod, quy trình triển khai phải chủ động tạo thay đổi hoặc thực hiện rollout phù hợp.
+Editing a standalone ConfigMap does not automatically cause a Deployment rollout. If choosing Pod replacement, the deployment process must proactively trigger a change or execute an appropriate rollout.
 
-Watch là kênh thông báo thay đổi tài nguyên, không phải cam kết rằng mọi replica đã áp dụng cấu hình cùng thời điểm. Kết nối có thể gián đoạn và cần được thiết lập lại; cơ chế theo dõi phải có cách lấy lại trạng thái hiện tại khi cần. Không dùng thông báo cấu hình như một giao dịch đồng bộ xuyên nhiều Pod.
+Watch is a resource change notification channel, not a guarantee that all replicas applied the configuration at the exact same time. Connections can drop and require re-establishing; the watch mechanism must have a way to resync current state when needed. Do not treat configuration notifications as a synchronous transaction across multiple Pods.
 
-## 8. Luồng khám phá dịch vụ: Service → DiscoveryClient → lời gọi mạng
+## 8. Service Discovery Flow: Service → DiscoveryClient → Network Call
 
-Cấu hình trả lời “ứng dụng nên hoạt động thế nào”. Khám phá dịch vụ trả lời “có thể tìm dịch vụ đích ở đâu”. Hai luồng này cùng có thể đọc Kubernetes API nhưng tạo ra hai loại kết quả khác nhau.
+Configuration answers "how should the application behave." Service discovery answers "where can the target service be found." Both flows may read the Kubernetes API, yet they produce two different kinds of outputs.
 
-Một luồng tích hợp điển hình:
+A typical integration flow:
 
 ```text
-Service inventory-service và dữ liệu endpoint liên quan
+Service inventory-service and related endpoint data
   → Kubernetes API
   → Spring Cloud Kubernetes DiscoveryClient
-  → danh sách ServiceInstance
-  → Spring Cloud LoadBalancer / client được tích hợp
-  → yêu cầu tới đích đã chọn
+  → list of ServiceInstances
+  → Spring Cloud LoadBalancer / integrated client
+  → request to selected target
 ```
 
-Chi tiết tài nguyên được đọc và dạng địa chỉ trả về phụ thuộc triển khai, chế độ và cấu hình: có thể liên quan Service, Endpoints hoặc EndpointSlice. Không nên mặc định mọi `ServiceInstance` đều là một địa chỉ Pod hoặc mọi client đều đọc cùng một loại tài nguyên.
+Exact resources read and address formats returned depend on deployment, mode, and configuration: they may involve Service, Endpoints, or EndpointSlice. Do not assume every `ServiceInstance` is a Pod address or every client reads the same resource type.
 
-`DiscoveryClient` cung cấp thông tin khám phá; nó không tự chuyển mọi lời gọi HTTP thành lời gọi cân bằng tải. HTTP client cần được tích hợp với cơ chế load balancing và sử dụng cách định danh dịch vụ phù hợp.
+`DiscoveryClient` provides discovery information; it does not automatically turn every HTTP call into a load-balanced call. The HTTP client must be integrated with the load-balancing mechanism and use an appropriate service identifier format.
 
-Có hai mô hình cần nhận diện:
+Two models must be recognized:
 
-| Mô hình | Nơi chọn đích phục vụ | Điều cần kiểm tra |
+| Model | Where Serving Target Is Chosen | What to Check |
 |---|---|---|
-| Gọi tên DNS của Service | Hạ tầng Service của Kubernetes xử lý việc chuyển tiếp tới backend theo cấu hình | DNS, port của Service, selector, backend và mạng cluster |
-| Client chọn instance từ dữ liệu khám phá | Thành phần load balancing trong ứng dụng chọn địa chỉ instance; đường mạng sau đó phụ thuộc loại địa chỉ được trả về | Dữ liệu discovery, cache, bộ lọc, port và khả năng truy cập địa chỉ |
+| Call Service DNS name | Kubernetes Service infrastructure handles forwarding to backends per configuration | DNS, Service port, selector, backends, and cluster network |
+| Client chooses instance from discovery data | Load-balancing component in the app picks an instance address; network path afterward depends on returned address type | Discovery data, cache, filters, port, and address reachability |
 
-Kubernetes API server cung cấp dữ liệu điều khiển. Nó không mặc nhiên nằm trên đường truyền của mọi yêu cầu nghiệp vụ giữa hai ứng dụng. Sau khi chọn đích, lưu lượng đi theo cơ chế mạng của cluster và loại đích đang sử dụng.
+The Kubernetes API server provides control-plane data. It does not inherently sit on the path of every business request between two applications. Once a target is selected, traffic follows the cluster's networking mechanism and the type of target being used.
 
-Nếu ứng dụng chỉ cần gọi `inventory-service` qua DNS và Service của Kubernetes, hãy đánh giá xem có cần thêm DiscoveryClient và load balancing phía client hay không. Chỉ bật các thành phần giải quyết một nhu cầu cụ thể.
+If the application only needs to call `inventory-service` via Kubernetes DNS and Service, evaluate whether adding DiscoveryClient and client-side load balancing is necessary. Only enable components that solve a concrete need.
 
-## 9. RBAC nằm ở đâu trong luồng dữ liệu?
+## 9. Where Does RBAC Sit in the Data Flow?
 
-Với đường đọc API, quyền truy cập được kiểm tra trước khi dữ liệu tới Spring. Một lỗi `Forbidden` không phải lỗi binding YAML; không có dữ liệu đầu vào hợp lệ để binding nếu yêu cầu đã bị từ chối.
+For API-reading paths, access permissions are checked before data reaches Spring. A `Forbidden` error is not a YAML binding error; there is no valid input data to bind if the request was denied.
 
-Ví dụ Role sau chỉ minh họa quyền cho một thành phần cần đọc và theo dõi ConfigMap trong namespace `shop`:
+The following Role example only illustrates permissions for a component that needs to read and watch ConfigMaps in the `shop` namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -355,81 +355,81 @@ roleRef:
   name: catalog-config-reader
 ```
 
-RoleBinding không tạo ServiceAccount. Cần có ServiceAccount `catalog-app` và Pod phải sử dụng nó qua `spec.serviceAccountName: catalog-app`. Ví dụ này cho phép đọc mọi ConfigMap trong namespace, nên vẫn cần xem lại phạm vi khi áp dụng; nó không cấp quyền đọc Secret hoặc dữ liệu khám phá dịch vụ.
+A RoleBinding does not create a ServiceAccount. ServiceAccount `catalog-app` must exist and the Pod must use it via `spec.serviceAccountName: catalog-app`. This example allows reading every ConfigMap in the namespace, so scope should still be reviewed when applying; it does not grant permission to read Secrets or service discovery data.
 
-Các thao tác có ý nghĩa khác nhau:
+Verbs have distinct meanings:
 
-- `get`: đọc một tài nguyên cụ thể.
-- `list`: lấy tập tài nguyên mà yêu cầu được phép truy cập.
-- `watch`: theo dõi các thay đổi tương ứng.
+- `get`: read a specific resource.
+- `list`: retrieve the set of resources the request is permitted to access.
+- `watch`: watch corresponding changes.
 
-Quyền cần thiết phụ thuộc thao tác mà client thực hiện. Cấp `get` có thể chưa đủ cho một triển khai khởi tạo bằng `list` rồi `watch`. Ngược lại, tiến trình chỉ đọc file đã mount không cần Role đọc ConfigMap qua API chỉ vì file có nguồn gốc từ ConfigMap.
+Required permissions depend on the operations the client performs. Granting `get` may not be enough for an implementation that initializes with `list` then `watch`. Conversely, a process that only reads mounted files does not need a Role to read ConfigMaps via the API just because the files originate from a ConfigMap.
 
-Nếu Configuration Watcher chạy riêng, hãy xét quyền của ServiceAccount của watcher và quyền của ServiceAccount ứng dụng một cách độc lập. Tương tự, chỉ cấp quyền đọc tài nguyên phục vụ discovery khi ứng dụng thực sự dùng discovery qua API; không lấy quyền rộng làm cách sửa chung cho mọi lỗi.
+If Configuration Watcher runs separately, evaluate permissions for the watcher's ServiceAccount and the application's ServiceAccount independently. Similarly, grant discovery resource read permissions only when the application actually uses API-based discovery; do not treat broad permissions as a universal fix for every error.
 
-## 10. Sức khỏe Pod và độ trễ dữ liệu ảnh hưởng đến hành vi thế nào?
+## 10. How Do Pod Health and Data Latency Affect Behavior?
 
-Kubernetes có thể dùng probe HTTP, TCP, lệnh hoặc cơ chế probe được hỗ trợ phù hợp để đánh giá container. Với ứng dụng Spring, các endpoint sức khỏe có thể cung cấp tín hiệu cho probe khi được cấu hình tương ứng.
+Kubernetes can use HTTP, TCP, command, or other supported probe mechanisms to evaluate containers. For Spring applications, health endpoints can supply signals to probes when configured accordingly.
 
-Luồng readiness điển hình là:
+A typical readiness flow is:
 
 ```text
-Kubelet thực hiện readiness probe
-  → cập nhật trạng thái sẵn sàng của Pod
-  → dữ liệu backend của Service được cập nhật
-  → cơ chế chọn đích sử dụng tập backend và điều kiện phù hợp
+Kubelet executes readiness probe
+  → updates Pod readiness status
+  → Service backend data is updated
+  → target selection mechanism uses eligible backends and conditions
 ```
 
-Readiness thất bại thường làm Pod không còn là đích sẵn sàng cho lưu lượng Service thông thường. Readiness không tự khởi động lại container; liveness và startup probe có vai trò khác. Ngoài ra, ứng dụng lấy địa chỉ qua discovery vẫn phải dùng cách lọc trạng thái và cập nhật cache phù hợp; không nên suy luận rằng mọi client đều loại một Pod ngay lập tức.
+Readiness failure usually removes the Pod as a ready target for standard Service traffic. Readiness does not restart the container on its own; liveness and startup probes serve different roles. Furthermore, an application obtaining addresses via discovery must still use appropriate status filtering and cache updates; you should not infer that every client drops a Pod immediately.
 
-Các luồng trên có độ trễ riêng. Trong một khoảng ngắn, một Pod có thể đã đổi readiness trong khi một client còn giữ danh sách instance cũ, hoặc file cấu hình đã đổi trong khi bean còn giữ giá trị cũ. Hệ thống cần xử lý lỗi kết nối và chuyển tiếp trạng thái theo thiết kế của ứng dụng.
+The flows above each have their own latency. For a brief window, a Pod may have changed readiness while a client still holds a stale instance list, or a config file may have changed while a bean still holds the old value. The system must handle connection failures and state transitions according to application design.
 
-Không nên buộc liveness thất bại chỉ vì một dịch vụ phụ thuộc tạm thời không sẵn sàng, nếu khởi động lại ứng dụng không giải quyết được nguyên nhân. Hãy chọn tín hiệu sức khỏe theo hành vi phục hồi mong muốn.
+You should not force liveness to fail just because a dependent service is temporarily unavailable, if restarting the application will not fix the root cause. Choose health signals based on desired recovery behavior.
 
-## 11. Chẩn đoán theo từng chặng của dữ liệu
+## 11. Diagnosing Stage by Stage Along the Data Path
 
-Thay vì hỏi chung “Spring Cloud Kubernetes không hoạt động”, hãy xác định chặng đầu tiên không có bằng chứng thành công.
+Instead of asking broadly "why isn't Spring Cloud Kubernetes working?", identify the first stage lacking evidence of success.
 
-| Hiện tượng | Chặng cần kiểm tra trước | Hướng đối chiếu |
+| Symptom | Stage to Check First | Cross-Check Direction |
 |---|---|---|
-| Không đọc được ConfigMap qua API | Định danh và quyền | Namespace, tên tài nguyên, ServiceAccount, kết quả yêu cầu API |
-| File cấu hình không có trong container | Chiếu dữ liệu vào volume | Tham chiếu ConfigMap, volume, mountPath, tên khóa |
-| File có giá trị đúng nhưng bean dùng mặc định | Nạp cấu hình và binding | Vị trí đọc, tên file, prefix, đăng ký bean, nguồn ghi đè |
-| ConfigMap đã đổi nhưng ứng dụng giữ giá trị cũ | Phát hiện và áp dụng thay đổi | Env hay file, watcher có hoạt động, refresh có hỗ trợ bean đó |
-| Một replica dùng cấu hình khác replica còn lại | Trạng thái của từng tiến trình | Thời điểm khởi động, lần cập nhật, thông báo đã nhận, giá trị đang dùng |
-| Discovery không tìm thấy dịch vụ | Lựa chọn nguồn discovery | Namespace, Service, nhãn lọc, port, dữ liệu endpoint và quyền API |
-| Discovery có instance nhưng gọi thất bại | Chọn đích và kết nối | Địa chỉ, port, readiness, cache, mạng và chính sách truy cập |
-| Ứng dụng có quyền đọc API nhưng thiếu Secret | Nguồn Secret cụ thể | Đường nạp, khả năng đọc Secret đã bật, namespace và quyền riêng |
+| Cannot read ConfigMap via API | Identity and permissions | Namespace, resource name, ServiceAccount, API request result |
+| Config file missing in container | Volume projection | ConfigMap reference, volume, mountPath, key name |
+| File has right value but bean uses default | Config loading and binding | Read location, filename, prefix, bean registration, overriding sources |
+| ConfigMap changed but app keeps old value | Change detection and application | Env or file, whether watcher works, whether refresh supports that bean |
+| One replica uses different config from another | Per-process state | Startup time, last update, received notifications, active value |
+| Discovery finds no service | Discovery source selection | Namespace, Service, label filters, ports, endpoint data, and API permissions |
+| Discovery has instances but calls fail | Target selection and connectivity | Address, port, readiness, cache, network, and access policies |
+| App has API read permissions but lacks Secret | Specific Secret source | Loading path, Secret reading enabled, namespace, and separate permissions |
 
-Quyền đọc qua API, khả năng mount file, khả năng binding và khả năng gọi mạng là các điều kiện khác nhau. Chẩn đoán theo từng chặng giúp tránh sửa RBAC khi nguyên nhân thật nằm ở đường dẫn file hoặc một bean giữ bản sao cấu hình cũ.
+API read permissions, file mounting capability, binding capability, and network calling capability are separate conditions. Diagnosing stage by stage prevents changing RBAC when the real cause lies in a file path or a bean holding an old copy of configuration.
 
-## 12. Tự kiểm tra bằng một tình huống nhỏ
+## 12. Self-Check with a Small Scenario
 
-Giả sử `catalog-service` có hai replica, dùng `training.catalog.message` từ ConfigMap mount thành file. Mỗi replica binding `CatalogProperties` lúc khởi động, không có cơ chế refresh.
+Suppose `catalog-service` has two replicas using `training.catalog.message` from a ConfigMap mounted as a file. Each replica binds `CatalogProperties` at startup without a refresh mechanism.
 
-Khi đổi lời chào trong ConfigMap:
+When changing the greeting in the ConfigMap:
 
-1. Kubernetes lưu tài nguyên mới.
-2. File volume của từng Pod có thể được cập nhật sau một khoảng trễ.
-3. `CatalogProperties` đã khởi tạo vẫn có thể giữ giá trị cũ, vì chưa có lần nạp và binding lại.
-4. Khi thực hiện rollout thay Pod, tiến trình mới đọc cấu hình tại thời điểm khởi động.
-5. Trong quá trình rollout, replica cũ và mới có thể tạm trả về hai lời chào khác nhau.
+1. Kubernetes saves the new resource.
+2. The volume file in each Pod may be updated after a delay.
+3. The already-initialized `CatalogProperties` may still keep the old value, because no reload and rebinding occurred.
+4. When a rollout replaces Pods, new processes read configuration at startup time.
+5. During the rollout, old and new replicas may temporarily return two different greetings.
 
-Nếu chuyển sang biến môi trường, bước cập nhật file không còn áp dụng; giá trị môi trường mới chỉ đến container mới. Nếu chuyển sang đọc qua API và Configuration Watcher, cần kiểm tra thêm đường phát hiện, thông báo và cơ chế áp dụng, chứ không chỉ thêm thư viện.
+If switching to environment variables, the file update step no longer applies; new environment values only reach new containers. If switching to API reading and Configuration Watcher, you must additionally verify change detection, notifications, and application mechanisms, rather than only adding libraries.
 
-Một cách thực hành là dùng một thuộc tính không nhạy cảm để quan sát riêng ba mốc: **tài nguyên đã đổi**, **tiến trình đã đọc giá trị mới**, **hành vi đã sử dụng giá trị mới**. Ba mốc này cũng là nền tảng để kiểm tra việc xoay vòng Secret hoặc thay đổi cấu hình có tài nguyên phụ thuộc.
+A practical exercise is using a non-sensitive property to observe three milestones separately: **resource changed**, **process read the new value**, **behavior used the new value**. These three milestones also form the basis for testing Secret rotation or configuration changes with dependent resources.
 
-## 13. Chọn tính năng từ đường đi thực sự cần
+## 13. Choosing Features Based on Actual Required Paths
 
-Trước khi bật một thành phần Spring Cloud Kubernetes, hãy mô tả được nguồn, bộ đọc, nơi tiêu thụ và cách cập nhật dữ liệu của nó:
+Before enabling a Spring Cloud Kubernetes component, be able to describe its source, reader, consumer, and update mechanism:
 
-| Nhu cầu cụ thể | Lựa chọn cần đánh giá |
+| Concrete Need | Option to Evaluate |
 |---|---|
-| Nạp cấu hình khi khởi động, cập nhật qua triển khai mới | File/biến môi trường của Kubernetes và cấu hình ngoài Spring Boot |
-| Đọc nguồn cấu hình qua Kubernetes API | Tích hợp cấu hình Spring Cloud Kubernetes và RBAC tương ứng |
-| Lấy thông tin instance theo dữ liệu cluster | Spring Cloud Kubernetes DiscoveryClient |
-| Chọn instance ở phía ứng dụng | Spring Cloud LoadBalancer với client và chế độ discovery phù hợp |
-| Phát hiện thay đổi và khởi phát cập nhật ứng dụng | Configuration Watcher cùng đường thông báo và chiến lược áp dụng |
-| Điều phối lưu lượng theo trạng thái sẵn sàng | Probe, readiness và cấu hình Service/backend phù hợp |
+| Load config at startup, update via new deployments | Kubernetes files/environment variables and Spring Boot external configuration |
+| Read configuration sources via Kubernetes API | Spring Cloud Kubernetes config integration and matching RBAC |
+| Get instance info from cluster data | Spring Cloud Kubernetes DiscoveryClient |
+| Select instances on the application side | Spring Cloud LoadBalancer with appropriate client and discovery mode |
+| Detect changes and trigger application updates | Configuration Watcher along with notification path and apply strategy |
+| Route traffic according to readiness status | Probes, readiness, and appropriate Service/backend configuration |
 
-Điểm cần ghi nhớ là dữ liệu đi qua nhiều ranh giới: từ tài nguyên Kubernetes tới file hoặc API client, từ đó tới `Environment`, rồi tới bean và hành vi nghiệp vụ. Mỗi ranh giới có quyền truy cập, thời điểm cập nhật và cách kiểm chứng riêng. Hiểu các ranh giới này giúp tích hợp Spring với Kubernetes có chủ đích và chỉ chọn những tính năng mà ứng dụng thực sự cần.
+The key takeaway is that data crosses multiple boundaries: from Kubernetes resources to files or API clients, from there to `Environment`, and then to beans and business behavior. Each boundary has its own access permissions, update timing, and verification method. Understanding these boundaries helps integrate Spring with Kubernetes intentionally and select only the features the application truly needs.

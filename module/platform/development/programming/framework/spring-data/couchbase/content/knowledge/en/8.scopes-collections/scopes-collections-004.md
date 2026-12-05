@@ -1,12 +1,12 @@
-# Chọn scope và collection qua API của Template trong Spring Data Couchbase
+# Selecting Scope and Collection via the Template API in Spring Data Couchbase
 
-Trong Spring Data Couchbase, `CouchbaseTemplate` cung cấp API thao tác trực tiếp với document và truy vấn SQL++ thông qua kiểu thực thể Java. Khi một ứng dụng quản lý nhiều tập dữ liệu trong cùng bucket, ta cần chỉ định **scope** và **collection** ngay tại từng lệnh đọc/ghi. Hai phương thức fluent `inScope()` và `inCollection()` cho phép làm việc này mà không cần thay đổi mapping chung của entity hoặc tạo repository riêng cho mọi collection.
+In Spring Data Couchbase, `CouchbaseTemplate` provides an API for interacting directly with documents and SQL++ queries through Java entity types. When an application manages multiple datasets within the same bucket, we need to specify the **scope** and **collection** directly on individual read/write calls. The two fluent methods `inScope()` and `inCollection()` enable this without changing the entity's global mapping or creating separate repositories for every collection.
 
-Bài học thuộc chương **Scope và Collection** của module `SPRING_DATA_COUCHBASE`, tập trung vào cách chọn keyspace khi sử dụng `CouchbaseTemplate` và `ReactiveCouchbaseTemplate`. Các ví dụ gắn với thiết kế bucket/scope/collection, document mapping, SQL++, chỉ mục, TTL, CAS và cách lựa chọn API reactive để ứng dụng hoạt động đúng và dễ vận hành.
+This lesson belongs to the **Scopes and Collections** chapter of the `SPRING_DATA_COUCHBASE` module, focusing on how to select the keyspace when using `CouchbaseTemplate` and `ReactiveCouchbaseTemplate`. The examples connect to bucket/scope/collection design, document mapping, SQL++, indexes, TTL, CAS, and choosing reactive APIs so the application behaves correctly and remains easy to operate.
 
-## 1. Vì sao cần chọn scope và collection ở cấp thao tác?
+## 1. Why Select Scope and Collection at the Operation Level?
 
-Giả sử ứng dụng bán hàng dùng một bucket `shop`:
+Suppose an e-commerce application uses a single bucket `shop`:
 
 ```text
 shop  (bucket)
@@ -19,36 +19,36 @@ shop  (bucket)
     └── orders_history  (collection)
 ```
 
-Đối với đơn hàng có key `order::1001`, các đường dẫn sau là **hai vị trí dữ liệu độc lập**:
+For an order with key `order::1001`, the following paths are **two independent data locations**:
 
-- `shop.commerce.orders`: đơn hàng hiện hành.
-- `shop.archive.orders_history`: bản lưu trữ lịch sử.
+- `shop.commerce.orders`: active orders.
+- `shop.archive.orders_history`: historical archive.
 
-Mặc dù hai document có thể cùng key, chúng không tự đồng bộ và không cùng một giá trị CAS. Nếu mã truy cập sai scope hoặc collection, lệnh KV theo key có thể báo không tìm thấy document; câu SQL++ có thể trả về kết quả khác mong đợi.
+Although both documents can share the same key, they do not automatically synchronize and do not share a single CAS value. If code accesses the wrong scope or collection, a key-based KV command may report document not found, and a SQL++ statement may return unexpected results.
 
-Có ba cách phổ biến để xác định nơi lưu dữ liệu trong Spring Data Couchbase:
+There are three common ways to determine where data is stored in Spring Data Couchbase:
 
-| Cách chọn | Phạm vi | Thích hợp khi |
+| Selection Method | Scope | Appropriate When |
 | --- | --- | --- |
-| Cấu hình scope nền của ứng dụng | Mặc định cho các thao tác không ghi đè | Phần lớn dữ liệu dùng một scope. |
-| `@Scope` và `@Collection` trên entity/repository | Theo model hoặc repository | Mỗi nhóm nghiệp vụ gắn với một collection ổn định. |
-| `inScope()` và `inCollection()` của Template | **Theo từng thao tác** | Một luồng cần truy cập nhiều collection hoặc scope. |
+| Application baseline scope configuration | Default for operations without overrides | Most data uses a single scope. |
+| `@Scope` and `@Collection` on entity/repository | Per model or repository | Each domain group maps to a stable collection. |
+| Template's `inScope()` and `inCollection()` | **Per individual operation** | A flow needs to access multiple collections or scopes. |
 
-**Điểm mấu chốt:** `inScope("archive")` và `inCollection("orders_history")` chỉ định vị trí cho một chuỗi thao tác Template cụ thể. Chúng không di chuyển document, không tạo tài nguyên Couchbase và không thay đổi vĩnh viễn cấu hình của toàn ứng dụng.
+**Key takeaway:** `inScope("archive")` and `inCollection("orders_history")` specify the location for a single specific Template operation chain. They do not move documents, create Couchbase resources, or permanently alter the entire application's configuration.
 
-## 2. Cơ chế fluent API của CouchbaseTemplate
+## 2. How the CouchbaseTemplate Fluent API Works
 
-Spring Data Couchbase triển khai các phép đọc/ghi thông qua **fluent API**: bắt đầu bằng loại thao tác, lựa chọn các tùy chọn, chỉ rõ scope/collection, rồi gọi một hàm kết thúc để thực thi.
+Spring Data Couchbase implements read/write operations via a **fluent API**: start with the operation type, specify options, specify the scope/collection, and then invoke a terminal method to execute.
 
 ```text
 couchbaseTemplate
-    .<loại thao tác>(OrderDocument.class)
+    .<operation type>(OrderDocument.class)
     .inScope("commerce")
     .inCollection("orders")
-    .<lệnh kết thúc>
+    .<terminal call>
 ```
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ```java
 OrderDocument found = couchbaseTemplate
@@ -58,33 +58,33 @@ OrderDocument found = couchbaseTemplate
     .one("order::1001");
 ```
 
-Mỗi phần có vai trò riêng:
+Each part has a distinct role:
 
-1. `findById(OrderDocument.class)` chọn cách truy cập key/value (KV) và kiểu entity để Spring Data chuyển đổi JSON.
-2. `inScope("commerce")` chọn scope trong bucket được cấu hình.
-3. `inCollection("orders")` chọn collection thuộc scope đó.
-4. `one("order::1001")` chạy thao tác cho key được truyền vào.
+1. `findById(OrderDocument.class)` selects key/value (KV) access and the entity type for Spring Data's JSON conversion.
+2. `inScope("commerce")` selects the scope inside the configured bucket.
+3. `inCollection("orders")` selects the collection belonging to that scope.
+4. `one("order::1001")` executes the operation for the supplied key.
 
-Trong ví dụ, nếu bucket của Template là `shop`, đường dẫn thực tế là **`shop.commerce.orders`**.
+In this example, if the Template's bucket is `shop`, the actual path is **`shop.commerce.orders`**.
 
-### Phân biệt tên bucket với scope và collection
+### Distinguishing the Bucket Name from Scope and Collection
 
-Các phương thức `inScope()` và `inCollection()` **không chọn bucket**. Bucket được lấy từ cấu hình hay đối tượng Template đang được sử dụng. Nếu cần truy cập một bucket khác, phải sử dụng cấu hình/client factory hoặc Template phù hợp, thay vì truyền tên bucket vào `inScope()`.
+The `inScope()` and `inCollection()` methods **do not select the bucket**. The bucket comes from configuration or the Template instance in use. If you need to access a different bucket, you must use an appropriate configuration/client factory or Template rather than passing a bucket name into `inScope()`.
 
-Một số cặp scope/collection hợp lệ:
+Some valid scope/collection pairs:
 
-| Scope | Collection | Kết quả |
+| Scope | Collection | Result |
 | --- | --- | --- |
-| `_default` | `_default` | Collection mặc định có sẵn trong bucket. |
-| `_default` | `audit` | Collection tự tạo trong scope mặc định. |
-| `commerce` | `orders` | Collection tự tạo trong scope tự tạo. |
-| `commerce` | `_default` | **Không hợp lệ** vì scope tùy chỉnh không có collection `_default`. |
+| `_default` | `_default` | The built-in default collection in the bucket. |
+| `_default` | `audit` | A custom collection in the default scope. |
+| `commerce` | `orders` | A custom collection in a custom scope. |
+| `commerce` | `_default` | **Invalid** because a custom scope has no `_default` collection. |
 
-Với scope do ứng dụng tạo, nên chỉ rõ collection được tạo sẵn, tránh kỳ vọng rằng tên `_default` sẽ tự hoạt động.
+With an application-created scope, explicitly specify a pre-created collection rather than expecting the `_default` name to work automatically.
 
-## 3. Chuẩn bị cấu hình và entity minh họa
+## 3. Preparing Sample Configuration and Entity
 
-Ví dụ ứng dụng Spring Boot có cấu hình cơ bản:
+Example Spring Boot application with basic configuration:
 
 ```yaml
 spring:
@@ -96,9 +96,9 @@ spring:
       scope-name: commerce
 ```
 
-Tên người dùng và mật khẩu cần được cấu hình an toàn qua môi trường hoặc cơ chế quản lý bí mật của dự án. Các giá trị trong YAML chỉ là minh họa; phải có Couchbase Server đang chạy và tài khoản được cấp quyền.
+Username and password should be configured securely via environment variables or your project's secrets management mechanism. Values in YAML are illustrative only; a running Couchbase Server and an authorized account are required.
 
-Giả sử entity đơn hàng có mã định danh, mã khách hàng và trạng thái:
+Suppose an order entity has an identifier, customer ID, and status:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -135,9 +135,9 @@ public class OrderDocument {
 }
 ```
 
-Entity này không gắn `@Scope` hay `@Collection`; các ví dụ dưới đây sẽ chọn nơi lưu bằng fluent API. Nếu entity có annotation riêng, `inScope()` / `inCollection()` của thao tác Template vẫn có thể ghi đè chúng theo thứ tự ưu tiên của Spring Data.
+This entity does not carry `@Scope` or `@Collection`; the examples below choose the storage target using the fluent API. Even if an entity has its own annotations, `inScope()` / `inCollection()` on a Template operation can override them according to Spring Data's precedence order.
 
-Inject Template vào service:
+Inject the Template into a service:
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -162,13 +162,13 @@ public class OrderStore {
 }
 ```
 
-Khi sử dụng `findById().one(id)`, cần xử lý trường hợp không tìm thấy document theo hợp đồng API của phiên bản đang sử dụng; không nên mặc định rằng phương thức luôn trả về một entity hợp lệ.
+When using `findById().one(id)`, handle the document-not-found case according to the API contract of the version you are using; never assume the method always returns a valid entity.
 
-## 4. Thực hiện CRUD trên collection được chỉ định
+## 4. Performing CRUD on a Specified Collection
 
-Nhóm thao tác KV của Template sử dụng document ID nên thường không cần secondary index SQL++. Điểm quan trọng là **tất cả lệnh phải chọn cùng keyspace nếu chúng cùng xử lý một document**.
+The Template's KV operations use document IDs and therefore generally do not require a SQL++ secondary index. The critical point is that **all commands must select the same keyspace if they operate on the same document**.
 
-### 4.1. Insert: chỉ tạo nếu chưa tồn tại
+### 4.1. Insert: Create Only If It Does Not Exist
 
 ```java
 OrderDocument order =
@@ -181,9 +181,9 @@ couchbaseTemplate
     .one(order);
 ```
 
-`insertById` phù hợp khi ứng dụng muốn tránh vô tình ghi đè document hiện có. Nếu key đã tồn tại **trong collection đó**, thao tác insert sẽ thất bại. Key giống nhau ở collection khác không làm insert này trùng key.
+`insertById` is appropriate when the application wants to avoid accidentally overwriting an existing document. If the key already exists **in that collection**, the insert operation fails. Having the same key in a different collection does not cause a key collision for this insert.
 
-### 4.2. Upsert: tạo mới hoặc cập nhật theo ID
+### 4.2. Upsert: Insert or Update by ID
 
 ```java
 OrderDocument order =
@@ -196,9 +196,9 @@ OrderDocument saved = couchbaseTemplate
     .one(order);
 ```
 
-`upsertById` lưu document theo key được xác định từ `@Id`; nó sẽ tạo mới nếu key chưa tồn tại hoặc cập nhật document tương ứng nếu đã tồn tại. Vì vậy, chỉ dùng upsert khi nghiệp vụ chấp nhận hành vi ghi này; đối với cập nhật có kiểm soát xung đột, cần xem xét replace/CAS và `@Version`.
+`upsertById` saves the document under the key determined from `@Id`; it creates a new document if the key does not exist, or updates the corresponding document if it already exists. Therefore, use upsert only when business logic accepts this overwrite behavior; for updates requiring conflict detection, consider replace/CAS and `@Version`.
 
-### 4.3. Find by ID: lấy đúng document
+### 4.3. Find by ID: Retrieve the Exact Document
 
 ```java
 OrderDocument current = couchbaseTemplate
@@ -214,9 +214,9 @@ OrderDocument archived = couchbaseTemplate
     .one("order::1001");
 ```
 
-Hai biến có thể chứa hai bản dữ liệu khác nhau, hoặc một trong hai không có kết quả. Không nên kết luận “document bị mất” nếu chưa kiểm tra đúng bucket, scope, collection và key.
+The two variables may hold two different versions of data, or one of them may return no result. Never conclude a "document is lost" without checking the exact bucket, scope, collection, and key.
 
-### 4.4. Exists: kiểm tra sự tồn tại
+### 4.4. Exists: Check Existence
 
 ```java
 boolean present = couchbaseTemplate
@@ -226,9 +226,9 @@ boolean present = couchbaseTemplate
     .one("order::1001");
 ```
 
-Kết quả chỉ phản ánh sự tồn tại của key trong **collection đã chọn**. Nó không tìm key đó trên tất cả collection trong bucket.
+The result reflects only the key's existence in the **selected collection**. It does not search for that key across all collections in the bucket.
 
-### 4.5. Remove: xóa tại một collection cụ thể
+### 4.5. Remove: Delete from a Specific Collection
 
 ```java
 couchbaseTemplate
@@ -238,26 +238,26 @@ couchbaseTemplate
     .one("order::1001");
 ```
 
-Lệnh trên xóa ở `archive.orders_history`; document có cùng ID trong `commerce.orders` không bị ảnh hưởng chỉ vì trùng key. Đây là thao tác có tác động thật, nên trong ứng dụng production cần có quy trình kiểm tra quyền, kiểm soát điều kiện xóa và ghi log phù hợp.
+The statement above deletes from `archive.orders_history`; a document with the same ID in `commerce.orders` is unaffected merely by sharing the key. This is a destructive operation, so production applications should enforce authorization checks, deletion guards, and appropriate logging.
 
-### Bảng thao tác nhanh
+### Quick Operations Reference
 
-| Mục đích | Fluent API | Cách kết thúc |
+| Purpose | Fluent API | Terminal Call |
 | --- | --- | --- |
-| Tạo mới | `insertById(Entity.class)` | `.one(entity)` |
+| Insert | `insertById(Entity.class)` | `.one(entity)` |
 | Upsert | `upsertById(Entity.class)` | `.one(entity)` |
-| Tìm theo key | `findById(Entity.class)` | `.one(id)` |
-| Kiểm tra key | `existsById(Entity.class)` | `.one(id)` |
-| Xóa theo key | `removeById(Entity.class)` | `.one(id)` |
-| Truy vấn SQL++ | `findByQuery(Entity.class)` | `.all()`, `.one()` hoặc lựa chọn khác |
+| Find by key | `findById(Entity.class)` | `.one(id)` |
+| Check key | `existsById(Entity.class)` | `.one(id)` |
+| Remove by key | `removeById(Entity.class)` | `.one(id)` |
+| SQL++ query | `findByQuery(Entity.class)` | `.all()`, `.one()`, or other options |
 
-Tất cả ví dụ ở bảng đều có thể gắn `inScope(...)` và `inCollection(...)` vào chuỗi API tương ứng khi phiên bản Spring Data hỗ trợ.
+All examples in the table can attach `inScope(...)` and `inCollection(...)` to their corresponding API chain when supported by your Spring Data version.
 
-## 5. Truy vấn nhiều document bằng findByQuery
+## 5. Querying Multiple Documents with findByQuery
 
-KV API phù hợp khi đã có ID; nhưng nếu cần tìm các đơn hàng theo trạng thái hay mã khách hàng, phải dùng truy vấn. Spring Data Couchbase dùng **SQL++** (tên cũ N1QL) cho `findByQuery`.
+The KV API works well when you already have an ID; however, if you need to find orders by status or customer ID, you must use a query. Spring Data Couchbase uses **SQL++** (formerly N1QL) for `findByQuery`.
 
-### 5.1. Chỉ định scope/collection trong truy vấn
+### 5.1. Specifying Scope/Collection in a Query
 
 ```java
 import java.util.List;
@@ -276,15 +276,15 @@ List<OrderDocument> confirmed = couchbaseTemplate
     .all();
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `QueryCriteria.where("status").is("CONFIRMED")` xây dựng tiêu chí lọc.
-- `findByQuery(OrderDocument.class)` sử dụng SQL++ và ánh xạ kết quả thành entity.
-- `inScope(...)` / `inCollection(...)` chọn **keyspace mà câu truy vấn của Template nhắm tới**.
-- `matching(query)` áp dụng điều kiện lọc.
-- `all()` thực thi và trả danh sách kết quả.
+- `QueryCriteria.where("status").is("CONFIRMED")` constructs the filter criterion.
+- `findByQuery(OrderDocument.class)` uses SQL++ and maps results into entities.
+- `inScope(...)` / `inCollection(...)` selects **the keyspace targeted by the Template query**.
+- `matching(query)` applies the filter condition.
+- `all()` executes and returns the list of results.
 
-Một truy vấn tương đương về ý tưởng trong Query Workbench:
+A conceptually equivalent query in Query Workbench:
 
 ```sql
 SELECT META(o).id AS documentId, o.customerId, o.status
@@ -292,9 +292,9 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE o.status = "CONFIRMED";
 ```
 
-Trong câu SQL++ này, đường dẫn đầy đủ là **`shop.commerce.orders`**. Spring Data có thể thêm các trường/điều kiện mapping cần thiết, chẳng hạn metadata phân biệt kiểu entity, vì vậy không nên giả định SQL++ sinh ra giống hệt ví dụ Workbench.
+In this SQL++ query, the full path is **`shop.commerce.orders`**. Spring Data may add required mapping fields/conditions, such as entity type-discriminator metadata, so you should not assume the generated SQL++ matches the Workbench example verbatim.
 
-### 5.2. Truy vấn collection lịch sử mà không đổi entity
+### 5.2. Querying the Archive Collection Without Changing the Entity
 
 ```java
 Query historyQuery = Query.query(
@@ -309,33 +309,33 @@ List<OrderDocument> history = couchbaseTemplate
     .all();
 ```
 
-Cùng `OrderDocument.class` nhưng truy vấn trên collection khác. Điều này hữu ích cho dữ liệu lưu trữ, tuy nhiên yêu cầu document tại collection đích có cấu trúc tương thích với entity và metadata mà Spring Data mong đợi.
+This uses the same `OrderDocument.class` while querying a different collection. This is useful for archived data, though it requires documents in the target collection to have a structure compatible with the entity and metadata expected by Spring Data.
 
-### 5.3. Chuẩn bị chỉ mục ở đúng collection
+### 5.3. Preparing Indexes on the Exact Collection
 
-SQL++ dùng các chỉ mục phù hợp để lập kế hoạch truy vấn. Ví dụ chỉ mục theo `status` trên collection đơn hàng hiện hành:
+SQL++ relies on suitable indexes to build query plans. For example, an index on `status` on the active orders collection:
 
 ```sql
 CREATE INDEX ix_orders_status
 ON `shop`.`commerce`.`orders`(status);
 ```
 
-Và theo `customerId` trên collection lịch sử:
+And on `customerId` on the history collection:
 
 ```sql
 CREATE INDEX ix_history_customer
 ON `shop`.`archive`.`orders_history`(customerId);
 ```
 
-Chỉ mục của `commerce.orders` không tự được dùng cho `archive.orders_history`. Nếu thay `inCollection("orders")` thành `inCollection("orders_history")` nhưng chưa xây dựng index trên keyspace mới, query có thể không chạy được hoặc có kế hoạch kém hiệu quả.
+An index on `commerce.orders` is not automatically used for `archive.orders_history`. If you change `inCollection("orders")` to `inCollection("orders_history")` without creating an index on the new keyspace, the query may fail to run or produce a suboptimal plan.
 
-**Phân biệt:** `findById`/`upsertById` là thao tác KV theo key và thường không cần secondary index. `findByQuery` là truy vấn SQL++, cần xem xét index, quyền Query và scan consistency.
+**Distinction:** `findById`/`upsertById` are key-based KV operations and generally do not need secondary indexes. `findByQuery` is a SQL++ query, requiring attention to indexes, Query permissions, and scan consistency.
 
-## 6. Điều chỉnh tính nhất quán khi truy vấn SQL++
+## 6. Tuning Consistency for SQL++ Queries
 
-Đôi khi ứng dụng vừa ghi một document bằng KV rồi lập tức tìm lại bằng SQL++. Kết quả truy vấn có thể chưa thấy document mới do **độ trễ cập nhật chỉ mục**, dù `findById` đã đọc được.
+Sometimes an application writes a document via KV and immediately searches for it via SQL++. Query results might not yet include the new document due to **index update lag**, even though `findById` can already read it.
 
-Tùy yêu cầu, Template cung cấp tùy chọn scan consistency. Ví dụ khi cần chỉ mục bắt kịp trước khi thực thi truy vấn:
+Depending on requirements, the Template provides scan consistency options. For example, when the index must catch up before executing the query:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -355,15 +355,15 @@ List<OrderDocument> found = couchbaseTemplate
     .all();
 ```
 
-Mức `REQUEST_PLUS` yêu cầu đợi chỉ mục bắt kịp các mutation trước truy vấn, nên có thể tăng độ trễ. Chọn mức consistency dựa trên yêu cầu nghiệp vụ và đo hiệu năng thực tế.
+`REQUEST_PLUS` waits for the index to catch up with mutations prior to the query, which can increase latency. Choose the consistency level based on business requirements and measure actual performance.
 
-**Thứ tự trong chuỗi API có ý nghĩa về kiểu Java:** một số hàm trả về interface fluent hẹp hơn. Vì thế, nếu một chuỗi có cả `withConsistency(...)` và `inScope(...).inCollection(...)`, hãy đặt tùy chọn consistency **trước** bước chọn collection như ví dụ, thay vì giả định mọi phương thức luôn gọi được ở mọi thứ tự.
+**Order in the API chain matters for Java typing:** some methods return narrower fluent interfaces. Therefore, if a chain includes both `withConsistency(...)` and `inScope(...).inCollection(...)`, place the consistency option **before** selecting the collection as shown in the example, rather than assuming every method can be called in any order.
 
-## 7. Chọn scope/collection kết hợp TTL và durability
+## 7. Combining Scope/Collection Selection with TTL and Durability
 
-Cơ chế chọn collection vẫn hoạt động với các lựa chọn ghi như expiry (TTL) và durability.
+Collection selection also works alongside write options such as expiry (TTL) and durability.
 
-Ví dụ lưu một document thử nghiệm có thời hạn 2 giờ:
+For example, saving a trial document with a 2-hour expiration:
 
 ```java
 import java.time.Duration;
@@ -379,7 +379,7 @@ OrderDocument saved = couchbaseTemplate
     .one(trial);
 ```
 
-Với ứng dụng cần cấp độ durability cao hơn cho thao tác ghi, API cũng cho phép chỉ định:
+For applications requiring a higher durability level on writes, the API also allows specifying it:
 
 ```java
 import com.couchbase.client.java.durability.DurabilityLevel;
@@ -392,20 +392,20 @@ OrderDocument saved = couchbaseTemplate
     .one(order);
 ```
 
-Ý nghĩa của từng lựa chọn:
+Meaning of each option:
 
-| API | Chọn điều gì? | Không bảo đảm điều gì? |
+| API | What It Selects | What It Does Not Guarantee |
 | --- | --- | --- |
-| `inScope()` | Scope đích | Không tạo scope hoặc migrate dữ liệu. |
-| `inCollection()` | Collection đích | Không tạo collection hay chỉ mục. |
-| `withExpiry()` | Thời hạn document cho thao tác hỗ trợ | Không thiết lập chính sách TTL cho toàn bộ bucket. |
-| `withDurability()` | Yêu cầu xác nhận durability cho mutation | Không tự tạo transaction nhiều document. |
+| `inScope()` | Target scope | Does not create the scope or migrate data. |
+| `inCollection()` | Target collection | Does not create the collection or indexes. |
+| `withExpiry()` | Document expiration for supported operations | Does not set a bucket-wide TTL policy. |
+| `withDurability()` | Durability confirmation requirement for the mutation | Does not create a multi-document transaction. |
 
-Cần hiểu giới hạn expiry do bucket/collection/server thiết lập và các điều kiện hỗ trợ durability của môi trường chạy. Với CAS, dùng mapping `@Version` cùng thao tác cập nhật phù hợp hoặc các API hỗ trợ kiểm tra phiên bản; không coi upsert không kiểm soát phiên bản là cơ chế chống ghi đè cạnh tranh.
+Be aware of expiry limits enforced by the bucket/collection/server and durability support requirements in your runtime environment. For CAS, use `@Version` mapping with appropriate update operations or APIs supporting version checks; do not treat unversioned upserts as protection against concurrent overwrites.
 
-## 8. Dùng ReactiveCouchbaseTemplate theo cách tương tự
+## 8. Using ReactiveCouchbaseTemplate in the Same Way
 
-Spring Data Couchbase có Template reactive cho luồng xử lý không blocking theo Reactor. Cách chọn scope/collection vẫn là `inScope()` và `inCollection()`; khác biệt chính nằm ở kiểu kết quả.
+Spring Data Couchbase provides a reactive Template for non-blocking Reactor processing flows. Selecting scope/collection still uses `inScope()` and `inCollection()`; the main difference lies in the return types.
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseTemplate;
@@ -451,29 +451,29 @@ public class ReactiveOrderStore {
 }
 ```
 
-Phần mã trên sử dụng `Query` và `QueryCriteria` đã được import tương tự ví dụ truy vấn trước đó.
+The snippet above uses `Query` and `QueryCriteria` imported just as in the previous query example.
 
-- `Mono<OrderDocument>` biểu diễn tối đa một entity.
-- `Flux<OrderDocument>` biểu diễn luồng nhiều entity.
-- Việc thực thi thao tác reactive gắn với cơ chế subscription của Reactor; chỉ tạo publisher chưa đồng nghĩa đã thực hiện xong một lệnh ghi.
-- Không gọi `block()` trong luồng xử lý reactive của ứng dụng chỉ để dùng được kiểu kết quả quen thuộc, trừ khi có ranh giới đồng bộ được thiết kế rõ.
+- `Mono<OrderDocument>` represents at most one entity.
+- `Flux<OrderDocument>` represents a stream of multiple entities.
+- Executing reactive operations is tied to Reactor's subscription mechanism; merely creating a publisher does not mean a write has been executed.
+- Do not call `block()` inside an application's reactive pipeline just to obtain familiar synchronous types, unless at a clearly designed synchronous boundary.
 
-Reactive giúp mô hình hóa xử lý bất đồng bộ, nhưng không tự giảm chi phí query hoặc thay thế việc tạo index. Với cùng `inScope`/`inCollection`, ứng dụng reactive và imperative đều nhắm đến cùng keyspace.
+Reactive helps model asynchronous processing, but it does not reduce query cost or replace index creation. With the same `inScope`/`inCollection`, reactive and imperative applications target the exact same keyspace.
 
-## 9. Ưu tiên của fluent API so với annotation và cấu hình
+## 9. Precedence of the Fluent API Over Annotations and Configuration
 
-Ứng dụng có thể khai báo scope/collection ở nhiều nơi cùng lúc. Theo tài liệu Spring Data Couchbase, các cơ chế ưu tiên cao hơn sẽ ghi đè giá trị thấp hơn:
+An application may declare scope/collection in multiple places simultaneously. According to Spring Data Couchbase documentation, higher-precedence mechanisms override lower ones:
 
-| Ưu tiên | Nơi chọn scope/collection |
+| Precedence | Scope/Collection Selection Location |
 | --- | --- |
-| 1 – cao nhất | `inScope()` / `inCollection()` của fluent operation trên Template. |
-| 2 | `withScope()` / `withCollection()` của Template hoặc repository hỗ trợ. |
-| 3 | Annotation trên phương thức repository. |
-| 4 | Annotation trên repository interface. |
-| 5 | Annotation trên entity. |
-| 6 – nền | Cấu hình ứng dụng, chẳng hạn `getScopeName()`. |
+| 1 – highest | `inScope()` / `inCollection()` on a Template fluent operation. |
+| 2 | `withScope()` / `withCollection()` on a supported Template or repository. |
+| 3 | Annotation on a repository method. |
+| 4 | Annotation on a repository interface. |
+| 5 | Annotation on an entity. |
+| 6 – baseline | Application configuration, such as `getScopeName()`. |
 
-Ví dụ entity:
+Example entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -487,11 +487,11 @@ import org.springframework.data.couchbase.repository.Collection;
 public class OrderDocument {
     @Id
     private String id;
-    // Các trường và getter/setter khác được lược bỏ.
+    // Other fields and getters/setters omitted.
 }
 ```
 
-Mặc dù entity mặc định dùng `commerce.orders`, câu lệnh sau vẫn đọc `archive.orders_history`:
+Even though the entity defaults to `commerce.orders`, the following statement still reads from `archive.orders_history`:
 
 ```java
 OrderDocument history = couchbaseTemplate
@@ -501,24 +501,24 @@ OrderDocument history = couchbaseTemplate
     .one("order::1001");
 ```
 
-Lý do là lựa chọn ở **fluent API của chính thao tác** có ưu tiên cao hơn annotation của entity.
+The reason is that the selection in the **operation's fluent API** has higher precedence than the entity annotations.
 
-Khi nhiều nguồn khai báo khác nhau, nên xác định keyspace thực tế của **từng thao tác**, tránh chỉ nhìn cấu hình bucket hoặc annotation rồi kết luận mọi lời gọi đều đọc cùng nơi.
+When multiple declaration sources exist, determine the effective keyspace for **each operation**, rather than inspecting only the bucket config or annotations and concluding every call reads from the same place.
 
-### Chọn chỉ scope hoặc chỉ collection có được không?
+### Can You Specify Only Scope or Only Collection?
 
-API cho phép một số thao tác chỉ gọi `inScope(...)` hoặc `inCollection(...)` để ghi đè một phần đích. Nhưng giá trị còn lại sẽ đến từ mapping/cấu hình có hiệu lực, do đó dễ tạo cặp không hợp lệ.
+The API allows some operations to call only `inScope(...)` or only `inCollection(...)` to override part of the target. However, the remaining value comes from effective mapping/configuration, which can easily produce an invalid pair.
 
-Ví dụ, nếu entity ánh xạ collection `orders`, câu lệnh `inScope("archive")` chỉ hợp lý khi trong scope `archive` thật sự có collection `orders`. Nếu collection lịch sử tên `orders_history`, cách an toàn và rõ ràng hơn là khai báo cả:
+For example, if an entity maps to the `orders` collection, calling only `inScope("archive")` makes sense only if the `archive` scope actually contains an `orders` collection. If the archive collection is named `orders_history`, it is safer and clearer to declare both:
 
 ```java
 .inScope("archive")
 .inCollection("orders_history")
 ```
 
-## 10. Bài toán thực tế: đọc hiện hành và đọc lịch sử
+## 10. Practical Scenario: Reading Active vs. Historical Data
 
-Một service trả về đơn hàng hiện hành theo ID, nhưng cần tìm lại bản lưu trữ khi khách hàng tra cứu đơn hàng cũ. Cả hai collection dùng cùng cấu trúc `OrderDocument`.
+A service returns active orders by ID, yet needs to look up archived records when a customer inspects old orders. Both collections share the `OrderDocument` structure.
 
 ```java
 public OrderDocument loadCurrent(String id) {
@@ -538,46 +538,46 @@ public OrderDocument loadArchived(String id) {
 }
 ```
 
-Khi hai tập dữ liệu được phân tách rõ như vậy:
+When the two datasets are clearly separated like this:
 
-- Luồng đọc đơn hàng hiện hành không phải đổi repository hoặc tạo entity mới.
-- Luồng lưu trữ có thể dùng collection lịch sử, với chỉ mục và quyền riêng.
-- Các document cùng key ở hai nơi được xử lý độc lập.
+- The active-order read flow does not need to switch repositories or create new entity classes.
+- The archival flow can use the history collection with its own indexes and permissions.
+- Documents sharing the same key across both locations are handled independently.
 
-Tuy nhiên, nếu nghiệp vụ yêu cầu **chuyển** đơn hàng từ current sang archive, chỉ gọi `inScope`/`inCollection` ở thao tác mới là chưa đủ. Cần thực hiện sao chép/migration, kiểm tra dữ liệu và xử lý những cập nhật đồng thời; khi có nhu cầu nguyên tử qua nhiều document, phải xét API transaction và các điều kiện hỗ trợ của Couchbase.
+However, if business logic requires **moving** an order from current to archive, merely calling `inScope`/`inCollection` on the new operation is insufficient. You must implement copying/migration, validate data, and handle concurrent updates; where atomicity across multiple documents is required, evaluate transaction APIs and Couchbase's support conditions.
 
-### Tránh truyền thẳng scope/collection từ dữ liệu không tin cậy
+### Avoid Passing Scope/Collection Directly from Untrusted Input
 
-Không nên cho client HTTP tự do truyền bất kỳ tên scope và collection nào rồi gọi thẳng `inScope(userInput)`, `inCollection(userInput)`. Nên sử dụng tập giá trị được ứng dụng cho phép, ví dụ `CURRENT` ánh xạ `commerce.orders`, `ARCHIVED` ánh xạ `archive.orders_history`, và cấp quyền tối thiểu cho tài khoản dịch vụ.
+Never allow HTTP clients to pass arbitrary scope and collection names directly into `inScope(userInput)` and `inCollection(userInput)`. Instead, use an application-allowed set of values—for example, `CURRENT` mapping to `commerce.orders`, `ARCHIVED` mapping to `archive.orders_history`—and grant least-privilege permissions to the service account.
 
-Tính linh hoạt của Template phải đi kèm giới hạn quyền truy cập và ghi log phù hợp, nhất là hệ thống đa tenant.
+Template flexibility must be paired with access restrictions and appropriate logging, especially in multi-tenant systems.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `findById` trả không có dữ liệu nhưng Console thấy key. | Chọn sai scope hoặc collection. | So sánh đầy đủ `bucket.scope.collection` của document và code. |
-| Có lỗi collection/scope không tồn tại. | Tài nguyên chưa tạo, tên sai hoặc cặp scope/collection không hợp lệ. | Kiểm tra cấu trúc bucket và quyền trên Couchbase Server. |
-| `findById` hoạt động, `findByQuery` báo lỗi index. | Chưa có chỉ mục trên collection thực tế được chọn. | Kiểm tra keyspace trong SQL++, tạo index phù hợp. |
-| Vừa `upsertById` xong, truy vấn SQL++ chưa thấy ngay document. | Index chưa bắt kịp mutation. | Kiểm tra KV theo ID và scan consistency của query. |
-| Ghi vào collection lịch sử không cập nhật collection hiện hành. | Hai collection chứa document độc lập. | Thiết kế đồng bộ/migrate theo yêu cầu nghiệp vụ. |
-| Compile không được khi gọi `withExpiry` sau `inCollection`. | Fluent API trả về interface hẹp hơn theo thứ tự gọi. | Đưa tùy chọn `withExpiry` lên trước `inScope`/`inCollection` và đối chiếu Javadoc. |
-| Fluent API dùng đúng collection nhưng báo lỗi quyền. | Tài khoản chưa được cấp quyền trên keyspace đó. | Kiểm tra RBAC theo bucket/scope/collection. |
-| Reactive method trả `Mono` nhưng không thấy ghi. | Publisher chưa được subscribe trong luồng thực thi. | Kiểm tra chain Reactor và nơi subscriber kích hoạt. |
-| Đổi annotation entity mà lệnh Template vẫn truy vấn scope cũ. | Fluent API của thao tác ghi đè annotation. | Xem `inScope`/`inCollection` ngay tại lời gọi. |
+| `findById` returns no data, yet the Console shows the key. | Wrong scope or collection selected. | Compare the full `bucket.scope.collection` of the document and the code. |
+| Collection/scope not found error occurs. | Resource not created, misspelled name, or invalid scope/collection pair. | Check bucket structure and permissions on Couchbase Server. |
+| `findById` works, `findByQuery` reports an index error. | No index exists on the actually selected collection. | Check the keyspace in SQL++ and create an appropriate index. |
+| Immediately after `upsertById`, SQL++ query does not see the document. | Index has not caught up with the mutation. | Check KV by ID and the query's scan consistency. |
+| Writing to the history collection does not update the active collection. | The two collections store independent documents. | Design synchronization/migration according to business requirements. |
+| Compilation fails when calling `withExpiry` after `inCollection`. | The fluent API returns narrower interfaces depending on call order. | Place `withExpiry` before `inScope`/`inCollection` and check the Javadoc. |
+| Fluent API uses the right collection but throws a permission error. | Account lacks permissions on that keyspace. | Inspect RBAC at the bucket/scope/collection level. |
+| Reactive method returns `Mono` without performing the write. | Publisher was never subscribed to in the execution flow. | Check the Reactor chain and where the subscriber triggers it. |
+| Changing entity annotations leaves Template commands querying the old scope. | The operation's fluent API overrides annotations. | Inspect `inScope`/`inCollection` directly at the call site. |
 
-Để chẩn đoán có hệ thống, thực hiện các bước:
+For systematic troubleshooting, follow these steps:
 
-1. Xác định bucket của `CouchbaseTemplate` được inject.
-2. Ghi lại scope và collection được chọn trong fluent chain.
-3. Kiểm tra annotation/cấu hình nền nếu một trong hai chưa được chỉ định trực tiếp.
-4. Dùng KV theo ID để xác nhận document có tồn tại trong keyspace dự kiến.
-5. Kiểm tra Query Service, chỉ mục và quyền nếu lỗi phát sinh từ `findByQuery`.
-6. Xác minh TTL, CAS, transaction hoặc consistency nếu lỗi liên quan trạng thái dữ liệu.
+1. Identify the bucket of the injected `CouchbaseTemplate`.
+2. Record the scope and collection chosen in the fluent chain.
+3. Check annotations/baseline configuration if either was not directly specified.
+4. Use KV by ID to confirm whether the document exists in the expected keyspace.
+5. Inspect the Query Service, indexes, and permissions if the error originates from `findByQuery`.
+6. Verify TTL, CAS, transactions, or consistency if the error involves data state.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-Cho cấu trúc:
+Given the structure:
 
 ```text
 shop
@@ -588,18 +588,18 @@ shop
     └── orders_history
 ```
 
-Entity `OrderDocument` có `@Scope("commerce")` và `@Collection("orders")`. Hãy xác định đích của các thao tác:
+The `OrderDocument` entity has `@Scope("commerce")` and `@Collection("orders")`. Determine the target of the following operations:
 
-**Câu 1**
+**Question 1**
 
 ```java
 couchbaseTemplate.findById(OrderDocument.class)
     .one("order::1001");
 ```
 
-**Đáp án:** `shop.commerce.orders`, vì không có override trên Template và entity đã khai báo scope/collection.
+**Answer:** `shop.commerce.orders`, because there is no override on the Template and the entity declares the scope/collection.
 
-**Câu 2**
+**Question 2**
 
 ```java
 couchbaseTemplate.findById(OrderDocument.class)
@@ -608,9 +608,9 @@ couchbaseTemplate.findById(OrderDocument.class)
     .one("order::1001");
 ```
 
-**Đáp án:** `shop.archive.orders_history`, vì fluent API của thao tác ưu tiên hơn annotation entity.
+**Answer:** `shop.archive.orders_history`, because the operation's fluent API takes precedence over entity annotations.
 
-**Câu 3**
+**Question 3**
 
 ```java
 couchbaseTemplate.upsertById(OrderDocument.class)
@@ -619,11 +619,11 @@ couchbaseTemplate.upsertById(OrderDocument.class)
     .one(order);
 ```
 
-**Hỏi:** Lệnh trên có tự chuyển document cũ khỏi `commerce.orders` không?
+**Question:** Does the statement above automatically move the old document out of `commerce.orders`?
 
-**Đáp án:** Không. Upsert vào collection mới không xóa hoặc đồng bộ document tương ứng ở collection cũ.
+**Answer:** No. Upserting into the new collection does not delete or synchronize the corresponding document in the old collection.
 
-**Câu 4**
+**Question 4**
 
 ```java
 couchbaseTemplate.findByQuery(OrderDocument.class)
@@ -634,13 +634,13 @@ couchbaseTemplate.findByQuery(OrderDocument.class)
     .all();
 ```
 
-**Hỏi:** Index `ix_orders_status` ở `commerce.orders` đã đủ chưa?
+**Question:** Is the index `ix_orders_status` on `commerce.orders` sufficient?
 
-**Đáp án:** Chưa. Query nhắm tới `archive.orders_history`, nên cần chỉ mục thích hợp trên collection lịch sử (hoặc một index khác đủ điều kiện cho truy vấn đó).
+**Answer:** No. The query targets `archive.orders_history`, so an appropriate index on the history collection (or another index qualifying for that query) is required.
 
-**Câu 5**
+**Question 5**
 
-Ứng dụng cần thực hiện ghi reactive vào `commerce.orders`. Lời gọi sau cần được sử dụng thế nào?
+The application needs to perform a reactive write to `commerce.orders`. How must the following call be used?
 
 ```java
 Mono<OrderDocument> result = reactiveCouchbaseTemplate
@@ -650,22 +650,21 @@ Mono<OrderDocument> result = reactiveCouchbaseTemplate
     .one(order);
 ```
 
-**Đáp án:** `result` là publisher của Reactor. Nó cần được kết nối vào luồng reactive và subscribe bởi runtime/caller thích hợp; chỉ khởi tạo publisher chưa xác nhận thao tác ghi hoàn tất.
+**Answer:** `result` is a Reactor publisher. It must be wired into a reactive pipeline and subscribed to by the appropriate runtime/caller; simply constructing the publisher does not confirm that the write has completed.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`inScope()` và `inCollection()`** chọn vị trí thực tế cho từng phép thao tác fluent của Template.
-- Dùng `findById`/`upsertById` cho KV theo key; dùng `findByQuery` cho lọc dữ liệu qua SQL++, với chỉ mục thích hợp.
-- Fluent API của Template có ưu tiên cao hơn annotation trên entity và cấu hình nền. Nếu chuyển scope, nên kiểm tra lại collection tương ứng.
-- Kết hợp `withExpiry()`, `withDurability()`, `withConsistency()` theo đúng kiểu trả về và thứ tự method của API.
-- Reactive Template sử dụng cách chọn scope/collection tương tự, nhưng trả về `Mono`/`Flux` và tuân theo ngữ nghĩa subscription.
-- Chọn collection không tự tạo tài nguyên, không di chuyển document và không thay thế chính sách quyền, consistency, CAS hay transaction.
+- **`inScope()` and `inCollection()`** select the actual location for each fluent Template operation.
+- Use `findById`/`upsertById` for key-based KV access; use `findByQuery` for filtering via SQL++ with appropriate indexes.
+- The Template fluent API has higher precedence than entity annotations and baseline configuration. If switching scopes, verify the corresponding collection.
+- Combine `withExpiry()`, `withDurability()`, and `withConsistency()` according to the API return types and method ordering.
+- Reactive Template uses the same scope/collection selection pattern, but returns `Mono`/`Flux` and follows subscription semantics.
+- Selecting a collection does not automatically create resources, migrate documents, or replace permission, consistency, CAS, or transaction policies.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): mô hình fluent API, thao tác KV và truy vấn SQL++.
-- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): lựa chọn scope/collection và thứ tự ưu tiên.
-- [Spring Data Couchbase — CouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseTemplate.html): các fluent operation của Template.
-- [Spring Data Couchbase — Query Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/query/Query.html): cách tạo điều kiện `Query` và scan consistency.
-- [Spring Data Couchbase — QueryCriteria Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/query/QueryCriteria.html): API xây dựng tiêu chí truy vấn.
-
+- [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): fluent API model, KV operations, and SQL++ queries.
+- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): scope/collection selection and precedence order.
+- [Spring Data Couchbase — CouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseTemplate.html): fluent operations of the Template.
+- [Spring Data Couchbase — Query Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/query/Query.html): constructing `Query` conditions and scan consistency.
+- [Spring Data Couchbase — QueryCriteria Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/query/QueryCriteria.html): API for building query criteria.

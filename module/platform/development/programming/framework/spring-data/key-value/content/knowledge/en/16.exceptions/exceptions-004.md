@@ -1,41 +1,41 @@
-# Xử lý chèn trùng khóa và cập nhật đối tượng không tồn tại
+# Handling Duplicate Key Inserts and Updates on Non-Existent Objects
 
-Spring Data KeyValue phân biệt thao tác **chèn mới** với **cập nhật**. Khi chèn một entity vào địa chỉ `(keyspace, id)` đã tồn tại, `KeyValueTemplate` phát sinh `DuplicateKeyException`. Với `MapKeyValueAdapter`, thao tác cập nhật dùng `Map.put`; nếu key chưa có, Map sẽ tạo entry mới. Vì vậy, gọi `update` không tự động có nghĩa là “chỉ sửa bản ghi đã tồn tại”.
+Spring Data KeyValue distinguishes **insert** operations from **update** operations. When inserting an entity at an already-existing `(keyspace, id)` address, `KeyValueTemplate` throws `DuplicateKeyException`. With `MapKeyValueAdapter`, the update operation uses `Map.put`; if the key does not exist yet, the Map creates a new entry. Therefore, calling `update` does not automatically mean "modify only an existing record."
 
-Ứng dụng cần xác định rõ hợp đồng nghiệp vụ: tạo mới phải từ chối ID trùng; cập nhật nghiêm ngặt phải trả lỗi khi không tìm thấy entity; còn thao tác upsert cho phép tạo mới khi key chưa tồn tại. Việc chọn đúng API và xử lý kết quả giúp tránh ghi đè dữ liệu ngoài ý muốn.
+Applications need to define their business contract clearly: creation must reject duplicate IDs; strict updates must return an error when an entity is not found; whereas an upsert operation allows creation when the key does not exist yet. Choosing the right API and handling outcomes properly prevents unintended data overwrites.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định thế nào là trùng khóa trong một keyspace.
-- Giải thích khi nào `KeyValueTemplate.insert` phát sinh `DuplicateKeyException`.
-- Bắt và chuyển lỗi trùng khóa thành lỗi nghiệp vụ phù hợp.
-- Phân biệt update-only với upsert.
-- Giải thích vì sao `update` trên Map adapter có thể tạo entry mới.
-- Kiểm tra entity tồn tại trước khi cập nhật nếu nghiệp vụ yêu cầu update-only.
-- Nhận biết giới hạn race condition của quy trình kiểm tra rồi cập nhật.
-- Hiểu cách `CrudRepository.save` lựa chọn insert hoặc update.
+- Identify what constitutes a duplicate key within a keyspace.
+- Explain when `KeyValueTemplate.insert` throws `DuplicateKeyException`.
+- Catch and translate duplicate key errors into appropriate business errors.
+- Distinguish update-only from upsert.
+- Explain why `update` on the Map adapter can create a new entry.
+- Verify that an entity exists before updating when business rules require update-only.
+- Recognize the race condition limits of a check-then-update workflow.
+- Understand how `CrudRepository.save` chooses between insert and update.
 
-## 1. Địa chỉ khóa và điều kiện trùng
+## 1. Key Address and Duplicate Conditions
 
-Spring Data KeyValue lưu entity theo cặp **keyspace và ID**:
+Spring Data KeyValue stores entities by a **keyspace and ID** pair:
 
 \[
-\text{Địa chỉ} = (\text{keyspace}, \text{id})
+\text{Address} = (\text{keyspace}, \text{id})
 \]
 
-Ví dụ:
+Example:
 
-| Keyspace | ID | Ý nghĩa |
+| Keyspace | ID | Meaning |
 |---|---|---|
-| `products` | `P-100` | Sản phẩm P-100 |
-| `products` | `P-101` | Sản phẩm P-101 |
-| `customers` | `P-100` | Khách hàng có ID cùng chuỗi P-100 |
+| `products` | `P-100` | Product P-100 |
+| `products` | `P-101` | Product P-101 |
+| `customers` | `P-100` | Customer with the same ID string P-100 |
 
-Một khóa bị trùng khi cùng keyspace đã có cùng ID. Cùng chuỗi ID ở hai keyspace khác nhau không phải cùng một địa chỉ.
+A key is duplicated when the same keyspace already contains the same ID. The same ID string in two different keyspaces is not the same address.
 
-Ví dụ entity:
+Entity example:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -71,46 +71,46 @@ public class Product {
 }
 ~~~
 
-Với `@KeySpace("products")` và `@Id = "P-100"`, địa chỉ logic của entity là `(products, P-100)`.
+With `@KeySpace("products")` and `@Id = "P-100"`, the entity's logical address is `(products, P-100)`.
 
-## 2. Chèn mới và DuplicateKeyException
+## 2. Inserting and DuplicateKeyException
 
-`KeyValueOperations.insert` có hai overload phổ biến:
+`KeyValueOperations.insert` has two common overloads:
 
 ~~~java
-// Dùng ID trên entity; nếu cần, template có thể sinh ID.
+// Uses the ID on the entity; if needed, the template can generate an ID.
 Product inserted = operations.insert(product);
 
-// Truyền ID tường minh: tham số ID đứng trước entity.
+// Passes the ID explicitly: the ID parameter comes before the entity.
 Product insertedWithKey = operations.insert("P-100", product);
 ~~~
 
-Overload một tham số cần entity có thuộc tính định danh được mapping nhận diện. Nếu ID chưa có, `KeyValueTemplate` có thể dùng `IdentifierGenerator` để tạo và gán giá trị. Overload hai tham số dùng ID được truyền làm key; hãy bảo đảm giá trị này khớp với `@Id` trên entity để dữ liệu không mang hai định danh khác nhau.
+The single-argument overload requires the entity to have an identifier property recognized by the mapping. If no ID is present yet, `KeyValueTemplate` can use an `IdentifierGenerator` to generate and assign a value. The two-argument overload uses the passed ID as the key; ensure this value matches `@Id` on the entity so the data does not carry two differing identifiers.
 
-Đối số ID của `insert(id, entity)` chỉ định key cho thao tác lưu. Đừng mặc định template sẽ gán ngược ID đó vào thuộc tính `@Id` của object. Nếu hai giá trị lệch nhau, lần đọc theo key có thể trả về object mang một ID khác; các thao tác tiếp theo lấy ID từ entity có thể nhắm tới địa chỉ khác.
+The ID argument of `insert(id, entity)` specifies the key for the save operation. Do not assume the template will write that ID back into the object's `@Id` property. If the two values diverge, reading by key may return an object carrying a different ID; subsequent operations taking the ID from the entity may target a different address.
 
-Khi chèn bằng một ID đã tồn tại trong cùng keyspace, `KeyValueTemplate` kiểm tra adapter và phát sinh:
+When inserting with an ID that already exists in the same keyspace, `KeyValueTemplate` checks the adapter and throws:
 
 ```java
 org.springframework.dao.DuplicateKeyException
 ```
 
-Ví dụ:
+Example:
 
 ~~~java
-Product first = new Product("P-100", "Bàn phím");
+Product first = new Product("P-100", "Keyboard");
 operations.insert(first);
 
-// Cùng keyspace products và cùng ID P-100.
-Product duplicate = new Product("P-100", "Bàn phím khác");
+// Same keyspace products and same ID P-100.
+Product duplicate = new Product("P-100", "Another keyboard");
 operations.insert(duplicate); // DuplicateKeyException
 ~~~
 
-Lần chèn thứ hai phải bị từ chối để không ghi đè entity trước đó. `DuplicateKeyException` thuộc Spring DAO exception hierarchy và là một dạng `DataIntegrityViolationException`.
+The second insert must be rejected so the previous entity is not overwritten. `DuplicateKeyException` belongs to the Spring DAO exception hierarchy and is a type of `DataIntegrityViolationException`.
 
-### Bắt lỗi trùng khóa
+### Catching Duplicate Key Errors
 
-Service có thể chuyển ngoại lệ tầng lưu trữ thành ngoại lệ nghiệp vụ:
+The service can translate the storage-layer exception into a business exception:
 
 ~~~java
 import org.springframework.dao.DuplicateKeyException;
@@ -139,22 +139,22 @@ public class ProductService {
 }
 ~~~
 
-Ngoại lệ nghiệp vụ:
+Business exception:
 
 ~~~java
 public class ProductAlreadyExistsException extends RuntimeException {
 
     public ProductAlreadyExistsException(String id, Throwable cause) {
-        super("Sản phẩm đã tồn tại với ID: " + id, cause);
+        super("Product already exists with ID: " + id, cause);
     }
 }
 ~~~
 
-Ở tầng HTTP, lỗi trùng thường được ánh xạ thành **409 Conflict** vì yêu cầu tạo mới xung đột với tài nguyên đã có. Không nên trả stack trace hoặc thông tin nội bộ adapter cho client.
+At the HTTP layer, duplicate errors are typically mapped to **409 Conflict** because the creation request conflicts with an existing resource. Do not return stack traces or internal adapter details to clients.
 
-### Không chỉ dựa vào existsById trước khi insert
+### Do Not Rely Solely on existsById Before Insert
 
-Có thể kiểm tra trước để đưa ra thông báo thân thiện:
+You can check beforehand to provide a user-friendly message:
 
 ~~~java
 if (repository.existsById(id)) {
@@ -164,116 +164,116 @@ if (repository.existsById(id)) {
 repository.save(product);
 ~~~
 
-Nhưng kiểm tra trước rồi ghi là hai thao tác riêng. Một request khác có thể chèn cùng ID sau bước kiểm tra nhưng trước bước ghi. Vì vậy, kiểm tra trước không thay thế xử lý `DuplicateKeyException` tại thao tác insert.
+However, checking first and writing afterward are two separate operations. Another request could insert the same ID after the check step and before the write step. Therefore, pre-checking does not replace handling `DuplicateKeyException` on the insert operation.
 
-Nếu cần bảo đảm duy nhất dưới tải đồng thời, adapter hoặc kho lưu trữ phải cung cấp thao tác ghi có điều kiện nguyên tử như insert-if-absent/put-if-absent hoặc ràng buộc duy nhất tương ứng. Không nên giả định chuỗi `contains` rồi `put` tự động là nguyên tử.
+If uniqueness must be guaranteed under concurrent load, the adapter or store must provide an atomic conditional write such as insert-if-absent/put-if-absent or a corresponding unique constraint. Do not assume a `contains` followed by `put` sequence is automatically atomic.
 
-## 3. Hành vi update khi key chưa tồn tại
+## 3. Update Behavior When the Key Does Not Exist
 
-Hợp đồng `KeyValueOperations.update` nhận entity cần cập nhật:
+The `KeyValueOperations.update` contract accepts the entity to update:
 
 ~~~java
 operations.update(product);
 ~~~
 
-Hoặc nhận ID tường minh trước entity:
+Or accepts an explicit ID before the entity:
 
 ~~~java
 operations.update("P-100", product);
 ~~~
 
-Với overload không truyền ID, template lấy ID từ metadata của entity. Với overload có ID, ID truyền vào là key dùng cho thao tác lưu. Hai giá trị nên khớp nếu entity có thuộc tính `@Id`.
+With the overload without an ID parameter, the template extracts the ID from entity metadata. With the overload that takes an ID, the passed ID is the key used for the save operation. Both values should match if the entity has an `@Id` property.
 
-Điểm quan trọng là `KeyValueTemplate.update` ủy quyền thao tác ghi cho `KeyValueAdapter.put`. Trong `MapKeyValueAdapter`, thao tác này tương ứng với `Map.put`:
+The key point is that `KeyValueTemplate.update` delegates the write operation to `KeyValueAdapter.put`. In `MapKeyValueAdapter`, this corresponds to `Map.put`:
 
-- Nếu key đã có, value cũ được thay bằng value mới.
-- Nếu key chưa có, một entry mới được tạo.
+- If the key already exists, the old value is replaced with the new value.
+- If the key does not exist yet, a new entry is created.
 
-Do đó, với Map adapter, update trên key chưa tồn tại có hành vi **upsert-like**. Nó không mặc định phát sinh `EmptyResultDataAccessException` hoặc `ProductNotFoundException`.
+Consequently, with the Map adapter, updating a non-existent key exhibits **upsert-like** behavior. It does not by default throw `EmptyResultDataAccessException` or `ProductNotFoundException`.
 
-Ví dụ:
+Example:
 
 ~~~java
-Product missing = new Product("P-404", "Sản phẩm mới");
+Product missing = new Product("P-404", "New product");
 
 operations.update("P-404", missing);
 
 Product loaded = operations.findById("P-404", Product.class)
     .orElseThrow();
 
-System.out.println(loaded.getName()); // Sản phẩm mới
+System.out.println(loaded.getName()); // New product
 ~~~
 
-Dù tên phương thức là `update`, Map adapter đã tạo entry `P-404` khi key chưa tồn tại. Hành vi này có thể khác ở adapter khác; hãy kiểm tra semantics của implementation đang dùng.
+Even though the method is named `update`, the Map adapter created the `P-404` entry when the key did not exist. This behavior may differ on other adapters; verify the semantics of the implementation in use.
 
-## 4. Phân biệt update-only và upsert
+## 4. Distinguishing Update-Only from Upsert
 
-Hai yêu cầu nghiệp vụ cần được định nghĩa riêng:
+Two business requirements should be defined separately:
 
-| Hành vi | Key đã tồn tại | Key chưa tồn tại |
+| Behavior | Key Exists | Key Does Not Exist |
 |---|---|---|
-| Insert | Từ chối, thường là DuplicateKeyException | Tạo mới |
-| Update-only | Thay đổi entity | Trả lỗi không tìm thấy |
-| Upsert | Thay đổi entity | Tạo mới |
+| Insert | Reject, typically DuplicateKeyException | Create new |
+| Update-only | Modify entity | Return not-found error |
+| Upsert | Modify entity | Create new |
 
-Nếu nghiệp vụ cho phép upsert, có thể dùng `update` với adapter hỗ trợ semantics đó. Nếu nghiệp vụ yêu cầu update-only, service phải xác minh entity tồn tại trước khi ghi và phát sinh lỗi nghiệp vụ khi không tìm thấy.
+If business rules allow upsert, you can use `update` with an adapter that supports those semantics. If business rules require update-only, the service must verify that the entity exists before writing and throw a business error when not found.
 
-### Cập nhật nghiêm ngặt khi entity phải tồn tại
+### Strict Update When the Entity Must Exist
 
-Ví dụ service tải entity trước, sau đó mới thay đổi và ghi:
+Example service that loads the entity first, then modifies and writes it:
 
 ~~~java
 public Product renameExisting(String id, String newName) {
     Product current = operations.findById(id, Product.class)
         .orElseThrow(() -> new ProductNotFoundException(id));
 
-    // Tạo object mới để không sửa trực tiếp value đang được Map giữ tham chiếu.
+    // Create a new object to avoid directly mutating the value referenced by the Map.
     Product updated = new Product(current.getId(), newName);
 
     return operations.update(id, updated);
 }
 ~~~
 
-Ngoại lệ không tìm thấy:
+Not-found exception:
 
 ~~~java
 public class ProductNotFoundException extends RuntimeException {
 
     public ProductNotFoundException(String id) {
-        super("Không tìm thấy sản phẩm với ID: " + id);
+        super("Product not found with ID: " + id);
     }
 }
 ~~~
 
-Với luồng này:
+With this flow:
 
-1. `findById` tìm trong keyspace products theo ID.
-2. Nếu không có entity, service dừng và ném `ProductNotFoundException`.
-3. Nếu có, service thay đổi thuộc tính được phép.
-4. Service gọi update để ghi entity.
+1. `findById` searches the `products` keyspace by ID.
+2. If the entity is absent, the service stops and throws `ProductNotFoundException`.
+3. If present, the service updates the permitted attributes.
+4. The service calls `update` to persist the entity.
 
-Với Map adapter, `findById` có thể trả về chính object đang được Map giữ. Nếu sửa trực tiếp object mutable đó, trạng thái trong Map có thể đổi ngay trước lời gọi update. Ví dụ tạo object mới như trên giúp ranh giới ghi rõ ràng hơn; với entity có thuộc tính mutable lồng nhau, cần defensive copy phù hợp.
+With the Map adapter, `findById` may return the exact object held in the Map. If you directly mutate that mutable object, the state inside the Map can change even before calling `update`. Creating a new object as shown above makes the write boundary clearer; for entities with nested mutable properties, apply appropriate defensive copies.
 
-Ở tầng HTTP, `ProductNotFoundException` thường được ánh xạ thành **404 Not Found**.
+At the HTTP layer, `ProductNotFoundException` is typically mapped to **404 Not Found**.
 
-### Đừng dùng update như một phép kiểm tra tồn tại
+### Do Not Use update as an Existence Check
 
-Giá trị trả về từ `update` không phải một hợp đồng thống nhất để kết luận key cũ có tồn tại hay không. Adapter có thể trả value trước đó, hoặc không có value cũ nếu key chưa tồn tại. Hãy dùng `findById` hoặc `existsById` cho ý định kiểm tra tồn tại; đừng suy ra kết quả chỉ từ giá trị trả về của update.
+The return value of `update` is not a uniform contract for concluding whether an old key previously existed. An adapter may return the previous value, or have no previous value if the key did not exist. Use `findById` or `existsById` when checking existence; do not infer existence solely from the return value of `update`.
 
-## 5. Lưu ý khi dùng CrudRepository.save
+## 5. Notes When Using CrudRepository.save
 
-Repository `save(entity)` không đơn giản gọi insert trong mọi trường hợp. Implementation `SimpleKeyValueRepository` dùng `EntityInformation.isNew(entity)` để chọn thao tác:
+Repository `save(entity)` does not simply call `insert` in every case. The `SimpleKeyValueRepository` implementation uses `EntityInformation.isNew(entity)` to choose the operation:
 
-- Nếu entity được xem là mới, repository gọi `KeyValueOperations.insert(entity)`.
-- Nếu entity được xem là đã có, repository gọi `KeyValueOperations.update(id, entity)`.
+- If the entity is considered new, the repository calls `KeyValueOperations.insert(entity)`.
+- If the entity is considered existing, the repository calls `KeyValueOperations.update(id, entity)`.
 
-Vì vậy, `isNew` là quyết định dựa trên metadata và chiến lược nhận diện entity mới; nó không đồng nghĩa với một truy vấn kiểm tra chắc chắn rằng key đang tồn tại trong kho.
+Thus, `isNew` is a decision based on metadata and the new-entity detection strategy; it does not equate to a query confirming that the key currently exists in the store.
 
-Với Map adapter, entity có ID nhưng key chưa có vẫn có thể đi vào nhánh update và được tạo mới bởi `Map.put`. Nếu cần update-only, đừng dùng riêng `save` như một bảo đảm rằng entity đã tồn tại. Hãy xác minh tồn tại trong service và áp dụng cơ chế đồng bộ phù hợp với yêu cầu đồng thời.
+With the Map adapter, an entity that already has an ID while its key is absent from the store can still enter the update branch and get created by `Map.put`. If you need update-only semantics, do not rely on `save` alone as a guarantee that the entity already exists. Verify existence in the service and apply a synchronization mechanism suited to concurrency requirements.
 
-## 6. Xử lý ngoại lệ ở ranh giới ứng dụng
+## 6. Exception Handling at Application Boundaries
 
-Service nên chuyển lỗi lưu trữ thành lỗi có ý nghĩa với nghiệp vụ:
+The service should translate storage errors into business-meaningful errors:
 
 ~~~java
 try {
@@ -283,7 +283,7 @@ try {
 }
 ~~~
 
-Ở tầng web, có thể dùng `@RestControllerAdvice` để ánh xạ ngoại lệ:
+At the web layer, `@RestControllerAdvice` can be used to map exceptions:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -310,39 +310,39 @@ public class ProductExceptionHandler {
 }
 ~~~
 
-Không nên bắt mọi `RuntimeException` rồi trả về 409 hoặc 404. Chỉ chuyển đổi các ngoại lệ mà service hiểu rõ; các lỗi hệ thống khác cần đi qua cơ chế xử lý lỗi chung và được ghi log phù hợp.
+Do not catch every `RuntimeException` and return 409 or 404. Only translate exceptions that the service clearly understands; other system errors should flow through the general error-handling mechanism and be logged appropriately.
 
-### DuplicateKeyException và DataIntegrityViolationException
+### DuplicateKeyException and DataIntegrityViolationException
 
-`DuplicateKeyException` là lớp con của `DataIntegrityViolationException`. Nếu adapter tùy biến hoặc translator trả về ngoại lệ tổng quát hơn, ứng dụng có thể cần xử lý `DataIntegrityViolationException` tại ranh giới lưu trữ. Tuy nhiên, không nên coi mọi lỗi toàn vẹn dữ liệu là lỗi trùng ID: chúng có thể biểu thị các vi phạm khác.
+`DuplicateKeyException` is a subclass of `DataIntegrityViolationException`. If a custom adapter or translator returns the more general exception, the application may need to handle `DataIntegrityViolationException` at the storage boundary. However, do not treat every data integrity error as a duplicate-ID error: they can represent other violations.
 
-Trong KeyValue mặc định, trường hợp trùng key khi gọi insert được biểu diễn bằng DuplicateKeyException. Một thuộc tính như `name` trùng không tự tạo ra lỗi này nếu adapter không triển khai ràng buộc duy nhất riêng cho thuộc tính đó.
+In default KeyValue behavior, a duplicate key encountered during `insert` is represented by DuplicateKeyException. A duplicate property such as `name` does not automatically trigger this error unless the adapter implements a specific uniqueness constraint for that property.
 
-## 7. Race condition khi kiểm tra rồi cập nhật
+## 7. Race Conditions in Check-Then-Update
 
-Luồng update-only ở trên thực hiện hai thao tác:
+The update-only flow above performs two operations:
 
 ~~~text
 findById(id)
 update(id, entity)
 ~~~
 
-Giữa hai thao tác có thể xảy ra thay đổi:
+Changes can happen between those two operations:
 
-1. Request A tìm thấy entity.
-2. Request B xóa entity.
-3. Request A gọi update.
-4. Với Map adapter, update có thể tạo lại entry vừa bị xóa.
+1. Request A finds the entity.
+2. Request B deletes the entity.
+3. Request A calls `update`.
+4. With the Map adapter, `update` may recreate the just-deleted entry.
 
-Đây là race condition kiểu check-then-act. `ConcurrentHashMap` bảo vệ từng thao tác Map theo hợp đồng của nó, nhưng không tự biến cặp `get` rồi `put` thành một thao tác nguyên tử.
+This is a check-then-act race condition. `ConcurrentHashMap` protects individual Map operations per its contract, but does not turn a `get` followed by `put` pair into a single atomic operation.
 
-Nếu yêu cầu update-only phải đúng dưới truy cập đồng thời, cần một cơ chế có điều kiện nguyên tử ở adapter/kho dữ liệu, transaction hoặc khóa phù hợp. Khóa trong một service instance chỉ bảo vệ các luồng cùng chia sẻ khóa đó; nó không tự đồng bộ nhiều tiến trình hay nhiều instance ứng dụng.
+If update-only must remain accurate under concurrent access, you need an atomic conditional mechanism in the adapter/store, a transaction, or appropriate locking. Locking inside a single service instance only protects threads sharing that lock; it does not synchronize across multiple processes or multiple application instances.
 
-Với Map adapter dùng cho thực hành, có thể mô phỏng kiểm tra tồn tại trong một service đơn giản. Với hệ thống nhiều instance hoặc yêu cầu nhất quán cao, hãy dùng adapter có hỗ trợ conditional update/transaction phù hợp và kiểm tra hợp đồng cụ thể.
+With a Map adapter used for practice, you can simulate existence checks in a simple service. For multi-instance systems or strict consistency requirements, use an adapter supporting conditional updates/transactions and verify its specific contract.
 
-## 8. Kiểm thử các trường hợp quan trọng
+## 8. Testing Key Scenarios
 
-Có thể dùng JUnit để xác minh các trường hợp cơ bản trên cùng một KeyValueOperations đã cấu hình với MapKeyValueAdapter:
+JUnit can be used to verify the core scenarios against the same `KeyValueOperations` configured with `MapKeyValueAdapter`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -355,8 +355,8 @@ class ProductStorageTests {
 
     @Test
     void insertDuplicateIdThrowsDuplicateKeyException() {
-        Product first = new Product("P-100", "Bàn phím");
-        Product duplicate = new Product("P-100", "Bàn phím khác");
+        Product first = new Product("P-100", "Keyboard");
+        Product duplicate = new Product("P-100", "Another keyboard");
 
         operations.insert(first);
 
@@ -368,52 +368,52 @@ class ProductStorageTests {
 
     @Test
     void updateMissingIdCreatesEntryWithMapAdapter() {
-        Product product = new Product("P-404", "Sản phẩm mới");
+        Product product = new Product("P-404", "New product");
 
         operations.update("P-404", product);
 
         Product stored = operations.findById("P-404", Product.class)
             .orElseThrow();
 
-        assertEquals("Sản phẩm mới", stored.getName());
+        assertEquals("New product", stored.getName());
     }
 }
 ~~~
 
-Trong test thực tế, inject `KeyValueOperations` từ test application context hoặc tạo một KeyValueTemplate dùng MapKeyValueAdapter riêng cho mỗi test. Cần dọn dữ liệu giữa các test để kết quả không phụ thuộc thứ tự chạy.
+In real tests, inject `KeyValueOperations` from the test application context or create a separate `KeyValueTemplate` backed by `MapKeyValueAdapter` per test. Clean up data between tests so outcomes do not depend on execution order.
 
-Với service update-only, thêm kiểm thử:
+For an update-only service, add tests for:
 
-- ID chưa tồn tại phải ném `ProductNotFoundException`.
-- ID tồn tại phải cập nhật đúng entity.
-- Update không được âm thầm tạo entity mới trong luồng nghiệp vụ update-only.
-- Hai request cùng tạo một ID phải có một kết quả xung đột được xử lý đúng theo khả năng nguyên tử của adapter.
+- A non-existent ID must throw `ProductNotFoundException`.
+- An existing ID must update the entity properly.
+- Update must not silently create a new entity in the update-only business flow.
+- Two concurrent requests creating the same ID must produce a conflict outcome handled according to the adapter's atomicity guarantees.
 
-## 9. Checklist lựa chọn thao tác
+## 9. Operation Selection Checklist
 
-| Câu hỏi nghiệp vụ | Cách xử lý |
+| Business Question | How to Handle |
 |---|---|
-| Tôi đang tạo entity mới và phải từ chối ID đã dùng? | Dùng `insert`, bắt `DuplicateKeyException`. |
-| Tôi muốn tạo ID nếu entity chưa có ID? | Dùng `insert(entity)` với mapping có thuộc tính ID và identifier generator phù hợp. |
-| Tôi muốn ghi đè hoặc tạo mới nếu key vắng mặt? | Dùng upsert/update theo semantics adapter đã xác nhận. |
-| Tôi chỉ cho phép sửa entity đang tồn tại? | Tìm entity trước, ném lỗi not-found nếu thiếu, sau đó cập nhật. |
-| Nhiều request có thể cập nhật/xóa cùng lúc? | Dùng conditional update, transaction hoặc cơ chế đồng bộ nguyên tử mà store hỗ trợ. |
-| Tôi dùng repository `save`? | Hiểu cách `isNew` chọn insert/update; không coi đó là kiểm tra tồn tại. |
+| Am I creating a new entity and must reject an already-used ID? | Use `insert`, catch `DuplicateKeyException`. |
+| Do I want to generate an ID if the entity lacks one? | Use `insert(entity)` with mapping containing an ID property and an appropriate identifier generator. |
+| Do I want to overwrite or create new if the key is absent? | Use upsert/update according to verified adapter semantics. |
+| Do I allow modifying only an existing entity? | Look up the entity first, throw a not-found error if missing, then update. |
+| Might multiple requests update/delete concurrently? | Use conditional updates, transactions, or atomic synchronization supported by the store. |
+| Am I using repository `save`? | Understand how `isNew` chooses insert/update; do not treat it as an existence check. |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Khi nào hai entity được xem là trùng khóa trong Spring Data KeyValue?
-2. `DuplicateKeyException` phát sinh trong trường hợp nào khi gọi insert?
-3. Với `MapKeyValueAdapter`, vì sao update một ID chưa tồn tại có thể tạo entry mới?
-4. Khác biệt giữa update-only và upsert là gì?
-5. Vì sao `repository.save(entity)` không bảo đảm entity đã tồn tại trước khi cập nhật?
-6. Vì sao kiểm tra `findById` rồi gọi update vẫn có thể gặp race condition?
-7. Lỗi trùng ID nên được ánh xạ thành HTTP status nào trong API tạo mới?
-8. Nếu adapter tùy biến không ném DuplicateKeyException mà ném DataIntegrityViolationException, ứng dụng nên xử lý ở đâu?
+1. When are two entities considered to have a duplicate key in Spring Data KeyValue?
+2. Under what condition does `DuplicateKeyException` occur when calling `insert`?
+3. With `MapKeyValueAdapter`, why can updating a non-existent ID create a new entry?
+4. What is the difference between update-only and upsert?
+5. Why does `repository.save(entity)` not guarantee that an entity already exists before updating?
+6. Why can checking `findById` followed by calling `update` still suffer from a race condition?
+7. Which HTTP status should a duplicate ID error map to in a creation API?
+8. If a custom adapter throws `DataIntegrityViolationException` instead of `DuplicateKeyException`, where should the application handle it?
 
-**Gợi ý trả lời:** trùng khi cùng keyspace và cùng ID; insert kiểm tra key đã có và báo DuplicateKeyException; Map.put tạo entry nếu key chưa có; update-only từ chối bản ghi thiếu còn upsert tạo mới; save dựa vào isNew chứ không truy vấn kho để kiểm tra; entity có thể bị xóa giữa bước đọc và ghi; lỗi xung đột thường là 409; xử lý translator/ngoại lệ tại ranh giới persistence hoặc service.
+**Answer hints:** duplicate when in the same keyspace with the same ID; `insert` checks existing keys and throws `DuplicateKeyException`; `Map.put` creates an entry if the key is absent; update-only rejects missing records while upsert creates them; `save` relies on `isNew` rather than querying the store to verify existence; the entity can be deleted between the read and write steps; conflict errors are typically 409; handle translator/exceptions at the persistence or service boundary.
 
-## Tài liệu tham khảo
+## References
 
 - [KeyValueTemplate API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/KeyValueTemplate.html)
 - [KeyValueOperations API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/KeyValueOperations.html)
@@ -421,7 +421,6 @@ Với service update-only, thêm kiểm thử:
 - [SimpleKeyValueRepository source](https://github.com/spring-projects/spring-data-keyvalue/blob/main/src/main/java/org/springframework/data/keyvalue/repository/support/SimpleKeyValueRepository.java)
 - [DuplicateKeyException API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/DuplicateKeyException.html)
 
-## Kết luận
+## Conclusion
 
-Khi insert vào địa chỉ đã tồn tại, Spring Data KeyValue báo `DuplicateKeyException` để bảo vệ bản ghi hiện có. Với MapKeyValueAdapter, update dùng thao tác put nên key chưa tồn tại có thể được tạo mới; đó là hành vi upsert-like chứ không phải update-only. Nếu nghiệp vụ yêu cầu entity phải tồn tại, service cần kiểm tra và báo lỗi not-found, đồng thời xem xét race condition giữa bước kiểm tra và ghi. Hãy chọn insert, update hoặc upsert theo hợp đồng nghiệp vụ, hiểu semantics của adapter và chuyển ngoại lệ lưu trữ thành phản hồi rõ ràng ở ranh giới ứng dụng.
-
+When inserting into an already-existing address, Spring Data KeyValue reports `DuplicateKeyException` to protect the existing record. With `MapKeyValueAdapter`, `update` uses a `put` operation so a non-existent key can be newly created; that is upsert-like behavior rather than update-only. If business rules require the entity to exist, the service must verify existence and report a not-found error, while accounting for race conditions between checking and writing. Choose insert, update, or upsert according to your business contract, understand your adapter's semantics, and translate storage exceptions into clear responses at the application boundary.

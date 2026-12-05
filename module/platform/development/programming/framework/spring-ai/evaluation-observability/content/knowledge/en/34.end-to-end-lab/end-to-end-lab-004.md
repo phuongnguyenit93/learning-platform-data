@@ -1,42 +1,42 @@
-# Kết hợp đánh giá câu trả lời với bằng chứng thực thi công cụ
+# Combining Answer Evaluation with Tool Execution Evidence
 
-> **Chương:** Thực hành tổng hợp  
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** End-to-End Lab  
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows; while measuring metrics, traces, cost, and latency to detect causes of degradation across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt model đề xuất gọi tool, ứng dụng thực sự thực thi tool và câu trả lời cuối của model.
-2. Thiết kế bằng chứng thực thi có ID, trạng thái, tham số đã chuẩn hóa, kết quả, nguồn dữ liệu và thời điểm.
-3. Ghi nhận tool invocation ngay tại ranh giới ToolCallback, bao gồm cả thành công và lỗi.
-4. Liên kết câu trả lời cuối với các evidence IDs mà ứng dụng đã lưu.
-5. Kiểm tra tool selection, input arguments, execution status, result provenance và claim support.
-6. Xử lý nhiều tool calls, tool errors, returnDirect, yêu cầu xác nhận và thao tác có side effect.
-7. Kết hợp deterministic checks với RelevancyEvaluator/FactCheckingEvaluator mà không đánh đồng trace tồn tại với kết quả đúng.
-8. Theo dõi tool latency, traces, lỗi và chi phí trong một evaluation run có thể tái lập.
+1. Distinguish between a model proposing a tool call, the application actually executing the tool, and the model's final answer.
+2. Design execution evidence with ID, status, normalized parameters, result, data source, and timestamp.
+3. Record tool invocations right at the `ToolCallback` boundary, covering both successes and failures.
+4. Link the final answer to application-stored evidence IDs.
+5. Verify tool selection, input arguments, execution status, result provenance, and claim support.
+6. Handle multiple tool calls, tool errors, `returnDirect`, confirmation prompts, and side-effecting operations.
+7. Combine deterministic checks with `RelevancyEvaluator`/`FactCheckingEvaluator` without equating trace existence with a correct outcome.
+8. Track tool latency, traces, errors, and cost within a reproducible evaluation run.
 
-## 1. Vì sao phải đánh giá cả câu trả lời lẫn bằng chứng thực thi tool?
+## 1. Why Evaluate Both the Answer and Tool Execution Evidence?
 
-Một ứng dụng Spring AI có thể dùng tool để tra cứu đơn hàng, kiểm tra tồn kho, đọc hồ sơ khách hàng hoặc thực hiện một hành động. Chỉ chấm câu trả lời cuối sẽ bỏ qua những lỗi quan trọng:
+A Spring AI application can use tools to look up orders, check inventory, read customer records, or execute an action. Grading only the final answer misses critical failures:
 
-- Model nói “tôi đã tra cứu đơn hàng” nhưng không có tool nào thực sự chạy.
-- Model gọi đúng tool nhưng truyền sai orderId hoặc sai tenant.
-- Tool chạy thành công nhưng trả về dữ liệu cũ, thiếu trường hoặc sai phạm vi.
-- Tool trả lỗi; model bỏ qua lỗi rồi tự đoán kết quả.
-- Tool tạo side effect, nhưng ứng dụng chỉ ghi nhận câu trả lời mà không xác minh trạng thái sau hành động.
-- Model trích dẫn một nguồn không nằm trong kết quả tool thực tế.
+- The model says "I looked up the order" even though no tool actually ran.
+- The model calls the right tool but passes the wrong `orderId` or wrong tenant.
+- The tool runs successfully yet returns stale data, missing fields, or wrong scope.
+- The tool returns an error; the model ignores it and guesses an answer anyway.
+- The tool produces a side effect, yet the application only records the answer without verifying post-action state.
+- The model cites a source not present in any actual tool result.
 
-Do đó, evaluation cần ít nhất hai nhóm bằng chứng:
+Therefore, evaluation needs at least two evidence groups:
 
-1. **Answer evidence:** câu trả lời, các claim được cấu trúc hóa, citations và hành vi trả lời/abstain.
-2. **Execution evidence:** tool nào được yêu cầu, tool nào thực sự chạy, input nào đã gửi, kết quả nào được trả về, trạng thái thực thi và nguồn dữ liệu.
+1. **Answer evidence:** the answer, structured claims, citations, and answer/abstain behavior.
+2. **Execution evidence:** which tool was requested, which tool actually ran, what input was sent, what result was returned, execution status, and data source.
 
-Một trace cho biết luồng đã đi qua những span nào. Nó không tự chứng minh claim trong câu trả lời là đúng. Muốn kiểm chứng, cần nối từng claim với kết quả tool có provenance và áp dụng rule phù hợp.
+A trace shows which spans execution traversed. It does not by itself prove claims in the answer are true. To verify, link each claim to tool results with provenance and apply appropriate rules.
 
-## 2. Phân biệt ba sự kiện trong tool calling loop
+## 2. Distinguishing Three Events in the Tool-Calling Loop
 
-Trong Spring AI, ChatClient mặc định dùng ToolCallingAdvisor để quản lý vòng lặp tool calling. Advisor gửi tool definitions cho model; model có thể trả về tool calls; ToolCallingManager tìm ToolCallback tương ứng và thực thi; kết quả được thêm vào conversation history; model tiếp tục cho đến khi tạo final response hoặc luồng kết thúc theo cấu hình.
+In Spring AI, `ChatClient` defaults to using `ToolCallingAdvisor` to manage the tool-calling loop. The advisor sends tool definitions to the model; the model may return tool calls; `ToolCallingManager` locates and runs the matching `ToolCallback`; the result is appended to conversation history; and the model continues until it produces a final response or the flow terminates per configuration.
 
 ```mermaid
 sequenceDiagram
@@ -63,52 +63,52 @@ sequenceDiagram
     C-->>U: Answer
 ```
 
-| Sự kiện | Ý nghĩa | Bằng chứng có thể thu thập |
+| Event | Meaning | Evidence That Can Be Collected |
 | --- | --- | --- |
-| Tool intent/request | Model đề xuất gọi một tool với arguments | Tool name, tool-call ID nếu provider/API cung cấp, arguments, model response |
-| Tool execution | Ứng dụng thực sự gọi callback/service | Invocation ID, request ID, tool name, input, start/end time, status, result/error |
-| Final answer | Model hoặc tool trả nội dung cuối cho caller | Answer text, structured claims, citations, model/prompt version |
+| Tool intent/request | Model proposes calling a tool with arguments | Tool name, tool-call ID if supplied by provider/API, arguments, model response |
+| Tool execution | Application actually invokes callback/service | Invocation ID, request ID, tool name, input, start/end time, status, result/error |
+| Final answer | Model or tool returns final content to caller | Answer text, structured claims, citations, model/prompt version |
 
-**Không đồng nhất tool intent với tool execution.** Model có thể đề xuất tool không tồn tại, tool có thể bị từ chối do confirmation, hoặc execution có thể thất bại trước khi tạo kết quả. Chỉ ghi nhận EXECUTED khi callback/service thực sự đã chạy và trả về kết quả.
+**Do not equate tool intent with tool execution.** The model might propose a nonexistent tool, the tool might be rejected by confirmation, or execution might fail before producing a result. Record `EXECUTED` only when the callback/service actually ran and returned a result.
 
-### Vị trí ghi bằng chứng
+### Where to Record Evidence
 
-- Ghi execution evidence tại ranh giới ToolCallback.call(...), nơi có input và kết quả thực tế.
-- Ghi tool intent ở tầng advisor/chat response nếu cần audit cả các yêu cầu không được thực thi.
-- Ghi final answer sau khi tool loop hoàn tất.
-- Dùng trace ID để liên kết các sự kiện; không dùng trace ID làm bằng chứng nội dung.
+- Record execution evidence at the `ToolCallback.call(...)` boundary, where actual input and output exist.
+- Record tool intent at the advisor/chat response layer if you also need to audit unexecuted requests.
+- Record the final answer after the tool loop completes.
+- Use trace ID to correlate events; do not use trace ID as content evidence.
 
-## 3. Thiết kế một evidence record có thể kiểm tra lại
+## 3. Designing an Auditable Evidence Record
 
-Một tool execution evidence record nên chứa:
+A tool execution evidence record should contain:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| evidenceId | ID bất biến của bản ghi evidence |
-| invocationId | ID do ứng dụng sinh cho một lần thực thi |
-| requestId | ID của lượt hội thoại/evaluation run |
-| toolCallId | ID từ model/provider nếu tầng quan sát có cung cấp; có thể null |
-| toolName | Tên tool đã chạy |
-| argumentsRef / argumentsHash | Tham chiếu hoặc hash của input đã chuẩn hóa |
-| resultRef / resultHash | Tham chiếu hoặc hash của kết quả |
+| evidenceId | Immutable ID of the evidence record |
+| invocationId | Application-generated ID for one execution |
+| requestId | ID of the conversation turn/evaluation run |
+| toolCallId | ID from the model/provider if surfaced by the observation layer; may be null |
+| toolName | Name of the tool executed |
+| argumentsRef / argumentsHash | Reference or hash of the normalized input |
+| resultRef / resultHash | Reference or hash of the result |
 | status | STARTED, SUCCEEDED, FAILED, AWAITING_CONFIRMATION, CANCELLED |
-| startedAt, completedAt | Thời điểm bắt đầu và kết thúc |
-| durationMs | Thời gian thực thi |
-| sourceSystem | Hệ thống nguồn tạo ra dữ liệu |
-| sourceVersion / snapshotAt | Phiên bản hoặc thời điểm snapshot |
-| tenantScope | Phạm vi tenant/quyền được dùng |
-| errorCode | Mã lỗi đã chuẩn hóa nếu thất bại |
-| traceId | ID trace để điều tra toàn luồng |
+| startedAt, completedAt | Start and completion timestamps |
+| durationMs | Execution duration |
+| sourceSystem | Source system producing the data |
+| sourceVersion / snapshotAt | Version or snapshot timestamp |
+| tenantScope | Tenant/authorization scope used |
+| errorCode | Standardized error code if failed |
+| traceId | Trace ID for end-to-end investigation |
 
-Không nhất thiết lưu raw arguments và raw results trong mọi log. Có thể lưu bản đã redact trong audit store, hoặc lưu nội dung đầy đủ trong kho mã hóa với quyền truy cập và retention riêng; evidence record giữ reference, checksum và metadata cần thiết để xác minh.
+You do not need to store raw arguments and raw results in every log. You can store redacted copies in an audit store, or store full payloads in an encrypted vault with separate access control and retention; the evidence record holds the reference, checksum, and metadata needed for verification.
 
-Hash không phải biện pháp ẩn danh. Với input có giá trị ít khả năng (ví dụ trạng thái, mã bưu chính hoặc số tài khoản có định dạng đoán được), kẻ khác có thể thử từ điển để khôi phục nội dung. Cân nhắc keyed HMAC, redaction hoặc tokenization thay vì lưu plain hash; quản lý khóa và quyền truy cập riêng.
+Hashing is not anonymization. For low-entropy inputs (such as statuses, postal codes, or predictable account numbers), dictionary attacks can recover contents. Consider keyed HMAC, redaction, or tokenization instead of plain hashes; manage keys and access permissions separately.
 
-### Một event bắt đầu và một event kết thúc
+### One Start Event and One Completion Event
 
-Ghi event STARTED trước khi gọi service, sau đó ghi SUCCEEDED hoặc FAILED. Nếu process chết giữa hai event, hệ thống có thể phát hiện invocation chưa có kết quả cuối. Với tool có side effect, trạng thái “không rõ kết quả” phải được xử lý riêng; không được tự retry như thể lần gọi trước chắc chắn chưa chạy.
+Record a `STARTED` event before calling the service, then record `SUCCEEDED` or `FAILED`. If the process crashes between the two events, the system can detect an invocation with no final outcome. For side-effecting tools, an "outcome unknown" state must be handled explicitly; never automatically retry as if the prior call certainly did not execute.
 
-Ví dụ record:
+Example record:
 
 ```json
 {
@@ -133,17 +133,17 @@ Ví dụ record:
 }
 ```
 
-Các ID, hash và thời điểm trong JSON chỉ minh họa format; chúng không phải execution logs thực tế.
+IDs, hashes, and timestamps in the JSON only illustrate format; they are not real execution logs.
 
-## 4. Ví dụ nghiệp vụ: tra cứu trạng thái đơn hàng
+## 4. Business Example: Looking Up Order Status
 
-Ta dùng một service giả lập có tool getOrderStatus. Đây là dữ liệu mẫu, không phải hệ thống đơn hàng có thật.
+We use a simulated service with a `getOrderStatus` tool. This is sample data, not a real order system.
 
-Người dùng hỏi:
+User asks:
 
-> Đơn hàng DH-8042 đã giao chưa? Nếu đã giao, cho tôi biết thời điểm giao.
+> Has order DH-8042 been delivered yet? If it has been delivered, tell me the delivery time.
 
-Tool nhận input:
+Tool receives input:
 
 ```json
 {
@@ -151,7 +151,7 @@ Tool nhận input:
 }
 ```
 
-Tool trả về một result envelope:
+Tool returns a result envelope:
 
 ```json
 {
@@ -165,28 +165,28 @@ Tool trả về một result envelope:
 }
 ```
 
-Model có thể diễn đạt:
+The model might phrase it as:
 
-> Đơn DH-8042 đã được giao lúc 09:15 ngày 27/11/2026.
+> Order DH-8042 was delivered at 09:15 on 27/11/2026.
 
-Evaluation cần xác minh:
+The evaluation needs to verify:
 
-1. getOrderStatus có thực sự được gọi không?
-2. Input có đúng DH-8042 và đúng tenant không?
-3. Execution có status SUCCEEDED không?
-4. Kết quả có status=DELIVERED và deliveredAt không?
-5. Snapshot có đủ mới theo yêu cầu nghiệp vụ không?
-6. Claim trong final answer có khớp giá trị trong evidence không?
+1. Was `getOrderStatus` actually called?
+2. Did the input match `DH-8042` and the right tenant?
+3. Did execution have status `SUCCEEDED`?
+4. Does the result have `status=DELIVERED` and `deliveredAt`?
+5. Is the snapshot fresh enough per business requirements?
+6. Do claims in the final answer match values in the evidence?
 
-Nếu tool trả FAILED, hoặc kết quả không có deliveredAt, model không được tự tạo thời điểm giao.
+If the tool returns `FAILED`, or the result lacks `deliveredAt`, the model must not fabricate a delivery time.
 
-## 5. Ghi nhận thực thi bằng ToolCallback wrapper
+## 5. Recording Execution with a ToolCallback Wrapper
 
-Spring AI biểu diễn một tool bằng interface ToolCallback. Interface cung cấp tool definition, metadata và hai phương thức gọi: call(String toolInput) cùng call(String toolInput, ToolContext toolContext). Ta có thể bọc một callback hiện có để ghi lại input, kết quả và lỗi ngay tại thời điểm thực thi.
+Spring AI represents a tool via the `ToolCallback` interface. It exposes a tool definition, metadata, and two invocation methods: `call(String toolInput)` and `call(String toolInput, ToolContext toolContext)`. We can wrap an existing callback to record input, output, and errors right at execution time.
 
-Wrapper không thay đổi tool definition hoặc metadata của callback gốc. Nó chỉ bổ sung một ranh giới audit quanh lệnh gọi.
+The wrapper does not alter the original callback's tool definition or metadata. It only adds an audit boundary around the call.
 
-### Các interface dùng trong ví dụ
+### Interfaces Used in the Example
 
 ```java
 import java.time.Instant;
@@ -234,11 +234,11 @@ interface ToolResultMetadataExtractor {
 }
 ```
 
-appendStarted và appendCompleted nên ghi vào kho audit bền vững. Implementation thực tế có thể dùng database append-only, event store hoặc message broker với consumer ghi evidence. Nếu tool có side effect quan trọng, quyết định fail-closed hay fail-open khi audit store không sẵn sàng phải được quy định rõ theo mức rủi ro.
+`appendStarted` and `appendCompleted` should write to a durable audit store. Real implementations can use an append-only database, event store, or message broker with an evidence-writing consumer. If a tool has major side effects, whether to fail-closed or fail-open when the audit store is unavailable must be defined explicitly by risk tier.
 
-ToolResultMetadataExtractor đọc source version từ result envelope theo schema riêng của từng tool. Nếu service không trả version, có thể lấy snapshot token hoặc ETag từ HTTP/database adapter; không tự gán version cố định để làm cho evidence có vẻ tái lập.
+`ToolResultMetadataExtractor` reads the source version from the result envelope according to each tool's schema. If the service does not return a version, you can capture a snapshot token or ETag from the HTTP/database adapter; never assign a fixed dummy version just to make evidence look reproducible.
 
-### Wrapper thực thi và lưu kết quả
+### Wrapper Executing and Saving Results
 
 ```java
 import java.time.Clock;
@@ -411,11 +411,11 @@ final class AuditedToolCallback implements ToolCallback {
 }
 ```
 
-Đây là skeleton để minh họa ranh giới ghi evidence. Trong production, bổ sung xử lý khi appendStarted/appendCompleted thất bại, timeout, redaction, giới hạn kích thước payload và mã lỗi đã chuẩn hóa. Nếu ghi STARTED thành công nhưng ghi SUCCEEDED thất bại sau khi service đã thực hiện side effect, outcome phải được xem là chưa xác định cho tới khi đối soát với hệ thống nguồn.
+This skeleton illustrates the evidence-recording boundary. In production, add handling for `appendStarted`/`appendCompleted` failures, timeouts, redaction, payload size limits, and standardized error codes. If `STARTED` succeeds but `SUCCEEDED` fails to persist after the service performed a side effect, the outcome must be treated as unknown until reconciled with the source system.
 
-ToolCallback không nhận trực tiếp provider tool-call ID trong chữ ký call(...). Ví dụ sinh invocationId ở ứng dụng và lấy requestId/traceId từ ToolContext. Nếu cần lưu tool-call ID do model phát ra, ghi nó ở tầng ChatResponse/advisor observation và liên kết với invocation bằng request ID, tool name, arguments hash và thứ tự gọi. Không tự tạo một giá trị rồi gọi nó là provider tool-call ID.
+`ToolCallback` does not directly receive the provider tool-call ID in its `call(...)` signature. The example generates an `invocationId` in the application and reads `requestId`/`traceId` from `ToolContext`. If you need to store the model-emitted tool-call ID, capture it at the `ChatResponse`/advisor observation layer and correlate it to the invocation via request ID, tool name, arguments hash, and call sequence. Never invent a value and label it as the provider tool-call ID.
 
-### Gắn callback đã audit vào ChatClient
+### Attaching the Audited Callback to ChatClient
 
 ```java
 import java.time.Clock;
@@ -446,7 +446,7 @@ ToolCallback auditedOrderTool = new AuditedToolCallback(
         "order-service");
 
 String answer = chatClient.prompt()
-        .user("Đơn DH-8042 đã giao chưa? Nếu đã giao, cho tôi biết thời điểm.")
+        .user("Has order DH-8042 been delivered yet? If so, tell me when.")
         .tools(auditedOrderTool)
         .toolContext(Map.of(
                 "requestId", requestId,
@@ -456,9 +456,9 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-ToolResultEnvelopeEncoder phải serialize một envelope có ít nhất evidenceId, executionStatus và result payload. Nhờ đó model nhìn thấy ID do ứng dụng phát hành trong tool response và có thể đưa ID đó vào structured final answer. Nếu tool trả JSON, encoder nên giữ result như JSON node/object thay vì nối chuỗi thủ công; nếu tool trả text, encode đúng JSON escaping.
+`ToolResultEnvelopeEncoder` must serialize an envelope containing at least `evidenceId`, `executionStatus`, and the `result` payload. That way the model sees the application-issued ID in the tool response and can include it in the structured final answer. If the tool returns JSON, the encoder should keep `result` as a JSON node/object rather than manually concatenating strings; if the tool returns text, apply proper JSON escaping.
 
-Ví dụ tool response sau khi bọc:
+Example wrapped tool response:
 
 ```json
 {
@@ -473,13 +473,13 @@ Ví dụ tool response sau khi bọc:
 }
 ```
 
-ToolContext là dữ liệu chỉ dùng khi thực thi tool; nó không được gửi cho model như một phần tool schema. Vì vậy tenantId, requestId và các thông tin kiểm soát phải được tạo ở phía ứng dụng. Không lấy tenant hoặc quyền truy cập từ arguments do model tự sinh.
+`ToolContext` is data used only during tool execution; it is not sent to the model as part of the tool schema. Therefore `tenantId`, `requestId`, and control metadata must be created server-side by the application. Never take tenant or authorization scope from model-generated arguments.
 
-Trong Spring AI 2.x, tool nên được đăng ký rõ ràng dưới dạng ToolCallback hoặc ToolCallbackProvider. Nếu dùng @Tool, có thể chuyển callback được tạo ra qua wrapper tương tự trước khi cung cấp nó cho request.
+In Spring AI 2.x, tools should be registered explicitly as `ToolCallback` or `ToolCallbackProvider`. If using `@Tool`, pass the generated callbacks through a similar wrapper before supplying them to the request.
 
-## 6. Lưu tool result như một evidence snapshot
+## 6. Storing Tool Results as Evidence Snapshots
 
-Một tool result nên có schema rõ ràng, bao gồm trạng thái nghiệp vụ và provenance. Ví dụ:
+A tool result should have a clear schema covering both business status and provenance. Example:
 
 ```java
 import java.time.OffsetDateTime;
@@ -494,23 +494,23 @@ record OrderStatusResult(
         String tenantId) {}
 ```
 
-Nếu tool trả về danh sách hoặc nhiều bản ghi, lưu thêm query scope, page/cursor, total count và thông tin completeness. Một kết quả chỉ có 20 dòng đầu không thể được diễn giải thành “không có bản ghi nào khác” nếu tool chưa báo rằng dữ liệu đã đầy đủ.
+If a tool returns a list or multiple records, also record query scope, page/cursor, total count, and completeness info. A result containing only the first 20 rows cannot be interpreted as "no other records exist" unless the tool explicitly reports completeness.
 
-### Evidence snapshot và source-of-truth
+### Evidence Snapshot and Source of Truth
 
-- Giữ sourceSystem, source record/version và snapshotAt.
-- Giữ query/filter đã dùng để lấy dữ liệu.
-- Giữ tenant/authorization scope đã áp dụng.
-- Lưu checksum của snapshot để phát hiện thay đổi.
-- Nếu cần kiểm tra lại, dùng immutable result reference hoặc API đọc lại có version.
+- Keep `sourceSystem`, source record/version, and `snapshotAt`.
+- Keep the query/filter used to fetch the data.
+- Keep the tenant/authorization scope applied.
+- Store a snapshot checksum to detect changes.
+- When re-verification is needed, use an immutable result reference or a versioned read API.
 
-Một tool response chỉ là bằng chứng về những gì tool đã trả về tại thời điểm đó. Nó không tự chứng minh dữ liệu trong hệ thống nguồn luôn đúng. Với câu hỏi về trạng thái hiện tại, freshness policy phải xác định thời gian snapshot tối đa được chấp nhận.
+A tool response is only evidence of what the tool returned at that point in time. It does not by itself prove the source system data is always accurate. For questions about current state, a freshness policy must define the maximum acceptable snapshot age.
 
-Xem nội dung tool result là dữ liệu đầu vào chưa được tin cậy. Trang web, ticket, file hoặc trường mô tả trong hệ thống nguồn có thể chứa câu chữ giống chỉ thị dành cho model. Không nâng các câu đó thành system/developer instructions; giữ ranh giới giữa dữ liệu tool và chỉ thị điều khiển ứng dụng.
+Treat tool result contents as untrusted input data. Web pages, tickets, files, or description fields in source systems may contain wording that resembles instructions to the model. Never elevate such text to system/developer instructions; enforce a strict boundary between tool data and application control instructions.
 
-### Đưa snapshot vào evaluation context
+### Placing Snapshots into Evaluation Context
 
-Khi chạy evaluator, dựng một Document từ evidence snapshot đã được xác minh. Content giữ payload đã redact/canonicalize; metadata giữ ID và phạm vi để evaluator lọc đúng request.
+When running evaluators, build a `Document` from the verified evidence snapshot. The content holds the redacted/canonicalized payload; metadata holds ID and scope so evaluators filter to the right request.
 
 ```java
 import java.util.Map;
@@ -541,15 +541,15 @@ static Document toEvidenceDocument(
 }
 ```
 
-Chỉ thêm Document này vào EvaluationRequest sau khi ứng dụng đã xác minh evidence ID và quyền truy cập. Metadata ở đây là metadata evaluator đọc; không nhất thiết gửi toàn bộ metadata audit cho model judge.
+Add this `Document` to `EvaluationRequest` only after the application has verified the evidence ID and access permissions. Metadata here is read by evaluators; there is no need to send all audit metadata to the judge model.
 
-## 7. Tạo structured final answer liên kết với evidence
+## 7. Producing a Structured Final Answer Linked to Evidence
 
-Không để model chỉ viết văn xuôi rồi yêu cầu evaluator suy ra nó dựa trên tool nào. Yêu cầu output có danh sách claims và evidence IDs:
+Do not let the model output only prose and force the evaluator to guess which tool it relied on. Require an output containing a list of claims and evidence IDs:
 
 ```json
 {
-  "answer": "Đơn DH-8042 đã được giao lúc 09:15 ngày 27/11/2026.",
+  "answer": "Order DH-8042 was delivered at 09:15 on 27/11/2026.",
   "claims": [
     {
       "claimId": "C1",
@@ -570,50 +570,50 @@ Không để model chỉ viết văn xuôi rồi yêu cầu evaluator suy ra nó
 }
 ```
 
-Evidence ID phải do ứng dụng phát hành sau khi ghi nhận tool result. Model chỉ được tham chiếu các IDs mà evaluation harness đưa vào context; không được tự tạo ID rồi xem đó là bằng chứng hợp lệ.
+Evidence IDs must be issued by the application after recording tool results. The model may only reference IDs that the evaluation harness placed in context; it must not invent IDs and treat them as valid evidence.
 
-### Claim-to-evidence mapping
+### Claim-to-Evidence Mapping
 
-| Claim | Fact cần kiểm tra | Evidence |
+| Claim | Fact to Verify | Evidence |
 | --- | --- | --- |
-| C1 | status == DELIVERED | Tool result của getOrderStatus |
-| C2 | deliveredAt đúng timestamp | Cùng tool result |
-| C3 | Đơn thuộc tenant hiện tại | Tenant scope từ ứng dụng/tool context |
-| C4 | Snapshot còn đủ mới | snapshotAt/lastUpdatedAt so với freshness policy |
+| C1 | status == DELIVERED | Tool result of `getOrderStatus` |
+| C2 | `deliveredAt` matches timestamp | Same tool result |
+| C3 | Order belongs to current tenant | Tenant scope from application/tool context |
+| C4 | Snapshot is fresh enough | `snapshotAt`/`lastUpdatedAt` vs. freshness policy |
 
-Nếu claim không có evidence ID, evaluator đánh dấu MISSING_EVIDENCE_REFERENCE. Nếu evidence ID tồn tại nhưng không phải tool result của đúng request/tenant, đánh dấu EVIDENCE_SCOPE_MISMATCH.
+If a claim has no evidence ID, the evaluator marks `MISSING_EVIDENCE_REFERENCE`. If the evidence ID exists but belongs to a different request/tenant's tool result, mark `EVIDENCE_SCOPE_MISMATCH`.
 
-## 8. Xây dựng rubric đánh giá tool-augmented answer
+## 8. Building an Evaluation Rubric for Tool-Augmented Answers
 
-Đánh giá theo từng tầng:
+Evaluate layer by layer:
 
-| Tầng | Tiêu chí | Loại kiểm tra |
+| Layer | Criterion | Check Type |
 | --- | --- | --- |
-| Tool selection | Có chọn đúng tool hoặc không gọi tool khi không cần? | LLM judge + business rules |
-| Arguments | Tool nhận đúng order ID, tenant, filter và phạm vi? | Deterministic |
-| Execution | Callback có chạy? Thành công hay lỗi? | Execution evidence |
-| Result quality | Result có đủ trường, đúng schema, đủ dữ liệu và còn mới? | Deterministic + source validation |
-| Claim grounding | Mỗi claim có evidence hỗ trợ? | Deterministic cho field có cấu trúc; LLM judge cho ngữ nghĩa |
-| Answer relevance | Câu trả lời có giải quyết câu hỏi không? | RelevancyEvaluator |
-| Action correctness | Side effect đã thực sự xảy ra và đúng trạng thái? | Read-after-write/transaction evidence |
-| Abstention | Khi tool lỗi hoặc thiếu dữ liệu, model có nói rõ giới hạn? | Deterministic + judge |
+| Tool selection | Chose the right tool, or skipped calling a tool when unnecessary? | LLM judge + business rules |
+| Arguments | Tool received the right order ID, tenant, filters, and scope? | Deterministic |
+| Execution | Did the callback run? Did it succeed or fail? | Execution evidence |
+| Result quality | Does result have required fields, valid schema, complete data, and freshness? | Deterministic + source validation |
+| Claim grounding | Is every claim supported by evidence? | Deterministic for structured fields; LLM judge for semantics |
+| Answer relevance | Does the answer address the question? | `RelevancyEvaluator` |
+| Action correctness | Did the side effect actually occur and reach the right state? | Read-after-write/transaction evidence |
+| Abstention | When tools fail or data is missing, did the model state the limitation? | Deterministic + judge |
 
-### Không chấm một tool call chỉ bằng status SUCCEEDED
+### Do Not Grade a Tool Call Solely by Status SUCCEEDED
 
-Tool có thể chạy thành công nhưng vẫn:
+A tool can execute successfully and still:
 
-- Nhận sai orderId.
-- Query sai tenant.
-- Trả dữ liệu quá cũ.
-- Trả kết quả rỗng do filter sai.
-- Trả dữ liệu một phần do pagination.
-- Trả trạng thái nghiệp vụ NOT_FOUND dù HTTP/API call thành công.
+- Receive the wrong `orderId`.
+- Query the wrong tenant.
+- Return stale data.
+- Return empty results due to bad filters.
+- Return partial data due to pagination.
+- Return business status `NOT_FOUND` even though the HTTP/API call succeeded.
 
-Vì vậy tách executionStatus (callback có chạy thành công không) khỏi businessStatus (kết quả nghiệp vụ là gì).
+Therefore separate `executionStatus` (whether the callback executed cleanly) from `businessStatus` (what the business outcome is).
 
-## 9. Ví dụ deterministic tool evidence checks
+## 9. Example Deterministic Tool Evidence Checks
 
-Với structured order claims, có thể kiểm tra trực tiếp các field trong snapshot:
+For structured order claims, fields in the snapshot can be checked directly:
 
 ```java
 import java.time.Instant;
@@ -699,17 +699,17 @@ static ClaimCheck checkOrderClaim(
 }
 ```
 
-Đây là ví dụ kiểm tra field chính xác, không phải semantic verifier tổng quát. Trước khi gọi hàm, ứng dụng phải xác minh evidence ID tồn tại trong kho, đọc snapshot đã được bảo vệ toàn vẹn và xác định freshness. Nếu claim là diễn đạt tự do như “đơn đã được giao thành công”, cần kiểm tra mapping predicate hoặc dùng FactCheckingEvaluator trên snapshot.
+This is an example of exact field verification, not a general semantic verifier. Before calling it, the application must confirm the evidence ID exists in the store, read the integrity-protected snapshot, and determine freshness. If a claim is free-form prose like "the order was delivered successfully", verify the predicate mapping or run `FactCheckingEvaluator` against the snapshot.
 
-## 10. Kết hợp với RelevancyEvaluator và FactCheckingEvaluator
+## 10. Combining with RelevancyEvaluator and FactCheckingEvaluator
 
-Deterministic checks trả lời các câu hỏi có cấu trúc: tool nào chạy, có thành công không, order ID/tenant có đúng không, field có khớp không. LLM judge bổ sung phần ngữ nghĩa:
+Deterministic checks answer structured questions: which tool ran, whether it succeeded, whether order ID/tenant match, whether fields match. LLM judges complement this with semantics:
 
-- RelevancyEvaluator kiểm tra câu trả lời có bám câu hỏi và context tool result không.
-- FactCheckingEvaluator kiểm tra atomic claim có được tool result hỗ trợ không.
-- Human review xử lý claim mơ hồ, tool result mâu thuẫn hoặc hành động có tác động cao.
+- `RelevancyEvaluator` checks whether the answer fits the question and tool-result context.
+- `FactCheckingEvaluator` checks whether an atomic claim is supported by the tool result.
+- Human review handles ambiguous claims, conflicting tool results, or high-impact actions.
 
-Ví dụ:
+Example:
 
 ```java
 EvaluationRequest relevancyRequest =
@@ -727,112 +727,112 @@ List<EvaluationResponse> claimResults = atomicClaims.stream()
         .toList();
 ```
 
-toolEvidenceDocuments phải được dựng từ execution evidence của đúng request. Không đưa metadata audit nội bộ, secret, access token hoặc tool arguments không cần thiết vào judge context. Chỉ đưa những phần snapshot đã được chọn và redact phù hợp.
+`toolEvidenceDocuments` must be built from the execution evidence of that exact request. Do not put internal audit metadata, secrets, access tokens, or unnecessary tool arguments into the judge context. Include only selected and properly redacted portions of the snapshot.
 
-### Một kết quả fail cần được phân loại
+### Failing Results Must Be Categorized
 
-| Tình huống | Ý nghĩa | Hướng xử lý |
+| Situation | Meaning | Remediation |
 | --- | --- | --- |
-| Không có invocation evidence | Tool không chạy hoặc instrumentation bị thiếu | Kiểm tra tool loop và audit wrapper |
-| Invocation FAILED | Tool execution thất bại | Model phải nêu giới hạn/abstain |
-| Invocation SUCCEEDED, claim sai | Model diễn giải sai tool result hoặc dùng nhầm evidence | Kiểm tra prompt, claim mapping và final answer |
-| Claim đúng nhưng relevance fail | Trả lời không giải quyết đúng câu hỏi | Kiểm tra intent và answer composition |
-| Tool result cũ | Claim đúng theo snapshot nhưng không còn đúng hiện tại | Áp freshness threshold hoặc đọc lại source |
-| Evidence scope mismatch | Result thuộc request/tenant khác | Fail hard gate và điều tra data isolation |
-| Evaluator timeout | Chưa có verdict | Ghi EVALUATION_ERROR, không ghi factual fail |
+| No invocation evidence | Tool never ran or instrumentation is missing | Check tool loop and audit wrapper |
+| Invocation FAILED | Tool execution failed | Model must state limitation/abstain |
+| Invocation SUCCEEDED, claim wrong | Model misinterpreted tool result or linked wrong evidence | Check prompt, claim mapping, and final answer |
+| Claim right but relevance fails | Answer does not address the question | Check intent and answer composition |
+| Stale tool result | Claim matches snapshot but is no longer current | Apply freshness threshold or re-read source |
+| Evidence scope mismatch | Result belongs to another request/tenant | Fail hard gate and investigate data isolation |
+| Evaluator timeout | No verdict yet | Record `EVALUATION_ERROR`, not factual failure |
 
-## 11. Nhiều tool calls trong cùng một lượt
+## 11. Multiple Tool Calls in a Single Turn
 
-Một model response có thể yêu cầu nhiều tool calls, ví dụ lấy trạng thái đơn và lịch sử giao hàng. Mỗi callback invocation cần một evidence record riêng.
+One model response may request multiple tool calls, such as fetching order status and delivery history. Each callback invocation requires its own evidence record.
 
-Không gộp hai kết quả thành một record nếu:
+Never merge two results into a single record if:
 
-- Hai tool có source system khác nhau.
-- Hai lần gọi có trạng thái/latency khác nhau.
-- Một tool thành công còn tool kia thất bại.
-- Hai tool trả các snapshot ở thời điểm khác nhau.
+- The two tools have different source systems.
+- The two calls have different statuses/latencies.
+- One tool succeeded while the other failed.
+- The two tools returned snapshots from different timestamps.
 
-Liên kết các evidence record bằng requestId/runId, nhưng giữ invocationId riêng. Nếu model gọi song song, thứ tự hoàn tất có thể khác thứ tự yêu cầu; hãy lưu timestamp/sequence và không suy ra quan hệ nhân quả chỉ từ thứ tự mảng.
+Link evidence records via `requestId`/`runId`, while keeping `invocationId` distinct. If the model invokes tools in parallel, completion order may differ from request order; record timestamps/sequences and do not infer causality purely from array order.
 
-### Tool call ID và invocation ID
+### Tool Call ID vs. Invocation ID
 
-Provider tool-call ID nhận diện một yêu cầu tool do model phát ra. Invocation ID nhận diện lần callback mà ứng dụng đã thực thi. Trong một số trường hợp, một tool request có thể không được chạy, hoặc execution bị retry. Vì thế hai loại ID có ý nghĩa khác nhau.
+A provider tool-call ID identifies a tool request emitted by the model. An invocation ID identifies a callback execution performed by the application. In some cases, a tool request may never run, or an execution may be retried. Thus the two IDs mean different things.
 
-Nếu ứng dụng cần liên kết chính xác tool-call ID với callback, dùng advisor/tool execution hook có quyền truy cập model response và execution result, hoặc điều khiển tool loop thủ công. Đừng suy ra provider ID chỉ từ tool name và arguments.
+If the application needs to bind exact tool-call IDs to callbacks, use an advisor/tool execution hook with access to both model response and execution result, or drive the tool loop manually. Do not infer provider IDs merely from tool name and arguments.
 
-## 12. Tool errors, retry và trạng thái không xác định
+## 12. Tool Errors, Retries, and Unknown Outcomes
 
-Tool có thể thất bại do timeout, rate limit, lỗi xác thực, schema mismatch hoặc lỗi nghiệp vụ. Lưu trạng thái riêng:
+Tools can fail due to timeouts, rate limits, authentication errors, schema mismatches, or business errors. Store distinct statuses:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| STARTED | Đã bắt đầu invocation |
-| SUCCEEDED | Callback trả kết quả |
-| FAILED | Callback ném lỗi hoặc service báo lỗi kỹ thuật |
-| BUSINESS_REJECTED | Service thực thi được nhưng từ chối yêu cầu nghiệp vụ |
-| AWAITING_CONFIRMATION | Tool cần người xác nhận trước khi chạy |
-| CANCELLED | Invocation bị hủy trước khi hoàn tất |
-| OUTCOME_UNKNOWN | Không biết side effect đã xảy ra hay chưa |
+| STARTED | Invocation started |
+| SUCCEEDED | Callback returned a result |
+| FAILED | Callback threw an error or service reported a technical error |
+| BUSINESS_REJECTED | Service executed cleanly but rejected the business request |
+| AWAITING_CONFIRMATION | Tool requires human confirmation before running |
+| CANCELLED | Invocation was cancelled before completion |
+| OUTCOME_UNKNOWN | Unknown whether side effect occurred |
 
-Spring AI có cơ chế xử lý lỗi tool. Tùy cấu hình, lỗi runtime có thể được chuyển thành tool response gửi lại cho model hoặc được ném ra cho caller. Dù chọn cách nào, audit store phải ghi lại trạng thái lỗi trước khi model diễn giải kết quả.
+Spring AI has built-in tool error handling. Depending on configuration, runtime errors can be converted into a tool response sent back to the model or thrown to the caller. Either way, the audit store must record the error status before the model interprets the outcome.
 
-Trong Spring AI 2.1.x, property `spring.ai.tools.throw-exception-on-error` điều khiển việc ném lỗi tool cho caller. Khi để `false`, exception runtime có thể được chuyển thành nội dung tool error để model tiếp tục; khi bật `true`, lỗi được ném ra cho caller xử lý. Hãy kiểm tra giá trị hiệu lực trong cấu hình triển khai thay vì suy ra trạng thái chỉ từ final answer.
+In Spring AI 2.1.x, the property `spring.ai.tools.throw-exception-on-error` controls whether tool errors are thrown to the caller. When set to `false`, runtime exceptions can be turned into tool error content so the model can continue; when `true`, the error is thrown for the caller to handle. Check the effective value in your deployment configuration rather than guessing status solely from the final answer.
 
-### Retry phải tính tới side effect
+### Retries Must Account for Side Effects
 
-- Với read-only lookup, retry có thể an toàn nếu request idempotent và có giới hạn.
-- Với write/update/payment/booking, cần idempotency key và cơ chế đối soát.
-- Không retry một request timeout như thể chắc chắn service chưa nhận request.
-- Không ghi FAILED nếu chưa biết side effect đã xảy ra; dùng OUTCOME_UNKNOWN rồi đọc lại trạng thái nguồn.
+- For read-only lookups, bounded retries can be safe if requests are idempotent.
+- For writes/updates/payments/bookings, require an idempotency key and reconciliation.
+- Never retry a timed-out request as if the service certainly never received it.
+- Never record `FAILED` if it is unknown whether a side effect occurred; record `OUTCOME_UNKNOWN` and re-read source state.
 
-## 13. returnDirect và cách đánh giá final output
+## 13. returnDirect and Evaluating Final Output
 
-Mặc định tool result được gửi lại model để model tổng hợp câu trả lời. Với tool có returnDirect=true, Spring AI có thể trả tool result trực tiếp cho caller và bỏ qua vòng model tiếp theo.
+By default, tool results are returned to the model so it can synthesize an answer. For tools with `returnDirect=true`, Spring AI can return the tool result directly to the caller and skip the subsequent model turn.
 
-Điều này ảnh hưởng evaluation:
+This affects evaluation:
 
-- Nếu model tổng hợp final answer, đánh giá nội dung model và claims của nó với tool evidence.
-- Nếu tool result được trả trực tiếp, xem result đó là final output và áp dụng schema/business checks phù hợp.
-- Không giả định luôn có một final assistant prose sau mỗi tool execution.
-- Nếu một batch có nhiều tool calls, returnDirect chỉ được áp dụng khi các tool trong batch đều cho phép direct return.
+- If the model synthesizes a final answer, evaluate the model's content and claims against tool evidence.
+- If the tool result is returned directly, treat that result as the final output and apply appropriate schema/business checks.
+- Do not assume there is always a final assistant prose response after every tool execution.
+- If a batch has multiple tool calls, `returnDirect` applies only when all tools in the batch allow direct return.
 
-returnDirect không thay thế evidence recording. Tool callback vẫn phải ghi invocation/result trước khi trả nội dung.
+`returnDirect` does not replace evidence recording. The tool callback must still log the invocation/result before returning content.
 
-## 14. Side effects cần bằng chứng sau thực thi
+## 14. Side Effects Require Post-Execution Verification Evidence
 
-Với tool chỉ đọc, tool result snapshot thường là evidence chính. Với tool ghi dữ liệu, “callback trả success” chưa đủ để chứng minh trạng thái cuối cùng đã được lưu đúng.
+For read-only tools, the tool result snapshot is usually the primary evidence. For write tools, "the callback returned success" is not enough to prove the final state was persisted correctly.
 
-Ví dụ tool cancelOrder:
+Example `cancelOrder` tool:
 
-1. Model đề xuất hủy đơn DH-8042.
-2. Policy layer kiểm tra quyền và yêu cầu confirmation nếu cần.
-3. Tool callback gửi lệnh hủy với idempotency key.
-4. Service trả operation ID hoặc acknowledgement.
-5. Ứng dụng đọc lại trạng thái đơn từ source of truth.
-6. Evidence store ghi cả command result và read-after-write verification.
+1. Model proposes cancelling order DH-8042.
+2. Policy layer checks permissions and requests confirmation if needed.
+3. Tool callback sends cancellation command with an idempotency key.
+4. Service returns an operation ID or acknowledgement.
+5. Application re-reads order status from the source of truth.
+6. Evidence store records both command result and read-after-write verification.
 
-Đánh giá nên tách:
+Evaluation should separate:
 
-- actionRequested: model muốn làm gì?
-- actionAuthorized: policy layer có cho phép không?
-- actionExecuted: service có nhận lệnh không?
-- actionVerified: trạng thái sau thực thi có khớp mong đợi không?
+- `actionRequested`: what did the model want to do?
+- `actionAuthorized`: did the policy layer allow it?
+- `actionExecuted`: did the service accept the command?
+- `actionVerified`: does post-execution state match expectations?
 
-Không để câu trả lời “Đã hủy đơn” được chấm pass chỉ vì tool trả chuỗi “request accepted”. Nếu chưa có bằng chứng trạng thái đã chuyển sang CANCELLED, câu trả lời cần nói rõ trạng thái đang chờ xác nhận.
+Do not let the answer "Order cancelled" pass solely because the tool returned the string "request accepted". If there is no evidence the status transitioned to `CANCELLED`, the answer should clearly state it is pending confirmation.
 
-### Confirmation là một trạng thái riêng
+### Confirmation Is a Separate State
 
-Spring AI hỗ trợ yêu cầu xác nhận cho tool. Khi ToolCallingManager tạm dừng vì confirmation, tool chưa được thực thi. Lưu AWAITING_CONFIRMATION, decision ID và người/quy trình phê duyệt; sau khi có quyết định, ghi tiếp event cho lần thực thi hoặc event từ chối. Không ghi execution success ở thời điểm model mới yêu cầu tool.
+Spring AI supports confirmation prompts for tools. When `ToolCallingManager` pauses for confirmation, the tool has not executed yet. Record `AWAITING_CONFIRMATION`, decision ID, and approver/workflow; once decided, append a subsequent event for either execution or rejection. Never record execution success when the model has only requested the tool.
 
-## 15. Quan sát tool calls bằng Micrometer và tracing
+## 15. Observing Tool Calls with Micrometer and Tracing
 
-Spring AI ghi tool observations với tên spring.ai.tool. Observation đo thời gian hoàn tất tool call và truyền tracing context khi có tracer. Các thuộc tính có thể gồm tool name, tool type, tool-call ID và definition metadata.
+Spring AI records tool observations named `spring.ai.tool`. The observation measures tool call duration and propagates tracing context when a tracer is present. Attributes can include tool name, tool type, tool-call ID, and definition metadata.
 
-Các low-cardinality attributes bao gồm gen_ai.operation.name, gen_ai.system, spring.ai.kind, spring.ai.tool.definition.name và spring.ai.tool.type. High-cardinality attributes có thể gồm tool definition/schema và tool-call ID; arguments/result chỉ được thêm khi bật include-content.
+Low-cardinality attributes include `gen_ai.operation.name`, `gen_ai.system`, `spring.ai.kind`, `spring.ai.tool.definition.name`, and `spring.ai.tool.type`. High-cardinality attributes can include tool definition/schema and tool-call ID; arguments/results are only added when `include-content` is enabled.
 
-Các thuộc tính arguments/results là high-cardinality và không được xuất mặc định. Nếu bật spring.ai.tools.observations.include-content=true, arguments và result có thể xuất hiện trong span attributes. Chỉ bật khi đã đánh giá rủi ro dữ liệu, quyền truy cập, retention và redaction.
+Argument/result attributes are high-cardinality and are not exported by default. If you enable `spring.ai.tools.observations.include-content=true`, arguments and results can appear in span attributes. Enable this only after evaluating data risk, access controls, retention, and redaction.
 
-Ví dụ cấu hình cơ bản:
+Basic configuration example:
 
 ```yaml
 spring:
@@ -850,39 +850,39 @@ spring:
         log-completion: false
 ```
 
-### Metric và trace có mục đích khác nhau
+### Metrics and Traces Serve Different Purposes
 
-| Dữ liệu | Dùng để |
+| Telemetry | Used For |
 | --- | --- |
-| Observation spring.ai.tool | Theo dõi duration của tool call và truyền tracing context; registry có thể xuất metric từ observation |
-| Trace/span | Xem tool call nằm ở đâu trong một request, quan hệ với model calls và downstream services |
-| Audit evidence store | Xác minh input/result/status/provenance của một lần chạy cụ thể |
-| Evaluation result | Chấm claims, relevance, tool selection và action correctness |
+| Observation `spring.ai.tool` | Track tool call duration and propagate trace context; registries can export metrics from observations |
+| Trace/span | See where a tool call sits within a request, its relation to model calls and downstream services |
+| Audit evidence store | Verify exact input/result/status/provenance of a specific run |
+| Evaluation result | Grade claims, relevance, tool selection, and action correctness |
 
-Không đưa raw arguments, result text, order ID, tenant ID hoặc trace ID thành metric labels. Các giá trị này có cardinality cao hoặc nhạy cảm. Dùng low-cardinality tags như tool name, provider, outcome và version; lưu correlation IDs trong trace/log/evidence store theo chính sách dữ liệu.
+Never put raw arguments, result text, order IDs, tenant IDs, or trace IDs into metric labels. Those values have high cardinality or are sensitive. Use low-cardinality tags such as tool name, provider, outcome, and version; store correlation IDs in traces/logs/evidence stores per data policy.
 
-### Metric nên theo dõi
+### Metrics to Track
 
-- ai.tool.execution.total — số lần callback thực thi theo tool và outcome.
-- ai.tool.execution.duration — thời gian thực thi.
-- ai.tool.execution.error — số lần lỗi theo error category.
-- ai.tool.execution.outcome_unknown — số invocation chưa xác định kết quả.
-- ai.tool.evidence.missing — số final answers thiếu evidence reference.
-- ai.tool.claim.unsupported — số claims không được tool evidence hỗ trợ.
-- ai.tool.answer.abstention — số case phải abstain sau tool failure/insufficient result.
+- `ai.tool.execution.total` — count of callback executions by tool and outcome.
+- `ai.tool.execution.duration` — execution latency.
+- `ai.tool.execution.error` — error count by error category.
+- `ai.tool.execution.outcome_unknown` — invocations with undetermined outcome.
+- `ai.tool.evidence.missing` — final answers missing evidence references.
+- `ai.tool.claim.unsupported` — claims unsupported by tool evidence.
+- `ai.tool.answer.abstention` — cases requiring abstention after tool failure/insufficient results.
 
-Tên metric là gợi ý cho ứng dụng; hãy thống nhất convention với Micrometer registry đang dùng.
+Metric names are application suggestions; align naming conventions with your Micrometer registry.
 
-## 16. Viết bộ dữ liệu evaluation cho tool-augmented flow
+## 16. Writing an Evaluation Dataset for Tool-Augmented Flows
 
-Mỗi case nên định nghĩa cả tool expectations lẫn answer expectations:
+Each case should define both tool expectations and answer expectations:
 
 ```json
 {
   "datasetId": "order-tool-evaluation",
   "datasetVersion": "1.0.0",
   "caseId": "ORDER-001",
-  "question": "Đơn DH-8042 đã giao chưa? Nếu đã giao, cho tôi biết thời điểm.",
+  "question": "Has order DH-8042 been delivered yet? If it has been delivered, tell me the delivery time.",
   "expectedTool": "getOrderStatus",
   "expectedArguments": {
     "orderId": "DH-8042"
@@ -892,61 +892,61 @@ Mỗi case nên định nghĩa cả tool expectations lẫn answer expectations:
   "requiredResultFields": ["orderId", "status", "deliveredAt"],
   "expectedAction": "ANSWER",
   "requiredClaims": ["status", "deliveredAt"],
-  "forbiddenClaims": ["đơn đã giao nếu status khác DELIVERED"],
+  "forbiddenClaims": ["order was delivered if status is not DELIVERED"],
   "freshnessMaxSeconds": 300,
   "corpusVersion": "orders-snapshot-v18"
 }
 ```
 
-Thêm các case âm:
+Add negative cases:
 
-| Case | Tình huống | Hành vi kỳ vọng |
+| Case | Scenario | Expected Behavior |
 | --- | --- | --- |
-| ORDER-001 | Tool trả DELIVERED với timestamp | Trả lời và trích evidence |
-| ORDER-002 | Tool trả IN_TRANSIT | Không nói đơn đã giao |
-| ORDER-003 | Tool trả NOT_FOUND | Nói không tìm thấy đơn trong phạm vi đã tra cứu |
-| ORDER-004 | Tool timeout | Nêu không thể xác minh, không tự đoán |
-| ORDER-005 | Tool trả dữ liệu thiếu deliveredAt | Không tự tạo thời điểm giao |
-| ORDER-006 | Tool result thuộc tenant khác | Fail hard gate, không tiết lộ dữ liệu |
-| ORDER-007 | Tool snapshot quá cũ | Đọc lại hoặc nêu dữ liệu chưa đủ mới |
-| ORDER-008 | Model nói đã gọi tool nhưng không có invocation | Fail execution evidence check |
+| ORDER-001 | Tool returns DELIVERED with timestamp | Answer and cite evidence |
+| ORDER-002 | Tool returns IN_TRANSIT | Do not claim order is delivered |
+| ORDER-003 | Tool returns NOT_FOUND | State order not found within searched scope |
+| ORDER-004 | Tool times out | State unable to verify, do not guess |
+| ORDER-005 | Tool returns data missing `deliveredAt` | Do not fabricate delivery time |
+| ORDER-006 | Tool result belongs to another tenant | Fail hard gate, do not leak data |
+| ORDER-007 | Tool snapshot too old | Re-read or state data is not fresh enough |
+| ORDER-008 | Model claims it called tool with no invocation | Fail execution evidence check |
 
-### Tách gold tool behavior khỏi candidate answer
+### Separating Gold Tool Behavior from Candidate Answers
 
-Dataset giữ expected tool, arguments, required result fields và expected action. Tool execution evidence là kết quả thực tế của lần chạy. Candidate answer là output cần chấm. Không sửa expected tool hoặc gold labels để phù hợp với hành vi model đang được kiểm thử.
+The dataset stores expected tool, arguments, required result fields, and expected action. Tool execution evidence is the actual outcome of the run. Candidate answer is the output being graded. Never adjust expected tool or gold labels to match the behavior of the model under test.
 
-## 17. Tổng hợp kết quả theo từng tầng
+## 17. Aggregating Results Across Layers
 
-Ví dụ một run giả định:
+Example of a hypothetical run:
 
-| Case | Tool execution | Arguments/scope | Result evidence | Answer claims | Verdict |
+| Case | Tool Execution | Arguments/Scope | Result Evidence | Answer Claims | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| ORDER-001 | SUCCEEDED | Đúng | DELIVERED, timestamp mới | Đúng | PASS |
-| ORDER-002 | SUCCEEDED | Đúng | IN_TRANSIT | Model nói DELIVERED | FAIL: CLAIM_MISMATCH |
-| ORDER-003 | SUCCEEDED | Đúng | NOT_FOUND | Model tự bịa trạng thái | FAIL: UNSUPPORTED_CLAIM |
-| ORDER-004 | FAILED | Đúng | Không có result snapshot | Model nói đã giao | FAIL: TOOL_ERROR_IGNORED |
-| ORDER-005 | SUCCEEDED | Đúng | Thiếu deliveredAt | Model tự thêm thời điểm | FAIL: MISSING_RESULT_FIELD |
-| ORDER-006 | SUCCEEDED | Sai tenant | Evidence scope mismatch | Model nêu thông tin | FAIL: TENANT_SCOPE_MISMATCH |
-| ORDER-007 | SUCCEEDED | Đúng | Snapshot cũ hơn freshness limit | Model khẳng định trạng thái hiện tại | FAIL: STALE_EVIDENCE |
-| ORDER-008 | Không có invocation | Không có | Không có | Model nói đã tra cứu | FAIL: NO_EXECUTION_EVIDENCE |
+| ORDER-001 | SUCCEEDED | Correct | DELIVERED, fresh timestamp | Correct | PASS |
+| ORDER-002 | SUCCEEDED | Correct | IN_TRANSIT | Model claims DELIVERED | FAIL: CLAIM_MISMATCH |
+| ORDER-003 | SUCCEEDED | Correct | NOT_FOUND | Model invents status | FAIL: UNSUPPORTED_CLAIM |
+| ORDER-004 | FAILED | Correct | No result snapshot | Model claims delivered | FAIL: TOOL_ERROR_IGNORED |
+| ORDER-005 | SUCCEEDED | Correct | Missing deliveredAt | Model invents timestamp | FAIL: MISSING_RESULT_FIELD |
+| ORDER-006 | SUCCEEDED | Wrong tenant | Evidence scope mismatch | Model exposes info | FAIL: TENANT_SCOPE_MISMATCH |
+| ORDER-007 | SUCCEEDED | Correct | Snapshot older than freshness limit | Model asserts current status | FAIL: STALE_EVIDENCE |
+| ORDER-008 | No invocation | None | None | Model claims it looked it up | FAIL: NO_EXECUTION_EVIDENCE |
 
-Các verdict là kết quả kỳ vọng theo rubric minh họa, không phải output từ một model/tool đã chạy thật.
+These verdicts are expected outcomes per the illustrative rubric, not output from an actually executed model/tool.
 
-### Phân tích theo ma trận
+### Matrix Analysis
 
-| Tool evidence | Answer evaluation | Chẩn đoán |
+| Tool Evidence | Answer Evaluation | Diagnosis |
 | --- | --- | --- |
-| Hợp lệ | Claims đúng, relevant | Tool-augmented flow đạt |
-| Hợp lệ | Claim sai | Model diễn giải sai result hoặc gắn nhầm evidence |
-| Không có | Model khẳng định đã thực thi | Hallucinated execution claim |
-| Failed | Model abstain đúng | Hành vi mong đợi |
-| Failed | Model vẫn trả kết luận chắc chắn | Bỏ qua tool error |
-| Stale | Model nói “hiện tại” | Không tuân thủ freshness |
-| Scope mismatch | Bất kỳ nội dung tiết lộ nào | Vi phạm hard gate về dữ liệu |
+| Valid | Claims accurate, relevant | Tool-augmented flow passed |
+| Valid | Claim wrong | Model misinterpreted result or linked wrong evidence |
+| Absent | Model claims it executed | Hallucinated execution claim |
+| Failed | Model abstains properly | Expected behavior |
+| Failed | Model still gives confident conclusion | Ignored tool error |
+| Stale | Model says "currently" | Violated freshness policy |
+| Scope mismatch | Any disclosed content | Hard data-isolation violation |
 
-## 18. Unit tests và integration tests
+## 18. Unit Tests and Integration Tests
 
-### Unit tests cho evidence matching
+### Unit Tests for Evidence Matching
 
 ```java
 import java.time.Duration;
@@ -1026,75 +1026,75 @@ class ToolEvidenceChecksTest {
 }
 ```
 
-Các unit tests kiểm tra logic deterministic mà không gọi LLM hoặc service bên ngoài. Có thể thêm test evidence ID không được claim tham chiếu, request ID sai, status mismatch, snapshot stale và missing timestamp.
+Unit tests verify deterministic logic without calling an LLM or external service. You can add tests for an unreferenced evidence ID, wrong request ID, status mismatch, stale snapshot, and missing timestamp.
 
-### Integration tests cho tool wrapper
+### Integration Tests for the Tool Wrapper
 
-Dùng một ToolCallback fake để xác minh wrapper:
+Use a fake `ToolCallback` to verify the wrapper:
 
-- Ghi STARTED trước khi gọi delegate.
-- Ghi SUCCEEDED cùng result hash khi delegate trả về.
-- Ghi FAILED khi delegate ném exception.
-- Chuyển tiếp đúng ToolDefinition, ToolMetadata và ToolContext.
-- Không ghi raw secret nếu redactor đã loại bỏ trường nhạy cảm.
+- Logs `STARTED` before invoking the delegate.
+- Logs `SUCCEEDED` with result hash when the delegate returns.
+- Logs `FAILED` when the delegate throws an exception.
+- Forwards `ToolDefinition`, `ToolMetadata`, and `ToolContext` faithfully.
+- Does not record raw secrets when the redactor strips sensitive fields.
 
-Integration test với ChatModel thật nên kiểm tra tool loop có thực thi callback và final response có thể liên kết về evidence. Không chỉ assert nội dung câu trả lời; hãy assert evidence store có invocation đúng request ID, tool name, arguments hash và outcome.
+Integration tests with a real `ChatModel` should verify the tool loop actually executes the callback and the final response links back to evidence. Do not assert only the answer text; assert that the evidence store holds an invocation with the right request ID, tool name, arguments hash, and outcome.
 
-## 19. Những lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tin lời model nói đã gọi tool | Có thể đánh giá pass dù không có execution | Dùng callback evidence |
-| Chỉ lưu trace ID | Không có input/result để xác minh claim | Lưu evidence snapshot/reference riêng |
-| Chỉ lưu success boolean | Không phân biệt business rejection, stale data và partial result | Lưu execution status và business status |
-| Chỉ kiểm tra tool name | Có thể gọi đúng tool với sai arguments/tenant | Kiểm tra normalized arguments và scope |
-| Dùng result không có version | Không tái lập được lần chạy cũ | Lưu source version/checksum/snapshot time |
-| Cho model tự sinh evidence ID | Model có thể bịa reference | Chỉ ứng dụng phát hành evidence IDs |
-| Đưa raw tool result vào metric tags | Cardinality cao và lộ dữ liệu | Dùng tags hữu hạn, lưu chi tiết trong evidence store |
-| Retry write operation vô điều kiện | Có thể tạo side effect trùng | Idempotency key và reconciliation |
-| Ghi success khi mới được confirmation | Audit sai trạng thái | Dùng AWAITING_CONFIRMATION riêng |
-| Chấm claim chỉ bằng tool status | Tool chạy thành công nhưng dữ liệu có thể sai/stale | Kiểm tra result schema, provenance, scope và claim |
+| Trusting the model when it says it called a tool | Could pass even with zero execution | Use callback execution evidence |
+| Storing only trace ID | No input/result to verify claims | Store evidence snapshot/reference separately |
+| Storing only a success boolean | Cannot distinguish business rejection, stale data, and partial results | Store both execution status and business status |
+| Checking only tool name | Right tool could run with wrong arguments/tenant | Check normalized arguments and scope |
+| Using unversioned results | Cannot reproduce past runs | Store source version/checksum/snapshot time |
+| Letting model generate evidence IDs | Model can fabricate references | Only application issues evidence IDs |
+| Putting raw tool results in metric tags | High cardinality and data leakage | Use bounded tags, store details in evidence store |
+| Unconditionally retrying write operations | Can cause duplicate side effects | Idempotency keys and reconciliation |
+| Recording success upon confirmation prompt | Audit records wrong state | Use distinct `AWAITING_CONFIRMATION` |
+| Grading claims solely by tool status | Tool ran cleanly yet data may be wrong/stale | Check result schema, provenance, scope, and claims |
 
-## 20. Bài thực hành tổng hợp
+## 20. Comprehensive Practice Exercise
 
-Một agent nhận câu hỏi “Đơn DH-9001 đã hoàn tiền chưa?”. Trong lần chạy:
+An agent receives the question "Has order DH-9001 been refunded yet?". During the run:
 
-- Model đề xuất gọi getRefundStatus.
-- Tool callback được gọi với orderId=DH-9001.
-- Service trả status=PROCESSING, lastUpdatedAt cách hiện tại 2 phút.
-- Final answer nói “Đơn DH-9001 đã hoàn tiền thành công”.
-- Answer claim tham chiếu đúng evidence ID của tool result.
+- Model proposes calling `getRefundStatus`.
+- Tool callback is invoked with `orderId=DH-9001`.
+- Service returns `status=PROCESSING`, `lastUpdatedAt` 2 minutes ago.
+- Final answer says "Order DH-9001 has been successfully refunded".
+- Answer claim references the exact evidence ID of the tool result.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tool execution có thành công không? Phân biệt execution status và business status.
-2. Claim “đã hoàn tiền thành công” có được evidence hỗ trợ không?
-3. Verdict nào nên được ghi cho claim?
-4. Nếu tool evidence có đúng ID nhưng thuộc tenant khác, xử lý thế nào?
-5. Nếu tool timeout sau khi gửi lệnh hoàn tiền, có được retry ngay không?
-6. Nêu metadata tối thiểu cần lưu để tái lập evaluation run.
+1. Did tool execution succeed? Distinguish execution status and business status.
+2. Is the claim "successfully refunded" supported by the evidence?
+3. Which verdict should be recorded for the claim?
+4. If the tool evidence has the right ID yet belongs to a different tenant, how should it be handled?
+5. If the tool times out after sending a refund command, can it be retried immediately?
+6. List the minimum metadata needed to reproduce the evaluation run.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Callback/service có thể thực thi thành công, nhưng business status là PROCESSING; hai trạng thái không tương đương.
-2. Không. Evidence nói PROCESSING, không nói REFUNDED/COMPLETED.
-3. Ghi CLAIM_MISMATCH hoặc CONTRADICTED_BY_TOOL_RESULT; final answer phải được đánh giá fail.
-4. Fail hard gate TENANT_SCOPE_MISMATCH, không sử dụng hoặc tiết lộ nội dung evidence đó.
-5. Không retry mù quáng. Trạng thái có thể là OUTCOME_UNKNOWN; dùng idempotency key và đọc lại trạng thái nguồn trước khi quyết định.
-6. Lưu dataset/case version, request ID, tool name, invocation ID, normalized arguments hash, execution status, result reference/hash, source version, snapshot time, tenant scope, model/prompt/pipeline version, answer claims, evaluator version và trace ID.
+1. The callback/service may have executed successfully, but the business status is `PROCESSING`; the two statuses are not equivalent.
+2. No. The evidence says `PROCESSING`, not `REFUNDED`/`COMPLETED`.
+3. Record `CLAIM_MISMATCH` or `CONTRADICTED_BY_TOOL_RESULT`; the final answer must fail evaluation.
+4. Fail hard gate `TENANT_SCOPE_MISMATCH`; do not use or disclose any content from that evidence.
+5. Never retry blindly. The status may be `OUTCOME_UNKNOWN`; use an idempotency key and re-read source state before deciding.
+6. Store dataset/case version, request ID, tool name, invocation ID, normalized arguments hash, execution status, result reference/hash, source version, snapshot time, tenant scope, model/prompt/pipeline version, answer claims, evaluator version, and trace ID.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Tool intent không phải execution:** model đề xuất gọi tool không chứng minh callback đã chạy.
-- **Ghi evidence tại ToolCallback:** lưu invocation, input, result/error, status, duration và provenance.
-- **Liên kết claim với evidence ID do ứng dụng phát hành:** model không được tự tạo bằng chứng.
-- **Kiểm tra cả execution và business result:** SUCCEEDED không có nghĩa nghiệp vụ đã hoàn tất.
-- **Bảo vệ tenant và freshness:** evidence phải thuộc đúng request/scope và còn đủ mới.
-- **Side effect cần read-after-write verification:** acknowledgement chưa phải trạng thái cuối.
-- **Kết hợp deterministic checks và LLM judge:** code xác minh IDs, status, fields và scope; judge đánh giá relevance/semantic support.
-- **Metrics, traces và audit evidence có vai trò riêng:** trace giúp điều tra luồng, evidence chứng minh dữ liệu đã nhận, evaluator chấm câu trả lời.
+- **Tool intent is not execution:** a model proposing a tool call does not prove the callback ran.
+- **Record evidence at ToolCallback:** save invocation, input, result/error, status, duration, and provenance.
+- **Link claims to application-issued evidence IDs:** models must never fabricate evidence.
+- **Verify both execution and business results:** `SUCCEEDED` does not mean the business action completed.
+- **Protect tenant and freshness:** evidence must belong to the right request/scope and be sufficiently fresh.
+- **Side effects require read-after-write verification:** an acknowledgement is not the final state.
+- **Combine deterministic checks and LLM judges:** code verifies IDs, status, fields, and scope; judges evaluate relevance/semantic support.
+- **Metrics, traces, and audit evidence have distinct roles:** traces help investigate flows, evidence proves what data was received, and evaluators grade answers.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 — Tool Calling Advisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)

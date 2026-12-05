@@ -1,83 +1,83 @@
-# Không che giấu phạm vi search trong abstraction Repository của Spring LDAP
+# Never Hide Search Scope in Spring LDAP Repository Abstractions
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả chính xác một LDAP search bằng **base DN, search scope và filter**, thay vì chỉ nói “tìm theo tên người dùng”.
-2. Giải thích vì sao một phương thức Repository nhìn giống truy vấn cơ sở dữ liệu quan hệ có thể tìm sai nhánh LDAP, trả về nhiều entry, hoặc bỏ sót dữ liệu.
-3. Thiết kế hợp đồng Repository/service để **người gọi biết phạm vi tìm kiếm**, và chỉ cho phép các vùng directory được phê duyệt.
-4. Sử dụng `@Query`, `LdapQueryBuilder`, `LdapRepository` và `LdapTemplate` đúng vai trò để thể hiện base, scope, filter và giới hạn truy vấn.
-5. Viết kiểm thử chứng minh phạm vi search, xử lý kết quả trùng, giới hạn tài nguyên và quyền truy cập hoạt động đúng.
+1. Precisely describe an LDAP search by its **base DN, search scope, and filter**, instead of merely saying "search by username".
+2. Explain why a Repository method that looks like a relational database query can search the wrong LDAP branch, return multiple entries, or miss data.
+3. Design Repository/service contracts so **callers know the search scope** and only approved directory regions are permitted.
+4. Use `@Query`, `LdapQueryBuilder`, `LdapRepository`, and `LdapTemplate` in their proper roles to express base, scope, filter, and query limits.
+5. Write tests proving that search scope, duplicate results, resource limits, and access controls behave correctly.
 
-> **Thông điệp chính:** Repository giúp che giấu chi tiết thực thi LDAP, nhưng **không được che giấu phạm vi dữ liệu mà thao tác tìm kiếm có thể truy cập**. Base DN và search scope là một phần của ý nghĩa nghiệp vụ; một phương thức chỉ tên là `findByUid` chưa trả lời được “tìm uid này ở đâu?”.
+> **Key message:** Repositories hide LDAP execution mechanics, yet **must never hide the data scope that a search operation can access**. Base DN and search scope are part of the business semantics; a method simply named `findByUid` does not answer "where is this uid searched?".
 
-## 1. Tình huống: cùng một `uid`, kết quả khác nhau theo phạm vi
+## 1. Scenario: Same `uid`, Different Results by Scope
 
-Giả sử directory có cấu trúc sau. `ContextSource` được cấu hình với base DN `dc=example,dc=org`; tất cả DN mà ứng dụng truyền vào trong ví dụ là **tương đối** so với base đó.
+Suppose a directory has the following structure. `ContextSource` is configured with base DN `dc=example,dc=org`; all DNs passed by the application in the example are **relative** to that base.
 
 ```text
 dc=example,dc=org                     <-- ContextSource base
 ├── ou=people
-│   ├── uid=lan                       <-- Người ở ngay dưới ou=people
+│   ├── uid=lan                       <-- Person directly under ou=people
 │   └── ou=engineering
-│       └── uid=lan                   <-- Người cùng uid ở nhánh con
+│       └── uid=lan                   <-- Person with same uid in child branch
 └── ou=service-accounts
-    └── uid=lan                       <-- Tài khoản dịch vụ cùng uid
+    └── uid=lan                       <-- Service account with same uid
 ```
 
-Giả sử cả ba entry đều có attribute `uid: lan` và thuộc object class `inetOrgPerson`. Filter `(uid=lan)` chỉ thể hiện **điều kiện trên attribute**, không chỉ ra nên tìm ở đâu trong cây.
+Suppose all three entries have `uid: lan` and belong to object class `inetOrgPerson`. The filter `(uid=lan)` only expresses an **attribute condition**, not where in the tree to search.
 
-| Base DN (tương đối) | Scope | Kết quả dự kiến với `(uid=lan)` |
+| Base DN (Relative) | Scope | Expected Result for `(uid=lan)` |
 | --- | --- | --- |
-| `ou=people` | `OBJECT` | Không có entry khớp (chính entry OU không có uid này) |
+| `ou=people` | `OBJECT` | No matching entries (the OU entry itself lacks this uid) |
 | `ou=people` | `ONELEVEL` | `uid=lan,ou=people` |
-| `ou=people` | `SUBTREE` | `uid=lan,ou=people` **và** `uid=lan,ou=engineering,ou=people` |
+| `ou=people` | `SUBTREE` | `uid=lan,ou=people` **and** `uid=lan,ou=engineering,ou=people` |
 | `ou=engineering,ou=people` | `ONELEVEL` | `uid=lan,ou=engineering,ou=people` |
 | `ou=service-accounts` | `SUBTREE` | `uid=lan,ou=service-accounts` |
-| DN rỗng (chính gốc đã cấu hình trong `ContextSource`) | `SUBTREE` | Cả ba entry dưới `dc=example,dc=org` |
+| Empty DN (the root configured in `ContextSource`) | `SUBTREE` | All three entries under `dc=example,dc=org` |
 
-Dòng cuối minh họa rủi ro tìm quá rộng: **khi `ContextSource` đã có base**, không truyền lặp lại hậu tố `dc=example,dc=org` vào một search base tương đối. Muốn tìm toàn bộ cây trong ngữ cảnh này, search base tương đối là DN rỗng.
+The last row illustrates the risk of searching too broadly: **when `ContextSource` already has a base**, never repeat the `dc=example,dc=org` suffix in a relative search base. To search the entire tree in that context, the relative search base is an empty DN.
 
-Kết luận từ ví dụ: cùng một filter nhưng có thể nhận 0, 1 hoặc nhiều entry. Vì vậy, ý nghĩa của truy vấn **không thể tách rời khỏi base DN và search scope**.
+Conclusion from the example: the exact same filter can return 0, 1, or many entries. Therefore, a query's meaning **cannot be separated from its base DN and search scope**.
 
-## 2. Một LDAP search gồm những gì?
+## 2. What Makes Up an LDAP Search?
 
-Hãy xem một search như một **hợp đồng** gồm các thành phần sau:
+Treat a search as a **contract** made up of the following components:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 | --- | --- | --- |
-| `ContextSource` base | Các DN tương đối được neo vào gốc directory nào? | `dc=example,dc=org` |
-| Search base | Bắt đầu tìm ở nhánh nào trong gốc trên? | `ou=people` |
-| Search scope | Chỉ entry gốc, con trực tiếp hay toàn bộ cây con? | `ONELEVEL` |
-| Search filter | Entry cần có những attribute/giá trị gì? | `(&(objectClass=inetOrgPerson)(uid=lan))` |
-| Giới hạn | Một truy vấn tối đa bao nhiêu entry, trong bao lâu? | `countLimit=50`, `timeLimit=2000` |
-| Attribute trả về | Cần lấy trường nào để tránh truy xuất thừa? | `uid`, `cn`, `mail` |
-| Danh tính truy cập | Bind bằng tài khoản nào và ACL cho phép thấy gì? | Service account chỉ có quyền đọc nhánh people |
+| `ContextSource` base | Which directory root are relative DNs anchored to? | `dc=example,dc=org` |
+| Search base | Which branch under that root does the search start from? | `ou=people` |
+| Search scope | Base entry only, direct children, or entire subtree? | `ONELEVEL` |
+| Search filter | Which attributes/values must matching entries have? | `(&(objectClass=inetOrgPerson)(uid=lan))` |
+| Limits | At most how many entries and for how long? | `countLimit=50`, `timeLimit=2000` |
+| Returning attributes | Which fields are needed to avoid over-fetching? | `uid`, `cn`, `mail` |
+| Access identity | Which account binds and what do ACLs expose? | Service account with read access only to people branch |
 
-**Search scope** của Spring LDAP nằm trong enum `org.springframework.ldap.query.SearchScope`:
+Spring LDAP's **search scope** is defined in `org.springframework.ldap.query.SearchScope`:
 
-- `OBJECT`: chỉ xét entry tại search base.
-- `ONELEVEL`: chỉ xét các entry **con trực tiếp** của search base; không xét chính base hoặc các cháu sâu hơn.
-- `SUBTREE`: xét cả base lẫn các entry bên dưới ở mọi độ sâu.
+- `OBJECT`: examines only the entry at the search base.
+- `ONELEVEL`: examines only **direct children** of the search base; does not inspect the base itself or deeper grandchildren.
+- `SUBTREE`: examines both the base and all entries below it at any depth.
 
-Không nhầm scope với filter: `(objectClass=inetOrgPerson)` lọc *loại entry*, còn `ONELEVEL` giới hạn *độ sâu*. Một filter có `ou=engineering` không đương nhiên thu hẹp search base; một filter chỉ kiểm tra attribute không thay thế được ràng buộc vị trí trong cây.
+Do not confuse scope with filters: `(objectClass=inetOrgPerson)` filters *entry types*, whereas `ONELEVEL` bounds *depth*. A filter containing `ou=engineering` does not automatically narrow the search base; an attribute-only filter cannot replace a structural tree-position constraint.
 
-### Ba cấp base dễ bị nhầm
+### Three easily confused base levels
 
-**Cấp kết nối**: `ContextSource` có thể cấu hình `base=dc=example,dc=org`. Khi đã có base, các thao tác Spring LDAP thường nhận DN tương đối theo gốc này.
+**Connection level**: `ContextSource` can configure `base=dc=example,dc=org`. Once configured, Spring LDAP operations typically accept DNs relative to this root.
 
-**Cấp ánh xạ entity**: `@Entry(base = "ou=people", objectClasses = ...)` mô tả vị trí và loại entry ODM quản lý. Đây là metadata của mapping; không nên suy diễn mọi phương thức tùy biến đều có cùng phạm vi chỉ từ tên lớp.
+**Entity mapping level**: `@Entry(base = "ou=people", objectClasses = ...)` describes the location and entry types managed by ODM. This is mapping metadata; do not infer from the class name alone that every custom method shares that exact scope.
 
-**Cấp một truy vấn**: `@Query(base = "...", searchScope = ...)` hoặc `LdapQueryBuilder.query().base(...).searchScope(...)` thể hiện cụ thể vị trí/độ sâu cho search đó.
+**Per-query level**: `@Query(base = "...", searchScope = ...)` or `LdapQueryBuilder.query().base(...).searchScope(...)` explicitly sets the location and depth for that search.
 
-Khi phối hợp entity có `@Entry(base=...)` với truy vấn có base riêng, cần đối chiếu cách Spring Data LDAP và Spring LDAP ODM xử lý metadata **theo phiên bản đang dùng**. Để ví dụ truy vấn bên dưới minh bạch, entity chỉ khai báo `objectClasses`, còn **search base được đặt tường minh ở query**.
+When combining an entity with `@Entry(base=...)` and a query specifying its own base, verify how Spring Data LDAP and Spring LDAP ODM merge metadata **in your version**. To keep the query examples below transparent, the entity declares only `objectClasses`, while the **search base is specified explicitly on the query**.
 
-Nếu không nêu scope trong `LdapQuery`, `LdapTemplate` áp dụng cấu hình mặc định của nó (thông thường là `SUBTREE`). Nếu một dự án thay đổi cấu hình này, cùng mã gọi có thể cho tập kết quả khác. Đó là lý do các truy vấn nghiệp vụ nhạy với phạm vi nên chỉ rõ scope ngay trong hợp đồng.
+If scope is omitted in `LdapQuery`, `LdapTemplate` uses its configured default (typically `SUBTREE`). If a project changes that default, the exact same calling code can return a different result set. That is why scope-sensitive business queries should state their scope explicitly in the contract.
 
-## 3. Repository abstraction nên che giấu điều gì?
+## 3. What Should a Repository Abstraction Hide?
 
-Spring Data LDAP giúp khai báo interface thay cho viết nhiều đoạn gọi JNDI. Ví dụ:
+Spring Data LDAP lets you declare interfaces instead of writing repetitive JNDI calls. Example:
 
 ```java
 public interface PersonRepository extends LdapRepository<DirectoryPerson> {
@@ -85,21 +85,21 @@ public interface PersonRepository extends LdapRepository<DirectoryPerson> {
 }
 ```
 
-Chữ ký trên mô tả được **điều kiện attribute** nhưng không cho người dùng biết:
+This signature describes an **attribute condition** but tells the caller nothing about:
 
-- Nó tìm dưới `ou=people`, `ou=service-accounts` hay toàn bộ cây?
-- Nó chỉ tìm con trực tiếp (`ONELEVEL`) hay đi sâu vào các OU con (`SUBTREE`)?
-- Nếu có nhiều entry cùng uid trong các OU, API trả danh sách hay đòi một kết quả duy nhất?
-- Có giới hạn khối lượng truy vấn? Khi server từ chối/trả kết quả thiếu thì xử lý ra sao?
-- Nếu ứng dụng phục vụ nhiều tổ chức, ai được phép quyết định search base?
+- Does it search under `ou=people`, `ou=service-accounts`, or the entire tree?
+- Does it inspect only direct children (`ONELEVEL`) or descend into child OUs (`SUBTREE`)?
+- If multiple entries share the same uid across OUs, does the API return a list or demand a single result?
+- Are query volume limits enforced? How are server rejections or truncated results handled?
+- In a multi-organization application, who is permitted to choose the search base?
 
-Giao diện `findByUid` không tự động gây lỗi, nhưng **nguy hiểm khi tầng nghiệp vụ tưởng rằng nó luôn tìm trong một nhánh cố định**. Repository cũng kế thừa các thao tác như `findAll()`; vô tình phơi bày một Repository rộng ở controller có thể cho phép truy cập nhiều entry hơn mức nghiệp vụ dự định.
+A `findByUid` interface does not automatically break, yet it becomes **dangerous when the business layer assumes it always searches one fixed branch**. Repositories also inherit operations like `findAll()`; inadvertently exposing a broad Repository to controllers can allow access to far more entries than intended.
 
-Trừu tượng hóa tốt là trừu tượng giúp người gọi không quan tâm JNDI, cách escape LDAP filter và cách map ODM **nhưng vẫn thấy được ranh giới dữ liệu**, qua tên phương thức, kiểu tham số và tài liệu hợp đồng.
+A good abstraction shields callers from JNDI plumbing, LDAP filter escaping, and ODM mapping **while still keeping data boundaries visible** through method names, parameter types, and contract documentation.
 
-## 4. Cách 1: cố định phạm vi trong `@Query` và nói rõ ở tên phương thức
+## 4. Approach 1: Fix Scope in `@Query` and State It in the Method Name
 
-Giả sử `ContextSource` đã dùng gốc `dc=example,dc=org`, cùng một entity ánh xạ các person entry:
+Assume `ContextSource` already uses root `dc=example,dc=org`, with an entity mapping person entries:
 
 ```java
 package example.directory;
@@ -130,7 +130,7 @@ public class DirectoryPerson {
 }
 ```
 
-Đây là ODM entity của Spring LDAP; `@Id` nhập từ `org.springframework.ldap.odm.annotations` và có kiểu `javax.naming.Name`. `LdapRepository` chỉ có **một** type parameter là entity. Tài khoản bind, chứng thư TLS và cấu hình `ContextSource`/`LdapTemplate` được chuẩn bị ở tầng hạ tầng.
+This is a Spring LDAP ODM entity; `@Id` is imported from `org.springframework.ldap.odm.annotations` with type `javax.naming.Name`. `LdapRepository` takes **one** type parameter for the entity. Bind credentials, TLS certificates, and `ContextSource`/`LdapTemplate` configuration live at the infrastructure layer.
 
 ```java
 package example.directory;
@@ -142,7 +142,7 @@ import org.springframework.ldap.query.SearchScope;
 
 public interface PersonRepository extends LdapRepository<DirectoryPerson> {
 
-    // Chỉ entry ngay dưới ou=people.
+    // Only entries directly under ou=people.
     @Query(
         value = "(&(objectClass=inetOrgPerson)(uid=?0))",
         base = "ou=people",
@@ -152,7 +152,7 @@ public interface PersonRepository extends LdapRepository<DirectoryPerson> {
     )
     List<DirectoryPerson> findDirectPeopleByUid(String uid);
 
-    // Bao gồm cả các OU con của ou=people.
+    // Includes child OUs of ou=people.
     @Query(
         value = "(&(objectClass=inetOrgPerson)(uid=?0))",
         base = "ou=people",
@@ -164,40 +164,40 @@ public interface PersonRepository extends LdapRepository<DirectoryPerson> {
 }
 ```
 
-Ý nghĩa của hai phương thức có thể kiểm tra được bằng mắt và bằng test:
+The semantics of both methods can be verified by inspection and by tests:
 
-| Phương thức | Search base | Search scope | Với dữ liệu mục 1 |
+| Method | Search Base | Search Scope | With Section 1 Data |
 | --- | --- | --- | --- |
-| `findDirectPeopleByUid("lan")` | `ou=people` | `ONELEVEL` | Chỉ người ở con trực tiếp |
-| `findPeopleTreeByUid("lan")` | `ou=people` | `SUBTREE` | Người ở nhánh trực tiếp và OU con |
+| `findDirectPeopleByUid("lan")` | `ou=people` | `ONELEVEL` | Only direct child person |
+| `findPeopleTreeByUid("lan")` | `ou=people` | `SUBTREE` | People in direct branch and child OUs |
 
-Ở đây tên phương thức không chỉ nói *lọc gì* mà còn gợi rõ *tìm ở đâu*. Annotation xác nhận hợp đồng ở tầng kỹ thuật. `?0` là vị trí tham số đầu tiên; Spring Data LDAP thực hiện binding/escape giá trị để tránh biến các ký tự đặc biệt từ input thành cấu trúc filter.
+Here, the method names state not only *what to filter*, but also *where to search*. The annotation locks the contract at the technical layer. `?0` refers to the first parameter; Spring Data LDAP handles value binding/escaping so special characters in inputs cannot become filter syntax.
 
-Tuy vậy, chỉ tên phương thức **không phải** một cơ chế phân quyền. Một phương thức khác, chẳng hạn `findAll()` kế thừa từ repository, vẫn có hợp đồng phạm vi riêng. Vì thế, ở ranh giới API cho controller/use case, nên chỉ phơi bày các thao tác đã được giới hạn thay vì toàn bộ hạ tầng CRUD.
+However, a method name alone is **not** an authorization mechanism. Other methods, such as `findAll()` inherited from the repository, still carry their own scope contracts. Therefore, at the API boundary exposed to controllers or use cases, expose only tightly scoped operations rather than the full CRUD infrastructure.
 
-### Viết interface hướng nghiệp vụ
+### Writing a business-facing interface
 
 ```java
 package example.directory;
 
 import java.util.List;
 
-// Cổng mà tầng nghiệp vụ được phép gọi.
+// Port that the business layer is allowed to call.
 public interface PeopleDirectory {
     /**
-     * Tìm uid ở các entry con trực tiếp của ou=people,
-     * tương đối với ContextSource base dc=example,dc=org.
-     * Không tìm trong ou=engineering hoặc ou=service-accounts.
+     * Searches for uid among direct child entries of ou=people,
+     * relative to ContextSource base dc=example,dc=org.
+     * Does not search inside ou=engineering or ou=service-accounts.
      */
     List<DirectoryPerson> findDirectPeopleByUid(String uid);
 }
 ```
 
-Một implementation có thể ủy quyền cho `PersonRepository.findDirectPeopleByUid`. Phần thiết kế quan trọng là người gọi **chỉ phụ thuộc vào `PeopleDirectory`** và không tự suy diễn phạm vi từ cấu hình LDAP ẩn bên trong. Đặt repository kỹ thuật ở package hạ tầng và tránh inject nó trực tiếp vào controller giúp giảm khả năng vô tình gọi search quá rộng.
+An implementation can delegate to `PersonRepository.findDirectPeopleByUid`. The key design point is that callers **depend only on `PeopleDirectory`** and never infer scope from hidden internal LDAP configuration. Placing the technical repository in an infrastructure package and avoiding direct injection into controllers reduces the risk of accidentally calling overly broad searches.
 
-## 5. Cách 2: đưa phạm vi vào kiểu tham số khi có nhiều nhánh
+## 5. Approach 2: Put Scope into Parameter Types When Multiple Branches Exist
 
-Nếu người dùng chọn loại danh bạ, không nên truyền thẳng DN tùy ý từ request như `base=ou=...,dc=...`. Thay vào đó, mô hình hóa **các vùng tìm kiếm được phép** rồi ánh xạ chúng đến DN được quản lý ở server.
+If users choose a directory area, never pass an arbitrary DN straight from a request like `base=ou=...,dc=...`. Instead, model **allowed search regions** and map them to server-managed DNs.
 
 ```java
 package example.directory;
@@ -208,7 +208,7 @@ public enum PeopleArea {
 }
 ```
 
-Ví dụ service phía server dùng `LdapTemplate` và `LdapQueryBuilder`:
+Example server-side service using `LdapTemplate` and `LdapQueryBuilder`:
 
 ```java
 package example.directory;
@@ -224,7 +224,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class ScopedPeopleDirectory {
-    // Các DN này tương đối với ContextSource base dc=example,dc=org.
+    // These DNs are relative to ContextSource base dc=example,dc=org.
     private static final Map<PeopleArea, String> BASE_BY_AREA = Map.of(
         PeopleArea.STAFF, "ou=staff,ou=people",
         PeopleArea.CONTRACTORS, "ou=contractors,ou=people"
@@ -255,87 +255,87 @@ public class ScopedPeopleDirectory {
 }
 ```
 
-Với phương thức này:
+With this design:
 
-1. **Area là một lựa chọn có kiểm soát**, không phải chuỗi DN người dùng nhập. Hệ thống phải kiểm tra quyền chọn `STAFF` hoặc `CONTRACTORS` của người gọi trước khi thực hiện.
-2. `base` lấy từ map cố định; `ONELEVEL` bảo đảm không tự tìm sâu vào OU con.
-3. `uid` đi qua `.is(uid)` của builder, được xử lý như một **giá trị filter**, không dùng phép nối chuỗi filter.
-4. `countLimit` và `timeLimit` giới hạn tài nguyên của một search. Chúng không tạo ra phân trang hay thứ tự ổn định.
-5. `ldapTemplate.find(query, DirectoryPerson.class)` dùng ODM ánh xạ entry phù hợp; đây là lựa chọn khi search có base thay đổi theo input nghiệp vụ.
+1. **Area is a controlled selection**, not a user-supplied DN string. The system must still verify the caller is authorized to select `STAFF` or `CONTRACTORS` before running the query.
+2. `base` comes from a fixed map; `ONELEVEL` ensures it never descends into child OUs.
+3. `uid` passes through the builder's `.is(uid)`, handled as a **filter value** rather than filter string concatenation.
+4. `countLimit` and `timeLimit` bound resources for a single search. They do not create pagination or stable ordering.
+5. `ldapTemplate.find(query, DirectoryPerson.class)` uses ODM to map matching entries; this is appropriate when the search base varies with business inputs.
 
-Nếu muốn giữ cách gọi thông qua `LdapRepository`, cùng đối tượng `LdapQuery` có thể được đưa vào `repository.findAll(query)` vì `LdapRepository<T>` có API này. Điểm thiết kế không đổi: **tầng ứng dụng phải biết chính sách phạm vi**, cho dù truy vấn được chạy qua Repository hay Template.
+If you prefer calling through `LdapRepository`, the same `LdapQuery` object can be passed to `repository.findAll(query)` since `LdapRepository<T>` exposes that API. The core design principle remains unchanged: **the application layer must know the scope policy**, whether the query runs through a Repository or a Template.
 
-Lưu ý về hiệu lực thực tế: map base cố định chỉ kiểm soát lựa chọn nhánh tại tầng ứng dụng; LDAP server vẫn quyết định quyền đọc qua bind identity/ACL. Không coi kiểm tra input trong Java là sự thay thế cho phân quyền server. Trong hệ thống nhiều tenant, mỗi tenant còn cần được **ủy quyền** đối với area đã chọn.
+Note on real enforcement: a fixed base map only restricts branch selection at the application tier; the LDAP server still governs read rights via bind identity and ACLs. Never treat Java input validation as a substitute for server-side authorization. In multi-tenant systems, each tenant must also be **authorized** for the chosen area.
 
-## 6. So sánh các cách định nghĩa hợp đồng tìm kiếm
+## 6. Comparing Ways to Define Search Contracts
 
-| Thiết kế | Tác động đối với phạm vi search | Khi nên dùng |
+| Design | Impact on Search Scope | When to Use |
 | --- | --- | --- |
-| `findByUid(uid)` dẫn xuất | Base và scope phụ thuộc metadata/cấu hình nằm ngoài chữ ký | Chỉ khi phạm vi cố định đã được quy ước và kiểm thử rõ |
-| `@Query(base=..., searchScope=...)` | Chính sách cố định gắn trực tiếp vào phương thức | Tìm trong một nhánh nghiệp vụ xác định |
-| `LdapQueryBuilder` bên trong service | Chính sách có thể được tạo từ lựa chọn đã kiểm soát | Nhiều nhánh hợp lệ, filter và giới hạn động |
-| `LdapTemplate` / `LdapClient` | Kiểm soát search và hoạt động thư mục ở tầng thấp hơn | Cần tùy biến search, mapping, LDAP controls hoặc xử lý đặc thù |
-| Cho controller nhận chuỗi `baseDn` bất kỳ | Cho phép caller mở rộng/đổi search root ngoài ý định | **Tránh**; thay bằng enum/allowlist và kiểm tra quyền |
+| Derived `findByUid(uid)` | Base and scope depend on metadata/config outside the signature | Only when fixed scope is well established and tested |
+| `@Query(base=..., searchScope=...)` | Fixed policy attached directly to the method | Searching within one well-defined business branch |
+| `LdapQueryBuilder` inside a service | Policy constructed from controlled choices | Multiple valid branches, dynamic filters, and limits |
+| `LdapTemplate` / `LdapClient` | Lower-level control over searches and directory operations | Custom searches, mappings, LDAP controls, or specialized handling |
+| Letting controller accept arbitrary `baseDn` string | Allows callers to widen or shift the search root unexpectedly | **Avoid**; replace with enum/allowlist and authorization checks |
 
-Không đánh đồng `countLimit` với cách “lấy 50 bản ghi đầu tiên” như `LIMIT 50` của SQL. LDAP không mặc nhiên trả theo thứ tự ổn định; máy chủ có thể áp size limit/time limit và báo lỗi tùy kết quả, driver, server. Spring LDAP Repository không cung cấp phân trang và sắp xếp theo mô hình thông thường của Spring Data JPA; nếu cần LDAP paged-results hoặc server-side sort control, phải thiết kế và kiểm tra riêng theo khả năng directory.
+Do not equate `countLimit` with "fetch the first 50 records" like SQL `LIMIT 50`. LDAP does not return entries in a guaranteed stable order by default; the server may apply size/time limits and raise errors depending on results, driver, and server. Spring LDAP Repositories do not provide Spring Data JPA-style pagination and sorting; if LDAP paged-results or server-side sort controls are needed, design and test them explicitly against directory capabilities.
 
-### Cách viết hợp đồng có thể kiểm tra
+### How to write a testable contract
 
-Trước khi công bố một API tìm kiếm cho ứng dụng, nên ghi rõ:
+Before publishing a search API to the application, document it clearly:
 
 ```text
-Use case: Tìm nhân viên trong phòng ban đang được chọn
+Use case: Find employees in the currently selected department
 ContextSource base: dc=example,dc=org
 Allowed search bases: ou=staff,ou=people | ou=contractors,ou=people
 Scope: ONELEVEL
-Filter: objectClass=inetOrgPerson AND uid=<giá trị được escape>
+Filter: objectClass=inetOrgPerson AND uid=<escaped value>
 Maximum results: 50
 Search time limit: 2000 ms
-Result type: danh sách; có thể có 0/nhiều entry
-Authorization: area phải nằm trong quyền của người gọi
-Completeness: kết quả có thể không đầy đủ nếu bị giới hạn
+Result type: list; may contain 0 or many entries
+Authorization: area must be within the caller's permissions
+Completeness: results may be incomplete if truncated by limits
 ```
 
-Một bảng hợp đồng như vậy rất hữu ích cho code review, kiểm thử và vận hành. Dù repository implementation có thay đổi, các ranh giới base/scope/authorization vẫn là điều hệ thống phải giữ.
+A contract sheet like this is valuable for code reviews, testing, and operations. Even if the repository implementation changes later, the base/scope/authorization boundaries must remain intact.
 
-## 7. Những lỗi thường gặp khi trừu tượng hóa Repository
+## 7. Common Pitfalls When Abstracting Repositories
 
-### Lỗi 1: coi `uid` là ID toàn cục
+### Pitfall 1: treating `uid` as a global ID
 
-`uid` có thể trùng ở các nhánh LDAP khác nhau. ID của ODM entity là **DN**, thường là một `javax.naming.Name`; `findById` xác định entry bằng DN, trong khi `findByUid` là search theo attribute. Nếu logic đăng nhập/tìm người dùng đòi một kết quả nhưng filter khớp nhiều entry, không nên tùy tiện lấy phần tử đầu tiên. Hãy thu hẹp base/scope hoặc xác định quy tắc duy nhất theo schema, rồi xử lý rõ kết quả 0, 1 và nhiều.
+`uid` can repeat across different LDAP branches. An ODM entity's ID is its **DN**, typically a `javax.naming.Name`; `findById` identifies an entry by DN, whereas `findByUid` searches by attribute. If login or user-lookup logic expects one result yet the filter matches several entries, never arbitrarily pick the first element. Narrow the base/scope or enforce uniqueness rules per schema, and explicitly handle 0, 1, and multiple results.
 
-### Lỗi 2: lấy toàn cây để lọc lại trong Java
+### Pitfall 2: fetching the whole tree to filter in Java
 
-Code kiểu `repository.findAll().stream().filter(...)` có thể đọc quá nhiều dữ liệu, chịu giới hạn server và gây tải lớn. Chuyển điều kiện vào LDAP filter, giới hạn base/scope và chỉ lấy attribute cần thiết. Lưu ý rằng `@Query` và `LdapQueryBuilder` có thể kiểm soát search, còn việc hạn chế attribute trả về phụ thuộc API cụ thể (ví dụ `LdapQueryBuilder.attributes("uid", "cn")`). Với ODM, cần xem mapping khi không tải đủ attribute.
+Code like `repository.findAll().stream().filter(...)` can read far too much data, hit server limits, and cause heavy load. Push conditions into the LDAP filter, restrict base/scope, and request only needed attributes. Note that `@Query` and `LdapQueryBuilder` control search parameters, while restricting returned attributes depends on the specific API (for example `LdapQueryBuilder.attributes("uid", "cn")`). With ODM, verify mapping behavior when partial attributes are fetched.
 
-### Lỗi 3: dùng `SUBTREE` ở nơi chỉ cần một cấp
+### Pitfall 3: using `SUBTREE` where one level suffices
 
-`SUBTREE` dưới `ou=people` sẽ chạm cả các nhánh `ou=engineering`, `ou=external`... Nếu cần chỉ user gắn trực tiếp dưới OU, dùng `ONELEVEL`. Nếu ứng dụng cố ý tìm mọi cấp, ghi rõ điều đó trong hợp đồng; không dựa vào mặc định.
+`SUBTREE` under `ou=people` also hits branches like `ou=engineering` and `ou=external`. If you only want users placed directly under the OU, use `ONELEVEL`. If the application intentionally searches all levels, state that explicitly in the contract instead of relying on defaults.
 
-### Lỗi 4: ghép sai DN do nhầm base
+### Pitfall 4: misconstructing DNs by confusing base
 
-Khi `ContextSource` có base `dc=example,dc=org`, `.base("ou=people")` xác định nhánh thực tế `ou=people,dc=example,dc=org`. Truyền một DN đầy đủ vào chỗ mong đợi DN tương đối dễ tạo đường dẫn sai hoặc khiến truy vấn thất bại. Kiểm tra cấu hình base trước khi đưa truy vấn vào production.
+When `ContextSource` has base `dc=example,dc=org`, `.base("ou=people")` resolves to the actual branch `ou=people,dc=example,dc=org`. Passing a full DN where a relative DN is expected easily produces invalid paths or failing queries. Verify base configuration before shipping queries to production.
 
-### Lỗi 5: cho input điều khiển cấu trúc filter hoặc vị trí tìm kiếm
+### Pitfall 5: letting input control filter structure or search location
 
-Không viết:
+Never write:
 
 ```java
-// Tránh: input có thể sửa cấu trúc filter LDAP.
+// Avoid: input can alter the LDAP filter structure.
 String filter = "(uid=" + userInput + ")";
-// Tránh: caller có thể tùy ý đổi gốc tìm kiếm.
+// Avoid: caller can arbitrarily change the search root.
 String base = requestedBaseDn;
 ```
 
-Dùng `LdapQueryBuilder.where("uid").is(userInput)` hoặc `@Query` với tham số bind để escape ký tự trong filter (theo các quy tắc LDAP filter). Đối với base DN, dùng danh sách lựa chọn đã định nghĩa và quyền truy cập rõ ràng; việc escape filter **không** giải quyết bài toán ủy quyền chọn base.
+Use `LdapQueryBuilder.where("uid").is(userInput)` or `@Query` with bound parameters to escape characters in filters (following LDAP filter rules). For base DNs, use a predefined selection list and explicit access checks; filter escaping **does not** solve base-selection authorization.
 
-### Lỗi 6: tưởng không có dữ liệu vì search rỗng
+### Pitfall 6: assuming an empty search means no data exists
 
-Một danh sách rỗng có thể do sai base, scope, object class, quyền đọc, referral hoặc thật sự không có entry. Kết quả bị cắt, time limit và size limit có thể gây ngoại lệ hoặc trạng thái riêng; đừng tự động biến mọi lỗi LDAP thành “không tìm thấy”. Ghi log gọn về tên thao tác, base, scope, giới hạn và loại lỗi, nhưng tránh ghi credential hoặc thông tin cá nhân không cần thiết.
+An empty list can result from a wrong base, scope, object class, read permission, referral, or genuinely absent entries. Truncated results, time limits, and size limits can throw exceptions or produce partial states; never silently turn every LDAP error into "not found". Log concise metadata about operation name, base, scope, limits, and error type, avoiding credentials or unnecessary personal information.
 
-## 8. Kiểm thử phạm vi search như một hành vi nghiệp vụ
+## 8. Testing Search Scope as Business Behavior
 
-Tạo fixture bằng LDAP server thử nghiệm/embedded test directory phù hợp, không dùng tài khoản production. Dữ liệu tối thiểu:
+Create fixtures with a suitable test LDAP server or embedded test directory—never using production accounts. Minimal data:
 
 ```ldif
 dn: ou=people,dc=example,dc=org
@@ -369,40 +369,40 @@ cn: Lan Service
 sn: Service
 ```
 
-> Đây là fixture minh họa; tùy LDAP server, có thể cần bổ sung các object class cha `top`, `person`, `organizationalPerson`, schema phù hợp và các entry cha `dc=example,dc=org` trước khi import.
+> This is an illustrative fixture; depending on the LDAP server, you may need to include parent object classes `top`, `person`, `organizationalPerson`, a matching schema, and parent entries like `dc=example,dc=org` before importing.
 
-Thiết lập `ContextSource` base `dc=example,dc=org` và bind tài khoản thử nghiệm có quyền đọc các nhánh. Sau đó kiểm tra:
+Configure `ContextSource` with base `dc=example,dc=org` and bind a test account granted read access to these branches. Then verify:
 
-| Ca kiểm thử | Gọi | Điều cần xác nhận |
+| Test Case | Call | What to Confirm |
 | --- | --- | --- |
-| Phân biệt con trực tiếp | `findDirectPeopleByUid("lan")` | Chỉ DN `uid=lan,ou=people` |
-| Tìm sâu | `findPeopleTreeByUid("lan")` | Có hai DN dưới `ou=people` |
-| Không rò sang nhánh ngoài | Hai phương thức trên | Không có DN chứa `ou=service-accounts` |
-| Không có kết quả | Tìm uid không tồn tại | Danh sách rỗng; không coi là lỗi mạng |
-| Trùng `uid` | Tìm trong subtree | Không tùy tiện chọn một entry làm “duy nhất” |
-| Filter injection | uid chứa `*`, `(`, `)` hoặc ký tự escape | Điều kiện coi input là giá trị, không đổi cấu trúc filter |
-| Giới hạn | Tạo hơn 50 entry cùng điều kiện | Kiểm tra giới hạn/error thực tế; không giả định danh sách đầy đủ |
-| Authorization | Chọn area không được cấp quyền | Tầng ứng dụng từ chối trước search; ACL server vẫn được kiểm tra |
-| Sai base/scope | Đổi base hoặc scope trong test | Kết quả thay đổi đúng như sơ đồ cây |
+| Distinguish direct children | `findDirectPeopleByUid("lan")` | Only DN `uid=lan,ou=people` |
+| Deep search | `findPeopleTreeByUid("lan")` | Both DNs under `ou=people` |
+| No leakage to sibling branches | Both methods above | No DN containing `ou=service-accounts` |
+| No results | Search for non-existent uid | Empty list; not treated as a network error |
+| Duplicate `uid` | Search in subtree | Does not arbitrarily pick one entry as "unique" |
+| Filter injection | uid containing `*`, `(`, `)`, or escape chars | Condition treats input as a value without altering filter syntax |
+| Limits | Create > 50 matching entries | Verify actual limit/error behavior; never assume list is complete |
+| Authorization | Select an unauthorized area | Application layer rejects before searching; server ACLs also verified |
+| Wrong base/scope | Change base or scope in tests | Results change matching the tree layout |
 
-Khi kiểm thử qua `LdapTemplate`, có thể log query ở môi trường thử nghiệm để xác nhận **base tương đối**, scope và filter. Khi kiểm thử repository annotated, ưu tiên assertion trên **DN thực tế** được trả về, vì hai entry khác DN có thể có cùng `uid` và `cn`. Dùng các test case này để ngăn một lần refactor vô tình mở rộng phạm vi sang OU con hoặc nhánh khác.
+When testing via `LdapTemplate`, you can log queries in test environments to verify **relative base**, scope, and filter. When testing annotated repositories, prefer asserting on the **actual returned DNs**, because two entries with different DNs can share the same `uid` and `cn`. Use these test cases to prevent future refactors from accidentally widening scope into child OUs or unrelated branches.
 
-## 9. Bài thực hành thiết kế API
+## 9. API Design Practice Exercise
 
-Ứng dụng có một màn hình tra cứu nhân sự. Nó chỉ được tìm người ở ngay dưới `ou=staff,ou=people`; màn hình quản trị mới được tìm trong cả các OU con của `ou=people`. Cả hai màn hình có thể nhận `uid` giống nhau.
+An application has an HR lookup screen. It must search only people directly under `ou=staff,ou=people`; a separate admin screen is allowed to search across all child OUs of `ou=people`. Both screens may receive the same `uid`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Giải thích vì sao dùng chung `List<Person> findByUid(String uid)` cho hai màn hình sẽ làm hợp đồng khó kiểm chứng.
-2. Đề xuất hai phương thức có tên thể hiện vùng tìm kiếm, scope và giới hạn trả về.
-3. Dùng `@Query` cho màn hình nhân sự (base `ou=staff,ou=people`, scope `ONELEVEL`, tối đa 30 entry, 2 giây).
-4. Dùng `LdapQueryBuilder` cho màn hình quản trị (base `ou=people`, scope `SUBTREE`, tối đa 100 entry, 3 giây) và giải thích yêu cầu phân quyền của thao tác này.
-5. Nêu ít nhất ba kiểm thử phân biệt được hai hợp đồng.
+1. Explain why sharing `List<Person> findByUid(String uid)` across both screens makes the contract hard to verify.
+2. Propose two methods whose names express the search area, scope, and result limit.
+3. Use `@Query` for the HR screen (base `ou=staff,ou=people`, scope `ONELEVEL`, max 30 entries, 2 seconds).
+4. Use `LdapQueryBuilder` for the admin screen (base `ou=people`, scope `SUBTREE`, max 100 entries, 3 seconds) and explain the authorization requirements for this operation.
+5. List at least three tests that distinguish the two contracts.
 
-**Gợi ý:**
+**Hints:**
 
 ```java
-// Trong LdapRepository<DirectoryPerson>:
+// Inside LdapRepository<DirectoryPerson>:
 @Query(
     value = "(&(objectClass=inetOrgPerson)(uid=?0))",
     base = "ou=staff,ou=people",
@@ -412,7 +412,7 @@ Khi kiểm thử qua `LdapTemplate`, có thể log query ở môi trường th�
 )
 List<DirectoryPerson> findDirectStaffByUid(String uid);
 
-// Trong service quản trị có quyền phù hợp:
+// Inside an admin service with appropriate permissions:
 LdapQuery query = LdapQueryBuilder.query()
     .base("ou=people")
     .searchScope(SearchScope.SUBTREE)
@@ -424,14 +424,14 @@ LdapQuery query = LdapQueryBuilder.query()
 List<DirectoryPerson> matches = ldapTemplate.find(query, DirectoryPerson.class);
 ```
 
-Kiểm thử nên có ít nhất: một `uid` trùng ở hai độ sâu khác nhau; một account dưới nhánh `service-accounts` bị loại; và một yêu cầu không có quyền quản trị bị từ chối trước search. Mở rộng bằng ca kích hoạt size/time limit và input chứa ký tự đặc biệt LDAP.
+Tests should include at least: one duplicate `uid` at two different depths; an account under `service-accounts` being excluded; and an unprivileged request rejected before executing the search. Extend with cases triggering size/time limits and inputs containing LDAP special characters.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `base`, `searchScope`, `countLimit`, `timeLimit`, filter.
-- [Spring LDAP — LdapQueryBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html): mặc định và cách dùng builder.
+- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `base`, `searchScope`, `countLimit`, `timeLimit`, filters.
+- [Spring LDAP — LdapQueryBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html): defaults and builder usage.
 - [Spring LDAP — SearchScope API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/SearchScope.html): `OBJECT`, `ONELEVEL`, `SUBTREE`.
-- [Spring Data LDAP — @Query API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/Query.html): annotation cố định search base, scope, time/count limit.
-- [Spring Data LDAP — LdapRepository API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html): `findAll(LdapQuery)` và `findOne(LdapQuery)`.
-- [Spring LDAP — Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html): kiểu DN ID, ODM, ràng buộc phân trang/sắp xếp.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource` base và mặc định `LdapTemplate`.
+- [Spring Data LDAP — @Query API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/Query.html): annotation fixing search base, scope, time/count limits.
+- [Spring Data LDAP — LdapRepository API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html): `findAll(LdapQuery)` and `findOne(LdapQuery)`.
+- [Spring LDAP — Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html): DN ID type, ODM, paging/sorting constraints.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource` base and `LdapTemplate` defaults.

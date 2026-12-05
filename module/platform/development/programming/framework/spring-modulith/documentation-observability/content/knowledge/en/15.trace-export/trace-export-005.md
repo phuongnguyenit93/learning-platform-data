@@ -1,82 +1,82 @@
-# Sampling trước khi export
+# Sampling Before Export
 
-## 1. Vì sao cần sampling trong tracing?
+## 1. Why Is Sampling Needed in Tracing?
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, một request có thể đi qua nhiều application module như `orders`, `payments`, `inventory` và `notifications`. Spring Modulith tạo observation tại các điểm vào module; Micrometer Tracing có thể chuyển những observation này thành spans để theo dõi thời gian, lỗi và quan hệ giữa các bước xử lý.
+In a Spring Boot application using **Spring Modulith**, a single request can traverse multiple application modules such as `orders`, `payments`, `inventory`, and `notifications`. Spring Modulith creates observations at module entry points; Micrometer Tracing can turn those observations into spans to track timing, errors, and relationships across processing steps.
 
-Nếu export mọi trace của mọi request, dữ liệu có thể tăng rất nhanh: mỗi request sinh nhiều span, các service downstream tiếp tục thêm span, và backend phải nhận, lập chỉ mục, lưu trữ cũng như phục vụ truy vấn. **Sampling** giúp chọn một phần trace đại diện hoặc ưu tiên những trace có giá trị chẩn đoán cao.
+Exporting every trace for every request causes data volume to grow rapidly: each request generates multiple spans, downstream services add more spans, and the backend must ingest, index, store, and serve queries for all of them. **Sampling** selects a representative subset of traces or prioritizes traces with high diagnostic value.
 
-Bài **“Sampling trước khi export”** thuộc chương **Export traces** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Nội dung tập trung vào thời điểm đưa ra quyết định sampling, đặc biệt là phân biệt **head sampling ở ứng dụng/SDK** với **tail sampling ở Collector**, cách cấu hình Spring Boot và những giới hạn khi muốn giữ trace lỗi hoặc trace chậm.
+The **"Sampling Before Export"** lesson belongs to the **Export traces** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. It focuses on when the sampling decision is made, especially distinguishing **head sampling in the application/SDK** from **tail sampling in the Collector**, how to configure Spring Boot, and the trade-offs when trying to retain error or slow traces.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sampling là quyết định chọn trace/span để ghi nhận và export, không phải tỷ lệ request lỗi.
-- Phân biệt head sampling, tail sampling và hybrid sampling.
-- Cấu hình xác suất sampling bằng Spring Boot, hiểu sampler mặc định của OpenTelemetry và ảnh hưởng của parent context.
-- Nhận diện trường hợp trace bị loại trước exporter nên Collector không thể khôi phục.
-- Thiết kế đường gửi OTLP phù hợp nếu cần tail sampling ở OpenTelemetry Collector.
-- Kiểm chứng sampling qua logs, metrics, trace backend và module spans của Spring Modulith.
+- Explain sampling as the decision to record and export traces/spans, not an error-rate metric.
+- Distinguish head sampling, tail sampling, and hybrid sampling.
+- Configure sampling probability in Spring Boot, understand OpenTelemetry's default sampler, and understand the effect of parent context.
+- Recognize cases where a trace is dropped before the exporter so the Collector cannot recover it.
+- Design an appropriate OTLP sending path if tail sampling is needed in OpenTelemetry Collector.
+- Verify sampling via logs, metrics, trace backends, and Spring Modulith module spans.
 
-## 2. Sampling xảy ra ở đâu trong tracing pipeline?
+## 2. Where Does Sampling Happen in the Tracing Pipeline?
 
-Một pipeline phổ biến:
+A typical pipeline:
 
 ```mermaid
 flowchart LR
     A["Request / module invocation"] --> B["Micrometer Observation"]
     B --> C["Micrometer Tracing"]
     C --> D["Tracer SDK / sampler"]
-    D -->|"Được sample"| E["Recording spans"]
+    D -->|"Sampled"| E["Recording spans"]
     E --> F["Span processor"]
     F --> G["Exporter"]
     G --> H["Collector"]
     H --> I["Trace backend"]
-    D -->|"Bị drop"| X["Không tạo dữ liệu span để export"]
-    H --> J["Tail sampling (nếu cấu hình)"]
+    D -->|"Dropped"| X["No span data created for export"]
+    H --> J["Tail sampling (if configured)"]
     J --> I
 ```
 
-Có hai vị trí sampling quan trọng:
+There are two critical sampling points:
 
-1. **Head sampling:** quyết định rất sớm, thường khi root span/trace được tạo trong SDK. Span không được chọn có thể không được ghi nhận và không đi tới exporter.
-2. **Tail sampling:** quyết định ở phía sau, thường tại Collector, sau khi đã nhận đủ hoặc phần lớn spans của một trace. Collector có thể xem trạng thái lỗi, thời lượng và thuộc tính của toàn trace trước khi giữ hoặc loại nó.
+1. **Head sampling:** decided very early, usually when the root span/trace is created in the SDK. Spans not selected may not be recorded and never reach the exporter.
+2. **Tail sampling:** decided downstream, typically at the Collector, after receiving all or most spans of a trace. The Collector can inspect error status, duration, and attributes across the entire trace before keeping or dropping it.
 
-Vì vậy cụm từ **“sampling trước khi export”** thường nói đến head sampling trong ứng dụng: quyết định được đưa ra trước khi span tới exporter. Tail sampling lại xảy ra **sau khi dữ liệu đã rời ứng dụng và được Collector nhận** nhưng trước khi Collector export tới backend lưu trữ cuối.
+Thus, **"sampling before export"** usually refers to head sampling in the application: the decision is made before spans reach the exporter. Tail sampling, by contrast, occurs **after data leaves the application and reaches the Collector**, yet before the Collector exports it to the final storage backend.
 
-### 2.1. Không nhầm sampling với export
+### 2.1. Do not confuse sampling with export
 
-| Giai đoạn | Câu hỏi | Ví dụ |
+| Stage | Question | Example |
 | --- | --- | --- |
-| Instrumentation | Có observation/span nào được tạo? | Module `inventory` có module entry observation. |
-| Sampling | Trace/span có được ghi nhận để export không? | Root trace được chọn với xác suất 10%. |
-| Span processing | Span đã kết thúc được xử lý thế nào? | Batch processor gom spans trước khi gửi. |
-| Export | Span được chuyển tới đâu? | OTLP exporter gửi tới Collector. |
-| Backend | Dữ liệu được lưu và truy vấn ra sao? | Tempo/Jaeger hiển thị trace. |
+| Instrumentation | Was an observation/span created? | The `inventory` module has a module entry observation. |
+| Sampling | Is the trace/span recorded for export? | Root trace is selected with 10% probability. |
+| Span processing | How are finished spans handled? | Batch processor groups spans before sending. |
+| Export | Where are spans sent? | OTLP exporter sends to Collector. |
+| Backend | How is data stored and queried? | Tempo/Jaeger displays the trace. |
 
-Nếu trace bị sampler ở SDK loại bỏ, exporter thường không nhận span đó. Không thể sửa lỗi này chỉ bằng cách tăng retry hoặc tăng queue của exporter. Ngược lại, trace được sample nhưng không thấy ở backend có thể do lỗi exporter, mạng, collector, authentication hoặc backend.
+If a trace is dropped by the SDK sampler, the exporter generally never receives that span. You cannot fix this simply by increasing exporter retries or queue size. Conversely, a sampled trace missing from the backend may point to exporter, network, collector, authentication, or backend issues.
 
-## 3. Head sampling: quyết định ngay khi trace bắt đầu
+## 3. Head Sampling: Deciding When the Trace Begins
 
-**Head sampling** đưa ra quyết định dựa trên thông tin sẵn có ở thời điểm span/trace được tạo. Với sampling theo xác suất dựa trên trace ID, sampler chọn một tỷ lệ trace nhất định; các child spans thường tuân theo sampling decision của parent khi sử dụng parent-based sampler.
+**Head sampling** makes a decision based on information available at the moment the span/trace is created. With trace-ID-based probabilistic sampling, the sampler selects a configured fraction of traces; child spans generally follow the parent's sampling decision when a parent-based sampler is used.
 
-Ưu điểm:
+Advantages:
 
-- Ít tốn tài nguyên hơn vì trace bị loại sớm không cần ghi nhận và export đầy đủ.
-- Dễ cấu hình tại SDK bằng xác suất.
-- Phù hợp khi lưu lượng lớn và cần một mẫu đại diện của traffic.
-- Quyết định có thể được truyền qua dịch vụ bằng trace context và sampling flag.
+- Lower resource overhead because dropped traces do not need full recording and export.
+- Easy to configure in the SDK using a probability.
+- Suited to high-traffic systems needing a representative sample of traffic.
+- The decision can propagate across services via trace context and the sampling flag.
 
-Giới hạn:
+Limitations:
 
-- Khi bắt đầu request, sampler chưa biết request sẽ kết thúc thành công hay lỗi.
-- Không thể bảo đảm giữ lại tất cả trace có lỗi hoặc vượt ngưỡng latency nếu chỉ dựa vào head sampling ngẫu nhiên.
-- Nếu trace không được ghi nhận ở SDK đầu tiên, Collector phía sau không thể xem nội dung đầy đủ của trace đó để quyết định giữ lại.
+- When a request begins, the sampler does not yet know whether the request will succeed or fail.
+- Cannot guarantee capturing all error traces or latency-threshold violations using random head sampling alone.
+- If a trace is not recorded in the initial SDK, a downstream Collector cannot see that trace's full contents to decide to keep it.
 
-Ví dụ: với xác suất 10%, khoảng một phần mười trace mới có thể được chọn trong một quần thể đủ lớn. Đây là **xác suất**, không phải bảo đảm cứ mỗi mười request sẽ có đúng một trace được export.
+For example, with a 10% probability, roughly one in ten traces will be selected in a sufficiently large population. This is a **probability**, not a guarantee that exactly one trace out of every ten requests is exported.
 
-## 4. Cấu hình sampling trong Spring Boot
+## 4. Configuring Sampling in Spring Boot
 
-Spring Boot cung cấp property:
+Spring Boot provides the property:
 
 ```yaml
 management:
@@ -85,21 +85,21 @@ management:
       probability: 0.1
 ```
 
-Giá trị nằm trong khoảng từ `0.0` đến `1.0`:
+Values range from `0.0` to `1.0`:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `0.0` | Không chọn trace mới theo sampler xác suất. |
-| `0.01` | Xác suất 1%. |
-| `0.1` | Xác suất 10%; mặc định Spring Boot hiện hành. |
-| `0.5` | Xác suất 50%. |
-| `1.0` | Chọn 100% trace mới theo sampler xác suất. |
+| `0.0` | Selects no new traces under the probabilistic sampler. |
+| `0.01` | 1% probability. |
+| `0.1` | 10% probability; current Spring Boot default. |
+| `0.5` | 50% probability. |
+| `1.0` | Selects 100% of new traces under the probabilistic sampler. |
 
-Mặc định Spring Boot sample khoảng **10% request** để tránh làm quá tải trace backend. Property trên điều chỉnh xác suất. Sampling 100% thường hữu ích trong local hoặc test có tải thấp, nhưng không nên áp dụng mặc định cho production có traffic lớn.
+By default, Spring Boot samples roughly **10% of requests** to avoid overloading the trace backend. The property above adjusts this probability. 100% sampling is useful locally or in low-load tests, but should not be used by default in high-traffic production.
 
-### 4.1. Spring Boot với Brave
+### 4.1. Spring Boot with Brave
 
-Với OpenZipkin Brave, cấu hình xác suất sampling bằng property chung:
+With OpenZipkin Brave, configure sampling probability using the common property:
 
 ```yaml
 management:
@@ -108,11 +108,11 @@ management:
       probability: 0.05
 ```
 
-Ví dụ này đặt xác suất 5%. Brave sampler quyết định khi trace mới được tạo; child spans trong cùng trace tuân theo context sampling đã được truyền. Không nên diễn giải `0.05` thành “chỉ giữ 5% lỗi” hay “5% request chậm”.
+This example sets a 5% probability. The Brave sampler decides when a new trace is created; child spans within the same trace follow the propagated sampling context. Do not interpret `0.05` as "keep only 5% of errors" or "5% of slow requests."
 
-### 4.2. Spring Boot với OpenTelemetry
+### 4.2. Spring Boot with OpenTelemetry
 
-Spring Boot hỗ trợ cấu hình loại sampler OpenTelemetry bằng:
+Spring Boot supports configuring the OpenTelemetry sampler type via:
 
 ```yaml
 management:
@@ -124,22 +124,22 @@ management:
       sampler: parent-based-trace-id-ratio
 ```
 
-Các sampler được Spring Boot hiện hành hỗ trợ:
+Samplers supported by current Spring Boot:
 
-| Sampler | Hành vi |
+| Sampler | Behavior |
 | --- | --- |
-| `always-on` | Chọn mọi trace. |
-| `always-off` | Loại mọi trace. |
-| `trace-id-ratio` | Chọn một tỷ lệ trace theo `management.tracing.sampling.probability`. |
-| `parent-based-always-on` | Child tuân theo parent nếu có; trace mới không có parent được chọn. |
-| `parent-based-always-off` | Child tuân theo parent nếu có; trace mới không có parent bị loại. |
-| `parent-based-trace-id-ratio` | Nếu có parent, tuân theo sampling decision của parent; nếu không, chọn theo xác suất. |
+| `always-on` | Selects all traces. |
+| `always-off` | Drops all traces. |
+| `trace-id-ratio` | Selects a fraction of traces per `management.tracing.sampling.probability`. |
+| `parent-based-always-on` | Child follows parent if present; new traces without a parent are selected. |
+| `parent-based-always-off` | Child follows parent if present; new traces without a parent are dropped. |
+| `parent-based-trace-id-ratio` | If a parent exists, follows the parent's sampling decision; otherwise samples probabilistically. |
 
-`parent-based-trace-id-ratio` là sampler mặc định được tài liệu Spring Boot hiện hành mô tả cho OpenTelemetry. Khi một request đã có remote parent context, child service không nên tự đưa ra quyết định ngẫu nhiên mâu thuẫn với parent; parent-based sampler giúp giữ tính nhất quán của toàn trace.
+`parent-based-trace-id-ratio` is the default sampler described in current Spring Boot documentation for OpenTelemetry. When a request already carries a remote parent context, child services should not make an independent random decision that contradicts the parent; a parent-based sampler keeps the entire trace consistent.
 
-### 4.3. Chọn cấu hình theo môi trường
+### 4.3. Choosing configuration by environment
 
-Ví dụ dùng profile:
+Example using profiles:
 
 ```yaml
 # application-local.yml
@@ -165,11 +165,11 @@ management:
       probability: 0.05
 ```
 
-Các tỷ lệ trên chỉ là **ví dụ khởi điểm**, không phải khuyến nghị chung. Tỷ lệ thực tế cần dựa trên throughput, số spans mỗi trace, retention, ngân sách backend và yêu cầu điều tra. Nếu tổ chức dùng Collector tail sampling, chính sách ở SDK cần được thiết kế khác với hệ thống chỉ dùng head sampling.
+These ratios are only **starting examples**, not universal recommendations. Actual ratios depend on throughput, spans per trace, retention, backend budget, and investigation needs. If your organization uses Collector tail sampling, SDK policies must be designed differently from head-sampling-only setups.
 
-## 5. Parent-based sampling và propagation giữa các service
+## 5. Parent-Based Sampling and Cross-Service Propagation
 
-Một trace phân tán có thể bắt đầu tại `orders` rồi đi qua `payments` và `inventory`. Khi trace context được truyền qua HTTP/message headers, các service nhận được thông tin về trace cha và sampling decision.
+A distributed trace may start at `orders` and travel through `payments` and `inventory`. When trace context is propagated via HTTP/message headers, receiving services obtain information about the parent trace and its sampling decision.
 
 ```mermaid
 sequenceDiagram
@@ -179,56 +179,56 @@ sequenceDiagram
     participant I as inventory
     participant X as Collector
     C->>O: HTTP request
-    O->>O: Root sampler quyết định trace T
+    O->>O: Root sampler decides on trace T
     O->>P: HTTP + trace context
-    P->>P: Parent-based sampler đọc quyết định của T
+    P->>P: Parent-based sampler reads T's decision
     P->>I: HTTP + trace context
-    I->>I: Tiếp tục sampling decision của T
+    I->>I: Continues T's sampling decision
     O->>X: Export sampled spans
     P->>X: Export sampled spans
     I->>X: Export sampled spans
 ```
 
-Nếu root trace được chọn, các child spans thường tiếp tục được ghi nhận theo parent-based sampling. Nếu root bị loại, child services có thể không ghi nhận spans tương ứng. Đây là lý do quan trọng để cấu hình propagation đúng và thống nhất giữa các dịch vụ.
+If the root trace is selected, child spans typically continue to be recorded under parent-based sampling. If the root is dropped, child services may skip recording corresponding spans. That is why configuring consistent propagation across services is critical.
 
-Spring Boot có thể tự động propagate trace context khi dùng các builder được auto-configure như `RestClient.Builder` hoặc `WebClient.Builder`. Nếu tự tạo HTTP client không có instrumentation, trace headers có thể không được inject. Với message broker, cần inject/extract context qua headers bằng integration tương ứng.
+Spring Boot can automatically propagate trace context when you use auto-configured builders such as `RestClient.Builder` or `WebClient.Builder`. Creating uninstrumented HTTP clients manually can skip injecting trace headers. For message brokers, inject/extract context via headers using the corresponding integration.
 
-**Lưu ý:** Sampling decision được truyền trong trace context không thay thế việc kiểm tra executor/transport. Nếu listener đổi thread nhưng mất context, trace có thể bị tách hoặc sampler không nhận được parent như mong đợi.
+**Note:** Propagating the sampling decision in trace context does not remove the need to verify executors/transports. If a listener switches threads and loses context, the trace may split or the sampler may fail to see the expected parent.
 
-## 6. Tail sampling: quyết định sau khi thấy dữ liệu trace
+## 6. Tail Sampling: Deciding After Seeing Trace Data
 
-**Tail sampling** trì hoãn quyết định đến khi Collector đã nhận đủ dữ liệu cần thiết của trace. Khi đó có thể áp dụng chính sách dựa trên:
+**Tail sampling** defers the decision until the Collector has received enough data for a trace. It can then apply policies based on:
 
-- Trace có span mang status lỗi.
-- Tổng thời lượng trace vượt ngưỡng.
-- Trace đi qua module hoặc dịch vụ cụ thể.
-- Có thuộc tính cần điều tra, ví dụ phiên bản mới hoặc loại giao dịch quan trọng.
-- Một phần traffic được chọn ngẫu nhiên để đại diện.
+- Whether the trace contains a span with error status.
+- Whether total trace duration exceeds a threshold.
+- Whether the trace passes through a specific module or service.
+- Whether diagnostic attributes are present, such as a new release or high-priority transaction type.
+- A random fraction of healthy traffic kept as a baseline sample.
 
-Ví dụ: luôn giữ trace có lỗi hoặc tổng latency trên 2 giây, còn trace thành công nhanh chỉ giữ 5%.
+For example: always keep traces with errors or total latency above 2 seconds, while keeping only 5% of fast successful traces.
 
-### 6.1. Vì sao tail sampling hữu ích?
+### 6.1. Why is tail sampling useful?
 
-Head sampler không biết tương lai của request. Tail sampler có thể nhìn kết quả cuối:
+A head sampler cannot know a request's future. A tail sampler sees the final outcome:
 
-| Tình huống | Head sampling xác suất | Tail sampling theo lỗi/latency |
+| Scenario | Probabilistic head sampling | Error/latency tail sampling |
 | --- | --- | --- |
-| Request thành công, nhanh | Có thể giữ hoặc loại theo xác suất | Thường có thể loại hoặc lấy mẫu thấp |
-| Request thất bại ở listener cuối | Có thể đã bị loại từ lúc root bắt đầu | Có thể giữ nếu Collector nhận đủ spans |
-| Request chậm do module downstream | Không biết trước thời lượng cuối | Có thể giữ nếu tổng thời gian vượt ngưỡng |
-| Request cần điều tra theo attribute | Chỉ dựa trên dữ liệu lúc bắt đầu | Có thể quyết định theo thuộc tính ở các span đã nhận |
+| Fast, successful request | Kept or dropped probabilistically | Usually dropped or sampled at a low rate |
+| Request fails in final listener | May already have been dropped at the root | Can be kept if the Collector receives enough spans |
+| Request slow due to downstream module | Final duration unknown upfront | Can be kept if total duration exceeds threshold |
+| Request needs attribute-based investigation | Can only use attributes known at start | Can decide based on attributes across received spans |
 
-Tail sampling có **chi phí vận hành cao hơn**: Collector cần giữ dữ liệu trong bộ nhớ trong khoảng chờ để tập hợp spans của cùng trace, sau đó mới đưa ra quyết định. Phải tính capacity, decision wait, số trace đồng thời và xử lý khi Collector quá tải.
+Tail sampling has **higher operational cost**: the Collector must hold trace data in memory during a wait window to assemble spans of the same trace before deciding. You must size capacity, decision wait time, concurrent trace count, and overload behavior.
 
-### 6.2. Điều kiện bắt buộc: Collector phải thấy đủ spans của một trace
+### 6.2. Mandatory requirement: the Collector must see all spans of a trace
 
-Để quyết định tail sampling chính xác, các spans của cùng trace cần đến **cùng một Collector instance**. Nếu một load balancer phân phối từng batch ngẫu nhiên sang nhiều Collector, mỗi instance chỉ thấy một phần trace và có thể đưa ra quyết định sai.
+For accurate tail sampling decisions, spans of the same trace must arrive at the **same Collector instance**. If a load balancer sprays batches randomly across multiple Collectors, each instance sees only a fragment of the trace and can make wrong decisions.
 
-Khi scale nhiều gateway Collector, OpenTelemetry hướng dẫn dùng **load balancing exporter theo trace ID** để route các spans cùng trace tới cùng gateway. Đây là kiến trúc nâng cao; cần thử nghiệm việc scale, thay đổi số gateway, cache và tính nhất quán quyết định.
+When scaling multiple Collector gateways, OpenTelemetry recommends a **trace-ID-aware load-balancing exporter** to route spans sharing a trace ID to the same gateway. This is an advanced architecture; test scaling, gateway count changes, caching, and decision consistency thoroughly.
 
-### 6.3. Cấu hình tail sampling ở Collector
+### 6.3. Configuring tail sampling in the Collector
 
-Ví dụ cấu hình khái niệm cho OpenTelemetry Collector Contrib:
+Conceptual configuration example for OpenTelemetry Collector Contrib:
 
 ```yaml
 receivers:
@@ -275,11 +275,11 @@ service:
       exporters: [otlp]
 ```
 
-Đây là **ví dụ cấu hình minh họa**, cần điều chỉnh theo phiên bản Collector và exporter/backend thực tế. Không đưa `insecure: true` vào môi trường production nếu không có lý do và mạng bảo vệ phù hợp; cấu hình TLS/auth theo hạ tầng. Processor chỉ hoạt động khi được khai báo trong pipeline như ví dụ.
+This is an **illustrative configuration example** that must be adapted to your actual Collector version and exporter/backend. Do not deploy `insecure: true` in production without a clear rationale and protected network; configure TLS/auth per infrastructure standards. Processors only run when declared in a pipeline as shown.
 
-Đối với tail sampling, ứng dụng phải gửi đủ spans cần thiết đến Collector. Nếu SDK head sampler chỉ export 5% trace, Collector chỉ có thể tail-sample trong tập 5% đã nhận; nó **không thể khôi phục 95% trace bị drop tại SDK**. Để giữ tất cả lỗi bằng tail policy, thường cần SDK/agent gửi đủ dữ liệu tới tầng tail sampler, rồi Collector quyết định export tiếp.
+For tail sampling, applications must send the required spans to the Collector. If the SDK head sampler exports only 5% of traces, the Collector can only tail-sample within that received 5%; it **cannot recover the 95% dropped in the SDK**. To keep all errors with a tail policy, the SDK/agent generally needs to send full trace data to the tail-sampling tier, which then decides what to export onward.
 
-Với Spring Boot 4.2 và OpenTelemetry, có thể cấu hình sampler phía SDK theo hướng gửi mọi trace mới tới Collector:
+With Spring Boot 4.2 and OpenTelemetry, you can configure the SDK sampler to send every new trace to the Collector:
 
 ```yaml
 management:
@@ -288,36 +288,36 @@ management:
       sampler: always-on
 ```
 
-Với cấu hình dùng sampler xác suất, đặt `management.tracing.sampling.probability: 1.0` cũng khiến mọi trace mới được chọn theo tỷ lệ. Nếu dùng Spring Boot 3.5, property xác suất chung là cách cấu hình thường dùng. Các service tham gia cùng trace phải có chính sách tương thích; một service upstream đã loại trace thì service downstream không thể bổ sung lại các spans upstream đã mất. Gửi 100% spans từ ứng dụng sang Collector làm tăng tải mạng và Collector, vì vậy cần giới hạn bằng chính sách tail sampling sau đó, theo dõi memory/queue và định cỡ hạ tầng.
+With a probabilistic sampler configuration, setting `management.tracing.sampling.probability: 1.0` also selects 100% of new traces. In Spring Boot 3.5, the shared probability property is the common way to configure this. Services participating in the same trace must have compatible policies; if an upstream service drops a trace, a downstream service cannot reconstruct the missing upstream spans. Sending 100% of spans from applications to the Collector increases network and Collector load, so bound downstream export with tail-sampling policies, monitor memory/queues, and size infrastructure accordingly.
 
-## 7. Hybrid sampling: kết hợp head và tail
+## 7. Hybrid Sampling: Combining Head and Tail
 
-Trong hệ thống có lưu lượng rất lớn, có thể dùng cả hai tầng:
+In very high-traffic systems, both tiers can be combined:
 
-1. Head sampling ở ứng dụng để giảm một phần tải đầu vào, nhưng phải giữ tỷ lệ đủ lớn cho mục tiêu downstream.
-2. Collector tail sampling để ưu tiên lỗi, latency cao hoặc trace thuộc nhóm cần quan sát.
-3. Export các trace được giữ tới backend.
+1. Head sampling at the application reduces initial ingestion volume, while keeping a ratio high enough for downstream goals.
+2. Collector tail sampling prioritizes errors, high latency, or targeted traces.
+3. Kept traces are exported to the backend.
 
-Tuy nhiên, nếu head sampling quá thấp, tail sampler không thể nhìn thấy những trace đã bị loại. Hybrid sampling cần xác định rõ **trace nào có cơ hội tới Collector** và **trace nào có thể bị mất ngay ở SDK**.
+However, if head sampling is too low, the tail sampler never sees the dropped traces. Hybrid sampling must explicitly define **which traces have a chance to reach the Collector** and **which traces may be discarded immediately at the SDK**.
 
-| Mô hình | Quyết định ở đâu? | Có thể chọn trace lỗi sau khi kết thúc? | Chi phí/độ phức tạp |
+| Model | Where is the decision made? | Can it select error traces after completion? | Cost/complexity |
 | --- | --- | --- | --- |
-| Head only | SDK/tracer khi bắt đầu | Không bảo đảm | Thấp, dễ cấu hình |
-| Tail only | Collector sau khi nhận trace | Có, nếu đủ spans tới Collector | Cao hơn, cần bộ nhớ và routing |
-| Hybrid | SDK rồi Collector | Chỉ với trace vượt qua head sampling | Có thể cân bằng chi phí nhưng cần thiết kế cẩn thận |
+| Head only | SDK/tracer at start | Not guaranteed | Low, easy to configure |
+| Tail only | Collector after receiving trace | Yes, if enough spans reach Collector | Higher, requires memory and routing |
+| Hybrid | SDK then Collector | Only for traces passing head sampling | Can balance cost, requires careful design |
 
-## 8. Sampling ảnh hưởng thế nào đến Spring Modulith?
+## 8. How Does Sampling Affect Spring Modulith?
 
-Spring Modulith Observability Core có thể tạo observation cho các điểm vào application module và event listener. Khi Micrometer Tracing handler được cấu hình, những observation này có thể trở thành module spans.
+Spring Modulith Observability Core can create observations for application module entry points and event listeners. When a Micrometer Tracing handler is configured, these observations can become module spans.
 
-Sampling quyết định **trace nào được ghi nhận và export**, không quyết định module có được gọi hay không:
+Sampling decides **which traces are recorded and exported**, not whether a module is invoked:
 
-- Event vẫn có thể được phát và listener vẫn chạy dù trace của request bị head sampler loại.
-- Counter `module.events.published` là metrics riêng; sampling trace không tự giảm counter event.
-- Nếu không thấy span `module.identifier=inventory`, có thể trace bị sampling, instrumentation không bao phủ điểm gọi, context bị mất hoặc exporter gặp lỗi.
-- Module graph/Actuator mô tả cấu trúc module, không bị sampling trace làm thay đổi.
+- Events can still be published and listeners still run even if the request's trace is dropped by the head sampler.
+- The `module.events.published` counter is a separate metric; trace sampling does not reduce event counters.
+- If a `module.identifier=inventory` span is missing, the trace may have been sampled out, instrumentation may not cover that call site, context may have been lost, or the exporter may have failed.
+- The module graph/Actuator describes module structure and is unaffected by trace sampling.
 
-Ví dụ:
+Example:
 
 ```text
 orders publishes OrderPlaced
@@ -329,83 +329,83 @@ Trace T2: not sampled -> no spans exported
 Both T1 and T2 may still have executed the business flow.
 ```
 
-Đây là khác biệt quan trọng khi điều tra: **không tìm thấy trace không đồng nghĩa nghiệp vụ không xảy ra**. Hãy đối chiếu event metrics, logs, trạng thái nghiệp vụ và tỷ lệ sampling.
+This is a critical distinction during investigations: **not finding a trace does not mean the business action did not happen**. Cross-check event metrics, logs, business state, and sampling rates.
 
-## 9. Chọn sampling policy theo mục tiêu
+## 9. Choosing a Sampling Policy by Goal
 
-| Mục tiêu | Cách tiếp cận phù hợp | Lưu ý |
+| Goal | Suitable Approach | Notes |
 | --- | --- | --- |
-| Local development | Sampling 100% | Chỉ với tải nhỏ; dễ quan sát đầy đủ spans. |
-| Staging | Sampling cao hơn production hoặc 100% trong test | Theo dõi chi phí và dữ liệu nhạy cảm. |
-| Production lưu lượng vừa | Head sampling xác suất | Chọn tỷ lệ dựa trên số trace, spans/trace và ngân sách. |
-| Production cần giữ lỗi/chậm | Tail sampling tại Collector | SDK phải gửi đủ spans; giám sát Collector. |
-| Nhiều dịch vụ/đa ngôn ngữ | Parent-based sampling và propagator thống nhất | Tránh các service tự quyết định sampling mâu thuẫn. |
-| Cần kiểm toán mọi giao dịch | Không dựa vào sampled traces làm nguồn duy nhất | Dùng audit/event store nghiệp vụ có bảo đảm lưu trữ. |
+| Local development | 100% sampling | Only under low load; easy to inspect all spans. |
+| Staging | Higher than production, or 100% in tests | Watch cost and sensitive data. |
+| Moderate-traffic production | Probabilistic head sampling | Choose rate from trace count, spans/trace, and budget. |
+| Production needing error/slow trace capture | Tail sampling at Collector | SDK must send enough spans; monitor Collector. |
+| Multi-service / polyglot | Parent-based sampling and unified propagator | Prevent services from making conflicting sampling decisions. |
+| Auditing every transaction | Do not rely on sampled traces as the sole source | Use a dedicated durable business audit/event store. |
 
-Sampling không nên thay thế **metrics** cho thống kê tổng hợp. Nếu chỉ cần biết số lần event được phát hoặc tỷ lệ lỗi theo module, metrics thường phù hợp và ít tốn hơn việc lưu toàn bộ traces.
+Sampling should never replace **metrics** for aggregate statistics. If you only need to know how many times an event was published or the error rate per module, metrics are far more suitable and cheaper than storing full traces.
 
-## 10. Kiểm chứng sampling trong ứng dụng
+## 10. Verifying Sampling in the Application
 
-### 10.1. Kiểm tra cấu hình
+### 10.1. Check configuration
 
-- Xác nhận dependency tracer/bridge/exporter đúng với Spring Boot version.
-- Đọc giá trị `management.tracing.sampling.probability` của profile đang chạy.
-- Nếu dùng OpenTelemetry Boot 4.x, kiểm tra `management.opentelemetry.tracing.sampler` và parent-based behavior.
-- Kiểm tra propagation type giữa các service (W3C/B3) và các client builder được instrument.
-- Xác nhận exporter đang gửi đến đúng Collector/backend.
+- Confirm tracer/bridge/exporter dependencies match your Spring Boot version.
+- Read the active profile's `management.tracing.sampling.probability` value.
+- If using OpenTelemetry on Boot 4.x, check `management.opentelemetry.tracing.sampler` and parent-based behavior.
+- Check propagation format across services (W3C/B3) and instrumented client builders.
+- Verify the exporter sends to the right Collector/backend.
 
-### 10.2. Thử nghiệm với tập request đủ lớn
+### 10.2. Test with a sufficiently large request batch
 
-Với xác suất 10%, gửi một lượng request thử nghiệm đủ lớn (ví dụ 1.000 request) và đếm số trace tìm được ở backend. Kỳ vọng trung bình khoảng 100 trace, nhưng số thực tế có thể cao hoặc thấp hơn vì sampling là xác suất; không yêu cầu đúng tuyệt đối 100.
+At 10% probability, send a sufficiently large batch of test requests (e.g., 1,000 requests) and count the traces found in the backend. Expect an average around 100 traces, though actual counts can be higher or lower because sampling is probabilistic; do not expect an exact count of 100.
 
-Thử tiếp:
+Test further:
 
-1. Chạy cùng request nhiều lần với head sampling 100% trong local; kiểm tra module spans xuất hiện đầy đủ.
-2. Đặt sampling 10%; chạy nhiều request; quan sát số trace giảm trong khi business metrics vẫn phản ánh các event được phát.
-3. Nếu có Collector tail sampling, cấu hình giữ trace lỗi; gửi một request cố tình lỗi trong môi trường test và kiểm tra trace có được giữ nếu mọi spans tới Collector.
-4. Gửi request đi qua `orders` và `inventory`; kiểm tra parent-based sampling và propagation để các spans trong trace nhất quán.
-5. Quan sát Collector memory, queue, dropped spans, decision wait và exporter errors.
+1. Run the same request several times with 100% head sampling locally; verify all module spans appear.
+2. Set sampling to 10%; send multiple requests; observe trace count drop while business metrics still reflect published events.
+3. If Collector tail sampling is available, configure an error-retention policy; trigger an intentional failure in test and confirm the trace is kept when all spans reach the Collector.
+4. Send requests across `orders` and `inventory`; verify parent-based sampling and propagation keep spans in the trace consistent.
+5. Monitor Collector memory, queues, dropped spans, decision wait, and exporter errors.
 
-### 10.3. Chẩn đoán khi không thấy trace
+### 10.3. Diagnosing missing traces
 
-| Triệu chứng | Khả năng | Cách kiểm tra |
+| Symptom | Possibility | How to Check |
 | --- | --- | --- |
-| Chỉ thấy khoảng 10% trace | Mặc định sampling 10% đang hoạt động | Kiểm tra property và sampler. |
-| Không thấy trace nào | `always-off`/probability 0, sai exporter endpoint hoặc backend không nhận | Kiểm tra sampler, exporter logs, network và Collector. |
-| Trace root có nhưng thiếu spans downstream | Propagation header không được gửi/đọc hoặc child instrumentation bị sampling khác | Kiểm tra W3C/B3, auto-configured client builder và parent-based sampler. |
-| Tail sampler không giữ trace lỗi | SDK đã drop trace trước Collector, thiếu spans hoặc policy không match | Kiểm tra SDK sampler, status code, latency và Collector pipeline. |
-| Trace bị chia giữa nhiều Collector | Routing không theo trace ID | Dùng load balancing exporter/consistent routing theo trace ID. |
-| Có event metric nhưng không có trace | Event đã chạy nhưng trace không được sample hoặc export | Đối chiếu event counter, sampling và exporter. |
-| Trace có module span nhưng thiếu thuộc tính module | Instrumentation/version/convention khác mong đợi | Kiểm tra Spring Modulith core, module API và span attributes. |
-| Collector dùng nhiều bộ nhớ hoặc drop spans | Tail sampling giữ quá nhiều trace đồng thời, decision wait/limit chưa phù hợp | Tuning capacity, memory limiter, trace routing và sampling policies. |
+| Only ~10% of traces visible | Default 10% sampling is active | Check property and sampler. |
+| Zero traces visible | `always-off`/0 probability, wrong exporter endpoint, or backend not receiving | Check sampler, exporter logs, network, and Collector. |
+| Root trace exists but downstream spans missing | Propagation headers not sent/read or child sampled differently | Check W3C/B3, auto-configured client builders, and parent-based sampler. |
+| Tail sampler drops error traces | SDK dropped trace before Collector, missing spans, or policy mismatch | Check SDK sampler, status codes, latency, and Collector pipeline. |
+| Traces split across Collectors | Routing not keyed by trace ID | Use trace-ID load-balancing exporter/consistent routing. |
+| Event metric increments without traces | Event ran, but trace was not sampled or exported | Cross-check event counters, sampling, and exporter. |
+| Trace has module span without module attributes | Instrumentation/version/convention differs from expectations | Check Spring Modulith core, module API, and span attributes. |
+| Collector uses high memory or drops spans | Tail sampling holds too many concurrent traces, mis-sized decision wait/limits | Tune capacity, memory limiter, trace routing, and sampling policies. |
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Pitfalls to Avoid
 
-- **Sampling 10% không có nghĩa 10% request bị lỗi.** Đó là tỷ lệ trace được chọn để ghi nhận.
-- **Sampling 100% không phải cấu hình production mặc định.** Nó có thể làm tăng mạnh lưu lượng spans và chi phí backend.
-- **Exporter retry không khôi phục trace bị sampler drop.** Hai giai đoạn có mục đích khác nhau.
-- **Tail sampling không thể giữ trace chưa từng tới Collector.** Nếu SDK đã drop, Collector không có dữ liệu để đánh giá lỗi/latency.
-- **Tail sampling cần đủ spans của cùng trace.** Routing sai có thể làm Collector ra quyết định dựa trên trace không đầy đủ.
-- **Không thấy trace không có nghĩa module không chạy.** Metrics/logs/dữ liệu nghiệp vụ là bằng chứng bổ sung.
-- **Không dùng trace làm sổ kiểm toán.** Sampling chủ động loại một phần dữ liệu; audit cần cơ chế lưu bền vững riêng.
+- **10% sampling does not mean 10% of requests failed.** It is the fraction of traces selected for recording.
+- **100% sampling is not a default production setting.** It can dramatically inflate span volume and backend costs.
+- **Exporter retries do not recover traces dropped by the sampler.** The two stages serve different purposes.
+- **Tail sampling cannot keep traces that never reached the Collector.** If the SDK dropped them, the Collector has no data to evaluate errors/latency.
+- **Tail sampling needs enough spans of the same trace.** Misrouted spans cause Collectors to decide on incomplete traces.
+- **A missing trace does not mean a module did not run.** Metrics, logs, and business data provide complementary evidence.
+- **Never use traces as an audit ledger.** Sampling intentionally discards data; auditing requires dedicated durable persistence.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Sampling là quyết định chọn trace để ghi nhận và export nhằm kiểm soát khối lượng dữ liệu quan sát.** Trong Spring Boot, `management.tracing.sampling.probability` cấu hình xác suất sampling và mặc định hiện hành là 10%. Với OpenTelemetry, parent-based sampler giúp các service tuân theo quyết định của trace cha.
+**Sampling is the decision to select traces for recording and export in order to control observability data volume.** In Spring Boot, `management.tracing.sampling.probability` configures sampling probability, with a current default of 10%. With OpenTelemetry, parent-based samplers help services respect the parent trace's decision.
 
-**Head sampling** quyết định sớm ở SDK, hiệu quả và dễ cấu hình nhưng không biết request sẽ lỗi hay chậm. **Tail sampling** quyết định ở Collector sau khi thấy các spans, có thể giữ trace lỗi/chậm nhưng cần đủ dữ liệu, bộ nhớ và routing tất cả spans cùng trace tới một Collector instance. Nếu SDK drop trace trước export, Collector không thể phục hồi nó.
+**Head sampling** decides early in the SDK—efficient and simple to configure, but blind to whether a request will fail or be slow. **Tail sampling** decides in the Collector after seeing spans—capable of keeping error/slow traces, but requiring full data, memory, and trace-ID routing so all spans of a trace reach one Collector instance. If the SDK drops a trace before export, the Collector cannot recover it.
 
-Với Spring Modulith, sampling chỉ ảnh hưởng việc ghi nhận/export module spans; event metrics và module graph vẫn có vai trò riêng. Hãy chọn policy theo tải, chi phí và mục tiêu điều tra, rồi kiểm chứng bằng traces, logs, metrics và trạng thái nghiệp vụ thay vì suy luận từ một tín hiệu duy nhất.
+In Spring Modulith, sampling only affects recording and exporting module spans; event metrics and the module graph maintain their own roles. Choose a policy aligned with load, cost, and investigation goals, and verify using traces, logs, metrics, and business state rather than inferring from a single signal.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): mặc định sampling 10%, `management.tracing.sampling.probability`, OpenTelemetry samplers và parent-based behavior.
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): cấu hình sampling và tracer trong Boot 3.5.
-- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): lý do sampling, head sampling, tail sampling và cách lựa chọn.
-- [OpenTelemetry — Trace SDK specification](https://opentelemetry.io/docs/specs/otel/trace/sdk/): sampler decisions, recording spans và exporter behavior.
-- [OpenTelemetry Collector — Agent to Gateway](https://opentelemetry.io/docs/collector/deploy/other/agent-to-gateway/): routing theo trace ID để tail sampling thấy đủ spans của trace.
-- [OpenTelemetry — Tail Sampling](https://opentelemetry.io/blog/2022/tail-sampling/): cấu hình tail sampling processor và yêu cầu gửi đủ spans.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry observations/spans và event metrics.
-- [Micrometer Tracing — Sampling and Propagation](https://docs.micrometer.io/tracing/reference/): tracer abstraction, sampling và propagation trong Micrometer Tracing.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): 10% sampling default, `management.tracing.sampling.probability`, OpenTelemetry samplers, and parent-based behavior.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): sampling and tracer configuration in Boot 3.5.
+- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): rationale for sampling, head sampling, tail sampling, and selection criteria.
+- [OpenTelemetry — Trace SDK specification](https://opentelemetry.io/docs/specs/otel/trace/sdk/): sampler decisions, recording spans, and exporter behavior.
+- [OpenTelemetry Collector — Agent to Gateway](https://opentelemetry.io/docs/collector/deploy/other/agent-to-gateway/): trace-ID routing so tail sampling sees complete traces.
+- [OpenTelemetry — Tail Sampling](https://opentelemetry.io/blog/2022/tail-sampling/): tail sampling processor configuration and full-span delivery requirements.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry observations/spans and event metrics.
+- [Micrometer Tracing — Sampling and Propagation](https://docs.micrometer.io/tracing/reference/): tracer abstraction, sampling, and propagation in Micrometer Tracing.
 
-> **Giới hạn phiên bản:** Các property sampler và auto-configuration có thể thay đổi giữa Spring Boot 3.5 và 4.x; ví dụ Collector phụ thuộc distribution/version và backend. Hãy đối chiếu tài liệu đúng phiên bản, thử nghiệm trên môi trường tải thấp và theo dõi Collector trước khi triển khai sampling policy production.
+> **Version boundaries:** Sampler properties and auto-configuration may differ between Spring Boot 3.5 and 4.x; Collector examples depend on distribution/version and backend. Always check documentation for your exact version, test in low-load environments, and monitor the Collector before rolling out production sampling policies.

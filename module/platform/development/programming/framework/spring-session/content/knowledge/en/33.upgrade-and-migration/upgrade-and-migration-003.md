@@ -1,15 +1,15 @@
-# Servlet `javax`, `jakarta` và yêu cầu tương thích container
+# Servlet `javax`, `jakarta`, and Container Compatibility Requirements
 
-Khi nâng cấp Spring Session qua thế hệ Spring Framework và Spring Boot, thay đổi quan trọng là chuyển từ Servlet API dùng package `javax.servlet.*` sang `jakarta.servlet.*`. Đây là thay đổi namespace ở cấp bytecode và kiểu Java, không phải đổi tên đơn thuần trong cấu hình. Một filter được biên dịch với `javax.servlet.Filter` không thể thay thế filter cần `jakarta.servlet.Filter`, dù hai interface có tên và vai trò gần giống nhau.
+When upgrading Spring Session across Spring Framework and Spring Boot generations, a critical change is moving from the Servlet API using the `javax.servlet.*` package to `jakarta.servlet.*`. This is a namespace change at the bytecode and Java type level, not a simple rename in configuration. A filter compiled against `javax.servlet.Filter` cannot substitute for a filter expecting `jakarta.servlet.Filter`, even though the two interfaces share nearly identical names and roles.
 
-Spring Session nằm trực tiếp trên Servlet API trong ứng dụng web truyền thống. `SessionRepositoryFilter`, request/response wrapper, cookie resolver và các integration khác phải được biên dịch cho đúng namespace mà container cung cấp. Vì vậy, cần nâng cấp đồng bộ Spring Boot, Spring Framework, Spring Session, Spring Security, Servlet API, test libraries và Servlet container. Chỉ đổi dependency Spring Session hoặc thay import trong một vài class thường không đủ.
+Spring Session sits directly on top of the Servlet API in traditional web applications. `SessionRepositoryFilter`, request/response wrappers, cookie resolvers, and other integrations must be compiled for the exact namespace provided by the container. Therefore, you must upgrade Spring Boot, Spring Framework, Spring Session, Spring Security, the Servlet API, test libraries, and the Servlet container in sync. Changing only the Spring Session dependency or updating imports in a few classes is usually not enough.
 
-## 1. Vì sao `javax.servlet` và `jakarta.servlet` không tương thích nhị phân?
+## 1. Why `javax.servlet` and `jakarta.servlet` Are Not Binary Compatible
 
-Trước Jakarta EE 9, Servlet API dùng package `javax.servlet`. Từ Jakarta EE 9, các API Jakarta EE chuyển sang package `jakarta.*`, bao gồm Servlet. Hai kiểu sau là hai kiểu Java khác nhau:
+Before Jakarta EE 9, the Servlet API used the `javax.servlet` package. Starting with Jakarta EE 9, Jakarta EE APIs moved to the `jakarta.*` package, including Servlet. The following two types are two completely different Java types:
 
 ```java
-// Hệ sinh thái Servlet cũ
+// Legacy Servlet ecosystem
 import javax.servlet.Filter;
 import javax.servlet.FilterChain;
 import javax.servlet.ServletRequest;
@@ -17,92 +17,92 @@ import javax.servlet.ServletResponse;
 ```
 
 ```java
-// Hệ sinh thái Jakarta Servlet
+// Jakarta Servlet ecosystem
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 ```
 
-Một class khai báo `implements javax.servlet.Filter` không triển khai `jakarta.servlet.Filter`. JVM phân biệt hai kiểu dựa trên tên nhị phân đầy đủ, bao gồm package. Do đó, class cũ không thể được đăng ký như một Jakarta filter chỉ vì tên interface giống nhau.
+A class declaring `implements javax.servlet.Filter` does not implement `jakarta.servlet.Filter`. The JVM distinguishes the two types by their full binary name, including the package. Therefore, the old class cannot be registered as a Jakarta filter just because the interface name looks the same.
 
-Các lỗi thường gặp khi trộn namespace:
+Common errors when mixing namespaces:
 
-- `ClassNotFoundException` hoặc `NoClassDefFoundError` với `javax/servlet/...` hay `jakarta/servlet/...`.
-- `ClassCastException` khi classloader nhìn thấy hai API hoặc hai kiểu không tương thích.
-- Lỗi khởi tạo filter/listener vì container không nhận interface mà class triển khai.
-- Lỗi compile do method signature dùng kiểu request/response sai namespace.
-- Lỗi deploy khi WAR mang Servlet API không tương thích với container.
+- `ClassNotFoundException` or `NoClassDefFoundError` for `javax/servlet/...` or `jakarta/servlet/...`.
+- `ClassCastException` when the classloader sees two APIs or two incompatible types.
+- Filter/listener initialization failures because the container does not recognize the interface the class implements.
+- Compile errors due to method signatures using request/response types from the wrong namespace.
+- Deployment errors when a WAR carries a Servlet API incompatible with the container.
 
-Không có cơ chế tự động khiến một `javax.servlet.Filter` trở thành `jakarta.servlet.Filter` tại runtime. Đây là ranh giới tương thích phải giải quyết ở dependency và artifact.
+There is no automatic mechanism that turns a `javax.servlet.Filter` into a `jakarta.servlet.Filter` at runtime. This is a compatibility boundary that must be resolved at the dependency and artifact level.
 
-## 2. Mốc chuyển đổi của Spring ecosystem
+## 2. Spring Ecosystem Transition Milestones
 
-Việc chuyển namespace gắn với các thế hệ framework:
+The namespace transition is tied to framework generations:
 
-| Thành phần | Thế hệ `javax.servlet` | Thế hệ `jakarta.servlet` |
+| Component | `javax.servlet` Generation | `jakarta.servlet` Generation |
 |---|---|---|
-| Spring Framework | 5.x | 6.x trở lên |
-| Spring Boot | 2.x | 3.x trở lên |
-| Spring Session | 2.x | 3.x trở lên |
-| Spring Security | 5.x | 6.x trở lên |
+| Spring Framework | 5.x | 6.x and later |
+| Spring Boot | 2.x | 3.x and later |
+| Spring Session | 2.x | 3.x and later |
+| Spring Security | 5.x | 6.x and later |
 | Servlet API | `javax.servlet.*` | `jakarta.servlet.*` |
 
-Bảng này mô tả ranh giới namespace chính, không thay thế bảng tương thích chính thức của từng bản phát hành. Cần kiểm tra Java baseline, phiên bản Spring Boot BOM, Spring Session, Spring Security và container cho đúng release cụ thể. Spring Boot 3 yêu cầu Java 17 trở lên; các phiên bản Spring Framework/Spring Session mới cũng có yêu cầu runtime riêng.
+This table illustrates the primary namespace boundary and does not replace the official compatibility matrix of each release. You must verify the Java baseline, Spring Boot BOM version, Spring Session, Spring Security, and container for your specific release. Spring Boot 3 requires Java 17 or higher; newer Spring Framework/Spring Session versions also have their own runtime requirements.
 
-Một ứng dụng Spring Boot 2/Spring Framework 5 thường thuộc hệ sinh thái Servlet `javax`. Một ứng dụng Spring Boot 3/Spring Framework 6 thuộc hệ sinh thái Jakarta Servlet. Không chọn Spring Session version độc lập với Spring Boot BOM; dùng dependency management được hỗ trợ để tránh kéo nhầm module.
+A Spring Boot 2/Spring Framework 5 application typically belongs to the `javax` Servlet ecosystem. A Spring Boot 3/Spring Framework 6 application belongs to the Jakarta Servlet ecosystem. Do not pick a Spring Session version independently from the Spring Boot BOM; use supported dependency management to avoid pulling in mismatched modules.
 
-## 3. Tương thích với Servlet container
+## 3. Servlet Container Compatibility
 
-Container phải triển khai cùng thế hệ Servlet API mà ứng dụng được biên dịch để sử dụng. Ví dụ các dòng container phổ biến:
+The container must implement the same Servlet API generation that the application was compiled to use. Examples of common container lines:
 
-| Container line | Servlet namespace/API | Ghi chú |
+| Container Line | Servlet Namespace/API | Notes |
 |---|---|---|
-| Tomcat 9 | `javax.servlet`, Servlet 4.0 | Phù hợp ứng dụng trên nền Java EE 8/Servlet 4 |
-| Tomcat 10.0 | `jakarta.servlet`, Servlet 5.0 | Bắt đầu dòng Jakarta EE 9 |
-| Tomcat 10.1 | `jakarta.servlet`, Servlet 6.0 | Dòng Jakarta EE 10 |
-| Jetty 10 | `javax.servlet`, Servlet 4.0 | Thế hệ trước Jakarta namespace |
+| Tomcat 9 | `javax.servlet`, Servlet 4.0 | Suitable for Java EE 8/Servlet 4 applications |
+| Tomcat 10.0 | `jakarta.servlet`, Servlet 5.0 | Beginning of the Jakarta EE 9 line |
+| Tomcat 10.1 | `jakarta.servlet`, Servlet 6.0 | Jakarta EE 10 line |
+| Jetty 10 | `javax.servlet`, Servlet 4.0 | Generation prior to Jakarta namespace |
 | Jetty 11 | `jakarta.servlet`, Servlet 5.0 | Jakarta EE 9 era |
-| Jetty 12 | Có các environment EE riêng | Chọn đúng environment EE8/EE9/EE10/EE11 theo ứng dụng và bản Jetty |
-| Undertow 2.2 line | Chủ yếu `javax.servlet` / EE8 | Kiểm tra bản phân phối và dependency cụ thể |
-| Undertow 2.3 line | Jakarta namespace | Kiểm tra mức Servlet/Jakarta EE được hỗ trợ bởi bản cụ thể |
+| Jetty 12 | Has separate EE environments | Select the matching EE8/EE9/EE10/EE11 environment per application and Jetty version |
+| Undertow 2.2 line | Primarily `javax.servlet` / EE8 | Verify specific distribution and dependencies |
+| Undertow 2.3 line | Jakarta namespace | Verify the Servlet/Jakarta EE level supported by the specific release |
 
-Không chỉ dựa vào số phiên bản container. Kiểm tra Servlet specification mà container thực sự cung cấp và ma trận hỗ trợ của Spring Boot. Với embedded server, Spring Boot BOM thường quản lý phiên bản container phù hợp. Với external container, đội triển khai phải bảo đảm server cài đặt tương thích với WAR.
+Do not rely solely on container version numbers. Verify the Servlet specification the container actually provides and Spring Boot's support matrix. For embedded servers, the Spring Boot BOM usually manages the appropriate container version. For external containers, the deployment team must ensure the installed server is compatible with the WAR.
 
-### Lưu ý về Tomcat migration tool
+### Note on the Tomcat Migration Tool
 
-Tomcat cung cấp công cụ hỗ trợ chuyển ứng dụng cũ sang Jakarta namespace trong một số kịch bản migration. Công cụ chuyển đổi bytecode/configuration có thể hữu ích như bước chuyển tiếp, nhưng không thay thế việc nâng cấp source code, dependencies, test và quy trình build. Không coi một WAR được biến đổi tại deploy là giải pháp lâu dài nếu các thư viện bên trong vẫn thuộc hệ sinh thái cũ hoặc không được hỗ trợ.
+Tomcat provides a tool to help convert legacy applications to the Jakarta namespace in certain migration scenarios. Bytecode/configuration conversion tools can be useful as a transitional step, but they do not replace upgrading source code, dependencies, tests, and the build pipeline. Do not treat a WAR transformed at deployment time as a long-term solution if internal libraries still belong to the legacy or unsupported ecosystem.
 
-## 4. Spring Session filter phải khớp Servlet API
+## 4. Spring Session Filters Must Match the Servlet API
 
-Trong ứng dụng Servlet, Spring Session đăng ký `SessionRepositoryFilter` để bọc request/response và thay `HttpSession` container bằng session lưu trong Redis/JDBC hoặc repository khác.
+In a Servlet application, Spring Session registers `SessionRepositoryFilter` to wrap requests/responses and replace the container's `HttpSession` with sessions stored in Redis/JDBC or another repository.
 
-Filter này phải triển khai đúng `Filter` interface của namespace tương ứng. Nếu ứng dụng Jakarta nhưng kéo Spring Session module được biên dịch với `javax.servlet`, filter không thể được container Jakarta đăng ký đúng cách.
+This filter must implement the `Filter` interface from the corresponding namespace. If a Jakarta application pulls in a Spring Session module compiled against `javax.servlet`, the filter cannot be properly registered by the Jakarta container.
 
-Các thành phần liên quan cũng cần đồng nhất:
+Related components must also be aligned:
 
-- `SessionRepositoryFilter` và các request/response wrapper.
-- `HttpSessionIdResolver` hoặc `CookieSerializer`.
-- Servlet filters, listeners và `ServletContainerInitializer` tùy chỉnh.
-- Spring Security filter chain và `SecurityContextRepository`.
-- MVC infrastructure, multipart support và error/async dispatch.
-- Test utilities tạo mock request, response, session và filter chain.
+- `SessionRepositoryFilter` and request/response wrappers.
+- `HttpSessionIdResolver` or `CookieSerializer`.
+- Custom Servlet filters, listeners, and `ServletContainerInitializer`.
+- Spring Security filter chain and `SecurityContextRepository`.
+- MVC infrastructure, multipart support, and error/async dispatch.
+- Test utilities creating mock requests, responses, sessions, and filter chains.
 
-Spring Boot thường tự cấu hình Spring Session khi dependency và store được phát hiện. Khi ứng dụng có filter registration tùy chỉnh hoặc WAR triển khai ngoài, cần kiểm tra filter thực sự được đăng ký và thứ tự của nó. Spring Session filter phải bọc request trước những thành phần cần truy cập `HttpSession`, thường đứng trước Spring Security filter chain.
+Spring Boot normally auto-configures Spring Session when the dependency and store are detected. When an application has custom filter registrations or deploys a WAR externally, verify that the filter is actually registered and check its ordering. The Spring Session filter must wrap the request before components that need to access `HttpSession`, typically before the Spring Security filter chain.
 
-## 5. Chọn đúng dependency và tránh trộn API
+## 5. Choosing the Right Dependencies and Avoiding Mixed APIs
 
-Với ứng dụng dùng Spring Boot, ưu tiên dependency starter và BOM phù hợp thay vì tự chỉ định từng phiên bản thư viện. Ví dụ Maven ở mức khái quát:
+For applications using Spring Boot, prefer the appropriate starter and BOM instead of manually specifying individual library versions. General Maven example:
 
 ```xml
-<!-- Ứng dụng thuộc hệ Spring Boot 3 / Jakarta Servlet -->
+<!-- Application on Spring Boot 3 / Jakarta Servlet -->
 <dependency>
     <groupId>org.springframework.session</groupId>
     <artifactId>spring-session-data-redis</artifactId>
 </dependency>
 ```
 
-Hoặc dùng JDBC repository:
+Or using the JDBC repository:
 
 ```xml
 <dependency>
@@ -111,15 +111,15 @@ Hoặc dùng JDBC repository:
 </dependency>
 ```
 
-Ví dụ không khai báo version vì Spring Boot dependency management nên quản lý phiên bản tương thích. Với dự án không dùng Boot, cần chọn Spring Session/Spring Framework/Spring Security/Servlet API versions theo ma trận chính thức.
+The examples omit the version because Spring Boot dependency management should manage compatible versions. For projects not using Boot, choose Spring Session/Spring Framework/Spring Security/Servlet API versions according to the official matrix.
 
-Không thêm đồng thời `javax.servlet-api` và `jakarta.servlet-api` vào cùng ứng dụng với kỳ vọng chúng có thể thay thế nhau. Không đóng gói Servlet API implementation trong WAR khi container phải cung cấp API đó. Với Maven, dependency API thường được khai báo `provided` nếu cần compile nhưng container cung cấp lúc runtime; cách cụ thể phụ thuộc kiểu packaging và build plugin.
+Do not add both `javax.servlet-api` and `jakarta.servlet-api` to the same application expecting them to be interchangeable. Do not package a Servlet API implementation inside a WAR when the container must provide that API. In Maven, the API dependency is typically declared `provided` if needed at compile time while provided by the container at runtime; the exact setup depends on the packaging type and build plugins.
 
-## 6. Kiểm tra dependency tree
+## 6. Inspecting the Dependency Tree
 
-Khi gặp lỗi namespace, trước hết xác định artifact nào kéo Servlet API và Spring Session vào classpath.
+When encountering namespace errors, first identify which artifacts pull the Servlet API and Spring Session onto the classpath.
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree
@@ -127,29 +127,29 @@ mvn dependency:tree -Dincludes=javax.servlet:javax.servlet-api
 mvn dependency:tree -Dincludes=jakarta.servlet:jakarta.servlet-api
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency servlet-api --configuration runtimeClasspath
 ```
 
-Kiểm tra:
+Check:
 
-- Có cả `javax.servlet-api` và `jakarta.servlet-api` ngoài dự kiến không?
-- Spring Session module thuộc thế hệ nào?
-- Spring Framework và Spring Security có cùng thế hệ namespace không?
-- Container embedded/external đang cung cấp Servlet API nào?
-- Một dependency cũ có mang theo filter/listener dựa trên `javax.servlet` không?
-- Servlet API có bị đóng gói vào WAR hoặc fat JAR sai cách không?
+- Are both `javax.servlet-api` and `jakarta.servlet-api` unexpectedly present?
+- Which generation does the Spring Session module belong to?
+- Do Spring Framework and Spring Security share the same namespace generation?
+- Which Servlet API does the embedded/external container provide?
+- Does an older dependency bring along filters/listeners based on `javax.servlet`?
+- Is the Servlet API improperly packaged inside the WAR or fat JAR?
 
-Đừng chỉ xem dependency khai báo trực tiếp. Một thư viện logging, security adapter hoặc framework cũ có thể kéo API cũ bắc cầu vào runtime.
+Do not inspect only directly declared dependencies. An older logging library, security adapter, or legacy framework can pull in the old API transitively at runtime.
 
-## 7. Không thay thế mọi `javax` bằng `jakarta`
+## 7. Do Not Replace Every `javax` with `jakarta`
 
-Một lỗi migration phổ biến là tìm và thay toàn bộ chuỗi `javax.` trong source. Không phải mọi package bắt đầu bằng `javax` đều thuộc Jakarta EE.
+A common migration mistake is running a search-and-replace for every `javax.` string in the source code. Not every package starting with `javax` belongs to Jakarta EE.
 
-Một số API thuộc Java SE vẫn giữ namespace `javax`, ví dụ:
+Several Java SE APIs retain the `javax` namespace, such as:
 
 - `javax.crypto.*`
 - `javax.net.*`
@@ -158,11 +158,11 @@ Một số API thuộc Java SE vẫn giữ namespace `javax`, ví dụ:
 - `javax.management.*`
 - `javax.xml.*`
 
-Chỉ chuyển những API đã được Jakarta EE chuyển namespace, chẳng hạn Servlet, Persistence, Validation, JAX-RS, CDI, JMS và các API Jakarta EE liên quan. Kiểm tra từng import và dependency. Không đổi `javax.sql.DataSource` thành `jakarta.sql.DataSource`; Java SE vẫn cung cấp `javax.sql.DataSource`.
+Only migrate APIs whose namespaces were moved by Jakarta EE, such as Servlet, Persistence, Validation, JAX-RS, CDI, JMS, and related Jakarta EE APIs. Verify each import and dependency. Do not change `javax.sql.DataSource` to `jakarta.sql.DataSource`; Java SE continues to provide `javax.sql.DataSource`.
 
-### Ví dụ chuyển filter
+### Example Filter Migration
 
-Trước:
+Before:
 
 ```java
 import javax.servlet.Filter;
@@ -172,7 +172,7 @@ import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
 ```
 
-Sau:
+After:
 
 ```java
 import jakarta.servlet.Filter;
@@ -182,180 +182,180 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 ```
 
-Nhưng nếu class cũng dùng `javax.sql.DataSource`, import đó vẫn giữ nguyên. Cần sửa theo package/API thực sự đã chuyển, không dùng replace toàn cục thiếu phân biệt.
+However, if the class also uses `javax.sql.DataSource`, that import remains unchanged. Update imports according to the packages/APIs that actually moved, rather than performing an indiscriminate global replace.
 
-## 8. Filter, listener và cấu hình Servlet tùy chỉnh
+## 8. Custom Filters, Listeners, and Servlet Configuration
 
-Các class ứng dụng có thể trực tiếp phụ thuộc Servlet API:
+Application classes may directly depend on the Servlet API:
 
 - `Filter`, `FilterChain`, `FilterConfig`.
 - `HttpServletRequest`, `HttpServletResponse`, `HttpSession`.
 - `HttpSessionListener`, `HttpSessionAttributeListener`.
-- `ServletContextListener` và `ServletContext`.
-- `AsyncContext`, `AsyncListener` và dispatcher types.
-- `ServletContainerInitializer` và registration APIs.
+- `ServletContextListener` and `ServletContext`.
+- `AsyncContext`, `AsyncListener`, and dispatcher types.
+- `ServletContainerInitializer` and registration APIs.
 
-Tất cả các import, method signature, annotation và class được tham chiếu phải dùng cùng namespace. Ví dụ listener dùng `javax.servlet.http.HttpSessionListener` không thể được Jakarta container đăng ký như `jakarta.servlet.http.HttpSessionListener`.
+All referenced imports, method signatures, annotations, and classes must use the same namespace. For instance, a listener using `javax.servlet.http.HttpSessionListener` cannot be registered by a Jakarta container as `jakarta.servlet.http.HttpSessionListener`.
 
-Kiểm tra cả cấu hình khai báo:
+Also check declarative configurations:
 
-- `web.xml` namespace/schema và version.
+- `web.xml` namespace/schema and version.
 - `@WebFilter`, `@WebListener`, `@WebServlet`.
-- `FilterRegistrationBean` và servlet initializer.
-- `ServletContextInitializer` trong Spring Boot.
-- Các thư viện web cũ đóng gói filter hoặc listener.
+- `FilterRegistrationBean` and servlet initializers.
+- `ServletContextInitializer` in Spring Boot.
+- Older web libraries bundling filters or listeners.
 
-Nếu ứng dụng không dùng `web.xml`, không có nghĩa không còn Servlet API dependency; annotation và auto-configuration vẫn dựa vào API tương ứng.
+The absence of `web.xml` does not mean there are no Servlet API dependencies; annotations and auto-configuration still rely on the corresponding API.
 
-## 9. Tương thích embedded container và external container
+## 9. Embedded Container vs. External Container Compatibility
 
-### Embedded container
+### Embedded Container
 
-Với executable JAR, Spring Boot thường đóng gói embedded Tomcat/Jetty/Undertow theo dependency đã quản lý. Khi nâng cấp Boot, nên nâng cấp cùng BOM và không override riêng container nếu không có lý do tương thích đã xác minh.
+With executable JARs, Spring Boot typically packages embedded Tomcat/Jetty/Undertow according to its managed dependencies. When upgrading Boot, upgrade alongside the BOM and do not override the container independently without a verified compatibility reason.
 
-Kiểm tra startup log, dependency tree và integration test thực sự khởi động server. Một test chỉ tạo `ApplicationContext` có thể không phát hiện vấn đề đăng ký filter ở Servlet container.
+Check startup logs, the dependency tree, and integration tests that actually start the server. A test that only creates an `ApplicationContext` may miss filter registration issues in the Servlet container.
 
-### External container và WAR
+### External Container and WAR
 
-Với WAR triển khai vào Tomcat/Jetty bên ngoài:
+For WARs deployed into external Tomcat/Jetty:
 
-- Container phải hỗ trợ Servlet namespace/version mà WAR yêu cầu.
-- Servlet API của container không được bị thay bằng một bản API khác trong `WEB-INF/lib`.
-- Các dependency web cần được đóng gói đúng scope.
-- `SpringBootServletInitializer` và servlet initializer phải tương thích với Boot version.
-- Kiểm tra context path, filter mapping, listener và error/async dispatch sau deploy.
+- The container must support the Servlet namespace/version required by the WAR.
+- The container's Servlet API must not be shadowed by a different API version in `WEB-INF/lib`.
+- Web dependencies must be packaged with the proper scope.
+- `SpringBootServletInitializer` and servlet initializers must be compatible with the Boot version.
+- Verify context path, filter mappings, listeners, and error/async dispatch after deployment.
 
-Một WAR chạy được trên Tomcat 9 không có nghĩa chạy được trên Tomcat 10.1 sau khi chỉ thay server. WAR cũ vẫn tham chiếu `javax.servlet` trong bytecode và cần được build/migrate cho Jakarta.
+A WAR that runs on Tomcat 9 will not run on Tomcat 10.1 simply by swapping the server. The old WAR still references `javax.servlet` in bytecode and must be rebuilt/migrated for Jakarta.
 
-## 10. Spring Session và dữ liệu session tồn tại qua migration
+## 10. Spring Session and Persisted Session Data Across Migration
 
-Chuyển từ `javax.servlet` sang `jakarta.servlet` là thay đổi API ở tầng web. Dữ liệu session trong Redis/JDBC là một vấn đề tương thích riêng. Việc hai ứng dụng cùng đọc một cookie hoặc cùng trỏ đến Redis không bảo đảm chúng có thể đọc cùng serialized attributes.
+Moving from `javax.servlet` to `jakarta.servlet` is an API change at the web layer. Session data in Redis/JDBC is a separate compatibility concern. Having two applications read the same cookie or point to the same Redis does not guarantee they can read the same serialized attributes.
 
-Các điểm cần đánh giá:
+Points to evaluate:
 
-- Spring Session 2.x và 3.x có cùng định dạng nội bộ/serializer đang cấu hình không?
-- Principal hoặc `SecurityContext` có chứa class đổi package hoặc thay đổi phiên bản không?
-- Session attribute có lưu class của ứng dụng hoặc Servlet API không?
-- Các node cũ và mới có thể chạy đồng thời trong rolling deployment không?
-- Session cũ có thể được giữ đến hết TTL hay cần invalidate/migrate?
-- Cookie name, domain, path và resolver có giữ nguyên không?
+- Do Spring Session 2.x and 3.x share the same internal format/configured serializer?
+- Do the principal or `SecurityContext` contain classes whose package or version changed?
+- Do session attributes store application classes or Servlet API classes?
+- Can old and new nodes run simultaneously during a rolling deployment?
+- Can old sessions be kept until TTL expiration, or must they be invalidated/migrated?
+- Do the cookie name, domain, path, and resolver remain the same?
 
-### Không lưu Servlet object vào session
+### Do Not Store Servlet Objects in the Session
 
-Không lưu `HttpServletRequest`, `HttpServletResponse`, `ServletContext`, `FilterConfig` hoặc object phụ thuộc container trong session. Các object này không phải dữ liệu người dùng bền vững và không nên serialize. Nếu session cũ từng chứa class ứng dụng phụ thuộc `javax.servlet`, việc chuyển namespace có thể khiến deserialize thất bại.
+Do not store `HttpServletRequest`, `HttpServletResponse`, `ServletContext`, `FilterConfig`, or container-dependent objects in the session. These objects are not durable user data and should not be serialized. If old sessions previously contained application classes depending on `javax.servlet`, switching namespaces can cause deserialization to fail.
 
-### Session ID cookie có thể giống nhưng payload vẫn không tương thích
+### Session ID Cookies May Match While Payloads Remain Incompatible
 
-Cookie là HTTP header nên tên cookie và chuỗi ID có thể được giữ nguyên qua nâng cấp. Tuy nhiên, ứng dụng mới chỉ tìm thấy session nếu repository namespace/schema và ID resolver tương thích; tiếp theo nó còn phải deserialize được attribute. Một session cũ có thể tồn tại trong Redis nhưng không đọc được bởi code mới.
+Cookies are HTTP headers, so the cookie name and ID string can remain unchanged across an upgrade. However, the new application will only find the session if the repository namespace/schema and ID resolver are compatible; next, it must also deserialize the attributes. An old session may exist in Redis yet be unreadable by the new code.
 
-Không coi việc cookie vẫn gửi được là bằng chứng migration session thành công. Cần test request sau deploy với cookie thật và session payload được tạo từ phiên bản cũ.
+Do not treat a cookie still being sent as proof that session migration succeeded. Test post-deployment requests with real cookies and session payloads created by the old version.
 
-## 11. Chiến lược nâng cấp theo giai đoạn
+## 11. Phased Upgrade Strategy
 
-Một migration an toàn thường cần tách nâng cấp API/container khỏi thay đổi session schema nếu có thể.
+A safe migration generally separates API/container upgrades from session schema changes when possible.
 
-1. **Inventory:** xác định Boot, Framework, Security, Session, Java, Servlet API, container và dependencies trực tiếp.
-2. **Build migration:** chuyển source imports thuộc Jakarta, cập nhật dependencies và plugin theo BOM.
-3. **Compile/test:** sửa filter/listener/initializer và test utilities; không dùng global replace với mọi `javax`.
-4. **Container validation:** khởi động bằng container Jakarta tương thích và kiểm tra filter registration.
-5. **Session compatibility:** kiểm tra serializer, principal, SecurityContext và attributes được lưu bởi phiên bản cũ.
-6. **Rollout plan:** quyết định rolling deployment, blue/green, drain hoặc maintenance window.
-7. **Data strategy:** giữ reader tương thích, migrate session hoặc invalidate có kiểm soát.
-8. **Production verification:** theo dõi deserialize errors, session not-found, login rate và repository failures.
+1. **Inventory:** Identify Boot, Framework, Security, Session, Java, Servlet API, container, and direct dependencies.
+2. **Build migration:** Convert Jakarta-related source imports, update dependencies and plugins per the BOM.
+3. **Compile/test:** Fix filters/listeners/initializers and test utilities; avoid global replace on all `javax`.
+4. **Container validation:** Start with a compatible Jakarta container and verify filter registration.
+5. **Session compatibility:** Test serializers, principals, `SecurityContext`, and attributes written by the previous version.
+6. **Rollout plan:** Decide between rolling deployment, blue/green, drain, or a maintenance window.
+7. **Data strategy:** Keep compatible readers, migrate sessions, or perform controlled invalidation.
+8. **Production verification:** Monitor deserialization errors, session-not-found rates, login rates, and repository failures.
 
-Nếu phiên bản cũ và mới không thể cùng chạy trên một container hoặc không tương thích dữ liệu session, dùng blue/green hoặc maintenance window có thể phù hợp hơn rolling deployment. Đừng để node `javax` và node `jakarta` cùng nhận traffic mà chưa chứng minh được repository, cookie và payload tương thích.
+If old and new versions cannot run on the same container or have incompatible session data, blue/green or a maintenance window may be safer than a rolling deployment. Never let `javax` nodes and `jakarta` nodes serve traffic together without proving repository, cookie, and payload compatibility.
 
-## 12. Blue/green và rolling deployment
+## 12. Blue/Green and Rolling Deployments
 
-Với blue/green, hai cụm chạy độc lập trong giai đoạn chuyển đổi. Có thể:
+With blue/green, two clusters run independently during the transition period. You can:
 
-- Cho cụm mới dùng Redis namespace/schema riêng, rồi yêu cầu login lại khi chuyển traffic.
-- Dùng một store chung chỉ khi đã chứng minh format, classpath và semantics session tương thích.
-- Drain request của cụm cũ, chờ session hết hạn hoặc chủ động invalidate theo chính sách.
-- Giữ khả năng rollback traffic mà không buộc bản cũ đọc payload mới không tương thích.
+- Point the new cluster to a separate Redis namespace/schema and require re-login when switching traffic.
+- Share a single store only after proving format, classpath, and session semantics compatibility.
+- Drain requests on the old cluster, wait for sessions to expire, or proactively invalidate them per policy.
+- Retain the ability to roll traffic back without forcing the old version to read incompatible new payloads.
 
-Với rolling deployment, node cũ và mới chạy đồng thời. Điều này chỉ an toàn nếu cả hai namespace API không xung đột trong hạ tầng riêng và dữ liệu session được đọc/ghi tương thích. Vì `javax.servlet` và `jakarta.servlet` không thể dùng chung một Servlet container instance như cùng một API, cách triển khai có thể cần hai pool/container tách biệt trong giai đoạn chuyển đổi.
+With rolling deployments, old and new nodes run concurrently. This is only safe if neither API namespace conflicts in its own infrastructure and session data is read/written compatibly. Because `javax.servlet` and `jakarta.servlet` cannot share a single Servlet container instance as the same API, deployment may require two separate pools/containers during transition.
 
-## 13. Kiểm thử container compatibility
+## 13. Testing Container Compatibility
 
-Không chỉ kiểm tra compile. Cần chạy ứng dụng trên đúng container mục tiêu.
+Do not verify compilation alone. Run the application on the exact target container.
 
-Một checklist kiểm thử:
+A testing checklist:
 
-1. Khởi động embedded/external container theo đúng phiên bản dự kiến.
-2. Xác nhận application context khởi tạo và không có `NoClassDefFoundError` cho Servlet API.
-3. Xác nhận `SessionRepositoryFilter` được đăng ký đúng một lần.
-4. Xác nhận filter đứng trước Spring Security filter chain.
-5. Tạo session và xác nhận cookie được phát theo cấu hình.
-6. Gửi request tiếp theo và tải lại attribute từ Redis/JDBC.
-7. Kiểm tra login, `SecurityContext`, logout và session ID rotation.
-8. Kiểm tra redirect, error dispatch và async dispatch nếu ứng dụng sử dụng.
-9. Kiểm tra listener/initializer tùy chỉnh.
-10. Triển khai WAR thật nếu production dùng external container.
+1. Start the embedded/external container at the planned version.
+2. Confirm the application context initializes with no `NoClassDefFoundError` for the Servlet API.
+3. Confirm `SessionRepositoryFilter` is registered exactly once.
+4. Confirm the filter sits before the Spring Security filter chain.
+5. Create a session and verify the cookie is issued as configured.
+6. Send a subsequent request and reload attributes from Redis/JDBC.
+7. Test login, `SecurityContext`, logout, and session ID rotation.
+8. Test redirects, error dispatch, and async dispatch if used by the application.
+9. Test custom listeners/initializers.
+10. Deploy an actual WAR if production uses an external container.
 
-MockMvc hữu ích cho MVC và security flow nhưng không thay thế test khởi động Servlet container. Test cần dùng đúng filter registration và repository thật để phát hiện lỗi namespace/runtime.
+MockMvc is useful for MVC and security flows, but it does not replace tests that boot the Servlet container. Tests must exercise real filter registration and real repositories to catch namespace/runtime errors.
 
-## 14. Kiểm thử tương thích session qua nâng cấp
+## 14. Testing Session Compatibility Across Upgrades
 
-Tạo fixture session bằng build cũ rồi đọc bằng build mới:
+Create session fixtures with the old build and read them with the new build:
 
-- Session chứa string/number/collection chuẩn.
-- Session chứa custom DTO principal.
-- Session chứa `SecurityContext` và `GrantedAuthority`.
-- Session có attribute được thêm/đổi tên/đổi kiểu.
-- Session được ghi bằng serializer thực tế của production.
-- Session cũ gần hết TTL và session mới vừa được tạo.
+- Sessions containing standard strings/numbers/collections.
+- Sessions containing custom DTO principals.
+- Sessions containing `SecurityContext` and `GrantedAuthority`.
+- Sessions with attributes added/renamed/retyped.
+- Sessions written using the actual production serializer.
+- Old sessions nearing TTL expiration and newly created sessions.
 
-Xác nhận ứng dụng mới có thể đọc dữ liệu hoặc xử lý fallback đã định. Nếu không thể deserialize, cần ghi nhận và xử lý session cụ thể, không để request cấp quyền dựa trên dữ liệu không đọc được.
+Confirm the new application can read the data or execute the defined fallback. If deserialization fails, log and handle the specific session without granting requests access based on unreadable data.
 
-### Test rollback
+### Testing Rollback
 
-Nếu build mới ghi payload mà build cũ không đọc được, rollback binary có thể khiến các session mới lỗi. Test rollback cần kiểm tra dữ liệu được ghi trong giai đoạn nâng cấp và khả năng reader cũ xử lý chúng. Nếu không thể, phương án rollback phải bao gồm invalidate/migrate session hoặc quay lại store namespace cũ, không chỉ đổi image ứng dụng.
+If the new build writes payloads the old build cannot read, rolling back the binary may cause new sessions to fail. Rollback tests must check data written during the upgrade window and whether the old reader can handle it. If not, the rollback plan must include invalidating/migrating sessions or reverting to the old store namespace, rather than merely swapping the application image.
 
-## 15. Lỗi thường gặp khi trộn namespace
+## 15. Common Errors When Mixing Namespaces
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution Direction |
 |---|---|---|
-| `NoClassDefFoundError: javax/servlet/Filter` | Artifact cũ chạy trên Jakarta container | Nâng cấp dependency/build sang Jakarta hoặc dùng container javax tương thích |
-| `NoClassDefFoundError: jakarta/servlet/...` | Artifact Jakarta chạy trên container javax | Chọn container Jakarta hoặc build đúng thế hệ cũ |
-| Filter không được đăng ký | Filter triển khai interface sai namespace hoặc registration lỗi | Kiểm tra type signature, filter registration và thứ tự |
-| `ClassCastException` giữa Servlet API types | Có API khác namespace hoặc duplicate classloader | Loại dependency API xung đột và kiểm tra classloader/container |
-| Compile fail ở `HttpServletRequest` | Import `javax`/`jakarta` không đồng nhất | Sửa import theo API mục tiêu và kiểm tra thư viện liên quan |
-| WAR chạy embedded nhưng fail external | Container cung cấp Servlet API khác hoặc WAR đóng gói sai | Test trên đúng external container và scope dependency |
-| Session cũ không deserialize | Attribute/principal class hoặc serializer thay đổi | Compatibility fixture, converter, drain/invalidate |
-| Request chạy nhưng không có shared session | Filter/repository không được cấu hình hoặc cookie/store khác | Kiểm tra filter, resolver, namespace và store |
+| `NoClassDefFoundError: javax/servlet/Filter` | Old artifact running on a Jakarta container | Upgrade dependencies/build to Jakarta or use a compatible javax container |
+| `NoClassDefFoundError: jakarta/servlet/...` | Jakarta artifact running on a javax container | Choose a Jakarta container or build for the older generation |
+| Filter not registered | Filter implements wrong-namespace interface or registration error | Check type signatures, filter registration, and ordering |
+| `ClassCastException` between Servlet API types | Mixed-namespace APIs or duplicate classloaders | Remove conflicting API dependencies and check classloader/container |
+| Compile fails on `HttpServletRequest` | Inconsistent `javax`/`jakarta` imports | Fix imports for the target API and check related libraries |
+| WAR runs embedded but fails externally | Container provides different Servlet API or WAR packaged wrongly | Test on the actual external container and check dependency scopes |
+| Old sessions fail to deserialize | Attribute/principal classes or serializer changed | Compatibility fixtures, converters, drain/invalidate |
+| Requests succeed but no shared session | Filter/repository not configured or different cookie/store | Check filter, resolver, namespace, and store |
 
-## 16. Runbook chẩn đoán khi deploy thất bại
+## 16. Diagnostic Runbook When Deployment Fails
 
-Khi ứng dụng không khởi động hoặc session không hoạt động sau migration:
+When the application fails to start or sessions fail after migration:
 
-1. Ghi nhận Boot/Framework/Session/Security/JDK/container versions của artifact và môi trường.
-2. Lấy root cause đầu tiên trong startup/deploy log, không chỉ dòng wrapper exception.
-3. Kiểm tra dependency tree và nội dung artifact để tìm `javax.servlet`/`jakarta.servlet` references.
-4. Xác định Servlet API do container cung cấp và API bị đóng gói trong WAR/JAR.
-5. Kiểm tra `SessionRepositoryFilter` và filter order.
-6. Gửi request test, xác nhận cookie và repository load/save.
-7. Nếu lỗi chỉ xảy ra với session cũ, kiểm tra serializer và classpath của attribute.
-8. Nếu cần rollback, xác định build cũ có thể đọc dữ liệu mới đã ghi không.
-9. Chọn invalidate/drain/migrate có kiểm soát nếu session format không tương thích.
-10. Theo dõi lỗi classloading, deserialize, session-not-found và login lại sau phục hồi.
+1. Record Boot/Framework/Session/Security/JDK/container versions of both the artifact and the environment.
+2. Find the first root cause in startup/deploy logs, not just wrapper exception lines.
+3. Inspect the dependency tree and artifact contents for `javax.servlet`/`jakarta.servlet` references.
+4. Identify the Servlet API provided by the container versus the API packaged inside the WAR/JAR.
+5. Check `SessionRepositoryFilter` and filter ordering.
+6. Send a test request and verify cookies and repository load/save.
+7. If failures occur only with old sessions, check the serializer and attribute classpath.
+8. If rollback is required, determine whether the old build can read newly written data.
+9. Choose controlled invalidation/drain/migration if session formats are incompatible.
+10. Monitor classloading errors, deserialization errors, session-not-found, and re-login rates after recovery.
 
-Không giải quyết lỗi bằng cách thêm cả hai Servlet API vào runtime. Điều đó thường che khuất nguyên nhân và có thể tạo classloading conflict khó đoán.
+Do not fix errors by adding both Servlet APIs to runtime. That usually hides the root cause and can create unpredictable classloading conflicts.
 
-## 17. Checklist trước khi phát hành
+## 17. Pre-Release Checklist
 
-- Chốt Java baseline và Spring Boot BOM.
-- Chọn Spring Framework, Spring Session và Spring Security cùng thế hệ namespace.
-- Xác nhận Servlet API của embedded/external container.
-- Kiểm tra container version và Jakarta EE environment tương ứng.
-- Loại bỏ dependency `javax.servlet` cũ khỏi Jakarta runtime.
-- Không thay thế nhầm Java SE `javax.*` packages.
-- Chuyển filter, listener, initializer và test imports thuộc Jakarta EE.
-- Kiểm tra Servlet API dependency scope và WAR contents.
-- Xác nhận `SessionRepositoryFilter` được đăng ký đúng một lần và đúng thứ tự.
-- Test cookie, Redis/JDBC session round-trip, login, logout và async/error dispatch.
-- Test fixture session cũ, principal và SecurityContext qua serializer thực tế.
-- Có kế hoạch drain, invalidate, migrate và rollback session data.
-- Theo dõi classloading, deserialization errors và tỷ lệ login lại sau rollout.
+- Lock in the Java baseline and Spring Boot BOM.
+- Select Spring Framework, Spring Session, and Spring Security from the same namespace generation.
+- Confirm the Servlet API of the embedded/external container.
+- Verify the container version and corresponding Jakarta EE environment.
+- Remove legacy `javax.servlet` dependencies from Jakarta runtimes.
+- Avoid mistakenly replacing Java SE `javax.*` packages.
+- Migrate filter, listener, initializer, and test imports belonging to Jakarta EE.
+- Check Servlet API dependency scopes and WAR contents.
+- Confirm `SessionRepositoryFilter` is registered exactly once in the right order.
+- Test cookies, Redis/JDBC session round-trips, login, logout, and async/error dispatch.
+- Test old session fixtures, principals, and `SecurityContext` through the real serializer.
+- Have a plan for draining, invalidating, migrating, and rolling back session data.
+- Monitor classloading errors, deserialization errors, and re-login rates after rollout.
 
-Chuyển từ `javax.servlet` sang `jakarta.servlet` là thay đổi tương thích nhị phân trên toàn bộ Servlet stack. Spring Session, Spring Security, filter tùy chỉnh, test libraries và container phải cùng namespace; một API cũ không thể được dùng thay cho API Jakarta chỉ bằng đổi cấu hình. Hãy nâng cấp theo BOM, kiểm tra dependency tree, triển khai trên đúng container và kiểm thử filter/session lifecycle thực tế. Đồng thời xem serialized session data là một hợp đồng riêng: cookie ID có thể vẫn giống nhưng principal hoặc attribute cũ vẫn có thể không deserialize được. Kế hoạch rollout phải xử lý cả API compatibility lẫn dữ liệu session đang tồn tại.
+Moving from `javax.servlet` to `jakarta.servlet` is a binary compatibility change across the entire Servlet stack. Spring Session, Spring Security, custom filters, test libraries, and the container must share the same namespace; an older API cannot substitute for the Jakarta API through configuration changes alone. Upgrade via the BOM, inspect the dependency tree, deploy on the right container, and test the real filter/session lifecycle. At the same time, treat serialized session data as a separate contract: the cookie ID may remain identical while old principals or attributes still fail to deserialize. The rollout plan must address both API compatibility and existing session data.

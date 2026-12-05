@@ -1,41 +1,41 @@
-# Hoàn thiện báo cáo chất lượng, hiệu năng và quy trình vận hành
+# Finalizing Quality, Performance Reports, and Operational Procedures
 
-Trong module **Spring AI Embeddings & Vector Store**, một hệ thống tìm kiếm ngữ nghĩa chỉ sẵn sàng vận hành khi nhóm phát triển chứng minh được ba điều: kết quả truy xuất đáp ứng nhu cầu người dùng, hệ thống hoạt động trong giới hạn hiệu năng và chi phí, và đội vận hành có thể phát hiện, xử lý, khôi phục sự cố. Việc tạo embedding thành công hoặc truy vấn trả về một danh sách tài liệu chưa đủ để kết luận hệ thống hoạt động tốt.
+In the **Spring AI Embeddings & Vector Store** module, a semantic search system is only ready for production when the engineering team proves three things: retrieval results meet user needs, the system operates within performance and cost budgets, and operations can detect, resolve, and recover from incidents. Successfully generating embeddings or returning a list of documents from a query is not enough to conclude the system works well.
 
-Bài thực hành này hướng dẫn hoàn thiện một báo cáo vận hành cho pipeline gồm xử lý tài liệu, chunking, tạo embedding bằng `EmbeddingModel`, lưu trữ và truy vấn bằng `VectorStore`, có thể sử dụng PGvector làm backend. Báo cáo kết hợp đánh giá chất lượng truy xuất, đo hiệu năng, theo dõi chi phí, kiểm tra dữ liệu và runbook xử lý sự cố. Kết quả cuối cùng là một bộ bằng chứng để quyết định tiếp tục triển khai, tối ưu hoặc quay lại phiên bản index/model trước đó.
+This hands-on practice guides you through completing an operational report for a pipeline covering document processing, chunking, embedding generation with `EmbeddingModel`, and storage and querying via `VectorStore` (optionally backed by PGvector). The report brings together retrieval quality evaluation, performance benchmarking, cost tracking, data verification, and incident runbooks. The final output is an evidence package to decide whether to proceed with rollout, tune further, or roll back to a previous index/model version.
 
-## 1. Mục tiêu và sản phẩm cần bàn giao
+## 1. Objectives and Deliverables
 
-Giả sử nhóm đang vận hành một ứng dụng hỏi đáp tài liệu nội bộ. Người dùng đặt câu hỏi bằng ngôn ngữ tự nhiên; ứng dụng tạo embedding cho câu hỏi, tìm các chunk gần nghĩa trong vector store, lọc theo tenant và trạng thái tài liệu, rồi chuyển các đoạn phù hợp sang bước tạo câu trả lời.
+Suppose the team operates an internal document Q&A application. Users ask natural-language questions; the application embeds the question, searches for semantically close chunks in the vector store, filters by tenant and document status, and passes matching passages to answer generation.
 
-Sau khi hoàn thành bài thực hành, nhóm cần có bốn sản phẩm:
+Upon completing this practice, the team should produce four deliverables:
 
-1. **Báo cáo chất lượng truy xuất**: tập truy vấn đánh giá, nhãn liên quan, Recall@k, Precision@k, MRR hoặc nDCG, phân tích lỗi và đề xuất cải thiện.
-2. **Báo cáo hiệu năng và chi phí**: latency p50/p95/p99, throughput, tỷ lệ lỗi, token, kích thước batch, số document/chunk, chi phí ước tính và giới hạn tài nguyên.
-3. **Dashboard và cảnh báo**: các metric cần theo dõi, mục tiêu dịch vụ (SLO), ngưỡng cảnh báo và người chịu trách nhiệm.
-4. **Quy trình vận hành**: các bước kiểm tra định kỳ, xử lý sự cố, đồng bộ dữ liệu, tái lập chỉ mục, triển khai thay đổi và rollback.
+1. **Retrieval quality report**: evaluation query set, relevance labels, Recall@k, Precision@k, MRR or nDCG, error analysis, and improvement proposals.
+2. **Performance and cost report**: p50/p95/p99 latency, throughput, error rate, tokens, batch size, document/chunk counts, estimated cost, and resource limits.
+3. **Dashboards and alerts**: metrics to track, Service Level Objectives (SLOs), alert thresholds, and designated owners.
+4. **Operational procedures**: routine checks, incident handling, data synchronization, re-indexing, change rollout, and rollback.
 
-Báo cáo phải ghi rõ môi trường, thời điểm đo, phiên bản ứng dụng, embedding model, cấu hình chunking, vector index, dữ liệu đánh giá và tải thử nghiệm. Nếu thiếu những thông tin này, người đọc không thể so sánh kết quả giữa hai lần phát hành.
+The report must specify the environment, measurement timestamp, application version, embedding model, chunking configuration, vector index, evaluation dataset, and test load. Without these details, readers cannot compare results across two releases.
 
-## 2. Chốt phạm vi và cấu hình hệ thống
+## 2. Locking Scope and System Configuration
 
-Trước khi đo, lập một bảng cấu hình cho pipeline. Không thay đồng thời nhiều thành phần trong một lần thử nếu mục tiêu là xác định nguyên nhân thay đổi chất lượng.
+Before measuring, build a configuration table for the pipeline. Never change multiple components simultaneously in a single test run if the goal is to isolate what caused quality changes.
 
-| Thành phần | Thông tin cần ghi |
+| Component | Information to Record |
 |---|---|
-| Ứng dụng | Phiên bản build, commit hoặc release ID |
-| Spring AI | Phiên bản dependency đang chạy |
-| Embedding model | Provider, model ID, phiên bản hoặc snapshot |
-| Vector store | SimpleVectorStore, PGvector hoặc backend khác |
-| Vector index | Tên collection/table, số chiều, metric tương đồng |
-| Chunking | Chunk size, overlap, cách chia theo cấu trúc |
-| Tiền xử lý | Chuẩn hóa văn bản, loại bỏ nội dung, metadata enrichment |
-| Truy xuất | topK, similarity threshold, filter expression |
-| Dữ liệu | Số tài liệu nguồn, số chunk, số tenant, thời điểm đồng bộ |
-| Hạ tầng | CPU, RAM, database instance, connection pool, network |
-| Thử nghiệm | Số truy vấn, concurrency, thời lượng và môi trường |
+| Application | Build version, commit, or release ID |
+| Spring AI | Running dependency version |
+| Embedding model | Provider, model ID, version, or snapshot |
+| Vector store | SimpleVectorStore, PGvector, or other backend |
+| Vector index | Collection/table name, dimensions, similarity metric |
+| Chunking | Chunk size, overlap, structural splitting rules |
+| Preprocessing | Text normalization, filtering, metadata enrichment |
+| Retrieval | topK, similarity threshold, filter expression |
+| Data | Source document count, chunk count, tenant count, sync timestamp |
+| Infrastructure | CPU, RAM, database instance, connection pool, network |
+| Testing | Query count, concurrency, duration, and environment |
 
-Ví dụ một cấu hình thử nghiệm:
+Example test configuration:
 
 ```yaml
 app:
@@ -53,61 +53,61 @@ app:
     index: knowledge_v2
 ```
 
-Các con số chỉ minh họa cách ghi cấu hình. Hãy dùng đúng đơn vị mà chunker đang áp dụng, chẳng hạn ký tự hoặc token; không ghi tên trường `size` rồi để người đọc tự đoán. Ngưỡng tương đồng phải được hiệu chỉnh theo model, metric và tập dữ liệu. Không coi một giá trị như 0,70 là chuẩn chung cho mọi hệ thống.
+These numbers only illustrate how to document configuration. Use the exact unit your chunker applies—such as characters or tokens—rather than writing `size` and leaving readers to guess. The similarity threshold must be calibrated to the model, metric, and dataset. Never treat a value like 0.70 as a universal standard across all systems.
 
-Nếu so sánh hai cấu hình, hãy giữ nguyên tập dữ liệu và tập truy vấn. Chỉ thay đổi một yếu tố tại một thời điểm, ví dụ chunk size, topK hoặc embedding model. Với thay đổi có ảnh hưởng dây chuyền, ghi rõ toàn bộ biến số để có thể tái hiện thử nghiệm.
+When comparing two configurations, hold the dataset and query set constant. Vary only one factor at a time, such as chunk size, topK, or embedding model. For changes with cascading effects, record every changed variable so the experiment remains reproducible.
 
-## 3. Xây dựng tập truy vấn và nhãn liên quan
+## 3. Building the Query Set and Relevance Labels
 
-Chất lượng retrieval phải được đánh giá trên tập câu hỏi đại diện cho nhu cầu thật. Không nên chọn câu hỏi chỉ vì chúng dễ tìm thấy tài liệu. Hãy thu thập từ log đã được xử lý quyền riêng tư, câu hỏi do chuyên gia nghiệp vụ soạn hoặc tình huống hỗ trợ thường gặp.
+Retrieval quality must be evaluated on questions representative of real needs. Never cherry-pick questions simply because matching documents are easy to find. Collect them from privacy-scrubbed logs, domain-expert authored questions, or common support scenarios.
 
-Mỗi truy vấn cần có danh sách tài liệu liên quan đã được xác nhận. Có thể biểu diễn dữ liệu đánh giá theo dạng:
+Each query requires a verified list of relevant documents. You can format evaluation data as:
 
-| Query ID | Câu hỏi | Tài liệu liên quan | Mức liên quan |
+| Query ID | Question | Relevant Documents | Relevance Grade |
 |---|---|---|---|
-| Q-001 | Cách cấu hình kết nối PGvector? | DOC-12, DOC-18 | 3, 2 |
-| Q-002 | Khi nào cần chia nhỏ tài liệu? | DOC-04, DOC-09 | 3, 2 |
-| Q-003 | Làm sao lọc kết quả theo tenant? | DOC-21 | 3 |
-| Q-004 | Cách đo chi phí embedding? | DOC-31, DOC-32 | 3, 2 |
+| Q-001 | How to configure a PGvector connection? | DOC-12, DOC-18 | 3, 2 |
+| Q-002 | When should documents be split into chunks? | DOC-04, DOC-09 | 3, 2 |
+| Q-003 | How to filter results by tenant? | DOC-21 | 3 |
+| Q-004 | How to measure embedding cost? | DOC-31, DOC-32 | 3, 2 |
 
-Mức liên quan có thể dùng thang điểm 0–3:
+Relevance grades can use a 0–3 scale:
 
-- **0**: không liên quan hoặc gây hiểu nhầm.
-- **1**: có liên quan nhẹ, chỉ cung cấp bối cảnh.
-- **2**: trả lời được một phần đáng kể.
-- **3**: trực tiếp trả lời câu hỏi.
+- **0**: irrelevant or misleading.
+- **1**: marginally relevant, provides context only.
+- **2**: answers a substantial part of the question.
+- **3**: directly answers the question.
 
-Nếu chỉ cần đánh giá nhị phân, đánh dấu tài liệu là liên quan hoặc không liên quan. Nếu muốn đánh giá thứ hạng có mức độ, dùng nhãn 0–3 để tính nDCG.
+If only binary evaluation is needed, mark documents as relevant or irrelevant. If you want graded ranking evaluation, use 0–3 labels to compute nDCG.
 
-Chia tập truy vấn thành các nhóm theo chủ đề, ngôn ngữ, độ dài, độ khó và tenant. Giữ một tập kiểm thử cố định không dùng để điều chỉnh chunking hoặc threshold. Có thể dùng tập phát triển để thử cấu hình, rồi chỉ chạy báo cáo cuối trên tập kiểm thử. Cách này giảm nguy cơ tối ưu quá mức cho một nhóm câu hỏi đã biết.
+Slice the query set by topic, language, length, difficulty, and tenant. Reserve a fixed test set never used to tune chunking or thresholds. You can use a development set for tuning configurations and run final reporting only on the holdout test set. This reduces the risk of overfitting to a known set of questions.
 
-Trước khi chạy, thống nhất quy tắc gán nhãn. Nếu hai người đánh giá bất đồng, cần có bước phân xử hoặc ghi nhận mức độ đồng thuận. Tài liệu liên quan phải được đánh giá theo nội dung và khả năng trả lời câu hỏi, không chỉ theo từ khóa trùng khớp.
+Before running, agree on labeling rules. When two reviewers disagree, include an adjudication step or record inter-annotator agreement. Relevance must be judged on content and ability to answer the question, not merely keyword overlap.
 
-## 4. Chọn chỉ số chất lượng truy xuất
+## 4. Choosing Retrieval Quality Metrics
 
-Các chỉ số phổ biến bổ sung cho nhau. Không nên dùng một con số duy nhất để kết luận hệ thống tốt hay kém.
+Common metrics complement one another. Never rely on a single number to judge whether a system is good or bad.
 
-**Precision@k** đo tỷ lệ kết quả liên quan trong top k:
-
-\[
-Precision@k = \frac{\text{Số kết quả liên quan trong top k}}{k}
-\]
-
-**Recall@k** đo tỷ lệ tài liệu liên quan đã tìm thấy trong top k:
+**Precision@k** measures the fraction of relevant results in top k:
 
 \[
-Recall@k = \frac{\text{Số tài liệu liên quan tìm thấy trong top k}}{\text{Tổng số tài liệu liên quan đã gán nhãn}}
+Precision@k = \frac{\text{Number of relevant results in top k}}{k}
 \]
 
-**Mean Reciprocal Rank (MRR)** đo thứ hạng của kết quả liên quan đầu tiên:
+**Recall@k** measures the fraction of labeled relevant documents found in top k:
+
+\[
+Recall@k = \frac{\text{Relevant documents found in top k}}{\text{Total labeled relevant documents}}
+\]
+
+**Mean Reciprocal Rank (MRR)** measures the rank of the first relevant result:
 
 \[
 MRR = \frac{1}{|Q|}\sum_{q \in Q}\frac{1}{rank_q}
 \]
 
-Nếu truy vấn không có kết quả liên quan, reciprocal rank của truy vấn đó bằng 0.
+If a query yields no relevant result, its reciprocal rank is 0.
 
-**nDCG@k** đánh giá chất lượng thứ hạng khi nhãn liên quan có nhiều mức. DCG được tính từ mức liên quan tại từng vị trí, sau đó chuẩn hóa bằng DCG lý tưởng:
+**nDCG@k** evaluates ranking quality when relevance labels are multi-level. DCG is summed from the relevance score at each rank and then normalized by ideal DCG:
 
 \[
 DCG@k = \sum_{i=1}^{k}\frac{2^{rel_i}-1}{\log_2(i+1)}
@@ -117,24 +117,24 @@ DCG@k = \sum_{i=1}^{k}\frac{2^{rel_i}-1}{\log_2(i+1)}
 nDCG@k = \frac{DCG@k}{IDCG@k}
 \]
 
-Trong đó `rel_i` là mức liên quan của kết quả ở vị trí i; `IDCG` là điểm DCG nếu các tài liệu được sắp theo thứ tự lý tưởng.
+Here `rel_i` is the relevance score of the result at position i; `IDCG` is the DCG score if documents were sorted in ideal order.
 
-Ngoài ra, theo dõi:
+In addition, track:
 
-- **Empty-result rate**: tỷ lệ truy vấn không có kết quả.
-- **Filter correctness**: tỷ lệ kết quả thỏa đúng tenant, trạng thái và điều kiện truy cập.
-- **Freshness**: độ trễ từ lúc tài liệu thay đổi ở nguồn đến lúc thay đổi xuất hiện trong index.
-- **Coverage**: tỷ lệ tài liệu nguồn hiện hành đã được lập chỉ mục.
-- **Duplicate rate**: tỷ lệ kết quả lặp cùng tài liệu nguồn hoặc cùng nội dung.
-- **Answer support rate**: nếu đánh giá cả RAG, tỷ lệ câu trả lời được hỗ trợ bởi các chunk đã truy xuất.
+- **Empty-result rate**: percentage of queries returning no results.
+- **Filter correctness**: percentage of results satisfying tenant, status, and access conditions.
+- **Freshness**: delay from when a document changes at the source until the update appears in the index.
+- **Coverage**: percentage of current source documents indexed.
+- **Duplicate rate**: percentage of results repeating the same source document or identical content.
+- **Answer support rate**: when evaluating full RAG, percentage of answers supported by retrieved chunks.
 
-Precision thấp có thể khiến context chứa nhiều đoạn nhiễu. Recall thấp có thể làm mất tài liệu cần thiết trước khi LLM tạo câu trả lời. MRR và nDCG giúp nhận biết kết quả liên quan có được xếp lên đầu hay không. Cần chọn chỉ số chính dựa trên mục tiêu sản phẩm và theo dõi các chỉ số còn lại để hiểu tác động phụ.
+Low Precision can clutter the context with noisy passages. Low Recall can omit essential documents before the LLM generates an answer. MRR and nDCG reveal whether relevant results appear near the top. Choose primary metrics aligned with product goals and monitor secondary metrics to catch side effects.
 
-## 5. Chạy retrieval evaluator trên Spring AI
+## 5. Running a Retrieval Evaluator on Spring AI
 
-Spring AI cung cấp giao diện `VectorStore` để tìm kiếm bằng `SearchRequest`. Có thể xây dựng evaluator đơn giản, chạy cùng tập truy vấn trên từng cấu hình rồi lưu kết quả theo query ID.
+Spring AI provides the `VectorStore` interface for searching via `SearchRequest`. You can build a lightweight evaluator that runs the same query set against each configuration and stores results by query ID.
 
-Định nghĩa dữ liệu đánh giá:
+Define evaluation data structures:
 
 ```java
 import java.util.List;
@@ -152,7 +152,7 @@ record QueryResult(
 ) {}
 ```
 
-Adapter truy vấn dùng `VectorStore`:
+Query adapter using `VectorStore`:
 
 ```java
 import java.util.List;
@@ -184,9 +184,9 @@ class VectorStoreRetriever {
 }
 ```
 
-Nếu ứng dụng có metadata filter, hãy áp dụng cùng chính sách filter trong evaluator như trong luồng production. Ví dụ, tenant phải được lấy từ context thử nghiệm đã xác định, không gắn cứng một filter rồi kết luận toàn bộ hệ thống đã an toàn. Bộ dữ liệu đánh giá cũng cần bao gồm trường hợp tài liệu không được phép truy xuất.
+If the application uses metadata filters, apply the same filter policy in the evaluator as in the production flow. For instance, tenant must come from a well-defined test context rather than hardcoding one filter and concluding the entire system is secure. The evaluation dataset must also include cases testing unauthorized documents.
 
-Có thể tính Precision@k, Recall@k và Reciprocal Rank từ ID kết quả:
+You can compute Precision@k, Recall@k, and Reciprocal Rank from result IDs:
 
 ```java
 import java.util.List;
@@ -264,193 +264,193 @@ class RetrievalMetrics {
 }
 ```
 
-Trong triển khai thực tế, bổ sung kiểm tra ID trùng trong kết quả, query không có nhãn liên quan và trường hợp ít hơn k kết quả. Công thức Precision@k ở đây dùng mẫu số cố định là k; nếu báo cáo dùng quy ước khác, phải ghi rõ để tránh so sánh sai giữa các công cụ. Với truy vấn không có tài liệu liên quan đã gán nhãn, cần phân loại riêng thay vì âm thầm đưa vào mẫu số Recall.
+In production implementations, add checks for duplicate IDs in results, queries without relevance labels, and cases with fewer than k results. The Precision@k formula here uses a fixed denominator k; if a report uses another convention, document it explicitly to prevent invalid cross-tool comparisons. Queries without labeled relevant documents must be categorized separately rather than silently entering the Recall denominator.
 
-Với nDCG, sử dụng mức liên quan nguyên từ 0 đến 3. Sắp xếp danh sách mức liên quan thực tế theo thứ tự truy xuất để tính DCG; sắp xếp giảm dần cùng tập nhãn để tính IDCG. Nếu IDCG bằng 0, đánh dấu truy vấn không đủ nhãn để đánh giá nDCG.
+For nDCG, use integer relevance grades from 0 to 3. Order actual relevance scores by retrieval rank to compute DCG; sort the same label set in descending order to compute IDCG. If IDCG equals 0, mark the query as lacking sufficient labels for nDCG evaluation.
 
-## 6. Đọc kết quả và phân tích lỗi truy xuất
+## 6. Interpreting Results and Analyzing Retrieval Failures
 
-Sau khi chạy evaluator, không chỉ xem điểm trung bình. Hãy lưu kết quả từng query để tìm nhóm lỗi.
+After running the evaluator, do not examine only average scores. Persist per-query results to identify failure patterns.
 
-| Nhóm lỗi | Dấu hiệu | Hướng điều tra |
+| Failure Group | Symptom | Investigation Path |
 |---|---|---|
-| Thiếu tài liệu | Recall@k thấp | Kiểm tra ingestion, chunking, metadata và threshold |
-| Kết quả nhiễu | Precision@k thấp | Kiểm tra nội dung trùng, chunk quá rộng và filter |
-| Xếp hạng kém | MRR/nDCG thấp | Đánh giá embedding model, topK và reranking |
-| Không có kết quả | Empty-result rate cao | Kiểm tra threshold, ngôn ngữ, embedding và index coverage |
-| Dữ liệu cũ | Freshness kém | Kiểm tra outbox, lịch đồng bộ, retry và checkpoint |
-| Lộ dữ liệu ngoài phạm vi | Filter correctness thất bại | Kiểm tra tenant context và quyền truy cập ở mọi đường gọi |
+| Missing documents | Low Recall@k | Check ingestion, chunking, metadata, and threshold |
+| Noisy results | Low Precision@k | Check duplicate content, oversized chunks, and filters |
+| Poor ranking | Low MRR/nDCG | Evaluate embedding model, topK, and reranking |
+| No results | High empty-result rate | Check threshold, language, embeddings, and index coverage |
+| Stale data | Poor freshness | Check outbox, sync schedule, retries, and checkpoints |
+| Out-of-scope data leak | Filter correctness failure | Check tenant context and access controls across every call path |
 
-Lấy một số truy vấn có điểm thấp nhất để phân tích thủ công. Với mỗi truy vấn, ghi lại câu hỏi, nhãn liên quan, top kết quả, metadata, điểm tương đồng nếu backend cung cấp và nguyên nhân dự đoán. Không ghi nội dung nhạy cảm vào báo cáo chia sẻ rộng; có thể dùng query ID và mã tài liệu đã ẩn danh.
+Pull a sample of the lowest-scoring queries for manual inspection. For each query, record the question, relevance labels, top results, metadata, similarity scores if exposed by the backend, and suspected cause. Never write sensitive content into widely shared reports; use query IDs and anonymized document codes instead.
 
-Khi điều chỉnh chunking, hãy kiểm tra cả độ dài chunk, overlap, ranh giới theo heading hoặc đoạn văn, và khả năng giữ đủ ngữ cảnh. Chunk quá nhỏ có thể mất thông tin; chunk quá lớn có thể chứa nhiều chủ đề làm giảm độ chính xác. Thay đổi topK có thể tăng Recall nhưng đồng thời tăng context noise và chi phí bước sinh câu trả lời. Do đó, mọi thay đổi phải được đánh giá trên cùng tập truy vấn và cùng phiên bản dữ liệu.
+When tuning chunking, inspect chunk length, overlap, heading or paragraph boundaries, and context preservation. Chunks that are too small lose context; chunks that are too large mix multiple topics and lower precision. Increasing topK can boost Recall while raising context noise and generation cost. Every change must therefore be evaluated against the exact same query set and data version.
 
-## 7. Đo hiệu năng dưới tải đại diện
+## 7. Measuring Performance Under Representative Load
 
-Một lần truy vấn thủ công không phản ánh hiệu năng production. Thiết kế tải thử nghiệm cần mô phỏng:
+A single manual query does not reflect production performance. Load test designs should simulate:
 
-- Số truy vấn đồng thời và tốc độ request theo thời gian.
-- Phân bố độ dài câu hỏi, topK và metadata filter.
-- Truy vấn nóng lặp lại và truy vấn mới.
-- Thời điểm index đang nhận ghi trong khi truy vấn diễn ra.
-- Thời gian khởi động, cache lạnh và trạng thái ổn định.
-- Các lỗi timeout, rate limit và retry từ embedding provider hoặc database.
+- Concurrent query volume and request rate over time.
+- Distributions of question length, topK, and metadata filters.
+- Repeated hot queries and novel queries.
+- Concurrent index writes occurring while queries run.
+- Startup, cold caches, and steady-state operation.
+- Timeouts, rate limits, and retries from the embedding provider or database.
 
-Ghi nhận ít nhất các chỉ số:
+Record at least these metrics:
 
-| Chỉ số | Cách đọc |
+| Metric | Interpretation |
 |---|---|
-| Throughput | Số truy vấn hoàn tất mỗi giây |
-| Latency p50 | Trải nghiệm của request ở vùng trung vị |
-| Latency p95/p99 | Độ trễ của nhóm request chậm |
-| Error rate | Tỷ lệ request thất bại trên tổng request |
-| Timeout rate | Tỷ lệ vượt giới hạn thời gian |
-| Database pool usage | Mức sử dụng connection pool |
-| CPU/RAM | Tài nguyên ứng dụng và database |
-| Embedding API latency | Độ trễ tạo vector truy vấn |
-| Search latency | Độ trễ truy vấn vector store |
-| Indexing lag | Khoảng trễ giữa nguồn dữ liệu và index |
+| Throughput | Completed queries per second |
+| Latency p50 | Experience of the median request |
+| Latency p95/p99 | Latency of the slowest request tail |
+| Error rate | Failed requests over total requests |
+| Timeout rate | Requests exceeding time limits |
+| Database pool usage | Connection pool utilization |
+| CPU/RAM | Application and database resources |
+| Embedding API latency | Latency to generate query vectors |
+| Search latency | Vector store query latency |
+| Indexing lag | Delay between data source and index |
 
-Đo riêng thời gian embedding query và thời gian tìm kiếm vector store nếu kiến trúc cho phép. Thời gian tổng của endpoint có thể bao gồm xác thực, tiền xử lý, embedding, truy vấn database, reranking và bước sinh câu trả lời. Nếu chỉ ghi một Timer tổng, nhóm sẽ khó xác định nút thắt.
+Measure query embedding time and vector store search time separately if the architecture permits. End-to-end endpoint latency can include authentication, preprocessing, embedding, database queries, reranking, and answer generation. Recording only a single aggregate Timer makes bottlenecks hard to isolate.
 
-Với PGvector, kiểm tra kế hoạch truy vấn và index phù hợp với metric tương đồng, số chiều và filter. Quan sát thời gian truy vấn, số hàng được đọc, số hàng trả về, tình trạng vacuum/analyze và mức sử dụng bộ nhớ. Thay đổi index hoặc tham số database phải được thử với dữ liệu có kích thước gần production.
+With PGvector, inspect query plans and verify indexes match the similarity metric, vector dimensions, and filters. Observe query duration, rows scanned, rows returned, vacuum/analyze status, and memory consumption. Index or database parameter tuning must be tested against production-scale data volumes.
 
-Chạy ít nhất ba pha: tải tăng dần để tìm ngưỡng, tải ổn định để đo hành vi dài hạn, và spike test để quan sát khả năng phục hồi sau đợt tăng đột ngột. Ghi lại cấu hình generator và seed dữ liệu để có thể tái hiện kết quả.
+Run at least three phases: ramp-up load to locate limits, sustained load to measure steady-state behavior, and a spike test to verify recovery after sudden bursts. Record load-generator configs and data seeds so results are reproducible.
 
-## 8. Tổng hợp token và chi phí
+## 8. Aggregating Tokens and Cost
 
-Chi phí embedding cần được tính riêng theo model, provider và operation. Tách chi phí lập chỉ mục khỏi chi phí tạo embedding cho truy vấn. Nếu pipeline có retry, đo usage ở ranh giới request thực tế để tránh chỉ đếm một lô nghiệp vụ trong khi provider đã nhận nhiều lần gọi.
+Embedding cost should be broken down by model, provider, and operation. Separate indexing costs from query embedding costs. If the pipeline retries, measure usage at the actual request boundary so you do not count one business batch when the provider received multiple calls.
 
-Nếu đơn giá được tính theo triệu token đầu vào:
+When pricing is quoted per million input tokens:
 
 \[
 Cost = \frac{InputTokens}{1\,000\,000}
 \times PricePerMillionTokens
 \]
 
-Ví dụ minh họa: 3.500.000 token với đơn giá 0,08 USD cho một triệu token tạo chi phí ước tính:
+Illustrative example: 3,500,000 tokens at a unit price of 0.08 USD per million tokens yields an estimated cost:
 
 \[
-3.500.000 / 1.000.000 \times 0,08 = 0,28\ USD
+3{,}500{,}000 / 1{,}000{,}000 \times 0.08 = 0.28\text{ USD}
 \]
 
-Đây là phép tính minh họa; giá thực tế phải lấy từ bảng giá có hiệu lực của nhà cung cấp. Nếu provider trả usage thực tế, ưu tiên số liệu đó cho đối soát. Nếu dùng tokenizer để ước tính, đánh dấu rõ nguồn và sai số có thể có.
+This is an illustrative calculation; actual pricing must come from the provider's active rate card. When the provider returns actual usage figures, prefer those for reconciliation. If estimating via a tokenizer, state the source and potential variance clearly.
 
-Báo cáo nên có các dòng:
+The report should include line items for:
 
-- Token input theo model và operation.
-- Số lô, số chunk và số tài liệu nguồn.
-- Chi phí embedding của backfill.
-- Chi phí embedding của dual-write.
-- Chi phí embedding của truy vấn.
-- Chi phí do retry hoặc request lỗi nếu provider tính phí.
-- Chi phí lưu trữ, truy vấn database và hạ tầng được ghi riêng.
+- Input tokens by model and operation.
+- Batch count, chunk count, and source document count.
+- Backfill embedding cost.
+- Dual-write embedding cost.
+- Query embedding cost.
+- Cost from retries or failed requests if billed by the provider.
+- Storage, database query, and infrastructure costs reported separately.
 
-Không gộp chi phí vector database vào chi phí embedding nếu không có dữ liệu đo tương ứng. Ghi đơn vị tiền tệ và thời điểm bảng giá. Khi so sánh model, nên trình bày cả chi phí trên một nghìn truy vấn và chi phí trên một nghìn chunk, cùng chất lượng retrieval để tránh chọn model rẻ nhưng không đáp ứng yêu cầu.
+Do not lump vector database costs into embedding costs without corresponding measurements. State the currency and pricing effective date. When comparing models, present cost per 1,000 queries and cost per 1,000 chunks alongside retrieval quality so you avoid choosing a cheap model that fails quality requirements.
 
-## 9. Dashboard, SLO và cảnh báo
+## 9. Dashboards, SLOs, and Alerts
 
-Dashboard cần phản ánh bốn góc nhìn: chất lượng retrieval, hiệu năng truy vấn, sức khỏe ingestion và chi phí. Các metric phải có tag hữu hạn như `model`, `provider`, `operation`, `index_generation` và `environment`. Không dùng query text, document ID, user ID hoặc tenant ID làm metric tag vì cardinality cao và có thể lộ dữ liệu.
+Dashboards should cover four perspectives: retrieval quality, query performance, ingestion health, and cost. Metrics must use bounded-cardinality tags such as `model`, `provider`, `operation`, `index_generation`, and `environment`. Never use query text, document ID, user ID, or tenant ID as metric tags due to high cardinality and potential data exposure.
 
-Ví dụ nhóm dashboard:
+Example dashboard panels:
 
-1. **Retrieval quality**: Recall@k, Precision@k, MRR/nDCG trên tập đánh giá định kỳ, empty-result rate, filter correctness.
-2. **Search performance**: throughput, p50/p95/p99, error rate, timeout rate, embedding latency và database latency.
-3. **Ingestion health**: số tài liệu nhận vào, số chunk đã lập chỉ mục, batch errors, retry, queue lag và freshness.
-4. **Cost**: token theo model/operation, chi phí ước tính theo ngày/tháng, chi phí trên một nghìn truy vấn.
-5. **Infrastructure**: CPU, RAM, connection pool, database storage, index size và trạng thái backup.
+1. **Retrieval quality**: Recall@k, Precision@k, MRR/nDCG on periodic evaluation sets, empty-result rate, filter correctness.
+2. **Search performance**: throughput, p50/p95/p99, error rate, timeout rate, embedding latency, and database latency.
+3. **Ingestion health**: documents ingested, chunks indexed, batch errors, retries, queue lag, and freshness.
+4. **Cost**: tokens by model/operation, estimated daily/monthly spend, cost per 1,000 queries.
+5. **Infrastructure**: CPU, RAM, connection pool, database storage, index size, and backup status.
 
-SLO phải được thống nhất với yêu cầu sản phẩm và đo bằng dữ liệu nền. Ví dụ mục tiêu minh họa có thể là p95 retrieval dưới 500 ms ở tải chuẩn, tỷ lệ lỗi dưới 1% trong cửa sổ 30 phút và freshness dưới 10 phút. Không áp dụng các con số này máy móc; hệ thống, SLA và ngân sách thực tế quyết định ngưỡng.
+SLOs must align with product requirements and be grounded in baseline measurements. Illustrative targets might be p95 retrieval under 500 ms at normal load, error rate under 1% over a 30-minute window, and freshness under 10 minutes. Never adopt these numbers blindly; your actual system, SLAs, and budget dictate thresholds.
 
-Cảnh báo nên kích hoạt khi có hành động cụ thể:
+Alerts should fire only when actionable:
 
-- p95 hoặc p99 vượt SLO kéo dài.
-- Error rate hoặc timeout rate vượt ngưỡng.
-- Queue lag tăng liên tục, ingestion không tiến triển.
-- Freshness vượt giới hạn nghiệp vụ.
-- Provider rate limit hoặc lỗi xác thực tăng.
-- Chi phí dự kiến tiến gần ngân sách.
-- Filter correctness giảm hoặc phát hiện kết quả không đúng tenant.
-- Dung lượng database hoặc index tiến gần giới hạn.
+- Sustained p95 or p99 SLO breach.
+- Error rate or timeout rate exceeding threshold.
+- Continuously growing queue lag with stalled ingestion.
+- Freshness exceeding business limits.
+- Rising provider rate limits or authentication errors.
+- Projected cost approaching budget cap.
+- Drop in filter correctness or cross-tenant result leakage detected.
+- Database storage or index size approaching limits.
 
-Với chỉ số chất lượng, không nên cảnh báo từ một truy vấn đơn lẻ. Chạy evaluation định kỳ trên tập cố định và cảnh báo khi điểm giảm đáng kể so với baseline hoặc confidence interval đã thống nhất. Mỗi cảnh báo phải có owner, mức độ nghiêm trọng, đường dẫn dashboard và runbook tương ứng.
+For quality metrics, never alert on a single query. Run periodic evaluations on a fixed set and alert when scores drop significantly below baseline or an agreed confidence interval. Every alert must specify an owner, severity, dashboard link, and matching runbook.
 
-## 10. Quy trình vận hành định kỳ
+## 10. Routine Operational Procedures
 
-Một quy trình vận hành rõ ràng giúp phát hiện sai lệch trước khi người dùng báo lỗi.
+Clear operational routines catch drift before users report issues.
 
-| Tần suất | Công việc | Bằng chứng |
+| Frequency | Task | Evidence |
 |---|---|---|
-| Mỗi lần deploy | Smoke test search, filter và embedding provider | Kết quả test, release ID |
-| Liên tục | Theo dõi latency, lỗi, token, queue lag | Dashboard và alert |
-| Hằng ngày | Kiểm tra ingestion lag, retry, dead-letter và chi phí | Báo cáo vận hành |
-| Hằng tuần | Chạy retrieval evaluation trên tập cố định | Recall@k, MRR/nDCG và phân tích lỗi |
-| Hằng tháng | Đối soát usage/chi phí và dung lượng index | Báo cáo chi phí, tăng trưởng |
-| Trước thay model/chunker | Backfill index mới, shadow search, canary và rollback plan | Báo cáo migration |
-| Theo chính sách backup | Kiểm tra backup và thử phục hồi | Biên bản restore test |
+| Every deployment | Smoke test search, filters, and embedding provider | Test results, release ID |
+| Continuous | Monitor latency, errors, tokens, queue lag | Dashboards and alerts |
+| Daily | Review ingestion lag, retries, dead-letter queue, and cost | Operations report |
+| Weekly | Run retrieval evaluation on fixed dataset | Recall@k, MRR/nDCG, and failure analysis |
+| Monthly | Reconcile usage/cost and index growth | Cost and capacity report |
+| Before model/chunker change | Backfill new index, shadow search, canary, and rollback plan | Migration report |
+| Per backup policy | Verify backups and test restoration | Restore test log |
 
-Mỗi lần lập chỉ mục cần có ID sự kiện hoặc mã tương quan, trạng thái xử lý và khả năng retry. Khi nguồn dữ liệu thay đổi, cập nhật index phải có tính idempotent. Nếu dùng outbox, đảm bảo sự kiện được đánh dấu hoàn tất chỉ sau khi vector store xác nhận ghi thành công. Nếu có nhiều generation, lưu trạng thái đồng bộ riêng cho từng generation.
+Every indexing run needs an event ID or correlation ID, processing status, and retry capability. When source data changes, index updates must be idempotent. If using an outbox, mark events complete only after the vector store confirms writes succeeded. With multiple generations, track sync state independently per generation.
 
-Quy trình xóa cũng phải được vận hành như một luồng dữ liệu: nhận sự kiện xóa, xóa các chunk thuộc tài liệu nguồn, xác minh không còn kết quả, ghi nhận trạng thái hoàn tất. Khi thay đổi tenant hoặc quyền truy cập, cập nhật metadata và kiểm tra filter ngay sau đồng bộ.
+Deletion must also operate as a tracked data flow: consume delete events, remove chunks belonging to the source document, verify results no longer appear, and record completion. When tenant or access permissions change, update metadata and verify filters immediately after sync.
 
-## 11. Runbook xử lý các tình huống phổ biến
+## 11. Runbook for Common Incidents
 
-**Tìm kiếm trả về ít kết quả hoặc không có kết quả**
+**Search returns few or no results**
 
-1. Kiểm tra index coverage và freshness.
-2. Kiểm tra query embedding có được tạo thành công.
-3. Xác nhận topK, similarity threshold và filter expression.
-4. Kiểm tra tenant context, metadata và trạng thái tài liệu.
-5. Chạy lại truy vấn bằng ID trong tập đánh giá để xác định lỗi dữ liệu hay lỗi cấu hình.
-6. Nếu cần, so sánh với baseline và rollback cấu hình truy xuất gần nhất.
+1. Check index coverage and freshness.
+2. Verify query embeddings are being generated successfully.
+3. Confirm topK, similarity threshold, and filter expressions.
+4. Inspect tenant context, metadata, and document status.
+5. Re-run queries by ID from the evaluation set to distinguish data issues from configuration issues.
+6. If necessary, compare against baseline and roll back to the last stable retrieval config.
 
-**Kết quả chứa tài liệu không được phép truy cập**
+**Results include unauthorized documents**
 
-1. Xử lý như sự cố phân quyền dữ liệu; giới hạn hoặc tạm dừng đường truy vấn bị ảnh hưởng theo quy trình incident.
-2. Xác định request, generation, index và filter được sử dụng.
-3. Kiểm tra tenant được lấy từ context xác thực, không từ tham số tùy ý của client.
-4. Kiểm tra mọi đường gọi retrieval và cache có áp dụng cùng chính sách.
-5. Khắc phục, chạy test âm tính cho tenant khác và xác minh không còn kết quả vi phạm.
-6. Ghi nhận phạm vi ảnh hưởng và thực hiện quy trình thông báo nội bộ theo chính sách tổ chức.
+1. Treat as a data authorization incident; restrict or pause the affected query path per incident protocol.
+2. Identify the request, generation, index, and filters applied.
+3. Verify tenant came from authenticated context rather than an arbitrary client parameter.
+4. Audit all retrieval paths and caches to ensure uniform policy enforcement.
+5. Remediate, run negative tests for other tenants, and confirm no violating results remain.
+6. Document impact scope and follow internal notification procedures per organizational policy.
 
-**Ingestion bị chậm hoặc batch liên tục thất bại**
+**Ingestion slows down or batches fail repeatedly**
 
-1. Kiểm tra queue lag, số retry và dead-letter.
-2. Kiểm tra quota, rate limit, timeout và trạng thái provider.
-3. Kiểm tra kích thước batch, concurrency và connection pool.
-4. Giảm tốc độ gửi nếu provider hoặc database đang quá tải.
-5. Khôi phục worker, chạy lại từ checkpoint và xác minh tính idempotent.
-6. Đối chiếu số document/chunk ở nguồn và index sau khi xử lý.
+1. Check queue lag, retry counts, and dead-letter queue.
+2. Check provider quotas, rate limits, timeouts, and status.
+3. Inspect batch sizes, concurrency, and connection pool usage.
+4. Throttle submission rate if the provider or database is overloaded.
+5. Recover workers, resume from checkpoints, and verify idempotency.
+6. Reconcile source document/chunk counts against the index after processing.
 
-**Latency tăng đột ngột**
+**Sudden latency spike**
 
-1. Xác định thời gian tăng ở embedding API, vector query hay tầng ứng dụng.
-2. Kiểm tra p95/p99, CPU/RAM, database connections và kế hoạch truy vấn.
-3. Kiểm tra thay đổi gần nhất về model, topK, filter, chunking hoặc index.
-4. Nếu có tương quan với release, chuyển về cấu hình ổn định trước đó.
-5. Chạy lại tải chuẩn và xác nhận latency phục hồi.
+1. Isolate whether time increased in the embedding API, vector query, or application layer.
+2. Inspect p95/p99, CPU/RAM, database connections, and query plans.
+3. Review recent changes to models, topK, filters, chunking, or indexes.
+4. If correlated with a release, revert to the prior stable configuration.
+5. Re-run standard load checks and confirm latency recovers.
 
-**Chi phí embedding vượt dự kiến**
+**Embedding cost exceeds forecast**
 
-1. Phân rã token theo model và operation.
-2. Kiểm tra retry, backfill lặp, chunk overlap và tài liệu trùng.
-3. Đối chiếu số liệu tokenizer ước tính với usage provider.
-4. Tạm giới hạn hoặc điều tiết batch không khẩn cấp nếu vượt ngân sách.
-5. Xác định nguồn phát sinh và lập kế hoạch tối ưu có đánh giá chất lượng đi kèm.
+1. Break down token usage by model and operation.
+2. Check retries, repeated backfills, chunk overlap, and duplicate documents.
+3. Reconcile tokenizer estimates against provider-reported usage.
+4. Temporarily throttle or pause non-urgent batches if over budget.
+5. Identify the source of excess spend and plan optimizations paired with quality checks.
 
-Mọi thao tác rollback hoặc thay đổi cấu hình production cần có người chịu trách nhiệm, thời điểm, lý do và bằng chứng sau thay đổi. Runbook phải được cập nhật sau mỗi sự cố để lần xử lý tiếp theo không phụ thuộc vào trí nhớ cá nhân.
+Every production rollback or config change must record an owner, timestamp, reason, and post-change verification evidence. Update runbooks after every incident so future responses do not rely on tribal memory.
 
-## 12. Mẫu báo cáo chất lượng, hiệu năng và vận hành
+## 12. Quality, Performance, and Operations Report Template
 
-Có thể dùng cấu trúc sau làm báo cáo phát hành. Những giá trị trong ngoặc vuông cần được điền từ kết quả thực tế; không dùng số minh họa trong bài học làm bằng chứng production.
+You can use the following template for a release report. Bracketed or empty fields must be filled from actual measurements; never use illustrative numbers from this lesson as production evidence.
 
 ```markdown
-# Báo cáo vận hành Vector Search
+# Vector Search Operations Report
 
-## 1. Thông tin phát hành
+## 1. Release Information
 - Release:
-- Thời gian đo:
-- Môi trường:
+- Measurement time:
+- Environment:
 - Spring AI version:
 - Embedding provider/model:
 - Vector store/index:
@@ -458,7 +458,7 @@ Có thể dùng cấu trúc sau làm báo cáo phát hành. Những giá trị t
 - topK / similarity threshold:
 - Dataset version:
 
-## 2. Chất lượng retrieval
+## 2. Retrieval Quality
 - Evaluation queries:
 - Labeled relevant documents:
 - Precision@k:
@@ -471,7 +471,7 @@ Có thể dùng cấu trúc sau làm báo cáo phát hành. Những giá trị t
 - Top failure cases:
 - Comparison with baseline:
 
-## 3. Hiệu năng
+## 3. Performance
 - Test duration:
 - Concurrency / request rate:
 - Throughput:
@@ -481,7 +481,7 @@ Có thể dùng cấu trúc sau làm báo cáo phát hành. Những giá trị t
 - Vector query latency:
 - CPU / RAM / DB connections:
 
-## 4. Ingestion và chi phí
+## 4. Ingestion and Cost
 - Source documents:
 - Indexed chunks:
 - Failed batches / retries:
@@ -491,20 +491,20 @@ Có thể dùng cấu trúc sau làm báo cáo phát hành. Những giá trị t
 - Embedding cost by operation:
 - Database and infrastructure cost:
 
-## 5. SLO và cảnh báo
+## 5. SLOs and Alerts
 - SLO status:
 - Alerts triggered:
 - Error budget consumed:
 - Open incidents:
 
-## 6. Quyết định
+## 6. Decision
 - Decision: GO / CONDITIONAL GO / NO-GO
 - Evidence:
 - Known risks:
 - Required actions:
 - Owner and due date:
 
-## 7. Vận hành và rollback
+## 7. Operations and Rollback
 - Dashboard:
 - Runbook:
 - Backup / restore evidence:
@@ -514,58 +514,57 @@ Có thể dùng cấu trúc sau làm báo cáo phát hành. Những giá trị t
 - Responsible owner:
 ```
 
-Báo cáo nên đính kèm biểu đồ theo thời gian, bảng truy vấn lỗi đại diện, kết quả test filter và bằng chứng backup/restore. Nếu có so sánh baseline, giữ cùng dataset, cấu hình tải và cách tính metric. Ghi rõ các khác biệt khiến phép so sánh không hoàn toàn tương đương.
+Attach time-series charts, representative failed query tables, filter test outputs, and backup/restore evidence to the report. When comparing against a baseline, keep the same dataset, load profile, and metric formulas. Explicitly note any differences that make the comparison less than strictly equivalent.
 
-## 13. Ví dụ đọc báo cáo và ra quyết định
+## 13. Example Report Analysis and Decision-Making
 
-Bảng sau là dữ liệu giả lập để minh họa cách phân tích; không đại diện cho một hệ thống đã đo:
+The table below contains synthetic data to illustrate analysis; it does not represent a measured system:
 
-| Chỉ số | Baseline | Candidate | Nhận xét |
+| Metric | Baseline | Candidate | Notes |
 |---|---:|---:|---|
-| Recall@5 | 0,78 | 0,84 | Candidate tìm được nhiều tài liệu liên quan hơn |
-| MRR | 0,66 | 0,72 | Kết quả liên quan đầu tiên có thứ hạng tốt hơn |
-| Precision@5 | 0,62 | 0,60 | Nhiễu tăng nhẹ, cần phân tích nhóm query |
-| Search p95 | 410 ms | 470 ms | Vẫn cần đối chiếu SLO |
-| Error rate | 0,3% | 0,4% | Cần theo dõi khi tăng tải |
-| Chi phí / 1.000 query | 0,09 USD | 0,11 USD | Candidate đắt hơn theo giả định |
+| Recall@5 | 0.78 | 0.84 | Candidate retrieves more relevant documents |
+| MRR | 0.66 | 0.72 | First relevant result ranks higher |
+| Precision@5 | 0.62 | 0.60 | Slight noise increase; analyze query groups |
+| Search p95 | 410 ms | 470 ms | Still needs comparison against SLO |
+| Error rate | 0.3% | 0.4% | Monitor closely under higher load |
+| Cost / 1,000 queries | 0.09 USD | 0.11 USD | Candidate is more expensive under assumptions |
 
-Candidate cải thiện Recall@5 và MRR nhưng Precision@5 giảm, latency và chi phí tăng. Không thể kết luận chỉ từ việc Recall cao hơn. Hãy kiểm tra xem kết quả nhiễu có làm giảm chất lượng câu trả lời cuối hay không, p95 có còn trong SLO không, và chi phí tăng có được ngân sách chấp nhận không.
+The Candidate improves Recall@5 and MRR while Precision@5 dips and latency and cost rise. You cannot decide based on higher Recall alone. Verify whether extra noisy results degrade final answer quality, whether p95 remains within SLO, and whether the cost increase fits the budget.
 
-Có thể đưa ra quyết định:
+Decisions can be categorized as:
 
-- **GO** khi các chỉ số chất lượng chính đạt mục tiêu, hiệu năng và chi phí nằm trong giới hạn, filter correctness đạt yêu cầu và runbook đã sẵn sàng.
-- **CONDITIONAL GO** khi còn một số rủi ro có thể kiểm soát, có biện pháp giảm thiểu, owner và hạn xử lý rõ ràng; rollout cần giới hạn phạm vi.
-- **NO-GO** khi chất lượng không đạt, có lỗi phân quyền, dữ liệu thiếu, SLO vi phạm kéo dài, hoặc không có phương án phục hồi đáng tin cậy.
+- **GO** when primary quality metrics hit targets, performance and cost stay within bounds, filter correctness passes, and runbooks are ready.
+- **CONDITIONAL GO** when manageable risks remain with clear mitigations, owners, and due dates; limit rollout scope accordingly.
+- **NO-GO** when quality falls short, authorization bugs exist, data is missing, SLOs are persistently breached, or no reliable recovery path exists.
 
-Không cho phép điểm trung bình tốt che khuất một lỗi nghiêm trọng ở một nhóm người dùng hoặc tenant. Các điều kiện bảo mật và tính toàn vẹn dữ liệu cần được đánh giá riêng như cổng bắt buộc.
+Never let strong averages mask a severe failure for one user segment or tenant. Security and data-integrity checks must be evaluated separately as mandatory release gates.
 
-## 14. Bài thực hành hoàn chỉnh
+## 14. End-to-End Practice Exercise
 
-Thực hiện theo trình tự sau trên môi trường phát triển hoặc staging:
+Execute the following sequence in a development or staging environment:
 
-1. Ghi lại phiên bản ứng dụng, model, vector store, chunking, topK, threshold và dataset.
-2. Tạo tập truy vấn đại diện, gán nhãn tài liệu liên quan và giữ lại một tập test cố định.
-3. Viết evaluator gọi `VectorStore.similaritySearch`, lưu danh sách ID và tính Precision@k, Recall@k, MRR; bổ sung nDCG nếu có nhãn nhiều mức.
-4. Chạy baseline và candidate trên cùng dữ liệu, cùng cấu hình tải; lưu kết quả từng query để phân tích lỗi.
-5. Chạy load test với concurrency tăng dần, tải ổn định và spike; thu p50/p95/p99, throughput, lỗi và tài nguyên.
-6. Tổng hợp token, batch, document/chunk, retry và chi phí theo model cùng operation.
-7. Tạo dashboard cho retrieval quality, search performance, ingestion health và cost; xác định SLO, alert owner và runbook.
-8. Kiểm tra freshness, filter correctness, xóa tài liệu, backup và khả năng restore.
-9. Điền mẫu báo cáo bằng số liệu đo được, ghi rủi ro và đưa ra quyết định GO, CONDITIONAL GO hoặc NO-GO.
-10. Diễn tập ít nhất một tình huống lỗi ingestion hoặc latency, thực hiện khôi phục theo runbook và lưu bằng chứng.
+1. Record application, model, vector store, chunking, topK, threshold, and dataset versions.
+2. Build a representative query set, attach relevance labels, and hold out a fixed test set.
+3. Write an evaluator calling `VectorStore.similaritySearch`, record retrieved IDs, and compute Precision@k, Recall@k, and MRR; add nDCG if graded labels exist.
+4. Run baseline and candidate on the exact same dataset and load profile; save per-query outputs for failure analysis.
+5. Run load tests with ramp-up concurrency, sustained load, and spikes; collect p50/p95/p99, throughput, errors, and resource metrics.
+6. Aggregate tokens, batches, documents/chunks, retries, and costs by model and operation.
+7. Build dashboards for retrieval quality, search performance, ingestion health, and cost; define SLOs, alert owners, and runbooks.
+8. Verify freshness, filter correctness, document deletion, backups, and restore capability.
+9. Complete the report template with measured data, document risks, and record a GO, CONDITIONAL GO, or NO-GO decision.
+10. Conduct at least one game-day drill simulating an ingestion or latency incident, execute recovery per the runbook, and archive evidence.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-Bài thực hành được xem là hoàn thành khi nhóm có thể trình bày và tái hiện:
+This practice is complete when the team can demonstrate and reproduce:
 
-- Tập truy vấn đánh giá có nhãn liên quan, có phân nhóm và có phiên bản.
-- Kết quả Precision@k, Recall@k, MRR hoặc nDCG, cùng phân tích các query thất bại.
-- Kết quả tải thử có p50/p95/p99, throughput, error rate và cấu hình thử nghiệm.
-- Số liệu token, batch, document/chunk, retry và chi phí có nguồn rõ ràng.
-- Dashboard và SLO gắn với người phụ trách, có cảnh báo và runbook.
-- Kiểm tra ingestion freshness, tenant filter, xóa dữ liệu và backup/restore.
-- Báo cáo phát hành có bằng chứng, rủi ro, hành động tiếp theo và quyết định GO/CONDITIONAL GO/NO-GO.
-- Một tình huống vận hành được diễn tập và ghi nhận kết quả khôi phục.
+- A versioned, categorized evaluation query set with relevance labels.
+- Precision@k, Recall@k, MRR, or nDCG results alongside failure analysis of missed queries.
+- Load test results with p50/p95/p99, throughput, error rate, and test configuration.
+- Token, batch, document/chunk, retry, and cost figures with clear attribution.
+- Dashboards and SLOs tied to owners, alerts, and runbooks.
+- Verification of ingestion freshness, tenant filters, data deletion, and backup/restore.
+- A release report containing evidence, risks, next actions, and a GO/CONDITIONAL GO/NO-GO decision.
+- One rehearsed operational incident drill with recorded recovery results.
 
-Sau bài thực hành, người học có thể đánh giá vector search bằng dữ liệu, trình bày chất lượng và hiệu năng theo cách có thể so sánh, kiểm soát chi phí embedding, và tổ chức quy trình vận hành có khả năng phát hiện, xử lý và phục hồi. Đây là bước hoàn thiện để đưa pipeline Spring AI Embeddings & Vector Store từ một thử nghiệm kỹ thuật thành một dịch vụ có thể giám sát và cải tiến liên tục.
-
+After completing this practice, you can evaluate vector search empirically, present quality and performance in comparable terms, control embedding spend, and establish operational procedures capable of detecting, handling, and recovering from issues. This is the final step in turning a Spring AI Embeddings & Vector Store pipeline from a technical experiment into an observable, continuously improvable production service.

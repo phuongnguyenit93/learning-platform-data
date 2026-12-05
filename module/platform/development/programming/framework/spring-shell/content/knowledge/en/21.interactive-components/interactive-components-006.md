@@ -1,33 +1,33 @@
-# ConfirmationInput cho lựa chọn xác nhận
+# ConfirmationInput for Confirmation Prompts
 
-Khi command sắp thực hiện một thao tác có tác động lớn, ứng dụng có thể hỏi người dùng xác nhận trước khi tiếp tục. Spring Shell 3.x cung cấp `ConfirmationInput`, một thành phần tương tác đơn giản với lựa chọn có hoặc không. Kết quả là một giá trị Boolean để command quyết định có gọi nghiệp vụ hay hủy thao tác.
+When a command is about to perform an operation with significant impact, the application can ask the user for confirmation before proceeding. Spring Shell 3.x provides `ConfirmationInput`, a simple interactive component with a yes or no choice. The result is a Boolean value so the command can decide whether to invoke the business logic or cancel the operation.
 
-Ví dụ phù hợp gồm xóa môi trường, ghi đè file, thu hồi quyền, hủy đơn hàng hoặc áp dụng cấu hình lên hệ thống thật. Với hành động có thể gây mất dữ liệu, nên đặt mặc định là `false` để người dùng phải chủ động xác nhận.
+Suitable examples include deleting an environment, overwriting a file, revoking permissions, cancelling an order, or applying configuration to a live system. For actions that could cause data loss, you should set the default to `false` so the user must actively confirm.
 
-## 1. ConfirmationInput là gì?
+## 1. What is ConfirmationInput?
 
-`ConfirmationInput` thuộc package `org.springframework.shell.component`. Thành phần này đặt một câu hỏi xác nhận dạng yes/no và trả về `Boolean`. Nó phù hợp khi command cần hỏi một quyết định nhị phân ngay trong phiên shell tương tác.
+`ConfirmationInput` belongs to the `org.springframework.shell.component` package. This component asks a yes/no confirmation question and returns a `Boolean`. It fits when a command needs to ask for a binary decision right inside an interactive shell session.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `ConfirmationInput` | Hiển thị câu hỏi và nhận lựa chọn xác nhận |
-| `Terminal` | Cung cấp terminal để đọc và hiển thị tương tác |
-| `name` | Tên hoặc nội dung nhận diện câu hỏi được hiển thị |
-| `defaultValue` | Lựa chọn mặc định: `true` hoặc `false` |
-| `ConfirmationInputContext` | Context truyền vào khi chạy và chứa kết quả |
-| `getResultValue()` | Lấy kết quả Boolean sau khi component kết thúc |
+| `ConfirmationInput` | Displays the prompt and receives the confirmation choice |
+| `Terminal` | Provides the terminal for reading and rendering interaction |
+| `name` | Name or identifying prompt text displayed to the user |
+| `defaultValue` | Default selection: `true` or `false` |
+| `ConfirmationInputContext` | Context passed in when running and holding the result |
+| `getResultValue()` | Retrieves the Boolean result after the component finishes |
 
-Thành phần này chỉ trả lời người dùng có đồng ý hay không. Nó không tự xóa dữ liệu, kiểm tra quyền, xác thực tên môi trường hoặc gọi service. Command vẫn chịu trách nhiệm xử lý kết quả và thực hiện nghiệp vụ đúng thứ tự.
+This component only answers whether the user agrees or not. It does not delete data itself, check permissions, validate environment names, or call services. The command remains responsible for handling the result and executing business logic in the proper order.
 
-## 2. Lấy các dependency cần thiết
+## 2. Obtaining the required dependencies
 
-Trong mô hình legacy annotation của Spring Shell 3.1.x, lớp command có thể kế thừa `AbstractShellComponent`. Lớp cơ sở này cung cấp các thành phần mà `ConfirmationInput` cần:
+In Spring Shell 3.1.x's legacy annotation model, the command class can extend `AbstractShellComponent`. This base class provides the components that `ConfirmationInput` needs:
 
-- `getTerminal()` trả về terminal của shell.
-- `getResourceLoader()` cung cấp resource loader cho template.
-- `getTemplateExecutor()` cung cấp bộ thực thi template.
+- `getTerminal()` returns the shell's terminal.
+- `getResourceLoader()` provides the resource loader for templates.
+- `getTemplateExecutor()` provides the template execution engine.
 
-Các import chính:
+Main imports:
 
 ~~~java
 import org.springframework.shell.component.ConfirmationInput;
@@ -38,27 +38,27 @@ import org.springframework.shell.standard.ShellMethod;
 import org.springframework.shell.standard.ShellOption;
 ~~~
 
-`ConfirmationInput` cần terminal để nhận thao tác của người dùng. Sau khi tạo component, ví dụ chính thức của Spring Shell cũng gắn `ResourceLoader` và `TemplateExecutor` trước khi gọi `run(...)`, để component tải và dựng giao diện từ template có sẵn.
+`ConfirmationInput` needs a terminal to receive user input. After creating the component, the official Spring Shell examples also attach `ResourceLoader` and `TemplateExecutor` before calling `run(...)`, so the component can load and build its UI from built-in templates.
 
-## 3. Tạo một câu hỏi xác nhận
+## 3. Creating a confirmation prompt
 
-Constructor thường dùng nhận terminal, tên câu hỏi và giá trị mặc định:
+The common constructor accepts the terminal, prompt text, and default value:
 
 ~~~java
 ConfirmationInput confirmation = new ConfirmationInput(
         getTerminal(),
-        "Bạn có muốn tiếp tục?",
+        "Do you want to continue?",
         false);
 ~~~
 
-Tham số cuối là `defaultValue`:
+The last parameter is `defaultValue`:
 
-- `true`: lựa chọn mặc định là đồng ý.
-- `false`: lựa chọn mặc định là không đồng ý.
+- `true`: the default choice is yes/agree.
+- `false`: the default choice is no/disagree.
 
-Với thao tác xóa hoặc ghi đè, dùng `false`. Với thao tác ít rủi ro và có thể đảo ngược, ứng dụng có thể chọn mặc định khác nếu phù hợp với quy trình.
+For delete or overwrite operations, use `false`. For low-risk and reversible actions, the application may choose another default if appropriate for the workflow.
 
-Sau khi tạo component, cấu hình resource loader và template executor rồi chạy:
+After creating the component, configure the resource loader and template executor, then run it:
 
 ~~~java
 confirmation.setResourceLoader(getResourceLoader());
@@ -70,11 +70,11 @@ ConfirmationInputContext context =
 Boolean accepted = context.getResultValue();
 ~~~
 
-`run(...)` bắt đầu vòng tương tác, hiển thị trạng thái của câu hỏi và trả về `ConfirmationInputContext` sau khi hoàn tất. `getResultValue()` trả về lựa chọn Boolean. Context cũng cung cấp `defaultValue` và `model` để template hoặc renderer có thể đọc trạng thái.
+`run(...)` starts the interactive loop, displays the prompt status, and returns `ConfirmationInputContext` once finished. `getResultValue()` returns the Boolean choice. The context also provides `defaultValue` and `model` so templates or renderers can read the state.
 
-## 4. Dùng kết quả để bảo vệ thao tác xóa
+## 4. Using the result to guard a delete operation
 
-Ví dụ sau hỏi xác nhận trước khi xóa một môi trường. Service chỉ được gọi khi kết quả là `true`:
+The following example asks for confirmation before deleting an environment. The service is only invoked when the result is `true`:
 
 ~~~java
 @ShellComponent
@@ -88,13 +88,13 @@ public class EnvironmentCommands extends AbstractShellComponent {
 
     @ShellMethod(
             key = "environment delete",
-            value = "Xóa một môi trường sau khi xác nhận.")
+            value = "Delete an environment after confirmation.")
     public String delete(
             @ShellOption(value = "--name") String environmentName) {
 
         ConfirmationInput confirmation = new ConfirmationInput(
                 getTerminal(),
-                "Xác nhận xóa môi trường " + environmentName + "?",
+                "Confirm deleting environment " + environmentName + "?",
                 false);
 
         confirmation.setResourceLoader(getResourceLoader());
@@ -104,151 +104,151 @@ public class EnvironmentCommands extends AbstractShellComponent {
                 confirmation.run(ConfirmationInputContext.empty());
 
         if (!Boolean.TRUE.equals(context.getResultValue())) {
-            return "Đã hủy thao tác xóa môi trường " + environmentName + ".";
+            return "Cancelled deleting environment " + environmentName + ".";
         }
 
         environmentService.delete(environmentName);
-        return "Đã xóa môi trường " + environmentName + ".";
+        return "Deleted environment " + environmentName + ".";
     }
 }
 ~~~
 
-Quy trình thực thi:
+Execution flow:
 
-1. Parser nhận `--name` và truyền tên môi trường vào command.
-2. Command hiển thị câu hỏi xác nhận với mặc định `false`.
-3. Người dùng chọn đồng ý hoặc từ chối.
-4. Nếu kết quả không phải `true`, command trả thông báo hủy và không gọi service.
-5. Nếu kết quả là `true`, command mới gọi `environmentService.delete(...)`.
+1. The parser reads `--name` and passes the environment name into the command.
+2. The command displays the confirmation prompt defaulting to `false`.
+3. The user chooses yes or no.
+4. If the result is not `true`, the command returns a cancellation message and does not call the service.
+5. Only if the result is `true` does the command call `environmentService.delete(...)`.
 
-`Boolean.TRUE.equals(...)` giúp nhánh quyết định an toàn khi giá trị trả về có thể là `null`: chỉ giá trị `true` mới cho phép thao tác tiếp tục. Đây là cách phù hợp cho các thao tác có side effect khó đảo ngược.
+`Boolean.TRUE.equals(...)` keeps the decision branch safe when the returned value might be `null`: only `true` allows the operation to proceed. This is appropriate for operations with hard-to-reverse side effects.
 
-## 5. Chọn giá trị mặc định phù hợp
+## 5. Choosing an appropriate default value
 
-Giá trị mặc định ảnh hưởng trực tiếp đến cách người dùng xác nhận. Hãy chọn theo mức độ rủi ro của hành động:
+The default value directly affects how users confirm actions. Choose it based on the risk level of the action:
 
-| Thao tác | Giá trị mặc định gợi ý | Lý do |
+| Operation | Suggested Default | Reason |
 |---|---|---|
-| Xóa môi trường | `false` | Có thể làm mất tài nguyên hoặc dữ liệu |
-| Ghi đè file cấu hình | `false` | Có thể thay thế nội dung hiện tại |
-| Thu hồi quyền truy cập | `false` | Có thể làm gián đoạn người dùng hoặc dịch vụ |
-| Hủy đơn hàng đã xác nhận | `false` | Có thể ảnh hưởng quy trình kinh doanh |
-| Mở trang trợ giúp hoặc xem trước | `true` có thể phù hợp | Hành động không thay đổi dữ liệu |
+| Delete environment | `false` | Can cause loss of resources or data |
+| Overwrite config file | `false` | Can replace existing contents |
+| Revoke access | `false` | Can disrupt users or services |
+| Cancel confirmed order | `false` | Can impact business workflows |
+| Open help page or preview | `true` may be suitable | Action does not modify data |
 
-Không nên chọn mặc định `true` chỉ để giảm số lần nhấn phím. Người dùng có thể chấp nhận giá trị mặc định mà không đọc kỹ câu hỏi; với hành động nguy hiểm, mặc định từ chối giúp giảm nguy cơ thao tác nhầm.
+Do not choose a default of `true` merely to save a keystroke. Users may accept the default without carefully reading the prompt; for dangerous actions, defaulting to decline reduces the risk of accidental execution.
 
-## 6. Dùng ConfirmationInput trong ComponentFlow
+## 6. Using ConfirmationInput in ComponentFlow
 
-Khi cần nhiều bước tương tác, có thể ghép xác nhận với các component khác bằng `ComponentFlow`. Spring Shell 3.1.3 minh họa `withConfirmationInput(id)` trong builder cùng với các component nhập chuỗi, chọn đường dẫn và selector.
+When multiple interactive steps are needed, confirmation can be combined with other components using `ComponentFlow`. Spring Shell 3.1.3 demonstrates `withConfirmationInput(id)` in the builder alongside string input, path input, and selector components.
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withStringInput("environment")
-            .name("Tên môi trường")
+            .name("Environment name")
             .and()
         .withConfirmationInput("confirmDelete")
-            .name("Xác nhận xóa môi trường?")
+            .name("Confirm deleting environment?")
             .and()
         .build();
 
 ComponentFlow.ComponentFlowResult result = flow.run();
 ~~~
 
-Mỗi component có một ID để flow nhận diện. Thứ tự khai báo là thứ tự chạy thông thường; có thể dùng hàm `next(...)` trên component hỗ trợ điều hướng để chọn bước kế tiếp dựa trên kết quả trước đó. `flow.run()` trả về `ComponentFlowResult` để command xử lý kết quả của toàn bộ luồng.
+Each component has an ID for the flow to identify it. Declaration order is the normal execution order; you can use `next(...)` on components supporting navigation to pick the next step based on the prior result. `flow.run()` returns `ComponentFlowResult` so the command can process the results of the entire flow.
 
-Với một câu hỏi đơn giản, tạo `ConfirmationInput` trực tiếp thường ngắn gọn hơn. Dùng `ComponentFlow` khi cần kết hợp nhiều bước nhập liệu hoặc điều hướng giữa các bước.
+For a single simple question, creating `ConfirmationInput` directly is usually more concise. Use `ComponentFlow` when you need to combine multiple input steps or branch between steps.
 
-## 7. Phân biệt xác nhận với option Boolean
+## 7. Distinguishing confirmation prompts from Boolean options
 
-Một option Boolean như `--yes` và `ConfirmationInput` phục vụ hai tình huống khác nhau:
+A Boolean option such as `--yes` and `ConfirmationInput` serve two different scenarios:
 
-| Cách nhận lựa chọn | Phù hợp khi |
+| Input Mechanism | Suitable When |
 |---|---|
-| `ConfirmationInput` | Người dùng đang ở terminal tương tác và cần trả lời tại thời điểm command chạy |
-| Option `--yes` | Script, CI/CD hoặc người gọi command đã quyết định trước và cần chạy không tương tác |
+| `ConfirmationInput` | The user is in an interactive terminal and needs to answer when the command runs |
+| `--yes` option | A script, CI/CD pipeline, or caller has already decided up front and needs non-interactive execution |
 
-`ConfirmationInput` mở vòng đọc đầu vào của terminal. Không nên gọi nó trong một tác vụ non-interactive hoặc script tự động vì không có người dùng để trả lời và tiến trình có thể chờ đầu vào. Với quy trình tự động, hãy thiết kế command yêu cầu cờ xác nhận rõ ràng như `--yes`, kiểm tra cờ trước khi thực hiện side effect và trả lỗi hướng dẫn nếu cờ chưa được cung cấp.
+`ConfirmationInput` opens the terminal's input-reading loop. Do not invoke it in a non-interactive task or automated script because there is no user to answer and the process may hang waiting for input. For automated workflows, design commands to require an explicit confirmation flag such as `--yes`, check the flag before performing side effects, and return a helpful error if the flag was not supplied.
 
-Không nên tự động coi việc thiếu input là đồng ý. Nếu không có câu trả lời hợp lệ, thao tác cần dừng lại.
+Do not automatically treat missing input as agreement. If there is no valid answer, the operation must stop.
 
-## 8. Những lưu ý khi thiết kế câu hỏi
+## 8. Considerations when designing prompts
 
-**Nêu rõ hành động và đối tượng.** Câu hỏi `Bạn có chắc chắn?` không cho biết điều gì sẽ xảy ra. Câu `Xác nhận xóa môi trường staging?` cụ thể hơn.
+**State the action and target clearly.** Asking `Are you sure?` does not tell the user what will happen. Asking `Confirm deleting environment staging?` is much more specific.
 
-**Đặt câu hỏi ngay trước side effect.** Không hỏi xác nhận quá sớm rồi thực hiện nhiều bước khác trước khi xóa; trạng thái có thể thay đổi trong khoảng thời gian đó.
+**Ask immediately before the side effect.** Do not ask for confirmation too early and then perform many other steps before deleting; state can change during that interval.
 
-**Kiểm tra điều kiện nghiệp vụ trước khi hỏi.** Xác thực tên môi trường, quyền của người dùng và trạng thái hiện tại trước khi yêu cầu xác nhận. Câu hỏi xác nhận không thay thế validation hoặc authorization.
+**Check business preconditions before prompting.** Validate the environment name, user permissions, and current state before requesting confirmation. A confirmation prompt does not replace validation or authorization.
 
-**Không lặp lại thao tác sau khi từ chối.** Nhánh từ chối nên trả thông báo rõ ràng và kết thúc command mà không gọi service.
+**Do not retry the operation after rejection.** The rejection branch should return a clear message and finish the command without invoking the service.
 
-**Không coi xác nhận là cơ chế bảo mật.** `ConfirmationInput` chỉ ghi nhận lựa chọn của người đang dùng terminal. Nó không chứng minh danh tính, quyền truy cập hoặc ý định của một người cụ thể.
+**Do not treat confirmation as a security mechanism.** `ConfirmationInput` only records the choice of whoever is using the terminal. It does not prove identity, access rights, or the intent of a specific person.
 
-## 9. Kiểm thử command có xác nhận
+## 9. Testing commands with confirmation
 
-Nên kiểm tra cả hai nhánh quyết định và xác minh service không bị gọi khi người dùng từ chối:
+You should test both decision branches and verify that the service is not called when the user declines:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Người dùng xác nhận `true` | Service được gọi đúng một lần với đúng đối tượng |
-| Người dùng chọn `false` | Command trả thông báo hủy; service không được gọi |
-| Giá trị kết quả là `null` | Command không thực hiện side effect |
-| Mặc định là `false` | Câu hỏi bắt đầu với lựa chọn mặc định không đồng ý |
-| Tên đối tượng không hợp lệ | Validation từ chối trước khi thực hiện thao tác |
-| Chạy non-interactive mà không có `--yes` | Command dừng và yêu cầu xác nhận tường minh; không chờ terminal input |
+| User confirms `true` | Service is called exactly once with the expected target |
+| User selects `false` | Command returns cancellation message; service is not called |
+| Result value is `null` | Command performs no side effects |
+| Default is `false` | Prompt starts with decline selected by default |
+| Invalid target name | Validation rejects before performing the operation |
+| Non-interactive run without `--yes` | Command stops and requires explicit confirmation; does not wait for terminal input |
 
-Có thể tách phần quyết định thành một phương thức nhỏ để unit test mà không cần terminal. Sau đó, kiểm thử tương tác trên terminal hoặc bằng test support của Spring Shell để xác nhận component được hiển thị và kết quả được chuyển vào đúng nhánh.
+You can extract the decision logic into a small method to unit-test without a terminal. Afterward, test interactively in a terminal or using Spring Shell's test support to confirm the component renders and routes results into the right branch.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Component không hiển thị đúng template | Chưa đặt `ResourceLoader` hoặc `TemplateExecutor` | Cấu hình cả hai trước `run(...)` |
-| Không đọc được lựa chọn | Chưa gọi `run(...)` hoặc chưa lấy `getResultValue()` | Chạy component và đọc kết quả từ context |
-| Thao tác vẫn xảy ra khi người dùng từ chối | Service được gọi trước khi kiểm tra Boolean | Chỉ gọi service trong nhánh xác nhận `true` |
-| Hành động nguy hiểm được chấp nhận ngay | Giá trị mặc định là `true` | Đặt mặc định `false` |
-| Script tự động bị chờ vô hạn | Command gọi component tương tác khi không có người trả lời | Dùng option xác nhận tường minh như `--yes` cho non-interactive |
-| Câu hỏi khó hiểu | Nội dung chỉ hỏi chung chung | Ghi rõ hành động và đối tượng sẽ bị tác động |
-| Dùng xác nhận thay cho kiểm tra quyền | Nhầm lựa chọn đồng ý với authorization | Kiểm tra quyền trong service hoặc security layer trước side effect |
+| Component does not render template properly | `ResourceLoader` or `TemplateExecutor` not set | Configure both before `run(...)` |
+| Cannot read the selection | `run(...)` not called or `getResultValue()` not read | Run the component and read the result from context |
+| Operation still occurs when user declines | Service called before checking Boolean | Only call service inside the `true` confirmation branch |
+| Dangerous action accepted immediately | Default value is `true` | Set default to `false` |
+| Automated script hangs indefinitely | Command invokes interactive component when nobody is answering | Use an explicit confirmation option like `--yes` for non-interactive runs |
+| Prompt is confusing | Prompt only asks generically | Explicitly state the action and target that will be affected |
+| Using confirmation instead of permission checks | Confusing consent with authorization | Check permissions in the service or security layer before side effects |
 
-## 11. Khác biệt package khi nâng lên Spring Shell 4.x
+## 11. Package differences when upgrading to Spring Shell 4.x
 
-Bài học này dùng API thành phần tương tác của Spring Shell 3.x:
+This lesson uses the Spring Shell 3.x interactive component API:
 
 ~~~java
 import org.springframework.shell.component.ConfirmationInput;
 ~~~
 
-Trong Spring Shell 4.x, component JLine được chuyển sang package `org.springframework.shell.jline.tui.component` và module JLine được tách khỏi `spring-shell-core`. Ứng dụng cần dùng đúng dependency JLine và package của phiên bản 4.x:
+In Spring Shell 4.x, JLine components moved to the `org.springframework.shell.jline.tui.component` package and the JLine module was split from `spring-shell-core`. Applications must use the correct JLine dependency and 4.x package:
 
 ~~~java
 import org.springframework.shell.jline.tui.component.ConfirmationInput;
 ~~~
 
-Đừng trộn `ConfirmationInput` của package 3.x với component context hoặc lớp hỗ trợ của package 4.x. Khi nâng cấp, cập nhật import, dependency và chạy lại kiểm thử tương tác trên đúng terminal runner mà ứng dụng sử dụng.
+Do not mix 3.x `ConfirmationInput` with 4.x component contexts or support classes. When upgrading, update imports, dependencies, and re-run interactive tests against the exact terminal runner the application uses.
 
-## 12. Quy trình triển khai
+## 12. Implementation workflow
 
-1. Xác định thao tác cần người dùng xác nhận và kiểm tra xem có thể đảo ngược hay không.
-2. Chọn câu hỏi nêu rõ hành động cùng đối tượng bị tác động.
-3. Tạo `ConfirmationInput` với `Terminal`, nội dung câu hỏi và giá trị mặc định.
-4. Gắn `ResourceLoader` và `TemplateExecutor`.
-5. Gọi `run(ConfirmationInputContext.empty())` và đọc `getResultValue()`.
-6. Chỉ gọi service khi kết quả là `true`; nếu từ chối, trả thông báo hủy.
-7. Với script và CI/CD, dùng option xác nhận tường minh thay vì mở prompt tương tác.
-8. Kiểm thử cả nhánh đồng ý, từ chối, mặc định và môi trường non-interactive.
+1. Identify the operation requiring user confirmation and check whether it is reversible.
+2. Choose a prompt that clearly states both the action and the affected target.
+3. Create `ConfirmationInput` with `Terminal`, prompt message, and default value.
+4. Attach `ResourceLoader` and `TemplateExecutor`.
+5. Call `run(ConfirmationInputContext.empty())` and read `getResultValue()`.
+6. Invoke the service only when the result is `true`; if declined, return a cancellation message.
+7. For scripts and CI/CD, use an explicit confirmation option instead of opening an interactive prompt.
+8. Test yes, no, default, and non-interactive environment scenarios.
 
-## 13. Tổng kết
+## 13. Summary
 
-`ConfirmationInput` là component yes/no của Spring Shell 3.x. Nó nhận terminal, tên câu hỏi và giá trị mặc định, sau đó chạy với `ConfirmationInputContext` để trả về một giá trị Boolean. Command cần cấu hình resource loader và template executor, đọc kết quả bằng `getResultValue()` rồi mới quyết định có thực hiện nghiệp vụ hay không.
+`ConfirmationInput` is Spring Shell 3.x's yes/no component. It accepts a terminal, prompt text, and default value, then runs with `ConfirmationInputContext` to return a Boolean value. The command must configure the resource loader and template executor, read the result via `getResultValue()`, and then decide whether to run the business logic.
 
-Với thao tác phá hủy dữ liệu hoặc khó đảo ngược, nên mặc định `false`, kiểm tra `Boolean.TRUE` trước side effect và trả thông báo rõ ràng khi người dùng từ chối. Component này dành cho tương tác terminal; script tự động nên dùng option xác nhận tường minh như `--yes`. Khi nâng lên Spring Shell 4.x, cập nhật package component sang module JLine tương ứng.
+For destructive or hard-to-reverse operations, default to `false`, check `Boolean.TRUE` before side effects, and return a clear message when the user declines. This component is meant for terminal interaction; automated scripts should use an explicit confirmation option such as `--yes`. When upgrading to Spring Shell 4.x, update component packages to the corresponding JLine module.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.1.3 Reference Documentation — Confirmation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — mục 8.2.5 Confirmation, ví dụ tạo component, chạy context và lấy kết quả.
-- [Spring Shell 3.1.x ConfirmationInput API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/package-summary.html) — package chứa `ConfirmationInput` và `ConfirmationInputContext`.
-- [Spring Shell 3.1.x AbstractShellComponent API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/AbstractShellComponent.html) — truy cập `Terminal`, `ResourceLoader` và `TemplateExecutor`.
-- [Spring Shell 3.1.3 Reference Documentation — Component Flow](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — mục 8.1 Flow, ví dụ `withConfirmationInput(...)` trong luồng tương tác.
-- [Spring Shell 4.0.2 Confirmation Documentation](https://docs.spring.io/spring-shell/reference/components/ui/confirmation.html) — cách sử dụng component xác nhận trong nhánh 4.x.
-- [Spring Shell 4.x Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — thay đổi module JLine và dependency khi nâng từ 3.x lên 4.x.
+- [Spring Shell 3.1.3 Reference Documentation — Confirmation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — section 8.2.5 Confirmation, examples for creating the component, running the context, and retrieving results.
+- [Spring Shell 3.1.x ConfirmationInput API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/package-summary.html) — package containing `ConfirmationInput` and `ConfirmationInputContext`.
+- [Spring Shell 3.1.x AbstractShellComponent API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/AbstractShellComponent.html) — accessing `Terminal`, `ResourceLoader`, and `TemplateExecutor`.
+- [Spring Shell 3.1.3 Reference Documentation — Component Flow](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — section 8.1 Flow, `withConfirmationInput(...)` examples in interactive flows.
+- [Spring Shell 4.0.2 Confirmation Documentation](https://docs.spring.io/spring-shell/reference/components/ui/confirmation.html) — usage of the confirmation component in the 4.x branch.
+- [Spring Shell 4.x Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — JLine module and dependency changes when upgrading from 3.x to 4.x.

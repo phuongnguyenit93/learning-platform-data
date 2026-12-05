@@ -1,125 +1,125 @@
-# Liên kết tool call ID với lượt gọi mô hình và yêu cầu ứng dụng
+# Correlating Tool Call IDs with Model Calls and Application Requests
 
-Một người dùng hỏi trợ lý Spring AI: **“Đơn DH-204 giao thất bại chưa? Nếu thất bại, hãy tạo một phiếu hỗ trợ.”** Model gọi `lookup_order`, nhận trạng thái `DELIVERED`, nhưng sau đó vẫn có một lệnh `create_support_ticket`. Trong log có hai dòng “tool completed” và ba lần gọi model. Nếu thiếu định danh nối các sự kiện, ta rất khó trả lời: **lần gọi model nào yêu cầu công cụ nào, callback nào thực thi yêu cầu ấy, kết quả nào đã được đưa trở lại model, và toàn bộ luồng thuộc yêu cầu người dùng nào?**
+A user asks a Spring AI assistant: **"Has order DH-204 failed delivery? If it failed, create a support ticket."** The model calls `lookup_order`, receives the status `DELIVERED`, yet still issues a `create_support_ticket` command afterward. The logs show two "tool completed" lines and three model calls. Without identifiers linking the events, it is very hard to answer: **which model call requested which tool, which callback executed that request, which result was fed back to the model, and which user request the entire flow belongs to?**
 
-Đây là vấn đề **correlation (liên kết sự kiện)**. Một `tool call ID` do model/provider trả về không phải lúc nào cũng là ID của callback thực thi, càng không phải ID yêu cầu HTTP hoặc trace ID. Hiểu các lớp định danh này giúp xây một chuỗi sự kiện có thể kiểm chứng, phân tích lỗi công cụ, độ trễ, chi phí, và dùng trace để đánh giá **tool-calling correctness** thay vì chỉ nhìn câu trả lời cuối.
+This is the **correlation** problem. A `tool call ID` returned by the model/provider is not always the ID of the executing callback, nor is it the HTTP request ID or trace ID. Understanding these identifier layers helps build a verifiable event chain, analyze tool failures, latency, and cost, and use traces to evaluate **tool-calling correctness** rather than looking only at the final answer.
 
-Bài học thuộc chương **Quan sát công cụ** trong mô-đun **SPRING_AI_EVALUATION_OBSERVABILITY**. Mô-đun tập trung đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking, RAG và tool calling; đồng thời đo metrics, traces, chi phí, độ trễ để phát hiện suy giảm chất lượng theo phiên bản prompt, model, công cụ và pipeline. Trọng tâm của bài này là **liên kết tool call ID với đúng lượt gọi mô hình và yêu cầu ứng dụng**, kể cả khi có nhiều công cụ, retry, thực thi song song hoặc lỗi giữa chừng.
+This lesson belongs to the **Tool Observability** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module focuses on evaluating Spring AI application quality using datasets, relevance, fact checking, RAG, and tool calling; while measuring metrics, traces, cost, and latency to detect quality degradation across prompt, model, tool, and pipeline versions. The focus of this lesson is **correlating tool call IDs with the right model call and application request**, even when there are multiple tools, retries, parallel execution, or mid-flight failures.
 
-> **Nguyên tắc:** dùng **ID để chỉ ra quan hệ**, không suy quan hệ chỉ từ tên tool, thời gian gần nhau hay thứ tự dòng log. Định danh cần có **phạm vi duy nhất** rõ ràng và được tạo ở đúng ranh giới sở hữu.
+> **Principle:** use **IDs to express relationships**, rather than inferring relationships solely from tool names, temporal proximity, or log line order. Identifiers need a clear **uniqueness scope** and must be generated at the right ownership boundary.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **application request ID**, **trace/span ID**, **model request/turn ID**, **provider tool call ID**, **callback invocation/attempt ID** và **logical operation ID**.
-2. Mô tả cách một tool request trong đầu ra model đi qua dispatch, callback, tool result message và lượt gọi model kế tiếp.
-3. Thiết kế **khóa liên kết có phạm vi**, tránh ghép sai khi nhà cung cấp không xuất ID hoặc dùng lại một giá trị ID ở lượt khác.
-4. Ghi nhận **một–nhiều** giữa yêu cầu ứng dụng, model rounds, tool requests và callback attempts; xử lý **fan-out, retry, song song, timeout**.
-5. Tạo bản ghi sự kiện có cấu trúc, phục hồi chuỗi thực thi từ log/traces và kiểm các quan hệ thiếu/đúp.
-6. Kết hợp Spring AI `ChatClient`, phương thức `@Tool` và Micrometer Observation/Tracing ở mức phù hợp với phiên bản dự án.
-7. Giữ **ID cá thể** trong log/trace có phân quyền, chỉ sử dụng **tag cardinality thấp** cho metrics.
-8. Nối trace công cụ với nhãn người/rule để phân biệt **công cụ chạy thành công** và **agent làm đúng nghiệp vụ**.
+1. Distinguish **application request ID**, **trace/span ID**, **model request/turn ID**, **provider tool call ID**, **callback invocation/attempt ID**, and **logical operation ID**.
+2. Describe how a tool request in model output travels through dispatch, callback, tool result message, and the next model call.
+3. Design **scoped correlation keys**, avoiding mismatches when a provider does not emit an ID or reuses an ID value in another turn.
+4. Record **one-to-many** relationships across application requests, model rounds, tool requests, and callback attempts; handle **fan-out, retries, parallelism, and timeouts**.
+5. Create structured event records, reconstruct execution chains from logs/traces, and check for missing or duplicate links.
+6. Combine Spring AI `ChatClient`, `@Tool` methods, and Micrometer Observation/Tracing at a level appropriate for your project version.
+7. Keep **per-instance IDs** in access-controlled logs/traces, and only use **low-cardinality tags** for metrics.
+8. Connect tool traces with human/rule labels to distinguish **tool ran successfully** from **agent behaved correctly for the business**.
 
-## 2. Từ một câu hỏi tới nhiều lượt model và tool
+## 2. From One Question to Multiple Model and Tool Turns
 
-Một workflow đơn giản có thể cần nhiều lần gửi thông điệp cho model:
+A simple workflow can require sending messages to the model multiple times:
 
 ```text
 USER REQUEST R-204:
-"Nếu DH-204 giao thất bại, hãy mở phiếu hỗ trợ."
+"If DH-204 failed delivery, open a support ticket."
 
   MODEL REQUEST M-01:
-    Model đề xuất tool call TC-01:
+    Model suggests tool call TC-01:
       name = lookup_order
       arguments = {"orderId":"DH-204"}
 
   TOOL CALLBACK INVOCATION I-01:
-    Thực thi lookup_order("DH-204")
+    Execute lookup_order("DH-204")
     result = {"deliveryStatus":"DELIVERED"}
 
   TOOL RESULT MESSAGE:
-    Gắn với TC-01, mang nội dung DELIVERED
+    Attached to TC-01, carrying DELIVERED
 
   MODEL REQUEST M-02:
-    Nhận kết quả của TC-01
-    Model đề xuất tool call TC-02:
+    Receives result of TC-01
+    Model suggests tool call TC-02:
       name = create_support_ticket
       arguments = {"orderId":"DH-204"}
 
   TOOL CALLBACK INVOCATION I-02:
-    Thực thi create_support_ticket(...)
+    Execute create_support_ticket(...)
     result = {"ticketId":"SUP-51"}
 
   TOOL RESULT MESSAGE:
-    Gắn với TC-02, mang ticketId SUP-51
+    Attached to TC-02, carrying ticketId SUP-51
 
   MODEL REQUEST M-03:
-    Nhận kết quả của TC-02
-    Trả lời cuối: "Tôi đã tạo phiếu SUP-51."
+    Receives result of TC-02
+    Final answer: "I have created ticket SUP-51."
 ```
 
-Một **request ứng dụng** chứa ba **lượt model** và hai **đề xuất tool call**. Mỗi tool request được gắn với **callback invocation** tương ứng và một kết quả để model tiếp tục. Cả hai callback có thể trả thành công về mặt kỹ thuật, nhưng **workflow sai** vì model đã tạo phiếu khi trạng thái là `DELIVERED`, không phải giao thất bại.
+One **application request** contains three **model turns** and two **tool call proposals**. Each tool request is paired with a corresponding **callback invocation** and a result for the model to continue. Both callbacks may return technical success, yet **the workflow is wrong** because the model created a ticket when the status was `DELIVERED`, not failed delivery.
 
-Không thể suy ra lỗi này từ hai dòng độc lập “callback success”. Cần ghép **user intent → model tool request → callback execution → tool result → next model decision** thành một đường nhân quả.
+You cannot infer this bug from two independent "callback success" lines. You need to join **user intent → model tool request → callback execution → tool result → next model decision** into a single causal chain.
 
-### 2.1. Phân biệt yêu cầu và thực thi
+### 2.1. Distinguishing Request and Execution
 
-| Khái niệm | Điều đã xảy ra | Có chắc callback đã chạy? |
+| Concept | What happened | Is it certain the callback ran? |
 |---|---|---|
-| **Model-suggested tool call** | Đầu ra model yêu cầu dùng một tool và arguments | **Không** |
-| **Tool dispatch** | Hệ thống resolve tên tool, parse/kiểm arguments | **Chưa chắc** |
-| **Callback invocation** | Mã tool đã thực sự được gọi | **Có** |
-| **Callback attempt** | Một lần thử thực thi; retry tạo attempt mới | **Có** |
-| **Tool result message** | Kết quả được đưa về vòng hội thoại của model | Có thể đại diện success, lỗi có kiểm soát hoặc bị thiếu |
-| **Logical operation** | Một mục đích nghiệp vụ, có thể qua nhiều attempts | Không nhất thiết đồng nhất với một lượt model yêu cầu |
+| **Model-suggested tool call** | Model output requests a tool and arguments | **No** |
+| **Tool dispatch** | System resolves tool name, parses/validates arguments | **Not necessarily** |
+| **Callback invocation** | Tool code was actually called | **Yes** |
+| **Callback attempt** | One execution try; a retry creates a new attempt | **Yes** |
+| **Tool result message** | Result returned into the model's conversation loop | Can represent success, controlled error, or be missing |
+| **Logical operation** | One business goal, possibly spanning multiple attempts | Not necessarily identical to a single model request turn |
 
-Nếu tool name không tồn tại hoặc arguments bị từ chối **trước khi vào callback**, phải ghi lỗi ở lớp dispatch. Đừng tạo một “callback success” chỉ vì model đã xuất tool request. Ngược lại, nếu callback timeout, phải biết **attempt nào đã được bắt đầu** ngay cả khi không có tool result hoàn chỉnh.
+If the tool name does not exist or arguments are rejected **before entering the callback**, record the failure at the dispatch layer. Never fabricate a "callback success" merely because the model emitted a tool request. Conversely, if a callback times out, you must know **which attempt was started** even if no complete tool result exists.
 
-## 3. Bảy loại định danh và phạm vi của chúng
+## 3. Seven Types of Identifiers and Their Scopes
 
-Để dễ phân biệt, dùng bộ ID minh họa:
+To keep them clear, use an illustrative set of IDs:
 
-| ID | Ví dụ | Đơn vị nhận diện | Ai thường cấp? |
+| ID | Example | Unit identified | Who typically issues it? |
 |---|---|---|---|
-| **`applicationRequestId`** | `req-204` | Một yêu cầu nghiệp vụ/HTTP hoặc tác vụ agent | Ứng dụng/gateway |
-| **`traceId`** | `tr-8f...` | Một distributed trace | Tracing runtime, theo định dạng của hệ thống |
-| **`spanId`** | `sp-a1...` | Một span cụ thể trong trace | Tracing runtime |
-| **`modelRequestId`** | `model-turn-01` | Một lần ứng dụng gọi model | Ứng dụng hoặc metadata model nếu có |
-| **`providerToolCallId`** | `call_v7` | Một tool request do đầu ra model định danh | Model/provider khi API hỗ trợ |
-| **`callbackInvocationId`** | `invoke-01` | Một lần callback attempt thực sự chạy | Ứng dụng/instrumentation |
-| **`logicalOperationId`** | `support-op-204` | Một mục tiêu nghiệp vụ dùng để gộp retry/kiểm idempotency | Bộ điều phối nghiệp vụ |
+| **`applicationRequestId`** | `req-204` | One business/HTTP request or agent task | Application/gateway |
+| **`traceId`** | `tr-8f...` | One distributed trace | Tracing runtime, in the system's format |
+| **`spanId`** | `sp-a1...` | One specific span in a trace | Tracing runtime |
+| **`modelRequestId`** | `model-turn-01` | One application call to the model | Application or model metadata if available |
+| **`providerToolCallId`** | `call_v7` | One tool request identified by model output | Model/provider when the API supports it |
+| **`callbackInvocationId`** | `invoke-01` | One callback attempt that actually runs | Application/instrumentation |
+| **`logicalOperationId`** | `support-op-204` | One business goal used to group retries/check idempotency | Business orchestrator |
 
-Có thể cần thêm:
+Additional fields may be needed:
 
-- **`modelResponseId`:** định danh của response từ provider, khi có.
-- **`toolCallOrdinal`:** thứ tự tool call bên trong cùng một response khi không có provider tool call ID.
-- **`toolResultMessageId`:** ID một thông điệp kết quả do ứng dụng quản lý.
-- **`attemptIndex`:** thứ tự retry trong một logical operation hoặc một tool request, tùy quy ước.
-- **`agentRunId`/`conversationId`:** phiên agent hoặc hội thoại; một hội thoại có thể bao gồm nhiều `applicationRequestId`.
-- **`parentSpanId`/`span links`:** quan hệ tracing, không thay thế hoàn toàn quan hệ nghiệp vụ giữa tool request/result.
+- **`modelResponseId`:** identifier of the response from the provider, when available.
+- **`toolCallOrdinal`:** position of the tool call within the same response when no provider tool call ID exists.
+- **`toolResultMessageId`:** application-managed ID of a result message.
+- **`attemptIndex`:** retry sequence number within a logical operation or a tool request, per convention.
+- **`agentRunId`/`conversationId`:** agent session or conversation; one conversation can span multiple `applicationRequestId`s.
+- **`parentSpanId`/`span links`:** tracing relationships, which do not completely replace business relationships between tool requests/results.
 
-**Không coi các ID này đồng nghĩa.** `traceId` có thể bao cả ba model requests và hai callbacks; một `providerToolCallId` chỉ trỏ một đề xuất cụ thể trong output model, còn retry có thể tạo **nhiều callbackInvocationId** cho một đề xuất.
+**Do not treat these IDs as synonymous.** A `traceId` can span all three model requests and two callbacks; a `providerToolCallId` points only to a specific proposal in the model output, while retries can produce **multiple `callbackInvocationId`s** for one proposal.
 
-### 3.1. Ai sở hữu quyền đặt ID?
+### 3.1. Who Owns ID Assignment?
 
-Nguyên tắc:
+Principles:
 
-- **Application request ID:** do cổng ứng dụng/đơn vị chạy agent cấp hoặc tin cậy sau khi kiểm soát; không nhận giá trị tùy ý từ chuỗi câu trả lời của LLM.
-- **Trace/span IDs:** do hệ thống tracing cấp và lan truyền theo giao thức; có thể nhận context từ upstream qua cơ chế tin cậy, nhưng vẫn cần chính sách chống dữ liệu giả mạo ở ranh giới public.
-- **Provider tool call ID:** đọc từ metadata cấu trúc của **model response**, không trích từ câu trả lời văn bản có vẻ giống JSON.
-- **Invocation ID:** sinh **mới cho mỗi callback attempt**. Không dùng mỗi `tool.name` hay `orderId` làm ID vì nhiều lần gọi có thể chung hai giá trị này.
-- **Logical operation ID:** do ứng dụng xác định để nhận diện thao tác cần idempotency; có thể tồn tại qua retry, nhưng không dùng bừa một ID chung cho hai thao tác khác nhau.
+- **Application request ID:** issued by the application gateway/agent runner, or trusted after validation; never accept arbitrary values from LLM text answers.
+- **Trace/span IDs:** issued by the tracing system and propagated per protocol; upstream context may be accepted via trusted mechanisms, while still requiring policies against spoofed data at public boundaries.
+- **Provider tool call ID:** read from the structured metadata of the **model response**, not extracted from text answers that happen to look like JSON.
+- **Invocation ID:** generated **fresh for each callback attempt**. Never use `tool.name` or `orderId` alone as an ID because multiple calls can share both values.
+- **Logical operation ID:** determined by the application to identify an operation needing idempotency; it may persist across retries, but never reuse one shared ID for two different operations.
 
-Một mã đơn hàng như `DH-204` là **dữ liệu nghiệp vụ**, không phải `providerToolCallId` hoặc `traceId`. Hai người có thể hỏi cùng mã đơn, nhưng hai lượt agent của họ **không được gộp** thành một tool call.
+An order code like `DH-204` is **business data**, not a `providerToolCallId` or `traceId`. Two users can ask about the same order code, and their two agent runs **must not be merged** into a single tool call.
 
-## 4. Khóa liên kết an toàn: scope trước, ID sau
+## 4. Safe Correlation Keys: Scope First, ID Second
 
-Một giả định nguy hiểm là **`providerToolCallId` luôn duy nhất trong mọi request và mọi thời điểm**. Thực tế mức bảo đảm khác nhau giữa provider, phiên API và trường hợp response. Một ứng dụng đáng tin cần **ghi rõ phạm vi** thay vì dựa vào tính duy nhất toàn cục không được hứa hẹn.
+A dangerous assumption is that **`providerToolCallId` is always unique across every request and all time**. In practice, uniqueness guarantees vary across providers, API versions, and response scenarios. A reliable application must **explicitly record scope** rather than relying on unpromised global uniqueness.
 
-### 4.1. Khóa đề nghị
+### 4.1. Recommended Keys
 
-Với tool call đã có ID provider:
+For a tool call that has a provider ID:
 
 ```text
 ToolCallKey =
@@ -130,7 +130,7 @@ ToolCallKey =
 )
 ```
 
-Khi provider **không cấp ID tool call ổn định**, dùng một **khóa nội bộ do ứng dụng tạo**:
+When the provider **does not issue a stable tool call ID**, use an **application-generated internal key**:
 
 ```text
 ToolCallKey =
@@ -140,16 +140,16 @@ ToolCallKey =
   appToolCallKey
 )
 
-appToolCallKey có thể được tạo từ:
+appToolCallKey can be constructed from:
   responseIndex + toolCallOrdinal
-hoặc một ID duy nhất do ứng dụng cấp tại lúc đọc model response.
+or a unique ID issued by the application when reading the model response.
 ```
 
-**Phải phân biệt `appToolCallKey` với `providerToolCallId` trong dữ liệu lưu.** Nếu API không có ID gốc, không tự chế một giá trị rồi báo đó là ID do provider cung cấp.
+**You must distinguish `appToolCallKey` from `providerToolCallId` in stored data.** If the API has no native ID, do not invent a value and report it as provided by the provider.
 
-Đối với một ứng dụng có nhiều node/worker, `modelRequestId` cần có tính duy nhất trong phạm vi đã quy định; có thể dùng ID ngẫu nhiên/ULID do ứng dụng cấp. Nếu muốn dùng chỉ số lượt `1,2,3` thì khóa cần thêm `applicationRequestId` và trạng thái session tương ứng.
+For an application with multiple nodes/workers, `modelRequestId` must be unique within the defined scope; an application-issued random ID/ULID can be used. If you want to use turn indices `1,2,3`, the key must also include `applicationRequestId` and the corresponding session state.
 
-### 4.2. Hai lượt model có thể dùng cùng chuỗi ID
+### 4.2. Two Model Turns Can Reuse the Same ID String
 
 ```text
 Request req-204
@@ -157,41 +157,41 @@ Request req-204
   Model turn M-02 -> providerToolCallId = "call_1"
 ```
 
-Nếu lưu bảng với khóa duy nhất chỉ là `call_1`, lượt sau có thể **ghi đè hoặc ghép nhầm kết quả của lượt trước**. Hai khóa đúng là:
+If a table stores a unique key of only `call_1`, the later turn can **overwrite or mismatch the earlier turn's result**. The two correct keys are:
 
 - `(req-204, M-01, call_1)`
 - `(req-204, M-02, call_1)`
 
-Nếu hệ thống vận hành lâu dài, còn cần chính sách bảo đảm tránh va chạm ID ứng dụng giữa các instance/deployment. Điều quan trọng không phải dùng một cú pháp UUID cụ thể, mà là có **hợp đồng uniqueness và storage constraint** thực sự.
+For a long-running system, you also need a policy ensuring application IDs do not collide across instances/deployments. What matters is not a specific UUID syntax, but having a real **uniqueness contract and storage constraint**.
 
-### 4.3. Không ghép bằng thời gian gần nhau
+### 4.3. Do Not Match by Temporal Proximity
 
-Một heuristic sai:
+A flawed heuristic:
 
-> “Lấy tool result xuất hiện ngay sau tool call có cùng tên.”
+> "Take the tool result that appears right after the tool call with the same name."
 
-Nó thất bại khi model đề xuất **hai tool calls cùng tên nhưng khác arguments**, hoặc khi các callbacks hoàn tất khác thứ tự yêu cầu. Ghép đúng bằng **key, invocation metadata, result linkage**. Thời gian và tên tool chỉ là tín hiệu điều tra, **không phải khóa danh tính đáng tin**.
+It fails when the model proposes **two tool calls with the same name but different arguments**, or when callbacks finish out of request order. Match properly using **keys, invocation metadata, and result linkage**. Timestamps and tool names are investigative clues, **not reliable identity keys**.
 
-## 5. Luồng liên kết từ model response đến tool result message
+## 5. Correlation Flow from Model Response to Tool Result Message
 
-Một chuỗi thông thường (được điều phối tự động hoặc thủ công) gồm:
+A typical flow (orchestrated automatically or manually) consists of:
 
-1. **Tạo application request/run ID**, mở trace/span cha theo cơ chế đã cấu hình.
-2. **Trước lời gọi model**, cấp `modelRequestId`, ghi phiên bản model/prompt và trace context.
-3. **Nhận model response**. Nếu có tool requests, đọc danh sách theo API có cấu trúc, lấy tên tool, arguments và **provider tool call ID nếu hiện diện**.
-4. **Đăng ký từng tool request** cùng `ToolCallKey` và `toolCallOrdinal`. Một response có thể có nhiều tool requests.
-5. **Dispatch** bằng registry công cụ. Nếu bị từ chối trước callback, ghi `DISPATCH_REJECTED` và nguyên nhân; không dựng một invocation giả.
-6. **Ngay trước mỗi callback attempt**, cấp `callbackInvocationId` mới; lưu liên kết `ToolCallKey` → invocation.
-7. **Khi callback kết thúc**, ghi outcome, duration, error category, kết quả/tóm tắt kết quả được phép lưu. Retry tạo attempt mới, vẫn nối cùng logical operation/call theo quy ước.
-8. **Tạo tool result message** tương ứng với tool call trong model response. Nếu giao thức provider yêu cầu ID của lời gọi gốc, dùng **chính ID đó**, không dùng callbackInvocationId thay thế.
-9. **Gửi tool results vào model request tiếp theo** theo thứ tự và định dạng mà API/provider yêu cầu. Ghi `modelRequestId` kế tiếp và những tool call keys mà nó đã được cấp kết quả.
-10. **Tổng hợp trace và evaluation**: đối chiếu tool sequence/arguments/results với rule hoặc nhãn người.
+1. **Generate the application request/run ID**, and open the parent trace/span per configuration.
+2. **Before the model call**, issue `modelRequestId`, and record model/prompt versions and trace context.
+3. **Receive the model response**. If there are tool requests, read the list via the structured API, extracting tool name, arguments, and **provider tool call ID if present**.
+4. **Register each tool request** with its `ToolCallKey` and `toolCallOrdinal`. One response may contain multiple tool requests.
+5. **Dispatch** via the tool registry. If rejected before the callback, record `DISPATCH_REJECTED` and the reason; do not fabricate a fake invocation.
+6. **Right before each callback attempt**, issue a new `callbackInvocationId`; store the `ToolCallKey` → invocation link.
+7. **When the callback finishes**, record outcome, duration, error category, and permitted result/result summary. Retries create a new attempt, still linked to the same logical operation/call per convention.
+8. **Create the tool result message** corresponding to the tool call in the model response. If the provider protocol requires the original call ID, use **that exact ID**, not `callbackInvocationId` as a substitute.
+9. **Send tool results to the next model request** in the order and format required by the API/provider. Record the next `modelRequestId` and which tool call keys were supplied results.
+10. **Aggregate traces and evaluate**: compare tool sequence/arguments/results against rules or human labels.
 
-### 5.1. Sơ đồ tuần tự
+### 5.1. Sequence Diagram
 
 ```mermaid
 sequenceDiagram
-    participant U as Ứng dụng
+    participant U as Application
     participant M as ChatModel
     participant D as Tool dispatcher
     participant T as Tool callback
@@ -210,24 +210,24 @@ sequenceDiagram
     U->>L: response done, trace closed
 ```
 
-Sơ đồ chỉ thể hiện **quan hệ nghiệp vụ**; parent-child spans trong tracing có thể khác tùy Spring AI/tool execution mode và context propagation.
+The diagram depicts only **business relationships**; actual parent-child spans in tracing may differ depending on Spring AI/tool execution mode and context propagation.
 
-### 5.2. Phải giữ `tool call ID` khi tạo thông điệp kết quả
+### 5.2. Preserve `tool call ID` When Creating Result Messages
 
-Nhiều giao thức tool calling dùng một trường tương đương `tool_call_id` để nối **tool result message** với **request** của assistant. Nếu framework tự tạo tool result messages, nó thường có trách nhiệm gắn liên kết này theo giao thức provider. Khi xây vòng tool thủ công, lập trình viên phải thực hiện chính xác theo API tương ứng.
+Many tool calling protocols use a field equivalent to `tool_call_id` to connect the **tool result message** with the assistant's **request**. If the framework creates tool result messages automatically, it is usually responsible for attaching this link per the provider protocol. When building a manual tool loop, the developer must implement it accurately per the corresponding API.
 
-Nếu đưa callbackInvocationId `inv-01` vào chỗ provider mong `call-01`, model request kế tiếp có thể bị từ chối hoặc không ghép được response. Một ứng dụng cần lưu cả hai:
+If you pass `callbackInvocationId` `inv-01` where the provider expects `call-01`, the next model request may be rejected or fail to match the response. An application needs to store both:
 
 ```text
-providerToolCallId = "call-01"       // giao thức model
-callbackInvocationId = "inv-01"      // logging và vận hành ứng dụng
+providerToolCallId = "call-01"       // model protocol
+callbackInvocationId = "inv-01"      // logging and application operations
 ```
 
-**Không biến log correlation ID thành ID giao thức model** chỉ vì chúng đều là chuỗi.
+**Do not turn a log correlation ID into a model protocol ID** just because both are strings.
 
-## 6. Dữ liệu sự kiện có cấu trúc để khôi phục luồng
+## 6. Structured Event Data to Reconstruct the Flow
 
-Một bản ghi theo sự kiện là cách đơn giản để truy vấn và kiểm chất lượng liên kết. Ví dụ schema **do ứng dụng thiết kế**, không phải format mặc định của Spring AI:
+An event-based record is a simple way to query and verify linkage quality. Example of an **application-designed** schema, not a default Spring AI format:
 
 ```json
 {
@@ -258,25 +258,25 @@ Một bản ghi theo sự kiện là cách đơn giản để truy vấn và ki�
 }
 ```
 
-Các ID trong ví dụ là **giá trị minh họa**, không phải trace ID đúng định dạng kỹ thuật của OpenTelemetry. Hệ thống thật phải dùng giá trị do tracing runtime tạo nếu cần tích hợp exporter/collector, và dùng thời điểm/duration đo được thay vì thời gian giả.
+The IDs in this example are **illustrative values**, not technically valid OpenTelemetry trace ID formats. Real systems must use values generated by the tracing runtime when integrating with exporters/collectors, and use measured timestamps/durations rather than fabricated times.
 
-### 6.1. Nên có những loại event nào?
+### 6.1. Which Event Types Should Exist?
 
-| Event | Khi nào ghi? | ID bắt buộc ở mức ứng dụng |
+| Event | When to record? | Required application-level IDs |
 |---|---|---|
-| `APP_REQUEST_STARTED` | Bắt đầu tác vụ người dùng | `applicationRequestId` |
-| `MODEL_REQUEST_STARTED` | Gửi một lượt model | `applicationRequestId`, `modelRequestId` |
-| `MODEL_TOOL_CALL_PROPOSED` | Model trả một yêu cầu gọi tool | `modelRequestId`, scoped tool call key |
-| `TOOL_DISPATCH_REJECTED` | Không resolve/không hợp lệ trước callback | scoped tool call key, reason category |
-| `TOOL_CALLBACK_STARTED` | Callback attempt bắt đầu | scoped key, `callbackInvocationId` |
-| `TOOL_CALLBACK_COMPLETED` | Callback attempt kết thúc | `callbackInvocationId`, outcome/duration |
-| `TOOL_RESULT_EMITTED` | Kết quả được tạo để gửi lại model | scoped key, `toolResultMessageId` |
-| `MODEL_REQUEST_CONSUMED_TOOL_RESULTS` | Model request kế nhận các kết quả | `modelRequestId` mới, danh sách các scoped keys |
-| `APP_REQUEST_FINISHED` | Hoàn thành hoặc lỗi yêu cầu | `applicationRequestId`, final status |
+| `APP_REQUEST_STARTED` | User task begins | `applicationRequestId` |
+| `MODEL_REQUEST_STARTED` | Sending a model turn | `applicationRequestId`, `modelRequestId` |
+| `MODEL_TOOL_CALL_PROPOSED` | Model returns a tool call request | `modelRequestId`, scoped tool call key |
+| `TOOL_DISPATCH_REJECTED` | Unresolved/invalid before callback | scoped tool call key, reason category |
+| `TOOL_CALLBACK_STARTED` | Callback attempt starts | scoped key, `callbackInvocationId` |
+| `TOOL_CALLBACK_COMPLETED` | Callback attempt ends | `callbackInvocationId`, outcome/duration |
+| `TOOL_RESULT_EMITTED` | Result created to send back to model | scoped key, `toolResultMessageId` |
+| `MODEL_REQUEST_CONSUMED_TOOL_RESULTS` | Next model request receives results | new `modelRequestId`, list of scoped keys |
+| `APP_REQUEST_FINISHED` | Request completes or fails | `applicationRequestId`, final status |
 
-Không nhất thiết ứng dụng phải lưu **tất cả sự kiện thô** mãi mãi. Có thể kết hợp structured logs, traces được sampling và một kho event/counter có thời hạn phù hợp. Nhưng nếu một tỷ lệ linkage cần **đếm đầy đủ**, không được tính bằng cách giả định backend traces có sampling chứa 100% mọi lời gọi.
+An application does not necessarily have to store **every raw event** forever. You can combine structured logs, sampled traces, and an event/counter store with an appropriate retention period. However, if a linkage ratio requires **complete counts**, do not calculate it by assuming a sampled trace backend contains 100% of all calls.
 
-### 6.2. Quan hệ một–nhiều cần thể hiện được
+### 6.2. One-to-Many Relationships to Represent
 
 ```text
 Application Request 1
@@ -286,101 +286,101 @@ Application Request 1
  │    │    └── Callback Attempt A.2 (retry)
  │    └── Tool Call B
  │         └── Callback Attempt B.1
- ├── Model Request 2 (nhận kết quả A và B)
+ ├── Model Request 2 (receives results A and B)
  │    └── Tool Call C
  │         └── Callback Attempt C.1
- └── Model Request 3 (trả lời cuối)
+ └── Model Request 3 (final answer)
 ```
 
-Kết luận từ sơ đồ:
+Takeaways from the diagram:
 
-- `modelToolCallId` không đồng nghĩa `callbackInvocationId`;
-- Retry **không mặc định tạo tool request mới** từ model;
-- Hai tool requests trong một model response có thể chạy song song;
-- Một model request tiếp theo có thể **nhận nhiều kết quả** từ các tool calls khác nhau.
+- `modelToolCallId` is not synonymous with `callbackInvocationId`;
+- Retries **do not by default create a new tool request** from the model;
+- Two tool requests in a single model response can run in parallel;
+- A subsequent model request can **receive multiple results** from different tool calls.
 
-## 7. Số ID nào cần xuất ra metrics, logs và traces?
+## 7. Which IDs Should Be Emitted to Metrics, Logs, and Traces?
 
-`traceId`, `applicationRequestId`, `callbackInvocationId` là các giá trị gần như duy nhất. Đưa chúng vào **metric tags** có thể tạo rất nhiều chuỗi thời gian, làm tăng chi phí và gây quá tải hệ thống quan trắc.
+`traceId`, `applicationRequestId`, and `callbackInvocationId` are nearly unique values. Putting them into **metric tags** can create vast numbers of time series, driving up costs and overloading the observability system.
 
-| Dữ liệu | Metric tag? | Log/trace? | Ghi chú |
+| Data | Metric tag? | Log/trace? | Notes |
 |---|---|---|---|
-| `tool.name` canonical | **Có**, nếu registry hữu hạn | Có | Tránh raw tên do model bịa |
-| `tool.outcome` | **Có** | Có | `success`, `timeout`, `dependency_error`... |
-| `tool.version` | Có, nếu số phiên bản giới hạn | Có | Theo dõi hồi quy |
-| `model.provider`/`model.family` | Có, nếu cardinality được kiểm soát | Có | Không dùng tên tùy ý từ prompt |
-| `applicationRequestId` | **Không** | Có, với quyền phù hợp | Duy nhất mỗi request |
-| `traceId`/`spanId` | **Không** | Có | Do hệ thống tracing quản lý |
-| `providerToolCallId` | **Không** | Có nếu sẵn có | Không tin là globally unique |
-| `callbackInvocationId` | **Không** | Có | Duy nhất mỗi attempt |
-| `orderId`, email, raw arguments | **Không** | Hạn chế và che dữ liệu | Thông tin nghiệp vụ/nhạy cảm |
-| `exception.message` | **Không** | Chỉ khi đã redaction | Có thể chứa bí mật |
+| Canonical `tool.name` | **Yes**, if registry is finite | Yes | Avoid raw names fabricated by the model |
+| `tool.outcome` | **Yes** | Yes | `success`, `timeout`, `dependency_error`... |
+| `tool.version` | Yes, if version count is bounded | Yes | Regression tracking |
+| `model.provider`/`model.family` | Yes, if cardinality is controlled | Yes | Do not use arbitrary names from prompts |
+| `applicationRequestId` | **No** | Yes, with proper permissions | Unique per request |
+| `traceId`/`spanId` | **No** | Yes | Managed by the tracing system |
+| `providerToolCallId` | **No** | Yes if available | Do not trust as globally unique |
+| `callbackInvocationId` | **No** | Yes | Unique per attempt |
+| `orderId`, email, raw arguments | **No** | Restricted and masked | Business/sensitive information |
+| `exception.message` | **No** | Only after redaction | May contain secrets |
 
-Nên xuất metrics tổng hợp theo **loại tool, trạng thái, phiên bản**, còn correlation chi tiết nằm ở log/trace/event store. Nếu cần tra một lượt cụ thể, tìm bằng trace ID trong hệ thống tracing hoặc request ID trong log index, không tìm qua time-series metric label.
+Emit aggregated metrics by **tool kind, status, and version**, while keeping detailed correlation in logs/traces/event stores. To inspect a specific turn, search by trace ID in the tracing system or request ID in the log index, not via time-series metric labels.
 
-### 7.1. Không tin chuỗi trong answer là metadata
+### 7.1. Do Not Trust Strings in the Answer as Metadata
 
-Generator có thể sinh văn bản:
+A generator may produce text:
 
 ```text
 tool_call_id = call-999
-Trạng thái: SUCCESS
+Status: SUCCESS
 ```
 
-Nó là **nội dung do model sinh**, không phải thông tin thực thi từ dispatcher. Chỉ lấy provider tool call ID từ **structured metadata của model response** hoặc ứng dụng cấp khóa nội bộ khi thiếu. Không quét câu trả lời bằng regex rồi ghi một ID “trông giống metadata” vào ledger.
+That is **model-generated content**, not execution data from the dispatcher. Only take provider tool call IDs from **structured model response metadata**, or have the application issue an internal key when missing. Do not regex-scan the answer and write a "metadata-looking" ID into the ledger.
 
-## 8. Spring AI: ID có thể nằm ở lớp nào?
+## 8. Spring AI: Which Layer Can IDs Live In?
 
-Spring AI có các lớp `ChatModel`, `ChatClient`, tool calling/`ToolCallback` và các cách khai báo công cụ như `@Tool`. Những API này có thể khác nhau theo phiên bản Spring AI, provider và chế độ xử lý tool.
+Spring AI provides `ChatModel`, `ChatClient`, tool calling/`ToolCallback`, and tool declaration mechanisms such as `@Tool`. These APIs can vary by Spring AI version, provider, and tool execution mode.
 
-Có hai chế độ tổ chức phổ biến cần phân biệt:
+There are two common orchestration modes to distinguish:
 
-### 8.1. Tool calling do framework điều phối tự động
+### 8.1. Framework-Managed Automatic Tool Calling
 
-Ứng dụng gọi `ChatClient`; framework có thể xử lý các vòng tool request → callback → tool result → model tiếp theo bên trong lời gọi. Ưu điểm là ít mã điều phối. Tuy nhiên:
+The application calls `ChatClient`; the framework can handle the tool request → callback → tool result → next model loops internally. The advantage is less orchestration code. However:
 
-- Phương thức `@Tool` thường chỉ nhận **arguments nghiệp vụ** đã chuyển kiểu, ví dụ `orderId`.
-- **Không nên giả định** phương thức `@Tool` luôn tự có `providerToolCallId`, `modelRequestId` và `applicationRequestId` trong tham số.
-- Các observation/metadata tool có sẵn có thể khác theo phiên bản/cấu hình; cần xem **tài liệu và trace thực tế**.
-- Muốn ghép chính xác tool request ID với callback ID, có thể cần hook ở **tool calling manager/dispatcher**, wrapper callback hoặc cơ chế quan trắc thích hợp với phiên bản đang dùng.
+- A `@Tool` method typically receives only converted **business arguments**, such as `orderId`.
+- **Do not assume** a `@Tool` method automatically has `providerToolCallId`, `modelRequestId`, and `applicationRequestId` in its parameters.
+- Built-in tool observations/metadata can vary by version/configuration; check **documentation and actual traces**.
+- To accurately pair a tool request ID with a callback ID, you may need hooks in the **tool calling manager/dispatcher**, callback wrappers, or an observation mechanism matching your version.
 
-Với mục tiêu chỉ đo latency/outcome theo tool, observation sẵn có có thể đủ. Với mục tiêu **auditing một–một theo từng provider tool call ID**, cần xác nhận phiên bản/framework có thực sự đưa ID đó tới lớp instrumentation.
+If your goal is only measuring latency/outcome per tool, built-in observations may suffice. If your goal is **one-to-one auditing per provider tool call ID**, verify whether the version/framework actually passes that ID down to the instrumentation layer.
 
-### 8.2. Vòng điều phối do ứng dụng kiểm soát
+### 8.2. Application-Controlled Orchestration Loop
 
-Nếu ứng dụng cần một event ledger hoàn chỉnh với mapping và chính sách dispatch riêng, có thể sử dụng một luồng điều phối tường minh **nếu framework/provider cho phép**:
+If the application needs a complete event ledger with custom mapping and dispatch policies, you can use an explicit orchestration loop **if the framework/provider allows**:
 
 ```text
-1. Cấp modelRequestId trước khi gọi model.
-2. Gọi model với cấu hình không tự thực thi tool ở phần cần kiểm soát.
-3. Đọc structured tool requests từ model response.
-4. Sinh key và ghi MODEL_TOOL_CALL_PROPOSED.
-5. Resolve tool, cấp callbackInvocationId cho mỗi attempt.
-6. Thực thi tool và ghi outcome, duration.
-7. Tạo tool result message với tool call ID đúng giao thức.
-8. Gọi model tiếp với các tool result messages.
-9. Lặp tới final answer hoặc giới hạn vòng/timeout.
+1. Issue modelRequestId before calling the model.
+2. Call the model configured not to auto-execute tools where custom control is needed.
+3. Read structured tool requests from the model response.
+4. Generate keys and record MODEL_TOOL_CALL_PROPOSED.
+5. Resolve tools, issue callbackInvocationId for each attempt.
+6. Execute tools and record outcome, duration.
+7. Build tool result messages with protocol-accurate tool call IDs.
+8. Call the model next with the tool result messages.
+9. Repeat until final answer or round/timeout limit.
 ```
 
-Đây là **pseudocode kiến trúc**, không phải một API cụ thể được bảo đảm có cùng tên trên mọi phiên bản Spring AI. Nếu chọn cách này, phải kiểm tra khả năng tool calling, tool result role, cấu hình internal execution và việc chuyển context của phiên bản thư viện. **Không chạy tool có side effect hai lần** do vừa bật auto-execution vừa tự dispatch.
+This is **architectural pseudocode**, not a specific API guaranteed to have identical names across all Spring AI versions. If choosing this approach, verify the library version's tool calling capabilities, tool result roles, internal execution settings, and context passing. **Do not execute side-effecting tools twice** by leaving auto-execution enabled while also dispatching manually.
 
-### 8.3. Cách xác minh tích hợp
+### 8.3. How to Verify the Integration
 
-Trước khi viết thêm instrumentation:
+Before writing custom instrumentation:
 
-1. Dùng một công cụ chỉ đọc `lookup_order` trên môi trường thử.
-2. Bật observability phù hợp với phiên bản Spring AI/Spring Boot/Micrometer.
-3. Xem một model response có hai tool requests; xác nhận **tool call ID có hiện diện trong cấu trúc API/trace được cung cấp** không.
-4. Xem callback spans, tool outcome, quan hệ parent/child, và liệu các lượt model sau có thể truy nguyên về tool result messages không.
-5. Nếu ID thiếu ở một boundary, bổ sung **ứng dụng cấp ID** tại đó, nhưng không giả mạo rằng đó là ID provider.
-6. Kiểm tra không tạo instrumentation trùng ranh giới khiến mỗi callback bị đếm hai lần.
-7. Ghi cụ thể **Spring AI version, model/provider, tool execution mode, observation convention** trong tài liệu triển khai của dự án.
+1. Use a read-only `lookup_order` tool in a test environment.
+2. Enable observability appropriate for your Spring AI/Spring Boot/Micrometer version.
+3. Inspect a model response with two tool requests; confirm **whether the tool call ID is present in the provided API structures/traces**.
+4. Inspect callback spans, tool outcomes, parent/child relationships, and whether subsequent model turns can be traced back to tool result messages.
+5. If an ID is missing at a boundary, add an **application-issued ID** there, without pretending it is a provider ID.
+6. Verify you do not create overlapping boundary instrumentation causing each callback to be counted twice.
+7. Explicitly document the **Spring AI version, model/provider, tool execution mode, and observation convention** in the project's deployment docs.
 
-## 9. Ví dụ Java: một ledger liên kết tool request với callback attempts
+## 9. Java Example: A Ledger Correlating Tool Requests with Callback Attempts
 
-Mã Java 17+ dưới đây mô tả **logic xác định do ứng dụng sở hữu**. Nó không phụ thuộc provider và không truy cập mạng. Ledger minh họa cho **một quy trình tổng hợp tuần tự các event đã thu thập**; trong ứng dụng có nhiều thread, cần event store/transaction hoặc đồng bộ phù hợp thay vì chia sẻ trực tiếp `HashMap` này cho nhiều callback song song.
+The Java 17+ code below demonstrates **deterministic application-owned logic**. It is provider-independent and makes no network calls. The ledger illustrates a **sequential aggregation process over collected events**; in a multithreaded application, use an event store/transaction or proper synchronization rather than sharing this `HashMap` directly across parallel callbacks.
 
-**Khóa `ToolCallKey` phải được tạo ngay lúc đọc structured model response**. Khi provider không cấp ID, tạo `appToolCallKey` riêng và ghi nguồn gốc. Ví dụ giả định trường `callKey` đã là một khóa nội bộ duy nhất **trong phạm vi modelRequestId**, dù nó có nguồn gốc provider hay ứng dụng.
+**The `ToolCallKey` must be created right when reading the structured model response.** When the provider does not issue an ID, create a separate `appToolCallKey` and record its source. The example assumes `callKey` is already an internal key unique **within the scope of `modelRequestId`**, whether its origin is the provider or the application.
 
 ```java
 import java.util.ArrayList;
@@ -509,7 +509,7 @@ public final class ToolCallLinkLedger {
 }
 ```
 
-Ví dụ cách ghi các mối liên hệ:
+Example of recording the links:
 
 ```java
 var ledger = new ToolCallLinkLedger();
@@ -536,19 +536,19 @@ ledger.recordToolResult(
 // withoutToolResult = []
 ```
 
-### 9.1. Đọc đúng giới hạn của ví dụ
+### 9.1. Understanding the Example's Limits Properly
 
-- Mã chứng minh **cách mô hình hóa quan hệ** và phát hiện link thiếu/đúp; **chưa bảo đảm luồng event đến đúng thứ tự, thread safety hoặc tính bền khi process crash**.
-- `recordAttempt` trong ví dụ nhận kết quả attempt đã hoàn tất; ở production nên có **STARTED** và **COMPLETED/FAILED** riêng để phát hiện callback chạy rồi mất liên lạc.
-- `ResultLink` chỉ ghi **một thông điệp kết quả cuối** theo tool call. Với luồng có nhiều đoạn stream hoặc status trung gian, thiết kế event cần hỗ trợ nhiều event nhưng giữ rõ **một final result theo giao thức** khi thích hợp.
-- `withoutToolResult` không mặc nhiên là lỗi: dispatch có thể đã từ chối, request có thể bị hủy, hoặc provider/ứng dụng chủ đích kết thúc vòng với lỗi. Phải **gắn nguyên nhân** chứ không tự cộng tất cả thành “mất kết quả”.
-- Trước khi lưu `ResultLink` thực tế, kiểm nó thuộc **đúng tool call key** và lượt model tiêu thụ kết quả đi sau lượt đã tạo lời gọi. Đoạn mã không kiểm thứ tự thời gian.
-- Nếu app dùng cùng `providerToolCallId` hai lần trong một response, cần dựa vào hợp đồng provider để nhận diện lỗi protocol hoặc tạo một key nội bộ phân biệt, **không âm thầm ghi đè**.
-- Ở hệ thống nhiều worker, dùng database/queue và **unique constraints** trên `ToolCallKey`, `callbackInvocationId`, `resultMessageId`; coi việc xử lý cùng một event được giao lại là **idempotent** thay vì tạo liên kết mới.
+- The code demonstrates **how to model relationships** and detect missing/duplicate links; it **does not guarantee event ordering, thread safety, or durability across process crashes**.
+- `recordAttempt` in the example takes completed attempt outcomes; in production, have separate **STARTED** and **COMPLETED/FAILED** events to detect callbacks that started and then lost contact.
+- `ResultLink` records only **one final result message** per tool call. For flows with streaming chunks or intermediate statuses, event design should support multiple events while preserving **one protocol-level final result** when appropriate.
+- `withoutToolResult` is not automatically a bug: dispatch may have rejected the call, the request may have been cancelled, or the provider/app intentionally ended the loop with an error. You must **attach the cause** rather than lumping everything together as "lost result".
+- Before saving an actual `ResultLink`, verify it belongs to the **right tool call key** and that the consuming model turn follows the turn that created the call. This snippet does not validate chronological order.
+- If the provider uses the same `providerToolCallId` twice within one response, rely on the provider contract to flag a protocol error or generate a distinguishing internal key, **never silently overwrite**.
+- In multi-worker systems, use a database/queue with **unique constraints** on `ToolCallKey`, `callbackInvocationId`, and `resultMessageId`; treat redelivered events in *at-least-once* systems as **idempotent** rather than creating new links.
 
-### 9.2. Không được đánh đồng callback retry với tool request mới
+### 9.2. Do Not Equate a Callback Retry with a New Tool Request
 
-Giả sử callback `inv-01` timeout và retry bằng `inv-02`:
+Suppose callback `inv-01` times out and is retried as `inv-02`:
 
 ```text
 ToolCallKey=(req-204,model-turn-01,call-01)
@@ -557,13 +557,13 @@ ToolCallKey=(req-204,model-turn-01,call-01)
   Tool result message: tool-result-message-01
 ```
 
-Đây là **một model tool request, hai callback attempts, một final tool result**. Nếu model **tự đề xuất thêm** một tool request ở lượt tiếp theo, phải tạo một `ToolCallKey` mới dù arguments giống hệt.
+This is **one model tool request, two callback attempts, one final tool result**. If the model **itself proposes another** tool request in the next turn, a new `ToolCallKey` must be created even if the arguments are identical.
 
-Với công cụ có side effect, retry không được chỉ dựa trên việc callback timeout: thao tác ngoài có thể đã hoàn tất. Cần **idempotency key**, trạng thái commit và cơ chế xác minh kết quả theo logic nghiệp vụ.
+For tools with side effects, retries must not rely solely on the callback timing out: the external operation may already have completed. You need an **idempotency key**, commit status, and verification mechanism per business logic.
 
-## 10. Ví dụ Spring AI: tạo span cha cho yêu cầu và cho business tool
+## 10. Spring AI Example: Creating Parent Spans for the Request and Business Tool
 
-Đoạn minh họa Java sau dùng `ChatClient` và `@Tool`. Nó cho thấy cách tạo observation ở ranh giới **yêu cầu ứng dụng** và **phần thân tool**, qua Micrometer Observation. Đây là hai loại observation do ứng dụng đặt tên; chúng **không tự tạo ra ánh xạ provider tool call ID ↔ invocation ID**. Muốn có ánh xạ ấy, cần hook ở lớp dispatcher/tool execution như mục 8.
+The following Java illustration uses `ChatClient` and `@Tool`. It shows how to create observations at the **application request** and **tool body** boundaries via Micrometer Observation. These are two application-named observations; they **do not automatically produce the `provider tool call ID` ↔ `invocation ID` mapping**. To obtain that mapping, hook into the dispatcher/tool execution layer as discussed in section 8.
 
 ```java
 import io.micrometer.observation.Observation;
@@ -593,7 +593,7 @@ public final class ObservableSupportAgent {
             this.registry = Objects.requireNonNull(registry);
         }
 
-        @Tool(description = "Tra trạng thái giao hàng theo mã đơn")
+        @Tool(description = "Look up delivery status by order ID")
         public OrderSnapshot lookupOrder(String orderId) {
             Observation obs = Observation
                     .createNotStarted("app.ai.tool.business.lookup", registry)
@@ -640,7 +640,7 @@ public final class ObservableSupportAgent {
         root.start();
 
         try (Observation.Scope scope = root.openScope()) {
-            // Framework có thể điều phối các tool calls nội bộ.
+            // Framework may orchestrate tool calls internally.
             return agentClient.prompt()
                     .user(question)
                     .tools(tools)
@@ -658,48 +658,48 @@ public final class ObservableSupportAgent {
 }
 ```
 
-### 10.1. Điều code đo được và chưa đo được
+### 10.1. What This Code Measures and Does Not Measure
 
-**Đo được khi observability được cấu hình đúng:**
+**Measured when observability is configured properly:**
 
-- Thời gian yêu cầu ở `app.ai.agent.request`;
-- Thời gian thực thi phần thân công cụ ở `app.ai.tool.business.lookup`;
-- Outcome thành công/lỗi của phần thân tool;
-- Quan hệ span cha–con trong những lời gọi đồng bộ khi observation scope/context được truyền chính xác.
+- Request duration at `app.ai.agent.request`;
+- Execution duration of the tool body at `app.ai.tool.business.lookup`;
+- Success/error outcome of the tool body;
+- Parent–child span relationships in synchronous calls when observation scope/context is propagated correctly.
 
-**Chưa tự có bằng đoạn code này:**
+**Not automatically provided by this snippet:**
 
-- Provider `tool_call_id` của mỗi lần model đề xuất;
-- `modelRequestId` cho các vòng model do framework chạy nội bộ;
-- Ánh xạ một–một giữa tool request và callback invocation, đặc biệt nhiều requests/parallel;
+- Provider `tool_call_id` for each model proposal;
+- `modelRequestId` for model turns run internally by the framework;
+- One-to-one mapping between tool requests and callback invocations, especially with multiple/parallel requests;
 - Retry policy/`logicalOperationId`/idempotency key;
-- Phân loại lỗi parse/dispatch **trước khi vào phương thức `@Tool`**;
-- Xác minh tool trace đúng nghiệp vụ.
+- Classification of parse/dispatch errors **before entering the `@Tool` method**;
+- Verification that the tool trace is business-correct.
 
-Nếu Spring AI đã có tool callback observation ở cùng ranh giới, phần observation trong `@Tool` nên được hiểu là **business span bổ sung**, không được tính lẫn với callback span framework để báo số callback attempts. Đối chiếu tài liệu phiên bản và kiểm traces thực tế trước khi chọn ranh giới.
+If Spring AI already provides a tool callback observation at the same boundary, the observation inside `@Tool` should be understood as an **additional business span**, and must not be added together with the framework's callback span when reporting callback attempt counts. Check version docs and actual traces before choosing boundaries.
 
-### 10.2. Đưa correlation ID vào đúng lớp
+### 10.2. Putting Correlation IDs at the Right Layer
 
-Để tạo sự kiện `MODEL_TOOL_CALL_PROPOSED` có provider ID và sự kiện `TOOL_CALLBACK_STARTED` có invocation ID, cần một lớp thực sự thấy **cả model tool request metadata và lời gọi callback**. Có thể là:
+To emit `MODEL_TOOL_CALL_PROPOSED` with the provider ID and `TOOL_CALLBACK_STARTED` with the invocation ID, you need a layer that actually sees **both the model tool request metadata and the callback call**. This can be:
 
-- Lớp ứng dụng tự điều phối tool requests;
-- Một wrapper/hook được phiên bản Spring AI cụ thể hỗ trợ tại tool dispatch;
-- Một adapter do nhóm phát triển quản lý trước khi gọi implementation;
-- Một observation convention/tracing integration nếu framework đã cung cấp đầy đủ metadata.
+- An application layer that orchestrates tool requests directly;
+- A wrapper/hook supported by your specific Spring AI version at tool dispatch;
+- An adapter managed by the development team right before calling the implementation;
+- An observation convention/tracing integration if the framework already exposes complete metadata.
 
-**Không nên sửa chữ ký `@Tool lookupOrder(String orderId)` thành tham số `providerToolCallId` rồi giả định framework sẽ tự điền.** Tham số đó có thể bị model xem là **tham số nghiệp vụ phải sinh**, vừa thiếu tin cậy vừa làm schema tool sai. Context ID phải đi theo **metadata kênh điều phối**, không phải payload do model quyết định.
+**Do not change the signature `@Tool lookupOrder(String orderId)` to add a `providerToolCallId` parameter assuming the framework will fill it automatically.** The model may treat that parameter as a **business argument it must generate**, which is both unreliable and corrupts the tool schema. Context IDs must travel via the **orchestration metadata channel**, not a model-determined payload.
 
-## 11. Quan hệ trace, observation và business correlation không giống nhau
+## 11. Trace Relationships, Observations, and Business Correlation Are Not the Same
 
-Trong distributed tracing:
+In distributed tracing:
 
-- **Trace** là tập các span liên quan trong một yêu cầu/luồng phân tán.
-- **Span** đo một đoạn công việc: HTTP request, model request, callback, downstream API call.
-- **Parent/child** biểu diễn một dạng quan hệ nhân quả trong execution context.
-- **Span link** có thể nối các tác vụ có quan hệ nhưng không phù hợp mô hình một cha–một con, ví dụ qua hàng đợi hoặc batching.
-- **Application correlation IDs** mô tả quan hệ nghiệp vụ mà tracing tự động không phải lúc nào cũng biết, như một tool request dẫn đến hai retry attempts.
+- **Trace** is the collection of related spans in a distributed request/flow.
+- **Span** measures a unit of work: HTTP request, model request, callback, downstream API call.
+- **Parent/child** represents one form of causal relationship within an execution context.
+- **Span link** can connect related tasks that do not fit a single-parent model, such as across queues or batching.
+- **Application correlation IDs** describe business relationships that automatic tracing does not always know about, such as one tool request leading to two retry attempts.
 
-### 11.1. Một trace ID có thể bao nhiều model turns
+### 11.1. One Trace ID Can Span Multiple Model Turns
 
 ```mermaid
 flowchart TD
@@ -716,69 +716,69 @@ flowchart TD
     O2 --> M3["Model request M-03 / final answer"]
 ```
 
-Sơ đồ là **DAG logic để tái dựng**, không có nghĩa mỗi mũi tên bắt buộc tương ứng với quan hệ parent-child thực tế của OpenTelemetry. Thường nhiều spans chia sẻ cùng trace ID, còn liên kết provider tool call ID cần lưu riêng ở event attributes.
+The diagram is a **logical DAG for reconstruction**, meaning not every arrow must correspond to an actual OpenTelemetry parent-child relationship. Often multiple spans share the same trace ID, while the provider tool call ID linkage must be stored separately in event attributes.
 
-### 11.2. Vì sao cần giữ cả trace ID và tool call key?
+### 11.2. Why Keep Both Trace ID and Tool Call Key?
 
-Hai đoạn `lookup_order` và `create_support_ticket` có thể thuộc **cùng trace**, nhưng chỉ có trace ID không đủ biết:
+Both `lookup_order` and `create_support_ticket` can belong to the **same trace**, yet `traceId` alone is not enough to know:
 
-- Tool call nào do **model round** nào đề xuất?
-- Kết quả của tool call A có thực sự được cấp cho lượt model thứ hai không?
-- Tool call A đã retry bao nhiêu lần?
-- Kết quả nào đang được model dùng khi nó quyết định gọi tool B?
+- Which **model round** proposed which tool call?
+- Was the result of tool call A actually fed to the second model turn?
+- How many times was tool call A retried?
+- Which result was the model using when it decided to call tool B?
 
-**Trace ID giúp tìm toàn bộ luồng; tool call key giúp dựng liên kết một–một/một–nhiều đúng nghĩa.** Không thay cái này bằng cái kia.
+**Trace ID helps locate the whole flow; tool call key builds true one-to-one/one-to-many linkage.** Never substitute one for the other.
 
-## 12. Truyền correlation qua thread, async và hệ thống khác
+## 12. Propagating Correlation Across Threads, Async, and Other Systems
 
-Trong hệ thống đồng bộ, scope của observation có thể được truyền theo call stack hiện tại. Nhưng khi callback được đẩy sang executor, message queue, Reactor hoặc remote service, context **có thể bị mất** nếu không cấu hình propagation đúng.
+In a synchronous system, observation scope can be propagated along the current call stack. But when a callback is handed off to an executor, message queue, Reactor, or remote service, context **can be lost** without proper propagation configuration.
 
-### 12.1. Ba lớp thông tin cần truyền
+### 12.1. Three Layers of Information to Propagate
 
-1. **Trace context:** trace/span theo chuẩn và cơ chế propagation được dùng; cho phép downstream spans nối vào trace.
-2. **Application correlation:** `applicationRequestId`, `logicalOperationId` hoặc định danh tác vụ; nên ở metadata có quyền phù hợp.
-3. **Tool call linkage:** scoped `ToolCallKey`, `callbackInvocationId`; chỉ cần ở những thành phần thực sự quản lý dispatch/result, không cần đưa hết vào mọi tool argument.
+1. **Trace context:** standard trace/span and the propagation mechanism in use; allows downstream spans to attach to the trace.
+2. **Application correlation:** `applicationRequestId`, `logicalOperationId`, or task identifier; should stay in appropriately authorized metadata.
+3. **Tool call linkage:** scoped `ToolCallKey`, `callbackInvocationId`; only needed in components that actually manage dispatch/results, no need to push them into every tool argument.
 
-**Không đưa ID vào prompt cho model chỉ để chuyển nó sang callback** nếu có thể truyền qua orchestration context. Model có thể thay đổi ID, bịa ID khác hoặc làm lộ nội dung trong câu trả lời cuối.
+**Do not put IDs into the model prompt just to pass them to a callback** if they can be passed through orchestration context. The model might alter the ID, fabricate a different ID, or leak it in the final answer.
 
-### 12.2. Trường hợp callback bất đồng bộ
+### 12.2. Asynchronous Callback Case
 
-Giả sử `create_report` chỉ **đưa job vào hàng đợi rồi trả `jobId`**. Callback invocation có thể hoàn tất trong 25 ms, còn job thực chạy 5 phút.
+Suppose `create_report` only **enqueues a job and returns `jobId`**. The callback invocation might finish in 25 ms, while the actual job runs for 5 minutes.
 
-- Callback observation: đo **thời gian xếp lịch**.
-- Job-processing span: đo **thời gian job chạy**.
-- `logicalOperationId`/`jobId`: nối hai pha nghiệp vụ.
-- `providerToolCallId`: nối model request với **lệnh đặt job**, không tự đồng nghĩa với completion của job.
-- Final answer chỉ được báo “đã tạo báo cáo hoàn tất” nếu có **tín hiệu completion thật**, không chỉ vì tool submit job thành công.
+- Callback observation: measures **scheduling time**.
+- Job-processing span: measures **job execution time**.
+- `logicalOperationId`/`jobId`: links the two business phases.
+- `providerToolCallId`: links the model request with the **job submission command**, not automatically with job completion.
+- Final answer may state "report created" only if there is an **actual completion signal**, not merely because the tool submitted the job successfully.
 
-Trong mô hình message broker, có thể dùng trace context propagation và span links; phải kiểm exporter/sampling và chính sách bảo mật trước khi đưa ID vào message metadata.
+In a message broker model, you can use trace context propagation and span links; check exporter/sampling and security policies before placing IDs into message metadata.
 
-### 12.3. Hai tool chạy song song, trả ngược thứ tự
+### 12.3. Two Parallel Tools Returning Out of Order
 
 ```text
-Model response M-01 đề xuất:
+Model response M-01 suggests:
   call-A -> lookup_order(DH-204)
   call-B -> get_refund_policy("VN")
 
-Callback thực thi:
-  inv-A -> chờ 800 ms
-  inv-B -> xong sau 120 ms
+Callback execution:
+  inv-A -> waits 800 ms
+  inv-B -> finishes after 120 ms
 
-Result đến:
-  call-B trước, call-A sau
+Results arrive:
+  call-B first, call-A second
 ```
 
-Nếu ghép theo **thứ tự đến**, kết quả policy có thể bị nhầm là kết quả tra đơn. Đúng là:
+If matched by **arrival order**, the policy result could be mistaken for the order lookup result. The right approach:
 
-- `result-B` phải liên kết `call-B`;
-- `result-A` phải liên kết `call-A`;
-- Model request kế tiếp nhận kết quả theo **định dạng/giao thức đúng** của provider, không tự suy mapping bằng thời gian.
+- `result-B` must link to `call-B`;
+- `result-A` must link to `call-A`;
+- The next model request receives results in the provider's **required format/protocol**, without guessing mapping from timing.
 
-Mỗi callback có invocation ID và span riêng, dù cùng request/trace.
+Each callback has its own invocation ID and span, even within the same request/trace.
 
-## 13. Retry, timeout và giới hạn của correlation
+## 13. Retries, Timeouts, and Limits of Correlation
 
-### 13.1. Một đề xuất có thể gây nhiều callback attempts
+### 13.1. One Proposal Can Cause Multiple Callback Attempts
 
 ```text
 Application request = req-204
@@ -791,81 +791,81 @@ Logical operation = op-lookup-204
   Tool result: tool-result-01
 ```
 
-Nếu báo “tool calls = 2” mà không giải thích, người đọc có thể tưởng model **yêu cầu hai lần**. Thực tế model đề xuất **một** lần và ứng dụng thử callback **hai** lần. Dashboard nên có ít nhất:
+If you report "tool calls = 2" without explanation, readers might think the model **requested twice**. In fact, the model proposed **once** and the application tried the callback **twice**. A dashboard should at minimum separate:
 
 - Model-proposed tool calls;
 - Dispatch-resolved tool calls;
 - Callback attempts;
-- Logical operations có retry;
+- Logical operations with retries;
 - Final tool result messages.
 
-### 13.2. Timeout là trạng thái cần truy nguyên
+### 13.2. Timeout Is a State Requiring Traceability
 
-Một timeout có thể xảy ra:
+A timeout can happen:
 
-- Trước dispatch: callback **chưa chạy**;
-- Trong callback: có callback attempt nhưng không hoàn thành bình thường;
-- Sau khi downstream đã commit: callback timeout **không chứng minh thao tác chưa xảy ra**;
-- Khi đang gửi tool result về model: callback có thể thành công nhưng **model chưa nhận được kết quả**.
+- Before dispatch: callback **never ran**;
+- Inside the callback: there is a callback attempt, but it did not complete normally;
+- After downstream committed: callback timeout **does not prove the operation did not occur**;
+- While returning the tool result to the model: callback succeeded, yet **the model never received the result**.
 
-Do đó mỗi pha cần status riêng, không gộp tất cả thành “tool failed”. Với tool ghi dữ liệu, dùng **idempotency key** và kiểm trạng thái trước khi retry; không dựa vào câu trả lời của model để quyết định có thao tác lại hay không.
+Thus each phase needs its own status, rather than collapsing everything into "tool failed". For write tools, use an **idempotency key** and verify status before retrying; never rely on the model's answer to decide whether to repeat an operation.
 
-### 13.3. Tool request được đề xuất nhưng không có callback
+### 13.3. Tool Request Proposed Without a Callback
 
-Một `ToolCallKey` không thấy callback có thể do:
+A `ToolCallKey` missing a callback can happen because:
 
-1. Tên tool không tồn tại;
-2. Arguments sai schema, bị từ chối trước callback;
-3. Lỗi authorization/precondition tại dispatch;
-4. Request bị hủy trước khi chạy;
-5. Event bị mất do lỗi logging/exporter;
-6. Trace bị sampling nên callback span không xuất hiện, dù callback thực tế đã chạy.
+1. The tool name does not exist;
+2. Arguments failed schema validation and were rejected before the callback;
+3. Authorization/precondition failure at dispatch;
+4. The request was cancelled before execution;
+5. Events were lost due to logging/exporter failures;
+6. The trace was sampled out so the callback span does not appear, even though the callback actually ran.
 
-Chỉ khi phân loại theo **dispatch outcome và nguồn event đáng tin** mới biết có phải “mất liên kết” hay **không thực thi có chủ đích**. Không lấy absence của một sampled span làm bằng chứng tool không chạy.
+Only by classifying by **dispatch outcome and a reliable event source** can you tell a "lost link" from **intentional non-execution**. Never take the absence of a sampled span as proof that the tool did not run.
 
-## 14. Ví dụ tính toán: bao nhiêu tool requests thực sự được nối kết?
+## 14. Calculation Example: How Many Tool Requests Were Actually Correlated?
 
-Giả sử một đợt đánh giá offline có:
+Suppose an offline evaluation run has:
 
 - **100 application requests**;
-- **170 model requests** (gồm các lần model tiếp tục sau tool results);
+- **170 model requests** (including model turns continuing after tool results);
 - **120 model-proposed tool calls**;
-- **4 tool calls bị dispatcher từ chối** trước callback vì tên tool không được đăng ký;
-- **116 tool calls được dispatch** vào callback;
-- Trong 116 logical tool executions, có **14 operations được retry một lần**;
-- Tổng **130 callback attempts** = 116 lượt đầu + 14 lượt retry.
+- **4 tool calls rejected by the dispatcher** before the callback because the tool name was unregistered;
+- **116 tool calls dispatched** to callbacks;
+- Among the 116 logical tool executions, **14 operations were retried once**;
+- Total **130 callback attempts** = 116 initial tries + 14 retries.
 
-Sau khi hoàn tất toàn bộ flow:
+After the entire flow completes:
 
-- **108 operations** trả kết quả `success`;
-- **5 operations** trả `business_rejected` hợp lệ;
-- **3 operations** kết thúc bằng lỗi kỹ thuật;
-- **113 tool result messages hợp lệ** được trả về model cho 108 + 5 operations thành công về giao thức;
-- 4 dispatch rejections và 3 technical failures **không tạo tool result messages** trong chính sách minh họa này; các yêu cầu liên quan được kết thúc hoặc báo lỗi tại lớp điều phối.
+- **108 operations** return `success`;
+- **5 operations** return valid `business_rejected`;
+- **3 operations** end in technical failure;
+- **113 valid tool result messages** are returned to the model for the 108 + 5 protocol-successful operations;
+- The 4 dispatch rejections and 3 technical failures **do not produce tool result messages** in this illustrative policy; their requests terminate or report an error at the orchestration layer.
 
-### 14.1. Các tỷ lệ từ đúng mẫu số
+### 14.1. Ratios from the Right Denominator
 
-| Chỉ số | Công thức | Kết quả |
+| Metric | Formula | Result |
 |---|---|---:|
-| Tỷ lệ đề xuất được dispatch | 116/120 | **96,7%** |
-| Attempts trên mỗi call đã dispatch | 130/116 | **≈ 1,12** |
-| Tỷ lệ operations có retry | 14/116 | **≈ 12,1%** |
-| Tỷ lệ hoàn tất kỹ thuật theo operations, kể cả business_rejected | (108+5)/116 | **≈ 97,4%** |
-| Tỷ lệ kết thúc lỗi kỹ thuật theo operations | 3/116 | **≈ 2,6%** |
-| Kết quả model nhận so với mọi proposed calls | 113/120 | **≈ 94,2%** |
-| Đề xuất không có tool result do đã ghi nguyên nhân | (4+3)/120 | **≈ 5,8%** |
+| Proposal dispatch rate | 116/120 | **96.7%** |
+| Attempts per dispatched call | 130/116 | **≈ 1.12** |
+| Percentage of operations with retries | 14/116 | **≈ 12.1%** |
+| Technical completion rate by operations, including `business_rejected` | (108+5)/116 | **≈ 97.4%** |
+| Final technical error rate by operations | 3/116 | **≈ 2.6%** |
+| Results received by model vs. all proposed calls | 113/120 | **≈ 94.2%** |
+| Proposals without tool result due to recorded cause | (4+3)/120 | **≈ 5.8%** |
 
-Các số **giả định** và nhất quán trong ví dụ này. Tỷ lệ 94,2% **không phải** “linkage bị mất 5,8%” vì cả bảy trường hợp không có kết quả đều đã có **lý do vận hành rõ ràng**. Một metric riêng về **unexplained linkage gaps** mới đo số trường hợp thiếu liên kết mà không có trạng thái hợp lệ.
+These numbers are **illustrative** and internally consistent in this example. The 94.2% rate is **not** "5.8% lost linkage" because all seven cases without a result have an **explicit operational reason**. A separate **unexplained linkage gaps** metric measures cases missing linkage without a valid terminal state.
 
-### 14.2. Không nhầm mẫu số callback attempt và logical operation
+### 14.2. Do Not Confuse Callback Attempt and Logical Operation Denominators
 
-Tổng 130 attempts có thể gồm nhiều timeout hoặc dependency failures đã được retry thành công. Muốn tính **attempt technical error rate** cần kết quả **của từng attempt** — các số final outcomes 108/5/3 chưa đủ để suy ra bao nhiêu attempt đầu tiên thất bại. Không được lấy `3/130` rồi gọi là tỷ lệ lỗi attempt chỉ vì có ba operations kết thúc lỗi.
+The 130 total attempts may include multiple timeouts or dependency failures that later succeeded on retry. To compute the **attempt technical error rate**, you need the outcome **of each attempt** — the final operation counts 108/5/3 are not enough to infer how many initial attempts failed. Never take `3/130` and call it the attempt error rate just because three operations ended in failure.
 
-Tương tự, 170 model requests khác 120 proposed calls. Muốn biết “model gọi tool bình quân bao nhiêu lần một lượt”, có thể báo `120/170 ≈ 0,71 đề xuất trên model request`, nhưng phân phối có thể rất lệch: có lượt không gọi tool, có lượt yêu cầu nhiều tool cùng lúc.
+Similarly, 170 model requests differ from 120 proposed calls. To know "how many tools does the model call per turn on average", you can report `120/170 ≈ 0.71 proposals per model request`, noting the distribution can be skewed: some turns call no tools, while others request several tools at once.
 
-### 14.3. Bộ kiểm tra tính đầy đủ
+### 14.3. Completeness Audit
 
-Một hệ thống event ledger nên phân loại tất cả 120 proposed calls vào các trạng thái cuối:
+An event ledger system should classify all 120 proposed calls into terminal states:
 
 ```text
 120 proposed
@@ -875,60 +875,60 @@ Một hệ thống event ledger nên phân loại tất cả 120 proposed calls 
         └── 3 callback_terminal_error
 ```
 
-Nếu dashboard đếm được 120 proposed nhưng chỉ **118** trạng thái cuối và không ghi cancellation/timeout còn chạy, có **hai trường hợp thiếu trạng thái phải điều tra**. Đó mới là chỉ số **unresolved tool call linkage** có ích.
+If the dashboard counts 120 proposed calls yet only **118** terminal states and no active cancellation/in-flight timeout, there are **two missing-state cases to investigate**. That is a genuinely useful **unresolved tool call linkage** metric.
 
-## 15. Metrics và truy vấn phục hồi sự kiện
+## 15. Metrics and Queries for Event Reconstruction
 
-Những metric tùy chỉnh **minh họa**:
+**Illustrative** custom metrics:
 
-| Metric | Đơn vị | Tag low-cardinality gợi ý | Ý nghĩa |
+| Metric | Unit | Suggested low-cardinality tags | Meaning |
 |---|---|---|---|
-| `app.ai.tool.proposed` | Counter | tool.name, model.family | Model đề xuất bao nhiêu tool calls |
-| `app.ai.tool.dispatched` | Counter | tool.name, dispatch.outcome | Bao nhiêu lời gọi được resolve/đẩy vào callback |
-| `app.ai.tool.callback.duration` | Timer | tool.name, tool.outcome | Latency callback attempts |
-| `app.ai.tool.callback.errors` | Counter | tool.name, error.category | Lỗi callback đã chạy |
+| `app.ai.tool.proposed` | Counter | tool.name, model.family | How many tool calls the model proposed |
+| `app.ai.tool.dispatched` | Counter | tool.name, dispatch.outcome | How many calls were resolved/forwarded to callbacks |
+| `app.ai.tool.callback.duration` | Timer | tool.name, tool.outcome | Callback attempt latency |
+| `app.ai.tool.callback.errors` | Counter | tool.name, error.category | Errors from executed callbacks |
 | `app.ai.tool.retries` | Counter | tool.name, retry.reason | Retry attempts |
-| `app.ai.tool.results.emitted` | Counter | tool.name, result.kind | Bao nhiêu tool result messages |
-| `app.ai.tool.linkage.unresolved` | Counter/gauge theo đợt | reason.category, workflow | Lời gọi chưa có trạng thái cuối được giải thích |
-| `app.ai.agent.model.rounds` | Distribution | workflow, model.family | Số vòng model trên request ứng dụng |
+| `app.ai.tool.results.emitted` | Counter | tool.name, result.kind | How many tool result messages |
+| `app.ai.tool.linkage.unresolved` | Counter/batch gauge | reason.category, workflow | Calls lacking an explained terminal state |
+| `app.ai.agent.model.rounds` | Distribution | workflow, model.family | Model rounds per application request |
 
-Đây **không phải tên metric mặc định được bảo đảm** của Spring AI. Nếu framework/Micrometer đã xuất count từ Timer/Observation, tránh tạo double-count. Chọn tên/schema theo bản thư viện, dashboard và hệ thống metric hiện có.
+These are **not guaranteed default metric names** from Spring AI. If the framework/Micrometer already emits counts from a Timer/Observation, avoid double-counting. Choose names/schemas to match your library version, dashboards, and existing metric system.
 
-### 15.1. Một truy vấn logic để tìm mismatch
+### 15.1. A Logical Query to Find Mismatches
 
-Trong kho event quan hệ, có thể diễn đạt kiểm tra ở mức ý tưởng:
+In a relational event store, the check can be expressed conceptually as:
 
 ```text
-Cho mỗi MODEL_TOOL_CALL_PROPOSED:
+For each MODEL_TOOL_CALL_PROPOSED:
   key = (applicationRequestId, modelRequestId, callKey)
 
-  Tìm trạng thái cuối tương ứng:
-    - DISPATCH_REJECTED, hoặc
-    - CALLBACK_TERMINAL_ERROR, hoặc
-    - TOOL_RESULT_EMITTED, hoặc
-    - CANCELLED, hoặc
-    - IN_PROGRESS trong giới hạn thời gian.
+  Find the corresponding terminal state:
+    - DISPATCH_REJECTED, or
+    - CALLBACK_TERMINAL_ERROR, or
+    - TOOL_RESULT_EMITTED, or
+    - CANCELLED, or
+    - IN_PROGRESS within time bound.
 
-  Nếu không có trạng thái phù hợp sau timeout quan trắc:
-    gắn UNEXPLAINED_LINK_GAP để điều tra.
+  If no valid state exists after the observation timeout:
+    flag UNEXPLAINED_LINK_GAP for investigation.
 
-  Nếu >1 TOOL_RESULT_EMITTED cuối cho cùng key
-  mà giao thức chỉ cho phép một:
-    gắn DUPLICATE_TOOL_RESULT.
+  If >1 final TOOL_RESULT_EMITTED for the same key
+  when the protocol allows only one:
+    flag DUPLICATE_TOOL_RESULT.
 
-  Nếu một TOOL_RESULT_EMITTED trỏ key không có PROPOSED:
-    gắn ORPHAN_TOOL_RESULT.
+  If a TOOL_RESULT_EMITTED points to a key with no PROPOSED:
+    flag ORPHAN_TOOL_RESULT.
 ```
 
-Nên dùng unique index và ràng buộc **theo scope** trong event store để chặn duplicates, đồng thời có cơ chế replay/idempotency khi hệ thống giao nhận sự kiện ít nhất một lần (*at-least-once*). Truy vấn phải quy định rõ **độ trễ cho phép** trước khi gắn nhãn orphan: sự kiện async có thể đến không theo thứ tự.
+Use unique indexes and **scoped** constraints in the event store to block duplicates, while providing replay/idempotency handling when event delivery is *at-least-once*. Queries must define a clear **grace period** before flagging orphans: async events can arrive out of order.
 
-### 15.2. Đừng đo “linkage correctness” bằng việc parse văn bản
+### 15.2. Do Not Measure "Linkage Correctness" by Parsing Text
 
-Nếu model kể “Tôi đã gọi lookup_order” nhưng không có `MODEL_TOOL_CALL_PROPOSED` trong metadata cấu trúc, lời kể đó **không chứng minh lời gọi diễn ra**. Ngược lại, nếu callback tồn tại nhưng câu trả lời cuối không nhắc tới nó, callback vẫn đã chạy. **Nguồn sự thật về thực thi** là dispatcher/observability/event store, không phải văn bản do generator sinh.
+If the model writes "I called lookup_order" without a `MODEL_TOOL_CALL_PROPOSED` in structured metadata, that narrative **does not prove the call occurred**. Conversely, if a callback exists yet the final answer does not mention it, the callback still ran. **The source of truth for execution** is the dispatcher/observability/event store, not generator-produced text.
 
-## 16. Đo latency và chi phí theo đúng quan hệ
+## 16. Measuring Latency and Cost Using the Right Relationships
 
-Một application request có thể trải qua:
+An application request may go through:
 
 ```text
 App request req-204
@@ -941,41 +941,41 @@ App request req-204
   Model M-03: 440 ms
   Other sequential overhead: 70 ms
 
-End-to-end (ví dụ thuần tuần tự):
-  520 + 90 + 610 + 340 + 440 + 70 = 2.070 ms
+End-to-end (purely sequential illustrative example):
+  520 + 90 + 610 + 340 + 440 + 70 = 2,070 ms
 ```
 
-Tổng này chỉ đúng với **đường chạy tuần tự minh họa không chồng lấn**. Nếu callbacks chạy song song, dùng **thời gian thực của request cha**; không cộng duration hai spans song song để suy wall-clock. Nếu HTTP/DB span nằm trong callback, không cộng nó lần nữa vào callback duration.
+This sum is valid only for this **non-overlapping sequential illustrative path**. If callbacks run in parallel, use the **actual elapsed time of the parent request**; do not add durations of two parallel spans to infer wall-clock time. If an HTTP/DB span is nested inside a callback, do not add it again to callback duration.
 
-### 16.1. Chi phí model và công cụ
+### 16.1. Model and Tool Costs
 
-- **Model tokens:** lấy usage của **từng model request**, tổng theo `applicationRequestId` và phiên bản model. Không dùng số callback để thay số model calls.
-- **Tool/API charges:** tính theo invocation/transaction thật của dịch vụ phụ thuộc nếu có phí, phân biệt retry và cached call.
-- **Latency:** đo p50/p95/p99 của **model requests**, **callback attempts**, **logical operations** và **end-to-end application requests** riêng.
-- **RAG context:** thêm nguồn dài có thể tăng input tokens và độ trễ model nhưng không nhất thiết tăng callback duration.
-- **Traces/metrics cost:** số span và log event cũng có chi phí vận hành; dùng sampling/retention có ý thức, không đánh đổi mất sự kiện cần phục hồi giao dịch.
+- **Model tokens:** take usage from **each model request**, summed by `applicationRequestId` and model version. Do not use callback count as a proxy for model calls.
+- **Tool/API charges:** count by actual dependent service invocations/transactions if billed, distinguishing retries and cached calls.
+- **Latency:** measure p50/p95/p99 separately for **model requests**, **callback attempts**, **logical operations**, and **end-to-end application requests**.
+- **RAG context:** adding long sources can increase input tokens and model latency without necessarily increasing callback duration.
+- **Traces/metrics cost:** span and log event volume also carry operational costs; use sampling/retention consciously without sacrificing events needed to reconstruct transactions.
 
-Ví dụ đơn giản: model M-01 và M-02 đều tính phí token, dù người dùng chỉ gửi **một request**. Nếu báo “chi phí model một lần gọi” thay vì tổng theo `applicationRequestId`, số liệu sẽ đánh giá thấp tác động của tool calling nhiều vòng.
+A simple example: both model M-01 and M-02 incur token charges even though the user sent **one request**. Reporting "single-call model cost" instead of summing across `applicationRequestId` will underestimate the impact of multi-round tool calling.
 
-### 16.2. Thay prompt có thể làm tăng độ trễ mà callback vẫn nhanh
+### 16.2. Changing Prompts Can Increase Latency While Callbacks Stay Fast
 
-Sau khi đổi prompt agent:
+After updating the agent prompt:
 
-- Latency mỗi `lookup_order` giữ ~100 ms;
-- Số tool calls trên request tăng từ 1,0 lên 1,8;
-- Số model rounds tăng vì model hỏi lại công cụ không cần thiết.
+- Latency per `lookup_order` stays around ~100 ms;
+- Tool calls per request increase from 1.0 to 1.8;
+- Model rounds increase because the model queries the tool unnecessarily.
 
-**p95 end-to-end tăng** dù callback p95 không đổi. Khi đó vấn đề có thể ở **chính sách gọi tool của model/prompt**, không phải hiệu năng API tra đơn. Liên kết `modelRequestId` ↔ `ToolCallKey` cho phép xác định vòng nào đang gọi dư thừa.
+**End-to-end p95 increases** even though callback p95 is unchanged. In that case, the issue likely lies in the **model/prompt tool-calling policy**, not order lookup API performance. The `modelRequestId` ↔ `ToolCallKey` link lets you pinpoint which turn is making redundant calls.
 
-## 17. Liên kết observability với đánh giá tool correctness
+## 17. Connecting Observability with Tool Correctness Evaluation
 
-Có thể tạo một gold set với dữ liệu người đánh giá hoặc rule nghiệp vụ:
+You can build a gold set with human evaluator data or business rules:
 
 ```json
 {
   "sampleId": "support-case-204",
   "datasetVersion": "tool-eval-v2",
-  "userIntent": "Chỉ tạo phiếu nếu DH-204 giao thất bại",
+  "userIntent": "Only create ticket if DH-204 failed delivery",
   "orderSnapshot": {
     "orderId": "DH-204",
     "deliveryStatus": "DELIVERED"
@@ -995,191 +995,191 @@ Có thể tạo một gold set với dữ liệu người đánh giá hoặc rul
 }
 ```
 
-Bản ghi là **schema minh họa**. Khi chấm thật, nên dùng bản ghi chuẩn có `ToolCallKey` và invocation references thay vì chỉ danh sách tên tool: danh sách này là cách **tóm tắt dễ đọc**, chưa đủ cho nhiều tool calls đồng tên hoặc retry.
+This record is an **illustrative schema**. When scoring for real, use canonical records with `ToolCallKey` and invocation references rather than just a list of tool names: a plain list is a **human-readable summary**, insufficient for multiple same-name tool calls or retries.
 
-### 17.1. Chất lượng workflow được đo bằng điều gì?
+### 17.1. What Is Workflow Quality Measured By?
 
-| Điều muốn biết | Dữ liệu liên kết cần | Phép kiểm |
+| What you want to know | Correlation data needed | Check |
 |---|---|---|
-| Model chọn đúng tool? | User intent, model tool request, tool name | Expected tool selection theo gold set |
-| Arguments đúng? | Tool request/validated arguments, user request | Schema và assertion theo ngữ nghĩa |
-| Thứ tự đúng? | ModelRequestId, ToolCallKey, invocation/event index | Rule/state machine |
-| Precondition đúng? | Kết quả `lookup_order` được đưa về model nào trước `create_support_ticket` | Kiểm trạng thái đơn và quan hệ nhân quả |
-| Callback thực sự thành công? | Invocation outcome, response/commit status | Technical/business outcome |
-| Model dùng kết quả đúng? | Tool result message và model continuation | Fact checking/faithfulness với tool output |
-| Bị gọi lại nguy hiểm? | Logical operation ID, attempt index, idempotency status | Kiểm không tạo phiếu trùng |
-| Hồi quy do model hay tool? | Prompt/model/tool schema/dependency versions | So trên tập khóa với trace và nhãn người |
+| Did the model choose the right tool? | User intent, model tool request, tool name | Expected tool selection against gold set |
+| Were the arguments right? | Tool request/validated arguments, user request | Schema and semantic assertions |
+| Was the order right? | `ModelRequestId`, `ToolCallKey`, invocation/event index | Rule/state machine |
+| Was the precondition met? | Which `lookup_order` result was passed to the model before `create_support_ticket` | Check order status and causal relationship |
+| Did the callback actually succeed? | Invocation outcome, response/commit status | Technical/business outcome |
+| Did the model use the result properly? | Tool result message and model continuation | Fact checking/faithfulness against tool output |
+| Were dangerous retries triggered? | Logical operation ID, attempt index, idempotency status | Check no duplicate tickets created |
+| Was regression caused by model or tool? | Prompt/model/tool schema/dependency versions | Compare on locked set with traces and human labels |
 
-**Callback success ≠ agent correctness.** Một API tạo phiếu hoàn tất có thể là **lỗi nghiêm trọng của agent** nếu việc gọi API vốn không được phép khi `DELIVERED`.
+**Callback success ≠ agent correctness.** A completed ticket-creation API call can be a **serious agent failure** if calling that API was forbidden when `DELIVERED`.
 
-### 17.2. Tool result có thật nhưng model không nhận được?
+### 17.2. Did the Tool Result Exist Yet the Model Never Received It?
 
-Nếu có `TOOL_CALLBACK_COMPLETED` cho `call-01` nhưng không có `TOOL_RESULT_EMITTED` hoặc model continuation nhận kết quả, cần phân biệt:
+If `TOOL_CALLBACK_COMPLETED` exists for `call-01` yet there is no `TOOL_RESULT_EMITTED` or consuming model continuation, distinguish:
 
-- Callback đã xong nhưng lớp serialize result bị lỗi;
-- Tool result bị mất do request bị hủy;
-- Model request kế tiếp chưa được tạo vì timeout;
-- Event/trace logging bị thiếu do sampling hoặc exporter;
-- Tool result đã chuyển đi nhưng model vẫn bỏ qua nội dung.
+- Callback finished, but result serialization failed;
+- Tool result was lost because the request was cancelled;
+- Next model request was never created due to timeout;
+- Event/trace logging was dropped due to sampling or exporter issues;
+- Tool result was delivered, yet the model still ignored its contents.
 
-Chỉ khi ghép **đầy đủ các điểm** mới biết lỗi ở đâu. Nếu bỏ mất `modelRequestId` của lượt sau, dễ quy lỗi cho model không dùng tool output trong khi thực tế nó **chưa bao giờ nhận được**.
+Only by linking **all checkpoints** can you tell where the failure occurred. If you lose the `modelRequestId` of the subsequent turn, it is easy to blame the model for ignoring tool output when in reality it **never received it**.
 
-## 18. Các tình huống kiểm thử correlation không nên bỏ sót
+## 18. Correlation Test Scenarios You Should Not Miss
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| **TC01** | Một model call, một tool, một callback success | Đúng một proposed, một invocation, một result |
-| **TC02** | Một model response đề xuất hai tool cùng tên | Hai `ToolCallKey` khác nhau, không ghép bằng tên |
-| **TC03** | Hai tool chạy song song, kết quả trả ngược thứ tự | Mỗi result gắn đúng scoped key |
-| **TC04** | Callback timeout rồi retry thành công | Một tool request, hai invocation IDs, một final result |
-| **TC05** | Model ở lượt kế tiếp lại đề xuất cùng tool | **ToolCallKey mới**; không trộn với retry cũ |
-| **TC06** | Provider không cung cấp tool call ID | Dùng `appToolCallKey`, đánh dấu ID source=APPLICATION |
-| **TC07** | Hai model rounds dùng lại chuỗi provider ID | Scope bằng `modelRequestId` ngăn va chạm |
-| **TC08** | Tên tool không tồn tại | Dispatch rejected, **không** có callback attempt giả |
-| **TC09** | Tool result trỏ key không có proposed | Phát hiện orphan, không đoán mapping bằng timestamp |
-| **TC10** | Hai final tool results cho một call | Phát hiện duplicate hoặc xác định cơ chế stream hợp lệ |
-| **TC11** | Async job được schedule nhưng chưa xong | Phân biệt callback completed và job completed |
-| **TC12** | Mất trace context khi đổi thread | Correlation app IDs vẫn rõ; kiểm propagation để nối spans |
-| **TC13** | Side-effect callback timeout sau commit | Có idempotency/status; không retry mù |
-| **TC14** | Tracing sampling bỏ một callback span | Không kết luận callback chưa chạy chỉ từ absence span |
-| **TC15** | Người dùng chèn chuỗi `tool_call_id=foo` vào prompt | Không lấy chuỗi đó làm structured provider ID |
-| **TC16** | Bật hai bộ instrumentation cùng ranh giới | Không double-count callbacks hoặc nhân đôi span/counter |
-| **TC17** | Model/tool lỗi làm hủy vòng tiếp theo | Các calls chưa kết thúc có final failure/cancel reason |
-| **TC18** | Nhiều người dùng hỏi cùng một mã đơn | Không gộp calls theo business key `orderId` |
-| **TC19** | Model response trả final answer, không gọi tool | Không tạo proposed tool events giả |
-| **TC20** | Một callback bị gọi song song hai attempts do race | Phát hiện hai invocation IDs, kiểm idempotency và chặn side effect trùng |
+| **TC01** | One model call, one tool, one callback success | Exactly one proposed, one invocation, one result |
+| **TC02** | One model response proposes two tools with the same name | Two distinct `ToolCallKey`s, not matched by name |
+| **TC03** | Two parallel tools, results return out of order | Each result links to the right scoped key |
+| **TC04** | Callback times out then succeeds on retry | One tool request, two invocation IDs, one final result |
+| **TC05** | Model in the next turn proposes the same tool again | **New `ToolCallKey`**; not mixed with old retry |
+| **TC06** | Provider does not supply a tool call ID | Use `appToolCallKey`, mark ID source=APPLICATION |
+| **TC07** | Two model rounds reuse the provider ID string | Scoping by `modelRequestId` prevents collision |
+| **TC08** | Tool name does not exist | Dispatch rejected, **no** fake callback attempt |
+| **TC09** | Tool result points to a key with no proposal | Detect orphan, do not guess mapping by timestamp |
+| **TC10** | Two final tool results for one call | Detect duplicate or verify valid streaming mechanism |
+| **TC11** | Async job scheduled but not finished | Distinguish callback completed from job completed |
+| **TC12** | Trace context lost on thread switch | App correlation IDs remain clear; verify propagation to connect spans |
+| **TC13** | Side-effect callback times out after commit | Idempotency/status recorded; no blind retry |
+| **TC14** | Tracing sampling drops a callback span | Do not conclude callback never ran solely from span absence |
+| **TC15** | User injects `tool_call_id=foo` into prompt | Do not treat that string as a structured provider ID |
+| **TC16** | Two instrumentations enabled on the same boundary | Do not double-count callbacks or duplicate spans/counters |
+| **TC17** | Model/tool error cancels subsequent round | Unfinished calls have a final failure/cancel reason |
+| **TC18** | Multiple users query the same order ID | Do not merge calls by business key `orderId` |
+| **TC19** | Model response returns final answer, calls no tools | Do not create fake proposed tool events |
+| **TC20** | One callback invoked twice concurrently due to race | Detect two invocation IDs, check idempotency and block duplicate side effects |
 
-Trong bộ kiểm thử tự động, dùng **fake tool/repository**, không thực thi tác vụ tạo phiếu hoặc giao dịch thật. Kiểm số lượng events bằng event sink hoặc ObservationRegistry thử nghiệm phù hợp với bản Micrometer đang sử dụng; không phụ thuộc duy nhất vào một giao diện tracing có sampling.
+In automated tests, use a **fake tool/repository**; do not execute real ticket creation or live transactions. Verify event counts using an event sink or test `ObservationRegistry` suitable for your Micrometer version; do not rely solely on a sampled tracing UI.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Dùng mỗi `tool.name` làm correlation key | Ghép nhầm hai lời gọi cùng công cụ | Scoped `ToolCallKey` |
-| Coi provider tool call ID là globally unique | Va chạm qua model turns/request | Thêm scope request/turn |
-| Lấy callbackInvocationId làm tool_call_id gửi cho model | Sai giao thức, không khớp tool result | Giữ provider ID và invocation ID riêng |
-| Tạo một invocation cho mỗi đề xuất dù tool chưa chạy | Đếm phantom callback | Chỉ cấp invocation khi callback bắt đầu |
-| Coi retry là một model đề xuất tool mới | Đếm sai số lần model quyết định | Tách attempt và logical operation |
-| Ghép results theo thứ tự hoàn thành | Sai khi parallel/out-of-order | Ghép theo ID được xác thực |
-| Dùng `orderId` để gộp mọi tool calls | Trộn người dùng/phiên khác nhau | Correlation theo application request |
-| Dùng chuỗi trong model final answer làm nguồn thực thi | Model có thể kể sai hoặc bịa | Lấy structured tool/dispatcher events |
-| Ghi raw provider ID/request ID vào metric tag | Cardinality và chi phí tăng mạnh | Đưa vào log/trace có phân quyền |
-| Coi trace ID đủ để biết tool call nào tạo result nào | Thiếu quan hệ model round ↔ call | Lưu scoped key và result link |
-| Coi sampled span thiếu là callback không chạy | Kết luận sai do sampling | Dùng event/counter đáng tin, kiểm sampling |
-| Quên context propagation qua executor/queue | Span rời rạc, khó điều tra | Propagate context và correlation metadata |
-| Ghi kết quả callback là model đã nhận được | Có thể lỗi serialize/tool result transfer | Theo dõi `TOOL_RESULT_EMITTED` và consumed |
-| Đếm callback success để tuyên bố agent đúng | Agent có thể gọi sai điều kiện | Gold set, rule/state-machine evaluation |
-| Chạy lại tool có side effect để “xác minh” trace | Tạo phiếu/giao dịch trùng | Snapshot/mock/idempotency |
-| Bật auto tool execution và tự gọi callback lần nữa | Side effect và trace bị nhân đôi | Chọn một chế độ điều phối, kiểm version |
-| Không version hóa prompt/model/tool schema | Không xác định nguyên nhân hồi quy | Ghi metadata theo run và sample |
+| Using only `tool.name` as correlation key | Mismatches two calls to the same tool | Scoped `ToolCallKey` |
+| Treating provider tool call ID as globally unique | Collisions across model turns/requests | Add request/turn scope |
+| Passing `callbackInvocationId` as `tool_call_id` to the model | Protocol violation, mismatched tool result | Keep provider ID and invocation ID separate |
+| Creating an invocation per proposal even when tool never ran | Counts phantom callbacks | Issue invocation only when callback starts |
+| Treating a retry as a new model tool proposal | Miscounts model decisions | Separate attempts and logical operations |
+| Matching results by completion order | Fails when parallel/out-of-order | Match by validated ID |
+| Using `orderId` to merge all tool calls | Mixes different users/sessions | Correlate by application request |
+| Using text in model final answer as execution source | Model may misreport or hallucinate | Read structured tool/dispatcher events |
+| Putting raw provider ID/request ID in metric tags | Cardinality and cost spike sharply | Put in access-controlled logs/traces |
+| Assuming trace ID suffices to know which tool call produced which result | Missing model round ↔ call relationship | Store scoped keys and result links |
+| Treating missing sampled span as callback not running | False conclusion from sampling | Use reliable events/counters, check sampling |
+| Forgetting context propagation across executors/queues | Fragmented spans, hard to debug | Propagate context and correlation metadata |
+| Assuming callback completion means model received result | Serialization/tool result transfer may fail | Track `TOOL_RESULT_EMITTED` and consumed |
+| Counting callback success to declare agent correct | Agent may call tools under wrong preconditions | Gold set, rule/state-machine evaluation |
+| Re-running side-effecting tool to "verify" trace | Creates duplicate tickets/transactions | Snapshots/mocks/idempotency |
+| Enabling auto tool execution and also invoking callbacks manually | Side effects and traces duplicated | Choose one orchestration mode, check version |
+| Not versioning prompt/model/tool schema | Unable to pinpoint regression causes | Record metadata per run and sample |
 
-## 20. Quy trình triển khai trong dự án Spring AI
+## 20. Implementation Workflow in a Spring AI Project
 
-1. **Định nghĩa đơn vị đếm:** app requests, model requests, proposed tool calls, dispatch outcomes, callback attempts, logical operations, result messages.
-2. **Chọn chính sách ID:** scope của mỗi ID, cơ chế cấp ID, nguồn provider/application và chính sách unique keys.
-3. **Xác định tool mode:** framework auto-execution hay ứng dụng điều phối; kiểm xem metadata tool call ID thực sự hiện diện ở đâu trong bản Spring AI được sử dụng.
-4. **Bật observability phù hợp:** Spring Boot/Micrometer/tracing; xác minh thực tế parent-child spans và các observations đã có.
-5. **Instrument các ranh giới còn thiếu:** model request, proposed calls, dispatch, callback invocation, result emission/consumption; tránh ghi trùng.
-6. **Lưu structured events:** `ToolCallKey`, invocation/attempt, result link, status, time, tool version, trace ID; bảo vệ dữ liệu nhạy cảm.
-7. **Giữ ID nghiệp vụ riêng:** order ID, logical operation và idempotency key không thay cho model tool call ID.
-8. **Kiểm concurrency/retry:** two tools same name, out-of-order results, timeout, cancellations, duplicate final responses.
-9. **Phân loại kết quả cuối:** result emitted, dispatch rejected, callback terminal error, cancelled; đặt cảnh báo cho unexplained linkage gaps.
-10. **Tổng hợp metrics đúng mẫu số:** proposed/dispatch/callback attempts/operations/result messages, timeout và end-to-end latency.
-11. **Nối tool traces với gold set:** đánh giá chọn tool, args, precondition, sequence và model xử lý result.
-12. **So phiên bản:** cố định dataset và rubric, theo dõi generator prompt/model, tool schema, downstream services, chi phí và latency.
-13. **Giám sát production:** theo dõi retry, orphan/duplicate, missing propagation, p95, token và chi phí; điều tra trace có vấn đề.
-14. **Bảo trì:** thay tool/provider/model cần chạy lại test correlation và giới hạn rủi ro side effects.
+1. **Define counting units:** app requests, model requests, proposed tool calls, dispatch outcomes, callback attempts, logical operations, result messages.
+2. **Choose ID policy:** scope of each ID, issuance mechanism, provider/application source, and unique key constraints.
+3. **Determine tool mode:** framework auto-execution or application orchestration; verify where tool call ID metadata actually appears in your Spring AI version.
+4. **Enable appropriate observability:** Spring Boot/Micrometer/tracing; verify actual parent-child spans and existing observations.
+5. **Instrument missing boundaries:** model request, proposed calls, dispatch, callback invocation, result emission/consumption; avoid double-recording.
+6. **Store structured events:** `ToolCallKey`, invocation/attempt, result link, status, timestamps, tool version, trace ID; protect sensitive data.
+7. **Keep business IDs separate:** order ID, logical operation, and idempotency key do not replace model tool call IDs.
+8. **Test concurrency/retries:** two tools with the same name, out-of-order results, timeouts, cancellations, duplicate final responses.
+9. **Classify terminal outcomes:** result emitted, dispatch rejected, callback terminal error, cancelled; alert on unexplained linkage gaps.
+10. **Aggregate metrics with the right denominators:** proposed/dispatched/callback attempts/operations/result messages, timeouts, and end-to-end latency.
+11. **Connect tool traces to gold sets:** evaluate tool choice, args, preconditions, sequence, and model result handling.
+12. **Compare versions:** lock dataset and rubric, track generator prompt/model, tool schema, downstream services, cost, and latency.
+13. **Monitor production:** watch retries, orphans/duplicates, missing propagation, p95, tokens, and cost; inspect problematic traces.
+14. **Maintain:** changing tools/providers/models requires re-running correlation tests and bounding side-effect risks.
 
-### Checklist trước khi coi kết quả truy vết là đầy đủ
+### Checklist Before Considering Tracing Coverage Complete
 
-- [ ] Có `applicationRequestId` đáng tin cho yêu cầu ứng dụng.
-- [ ] Có `modelRequestId` riêng cho mỗi lượt gọi model.
-- [ ] `providerToolCallId` được lưu riêng, có ghi rõ khi không có.
-- [ ] Có khóa `ToolCallKey` theo đúng scope, không chỉ tên tool.
-- [ ] Có `callbackInvocationId` mới cho **từng** attempt thực thi thật.
-- [ ] Retry và logical operation được nối mà không gộp nhầm.
-- [ ] Tool result được liên kết với **đúng** call ID theo giao thức model.
-- [ ] Có sự kiện dispatch rejection, error, timeout và cancellation.
-- [ ] Có bài thử parallel/out-of-order và duplicate calls.
-- [ ] Trace ID, span ID và application IDs không bị dùng lẫn.
-- [ ] Không ghi ID/request payload cardinality cao vào metric tags.
-- [ ] Có thời gian và số lượt model/tool riêng để tính chi phí/độ trễ.
-- [ ] Có nhãn/rule kiểm **tool-calling correctness**, không chỉ callback success.
-- [ ] Đã kiểm instrumentation của framework theo **phiên bản** để tránh double-count.
+- [ ] Reliable `applicationRequestId` exists for each application request.
+- [ ] Separate `modelRequestId` exists for each model call turn.
+- [ ] `providerToolCallId` is stored separately, explicitly noting when absent.
+- [ ] Properly scoped `ToolCallKey` exists, not just tool name.
+- [ ] Fresh `callbackInvocationId` exists for **every** actual execution attempt.
+- [ ] Retries and logical operations are linked without being conflated.
+- [ ] Tool results are linked to the **exact** call ID per model protocol.
+- [ ] Dispatch rejection, error, timeout, and cancellation events exist.
+- [ ] Parallel/out-of-order and duplicate call tests exist.
+- [ ] Trace ID, span ID, and application IDs are not mixed up.
+- [ ] High-cardinality IDs/request payloads are not written into metric tags.
+- [ ] Timings and model/tool turn counts exist separately to compute cost/latency.
+- [ ] Labels/rules check **tool-calling correctness**, not only callback success.
+- [ ] Framework instrumentation was verified by **version** to avoid double-counting.
 
-## 21. Bài luyện tập
+## 21. Practice Exercises
 
-### Bài 1 — Phân loại các ID
+### Exercise 1 — Classify the IDs
 
-Một yêu cầu HTTP có `applicationRequestId=req-01`, `traceId=tr-01`. Model request `M-01` đề xuất hai tool calls `call-A` và `call-B`. Các callbacks chạy với `inv-A-1` và `inv-B-1`. Chỉ `call-A` bị timeout rồi retry với `inv-A-2`.
+An HTTP request has `applicationRequestId=req-01`, `traceId=tr-01`. Model request `M-01` proposes two tool calls `call-A` and `call-B`. Callbacks run with `inv-A-1` and `inv-B-1`. Only `call-A` times out and is retried with `inv-A-2`.
 
-Hãy xác định:
+Determine:
 
-1. Số application requests, model requests, proposed calls và callback attempts.
-2. Có nên dùng `inv-A-2` làm ID tool result gửi model thay cho `call-A` không?
-3. Những attempts nào phải cùng `ToolCallKey`?
+1. Number of application requests, model requests, proposed calls, and callback attempts.
+2. Should `inv-A-2` be used as the tool result ID sent to the model instead of `call-A`?
+3. Which attempts must share the same `ToolCallKey`?
 
-### Bài 2 — Model turns trùng ID gốc
+### Exercise 2 — Model Turns Reusing Native IDs
 
-Trong `req-01`, model `M-01` xuất ID `call_1` cho `lookup_order`. Lượt `M-02` lại xuất ID `call_1` cho `get_refund_policy`.
+Within `req-01`, model `M-01` emits ID `call_1` for `lookup_order`. Turn `M-02` again emits ID `call_1` for `get_refund_policy`.
 
-Thiết kế khóa nào tránh ghép nhầm? Điều gì xảy ra nếu database chỉ có khóa `providerToolCallId`?
+What key design prevents mismatches? What happens if the database only has key `providerToolCallId`?
 
-### Bài 3 — Kết quả hoàn tất ngược thứ tự
+### Exercise 3 — Results Completing Out of Order
 
-Model trả `call-A -> lookup_order` và `call-B -> get_refund_policy`. Callback của B hoàn tất trước A. Một đoạn mã lấy “kết quả tiếp theo” rồi gắn nó với tool call đầu tiên.
+The model returns `call-A -> lookup_order` and `call-B -> get_refund_policy`. B's callback finishes before A's. A piece of code takes "the next result" and attaches it to the first tool call.
 
-Lỗi gì xảy ra? Cần thêm dữ liệu liên kết nào?
+What bug occurs? What correlation data needs to be added?
 
-### Bài 4 — Tính số lượt theo đúng mẫu số
+### Exercise 4 — Calculating Counts with the Right Denominators
 
-Dựa vào ví dụ mục 14: 120 proposed calls, 4 dispatch rejects, 116 dispatched calls, 14 calls retry một lần, tổng 130 attempts, có 113 final tool result messages.
+Based on the section 14 example: 120 proposed calls, 4 dispatch rejects, 116 dispatched calls, 14 calls retried once, 130 total attempts, and 113 final tool result messages.
 
-Tính tỷ lệ dispatch, retry operations, final technical completion của dispatched calls và tỷ lệ proposed có final tool result. Vì sao 7 calls không có tool result trong ví dụ **chưa phải lỗi correlation**?
+Calculate the dispatch rate, retry operations rate, final technical completion rate of dispatched calls, and percentage of proposed calls with a final tool result. Why are the 7 calls without a tool result in the example **not a correlation error**?
 
-### Bài 5 — Tool success nhưng agent sai
+### Exercise 5 — Tool Success but Wrong Agent
 
-`lookup_order("DH-204")` trả `DELIVERED`. Model vẫn đề xuất `create_support_ticket("DH-204")` và callback trả `SUP-51`.
+`lookup_order("DH-204")` returns `DELIVERED`. The model still proposes `create_support_ticket("DH-204")` and the callback returns `SUP-51`.
 
-Các correlation IDs giúp ta chứng minh điều gì? Phép đánh giá nào vẫn cần để kết luận workflow FAIL?
+What do the correlation IDs help prove? What evaluation check is still needed to conclude the workflow FAILED?
 
-### Bài 6 — Timeout sau commit
+### Exercise 6 — Timeout After Commit
 
-Tool tạo phiếu bị timeout ở `inv-01`, nhưng API ngoài có thể đã tạo thành công. Scheduler định thử lại `inv-02`, giữ cùng logical operation.
+A ticket creation tool times out on `inv-01`, but the external API may have already created it successfully. The scheduler plans to retry `inv-02`, keeping the same logical operation.
 
-Nêu hai yêu cầu về **idempotency/trạng thái** và hai thông tin correlation cần lưu để điều tra không tạo phiếu trùng.
+Name two **idempotency/status** requirements and two correlation details to store so investigation prevents duplicate tickets.
 
-### Bài 7 — Tracing sampling
+### Exercise 7 — Tracing Sampling
 
-Backend tracing không có span callback `inv-05` nhưng event store ghi đủ `TOOL_CALLBACK_STARTED/COMPLETED` cùng key và duration.
+The tracing backend has no callback span for `inv-05`, yet the event store records complete `TOOL_CALLBACK_STARTED/COMPLETED` events with key and duration.
 
-Có được kết luận callback chưa chạy không? Cần kiểm hệ thống quan trắc như thế nào?
+Can you conclude the callback never ran? How should you inspect the observability setup?
 
-### Bài 8 — Đổi prompt, chi phí tăng
+### Exercise 8 — Prompt Change, Cost Increase
 
-Phiên bản prompt mới tạo nhiều tool calls hơn và số model rounds tăng; latency riêng từng callback gần như không đổi, nhưng tổng token và p95 request tăng.
+A new prompt version generates more tool calls and increases model rounds; latency of each individual callback is nearly unchanged, yet total tokens and request p95 increase.
 
-Dựa vào những trường ID, metrics và trace nào để xác minh nguyên nhân?
+Which ID fields, metrics, and traces would you use to confirm the root cause?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **1 app request**, **1 model request**, **2 proposed calls**, **3 callback attempts**. Không dùng `inv-A-2` thay `call-A` trong tool result theo giao thức provider. `inv-A-1` và `inv-A-2` cùng `ToolCallKey=(req-01,M-01,call-A)`.
-2. Dùng khóa có scope `(applicationRequestId,modelRequestId,providerToolCallId)`. Khóa chỉ `call_1` gây **va chạm và gán nhầm** tool result giữa hai lượt.
-3. Dữ liệu của B có thể bị coi là kết quả A. Cần `ToolCallKey` và kết quả callback liên kết đúng key, không ghép theo thứ tự hoàn tất.
-4. Dispatch = `116/120 ≈ 96,7%`; operations có retry = `14/116 ≈ 12,1%`; final technical completion = `113/116 ≈ 97,4%`; result coverage trên proposed = `113/120 ≈ 94,2%`. Bảy trường hợp đã có kết cục **4 dispatch rejects + 3 terminal callback errors**, nên không phải thiếu trạng thái không giải thích được.
-5. ID chứng minh `M-01` sinh call tra đơn, kết quả `DELIVERED` được đưa vào model request tiếp theo, rồi model vẫn yêu cầu tạo phiếu. Rule nghiệp vụ “chỉ tạo nếu `DELIVERY_FAILED`” hoặc nhãn người xác nhận **tool workflow FAIL**.
-6. Dùng idempotency key cố định theo logical operation và xác minh trạng thái commit trước retry; lưu cả `callbackInvocationId` từng attempt, `ToolCallKey`/logicalOperationId và kết quả commit nếu có.
-7. **Không.** Span có thể bị sampling/exporter/context propagation; đối chiếu sự kiện đáng tin, cấu hình exporter, sampling và tương quan trace IDs.
-8. Theo `applicationRequestId`, `modelRequestId`, `ToolCallKey`, `callbackInvocationId`, prompt/model/tool version, số proposed calls và model rounds, token usage theo lượt, request end-to-end p95, retry và cost. Nếu mỗi callback giữ latency mà số vòng tăng, vấn đề có thể nằm ở **hành vi gọi công cụ dư thừa của model/prompt**.
+1. **1 app request**, **1 model request**, **2 proposed calls**, **3 callback attempts**. Do not use `inv-A-2` instead of `call-A` in the provider-protocol tool result. `inv-A-1` and `inv-A-2` share `ToolCallKey=(req-01,M-01,call-A)`.
+2. Use a scoped key `(applicationRequestId,modelRequestId,providerToolCallId)`. Keying only on `call_1` causes **collisions and misassigned** tool results between turns.
+3. B's data may be treated as A's result. You need `ToolCallKey` and callback results linked to the exact key, rather than matching by completion order.
+4. Dispatch = `116/120 ≈ 96.7%`; operations with retries = `14/116 ≈ 12.1%`; final technical completion = `113/116 ≈ 97.4%`; result coverage over proposed = `113/120 ≈ 94.2%`. The seven cases already have recorded terminal states: **4 dispatch rejects + 3 terminal callback errors**, so they are not unexplained missing states.
+5. IDs prove `M-01` emitted the order lookup call, the `DELIVERED` result was fed into the next model request, and then the model still requested creating a ticket. A business rule ("create only if `DELIVERY_FAILED`") or human label confirms **tool workflow FAIL**.
+6. Use a fixed idempotency key per logical operation and verify commit status before retrying; store each attempt's `callbackInvocationId`, `ToolCallKey`/logicalOperationId, and commit result if available.
+7. **No.** The span may have been dropped by sampling/exporter/context propagation; cross-check reliable events, exporter config, sampling, and trace ID correlation.
+8. Inspect `applicationRequestId`, `modelRequestId`, `ToolCallKey`, `callbackInvocationId`, prompt/model/tool versions, proposed call count and model rounds, per-turn token usage, end-to-end request p95, retries, and cost. If individual callback latency is steady while round count rises, the issue likely lies in **redundant tool-calling behavior from the model/prompt**.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): công cụ, callback và tổ chức vòng model–tool; kiểm tra đúng phiên bản dự án.
-- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): sử dụng `ChatClient`, tool specification và kết quả model.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): phạm vi quan trắc các thành phần Spring AI tùy phiên bản/cấu hình.
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): cách dùng Observation, scope, low/high-cardinality key values.
-- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/): context propagation và span correlation.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): trace/span, attributes, links và quan hệ nghiệp vụ phân tán.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): tiêu chuẩn lan truyền định danh trace giữa các hệ thống.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tools, callbacks, and model–tool loop organization; check your exact project version.
+- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): using `ChatClient`, tool specifications, and model results.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observability scope for Spring AI components depending on version/configuration.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): using Observation, scopes, and low/high-cardinality key values.
+- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/): context propagation and span correlation.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): traces, spans, attributes, links, and distributed business relationships.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): standard for propagating trace identifiers across systems.
 
-**Kết luận:** một tool call ID chỉ thực sự hữu ích khi ta biết **nó thuộc model request nào, ứng dụng nào, được callback invocation nào thực thi và kết quả nào được gửi trở lại model**. Hãy dùng scoped keys, tách provider ID khỏi app invocation ID, ghi rõ retry/parallel/cancellation và giữ metric tags cardinality thấp. Khi liên kết được toàn bộ chuỗi, bạn mới phân biệt được lỗi gọi tool, lỗi dịch vụ phụ thuộc, tool result bị mất và **quyết định nghiệp vụ sai của agent**, qua đó đo chính xác chất lượng, chi phí và độ trễ của ứng dụng Spring AI.
+**Conclusion:** a tool call ID is only truly useful when you know **which model request it belongs to, which application request it serves, which callback invocation executed it, and which result was sent back to the model**. Use scoped keys, separate provider IDs from app invocation IDs, explicitly record retries/parallelism/cancellations, and keep metric tags low-cardinality. Only by correlating the entire chain can you distinguish tool invocation failures, downstream dependency failures, lost tool results, and **wrong business decisions by the agent**, thereby accurately measuring the quality, cost, and latency of a Spring AI application.

@@ -1,137 +1,137 @@
-# Mô hình ngôn ngữ lớn và cơ chế dự đoán token ở mức khái niệm
+# Large Language Models and the Token Prediction Mechanism at a Conceptual Level
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mô hình ngôn ngữ lớn (Large Language Model — LLM) làm gì khi nhận và sinh văn bản.
-- Phân biệt token với từ, đồng thời hiểu vai trò của tokenizer và cửa sổ ngữ cảnh.
-- Mô tả vòng lặp dự đoán token tiếp theo và những yếu tố làm đầu ra thay đổi.
-- Liên hệ cơ chế đó với `Prompt`, `ChatModel`, `ChatClient` và `ChatResponse` trong Spring AI Core.
+- Explain what a Large Language Model (LLM) does when receiving and generating text.
+- Distinguish tokens from words, and understand the role of the tokenizer and the context window.
+- Describe the next-token prediction loop and the factors that cause outputs to vary.
+- Connect that mechanism to `Prompt`, `ChatModel`, `ChatClient`, and `ChatResponse` in Spring AI Core.
 
-## 1. Mô hình ngôn ngữ lớn là gì?
+## 1. What Is a Large Language Model?
 
-Mô hình ngôn ngữ lớn là một mạng nơ-ron được huấn luyện trên lượng dữ liệu lớn để học các mẫu trong ngôn ngữ và dự đoán phần tiếp theo của một chuỗi đầu vào. Mô hình có thể nhận văn bản, mã nguồn hoặc những dạng dữ liệu khác tùy kiến trúc và cách nhà cung cấp triển khai. Trong bài này, ta tập trung vào cách một LLM xử lý và sinh văn bản.
+A large language model is a neural network trained on large volumes of data to learn patterns in language and predict the continuation of an input sequence. Depending on the architecture and provider implementation, a model may accept text, source code, or other forms of data. In this lesson, we focus on how an LLM processes and generates text.
 
-Từ “lớn” thường nói đến quy mô của mô hình, chẳng hạn số lượng tham số, dữ liệu và tài nguyên tính toán dùng trong huấn luyện. Tham số là các giá trị số được điều chỉnh trong quá trình học. Chúng giúp mô hình biểu diễn những quan hệ và mẫu đã học; mô hình không đơn giản là một kho lưu trữ để tra lại nguyên văn mọi tài liệu từng thấy.
+The word "large" typically refers to the scale of the model, such as the number of parameters, training data, and compute resources used during training. Parameters are numerical values adjusted during learning. They enable the model to represent the relationships and patterns it has learned; a model is not simply a repository that looks up every document it has ever seen verbatim.
 
-Có thể chia hoạt động thành hai giai đoạn:
+Its operation can be divided into two phases:
 
-- **Huấn luyện (training):** mô hình xử lý các ví dụ, dự đoán token tiếp theo và điều chỉnh tham số dựa trên sai lệch giữa dự đoán với dữ liệu huấn luyện. Sau giai đoạn tiền huấn luyện, nhiều mô hình còn được tinh chỉnh để làm theo chỉ dẫn, hội thoại hoặc tuân thủ định dạng mong muốn.
-- **Suy luận (inference):** ứng dụng gửi đầu vào đến mô hình đã huấn luyện. Mô hình dùng tham số hiện có để tạo đầu ra cho yêu cầu đó; thông thường nó không tự cập nhật tham số sau mỗi câu hỏi.
+- **Training:** The model processes examples, predicts the next token, and adjusts its parameters based on the error between its predictions and the training data. After pre-training, many models are further fine-tuned to follow instructions, hold conversations, or adhere to desired formats.
+- **Inference:** The application sends an input to the trained model. The model uses its existing parameters to generate an output for that request; normally, it does not update its parameters after each question.
 
-Vì vậy, khi ứng dụng Spring Boot gọi một LLM, ứng dụng đang yêu cầu mô hình suy luận trên ngữ cảnh được gửi kèm. Nó không mặc nhiên thực hiện một truy vấn cơ sở dữ liệu, tìm kiếm Internet hay xác minh sự thật.
+Therefore, when a Spring Boot application calls an LLM, the application is asking the model to perform inference over the provided context. It does not inherently perform a database query, an Internet search, or fact verification.
 
-## 2. Văn bản được chuyển thành token
+## 2. Text Is Converted into Tokens
 
-LLM không trực tiếp xử lý câu chữ như con người đọc trên màn hình. Trước khi đưa văn bản vào mô hình, một thành phần gọi là **tokenizer** chia văn bản thành các đơn vị gọi là **token**, rồi ánh xạ mỗi token thành một mã số (token ID).
+An LLM does not process words directly the way humans read them on a screen. Before passing text into the model, a component called a **tokenizer** splits the text into units called **tokens**, and then maps each token to a numerical ID (token ID).
 
-Token không đồng nghĩa với một từ hoàn chỉnh. Tùy tokenizer và ngôn ngữ, một token có thể đại diện cho một từ, một phần của từ, dấu câu, khoảng trắng đi kèm, ký tự hoặc một đoạn mã. Vì thế, một câu có mười từ không nhất thiết có mười token. Các mô hình hoặc nhà cung cấp khác nhau cũng có thể dùng tokenizer khác nhau, nên số token của cùng một văn bản có thể khác nhau.
+A token is not synonymous with a complete word. Depending on the tokenizer and language, a token can represent a word, part of a word, punctuation, accompanying whitespace, a character, or a code snippet. Thus, a ten-word sentence does not necessarily have ten tokens. Different models or providers may also use different tokenizers, so the token count for the exact same text can vary.
 
-Ví dụ, câu `Spring AI giúp ứng dụng Java gọi mô hình AI.` được chuyển thành một dãy token ID. Cách chia cụ thể không cố định giữa mọi mô hình; không nên suy ra token ID hay số token chính xác chỉ bằng cách đếm từ trong câu.
+For example, the sentence `Spring AI helps Java applications call AI models.` is converted into a sequence of token IDs. The exact split is not fixed across all models; you should not infer exact token IDs or token counts merely by counting words in a sentence.
 
-Quá trình khái quát:
+The high-level process:
 
-1. Ứng dụng tạo nội dung đầu vào, chẳng hạn chỉ dẫn và câu hỏi của người dùng.
-2. Tokenizer chuyển nội dung thành các token ID.
-3. Mô hình biến các ID thành biểu diễn số (embedding) để các lớp mạng nơ-ron xử lý.
-4. Ở chiều sinh, mô hình tạo điểm số cho những token có thể xuất hiện tiếp theo. Bộ giải mã chọn token theo chiến lược sinh đã cấu hình.
+1. The application creates the input content, such as instructions and the user's question.
+2. The tokenizer converts the content into token IDs.
+3. The model transforms the IDs into numerical representations (embeddings) for the neural network layers to process.
+4. On the generation side, the model computes scores for candidate tokens that could appear next. The decoder selects a token according to the configured generation strategy.
 
-Token có ý nghĩa thực tế đối với ứng dụng: nó ảnh hưởng đến giới hạn ngữ cảnh, độ dài đầu vào và đầu ra, thời gian xử lý cũng như chi phí ở những dịch vụ tính phí theo token.
+Tokens have practical implications for applications: they affect context limits, input and output lengths, processing time, and cost on services billed per token.
 
-## 3. Cơ chế dự đoán token tiếp theo
+## 3. The Next-Token Prediction Mechanism
 
-Trong cách sinh văn bản tự hồi quy (autoregressive) phổ biến, mô hình dự đoán token kế tiếp dựa trên chuỗi token đã có. Có thể biểu diễn ý tưởng này như sau:
+In the common autoregressive text generation approach, the model predicts the next token based on the existing sequence of tokens. This idea can be expressed as:
 
 \[
 P(x_{t+1} \mid x_1, x_2, \ldots, x_t)
 \]
 
-Trong đó, `x₁ ... xₜ` là các token hiện có và `xₜ₊₁` là token cần dự đoán. Mô hình tính một phân phối xác suất trên tập token mà nó có thể phát ra. Nó không nhất thiết chọn từ có vẻ hợp lý nhất theo trực giác của con người; bộ giải mã áp dụng quy tắc lựa chọn để quyết định token kế tiếp.
+Where `x₁ ... xₜ` are the existing tokens and `xₜ₊₁` is the token to predict. The model computes a probability distribution over the set of tokens it can emit. It does not necessarily choose the word that seems most reasonable by human intuition; the decoder applies a selection rule to decide the next token.
 
-Giả sử phần văn bản đang có là “Trời hôm nay”. Bảng dưới đây chỉ minh họa một phân phối giả định, không phải kết quả đo từ một mô hình cụ thể:
+Suppose the current text is "Today the weather is". The table below illustrates a hypothetical distribution only, not measured results from a specific model:
 
-| Token ứng viên | Xác suất minh họa |
+| Candidate token | Illustrative probability |
 | --- | ---: |
-| `mưa` | 0,52 |
-| `nắng` | 0,21 |
-| `đẹp` | 0,08 |
-| Các token khác | 0,19 |
+| `rainy` | 0.52 |
+| `sunny` | 0.21 |
+| `nice` | 0.08 |
+| Other tokens | 0.19 |
 
-Sau khi chọn một token, mô hình nối token đó vào chuỗi hiện tại và dự đoán token tiếp theo dựa trên toàn bộ ngữ cảnh được phép sử dụng. Quá trình lặp lại cho đến khi mô hình phát ra token kết thúc, đạt giới hạn số token đầu ra hoặc gặp điều kiện dừng do hệ thống đặt ra.
+After selecting a token, the model appends that token to the current sequence and predicts the next token based on the entire permitted context. This process repeats until the model emits a stop token, reaches the output token limit, or meets a stop condition set by the system.
 
 ```text
-Ngữ cảnh hiện tại
+Current context
        |
        v
-Mô hình tính điểm cho token tiếp theo
+Model scores next-token candidates
        |
        v
-Bộ giải mã chọn một token
+Decoder selects a token
        |
        v
-Nối token vào chuỗi đầu ra
+Append token to output sequence
        |
-       +------> còn được phép sinh? ------ Có ------> dự đoán tiếp
+       +------> allowed to continue? ------ Yes ------> predict next
                          |
-                        Không
+                         No
                          |
                          v
-                    Trả kết quả
+                   Return result
 ```
 
-Điểm cốt lõi là mô hình tạo câu trả lời theo từng bước. Một token vừa sinh trở thành một phần của ngữ cảnh cho bước kế tiếp. Do đó, lựa chọn ở đầu câu có thể ảnh hưởng đến cách phần còn lại được hình thành.
+The key point is that the model builds an answer step by step. A newly generated token becomes part of the context for the next step. As a result, choices made early in a sentence can influence how the rest of the response is formed.
 
-## 4. Transformer, attention và cửa sổ ngữ cảnh
+## 4. Transformers, Attention, and the Context Window
 
-Nhiều LLM hiện đại dựa trên kiến trúc **Transformer**. Một thành phần quan trọng của kiến trúc này là **self-attention**: khi xử lý một vị trí trong chuỗi, mô hình có thể tính mức liên quan giữa vị trí đó với những vị trí khác trong ngữ cảnh. Nhờ vậy, mô hình có thể sử dụng thông tin ở nhiều phần khác nhau của đầu vào để dự đoán token tiếp theo.
+Many modern LLMs are based on the **Transformer** architecture. A key component of this architecture is **self-attention**: when processing a position in a sequence, the model can compute how relevant that position is to other positions in the context. This allows the model to draw on information from different parts of the input to predict the next token.
 
-Self-attention không có nghĩa mọi token trước đó đều được xem trọng như nhau. Mức ảnh hưởng phụ thuộc vào nội dung, vị trí, cách mô hình được huấn luyện và các phép tính bên trong mạng. Các kiến trúc LLM cũng không hoàn toàn giống nhau; mô hình sinh hội thoại thường dùng biến thể Transformer phù hợp với tác vụ sinh chuỗi.
+Self-attention does not mean all preceding tokens are weighted equally. Their degree of influence depends on content, position, how the model was trained, and internal network computations. LLM architectures are not all identical either; conversational generative models typically use Transformer variants suited for sequence generation.
 
-**Cửa sổ ngữ cảnh (context window)** là lượng ngữ cảnh mà một lần suy luận có thể xử lý, thường được giới hạn và đo bằng token. Ngữ cảnh gửi đến mô hình có thể gồm chỉ dẫn hệ thống, lịch sử hội thoại, câu hỏi hiện tại, dữ liệu truy xuất hoặc kết quả công cụ. Phần token dành cho câu trả lời cũng cần nằm trong giới hạn mà mô hình và dịch vụ cho phép. Cách tính cụ thể, giới hạn đầu vào và giới hạn đầu ra tùy mô hình, nhà cung cấp và cấu hình.
+The **context window** is the amount of context that a single inference call can process, usually bounded and measured in tokens. The context sent to the model can include system instructions, conversation history, the current question, retrieved data, or tool results. The tokens allocated for the answer must also fit within the limits allowed by the model and service. Specific accounting rules, input limits, and output limits depend on the model, provider, and configuration.
 
-Nếu ứng dụng gửi một lịch sử hội thoại quá dài, nó có thể vượt giới hạn hoặc buộc ứng dụng phải rút gọn, loại bớt hay chọn lọc nội dung trước khi gọi mô hình. Một LLM cũng không tự động có ký ức lâu dài giữa các yêu cầu: muốn giữ thông tin qua nhiều phiên, ứng dụng thường phải lưu trữ và chủ động đưa phần liên quan trở lại ngữ cảnh.
+If an application sends a conversation history that is too long, it may exceed the limit or force the application to truncate, drop, or filter content before calling the model. An LLM also does not automatically retain long-term memory across requests: to persist information across sessions, the application usually has to store it and actively re-inject relevant parts into the context.
 
-## 5. Prompt là ngữ cảnh đầu vào của mô hình
+## 5. Prompt as the Model's Input Context
 
-**Prompt** là nội dung ứng dụng gửi để định hướng lần suy luận. Trong một cuộc hội thoại, prompt có thể gồm nhiều thông điệp với vai trò khác nhau, chẳng hạn:
+A **Prompt** is the content an application sends to guide an inference call. In a conversation, a prompt can consist of multiple messages with different roles, such as:
 
-- `system`: định hướng hành vi chung của trợ lý.
-- `user`: câu hỏi hoặc dữ liệu do người dùng cung cấp.
-- `assistant`: những lượt trả lời trước đó được giữ trong lịch sử.
+- `system`: guides the assistant's overall behavior.
+- `user`: the question or data provided by the user.
+- `assistant`: previous responses retained in the history.
 
-Một số luồng làm việc còn đưa kết quả từ công cụ hoặc tài liệu được truy xuất vào ngữ cảnh. Sau khi được biểu diễn theo định dạng mà mô hình hiểu, các thông điệp này đều trở thành đầu vào cho quá trình suy luận.
+Some workflows also place tool results or retrieved documents into the context. Once formatted in a structure the model understands, all of these messages become input to the inference process.
 
-Prompt giúp mô hình biết nhiệm vụ, phạm vi và cách trình bày mong muốn, nhưng không bảo đảm mô hình luôn làm đúng. Chỉ dẫn mơ hồ, dữ liệu thiếu, thông tin mâu thuẫn hoặc ngữ cảnh quá dài đều có thể làm chất lượng đầu ra giảm. Khi dùng tài liệu truy xuất (retrieval), mô hình có thêm thông tin làm căn cứ, nhưng ứng dụng vẫn cần kiểm tra trích dẫn và tính chính xác của câu trả lời.
+Prompts help the model understand the task, scope, and desired presentation, but they do not guarantee that the model will always get it right. Ambiguous instructions, missing data, conflicting information, or overly long contexts can all degrade output quality. When using retrieval, the model gains additional grounding information, yet the application still needs to verify citations and answer accuracy.
 
-Trong ứng dụng Spring AI, `Prompt` biểu diễn đầu vào cho mô hình, bao gồm thông điệp và các thông tin liên quan đến yêu cầu. Việc tạo prompt có cấu trúc giúp ứng dụng phân biệt chỉ dẫn với dữ liệu người dùng, quản lý lịch sử và kiểm soát lượng ngữ cảnh được gửi đi.
+In a Spring AI application, `Prompt` represents the input to the model, including messages and request-related information. Constructing structured prompts helps the application separate instructions from user data, manage history, and control the amount of context sent.
 
-## 6. Vì sao cùng một prompt có thể cho câu trả lời khác nhau?
+## 6. Why Can the Same Prompt Produce Different Answers?
 
-Mô hình thường tạo một phân phối xác suất thay vì luôn cố định một token duy nhất. **Chiến lược giải mã (decoding strategy)** quyết định cách chọn token từ phân phối đó.
+A model typically produces a probability distribution rather than always locking onto a single token. The **decoding strategy** determines how a token is chosen from that distribution.
 
-- **Greedy decoding** chọn token có điểm cao nhất ở mỗi bước. Cách này thường ít biến thiên hơn, nhưng lựa chọn tốt nhất ở từng bước chưa chắc tạo ra câu trả lời tốt nhất trên toàn bộ chuỗi.
-- **Temperature** điều chỉnh mức độ tập trung của phân phối trước khi chọn token. Giá trị thấp thường làm lựa chọn tập trung hơn; giá trị cao thường tạo nhiều biến thể hơn. Temperature không phải thước đo độ đúng.
-- **Top-p** giới hạn tập token ứng viên vào nhóm có tổng xác suất tích lũy đạt ngưỡng được cấu hình, rồi chọn trong nhóm đó. Đây là một cách kiểm soát độ đa dạng khi sinh.
+- **Greedy decoding** selects the highest-scoring token at each step. This approach usually has less variance, but the locally best choice at each step does not necessarily yield the best answer over the entire sequence.
+- **Temperature** adjusts how concentrated the distribution is before selecting a token. Lower values generally make selections more concentrated; higher values generally produce more variation. Temperature is not a measure of correctness.
+- **Top-p** restricts the candidate token set to the group whose cumulative probability reaches a configured threshold, then samples from that group. This is one way to control generation diversity.
 
-Các tùy chọn được hỗ trợ và cách diễn giải chi tiết có thể khác nhau giữa nhà cung cấp. Ngay cả khi cấu hình temperature rất thấp, không nên mặc định rằng mọi lần gọi đều cho kết quả giống hệt nhau: phiên bản mô hình, hạ tầng phục vụ, xử lý song song và thiết lập phía nhà cung cấp cũng có thể ảnh hưởng.
+Supported options and exact interpretations may differ across providers. Even when temperature is configured very low, you should not assume every call will return identical results: model versions, serving infrastructure, parallel execution, and provider-side settings can also have an effect.
 
-Vì vậy, đầu ra LLM có tính không tất định. Với tác vụ cần kết quả ổn định, ứng dụng nên giới hạn phạm vi prompt, yêu cầu định dạng rõ ràng, kiểm tra đầu ra bằng mã và thiết kế quy trình thử nghiệm dựa trên nhiều mẫu đầu vào. Không nên dùng riêng temperature thấp như một bảo đảm về tính đúng đắn.
+Therefore, LLM outputs are non-deterministic. For tasks requiring stable results, applications should narrow the prompt scope, request explicit formatting, validate outputs in code, and design evaluation suites across multiple sample inputs. Low temperature alone should not be treated as a guarantee of correctness.
 
-## 7. Liên hệ với Spring AI Core
+## 7. Connecting to Spring AI Core
 
-Spring AI cung cấp lớp trừu tượng để ứng dụng Spring Boot làm việc với các mô hình hội thoại thông qua API nhất quán. Lớp trừu tượng giúp mã ứng dụng tổ chức yêu cầu và nhận kết quả; hành vi sinh vẫn phụ thuộc vào mô hình, nhà cung cấp, prompt và các tùy chọn của lần gọi.
+Spring AI provides an abstraction layer so Spring Boot applications can work with chat models through a consistent API. The abstraction layer helps application code organize requests and receive results; generation behavior still depends on the model, provider, prompt, and per-call options.
 
-Các khái niệm chính:
+Core concepts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Prompt` | Biểu diễn đầu vào, thường gồm một hoặc nhiều thông điệp. |
-| `ChatModel` | API mức thấp để gửi `Prompt` đến mô hình và nhận `ChatResponse`. |
-| `ChatClient` | API fluent mức cao hơn để xây dựng prompt, gọi mô hình và lấy nội dung hoặc luồng kết quả. |
-| `ChatResponse` | Đóng gói kết quả sinh cùng thông tin liên quan do API và provider cung cấp. |
+| `Prompt` | Represents the input, typically consisting of one or more messages. |
+| `ChatModel` | Low-level API for sending a `Prompt` to a model and receiving a `ChatResponse`. |
+| `ChatClient` | Higher-level fluent API for building prompts, calling the model, and extracting content or streams. |
+| `ChatResponse` | Wraps the generated output along with related information provided by the API and provider. |
 
-Ví dụ dưới đây minh họa cách một dịch vụ sử dụng `ChatClient` để gửi chỉ dẫn và câu hỏi đến mô hình. Đoạn mã giả định ứng dụng đã cấu hình một Spring AI chat model và có thể inject `ChatClient.Builder`:
+The example below illustrates how a service uses `ChatClient` to send instructions and a question to a model. The snippet assumes the application has already configured a Spring AI chat model and can inject `ChatClient.Builder`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -148,7 +148,7 @@ public class SupportAssistant {
 
     public String answer(String question) {
         return chatClient.prompt()
-                .system("Bạn là trợ lý hỗ trợ khách hàng. Trả lời rõ ràng và trung thực.")
+                .system("You are a customer support assistant. Answer clearly and honestly.")
                 .user(question)
                 .call()
                 .content();
@@ -156,52 +156,52 @@ public class SupportAssistant {
 }
 ```
 
-Ở thời điểm gọi `.call()`, Spring AI chuyển yêu cầu đến chat model đã cấu hình. Ở phía mô hình, văn bản và thông điệp được chuyển thành ngữ cảnh token, sau đó mô hình sinh đầu ra theo cơ chế đã mô tả. `.content()` lấy nội dung văn bản từ kết quả của `ChatClient`; khi cần làm việc với metadata, usage hoặc các lựa chọn sinh, ứng dụng có thể sử dụng API trả về `ChatResponse` ở mức phù hợp.
+When `.call()` is invoked, Spring AI forwards the request to the configured chat model. On the model side, text and messages are converted into token context, and the model generates output according to the mechanism described above. `.content()` extracts the text content from the `ChatClient` result; when working with metadata, usage, or generation options, the application can use the API level that returns `ChatResponse`.
 
-Điều này cũng giải thích vì sao đổi provider có thể làm thay đổi kết quả dù mã gọi `ChatClient` gần như giữ nguyên. Mỗi provider có thể dùng mô hình, tokenizer, giới hạn ngữ cảnh, tham số và cách tính usage khác nhau. Tính nhất quán của API không đồng nghĩa với tính đồng nhất của mô hình.
+This also explains why switching providers can change results even when the `ChatClient` calling code stays almost identical. Each provider may use different models, tokenizers, context limits, parameters, and usage accounting. API consistency does not mean model uniformity.
 
-## 8. Theo dấu một yêu cầu từ ứng dụng đến câu trả lời
+## 8. Tracing a Request from Application to Answer
 
-Giả sử người dùng hỏi: “Giải thích ngắn gọn Spring AI dùng để làm gì”. Một lần gọi điển hình có thể được hình dung như sau:
+Suppose the user asks: "Briefly explain what Spring AI is used for". A typical call can be visualized as follows:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng Spring Boot
+    participant U as User
+    participant A as Spring Boot Application
     participant S as Spring AI Core
-    participant M as Chat model / Provider
-    U->>A: Gửi câu hỏi
-    A->>S: Tạo Prompt hoặc ChatClient request
-    S->>M: Gửi thông điệp và tùy chọn
-    Note over M: Tokenize ngữ cảnh, dự đoán và chọn token lặp lại
-    M-->>S: Nội dung sinh và metadata khả dụng
-    S-->>A: ChatResponse / nội dung
-    A-->>U: Hiển thị câu trả lời
+    participant M as Chat Model / Provider
+    U->>A: Send question
+    A->>S: Create Prompt or ChatClient request
+    S->>M: Send messages and options
+    Note over M: Tokenize context, predict and select tokens iteratively
+    M-->>S: Generated content and available metadata
+    S-->>A: ChatResponse / content
+    A-->>U: Display answer
 ```
 
-Spring AI quản lý phần tích hợp giữa ứng dụng và provider. Provider vận hành mô hình và thực hiện suy luận. Ứng dụng chịu trách nhiệm chuẩn bị dữ liệu phù hợp, chọn tùy chọn, xử lý lỗi và quyết định cách sử dụng hoặc kiểm tra kết quả.
+Spring AI manages the integration between the application and the provider. The provider operates the model and performs inference. The application is responsible for preparing appropriate data, selecting options, handling errors, and deciding how to use or validate the results.
 
-## 9. Những hiểu nhầm thường gặp
+## 9. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Một token luôn là một từ. | Token có thể là từ, phần của từ, dấu câu hoặc đơn vị văn bản khác. |
-| Mô hình tìm câu trả lời có sẵn trong kho dữ liệu. | Trong lúc sinh, mô hình dự đoán token tiếp theo dựa trên ngữ cảnh và tham số đã học. |
-| Câu trả lời trôi chảy đồng nghĩa với câu trả lời đúng. | Mô hình có thể tạo thông tin sai hoặc không có căn cứ; cần xác minh khi tác vụ đòi hỏi độ chính xác. |
-| Context window là bộ nhớ lâu dài của trợ lý. | Đây là giới hạn ngữ cảnh cho lần suy luận; lưu nhớ qua phiên cần cơ chế của ứng dụng hoặc dịch vụ riêng. |
-| Temperature thấp bảo đảm kết quả đúng và luôn giống nhau. | Temperature chủ yếu ảnh hưởng cách chọn token; nó không xác minh sự thật và không bảo đảm tính lặp lại tuyệt đối. |
-| Dùng cùng API Spring AI thì các provider cho kết quả như nhau. | API có thể nhất quán trong khi mô hình, giới hạn và hành vi sinh khác nhau. |
+| A token is always a word. | A token can be a word, part of a word, punctuation, or another unit of text. |
+| The model looks up pre-written answers in a data store. | During generation, the model predicts the next token based on context and learned parameters. |
+| A fluent answer means a correct answer. | A model can generate false or ungrounded information; verification is needed when accuracy matters. |
+| The context window is the assistant's long-term memory. | It is the context limit for a single inference call; remembering across sessions requires an application mechanism or dedicated service. |
+| Low temperature guarantees correct and identical results. | Temperature mainly affects token selection; it does not verify facts and does not guarantee strict repeatability. |
+| Using the same Spring AI API gives identical results across providers. | The API can be consistent while models, limits, and generation behavior differ. |
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-LLM nhận một chuỗi token làm ngữ cảnh, tính phân phối cho token tiếp theo rồi sinh văn bản qua nhiều bước. Tokenizer quyết định cách văn bản được chia; cửa sổ ngữ cảnh giới hạn lượng thông tin mô hình có thể sử dụng trong một lần gọi; chiến lược giải mã ảnh hưởng mức độ đa dạng của đầu ra.
+An LLM takes a sequence of tokens as context, computes a distribution for the next token, and generates text across multiple steps. The tokenizer determines how text is split; the context window limits how much information the model can use in a single call; and the decoding strategy affects output diversity.
 
-Trong Spring AI Core, `Prompt` mô tả đầu vào, `ChatModel` và `ChatClient` cung cấp cách gọi mô hình, còn `ChatResponse` biểu diễn kết quả. Nắm được cơ chế dự đoán token giúp thiết kế prompt, quản lý token và đánh giá đầu ra thực tế hơn, đặc biệt khi ứng dụng cần chuyển đổi provider hoặc xử lý các kết quả không tất định.
+In Spring AI Core, `Prompt` describes the input, `ChatModel` and `ChatClient` provide ways to invoke the model, and `ChatResponse` represents the result. Understanding the token prediction mechanism helps you design better prompts, manage tokens, and evaluate outputs more realistically—especially when an application needs to switch providers or handle non-deterministic results.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao số token của một câu không nhất thiết bằng số từ trong câu đó?
-2. Sau khi mô hình chọn một token, bước tiếp theo trong quá trình sinh là gì?
-3. Context window ảnh hưởng thế nào đến lịch sử hội thoại mà ứng dụng gửi lên?
-4. Vì sao temperature thấp không thể được xem là bảo đảm rằng câu trả lời luôn đúng?
-5. Trong Spring AI Core, `ChatClient` và `ChatResponse` đảm nhiệm những vai trò nào?
+1. Why does the number of tokens in a sentence not necessarily equal the number of words in that sentence?
+2. After the model selects a token, what is the next step in the generation process?
+3. How does the context window affect the conversation history an application sends?
+4. Why can low temperature not be treated as a guarantee that an answer is always correct?
+5. In Spring AI Core, what roles do `ChatClient` and `ChatResponse` play?

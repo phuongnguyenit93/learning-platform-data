@@ -1,12 +1,12 @@
-# equals, hashCode, toString và nguy cơ đệ quy qua relationship
+# equals, hashCode, toString, and Relationship Recursion Risks
 
-Entity trong Spring Data Neo4j thường chứa cả thuộc tính của node và các relationship tới entity khác. Khi Java tạo `equals()`, `hashCode()` hoặc `toString()` bằng cách xét tất cả field, những phương thức tưởng như đơn giản có thể đi qua cả đồ thị đối tượng. Nếu các relationship tạo thành chu trình, lời gọi có thể lặp vô hạn, gây `StackOverflowError`, hoặc làm thao tác trong `HashSet` và `HashMap` cho kết quả khó đoán.
+Entities in Spring Data Neo4j typically hold both node properties and relationships to other entities. When Java generates `equals()`, `hashCode()`, or `toString()` by inspecting every field, seemingly simple methods can end up traversing the entire object graph. If relationships form cycles, calls can loop infinitely, causing a `StackOverflowError` or making `HashSet` and `HashMap` operations behave unpredictably.
 
-Với mô hình đồ thị, một `Person` có thể tham gia nhiều `Movie`, còn mỗi `Movie` lại tham chiếu tới nhiều `Person`. Vì vậy, cần định nghĩa rõ danh tính của entity và kiểm soát field nào được dùng trong các phương thức của Java. Bài học này giải thích cách thiết kế `equals`, `hashCode`, `toString`, cách dùng Lombok an toàn và cách kiểm tra các chu trình relationship.
+In a graph model, a `Person` can act in many `Movie`s, while each `Movie` references many `Person`s. Consequently, you must clearly define entity identity and control which fields participate in these Java methods. This lesson explains how to design `equals`, `hashCode`, and `toString`, how to use Lombok safely, and how to test for relationship cycles.
 
-## 1. Vì sao entity đồ thị dễ gặp vấn đề?
+## 1. Why Are Graph Entities Prone to Problems?
 
-Giả sử mô hình Java có hai lớp tham chiếu lẫn nhau:
+Suppose a Java model has two classes referencing each other:
 
 ```java
 public class Person {
@@ -20,47 +20,47 @@ public class Movie {
 }
 ```
 
-Một đối tượng `Person` giữ tập `Movie`; mỗi `Movie` trong tập lại giữ `Person` đó trong `cast`. Đây là một chu trình:
+A `Person` object holds a set of `Movie`s; each `Movie` in that set holds that same `Person` in `cast`. This forms a cycle:
 
 ```text
 Person -> Movie -> Person -> Movie -> ...
 ```
 
-Nếu `Person.toString()` in toàn bộ `movies`, còn `Movie.toString()` in toàn bộ `cast`, lời gọi `toString()` sẽ quay lại đối tượng ban đầu và tiếp tục mãi. `equals()` hoặc `hashCode()` được sinh tự động từ tất cả field cũng có thể đi theo chu trình tương tự.
+If `Person.toString()` prints all `movies`, and `Movie.toString()` prints the entire `cast`, calling `toString()` loops back to the starting object and keeps going indefinitely. Automatically generated `equals()` or `hashCode()` using all fields can follow the same cycle.
 
-Đồ thị trong Neo4j vốn có thể chứa chu trình; điều đó hoàn toàn bình thường. Vấn đề xuất hiện khi mô hình Java duyệt đệ quy toàn bộ relationship mà không giới hạn phạm vi. Một entity thường chỉ cần biểu diễn danh tính và trạng thái của node; không nhất thiết mọi relationship phải tham gia so sánh hoặc biểu diễn chuỗi.
+Graphs in Neo4j naturally contain cycles; that is completely normal. The problem occurs when the Java model recursively traverses all relationships without bounding scope. An entity usually only needs to represent node identity and state; not every relationship has to participate in equality comparison or string representation.
 
-## 2. Vai trò của ba phương thức
+## 2. Roles of the Three Methods
 
-| Phương thức | Mục đích | Rủi ro khi đưa toàn bộ relationship vào |
+| Method | Purpose | Risk of Including All Relationships |
 |---|---|---|
-| `equals(Object)` | Xác định hai đối tượng có được xem là bằng nhau hay không | Duyệt sâu qua graph, đệ quy hoặc so sánh quá nhiều dữ liệu |
-| `hashCode()` | Tạo mã băm để dùng trong `HashSet`, `HashMap` và cấu trúc tương tự | Đệ quy; mã băm thay đổi khi thuộc tính hoặc relationship thay đổi |
-| `toString()` | Tạo chuỗi phục vụ log, debug và hiển thị | In cả graph, gây đệ quy, log quá lớn hoặc lộ dữ liệu không cần thiết |
+| `equals(Object)` | Determines whether two objects are considered equal | Deep graph traversal, recursion, or comparing too much data |
+| `hashCode()` | Produces a hash code for `HashSet`, `HashMap`, and similar structures | Recursion; hash code mutates when properties or relationships change |
+| `toString()` | Generates a string for logging, debugging, and display | Prints the entire graph, causing recursion, oversized logs, or leaking unneeded data |
 
-Ba phương thức có mục đích khác nhau nên không nên dùng chung một danh sách field một cách máy móc. `equals` và `hashCode` phải tuân thủ hợp đồng của Java. `toString` nên ngắn gọn, tập trung vào các thuộc tính hữu ích khi debug.
+Because these three methods serve different purposes, they should not mechanically share the exact same field list. `equals` and `hashCode` must adhere to Java's contracts. `toString` should stay concise, focusing on attributes useful for debugging.
 
-## 3. Hợp đồng equals và hashCode của Java
+## 3. Java's equals and hashCode Contract
 
-Nếu hai đối tượng được xem là bằng nhau theo `equals`, chúng bắt buộc phải có cùng `hashCode`. Chiều ngược lại không bắt buộc: hai đối tượng khác nhau vẫn có thể có cùng mã băm.
+If two objects are equal according to `equals`, they must have the same `hashCode`. The converse is not required: two unequal objects may still share the same hash code.
 
-Một số quy tắc quan trọng của `equals`:
+Key rules of `equals`:
 
-- Phản xạ: `x.equals(x)` phải là `true`.
-- Đối xứng: nếu `x.equals(y)` là `true`, thì `y.equals(x)` cũng phải là `true`.
-- Bắc cầu: nếu `x.equals(y)` và `y.equals(z)` là `true`, thì `x.equals(z)` phải là `true`.
-- Nhất quán: kết quả không thay đổi giữa các lần gọi nếu dữ liệu dùng để so sánh không đổi.
-- So sánh với `null` phải trả về `false`.
+- Reflexive: `x.equals(x)` must return `true`.
+- Symmetric: if `x.equals(y)` is `true`, `y.equals(x)` must also be `true`.
+- Transitive: if `x.equals(y)` and `y.equals(z)` are `true`, `x.equals(z)` must be `true`.
+- Consistent: results do not change across invocations as long as the compared data does not change.
+- Comparing with `null` must return `false`.
 
-`hashCode()` cũng phải nhất quán khi dữ liệu dùng để tính mã băm không đổi. Đặc biệt, nếu một đối tượng đã được thêm vào `HashSet` hoặc được dùng làm key trong `HashMap`, không được để `hashCode()` thay đổi trong thời gian nó đang nằm trong cấu trúc đó. Nếu mã băm thay đổi, collection có thể không tìm lại được phần tử ở bucket cũ.
+`hashCode()` must also remain consistent while data used to compute the hash code does not change. In particular, once an object has been added to a `HashSet` or used as a key in a `HashMap`, `hashCode()` must never change while it resides in that structure. If the hash code changes, the collection may fail to locate the element in its original bucket.
 
-## 4. Chọn danh tính entity trước khi viết equals
+## 4. Choosing Entity Identity Before Writing equals
 
-Trước khi triển khai `equals` và `hashCode`, hãy quyết định điều gì làm cho một node đại diện cho cùng một thực thể.
+Before implementing `equals` and `hashCode`, decide what makes a node represent the same entity.
 
-### Dùng khóa nghiệp vụ bất biến
+### Using an Immutable Business Key
 
-Nếu miền dữ liệu có một mã duy nhất và không đổi trong suốt vòng đời thực thể, có thể dùng mã đó làm khóa so sánh. Ví dụ `personCode` được ứng dụng cấp, không thay đổi sau khi tạo và có unique constraint trong Neo4j.
+If the domain has a unique code that stays constant throughout the entity's lifecycle, you can use it as the comparison key. For example, an application-assigned `personCode` that never changes after creation and has a unique constraint in Neo4j.
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -88,25 +88,25 @@ public class Person {
         this.personCode = Objects.requireNonNull(personCode);
     }
 
-    // equals và hashCode dựa trên personCode.
+    // equals and hashCode based on personCode.
 }
 ```
 
-Trong cách này, hai object `Person` có cùng `personCode` được xem là đại diện cho cùng một người, kể cả khi chúng được tải trong hai lần truy vấn khác nhau. `personCode` phải thực sự duy nhất trong phạm vi áp dụng. Nếu mã chỉ duy nhất theo tenant hoặc hệ thống nguồn, khóa so sánh phải bao gồm namespace tương ứng.
+With this approach, two `Person` objects with the same `personCode` are considered to represent the same person, even when loaded in two separate queries. `personCode` must be genuinely unique within its scope. If the code is only unique per tenant or source system, the comparison key must include the corresponding namespace.
 
-Không dùng `name`, `email` hoặc một thuộc tính có thể đổi làm khóa so sánh. Khi thuộc tính đó thay đổi, hai object có thể đổi trạng thái bằng nhau và `hashCode` có thể thay đổi trong khi object đang nằm trong `HashSet`.
+Do not use `name`, `email`, or mutable attributes as the comparison key. When that attribute changes, two objects can change equality status and `hashCode` can change while the object sits inside a `HashSet`.
 
-### Dùng ID do Neo4j sinh
+### Using a Neo4j-Generated ID
 
-Một lựa chọn khác là so sánh theo ID được sinh khi entity đã lưu. Tuy nhiên, ID của entity mới thường là `null` trước khi persistence hoàn tất. Nếu hai entity mới đều có `id == null`, cách viết đơn giản `Objects.equals(id, other.id)` sẽ khiến chúng bị xem là bằng nhau dù chúng là hai thực thể chưa lưu khác nhau.
+Another option is comparing by the ID generated when the entity is saved. However, a new entity's ID is typically `null` before persistence completes. If two new entities both have `id == null`, a naive `Objects.equals(id, other.id)` treats them as equal even though they are two distinct unsaved entities.
 
-Ngoài ra, nếu `hashCode()` dựa trên ID, giá trị mã băm sẽ thay đổi sau khi Neo4j gán ID. Đối tượng đã được thêm vào `HashSet` trước khi lưu có thể không còn được tìm thấy sau khi lưu.
+Furthermore, if `hashCode()` is based on ID, the hash value changes after Neo4j assigns the ID. An object added to a `HashSet` prior to saving may no longer be found after saving.
 
-Vì vậy, khóa nghiệp vụ bất biến thường dễ quản lý hơn nếu ứng dụng có sẵn khóa đó. Nếu buộc phải dùng ID sinh tự động, hãy thiết kế rõ hành vi của entity trước và sau khi lưu, tránh đưa entity chưa lưu vào cấu trúc dựa trên hash trong khi ID còn thay đổi.
+Therefore, an immutable business key is usually easier to manage if the domain provides one. If you must rely on auto-generated IDs, design entity behavior clearly before and after saving, and avoid placing unsaved entities into hash-based collections while their ID can still change.
 
-## 5. Triển khai equals và hashCode bằng khóa bất biến
+## 5. Implementing equals and hashCode with an Immutable Key
 
-Ví dụ dưới đây dùng `personCode` làm danh tính. Phần relationship được loại khỏi cả hai phương thức:
+The example below uses `personCode` as identity. Relationships are excluded from both methods:
 
 ```java
 import java.util.Objects;
@@ -142,11 +142,11 @@ public class Person {
 }
 ```
 
-Đây là phần cốt lõi của một entity minh họa; khi dùng với SDN, bổ sung annotation `@Node`, `@Id`, các constructor và accessor theo mapping của dự án. Ví dụ dùng phép kiểm tra lớp chính xác trước khi ép kiểu để tránh so sánh không đối xứng nếu có lớp con định nghĩa thêm danh tính riêng.
+This illustrates the core of an example entity; when using SDN, add `@Node`, `@Id`, constructors, and accessors per your project's mapping. The example checks exact class equality before casting to avoid asymmetric comparisons if subclasses define their own identity.
 
-`personCode` là `final`, nên không thể bị thay đổi sau khi tạo object. Cả `equals` và `hashCode` chỉ dựa trên cùng một khóa. Việc thêm hoặc xóa relationship, đổi `name` không làm thay đổi danh tính hoặc mã băm của `Person`.
+`personCode` is `final`, so it cannot change after object creation. Both `equals` and `hashCode` rely solely on the same key. Adding or removing relationships or changing `name` does not alter the identity or hash code of `Person`.
 
-Nếu dùng Lombok, có thể khai báo rõ field tham gia so sánh:
+If using Lombok, you can explicitly declare which fields participate in comparison:
 
 ```java
 import lombok.EqualsAndHashCode;
@@ -174,11 +174,11 @@ public class Person {
 }
 ```
 
-Với `onlyExplicitlyIncluded = true`, chỉ field có `@EqualsAndHashCode.Include` tham gia. Cách này giảm nguy cơ relationship hoặc field có thể thay đổi bị đưa nhầm vào phép so sánh. Hãy xác nhận khóa được chọn thực sự bất biến và duy nhất.
+With `onlyExplicitlyIncluded = true`, only fields marked with `@EqualsAndHashCode.Include` participate. This reduces the risk of relationships or mutable fields accidentally entering the comparison. Confirm that the selected key is truly immutable and unique.
 
-## 6. Khi dùng ID sinh tự động: xử lý entity chưa lưu
+## 6. When Using Auto-Generated IDs: Handling Unsaved Entities
 
-Nếu không có khóa nghiệp vụ thích hợp và cần so sánh entity theo ID do Neo4j cấp, phải xử lý trường hợp ID chưa được gán. Một mẫu thường dùng là chỉ xem hai object khác instance là bằng nhau khi ID đã có giá trị, đồng thời giữ `hashCode` ổn định theo lớp:
+If no suitable business key exists and entities must be compared by Neo4j-assigned ID, you must handle the unassigned-ID case. A common pattern is treating two distinct instances as equal only when IDs are non-null, while keeping `hashCode` constant per class:
 
 ```java
 @Override
@@ -196,27 +196,27 @@ public int hashCode() {
 }
 ```
 
-Với cách này, hai entity chưa lưu có ID `null` không bị xem là bằng nhau trừ khi chúng là cùng một instance. Sau khi ID được gán, các entity cùng ID sẽ bằng nhau. `hashCode` không thay đổi trong quá trình lưu, nhưng nhiều instance cùng lớp sẽ có cùng mã băm, làm tăng va chạm trong hash collection. Đây là một đánh đổi cần hiểu rõ, không phải giải pháp mặc định cho mọi mô hình.
+With this approach, two unsaved entities with `null` IDs are not considered equal unless they are the exact same instance. Once IDs are assigned, entities with the same ID are equal. `hashCode` does not change during save, though multiple instances of the same class share the same hash code, increasing collisions in hash collections. This is a trade-off to understand clearly, not a universal default for every model.
 
-Ngoài ra, kết quả `equals` có thể thay đổi khi ID chuyển từ `null` sang giá trị được sinh. Vì vậy, tránh đưa entity chưa lưu vào `HashSet` hoặc dùng làm key `HashMap` trước khi persistence hoàn tất. Nếu collection cần chứa entity trước khi lưu, khóa nghiệp vụ bất biến thường phù hợp hơn.
+Additionally, `equals` results can change when ID transitions from `null` to a generated value. Thus, avoid putting unsaved entities into a `HashSet` or using them as `HashMap` keys before persistence completes. If collections must hold entities prior to saving, an immutable business key is usually more suitable.
 
-## 7. Không đưa relationship vào equals và hashCode
+## 7. Do Not Include Relationships in equals and hashCode
 
-Xét ví dụ `Person` có `actingCredits`, mỗi `ActingCredit` lại trỏ tới `Movie`, còn `Movie` có thể chứa danh sách `Person` hoặc các relationship quay lại người ban đầu. Nếu `equals` hoặc `hashCode` duyệt các field này, thao tác so sánh một người có thể đi qua gần như toàn bộ graph.
+Consider a `Person` with `actingCredits`, where each `ActingCredit` points to a `Movie`, and `Movie` may contain a list of `Person`s or relationships leading back to the original person. If `equals` or `hashCode` traverses these fields, comparing a single person could traverse nearly the entire graph.
 
-Những vấn đề có thể xảy ra:
+Potential issues:
 
-- `StackOverflowError` do chu trình tham chiếu.
-- So sánh hoặc tính hash chậm khi graph lớn.
-- Kết quả bằng nhau thay đổi khi thêm/xóa relationship.
-- `HashSet` không tìm thấy phần tử sau khi các field tham gia hash thay đổi.
-- Hai entity đại diện cùng node có thể bị xem là khác nhau chỉ vì một tập relationship được tải khác nhau.
+- `StackOverflowError` due to reference cycles.
+- Slow equality checks or hashing when the graph is large.
+- Equality results changing when relationships are added or removed.
+- `HashSet` failing to locate an element after fields participating in the hash change.
+- Two entities representing the same node being treated as unequal simply because different subsets of relationships were loaded.
 
-Giữ `equals` và `hashCode` tập trung vào danh tính node. Nếu một nghiệp vụ cần so sánh hai tập quan hệ, hãy viết hàm riêng cho nghiệp vụ đó, giới hạn rõ loại relationship và thuộc tính cần so sánh. Không biến phép so sánh danh tính entity thành phép so sánh toàn bộ graph.
+Keep `equals` and `hashCode` focused on node identity. If a business operation needs to compare two sets of relationships, write a dedicated method for that logic, explicitly bounding the relationship types and attributes to compare. Never turn entity identity comparison into a whole-graph comparison.
 
-## 8. Thiết kế toString không đi qua graph
+## 8. Designing toString Without Traversing the Graph
 
-`toString()` chủ yếu phục vụ debug và log. Một chuỗi ngắn chứa ID, mã nghiệp vụ và một vài thuộc tính mô tả thường đủ hữu ích.
+`toString()` is primarily meant for debugging and logging. A short string containing the ID, business key, and a few descriptive properties is usually enough.
 
 ```java
 @Override
@@ -228,7 +228,7 @@ public String toString() {
 }
 ```
 
-Không in `actingCredits`, `movies` hoặc object relationship lồng nhau. Nếu cần biết số quan hệ để debug, có thể in số lượng thay vì in toàn bộ graph:
+Do not print `actingCredits`, `movies`, or nested relationship objects. If you need the relationship count for debugging, you can print the size instead of printing the entire graph:
 
 ```java
 @Override
@@ -241,15 +241,15 @@ public String toString() {
 }
 ```
 
-Ngay cả việc gọi `actingCredits.size()` cũng chỉ nên làm khi collection đã được khởi tạo và việc truy cập nó an toàn trong ngữ cảnh hiện tại. Với entity có graph lớn, có thể bỏ hẳn số lượng để giữ `toString` rẻ và dự đoán được.
+Even calling `actingCredits.size()` should only be done when the collection is initialized and accessing it is safe in the current context. For entities with large graphs, omit the count altogether to keep `toString` cheap and predictable.
 
-Chỉ đưa vào `toString` những thuộc tính được phép xuất hiện trong log. Không in mật khẩu, token, dữ liệu cá nhân nhạy cảm hoặc thông tin mà người đọc log không cần để chẩn đoán.
+Include in `toString` only properties permitted to appear in logs. Do not print passwords, tokens, sensitive personal data, or information log readers do not need for diagnostics.
 
-## 9. Dùng Lombok an toàn với entity SDN
+## 9. Using Lombok Safely with SDN Entities
 
-`@Data` của Lombok tổng hợp getter, setter, `equals`, `hashCode` và `toString`. Mặc định, `equals`, `hashCode` và `toString` xét nhiều field của lớp, bao gồm cả relationship. Trên entity đồ thị, điều này dễ gây đệ quy và so sánh graph ngoài ý muốn.
+Lombok's `@Data` synthesizes getters, setters, `equals`, `hashCode`, and `toString`. By default, `equals`, `hashCode`, and `toString` include many fields of the class, including relationships. On graph entities, this easily leads to recursion and unintended graph comparisons.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 @Data
@@ -266,7 +266,7 @@ public class Person {
 }
 ```
 
-Thay vào đó, khai báo rõ những hành vi cần sinh:
+Instead, declare the generated behaviors explicitly:
 
 ```java
 import lombok.EqualsAndHashCode;
@@ -309,15 +309,15 @@ public class Person {
 }
 ```
 
-Ví dụ này giả định `personCode` là khóa bất biến, duy nhất và được gán ngay khi tạo entity. Relationship không có `@EqualsAndHashCode.Include` hoặc `@ToString.Include`, nên bị loại khỏi các phương thức được Lombok sinh. Nếu khóa của entity là ID sinh sau khi lưu, hãy áp dụng chiến lược riêng ở phần trước thay vì mặc định include một ID có thể đang `null`.
+This example assumes `personCode` is an immutable, unique key assigned upon entity creation. Relationships have neither `@EqualsAndHashCode.Include` nor `@ToString.Include`, so they are excluded from Lombok-generated methods. If the entity's key is an ID generated after saving, apply the dedicated strategy from the previous section instead of naively including an ID that might be `null`.
 
-Một cách khác là giữ `@Data` nhưng gắn `@EqualsAndHashCode.Exclude` và `@ToString.Exclude` trên mọi relationship. Tuy nhiên, cách khai báo rõ getter/setter và chỉ include field cần thiết thường dễ kiểm soát hơn khi entity có nhiều quan hệ.
+Another approach is keeping `@Data` while adding `@EqualsAndHashCode.Exclude` and `@ToString.Exclude` to every relationship. However, explicitly declaring getters/setters and including only needed fields is usually easier to control when an entity has many relations.
 
-## 10. Kiểm tra nguy cơ đệ quy và hash collection
+## 10. Testing Recursion Risks and Hash Collections
 
-Tạo một graph nhỏ trong bộ nhớ hoặc từ dữ liệu thử nghiệm:
+Create a small graph in memory or from test data:
 
-Đoạn kiểm tra giả định các lớp thử nghiệm có phương thức `addMovie` và `addActor` để nối hai object; các phương thức này chỉ minh họa việc tạo chu trình tham chiếu trong bộ nhớ.
+The snippet assumes the test classes have `addMovie` and `addActor` methods connecting the two objects; these methods merely illustrate creating an in-memory reference cycle.
 
 ```java
 Person person = new Person("PER-001", "An");
@@ -330,9 +330,9 @@ System.out.println(person);
 System.out.println(person.hashCode());
 ```
 
-Nếu `toString` hoặc `hashCode` đi qua relationship theo cả hai chiều, lời gọi có thể quay lại object ban đầu. Sau khi sửa phương thức để chỉ dùng khóa node, các lời gọi này không còn phụ thuộc vào cấu trúc graph.
+If `toString` or `hashCode` traverses relationships in both directions, the call can loop back to the original object. After fixing the methods to use only the node key, these calls no longer depend on graph structure.
 
-Kiểm tra tính ổn định của hash khi thêm relationship:
+Verify hash stability when adding relationships:
 
 ```java
 Set<Person> people = new HashSet<>();
@@ -347,25 +347,25 @@ int hashAfter = person.hashCode();
 boolean stillFound = people.contains(person);
 ```
 
-Với khóa bất biến, `hashBefore` và `hashAfter` bằng nhau, đồng thời `stillFound` là `true`. Bài kiểm tra này giúp phát hiện việc vô tình đưa relationship hoặc field có thể thay đổi vào `hashCode`.
+With an immutable key, `hashBefore` and `hashAfter` are equal, and `stillFound` is `true`. This test helps catch accidentally including relationships or mutable fields in `hashCode`.
 
-## 11. Quy tắc thực hành
+## 11. Best Practices
 
-1. Xác định danh tính entity trước khi viết `equals` và `hashCode`.
-2. Ưu tiên khóa nghiệp vụ bất biến, duy nhất và được cấp ngay khi tạo nếu miền dữ liệu có khóa phù hợp.
-3. Nếu dùng ID sinh tự động, xử lý riêng entity chưa lưu và giữ `hashCode` ổn định trong vòng đời collection.
-4. Không đưa relationship hoặc collection mutable vào `equals` và `hashCode`.
-5. Chỉ in ID, khóa nghiệp vụ và một vài thuộc tính ngắn gọn trong `toString`.
-6. Tránh dùng `@Data` trên entity SDN nếu không kiểm soát các phương thức được sinh.
-7. Với Lombok, dùng `onlyExplicitlyIncluded = true` và đánh dấu rõ field cần thiết.
-8. Kiểm tra `HashSet`/`HashMap` sau khi entity được lưu và sau khi relationship thay đổi.
+1. Define entity identity before writing `equals` and `hashCode`.
+2. Prefer an immutable, unique business key assigned upon creation if the domain offers a suitable key.
+3. If using auto-generated IDs, handle unsaved entities explicitly and keep `hashCode` stable across collection lifecycles.
+4. Do not include relationships or mutable collections in `equals` and `hashCode`.
+5. Print only IDs, business keys, and a few concise properties in `toString`.
+6. Avoid `@Data` on SDN entities unless you control all generated methods.
+7. With Lombok, use `onlyExplicitlyIncluded = true` and explicitly mark required fields.
+8. Test `HashSet`/`HashMap` behavior after saving entities and after mutating relationships.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Vì sao hai entity `Person` có cùng dữ liệu relationship nhưng được tải trong hai lần khác nhau vẫn có thể đại diện cho cùng một node?
-2. Hợp đồng nào yêu cầu hai object bằng nhau phải có cùng `hashCode`?
-3. Vì sao dùng ID sinh tự động trong `hashCode` có thể làm `HashSet` không tìm thấy entity sau khi lưu?
-4. Chu trình `Person -> Movie -> Person` ảnh hưởng thế nào tới `toString()` được sinh tự động?
-5. Vì sao `@Data` có thể không phù hợp với entity SDN có nhiều relationship?
-6. `@EqualsAndHashCode(onlyExplicitlyIncluded = true)` giúp kiểm soát những field nào?
-7. Khi cần debug số lượng relationship, vì sao in `actingCredits.size()` an toàn hơn in toàn bộ collection, và khi nào vẫn nên bỏ cả số lượng?
+1. Why can two `Person` entities with the same relationship data loaded in two different queries still represent the same node?
+2. Which contract requires two equal objects to have the same `hashCode`?
+3. Why can using an auto-generated ID in `hashCode` cause a `HashSet` to lose an entity after saving?
+4. How does a `Person -> Movie -> Person` cycle affect an automatically generated `toString()`?
+5. Why can `@Data` be unsuitable for SDN entities with many relationships?
+6. Which fields does `@EqualsAndHashCode(onlyExplicitlyIncluded = true)` restrict?
+7. When debugging relationship counts, why is printing `actingCredits.size()` safer than printing the whole collection, and when should even the count be omitted?

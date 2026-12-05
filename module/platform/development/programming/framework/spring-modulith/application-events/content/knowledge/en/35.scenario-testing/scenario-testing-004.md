@@ -1,28 +1,28 @@
 # Expect event
 
-Trong một ứng dụng Spring Modulith, một thao tác nghiệp vụ có thể phát application event và kích hoạt listener đồng bộ hoặc bất đồng bộ ở các module khác. Khi kiểm thử luồng này, chỉ gọi service rồi kiểm tra một repository ngay lập tức thường không đủ: listener có thể chưa chạy xong, event có thể chỉ được phát sau khi transaction commit, hoặc một event khác mới là tín hiệu cho biết quy trình đã hoàn tất.
+In a Spring Modulith application, a single business operation can publish an application event and trigger synchronous or asynchronous listeners in other modules. When testing this flow, simply calling a service and immediately querying a repository is often insufficient: the listener may not have finished running, the event may only be published after the transaction commits, or another event may be the actual signal that the workflow has completed.
 
-Spring Modulith cung cấp API Scenario để mô tả một stimulus và kỳ vọng kết quả. Với kỳ vọng event, test kích hoạt hệ thống bằng cách publish một event hoặc gọi một component, chờ event thuộc kiểu mong đợi xuất hiện, lọc đúng event cần kiểm tra rồi xác minh payload. API này giúp kiểm thử event-driven integration mà không phải tự quản lý latch, polling hoặc sleep.
+Spring Modulith provides the Scenario API to declare a stimulus and an expected outcome. With an event expectation, the test triggers the system by publishing an event or invoking a component, waits for an event of the expected type to appear, filters for the right event, and then verifies its payload. This API enables event-driven integration testing without manually managing latches, polling loops, or sleeps.
 
-Bài này tập trung vào cách dùng Expect event trong Scenario: chọn stimulus, chờ event, matching, xác minh nội dung, kiểm tra event không được phát, quản lý timeout và cleanup, đồng thời hiểu rõ điều gì đã được chứng minh và điều gì vẫn cần test riêng.
+This article focuses on using Expect event in Scenario: choosing a stimulus, waiting for events, matching, verifying payloads, asserting that events are not published, managing timeouts and cleanup, while clarifying what is proven and what still requires separate tests.
 
-## 1. Expect event là gì?
+## 1. What is Expect event?
 
-Expect event là một kỳ vọng rằng sau khi test kích hoạt một hành động, ứng dụng sẽ publish một application event thỏa điều kiện đã khai báo.
+Expect event is an expectation that after a test triggers an action, the application will publish an application event satisfying the declared criteria.
 
-Một Scenario có bốn phần:
+A Scenario has four parts:
 
-1. **Stimulus:** hành động bắt đầu, ví dụ publish OrderPlaced hoặc gọi OrderManagement.placeOrder.
-2. **Execution customization:** tùy chọn cấu hình thời gian chờ hoặc hành vi thực thi.
-3. **Expected outcome:** event type cần xuất hiện và predicate để chọn event phù hợp.
-4. **Verification:** assertion trên event nhận được hoặc kết quả của stimulus.
+1. **Stimulus:** the starting action, such as publishing OrderPlaced or calling OrderManagement.placeOrder.
+2. **Execution customization:** options for configuring wait durations or execution behavior.
+3. **Expected outcome:** the event type expected to appear and a predicate to select the matching event.
+4. **Verification:** assertions on the received event or the stimulus result.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~text
 Test
   |
-  | stimulus: gọi service hoặc publish event
+  | stimulus: invoke service or publish event
   v
 Application module
   |
@@ -30,22 +30,22 @@ Application module
   v
 Transactional event listeners
   |
-  | publish event kết quả
+  | publish resulting event
   v
-Scenario quan sát event
+Scenario observes event
   |
-  | matching predicate đúng
+  | matching predicate succeeds
   v
-Assertion trên event
+Assertions on event
 ~~~
 
-Scenario đợi event xuất hiện đến khi predicate khớp hoặc timeout. Vì vậy test có thể phối hợp với listener bất đồng bộ mà không cần đoán thời điểm listener hoàn tất.
+Scenario waits for the event to appear until the predicate matches or the timeout expires. As a result, the test can coordinate with asynchronous listeners without guessing when they finish.
 
-Expect event kiểm tra việc application event được publish trong Spring ApplicationContext. Nó không tự chứng minh một message đã được broker xác nhận hoặc consumer bên ngoài đã xử lý thành công.
+Expect event verifies that an application event is published inside the Spring ApplicationContext. It does not by itself prove that a message was acknowledged by a broker or successfully processed by an external consumer.
 
-## 2. Chuẩn bị test với Spring Modulith
+## 2. Preparing tests with Spring Modulith
 
-Để dùng Scenario trong module integration test, thêm Spring Modulith test starter ở test scope và đặt test class trong package của module hoặc package con.
+To use Scenario in module integration tests, add the Spring Modulith test starter with test scope and place the test class in the module's package or a subpackage.
 
 ~~~xml
 <dependency>
@@ -55,9 +55,9 @@ Expect event kiểm tra việc application event được publish trong Spring A
 </dependency>
 ~~~
 
-Nên quản lý phiên bản dependency qua Spring Modulith BOM hoặc cơ chế version management của dự án để các artifact tương thích với nhau.
+Manage dependency versions through the Spring Modulith BOM or your project's version management so that artifacts stay compatible.
 
-Test class dùng @ApplicationModuleTest:
+The test class uses `@ApplicationModuleTest`:
 
 ~~~java
 package example.order;
@@ -70,26 +70,26 @@ class OrderScenarioTests {
 }
 ~~~
 
-Scenario được Spring Modulith cung cấp như một tham số của JUnit test method:
+Scenario is supplied by Spring Modulith as a JUnit test method parameter:
 
 ~~~java
 @Test
 void publishesOrderPlaced(Scenario scenario) {
-    // Khai báo stimulus và event expectation
+    // Declare stimulus and event expectation
 }
 ~~~
 
-Đặt test trong đúng package module để bootstrap scope phản ánh ranh giới cần kiểm tra. Nếu module cần bean từ module phụ thuộc, chọn bootstrap mode phù hợp hoặc thay thế dependency ngoài module bằng test double khi mục tiêu chỉ là kiểm thử module hiện tại.
+Place the test in the proper module package so the bootstrap scope reflects the boundary under test. If the module needs beans from dependent modules, pick the appropriate bootstrap mode or replace external module dependencies with test doubles when the goal is testing only the current module.
 
-Tên package, dependency và bootstrap mode trong ví dụ cần điều chỉnh theo cấu trúc ứng dụng thực tế.
+Package names, dependencies, and bootstrap modes in the examples should be adapted to your actual application structure.
 
-## 3. Chọn stimulus phù hợp
+## 3. Choosing the right stimulus
 
-Scenario hỗ trợ hai cách bắt đầu phổ biến: publish application event trực tiếp hoặc kích hoạt một component của module.
+Scenario supports two common ways to start: publishing an application event directly or stimulating a module component.
 
-### 3.1. Publish event trực tiếp
+### 3.1. Publishing an event directly
 
-Dùng scenario.publish khi mục tiêu là kiểm tra listener phản ứng với một event đầu vào:
+Use `scenario.publish` when the goal is testing how a listener reacts to an input event:
 
 ~~~java
 scenario.publish(new OrderPlaced(
@@ -104,11 +104,11 @@ scenario.publish(new OrderPlaced(
 });
 ~~~
 
-Cách này phù hợp khi test muốn tập trung vào phần xử lý phía sau event: listener, process manager hoặc module nhận event.
+This approach fits when the test focuses on downstream handling: listeners, process managers, or event-receiving modules.
 
-### 3.2. Gọi component bằng stimulate
+### 3.2. Calling a component with stimulate
 
-Dùng scenario.stimulate khi muốn kiểm tra đường đi từ application service tới event được publish:
+Use `scenario.stimulate` when testing the path from an application service to a published event:
 
 ~~~java
 scenario.stimulate(() -> orderManagement.placeOrder(command))
@@ -119,7 +119,7 @@ scenario.stimulate(() -> orderManagement.placeOrder(command))
 });
 ~~~
 
-Stimulus có thể là Runnable hoặc Supplier. Dùng Supplier khi cần giữ kết quả trả về của lời gọi để xác minh cùng event:
+The stimulus can be a `Runnable` or a `Supplier`. Use a `Supplier` when you need to capture the return value of the call to verify alongside the event:
 
 ~~~java
 scenario.stimulate(() -> orderManagement.placeOrder(command))
@@ -130,23 +130,23 @@ scenario.stimulate(() -> orderManagement.placeOrder(command))
 });
 ~~~
 
-Trong ví dụ này, callback nhận event được tìm thấy và giá trị trả về từ stimulus. Đây là cách hữu ích để chứng minh event chứa đúng định danh mà service vừa tạo.
+In this example, the callback receives both the matched event and the return value from the stimulus. This is a clean way to prove the event carries the exact identifier newly created by the service.
 
-### 3.3. Nên chọn cách nào?
+### 3.3. Which one should you choose?
 
-| Mục tiêu test | Stimulus phù hợp |
+| Test objective | Appropriate stimulus |
 |---|---|
-| Kiểm tra service phát event sau thao tác nghiệp vụ | stimulate |
-| Kiểm tra listener phản ứng với event đầu vào | publish |
-| Kiểm tra event kết quả chứa đúng dữ liệu từ service | stimulate với Supplier |
-| Kiểm tra chuỗi event bắt đầu từ một application event | publish |
-| Kiểm tra một component công khai của module | stimulate |
+| Verify a service emits an event after a business operation | stimulate |
+| Verify a listener reacts to an input event | publish |
+| Verify the resulting event carries exact data returned by the service | stimulate with Supplier |
+| Test an event chain starting from an application event | publish |
+| Test a public component of a module | stimulate |
 
-Không dùng publish trực tiếp để thay thế test publisher nếu mục tiêu là chứng minh application service thực sự phát event. Ngược lại, không cần gọi toàn bộ use case phức tạp nếu test chỉ cần cô lập hành vi của listener.
+Do not use direct `publish` as a substitute for publisher tests if the goal is proving the application service actually emits the event. Conversely, avoid invoking an entire complex use case when the test only needs to isolate listener behavior.
 
-## 4. Chờ event theo type
+## 4. Waiting for an event by type
 
-Phương thức andWaitForEventOfType khai báo kiểu event cần chờ:
+`andWaitForEventOfType` declares the event type to wait for:
 
 ~~~java
 scenario.publish(new OrderPlaced(eventId, orderId, customerId))
@@ -154,15 +154,15 @@ scenario.publish(new OrderPlaced(eventId, orderId, customerId))
     .toArrive();
 ~~~
 
-Scenario chỉ hoàn tất khi event thuộc kiểu yêu cầu được quan sát thấy hoặc thời gian chờ kết thúc. Nếu không cần kiểm tra payload trong test này, toArrive là terminal operation đơn giản.
+Scenario completes only when an event of the requested type is observed or the wait timeout expires. When payload verification is unnecessary in that test, `toArrive` serves as a simple terminal operation.
 
-Kỳ vọng theo type phù hợp khi chỉ có một event thuộc loại đó trong phạm vi stimulus. Trong hệ thống có nhiều đơn hàng hoặc nhiều test chạy song song, nên kết hợp predicate để tránh bắt nhầm event của luồng khác.
+Waiting by type alone works when only one event of that type can occur within the stimulus scope. In systems with multiple orders or parallel tests, pair it with a predicate to avoid matching an event from another flow.
 
-Tên event type nên là class event thực sự được publish trong application context. Nếu listener phát một integration DTO tới broker nhưng không publish application event tương ứng, Scenario không thể tự động xem message broker là application event.
+The event type should be the actual event class published in the application context. If a listener sends an integration DTO to a broker without publishing a corresponding application event, Scenario cannot automatically treat a broker message as an application event.
 
-## 5. Lọc event bằng matching
+## 5. Filtering events with matching
 
-Một event type có thể được publish nhiều lần. matching nhận Predicate để chỉ chọn event thỏa điều kiện.
+An event type may be published multiple times. `matching` accepts a `Predicate` to select only the event that meets the condition.
 
 ~~~java
 scenario.publish(new OrderPlaced(eventId, orderId, customerId))
@@ -176,22 +176,22 @@ scenario.publish(new OrderPlaced(eventId, orderId, customerId))
     });
 ~~~
 
-Predicate nên dùng định danh ổn định như orderId, aggregateId, eventId hoặc correlationId. Tránh lọc chỉ theo timestamp hoặc một field có thể trùng giữa nhiều test.
+The predicate should use stable identifiers such as `orderId`, `aggregateId`, `eventId`, or `correlationId`. Avoid filtering solely on timestamps or a field that could collide across tests.
 
-matching không thay thế assertion cuối cùng. Predicate trả lời câu hỏi event nào được xem là kết quả cần chờ; toArriveAndVerify kiểm tra nội dung event sau khi đã tìm thấy event phù hợp.
+`matching` does not replace the final assertion. The predicate answers which event counts as the expected result; `toArriveAndVerify` validates the event's contents once a matching event is found.
 
-Một cách chia trách nhiệm rõ ràng:
+A clean separation of responsibilities:
 
-- matching: chọn đúng event.
-- toArriveAndVerify: kiểm tra payload và invariant.
-- timeout: giới hạn thời gian chờ.
-- cleanup: dọn dữ liệu do stimulus tạo ra.
+- matching: select the right event.
+- toArriveAndVerify: check payload and invariants.
+- timeout: bound the waiting duration.
+- cleanup: remove data created by the stimulus.
 
-Nếu predicate quá rộng, Scenario có thể kết thúc bởi một event không thuộc test. Nếu predicate quá hẹp, event hợp lệ có thể đã được phát nhưng không bao giờ được chọn và test sẽ timeout.
+If the predicate is too broad, Scenario may complete on an event belonging to a different test. If the predicate is too narrow, a valid event may be published yet never matched, causing the test to time out.
 
-## 6. Xác minh event nhận được
+## 6. Verifying the received event
 
-toArriveAndVerify nhận Consumer của event. Đây là nơi đặt assertion về dữ liệu và quy tắc nghiệp vụ.
+`toArriveAndVerify` accepts a `Consumer` of the event. This is where assertions on data and business rules belong.
 
 ~~~java
 scenario.stimulate(() -> orderManagement.placeOrder(command))
@@ -205,7 +205,7 @@ scenario.stimulate(() -> orderManagement.placeOrder(command))
     });
 ~~~
 
-Nếu stimulus trả về một giá trị, overload BiConsumer cho phép assertion đồng thời trên event và kết quả đó:
+If the stimulus returns a value, the `BiConsumer` overload lets you assert against both the event and that result:
 
 ~~~java
 scenario.stimulate(() -> orderManagement.placeOrder(command))
@@ -216,15 +216,15 @@ scenario.stimulate(() -> orderManagement.placeOrder(command))
     });
 ~~~
 
-Nếu chỉ cần xác nhận event xuất hiện, dùng toArrive. Nếu cần assertion sâu hơn, dùng toArriveAndVerify hoặc các biến thể toArriveAndAssert khi muốn dùng assertion API của PublishedEventsAssert.
+If you only need to confirm the event arrived, use `toArrive`. For deeper assertions, use `toArriveAndVerify` or the `toArriveAndAssert` variants when you want the `PublishedEventsAssert` assertion API.
 
-Không nhồi logic nghiệp vụ vào predicate. Predicate nên dễ đọc, ổn định và chỉ đủ để chọn đúng event; các assertion chi tiết nên nằm trong callback verification.
+Do not cram business assertions into the predicate. Predicates should stay readable, stable, and narrow enough just to select the right event; detailed assertions belong inside the verification callback.
 
-## 7. Đặt timeout cho kỳ vọng event
+## 7. Setting timeouts for event expectations
 
-Listener bất đồng bộ có thể hoàn tất sau một khoảng thời gian. Scenario chờ theo timeout mặc định hoặc timeout được tùy chỉnh.
+Asynchronous listeners may finish after a short delay. Scenario waits using the default timeout or a customized one.
 
-Có thể cấu hình riêng cho một test:
+You can configure a timeout for an individual test:
 
 ~~~java
 scenario.stimulate(() -> orderManagement.placeOrder(command))
@@ -237,17 +237,17 @@ scenario.stimulate(() -> orderManagement.placeOrder(command))
     });
 ~~~
 
-Timeout cần đủ cho xử lý bất đồng bộ bình thường trong môi trường test, nhưng vẫn phải hữu hạn để test lỗi trả kết quả trong thời gian có thể chẩn đoán.
+The timeout must be sufficient for normal async processing in the test environment while remaining finite so failing tests report back within a diagnosable timeframe.
 
-Không tăng timeout quá lớn để che listener bị treo hoặc executor bị nghẽn. Khi test timeout, hãy xem log của publisher/listener, exception, transaction và trạng thái publication registry trước khi nới thời gian chờ.
+Do not set massive timeouts to mask a hung listener or a saturated executor. When a test times out, inspect publisher/listener logs, exceptions, transactions, and publication registry state before loosening the wait window.
 
-Nếu nhiều test dùng cùng một timeout mặc định, có thể đăng ký ScenarioCustomizer để chuẩn hóa điều kiện chờ cho test class. Chỉ thay đổi global timeout khi có lý do chung; các luồng đặc biệt nên đặt timeout tại test tương ứng.
+If multiple tests share the same default timeout, you can register a `ScenarioCustomizer` to standardize wait conditions across the test class. Change the global timeout only for shared reasons; special flows should set timeouts on their respective tests.
 
-## 8. Expect event không được phát
+## 8. Expecting an event not to arrive
 
-Một số quy tắc nghiệp vụ yêu cầu một event không được xuất hiện. Ví dụ đơn hàng bị từ chối vì không đủ tồn kho thì không được phát PaymentRequested.
+Some business rules require that an event must not appear. For instance, an order rejected due to insufficient stock must not publish `PaymentRequested`.
 
-Có thể dùng notToArrive:
+You can use `notToArrive`:
 
 ~~~java
 scenario.publish(new OrderPlaced(eventId, orderId, customerId))
@@ -257,15 +257,15 @@ scenario.publish(new OrderPlaced(eventId, orderId, customerId))
     .notToArrive();
 ~~~
 
-Vì không thể chứng minh sự vắng mặt ngay lập tức, Scenario phải chờ hết khoảng thời gian đã đặt. Nếu event phù hợp xuất hiện trong thời gian đó, test thất bại ngay.
+Because absence cannot be proven instantaneously, Scenario must wait for the entire configured duration. If a matching event appears during that window, the test fails immediately.
 
-Dùng notToArrive cho các quy tắc phủ định có ý nghĩa rõ ràng. Không lạm dụng nó cho mọi event phụ vì mỗi test sẽ phải chờ hết timeout. Nếu trạng thái cuối có thể quan sát trực tiếp và phản ánh invariant tốt hơn, hãy dùng andWaitForStateChange.
+Use `notToArrive` for meaningful negative rules. Do not overuse it for every secondary event since each such test must wait out the full timeout. If the final state is directly observable and expresses the invariant better, use `andWaitForStateChange`.
 
-Ví dụ, khi payment bị từ chối, có thể xác minh PaymentRequested không xuất hiện và order state chuyển sang PAYMENT_REJECTED. Hai assertion kiểm tra hai khía cạnh khác nhau; chọn theo yêu cầu của test.
+For example, when a payment is declined, you can verify that `PaymentRequested` never arrives and that the order state transitions to `PAYMENT_REJECTED`. The two assertions verify different aspects; choose based on the test's requirements.
 
-## 9. Khi cần chờ state change thay vì event
+## 9. Waiting for a state change instead of an event
 
-Không phải mọi listener đều phát event kết quả. Có listener chỉ cập nhật projection hoặc trạng thái nội bộ. Khi đó, Scenario có thể chờ một state change bằng cách gọi một component đọc trạng thái.
+Not every listener emits a resulting event. Some listeners only update a projection or internal state. In such cases, Scenario can wait for a state change by invoking a state-reading component.
 
 ~~~java
 scenario.publish(new OrderPlaced(eventId, orderId, customerId))
@@ -276,7 +276,7 @@ scenario.publish(new OrderPlaced(eventId, orderId, customerId))
     });
 ~~~
 
-Mặc định, Scenario xem giá trị khác null, Optional có giá trị hoặc boolean true là tín hiệu state change. Nếu trạng thái cần điều kiện cụ thể hơn, dùng overload nhận Predicate:
+By default, Scenario treats a non-null value, a present `Optional`, or boolean `true` as a signal of a state change. If the state requires a more specific condition, use the overload taking a `Predicate`:
 
 ~~~java
 scenario.publish(new OrderPlaced(eventId, orderId, customerId))
@@ -290,15 +290,15 @@ scenario.publish(new OrderPlaced(eventId, orderId, customerId))
     });
 ~~~
 
-Dùng state change khi trạng thái đọc là hợp đồng quan trọng của module. Dùng expect event khi chính event được phát là kết quả cần kiểm chứng hoặc là hợp đồng giao tiếp giữa các module.
+Use state change when the read state is the module's key contract. Use expect event when the published event itself is the outcome to verify or the communication contract between modules.
 
-## 10. Transaction boundary và AFTER_COMMIT
+## 10. Transaction boundaries and AFTER_COMMIT
 
-Một điểm quan trọng của Scenario là stimulus được thực thi trong transaction callback để bảo đảm event được publish và transactional event listener có cơ hội chạy theo pha commit. Scenario mở transaction mới cho stimulus, kể cả khi test method đang có transaction.
+An important property of Scenario is that the stimulus executes inside a transaction callback to ensure events are published and transactional event listeners have an opportunity to run in the commit phase. Scenario opens a new transaction for the stimulus, even if the test method already has an active transaction.
 
-Điều này có nghĩa dữ liệu được ghi bởi stimulus không tự động rollback cùng transaction test method. Cần dọn dữ liệu sau mỗi scenario bằng cleanup callback hoặc cơ chế test fixture phù hợp.
+This means data written by the stimulus does not automatically roll back with the test method's transaction. Data must be cleaned up after each scenario via a cleanup callback or an appropriate test fixture mechanism.
 
-Ví dụ:
+Example:
 
 ~~~java
 scenario.stimulate(() -> orderManagement.placeOrder(command))
@@ -308,17 +308,17 @@ scenario.stimulate(() -> orderManagement.placeOrder(command))
     .toArrive();
 ~~~
 
-andCleanup được gọi khi scenario kết thúc, kể cả khi expectation thành công hay thất bại. Nếu stimulus trả về ID, overload Consumer cho phép dùng ID đó để xóa dữ liệu. Nếu không cần kết quả stimulus, dùng Runnable cleanup.
+`andCleanup` is invoked when the scenario finishes, regardless of whether the expectation succeeded or failed. If the stimulus returns an ID, the `Consumer` overload lets you use that ID to delete data. If you don't need the stimulus result, use a `Runnable` cleanup.
 
-Cleanup phải xử lý đúng thứ tự phụ thuộc dữ liệu và tránh xóa dữ liệu dùng chung giữa các test. Với side effect ngoài database như message broker hoặc dịch vụ giả lập, cần dọn queue, mock server hoặc test resource riêng theo vòng đời test.
+Cleanup must respect data dependency order and avoid deleting data shared across tests. For side effects outside the database such as a message broker or external mock service, clean up queues, mock servers, or dedicated test resources according to the test lifecycle.
 
-Không giả định @Transactional trên test method sẽ rollback mọi thay đổi do Scenario tạo ra. Hãy đọc rõ transaction boundary và chủ động dọn fixture.
+Do not assume `@Transactional` on the test method will roll back every change created by Scenario. Understand the transaction boundary and clean up fixtures proactively.
 
-## 11. Kiểm thử event chain giữa các module
+## 11. Testing event chains across modules
 
-Một event có thể kích hoạt listener ở module khác, rồi listener phát event tiếp theo. Scenario phù hợp để xác minh một kết quả ở cuối chuỗi.
+An event can trigger a listener in another module, which in turn emits a subsequent event. Scenario is well-suited for verifying an outcome at the end of a chain.
 
-Ví dụ:
+Example:
 
 ~~~java
 scenario.publish(new OrderPlaced(eventId, orderId, customerId))
@@ -329,17 +329,17 @@ scenario.publish(new OrderPlaced(eventId, orderId, customerId))
     });
 ~~~
 
-Test trên chứng minh event đầu vào đã dẫn tới event InventoryReserved được publish. Nếu muốn xác minh module Payment cũng phát PaymentRequested, có thể viết scenario riêng với stimulus và expectation phù hợp hoặc dùng PublishedEvents assertion để kiểm tra tập event được ghi nhận.
+The test above proves that the input event led to `InventoryReserved` being published. If you also want to verify that the Payment module emits `PaymentRequested`, you can write a dedicated scenario with the appropriate stimulus and expectation, or use `PublishedEvents` assertions to inspect the set of recorded events.
 
-Một Scenario expectation đơn lẻ không tự chứng minh toàn bộ chuỗi event đã hoàn tất. Event InventoryReserved có thể được publish trước khi listener tiếp theo xử lý xong. Nếu kết quả cần kiểm tra là trạng thái cuối, hãy chờ event cuối cùng hoặc dùng state change ở module sở hữu trạng thái đó.
+A single Scenario expectation does not by itself prove the entire event chain has finished. `InventoryReserved` may be published before a downstream listener finishes processing. When the outcome under verification is the final state, wait for the final event or use a state change on the module owning that state.
 
-Khi test nhiều module, chọn @ApplicationModuleTest bootstrap mode để đưa các module liên quan vào context. STANDALONE phù hợp với module độc lập; DIRECT_DEPENDENCIES hoặc ALL_DEPENDENCIES khi test cần module phụ thuộc thực sự. Không mở toàn ứng dụng chỉ để làm test qua được nếu điều đó che giấu coupling không mong muốn.
+When testing multiple modules, pick an `@ApplicationModuleTest` bootstrap mode that brings the relevant modules into the context. `STANDALONE` fits an isolated module; `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` fits tests requiring actual dependent modules. Avoid booting the whole application just to make a test pass if doing so hides unwanted coupling.
 
-## 12. Event identity và tránh bắt nhầm event
+## 12. Event identity and avoiding false matches
 
-Test chạy song song có thể publish cùng event type. Nếu chỉ chờ theo type, test có thể nhận event do một scenario khác tạo ra.
+Tests running in parallel may publish the same event type. Waiting solely by type can cause a test to pick up an event produced by another scenario.
 
-Dùng ID duy nhất cho mỗi test:
+Use unique IDs per test:
 
 ~~~java
 UUID orderId = UUID.randomUUID();
@@ -356,89 +356,89 @@ scenario.publish(new OrderPlaced(eventId, orderId, customerId))
     });
 ~~~
 
-Nếu event contract có correlationId, có thể dùng correlationId để lọc toàn bộ event thuộc cùng luồng. Event ID định danh một event; correlation ID liên kết nhiều event trong một workflow. Không dùng timestamp làm định danh duy nhất.
+If the event contract includes `correlationId`, you can filter all events belonging to the same flow by `correlationId`. An event ID identifies one event; a correlation ID links multiple events within a workflow. Never use timestamps as unique identifiers.
 
-Không dùng static mutable state để chia sẻ ID hoặc kết quả giữa test method. Dữ liệu test cần độc lập để chạy song song và dễ tái hiện khi thất bại.
+Do not use static mutable state to share IDs or results across test methods. Test data must stay isolated for parallel execution and easy reproduction on failure.
 
-## 13. Expect event và kiểm tra nhiều event
+## 13. Expect event and verifying multiple events
 
-Scenario tập trung vào một expected outcome làm điều kiện hoàn tất. Khi cần kiểm tra nhiều event được publish trong cùng một stimulus, có thể kết hợp với API assertion của PublishedEvents mà Spring Modulith cung cấp cho test.
+Scenario focuses on a single expected outcome as its completion condition. When you need to check multiple events published during the same stimulus, combine it with the `PublishedEvents` assertion API provided by Spring Modulith for tests.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 scenario.stimulate(() -> orderManagement.placeOrder(command))
     .andWaitForEventOfType(OrderPlaced.class)
     .matching(event -> event.orderId().equals(orderId))
     .toArriveAndAssert(publishedEvent -> {
-        // Kiểm tra các thuộc tính của event được ghi nhận
+        // Verify properties of the recorded event
     });
 ~~~
 
-toArriveAndAssert cho phép dùng PublishedEventsAssert để xác minh event đã được publish. Với yêu cầu kiểm tra nhiều loại event, số lượng hoặc quan hệ giữa các event, hãy dùng assertion API phù hợp và lọc theo định danh của scenario.
+`toArriveAndAssert` provides access to `PublishedEventsAssert` to verify published events. When you need to check multiple event types, counts, or relationships among events, use the appropriate assertion API and filter by the scenario's identifiers.
 
-Không suy ra thứ tự toàn cục chỉ từ việc nhiều event cùng xuất hiện. Nếu thứ tự là hợp đồng nghiệp vụ, hãy kiểm tra sequence/version hoặc trạng thái chuyển tiếp cụ thể.
+Do not infer a global ordering merely from multiple events appearing together. If ordering is a business contract, verify sequence/version fields or explicit transition states.
 
-## 14. Phân biệt application event với broker message
+## 14. Distinguishing application events from broker messages
 
-Scenario theo dõi application events trong Spring ApplicationContext. Nó phù hợp để kiểm thử publisher/listener nội bộ và các module giao tiếp qua application events.
+Scenario tracks application events inside the Spring ApplicationContext. It is well-suited for testing internal publishers/listeners and modules communicating through application events.
 
-Nếu adapter chuyển event thành RabbitMQ, Kafka hoặc message broker khác, expect event trong Scenario không chứng minh:
+If an adapter translates an event to RabbitMQ, Kafka, or another message broker, expect event in Scenario does not prove:
 
-- Broker đã nhận message.
-- Publisher confirm đã thành công.
-- Routing key đưa message tới đúng queue/partition.
-- Consumer bên ngoài đã xử lý và acknowledgement.
-- Side effect của service khác đã commit.
+- The broker received the message.
+- Publisher confirms succeeded.
+- Routing keys delivered the message to the right queue/partition.
+- An external consumer processed and acknowledged it.
+- Another service's side effects committed.
 
-Các hành vi đó cần integration test cho adapter và broker, hoặc test contract với consumer. Có thể kiểm thử riêng mapper từ application event sang integration message, sau đó dùng broker test để xác minh headers, routing, acknowledgement và redelivery.
+Those behaviors require adapter and broker integration tests, or consumer contract tests. You can unit-test the mapper from application event to integration message separately, then use broker tests to verify headers, routing, acknowledgements, and redelivery.
 
-Giữ ranh giới này giúp test có kết luận chính xác: Scenario xác minh application event; broker integration test xác minh giao message qua transport.
+Preserving this boundary keeps test conclusions accurate: Scenario verifies application events; broker integration tests verify message delivery over transport.
 
-## 15. Lỗi thường gặp khi dùng Expect event
+## 15. Common pitfalls when using Expect event
 
-**Chỉ chờ theo event type.** Nhiều test có thể phát cùng type. Thêm matching predicate theo orderId, eventId hoặc correlationId.
+**Waiting only by event type.** Multiple tests may emit the same type. Add a matching predicate on `orderId`, `eventId`, or `correlationId`.
 
-**Predicate kiểm tra quá nhiều logic.** Test khó đọc và event hợp lệ có thể không khớp. Dùng predicate để chọn event, callback để assert payload.
+**Putting too much logic into the predicate.** Tests become hard to read and valid events might fail to match. Use predicates to pick the event, and callbacks to assert payload.
 
-**Không cấu hình timeout.** Test có thể chờ lâu hoặc phụ thuộc default không phù hợp. Đặt timeout hữu hạn theo thời gian xử lý hợp lý.
+**Not configuring a timeout.** Tests may wait too long or rely on unsuitable defaults. Set a finite timeout aligned with reasonable processing time.
 
-**Dùng sleep để chờ listener.** Sleep không chứng minh điều kiện đã xảy ra và khiến test chậm. Dùng Scenario expectation.
+**Using sleep to wait for listeners.** Sleeps do not prove a condition occurred and slow down tests. Use Scenario expectations.
 
-**Quên transaction commit.** Transactional listener không chạy nếu stimulus không đi qua transaction commit như kỳ vọng. Dùng Scenario stimulus để kiểm tra đúng boundary.
+**Forgetting transaction commits.** Transactional listeners will not run if the stimulus does not go through a committed transaction as expected. Use Scenario stimulus to exercise the right boundary.
 
-**Cho rằng dữ liệu sẽ rollback theo test.** Scenario mở transaction riêng cho stimulus. Dùng andCleanup hoặc fixture cleanup.
+**Assuming data rolls back with the test.** Scenario opens its own transaction for the stimulus. Use `andCleanup` or fixture cleanup.
 
-**Dùng expect event để chứng minh side effect đã hoàn tất.** Event kết quả có thể được publish trước khi listener downstream kết thúc. Chờ event cuối hoặc state change cần thiết.
+**Using expect event to prove side effects completed.** A resulting event may be published before downstream listeners finish. Wait for the final event or required state change.
 
-**Không tách application event và broker message.** Scenario không xác minh publisher confirm hay consumer acknowledgement của broker. Viết broker integration test riêng.
+**Conflating application events and broker messages.** Scenario does not verify broker publisher confirms or consumer acknowledgements. Write separate broker integration tests.
 
-**Dùng notToArrive với timeout dài.** Test phủ định phải chờ hết khoảng thời gian. Chỉ dùng khi sự vắng mặt là hợp đồng cần xác minh.
+**Using `notToArrive` with a long timeout.** Negative tests must wait out the full window. Use it only when absence is a contract requirement worth verifying.
 
-**Không cô lập dữ liệu test.** Event của test khác có thể thỏa predicate. Dùng ID riêng và cleanup độc lập.
+**Failing to isolate test data.** Events from other tests may satisfy the predicate. Use unique IDs and independent cleanup.
 
-## 16. Checklist thiết kế Expect event test
+## 16. Expect event test design checklist
 
-Trước khi hoàn tất một test, xác minh các câu hỏi sau:
+Before finalizing a test, verify the following questions:
 
-1. Stimulus là publish event trực tiếp hay gọi component công khai?
-2. Test đang kiểm tra publisher, listener hay chuỗi event giữa module?
-3. Event type được chờ có phải kết quả đúng của stimulus không?
-4. Predicate có lọc theo ID duy nhất để tránh bắt nhầm event không?
-5. Assertion kiểm tra các trường và invariant quan trọng chưa?
-6. Timeout có hữu hạn và phù hợp với xử lý bất đồng bộ không?
-7. Transaction của stimulus có commit để transactional listener chạy không?
-8. Dữ liệu được tạo trong transaction riêng có được cleanup không?
-9. Nếu cần xác minh trạng thái cuối, state change có phù hợp hơn event trung gian không?
-10. Nếu event đi qua broker, có integration test transport riêng chưa?
+1. Should the stimulus be publishing an event directly or calling a public component?
+2. Is the test verifying a publisher, a listener, or an inter-module event chain?
+3. Is the waited-for event type the true outcome of the stimulus?
+4. Does the predicate filter by a unique ID to avoid matching another test's event?
+5. Do assertions check key fields and business invariants?
+6. Is the timeout finite and appropriate for asynchronous processing?
+7. Does the stimulus transaction commit so transactional listeners run?
+8. Is data created in the separate transaction properly cleaned up?
+9. If verifying final state, is state change a better fit than an intermediate event?
+10. If the event crosses a broker, are there separate transport integration tests?
 
-Một test tốt có thể đọc như một câu: kích hoạt hành động, chờ event có định danh đúng, rồi xác minh dữ liệu được công bố. Khi dùng Scenario đúng mục đích, test event-driven của Spring Modulith trở nên xác định hơn, ít phụ thuộc thời gian và tập trung vào hợp đồng giữa các module.
+A good test reads like a sentence: trigger the action, wait for the event with the right identifier, and verify the published data. When Scenario is used as intended, Spring Modulith event-driven tests become deterministic, less timing-sensitive, and focused on inter-module contracts.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Scenario API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html)
 - [Spring Modulith — Scenario.When API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html)
 - [Spring Modulith — Scenario.When.EventResult API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.EventResult.html)
 
-Các API có thể thay đổi theo phiên bản Spring Modulith. Hãy dùng BOM và tài liệu tương ứng với phiên bản đang được dự án quản lý.
+APIs may change across Spring Modulith versions. Always follow the BOM and documentation matching the version managed by your project.

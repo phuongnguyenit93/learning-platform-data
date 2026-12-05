@@ -1,12 +1,12 @@
-# Phân biệt HttpSession của container với phiên do Spring Session quản lý
+# Distinguishing Container HttpSession from Sessions Managed by Spring Session
 
-Trong ứng dụng Servlet, mã Java thường thao tác với session qua interface `jakarta.servlet.http.HttpSession`. Tuy nhiên, interface này không quyết định dữ liệu phiên được lưu ở đâu. Khi không tích hợp Spring Session, servlet container thường quản lý session bằng session manager của chính nó. Khi tích hợp Spring Session, ứng dụng vẫn dùng API `HttpSession`, nhưng Spring Session chuyển việc tạo, tìm, lưu và xóa dữ liệu phiên sang một `SessionRepository` như Redis hoặc JDBC.
+In Servlet applications, Java code typically interacts with sessions through the `jakarta.servlet.http.HttpSession` interface. However, this interface does not dictate where session data is stored. Without Spring Session, the Servlet container usually manages sessions using its own session manager. With Spring Session integrated, the application still uses the `HttpSession` API, but Spring Session delegates creating, finding, saving, and deleting session data to a `SessionRepository` such as Redis or JDBC.
 
-Vì vậy, cần phân biệt **API mà ứng dụng nhìn thấy** với **thành phần thực sự quản lý dữ liệu phiên**. Hiểu đúng ranh giới này giúp tránh tạo hai session độc lập, cấu hình nhầm cookie, mất trạng thái khi request chuyển sang instance khác hoặc đăng xuất không thu hồi phiên ở nơi lưu trữ.
+Therefore, you must distinguish **the API the application sees** from **the component that actually manages session data**. Understanding this boundary helps prevent creating two independent sessions, misconfiguring cookies, losing state when requests route to another instance, or logging out without revoking the session in storage.
 
-## 1. HttpSession là hợp đồng của Servlet
+## 1. HttpSession Is a Servlet Contract
 
-`HttpSession` là interface trong Servlet API, cung cấp cách làm việc với dữ liệu gắn với một người dùng qua nhiều request. Ứng dụng có thể lấy session từ `HttpServletRequest`, đọc và ghi attributes, kiểm tra ID, đặt thời gian không hoạt động tối đa hoặc vô hiệu hóa session.
+`HttpSession` is an interface in the Servlet API providing a way to work with user-associated data across multiple requests. An application can obtain the session from `HttpServletRequest`, read and write attributes, check the ID, configure max inactive interval, or invalidate the session.
 
 ```java
 @GetMapping("/cart")
@@ -21,102 +21,102 @@ public String cart(HttpServletRequest request) {
 }
 ```
 
-Đoạn controller này chỉ phụ thuộc Servlet API. Nó không gọi trực tiếp Redis, JDBC hoặc API riêng của servlet container. Khi request được xử lý, implementation đứng sau `HttpSession` sẽ quyết định dữ liệu được đọc và ghi theo cơ chế nào.
+This controller snippet depends only on the Servlet API. It does not call Redis, JDBC, or container-specific APIs directly. When a request is processed, the implementation backing `HttpSession` determines how data is read and written.
 
-Hai cách lấy session có ngữ nghĩa khác nhau:
+The two ways to obtain a session have distinct semantics:
 
 ```java
 HttpSession existing = request.getSession(false);
 HttpSession current = request.getSession();
 ```
 
-- `getSession(false)` trả về session hiện có nếu request đã được gắn với một session hợp lệ; nếu không có thì trả về `null` và không tạo mới.
-- `getSession()` tương đương yêu cầu lấy session hiện tại hoặc tạo một session mới nếu request chưa có session.
+- `getSession(false)` returns the existing session if the request is already associated with a valid session; otherwise it returns `null` without creating a new session.
+- `getSession()` requests the current session or creates a new session if the request does not yet have one.
 
-Điểm này vẫn đúng khi Spring Session quản lý phiên. Controller có thể giữ nguyên cách sử dụng `HttpSession` trong cả hai mô hình.
+This holds true when Spring Session manages sessions as well. Controllers can keep using `HttpSession` the exact same way in both models.
 
-## 2. Khi chỉ dùng servlet container
+## 2. When Using Only the Servlet Container
 
-Nếu ứng dụng không cài đặt Spring Session, servlet container (ví dụ Tomcat, Jetty hoặc một container tương thích Servlet khác) thường cung cấp session manager mặc định. Khi request gọi `getSession()`, container tạo hoặc khôi phục session và quản lý vòng đời của nó.
+If the application does not install Spring Session, the Servlet container (such as Tomcat, Jetty, or another Servlet-compatible container) typically provides a default session manager. When a request calls `getSession()`, the container creates or restores a session and manages its lifecycle.
 
-Trong cấu hình mặc định phổ biến, dữ liệu session nằm trong bộ nhớ của tiến trình container. Container ánh xạ session ID nhận từ client sang đối tượng session tương ứng trong bộ nhớ. Cookie mặc định thường mang tên `JSESSIONID`; cookie này mang ID, không chứa toàn bộ attributes của session.
+In the common default configuration, session data resides in the container process's memory. The container maps the session ID received from the client to the corresponding session object in memory. The default cookie is typically named `JSESSIONID`; this cookie carries the ID, not all session attributes.
 
 ```mermaid
 sequenceDiagram
-    participant C as Trình duyệt
+    participant C as Browser
     participant T as Servlet container
-    participant A as Ứng dụng
-    C->>T: Request kèm JSESSIONID
-    T->>T: Session manager tìm session trong container
+    participant A as Application
+    C->>T: Request with JSESSIONID
+    T->>T: Session manager finds session in container
     T->>A: HttpServletRequest
     A->>T: getSession() / setAttribute()
-    T->>T: Cập nhật session do container quản lý
+    T->>T: Update container-managed session
     T-->>C: Response
 ```
 
-Mô hình này đơn giản và phù hợp với ứng dụng chạy một instance hoặc chấp nhận cơ chế quản lý session riêng của container. Tuy nhiên, nếu load balancer phân phối hai request liên tiếp đến hai instance độc lập, instance thứ hai thường không có dữ liệu session nằm trong bộ nhớ instance thứ nhất.
+This model is simple and fits single-instance applications or deployments that accept the container's own session management. However, if a load balancer distributes two consecutive requests to two independent instances, the second instance usually lacks session data sitting in the first instance's memory.
 
-Một số servlet container hỗ trợ lưu session xuống đĩa, sao chép session trong cụm hoặc tích hợp một cơ chế clustering riêng. Những khả năng đó phụ thuộc container và cấu hình triển khai. Không nên mặc định mọi container đều tự chia sẻ session giữa các instance.
+Some Servlet containers support persisting sessions to disk, replicating sessions across a cluster, or integrating a dedicated clustering mechanism. Those capabilities depend on the container and deployment configuration. Do not assume every container automatically shares sessions across instances.
 
-## 3. Khi dùng Spring Session trong ứng dụng Servlet
+## 3. When Using Spring Session in a Servlet Application
 
-Spring Session thay thế phần quản lý dữ liệu session phía sau API Servlet. `SessionRepositoryFilter` là điểm tích hợp chính. Filter này bọc `HttpServletRequest` và `HttpServletResponse`; request wrapper cung cấp cách truy cập `HttpSession` được Spring Session quản lý.
+Spring Session replaces session data management behind the Servlet API. `SessionRepositoryFilter` is the primary integration point. This filter wraps `HttpServletRequest` and `HttpServletResponse`; the request wrapper provides access to an `HttpSession` managed by Spring Session.
 
-Khi ứng dụng gọi `request.getSession()`, wrapper làm việc với `SessionRepository` để tạo hoặc khôi phục một đối tượng `Session`. Các thao tác trên `HttpSession` được ánh xạ sang đối tượng session đó. Khi cần lưu thay đổi, Spring Session ghi dữ liệu qua repository đã cấu hình.
+When the application calls `request.getSession()`, the wrapper works with `SessionRepository` to create or restore a `Session` object. Operations on `HttpSession` are mapped to that session object. When changes need to be saved, Spring Session writes data through the configured repository.
 
 ```mermaid
 sequenceDiagram
-    participant C as Trình duyệt
+    participant C as Browser
     participant F as SessionRepositoryFilter
     participant R as SessionRepository
-    participant A as Ứng dụng Servlet
-    participant D as Redis hoặc JDBC
-    C->>F: Request kèm session cookie
-    F->>R: Tìm session theo ID
-    R->>D: Đọc dữ liệu phiên
-    D-->>R: Session hoặc không tìm thấy
-    R-->>F: Đối tượng Session
-    F->>A: Request wrapper và HttpSession
-    A->>F: Đọc/ghi attributes
-    F->>R: Lưu thay đổi khi cần
-    R->>D: Ghi session
-    F-->>C: Response và session ID
+    participant A as Servlet Application
+    participant D as Redis or JDBC
+    C->>F: Request with session cookie
+    F->>R: Look up session by ID
+    R->>D: Read session data
+    D-->>R: Session or not found
+    R-->>F: Session object
+    F->>A: Request wrapper and HttpSession
+    A->>F: Read/write attributes
+    F->>R: Save changes when needed
+    R->>D: Write session
+    F-->>C: Response and session ID
 ```
 
-Điểm quan trọng là `HttpSession` vẫn là giao diện lập trình của ứng dụng, nhưng dữ liệu không còn do session manager mặc định của container làm nguồn chính. Repository có thể dùng Redis hoặc JDBC, nên nhiều instance ứng dụng có thể đọc cùng dữ liệu phiên nếu được cấu hình dùng chung kho và cùng cách diễn giải session.
+The key point is that `HttpSession` remains the application's programming interface, while the container's default session manager is no longer the primary source of truth. The repository can use Redis or JDBC, allowing multiple application instances to read the same session data when configured to share the store and interpret sessions identically.
 
-Trong cấu hình Spring Boot tiêu chuẩn, dependency Spring Session phù hợp và thông tin kết nối kho dữ liệu thường đủ để Boot cấu hình repository cùng filter. Ví dụ với Redis:
+In standard Spring Boot setups, adding the appropriate Spring Session dependency and data store connection properties is usually enough for Boot to configure the repository and filter. Example with Redis:
 
 ```java
 @Configuration
 @EnableRedisHttpSession
 class SessionConfiguration {
-    // Cần có RedisConnectionFactory được cấu hình.
+    // Requires a configured RedisConnectionFactory.
 }
 ```
 
-Đây là cách bật Spring Session Redis ở mức Spring Session. Trong ứng dụng Boot đã dùng auto-configuration tương ứng, thường không cần thêm annotation này. Chỉ chọn một cơ chế cấu hình để tránh đăng ký trùng repository hoặc filter.
+This is how Spring Session Redis is enabled at the Spring Session level. In a Boot application already using the corresponding auto-configuration, this annotation is normally unnecessary. Choose only one configuration mechanism to avoid duplicate repository or filter registration.
 
-## 4. So sánh hai mô hình
+## 4. Comparing the Two Models
 
-| Khía cạnh | HttpSession do container quản lý | HttpSession do Spring Session quản lý |
+| Aspect | Container-managed HttpSession | Spring Session-managed HttpSession |
 |---|---|---|
-| API controller | `HttpSession` | `HttpSession` |
-| Thành phần quản lý dữ liệu | Session manager của servlet container | `SessionRepository` của Spring Session |
-| Nơi lưu phổ biến | Bộ nhớ của tiến trình container | Redis, JDBC hoặc repository được hỗ trợ |
-| Phạm vi chia sẻ | Thường gắn với một container; clustering tùy nhà cung cấp | Có thể chia sẻ giữa nhiều instance cùng dùng kho và cấu hình tương thích |
-| Session ID | Thường do container quản lý, cookie mặc định thường là `JSESSIONID` | Do Spring Session/repository quản lý; cookie mặc định thường là `SESSION` |
-| Vòng đời và lưu trữ | Theo session manager và cấu hình container | Theo repository, TTL và cấu hình Spring Session |
-| Đăng xuất | Vô hiệu hóa session trong container | Vô hiệu hóa session và xóa dữ liệu qua repository |
-| Vận hành | Phụ thuộc container, memory và clustering | Phụ thuộc thêm kho dữ liệu, kết nối, serializer, TTL và giám sát |
+| Controller API | `HttpSession` | `HttpSession` |
+| Data management component | Servlet container's session manager | Spring Session's `SessionRepository` |
+| Common storage location | Container process memory | Redis, JDBC, or supported repository |
+| Sharing scope | Typically tied to a single container; clustering is vendor-dependent | Can be shared across multiple instances using compatible store and configuration |
+| Session ID | Typically managed by container; default cookie is usually `JSESSIONID` | Managed by Spring Session/repository; default cookie is usually `SESSION` |
+| Lifecycle and storage | Controlled by session manager and container configuration | Controlled by repository, TTL, and Spring Session configuration |
+| Logout | Invalidates session inside container | Invalidates session and deletes data via repository |
+| Operations | Depends on container, memory, and clustering | Also depends on data store, connections, serializer, TTL, and monitoring |
 
-Tên cookie trong bảng là giá trị mặc định phổ biến, không phải một phần bắt buộc của hợp đồng `HttpSession`. Spring Session có thể được cấu hình dùng tên cookie khác, kể cả `JSESSIONID`, nếu cần tương thích với hệ thống hiện có. Dù dùng tên cookie nào, phải xác định rõ thành phần nào đang đọc ID và repository nào đang quản lý dữ liệu tương ứng.
+The cookie names in the table are common defaults, not a mandatory part of the `HttpSession` contract. Spring Session can be configured to use a different cookie name, including `JSESSIONID`, if compatibility with an existing system is needed. Regardless of cookie name, clearly identify which component reads the ID and which repository manages the corresponding data.
 
-## 5. Cookie và session ID không cho biết nơi lưu dữ liệu
+## 5. Cookies and Session IDs Do Not Reveal Where Data Is Stored
 
-Cookie chỉ là cách trình duyệt gửi lại một định danh phiên. Khi dùng container mặc định, cookie thường là `JSESSIONID`. Khi dùng Spring Session, cookie mặc định thường là `SESSION`, được tạo và phân giải bởi `HttpSessionIdResolver` (mặc định dùng cookie resolver).
+A cookie is merely how the browser sends back a session identifier. With the default container, the cookie is typically `JSESSIONID`. With Spring Session, the default cookie is typically `SESSION`, generated and resolved by `HttpSessionIdResolver` (defaulting to a cookie resolver).
 
-Luồng cookie của Spring Session có thể được cấu hình bằng `CookieSerializer`. Ví dụ đổi tên cookie Spring Session thành `JSESSIONID`:
+Spring Session's cookie flow can be customized with `CookieSerializer`. Example renaming Spring Session's cookie to `JSESSIONID`:
 
 ```java
 @Bean
@@ -130,32 +130,32 @@ DefaultCookieSerializer cookieSerializer() {
 }
 ```
 
-Ví dụ này minh họa cấu hình cookie serializer cho Spring Session. Trong thực tế, chỉ bật `Secure` khi ứng dụng được truy cập qua HTTPS; nếu chạy sau reverse proxy, cần cấu hình forwarded headers và scheme một cách đáng tin cậy để ứng dụng nhận biết đúng request gốc là HTTPS. `HttpOnly` giúp JavaScript phía trình duyệt không đọc cookie; `SameSite` cần được chọn theo luồng điều hướng và yêu cầu cross-site của ứng dụng.
+This example illustrates configuring a cookie serializer for Spring Session. In practice, enable `Secure` only when the application is accessed over HTTPS; if running behind a reverse proxy, configure forwarded headers and scheme reliably so the application accurately recognizes original HTTPS requests. `HttpOnly` prevents browser-side JavaScript from reading the cookie; `SameSite` must be chosen according to navigation flows and cross-site requirements.
 
-Đổi tên cookie thành `JSESSIONID` không biến repository Spring Session thành session manager của container. Tên cookie chỉ là tên trường trong HTTP. Cơ chế tìm ID và nơi lưu session vẫn do `HttpSessionIdResolver` và `SessionRepository` quyết định.
+Renaming the cookie to `JSESSIONID` does not turn the Spring Session repository into the container's session manager. The cookie name is just an HTTP field name. The ID lookup mechanism and session storage location are still determined by `HttpSessionIdResolver` and `SessionRepository`.
 
-Khi container session và Spring Session cùng tồn tại trong một ứng dụng, tránh để cả hai cơ chế sử dụng cùng cookie name mà không có kế hoạch rõ ràng. Nếu hai thành phần cùng ghi cookie `JSESSIONID`, một response có thể ghi đè giá trị của thành phần kia hoặc request tiếp theo bị giải mã theo repository sai. Nếu cần chuyển đổi, hãy lên kế hoạch cutover, chọn một nguồn session duy nhất và xác định cách xử lý session ID cũ.
+When container sessions and Spring Session coexist in one application, avoid letting both mechanisms use the same cookie name without a clear plan. If two components both write a `JSESSIONID` cookie, one response can overwrite the other's value or the next request can be decoded by the wrong repository. When migrating, plan a cutover, pick a single source of session truth, and define how old session IDs are handled.
 
-## 6. Filter phải chạy trước thành phần truy cập session
+## 6. Filter Must Run Before Session-Accessing Components
 
-`SessionRepositoryFilter` cần bọc request trước khi các filter hoặc thành phần khác gọi `getSession()`. Nếu một filter xác thực, logging, audit hoặc custom filter tạo session trước khi request đi qua Spring Session, servlet container có thể tạo một session native. Khi đó request có thể đồng thời mang một session do container quản lý và một session do Spring Session quản lý.
+`SessionRepositoryFilter` must wrap the request before other filters or components call `getSession()`. If an authentication, logging, audit, or custom filter creates a session before the request passes through Spring Session, the Servlet container may create a native session. The request can then simultaneously carry a container-managed session and a Spring Session-managed session.
 
-Hậu quả có thể gồm:
+Consequences may include:
 
-- Container phát `JSESSIONID` trong khi Spring Session phát `SESSION`.
-- Một filter đọc attributes từ session container, còn controller đọc attributes từ session Spring Session.
-- Đăng xuất chỉ vô hiệu hóa một session, khiến session còn lại tiếp tục tồn tại.
-- Session native tiêu tốn bộ nhớ container dù ứng dụng dự định lưu toàn bộ phiên trong Redis hoặc JDBC.
+- Container issues `JSESSIONID` while Spring Session issues `SESSION`.
+- A filter reads attributes from the container session, while controllers read attributes from the Spring Session session.
+- Logout invalidates only one session, leaving the other active.
+- Native sessions consume container memory even though the application intends to store all sessions in Redis or JDBC.
 
-Spring Boot tự đăng ký filter với thứ tự phù hợp khi dùng auto-configuration. Nếu đăng ký thủ công hoặc có filter registration tùy chỉnh, cần bảo đảm `springSessionRepositoryFilter` chạy trước mọi filter truy cập `HttpSession`. Cũng cần tránh gọi `request.getSession()` trong code chạy trước filter, chẳng hạn một listener hoặc filter tự viết được đăng ký sai thứ tự.
+Spring Boot auto-registers the filter in the right order when using auto-configuration. If registering manually or customizing filter registration, ensure `springSessionRepositoryFilter` runs before every filter that accesses `HttpSession`. Also avoid calling `request.getSession()` in code running before the filter, such as a misordered custom listener or filter.
 
-Một dấu hiệu chẩn đoán là log hoặc response xuất hiện cả cookie `JSESSIONID` và `SESSION` trong khi ứng dụng chỉ dự định dùng Spring Session. Đây không phải lúc nào cũng là lỗi (ứng dụng có thể cố ý có hai cơ chế độc lập), nhưng cần kiểm tra thứ tự filter và nơi tạo session trước khi kết luận.
+A diagnostic clue is seeing both `JSESSIONID` and `SESSION` cookies in logs or responses when the application only intends to use Spring Session. This is not always an error (an application could intentionally run two independent mechanisms), but you must check filter order and where sessions are created before drawing conclusions.
 
-## 7. API HttpSession được giữ lại, nhưng nguồn dữ liệu thay đổi
+## 7. HttpSession API Is Preserved, but the Data Source Changes
 
-Các thao tác phổ biến như `getAttribute`, `setAttribute`, `removeAttribute`, `getId`, `getCreationTime`, `getLastAccessedTime`, `setMaxInactiveInterval` và `invalidate` vẫn thuộc API `HttpSession`. Mã nghiệp vụ thông thường không cần biết session được lưu trong container hay repository.
+Common operations such as `getAttribute`, `setAttribute`, `removeAttribute`, `getId`, `getCreationTime`, `getLastAccessedTime`, `setMaxInactiveInterval`, and `invalidate` remain part of the `HttpSession` API. Normal business code does not need to know whether the session is stored in the container or a repository.
 
-Ví dụ đăng xuất:
+Logout example:
 
 ```java
 @PostMapping("/logout")
@@ -168,22 +168,22 @@ public String logout(HttpServletRequest request) {
 }
 ```
 
-Khi dùng container mặc định, `invalidate()` vô hiệu hóa session do container quản lý. Khi request đã được bọc bởi Spring Session, thao tác này được chuyển thành việc vô hiệu hóa session Spring Session và xóa dữ liệu tương ứng khỏi repository theo implementation. Response cũng cần xóa cookie ID thông qua resolver để trình duyệt ngừng gửi ID cũ.
+With the default container, `invalidate()` invalidates the container-managed session. When the request is wrapped by Spring Session, this operation translates into invalidating the Spring Session session and deleting the corresponding data from the repository according to its implementation. The response also needs to clear the ID cookie through the resolver so the browser stops sending the old ID.
 
-Không nên chỉ xóa cookie ở trình duyệt mà bỏ qua việc thu hồi session phía máy chủ. Nếu dữ liệu phiên vẫn tồn tại và ID bị lộ, phiên có thể tiếp tục được sử dụng bởi client khác. Ngược lại, sau khi repository đã xóa session, cookie cũ gửi lại không thể khôi phục dữ liệu phiên đã bị thu hồi.
+Do not merely delete the browser cookie while skipping server-side session revocation. If session data still exists and the ID was exposed, the session can still be reused by another client. Conversely, once the repository deletes the session, resending an old cookie cannot restore the revoked session data.
 
-## 8. Thời hạn phiên và cách hết hạn
+## 8. Session Lifetime and Expiration Mechanisms
 
-Với session do container quản lý, timeout thường được cấu hình trong ứng dụng hoặc qua cấu hình của container. Với Spring Session, thời hạn không hoạt động được lưu trên session và repository hiện thực hóa chính sách hết hạn. Redis có thể dùng TTL cho key; JDBC lưu thông tin hết hạn và có cơ chế dọn bản ghi cũ.
+With container-managed sessions, timeout is usually configured in the application or through container settings. With Spring Session, the inactivity interval is stored on the session and the repository enforces the expiration policy. Redis can use key TTL; JDBC stores expiration metadata and uses a cleanup mechanism for stale records.
 
-Đặt `maxInactiveInterval` qua API Servlet:
+Setting `maxInactiveInterval` via the Servlet API:
 
 ```java
 HttpSession session = request.getSession();
-session.setMaxInactiveInterval(30 * 60); // 30 phút, đơn vị giây
+session.setMaxInactiveInterval(30 * 60); // 30 minutes, in seconds
 ```
 
-Hoặc đặt timeout mặc định cho Spring Session qua cấu hình Boot phù hợp với phiên bản:
+Or set the default timeout for Spring Session via Boot configuration matching your version:
 
 ```yaml
 spring:
@@ -191,28 +191,28 @@ spring:
     timeout: 30m
 ```
 
-Cookie max-age và session timeout là hai giá trị riêng. Cookie có thể còn nằm trong trình duyệt sau khi session đã hết hạn ở repository; request kế tiếp gửi ID cũ nhưng Spring Session không tìm thấy session hợp lệ. Ngược lại, cookie có thể hết hạn trước khi dữ liệu session bị dọn vật lý. Logic xác thực phải dựa vào session hợp lệ và trạng thái bảo mật phía máy chủ, không chỉ dựa vào việc cookie còn tồn tại.
+Cookie max-age and session timeout are two separate values. A cookie may still reside in the browser after the session has expired in the repository; the next request sends the old ID, but Spring Session finds no valid session. Conversely, a cookie may expire before session data is physically purged. Authentication logic must rely on a valid session and server-side security state, not merely the presence of a cookie.
 
-## 9. Chuyển từ container session sang Spring Session
+## 9. Migrating from Container Sessions to Spring Session
 
-Khi thêm Spring Session vào một ứng dụng đang chạy, không nên giả định các session hiện có trong bộ nhớ container tự động được chuyển sang Redis hoặc JDBC. Spring Session cần tìm session trong repository của nó. Một ID do container phát trước đó không tự động có bản ghi tương ứng trong repository mới.
+When adding Spring Session to an existing running application, do not assume sessions currently in container memory are automatically transferred to Redis or JDBC. Spring Session must find sessions in its repository. An ID previously issued by the container does not automatically have a matching record in the new repository.
 
-Một kế hoạch chuyển đổi thường gồm:
+A migration plan typically includes:
 
-1. Chọn thời điểm chuyển đổi và xác định có chấp nhận người dùng đăng nhập lại hay cần cơ chế di trú phiên.
-2. Chọn cookie name cho Spring Session. Có thể giữ tên `JSESSIONID` để giảm thay đổi phía client, nhưng phải bảo đảm không có hai thành phần cùng quản lý cookie đó.
-3. Cấu hình repository và kết nối dùng chung cho tất cả instance.
-4. Đặt filter đúng thứ tự để mọi thành phần dùng cùng một nguồn session.
-5. Triển khai đồng bộ cấu hình và kiểm thử đăng nhập, request tiếp theo, đăng xuất và chuyển request giữa các instance.
-6. Theo dõi số lượng session, lỗi đọc/ghi repository, tỷ lệ session không tìm thấy và lỗi kết nối trong giai đoạn chuyển đổi.
+1. Choosing a cutover window and deciding whether to accept user re-login or build a session migration mechanism.
+2. Choosing the cookie name for Spring Session. You can keep `JSESSIONID` to minimize client-side changes, provided two components do not manage that cookie simultaneously.
+3. Configuring the shared repository and connectivity for all instances.
+4. Ordering filters properly so every component uses the same session source.
+5. Deploying configuration consistently and testing login, subsequent requests, logout, and cross-instance routing.
+6. Monitoring session counts, repository read/write errors, session-not-found rates, and connection errors during cutover.
 
-Nếu cần giữ các phiên đang hoạt động, phải thiết kế quá trình di trú có kiểm soát, bao gồm ánh xạ ID, attributes, thời hạn và định dạng dữ liệu. Không thể chỉ đổi cookie name rồi kỳ vọng container session cũ xuất hiện trong Redis/JDBC.
+If active sessions must be preserved, design a controlled migration process covering ID mapping, attributes, timeouts, and data formats. You cannot simply change the cookie name and expect old container sessions to appear in Redis/JDBC.
 
-## 10. Sự kiện vòng đời và listener
+## 10. Lifecycle Events and Listeners
 
-Khi dùng session manager mặc định, ứng dụng có thể đăng ký các listener Servlet như `HttpSessionListener` để nhận sự kiện tạo và hủy session do container phát. Đây là sự kiện của session manager container.
+When using the default session manager, applications can register Servlet listeners like `HttpSessionListener` to receive container-emitted creation and destruction events. Those are events from the container's session manager.
 
-Khi Spring Session quản lý dữ liệu, vòng đời session gắn với repository. Spring Session có thể phát các application event như `SessionCreatedEvent`, `SessionDeletedEvent` và `SessionExpiredEvent` tùy implementation và cấu hình. Ứng dụng có thể lắng nghe bằng Spring event listener:
+When Spring Session manages the data, session lifecycle is bound to the repository. Spring Session can emit application events such as `SessionCreatedEvent`, `SessionDeletedEvent`, and `SessionExpiredEvent` depending on implementation and configuration. Applications can listen using Spring event listeners:
 
 ```java
 @Component
@@ -220,61 +220,61 @@ class SessionLifecycleListener {
 
     @EventListener
     public void onCreated(SessionCreatedEvent event) {
-        // Ghi nhận phiên mới; tránh log session ID dạng rõ.
+        // Record new session; avoid logging raw session IDs.
     }
 
     @EventListener
     public void onExpired(SessionExpiredEvent event) {
-        // Xử lý nghiệp vụ phù hợp khi phiên hết hạn.
+        // Perform appropriate business handling when session expires.
     }
 }
 ```
 
-Việc nhận sự kiện xóa hoặc hết hạn phụ thuộc repository. Ví dụ với Redis, việc phát hiện key hết hạn và thông báo về ứng dụng liên quan đến keyspace notifications và message listener; môi trường Redis cần cho phép cấu hình tương ứng. Với JDBC, sự kiện có thể gắn với đường đi xóa session do Spring Session thực hiện; việc dọn dữ liệu cũ theo lịch không nên bị hiểu nhầm là một callback nghiệp vụ đảm bảo chạy đúng một lần cho mọi session.
+Receiving deletion or expiration events depends on the repository. For instance with Redis, detecting expired keys and notifying the application relies on keyspace notifications and message listeners; the Redis environment must permit the corresponding configuration. With JDBC, events can be tied to Spring Session's deletion path; scheduled cleanup of stale records should not be mistaken for a guaranteed exactly-once business callback for every session.
 
-Nếu ứng dụng cần tương thích với listener Servlet cũ, Spring Session cung cấp adapter để chuyển một số sự kiện Spring Session sang API `HttpSessionListener`. Cần cấu hình adapter và xác minh repository thực sự phát các event cần thiết. Không giả định `HttpSessionListener` của container tự động nhận đầy đủ các sự kiện từ một kho Redis dùng chung.
+If the application needs compatibility with legacy Servlet listeners, Spring Session provides an adapter to translate certain Spring Session events into the `HttpSessionListener` API. Configure the adapter and verify the repository actually publishes the required events. Do not assume the container's `HttpSessionListener` automatically receives all events from a shared Redis store.
 
-Sự kiện vòng đời phù hợp cho audit, cập nhật chỉ số hoặc dọn dữ liệu phụ trợ. Với nghiệp vụ quan trọng, listener cần xử lý lặp an toàn, có log và có khả năng phục hồi; không nên coi một event hết hạn là cơ chế giao dịch đảm bảo thực thi chính xác một lần.
+Lifecycle events fit auditing, metric updates, or secondary data cleanup. For critical business logic, listeners must be idempotent, logged, and resilient; never treat an expiration event as a transactional mechanism guaranteeing strictly once execution.
 
-## 11. Nhiều instance và tính đồng thời
+## 11. Multiple Instances and Concurrency
 
-Với container session cục bộ, hai instance có thể có hai bản session riêng cho cùng một người dùng nếu không có clustering hoặc replication. Sticky session có thể khiến request thường quay về cùng instance, nhưng khi instance chết, được thay thế hoặc load balancer đổi định tuyến, dữ liệu cục bộ có thể không còn truy cập được.
+With local container sessions, two instances can hold two separate sessions for the same user if there is no clustering or replication. Sticky sessions may route requests back to the same instance most of the time, but when an instance dies, is replaced, or the load balancer reroutes, local data can become inaccessible.
 
-Với Spring Session và repository dùng chung, request đến instance A có thể tạo hoặc cập nhật session trong Redis/JDBC; request tiếp theo đến instance B dùng cùng session ID để đọc dữ liệu từ repository. Đây là cơ sở để mở rộng ngang và giảm phụ thuộc vào bộ nhớ của một instance.
+With Spring Session and a shared repository, a request hitting instance A can create or update a session in Redis/JDBC; the next request hitting instance B uses the same session ID to read data from the repository. This forms the basis for horizontal scaling and reduces dependence on a single instance's memory.
 
 ```mermaid
 flowchart LR
-    C[Trình duyệt] --> LB[Load balancer]
+    C[Browser] --> LB[Load balancer]
     LB --> A[Instance A\nSessionRepositoryFilter]
     LB --> B[Instance B\nSessionRepositoryFilter]
-    A <--> R[(Redis hoặc JDBC\nrepository dùng chung)]
+    A <--> R[(Redis or JDBC\nshared repository)]
     B <--> R
 ```
 
-Repository dùng chung không tự giải quyết mọi xung đột cập nhật. Hai request đồng thời có thể cùng đọc một giá trị attribute rồi ghi hai giá trị mới; kết quả có thể là lost update. Servlet API cũng không làm cho các object mutable lưu trong session trở nên thread-safe. Nếu nhiều request cập nhật cùng dữ liệu, cần thiết kế đồng bộ, thao tác nguyên tử hoặc chuyển dữ liệu nghiệp vụ cạnh tranh cao sang kho có transaction phù hợp.
+A shared repository does not automatically solve all update conflicts. Two concurrent requests can read the same attribute value and write two new values; the outcome can be a lost update. Nor does the Servlet API make mutable objects stored in the session thread-safe. If multiple requests update the same data, design synchronization, atomic operations, or move high-contention business data to a store with appropriate transactions.
 
-## 12. Kiểm thử để xác nhận ứng dụng đang dùng đúng session
+## 12. Testing to Confirm the Application Uses the Right Session
 
-Một kiểm thử controller chạy thành công chưa đủ để chứng minh session được lưu đúng nơi. Nên kiểm tra cả API và nơi lưu trữ.
+A passing controller test is not enough to prove sessions are stored in the right place. Test both the API and the storage backend.
 
-**Kiểm thử với container session:** tạo session, ghi attribute, gửi request tiếp theo qua cùng container và xác nhận attribute được đọc lại. Nếu ứng dụng chạy nhiều instance, kiểm tra hành vi khi request được chuyển đến instance khác và xác nhận clustering/replication có được cấu hình hay không.
+**Testing with container sessions:** create a session, write an attribute, send the next request to the same container, and confirm the attribute is read back. If running multiple instances, test behavior when requests route to another instance and verify whether clustering/replication is configured.
 
-**Kiểm thử với Spring Session:**
+**Testing with Spring Session:**
 
-1. Gửi request tạo session và kiểm tra cookie do Spring Session phát.
-2. Xác nhận dữ liệu được ghi vào repository Redis hoặc JDBC.
-3. Gửi request tiếp theo kèm cookie và xác nhận attribute được khôi phục.
-4. Gửi request đến instance khác và xác nhận vẫn đọc được cùng session.
-5. Gọi `invalidate()` và xác nhận repository không còn session hợp lệ, đồng thời response xóa cookie.
-6. Chờ quá TTL trong môi trường kiểm thử và xác nhận session hết hạn.
-7. Kiểm tra không có filter nào tạo container session trước `SessionRepositoryFilter`.
+1. Send a request that creates a session and check the cookie issued by Spring Session.
+2. Confirm data is written to the Redis or JDBC repository.
+3. Send a follow-up request with the cookie and confirm attributes are restored.
+4. Send a request to another instance and confirm it still reads the same session.
+5. Call `invalidate()` and confirm the repository no longer holds a valid session while the response deletes the cookie.
+6. Wait past TTL in a test environment and confirm the session expires.
+7. Verify no filter creates a container session before `SessionRepositoryFilter`.
 
-Khi chuyển đổi, nên kiểm tra response header `Set-Cookie`, cookie được gửi ở request tiếp theo, log của filter và dữ liệu trong kho. Nếu thấy cả `JSESSIONID` và `SESSION`, hãy xác định cookie nào thuộc container, cookie nào thuộc Spring Session và thành phần nào đã tạo chúng.
+During migration, inspect `Set-Cookie` response headers, cookies sent in subsequent requests, filter logs, and data in the store. If both `JSESSIONID` and `SESSION` appear, identify which belongs to the container, which belongs to Spring Session, and which component created them.
 
-## 13. Khi nào chọn mỗi mô hình?
+## 13. When to Choose Each Model?
 
-Session do container quản lý phù hợp với ứng dụng nhỏ, triển khai đơn instance hoặc môi trường đã có cơ chế clustering của container được vận hành và kiểm thử đầy đủ. Cách này có ít thành phần hạ tầng hơn, nhưng phạm vi chia sẻ và khả năng phục hồi phụ thuộc container.
+Container-managed sessions suit small applications, single-instance deployments, or environments with thoroughly operated and tested container clustering. This approach requires fewer infrastructure components, though sharing scope and resilience depend on the container.
 
-Spring Session phù hợp khi cần giữ API `HttpSession` nhưng muốn lưu phiên trong kho dùng chung, triển khai nhiều instance độc lập hoặc kiểm soát session bằng Redis/JDBC. Mô hình này bổ sung yêu cầu vận hành cho kho dữ liệu, kết nối, serializer, TTL, cookie và theo dõi lỗi.
+Spring Session suits scenarios where you want to keep the `HttpSession` API while storing sessions in a shared store, deploying multiple independent instances, or managing sessions via Redis/JDBC. This model adds operational requirements for the data store, connectivity, serializers, TTL, cookies, and error monitoring.
 
-Khi thiết kế, hãy trả lời rõ ba câu hỏi: API nào mà controller sử dụng, thành phần nào tạo và phân giải session ID, và kho nào là nguồn dữ liệu chính của session. Nếu cả ba câu trả lời nhất quán giữa mọi instance, ứng dụng sẽ tránh được phần lớn lỗi do trộn session của container với session do Spring Session quản lý.
+During design, clearly answer three questions: which API controllers use, which component generates and resolves session IDs, and which store is the primary source of session data. If all three answers remain consistent across every instance, the application will avoid most bugs caused by mixing container sessions with Spring Session-managed sessions.

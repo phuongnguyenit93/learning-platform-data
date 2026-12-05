@@ -1,31 +1,31 @@
-# Xử lý eventual consistency và thay đổi ngoài ứng dụng
+# Handling Eventual Consistency and External Changes
 
-## 1. Một thay đổi đúng ở LDAP nhưng ứng dụng vẫn hiển thị dữ liệu cũ
+## 1. A Valid LDAP Change Still Shows Stale Data in the Application
 
-Giả sử doanh nghiệp quản lý nhân viên bằng LDAP và sử dụng ứng dụng Spring Boot để quản lý workspace. Hệ thống có một directory có replica, một cache hồ sơ và một database chứa bản chiếu (projection) của thông tin nhân viên.
+Suppose an enterprise manages employees in LDAP and uses a Spring Boot application to manage workspaces. The system includes an LDAP directory with a replica, a profile cache, and a database holding an employee projection.
 
-Vào lúc 10:00, quản trị viên dùng công cụ IdM bên ngoài ứng dụng để đổi email nhân viên Lan từ **lan-old@example.org** sang **lan@example.org**. LDAP server nhận thao tác thành công. Tuy nhiên:
+At 10:00, an administrator uses an external IdM tool outside the application to change employee Lan's email from **lan-old@example.org** to **lan@example.org**. The LDAP server accepts the operation. However:
 
-- Replica mà ứng dụng đang đọc chưa nhận thay đổi.
-- Cache trong Spring Boot còn giữ email cũ.
-- Tác vụ đồng bộ chưa chạy tới bản ghi này nên PostgreSQL cũng chưa cập nhật.
-- Người dùng mở trang hồ sơ lúc 10:01 và vẫn nhìn thấy địa chỉ cũ.
+- The replica that the application reads from has not yet received the change.
+- The Spring Boot cache still holds the old email.
+- The sync job has not reached this record yet, so PostgreSQL is not updated either.
+- The user opens the profile page at 10:01 and still sees the old address.
 
-Không có thành phần nào nhất thiết hỏng trong tình huống đó. Các hệ thống chỉ **quan sát cùng một thay đổi tại các thời điểm khác nhau**. Đây là một ví dụ của **eventual consistency**: nếu các thay đổi ngừng xảy ra và mọi cơ chế truyền, làm mới, đối soát tiếp tục hoạt động thành công, các bản sao cuối cùng có thể hội tụ về trạng thái được nguồn dữ liệu có thẩm quyền công bố.
+Nothing is necessarily broken in that scenario. The systems are simply **observing the same change at different times**. This is an example of **eventual consistency**: if updates stop occurring and all propagation, refresh, and reconciliation mechanisms keep working, copies will eventually converge toward the state published by the authoritative source.
 
-Nhưng **eventual consistency không có nghĩa là chấp nhận dữ liệu cũ vô hạn**. Người thiết kế phải xác định loại dữ liệu, độ trễ được phép, cách phát hiện thay đổi từ bên ngoài và cách bảo vệ thao tác nhạy cảm khi không xác minh được trạng thái mới.
+Yet **eventual consistency does not mean tolerating unbounded staleness**. Designers must specify each data category, allowed lag, how external changes are detected, and how sensitive operations are protected when fresh state cannot be verified.
 
-Trong chương **Thiết kế ứng dụng** của **Spring LDAP**, bài học tập trung vào các ranh giới nhất quán khi làm việc với **DN, schema, filter và entry** qua **ContextSource**, **LdapTemplate**, **LdapClient** hoặc ODM. Ví dụ dùng Java 17 và OpenLDAP để minh họa; quy tắc triển khai cần điều chỉnh theo topology và schema thật.
+In the **Application Design** chapter of **Spring LDAP**, this lesson focuses on consistency boundaries when working with **DNs, schemas, filters, and entries** via **ContextSource**, **LdapTemplate**, **LdapClient**, or ODM. Examples use Java 17 and OpenLDAP; deployment rules must be adapted to your real topology and schema.
 
-## 2. Phân biệt các tầng có thể chứa trạng thái cũ
+## 2. Distinguishing Layers That Can Hold Stale State
 
 ~~~mermaid
 flowchart LR
-    ADMIN["IdM / quản trị viên bên ngoài"]
-    PRIMARY[("LDAP nguồn ghi")]
+    ADMIN["IdM / external administrator"]
+    PRIMARY[("LDAP primary writer")]
     REPLICA[("LDAP replica")]
     READER["Spring LDAP adapter"]
-    CACHE["Cache hồ sơ"]
+    CACHE["Profile cache"]
     SYNC["Sync / reconciliation"]
     DB[("Application projection DB")]
     USE["Use case / REST"]
@@ -39,84 +39,84 @@ flowchart LR
     DB --> USE
 ~~~
 
-| Ranh giới | Dữ liệu có thể cũ ở đâu? | Cách làm mới thường gặp |
+| Boundary | Where Data Can Be Stale | Common Refresh Mechanisms |
 | --- | --- | --- |
-| **LDAP write → replica** | Bản sao directory chưa áp dụng thay đổi | Cơ chế replication của server; theo dõi lag và lựa chọn endpoint |
-| **LDAP → cache ứng dụng** | Kết quả tra cứu **cn/mail** còn trong TTL | Expire-after-write, invalidation, đọc lại |
-| **LDAP → projection SQL** | Batch đồng bộ, event hoặc checkpoint chưa xử lý | Incremental feed, polling, reconciliation |
-| **Projection → phiên/token** | Session chứa quyền được tính tại thời điểm cũ | Quy tắc revalidation, thu hồi session/token hoặc phiên ngắn |
-| **Ứng dụng → công cụ ngoài ứng dụng** | Thay đổi do app ghi chưa được hệ thống khác nhìn thấy | Cơ chế xác minh, phát event và SLA truyền dữ liệu |
+| **LDAP write → replica** | Directory replica has not applied the write yet | Server replication; lag monitoring and endpoint selection |
+| **LDAP → application cache** | **cn/mail** lookup results still within TTL | Expire-after-write, invalidation, re-read |
+| **LDAP → SQL projection** | Sync batch, event, or checkpoint not yet processed | Incremental feed, polling, reconciliation |
+| **Projection → session/token** | Session holds permissions computed at an earlier time | Revalidation rules, session/token revocation, or short sessions |
+| **Application → external tools** | App-written changes not yet visible to other systems | Verification mechanisms, event emission, and propagation SLAs |
 
-Một transaction SQL có thể bảo đảm nhất quán trong database của ứng dụng nhưng **không tự bao gồm LDAP, LDAP replica, cache hay message broker**. Một thao tác modify một entry LDAP có thể được server thực hiện nguyên tử ở phạm vi entry đó, nhưng không có transaction tự động bao trùm các hệ thống trên.
+An SQL transaction guarantees consistency within the application's database, but **does not automatically encompass LDAP, LDAP replicas, caches, or message brokers**. Modifying a single LDAP entry may be executed atomically by the server within that entry's scope, yet no automatic transaction spans all of these systems.
 
-**Điểm thiết kế quan trọng:** nếu một trường hợp sử dụng đọc từ projection thì nó đang đọc *dữ liệu quan sát được trước đây*, không mặc nhiên đọc trạng thái hiện tại của directory.
+**Key design point:** if a use case reads from a projection, it reads *previously observed data*, not necessarily the directory's current state.
 
-## 3. Xác định nguồn dữ liệu chính và bên có quyền sửa
+## 3. Identifying the Primary Data Source and Authorized Writers
 
-Hãy xây một **bản đồ quyền sở hữu dữ liệu** trước khi quyết định đồng bộ hai chiều. Ví dụ:
+Build a **data ownership map** before deciding on bidirectional synchronization. For example:
 
-| Trường / quy tắc | Nguồn ghi có thẩm quyền | Ứng dụng được làm gì? |
+| Field / Rule | Authoritative Write Source | What the Application May Do |
 | --- | --- | --- |
-| **uid**, định danh entry, trạng thái tài khoản | LDAP / IdM | Đọc, tham chiếu, phản ánh trạng thái |
-| **cn**, **mail** theo chính sách nhân sự | HR/IdM → LDAP | Hiển thị và cache trong giới hạn freshness |
-| Nhóm tổ chức LDAP | LDAP / IdM | Đọc làm dữ kiện cho policy, theo schema cụ thể |
-| **OWNER/EDITOR/VIEWER** trong workspace | Ứng dụng nghiệp vụ | Tự cập nhật theo aggregate và transaction của app |
-| Lịch sử đã thực hiện tác vụ | Ứng dụng / audit system | Giữ theo chính sách lưu trữ, không cascade xóa khi LDAP mất entry |
+| **uid**, entry identifier, account status | LDAP / IdM | Read, reference, reflect status |
+| **cn**, **mail** under HR policy | HR/IdM → LDAP | Display and cache within freshness bounds |
+| Organizational LDAP groups | LDAP / IdM | Read as policy facts according to the specific schema |
+| **OWNER/EDITOR/VIEWER** in workspaces | Business application | Update internally via app aggregates and transactions |
+| Operational action history | Application / audit system | Retain per retention policy; never cascade-delete when LDAP drops an entry |
 
-Nếu **mail** do IdM sở hữu nhưng ứng dụng vẫn cho phép sửa email, phải có lệnh ghi qua port được ủy quyền hoặc một quy trình gửi yêu cầu tới IdM. **Không sửa bản sao SQL rồi giả định nó sẽ luôn ghi ngược LDAP.**
+If IdM owns **mail** yet the application still allows editing email, there must be a write command through an authorized port or a workflow submitting a request to IdM. **Never update an SQL copy and assume it will always sync back to LDAP.**
 
-Khi hai hệ thống cùng được phép ghi một thuộc tính, phải định nghĩa chính sách xung đột:
+When two systems are both permitted to write an attribute, define a conflict policy:
 
-1. Bên nào có thẩm quyền cuối cùng?
-2. Có thể kiểm tra phiên bản/kỳ vọng trước khi ghi không?
-3. Các sự kiện có thể đến trùng hoặc sai thứ tự không?
-4. Làm thế nào ngăn thay đổi từ ứng dụng quay lại chính ứng dụng thành một lệnh ghi mới?
-5. Khi không đối chiếu được, có giữ bản ghi ở trạng thái cần xử lý thủ công không?
+1. Which system holds ultimate authority?
+2. Can we check an expected value/version before writing?
+3. Can events arrive duplicated or out of order?
+4. How do we prevent an app-originated change from looping back to the app as a new write command?
+5. When reconciliation cannot resolve a conflict, is the record flagged for manual review?
 
-Quy tắc “bản ghi đến sau sẽ thắng” thường sai nếu thứ tự nhận sự kiện khác thứ tự cập nhật ở nguồn.
+A "last write wins" rule is often wrong if event arrival order differs from source modification order.
 
-## 4. Tính tươi mới là hợp đồng của từng use case
+## 4. Freshness Is a Per-Use-Case Contract
 
-Thay vì nói “hệ thống eventual consistent”, hãy quy định **độ cũ tối đa được phép** cho từng hành vi:
+Instead of simply saying "the system is eventually consistent," define the **maximum allowed staleness** for each behavior:
 
-| Use case | Freshness contract minh họa | Khi không đáp ứng |
+| Use Case | Illustrative Freshness Contract | When Unmet |
 | --- | --- | --- |
-| Hiển thị tên nhân viên | Có thể cũ tối đa 5 phút | Hiển thị dữ liệu cũ hoặc nhãn đang làm mới |
-| Hiển thị email liên hệ | Có thể cũ 1 phút theo yêu cầu vận hành | Tải lại nguồn, tránh dùng email cũ cho hành động quan trọng |
-| Mời người mới vào workspace | Phải xác minh ID tài khoản ở nguồn đủ tin cậy | Hoãn hoặc báo lỗi tạm thời |
-| Kiểm tra quyền đọc tài liệu mật | Thu hồi quyền phải có hiệu lực trong SLA an ninh riêng | Từ chối khi không thể xác minh theo chính sách |
-| Xác thực mật khẩu | Dùng cơ chế bind/IdP hiện hành | Không dùng cache hồ sơ làm bằng chứng xác thực |
-| Lập báo cáo thống kê nhóm | Có thể dùng snapshot theo kỳ | Công bố thời điểm snapshot |
+| Display employee name | May lag up to 5 minutes | Show cached data or a refreshing indicator |
+| Display contact email | May lag up to 1 minute per ops policy | Reload source; avoid using stale email for critical actions |
+| Invite a new member to a workspace | Must verify account ID at a sufficiently trusted source | Defer or return a temporary error |
+| Check confidential document read access | Revocation must take effect within security SLA | Deny when unable to verify per policy |
+| Password authentication | Use current bind/IdP mechanism | Never use a profile cache as authentication evidence |
+| Generate group statistics report | May use a periodic snapshot | Publish the snapshot timestamp |
 
-Các thời gian trong bảng là **ví dụ**, không phải khuyến nghị chung. Nếu hệ thống yêu cầu thu hồi quyền trong 30 giây nhưng replica có thể chậm 2 phút, một cache TTL 30 giây không giải quyết được vấn đề.
+The durations in the table are **examples**, not universal recommendations. If the system requires revoking permissions within 30 seconds while a replica can lag by 2 minutes, a 30-second cache TTL will not solve the problem.
 
-Một ngân sách độ trễ để xem xét:
+A latency budget to consider:
 
 ~~~text
-Độ cũ dữ liệu tại thời điểm sử dụng có thể chịu ảnh hưởng bởi:
-  Trễ cập nhật từ hệ thống sở hữu trường vào LDAP
-  + Trễ LDAP replication đến endpoint đang đọc
-  + Trễ job/queue đồng bộ vào projection
-  + Thời gian dữ liệu tồn tại trong cache/phiên
+Data staleness at point of use can be affected by:
+  Update lag from the field-owning system into LDAP
+  + LDAP replication lag to the read endpoint
+  + Sync job/queue lag into the projection
+  + Lifetime of data in cache/sessions
 ~~~
 
-Đây là mô hình để **phân bổ ngân sách và đo kiểm**, không phải công thức chính xác nếu các cơ chế chạy song song. Đặc biệt, thiếu event, job bị dừng hoặc lỗi ACL kéo dài có thể làm dữ liệu **không hội tụ**; phải có cảnh báo và reconciliation.
+This model is for **budget allocation and measurement**, not an exact sum if stages run concurrently. Notably, dropped events, stalled jobs, or prolonged ACL errors can keep data from **ever converging**; alerting and reconciliation are mandatory.
 
-## 5. Định danh bất biến, DN và vị trí entry là hai chuyện khác nhau
+## 5. Immutable Identifiers, DNs, and Entry Locations Are Different Things
 
-Một người có thể chuyển từ:
+A person may move from:
 
 ~~~text
 uid=lan,ou=engineering,dc=example,dc=org
 ~~~
 
-sang:
+to:
 
 ~~~text
 uid=lan,ou=operations,dc=example,dc=org
 ~~~
 
-DN thay đổi, trong khi danh tính nguồn vẫn là một entry nếu directory giữ nguyên ID. **Không dùng DN, email hoặc tên đăng nhập làm định danh bất biến mặc định**. Nhiều OpenLDAP server cung cấp **entryUUID**; Active Directory thường dùng **objectGUID** (dữ liệu nhị phân). Phải xác minh schema, khả năng đọc thuộc tính và tính ổn định theo server cụ thể.
+The DN changes, while the source identity remains the same entry if the directory preserves its ID. **Never use a DN, email, or login name as an immutable identifier by default.** Many OpenLDAP servers provide **entryUUID**; Active Directory typically uses **objectGUID** (binary data). Verify the schema, attribute readability, and stability for your specific server.
 
 ~~~java
 // domain/DirectorySubject.java
@@ -129,19 +129,19 @@ public record DirectorySubject(String sourceId, String entryId) {
         Objects.requireNonNull(sourceId, "sourceId");
         Objects.requireNonNull(entryId, "entryId");
         if (sourceId.isBlank() || entryId.isBlank()) {
-            throw new IllegalArgumentException("Directory subject không hợp lệ");
+            throw new IllegalArgumentException("Invalid directory subject");
         }
     }
 }
 ~~~
 
-Trong database đích, unique constraint theo **(source_id, entry_id)** giúp liên kết danh tính qua rename/move. **currentDn**, **login**, **displayName** và **email** là thuộc tính cập nhật được, không phải khóa tham chiếu lịch sử.
+In the target database, a unique constraint on **(source_id, entry_id)** preserves identity links across renames and moves. **currentDn**, **login**, **displayName**, and **email** are mutable attributes, not historical reference keys.
 
-Nếu entry bị xóa rồi tạo mới với cùng login hoặc chuyển sang directory khác, ID có thể đổi. Không tự nối hai entry thành một người chỉ vì email giống nhau; cần quy trình migration và đối soát đã được ủy quyền.
+If an entry is deleted and recreated with the same login, or moved to another directory, the ID may change. Never automatically merge two entries into one person solely because they share an email; use an authorized migration and reconciliation procedure.
 
-## 6. Mô hình dữ liệu có thông tin quan sát
+## 6. Data Model Carrying Observation Metadata
 
-Một projection chỉ chứa **email hiện tại** mà không biết thời điểm và nguồn quan sát khiến người dùng khó phân biệt dữ liệu mới/cũ. Đối với những nơi cần đánh giá freshness, nên lưu **observedAt** và thông tin phiên bản *nếu nguồn có bảo đảm tương ứng*.
+A projection storing only the **current email** without knowing when and where it was observed makes it hard to tell fresh data from stale data. Where freshness must be evaluated, store **observedAt** and version metadata *if the source genuinely provides one*.
 
 ~~~java
 // application/DirectorySnapshot.java
@@ -160,19 +160,19 @@ public record DirectorySnapshot(
 ) {}
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- **sourceRevision:** token phiên bản/định danh thay đổi nếu **LDAP server hoặc feed thực sự cung cấp**. Giá trị có thể chỉ là opaque token; không được tự dùng so sánh từ điển để kết luận mới hơn.
-- **observedAt:** thời điểm ứng dụng quan sát thấy entry. Nó phản ánh thời gian đọc, **không chứng minh dữ liệu đã được sửa trên LDAP lúc đó**.
-- **lastSyncedAt:** thời điểm projection ghi thành công trong SQL. Khác với thời điểm sửa thuộc tính tại nguồn.
-- **currentDn:** nếu cần để thao tác với entry, lưu dưới dạng metadata của adapter/projection hạ tầng; DN có thể đổi sau một lần rename/move và không cần xuất hiện trong port nghiệp vụ.
-- **projectionState:** trạng thái do ứng dụng quản lý như CURRENT, STALE, NEEDS_RECONCILIATION; không được giả thành trạng thái tài khoản LDAP.
+- **sourceRevision:** a version/change token if the **LDAP server or feed genuinely supplies one**. The value may be an opaque token; never use lexicographical comparison to conclude which is newer.
+- **observedAt:** when the application observed the entry. It reflects read time, **not when the data was modified in LDAP**.
+- **lastSyncedAt:** when the projection successfully committed in SQL. Distinct from when the attribute changed at the source.
+- **currentDn:** if needed for entry operations, store it as adapter/infrastructure-projection metadata; DNs can change after a rename/move and need not appear in business ports.
+- **projectionState:** an application-managed state such as CURRENT, STALE, or NEEDS_RECONCILIATION; never masquerade as LDAP account status.
 
-Operational attribute **modifyTimestamp** có ích để ghi nhận thông tin thay đổi nếu được server hỗ trợ và principal có quyền đọc. Tuy nhiên timestamp này **không tự bảo đảm thứ tự toàn cục**, không giải quyết mọi trường hợp replication và không mô tả được entry đã xóa. Đừng dùng nó như cơ chế compare-and-swap hoặc watermark toàn cục nếu server không cam kết.
+The operational attribute **modifyTimestamp** helps record change metadata if supported by the server and readable by the principal. However, this timestamp **does not guarantee global ordering**, does not solve all replication cases, and cannot represent deleted entries. Do not treat it as a compare-and-swap mechanism or global watermark unless the server guarantees it.
 
-## 7. Port đọc trạng thái hiện quan sát được
+## 7. Port for Reading Currently Observable State
 
-Ví dụ sử dụng một **DirectoryCurrentReader** độc lập với Spring LDAP. Port được định nghĩa theo danh tính bền vững, tránh yêu cầu domain tự ghép filter hoặc DN:
+Example using a **DirectoryCurrentReader** independent of Spring LDAP. The port is defined around durable identities, avoiding forcing the domain to build filters or DNs:
 
 ~~~java
 // application/DirectoryCurrentReader.java
@@ -186,13 +186,13 @@ public interface DirectoryCurrentReader {
 }
 ~~~
 
-**Optional.empty()** chỉ có nghĩa **không có entry trong phạm vi truy vấn đã hoàn tất thành công**. Nó chưa khẳng định tài khoản đã bị xóa khỏi mọi nhánh directory hay hệ thống đã có thẩm quyền vô hiệu hóa. Nếu server timeout, bind thiếu quyền, search base sai hoặc mapping thiếu thuộc tính bắt buộc, adapter phải trả lỗi hạ tầng/dữ liệu riêng, không trả Optional rỗng.
+**Optional.empty()** means only **no matching entry within the completed query scope**. It does not assert that the account was deleted across every directory branch or that the system is authorized to disable it. If the server times out, bind lacks permissions, the search base is wrong, or mapping misses required attributes, the adapter must raise a dedicated infrastructure/data error—never an empty Optional.
 
-Đối với ứng dụng có nhiều directory, **sourceId** phải xác định một ContextSource/reader hợp lệ. Không cho người dùng tùy ý đưa LDAP URL, raw filter hoặc DN nhằm mở rộng phạm vi tra cứu.
+For applications with multiple directories, **sourceId** must resolve to a valid ContextSource/reader. Never allow users to pass arbitrary LDAP URLs, raw filters, or DNs to widen the lookup scope.
 
-## 8. Đọc dữ liệu bằng LdapTemplate ở tầng adapter
+## 8. Reading Data with LdapTemplate in the Adapter Layer
 
-Ví dụ OpenLDAP bên dưới tìm một subject bằng **entryUUID** trong phạm vi **ou=people**. Đây là một **giả định schema và search scope**, cần kiểm tra server có hỗ trợ equality search trên attribute đó, có trả operational attribute và entry có thể di chuyển ra khỏi scope hay không.
+The OpenLDAP example below looks up a subject by **entryUUID** within **ou=people**. This is an **assumption about schema and search scope**; verify whether the server supports equality searches on that attribute, returns operational attributes, and whether entries can move outside that scope.
 
 ~~~java
 // infrastructure/ldap/SpringLdapCurrentReader.java
@@ -228,7 +228,7 @@ public final class SpringLdapCurrentReader
     public Optional<DirectorySnapshot> findBySubject(
             DirectorySubject subject) {
         if (!"corp-openldap".equals(subject.sourceId())) {
-            throw new IllegalArgumentException("Directory source không hỗ trợ");
+            throw new IllegalArgumentException("Unsupported directory source");
         }
 
         LdapQuery query = LdapQueryBuilder.query()
@@ -257,7 +257,7 @@ public final class SpringLdapCurrentReader
 
         if (rows.size() > 1) {
             throw new IllegalStateException(
-                    "Directory trả nhiều entry cho một stable ID");
+                    "Directory returned multiple entries for a single stable ID");
         }
         return rows.stream().findFirst();
     }
@@ -267,32 +267,32 @@ public final class SpringLdapCurrentReader
         String value = entry.getStringAttribute(attribute);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu attribute bắt buộc: " + attribute);
+                    "Missing required attribute: " + attribute);
         }
         return value;
     }
 }
 ~~~
 
-Trong cấu hình minh họa, **ContextSource.base = dc=example,dc=org**, vì vậy **base("ou=people")** là tương đối. Nếu entry có thể move sang subtree khác, truy vấn này sẽ không thấy nó; phải có chiến lược search scope rộng đúng ACL, hoặc nguồn change feed giúp cập nhật vị trí. Không suy luận DELETE khi chỉ thấy kết quả rỗng trong nhánh hẹp.
+In this illustrative configuration, **ContextSource.base = dc=example,dc=org**, so **base("ou=people")** is relative. If an entry can move to another subtree, this query will miss it; you need a broader search scope permitted by ACLs or a change feed that updates entry locations. Never infer DELETE solely from an empty result inside a narrow branch.
 
-Ví dụ dùng một bean **Clock** do ứng dụng tự cấu hình (Spring Boot không mặc định tạo bean Clock cho mọi dự án):
+The example uses an application-configured **Clock** bean (Spring Boot does not auto-register a Clock bean for every project):
 
 ~~~java
-// Trong một lớp @Configuration của ứng dụng:
+// In an application @Configuration class:
 @org.springframework.context.annotation.Bean
 java.time.Clock directoryClock() {
     return java.time.Clock.systemUTC();
 }
 ~~~
 
-**LdapQueryBuilder** escape giá trị filter; nếu cần dựng DN từ thành phần động, dùng **LdapNameBuilder**. Không ghép chuỗi filter hoặc tách DN theo dấu phẩy. Với Active Directory, đổi mapper sang **objectGUID** nhị phân và xây truy vấn theo khả năng AD; không sao chép máy móc đoạn code OpenLDAP.
+**LdapQueryBuilder** escapes filter values; when building DNs from dynamic components, use **LdapNameBuilder**. Never concatenate filter strings or split DNs on commas. For Active Directory, change the mapper to binary **objectGUID** and write queries suited to AD capabilities; do not copy the OpenLDAP code mechanically.
 
-Ví dụ này tập trung vào hợp đồng quan sát, chưa triển khai mapping exception. Trong sản phẩm, các exception của **org.springframework.ldap** và JNDI phải được chuyển tại adapter thành **DirectoryUnavailable**, **DirectoryAccessDenied** hoặc **DirectoryInvalidData** thuộc ứng dụng.
+This example focuses on the observation contract and omits exception mapping. In production, **org.springframework.ldap** and JNDI exceptions must be translated in the adapter into application exceptions like **DirectoryUnavailable**, **DirectoryAccessDenied**, or **DirectoryInvalidData**.
 
-## 9. Application service đối soát từng subject
+## 9. Application Service Reconciling Each Subject
 
-Một tác vụ refresh có thể đọc bản mới và cập nhật chỉ những trường do directory sở hữu, qua port **DirectoryProjectionWriter**:
+A refresh task can read the latest state and update only directory-owned fields through a **DirectoryProjectionWriter** port:
 
 ~~~java
 // application/DirectoryProjectionWriter.java
@@ -335,133 +335,133 @@ public final class DirectoryProfileRefresh {
 }
 ~~~
 
-**DirectoryProjectionWriter** được hiện thực bằng SQL/JPA adapter. Adapter này cần upsert theo **(sourceId, entryId)** và **chỉ ghi các field mà directory sở hữu**. Không ghi đè vai trò workspace, cài đặt riêng, số lần thao tác hoặc lịch sử audit do ứng dụng sở hữu.
+**DirectoryProjectionWriter** is implemented by an SQL/JPA adapter. This adapter must upsert by **(sourceId, entryId)** and **write only directory-owned fields**. Never overwrite workspace roles, personal settings, action counts, or audit history owned by the application.
 
-**NOT_FOUND_IN_SCOPE không phải lệnh xóa.** Một entry có thể vừa move OU, replica chưa đồng bộ hoặc quyền tìm kiếm thay đổi. Xóa/vô hiệu hóa cần sự kiện có thẩm quyền hoặc quy trình reconciliation đầy đủ, với ngưỡng an toàn riêng.
+**NOT_FOUND_IN_SCOPE is not a delete command.** An entry might have just moved OUs, a replica might be lagging, or search permissions might have changed. Deletion/deactivation requires an authoritative event or a full reconciliation process with dedicated safety thresholds.
 
-Đoạn mã chỉ chứng minh ranh giới dữ liệu; nếu nhiều worker cùng quan sát từ các replica khác nhau, **đọc rồi ghi SQL theo thứ tự đến có thể làm dữ liệu quay lại phiên bản cũ**. Muốn kiểm soát, projection cần so version do nguồn bảo đảm, đảm bảo thứ tự xử lý per subject, hoặc xác minh lại với nguồn đáng tin cậy trước khi thay thế.
+This snippet only demonstrates the data boundary; if multiple workers observe from different replicas concurrently, **reading and writing SQL in arrival order can regress data to an older version**. To control this, the projection must compare source-guaranteed versions, serialize processing per subject, or re-verify against an authoritative source before overwriting.
 
-## 10. Phát hiện thay đổi do công cụ bên ngoài tạo ra
+## 10. Detecting Changes Made by External Tools
 
-Một ứng dụng chỉ invalidate cache khi **chính ứng dụng** thực hiện modify sẽ bỏ lỡ các thay đổi từ IdM, script vận hành hoặc LDAP console. Có ba nhóm chiến lược:
+An application that invalidates its cache only when **the app itself** performs a modify will miss edits from IdM, ops scripts, or an LDAP console. There are three strategy groups:
 
-| Cơ chế | Ưu điểm | Giới hạn / điều kiện |
+| Mechanism | Advantages | Limitations / Conditions |
 | --- | --- | --- |
-| **Change notification / incremental feed** | Độ trễ thấp khi nguồn hỗ trợ | Control và cookie phụ thuộc server, quyền, retention, failover |
-| **Polling có watermark** | Dễ bắt đầu trong bài toán nhỏ | Timestamp thiếu độ phân giải, replication lag và delete khó xử lý đúng |
-| **Full reconciliation định kỳ** | Phục hồi event bị mất và phát hiện lệch | Tốn tài nguyên, cần paging và bảo vệ chống false delete |
+| **Change notification / incremental feed** | Low latency when supported by source | Controls and cookies depend on server, ACLs, retention, and failover |
+| **Polling with a watermark** | Easy starting point for small workloads | Timestamp granularity limits, replication lag, and deletions are hard to get right |
+| **Periodic full reconciliation** | Recovers dropped events and detects drift | Resource-intensive; requires paging and false-delete guardrails |
 
-**RFC 4533 LDAP Content Synchronization** có thể được hỗ trợ ở một số server OpenLDAP; **DirSync** của Active Directory là cơ chế khác. Không giả định mọi LDAP server có change feed đồng nhất. Một LDAP control chỉ nên dùng khi adapter đã xác minh server hỗ trợ, cookie có semantics gì, cách resume và yêu cầu gắn với replica.
+**RFC 4533 LDAP Content Synchronization** may be supported on some OpenLDAP servers; Active Directory **DirSync** is a different mechanism. Never assume every LDAP server exposes a uniform change feed. Use an LDAP control only after the adapter verifies server support, cookie semantics, resume mechanics, and replica affinity.
 
-Khi bắt buộc polling theo **modifyTimestamp**, phải hiểu giới hạn: giá trị có thể không đủ phân giải, các sửa đổi xảy ra cùng timestamp, xóa entry không còn để truy vấn, và một watermark đơn giản có thể bỏ sót thay đổi khi replication trễ. Có thể dùng khoảng chồng lấn (*overlap window*) và upsert idempotent để giảm rủi ro, nhưng vẫn cần full reconciliation và không được quảng bá cơ chế đó là CDC hoàn chỉnh.
+When forced to poll by **modifyTimestamp**, understand the caveats: resolution may be coarse, multiple writes can share the same timestamp, deleted entries vanish from queries, and a naive watermark can skip changes under replication lag. An *overlap window* and idempotent upserts reduce risk, yet full reconciliation is still needed and this mechanism must not be advertised as true CDC.
 
-Các event có thể bị gửi trùng, mất hoặc đến sai thứ tự. Nếu nguồn cung cấp revision có thứ tự đáng tin cậy cho subject, dùng nó để tránh áp dụng event cũ. Nếu không, coi event là tín hiệu **cần đọc lại current state**, không tự dùng payload event cũ làm nguồn ghi mới.
+Events can arrive duplicated, lost, or out of order. If the source provides reliably ordered per-subject revisions, use them to ignore stale events. Otherwise, treat an event as a signal **to re-read current state**, rather than blindly applying stale event payloads as new writes.
 
-## 11. Xử lý thay đổi ngoài ứng dụng khi đang có cache
+## 11. Handling External Changes While a Cache Is Active
 
-Giả sử ứng dụng cache email 5 phút. Công cụ IdM thay đổi email tại LDAP nhưng ứng dụng không biết để invalidate. Cho đến khi TTL hết, request có thể đọc email cũ.
+Suppose the application caches email for 5 minutes. An IdM tool changes the email in LDAP, yet the application does not know to invalidate. Until the TTL expires, requests may read the old email.
 
-Các lựa chọn:
+Options include:
 
-- **Expire-after-write:** đặt thời hạn tuyệt đối cho mỗi bản cache, không gia hạn chỉ vì người dùng đọc liên tục.
-- **Event invalidation:** khi nhận thông báo thay đổi đáng tin cậy, loại key theo subject và các index phụ thuộc như login/email.
-- **Periodic refresh:** nạp lại những subject quan trọng theo lịch có giới hạn tải.
-- **Cache bypass theo use case:** thao tác nhạy cảm gọi reader có freshness phù hợp thay vì dùng profile cache.
-- **Stale-if-error có điều kiện:** chỉ cho phép với dữ liệu hiển thị ít rủi ro, kèm timestamp và giới hạn tuổi dữ liệu cũ.
+- **Expire-after-write:** set an absolute lifetime per cache entry, never extending it just because users keep reading it.
+- **Event invalidation:** upon receiving a trusted change notification, evict keys by subject and secondary indexes such as login/email.
+- **Periodic refresh:** refresh high-priority subjects on a load-bounded schedule.
+- **Per-use-case cache bypass:** sensitive operations call a reader with stricter freshness instead of reusing the profile cache.
+- **Conditional stale-if-error:** permit only for low-risk display data, paired with timestamps and maximum stale age limits.
 
-**Negative cache** (kết quả không tìm thấy) cũng có thể sai ngay khi tài khoản mới được tạo. Vì vậy negative TTL thường ngắn và phải invalidate sau provisioning khi sự kiện có thể tin cậy.
+**Negative caches** (not-found results) can also go stale immediately when a new account is created. Keep negative TTLs short and invalidate after provisioning whenever events can be trusted.
 
-Một race quan trọng: request A đang load bản cũ từ LDAP replica; event B báo thay đổi và invalidate cache; A trả về muộn và có thể làm bản cũ xuất hiện lại. Invalidation một lần **không tự tạo cam kết thứ tự**. Nếu cần mạnh hơn, dùng version/epoch theo subject, chặn bản cũ ghi lại và test tình huống load–invalidate đan xen.
+An important race condition: Request A begins loading a stale version from an LDAP replica; Event B signals an update and invalidates the cache; Request A finishes late and can reintroduce the stale entry. One-shot invalidation **does not by itself enforce ordering**. Where stronger guarantees are needed, maintain a per-subject version/epoch, reject late loads from an older epoch, and test interleaved load–invalidate sequences.
 
-Ở ứng dụng nhiều instance, invalidate cache của một node không xóa cache ở các node khác. Cần broadcast, cache chia sẻ phù hợp hoặc TTL như tuyến phòng vệ. Tuy nhiên cache phân tán vẫn phải có chính sách tươi mới và bảo vệ dữ liệu cá nhân.
+In multi-instance applications, invalidating one node's cache does not clear other nodes. You need a broadcast mechanism, a suitable shared cache, or short defensive TTLs. Even distributed caches still require freshness policies and personal-data protection.
 
-## 12. Read-your-writes: ứng dụng vừa sửa thì đọc thấy gì?
+## 12. Read-Your-Writes: What Does the App See Right After Writing?
 
-Một use case ghi **mail=lan@example.org** lên LDAP writer, rồi lập tức đọc lại qua LDAP replica. Replica có thể vẫn trả email cũ dù server đã ghi thành công.
+A use case writes **mail=lan@example.org** to the LDAP writer, then immediately reads back from an LDAP replica. The replica may still return the old email even though the server write succeeded.
 
 ~~~mermaid
 sequenceDiagram
-    participant User as Người dùng
+    participant User as User
     participant App as Application
     participant Writer as LDAP writer
     participant Replica as LDAP replica
     participant Cache as Cache/projection
 
-    User->>App: Đổi email sang địa chỉ mới
+    User->>App: Change email to new address
     App->>Writer: modifyAttributes(mail=new)
-    Writer-->>App: Thành công
-    App->>Replica: lookup ngay sau ghi
-    Replica-->>App: mail=old (chưa replicate)
-    App->>Cache: Nếu ghi từ bản đọc cũ sẽ làm UI lùi trạng thái
+    Writer-->>App: Success
+    App->>Replica: lookup immediately after write
+    Replica-->>App: mail=old (not yet replicated)
+    App->>Cache: Writing from stale read regresses UI state
 ~~~
 
-Cần quyết định hợp đồng:
+Establish the contract explicitly:
 
-1. **Acknowledgement:** server ghi đã xác nhận lệnh; ứng dụng có thể trả “thay đổi đã được chấp nhận” và kèm trạng thái đồng bộ nếu đọc nơi khác còn trễ.
-2. **Read-your-writes:** nếu thật sự cần người gửi lệnh đọc thấy bản mới ngay, chọn reader có đủ consistency, hoặc dùng dữ liệu đã được server xác nhận trong phạm vi tương tác phù hợp mà không nhầm đó là trạng thái tuyệt đối của mọi replica.
-3. **Verification:** với thao tác quan trọng, xác minh trên nguồn đọc đáng tin cậy bằng ID và điều kiện đã đặt; không coi một lần replica trả giá trị cũ là bằng chứng modify thất bại.
-4. **Unknown outcome:** nếu ghi bị timeout, server có thể đã ghi rồi mất response. Không retry mù. Đọc lại từ nguồn phù hợp; nếu vẫn chưa biết, lưu trạng thái chờ đối soát.
+1. **Acknowledgement:** the write server confirmed the command; the app can return "change accepted" along with sync status if other read paths still lag.
+2. **Read-your-writes:** if the caller genuinely needs to see the new version immediately, route to a sufficiently consistent reader, or use the server-confirmed write data within the immediate interaction scope without mistaking it for global replica state.
+3. **Verification:** for critical operations, verify against an authoritative read source using the stable ID and expected conditions; never treat one stale replica read as proof that the modify failed.
+4. **Unknown outcome:** if the write times out, the server may have committed the change before dropping the response. Do not blindly retry. Re-read from an appropriate source; if still indeterminate, record a state pending reconciliation.
 
-Ngay cả khi nhận success, một quản trị viên bên ngoài có thể sửa lại email sau đó. Nếu use case cần đảm bảo email sẽ không bị ghi đè, phải thiết kế chính sách quyền sở hữu và kiểm soát cập nhật đồng thời.
+Even after receiving success, an external administrator might edit the email again immediately afterward. If a use case must guarantee the email will not be overwritten, design explicit ownership policies and concurrent-update controls.
 
-## 13. Xung đột giữa thay đổi của ứng dụng và bên ngoài
+## 13. Conflicts Between Application Changes and External Changes
 
-Xét trình tự:
+Consider this sequence:
 
-| Thời điểm | Tác nhân | Hành động |
+| Time | Actor | Action |
 | --- | --- | --- |
-| T0 | Ứng dụng | Đọc **mail=a@example.org** |
-| T1 | Quản trị viên | Đổi thành **mail=b@example.org** |
-| T2 | Ứng dụng | Dựa vào dữ liệu cũ, ghi **mail=c@example.org** |
-| T3 | Job đồng bộ | Nhận event cũ nói email là b |
+| T0 | Application | Reads **mail=a@example.org** |
+| T1 | Administrator | Changes it to **mail=b@example.org** |
+| T2 | Application | Based on stale data, writes **mail=c@example.org** |
+| T3 | Sync job | Receives delayed event saying email is b |
 
-Nếu ứng dụng ghi tại T2 mà không kiểm soát xung đột, thay đổi của quản trị viên tại T1 có thể bị mất. Nếu job áp dụng event T3 sau T2 chỉ theo thời gian nhận, projection lại có thể quay về b.
+If the application writes at T2 without conflict checks, the administrator's T1 change can be lost. If the sync job applies the T3 event after T2 based purely on arrival time, the projection can revert to b.
 
-Các cách xử lý:
+Ways to handle this:
 
-- **Một nguồn ghi có thẩm quyền:** nếu IdM là chủ của email, ứng dụng chỉ gửi yêu cầu tới IdM, không tự ghi trực tiếp.
-- **Expected value/version:** command có điều kiện dựa trên trạng thái mong đợi; chỉ đọc trước rồi sửa không bảo đảm nguyên tử khi có race.
-- **LDAP assertion control (RFC 4528)** nếu server và thư viện hỗ trợ: điều kiện được kiểm tra tại server khi thực hiện modify. Cần kiểm thử phiên bản server, exception khi assertion fail và quyền/semantics thực tế.
-- **Serialize thao tác theo subject** ở application: giảm race giữa các worker của ứng dụng, nhưng không khóa được công cụ bên ngoài tự sửa LDAP.
-- **Version-aware projection:** chỉ áp dụng event khi nguồn cung cấp revision có thứ tự được bảo đảm, hoặc đọc lại nguồn hiện hành khi event chỉ đóng vai trò thông báo.
-- **Manual conflict resolution:** với trường liên quan pháp lý hoặc bảo mật, đưa vào hàng đối soát nếu không đủ bằng chứng để tự chọn giá trị thắng.
+- **Single authoritative writer:** if IdM owns email, the application only submits change requests to IdM instead of writing LDAP directly.
+- **Expected value/version:** conditional commands based on expected state; read-before-write alone is not atomic under races.
+- **LDAP assertion control (RFC 4528)** if supported by server and library: the condition is evaluated atomically on the server during modify. Test your server version, assertion-failure exceptions, and actual ACL/semantics.
+- **Per-subject serialized operations** in the application: reduces races among app workers, though it cannot lock out external tools editing LDAP directly.
+- **Version-aware projection:** apply events only when the source provides guaranteed ordered revisions, or re-read current state when events serve solely as notifications.
+- **Manual conflict resolution:** for legally or security-sensitive fields, route to a reconciliation queue when evidence is insufficient to pick a winner automatically.
 
-Không dùng **modifyTimestamp** như compare-and-swap token nếu server không cung cấp giao thức kiểm tra điều kiện nguyên tử phù hợp. Không chọn “timestamp lớn nhất thắng” giữa các đồng hồ không có cùng mốc tin cậy.
+Do not use **modifyTimestamp** as a compare-and-swap token unless the server provides an atomic conditional protocol for it. Never pick "highest timestamp wins" across clocks without shared trust.
 
-## 14. Thao tác xóa, khóa tài khoản và đổi OU từ bên ngoài
+## 14. External Deletions, Account Locks, and OU Moves
 
-Một thay đổi bên ngoài có thể mang ý nghĩa khác với cập nhật thuộc tính:
+An external change can mean something very different from an attribute update:
 
-| Biến cố | Nguy cơ nếu nhìn từ một bản cache/replica cũ | Chính sách phù hợp |
+| Event | Risk When Viewed Through a Stale Cache/Replica | Appropriate Policy |
 | --- | --- | --- |
-| **RENAME / MOVE OU** | DN cũ không thấy, bị hiểu nhầm là xóa người dùng | Giữ stable ID; cập nhật vị trí khi tìm được entry mới |
-| **DISABLE/LOCK** | Ứng dụng vẫn cho phép dùng quyền cũ | Freshness và quy trình thu hồi truy cập riêng |
-| **DELETE entry** | Projection vẫn còn, session cũ còn hiệu lực | Tombstone/deprovision theo nguồn đáng tin cậy |
-| **DELETE rồi CREATE cùng login** | Ghép nhầm người mới vào lịch sử người cũ | Phân biệt bằng stable ID |
-| **Thay đổi group** | Cache nhóm cũ tiếp tục cấp quyền | Invalidation/revalidation theo SLA quyền |
-| **Search không thấy entry do ACL/replica lỗi** | Deprovision sai hàng loạt | Phân biệt absence, unavailable, permission, schema |
+| **RENAME / MOVE OU** | Old DN disappears, mistaken for user deletion | Keep stable ID; update location when entry is found |
+| **DISABLE/LOCK** | App still permits old permissions | Dedicated freshness and access-revocation workflow |
+| **DELETE entry** | Projection stays alive, old sessions remain valid | Tombstone/deprovision per authoritative source |
+| **DELETE then CREATE with same login** | New person mistakenly merged into old person's history | Distinguish using stable ID |
+| **Group change** | Stale group cache keeps granting access | Invalidate/revalidate per permission SLA |
+| **Search misses entry due to ACL/replica fault** | Mass accidental deprovisioning | Separate absence, unavailable, permission, and schema errors |
 
-**Không đánh dấu account đã bị xóa chỉ từ một lần lookup rỗng.** Nếu đối soát bằng full scan, phải xác nhận **tất cả các trang đã đọc đầy đủ**, cùng search scope/filter, không có lỗi limit hoặc ACL; dùng guardrail trước thay đổi quy mô lớn. Với nguồn hỗ trợ tombstone/change feed đáng tin cậy, áp dụng semantics xóa của nguồn đó thay vì suy luận từ dữ liệu thiếu.
+**Never mark an account deleted from a single empty lookup.** When reconciling via full scan, verify **all pages were read completely**, with the same search scope/filter and zero size-limit or ACL errors; enforce guardrails before large-scale changes. With sources supporting reliable tombstones or change feeds, follow the source's deletion semantics rather than guessing from missing data.
 
-Khi account bị disable, dữ liệu workspace và audit có thể vẫn phải giữ theo thời hạn lưu trữ. Hành vi thu hồi quyền và hành vi xóa dữ liệu cá nhân là **hai quyết định khác nhau**.
+When an account is disabled, workspace data and audit logs may still need to be retained per retention schedules. Revoking access and deleting personal data are **two distinct decisions**.
 
-## 15. Phân quyền là trường hợp nhất quán nhạy cảm
+## 15. Authorization Is a Consistency-Sensitive Case
 
-Thông tin thuộc **member/memberOf**, trạng thái khóa tài khoản và quan hệ nhóm có thể được dùng để cho phép truy cập. LDAP server có thể biểu diễn group qua các schema khác nhau; **memberOf** không có mặt trong mọi server và nested group không tự được mở rộng ở mọi cách tìm kiếm.
+Attributes like **member/memberOf**, account-lock flags, and group memberships may govern access control. LDAP servers represent groups through varying schemas; **memberOf** is not present on every server, and nested groups are not automatically expanded by every search.
 
-Nếu yêu cầu thu hồi quyền trong 30 giây:
+If permissions must be revoked within 30 seconds:
 
-1. Xác định nguồn nào biết việc thu hồi trước tiên (IdM, LDAP writer, authorization server).
-2. Đo replication lag đến reader mà ứng dụng dùng; nếu quá SLA, thay kiến trúc đọc/quyền.
-3. Xem xét session/token sống bao lâu và có cơ chế vô hiệu hóa hay không.
-4. Đặt giới hạn sử dụng cache entitlement riêng; không chia sẻ cache hồ sơ 5 phút cho quyết định bảo mật.
-5. Khi không thể xác minh, tuân theo chính sách fail-closed hoặc quyết định an ninh được chỉ định, không tự coi người dùng vẫn có quyền.
+1. Identify which source knows about the revocation first (IdM, LDAP writer, authorization server).
+2. Measure replication lag to the reader your app queries; if it exceeds the SLA, change the read/authorization architecture.
+3. Check how long sessions/tokens live and whether revocation mechanisms exist.
+4. Put strict bounds on dedicated entitlement caches; never share a 5-minute profile cache for security decisions.
+5. When unable to verify, follow a fail-closed policy or explicit security rule; never assume the user still holds access.
 
-**Một TTL 30 giây trên projection không thể khắc phục replica chậm 2 phút.** Freshness phải được đánh giá trên cả hệ thống, không chỉ trên lớp cache.
+**A 30-second TTL on a projection cannot fix a 2-minute replica lag.** Freshness must be evaluated end-to-end across the whole system, not just the cache layer.
 
-## 16. Chống lỗi và vận hành khi LDAP không khả dụng
+## 16. Fault Tolerance and Operations When LDAP Is Unavailable
 
-Kết nối tới LDAP thường được cấu hình bằng **ContextSource**. Ví dụ Spring Boot:
+LDAP connections are typically configured via **ContextSource**. Spring Boot example:
 
 ~~~yaml
 spring:
@@ -473,130 +473,130 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Cần bảo đảm:
+Ensure:
 
-- **LDAPS** hoặc **StartTLS** hoạt động với truststore, chứng chỉ và kiểm tra hostname hợp lệ; không tắt xác minh TLS để xử lý sự cố.
-- Tài khoản đọc có ACL tối thiểu; tài khoản ghi có quyền hạn riêng khi cần. Không lưu credential trong code, log hoặc message payload.
-- **Connect/read timeout**, phạm vi tìm kiếm, giới hạn size, paging và referral được cấu hình phù hợp với server.
-- **Pooling** tương thích TLS/StartTLS và trạng thái bind của kết nối; không tái sử dụng sai một kết nối đã xác thực bằng principal khác.
-- Adapter chuyển **javax.naming.NamingException** và các exception của **org.springframework.ldap** thành lỗi ứng dụng có nghĩa. **Không trả Optional.empty() khi LDAP timeout hoặc bind thất bại.**
-- Retry có backoff và giới hạn. Đối với modify bị timeout, xác minh trạng thái trước khi quyết định thử lại.
+- **LDAPS** or **StartTLS** operates with a valid truststore, certificates, and hostname verification; never disable TLS verification to work around incidents.
+- Read accounts hold minimal ACLs; write accounts have separate scoped permissions when needed. Never store credentials in code, logs, or message payloads.
+- **Connect/read timeouts**, search scopes, size limits, paging, and referrals are configured appropriately for the server.
+- **Pooling** is compatible with TLS/StartTLS and connection bind state; never improperly reuse a connection authenticated under another principal.
+- The adapter translates **javax.naming.NamingException** and **org.springframework.ldap** exceptions into meaningful application errors. **Never return Optional.empty() when LDAP times out or bind fails.**
+- Retries use backoff and attempt limits. For timed-out modifies, verify state before deciding to retry.
 
-Chính sách khi directory lỗi:
+Policy when the directory fails:
 
-| Loại thao tác | Khuyến nghị thiết kế |
+| Operation Type | Design Recommendation |
 | --- | --- |
-| Hiển thị hồ sơ lịch sử | Có thể dùng cache cũ trong giới hạn được công bố |
-| Tạo tài khoản hoặc ghi thuộc tính | Trả tạm thời không khả dụng hoặc trạng thái chưa xác minh; tránh ghi trùng |
-| Đồng bộ projection | Giữ checkpoint, cảnh báo lag, retry có giới hạn |
-| Quyết định quyền nhạy cảm | Dùng policy bảo mật đã chốt; không tự cho phép từ dữ liệu cũ |
-| Xác thực người dùng | Dùng bind/IdP thích hợp, không cache password hoặc kết quả xác thực như hồ sơ |
+| Displaying historical profiles | May use stale cache within published limits |
+| Creating accounts or writing attributes | Return temporary unavailability or unverified state; avoid duplicate writes |
+| Projection synchronization | Preserve checkpoint, alert on lag, bounded retries |
+| Sensitive authorization decisions | Follow established security policy; never grant access from stale data |
+| User authentication | Use proper bind/IdP; never cache passwords or auth outcomes like profiles |
 
-**LDAP authentication bind** có thể ảnh hưởng bộ đếm thất bại và policy khóa tài khoản. Không retry ồ ạt các lần bind mật khẩu; không nhầm với **LdapTemplate.bind** dùng tạo entry.
+**LDAP authentication bind** can affect failure counters and account-lockout policies. Never aggressively retry password binds, and never confuse them with **LdapTemplate.bind** used for creating entries.
 
-## 17. Reconciliation và giám sát sự hội tụ
+## 17. Reconciliation and Convergence Monitoring
 
-Một change feed có thể ngừng hoạt động, cookie hết hạn, sự kiện bị mất hoặc schema thay đổi. Vì vậy **đồng bộ cuối cùng** cần một đường **đối soát định kỳ**.
+A change feed can stall, cookies can expire, events can drop, or schemas can change. Therefore **eventual consistency** requires a **periodic reconciliation** path.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. Chọn search scope và tập attribute do directory sở hữu; xác nhận quyền và server đọc.
-2. Quét bằng paging/batching có giới hạn tốc độ; không tải toàn bộ directory lớn vào bộ nhớ.
-3. Ánh xạ entry theo **sourceId + stableId**, ghi trạng thái đã quan sát và nguồn/version nếu có.
-4. So sánh projection với trạng thái nguồn đã được đọc **đầy đủ**. Đánh dấu những khác biệt cần sửa.
-5. Khi đề xuất xóa số lượng lớn, kích hoạt guardrail và đánh giá lỗi ACL, scan scope hoặc replication trước khi hành động.
-6. Cập nhật checkpoint **sau khi** đích đã áp dụng thay đổi, bảo đảm replay idempotent.
-7. Đo kết quả và cảnh báo nếu độ trễ thực tế vượt freshness SLA.
+1. Select the search scope and directory-owned attributes; verify permissions and read server.
+2. Scan using rate-limited paging/batching; never load a massive directory into memory at once.
+3. Map entries by **sourceId + stableId**, recording observed state and source/version if available.
+4. Compare the projection against the **completely read** source state. Flag discrepancies for repair.
+5. Before proposing bulk deletions, trigger guardrails and check for ACL, scan-scope, or replication faults.
+6. Update checkpoints **after** the target applies changes, ensuring idempotent replay.
+7. Measure outcomes and alert whenever actual lag exceeds the freshness SLA.
 
-Các chỉ số:
+Key metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Last successful observation** | Subject đã được đọc thành công lần cuối lúc nào |
-| **Sync lag / checkpoint age** | Projection đang chậm bao lâu so với nguồn quan sát |
-| **Cache age / stale-read count** | Số lần dùng dữ liệu cũ và mức tuổi dữ liệu |
-| **Replication lag** | Độ chậm giữa writer và replica nếu server cung cấp số liệu |
-| **Unknown-outcome command count** | Lệnh ghi chưa xác minh được sau timeout |
-| **Conflict / invalidation delay** | Số xung đột và thời gian invalidation tới các node |
-| **Reconciliation mismatch count** | Số projection khác nguồn sau full scan hợp lệ |
-| **False-deprovision guardrail activation** | Phát hiện bất thường trước khi khóa/xóa hàng loạt |
+| **Last successful observation** | When a subject was last successfully read |
+| **Sync lag / checkpoint age** | How far behind the projection is relative to observed source |
+| **Cache age / stale-read count** | Frequency of stale reads and data age distribution |
+| **Replication lag** | Delay between writer and replica if exposed by the server |
+| **Unknown-outcome command count** | Write commands still unverified after timeouts |
+| **Conflict / invalidation delay** | Conflict counts and invalidation propagation time across nodes |
+| **Reconciliation mismatch count** | Projections differing from source after a valid full scan |
+| **False-deprovision guardrail activation** | Anomalies caught before bulk locks/deletions |
 
-Tránh dùng **login, email, DN** làm metric label vì cardinality và rò rỉ dữ liệu cá nhân. Có thể lưu source ID, operation, error code, correlation ID và thông tin chẩn đoán nhạy cảm trong log có kiểm soát quyền truy cập.
+Avoid using **login, email, or DN** as metric labels due to cardinality and personal-data leakage. Record source ID, operation, error code, correlation ID, and sensitive diagnostics only in access-controlled logs.
 
-## 18. Chiến lược kiểm thử eventual consistency
+## 18. Testing Strategy for Eventual Consistency
 
-### 18.1. Unit test use case và projection
+### 18.1. Use Case and Projection Unit Tests
 
-Giả lập **DirectoryCurrentReader** theo từng lần gọi: trả email A, sau đó email B, hoặc ném lỗi **UNAVAILABLE**. Xác nhận:
+Stub **DirectoryCurrentReader** per invocation: return email A, then email B, or throw **UNAVAILABLE**. Verify:
 
-- Chỉ những field do directory sở hữu được cập nhật; workspace role trong SQL không bị đổi.
-- Refresh có kết quả **NOT_FOUND_IN_SCOPE** không xóa account.
-- Timeout không bị chuyển thành “đã xóa entry”.
-- Hai worker cập nhật cùng subject không ghi đè phiên bản mới hơn khi hệ thống có revision đáng tin cậy.
-- Event đến lặp hoặc đến muộn không tạo bản ghi trùng.
-- Cache được invalidate đúng khi nhận thay đổi; request đang load muộn được kiểm tra theo chính sách race.
+- Only directory-owned fields are updated; workspace roles in SQL remain untouched.
+- A refresh returning **NOT_FOUND_IN_SCOPE** does not delete the account.
+- Timeouts are never turned into "entry deleted."
+- Two workers updating the same subject do not overwrite a newer version when reliable revisions exist.
+- Duplicate or late events do not create duplicate rows.
+- Caches invalidate properly on change; slow in-flight loads respect race-handling policies.
 
-### 18.2. Integration test với directory phù hợp
+### 18.2. Integration Tests with a Suitable Directory
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Admin bên ngoài sửa **mail** | Projection nhận được thay đổi theo cơ chế feed/TTL/reconciliation |
-| Đổi **DN/OU** nhưng giữ stable ID | Liên kết nghiệp vụ không bị mất |
-| LDAP replica trả dữ liệu cũ ngay sau modify | Read-your-writes có hành vi đã định nghĩa |
-| **entryUUID** thiếu hoặc không đọc được | Lỗi mapping/ACL, không tạo ID giả từ DN |
-| Hai nguồn cùng sửa email | Conflict policy ngăn ghi đè ngoài ý muốn |
-| Entry bị delete, replica vẫn nhìn thấy | Không vội deprovision trước khi có bằng chứng đáng tin |
-| Full scan bị timeout giữa các trang | Không coi phần còn thiếu là DELETE |
-| Group bị thu hồi | Authorization đáp ứng SLA hoặc từ chối khi không thể xác minh |
-| LDAP timeout, sai credential, TLS lỗi | Lỗi được phân loại, không biến thành Optional.empty |
-| Search có ký tự đặc biệt trong filter | Query builder escape an toàn |
+| External admin edits **mail** | Projection picks up the change via feed/TTL/reconciliation |
+| **DN/OU** changes while stable ID stays | Business links remain intact |
+| LDAP replica returns stale data right after modify | Read-your-writes follows defined policy |
+| **entryUUID** missing or unreadable | Mapping/ACL error; never fabricates an ID from DN |
+| Two sources edit email concurrently | Conflict policy prevents unintended overwrites |
+| Entry deleted, replica still sees it | Does not rush to deprovision before reliable evidence |
+| Full scan times out mid-paging | Never treats missing remainder as DELETE |
+| Group membership revoked | Authorization meets SLA or denies when unable to verify |
+| LDAP timeout, bad credentials, TLS error | Errors classified; never turned into Optional.empty |
+| Search with special characters in filter | Query builder escapes safely |
 
-Một LDAP server nhúng có thể phù hợp kiểm thử mapper, nhưng kiểm thử **replication, RFC 4533, AD DirSync, assertion control hoặc failover** phải chạy trên server hỗ trợ cơ chế thật. Không suy luận semantics của production từ mock hoặc một test server đơn giản.
+An embedded LDAP server may suffice to test mappers, yet testing **replication, RFC 4533, AD DirSync, assertion controls, or failover** must run against servers supporting real mechanics. Never extrapolate production semantics from mocks or overly simple test servers.
 
-### 18.3. Failure injection theo dòng thời gian
+### 18.3. Timeline Failure Injection
 
-Mô phỏng:
+Simulate:
 
-1. T0: application đọc A; T1: admin ngoài ứng dụng ghi B; T2: replica còn A; T3: cache hết hạn; T4: projection nhìn thấy B.
-2. Lệnh đổi email ghi thành công trên writer nhưng response mất; kiểm tra ứng dụng không retry mù và ghi nhận trạng thái chưa xác minh.
-3. Event xóa tới trước event đổi tên; consumer phải dùng chính sách nguồn/version hoặc đọc lại, không tự xóa nhầm.
-4. Hai instance cùng refresh, một instance lấy kết quả cũ hơn và hoàn tất sau; projection/cache phải có cơ chế xử lý theo yêu cầu freshness.
-5. Full reconciliation bị gián đoạn sau một phần dữ liệu; guardrail ngăn xóa những entry chưa được quét.
+1. T0: app reads A; T1: external admin writes B; T2: replica still holds A; T3: cache expires; T4: projection sees B.
+2. Email update commits on writer but response is lost; verify the app does not blindly retry and records an unverified state.
+3. Delete event arrives before rename event; consumer uses source/version policy or re-reads rather than deleting prematurely.
+4. Two instances refresh concurrently, one reads an older state and finishes later; projection/cache handles it according to freshness rules.
+5. Full reconciliation aborts partway through data; guardrail blocks deleting unscanned entries.
 
-Chỉ xem một bài kiểm thử đạt khi kết quả cuối cùng, thông tin freshness và phản hồi khi không chắc chắn đều đúng theo hợp đồng của use case.
+Consider a test passing only when the final state, freshness metadata, and uncertainty responses all satisfy the use case contract.
 
-## 19. Các lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Lỗi | Tác động | Cách sửa |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| Coi eventual consistency là “chấp nhận cũ bao lâu cũng được” | Không có SLA, khó giám sát | Định nghĩa freshness contract cho từng chức năng |
-| Chỉ invalidate sau thao tác do chính app gọi | Bỏ qua admin/IdM sửa bên ngoài | Feed, polling phù hợp và reconciliation |
-| Dùng DN làm khóa bất biến | Move/rename làm mất liên kết | Stable ID + directory source |
-| Dùng **modifyTimestamp** làm version toàn cục | Ghi đè sai do replica/time resolution | Dùng revision nguồn bảo đảm hoặc đọc lại |
-| Lookup rỗng được hiểu là DELETE | Outage/ACL/search scope gây xóa nhầm | Phân biệt NOT_FOUND_IN_SCOPE, lỗi hạ tầng và xóa có thẩm quyền |
-| Đọc replica ngay sau ghi rồi thấy dữ liệu cũ | Ứng dụng báo ghi thất bại dù writer thành công | Read-your-writes policy và xác minh từ nguồn thích hợp |
-| Dùng cache profile làm quyết định phân quyền | Quyền bị thu hồi vẫn còn hiệu lực | Chính sách authorization freshness riêng |
-| Retry mọi LDAP modify sau timeout | Ghi lặp hoặc ghi đè ngoài ý muốn | Unknown outcome + readback/reconciliation |
-| Chỉ dùng TTL để đáp ứng SLA quyền | Replication lag vẫn vượt SLA | Đo toàn chuỗi và thay luồng authorization |
-| Áp dụng sự kiện theo thứ tự nhận | Event cũ ghi đè event mới | Source revision hoặc event-as-invalidation |
-| Mọi lỗi LDAP thành Optional.empty | Che outage và lỗi quyền | Error translation ở adapter |
-| Không thử kịch bản sửa từ bên ngoài | Hệ thống chỉ đúng khi app là tác nhân duy nhất | Integration test với admin/IdM độc lập |
+| Treating eventual consistency as "any staleness is fine" | No SLA, hard to monitor | Define a freshness contract per feature |
+| Invalidating only after app-initiated writes | Misses external admin/IdM edits | Feeds, bounded polling, and reconciliation |
+| Using DN as an immutable key | Moves/renames break links | Stable ID + directory source |
+| Using **modifyTimestamp** as a global version | Overwrites due to replica/clock resolution | Use guaranteed source revisions or re-reads |
+| Treating empty lookup as DELETE | Outages/ACLs/scopes trigger accidental deletions | Separate NOT_FOUND_IN_SCOPE, infra errors, and authoritative deletes |
+| Reading replica right after write and seeing old data | App reports write failure even though writer succeeded | Read-your-writes policy and reading from an appropriate source |
+| Making authorization decisions from profile cache | Revoked permissions stay active | Separate authorization freshness policy |
+| Retrying every LDAP modify after timeout | Duplicate writes or unintended overwrites | Unknown outcome + readback/reconciliation |
+| Relying on TTL alone for permission SLAs | Replica lag still violates SLA | Measure end-to-end chain and redesign authorization flow |
+| Applying events strictly in arrival order | Late old events overwrite newer state | Source revisions or event-as-invalidation |
+| Turning every LDAP error into Optional.empty | Hides outages and permission errors | Error translation in adapter |
+| Never testing external modifications | System only works when app is the sole actor | Integration tests with independent admin/IdM edits |
 
-## 20. Bài tập thiết kế
+## 20. Design Exercise
 
-Một công ty dùng OpenLDAP làm nguồn tài khoản, một application Spring Boot với PostgreSQL và cache Caffeine, cùng hai LDAP replica. Quản trị viên có thể sửa trực tiếp LDAP qua IdM. Tên hiển thị được phép cũ 5 phút; email dùng gửi giấy tờ quan trọng chỉ được cũ 1 phút; quyền nhóm nhạy cảm phải bị thu hồi trong 30 giây. Có lúc replica chậm hơn 2 phút và job đồng bộ bị mất một sự kiện.
+A company uses OpenLDAP as its account store, a Spring Boot app with PostgreSQL and Caffeine caching, plus two LDAP replicas. Administrators can edit LDAP directly via IdM. Display names may lag by 5 minutes; email used for sensitive notices may lag by at most 1 minute; sensitive group permissions must be revoked within 30 seconds. Occasionally a replica lags beyond 2 minutes and the sync job drops an event.
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Vẽ luồng dữ liệu** gồm writer LDAP, replica, adapter Spring LDAP, cache, projection và API. Nêu nơi xảy ra trễ.
-2. **Lập bảng nguồn ghi chính** cho email, tên, nhóm, trạng thái account và workspace role.
-3. **Định nghĩa hợp đồng freshness** riêng cho UI, gửi email và authorization; xử lý khi replica vượt thời hạn.
-4. **Thiết kế DirectoryCurrentReader** theo stable ID; giải thích vì sao **NOT_FOUND_IN_SCOPE** chưa đủ để xóa user.
-5. **Chọn cơ chế quan sát thay đổi ngoài ứng dụng**: feed nếu server hỗ trợ, polling có giới hạn và full reconciliation để xử lý event mất.
-6. **Thiết kế xung đột email** khi ứng dụng và admin ngoài ứng dụng cùng sửa; chứng minh read-before-write đơn thuần chưa đủ chống race.
-7. **Kiểm thử timeline** sau write, rename OU, replica lag, event trùng/sai thứ tự, full scan thất bại, cache invalidation và LDAP outage.
-8. **Thiết kế telemetry** đo sync lag, dữ liệu cũ, xung đột và guardrail trước khi deprovision.
+1. **Draw the data flow** covering LDAP writer, replicas, Spring LDAP adapter, cache, projection, and API. Pinpoint where lag occurs.
+2. **Create a primary-source table** for email, name, groups, account status, and workspace roles.
+3. **Define freshness contracts** separately for UI, email sending, and authorization; handle replicas exceeding SLA bounds.
+4. **Design DirectoryCurrentReader** by stable ID; explain why **NOT_FOUND_IN_SCOPE** is insufficient to delete a user.
+5. **Select external-change observation mechanisms**: supported feed, bounded polling, and full reconciliation for dropped events.
+6. **Design email conflict handling** when both the app and external admin edit concurrently; show why naive read-before-write fails under races.
+7. **Test timeline scenarios** across post-write reads, OU renames, replica lag, duplicate/out-of-order events, failed full scans, cache invalidations, and LDAP outages.
+8. **Design telemetry** measuring sync lag, stale reads, conflicts, and pre-deprovision guardrails.
 
-Trước khi đưa hệ thống vào sản xuất, phải trả lời rõ: **Nguồn nào có thẩm quyền? Dữ liệu được phép cũ bao lâu? Thay đổi ngoài ứng dụng được phát hiện bằng gì? Nếu không xác minh được, thao tác được tiếp tục hay phải dừng?**
+Before releasing to production, clearly answer: **Which source is authoritative? How stale can data get? How are external changes detected? When verification fails, should operations proceed or stop?**
 
-**Kết luận:** xử lý eventual consistency trong Spring LDAP là quản lý các khoảng trễ và thay đổi xuất hiện ngoài tầm kiểm soát của ứng dụng. Tách nguồn dữ liệu chính, stable identity, adapter đọc LDAP, cache, projection và authorization; bổ sung freshness contract, cơ chế quan sát thay đổi, đối soát và xử lý unknown outcome. Khi các giới hạn nhất quán được đo và kiểm thử đúng, ứng dụng có thể hỗ trợ các tác vụ hiển thị chấp nhận độ trễ trong khi vẫn giữ quy tắc chặt chẽ cho danh tính và quyền truy cập.
+**Conclusion:** handling eventual consistency in Spring LDAP means managing lag and external changes outside the application's direct control. Separate authoritative data sources, stable identities, LDAP read adapters, caches, projections, and authorization; add freshness contracts, change observation, reconciliation, and unknown-outcome handling. Once consistency boundaries are measured and properly tested, the application can support latency-tolerant display features while enforcing strict rules for identity and access control.

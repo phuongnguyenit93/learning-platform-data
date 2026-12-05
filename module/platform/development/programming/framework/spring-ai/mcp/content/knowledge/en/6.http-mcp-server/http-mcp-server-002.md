@@ -1,76 +1,76 @@
-# Cấu hình Streamable HTTP Server với WebFlux
+# Configuring a Streamable HTTP Server with WebFlux
 
-Trong chương **Triển khai MCP Server qua HTTP** của module **SPRING_AI_MCP**, chúng ta xây dựng một **MCP Server sử dụng Spring WebFlux và Streamable HTTP**. Server sẽ công bố một công cụ tra cứu đơn hàng, nhận các yêu cầu MCP qua endpoint HTTP, trao đổi thông điệp JSON-RPC với MCP Client và chuẩn bị các biện pháp bảo mật, theo dõi, kiểm thử trước khi vận hành.
+In the **Deploying an MCP Server over HTTP** chapter of the **SPRING_AI_MCP** module, we build an **MCP Server using Spring WebFlux and Streamable HTTP**. The server exposes an order lookup tool, receives MCP requests over an HTTP endpoint, exchanges JSON-RPC messages with an MCP Client, and establishes security, observability, and testing measures before production operation.
 
-Spring AI triển khai **Model Context Protocol (MCP)** để ứng dụng AI truy cập **tools**, **resources** và **prompts** qua một hợp đồng thống nhất. Việc cấu hình server là một nửa của tích hợp: MCP Client sẽ kết nối tới server, còn `ChatClient` ở ứng dụng chủ quản có thể sử dụng tool callback để chuyển lời gọi do mô hình đề xuất tới MCP Server. **Streamable HTTP** quyết định đường truyền MCP; nó không thay thế API của nhà cung cấp mô hình AI và không tự cấp quyền truy cập tài nguyên nghiệp vụ.
+Spring AI implements the **Model Context Protocol (MCP)** so AI applications can access **tools**, **resources**, and **prompts** through a unified contract. Configuring the server is half of the integration: the MCP Client connects to the server, while `ChatClient` in the host application can use tool callbacks to forward model-suggested calls to the MCP Server. **Streamable HTTP** defines the MCP transport path; it does not replace the AI model provider's API and does not automatically grant access to business resources.
 
-> **Phạm vi phiên bản:** Ví dụ dùng cách đặt dependency và property quen thuộc của **Spring AI 1.x** kết hợp MCP Java SDK tương ứng. Tên artifact, giá trị thuộc tính `protocol`, endpoint mặc định và API cấu hình có thể khác giữa các bản phát hành. Khi dùng mã trong dự án, phải kiểm tra đúng BOM, release notes và starter đang cài. Các URL, mã đơn hàng và thông tin xác thực trong bài đều là dữ liệu minh họa.
+> **Version scope:** Examples use dependency and property conventions familiar from **Spring AI 1.x** combined with the corresponding MCP Java SDK. Artifact names, `protocol` property values, default endpoints, and configuration APIs may differ between releases. When using code in your project, always check the exact BOM, release notes, and installed starters. All URLs, order IDs, and credentials in this lesson are illustrative data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-1. Giải thích luồng thông điệp **Streamable HTTP** và lý do chọn **WebFlux** cho MCP Server qua mạng.
-2. Chọn dependency phù hợp, tạo Spring Boot WebFlux application, cấu hình tên server, phiên bản, transport và endpoint.
-3. Đăng ký `@Tool` thông qua `ToolCallbackProvider` để server công bố `tools/list` và xử lý `tools/call`.
-4. Phân biệt **tool callback đồng bộ**, **WebFlux reactive HTTP** và các tác vụ bất đồng bộ trong backend.
-5. Kiểm tra `initialize`, `notifications/initialized`, `tools/list` và `tools/call` theo giao thức MCP.
-6. Kết nối Spring AI MCP Client tới HTTP endpoint, sau đó đưa tool callbacks đã được phép vào `ChatClient`.
-7. Xác định cách xử lý session, streaming, TLS, xác thực, phân quyền, timeout và lỗi giao tiếp.
-8. Thiết kế kiểm thử để bảo đảm server hoạt động khi kết nối bị ngắt, tham số sai hoặc tool thất bại.
+1. Explain the **Streamable HTTP** message flow and why to choose **WebFlux** for a networked MCP Server.
+2. Select appropriate dependencies, create a Spring Boot WebFlux application, and configure server name, version, transport, and endpoint.
+3. Register `@Tool` via `ToolCallbackProvider` so the server exposes `tools/list` and handles `tools/call`.
+4. Distinguish **synchronous tool callbacks**, **WebFlux reactive HTTP**, and asynchronous tasks in the backend.
+5. Verify `initialize`, `notifications/initialized`, `tools/list`, and `tools/call` per the MCP protocol.
+6. Connect a Spring AI MCP Client to an HTTP endpoint, then supply authorized tool callbacks to `ChatClient`.
+7. Determine how to handle sessions, streaming, TLS, authentication, authorization, timeouts, and communication errors.
+8. Design tests to ensure the server behaves properly when connections drop, parameters are invalid, or tools fail.
 
-## 2. Kiến trúc MCP Server WebFlux
+## 2. WebFlux MCP Server Architecture
 
-Streamable HTTP dùng **HTTP làm transport cho thông điệp MCP**. MCP Client gửi JSON-RPC tới một MCP endpoint; server có thể phản hồi một JSON response hoặc **luồng Server-Sent Events (SSE)** khi phù hợp với phiên bản giao thức và cách triển khai. Khả năng nhận request, trả response và quản lý luồng thuộc transport; việc tool làm gì thuộc logic nghiệp vụ.
+Streamable HTTP uses **HTTP as the transport for MCP messages**. The MCP Client sends JSON-RPC to an MCP endpoint; the server may reply with a JSON response or a **Server-Sent Events (SSE)** stream as appropriate for the protocol version and implementation. Accepting requests, returning responses, and managing streams belong to the transport; what the tool does belongs to business logic.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> H[Ứng dụng host / ChatClient]
+    U[User] --> H[Host Application / ChatClient]
     H --> M[ChatModel]
     H --> C[Spring AI MCP Client]
     C -->|HTTPS: Streamable HTTP| W[Spring WebFlux MCP Server]
     W --> P[MCP Protocol Handler]
     P --> T[ToolCallbackProvider]
     T --> B[OrderTools]
-    B --> D[(Dữ liệu đơn hàng)]
+    B --> D[(Order Data)]
 ```
 
-Ba tầng cần phân biệt:
+Three layers to distinguish:
 
-- **Spring WebFlux:** web server và chuỗi xử lý HTTP/reactive. Nó cung cấp khả năng tiếp nhận request, phản hồi và streaming, thường trên nền Reactor Netty.
-- **Spring AI MCP Server starter + MCP Java SDK:** ánh xạ endpoint vào vòng đời MCP, khởi tạo phiên, phân tích JSON-RPC, công bố capability và chuyển lời gọi tới tool/resource/prompt handler.
-- **Dịch vụ nghiệp vụ:** kiểm tra tham số, quyền, truy cập dữ liệu và trả kết quả cho công cụ.
+- **Spring WebFlux:** the web server and HTTP/reactive processing pipeline. It provides request ingestion, response handling, and streaming, typically on Reactor Netty.
+- **Spring AI MCP Server starter + MCP Java SDK:** maps endpoints into the MCP lifecycle, initializes sessions, parses JSON-RPC, advertises capabilities, and dispatches calls to tool/resource/prompt handlers.
+- **Business service:** validates parameters and permissions, accesses data, and returns results for the tool.
 
-Khi MCP Client kết nối, nó thường thực hiện `initialize`, hoàn tất khởi tạo rồi khám phá capability như `tools/list`. Sau đó host mới quyết định công cụ nào được cung cấp cho mô hình. WebFlux không tự động khiến mọi resource và prompt được đưa vào cửa sổ ngữ cảnh của `ChatClient`.
+When an MCP Client connects, it typically performs `initialize`, completes initialization, and discovers capabilities such as `tools/list`. Only then does the host decide which tools to provide to the model. WebFlux does not automatically inject all resources and prompts into the `ChatClient` context window.
 
-### 2.1. Streamable HTTP khác HTTP+SSE kiểu cũ
+### 2.1. How Streamable HTTP Differs from Legacy HTTP+SSE
 
-| Tiêu chí | Streamable HTTP | HTTP+SSE cũ |
+| Criterion | Streamable HTTP | Legacy HTTP+SSE |
 |---|---|---|
-| Giao tiếp MCP chính | Client gửi thông điệp JSON-RPC bằng HTTP, thường `POST` tới một MCP endpoint | Có đường kết nối SSE và đường gửi message riêng theo transport cũ |
-| Phản hồi | Có thể là `application/json` hoặc `text/event-stream` tùy trường hợp | Dựa vào cơ chế SSE/HTTP của transport cũ |
-| Session và streaming | Phụ thuộc phiên bản MCP và kiểu server | Phụ thuộc implementation cũ |
-| Triển khai mới | Thường là lựa chọn nên đánh giá trước | Dùng khi cần tương thích server/client cũ |
+| Primary MCP communication | Client sends JSON-RPC messages over HTTP, typically `POST` to a single MCP endpoint | Separate SSE connection channel and message-posting path under the legacy transport |
+| Responses | Can be `application/json` or `text/event-stream` depending on the case | Relies on the legacy transport's SSE/HTTP mechanism |
+| Sessions and streaming | Depends on MCP version and server mode | Depends on legacy implementation |
+| New deployments | Usually the option to evaluate first | Used when compatibility with legacy servers/clients is required |
 
-Không coi Streamable HTTP là “một REST endpoint cho từng tool”. `tools/call` là **phương thức MCP** bên trong JSON-RPC gửi tới MCP endpoint chung. Cũng không đồng nhất Streamable HTTP với HTTP+SSE chỉ vì cả hai có thể sử dụng SSE.
+Do not treat Streamable HTTP as “one REST endpoint per tool”. `tools/call` is an **MCP method** inside JSON-RPC sent to the shared MCP endpoint. Likewise, do not equate Streamable HTTP with HTTP+SSE merely because both can use SSE.
 
-## 3. Chuẩn bị môi trường và dependency
+## 3. Preparing Environment and Dependencies
 
-Để xây dựng server minh họa, cần:
+To build the illustrative server, you need:
 
-- Java và phiên bản Spring Boot phù hợp với phiên bản Spring AI đã chọn.
-- Một dự án Spring Boot có dependency **MCP Server WebFlux starter**, không dùng nhầm MCP Client starter cho vai trò server.
-- Khả năng truy cập HTTP endpoint từ một MCP Client tương thích.
-- Một lớp nghiệp vụ cung cấp tool; ví dụ dùng dữ liệu cố định để không phải kết nối database thật.
-- Cấu hình bảo mật phù hợp khi có người dùng từ xa.
+- Java and a Spring Boot version compatible with your chosen Spring AI version.
+- A Spring Boot project with the **MCP Server WebFlux starter** dependency—do not accidentally use the MCP Client starter for the server role.
+- Network access to the HTTP endpoint from a compatible MCP Client.
+- A business class providing the tool; the example uses static data so no real database connection is needed.
+- Appropriate security configuration when remote users are involved.
 
 ### 3.1. Maven
 
-Phần quan trọng của `pom.xml`:
+Key part of `pom.xml`:
 
 ```xml
 <properties>
-    <!-- Thay bằng bản Spring AI đã kiểm thử cùng Spring Boot. -->
+    <!-- Replace with a Spring AI version tested with Spring Boot. -->
     <spring-ai.version>REPLACE_WITH_COMPATIBLE_VERSION</spring-ai.version>
 </properties>
 
@@ -94,11 +94,11 @@ Phần quan trọng của `pom.xml`:
 </dependencies>
 ```
 
-Đoạn này chỉ trích **phần dependency liên quan**, chưa phải toàn bộ POM khởi tạo dự án. Trong dòng Spring AI sử dụng artifact trên, starter chịu trách nhiệm tích hợp MCP Server với WebFlux; các dependency WebFlux cần thiết thường được starter quản lý. Nếu dự án chọn một bản phát hành khác, hãy đối chiếu artifact và các dependency được hỗ trợ trong bản đó.
+This snippet extracts only the **relevant dependencies**, not a full project-initialization POM. In Spring AI lines that use the artifact above, the starter integrates MCP Server with WebFlux; the required WebFlux dependencies are typically managed by the starter. If your project selects another release, verify the supported artifacts and dependencies for that release.
 
-**Không cần thêm một model provider chỉ để chạy MCP Server.** Công cụ `lookup_order` có thể nhận request và truy vấn database mà không hề gọi LLM. Model provider thuộc ứng dụng **host**, nơi `ChatClient` quyết định gọi công cụ.
+**You do not need a model provider just to run an MCP Server.** The `lookup_order` tool can receive requests and query a database without ever calling an LLM. The model provider belongs to the **host** application, where `ChatClient` decides to invoke the tool.
 
-### 3.2. Cấu trúc mã nguồn minh họa
+### 3.2. Illustrative Source Structure
 
 ```text
 orders-mcp-server/
@@ -113,13 +113,13 @@ orders-mcp-server/
             └── application.yml
 ```
 
-Đây là cấu trúc của **ứng dụng server độc lập**. Một ứng dụng khác có thể dùng MCP Client starter để kết nối đến server này.
+This is the structure of a **standalone server application**. Another application can use the MCP Client starter to connect to this server.
 
-## 4. Cấu hình Streamable HTTP endpoint
+## 4. Configuring the Streamable HTTP Endpoint
 
 ### 4.1. application.yml
 
-Cấu hình minh họa cho một dòng Spring AI có hỗ trợ các thuộc tính `server.protocol` và `server.streamable-http.mcp-endpoint`:
+Illustrative configuration for a Spring AI release line supporting the `server.protocol` and `server.streamable-http.mcp-endpoint` properties:
 
 ```yaml
 spring:
@@ -139,26 +139,26 @@ server:
   port: ${MCP_SERVER_PORT:8080}
 ```
 
-Giải thích ý nghĩa các mục:
+Explanation of entries:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.ai.mcp.server.name` | Tên server gửi cho client trong metadata khởi tạo |
-| `spring.ai.mcp.server.version` | Phiên bản ứng dụng server, **không phải** phiên bản giao thức MCP |
-| `spring.ai.mcp.server.type` | Kiểu đăng ký/thực thi server đồng bộ hoặc bất đồng bộ theo starter/SDK |
-| `spring.ai.mcp.server.protocol` | Chọn biến thể protocol/transport nếu bản starter hỗ trợ `STREAMABLE` |
-| `spring.ai.mcp.server.streamable-http.mcp-endpoint` | Đường dẫn MCP endpoint, ví dụ `/mcp` |
-| `server.port` | Cổng HTTP của ứng dụng Spring Boot |
+| `spring.ai.mcp.server.name` | Server name sent to clients in initialization metadata |
+| `spring.ai.mcp.server.version` | Server application version, **not** the MCP protocol version |
+| `spring.ai.mcp.server.type` | Synchronous or asynchronous server registration/execution style per starter/SDK |
+| `spring.ai.mcp.server.protocol` | Selects protocol/transport variant if the starter version supports `STREAMABLE` |
+| `spring.ai.mcp.server.streamable-http.mcp-endpoint` | MCP endpoint path, e.g., `/mcp` |
+| `server.port` | HTTP port of the Spring Boot application |
 
-**Quan trọng:** khóa cấu hình chính xác có thể thay đổi theo phiên bản. Trước khi kết luận endpoint là `/mcp`, cần xác nhận Spring Boot đã thực sự ánh xạ handler bằng cấu hình của bản starter đang dùng. Nếu bản starter hỗ trợ chế độ **stateless** riêng, đó là một lựa chọn về quản lý trạng thái; không tự giả định `STATELESS` và `STREAMABLE` là một giá trị dùng thay thế nhau ở mọi phiên bản.
+**Important:** Exact configuration keys may change across versions. Before assuming the endpoint is `/mcp`, verify that Spring Boot has actually mapped the handler using the configuration of your starter version. If your starter supports a dedicated **stateless** mode, that is a state-management option; do not assume `STATELESS` and `STREAMABLE` are interchangeable across all versions.
 
-Không đặt `stdio: true` trong ứng dụng được triển khai như HTTP server chỉ vì muốn có MCP. `stdio` là một transport khác, có ràng buộc đặc biệt đối với stdout và cách khởi chạy.
+Do not set `stdio: true` in an application deployed as an HTTP server just to enable MCP. `stdio` is a different transport with strict constraints on stdout and startup behavior.
 
-### 4.2. Tách cấu hình theo môi trường
+### 4.2. Separating Configuration by Environment
 
-Trong phát triển cục bộ, dùng port `8080` và địa chỉ loopback. Với môi trường mạng, dùng ingress hoặc API gateway, HTTPS và secret injection; tránh hardcode thông tin xác thực vào `application.yml`.
+In local development, use port `8080` and loopback addresses. For networked environments, use an ingress or API gateway, HTTPS, and secret injection; avoid hard-coding credentials into `application.yml`.
 
-Ví dụ một số biến:
+Example variables:
 
 ```text
 MCP_SERVER_PORT=8080
@@ -166,13 +166,13 @@ MCP_PUBLIC_BASE_URL=https://mcp.example.internal
 MCP_AUTH_ISSUER=https://identity.example.internal/realms/commerce
 ```
 
-`MCP_PUBLIC_BASE_URL` và `MCP_AUTH_ISSUER` trong bảng là **biến do ứng dụng/hạ tầng tự đặt**, không mặc nhiên là property được Spring AI MCP starter nhận trực tiếp. Nếu sử dụng chúng, cần ánh xạ vào cấu hình gateway/Spring Security thực tế.
+`MCP_PUBLIC_BASE_URL` and `MCP_AUTH_ISSUER` in this listing are **application/infrastructure-defined variables**, not properties automatically recognized by the Spring AI MCP starter by default. If you use them, map them into your actual gateway/Spring Security configuration.
 
-Đừng coi `server.port` là đủ để công khai dịch vụ an toàn. Cấu hình địa chỉ bind, firewall, load balancer và TLS cần phù hợp với mạng triển khai.
+Do not treat `server.port` as sufficient to expose a service safely. Bind addresses, firewalls, load balancers, and TLS must be configured for the target network.
 
-## 5. Tạo ứng dụng Spring Boot
+## 5. Creating the Spring Boot Application
 
-Tạo lớp khởi động:
+Create the startup class:
 
 ```java
 package example.mcp;
@@ -189,11 +189,11 @@ public class OrdersMcpServerApplication {
 }
 ```
 
-Lớp này khởi động Spring context. Starter WebFlux và MCP Server phải hiện diện với cấu hình phù hợp để MCP endpoint được đăng ký. Chỉ có `@SpringBootApplication` chưa tạo ra capability nào; cần đăng ký tool/resource/prompt.
+This class starts the Spring context. Both the WebFlux and MCP Server starters must be present with valid configuration for the MCP endpoint to be registered. `@SpringBootApplication` alone exposes no capabilities; you must register tools/resources/prompts.
 
-### 5.1. Viết tool tra cứu đơn hàng
+### 5.1. Writing the Order Lookup Tool
 
-Tạo `OrderTools.java`:
+Create `OrderTools.java`:
 
 ```java
 package example.mcp;
@@ -207,15 +207,15 @@ public class OrderTools {
 
     @Tool(
         name = "lookup_order",
-        description = "Tra cứu trạng thái đơn hàng theo mã; không thay đổi dữ liệu"
+        description = "Look up order status by ID; does not modify data"
     )
     public String lookupOrder(
         @ToolParam(
-            description = "Mã đơn hàng có dạng DH-1001"
+            description = "Order ID formatted as DH-1001"
         ) String orderId
     ) {
         if (orderId == null || !orderId.matches("DH-\\d{4}")) {
-            throw new IllegalArgumentException("Mã đơn hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order ID");
         }
 
         if (!"DH-1001".equals(orderId)) {
@@ -234,13 +234,13 @@ public class OrderTools {
 }
 ```
 
-Phương thức được đánh dấu `@Tool` có tên và mô tả rõ, giúp client/model hiểu cách sử dụng. `@ToolParam` cung cấp metadata cho tham số. **Phần kiểm tra `orderId` phải nằm trong server**, không chỉ dựa vào mô tả tool hoặc JSON Schema ở phía model.
+The method annotated with `@Tool` has a clear name and description to help clients/models understand how to use it. `@ToolParam` supplies parameter metadata. **Validation of `orderId` must live on the server**, rather than relying solely on the tool description or JSON Schema on the model side.
 
-Đoạn code trả chuỗi JSON cho dễ theo dõi. Trong dự án thực, có thể trả DTO/record và dữ liệu có cấu trúc nếu bản Spring AI/MCP SDK đang dùng hỗ trợ; đồng thời kiểm soát việc tuần tự hóa và dữ liệu nhạy cảm. Với dữ liệu thật, phải kiểm tra **quyền của người dùng trên từng đơn hàng**, bởi biết được mã đơn không có nghĩa được đọc đơn đó.
+The code returns a JSON string for readability. In real projects, you can return DTOs/records and structured data if supported by your Spring AI/MCP SDK version, while controlling serialization and sensitive fields. With real data, you must check **user permissions on each order**, because knowing an order ID does not mean being authorized to read that order.
 
-### 5.2. Đăng ký ToolCallbackProvider
+### 5.2. Registering ToolCallbackProvider
 
-Tạo `McpToolsConfiguration.java`:
+Create `McpToolsConfiguration.java`:
 
 ```java
 package example.mcp;
@@ -262,53 +262,53 @@ public class McpToolsConfiguration {
 }
 ```
 
-Bean `ToolCallbackProvider` giúp starter có thể khám phá tool từ các phương thức `@Tool` và công bố chúng qua MCP Server. Đây là bước khác với việc khai báo `@Component`: bản thân một bean Java chưa chắc được đưa vào danh mục MCP nếu thiếu cơ chế đăng ký callback đúng phiên bản.
+The `ToolCallbackProvider` bean lets the starter discover tools from `@Tool` methods and expose them via the MCP Server. This step is distinct from declaring `@Component`: a Java bean alone is not guaranteed to appear in the MCP catalog without version-appropriate callback registration.
 
-**Điều kiện thử thành công:** khi client gọi `tools/list`, danh mục có tool `lookup_order` với `inputSchema` phù hợp, và khi gọi `tools/call` với `orderId=DH-1001`, handler trả trạng thái `DELIVERED`.
+**Success criteria:** when a client calls `tools/list`, the catalog includes `lookup_order` with a matching `inputSchema`, and when calling `tools/call` with `orderId=DH-1001`, the handler returns status `DELIVERED`.
 
-### 5.3. Nếu server cần resources hoặc prompts
+### 5.3. If the Server Needs Resources or Prompts
 
-Một MCP Server có thể công bố thêm:
+An MCP Server can also expose:
 
-- Resource `policy://returns/v1` để client đọc chính sách bằng `resources/read`.
-- Prompt `reply_about_return` để client lấy mẫu phản hồi qua `prompts/get`.
+- Resource `policy://returns/v1` so clients can read policies via `resources/read`.
+- Prompt `reply_about_return` so clients can retrieve response templates via `prompts/get`.
 
-Các capability này cần được đăng ký riêng qua API cung cấp resource/prompt của MCP Java SDK hoặc cơ chế Spring AI tương ứng trong phiên bản dùng. **`@Tool` và `ToolCallbackProvider` chỉ giải quyết tools**; không tự tạo resource hay prompt.
+These capabilities must be registered separately using the MCP Java SDK resource/prompt APIs or the corresponding Spring AI mechanism in your version. **`@Tool` and `ToolCallbackProvider` only cover tools**; they do not create resources or prompts automatically.
 
-Trong bước thực hành của bài này, ta chỉ cần một tool để xác minh transport HTTP. Sau đó có thể mở rộng sang resources và prompts mà không thay đổi nguyên tắc Streamable HTTP.
+In this lesson's hands-on steps, a single tool is enough to verify the HTTP transport. You can later expand to resources and prompts without changing Streamable HTTP fundamentals.
 
-## 6. Hiểu WebFlux reactive và mô hình thực thi
+## 6. Understanding WebFlux Reactive Execution Model
 
-**WebFlux** có thể tiếp nhận HTTP request và cung cấp luồng phản hồi theo mô hình reactive. Tuy nhiên, **MCP Server dùng WebFlux không có nghĩa mọi tool đều non-blocking**.
+**WebFlux** can accept HTTP requests and provide response streams using a reactive model. However, **an MCP Server using WebFlux does not mean every tool is non-blocking**.
 
-Cần phân biệt:
+Distinguish between:
 
-1. **Transport reactive:** HTTP server có thể xử lý nhiều kết nối và streaming mà không cần một thread bị khóa cho từng kết nối đang chờ I/O.
-2. **Tool callback đồng bộ:** ví dụ `lookupOrder(String)` trả `String`; logic này chạy theo cơ chế callback sync mà starter/SDK hỗ trợ.
-3. **Tool xử lý I/O blocking:** ví dụ gọi JDBC đồng bộ hoặc HTTP client đồng bộ bên trong callback. Nếu chạy trên event loop, thao tác chặn có thể làm giảm throughput nghiêm trọng.
-4. **Tool bất đồng bộ:** một số SDK/starter cho phép đăng ký handler reactive/async; cách đăng ký cụ thể phụ thuộc phiên bản.
+1. **Reactive transport:** the HTTP server can handle many connections and streams without holding a blocked thread per I/O-waiting connection.
+2. **Synchronous tool callback:** for example, `lookupOrder(String)` returning `String`; this logic runs under the sync callback mechanism supported by the starter/SDK.
+3. **Tool performing blocking I/O:** for example, calling synchronous JDBC or a synchronous HTTP client inside the callback. If executed on the event loop, blocking operations can severely degrade throughput.
+4. **Asynchronous tool:** some SDKs/starters allow registering reactive/async handlers; exact registration depends on the version.
 
-Nếu tool thật cần gọi một API chậm, hãy chọn cơ chế phù hợp với kiểu callback và runtime. Với các thao tác blocking, cân nhắc tách khỏi event-loop bằng executor/scheduler được giới hạn tài nguyên hoặc dùng driver/client reactive nếu phù hợp. **Không tự ý trộn `SYNC`, `ASYNC` và `Mono` chỉ vì dùng WebFlux.**
+If a real tool needs to call a slow API, pick the mechanism matching the callback type and runtime. For blocking operations, consider offloading from the event loop onto a bounded executor/scheduler or using reactive drivers/clients where appropriate. **Do not arbitrarily mix `SYNC`, `ASYNC`, and `Mono` just because WebFlux is used.**
 
-### 6.1. Tài nguyên dùng chung và backpressure
+### 6.1. Shared Resources and Backpressure
 
-MCP Server có thể phải phục vụ nhiều MCP Client cùng lúc. Một handler truy vấn database cần:
+An MCP Server may need to serve many MCP Clients concurrently. A handler querying a database needs:
 
-- Timeout và giới hạn số kết nối.
-- Giới hạn concurrency theo tool/user/tenant.
-- Kích thước request/response tối đa hợp lý.
-- Khả năng hủy/giảm tải khi client ngắt kết nối.
-- Chính sách retry riêng cho thao tác chỉ đọc và thao tác có tác dụng phụ.
+- Timeouts and connection pool limits.
+- Concurrency limits per tool/user/tenant.
+- Reasonable maximum request/response sizes.
+- Cancellation/load-shedding behavior when clients disconnect.
+- Separate retry policies for read-only vs. side-effecting operations.
 
-Reactive transport hỗ trợ xử lý luồng hiệu quả nhưng **không tự giới hạn CPU, số truy vấn database hoặc số lần gọi API bên ngoài**. Việc scale an toàn đòi hỏi đo tải và giới hạn nghiệp vụ.
+Reactive transport helps handle streams efficiently, but **it does not automatically cap CPU, database queries, or external API calls**. Safe scaling requires load measurement and business-level limits.
 
-## 7. Kiểm tra giao thức Streamable HTTP
+## 7. Testing the Streamable HTTP Protocol
 
-### 7.1. Khởi tạo kết nối
+### 7.1. Connection Initialization
 
-MCP sử dụng **JSON-RPC 2.0**. Trước khi gọi tool, client cần thương lượng phiên bản và capability qua `initialize`, rồi gửi `notifications/initialized` khi phù hợp.
+MCP uses **JSON-RPC 2.0**. Before calling tools, the client must negotiate the version and capabilities via `initialize`, then send `notifications/initialized` as appropriate.
 
-Minh họa một request HTTP thấp tầng bằng cURL; ví dụ giả định server đang lắng nghe tại `http://localhost:8080/mcp` và hỗ trợ phiên bản `2025-06-18`:
+Illustration of a low-level HTTP request with cURL; the example assumes the server is listening at `http://localhost:8080/mcp` and supports version `2025-06-18`:
 
 ```bash
 curl -i -N \
@@ -330,13 +330,13 @@ curl -i -N \
   }'
 ```
 
-Response thành công chứa `protocolVersion`, `capabilities` và `serverInfo`. Tùy chế độ transport và phiên bản, server có thể gửi kết quả bằng **JSON** hoặc **SSE**; không ép mọi response thành JSON thuần nếu header là `text/event-stream`.
+A successful response contains `protocolVersion`, `capabilities`, and `serverInfo`. Depending on transport mode and version, the server may send results as **JSON** or **SSE**; do not force every response to parse as plain JSON if the header is `text/event-stream`.
 
-Với server dùng session, response khởi tạo có thể cung cấp header như `Mcp-Session-Id`. Client phải giữ và gửi lại ID theo yêu cầu của server. Với chế độ stateless, có thể không có header này. **Không bịa ID phiên** và không dùng ID của một phiên khác.
+For session-based servers, the initialization response may include a header such as `Mcp-Session-Id`. The client must retain and echo the ID as required by the server. In stateless mode, this header may be absent. **Do not fabricate a session ID** or reuse an ID from another session.
 
-### 7.2. Hoàn tất khởi tạo và gửi phiên bản
+### 7.2. Completing Initialization and Sending the Version
 
-Client tiếp theo gửi thông báo `notifications/initialized`, không có `id`:
+Next, the client sends the `notifications/initialized` notification, without an `id`:
 
 ```json
 {
@@ -345,22 +345,22 @@ Client tiếp theo gửi thông báo `notifications/initialized`, không có `id
 }
 ```
 
-Trong Streamable HTTP, request tiếp theo có thể cần các header:
+In Streamable HTTP, subsequent requests may require these headers:
 
 ```text
 Content-Type: application/json
 Accept: application/json, text/event-stream
 MCP-Protocol-Version: 2025-06-18
-Mcp-Session-Id: <giá trị thực từ response initialize, nếu có>
+Mcp-Session-Id: <actual value from initialize response, if any>
 ```
 
-Tên và yêu cầu header phụ thuộc phiên bản giao thức đã thương lượng. Trong các triển khai Streamable HTTP hiện đại, client phải dùng header phiên bản thích hợp sau initialize và session ID khi server yêu cầu. **Không dùng đồng thời nhiều phiên bản tùy ý**; hai phía cần thống nhất một phiên bản MCP hỗ trợ.
+Header names and requirements depend on the negotiated protocol version. In modern Streamable HTTP implementations, the client must send the appropriate protocol version header after initialize and the session ID when required by the server. **Do not mix arbitrary versions simultaneously**; both sides must agree on one supported MCP version.
 
-Một notification hợp lệ có thể được server xác nhận bằng mã HTTP không chứa JSON-RPC result, ví dụ `202 Accepted`. Điều đó khác với một JSON-RPC request có `id` và phải nhận kết quả hoặc lỗi.
+A valid notification may be acknowledged by the server with an HTTP status code containing no JSON-RPC result, such as `202 Accepted`. This differs from a JSON-RPC request that carries an `id` and expects a result or error.
 
-### 7.3. Liệt kê công cụ
+### 7.3. Listing Tools
 
-Sau handshake, MCP Client có thể gửi:
+After the handshake, the MCP Client can send:
 
 ```json
 {
@@ -371,7 +371,7 @@ Sau handshake, MCP Client có thể gửi:
 }
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -381,7 +381,7 @@ Response minh họa:
     "tools": [
       {
         "name": "lookup_order",
-        "description": "Tra cứu trạng thái đơn hàng theo mã; không thay đổi dữ liệu",
+        "description": "Look up order status by ID; does not modify data",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -397,11 +397,11 @@ Response minh họa:
 }
 ```
 
-Đây là ví dụ **rút gọn**: schema thực tế do `ToolCallbackProvider`/SDK tạo có thể có thêm metadata. Nếu server trả `nextCursor`, client phải tiếp tục `tools/list` với `params.cursor` cho đến khi hết trang. Không được dừng chỉ vì response đầu tiên đã chứa `lookup_order`.
+This is a **shortened** example: the actual schema generated by `ToolCallbackProvider`/SDK may contain additional metadata. If the server returns `nextCursor`, the client must continue calling `tools/list` with `params.cursor` until all pages are retrieved. Do not stop merely because the first page already contains `lookup_order`.
 
-### 7.4. Gọi tool
+### 7.4. Calling a Tool
 
-Client gửi tiếp:
+The client sends next:
 
 ```json
 {
@@ -417,7 +417,7 @@ Client gửi tiếp:
 }
 ```
 
-Một kết quả thành công có thể chứa:
+A successful result may contain:
 
 ```json
 {
@@ -435,26 +435,26 @@ Một kết quả thành công có thể chứa:
 }
 ```
 
-Đây là hình dạng phản hồi minh họa. Một số SDK/phiên bản MCP hỗ trợ `structuredContent` hoặc kiểu nội dung khác; client phải parse theo **schema thực nhận được**, không mặc định mọi tool đều trả chuỗi JSON.
+This is an illustrative response shape. Some SDKs/MCP versions support `structuredContent` or other content types; the client must parse according to the **actual schema received** instead of assuming every tool returns a JSON string.
 
-### 7.5. Cách thực hiện smoke test đáng tin cậy
+### 7.5. How to Perform a Reliable Smoke Test
 
-Dùng **MCP Inspector hoặc MCP Java SDK Client** tương thích sẽ đơn giản hơn việc ghép thủ công hàng loạt request cURL, vì client xử lý handshake, phiên bản, session và streaming. Nếu kiểm tra bằng cURL, phải tự chuyển tiếp các header phiên/session hợp lệ và phân biệt response JSON với SSE.
+Using **MCP Inspector or a compatible MCP Java SDK Client** is simpler than chaining manual cURL requests, because the client handles handshake, version, sessions, and streaming. If testing with cURL, you must forward valid version/session headers yourself and distinguish JSON responses from SSE.
 
-Trình tự kiểm tra hợp lý:
+Sensible test sequence:
 
-1. Khởi động server, xác nhận process chạy và route HTTP đã sẵn sàng.
-2. Gửi `initialize`; kiểm tra metadata server và capability.
-3. Gửi `notifications/initialized` theo quy trình tương thích.
-4. Gửi `tools/list`, xác nhận `lookup_order` xuất hiện và schema có `orderId`.
-5. Gửi `tools/call` với mã đúng, sai định dạng và mã không tồn tại.
-6. Tắt server hoặc gây timeout có kiểm soát, xác nhận client báo lỗi rõ ràng.
+1. Start the server and confirm the process is running and the HTTP route is ready.
+2. Send `initialize`; verify server metadata and capabilities.
+3. Send `notifications/initialized` using the compatible flow.
+4. Send `tools/list`; confirm `lookup_order` appears and the schema includes `orderId`.
+5. Send `tools/call` with a valid ID, a malformed ID, and a non-existent ID.
+6. Stop the server or induce a controlled timeout; verify the client reports a clear error.
 
-Chỉ nhìn thấy HTTP `200 OK` chưa đủ chứng minh toàn bộ MCP flow hoạt động; cần kiểm tra cả **JSON-RPC result**, nội dung tool và hành vi lỗi.
+Seeing HTTP `200 OK` alone does not prove the entire MCP flow works; you must check the **JSON-RPC result**, tool content, and error behavior.
 
-## 8. Kết nối từ Spring AI MCP Client
+## 8. Connecting from a Spring AI MCP Client
 
-Ở ứng dụng **host** (một ứng dụng Spring Boot khác), dùng MCP Client starter tương thích với Spring AI/MCP Server. Ví dụ cấu hình một client đồng bộ kết nối Streamable HTTP:
+In the **host** application (another Spring Boot application), use an MCP Client starter compatible with Spring AI/MCP Server. Example configuration for a synchronous client connecting via Streamable HTTP:
 
 ```yaml
 spring:
@@ -468,11 +468,11 @@ spring:
               url: ${ORDERS_MCP_URL:http://localhost:8080/mcp}
 ```
 
-Trong môi trường production, cấp `ORDERS_MCP_URL` từ cấu hình ngoài mã nguồn, ưu tiên `https://` và cơ chế xác thực phù hợp. Với server được bảo vệ bởi token/OAuth, client phải đính kèm credential thông qua cơ chế transport/security mà **phiên bản SDK đang dùng** hỗ trợ. Không coi API key của model provider là access token của MCP Server.
+In production, supply `ORDERS_MCP_URL` from external configuration, preferring `https://` and proper authentication. For token/OAuth-protected servers, the client must attach credentials through the transport/security mechanism supported by the **SDK version in use**. Never treat the model provider's API key as an MCP Server access token.
 
-### 8.1. Đưa tool vào ChatClient
+### 8.1. Wiring Tools into ChatClient
 
-Nếu tích hợp MCP Client cung cấp `ToolCallbackProvider` chứa các tool đã khám phá, host có thể đăng ký chúng:
+When the MCP Client integration provides a `ToolCallbackProvider` containing discovered tools, the host can register them:
 
 ```java
 package example.assistant;
@@ -492,8 +492,8 @@ public class AssistantConfiguration {
     ) {
         return builder
             .defaultSystem(
-                "Chỉ dùng dữ liệu công cụ đã xác minh; "
-                + "nếu tool lỗi, hãy nêu rõ không đủ dữ kiện."
+                "Use only verified tool data; "
+                + "if the tool fails, clearly state there is insufficient data."
             )
             .defaultToolCallbacks(mcpToolCallbacks)
             .build();
@@ -501,206 +501,206 @@ public class AssistantConfiguration {
 }
 ```
 
-Ví dụ giả định ứng dụng đã có bean `ChatClient.Builder` từ model provider và **đúng một provider phù hợp**, hoặc đã chọn provider bằng qualifier. Đoạn này chỉ minh họa vị trí tích hợp; bean có thể được tạo khác tùy cấu hình Spring AI.
+The example assumes the application already has a `ChatClient.Builder` bean from the model provider and **exactly one matching provider**, or selects the provider via a qualifier. This snippet only illustrates the integration point; beans may be constructed differently depending on your Spring AI configuration.
 
-Một lượt sử dụng có thể diễn ra như sau:
+A single usage turn might proceed as follows:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Host as Host Spring AI
+    actor User as User
+    participant Host as Spring AI Host
     participant Model as ChatModel
     participant Client as MCP Client
     participant Server as WebFlux MCP Server
 
-    User->>Host: Hỏi trạng thái DH-1001
-    Host->>Model: Prompt + tool definitions được phép
-    Model-->>Host: Gọi lookup_order(DH-1001)
+    User->>Host: Ask status of DH-1001
+    Host->>Model: Prompt + allowed tool definitions
+    Model-->>Host: Call lookup_order(DH-1001)
     Host->>Client: Tool callback
     Client->>Server: HTTP tools/call
     Server-->>Client: JSON-RPC result / SSE response
-    Client-->>Host: Kết quả tool
+    Client-->>Host: Tool result
     Host->>Model: Tool result
-    Model-->>Host: Câu trả lời
-    Host-->>User: Trạng thái đơn hàng đã xác minh
+    Model-->>Host: Answer
+    Host-->>User: Verified order status
 ```
 
-**Nhớ rằng:** `ChatClient` chỉ định cách ứng dụng dùng tool callback. **Resources** (`resources/read`) và **prompts** (`prompts/get`) cần quy trình chọn/lấy nội dung riêng ở host; không tự có mặt chỉ vì đã bật transport HTTP.
+**Remember:** `ChatClient` governs how the application uses tool callbacks. **Resources** (`resources/read`) and **prompts** (`prompts/get`) require separate selection/retrieval logic on the host; they do not appear automatically just because HTTP transport is enabled.
 
-## 9. Bảo mật MCP Server HTTP
+## 9. Securing the HTTP MCP Server
 
-Một MCP Server qua HTTP có thể được nhiều ứng dụng truy cập; bảo mật phải được thiết kế ngay từ khi triển khai, không chỉ lúc công khai Internet.
+An HTTP MCP Server can be accessed by multiple applications; security must be designed from initial deployment, not only when exposed to the public Internet.
 
-### 9.1. Những ranh giới bắt buộc
+### 9.1. Mandatory Boundaries
 
-| Điểm kiểm soát | Cần làm gì? |
+| Control Point | What to Do |
 |---|---|
-| Endpoint mạng | Dùng HTTPS tại gateway/server ở môi trường nhạy cảm; giới hạn truy cập mạng, hostname và nguồn gọi |
-| Xác thực | Xác nhận danh tính MCP Client theo cơ chế tương thích, ví dụ OAuth/JWT hoặc danh tính service khi hệ thống hỗ trợ |
-| Phân quyền | Kiểm tra user/tenant và quyền nghiệp vụ tại **mỗi** `tools/call` hoặc `resources/read` |
-| Origin | Kiểm tra header `Origin` khi áp dụng để chống tấn công liên quan DNS rebinding; CORS không thay cho xác thực |
-| Session | Ràng buộc session với ngữ cảnh phù hợp, không nhầm session ID với quyền truy cập |
-| Dữ liệu đầu vào | Giới hạn kích thước JSON, xác minh schema, kiểm soát URI/tham số tool |
-| Dữ liệu đầu ra | Ẩn dữ liệu nhạy cảm và không trả token/secret cho mô hình |
-| Giới hạn tải | Rate limit, concurrency, timeout và giới hạn tài nguyên trên mỗi user/tenant |
+| Network endpoint | Use HTTPS at the gateway/server in sensitive environments; restrict network access, hostnames, and caller origins |
+| Authentication | Verify MCP Client identity using a compatible mechanism, such as OAuth/JWT or service identity when supported |
+| Authorization | Check user/tenant and business permissions on **every** `tools/call` or `resources/read` |
+| Origin | Validate the `Origin` header where applicable to mitigate DNS rebinding attacks; CORS does not replace authentication |
+| Session | Bind sessions to the appropriate context; never confuse a session ID with access authorization |
+| Input data | Limit JSON size, validate schemas, and sanitize tool URIs/parameters |
+| Output data | Mask sensitive data and never return tokens/secrets to the model |
+| Load limits | Enforce rate limits, concurrency caps, timeouts, and resource quotas per user/tenant |
 
-**Spring AI MCP starter không tự thay thế Spring Security và quy tắc phân quyền nghiệp vụ.** Nếu dùng Spring Security WebFlux, cần cấu hình bộ lọc reactive phù hợp, ví dụ `SecurityWebFilterChain` và xác thực resource server theo kiến trúc. Việc cấu hình quyền truy cập cần bao phủ đúng MCP endpoint, bao gồm các HTTP method được transport hỗ trợ.
+**The Spring AI MCP starter does not replace Spring Security or business authorization rules.** If using Spring Security WebFlux, configure the appropriate reactive filters, such as `SecurityWebFilterChain` and resource server authentication per your architecture. Access control rules must cover the exact MCP endpoint, including all HTTP methods supported by the transport.
 
-### 9.2. Lưu ý về xác thực và Reactor context
+### 9.2. Notes on Authentication and Reactor Context
 
-MCP Server có thể xử lý nhiều client đồng thời. Một bean `@Tool` singleton không tự biết **người dùng cuối nào** đã gọi tool; request có thể đi qua gateway hoặc MCP Client đại diện cho một host. Nếu tool cần đọc dữ liệu theo user/tenant:
+An MCP Server can serve multiple clients concurrently. A singleton `@Tool` bean does not automatically know **which end user** invoked the tool; requests may arrive through a gateway or an MCP Client acting on behalf of a host. If a tool needs to read data scoped by user/tenant:
 
-1. Xác thực request ở lớp HTTP/transport.
-2. Có cơ chế ánh xạ danh tính và phạm vi quyền tới lúc thực thi tool.
-3. Kiểm tra quyền trên đối tượng nghiệp vụ ở backend.
-4. Không tin `orderId`, `tenantId` hoặc tên user do mô hình điền như bằng chứng được phép truy cập.
-5. Kiểm thử context propagation khi dùng code reactive/asynchronous; tránh dựa vào biến toàn cục hoặc `ThreadLocal` mà không có cơ chế truyền context đúng.
+1. Authenticate requests at the HTTP/transport layer.
+2. Propagate identity and permission scopes down to tool execution.
+3. Enforce authorization on business objects in the backend.
+4. Never trust `orderId`, `tenantId`, or username supplied by the model as proof of authorization.
+5. Test context propagation when using reactive/asynchronous code; avoid relying on global variables or `ThreadLocal` without proper context propagation.
 
-Ví dụ `lookup_order` trong bài chỉ sử dụng dữ liệu giả để minh họa. Trong production, không thể thay thế kiểm tra quyền đơn hàng bằng kiểm tra đúng định dạng `DH-1001`.
+The `lookup_order` example in this lesson uses mock data solely for illustration. In production, format validation like `DH-1001` cannot substitute for order-level authorization checks.
 
-### 9.3. Cảnh giác với logging, prompt injection và tool có tác dụng phụ
+### 9.3. Watch Out for Logging, Prompt Injection, and Side-Effecting Tools
 
-Mô tả tool, nội dung resource và kết quả MCP vẫn có thể chứa **dữ liệu không đáng tin cậy**. Host không được nâng nội dung này thành system instruction. Ở server, phải kiểm soát quyền và validation ngay cả khi model được giới thiệu là “chỉ gọi tool hợp lệ”.
+Tool descriptions, resource contents, and MCP results can still carry **untrusted data**. The host must never elevate such content into system instructions. On the server, enforce permissions and validation even when the model is expected to “only call valid tools”.
 
-Với tool thay đổi dữ liệu như `cancel_order`, `issue_refund` hoặc `create_payment`, cần cơ chế xác nhận, phân quyền và **idempotency**. Khi mạng timeout, client có thể không biết server đã hoàn tất thao tác hay chưa; retry vô điều kiện có thể thực thi lặp.
+For mutating tools such as `cancel_order`, `issue_refund`, or `create_payment`, require confirmation mechanisms, authorization, and **idempotency**. When a network timeout occurs, the client may not know whether the server completed the operation; unconditional retries can cause duplicate execution.
 
-Không ghi nguyên văn `Authorization`, access token, session ID, thông tin cá nhân hoặc toàn bộ tool response nhạy cảm vào log production. Chỉ lưu thông tin quan sát đủ để chẩn đoán lỗi và tra cứu theo quyền.
+Never write verbatim `Authorization` headers, access tokens, session IDs, personal data, or full sensitive tool responses into production logs. Log only observability details sufficient for troubleshooting and authorized auditing.
 
-## 10. Session, SSE và hạ tầng reverse proxy
+## 10. Sessions, SSE, and Reverse Proxy Infrastructure
 
-Streamable HTTP không có nghĩa mọi lần gọi luôn giữ một TCP connection riêng từ đầu đến cuối. Cần hiểu **session giao thức** và **kết nối truyền thông** là hai khái niệm khác nhau.
+Streamable HTTP does not mean every call holds a dedicated TCP connection from start to finish. Understand that **protocol sessions** and **transport connections** are distinct concepts.
 
-### 10.1. Session stateful và stateless
+### 10.1. Stateful and Stateless Sessions
 
-- Với server quản lý phiên, giai đoạn `initialize` có thể tạo session ID; client gửi lại trong các request tiếp theo, và server có thể yêu cầu kết thúc phiên qua giao thức.
-- Với server stateless được triển khai và hỗ trợ đúng cách, có thể không có session ID cần lưu ở client.
-- Khi load balancer phân phối request tới nhiều replica, server stateful cần cơ chế chia sẻ/truy cập trạng thái hoặc điều phối phù hợp.
-- Nếu phiên hết hạn hoặc server restart, client cần thực hiện khởi tạo lại theo hướng dẫn giao thức và làm mới thông tin capability/tool nếu cần.
+- For session-managing servers, the `initialize` phase may issue a session ID; the client echoes it on subsequent requests, and the server may terminate sessions via the protocol.
+- For properly implemented and supported stateless servers, there may be no session ID for the client to store.
+- When a load balancer distributes requests across multiple replicas, stateful servers need shared/accessible state or appropriate routing affinity.
+- If a session expires or the server restarts, the client must re-initialize per protocol guidance and refresh capabilities/tools if needed.
 
-**Không tự thêm header session** khi server không cấp; không tái sử dụng session ID giữa người dùng/tenant hoặc qua phiên mới.
+**Do not inject a session header** when the server did not issue one; never reuse a session ID across users/tenants or across new sessions.
 
-### 10.2. SSE streaming và proxy
+### 10.2. SSE Streaming and Proxies
 
-Nếu server phản hồi bằng `text/event-stream`, proxy phải cho phép streaming và tránh buffer response cho tới khi request kết thúc. Cần kiểm tra:
+If the server responds with `text/event-stream`, the proxy must allow streaming and avoid buffering responses until the request completes. Check:
 
-- Idle/read timeout của gateway và load balancer.
-- Kết nối bị cắt khi handler chạy lâu.
-- Khả năng phục hồi/hủy request khi client ngắt kết nối.
-- Mã trạng thái và content type thực tế.
-- HTTP connection pool, keep-alive và giới hạn số kết nối.
-- Cơ chế resumption nếu cả server, client và phiên bản giao thức thực sự hỗ trợ.
+- Gateway and load balancer idle/read timeouts.
+- Connections dropped during long-running handlers.
+- Request recovery/cancellation when a client disconnects.
+- Actual status codes and content types.
+- HTTP connection pools, keep-alive, and connection limits.
+- Resumption mechanisms if genuinely supported by server, client, and protocol version.
 
-Không mặc định rằng mọi request MCP đều tạo stream dài, hoặc mọi client đều có hỗ trợ resumption. Việc lựa chọn streaming, xử lý notification và quản lý session phụ thuộc protocol version và SDK thực tế.
+Do not assume every MCP request opens a long-lived stream, or that every client supports resumption. Streaming behavior, notification handling, and session management depend on the actual protocol version and SDK.
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| `404 Not Found` tại `/mcp` | Sai endpoint, khác property/version, gateway rewrite path | Xem route MCP đã được đăng ký, URL thực tế, ingress |
-| `405 Method Not Allowed` | Gửi sai HTTP method đối với endpoint/transport | Kiểm tra HTTP method được phiên bản MCP hỗ trợ |
-| `400 Bad Request` | JSON-RPC/header/phiên bản/request thiếu hoặc sai | Kiểm tra `Content-Type`, `Accept`, JSON schema, headers |
-| `401 Unauthorized` | Credential thiếu, hết hạn hoặc không hợp lệ | Kiểm tra lớp xác thực và token injection |
-| `403 Forbidden` | Không đủ quyền hoặc bị chính sách Origin/security từ chối | Kiểm tra user/tenant, Origin và log bảo mật đã ẩn secret |
-| `406 Not Acceptable` hoặc lỗi media type | `Accept` không phù hợp, proxy sửa header | Đảm bảo client chấp nhận kiểu response mà transport dùng |
-| `tools/list` rỗng | Chưa có `ToolCallbackProvider`, tool không được đăng ký, sai quyền | Kiểm tra bean, starter và capability |
-| Tool schema khác dự kiến | Metadata annotation, SDK/version hoặc converter khác | Kiểm tra `inputSchema` thực được công bố |
-| Tool trả lỗi dữ liệu | `orderId` sai hoặc backend thất bại | Phân biệt lỗi JSON-RPC và `isError` của kết quả tool |
-| SSE dừng bất ngờ | Proxy buffer/timeout, mạng bị ngắt, server lỗi | Đo stream, timeout, kết nối và log phân tán |
-| Request chậm khi tải cao | Handler blocking chạy sai context, pool cạn | Profile event loop, database pool, concurrency |
-| Lỗi sau khi scale replicas | Session state không được xử lý nhất quán | Kiểm tra session ID, load balancer và state store |
-| `ChatClient` không gọi tool | Model không hỗ trợ tool calling hoặc host chưa gắn callback | Kiểm tra model provider, đăng ký callback, prompt |
+| `404 Not Found` at `/mcp` | Wrong endpoint, property/version mismatch, gateway path rewrite | Inspect registered MCP routes, actual URL, ingress |
+| `405 Method Not Allowed` | Wrong HTTP method sent for the endpoint/transport | Check HTTP methods supported by the MCP version |
+| `400 Bad Request` | Missing or invalid JSON-RPC/headers/version/request | Check `Content-Type`, `Accept`, JSON schema, headers |
+| `401 Unauthorized` | Missing, expired, or invalid credentials | Check authentication layer and token injection |
+| `403 Forbidden` | Insufficient permissions or blocked by Origin/security policy | Check user/tenant, Origin, and secret-redacted security logs |
+| `406 Not Acceptable` or media type error | Incompatible `Accept` header, proxy header modification | Ensure client accepts the response media types used by transport |
+| `tools/list` is empty | Missing `ToolCallbackProvider`, unregistered tool, permission filtering | Check beans, starter, and capabilities |
+| Tool schema differs from expected | Different annotation metadata, SDK/version, or converter | Inspect the actual published `inputSchema` |
+| Tool returns data error | Invalid `orderId` or backend failure | Distinguish JSON-RPC errors from tool result `isError` |
+| SSE terminates unexpectedly | Proxy buffering/timeout, network drop, server error | Measure streams, timeouts, connections, and distributed logs |
+| Slow requests under load | Blocking handler running on wrong context, pool exhaustion | Profile event loop, database pool, concurrency |
+| Errors after scaling replicas | Session state not handled consistently | Check session IDs, load balancer, and state store |
+| `ChatClient` does not call tool | Model does not support tool calling or host omitted callbacks | Check model provider, callback registration, prompt |
 
-Đừng diễn giải lỗi từ tầng HTTP như thể luôn là lỗi của `@Tool`; trước tiên xác định liệu request đã tới MCP handler, đã đi qua handshake và đã chuyển vào logic nghiệp vụ hay chưa.
+Do not interpret HTTP-layer errors as if they were always `@Tool` bugs; first determine whether the request reached the MCP handler, passed the handshake, and entered business logic.
 
-## 12. Quan sát, hiệu năng và vận hành
+## 12. Observability, Performance, and Operations
 
-Nên thu thập chỉ số tại **ba tầng**:
+Collect metrics across **three layers**:
 
-1. **HTTP transport:** số request, mã HTTP, thời gian xử lý, thời gian tồn tại stream, timeout và lỗi ngắt kết nối.
-2. **MCP protocol:** thời gian `initialize`, số công cụ được liệt kê, số lượt `tools/call`, tỷ lệ lỗi JSON-RPC/session và thay đổi capability.
-3. **Tool nghiệp vụ:** latency mỗi tool, timeout gọi backend, lỗi validation, lỗi quyền, giới hạn concurrency và tỷ lệ kết quả thất bại.
+1. **HTTP transport:** request counts, HTTP status codes, processing latency, stream lifetime, timeouts, and disconnect errors.
+2. **MCP protocol:** `initialize` duration, listed tool count, `tools/call` count, JSON-RPC/session error rates, and capability changes.
+3. **Business tools:** per-tool latency, backend call timeouts, validation errors, authorization denials, concurrency limits, and failure rates.
 
-Sử dụng correlation ID/trace ID khi các tầng hỗ trợ để nối một request từ host tới server và backend. Tuy nhiên, **không ghi dữ liệu bí mật hoặc toàn bộ nội dung công cụ** chỉ để thuận tiện quan sát.
+Use correlation IDs/trace IDs where supported across layers to link a request from host to server and backend. However, **never log secrets or full tool payloads** merely for observability convenience.
 
-### 12.1. Cold start và warm request
+### 12.1. Cold Starts and Warm Requests
 
-Trong phép đo thực tế, hãy tách:
+In real measurements, separate:
 
-- Thời gian server khởi động và sẵn sàng nhận HTTP.
-- Thời gian MCP Client khởi tạo phiên và gọi `tools/list`.
-- Thời gian `tools/call` ở trạng thái kết nối đã được sử dụng.
-- Thời gian tool thật gọi database hoặc API.
-- Thời gian model xử lý trước và sau tool call (thuộc host, không thuộc WebFlux server).
+- Server startup time until ready to serve HTTP.
+- Time for the MCP Client to initialize a session and call `tools/list`.
+- `tools/call` latency on an already established connection.
+- Time the real tool spends querying a database or API.
+- Model processing time before and after the tool call (belongs to the host, not the WebFlux server).
 
-Đo p50, p95 và p99 để thấy request chậm do mạng, pool, backend hoặc streaming. WebFlux có thể giúp xử lý nhiều kết nối nhưng không tự giảm thời gian truy vấn nghiệp vụ. Với tool blocking, cần đánh giá thread pool và tài nguyên thay vì chỉ tăng số request đồng thời.
+Measure p50, p95, and p99 to uncover slow requests caused by networking, pools, backends, or streaming. WebFlux helps handle many connections, but it does not automatically speed up business queries. For blocking tools, evaluate thread pools and resources rather than simply increasing concurrency.
 
-### 12.2. Readiness và liveness
+### 12.2. Readiness and Liveness
 
-Với deployment production, cần phân biệt:
+For production deployments, distinguish:
 
-- **Liveness:** tiến trình/server còn chạy.
-- **Readiness:** ứng dụng đủ sẵn sàng nhận request và các phụ thuộc thiết yếu theo chính sách.
-- **MCP protocol health:** client có thể hoàn tất `initialize`, khám phá capability và gọi một tool thử nghiệm an toàn khi cần.
+- **Liveness:** the process/server is still running.
+- **Readiness:** the application is ready to accept requests and essential dependencies meet policy.
+- **MCP protocol health:** a client can complete `initialize`, discover capabilities, and invoke a safe health/test tool if needed.
 
-Một HTTP health check trả `200` chưa bảo đảm tool nghiệp vụ hoạt động. Có thể tích hợp Spring Boot Actuator theo chính sách vận hành, nhưng **không công khai toàn bộ Actuator endpoints cho mọi người dùng**.
+An HTTP health check returning `200` does not guarantee business tools work. Spring Boot Actuator can be integrated according to operational policy, but **do not expose all Actuator endpoints to every user**.
 
-## 13. Kiểm thử MCP Server WebFlux
+## 13. Testing the WebFlux MCP Server
 
-Một bộ kiểm thử tối thiểu nên dùng MCP Client tương thích để tương tác thật với endpoint HTTP, ngoài unit test logic `OrderTools`.
+A minimal test suite should use a compatible MCP Client to interact directly with the HTTP endpoint, in addition to unit tests for `OrderTools` logic.
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 |---|---|---|
-| W01 | Khởi động với WebFlux starter và cấu hình Streamable HTTP | Endpoint MCP thực được đăng ký |
-| W02 | `initialize` với phiên bản hỗ trợ | Trả đúng `serverInfo` và capability |
-| W03 | `notifications/initialized` sau handshake | Server chấp nhận, không yêu cầu result như request có ID |
-| W04 | `tools/list` | Có `lookup_order` và schema `orderId` |
-| W05 | `tools/call` với `DH-1001` | Trả trạng thái `DELIVERED` |
-| W06 | `tools/call` thiếu `orderId` | Trả lỗi/failed result theo contract, không làm sập server |
-| W07 | `tools/call` với mã không có | Trả `NOT_FOUND` như thiết kế |
-| W08 | Request không có credential khi endpoint bảo vệ | Bị từ chối, không lộ thông tin nhạy cảm |
-| W09 | Tenant không có quyền truy cập đơn hàng | Backend từ chối dù tool xuất hiện trong catalog |
-| W10 | Server stateful mất hoặc hết hạn session | Client xử lý lỗi và khởi tạo lại có kiểm soát |
-| W11 | Proxy ngắt SSE stream giữa chừng | Client nhận lỗi/gián đoạn, không báo tool thành công giả |
-| W12 | 50–100 client giả lập cùng truy cập | Có giới hạn tải và số liệu p95, không làm nghẽn event loop |
-| W13 | Server trả danh mục tool nhiều trang | Client duyệt đúng `nextCursor` cho đến hết |
-| W14 | Tool có tác dụng phụ timeout sau khi đã xử lý | Không retry gây trùng thao tác |
+| W01 | Boot with WebFlux starter and Streamable HTTP config | Real MCP endpoint is registered |
+| W02 | `initialize` with supported version | Returns accurate `serverInfo` and capabilities |
+| W03 | `notifications/initialized` after handshake | Server accepts without requiring a result like an ID-bearing request |
+| W04 | `tools/list` | Contains `lookup_order` and `orderId` schema |
+| W05 | `tools/call` with `DH-1001` | Returns status `DELIVERED` |
+| W06 | `tools/call` missing `orderId` | Returns contract-compliant error/failed result without crashing the server |
+| W07 | `tools/call` with non-existent ID | Returns `NOT_FOUND` as designed |
+| W08 | Unauthenticated request on protected endpoint | Rejected without leaking sensitive details |
+| W09 | Tenant lacking permission to access an order | Backend denies even though the tool appears in the catalog |
+| W10 | Stateful server loses or expires session | Client handles error and re-initializes cleanly |
+| W11 | Proxy cuts SSE stream mid-flight | Client receives error/interruption rather than reporting false success |
+| W12 | 50–100 simulated concurrent clients | Load limits and p95 metrics hold without starving the event loop |
+| W13 | Server returns paginated tool catalog | Client traverses `nextCursor` completely |
+| W14 | Side-effecting tool times out after processing | No blind retry causing duplicate execution |
 
-**Kiểm thử bằng WebTestClient** có ích để xác minh các HTTP route/status/header của WebFlux, nhưng một bài kiểm thử MCP đầu cuối nên có **MCP Java SDK Client hoặc MCP Inspector** để xác nhận luồng giao thức, session và khả năng gọi tool thật.
+**Testing with `WebTestClient`** is useful for verifying WebFlux HTTP routes/statuses/headers, but an end-to-end MCP test should include an **MCP Java SDK Client or MCP Inspector** to verify protocol flow, sessions, and real tool execution.
 
-### 13.1. Các bước thực hành tự kiểm
+### 13.1. Self-Check Practice Steps
 
-1. Tạo dự án server với `spring-ai-starter-mcp-server-webflux` và cấu hình `protocol: STREAMABLE` theo phiên bản đang sử dụng.
-2. Viết `OrderTools` và bean `ToolCallbackProvider`.
-3. Khởi động ứng dụng, kiểm tra server đã lắng nghe trên cổng và đường dẫn mong muốn.
-4. Kết nối một MCP Client tương thích, hoàn tất khởi tạo và đọc `tools/list`.
-5. Gọi `lookup_order` với `DH-1001`, sau đó thử mã sai định dạng và mã không tồn tại.
-6. Đặt server sau reverse proxy trong môi trường thử; kiểm tra `Content-Type`, `Accept`, SSE, timeout và session nếu sử dụng.
-7. Thêm bảo vệ endpoint phù hợp, kiểm tra credential và phân quyền trước khi mở cho host khác truy cập.
-8. Cấu hình một ứng dụng Spring AI MCP Client và kiểm tra `ChatClient` gọi đúng tool đã được cấp phép.
-9. Mô phỏng lỗi mạng, tool timeout hoặc server restart, đảm bảo host trả thông tin trung thực và có giới hạn retry.
+1. Create a server project with `spring-ai-starter-mcp-server-webflux` and configure `protocol: STREAMABLE` per your version.
+2. Implement `OrderTools` and the `ToolCallbackProvider` bean.
+3. Start the application and verify the server listens on the expected port and path.
+4. Connect a compatible MCP Client, complete initialization, and read `tools/list`.
+5. Call `lookup_order` with `DH-1001`, then test malformed and non-existent IDs.
+6. Place the server behind a reverse proxy in a test environment; verify `Content-Type`, `Accept`, SSE, timeouts, and sessions if used.
+7. Add appropriate endpoint protection, verifying credentials and authorization before opening access to other hosts.
+8. Configure a Spring AI MCP Client application and verify `ChatClient` invokes only authorized tools.
+9. Simulate network failures, tool timeouts, or server restarts, ensuring the host reports honestly and bounds retries.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercise
 
-**Tình huống:** Một công ty có ba trợ lý AI chạy ở các dịch vụ Spring Boot khác nhau. Cả ba cần dùng công cụ `lookup_order` qua MCP Server riêng. MCP Server dùng WebFlux, triển khai nhiều replica, và API gateway terminate TLS. Sau khi tăng lên bốn replica, một số MCP Client báo session không còn hợp lệ; đồng thời truy vấn đơn hàng của một tenant khác đôi khi trả về dữ liệu.
+**Scenario:** A company runs three AI assistants in separate Spring Boot services. All three need the `lookup_order` tool via a shared MCP Server. The MCP Server uses WebFlux, runs across multiple replicas, and an API gateway terminates TLS. After scaling up to four replicas, several MCP Clients report invalid sessions; meanwhile, queries for another tenant's orders occasionally return data.
 
-**Yêu cầu phân tích:**
+**Analysis requirements:**
 
-- Vì sao **lỗi session** có thể xuất hiện khi request tới các replica khác nhau? Đề xuất cách vận hành stateful hoặc stateless phù hợp với SDK/server.
-- Cần đặt **xác thực và phân quyền** ở tầng nào? Làm thế nào để tool xác định đúng principal/tenant thay vì tin vào tham số do mô hình gửi?
-- Điều gì xảy ra khi có một tool gọi JDBC blocking ngay trên event loop WebFlux? Đề xuất cách xử lý và đo ảnh hưởng.
-- Khi một client timeout sau khi đã gọi tool có tác dụng phụ, cần làm gì trước khi retry?
-- Cần đo những chỉ số nào để phân biệt lỗi gateway, lỗi giao thức MCP và lỗi truy vấn backend?
+- Why can **session errors** occur when requests land on different replicas? Propose stateful or stateless operating approaches compatible with the SDK/server.
+- At which layers should **authentication and authorization** be placed? How should the tool determine the true principal/tenant instead of trusting model-supplied parameters?
+- What happens when a tool executes blocking JDBC directly on the WebFlux event loop? Propose mitigation and impact measurement.
+- When a client times out after calling a side-effecting tool, what must happen before retrying?
+- Which metrics should be measured to separate gateway errors, MCP protocol errors, and backend query errors?
 
-**Tiêu chí hoàn thành:** lời giải nêu đúng ranh giới HTTP transport/MCP protocol/tool handler; xử lý được vấn đề phiên, xác thực và quyền; không cho mô hình vượt quyền dữ liệu; có cách kiểm thử thực tế sau thay đổi triển khai.
+**Completion criteria:** the solution clearly separates HTTP transport / MCP protocol / tool handler boundaries; resolves session, authentication, and authorization issues; prevents the model from bypassing data permissions; and includes practical verification steps after deployment changes.
 
-## 15. Các nguyên tắc cần ghi nhớ
+## 15. Key Principles to Remember
 
-- Dùng **Spring AI MCP Server WebFlux starter** và cấu hình **Streamable HTTP** tương thích với phiên bản Spring AI/MCP Java SDK thực tế.
-- MCP Client thường giao tiếp với một endpoint như `/mcp` bằng thông điệp **JSON-RPC**; **`tools/list` và `tools/call` là phương thức MCP**, không phải các REST route độc lập.
-- Đăng ký `@Tool` thông qua `ToolCallbackProvider` để xuất công cụ; resource và prompt cần cơ chế đăng ký riêng.
-- **WebFlux reactive transport** không tự làm backend/tool handler trở thành non-blocking. Tool blocking cần được quản lý thread và tài nguyên đúng cách.
-- Cần kiểm tra **handshake, protocol version, headers, session và JSON/SSE response** bằng MCP Client tương thích.
-- Production phải có **TLS, xác thực, phân quyền tool theo user/tenant, giới hạn tải và quan sát lỗi**; transport không tự cấp quyền.
-- Đo và kiểm thử ngắt kết nối, timeout, callback lỗi, danh mục nhiều trang và nguy cơ gọi lặp trước khi đưa server vào hệ thống nhiều người dùng.
+- Use the **Spring AI MCP Server WebFlux starter** and configure **Streamable HTTP** compatible with your actual Spring AI/MCP Java SDK version.
+- MCP Clients typically talk to an endpoint such as `/mcp` using **JSON-RPC** messages; **`tools/list` and `tools/call` are MCP methods**, not standalone REST routes.
+- Register `@Tool` through `ToolCallbackProvider` to export tools; resources and prompts require separate registration mechanisms.
+- **WebFlux reactive transport** does not automatically make backend/tool handlers non-blocking. Blocking tools must have properly managed threads and resources.
+- Verify **handshake, protocol version, headers, sessions, and JSON/SSE responses** using a compatible MCP Client.
+- Production requires **TLS, authentication, per-user/tenant tool authorization, load limits, and error observability**; the transport grants no permissions on its own.
+- Measure and test disconnects, timeouts, error callbacks, paginated catalogs, and duplicate-call risks before putting the server into multi-user service.
 
-**Câu hỏi tự kiểm tra:** Một MCP Server WebFlux trả `HTTP 200` khi client gọi endpoint, nhưng `ChatClient` không tìm thấy công cụ `lookup_order`. Cần kiểm tra gì? **Trả lời:** xác nhận MCP handshake thành công, capability `tools` được công bố, bean `ToolCallbackProvider` đã đăng ký, `tools/list` trả đủ các trang, MCP Client dùng đúng transport/version và host đã đưa tool callback thích hợp vào `ChatClient`. HTTP 200 đơn lẻ chưa chứng minh quá trình khám phá công cụ hoàn chỉnh.
+**Self-check question:** A WebFlux MCP Server returns `HTTP 200` when the client calls the endpoint, yet `ChatClient` cannot find the `lookup_order` tool. What should you check? **Answer:** verify the MCP handshake succeeded, the `tools` capability is advertised, the `ToolCallbackProvider` bean is registered, `tools/list` returns all pages, the MCP Client uses the matching transport/version, and the host attached the appropriate tool callbacks to `ChatClient`. HTTP 200 alone does not prove complete tool discovery.

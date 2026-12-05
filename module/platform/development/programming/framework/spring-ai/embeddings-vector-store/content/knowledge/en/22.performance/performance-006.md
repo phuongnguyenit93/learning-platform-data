@@ -1,46 +1,46 @@
-# Bộ nhớ đệm embeddings với khóa gồm nội dung, mô hình và cấu hình
+# Caching Embeddings with Keys Composed of Content, Model, and Configuration
 
-## Bối cảnh
+## Context
 
-Trong module SPRING_AI_EMBEDDINGS_VECTOR_STORE, Spring AI cung cấp các abstraction như EmbeddingModel để chuyển văn bản thành vector và VectorStore để lưu trữ, tìm kiếm theo mức tương đồng ngữ nghĩa. Khi nạp tài liệu hoặc xử lý truy vấn, cùng một nội dung có thể được đưa qua mô hình embedding nhiều lần. Việc gọi mô hình lặp lại làm tăng độ trễ, chi phí xử lý và số request tới nhà cung cấp.
+In the SPRING_AI_EMBEDDINGS_VECTOR_STORE module, Spring AI provides abstractions such as EmbeddingModel to convert text into vectors and VectorStore to store and search vectors by semantic similarity. When ingesting documents or processing queries, the same content can pass through the embedding model multiple times. Repeated model invocations increase latency, processing cost, and request volume sent to the provider.
 
-Bộ nhớ đệm embedding (embedding cache) lưu vector đã tạo để có thể tái sử dụng khi hệ thống gặp lại cùng đầu vào trong cùng điều kiện tạo embedding. Một cache đúng cần nhận diện chính xác khi nào hai lần tính toán có thể dùng chung kết quả. Chỉ dùng văn bản làm khóa là chưa đủ: cùng một văn bản nhưng đổi mô hình, phiên bản mô hình, số chiều hoặc cấu hình tiền xử lý có thể tạo ra vector khác nhau.
+An embedding cache stores generated vectors so they can be reused whenever the system encounters the same input under the same embedding conditions. A correct cache must accurately identify when two computations can share a result. Using text alone as the key is insufficient: the same text with a different model, model revision, dimensionality, or preprocessing configuration can yield a different vector.
 
-Khóa cache vì vậy phải đại diện cho toàn bộ ngữ cảnh có ảnh hưởng đến kết quả: nội dung thực tế được gửi vào mô hình, danh tính mô hình và cấu hình embedding. Bài học này trình bày cách thiết kế khóa, lưu vector, tích hợp cache quanh luồng Spring AI, xử lý đồng thời, bảo vệ dữ liệu và đo hiệu quả.
+The cache key must therefore represent the full context that affects the output: the effective content sent to the model, model identity, and embedding configuration. This lesson explains how to design keys, store vectors, wrap a cache around the Spring AI flow, handle concurrency, protect data, and measure effectiveness.
 
-## 1. Embedding cache giải quyết vấn đề gì?
+## 1. What Problem Does an Embedding Cache Solve?
 
-Giả sử pipeline ingest chia một tài liệu thành 40 chunk. Mỗi chunk được gửi tới mô hình để tạo vector rồi lưu vào VectorStore. Khi một tài liệu được nạp lại do đồng bộ định kỳ, một phần hoặc toàn bộ chunk có thể không thay đổi. Nếu ứng dụng luôn gọi mô hình, hệ thống sẽ trả chi phí và chờ cho những phép tính đã thực hiện trước đó.
+Suppose an ingestion pipeline splits a document into 40 chunks. Each chunk is sent to the model to generate a vector and then saved to VectorStore. When a document is re-ingested during periodic synchronization, some or all chunks may remain unchanged. If the application always calls the model, the system pays the cost and waits for computations it has already performed.
 
-Cache cho phép tái sử dụng vector của các đầu vào đã được xử lý. Các tình huống thường có lợi gồm:
+A cache allows reusing vectors for previously processed inputs. Scenarios that commonly benefit include:
 
-- Một tài liệu được ingest lại nhiều lần nhưng nội dung không đổi.
-- Nhiều tài liệu chứa cùng một đoạn chuẩn hóa, chẳng hạn điều khoản hoặc hướng dẫn dùng chung.
-- Một truy vấn phổ biến được embedding lặp lại bởi nhiều phiên làm việc.
-- Một job xử lý bị retry sau lỗi ở bước ghi VectorStore, trong khi embedding trước đó đã được tạo thành công.
-- Nhiều worker xử lý các bản sao của cùng một nguồn dữ liệu.
+- A document is re-ingested repeatedly while its content stays unchanged.
+- Multiple documents contain identical standardized passages, such as shared clauses or instructions.
+- A popular query is embedded repeatedly across multiple sessions.
+- A processing job is retried after a failure in the VectorStore write step, even though embeddings were already generated successfully.
+- Multiple workers process copies of the same data source.
 
-Cache đặc biệt hữu ích khi thời gian hoặc chi phí tạo embedding đáng kể và tỷ lệ đầu vào lặp lại đủ cao. Nếu mọi đầu vào đều khác nhau, cache có thể tăng chi phí vận hành mà ít giảm số lần gọi mô hình. Vì vậy, cần đo tỷ lệ lặp lại và hit rate trên dữ liệu thực tế trước khi mở rộng hạ tầng cache.
+Caching is especially valuable when embedding time or cost is significant and the input repetition rate is sufficiently high. If every input is unique, caching can add operational overhead while barely reducing model calls. Therefore, measure repetition and hit rates on real data before scaling out cache infrastructure.
 
-Cần phân biệt ba loại dữ liệu được cache:
+Distinguish three types of cached data:
 
-| Loại cache | Dữ liệu lưu | Khóa thường cần có |
+| Cache Type | Stored Data | Typical Required Key Components |
 |---|---|---|
-| Embedding cache | Vector của một nội dung | Nội dung hiệu lực, mô hình, cấu hình embedding |
-| Retrieval cache | Danh sách tài liệu tìm được | Vector hoặc truy vấn, filter, topK, ngưỡng, phiên bản index |
-| Response cache | Câu trả lời đã sinh | Truy vấn, ngữ cảnh, prompt, mô hình sinh và các tham số liên quan |
+| Embedding cache | Vector of a piece of content | Effective content, model, embedding configuration |
+| Retrieval cache | List of retrieved documents | Vector or query, filters, topK, threshold, index version |
+| Response cache | Generated answer | Query, context, prompt, generative model, and relevant parameters |
 
-Bài này tập trung vào embedding cache. Cache kết quả truy xuất cần thêm phiên bản dữ liệu/index và điều kiện lọc; cache câu trả lời còn phải xét quyền truy cập và ngữ cảnh hội thoại. Không nên dùng chung một khóa cho ba mục đích.
+This lesson focuses on the embedding cache. A retrieval cache additionally requires data/index versions and filter conditions; a response cache must also account for access permissions and conversation context. Never share a single key across all three purposes.
 
-## 2. Thiết kế khóa từ nội dung, mô hình và cấu hình
+## 2. Designing Keys from Content, Model, and Configuration
 
-Một khóa có thể được biểu diễn về mặt logic như sau:
+A key can be represented logically as follows:
 
 ~~~text
 embedding-cache:v1:
   hash(
-    nội_dung_hiệu_lực,
-    nhà_cung_cấp,
+    effective_content,
+    provider,
     model_id,
     model_revision,
     dimensions,
@@ -52,52 +52,52 @@ embedding-cache:v1:
   )
 ~~~
 
-Đây là cấu trúc logic để giải thích các thành phần. Trong hệ thống thật, nên tuần tự hóa các trường theo một định dạng ổn định rồi băm thành một khóa ngắn, không ghép chuỗi tùy tiện bằng dấu phân cách.
+This is a logical structure illustrating the components. In a real system, serialize the fields in a canonical format and hash them into a compact key rather than concatenating strings arbitrarily with a delimiter.
 
-### Nội dung phải là nội dung thực sự được embedding
+### Content Must Be What Is Actually Embedded
 
-Khóa cần dùng nội dung sau khi ứng dụng đã áp dụng các bước tiền xử lý có ảnh hưởng đến đầu vào mô hình, chẳng hạn:
+The key must use the content after the application applies all preprocessing steps that affect model input, such as:
 
-- Chuẩn hóa Unicode theo quy tắc đã chọn.
-- Chuẩn hóa khoảng trắng hoặc xuống dòng nếu pipeline có thực hiện.
-- Loại bỏ phần đánh dấu, header hoặc nội dung không được đưa vào embedding.
-- Áp dụng template, instruction hoặc prefix theo tác vụ.
-- Cắt ngắn đầu vào theo giới hạn token của mô hình.
-- Chia tài liệu thành chunk và xác định chính xác nội dung của từng chunk.
+- Unicode normalization according to the chosen standard.
+- Whitespace or line-break normalization if performed by the pipeline.
+- Stripping markup, headers, or content excluded from embedding.
+- Applying task-specific templates, instructions, or prefixes.
+- Truncating inputs to the model's token limit.
+- Splitting documents into chunks and determining the exact content of each chunk.
 
-Ví dụ, hai chuỗi có thể trông giống nhau với người đọc nhưng khác biểu diễn Unicode; hoặc pipeline có thể thêm instruction vào một chuỗi trước khi gửi đi. Nếu mô hình nhận hai đầu vào khác nhau, cache phải phân biệt chúng. Ngược lại, nếu hai văn bản được chuẩn hóa thành cùng một chuỗi và cùng được gửi vào cùng cấu hình mô hình, chúng có thể dùng chung vector.
+For example, two strings may look identical to a reader yet differ in Unicode representation; or the pipeline may prepend an instruction to one string before dispatch. If the model receives two different inputs, the cache must distinguish them. Conversely, if two texts normalize to the same string and are sent to the exact same model configuration, they can safely share a vector.
 
-Không nên chuẩn hóa mạnh chỉ để tăng hit rate. Việc xóa dấu câu, chuyển chữ hoa thành chữ thường hoặc loại bỏ dấu tiếng Việt có thể thay đổi ý nghĩa và vector. Quy tắc canonicalization phải là một phần có chủ đích của pipeline embedding, được kiểm thử và phiên bản hóa.
+Avoid aggressive normalization solely to boost hit rates. Stripping punctuation, lowercasing everything, or removing Vietnamese diacritics can alter semantics and change vectors. Canonicalization rules must be a deliberate part of the embedding pipeline, tested and versioned.
 
-Nếu cache ở cấp chunk, nội dung chunk cuối cùng thường đã phản ánh cách chia đoạn. Phiên bản chunker vẫn có thể được đưa vào khóa để chủ động tách cache sau khi thay đổi thuật toán chia đoạn. Tuy nhiên, nếu cùng nội dung cuối cùng và cùng mọi tham số embedding thì khác phiên bản chunker không nhất thiết làm thay đổi vector; đưa trường này vào khóa là một quyết định invalidation bảo thủ, có thể làm giảm hit rate.
+When caching at the chunk level, the final chunk content already reflects how splitting occurred. A chunker version can still be included in the key to proactively isolate caches after changing splitting algorithms. However, if the final content and all embedding parameters are identical, a different chunker version does not necessarily alter the vector; including that field in the key is a conservative invalidation decision that can lower hit rates.
 
-### Danh tính mô hình
+### Model Identity
 
-Cần xác định mô hình đủ cụ thể để tránh tái sử dụng vector được tạo bởi một mô hình khác. Các trường nên cân nhắc gồm:
+Identify the model specifically enough to avoid reusing vectors produced by a different model. Fields to consider include:
 
-- Nhà cung cấp hoặc nền tảng triển khai.
-- Model ID chính xác.
-- Phiên bản hoặc revision bất biến nếu nhà cung cấp hỗ trợ.
-- Deployment ID hoặc khu vực triển khai khi chúng có thể trỏ tới cấu hình khác.
-- Số chiều vector được yêu cầu hoặc được mô hình trả về.
+- Provider or deployment platform.
+- Exact model ID.
+- Immutable version or revision if supported by the provider.
+- Deployment ID or deployment region when these can point to different configurations.
+- Vector dimensions requested from or returned by the model.
 
-Tên alias như latest hoặc một tên triển khai có thể được trỏ sang phiên bản mới mà không đổi tên. Nếu nhà cung cấp không cung cấp revision bất biến, ứng dụng nên quản lý một model version riêng trong cấu hình và chủ động tăng phiên bản khi thay đổi mô hình hoặc endpoint. Đổi model version làm cho cache key mới được tạo, tránh dùng vector cũ trong không gian vector mới.
+Aliases like `latest` or a deployment name can be repointed to a newer version without changing the name. If the provider does not expose an immutable revision, the application should maintain its own model version in configuration and bump it deliberately whenever changing the model or endpoint. Changing the model version produces a new cache key, preventing old vectors from being used in a new vector space.
 
-### Cấu hình embedding
+### Embedding Configuration
 
-Ngoài mô hình, các tham số có thể ảnh hưởng đến vector cũng cần được đưa vào khóa. Tùy API của nhà cung cấp, chúng có thể gồm:
+Beyond the model itself, any parameter that can affect the resulting vector must be included in the key. Depending on the provider API, these may include:
 
-- Task type hoặc mục đích embedding, ví dụ embedding cho tài liệu và embedding cho truy vấn.
-- Instruction, prefix hoặc prompt được ghép vào nội dung.
-- Kích thước vector được yêu cầu.
-- Quy tắc chuẩn hóa vector.
-- Kiểu biểu diễn hoặc encoding đầu ra nếu ảnh hưởng đến giá trị được lưu.
-- Cách xử lý input dài, truncation và phiên bản tiền xử lý.
-- Phiên bản schema/thuật toán tạo khóa.
+- Task type or embedding purpose, such as document embedding versus query embedding.
+- Instructions, prefixes, or prompts prepended to content.
+- Requested vector dimensionality.
+- Vector normalization rules.
+- Output representation or encoding if it affects stored values.
+- Long-input handling, truncation rules, and preprocessing version.
+- Key schema/generation algorithm version.
 
-Một số mô hình dùng cùng không gian vector cho document và query; một số cấu hình hoặc mô hình phân biệt hai tác vụ. Không được giả định chúng tương đương. Nếu tác vụ ảnh hưởng đến đầu ra, task type phải nằm trong khóa.
+Some models share one vector space for documents and queries; other configurations or models distinguish the two tasks. Never assume they are equivalent. If task type affects the output, task type must be part of the key.
 
-Có thể định nghĩa một cấu hình bất biến trong ứng dụng:
+You can define an immutable configuration record in the application:
 
 ~~~java
 public record EmbeddingSpec(
@@ -127,13 +127,13 @@ public record EmbeddingSpec(
 }
 ~~~
 
-Ví dụ này mô tả cấu trúc cấu hình do ứng dụng quản lý. Hãy bảo đảm các giá trị là canonical và không chứa bí mật như API key. Nếu một trường thực sự không áp dụng, hãy biểu diễn bằng một giá trị mặc định rõ ràng thay vì lúc null, lúc chuỗi rỗng.
+This example describes an application-managed configuration structure. Ensure values are canonical and contain no secrets such as API keys. If a field truly does not apply, represent it with an explicit default value rather than alternating between null and empty strings.
 
-## 3. Tạo khóa ổn định và tránh lộ nội dung
+## 3. Generating Stable Keys Without Leaking Content
 
-Không nên lưu nguyên văn tài liệu hoặc truy vấn trong key của Redis. Nội dung có thể chứa dữ liệu cá nhân, thông tin nội bộ hoặc văn bản nhạy cảm; khóa cũng có thể xuất hiện trong log, công cụ giám sát và giao diện quản trị.
+Do not store raw document or query text inside Redis keys. Content may contain personal data, internal information, or sensitive text; keys also tend to appear in logs, monitoring tools, and admin UIs.
 
-Một cách phổ biến là kết hợp các trường theo thứ tự cố định, mã hóa UTF-8, thêm độ dài mỗi trường rồi băm SHA-256. Thêm namespace và phiên bản định dạng để tách cache của các ứng dụng hoặc schema khác nhau.
+A common approach is combining fields in a fixed order, UTF-8 encoding them, length-prefixing each field, and computing a SHA-256 hash. Add a namespace and format version to separate caches across applications or schemas.
 
 ~~~java
 public final class EmbeddingCacheKeyFactory {
@@ -168,40 +168,40 @@ public final class EmbeddingCacheKeyFactory {
 }
 ~~~
 
-Đoạn mã minh họa dùng các lớp chuẩn của Java; cần bổ sung import tương ứng và kiểm tra các trường bắt buộc trước khi tạo khóa. Đóng gói độ dài từng trường giúp tránh nhập nhằng khi nội dung chứa ký tự phân cách. Thứ tự trường phải ổn định giữa các phiên bản ứng dụng.
+The snippet uses standard Java classes; add the corresponding imports and validate required fields before building keys. Length-prefixing each field eliminates ambiguity when content contains delimiter characters. Field ordering must remain stable across application releases.
 
-SHA-256 tạo khóa có độ dài cố định và xác suất va chạm thực tế rất thấp. Tuy nhiên, hash không làm cho dữ liệu trở nên vô danh. Với văn bản có thể đoán được, người có quyền đọc cache có thể thử băm các giá trị dự đoán để đối chiếu. Nếu cần giảm nguy cơ dò khóa theo từ điển, có thể dùng HMAC-SHA-256 với secret được quản lý an toàn. Khi xoay secret, cần version hóa key namespace hoặc chấp nhận cache miss trong giai đoạn chuyển đổi.
+SHA-256 produces fixed-length keys with practically negligible collision probability. However, hashing does not anonymize data. For predictable text, someone with read access to the cache can hash guessed inputs to probe matches. To mitigate dictionary-based key probing, use HMAC-SHA-256 with a securely managed secret. When rotating secrets, either version the key namespace or accept cache misses during the transition window.
 
-Không đưa API key, token, mật khẩu hoặc secret của nhà cung cấp vào key. Những giá trị này không phải thuộc tính nội dung của embedding và có thể bị lộ qua cache. Chỉ đưa vào khóa các tham số có ảnh hưởng đến kết quả vector.
+Never put API keys, tokens, passwords, or provider secrets into cache keys. Those values are not properties of the embedding content and could leak via the cache. Include only parameters that affect the output vector.
 
-## 4. Lưu vector và kiểm tra tính hợp lệ
+## 4. Storing Vectors and Validating Integrity
 
-Giá trị cache thường là mảng số thực đại diện cho embedding. Hệ thống cần thống nhất cách tuần tự hóa và giải tuần tự hóa, ví dụ float32 hoặc định dạng nhị phân đã quy định. Không nên chuyển vector sang chuỗi hiển thị rồi parse lại nếu cách đó làm tăng dung lượng hoặc thay đổi độ chính xác.
+Cached values are typically floating-point arrays representing embeddings. The system must standardize serialization and deserialization, such as float32 or a defined binary format. Avoid converting vectors to display strings and parsing them back if doing so inflates size or alters precision.
 
-Khi đọc cache, cần xác minh tối thiểu:
+When reading from the cache, verify at minimum:
 
-- Giá trị tồn tại và có thể giải tuần tự hóa.
-- Số phần tử đúng với dimensions mong đợi.
-- Mọi phần tử là số hữu hạn; loại bỏ NaN và vô cực.
-- Phiên bản schema của giá trị tương thích với ứng dụng hiện tại.
-- Vector tuân thủ quy tắc chuẩn hóa nếu hợp đồng của mô hình yêu cầu.
+- The value exists and can be deserialized.
+- Element count matches the expected dimensions.
+- All elements are finite numbers; reject NaN and infinity.
+- The value's schema version is compatible with the current application.
+- The vector obeys normalization rules if required by the model contract.
 
-Nếu dữ liệu cache không hợp lệ, hãy ghi nhận lỗi, loại bỏ entry lỗi và tính lại từ mô hình khi có thể. Không chuyển một vector sai chiều vào VectorStore vì lỗi có thể xuất hiện muộn hơn ở bước ghi hoặc truy vấn, khiến việc chẩn đoán khó hơn.
+If cached data is invalid, log the error, evict the corrupted entry, and recompute from the model when possible. Do not pass a wrong-dimension vector into VectorStore, as the failure may surface later during write or search and become harder to diagnose.
 
-Có thể lưu metadata vận hành cùng vector, chẳng hạn schema version, model revision và thời điểm tạo. Metadata giúp quan sát và xử lý migration. Không cần lưu toàn bộ văn bản gốc trong cache nếu key hash đã đủ để tra cứu entry; nếu nghiệp vụ cần lưu nội dung, phải áp dụng chính sách bảo vệ dữ liệu tương ứng.
+You can store operational metadata alongside the vector, such as schema version, model revision, and creation timestamp. Metadata aids observability and migrations. There is no need to store the full original text in the cache if the key hash suffices for lookup; if business requirements mandate storing content, apply the corresponding data protection policies.
 
-## 5. Tích hợp cache quanh EmbeddingModel
+## 5. Integrating Caching Around EmbeddingModel
 
-Một cách tổ chức dễ kiểm soát là đặt cache ở một lớp dịch vụ bao quanh lời gọi EmbeddingModel. Luồng cache-aside gồm các bước:
+A controllable design places the cache in a service layer wrapping `EmbeddingModel` calls. The cache-aside flow consists of these steps:
 
-1. Chuẩn hóa và tạo nội dung hiệu lực sẽ gửi tới mô hình.
-2. Tạo cache key từ nội dung, model identity và embedding spec.
-3. Tìm vector trong cache.
-4. Nếu có entry hợp lệ, trả vector đã lưu.
-5. Nếu không có, gọi EmbeddingModel, kiểm tra vector rồi lưu cache.
-6. Trả vector cho bước tiếp theo, thường là ghi vào VectorStore hoặc tiếp tục xử lý truy vấn.
+1. Normalize and construct the effective content to be sent to the model.
+2. Build the cache key from content, model identity, and embedding spec.
+3. Look up the vector in the cache.
+4. If a valid entry exists, return the stored vector.
+5. Otherwise, call `EmbeddingModel`, validate the vector, and store it in the cache.
+6. Return the vector to the next step, typically writing to VectorStore or continuing query processing.
 
-Ví dụ sau dùng các interface do ứng dụng định nghĩa để thể hiện ranh giới cache. Phần gọi EmbeddingModel được viết ở mức đơn giản; cần điều chỉnh theo phiên bản Spring AI và kiểu dữ liệu mà adapter đang sử dụng.
+The following example uses application-defined interfaces to show the cache boundary. The `EmbeddingModel` invocation is written simply; adapt it to your Spring AI version and the vector type used by your adapter.
 
 ~~~java
 public interface EmbeddingVectorCache {
@@ -269,137 +269,136 @@ public class CachedEmbeddingService {
 }
 ~~~
 
-Đây là skeleton để minh họa luồng, không phải một cấu hình Spring hoàn chỉnh. Trong mã sản phẩm, nên tránh chuyển toàn bộ mảng float sang double chỉ để kiểm tra tính hữu hạn; có thể duyệt trực tiếp từng phần tử float. Cũng cần xác định rõ cách adapter cache trả về bản sao để mã gọi không thể sửa mảng đang được lưu. Nếu EmbeddingModel trả về một kiểu vector khác trong phiên bản Spring AI đang dùng, hãy chuyển đổi tại adapter ở một ranh giới duy nhất.
+This is a skeleton illustrating the flow, not a complete Spring configuration. In production code, avoid converting the entire float array to doubles just to check finiteness; iterate directly over the float elements instead. Also define clearly how the cache adapter returns defensive copies so callers cannot mutate cached arrays. If `EmbeddingModel` returns a different vector type in your Spring AI version, convert at the adapter behind a single boundary.
 
-Có thể đăng ký CachedEmbeddingService như một bean riêng và để các thành phần ingest/query gọi dịch vụ này. Nếu nhiều nơi trong ứng dụng gọi EmbeddingModel trực tiếp, một số luồng sẽ bỏ qua cache. Hãy thống nhất một điểm gọi trong kiến trúc hoặc bọc adapter tại ranh giới thích hợp để tránh việc mỗi nhóm tự triển khai cache theo cách khác nhau.
+You can register `CachedEmbeddingService` as a dedicated bean and have ingest/query components call it. If multiple places in the application call `EmbeddingModel` directly, some paths will bypass the cache. Standardize on a single entry point in the architecture or wrap the adapter at the right boundary so teams do not implement caching inconsistently.
 
-Với batch embedding, cần tạo key riêng cho từng nội dung hiệu lực và giữ đúng thứ tự ánh xạ kết quả về đầu vào. Có thể lấy các cache hit trước, gom các miss thành batch gọi mô hình, sau đó lưu từng vector theo key tương ứng. Khi batch trả về thiếu phần tử hoặc thứ tự không rõ ràng, phải xử lý theo định danh của request nếu API cung cấp, không ghép vector theo giả định không được bảo đảm.
+For batch embeddings, generate a distinct key for each effective text and preserve exact ordering when mapping results back to inputs. Fetch cache hits first, group misses into a batch call to the model, and then store each vector under its respective key. When a batch returns missing elements or ambiguous ordering, match by request index/identifier if provided by the API rather than assuming unguaranteed ordering.
 
-## 6. Cache cục bộ, Redis và lựa chọn TTL
+## 6. Local Cache, Redis, and Choosing a TTL
 
-Cache trong bộ nhớ của một tiến trình có độ trễ thấp, dễ triển khai và phù hợp khi dữ liệu có vòng đời ngắn hoặc ứng dụng chạy một instance. Nhược điểm là cache mất khi tiến trình khởi động lại và không được chia sẻ giữa các replica.
+An in-process memory cache offers low latency, simple deployment, and fits short-lived data or single-instance applications. Its drawback is that cache entries vanish on process restart and are not shared across replicas.
 
-Redis hoặc một cache phân tán phù hợp khi nhiều worker cần dùng chung embedding đã tạo. Cần cân nhắc thêm độ trễ mạng, chi phí vận hành, giới hạn bộ nhớ, chính sách eviction, serialization và khả năng cache bị gián đoạn.
+Redis or a distributed cache fits scenarios where multiple workers need to share generated embeddings. Factor in network latency, operational cost, memory limits, eviction policies, serialization, and cache outage resilience.
 
-| Tiêu chí | Cache cục bộ | Cache phân tán |
+| Criterion | Local Cache | Distributed Cache |
 |---|---|---|
-| Độ trễ đọc | Thường thấp | Phụ thuộc mạng và máy chủ cache |
-| Chia sẻ giữa replica | Không tự động | Có |
-| Vòng đời | Theo tiến trình | Độc lập với tiến trình ứng dụng |
-| Vận hành | Đơn giản hơn | Cần giám sát, phân quyền và quản lý dung lượng |
-| Phù hợp | Cache nhỏ, dữ liệu nóng của một instance | Nhiều worker hoặc cần tái sử dụng chéo replica |
+| Read latency | Typically low | Depends on network and cache server |
+| Shared across replicas | Not automatic | Yes |
+| Lifecycle | Tied to process | Independent of application process |
+| Operations | Simpler | Requires monitoring, access control, capacity management |
+| Best suited for | Small caches, hot single-instance data | Multiple workers or cross-replica reuse |
 
-TTL không nhất thiết là cơ chế làm mới tính đúng đắn của embedding. Nếu model revision và toàn bộ cấu hình là bất biến, cùng nội dung hiệu lực sẽ cho kết quả có thể tái sử dụng trong thời gian dài theo hợp đồng của mô hình. TTL vẫn hữu ích để giới hạn dung lượng, đáp ứng chính sách lưu giữ dữ liệu, giảm thời gian tồn tại của dữ liệu nhạy cảm hoặc loại bỏ entry của cấu hình cũ.
+TTL is not inherently a correctness refresh mechanism for embeddings. If the model revision and entire configuration are immutable, the same effective content produces results reusable for a long time under the model's contract. TTL remains useful for bounding storage, meeting data retention policies, limiting exposure of sensitive data, or expiring entries from old configurations.
 
-Chọn TTL dựa trên tần suất lặp lại, chi phí tái tạo, yêu cầu lưu giữ và dung lượng. TTL quá ngắn làm tăng cache miss; TTL quá dài có thể giữ dữ liệu lâu hơn chính sách cho phép. Với cache phân tán, cần đặt giới hạn bộ nhớ và chọn eviction policy phù hợp. Hệ thống cũng nên có khả năng xóa entry theo namespace, model revision hoặc tenant khi cần.
+Choose TTL based on repetition frequency, recomputation cost, retention requirements, and storage capacity. Too short a TTL increases cache misses; too long a TTL may retain data beyond policy limits. With distributed caches, configure memory limits and appropriate eviction policies. The system should also support deleting entries by namespace, model revision, or tenant when needed.
 
-Không nên đặt TTL thành lý do duy nhất để cập nhật mô hình. Khi model revision thay đổi, key mới tự tách không gian cache. Các entry cũ có thể được dọn dẹp theo TTL hoặc quy trình quản trị riêng.
+Do not rely on TTL as the sole mechanism for model upgrades. When model revision changes, a new key automatically isolates the cache space. Old entries can then expire via TTL or be cleaned up via a separate administrative job.
 
-## 7. Xử lý truy cập đồng thời và cache stampede
+## 7. Handling Concurrent Access and Cache Stampedes
 
-Khi nhiều worker cùng nhận một nội dung chưa có trong cache, tất cả có thể cùng gọi mô hình trước khi worker đầu tiên ghi kết quả. Hiện tượng này gọi là cache stampede hoặc thundering herd. Nó làm mất phần lớn lợi ích cache tại thời điểm tải tăng cao và có thể khiến hệ thống vượt giới hạn request của nhà cung cấp.
+When multiple workers concurrently receive uncached content, all of them may invoke the model before the first worker writes the result. This phenomenon is called a cache stampede or thundering herd. It erases most cache benefits during traffic spikes and can push the system past provider request limits.
 
-Một số cách xử lý:
+Mitigation techniques:
 
-- **Single-flight trong một tiến trình:** các request có cùng key dùng chung một tác vụ đang chạy. Chỉ một request gọi mô hình, các request còn lại chờ kết quả.
-- **Khóa phân tán có thời hạn:** với nhiều replica, dùng lease/lock theo key để giảm khả năng nhiều worker cùng tính một vector. Lock phải có timeout và cơ chế giải phóng an toàn.
-- **Ghi theo kiểu an toàn khi cạnh tranh:** nếu không dùng lock, cho phép nhiều worker tính cùng vector chỉ khi phép tính có thể lặp lại an toàn và chi phí trùng lặp chấp nhận được; thao tác ghi cache nên idempotent.
-- **Giới hạn đồng thời và batch:** điều tiết số request tới mô hình, gom các miss phù hợp để giảm overhead.
-- **Timeout và retry có kiểm soát:** giới hạn thời gian chờ lock, số lần retry và backoff để không khuếch đại tải.
+- **In-process single-flight:** requests sharing the same key share one in-flight computation. Only one request calls the model while the others wait for its result.
+- **Time-bounded distributed locks:** across multiple replicas, use a per-key lease/lock to reduce redundant computations by multiple workers. Locks must have timeouts and safe release mechanisms.
+- **Contention-safe writes:** without locks, allow multiple workers to compute the same vector only when computation is safely repeatable and duplicate cost is acceptable; cache writes should be idempotent.
+- **Concurrency limits and batching:** throttle requests to the model and coalesce misses appropriately to reduce overhead.
+- **Bounded timeouts and retries:** limit lock wait time, retry counts, and backoff so load is never amplified.
 
-Không giữ distributed lock vô thời hạn. Nếu worker giữ lock bị dừng, lease cần tự hết hạn. Khi worker chờ thấy lock đã hết hạn, nó có thể thử lấy lock và tính lại. Nếu hai worker vẫn cùng tạo vector, kết quả ghi cuối cùng cần được kiểm tra theo model spec và schema; không ghi một kết quả có chiều hoặc cấu hình không tương thích.
+Never hold a distributed lock indefinitely. If the lock-holding worker crashes, the lease must expire automatically. When a waiting worker observes an expired lock, it can attempt to acquire the lock and recompute. If two workers still compute the vector simultaneously, the final write must be validated against the model spec and schema; never store a result with incompatible dimensions or configuration.
 
-Lỗi từ nhà cung cấp như timeout, rate limit hoặc lỗi xác thực không nên được lưu như một vector hợp lệ. Tránh cache lỗi tạm thời trong thời gian dài. Nếu có negative caching cho đầu vào chắc chắn không hợp lệ, phải phân biệt lỗi xác thực dữ liệu với lỗi hạ tầng và đặt thời gian lưu ngắn, có chủ đích.
+Provider errors such as timeouts, rate limits, or authentication errors must not be cached as valid vectors. Avoid caching transient failures for long periods. If using negative caching for provably invalid inputs, distinguish data validation failures from infrastructure failures and set an intentional, short TTL.
 
-## 8. Phạm vi tenant, quyền riêng tư và bảo mật
+## 8. Tenant Scoping, Privacy, and Security
 
-Vector cache chứa biểu diễn số của nội dung. Dù key chỉ là hash, bản thân vector vẫn có thể tiết lộ thông tin ngữ nghĩa và phải được xem là dữ liệu cần bảo vệ theo chính sách của hệ thống.
+A vector cache stores numerical representations of content. Even when keys are hashes, vectors themselves can still reveal semantic information and must be treated as protected data under system policies.
 
-Cần quyết định cache được chia sẻ ở phạm vi nào:
+Decide the sharing scope of the cache:
 
-- Nếu dữ liệu được phép dùng chung và chính sách cho phép tái sử dụng chéo tenant, có thể dùng chung namespace theo nội dung và model spec.
-- Nếu tenant có ranh giới dữ liệu nghiêm ngặt, đưa tenant scope vào key hoặc tách namespace/cache riêng.
-- Nếu cùng một nội dung có thể có quyền truy cập khác nhau theo người dùng hoặc tổ chức, việc dùng chung cache không được làm bỏ qua bước kiểm tra quyền.
-- Khi xóa tài liệu theo yêu cầu nghiệp vụ hoặc chính sách lưu giữ, xác định cả entry cache liên quan nếu cache được xem là bản sao dữ liệu cần xóa.
+- If data may be shared and policies permit cross-tenant reuse, a shared namespace keyed by content and model spec can be used.
+- If tenants have strict data isolation boundaries, include tenant scope in the key or use separate namespaces/caches.
+- If the same content has different access permissions per user or organization, sharing a cache must never bypass authorization checks.
+- When deleting documents per business requests or retention policies, identify and purge related cache entries if the cache counts as a data copy requiring deletion.
 
-Hash key không thay thế mã hóa, phân quyền hay kiểm soát truy cập. Với cache phân tán, dùng TLS cho kết nối, xác thực client, giới hạn quyền theo namespace, mã hóa lưu trữ khi cần và quản lý secret qua hệ thống chuyên dụng. Không ghi văn bản gốc, vector đầy đủ hoặc key có thể suy ngược vào log ứng dụng.
+Hashing keys does not replace encryption, authorization, or access control. For distributed caches, enforce TLS connections, client authentication, namespace-level permissions, encryption at rest where required, and dedicated secret management. Do not log raw text, full vectors, or reversible keys in application logs.
 
-Nếu dùng HMAC cho key, secret phải được quản lý và xoay vòng có kế hoạch. HMAC ngăn người chỉ đọc cache tự tạo bảng đối chiếu đơn giản nếu không có secret, nhưng không bảo vệ vector value và không thay thế việc phân quyền đọc cache.
+If using HMAC for keys, manage and rotate secrets on a schedule. HMAC prevents cache readers without the secret from running simple lookup-table attacks, but it does not protect vector values and does not substitute for cache read authorization.
 
-## 9. Đo hiệu quả và vận hành
+## 9. Measuring Effectiveness and Operations
 
-Không nên đánh giá cache chỉ bằng việc số entry tăng. Các chỉ số cần theo dõi gồm:
+Do not evaluate a cache solely by rising entry counts. Metrics to monitor include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Hit count / miss count | Số lần đọc trúng và không tìm thấy entry |
-| Hit rate | Hits chia cho tổng lượt tra cứu |
-| Model invocation count | Số lần thực tế gọi mô hình |
-| Embedding latency | Độ trễ tạo embedding, tách theo hit và miss |
-| Cache read/write latency | Chi phí truy cập cache |
-| Bytes stored / eviction count | Dung lượng và tốc độ loại bỏ entry |
-| Serialization/validation failures | Entry không thể giải mã hoặc vector không hợp lệ |
-| Duplicate computation count | Số lần nhiều worker cùng tính một key |
-| Provider throttling/errors | Tác động lên hạn mức và độ ổn định của nhà cung cấp |
+| Hit count / miss count | Number of cache lookups found vs. not found |
+| Hit rate | Hits divided by total lookups |
+| Model invocation count | Actual number of calls made to the model |
+| Embedding latency | Embedding latency, split by hit and miss |
+| Cache read/write latency | Cache access overhead |
+| Bytes stored / eviction count | Capacity consumption and entry eviction rate |
+| Serialization/validation failures | Entries failing decoding or vector validation |
+| Duplicate computation count | Cases where multiple workers computed the same key |
+| Provider throttling/errors | Impact on provider quotas and stability |
 
-Hit rate được tính:
+Hit rate is calculated as:
 
 ~~~text
 hit_rate = hits / (hits + misses)
 ~~~
 
-Ví dụ, trong 10.000 lượt tra cứu có 7.500 hit và 2.500 miss thì hit rate là 75%. Điều này không có nghĩa chi phí giảm chính xác 75% trong mọi trường hợp: batch request, giá theo token, chi phí cache, retry và các đầu vào có độ dài khác nhau đều ảnh hưởng. Hãy đo số lần gọi mô hình và token/đơn vị tính phí thực tế để ước lượng tiết kiệm.
+For example, if 10,000 lookups yield 7,500 hits and 2,500 misses, the hit rate is 75%. This does not mean cost drops by exactly 75% in every scenario: batched requests, token-based pricing, cache infrastructure costs, retries, and varying input lengths all affect net savings. Measure actual model invocations and billable tokens/units to quantify savings.
 
-Để bảo vệ quyền riêng tư, metric label chỉ nên dùng các giá trị có cardinality thấp như provider, model revision hoặc môi trường. Không đưa nội dung truy vấn, cache key, tenant ID hoặc document ID làm label vì có thể làm lộ dữ liệu và khiến hệ thống metrics tăng cardinality quá lớn.
+To protect privacy, metric labels should only use low-cardinality values such as provider, model revision, or environment. Never include query text, cache keys, tenant IDs, or document IDs as labels, as doing so risks leaking data and exploding metrics cardinality.
 
-Nên có dashboard hoặc cảnh báo cho hit rate giảm bất thường, cache latency tăng, eviction tăng nhanh, số lần gọi mô hình vượt baseline, lỗi giải tuần tự hóa và lỗi nhà cung cấp. Một đợt triển khai thay đổi preprocessing hoặc model revision có thể khiến miss tăng đột ngột; cần ghi nhận phiên bản cấu hình để giải thích thay đổi này.
+Set up dashboards or alerts for unexpected drops in hit rate, rising cache latency, surging evictions, model calls exceeding baselines, serialization failures, and provider errors. A rollout changing preprocessing or model revisions can cause a sudden spike in misses; record configuration versions to explain such shifts.
 
-## 10. Kiểm thử cache
+## 10. Testing the Cache
 
-Kiểm thử cần xác minh cả tính đúng đắn của khóa và hành vi khi cache được dùng trong pipeline:
+Tests should verify both key correctness and cache behavior within the pipeline:
 
-1. Cùng nội dung hiệu lực và cùng model spec tạo cùng key qua nhiều lần chạy.
-2. Đổi nội dung làm key thay đổi.
-3. Đổi provider, model ID, revision, dimensions, task type hoặc cấu hình có ảnh hưởng làm key thay đổi.
-4. Thay đổi cách viết nhưng canonicalization được định nghĩa là tương đương thì tạo cùng nội dung hiệu lực; thay đổi có ý nghĩa phải tạo key khác.
-5. Cache hit trả vector đã lưu và không gọi EmbeddingModel.
-6. Cache miss gọi mô hình đúng số lần cần thiết, kiểm tra vector rồi ghi cache.
-7. Vector sai chiều, chứa NaN/vô cực hoặc không giải tuần tự hóa được không được trả về như kết quả hợp lệ.
-8. Hai request đồng thời cùng key không tạo số lần gọi mô hình vượt quá chính sách single-flight/lock đã chọn.
-9. Entry hết TTL hoặc bị eviction được tính lại an toàn.
-10. Cache không truy cập được thì hệ thống thực hiện hành vi fallback đã định nghĩa và ghi nhận metric phù hợp.
-11. Phạm vi tenant và quyền truy cập không bị vượt qua do cache dùng chung.
-12. Việc tăng model revision hoặc đổi schema key khiến entry cũ không được đọc nhầm như vector mới.
+1. Identical effective content and model spec produce identical keys across runs.
+2. Changing content changes the key.
+3. Changing provider, model ID, revision, dimensions, task type, or affecting config changes the key.
+4. Formatting variations defined as equivalent by canonicalization yield the same effective content; meaningful changes produce different keys.
+5. Cache hits return the stored vector without calling `EmbeddingModel`.
+6. Cache misses invoke the model the exact required number of times, validate the vector, and write to cache.
+7. Wrong-dimension vectors, NaN/infinity values, or undeserializable entries are never returned as valid results.
+8. Concurrent requests for the same key do not trigger more model calls than allowed by the chosen single-flight/lock policy.
+9. Expired or evicted entries are safely recomputed.
+10. When the cache is unreachable, the system executes the defined fallback behavior and records appropriate metrics.
+11. Tenant boundaries and access controls cannot be bypassed through a shared cache.
+12. Bumping model revision or changing key schema prevents old entries from being misread as new vectors.
 
-Nên dùng mô hình embedding giả lập trả về vector xác định trong unit test để kiểm tra cache hit/miss mà không gọi dịch vụ ngoài. Kiểm thử tích hợp với Redis hoặc cache thật xác minh serialization, TTL, eviction và hành vi khi kết nối bị ngắt. Với luồng đồng thời, cần kiểm tra số lần gọi mô hình thực tế thay vì chỉ xác minh giá trị cuối cùng trong cache.
+Use a mock embedding model returning deterministic vectors in unit tests to verify cache hit/miss behavior without calling external services. Integration tests against Redis or a real cache verify serialization, TTL, eviction, and connection-loss behavior. For concurrency tests, assert actual model invocation counts rather than merely checking the final cached value.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Pitfalls
 
-- **Chỉ dùng nội dung làm key:** cùng văn bản ở hai model revision hoặc hai số chiều có thể nhận nhầm vector.
-- **Dùng tên alias không ổn định:** alias có thể được nhà cung cấp chuyển sang phiên bản mới mà key không đổi.
-- **Băm nội dung trước khi tiền xử lý:** cache không đại diện cho chuỗi thật sự được gửi tới mô hình.
-- **Chuẩn hóa quá mức:** tăng hit rate bằng cách xóa dấu câu hoặc dấu tiếng Việt có thể làm thay đổi ngữ nghĩa đầu vào.
-- **Ghép trường bằng dấu phân cách tùy tiện:** các tổ hợp giá trị khác nhau có thể tạo cùng chuỗi biểu diễn; dùng encoding có độ dài hoặc serialization canonical.
-- **Lưu vector mà không kiểm tra dimensions:** entry lỗi chỉ bộc lộ khi ghi hoặc truy vấn VectorStore.
-- **Không xử lý cache stampede:** nhiều worker đồng loạt gọi mô hình cho cùng một nội dung.
-- **Dùng TTL để che việc quản lý phiên bản:** model revision và cấu hình phải được thể hiện trong key.
-- **Xem hash là biện pháp ẩn danh:** key hash không bảo vệ vector và không thay thế kiểm soát truy cập.
-- **Không đo chi phí thực:** hit rate cao chưa chắc đem lại lợi ích nếu cache chậm, dữ liệu ít lặp hoặc chi phí vận hành lớn.
+- **Using content alone as the key:** identical text across two model revisions or two dimensionalities can return mismatched vectors.
+- **Using unstable aliases:** providers may repoint aliases to new versions while the key stays unchanged.
+- **Hashing content before preprocessing:** the cache no longer represents the actual string sent to the model.
+- **Over-normalizing:** inflating hit rates by stripping punctuation or Vietnamese diacritics can distort input semantics.
+- **Joining fields with arbitrary delimiters:** different value combinations can produce identical concatenated strings; use length-prefixed encoding or canonical serialization.
+- **Storing vectors without validating dimensions:** corrupt entries only surface later when writing to or querying VectorStore.
+- **Ignoring cache stampedes:** multiple workers simultaneously call the model for the exact same content.
+- **Using TTL to hide versioning:** model revisions and configurations must be encoded directly in the key.
+- **Treating hashes as anonymization:** hashed keys do not protect vector payloads and do not replace access controls.
+- **Not measuring actual cost:** a high hit rate brings little benefit if the cache is slow, data rarely repeats, or operational costs dominate.
 
-## 12. Quy trình triển khai đề xuất
+## 12. Recommended Implementation Workflow
 
-Khi bổ sung embedding cache cho một pipeline Spring AI hiện có, có thể triển khai theo thứ tự sau:
+When adding an embedding cache to an existing Spring AI pipeline, roll it out in this sequence:
 
-1. Xác định ranh giới gọi EmbeddingModel và thống kê loại đầu vào, tần suất lặp lại, độ dài, model spec.
-2. Chuẩn hóa cách tạo nội dung hiệu lực và định nghĩa EmbeddingSpec bất biến.
-3. Xây dựng key factory có namespace, phiên bản schema và hash/HMAC ổn định.
-4. Tạo interface cache độc lập với backend, kèm kiểm tra dimensions và định dạng vector.
-5. Bọc lời gọi embedding bằng cache-aside; hỗ trợ cả một nội dung và batch nếu pipeline cần.
-6. Bổ sung TTL, eviction, giới hạn dung lượng, bảo vệ tenant và chính sách xóa dữ liệu.
-7. Xử lý request đồng thời bằng single-flight hoặc cơ chế lease phù hợp với số replica.
-8. Thêm metric hit/miss, model call, latency, lỗi và chi phí; không ghi dữ liệu nhạy cảm vào log.
-9. Chạy unit test, integration test và thử nghiệm trên tập dữ liệu đại diện; so sánh chi phí, độ trễ và chất lượng truy xuất trước/sau.
-10. Mở rộng theo từng nhóm luồng, theo dõi cache miss và rollback được nếu backend cache gây lỗi.
+1. Identify the `EmbeddingModel` call boundary and profile input types, repetition frequency, lengths, and model specs.
+2. Standardize effective-content construction and define an immutable `EmbeddingSpec`.
+3. Build a key factory with namespace, schema version, and stable hash/HMAC generation.
+4. Create a backend-agnostic cache interface with dimension and vector-format validation.
+5. Wrap embedding calls with cache-aside logic; support both single texts and batches if needed by the pipeline.
+6. Add TTL, eviction, capacity limits, tenant isolation, and data deletion policies.
+7. Handle concurrent misses with single-flight or replica-appropriate leasing.
+8. Add metrics for hits/misses, model calls, latency, errors, and cost; never log sensitive data.
+9. Run unit tests, integration tests, and trials on representative datasets; compare cost, latency, and retrieval quality before/after.
+10. Roll out incrementally by traffic group, monitor cache misses, and maintain rollback capability if the cache backend fails.
 
-Cache chỉ nên được bật rộng khi đã xác minh vector được tái sử dụng đúng cấu hình và chất lượng truy xuất không bị suy giảm. Việc đổi mô hình hoặc preprocessing cần có quy trình version hóa rõ ràng để hệ thống tạo key mới và tái lập chỉ mục khi cần. Khi được thiết kế theo nội dung hiệu lực, model identity và embedding spec, embedding cache giảm phép tính lặp lại mà vẫn giữ được tính nhất quán của không gian vector.
-
+Caching should only be enabled broadly once you have verified vectors are reused under matching configurations and retrieval quality does not degrade. Model or preprocessing changes require an explicit versioning process so the system generates new keys and re-indexes when needed. When keyed by effective content, model identity, and embedding spec, an embedding cache eliminates redundant computation while preserving vector space consistency.

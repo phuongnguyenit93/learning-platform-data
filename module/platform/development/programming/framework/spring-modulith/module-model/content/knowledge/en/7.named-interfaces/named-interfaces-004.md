@@ -1,14 +1,14 @@
-# Đặt tên named interface theo capability
+# Naming Named Interfaces by Capability
 
-Bài này thuộc chương **Named Interfaces** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith giúp xác định ranh giới nghiệp vụ, API công khai và phụ thuộc giữa các package trong một ứng dụng Spring Boot. Khi một application module cần công khai một phần API nằm trong package con, named interface cho phép đặt tên rõ ràng cho phần hợp đồng đó.
+This lesson belongs to the **Named Interfaces** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith helps define business boundaries, public APIs, and dependencies between packages in a Spring Boot application. When an application module needs to expose part of its API located in a sub-package, a named interface lets you give that contract surface a clear name.
 
-Tên named interface nên mô tả **capability mà package cung cấp cho module khác**. Cách đặt tên này giúp người sử dụng hiểu họ đang phụ thuộc vào năng lực nào, đồng thời giúp nhóm giới hạn phụ thuộc theo ý nghĩa nghiệp vụ thay vì theo cấu trúc kỹ thuật bên trong.
+A named interface name should describe the **capability that the package provides to other modules**. This naming style helps consumers understand which capability they depend on, while helping the team restrict dependencies by business meaning rather than by internal technical structure.
 
-## 1. Named interface đặt tên cho phần API được công khai
+## 1. Named interfaces name the exposed API surface
 
-Theo quy ước mặc định, package gốc của application module là API mặc định của module. Những package con thuộc phần nội bộ, trừ khi được công khai có chủ đích.
+By default convention, an application module's root package is the module's default API. Sub-packages belong to the internal implementation unless intentionally exposed.
 
-Spring Modulith hỗ trợ annotation `@NamedInterface` để công khai một package con dưới một tên xác định. Ví dụ, module inventory có thể công khai khả năng kiểm tra tồn kho trong package:
+Spring Modulith supports the `@NamedInterface` annotation to expose a sub-package under a specific name. For example, the `inventory` module can expose stock availability checks in a package:
 
 ~~~text
 com.acme.shop.inventory
@@ -21,14 +21,14 @@ com.acme.shop.inventory
     └── reservation
 ~~~
 
-File `package-info.java` của package availability:
+The `package-info.java` file of the `availability` package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("availability")
 package com.acme.shop.inventory.availability;
 ~~~
 
-Kiểu hợp đồng được công khai:
+The exposed contract type:
 
 ~~~java
 package com.acme.shop.inventory.availability;
@@ -39,50 +39,50 @@ public interface StockAvailability {
 }
 ~~~
 
-Named interface có tên `availability`. Module khác có thể phụ thuộc vào hợp đồng trong package này theo tên đó. Các package nội bộ khác của inventory vẫn được giữ kín theo quy ước module.
+The named interface is named `availability`. Other modules can depend on the contract in this package by that name. Other internal packages of `inventory` remain hidden according to module conventions.
 
-## 2. Vì sao tên nên phản ánh capability?
+## 2. Why should the name reflect a capability?
 
-Tên named interface là một phần của ngôn ngữ kiến trúc. Khi một module khai báo phụ thuộc, tên đó xuất hiện trong cấu hình và cho người đọc biết module đang sử dụng năng lực nào.
+A named interface name is part of the architectural language. When a module declares a dependency, that name appears in the configuration and tells readers which capability the module uses.
 
-Ví dụ, module inventory có thể cung cấp nhiều năng lực:
+For example, the `inventory` module can provide several capabilities:
 
-- `availability`: tra cứu khả năng cung ứng hàng.
-- `reservation`: giữ một lượng hàng cho đơn hàng.
-- `replenishment`: cung cấp thông tin hoặc hợp đồng liên quan đến bổ sung tồn kho.
+- `availability`: looking up stock availability.
+- `reservation`: reserving a quantity of stock for an order.
+- `replenishment`: providing information or contracts related to inventory replenishment.
 
-Các tên này nói về trách nhiệm nghiệp vụ mà bên sử dụng cần đến. Người đọc có thể hiểu ý định của phụ thuộc mà không cần biết package đang chứa controller, service hay adapter nào.
+These names speak to the business responsibilities that consumers need. Readers can understand the intent of the dependency without needing to know which controllers, services, or adapters the package contains.
 
-Ngược lại, những tên như `service`, `repository`, `controller`, `impl` hoặc `internal-api` thường mô tả cách triển khai. Chúng không cho biết bên sử dụng đang cần capability gì và có thể thay đổi khi nhóm tổ chức lại technical layer.
+By contrast, names like `service`, `repository`, `controller`, `impl`, or `internal-api` typically describe implementation mechanisms. They do not indicate what capability the consumer needs and can change when the team reorganizes technical layers.
 
-Một named interface nên trả lời câu hỏi: **“Module khác được phép sử dụng năng lực nào của module này?”**
+A named interface should answer the question: **"Which capability of this module are other modules allowed to use?"**
 
-## 3. Phân biệt tên module, tên package và tên named interface
+## 3. Distinguishing module name, package name, and named interface name
 
-Ba khái niệm này có vai trò khác nhau:
+These three concepts play different roles:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Tên module | `inventory` | Định danh application module được khám phá từ package của ứng dụng. |
-| Tên package | `com.acme.shop.inventory.availability` | Vị trí Java chứa các kiểu thuộc hợp đồng availability. |
-| Tên named interface | `availability` | Tên API có chủ đích mà module inventory công khai. |
+| Module name | `inventory` | Identifier of the application module discovered from the application's packages. |
+| Package name | `com.acme.shop.inventory.availability` | Java location containing the types belonging to the `availability` contract. |
+| Named interface name | `availability` | Purposeful API name exposed by the `inventory` module. |
 
-Trong khai báo phụ thuộc, Spring Modulith sử dụng dạng `module::named-interface`. Ví dụ `inventory::availability` có nghĩa là module sử dụng được phép phụ thuộc vào named interface availability của module inventory.
+In dependency declarations, Spring Modulith uses the `module::named-interface` format. For example, `inventory::availability` means the consuming module is allowed to depend on the `availability` named interface of the `inventory` module.
 
-Tên named interface được khai báo trong `@NamedInterface` phải khớp với phần tên được tham chiếu. Tên package Java và tên named interface có liên quan đến cùng một phần mã nguồn nhưng không phải là một khái niệm thay thế cho nhau.
+The named interface name declared in `@NamedInterface` must match the referenced name. The Java package name and the named interface name refer to the same area of code, but they are not interchangeable concepts.
 
-## 4. Ví dụ hoàn chỉnh: order chỉ phụ thuộc capability availability
+## 4. Complete example: `order` depends only on the `availability` capability
 
-Giả sử module order cần biết có đủ hàng để chấp nhận đơn hay không. Module inventory công khai capability availability.
+Suppose the `order` module needs to know whether there is enough stock to accept an order. The `inventory` module exposes the `availability` capability.
 
-Ở phía inventory, package được đánh dấu:
+On the `inventory` side, the package is marked:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("availability")
 package com.acme.shop.inventory.availability;
 ~~~
 
-Hợp đồng:
+Contract:
 
 ~~~java
 package com.acme.shop.inventory.availability;
@@ -93,7 +93,7 @@ public interface StockAvailability {
 }
 ~~~
 
-Phần triển khai có thể đặt trong package nội bộ của inventory:
+The implementation can reside in an internal package of `inventory`:
 
 ~~~java
 package com.acme.shop.inventory.internal;
@@ -106,13 +106,13 @@ class DefaultStockAvailability implements StockAvailability {
 
     @Override
     public boolean hasAvailableStock(String productCode, int quantity) {
-        // Tra cứu tồn kho và áp dụng quy tắc giữ hàng của inventory.
+        // Look up stock and apply inventory's reservation rules.
         return true;
     }
 }
 ~~~
 
-Module order sử dụng hợp đồng công khai:
+The `order` module uses the public contract:
 
 ~~~java
 package com.acme.shop.order.internal.application;
@@ -133,7 +133,7 @@ class PlaceOrderHandler {
 }
 ~~~
 
-Module order khai báo phụ thuộc được phép trong `package-info.java` của package gốc:
+The `order` module declares allowed dependencies in the `package-info.java` of its root package:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -142,29 +142,29 @@ Module order khai báo phụ thuộc được phép trong `package-info.java` c�
 package com.acme.shop.order;
 ~~~
 
-Cấu hình này thể hiện ý định rằng order được phép sử dụng named interface availability của inventory. Order không cần phụ thuộc vào repository, entity hoặc thuật toán nội bộ để kiểm tra tồn kho.
+This configuration expresses the intent that `order` is allowed to use the `availability` named interface of `inventory`. `order` does not need to depend on repositories, entities, or internal algorithms for checking stock.
 
-Ví dụ minh họa hợp đồng và ranh giới kiến trúc. Cách đăng ký bean, cấu hình component scanning và xử lý giao dịch cần phù hợp với cấu trúc ứng dụng thực tế.
+This example illustrates contracts and architectural boundaries. Bean registration, component scanning configuration, and transaction handling should match your actual application structure.
 
-## 5. Chọn tên theo capability, không theo lớp triển khai
+## 5. Choose names by capability, not by implementation class
 
-Một capability có thể được triển khai bằng nhiều lớp hoặc nhiều technical layer. Tên named interface nên ổn định qua những thay đổi triển khai đó.
+A capability can be implemented across multiple classes or multiple technical layers. A named interface name should remain stable across those implementation changes.
 
-| Tên nên cân nhắc | Tên nên tránh | Lý do |
+| Names to consider | Names to avoid | Reason |
 |---|---|---|
-| `availability` | `stock-service` | Tên capability diễn tả điều bên sử dụng cần; tên service mô tả loại lớp. |
-| `reservation` | `reservation-impl` | Hợp đồng giữ hàng có thể có nhiều cách triển khai. |
-| `pricing` | `pricing-repository` | Năng lực định giá không đồng nhất với truy cập dữ liệu. |
-| `customer-profile` | `customer-dto` | Capability có ý nghĩa nghiệp vụ hơn một định dạng truyền dữ liệu. |
-| `fulfillment` | `fulfillment-controller` | Hợp đồng nghiệp vụ không nên phụ thuộc vào giao thức HTTP. |
+| `availability` | `stock-service` | A capability name describes what the consumer needs; a service name describes a class kind. |
+| `reservation` | `reservation-impl` | A stock reservation contract can have multiple implementations. |
+| `pricing` | `pricing-repository` | A pricing capability is not synonymous with data access. |
+| `customer-profile` | `customer-dto` | A capability carries more business meaning than a data transfer format. |
+| `fulfillment` | `fulfillment-controller` | A business contract should not depend on HTTP transport. |
 
-Tên cụ thể cần phản ánh ngôn ngữ mà nhóm dùng để mô tả nghiệp vụ. Bảng trên chỉ là ví dụ; một capability có thể cần tên khác nếu thuật ngữ miền của ứng dụng khác.
+Specific names should reflect the language the team uses to describe the domain. The table above is only an example; a capability may need a different name if the application's domain terminology differs.
 
-Tránh đặt tên quá chung như `api`, `common` hoặc `shared` nếu module thực sự đang công khai một capability cụ thể. Tên chung làm mờ ý nghĩa của phụ thuộc và khó giúp người review đánh giá module đang sử dụng phần nào.
+Avoid overly generic names like `api`, `common`, or `shared` when the module is actually exposing a concrete capability. Generic names blur the meaning of dependencies and make it harder for reviewers to assess which part a module is using.
 
-## 6. Một module có thể công khai nhiều named interface
+## 6. A module can expose multiple named interfaces
 
-Một application module có thể cung cấp nhiều capability độc lập cho các module sử dụng khác nhau. Khi đó, có thể đặt các package và tên riêng:
+An application module can provide multiple independent capabilities to different consuming modules. In that case, you can assign separate packages and names:
 
 ~~~text
 com.acme.shop.inventory
@@ -179,21 +179,21 @@ com.acme.shop.inventory
     └── policy
 ~~~
 
-Khai báo package availability:
+Declaring the `availability` package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("availability")
 package com.acme.shop.inventory.availability;
 ~~~
 
-Khai báo package reservation:
+Declaring the `reservation` package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("reservation")
 package com.acme.shop.inventory.reservation;
 ~~~
 
-Một module chỉ cần kiểm tra tồn kho có thể được phép phụ thuộc vào `inventory::availability`. Module xử lý đơn hàng có thể cần cả hai capability nếu nghiệp vụ yêu cầu:
+A module that only needs to check stock availability can be permitted to depend on `inventory::availability`. An order-processing module might need both capabilities if the business flow requires them:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -205,23 +205,23 @@ Một module chỉ cần kiểm tra tồn kho có thể được phép phụ thu
 package com.acme.shop.order;
 ~~~
 
-Việc chia named interface nên dựa trên những hợp đồng có mục đích sử dụng khác nhau. Không cần tạo một named interface cho từng lớp hoặc từng package con nhỏ nếu chúng cùng thuộc một capability và không có nhu cầu giới hạn phụ thuộc riêng.
+Splitting named interfaces should be based on contracts with distinct usage purposes. There is no need to create a named interface for every single class or small sub-package if they belong to the same capability and do not need separate dependency restrictions.
 
-## 7. Đặt tên đủ ổn định để hỗ trợ thay đổi
+## 7. Keep names stable enough to support change
 
-Tên named interface được tham chiếu trong cấu hình phụ thuộc, nên đổi tên có thể ảnh hưởng đến các module sử dụng. Trước khi đặt tên, hãy cân nhắc:
+Named interface names are referenced in dependency configurations, so renaming one can affect consuming modules. Before choosing a name, consider:
 
-- **Ngữ nghĩa có ổn định không?** Tên nên còn đúng khi module thay đổi framework, adapter hoặc cách lưu trữ.
-- **Phạm vi có đủ rõ không?** Một tên như `availability` cần chỉ ra loại khả năng cung ứng nào nếu miền có nhiều khái niệm gần nhau.
-- **Bên sử dụng có hiểu được không?** Tên nên quen thuộc với ngôn ngữ nghiệp vụ và dễ giải thích trong review.
-- **Có đang công khai quá rộng không?** Một named interface không nên gom nhiều capability chỉ vì chúng cùng nằm trong một package.
-- **Có trùng với ý nghĩa khác không?** Nếu cùng một tên được hiểu khác nhau ở nhiều nơi, hãy làm rõ ngữ cảnh hoặc chọn tên cụ thể hơn.
+- **Is the semantics stable?** The name should remain accurate when the module changes frameworks, adapters, or storage mechanisms.
+- **Is the scope clear enough?** A name like `availability` should clarify which kind of availability is meant if the domain has several closely related concepts.
+- **Can consumers understand it?** The name should feel familiar in the domain language and be easy to explain during reviews.
+- **Is it exposing too broadly?** A single named interface should not lump unrelated capabilities together just because they happen to live in the same package.
+- **Does it collide with another meaning?** If the same term is understood differently in different places, clarify the context or pick a more specific name.
 
-Nếu cần thay đổi tên, hãy cập nhật annotation và các khai báo phụ thuộc liên quan trong cùng một thay đổi có kiểm soát. Với thay đổi API không tương thích, cần xem xét cách chuyển đổi để các module sử dụng không bị hỏng.
+If a rename is necessary, update the annotation and the related dependency declarations in the same controlled change. For incompatible API changes, consider a migration path so consuming modules do not break.
 
-## 8. Kiểm chứng tên và phụ thuộc bằng Spring Modulith
+## 8. Verifying names and dependencies with Spring Modulith
 
-Sau khi đánh dấu named interface và khai báo `allowedDependencies`, có thể kiểm tra mô hình ứng dụng:
+After marking named interfaces and declaring `allowedDependencies`, you can verify the application model:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -236,34 +236,34 @@ class ModularityTests {
 }
 ~~~
 
-Kiểm tra kiến trúc giúp phát hiện các phụ thuộc không phù hợp với ranh giới đã mô hình hóa, chẳng hạn module order truy cập package nội bộ của inventory hoặc sử dụng một named interface không được cho phép.
+Architecture tests help detect dependencies that violate modeled boundaries, such as the `order` module accessing an internal package of `inventory` or using an unpermitted named interface.
 
-Khi kiểm tra thất bại, hãy xem lại cả hai phía:
+When the check fails, inspect both sides:
 
-1. Package cung cấp đã được đánh dấu đúng bằng `@NamedInterface` chưa?
-2. Tên trong annotation có khớp với tên được tham chiếu trong `allowedDependencies` không?
-3. Tên module trong khai báo có khớp với module được khám phá không?
-4. Module sử dụng có thực sự cần capability đó không?
-5. Kiểu được import có nằm trong package được công khai hay đang nằm trong package nội bộ?
+1. Is the providing package properly marked with `@NamedInterface`?
+2. Does the name in the annotation match the name referenced in `allowedDependencies`?
+3. Does the module name in the declaration match the discovered module?
+4. Does the consuming module genuinely need that capability?
+5. Is the imported type in an exposed package or in an internal package?
 
-`verify()` kiểm tra các quy tắc kiến trúc được mô hình biểu diễn. Nó không tự đánh giá một tên có đúng ngôn ngữ nghiệp vụ hay một capability có được phân chia hợp lý hay không. Phần đó cần được nhóm xem xét trong thiết kế và review.
+`verify()` checks the architectural rules expressed by the model. It does not judge on its own whether a name fits the domain language or whether a capability is partitioned sensibly. That part must be evaluated by the team during design and code review.
 
-## 9. Quy trình đặt tên trong một lần thiết kế
+## 9. Naming workflow during design
 
-Có thể thực hiện theo trình tự sau:
+You can follow this sequence:
 
-1. **Xác định bên cung cấp.** Tìm application module sở hữu hành vi hoặc dữ liệu nghiệp vụ.
-2. **Xác định nhu cầu bên sử dụng.** Mô tả hành động hoặc thông tin mà module khác thực sự cần.
-3. **Nhóm hợp đồng theo capability.** Đặt những kiểu cùng phục vụ một mục đích vào package con phù hợp.
-4. **Chọn tên ngắn, có nghĩa nghiệp vụ.** Ưu tiên tên như availability, reservation hoặc pricing thay cho service, repository hay impl.
-5. **Đánh dấu package.** Khai báo `@NamedInterface("tên-capability")` trong `package-info.java`.
-6. **Giới hạn phụ thuộc.** Dùng `allowedDependencies` với dạng `module::named-interface` khi muốn khai báo chính xác capability được phép sử dụng.
-7. **Kiểm tra và review.** Chạy `ApplicationModules.verify()` và xem xét tên từ góc nhìn của cả bên cung cấp lẫn bên sử dụng.
+1. **Identify the provider.** Find the application module that owns the business behavior or data.
+2. **Identify consumer needs.** Describe the action or information that another module genuinely needs.
+3. **Group contracts by capability.** Place types serving the same purpose into an appropriate sub-package.
+4. **Pick a short, domain-meaningful name.** Prefer names like `availability`, `reservation`, or `pricing` over `service`, `repository`, or `impl`.
+5. **Mark the package.** Declare `@NamedInterface("capability-name")` in `package-info.java`.
+6. **Restrict dependencies.** Use `allowedDependencies` with the `module::named-interface` format when you want to declare the exact permitted capability.
+7. **Verify and review.** Run `ApplicationModules.verify()` and review the name from both the provider's and consumer's perspectives.
 
-Nếu một named interface có quá nhiều kiểu không liên quan, hãy tách theo capability thực sự. Nếu có nhiều named interface gần như luôn được sử dụng cùng nhau và không cần kiểm soát riêng, hãy xem lại liệu chúng có nên thuộc cùng một hợp đồng hay không.
+If a named interface contains too many unrelated types, split it according to true capabilities. If several named interfaces are almost always used together and do not need separate access control, revisit whether they belong in the same contract.
 
-## Ghi nhớ
+## Key takeaways
 
-Tên named interface nên diễn tả **capability nghiệp vụ mà module công khai**. Tên như `availability`, `reservation` hoặc `pricing` giúp người đọc hiểu ý nghĩa của phụ thuộc; tên như `service`, `repository` hoặc `impl` chỉ mô tả chi tiết kỹ thuật và dễ trở nên lỗi thời khi triển khai thay đổi.
+A named interface name should express the **business capability that the module exposes**. Names like `availability`, `reservation`, or `pricing` help readers understand the meaning of a dependency; names like `service`, `repository`, or `impl` only describe technical details and easily go stale when implementations change.
 
-Kết hợp `@NamedInterface` với `allowedDependencies` giúp module cung cấp công khai đúng phần hợp đồng và module sử dụng khai báo rõ capability mà nó cần. Hãy chọn tên theo ngôn ngữ nghiệp vụ, giữ phạm vi nhỏ, ổn định và kiểm chứng phụ thuộc bằng `ApplicationModules.verify()`.
+Combining `@NamedInterface` with `allowedDependencies` helps the providing module expose the right contract slice and lets the consuming module explicitly state the capability it requires. Choose names from the domain language, keep scopes small and stable, and verify dependencies with `ApplicationModules.verify()`.

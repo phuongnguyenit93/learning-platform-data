@@ -1,47 +1,47 @@
-# Kiểm thử sort và filter trong Spring HATEOAS
+# Testing Sorting and Filtering in Spring HATEOAS
 
-API phân trang thường cho phép client sắp xếp và lọc collection bằng query parameter. Ví dụ, client có thể yêu cầu các đơn hàng đang chờ xử lý, thuộc một khách hàng cụ thể, được sắp xếp theo ngày tạo mới nhất. Để hợp đồng hypermedia đáng tin cậy, cần kiểm tra cả kết quả dữ liệu lẫn các link mà Spring HATEOAS công bố trong response.
+Paginated APIs often allow clients to sort and filter collections via query parameters. For example, a client can request pending orders for a specific customer, sorted by newest creation date first. For the hypermedia contract to be reliable, tests must verify both the returned data and the links published by Spring HATEOAS in the response.
 
-Một kiểm thử chỉ xác nhận HTTP `200 OK` chưa đủ. Response có thể trả đúng status nhưng thứ tự item sai, filter bị bỏ qua, page metadata không khớp hoặc link `next` làm mất query parameter. Bài học này trình bày cách kiểm thử từ tầng repository tới controller và HAL response, đồng thời kiểm tra sort ổn định, filter kết hợp, đầu vào không hợp lệ và khả năng điều hướng giữa các trang.
+A test that only checks HTTP `200 OK` is not enough. A response may return the right status while having wrong item ordering, ignored filters, mismatched page metadata, or a `next` link that drops query parameters. This lesson shows how to test from the repository layer up to the controller and HAL response, while verifying stable sorting, combined filters, invalid inputs, and page-to-page navigation.
 
-## 1. Hợp đồng sort và filter của endpoint
+## 1. Endpoint Sort and Filter Contract
 
-Giả sử API cung cấp endpoint `GET /orders` với các tham số:
+Suppose an API exposes `GET /orders` with the parameters:
 
 ```http
 GET /orders?status=PENDING&customerId=7&page=0&size=2&sort=createdAt,desc
 Accept: application/hal+json
 ```
 
-Các tham số có ý nghĩa:
+Meaning of the parameters:
 
-| Tham số | Vai trò | Ví dụ |
+| Parameter | Role | Example |
 | --- | --- | --- |
-| `status` | Lọc theo trạng thái đơn hàng. | `PENDING` |
-| `customerId` | Lọc theo khách hàng sở hữu đơn. | `7` |
-| `page` | Chỉ số trang, mặc định bắt đầu từ `0`. | `0` |
-| `size` | Số item tối đa trong một trang. | `2` |
-| `sort` | Thuộc tính và hướng sắp xếp. | `createdAt,desc` |
+| `status` | Filter by order status. | `PENDING` |
+| `customerId` | Filter by the customer owning the order. | `7` |
+| `page` | Page index, zero-based by default. | `0` |
+| `size` | Maximum number of items per page. | `2` |
+| `sort` | Sort property and direction. | `createdAt,desc` |
 
-Kết quả là một `PagedModel` chứa các item, page metadata và các link như `self`, `next`, `prev`. Kiểm thử cần xác nhận các tham số lọc và sắp xếp thực sự ảnh hưởng tới dữ liệu, đồng thời được giữ trong những link dùng để chuyển trang.
+The result is a `PagedModel` containing items, page metadata, and links such as `self`, `next`, and `prev`. Tests must verify that filter and sort parameters actually affect the data and are retained in the links used to navigate pages.
 
-## 2. Kiểm thử ở nhiều tầng
+## 2. Testing Across Multiple Layers
 
-Mỗi tầng kiểm tra một phần trách nhiệm khác nhau:
+Each layer tests a different responsibility:
 
-| Tầng | Công cụ phù hợp | Điều cần xác nhận |
+| Layer | Suitable tools | What to verify |
 | --- | --- | --- |
-| Repository/query | `@DataJpaTest`, Testcontainers hoặc database test | Predicate lọc, sort thực tế và page content đúng. |
-| Service | JUnit, Mockito | Kết hợp filter, chuẩn hóa Pageable và áp dụng chính sách sort. |
-| Controller binding | MockMvc hoặc WebTestClient | Query parameter được bind đúng thành filter và `Pageable`. |
-| Hypermedia response | MockMvc/WebTestClient với HAL | `_embedded`, `_links`, `page` và URI điều hướng đúng. |
-| Client traversal | HTTP client hoặc test tích hợp | Theo link `next` vẫn giữ filter, sort và page size. |
+| Repository/query | `@DataJpaTest`, Testcontainers, or database tests | Filter predicates, actual sorting, and page content are correct. |
+| Service | JUnit, Mockito | Filter composition, `Pageable` normalization, and sort policy enforcement. |
+| Controller binding | MockMvc or WebTestClient | Query parameters bind accurately to filters and `Pageable`. |
+| Hypermedia response | MockMvc/WebTestClient with HAL | `_embedded`, `_links`, `page`, and navigation URIs are accurate. |
+| Client traversal | HTTP client or integration test | Following `next` preserves filters, sort, and page size. |
 
-Không cần đặt mọi assertion vào một test lớn. Unit test giúp xác định lỗi ở logic; integration test xác nhận các tầng Spring MVC, Spring Data và Spring HATEOAS phối hợp đúng.
+You do not need to cram every assertion into one large test. Unit tests pinpoint logic bugs; integration tests confirm that Spring MVC, Spring Data, and Spring HATEOAS work together properly.
 
-## 3. Tạo bộ dữ liệu kiểm thử có thể phân biệt thứ tự
+## 3. Creating a Test Dataset That Distinguishes Order
 
-Test sort chỉ có ý nghĩa khi fixture có giá trị khác nhau ở thuộc tính sắp xếp. Ví dụ, tạo ba đơn hàng:
+Sort tests are meaningful only when fixtures contain distinct values on the sorted property. For instance, create three orders:
 
 | ID | Status | Customer | Created at |
 | --- | --- | --- | --- |
@@ -49,13 +49,13 @@ Test sort chỉ có ý nghĩa khi fixture có giá trị khác nhau ở thuộc 
 | `o-102` | `PENDING` | `c-7` | `2026-03-12T10:00:00Z` |
 | `o-103` | `SHIPPED` | `c-7` | `2026-03-11T10:00:00Z` |
 
-Với filter `status=PENDING` và sort `createdAt,desc`, thứ tự mong đợi là `o-102`, sau đó `o-101`. Đơn `o-103` không được xuất hiện vì trạng thái không phù hợp.
+With filter `status=PENDING` and sort `createdAt,desc`, the expected order is `o-102`, then `o-101`. Order `o-103` must not appear because its status does not match.
 
-Fixture nên chứa thêm trường hợp biên: nhiều đơn có cùng `createdAt`, đơn thuộc khách hàng khác, collection rỗng và trang cuối có ít item hơn `size`. Dữ liệu kiểm thử càng phân biệt rõ các trường hợp, assertion càng có khả năng phát hiện lỗi thực.
+Fixtures should also include boundary cases: multiple orders sharing the same `createdAt`, orders belonging to another customer, empty collections, and a last page with fewer items than `size`. The better test data separates cases, the more likely assertions will catch real bugs.
 
-## 4. Kiểm thử filtering và sorting ở repository
+## 4. Testing Filtering and Sorting in the Repository
 
-Nếu dùng Spring Data JPA, có thể kiểm tra truy vấn thực tế bằng `@DataJpaTest`. Ví dụ repository hỗ trợ `Specification`:
+With Spring Data JPA, you can test actual queries using `@DataJpaTest`. Example repository supporting `Specification`:
 
 ```java
 interface OrderRepository extends
@@ -64,7 +64,7 @@ interface OrderRepository extends
 }
 ```
 
-Specification có thể ghép các điều kiện tùy chọn:
+The specification can compose optional conditions:
 
 ```java
 static Specification<Order> matching(
@@ -88,7 +88,7 @@ static Specification<Order> matching(
 }
 ```
 
-Test repository:
+Repository test:
 
 ```java
 @DataJpaTest
@@ -123,13 +123,13 @@ class OrderRepositoryTest {
 }
 ```
 
-Các hàm `persistCustomer`, `persistOrder` và tên thuộc tính `businessKey` đại diện cho fixture cùng model của dự án. Điều chỉnh chúng theo entity thực tế. Việc `flush()` và `clear()` giúp test đọc lại dữ liệu từ database thay vì chỉ dựa vào persistence context đang giữ entity.
+`persistCustomer`, `persistOrder`, and the `businessKey` property represent your project's fixtures and entity model. Adjust them to match your actual entity. Calling `flush()` and `clear()` forces the test to read back from the database rather than relying on entities cached in the persistence context.
 
-Test repository cần xác nhận cả content và `totalElements`. Nếu filter sai, có thể content của trang đầu vẫn trông hợp lý nhưng tổng số kết quả bị sai.
+Repository tests should assert both content and `totalElements`. With a broken filter, the first page's content might still look plausible while the total element count is wrong.
 
-## 5. Kiểm thử sort tăng dần và giảm dần
+## 5. Testing Ascending and Descending Sorts
 
-Spring Data nhận sort từ `Pageable`. Một test nên xác nhận từng hướng sắp xếp:
+Spring Data receives sorting through `Pageable`. Tests should verify each sort direction:
 
 ```java
 @Test
@@ -157,13 +157,13 @@ void sortsOrdersByCreatedAtDescending() {
 }
 ```
 
-Không nên chỉ kiểm tra `page.getSort()` chứa đúng thuộc tính. Điều đó xác nhận đối tượng Pageable được tạo đúng, nhưng chưa chứng minh database trả dữ liệu đúng thứ tự. Repository integration test cần kiểm tra thứ tự thực tế của content.
+Do not check only that `page.getSort()` contains the right property. That confirms the `Pageable` object was constructed, not that the database returned records in the expected order. Repository integration tests must verify the actual ordering of content.
 
-## 6. Kiểm thử sort ổn định khi có giá trị trùng
+## 6. Testing Stable Sorting When Values Collide
 
-Nếu nhiều bản ghi có cùng giá trị `createdAt`, database không bảo đảm thứ tự tương đối giữa chúng nếu truy vấn không có tiêu chí phụ. Điều này có thể khiến một item xuất hiện ở hai trang hoặc bị bỏ qua khi dữ liệu thay đổi giữa các request.
+If multiple records share the same `createdAt` value, the database does not guarantee their relative order unless the query includes a secondary criterion. This can cause an item to appear on two pages or be skipped when data changes between requests.
 
-Để phân trang ổn định, hãy bổ sung một khóa duy nhất làm tiêu chí sắp xếp phụ, ví dụ `id`:
+For stable pagination, add a unique key as a secondary sort criterion, such as `id`:
 
 ```java
 Sort stableSort = Sort.by(Sort.Order.desc("createdAt"))
@@ -172,29 +172,29 @@ Sort stableSort = Sort.by(Sort.Order.desc("createdAt"))
 Pageable pageable = PageRequest.of(0, 2, stableSort);
 ```
 
-Test nên tạo ít nhất hai đơn có cùng timestamp và xác nhận thứ tự theo khóa phụ. Nếu API tự thêm khóa phụ vào sort của client, test cần xác nhận chính sách đó. Nếu client được quyền chỉ định sort hoàn toàn, hãy ghi rõ quy tắc ổn định trong hợp đồng.
+Tests should create at least two orders with the same timestamp and assert ordering by the secondary key. If the API automatically appends the secondary key to client-supplied sorts, test that policy. If clients have full control over sorting, document stability rules clearly in the contract.
 
-Với keyset pagination, tiêu chí sort phải có thể dùng để xác định vị trí tiếp tục. Sort ổn định đặc biệt quan trọng khi collection được cập nhật thường xuyên.
+With keyset pagination, sort criteria must uniquely identify the continuation position. Stable sorting is especially critical when a collection is updated frequently.
 
-## 7. Kiểm thử kết hợp nhiều filter
+## 7. Testing Multi-Filter Combinations
 
-Các filter thường có thể được dùng độc lập hoặc kết hợp. Hãy kiểm tra từng điều kiện và phép kết hợp AND/OR theo hợp đồng.
+Filters can usually be used independently or combined. Test individual conditions as well as AND/OR combinations per the contract.
 
-Ví dụ ma trận test:
+Example test matrix:
 
-| Request filter | Kết quả mong đợi |
+| Filter request | Expected result |
 | --- | --- |
-| Không có filter | Tất cả đơn hàng mà người dùng được phép xem. |
-| `status=PENDING` | Chỉ đơn đang chờ xử lý. |
-| `customerId=c-7` | Chỉ đơn của khách hàng `c-7`. |
-| Cả `status=PENDING` và `customerId=c-7` | Đơn thỏa mãn đồng thời hai điều kiện. |
-| Filter không khớp dữ liệu | Collection rỗng và metadata nhất quán. |
+| No filter | All orders the user is permitted to view. |
+| `status=PENDING` | Only pending orders. |
+| `customerId=c-7` | Only orders belonging to customer `c-7`. |
+| Both `status=PENDING` and `customerId=c-7` | Orders matching both conditions simultaneously. |
+| Filter matching no records | Empty collection with consistent metadata. |
 
-Nếu API hỗ trợ khoảng ngày, kiểm thử cả hai biên và quy tắc inclusive/exclusive. Ví dụ `from` có thể bao gồm thời điểm bắt đầu, còn `to` có thể được định nghĩa là trước thời điểm kết thúc. Hãy cố định timezone và cách parse ngày giờ để test không phụ thuộc múi giờ máy chạy.
+If the API supports date ranges, test both boundaries and inclusive/exclusive rules. For example, `from` may be inclusive of the start instant while `to` is defined as before the end instant. Fix timezones and date-time parsing so tests do not depend on the host machine's timezone.
 
-## 8. Kiểm thử controller bind query parameter thành Pageable
+## 8. Testing Controller Binding of Query Parameters to Pageable
 
-Controller có thể nhận filter tường minh cùng `Pageable`:
+A controller can accept explicit filters alongside `Pageable`:
 
 ```java
 @GetMapping
@@ -209,7 +209,7 @@ PagedModel<EntityModel<OrderView>> all(
 }
 ```
 
-MockMvc test có thể gửi query parameter và xác nhận service nhận đúng giá trị:
+A MockMvc test can send query parameters and verify that the service receives the expected values:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -236,11 +236,11 @@ assertThat(actual.getSort().getOrderFor("createdAt").getDirection())
         .isEqualTo(Sort.Direction.DESC);
 ```
 
-Ví dụ giả định service được mock trong test và controller dùng Spring Data Pageable resolver. Nếu muốn kiểm tra toàn bộ response HAL, cần cung cấp page fixture cho service và kiểm tra JSON ở các phần tiếp theo.
+This example assumes the service is mocked in the test and the controller uses Spring Data's `Pageable` resolver. If you want to verify the full HAL response, provide a `Page` fixture from the service and assert the JSON as shown in the next sections.
 
-## 9. Kiểm thử HAL response phản ánh đúng kết quả sort và filter
+## 9. Testing That HAL Responses Reflect Sort and Filter Results
 
-Với một page có dữ liệu xác định, kiểm tra thứ tự item trong `_embedded` và metadata `page`:
+For a page with deterministic data, verify item ordering in `_embedded` and `page` metadata:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -257,15 +257,15 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$.page.totalElements").value(2));
 ```
 
-`orders` là relation collection minh họa; tên thực tế phụ thuộc relation provider hoặc `@Relation` của ứng dụng. Nếu controller trả `PagedModel`, response HAL cần có `_embedded`, `_links` và `page` theo cấu hình media type.
+`orders` is an illustrative collection relation; the actual name depends on the application's relation provider or `@Relation`. When the controller returns `PagedModel`, the HAL response must contain `_embedded`, `_links`, and `page` according to the media type configuration.
 
-Kiểm thử JSON ở đây xác nhận cả pipeline: query parameter được bind, service trả đúng trang, assembler tạo item representation và Jackson serialize theo HAL. Nếu chỉ test service, các lỗi relation hoặc serialization có thể bị bỏ sót.
+Testing JSON here verifies the full pipeline: query parameters are bound, the service returns the right page, the assembler creates item representations, and Jackson serializes to HAL. Testing only the service can miss relation or serialization bugs.
 
-## 10. Kiểm thử pagination links giữ filter và sort
+## 10. Testing That Pagination Links Preserve Filters and Sorting
 
-Một lỗi thường gặp là trang đầu được lọc đúng nhưng link `next` chỉ giữ `page`, `size`, làm mất `status` hoặc `sort`. Khi client theo link đó, kết quả có thể chuyển sang tập dữ liệu khác.
+A common bug is that the first page is filtered correctly, yet the `next` link keeps only `page` and `size`, dropping `status` or `sort`. When a client follows that link, results can jump to a different dataset.
 
-Ví dụ response mong muốn có link tương tự:
+Example expected response links:
 
 ```json
 {
@@ -280,7 +280,7 @@ Ví dụ response mong muốn có link tương tự:
 }
 ```
 
-Kiểm thử nên parse URI của link `next` rồi xác nhận các query parameter cần thiết:
+Tests should parse the `next` link URI and assert the required query parameters:
 
 ```java
 JsonNode response = objectMapper.readTree(responseBody);
@@ -295,24 +295,24 @@ assertThat(next.getQueryParams().getFirst("sort"))
         .isEqualTo("createdAt,desc");
 ```
 
-Đoạn trích dùng `responseBody` là nội dung JSON đã nhận từ MockMvc và có thể đọc bằng `ObjectMapper` hoặc `JsonPath`. Cách parse URI đáng tin cậy hơn so sánh chuỗi `href` đầy đủ vì thứ tự query parameter và cách encode có thể thay đổi.
+Here `responseBody` is the JSON string received from MockMvc, readable via `ObjectMapper` or `JsonPath`. Parsing the URI is more reliable than comparing the full `href` string because query parameter order and encoding can vary.
 
-Nếu custom filter không được giữ tự động bởi cơ chế tạo pagination link trong ứng dụng, hãy tạo link collection có tham số filter tường minh bằng `linkTo(methodOn(...))` hoặc một URI builder phù hợp. Điều quan trọng là test xác nhận hành vi cuối cùng của response, không giả định framework tự giữ mọi query parameter tùy chỉnh.
+If custom filters are not automatically retained by the application's pagination link mechanism, build the collection link with explicit filter parameters using `linkTo(methodOn(...))` or an appropriate URI builder. What matters is testing the final response behavior rather than assuming the framework preserves every custom query parameter automatically.
 
-## 11. Kiểm thử bằng cách thực sự theo link next
+## 11. Testing by Actually Following the next Link
 
-Kiểm tra chuỗi `href` chưa chứng minh endpoint trang tiếp theo hoạt động. Một integration test có thể lấy link từ response đầu tiên rồi gửi request tiếp theo.
+Checking the `href` string alone does not prove the next-page endpoint works. An integration test can extract the link from the first response and send the follow-up request.
 
-Quy trình:
+Workflow:
 
-1. Gửi request đầu tiên với `status=PENDING`, `size=2`, `sort=createdAt,desc`.
-2. Parse `_links.next.href` từ HAL response.
-3. Gửi GET tới URI vừa nhận.
-4. Xác nhận page number tăng lên 1.
-5. Xác nhận filter `PENDING` và sort vẫn được áp dụng.
-6. Xác nhận item ở trang hai không lặp item của trang một trong fixture ổn định.
+1. Send the first request with `status=PENDING`, `size=2`, `sort=createdAt,desc`.
+2. Parse `_links.next.href` from the HAL response.
+3. Send a GET request to the retrieved URI.
+4. Assert that the page number increments to 1.
+5. Assert that the `PENDING` filter and sorting are still applied.
+6. Assert that items on page two do not duplicate items from page one in a stable fixture.
 
-Ví dụ pseudo-code với MockMvc:
+Pseudo-code example with MockMvc:
 
 ```java
 MvcResult first = mockMvc.perform(get("/orders")
@@ -338,13 +338,13 @@ mockMvc.perform(get(next.getPath())
     .andExpect(jsonPath("$._embedded.orders[0].status").value("PENDING"));
 ```
 
-Ví dụ tách path và query từ `href` để tạo request MockMvc cục bộ. Nếu muốn xác minh host, scheme và proxy trong URI tuyệt đối, hãy dùng HTTP client gọi ứng dụng đang chạy trên server tích hợp.
+This example separates path and query from `href` to issue a local MockMvc request. To verify host, scheme, and proxy handling in absolute URIs, use an HTTP client against the application running on an integrated server.
 
-## 12. Kiểm thử sort field được phép
+## 12. Testing Allowed Sort Fields
 
-Spring Data cho phép client truyền tên thuộc tính qua `sort`. Không nên mặc định mọi thuộc tính entity đều được phép sort. Một API có thể chỉ cho phép `createdAt`, `status` và `total`.
+Spring Data allows clients to pass property names via `sort`. Never assume every entity property is safe for sorting. An API may permit only `createdAt`, `status`, and `total`.
 
-Có thể kiểm tra sort theo whitelist trước khi tạo truy vấn:
+You can validate sorting against a whitelist before building the query:
 
 ```java
 private static final Set<String> ALLOWED_SORTS =
@@ -359,95 +359,95 @@ void validateSort(Sort sort) {
 }
 ```
 
-Test cần xác nhận:
+Tests should verify:
 
-- Sort field hợp lệ được chấp nhận.
-- Sort field không được phép bị từ chối theo hợp đồng, thường ánh xạ thành `400 Bad Request`.
-- Sort direction `asc` và `desc` được bind đúng.
-- Nhiều tiêu chí sort được giữ đúng thứ tự ưu tiên.
+- Valid sort fields are accepted.
+- Disallowed sort fields are rejected per the contract, typically mapped to `400 Bad Request`.
+- Sort directions `asc` and `desc` bind properly.
+- Multiple sort criteria preserve their priority order.
 
-Không nên để client điều khiển trực tiếp tên cột SQL bằng cách nối chuỗi. Dùng Spring Data `Sort` và whitelist thuộc tính ở tầng API/service. Cần ánh xạ lỗi sort rõ ràng để response không lộ stack trace hoặc chi tiết nội bộ database.
+Never let clients control SQL column names directly via string concatenation. Use Spring Data `Sort` and whitelist properties at the API/service layer. Map sort errors cleanly so responses do not leak stack traces or internal database details.
 
-## 13. Kiểm thử filter không hợp lệ và collection rỗng
+## 13. Testing Invalid Filters and Empty Collections
 
-Filter có thể không hợp lệ do enum không tồn tại, UUID sai định dạng, ngày giờ không parse được hoặc khoảng ngày bị đảo. Xác định rõ API sẽ trả `400 Bad Request` hay chuẩn hóa giá trị theo chính sách.
+Filters can be invalid due to non-existent enums, malformed UUIDs, unparseable date-times, or inverted date ranges. Define clearly whether the API returns `400 Bad Request` or normalizes values per policy.
 
-Ví dụ các trường hợp:
+Example cases:
 
-| Request | Điều cần xác nhận |
+| Request | What to verify |
 | --- | --- |
-| `status=UNKNOWN` | Lỗi binding được trả theo hợp đồng. |
-| `customerId=abc` | UUID không hợp lệ không làm truy vấn chạy sai. |
-| `from` lớn hơn `to` | Khoảng thời gian không hợp lệ được từ chối hoặc xử lý theo quy tắc rõ ràng. |
-| Filter hợp lệ nhưng không có kết quả | Trả collection rỗng với metadata nhất quán. |
-| Không truyền filter | Trả dữ liệu trong phạm vi người dùng được phép xem. |
+| `status=UNKNOWN` | Binding error is returned according to the contract. |
+| `customerId=abc` | Invalid UUID does not trigger a faulty query. |
+| `from` after `to` | Invalid date range is rejected or handled by a clear rule. |
+| Valid filter with no matching records | Returns an empty collection with consistent metadata. |
+| No filter provided | Returns data within the scope the user is authorized to view. |
 
-Với collection rỗng, kiểm tra `page.totalElements` bằng `0`, embedded collection theo hợp đồng và self link vẫn trỏ tới truy vấn hiện tại. Không giả định link `next` luôn tồn tại.
+For empty collections, verify that `page.totalElements` equals `0`, the embedded collection matches the contract, and the `self` link still points to the current query. Do not assume a `next` link always exists.
 
-## 14. Kiểm thử phân quyền kết hợp với filter
+## 14. Testing Authorization Combined with Filters
 
-Filter không được phép mở rộng phạm vi dữ liệu mà người dùng có thể truy cập. Ví dụ người dùng chỉ được xem đơn hàng thuộc tenant của mình; truyền `customerId` khác không được làm lộ đơn hàng ngoài tenant.
+Filters must never widen the data scope a user can access. For example, if a user may only view orders belonging to their tenant, passing another `customerId` must never leak orders outside that tenant.
 
-Test bảo mật nên xác nhận:
+Security tests should verify:
 
-- Mọi truy vấn đều kết hợp tenant/user scope với filter do client gửi.
-- Sort không thể làm lộ thuộc tính nhạy cảm qua response hoặc lỗi.
-- Pagination link không bỏ mất filter phạm vi dữ liệu hoặc tenant context cần thiết.
-- Request trang tiếp theo vẫn chịu cùng quy tắc authorization.
-- Việc client tự sửa query parameter không vượt qua kiểm tra ở server.
+- Every query combines tenant/user scope with client-supplied filters.
+- Sorting cannot leak sensitive properties through responses or error messages.
+- Pagination links do not drop required data-scope filters or tenant context.
+- Follow-up page requests enforce the same authorization rules.
+- Client modifications to query parameters cannot bypass server-side checks.
 
-Không dùng việc link chỉ hiển thị các tài nguyên được phép làm cơ chế bảo mật duy nhất. Service/repository query và authorization phải áp dụng phạm vi dữ liệu trên mỗi request.
+Never rely on links only showing permitted resources as the sole security mechanism. Service/repository queries and authorization must enforce data scoping on every request.
 
-## 15. Kiểm thử hiệu năng và số truy vấn
+## 15. Testing Performance and Query Count
 
-Sort/filter có thể đúng về logic nhưng chậm khi collection lớn. Integration test hoặc performance test nên kiểm tra các truy vấn phổ biến với dữ liệu đại diện:
+Sorting and filtering can be logically correct yet slow on large collections. Integration or performance tests should check common queries against representative data:
 
-- Filter trên cột có index phù hợp.
-- Sort theo thuộc tính thường dùng và khóa phụ ổn định.
-- Kết hợp filter với sort.
-- Trang đầu và trang sâu.
-- Assembler tạo link cho item mà không phát sinh N+1 query.
+- Filtering on appropriately indexed columns.
+- Sorting by commonly used properties and a stable secondary key.
+- Combining filters with sorting.
+- First pages and deep pages.
+- Assemblers building item links without triggering N+1 queries.
 
-Nếu assembler truy cập quan hệ lazy của từng item, số truy vấn có thể tăng theo số phần tử trong page. Dùng projection, fetch strategy hoặc query theo lô khi cần. Page size nhỏ giúp giới hạn lượng item, nhưng không tự đảm bảo query rẻ.
+If an assembler accesses lazy associations on each item, query counts can grow with page size. Use projections, fetch strategies, or batch queries when needed. Small page sizes bound item counts, but do not guarantee cheap queries on their own.
 
-## 16. Các lỗi thường gặp khi kiểm thử sort và filter
+## 16. Common Pitfalls When Testing Sorting and Filtering
 
-**Chỉ kiểm tra status code.** `200 OK` không chứng minh dữ liệu đã được lọc hoặc sắp xếp đúng. Kiểm tra ID và thứ tự item.
+**Checking only the status code.** `200 OK` does not prove data was filtered or sorted properly. Check item IDs and item ordering.
 
-**Chỉ kiểm tra Pageable.getSort().** Đối tượng Pageable đúng chưa chứng minh database trả thứ tự đúng. Cần repository integration test.
+**Checking only `Pageable.getSort()`.** A valid `Pageable` object does not prove the database returned items in the right order. Write repository integration tests.
 
-**Fixture không phân biệt được thứ tự.** Nếu mọi bản ghi có cùng giá trị sort, test có thể không phát hiện sort bị bỏ qua. Tạo dữ liệu có thứ tự mong đợi rõ ràng.
+**Fixtures that do not distinguish order.** If all records share the same sort value, tests cannot detect when sorting is ignored. Create data with an unambiguous expected order.
 
-**Không có tiêu chí sort phụ.** Các item trùng giá trị sort chính có thể đổi thứ tự giữa các trang. Bổ sung khóa duy nhất để sort ổn định.
+**Missing a secondary sort criterion.** Items with matching primary sort values may change order across pages. Add a unique key for stable sorting.
 
-**Link next làm mất filter hoặc sort.** Kiểm tra query parameter trong link và thực sự theo link để gọi trang kế tiếp.
+**`next` links dropping filters or sorting.** Inspect query parameters inside links and actually follow the link to request the next page.
 
-**Không kiểm tra nhiều filter cùng lúc.** Từng filter riêng có thể đúng nhưng khi ghép lại, predicate AND/OR có thể sai.
+**Not testing multiple filters together.** Individual filters may work while combined AND/OR predicates fail.
 
-**Cho phép sort field tùy ý.** Dùng whitelist và trả lỗi có cấu trúc cho thuộc tính không được hỗ trợ.
+**Allowing arbitrary sort fields.** Use a whitelist and return structured errors for unsupported properties.
 
-**Bỏ qua phân quyền trong truy vấn.** Filter do client gửi phải luôn kết hợp với tenant/user scope ở server.
+**Skipping authorization in queries.** Client-supplied filters must always combine with server-side tenant/user scoping.
 
-**Chỉ unit test mà không test HAL.** Cần ít nhất một integration test xác nhận `_embedded`, `_links`, `page` và link traversal.
+**Writing only unit tests without HAL tests.** Include at least one integration test verifying `_embedded`, `_links`, `page`, and link traversal.
 
-## 17. Bài tập thực hành và tiêu chí hoàn thành
+## 17. Practice Exercise and Completion Criteria
 
-Hãy xây dựng bộ kiểm thử cho `GET /orders` hỗ trợ filter và sort:
+Build a test suite for `GET /orders` supporting filtering and sorting:
 
-1. Tạo fixture với nhiều trạng thái, khách hàng và thời điểm tạo khác nhau.
-2. Viết repository test cho filter `status` và `customerId`.
-3. Kiểm tra sort tăng dần, giảm dần và nhiều tiêu chí sort.
-4. Tạo hai đơn có cùng `createdAt` và xác nhận khóa phụ giúp thứ tự ổn định.
-5. Kiểm tra controller bind `status`, `customerId`, `page`, `size` và `sort` đúng.
-6. Xác nhận HAL response có item theo đúng thứ tự, `page` metadata đúng và self link đúng.
-7. Kiểm tra link `next` giữ filter, sort và size.
-8. Theo link `next` rồi xác nhận trang kế tiếp vẫn áp dụng cùng điều kiện truy vấn.
-9. Kiểm tra sort field không hợp lệ, filter sai định dạng và collection rỗng.
-10. Kiểm tra phạm vi tenant/user và số truy vấn khi page chứa nhiều item.
+1. Create fixtures with distinct statuses, customers, and creation timestamps.
+2. Write repository tests for `status` and `customerId` filters.
+3. Test ascending sorting, descending sorting, and multi-criteria sorting.
+4. Create two orders with identical `createdAt` and verify that a secondary key stabilizes the order.
+5. Test that the controller binds `status`, `customerId`, `page`, `size`, and `sort` accurately.
+6. Verify that the HAL response has items in the expected order, accurate `page` metadata, and an accurate `self` link.
+7. Verify that the `next` link preserves filters, sorting, and size.
+8. Follow the `next` link and confirm the next page still applies the same query conditions.
+9. Test disallowed sort fields, malformed filters, and empty collections.
+10. Verify tenant/user scoping and query counts when a page contains multiple items.
 
-Bạn đã nắm được cách kiểm thử sort và filter khi có thể xác minh kết quả ở repository, xác nhận query parameter được bind đúng, kiểm tra HAL response và pagination links, theo link để kiểm tra traversal, đồng thời bảo đảm sort ổn định và filter không vượt phạm vi dữ liệu được phép. Những kiểm thử này giúp client nhận đúng tập kết quả và tiếp tục điều hướng mà không mất ngữ cảnh truy vấn.
+You have mastered testing sorting and filtering when you can verify repository results, confirm query parameter binding, inspect HAL responses and pagination links, follow links to test traversal, and ensure stable sorting and proper data-scope enforcement. These tests ensure clients receive accurate result sets and keep navigating without losing query context.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Commons – Paging and Sorting](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
 - [Spring Data JPA – Specifications](https://docs.spring.io/spring-data/jpa/reference/jpa/specifications.html)

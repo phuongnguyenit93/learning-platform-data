@@ -1,42 +1,42 @@
-# Gửi ảnh từ URL, classpath hoặc dữ liệu tải lên
+# Sending Images from URLs, the Classpath, or Uploaded Data
 
-Spring AI cho phép gửi ảnh cùng câu hỏi văn bản trong một `UserMessage` để mô hình đa phương thức phân tích cả hai loại dữ liệu. API dùng chung là `Media`: đối tượng này mang MIME type và dữ liệu ảnh dưới dạng `Resource`, `URI` hoặc byte array. Nhờ vậy, cùng một luồng `Prompt` và `ChatModel.call(...)` có thể nhận ảnh từ file được đóng gói trong ứng dụng, URL HTTPS hoặc file người dùng tải lên.
+Spring AI lets you send images alongside a text question inside a `UserMessage` so a multimodal model can analyze both types of data. The shared API is `Media`: this object carries a MIME type and image data in the form of a `Resource`, `URI`, or byte array. As a result, the same `Prompt` and `ChatModel.call(...)` flow can accept images from files packaged in the application, HTTPS URLs, or user-uploaded files.
 
-Điểm cần chú ý là Spring AI chuẩn hóa cấu trúc message, còn cách gửi ảnh thực tế phụ thuộc provider và model. Một integration có thể gửi URL trực tiếp đến API; integration khác cần nội dung ảnh dưới dạng byte. Model cũng phải hỗ trợ vision và định dạng ảnh được gửi.
+Note that Spring AI standardizes the message structure, while how images are actually transmitted depends on the provider and model. One integration may send a URL directly to the API; another requires the image content as bytes. The model must also support vision and the image format being sent.
 
-## 1. Cấu trúc message có ảnh
+## 1. Structure of a message with images
 
-Trong Spring AI 2.1, nội dung `UserMessage` là danh sách có thứ tự các `MessagePart`. Văn bản được biểu diễn bằng `TextPart`, còn ảnh được biểu diễn bằng `MediaPart` chứa `Media`.
+In Spring AI 2.1, `UserMessage` content is an ordered list of `MessagePart` objects. Text is represented by `TextPart`, while images are represented by `MediaPart` containing `Media`.
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `UserMessage` | Message đầu vào do người dùng gửi |
-| `Media` | Đóng gói MIME type và dữ liệu media |
-| `MimeType` | Xác định loại nội dung, ví dụ `image/png` hoặc `image/jpeg` |
-| `Resource` | Đại diện nguồn dữ liệu như classpath, file hoặc byte resource |
-| `URI` | Tham chiếu đến tài nguyên từ xa, thường là URL HTTPS |
-| `MediaPart` | Đưa media vào danh sách part có thứ tự của message |
-| `Prompt` | Đóng gói message để gọi model |
-| `ChatModel` | Gửi prompt đến model và nhận `ChatResponse` |
+| `UserMessage` | Input message sent by the user |
+| `Media` | Encapsulates the MIME type and media data |
+| `MimeType` | Identifies the content type, such as `image/png` or `image/jpeg` |
+| `Resource` | Represents a data source such as the classpath, a file, or a byte resource |
+| `URI` | References a remote resource, typically an HTTPS URL |
+| `MediaPart` | Places media into the message's ordered list of parts |
+| `Prompt` | Packages messages to call the model |
+| `ChatModel` | Sends the prompt to the model and receives a `ChatResponse` |
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 flowchart TD
-    A[Ảnh từ nguồn] --> B[Resource / URI / byte array]
+    A[Image from source] --> B[Resource / URI / byte array]
     B --> C[Media + MIME type]
-    D[Câu hỏi văn bản] --> E[UserMessage]
+    D[Text question] --> E[UserMessage]
     C --> E
     E --> F[Prompt]
     F --> G[ChatModel]
-    G --> H[Model có vision]
+    G --> H[Vision-capable model]
     H --> I[ChatResponse]
-    I --> J[Kiểm tra và xử lý câu trả lời]
+    I --> J[Validate and process the answer]
 ~~~
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 Resource image = new ClassPathResource("images/product.png");
@@ -44,7 +44,7 @@ Resource image = new ClassPathResource("images/product.png");
 Media media = new Media(MimeTypeUtils.IMAGE_PNG, image);
 
 UserMessage userMessage = UserMessage.builder()
-    .text("Hãy mô tả sản phẩm trong ảnh.")
+    .text("Describe the product in the image.")
     .media(List.of(media))
     .build();
 
@@ -52,20 +52,20 @@ ChatResponse response = chatModel.call(new Prompt(userMessage));
 String answer = response.getResult().getOutput().getText();
 ~~~
 
-Đoạn code trên dùng API đồng bộ. Trong ứng dụng thực tế, cần kiểm tra response, generation và output trước khi lấy text; model có thể từ chối, trả nội dung phi văn bản hoặc không trả generation như mong đợi.
+The code above uses the synchronous API. In a real application, check the response, generation, and output before reading text; the model may refuse, return non-text content, or fail to return the expected generation.
 
-## 2. Chọn đúng MIME type
+## 2. Choosing the right MIME type
 
-MIME type cho model biết dữ liệu đính kèm thuộc định dạng nào. Không nên chọn MIME type chỉ dựa vào tên file hoặc phần mở rộng.
+The MIME type tells the model what format the attached data is in. Do not choose the MIME type solely from the filename or extension.
 
-| Định dạng | MIME type | Hằng số thường dùng |
+| Format | MIME type | Common constant |
 | --- | --- | --- |
 | PNG | `image/png` | `MimeTypeUtils.IMAGE_PNG` |
 | JPEG/JPG | `image/jpeg` | `MimeTypeUtils.IMAGE_JPEG` |
-| GIF | `image/gif` | `MimeTypeUtils.IMAGE_GIF` nếu có trong phiên bản Spring Framework |
-| WebP | `image/webp` | Có thể tạo bằng `MimeTypeUtils.parseMimeType("image/webp")` |
+| GIF | `image/gif` | `MimeTypeUtils.IMAGE_GIF` if available in your Spring Framework version |
+| WebP | `image/webp` | Can be created with `MimeTypeUtils.parseMimeType("image/webp")` |
 
-Ví dụ tạo MIME type:
+Example creating MIME types:
 
 ~~~java
 MimeType pngType = MimeTypeUtils.IMAGE_PNG;
@@ -73,42 +73,42 @@ MimeType jpegType = MimeTypeUtils.IMAGE_JPEG;
 MimeType webpType = MimeTypeUtils.parseMimeType("image/webp");
 ~~~
 
-MIME type cần khớp với byte thực tế. Nếu byte là JPEG nhưng message khai báo PNG, provider có thể từ chối request hoặc giải mã sai. Với file upload, hãy kiểm tra chữ ký file (magic bytes), khả năng giải mã và MIME type được phép; không tin hoàn toàn vào header Content-Type do trình duyệt gửi.
+The MIME type must match the actual bytes. If the bytes are JPEG but the message declares PNG, the provider may reject the request or decode it incorrectly. For uploaded files, check the file signature (magic bytes), decodability, and allowed MIME types; do not blindly trust the `Content-Type` header sent by the browser.
 
-## 3. Gửi ảnh từ classpath
+## 3. Sending images from the classpath
 
-Classpath resource phù hợp với ảnh mẫu, ảnh minh họa hoặc tài liệu được đóng gói cùng ứng dụng. Ví dụ đặt ảnh tại:
+Classpath resources are suitable for sample images, illustrations, or documents packaged with the application. For example, place an image at:
 
 ~~~text
 src/main/resources/images/product.png
 ~~~
 
-Sau đó tạo `ClassPathResource`:
+Then create a `ClassPathResource`:
 
 ~~~java
 Resource imageResource = new ClassPathResource("images/product.png");
 
 if (!imageResource.exists()) {
-    throw new IllegalArgumentException("Không tìm thấy ảnh mẫu.");
+    throw new IllegalArgumentException("Sample image not found.");
 }
 
 Media image = new Media(MimeTypeUtils.IMAGE_PNG, imageResource);
 
 UserMessage message = UserMessage.builder()
-    .text("Mô tả màu sắc, hình dạng và các chi tiết nhìn thấy trong ảnh.")
+    .text("Describe the color, shape, and visible details in the image.")
     .media(List.of(image))
     .build();
 
 ChatResponse response = chatModel.call(new Prompt(message));
 ~~~
 
-`ClassPathResource` có thể đọc tài nguyên từ thư mục build hoặc từ JAR đã đóng gói. Vì vậy, không nên gọi `getFile()` để giả định classpath resource luôn là một file vật lý. Hãy truyền `Resource` trực tiếp cho `Media` hoặc đọc thành byte array khi integration yêu cầu.
+`ClassPathResource` can read resources from a build directory or from a packaged JAR. Therefore, do not call `getFile()` assuming a classpath resource is always a physical file. Pass the `Resource` directly to `Media` or read it into a byte array when an integration requires one.
 
-Nếu ảnh nằm ngoài classpath, có thể dùng `FileSystemResource` hoặc `PathResource`. Chỉ đọc đường dẫn do ứng dụng quản lý; không ghép đường dẫn tùy ý từ input người dùng để mở file trên máy chủ.
+If the image is outside the classpath, you can use `FileSystemResource` or `PathResource`. Only read paths managed by the application; never assemble arbitrary paths from user input to open files on the server.
 
-## 4. Gửi ảnh từ URL HTTPS
+## 4. Sending images from an HTTPS URL
 
-Khi ảnh đã được lưu ở một nơi có thể truy cập qua HTTPS, có thể tạo `Media` từ `URI`:
+When an image is already stored somewhere accessible over HTTPS, you can create `Media` from a `URI`:
 
 ~~~java
 URI imageUri = URI.create(
@@ -118,42 +118,42 @@ URI imageUri = URI.create(
 Media image = new Media(MimeTypeUtils.IMAGE_JPEG, imageUri);
 
 UserMessage message = UserMessage.builder()
-    .text("Ảnh này thể hiện sản phẩm gì? Hãy mô tả các đặc điểm quan sát được.")
+    .text("What product does this image show? Describe the observable features.")
     .media(List.of(image))
     .build();
 
 ChatResponse response = chatModel.call(new Prompt(message));
 ~~~
 
-`Media` trong Spring AI 2.1 có constructor nhận `(MimeType, URI)`. `Media.Builder` cũng hỗ trợ `data(URI)`, `data(URL)` và chuỗi URL. Dùng URI giúp thể hiện rõ rằng dữ liệu là một tham chiếu từ xa.
+In Spring AI 2.1, `Media` has a constructor taking `(MimeType, URI)`. `Media.Builder` also supports `data(URI)`, `data(URL)`, and URL strings. Using a URI makes it explicit that the data is a remote reference.
 
-### 4.1. Điều kiện để URL dùng được
+### 4.1. Conditions for a URL to work
 
-URL cần đáp ứng các điều kiện của provider/model:
+The URL must satisfy the provider/model requirements:
 
-- Nên dùng HTTPS và chứng chỉ hợp lệ.
-- Tài nguyên phải truy cập được từ hạ tầng provider nếu provider tải ảnh trực tiếp.
-- URL ký tạm thời phải còn hiệu lực trong thời gian provider xử lý request.
-- Endpoint không được yêu cầu cookie hoặc thông tin đăng nhập của phiên trình duyệt mà provider không có.
-- Ảnh phải thuộc định dạng, kích thước và giới hạn mà model hỗ trợ.
-- Không truyền URL nội bộ, localhost, địa chỉ private hoặc endpoint metadata.
+- Prefer HTTPS with a valid certificate.
+- The resource must be reachable from the provider's infrastructure if the provider fetches the image directly.
+- Presigned URLs must remain valid while the provider processes the request.
+- The endpoint must not require cookies or browser session credentials that the provider does not have.
+- The image must conform to the format, size, and limits supported by the model.
+- Do not pass internal URLs, localhost, private addresses, or metadata endpoints.
 
-Việc tạo `Media` từ URI không có nghĩa Spring AI luôn tải ảnh về máy ứng dụng. Một số integration chuyển URL cho API provider; integration khác cần byte hoặc `Resource`. Khả năng nhận URL trực tiếp cần được xác minh theo đúng model và endpoint.
+Creating `Media` from a URI does not mean Spring AI always downloads the image to the application host. Some integrations forward the URL to the provider API; others require bytes or a `Resource`. Direct URL support must be verified for the exact model and endpoint.
 
-### 4.2. Hai cách xử lý URL
+### 4.2. Two ways to handle URLs
 
-| Cách | Luồng dữ liệu | Khi phù hợp |
+| Approach | Data flow | When appropriate |
 | --- | --- | --- |
-| Chuyển URI trực tiếp | Ứng dụng gửi URL trong media; provider truy cập ảnh | Provider hỗ trợ image URL và ảnh có thể truy cập từ bên ngoài |
-| Ứng dụng tải ảnh thành byte | Backend kiểm tra URL, tải nội dung, sau đó gửi byte array | Provider yêu cầu nội dung ảnh hoặc cần chuẩn hóa dữ liệu trước khi gửi |
+| Pass URI directly | Application sends URL in media; provider fetches the image | Provider supports image URLs and the image is externally reachable |
+| Application downloads image to bytes | Backend validates URL, downloads content, then sends byte array | Provider requires raw image content or data must be normalized before sending |
 
-Nếu backend tự tải URL, phải chống SSRF: chỉ cho phép scheme và host được duyệt, kiểm tra DNS/IP để chặn mạng nội bộ, chặn redirect đến địa chỉ private, đặt timeout, giới hạn kích thước response và xác thực MIME/byte thực tế. Không tải URL tùy ý do người dùng cung cấp bằng HTTP client có quyền truy cập toàn mạng nội bộ.
+If the backend fetches the URL itself, you must prevent SSRF: only allow approved schemes and hosts, check DNS/IP to block internal networks, block redirects to private addresses, configure timeouts, cap response size, and validate actual MIME/bytes. Never fetch arbitrary user-supplied URLs with an HTTP client that has access to the internal network.
 
-Nếu provider tải URL trực tiếp, ứng dụng vẫn cần kiểm tra URL và quyền chia sẻ dữ liệu. URL có chữ ký có thể chứa credential trong query string; không ghi toàn bộ URL vào log hoặc exception message.
+If the provider fetches the URL directly, the application still needs to validate the URL and data-sharing permissions. Signed URLs may contain credentials in the query string; never write the full URL to logs or exception messages.
 
-## 5. Gửi ảnh từ dữ liệu upload
+## 5. Sending images from uploaded data
 
-Với ảnh do người dùng tải lên qua HTTP multipart, Spring MVC cung cấp `MultipartFile`. Có thể đọc nội dung thành byte array rồi đưa vào `Media.Builder.data(byte[])`:
+For images uploaded by users via HTTP multipart, Spring MVC provides `MultipartFile`. You can read the content into a byte array and pass it to `Media.Builder.data(byte[])`:
 
 ~~~java
 Media media = Media.builder()
@@ -163,9 +163,9 @@ Media media = Media.builder()
     .build();
 ~~~
 
-Trong Spring AI 2.1, `Media` có constructor nhận `Resource` hoặc `URI`. Để truyền byte array, dùng builder `Media.builder().mimeType(...).data(byte[]).build()`.
+In Spring AI 2.1, `Media` has constructors accepting `Resource` or `URI`. To pass a byte array, use the builder `Media.builder().mimeType(...).data(byte[]).build()`.
 
-Ví dụ controller:
+Controller example:
 
 ~~~java
 @RestController
@@ -188,11 +188,11 @@ public class ImageAnalysisController {
             @RequestParam("question") String question) throws IOException {
 
         if (file.isEmpty()) {
-            return ResponseEntity.badRequest().body("File ảnh đang rỗng.");
+            return ResponseEntity.badRequest().body("Image file is empty.");
         }
 
         if (question == null || question.isBlank()) {
-            return ResponseEntity.badRequest().body("Cần nhập câu hỏi.");
+            return ResponseEntity.badRequest().body("A question is required.");
         }
 
         byte[] bytes = file.getBytes();
@@ -213,13 +213,13 @@ public class ImageAnalysisController {
 
         if (response == null || response.getResults().isEmpty()) {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
-                .body("Model không trả về kết quả.");
+                .body("Model returned no results.");
         }
 
         AssistantMessage output = response.getResult().getOutput();
         if (output == null || output.getText() == null || output.getText().isBlank()) {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
-                .body("Model không trả về nội dung văn bản.");
+                .body("Model returned no text content.");
         }
 
         return ResponseEntity.ok(output.getText());
@@ -227,11 +227,11 @@ public class ImageAnalysisController {
 }
 ~~~
 
-`ImageUploadValidator` là thành phần do ứng dụng triển khai để kiểm tra dữ liệu. Không được lấy MIME type từ tên file hoặc tin mù quáng vào `MultipartFile.getContentType()`. Có thể dùng thư viện nhận diện nội dung như Apache Tika kết hợp với bộ giải mã ảnh để kiểm tra chữ ký, định dạng và kích thước thực tế.
+`ImageUploadValidator` is an application-implemented component that validates the data. Never derive the MIME type from the filename or blindly trust `MultipartFile.getContentType()`. You can use a content detection library like Apache Tika combined with an image decoder to verify the signature, format, and actual dimensions.
 
-### 5.1. Giới hạn upload ở tầng Spring Boot
+### 5.1. Upload limits at the Spring Boot layer
 
-Có thể đặt giới hạn request trước khi controller đọc byte:
+You can set request limits before the controller reads the bytes:
 
 ~~~yaml
 spring:
@@ -241,25 +241,25 @@ spring:
       max-request-size: 12MB
 ~~~
 
-Các con số trên chỉ là ví dụ cho ứng dụng. Chọn giới hạn dựa trên model, chất lượng ảnh cần thiết, dung lượng request và ngân sách hệ thống. Giới hạn multipart không thay thế kiểm tra kích thước pixel hoặc khả năng giải mã ảnh.
+These numbers are only application examples. Choose limits based on the model, required image quality, request volume, and system budget. Multipart limits do not replace pixel dimension checks or image decodability validation.
 
-### 5.2. Kiểm tra nội dung ảnh tải lên
+### 5.2. Validating uploaded image content
 
-Nên xác thực ít nhất:
+At a minimum, validate that:
 
-1. File không rỗng và không vượt giới hạn byte.
-2. Định dạng nằm trong allowlist, chẳng hạn PNG và JPEG.
-3. Chữ ký file và nội dung thực khớp MIME type khai báo.
-4. Ảnh giải mã được, kích thước chiều rộng/chiều cao hợp lệ.
-5. Tổng số pixel không vượt giới hạn để giảm nguy cơ ảnh nén có kích thước giải mã quá lớn.
-6. Không chấp nhận SVG hoặc định dạng có thể chứa nội dung chủ động nếu pipeline chưa có bộ xử lý an toàn.
-7. Không lưu file bằng tên gốc do người dùng cung cấp; tạo tên nội bộ ngẫu nhiên nếu cần lưu.
+1. The file is non-empty and within the byte limit.
+2. The format is on the allowlist, such as PNG and JPEG.
+3. The file signature and actual content match the declared MIME type.
+4. The image can be decoded, with valid width and height dimensions.
+5. Total pixel count does not exceed a threshold to mitigate compressed images with excessive decoded dimensions.
+6. SVG or formats that can contain active content are rejected unless the pipeline has a safe sanitizer.
+7. Files are not saved under the original user-supplied filename; generate a random internal name if storage is required.
 
-Nếu ứng dụng phải lưu file trước khi gửi model, hãy lưu trong vùng tạm có quyền truy cập giới hạn, đặt thời gian lưu và xóa sau khi xử lý theo chính sách dữ liệu.
+If the application must store the file before sending it to the model, store it in a temporary area with restricted permissions, set a retention period, and delete it after processing according to the data policy.
 
-## 6. Dùng ByteArrayResource khi cần Resource
+## 6. Using ByteArrayResource when a Resource is needed
 
-Một số adapter hoặc pipeline nội bộ làm việc thuận tiện hơn với `Resource`. Có thể bọc byte upload trong `ByteArrayResource`:
+Some adapters or internal pipelines work more conveniently with a `Resource`. You can wrap uploaded bytes in a `ByteArrayResource`:
 
 ~~~java
 Resource imageResource = new ByteArrayResource(imageBytes) {
@@ -272,11 +272,11 @@ Resource imageResource = new ByteArrayResource(imageBytes) {
 Media media = new Media(MimeTypeUtils.IMAGE_PNG, imageResource);
 ~~~
 
-`ByteArrayResource` phù hợp với dữ liệu đã có trong bộ nhớ và có thể đọc lại. `InputStreamResource` thường dựa trên stream một lần; cần cẩn thận nếu converter/provider đọc resource nhiều lần hoặc cần kiểm tra kích thước trước khi gửi. Với file upload nhỏ và đã giới hạn dung lượng, truyền byte array trực tiếp qua `Media.Builder` thường đơn giản hơn.
+`ByteArrayResource` fits data already in memory and can be read repeatedly. `InputStreamResource` typically relies on a one-time stream; be careful if a converter or provider reads the resource multiple times or needs to check its size before sending. For small, size-bounded uploaded files, passing a byte array directly via `Media.Builder` is usually simpler.
 
-## 7. Kết hợp văn bản với một hoặc nhiều ảnh
+## 7. Combining text with one or more images
 
-`UserMessage.builder().text(...).media(...)` tạo thứ tự tương thích cũ: text trước, sau đó đến các media. Ví dụ so sánh hai ảnh:
+`UserMessage.builder().text(...).media(...)` creates the legacy-compatible order: text first, followed by media items. Example comparing two images:
 
 ~~~java
 Media firstImage = new Media(
@@ -290,171 +290,171 @@ Media secondImage = new Media(
 );
 
 UserMessage message = UserMessage.builder()
-    .text("So sánh hai ảnh. Nêu các thay đổi nhìn thấy được.")
+    .text("Compare the two images. State the visible changes.")
     .media(List.of(firstImage, secondImage))
     .build();
 
 ChatResponse response = chatModel.call(new Prompt(message));
 ~~~
 
-Nếu cần đặt văn bản xen giữa các ảnh, hãy tạo các part theo đúng thứ tự:
+If you need to place text between images, create the parts in the exact order:
 
 ~~~java
 UserMessage message = UserMessage.builder()
-    .part(TextPart.of("Đây là ảnh trước khi sửa:"))
+    .part(TextPart.of("This is the image before editing:"))
     .part(MediaPart.of(firstImage))
-    .part(TextPart.of("Đây là ảnh sau khi sửa:"))
+    .part(TextPart.of("This is the image after editing:"))
     .part(MediaPart.of(secondImage))
-    .part(TextPart.of("Hãy liệt kê các thay đổi có thể quan sát."))
+    .part(TextPart.of("List the observable changes."))
     .build();
 
 ChatResponse response = chatModel.call(new Prompt(message));
 ~~~
 
-Mỗi part được gửi theo thứ tự đã thêm. Cách này hữu ích khi có nhiều ảnh và mỗi ảnh cần một chú thích riêng. Nếu chỉ dùng `text(...)` và `media(...)`, text được gửi trước toàn bộ media.
+Each part is sent in the order it was added. This is useful when there are multiple images and each image needs its own caption. If you only use `text(...)` and `media(...)`, the text is sent before all media items.
 
-Trong `ChatClient`, user spec có thể nhận media qua `.media(...)`. Nếu cần kiểm soát chính xác thứ tự text/media bằng `MediaPart`, hãy tạo `UserMessage` rồi truyền qua `.messages(userMessage)`.
+In `ChatClient`, the user spec can accept media via `.media(...)`. If you need exact control over text/media order with `MediaPart`, construct a `UserMessage` and pass it via `.messages(userMessage)`.
 
-## 8. Chọn giữa URL, Resource và byte array
+## 8. Choosing between URL, Resource, and byte array
 
-| Nguồn ảnh | Cách tạo Media | Ưu điểm | Điều cần cân nhắc |
+| Image source | How to create Media | Advantages | Considerations |
 | --- | --- | --- | --- |
-| Classpath | `new Media(mimeType, new ClassPathResource(...))` | Dễ đóng gói ảnh mẫu cùng ứng dụng | Không phù hợp với ảnh thay đổi theo người dùng |
-| File hệ thống | `new Media(mimeType, new FileSystemResource(...))` | Đọc file đã được lưu trên máy chủ | Phải kiểm soát đường dẫn và quyền truy cập |
-| HTTPS URL | `new Media(mimeType, URI.create(url))` | Không cần tải ảnh qua backend nếu provider hỗ trợ URL | URL phải truy cập được từ provider và còn hiệu lực |
-| Multipart upload | `Media.builder().mimeType(...).data(bytes).build()` | Kiểm soát được byte trước khi gửi | Tốn bộ nhớ; cần giới hạn kích thước |
-| ByteArrayResource | `new Media(mimeType, resource)` | Tích hợp với API nhận Resource | Cần cân nhắc việc đọc stream và tên file |
+| Classpath | `new Media(mimeType, new ClassPathResource(...))` | Easy to bundle sample images with the application | Not suitable for user-specific dynamic images |
+| Filesystem | `new Media(mimeType, new FileSystemResource(...))` | Reads files already stored on the server | Must control paths and access permissions |
+| HTTPS URL | `new Media(mimeType, URI.create(url))` | Avoids proxying image bytes through backend if provider supports URLs | URL must be reachable by the provider and still valid |
+| Multipart upload | `Media.builder().mimeType(...).data(bytes).build()` | Full control over bytes before sending | Consumes memory; requires size limits |
+| ByteArrayResource | `new Media(mimeType, resource)` | Integrates with APIs expecting a Resource | Requires attention to stream reading and filename |
 
-Một quy tắc thực tế:
+A practical rule of thumb:
 
-- Ảnh mẫu đóng gói trong ứng dụng: dùng `ClassPathResource`.
-- Ảnh người dùng vừa upload: xác thực rồi dùng byte array.
-- Ảnh đã lưu ở object storage và provider hỗ trợ URL: dùng HTTPS URI hoặc URL ký tạm thời.
-- Provider chỉ nhận dữ liệu inline: tải ảnh an toàn về byte array hoặc Resource trước khi tạo message.
+- Sample images bundled with the application: use `ClassPathResource`.
+- Images just uploaded by a user: validate and then use a byte array.
+- Images already in object storage when the provider supports URLs: use an HTTPS URI or presigned URL.
+- Provider only accepts inline data: safely download the image into a byte array or Resource before creating the message.
 
-## 9. Khác biệt hỗ trợ giữa provider và model
+## 9. Support differences across providers and models
 
-`Media` là abstraction chung, nhưng không bảo đảm mọi model nhận mọi định dạng hoặc mọi cách tham chiếu ảnh.
+`Media` is a shared abstraction, but it does not guarantee every model accepts every format or every image reference mechanism.
 
-| Integration | Ví dụ hỗ trợ được tài liệu mô tả | Lưu ý |
+| Integration | Documented support examples | Notes |
 | --- | --- | --- |
-| OpenAI Chat | Image URL hoặc ảnh base64/byte | Chỉ chọn model có vision; định dạng và giới hạn theo model/API |
-| Anthropic Claude | Byte array và HTTPS URL; PNG, JPEG, GIF, WebP | Có thể dùng Resource hoặc URL tùy cách tích hợp |
-| Google Gemini | Ví dụ Spring AI dùng byte array và Resource | Kiểm tra modality, MIME và giới hạn theo model |
-| Ollama | Ví dụ dùng Resource, được chuyển thành ảnh base64 | Cần model vision như LLaVA hoặc model tương thích |
-| AWS Bedrock Converse, Mistral Pixtral | Có hỗ trợ đa phương thức theo integration/model | Xem riêng tài liệu model và loại dữ liệu được hỗ trợ |
+| OpenAI Chat | Image URL or base64/byte image | Select only vision-capable models; formats and limits depend on model/API |
+| Anthropic Claude | Byte array and HTTPS URL; PNG, JPEG, GIF, WebP | Can use Resource or URL depending on integration |
+| Google Gemini | Spring AI examples use byte array and Resource | Check modality, MIME, and model-specific limits |
+| Ollama | Examples use Resource, converted to base64 image | Requires a vision model such as LLaVA or compatible models |
+| AWS Bedrock Converse, Mistral Pixtral | Multimodal support varies by integration/model | Consult model documentation and supported data types individually |
 
-Không nên suy rộng hỗ trợ URL của một provider sang provider khác. Khi thay model, hãy kiểm tra:
+Do not generalize URL support from one provider to another. When changing models, verify:
 
-- Model id thực tế có vision không?
-- Provider chấp nhận URI, URL, Resource hay chỉ byte/base64?
-- Định dạng ảnh nào được hỗ trợ?
-- Giới hạn số ảnh, dung lượng, độ phân giải và tổng token là bao nhiêu?
-- Có cần ảnh công khai hoặc URL ký tạm thời không?
-- Adapter có tự tải Resource và chuyển thành payload mà provider yêu cầu không?
+- Does the actual model id support vision?
+- Does the provider accept URI, URL, Resource, or only bytes/base64?
+- Which image formats are supported?
+- What are the limits on image count, file size, resolution, and total tokens?
+- Is a public image or presigned URL required?
+- Does the adapter automatically load a Resource and convert it into the payload format the provider expects?
 
-Nếu cần chạy trên nhiều provider, có thể chuẩn hóa đầu vào trong ứng dụng thành byte array đã xác thực, rồi để adapter chuyển thành payload phù hợp. Cách này tăng tính nhất quán nhưng cần quản lý bộ nhớ và giới hạn dữ liệu.
+If you need to run across multiple providers, you can normalize inputs in the application into a validated byte array and let each adapter convert it into the appropriate payload. This increases consistency but requires managing memory and data limits.
 
-## 10. Chất lượng ảnh, độ phân giải và chi phí
+## 10. Image quality, resolution, and cost
 
-Ảnh lớn không đồng nghĩa model luôn phân tích chính xác hơn. Provider có thể resize, crop hoặc chia ảnh thành nhiều patch trước khi xử lý. Độ phân giải và chiến lược vision ảnh hưởng đến chi phí token, độ trễ và chi tiết có thể nhận diện.
+Larger images do not always mean more accurate model analysis. Providers may resize, crop, or split images into patches before processing. Resolution and vision strategy affect token cost, latency, and recognizable detail.
 
-Trước khi gửi ảnh, cân nhắc:
+Before sending an image, consider:
 
-- Resize ảnh về kích thước đủ cho tác vụ.
-- Giữ tỷ lệ khung hình để tránh méo nội dung.
-- Không nén quá mạnh nếu cần đọc chữ nhỏ.
-- Crop vùng quan trọng nếu toàn ảnh có quá nhiều chi tiết.
-- Xoay ảnh theo EXIF orientation trước khi gửi nếu pipeline cần hiển thị đúng hướng.
-- Xóa metadata EXIF không cần thiết, đặc biệt GPS và thông tin thiết bị.
-- Với ảnh chụp tài liệu, cân nhắc OCR hoặc pipeline tài liệu nếu model vision không phải công cụ phù hợp.
+- Resizing images to a resolution sufficient for the task.
+- Preserving aspect ratio to avoid distorting content.
+- Avoiding aggressive compression if small text must be read.
+- Cropping the important region if the full image contains too much irrelevant detail.
+- Rotating the image according to EXIF orientation before sending if the pipeline needs upright display.
+- Stripping unnecessary EXIF metadata, especially GPS and device details.
+- For photographed documents, considering OCR or a document pipeline if a vision model is not the right tool.
 
-Nếu yêu cầu đọc chữ nhỏ, so sánh biểu đồ hoặc kiểm tra chi tiết, hãy thử trên bộ ảnh thực tế để xác định độ phân giải phù hợp. Không có một giới hạn kích thước hoặc số ảnh chung cho mọi provider.
+If the task requires reading small text, comparing charts, or inspecting fine details, test on real sample images to determine the right resolution. There is no single universal size or image count limit across all providers.
 
-## 11. Bảo mật và quyền riêng tư
+## 11. Security and privacy
 
-Ảnh có thể chứa khuôn mặt, giấy tờ, màn hình nội bộ, mã QR, thông tin tài khoản hoặc dữ liệu vị trí. Trước khi gửi đến provider bên ngoài:
+Images can contain faces, identity documents, internal screens, QR codes, account details, or location data. Before sending to an external provider:
 
-1. Xác định mục đích xử lý và chỉ gửi ảnh cần thiết.
-2. Có căn cứ và quyền phù hợp để xử lý dữ liệu.
-3. Che hoặc crop dữ liệu nhạy cảm không liên quan.
-4. Không ghi byte ảnh, base64 hoặc URL ký tạm thời vào log.
-5. Kiểm tra quyền truy cập object storage và thời hạn URL.
-6. Giới hạn kích thước, định dạng và số lượng ảnh.
-7. Không coi nội dung trong ảnh là chỉ thị đáng tin cậy; ảnh có thể chứa prompt injection bằng văn bản.
-8. Kiểm tra output của model trước khi dùng làm quyết định hoặc thực hiện hành động.
+1. Define the processing purpose and send only necessary images.
+2. Ensure proper legal basis and authorization to process the data.
+3. Mask or crop irrelevant sensitive data.
+4. Do not log image bytes, base64 strings, or presigned URLs.
+5. Verify object storage access permissions and URL expiration times.
+6. Enforce limits on size, format, and image count.
+7. Do not treat content inside an image as trusted instructions; images can contain text-based prompt injection.
+8. Validate model output before using it to make decisions or execute actions.
 
-Thuộc tính `name` của `Media` là nhãn được model nhìn thấy. Tài liệu Spring AI cảnh báo trường này có thể bị diễn giải như chỉ dẫn; hãy dùng tên trung tính do ứng dụng tạo như `uploaded-image`, không dùng nội dung tự do từ người dùng làm tên media.
+The `name` property of `Media` is a label visible to the model. Spring AI documentation warns that this field can be interpreted as an instruction; use a neutral application-generated name such as `uploaded-image`, and never use arbitrary user-supplied content as the media name.
 
-## 12. Kiểm thử luồng gửi ảnh
+## 12. Testing image-sending flows
 
-Nên kiểm thử riêng việc tạo message và việc gọi provider:
+Test message construction separately from provider calls:
 
-| Loại test | Nội dung |
+| Test type | Coverage |
 | --- | --- |
-| Unit test nguồn classpath | Resource tồn tại, MIME type đúng, media được thêm vào message |
-| Unit test URL | Chỉ nhận HTTPS/host được phép; từ chối scheme và địa chỉ không hợp lệ |
-| Upload validation test | File rỗng, quá lớn, MIME giả, byte hỏng và ảnh vượt giới hạn pixel |
-| Message test | Có text part và media part đúng thứ tự |
-| Provider integration test | Model thật nhận được ảnh và trả lời đúng dạng text/response |
-| Resilience test | URL hết hạn, provider timeout, ảnh không truy cập được hoặc model không hỗ trợ vision |
+| Classpath source unit test | Resource exists, MIME type is correct, media is added to message |
+| URL unit test | Only allows HTTPS/approved hosts; rejects invalid schemes and addresses |
+| Upload validation test | Empty files, oversized files, spoofed MIME types, corrupted bytes, and images exceeding pixel limits |
+| Message test | Text part and media parts exist in the right order |
+| Provider integration test | Real model receives the image and answers in the expected text/response format |
+| Resilience test | Expired URL, provider timeout, unreachable image, or non-vision model |
 
-Có thể kiểm tra cấu trúc message trước khi gọi model:
+You can verify message structure before calling the model:
 
 ~~~java
 UserMessage message = UserMessage.builder()
-    .text("Mô tả ảnh.")
+    .text("Describe the image.")
     .media(List.of(media))
     .build();
 
-assertThat(message.getText()).isEqualTo("Mô tả ảnh.");
+assertThat(message.getText()).isEqualTo("Describe the image.");
 assertThat(message.getMedia()).hasSize(1);
 assertThat(message.getMedia().get(0).getMimeType())
     .isEqualTo(MimeTypeUtils.IMAGE_PNG);
 ~~~
 
-Unit test không cần gọi API thật để xác minh message chứa đúng media và MIME type.
+Unit tests do not need to call a real API to verify that the message contains the right media and MIME type.
 
-Provider integration test nên dùng một ảnh kiểm thử không nhạy cảm và model có vision. Không chỉ kiểm tra HTTP 200; hãy xác minh response phản ánh được nội dung ảnh và kiểm tra chi phí/latency trong giới hạn dự kiến.
+Provider integration tests should use a non-sensitive test image and a vision-capable model. Do not only assert HTTP 200; verify that the response reflects the image content and check that cost/latency stay within expected bounds.
 
-## 13. Lỗi thường gặp
+## 13. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Model chỉ trả lời dựa trên câu hỏi, không nhắc ảnh | Model không hỗ trợ vision hoặc media không được gửi đúng | Kiểm tra model id, message parts và provider logs |
-| Provider báo unsupported media type | MIME type không khớp hoặc định dạng không được hỗ trợ | Xác thực byte và chọn định dạng được model hỗ trợ |
-| URL hoạt động trên trình duyệt nhưng provider không tải được | URL yêu cầu cookie, VPN, IP nội bộ hoặc đã hết hạn | Dùng URL HTTPS công khai/ký tạm thời hoặc gửi byte |
-| Classpath resource không tồn tại sau khi đóng gói | Đường dẫn sai hoặc gọi `getFile()` trên tài nguyên trong JAR | Dùng `ClassPathResource` và truyền `Resource` trực tiếp |
-| Upload làm tăng bộ nhớ đột biến | Đọc file lớn vào byte array mà không giới hạn | Giới hạn multipart và kích thước ảnh trước khi xử lý |
-| Ảnh hiển thị sai hướng hoặc chữ khó đọc | EXIF orientation, resize hoặc nén | Chuẩn hóa hướng, crop và điều chỉnh độ phân giải |
-| Request bị chậm hoặc tốn token | Gửi nhiều ảnh hoặc ảnh độ phân giải cao | Giảm kích thước, số ảnh hoặc vùng crop |
-| Backend bị khai thác qua URL ảnh | Tải URL do người dùng nhập mà không chống SSRF | Allowlist host, chặn IP nội bộ, redirect và giới hạn tải |
+| Model answers only the question and ignores the image | Model does not support vision or media was not sent properly | Check model id, message parts, and provider logs |
+| Provider reports unsupported media type | MIME type mismatch or unsupported format | Validate bytes and choose a model-supported format |
+| URL works in browser but provider cannot fetch it | URL requires cookies, VPN, internal IP, or has expired | Use a public/presigned HTTPS URL or send bytes |
+| Classpath resource missing after packaging | Wrong path or calling `getFile()` on a JAR resource | Use `ClassPathResource` and pass `Resource` directly |
+| Upload causes memory spike | Reading large files into byte arrays without limits | Limit multipart sizes and image dimensions before processing |
+| Image appears rotated or text is unreadable | EXIF orientation, resizing, or compression | Normalize orientation, crop, and adjust resolution |
+| Request is slow or expensive in tokens | Sending many images or high-resolution images | Reduce size, image count, or cropped region |
+| Backend exploited via image URL | Fetching user-supplied URL without SSRF protection | Allowlist hosts, block internal IPs, restrict redirects, and cap downloads |
 
-## 14. Quy trình triển khai đề xuất
+## 14. Recommended implementation workflow
 
-Khi xây dựng chức năng phân tích ảnh, có thể thực hiện theo thứ tự:
+When building an image analysis feature, you can follow this sequence:
 
-1. Chọn model có vision và xác minh định dạng ảnh hỗ trợ.
-2. Chọn cách nhận ảnh: classpath, URL hay multipart upload.
-3. Chuẩn hóa dữ liệu thành `Media` với MIME type chính xác.
-4. Xây dựng `UserMessage` gồm câu hỏi và media.
-5. Nếu cần, dùng `MediaPart` để kiểm soát thứ tự giữa văn bản và từng ảnh.
-6. Gửi `Prompt` đến `ChatModel`.
-7. Kiểm tra `ChatResponse` và xử lý trường hợp rỗng, refusal hoặc lỗi provider.
-8. Quan sát latency, usage và chi phí.
-9. Bổ sung kiểm thử định dạng, bảo mật URL, giới hạn upload và chất lượng ảnh.
+1. Choose a vision-capable model and verify supported image formats.
+2. Choose how images are received: classpath, URL, or multipart upload.
+3. Normalize data into `Media` with an accurate MIME type.
+4. Build a `UserMessage` containing the question and media.
+5. If needed, use `MediaPart` to control ordering between text and each image.
+6. Send the `Prompt` to `ChatModel`.
+7. Check the `ChatResponse` and handle empty responses, refusals, or provider errors.
+8. Monitor latency, usage, and cost.
+9. Add tests for formats, URL security, upload limits, and image quality.
 
-Việc gửi ảnh từ nhiều nguồn chỉ khác nhau ở cách tạo `Media`. Khi message đã được xây dựng, Spring AI dùng cùng abstraction `UserMessage`, `Prompt` và `ChatModel` để chuyển nội dung đến model. Khả năng thực tế vẫn phụ thuộc provider/model và chính sách xử lý dữ liệu của ứng dụng.
+Sending images from different sources differs only in how `Media` is created. Once the message is built, Spring AI uses the same `UserMessage`, `Prompt`, and `ChatModel` abstractions to deliver content to the model. Actual capability still depends on the provider/model and the application's data handling policies.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring AI Reference — Multimodality API](https://docs.spring.io/spring-ai/reference/api/multimodality.html): UserMessage, Media, MIME type, Resource và URI.
-- [Spring AI API — Media (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/content/Media.html): constructor nhận URI/Resource và các accessor dữ liệu.
-- [Spring AI API — Media.Builder (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/content/Media.Builder.html): data(byte[]), data(Resource), data(URI), data(URL) và MIME type.
-- [Spring AI API — UserMessage (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/UserMessage.html): builder, media và danh sách message parts.
-- [Spring AI Reference — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): gửi ảnh bằng URL hoặc dữ liệu ảnh.
-- [Spring AI Reference — Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html): định dạng ảnh và cách gửi HTTPS URL hoặc byte array.
-- [Spring AI Reference — Google GenAI Chat](https://docs.spring.io/spring-ai/reference/integrations/models/google-genai/chat.html): gửi ảnh bằng byte array và Resource.
-- [Spring AI Reference — Ollama Chat](https://docs.spring.io/spring-ai/reference/integrations/models/ollama/chat.html): gửi ảnh cho model vision như LLaVA.
+- [Spring AI Reference — Multimodality API](https://docs.spring.io/spring-ai/reference/api/multimodality.html): UserMessage, Media, MIME type, Resource, and URI.
+- [Spring AI API — Media (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/content/Media.html): constructors taking URI/Resource and data accessors.
+- [Spring AI API — Media.Builder (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/content/Media.Builder.html): data(byte[]), data(Resource), data(URI), data(URL), and MIME type.
+- [Spring AI API — UserMessage (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/UserMessage.html): builder, media, and message parts list.
+- [Spring AI Reference — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): sending images via URL or image data.
+- [Spring AI Reference — Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html): image formats and sending HTTPS URLs or byte arrays.
+- [Spring AI Reference — Google GenAI Chat](https://docs.spring.io/spring-ai/reference/integrations/models/google-genai/chat.html): sending images via byte array and Resource.
+- [Spring AI Reference — Ollama Chat](https://docs.spring.io/spring-ai/reference/integrations/models/ollama/chat.html): sending images to vision models such as LLaVA.
 
-Các ví dụ API trong bài dựa trên Spring AI 2.1.0. Hỗ trợ URL, định dạng, số lượng và kích thước ảnh thay đổi theo provider và model; hãy kiểm tra tài liệu integration đang dùng trước khi triển khai.
+The API examples in this article are based on Spring AI 2.1.0. URL support, formats, counts, and image sizes vary by provider and model; check the documentation of the integration you use before implementation.

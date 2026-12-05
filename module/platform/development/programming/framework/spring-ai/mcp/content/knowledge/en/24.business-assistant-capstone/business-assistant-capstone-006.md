@@ -1,166 +1,166 @@
-# Thực hành chuyển từ STDIO sang Streamable HTTP
+# Hands-On Migration from STDIO to Streamable HTTP
 
-## Mục tiêu bài thực hành
+## Practice Objectives
 
-Trong chương **Thực hành tổng hợp trợ lý nghiệp vụ dùng MCP** của module **SPRING_AI_MCP**, chúng ta chuyển một hệ thống Spring AI đang chạy **MCP Server qua STDIO** sang mô hình **MCP Server độc lập qua Streamable HTTP**, rồi chứng minh `ChatClient` vẫn dùng đúng tools, resources, prompts, quyền truy cập và cách xử lý lỗi.
+In the **Business Assistant Capstone Using MCP** chapter of the **SPRING_AI_MCP** module, we migrate a Spring AI system currently running an **MCP Server over STDIO** to a **standalone MCP Server over Streamable HTTP**, and then prove that `ChatClient` still uses the right tools, resources, prompts, access controls, and error handling.
 
-Bài capstone kết hợp các kỹ năng của module: tạo MCP Server và Client, chọn transport, tích hợp tool callbacks vào `ChatClient`, mô tả hợp đồng JSON Schema, kiểm soát quyền và thử các trường hợp timeout/mất kết nối. Mục tiêu không đơn thuần là làm endpoint `/mcp` trả HTTP 200. Một cuộc chuyển đổi đạt yêu cầu phải **giữ nguyên hợp đồng nghiệp vụ, bảo vệ endpoint mạng mới, bảo toàn ý định thao tác ghi và có kế hoạch rollback**.
+This capstone combines the module's core skills: building MCP Servers and Clients, selecting transports, wiring tool callbacks into `ChatClient`, defining JSON Schema contracts, enforcing permissions, and testing timeout/disconnect cases. The goal is not merely getting `/mcp` to return HTTP 200. A successful migration must **preserve business contracts, secure the new network endpoint, protect write-action intent, and provide a rollback plan**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt rõ trách nhiệm của STDIO transport và Streamable HTTP, không nhầm chúng với legacy HTTP+SSE, stateless mode hoặc các biến thể giao thức khác.
-2. Thiết lập **baseline STDIO**: host khởi chạy server con, `initialize`, khám phá catalog và gọi tool đọc/ghi với dữ liệu giả.
-3. Tách MCP Server thành một dịch vụ HTTP có vòng đời riêng, chọn **WebMVC hoặc WebFlux starter** phù hợp và bật `spring.ai.mcp.server.protocol=STREAMABLE`.
-4. Chuyển MCP Client của Spring AI từ cấu hình `stdio.connections` sang `streamable-http.connections` mà không tạo hai kết nối trùng tool.
-5. Đối chiếu `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list` và `prompts/get` trước và sau chuyển đổi.
-6. Hiểu `initialize`, request/response JSON-RPC, JSON/SSE response, `Mcp-Session-Id`, version negotiation và các header HTTP cần thiết.
-7. Bảo vệ endpoint mới bằng TLS, authentication/authorization, kiểm soát Origin, phân quyền theo tool/object/tenant và secret riêng cho mỗi workload.
-8. Kiểm một lỗi quan trọng: **MCP Client auto-configured có thể dùng chung một session giữa các requests**, nên session không phải user/tenant boundary.
-9. Thử ngắt kết nối, client reconnect, server restart, timeouts, proxy buffering và **idempotency** của tool ghi.
-10. Thực hiện canary/rollback, so sánh latency, log/trace/metrics và lập báo cáo nghiệm thu có bằng chứng.
+1. Clearly distinguish STDIO transport and Streamable HTTP without confusing them with legacy HTTP+SSE, stateless mode, or other protocol variants.
+2. Establish a **STDIO baseline**: host launches child server, `initialize`, catalog discovery, and read/write tool calls with mock data.
+3. Extract the MCP Server into a standalone HTTP service with its own lifecycle, pick the right **WebMVC or WebFlux starter**, and enable `spring.ai.mcp.server.protocol=STREAMABLE`.
+4. Migrate Spring AI's MCP Client from `stdio.connections` to `streamable-http.connections` without registering duplicate tool connections.
+5. Verify `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`, and `prompts/get` before and after migration.
+6. Understand `initialize`, JSON-RPC requests/responses, JSON/SSE responses, `Mcp-Session-Id`, version negotiation, and required HTTP headers.
+7. Secure the new endpoint with TLS, authentication/authorization, `Origin` validation, tool/object/tenant-scoped permissions, and per-workload secrets.
+8. Catch a critical pitfall: **an auto-configured MCP Client may share one session across requests**, so a session is never a user or tenant boundary.
+9. Test disconnects, client reconnects, server restarts, timeouts, proxy buffering, and write-tool **idempotency**.
+10. Execute canary/rollback workflows, compare latency, inspect logs/traces/metrics, and produce an evidence-backed acceptance report.
 
-> **Phạm vi và tương thích:** Cấu hình trong bài dựa trên cách Spring AI MCP starters công bố ở các dòng tài liệu được nhắc trong mục tham khảo. **Bắt buộc kiểm đúng Spring AI BOM, Spring Boot/JDK compatibility, MCP Java SDK và tài liệu versioned của dự án trước khi áp dụng.** Các tên dự án, đường dẫn, hostname, token, dữ liệu đơn hàng và port đều là ví dụ lab. Chưa chạy build hay triển khai thực trên hệ thống của người học.
+> **Scope & Compatibility:** Configurations in this article reflect how Spring AI MCP starters are documented in the referenced releases. **Always check your exact Spring AI BOM, Spring Boot/JDK compatibility, MCP Java SDK, and versioned project docs before applying.** Project names, paths, hostnames, tokens, order data, and ports are lab examples. No build or live deployment was executed on your environment.
 
-## 1. Bối cảnh capstone: trợ lý theo dõi và hủy đơn hàng
+## 1. Capstone Scenario: Order Tracking and Cancellation Assistant
 
-Ứng dụng giả lập gồm:
+The mock system consists of:
 
-- **`support-host`:** ứng dụng Spring Boot dùng Spring AI `ChatClient` và MCP Client. Người dùng hỏi trạng thái đơn hoặc yêu cầu hủy.
-- **`orders-mcp`:** MCP Server cung cấp tool đọc `get_order_status` và tool ghi `cancel_order`.
-- **`knowledge-mcp`:** MCP Server phụ trợ công bố resource `kb://shipping/policy/vi` và prompt `explain_delivery_status`; trong bài lab có thể giữ STDIO nếu không cần chuyển cả hai servers.
-- **`orders-backend`:** API hoặc database test quản lý trạng thái đơn hàng, audit và idempotency receipts.
-- **Model provider:** do host cấu hình; mô hình chỉ đề xuất tool calls, **không tự cấp quyền hủy đơn**.
+- **`support-host`:** Spring Boot application using Spring AI `ChatClient` and MCP Client. Users ask order status or request cancellations.
+- **`orders-mcp`:** MCP Server exposing read tool `get_order_status` and write tool `cancel_order`.
+- **`knowledge-mcp`:** Auxiliary MCP Server exposing resource `kb://shipping/policy/vi` and prompt `explain_delivery_status`; in this lab, it can stay on STDIO if migrating only one server.
+- **`orders-backend`:** Test API or database managing order statuses, audits, and idempotency receipts.
+- **Model provider:** configured by host; the model only proposes tool calls and **never grants cancellation authority**.
 
-### Hợp đồng nghiệp vụ bất biến khi đổi transport
+### Invariant Business Contracts Across Transport Migration
 
-| Khả năng | Input hoặc URI | Kết quả mong đợi | Ràng buộc |
+| Capability | Input or URI | Expected Result | Constraints |
 | --- | --- | --- | --- |
-| `get_order_status` | `orderId: string` | `orderId`, `deliveryStatus`, `updatedAt`. | Read-only, kiểm tenant/ownership. |
-| `cancel_order` | `orderId`, `reason`, `idempotencyKey` trong hợp đồng server | Trạng thái hủy hoặc mã từ chối. | Caller có quyền, user xác nhận; không hủy lặp. |
-| `resources/read` | `kb://shipping/policy/vi` | Văn bản chính sách phiên bản test. | Không lộ tài liệu ngoài phạm vi. |
-| `prompts/get` | `explain_delivery_status` với `orderId` | Mẫu messages phù hợp. | Không coi prompt trả về là quyền/system instruction. |
+| `get_order_status` | `orderId: string` | `orderId`, `deliveryStatus`, `updatedAt`. | Read-only; enforce tenant/ownership. |
+| `cancel_order` | `orderId`, `reason`, `idempotencyKey` per server contract | Cancellation status or rejection code. | Caller authorized, user confirmed; no duplicate cancellations. |
+| `resources/read` | `kb://shipping/policy/vi` | Test version policy text. | Never leak out-of-scope documents. |
+| `prompts/get` | `explain_delivery_status` with `orderId` | Appropriate message template. | Never treat returned prompt as authority/system instruction. |
 
-**Thay transport không được tự đổi input schema, tên tool, quyền hoặc định dạng kết quả.** Nếu cần đổi hợp đồng đồng thời, phải xem đó là migration API riêng và có test cho client cũ.
+**Changing transport must never silently alter input schemas, tool names, permissions, or result formats.** If contracts must change simultaneously, treat that as a separate API migration and test old clients.
 
-### Các trạng thái dữ liệu test
+### Test Data States
 
 ```text
-ORD-1001 — tenant-a, status=CONFIRMED, có thể hủy
-ORD-1002 — tenant-a, status=SHIPPED, không thể hủy
-ORD-2001 — tenant-b, không thuộc quyền người dùng tenant-a
-ORD-9999 — không tồn tại
+ORD-1001 — tenant-a, status=CONFIRMED, cancellable
+ORD-1002 — tenant-a, status=SHIPPED, not cancellable
+ORD-2001 — tenant-b, inaccessible to tenant-a users
+ORD-9999 — does not exist
 
-Tất cả mã và trạng thái trong ví dụ là dữ liệu giả.
+All IDs and statuses in examples are mock data.
 ```
 
-Bắt đầu trên **sandbox/local** và backend giả, không chạy tool hủy trên dữ liệu production.
+Start on **sandbox/local** with a mock backend—never run cancellation tools on production data.
 
-## 2. Từ tiến trình con STDIO sang dịch vụ HTTP độc lập
+## 2. From STDIO Subprocess to Standalone HTTP Service
 
-### Kiến trúc trước chuyển đổi
+### Architecture Before Migration
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> H["support-host / ChatClient"]
+    U["User"] --> H["support-host / ChatClient"]
     H --> M["Model"]
     H -->|"launch + stdin/stdout"| P["orders-mcp JAR<br/>STDIO child process"]
     P --> B["orders-backend"]
-    H -->|"STDIO khác"| K["knowledge-mcp"]
+    H -->|"Another STDIO"| K["knowledge-mcp"]
 ```
 
-Host **khởi chạy** MCP Server cục bộ. Hai phía trao đổi các thông điệp JSON-RPC qua stdin/stdout của process. Không có socket HTTP `/mcp` cho server STDIO thông thường. Process con có thể thừa kế environment và quyền OS của host nếu không sandbox riêng.
+The Host **launches** the local MCP Server. Both sides exchange JSON-RPC messages over process stdin/stdout. There is no `/mcp` HTTP socket for a plain STDIO server. The child process can inherit the host's environment and OS privileges unless sandboxed separately.
 
-### Kiến trúc sau chuyển đổi
+### Architecture After Migration
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> H["support-host / ChatClient"]
+    U["User"] --> H["support-host / ChatClient"]
     H --> M["Model"]
     H --> C["MCP Client<br/>Streamable HTTP"]
     C -->|"HTTPS POST/GET /mcp"| G["Gateway / TLS / Auth"]
     G --> S["orders-mcp HTTP service"]
     S --> B["orders-backend"]
-    H -->|"STDIO (nếu giữ lại)"| K["knowledge-mcp"]
+    H -->|"STDIO (if kept)"| K["knowledge-mcp"]
 ```
 
-`orders-mcp` chạy độc lập, có host/port/health/identity riêng. Host **không cần spawn** process orders nữa; nó kết nối tới URL được cấu hình. Các cơ chế đã từng do OS/process boundary bảo vệ phải được thay bằng **network boundary, TLS, token validation, authorization và server deployment controls**.
+`orders-mcp` runs independently with its own host, port, health checks, and identity. The Host **no longer spawns** the orders process; it connects to a configured URL. Protections previously provided by OS/process boundaries must be replaced with **network boundaries, TLS, token validation, authorization, and server deployment controls**.
 
-### Bảng so sánh
+### Comparison Table
 
-| Thuộc tính | STDIO | Streamable HTTP |
+| Property | STDIO | Streamable HTTP |
 | --- | --- | --- |
-| Khởi chạy | Thường client launch child process. | Service độc lập hoặc một process HTTP có vòng đời riêng. |
-| Kênh truyền | stdin/stdout | HTTP POST và GET phù hợp phiên bản; response JSON hoặc SSE. |
-| Định danh | Process/OS boundary; ứng dụng tự xử lý principal nếu cần. | HTTP auth/TLS; session/transport không thay principal. |
-| Khả năng chia sẻ | Thường gắn một process local với client. | Nhiều client/requests tới endpoint chung. |
-| Triển khai | Runtime và JAR ở máy host. | Có thể đặt sau gateway và cân bằng tải. |
-| Quan sát | Process exit, stderr, pipe errors. | HTTP status, TLS, session, proxy, SSE, server metrics. |
-| Lỗi thường gặp | stdout lẫn logs, thiếu env/working dir. | 401/403, route, headers, proxy, session affinity. |
-| Rủi ro mới | Lộ secrets qua child env. | Lộ endpoint mạng, cross-origin/DNS rebinding, token/session isolation. |
+| Startup | Typically client spawns child process. | Standalone service or HTTP process with its own lifecycle. |
+| Channel | stdin/stdout | Version-appropriate HTTP POST and GET; JSON or SSE responses. |
+| Identity | Process/OS boundary; app handles principal if needed. | HTTP auth/TLS; session/transport never replaces principal. |
+| Shareability | Usually one local process bound to client. | Multiple clients/requests hitting shared endpoint. |
+| Deployment | Runtime and JAR live on host machine. | Can sit behind gateway and load balancer. |
+| Observability | Process exits, stderr, pipe errors. | HTTP statuses, TLS, sessions, proxies, SSE, server metrics. |
+| Common failures | stdout polluted by logs, missing env/working dir. | 401/403, routes, headers, proxies, session affinity. |
+| New risks | Secrets leaked via child env. | Exposed network endpoint, cross-origin/DNS rebinding, token/session isolation. |
 
-**Điểm mấu chốt:** JSON-RPC tool contract không thay chỉ vì transport thay; tuy nhiên, ngữ nghĩa connection, principal, session, retries và deployment thay đổi nhiều.
+**Key takeaway:** The JSON-RPC tool contract does not change just because transport changes; however, connection semantics, principals, sessions, retries, and deployment change substantially.
 
-## 3. Không nhầm bốn lựa chọn HTTP/MCP
+## 3. Do Not Confuse Four HTTP/MCP Options
 
-Trong môi trường Spring AI có thể gặp:
+In Spring AI environments, you may encounter:
 
-1. **STDIO:** giao tiếp tiến trình cục bộ.
-2. **Legacy HTTP+SSE (`SSE`):** luồng SSE từ server và một message POST endpoint theo transport cũ.
-3. **Streamable HTTP (`STREAMABLE`):** một MCP endpoint HTTP theo giao thức Streamable HTTP, hỗ trợ request POST và cơ chế nhận JSON/SSE phù hợp.
-4. **Stateless Streamable HTTP (`STATELESS`)** hoặc phiên bản protocol khác như `MODERN` trên những release đã hỗ trợ: **mô hình khác về session/lifecycle**, không phải chỉ đổi tên `STREAMABLE`.
+1. **STDIO:** local subprocess communication.
+2. **Legacy HTTP+SSE (`SSE`):** server SSE stream plus a separate message POST endpoint per the older transport.
+3. **Streamable HTTP (`STREAMABLE`):** a single HTTP MCP endpoint under the Streamable HTTP protocol supporting POST requests and appropriate JSON/SSE responses.
+4. **Stateless Streamable HTTP (`STATELESS`)** or another protocol revision such as `MODERN` in supporting releases: **distinct session/lifecycle models**, not just another name for `STREAMABLE`.
 
-Trong bài này, mục tiêu cụ thể là **`STREAMABLE`**. Đừng âm thầm chọn `SSE`, `STATELESS` hoặc `MODERN` vì chúng có cơ chế giao thức/vòng đời khác, dù một số version Spring AI có hỗ trợ nhiều lựa chọn. Trong các dòng Spring AI được tài liệu hóa, property server thường dùng là `spring.ai.mcp.server.protocol=STREAMABLE`; với server WebMVC/WebFlux, bỏ property có thể chọn SSE legacy ở một số versions. Kiểm bằng kết nối thực tế, không chỉ đọc tên starter.
+In this lesson, the explicit target is **`STREAMABLE`**. Do not silently pick `SSE`, `STATELESS`, or `MODERN`, as they have different protocol/lifecycle semantics even though some Spring AI releases support multiple modes. In documented Spring AI lines, the typical server property is `spring.ai.mcp.server.protocol=STREAMABLE`; with WebMVC/WebFlux servers, omitting the property can default to legacy SSE in some versions. Verify with a live connection rather than guessing from starter names.
 
-### Streamable HTTP có nghĩa là mỗi request là stateless?
+### Does Streamable HTTP Mean Every Request Is Stateless?
 
-**Không.** Streamable HTTP có thể quản lý **MCP session**, kể cả khi triển khai nhiều instances; một session có thể sống qua nhiều HTTP requests. `STATELESS` là lựa chọn riêng khi được release hỗ trợ. Không dùng khả năng gửi nhiều request HTTP để kết luận server không giữ session.
+**No.** Streamable HTTP can manage **MCP sessions**, even across multi-instance deployments; one session can span multiple HTTP requests. `STATELESS` is a separate option when supported by your release. Never conclude a server holds no session state simply because you send multiple HTTP requests.
 
-### Streamable HTTP có bắt buộc trả SSE mọi lời gọi?
+### Must Streamable HTTP Return SSE on Every Call?
 
-**Không.** Một request có thể trả JSON response hoặc mở SSE response tùy loại yêu cầu và phiên bản transport; client phải hỗ trợ cách nhận được thương lượng. `text/event-stream` trong Accept không phải lời hứa mọi response đều là stream dài.
+**No.** A request may return a JSON response or open an SSE stream depending on request type and transport version; the client must handle whichever response mode is negotiated. Sending `text/event-stream` in `Accept` does not guarantee every response is a long-lived stream.
 
-### Legacy SSE và Streamable HTTP có chung đường dẫn không?
+### Do Legacy SSE and Streamable HTTP Share the Same Path?
 
-Không mặc định. Server SSE cũ thường có đường GET và POST message riêng; Streamable HTTP dùng **MCP endpoint** chẳng hạn `/mcp`. Nếu client vẫn trỏ tới `/sse` hoặc `/message`, lỗi có thể nằm ở transport mode chứ không phải handler.
+Not by default. Legacy SSE servers typically use separate GET and POST message paths; Streamable HTTP uses a unified **MCP endpoint** such as `/mcp`. If a client still targets `/sse` or `/message`, the failure may be a transport mismatch rather than a handler bug.
 
-## 4. Hồ sơ lab và tiêu chí thành công trước khi sửa
+## 4. Lab Profile and Pre-Migration Success Criteria
 
-| Phần | Baseline | Đích |
+| Component | Baseline | Target |
 | --- | --- | --- |
-| `orders-mcp` server starter | STDIO server starter. | HTTP WebMVC hoặc WebFlux server starter. |
+| `orders-mcp` server starter | STDIO server starter. | HTTP WebMVC or WebFlux server starter. |
 | `orders-mcp` transport property | `spring.ai.mcp.server.stdio=true`. | `spring.ai.mcp.server.protocol=STREAMABLE`. |
 | Host client config | `stdio.connections.orders-local`. | `streamable-http.connections.orders-http`. |
-| Endpoint | Không có HTTP MCP endpoint. | URL base + endpoint `/mcp`. |
-| Authorization | Process/system boundary + application policy. | HTTPS, OAuth/resource auth và application policy. |
-| Tool catalog | Snapshot `tools/list` baseline. | Cùng contract hoặc thay đổi đã version hóa. |
-| ChatClient callbacks | Tool gọi được qua STDIO. | Tool gọi được qua HTTP, không trùng callbacks. |
-| Resource/prompt | Đọc/truy xuất được. | Vẫn đúng theo capabilities. |
-| Retry/write | Idempotency bảo vệ effect. | Vẫn bảo vệ effect sau timeout/reconnect. |
-| Operations | Start/stop child process. | Deploy/health/canary/rollback service độc lập. |
+| Endpoint | No HTTP MCP endpoint. | Base URL + `/mcp` endpoint. |
+| Authorization | Process/system boundary + app policy. | HTTPS, OAuth/resource auth + app policy. |
+| Tool catalog | Baseline `tools/list` snapshot. | Identical contract or explicitly versioned change. |
+| `ChatClient` callbacks | Tools callable over STDIO. | Tools callable over HTTP with no duplicate callbacks. |
+| Resources/prompts | Readable/fetchable. | Still intact per capabilities. |
+| Retry/writes | Idempotency protects side effects. | Still protects side effects across timeouts/reconnects. |
+| Operations | Start/stop child process. | Independent deploy, health checks, canary, rollback. |
 
-**Điều kiện PASS tổng thể:** cùng input + cùng principal hợp lệ tạo cùng kết quả nghiệp vụ được phép; HTTP không làm lộ dữ liệu hoặc tăng quyền; ChatClient biết gọi đúng remote tool; và khi response mất, side effect không lặp.
+**Overall PASS criteria:** identical inputs + valid principal produce the identical permitted business outcome; HTTP neither leaks data nor escalates privileges; `ChatClient` invokes the right remote tool; and on lost responses, side effects never repeat.
 
-### Công cụ và giả định
+### Tools and Assumptions
 
-- Java/JDK và Spring Boot versions **được Spring AI release cụ thể hỗ trợ**.
-- Maven hoặc Gradle, dùng một Spring AI BOM nhất quán.
-- MCP client test/Inspector tương thích với Streamable HTTP phiên bản được chọn.
-- Một môi trường orders-backend sandbox, có cách đếm business effects.
-- Port test, ví dụ `8081`, chưa bị chiếm.
-- Credential thử nghiệm có scope hẹp; không dùng token/DB thật.
-- Logging có correlation ID nhưng **không capture nguyên prompts, tokens và tool results**.
-- Có thể chạy host và server trên các process/containers tách biệt.
+- Java/JDK and Spring Boot versions **explicitly supported by your Spring AI release**.
+- Maven or Gradle using a single consistent Spring AI BOM.
+- An MCP test client / Inspector compatible with your chosen Streamable HTTP version.
+- A sandbox `orders-backend` capable of counting real business effects.
+- A free test port, e.g., `8081`.
+- Narrowly scoped test credentials; never use real tokens or production DBs.
+- Logging with correlation IDs that **never captures raw prompts, tokens, or tool results**.
+- Ability to run host and server in separate processes/containers.
 
-Bài cung cấp cấu hình và test plan; **không có quyền giả định repository hiện có một JAR cụ thể hoặc tool handler đã được viết sẵn**.
+This article provides configurations and a test plan; **do not assume your current repository already contains a pre-built JAR or implemented tool handlers**.
 
-## 5. Chốt phiên bản Spring AI và dependency graph
+## 5. Pinning Spring AI Versions and Dependency Graph
 
-Trước khi thay transport, xác định phiên bản **Spring Boot, Spring AI, MCP Java SDK** đang resolve. Không phối trộn starters hoặc versions khác release để “biên dịch cho qua”.
+Before changing transports, resolve your exact **Spring Boot, Spring AI, and MCP Java SDK** versions. Never mix starters or versions from mismatched releases just to make the code compile.
 
-### Cấu trúc Maven minh họa
+### Illustrative Maven Structure
 
 ```xml
-<!-- POM orders-mcp: phần dependencyManagement -->
+<!-- orders-mcp POM: dependencyManagement section -->
 <properties>
   <java.version>21</java.version>
   <spring-ai.version>VALIDATED_SPRING_AI_VERSION</spring-ai.version>
@@ -179,9 +179,9 @@ Trước khi thay transport, xác định phiên bản **Spring Boot, Spring AI,
 </dependencyManagement>
 ```
 
-`VALIDATED_SPRING_AI_VERSION` là placeholder phải thay bằng release thực được đối chiếu compatibility với Spring Boot/JDK. Parent Boot/plugin cần có trong project thật; code block chỉ cho thấy phần BOM, không phải POM độc lập hoàn chỉnh.
+`VALIDATED_SPRING_AI_VERSION` is a placeholder to replace with a real release verified against your Spring Boot and JDK versions. A real project also needs a Boot parent/plugin; this snippet shows only the BOM block, not a full standalone POM.
 
-### Server trước: STDIO dependency
+### Server Before: STDIO Dependency
 
 ```xml
 <dependency>
@@ -190,7 +190,7 @@ Trước khi thay transport, xác định phiên bản **Spring Boot, Spring AI,
 </dependency>
 ```
 
-### Server sau: WebMVC Streamable HTTP
+### Server After: WebMVC Streamable HTTP
 
 ```xml
 <dependency>
@@ -199,35 +199,35 @@ Trước khi thay transport, xác định phiên bản **Spring Boot, Spring AI,
 </dependency>
 ```
 
-Hoặc nếu dự án **thực sự dùng reactive stack**, thay bằng `spring-ai-starter-mcp-server-webflux` tương ứng. **Không thêm cả WebMVC/WebFlux tùy tiện.** Chọn transport implementation phù hợp stack Spring MVC/WebFlux đang dùng và test startup/autoconfiguration.
+Or if your project **genuinely uses the reactive stack**, substitute `spring-ai-starter-mcp-server-webflux`. **Never include both WebMVC and WebFlux carelessly.** Pick the transport starter matching your Spring MVC/WebFlux stack and test startup/auto-configuration.
 
-### Client trước/sau
+### Client Before and After
 
-Một Spring AI host có thể dùng `spring-ai-starter-mcp-client` cho STDIO và kết nối HTTP theo các release được tài liệu hóa; cũng có `spring-ai-starter-mcp-client-webflux` cho HTTP reactive transport. **Không nhất thiết phải đổi client starter chỉ vì đổi từ STDIO sang HTTP**: hãy chọn theo sync/async và transport implementation của release cụ thể.
+A Spring AI host can use `spring-ai-starter-mcp-client` for STDIO and HTTP connections in documented releases; `spring-ai-starter-mcp-client-webflux` also exists for reactive HTTP transport. **You do not necessarily have to switch client starters merely when moving from STDIO to HTTP**: pick based on sync/async mode and transport implementation in your release.
 
-Nếu chọn WebFlux client starter, kiểm compatible dependencies và có còn STDIO connection khác không. Trong bài lab, `knowledge-mcp` có thể vẫn cần STDIO. Đừng xóa hỗ trợ STDIO của cả host nếu nó còn phục vụ một server khác.
+If adopting the WebFlux client starter, verify dependency compatibility and check whether any STDIO connections remain. In this lab, `knowledge-mcp` may still stay on STDIO—do not rip out STDIO support across the whole host if another server still depends on it.
 
-### Các lệnh cần thực hiện trong dự án thật
+### Commands to Run in a Real Project
 
 ```bash
-# Với Maven wrapper, chạy trong module tương ứng:
+# With Maven wrapper, run inside the respective module:
 ./mvnw -DskipTests dependency:tree
 ./mvnw help:effective-pom
 ./mvnw verify
 
-# Hoặc với Gradle wrapper:
+# Or with Gradle wrapper:
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency mcp --configuration runtimeClasspath
 ./gradlew check
 ```
 
-Các lệnh là **hướng dẫn cho người học**, không được thực thi trong bài viết này. Với Windows sử dụng `mvnw.cmd`/`gradlew.bat`; với build multi-module cần chạy trong đúng module.
+These commands are **instructions for the learner** and were not executed in this guide. On Windows, use `mvnw.cmd`/`gradlew.bat`; in multi-module builds, target the appropriate module.
 
-Kiểm nguồn chính thức: [Spring AI MCP Overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html), [MCP Server Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html), [MCP Client Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html). Chọn phiên bản tài liệu trùng release đã cài.
+Check official sources: [Spring AI MCP Overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html), [MCP Server Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html), and [MCP Client Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html). Read the documentation version matching your installed release.
 
-## 6. Baseline: cấu hình MCP Server STDIO
+## 6. Baseline: STDIO MCP Server Configuration
 
-File cấu hình của **server STDIO** có thể như sau:
+Your **STDIO server** config might look like:
 
 ```yaml
 # orders-mcp: application-stdio.yml
@@ -249,20 +249,20 @@ spring:
           resource: true
           prompt: true
 
-# Backend URI là một cấu hình minh họa.
+# Backend URI is an illustrative setting.
 orders:
   backend:
     base-url: "http://127.0.0.1:9090"
 ```
 
-**Hai yêu cầu quan trọng của STDIO:**
+**Two critical STDIO rules:**
 
-1. **stdout chỉ dành cho JSON-RPC MCP messages**. Banner, `System.out.println` hoặc console logger lên stdout có thể phá framing. Dùng stderr hoặc sink khác cho diagnostic logs.
-2. MCP Server process con **không được nhận tất cả environment variables/secrets của host**. Chỉ truyền biến cần cho process, dùng identity/OS permissions phù hợp.
+1. **stdout belongs exclusively to JSON-RPC MCP messages.** Banners, `System.out.println`, or console loggers writing to stdout break framing. Route diagnostic logs to stderr or another sink.
+2. The child MCP Server process **must not inherit all host environment variables and secrets**. Pass only required variables under least-privilege OS permissions.
 
-`spring.main.web-application-type=none` là cấu hình minh họa phù hợp ứng dụng STDIO không có web server; nếu project đồng thời chạy các ứng dụng web khác, cần điều chỉnh kiến trúc thay vì áp mù.
+`spring.main.web-application-type=none` fits a standalone STDIO app without a web server; if your project co-hosts web apps, adjust architecture instead of applying it blindly.
 
-### Host gọi server qua STDIO
+### Host Calling Server Over STDIO
 
 ```yaml
 # support-host: application-stdio.yml
@@ -284,26 +284,26 @@ spring:
                 - --spring.profiles.active=stdio
 ```
 
-`/opt/lab/orders-mcp.jar` là placeholder. Nếu chạy Windows, thay đường dẫn/command tương ứng và kiểm Java executable. Với batch commands như `npx.cmd`, cần launcher phù hợp Windows; trong bài đang dùng Java trực tiếp.
+`/opt/lab/orders-mcp.jar` is a placeholder. On Windows, adjust the path/command and verify the Java executable. Batch launchers like `npx.cmd` need Windows-appropriate invocation; here we invoke Java directly.
 
-**Lưu ý:** một starter/client có thể tự khởi tạo MCP clients khi Spring context được tạo. Vì thế việc server start có thể xảy ra ngay khi host khởi động, trước khi user gửi chat. Tên connection `orders-local` là alias để quản lý kết nối, không tự chứng minh user identity.
+**Note:** client starters may eagerly initialize MCP clients during Spring context startup. Thus server spawning can occur at host boot before any chat request arrives. The connection name `orders-local` is merely a connection alias, not proof of user identity.
 
-## 7. Chụp baseline bằng MCP Inspector hoặc MCP test client
+## 7. Capturing the Baseline with MCP Inspector or a Test Client
 
-Trước khi thay server, ghi lại các hợp đồng hiện tại:
+Before changing the server, capture current contracts:
 
-1. `initialize` hoàn tất; lưu protocol version/capabilities/server info.
-2. `tools/list` có `get_order_status` và `cancel_order`; lưu JSON Schema đã review.
-3. `tools/call` đọc `ORD-1001` trả đúng trạng thái.
-4. `tools/call` với order khác tenant bị từ chối.
-5. Tool ghi chỉ chạy sau bước xác nhận trong host; thử một key trên sandbox.
-6. `resources/list`/`resources/read` chạy đúng nếu server có resources.
-7. `prompts/list`/`prompts/get` chạy đúng nếu có prompts.
-8. Chụp cấu trúc `content`, `structuredContent` nếu hỗ trợ và `isError`.
-9. Đếm side effects, logs và latency baseline.
-10. Lưu JDK, Spring AI/MCP SDK versions, artifact checksum để so sánh.
+1. `initialize` completes; record negotiated protocol version, capabilities, and server info.
+2. `tools/list` exposes `get_order_status` and `cancel_order`; save reviewed JSON Schemas.
+3. `tools/call` reading `ORD-1001` returns the expected status.
+4. `tools/call` for a cross-tenant order is rejected.
+5. Write tool runs only after host confirmation; verify one test key on sandbox.
+6. `resources/list`/`resources/read` succeed if the server exposes resources.
+7. `prompts/list`/`prompts/get` succeed if prompts exist.
+8. Capture `content`, `structuredContent` (if supported), and `isError` structure.
+9. Record baseline side-effect counts, logs, and latency.
+10. Record JDK, Spring AI, MCP SDK versions, and artifact checksums for comparison.
 
-### Một contract mẫu cần giữ
+### Sample Contract to Preserve
 
 ```json
 {
@@ -322,16 +322,16 @@ Trước khi thay server, ghi lại các hợp đồng hiện tại:
 }
 ```
 
-`inputSchema` là hợp đồng đầu vào của tool, **không phải bằng chứng người gọi có quyền đọc đơn**. Validation và authorization vẫn phải thực thi ở handler/service.
+`inputSchema` defines the tool's input shape, **not proof the caller may read an order**. Validation and authorization still run inside the handler/service.
 
-### Golden result test
+### Golden Result Test
 
 ```json
 {
   "content": [
     {
       "type": "text",
-      "text": "Đơn ORD-1001 đang ở trạng thái CONFIRMED."
+      "text": "Order ORD-1001 is currently CONFIRMED."
     }
   ],
   "structuredContent": {
@@ -343,13 +343,13 @@ Trước khi thay server, ghi lại các hợp đồng hiện tại:
 }
 ```
 
-`structuredContent` là tính năng phụ thuộc MCP version/SDK; nếu release baseline chỉ trả text, hãy lưu **format text đang được công bố** và kế hoạch compatibility, không đòi tự có `structuredContent`. Đừng để migration transport âm thầm làm mất hoặc double-encode JSON.
+`structuredContent` depends on MCP version/SDK support; if your baseline release returns text only, preserve the **published text format** and compatibility plan rather than assuming `structuredContent` exists automatically. Never let a transport migration silently drop or double-encode JSON.
 
-## 8. Tách business logic khỏi transport
+## 8. Decoupling Business Logic from Transport
 
-Một cách chuẩn bị quan trọng là giữ business service **không phụ thuộc stdin hay HTTP headers**. MCP handler/adapter quyết định cách trình bày tool; service thực thi nghiệp vụ với **verified caller context**.
+A crucial preparation step keeps business services **free of stdin or HTTP header details**. The MCP handler/adapter decides how to expose tools; the service executes business logic with a **verified caller context**.
 
-### Hợp đồng service Java minh họa
+### Illustrative Java Service Contract
 
 ```java
 package com.example.orders;
@@ -383,36 +383,36 @@ public interface OrderApplicationService {
 }
 ```
 
-Điểm đặc biệt:
+Key points:
 
-- `VerifiedCaller` phải đến từ principal/auth context đáng tin hoặc một cơ chế nội bộ đã được xác thực; **không** đọc từ JSON input do model tự điền.
-- `cancel` có trách nhiệm kiểm quyền, trạng thái đơn, confirmation/approval theo workflow và **idempotency**.
-- Business service trả DTO an toàn; không để credential, full customer entity hoặc exception raw vào result.
-- Phần kết nối STDIO hay HTTP chỉ là adapter. Chuyển transport không nên buộc thay logic cập nhật đơn hàng.
+- `VerifiedCaller` must come from a trusted principal/auth context or verified internal mechanism—**never** from JSON fields filled by the model.
+- `cancel` enforces permissions, order state, workflow confirmation/approval, and **idempotency**.
+- Business services return safe DTOs; never leak credentials, full customer entities, or raw exceptions into results.
+- STDIO vs. HTTP wiring stays purely in adapters; switching transports should never require changing order-cancellation logic.
 
-### Test service không lệ thuộc transport
+### Transport-Independent Service Tests
 
 ```text
-Given Alice thuộc tenant-a có orders.read
+Given Alice in tenant-a holds orders.read
 When getStatus(Alice, ORD-1001)
-Then trả trạng thái hợp lệ, không trả địa chỉ khách hàng
+Then return valid status without customer street address
 
-Given Bob không có orders.cancel
+Given Bob lacks orders.cancel
 When cancel(Bob, ORD-1001)
-Then ACCESS_DENIED và không UPDATE database
+Then ACCESS_DENIED and zero database UPDATEs
 
-Given Alice đã xác nhận hủy ORD-1001 với key K
-When cancel(Alice, ORD-1001, K) hai lần
-Then chỉ một business effect, lần hai lấy receipt đã lưu
+Given Alice confirmed cancelling ORD-1001 with key K
+When cancel(Alice, ORD-1001, K) runs twice
+Then only one business effect occurs; second call returns saved receipt
 ```
 
-Một test Java như trên bảo đảm logic miền, nhưng **chưa kiểm HTTP endpoint/transport**. Sau đó sẽ kiểm integration riêng.
+Java service tests verify domain logic, **but do not test HTTP endpoints or transport**. Add separate integration tests next.
 
-## 9. Đăng ký tool adapter trong server
+## 9. Registering Tool Adapters on the Server
 
-Một cách triển khai với Spring AI trong các release hỗ trợ chuyển `ToolCallback` thành MCP tool là cung cấp `ToolCallbackProvider`.
+In Spring AI releases that convert `ToolCallback` into MCP tools, one approach registers a `ToolCallbackProvider`.
 
-Ví dụ ý tưởng cho **tool đọc không nhạy cảm**:
+Conceptual example for a **non-sensitive read tool**:
 
 ```java
 package com.example.orders.mcp;
@@ -431,10 +431,10 @@ public class OrderReadTool {
 
     @Tool(
         name = "get_order_status",
-        description = "Tra cứu trạng thái đơn thuộc quyền truy cập")
+        description = "Look up status of an order within caller access scope")
     public OrderStatusView getOrderStatus(String orderId) {
-        // Facade dùng request identity đã được xác thực;
-        // không chấp nhận tenantId/isAdmin từ model.
+        // Facade uses the authenticated request identity;
+        // never accepts tenantId/isAdmin from the model.
         return facade.getVisibleStatus(orderId);
     }
 
@@ -444,9 +444,9 @@ public class OrderReadTool {
 }
 ```
 
-`OrderLookupFacade` là một **thành phần nghiệp vụ do ứng dụng phải triển khai**, không phải class của Spring AI. Với HTTP multi-user, facade phải được gắn với **principal đúng từng request**; dùng singleton mutable `currentUser` sẽ rò thông tin giữa người dùng. Nếu không thể chứng minh việc principal được lan qua adapter/async boundary đúng, **chưa công bố tool nhạy cảm**.
+`OrderLookupFacade` is an **application-implemented component**, not a Spring AI class. Over multi-user HTTP, the facade must resolve **the per-request principal**; a mutable singleton `currentUser` leaks data across users. If you cannot prove principal propagation works across adapter/async boundaries, **do not expose sensitive tools**.
 
-Bean đăng ký theo mẫu của Spring AI:
+Spring AI bean registration pattern:
 
 ```java
 package com.example.orders.mcp;
@@ -468,32 +468,32 @@ public class McpToolRegistration {
 }
 ```
 
-**Cần đối chiếu imports/API với release đã pin.** Một số release dùng cơ chế annotation `@McpTool` hoặc programmatic MCP SDK specification; không đồng nhất các mô hình đăng ký. Quan trọng là **cùng một tool schema** phải xuất hiện trong `tools/list` sau migration.
+**Verify imports and APIs against your pinned release.** Some releases use `@McpTool` annotations or programmatic MCP SDK specifications; never conflate registration models. Crucially, the **exact same tool schema** must appear in `tools/list` after migration.
 
-### Vì sao không đưa thẳng `cancel_order` vào mọi ToolCallback?
+### Why Not Expose `cancel_order` in Every `ToolCallback` Directly?
 
-Một tool ghi nhạy cảm cần authorization, confirmation, idempotency và audit thực sự. Đừng chỉ thêm:
+Sensitive write tools need real authorization, confirmation, idempotency, and auditing. Never simply write:
 
 ```java
-// PHẢN VÍ DỤ: nguy hiểm nếu công bố toàn cục cho mọi caller.
+// ANTI-PATTERN: dangerous if exposed globally to all callers.
 @Tool(description = "Cancel any order")
 public void cancelAnyOrder(String orderId) {
     repository.deleteById(orderId);
 }
 ```
 
-Phương án đúng hơn: host chỉ cấp callback ghi sau workflow đã xác nhận; server **vẫn kiểm lại** principal/tenant/scope và sử dụng command ID ổn định. Với SDK áp dụng auth per request, xác minh chính xác cách handler nhận principal; không copy một annotation giả chỉ để code biên dịch.
+A safer design: the host exposes write callbacks only after workflow confirmation; the server **re-verifies** principal, tenant, scope, and uses a stable command ID. Under per-request auth in your SDK, verify exactly how handlers obtain the principal rather than inventing fake annotations just to make code compile.
 
-## 10. Chuyển `orders-mcp` từ STDIO starter sang HTTP starter
+## 10. Switching `orders-mcp` from STDIO Starter to HTTP Starter
 
-Ở server HTTP, chọn **một** trong hai đường:
+On the HTTP server, choose **one** of two paths:
 
-- **WebMVC**: `spring-ai-starter-mcp-server-webmvc`.
-- **WebFlux**: `spring-ai-starter-mcp-server-webflux`.
+- **WebMVC:** `spring-ai-starter-mcp-server-webmvc`.
+- **WebFlux:** `spring-ai-starter-mcp-server-webflux`.
 
-Với bài lab WebMVC, bỏ dependency STDIO server starter nếu không còn dùng nó ở service này và thêm server WebMVC starter đã được BOM quản lý. Nếu project cần chạy song song hai transport trong thời gian migration, thiết kế **hai deployment artifacts/profiles có kiểm soát**, đừng giả định chỉ bật hai starters cùng một JVM là sẽ cô lập lifecycle và config đúng.
+For a WebMVC lab, remove the STDIO server starter dependency if no longer used by this service, and add the BOM-managed WebMVC server starter. If you need both transports side-by-side during migration, build **two controlled deployment artifacts/profiles** rather than assuming dropping both starters into one JVM isolates lifecycles and configs properly.
 
-### Target server config
+### Target Server Config
 
 ```yaml
 # orders-mcp: application-streamable.yml
@@ -522,13 +522,13 @@ orders:
     base-url: "http://127.0.0.1:9090"
 ```
 
-Các property `protocol: STREAMABLE` và `streamable-http.mcp-endpoint` được ghi nhận trong tài liệu Streamable HTTP server của Spring AI. Port/path và capabilities ở đây là lựa chọn của lab, **không phải bắt buộc với mọi dự án**. Nếu server chỉ có tool, không cần bật resources/prompts; nếu bật các capabilities tương ứng, cần có handlers thích hợp.
+`protocol: STREAMABLE` and `streamable-http.mcp-endpoint` come from Spring AI Streamable HTTP server docs. Ports, paths, and capabilities here are lab choices, **not mandatory for every project**. If a server only exposes tools, leave resources/prompts disabled; if enabled, wire matching handlers.
 
-**Lưu ý khi đổi profile:** kiểm rằng `spring.ai.mcp.server.stdio=true` từ cấu hình cũ **không còn active** trong deployment HTTP. `spring.main.web-application-type=none` phải được bỏ/ghi đè phù hợp để HTTP server thật sự khởi động. Không chỉ thêm `protocol: STREAMABLE` vào file cũ rồi giữ mọi flag STDIO.
+**Profile-switch warning:** verify `spring.ai.mcp.server.stdio=true` from old configs **is no longer active** in HTTP deployments. Remove or override `spring.main.web-application-type=none` so the HTTP server actually boots. Never just append `protocol: STREAMABLE` onto an old file while leaving STDIO flags active.
 
-### Đảm bảo URL đúng
+### Verify the Exact URL
 
-Target lab:
+Lab target:
 
 ```text
 Base URL:  http://127.0.0.1:8081
@@ -536,23 +536,23 @@ Endpoint:  /mcp
 Full URL:  http://127.0.0.1:8081/mcp
 ```
 
-HTTP localhost chỉ dùng trong lab; triển khai qua mạng cần **HTTPS + auth + giới hạn truy cập**. Nếu server nằm sau reverse proxy có context path, URL bên client phải khớp tuyến route thực.
+Plain HTTP localhost is for lab use only; network deployments require **HTTPS + auth + access restrictions**. If sitting behind a reverse proxy with a context path, ensure the client URL matches the effective external route.
 
-## 11. Khởi chạy HTTP Server như một dịch vụ độc lập
+## 11. Running the HTTP Server as a Standalone Service
 
-Mô hình lab có hai process:
+Two-process lab layout:
 
 ```text
 Terminal A:
   orders-mcp HTTP process — listens on 8081
-  service account riêng, logs đã che
+  dedicated service account, redacted logs
 
 Terminal B:
   support-host — connects to http://127.0.0.1:8081/mcp
-  không còn khởi chạy orders-mcp child process
+  no longer spawns orders-mcp child process
 ```
 
-Ví dụ command khi JAR đã build:
+Sample launch command once JAR is built:
 
 ```bash
 java -jar /opt/lab/orders-mcp-http.jar \
@@ -560,30 +560,30 @@ java -jar /opt/lab/orders-mcp-http.jar \
   --server.port=8081
 ```
 
-Trong Windows PowerShell/cmd, viết command trên một dòng hoặc dùng đúng syntax xuống dòng của shell. Path là placeholder.
+In Windows PowerShell/cmd, keep the command on one line or use the shell's line-continuation syntax. Paths are placeholders.
 
-### Kiểm startup
+### Startup Checks
 
-- JVM đã chọn runtime hợp với Spring Boot/Spring AI release.
-- Server lắng nghe trên đúng interface/port.
-- `/mcp` được MCP transport mount.
-- Health endpoint riêng (nếu bật Actuator) có trạng thái readiness phù hợp.
-- ToolCallbacks/annotations được đăng ký, không phải catalog rỗng.
-- Backend test sẵn sàng và có quyền đúng.
-- Không log raw token/arguments/result.
-- Chưa có endpoint production nào mở Internet mà không auth.
+- JVM runtime matches Spring Boot / Spring AI release requirements.
+- Server binds the intended interface and port.
+- `/mcp` is mounted by the MCP transport.
+- Health endpoint (if Actuator is enabled) reports accurate readiness.
+- `ToolCallback`s/annotations are registered rather than yielding an empty catalog.
+- Test backend is reachable with the right permissions.
+- Logs scrub raw tokens, arguments, and results.
+- Zero unauthenticated production endpoints exposed to the Internet.
 
-### Liveness và readiness khác MCP initialize
+### Liveness and Readiness Are Not MCP `initialize`
 
-`/actuator/health/readiness` nếu được cấu hình/được cấp quyền có thể giúp orchestration quyết định service sẵn sàng. Nhưng **HTTP 200 trên health endpoint không chứng minh MCP initialize/tools/list thành công**.
+`/actuator/health/readiness` (when enabled and secured) helps orchestrators track service readiness. However, **HTTP 200 on a health endpoint does not prove MCP `initialize` or `tools/list` succeeds**.
 
-Tạo thêm một synthetic **MCP protocol smoke test** dùng MCP client test sau startup. Không lấy một tool ghi làm health check.
+Add a synthetic **MCP protocol smoke test** using an MCP test client after startup. Never use a write tool as a health check.
 
-## 12. Chuyển cấu hình MCP Client ở support-host
+## 12. Switching MCP Client Config on `support-host`
 
-Khi server đã chạy HTTP và contract tests độc lập PASS, chuyển cấu hình host từ STDIO sang Streamable HTTP.
+Once the HTTP server runs and standalone contract tests PASS, switch the host config from STDIO to Streamable HTTP.
 
-### Cấu hình trước
+### Config Before
 
 ```yaml
 spring:
@@ -599,7 +599,7 @@ spring:
                 - /opt/lab/orders-mcp.jar
 ```
 
-### Cấu hình sau
+### Config After
 
 ```yaml
 # support-host: application-streamable.yml
@@ -618,79 +618,79 @@ spring:
               endpoint: /mcp
 ```
 
-Các thuộc tính `streamable-http.connections.[name].url` và `endpoint` (mặc định thường `/mcp` trong các phiên bản được tài liệu hóa) là cấu hình Spring AI MCP Client, **không phải một URL duy nhất tùy ý dán vào key `url` rồi thêm `/mcp` hai lần**.
+`streamable-http.connections.[name].url` and `endpoint` (often `/mcp` by default in documented releases) are Spring AI MCP Client properties—**do not paste `/mcp` into `url` and also set `endpoint: /mcp` without knowing how the SDK joins paths**.
 
-### Kiểm ba lỗi cấu hình quan trọng
+### Three Critical Config Pitfalls to Check
 
-**1. Trùng kết nối.** Nếu cả `stdio.connections.orders-local` và `streamable-http.connections.orders-http` vẫn active, host có thể nhận **hai bản của `get_order_status`** hoặc khởi chạy một STDIO process ngoài ý muốn. Dọn cấu hình cũ cho orders, nhưng có thể giữ STDIO cho `knowledge-mcp`.
+**1. Duplicate connections.** If both `stdio.connections.orders-local` and `streamable-http.connections.orders-http` stay active, the host may register **two copies of `get_order_status`** or unexpectedly spawn a STDIO child process. Remove the old orders STDIO entry while optionally keeping `knowledge-mcp` on STDIO.
 
-**2. Sai URL splitting.** Với `url: http://127.0.0.1:8081` và `endpoint: /mcp`, đầy đủ là `/mcp`. Không đặt cả `url: http://.../mcp` lẫn `endpoint: /mcp` mà không biết SDK nối path thế nào.
+**2. Broken URL splitting.** With `url: http://127.0.0.1:8081` and `endpoint: /mcp`, the combined path is `/mcp`. Avoid putting `/mcp` into both `url` and `endpoint`.
 
-**3. Thiếu credential HTTP.** Cấu hình URL không tự cấp authorization. Nếu HTTP Server có bảo vệ OAuth, cần tích hợp token acquisition/injection theo **per-request context hoặc service identity** phù hợp; test phải chứng minh token thật sự đi vào request và đúng audience/resource.
+**3. Missing HTTP credentials.** Configuring a URL does not grant authorization. If the HTTP Server uses OAuth protection, integrate token acquisition/injection via the appropriate **per-request context or service identity**; verify in tests that tokens actually ride the request with the right audience/resource.
 
-### Chuẩn hóa source identity
+### Standardizing Source Identity
 
-Nếu model-facing tool trước kia được đặt alias `orders_local_get_order_status` và sau migration thành `orders_http_get_order_status`, model prompts hoặc allowlists có thể cần cập nhật. Có thể giữ **một alias business ổn định** ở host nhưng vẫn ánh xạ đến remote name `get_order_status` và đúng source. Không chỉ dựa vào tên tool để phân biệt nhiều MCP Servers.
+If the model-facing tool was previously aliased `orders_local_get_order_status` and changes to `orders_http_get_order_status`, model prompts or allowlists may break. Consider maintaining **a stable business alias** in the host while mapping it to remote name `get_order_status` and the right server identity. Never rely solely on bare tool names to distinguish multiple MCP Servers.
 
-## 13. Không trộn vai trò của ChatClient và MCP Client
+## 13. Keep `ChatClient` and MCP Client Roles Separate
 
-Luồng với ChatClient:
+Flow with `ChatClient`:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant H as Host / ChatClient
     participant M as Model
     participant C as MCP Client
     participant S as orders-mcp HTTP
     participant B as Backend
-    U->>H: Hỏi trạng thái ORD-1001
-    H->>M: Prompt + danh mục tools được phép
-    M-->>H: Đề xuất get_order_status
+    U->>H: Ask status of ORD-1001
+    H->>M: Prompt + permitted tool catalog
+    M-->>H: Proposes get_order_status
     H->>C: ToolCallback dispatch
-    C->>S: tools/call qua HTTPS
-    S->>B: Kiểm quyền + đọc đơn
+    C->>S: tools/call over HTTPS
+    S->>B: Check permissions + read order
     B-->>S: OrderStatus DTO
     S-->>C: CallToolResult
-    C-->>H: Tool result đã lọc
+    C-->>H: Filtered tool result
     H->>M: Tool observation
-    M-->>H: Câu trả lời
-    H-->>U: Trạng thái theo dữ liệu đã xác minh
+    M-->>H: Reply
+    H-->>U: Status from verified data
 ```
 
-**MCP Client** xử lý kết nối/discovery/`tools/call`. **Spring AI ToolCallback adapter** làm cầu nối tool framework. **ChatClient/model** nhận danh mục tools và quyết định đề xuất gọi, còn **host/server** chịu trách nhiệm authorization, approval và tác động thật.
+**MCP Client** handles connections, discovery, and `tools/call`. The **Spring AI `ToolCallback` adapter** bridges the tool framework. **`ChatClient`/model** receives the catalog and proposes calls, while **host/server** own authorization, approval, and real side effects.
 
-### Phép kiểm cần làm
+### Verification Checks
 
-- `tools/list` qua HTTP có `get_order_status` không?
-- Host đã tạo callback từ đúng MCP Client chưa?
-- Callback có được cấp vào đúng `ChatClient` request chưa?
-- Tên model-facing tool có trùng tên callback khác không?
-- Model có thực sự chọn tool hay tự trả lời?
-- Tool result có được ánh xạ thành observation đúng không?
-- Nếu tool trả `isError=true`, host/model có báo lỗi thay vì tuyên bố thành công không?
+- Does `tools/list` over HTTP include `get_order_status`?
+- Did the host build callbacks from the right MCP Client?
+- Were the callbacks attached to the exact `ChatClient` request?
+- Does the model-facing tool name collide with any other callback?
+- Did the model actually invoke the tool instead of answering from memory?
+- Did the tool result map back into observation properly?
+- When the tool returns `isError=true`, do host and model report an error rather than claiming success?
 
-**Inspector PASS mà ChatClient FAIL** thường chỉ ra vấn đề callback, scope, alias, model tool-calling hoặc credentials khác giữa Inspector và host. Đừng sửa server handler chỉ vì model không gọi tool.
+**Inspector PASS + `ChatClient` FAIL** usually points to callbacks, scopes, aliases, model tool-calling, or credential differences between Inspector and host. Do not rewrite server handlers blindly just because the model skipped the tool.
 
-## 14. HTTP Streamable: handshake và JSON-RPC
+## 14. Streamable HTTP: Handshake and JSON-RPC
 
-Với luồng Streamable HTTP có `initialize`, client/server cần thương lượng phiên bản/capabilities trước khi trao đổi nghiệp vụ.
+In Streamable HTTP with `initialize`, client and server negotiate protocol version and capabilities before business exchanges.
 
 ```mermaid
 sequenceDiagram
     participant C as MCP Client
     participant S as MCP HTTP Server
     C->>S: POST /mcp initialize
-    S-->>C: InitializeResult + session ID nếu server cấp
+    S-->>C: InitializeResult + session ID if issued
     C->>S: POST /mcp notifications/initialized
-    S-->>C: HTTP acceptance theo transport
+    S-->>C: HTTP acceptance per transport
     C->>S: POST /mcp tools/list
-    S-->>C: JSON-RPC result (JSON hoặc SSE)
+    S-->>C: JSON-RPC result (JSON or SSE)
     C->>S: POST /mcp tools/call
-    S-->>C: CallToolResult (JSON hoặc SSE)
+    S-->>C: CallToolResult (JSON or SSE)
 ```
 
-### Initialize request minh họa
+### Illustrative Initialize Request
 
 ```json
 {
@@ -708,9 +708,9 @@ sequenceDiagram
 }
 ```
 
-`2025-06-18` là một version MCP đã được dùng trong các triển khai; **không đảm bảo server mới hỗ trợ đúng version này**, cần dựa trên client SDK và negotiation của bản được chọn. Trong tài liệu sau này có thể có các revision với lifecycle khác; bài tập này dùng đúng **Streamable HTTP** cần `initialize`, không đánh tráo một protocol khác.
+`2025-06-18` is an MCP version used in implementations; **there is no guarantee every new server supports this exact version**—rely on your client SDK and version negotiation. Newer revisions may introduce different lifecycles; this exercise specifically uses **Streamable HTTP** requiring `initialize`, without swapping in another protocol.
 
-### Một HTTP request minh họa
+### Illustrative HTTP Request
 
 ```http
 POST /mcp HTTP/1.1
@@ -721,115 +721,115 @@ Accept: application/json, text/event-stream
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test-client","version":"1.0"}}}
 ```
 
-Các requests tiếp theo có thể cần `Mcp-Session-Id` nếu server cấp và `MCP-Protocol-Version` theo transport/version; **không tự bịa giá trị của header**. Để kiểm kết nối thật, ưu tiên MCP Inspector hoặc MCP SDK client quản lý session, notification và JSON/SSE response.
+Subsequent requests may require `Mcp-Session-Id` (if issued by the server) and `MCP-Protocol-Version` per transport/version; **never invent header values**. For real connection testing, prefer MCP Inspector or an MCP SDK client that handles sessions, notifications, and JSON/SSE responses.
 
-### Thử thủ công bằng curl có giới hạn
+### Limits of Manual Testing with `curl`
 
 ```bash
-# Chỉ cho localhost lab, để xem HTTP headers/response.
+# Localhost lab only, to inspect HTTP headers/responses.
 curl -isS -X POST "http://127.0.0.1:8081/mcp" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl-lab","version":"1.0"}}}'
 ```
 
-`curl` không tự hoàn tất toàn bộ MCP lifecycle. Đừng gửi ngay `tools/call` bằng một POST mới rồi kết luận server lỗi nếu nó thiếu `notifications/initialized`, session ID, protocol header hoặc authentication. Với endpoint HTTPS và auth, dùng credential test qua kênh an toàn, **không đặt token trong shell history hoặc URL query**.
+`curl` does not complete the full MCP lifecycle on its own. Never fire a bare `tools/call` POST and blame the server when you skipped `notifications/initialized`, session IDs, protocol headers, or authentication. Against HTTPS auth endpoints, pass test credentials safely—**never put tokens in shell history or URL queries**.
 
-## 15. Session: thay đổi lớn nhất dễ bị bỏ qua
+## 15. Sessions: The Biggest Change Most Easily Overlooked
 
-Một client chạy STDIO có thể tương ứng một child process riêng; khi dùng HTTP, nhiều users và cả host instances có thể dùng **cùng server và cùng client connection**.
+A STDIO client often maps to a dedicated child process; over HTTP, multiple users and even multiple host instances can share **the same server and the same client connection**.
 
-### Session ID không phải identity của người dùng
+### A Session ID Is Not a User Identity
 
-`Mcp-Session-Id` nếu được server cấp dùng quản lý vòng đời protocol. Nó không phải OAuth token và không thay authorization. Một request của Alice và một request của Bob không tự tách biệt chỉ vì có cùng `McpSyncClient` bean.
+`Mcp-Session-Id`, when issued by the server, manages protocol lifecycle. It is not an OAuth token and never replaces authorization. A request from Alice and a request from Bob are not isolated merely by sharing one `McpSyncClient` bean.
 
-### Rủi ro shared client auto-configuration
+### Risks of Shared Client Auto-Configuration
 
-Trong các release Spring AI MCP Client được tài liệu hóa, MCP clients tự cấu hình thường là **application-scoped singletons**. Mỗi connection tạo một client/session dùng chung các requests; `initialize` và `tools/list` thường diễn ra một lần dưới identity có lúc kết nối, còn các users sau có thể dùng chung catalog/session.
+In documented Spring AI MCP Client releases, auto-configured MCP clients are typically **application-scoped singletons**. Each connection creates one client/session shared across requests; `initialize` and `tools/list` run once under the connection-time identity, while subsequent users share that catalog and session.
 
-**Hệ quả cần kiểm:**
+**Consequences to inspect:**
 
-- Nếu tool catalog được lọc theo user, discovery một lần có thể cache danh sách của user đầu.
-- Nếu server lưu state theo session (working directory, subscriptions, contextual cache), Alice và Bob có thể chia sẻ state.
-- Sampling/elicitation/notifications từ server trên session chung có thể không có attribution cho một end user.
-- Nếu scope/tenant được suy từ session thay vì từ **mỗi request đã xác thực**, có nguy cơ cross-tenant leak.
-- Nếu client dùng service token, MCP Server chỉ thấy workload identity, không tự biết người dùng chat thật.
+- If tool catalogs are user-filtered, one-time discovery caches the first user's catalog.
+- If the server stores per-session state (working directory, subscriptions, contextual caches), Alice and Bob may share state.
+- Server-initiated sampling/elicitation/notifications on a shared session may lack attribution to a specific end user.
+- If scope/tenant is inferred from session instead of **each authenticated request**, cross-tenant leaks occur.
+- If the client uses a service token, the MCP Server sees only workload identity, not the real chat user.
 
-### Hai chiến lược an toàn
+### Two Safe Strategies
 
-**A. Dùng một client/session chung** chỉ khi server **không giữ state nhạy cảm theo session**, catalog không tùy biến theo user và mỗi tool/resource request được kiểm authorization theo principal đáng tin. Nếu dùng service identity, backend/policy phải bảo đảm không vượt quyền người dùng.
+**A. Share one client/session** only when the server **holds no sensitive per-session state**, catalogs are user-agnostic, and every tool/resource request enforces authorization against a trusted per-request principal. When using a service identity, backend/policy must ensure user permissions are never exceeded.
 
-**B. Dùng client/session riêng cho từng principal/tenant** khi server có user-specific discovery, user-specific session state hoặc server-initiated interactions cần attribution. Khi đó cần programmatic client lifecycle/pooling phù hợp và đóng session đúng, thay vì giả định auto-configured singleton tự tạo user sessions.
+**B. Use separate clients/sessions per principal/tenant** when the server maintains user-specific discovery, user-specific session state, or attributed server-initiated interactions. Manage client lifecycles/pooling and session closure explicitly instead of assuming an auto-configured singleton creates per-user sessions.
 
-Tuyệt đối **không dùng `Mcp-Session-Id`, `traceId` hoặc connection object làm bằng chứng user đã được xác thực**.
+**Never use `Mcp-Session-Id`, `traceId`, or a connection object as proof a user is authenticated.**
 
-## 16. Bảo vệ HTTP endpoint: từ local process sang network resource
+## 16. Securing the HTTP Endpoint: From Local Process to Network Resource
 
-Đây là thay đổi có rủi ro cao. Một MCP Server STDIO không có inbound HTTP endpoint; sau migration, **mọi client có đường mạng đến `/mcp` có thể cố gửi `tools/call`**.
+This is the highest-risk change. A STDIO MCP Server has no inbound HTTP endpoint; post-migration, **any client with network reachability to `/mcp` can attempt `tools/call`**.
 
-### Phải thiết lập security boundary
+### Mandatory Security Boundaries
 
-- **TLS/HTTPS** ở kênh mạng (mTLS khi kiến trúc yêu cầu).
-- **Authentication** (thường OAuth-based với protected resource) trước khi chạy MCP handler.
-- **Authorization** theo scope/tool/object/tenant, kể cả sau khi đã initialize.
-- **Origin validation**/chống DNS rebinding đối với endpoint có thể bị browser/lokal attack truy cập.
-- **CORS** chỉ cho origins thực sự được phép; không coi CORS là authentication.
-- Giới hạn request body, JSON depth, timeouts, rate limits và concurrent requests.
-- Chặn network exposure không cần thiết; localhost chỉ là lab, không là bảo đảm tuyệt đối.
-- Không log raw `Authorization`, cookies, tokens, query strings hay tool results.
-- Chống SSRF và network egress ngoài allowlist ở tool/backend.
+- **TLS/HTTPS** on the transport channel (mTLS when architecture requires).
+- **Authentication** (commonly OAuth-based protected resource) before any MCP handler runs.
+- **Authorization** by scope, tool, object, and tenant—even after `initialize`.
+- **`Origin` validation** / DNS rebinding defense on endpoints reachable locally or via browsers.
+- **CORS** restricted strictly to allowed origins; never mistake CORS for authentication.
+- Request body limits, JSON depth limits, timeouts, rate limits, and concurrency caps.
+- Block unnecessary network exposure; localhost is a lab convenience, not a complete safeguard.
+- Never log raw `Authorization` headers, cookies, tokens, query strings, or tool results.
+- Enforce SSRF and egress allowlist protections in tools and backends.
 
-**Quan trọng:** Spring AI MCP Server starters không mặc nhiên đặt mọi authentication/authorization vào endpoint theo ý định nghiệp vụ. Cần cấu hình Spring Security hoặc gateway được phê duyệt và test bằng request **không có token** để chứng minh handler không chạy.
+**Important:** Spring AI MCP Server starters do not automatically wire your business authentication/authorization onto the endpoint. Configure Spring Security or an approved gateway, and test with **unauthenticated requests** to verify handlers never run.
 
-### Ma trận quyền mô phỏng
+### Simulated Permission Matrix
 
 | Caller | `get_order_status` | `cancel_order` | `resources/read` |
 | --- | --- | --- | --- |
-| Alice, tenant-a, `orders.read` | Chỉ order tenant-a | Từ chối nếu không `orders.cancel` và approval | Chỉ tài liệu thuộc quyền |
-| Alice, thêm `orders.cancel` và approval | Cho phép | Cho phép theo status/idempotency | Theo policy |
-| Bob, tenant-b | Chỉ order tenant-b | Theo quyền riêng của Bob | Theo policy |
-| Anonymous/no token | Từ chối theo HTTP auth policy | Từ chối | Không lộ nội dung nội bộ |
-| Token sai audience/issuer | Từ chối | Từ chối | Từ chối |
+| Alice, `tenant-a`, `orders.read` | `tenant-a` orders only | Denied without `orders.cancel` and approval | Authorized docs only |
+| Alice, plus `orders.cancel` & approval | Allowed | Allowed per status/idempotency | Per policy |
+| Bob, `tenant-b` | `tenant-b` orders only | Per Bob's permissions | Per policy |
+| Anonymous / no token | Rejected per HTTP auth policy | Rejected | Zero internal content leaked |
+| Token wrong audience/issuer | Rejected | Rejected | Rejected |
 
-**Không truyền `userId`, `tenantId` hoặc `isAdmin=true` trong tool arguments rồi coi đó là quyền.** Dùng danh tính từ security context và kiểm ownership của từng order.
+**Never pass `userId`, `tenantId`, or `isAdmin=true` in tool arguments and treat them as authority.** Derive identity from security context and verify per-order ownership.
 
-### OAuth inbound và backend credential khác nhau
+### Inbound OAuth and Backend Credentials Differ
 
-`support-host` → `orders-mcp` dùng token được cấp cho **MCP resource**, không phải token của model provider. `orders-mcp` → `orders-backend` dùng một credential/workload identity riêng hoặc delegation/token exchange được AS hỗ trợ. **Không passthrough token với audience khác** chỉ vì server đang thiếu cấu hình.
+`support-host` -> `orders-mcp` uses a token issued for the **MCP resource**, not the model provider key. `orders-mcp` -> `orders-backend` uses a separate workload credential or authorization-server-backed delegation/token exchange. **Never pass through a mismatched-audience token** just because a server lacks proper config.
 
-## 17. Giữ nguyên quyền ở tools, resources và prompts
+## 17. Preserving Permissions Across Tools, Resources, and Prompts
 
-### Tool chỉ đọc
+### Read-Only Tools
 
-Khi `get_order_status` chuyển từ STDIO sang HTTP, thêm nhiều nguồn request hơn. MCP Server phải kiểm caller/tenant **trong mỗi lần gọi**.
+Moving `get_order_status` from STDIO to HTTP opens it to broader request sources. The MCP Server must verify caller/tenant **on every invocation**.
 
-### Tool ghi
+### Write Tools
 
-`cancel_order` cần ít nhất:
+`cancel_order` requires at least:
 
-- Principal đã được xác thực.
-- Scope/role phù hợp và object ownership.
-- User confirmation/action intent hợp lệ ở host.
-- Business state preconditions; không cho hủy đơn đã giao.
-- Idempotency key ổn định giữa retry.
-- Receipt/unique constraint hoặc backend deduplication.
-- Audit an toàn, không ghi raw PII/token.
+- Authenticated principal.
+- Appropriate scope/role and object ownership.
+- Valid user confirmation / action intent from the host.
+- Business state preconditions (never cancel an already shipped order).
+- Stable idempotency key across retries.
+- Receipt / unique constraint or backend deduplication.
+- Safe auditing without raw PII or tokens.
 
-### Resource
+### Resources
 
-`kb://shipping/policy/vi` là một URI tài liệu. Khi chuyển HTTP, đừng để client bất kỳ đọc resource nội bộ chỉ vì `resources/read` là một method có thể liệt kê.
+`kb://shipping/policy/vi` is a document URI. After moving to HTTP, ensure arbitrary clients cannot read internal resources simply because `resources/read` is discoverable.
 
-### Prompt
+### Prompts
 
-`prompts/get` trả mẫu messages, có thể chứa nội dung nhạy cảm. Kết quả prompt không tự trở thành `system` instruction của host. Server cần kiểm quyền đối với prompt templates và dữ liệu dùng để render.
+`prompts/get` returns message templates that may include sensitive data. Returned prompts never become host `system` instructions automatically. Servers must enforce authorization on prompt templates and any data rendered into them.
 
-### Sampling / elicitation
+### Sampling and Elicitation
 
-Nếu một server có thể gửi request từ server tới client, shared HTTP session tạo khó khăn attribution cho user. Chỉ bật capability khi client/host có cơ chế quyền, rate limits và xác định đúng ngữ cảnh. Không assume Inspector hay Spring AI release nào cũng hỗ trợ mọi optional feature.
+If a server can send server-to-client requests, shared HTTP sessions complicate user attribution. Enable these capabilities only when client/host enforce permissions, rate limits, and accurate context attribution. Never assume every Inspector or Spring AI release supports every optional capability.
 
-## 18. Giữ hợp đồng content và structuredContent
+## 18. Preserving `content` and `structuredContent` Contracts
 
-Một tool result có thể có text content hoặc structured content khi release hỗ trợ:
+A tool result may carry text content or structured content where supported by the release:
 
 ```json
 {
@@ -839,7 +839,7 @@ Một tool result có thể có text content hoặc structured content khi relea
     "content": [
       {
         "type": "text",
-        "text": "Đơn ORD-1001 đang vận chuyển."
+        "text": "Order ORD-1001 is in transit."
       }
     ],
     "structuredContent": {
@@ -852,7 +852,7 @@ Một tool result có thể có text content hoặc structured content khi relea
 }
 ```
 
-Chuyển transport không cho phép thay `structuredContent` thành:
+Transport migration must never mutate `structuredContent` into:
 
 ```json
 {
@@ -860,76 +860,76 @@ Chuyển transport không cho phép thay `structuredContent` thành:
 }
 ```
 
-nếu hợp đồng trước yêu cầu một **JSON object**. Hai cấu trúc khác nhau; client cũ có thể fail.
+when the prior contract specified a **JSON object**. The two shapes differ and will break existing clients.
 
-### Kiểm thêm
+### Additional Checks
 
-- Unicode tiếng Việt và emoji không bị lỗi UTF-8 khi qua HTTP/proxy.
-- `updatedAt` giữ ý nghĩa `Instant`/offset/timezone.
-- Nested object/arrays giữ JSON type.
-- Không chép raw entity chứa PII vào result mới.
-- `isError=true` không bị coi là thành công vì HTTP status 200.
-- JSON-RPC `error` khác với tool business error trong `CallToolResult`.
-- Nhiều content blocks không tự bị cắt còn block đầu tiên.
-- Result lớn/binary MIME có giới hạn phù hợp và policy.
+- Vietnamese Unicode and emoji survive HTTP/proxy transit without UTF-8 corruption.
+- `updatedAt` preserves `Instant`/offset/timezone semantics.
+- Nested objects and arrays retain exact JSON types.
+- Raw entities containing PII are never copied into new results.
+- `isError=true` is never treated as success merely because HTTP returned 200.
+- JSON-RPC `error` remains distinct from business tool errors inside `CallToolResult`.
+- Multiple content blocks are not truncated to only the first block.
+- Large results and binary MIME payloads obey size caps and policies.
 
-## 19. Chẩn đoán `initialize`, `tools/list` và tool calls qua Inspector
+## 19. Diagnosing `initialize`, `tools/list`, and Tool Calls with Inspector
 
-**MCP Inspector** rất hữu ích khi chưa cần model tham gia. Trong môi trường test, chọn Streamable HTTP, trỏ tới `http://127.0.0.1:8081/mcp` hoặc URL HTTPS đã có auth.
+**MCP Inspector** is invaluable before involving a live model. In test environments, pick Streamable HTTP and point to `http://127.0.0.1:8081/mcp` or an authenticated HTTPS URL.
 
-### Trình tự kiểm
+### Inspection Sequence
 
 ```text
-1. Connect qua Streamable HTTP
-2. Xem initialize protocol version và serverInfo
-3. Xem server capabilities
-4. tools/list → kiểm get_order_status, cancel_order
-5. tools/call(get_order_status, ORD-1001) → kiểm dữ liệu an toàn
-6. tools/call với orderId thiếu/sai type → validation error
-7. resources/list, resources/read nếu có capability
-8. prompts/list, prompts/get nếu có capability
+1. Connect over Streamable HTTP
+2. Inspect initialize protocol version and serverInfo
+3. Inspect server capabilities
+4. tools/list -> verify get_order_status, cancel_order
+5. tools/call(get_order_status, ORD-1001) -> verify safe data
+6. tools/call with missing/wrong-type orderId -> validation error
+7. resources/list, resources/read if capability advertised
+8. prompts/list, prompts/get if capability advertised
 9. Auth negative tests (no token, bad token, wrong scope)
-10. Timeout/disconnect/reconnect (trên sandbox)
+10. Timeout/disconnect/reconnect (on sandbox)
 ```
 
-Nếu Inspector không thể connect:
+If Inspector cannot connect:
 
-- Kiểm server process còn chạy không.
-- Kiểm endpoint/port/HTTPS certificate.
-- Kiểm chọn đúng transport Streamable HTTP, không phải SSE legacy.
-- Kiểm HTTP 401/403, Content-Type/Accept, Origin.
-- Kiểm `initialize`/protocol compatibility, session header.
-- Xem logs **đã che** từ server/gateway; không dump raw token.
-- Chưa cần sửa ChatClient nếu Inspector chưa qua handshake.
+- Check whether the server process is running.
+- Check endpoint, port, and HTTPS certificates.
+- Verify Streamable HTTP transport is selected rather than legacy SSE.
+- Check HTTP 401/403, `Content-Type`/`Accept`, and `Origin`.
+- Check `initialize` protocol compatibility and session headers.
+- Inspect **redacted** server/gateway logs; never dump raw tokens.
+- Hold off modifying `ChatClient` until Inspector completes the handshake.
 
-Nếu Inspector PASS mà ChatClient FAIL, chuyển sang kiểm client config, tool callback, alias, model và credential/session boundary.
+If Inspector PASSES yet `ChatClient` FAILS, inspect client config, tool callbacks, aliases, model behavior, and credential/session boundaries.
 
-## 20. Lỗi HTTP và JSON-RPC: phân loại trước khi retry
+## 20. HTTP and JSON-RPC Errors: Classify Before Retrying
 
-| Quan sát | Lớp lỗi khả dĩ | Phản ứng |
+| Observation | Probable Error Layer | Action |
 | --- | --- | --- |
-| Connection refused/TLS handshake fail | Network/TLS | Kiểm service/CA/route; chưa có MCP result. |
-| HTTP 404 | Endpoint sai hoặc session không tồn tại theo ngữ nghĩa transport. | Kiểm URL, session lifecycle, reinitialize khi phù hợp. |
-| HTTP 405 | Method không được hỗ trợ, ví dụ GET SSE chưa bật. | Kiểm transport/method; không coi tool handler lỗi. |
-| HTTP 401 | Thiếu/invalid token. | Refresh/reauthorize đúng flow; không bypass. |
-| HTTP 403 | Token thiếu quyền/policy deny. | Không tự chuyển sang credential rộng hơn. |
-| HTTP 406 | Accept negotiation không phù hợp. | Kiểm Accept/transport compatibility. |
-| HTTP 415 | Content-Type không phù hợp. | Gửi JSON body và đúng headers. |
-| HTTP 429/503 | Rate limiting/backpressure. | Retry có giới hạn nếu an toàn, backoff/jitter. |
-| HTTP 200 + `isError=true` | Tool business failed. | Không báo thành công; đọc mã lỗi nghiệp vụ. |
-| JSON-RPC `error` | Protocol/dispatch/params error. | Sửa schema/method/capabilities. |
-| SSE stream đóng | Transport/connection lifecycle. | Outcome có thể UNKNOWN nếu tool đã chạy. |
-| HTTP 202 cho notification | Transport đã chấp nhận notification. | Không coi đó là result của `tools/call`. |
+| Connection refused / TLS handshake failure | Network/TLS | Check service/CA/route; no MCP result exists. |
+| HTTP 404 | Wrong endpoint or expired session per transport semantics | Check URL, session lifecycle, re-initialize if appropriate. |
+| HTTP 405 | Unsupported HTTP method, e.g., GET SSE disabled | Check transport/method; do not blame tool handler. |
+| HTTP 401 | Missing/invalid token | Refresh/reauthorize per flow; never bypass. |
+| HTTP 403 | Insufficient scope / policy denial | Never escalate to a broader credential. |
+| HTTP 406 | `Accept` negotiation mismatch | Check `Accept` and transport compatibility. |
+| HTTP 415 | Wrong `Content-Type` | Send JSON body with proper headers. |
+| HTTP 429/503 | Rate limiting / backpressure | Bounded retries if safe, with backoff/jitter. |
+| HTTP 200 + `isError=true` | Tool business failure | Never report success; read business error code. |
+| JSON-RPC `error` | Protocol/dispatch/params error | Fix schema, method, or capabilities. |
+| SSE stream closes | Transport/connection lifecycle | Outcome may be `UNKNOWN` if tool already started. |
+| HTTP 202 for notification | Transport accepted notification | Never treat as a `tools/call` result. |
 
-Các mã HTTP là **gợi ý chẩn đoán**, kết quả cụ thể phụ thuộc gateway, server/transport version và cấu hình. Một client MCP thực cần giải mã **JSON-RPC result/error**, không chỉ HTTP status.
+These HTTP codes are **diagnostic hints**; exact responses depend on gateway, server/transport version, and config. A proper MCP client decodes **JSON-RPC results/errors**, not HTTP status codes alone.
 
-### Không retry tool ghi vô điều kiện
+### Never Retrying Write Tools Unconditionally
 
-Với tool đọc, retry có deadline/backoff có thể hợp lý. Với tool ghi, nếu request đã tới server và response mất, **không biết effect đã commit hay chưa**. Cần idempotency receipt hoặc status inquiry.
+For read tools, bounded retries with deadlines and backoff are reasonable. For write tools, once a request reaches the server and the response drops, **you do not know whether the side effect committed**. Require an idempotency receipt or status lookup.
 
-## 21. Thực hành idempotency khi mạng không ổn định
+## 21. Practicing Idempotency Over Unreliable Networks
 
-Tình huống cần chứng minh:
+Scenario to prove:
 
 ```mermaid
 sequenceDiagram
@@ -937,67 +937,67 @@ sequenceDiagram
     participant C as MCP Client HTTP
     participant S as orders-mcp
     participant D as orders-backend
-    H->>H: Xác nhận ý định hủy + tạo key K
+    H->>H: Confirm cancel intent + generate key K
     H->>C: cancel_order(key=K)
     C->>S: tools/call id=21, key=K
-    S->>D: Transaction hủy + receipt K
+    S->>D: Cancel transaction + receipt K
     D-->>S: COMMIT
-    Note over S,C: Response bị mất sau commit
+    Note over S,C: Response lost after commit
     C--xH: Timeout / UNKNOWN
-    H->>C: Retry cùng payload, cùng key K
+    H->>C: Retry same payload, same key K
     C->>S: tools/call id=22, key=K
-    S->>D: Đọc receipt K, KHÔNG hủy lại
-    D-->>S: Outcome trước đó
+    S->>D: Read receipt K, DO NOT cancel again
+    D-->>S: Prior outcome
     S-->>H: Safe result
 ```
 
-`idempotencyKey` trong ví dụ là tham số **do ứng dụng quy định trong tool contract**, không phải một trường chuẩn được MCP đảm bảo cho mọi tools.
+Here `idempotencyKey` is an **application-defined parameter in the tool contract**, not a standard field guaranteed by MCP for every tool.
 
-### Ba bất biến
+### Three Invariants
 
-1. **Một action intent đã được duyệt → một key ổn định**, không sinh key mới khi HTTP reconnect.
-2. **Cùng key nhưng payload/actor/tenant khác → conflict/deny**, không ghi thêm effect.
-3. **Backend business invariants** vẫn cần tồn tại ngay cả khi hai actions khác keys cùng yêu cầu hủy một order.
+1. **One approved action intent -> one stable key**, never minting a fresh key on HTTP reconnect.
+2. **Same key with different payload/actor/tenant -> conflict/deny**, zero extra effects written.
+3. **Backend business invariants** must hold even if two different keys both try to cancel the same order.
 
-Nếu backend gọi payment/email provider ngoài transaction, cần thêm **downstream idempotency/outbox/reconciliation**, không hứa exactly-once chỉ bằng receipt local.
+If the backend calls external payment or email providers outside the DB transaction, add **downstream idempotency, outbox, and reconciliation**—never promise exactly-once from a local receipt alone.
 
-### Test cần đếm effect thực
+### Tests Must Count Real Side Effects
 
-Hai responses đều ghi “đã hủy” **chưa đủ**. Kiểm database audit/order state transitions, event publish, email/refund count và command receipt.
+Two responses both saying "cancelled" are **not enough**. Assert database audit rows, order state transitions, published events, email/refund counts, and command receipts.
 
-## 22. HTTP deployment và reverse proxy: nơi migration dễ thất bại
+## 22. HTTP Deployment and Reverse Proxies: Where Migrations Fail
 
-Khi chạy sau gateway hoặc Ingress:
+When running behind a gateway or Ingress:
 
-- Forward `/mcp` tới đúng backend, không strip/double-add context path.
-- TLS termination/forwarded headers được cấu hình đáng tin.
-- Proxy hỗ trợ **HTTP response streaming/SSE** nếu server có thể trả SSE.
-- Tắt/bớt proxy buffering ở những routes cần streaming theo config đã duyệt.
-- Idle/read/write timeouts phù hợp với request timeout của MCP client/server và long-running calls.
-- Không log raw Authorization/session headers hoặc SSE data.
-- Giới hạn max request body và concurrent connections.
-- Chỉ trust `X-Forwarded-*`/`Forwarded` từ trusted proxy, không từ mọi client.
-- Kiểm origin/rebinding policy, CORS/browser access.
-- Kiểm retries của gateway: **không tự động replay POST tool ghi** một cách thiếu idempotency.
+- Route `/mcp` cleanly to the backend without stripping or doubling context paths.
+- Configure TLS termination and forwarded headers reliably.
+- Ensure the proxy supports **HTTP response streaming / SSE** if the server can return SSE.
+- Disable or tune proxy buffering on streaming routes per approved config.
+- Align idle/read/write timeouts with MCP client/server timeouts and long-running calls.
+- Never log raw `Authorization` headers, session headers, or SSE payloads.
+- Cap maximum request body size and concurrent connections.
+- Trust `X-Forwarded-*`/`Forwarded` headers only from trusted proxies, never arbitrary clients.
+- Enforce origin/DNS-rebinding policies, CORS, and browser protections.
+- Audit gateway retries: **never auto-replay `POST` write tools** without idempotency.
 
-**Sai lầm nguy hiểm:** gateway retry một `POST /mcp` sau timeout và host cũng retry. Dù ChatClient chỉ đề xuất tool một lần, hệ thống có thể thực thi nhiều lần nếu backend không chống lặp.
+**Dangerous pitfall:** the gateway auto-retries a timed-out `POST /mcp` and the host also retries. Even though `ChatClient` proposed the tool once, the system can execute it multiple times unless the backend deduplicates.
 
-### Session và nhiều server replicas
+### Sessions Across Multiple Server Replicas
 
-Trong triển khai `STREAMABLE` có stateful MCP sessions:
+In `STREAMABLE` deployments using stateful MCP sessions:
 
-- Session có thể gắn với một instance nếu state lưu trong memory.
-- Load balancer có thể chuyển request tiếp theo sang pod không biết session.
-- Rolling restart cắt một SSE stream và làm client reconnect.
-- Có thể cần sticky routing hoặc state store theo thiết kế SDK; **không giả định cứ hai replicas là hoạt động**.
-- Token phải được kiểm cho từng request theo policy, session ID không thay principal.
-- Cần test session terminate/expiry, 404, client reinitialize và cleanup.
+- Session state held in memory binds to a single instance.
+- Load balancers may route subsequent requests to a pod lacking that session.
+- Rolling restarts cut SSE streams and force client reconnects.
+- Sticky routing or a shared session store may be required per SDK design—**never assume two replicas work automatically**.
+- Validate tokens on every request per policy; session IDs never replace principals.
+- Test session termination/expiry, HTTP 404 handling, client re-initialization, and cleanup.
 
-Nếu thực sự muốn stateless, hãy đánh giá **`STATELESS` như một migration khác**, không tự đổi mode giữa bài tập mà không chạy lại contract/lifecycle tests.
+If you want true statelessness, evaluate **`STATELESS` as a distinct migration**—never flip modes mid-exercise without re-running contract and lifecycle tests.
 
-## 23. Triển khai container tối thiểu cho HTTP server
+## 23. Minimal Container Deployment for the HTTP Server
 
-Một Dockerfile minh họa:
+Illustrative Dockerfile:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -1011,9 +1011,9 @@ EXPOSE 8081
 ENTRYPOINT ["java", "-jar", "/app/server.jar", "--spring.profiles.active=streamable"]
 ```
 
-**Giới hạn:** image tag chưa pin digest, chưa cấu hình sandbox/runtime; cần security scan, SBOM, read-only filesystem, temp mount, seccomp/capability drop và secret injection theo môi trường production. Không dùng `ARG`/`ENV` trong Dockerfile để lưu real API keys.
+**Limitations:** image tag is not digest-pinned and runtime hardening is minimal; production requires security scans, SBOMs, read-only root filesystems, temp mounts, seccomp/capability drops, and runtime secret injection. Never bake real API keys into `ARG` or `ENV` in a Dockerfile.
 
-### Deployment mẫu rút gọn
+### Abbreviated Deployment Manifest
 
 ```yaml
 apiVersion: apps/v1
@@ -1062,190 +1062,190 @@ spec:
             medium: Memory
 ```
 
-**Đây không phải manifest deploy được nguyên trạng trong mọi cluster.** `/actuator/health/readiness` phải được bật theo cấu hình Actuator/Spring Boot thực tế; image và namespace/Service/Ingress/TLS/auth/network policy/secrets còn thiếu. Hai replicas chỉ an toàn khi bạn đã xử lý **session routing/state**.
+**This is not a drop-in production manifest for every cluster.** `/actuator/health/readiness` must be enabled per your Actuator/Spring Boot config; image digests, namespaces, Services, Ingress, TLS, auth, network policies, and secrets are omitted. Running two replicas is safe only once **session routing/state** is addressed.
 
-### Secrets và quyền OS
+### Secrets and OS Privileges
 
-- HTTP server có **service account/workload identity riêng**.
-- Backend credentials lấy từ secret manager hoặc mount chỉ đọc, không từ prompts/tools.
-- Host model provider key không được chuyển sang MCP Server.
-- Egress từ orders-mcp chỉ tới backend, identity provider/JWKS và telemetry cần thiết.
-- Không mount Docker socket, host filesystem hay Kubernetes API token nếu không cần.
+- Give the HTTP server its own **service account / workload identity**.
+- Load backend credentials from a secret manager or read-only mount—never from prompts or tools.
+- Never copy the host's model provider API key to the MCP Server.
+- Restrict egress from `orders-mcp` strictly to the backend, identity provider/JWKS, and required telemetry.
+- Never mount Docker sockets, host filesystems, or unneeded Kubernetes API tokens.
 
-## 24. Các bước triển khai thực hành theo từng checkpoint
+## 24. Checkpoint-by-Checkpoint Migration Execution
 
-### Checkpoint A — Baseline hoạt động
+### Checkpoint A — Working Baseline
 
-1. Chạy `orders-backend` sandbox và nạp dữ liệu `ORD-1001`, `ORD-1002`, `ORD-2001`.
-2. Build `orders-mcp` STDIO và `support-host` với Spring AI BOM tương thích.
-3. Host `stdio.connections.orders-local` kết nối được.
-4. Ghi `tools/list` và test read/write với quyền đã cho.
-5. Lưu golden fixtures, latency và business effect count.
+1. Start sandbox `orders-backend` and seed `ORD-1001`, `ORD-1002`, and `ORD-2001`.
+2. Build STDIO `orders-mcp` and `support-host` with a compatible Spring AI BOM.
+3. Verify host `stdio.connections.orders-local` connects.
+4. Capture `tools/list` and test authorized read/write calls.
+5. Record golden fixtures, latency, and business effect counts.
 
-**PASS A:** STDIO tool call thành công; không có logs trên protocol stdout và không lộ secrets.
+**PASS A:** STDIO tool calls succeed with zero logs on protocol stdout and zero secret leaks.
 
-### Checkpoint B — HTTP Server độc lập
+### Checkpoint B — Standalone HTTP Server
 
-6. Thêm HTTP server starter đúng WebMVC/WebFlux và `protocol: STREAMABLE`.
-7. Loại/xử lý rõ các flags STDIO cũ trong profile HTTP.
-8. Khởi chạy server riêng trên `8081`.
-9. Bật auth boundary, Origin policy, rate limits và safe logging theo môi trường.
-10. Dùng Inspector/SDK test client `initialize`, khám phá catalog, gọi tool đọc.
+6. Add the WebMVC/WebFlux HTTP server starter and `protocol: STREAMABLE`.
+7. Remove or override legacy STDIO flags in the HTTP profile.
+8. Start the server independently on port `8081`.
+9. Enable auth boundaries, `Origin` policies, rate limits, and safe logging per environment.
+10. Use Inspector / SDK test client to run `initialize`, inspect catalog, and call read tool.
 
-**PASS B:** service phục vụ MCP thật qua `/mcp`; request trái quyền không chạy handler.
+**PASS B:** service serves real MCP over `/mcp`; unauthorized requests never reach handlers.
 
-### Checkpoint C — Host chuyển kết nối
+### Checkpoint C — Migrating Host Connection
 
-11. Xóa `orders-local` khỏi `stdio.connections` active.
-12. Thêm `orders-http` vào `streamable-http.connections`, đúng base URL và endpoint.
-13. Giữ `knowledge-mcp` STDIO nếu nó chưa phải đích migration.
-14. Bảo đảm host gắn credential đúng principal/resource.
-15. Quan sát số callbacks, alias/source mapping và model tool selection.
-16. Thử hỏi bằng `ChatClient` với fake/controlled model trước khi thử model thật.
+11. Remove `orders-local` from active `stdio.connections`.
+12. Add `orders-http` under `streamable-http.connections` with exact base URL and endpoint.
+13. Keep `knowledge-mcp` on STDIO if it is not part of this migration.
+14. Verify host attaches credentials matching the principal and resource.
+15. Inspect callback counts, alias/source mappings, and model tool selection.
+16. Test `ChatClient` queries with a fake/controlled model before a live model.
 
-**PASS C:** host chỉ có một route tới `orders-mcp` và tool result tới đúng model observation.
+**PASS C:** host maintains a single route to `orders-mcp` and feeds tool results cleanly into model observations.
 
-### Checkpoint D — Failure/security/performance
+### Checkpoint D — Failures, Security, and Performance
 
-17. Gọi input sai kiểu, thiếu field, wrong tenant.
-18. Thử token thiếu, hết hạn, sai audience và thiếu scope.
-19. Mô phỏng gateway/proxy timeout; không replay tool ghi thiếu key.
-20. Thử hai users/tenants qua shared HTTP client/session, xác minh cách ly.
-21. Mô phỏng server restart, reconnect và session expiry.
-22. So latency/CPU/memory và logs/traces không chứa PII/credentials.
+17. Test wrong types, missing fields, and cross-tenant orders.
+18. Test missing, expired, wrong-audience, and insufficient-scope tokens.
+19. Simulate gateway/proxy timeouts; never replay write tools without preserving the key.
+20. Run two users/tenants through a shared HTTP client/session and verify isolation.
+21. Simulate server restarts, reconnects, and session expiry.
+22. Compare latency/CPU/memory and confirm logs/traces contain zero PII or credentials.
 
-**PASS D:** không có cross-tenant leak, duplicate effects, unauthorized calls hoặc regression nghiêm trọng.
+**PASS D:** zero cross-tenant leaks, duplicate effects, unauthorized invocations, or severe regressions.
 
 ### Checkpoint E — Rollout
 
-23. Deploy canary với một phần traffic test hoặc synthetic read requests.
-24. Theo dõi metrics và contract checks.
-25. Chuyển traffic theo ngưỡng cho phép, giữ rollback path.
-26. Loại bỏ STDIO process/secret/entrypoint cũ **sau khi** chắc chắn không còn consumer.
+23. Deploy canary with a slice of test traffic or synthetic read probes.
+24. Monitor metrics and contract checks.
+25. Shift traffic within approved thresholds while preserving a rollback path.
+26. Decommission old STDIO processes, secrets, and entrypoints **only after** zero consumers remain.
 
-**PASS E:** có thể vận hành độc lập, theo dõi được lỗi và rollback nếu cần.
+**PASS E:** independently operable, monitored for failures, and cleanly reversible.
 
-## 25. Kiểm thử JSON Schema và tương thích catalog
+## 25. JSON Schema and Catalog Compatibility Testing
 
-Khi đổi transport, những thay đổi ngầm trong cách serialize hoặc đăng ký ToolCallback có thể làm catalog thay dù business code không đổi.
+When changing transports, subtle shifts in serialization or `ToolCallback` registration can alter the published catalog even though business code stayed untouched.
 
-| Trường | Baseline STDIO | Target HTTP | PASS? |
+| Field | STDIO Baseline | HTTP Target | PASS? |
 | --- | --- | --- | --- |
-| `get_order_status.name` | Tên cố định | Cùng tên | Bắt buộc |
-| `orderId.type` | `string` | `string` | Bắt buộc |
-| `orderId.required` | `true` | `true` | Bắt buộc |
-| `orderId.pattern` | `^ORD-[0-9]{1,12}$` | Cùng rule | Bắt buộc |
-| `cancel_order.reason` | String tùy chính sách | Không mất/đổi nghĩa | Bắt buộc |
-| `idempotencyKey` | Gắn với cùng action intent | Giữ nguyên qua retry | Bắt buộc |
-| Output status enum | `CONFIRMED/SHIPPED/...` | Cùng semantics | Bắt buộc |
-| `updatedAt` | ISO timestamp | Không tự đổi sang epoch sai đơn vị | Bắt buộc |
-| `content` | Content blocks hợp đồng | Không mất text | Theo contract |
-| `structuredContent` | Nếu hỗ trợ | Đúng JSON object schema | Theo contract |
-| Resource URI | `kb://shipping/policy/vi` | Không đổi vì HTTP path | Theo capability |
-| Prompt name/args | `explain_delivery_status` | Không đổi | Theo capability |
+| `get_order_status.name` | Fixed name | Same name | Required |
+| `orderId.type` | `string` | `string` | Required |
+| `orderId.required` | `true` | `true` | Required |
+| `orderId.pattern` | `^ORD-[0-9]{1,12}$` | Same rule | Required |
+| `cancel_order.reason` | Policy-bound string | Unchanged semantics | Required |
+| `idempotencyKey` | Bound to action intent | Preserved across retries | Required |
+| Output status enum | `CONFIRMED/SHIPPED/...` | Same semantics | Required |
+| `updatedAt` | ISO timestamp | Never silently converted to mismatched epoch units | Required |
+| `content` | Contract content blocks | No lost text | Per contract |
+| `structuredContent` | If supported | Valid JSON object schema | Per contract |
+| Resource URI | `kb://shipping/policy/vi` | Unchanged by HTTP path | Per capability |
+| Prompt name/args | `explain_delivery_status` | Unchanged | Per capability |
 
-**Không so raw JSON key order** khi điều đó không thuộc contract; dùng JSON structural equality và kiểm giá trị semantic. Với chữ ký/hash/idempotency fingerprint, quy tắc canonicalization lại phải công bố rõ.
+**Never assert raw JSON key ordering** unless required by contract; use structural JSON equality and semantic checks. For signatures, hashes, and idempotency fingerprints, document canonicalization rules explicitly.
 
-## 26. Ma trận kiểm thử tích hợp và lỗi toàn diện
+## 26. Comprehensive Integration and Failure Test Matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | STDIO baseline initialize | PASS trước chuyển đổi. |
-| T02 | HTTP server initialize | PASS với negotiated protocol. |
-| T03 | HTTP URL/endpoint sai | Lỗi 404/route có kiểm soát. |
-| T04 | Chọn SSE legacy thay Streamable HTTP | Không giả thành công, chỉ rõ transport mismatch. |
-| T05 | `tools/list` sau migration | Tool names/schema đúng baseline. |
-| T06 | Gọi `get_order_status` hợp lệ | Result đúng dữ liệu có quyền. |
-| T07 | Thiếu `orderId` | Validation error, không business call. |
-| T08 | `orderId` số thay string | Sai type bị từ chối theo schema policy. |
-| T09 | Unknown tool | Dispatch error, không chạy tool khác. |
-| T10 | `resources/read` có quyền | Đúng URI/MIME/UTF-8. |
-| T11 | Resource URL/URI ngoài quyền | Từ chối, không lộ content. |
-| T12 | `prompts/get` đủ tham số | Prompt messages đúng. |
-| T13 | Prompt thiếu required arg | Controlled error. |
-| T14 | `structuredContent` nested | Không double-encode. |
-| T15 | Unicode `Đà Nẵng 📦` | Không mất dấu/emoji. |
-| T16 | Timestamp có `+07:00` | Cùng instant/offset theo contract. |
-| T17 | HTTP request thiếu token | Không vào handler. |
-| T18 | Token hết hạn/sai issuer/audience | Từ chối, session không bypass. |
-| T19 | Scope read-only gọi `cancel_order` | Deny, không side effect. |
-| T20 | Order khác tenant | Không lộ thông tin. |
-| T21 | Hai users dùng chung MCP Client | Không trộn principal/catalog/private state. |
-| T22 | Session hết hạn / invalid ID | Reinitialize/recover theo protocol. |
-| T23 | Client reconnect sau server restart | No stale result, đúng lifecycle. |
-| T24 | SSE response bị proxy buffer/đóng | Client timeout/error rõ, không success giả. |
-| T25 | JSON-RPC error | Không nhầm `CallToolResult.isError`. |
-| T26 | HTTP 200 + `isError=true` | Host không tuyên bố tool thành công. |
-| T27 | HTTP Content-Type sai | Controlled error, không handler. |
-| T28 | Accept negotiation sai | Controlled error, không làm mất dữ liệu. |
-| T29 | Origin không được duyệt | Từ chối theo policy, không lộ endpoint. |
-| T30 | Rate limit/429 | Backoff có giới hạn, không bypass policy. |
-| T31 | Timeout sau commit hủy đơn | Retry cùng key, một effect. |
-| T32 | Hai requests cùng key đồng thời | Unique receipt ngăn effect lặp. |
-| T33 | Cùng key khác payload | Conflict, không effect mới. |
-| T34 | Gateway tự retry POST | Dedupe/idempotency vẫn bảo vệ. |
-| T35 | Không còn STDIO orders connection active | Không spawn child hoặc duplicate callback. |
-| T36 | `knowledge-mcp` STDIO vẫn chạy | Resource/prompt không regress. |
-| T37 | Fake model gọi tool | Callback route và tool observation đúng. |
-| T38 | Model không gọi tool | Chẩn đoán model/callback, không sửa server mù. |
-| T39 | Logs/traces với fake secret | Không chứa raw token, PII, tool result. |
-| T40 | Rollback HTTP → STDIO | Không lặp tool ghi, không hồi sinh secret đã revoke. |
+| T01 | STDIO baseline `initialize` | PASS before migration. |
+| T02 | HTTP server `initialize` | PASS with negotiated protocol. |
+| T03 | Wrong HTTP URL/endpoint | Controlled 404/routing error. |
+| T04 | Legacy SSE selected instead of Streamable HTTP | Never fakes success; reports transport mismatch. |
+| T05 | `tools/list` post-migration | Tool names/schemas match baseline. |
+| T06 | Valid `get_order_status` call | Returns authorized order data. |
+| T07 | Missing `orderId` | Validation error; zero business calls. |
+| T08 | Numeric `orderId` instead of string | Wrong type rejected per schema policy. |
+| T09 | Unknown tool | Dispatch error; never runs another tool. |
+| T10 | Authorized `resources/read` | Exact URI, MIME, and UTF-8 text. |
+| T11 | Unauthorized resource URL/URI | Denied; leaks zero content. |
+| T12 | `prompts/get` with all args | Valid prompt messages returned. |
+| T13 | Prompt missing required arg | Controlled error. |
+| T14 | Nested `structuredContent` | Zero double-encoding. |
+| T15 | Unicode `Đà Nẵng 📦` | Diacritics and emoji preserved intact. |
+| T16 | Timestamp with `+07:00` | Preserves instant/offset per contract. |
+| T17 | HTTP request missing token | Never reaches handler. |
+| T18 | Expired / wrong-issuer / wrong-audience token | Rejected; session never bypasses auth. |
+| T19 | Read-only scope calls `cancel_order` | Denied; zero side effects. |
+| T20 | Cross-tenant order | Zero information leaked. |
+| T21 | Two users share one MCP Client | Zero mixing of principals, catalogs, or private state. |
+| T22 | Expired session / invalid ID | Re-initializes/recovers per protocol. |
+| T23 | Client reconnects after server restart | Zero stale results; clean lifecycle. |
+| T24 | Proxy buffers or closes SSE response | Clear client timeout/error; no fake success. |
+| T25 | JSON-RPC error | Never confused with `CallToolResult.isError`. |
+| T26 | HTTP 200 + `isError=true` | Host never claims tool succeeded. |
+| T27 | Wrong HTTP `Content-Type` | Controlled error; handler never runs. |
+| T28 | Mismatched `Accept` negotiation | Controlled error; no silent data loss. |
+| T29 | Unapproved `Origin` | Rejected per policy without leaking endpoint. |
+| T30 | Rate limit / 429 | Bounded backoff; never bypasses policy. |
+| T31 | Timeout after order cancellation commit | Retry with same key produces one effect. |
+| T32 | Two concurrent requests with same key | Unique receipt blocks duplicate effect. |
+| T33 | Same key with different payload | Conflict; zero new effects. |
+| T34 | Gateway auto-retries POST | Deduplication/idempotency still protects. |
+| T35 | No legacy STDIO orders connection active | Zero spawned child processes or duplicate callbacks. |
+| T36 | `knowledge-mcp` STDIO remains active | Zero resource/prompt regressions. |
+| T37 | Fake model invokes tool | Exact callback routing and tool observation. |
+| T38 | Model skips tool call | Diagnose model/callback rather than hacking server. |
+| T39 | Logs/traces tested with fake secret | Zero raw tokens, PII, or tool results leaked. |
+| T40 | Rollback HTTP -> STDIO | Zero duplicate writes; revoked secrets stay revoked. |
 
-### Cách chấm kết quả kiểm thử
+### Scoring Test Results
 
-**PASS phải có bằng chứng**: tool result đã parse, số database updates, raw HTTP status (không kèm token), client trace ID, server log an toàn và các assertions. “ChatGPT trả lời nghe đúng” không đủ để chứng minh transport hoặc auth đúng.
+**PASS requires hard evidence**: parsed tool results, DB update counts, raw HTTP status (without tokens), client trace IDs, sanitized server logs, and explicit assertions. "The LLM answer sounded right" never proves transport or auth correctness.
 
-### Given/When/Then mẫu
+### Sample Given/When/Then
 
 ```text
-Given orders-mcp Streamable HTTP đã khởi chạy với auth
-And support-host dùng streamable-http.connections.orders-http
-And Alice có orders.read trên ORD-1001 tenant-a
+Given orders-mcp Streamable HTTP is running with auth
+And support-host uses streamable-http.connections.orders-http
+And Alice has orders.read on tenant-a ORD-1001
 
-When ChatClient nhận yêu cầu hỏi trạng thái đơn
-And fake model đề xuất get_order_status(ORD-1001)
-Then MCP Client gửi tools/call qua HTTP tới orders-mcp
-And server xác thực/kiểm tenant của Alice
-And result trả về giữ đúng JSON schema
-And host đưa tool observation an toàn cho model
-And không có STDIO child process orders-mcp mới
+When ChatClient receives an order status question
+And fake model proposes get_order_status(ORD-1001)
+Then MCP Client sends tools/call over HTTP to orders-mcp
+And server authenticates and checks Alice's tenant
+And returned result conforms to JSON schema
+And host passes safe tool observation to model
+And zero new orders-mcp STDIO child processes spawn
 
-When Bob thuộc tenant-b hỏi ORD-1001 của Alice
-Then server từ chối và không tiết lộ trạng thái đơn
+When Bob from tenant-b queries Alice's ORD-1001
+Then server denies without revealing order status
 
-When Alice xác nhận cancel_order và response mất sau commit
-Then host retry với cùng idempotency key
-And backend ghi nhận đúng một lần hủy
+When Alice confirms cancel_order and response drops after commit
+Then host retries with the identical idempotency key
+And backend records exactly one cancellation
 ```
 
-## 27. Hiệu năng trước và sau migration
+## 27. Performance Before and After Migration
 
-Streamable HTTP thay đổi đường đi; latency không còn chỉ là pipe local/JVM. Tăng thêm TLS, network hop, gateway, authentication, session management và serialization/framing. Bù lại, server có thể vận hành độc lập, chia sẻ tài nguyên và mở rộng có kiểm soát.
+Streamable HTTP changes the execution path; latency is no longer just a local pipe and JVM call. You add TLS, network hops, gateways, authentication, session management, and serialization/framing. In exchange, the server operates independently, shares resources, and scales under control.
 
-### Chỉ số cần so
+### Metrics to Compare
 
-| Metric | STDIO baseline | HTTP target |
+| Metric | STDIO Baseline | HTTP Target |
 | --- | --- | --- |
-| Startup/initialize latency | Process launch + handshake. | Network/TLS + handshake. |
+| Startup / initialize latency | Process spawn + handshake. | Network/TLS + handshake. |
 | `tools/list` latency | Local pipe + server. | HTTP/network + server. |
-| `tools/call` p50/p95/p99 | Local overhead. | Network/proxy/connection overhead. |
-| Error rates | Broken pipe/process crash. | HTTP errors/SSE/session failures. |
-| CPU/memory | Host + child process cùng máy. | Host/service ở các deployment riêng. |
-| Tool catalog refresh | Theo client lifecycle. | Theo client/session/cache. |
-| Concurrency | Process/pipe constraints. | Server worker pools, HTTP connections. |
-| Token usage/model cost | Tool catalog/model decisions. | Kiểm không thêm duplicate tools. |
-| Retry/duplicate effects | Local process failures. | Gateway/client retries, reconnect. |
-| Log privacy | stdout/stderr. | HTTP headers/gateway/collector. |
+| `tools/call` p50/p95/p99 | Local IPC overhead. | Network/proxy/connection overhead. |
+| Error rates | Broken pipes / process crashes. | HTTP errors / SSE / session failures. |
+| CPU / memory | Host + child on same host. | Host and service deployed separately. |
+| Tool catalog refresh | Tied to client lifecycle. | Tied to client/session/cache. |
+| Concurrency | Process/pipe bounds. | Server worker pools and HTTP connections. |
+| Token usage / model cost | Tool catalog / model choices. | Confirm no duplicate tools inflated prompts. |
+| Retry / duplicate effects | Local process failures. | Gateway/client retries and reconnects. |
+| Log privacy | stdout/stderr. | HTTP headers, gateway, log collectors. |
 
-**Không có kết luận mặc định HTTP nhanh hơn STDIO**. So cùng workload, sample size, caller, backend, JDK, model stub và dữ liệu để phân tích đúng. Với ChatClient end-to-end, tách model latency ra khỏi MCP latency.
+**Never assume HTTP is faster than STDIO by default.** Compare identical workloads, sample sizes, callers, backends, JDKs, model stubs, and datasets. For end-to-end `ChatClient` runs, isolate model latency from MCP latency.
 
-### Điều chỉnh timeout có kỷ luật
+### Disciplined Timeout Tuning
 
-Nếu client timeout 20 giây, server 30 giây, gateway 15 giây, thì gateway có thể đóng trước cả hai. Cần chọn **overall deadline budget**, connect/read timeout, retry policy và streaming idle timeout nhất quán. Không nâng timeout vô hạn để che lỗi.
+If client timeout is 20s, server is 30s, and gateway is 15s, the gateway will cut off both. Establish a consistent **overall deadline budget**, connect/read timeouts, retry policies, and streaming idle timeouts. Never crank timeouts to infinity to hide failures.
 
-## 28. Vận hành và quan sát sau chuyển đổi
+## 28. Operations and Observability Post-Migration
 
-Định nghĩa các log events an toàn:
+Define safe structured log events:
 
 ```json
 {
@@ -1260,140 +1260,139 @@ Nếu client timeout 20 giây, server 30 giây, gateway 15 giây, thì gateway c
 }
 ```
 
-**Không log `arguments`, `content`, `structuredContent`, JWT, `Authorization` hoặc session ID nguyên.** Source name có thể thay khi migration, nên dashboards phải cập nhật label mapping hoặc giữ stable alias.
+**Never log raw `arguments`, `content`, `structuredContent`, JWTs, `Authorization` headers, or session IDs.** Source names may change during migration, so update dashboard label mappings or preserve a stable alias.
 
-Metrics gợi ý:
+Suggested metrics:
 
-- Số lần `initialize` thành công/thất bại và version negotiated.
-- `tools/list` duration/error/refresh.
-- `tools/call` theo source/tool/outcome.
-- HTTP status class, 401/403/404/429/5xx.
-- Session creation/expiry/reconnect.
-- Active HTTP connections/SSE streams/queue depth.
-- Tool execution p95/p99 và backend latency.
-- Idempotency replay/conflict/unknown outcomes.
+- `initialize` success/failure counts and negotiated versions.
+- `tools/list` latency, errors, and refresh counts.
+- `tools/call` counts by source, tool, and outcome.
+- HTTP status classes: 401/403/404/429/5xx.
+- Session creations, expirations, and reconnects.
+- Active HTTP connections, SSE streams, and queue depth.
+- Tool execution p95/p99 and backend latency.
+- Idempotency replays, conflicts, and unknown outcomes.
 - Duplicate business effects detected.
-- Logging queue drops và không có PII/secret leaks.
+- Logging queue drops and zero PII/secret leak checks.
 
-Không dùng `orderId`, email, access token hay traceId làm metric labels; cardinality và dữ liệu nhạy cảm sẽ tăng khó kiểm soát.
+Never use `orderId`, email, access token, or `traceId` as metric labels; high cardinality and sensitive data will spiral out of control.
 
-## 29. Chuyển đổi từng bước, giữ rollback đáng tin
+## 29. Phased Cutover with a Reliable Rollback
 
-Có hai cách migration:
+Two migration approaches:
 
-### Phương án A — Cutover đồng bộ có cửa sổ rõ
+### Option A — Synchronous Cutover in a Defined Window
 
-1. Hoàn thành HTTP server với auth/contract tests.
-2. Dừng host STDIO connection cho orders.
-3. Bật HTTP connection theo cấu hình mới.
-4. Kiểm 4–5 smoke tests đọc và quyền.
-5. Mở lại traffic theo kế hoạch.
-6. Nếu lỗi, rollback host connection cùng server version/credential tương thích.
+1. Validate the HTTP server with auth and contract tests.
+2. Disable the host's orders STDIO connection.
+3. Enable the new HTTP connection config.
+4. Run 4–5 read and authorization smoke tests.
+5. Reopen traffic per plan.
+6. If issues arise, roll back host config with a compatible server version and credentials.
 
-Ưu điểm: ít rủi ro duplicate tool name. Nhược điểm: có thể cần cửa sổ chuyển đổi rõ.
+Pros: low risk of duplicate tool names. Cons: may require a clear maintenance window.
 
-### Phương án B — Canary với hai deployment
+### Option B — Canary Across Two Deployments
 
-1. Giữ STDIO **cho cohort cũ** và HTTP **cho cohort mới**, không quảng bá hai bản tool đồng thời cho một model request.
-2. Định tuyến theo cấu hình/cohort ở host, mỗi request chọn **một backend transport**.
-3. Dùng cùng business service/DB constraints, nhưng không cho hai cohorts cùng vô tình chạy tác động ghi một cách thiếu idempotency.
-4. Theo dõi handshake/auth/latency/errors/duplicate effects.
-5. Tăng HTTP traffic sau khi các gates PASS.
-6. Loại bỏ STDIO dependency/entrypoint khi không còn consumer.
+1. Keep STDIO **for the legacy cohort** and HTTP **for the canary cohort**, never exposing both copies simultaneously to one model request.
+2. Route at the host by config/cohort so each request hits **exactly one backend transport**.
+3. Share the same business service/DB constraints without letting both cohorts run un-idempotent writes accidentally.
+4. Watch handshakes, auth, latency, errors, and duplicate effects.
+5. Ramp HTTP traffic once gates PASS.
+6. Remove the STDIO dependency/entrypoint when zero consumers remain.
 
-**Không sử dụng cả hai transport để gọi `cancel_order` song song** như một kỹ thuật so sánh nếu không có thiết kế shadow-write an toàn; shadow traffic chỉ nên áp dụng **read-only** hoặc môi trường giả lập.
+**Never run both transports calling `cancel_order` in parallel** as a comparison shadow test without a safe shadow-write architecture; shadow traffic should stay **read-only** or inside sandbox environments.
 
-### Rollback checklist
+### Rollback Checklist
 
-- JAR/versions cũ còn tương thích database/schema hiện hành?
-- Credentials mới có thể dùng với build cũ hay cần refresh an toàn?
-- OAuth scopes/audience không bị nới để chạy được.
-- Không khôi phục API key đã revoke.
-- HTTP sessions/in-flight writes được drain/reconcile trước khi đổi traffic.
-- Action intents/idempotency receipts còn được truy vấn bởi build cũ.
-- Tool catalog alias và prompts không phá ChatClient.
-- Logs/metrics/alerts vẫn hoạt động sau rollback.
+- Are older JARs/versions compatible with current database schemas?
+- Do newer credentials work with the older build, or can you refresh safely?
+- Were OAuth scopes/audiences kept strict instead of relaxed just to make things run?
+- Are zero revoked API keys restored during rollback?
+- Are HTTP sessions and in-flight writes drained/reconciled before shifting traffic?
+- Can the older build still query current action intents and idempotency receipts?
+- Do tool catalog aliases and prompts keep `ChatClient` intact?
+- Do logs, metrics, and alerts continue functioning after rollback?
 
-**Rollback không tự đảo ngược business effects đã commit.** Với tool ghi đang UNKNOWN, cần đối soát trước khi phát action mới.
+**Rollback does not undo already committed business effects.** Reconcile any write in `UNKNOWN` state before issuing fresh actions.
 
-## 30. Checklist nghiệm thu capstone
+## 30. Capstone Acceptance Checklist
 
-
-| Tiêu chí | Bằng chứng chấp nhận |
+| Criterion | Acceptance Evidence |
 | --- | --- |
-| **Đúng release** | Spring AI BOM, Boot, MCP SDK resolved graph đã ghi nhận. |
-| **STDIO baseline** | Inspector/test client gọi được các hợp đồng trước migration. |
-| **HTTP server** | WebMVC/WebFlux starter đúng, protocol STREAMABLE, `/mcp` hoạt động. |
-| **Host client config** | `streamable-http.connections` đúng URL/endpoint; không trùng STDIO orders. |
-| **Handshake** | `initialize` và capabilities được thương lượng hợp lệ. |
-| **Tool catalog** | `get_order_status`/`cancel_order` giữ schema/ngữ nghĩa. |
-| **Resources/prompts** | Đọc/lấy prompt đúng nếu capabilities hỗ trợ. |
-| **ChatClient** | Fake/real model routes qua đúng callback/source. |
-| **Auth** | Token thiếu/sai issuer/audience/scope bị từ chối; không handler. |
-| **Tenant** | Alice/Bob không đọc chéo dữ liệu, shared client/session không làm rò. |
-| **Tool ghi** | Confirmation/idempotency đảm bảo một effect qua timeout/retry. |
-| **Transport** | HTTP Content-Type/Accept, JSON/SSE, reconnect/session hoạt động. |
-| **Privacy** | Không lộ raw token/prompts/tool results trong logs/HTTP errors. |
-| **Hiệu năng** | p95/timeout trong ngân sách đã phê duyệt. |
-| **Rollback** | Được thử ở sandbox và không làm hồi sinh secret cũ. |
+| **Pinned release** | Resolved Spring AI BOM, Boot, and MCP SDK dependency graph recorded. |
+| **STDIO baseline** | Inspector / test client passes pre-migration contracts. |
+| **HTTP server** | Proper WebMVC/WebFlux starter, `protocol: STREAMABLE`, `/mcp` active. |
+| **Host client config** | `streamable-http.connections` uses exact URL/endpoint; no duplicate orders STDIO. |
+| **Handshake** | `initialize` and capabilities negotiated cleanly. |
+| **Tool catalog** | `get_order_status`/`cancel_order` preserve schemas and semantics. |
+| **Resources/prompts** | Reads and prompt gets succeed where capabilities are supported. |
+| **`ChatClient`** | Fake/real model routes through exact callbacks and sources. |
+| **Auth** | Missing, wrong-issuer, wrong-audience, and insufficient-scope tokens rejected before handler. |
+| **Tenant** | Alice/Bob isolated; shared client/session causes zero leakage. |
+| **Write tools** | Confirmation/idempotency ensures single effect across timeouts/retries. |
+| **Transport** | HTTP `Content-Type`/`Accept`, JSON/SSE, and reconnect/session flows work. |
+| **Privacy** | Zero raw tokens, prompts, or tool results in logs/HTTP errors. |
+| **Performance** | p95 and timeouts within approved budgets. |
+| **Rollback** | Tested on sandbox without reviving revoked secrets. |
 
-### Cách nộp bài
+### Submission Guidelines
 
-Nộp một gói minh chứng gồm:
+Submit an evidence package containing:
 
-- Kiến trúc trước/sau và trust boundaries.
-- Dependency versions và các đoạn config **đã che thông tin nhạy cảm**.
-- JSON `tools/list`/`tools/call` fixtures hoặc kết quả Inspector đã làm sạch.
-- Ma trận test có PASS/FAIL, environment, transport/version và trace references.
-- Số business effects/receipts từ backend test.
-- Bảng so latency và error rate.
-- Runbook cutover/canary/rollback.
-- Danh sách hạn chế hoặc việc chưa kiểm được nếu môi trường không hỗ trợ.
+- Before/after architecture and trust boundaries.
+- Dependency versions and **redacted** config snippets.
+- Sanitized `tools/list`/`tools/call` JSON fixtures or Inspector outputs.
+- Test matrix with PASS/FAIL, environment, transport/version, and trace references.
+- Backend test business effect/receipt counts.
+- Latency and error-rate comparison table.
+- Cutover, canary, and rollback runbook.
+- List of known limitations or untested areas if unsupported by the environment.
 
-Không nộp bearer token, private key, URL chứa token, dữ liệu khách hàng thật hay config secret values.
+Never submit bearer tokens, private keys, tokenized URLs, real customer data, or config secrets.
 
-## 31. Thách thức mở rộng
+## 31. Stretch Challenges
 
-Khi đường HTTP đơn giản đã hoạt động và được bảo vệ, thử các bài mở rộng trên sandbox:
+Once the basic HTTP path works and is secured, try these extensions in your sandbox:
 
-1. Chạy **hai MCP Server replicas** và xác định có cần sticky sessions hay external session state theo SDK thực tế.
-2. Tách principal/tenant sessions khi server có catalog/working state theo user; so với một shared client chỉ khi backend stateless theo user.
-3. Cài OAuth protected resource metadata và token audience checks; kiểm 401/403 và no-token rejection.
-4. Thêm một resource có URI template; thử path traversal, Unicode, MIME, quyền.
-5. Thử client GET SSE listening stream theo capability/transport hỗ trợ, rồi ngắt/reconnect.
-6. Tạo fault injection **sau database commit nhưng trước HTTP response** và xác minh idempotency.
-7. Đo p95/p99 khi proxy buffer on/off trong test, không dùng request thực.
-8. Kiểm `ChatClient` gộp tools từ `knowledge-mcp` STDIO và `orders-mcp` HTTP mà không trùng tên hoặc mất context.
-9. So `structuredContent` với text fallback khi có client cũ; không làm data leak khi chọn fallback.
-10. Giả lập secret rotation/expiry, server restart và rolling upgrade mà không có unauthorized requests.
+1. Run **two MCP Server replicas** and verify whether sticky sessions or external session state are needed per your SDK.
+2. Separate principal/tenant sessions when the server holds per-user catalogs or working state; compare against a shared client only when the backend is user-stateless.
+3. Configure OAuth protected resource metadata and token audience validation; test 401/403 and missing-token rejections.
+4. Add a resource with a URI template; test path traversal, Unicode, MIME types, and ACLs.
+5. Test a client GET SSE listener stream where supported by capability/transport, then disconnect and reconnect.
+6. Inject a fault **after database commit but before the HTTP response** and prove idempotency holds.
+7. Measure p95/p99 with proxy buffering toggled on/off in test, using synthetic loads.
+8. Verify `ChatClient` merges tools from STDIO `knowledge-mcp` and HTTP `orders-mcp` without name collisions or context loss.
+9. Compare `structuredContent` against text fallback for legacy clients without introducing data leaks.
+10. Simulate secret rotation/expiry, server restarts, and rolling upgrades with zero unauthorized requests.
 
-### Điều không nên làm trong bài mở rộng
+### What Not to Do in Stretch Exercises
 
-- Không mở HTTP MCP endpoint ra Internet không auth để demo.
-- Không tắt TLS validation/issuer/audience để “qua bài”.
-- Không dùng production order/refund/notification cho chaos tests.
-- Không gắn model-facing tool ghi trực tiếp với `isAuthorized=true`.
-- Không giả định SSRF/Origin/CORS đã được Spring AI starter bảo vệ tất cả.
-- Không trộn `STREAMABLE` với `STATELESS`/`MODERN` hoặc SSE legacy chỉ vì thấy tên tương tự.
+- Never expose an unauthenticated HTTP MCP endpoint to the Internet for a demo.
+- Never disable TLS validation, issuer checks, or audience checks just to pass.
+- Never run chaos tests against production orders, refunds, or notifications.
+- Never attach `isAuthorized=true` to a model-facing write tool.
+- Never assume Spring AI starters protect SSRF, `Origin`, and CORS out of the box.
+- Never confuse `STREAMABLE` with `STATELESS`, `MODERN`, or legacy SSE just because names look similar.
 
-## 32. Tham khảo kỹ thuật và cách kiểm phiên bản
+## 32. Technical References and Version Verification
 
-Sử dụng **tài liệu đúng release** thay vì chỉ trang default “latest”:
+Always consult **release-matched documentation** rather than just the default "latest" page:
 
-- [Spring AI MCP integration overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html): danh sách starters, khả năng và lựa chọn transport.
-- [Spring AI MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): server types, STDIO, WebMVC/WebFlux và protocol property.
-- [Spring AI Streamable HTTP Server](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-streamable-http-server-boot-starter-docs.html): `protocol=STREAMABLE`, `streamable-http.mcp-endpoint`, capabilities và HTTP server.
-- [Spring AI MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): `stdio.connections` và `streamable-http.connections`, client lifecycle và session boundaries.
-- [MCP specification](https://modelcontextprotocol.io/specification): giao thức JSON-RPC, lifecycle, authorization và các revisions.
-- [MCP Java SDK releases](https://github.com/modelcontextprotocol/java-sdk/releases): thay đổi transport/API/schema ở bản SDK cụ thể.
-- [Spring AI releases](https://github.com/spring-projects/spring-ai/releases): release notes/migration trước khi đổi BOM.
+- [Spring AI MCP integration overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html): starters, capabilities, and transport choices.
+- [Spring AI MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): server types, STDIO, WebMVC/WebFlux, and protocol properties.
+- [Spring AI Streamable HTTP Server](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-streamable-http-server-boot-starter-docs.html): `protocol=STREAMABLE`, `streamable-http.mcp-endpoint`, capabilities, and HTTP server setup.
+- [Spring AI MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): `stdio.connections`, `streamable-http.connections`, client lifecycle, and session boundaries.
+- [MCP specification](https://modelcontextprotocol.io/specification): JSON-RPC protocol, lifecycle, authorization, and revisions.
+- [MCP Java SDK releases](https://github.com/modelcontextprotocol/java-sdk/releases): transport/API/schema changes in specific SDK releases.
+- [Spring AI releases](https://github.com/spring-projects/spring-ai/releases): release notes and migration guides before bumping BOMs.
 
-Đối với một bài nộp thực tế, thay các links chung bằng **release/tag/version cụ thể** đã dùng để build và ghi lại expected negotiated protocol version. Điều đó giúp phân biệt lỗi do migration transport với lỗi do đồng thời nâng SDK/Boot.
+For real submissions, replace generic links with the **specific release/tag/version** used to build, and record the expected negotiated protocol version. This separates transport migration bugs from simultaneous SDK/Boot upgrade issues.
 
-## 33. Tổng kết
+## 33. Summary
 
-**Chuyển từ MCP STDIO sang Streamable HTTP là chuyển đổi ranh giới vận hành và bảo mật, không phải chỉ đổi hai thuộc tính YAML.** Hãy giữ một hợp đồng tools/resources/prompts nhất quán, tách service logic khỏi transport, chọn đúng Spring AI HTTP server starter và `protocol: STREAMABLE`, rồi cấu hình client `streamable-http.connections` trỏ tới URL/endpoint chính xác.
+**Migrating from MCP STDIO to Streamable HTTP is a shift in operational and security boundaries, not just swapping two YAML properties.** Keep a consistent tools/resources/prompts contract, decouple service logic from transport, pick the matching Spring AI HTTP server starter with `protocol: STREAMABLE`, and configure client `streamable-http.connections` pointing to the exact URL and endpoint.
 
-Kiểm `initialize`/`tools/list`/`tools/call` độc lập với `ChatClient` trước; sau đó kiểm callback mapping và phản hồi mô hình. Điểm không được bỏ qua là **HTTP endpoint phải có authentication và authorization thực**, **session không phải danh tính người dùng**, **client singleton có thể dùng chung session**, và **tool ghi phải an toàn khi response mất hoặc bị retry**.
+Verify `initialize`/`tools/list`/`tools/call` independently of `ChatClient` first; then validate callback mappings and model replies. Never skip these invariants: **the HTTP endpoint must enforce real authentication and authorization**, **sessions are not user identities**, **singleton clients can share sessions across requests**, and **write tools must remain safe across lost responses and retries**.
 
-Cuối cùng, đo hiệu năng, kiểm tra gateway/proxy/SSE, thực hiện canary có giám sát và giữ đường rollback. Một capstone hoàn thành khi có bằng chứng protocol, quyền, dữ liệu và tác động nghiệp vụ đều đúng sau chuyển đổi — **không chỉ khi endpoint trả HTTP 200**.
+Finally, measure performance, test gateway/proxy/SSE behavior, execute a monitored canary, and maintain a clean rollback path. A capstone succeeds when protocol, permissions, data, and business side effects are all proven intact post-migration—**never merely when the endpoint returns HTTP 200**.

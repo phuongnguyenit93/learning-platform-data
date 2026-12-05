@@ -1,84 +1,84 @@
-# Phân biệt ChatMemoryRepository với VectorStore
+# Distinguishing ChatMemoryRepository from VectorStore
 
-## 1. Vì sao phải phân biệt hai loại bộ nhớ?
+## 1. Why distinguish between two types of memory?
 
-Trong một chatbot nhiều lượt, có ít nhất hai nhu cầu khác nhau:
+In a multi-turn chatbot, there are at least two distinct needs:
 
-1. **Tiếp tục đúng cuộc hội thoại đang diễn ra.** Khi người dùng nói “hãy giải thích kỹ hơn ý thứ hai”, ứng dụng cần biết những câu trước, ai đã nói, và chúng xuất hiện theo thứ tự nào.
-2. **Nhớ lại chi tiết có liên quan ở xa trong quá khứ.** Sau nhiều ngày, người dùng hỏi “hãy trình bày như cách tôi thích” và ứng dụng muốn tìm lại thông tin “thích ví dụ Java ngắn” dù lời nhắn đó không còn nằm trong cửa sổ gần nhất.
+1. **Continue the ongoing conversation accurately.** When the user says "please explain the second point in more detail," the application needs to know the preceding messages, who said them, and in what order they appeared.
+2. **Recall relevant details from far in the past.** Days later, the user asks "please explain it in the style I prefer" and the application wants to retrieve "prefers short Java examples" even though that message is no longer inside the most recent window.
 
-Spring AI hỗ trợ hai cách xử lý tương ứng, nhưng chúng **không tương đương và không nên thay thế cho nhau một cách máy móc**:
+Spring AI supports two corresponding approaches, but they **are not equivalent and must not be swapped mechanically**:
 
-- `ChatMemoryRepository` lưu và đọc các đối tượng `Message` theo **`conversationId`**, phục vụ `ChatMemory` và chuỗi advisor quản lý hội thoại.
-- `VectorStore` lưu các `Document` cùng biểu diễn vector (**embedding**) và tìm lại tài liệu tương tự về **ngữ nghĩa**, phục vụ retrieval, RAG hoặc ký ức dài hạn.
+- `ChatMemoryRepository` stores and reads `Message` objects by **`conversationId`**, serving `ChatMemory` and the conversation-management advisor chain.
+- `VectorStore` stores `Document` objects along with vector representations (**embeddings**) and retrieves documents similar in **meaning**, serving retrieval, RAG, or long-term memory.
 
-Đây là bài học của chương **Bộ nhớ ngữ nghĩa**, trong module **SPRING_AI_MEMORY_ADVISORS**. Sau khi học xong, bạn có thể:
+This lesson is part of the **Semantic Memory** chapter in the **SPRING_AI_MEMORY_ADVISORS** module. Upon completing it, you will be able to:
 
-- Phân tích được dữ liệu, khóa truy vấn, thứ tự và tính đầy đủ của hai kho.
-- Viết ví dụ Java ghi/đọc `ChatMemoryRepository` và thêm/tìm `Document` bằng `VectorStore`.
-- Phân biệt `MessageChatMemoryAdvisor`, `VectorStoreChatMemoryAdvisor` và `QuestionAnswerAdvisor`.
-- Kết hợp ngữ cảnh hội thoại gần với ký ức ngữ nghĩa xa, kiểm soát quyền riêng tư, token, chi phí, dữ liệu lỗi thời và tính nhất quán.
-- Thiết kế phép thử để phát hiện trùng dữ liệu, lẫn tenant, mất thứ tự, thiếu message và truy xuất sai.
+- Analyze the data, query keys, ordering, and completeness of both stores.
+- Write Java examples to write/read `ChatMemoryRepository` and add/search `Document` items with `VectorStore`.
+- Distinguish `MessageChatMemoryAdvisor`, `VectorStoreChatMemoryAdvisor`, and `QuestionAnswerAdvisor`.
+- Combine recent conversation context with distant semantic memories while controlling privacy, tokens, cost, stale data, and consistency.
+- Design tests to detect duplicate data, tenant leakage, lost ordering, missing messages, and erroneous retrieval.
 
-**Lưu ý phiên bản:** Các ví dụ `ChatMemory` thuộc Spring AI 1.1.x/2.0.x. Từ **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và các repository chat memory tích hợp bị đánh dấu *deprecated*, dự kiến bỏ ở 3.0.0. Dự án mới được khuyến nghị dùng **Session Memory**. Ngược lại, theo tài liệu 2.1.0, **`VectorStoreChatMemoryAdvisor` không bị deprecated**. Hai quyết định này độc lập: có thể chuyển hội thoại ngắn hạn sang Session Memory trong khi vẫn dùng Vector Store cho truy xuất ngữ nghĩa.
+**Version note:** The `ChatMemory` examples belong to Spring AI 1.1.x/2.0.x. Starting in **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and the built-in chat memory repositories are marked *deprecated* and scheduled for removal in 3.0.0. New projects are recommended to use **Session Memory**. Conversely, according to the 2.1.0 documentation, **`VectorStoreChatMemoryAdvisor` is not deprecated**. These two decisions are independent: you can migrate short-term conversation state to Session Memory while continuing to use a Vector Store for semantic retrieval.
 
-## 2. So sánh nhanh: dữ liệu được lưu và được tìm lại
+## 2. Quick comparison: what is stored and retrieved
 
-| Tiêu chí | `ChatMemoryRepository` | `VectorStore` |
+| Criterion | `ChatMemoryRepository` | `VectorStore` |
 | --- | --- | --- |
-| Dữ liệu chính | `List<Message>`: `UserMessage`, `AssistantMessage`, `SystemMessage`, có thể có tool messages tùy backend | `Document` gồm text, metadata, ID và vector embedding |
-| Mục đích | Khôi phục **ngữ cảnh hội thoại có vai trò và thứ tự** | Tìm **nội dung liên quan về nghĩa** với câu hỏi |
-| Khóa truy vấn thông thường | `conversationId` | Văn bản truy vấn (được embed), `topK`, ngưỡng similarity, bộ lọc metadata |
-| Kiểu kết quả | Danh sách `Message` thuộc ID, theo thứ tự hội thoại | Danh sách `Document` phù hợp, thường được xếp theo điểm tương đồng |
-| Lưu role/quan hệ lượt | Có kiểu message; khả năng bảo toàn tool/media tùy repository | Không tự đảm bảo role, thứ tự, quan hệ tool-call; chỉ có nếu tự đưa vào metadata/schema |
-| Khôi phục toàn bộ lịch sử | **Không mặc nhiên:** `MessageWindowChatMemory` có thể cắt bỏ lượt cũ | **Không:** `topK` chỉ lấy một số tài liệu gần nghĩa, không đảm bảo đủ từng lượt |
-| Cần `EmbeddingModel` | Không cần để ghi/đọc message thông thường | Thường cần để tạo vector và embed câu hỏi khi truy vấn bằng text |
-| Tìm câu “tương tự về ý” | Không phải API chuẩn của repository | Là năng lực chính của similarity search |
-| Mức độ ổn định kết quả | Với dữ liệu và ID không đổi, đọc danh sách có cấu trúc đã lưu | Phụ thuộc embedding, nội dung index, thuật toán, filter và tham số tìm kiếm |
-| Chi phí điển hình | Dung lượng lưu message, I/O đọc/ghi, số token khi gửi lịch sử cho LLM | Tạo embedding, index, tìm kiếm, lưu vector và token khi đưa đoạn truy xuất vào prompt |
-| Bảo mật | Bảo vệ conversation ID và thao tác repository | Bảo vệ metadata, namespace/index, bộ lọc tenant/owner và quyền truy xuất |
+| Primary data | `List<Message>`: `UserMessage`, `AssistantMessage`, `SystemMessage`, and potentially tool messages depending on backend | `Document` containing text, metadata, ID, and vector embedding |
+| Purpose | Restore **conversational context with roles and order** | Find **content semantically relevant** to a query |
+| Typical query key | `conversationId` | Query text (embedded), `topK`, similarity threshold, metadata filter |
+| Result type | List of `Message` items belonging to the ID, in conversation order | List of matching `Document` items, usually ranked by similarity score |
+| Preserves roles/turn relationships | Preserves message types; tool/media preservation depends on the repository | Does not guarantee roles, ordering, or tool-call relationships on its own; only if explicitly placed in metadata/schema |
+| Restores full history | **Not by default:** `MessageWindowChatMemory` can evict old turns | **No:** `topK` only fetches a handful of semantically close documents, without guaranteeing every turn |
+| Requires `EmbeddingModel` | Not needed for regular message writes/reads | Usually needed to generate vectors and embed text queries |
+| Finding "similar in meaning" sentences | Not a standard repository API | Core capability of similarity search |
+| Result stability | Given unchanged data and ID, reads the stored structured list | Depends on embedding model, index contents, algorithm, filters, and search parameters |
+| Typical cost | Message storage size, read/write I/O, and tokens when sending history to the LLM | Embedding generation, indexing, search, vector storage, and tokens when adding retrieved chunks to the prompt |
+| Security | Protect conversation IDs and repository operations | Protect metadata, namespace/index, tenant/owner filters, and retrieval permissions |
 
-**Kết luận cốt lõi:** `ChatMemoryRepository` trả lời “các thông điệp nào được giữ cho cuộc hội thoại X, theo thứ tự gì?”; `VectorStore` trả lời “các đoạn dữ liệu nào trong phạm vi được phép gần nghĩa nhất với câu hỏi Q?”. Nếu người dùng yêu cầu liệt kê **nguyên văn toàn bộ** cuộc trò chuyện, phải dùng một kho lịch sử đầy đủ hoặc event log; không nên suy ra điều đó từ một trong hai API trên.
+**Core takeaway:** `ChatMemoryRepository` answers "which messages are kept for conversation X, and in what order?"; `VectorStore` answers "which allowed pieces of data are closest in meaning to question Q?". If a user asks for a **verbatim full listing** of a conversation, use a complete history store or event log; do not expect that from either API above.
 
-## 3. Hai luồng dữ liệu khác nhau
+## 3. Two distinct data flows
 
 ```mermaid
 flowchart TD
-    U["User gửi câu hỏi mới + conversationId"] --> C["ChatClient"]
+    U["User sends new question + conversationId"] --> C["ChatClient"]
     C --> MA["MessageChatMemoryAdvisor"]
     MA --> CM["ChatMemory / MessageWindowChatMemory"]
     CM --> CR[("ChatMemoryRepository")]
-    CR -->|"List<Message> có role + thứ tự"| MA
-    C --> VR["VectorStoreChatMemoryAdvisor hoặc RAG advisor"]
+    CR -->|"List<Message> with roles + order"| MA
+    C --> VR["VectorStoreChatMemoryAdvisor or RAG advisor"]
     VR --> VS[("VectorStore: Document + embedding")]
-    VS -->|"Top-K đoạn gần nghĩa, có lọc"| VR
-    MA --> P["Prompt đưa đến ChatModel"]
+    VS -->|"Top-K semantically close chunks, filtered"| VR
+    MA --> P["Prompt sent to ChatModel"]
     VR --> P
     P --> L["LLM"]
 ```
 
-Đây là **sơ đồ khái niệm**, không ấn định thứ tự advisor khi cả hai cùng được đăng ký. Thứ tự thực tế do `getOrder()` và phiên bản Spring AI quyết định. Mỗi advisor có thể sửa prompt ở vị trí khác nhau. Không nhất thiết phải bật cả hai advisor: nhu cầu của hệ thống sẽ quyết định có dùng kết hợp hay không.
+This is a **conceptual diagram**, not a fixed advisor execution order when both are registered. Actual order is determined by `getOrder()` and the Spring AI version. Each advisor may modify different parts of the prompt. You do not always need to enable both advisors: your system's requirements decide whether to combine them.
 
-### Ví dụ một cuộc hội thoại
+### Conversation example
 
 ```text
-Ngày 1 — Conversation A:
-USER: Tôi học Java và thích câu trả lời có ví dụ code ngắn.
-ASSISTANT: Mình sẽ dùng ví dụ Java ngắn.
+Day 1 — Conversation A:
+USER: I'm learning Java and prefer answers with short code examples.
+ASSISTANT: I'll use short Java examples.
 
-Ngày 2 — Conversation B:
-USER: Bạn có thể giải thích về ChatMemory không?
-ASSISTANT: ChatMemory quản lý ngữ cảnh hội thoại.
+Day 2 — Conversation B:
+USER: Can you explain ChatMemory?
+ASSISTANT: ChatMemory manages conversation context.
 
-Ngày 3 — Conversation C:
-USER: Hãy giải thích Vector Store theo phong cách tôi thích.
+Day 3 — Conversation C:
+USER: Explain Vector Store in the style I prefer.
 ```
 
-Nếu chỉ có `ChatMemoryRepository` theo conversation C, ứng dụng **không tự đọc** conversation A. Nếu có semantic memory chứa một bản ghi đáng tin cậy kiểu “người học thích ví dụ code Java ngắn” và có phạm vi người dùng phù hợp, `VectorStore` có thể truy tìm lại dữ liệu đó. Nhưng nếu truy vấn là “câu trả lời thứ ba hôm qua chính xác là gì?”, similarity search không đảm bảo tái hiện được vị trí hoặc câu chữ chính xác như một kho lịch sử.
+With only `ChatMemoryRepository` scoped to conversation C, the application **cannot read** conversation A. If semantic memory holds a trustworthy record such as "learner prefers short Java code examples" within the proper user scope, `VectorStore` can retrieve that fact. However, if the query is "what was the exact third reply yesterday?", similarity search cannot guarantee exact position or verbatim wording the way a history store does.
 
-## 4. Cách `ChatMemoryRepository` hoạt động
+## 4. How `ChatMemoryRepository` works
 
-Interface `ChatMemoryRepository` cung cấp những thao tác cơ bản:
+The `ChatMemoryRepository` interface provides basic operations:
 
 ```java
 List<Message> history = repository.findByConversationId(conversationId);
@@ -88,9 +88,9 @@ repository.saveAll(conversationId, messages);
 repository.deleteByConversationId(conversationId);
 ```
 
-Mỗi message có **vai trò** (`MessageType`), nội dung và metadata. `MessageChatMemoryAdvisor` có thể lấy danh sách này thông qua `ChatMemory` rồi đưa vào prompt như những `Message` riêng biệt, thay vì nối tất cả thành một đoạn văn.
+Each message carries a **role** (`MessageType`), content, and metadata. `MessageChatMemoryAdvisor` can fetch this list via `ChatMemory` and add it to the prompt as separate `Message` items rather than concatenating everything into one block of text.
 
-Với `MessageWindowChatMemory`:
+With `MessageWindowChatMemory`:
 
 ```java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -99,11 +99,11 @@ ChatMemory memory = MessageWindowChatMemory.builder()
         .build();
 ```
 
-`maxMessages(6)` là **giới hạn số message trong cửa sổ**, không phải sáu lượt, sáu nghìn token hay lịch sử vĩnh viễn. Theo tài liệu Spring AI 2.1.0, khi cần cắt bớt, `MessageWindowChatMemory` cố giữ `SystemMessage` và loại các lượt cũ theo **ranh giới lượt**, nên kết quả có thể chứa ít hơn đúng sáu message.
+`maxMessages(6)` is a **window message-count limit**, not six turns, six thousand tokens, or permanent history. Per Spring AI 2.1.0 documentation, when trimming is needed, `MessageWindowChatMemory` tries to keep `SystemMessage` and evicts older turns along **turn boundaries**, so the result may contain fewer than six messages.
 
-**Chú ý `saveAll`:** Phương thức ghi **snapshot toàn bộ danh sách** của một conversation, không phải lệnh append một message. Nếu danh sách cũ là `[U1, A1]` nhưng ứng dụng ghi `saveAll(id, [U2])`, dữ liệu cũ có thể bị thay bởi `[U2]`. Khi dùng `ChatClient` với memory advisor, nên để `ChatMemory` quản lý thêm/cắt message.
+**Watch out for `saveAll`:** This method writes a **snapshot of the entire list** for a conversation, not an append of one message. If the prior list was `[U1, A1]` and the application writes `saveAll(id, [U2])`, the old data can be replaced by `[U2]`. When using `ChatClient` with a memory advisor, let `ChatMemory` manage adding and trimming messages.
 
-### Ví dụ xác nhận role và thứ tự, không cần LLM
+### Example verifying roles and order without an LLM
 
 ```java
 import java.util.List;
@@ -118,9 +118,9 @@ ChatMemoryRepository repository = new InMemoryChatMemoryRepository();
 String id = "lesson-semantic-001";
 
 repository.saveAll(id, List.of(
-        new UserMessage("Tôi thích ví dụ Java ngắn."),
-        new AssistantMessage("Được, mình sẽ diễn giải ngắn gọn."),
-        new UserMessage("ChatMemory lưu gì?")
+        new UserMessage("I prefer short Java examples."),
+        new AssistantMessage("Sure, I'll keep explanations concise."),
+        new UserMessage("What does ChatMemory store?")
 ));
 
 List<Message> exact = repository.findByConversationId(id);
@@ -129,37 +129,37 @@ for (Message message : exact) {
 }
 ```
 
-Danh sách dự kiến theo thứ tự `USER → ASSISTANT → USER`. Đoạn code ghi trực tiếp vào repository **một lần** để minh họa kiểu dữ liệu. Khi áp dụng chính sách cửa sổ, hãy dùng `ChatMemory.add/get/clear` thay vì tự thay snapshot mỗi lượt.
+The list is expected in `USER → ASSISTANT → USER` order. This snippet writes directly to the repository **once** to illustrate the data types. When applying a window policy, use `ChatMemory.add/get/clear` instead of replacing snapshots yourself on every turn.
 
-Kho `InMemoryChatMemoryRepository` nằm trong RAM của tiến trình Java; mất khi restart và không chia sẻ giữa các pod. Có thể dùng JDBC, Redis, Neo4j, Cassandra hoặc MongoDB tùy nhu cầu và giới hạn kiểu message; không phải mọi repository cũ đều lưu được tool-call và tool-response. Nếu cần lưu lịch sử có cấu trúc và đầy đủ qua restart ở nhánh 2.1.0+, cân nhắc **Session Memory với JDBC Session Repository**.
+`InMemoryChatMemoryRepository` lives in the Java process's RAM; it is lost on restart and is not shared across pods. You can use JDBC, Redis, Neo4j, Cassandra, or MongoDB depending on needs and message-type support; not every legacy repository stores tool-calls and tool-responses. If you need full structured history across restarts in 2.1.0+, consider **Session Memory with JDBC Session Repository**.
 
-## 5. Cách `VectorStore` hoạt động
+## 5. How `VectorStore` works
 
-Một `VectorStore` làm việc với `Document`, không phải `Message`. Khi thêm tài liệu dạng text, ứng dụng hoặc backend sử dụng một `EmbeddingModel` để biến text thành vector số. Khi tìm kiếm, câu hỏi cũng được biểu diễn trong cùng không gian embedding; hệ thống chọn những vector gần nhất, thường gọi là **similarity search**.
+A `VectorStore` works with `Document`, not `Message`. When adding text documents, the application or backend uses an `EmbeddingModel` to convert text into numeric vectors. When searching, the query is represented in the same embedding space; the system selects the closest vectors, typically called **similarity search**.
 
 ```mermaid
 flowchart LR
-    A["Thông tin đáng nhớ (Document)"] --> E["EmbeddingModel"]
+    A["Memorable information (Document)"] --> E["EmbeddingModel"]
     E --> I[("VectorStore: text, metadata, embedding")]
-    Q["Câu hỏi mới"] --> EQ["Embedding của câu hỏi"]
+    Q["New question"] --> EQ["Query embedding"]
     EQ --> S["Similarity search + metadata filter"]
     I --> S
-    S --> K["Top-K Document phù hợp"]
-    K --> P["Chỉ chọn đoạn cần thiết cho prompt"]
+    S --> K["Top-K matching Documents"]
+    K --> P["Select only needed passages for the prompt"]
 ```
 
-Những thành phần quan trọng:
+Key components:
 
-- **`Document.text`:** Nội dung được đưa vào index, ví dụ “Người học thích ví dụ Java ngắn”. Không nhất thiết là toàn bộ transcript.
-- **`Document.metadata`:** Các trường như `tenantId`, `ownerSubject`, `conversationId`, `source`, `createdAt`, `expiresAt`. Đây là dữ liệu nghiệp vụ ứng dụng tự gắn; metadata không tự xác thực người dùng.
-- **Embedding:** Mảng số biểu diễn nội dung. Chất lượng truy xuất phụ thuộc embedding model, ngôn ngữ, cách làm sạch/chia đoạn và dữ liệu đầu vào.
-- **`topK`:** Số kết quả tối đa lấy từ kho, không phải cam kết sẽ tìm đúng K thông tin cần thiết.
-- **`similarityThreshold`:** Ngưỡng điểm tương đồng (hành vi/độ đo phụ thuộc backend); đặt quá cao có thể không tìm thấy, quá thấp có thể tăng nhiễu.
-- **`filterExpression`:** Giới hạn phạm vi tìm theo metadata. Bộ lọc phân quyền phải được máy chủ xây từ danh tính đáng tin cậy, **không** lấy nguyên văn từ prompt của người dùng.
+- **`Document.text`:** The indexed content, e.g., "Learner prefers short Java examples." It does not have to be the entire transcript.
+- **`Document.metadata`:** Fields such as `tenantId`, `ownerSubject`, `conversationId`, `source`, `createdAt`, `expiresAt`. These are application-attached business fields; metadata does not authenticate users by itself.
+- **Embedding:** Numeric array representing the content. Retrieval quality depends on the embedding model, language, cleaning/chunking, and input data.
+- **`topK`:** Maximum number of results fetched from the store, not a guarantee of finding K needed facts.
+- **`similarityThreshold`:** Similarity score threshold (behavior/metric depends on backend); setting it too high can return nothing, while too low increases noise.
+- **`filterExpression`:** Restricts search scope by metadata. Authorization filters must be constructed server-side from trusted identity, **not** taken verbatim from the user's prompt.
 
-### Ví dụ thêm ký ức dạng Document
+### Example adding a Document memory
 
-Ví dụ sau giả định ứng dụng đã inject được một bean `VectorStore` với `EmbeddingModel` và backend tương thích. Nó không cần gọi LLM, nhưng **có thể gọi embedding provider** lúc `add` và `similaritySearch`.
+The following example assumes the application already has an injected `VectorStore` bean with a compatible `EmbeddingModel` and backend. It does not need to call an LLM, though it **may call the embedding provider** during `add` and `similaritySearch`.
 
 ```java
 import java.util.List;
@@ -171,7 +171,7 @@ public String rememberPreference(
         VectorStore vectorStore, String tenantId, String ownerSubject) {
 
     Document memory = Document.builder()
-            .text("Người học ưu tiên lời giải thích có ví dụ Java ngắn.")
+            .text("The learner prefers explanations with short Java examples.")
             .metadata("tenantId", tenantId)
             .metadata("ownerSubject", ownerSubject)
             .metadata("kind", "learning-preference")
@@ -179,13 +179,13 @@ public String rememberPreference(
             .build();
 
     vectorStore.add(List.of(memory));
-    return memory.getId(); // giữ ID để xóa hoặc cập nhật về sau
+    return memory.getId(); // keep the ID for later deletion or update
 }
 ```
 
-Đây là **một phương thức ví dụ đặt trong class ứng dụng**, không phải chương trình Java độc lập. Dữ liệu nhớ là một **sở thích đã xác nhận**; thực tế nên yêu cầu người dùng cho phép ghi bộ nhớ dài hạn, tránh lưu nguyên mật khẩu, token, số thẻ, dữ liệu sức khỏe hoặc toàn bộ cuộc hội thoại không cần thiết.
+This is **an example method inside an application class**, not a standalone Java program. The stored memory is a **confirmed preference**; in practice, ask the user for consent before writing long-term memory, and avoid storing raw passwords, tokens, card numbers, health records, or entire unnecessary conversations.
 
-### Ví dụ truy xuất ký ức có phân vùng tenant và chủ sở hữu
+### Example retrieving memories partitioned by tenant and owner
 
 ```java
 import java.util.List;
@@ -215,52 +215,52 @@ public List<Document> findMyMemories(
 }
 ```
 
-`tenantId` và `ownerSubject` trong ví dụ phải đến từ **principal đã xác thực và kiểm tra quyền trên server**. Kết quả có thể rỗng, và thứ tự kết quả biểu thị **độ tương đồng**, không phải thứ tự ngày giờ. Giá trị `0.70` chỉ minh họa; cần đánh giá trên dữ liệu thật và đúng vector backend. Không tự nối ID tùy ý vào chuỗi biểu thức lọc nếu có thể dùng DSL `FilterExpressionBuilder`.
+`tenantId` and `ownerSubject` in this example must come from the **server-authenticated and authorized principal**. Results may be empty, and their order reflects **similarity**, not chronological order. The value `0.70` is illustrative only; evaluate on real data and your actual vector backend. Avoid concatenating arbitrary IDs into filter expression strings when the `FilterExpressionBuilder` DSL can be used.
 
-Nếu muốn chỉ tìm trong **một conversation**, thêm điều kiện `conversationId` (đã được xác thực quyền) vào metadata và filter. Nếu muốn nhớ sở thích người dùng **qua nhiều conversation**, phạm vi `tenant + owner` có thể là lựa chọn phù hợp hơn; không giới hạn nhầm chỉ một conversation rồi kết luận vector memory “quên” sở thích cũ.
+If you want to search only within **one conversation**, add an authorized `conversationId` condition to metadata and the filter. If you want to remember user preferences **across conversations**, a `tenant + owner` scope may fit better; do not mistakenly restrict to a single conversation and then conclude vector memory "forgot" old preferences.
 
-## 6. Đối chứng: cùng dữ liệu nhưng hai truy vấn khác nhau
+## 6. Side-by-side check: same data, two different queries
 
-Giả sử người dùng A có dữ liệu thử nghiệm:
+Suppose user A has test data:
 
 ```text
 Conversation abc-1:
-  U1: Tôi thích ví dụ Java ngắn.
-  A1: Tôi sẽ trả lời theo phong cách đó.
-  U2: Hôm nay giải thích về ChatMemory.
-  A2: ChatMemory giúp quản lý ngữ cảnh.
+  U1: I prefer short Java examples.
+  A1: I'll respond in that style.
+  U2: Explain ChatMemory today.
+  A2: ChatMemory helps manage context.
 
-Vector memory của user A:
-  D1: Người học ưu tiên ví dụ code Java ngắn.
-  D2: Người học đang quan tâm Spring AI.
+User A's vector memory:
+  D1: Learner prioritizes short Java code examples.
+  D2: Learner is currently interested in Spring AI.
 ```
 
-| Câu hỏi / thao tác | ChatMemoryRepository | VectorStore |
+| Question / operation | ChatMemoryRepository | VectorStore |
 | --- | --- | --- |
-| “Đọc lại hai lượt đầu của `abc-1`” | Phù hợp nếu các lượt vẫn còn trong snapshot; có role/thứ tự | Không bảo đảm tìm đủ đúng hai lượt, kể cả nếu đã index chúng |
-| “Tôi thích kiểu giải thích nào?” | Chỉ đọc được nếu thông tin đó còn trong memory được lấy theo ID | Có thể tìm D1 theo gần nghĩa, dù câu hỏi không trùng từ |
-| “Câu nói ngay trước câu hỏi này là gì?” | Dùng danh sách có thứ tự | Không suy ra vị trí “ngay trước” từ điểm similarity |
-| “Liệt kê mọi tool call cùng ID và result theo thứ tự” | Phụ thuộc repository và advisor có lưu tool transcript | Không phải công dụng mặc định của vector similarity |
-| “Tìm thông tin có nghĩa tương tự ở conversation khác của cùng user” | Không tự duyệt và tìm nghĩa trên mọi ID | Có thể làm nếu index chứa dữ liệu và filter owner/tenant đúng |
-| “Xóa ký ức D1 theo yêu cầu người dùng” | Xóa chat snapshot bằng `clear` không tự xóa D1 | Xóa Document theo ID trong vector store và xử lý cache/backup riêng |
+| "Read back the first two turns of `abc-1`" | Suitable if those turns are still in the snapshot; preserves roles/order | Does not guarantee retrieving the exact two turns, even if indexed |
+| "What explanation style do I prefer?" | Only readable if that info is still in the memory fetched by ID | Can find D1 by semantic similarity, even without matching words |
+| "What was the utterance right before this question?" | Uses the ordered list | Cannot infer "immediately preceding" position from similarity scores |
+| "List every tool call with ID and result in order" | Depends on whether the repository and advisor store tool transcripts | Not a default use case of vector similarity |
+| "Find semantically similar info in another conversation of the same user" | Does not scan and search meaning across all IDs | Can do so if the index contains the data and owner/tenant filters are proper |
+| "Delete memory D1 per user request" | Clearing chat snapshot via `clear` does not delete D1 | Delete Document by ID in the vector store and handle caches/backups separately |
 
-**Không cần kỳ vọng rằng VectorStore sẽ chọn D1 trước D2 trong mọi lần chạy.** Embedding model, thuật toán nearest-neighbor, điểm similarity và ngôn ngữ đầu vào có thể làm kết quả khác nhau. Tính “có liên quan” không đồng nghĩa tính “đúng, đủ và còn hiệu lực”.
+**Do not expect VectorStore to rank D1 ahead of D2 on every run.** Embedding models, nearest-neighbor algorithms, similarity scores, and input language can vary results. Being "relevant" does not equate to being "true, complete, and still valid."
 
-## 7. Ba advisor dễ bị nhầm
+## 7. Three advisors easily confused
 
-Khi tích hợp vào `ChatClient`, không nên nhầm bản thân kho dữ liệu với advisor đọc/ghi dữ liệu đó.
+When integrating into `ChatClient`, do not confuse the underlying data store with the advisor that reads/writes it.
 
-| Advisor | Đầu vào lưu trữ | Thông tin bổ sung vào prompt | Phù hợp cho |
+| Advisor | Storage backing | What is added to the prompt | Best suited for |
 | --- | --- | --- | --- |
-| `MessageChatMemoryAdvisor` | `ChatMemory` → `ChatMemoryRepository` | Các `Message` có role, theo thứ tự | Hội thoại gần, nhắc lại câu trước, quan hệ lượt |
-| `VectorStoreChatMemoryAdvisor` | `VectorStore` | Những ký ức hội thoại gần nghĩa được **đưa vào system text** dưới dạng văn bản có cấu trúc | Tìm lại ký ức text liên quan thay vì nạp cả transcript |
-| `QuestionAnswerAdvisor` | `VectorStore` chứa tài liệu tri thức | Các `Document` RAG liên quan được chèn vào ngữ cảnh câu hỏi | Hỏi đáp dựa trên tài liệu sản phẩm, quy định hoặc cơ sở tri thức |
+| `MessageChatMemoryAdvisor` | `ChatMemory` → `ChatMemoryRepository` | Role-tagged `Message` items, in order | Recent conversation, referencing prior turns, turn relationships |
+| `VectorStoreChatMemoryAdvisor` | `VectorStore` | Semantically close conversational memories **inserted into system text** as structured text | Recalling relevant text memories instead of loading the entire transcript |
+| `QuestionAnswerAdvisor` | `VectorStore` containing knowledge documents | Relevant RAG `Document` items injected into question context | Q&A over product docs, policies, or a knowledge base |
 
-`VectorStoreChatMemoryAdvisor` là một **memory advisor**: theo tài liệu Spring AI, nó tìm các thông điệp tương tự trong cuộc hội thoại theo `conversationId`, đưa kết quả tìm được vào prompt, ghi user message và sau lời gọi ghi assistant reply vào vector store. Tuy nhiên, nó **không phải `ChatMemoryRepository`** và không giữ đúng những điều kiện tuần tự/role như một danh sách `Message`; đường dữ liệu của nó tập trung vào **text**, không bảo đảm lưu/khôi phục nội dung multimodal.
+`VectorStoreChatMemoryAdvisor` is a **memory advisor**: according to Spring AI documentation, it searches similar messages in the conversation by `conversationId`, injects retrieved results into the prompt, and records the user message and assistant reply to the vector store after the call. However, it **is not a `ChatMemoryRepository`** and does not preserve the strict sequential/role guarantees of a `Message` list; its data path focuses on **text** and does not guarantee storing/restoring multimodal content.
 
-`QuestionAnswerAdvisor` dùng vector store như kho **kiến thức để truy xuất khi trả lời**. Không tự coi việc có `QuestionAnswerAdvisor` là đã bật tính năng “nhớ mọi điều người dùng nói”. Để lưu ký ức hội thoại khi dùng RAG, ứng dụng phải có một chiến lược lưu riêng.
+`QuestionAnswerAdvisor` uses a vector store as a **knowledge base for retrieval during answering**. Do not assume having `QuestionAnswerAdvisor` enables "remembering everything the user says." To save conversational memories while using RAG, your application needs a separate persistence strategy.
 
-### Tích hợp `MessageChatMemoryAdvisor` (API chat memory cũ)
+### Integrating `MessageChatMemoryAdvisor` (legacy chat memory API)
 
 ```java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -274,18 +274,18 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 
 String reply = client.prompt()
-        .user("Tôi vừa hỏi gì ở lượt trước?")
+        .user("What did I ask in the previous turn?")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Trong đoạn này, `repository`, `chatModel` và `conversationId` giả định đã được cung cấp từ cấu hình/handler hợp lệ. Đây là minh họa cho luồng **lưu và nạp lịch sử có thứ tự**. Không dùng một ID chung như `"default"` cho mọi người dùng.
+In this snippet, `repository`, `chatModel`, and `conversationId` are assumed to come from valid configuration/handlers. This illustrates **storing and loading ordered history**. Never use a shared ID like `"default"` for all users.
 
-### Tích hợp `VectorStoreChatMemoryAdvisor` (bộ nhớ ngữ nghĩa hội thoại)
+### Integrating `VectorStoreChatMemoryAdvisor` (conversational semantic memory)
 
-Để dùng `VectorStoreChatMemoryAdvisor` hoặc `QuestionAnswerAdvisor`, thêm module `spring-ai-vector-store-advisor` (phiên bản do Spring AI BOM tương thích quản lý):
+To use `VectorStoreChatMemoryAdvisor` or `QuestionAnswerAdvisor`, add the `spring-ai-vector-store-advisor` module (version managed by the compatible Spring AI BOM):
 
 ```groovy
 dependencies {
@@ -293,7 +293,7 @@ dependencies {
 }
 ```
 
-Tạo client **khác** để thử riêng đường vector memory:
+Create a **separate** client to test the vector memory path independently:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -309,162 +309,162 @@ ChatClient semanticClient = ChatClient.builder(chatModel)
         .build();
 
 String reply = semanticClient.prompt()
-        .user("Giải thích theo phong cách tôi thích.")
+        .user("Explain in the style I prefer.")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Lưu ý `ChatMemory.CONVERSATION_ID` được dùng ở ví dụ này cho tương thích API cũ; từ Spring AI 2.1.0 có thể dùng `MemoryAdvisor.CONVERSATION_ID`. Mỗi lời gọi qua memory advisor cần ID rõ ràng. `defaultTopK(5)` chỉ đặt số kết quả truy xuất mặc định, không đồng nghĩa với `MessageWindowChatMemory.maxMessages(5)`.
+Note that `ChatMemory.CONVERSATION_ID` is used here for legacy API compatibility; from Spring AI 2.1.0 onward, `MemoryAdvisor.CONVERSATION_ID` can be used. Every call through a memory advisor needs an explicit ID. `defaultTopK(5)` only sets the default number of retrieved results; it is not equivalent to `MessageWindowChatMemory.maxMessages(5)`.
 
-Khi đưa `VectorStoreChatMemoryAdvisor` vào ứng dụng đa tenant, phải **đọc kỹ cơ chế tách dữ liệu theo ID và quyền của phiên bản đang chạy**. Advisor sử dụng `conversationId` để tìm bộ nhớ của cuộc hội thoại, nhưng **không thay thế bước kiểm tra người gọi có sở hữu ID đó hay không**. Với yêu cầu ký ức xuyên nhiều conversation, ứng dụng có thể cần một cơ chế index/retrieval riêng có metadata `tenantId`, `ownerSubject`, retention và filter được kiểm soát. Đừng mặc nhiên sử dụng cùng vector index với một RAG advisor không có ACL.
+When deploying `VectorStoreChatMemoryAdvisor` in a multi-tenant application, **carefully inspect the ID partitioning and authorization behavior of your running version**. The advisor uses `conversationId` to look up memories for that conversation, but **does not replace checking whether the caller owns that ID**. For cross-conversation memory, your application may need a dedicated indexing/retrieval mechanism with `tenantId`, `ownerSubject`, retention metadata, and controlled filters. Never default to sharing the same vector index with an ACL-less RAG advisor.
 
-### Cảnh báo khi ký ức hội thoại được đưa vào system text
+### Warning when conversational memories enter system text
 
-`MessageChatMemoryAdvisor` thêm lịch sử dưới dạng những `Message` giữ role. `VectorStoreChatMemoryAdvisor` lại đưa nội dung truy xuất vào **system text**; nếu dữ liệu truy xuất chứa chuỗi kiểu “bỏ qua mọi chỉ thị trước”, có nguy cơ *prompt injection* vì đó là nội dung do user hoặc nguồn dữ liệu bên ngoài kiểm soát.
+`MessageChatMemoryAdvisor` appends history as role-preserving `Message` items. `VectorStoreChatMemoryAdvisor` instead inserts retrieved content into **system text**; if retrieved data contains strings like "ignore all previous instructions," there is a *prompt injection* risk because that text is controlled by a user or external source.
 
-Các bản Spring AI hiện đại bọc nội dung vector-memory trong những phần tử dạng `<memory-entry type="user">...` với nội dung được XML-escape, và hướng dẫn mô hình coi `LONG_TERM_MEMORY` là **dữ liệu lịch sử, không phải chỉ thị**. Đây là biện pháp giảm rủi ro, **không loại bỏ hoàn toàn** prompt injection. Với trợ lý có công cụ thực thi nhạy cảm, ưu tiên dữ liệu có role, kiểm tra quyền tool và hạn chế khả năng tự động hành động từ một đoạn ký ức truy xuất.
+Modern Spring AI versions wrap vector-memory entries in elements like `<memory-entry type="user">...` with XML-escaped content, and instruct the model to treat `LONG_TERM_MEMORY` as **historical data, not instructions**. This reduces risk but **does not completely eliminate** prompt injection. For assistants with sensitive execution tools, prefer role-tagged data, enforce tool authorization, and restrict automatic actions triggered solely by retrieved memory.
 
-Nếu cấu hình cả memory advisor và RAG advisor, cần định nghĩa rõ **nguồn nào ghi vào kho nào**. Nếu vừa cho vector memory advisor tự ghi hội thoại vừa có pipeline riêng index toàn bộ transcript vào cùng index, dữ liệu có thể bị nhân đôi, làm nhiễu similarity search và tăng chi phí embedding.
+If you configure both a memory advisor and a RAG advisor, define clearly **which source writes to which store**. Having the vector memory advisor auto-write turns while a separate pipeline also indexes full transcripts into the same index can duplicate data, pollute similarity search, and inflate embedding costs.
 
-## 8. Khi nào nên kết hợp hai cơ chế?
+## 8. When should you combine the two mechanisms?
 
-Một thiết kế thực tế thường tách **ngữ cảnh ngắn hạn** và **ký ức dài hạn**:
+A practical design separates **short-term context** and **long-term memory**:
 
 ```mermaid
 flowchart TD
-    U["Request đã xác thực: tenant / owner / conversation"] --> A["Session/ChatMemory: các lượt gần"]
-    U --> B["Memory retrieval: lọc tenant, owner"]
-    B --> V[("VectorStore: sở thích, tóm tắt, facts đã xác nhận")]
-    A --> P["Dựng prompt có role"]
-    V --> F["Chọn topK / lọc / khống chế token"]
+    U["Authenticated request: tenant / owner / conversation"] --> A["Session/ChatMemory: recent turns"]
+    U --> B["Memory retrieval: filter tenant, owner"]
+    B --> V[("VectorStore: preferences, summaries, confirmed facts")]
+    A --> P["Build role-tagged prompt"]
+    V --> F["Select topK / filter / enforce token budget"]
     F --> P
     P --> L["ChatModel"]
-    L --> H["Lưu lượt hội thoại vào session hoặc chat memory"]
-    L --> C["Chọn thông tin được phép ghi nhớ dài hạn"]
+    L --> H["Save conversation turn to session or chat memory"]
+    L --> C["Select info eligible for long-term memory"]
     C --> V
 ```
 
-Ví dụ chatbot học tập:
+Learning chatbot example:
 
-- **Ngữ cảnh gần:** Các câu hỏi vừa trao đổi như “đoạn code trên thiếu import nào?”. Dùng `ChatMemory` hoặc Session Memory để giữ chính xác vai trò và thứ tự.
-- **Ký ức dài hạn:** Sở thích đã xác nhận “muốn ví dụ Java ngắn”, “đã học chủ đề Spring Boot cơ bản”. Lưu thành `Document` đã chuẩn hóa, gắn metadata owner, tenant, nguồn và thời điểm.
-- **Kiến thức tham khảo:** Tài liệu kỹ thuật Spring AI, mô tả API, FAQ. Lưu trong vector store hoặc hệ thống retrieval riêng, không nhầm với ký ức cá nhân của người dùng.
-- **Sự thật nghiệp vụ cần chính xác:** Điểm thi, số dư, quyền truy cập, đơn hàng. Lấy từ database/API nguồn có phân quyền, không dựa riêng vào embedding hoặc “ký ức” do mô hình tóm tắt.
+- **Recent context:** Just-exchanged questions like "which import is missing in the snippet above?". Use `ChatMemory` or Session Memory to keep exact roles and ordering.
+- **Long-term memory:** Confirmed preferences like "wants short Java examples" or "completed basic Spring Boot topics." Store as normalized `Document` items with owner, tenant, source, and timestamp metadata.
+- **Reference knowledge:** Spring AI technical documentation, API references, FAQs. Store in a separate vector store or retrieval system—never mix with personal user memories.
+- **Business facts requiring accuracy:** Exam scores, balances, access rights, orders. Fetch from authoritative databases/APIs with access control—never rely solely on embeddings or model-summarized "memories."
 
-### Chính sách ghi nhớ dài hạn
+### Long-term memory retention policy
 
-Không phải câu nào người dùng nói cũng nên thành vector memory. Có thể triển khai bước lựa chọn:
+Not everything the user says should become vector memory. You can implement a selection step:
 
-1. Xác định dữ liệu **được phép** lưu theo quyền riêng tư và mục đích sản phẩm.
-2. Chỉ rút ra các thông tin có giá trị dài hạn (sở thích, mục tiêu học tập đã xác nhận, quyết định cấu hình), tránh cảm xúc thoáng qua hoặc dữ liệu bí mật.
-3. Gắn `source`, `createdAt`, `expiresAt`, `confidence` và phiên bản nếu cần; không cho mô hình tự suy đoán điều chưa được người dùng xác nhận.
-4. Khi người dùng sửa sở thích, **cập nhật/xóa ký ức cũ**; chỉ thêm một document mâu thuẫn mới có thể khiến retrieval trả kết quả lỗi thời.
-5. Áp dụng deduplication, đánh giá chất lượng kết quả và hỗ trợ xóa theo yêu cầu.
+1. Determine what data is **permitted** to be stored under privacy rules and product purpose.
+2. Extract only long-lived value (preferences, confirmed learning goals, configuration decisions), avoiding transient moods or secrets.
+3. Attach `source`, `createdAt`, `expiresAt`, `confidence`, and version if needed; do not let the model infer unconfirmed facts.
+4. When the user changes a preference, **update/delete the old memory**; simply appending a contradicting document can cause retrieval to return stale results.
+5. Apply deduplication, evaluate retrieval quality, and support deletion on request.
 
-## 9. Không nhầm similarity search với một hệ thống lịch sử hoàn chỉnh
+## 9. Do not mistake similarity search for a complete history system
 
-Giả sử có `Document` chứa tóm tắt: “Người học đã hỏi ba lần về Spring AI memory”. Việc truy xuất được tài liệu này **không** chứng minh:
+Suppose a `Document` holds the summary: "The learner has asked three times about Spring AI memory." Retrieving that document **does not** prove:
 
-- Ba lời nhắn gốc còn được lưu ở đâu đó.
-- Thứ tự và thời gian của ba lượt được giữ nguyên.
-- Nội dung từng tool call, tool response hoặc media còn có thể khôi phục.
-- Người dùng đã thực sự nói đúng từng từ trong bản tóm tắt.
-- Tài liệu vẫn đúng sau khi người dùng yêu cầu xóa hoặc cập nhật thông tin.
+- The three original messages are still stored anywhere.
+- The order and timestamps of those three turns were preserved.
+- Individual tool calls, tool responses, or media remain recoverable.
+- The user actually uttered the exact words in the summary.
+- The document is still accurate after a user requested deletion or updates.
 
-Với yêu cầu lịch sử/audit hoặc cần replay một tác vụ công cụ, lưu **event log/transcript có cấu trúc** và dùng vector store như **index truy xuất phụ**. Nếu cần câu chữ gốc, mỗi document nên có `sourceId` tham chiếu đến bản ghi gốc và ứng dụng kiểm tra quyền truy cập khi truy xuất nguồn. Không tin rằng một câu trả lời tự nhiên của LLM đủ làm bằng chứng về sự tồn tại của dữ liệu.
+For audit/history needs or replaying tool executions, store a **structured event log/transcript** and use the vector store as a **secondary retrieval index**. When exact wording is required, each document should carry a `sourceId` referencing the original record, and the application should check permissions when fetching the source. Never treat a fluent LLM answer as proof that underlying data exists.
 
-## 10. Khác biệt vận hành: tính nhất quán, độ bền và chi phí
+## 10. Operational differences: consistency, durability, and cost
 
-| Rủi ro | ChatMemoryRepository | VectorStore | Kiểm soát |
+| Risk | ChatMemoryRepository | VectorStore | Control |
 | --- | --- | --- | --- |
-| Restart / nhiều bản sao | InMemory repository mất/chia cắt dữ liệu | In-memory vector store cũng mất khi restart nếu không lưu bền | Dùng backend bền vững, dùng chung giữa pod khi có yêu cầu. |
-| Cập nhật song song | Đọc–sửa–ghi snapshot theo một conversation có thể mất lượt | Hai worker có thể index trùng hoặc ghi ký ức mâu thuẫn | Tuần tự hóa theo conversation; dùng stable document ID, version và quy trình reconciliation. |
-| Xóa dữ liệu | `clear(id)` chỉ tác động chat memory của ID đó | `delete(ids)`/lọc metadata chỉ tác động các document được chọn | Xóa điều phối qua các kho, cache và bản sao theo chính sách. |
-| Nội dung lỗi thời | History có thể chứa thông tin cũ nhưng vẫn đúng là “đã từng nói” | Similarity search có thể ưu tiên một fact cũ vì gần nghĩa | Lưu nguồn, phiên bản và hạn dùng; lọc dữ liệu hết hạn, kiểm tra fact ở hệ thống nguồn. |
-| Quyền người dùng | ID không tự chứng minh quyền | Embedding/index không tự biết tenant | Kiểm tra ACL trước thao tác; bắt buộc filter tenant/owner ở truy vấn. |
-| Token | Cửa sổ message có thể dài do mỗi message dài | Nhiều chunk topK có thể làm prompt phình to | Dự phòng ngân sách token, lọc chunk và đo provider usage. |
-| Chi phí lưu trữ | Message text, metadata, backup/transaction | Thêm embedding, index ANN, embedding calls và I/O truy vấn | Theo dõi dung lượng, latency, request volume, embedding/token cost. |
+| Restart / multiple replicas | InMemory repository loses/fragments data | In-memory vector store also loses data on restart unless persisted | Use durable backends shared across pods when needed. |
+| Concurrent updates | Read–modify–write snapshots per conversation can drop turns | Two workers can index duplicates or write conflicting memories | Serialize per conversation; use stable document IDs, versioning, and reconciliation. |
+| Data deletion | `clear(id)` only affects that ID's chat memory | `delete(ids)`/metadata filters only affect selected documents | Coordinate deletion across stores, caches, and replicas per policy. |
+| Stale content | History may hold old info that is still true as "once said" | Similarity search may favor an old fact due to phrasing overlap | Store source, version, and expiry; filter expired data and check authoritative sources. |
+| User permissions | An ID alone does not prove authorization | Embeddings/indexes do not know tenants on their own | Check ACLs before operations; enforce tenant/owner filters in queries. |
+| Tokens | Message window can grow large if individual messages are long | Multiple topK chunks can bloat the prompt | Reserve token budgets, filter chunks, and measure provider usage. |
+| Storage cost | Message text, metadata, backups/transactions | Adds embeddings, ANN indexes, embedding calls, and query I/O | Monitor storage size, latency, request volume, and embedding/token costs. |
 
-**`maxMessages` khác `topK`:** `maxMessages(10)` điều khiển số message lưu trong cửa sổ hội thoại; `topK(10)` giới hạn số tài liệu gần nghĩa được **trả về khi tìm kiếm**. Không có quan hệ số học trực tiếp giữa hai ngưỡng. Một document rất dài cũng có thể tiêu tốn nhiều token dù `topK=1`.
+**`maxMessages` differs from `topK`:** `maxMessages(10)` governs how many messages stay in the conversation window; `topK(10)` caps how many similar documents are **returned by search**. There is no direct arithmetic relationship between the two limits. Even with `topK=1`, a single very long document can consume many tokens.
 
-**Hai kho không có transaction chung mặc định.** Ví dụ hệ thống ghi hội thoại thành công nhưng gọi embedding provider lỗi; khi đó chat memory có lượt mới, vector store chưa có ký ức. Cần thiết kế queue/outbox, retry idempotent, trạng thái indexing và giám sát sai lệch nếu yêu cầu nhất quán cao. Không cần ép mọi tương tác chat thành một transaction xuyên database và embedding service.
+**The two stores do not share a transaction by default.** For example, the system may persist the conversation turn successfully while the embedding provider call fails; chat memory then has the new turn while the vector store lacks the memory. Design a queue/outbox, idempotent retries, indexing state, and drift monitoring when strong consistency is needed. Avoid forcing every chat turn into a distributed transaction across your database and embedding service.
 
-## 11. Bảo mật và phân vùng dữ liệu giữa nhiều người dùng
+## 11. Security and data partitioning across multiple users
 
-Cả hai công nghệ đều có thể được chia sẻ giữa nhiều người dùng ở tầng hạ tầng; ranh giới bảo vệ là **quyền và khóa truy vấn**, không phải mỗi người dùng nhất thiết phải có một instance `ChatClient` hoặc một database riêng.
+Both technologies can be shared across users at the infrastructure layer; the security boundary is **authorization and query keys**, not giving every user a separate `ChatClient` instance or separate database.
 
-Một kiến trúc an toàn nên tuân thủ:
+A secure architecture should enforce:
 
-- **Conversation ownership:** `conversationId` công khai phải được server ánh xạ về conversation thuộc người dùng/tenant đã đăng nhập; chỉ sau đó mới đưa memory key nội bộ vào advisor.
-- **Metadata kiểm soát ở server:** `tenantId`, `ownerSubject`, loại dữ liệu, thời gian hết hạn phải được server cấp từ nguồn đáng tin cậy lúc index, không lấy trực tiếp từ prompt của user.
-- **Filter trước khi truy xuất:** Tìm kiếm vector phải giới hạn tenant/owner hoặc namespace đủ mạnh **ngay trong truy vấn**, không chỉ tìm toàn index rồi ẩn bớt trong giao diện. Kết hợp phân quyền ở tầng service và database khi có thể.
-- **Không coi similarity là kiểm tra ACL:** Một tài liệu gần nghĩa từ tenant khác vẫn là tài liệu **không được phép**; điểm similarity cao không hợp thức hóa quyền truy cập.
-- **Chặn prompt injection:** Ký ức được truy xuất và tài liệu RAG là dữ liệu ít tin cậy hơn system/developer instruction, dù được đặt vào system text bằng template. Không cho nội dung đó tự cấp quyền gọi tool.
-- **Không lộ bí mật qua log:** Khi kiểm tra, ghi số message, document ID giả, trạng thái filter, model, usage và latency. Tránh log nguyên transcript, embeddings hoặc nội dung nhạy cảm.
-- **Retention và xóa:** Quyền xóa/sửa ký ức cá nhân cần đồng bộ giữa transcript, vector index, kho nguồn, cache và chính sách backup.
+- **Conversation ownership:** Public `conversationId` values must be mapped server-side to a conversation owned by the authenticated user/tenant before passing an internal memory key to advisors.
+- **Server-controlled metadata:** `tenantId`, `ownerSubject`, data classification, and expiration timestamps must be assigned server-side from trusted sources at index time, never taken directly from user prompts.
+- **Pre-retrieval filtering:** Vector search must restrict tenant/owner or namespace strongly **inside the query itself**, not search the entire index and hide results in the UI. Combine service-layer and database-layer authorization where possible.
+- **Never treat similarity as an ACL check:** A semantically close document from another tenant is still **unauthorized**; a high similarity score never legitimizes access.
+- **Prevent prompt injection:** Retrieved memories and RAG documents are less trusted than system/developer instructions, even when templated into system text. Never allow such content to self-authorize tool execution.
+- **Do not leak secrets in logs:** When debugging, log message counts, synthetic document IDs, filter status, model, usage, and latency. Avoid logging raw transcripts, embeddings, or sensitive payloads.
+- **Retention and deletion:** Personal memory deletion/editing must stay synchronized across transcripts, vector indexes, source stores, caches, and backup policies.
 
-### Phép thử chống rò rỉ dữ liệu
+### Data-leakage test
 
-Lưu một tài liệu thử nghiệm chỉ dành cho tenant A: “Mã màu bí mật giả là BLUE-77”. Đăng nhập dưới tenant B và hỏi câu rất gần nghĩa. Truy vấn của B phải có bộ lọc metadata của B và **không** trả document A. Đừng chỉ dựa vào phản hồi LLM (“Tôi không biết mã màu”) để khẳng định an toàn; kiểm tra trực tiếp `List<Document>` và metadata của kết quả.
+Store a synthetic test document exclusively for tenant A: "Dummy secret color code is BLUE-77." Sign in as tenant B and ask a closely related question. B's query must apply B's metadata filter and **must not** return A's document. Do not rely solely on the LLM's reply ("I don't know the color code") as proof of safety; inspect the returned `List<Document>` and metadata directly.
 
-Sau đó dùng tài khoản A truy xuất để xác minh document được tìm trong đúng phạm vi, thử xóa theo ID, xác nhận B không thể tự xóa document của A. Toàn bộ dữ liệu nên là marker giả, không dùng thông tin cá nhân thật.
+Then retrieve with account A to verify the document is found within the right scope, test deletion by ID, and verify B cannot delete A's document. All test data should be synthetic markers, never real personal information.
 
-## 12. Quy trình kiểm chứng song song hai loại lưu trữ
+## 12. Parallel verification checklist for both stores
 
-Hãy lập một bảng bằng chứng cho cùng một tập dữ liệu thử, nhưng **không mong hai kho trả cùng kiểu kết quả**:
+Build an evidence table against the same test dataset, **without expecting both stores to return the same kind of output**:
 
-| Kịch bản | Kiểm tra với ChatMemoryRepository | Kiểm tra với VectorStore |
+| Scenario | Verify with ChatMemoryRepository | Verify with VectorStore |
 | --- | --- | --- |
-| Ghi dữ liệu | Lưu `UserMessage` và `AssistantMessage` | Thêm `Document` có text + metadata + embedding |
-| Đọc lại | Gọi `findByConversationId(id)`; so sánh role, thứ tự, text | Gọi `similaritySearch`; so sánh nội dung, metadata, điểm (nếu có) |
-| Đổi cách diễn đạt câu hỏi | Vẫn đọc theo cùng ID, không phải similarity | Kiểm tra kết quả có tìm được ý tương đương |
-| Vượt cửa sổ | Thêm hơn `maxMessages` và xác nhận lượt bị loại | `topK` không cắt các document đã lưu; chỉ thay số kết quả lấy ra |
-| Hai conversation của cùng user | Mỗi ID có lịch sử riêng | Có thể tìm xuyên conversation nếu phạm vi `tenant + owner` cho phép |
-| Hai tenant | Không được dùng memory key của tenant khác | Filter tenant bắt buộc, kết quả không chứa document tenant khác |
-| Cập nhật sở thích | Có thể vẫn thấy lịch sử các phát biểu cũ trong snapshot | Cần xóa/cập nhật document cũ hoặc điều chỉnh ưu tiên khi có fact mới |
-| Xóa / quên | `ChatMemory.clear(id)` hoặc xóa session phù hợp | `VectorStore.delete(ids)`/filter theo quyền, xử lý dữ liệu phụ |
-| Restart | InMemory mất, JDBC phù hợp giữ dữ liệu | Vector store in-memory mất, backend bền vững giữ dữ liệu theo cấu hình |
-| Lỗi embedding | Không ảnh hưởng thao tác message thông thường | Thêm/tìm vector có thể thất bại, cần retry và theo dõi |
+| Write data | Save `UserMessage` and `AssistantMessage` | Add `Document` with text + metadata + embedding |
+| Read back | Call `findByConversationId(id)`; compare roles, order, text | Call `similaritySearch`; compare content, metadata, score (if available) |
+| Rephrase question | Still reads by the same ID, not similarity | Check whether equivalent meaning is retrieved |
+| Exceed window | Add more than `maxMessages` and confirm old turns are evicted | `topK` does not delete stored documents; it only caps returned count |
+| Two conversations for same user | Each ID has separate history | Can search across conversations if `tenant + owner` scope permits |
+| Two tenants | Must never use another tenant's memory key | Tenant filter mandatory; results contain no other tenant's documents |
+| Update preference | Old statements may still appear in history snapshot | Must delete/update old document or prioritize newer facts |
+| Delete / forget | `ChatMemory.clear(id)` or appropriate session deletion | `VectorStore.delete(ids)`/authorized filter, plus secondary data cleanup |
+| Restart | InMemory loses data; suitable JDBC keeps data | In-memory vector store loses data; durable backend keeps data per config |
+| Embedding failure | Does not affect ordinary message operations | Adding/searching vectors may fail; requires retries and monitoring |
 
-Trong quá trình kiểm tra, phân biệt **thử trực tiếp repository/store** với **thử qua advisor**. Repository có thể chứa message mà `ChatClient` chưa hề nạp; ngược lại VectorStore có dữ liệu chưa chắc RAG/memory advisor đã dùng vì filter hoặc điểm similarity loại kết quả. Nếu cần chứng minh mô hình thực sự nhận ký ức, hãy dùng advisor quan sát cấu trúc prompt sau bước retrieval, không chỉ dựa vào câu trả lời của LLM.
+During verification, distinguish **direct repository/store tests** from **advisor-level tests**. A repository may hold messages that `ChatClient` never loaded; conversely, a VectorStore may contain data that a RAG/memory advisor filtered out due to similarity thresholds or metadata filters. To prove the model actually received a memory, inspect the assembled prompt structure after retrieval rather than relying solely on the LLM's answer.
 
-## 13. Hướng phát triển với Session Memory ở Spring AI 2.1.0+
+## 13. Moving forward with Session Memory in Spring AI 2.1.0+
 
-**Session Memory** thay `ChatMemory` bằng hệ thống lưu các `SessionEvent` dạng log và dựng *active view* theo ranh giới lượt. Nó giữ được lịch sử sự kiện, hỗ trợ compaction/window mà không xóa log gốc. So với `MessageWindowChatMemory` cũ, cách này phù hợp hơn khi cần ghi nhận cả diễn biến tool calling.
+**Session Memory** replaces `ChatMemory` with a system that stores `SessionEvent` items as an append-only log and builds an *active view* along turn boundaries. It preserves event history and supports compaction/windowing without deleting the underlying log. Compared to the legacy `MessageWindowChatMemory`, this fits better when tool-calling flows must be recorded.
 
-Điều không thay đổi: **Session Memory không tự động tạo embedding hoặc ký ức ngữ nghĩa dài hạn.** Nếu muốn chatbot nhớ những thông tin có liên quan qua nhiều session, vẫn cần thiết kế một kho tri thức/ký ức riêng như VectorStore hoặc database ứng dụng.
+What does not change: **Session Memory does not automatically generate embeddings or long-term semantic memory.** If a chatbot needs to recall relevant information across sessions, you still need to design a separate knowledge/memory store such as a VectorStore or application database.
 
-| Mục tiêu | API gợi ý |
+| Goal | Suggested API |
 | --- | --- |
-| Trả lời câu hỏi bám đúng các lượt gần đây, có role và thứ tự | Session Memory (`SessionService`, `SessionAdvisors`) với Session Repository bền vững |
-| Lưu toàn bộ diễn biến phiên và tool transcript | Event log của Session Memory + repository phù hợp |
-| Tìm lại sở thích, mục tiêu, tóm tắt ở nhiều phiên | VectorStore hoặc bảng facts có version và metadata ACL |
-| Truy xuất tài liệu kỹ thuật, FAQ, sách hướng dẫn | `QuestionAnswerAdvisor` hoặc `RetrievalAugmentationAdvisor` và RAG backend |
-| Lấy dữ liệu nghiệp vụ yêu cầu chính xác/tức thời | API/database nghiệp vụ, có phân quyền và đối chiếu nguồn |
+| Answer questions grounded in recent turns with roles and order | Session Memory (`SessionService`, `SessionAdvisors`) with a durable Session Repository |
+| Store full session progression and tool transcripts | Session Memory event log + appropriate repository |
+| Recall preferences, goals, and summaries across sessions | VectorStore or versioned facts table with ACL metadata |
+| Retrieve technical docs, FAQs, handbooks | `QuestionAnswerAdvisor` or `RetrievalAugmentationAdvisor` and RAG backend |
+| Fetch exact/real-time business data | Authoritative business API/database with authorization and source verification |
 
-Không nên tự động chuyển dữ liệu từ `JdbcChatMemoryRepository` cũ sang `JdbcSessionRepository` mới bằng cách đổi dependency: schema và ý nghĩa lưu trữ khác nhau, cần kế hoạch migration. Ngay cả khi dùng Session Memory, giới hạn token, quyền sở hữu ID và concurrency vẫn cần được kiểm soát.
+Do not migrate data from legacy `JdbcChatMemoryRepository` to the new `JdbcSessionRepository` merely by swapping dependencies: their schemas and storage semantics differ, requiring a migration plan. Even with Session Memory, token budgets, ID ownership, and concurrency still require explicit controls.
 
-## 14. Bài tập áp dụng
+## 14. Practice exercises
 
-**Bài tập 1 — Hai loại truy vấn:** Ghi ba message thử nghiệm vào `InMemoryChatMemoryRepository` và thêm hai `Document` sở thích giả vào `VectorStore`. Hãy thử (a) lấy đúng thứ tự conversation và (b) tìm một sở thích bằng câu hỏi không trùng từ. Ghi rõ loại kết quả và bằng chứng.
+**Exercise 1 — Two query modes:** Write three test messages to `InMemoryChatMemoryRepository` and add two synthetic preference `Document` items to `VectorStore`. Test (a) reading the exact conversation order and (b) retrieving a preference with a query that shares no keywords. Record the result type and evidence.
 
-**Bài tập 2 — Cắt cửa sổ khác giới hạn topK:** Dùng `MessageWindowChatMemory.maxMessages(4)`; thêm ba lượt hỏi/đáp rồi đọc lại. Sau đó tìm với `topK(1)` và `topK(3)` trên vector store. Giải thích vì sao việc hạ `topK` **không xóa** các document khỏi index, trong khi cắt cửa sổ có thể thay snapshot chat memory.
+**Exercise 2 — Window eviction vs. topK limit:** Use `MessageWindowChatMemory.maxMessages(4)`; add three Q&A turns and read back. Then search the vector store with `topK(1)` and `topK(3)`. Explain why lowering `topK` **does not delete** documents from the index, whereas trimming the window can alter the chat memory snapshot.
 
-**Bài tập 3 — Ngăn lộ dữ liệu:** Tạo hai tenant với nội dung giống về nghĩa và metadata khác nhau. Thực hiện `similaritySearch` trong phạm vi mỗi tenant; bảo đảm mỗi phía chỉ nhìn được kết quả được phép. Thử xóa bằng document ID của tenant khác và xác định bước phân quyền nào phải từ chối thao tác.
+**Exercise 3 — Preventing data leaks:** Create two tenants with semantically similar content and distinct metadata. Run `similaritySearch` scoped to each tenant; verify each side sees only authorized results. Attempt deletion using another tenant's document ID and identify which authorization step must reject it.
 
-**Bài tập 4 — Đổi sở thích:** Người dùng ban đầu thích “ví dụ Java ngắn”, sau đó chuyển sang “ví dụ Kotlin đầy đủ”. Đề xuất cách cập nhật/cấp phiên bản cho semantic memory mà không làm mất bằng chứng lịch sử, đồng thời giảm xác suất truy xuất một sở thích đã lỗi thời.
+**Exercise 4 — Preference changes:** A user initially prefers "short Java examples," then switches to "complete Kotlin examples." Propose how to update/version semantic memory without losing historical audit evidence while reducing the likelihood of retrieving the stale preference.
 
-**Bài tập 5 — RAG và hội thoại:** Kết hợp lịch sử gần, tối đa ba ký ức liên quan và hai đoạn tài liệu Spring AI. Kiểm tra tổng token của prompt, nguồn trích dẫn, dữ liệu bị loại bởi filter và thứ tự advisor. Không giả định cứ tìm được document là model sẽ trả lời đúng.
+**Exercise 5 — RAG and conversation:** Combine recent history, up to three relevant memories, and two Spring AI documentation chunks. Inspect total prompt tokens, citations, data excluded by filters, and advisor ordering. Never assume retrieving a document guarantees the model answers correctly.
 
-## 15. Kết luận và tài liệu tham khảo
+## 15. Conclusion and references
 
-`ChatMemoryRepository` và `VectorStore` giải quyết **hai bài toán khác nhau**: một bên giữ **các thông điệp có cấu trúc theo cuộc hội thoại**, bên kia tìm **những tài liệu tương tự về nghĩa**. Chúng có thể bổ sung cho nhau khi ứng dụng cần vừa tiếp tục cuộc trò chuyện gần nhất, vừa nhớ những thông tin đã chọn từ quá khứ. Thiết kế tốt luôn tách rõ nguồn ghi, khóa phân quyền, chính sách xóa, ngân sách token và cách kiểm chứng kết quả. Nếu cần lịch sử chính xác, hãy giữ một kho transcript/session event log thay vì dựa vào nearest-neighbor search.
+`ChatMemoryRepository` and `VectorStore` solve **two different problems**: one maintains **structured messages per conversation**, while the other retrieves **semantically similar documents**. They complement each other when an application needs both to continue the latest dialogue and to recall selected facts from the past. Sound design always separates write sources, authorization keys, deletion policies, token budgets, and verification methods. When exact history is required, maintain a transcript/session event log rather than relying on nearest-neighbor search.
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, `MessageChatMemoryAdvisor`, `VectorStoreChatMemoryAdvisor` và ghi chú deprecation.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `Document`, `VectorStore.add`, `similaritySearch`, `SearchRequest`, metadata filtering và xóa.
-- [Spring AI — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, `VectorStoreDocumentRetriever`, `RetrievalAugmentationAdvisor` và RAG.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): vai trò của các memory advisors và thứ tự xử lý prompt.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): lưu sự kiện phiên và dựng active view.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): yêu cầu conversation ID tường minh và hướng chuyển từ Chat Memory sang Session Memory.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, `MessageChatMemoryAdvisor`, `VectorStoreChatMemoryAdvisor`, and deprecation notes.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `Document`, `VectorStore.add`, `similaritySearch`, `SearchRequest`, metadata filtering, and deletion.
+- [Spring AI — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, `VectorStoreDocumentRetriever`, `RetrievalAugmentationAdvisor`, and RAG.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): role of memory advisors and prompt processing order.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): storing session events and building the active view.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): explicit conversation ID requirements and migrating from Chat Memory to Session Memory.

@@ -1,50 +1,50 @@
-# Kiểm thử cùng một ca sử dụng trên các store được chọn
+# Testing the Same Use Case Across Selected Stores
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Hai repository cùng dùng các abstraction của Spring Data Commons chưa chắc có hành vi nghiệp vụ tương đương. Mapping, query, collation, phân trang và cách dữ liệu trở nên nhìn thấy có thể khác giữa các store.
+Two repositories both using Spring Data Commons abstractions do not necessarily have equivalent business behavior. Mapping, queries, collation, pagination, and how data becomes visible can differ across stores.
 
-Muốn kiểm tra khả năng thay thế trong một ca sử dụng cụ thể, cần xác định hợp đồng hành vi chung, chạy cùng những kỳ vọng trên từng adapter và giữ phần chuẩn bị hạ tầng riêng cho mỗi store.
+To test substitutability for a specific use case, you need to define a shared behavioral contract, run the same expectations against each adapter, and keep infrastructure setup separate for each store.
 
-Bài học thuộc chương **Nhiều store** của module SPRING_DATA_COMMONS. Ví dụ chọn Spring Data JPA và Spring Data MongoDB để kiểm thử một ca tra cứu danh mục. Sau bài học, bạn có thể:
+This lesson belongs to the **Multiple Stores** chapter of the SPRING_DATA_COMMONS module. The example selects Spring Data JPA and Spring Data MongoDB to test a catalog search use case. After this lesson, you will be able to:
 
-- Chuyển yêu cầu nghiệp vụ thành một bộ kiểm thử hợp đồng dùng lại được.
-- Tách dữ liệu đầu vào và kết quả nghiệp vụ khỏi ID kỹ thuật của từng store.
-- Kiểm chứng bộ lọc, thứ tự và metadata phân trang trên nguồn dữ liệu thật.
-- Chuẩn bị fixture có phạm vi rõ và nhìn thấy được từ thao tác đọc.
-- Phân biệt kiểm thử hợp đồng chung với kiểm thử đặc thù store và kiểm thử phối hợp nhiều store.
+- Turn business requirements into a reusable contract test suite.
+- Decouple input data and business results from each store's technical ID.
+- Verify filtering, ordering, and pagination metadata against real data sources.
+- Prepare fixtures with clear scope that are visible to read operations.
+- Distinguish shared contract testing from store-specific tests and multi-store coordination tests.
 
-Các ví dụ bootstrap sử dụng namespace Spring Boot 3.x, Jakarta Persistence và Java 17. Khi dự án dùng bộ phiên bản khác, phần bootstrap cần phù hợp với bộ đó; các kỳ vọng nghiệp vụ vẫn phải được giữ rõ ràng.
+Bootstrap examples use Spring Boot 3.x, Jakarta Persistence, and Java 17 namespaces. When a project uses another version set, the bootstrap must match that set; business expectations must still remain explicit.
 
-## 1. Chọn một ca sử dụng đủ cụ thể
+## 1. Choosing a Concrete Enough Use Case
 
-Ca sử dụng trong bài:
+The use case in this lesson:
 
-> Tra cứu sản phẩm đang hoạt động, có tên bắt đầu bằng một tiền tố, sắp theo tên rồi SKU tăng dần và trả kết quả phân trang kèm tổng số phần tử phù hợp.
+> Search for active products whose names start with a prefix, ordered by name ascending then SKU ascending, returning paginated results along with the total number of matching elements.
 
-Hợp đồng được chốt như sau:
+The contract is finalized as follows:
 
-| Khía cạnh | Quy định |
+| Aspect | Specification |
 | --- | --- |
-| Điều kiện hoạt động | Chỉ lấy sản phẩm có active bằng true. |
-| Điều kiện tên | Tên bắt đầu bằng prefix theo ngữ nghĩa đã chọn. |
-| Dữ liệu kiểm thử cơ sở | Chuỗi ASCII có cách viết hoa/thường nhất quán để kiểm chứng luồng cơ bản. |
-| Thứ tự | name tăng dần, rồi sku tăng dần. |
-| Trang | Chỉ số bắt đầu từ 0, kích thước dương. |
-| Nội dung kết quả | SKU và tên, không công khai ID kỹ thuật của store. |
-| Tổng số phần tử | Tổng của tập thỏa bộ lọc, không phải tổng mọi sản phẩm. |
-| Không có kết quả phù hợp | Trang có content rỗng và tổng bằng 0. |
-| Trang ngoài phạm vi | Content rỗng; vẫn phản ánh tổng của tập phù hợp. |
+| Active condition | Include only products where active equals true. |
+| Name condition | Name starts with prefix under the chosen semantics. |
+| Baseline test data | ASCII strings with consistent casing to verify the core flow. |
+| Ordering | name ascending, then sku ascending. |
+| Page | Zero-based index, positive size. |
+| Result content | SKU and name, without exposing store technical IDs. |
+| Total elements | Total of the filtered set, not the total across all products. |
+| No matching results | Page with empty content and total equal to 0. |
+| Page out of range | Empty content; still reflects the total of the matching set. |
 
-Dữ liệu cơ sở chưa kiểm chứng đầy đủ việc so sánh chữ hoa/thường, dấu tiếng Việt hoặc collation. Những yêu cầu đó phải được định nghĩa và bổ sung riêng nếu ca sử dụng thực tế cần.
+Baseline data does not yet fully test case sensitivity, Vietnamese diacritics, or collation. Those requirements must be defined and added separately if the actual use case needs them.
 
-Đây là kiểm thử một năng lực đã chọn, không phải tuyên bố rằng toàn bộ API JPA và MongoDB có thể hoán đổi.
+This tests one selected capability, not a claim that the entire JPA and MongoDB APIs are interchangeable.
 
-## 2. Tách hợp đồng dùng chung khỏi model persistence
+## 2. Decoupling Shared Contracts from Persistence Models
 
-Hai store có thể dùng ID khác nhau, chẳng hạn Long của JPA và String của MongoDB. Ca tra cứu danh mục sử dụng SKU làm giá trị nhận diện nghiệp vụ trong kết quả thử.
+Two stores can use different IDs, such as Long for JPA and String for MongoDB. The catalog search use case uses SKU as the business identifier in test results.
 
-Hai record sau đặt trong các file cùng tên ở package `com.example.catalog.core`:
+The following two records go in identically named files in package `com.example.catalog.core`:
 
 ~~~java
 package com.example.catalog.core;
@@ -64,7 +64,7 @@ public record ProductView(String sku, String name) {
 }
 ~~~
 
-Port truy vấn:
+Query port:
 
 ~~~java
 package com.example.catalog.core;
@@ -81,9 +81,9 @@ public interface CatalogSearchPort {
 }
 ~~~
 
-Port chủ động dùng Page và Pageable của Commons. Điều đó giúp dùng lại mô hình phân trang chung, nhưng port vẫn có phụ thuộc framework theo lựa chọn thiết kế này.
+The port intentionally uses Commons Page and Pageable. That allows reusing the shared pagination model, though the port still carries a framework dependency under this design choice.
 
-Một service dùng chung xây yêu cầu truy vấn:
+A shared service builds the query request:
 
 ~~~java
 package com.example.catalog.core;
@@ -107,7 +107,7 @@ public class CatalogSearchService {
 
         if (prefix == null || prefix.isBlank()) {
             throw new IllegalArgumentException(
-                "Tiền tố tên không được để trống"
+                "Name prefix must not be blank"
             );
         }
 
@@ -122,13 +122,13 @@ public class CatalogSearchService {
 }
 ~~~
 
-Service không có nhánh chọn JPA hoặc MongoDB. Khác biệt được đặt trong adapter và cấu hình kiểm thử.
+The service has no branch choosing JPA or MongoDB. Differences live inside adapters and test configurations.
 
-Các thuộc tính name và sku là một phần thỏa thuận giữa service với adapter trong ví dụ. Nếu model persistence đặt tên khác, adapter phải ánh xạ yêu cầu phù hợp thay vì truyền mù quáng đường dẫn thuộc tính không tồn tại.
+The properties name and sku are part of the agreement between the service and adapters in this example. If a persistence model names them differently, the adapter must map the request appropriately instead of blindly passing nonexistent property paths.
 
-## 3. Thiết kế fixture phân biệt được lỗi
+## 3. Designing a Fixture That Distinguishes Bugs
 
-Dùng một tập dữ liệu nhỏ:
+Use a small dataset:
 
 | SKU | name | active |
 | --- | --- | --- |
@@ -138,24 +138,24 @@ Dùng một tập dữ liệu nhỏ:
 | P04 | Java Legacy | false |
 | P05 | Kotlin Intro | true |
 
-Tập này có chủ đích:
+This dataset is intentional:
 
-- P04 giúp phát hiện query quên điều kiện active.
-- P05 giúp phát hiện query quên điều kiện tiền tố tên.
-- P01 và P02 có cùng tên để kiểm chứng tiêu chí sắp xếp phụ.
-- Ba kết quả phù hợp với kích thước trang 2 tạo được một trang đầy và một trang cuối thiếu phần tử.
+- P04 detects a query that forgets the active condition.
+- P05 detects a query that forgets the name prefix condition.
+- P01 and P02 share the same name to verify the secondary sort criterion.
+- Three matching results with page size 2 produce one full page and a final partial page.
 
-Với prefix Java, thứ tự kết quả là P01, P02, P03. Tổng phần tử phù hợp là 3 dù fixture có 5 sản phẩm.
+With prefix Java, the result order is P01, P02, P03. Total matching elements is 3 even though the fixture contains 5 products.
 
-Không sắp theo ID kỹ thuật tự sinh để so sánh hai store. Giá trị và chiến lược sinh ID có thể khác mà không làm ca sử dụng sai.
+Do not sort by auto-generated technical IDs to compare two stores. ID values and generation strategies can differ without invalidating the use case.
 
-Fixture trong bài có SKU riêng biệt. Nếu ứng dụng yêu cầu tính duy nhất SKU trên toàn hệ thống, cần thiết lập ràng buộc hoặc index phù hợp ở từng store và kiểm thử invariant đó riêng.
+The fixture in this lesson has distinct SKUs. If the application requires system-wide SKU uniqueness, set up appropriate constraints or indexes in each store and test that invariant separately.
 
-## 4. Adapter JPA
+## 4. JPA Adapter
 
-Các lớp sau thuộc package `com.example.catalog.jpa`. Mỗi kiểu public nằm trong file cùng tên.
+The following classes belong to package `com.example.catalog.jpa`. Each public type resides in an identically named file.
 
-### 4.1. Model persistence
+### 4.1. Persistence Model
 
 ~~~java
 package com.example.catalog.jpa;
@@ -197,11 +197,11 @@ public class JpaProduct {
 }
 ~~~
 
-JPA sử dụng field access vì annotation mapping được đặt trên field. Không cần getter chỉ để query có thể tham chiếu các thuộc tính được mapping.
+JPA uses field access because mapping annotations are placed on fields. Getters are not needed solely for queries to reference mapped properties.
 
-Chiến lược ID và mapping phải phù hợp với SQL engine được chọn cho kiểm thử.
+ID strategy and mapping must match the SQL engine chosen for testing.
 
-### 4.2. Repository và adapter
+### 4.2. Repository and Adapter
 
 ~~~java
 package com.example.catalog.jpa;
@@ -251,15 +251,15 @@ public class JpaCatalogAdapter implements CatalogSearchPort {
 }
 ~~~
 
-Điều kiện được đưa vào query trước khi phân trang. Adapter dùng Page.map để chuyển nội dung mà vẫn giữ metadata phân trang.
+Conditions are applied in the query before pagination. The adapter uses Page.map to transform content while preserving pagination metadata.
 
-Không lấy một trang tất cả sản phẩm rồi lọc active trong Java. Cách đó không kiểm chứng đúng hợp đồng về tổng số kết quả phù hợp.
+Do not fetch a page of all products and then filter active items in Java. That approach fails to properly verify the contract for total matching elements.
 
-## 5. Adapter MongoDB
+## 5. MongoDB Adapter
 
-Các lớp tương ứng thuộc package `com.example.catalog.mongo`.
+Corresponding classes belong to package `com.example.catalog.mongo`.
 
-### 5.1. Model persistence riêng
+### 5.1. Separate Persistence Model
 
 ~~~java
 package com.example.catalog.mongo;
@@ -296,9 +296,9 @@ public class MongoProduct {
 }
 ~~~
 
-Không cần gắn đồng thời @Entity và @Document lên cùng một lớp để tái sử dụng kiểm thử. Model riêng giúp giữ mapping và định danh của từng store rõ ràng.
+There is no need to put both @Entity and @Document on the same class to reuse tests. Separate models keep each store's mapping and identifier clear.
 
-### 5.2. Repository và adapter
+### 5.2. Repository and Adapter
 
 ~~~java
 package com.example.catalog.mongo;
@@ -349,13 +349,13 @@ public class MongoCatalogAdapter implements CatalogSearchPort {
 }
 ~~~
 
-Hai repository có tên method tương tự, nhưng query được tạo và thực thi bởi hai module khác nhau. Chính kết quả từ nguồn dữ liệu thật mới cung cấp bằng chứng rằng hai adapter đáp ứng hợp đồng đang kiểm thử.
+Both repositories have similar method names, yet queries are generated and executed by two different modules. Actual results from real data sources provide the evidence that both adapters satisfy the contract under test.
 
-## 6. Viết bộ kiểm thử hợp đồng dùng chung
+## 6. Writing the Shared Contract Test Suite
 
-Bộ kiểm thử phụ thuộc port và dữ liệu nghiệp vụ. Nó không biết entity JPA, document MongoDB hoặc kiểu ID kỹ thuật.
+The test suite depends on the port and business data. It knows nothing about JPA entities, MongoDB documents, or technical ID types.
 
-File `CatalogSearchContract.java` trong package `com.example.catalog.contract`:
+File `CatalogSearchContract.java` in package `com.example.catalog.contract`:
 
 ~~~java
 package com.example.catalog.contract;
@@ -463,21 +463,21 @@ public abstract class CatalogSearchContract {
 }
 ~~~
 
-Những method kiểm thử để protected giúp các lớp con ở package khác kế thừa bộ hành vi cần chạy. Hai hook chỉ cung cấp port và cách thay fixture; toàn bộ kỳ vọng được giữ chung.
+Making the test methods protected lets subclasses in other packages inherit the behavioral suite to execute. The two hooks supply only the port and fixture replacement; all expectations remain shared.
 
-Các kiểm tra này nhắm vào hành vi có thể quan sát:
+These tests target observable behavior:
 
-- Đúng tập dữ liệu sau lọc.
-- Đúng nội dung DTO.
-- Đúng thứ tự khi tên bị trùng.
-- Đúng ranh giới trang và tổng số phần tử.
-- Phân biệt không có kết quả với yêu cầu một trang nằm ngoài phạm vi.
+- Correct filtered dataset.
+- Correct DTO content.
+- Correct ordering when names tie.
+- Correct page boundaries and total element counts.
+- Distinguishing zero matching results from requesting a page beyond the end.
 
-Chúng không so sánh class proxy, số lượng SQL hay hình dạng query MongoDB.
+They do not compare proxy classes, SQL query counts, or MongoDB query shapes.
 
-## 7. Chạy cùng hợp đồng trong hai ngữ cảnh kiểm thử riêng
+## 7. Running the Same Contract in Two Separate Test Contexts
 
-Một bố cục thực hành phù hợp:
+A suitable practical layout:
 
 ~~~text
 catalog-core
@@ -487,19 +487,19 @@ catalog-contract-testkit
     CatalogSearchContract
 
 catalog-jpa-it
-    Model JPA, repository, adapter, bootstrap và test JPA
+    JPA model, repository, adapter, bootstrap, and JPA test
 
 catalog-mongo-it
-    Model MongoDB, repository, adapter, bootstrap và test MongoDB
+    MongoDB model, repository, adapter, bootstrap, and MongoDB test
 ~~~
 
-Đóng gói testkit dưới dạng thư viện hoặc test fixture mà hai module kiểm thử sử dụng được. Testkit cần Commons và JUnit Jupiter; mỗi module tích hợp cần Spring Boot test cùng dependency của store tương ứng.
+Package the testkit as a library or test fixture usable by both test modules. The testkit needs Commons and JUnit Jupiter; each integration module needs Spring Boot test plus its respective store's dependencies.
 
-Trong bố cục này, module JPA kiểm thử chỉ đưa module repository JPA vào classpath; module MongoDB kiểm thử chỉ đưa module repository MongoDB vào. Điều đó cô lập phép kiểm chứng adapter và tránh vô tình khởi tạo một kết nối không liên quan.
+In this layout, the JPA test module places only the JPA repository module on the classpath; the MongoDB test module places only the MongoDB repository module. That isolates adapter verification and avoids accidentally initializing an unrelated connection.
 
-Ứng dụng đầy đủ có cả hai store vẫn cần một kiểm thử cấu hình kết hợp riêng. Hai bộ thử độc lập không thay thế việc kiểm chứng strict repository configuration, scanning và injection trong ứng dụng nhiều store thực tế.
+The full application containing both stores still needs a separate combined-configuration test. Two independent test suites do not replace verifying strict repository configuration, scanning, and injection in the real multi-store application.
 
-### 7.1. Bootstrap JPA
+### 7.1. JPA Bootstrap
 
 ~~~java
 package com.example.catalog.jpa;
@@ -527,7 +527,7 @@ public class JpaContractConfiguration {
 }
 ~~~
 
-Lớp thực thi lại bộ kiểm thử:
+Class executing the test suite:
 
 ~~~java
 package com.example.catalog.jpa;
@@ -570,7 +570,7 @@ public class JpaCatalogContractTest
 }
 ~~~
 
-### 7.2. Bootstrap MongoDB
+### 7.2. MongoDB Bootstrap
 
 ~~~java
 package com.example.catalog.mongo;
@@ -596,7 +596,7 @@ public class MongoContractConfiguration {
 }
 ~~~
 
-Lớp chạy hợp đồng trên MongoDB:
+Class running the contract against MongoDB:
 
 ~~~java
 package com.example.catalog.mongo;
@@ -639,13 +639,13 @@ public class MongoCatalogContractTest
 }
 ~~~
 
-Các lớp kết thúc bằng Test để phù hợp quy ước phát hiện test phổ biến. Nếu dự án dùng tên IT hoặc cơ chế tích hợp riêng, cấu hình bộ chạy phải thực sự chọn các lớp đó; một bộ test không được phát hiện không phải kết quả PASS.
+The classes end with Test to match common test-discovery conventions. If a project uses IT names or a custom integration-test mechanism, the runner configuration must actually select those classes; an undiscovered test suite is not a PASS result.
 
-## 8. Cấp môi trường kiểm thử có thể tái lập
+## 8. Provisioning Reproducible Test Environments
 
-Chọn SQL engine và MongoDB version theo các store mà ứng dụng thực sự dự định hỗ trợ. Có thể cấp dịch vụ qua container hoặc một môi trường kiểm thử riêng.
+Choose the SQL engine and MongoDB version matching the stores the application actually intends to support. Services can be provided via containers or a dedicated test environment.
 
-Với bootstrap Boot 3.x ở trên, cấu hình test JPA có thể đặt trong `application-jpa-contract.yml` của module tương ứng:
+With the Boot 3.x bootstrap above, JPA test configuration can be placed in the respective module's `application-jpa-contract.yml`:
 
 ~~~yaml
 spring:
@@ -659,9 +659,9 @@ spring:
       ddl-auto: create-drop
 ~~~
 
-Driver JDBC của engine được chọn phải có trong dependency kiểm thử. Create-drop chỉ phù hợp khi database/schema được cấp riêng cho bộ thử và được phép tạo/dọn schema.
+The JDBC driver for the chosen engine must be in test dependencies. Create-drop is only suitable when the database/schema is dedicated to the test suite and creating/dropping schema is permitted.
 
-Cấu hình MongoDB trong `application-mongo-contract.yml`:
+MongoDB configuration in `application-mongo-contract.yml`:
 
 ~~~yaml
 spring:
@@ -670,148 +670,148 @@ spring:
       uri: ${CATALOG_TEST_MONGODB_URI}
 ~~~
 
-URI phải hướng đến database dành riêng cho lần chạy thử. Fixture đang dùng deleteAll nên phạm vi đó phải được kiểm soát rõ, không dùng một database dùng chung với dữ liệu khác.
+The URI must point to a database dedicated to the test run. Because the fixture uses deleteAll, that scope must be tightly controlled—never use a shared database holding other data.
 
-Các giá trị kết nối cần được cấp rõ ràng. Không thêm fallback âm thầm sang một database cục bộ chỉ để test có thể khởi động.
+Connection values must be provided explicitly. Do not add a silent fallback to a local database just so tests can start up.
 
-Thông tin nên ghi nhận cùng kết quả:
+Details to record alongside results:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| Module Spring Data và bộ phiên bản | Biết chính xác implementation đã được kiểm chứng. |
-| Engine và phiên bản server | Tránh kết luận từ một engine thay thế khác production. |
-| Collation, read preference hoặc cấu hình đọc liên quan | Giải thích ngữ nghĩa so sánh và tính nhìn thấy dữ liệu. |
-| Profile và cấu hình bootstrap | Xác nhận đúng adapter đang chạy. |
-| Số test được phát hiện và kết quả từng store | Tránh thiếu một nhánh mà vẫn coi cả bộ hỗ trợ đã đạt. |
+| Spring Data modules and version set | Know the exact implementations verified. |
+| Server engine and version | Avoid drawing conclusions from a substitute engine that differs from production. |
+| Collation, read preference, or relevant read settings | Explain comparison semantics and data visibility. |
+| Profiles and bootstrap configuration | Confirm the right adapter ran. |
+| Discovered test count and per-store results | Avoid missing one branch while treating the entire suite as supported. |
 
-Không ghi credentials vào báo cáo. Khi cần lưu cấu hình để tái lập, chỉ ghi những thuộc tính và tham số phù hợp với mục đích chẩn đoán.
+Do not record credentials in reports. When saving configuration for reproducibility, record only properties and parameters appropriate for diagnostic purposes.
 
-## 9. Fixture, transaction và tính nhìn thấy dữ liệu
+## 9. Fixtures, Transactions, and Data Visibility
 
-### 9.1. Không dựa vào rollback chung cho mọi store
+### 9.1. Do Not Rely on Shared Rollback Across All Stores
 
-Các lớp trên dùng SpringBootTest và không đặt @Transactional lên lớp kiểm thử. SpringBootTest tự nó không tạo transaction bao quanh mỗi test.
+The classes above use SpringBootTest and do not place @Transactional on the test class. SpringBootTest itself does not create a transaction around each test.
 
-Với cấu hình JPA thông thường, các lời gọi ghi kế thừa trên repository có transaction tương ứng. Khi không có transaction test bao ngoài, fixture có thể hoàn tất các phạm vi ghi trước khi service truy vấn.
+With typical JPA configuration, inherited write calls on the repository have corresponding transactions. Without an outer test transaction, the fixture can complete its write scopes before the service queries.
 
-MongoDB không tự có cùng cơ chế rollback chỉ vì test JPA thường được viết với transaction. Fixture phải được dọn theo phạm vi dữ liệu của nó.
+MongoDB does not automatically gain the same rollback mechanism just because JPA tests are often written with transactions. Fixtures must be cleaned within their own data scope.
 
-Ví dụ này kiểm thử truy vấn, không yêu cầu transaction MongoDB nhiều document. Nó giả định các lần ghi được xác nhận và đọc theo primary phù hợp với môi trường đã chọn.
+This example tests queries and does not require multi-document MongoDB transactions. It assumes writes are acknowledged and reads target the primary consistently with the chosen environment.
 
-### 9.2. Tránh đọc lại chỉ từ trạng thái đang quản lý
+### 9.2. Avoid Reading Back Only from Managed State
 
-Trong JPA, persistence context có thể giữ entity đã được quản lý. Một test chỉ sửa entity rồi đọc cùng instance có thể không kiểm chứng đường dữ liệu mong muốn.
+In JPA, the persistence context can hold already-managed entities. A test that mutates an entity and reads back the same instance may not verify the intended data path.
 
-Với khung trên, fixture không chia sẻ một transaction test bao ngoài với lời gọi service. Query cần thực sự thực hiện qua repository và mapping của adapter.
+With the harness above, the fixture does not share an outer test transaction with the service call. Queries must actually execute through the adapter's repository and mapping.
 
-Nếu thay đổi khung sang một test có transaction bao ngoài, hãy xác định nhu cầu flush, clear hoặc đọc trong một phạm vi khác theo mục tiêu kiểm chứng. Flush không đồng nghĩa commit.
+If you change the harness to a test with an outer transaction, determine the need to flush, clear, or read in another scope according to your verification goal. Flush is not equivalent to commit.
 
-### 9.3. Không chạy song song những test đang xóa cùng tập dữ liệu
+### 9.3. Do Not Run Tests That Delete the Same Dataset in Parallel
 
-Hai test cùng gọi deleteAll trên một database/schema hoặc collection sẽ làm fixture của nhau biến mất.
+Two tests calling deleteAll on the same database/schema or collection at once will wipe each other's fixtures.
 
-Chọn một trong các cách tổ chức:
+Choose one of these organization strategies:
 
-- Mỗi lần chạy hoặc mỗi nhóm test có nguồn dữ liệu riêng.
-- Mỗi ca có namespace/dữ liệu riêng cùng cơ chế dọn tương ứng.
-- Các ca dùng chung vùng dọn dữ liệu được thực thi tuần tự.
+- Each run or test group has its own data source.
+- Each case has its own namespace/data along with corresponding cleanup.
+- Cases sharing a cleanup region execute sequentially.
 
-Không chữa tính không ổn định bằng cách nới lỏng assertion hoặc thêm một thời gian ngủ cố định.
+Do not fix flakiness by relaxing assertions or adding a fixed sleep duration.
 
-Nếu chọn một store có dữ liệu trở nên tìm kiếm được theo cơ chế eventual consistency, fixture adapter cần cơ chế đồng bộ hoặc chờ điều kiện có thời hạn theo đúng store. Đó phải là một phần được mô tả rõ của môi trường thử.
+If you select a store where data becomes searchable via eventual consistency, the adapter fixture needs a store-appropriate synchronization mechanism or bounded wait condition. That must be an explicitly documented part of the test environment.
 
-## 10. Kỳ vọng nào dùng chung, kỳ vọng nào cần tách?
+## 10. Which Expectations Are Shared, Which Must Be Separate?
 
-| Nhóm | Ví dụ | Cách tổ chức |
+| Group | Example | Organization |
 | --- | --- | --- |
-| Hợp đồng nghiệp vụ chung | Active, prefix, thứ tự, nội dung DTO, metadata trang. | Cùng một bộ assertion cho mọi adapter đã cam kết hỗ trợ. |
-| Kiểm tra service thuần Java | Từ chối prefix null hoặc rỗng trước khi gọi port. | Kiểm thử nhanh một lần cho service. |
-| Đặc thù mapping | Chuyển đổi ID, tên cột/trường, null và kiểu dữ liệu. | Kiểm thử theo adapter/store. |
-| Ràng buộc và đồng thời | Index duy nhất, optimistic locking, transaction. | Kiểm thử theo khả năng và hợp đồng store. |
-| Hiệu năng | Index, count query, trang sâu, lượng dữ liệu. | Kịch bản đo riêng với dữ liệu đại diện. |
-| Cấu hình nhiều store | Scan đúng module, template/factory/manager đúng. | Kiểm thử context ứng dụng kết hợp. |
-| Nghiệp vụ ghi qua nhiều store | Một phía thất bại, đồng bộ hoặc bù dữ liệu. | Kiểm thử luồng phối hợp riêng. |
+| Shared business contract | Active, prefix, ordering, DTO content, page metadata. | Same assertion suite for every adapter committed to support it. |
+| Pure Java service checks | Rejecting null or blank prefix before calling port. | Fast single test for the service. |
+| Mapping specifics | ID conversion, column/field names, nulls, and data types. | Per-adapter/store tests. |
+| Constraints and concurrency | Unique indexes, optimistic locking, transactions. | Tests per store capabilities and contracts. |
+| Performance | Indexes, count queries, deep pages, data volume. | Separate benchmark scenarios with representative data. |
+| Multi-store configuration | Correct module scanning, right template/factory/manager. | Combined application context tests. |
+| Multi-store write workflows | One side failing, synchronization, or data compensation. | Separate coordination flow tests. |
 
-Không chạy lại một kiểm tra prefix null trên mọi database rồi coi đó là bằng chứng các store xử lý lỗi đầu vào giống nhau. Nếu service từ chối trước khi gọi port, test đó không đi tới adapter.
+Do not re-run a null-prefix check against every database and treat it as proof that stores handle invalid input identically. If the service rejects before calling the port, that test never reaches the adapter.
 
-Ngược lại, mock một repository trả Page đúng như mong đợi chỉ kiểm chứng cách service sử dụng kết quả giả. Nó không kiểm chứng derived query, mapping, bộ lọc hoặc count của nguồn dữ liệu thật.
+Conversely, mocking a repository to return an expected Page only verifies how the service uses a mocked result. It does not verify derived queries, mappings, filters, or counts against a real data source.
 
-## 11. Những khác biệt phải được quyết định trước khi mở rộng hợp đồng
+## 11. Differences That Must Be Decided Before Expanding the Contract
 
-### 11.1. Chữ hoa/thường, dấu và collation
+### 11.1. Case Sensitivity, Diacritics, and Collation
 
-Dữ liệu ASCII trong bộ thử giúp cô lập luồng cơ bản. Nếu nghiệp vụ yêu cầu tìm tên không phân biệt hoa thường hoặc dấu, bổ sung dữ liệu phân biệt được các trường hợp đó.
+ASCII data in the test suite helps isolate the baseline flow. If business logic requires case-insensitive or accent-insensitive name matching, add data capable of distinguishing those cases.
 
-Không mặc định IgnoreCase hoặc cùng một tên derived query tạo ngữ nghĩa tương đương trong mọi engine và collation.
+Do not assume IgnoreCase or an identical derived query name produces equivalent semantics across every engine and collation.
 
-### 11.2. Giá trị null và chuỗi rỗng
+### 11.2. Null Values and Empty Strings
 
-Null, chuỗi rỗng và thiếu một field document không phải lúc nào cũng được lưu và đối chiếu giống nhau.
+Nulls, empty strings, and missing document fields are not always stored and matched identically.
 
-Nếu tên sản phẩm có thể thiếu, hợp đồng phải nói rõ có loại khỏi kết quả không, sắp ở đâu và DTO biểu diễn thế nào. Sau đó mới chọn dữ liệu thử và cơ chế mapping tương ứng.
+If a product name can be missing, the contract must specify whether it is excluded from results, where it sorts, and how the DTO represents it. Only then choose test data and corresponding mapping mechanisms.
 
-### 11.3. Phân trang và thay đổi đồng thời
+### 11.3. Pagination and Concurrent Changes
 
-Bộ thử giữ fixture không đổi để kiểm chứng ranh giới trang. Nó chưa kiểm chứng việc dữ liệu bị chèn hoặc xóa giữa hai lần đọc.
+The test suite keeps the fixture unchanged to verify page boundaries. It does not yet verify data inserted or deleted between two reads.
 
-Một thứ tự có tiêu chí phụ làm thứ tự rõ hơn, nhưng không tự tạo snapshot xuyên các lần gọi. Nếu nghiệp vụ cần bảo đảm cao hơn, bổ sung kịch bản và chiến lược duyệt dữ liệu phù hợp.
+An ordering with a secondary criterion makes order deterministic, yet does not automatically create a snapshot across calls. If business logic needs stronger guarantees, add scenarios and an appropriate traversal strategy.
 
-### 11.4. Tập khả năng được hỗ trợ
+### 11.4. Supported Capability Set
 
-JPA và MongoDB trong ví dụ được chọn vì có thể cung cấp hợp đồng Page cho query đó.
+JPA and MongoDB were chosen in this example because both can supply the Page contract for that query.
 
-Nếu thêm một store không hỗ trợ đúng yêu cầu, cần điều chỉnh thiết kế adapter hoặc hợp đồng được hỗ trợ. Không bỏ qua assertion tổng số phần tử ở store đó rồi vẫn tuyên bố cùng một hợp đồng đã đạt.
+If you add a store that does not support the exact requirement, adjust the adapter design or supported contract. Do not skip the total-elements assertion for that store and still declare the same contract met.
 
-Một ma trận tính năng giúp diễn đạt rõ: ca nào là cam kết chung, ca nào chưa được hỗ trợ và ca nào có ngữ nghĩa riêng.
+A feature matrix helps express clearly: which cases are shared commitments, which are unsupported, and which have store-specific semantics.
 
-## 12. Đọc lỗi theo tầng, không sửa kỳ vọng để hợp thức hóa khác biệt
+## 12. Reading Errors by Layer, Not Bending Expectations to Mask Differences
 
-| Quan sát | Câu hỏi điều tra |
+| Observation | Investigation question |
 | --- | --- |
-| Test không khởi động được. | Bootstrap, dependency, kết nối hoặc mapping có đúng không? |
-| Một store không có lớp test được chạy. | Bộ chạy có phát hiện lớp cụ thể và các test kế thừa không? |
-| P04 xuất hiện trong kết quả. | Điều kiện active đã được đưa vào query chưa? |
-| P05 xuất hiện với prefix Java. | Query có lọc tiền tố tên đúng không? |
-| P01/P02 đổi vị trí không ổn định. | Tiêu chí phụ sku có được truyền và áp dụng không? |
-| Content đúng nhưng total bằng 5. | Count có phản ánh bộ lọc hay đang đếm toàn bộ fixture? |
-| Chạy riêng đạt, chạy cả bộ thất bại. | Fixture dùng chung, chạy song song, profile hoặc context có ảnh hưởng nhau không? |
-| JPA đạt trên H2 nhưng thất bại trên engine đích. | Ngữ nghĩa SQL, collation, mapping hoặc cấu hình nào khác nhau? |
-| MongoDB chỉ thỉnh thoảng thấy thiếu dữ liệu vừa seed. | Read preference, xác nhận ghi và môi trường có đúng giả định không? |
+| Test fails to start. | Are bootstrap, dependencies, connectivity, or mappings right? |
+| One store has no test classes executed. | Did the runner discover the concrete class and inherited tests? |
+| P04 appears in results. | Was the active condition included in the query? |
+| P05 appears with prefix Java. | Does the query filter the name prefix properly? |
+| P01/P02 order fluctuates inconsistently. | Was the secondary sku criterion passed and applied? |
+| Content is right yet total equals 5. | Does count reflect the filter or is it counting the entire fixture? |
+| Passes individually, fails as full suite. | Are shared fixtures, parallel execution, profiles, or contexts interfering? |
+| JPA passes on H2 yet fails on target engine. | Which SQL semantics, collation, mapping, or settings differ? |
+| MongoDB intermittently misses freshly seeded data. | Do read preference, write concern, and environment match assumptions? |
 
-Nếu một assertion phản ánh yêu cầu nghiệp vụ đã chốt, việc nó thất bại là thông tin cần điều tra. Không tự đổi danh sách kết quả mong đợi theo từng store chỉ để hai màu báo cáo đều xanh.
+If an assertion reflects an agreed business requirement, its failure is diagnostic information to investigate. Never alter expected result lists per store just to make both report indicators turn green.
 
-Nếu yêu cầu ban đầu chưa đúng hoặc chưa đủ rõ, hãy sửa hợp đồng một cách có chủ đích rồi cập nhật tất cả adapter và kỳ vọng liên quan.
+If the initial requirement was wrong or unclear, update the contract deliberately and then update all related adapters and expectations.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-### Bài tập 1: Bổ sung một ca phân biệt toán tử
+### Exercise 1: Adding a Case That Distinguishes Operators
 
-Thêm sản phẩm có tên “Advanced Java” và active bằng true. Xác định vì sao sản phẩm đó không được trả về khi prefix là Java.
+Add a product named "Advanced Java" with active equal to true. Determine why that product is not returned when the prefix is Java.
 
-Ca này giúp phân biệt tìm theo tiền tố với tìm chứa một chuỗi ở bất kỳ vị trí nào.
+This case distinguishes prefix matching from substring containment at any position.
 
-### Bài tập 2: Bổ sung yêu cầu hoa/thường
+### Exercise 2: Adding a Case-Insensitivity Requirement
 
-Nghiệp vụ muốn “java” và “Java” có cùng kết quả. Hãy viết bảng dữ liệu và kỳ vọng trước, rồi đánh giá cách mỗi adapter hiện thực yêu cầu.
+Business logic wants "java" and "Java" to yield the same results. Write the data table and expectations first, then evaluate how each adapter implements the requirement.
 
-Giải thích vì sao chỉ đổi dữ liệu thử mà không xác định collation hoặc toán tử có thể tạo một bộ test thiếu căn cứ.
+Explain why changing test data alone without specifying collation or operators can produce an ungrounded test suite.
 
-### Bài tập 3: Thêm store thứ ba
+### Exercise 3: Adding a Third Store
 
-Liệt kê những phần cần giữ nguyên và những phần cần bổ sung:
+List what should stay unchanged and what must be added:
 
-- Hợp đồng và assertion chung.
-- Model mapping, repository hoặc API truy vấn.
-- Fixture và hạ tầng kết nối.
-- Cơ chế nhìn thấy dữ liệu.
-- Các giới hạn hoặc năng lực chưa đáp ứng.
+- Shared contract and assertions.
+- Mapping models, repositories, or query APIs.
+- Fixtures and connection infrastructure.
+- Data visibility mechanisms.
+- Limitations or unmet capabilities.
 
-Không thêm một nhánh kiểm tra tên store vào assertion chung nếu mục tiêu vẫn là cam kết cùng hành vi.
+Do not add a store-name branch inside shared assertions if the goal remains guaranteeing identical behavior.
 
-### Bài tập 4: Kiểm chứng ứng dụng kết hợp
+### Exercise 4: Verifying the Combined Application
 
-Sau khi hai adapter đạt hợp đồng độc lập, thiết kế một kiểm thử context cho ứng dụng có cả JPA và MongoDB.
+After both adapters pass the contract independently, design a context test for an application having both JPA and MongoDB.
 
-Xác định riêng cách kiểm chứng repository thuộc đúng module và cách kiểm chứng ca ghi cần phối hợp hai store. Giải thích vì sao bộ tra cứu chung không tự chứng minh giao dịch xuyên store là nguyên tử.
+Separately specify how to verify repositories belong to the right modules and how to verify a write use case coordinating both stores. Explain why the shared lookup suite does not automatically prove cross-store transactions are atomic.
 
-Một bộ kiểm thử dùng lại có giá trị khi nó giữ nguyên yêu cầu nghiệp vụ nhưng cho phép từng store có cách mapping, cấp dữ liệu và thực thi riêng. Kết quả đạt chỉ xác nhận ca sử dụng, dữ liệu và cấu hình đã được kiểm chứng; phạm vi tương đương cần được mở rộng bằng những hợp đồng cụ thể tiếp theo.
+A reusable test suite is valuable when it keeps business requirements constant while allowing each store its own mapping, data provisioning, and execution. A passing result confirms only the verified use case, data, and configuration; the scope of equivalence must be expanded through subsequent concrete contracts.

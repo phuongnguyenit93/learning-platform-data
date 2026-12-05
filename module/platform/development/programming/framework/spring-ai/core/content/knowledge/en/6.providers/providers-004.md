@@ -1,62 +1,62 @@
-# Nhà cung cấp
+# Providers
 
-## Đặc điểm cấu hình khi tích hợp Anthropic, Gemini hoặc Azure OpenAI
+## Configuration Characteristics When Integrating Anthropic, Gemini, or Azure OpenAI
 
-Spring AI cung cấp các abstraction chung như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`, nhưng mỗi nhà cung cấp có cách xác thực, địa chỉ kết nối, định danh model và tập tùy chọn riêng. Khi chuyển từ Anthropic sang Gemini hoặc Azure OpenAI, phần lớn luồng nghiệp vụ có thể tiếp tục dùng `ChatClient`; phần cần xem xét kỹ là starter, cấu hình kết nối và các tính năng đặc thù của model.
+Spring AI provides common abstractions such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`, but each provider has its own authentication method, connection endpoint, model identifier, and set of options. When switching from Anthropic to Gemini or Azure OpenAI, most business flows can continue using `ChatClient`; the parts that require careful review are the starter, connection configuration, and model-specific features.
 
-Ba tích hợp trong bài có các điểm khác biệt quan trọng:
+The three integrations covered in this lesson have important differences:
 
-| Nhà cung cấp | Cách xác thực thường gặp | Định danh cần cấu hình | Điểm cần chú ý |
+| Provider | Common authentication | Identifier to configure | Points to watch |
 | --- | --- | --- | --- |
-| Anthropic Claude | API key của Anthropic | Model ID Claude | Giới hạn token đầu ra, tùy chọn thinking, prompt caching và hỗ trợ media phụ thuộc model |
-| Google Gemini | Gemini Developer API key hoặc Google Cloud credentials qua Vertex AI | Model ID Gemini, và project/location khi dùng Vertex AI | Hai chế độ kết nối có cách xác thực và phạm vi tính năng khác nhau; model có thể hỗ trợ đa phương thức |
-| Azure OpenAI / Microsoft Foundry | Azure API key hoặc Microsoft Entra ID | Deployment name và endpoint của resource | Deployment name có thể khác model được triển khai; cách tích hợp Spring AI thay đổi giữa nhánh 1.x và 2.x |
+| Anthropic Claude | Anthropic API key | Claude model ID | Output token limits, thinking options, prompt caching, and media support depend on the model |
+| Google Gemini | Gemini Developer API key or Google Cloud credentials via Vertex AI | Gemini model ID, plus project/location when using Vertex AI | The two connection modes differ in authentication and feature scope; models may support multimodal inputs |
+| Azure OpenAI / Microsoft Foundry | Azure API key or Microsoft Entra ID | Deployment name and resource endpoint | The deployment name may differ from the deployed model name; Spring AI integration changed between 1.x and 2.x |
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Spring Boot] --> B[Chọn provider và release Spring AI]
-    B --> C{Nhà cung cấp?}
+    A[Spring Boot application] --> B[Choose provider and Spring AI release]
+    B --> C{Provider?}
     C -->|Anthropic| D[API key + Claude model ID]
-    C -->|Gemini| E[Developer API key hoặc Vertex AI credentials]
-    C -->|Azure OpenAI| F[Azure endpoint + deployment + API key hoặc Entra]
-    D --> G[Provider starter và auto-configuration]
+    C -->|Gemini| E[Developer API key or Vertex AI credentials]
+    C -->|Azure OpenAI| F[Azure endpoint + deployment + API key or Entra]
+    D --> G[Provider starter and auto-configuration]
     E --> G
     F --> H{Spring AI version?}
-    H -->|1.x| I[Azure OpenAI starter riêng]
-    H -->|2.0.0-M5 trở lên| J[OpenAI module với Microsoft Foundry]
+    H -->|1.x| I[Dedicated Azure OpenAI starter]
+    H -->|2.0.0-M5 or later| J[OpenAI module with Microsoft Foundry]
     I --> G
     J --> G
     G --> K[ChatModel]
     K --> L[ChatClient]
-    L --> M[Prompt và tùy chọn theo tác vụ]
+    L --> M[Prompt and task-specific options]
     M --> N[Provider API]
     N --> O[ChatResponse]
 ```
 
-### 1. Xác định phiên bản Spring AI trước khi cấu hình
+### 1. Identify the Spring AI version before configuring
 
-Tên starter, property prefix và cấu trúc tùy chọn đã thay đổi qua các release train. Một cấu hình đúng với Spring AI 1.0 có thể không còn đúng với Spring AI 2.x. Vì vậy, trước khi copy dependency hoặc `application.yml`, hãy kiểm tra tài liệu của đúng phiên bản đang dùng.
+Starter names, property prefixes, and option structures have changed across release trains. A configuration valid for Spring AI 1.0 may no longer be valid for Spring AI 2.x. Therefore, before copying dependencies or `application.yml`, check the documentation for the exact version in use.
 
-Các ví dụ trong bài phân biệt hai thế hệ cấu hình:
+Examples in this article distinguish two configuration generations:
 
-- **Spring AI 2.1.x:** dùng starter hiện hành và các property đã được làm phẳng theo tài liệu của nhánh 2.x.
-- **Spring AI 1.x:** chỉ dùng ví dụ legacy khi duy trì ứng dụng ở nhánh 1.x, đặc biệt với Azure OpenAI.
+- **Spring AI 2.1.x:** uses current starters and flattened properties per the 2.x branch documentation.
+- **Spring AI 1.x:** legacy examples are included only for maintaining 1.x applications, especially with Azure OpenAI.
 
-Spring AI cung cấp BOM để đồng bộ phiên bản các artifact. Import BOM của release train đã chọn rồi khai báo starter mà không gắn một version riêng lẻ cho từng starter. Không trộn starter của các release train khác nhau.
+Spring AI provides a BOM to synchronize artifact versions. Import the BOM for your chosen release train and declare starters without pinning individual versions on each starter. Do not mix starters from different release trains.
 
-| Provider trong Spring AI 2.1.x | Starter Maven |
+| Provider in Spring AI 2.1.x | Maven starter |
 | --- | --- |
 | Anthropic | `org.springframework.ai:spring-ai-starter-model-anthropic` |
 | Google GenAI (Gemini) | `org.springframework.ai:spring-ai-starter-model-google-genai` |
-| OpenAI module dùng cho Azure / Microsoft Foundry | `org.springframework.ai:spring-ai-starter-model-openai` |
+| OpenAI module used for Azure / Microsoft Foundry | `org.springframework.ai:spring-ai-starter-model-openai` |
 
-Từ Spring AI `2.0.0-M5`, module `spring-ai-azure-openai` và starter `spring-ai-starter-model-azure-openai` đã bị loại bỏ. Ứng dụng dùng Azure OpenAI hoặc Microsoft Foundry cần chuyển sang OpenAI module. Các dự án Spring AI 1.x vẫn có thể gặp starter Azure riêng trong tài liệu của đúng release đó.
+Starting from Spring AI `2.0.0-M5`, the `spring-ai-azure-openai` module and `spring-ai-starter-model-azure-openai` starter were removed. Applications using Azure OpenAI or Microsoft Foundry should migrate to the OpenAI module. Spring AI 1.x projects may still encounter the dedicated Azure starter in that release's documentation.
 
-### 2. Tích hợp Anthropic Claude
+### 2. Integrating Anthropic Claude
 
-Spring AI tích hợp Claude qua Anthropic Java SDK. Ứng dụng cần một API key được tạo trong Anthropic Console. Với Spring AI 2.1.x, starter là `spring-ai-starter-model-anthropic` và nhóm property kết nối bắt đầu bằng `spring.ai.anthropic`.
+Spring AI integrates Claude through the Anthropic Java SDK. The application requires an API key created in the Anthropic Console. With Spring AI 2.1.x, the starter is `spring-ai-starter-model-anthropic` and connection properties start with `spring.ai.anthropic`.
 
-Ví dụ `application-anthropic.yml`:
+Example `application-anthropic.yml`:
 
 ```yaml
 spring:
@@ -70,26 +70,26 @@ spring:
         max-tokens: 4096
 ```
 
-Đặt `ANTHROPIC_API_KEY` trong môi trường chạy hoặc secret store. Không commit API key vào repository. `model` là tên model Claude được Anthropic hỗ trợ; nó không phải deployment name do ứng dụng tự tạo. Kiểm tra danh sách model và quyền truy cập của tài khoản trước khi triển khai.
+Set `ANTHROPIC_API_KEY` in your runtime environment or secret store. Never commit API keys to the repository. `model` is the Claude model name supported by Anthropic; it is not an application-defined deployment name. Verify the model list and account access permissions before deploying.
 
-Các cấu hình Anthropic đáng chú ý:
+Notable Anthropic configuration properties:
 
-| Property | Vai trò |
+| Property | Role |
 | --- | --- |
-| `spring.ai.anthropic.api-key` | API key dùng xác thực với Anthropic |
-| `spring.ai.anthropic.base-url` | Base URL khi cần endpoint tương thích hoặc gateway riêng |
-| `spring.ai.anthropic.timeout` | Timeout mặc định của HTTP client được tạo lúc khởi động |
-| `spring.ai.anthropic.max-retries` | Số lần retry tối đa ở client |
+| `spring.ai.anthropic.api-key` | API key used to authenticate with Anthropic |
+| `spring.ai.anthropic.base-url` | Base URL when a compatible endpoint or custom gateway is needed |
+| `spring.ai.anthropic.timeout` | Default timeout of the HTTP client created at startup |
+| `spring.ai.anthropic.max-retries` | Maximum client-level retry count |
 | `spring.ai.anthropic.chat.model` | Claude model ID |
-| `spring.ai.anthropic.chat.max-tokens` | Giới hạn token đầu ra |
-| `spring.ai.anthropic.chat.inference-geo` | Khu vực xử lý được hỗ trợ như `us` hoặc `eu`, nếu cần kiểm soát nơi xử lý dữ liệu |
-| `spring.ai.anthropic.chat.cache-options.*` | Cấu hình prompt caching theo khả năng của Anthropic |
+| `spring.ai.anthropic.chat.max-tokens` | Output token limit |
+| `spring.ai.anthropic.chat.inference-geo` | Supported processing region such as `us` or `eu`, if data residency control is needed |
+| `spring.ai.anthropic.chat.cache-options.*` | Prompt caching configuration according to Anthropic's capabilities |
 
-Một điểm khác biệt cần nhớ ở Spring AI 2.1.x là các tùy chọn `temperature`, `top-p` và `top-k` của Anthropic đã bị deprecated và bị bỏ qua. Không nên copy các property này từ ví dụ cũ; nếu chúng còn trong cấu hình, SDK có thể ghi cảnh báo và không áp dụng giá trị.
+One important difference in Spring AI 2.1.x is that Anthropic's `temperature`, `top-p`, and `top-k` options have been deprecated and ignored. Do not copy these properties from older examples; if they remain in configuration, the SDK may log warnings and ignore the values.
 
-Claude có thể hỗ trợ extended thinking, prompt caching, tool calling, ảnh và PDF tùy model/API. Structured output theo JSON Schema trong tích hợp hiện hành yêu cầu model hỗ trợ tính năng đó, tài liệu Spring AI nêu Claude Sonnet 4.6 hoặc mới hơn; schema object cần khai báo `additionalProperties: false`. Kiểm tra điều kiện của model trước khi bật tính năng thay vì cho rằng mọi Claude model đều có cùng khả năng.
+Claude can support extended thinking, prompt caching, tool calling, images, and PDFs depending on the model and API. JSON Schema structured output in the current integration requires a model supporting that feature—Spring AI documentation mentions Claude Sonnet 4.6 or later—and object schemas must declare `additionalProperties: false`. Verify model prerequisites before enabling features rather than assuming every Claude model shares identical capabilities.
 
-Ví dụ sử dụng API chung sau khi Spring Boot đã tạo `ChatClient.Builder`:
+Example using the common API after Spring Boot creates `ChatClient.Builder`:
 
 ```java
 @Service
@@ -103,7 +103,7 @@ public class ClaudeAssistant {
 
     public String answer(String question) {
         return chatClient.prompt()
-            .system("Bạn là trợ lý kỹ thuật. Trả lời rõ ràng bằng tiếng Việt.")
+            .system("You are a technical assistant. Answer clearly in English.")
             .user(question)
             .call()
             .content();
@@ -111,18 +111,18 @@ public class ClaudeAssistant {
 }
 ```
 
-Đoạn service dùng abstraction chung. Model Claude cụ thể được chọn qua starter và cấu hình Spring Boot. Nếu ứng dụng cần nhiều provider cùng lúc, hãy tạo model/client riêng có tên rõ ràng và inject đúng bean thay vì giả định một `ChatClient.Builder` mặc định sẽ tự chọn model mong muốn.
+This service uses the common abstraction. The specific Claude model is chosen via the starter and Spring Boot configuration. If the application needs multiple providers simultaneously, create explicitly named models/clients and inject the intended bean rather than assuming a default `ChatClient.Builder` will automatically select the desired model.
 
-### 3. Tích hợp Google Gemini qua Google GenAI
+### 3. Integrating Google Gemini via Google GenAI
 
-Spring AI hiện hành tích hợp Gemini qua Google GenAI. Tích hợp này hỗ trợ hai cách kết nối:
+Current Spring AI integrates Gemini through Google GenAI. This integration supports two connection modes:
 
-- **Gemini Developer API:** dùng API key từ Google AI Studio; phù hợp cho phát triển nhanh và thử nghiệm.
-- **Vertex AI:** dùng Google Cloud project, location và Google Cloud credentials; phù hợp khi ứng dụng chạy trong môi trường Google Cloud hoặc cần tích hợp với hạ tầng IAM của tổ chức.
+- **Gemini Developer API:** uses an API key from Google AI Studio; well suited for rapid development and prototyping.
+- **Vertex AI:** uses a Google Cloud project, location, and Google Cloud credentials; suitable when the application runs in Google Cloud or needs integration with organizational IAM infrastructure.
 
-Hai chế độ dùng cùng starter `spring-ai-starter-model-google-genai`, nhưng không dùng chung cách xác thực. Khi cung cấp `spring.ai.google.genai.api-key`, client sử dụng Gemini Developer API. Khi dùng Vertex AI, cấu hình `project-id`, `location` và credentials.
+Both modes use the same `spring-ai-starter-model-google-genai` starter, but do not share the same authentication method. When `spring.ai.google.genai.api-key` is supplied, the client uses the Gemini Developer API. When using Vertex AI, configure `project-id`, `location`, and credentials.
 
-Ví dụ cấu hình Gemini Developer API trong `application-gemini.yml`:
+Example Gemini Developer API configuration in `application-gemini.yml`:
 
 ```yaml
 spring:
@@ -136,7 +136,7 @@ spring:
           max-output-tokens: 2048
 ```
 
-Ví dụ cấu hình Vertex AI:
+Example Vertex AI configuration:
 
 ```yaml
 spring:
@@ -151,41 +151,41 @@ spring:
           max-output-tokens: 2048
 ```
 
-Trong môi trường phát triển, có thể đăng nhập Google Cloud và thiết lập Application Default Credentials bằng `gcloud auth application-default login`. Khi triển khai, ưu tiên workload identity hoặc cơ chế credentials của môi trường chạy; tránh phân phối file service-account key nếu nền tảng có cách xác thực không cần key. `location` phải là khu vực mà model và tính năng đang chọn được hỗ trợ.
+In a development environment, you can sign in to Google Cloud and set up Application Default Credentials with `gcloud auth application-default login`. When deploying, prefer workload identity or the runtime environment's credential mechanism; avoid distributing service-account key files if the platform provides keyless authentication. `location` must be a region where the selected model and features are supported.
 
-Các property Gemini thường dùng:
+Common Gemini properties:
 
-| Property | Vai trò |
+| Property | Role |
 | --- | --- |
-| `spring.ai.google.genai.api-key` | API key cho Gemini Developer API |
-| `spring.ai.google.genai.project-id` | Google Cloud project khi dùng Vertex AI |
-| `spring.ai.google.genai.location` | Google Cloud region/location cho Vertex AI |
-| `spring.ai.google.genai.credentials-uri` | URI tới credentials khi cần chỉ định rõ nguồn credentials |
+| `spring.ai.google.genai.api-key` | API key for the Gemini Developer API |
+| `spring.ai.google.genai.project-id` | Google Cloud project when using Vertex AI |
+| `spring.ai.google.genai.location` | Google Cloud region/location for Vertex AI |
+| `spring.ai.google.genai.credentials-uri` | URI to credentials when an explicit credential source must be specified |
 | `spring.ai.google.genai.chat.model` | Gemini model ID |
-| `spring.ai.google.genai.chat.temperature` | Mức biến thiên đầu ra; phạm vi được tài liệu hiện hành mô tả là 0.0 đến 1.0 |
-| `spring.ai.google.genai.chat.top-k` / `top-p` | Tham số sampling được model hỗ trợ |
-| `spring.ai.google.genai.chat.max-output-tokens` | Giới hạn token đầu ra |
-| `spring.ai.google.genai.chat.response-mime-type` | Định dạng MIME đầu ra, ví dụ `text/plain` hoặc `application/json` |
-| `spring.ai.google.genai.chat.safety-settings` | Ngưỡng và danh mục bộ lọc an toàn của Google GenAI |
+| `spring.ai.google.genai.chat.temperature` | Output randomness level; current documentation describes a range of 0.0 to 1.0 |
+| `spring.ai.google.genai.chat.top-k` / `top-p` | Sampling parameters supported by the model |
+| `spring.ai.google.genai.chat.max-output-tokens` | Output token limit |
+| `spring.ai.google.genai.chat.response-mime-type` | Output MIME type, such as `text/plain` or `application/json` |
+| `spring.ai.google.genai.chat.safety-settings` | Google GenAI safety filter categories and thresholds |
 
-Gemini được thiết kế cho các tác vụ đa phương thức. Tùy model và API, prompt có thể chứa văn bản, hình ảnh, âm thanh, video hoặc PDF. Hãy kiểm tra định dạng media, giới hạn kích thước, model ID và region hỗ trợ trước khi gửi dữ liệu.
+Gemini is designed for multimodal tasks. Depending on the model and API, prompts can include text, images, audio, video, or PDFs. Check supported media formats, size limits, model IDs, and regions before sending data.
 
-Gemini cũng có các tùy chọn riêng như `thinking-budget` hoặc `thinking-level`. Đây là hai cách cấu hình theo các thế hệ model khác nhau và không được kết hợp tùy ý trong cùng request. Ví dụ, tài liệu hiện hành phân biệt thinking budget cho một số model Gemini 2.5 và thinking level cho các model Gemini 3.x. Luôn đối chiếu model ID đang sử dụng trước khi thiết lập.
+Gemini also has dedicated options such as `thinking-budget` or `thinking-level`. These are two configuration approaches for different model generations and cannot be arbitrarily combined in the same request. For example, current documentation distinguishes thinking budget for certain Gemini 2.5 models and thinking level for Gemini 3.x models. Always verify against the exact model ID in use before setting them.
 
-Google Search grounding là công cụ phía máy chủ có thể bật qua `google-search-retrieval`. Tài liệu Spring AI hiện hành nêu tính năng quan sát server-side tool invocation chỉ hỗ trợ với Gemini Developer API, không hỗ trợ Vertex AI. Không nên nhầm tính năng này với tool callback do ứng dụng Java đăng ký và thực thi.
+Google Search grounding is a server-side tool that can be enabled via `google-search-retrieval`. Current Spring AI documentation notes that observing server-side tool invocations is only supported with the Gemini Developer API, not Vertex AI. Do not confuse this feature with tool callbacks registered and executed by the Java application.
 
-### 4. Tích hợp Azure OpenAI và Microsoft Foundry
+### 4. Integrating Azure OpenAI and Microsoft Foundry
 
-Azure OpenAI sử dụng endpoint của resource Azure và một deployment đã được tạo trong Azure AI Foundry/Azure Portal. Cần phân biệt hai tên:
+Azure OpenAI uses an Azure resource endpoint and a deployment created in Azure AI Foundry / Azure Portal. Distinguish two names:
 
-- **Model name:** model nền được chọn khi tạo deployment, ví dụ một model thuộc họ GPT.
-- **Deployment name:** tên deployment mà ứng dụng dùng khi gửi request. Tên này do người quản trị resource đặt và có thể khác model name.
+- **Model name:** the underlying model chosen when creating the deployment, such as a model from the GPT family.
+- **Deployment name:** the deployment identifier the application passes when sending requests. This name is set by the resource administrator and may differ from the model name.
 
-Nếu cấu hình nhầm model name vào vị trí cần deployment name, request có thể nhận lỗi không tìm thấy deployment dù model đã được triển khai.
+If you mistakenly configure the model name where a deployment name is expected, requests may fail with a deployment-not-found error even though the model is deployed.
 
-#### Cấu hình cho Spring AI 1.x
+#### Configuration for Spring AI 1.x
 
-Ở nhánh Spring AI 1.x có starter Azure OpenAI riêng. Ví dụ với cấu hình API key:
+In the Spring AI 1.x branch, there is a dedicated Azure OpenAI starter. Example with API key configuration:
 
 ```xml
 <dependency>
@@ -206,13 +206,13 @@ spring:
             deployment-name: ${AZURE_OPENAI_DEPLOYMENT}
 ```
 
-`endpoint` là endpoint của resource Azure, còn `deployment-name` là tên deployment đã tạo. Các property trong ví dụ thuộc cách cấu hình của starter Azure OpenAI 1.x; không dùng nguyên prefix này cho Spring AI 2.x.
+`endpoint` is the Azure resource endpoint, and `deployment-name` is the name of the created deployment. The properties in this example belong to the 1.x Azure OpenAI starter configuration; do not use this exact prefix for Spring AI 2.x.
 
-Spring AI 1.x cũng hỗ trợ Microsoft Entra ID ở các cấu hình tương ứng. Với cơ chế xác thực không dùng key, cung cấp endpoint và để Azure credential chain lấy token theo môi trường đã cấu hình. Kiểm tra hướng dẫn của đúng minor release và Azure Identity version vì cách tự động tạo credential có thể khác giữa các phiên bản.
+Spring AI 1.x also supports Microsoft Entra ID in the corresponding configurations. With keyless authentication, provide the endpoint and let the Azure credential chain acquire tokens from the configured environment. Check the guide for your exact minor release and Azure Identity version because automatic credential resolution can vary across versions.
 
-#### Cấu hình cho Spring AI 2.0.2 trở lên
+#### Configuration for Spring AI 2.0.2 and later
 
-Từ Spring AI `2.0.0-M5`, module Azure OpenAI riêng được gộp vào OpenAI module. Với Spring AI 2.x, dùng starter OpenAI:
+Starting in Spring AI `2.0.0-M5`, the separate Azure OpenAI module was folded into the OpenAI module. For Spring AI 2.x, use the OpenAI starter:
 
 ```xml
 <dependency>
@@ -221,7 +221,7 @@ Từ Spring AI `2.0.0-M5`, module Azure OpenAI riêng được gộp vào OpenAI
 </dependency>
 ```
 
-Ví dụ tạo model Microsoft Foundry bằng API key với `OpenAiChatOptions`:
+Example creating a Microsoft Foundry model using an API key with `OpenAiChatOptions`:
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -254,9 +254,9 @@ public class FoundryConfiguration {
 }
 ```
 
-Các kiểu `OpenAiChatModel` và `OpenAiChatOptions` thuộc package `org.springframework.ai.openai`. Đoạn cấu hình minh họa cách đặt endpoint, API key, deployment name và bật chế độ Microsoft Foundry theo API của Spring AI 2.x. Khi dùng Spring Boot auto-configuration thay cho bean tự tạo, đối chiếu property được hỗ trợ trong đúng minor release.
+The `OpenAiChatModel` and `OpenAiChatOptions` types belong to the `org.springframework.ai.openai` package. This configuration illustrates how to set the endpoint, API key, deployment name, and enable Microsoft Foundry mode using the Spring AI 2.x API. When using Spring Boot auto-configuration instead of manual bean creation, verify the supported properties in your exact minor release.
 
-Có thể dùng Microsoft Entra ID thay API key. Từ Spring AI 2.0.2, `AzureOpenAiCredentials` chuyển Azure `TokenCredential` thành credential mà OpenAI Java SDK sử dụng:
+You can use Microsoft Entra ID instead of an API key. Starting in Spring AI 2.0.2, `AzureOpenAiCredentials` converts an Azure `TokenCredential` into credentials used by the OpenAI Java SDK:
 
 ```java
 import com.azure.core.credential.TokenCredential;
@@ -291,32 +291,32 @@ public class FoundryIdentityConfiguration {
 }
 ```
 
-Với cách này, thêm dependency `com.azure:azure-identity` được BOM hoặc dependency management của dự án quản lý. Trong môi trường local, `DefaultAzureCredential` có thể dùng phiên đăng nhập Azure CLI; khi chạy trên Azure, nên dùng managed identity và cấp role tối thiểu cần thiết cho resource. Không cấu hình đồng thời API key và credential Entra nếu không có mục đích rõ ràng.
+With this approach, add the `com.azure:azure-identity` dependency managed by your project's BOM or dependency management. Locally, `DefaultAzureCredential` can use your Azure CLI session; when running on Azure, use managed identity and grant the minimum required role on the resource. Do not configure both an API key and an Entra credential simultaneously unless there is an explicit reason.
 
-Các điểm cần kiểm tra riêng với Azure:
+Azure-specific items to check:
 
-- Endpoint phải thuộc đúng resource và đúng cloud environment.
-- Deployment name phải khớp chính xác tên deployment trong Azure.
-- Model, API version, khu vực và quota phải được Azure resource hỗ trợ.
-- Tài khoản hoặc managed identity phải có quyền gọi deployment.
-- Nếu dùng Entra ID, kiểm tra role assignment, tenant và token audience theo hướng dẫn Azure.
-- Nếu nâng từ Spring AI 1.x lên 2.x, thay starter, model class và property prefix theo hướng dẫn migration; không chỉ đổi version BOM.
+- The endpoint must belong to the right resource and cloud environment.
+- The deployment name must match the exact deployment name in Azure.
+- The model, API version, region, and quota must be supported by the Azure resource.
+- The account or managed identity must have permission to invoke the deployment.
+- If using Entra ID, verify role assignments, tenant, and token audience per Azure guidelines.
+- If upgrading from Spring AI 1.x to 2.x, update starters, model classes, and property prefixes per the migration guide; do not just bump the BOM version.
 
-### 5. Dùng ChatClient và tùy chọn theo từng provider
+### 5. Using ChatClient and per-provider options
 
-Sau khi cấu hình provider, application service có thể tiếp tục sử dụng `ChatClient` cho luồng chat thông thường:
+Once the provider is configured, the application service can continue using `ChatClient` for standard chat flows:
 
 ```java
 String answer = chatClient.prompt()
-    .system("Trả lời bằng tiếng Việt, nêu rõ giới hạn nếu thiếu dữ liệu.")
+    .system("Answer in English, and clearly state limitations if data is missing.")
     .user(question)
     .call()
     .content();
 ```
 
-Khi cần tính năng riêng, dùng options class tương ứng như `AnthropicChatOptions`, `GoogleGenAiChatOptions` hoặc `OpenAiChatOptions`. Các options này không hoàn toàn thay thế lẫn nhau. Ví dụ `thinking-budget` của Gemini không phải thuộc tính chung cho Anthropic hoặc Azure; `inference-geo` của Anthropic cũng không có ý nghĩa đối với Gemini.
+When provider-specific features are needed, use the corresponding options class such as `AnthropicChatOptions`, `GoogleGenAiChatOptions`, or `OpenAiChatOptions`. These options are not fully interchangeable. For example, Gemini's `thinking-budget` is not a shared property for Anthropic or Azure; similarly, Anthropic's `inference-geo` has no meaning for Gemini.
 
-Với các phiên bản Spring AI mới, `ChatClient` nhận builder options để ghi đè một phần cấu hình mặc định theo request. Ví dụ với Gemini:
+In recent Spring AI versions, `ChatClient` accepts an options builder to partially override default configuration per request. Example with Gemini:
 
 ```java
 String answer = chatClient.prompt()
@@ -328,55 +328,55 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Tên method và cách dùng builder có thể thay đổi theo release. Khi gọi trực tiếp `ChatModel.call(Prompt)`, hãy cung cấp options hoàn chỉnh đúng kiểu provider nếu prompt có options; không giả định model sẽ tự merge từng trường với mặc định như cách `ChatClient` thực hiện.
+Method names and builder usage may change across releases. When calling `ChatModel.call(Prompt)` directly, provide a complete options object of the appropriate provider type if the prompt includes options; do not assume the model will merge individual fields with defaults the way `ChatClient` does.
 
-Nếu ứng dụng cần chạy nhiều provider trong cùng một process, tạo từng `ChatModel` và `ChatClient` có định danh riêng, rồi inject qua `@Qualifier`. Cấu hình profile là cách đơn giản khi mỗi môi trường chỉ cần một provider. Với nhiều provider đồng thời, tránh phụ thuộc vào bean mặc định không có định danh rõ ràng.
+If the application needs to run multiple providers in the same process, create distinct `ChatModel` and `ChatClient` beans with clear names and inject them via `@Qualifier`. Spring profiles are a simple option when each environment only needs one provider. With multiple concurrent providers, avoid relying on an unqualified default bean.
 
-### 6. So sánh khả năng và lựa chọn provider
+### 6. Comparing capabilities and choosing a provider
 
-| Tiêu chí | Anthropic Claude | Google Gemini | Azure OpenAI / Microsoft Foundry |
+| Criterion | Anthropic Claude | Google Gemini | Azure OpenAI / Microsoft Foundry |
 | --- | --- | --- | --- |
-| Nơi quản lý credential | Anthropic Console | Google AI Studio hoặc Google Cloud IAM | Azure resource hoặc Microsoft Entra ID |
-| Định danh gọi model | Claude model ID | Gemini model ID | Deployment name (cùng endpoint resource) |
-| Dữ liệu đa phương thức | Ảnh và PDF theo model/API | Ảnh, audio, video, PDF theo model/API | Phụ thuộc model được deploy và API hỗ trợ |
-| Điều khiển model | Max tokens, thinking, cache, service tier và tùy chọn riêng | Temperature, top-k/top-p, thinking, safety settings và tùy chọn riêng | Token limit, response format, tool calling và tùy chọn của model OpenAI |
-| Xác thực không dùng API key | Không phải luồng cấu hình tiêu chuẩn của Anthropic API trong ví dụ này | Vertex AI với Google Cloud credentials | Microsoft Entra ID và managed identity |
-| Vấn đề dễ nhầm | Dùng property sampling đã bị deprecated ở release mới | Nhầm Developer API key với Vertex AI credentials hoặc region | Nhầm model name với deployment name; dùng starter Azure cũ trong Spring AI 2.x |
+| Where credentials are managed | Anthropic Console | Google AI Studio or Google Cloud IAM | Azure resource or Microsoft Entra ID |
+| Identifier for calling models | Claude model ID | Gemini model ID | Deployment name (with resource endpoint) |
+| Multimodal data | Images and PDFs depending on model/API | Images, audio, video, PDFs depending on model/API | Depends on the deployed model and supported API |
+| Model controls | Max tokens, thinking, caching, service tier, and custom options | Temperature, top-k/top-p, thinking, safety settings, and custom options | Token limits, response format, tool calling, and OpenAI model options |
+| Keyless authentication | Not the standard Anthropic API configuration flow in this example | Vertex AI with Google Cloud credentials | Microsoft Entra ID and managed identity |
+| Common pitfalls | Using sampling properties deprecated in newer releases | Confusing Developer API key with Vertex AI credentials or regions | Confusing model name with deployment name; using the old Azure starter in Spring AI 2.x |
 
-Không có provider nào luôn phù hợp nhất cho mọi ứng dụng. Hãy chọn theo model và tính năng thực tế, vị trí dữ liệu, phương thức xác thực, chính sách doanh nghiệp, khu vực triển khai, chi phí, giới hạn tốc độ và khả năng vận hành. Nếu cần chuyển provider, kiểm thử lại những tính năng dùng options riêng vì abstraction chung không đảm bảo hành vi hoàn toàn giống nhau.
+No single provider is always best for every application. Choose based on actual models and features, data residency, authentication mechanisms, enterprise policies, deployment regions, cost, rate limits, and operational readiness. If you need to switch providers, retest features that use provider-specific options because common abstractions do not guarantee identical behavior.
 
-### 7. Kiểm thử cấu hình trước khi đưa vào môi trường dùng thật
+### 7. Testing configuration before going to production
 
-Sau khi cấu hình, kiểm tra theo từng lớp:
+After configuring, verify layer by layer:
 
-1. **Dependency:** starter và BOM thuộc cùng release train; không còn artifact legacy bị trộn với module mới.
-2. **Credential:** secret có mặt trong đúng runtime environment; không ghi key ra log.
-3. **Connection:** endpoint, project/location hoặc deployment name trỏ đúng resource.
-4. **Model:** model ID/deployment tồn tại, được cấp quyền và hỗ trợ các tính năng ứng dụng yêu cầu.
-5. **Options:** token limit, temperature, thinking, JSON mode và tool choice được model hiện tại hỗ trợ.
-6. **Response:** kiểm tra nội dung, metadata, token usage, trạng thái kết thúc và lỗi provider.
-7. **Resilience:** timeout và retry có giới hạn; không retry lỗi xác thực hoặc request không hợp lệ một cách vô hạn.
+1. **Dependencies:** starter and BOM belong to the same release train; no legacy artifacts are mixed with newer modules.
+2. **Credentials:** secrets exist in the proper runtime environment; keys are never logged.
+3. **Connection:** endpoint, project/location, or deployment name points to the right resource.
+4. **Model:** model ID/deployment exists, is authorized, and supports features required by the application.
+5. **Options:** token limits, temperature, thinking, JSON mode, and tool choice are supported by the active model.
+6. **Response:** inspect content, metadata, token usage, finish reason, and provider errors.
+7. **Resilience:** timeouts and retries are bounded; authentication failures or invalid requests are never retried indefinitely.
 
-Có thể viết kiểm thử context để xác nhận bean provider được tạo mà không gọi mạng. Với smoke test tích hợp, gửi một prompt ngắn đến tài khoản/model dành cho kiểm thử và kiểm soát chi phí. Không dùng assertion yêu cầu nội dung văn bản phải giống hệt giữa các lần chạy; kiểm tra hợp đồng như response không rỗng, schema hợp lệ hoặc metadata cần thiết.
+You can write context tests to confirm provider beans are created without making network calls. For integration smoke tests, send a short prompt to a dedicated test account/model and cap spending. Never assert that generated text matches identically across runs; assert contracts such as non-empty responses, valid schemas, or required metadata.
 
-Không nên đưa API key thật vào file test hoặc log CI. Dùng secret của pipeline, profile kiểm thử riêng hoặc mock `ChatModel` để kiểm tra logic ứng dụng mà không cần gọi dịch vụ bên ngoài trong mỗi lần build.
+Never put real API keys into test files or CI logs. Use pipeline secrets, a dedicated test profile, or mock `ChatModel` to test application logic without calling external services on every build.
 
-### 8. Lỗi cấu hình thường gặp
+### 8. Common configuration errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible causes | Resolution |
 | --- | --- | --- |
-| `401` hoặc `403` | API key sai, credential hết hạn hoặc thiếu role | Kiểm tra secret, tenant, quyền và phương thức xác thực |
-| `404` hoặc model/deployment not found | Sai model ID, deployment name, endpoint hoặc region | Đối chiếu resource và model deployment trong portal/provider console |
-| `400` do option không hợp lệ | Gửi tham số không hỗ trợ cho model hoặc API version | Bỏ tùy chọn không hỗ trợ và đối chiếu docs của model cụ thể |
-| Gemini không xác thực được | Đang dùng API key trong chế độ Vertex AI hoặc thiếu project/location | Chọn đúng Developer API hoặc Vertex AI và cấu hình credentials tương ứng |
-| Claude cảnh báo về temperature/top-p/top-k | Cấu hình được sao chép từ release cũ | Xóa các property deprecated trong Spring AI 2.1.x |
-| Azure starter không resolve trong Spring AI 2.x | Starter Azure OpenAI riêng đã bị loại bỏ | Dùng OpenAI starter và cấu hình Microsoft Foundry theo release mới |
-| Azure trả deployment not found | Dùng model name thay cho deployment name | Dùng đúng tên deployment đã tạo trên Azure |
-| Không tìm thấy bean `ChatModel` hoặc `ChatClient` | Thiếu starter, auto-configuration không match hoặc có nhiều model | Kiểm tra dependency, condition report, bean và qualifier |
+| `401` or `403` | Invalid API key, expired credentials, or missing role | Check secret, tenant, permissions, and authentication method |
+| `404` or model/deployment not found | Wrong model ID, deployment name, endpoint, or region | Cross-check resource and model deployment in the portal/provider console |
+| `400` due to invalid option | Sending a parameter unsupported by the model or API version | Remove unsupported options and consult docs for the specific model |
+| Gemini fails to authenticate | Using an API key in Vertex AI mode or missing project/location | Pick either Developer API or Vertex AI and configure matching credentials |
+| Claude warns about temperature/top-p/top-k | Configuration copied from an older release | Remove deprecated properties in Spring AI 2.1.x |
+| Azure starter fails to resolve in Spring AI 2.x | Dedicated Azure OpenAI starter was removed | Use the OpenAI starter and configure Microsoft Foundry per the new release |
+| Azure returns deployment not found | Using model name instead of deployment name | Use the exact deployment name created in Azure |
+| `ChatModel` or `ChatClient` bean not found | Missing starter, auto-configuration not matching, or multiple models present | Check dependencies, condition report, beans, and qualifiers |
 
-### 9. Tài liệu tham khảo theo provider
+### 9. Provider-specific references
 
-Tên artifact, property và khả năng model có thể tiếp tục thay đổi. Khi cập nhật dependency, hãy mở tài liệu cùng release train với dự án:
+Artifact names, properties, and model capabilities may continue to evolve. When updating dependencies, consult documentation matching your project's release train:
 
 - [Spring AI Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html)
 - [Spring AI Google GenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/google-genai-chat.html)
@@ -386,6 +386,6 @@ Tên artifact, property và khả năng model có thể tiếp tục thay đổi
 - [Spring AI 1.0 Azure OpenAI configuration](https://docs.spring.io/spring-ai/reference/1.0/api/chat/azure-openai-chat.html)
 - [AzureOpenAiCredentials API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/openai/setup/AzureOpenAiCredentials.html)
 
-### Tóm tắt
+### Summary
 
-Anthropic dùng API key và Claude model ID; Gemini cho phép chọn giữa Gemini Developer API key và Vertex AI với Google Cloud credentials; Azure OpenAI cần endpoint, deployment name và API key hoặc Microsoft Entra ID. Spring AI giữ API chat chung để application service dễ thay đổi provider, nhưng starter, property prefix, xác thực và model options vẫn mang tính riêng của từng nhà cung cấp. Đặc biệt, cần nhận diện thay đổi Azure OpenAI từ Spring AI 2.0.0-M5 để chọn đúng module và không dùng nhầm cấu hình 1.x trong dự án 2.x.
+Anthropic uses an API key and Claude model ID; Gemini lets you choose between a Gemini Developer API key and Vertex AI with Google Cloud credentials; Azure OpenAI requires an endpoint, deployment name, and either an API key or Microsoft Entra ID. Spring AI keeps a common chat API so application services can swap providers more easily, yet starters, property prefixes, authentication, and model options remain provider-specific. In particular, note the Azure OpenAI change starting in Spring AI `2.0.0-M5` so you select the right module and avoid mixing 1.x configuration into 2.x projects.

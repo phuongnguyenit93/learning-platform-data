@@ -1,42 +1,42 @@
-# Retry limit cho từng item trong Spring Batch
+# Per-Item Retry Limits in Spring Batch
 
-Khi Spring Batch xử lý hàng triệu item, một số item có thể gặp lỗi tạm thời: API trả `503`, database xảy ra deadlock, connection bị reset hoặc writer đụng một khóa đang bị tranh chấp. **Retry limit cho từng item** cho phép một item được thử xử lý lại một số lần hữu hạn thay vì làm thất bại cả job ngay ở lỗi đầu tiên. Tuy nhiên, cấu hình `retryLimit(3)` rất dễ bị hiểu sai: nó **không phải ngân sách ba lần retry cho toàn bộ job**, cũng **không phải cam kết mỗi side effect ngoài transaction chỉ được gọi đúng ba lần suốt mọi lần restart**.
+When Spring Batch processes millions of items, some items may encounter transient errors: an API returns `503`, the database hits a deadlock, a connection resets, or a writer collides with a contended lock. **Per-item retry limits** allow an item to be reprocessed a finite number of times instead of failing the entire job on the first error. However, configuring `retryLimit(3)` is easily misunderstood: it is **neither a three-retry budget for the entire job** nor a guarantee that each non-transactional side effect will only be invoked three times across all restarts.
 
-Bài thuộc chương **Retry** của module **SPRING_BATCH_SCALING_OPERATIONS**. Ta tập trung vào ý nghĩa của retry limit theo item trong *fault-tolerant chunk step* của Spring Batch 5.x, cách nhận diện item qua rollback, tương tác với `skipLimit`, transaction, processor/writer, backoff và những thay đổi khi xử lý song song hoặc từ xa. Mục tiêu là giữ **tính đúng đắn, thread safety, khả năng retry/restart** và đáp ứng batch window khi mở rộng khối lượng dữ liệu.
+This lesson belongs to the **Retry** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. We focus on the meaning of per-item retry limits in a Spring Batch 5.x *fault-tolerant chunk step*, how items are identified across rollbacks, interactions with `skipLimit`, transactions, processors/writers, backoff, and what changes under parallel or remote execution. The goal is preserving **correctness, thread safety, retry/restart capability**, and meeting batch windows as data volume scales.
 
-## 1. “Cho từng item” có nghĩa gì?
+## 1. What Does "Per Item" Mean?
 
-Giả sử một step đọc bốn item `A, B, C, D` và processor gọi dịch vụ chấm điểm. A và C thành công ngay; B gặp hai lỗi tạm thời rồi thành công; D lỗi liên tiếp.
+Suppose a step reads four items `A, B, C, D` and the processor calls a scoring service. A and C succeed immediately; B hits two transient errors then succeeds; D fails continuously.
 
-| Item | Attempt 1 | Attempt 2 | Attempt 3 | Kết quả với `retryLimit(3)` |
+| Item | Attempt 1 | Attempt 2 | Attempt 3 | Outcome with `retryLimit(3)` |
 | --- | --- | --- | --- | --- |
-| A | Success | — | — | Xử lý thành công |
-| B | Transient error | Transient error | Success | Xử lý thành công |
-| C | Success | — | — | Xử lý thành công |
-| D | Transient error | Transient error | Transient error | **Exhausted**: xử lý theo fail/skip policy |
+| A | Success | — | — | Processed successfully |
+| B | Transient error | Transient error | Success | Processed successfully |
+| C | Success | — | — | Processed successfully |
+| D | Transient error | Transient error | Transient error | **Exhausted**: handled per fail/skip policy |
 
-Với cơ chế retry theo item trong fault-tolerant step, B dùng ngân sách retry của **B**; A và C không mất lượt vì B lỗi. Đây là điểm khác với bộ đếm “tối đa ba lỗi trên toàn step”.
+With per-item retry in a fault-tolerant step, B uses **B**'s retry budget; A and C do not lose attempts because B failed. This differs from a "maximum three errors across the entire step" counter.
 
-Trong Spring Batch 5.x, `retryLimit(3)` đặt giới hạn **tối đa ba attempts, kể cả lần thử đầu** theo chính sách retry thông dụng của framework. Nó thường tương đương **tối đa hai lần thử lại sau lần đầu**, không phải “ba lần thử lại cộng lần đầu”.
+In Spring Batch 5.x, `retryLimit(3)` sets a cap of **at most three attempts, including the initial attempt** under the framework's standard retry policy. It typically equates to **at most two retries after the first failure**, not "three retries plus the initial attempt."
 
-**Phạm vi của khẳng định:** semantics theo item đặc biệt trực quan với lỗi trong `ItemProcessor`. Với lỗi xảy ra trong `ItemWriter` đang ghi **cả chunk**, rollback và quá trình xác định item gây lỗi có thể làm nhiều item được gọi lại; không được coi số lần gọi writer/SQL/HTTP trong mọi tình huống là bằng đúng `retryLimit` cho từng item. Cần kiểm thử trên step thực tế.
+**Scope of this statement:** per-item semantics are especially intuitive for errors in `ItemProcessor`. For errors inside `ItemWriter` writing **the entire chunk**, rollbacks and isolating the failing item can cause multiple items to be invoked again; you must never assume writer/SQL/HTTP call counts equal `retryLimit` per item in every situation. Verify on the actual step.
 
-## 2. Retry limit khác retry count và skip limit như thế nào?
+## 2. How Does Retry Limit Differ from Retry Count and Skip Limit?
 
-Các thuật ngữ rất dễ lẫn nhau:
+These terms are easily confused:
 
-| Khái niệm | Phạm vi | Ý nghĩa |
+| Concept | Scope | Meaning |
 | --- | --- | --- |
-| `retryLimit(3)` | Chính sách retry áp dụng cho thao tác/item được phân loại retryable | Số attempts tối đa được phép trong một chu kỳ retry theo semantics framework |
-| Retry attempt count | Một retry context/đơn vị retry | Số lần thử đã thực hiện với lỗi hiện tại |
-| `skipLimit(10)` | Số skip được chấp nhận trong một `StepExecution` theo cấu hình | Ngân sách skip của step, **không** phải 10 skip cho mỗi item |
-| `retry(ExceptionType.class)` | Phân loại lỗi | Chỉ định exception được phép retry |
-| `skip(ExceptionType.class)` | Phân loại lỗi | Cho phép bỏ qua item khi thỏa policy |
-| `noRetry(ExceptionType.class)` | Phân loại lỗi | Loại exception ra khỏi chính sách retry |
-| Job restart | Vòng đời `JobInstance`, các `StepExecution` và checkpoint | Khôi phục công việc chưa hoàn thành, không đơn thuần là attempt mới của cùng retry context |
-| Broker redelivery | Middleware | Một message có thể được giao lại độc lập với retry counter của Spring Batch |
+| `retryLimit(3)` | Retry policy applied to operations/items classified as retryable | Maximum attempts allowed in a retry cycle per framework semantics |
+| Retry attempt count | A single retry context/unit | Number of tries executed so far for the current failure |
+| `skipLimit(10)` | Number of skips permitted in a `StepExecution` per configuration | Step-level skip budget, **not** 10 skips per item |
+| `retry(ExceptionType.class)` | Error classification | Specifies exceptions eligible for retry |
+| `skip(ExceptionType.class)` | Error classification | Allows skipping an item when policy conditions are met |
+| `noRetry(ExceptionType.class)` | Error classification | Excludes an exception from the retry policy |
+| Job restart | Lifecycle of `JobInstance`, `StepExecution`s, and checkpoints | Recovers unfinished work, not simply a new attempt in the same retry context |
+| Broker redelivery | Middleware | A message may be redelivered independently of Spring Batch's retry counter |
 
-Ví dụ:
+Example:
 
 ```java
 .faultTolerant()
@@ -46,45 +46,45 @@ Ví dụ:
 .skipLimit(10)
 ```
 
-Đoạn trên nghĩa là: thao tác gặp `TemporaryServiceException` có thể được thử tới ba attempts; item gặp `InvalidInputException` có thể được skip theo ngân sách step tối đa 10 skip. **Không suy ra** “mỗi item được phép skip 10 lần” hoặc “toàn job chỉ gọi API ba lần”.
+This snippet means: operations hitting `TemporaryServiceException` can be tried up to three attempts; items hitting `InvalidInputException` can be skipped up to a step budget of 10 skips. **Do not infer** "each item can be skipped 10 times" or "the whole job only calls the API three times."
 
-Nếu item D lỗi retryable đến hết ba attempts mà **không** được phân loại skippable, step thường thất bại. Nếu D thuộc loại vừa được retry vừa được skip theo policy, sau khi retry hết Spring Batch có thể skip item theo cấu hình; chính sách nghiệp vụ phải cho phép điều đó.
+If item D fails with a retryable error through all three attempts and is **not** classified as skippable, the step normally fails. If D belongs to a type configured as both retryable and skippable, once retries are exhausted Spring Batch can skip the item per configuration; business policy must permit this.
 
-## 3. Luồng xử lý item trong chunk-oriented step
+## 3. Item Processing Flow in a Chunk-Oriented Step
 
-Một chunk step thông thường có ba vai trò:
+A typical chunk step has three roles:
 
-1. `ItemReader<I>` đọc các item.
-2. `ItemProcessor<I, O>` tùy chọn biến đổi, lọc hoặc gọi dịch vụ.
-3. `ItemWriter<O>` ghi danh sách item sau xử lý.
+1. `ItemReader<I>` reads items.
+2. `ItemProcessor<I, O>` optionally transforms, filters, or calls services.
+3. `ItemWriter<O>` writes the list of processed items.
 
-Fault-tolerant step bổ sung cơ chế phân loại lỗi, retry, skip và rollback. Khi retry cho một item, Spring Batch phải phối hợp với **transaction và checkpoint**, không chỉ gọi `process()` lần thứ hai một cách tùy tiện.
+A fault-tolerant step adds error classification, retry, skip, and rollback mechanisms. When retrying an item, Spring Batch must coordinate with **transactions and checkpoints**, not simply invoke `process()` a second time arbitrarily.
 
 ```mermaid
 flowchart TD
-    A["Đọc item"] --> P["Process item"]
-    P --> OK{"Thành công?"}
-    OK -->|"Có"| W["Đưa kết quả vào chunk để ghi"]
-    OK -->|"Không"| R{"Exception retryable?"}
-    R -->|"Không"| S{"Được skip?"}
-    R -->|"Có"| L{"Còn attempt?"}
-    L -->|"Có"| B["Backoff theo chính sách"]
+    A["Read item"] --> P["Process item"]
+    P --> OK{"Succeeded?"}
+    OK -->|"Yes"| W["Add result to chunk for writing"]
+    OK -->|"No"| R{"Retryable exception?"}
+    R -->|"No"| S{"Skippable?"}
+    R -->|"Yes"| L{"Attempts remaining?"}
+    L -->|"Yes"| B["Backoff per policy"]
     B --> P
-    L -->|"Không"| S
-    S -->|"Có"| SKIP["Skip item, tăng counter thích hợp"]
-    S -->|"Không"| FAIL["Step FAILED"]
-    W --> COMMIT["Writer và commit theo chunk transaction"]
+    L -->|"No"| S
+    S -->|"Yes"| SKIP["Skip item, increment appropriate counter"]
+    S -->|"No"| FAIL["Step FAILED"]
+    W --> COMMIT["Writer and commit per chunk transaction"]
 ```
 
-Sơ đồ mô tả **quyết định logic**, không phải trace chính xác toàn bộ callback và transaction. Trong Spring Batch, lỗi có thể khiến transaction rollback, retry state được lưu/tìm lại, và framework phải khôi phục đúng item sau rollback. Vì vậy:
+The diagram shows the **logical decision flow**, not an exact trace of every internal callback and transaction. In Spring Batch, errors can trigger transaction rollbacks, retry state is stored/looked up, and the framework must restore the right item after rollback. Therefore:
 
-- Không dựa vào giả định `read()` hoặc `process()` luôn được gọi đúng số lần nhìn thấy trong sơ đồ.
-- Không sử dụng side effect ngoài transaction mà thiếu idempotency.
-- Không đánh dấu một item đã xử lý xong chỉ vì processor từng trả kết quả thành công nếu chunk cuối cùng vẫn rollback.
+- Do not rely on assuming `read()` or `process()` is always called the exact number of times shown in the diagram.
+- Do not perform non-transactional side effects without idempotency.
+- Do not mark an item as finished simply because the processor returned a result once if the chunk ultimately still rolls back.
 
-## 4. Cấu hình Java Spring Batch 5.x: retry tối đa ba attempts cho item
+## 4. Spring Batch 5.x Java Config: Retry Up to Three Attempts per Item
 
-Ví dụ một step làm giàu đơn hàng, trong đó processor gọi `CustomerProfileGateway`. Gateway chỉ được phép ném `TemporaryProfileException` khi lỗi có khả năng phục hồi; dữ liệu sai vĩnh viễn phải thuộc exception khác.
+Example of an order-enrichment step where the processor calls `CustomerProfileGateway`. The gateway must only throw `TemporaryProfileException` for recoverable errors; permanently invalid data must use a different exception.
 
 ```java
 import org.springframework.batch.core.Step;
@@ -135,30 +135,30 @@ public class PerItemRetryConfiguration {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `chunk(100, transactionManager)` đặt commit interval, **không** nghĩa là mỗi item có 100 attempts.
-- `faultTolerant()` bật các tính năng retry/skip của fault-tolerant chunk step.
-- `retry(TemporaryProfileException.class)` chỉ chọn **loại exception** được thử lại.
-- `retryLimit(3)` định nghĩa tối đa ba attempts, tính lần đầu, theo retry policy cho thao tác lỗi.
-- `backOffPolicy(...)` thêm thời gian nghỉ giữa những lần retry; nó không đổi số attempts.
-- Không thêm `skip(...)` ở đây nên khi một item vẫn lỗi sau khi retry hết, step được kỳ vọng thất bại theo chính sách mặc định.
+- `chunk(100, transactionManager)` sets the commit interval; it does **not** mean each item gets 100 attempts.
+- `faultTolerant()` enables the retry/skip features of a fault-tolerant chunk step.
+- `retry(TemporaryProfileException.class)` selects only the **exception type** eligible for retry.
+- `retryLimit(3)` defines at most three attempts, including the initial attempt, under the retry policy for failing operations.
+- `backOffPolicy(...)` adds wait time between retry attempts; it does not change the attempt count.
+- No `skip(...)` is configured here, so when an item still fails after exhausting retries, the step is expected to fail under the default policy.
 
-Ví dụ dành cho Spring Batch 5.x; `OrderInput`, `EnrichedOrder`, reader, writer, exception và gateway phải được định nghĩa trong ứng dụng. Builder và các cấu hình tối ưu có thể thay đổi giữa các phiên bản; cần dùng đúng dependency đang triển khai.
+This example targets Spring Batch 5.x; `OrderInput`, `EnrichedOrder`, reader, writer, exceptions, and gateway must be defined in the application. Builders and optimization configurations may vary across versions; match the deployed dependencies.
 
-### Ba tình huống đầu tiên nên thử
+### First Three Scenarios to Test
 
-- Một item trả về ngay: tổng số attempts = 1.
-- Một item ném `TemporaryProfileException` hai lần rồi thành công: tổng attempts = 3.
-- Một item ném `TemporaryProfileException` liên tiếp: không được thử mãi; sau khi hết chính sách, step fail hoặc đi vào skip policy đã định nghĩa.
+- An item returns immediately: total attempts = 1.
+- An item throws `TemporaryProfileException` twice then succeeds: total attempts = 3.
+- An item throws `TemporaryProfileException` continuously: must not retry forever; once policy exhausts, the step fails or enters the defined skip policy.
 
-Nếu HTTP client hoặc gateway **có retry nội bộ**, số request gửi tới service có thể lớn hơn số attempts do Spring Batch tính; phải kiểm tra toàn stack.
+If the HTTP client or gateway **has internal retries**, requests sent to the service can exceed the attempts counted by Spring Batch; verify the entire stack.
 
-## 5. Đưa lỗi remote về exception phù hợp
+## 5. Translating Remote Errors into the Right Exception Types
 
-Retry limit không có tác dụng nếu mọi lỗi đều là `IllegalStateException` hoặc bị wrap thành loại không nằm trong danh sách retryable.
+Retry limits have no effect if every error becomes `IllegalStateException` or is wrapped in a type outside the retryable list.
 
-Ví dụ processor có nghiệp vụ minh họa:
+Illustrative business processor example:
 
 ```java
 import java.math.BigDecimal;
@@ -207,7 +207,7 @@ public final class OrderEnrichmentProcessor
                     "Invalid amount for order " + item.orderId());
         }
 
-        // Gateway cần phân biệt timeout/503 với 400/schema lỗi.
+        // Gateway must distinguish timeout/503 from 400/schema errors.
         CustomerTier tier =
                 gateway.findTier(item.orderId(), item.version());
 
@@ -220,57 +220,57 @@ public final class OrderEnrichmentProcessor
 }
 ```
 
-Thiết kế nên có hai lớp:
+The design should have two layers:
 
-1. **HTTP/DB client adapter** chuyển lỗi cụ thể thành `TemporaryProfileException` hoặc exception nghiệp vụ vĩnh viễn, kèm nguyên nhân gốc.
-2. **ItemProcessor** tập trung vào logic xử lý dữ liệu và để lỗi retryable được ném lên fault-tolerant step.
+1. **HTTP/DB client adapter** translates specific failures into `TemporaryProfileException` or a permanent business exception, preserving the root cause.
+2. **`ItemProcessor`** focuses on data-processing logic and lets retryable exceptions propagate up to the fault-tolerant step.
 
-Đừng viết `catch (Exception ex) { return null; }` để “job không fail”: trong Spring Batch, processor trả `null` có nghĩa **lọc item**, khiến item biến mất khỏi output mà không được tính là lỗi cần retry. Đây là sai sót nghiêm trọng khi dữ liệu bắt buộc phải có đủ.
+Never write `catch (Exception ex) { return null; }` just so "the job won't fail": in Spring Batch, returning `null` from a processor means **filtering out the item**, silently dropping it from the output without counting it as a retryable error. This is a severe bug when complete data processing is mandatory.
 
-## 6. Truyền đúng loại exception qua nhiều tầng
+## 6. Propagating the Right Exception Type Across Layers
 
-Một request HTTP có thể thất bại theo nhiều cách. Không phải tất cả lỗi đều đáng retry.
+An HTTP request can fail in many ways. Not all errors deserve retries.
 
-| Lỗi ở gateway | Nhóm lỗi đề xuất | Hành động |
+| Gateway Error | Recommended Classification | Action |
 | --- | --- | --- |
-| `503`, `502`, `504` do service tạm thời lỗi | Transient | Retry với backoff |
-| Connection reset, connect timeout | Transient, nhưng kết quả có thể không rõ | Retry **nếu** thao tác an toàn/idempotent |
-| `429` và `Retry-After` | Transient có điều kiện | Tôn trọng quota, deadline và lịch retry |
-| `400`/`422` dữ liệu không hợp lệ | Permanent | Fail hoặc skip theo policy nghiệp vụ |
-| `401`/`403` do cấu hình quyền | Thường permanent | Điều tra credentials/quyền, không retry vô hạn |
-| JSON schema không tương thích | Permanent hoặc lỗi triển khai | Dừng để sửa contract |
-| Lỗi logic Java, NPE | Lỗi code | Fail; không bao trùm bởi `retry(Exception.class)` |
-| DB deadlock được xác nhận | Transient concurrency | Retry sau rollback transaction |
-| DB unique violation do business key sai | Thường permanent | Kiểm tra idempotency/data integrity |
+| `503`, `502`, `504` from temporary service failure | Transient | Retry with backoff |
+| Connection reset, connect timeout | Transient, though outcome may be unclear | Retry **if** operation is safe/idempotent |
+| `429` and `Retry-After` | Conditionally transient | Respect quota, deadlines, and retry schedule |
+| `400`/`422` invalid data | Permanent | Fail or skip per business policy |
+| `401`/`403` from permission misconfiguration | Usually permanent | Investigate credentials/permissions, do not retry endlessly |
+| Incompatible JSON schema | Permanent or deployment bug | Stop to fix contract |
+| Java logic bug, NPE | Code bug | Fail; do not cover with `retry(Exception.class)` |
+| Confirmed DB deadlock | Transient concurrency | Retry after transaction rollback |
+| DB unique violation from bad business key | Usually permanent | Inspect idempotency/data integrity |
 
-Bắt `Exception.class` hoặc `RuntimeException.class` quá rộng có thể làm lỗi code, sai schema và dữ liệu sai bị gọi lại ba lần vô ích cho **mọi item**. Trên workload hàng triệu item, tác hại rất lớn.
+Catching `Exception.class` or `RuntimeException.class` too broadly can cause code bugs, schema mismatches, and bad data to be retried pointlessly three times for **every item**. On workloads of millions of items, the damage is huge.
 
-Nếu exception gốc bị wrap, cần biết builder/retry policy có phân loại theo **top-level exception** hay có traversal cause chain tùy cấu hình. Một lựa chọn rõ ràng là chuẩn hóa exception ngay tại adapter, sau đó viết test xác nhận exception mà step thực sự nhận được.
+If the root exception is wrapped, check whether the builder/retry policy classifies by **top-level exception** or traverses the cause chain depending on configuration. A clean option is normalizing exceptions right at the adapter, then writing tests verifying the exact exception the step receives.
 
-## 7. Tại sao item phải được nhận diện ổn định qua rollback?
+## 7. Why Must Items Be Consistently Identified Across Rollbacks?
 
-Retry per item cần hiểu *“lần thử thứ hai này thuộc item B trước đó”*. Trong fault-tolerant chunk processing, framework có thể phải theo dõi retry context của item qua nhiều lần thử và **có thể qua rollback transaction**.
+Per-item retry needs to know *"this second attempt belongs to item B from before."* In fault-tolerant chunk processing, the framework may need to track an item's retry context across multiple attempts and **possibly across transaction rollbacks**.
 
-Nguy cơ phát sinh khi reader trả một object mới cho cùng bản ghi nhưng item không có cách nhận diện ổn định:
+Risk arises when a reader returns a new object instance for the same record and the item lacks stable identification:
 
-- Một lần đọc tạo `OrderInput(id=42)` ở địa chỉ object X.
-- Rollback khiến framework có thể đọc lại bản ghi ấy thành object Y.
-- Nếu logic đối chiếu item dựa vào identity/reference hoặc một thuộc tính mutable thay đổi giữa các lần đọc, retry context có thể không khớp như kỳ vọng.
-- Retry counter có nguy cơ không được áp dụng đúng đơn vị nghiệp vụ mà bạn nghĩ.
+- One read constructs `OrderInput(id=42)` at object reference X.
+- A rollback causes the framework to re-read that record as object reference Y.
+- If item matching relies on object identity/reference or a mutable field that changes between reads, the retry context may fail to match as expected.
+- The retry counter risks not being applied to the exact business unit you intended.
 
-Do đó:
+Therefore:
 
-- Ưu tiên object input immutable, có business key rõ ràng.
-- Bảo đảm sort key/checkpoint của reader ổn định.
-- Nếu cần, dùng `KeyGenerator` phù hợp với phiên bản Spring Batch để xác định **khóa retry ổn định cho item**, thay vì dựa vào object identity.
-- Không dùng một khóa chung như `"default"` cho mọi item: retry context có thể va chạm, làm item này ảnh hưởng item khác.
-- Nếu cùng business key có nhiều **phiên bản cần xử lý khác nhau**, khóa phải bao gồm version hoặc định danh thao tác chính xác.
+- Prefer immutable input objects with a clear business key.
+- Ensure reader sort keys/checkpoints are deterministic.
+- If needed, use a `KeyGenerator` compatible with your Spring Batch version to specify a **stable retry key for the item**, rather than relying on object identity.
+- Never use a shared constant key like `"default"` for all items: retry contexts will collide, causing one item to affect another.
+- If the same business key has multiple **distinct versions to process**, the key must include the version or exact operation identifier.
 
-### KeyGenerator minh họa
+### Illustrative KeyGenerator
 
 ```java
-// Đặt trong chuỗi cấu hình fault-tolerant step,
-// dùng cùng kiểu OrderInput của reader.
+// Placed in the fault-tolerant step configuration chain,
+// using the same OrderInput type from the reader.
 .faultTolerant()
 .retry(TemporaryProfileException.class)
 .retryLimit(3)
@@ -280,27 +280,27 @@ Do đó:
 })
 ```
 
-Đây là **mảnh cấu hình** gắn tiếp vào `StepBuilder`, không phải chương trình Java độc lập. `keyGenerator(...)` giúp quy định khóa nhận diện item trong retry state khi phù hợp. Cần xác nhận tính duy nhất của cặp `orderId/version` trong phạm vi StepExecution và hành vi của reader/processor khi rollback.
+This is a **configuration snippet** chained onto `StepBuilder`, not a standalone Java program. `keyGenerator(...)` specifies the item identification key in retry state when appropriate. Verify the uniqueness of the `orderId/version` pair within the `StepExecution` scope and how the reader/processor behaves on rollback.
 
-**Không phải mọi step đều cần cấu hình KeyGenerator:** một record immutable với `equals/hashCode` đúng và reader khôi phục ổn định có thể không cần tùy chỉnh. Chỉ thêm custom key khi có cơ sở thực tế, tránh tự tạo khóa dễ trùng.
+**Not every step needs a custom `KeyGenerator`:** an immutable record with proper `equals/hashCode` and a deterministically recovering reader may not need customization. Only add a custom key when genuinely warranted, and avoid crafting keys prone to collisions.
 
-## 8. Retry theo item có luôn giữ số lần thử trong suốt restart không?
+## 8. Does Per-Item Retry Always Preserve Attempt Counts Across Restarts?
 
-**Không nên giả định như vậy.** Trong một execution đang chạy, retry policy có thể giữ context cho item đang lỗi và áp giới hạn. Nhưng một job được restart sau JVM crash, worker replacement hoặc một `StepExecution` mới **không mặc nhiên có retry counter được persist toàn cục theo item qua mọi lần chạy**.
+**Do not assume so.** Within a running execution, the retry policy can maintain context for a failing item and enforce the limit. However, a job restarted after a JVM crash, worker replacement, or in a new `StepExecution` **does not automatically have a globally persisted per-item retry counter across all runs**.
 
-Phân biệt:
+Distinctions:
 
-| Ngữ cảnh | Giới hạn retry đang kiểm soát | Điều không được suy ra |
+| Context | What the Retry Limit Controls | What Must Not Be Inferred |
 | --- | --- | --- |
-| Cùng fault-tolerant step đang hoạt động | Attempts của item/chunk theo retry state hiện hành | Mọi API side effect đã “exactly once” |
-| Transaction rollback rồi xử lý tiếp | Framework có thể nối lại retry context theo khóa/item | Bảo đảm reader không bao giờ trả lại object mới |
-| Step FAILED rồi job restart | Một execution mới khôi phục từ JobRepository/ExecutionContext | Attempt cũ được trừ vĩnh viễn khỏi mọi budget của item |
-| Worker remote được thay thế | Phụ thuộc trạng thái lưu ở worker/broker và giao thức | Bộ nhớ retry của worker trước còn nguyên |
-| Business reprocess/JobInstance mới | Vòng xử lý mới theo nghiệp vụ | Chia sẻ retry budget cũ nếu không có ledger riêng |
+| Same active fault-tolerant step | Item/chunk attempts per current retry state | All API side effects are "exactly once" |
+| Transaction rollback then continuation | Framework can re-link retry context by key/item | Guarantee that reader never returns a fresh object |
+| Step `FAILED` then job restart | New execution resumes from `JobRepository`/`ExecutionContext` | Prior attempts are permanently deducted from every item budget |
+| Remote worker replaced | Depends on state saved in worker/broker and protocol | Prior worker's in-memory retry state survives |
+| Business reprocess / new `JobInstance` | New processing run per business workflow | Shares old retry budget without a dedicated ledger |
 
-Nếu yêu cầu nghiệp vụ là *“mỗi business operation chỉ được thử tối đa 5 lần trong mọi lần restart trong 30 ngày”*, cần **bảng ledger bền vững** hoặc điều phối retry theo operation ID, không chỉ dựa vào `retryLimit` của step.
+If the business requirement is *"each business operation may be attempted at most 5 times across all restarts within 30 days,"* you need a **durable ledger table** or retry coordination by operation ID, rather than relying solely on step `retryLimit`.
 
-Ví dụ schema:
+Example schema:
 
 ```sql
 CREATE TABLE operation_retry_budget (
@@ -311,41 +311,41 @@ CREATE TABLE operation_retry_budget (
 );
 ```
 
-Ledger phải được cập nhật **atomically** và có quy tắc reservation/commit phù hợp khi nhiều worker cùng xử lý operation. Một bảng đếm không có khóa/transaction có thể bị race; nếu cập nhật attempts nằm trong transaction bị rollback cùng chunk, counter cũng có thể rollback và **không còn biểu thị attempts đã thử**. Vì vậy, thiết kế global retry budget là bài toán nghiệp vụ/điều phối riêng.
+The ledger must be updated **atomically** with proper reservation/commit rules when multiple workers handle operations concurrently. A counter table without locking/transactions can race; if updating attempts shares a transaction that rolls back with the chunk, the counter rolls back too and **no longer reflects attempted tries**. Therefore, designing a global retry budget is a dedicated business/orchestration problem.
 
-## 9. Khi lỗi nằm ở ItemWriter, “từng item” cần được hiểu thận trọng
+## 9. When Errors Occur in ItemWriter, "Per Item" Must Be Understood Carefully
 
-Writer của Spring Batch 5.x nhận một `Chunk<? extends T>`, thường gồm nhiều item. Giả sử chunk chứa A, B, C; writer thực hiện ba lệnh SQL và gặp deadlock khi xử lý C.
+A Spring Batch 5.x writer receives a `Chunk<? extends T>`, usually containing many items. Suppose a chunk has A, B, C; the writer executes three SQL statements and hits a deadlock on C.
 
-Điều có thể xảy ra:
+What can happen:
 
-1. Cả transaction chunk rollback; các ghi chưa commit của A, B không được giữ.
-2. Framework có thể thử lại thao tác write/chunk theo fault-tolerant retry.
-3. Nếu cấu hình skip, quá trình xác định item lỗi có thể cần thực hiện lại với các tập item khác nhau.
-4. Số lần gọi vào SQL của A hoặc B có thể tăng, **dù A/B không phải item gây lỗi**.
+1. The entire chunk transaction rolls back; uncommitted writes for A and B are discarded.
+2. The framework may retry the write/chunk operation under fault-tolerant retry.
+3. If skip is configured, isolating the offending item may require re-executing with smaller subsets of items.
+4. SQL call counts for A or B can increase, **even though A/B were not the failing items**.
 
-Do đó, phát biểu *“retryLimit(3) bảo đảm SQL cho mỗi item chỉ chạy tối đa ba lần”* là **không chính xác** trong mọi trường hợp.
+Consequently, saying *"retryLimit(3) guarantees SQL for each item runs at most three times"* is **incorrect** in general.
 
-### Minh họa
+### Illustration
 
 ```text
 Chunk: [A, B, C]
 Attempt write 1:
   SQL(A) -> OK, SQL(B) -> OK, SQL(C) -> deadlock
-  => rollback toàn bộ transaction
+  => entire transaction rolls back
 
 Attempt write 2:
   SQL(A) -> OK, SQL(B) -> OK, SQL(C) -> OK
-  => commit chunk
+  => chunk commits
 ```
 
-A và B đã được đưa vào SQL hai lần, nhưng chỉ lần commit cuối trở thành kết quả bền vững của transaction (giả định cùng một DB transaction). Điều này **không an toàn** nếu writer đồng thời phát email, gọi API thanh toán hoặc ghi sang DB khác không cùng transaction.
+A and B were sent to SQL twice, though only the final commit becomes the durable transaction outcome (assuming a single DB transaction). This is **unsafe** if the writer simultaneously sends emails, calls payment APIs, or writes to another non-transactional DB.
 
-**Nguyên tắc:** Writer phải idempotent với replay và biết transaction thực sự bao trùm những side effect nào. Nếu batch writer không hỗ trợ rollback đầy đủ, đừng dùng retry để che đậy tính không nguyên tử.
+**Rule:** Writers must be idempotent under replay, and you must know which side effects a transaction actually covers. If a batch writer does not support full rollback, never use retry to mask non-atomicity.
 
-## 10. Xử lý transaction đúng khi retry
+## 10. Handling Transactions Properly During Retries
 
-Đối với lỗi như deadlock database, việc retry phải diễn ra **sau rollback của transaction lỗi**, không phải thử lại cùng câu SQL ngay trong transaction đã bị database abort.
+For errors like database deadlocks, retries must occur **after the failed transaction rolls back**, not by re-running the same SQL inside a transaction already aborted by the database.
 
 ```mermaid
 sequenceDiagram
@@ -354,44 +354,44 @@ sequenceDiagram
     participant T as Transaction Manager
     participant W as ItemWriter
     participant D as Database
-    B->>T: Bắt đầu transaction
+    B->>T: Begin transaction
     B->>W: write(chunk)
     W->>D: UPDATE/INSERT
     D-->>W: Deadlock / transient lock error
-    W-->>B: Ném exception
+    W-->>B: Throw exception
     B->>T: Rollback transaction
-    B->>B: Xem retry policy và attempt count
-    opt Retryable, còn giới hạn
+    B->>B: Check retry policy and attempt count
+    opt Retryable, within limit
         B->>B: Backoff
-        B->>T: Thực thi tiếp theo trong transaction hợp lệ
-        B->>W: Retry theo semantics chunk
+        B->>T: Execute next try in valid transaction
+        B->>W: Retry per chunk semantics
         W->>D: UPDATE/INSERT
-        D-->>W: Thành công
+        D-->>W: Success
         B->>T: Commit
     end
 ```
 
-Sơ đồ là **khái niệm về ranh giới rollback/retry**, không biểu thị chính xác mọi callback nội bộ hoặc mọi trường hợp retry stateless/stateful. Cần kiểm thử với database và transaction manager đang dùng.
+The diagram is a **conceptual view of rollback/retry boundaries**, not an exact representation of every internal callback or every stateless/stateful retry case. Test against your actual database and transaction manager.
 
-### Rollback không hoàn tác side effect ngoài DB
+### Rollback Does Not Undo Side Effects Outside the DB
 
-Ví dụ processor gọi HTTP API tạo hóa đơn rồi writer ghi DB. Nếu writer deadlock, transaction DB rollback nhưng hóa đơn ở API có thể đã được tạo. Khi Spring Batch retry item/chunk, API có thể nhận lại yêu cầu.
+For example, a processor calls an HTTP API to create an invoice, then the writer writes to the DB. If the writer deadlocks, the DB transaction rolls back, yet the invoice at the API may already have been created. When Spring Batch retries the item/chunk, the API may receive the request again.
 
-Cần chọn một hoặc nhiều giải pháp:
+Choose one or more solutions:
 
-- Processor chỉ làm tính toán/đọc dữ liệu, hạn chế tác dụng phụ.
-- Dùng operation ID và idempotency key ổn định ở API đích.
-- Ghi **outbox** cùng transaction với thay đổi DB rồi publish sau commit.
-- Có ledger và công cụ reconciliation/compensating action khi side effect không thể transactional.
-- Kiểm thử crash sau side effect nhưng trước khi Spring Batch commit checkpoint.
+- Keep processors limited to computation/reads, minimizing side effects.
+- Use stable operation IDs and idempotency keys at the target API.
+- Write an **outbox** in the same transaction as DB changes and publish post-commit.
+- Maintain a ledger and reconciliation/compensating actions when side effects cannot be transactional.
+- Test crashes occurring after the side effect but before Spring Batch commits its checkpoint.
 
-Không xem `retryLimit` như cơ chế thay thế transaction/idempotency.
+Never treat `retryLimit` as a substitute for transactions or idempotency.
 
-## 11. Retry limit và skip limit khi item lỗi vĩnh viễn
+## 11. Retry Limit and Skip Limit for Permanently Failing Items
 
-Một bước có thể cho phép thử lại transient error, rồi skip item theo business policy nếu lỗi không phục hồi. Nhưng đây là quyết định **nghiệp vụ**, không chỉ vấn đề cấu hình.
+A step may allow retrying transient errors, then skip an item per business policy if the error does not recover. However, this is a **business decision**, not merely a configuration detail.
 
-Ví dụ dữ liệu cần làm giàu nhưng cho phép thiếu thông tin đối với tối đa 10 hồ sơ:
+Example where data needs enrichment, yet missing info is tolerated for up to 10 records:
 
 ```java
 .faultTolerant()
@@ -401,70 +401,70 @@ Ví dụ dữ liệu cần làm giàu nhưng cho phép thiếu thông tin đối
 .skipLimit(10)
 ```
 
-Trong cách cấu hình này, Spring Batch có thể retry transient exception rồi cho phép skip khi exhausted, miễn không vượt ngưỡng skip của step. Điều đó không phù hợp với quy trình bắt buộc xử lý đủ mọi giao dịch tài chính hoặc tính lương.
+In this configuration, Spring Batch can retry the transient exception and then allow skipping once exhausted, provided the step's skip threshold is not exceeded. That is inappropriate for workflows requiring complete processing of all financial or payroll transactions.
 
-Thận trọng:
+Caution:
 
-1. **Skip không làm dữ liệu tự đúng:** item bị bỏ qua có thể cần bảng quarantine, audit và một job bù riêng.
-2. **Skip limit ở cấp step:** nếu 11 item bị skip trong một StepExecution với `skipLimit(10)`, step sẽ vượt ngân sách; không phải mỗi item được bỏ qua 10 lần.
-3. **Không dùng `skip(Exception.class)` rộng:** có thể biến lỗi hệ thống thành mất dữ liệu âm thầm.
-4. **Remote call timeout có kết quả không xác định:** trước khi skip, phải biết có side effect nào ở service ngoài đã xảy ra hay không.
-5. **Writer skip phức tạp hơn processor skip:** framework có thể phải xác định item lỗi trong chunk và rollback/retry nhiều lần.
+1. **Skipping does not fix data:** skipped items may need a quarantine table, auditing, and a separate compensating job.
+2. **Skip limit is step-scoped:** if 11 items are skipped in one `StepExecution` with `skipLimit(10)`, the step exceeds its budget; it does not mean each item gets 10 skips.
+3. **Never use broad `skip(Exception.class)`:** it can turn infrastructure outages into silent data loss.
+4. **Remote timeouts have indeterminate outcomes:** before skipping, determine whether any external side effect already occurred.
+5. **Writer skips are more complex than processor skips:** the framework may need to isolate the failing item inside a chunk via multiple rollbacks/retries.
 
-Nếu yêu cầu kinh doanh là **không mất bất kỳ item nào**, hãy để step fail sau exhausted retry và dùng cơ chế restart/recovery; đừng skip cho đủ KPI “job completed”.
+If the business requirement is **zero dropped items**, let the step fail after exhausting retries and use restart/recovery; never skip just to hit a "job completed" KPI.
 
-## 12. Phân biệt lỗi retryable với không retryable trong cùng một step
+## 12. Separating Retryable from Non-Retryable Errors in the Same Step
 
-Một step có thể gặp đồng thời lỗi dữ liệu và lỗi hạ tầng. Nên giữ quy tắc rõ ràng:
+A step can encounter data errors and infrastructure errors at the same time. Maintain clear rules:
 
-| Lỗi | Retry? | Skip? | Hành động gợi ý |
+| Error | Retry? | Skip? | Suggested Action |
 | --- | --- | --- | --- |
-| Service `503` ngắn | Có | Chỉ nếu nghiệp vụ cho phép | Retry có backoff rồi fail/recover |
-| DB deadlock | Có, sau rollback | Thường không đối với ghi bắt buộc | Retry transaction với giới hạn |
-| `429` rate limit | Có, theo quota/Retry-After | Thường không nếu xử lý bắt buộc | Rate limit, backoff hoặc dừng có kiểm soát |
-| Dữ liệu JSON schema sai | Không | Có thể nếu item lỗi không quan trọng | Quarantine + audit |
-| Null field bắt buộc | Không | Theo chính sách | Validation fail/skip |
-| Sai credentials/permission | Không retry liên tục | Không | Fail để điều tra cấu hình |
-| Code `NullPointerException` | Không | Không | Sửa code, không giấu lỗi |
+| Brief `503` service outage | Yes | Only if business rules permit | Retry with backoff, then fail/recover |
+| DB deadlock | Yes, after rollback | Usually no for mandatory writes | Bounded transaction retry |
+| `429` rate limit | Yes, per quota/`Retry-After` | Usually no if processing is mandatory | Rate limit, backoff, or controlled stop |
+| Malformed JSON schema | No | Possibly if faulty item is non-critical | Quarantine + audit |
+| Null required field | No | Per policy | Validation fail/skip |
+| Bad credentials/permissions | Do not retry continuously | No | Fail to investigate configuration |
+| Code `NullPointerException` | No | No | Fix code; do not mask bugs |
 
-Trong Spring Batch, có thể điều chỉnh policy bằng `retry(...)`, `noRetry(...)` và `skip(...)` hoặc `RetryPolicy` tùy biến. Nhưng một lần thử retry có hiệu lực chỉ khi exception **thực sự tới được step** với loại/cause đã được phân loại.
+In Spring Batch, policies can be tuned with `retry(...)`, `noRetry(...)`, and `skip(...)`, or a custom `RetryPolicy`. However, a retry attempt only takes effect if the exception **actually reaches the step** with the classified type/cause.
 
-## 13. Backoff theo item: đừng để tất cả worker cùng retry
+## 13. Per-Item Backoff: Do Not Let All Workers Retry Together
 
-Giới hạn số attempts mà không có backoff có thể làm vấn đề tệ hơn:
+Capping attempts without backoff can make matters worse:
 
-- 100 item đồng thời cùng gọi API bị 503.
-- Cả 100 lập tức retry lần thứ hai.
-- Service đang quá tải lại nhận thêm 100 requests trong thời gian ngắn.
-- Lượt thứ ba cũng đồng thời, tạo một **retry storm**.
+- 100 items concurrently call an API returning 503.
+- All 100 immediately retry a second time.
+- The overloaded service gets hit by 100 more requests in rapid succession.
+- The third round also fires simultaneously, creating a **retry storm**.
 
-`ExponentialBackOffPolicy` giúp giãn khoảng cách. Với initial interval 200 ms, multiplier 2, max 1.500 ms, trước hai lần retry của `retryLimit(3)` có thể là 200 ms và 400 ms trong ví dụ đơn giản.
+`ExponentialBackOffPolicy` spaces out retries. With initial interval 200 ms, multiplier 2, max 1,500 ms, the waits before the two retries of `retryLimit(3)` would be 200 ms and 400 ms in a simple case.
 
-**Jitter** làm delay giữa các worker khác nhau, giảm đồng bộ retry. Đối với multi-threaded step hoặc remote worker, nên kiểm tra policy randomization mà phiên bản Spring Retry hỗ trợ, hoặc dùng một backoff tùy biến có kiểm thử. Retry-After từ dịch vụ HTTP không tự được đọc bởi `ExponentialBackOffPolicy` thông thường.
+**Jitter** varies delays across workers, reducing synchronized retries. For multi-threaded steps or remote workers, inspect randomization policies supported by your Spring Retry version or use a tested custom backoff policy. `Retry-After` headers from HTTP services are not read automatically by standard `ExponentialBackOffPolicy`.
 
-### Budget theo thời gian
+### Time Budget
 
-Nếu mỗi attempt chờ tối đa `t_call` và delay giữa các attempts là `d_i`, thời gian một item xấu có thể xấp xỉ:
+If each attempt waits at most `t_call` and delays between attempts are `d_i`, the duration of a failing item is roughly:
 
 \[
 T_{\mathrm{max,item}}\approx
 A\,t_{\mathrm{call}}+\sum_{i=1}^{A-1}d_i
 \]
 
-Với `A=3`, timeout 2 giây/attempt, backoff 200 + 400 ms:
+With `A=3`, 2-second timeout/attempt, and 200 + 400 ms backoff:
 
 \[
-T_{\mathrm{max,item}}\approx 3\times2+0,2+0,4
-=6,6\text{ giây}
+T_{\mathrm{max,item}}\approx 3\times2+0.2+0.4
+=6.6\text{ seconds}
 \]
 
-Đây là **ước lượng**: timeout connect/read không nhất thiết là deadline tổng request; queue, DNS, rollback, jitter, connection pool và network có thể làm thời gian thật dài hơn.
+This is an **estimate**: connect/read timeouts are not necessarily total request deadlines; queuing, DNS, rollbacks, jitter, connection pools, and networking can lengthen real duration.
 
-Nếu một chunk chứa 100 item và nhiều item đều exhausted, thời gian tích lũy có thể làm chậm cả step. Đặt timeout, circuit breaker/rate limit và giới hạn tổng thời gian theo batch window; đừng chọn retryLimit chỉ dựa vào “ba lần là ít”.
+If a chunk holds 100 items and many exhaust retries, cumulative time can slow the entire step. Set timeouts, circuit breakers/rate limits, and total duration caps aligned with the batch window; do not choose `retryLimit` just because "three seems small."
 
-## 14. Retry budget trên workload lớn: công thức đánh giá
+## 14. Retry Budget on Large Workloads: Estimation Formula
 
-Giả sử một item có xác suất thất bại ở mỗi attempt là `p` và các attempts **độc lập** (giả định đơn giản), với tối đa `A` attempts:
+Assume an item fails independently on each attempt with probability `p` (a simplifying assumption), with at most `A` attempts:
 
 \[
 E[\mathrm{attempts}]
@@ -473,59 +473,59 @@ E[\mathrm{attempts}]
 \quad (p\neq1)
 \]
 
-Nếu `p=0,1` và `A=3`:
+If `p=0.1` and `A=3`:
 
 \[
-E[\mathrm{attempts}]=1+0,1+0,01=1,11
+E[\mathrm{attempts}]=1+0.1+0.01=1.11
 \]
 
-Với 1.000.000 item, tổng remote attempts kỳ vọng khoảng **1.110.000**, tức tăng 110.000 requests so với mỗi item gọi một lần. Đây mới là mô hình không tính lỗi phụ thuộc lẫn nhau hoặc các tầng retry khác.
+With 1,000,000 items, expected total remote attempts are roughly **1,110,000**, an extra 110,000 requests compared to calling once per item. This model excludes correlated failures and other retry layers.
 
-Nếu dịch vụ bị outage toàn hệ thống thì nhiều attempts **có tương quan**, `p` có thể gần 1. Khi đó một item có thể tiêu thụ gần ba lượt và thường vẫn thất bại; không dùng kỳ vọng 1,11 làm capacity plan cho sự cố outage.
+During a system-wide outage, attempts are **correlated** and `p` can approach 1. Every item can consume nearly three tries and still fail; never use the 1.11 expectation for outage capacity planning.
 
-### Ví dụ SLA
+### SLA Example
 
-Một job xử lý 2.400.000 item trong 20 phút cần:
+A job processing 2,400,000 items in 20 minutes requires:
 
 \[
 R_{\mathrm{business}}=
-\frac{2.400.000}{20\times60}
-=2.000\text{ item/giây}
+\frac{2{,}400{,}000}{20\times60}
+=2{,}000\text{ items/second}
 \]
 
-Nếu số attempts trung bình là 1,11/item, API cần chịu khoảng:
+At 1.11 average attempts/item, the API must sustain roughly:
 
 \[
-R_{\mathrm{remote}}=2.000\times1,11
-=2.220\text{ requests/giây}
+R_{\mathrm{remote}}=2{,}000\times1.11
+=2{,}220\text{ requests/second}
 \]
 
-Nếu API có quota 1.800 requests/giây, tăng từ 8 lên 16 worker có thể **không giúp**: bottleneck nằm ở quota, cần giảm calls/item, cache, batch endpoint hoặc thỏa thuận SLA/quota khác.
+If the API quota is 1,800 requests/second, scaling from 8 to 16 workers will **not help**: the bottleneck is the quota, requiring fewer calls/item, caching, a batch endpoint, or a different SLA/quota agreement.
 
-### Retry limit không phải giới hạn số request/giây
+### Retry Limit Is Not a Requests-Per-Second Rate Limit
 
-Ngay cả khi mỗi item chỉ thử ba lần, hàng chục worker xử lý hàng nghìn item đồng thời vẫn có thể gửi số lượng request cực lớn. Cần một rate limiter hoặc concurrency/bulkhead limit tính theo **tổng các JVM worker** khi downstream quota áp dụng toàn cụm.
+Even if each item only tries three times, dozens of workers processing thousands of items concurrently can still emit huge request bursts. You need a rate limiter or concurrency/bulkhead limit aggregated across **all worker JVMs** when downstream quotas apply cluster-wide.
 
-## 15. Multi-threaded step, parallel steps và partitioning thay đổi điều gì?
+## 15. What Changes with Multi-Threaded Steps, Parallel Steps, and Partitioning?
 
-| Kiến trúc | Đơn vị chạy đồng thời | Điều retryLimit không tự giải quyết |
+| Architecture | Concurrent Unit | What `retryLimit` Does Not Solve Automatically |
 | --- | --- | --- |
-| Chunk step một thread | Các item/chunk tuần tự | Side effect ngoài transaction, lỗi kéo dài |
-| Multi-threaded step | Nhiều chunk có thể xử lý đồng thời | Reader/writer thread safety, collision business key, retry storm |
-| Parallel steps | Những flow/step độc lập | Hai flow cùng ghi đè dữ liệu, thứ tự phụ thuộc không rõ |
-| Local partitioning | Nhiều `StepExecution` trong một JVM | Tổng requests/giây và shared DB contention |
-| Remote partitioning | Partition StepExecution trên nhiều JVM | Retry budget không toàn cụm, recovery theo partition |
-| Remote chunking | Worker xử lý các `ChunkRequest` | Broker redelivery, lost `ChunkResponse`, idempotency worker |
+| Single-threaded chunk step | Sequential items/chunks | External side effects, prolonged outages |
+| Multi-threaded step | Multiple chunks processed concurrently | Reader/writer thread safety, business key collisions, retry storms |
+| Parallel steps | Independent flows/steps | Two flows overwriting data, unclear dependency ordering |
+| Local partitioning | Multiple `StepExecution`s in one JVM | Aggregate requests/second and shared DB contention |
+| Remote partitioning | Partition `StepExecution`s across multiple JVMs | No cluster-wide retry budget, per-partition recovery |
+| Remote chunking | Workers processing `ChunkRequest`s | Broker redelivery, lost `ChunkResponse`, worker idempotency |
 
-Khi có 12 partition, mỗi partition xử lý item với `retryLimit(3)`, không có nghĩa cả job chỉ có ba attempts tổng. Mỗi partition có lifecycle và item riêng; số remote attempts toàn hệ thống có thể rất lớn.
+Having 12 partitions, each processing items with `retryLimit(3)`, does not mean the whole job only has three attempts total. Each partition has its own lifecycle and items; system-wide remote attempts can be massive.
 
-**Thread safety:** Retry có thể khiến processor cùng loại item được thực thi lại. Nếu processor dùng một biến counter singleton không thread-safe, kết quả theo item có thể sai hoặc metric đếm thiếu. Với partitioning, `@StepScope` giúp có reader theo `StepExecution`, nhưng nếu một partition còn xử lý chunk trên nhiều thread thì cần đánh giá thread safety trong chính partition ấy.
+**Thread safety:** Retries can cause the processor to run again on the same item. If a processor uses an unsafe singleton counter variable, per-item results can break or metrics can undercount. With partitioning, `@StepScope` provides a reader per `StepExecution`, yet if a partition also processes chunks across multiple threads, evaluate thread safety inside that partition as well.
 
-**Đích dữ liệu:** Dù input partition không chồng lấn, tất cả worker vẫn có thể cập nhật một bảng tổng hợp/hot account. Retry deadline không loại bỏ deadlock; cần lock ordering, giảm chunk size hoặc chia theo business key gây contention.
+**Target data:** Even when input partitions are disjoint, all workers can still update a single summary table/hot account. Retry limits do not eliminate deadlocks; use lock ordering, smaller chunks, or partition by the contending business key.
 
-## 16. Remote chunking: broker redelivery không bị retryLimit của item kiểm soát
+## 16. Remote Chunking: Broker Redelivery Is Not Controlled by Per-Item retryLimit
 
-Trong remote chunking chuẩn, manager đọc item rồi gửi một `ChunkRequest` cho worker xử lý. Worker có thể gọi API/DB trong processor hoặc writer. Đây là một **hệ thống ít nhất hai ranh giới lỗi**:
+In standard remote chunking, the manager reads items and sends a `ChunkRequest` to workers for processing. Workers may call APIs/DBs in the processor or writer. This is a **system with at least two failure boundaries**:
 
 ```mermaid
 sequenceDiagram
@@ -533,32 +533,32 @@ sequenceDiagram
     participant M as Manager
     participant Q as Broker
     participant W as Worker
-    participant D as DB/API đích
+    participant D as Target DB/API
     M->>Q: ChunkRequest [A, B, C]
-    Q-->>W: Nhận request
-    W->>D: Xử lý A, B, C; commit
-    D-->>W: Thành công
-    Note over W,Q: Worker crash hoặc reply thất lạc
-    Q-->>W: Redelivery request theo cấu hình
-    W->>D: Xử lý lại A, B, C
+    Q-->>W: Receive request
+    W->>D: Process A, B, C; commit
+    D-->>W: Success
+    Note over W,Q: Worker crashes or reply is lost
+    Q-->>W: Redeliver request per config
+    W->>D: Reprocess A, B, C
     W-->>M: ChunkResponse
 ```
 
-Nếu worker đã xử lý A thành công rồi reply thất lạc, một lần redelivery có thể dẫn đến A được xử lý lại **mặc dù lần xử lý trước không tiêu thụ hết retryLimit**. `retryLimit` của một step manager không tự giới hạn mọi retry của broker/worker và **không bảo vệ side effect**.
+If a worker finishes A and then the reply is lost, a redelivery can re-execute A **even though the previous run did not exhaust `retryLimit`**. A manager step's `retryLimit` does not automatically bound broker/worker retries and **does not protect side effects**.
 
-Do đó:
+Therefore:
 
-- Worker phải xử lý chunk idempotent, hoặc các operation trong chunk có business key ổn định.
-- Retry broker có delivery attempts, DLQ, timeout và backoff **riêng**.
-- Manager phải nhận `ChunkResponse` đúng correlation để hoàn thành step.
-- Cần phân biệt lỗi processor ở worker với transport failure khi thiếu reply.
-- Không replay một chunk chưa có reply chỉ vì “chưa thấy COMPLETED” mà không đối soát dữ liệu đích.
+- Workers must handle chunks idempotently, or operations within chunks must carry stable business keys.
+- Broker retries have their **own** delivery attempts, DLQs, timeouts, and backoff.
+- The manager must match `ChunkResponse` by proper correlation to complete the step.
+- Distinguish worker processor failures from transport failures on missing replies.
+- Never replay an unacknowledged chunk simply because "COMPLETED wasn't seen" without reconciling target data.
 
-Worker của remote chunking được xây dựng qua Spring Batch Integration; **không mặc định** một worker consumer có đủ các semantics `faultTolerant().retryLimit(...)` của chunk step local trừ khi đã cấu hình/kiểm chứng rõ cơ chế xử lý worker và retry riêng. Không copy một tùy chọn builder của local step sang worker integration flow rồi cho rằng nó tự có hiệu lực.
+Remote chunking workers are built via Spring Batch Integration; **do not assume** a worker consumer inherently possesses all `faultTolerant().retryLimit(...)` semantics of a local chunk step unless worker processing and separate retry mechanisms have been explicitly configured and verified. Never copy a local step builder option into a worker integration flow assuming it works automatically.
 
-## 17. Thiết kế idempotent writer cho retry/restart
+## 17. Designing an Idempotent Writer for Retry/Restart
 
-Nếu output đi qua DB, có thể dùng unique business key và UPSERT/insert-on-conflict. Ví dụ một bản ghi làm giàu đơn hàng được xác định bằng `(order_id, source_version)`:
+If output goes to a DB, use a unique business key and UPSERT/insert-on-conflict. For example, an enriched order record identified by `(order_id, source_version)`:
 
 ```sql
 CREATE TABLE enriched_order (
@@ -570,7 +570,7 @@ CREATE TABLE enriched_order (
 );
 ```
 
-Writer minh họa cho PostgreSQL trong transaction của chunk step:
+Illustrative PostgreSQL writer inside the chunk step transaction:
 
 ```java
 import org.springframework.batch.item.ItemWriter;
@@ -602,13 +602,13 @@ public ItemWriter<EnrichedOrder> enrichedOrderWriter(
 }
 ```
 
-Giả định `JdbcTemplate` thuộc cùng DataSource/transaction manager của chunk step. UPSERT này bảo đảm không có **hai row cùng khóa**, nhưng không tự chứng minh tính đúng nếu dữ liệu input cùng key có giá trị khác nhau: cần quyết định semantics version, phát hiện payload mismatch và ngăn bản cũ ghi đè kết quả mới.
+Assuming `JdbcTemplate` uses the chunk step's `DataSource`/transaction manager. This UPSERT guarantees there are never **two rows with the same key**, though it does not prove correctness if input records with the same key carry conflicting values: you must define version semantics, detect payload mismatches, and prevent stale versions from overwriting newer results.
 
-Nếu writer là “cộng tiền”, “trừ hàng tồn” hoặc “gửi email”, UPSERT một bảng kết quả không đủ. Cần một operation ledger unique, atomic transaction hoặc idempotency API/outbox phù hợp. Nếu side effect đã commit mà checkpoint/response mất, input có thể được replay sau restart.
+If the writer "credits balance," "deducts inventory," or "sends emails," UPSERTing a result table is insufficient. You need a unique operation ledger, atomic transactions, or appropriate API/outbox idempotency. If a side effect committed and the checkpoint/response was lost, input may be replayed on restart.
 
-## 18. Mẫu unit test: ba attempts cho một item lỗi
+## 18. Unit Test Pattern: Three Attempts for a Failing Item
 
-Kiểm tra chính sách retry độc lập trước khi chạy job giúp tránh hiểu sai `retryLimit(3)`. Đoạn mã dùng Spring Retry `RetryTemplate` để chứng minh *max attempts* tính cả lần đầu.
+Testing retry policy independently before running the job prevents misunderstanding `retryLimit(3)`. This snippet uses Spring Retry `RetryTemplate` to demonstrate *max attempts* includes the initial try.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -663,62 +663,62 @@ class PerItemRetryPolicyTest {
 }
 ```
 
-Đây là test của **Spring Retry trực tiếp**, không phải bằng chứng rằng Spring Batch writer trong mọi trường hợp gọi HTTP đúng ba lần. Nó cũng chưa kiểm tra transaction/rollback/checkpoint/skip của step. Cần unit test processor và **integration test qua Spring Batch Job/Step** để xác minh hành vi thực của `faultTolerant()`.
+This tests **Spring Retry directly**, not proof that a Spring Batch writer calls HTTP exactly three times in all scenarios. Nor does it test step transactions, rollbacks, checkpoints, or skips. You need processor unit tests and **integration tests via Spring Batch Job/Step** to verify actual `faultTolerant()` behavior.
 
-Để chạy test cần dependency JUnit và Spring Retry phù hợp; `TemporaryProfileException` được định nghĩa ở mục 5. Có thể bổ sung bộ kiểm thử step bằng Spring Batch Test để xác nhận cả retry, rollback và metadata.
+Running the test requires compatible JUnit and Spring Retry dependencies; `TemporaryProfileException` is defined in section 5. You can add step test suites with Spring Batch Test to verify retries, rollbacks, and metadata together.
 
-## 19. Integration test để chứng minh “từng item” thực sự đúng
+## 19. Integration Tests to Prove "Per Item" Actually Works
 
-Chạy step trên một tập input có thứ tự ổn định, dùng HTTP stub hoặc service giả và DB test để kiểm tra toàn đường thực thi.
+Run the step on a deterministically ordered input set using an HTTP stub or mock service and a test DB to verify the full execution path.
 
-| Test | Item/lỗi đưa vào | Kiểm tra cần đạt |
+| Test | Input/Injected Error | Assertions Required |
 | --- | --- | --- |
-| Một item thành công ngay | A thành công attempt 1 | Một business output, không có retry |
-| Một item hồi phục | B lỗi 2 lần, thành công lần 3 | B được ghi đúng một lần; HTTP attempts ghi nhận 3 |
-| Một item exhausted | C lỗi cả 3 lần | Step FAILED nếu không cho skip; không chạy vô hạn |
-| Hai item khác nhau lỗi | B và D mỗi item lỗi một lần rồi thành công | B và D có retry độc lập, không bị dùng chung một counter |
-| Lỗi permanent | E gặp `400`/validation | Không retry; fail/skip theo policy |
-| Writer deadlock | Chunk write rollback rồi hồi phục | Transaction không commit nửa chunk, output đúng |
-| Writer API partial commit | Remote API ghi một phần rồi timeout | Replay không nhân đôi side effects |
-| Restart | JVM/step dừng sau một số chunk | Không bỏ sót và không trùng business keys |
-| Multi-threaded | Nhiều thread cùng gặp `503` | Không race ở retry state, retry storm được giới hạn |
-| Remote chunking | Worker commit rồi reply mất | Redelivery không nhân đôi kết quả |
-| Data key collision | Hai item khác nhau trùng khóa retry tùy biến | Test phát hiện khóa sai, không dùng chung retry context |
-| Job lớn | Hàng trăm nghìn item với tỷ lệ lỗi đại diện | Thời gian, attempts và throughput đạt SLA |
+| Immediate item success | A succeeds on attempt 1 | One business output, zero retries |
+| Recovering item | B fails twice, succeeds on 3rd | B written exactly once; HTTP stub records 3 attempts |
+| Exhausted item | C fails all 3 attempts | Step `FAILED` if skip disallowed; does not loop endlessly |
+| Two distinct items failing | B and D each fail once then succeed | B and D retry independently, no shared counter |
+| Permanent error | E hits `400`/validation | Zero retries; fails/skips per policy |
+| Writer deadlock | Chunk write rolls back then recovers | Transaction never commits half a chunk; accurate output |
+| Writer API partial commit | Remote API writes partially then times out | Replay does not duplicate side effects |
+| Restart | JVM/step stops after several chunks | No dropped or duplicated business keys |
+| Multi-threaded | Multiple threads hit `503` together | No race in retry state; retry storm bounded |
+| Remote chunking | Worker commits then reply is lost | Redelivery does not duplicate results |
+| Data key collision | Two different items share custom retry key | Test catches bad key; no shared retry context |
+| Large job | Hundreds of thousands of items with realistic error rate | Duration, attempts, and throughput meet SLA |
 
-**Đừng chỉ assert `StepExecution.getWriteCount()`:** con số này không cho biết có bao nhiêu HTTP request thực sự được gửi, và không tự xác nhận DB/API bên ngoài không bị tác dụng phụ trùng. Cần đối chiếu business key, số attempts quan sát từ HTTP stub/gateway và số dữ liệu đã commit.
+**Never assert only `StepExecution.getWriteCount()`:** this figure does not reveal how many HTTP requests were actually sent, nor does it verify that external DBs/APIs avoided duplicate side effects. Reconcile business keys, attempts observed by the HTTP stub/gateway, and committed output counts.
 
-### Một kịch bản cụ thể
+### A Concrete Scenario
 
-Input gồm 100 item, chunk size 20. Hai item B và D lỗi hai lần rồi thành công. Với retryLimit 3 và writer transactional/idempotent:
+Input has 100 items, chunk size 20. Two items B and D fail twice and then succeed. With `retryLimit(3)` and a transactional/idempotent writer:
 
-- B và D **được xử lý thành công** trong attempt thứ ba của chính chúng.
-- Không item nào phải skip hoặc làm step fail.
-- Số HTTP calls kỳ vọng riêng cho B và D là 3 mỗi item **nếu không có client retry, rollback phát sinh và logic HTTP khác**.
-- Output business cuối nên có đủ 100 khóa duy nhất.
-- Không được suy rằng JobRepository sẽ biểu diễn “104 lần gọi HTTP” chỉ từ readCount/writeCount.
+- B and D **succeed** on their own third attempt.
+- Zero items need skipping or cause the step to fail.
+- Expected HTTP calls specifically for B and D are 3 per item **assuming no client retries, triggered rollbacks, or extra HTTP logic**.
+- Final business output should have all 100 unique keys.
+- Never assume `JobRepository` will show "104 HTTP calls" solely from `readCount`/`writeCount`.
 
-Tạo thêm test có writer rollback để kiểm chứng ngoại lệ của giả định attempts theo item ở cấp remote side effect.
+Add another test with writer rollbacks to verify exceptions to the per-item attempt assumption for remote side effects.
 
-## 20. Quan sát retry limit trong production
+## 20. Observing Retry Limits in Production
 
-Dashboard nên phân biệt **counters Spring Batch** và **remote attempts thực tế**.
+Dashboards should distinguish **Spring Batch counters** from **actual remote attempts**.
 
-| Metric | Ý nghĩa | Cần lưu ý |
+| Metric | Meaning | Notes |
 | --- | --- | --- |
-| `batch.step.read.count` / `StepExecution.readCount` | Item được ghi nhận trong step lifecycle | Không đồng nghĩa số lần gọi processor/HTTP |
-| `writeCount` | Số item ghi được theo metadata step | Không thay thế đối soát đích |
-| `processSkipCount`/`writeSkipCount` | Item bị skip theo giai đoạn | Không phải số attempts |
-| `rollbackCount` | Rollback step | Một rollback có thể do nhiều nguyên nhân |
-| Attempts per operation (client/stub tracing) | Số request thực sự tới API | Có thể gồm client/gateway retry |
-| Retry exhaustion count | Số đơn vị xử lý hết retry budget | Phải đo ở policy/listener phù hợp |
-| Success after retry | Hiệu quả thật của retry | Nên xem tỷ lệ và latency |
-| Backoff time / retry duration P95 | Chi phí thời gian của retry | Tác động trực tiếp tới SLA |
-| Worker concurrency/rate | Tổng số request đồng thời | Phải gom trên nhiều JVM |
-| DLQ/redelivery count | Retry từ broker | Độc lập với per-item retry của step |
-| Duplicate business operation | Replay/idempotency hits | Đo tính đúng đắn end-to-end |
+| `batch.step.read.count` / `StepExecution.readCount` | Items recorded in step lifecycle | Not equal to processor/HTTP invocation counts |
+| `writeCount` | Items written per step metadata | Does not replace destination reconciliation |
+| `processSkipCount`/`writeSkipCount` | Items skipped by phase | Not attempt counts |
+| `rollbackCount` | Step rollbacks | A rollback can have many causes |
+| Attempts per operation (client/stub tracing) | Requests actually reaching the API | May include client/gateway retries |
+| Retry exhaustion count | Processing units exhausting retry budget | Must be measured in appropriate policy/listener |
+| Success after retry | True effectiveness of retries | Inspect both rate and latency |
+| Backoff time / retry duration P95 | Time cost of retries | Directly affects SLA |
+| Worker concurrency/rate | Total concurrent requests | Must aggregate across multiple JVMs |
+| DLQ/redelivery count | Broker-level retries | Independent of step per-item retries |
+| Duplicate business operation | Replay/idempotency hits | Measures end-to-end correctness |
 
-Một log có cấu trúc minh họa:
+Illustrative structured log:
 
 ```json
 {
@@ -733,111 +733,111 @@ Một log có cấu trúc minh họa:
 }
 ```
 
-Đây là schema log do ứng dụng định nghĩa, **không phải dữ liệu Spring Batch tự xuất cho mọi request**. Không đặt `operationId` ở metric label vì cardinality rất cao; dùng structured log/trace để tra cứu chi tiết và metric tổng hợp theo service/step/error category.
+This is an application-defined log schema, **not data Spring Batch emits automatically for every request**. Never place `operationId` in metric labels due to extreme cardinality; use structured logs/traces for detailed lookup and aggregate metrics by service/step/error category.
 
-## 21. Runbook khi quá nhiều item hết retry budget
+## 21. Runbook When Too Many Items Exhaust the Retry Budget
 
-Khi một tỷ lệ lớn item bị exhausted:
+When a large percentage of items exhaust retries:
 
-1. **Xác nhận lỗi:** 503/429/deadlock, lỗi cấu hình hay bug dữ liệu? Không tăng retryLimit trước khi phân loại.
-2. **Đo attempts thật:** Kiểm tra retry ở HTTP client/gateway, broker, writer và step; tránh nhiều tầng nhân lẫn nhau.
-3. **Xem tải của downstream:** API quota, connection pool pending, DB lock waits, latency P95/P99, backlog.
-4. **Giảm retry storm:** Hạn chế concurrency, rate limit toàn cụm, backoff/jitter, circuit breaker hoặc fail-fast nếu SLA sắp hết.
-5. **Quyết định fail hay skip:** Dữ liệu bắt buộc thì fail/recover; item tùy chọn có thể quarantine theo chính sách đã phê duyệt.
-6. **Đối soát side effect:** Với timeout không rõ kết quả, kiểm tra operation ID ở API/DB trước replay.
-7. **Khôi phục đúng JobInstance:** Sau khi sự cố được khắc phục, restart theo JobRepository và checkpoint, không tùy tiện đổi identifying JobParameters.
-8. **Kiểm tra data correctness:** Số business keys thiếu/trùng, phiên bản output, retry ledger nếu có.
-9. **Cập nhật capacity plan:** Ngân sách attempts theo SLA, rate limit, khả năng tăng worker và lưu lượng backlog.
-10. **Test lại các failure windows:** Worker crash, deadlock, reply mất, rollback và restart.
+1. **Confirm the error:** 503/429/deadlock, configuration error, or data bug? Do not raise `retryLimit` before classifying.
+2. **Measure real attempts:** inspect retries at HTTP client/gateway, broker, writer, and step; prevent layers from multiplying each other.
+3. **Check downstream load:** API quota, connection pool waits, DB lock waits, P95/P99 latency, backlog.
+4. **Curb retry storms:** cap concurrency, enforce cluster-wide rate limits, apply backoff/jitter, circuit breakers, or fail fast if SLA is nearly out.
+5. **Decide fail vs. skip:** mandatory data must fail/recover; optional items may be quarantined per approved policy.
+6. **Reconcile side effects:** for timeouts with unclear outcomes, check operation IDs in API/DB before replaying.
+7. **Recover the right `JobInstance`:** once resolved, restart via `JobRepository` and checkpoints without arbitrarily altering identifying `JobParameters`.
+8. **Verify data correctness:** missing/duplicate business keys, output versions, and retry ledger if present.
+9. **Update capacity plan:** attempt budget against SLA, rate limits, worker scaling headroom, and backlog traffic.
+10. **Retest failure windows:** worker crashes, deadlocks, lost replies, rollbacks, and restarts.
 
-**Không sửa thủ công** bảng `BATCH_STEP_EXECUTION` để bỏ qua item lỗi khi chưa đối soát hoặc khi worker cũ còn chạy. Retry limit thấp không phải lý do để bỏ kiểm chứng giao dịch.
+**Never manually edit** `BATCH_STEP_EXECUTION` to bypass failing items without reconciliation or while old workers may still be running. A low retry limit is no excuse to skip transaction verification.
 
-## 22. Case study: retry limit bao nhiêu thì vừa?
+## 22. Case Study: How Much Retry Limit Is Enough?
 
-Một job cần xử lý **1.800.000 item** trong **30 phút**, gọi remote API cho mỗi item; API áp quota **1.500 requests/giây**. Baseline khi không lỗi:
+A job must process **1,800,000 items** in **30 minutes**, calling a remote API per item; the API enforces a **1,500 requests/second** quota. Healthy baseline:
 
-- Mỗi worker gửi tối đa 150 HTTP calls/giây ở workload đại diện.
-- Có 10 worker; tổng lý tưởng 1.500 calls/giây.
-- Khoảng 5% attempts gặp lỗi transient ngẫu nhiên trong giờ cao điểm.
-- Các attempts giả định độc lập để dễ tính, không có retry ẩn ở client/gateway.
-- API hỗ trợ idempotency theo operation ID.
+- Each worker sends up to 150 HTTP calls/second on a representative workload.
+- 10 workers total; ideal aggregate 1,500 calls/second.
+- Roughly 5% of attempts hit random transient errors during peak hours.
+- Attempts are assumed independent for calculation ease, with no hidden client/gateway retries.
+- The API supports idempotency by operation ID.
 
-**Câu hỏi 1 — Throughput nghiệp vụ tối thiểu?**
+**Question 1 — Minimum business throughput?**
 
 \[
 R_{\mathrm{needed}}=
-\frac{1.800.000}{30\times60}
-=1.000\text{ item/giây}
+\frac{1{,}800{,}000}{30\times60}
+=1{,}000\text{ items/second}
 \]
 
-**Câu hỏi 2 — Nếu retryLimit=3, expected attempts/item?**
+**Question 2 — With `retryLimit=3`, expected attempts/item?**
 
 \[
 E[\mathrm{attempts}]
-=1+0,05+0,05^2=1,0525
+=1+0.05+0.05^2=1.0525
 \]
 
-Nhu cầu API kỳ vọng khoảng:
+Expected API demand is roughly:
 
 \[
-1.000\times1,0525=1.052,5\text{ calls/giây}
+1{,}000\times1.0525=1{,}052.5\text{ calls/second}
 \]
 
-Trong mô hình lý tưởng, quota 1.500 calls/s còn dư. Tuy vậy, retries làm tăng latency, một phần item vẫn exhausted, và job có thể cần recovery; không kết luận SLA chắc chắn chỉ từ kỳ vọng.
+In the idealized model, the 1,500 calls/s quota has headroom. However, retries add latency, some items still exhaust retries, and the job may need recovery; never guarantee SLA compliance from expected averages alone.
 
-**Câu hỏi 3 — Xác suất một item lỗi đủ ba attempts?**
+**Question 3 — Probability an item fails all three attempts?**
 
-Nếu xác suất lỗi độc lập `p=0,05`:
+With independent error probability `p=0.05`:
 
 \[
 P(\text{exhausted})=p^3
-=0,000125=0,0125\%
+=0.000125=0.0125\%
 \]
 
-Trong 1.800.000 item, số item exhausted kỳ vọng khoảng **225**. Nếu nghiệp vụ bắt buộc xử lý đủ, job **vẫn có nguy cơ fail** do những item ấy. Việc tăng retryLimit cần được đánh giá theo SLA, chi phí attempts và tần suất lỗi thực tế; có thể cần recovery ngoài batch window thay vì bắt tất cả item chờ thêm.
+Out of 1,800,000 items, expected exhausted items are roughly **225**. If business rules require processing everything, the job **still risks failing** due to those items. Raising `retryLimit` must be weighed against SLA, attempt overhead, and real error frequency; off-window recovery may be needed rather than making every item wait longer.
 
-**Câu hỏi 4 — Nếu xảy ra outage khiến 100% requests thất bại trong 10 phút?**
+**Question 4 — What if an outage causes 100% of requests to fail for 10 minutes?**
 
-Lỗi không còn độc lập. Mỗi item có thể thử đủ ba attempts nhưng vẫn fail; nhiều worker đồng thời làm tắc API và tài nguyên. Cần rate limiting, circuit breaker/backoff, fail có kiểm soát và kế hoạch restart sau sự cố. Không tăng retryLimit từ 3 lên 30 mà thiếu ngân sách thời gian.
+Errors are no longer independent. Every item can burn through all three attempts and still fail; concurrent workers saturate the API and local resources. You need rate limiting, circuit breakers/backoff, controlled failure, and a post-incident restart plan. Never bump `retryLimit` from 3 to 30 without a time budget.
 
-**Câu hỏi 5 — Có thể dùng retryLimit=3 làm cam kết mỗi item được gọi tối đa ba lần trong suốt toàn bộ đời sống JobInstance?**
+**Question 5 — Can `retryLimit=3` serve as a guarantee that each item is called at most three times across the entire lifetime of a `JobInstance`?**
 
-Không. Một item có thể được xử lý lại do transaction rollback, new StepExecution sau restart, client/gateway retry hoặc broker redelivery. Nếu cần giới hạn **toàn bộ lifetime nghiệp vụ**, triển khai durable operation ledger/budget và kiểm thử concurrency của ledger.
+No. An item can be reprocessed due to transaction rollbacks, a new `StepExecution` after restart, client/gateway retries, or broker redeliveries. If you need a **full business-lifetime limit**, implement a durable operation ledger/budget and test ledger concurrency.
 
-**Câu hỏi 6 — Khi tăng lên 20 worker, nên theo dõi gì?**
+**Question 6 — When scaling to 20 workers, what should you monitor?**
 
-Tổng calls/s (không chỉ item/s), tỷ lệ `429/503`, độ trễ, active connections, retry exhausted, rollback, queue, quota và số business outputs duy nhất. Nếu API quota vẫn 1.500/s, tăng worker không tăng trần bền vững; còn có thể làm retry storm.
+Total calls/s (not just items/s), `429/503` rates, latency, active connections, retries exhausted, rollbacks, queues, quota usage, and unique business outputs. If the API quota stays at 1,500/s, adding workers will not raise sustainable throughput and can trigger a retry storm.
 
-## 23. Checklist thiết kế retry limit theo item
+## 23. Per-Item Retry Limit Design Checklist
 
-- [ ] Đã làm rõ `retryLimit(3)` là **ba attempts gồm lần đầu** trong retry policy thông dụng.
-- [ ] Đã phân biệt per-item retry với `skipLimit` ở cấp step, Job restart và broker redelivery.
-- [ ] Lỗi retryable được ánh xạ chính xác; không vô tình retry lỗi dữ liệu/code.
-- [ ] Input có business key ổn định và reader checkpoint/restart nhất quán.
-- [ ] Đã đánh giá có cần `KeyGenerator` khi object identity/equals không ổn định.
-- [ ] Processor không làm side effect không thể rollback nếu thiếu idempotency.
-- [ ] Writer có transaction phù hợp, có thể replay an toàn và đối soát dữ liệu đích.
-- [ ] Hiểu rằng writer xử lý chunk có thể gọi lại SQL của nhiều item khi rollback.
-- [ ] Có backoff/giới hạn thời gian và cân nhắc jitter, Retry-After và rate limiter.
-- [ ] Có kế hoạch cho trường hợp hết retry: fail, skip có audit hoặc quarantine theo nghiệp vụ.
-- [ ] Không suy rằng retry counter được persist toàn cục qua mọi lần restart/worker replacement.
-- [ ] Nếu cần budget theo lifetime operation, có ledger bền vững, atomic và xử lý được concurrency.
-- [ ] Đã tính tổng attempts/API throughput theo retry rate và batch window/SLA.
-- [ ] Có test mỗi item lỗi khác nhau, exhaustion, deadlock, rollback, restart và redelivery.
-- [ ] Có metric HTTP attempts, retry-exhausted, rollback, skip và output business duy nhất.
-- [ ] Không tăng worker/partition nếu downstream quota hoặc lock contention đang là nút thắt.
+- [ ] Clarified that `retryLimit(3)` means **three attempts including the initial attempt** under standard retry policies.
+- [ ] Distinguished per-item retry from step-level `skipLimit`, job restarts, and broker redeliveries.
+- [ ] Retryable errors are mapped accurately; data/code bugs are not accidentally retried.
+- [ ] Inputs carry stable business keys and reader checkpoints/restarts are deterministic.
+- [ ] Evaluated whether `KeyGenerator` is needed when object identity/`equals` is unstable.
+- [ ] Processor performs no non-rollbackable side effects without idempotency.
+- [ ] Writer has proper transactions, replays safely, and reconciles target data.
+- [ ] Understood that a chunk writer may re-execute SQL for multiple items on rollback.
+- [ ] Configured bounded backoff/time limits and accounted for jitter, `Retry-After`, and rate limiters.
+- [ ] Planned behavior on retry exhaustion: fail, audited skip, or quarantine per business rules.
+- [ ] Did not assume retry counters persist globally across restarts or worker replacements.
+- [ ] If lifetime operation budgets are required, implemented a durable, atomic, concurrency-safe ledger.
+- [ ] Calculated total attempts/API throughput from retry rates and batch window/SLA.
+- [ ] Tested per-item independent failures, exhaustion, deadlocks, rollbacks, restarts, and redeliveries.
+- [ ] Instrumented metrics for HTTP attempts, retries exhausted, rollbacks, skips, and unique business outputs.
+- [ ] Refrained from adding workers/partitions if downstream quotas or lock contention are the bottleneck.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
-- [Spring Batch Reference — Configuring Retry](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-retry.html): giới hạn và phân loại exception được retry.
-- [Spring Batch Reference — Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retry trong chunk processing.
-- [Spring Batch Reference — Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): skip limit và skip policy.
-- [Spring Batch Reference — Transactions and Retry](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): transaction, stateful retry, rollback và xử lý lại chunk.
+- [Spring Batch Reference — Configuring Retry](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-retry.html): retry limits and retryable exception classification.
+- [Spring Batch Reference — Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retry in chunk processing.
+- [Spring Batch Reference — Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): skip limits and skip policies.
+- [Spring Batch Reference — Transactions and Retry](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): transactions, stateful retry, rollbacks, and chunk reprocessing.
 - [Spring Batch 5.2 API — FaultTolerantStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/FaultTolerantStepBuilder.html): `retryLimit`, `retry`, `skipLimit`, `keyGenerator`, `backOffPolicy`.
-- [Spring Retry — RetryTemplate](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/support/RetryTemplate.html): retry policy, max attempts và callback.
-- [Spring Retry — ExponentialBackOffPolicy](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/backoff/ExponentialBackOffPolicy.html): backoff có giới hạn.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): tăng concurrency ở step/partition/remote và các giới hạn thực tế.
-- [Spring Batch Reference — ExecutionContext](https://docs.spring.io/spring-batch/reference/domain.html): metadata/checkpoint của JobExecution và StepExecution.
-- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): delivery/retry và message correlation khi xử lý remote chunking.
+- [Spring Retry — RetryTemplate](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/support/RetryTemplate.html): retry policies, max attempts, and callbacks.
+- [Spring Retry — ExponentialBackOffPolicy](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/backoff/ExponentialBackOffPolicy.html): bounded backoff.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): increasing concurrency in steps/partitions/remote execution and practical limits.
+- [Spring Batch Reference — ExecutionContext](https://docs.spring.io/spring-batch/reference/domain.html): metadata/checkpoints of `JobExecution` and `StepExecution`.
+- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): delivery/retry and message correlation in remote chunking.
 
-> **Ghi nhớ:** Retry limit theo item **là giới hạn attempts trong một retry context của fault-tolerant step**, không phải đồng hồ toàn cục của job hay cam kết exactly-once. Một item có thể được xử lý lại do rollback, restart, HTTP client retry hoặc broker redelivery. Hãy cấu hình exception đúng, dùng backoff và rate limit phù hợp, giữ khóa item ổn định, thiết kế writer idempotent và đo cả **attempts thật lẫn kết quả nghiệp vụ đã commit**. Trong workload lớn, độ tin cậy đến từ transaction, checkpoint và kiểm chứng dữ liệu — không chỉ từ con số trong `retryLimit(...)`.
+> **Remember:** Per-item retry limits **are an attempt cap within a fault-tolerant step's retry context**, not a global job clock or an exactly-once guarantee. An item can be reprocessed due to rollbacks, restarts, HTTP client retries, or broker redeliveries. Configure the right exceptions, apply appropriate backoff and rate limits, keep item keys stable, design idempotent writers, and measure both **actual attempts and committed business outcomes**. At scale, reliability comes from transactions, checkpoints, and data verification—not merely the number inside `retryLimit(...)`.

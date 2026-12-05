@@ -1,81 +1,81 @@
-# Rollback di trú
+# Migration Rollback
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Khi thay đổi event contract, schema lưu trữ, publisher hoặc consumer, một bản phát hành mới có thể gây lỗi sau khi đã ghi dữ liệu hoặc phát event theo định dạng mới. **Rollback di trú** là kế hoạch đưa hệ thống về trạng thái vận hành an toàn khi một thay đổi di trú gặp sự cố, đồng thời bảo toàn dữ liệu và tính nhất quán của các luồng event đã phát sinh.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events let Spring Modulith modules communicate through business events, reducing direct coupling and protecting module boundaries. When changing event contracts, storage schemas, publishers, or consumers, a new release may fail after writing data or emitting events in the new format. **Migration rollback** is the plan to return the system to a safe operating state when a migration change encounters an incident, while preserving data and consistency across already-emitted event streams.
 
-Rollback di trú không chỉ là deploy lại phiên bản code cũ. Trong hệ thống event-driven, message có thể đã được broker lưu, consumer đã commit offset, listener đã tạo side effect và database đã chuyển đổi dữ liệu. Một binary cũ có thể không đọc được schema mới; một migration database có thể không thể đảo ngược sau khi dữ liệu cũ bị xóa. Vì vậy, cần thiết kế khả năng quay lui trước khi triển khai thay đổi.
+Migration rollback is not merely redeploying old code. In an event-driven system, messages may already be stored by the broker, consumers may have committed offsets, listeners may have triggered side effects, and databases may have transformed data. An old binary may not read a new schema; a database migration may be irreversible once legacy data is dropped. Therefore, rollback capability must be designed before deploying changes.
 
-## 1. Xác định rollback đang quay lui điều gì
+## 1. Identify what the rollback is reverting
 
-Một đợt di trú event thường thay đổi nhiều lớp. Cần tách chúng để chọn hành động phù hợp:
+An event migration often modifies multiple layers. Separate them to choose the right action:
 
-| Lớp | Ví dụ thay đổi | Hướng rollback |
+| Layer | Example change | Rollback direction |
 | --- | --- | --- |
-| Application code | Publisher/consumer mới, handler hoặc mapping mới. | Deploy lại artifact cũ hoặc tắt feature flag nếu code cũ còn tương thích dữ liệu. |
-| Event contract | Đổi tên field, kiểu dữ liệu, event type hoặc schema version. | Khôi phục producer/consumer tương thích; tiếp tục đọc version cũ và mới trong giai đoạn chuyển tiếp. |
-| Database schema | Thêm, đổi tên hoặc xóa cột/bảng/index. | Dùng migration tương thích ngược; chỉ chạy down migration khi dữ liệu và dependency cho phép. |
-| Database data | Backfill, chuyển đổi giá trị hoặc gộp bản ghi. | Chạy migration ngược có kiểm chứng, restore/PITR hoặc forward-fix tùy khả năng đảo ngược. |
-| Broker topology | Đổi topic, partition, ACL hoặc retry route. | Khôi phục cấu hình/topic routing và bảo toàn record/offset. |
-| Consumer progress | Chuyển group, commit offset hoặc replay. | Dùng checkpoint/offset đã lưu và replay có kiểm soát; không reset offset tùy tiện. |
-| Side effect nghiệp vụ | Giữ hàng, thu tiền, gửi thông báo hoặc tạo shipment. | Dùng compensation hoặc quy trình đối soát; không thể hoàn tác bằng cách deploy code cũ. |
+| Application code | New publisher/consumer, handler, or mapper. | Redeploy old artifact or disable feature flag if old code remains data-compatible. |
+| Event contract | Renamed field, changed data type, event type, or schema version. | Restore compatible producer/consumer; keep reading both old and new versions during transition. |
+| Database schema | Added, renamed, or dropped columns/tables/indexes. | Use backward-compatible migrations; run down migrations only when data and dependencies allow. |
+| Database data | Backfill, value conversion, or merged records. | Run verified reverse migration, restore/PITR, or forward-fix depending on reversibility. |
+| Broker topology | Changed topics, partitions, ACLs, or retry routes. | Restore topic routing/configuration while preserving records and offsets. |
+| Consumer progress | Switched consumer groups, committed offsets, or replayed. | Use saved checkpoints/offsets and controlled replay; never reset offsets arbitrarily. |
+| Business side effects | Reserved stock, captured payments, sent notifications, or created shipments. | Use compensation or reconciliation workflows; cannot be undone by redeploying old code. |
 
-Trước khi rollback, ghi rõ phạm vi: phiên bản code nào, migration nào, topic nào, consumer group nào, khoảng thời gian dữ liệu nào và side effect nào đã xảy ra. Nếu không xác định được phạm vi, dừng thao tác phá hủy và ưu tiên giữ nguyên bằng chứng để điều tra.
+Before rolling back, document the scope: which code versions, migrations, topics, consumer groups, data time windows, and side effects occurred. If scope cannot be determined, halt destructive operations and prioritize preserving evidence for investigation.
 
-## 2. Vì sao rollback event khó hơn rollback ứng dụng đồng bộ?
+## 2. Why is event rollback harder than synchronous application rollback?
 
-Trong lời gọi đồng bộ, lỗi thường được trả về trong cùng request và transaction có thể rollback trước khi commit. Với event, publisher có thể đã commit và message được giao sau đó. Consumer có thể xử lý độc lập, chậm hơn publisher hoặc chạy ở phiên bản khác.
+In a synchronous call, failures return within the same request and transactions can roll back before committing. With events, the publisher may have already committed and the message delivered later. Consumers may run independently, lag behind publishers, or run on different versions.
 
-Ví dụ, phiên bản mới phát CustomerAddressChangedV2 với field regionCode. Consumer mới xử lý thành công và cập nhật projection. Sau đó phát hiện lỗi, đội vận hành deploy lại consumer cũ chỉ hiểu CustomerAddressChangedV1. Các event V2 vẫn nằm trong topic hoặc sẽ tiếp tục được phát. Nếu consumer cũ không tương thích, backlog có thể bị kẹt hoặc message bị đưa vào DLT.
+For example, a new release emits `CustomerAddressChangedV2` with a `regionCode` field. The new consumer processes it and updates projections. Later, a bug is found and operations redeploys the old consumer that only understands `CustomerAddressChangedV1`. V2 events remain in the topic or continue arriving. If the old consumer is incompatible, backlogs stall or messages route to the DLT.
 
-Một rollback an toàn cần trả lời:
+A safe rollback must answer:
 
-- Publisher nào đã phát event mới và trong khoảng thời gian nào?
-- Consumer nào đã đọc event mới và commit offset đến đâu?
-- Event nào đã tạo side effect không thể tự đảo ngược?
-- Consumer cũ có đọc được event mới không?
-- Database schema sau migration còn tương thích với code cũ không?
-- Có thể replay event mà không tạo duplicate không?
-- Có thể tạm dừng producer/consumer hoặc chuyển traffic trong khi phục hồi không?
+- Which publishers emitted new events and during what time window?
+- Which consumers read new events and how far did offsets commit?
+- Which events produced side effects that cannot automatically reverse?
+- Can old consumers read new events?
+- Is the post-migration database schema still compatible with old code?
+- Can events be replayed without creating duplicates?
+- Can producers/consumers be paused or traffic shifted during recovery?
 
-## 3. Thiết kế di trú theo hướng expand-contract
+## 3. Designing migrations with expand-contract
 
-Chiến lược expand-contract giảm nhu cầu rollback phá hủy. Thay vì đổi schema hoặc contract trong một lần, chia thành các bước tương thích:
+The expand-contract strategy reduces the need for destructive rollbacks. Instead of changing schemas or contracts all at once, split them into compatible steps:
 
-1. **Expand:** thêm field/cột/topic mới mà phiên bản cũ vẫn hoạt động được.
-2. **Deploy compatible readers:** consumer đọc được cả dạng cũ và mới; chưa yêu cầu producer phát dạng mới.
-3. **Switch writers:** chuyển publisher sang ghi field hoặc event version mới.
-4. **Backfill:** chuyển dữ liệu cũ theo batch, có checkpoint và khả năng tiếp tục.
-5. **Observe:** xác minh consumer, projection, lỗi và tỷ lệ dữ liệu cũ/mới.
-6. **Contract:** chỉ xóa field/cột cũ sau khi không còn consumer hoặc dữ liệu cần nó và thời hạn tương thích đã hết.
+1. **Expand:** add new fields/columns/topics while old versions continue working.
+2. **Deploy compatible readers:** consumers read both old and new formats before producers emit the new format.
+3. **Switch writers:** switch producers to write the new field or event version.
+4. **Backfill:** convert old data in batches with checkpoints and resumability.
+5. **Observe:** verify consumers, projections, errors, and old/new data ratios.
+6. **Contract:** remove old fields/columns only after no consumers or data need them and the compatibility window expires.
 
-Ví dụ thêm region_code vào bảng địa chỉ:
+Example adding `region_code` to an address table:
 
 ~~~sql
 ALTER TABLE customer_address
     ADD COLUMN region_code VARCHAR(32);
 ~~~
 
-Ở giai đoạn expand, code cũ tiếp tục đọc cột cũ. Code mới có thể ghi cả region và region_code, hoặc dùng adapter để đọc cả hai. Sau khi backfill và tất cả reader chuyển sang cột mới, mới cân nhắc ngừng ghi cột cũ. Việc drop cột cũ là contract và cần một quyết định triển khai riêng.
+During the expand phase, old code continues reading the old column. New code can write both `region` and `region_code`, or use an adapter to read both. After backfilling and switching all readers to the new column, consider stopping writes to the old column. Dropping the old column is the contract step and requires a separate deployment decision.
 
-Với event contract, áp dụng cùng nguyên tắc: thêm field optional trước, cập nhật consumer để chấp nhận field mới, rồi mới để producer phụ thuộc vào field đó. Tránh đổi tên hoặc đổi nghĩa field đang được consumer sử dụng.
+Apply the same principle to event contracts: add optional fields first, update consumers to accept new fields, and only then let producers rely on them. Avoid renaming or redefining fields actively used by consumers.
 
-## 4. Tương thích ngược của event contract
+## 4. Backward compatibility of event contracts
 
-Rollback code cũ chỉ an toàn nếu code cũ có thể đọc dữ liệu/event được tạo bởi phiên bản mới. Cần đánh giá tương thích ở cả hai chiều:
+Rolling back to old code is safe only if old code can read data/events produced by the new release. Evaluate compatibility in both directions:
 
-| Thay đổi | Consumer cũ đọc event mới? | Consumer mới đọc event cũ? |
+| Change | Can old consumers read new events? | Can new consumers read old events? |
 | --- | --- | --- |
-| Thêm field optional có default | Thường có thể, nếu parser bỏ qua field lạ. | Có thể nếu field mới có default hoặc được xử lý thiếu. |
-| Thêm field bắt buộc | Có thể thất bại nếu consumer cũ không biết field. | Có thể thất bại khi event cũ thiếu field. |
-| Đổi tên field | Thường không tương thích nếu không giữ alias. | Cần đọc cả tên cũ và mới trong giai đoạn chuyển tiếp. |
-| Đổi kiểu dữ liệu | Có thể lỗi deserialize hoặc thay đổi ý nghĩa. | Cần converter/upcaster có quy tắc rõ ràng. |
-| Xóa field | Có thể làm consumer cũ thiếu dữ liệu cần thiết. | Reader mới cần hỗ trợ event cũ không có field. |
-| Đổi ý nghĩa field | Có thể parse thành công nhưng sai nghiệp vụ. | Rất nguy hiểm nếu không đổi event type/version. |
+| Add optional field with default | Usually yes, if parser ignores unknown fields. | Yes if the new field has a default or handles absence. |
+| Add required field | Likely fails if old consumers do not know the field. | Likely fails when old events omit the field. |
+| Rename field | Usually incompatible unless keeping an alias. | Must read both old and new names during transition. |
+| Change data type | Risk of deserialization failure or semantic shift. | Needs explicit converter/upcaster rules. |
+| Remove field | Breaks old consumers needing that data. | New readers must tolerate old events lacking the field. |
+| Change field meaning | May parse cleanly yet produce wrong business behavior. | Very dangerous without creating a new event type/version. |
 
-Parse thành công không chứng minh tương thích nghiệp vụ. Ví dụ amount đổi từ đơn vị đồng sang đơn vị xu vẫn là số nguyên hợp lệ nhưng ý nghĩa thay đổi. Với thay đổi semantics, nên tạo event version/type mới và ghi rõ quy tắc chuyển đổi.
+Successful parsing does not prove business compatibility. For instance, changing `amount` from dollars to cents remains a valid integer while altering its meaning. For semantic changes, create a new event version/type and document explicit conversion rules.
 
-## 5. Giữ event version cũ và mới trong thời gian rollback
+## 5. Retaining old and new event versions during rollback
 
-Khi consumer cần hỗ trợ nhiều version, có thể dùng adapter hoặc upcaster để chuyển payload cũ về mô hình nội bộ hiện tại. Ví dụ:
+When consumers must support multiple versions, use adapters or upcasters to normalize old payloads into the current internal model. Example:
 
 ~~~java
 sealed interface AddressChangedPayload {
@@ -105,59 +105,59 @@ AddressChanged normalize(AddressChangedPayload payload) {
 }
 ~~~
 
-Đây là ví dụ mô hình hóa trong code; cách deserialize thực tế phụ thuộc serializer, schema registry và event envelope của ứng dụng. Không ép consumer cũ đọc version mới bằng cách âm thầm gán default sai nghĩa. Nếu thiếu field khiến không thể xử lý an toàn, đưa record vào quarantine/DLT và giữ metadata để điều tra.
+This illustrates in-code modeling; real deserialization depends on your serializer, schema registry, and event envelope. Do not force old consumers to read new versions by silently injecting misleading defaults. If missing fields prevent safe processing, send records to quarantine/DLT and preserve metadata for investigation.
 
-Trong giai đoạn rollback, có thể tạm dừng producer phát version mới, nhưng không xóa event đã phát. Consumer tương thích có thể tiếp tục xử lý backlog; nếu phải quay về consumer cũ, cần chuyển đổi event mới sang dạng cũ một cách tường minh và kiểm thử trước.
+During rollback, you can pause producers from emitting the new version, while never deleting already-emitted events. Compatible consumers can continue draining the backlog; if reverting to old consumers is unavoidable, explicitly convert new events back to the old shape and test beforehand.
 
-## 6. Rollback database migration
+## 6. Rolling back database migrations
 
-Migration database có thể chia thành hai nhóm:
+Database migrations fall into two groups:
 
-- **Reversible:** có thể đảo ngược mà không mất thông tin, ví dụ thêm index hoặc thêm nullable column chưa có dữ liệu phụ thuộc.
-- **Irreversible hoặc lossy:** xóa cột, gộp dữ liệu, cắt ngắn giá trị, đổi kiểu làm mất độ chính xác hoặc loại bỏ bản ghi.
+- **Reversible:** can be undone without data loss, such as adding an index or a nullable column without dependent data.
+- **Irreversible or lossy:** dropping columns, merging data, truncating values, narrowing types, or deleting records.
 
-Không phải migration nào cũng nên có down migration. Một lệnh DROP COLUMN không thể phục hồi dữ liệu chỉ bằng cách tạo lại cột rỗng. Nếu migration có tính mất dữ liệu, cần backup, snapshot hoặc lưu dữ liệu cũ trước khi thực hiện.
+Not every migration should have a down migration. A `DROP COLUMN` cannot recover data simply by recreating an empty column. If a migration loses data, take backups, snapshots, or preserve legacy data before executing it.
 
-Ví dụ đổi tên cột không nên thực hiện trực tiếp nếu cần hỗ trợ code cũ:
+For example, do not rename a column directly if old code must remain supported:
 
 ~~~sql
--- Expand: thêm cột mới.
+-- Expand: add new column.
 ALTER TABLE customer_address
     ADD COLUMN address_line VARCHAR(500);
 
--- Backfill theo batch ở một migration/job có checkpoint.
+-- Backfill in batches in a checkpointed migration/job.
 UPDATE customer_address
 SET address_line = legacy_address
 WHERE address_line IS NULL;
 ~~~
 
-Sau khi mọi reader/writer dùng address_line và đã qua thời gian quan sát, mới xem xét contract:
+Once all readers/writers use `address_line` and an observation window has passed, consider contraction:
 
 ~~~sql
 ALTER TABLE customer_address
     DROP COLUMN legacy_address;
 ~~~
 
-Lệnh drop ở bước cuối là ví dụ destructive. Không đưa nó vào cùng đợt deploy với code switch nếu còn khả năng cần rollback về code cũ.
+The final drop statement is a destructive example. Do not include it in the same deployment as the code switch if rolling back to old code remains possible.
 
-## 7. Khi nào dùng down migration, restore hay forward-fix?
+## 7. When to use down migration, restore, or forward-fix?
 
-Chọn phương án dựa trên khả năng đảo ngược và lượng dữ liệu đã phát sinh:
+Choose an approach based on reversibility and how much new data has accrued:
 
-| Tình huống | Phương án phù hợp |
+| Situation | Appropriate approach |
 | --- | --- |
-| Migration chỉ thêm cấu trúc chưa được dùng | Down migration có thể an toàn sau khi xác minh không có dependency. |
-| Backfill có mapping ngược chính xác và chưa có write mới | Chạy migration ngược theo batch, có kiểm tra trước/sau. |
-| Dữ liệu đã bị gộp hoặc mất thông tin | Restore từ backup/PITR hoặc phục hồi từ nguồn sự thật. |
-| Code mới lỗi nhưng schema vẫn tương thích | Rollback artifact hoặc tắt feature flag; giữ schema mở rộng. |
-| Schema mới không tương thích code cũ | Deploy bridge version hoặc forward-fix để khôi phục tương thích. |
-| Event đã tạo side effect bên ngoài | Compensation hoặc reconciliation; không chỉ reset database. |
+| Migration only added unused structures | Down migration can be safe after verifying zero dependencies. |
+| Backfill has exact inverse mapping and no new writes | Run reverse batch migration with before/after verification. |
+| Data was merged or information lost | Restore from backup/PITR or recover from source of truth. |
+| New code has bugs while schema stays compatible | Roll back artifact or disable feature flag; keep expanded schema. |
+| New schema is incompatible with old code | Deploy a bridge version or forward-fix to restore compatibility. |
+| Events already triggered external side effects | Compensation or reconciliation; do not merely reset the database. |
 
-**Forward-fix** là triển khai một thay đổi mới để sửa trạng thái hiện tại. Với migration đã làm mất thông tin, forward-fix thường an toàn hơn việc cố chạy down migration giả tạo dữ liệu cũ. Backup/PITR cần được cân nhắc kỹ vì restore toàn database có thể xóa các giao dịch hợp lệ phát sinh sau thời điểm backup.
+**Forward-fix** means deploying a new change to repair the current state. For migrations that already lost data, a forward-fix is usually safer than attempting a down migration that fabricates legacy data. Weigh backup/PITR carefully because restoring the entire database can wipe valid transactions that occurred after the backup point.
 
-## 8. Backfill có checkpoint và khả năng tiếp tục
+## 8. Checkpointed and resumable backfills
 
-Backfill lớn nên chia batch và lưu tiến độ. Mỗi batch cần idempotent để có thể chạy lại sau lỗi:
+Large backfills should run in batches and persist progress. Each batch must be idempotent so it can rerun after errors:
 
 ~~~java
 public void migrateBatch(long afterId, int batchSize) {
@@ -177,194 +177,194 @@ public void migrateBatch(long afterId, int batchSize) {
 }
 ~~~
 
-Đoạn code là pseudo-example; transaction của batch và checkpoint phải được thiết kế để commit cùng nhau hoặc có cơ chế phát hiện batch đã hoàn tất. Nếu checkpoint commit trước dữ liệu, một crash có thể làm bỏ sót batch. Nếu dữ liệu commit trước checkpoint, batch có thể chạy lại, vì vậy thao tác phải idempotent.
+This snippet is a pseudo-example; batch updates and checkpoints must be designed to commit together or detect already-completed batches. If the checkpoint commits before the data, a crash can skip a batch. If the data commits before the checkpoint, the batch may rerun, so operations must be idempotent.
 
-Khi rollback, checkpoint giúp xác định phạm vi đã chuyển đổi. Có thể dừng job, giữ nguyên dữ liệu đã chuyển và tiếp tục sau khi sửa; hoặc chạy migration ngược cho các batch đã xác nhận. Không giả định chỉ cần reset checkpoint về 0 là có thể đảo ngược dữ liệu.
+During rollback, checkpoints identify the converted scope. You can pause the job, leave converted data intact, and resume after fixing; or run a reverse migration on confirmed batches. Never assume resetting a checkpoint to 0 reverses the data.
 
-## 9. Dual-write và nguồn sự thật
+## 9. Dual-write and source of truth
 
-Trong thời gian chuyển đổi, hệ thống có thể phải ghi cả field cũ và mới hoặc phát cả event cũ và mới. Dual-write giúp consumer cũ và mới cùng hoạt động nhưng tạo nguy cơ hai bản ghi không nhất quán.
+During transition, the system may write both old and new fields or emit both old and new events. Dual-write enables old and new consumers to coexist, while introducing a risk of diverging records.
 
-Nếu dùng dual-write:
+If using dual-write:
 
-- Xác định một nguồn sự thật cho mỗi field hoặc event.
-- Thực hiện hai thay đổi trong cùng transaction khi cùng database.
-- Nếu ghi ra broker và database, dùng outbox hoặc cơ chế phối hợp bền vững.
-- Gắn cùng eventId/correlationId để đối chiếu hai luồng.
-- Theo dõi chênh lệch giữa dữ liệu cũ và mới.
-- Có thời điểm dừng dual-write và điều kiện rollback rõ ràng.
+- Define a single source of truth for each field or event.
+- Apply both updates inside the same transaction when in the same database.
+- When writing to both broker and database, use an outbox or durable coordination mechanism.
+- Attach identical `eventId`/`correlationId` to reconcile both streams.
+- Monitor drift between old and new data.
+- Establish a clear dual-write stop date and rollback criteria.
 
-Không để hai consumer cùng áp dụng một nghiệp vụ như hai lệnh độc lập nếu không có idempotency. Nếu phát cả V1 và V2, cần phân biệt chúng là hai biểu diễn của cùng một sự kiện hay hai sự kiện nghiệp vụ khác nhau; eventId và deduplication policy phải phản ánh điều đó.
+Never let two consumers apply the same business action as two independent commands without idempotency. If emitting both V1 and V2, distinguish whether they represent the same business event or two separate business events; `eventId` and deduplication policies must reflect that choice.
 
-## 10. Rollback publisher và consumer theo thứ tự
+## 10. Ordered rollback of publishers and consumers
 
-Thứ tự rollback phụ thuộc vào nguồn gây lỗi. Một quy trình thường dùng khi producer mới phát event không tương thích:
+Rollback order depends on the fault source. A typical sequence when a new producer emits incompatible events:
 
-1. Tạm dừng hoặc tắt feature flag khiến producer phát event version mới.
-2. Giữ nguyên topic và record đã phát; không xóa message.
-3. Xác định consumer nào đã đọc và consumer nào còn backlog.
-4. Nếu consumer mới lỗi, chuyển sang bridge consumer có thể đọc cả version cũ và mới.
-5. Khôi phục phiên bản publisher tương thích với consumer đang hoạt động.
-6. Xác minh retry/DLT, offset và side effect trước khi tiếp tục traffic.
+1. Pause or turn off the feature flag causing the producer to emit the new event version.
+2. Keep existing topics and already-emitted records intact; do not delete messages.
+3. Identify which consumers have already read ahead and which still have backlogs.
+4. If the new consumer fails, switch to a bridge consumer able to read both old and new versions.
+5. Restore a producer version compatible with active consumers.
+6. Verify retries/DLT, offsets, and side effects before resuming traffic.
 
-Không nhất thiết rollback publisher trước consumer trong mọi tình huống. Nếu consumer mới có lỗi nhưng producer cũ vẫn phát event hợp lệ, có thể khôi phục consumer trước. Điều quan trọng là tránh tạo thêm dữ liệu mà reader hiện tại không thể hiểu.
+You do not always roll back the publisher before the consumer. If the new consumer is buggy while the old producer still emits valid events, restore the consumer first. The key rule is avoiding producing more data that current readers cannot understand.
 
-Với Spring Modulith nội bộ, publisher và listener thường nằm trong cùng ứng dụng hoặc cùng release. Tuy vậy, event publication có thể được xử lý bất đồng bộ sau commit; rollback code không xóa publication record đã commit. Cần xác minh listener cũ có thể xử lý publication đang incomplete và event đã lưu trong persistence hay không.
+For internal Spring Modulith flows, publishers and listeners typically live in the same application or release. However, event publications can execute asynchronously after commit; rolling back code does not erase committed publication records. Verify whether the old listener can process incomplete publications and events persisted in storage.
 
-## 11. Offset, replay và consumer group khi rollback
+## 11. Offsets, replay, and consumer groups during rollback
 
-Kafka offset là tiến độ consumer group, không phải bản sao dữ liệu nghiệp vụ. Reset offset có thể khiến record được giao lại hoặc bỏ qua record, nhưng không đảo ngược side effect đã commit.
+A Kafka offset tracks consumer group progress, not a copy of business data. Resetting offsets can redeliver or skip records, yet it does not undo committed side effects.
 
-Trước khi thay đổi offset:
+Before changing offsets:
 
-- Lưu lại offset hiện tại theo từng partition.
-- Xác định record đã xử lý thành công và side effect tương ứng.
-- Xác định retention còn giữ đủ event để replay hay không.
-- Kiểm tra idempotency của consumer.
-- Thử replay trên môi trường riêng hoặc từ checkpoint.
-- Chọn rõ reset to earliest, specific offset hoặc timestamp; tránh thao tác hàng loạt không có phạm vi.
+- Record current offsets per partition.
+- Identify successfully processed records and their corresponding side effects.
+- Verify broker retention still covers the range needed for replay.
+- Verify consumer idempotency.
+- Test replay in an isolated environment or from a checkpoint.
+- Choose explicitly between reset to earliest, specific offset, or timestamp; avoid broad unscoped resets.
 
-Nếu consumer mới đã xử lý event sai, reset offset rồi chạy consumer cũ có thể tạo duplicate hoặc áp dụng sai thứ tự. Cần sửa/đối soát trạng thái dữ liệu trước hoặc dùng consumer có logic bù trừ. Với projection có thể tái tạo, có thể xây dựng lại projection từ event log vào storage mới rồi chuyển traffic sau khi xác minh.
+If the new consumer processed events erroneously, resetting offsets and running the old consumer can cause duplicates or out-of-order application. Repair/reconcile data state first or use a consumer with compensating logic. For rebuildable projections, rebuild the projection from the event log into new storage and cut over traffic once verified.
 
-## 12. Event Publication Registry, outbox và inbox khi rollback
+## 12. Event Publication Registry, outbox, and inbox during rollback
 
-Các bảng điều phối event có vòng đời riêng:
+Event coordination tables have their own lifecycles:
 
-| Thành phần | Điều cần giữ khi rollback |
+| Component | What to preserve during rollback |
 | --- | --- |
-| Event Publication Registry | Publication incomplete, listener identifier và trạng thái cần recovery. |
-| Outbox | Event chưa được gửi, event đã gửi và metadata để retry không mất record. |
-| Inbox/deduplication | Event ID đã xử lý để ngăn side effect lặp khi replay. |
-| Consumer offset | Checkpoint tiến độ theo partition/group. |
-| Saga/process manager | Trạng thái quy trình, step đã hoàn tất và compensation đang chờ. |
+| Event Publication Registry | Incomplete publications, listener identifiers, and state needed for recovery. |
+| Outbox | Unsent events, sent events, and retry metadata so no records are lost. |
+| Inbox/deduplication | Processed event IDs to prevent duplicate side effects during replay. |
+| Consumer offset | Progress checkpoints by partition/group. |
+| Saga/process manager | Workflow state, completed steps, and pending compensations. |
 
-Không xóa registry hoặc inbox chỉ vì deploy lại code. Xóa inbox có thể khiến event đã xử lý bị áp dụng lần nữa; xóa outbox có thể làm mất event chưa phát; xóa publication incomplete có thể loại bỏ dấu vết cần recovery.
+Do not wipe the registry or inbox simply because code was redeployed. Deleting the inbox lets already-processed events execute again; deleting the outbox drops unsent events; deleting incomplete publications removes the trail needed for recovery.
 
-Nếu cấu trúc bảng thay đổi, giữ migration tương thích với phiên bản code rollback. Với Spring Modulith Event Publication Registry, kiểm tra khả năng tương thích giữa phiên bản thư viện, schema registry và API recovery trước khi thay đổi dependency. Registry theo dõi publication đến transactional listener; nó không thay thế Kafka offset, outbox hay trạng thái nghiệp vụ của saga.
+If table structures change, keep migrations compatible with the rollback code version. With Spring Modulith's Event Publication Registry, check compatibility across library versions, registry schemas, and recovery APIs before changing dependencies. The registry tracks publications to transactional listeners; it does not replace Kafka offsets, outboxes, or saga business state.
 
-## 13. Rollback side effect bằng compensation
+## 13. Rolling back side effects with compensation
 
-Một event có thể kích hoạt hành động bên ngoài database: thu tiền, gửi email, giữ hàng hoặc tạo vận đơn. Những side effect này không biến mất khi rollback transaction hoặc deploy lại code cũ.
+An event may trigger actions outside the database: charging money, sending emails, reserving inventory, or creating shipping labels. These side effects do not vanish when rolling back a transaction or redeploying old code.
 
-Phân loại:
+Classify them:
 
-- **Có thể đảo ngược trực tiếp:** xóa reservation chưa sử dụng hoặc hủy một bản ghi chưa được công bố.
-- **Cần compensation:** hoàn tiền, giải phóng hàng, hủy shipment theo API nghiệp vụ.
-- **Không thể đảo ngược:** email đã gửi, thông báo đã hiển thị hoặc hành động vật lý đã xảy ra; cần ghi nhận và xử lý tiếp theo thay vì giả vờ hoàn tác.
+- **Directly reversible:** releasing an unused reservation or canceling an unpublished record.
+- **Requires compensation:** issuing a refund, releasing stock, or canceling a shipment via business APIs.
+- **Irreversible:** emails already sent, notifications already displayed, or physical actions already performed; record them and handle downstream rather than pretending to undo them.
 
-Ví dụ saga đặt hàng đã giữ hàng và thu tiền. Nếu migration làm sai bước xác nhận đơn, quy trình compensation có thể hoàn tiền và giải phóng hàng theo thứ tự được domain quy định. Mỗi compensation cần idempotency key, trạng thái, retry policy và audit.
+For example, an order saga reserved inventory and captured payment. If a migration breaks order confirmation, a compensation workflow refunds the payment and releases inventory in the domain-prescribed order. Each compensation needs an idempotency key, status tracking, retry policy, and audit log.
 
-Không dùng một câu SQL cập nhật trạng thái đơn hàng về PENDING để thay thế hoàn tiền hoặc hủy reservation. Trạng thái database phải phản ánh side effect thực tế đã xảy ra.
+Never run a raw SQL update setting order status back to `PENDING` in place of issuing a refund or releasing a reservation. Database state must reflect actual external side effects that occurred.
 
-## 14. Feature flag và canary như điểm dừng rollback
+## 14. Feature flags and canaries as rollback circuit breakers
 
-Feature flag cho phép tắt luồng mới mà không phải deploy ngay. Canary rollout giúp giới hạn số publisher/consumer hoặc tỷ lệ traffic dùng contract mới.
+Feature flags let you disable a new path without an immediate deployment. Canary rollouts bound the number of publishers/consumers or traffic slice using the new contract.
 
-Một rollout có thể gồm:
+A rollout can proceed as:
 
-1. Deploy code có khả năng đọc cả V1 và V2 nhưng chưa phát V2.
-2. Bật V2 cho một nhóm nhỏ publisher.
-3. Theo dõi deserialize failure, consumer lag, DLT, publication incomplete và business metrics.
-4. Tăng dần phạm vi nếu các chỉ số ổn định.
-5. Nếu có sự cố, tắt flag phát V2 và dừng mở rộng canary.
-6. Khôi phục publisher/consumer tương thích, giữ event đã phát để xử lý hoặc replay.
-7. Chỉ contract schema cũ sau khi hết thời hạn rollback.
+1. Deploy code capable of reading both V1 and V2 without emitting V2 yet.
+2. Enable V2 for a small group of publishers.
+3. Monitor deserialization failures, consumer lag, DLTs, incomplete publications, and business metrics.
+4. Expand scope gradually as indicators stay stable.
+5. If an incident occurs, disable the V2 emission flag and halt canary expansion.
+6. Restore compatible publishers/consumers while retaining emitted events for processing or replay.
+7. Contract the old schema only after the rollback window closes.
 
-Feature flag không xóa event đã phát và không hoàn tác dữ liệu đã ghi. Nó chỉ ngăn luồng mới tiếp tục tạo thêm thay đổi. Cần kiểm tra flag có hiệu lực trên tất cả instance và không tạo ra trạng thái mixed behavior ngoài dự kiến.
+Feature flags do not delete already-emitted events and do not revert already-written data. They only stop the new path from creating further changes. Verify flags take effect across all instances without creating unintended mixed behaviors.
 
-## 15. Quy trình rollback có kiểm soát
+## 15. Controlled rollback procedure
 
-Một runbook rollback nên có các bước:
+A rollback runbook should specify these steps:
 
-### Bước 1: Phát hiện và khoanh vùng
+### Step 1: Detect and isolate
 
-- Ghi nhận thời điểm bắt đầu, release, migration ID và consumer group bị ảnh hưởng.
-- Xác định lỗi nằm ở publisher, schema, consumer, broker, database hay side effect.
-- Đánh giá mức độ ảnh hưởng và các event đang nằm trong main/retry/DLT topic.
-- Tạm dừng thay đổi tiếp theo và hạn chế phát thêm event version lỗi.
+- Record incident start time, release, migration ID, and affected consumer groups.
+- Identify whether the failure lies in publisher, schema, consumer, broker, database, or side effects.
+- Assess blast radius and events currently sitting in main/retry/DLT topics.
+- Halt further rollout steps and stop emitting additional faulty-version events.
 
-### Bước 2: Bảo toàn bằng chứng
+### Step 2: Preserve evidence
 
-- Lưu offset, checkpoint, migration version và trạng thái publication.
-- Ghi lại số lượng event theo topic, partition và retry stage.
-- Snapshot/backup dữ liệu cần thiết trước thao tác destructive.
-- Không xóa DLT, registry, inbox, outbox hoặc dữ liệu gốc để làm sạch trạng thái.
+- Capture offsets, checkpoints, migration versions, and publication statuses.
+- Record event counts by topic, partition, and retry stage.
+- Snapshot/back up essential data before any destructive operation.
+- Never purge DLTs, registries, inboxes, outboxes, or raw source data just to clean state.
 
-### Bước 3: Chọn phương án
+### Step 3: Select remediation path
 
-- Rollback artifact nếu schema/event contract còn tương thích.
-- Tắt feature flag hoặc chuyển traffic về phiên bản ổn định.
-- Deploy bridge version nếu code cũ không đọc được event mới.
-- Restore/PITR hoặc chạy forward-fix nếu dữ liệu đã biến đổi không thể đảo ngược.
-- Dùng compensation và reconciliation cho side effect đã phát sinh.
+- Roll back artifacts if schemas/event contracts remain compatible.
+- Toggle feature flags off or route traffic back to the stable version.
+- Deploy a bridge version if old code cannot read new events.
+- Restore/PITR or apply a forward-fix if data underwent irreversible transformation.
+- Execute compensation and reconciliation for side effects already triggered.
 
-### Bước 4: Thực hiện trong phạm vi nhỏ
+### Step 4: Execute in a small scope
 
-- Thử trên một consumer group hoặc một canary instance.
-- Xác minh schema, event parsing, offset và idempotency.
-- Theo dõi lỗi, lag và side effect trước khi mở rộng.
-- Giữ khả năng dừng ngay nếu xuất hiện lỗi mới.
+- Validate on a single consumer group or canary instance.
+- Verify schemas, event parsing, offsets, and idempotency.
+- Monitor errors, lag, and side effects before expanding.
+- Keep an immediate stop trigger ready if new errors appear.
 
-### Bước 5: Xác minh phục hồi
+### Step 5: Verify recovery
 
-- Publisher chỉ phát contract được consumer hỗ trợ.
-- Consumer xử lý backlog theo đúng version và không tạo duplicate.
-- Publication incomplete và DLT có kế hoạch recovery.
-- Dữ liệu cũ/mới khớp theo invariant nghiệp vụ.
-- Compensation hoàn tất hoặc được chuyển sang trạng thái cần can thiệp.
-- Metrics và cảnh báo trở về ngưỡng chấp nhận được.
+- Publishers emit only contracts supported by active consumers.
+- Consumers process backlogs with the right versions and zero duplicates.
+- Incomplete publications and DLTs have recovery plans.
+- Old/new data reconcile against business invariants.
+- Compensations complete or transition to manual intervention states.
+- Metrics and alerts return within acceptable thresholds.
 
-## 16. Kiểm thử rollback trước khi triển khai
+## 16. Testing rollback before deployment
 
-Rollback plan cần được diễn tập trong staging hoặc môi trường gần production. Không đợi sự cố thật mới xác minh down migration hoặc replay.
+Rollback plans must be rehearsed in staging or production-like environments. Do not wait for a live incident to verify a down migration or replay.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Deploy code mới rồi quay lại code cũ | Code cũ đọc được schema/database đã expand. |
-| Producer đã phát V2 | Consumer bridge hoặc consumer cũ xử lý theo compatibility policy. |
-| Consumer mới tạo projection sai | Có thể rebuild projection hoặc phục hồi từ event/checkpoint. |
-| Backfill dừng giữa chừng | Job tiếp tục được từ checkpoint hoặc đảo ngược đúng phạm vi. |
-| Down migration thất bại | Dữ liệu nguồn còn được bảo toàn và có phương án forward-fix. |
-| Retry/DLT có backlog | Không mất record và replay không tạo duplicate. |
-| Offset đã commit | Có checkpoint để quyết định replay mà không bỏ sót. |
-| Side effect ngoài hệ thống | Compensation và reconciliation hoạt động idempotent. |
-| Mixed application versions | Producer/consumer cũ và mới cùng chạy không phá contract. |
-| Database restore | Dữ liệu phát sinh sau thời điểm backup được xử lý theo kế hoạch. |
+| Deploy new code then revert to old code | Old code reads the expanded schema/database cleanly. |
+| Producer already emitted V2 | Bridge consumer or old consumer handles events per compatibility policy. |
+| New consumer built bad projection | Projection can be rebuilt or recovered from events/checkpoints. |
+| Backfill stops mid-run | Job resumes from checkpoint or safely reverses its processed scope. |
+| Down migration fails | Source data stays intact and a forward-fix path exists. |
+| Retry/DLT has backlog | Zero records lost and replay creates zero duplicates. |
+| Offsets already committed | Checkpoints exist to replay without gaps. |
+| External side effects | Compensation and reconciliation execute idempotently. |
+| Mixed application versions | Old and new producers/consumers coexist without breaking contracts. |
+| Database restore | Data generated after the backup timestamp is handled per plan. |
 
-Test migration ngược trên bản sao dữ liệu đại diện, không chỉ trên database rỗng. Kiểm tra row count, checksum hoặc business invariant trước và sau rollback. Với event, xác minh cả payload, key, header, schema version và trạng thái consumer.
+Test reverse migrations against representative data copies, not empty databases. Verify row counts, checksums, or business invariants before and after rollback. For events, validate payloads, keys, headers, schema versions, and consumer state.
 
-## 17. Theo dõi tín hiệu trong lúc rollback
+## 17. Monitoring signals during rollback
 
-Trong quá trình rollback, theo dõi:
+During rollback, monitor:
 
-- Tỷ lệ lỗi deserialize/schema compatibility theo event version.
-- Consumer lag và tuổi record lâu nhất.
-- Số publication incomplete theo listener.
-- Retry topic backlog và DLT volume.
-- Outbox chưa gửi, inbox duplicate và số lần replay.
-- Số side effect đã thực hiện và compensation đang chờ.
-- Tỷ lệ dữ liệu cũ/mới sau backfill.
-- Database lock, connection pool, migration duration và replication lag.
+- Deserialization/schema compatibility error rates by event version.
+- Consumer lag and oldest record age.
+- Incomplete publication counts by listener.
+- Retry topic backlog and DLT volume.
+- Unsent outbox rows, inbox duplicates, and replay counts.
+- Executed side effects and pending compensations.
+- Ratio of old vs. new data after backfill.
+- Database locks, connection pools, migration duration, and replication lag.
 
-Log cần có migrationId, release version, eventId, eventType/schemaVersion, correlationId, topic/partition/offset, consumer group và rollback action. Không ghi payload nhạy cảm hoặc secret.
+Logs should include `migrationId`, release version, `eventId`, `eventType`/`schemaVersion`, `correlationId`, topic/partition/offset, consumer group, and rollback action. Never log sensitive payloads or secrets.
 
-Đặt ngưỡng dừng rollout trước khi triển khai. Ví dụ, nếu lỗi deserialize vượt ngưỡng, DLT tăng nhanh hoặc consumer lag vượt SLA, dừng canary và kích hoạt runbook. Ngưỡng cụ thể phải dựa trên SLO và tải thực tế.
+Define rollout halt thresholds before deploying. For example, if deserialization errors cross a threshold, DLT volume spikes, or consumer lag breaches SLA, pause the canary and trigger the runbook. Specific thresholds should reflect real SLOs and load.
 
-## 18. Checklist chuẩn bị rollback di trú
+## 18. Migration rollback readiness checklist
 
-- Phân biệt rollback code, schema, data, broker, offset và side effect.
-- Dùng expand-contract để code cũ và mới cùng tồn tại trong thời gian chuyển tiếp.
-- Kiểm tra compatibility hai chiều của event schema và semantics.
-- Giữ consumer bridge/upcaster nếu cần đọc nhiều event version.
-- Không chạy destructive contract migration khi còn cửa sổ rollback.
-- Backfill có checkpoint, batch và tính idempotent.
-- Có backup/PITR và đã diễn tập restore trên bản sao dữ liệu.
-- Lưu offset/checkpoint trước khi đổi consumer group hoặc replay.
-- Bảo toàn Event Publication Registry, outbox, inbox và DLT.
-- Có idempotency cho consumer, replay và compensation.
-- Feature flag/canary có điều kiện dừng và cách tắt đã kiểm thử.
-- Runbook nêu rõ owner, thứ tự thao tác, điều kiện tiếp tục và điều kiện dừng.
-- Xác minh dữ liệu và business invariant sau rollback.
-- Theo dõi backlog, publication incomplete, DLT và side effect cho đến khi ổn định.
+- Distinguish code, schema, data, broker, offset, and side-effect rollbacks.
+- Use expand-contract so old and new code coexist during transition.
+- Verify bidirectional compatibility of event schemas and semantics.
+- Keep consumer bridges/upcasters if reading multiple event versions is needed.
+- Never run destructive contract contractions while the rollback window remains open.
+- Backfills use checkpoints, batching, and idempotency.
+- Maintain backups/PITR and rehearse restores on representative copies.
+- Save offsets/checkpoints before changing consumer groups or replaying.
+- Preserve Event Publication Registry, outbox, inbox, and DLT data.
+- Enforce idempotency for consumers, replays, and compensations.
+- Feature flags/canaries have defined stop criteria and tested kill switches.
+- Runbooks specify owners, step order, continuation gates, and abort conditions.
+- Verify data and business invariants after rollback.
+- Monitor backlogs, incomplete publications, DLTs, and side effects until stable.
 
-Rollback di trú event cần được thiết kế như một phần của quá trình di trú, không phải thao tác cứu hộ được nghĩ ra sau sự cố. Khi schema và event contract duy trì tương thích trong giai đoạn chuyển tiếp, backfill có checkpoint, offset và publication được bảo toàn, còn side effect có compensation hoặc reconciliation riêng, đội phát triển có thể quay lui có kiểm soát mà không làm mất event hoặc tạo trạng thái nghiệp vụ sai.
+Event migration rollback must be engineered as part of the migration itself, not improvised as a rescue operation after an outage. When schemas and event contracts preserve transition compatibility, backfills are checkpointed, offsets and publications are preserved, and side effects have dedicated compensation or reconciliation, teams can roll back in a controlled manner without losing events or corrupting business state.

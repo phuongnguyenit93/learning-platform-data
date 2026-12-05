@@ -1,39 +1,39 @@
-# Gây lỗi Config Server, kho nguồn và broker rồi kiểm chứng phục hồi
+# Injecting Faults into Config Server, Source Repository, and Broker, Then Verifying Recovery
 
-Spring Cloud Config phân phối cấu hình tập trung cho nhiều ứng dụng Spring Boot. Độ sẵn sàng của luồng này phụ thuộc vào nhiều thành phần: Config Server, Git hoặc secret/config backend, mạng và load balancer, Config Client, cùng broker nếu dùng Spring Cloud Bus. Một endpoint trả HTTP 200 không chứng minh toàn bộ ứng dụng đã nhận và áp dụng cấu hình mới.
+Spring Cloud Config distributes centralized configuration to many Spring Boot applications. The availability of this flow depends on multiple components: Config Server, the Git or secret/config backend, the network and load balancer, Config Clients, and the broker if using Spring Cloud Bus. A single endpoint returning HTTP 200 does not prove that every application received and applied the new configuration.
 
-Bài thực hành này dựng một môi trường staging có Config Server, Git backend, nhiều Config Client và RabbitMQ cho Bus. Bạn sẽ chủ động gây lỗi từng thành phần, ghi nhận tác động, khôi phục dependency rồi xác minh revision và trạng thái ở từng client. Các thí nghiệm được chạy riêng lẻ để biết chính xác lớp nào gây ra sự cố.
+This lab sets up a staging environment with Config Server, a Git backend, multiple Config Clients, and RabbitMQ for Bus. You will intentionally inject faults into each component, record the impact, restore the dependency, and verify the revision and state on every client. Experiments run in isolation so you know exactly which layer caused each failure.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Dựng luồng cấu hình từ Git qua Config Server tới Config Client.
-- Xác định baseline của application, profile, label và Git revision.
-- Phân biệt lỗi Config Server, lỗi Git backend và lỗi broker.
-- Kiểm tra khác biệt giữa client đang chạy và client mới khởi động khi Config Server mất kết nối.
-- Xác minh hành vi của Git backend khi remote không truy cập được.
-- Kiểm tra Spring Cloud Bus khi broker ngừng hoạt động và khi broker phục hồi.
-- Đo thời gian phát hiện, failover, refresh và phục hồi.
-- Đối chiếu commit/revision để xác định cấu hình có bị cũ hoặc mất hay không.
-- Viết runbook phục hồi có bằng chứng xác nhận thay vì chỉ dựa vào trạng thái process.
+- Build the configuration flow from Git through Config Server to Config Clients.
+- Capture a baseline of application, profile, label, and Git revision.
+- Distinguish Config Server failures, Git backend failures, and broker failures.
+- Test the difference between already-running clients and newly starting clients when Config Server loses connectivity.
+- Verify Git backend behavior when the remote is unreachable.
+- Test Spring Cloud Bus behavior during a broker outage and upon broker recovery.
+- Measure detection, failover, refresh, and recovery times.
+- Cross-check commits/revisions to determine whether configuration is stale or lost.
+- Write a recovery runbook backed by verification evidence rather than process status alone.
 
-## 2. Phạm vi và quy tắc an toàn
+## 2. Scope and Safety Rules
 
-Chỉ thực hiện bài này trong môi trường local hoặc staging cô lập. Không dừng Config Server, Git, broker, DNS hay network của production. Không dùng credential, secret, dữ liệu khách hàng hoặc repository production trong thí nghiệm.
+Perform this lab only in an isolated local or staging environment. Never stop production Config Server, Git, broker, DNS, or networks. Never use production credentials, secrets, customer data, or production repositories in these experiments.
 
-Trước khi bắt đầu:
+Before starting:
 
-1. Chọn namespace/project riêng cho lab.
-2. Dùng Git repository và branch thử nghiệm riêng.
-3. Dùng credential giả, chỉ có quyền trong lab.
-4. Xác định người có quyền dừng thí nghiệm và lệnh rollback cho từng fault.
-5. Ghi lại thời điểm bắt đầu/kết thúc, request ID, revision và số client tham gia.
-6. Chỉ gây một lỗi tại một thời điểm. Chỉ thử nhiều lỗi đồng thời sau khi từng thí nghiệm riêng lẻ đã an toàn và có kết quả rõ ràng.
+1. Choose a dedicated namespace/project for the lab.
+2. Use a dedicated test Git repository and branch.
+3. Use dummy credentials scoped strictly to the lab.
+4. Identify who has authority to halt the experiment and prepare rollback commands for each fault.
+5. Record start/end timestamps, request IDs, revisions, and the number of participating clients.
+6. Inject only one fault at a time. Test concurrent faults only after every individual experiment has been shown safe with clear results.
 
-Nếu một fault ảnh hưởng ra ngoài phạm vi đã chọn, dừng ngay và khôi phục trạng thái trước thí nghiệm.
+If any fault impacts anything outside the chosen scope, stop immediately and restore the pre-experiment state.
 
-## 3. Kiến trúc lab
+## 3. Lab Architecture
 
 ```mermaid
 flowchart LR
@@ -51,24 +51,24 @@ flowchart LR
     O --> C1
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Vai trò trong lab |
+| Component | Role in Lab |
 | --- | --- |
-| Git repository | Nguồn cấu hình có commit SHA và branch cố định |
-| Config Server A/B | Đọc Git và trả `Environment` cho client |
-| Load balancer/Service | Đưa request tới instance Config Server khỏe |
-| Config Client 1/2/3 | Nạp cấu hình, hiển thị marker và nhận refresh event |
-| RabbitMQ | Vận chuyển Spring Cloud Bus event |
-| Test runner | Gọi endpoint, ghi timestamp, so sánh revision và tổng hợp kết quả |
+| Git repository | Configuration source with fixed branch and commit SHAs |
+| Config Server A/B | Reads Git and serves `Environment` to clients |
+| Load balancer/Service | Routes requests to healthy Config Server instances |
+| Config Client 1/2/3 | Loads configuration, exposes markers, and receives refresh events |
+| RabbitMQ | Transports Spring Cloud Bus events |
+| Test runner | Queries endpoints, logs timestamps, compares revisions, and aggregates results |
 
-Nếu chưa có hai Config Server instance, vẫn có thể chạy các thí nghiệm Git và broker với một instance; phần failover một instance sẽ được đánh dấu là chưa kiểm chứng. Không coi một instance duy nhất là bài test HA.
+If two Config Server instances are not yet available, you can still run the Git and broker experiments with a single instance; the single-instance failover experiment will be marked untested. Never treat a single instance as an HA test.
 
-## 4. Chuẩn bị phiên bản và dependency
+## 4. Prepare Versions and Dependencies
 
-Chọn một cặp Spring Boot/Spring Cloud release train tương thích theo ma trận chính thức của dự án. Dùng Spring Cloud BOM để quản lý Config, Bus và Stream; không ghép phiên bản riêng lẻ tùy ý.
+Choose a compatible pair of Spring Boot and Spring Cloud release trains according to your project's official compatibility matrix. Use the Spring Cloud BOM to manage Config, Bus, and Stream versions; never mix arbitrary individual versions.
 
-Config Server cần dependency server và broker binder tương ứng nếu chính server cũng tham gia Bus:
+Config Server requires the server dependency and corresponding broker binder if the server itself participates in Bus:
 
 ```xml
 <dependencies>
@@ -83,7 +83,7 @@ Config Server cần dependency server và broker binder tương ứng nếu chí
 </dependencies>
 ```
 
-Config Client cần:
+Config Client requires:
 
 ```xml
 <dependencies>
@@ -98,13 +98,13 @@ Config Client cần:
 </dependencies>
 ```
 
-Nếu lab chỉ cần Bus trên các client, có thể không thêm Bus starter vào Config Server. Tất cả ứng dụng cần tham gia cùng Bus phải dùng broker destination và cấu hình binder tương thích.
+If the lab only needs Bus on the clients, you can omit the Bus starter from Config Server. All applications participating in the same Bus must use compatible broker destinations and binder settings.
 
-Ví dụ RabbitMQ được dùng trong bài để dễ quan sát. Nếu production sử dụng Kafka, hãy lặp lại thí nghiệm với Kafka binder và broker thật tương ứng; không suy ra semantics của Kafka từ kết quả RabbitMQ.
+RabbitMQ is used in these examples for ease of observation. If production uses Kafka, repeat the experiments with the Kafka binder and a real Kafka broker; never infer Kafka semantics from RabbitMQ results.
 
-## 5. Tạo repository cấu hình thử nghiệm
+## 5. Create the Test Configuration Repository
 
-Tạo một Git repository riêng, ví dụ `config-ha-lab`, với các file:
+Create a separate Git repository, such as `config-ha-lab`, with these files:
 
 ```text
 config-ha-lab/
@@ -113,7 +113,7 @@ config-ha-lab/
 └── billing-api-prod.yml
 ```
 
-`application.yml` chứa cấu hình chung:
+`application.yml` contains shared configuration:
 
 ```yaml
 lab:
@@ -121,7 +121,7 @@ lab:
   shared-message: config-from-git
 ```
 
-`billing-api.yml` chứa cấu hình riêng của application:
+`billing-api.yml` contains application-specific configuration:
 
 ```yaml
 lab:
@@ -129,7 +129,7 @@ lab:
   service-message: billing-default
 ```
 
-`billing-api-prod.yml` ghi đè marker theo profile:
+`billing-api-prod.yml` overrides the marker per profile:
 
 ```yaml
 lab:
@@ -137,7 +137,7 @@ lab:
   service-message: billing-production
 ```
 
-Commit và push repository:
+Commit and push the repository:
 
 ```bash
 git init
@@ -149,11 +149,11 @@ git push -u origin main
 git rev-parse HEAD
 ```
 
-Ghi lại commit SHA. Không sử dụng branch có thay đổi liên tục trong lúc so sánh một thí nghiệm; nếu cần kiểm tra branch mới, ghi rõ SHA trước và sau.
+Record the commit SHA. Do not use a continuously changing branch while comparing an experiment; if you must test a new branch, record both before and after SHAs.
 
-## 6. Cấu hình Config Server
+## 6. Configure Config Server
 
-Ứng dụng Config Server bật server mode:
+The Config Server application enables server mode:
 
 ```java
 @SpringBootApplication
@@ -165,7 +165,7 @@ public class ConfigServerApplication {
 }
 ```
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 server:
@@ -191,21 +191,21 @@ management:
         include: health,info
 ```
 
-Các giá trị cần điều chỉnh:
+Settings to adjust:
 
-- `uri`: URL Git lab.
-- `default-label`: branch/tag mặc định cần đọc.
-- `clone-on-start`: yêu cầu clone repository khi server khởi động, giúp lỗi clone xuất hiện sớm.
-- `basedir`: thư mục working copy của instance. Mỗi instance cần vùng lưu trữ riêng, không chia sẻ một working directory cho nhiều process nếu không có cơ chế đồng bộ được hỗ trợ.
-- `refresh-rate`: khoảng thời gian tối thiểu giữa các lần fetch, tính bằng giây; kiểm tra tài liệu đúng phiên bản vì giá trị `0` có thể mang nghĩa fetch ở mỗi request.
+- `uri`: the lab Git URL.
+- `default-label`: the default branch/tag to read.
+- `clone-on-start`: clones the repository at server startup so clone errors surface early.
+- `basedir`: the instance's working copy directory. Each instance needs its own storage area; never share a single working directory across multiple processes without a supported synchronization mechanism.
+- `refresh-rate`: minimum interval between fetches in seconds; check documentation for your exact version since `0` can mean fetching on every request.
 
-Nếu Git repository private, cấp credential từ secret manager/environment. Không ghi username/password vào URI, log hoặc file cấu hình được commit. Với SSH, kiểm tra host key và không tắt strict host key verification để làm cho test pass.
+If the Git repository is private, supply credentials from a secret manager or environment. Never put usernames/passwords in the URI, logs, or committed config files. With SSH, verify host keys and never disable strict host key verification just to make tests pass.
 
-Khi chạy nhiều Config Server instance, cùng trỏ tới một repository/label nhưng dùng working copy riêng. Kiểm tra cả hai server phục vụ cùng revision trước khi bắt đầu fault injection.
+When running multiple Config Server instances, point them to the same repository/label with separate working copies. Verify both servers serve the same revision before starting fault injection.
 
-## 7. Cấu hình Config Client và marker quan sát
+## 7. Configure Config Clients and Observation Markers
 
-Client nạp cấu hình bắt buộc từ Config Server:
+Clients load mandatory configuration from Config Server:
 
 ```yaml
 spring:
@@ -229,9 +229,9 @@ management:
         include: health,info,refresh,busrefresh
 ```
 
-Trong lab, `config-server` là DNS/service name của load balancer trong mạng container hoặc Kubernetes Service. Không dùng hostname giả định nếu môi trường của bạn có tên khác.
+In this lab, `config-server` is the load balancer's DNS/service name in the container network or Kubernetes Service. Do not use an assumed hostname if your environment uses a different name.
 
-Tạo một bean refresh scope đọc marker để quan sát thay đổi:
+Create a refresh-scoped bean reading the markers to observe changes:
 
 ```java
 @Component
@@ -250,7 +250,7 @@ public class LabRevisionView {
 }
 ```
 
-Expose endpoint lab chỉ trong profile test/staging:
+Expose the lab endpoint only under a test/staging profile:
 
 ```java
 @RestController
@@ -270,13 +270,13 @@ public class LabStatusController {
 }
 ```
 
-Kích hoạt thêm profile `lab` trong môi trường test. Endpoint chỉ trả marker không nhạy cảm và không được expose công khai. Có thể thêm `INSTANCE_ID` để phân biệt từng client replica.
+Also activate the `lab` profile in the test environment. The endpoint returns only non-sensitive markers and must not be exposed publicly. You can add `INSTANCE_ID` to distinguish each client replica.
 
-`@RefreshScope` làm bean được tạo lại khi refresh scope bị làm mới. Với `@ConfigurationProperties`, Spring Cloud Context có cơ chế rebind phù hợp; cần test đúng loại bean đang dùng. Không kết luận chỉ từ marker của một bean rằng mọi bean trong ứng dụng đã được cập nhật.
+`@RefreshScope` causes the bean to be recreated when the refresh scope is refreshed. For `@ConfigurationProperties`, Spring Cloud Context provides a rebinding mechanism; test the actual bean type you use. Never conclude from a single bean's marker that every bean in the application has been updated.
 
-## 8. Khởi động RabbitMQ và kiểm tra baseline
+## 8. Start RabbitMQ and Verify the Baseline
 
-Khởi động broker RabbitMQ trong lab bằng Docker Compose hoặc môi trường tương đương. Ví dụ Compose tối giản:
+Start the RabbitMQ broker in the lab via Docker Compose or an equivalent environment. Minimal Compose example:
 
 ```yaml
 services:
@@ -291,17 +291,17 @@ services:
       RABBITMQ_DEFAULT_PASS: lab-password
 ```
 
-Chỉ dùng credential giả cho lab; không expose management UI ra mạng công cộng. Trong môi trường CI/staging thật, dùng secret injection và network policy.
+Use dummy credentials only for the lab; never expose the management UI to public networks. In real CI/staging environments, use secret injection and network policies.
 
-Trước khi test Bus, xác nhận:
+Before testing Bus, confirm:
 
-1. RabbitMQ health/readiness đạt.
-2. Mọi client kết nối được broker.
-3. Các instance có Bus ID duy nhất.
-4. Broker destination `config-ha-lab-events` giống nhau ở các node tham gia Bus.
-5. Endpoint `busrefresh` được expose và caller có quyền.
+1. RabbitMQ passes health/readiness checks.
+2. Every client connects to the broker.
+3. Instances have unique Bus IDs.
+4. The broker destination `config-ha-lab-events` is identical across all Bus-participating nodes.
+5. The `busrefresh` endpoint is exposed and the caller is authorized.
 
-Kiểm tra từng client:
+Check each client:
 
 ```bash
 curl -sS http://client-1:8080/lab/status
@@ -309,7 +309,7 @@ curl -sS http://client-2:8080/lab/status
 curl -sS http://client-3:8080/lab/status
 ```
 
-Kết quả baseline mong đợi:
+Expected baseline output:
 
 ```json
 {
@@ -318,87 +318,87 @@ Kết quả baseline mong đợi:
 }
 ```
 
-Ghi lại từng instance ID, marker và timestamp. Nếu một client đã không ở `rev-a`, dừng tại đây để sửa baseline trước khi gây lỗi.
+Record each instance ID, marker, and timestamp. If any client is not at `rev-a`, stop here and fix the baseline before injecting faults.
 
-## 9. Ghi baseline Config Server response
+## 9. Record the Baseline Config Server Response
 
-Gọi endpoint theo application/profile/label:
+Query the endpoint by application/profile/label:
 
 ```bash
 curl -sS \
   http://config-server:8888/billing-api/prod/main
 ```
 
-Lưu các metadata không nhạy cảm:
+Save the non-sensitive metadata:
 
-- `name` và `profiles`.
-- `label` được trả về.
-- `version`/commit SHA nếu backend cung cấp.
-- `propertySources` và thứ tự của chúng.
-- Giá trị marker `lab.revision`.
+- `name` and `profiles`.
+- Returned `label`.
+- `version`/commit SHA if provided by the backend.
+- `propertySources` and their order.
+- Value of the `lab.revision` marker.
 
-Không lưu toàn bộ response nếu nó có password, token hoặc secret. Chỉ trích xuất field cần thiết hoặc dùng dữ liệu lab không nhạy cảm.
+Do not save the entire response if it contains passwords, tokens, or secrets. Extract only the required fields or use non-sensitive lab data.
 
-Đo baseline request latency và tỷ lệ thành công. Với hai Config Server instance, có thể kiểm tra trực tiếp từng instance trong mạng nội bộ để xác nhận cả hai đọc cùng Git revision, sau đó kiểm tra endpoint qua load balancer.
+Measure baseline request latency and success rate. With two Config Server instances, you can query each instance directly on the internal network to verify both read the same Git revision, then test the endpoint through the load balancer.
 
-## 10. Thí nghiệm A — Mất một Config Server instance
+## 10. Experiment A — Losing One Config Server Instance
 
-**Giả thuyết:** khi một Config Server replica dừng, load balancer chuyển request sang replica còn lại và client vẫn lấy được cấu hình đúng.
+**Hypothesis:** when one Config Server replica stops, the load balancer shifts requests to the remaining replica and clients continue fetching the right configuration.
 
-### Chuẩn bị
+### Preparation
 
-- Có ít nhất hai Config Server instance.
-- Cả hai đã clone repository và phục vụ cùng revision `rev-a`.
-- Load balancer/Service đang route request tới cả hai.
-- Synthetic request gọi liên tục endpoint `/billing-api/prod/main`.
+- At least two Config Server instances.
+- Both have cloned the repository and serve the same revision `rev-a`.
+- The load balancer/Service routes requests to both.
+- A synthetic probe continuously calls `/billing-api/prod/main`.
 
-### Gây lỗi
+### Fault Injection
 
-Trong Kubernetes staging, xác định pod Config Server rồi xóa một pod:
+In Kubernetes staging, identify Config Server pods and delete one pod:
 
 ```bash
 kubectl get pods -n config-lab -l app=config-server
 kubectl delete pod <config-server-pod> -n config-lab
 ```
 
-Trong Docker Compose, có thể dừng đúng một container Config Server nếu lab đã tách tên service/container. Không dừng Git hoặc RabbitMQ trong thí nghiệm này.
+In Docker Compose, you can stop a single Config Server container if the lab separates service/container names. Do not stop Git or RabbitMQ in this experiment.
 
-### Xác minh
+### Verification
 
-1. Ghi thời điểm pod bị dừng.
-2. Theo dõi readiness/load balancer loại instance lỗi.
-3. Tiếp tục gọi Config Server qua Service/LB.
-4. Xác nhận response trả `rev-a` và đúng profile `prod`.
-5. Kiểm tra client hiện tại có tiếp tục hoạt động và client mới có thể lấy cấu hình.
-6. Chờ replica được tạo lại, xác nhận readiness và revision.
+1. Record the exact time the pod was deleted.
+2. Watch readiness/load balancer remove the failed instance.
+3. Keep querying Config Server through the Service/LB.
+4. Confirm responses return `rev-a` and the `prod` profile.
+5. Check whether running clients continue operating and new clients can fetch configuration.
+6. Wait for the replica to be recreated; verify its readiness and revision.
 
-**Pass khi:** request phục hồi trong RTO đặt trước, không trả nhầm label/revision và replica còn lại đủ khả năng phục vụ. Nếu không có load balancer hoặc chỉ có một server, ghi rõ thí nghiệm HA chưa đạt điều kiện chạy.
+**Pass criteria:** requests recover within the target RTO, never return the wrong label/revision, and the remaining replica has sufficient capacity to serve traffic. If there is no load balancer or only one server exists, explicitly mark the HA test as unmet.
 
-## 11. Thí nghiệm B — Mất toàn bộ Config Server
+## 11. Experiment B — Losing All Config Servers
 
-Thí nghiệm này phân biệt client đang chạy với client mới khởi động.
+This experiment distinguishes already-running clients from newly starting clients.
 
-### Gây lỗi
+### Fault Injection
 
-Trong staging, scale Config Server về 0 hoặc chặn toàn bộ đường kết nối từ client tới Config Server:
+In staging, scale Config Server to 0 or block all network paths from clients to Config Server:
 
 ```bash
 kubectl scale deployment/config-server --replicas=0 -n config-lab
 ```
 
-Không dừng Git hay broker trong thí nghiệm này; chỉ cô lập Config Server.
+Do not stop Git or the broker in this experiment; isolate only Config Server.
 
-### Kiểm tra client đang chạy
+### Check Running Clients
 
-- Gọi `/lab/status` trên client hiện có.
-- Quan sát xem bean vẫn giữ `rev-a` đã nạp hay không.
-- Thử gọi `/actuator/refresh` trên một client test nếu endpoint được expose và bảo vệ; ghi nhận lỗi khi không thể fetch Config Server.
+- Query `/lab/status` on existing clients.
+- Observe whether beans still hold the previously loaded `rev-a`.
+- Try calling `/actuator/refresh` on a test client if the endpoint is exposed and secured; record the error when Config Server cannot be fetched.
 
-Một client đang chạy thường vẫn giữ các giá trị đã nạp trong memory cho tới khi ứng dụng hoặc bean được thay đổi. Điều này không có nghĩa client có thể tải revision mới khi server đã mất.
+A running client usually keeps already-loaded values in memory until the application or bean changes. This does not mean the client can fetch new revisions while the server is down.
 
-### Kiểm tra client mới khởi động
+### Check Newly Starting Clients
 
-Tạo một client mới với import bắt buộc:
+Launch a new client with a mandatory import:
 
 ```yaml
 spring:
@@ -406,9 +406,9 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Khi Config Server không khả dụng, startup dự kiến thất bại theo chính sách fail-fast/import bắt buộc.
+While Config Server is unavailable, startup is expected to fail under the fail-fast/mandatory import policy.
 
-Thử riêng biến thể optional:
+Test the optional variant separately:
 
 ```yaml
 spring:
@@ -416,43 +416,43 @@ spring:
     import: "optional:configserver:http://config-server:8888"
 ```
 
-Client có thể khởi động với cấu hình local còn lại nếu đủ điều kiện. Xác minh rõ marker có phải `missing`/local fallback hay không. Không coi startup thành công là đúng nếu thiếu cấu hình bắt buộc làm ứng dụng hoạt động sai.
+The client may start with remaining local configuration if conditions allow. Clearly verify whether the marker is `missing`/local fallback. Never treat a successful startup as healthy if missing mandatory configuration causes the application to behave incorrectly.
 
-### Khôi phục
+### Recovery
 
 ```bash
 kubectl scale deployment/config-server --replicas=2 -n config-lab
 ```
 
-Chờ readiness của cả hai replica, gọi endpoint Config Server, xác minh `rev-a` và khởi động lại client thử nghiệm. Ghi thời gian từ lúc bắt đầu lỗi tới lúc mọi điều kiện phục hồi đạt.
+Wait for both replicas to become ready, query the Config Server endpoint, verify `rev-a`, and restart the test client. Record the elapsed time from fault start until all recovery criteria are met.
 
-## 12. Thí nghiệm C — Git remote mất kết nối
+## 12. Experiment C — Git Remote Loses Connectivity
 
-Git là nguồn sự thật của cấu hình. Mất Git remote có thể ảnh hưởng khác nhau tùy Config Server đã có working copy hay chưa, thời điểm fetch và cấu hình backend.
+Git is the configuration source of truth. Losing the Git remote has different effects depending on whether Config Server already has a working copy, fetch timing, and backend settings.
 
-### Biến thể C1: Config Server đã clone repository
+### Variant C1: Config Server Already Cloned the Repository
 
-1. Xác nhận Config Server đã clone `config-ha-lab` và đọc được `rev-a`.
-2. Chặn egress từ Config Server staging tới Git host bằng network policy/firewall có phạm vi hẹp.
-3. Gọi endpoint `/billing-api/prod/main` ngay sau khi chặn.
-4. Gọi lại sau khi khoảng `refresh-rate` đã trôi qua.
-5. Ghi response status, `version`, marker và log fetch.
+1. Confirm Config Server has cloned `config-ha-lab` and reads `rev-a`.
+2. Block egress from staging Config Server to the Git host using a narrowly scoped network policy/firewall rule.
+3. Query `/billing-api/prod/main` immediately after blocking.
+4. Query again after the `refresh-rate` interval has elapsed.
+5. Record response status, `version`, marker, and fetch logs.
 
-Không giả định server luôn phục vụ local working copy cũ khi remote lỗi. Hành vi phụ thuộc phiên bản, loại lỗi, trạng thái clone/fetch và cấu hình refresh. Kết quả đo ở phiên bản đang chạy là bằng chứng cần lưu.
+Do not assume the server always serves an old local working copy when the remote fails. Behavior depends on version, error type, clone/fetch state, and refresh settings. Measurements on the running version are the evidence you must record.
 
-### Biến thể C2: Config Server chưa có working copy
+### Variant C2: Config Server Has No Working Copy Yet
 
-1. Khởi động một Config Server test mới với `basedir` trống.
-2. Chặn kết nối tới Git trước khi server clone.
-3. Khởi động server với `clone-on-start: true`.
-4. Quan sát startup/readiness và request endpoint.
-5. Khôi phục kết nối Git, xác nhận clone thành công và response trả đúng revision.
+1. Start a fresh test Config Server with an empty `basedir`.
+2. Block connectivity to Git before the server clones.
+3. Start the server with `clone-on-start: true`.
+4. Observe startup/readiness and endpoint requests.
+5. Restore Git connectivity, confirm the clone succeeds, and confirm responses return the expected revision.
 
-Biến thể này giúp phân biệt cache đã có với khả năng clone lần đầu. Một server mới không có dữ liệu local không thể dựa vào working copy cũ.
+This variant distinguishes an existing cache from initial clone capability. A new server without local data cannot fall back to an old working copy.
 
-### Khôi phục Git
+### Restore Git
 
-Gỡ network policy/firewall đã tạo và xác nhận Config Server có thể fetch. Thêm một commit mới với marker `rev-b`:
+Remove the network policy/firewall rule you created and verify Config Server can fetch. Add a new commit with marker `rev-b`:
 
 ```yaml
 lab:
@@ -460,110 +460,110 @@ lab:
   service-message: billing-production-updated
 ```
 
-Commit và push, ghi SHA mới. Gọi endpoint Config Server sau khoảng fetch/refresh phù hợp và xác minh `version`/marker đã chuyển sang `rev-b`. Nếu branch di chuyển nhưng server vẫn trả `rev-a`, kiểm tra fetch log, `refresh-rate`, label và working copy của từng instance.
+Commit and push, recording the new SHA. Query the Config Server endpoint after the appropriate fetch/refresh interval and verify `version`/marker moved to `rev-b`. If the branch moved yet the server still returns `rev-a`, check fetch logs, `refresh-rate`, label, and each instance's working copy.
 
-## 13. Thí nghiệm D — Broker RabbitMQ ngừng hoạt động
+## 13. Experiment D — RabbitMQ Broker Outage
 
-Broker outage ảnh hưởng việc phân phối refresh event, nhưng không nhất thiết làm Config Server HTTP endpoint ngừng phục vụ.
+A broker outage disrupts refresh event distribution, though it does not necessarily stop Config Server's HTTP endpoint from serving requests.
 
-### Gây lỗi
+### Fault Injection
 
-Trong lab, dừng RabbitMQ:
+In the lab, stop RabbitMQ:
 
 ```bash
 docker compose stop rabbitmq
 ```
 
-Hoặc dừng broker pod trong namespace staging. Không dừng Config Server hay Git trong thí nghiệm này.
+Or stop the broker pod in the staging namespace. Do not stop Config Server or Git in this experiment.
 
-### Kiểm tra đường Config API trực tiếp
+### Test the Direct Config API Path
 
-Gọi Config Server:
+Call Config Server:
 
 ```bash
 curl -sS http://config-server:8888/billing-api/prod/main
 ```
 
-Nếu Git còn hoạt động, Config Server vẫn có thể trả cấu hình trực tiếp. Ghi lại response và revision. Điều này chứng minh đường HTTP Config API độc lập với Bus broker trong cấu hình lab, không chứng minh refresh event có thể lan truyền.
+If Git is still healthy, Config Server can still serve configuration directly. Record the response and revision. This proves the HTTP Config API path is independent of the Bus broker in this lab configuration, not that refresh events can propagate.
 
-### Thử phát Bus event
+### Attempt to Publish a Bus Event
 
-Thay marker trong Git thành `rev-c`, push và xác nhận Config Server trả `rev-c`. Sau đó gọi:
+Update the marker in Git to `rev-c`, push, and confirm Config Server returns `rev-c`. Then call:
 
 ```bash
 curl -i -X POST \
   http://client-1:8080/actuator/busrefresh
 ```
 
-Khi broker offline, publish có thể thất bại, timeout hoặc được xử lý theo retry/binder policy. Ghi HTTP status, log producer và trạng thái từng client. Không giả định message được lưu để tự động phát lại sau khi broker phục hồi; điều này phụ thuộc broker topology, durability, binder và thời điểm lỗi.
+While the broker is offline, publishing may fail, time out, or follow retry/binder policies. Record the HTTP status, producer logs, and each client's status. Do not assume messages are buffered for automatic replay after broker recovery; that depends on broker topology, durability, binder, and failure timing.
 
-Kiểm tra riêng refresh trực tiếp trên một client:
+Test direct refresh on a single client separately:
 
 ```bash
 curl -i -X POST \
   http://client-1:8080/actuator/refresh
 ```
 
-Nếu client gọi trực tiếp Config Server được, refresh cục bộ có thể thành công dù Bus không hoạt động. Đây là cách phân biệt lỗi broker với lỗi Config Server/backend.
+If the client can reach Config Server directly, local refresh may succeed even while Bus is down. This distinguishes a broker outage from a Config Server/backend failure.
 
-## 14. Khôi phục broker và phát refresh bù
+## 14. Recover the Broker and Issue a Compensating Refresh
 
-Khởi động lại RabbitMQ:
+Restart RabbitMQ:
 
 ```bash
 docker compose start rabbitmq
 ```
 
-Chờ broker health, binder reconnect và topology/consumer sẵn sàng. Không phát event ngay khi process broker vừa xuất hiện; chờ kết nối thực tế từ các client.
+Wait for broker health, binder reconnection, and topology/consumer readiness. Do not emit events the moment the broker process appears; wait for actual client connections.
 
-Sau đó:
+Next:
 
-1. Xác nhận Config Server vẫn trả `rev-c`.
-2. Gửi một `busrefresh` mới từ một client/operator được ủy quyền.
-3. Theo dõi log/trace/ack của từng client.
-4. Gọi `/lab/status` trên từng instance.
-5. Xác nhận tất cả đã đạt marker `rev-c`.
-6. Với client offline trong lúc event phát, khởi động lại hoặc refresh bù theo runbook.
+1. Confirm Config Server still returns `rev-c`.
+2. Send a new `busrefresh` from an authorized client/operator.
+3. Monitor logs/traces/ACKs of every client.
+4. Query `/lab/status` on every instance.
+5. Confirm all instances reached marker `rev-c`.
+6. For any client that was offline when the event fired, restart or run a compensating refresh per the runbook.
 
-HTTP 200 từ endpoint gửi event không chứng minh mọi client đã nhận và áp dụng. Phải kiểm tra từng instance hoặc một metric tổng hợp có danh sách client/revision rõ ràng.
+An HTTP 200 from the event-publishing endpoint does not prove every client received and applied the update. You must check each instance or an aggregated metric listing clients and revisions explicitly.
 
-## 15. Thí nghiệm E — Một client offline khi Bus event được phát
+## 15. Experiment E — A Client Is Offline When a Bus Event Fires
 
-Thí nghiệm này xác định hành vi với client bỏ lỡ event:
+This experiment characterizes behavior for clients that miss an event:
 
-1. Ghi marker và instance ID của ba client.
-2. Dừng client thứ ba.
-3. Cập nhật Git thành marker mới và push.
-4. Xác nhận Config Server trả revision mới.
-5. Phát `busrefresh` khi client thứ ba offline.
-6. Khởi động lại client thứ ba.
-7. Kiểm tra client có lấy revision mới khi startup hay không.
-8. Nếu client vẫn giữ dữ liệu cũ do cache/local fallback, thực hiện refresh bù hoặc restart theo runbook.
+1. Record the markers and instance IDs of all three clients.
+2. Stop the third client.
+3. Update Git to a new marker and push.
+4. Confirm Config Server returns the new revision.
+5. Publish `busrefresh` while the third client is offline.
+6. Restart the third client.
+7. Check whether the client picks up the new revision at startup.
+8. If the client retains stale data due to caching/local fallback, perform a compensating refresh or restart per the runbook.
 
-Bus là cơ chế event distribution, không phải kho lưu trạng thái cấu hình mới nhất cho client offline. Một client không kết nối broker trong lúc event được phát có thể bỏ lỡ event. Cần dùng startup fetch, revision reconciliation hoặc refresh bù để đưa client về trạng thái mong muốn.
+Bus is an event distribution mechanism, not a state store holding the latest configuration for offline clients. A client disconnected from the broker when an event is broadcast can miss that event. Startup fetches, revision reconciliation, or compensating refreshes are needed to bring the client to the desired state.
 
-## 16. Bảng phân biệt lỗi theo từng lớp
+## 16. Layer-by-Layer Fault Differentiation Table
 
-| Triệu chứng | Config Server | Git backend | Broker/Bus |
+| Symptom | Config Server | Git Backend | Broker/Bus |
 | --- | --- | --- | --- |
-| GET Config API thất bại | Có thể do server/LB/network | Có thể do clone/fetch/backend | Thường không phải nguyên nhân trực tiếp |
-| GET Config API thành công nhưng client không đổi | Có thể response chưa đúng profile/label | Có thể server trả revision cũ | Có thể event không tới hoặc client chưa refresh |
-| Client đang chạy vẫn giữ cấu hình cũ | Có thể do không fetch được | Có thể do source chưa cập nhật | Có thể do không nhận refresh event |
-| Client mới không startup | Import bắt buộc không tới server | Server không clone/đọc được source | Bus thường không cần cho startup fetch trực tiếp |
-| Một số replica không đổi | Route tới server/response không nhất quán | Mỗi server có working copy/revision khác nhau | ID trùng, destination sai hoặc consumer offline |
-| Sau khi broker phục hồi vẫn có client cũ | Kiểm tra client endpoint | Kiểm tra Config Server revision | Event cũ có thể không được replay; cần refresh bù |
+| GET Config API fails | Possible server/LB/network issue | Possible clone/fetch/backend issue | Usually not the direct cause |
+| GET Config API succeeds but client does not update | Response may use wrong profile/label | Server may be serving stale revision | Event may not have arrived or client has not refreshed |
+| Running client keeps old configuration | May be unable to fetch | Source may not be updated | May not be receiving refresh events |
+| New client fails to start | Mandatory import cannot reach server | Server cannot clone/read source | Bus is usually not needed for direct startup fetch |
+| Only some replicas update | Inconsistent routing across servers/responses | Servers have different working copies/revisions | Duplicate IDs, wrong destination, or offline consumer |
+| Client stays stale after broker recovery | Check client endpoint | Check Config Server revision | Missed events may not be replayed; compensating refresh needed |
 
-## 17. Đo RTO, RPO và configuration staleness
+## 17. Measuring RTO, RPO, and Configuration Staleness
 
-Ghi các mốc thời gian:
+Record these timestamps:
 
-- `T0`: thời điểm tạo fault.
-- `Tdetect`: thời điểm monitoring/alert phát hiện.
-- `Tfailover`: thời điểm request chuyển sang instance/backend khỏe.
-- `Tsource`: thời điểm nguồn cấu hình đã phục hồi và có revision mục tiêu.
-- `Tclient`: thời điểm tất cả client đạt revision mục tiêu.
+- `T0`: time the fault was injected.
+- `Tdetect`: time monitoring/alerting detected the issue.
+- `Tfailover`: time traffic shifted to a healthy instance/backend.
+- `Tsource`: time the configuration source recovered and held the target revision.
+- `Tclient`: time all clients reached the target revision.
 
-Các phép đo:
+Metrics:
 
 ```text
 Detection time = Tdetect - T0
@@ -572,62 +572,62 @@ Recovery time  = Tclient - T0
 Configuration staleness = Tclient - Tsource
 ```
 
-RPO nên gắn với commit SHA hoặc version secret có thể phục hồi. Nếu commit đã push và được xác nhận nhưng không thể lấy lại sau phục hồi, cần ghi nhận mất revision. Nếu Git không mất commit nhưng client vẫn dùng `rev-a` sau khi `rev-b` đã phát hành, đó là configuration staleness, không phải mất dữ liệu Git.
+RPO should tie to a recoverable commit SHA or secret version. If a pushed and acknowledged commit cannot be retrieved after recovery, record revision loss. If Git lost no commits yet clients remain on `rev-a` after `rev-b` was published, that is configuration staleness, not Git data loss.
 
-Ví dụ bảng ghi kết quả:
+Example result tracking table:
 
-| Thí nghiệm | RTO mục tiêu | RTO đo được | Revision cuối | Kết quả |
+| Experiment | Target RTO | Measured RTO | Final Revision | Result |
 | --- | ---: | ---: | --- | --- |
-| Mất một Config Server | 120 giây | Ghi số đo | `rev-a` | Pass/Fail |
-| Mất toàn bộ Config Server | 300 giây | Ghi số đo | `rev-a` | Pass/Fail |
-| Git remote offline | 300 giây | Ghi số đo | Ghi SHA/marker | Pass/Fail |
-| Broker offline | 300 giây | Ghi số đo | `rev-c` ở mọi client | Pass/Fail |
-| Client bỏ lỡ event | 300 giây | Ghi số đo | `rev-c` sau refresh bù | Pass/Fail |
+| Loss of one Config Server | 120 seconds | Record measurement | `rev-a` | Pass/Fail |
+| Loss of all Config Servers | 300 seconds | Record measurement | `rev-a` | Pass/Fail |
+| Git remote offline | 300 seconds | Record measurement | Record SHA/marker | Pass/Fail |
+| Broker offline | 300 seconds | Record measurement | `rev-c` on all clients | Pass/Fail |
+| Client missed event | 300 seconds | Record measurement | `rev-c` after compensating refresh | Pass/Fail |
 
-Các mục tiêu trên chỉ là ví dụ lab. Hãy thay bằng SLO đã được nghiệp vụ và đội vận hành thống nhất.
+The targets above are lab examples only. Replace them with SLOs agreed upon by the business and operations teams.
 
-## 18. Runbook phục hồi tổng hợp
+## 18. Comprehensive Recovery Runbook
 
-Khi phát hiện cấu hình không cập nhật:
+When detecting that configuration is not updating:
 
-1. Xác định phạm vi client bị ảnh hưởng và marker/revision hiện tại.
-2. Gọi Config Server trực tiếp với đúng application/profile/label.
-3. Nếu Config API lỗi, kiểm tra Config Server instance, readiness, load balancer và network.
-4. Nếu server lỗi khi truy cập Git, kiểm tra DNS, TLS, credential, branch, fetch log và working copy.
-5. Nếu Config API đúng nhưng client không đổi, kiểm tra Bus ID, destination, broker connection, trace/ack và client refresh log.
-6. Khôi phục dependency đã hỏng và xác nhận health/readiness thực tế.
-7. Phát refresh bù hoặc restart client theo chính sách đã định.
-8. Kiểm tra marker/revision trên từng replica; không chỉ kiểm tra một pod.
-9. Ghi timeline, commit SHA, lỗi gốc, RTO, staleness và hành động ngăn tái diễn.
+1. Identify the scope of affected clients and their current markers/revisions.
+2. Call Config Server directly with the exact application/profile/label.
+3. If the Config API errors, inspect Config Server instances, readiness, load balancer, and network.
+4. If the server errors accessing Git, inspect DNS, TLS, credentials, branch, fetch logs, and working copies.
+5. If the Config API is accurate yet clients do not change, inspect Bus IDs, destinations, broker connections, traces/ACKs, and client refresh logs.
+6. Restore the broken dependency and verify actual health/readiness.
+7. Trigger compensating refreshes or restart clients according to policy.
+8. Verify markers/revisions on every replica; never check only a single pod.
+9. Record the timeline, commit SHA, root cause, RTO, staleness, and preventive actions.
 
-Không khắc phục bằng cách xóa cache hoặc force refresh đồng loạt trước khi xác định nguyên nhân. Thao tác đó có thể tăng tải lên backend hoặc khiến nhiều client cùng khởi động lại trong lúc dependency chưa phục hồi.
+Do not remediate by wiping caches or mass-forcing refreshes before identifying the root cause. Those actions can spike backend load or cause many clients to restart while dependencies are still unhealthy.
 
-## 19. Điều kiện dừng và rollback
+## 19. Stop Conditions and Rollback
 
-Dừng thí nghiệm nếu:
+Halt the experiment if:
 
-- Network policy/firewall tác động ra ngoài lab.
-- Request thất bại vượt ngưỡng abort đã thống nhất.
-- Client hoặc dữ liệu ngoài phạm vi bị ảnh hưởng.
-- Không thể khôi phục Git, broker hoặc Config Server trong cửa sổ test.
-- Secret thật xuất hiện trong log hoặc response.
-- Người phụ trách môi trường yêu cầu dừng.
+- Network policies/firewalls affect workloads outside the lab.
+- Request failures exceed the agreed abort threshold.
+- Out-of-scope clients or data are impacted.
+- Git, broker, or Config Server cannot be restored within the test window.
+- Real secrets appear in logs or responses.
+- The environment owner requests a halt.
 
-Rollback theo thứ tự dependency:
+Roll back in dependency order:
 
-1. Gỡ rule chặn network và khôi phục DNS/TLS/credential nếu đã thay đổi.
-2. Khởi động Git service, broker và Config Server theo thứ tự phù hợp.
-3. Chờ readiness và xác nhận kết nối thực tế.
-4. Xác nhận repository branch/commit mục tiêu.
-5. Khôi phục số replica ban đầu.
-6. Phát refresh bù và kiểm tra mọi client.
-7. Xóa namespace/key/queue/topic thử nghiệm nếu cần.
+1. Remove blocking network rules and restore DNS/TLS/credentials if altered.
+2. Start the Git service, broker, and Config Server in appropriate order.
+3. Wait for readiness and verify actual connectivity.
+4. Verify the target repository branch/commit.
+5. Restore original replica counts.
+6. Trigger compensating refreshes and verify all clients.
+7. Clean up test namespaces/keys/queues/topics if needed.
 
-Chuẩn bị lệnh rollback trước khi gây lỗi. Không bắt đầu một thí nghiệm nếu không có quyền hoặc khả năng khôi phục.
+Prepare rollback commands before injecting faults. Never begin an experiment without the authority or capability to recover.
 
-## 20. Mẫu báo cáo thực hành
+## 20. Lab Report Template
 
-Sau mỗi fault, ghi một bản báo cáo ngắn:
+After each fault, record a brief report:
 
 ```text
 Experiment ID:
@@ -649,32 +649,32 @@ Pass/Fail and evidence:
 Follow-up owner:
 ```
 
-Không đưa token, password, private key hoặc payload chứa secret vào báo cáo.
+Never include tokens, passwords, private keys, or secret-bearing payloads in the report.
 
-## 21. Checklist hoàn thành lab
+## 21. Lab Completion Checklist
 
-- [ ] Git repository lab có baseline commit SHA và marker `rev-a`.
-- [ ] Config Server trả đúng application/profile/label.
-- [ ] Hai Config Server instance phục vụ cùng revision nếu kiểm tra HA.
-- [ ] Ba Config Client có instance ID riêng và marker baseline giống nhau.
-- [ ] RabbitMQ và Spring Cloud Bus kết nối được trước fault.
-- [ ] Đã gây lỗi một Config Server instance và xác minh failover.
-- [ ] Đã gây lỗi toàn bộ Config Server và so sánh client đang chạy với client mới.
-- [ ] Đã thử Git outage với working copy có sẵn và working copy trống.
-- [ ] Đã khôi phục Git và xác minh commit/marker mới.
-- [ ] Đã gây lỗi broker và phân biệt Config API với Bus refresh.
-- [ ] Đã khôi phục broker, phát refresh bù và kiểm tra từng client.
-- [ ] Đã thử một client offline khi event phát.
-- [ ] Đã đo RTO, RPO/revision loss và configuration staleness.
-- [ ] Đã ghi stop condition, rollback và runbook.
-- [ ] Đã xác nhận mọi dependency trở về trạng thái khỏe và không còn fault rule.
+- [ ] Lab Git repository has a baseline commit SHA and marker `rev-a`.
+- [ ] Config Server returns the expected application/profile/label.
+- [ ] Two Config Server instances serve the same revision if testing HA.
+- [ ] Three Config Clients have distinct instance IDs and identical baseline markers.
+- [ ] RabbitMQ and Spring Cloud Bus connect properly before fault injection.
+- [ ] Injected failure of one Config Server instance and verified failover.
+- [ ] Injected failure of all Config Servers and compared running vs. newly starting clients.
+- [ ] Tested Git outage with both an existing working copy and an empty working copy.
+- [ ] Restored Git and verified the new commit/marker.
+- [ ] Injected broker failure and distinguished Config API from Bus refresh.
+- [ ] Restored broker, issued compensating refresh, and verified every client.
+- [ ] Tested a client being offline when an event was broadcast.
+- [ ] Measured RTO, RPO/revision loss, and configuration staleness.
+- [ ] Documented stop conditions, rollback steps, and runbook.
+- [ ] Verified all dependencies returned to healthy state with no remaining fault rules.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [Spring Cloud Config Reference](https://docs.spring.io/spring-cloud-config/reference/): Config Server, Git backend, Config Client và health indicator.
-- [Spring Cloud Bus Reference](https://docs.spring.io/spring-cloud-bus/reference/): event distribution, broker destination, addressing và Bus endpoints.
-- [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data import, optional/fail-fast và retry.
-- [Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): health, readiness và management endpoints.
-- [Kubernetes probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): liveness, readiness và startup probe.
+- [Spring Cloud Config Reference](https://docs.spring.io/spring-cloud-config/reference/): Config Server, Git backend, Config Client, and health indicators.
+- [Spring Cloud Bus Reference](https://docs.spring.io/spring-cloud-bus/reference/): event distribution, broker destinations, addressing, and Bus endpoints.
+- [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data import, optional/fail-fast behavior, and retries.
+- [Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): health, readiness, and management endpoints.
+- [Kubernetes probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): liveness, readiness, and startup probes.
 
-Một bài kiểm tra phục hồi chỉ hoàn tất khi nguồn cấu hình, Config Server, broker và từng Config Client đều được xác minh sau khi khôi phục. Hãy dùng revision/commit làm mốc đối chiếu, phân biệt Config API với Bus event, đo thời gian từ lúc tạo lỗi tới khi client cuối cùng đạt cấu hình mục tiêu và lưu bằng chứng cho từng bước. Nhờ đó, nhóm biết hệ thống thực sự chịu được loại sự cố nào, còn khoảng trống nào và cần cải thiện điều gì trước khi áp dụng quy trình tương tự ở production.
+A recovery test is complete only when the configuration source, Config Server, broker, and every Config Client are all verified after restoration. Use revisions/commits as reference anchors, separate the Config API from Bus events, measure the elapsed time from fault injection until the last client reaches the target configuration, and capture evidence at each step. That way, the team knows which failures the system actually withstands, where gaps remain, and what must improve before running similar patterns in production.

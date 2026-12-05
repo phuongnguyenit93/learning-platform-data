@@ -1,12 +1,12 @@
-# Internal package và mục đích che giấu triển khai
+# Internal Package and the Purpose of Hiding Implementation
 
-Bài này thuộc chương **Application Module** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith giúp xác định ranh giới nghiệp vụ, API công khai và phụ thuộc giữa các package của một ứng dụng Spring Boot. Một phần quan trọng của mô hình đó là phân biệt **giao diện mà module cung cấp** với **các package nội bộ chứa cách triển khai giao diện ấy**.
+This lesson belongs to the **Application Module** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith helps identify business boundaries, public APIs, and dependencies between packages in a Spring Boot application. An important part of that model is distinguishing **the interface a module provides** from **internal packages containing how that interface is implemented**.
 
-Internal package giúp một application module giữ quyền kiểm soát đối với chi tiết bên trong. Module khác chỉ cần biết hợp đồng công khai để sử dụng chức năng; chúng không cần biết module lưu dữ liệu thế nào, gọi hệ thống ngoài ra sao hoặc tổ chức các lớp hỗ trợ nào.
+An internal package helps an application module retain control over its internal details. Other modules only need to know the public contract to use the functionality; they do not need to know how the module stores data, calls external systems, or organizes supporting classes.
 
-## 1. Internal package nằm ở đâu trong application module?
+## 1. Where does the internal package sit in an application module?
 
-Giả sử ứng dụng bán hàng có package gốc là `com.acme.shop`. Bên dưới package gốc có module `order`:
+Suppose the retail application has the root package `com.acme.shop`. Underneath the root package is the `order` module:
 
 ~~~text
 com.acme.shop
@@ -23,37 +23,37 @@ com.acme.shop
     └── ShippingPlanner.java
 ~~~
 
-Trong mô hình mặc định của Spring Modulith:
+In Spring Modulith's default model:
 
-- Package gốc của module, ở đây là `com.acme.shop.order`, tạo thành giao diện mặc định (unnamed interface) mà module khác có thể sử dụng.
-- Các package con như `order.internal`, `order.persistence` hoặc `order.adapter` là phần nội bộ của module.
-- Một package con chỉ trở thành giao diện công khai khi được khai báo rõ ràng, chẳng hạn bằng `@NamedInterface`.
+- The module's root package, here `com.acme.shop.order`, forms the default interface (unnamed interface) that other modules can use.
+- Sub-packages such as `order.internal`, `order.persistence`, or `order.adapter` are internal parts of the module.
+- A sub-package only becomes a public interface when explicitly declared, for example with `@NamedInterface`.
 
-Vì vậy, quy tắc không phụ thuộc vào việc package có tên chính xác là `internal` hay không. Tên `internal` là quy ước dễ đọc dành cho nhóm phát triển; Spring Modulith xem các package con là nội bộ theo cấu trúc module, trừ khi chúng được công khai có chủ đích.
+Therefore, the rule does not depend on whether a package is named exactly `internal`. The name `internal` is a human-readable convention for the development team; Spring Modulith treats sub-packages as internal according to the module structure, unless they are intentionally exposed.
 
-Điều này khác với việc chỉ tạo một thư mục mang tên `internal`. Spring Modulith xây dựng mô hình từ package Java và các khai báo kiến trúc, nên package và package-info.java mới là những yếu tố liên quan.
+This differs from merely creating a directory named `internal`. Spring Modulith builds its model from Java packages and architectural declarations, so packages and `package-info.java` are the elements that matter.
 
-## 2. Vì sao cần che giấu triển khai?
+## 2. Why hide the implementation?
 
-Giả sử module `order` cung cấp chức năng tra cứu đơn hàng. Module `shipping` cần biết mã đơn và trạng thái đơn để lập kế hoạch giao hàng. Nó không cần biết đơn hàng được lưu trong JPA entity nào hoặc truy vấn qua repository nào.
+Suppose the `order` module provides order lookup functionality. The `shipping` module needs to know the order ID and order status to plan delivery. It does not need to know which JPA entity stores the order or which repository queries it.
 
-Nếu module `shipping` phụ thuộc trực tiếp vào `OrderEntity`, `OrderRepository` hoặc `OrderMapper`, chi tiết lưu trữ của đơn hàng đã trở thành một phần phụ thuộc của module giao hàng. Khi nhóm thay đổi cơ chế lưu trữ, đổi ORM hoặc tách một adapter, các module sử dụng chi tiết đó có thể phải sửa theo.
+If the `shipping` module depends directly on `OrderEntity`, `OrderRepository`, or `OrderMapper`, the storage details of orders become a dependency of the shipping module. When the team changes the storage mechanism, switches ORMs, or extracts an adapter, modules relying on those details may have to be modified as well.
 
-Che giấu triển khai tạo ra một ranh giới ổn định hơn:
+Hiding the implementation creates a more stable boundary:
 
-- **Giảm liên kết:** module sử dụng phụ thuộc vào hợp đồng cần thiết, không phụ thuộc vào lớp triển khai.
-- **Cho phép thay đổi nội bộ:** nhóm có thể thay repository, mapper, entity hoặc thuật toán mà không buộc module khác đổi theo, miễn hợp đồng công khai vẫn được giữ.
-- **Bảo vệ mô hình nghiệp vụ:** module sở hữu dữ liệu và quy tắc của mình, hạn chế việc nơi khác thao tác trực tiếp vào cấu trúc nội bộ.
-- **Làm rõ trách nhiệm:** người đọc có thể nhận ra đâu là chức năng module cung cấp và đâu là cách module thực hiện chức năng đó.
-- **Giảm bề mặt phụ thuộc:** số kiểu mà module khác cần biết ít hơn, giúp kiến trúc dễ hiểu và dễ kiểm chứng.
+- **Reduces coupling:** consuming modules depend on the required contract, not on implementation classes.
+- **Enables internal change:** the team can replace repositories, mappers, entities, or algorithms without forcing other modules to change, as long as the public contract is preserved.
+- **Protects the business model:** the module owns its data and rules, limiting direct manipulation of internal structures from elsewhere.
+- **Clarifies responsibilities:** readers can tell what functionality the module provides apart from how the module fulfills that functionality.
+- **Reduces dependency surface:** other modules need to know fewer types, making the architecture easier to understand and verify.
 
-Mục tiêu không phải giấu mọi lớp khỏi mọi người. Mục tiêu là để module sở hữu quyền thay đổi cách triển khai mà không làm lan truyền thay đổi qua toàn ứng dụng.
+The goal is not to hide every class from everyone. The goal is for the module to retain the right to change its implementation without propagating changes across the entire application.
 
-## 3. Thiết kế API ở package gốc, đặt triển khai trong package con
+## 3. Designing the API in the root package, placing implementation in sub-packages
 
-Một cách tổ chức phổ biến là đặt hợp đồng công khai ở package gốc của module, còn các lớp triển khai và truy cập dữ liệu ở package con.
+A common organization places public contracts in the module's root package, while implementation and data-access classes reside in sub-packages.
 
-Ví dụ, API của module đơn hàng:
+For example, the API of the order module:
 
 ~~~java
 package com.acme.shop.order;
@@ -66,7 +66,7 @@ public interface OrderUseCases {
 }
 ~~~
 
-Kiểu dữ liệu trả về cũng thuộc API công khai:
+The return type also belongs to the public API:
 
 ~~~java
 package com.acme.shop.order;
@@ -77,7 +77,7 @@ public record OrderDetails(UUID id, String status) {
 }
 ~~~
 
-Phần triển khai nằm trong package `internal`:
+The implementation resides in the `internal` package:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -105,7 +105,7 @@ class DefaultOrderUseCases implements OrderUseCases {
 }
 ~~~
 
-Các kiểu chỉ phục vụ triển khai có thể nằm cùng package nội bộ và dùng phạm vi truy cập package-private:
+Types serving only the implementation can live in the same internal package and use package-private visibility:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -121,9 +121,9 @@ record OrderEntity(UUID id, String status) {
 }
 ~~~
 
-Ví dụ trên minh họa cách phân chia trách nhiệm; phần cài đặt repository thực tế có thể dùng Spring Data JPA, JDBC hoặc một adapter khác. Dù lựa chọn nào, module giao hàng vẫn chỉ cần biết `OrderUseCases` và `OrderDetails`.
+The example above illustrates responsibility separation; the actual repository implementation may use Spring Data JPA, JDBC, or another adapter. Regardless of the choice, the shipping module still only needs to know `OrderUseCases` and `OrderDetails`.
 
-Module `shipping` sử dụng hợp đồng công khai:
+The `shipping` module uses the public contract:
 
 ~~~java
 package com.acme.shop.shipping;
@@ -147,28 +147,28 @@ class ShippingPlanner {
 }
 ~~~
 
-Nhìn vào import của `ShippingPlanner`, ta thấy module giao hàng chỉ phụ thuộc vào API của module đơn hàng. Nó không cần import bất kỳ lớp nào trong `com.acme.shop.order.internal`.
+Looking at the imports in `ShippingPlanner`, we can see that the shipping module depends only on the order module's API. It does not need to import any class from `com.acme.shop.order.internal`.
 
-## 4. Điều gì xảy ra khi module khác truy cập internal package?
+## 4. What happens when another module accesses an internal package?
 
-Giả sử một lớp trong module giao hàng cố sử dụng trực tiếp repository của đơn hàng:
+Suppose a class in the shipping module tries to use the order repository directly:
 
 ~~~java
 import com.acme.shop.order.internal.OrderRepository;
 ~~~
 
-Đây là dấu hiệu vi phạm ranh giới module. Module giao hàng đang phụ thuộc vào một chi tiết triển khai do module đơn hàng sở hữu.
+This is a sign of a module boundary violation. The shipping module is depending on an implementation detail owned by the order module.
 
-Có hai lớp bảo vệ cần phân biệt:
+There are two layers of protection to distinguish:
 
-1. **Ngôn ngữ Java:** nếu kiểu nội bộ có phạm vi package-private thì mã ở package khác không thể truy cập trực tiếp. Nếu kiểu được khai báo `public`, trình biên dịch Java có thể vẫn cho phép import.
-2. **Quy tắc kiến trúc Spring Modulith:** dù kiểu nội bộ có thể truy cập ở mức Java, Spring Modulith vẫn mô hình hóa package con là nội bộ và có thể phát hiện module khác phụ thuộc vào package đó khi kiểm chứng kiến trúc.
+1. **Java language:** if the internal type has package-private visibility, code in another package cannot access it directly. If the type is declared `public`, the Java compiler may still allow the import.
+2. **Spring Modulith architectural rules:** even when an internal type is accessible at the Java level, Spring Modulith still models the sub-package as internal and can detect another module depending on that package during architectural verification.
 
-Do đó, chỉ dùng modifier `public` hoặc `private` chưa đủ để mô tả toàn bộ ranh giới module. Java kiểm soát khả năng truy cập ở cấp ngôn ngữ; Spring Modulith kiểm tra quan hệ phụ thuộc ở cấp kiến trúc ứng dụng.
+Therefore, using `public` or `private` modifiers alone is not enough to express full module boundaries. Java controls accessibility at the language level; Spring Modulith checks dependency relationships at the application architecture level.
 
-## 5. Kiểm chứng ranh giới internal package
+## 5. Verifying internal package boundaries
 
-Có thể tạo một bài kiểm tra kiến trúc để xác minh cấu trúc module:
+You can create an architectural test to verify the module structure:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -183,31 +183,31 @@ class ModularityTests {
 }
 ~~~
 
-Khi chạy, `verify()` kiểm tra mô hình application module, trong đó có những phụ thuộc vi phạm ranh giới nội bộ và các quy tắc phụ thuộc được khai báo. Nếu module `shipping` tham chiếu trực tiếp đến kiểu trong `order.internal`, kiểm tra kiến trúc có thể báo lỗi.
+When run, `verify()` checks the application module model, including dependencies that violate internal boundaries and declared dependency rules. If the `shipping` module directly references a type in `order.internal`, architectural verification can report an error.
 
-Nên đặt bài kiểm tra này trong bộ test chạy thường xuyên và trên CI. Nhờ vậy, một thay đổi vô tình tạo phụ thuộc vào internal package sẽ được phát hiện khi thay đổi được kiểm tra, thay vì chỉ xuất hiện thành vấn đề khi một nhóm khác refactor module.
+This test should be placed in the test suite run regularly and on CI. That way, an accidental change creating a dependency on an internal package is caught when the change is tested, rather than surfacing as a problem only when another team refactors the module.
 
-Khi gặp lỗi, hãy xem lại nhu cầu thực sự của module sử dụng:
+When an error occurs, review the actual need of the consuming module:
 
-- Nếu nó cần một hành vi nghiệp vụ, hãy đưa hành vi đó ra hợp đồng công khai phù hợp.
-- Nếu nó cần một dữ liệu kết quả, hãy cung cấp kiểu dữ liệu ổn định trong API của module.
-- Nếu nhiều module cần một hợp đồng chuyên biệt, cân nhắc tạo named interface.
-- Nếu phụ thuộc là không cần thiết, bỏ tham chiếu trực tiếp và để module sở hữu tự xử lý chi tiết của nó.
+- If it needs a business behavior, expose that behavior on an appropriate public contract.
+- If it needs result data, provide a stable data type in the module's API.
+- If multiple modules need a specialized contract, consider creating a named interface.
+- If the dependency is unnecessary, remove the direct reference and let the owning module handle its own details.
 
-## 6. Khi nào nên công khai một package con?
+## 6. When should a sub-package be exposed?
 
-Không phải mọi package con đều phải luôn bị đóng. Có trường hợp một module cần công khai một nhóm hợp đồng chuyên biệt mà không muốn đưa tất cả vào package gốc. Spring Modulith hỗ trợ named interface để thể hiện chủ đích đó.
+Not every sub-package must stay closed forever. There are cases where a module needs to expose a group of specialized contracts without putting everything into the root package. Spring Modulith supports named interfaces to express that intent.
 
-Ví dụ, module đơn hàng cung cấp một hợp đồng tích hợp cho các module khác:
+For example, the order module provides an integration contract for other modules:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("integration")
 package com.acme.shop.order.integration;
 ~~~
 
-Các kiểu được đặt trong package `com.acme.shop.order.integration` giờ thuộc named interface có tên `integration`. Module khác có thể phụ thuộc vào giao diện này theo quy tắc được khai báo.
+Types placed in the `com.acme.shop.order.integration` package now belong to the named interface called `integration`. Other modules can depend on this interface according to declared rules.
 
-Ở phía module sử dụng, nếu muốn giới hạn các phụ thuộc được phép, có thể khai báo trên package gốc của module đó:
+On the consuming module side, if you want to restrict allowed dependencies, you can declare it on that module's root package:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -216,23 +216,23 @@ Các kiểu được đặt trong package `com.acme.shop.order.integration` gi�
 package com.acme.shop.shipping;
 ~~~
 
-Cú pháp `order::integration` chỉ named interface `integration` của module `order`. Tên module và tên giao diện phải khớp với mô hình thực tế của ứng dụng.
+The syntax `order::integration` refers to the `integration` named interface of the `order` module. The module name and interface name must match the application's actual model.
 
-Hãy công khai package con khi nó thực sự là một hợp đồng dành cho bên sử dụng, có ý nghĩa ổn định và có chủ sở hữu rõ ràng. Đừng đánh dấu một package là named interface chỉ để làm cho lỗi phụ thuộc biến mất. Việc công khai làm tăng bề mặt API mà module phải duy trì.
+Expose a sub-package when it genuinely serves as a contract for consumers, has stable semantics, and has clear ownership. Do not mark a package as a named interface just to make a dependency error disappear. Exposing it increases the API surface that the module must maintain.
 
-## 7. Internal package không phải ranh giới bảo mật hay tiến trình riêng
+## 7. An internal package is not a security boundary or separate process
 
-Cần hiểu đúng giới hạn của cơ chế này:
+It is important to understand the limits of this mechanism:
 
-- Internal package là quy ước và ranh giới kiến trúc ở cấp package; nó không phải sandbox bảo mật.
-- Spring Modulith không tự ngăn mọi truy cập bằng reflection hoặc mọi thao tác ở runtime.
-- Các module vẫn có thể cùng chạy trong một tiến trình Spring Boot và dùng chung môi trường triển khai.
-- `verify()` kiểm tra các quy tắc mà mô hình kiến trúc biểu diễn; nó không thay thế phân tích nghiệp vụ hay thiết kế API tốt.
+- An internal package is a package-level architectural convention and boundary; it is not a security sandbox.
+- Spring Modulith does not automatically prevent all reflection access or runtime operations.
+- Modules can still run together inside one Spring Boot process and share a deployment environment.
+- `verify()` checks the rules represented by the architectural model; it does not replace business analysis or good API design.
 
-Vì vậy, internal package giúp kiểm soát sự phụ thuộc trong mã nguồn và giữ quyền sở hữu triển khai cho module. Nếu hệ thống cần cách ly bảo mật hoặc triển khai độc lập, đó là yêu cầu kiến trúc khác cần được giải quyết bằng cơ chế phù hợp.
+Thus, internal packages help control dependencies in source code and preserve implementation ownership for modules. If the system requires security isolation or independent deployment, those are different architectural requirements that must be addressed with appropriate mechanisms.
 
-## Ghi nhớ
+## Key takeaways
 
-Trong Spring Modulith, package gốc của application module là giao diện mặc định; các package con là nội bộ trừ khi được công khai có chủ đích bằng named interface. Đặt repository, entity, mapper và lớp triển khai trong internal package giúp module giữ quyền kiểm soát chi tiết bên trong, còn module khác chỉ phụ thuộc vào hợp đồng ổn định.
+In Spring Modulith, an application module's root package is the default interface; sub-packages are internal unless intentionally exposed via a named interface. Placing repositories, entities, mappers, and implementation classes in internal packages helps a module maintain control over its internal details, while other modules depend only on stable contracts.
 
-Tên `internal` giúp người đọc nhận ra ý định, nhưng ranh giới thực tế đến từ mô hình package và việc kiểm chứng bằng `ApplicationModules.verify()`. Khi thiết kế một module, hãy tự hỏi: module khác thực sự cần gọi hành vi nào, cần nhận dữ liệu nào, và phần nào nên tiếp tục là chi tiết triển khai do module sở hữu?
+The name `internal` helps readers recognize the intent, but the real boundary comes from the package model and verification via `ApplicationModules.verify()`. When designing a module, ask yourself: which behaviors do other modules truly need to invoke, which data do they need to receive, and which parts should remain implementation details owned by the module?

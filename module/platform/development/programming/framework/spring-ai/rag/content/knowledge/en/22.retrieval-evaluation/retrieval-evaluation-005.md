@@ -1,19 +1,19 @@
-# So sánh splitter, embedding, topK và ngưỡng trên cùng tập câu hỏi
+# Comparing Splitters, Embeddings, topK, and Thresholds on the Same Question Set
 
-Trong ứng dụng **SPRING_AI_RAG**, chất lượng truy xuất chịu ảnh hưởng đồng thời của cách chia tài liệu, mô hình embedding, số lượng kết quả lấy về và ngưỡng tương đồng. Một splitter tốt có thể giữ trọn đoạn bằng chứng nhưng tạo quá nhiều chunk; một embedding model có thể hiểu ngữ nghĩa tiếng Việt tốt nhưng chi phí cao; topK lớn có thể tăng recall nhưng đưa thêm nhiễu vào context; threshold cao có thể loại kết quả yếu nhưng cũng làm mất bằng chứng cần thiết.
+In a **SPRING_AI_RAG** application, retrieval quality is simultaneously shaped by document splitting, the embedding model, the number of results fetched, and the similarity threshold. A good splitter can preserve complete evidence passages yet create too many chunks; an embedding model may understand Vietnamese semantics well yet carry high cost; a large `topK` can boost recall yet inject noise into the context; a high threshold can filter out weak matches yet drop necessary evidence.
 
-Muốn chọn cấu hình phù hợp, cần chạy các phương án trên **cùng một snapshot dữ liệu và cùng một tập câu hỏi có nhãn**, thay đổi có kiểm soát từng yếu tố, ghi lại chất lượng lẫn chi phí. Không thể kết luận một cấu hình tốt hơn chỉ vì vài câu hỏi thử nghiệm cho kết quả có vẻ thuyết phục. Bài này xây dựng quy trình benchmark retrieval có thể lặp lại với Spring AI, từ chuẩn bị gold set, thiết kế ma trận thí nghiệm, cấu hình `TokenTextSplitter`, `EmbeddingModel`, `SearchRequest` đến phân tích metric và lựa chọn cấu hình cuối.
+To pick the right configuration, you must run alternatives on **the same data snapshot and the same labeled question set**, varying one factor in a controlled manner and recording both quality and cost. You cannot conclude one configuration is better merely because a few test queries produce convincing-looking results. This lesson builds a repeatable retrieval benchmark workflow with Spring AI, from preparing the gold set, designing the experiment matrix, and configuring `TokenTextSplitter`, `EmbeddingModel`, and `SearchRequest`, to analyzing metrics and selecting the final configuration.
 
-## 1. Mục tiêu và phạm vi đánh giá
+## 1. Evaluation Goals and Scope
 
-Thí nghiệm cần trả lời bốn nhóm câu hỏi:
+The experiment needs to answer four groups of questions:
 
-1. **Splitter**: chia theo cấu trúc, đoạn, câu hay token; chunk size và overlap nào giữ được bằng chứng tốt mà không làm index phình quá lớn?
-2. **Embedding**: model nào tìm đúng tài liệu nhất trên ngôn ngữ và miền dữ liệu thực tế; chất lượng tăng thêm có xứng với latency, giới hạn token và chi phí không?
-3. **TopK**: cần lấy bao nhiêu chunk để tìm đủ bằng chứng và vẫn giữ context gọn?
-4. **Similarity threshold**: mức lọc nào loại được kết quả yếu mà không làm mất những đoạn cần thiết?
+1. **Splitter**: split by structure, paragraph, sentence, or token; which chunk size and overlap retain good evidence without bloating the index?
+2. **Embedding**: which model locates the right documents best across the actual language and data domain; is any quality gain worth the latency, token limits, and cost?
+3. **TopK**: how many chunks need to be fetched to find sufficient evidence while keeping the context compact?
+4. **Similarity threshold**: what filtering level eliminates weak matches without dropping essential passages?
 
-Đây là benchmark cho **retrieval**. Nếu đánh giá cả câu trả lời cuối, cần giữ cố định chat model, system prompt, query augmenter, reranker và ngân sách context để không nhầm tác động của generation với tác động của retrieval.
+This is a benchmark for **retrieval**. If evaluating final answers as well, hold the chat model, system prompt, query augmenter, reranker, and context budget fixed so you do not confuse generation effects with retrieval effects.
 
 ```mermaid
 flowchart TD
@@ -30,31 +30,31 @@ flowchart TD
     J --> K[Select on validation; confirm on holdout]
 ```
 
-## 2. Thiết kế tập câu hỏi đánh giá cố định
+## 2. Designing a Fixed Evaluation Question Set
 
-Tập câu hỏi là điểm tựa của toàn bộ phép so sánh. Mọi cấu hình phải chạy trên cùng query set, cùng metadata filter và cùng định nghĩa bằng chứng đúng. Nếu mỗi cấu hình dùng một bộ câu hỏi khác nhau, chênh lệch metric có thể đến từ độ khó của câu hỏi chứ không phải chất lượng splitter hay embedding.
+The question set is the anchor of the entire comparison. Every configuration must run on the exact same query set, metadata filters, and definition of correct evidence. If each configuration uses a different set of questions, metric differences may come from question difficulty rather than splitter or embedding quality.
 
-### Thành phần của một evaluation set
+### Components of an evaluation set
 
-Mỗi câu hỏi nên có tối thiểu:
+Each question should have at least:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `query_id` | ID ổn định của câu hỏi | `q-00042` |
-| `question` | Câu hỏi nguyên văn | “Khi API trả HTTP 429, client cần chờ bao lâu?” |
-| `relevant_sources` | Tài liệu có bằng chứng | `RUNBOOK-API-04` |
-| `gold_spans` | Vị trí đoạn bằng chứng trong tài liệu gốc | offset ký tự hoặc đoạn/page/section |
-| `expected_claims` | Mệnh đề cần được bằng chứng hỗ trợ | “Tôn trọng giá trị Retry-After” |
-| `scope` | Tenant, sản phẩm, môi trường, thời điểm | `production`, `tenant-42` |
-| `query_type` | Nhóm câu hỏi | factual, multi-hop, procedural, comparison |
-| `difficulty` | Mức độ khó đã gán nhãn | easy, medium, hard |
+| `query_id` | Stable ID of the question | `q-00042` |
+| `question` | Verbatim question | “When an API returns HTTP 429, how long must the client wait?” |
+| `relevant_sources` | Documents containing evidence | `RUNBOOK-API-04` |
+| `gold_spans` | Position of evidence spans in the source document | character offsets or paragraph/page/section |
+| `expected_claims` | Claims that must be supported by evidence | “Respect the Retry-After value” |
+| `scope` | Tenant, product, environment, time | `production`, `tenant-42` |
+| `query_type` | Question category | factual, multi-hop, procedural, comparison |
+| `difficulty` | Labeled difficulty level | easy, medium, hard |
 
-Ví dụ một bản ghi JSONL:
+Example of a JSONL record:
 
 ```json
 {
   "query_id": "q-00042",
-  "question": "Khi API trả HTTP 429, client cần chờ bao lâu trước khi thử lại?",
+  "question": "When an API returns HTTP 429, how long must the client wait before retrying?",
   "gold_spans": [
     {
       "document_id": "RUNBOOK-API-04",
@@ -65,7 +65,7 @@ Ví dụ một bản ghi JSONL:
     }
   ],
   "expected_claims": [
-    "Nếu response có Retry-After, client phải chờ theo giá trị header trước khi retry."
+    "If the response includes Retry-After, the client must wait according to the header value before retrying."
   ],
   "scope": {
     "environment": "production",
@@ -76,38 +76,38 @@ Ví dụ một bản ghi JSONL:
 }
 ```
 
-`start_char` và `end_char` là offset trong bản text chuẩn hóa của revision. Nếu nguồn là PDF, có thể lưu page, section path và offset trong trang thay cho offset toàn tài liệu. Điều quan trọng là mọi splitter đều có thể ánh xạ chunk về cùng vị trí nguồn.
+`start_char` and `end_char` are offsets within the normalized text of the revision. If the source is a PDF, you can store page, section path, and offset within the page instead of document-wide offsets. What matters is that every splitter can map chunks back to the same source positions.
 
-### Phân bố câu hỏi
+### Question distribution
 
-Không nên chỉ dùng câu hỏi đơn giản được viết lại từ heading. Hãy lấy mẫu từ truy vấn thực tế đã ẩn danh và bổ sung câu hỏi do chuyên gia tạo, gồm:
+Do not rely solely on simple questions rephrased from headings. Sample from anonymized production queries and supplement with expert-authored questions, including:
 
-- Hỏi một sự kiện hoặc định nghĩa cụ thể.
-- Hỏi quy trình có nhiều bước hoặc nhiều điều kiện.
-- Hỏi con số, thời hạn, phiên bản hoặc mã lỗi.
-- So sánh hai khái niệm hoặc hai cấu hình.
-- Câu hỏi tiếng Việt có thuật ngữ tiếng Anh, tên API hoặc code.
-- Câu hỏi cần kết hợp bằng chứng từ nhiều đoạn hoặc nhiều tài liệu.
-- Câu hỏi không có bằng chứng trong corpus để kiểm tra khả năng abstain.
-- Câu hỏi có phạm vi tenant, môi trường hoặc thời điểm hiệu lực.
+- Questions asking for a specific fact or definition.
+- Questions asking about a multi-step or multi-condition procedure.
+- Questions asking for numbers, deadlines, versions, or error codes.
+- Comparisons between two concepts or two configurations.
+- Vietnamese questions containing English terms, API names, or code.
+- Questions requiring combining evidence from multiple passages or documents.
+- Questions with no evidence in the corpus to test abstention capability.
+- Questions scoped by tenant, environment, or effective date.
 
-Chia tập theo nhóm truy vấn để báo cáo metric riêng. Một embedding model có thể tốt trên câu hỏi tiếng Anh nhưng yếu với câu hỏi tiếng Việt có dấu; điểm trung bình toàn bộ sẽ che khuất khác biệt này.
+Partition the set by query group to report metrics separately. An embedding model may perform well on English questions while struggling on accented Vietnamese questions; an overall average will hide this difference.
 
-### Tránh leakage và bias từ câu hỏi tổng hợp
+### Avoiding leakage and bias from synthetic questions
 
-Có thể dùng LLM tạo câu hỏi từ tài liệu để mở rộng evaluation set, nhưng câu hỏi sinh từ chính chunk thường dùng lại từ ngữ của chunk, khiến retrieval dễ hơn truy vấn thực tế. Cần chuyên gia review, loại câu hỏi trùng, thêm câu hỏi từ log thực tế đã ẩn danh và giữ một tập holdout không dùng để tuning.
+You can use an LLM to generate questions from documents to expand the evaluation set, but questions generated directly from a chunk often reuse the chunk's exact wording, making retrieval easier than real queries. Require expert review, remove duplicates, add queries from anonymized production logs, and keep a holdout set unused during tuning.
 
-Nên tách:
+Separate into:
 
-- **Development set**: dùng kiểm tra pipeline và sửa lỗi dữ liệu.
-- **Validation set**: dùng so sánh splitter, embedding, topK và threshold để chọn cấu hình.
-- **Holdout test set**: chỉ chạy sau khi đã chọn cấu hình, nhằm ước lượng chất lượng trên câu hỏi chưa dùng để tuning.
+- **Development set**: used to verify the pipeline and fix data issues.
+- **Validation set**: used to compare splitters, embeddings, `topK`, and thresholds to select configurations.
+- **Holdout test set**: run only after selecting a configuration, to estimate quality on unseen tuning questions.
 
-## 3. Gắn nhãn bằng chứng theo nguồn, không theo chunk ID
+## 3. Labeling Evidence by Source, Not by Chunk ID
 
-Đây là nguyên tắc quan trọng nhất khi so sánh splitter. Mỗi splitter tạo ra chunk ID và ranh giới khác nhau. Nếu gold set chỉ lưu `chunk_id`, cấu hình splitter mới sẽ không có cùng ID để so sánh; hoặc một splitter tạo ba chunk nhỏ quanh bằng chứng sẽ bị tính ba lần trong khi splitter khác chỉ tạo một chunk lớn.
+This is the most important rule when comparing splitters. Every splitter produces different chunk IDs and boundaries. If the gold set stores only `chunk_id`, a new splitter configuration will not share the same IDs for comparison; or a splitter that creates three small chunks around the evidence will be counted three times while another splitter creates one large chunk.
 
-Hãy lưu gold evidence ở cấp **source document + revision + span**. Mỗi chunk khi ingest cần giữ metadata cho phép ánh xạ về vùng nguồn:
+Store gold evidence at the **source document + revision + span** level. When ingested, each chunk must retain metadata allowing it to map back to the source region:
 
 ```text
 source_document_id = RUNBOOK-API-04
@@ -117,66 +117,66 @@ source_end_char = 2300
 chunk_id = RUNBOOK-API-04:v3:chunk-0012
 ```
 
-Khi đánh giá một chunk, kiểm tra nó có chứa hoặc bao phủ vùng bằng chứng được gán nhãn hay không. Với chunk bị chia ở ranh giới, có thể tính coverage bằng hợp các khoảng nguồn của những chunk đã retrieve, thay vì yêu cầu một chunk đơn lẻ phải chứa toàn bộ span. Quy tắc overlap tối thiểu hoặc coverage threshold phải được định nghĩa trước khi chạy benchmark.
+When evaluating a chunk, check whether it contains or covers the labeled evidence region. For chunks split across a boundary, you can compute coverage using the union of source intervals of retrieved chunks instead of requiring a single chunk to contain the entire span. Minimum overlap rules or coverage thresholds must be defined before running the benchmark.
 
-Ví dụ, gold span `[1000, 1200)` có thể được bao phủ bởi hai chunk `[900, 1100)` và `[1080, 1300)`. Nếu cả hai chunk xuất hiện trong context, hợp khoảng của chúng bao phủ toàn bộ bằng chứng. Nhưng nếu chỉ có chunk đầu, context mới bao phủ 100/200 ký tự; chưa thể xem là đã tìm đủ span.
+For example, gold span `[1000, 1200)` may be covered by two chunks `[900, 1100)` and `[1080, 1300)`. If both chunks appear in the context, the union of their intervals covers the entire evidence. However, if only the first chunk appears, the context covers only 100/200 characters; it cannot yet be considered a full span hit.
 
-Các offset này là dữ liệu benchmark cần được giữ trong quá trình transform. Không giả định `TokenTextSplitter` tự sinh `source_start_char` và `source_end_char`; nếu cần đánh giá theo span, hãy dùng transformer có theo dõi vị trí nguồn hoặc bổ sung bước ánh xạ chunk về tài liệu gốc.
+These offsets are benchmark data that must be preserved during transformations. Do not assume `TokenTextSplitter` generates `source_start_char` and `source_end_char` automatically; if span-based evaluation is needed, use a transformer that tracks source positions or add a step mapping chunks back to the original document.
 
-### Đo reachability trước retrieval
+### Measuring reachability before retrieval
 
-Với mỗi splitter, kiểm tra toàn bộ chunk set có chunk hoặc hợp chunk nào bao phủ gold span hay không. Nếu bằng chứng đã bị parser loại bỏ, bị cắt ở bước chunking hoặc không còn ánh xạ được, truy vấn đó là **unreachable** đối với splitter đó. Không được tính lỗi này như một miss do embedding hoặc topK.
+For each splitter, check across the entire chunk set whether any chunk or union of chunks covers the gold span. If evidence was stripped by the parser, cut off during chunking, or is no longer mappable, that query is **unreachable** for that splitter. Do not count this failure as an embedding or `topK` miss.
 
-Báo cáo `Reachability` riêng:
+Report `Reachability` separately:
 
 \[
-Reachability = \frac{\text{số gold span có thể được bao phủ bởi chunk set}}{\text{tổng số gold span}}
+Reachability = \frac{\text{number of gold spans coverable by the chunk set}}{\text{total number of gold spans}}
 \]
 
-Reachability thấp chỉ ra vấn đề ở extraction/splitting. Retrieval metric chỉ có ý nghĩa khi bằng chứng tồn tại trong index.
+Low reachability points to extraction or splitting problems. Retrieval metrics are only meaningful when the evidence exists in the index.
 
-## 4. Cố định các yếu tố ngoài thí nghiệm
+## 4. Fixing Variables Outside the Experiment
 
-Trước khi chạy, chụp snapshot và ghi lại các điều kiện phải giữ nguyên:
+Before running, take a snapshot and document the conditions that must remain invariant:
 
-| Yếu tố | Cách cố định |
+| Factor | How to Fix It |
 | --- | --- |
-| Corpus | Cùng danh sách tài liệu, revision, trạng thái và checksum |
-| Reader/parser | Cùng parser, OCR, chuẩn hóa Unicode, xử lý bảng và code |
-| Metadata | Cùng source ID, revision, tenant, ACL, page và heading path |
-| Query set | Cùng `query_id`, câu hỏi và scope |
-| Gold labels | Cùng source spans và relevance grade |
-| Retrieval filter | Cùng tenant/ACL/status/effective-time policy |
-| Vector database | Cùng loại backend, version, index algorithm và cấu hình ANN |
-| Distance metric | Cùng metric trong nhóm thí nghiệm; ghi rõ khi không thể dùng chung |
-| Query rewriting | Tắt hoặc cố định transformer/expander và prompt |
-| Reranker | Tắt trong retrieval-only benchmark hoặc cố định model/version |
-| Generation | Cố định chat model, prompt và context budget nếu đánh giá end-to-end |
+| Corpus | Same document list, revisions, statuses, and checksums |
+| Reader/parser | Same parser, OCR, Unicode normalization, table and code handling |
+| Metadata | Same source ID, revision, tenant, ACL, page, and heading path |
+| Query set | Same `query_id`, questions, and scopes |
+| Gold labels | Same source spans and relevance grades |
+| Retrieval filter | Same tenant/ACL/status/effective-time policy |
+| Vector database | Same backend type, version, index algorithm, and ANN settings |
+| Distance metric | Same metric within an experiment group; note explicitly when incompatible |
+| Query rewriting | Disabled or fixed transformer/expander and prompt |
+| Reranker | Disabled in retrieval-only benchmarks or fixed model/version |
+| Generation | Fixed chat model, prompt, and context budget if evaluating end-to-end |
 
-Không thay parser, splitter và embedding cùng lúc rồi kết luận yếu tố nào làm kết quả tăng. Cần có baseline và các lượt thí nghiệm tách biến.
+Do not change the parser, splitter, and embedding simultaneously and then try to conclude which factor improved results. Establish a baseline and run controlled single-variable experiments.
 
-## 5. So sánh splitter
+## 5. Comparing Splitters
 
-Splitter quyết định đơn vị nội dung được embed và retrieve. Chunk quá nhỏ có thể mất định nghĩa hoặc điều kiện; chunk quá lớn có thể chứa nhiều chủ đề và làm giảm độ chính xác; overlap có thể giữ trọn câu ở ranh giới nhưng làm tăng số chunk và chi phí lưu trữ.
+The splitter determines the content unit that gets embedded and retrieved. Chunks that are too small can lose definitions or conditions; chunks that are too large can mix multiple topics and lower precision; overlap can preserve sentences across boundaries at the cost of more chunks and higher storage.
 
-### Các nhóm splitter nên thử
+### Splitter groups to test
 
-| Chiến lược | Cách chia | Điểm mạnh | Rủi ro |
+| Strategy | Splitting Method | Strengths | Risks |
 | --- | --- | --- | --- |
-| Fixed token | Cắt theo số token | Dễ kiểm soát kích thước và context | Có thể cắt ngang câu, bảng hoặc bước quy trình |
-| Token + punctuation | Cắt theo token, tìm ranh giới dấu câu phù hợp | Giữ câu tự nhiên tốt hơn trong nhiều văn bản | Không hiểu cấu trúc heading hoặc ngữ nghĩa tài liệu |
-| Sentence-based | Gom số câu vào mỗi chunk | Giữ câu trọn vẹn | Câu rất dài hoặc tài liệu dạng bảng/code khó xử lý |
-| Paragraph-based | Dùng đoạn văn làm đơn vị | Giữ mạch trình bày | Đoạn quá dài hoặc quá ngắn không đồng đều |
-| Structure-aware | Chia theo heading, section, bảng, method hoặc block | Bảo toàn cấu trúc và heading path | Cần parser và logic riêng theo loại tài liệu |
-| Semantic splitting | Chia khi chủ đề/ngữ nghĩa thay đổi | Có thể giữ các ý liên quan trong cùng chunk | Tốn bước phân tích, kết quả có thể khó lặp lại |
+| Fixed token | Split by token count | Easy to control size and context | Can slice across sentences, tables, or procedure steps |
+| Token + punctuation | Split by token, align to suitable punctuation boundaries | Better preserves natural sentences in many texts | Lacks awareness of heading structure or document semantics |
+| Sentence-based | Group a number of sentences per chunk | Keeps sentences intact | Very long sentences or tables/code are hard to handle |
+| Paragraph-based | Use paragraphs as units | Preserves flow of exposition | Paragraphs that are too long or too short are uneven |
+| Structure-aware | Split by heading, section, table, method, or block | Preserves structure and heading paths | Requires custom parsers and logic per document type |
+| Semantic splitting | Split when topic/semantics shift | Can keep related ideas in one chunk | Extra analysis step; results can be hard to reproduce |
 
-Spring AI cung cấp `TextSplitter` và `TokenTextSplitter` trong ETL pipeline. Các chiến lược sentence, paragraph, structure-aware hoặc semantic có thể được triển khai như `DocumentTransformer` tùy theo nguồn dữ liệu; không nên mặc định rằng mọi chiến lược trong bảng đều là class dựng sẵn của Spring AI. [Spring AI ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
+Spring AI provides `TextSplitter` and `TokenTextSplitter` in its ETL pipeline. Sentence, paragraph, structure-aware, or semantic strategies can be implemented as a `DocumentTransformer` depending on the data source; do not assume every strategy in the table is a built-in Spring AI class. [Spring AI ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 
-### TokenTextSplitter trong Spring AI
+### TokenTextSplitter in Spring AI
 
-`TokenTextSplitter` chia văn bản theo token và có thể điều chỉnh chunk size, overlap, minimum chunk length và punctuation marks. Trong Spring AI 2.1.0, các giá trị mặc định được tài liệu hóa gồm chunk size 800 token, overlap 0, minimum chunk size 350 ký tự, minimum chunk length to embed 5, maximum 10.000 chunk, giữ separator và dùng `CL100K_BASE` làm encoding mặc định.
+`TokenTextSplitter` splits text by tokens and allows configuring chunk size, overlap, minimum chunk length, and punctuation marks. In Spring AI 2.1.0, documented defaults include chunk size 800 tokens, overlap 0, minimum chunk size 350 characters, minimum chunk length to embed 5, maximum 10,000 chunks, keeping separators, and using `CL100K_BASE` as the default encoding.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
@@ -192,78 +192,78 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunks = splitter.apply(sourceDocuments);
 ```
 
-Overlap phải nhỏ hơn chunk size. Nó được tính vào kích thước chunk, làm cho các token ở cuối chunk trước lặp lại ở đầu chunk sau. Điều này giúp giữ câu hoặc điều kiện gần ranh giới, nhưng nội dung lặp cũng được embed và lưu nhiều lần, làm tăng dung lượng index và chi phí. [Spring AI TokenTextSplitter](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
+Overlap must be smaller than chunk size. It counts toward chunk size, repeating trailing tokens of the previous chunk at the start of the next chunk. This helps preserve sentences or conditions near boundaries, but repeated content is embedded and stored multiple times, increasing index size and cost. [Spring AI TokenTextSplitter](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 
-### Ma trận thử splitter
+### Splitter test matrix
 
-Nên thử nhiều kích thước và overlap, ví dụ:
+Test multiple sizes and overlaps, for example:
 
-| Nhóm | Chunk size | Overlap | Mục đích |
+| Group | Chunk size | Overlap | Purpose |
 | --- | ---: | ---: | --- |
-| S1 | 300 | 0 | Chunk nhỏ, tăng độ tập trung |
-| S2 | 500 | 0 | Chunk trung bình, không overlap |
-| S3 | 800 | 0 | Baseline theo mặc định Spring AI |
-| S4 | 500 | 50 | Đo lợi ích overlap vừa phải |
-| S5 | 800 | 100 | Đo overlap trên chunk lớn |
-| S6 | Theo section | 0 hoặc theo ranh giới | Baseline structure-aware |
+| S1 | 300 | 0 | Small chunks, higher focus |
+| S2 | 500 | 0 | Medium chunks, no overlap |
+| S3 | 800 | 0 | Baseline matching Spring AI defaults |
+| S4 | 500 | 50 | Measure benefit of moderate overlap |
+| S5 | 800 | 100 | Measure overlap on large chunks |
+| S6 | By section | 0 or boundary-aligned | Structure-aware baseline |
 
-Các số trên là cấu hình thử nghiệm, không phải khuyến nghị cố định. Nếu dữ liệu chủ yếu là code, bảng hoặc policy có heading, hãy thêm splitter chuyên biệt và giữ nguyên cách parse nguồn giữa các cấu hình.
+These numbers are experimental configurations, not fixed recommendations. If your data consists mostly of code, tables, or heading-heavy policies, add specialized splitters while keeping source parsing constant across configurations.
 
-### Chỉ số riêng cho splitter
+### Splitter-specific metrics
 
-Ngoài Recall@K và Precision@K, cần ghi:
+Beyond Recall@K and Precision@K, record:
 
-- Reachability của gold spans.
-- Số chunk trên mỗi tài liệu và tổng số chunk.
-- Phân phối token/character của chunk: p50, p90, p95, min và max.
-- Tỷ lệ chunk quá ngắn, rỗng hoặc bị loại.
-- Tỷ lệ chunk chứa nhiều heading/chủ đề không liên quan.
-- Số chunk trùng nội dung do overlap.
-- Tổng token phải embed, thời gian ingest và kích thước index.
+- Reachability of gold spans.
+- Chunks per document and total chunk count.
+- Chunk token/character distribution: p50, p90, p95, min, and max.
+- Proportion of chunks that are too short, empty, or dropped.
+- Proportion of chunks spanning multiple unrelated headings/topics.
+- Duplicate content across chunks due to overlap.
+- Total tokens to embed, ingestion time, and index size.
 
-Một splitter tăng Recall@10 một chút nhưng làm số chunk tăng gấp đôi có thể không phải lựa chọn tốt nếu chi phí embedding, lưu trữ và truy vấn vượt ngân sách.
+A splitter that nudges Recall@10 up slightly while doubling chunk count may not be a good choice if embedding, storage, and query costs exceed the budget.
 
-## 6. So sánh embedding model
+## 6. Comparing Embedding Models
 
-Embedding model chuyển query và nội dung chunk thành vector để so sánh trong không gian ngữ nghĩa. Khi thay model, cần re-embed toàn bộ chunk set của cấu hình splitter tương ứng và dùng cùng model/không gian embedding ở phía query.
+An embedding model turns queries and chunk content into vectors for comparison in semantic space. When changing models, re-embed the entire chunk set of the corresponding splitter configuration and use the exact same model/embedding space on the query side.
 
-### Những thuộc tính phải ghi lại
+### Attributes that must be recorded
 
-| Thuộc tính | Vì sao quan trọng |
+| Attribute | Why It Matters |
 | --- | --- |
-| Provider và model ID | Model cùng tên gần giống có thể là revision khác |
-| Model version hoặc deployment revision | Đảm bảo lần chạy có thể lặp lại |
-| Vector dimension | Phải khớp schema index |
-| Similarity/distance metric | Score và thứ tự có thể thay đổi theo metric |
-| Ngôn ngữ hỗ trợ | Cần đo riêng tiếng Việt, tiếng Anh và câu trộn thuật ngữ |
-| Query/document task type | Một số provider có cấu hình đầu vào riêng cho query và document |
-| Prefix/instruction | Prefix khác nhau có thể tạo embedding khác nhau |
-| Token limit và truncation | Chunk quá dài có thể bị từ chối hoặc cắt ngầm |
-| Latency, batch size, rate limit | Ảnh hưởng thời gian ingest và chi phí vận hành |
-| Dimension reduction | Có thể giảm lưu trữ nhưng ảnh hưởng chất lượng |
+| Provider and model ID | Similarly named models may be different revisions |
+| Model version or deployment revision | Ensures reproducible runs |
+| Vector dimension | Must match index schema |
+| Similarity/distance metric | Scores and rankings can change with the metric |
+| Supported languages | Measure Vietnamese, English, and mixed-term queries separately |
+| Query/document task type | Some providers configure separate inputs for queries and documents |
+| Prefix/instruction | Different prefixes can produce different embeddings |
+| Token limit and truncation | Oversized chunks may be rejected or silently truncated |
+| Latency, batch size, rate limit | Affects ingestion time and operating costs |
+| Dimension reduction | Can save storage yet impact quality |
 
-`EmbeddingModel` của Spring AI cung cấp `embed(...)`, `embed(Document)` và `dimensions()`. Mỗi model tạo ra vector space riêng; hai model có cùng số chiều vẫn không có nghĩa vector của chúng tương thích. Nếu ghi chunk bằng model A nhưng embed query bằng model B, kết quả có thể trông hợp lệ nhưng vô nghĩa về ngữ nghĩa. Tạo index riêng cho từng model/configuration và không trộn vector giữa các model. [Spring AI Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html) · [Spring AI Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+Spring AI's `EmbeddingModel` provides `embed(...)`, `embed(Document)`, and `dimensions()`. Each model creates its own vector space; two models sharing the same dimensionality does not mean their vectors are compatible. If you write chunks with model A and embed queries with model B, results may look valid yet be semantically meaningless. Create a separate index per model/configuration and never mix vectors across models. [Spring AI Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html) · [Spring AI Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 
-### Query embedding và document embedding
+### Query embedding and document embedding
 
-Một số model có task type hoặc instruction khác nhau cho document và query. Ví dụ, tài liệu có thể được embed với task `RETRIEVAL_DOCUMENT`, còn câu hỏi dùng `RETRIEVAL_QUERY`. Cần dùng đúng cặp cấu hình theo hướng dẫn provider; không tự ý dùng cùng một prefix cho cả hai phía nếu model yêu cầu tách biệt.
+Some models use different task types or instructions for documents versus queries. For instance, documents may be embedded with task `RETRIEVAL_DOCUMENT`, while queries use `RETRIEVAL_QUERY`. Use the matching configuration pair per provider documentation; do not blindly apply the same prefix to both sides if the model requires separation.
 
-Với mỗi embedding candidate, hãy ghi:
+For each embedding candidate, record:
 
-- model và revision;
-- dimension thực tế;
+- model and revision;
+- actual dimensions;
 - task type/document instruction;
 - query instruction;
-- normalization và distance metric;
-- giới hạn token và chính sách truncation.
+- normalization and distance metric;
+- token limits and truncation policy.
 
-Không so sánh raw similarity score giữa các model như thể chúng cùng thang đo. So sánh kết quả xếp hạng và metric trên gold set; threshold phải được hiệu chuẩn riêng cho từng model.
+Do not compare raw similarity scores across models as if they share the same scale. Compare rankings and metrics on the gold set; thresholds must be calibrated independently for each model.
 
-## 7. So sánh topK và similarity threshold
+## 7. Comparing topK and Similarity Threshold
 
-Spring AI `SearchRequest` cung cấp `topK` và `similarityThreshold`. `topK` là số kết quả gần nhất tối đa cần lấy; `similarityThreshold` là ngưỡng điểm tương đồng tối thiểu để giữ kết quả. `SearchRequest` mặc định dùng `topK = 4` và threshold `0.0`; threshold 0 chấp nhận mọi score, còn 1.0 yêu cầu match chính xác theo thang similarity của API.
+Spring AI `SearchRequest` provides `topK` and `similarityThreshold`. `topK` is the maximum number of nearest results to retrieve; `similarityThreshold` is the minimum similarity score required to keep a result. `SearchRequest` defaults to `topK = 4` and threshold `0.0`; threshold 0 accepts all scores, while 1.0 requires an exact match on the API's similarity scale.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.ai.rag.Query;
@@ -279,69 +279,69 @@ VectorStoreDocumentRetriever retriever = VectorStoreDocumentRetriever.builder()
 List<Document> results = retriever.retrieve(new Query(question));
 ```
 
-`VectorStoreDocumentRetriever` hỗ trợ topK, threshold và metadata filter. Ngưỡng trong Spring AI `SearchRequest.Builder` được mô tả là bước lọc hậu xử lý phía client; do đó, nếu backend trả về K ứng viên rồi threshold loại một số ứng viên, kết quả cuối có thể ít hơn K. Không giả định hệ thống tự tìm bù ứng viên ở hạng K+1. Hãy xác minh semantics của adapter/backend đang dùng và ghi lại số kết quả thực tế. [VectorStoreDocumentRetriever API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/search/VectorStoreDocumentRetriever.html) · [SearchRequest.Builder API](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/vectorstore/SearchRequest.Builder.html)
+`VectorStoreDocumentRetriever` supports `topK`, threshold, and metadata filters. Thresholding in Spring AI `SearchRequest.Builder` is documented as a client-side post-processing step; thus, if the backend returns K candidates and the threshold filters some out, the final count can be fewer than K. Do not assume the system backfills candidates from rank K+1. Verify the semantics of your adapter/backend and record actual result counts. [VectorStoreDocumentRetriever API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/search/VectorStoreDocumentRetriever.html) · [SearchRequest.Builder API](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/vectorstore/SearchRequest.Builder.html)
 
-### TopK ảnh hưởng thế nào?
+### How does topK affect results?
 
-- K nhỏ: context gọn và ít nhiễu, nhưng có thể bỏ lỡ bằng chứng nằm sâu hơn.
-- K lớn: tăng cơ hội tìm đủ bằng chứng, nhưng có thể thêm chunk trùng hoặc không liên quan, tăng token và latency.
-- K nên được đánh giá theo nhiều giá trị, không chọn chỉ dựa trên một câu hỏi.
+- Small K: compact context and less noise, but may miss deeper evidence.
+- Large K: increases chances of finding enough evidence, but may add duplicate or irrelevant chunks, raising tokens and latency.
+- K should be evaluated across multiple values, never picked from a single query.
 
-### Threshold ảnh hưởng thế nào?
+### How does threshold affect results?
 
-- Threshold thấp: giữ nhiều ứng viên, tăng recall tiềm năng nhưng precision có thể giảm.
-- Threshold cao: loại kết quả yếu, có thể tăng precision nhưng giảm recall và làm underfill.
-- Threshold có ý nghĩa khác nhau theo embedding model, metric, backend và adapter; không dùng chung một giá trị cho tất cả cấu hình.
+- Low threshold: retains more candidates, raising potential recall while precision may drop.
+- High threshold: removes weak matches, potentially boosting precision while lowering recall and causing underfill.
+- Thresholds mean different things across embedding models, metrics, backends, and adapters; do not reuse a single number across all configurations.
 
-### Ma trận thử topK và threshold
+### topK and threshold test matrix
 
-Ví dụ grid:
+Example grid:
 
-| Tham số | Giá trị thử |
+| Parameter | Tested Values |
 | --- | --- |
 | `topK` | 3, 5, 8, 10, 15, 20 |
 | `similarityThreshold` | 0.0, 0.50, 0.60, 0.70, 0.80, 0.90 |
 
-Chạy mọi cặp trong grid trên cùng query set cho từng cặp splitter–embedding đã chọn. Ghi số lượng kết quả trả về, số kết quả bị threshold loại và tỷ lệ truy vấn trả ít hơn K. Nếu cần tách tác động threshold khỏi topK một cách rõ ràng, có thể lấy candidate depth cố định lớn hơn K, áp dụng threshold, sau đó cắt còn K trong evaluation harness; đồng thời vẫn chạy một lượt bằng đúng semantics production để kiểm tra kết quả triển khai thực tế.
+Run every pair in the grid on the same query set for each chosen splitter–embedding pair. Record returned counts, counts filtered out by the threshold, and the rate of queries returning fewer than K results. If you need to cleanly isolate threshold impact from `topK`, fetch a fixed candidate depth larger than K, apply the threshold, and then slice to K in the evaluation harness; also run one pass using exact production semantics to verify real deployment behavior.
 
-## 8. Thiết kế thí nghiệm theo từng giai đoạn
+## 8. Designing Staged Experiments
 
-Nếu chạy mọi tổ hợp ngay từ đầu, số index và lượt embedding có thể tăng rất nhanh. Nên dùng quy trình nhiều giai đoạn.
+Running every combination upfront can cause index counts and embedding runs to explode quickly. Use a multi-stage workflow.
 
-### Giai đoạn A — Baseline
+### Stage A — Baseline
 
-Chọn một splitter đơn giản, một embedding model hiện tại, topK và threshold hiện tại. Chạy toàn bộ query set, lưu ranked results, metrics, latency, số chunk và chi phí. Đây là mốc so sánh.
+Select a simple splitter, a current embedding model, and current `topK` and threshold. Run the full query set, saving ranked results, metrics, latency, chunk counts, and cost. This serves as the comparison baseline.
 
-### Giai đoạn B — Splitter sweep
+### Stage B — Splitter sweep
 
-Giữ embedding model, vector backend, metric, query set, topK và threshold cố định. Tạo index riêng cho từng splitter và so sánh reachability, Recall@K, Precision@K, MRR, nDCG, chunk count và ingest cost.
+Hold the embedding model, vector backend, metric, query set, `topK`, and threshold fixed. Build a separate index per splitter and compare reachability, Recall@K, Precision@K, MRR, nDCG, chunk count, and ingestion cost.
 
-### Giai đoạn C — Embedding sweep
+### Stage C — Embedding sweep
 
-Giữ splitter được chọn, thay embedding model. Re-embed toàn bộ chunk set cho từng model, dùng index riêng và query embedding tương ứng. So sánh metric, chi phí embedding, latency, dimension và hiệu năng theo ngôn ngữ/query type.
+Hold the selected splitter fixed and vary the embedding model. Re-embed the entire chunk set for each model using a separate index and corresponding query embeddings. Compare metrics, embedding cost, latency, dimensions, and performance across languages/query types.
 
-### Giai đoạn D — TopK/threshold sweep
+### Stage D — TopK/threshold sweep
 
-Với từng cặp splitter–embedding có tiềm năng, chạy ma trận topK × threshold. So sánh chất lượng và độ dài context cuối, đặc biệt là tỷ lệ underfill và empty retrieval.
+For each promising splitter–embedding pair, run the `topK × threshold` matrix. Compare quality and final context length, especially underfill and empty retrieval rates.
 
-### Giai đoạn E — Interaction check
+### Stage E — Interaction check
 
-Các yếu tố có thể tương tác: splitter tốt với model A chưa chắc tốt với model B; threshold tốt ở topK=5 chưa chắc tốt ở topK=20. Lấy một số tổ hợp hàng đầu và chạy factorial nhỏ để xác nhận tương tác trước khi chốt.
+Factors can interact: a splitter that excels with model A may not excel with model B; a threshold that works at `topK=5` may not suit `topK=20`. Take top combinations and run a small factorial check to confirm interactions before finalizing.
 
 ```mermaid
 flowchart TD
-    A[Baseline] --> B[Splitter sweep: giữ embedding cố định]
-    B --> C[Chọn 2–3 splitter tốt]
-    C --> D[Embedding sweep: re-embed riêng từng model]
-    D --> E[Chọn cặp splitter–embedding]
+    A[Baseline] --> B[Splitter sweep: keep embedding fixed]
+    B --> C[Select 2–3 good splitters]
+    C --> D[Embedding sweep: re-embed per model separately]
+    D --> E[Select splitter–embedding pair]
     E --> F[Grid topK × threshold]
     F --> G[Interaction check]
     G --> H[Holdout confirmation]
 ```
 
-## 9. Ví dụ ma trận cấu hình benchmark
+## 9. Example Benchmark Configuration Matrix
 
-Một cấu hình thí nghiệm nên có ID và các tham số rõ ràng:
+An experiment configuration should have a clear ID and parameters:
 
 | Config ID | Splitter | Embedding | topK | Threshold |
 | --- | --- | --- | ---: | ---: |
@@ -354,11 +354,11 @@ Một cấu hình thí nghiệm nên có ID và các tham số rõ ràng:
 | `search-02` | token-500-50 | model-B-v2 | 10 | 0.60 |
 | `search-03` | token-500-50 | model-B-v2 | 10 | 0.75 |
 
-Mỗi lần chạy cần lưu thêm `corpus_snapshot`, `query_set_version`, `gold_label_version`, `vector_store_version`, `distance_metric`, `index_parameters`, `embedding_dimensions`, `timestamp` và mã nguồn benchmark.
+Each run should also record `corpus_snapshot`, `query_set_version`, `gold_label_version`, `vector_store_version`, `distance_metric`, `index_parameters`, `embedding_dimensions`, `timestamp`, and benchmark source code revision.
 
-## 10. Chạy cùng query set bằng Spring AI
+## 10. Running the Same Query Set with Spring AI
 
-Ví dụ dưới đây minh họa cách tạo chunk set và cấu hình retriever cho một trường hợp. Benchmark harness sẽ lặp lại quy trình cho từng splitter, embedding index, topK và threshold.
+The example below illustrates building a chunk set and configuring a retriever for one case. The benchmark harness repeats this process for each splitter, embedding index, `topK`, and threshold.
 
 ```java
 import java.util.List;
@@ -369,7 +369,7 @@ import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import org.springframework.ai.vectorstore.VectorStore;
 
-// 1. Chia cùng một snapshot tài liệu bằng cấu hình splitter hiện tại.
+// 1. Split the same document snapshot with the current splitter configuration.
 TokenTextSplitter splitter = TokenTextSplitter.builder()
         .withChunkSize(500)
         .withChunkOverlap(50)
@@ -377,11 +377,11 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 
 List<Document> chunks = splitter.apply(sourceDocuments);
 
-// 2. Ghi chunk vào index được cấu hình với đúng embedding model của thí nghiệm.
-// Mỗi embedding model / splitter configuration dùng một index riêng.
+// 2. Write chunks to the index configured with the experiment's embedding model.
+// Each embedding model / splitter configuration uses a separate index.
 vectorStore.add(chunks);
 
-// 3. Chạy một cấu hình retrieval.
+// 3. Run one retrieval configuration.
 VectorStoreDocumentRetriever retriever = VectorStoreDocumentRetriever.builder()
         .vectorStore(vectorStore)
         .topK(10)
@@ -394,14 +394,14 @@ for (EvaluationQuestion evaluationQuestion : evaluationQuestions) {
             new Query(evaluationQuestion.question()));
     long elapsedNanos = System.nanoTime() - startedAt;
 
-    // Ghi query_id, config_id, rank, document_id, source offsets,
-    // score, latency và kết quả đối chiếu gold spans.
+    // Record query_id, config_id, rank, document_id, source offsets,
+    // score, latency, and comparison results against gold spans.
     resultSink.record(evaluationQuestion, retrieved,
             java.time.Duration.ofNanos(elapsedNanos));
 }
 ```
 
-Các tham số `sourceDocuments`, `vectorStore`, `evaluationQuestions` và `resultSink` là dependency của harness. Một contract tối thiểu cho dữ liệu câu hỏi và nơi ghi kết quả có thể khai báo như sau:
+`sourceDocuments`, `vectorStore`, `evaluationQuestions`, and `resultSink` are harness dependencies. A minimal contract for question data and result recording can be declared as:
 
 ```java
 import java.util.List;
@@ -417,59 +417,59 @@ interface RetrievalResultSink {
 }
 ```
 
-`vectorStore` trong ví dụ phải được cấu hình với đúng `EmbeddingModel` và dimension của index. Khi thay embedding model, hãy tạo store/index mới hoặc namespace tách biệt có schema phù hợp; không ghi vector model mới vào index cũ chỉ vì số chiều tình cờ giống nhau.
+`vectorStore` in the example must be configured with the matching `EmbeddingModel` and index dimensions. When switching embedding models, create a new store/index or isolated namespace with an appropriate schema; never write vectors from a new model into an old index merely because the dimensions happen to match.
 
-### Ghi lại cấu hình thay vì dựa vào default
+### Record configurations rather than relying on defaults
 
-Luôn đặt `topK` và `similarityThreshold` tường minh trong benchmark. Default `topK = 4` và threshold `0.0` hữu ích để bắt đầu, nhưng không phải cấu hình tối ưu cho mọi corpus.
+Always set `topK` and `similarityThreshold` explicitly in benchmarks. The defaults `topK = 4` and threshold `0.0` are handy to start with, but they are not optimal for every corpus.
 
-## 11. Định nghĩa metric retrieval
+## 11. Defining Retrieval Metrics
 
-Gọi `Rel(q)` là tập gold evidence targets của câu hỏi `q`; `TopK(q)` là K kết quả đầu tiên sau khi áp dụng cấu hình retrieval.
+Let `Rel(q)` be the set of gold evidence targets for question `q`; `TopK(q)` is the first K results after applying the retrieval configuration.
 
 ### Recall@K
 
-Tỷ lệ bằng chứng đúng được tìm thấy trong top K:
+The proportion of correct evidence found in top K:
 
 \[
 Recall@K(q) = \frac{|CoveredGoldSpans(TopK(q))|}{|GoldSpans(q)|}
 \]
 
-`CoveredGoldSpans(TopK(q))` là tập các gold span khác nhau được hợp các source offsets của chunk trong top K bao phủ theo quy tắc đã định nghĩa. Một gold span chỉ được tính một lần dù nhiều chunk overlap lên nó. Recall phù hợp khi bỏ sót bằng chứng là rủi ro lớn, ví dụ policy, vận hành và câu hỏi nhiều điều kiện.
+`CoveredGoldSpans(TopK(q))` is the set of distinct gold spans covered by the union of source offsets of chunks in top K under the defined rule. A gold span is counted only once even if multiple chunks overlap it. Recall is critical when missing evidence carries high risk, such as policies, operations, and multi-condition questions.
 
 ### Precision@K
 
-Tỷ lệ kết quả trong top K có liên quan:
+The proportion of results in top K that are relevant:
 
 \[
-Precision@K(q) = \frac{\text{số kết quả liên quan trong top K}}{K}
+Precision@K(q) = \frac{\text{number of relevant results in top K}}{K}
 \]
 
-Nếu threshold khiến số kết quả trả về nhỏ hơn K, cần ghi rõ cách tính. Có thể dùng mẫu số K để phản ánh các vị trí bị thiếu như không có kết quả, đồng thời báo thêm `Precision@Returned` với mẫu số là số kết quả thực tế. Không thay đổi quy ước giữa các cấu hình.
+If thresholding causes fewer than K results to be returned, state the calculation clearly. You can use K as the denominator to reflect missing slots as non-hits, while also reporting `Precision@Returned` using the actual returned count. Never change conventions between configurations.
 
 ### Hit Rate@K
 
-Tỷ lệ câu hỏi có ít nhất một bằng chứng liên quan trong top K:
+The proportion of queries having at least one relevant piece of evidence in top K:
 
 \[
 HitRate@K = \frac{1}{|Q|}\sum_{q \in Q} I(|CoveredGoldSpans(TopK(q))| > 0)
 \]
 
-Hit Rate dễ đọc cho smoke test nhưng không cho biết hệ thống tìm được bao nhiêu bằng chứng nếu một câu hỏi cần nhiều đoạn.
+Hit Rate is easy to read for smoke tests, yet it does not reveal how much evidence the system found when a question requires multiple passages.
 
 ### Mean Reciprocal Rank (MRR)
 
-MRR đo vị trí của kết quả liên quan đầu tiên:
+MRR measures the position of the first relevant result:
 
 \[
 MRR = \frac{1}{|Q|}\sum_{q \in Q}\frac{1}{rank_q}
 \]
 
-Nếu không có kết quả liên quan, reciprocal rank của câu hỏi bằng 0. MRR phù hợp khi chunk đầu tiên có ảnh hưởng lớn đến generation.
+If there is no relevant result, the query's reciprocal rank is 0. MRR suits cases where the first chunk heavily influences generation.
 
 ### nDCG@K
 
-nDCG đo chất lượng thứ hạng với relevance grade có mức độ, ví dụ 0 = không liên quan, 1 = liên quan nhẹ, 2 = hỗ trợ một phần, 3 = bằng chứng trực tiếp. DCG:
+nDCG measures ranking quality with graded relevance levels, e.g., 0 = irrelevant, 1 = weakly related, 2 = partial support, 3 = direct evidence. DCG:
 
 \[
 DCG@K = \sum_{i=1}^{K}\frac{2^{rel_i}-1}{\log_2(i+1)}
@@ -479,29 +479,29 @@ DCG@K = \sum_{i=1}^{K}\frac{2^{rel_i}-1}{\log_2(i+1)}
 nDCG@K = \frac{DCG@K}{IDCG@K}
 \]
 
-nDCG hữu ích khi thứ hạng quan trọng và nhóm đánh giá có thể gán relevance grade thay vì chỉ nhãn đúng/sai.
+nDCG is useful when rank order matters and evaluators can assign relevance grades rather than binary right/wrong labels.
 
-### Metric bổ sung
+### Additional metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Reachability | Gold evidence có còn tồn tại trong chunk set sau splitting không |
-| Empty result rate | Tỷ lệ query không trả kết quả sau threshold |
-| Underfill rate | Tỷ lệ query trả ít hơn K kết quả |
-| Duplicate ratio | Tỷ lệ kết quả trùng hoặc gần trùng trong top K |
-| Context recall | Mức bao phủ các bằng chứng cần thiết trong context cuối |
-| Context precision | Tỷ lệ context thực sự liên quan đến câu hỏi |
-| Latency p50/p95 | Thời gian truy xuất điển hình và ở đuôi phân phối |
-| Index size | Dung lượng index và số vector |
-| Embedding cost | Chi phí hoặc thời gian tạo embedding cho corpus |
+| Reachability | Whether gold evidence still exists in the chunk set after splitting |
+| Empty result rate | Rate of queries returning zero results after thresholding |
+| Underfill rate | Rate of queries returning fewer than K results |
+| Duplicate ratio | Rate of duplicate or near-duplicate results in top K |
+| Context recall | Coverage of required evidence in the final context |
+| Context precision | Proportion of final context genuinely relevant to the question |
+| Latency p50/p95 | Typical and tail retrieval latency |
+| Index size | Index storage size and vector count |
+| Embedding cost | Cost or time to embed the corpus |
 
-Không dùng một metric duy nhất để chọn cấu hình. Recall cao nhưng precision rất thấp có thể tạo context nhiều nhiễu; Precision cao nhưng reachability thấp có thể bỏ mất tài liệu do splitter.
+Never use a single metric to pick a configuration. High recall with very low precision can flood context with noise; high precision with low reachability may mean the splitter dropped documents.
 
-## 12. So sánh công bằng giữa các cấu hình
+## 12. Fair Comparisons Across Configurations
 
-Với từng query, chạy mọi cấu hình và lưu metric theo `query_id`. Đây là so sánh paired: cùng một câu hỏi được chạy qua các cấu hình khác nhau. Sau đó tính trung bình macro theo query và phân tích các nhóm câu hỏi.
+For each query, run all configurations and store metrics keyed by `query_id`. This is a paired comparison: the exact same question runs across different configurations. Next, compute macro averages across queries and analyze by question group.
 
-Ví dụ bảng kết quả:
+Example results table:
 
 | Config | Reachability | Recall@5 | Recall@10 | Precision@5 | MRR | nDCG@10 | p95 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -510,209 +510,209 @@ Ví dụ bảng kết quả:
 | `embed-01` | 1.00 | 0.81 | 0.91 | 0.80 | 0.78 | 0.85 | 145 |
 | `search-03` | 1.00 | 0.77 | 0.86 | 0.89 | 0.79 | 0.87 | 139 |
 
-Các con số trên chỉ minh họa cách trình bày, không phải kết quả đo của một dự án. Báo cáo thật phải đi kèm số lượng câu hỏi, version dữ liệu, khoảng tin cậy và điều kiện chạy.
+The numbers above illustrate presentation format only and are not measurements from an actual project. Real reports must include query counts, dataset versions, confidence intervals, and run conditions.
 
-### Phân tích theo nhóm câu hỏi
+### Analysis by question group
 
-Ngoài metric tổng, hãy tách theo:
+Beyond overall metrics, slice by:
 
-- tiếng Việt thuần, tiếng Anh và câu trộn ngôn ngữ;
-- câu hỏi factual, procedural, multi-hop, comparison;
-- câu hỏi có mã lỗi/API/version;
-- tài liệu PDF, Markdown, HTML, code hoặc bảng;
-- câu hỏi có nhiều gold spans và câu hỏi chỉ có một span;
-- câu hỏi có/không có bằng chứng.
+- pure Vietnamese, English, and mixed-language queries;
+- factual, procedural, multi-hop, and comparison questions;
+- questions containing error codes/APIs/versions;
+- PDF, Markdown, HTML, code, or table documents;
+- questions with multiple gold spans versus a single span;
+- answerable versus unanswerable questions.
 
-Một cấu hình có thể tăng điểm trung bình nhưng giảm mạnh trên nhóm câu hỏi hiếm và quan trọng. Cần xem failure cases và không để nhóm câu hỏi nhiều trong dataset lấn át nhóm ít nhưng có rủi ro cao.
+A configuration might raise the overall average while dropping sharply on a rare, critical question group. Inspect failure cases and do not let high-volume question groups drown out small, high-risk groups.
 
-### Khoảng tin cậy và độ ổn định
+### Confidence intervals and stability
 
-Vì các cấu hình chạy trên cùng query set, hãy tính chênh lệch theo từng query. Có thể dùng paired bootstrap trên query IDs để ước lượng khoảng tin cậy của chênh lệch Recall@K hoặc nDCG. Nếu ANN index có tính ngẫu nhiên, cố định seed nếu backend hỗ trợ hoặc chạy lặp vài lần và báo độ biến thiên. Không kết luận cấu hình tốt hơn chỉ từ một chênh lệch nhỏ không ổn định.
+Because configurations run on the same query set, compute per-query differences. You can use paired bootstrap over query IDs to estimate confidence intervals for Recall@K or nDCG differences. If the ANN index involves randomness, fix the seed if the backend supports it or run multiple trials and report variance. Do not declare a configuration better based on a small, unstable difference.
 
-## 13. Ví dụ tính metric trên một câu hỏi
+## 13. Example Metric Calculation on One Question
 
-Giả sử một câu hỏi có bốn gold evidence targets: `A`, `B`, `C`, `D`. Top 5 kết quả của cấu hình X có nhãn:
+Suppose a question has four gold evidence targets: `A`, `B`, `C`, `D`. The top 5 results of configuration X are labeled:
 
-| Rank | Kết quả | Gold target được bao phủ | Relevance grade |
+| Rank | Result | Gold Target Covered | Relevance Grade |
 | ---: | --- | --- | ---: |
 | 1 | Chunk 17 | A | 3 |
-| 2 | Chunk 42 | Không | 0 |
+| 2 | Chunk 42 | None | 0 |
 | 3 | Chunk 43 | B | 2 |
-| 4 | Chunk 71 | Không | 0 |
+| 4 | Chunk 71 | None | 0 |
 | 5 | Chunk 90 | C | 3 |
 
-Khi đó:
+Then:
 
 - Recall@5 = 3/4 = 0.75.
 - Precision@5 = 3/5 = 0.60.
 - HitRate@5 = 1.
-- Reciprocal rank = 1/1 = 1 vì kết quả liên quan đầu tiên ở rank 1.
-- nDCG@5 dùng grade `[3, 0, 2, 0, 3]` và IDCG của bốn target để đo thứ hạng.
+- Reciprocal rank = 1/1 = 1 because the first relevant result is at rank 1.
+- nDCG@5 uses grades `[3, 0, 2, 0, 3]` and the IDCG of the four targets to measure ranking.
 
-Nếu splitter khác chia target `B` thành hai chunk nhưng hai chunk cùng chứa một phần của cùng evidence span, không được tính thành hai target đúng. Hãy dùng source-span coverage để so sánh trên cùng đơn vị bằng chứng.
+If a different splitter splits target `B` into two chunks that each contain part of the same evidence span, do not count them as two distinct targets. Use source-span coverage to compare on the exact same unit of evidence.
 
-## 14. Đánh giá embedding mà không nhầm lẫn với dimension
+## 14. Evaluating Embeddings Without Confusing Them with Dimensions
 
-Embedding model có dimension lớn hơn không tự động tốt hơn. Chất lượng phụ thuộc cách model học ngữ nghĩa, dữ liệu huấn luyện, ngôn ngữ, domain, task type và cách chuẩn hóa vector. Dimension ảnh hưởng bộ nhớ, dung lượng index và tốc độ; nó không phải metric chất lượng.
+An embedding model with higher dimensionality is not automatically better. Quality depends on how the model learns semantics, training data, language support, domain, task type, and vector normalization. Dimensionality affects memory, index size, and speed; it is not a quality metric.
 
-Khi so sánh hai model:
+When comparing two models:
 
-1. Dùng cùng chunk set và metadata.
-2. Tạo index riêng cho mỗi model.
-3. Embed document và query bằng cấu hình tương thích của cùng model.
-4. Dùng cùng query set, filter, backend, ANN settings và topK ban đầu.
-5. Hiệu chuẩn threshold riêng cho từng model.
-6. So sánh retrieval metrics, latency, chi phí ingest và chi phí query.
-7. Kiểm tra dimension và vector-space compatibility trước khi ghi dữ liệu.
+1. Use the same chunk set and metadata.
+2. Create a separate index for each model.
+3. Embed documents and queries with compatible configurations of the same model.
+4. Use the same query set, filters, backend, ANN settings, and initial `topK`.
+5. Calibrate thresholds separately for each model.
+6. Compare retrieval metrics, latency, ingestion cost, and query cost.
+7. Verify dimensionality and vector-space compatibility before writing data.
 
-Trong Spring AI, `VectorStore.add(...)` sử dụng embedding model được cấu hình với store để tạo vector từ Document. Nếu ứng dụng tự tạo embedding và dùng `upsert` hoặc query-vector search, phải bảo đảm vector document và query nằm trong cùng embedding space. Tài liệu Spring AI cảnh báo vector có cùng width nhưng đến từ embedding space khác vẫn có thể cho kết quả có vẻ hợp lệ nhưng không có ý nghĩa. [Spring AI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings.html) · [Spring AI Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+In Spring AI, `VectorStore.add(...)` uses the embedding model configured on the store to generate vectors from `Document` objects. If the application generates embeddings itself and uses `upsert` or query-vector search, ensure document and query vectors live in the exact same embedding space. Spring AI documentation warns that vectors with the same width from different embedding spaces can still yield seemingly valid yet meaningless results. [Spring AI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings.html) · [Spring AI Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 
-## 15. Đánh giá threshold theo score distribution
+## 15. Evaluating Thresholds via Score Distributions
 
-Threshold không nên được chọn bằng cách nhìn một vài score cao. Với từng embedding model và backend, thu thập phân phối score của:
+Thresholds should not be chosen by glancing at a few high scores. For each embedding model and backend, collect score distributions of:
 
-- cặp query–chunk có bằng chứng trực tiếp;
-- cặp query–chunk liên quan một phần;
-- cặp query–chunk không liên quan;
-- nhóm câu hỏi khác ngôn ngữ hoặc domain.
+- query–chunk pairs with direct evidence;
+- query–chunk pairs that are partially relevant;
+- query–chunk pairs that are irrelevant;
+- query groups in different languages or domains.
 
-Vẽ histogram hoặc percentile của từng nhóm, sau đó chọn các threshold ứng viên và đo precision/recall trên validation set. Nếu score của positive và negative chồng lấn nhiều, threshold đơn lẻ không thể phân tách tốt; hãy xem xét reranker, hybrid search hoặc query expansion.
+Plot histograms or percentiles for each group, then pick candidate thresholds and measure precision/recall on the validation set. If positive and negative scores overlap heavily, a single threshold cannot separate them cleanly; consider a reranker, hybrid search, or query expansion.
 
-Trong Spring AI, `similarityThreshold` có miền [0,1] và là lower bound theo similarity score; threshold 0 chấp nhận mọi kết quả. Nhưng không được so sánh threshold 0.7 của model A với 0.7 của model B như một mức confidence giống nhau. Cần hiệu chuẩn từng cấu hình và kiểm tra cách adapter ánh xạ metric backend.
+In Spring AI, `similarityThreshold` lies in `[0,1]` and acts as a lower bound on similarity score; threshold 0 accepts all results. Never treat a threshold of 0.7 on model A as the same confidence level as 0.7 on model B. Calibrate each configuration and inspect how the adapter maps backend metrics.
 
-Do threshold có thể lọc sau khi backend trả về candidate topK, hãy ghi:
+Since thresholding may filter after the backend returns topK candidates, record:
 
 - `requested_top_k`;
-- `returned_count` sau threshold;
-- `filtered_count` nếu adapter hoặc harness cung cấp;
+- `returned_count` after thresholding;
+- `filtered_count` if provided by the adapter or harness;
 - `threshold`;
-- `empty_result` và `underfill`.
+- `empty_result` and `underfill`.
 
-Nếu production cần luôn có đủ K kết quả, hãy cân nhắc chiến lược candidate depth lớn hơn K rồi threshold và cắt context ở bước sau. Nhưng không nên tự động hạ threshold khi thiếu kết quả nếu điều đó có thể đưa chunk không liên quan vào context hoặc phá vỡ chính sách abstention.
+If production always needs K results, consider fetching a larger candidate depth than K, applying the threshold, and trimming context afterward. However, never auto-lower the threshold when results are scarce if doing so injects irrelevant chunks into context or breaks abstention policies.
 
-## 16. Tách retrieval evaluation khỏi answer evaluation
+## 16. Separating Retrieval Evaluation from Answer Evaluation
 
-Một retriever có thể tìm đúng bằng chứng nhưng mô hình vẫn trả lời sai vì bỏ qua context, hiểu sai điều kiện hoặc tạo thêm claim. Ngược lại, câu trả lời có vẻ đúng nhờ kiến thức sẵn có của model dù retriever không tìm được nguồn. Vì vậy cần đo hai lớp riêng:
+A retriever may locate the right evidence while the model still answers wrongly by ignoring context, misreading conditions, or fabricating claims. Conversely, an answer may look correct from the model's prior knowledge even when the retriever missed the source. Measure the two layers separately:
 
-| Lớp | Đánh giá | Công cụ/metric |
+| Layer | What Is Evaluated | Tools / Metrics |
 | --- | --- | --- |
-| Retrieval | Bằng chứng đúng có xuất hiện trong ranked results không? | Recall@K, Precision@K, HitRate, MRR, nDCG, reachability |
-| Context assembly | Context cuối có đủ và ít nhiễu không? | Context recall/precision, token count, duplicate ratio |
-| Generation | Response có liên quan, trung thực với context và có citation đúng không? | Relevancy, faithfulness, fact checking, citation correctness |
+| Retrieval | Does the right evidence appear in ranked results? | Recall@K, Precision@K, HitRate, MRR, nDCG, reachability |
+| Context assembly | Is the final context sufficient and low-noise? | Context recall/precision, token count, duplicate ratio |
+| Generation | Is the response relevant, faithful to context, and accurately cited? | Relevancy, faithfulness, fact checking, citation correctness |
 
-Spring AI có `RelevancyEvaluator` để đánh giá response theo query và context, cùng `FactCheckingEvaluator` để kiểm tra claim với tài liệu. Chúng hữu ích cho answer evaluation/integration tests, nhưng không thay thế Recall@K hoặc MRR của retrieval benchmark. [Spring AI Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
+Spring AI includes `RelevancyEvaluator` to assess responses against queries and context, along with `FactCheckingEvaluator` to verify claims against documents. They are useful for answer evaluation and integration tests, yet they do not replace Recall@K or MRR in retrieval benchmarks. [Spring AI Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 
-Nếu chạy end-to-end:
+If running end-to-end:
 
-- Dùng cùng chat model và version.
-- Dùng cùng system prompt và output format.
-- Dùng cùng context token budget.
-- Cố định temperature và các generation options.
-- Chỉ thay retrieval configuration đang được đánh giá.
-- Giữ riêng kết quả retrieval và response để biết lỗi xuất hiện ở tầng nào.
+- Use the same chat model and version.
+- Use the same system prompt and output format.
+- Use the same context token budget.
+- Keep temperature and generation options fixed.
+- Vary only the retrieval configuration under evaluation.
+- Store retrieval results and responses separately so you know which layer failed.
 
-## 17. Tối ưu chi phí và hiệu năng
+## 17. Optimizing Cost and Performance
 
-Chất lượng retrieval cần được xem cùng chi phí toàn vòng đời:
+Retrieval quality must be weighed alongside full-lifecycle costs:
 
-| Chi phí | Điều gì làm tăng | Cách theo dõi |
+| Cost | What Drives It Up | How to Track |
 | --- | --- | --- |
-| Ingestion | Nhiều chunk, overlap lớn, embedding model đắt | Tổng chunk, token embed, số request, build time, chi phí |
-| Storage | Dimension cao, chunk dư thừa, nhiều index | Vector count, dimension, index size |
-| Query embedding | Model latency và số request | p50/p95, token/query, provider cost |
-| Vector search | topK/candidate depth, ANN config, filter | Search latency, CPU, QPS, p95 |
-| Context/generation | topK lớn, chunk dài, overlap duplicate | Context tokens, input tokens, answer latency |
-| Evaluation | Nhiều cấu hình, nhiều lần chạy, LLM judge | Số query/config, model calls, evaluator cost |
+| Ingestion | Many chunks, large overlap, expensive embedding model | Total chunks, embed tokens, requests, build time, cost |
+| Storage | High dimensions, redundant chunks, multiple indexes | Vector count, dimensions, index size |
+| Query embedding | Model latency and request volume | p50/p95, tokens/query, provider cost |
+| Vector search | Large `topK`/candidate depth, ANN config, filters | Search latency, CPU, QPS, p95 |
+| Context/generation | Large `topK`, long chunks, overlap duplicates | Context tokens, input tokens, answer latency |
+| Evaluation | Many configs, repeated runs, LLM judges | Queries/config, model calls, evaluator cost |
 
-Không chỉ so chi phí trên mỗi query. Một splitter overlap lớn có thể tăng chi phí ingest và storage nhưng không làm query cost tăng đáng kể; một embedding model đắt có thể tăng chi phí cả ingest lẫn query. Báo cáo nên có cả chi phí một lần khi xây index và chi phí vận hành theo 1.000 query.
+Do not compare cost per query alone. A large-overlap splitter can raise ingestion and storage costs without noticeably increasing query cost; an expensive embedding model raises both ingestion and query costs. Reports should cover both one-time index build cost and ongoing operating cost per 1,000 queries.
 
-## 18. Tiêu chí chọn cấu hình cuối
+## 18. Criteria for Selecting the Final Configuration
 
-Trước khi chạy benchmark, định nghĩa mục tiêu và ràng buộc:
+Before running the benchmark, define targets and constraints:
 
-- Mức Recall@K tối thiểu cho nhóm câu hỏi quan trọng.
-- Precision@K hoặc Context Precision tối thiểu để giữ context sạch.
-- p95 latency tối đa.
-- Ngân sách embedding và storage.
-- Tỷ lệ empty result/underfill tối đa.
-- Ngưỡng tenant/ACL isolation và provenance phải đạt tuyệt đối.
+- Minimum Recall@K for critical question groups.
+- Minimum Precision@K or Context Precision to keep context clean.
+- Maximum p95 latency.
+- Embedding and storage budgets.
+- Maximum empty result / underfill rate.
+- Strict enforcement of tenant/ACL isolation and provenance thresholds.
 
-Có thể chọn cấu hình theo quy trình:
+Configurations can be selected using this workflow:
 
-1. Loại các cấu hình có reachability thấp vì splitter làm mất bằng chứng.
-2. Loại cấu hình không đạt recall tối thiểu trên nhóm truy vấn quan trọng.
-3. Trong các cấu hình còn lại, so sánh precision, nDCG và context token count.
-4. Loại cấu hình vượt p95 latency hoặc ngân sách.
-5. Chọn cấu hình có chi phí thấp nhất trong nhóm đạt chất lượng mục tiêu, hoặc dùng Pareto frontier để nhìn trade-off.
-6. Chạy lại cấu hình thắng trên holdout set và xác nhận bằng kiểm thử end-to-end.
+1. Eliminate configurations with low reachability where the splitter loses evidence.
+2. Eliminate configurations failing minimum recall on critical query groups.
+3. Among remaining configurations, compare precision, nDCG, and context token count.
+4. Eliminate configurations exceeding p95 latency or budget limits.
+5. Pick the lowest-cost configuration meeting quality targets, or use a Pareto frontier to inspect trade-offs.
+6. Rerun the winning configuration on the holdout set and confirm with end-to-end tests.
 
-Đừng chọn cấu hình chỉ vì một điểm tổng hợp duy nhất. Nếu cần score tổng hợp, hãy công bố trọng số và lý do nghiệp vụ; vẫn giữ bảng metric thành phần để người review thấy đánh đổi.
+Do not pick a configuration based on a single composite score. If a composite score is needed, publish weights and business rationale, while keeping the component metric table visible so reviewers see the trade-offs.
 
-## 19. Failure analysis: đọc các trường hợp miss
+## 19. Failure Analysis: Inspecting Miss Cases
 
-Mỗi query không tìm được gold evidence cần được phân loại nguyên nhân:
+Every query failing to find gold evidence must be categorized by root cause:
 
-| Failure type | Dấu hiệu | Hướng xử lý |
+| Failure type | Symptom | How to Handle |
 | --- | --- | --- |
-| `UNREACHABLE` | Gold span không được chunk set nào bao phủ | Sửa parser/splitter hoặc mapping source offsets |
-| `NOT_INDEXED` | Chunk đúng tồn tại nhưng thiếu trong index | Kiểm tra ingest, batch failure và revision |
-| `EMBEDDING_MISS` | Chunk đúng có trong index nhưng rank thấp | Thử embedding model, metadata-in-text, query/document instruction |
-| `TOPK_CUTOFF` | Gold chunk xuất hiện ngay sau vị trí K | Tăng K hoặc cải thiện ranking |
-| `THRESHOLD_FILTERED` | Gold chunk nằm trong candidate nhưng bị threshold loại | Hiệu chuẩn threshold theo model/backend |
-| `FILTER_MISMATCH` | Metadata filter loại tài liệu đúng | Kiểm tra tenant/status/version/scope |
-| `ANN_RECALL_LOSS` | Exact search tìm thấy nhưng ANN search không thấy | Kiểm tra index parameters và candidate depth |
-| `GOLD_LABEL_ERROR` | Nhãn bằng chứng sai hoặc thiếu | Review và sửa gold set |
+| `UNREACHABLE` | Gold span is not covered by any chunk set | Fix parser/splitter or source-offset mapping |
+| `NOT_INDEXED` | Right chunk exists yet missing from index | Check ingestion, batch failures, and revisions |
+| `EMBEDDING_MISS` | Right chunk is in index yet ranked low | Try embedding model, metadata-in-text, query/doc instructions |
+| `TOPK_CUTOFF` | Gold chunk appears right after position K | Increase K or improve ranking |
+| `THRESHOLD_FILTERED` | Gold chunk was in candidates yet filtered out by threshold | Calibrate threshold per model/backend |
+| `FILTER_MISMATCH` | Metadata filter excluded valid document | Check tenant/status/version/scope |
+| `ANN_RECALL_LOSS` | Exact search finds it yet ANN search misses it | Check index parameters and candidate depth |
+| `GOLD_LABEL_ERROR` | Evidence label is wrong or missing | Review and fix gold set |
 
-Phân loại failure giúp chọn đúng biến cần thay. Tăng topK không giải quyết được `UNREACHABLE`; đổi embedding model không sửa được filter sai; giảm threshold không phục hồi chunk chưa được ingest.
+Failure classification identifies the exact variable to change. Increasing `topK` will not fix `UNREACHABLE`; swapping the embedding model will not fix a broken filter; lowering the threshold will not recover an uningested chunk.
 
-## 20. Checklist để benchmark có thể lặp lại
+## 20. Checklist for Reproducible Benchmarks
 
-Trước khi chạy:
+Before running:
 
-- [ ] Corpus snapshot và revision được cố định.
-- [ ] Parser, normalization và metadata schema được ghi version.
-- [ ] Query set có ID, scope và nhóm câu hỏi.
-- [ ] Gold labels dựa trên source spans/documents, không dựa riêng chunk IDs.
-- [ ] Có validation set và holdout test set.
-- [ ] Mỗi splitter tạo chunk set riêng, giữ source offsets.
-- [ ] Mỗi embedding model có index riêng và query/document vector cùng embedding space.
-- [ ] Backend, distance metric và ANN parameters được cố định.
-- [ ] `topK` và `similarityThreshold` được cấu hình tường minh.
-- [ ] Query expansion/reranker/generation được tắt hoặc cố định.
+- [ ] Corpus snapshot and revision are fixed.
+- [ ] Parser, normalization, and metadata schema are versioned.
+- [ ] Query set has IDs, scopes, and question groups.
+- [ ] Gold labels rely on source spans/documents, not chunk IDs alone.
+- [ ] Validation set and holdout test set are separated.
+- [ ] Each splitter creates its own chunk set while preserving source offsets.
+- [ ] Each embedding model has its own index, with query/document vectors in the same space.
+- [ ] Backend, distance metric, and ANN parameters are fixed.
+- [ ] `topK` and `similarityThreshold` are explicitly configured.
+- [ ] Query expansion/reranker/generation are disabled or fixed.
 
-Sau khi chạy:
+After running:
 
-- [ ] Báo cáo Reachability, Recall@K, Precision@K, HitRate, MRR và nDCG.
-- [ ] Báo cáo empty result, underfill, duplicate ratio và failure categories.
-- [ ] Báo cáo p50/p95 latency, index size, build time và embedding cost.
-- [ ] Phân tích riêng tiếng Việt, câu hỏi nhiều bước, code/API và các nhóm rủi ro cao.
-- [ ] So sánh paired trên cùng query IDs và có khoảng tin cậy.
-- [ ] Chạy cấu hình thắng trên holdout set.
-- [ ] Lưu cấu hình, model version, index version và raw result để tái lập.
+- [ ] Report Reachability, Recall@K, Precision@K, HitRate, MRR, and nDCG.
+- [ ] Report empty results, underfill, duplicate ratio, and failure categories.
+- [ ] Report p50/p95 latency, index size, build time, and embedding cost.
+- [ ] Break down Vietnamese, multi-step, code/API, and high-risk groups separately.
+- [ ] Run paired comparisons on the same query IDs with confidence intervals.
+- [ ] Validate the winning configuration on the holdout set.
+- [ ] Save configuration, model version, index version, and raw results for reproducibility.
 
-## 21. Quy trình triển khai trong Spring AI RAG
+## 21. Deployment Workflow in Spring AI RAG
 
-1. Chuẩn hóa corpus và tạo gold set có source spans cùng query IDs.
-2. Chọn baseline splitter và embedding model, tạo index baseline.
-3. Chạy splitter sweep với embedding và retrieval settings cố định.
-4. Kiểm tra reachability, chọn splitter candidates và re-index.
-5. Chạy embedding sweep; mỗi model dùng index riêng, đúng dimension và query/document configuration.
-6. Chạy topK × threshold grid trên cùng query set.
-7. Tính retrieval metrics ở cấp query, tổng hợp theo nhóm và phân tích failure cases.
-8. Đo latency, chi phí ingest, storage và query.
-9. Chọn cấu hình trên validation set theo các mục tiêu đã định nghĩa.
-10. Xác nhận trên holdout set và chạy answer evaluation nếu cần.
-11. Ghi lại cấu hình được chọn để triển khai và theo dõi drift sau này.
+1. Normalize the corpus and build a gold set with source spans and query IDs.
+2. Choose a baseline splitter and embedding model, and build the baseline index.
+3. Run the splitter sweep with embedding and retrieval settings fixed.
+4. Check reachability, select splitter candidates, and re-index.
+5. Run the embedding sweep; give each model its own index, right dimensions, and query/document setup.
+6. Run the `topK × threshold` grid on the same query set.
+7. Compute per-query retrieval metrics, aggregate by group, and analyze failure cases.
+8. Measure latency alongside ingestion, storage, and query costs.
+9. Select the configuration on the validation set per defined targets.
+10. Confirm on the holdout set and run answer evaluation if needed.
+11. Record the chosen configuration for deployment and monitor drift over time.
 
-So sánh splitter, embedding, topK và threshold trên cùng tập câu hỏi giúp nhóm phát triển biết chính xác cấu hình nào cải thiện khả năng tìm bằng chứng, cấu hình nào chỉ làm tăng số chunk hoặc chi phí, và lỗi đang xuất hiện ở bước nào. Khi gold labels được neo vào nguồn gốc, mỗi embedding model có index riêng, các tham số retrieval được sweep có kiểm soát và kết quả được xác nhận trên holdout set, quyết định cấu hình RAG sẽ dựa trên bằng chứng đo được thay vì cảm nhận từ một vài lần thử.
+Comparing splitters, embeddings, `topK`, and thresholds on the same question set shows teams exactly which configurations improve evidence discovery, which only inflate chunk counts or costs, and at which step errors arise. When gold labels are anchored to original sources, each embedding model uses its own index, retrieval parameters are swept systematically, and results are verified on a holdout set, RAG configuration decisions rest on measurable evidence rather than impressions from a few trials.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): `DocumentReader`, `DocumentTransformer`, `TokenTextSplitter`, chunk size và overlap.
-- [Spring AI 2.1.0 — Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html): `EmbeddingModel`, `embed`, `dimensions` và nội dung được embed từ Document.
-- [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `SearchRequest`, topK, similarity threshold, vector store và metadata filter.
-- [Spring AI 2.1.x API — VectorStoreDocumentRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/search/VectorStoreDocumentRetriever.html): cấu hình retriever bằng vector store, threshold, topK và filter.
-- [Spring AI 2.1.x API — SearchRequest](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.html): default topK và similarity threshold.
-- [Spring AI 2.1.0-M1 API — SearchRequest.Builder](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/vectorstore/SearchRequest.Builder.html): threshold là lower bound và bước post-processing phía client; kiểm tra lại adapter/version khi triển khai.
-- [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `RelevancyEvaluator`, `FactCheckingEvaluator` và đánh giá response theo context.
-- [RAG Retrieval Evaluation Harness](https://github.com/nkrimmel/rag-retrieval-eval): ví dụ offline benchmark chunker/retriever trên cùng query set với Recall@K, MRR, nDCG, reachability và failure analysis.
+- [Spring AI 2.1.0 — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): `DocumentReader`, `DocumentTransformer`, `TokenTextSplitter`, chunk size, and overlap.
+- [Spring AI 2.1.0 — Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html): `EmbeddingModel`, `embed`, `dimensions`, and embedded `Document` content.
+- [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `SearchRequest`, `topK`, similarity threshold, vector store, and metadata filters.
+- [Spring AI 2.1.x API — VectorStoreDocumentRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/search/VectorStoreDocumentRetriever.html): configuring retrievers with vector store, threshold, `topK`, and filters.
+- [Spring AI 2.1.x API — SearchRequest](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.html): default `topK` and similarity threshold.
+- [Spring AI 2.1.0-M1 API — SearchRequest.Builder](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/vectorstore/SearchRequest.Builder.html): threshold as a lower bound and client-side post-processing step; verify adapter/version when deploying.
+- [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `RelevancyEvaluator`, `FactCheckingEvaluator`, and evaluating responses against context.
+- [RAG Retrieval Evaluation Harness](https://github.com/nkrimmel/rag-retrieval-eval): example offline chunker/retriever benchmark on the same query set with Recall@K, MRR, nDCG, reachability, and failure analysis.

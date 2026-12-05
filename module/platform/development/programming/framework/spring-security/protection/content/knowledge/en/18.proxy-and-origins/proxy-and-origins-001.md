@@ -1,87 +1,87 @@
-# Reverse proxy, load balancer và địa chỉ client nhìn thấy
+# Reverse proxy, load balancer, and client-visible address
 
-> **Chương:** Proxy và nguồn gốc  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt bằng Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và session, trên Servlet lẫn Reactive.  
-> **Trọng tâm:** Khi ứng dụng chạy sau reverse proxy hoặc load balancer, **URL bên ngoài mà trình duyệt nhìn thấy** có thể khác hẳn scheme, host, port, path và địa chỉ IP mà ứng dụng Java quan sát. Cần truyền và **chỉ tin** metadata chuyển tiếp từ hạ tầng đáng tin để tránh lỗi bảo mật.
+> **Chapter:** Proxy and origins  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers with Spring Security, from CSRF, CORS, security headers, CSP, HSTS to HTTP firewall and session, on both Servlet and Reactive.  
+> **Focus:** When an application runs behind a reverse proxy or load balancer, the **external URL visible to the browser** can differ completely from the scheme, host, port, path, and IP address observed by the Java application. Forwarding metadata must be passed and **only trusted** from trusted infrastructure to avoid security flaws.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **public URL**, **origin của trình duyệt**, **địa chỉ socket đến backend** và **IP client thực tế** khi có một hoặc nhiều proxy.
-2. Giải thích các header `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Prefix` và giới hạn tin cậy của chúng.
-3. Thiết lập ranh giới tin cậy: **edge proxy loại bỏ giá trị client tự khai**, bổ sung metadata đúng và chặn truy cập trực tiếp từ Internet đến backend.
-4. Cấu hình Spring Boot/Spring MVC (Servlet) với forwarded headers qua framework hoặc container, và Spring WebFlux (Reactive) qua `ForwardedHeaderTransformer`.
-5. Phân tích ảnh hưởng tới HTTPS redirect, OAuth2/OIDC callback, cookie `Secure`, HSTS, CSRF, CORS, CSP, session và matcher đường dẫn.
-6. Viết kiểm thử phân biệt “đã khôi phục đúng public URL” với “đã chặn giả mạo header từ nguồn không tin cậy”.
-7. Chẩn đoán các lỗi redirect về `http://localhost`, lặp redirect HTTP↔HTTPS, sai callback, mất cookie hoặc xác định sai client IP.
+1. Distinguish **public URL**, **browser origin**, **backend socket address**, and **actual client IP** when there is one or more proxies.
+2. Explain `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Prefix` headers and their trust boundaries.
+3. Establish trust boundaries: **the edge proxy strips self-declared client values**, adds accurate metadata, and blocks direct Internet access to the backend.
+4. Configure Spring Boot/Spring MVC (Servlet) with forwarded headers via framework or container, and Spring WebFlux (Reactive) via `ForwardedHeaderTransformer`.
+5. Analyze impacts on HTTPS redirects, OAuth2/OIDC callbacks, `Secure` cookies, HSTS, CSRF, CORS, CSP, sessions, and path matchers.
+6. Write tests distinguishing "properly restored public URL" from "blocked spoofed headers from untrusted sources".
+7. Diagnose errors such as redirects to `http://localhost`, HTTP↔HTTPS redirect loops, wrong callbacks, lost cookies, or misidentified client IPs.
 
-## 2. Hai góc nhìn về cùng một request
+## 2. Two perspectives of the same request
 
-Hãy xem người dùng mở URL:
+Suppose a user opens the URL:
 
 ```text
 https://portal.example.test/app/orders/42
 ```
 
-Hệ thống có thể triển khai:
+The system may be deployed as:
 
 ```mermaid
 flowchart LR
     C["Browser\nhttps://portal.example.test/app/orders/42"] -->|HTTPS :443| L["Edge load balancer\nTLS termination"]
-    L -->|HTTP nội bộ| P["Reverse proxy / ingress\nrewrite /app/orders/42 -> /orders/42"]
+    L -->|Internal HTTP| P["Reverse proxy / ingress\nrewrite /app/orders/42 -> /orders/42"]
     P -->|HTTP :8080| A["Spring Boot Servlet/WebFlux\napp-internal:8080\n/orders/42"]
 ```
 
-Từ phía browser, địa chỉ là `https://portal.example.test/app/orders/42`. Nhưng kết nối TCP đến ứng dụng có thể đến từ IP của ingress và sử dụng HTTP tại port 8080. Request path mà controller nhận có thể là `/orders/42` sau khi proxy bỏ tiền tố `/app`.
+From the browser's perspective, the address is `https://portal.example.test/app/orders/42`. However, the TCP connection to the application may come from the ingress IP and use HTTP on port 8080. The request path received by the controller may be `/orders/42` after the proxy strips the `/app` prefix.
 
-Đây **không nhất thiết là lỗi**: TLS termination và path rewriting là kiến trúc phổ biến. Vấn đề là Spring Security và các thành phần tạo URL cần biết **public scheme/host/prefix** khi tạo redirect, callback hoặc áp chính sách phụ thuộc HTTPS, nhưng không được coi mọi header do client gửi là sự thật.
+This is **not necessarily a bug**: TLS termination and path rewriting are common architectures. The issue is that Spring Security and URL-generating components need to know the **public scheme/host/prefix** when building redirects, callbacks, or enforcing HTTPS-dependent policies, while never treating every client-sent header as truth.
 
-### 2.1. Những “địa chỉ” khác nhau
+### 2.1. Different "addresses"
 
-| Thuộc tính | Browser nhìn thấy | Backend chưa xử lý metadata từ proxy |
+| Attribute | Browser sees | Backend without proxy metadata handling |
 |---|---|---|
-| Scheme | `https` | Có thể là `http` |
-| Host | `portal.example.test` | Có thể là `app-internal` |
-| Port | `443` | Có thể là `8080` |
-| Path | `/app/orders/42` | Có thể là `/orders/42` |
-| Origin của trang | `https://portal.example.test` | Không phải `http://app-internal:8080` |
-| Remote IP của socket backend | Không trực tiếp thấy | IP proxy gần nhất, không nhất thiết là client |
-| Cookie host scope | `portal.example.test` theo cookie policy | Không được suy từ hostname nội bộ |
-| Đường redirect mong muốn | Public HTTPS URL | Dễ bị tạo sai nếu thiếu forwarded metadata |
+| Scheme | `https` | May be `http` |
+| Host | `portal.example.test` | May be `app-internal` |
+| Port | `443` | May be `8080` |
+| Path | `/app/orders/42` | May be `/orders/42` |
+| Page origin | `https://portal.example.test` | Not `http://app-internal:8080` |
+| Backend socket remote IP | Not directly visible | Closest proxy IP, not necessarily the client |
+| Cookie host scope | `portal.example.test` per cookie policy | Must not be inferred from internal hostname |
+| Expected redirect target | Public HTTPS URL | Easily generated wrongly if forwarded metadata is missing |
 
-**Origin** được xác định bởi **scheme + hostname + port**, không bao gồm path. `https://portal.example.test` và `https://portal.example.test:443` là cùng origin theo cổng mặc định; `http://portal.example.test` là origin khác. `https://app.example.test` và `https://api.example.test` cũng khác origin dù có thể cùng site.
+**Origin** is defined by **scheme + hostname + port**, excluding the path. `https://portal.example.test` and `https://portal.example.test:443` are the same origin due to the default port; `http://portal.example.test` is a different origin. `https://app.example.test` and `https://api.example.test` are also different origins even though they may be same-site.
 
-### 2.2. “Địa chỉ client nhìn thấy” khác “client IP”
+### 2.2. "Client-visible address" differs from "client IP"
 
-Hai câu hỏi cần xử lý riêng:
+Two questions need separate handling:
 
-- **Public address:** Người dùng/browser thấy ứng dụng tại scheme, host, port và path nào?
-- **Client source IP:** Hệ thống quan sát được IP nào của phía gửi, sau các hop proxy/NAT/CDN, với độ tin cậy ra sao?
+- **Public address:** At which scheme, host, port, and path does the user/browser see the application?
+- **Client source IP:** Which sender IP does the system observe, across proxy/NAT/CDN hops, and with what reliability?
 
-Header dùng để khôi phục URL công khai và header dùng để xác định IP đều có thể bị giả mạo nếu ranh giới proxy không được bảo vệ. Không dùng `request.getRemoteAddr()` từ kết nối backend như IP người dùng cuối khi trước backend có load balancer, và cũng không tin giá trị đầu tiên trong `X-Forwarded-For` khi chưa xác định chuỗi proxy đáng tin.
+Headers used to reconstruct the public URL and headers used to identify the IP can both be spoofed if the proxy boundary is unprotected. Do not use `request.getRemoteAddr()` from the backend connection as the end-user IP when a load balancer sits in front of the backend, and do not trust the first value in `X-Forwarded-For` without identifying the trusted proxy chain.
 
-## 3. Các header truyền metadata qua proxy
+## 3. Headers passing metadata through proxies
 
-Hai họ header thường gặp là chuẩn `Forwarded` (RFC 7239) và các header `X-Forwarded-*` phổ biến trong hạ tầng triển khai.
+Two common header families are the standard `Forwarded` (RFC 7239) and the `X-Forwarded-*` headers widely used in deployment infrastructure.
 
-### 3.1. Header chuẩn `Forwarded`
+### 3.1. Standard `Forwarded` header
 
-Một proxy có thể gửi:
+A proxy may send:
 
 ```http
 Forwarded: for=198.51.100.24;proto=https;host=portal.example.test
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `for=198.51.100.24`: địa chỉ do proxy mô tả ở phía gửi trước nó; **không mặc định là bằng chứng xác thực IP client**.
-- `proto=https`: giao thức public hoặc giao thức phía trước proxy theo cách hạ tầng quy ước.
-- `host=portal.example.test`: host mà client bên ngoài dùng theo lời khai của proxy.
+- `for=198.51.100.24`: address described by the proxy for the upstream sender before it; **not authenticated proof of client IP by default**.
+- `proto=https`: public protocol or protocol in front of the proxy per infrastructure convention.
+- `host=portal.example.test`: host used by the external client as reported by the proxy.
 
-Có thể có nhiều phần tử ngăn bằng dấu phẩy khi request đi qua nhiều proxy; các giá trị IPv6 hoặc có port cần cú pháp trích dẫn đúng. **Không tự split sơ sài theo dấu phẩy** để xây logic bảo mật nếu chưa kiểm chứng parser và trust model.
+Multiple comma-separated elements can appear when a request traverses multiple proxies; IPv6 values or values with ports require proper quoting syntax. **Do not naively split by comma** to build security logic without verifying the parser and trust model.
 
-### 3.2. Nhóm `X-Forwarded-*` thường thấy
+### 3.2. Common `X-Forwarded-*` family
 
 ```http
 Host: app-internal:8080
@@ -92,21 +92,21 @@ X-Forwarded-Port: 443
 X-Forwarded-Prefix: /app
 ```
 
-| Header | Ý nghĩa kỳ vọng | Bẫy khi tin sai |
+| Header | Expected meaning | Pitfall when trusted improperly |
 |---|---|---|
-| `X-Forwarded-For` | Chuỗi IP các hop/client theo chính sách proxy | Client có thể tự đặt IP giả vào đầu chuỗi |
-| `X-Real-IP` | IP đã được proxy xác định theo cấu hình | Giá trị cũng có thể bị giả nếu proxy không ghi đè |
-| `X-Forwarded-Proto` | Scheme public, ví dụ `https` | Giả mạo `http`/`https` có thể ảnh hưởng redirect, URL, HTTPS detection |
-| `X-Forwarded-Host` | Host bên ngoài | Host poisoning có thể tác động liên kết tuyệt đối và callback |
-| `X-Forwarded-Port` | Port bên ngoài | Sinh URL sai port nếu không đồng bộ host/proto |
-| `X-Forwarded-Prefix` | Tiền tố URL đã bị proxy bỏ đi | Ghép path hai lần hoặc sai route nếu cấu hình rewrite không đúng |
-| `Forwarded` | Header chuẩn có `for`, `proto`, `host` | Có thể xung đột với `X-*` hoặc đến từ client không tin cậy |
+| `X-Forwarded-For` | Chain of hop/client IPs per proxy policy | Client can prepend spoofed IPs to the chain |
+| `X-Real-IP` | IP determined by proxy per configuration | Value can also be spoofed if proxy does not overwrite |
+| `X-Forwarded-Proto` | Public scheme, e.g. `https` | Spoofing `http`/`https` can affect redirects, URLs, HTTPS detection |
+| `X-Forwarded-Host` | External host | Host poisoning can impact absolute links and callbacks |
+| `X-Forwarded-Port` | External port | Generates wrong port URLs if out of sync with host/proto |
+| `X-Forwarded-Prefix` | URL prefix stripped by proxy | Doubles path or breaks routing if rewrite is misconfigured |
+| `Forwarded` | Standard header containing `for`, `proto`, `host` | May conflict with `X-*` or arrive from an untrusted client |
 
-`X-Forwarded-Prefix` không phải một thành phần của RFC 7239; nó là quy ước phổ biến. Thứ tự ưu tiên khi đồng thời có `Forwarded` và `X-Forwarded-*` có thể khác theo framework/container; tránh phát các giá trị mâu thuẫn và **kiểm thử chính xác stack triển khai**.
+`X-Forwarded-Prefix` is not part of RFC 7239; it is a common convention. Precedence when both `Forwarded` and `X-Forwarded-*` are present can vary by framework/container; avoid emitting conflicting values and **test against the exact deployment stack**.
 
-### 3.3. Header `Origin` không phải `X-Forwarded-Host`
+### 3.3. `Origin` header is not `X-Forwarded-Host`
 
-Ví dụ một SPA đang ở `https://app.example.test` gọi API `https://api.example.test`:
+For example, an SPA at `https://app.example.test` calls the API `https://api.example.test`:
 
 ```http
 POST /api/web/orders HTTP/1.1
@@ -116,16 +116,16 @@ Cookie: SESSION=<session>
 X-CSRF-TOKEN: <csrf-token>
 ```
 
-- `Origin` nói lên **nguồn khởi tạo request theo mô hình web của browser**. Nó được dùng cho CORS và có thể góp phần vào kiểm tra nguồn gốc, nhưng không là cơ chế xác thực người dùng; client không phải browser có thể tự đặt header.
-- `Host` hoặc host đáng tin được khôi phục qua proxy mô tả **đích** của request mà browser gọi.
-- `X-Forwarded-Host` mô tả host đích bên ngoài **do proxy tin cậy khai báo**, không phải nguồn JavaScript đã gửi request.
-- `Referer`, `Sec-Fetch-Site` và các Fetch Metadata headers có thể hỗ trợ phòng vệ theo chính sách, nhưng không thay authorization/CSRF token ở những ứng dụng dựa trên cookie.
+- `Origin` indicates the **initiating source of the request under the browser web model**. It is used for CORS and can contribute to origin checks, but it is not a user authentication mechanism; non-browser clients can set the header arbitrarily.
+- `Host` or the trusted host restored via proxy describes the **target** of the request called by the browser.
+- `X-Forwarded-Host` describes the external target host **declared by a trusted proxy**, not the JavaScript origin that sent the request.
+- `Referer`, `Sec-Fetch-Site`, and Fetch Metadata headers can support policy-based defenses, but do not replace authorization/CSRF tokens in cookie-based applications.
 
-Nhầm **origin nguồn** với **host đích** dễ dẫn tới CORS allowlist hoặc chính sách chống CSRF sai.
+Confusing **source origin** with **target host** easily leads to incorrect CORS allowlists or anti-CSRF policies.
 
-## 4. Trust boundary: forwarded header không phải dữ liệu đáng tin mặc định
+## 4. Trust boundary: forwarded headers are not trusted data by default
 
-Header HTTP là dữ liệu do phía gửi cung cấp. Nếu backend có thể nhận trực tiếp request từ Internet, client có thể gửi:
+HTTP headers are sender-supplied data. If the backend can receive requests directly from the Internet, a client can send:
 
 ```http
 GET /admin HTTP/1.1
@@ -135,53 +135,53 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: admin.example.test
 ```
 
-Không được vì thấy các header này mà kết luận request đến từ loopback, đã qua HTTPS hoặc đang thuộc host admin được phép.
+Never conclude from seeing these headers that the request came from loopback, traversed HTTPS, or belongs to an allowed admin host.
 
-### 4.1. Mô hình tin cậy an toàn
+### 4.1. Secure trust model
 
 ```mermaid
 flowchart TD
-    U["Internet / client không tin cậy"] --> E["Edge proxy đáng tin\nxóa metadata giả do client gửi"]
-    E --> I["Đặt public host/proto/port/prefix và client IP đã xác định"]
-    I --> N["Mạng nội bộ: chỉ proxy được phép vào backend"]
-    N --> S["Spring nhận forwarded metadata\nqua framework/container"]
-    U -. "Direct backend phải bị chặn" .-> S
+    U["Internet / untrusted client"] --> E["Trusted edge proxy\nstrips spoofed client metadata"]
+    E --> I["Sets public host/proto/port/prefix and verified client IP"]
+    I --> N["Internal network: only proxy allowed to reach backend"]
+    N --> S["Spring receives forwarded metadata\nvia framework/container"]
+    U -. "Direct backend access must be blocked" .-> S
 ```
 
-Các điều kiện cần bảo đảm:
+Required conditions:
 
-1. **Edge proxy là ranh giới tin cậy:** loại bỏ hoặc ghi đè mọi `Forwarded`/`X-Forwarded-*` do client bên ngoài cung cấp, trừ khi chính sách đã kiểm chứng một chuỗi proxy khác ở trước.
-2. **Backend không public trực tiếp:** chặn kết nối trực tiếp tới cổng backend bằng firewall/security group/network policy, hoặc áp cơ chế xác thực mTLS/allowlist hạ tầng tương ứng.
-3. **Chỉ tin proxy/hop đã được cấu hình:** phân biệt các IP proxy đáng tin và IP client; khi có CDN/LB/ingress nhiều tầng, mỗi hop phải có trách nhiệm rõ về header.
-4. **Host/origin công khai được kiểm soát:** proxy chọn host từ tập hợp domain hợp lệ; không mù quáng phản chiếu `Host` hay `X-Forwarded-Host` do request tùy ý khai báo vào redirect hoặc email.
-5. **Framework/container xử lý một cách nhất quán:** không vừa dùng hai cơ chế khác nhau ghi đè metadata không rõ thứ tự; cấu hình nào chuyển headers thành request attributes cần được xác nhận bằng test.
-6. **Ghi log và kiểm tra đầu-cuối:** lỗi spoof hoặc hop xung đột cần được phát hiện qua negative test trực tiếp tại edge.
+1. **Edge proxy is the trust boundary:** strip or overwrite any `Forwarded`/`X-Forwarded-*` supplied by external clients, unless policy verifies another upstream proxy chain.
+2. **Backend is not directly public:** block direct connections to the backend port via firewall/security group/network policy, or enforce equivalent infrastructure mTLS/allowlist authentication.
+3. **Trust only configured proxies/hops:** distinguish trusted proxy IPs from client IPs; when multiple CDN/LB/ingress layers exist, each hop must have clear header responsibilities.
+4. **Public host/origin is controlled:** the proxy selects the host from a valid domain set; never blindly reflect arbitrary request-declared `Host` or `X-Forwarded-Host` into redirects or emails.
+5. **Framework/container handles metadata consistently:** do not enable two different mechanisms overriding metadata in unclear order; whichever configuration turns headers into request attributes must be verified by tests.
+6. **Logging and end-to-end verification:** spoofing bugs or conflicting hops must be caught via negative tests directly at the edge.
 
-**Quan trọng:** `ForwardedHeaderFilter` hoặc `ForwardedHeaderTransformer` giúp **sử dụng** metadata, nhưng bản thân chúng không biết tất cả header có đến từ proxy được ủy quyền hay không. Đừng bật tin forwarded headers từ nguồn mạng tùy ý.
+**Important:** `ForwardedHeaderFilter` or `ForwardedHeaderTransformer` helps **consume** metadata, but they do not know on their own whether headers came from an authorized proxy. Never enable trusting forwarded headers from arbitrary network sources.
 
-### 4.2. Vì sao “lấy IP đầu tiên trong X-Forwarded-For” nguy hiểm?
+### 4.2. Why "taking the first IP in X-Forwarded-For" is dangerous
 
-Giả sử client độc hại gửi:
+Suppose a malicious client sends:
 
 ```http
 X-Forwarded-For: 127.0.0.1
 ```
 
-Nếu edge dùng cách **nối tiếp** mà không loại giá trị từ client, backend có thể thấy:
+If the edge **appends** without stripping client-supplied values, the backend may see:
 
 ```http
 X-Forwarded-For: 127.0.0.1, 198.51.100.24
 ```
 
-Nếu ứng dụng mù quáng lấy IP đầu tiên sẽ coi request đến từ `127.0.0.1`. Sai lầm này có thể ảnh hưởng IP allowlist, rate limit, audit trail và các quyết định quyền dựa trên IP.
+If the application blindly takes the first IP, it will treat the request as coming from `127.0.0.1`. This mistake can compromise IP allowlists, rate limits, audit trails, and IP-based authorization decisions.
 
-Cách xác định client IP thực sự tùy kiến trúc proxy: bắt đầu từ kết nối TCP tới **hop đáng tin gần nhất** và chỉ xử lý các phần tử chuỗi theo chính sách proxy/trusted CIDRs đã cấu hình; không tự suy “phần tử đầu tiên luôn là client”. Nếu hạ tầng có CDN phía trước, `remote_addr` ở edge có thể chỉ là IP CDN, và cần cơ chế `real_ip`/trusted proxies đúng để lấy địa chỉ đã kiểm chứng.
+Determining the real client IP depends on the proxy architecture: start from the TCP connection to the **closest trusted hop** and process chain elements only according to configured proxy/trusted CIDRs policy; never assume "the first element is always the client". If a CDN sits in front, `remote_addr` at the edge may just be a CDN IP, requiring proper `real_ip`/trusted proxies configuration to obtain the verified address.
 
-**Đừng dùng IP forwarding làm authentication chính.** Ngay cả IP có nguồn tin cậy cũng có thể đại diện NAT/VPN hoặc nhiều người dùng; kiểm soát quyền cần principal/session/JWT/mTLS phù hợp.
+**Never use IP forwarding as primary authentication.** Even a trusted-source IP can represent NAT/VPN or multiple users; access control requires appropriate principal/session/JWT/mTLS.
 
-## 5. TLS termination và tác động đến Spring Security
+## 5. TLS termination and impact on Spring Security
 
-Trong sơ đồ phần 2, browser dùng HTTPS nhưng backend dùng HTTP nội bộ. Nếu không có xử lý metadata từ proxy, backend có thể thấy:
+In the diagram from section 2, the browser uses HTTPS while the backend uses internal HTTP. Without proxy metadata handling, the backend may observe:
 
 ```text
 request.getScheme()      = "http"
@@ -190,75 +190,75 @@ request.getServerName()  = "app-internal"
 request.getServerPort()  = 8080
 ```
 
-Nhưng URL đúng ở phía người dùng là `https://portal.example.test/app/...`.
+Yet the true user-facing URL is `https://portal.example.test/app/...`.
 
-### 5.1. Redirect sinh sai scheme và host
+### 5.1. Redirects generating wrong scheme and host
 
-Ví dụ ứng dụng trả:
+For example, the application returns:
 
 ```http
 HTTP/1.1 302 Found
 Location: http://app-internal:8080/login
 ```
 
-Browser không truy cập được địa chỉ nội bộ, hoặc request bị redirect vòng, hoặc URL sai scheme lộ ra client. Với metadata tin cậy được xử lý đúng và logic tạo redirect phù hợp, ứng dụng có thể sinh địa chỉ công khai:
+The browser cannot reach the internal address, or the request enters a redirect loop, or a wrong-scheme URL leaks to the client. With properly handled trusted metadata and appropriate redirect logic, the application can generate the public address:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://portal.example.test/app/login
 ```
 
-**Không dùng một Host header chưa được xác minh làm cơ sở tạo URL tuyệt đối nhạy cảm**. Đối với liên kết reset password, activation hoặc SSO callback, cân nhắc dùng một canonical public base URL được cấu hình và allowlist host, không phụ thuộc tùy ý vào request.
+**Never use an unverified Host header as the basis for sensitive absolute URLs**. For password reset links, activation links, or SSO callbacks, consider using an explicitly configured canonical public base URL and host allowlist rather than relying arbitrarily on the request.
 
-### 5.2. OAuth2/OIDC callback và redirect URI
+### 5.2. OAuth2/OIDC callback and redirect URI
 
-Spring Security OAuth2 Login có thể dùng mẫu redirect URI dựa trên `{baseUrl}`, chẳng hạn:
+Spring Security OAuth2 Login can use a redirect URI template based on `{baseUrl}`, such as:
 
 ```text
 {baseUrl}/login/oauth2/code/{registrationId}
 ```
 
-Nếu `{baseUrl}` bị suy từ `http://app-internal:8080` trong khi IdP chỉ cho phép:
+If `{baseUrl}` is derived from `http://app-internal:8080` while the IdP only permits:
 
 ```text
 https://portal.example.test/app/login/oauth2/code/oidc
 ```
 
-hệ thống có thể nhận lỗi redirect URI mismatch hoặc không hoàn thành đăng nhập. Cấu hình forwarded metadata đúng và kiểm soát chặt canonical host/prefix là quan trọng. Đồng thời phải giữ kiểm tra `state`/`nonce` phù hợp với OAuth2/OIDC, không chữa mismatch bằng việc nới tùy tiện allowed redirect URIs ở IdP.
+the system may receive a redirect URI mismatch error or fail to complete login. Accurate forwarded metadata configuration and strict control of the canonical host/prefix are essential. At the same time, preserve `state`/`nonce` validation per OAuth2/OIDC—do not fix a mismatch by arbitrarily relaxing allowed redirect URIs at the IdP.
 
-### 5.3. Cookie `Secure`, `SameSite` và session
+### 5.3. `Secure`, `SameSite`, and session cookies
 
-Cookie xác thực do backend phát cần có thuộc tính phù hợp với HTTPS và mô hình browser:
+Authentication cookies issued by the backend must carry attributes suited to HTTPS and the browser model:
 
-- `Secure` bảo đảm cookie chỉ gửi qua kết nối an toàn theo quy tắc browser; cần kiểm tra cookie thực sự có cờ này trong response bên ngoài.
-- `HttpOnly` giảm khả năng JavaScript đọc cookie trực tiếp; **không ngăn browser tự gửi cookie**.
-- `SameSite` giảm một số bối cảnh cross-site gửi cookie nhưng không thay CSRF token, nhất là khi có subdomain cùng site hoặc luồng yêu cầu cookie cross-site.
-- `Domain`/`Path` quyết định phạm vi cookie; không phải ranh giới authorization. Một `Path` sai với public prefix có thể làm login thành công rồi mất session ở request tiếp theo.
-- Session fixation protection, logout, timeout và CSRF token lifecycle vẫn phải hoạt động qua chuỗi proxy.
+- `Secure` ensures the cookie is sent only over secure connections per browser rules; verify the cookie actually carries this flag in external responses.
+- `HttpOnly` reduces the ability of JavaScript to read cookies directly; **it does not prevent the browser from automatically sending cookies**.
+- `SameSite` mitigates some cross-site cookie-sending contexts but does not replace CSRF tokens, especially with same-site subdomains or flows requiring cross-site cookies.
+- `Domain`/`Path` determine cookie scope; they are not an authorization boundary. A `Path` mismatch with the public prefix can cause login to succeed and then lose the session on the next request.
+- Session fixation protection, logout, timeout, and CSRF token lifecycle must still function across the proxy chain.
 
-Với servlet container, việc backend nghĩ request là HTTP có thể ảnh hưởng cơ chế tạo cookie hoặc URL. Có thể đặt chính sách Secure rõ ràng khi toàn bộ public traffic dùng HTTPS, đồng thời cấu hình forwarded headers tin cậy cho các chức năng phụ thuộc scheme.
+With a servlet container, the backend thinking a request is HTTP can affect cookie generation or URL construction. You can explicitly enforce Secure cookie policy when all public traffic uses HTTPS, alongside configuring trusted forwarded headers for scheme-dependent features.
 
-### 5.4. HSTS và security headers
+### 5.4. HSTS and security headers
 
-Spring Security có cơ chế HSTS khi request được xem là HTTPS và chính sách HSTS được bật. Nếu backend chỉ thấy HTTP mà không được chuyển đúng scheme public, header `Strict-Transport-Security` có thể không được phát như kỳ vọng. Có thể cấu hình HSTS tại **TLS edge** hoặc tại backend với metadata HTTPS đáng tin; tránh phát nhiều chính sách mâu thuẫn.
+Spring Security provides HSTS support when a request is considered HTTPS and the HSTS policy is enabled. If the backend only sees HTTP without proper public scheme forwarding, the `Strict-Transport-Security` header may not be emitted as expected. HSTS can be configured at the **TLS edge** or at the backend with trusted HTTPS metadata; avoid emitting conflicting policies.
 
-CSP, `X-Content-Type-Options`, `X-Frame-Options` và các header bảo vệ khác có vai trò riêng. CSP không mặc nhiên được tạo chỉ vì bật Spring Security; phải cấu hình và kiểm thử cho HTML/script của ứng dụng. Không tin rằng HSTS/CSP/CORS đã loại hết CSRF hoặc host-header poisoning.
+CSP, `X-Content-Type-Options`, `X-Frame-Options`, and other protective headers each have distinct roles. CSP is not automatically created merely by enabling Spring Security; it must be configured and tested for the application's HTML/scripts. Do not assume HSTS/CSP/CORS eliminate CSRF or host-header poisoning.
 
-## 6. Public path prefix, proxy rewrite và matcher bảo mật
+## 6. Public path prefix, proxy rewrite, and security matchers
 
-Giả sử public URL là:
+Suppose the public URL is:
 
 ```text
 https://portal.example.test/app/api/web/orders
 ```
 
-Proxy dùng rewrite:
+The proxy uses a rewrite:
 
 ```text
 /public /app/api/web/orders  ->  backend /api/web/orders
 ```
 
-Spring Security có matcher:
+Spring Security has matchers:
 
 ```java
 http.securityMatcher("/api/m2m/**");
@@ -268,49 +268,49 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().denyAll());
 ```
 
-Điều quan trọng là matcher được đánh giá trên **đường dẫn request trong ứng dụng**, sau những chuyển đổi của container/framework/proxy. Không đơn giản lấy public path `/app/api/web/orders` để suy Spring thấy chuỗi đó; cũng không mặc định nó luôn nhìn thấy `/api/web/orders` nếu container context path, servlet mapping hay forwarded prefix transformer được cấu hình khác.
+Crucially, matchers are evaluated against the **request path within the application**, after container/framework/proxy transformations. Do not simply assume Spring sees `/app/api/web/orders` from the public path; nor assume it always sees `/api/web/orders` if container context path, servlet mapping, or forwarded prefix transformer is configured differently.
 
-### 6.1. Tác động bảo mật của một path rewrite sai
+### 6.1. Security impact of a misconfigured path rewrite
 
-| Public request | Backend path thực tế | Điều phải kiểm tra |
+| Public request | Actual backend path | What must be verified |
 |---|---|---|
-| `/app/api/web/orders` | `/api/web/orders` | Vào browser chain có CSRF nếu dùng cookie |
-| `/app/api/m2m/orders` | `/api/m2m/orders` | Vào bearer-only chain nếu không cookie fallback |
-| `/app/integrations/payment-events` | `/integrations/payment-events` | Ngoại lệ CSRF chỉ đúng POST/path, verifier chữ ký |
-| `/app/admin/users` | `/admin/users` | Không rơi ngoài authorization vì prefix bị bỏ |
-| `/app/assets/site.js` | `/assets/site.js` | Public assets vẫn được header policy phù hợp |
-| `/app/api/web/orders/extra` | `/api/web/orders/extra` | Không vô tình khớp ngoại lệ hẹp |
+| `/app/api/web/orders` | `/api/web/orders` | Enters browser chain with CSRF if using cookies |
+| `/app/api/m2m/orders` | `/api/m2m/orders` | Enters bearer-only chain with no cookie fallback |
+| `/app/integrations/payment-events` | `/integrations/payment-events` | Narrow CSRF exception only for exact POST/path, signature verifier |
+| `/app/admin/users` | `/admin/users` | Does not bypass authorization due to stripped prefix |
+| `/app/assets/site.js` | `/assets/site.js` | Public assets still receive appropriate header policy |
+| `/app/api/web/orders/extra` | `/api/web/orders/extra` | Does not accidentally match a narrow exception |
 
-Nếu có `X-Forwarded-Prefix: /app`, một số framework dùng nó để tạo URI hoặc điều chỉnh request path/base path. **Không nối prefix bằng tay ở nhiều tầng** (proxy + framework + controller), vì có thể tạo `/app/app/...`. Cần test từ public URL đến controller và Location header cuối cùng.
+If `X-Forwarded-Prefix: /app` is present, some frameworks use it to construct URIs or adjust request path/base path. **Do not prepend the prefix manually at multiple layers** (proxy + framework + controller), as this can produce `/app/app/...`. Test from the public URL to the controller and the final Location header.
 
-### 6.2. Quy tắc chọn chain không thay theo origin browser
+### 6.2. Chain selection rules do not change by browser origin
 
-Một `SecurityFilterChain` được chọn theo matcher đã khai báo. Header `Origin` hoặc `X-Forwarded-Host` **không tự biến** bearer-only API thành browser-session API. Nếu một endpoint nhận cookie để xác thực, hãy đánh giá CSRF theo credential và route/chain; đừng dùng origin hoặc header tự khai làm điều kiện bỏ CSRF trước khi đã xác minh toàn bộ đường authentication.
+A `SecurityFilterChain` is selected by its declared matcher. An `Origin` or `X-Forwarded-Host` header **does not automatically turn** a bearer-only API into a browser-session API. If an endpoint accepts cookies for authentication, evaluate CSRF based on credentials and route/chain; never use origin or self-declared headers as a condition to skip CSRF before verifying the entire authentication path.
 
-## 7. Servlet: cấu hình forwarded headers trong Spring Boot
+## 7. Servlet: configuring forwarded headers in Spring Boot
 
-Spring Boot cung cấp cấu hình để xử lý metadata forwarding phù hợp môi trường. Trong Spring Boot 3.x, các lựa chọn thường thấy gồm:
+Spring Boot provides configuration to handle forwarding metadata suited to the environment. In Spring Boot 3.x, common options include:
 
 ```yaml
-# Chỉ dùng nếu request chỉ có thể đến ứng dụng qua proxy đáng tin,
-# và proxy đã xóa/ghi đè Forwarded / X-Forwarded-* từ client ngoài.
+# Use only if requests can reach the app solely through a trusted proxy,
+# and the proxy has stripped/overwritten external client Forwarded / X-Forwarded-*.
 server:
   forward-headers-strategy: framework
 ```
 
-Các giá trị cần phân biệt:
+Values to distinguish:
 
-| Giá trị | Ý nghĩa khái quát | Lưu ý |
+| Value | General meaning | Notes |
 |---|---|---|
-| `none` | Không tự xử lý forwarded headers qua chiến lược này | Dùng khi không có proxy forwarding hoặc không tin headers |
-| `framework` | Cho framework Spring xử lý forwarded metadata | Servlet thường qua `ForwardedHeaderFilter`; bảo vệ trust boundary tại proxy |
-| `native` | Nhờ container/server xử lý theo khả năng native | Cần cấu hình trusted proxy/IP ranges của container nếu áp dụng |
+| `none` | Do not process forwarded headers automatically via this strategy | Use when there is no proxy forwarding or headers are untrusted |
+| `framework` | Let the Spring framework process forwarded metadata | Servlet usually via `ForwardedHeaderFilter`; protect trust boundary at proxy |
+| `native` | Delegate handling to container/server native capabilities | Must configure container trusted proxy/IP ranges if applicable |
 
-Tùy phiên bản Boot/container, auto-configuration và hành vi mặc định có thể khác. **Không bật đồng thời nhiều cơ chế rewrite scheme/host mà không kiểm tra tương tác.** Chọn một chiến lược có chủ đích và kiểm chứng trong môi trường thật.
+Depending on the Boot/container version, auto-configuration and default behavior may differ. **Do not enable multiple scheme/host rewrite mechanisms simultaneously without testing their interaction.** Choose one strategy intentionally and verify in the real environment.
 
 ### 7.1. Servlet `ForwardedHeaderFilter`
 
-Trong ứng dụng tự cấu hình Spring MVC/Servlet, nếu chưa có Boot auto-configuration phù hợp, có thể đăng ký:
+In a manually configured Spring MVC/Servlet application without matching Boot auto-configuration, you can register:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -322,30 +322,30 @@ ForwardedHeaderFilter forwardedHeaderFilter() {
 }
 ```
 
-Filter hỗ trợ thông tin `Forwarded` và `X-Forwarded-*` để điều chỉnh cách ứng dụng quan sát URL công khai và xử lý một số redirect. **Nó không xác minh proxy đáng tin chỉ nhờ tên header.** Chỉ cấu hình filter này khi network boundary đã bảo đảm client không tự gán metadata.
+The filter supports `Forwarded` and `X-Forwarded-*` information to adjust how the application observes the public URL and handles certain redirects. **It does not verify a trusted proxy based solely on header names.** Only configure this filter when the network boundary guarantees clients cannot inject metadata themselves.
 
-Nếu Spring Boot đã tự đăng ký `ForwardedHeaderFilter` thông qua `server.forward-headers-strategy=framework`, **không thêm bean/filter thứ hai chỉ để “cho chắc”**. Cần kiểm tra thứ tự filter so với các thành phần phụ thuộc scheme/host và request matcher.
+If Spring Boot already auto-registers `ForwardedHeaderFilter` via `server.forward-headers-strategy=framework`, **do not add a second bean/filter "just to be safe"**. Verify filter ordering relative to scheme/host-dependent components and request matchers.
 
-### 7.2. Chế độ remove-only khi không muốn tin header
+### 7.2. Remove-only mode when headers should not be trusted
 
-Có thể chọn chỉ loại bỏ forwarded metadata mà không dùng nó để điều chỉnh scheme/host:
+You can choose only to strip forwarded metadata without using it to adjust scheme/host:
 
 ```java
 ForwardedHeaderFilter filter = new ForwardedHeaderFilter();
 filter.setRemoveOnly(true);
 ```
 
-Đây là lựa chọn hữu ích trong kiến trúc **không tin các header forwarding**, nhưng phải đăng ký filter vào request pipeline thích hợp và không còn bộ xử lý native nào diễn giải cùng header trước đó. `removeOnly` không thể phục hồi public URL nếu đã chọn không tin metadata; khi cần canonical URL, có thể dùng cấu hình base URL tường minh.
+This is a useful option in architectures that **do not trust forwarding headers**, provided the filter is registered in the appropriate request pipeline and no native handler already interprets the same headers earlier. `removeOnly` cannot restore the public URL if you choose not to trust metadata; when a canonical URL is needed, explicit base URL configuration can be used.
 
 ### 7.3. Native container forwarding
 
-Ví dụ Tomcat có cơ chế `RemoteIpValve` để xử lý thông tin IP/scheme từ proxies. Nếu chọn `server.forward-headers-strategy=native`, cần xem chính xác container đang chấp nhận IP proxy nào và header nào. Không mặc nhiên mọi nguồn TCP đều là trusted proxy và không coi `X-Forwarded-For` là danh sách IP đã được ký.
+For example, Tomcat provides `RemoteIpValve` to handle IP/scheme information from proxies. If choosing `server.forward-headers-strategy=native`, inspect exactly which proxy IPs and headers the container accepts. Never treat all TCP sources as trusted proxies by default and never treat `X-Forwarded-For` as a signed IP list.
 
-Một cấu hình tin toàn bộ các IP internet có thể khiến HTTP client tự giả `X-Forwarded-For`/`X-Forwarded-Proto` mà ứng dụng nhận như sự thật. Đặc biệt kiểm tra settings trusted/internal proxy khi có LB/CDN nhiều tầng.
+A configuration trusting all Internet IPs allows HTTP clients to spoof `X-Forwarded-For`/`X-Forwarded-Proto` that the application accepts as truth. In particular, check trusted/internal proxy settings when multi-tier LBs/CDNs are present.
 
-### 7.4. Spring Security vẫn phải được cấu hình độc lập
+### 7.4. Spring Security must still be configured independently
 
-Forwarded headers **không thay** security chain, CORS, CSRF hoặc authorization:
+Forwarded headers **do not replace** the security chain, CORS, CSRF, or authorization:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -360,24 +360,24 @@ SecurityFilterChain browserSecurity(HttpSecurity http) throws Exception {
             .requestMatchers("/login", "/assets/**").permitAll()
             .anyRequest().authenticated())
         .formLogin(Customizer.withDefaults());
-    // CSRF vẫn bật mặc định cho session/cookie browser.
+    // CSRF remains enabled by default for browser session/cookies.
     return http.build();
 }
 ```
 
-Khi TLS kết thúc ở edge, backend cần hiểu public HTTPS cho URL/headers, nhưng vẫn phải yêu cầu CSRF token đối với POST thay đổi trạng thái của browser. `permitAll` không tự miễn CSRF, và tắt CSRF để khắc phục redirect/CORS sai là sai phạm vi.
+When TLS terminates at the edge, the backend needs to understand public HTTPS for URLs/headers, yet still require CSRF tokens for state-changing browser POSTs. `permitAll` does not automatically exempt CSRF, and disabling CSRF to work around broken redirects/CORS is out of scope.
 
 ## 8. WebFlux Reactive: `ForwardedHeaderTransformer`
 
-Spring WebFlux có `ForwardedHeaderTransformer` trong pipeline xử lý `ServerHttpRequest`. Với Boot theo chiến lược framework, forwarded metadata được xử lý qua cơ chế của Spring tương ứng với stack Reactive.
+Spring WebFlux provides `ForwardedHeaderTransformer` in the `ServerHttpRequest` processing pipeline. With Boot's framework strategy, forwarded metadata is processed via Spring's mechanism corresponding to the Reactive stack.
 
 ```yaml
-# Cùng ý tưởng với Servlet, dùng cho Spring Boot WebFlux khi proxy đáng tin.
+# Same concept as Servlet, used for Spring Boot WebFlux behind a trusted proxy.
 server:
   forward-headers-strategy: framework
 ```
 
-Trong ứng dụng WebFlux không được Boot cấu hình tự động, có thể khai báo một transformer thích hợp:
+In a WebFlux application without Boot auto-configuration, you can declare an appropriate transformer:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -389,17 +389,17 @@ ForwardedHeaderTransformer forwardedHeaderTransformer() {
 }
 ```
 
-Tương tự Servlet:
+Similarly to Servlet:
 
-- Chỉ tin forwarded headers sau proxy đáng tin đã sanitize và giới hạn truy cập backend.
-- Không đăng ký hai cơ chế cùng biến đổi request metadata một cách thiếu kiểm soát.
-- Transformer xử lý metadata HTTP/request; nó **không** cấp quyền cho request hay tự cấu hình `CsrfWebFilter`.
-- Khi chỉ muốn xóa header mà không áp dụng, `ForwardedHeaderTransformer` cũng hỗ trợ `setRemoveOnly(true)` trong các phiên bản Spring Framework tương ứng.
-- WebFlux dùng `ServerWebExchange` và `pathWithinApplication()`; không bê nguyên `HttpServletRequest.getServletPath()` sang code Reactive.
+- Only trust forwarded headers behind a trusted proxy that sanitizes headers and restricts backend access.
+- Do not register two mechanisms mutating request metadata uncontrollably.
+- The transformer handles HTTP/request metadata; it does **not** authorize requests or configure `CsrfWebFilter`.
+- When you only want to remove headers without applying them, `ForwardedHeaderTransformer` also supports `setRemoveOnly(true)` in corresponding Spring Framework versions.
+- WebFlux uses `ServerWebExchange` and `pathWithinApplication()`; do not copy `HttpServletRequest.getServletPath()` directly into Reactive code.
 
-### 8.1. Đọc thông tin public URL trong WebFlux
+### 8.1. Reading public URL information in WebFlux
 
-Một đoạn handler chỉ dùng trong môi trường test có thể quan sát metadata:
+A test-only handler snippet can observe the metadata:
 
 ```java
 import org.springframework.http.server.reactive.ServerHttpRequest;
@@ -413,9 +413,9 @@ static String describeRequest(ServerWebExchange exchange) {
 }
 ```
 
-Nếu proxy gửi `X-Forwarded-Proto`/`Host`/`Prefix` đáng tin và transformer thực sự chạy, URI quan sát có thể phản ánh external address theo cách framework xử lý. **Không dùng chuỗi này làm authorization hay allowlist host mà không có chính sách xác thực nguồn metadata**.
+If the proxy sends trusted `X-Forwarded-Proto`/`Host`/`Prefix` and the transformer actually runs, the observed URI reflects the external address as handled by the framework. **Do not use this string for authorization or host allowlisting without a metadata source verification policy.**
 
-### 8.2. WebFlux security chain vẫn độc lập
+### 8.2. WebFlux security chain remains independent
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -430,91 +430,91 @@ SecurityWebFilterChain browserSecurity(ServerHttpSecurity http) {
             .pathMatchers("/login", "/assets/**").permitAll()
             .anyExchange().authenticated())
         .formLogin(Customizer.withDefaults())
-        // Không disable CsrfWebFilter của browser chain.
+        // Do not disable CsrfWebFilter on the browser chain.
         .build();
 }
 ```
 
-SPA dùng `WebSession` cookie vẫn cần CSRF token với POST/PATCH/DELETE. Một API bearer-only có thể dùng chain riêng nếu **không** nhận cookie fallback. WebFlux có Reactive event loop không làm mất rủi ro CSRF từ cookie browser.
+An SPA using a `WebSession` cookie still needs a CSRF token for POST/PATCH/DELETE. A bearer-only API can use a separate chain if it has **no** cookie fallback. WebFlux's Reactive event loop does not eliminate CSRF risks from browser cookies.
 
-## 9. Ví dụ edge Nginx: ghi đè metadata không đáng tin
+## 9. Nginx edge example: overwriting untrusted metadata
 
-Đây là **mẫu minh họa** cho kiến trúc đơn giản: Nginx là edge TLS trực tiếp nhận kết nối client, domain public cố định, backend `app-internal:8080` chỉ mở trong mạng riêng. Chứng chỉ, timeout, logging và cấu hình cache/HTTP2 được quản lý ở phần hạ tầng khác.
+This is an **illustrative example** for a simple architecture: Nginx is the TLS edge receiving client connections directly, with a fixed public domain, and the backend `app-internal:8080` is open only on a private network. Certificates, timeouts, logging, and cache/HTTP2 settings are managed elsewhere in infrastructure.
 
 ```nginx
 server {
     listen 443 ssl;
     server_name portal.example.test;
 
-    # SSL certificates và policy TLS được cấu hình riêng.
+    # SSL certificates and TLS policy are configured separately.
 
     location /app/ {
-        # /app/orders -> /orders trên backend (trailing slash có ý nghĩa).
+        # /app/orders -> /orders on backend (trailing slash is significant).
         proxy_pass http://app-internal:8080/;
 
-        # Host bên ngoài được kiểm soát, không phản chiếu tùy ý Host client.
+        # External host is controlled; do not blindly reflect client Host.
         proxy_set_header Host portal.example.test;
 
-        # Ghi đè metadata forwarding do client có thể tự khai.
+        # Overwrite forwarding metadata that the client might self-declare.
         proxy_set_header Forwarded "";
         proxy_set_header X-Forwarded-Host portal.example.test;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Port 443;
         proxy_set_header X-Forwarded-Prefix /app;
 
-        # Mẫu 1 edge trực tiếp: nguồn TCP là client.
+        # Direct 1-edge pattern: TCP source is the client.
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Real-IP $remote_addr;
     }
 }
 ```
 
-**Không copy nguyên mẫu để dùng với CDN/LB nhiều hop.** Khi Nginx ở sau một LB/CDN, `$remote_addr` có thể là IP hop trước chứ không phải người dùng. Cần cấu hình tập proxy tin cậy và cơ chế real client IP phù hợp, bảo đảm giá trị từ Internet bị loại bỏ hoặc được xác nhận ở trusted edge.
+**Do not copy this pattern verbatim for multi-hop CDN/LB setups.** When Nginx sits behind an LB/CDN, `$remote_addr` may be the previous hop's IP rather than the user. You must configure a trusted proxy set and proper real client IP mechanism, ensuring Internet-supplied values are stripped or verified at the trusted edge.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-1. Proxy phải được cấu hình xử lý host không hợp lệ bằng chính sách từ chối/định tuyến rõ, không cho Host header bất kỳ ảnh hưởng URL bảo mật.
-2. Cổng backend không cho kết nối trực tiếp từ Internet.
-3. Proxy viết giá trị scheme/host/port/prefix **nhất quán** với URL công khai.
-4. Cách `proxy_pass` xử lý trailing slash quyết định path rewrite. Thử path thật, không chỉ đọc config.
-5. Cần giải quyết rõ cả `Forwarded` chuẩn và `X-Forwarded-*` để tránh mâu thuẫn hoặc giá trị giả lọt vào parser.
-6. CORS, CSRF, authentication và authorization vẫn phải được Spring Security áp dụng; proxy forwarding không thay các lớp này.
+1. The proxy must be configured to handle invalid hosts with an explicit reject/routing policy, preventing arbitrary Host headers from affecting security URLs.
+2. Backend ports do not allow direct Internet connections.
+3. The proxy writes scheme/host/port/prefix values **consistently** with the public URL.
+4. How `proxy_pass` handles trailing slashes determines path rewriting. Test with real paths, not just by reading config.
+5. Both standard `Forwarded` and `X-Forwarded-*` must be handled clearly to avoid conflicts or spoofed values slipping into parsers.
+6. CORS, CSRF, authentication, and authorization must still be enforced by Spring Security; proxy forwarding does not replace these layers.
 
-### 9.1. Nhiều proxy: trách nhiệm từng hop
+### 9.1. Multiple proxies: per-hop responsibilities
 
 ```text
 Browser -> CDN -> Cloud LB -> Ingress -> Spring Boot
 ```
 
-Trong chuỗi nhiều hop:
+In a multi-hop chain:
 
-- CDN/LB có thể đã thêm `X-Forwarded-For` và metadata TLS.
-- Ingress phải biết hop trước có đáng tin hay không; không “tin tất cả”.
-- Việc append hay overwrite `X-Forwarded-For` được quyết định theo policy của hạ tầng. Không để đầu chuỗi do client gửi tự do được coi là IP thật.
-- Nếu edge và ingress cùng ghi `X-Forwarded-Proto` mâu thuẫn, ứng dụng có thể suy scheme sai. Quy định nguồn authoritative rõ ràng.
-- Thông tin phục vụ security decision như allowlist IP, tenant-by-host hoặc callback URL không nên được lấy trực tiếp từ header chưa xác minh.
+- The CDN/LB may already have added `X-Forwarded-For` and TLS metadata.
+- Ingress must know whether the previous hop is trusted; never "trust all".
+- Appending versus overwriting `X-Forwarded-For` is decided by infrastructure policy. Never let client-supplied chain prefixes be treated as the real IP.
+- If the edge and ingress write conflicting `X-Forwarded-Proto` values, the application may infer the wrong scheme. Define a clear authoritative source.
+- Information used for security decisions such as IP allowlists, tenant-by-host, or callback URLs should not be taken directly from unverified headers.
 
-Nên có sơ đồ trust boundary theo từng môi trường (local/staging/production), gồm nguồn TCP, các CIDR đáng tin, header được strip và header được thêm ở mỗi hop.
+Maintain a trust boundary diagram per environment (local/staging/production), including TCP sources, trusted CIDRs, stripped headers, and headers added at each hop.
 
-## 10. Tác động tới CORS, CSRF và origin checks
+## 10. Impact on CORS, CSRF, and origin checks
 
-### 10.1. CORS đánh giá origin của **caller**, không phải host nội bộ
+### 10.1. CORS evaluates the **caller** origin, not the internal host
 
-Giả sử trang `https://app.example.test` gọi API public `https://api.example.test` qua ingress. CORS allowlist thường cần chứa **origin frontend hợp lệ**:
+Suppose `https://app.example.test` calls the public API `https://api.example.test` through an ingress. The CORS allowlist usually needs to contain the **valid frontend origin**:
 
 ```text
 https://app.example.test
 ```
 
-Không phải:
+Not:
 
 ```text
 http://app-internal:8080
 ```
 
-và cũng không mặc định cho phép bất kỳ origin nào bằng cách lấy `X-Forwarded-Host`. CORS policy phải được thiết lập bằng danh sách origin có chủ đích, phù hợp credential policy.
+and never allow arbitrary origins by reading `X-Forwarded-Host`. The CORS policy must be configured with an intentional list of origins matching the credential policy.
 
-### 10.2. Servlet: cấu hình CORS có allowlist cụ thể
+### 10.2. Servlet: CORS configuration with an explicit allowlist
 
 ```java
 import java.util.List;
@@ -539,72 +539,72 @@ UrlBasedCorsConfigurationSource corsConfigurationSource() {
 }
 ```
 
-Cấu hình mẫu cần được tích hợp vào `HttpSecurity.cors(...)` hoặc CORS pipeline tương ứng, và điều chỉnh theo API thực. Nếu client sử dụng header `Authorization`, thêm header đó đúng nơi cần thiết, không mở rộng tùy tiện.
+This sample configuration needs to be integrated into `HttpSecurity.cors(...)` or the corresponding CORS pipeline, and tailored to the actual API. If the client uses the `Authorization` header, add that header where needed rather than expanding arbitrarily.
 
-**CORS preflight** là `OPTIONS` và thường không có session cookie/bearer auth. CORS cần được xử lý trước những filter đòi authentication nếu chúng sẽ chặn preflight. `permitAll` cho OPTIONS một mình không tạo đầy đủ CORS response và **không thay CSRF**.
+**CORS preflight** is an `OPTIONS` request and usually carries no session cookie/bearer auth. CORS must be processed before filters requiring authentication if they would block preflight. `permitAll` for OPTIONS alone does not generate full CORS responses and **does not replace CSRF**.
 
-### 10.3. CSRF và Origin: hai bằng chứng khác nhau
+### 10.3. CSRF and Origin: two distinct forms of evidence
 
-Với browser dùng session cookie:
+For browsers using session cookies:
 
-- `POST /api/web/orders` phải có CSRF token hợp lệ theo policy, kể cả khi application chạy qua HTTPS proxy.
-- Header `Origin`/`Referer` hoặc Fetch Metadata có thể bổ sung phòng vệ khi được cấu hình và đánh giá đúng threat model.
-- Không dựa chỉ vào CORS hoặc việc frontend ở một host khác để tắt CSRF.
-- `SameSite` là lớp bổ sung; cùng site không đồng nghĩa cùng origin.
-- Nếu browser đổi public hostname, CSRF token, cookie scope và redirect có thể cần cập nhật.
+- `POST /api/web/orders` must carry a valid CSRF token per policy, even when the application runs behind an HTTPS proxy.
+- `Origin`/`Referer` or Fetch Metadata headers can supplement defenses when properly configured and evaluated against the threat model.
+- Never rely solely on CORS or the frontend being on a different host to disable CSRF.
+- `SameSite` is an additional layer; same-site does not mean same-origin.
+- If the browser changes public hostname, CSRF tokens, cookie scope, and redirects may need updating.
 
-Với webhook server-to-server có HMAC hoặc bearer-only API, CSRF có thể không cần theo hợp đồng riêng, nhưng forwarded metadata **không phải credential xác thực** và không thay được chữ ký/JWT.
+For server-to-server webhooks with HMAC or bearer-only APIs, CSRF may not be needed per their contract, yet forwarded metadata **is not an authentication credential** and cannot replace signatures/JWTs.
 
-### 10.4. Host spoofing không chỉ là lỗi redirect
+### 10.4. Host spoofing is not just a redirect bug
 
-Nếu ứng dụng tạo password reset email, activation link, OAuth2 callback hoặc URL tải file dựa trên host do client có thể giả, kẻ tấn công có thể làm lộ liên kết nhạy cảm sang domain do họ kiểm soát.
+If an application builds password reset emails, activation links, OAuth2 callbacks, or file download URLs from a client-spoofable host, an attacker can leak sensitive links to a domain they control.
 
-Phòng vệ:
+Defenses:
 
-1. Chỉ nhận host public trong tập được phê duyệt tại edge.
-2. Nếu cần tạo absolute links ngoài request, dùng canonical base URL cấu hình rõ hoặc kiểm tra host whitelist nghiêm ngặt.
-3. Không tin `X-Forwarded-Host`/`Forwarded: host=...` từ client trực tiếp.
-4. Viết negative test cho host lạ, forwarded host bị giả và request đi vòng edge.
-5. Không suy rằng một response có HTTPS là bằng chứng host đã được kiểm soát.
+1. Accept only approved public hosts at the edge.
+2. When generating absolute links outside a request, use an explicitly configured canonical base URL or strict host whitelist check.
+3. Never trust `X-Forwarded-Host`/`Forwarded: host=...` directly from clients.
+4. Write negative tests for unknown hosts, spoofed forwarded hosts, and requests bypassing the edge.
+5. Never assume an HTTPS response proves the host has been controlled.
 
-## 11. Kiểm thử: không chỉ đọc cấu hình proxy
+## 11. Testing: don't just read proxy configs
 
-Có hai nhóm test khác nhau:
+There are two distinct test groups:
 
-- **Functionality:** Khi request qua trusted edge, ứng dụng nhìn thấy scheme/host/port/prefix công khai đúng, redirect/cookie/security headers hoạt động.
-- **Trust boundary:** Khi client cố tự đặt `Forwarded`, `X-Forwarded-*` hoặc `Host` ngoài policy, proxy phải loại bỏ/ghi đè/từ chối; backend không được nhận giá trị giả làm sự thật.
+- **Functionality:** When requests pass through the trusted edge, the application sees the correct public scheme/host/port/prefix, and redirects/cookies/security headers work.
+- **Trust boundary:** When a client attempts to inject `Forwarded`, `X-Forwarded-*`, or out-of-policy `Host`, the proxy must strip/overwrite/reject them; the backend must never accept spoofed values as truth.
 
-Một bài test `MockMvc` với header forwarding giả lập thường **chỉ chứng minh framework đã diễn giải header**, chưa chứng minh edge đã sanitize header.
+A `MockMvc` test with simulated forwarding headers usually **only proves the framework interprets headers**, not that the edge sanitizes them.
 
-### 11.1. Ma trận test public URL và trust boundary
+### 11.1. Public URL and trust boundary test matrix
 
-| Trường hợp | Hành vi mong đợi |
+| Case | Expected behavior |
 |---|---|
-| Public GET qua HTTPS edge | Ứng dụng xử lý request, tạo URL/redirect public HTTPS |
-| Redirect login | `Location` không chứa `app-internal`, `localhost`, `http://` ngoài dự định |
-| OAuth2 Login callback | Redirect URI khớp allowlist IdP và public prefix |
-| Request phía ngoài có path `/app/...` | Handler/authorization/CSRF matcher đúng sau rewrite |
-| Proxy gửi `X-Forwarded-Proto=https` đáng tin | Scheme/isSecure được hiểu đúng trong stack đã cấu hình |
-| Proxy gửi host và port public hợp lệ | URL tuyệt đối không lộ hostname/port nội bộ |
-| Proxy gửi prefix đã bỏ | Không mất hoặc lặp `/app` khi redirect |
-| Browser login HTTPS | Cookie auth mang `Secure`/`HttpOnly`/`SameSite` theo policy |
-| Spring Security HSTS ở HTTPS | Header xuất hiện ở nơi được cấu hình cấp HSTS |
-| Browser POST không CSRF token | Bị CSRF từ chối nếu dùng cookie/session, không có side effect |
-| Browser POST có CSRF token đúng | Qua CSRF, tiếp tục quyền/nghiệp vụ |
-| CORS preflight từ origin cho phép | CORS headers/methods/headers được trả theo allowlist |
-| CORS preflight từ origin ngoài allowlist | Không được cấp CORS permission ngoài policy |
-| Client giả `X-Forwarded-Host=evil.example` | Bị edge strip/ghi đè/từ chối, không tạo link sang host giả |
-| Client giả `X-Forwarded-Proto=https` trên kết nối trái policy | Không thể đánh lừa TLS/security decision |
-| Client giả `X-Forwarded-For=127.0.0.1` | Không qua IP allowlist/rate limit dành cho nội bộ |
-| Kết nối trực tiếp backend từ mạng ngoài | Bị chặn ở tầng mạng hoặc auth hạ tầng |
-| Request path mã hóa/bất thường | HTTP firewall và routing từ chối/chuẩn hóa theo policy |
-| CDN/LB/Ingress nhiều tầng | IP/scheme/host chọn đúng theo trust-chain cụ thể |
+| Public GET via HTTPS edge | Application processes request, generates public HTTPS URLs/redirects |
+| Login redirect | `Location` contains no `app-internal`, `localhost`, or unintended `http://` |
+| OAuth2 Login callback | Redirect URI matches IdP allowlist and public prefix |
+| External request with path `/app/...` | Handler/authorization/CSRF matchers work properly after rewrite |
+| Proxy sends trusted `X-Forwarded-Proto=https` | Scheme/isSecure interpreted accurately in configured stack |
+| Proxy sends valid public host and port | Absolute URLs do not leak internal hostname/port |
+| Proxy sends stripped prefix | `/app` is neither lost nor duplicated on redirect |
+| Browser HTTPS login | Auth cookie carries `Secure`/`HttpOnly`/`SameSite` per policy |
+| Spring Security HSTS on HTTPS | Header appears where HSTS emission is configured |
+| Browser POST without CSRF token | Rejected by CSRF if using cookie/session, with no side effects |
+| Browser POST with valid CSRF token | Passes CSRF, proceeds to authorization/business logic |
+| CORS preflight from allowed origin | CORS headers/methods/headers returned per allowlist |
+| CORS preflight from non-allowlisted origin | No CORS permission granted outside policy |
+| Client spoofs `X-Forwarded-Host=evil.example` | Stripped/overwritten/rejected by edge, no links generated to spoofed host |
+| Client spoofs `X-Forwarded-Proto=https` on non-policy connection | Cannot deceive TLS/security decisions |
+| Client spoofs `X-Forwarded-For=127.0.0.1` | Does not pass internal IP allowlist/rate limit |
+| Direct backend connection from external network | Blocked at network layer or infrastructure auth |
+| Encoded/unusual request paths | HTTP firewall and routing reject/normalize per policy |
+| Multi-tier CDN/LB/Ingress | IP/scheme/host selected accurately per specific trust chain |
 
-Không được tuyên bố “an toàn” chỉ vì status là 200/302/403. Phải kiểm tra **đường đi, giá trị Location/Cookie/CORS headers, auth/CSRF side effect và cơ chế chặn spoofing**.
+Never declare "secure" solely because the status is 200/302/403. Inspect **the path, Location/Cookie/CORS header values, auth/CSRF side effects, and spoofing prevention**.
 
-### 11.2. Servlet: ví dụ MockMvc quan sát scheme/host
+### 11.2. Servlet: MockMvc example observing scheme/host
 
-Một controller **chỉ dành cho kiểm thử**, không công bố công khai trong production:
+A **test-only** controller, never exposed publicly in production:
 
 ```java
 import java.util.Map;
@@ -626,7 +626,7 @@ class TestAddressController {
 }
 ```
 
-Có thể dùng `MockMvc` cùng `ForwardedHeaderFilter` để kiểm tra **cơ chế biến đổi metadata**:
+You can use `MockMvc` with `ForwardedHeaderFilter` to verify the **metadata transformation mechanism**:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -660,20 +660,20 @@ class ForwardedHeaderFilterTest {
 }
 ```
 
-**Giới hạn của test:** Vì test tự đặt forwarding headers trực tiếp, nó chứng minh filter **có thể tin và chuyển đổi các giá trị đó**. Chính vì vậy, nó **không** chứng minh security boundary trước Spring đã chặn spoof. Bắt buộc bổ sung test qua **edge proxy thật** (hoặc môi trường tương đương) gửi forwarded headers giả do client tự khai, để chứng minh proxy ghi đè/loại chúng.
+**Test limitation:** Because the test supplies forwarding headers directly, it proves the filter **can trust and transform those values**. Therefore, it does **not** prove the security boundary before Spring blocks spoofing. You must add tests through the **real edge proxy** (or equivalent environment) sending client-forged forwarded headers to prove the proxy overwrites/strips them.
 
-Ngoài test này, test đăng nhập, CSRF token thiếu/sai/đúng, Location header, `Set-Cookie` và HSTS phải đi qua Spring Security chain thật hoặc front door phù hợp. `standaloneSetup` chỉ bao gồm controller + filter được thêm, không tự chạy toàn bộ bảo mật của ứng dụng.
+Beyond this test, login tests, missing/invalid/valid CSRF token tests, Location headers, `Set-Cookie`, and HSTS must traverse the real Spring Security chain or an appropriate front door. `standaloneSetup` only includes the controller + added filters and does not run the application's full security setup.
 
-### 11.3. WebFlux: test transformer và security chain
+### 11.3. WebFlux: testing transformer and security chain
 
-Với `WebTestClient` tích hợp ứng dụng có `ForwardedHeaderTransformer`, tạo endpoint test trả:
+With `WebTestClient` integrated into an application with `ForwardedHeaderTransformer`, create a test endpoint returning:
 
 - `exchange.getRequest().getURI().getScheme()`;
 - `getURI().getHost()`, `getURI().getPort()`;
-- `getPath().pathWithinApplication()` hoặc đường dẫn ứng dụng tương ứng;
-- dấu hiệu security filter/CSRF đã xử lý.
+- `getPath().pathWithinApplication()` or the corresponding application path;
+- indicators that the security filter/CSRF ran.
 
-Ví dụ request thử:
+Example test request:
 
 ```java
 webTestClient.get()
@@ -688,11 +688,11 @@ webTestClient.get()
     .jsonPath("$.host").isEqualTo("portal.example.test");
 ```
 
-Ví dụ giả định controller test đã trả JSON theo contract. Nó chỉ kiểm chứng cách transformer hoạt động khi header đã có mặt; **không** chứng minh proxy chống giả mạo. Với WebFlux, phần test bảo mật riêng phải qua `SecurityWebFilterChain` và `CsrfWebFilter`, tránh gọi handler trực tiếp rồi coi đó là regression test CSRF.
+This example assumes the test controller returns JSON matching the contract. It only verifies how the transformer works when headers are present; it does **not** prove the proxy prevents spoofing. In WebFlux, separate security tests must run through `SecurityWebFilterChain` and `CsrfWebFilter`, avoiding direct handler invocation as a CSRF regression test.
 
-### 11.4. Kiểm tra giá trị gốc và giá trị đã chuyển đổi
+### 11.4. Inspecting raw and transformed values
 
-Trong môi trường test có quyền quan sát, ghi lại **không kèm secrets**:
+In an observable test environment, record **without secrets**:
 
 ```text
 public_url:       https://portal.example.test/app/orders/42
@@ -705,63 +705,63 @@ observed_prefix:  /app
 response_location: https://portal.example.test/app/login
 ```
 
-Không log cookie, access token, authorization header hoặc signed webhook payload thô. Đối với IP người dùng, tuân thủ chính sách bảo mật dữ liệu và giới hạn lưu giữ. Phân biệt `raw_remote_addr` (IP hop TCP) với `effective_client_ip` suy qua trusted chain; không đặt cả hai vào một trường “client_ip” mơ hồ.
+Never log cookies, access tokens, authorization headers, or raw signed webhook payloads. For user IPs, comply with data privacy policies and retention limits. Distinguish `raw_remote_addr` (TCP hop IP) from `effective_client_ip` derived through the trusted chain; do not combine both into an ambiguous "client_ip" field.
 
-## 12. Chẩn đoán các xung đột thường gặp
+## 12. Diagnosing common conflicts
 
-### 12.1. Redirect về `http://localhost:8080` hoặc tên host nội bộ
+### 12.1. Redirect to `http://localhost:8080` or internal hostname
 
-**Giả thuyết:** Backend đang dùng scheme/host/port nội bộ khi tạo absolute URL. Kiểm tra proxy có gửi metadata đúng, Spring Boot có chọn framework/native strategy phù hợp và security chain/controller tạo redirect có dùng request/public URL đúng không.
+**Hypothesis:** The backend is using the internal scheme/host/port when building absolute URLs. Check whether the proxy sends correct metadata, whether Spring Boot uses the right framework/native strategy, and whether the security chain/controller building redirects uses the right request/public URL.
 
-**Không sửa bằng:** mở rộng `allowedOrigins("*")` hoặc tắt CSRF. Đây không phải vấn đề CORS/CSRF mặc định.
+**Do not fix by:** expanding `allowedOrigins("*")` or disabling CSRF. This is not a CORS/CSRF issue by default.
 
-### 12.2. Vòng lặp redirect HTTPS ↔ HTTP
+### 12.2. HTTPS ↔ HTTP redirect loop
 
-Có thể LB terminate TLS rồi gửi HTTP nội bộ, trong khi ứng dụng cứ yêu cầu HTTPS vì không biết public request đã HTTPS. Kiểm tra `X-Forwarded-Proto` đáng tin, request.isSecure, quy tắc redirects ở proxy và Spring Security.
+The LB may terminate TLS and forward internal HTTP, while the application keeps requiring HTTPS because it does not know the public request used HTTPS. Check trusted `X-Forwarded-Proto`, `request.isSecure`, and redirect rules at both the proxy and Spring Security.
 
-Không tắt HTTPS enforcement/hardening chỉ để “ngắt vòng” mà không xác định chỗ mất thông tin scheme.
+Do not disable HTTPS enforcement/hardening just to "break the loop" without finding where scheme information was lost.
 
 ### 12.3. OAuth2 redirect URI mismatch
 
-`{baseUrl}` có thể đang dùng scheme, host, port hoặc prefix sai. Kiểm tra URL công khai, forwarded metadata, context path, reverse proxy rewrite và redirect URI đăng ký tại IdP. Đừng nới whitelist redirect toàn cục để workaround.
+`{baseUrl}` may be using the wrong scheme, host, port, or prefix. Inspect the public URL, forwarded metadata, context path, reverse proxy rewrite, and the redirect URI registered at the IdP. Do not widen a global redirect whitelist as a workaround.
 
-### 12.4. Login thành công nhưng browser không giữ phiên
+### 12.4. Login succeeds but browser does not keep the session
 
-Cookie có thể thiếu `Secure`, sai `Domain`, `Path`, `SameSite` hoặc bị browser chặn theo ngữ cảnh cross-site. Kiểm tra `Set-Cookie` ở **public response** và cookie thực sự gửi trong request kế tiếp, cùng session lifecycle và CSRF token. Không tắt CSRF khi không hiểu vì sao session bị mất.
+The cookie may lack `Secure`, have the wrong `Domain`, `Path`, `SameSite`, or be blocked by the browser in cross-site contexts. Inspect `Set-Cookie` in the **public response** and the cookie actually sent in the subsequent request, along with session lifecycle and CSRF token. Do not disable CSRF without understanding why the session was lost.
 
-### 12.5. HSTS không xuất hiện
+### 12.5. HSTS does not appear
 
-Backend nhận HTTP và không biết public HTTPS, hoặc Spring Security header writer không chạy ở chain được chọn. Cũng có thể HSTS chỉ được cấu hình tại edge. Kiểm tra vị trí sở hữu header và HTTPS boundary; đừng gửi HSTS tùy tiện trên môi trường không đáp ứng HTTPS policy.
+The backend receives HTTP and does not know about public HTTPS, or the Spring Security header writer does not run in the selected chain. Alternatively, HSTS might only be configured at the edge. Verify header ownership and the HTTPS boundary; do not emit HSTS arbitrarily in environments that do not satisfy HTTPS policy.
 
-### 12.6. CORS 403 dù frontend nằm trên domain công ty
+### 12.6. CORS 403 even though frontend is on a company domain
 
-`https://app.example.test` và `https://api.example.test` vẫn là hai origin. Kiểm tra `Origin` của caller và allowlist, preflight OPTIONS, allowed headers/credentials; `X-Forwarded-Host` mô tả host đích, không thay `Origin` caller. Một domain cùng site không mặc nhiên được CORS cho phép.
+`https://app.example.test` and `https://api.example.test` are still two separate origins. Check caller `Origin` and allowlist, preflight OPTIONS, and allowed headers/credentials; `X-Forwarded-Host` describes the target host, not the caller `Origin`. A same-site domain is not permitted by CORS by default.
 
-### 12.7. POST qua proxy 403 CSRF, chạy direct backend lại khác
+### 12.7. POST through proxy returns 403 CSRF, direct backend behaves differently
 
-Path rewrite hoặc security chain selection có thể khiến request đi vào chain khác. Header CSRF token/cookie có thể bị proxy bỏ hoặc cookie scope sai. Kiểm tra public URL → backend path, selected chain, token repository và request handler. **Không** chuyển cả `/api/**` sang CSRF-off.
+Path rewrite or security chain selection may route the request into a different chain. The CSRF token header/cookie might be stripped by the proxy, or the cookie scope might be wrong. Check public URL → backend path, selected chain, token repository, and request handler. **Do not** switch all of `/api/**` to CSRF-off.
 
-### 12.8. Log báo mọi request đến từ một IP load balancer
+### 12.8. Logs report every request coming from one load balancer IP
 
-`getRemoteAddr()` thường chỉ thấy hop TCP gần nhất. Cần cấu hình trusted proxy IP chain/real-ip mechanism tại edge/container và kiểm tra spoofing. Không lấy bất kỳ giá trị `X-Forwarded-For` nào làm client IP chính mà chưa xác minh.
+`getRemoteAddr()` typically sees only the nearest TCP hop. Configure the trusted proxy IP chain/real-ip mechanism at the edge/container and test for spoofing. Never use an unverified `X-Forwarded-For` value as the primary client IP.
 
-### 12.9. Client giả `X-Forwarded-Host` làm đổi link reset password
+### 12.9. Client spoofs `X-Forwarded-Host` and alters password reset links
 
-Edge không sanitize hoặc backend đang tin metadata từ nguồn không đáng tin. Cần chặn direct backend, strip/overwrite forwarding headers, allowlist canonical public hosts, test negative spoofing và đánh giá các link đã phát sinh nếu có sự cố.
+The edge fails to sanitize or the backend trusts metadata from untrusted sources. Block direct backend access, strip/overwrite forwarding headers, allowlist canonical public hosts, write negative spoofing tests, and assess any issued links if an incident occurred.
 
-### 12.10. HTTP firewall chặn URL có encoding/semicolon bất thường
+### 12.10. HTTP firewall blocks URLs with unusual encoding/semicolons
 
-`StrictHttpFirewall` có thể từ chối request trước khi CSRF matcher đánh giá; URL/path sau proxy rewrite có thể khác như dự đoán. Không mở rộng firewall/matcher chỉ vì muốn xử lý request không chuẩn; xác định nguồn URL, encoding, route và trust boundary.
+`StrictHttpFirewall` may reject requests before CSRF matchers evaluate; the URL/path after proxy rewrite may differ from expectations. Never loosen the firewall/matcher just to let non-standard requests through; identify the URL source, encoding, route, and trust boundary.
 
-## 13. Bài tập tình huống
+## 13. Case study
 
-Một ứng dụng Spring Security chạy ở backend `http://10.0.4.20:8080`. Người dùng truy cập:
+A Spring Security application runs at backend `http://10.0.4.20:8080`. Users access:
 
 ```text
 https://academy.example.test/portal/
 ```
 
-Load balancer terminate TLS, ingress rewrite `/portal/` thành `/`, và gửi:
+The load balancer terminates TLS, the ingress rewrites `/portal/` to `/`, and sends:
 
 ```http
 X-Forwarded-Proto: https
@@ -770,52 +770,52 @@ X-Forwarded-Prefix: /portal
 X-Forwarded-For: 198.51.100.24
 ```
 
-Nhóm phát triển ghi nhận:
+The development team observes:
 
-- Login redirect đến `http://10.0.4.20:8080/login`.
-- OAuth2 provider báo `redirect_uri mismatch`.
-- HSTS không có trên response từ backend.
-- SPA tại `https://app.example.test` nhận lỗi CORS khi gọi API.
-- Security log chỉ có IP ingress.
-- Một yêu cầu gửi `X-Forwarded-For: 127.0.0.1` khiến hệ thống allowlist chấp nhận như người nội bộ.
-- Một số POST browser đi vào chain `/api/m2m/**` không yêu cầu CSRF sau path rewrite.
+- Login redirects to `http://10.0.4.20:8080/login`.
+- OAuth2 provider reports `redirect_uri mismatch`.
+- HSTS is absent from backend responses.
+- The SPA at `https://app.example.test` receives CORS errors calling the API.
+- Security logs only show the ingress IP.
+- A request sending `X-Forwarded-For: 127.0.0.1` causes the allowlist system to accept it as an internal user.
+- Some browser POSTs hit the `/api/m2m/**` chain requiring no CSRF after path rewrite.
 
-**Câu hỏi:** Nguyên nhân và hướng xử lý tương ứng là gì?
+**Question:** What are the root causes and corresponding remediation steps?
 
-**Phân tích tham khảo:**
+**Reference analysis:**
 
-1. Redirect/IdP callback sai: ứng dụng chưa khôi phục public scheme/host/prefix đúng hoặc logic canonical URL sai. Cấu hình một cơ chế framework/native forwarding phù hợp **sau khi** edge tin cậy sanitize headers; test public Location/callback.
-2. HSTS thiếu: backend không thấy HTTPS hoặc header được cấu hình tại edge/chain khác. Quy định rõ bên nào phát HSTS và kiểm tra response công khai.
-3. CORS lỗi: `Origin: https://app.example.test` phải được xét theo allowlist CORS của API; `X-Forwarded-Host` không thay origin của caller. Cấu hình preflight và credentials/header thích hợp.
-4. Log IP ingress: remote socket IP khác client IP. Dùng trusted proxy chain, bảo vệ spoofing và tách log raw peer/effective client IP.
-5. Allowlist nhận `127.0.0.1` từ client: lỗ hổng tin `X-Forwarded-For` do client giả. Edge phải strip/overwrite và backend không được public trực tiếp; cần bỏ logic IP-first không tin cậy.
-6. Browser POST lọt chain CSRF-off: phải kiểm tra path rewrite và securityMatcher, đặc biệt sự pha trộn cookie session với bearer-only routes. Phân tách route/chain, giữ CSRF cho browser credential và test cookie fallback.
-7. Kiểm thử lại dưới URL public, không chỉ gửi request thẳng vào port 8080, vì direct request không đại diện sơ đồ production.
+1. Wrong redirect/IdP callback: the application has not restored the correct public scheme/host/prefix, or canonical URL logic is wrong. Configure an appropriate framework/native forwarding strategy **after** the trusted edge sanitizes headers; test public Location/callback.
+2. Missing HSTS: the backend does not see HTTPS or the header is configured at the edge/another chain. Clearly assign HSTS ownership and verify the public response.
+3. CORS errors: `Origin: https://app.example.test` must be evaluated against the API's CORS allowlist; `X-Forwarded-Host` does not replace caller origin. Configure preflight and appropriate credentials/headers.
+4. Logs showing ingress IP: remote socket IP differs from client IP. Use a trusted proxy chain, protect against spoofing, and separate raw peer vs. effective client IP in logs.
+5. Allowlist accepting `127.0.0.1` from client: vulnerability from trusting client-spoofed `X-Forwarded-For`. The edge must strip/overwrite it and the backend must not be directly public; remove untrusted first-IP logic.
+6. Browser POST slipping into CSRF-off chain: inspect path rewrite and `securityMatcher`, especially mixing cookie sessions with bearer-only routes. Separate routes/chains, keep CSRF for browser credentials, and test cookie fallback.
+7. Retest against the public URL rather than only sending requests directly to port 8080, because direct requests do not represent the production topology.
 
-Đặc biệt, **đừng trộn ba loại kết luận**: sửa forwarded metadata giải quyết URL; sửa CORS giải quyết quyền truy cập script cross-origin; sửa CSRF/security chains giải quyết request có credential browser tự gửi và quyền truy cập.
+In particular, **do not mix three types of conclusions**: fixing forwarded metadata resolves URLs; fixing CORS resolves cross-origin script access; fixing CSRF/security chains resolves auto-sent browser credential requests and access control.
 
-## 14. Checklist trước khi triển khai
+## 14. Pre-deployment checklist
 
-- [ ] Có sơ đồ browser → CDN/LB → ingress/reverse proxy → backend, chỉ rõ TLS termination và path rewrite.
-- [ ] Public scheme/host/port/prefix được xác định, không nhầm với backend socket.
-- [ ] Đã phân biệt `Origin` nguồn gọi với `Host`/`X-Forwarded-Host` đích request.
-- [ ] Edge strip/overwrite các header `Forwarded` và `X-Forwarded-*` từ phía không tin cậy theo policy.
-- [ ] Backend không truy cập trực tiếp từ Internet hoặc được bảo vệ bằng network controls tương ứng.
-- [ ] Có danh sách trusted proxies/CIDRs, không tin mọi IP và không chọn mù quáng phần tử đầu tiên trong `X-Forwarded-For`.
-- [ ] Chọn một chiến lược forwarding framework/native/none phù hợp, không cấu hình biến đổi metadata lặp.
-- [ ] Servlet `ForwardedHeaderFilter` hoặc container forwarding đã được kiểm tra đúng phiên bản và thứ tự.
-- [ ] WebFlux `ForwardedHeaderTransformer` được dùng khi cần và test với request thật.
-- [ ] `X-Forwarded-Prefix` và rewrite không khiến path hoặc redirect bị lặp/mất prefix.
-- [ ] Redirect login, OAuth2/OIDC callback và absolute links luôn dùng host public được phép.
-- [ ] Negative test Host/Forwarded/X-Forwarded-Host spoof, không tạo link/reset token đến host giả.
-- [ ] Cookie session có `Secure`, `HttpOnly`, `SameSite`, `Domain`/`Path` theo yêu cầu và được browser gửi lại.
-- [ ] HSTS và CSP/security headers được cấu hình rõ ở edge hoặc Spring Security, test trên response công khai.
-- [ ] Browser API dùng cookie vẫn có CSRF token cho method không an toàn; bearer-only chain không có cookie fallback.
-- [ ] CORS allowlist theo origin frontend, không dùng host nội bộ hoặc wildcard credentials không phù hợp.
-- [ ] OPTIONS preflight được xử lý đúng, không nhầm lỗi CORS với CSRF/authentication.
-- [ ] HTTP firewall và security matcher được test với URL sau proxy rewrite và path encoding liên quan.
-- [ ] Có test Servlet/Reactive cho trusted forwarding, cùng integration test qua **edge thật** để chứng minh chống spoofing.
-- [ ] Không log cookie, raw JWT hoặc dữ liệu nhạy cảm khi chẩn đoán request headers.
-- [ ] Kiểm tra 302/401/403/400 bằng dấu vết của proxy, chain/filter và handler, không suy từ status đơn lẻ.
+- [ ] Have a diagram for browser → CDN/LB → ingress/reverse proxy → backend, clearly marking TLS termination and path rewrite.
+- [ ] Public scheme/host/port/prefix are identified and not confused with the backend socket.
+- [ ] Caller `Origin` is distinguished from request target `Host`/`X-Forwarded-Host`.
+- [ ] Edge strips/overwrites `Forwarded` and `X-Forwarded-*` headers from untrusted sources per policy.
+- [ ] Backend is not directly reachable from the Internet or is protected by equivalent network controls.
+- [ ] A list of trusted proxies/CIDRs is defined; do not trust all IPs or blindly pick the first element in `X-Forwarded-For`.
+- [ ] One appropriate framework/native/none forwarding strategy is chosen without duplicate metadata transformations.
+- [ ] Servlet `ForwardedHeaderFilter` or container forwarding is verified for version and ordering.
+- [ ] WebFlux `ForwardedHeaderTransformer` is used when needed and tested with real requests.
+- [ ] `X-Forwarded-Prefix` and rewrites do not cause paths or redirects to duplicate/lose prefixes.
+- [ ] Login redirects, OAuth2/OIDC callbacks, and absolute links always use allowed public hosts.
+- [ ] Negative tests cover Host/Forwarded/X-Forwarded-Host spoofing, generating no links/reset tokens to fake hosts.
+- [ ] Session cookies carry `Secure`, `HttpOnly`, `SameSite`, `Domain`/`Path` as required and are sent back by the browser.
+- [ ] HSTS and CSP/security headers are explicitly configured at the edge or Spring Security and tested on public responses.
+- [ ] Cookie-using browser APIs retain CSRF tokens for unsafe methods; bearer-only chains have no cookie fallback.
+- [ ] CORS allowlist targets frontend origins, avoiding internal hosts or inappropriate wildcard credentials.
+- [ ] OPTIONS preflight is handled properly without confusing CORS errors with CSRF/authentication.
+- [ ] HTTP firewall and security matchers are tested with URLs after proxy rewrite and relevant path encoding.
+- [ ] Servlet/Reactive tests cover trusted forwarding, alongside integration tests through the **real edge** proving anti-spoofing.
+- [ ] No cookies, raw JWTs, or sensitive data are logged when diagnosing request headers.
+- [ ] 302/401/403/400 responses are verified with traces from proxy, chain/filter, and handler, not inferred from status codes alone.
 
-**Ghi nhớ:** Reverse proxy và load balancer tạo **hai góc nhìn hợp lệ nhưng khác nhau** về cùng request: địa chỉ công khai mà trình duyệt nhìn thấy và địa chỉ kết nối nội bộ mà backend nhận. Spring có thể khôi phục URL công khai từ forwarding metadata, nhưng **chỉ được tin metadata sau khi proxy đáng tin kiểm soát và loại giá trị giả mạo**. Kiểm tra host, scheme, prefix và IP theo trust boundary, rồi kiểm thử lại redirect, cookie, CORS, CSRF, headers và security chain trên cả Servlet lẫn Reactive.
+**Remember:** Reverse proxies and load balancers create **two valid yet distinct views** of the same request: the public address seen by the browser and the internal connection address received by the backend. Spring can reconstruct the public URL from forwarding metadata, but **metadata must only be trusted after a trusted proxy controls and strips spoofed values**. Verify host, scheme, prefix, and IP against the trust boundary, then retest redirects, cookies, CORS, CSRF, headers, and security chains on both Servlet and Reactive.

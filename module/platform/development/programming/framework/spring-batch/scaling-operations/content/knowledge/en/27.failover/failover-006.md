@@ -1,49 +1,49 @@
-# Duplicate execution sau failover trong Spring Batch
+# Duplicate Execution After Failover in Spring Batch
 
-## 1. Vấn đề: hệ thống hoạt động lại nhưng một công việc có thể chạy hai lần
+## 1. Problem: The System Recovers, Yet Work May Run Twice
 
-Một job `settlePayments` đang xử lý 500.000 giao dịch trên nhiều worker. Khi manager mất kết nối, scheduler B cho rằng manager A đã chết và khởi chạy job mới. Trong lúc đó, A chỉ bị ngắt mạng tạm thời, tiếp tục ghi trên database cũ hoặc đang giữ một chunk đã đọc. Khi kết nối trở lại, **hai bên có thể cùng xử lý một phần công việc**.
+A `settlePayments` job is processing 500,000 transactions across multiple workers. When the manager loses connectivity, scheduler B assumes manager A is dead and launches a new job. Meanwhile, A only suffered a brief network glitch, keeps writing to the old database, or still holds an already-read chunk. Once connectivity returns, **both sides may process overlapping work**.
 
-Kịch bản khác không cần hai manager: một worker đã **commit** thay đổi dữ liệu nhưng crash trước khi gửi `ChunkResponse` hoặc xác nhận delivery với broker. Broker giao lại `ChunkRequest` cho worker khác; chunk được thực hiện lần hai. Ngay cả khi `JobRepository` không có hai job cùng chạy, hiệu ứng nghiệp vụ vẫn có thể bị lặp.
+Another scenario doesn't even require two managers: a worker already **committed** data changes yet crashed before sending `ChunkResponse` or acknowledging delivery to the broker. The broker redelivers `ChunkRequest` to another worker; the chunk runs a second time. Even when `JobRepository` shows no two concurrent jobs running, business side effects can still repeat.
 
-Đó là **duplicate execution sau failover**: một logical operation, chunk, partition hoặc job được **thử thực hiện nhiều lần** vì chuyển giao vai trò, timeout, mất ACK, checkpoint bị lùi hoặc restart không đúng hợp đồng.
+That is **duplicate execution after failover**: a logical operation, chunk, partition, or job is **attempted multiple times** due to role handoff, timeouts, lost ACKs, rolled-back checkpoints, or restarts violating the contract.
 
-Chủ đề thuộc chương **Failover** của module `SPRING_BATCH_SCALING_OPERATIONS`. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán; đo bottleneck, bảo đảm thread safety, retry/restart, vận hành job và chọn kiến trúc theo tài nguyên thực tế. Với workload scale-out, phải phân biệt **xử lý lặp hợp lệ để phục hồi** và **ghi lặp gây sai nghiệp vụ**.
+This topic belongs to the **Failover** chapter of module `SPRING_BATCH_SCALING_OPERATIONS`. The module focuses on scaling Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed models, while measuring bottlenecks, ensuring thread safety, handling retry/restart, operating jobs, and choosing architectures within real resource budgets. In scale-out workloads, you must distinguish **valid replay for recovery** from **duplicate writes corrupting business state**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt duplicate `JobExecution`, `StepExecution`, chunk delivery và business side effect.
-- Giải thích cách scheduler failover, worker failover, broker redelivery, DB failover và mất checkpoint gây thực thi lặp.
-- Xác định lúc nào Spring Batch `JobRepository` ngăn launch trùng, lúc nào **không đủ** để bảo vệ nghiệp vụ.
-- Thiết kế owner/lease/fencing token, input snapshot và operation key ổn định cho restart.
-- Viết idempotent writer dùng PostgreSQL unique constraint và Spring transaction.
-- Kiểm thử crash trước/sau commit, split-brain, concurrent managers và RPO mismatch; xây runbook đối soát an toàn.
+- Distinguish duplicate `JobExecution`, `StepExecution`, chunk delivery, and business side effects.
+- Explain how scheduler failover, worker failover, broker redelivery, DB failover, and lost checkpoints cause repeated execution.
+- Identify when Spring Batch `JobRepository` prevents duplicate launches and when it is **insufficient** to protect business outcomes.
+- Design stable owners, leases, fencing tokens, input snapshots, and operation keys for restarts.
+- Write idempotent writers using PostgreSQL unique constraints and Spring transactions.
+- Test crashes before/after commit, split-brain, concurrent managers, and RPO mismatches; build a safe reconciliation runbook.
 
-> **Phạm vi ví dụ:** Spring Batch **5.2.x**, Spring Boot 3.x, Java 17+, PostgreSQL và Spring Integration/JMS khi có worker từ xa. Tên API, SQL và cơ chế ACK có thể thay đổi theo version/transport.
+> **Example scope:** Spring Batch **5.2.x**, Spring Boot 3.x, Java 17+, PostgreSQL, and Spring Integration/JMS for remote workers. Exact APIs, SQL, and ACK mechanics may vary by version and transport.
 
-## 2. Phân loại duplicate trước khi tìm cách xử lý
+## 2. Classify Duplicates Before Trying to Prevent Them
 
-Không phải hai lần gọi cùng một hàm đều là bug. Retry và restart là cơ chế cần thiết để batch có thể tiến triển khi lỗi. Điều quan trọng là **đơn vị nào được lặp và hiệu ứng nào phải duy nhất**.
+Not every repeated function call is a bug. Retries and restarts are necessary mechanisms for batch jobs to make forward progress after failures. What matters is **which unit repeats and which effect must stay unique**.
 
-| Cấp độ | Ví dụ lặp | Có thể chấp nhận? | Cơ chế bảo vệ |
+| Level | Repeat Example | Acceptable? | Safeguard |
 | --- | --- | --- | --- |
-| **Job launch** | Hai scheduler cùng launch `settlePayments` | Không nên có hai owner chạy đồng thời cùng phạm vi | `JobRepository` chung, identifying `JobParameters`, leader gate/fencing |
-| **JobExecution** | Một `JobInstance` có execution `FAILED` rồi execution mới `COMPLETED` | **Bình thường** khi restart hợp lệ | Restart metadata, cùng identity và snapshot |
-| **Step/partition** | Partition cũ còn chạy, manager mới giao lại cùng range | Nguy hiểm nếu hai worker ghi đồng thời | Ownership, step metadata, lease/fencing và writer idempotent |
-| **Chunk attempt** | Chunk bị rollback và đọc lại | **Bình thường** nếu side effect chưa commit hoặc có idempotency | Transaction, checkpoint, retry policy |
-| **Message delivery** | JMS redeliver cùng `ChunkRequest` | Là tính chất có thể xảy ra của at-least-once | ACK/transaction và dedup bền vững |
-| **Business operation** | Trừ một tài khoản hai lần cho cùng thanh toán | Thường **không chấp nhận** | Stable operation ID, unique constraint/ledger, downstream idempotency |
-| **Reply/contribution** | Một `ChunkResponse` bị giao lại | Cần kiểm soát tránh cộng thống kê hai lần | Correlation, response handling/reconciliation |
+| **Job launch** | Two schedulers both launch `settlePayments` | Two owners must never concurrently run the same scope | Shared `JobRepository`, identifying `JobParameters`, leader gate/fencing |
+| **`JobExecution`** | A `JobInstance` has a `FAILED` execution followed by a `COMPLETED` one | **Normal** during a valid restart | Restart metadata, identical identity and snapshot |
+| **Step/partition** | Old partition still runs while new manager re-dispatches same range | Dangerous if two workers write concurrently | Ownership, step metadata, lease/fencing, and idempotent writer |
+| **Chunk attempt** | Chunk rolls back and items are re-read | **Normal** if side effects didn't commit or are idempotent | Transactions, checkpoints, retry policy |
+| **Message delivery** | JMS redelivers the same `ChunkRequest` | Expected property of at-least-once | ACK/transactions and durable deduplication |
+| **Business operation** | Debiting an account twice for the same payment | Usually **unacceptable** | Stable operation ID, unique constraint/ledger, downstream idempotency |
+| **Reply/contribution** | A `ChunkResponse` is redelivered | Must be controlled to avoid double-counting metrics | Correlation, response handling/reconciliation |
 
-Ba mục tiêu thường bị nhầm:
+Three goals are frequently confused:
 
-1. **At-most-one active owner:** không có hai tiến trình cùng có quyền tạo/giao công việc mới cho một logical run.
-2. **At-least-once processing attempt:** khi crash, một đơn vị công việc có thể được thử lại để không bị mất.
-3. **Exactly-once business effect:** mỗi logical operation tạo **tối đa một hiệu ứng nghiệp vụ đã commit**, đồng thời mọi operation phải làm đều được hoàn tất hoặc báo rõ là thiếu.
+1. **At-most-one active owner:** no two processes hold authority to create/dispatch new work for the same logical run.
+2. **At-least-once processing attempt:** on crash, a work unit can be retried so nothing is dropped.
+3. **Exactly-once business effect:** each logical operation produces **at most one committed business effect**, while every required operation completes or is explicitly reported missing.
 
-Ngay cả khi đảm bảo mục tiêu 1, vẫn có duplicate chunk delivery do worker crash. Ngay cả khi business effect idempotent, job có thể mất việc nếu checkpoint đi trước dữ liệu. Vì vậy cần **ngăn overlap, chống lặp hiệu ứng và đối soát coverage** như ba lớp độc lập.
+Even when Goal 1 holds, duplicate chunk deliveries still occur on worker crashes. Even when business effects are idempotent, a job can drop work if checkpoints advance ahead of business data. Thus you need **overlap prevention, duplicate-effect suppression, and coverage reconciliation** as three independent layers.
 
-## 3. Bốn thời điểm dễ xuất hiện thực thi lặp
+## 3. Four Points Where Duplicate Execution Easily Arises
 
 ```mermaid
 flowchart LR
@@ -57,70 +57,70 @@ flowchart LR
     W2 --> PQ
     PQ --> M
     M --> META[("JobRepository metadata")]
-    S2["Scheduler dự phòng"] -. "failover / resume" .-> M2["Manager mới"]
-    M2 -. "giao lại cùng phạm vi?" .-> RQ
+    S2["Standby scheduler"] -. "failover / resume" .-> M2["New manager"]
+    M2 -. "reassign same scope?" .-> RQ
     M2 --> META
 ```
 
-### 3.1. Scheduler/manager overlap
+### 3.1. Scheduler/Manager Overlap
 
 ```text
-T0  Scheduler A được bầu leader; Manager A bắt đầu JobInstance 501.
-T1  Mạng A ↔ control plane bị ngắt, nhưng A vẫn ghi được vào DB.
-T2  Scheduler B cho rằng A mất và được bầu leader mới.
-T3  Nếu không có fencing, B có thể giao lại cùng partition.
-T4  A và B cùng xử lý operation O-71.
+T0  Scheduler A is elected leader; Manager A starts JobInstance 501.
+T1  Network A <-> control plane drops, while A can still write to DB.
+T2  Scheduler B assumes A is lost and is elected new leader.
+T3  Without fencing, B may re-dispatch the same partition.
+T4  A and B both process operation O-71.
 ```
 
-**Hết heartbeat không chứng minh tiến trình cũ đã dừng.** Một lease hết hạn cho phép owner mới tiến lên chỉ khi hệ thống có cách **vô hiệu hóa quyền ghi của owner cũ**. Trên nền tảng phân tán, điều này thường được thực hiện bằng **fencing token tăng đơn điệu** và xác thực token ở tài nguyên được bảo vệ.
+**An expired heartbeat does not prove the old process stopped.** An expired lease lets a new owner step up safely only if the system can **revoke the old owner's write authority**. In distributed platforms, this is typically implemented via a **monotonically increasing fencing token** validated at the protected resource.
 
-Với một **JDBC JobRepository chung, nguyên vẹn**, Spring Batch thường ngăn tạo hai execution đồng thời cho cùng `JobInstance` thông qua trạng thái, transaction và các ràng buộc trong repository. Tuy nhiên, điều này không biến Spring Batch thành một bộ fencing mọi **external side effect**, và không bảo vệ tình huống hai node đang nhìn hai repository phân kỳ hoặc hệ thống tự giao việc ngoài framework.
+With an intact **shared JDBC `JobRepository`**, Spring Batch generally blocks creating two concurrent executions for the same `JobInstance` using states, transactions, and repository constraints. However, that does not turn Spring Batch into a fence for every **external side effect**, nor does it protect against two nodes reading split repositories or custom dispatching outside the framework.
 
-### 3.2. Worker commit rồi mất ACK/reply
+### 3.2. Worker Commits Then Loses ACK/Reply
 
 ```text
-T0  Manager gửi ChunkRequest(sequence=12, items=[A,B]).
-T1  Broker giao request cho Worker 1.
-T2  Worker 1 COMMIT dữ liệu cho A và B.
-T3  Worker 1 crash trước khi ACK request hoặc publish ChunkResponse.
-T4  Broker redeliver cùng request cho Worker 2.
-T5  Worker 2 thực thi A và B lần nữa nếu writer không idempotent.
+T0  Manager sends ChunkRequest(sequence=12, items=[A,B]).
+T1  Broker delivers request to Worker 1.
+T2  Worker 1 COMMITs data for A and B.
+T3  Worker 1 crashes before ACKing request or publishing ChunkResponse.
+T4  Broker redelivers the same request to Worker 2.
+T5  Worker 2 executes A and B again if the writer isn't idempotent.
 ```
 
-JMS `JMSRedelivered` là một tín hiệu về delivery, **không phải bằng chứng commit business DB**. `JMSMessageID` cũng không phải định danh nghiệp vụ ổn định khi manager tạo lại request sau restart.
+JMS `JMSRedelivered` is a delivery hint, **not proof of whether the business DB committed**. Nor is `JMSMessageID` a stable business identifier when the manager rebuilds requests after a restart.
 
-### 3.3. Checkpoint metadata bị lùi
+### 3.3. Metadata Checkpoint Rolls Backward
 
 ```text
-T0  Worker COMMIT 100 business operations.
-T1  Manager/worker cập nhật StepExecution + ExecutionContext.
-T2  Metadata DB failover sang standby async thiếu checkpoint T1.
-T3  Restart từ checkpoint cũ, đọc lại 100 operations đã commit.
+T0  Worker COMMITs 100 business operations.
+T1  Manager/worker updates StepExecution + ExecutionContext.
+T2  Metadata DB fails over to an async standby missing checkpoint T1.
+T3  Restart resumes from old checkpoint, re-reading 100 already-committed operations.
 ```
 
-Nếu job input ổn định và writer idempotent, replay này có thể an toàn. Nếu writer là `UPDATE balance=balance+amount` không có khóa dedup, dữ liệu bị cộng hai lần.
+If job input is stable and the writer is idempotent, this replay is safe. If the writer runs `UPDATE balance=balance+amount` without a deduplication key, balances get credited twice.
 
-### 3.4. Checkpoint đi trước dữ liệu sau DB failover
+### 3.4. Checkpoint Advances Ahead of Data After DB Failover
 
 ```text
-T0  Business DB primary xác nhận commit 100 operations.
-T1  Metadata DB khác ghi checkpoint = 100.
-T2  Business DB failover async, standby thiếu 20 commits cuối.
-T3  Restart thấy checkpoint = 100 và không đọc lại 20 operations bị mất.
+T0  Primary business DB confirms commit of 100 operations.
+T1  Separate metadata DB writes checkpoint = 100.
+T2  Business DB fails over asynchronously; standby lacks final 20 commits.
+T3  Restart sees checkpoint = 100 and skips re-reading the 20 lost operations.
 ```
 
-Đây là **gap**, không phải duplicate, nhưng một giải pháp chống duplicate **không tự phát hiện hay sửa được gap**. Phải đối chiếu source manifest với ledger của primary mới và sửa những công việc thiếu.
+This is a **gap**, not a duplicate—yet a deduplication mechanism **neither detects nor repairs gaps**. You must reconcile the source manifest against the new primary's ledger and backfill missing work.
 
-## 4. `JobInstance` và `JobExecution`: duplicate hay restart hợp lệ?
+## 4. `JobInstance` and `JobExecution`: Duplicate or Valid Restart?
 
-Trong Spring Batch:
+In Spring Batch:
 
-- `Job` là định nghĩa công việc.
-- `JobInstance` được xác định bởi **job name + identifying `JobParameters`**.
-- `JobExecution` là một lần thực thi (attempt) của `JobInstance`.
-- `StepExecution` là lần thực thi một step/partition trong một `JobExecution`.
+- `Job` is the job definition.
+- `JobInstance` is identified by **job name + identifying `JobParameters`**.
+- `JobExecution` is a single execution attempt of a `JobInstance`.
+- `StepExecution` is an execution of a step or partition inside a `JobExecution`.
 
-Ví dụ một ngày nghiệp vụ:
+Example for a business day:
 
 ```text
 Job: settlePayments
@@ -131,68 +131,68 @@ Job: settlePayments
 
   JobInstance 501
     JobExecution 901  -> FAILED
-    JobExecution 902  -> COMPLETED  (restart sau khôi phục)
+    JobExecution 902  -> COMPLETED  (restart after recovery)
 ```
 
-**Hai `JobExecution` thuộc cùng `JobInstance` không tự là duplicate.** Đây là lịch sử restart bình thường nếu execution cũ đã kết thúc và execution mới chạy theo state hợp lệ.
+**Two `JobExecution`s belonging to the same `JobInstance` are not inherently duplicates.** That is normal restart history when the previous execution terminated and the new one resumes from valid state.
 
-Sai lầm thường gặp là scheduler thêm `runTimestamp=now()` hoặc random UUID vào **identifying parameters** mỗi khi failover. Lúc đó launcher tạo **JobInstance mới**, không dùng checkpoint của instance cũ; những bản ghi đã xử lý có thể bị xử lý lại từ đầu.
+A common mistake is having the scheduler inject `runTimestamp=now()` or a random UUID into **identifying parameters** on every failover. The launcher then creates a **brand-new `JobInstance`**, ignoring the prior instance's checkpoints and reprocessing previously committed records from scratch.
 
-### 4.1. Gợi ý hợp đồng identifying parameters
+### 4.1. Suggested Identifying Parameters Contract
 
-| Parameter | Identifying? | Lý do |
+| Parameter | Identifying? | Rationale |
 | --- | --- | --- |
-| `businessDate` | Có | Phân biệt ngày cần xử lý |
-| `tenantId` | Có | Không xử lý lẫn các tenant |
-| `manifestId`/`snapshotVersion` | Có khi quyết định tập input logic | Giữ nguồn dữ liệu ổn định cho restart |
-| `traceId` | Không | Chỉ phục vụ quan sát |
-| `requestedBy` | Thường không | Thay đổi người/scheduler không đổi logical job |
-| `failoverAttempt` | Thường không | Attempt không nên đổi identity của JobInstance |
+| `businessDate` | Yes | Distinguishes business dates |
+| `tenantId` | Yes | Keeps tenants isolated |
+| `manifestId`/`snapshotVersion` | Yes when defining logical input set | Keeps data source stable for restarts |
+| `traceId` | No | Observability only |
+| `requestedBy` | Usually no | Changing trigger/scheduler does not change the logical job |
+| `failoverAttempt` | Usually no | Attempt count should not alter `JobInstance` identity |
 
-Không có quy tắc identifying tuyệt đối cho mọi nghiệp vụ, nhưng phải **định nghĩa và giữ ổn định** theo ý nghĩa công việc. Một business rerun sau khi đã `COMPLETED` là quyết định mới cần version/operation policy, **không phải cách né kiểm tra duplicate** bằng cách đổi tên parameter ngẫu nhiên.
+No universal identifying rule fits every domain, yet you must **define and preserve stability** according to business meaning. A business rerun after `COMPLETED` is a fresh business decision requiring explicit versioning/operation policies—**not an excuse to dodge duplicate checks** by randomizing parameters.
 
-### 4.2. Repository có thể chặn được gì?
+### 4.2. What Can the Repository Prevent?
 
-Với nhiều scheduler cùng truy cập **cùng một JDBC JobRepository** và cùng identifying parameters, Spring Batch áp dụng các quy tắc khi launch:
+When multiple schedulers hit **the same JDBC `JobRepository`** with identical identifying parameters, Spring Batch enforces launch checks:
 
-- `JobExecutionAlreadyRunningException` khi có execution còn chạy theo metadata.
-- `JobInstanceAlreadyCompleteException` khi instance đã hoàn tất và không được chạy lại.
-- Kiểm tra restartability và trạng thái execution trước khi tạo attempt mới.
-- Transaction/isolation ở thao tác `create*` và database constraints giúp hạn chế race của nhiều launcher.
+- `JobExecutionAlreadyRunningException` when metadata shows an execution still running.
+- `JobInstanceAlreadyCompleteException` when the instance already completed and is non-restartable.
+- Restartability and execution-state checks before creating a new attempt.
+- Transactions/isolation on `create*` operations and database constraints limiting concurrent launcher races.
 
-Đừng xóa `BATCH_JOB_EXECUTION`, sửa `JOB_KEY` hay đánh dấu `STARTED → FAILED` một cách tùy tiện để “bỏ khóa”. Nếu process cũ vẫn ghi, thao tác đó có thể biến một sự cố failover thành hai owner hợp lệ giả.
+Never delete `BATCH_JOB_EXECUTION`, edit `JOB_KEY`, or flip `STARTED → FAILED` arbitrarily to "unlock" a job. If the old process is still writing, doing so turns a failover incident into two competing supposedly valid owners.
 
-### 4.3. Repository không đủ bảo vệ phần nào?
+### 4.3. Where the Repository Is Insufficient
 
-`JobRepository` **không tự** xác nhận một request JMS đã được commit ở worker DB, không ép hai process dùng chung một session JDBC và không biết toàn bộ side effect của REST/payment/email. Do đó, cần **idempotency theo logical operation** ngay cả khi launcher chỉ chạy một JobInstance tại mỗi thời điểm.
+`JobRepository` **does not** verify whether a JMS request committed to the worker DB, force two processes to share one JDBC session, or track external REST/payment/email side effects. Therefore, **per-logical-operation idempotency** is mandatory even when the launcher runs strictly one `JobInstance` at a time.
 
-## 5. Một owner hoạt động: leader election, lease và fencing
+## 5. Single Active Owner: Leader Election, Leases, and Fencing
 
-Mục tiêu ở tầng điều phối là tránh **hai manager cùng phân phối** cùng logical run khi failover. Các cơ chế có mức độ bảo vệ khác nhau:
+At the coordination layer, the goal is preventing **two managers from dispatching** the same logical run on failover. Mechanisms offer varying levels of protection:
 
-| Cơ chế | Giúp được gì? | Chưa đủ khi nào? |
+| Mechanism | What It Helps With | Where It Falls Short |
 | --- | --- | --- |
-| Chỉ chạy một replica scheduler | Đơn giản hóa launch | Replica còn sống nhưng mất kết nối control plane; không HA |
-| Kubernetes leader election/lease hoặc coordinator tương đương | Chọn leader theo heartbeat/lease | Leader cũ chưa chắc dừng business write khi lease hết hạn |
-| Distributed lock có TTL | Giảm khả năng hai launcher cùng claim run | Old owner tiếp tục thực thi sau khi lock hết hạn |
-| `JobRepository` chung và create isolation | Ngăn nhiều execution đồng thời của cùng JobInstance theo metadata | Không fence trực tiếp các side effect bên ngoài repository |
-| **Monotonic fencing token** được resource kiểm tra | Từ chối writes của owner đã cũ | Phải có authority nhất quán và enforcement ở điểm ghi |
-| **Unique operation ledger** | Chặn lặp side effect cho cùng logical operation | Không ngăn tất cả việc đọc/tính toán trùng; không tự phát hiện missing operations |
+| Run only one scheduler replica | Simplifies launching | Live replica loses control-plane connectivity; no HA |
+| Kubernetes leader election/lease or equivalent coordinator | Elects leader via heartbeat/lease | Old leader may not stop business writes when lease expires |
+| TTL-based distributed lock | Reduces odds two launchers claim the same run | Old owner keeps executing after lock expires |
+| Shared `JobRepository` and create isolation | Blocks concurrent executions of same `JobInstance` in metadata | Does not directly fence external side effects outside repository |
+| **Monotonic fencing token** checked by resource | Rejects writes from stale owners | Requires consistent token authority and write-site enforcement |
+| **Unique operation ledger** | Blocks duplicate side effects per logical operation | Does not prevent redundant reads/compute or detect missing ops |
 
-### 5.1. Vì sao TTL lock vẫn chưa đủ?
+### 5.1. Why TTL Locks Alone Are Not Enough
 
 ```text
-T0  Owner A lấy lease, token=41, hết hạn tại 10:00:30.
-T1  A bị pause GC hoặc network partition, không renew được lease.
-T2  Đến 10:00:31, owner B nhận lease mới, token=42.
-T3  A chạy trở lại; trong heap vẫn giữ dữ liệu đã đọc và credentials DB.
-T4  Nếu DB không kiểm tra token, A vẫn có thể ghi như leader.
-T5  B đồng thời ghi cùng logical operations.
+T0  Owner A acquires lease, token=41, expires at 10:00:30.
+T1  A suffers GC pause or network partition and fails to renew lease.
+T2  At 10:00:31, Owner B acquires new lease, token=42.
+T3  A resumes; its heap still holds pre-read data and DB credentials.
+T4  If DB never checks tokens, A keeps writing as if still leader.
+T5  B concurrently writes the same logical operations.
 ```
 
-**Lease expiry chỉ cho phép bầu owner mới; nó không tự thu hồi khả năng ghi của owner cũ.** Vì vậy cần fencing: mỗi lần chuyển owner thành công cấp một **epoch/token tăng đơn điệu**, và tài nguyên nhận ghi chỉ chấp nhận epoch còn hiệu lực.
+**Lease expiry only authorizes electing a new owner; it does not revoke the old owner's ability to write.** Hence fencing: each ownership transfer issues a **monotonically increasing epoch/token**, and target resources accept writes only for the current valid epoch.
 
-### 5.2. Fencing token dùng thế nào?
+### 5.2. How Are Fencing Tokens Used?
 
 ```mermaid
 sequenceDiagram
@@ -203,27 +203,27 @@ sequenceDiagram
     A->>C: Acquire lease -> epoch 41
     A->>D: Write(operation O-1, epoch=41)
     D-->>A: Commit
-    Note over A: Pause / mất kết nối
-    B->>C: Lease A hết hạn, acquire -> epoch 42
+    Note over A: Pause / disconnect
+    B->>C: Lease A expired, acquire -> epoch 42
     B->>D: Write(operation O-2, epoch=42)
     D-->>B: Commit
     A->>D: Write(operation O-2, epoch=41)
     D-->>A: Reject stale epoch 41
 ```
 
-Ở đây manager A/B chỉ là ví dụ owner điều phối. Với remote workers, có thể cần truyền **run epoch** vào request/partition context và kiểm tra epoch tại **mỗi transaction ghi**. Nếu một worker chỉ có token trên log mà DB không kiểm tra, đó **không phải fencing**.
+Manager A/B are illustrative coordination owners. With remote workers, propagate the **run epoch** inside request/partition contexts and verify the epoch in **every write transaction**. A worker merely logging a token without the DB checking it is **not fencing**.
 
-Một thiết kế fencing đủ mạnh cần:
+Strong fencing requires:
 
-1. **Nguồn cấp epoch nhất quán**: tăng đơn điệu, không quay về giá trị cũ qua restart/restore/failover của authority.
-2. **Cùng run key**: epoch được kiểm tra theo logical run/scope rõ ràng (ví dụ `tenantId + businessDate + manifestId`).
-3. **Resource enforcement**: business DB/API từ chối stale epoch **trong cùng transaction/critical section** chứa side effect.
-4. **Không thể replay token cũ để được chấp nhận** chỉ vì owner cũ reconnect.
-5. **Owner cũ phải ngừng phát việc** khi không renew lease; chỉ tự kiểm tra lease ở manager chưa đủ, nhưng giúp giảm tải.
+1. **Consistent epoch issuer**: monotonically increasing, never reverting across authority restarts, restores, or failovers.
+2. **Matching run key**: epoch scoped clearly to the logical run/range (e.g., `tenantId + businessDate + manifestId`).
+3. **Resource enforcement**: business DB/API rejects stale epochs **inside the same transaction/critical section** holding the side effect.
+4. **No stale token replay**: an old owner reconnecting cannot have old tokens accepted.
+5. **Old owner halts dispatch**: stop sending new work once lease renewal fails; checking leases only in the manager isn't full fencing, though it cuts wasted work.
 
-### 5.3. Một mẫu SQL claim ownership (PostgreSQL)
+### 5.3. SQL Ownership Claim Example (PostgreSQL)
 
-Ví dụ dùng **cùng một PostgreSQL database có transaction mạnh** làm authority. Bảng:
+Example using **one strongly transactional PostgreSQL database** as the authority. Table:
 
 ```sql
 CREATE TABLE batch_run_owner (
@@ -234,11 +234,11 @@ CREATE TABLE batch_run_owner (
 );
 ```
 
-Khi claim một run chưa có owner hoặc owner cũ thực sự hết hạn:
+Claiming an unowned or genuinely expired run:
 
 ```sql
--- Minh họa atomic claim. Nếu run vẫn có lease hợp lệ
--- từ owner khác, RETURNING không trả hàng.
+-- Illustrative atomic claim. If another owner still holds a valid
+-- lease for this run, RETURNING produces zero rows.
 INSERT INTO batch_run_owner
        (run_key, owner_id, epoch, lease_expires_at)
 VALUES (:runKey, :ownerId, 1,
@@ -251,7 +251,7 @@ WHERE batch_run_owner.lease_expires_at < clock_timestamp()
 RETURNING epoch;
 ```
 
-Owner đang hợp lệ có thể **renew** bằng câu update có điều kiện:
+An active owner can **renew** via conditional update:
 
 ```sql
 UPDATE batch_run_owner
@@ -263,13 +263,13 @@ WHERE run_key = :runKey
 RETURNING epoch;
 ```
 
-Nếu không có row trả về, tiến trình phải coi mình **không còn quyền owner** và ngừng nhận/giao công việc mới. Tránh reuse một `ownerId` duy nhất qua nhiều tiến trình: kết hợp instance UUID/container identity và epoch.
+If zero rows return, the process must treat itself as **no longer owner** and stop accepting or dispatching new work. Avoid reusing the same `ownerId` across processes: combine an instance UUID/container identity with the epoch.
 
-**Cảnh báo quan trọng:** hai câu SQL này mới quản lý *lease*, **chưa tự ngăn worker cũ ghi DB**. Bên ghi còn phải kiểm tra token và khóa/cách ly phù hợp trong transaction. Nếu business DB và lease DB là **hai cluster riêng**, một transaction cục bộ của business DB không thể khóa hàng lease ở coordinator một cách nguyên tử; cần cơ chế fencing được chính business resource/downstream áp dụng hoặc một thiết kế khác. Đồng thời, nếu database cấp epoch bị **asynchronous failover và mất row cập nhật epoch=42**, primary mới có thể thấy epoch=41 — phá tính đơn điệu. Khi đó phải chọn authority có độ bền/failover bảo đảm theo yêu cầu hoặc cách cấp epoch không thể quay lùi.
+**Critical warning:** these two SQL statements manage *leases* only—they **do not by themselves block an old worker from writing to the DB**. Writers must also check the token and acquire proper locks/isolation inside their transactions. If the business DB and lease DB are **two separate clusters**, a local business DB transaction cannot atomically lock the coordinator's lease row; you need fencing enforced by the business resource/downstream itself or another design. Furthermore, if the epoch-issuing DB undergoes **asynchronous failover and loses the row increment to epoch=42**, the new primary could see epoch=41—breaking monotonicity. Choose an authority with matching durability/failover guarantees or a non-regressing epoch source.
 
-### 5.4. Mẫu kiểm tra epoch trong business transaction
+### 5.4. Checking Epoch Inside the Business Transaction
 
-Nếu bảng `batch_run_owner` và các bảng nghiệp vụ nằm **trên cùng PostgreSQL database và DataSource**, có thể kiểm tra epoch khi giữ row lock tới lúc commit:
+If `batch_run_owner` and business tables reside **in the same PostgreSQL database and `DataSource`**, you can validate the epoch while holding a row lock through commit:
 
 ```sql
 BEGIN;
@@ -282,69 +282,69 @@ WHERE run_key = :runKey
   AND lease_expires_at > clock_timestamp()
 FOR UPDATE;
 
--- Nếu không có hàng: ROLLBACK, reject stale owner.
--- Nếu có: thực hiện writer idempotent (mục 7), kiểm tra
--- operation key rồi ghi nghiệp vụ trong CÙNG transaction.
--- Giữ row lock đến COMMIT; không chạy UPDATE vô điều kiện
--- khi operation marker đã tồn tại.
+-- If zero rows: ROLLBACK, reject stale owner.
+-- If present: run idempotent writer (Section 7), check
+-- operation key, then perform business write in the SAME transaction.
+-- Hold row lock until COMMIT; never run unconditional UPDATEs
+-- when the operation marker already exists.
 
 COMMIT;
 ```
 
-Lý do cần row lock: nếu chỉ `SELECT epoch` rồi nhả transaction, owner mới có thể acquire ngay trước khi owner cũ ghi. `FOR UPDATE` (hoặc cơ chế khóa/constraint tương đương) giữ thứ tự giữa **commit của writer cũ** và **acquire epoch mới** trên cùng hàng. Đổi lại, transaction dài sẽ trì hoãn failover owner; cần giới hạn thời gian và kích thước chunk.
+Why the row lock matters: if you merely `SELECT epoch` and commit early, a new owner could acquire the lease right before the old owner writes. `FOR UPDATE` (or an equivalent lock/constraint) serializes **the old writer's commit** against **acquiring the new epoch** on that row. Trade-off: long transactions delay owner failover; keep chunk sizes and durations bounded.
 
-Mẫu này không bảo vệ email/HTTP ngoài DB transaction. Nếu side effect đi tới service riêng, **service đích** phải kiểm tra token và idempotency key ở điểm commit của nó. Việc truyền `epoch` qua HTTP header mà service không kiểm tra gì chỉ tạo thông tin quan sát, không tạo fencing.
+This pattern does not protect emails/HTTP calls outside the DB transaction. When side effects hit an external service, **that target service** must enforce the token and idempotency key at its commit point. Sending an `epoch` HTTP header that the service never checks provides observability only, not fencing.
 
-### 5.5. Khi nào không cần tự viết lease table?
+### 5.5. When Do You Not Need a Custom Lease Table?
 
-Không phải mọi batch phải xây một distributed coordinator tự chế. Nếu toàn bộ job chạy qua một scheduler có leader fencing, cùng một `JobRepository` bền vững và mọi worker idempotent, có thể đã đủ cho SLA. Dùng giải pháp orchestration/lease đã có và kiểm thử theo runbook, thay vì mở thêm một nguồn trạng thái dễ sai. **Fencing riêng** đặc biệt quan trọng khi owner cũ có thể tiếp tục gây side effect sau khi ownership đã chuyển.
+Not every batch job needs a hand-rolled distributed coordinator. If the whole job runs through a scheduler with leader fencing, a shared durable `JobRepository`, and idempotent workers, that may satisfy your SLA. Prefer proven orchestration/lease tooling tested via runbooks instead of introducing another error-prone state store. **Explicit fencing** is especially critical when a deposed owner could keep causing non-idempotent side effects after ownership transfers.
 
-## 6. Định danh business operation: khóa chống duplicate phải bền
+## 6. Identifying Business Operations: Deduplication Keys Must Be Durable
 
-Một lỗi phổ biến là gắn dedup vào **transport ID** hoặc **execution attempt ID**:
+A frequent mistake is tying deduplication to **transport IDs** or **execution attempt IDs**:
 
 ```text
-JobInstance ID       : 501 (cùng instance qua restart)
-JobExecution ID      : 901 -> 902 (thay đổi khi restart)
-StepExecution ID     : 2001 -> 2048 (có thể thay đổi)
-Chunk sequence       : 12 (phụ thuộc yêu cầu/bộ đếm)
-JMSMessageID         : ID:A -> ID:B (có thể đổi khi gửi lại)
+JobInstance ID       : 501 (same instance across restarts)
+JobExecution ID      : 901 -> 902 (changes on restart)
+StepExecution ID     : 2001 -> 2048 (may change)
+Chunk sequence       : 12 (depends on request/counter)
+JMSMessageID         : ID:A -> ID:B (changes on republish)
 Business operation ID: payment:tenant-7:invoice-9001:charge-v1
 ```
 
-Nếu writer dùng `JMSMessageID` làm idempotency key, request được tạo lại với message ID mới sẽ vượt qua dedup. Nếu dùng `JobExecution ID`, mỗi restart được coi như công việc hoàn toàn mới. **Khóa phải mô tả ý nghĩa nghiệp vụ bất biến**, ví dụ `(tenantId, invoiceId, operationType, businessVersion)` hoặc ID event nguồn.
+If a writer uses `JMSMessageID` as its idempotency key, a republished request gets a fresh message ID and bypasses deduplication. If it uses `JobExecution ID`, every restart looks like brand-new work. **The key must encode invariant business meaning**, such as `(tenantId, invoiceId, operationType, businessVersion)` or a source event ID.
 
-### 6.1. Ba câu hỏi trước khi chọn operation key
+### 6.1. Three Questions Before Choosing an Operation Key
 
-1. **Lặp khi nào phải được bỏ qua?** Cùng request delivery, cùng JobInstance, hay cả khi chạy lại job vào ngày khác?
-2. **Cùng key nhưng payload khác thì sao?** Coi là lỗi dữ liệu và quarantine, không âm thầm bỏ qua sai khác.
-3. **Key tồn tại bao lâu?** TTL/retention của ledger phải dài hơn cửa sổ request stale, retry, rerun và yêu cầu audit. Xóa marker quá sớm có thể tái kích hoạt side effect.
+1. **When must repeats be suppressed?** Within a single delivery, within one `JobInstance`, or even if the job is re-executed another day?
+2. **What if the same key arrives with a different payload?** Treat as a data/contract error and quarantine—never silently ignore discrepancies.
+3. **How long must the key live?** Ledger TTL/retention must outlast stale requests, retries, reruns, and audit windows. Purging markers early can re-enable duplicate side effects.
 
-Ví dụ: job thu phí hóa đơn có thể chạy lại để sửa reporting nhưng **không được thu tiền lần hai**. Khi đó khóa `(invoiceId, CHARGE)` có thể cần độc lập với `businessDate` hay `batchRunId`. Với tác vụ xây dựng báo cáo phiên bản hóa, operation key có thể được gắn `snapshotVersion` để cho phép ghi phiên bản mới hợp lệ.
+Example: an invoice-billing job might rerun to fix reporting, yet **must never charge twice**. Here `(invoiceId, CHARGE)` may need to be independent of `businessDate` or `batchRunId`. Conversely, a versioned report builder might include `snapshotVersion` in the operation key to permit writing a valid new version.
 
-### 6.2. Không nhầm logical exactly-once với physical exactly-once
+### 6.2. Do Not Confuse Logical Exactly-Once with Physical Exactly-Once
 
-Ở mô hình at-least-once, worker có thể nhận và kiểm tra cùng item nhiều lần. Mục tiêu thực tế là **một logical operation chỉ có tối đa một hiệu ứng được commit**, không phải bảo đảm JVM chỉ gọi `ItemWriter.write(...)` đúng một lần trong mọi sự cố.
+Under at-least-once delivery, workers can receive and evaluate the same item multiple times. The practical target is **at most one committed effect per logical operation**, not guaranteeing the JVM invokes `ItemWriter.write(...)` strictly once across every failure.
 
 ```mermaid
 flowchart TD
     A["Receive item / ChunkRequest"] --> B["BEGIN DB TX"]
-    B --> C{"Operation key đã có?"}
-    C -->|"Chưa"| D["Claim key + apply business effect"]
-    C -->|"Rồi, payload khớp"| E["Không áp dụng lại side effect"]
-    C -->|"Rồi, payload khác"| F["Fail + audit conflict"]
+    B --> C{"Operation key exists?"}
+    C -->|"No"| D["Claim key + apply business effect"]
+    C -->|"Yes, payload matches"| E["Skip reapplying side effect"]
+    C -->|"Yes, payload differs"| F["Fail + audit conflict"]
     D --> G["COMMIT"]
     E --> G
     F --> H["ROLLBACK / quarantine"]
 ```
 
-**Unique constraint + một DB transaction** là lớp bảo vệ mạnh cho side effect nằm trong cùng database. Nhưng nếu operation còn gửi email/gọi API ngoài DB, phải có downstream idempotency hoặc outbox/inbox; local transaction không tự rollback thế giới bên ngoài.
+**A unique constraint + single DB transaction** strongly protects side effects within the same database. However, if an operation also sends emails or calls external APIs outside the DB, you need downstream idempotency or outbox/inbox patterns; a local transaction cannot roll back the outside world.
 
-## 7. Thực hành: writer idempotent khi job/worker được thực thi lại
+## 7. Hands-On: Idempotent Writer When Jobs or Workers Re-Execute
 
-Giả sử một batch áp dụng các khoản điều chỉnh `delta` vào số dư trong **PostgreSQL**. Tập input chứa operation ID ổn định theo một manifest đã chốt. Worker có thể nhận lại cùng item sau manager failover hoặc JMS redelivery, nhưng **số dư chỉ thay đổi một lần** cho mỗi operation.
+Suppose a batch applies `delta` adjustments to balances in **PostgreSQL**. The input set carries stable operation IDs from a fixed manifest. Workers may receive the same item again after manager failover or JMS redelivery, yet **balances change at most once** per operation.
 
-### 7.1. Thiết kế schema nghiệp vụ
+### 7.1. Business Schema Design
 
 ```sql
 CREATE TABLE account_balance (
@@ -363,15 +363,15 @@ CREATE TABLE processed_operation (
 );
 ```
 
-Trong ví dụ, cả hai bảng nằm trên **cùng DataSource PostgreSQL**, được thao tác qua **cùng local DB transaction** của worker.
+In this example, both tables reside in **the same PostgreSQL `DataSource`**, manipulated inside **the worker's same local DB transaction**.
 
-`operation_id` phải được tạo **từ nghiệp vụ** (ví dụ `invoice:9001:adjustment:rev-1`) và giữ nguyên qua mọi `JobExecution`, lần retry hoặc message redelivery liên quan đến cùng thao tác. Dù `processed_operation` không dùng từ “batch”, nó không phải một bảng mặc định của Spring Batch: đây là **application ledger** do chúng ta thiết kế.
+`operation_id` must derive **from business identity** (e.g., `invoice:9001:adjustment:rev-1`) and stay identical across every `JobExecution`, retry, or redelivery for that operation. Even though `processed_operation` omits the word "batch," it is not a Spring Batch built-in table: it is an **application ledger** we design ourselves.
 
-### 7.2. DTO của logical operation
+### 7.2. Logical Operation DTO
 
 ```java
-// BusinessOperation.java (nằm trong module DTO dùng chung
-// hoặc contract có version giữa manager và worker).
+// BusinessOperation.java (placed in a shared DTO module
+// or versioned contract between manager and worker).
 package example.batch;
 
 import java.io.Serializable;
@@ -385,9 +385,9 @@ public record BusinessOperation(
 ) implements Serializable {}
 ```
 
-Không gửi entity JPA có lazy proxy, connection, object graph rất lớn hoặc secret trong chunk. Với remote chunking, cần serializer/codec và version hợp đồng thống nhất giữa manager/worker.
+Never place JPA entities with lazy proxies, open connections, huge object graphs, or secrets inside chunks. For remote chunking, maintain a consistent serializer/codec and version contract between manager and workers.
 
-### 7.3. Writer: marker và business write cùng commit
+### 7.3. Writer: Marker and Business Write Commit Together
 
 ```java
 // IdempotentWorkerWriterConfig.java
@@ -470,7 +470,7 @@ public class IdempotentWorkerWriterConfig {
                         throw new IllegalStateException(
                                 "Same operation ID with different payload");
                     }
-                    // Bản sao hợp lệ: không cộng/trừ số dư lần nữa.
+                    // Valid duplicate: skip updating balance again.
                 }
             }
         });
@@ -478,25 +478,25 @@ public class IdempotentWorkerWriterConfig {
 }
 ```
 
-**Điểm quan trọng của thiết kế:**
+**Key strengths of this design:**
 
-- `INSERT ... ON CONFLICT DO NOTHING` và unique key ở `operation_id` cho phép nhiều worker cạnh tranh; tối đa một transaction commit được marker cho logical operation.
-- Marker và lệnh `UPDATE account_balance` ở **cùng DB transaction**, nên nếu một item bất kỳ lỗi trước commit, **mọi thay đổi của chunk trong lần thử đó rollback**.
-- Khi marker tồn tại, writer **đối chiếu payload** thay vì bỏ qua vô điều kiện. Cùng ID nhưng khác tài khoản hoặc amount là lỗi contract, phải fail/audit.
-- Sau database failover, kết nối mới vào primary hợp lệ sẽ nhìn thấy marker nào **còn tồn tại ở primary mới**. Replay cùng operation ID không cộng lần hai nếu marker/side effect đã commit và còn nguyên.
-- Với **asynchronous replication loss** và side effect ở **dịch vụ ngoài DB**, marker có thể mất trong khi side effect ngoài vẫn tồn tại: không thể giải quyết bằng local ledger này; cần downstream idempotency và reconciliation.
+- `INSERT ... ON CONFLICT DO NOTHING` and the unique key on `operation_id` allow concurrent workers to race; at most one transaction commits a marker for the logical operation.
+- The marker and `UPDATE account_balance` share **the same DB transaction**, so if any item fails pre-commit, **all chunk changes in that attempt roll back**.
+- When a marker already exists, the writer **verifies the payload** rather than blindly skipping. Same ID with a different account or amount is a contract error that fails for audit.
+- After a database failover, new connections to the valid primary see whichever markers **survived on the new primary**. Replaying the same operation ID will not double-apply if the marker and side effect committed and stayed intact.
+- Under **asynchronous replication loss** combined with **external non-DB service calls**, the marker may vanish while the external side effect remains: this local ledger alone cannot solve that; you need downstream idempotency and reconciliation.
 
-Nếu chunk chứa nhiều operation cùng tài khoản, mỗi operation ID có ý nghĩa độc lập. Một request có thể được gửi lại sau manager restart; **không được tạo operation ID ngẫu nhiên ở worker mỗi lần nhận request**.
+If a chunk holds multiple operations for the same account, each operation ID remains independent. Requests can be resent after a manager restart; **never generate random operation IDs on the worker per received request**.
 
-**Giới hạn scope:** ví dụ tập trung dedup transaction. Trong hệ multi-tenant, cần xác thực `tenantId` thuộc phạm vi/manifest được giao, không chỉ kiểm tra giá trị dương. Không để worker tự query thêm operation ngoài chunk nhằm “bù” phần việc lúc failover.
+**Scope caveat:** this snippet focuses on transactional deduplication. In multi-tenant systems, also verify `tenantId` belongs to the assigned manifest/scope rather than checking positivity alone. Never let a worker query extra operations outside its chunk to "make up" for failover gaps.
 
-### 7.4. Transaction đặt ở đâu trong Spring Batch?
+### 7.4. Where Does the Transaction Sit in Spring Batch?
 
-Với **remote partitioning**, worker chạy một `Step` hoàn chỉnh. Spring Batch 5.2 khai báo transaction manager trong builder:
+In **remote partitioning**, workers run a complete `Step`. Spring Batch 5.2 declares the transaction manager on the builder:
 
 ```java
-// Ví dụ cấu hình worker step, các bean có @StepScope/
-// reader lọc theo ExecutionContext được định nghĩa riêng.
+// Example worker step config; @StepScope beans and
+// ExecutionContext-filtered reader are defined separately.
 @Bean
 public Step partitionWorkerStep(
         JobRepository jobRepository,
@@ -514,15 +514,15 @@ public Step partitionWorkerStep(
 }
 ```
 
-Lúc này `StepBuilder.chunk(100, businessTx)` tạo transaction quanh chunk. `TransactionTemplate` trong writer mặc định `PROPAGATION_REQUIRED` sẽ **tham gia transaction hiện có** nếu dùng cùng transaction manager/resource; không đặt `REQUIRES_NEW` vô ý khi muốn all-or-nothing.
+Here `StepBuilder.chunk(100, businessTx)` wraps the chunk in a transaction. `TransactionTemplate` in the writer defaults to `PROPAGATION_REQUIRED` and **participates in the existing transaction** when sharing the same transaction manager/resource; avoid carelessly setting `REQUIRES_NEW` when all-or-nothing semantics are wanted.
 
-Với **remote chunking**, Spring Batch 5.2 `RemoteChunkingWorkerBuilder` dựng `IntegrationFlow`/handler nhưng **không tự cung cấp business transaction manager** cho writer. Mẫu writer ở mục 7.3 tạo một transaction cục bộ cho SQL của chunk; nếu processor có side effect trước writer thì phải thay đổi ranh giới để bao cả process/write hoặc chuyển side effect vào phần transactional service.
+In **remote chunking**, Spring Batch 5.2's `RemoteChunkingWorkerBuilder` constructs an `IntegrationFlow`/handler without **automatically providing a business transaction manager** for the writer. The writer in Section 7.3 creates a local transaction for the chunk's SQL; if the processor triggers side effects before the writer, adjust boundaries to cover process+write or move side effects into the transactional service.
 
-### 7.5. Tại sao không dùng mỗi `WRITE_COUNT` để chống duplicate?
+### 7.5. Why `WRITE_COUNT` Alone Cannot Guard Against Duplicates
 
-Một request gồm 100 item, trong đó 60 operation đã commit trong attempt trước. Worker nhận lại 100 item và dedup 60 marker; `StepContribution`/`WRITE_COUNT` của Spring Batch không tự tương ứng với **số business operation mới được commit**.
+Suppose a request carries 100 items, of which 60 operations already committed in an earlier attempt. The worker receives all 100 items and deduplicates 60 markers; Spring Batch's `StepContribution`/`WRITE_COUNT` does not automatically equal **newly committed business operations**.
 
-Để quan sát phải phân biệt:
+For observability, distinguish:
 
 ```text
 Items received by worker  : 100
@@ -531,36 +531,36 @@ Duplicates suppressed    : 60
 Logical processing result : 100 items accounted for
 ```
 
-Các số này là ví dụ. Đo **unique ledger entries**, số lần dedup, transaction commit/rollback và dữ liệu đích thực tế, không chỉ số lần gọi `ItemWriter` hoặc `WRITE_COUNT` của metadata.
+These numbers are illustrative. Measure **unique ledger entries**, deduplication counts, transaction commits/rollbacks, and actual target data—not merely `ItemWriter` invocations or metadata `WRITE_COUNT`.
 
-## 8. Side effect ngoài database: outbox, inbox và idempotency downstream
+## 8. Side Effects Outside the Database: Outbox, Inbox, and Downstream Idempotency
 
-Nếu worker phát email, gọi payment API hoặc publish message sau khi cập nhật DB, transaction cục bộ không thể rollback các hệ thống bên ngoài. Duplicate execution sau failover có thể diễn ra theo chuỗi:
+If a worker sends emails, calls payment APIs, or publishes messages after updating the DB, a local transaction cannot roll back external systems. Duplicate execution after failover can unfold like this:
 
 ```text
 Worker A:
   DB COMMIT operation O-100.
-  HTTP charge(O-100) -> provider đã xử lý.
-  Worker crash trước khi nhận HTTP response.
+  HTTP charge(O-100) -> provider processes payment.
+  Worker crashes before receiving HTTP response.
 
 Worker B (replay):
-  Thấy trạng thái HTTP outcome UNKNOWN.
-  Gọi charge(O-100) lần nữa nếu không có idempotency key.
-  -> Có nguy cơ thu tiền hai lần.
+  Sees HTTP outcome UNKNOWN.
+  Calls charge(O-100) again without an idempotency key.
+  -> Risks double-charging.
 ```
 
-Một số chiến lược:
+Mitigation strategies:
 
-| Trường hợp | Phương án bảo vệ |
+| Case | Protection Pattern |
 | --- | --- |
-| Side effect cùng một database | Marker + business write trong cùng transaction |
-| DB + phát event | **Transactional outbox** ghi ý định gửi trong cùng DB transaction; publisher có thể phát lại |
-| Broker → consumer → DB | **Transactional inbox/dedup** theo stable message/business operation ID |
-| HTTP/payment API | Dùng **idempotency key do provider hỗ trợ**, kiểm tra transaction status khi timeout |
-| Đích không hỗ trợ idempotency | Reconciliation, quarantine/điều tra và compensation; không tự retry không giới hạn |
-| Toàn bộ kết quả job chỉ được công bố khi đầy đủ | Staging + validate + atomic/versioned publish phù hợp |
+| Side effects in the same database | Marker + business write in the same transaction |
+| DB + emitted events | **Transactional outbox** recording publish intent in the same DB TX; publisher may resend |
+| Broker → consumer → DB | **Transactional inbox/dedup** keyed by stable message/business operation ID |
+| HTTP/payment API | Provider-supported **idempotency key**; query transaction status on timeout |
+| Target lacks idempotency support | Reconciliation, quarantine/investigation, and compensation; never blindly retry unboundedly |
+| Whole job output must appear atomically | Staging + validation + atomic/versioned publish |
 
-Ví dụ sơ đồ outbox:
+Outbox flow diagram:
 
 ```mermaid
 flowchart LR
@@ -571,60 +571,60 @@ flowchart LR
     C --> I[("Inbox/dedup by eventId")]
 ```
 
-Outbox **không hứa publish exactly-once**. Dispatcher có thể gửi event thành công rồi crash trước khi đánh dấu sent, nên consumer downstream cần dedup theo `eventId`. Khi external API báo timeout, **đừng tạo idempotency key mới khi retry**.
+An outbox **does not promise single-delivery publishing**. The dispatcher can publish an event and crash before marking it sent, so downstream consumers still deduplicate by `eventId`. When an external API times out, **never mint a fresh idempotency key on retry**.
 
-## 9. Restart an toàn sau failover: không “đổi runId cho dễ chạy”
+## 9. Safe Restart After Failover: Do Not "Swap `runId` to Make It Run"
 
-Khi manager chết bất thường, repository có thể giữ `JobExecution.STATUS=STARTED` và `END_TIME=NULL`. Nếu một automation nhìn thấy timeout rồi gọi launch lại:
+When a manager dies abnormally, the repository may keep `JobExecution.STATUS=STARTED` and `END_TIME=NULL`. If automation detects a timeout and calls launch again:
 
-1. **Nếu dùng cùng identifying parameters:** `JobRepository` có thể từ chối vì execution cũ còn `STARTED`, và đó là phản ứng cần được điều tra.
-2. **Nếu tự đổi identifying `runId`:** hệ thống có thể tạo **JobInstance mới**, bỏ qua checkpoint đã lưu và đọc lại nguồn từ đầu.
-3. **Nếu sửa metadata cũ bằng SQL không kiểm soát:** execution cũ hoặc worker cũ có thể chưa chết; hai bên có thể tiếp tục ghi cùng data.
+1. **Using the same identifying parameters:** `JobRepository` may reject the launch because the prior execution is still `STARTED`—a protective signal requiring investigation.
+2. **Changing identifying `runId`:** the system creates a **new `JobInstance`**, ignoring saved checkpoints and re-reading input from the beginning.
+3. **Editing old metadata with unchecked SQL:** the old execution or old worker might still be alive; both can keep writing the same data.
 
-**Không có một lệnh “force restart” an toàn cho mọi trạng thái UNKNOWN/STARTED.** Cần một quy trình xác minh owner, business effects, metadata và message trước khi cho công việc chạy lại.
+**There is no safe universal "force restart" command for all `UNKNOWN`/`STARTED` states.** You need a procedure verifying owners, business effects, metadata, and messages before relaunching work.
 
-### 9.1. Điều kiện trước khi khởi động attempt mới
+### 9.1. Preconditions Before Launching a New Attempt
 
-| Điều kiện | Bằng chứng cần thu thập |
+| Precondition | Evidence to Gather |
 | --- | --- |
-| Owner cũ đã dừng hoặc bị fence | Orchestrator/scheduler/DB fencing; không chỉ heartbeat timeout |
-| Một JobRepository hợp lệ đã sẵn sàng | DB write primary thống nhất, schema/sequence/repository role phù hợp |
-| Biết `JobInstance` đúng | Job name + identifying parameters đã chốt |
-| Execution cũ đủ điều kiện recovery | Trạng thái `FAILED`/`STOPPED` hoặc runbook xử lý `STARTED` stale |
-| Input tương thích với checkpoint | Manifest/snapshot/ordering bất biến, step context còn đọc được |
-| Writer chịu được replay | Operation ledger, transaction và downstream idempotency |
-| Các message in-flight đã được đánh giá | Request, reply, DLQ, redelivery và stale run correlation |
-| RPO không tạo missing operation không phát hiện | So sánh source manifest với business ledger trên primary mới |
+| Old owner stopped or fenced | Orchestrator/scheduler/DB fencing; not heartbeat timeout alone |
+| A valid `JobRepository` is ready | Single agreed writable DB primary; valid schema/sequences/roles |
+| Correct `JobInstance` known | Job name + fixed identifying parameters |
+| Old execution eligible for recovery | `FAILED`/`STOPPED` status or approved runbook handling stale `STARTED` |
+| Input compatible with checkpoints | Immutable manifest/snapshot/ordering; step context readable |
+| Writers tolerate replay | Operation ledger, transactions, and downstream idempotency |
+| In-flight messages assessed | Requests, replies, DLQs, redeliveries, and stale-run correlation |
+| RPO caused no undetected gaps | Source manifest compared against business ledger on new primary |
 
-Nếu một điều kiện chưa đạt, **không tự đặt một tham số mới và chạy lại toàn bộ job** chỉ để tránh exception.
+If any precondition fails, **never invent a new parameter and rerun the entire job** just to avoid an exception.
 
-### 9.2. `JobOperator.restart(...)` làm được gì?
+### 9.2. What Does `JobOperator.restart(...)` Do?
 
-Với Spring Batch 5.x, `JobOperator.restart(jobExecutionId)` có thể bắt đầu một **JobExecution mới cho JobInstance có thể restart** theo metadata. Đây là một operation ở **cấp Spring Batch job**, không phải retry lại một transaction JDBC cũ.
+In Spring Batch 5.x, `JobOperator.restart(jobExecutionId)` starts a **new `JobExecution` for a restartable `JobInstance`** per metadata. It is a **Spring Batch job-level operation**, not a retry of a broken JDBC transaction.
 
-- Không có khả năng bắt đầu đúng một JDBC transaction đã bị ngắt sau failover.
-- Không bảo đảm external side effects chưa xảy ra trong attempt trước.
-- Không tự giải quyết reply message từ worker cũ đến muộn.
-- Không thay thế kiểm tra trạng thái stale `STARTED` và điều kiện restartability.
+- It cannot resume an interrupted JDBC transaction across failover.
+- It does not guarantee external side effects never ran in the previous attempt.
+- It does not automatically filter late replies from an old worker.
+- It does not replace checking stale `STARTED` states and restartability rules.
 
-Với một step đọc 1000 item, checkpoint phản ánh “đã đọc 900” nhưng business DB thực tế đã commit 1000, restart có thể đưa 100 item qua writer lần nữa. **Idempotency** biến việc replay thành một bước an toàn thay vì duplicate business effect.
+If a step reads 1,000 items, the checkpoint says "read 900," yet the business DB actually committed all 1,000, restarting may pass 100 items through the writer again. **Idempotency** turns that replay into a safe no-op rather than a duplicate business effect.
 
-### 9.3. Khi nào phải tạo một JobInstance mới?
+### 9.3. When Should a New `JobInstance` Be Created?
 
-Một **rerun nghiệp vụ có chủ đích** có thể cần JobInstance mới, ví dụ `manifestVersion=v2` chứa dữ liệu đã sửa và cần phát hành kết quả phiên bản khác. Khi đó:
+An **intentional business rerun** may legitimately require a new `JobInstance`—for instance, `manifestVersion=v2` containing corrected inputs that must publish a new versioned result. In that case:
 
-- Phân biệt logical operation nào **được phép làm lại** và operation nào không.
-- Không copy `StepExecutionContext` cũ sang instance mới bằng tay.
-- Dùng business version/corrected operation ID nếu thực sự có thao tác nghiệp vụ mới.
-- Có phép reconciliation giữa phiên bản cũ/mới, đặc biệt với thanh toán hay event đã publish.
+- Distinguish which logical operations **are allowed to repeat** vs. those that are not.
+- Never copy an old `StepExecutionContext` into the new instance manually.
+- Use business versions / corrected operation IDs when genuinely performing a new business action.
+- Reconcile old vs. new versions, particularly for payments or already-emitted events.
 
-Thay vì chọn “restart hay rerun” theo việc lệnh nào ít lỗi hơn, hãy chọn theo **semantics của nguồn dữ liệu và side effect**.
+Choose between "restart vs. rerun" based on **source data semantics and side-effect rules**, not whichever command throws fewer errors.
 
-## 10. Remote partitioning: duplicate owner của cùng một phạm vi
+## 10. Remote Partitioning: Duplicate Owners for the Same Range
 
-Trong remote partitioning, manager tạo `StepExecution` và `ExecutionContext` cho các partition; worker đọc dữ liệu trong phạm vi như `[startInclusive,endExclusive)`.
+In remote partitioning, the manager creates `StepExecution` and `ExecutionContext` per partition; workers read ranges such as `[startInclusive, endExclusive)`.
 
-Ví dụ:
+Example:
 
 ```text
 partition0001 -> tenant=7, ID [1,2501)
@@ -633,45 +633,45 @@ partition0003 -> tenant=7, ID [5001,7501)
 partition0004 -> tenant=7, ID [7501,10001)
 ```
 
-Tình huống duplicate sau failover:
+Duplicate scenario after failover:
 
 ```text
-T0  Worker A đang xử lý partition0002.
-T1  Manager timeout, cho rằng A đã chết.
-T2  Manager mới giao lại partition0002 cho Worker B.
-T3  A vẫn chạy và commit bản ghi ID=3000.
-T4  B cũng commit ID=3000 nếu không có fencing/dedup.
+T0  Worker A is processing partition0002.
+T1  Manager times out, assuming A is dead.
+T2  New manager reassigns partition0002 to Worker B.
+T3  A keeps running and commits record ID=3000.
+T4  B also commits ID=3000 if fencing/dedup are absent.
 ```
 
-Một `StepExecution` có thể đại diện phạm vi được giao; **hai tiến trình cùng nhận công việc không biến `ExecutionContext` thành cơ chế khóa DB**. Tên `partition0002` trên log của cả hai chỉ nói chúng tin mình đang xử lý cùng partition.
+A `StepExecution` represents an assigned range; **two processes receiving the same job do not turn `ExecutionContext` into a DB lock**. Both logging `partition0002` simply means both believe they own the same partition.
 
-### 10.1. Hợp đồng worker khi nhận partition
+### 10.1. Worker Contract When Claiming a Partition
 
-- Đọc `tenantId`, `startInclusive`, `endExclusive` và `snapshotId` từ `StepExecutionContext`; **fail-fast** khi thiếu hoặc sai.
-- Reader và writer dùng **cùng predicate scope**. Đừng xử lý item ngoài partition để “bù việc” vì worker khác đã lỗi.
-- Nếu có epoch/fencing, worker mang epoch được cấp cho **run/partition owner hiện hành**; backend phải từ chối stale epoch.
-- Giữ ID operation ổn định qua retry/restart; bản ghi đã commit từ worker A không tạo side effect lần nữa khi worker B nhận lại.
-- Không đổi mapping `partitionName → assigned scope` tùy ý khi grid size/worker count thay đổi trong một JobInstance.
+- Read `tenantId`, `startInclusive`, `endExclusive`, and `snapshotId` from `StepExecutionContext`; **fail fast** if missing or invalid.
+- Readers and writers share **the exact scope predicate**. Never process out-of-partition items to "cover" for another failed worker.
+- When using epochs/fencing, carry the epoch issued to the **current run/partition owner**; backends must reject stale epochs.
+- Keep operation IDs stable across retries/restarts; records already committed by Worker A do not re-apply side effects when Worker B picks up the partition.
+- Never alter `partitionName → assigned scope` mappings mid-`JobInstance` when grid size or worker count changes.
 
-### 10.2. Chia range không chồng lấn vẫn có thể có duplicate execution
+### 10.2. Disjoint Ranges Still Allow Duplicate Execution
 
-Hai partition khác nhau có thể hoàn toàn disjoint, nhưng **chính một partition** bị giao cho hai worker sau timeout. Vì vậy:
+Two distinct partitions may be completely disjoint, yet **a single partition** gets assigned to two workers after a timeout. Thus:
 
 \[
 \forall i \ne j:\ P_i \cap P_j = \varnothing
 \]
 
-là điều kiện tốt cho kế hoạch dữ liệu, song **không đủ** bảo đảm chỉ một worker xử lý `P_i` tại cùng thời điểm. Cần quản lý ownership của *execution attempt* và idempotency của *item effect*.
+is sound data partitioning, yet **insufficient** to guarantee only one worker processes `P_i` at a time. You still need *execution attempt* ownership and *item effect* idempotency.
 
-### 10.3. Scale-out không tự tạo quyền “work stealing”
+### 10.3. Scaling Out Does Not Grant "Work Stealing" Rights
 
-Một worker xử lý nhanh có thể hết partition và rảnh CPU; nó không được `SELECT * FROM orders WHERE processed=FALSE` rồi tự xử lý dữ liệu partition khác nếu không có cơ chế claim công việc **nguyên tử** và hợp đồng metadata mới.
+A fast worker may finish its partitions early and sit idle; it must never run `SELECT * FROM orders WHERE processed=FALSE` to grab another partition's rows unless backed by an **atomic** work-claiming mechanism and updated metadata contract.
 
-Nếu cần phân phối động, chọn chiến lược được thiết kế riêng (như remote chunking hoặc task queue có claim/lease), không trộn hai nguồn phân công độc lập.
+If dynamic distribution is needed, choose a purpose-built strategy (such as remote chunking or a claim/lease-based task queue) without mixing two independent assignment sources.
 
-## 11. Remote chunking: duplicate delivery, duplicate reply
+## 11. Remote Chunking: Duplicate Delivery, Duplicate Reply
 
-Spring Batch Integration dùng `ChunkRequest<T>` và `ChunkResponse`. Trong API **Spring Batch 5.2**, `ChunkRequest` có `sequence`, `items`, `jobId` (JobInstance ID) và `StepContribution`.
+Spring Batch Integration uses `ChunkRequest<T>` and `ChunkResponse`. In the **Spring Batch 5.2** API, `ChunkRequest` carries `sequence`, `items`, `jobId` (`JobInstance` ID), and `StepContribution`.
 
 ```mermaid
 sequenceDiagram
@@ -684,86 +684,86 @@ sequenceDiagram
     M->>Q: ChunkRequest(seq=17, jobId=501)
     Q->>A: Delivery attempt 1
     A->>DB: COMMIT operation markers + business rows
-    Note over A: Crash trước ACK/reply
+    Note over A: Crash before ACK/reply
     Q->>B: Redelivery attempt 2
-    B->>DB: Đọc ledger; không apply effect trùng
+    B->>DB: Reads ledger; skips duplicate effect
     B->>R: ChunkResponse(seq=17)
-    R->>M: Reply được đối chiếu
+    R->>M: Reply correlated
 ```
 
-**JMS request ACK**, **business DB commit**, **publish `ChunkResponse`**, **JMS reply ACK** và **JobRepository checkpoint** là những mốc khác nhau. Không có một transaction cục bộ bao trùm mặc định mọi mốc này.
+**JMS request ACK**, **business DB commit**, **publishing `ChunkResponse`**, **JMS reply ACK**, and **`JobRepository` checkpoint** are distinct steps. No default local transaction spans all of them.
 
-### 11.1. Request duplicate không đồng nghĩa ChunkResponse duplicate
+### 11.1. Duplicate Requests Do Not Equal Duplicate `ChunkResponse`s
 
-- Request có thể redeliver do worker crash/rollback; cùng payload `ChunkRequest` đi tới worker khác.
-- Manager có thể tạo lại request cho cùng logical work sau restart với **JMSMessageID khác**.
-- Worker có thể publish reply nhưng request ACK lỗi; broker tiếp tục redeliver request, dẫn tới **nhiều reply**.
-- Reply có thể được broker redeliver đến manager khi inbound reply consumer rollback/không ACK.
+- Requests may redeliver due to worker crashes/rollbacks; the identical `ChunkRequest` payload reaches another worker.
+- The manager may rebuild requests for the same logical work on restart with a **new `JMSMessageID`**.
+- A worker may publish a reply while its request ACK fails; the broker redelivers the request, generating **multiple replies**.
+- Replies themselves can redeliver to the manager if the inbound reply consumer rolls back or misses ACK.
 
-Vì vậy cần phân biệt:
+Distinguish the signals:
 
-| Dấu hiệu | Điều cần điều tra |
+| Symptom | What to Investigate |
 | --- | --- |
-| `JMSRedelivered=true` trên request | Request đã được giao lại; DB effect đã commit hay chưa vẫn chưa biết |
-| `ChunkResponse.isRedelivered()` | Cờ trong payload reply, không mặc nhiên bằng request redelivery |
-| Hai `ChunkResponse` cùng `jobId/sequence` | Có thể là duplicate reply; kiểm tra version của manager writer và correlation |
-| Reply tới sai JobInstance | Có thể dùng chung reply queue không có routing phù hợp hoặc stale run |
-| Manager timeout nhưng request queue rỗng | Message có thể unacked, worker đang ghi, reply sai routing hoặc reply đã ACK vào RAM rồi mất |
+| `JMSRedelivered=true` on request | Request was redelivered; whether DB effect committed remains unknown |
+| `ChunkResponse.isRedelivered()` | Flag inside reply payload; not automatically identical to request redelivery |
+| Two `ChunkResponse`s with same `jobId/sequence` | Possible duplicate reply; inspect manager writer version and correlation |
+| Reply arrives at wrong `JobInstance` | Shared reply queue lacking proper routing, or stale run |
+| Manager times out while request queue is empty | Message unacked, worker mid-write, misrouted reply, or reply ACKed into RAM and lost |
 
-Không tự sửa `ChunkResponse.isSuccessful` để “đảm bảo job xong”. Response thành công phải phản ánh kết quả handler; manager phải nhận đúng reply theo hợp đồng. Việc ứng dụng thêm tầng replay/dedup cho reply phải tương thích với Spring Batch Integration của đúng version, **không bỏ qua `StepContribution` tùy tiện**.
+Never manually forge `ChunkResponse.isSuccessful` to "force the job done." Successful responses must reflect actual handler outcomes, and the manager must receive valid replies per protocol. Any custom reply replay/dedup layer must conform to your exact Spring Batch Integration version—**never discard `StepContribution` arbitrarily**.
 
-### 11.2. Reply queue dùng chung giữa hai manager
+### 11.2. Shared Reply Queue Across Two Managers
 
-Nếu manager A và B cùng subscribe một **JMS reply queue** như competing consumers, broker có thể giao response của job A cho consumer B. Việc payload có `jobId` không tự route đúng ở broker. B có thể ACK mất reply của A và làm A timeout.
+If Managers A and B subscribe to one **JMS reply queue** as competing consumers, the broker can hand Job A's reply to Consumer B. Having `jobId` inside the payload does not automatically route messages at the broker. B could ACK and drop A's reply, causing A to time out.
 
-Thiết kế cần **reply destination theo manager/run**, message selector hoặc router đủ thông tin và đã thử concurrency; thêm chính sách xử lý stale replies sau failover. Không coi một queue có tên chung `batch.replies` là đúng cho mọi topology.
+Design **per-manager/run reply destinations**, message selectors, or well-tested routers, plus policies for stale post-failover replies. Never assume a single shared queue named `batch.replies` works for all topologies.
 
-### 11.3. Durable reply path và manager crash
+### 11.3. Durable Reply Paths and Manager Crashes
 
-Một inbound JMS adapter có thể ACK reply rồi đưa vào `QueueChannel` **RAM** của manager; manager crash trước khi poll sẽ mất response đã ACK. Điều này tạo **unknown outcome** ở tầng Batch dù business DB đã commit.
+An inbound JMS adapter may ACK a reply and hand it to an **in-RAM** `QueueChannel` on the manager; if the manager crashes before polling it, the ACKed response is lost. That creates an **unknown outcome** at the Batch layer despite a committed business DB.
 
-Khi cần phục hồi chắc chắn, đánh giá:
+For reliable recovery, evaluate:
 
-- `PollableChannel` có backing store bền vững hoặc một thiết kế nhận reply trực tiếp từ durable middleware, tương thích API.
-- Ranh giới ACK/transaction của inbound reply listener, không ACK quá sớm.
-- Correlation và các header cần thiết được giữ qua Spring Integration adapters.
-- Reconciliation khi worker đã commit nhưng manager chưa có contribution.
+- A `PollableChannel` backed by durable storage, or receiving replies directly from durable middleware per API capabilities.
+- Inbound reply listener ACK/transaction boundaries so replies aren't ACKed prematurely.
+- Preserving correlation and required headers across Spring Integration adapters.
+- Reconciliation when workers committed yet the manager missed contributions.
 
-Không chỉ tăng `maxWaitTimeouts` để chữa reply đã bị ACK và mất; timeout dài hơn không làm dữ liệu RAM hồi sinh.
+Do not merely raise `maxWaitTimeouts` to fix replies already ACKed and lost in RAM; longer timeouts never resurrect lost memory.
 
-## 12. Database failover làm thay đổi cả ledger và checkpoint
+## 12. Database Failover Alters Both Ledger and Checkpoints
 
-Giả sử metadata và business DB nằm ở **hai cluster độc lập**:
+Suppose metadata and business DBs run on **two independent clusters**:
 
-| Sau failover | Business operation ledger | JobRepository | Rủi ro |
+| Post-Failover | Business Operation Ledger | `JobRepository` | Risk |
 | --- | --- | --- | --- |
-| Metadata checkpoint **lùi**, business effect còn | Có marker | Context chưa phản ánh chunk mới nhất | Replay; writer idempotent có thể ngăn duplicate |
-| Business DB WAL **lùi**, metadata checkpoint còn mới | Marker **mất** | Step được đánh dấu đã qua item | **Gap** không tự replay, cần repair |
-| Cả hai còn nhưng JMS reply mất | Có marker | Manager chưa thấy success | Timeout/restart; phải reconcile |
-| Primary cũ và mới cùng cho ghi | Ledger/metadata có thể phân kỳ | Hai lịch sử JobInstance/StepExecution | Split-brain, không thể tin một nguồn đơn lẻ |
-| Operation ghi external API ngoài DB và ledger mất | External effect có thể đã xảy ra | Batch không biết | **UNKNOWN**; cần query downstream bằng stable key |
+| Metadata checkpoint **rolls back**, business effect survives | Marker present | Context misses latest chunks | Replay; idempotent writer blocks duplicates |
+| Business DB WAL **rolls back**, metadata checkpoint stays ahead | Marker **lost** | Step marked past those items | **Gap** that won't auto-replay; requires repair |
+| Both intact, JMS reply lost | Marker present | Manager hasn't seen success | Timeout/restart; must reconcile |
+| Old and new primaries both accept writes | Ledger/metadata can diverge | Two `JobInstance`/`StepExecution` histories | Split-brain; neither single source is trustworthy |
+| Operation hits external API and ledger is lost | External effect may have occurred | Batch unaware | **UNKNOWN**; query downstream by stable key |
 
-Đừng đánh đồng `JobRepository` với “sổ cái nghiệp vụ”. Nó quản lý job/step metadata; không có bảng mặc định ghi *mỗi business operation đã được commit*. Một `StepExecution.STATUS=COMPLETED` không chứng minh tài khoản không bị cộng hai lần và cũng không chứng minh không thiếu item sau RPO mismatch.
+Never equate `JobRepository` with a "business ledger." It manages job/step metadata; no built-in table logs *every committed business operation*. `StepExecution.STATUS=COMPLETED` neither proves an account wasn't double-credited nor proves zero items were dropped after an RPO mismatch.
 
-### 12.1. Quy tắc recovery khi commit outcome không rõ
+### 12.1. Recovery Rules When Commit Outcome Is Unclear
 
-Nếu worker mất kết nối đúng lúc `COMMIT`, ba trạng thái phải phân biệt:
+If a worker loses connectivity right at `COMMIT`, separate three states:
 
-1. **CONFIRMED_COMMITTED:** marker/side effect được kiểm chứng bền trên primary hiện hành và các hệ thống liên quan.
-2. **CONFIRMED_NOT_APPLIED:** bằng chứng phù hợp cho thấy logical operation chưa có hiệu ứng; có thể chạy lần đầu.
-3. **UNKNOWN:** thiếu hoặc mâu thuẫn bằng chứng vì async replication loss, external API timeout, split-brain hoặc audit thiếu.
+1. **CONFIRMED_COMMITTED:** marker/side effect durably verified on the active primary and related systems.
+2. **CONFIRMED_NOT_APPLIED:** verified evidence shows the logical operation produced no effect; safe to execute initially.
+3. **UNKNOWN:** missing or conflicting evidence due to async replication loss, external API timeout, split-brain, or missing audits.
 
-Với `UNKNOWN`, không tự cho phép retry mọi side effect. Hãy **quarantine hoặc đối soát** với hệ thống ngoài rồi mới quyết định replay/compensate. Mất kết nối tại commit boundary **không chứng minh rollback**.
+For `UNKNOWN`, never blindly retry all side effects. **Quarantine or reconcile** with external systems first before deciding to replay or compensate. Disconnecting at the commit boundary **never proves rollback**.
 
-### 12.2. Fencing authority cũng phải chịu được failover
+### 12.2. Fencing Authority Must Survive Failover Too
 
-Một token epoch là vô nghĩa nếu nơi cấp token có thể quay lùi sau restore async hoặc hai primary có thể đồng thời phát token. Nếu sử dụng lease table làm authority, xác định durability/consensus/fencing cho **chính database đó**. Với nghiệp vụ nhạy cảm, đưa quyền ghi đến một authority có tính đơn nhất được chứng minh, thay vì tạo bảng khóa trong một DB thường rồi xem là có distributed fencing hoàn chỉnh.
+An epoch token is worthless if its issuer can roll backward after an async restore or if two primaries issue tokens concurrently. When using a lease table as authority, enforce durability/consensus/fencing for **that database itself**. For sensitive workloads, tie write authorization to an authority with proven uniqueness rather than putting a lock table in an ordinary DB and assuming complete distributed fencing.
 
-## 13. SQL chẩn đoán duplicate và stale execution
+## 13. Diagnostic SQL for Duplicates and Stale Executions
 
-Các truy vấn dưới đây là **read-only**, dùng schema mặc định `BATCH_` của Spring Batch 5.2 và cú pháp PostgreSQL. Nếu dùng table prefix/schema khác, điều chỉnh trước khi chạy.
+The queries below are **read-only**, targeting Spring Batch 5.2's default `BATCH_` schema and PostgreSQL syntax. Adjust table prefixes or schemas if customized.
 
-### 13.1. Liệt kê các JobExecution của một JobInstance
+### 13.1. List `JobExecution`s for a `JobInstance`
 
 ```sql
 SELECT ji.JOB_NAME,
@@ -783,9 +783,9 @@ ORDER BY ji.JOB_INSTANCE_ID,
          je.JOB_EXECUTION_ID;
 ```
 
-Thấy hai JobExecution cho một JobInstance **không đủ kết luận duplicate**: một execution `FAILED` rồi một execution `COMPLETED` là restart hợp lệ. Cần xem **có overlap về thời gian thực thi**, owner thực tế, trạng thái repository, run scope và các side effect hay không.
+Seeing two `JobExecution`s for one `JobInstance` **does not prove a duplicate**: a `FAILED` run followed by a `COMPLETED` run is a normal restart. Check **overlapping execution times**, real owners, repository state, run scopes, and actual side effects.
 
-### 13.2. Tìm JobInstance có nhiều attempt đang được đánh dấu active
+### 13.2. Find `JobInstance`s with Multiple Attempts Marked Active
 
 ```sql
 SELECT ji.JOB_NAME,
@@ -802,9 +802,9 @@ HAVING COUNT(*) > 1
 ORDER BY active_attempt_count DESC, ji.JOB_NAME;
 ```
 
-Với một `JobRepository` chung, đúng và không có sửa metadata ngoài framework, đây là dấu hiệu **bất thường cần điều tra**. Tuy nhiên, các trạng thái `STARTED` có thể là *stale* sau crash; truy vấn không chứng minh cả hai tiến trình thật sự còn chạy. Ngược lại, hai JobInstance có identifying parameters khác nhưng cùng logical data scope cũng có thể chạy trùng mà **truy vấn này không phát hiện**.
+With an intact shared `JobRepository` and no out-of-band SQL edits, this signals **an anomaly needing investigation**. Still, `STARTED` statuses may be *stale* post-crash; this query does not prove both processes remain alive. Conversely, two `JobInstance`s with different identifying parameters covering overlapping logical data **will not show up in this query**.
 
-### 13.3. Danh sách execution có thể stale
+### 13.3. List Potentially Stale Executions
 
 ```sql
 SELECT ji.JOB_NAME,
@@ -822,9 +822,9 @@ WHERE je.STATUS IN ('STARTING', 'STARTED', 'STOPPING')
 ORDER BY je.LAST_UPDATED;
 ```
 
-Ngưỡng **30 phút chỉ là ví dụ**, không phải quy tắc tự fail job. Một tasklet dài hoặc step chưa đến mốc ghi metadata vẫn có thể đang chạy. Xác minh process/container, lease epoch, connection và broker trước khi đánh dấu execution cần phục hồi.
+The **30-minute threshold is purely illustrative**, not an auto-fail rule. A long tasklet or a step between metadata flushes may still be running. Verify processes/containers, lease epochs, connections, and broker state before flagging an execution for recovery.
 
-### 13.4. Xem các partition có dấu hiệu chạy lại
+### 13.4. Inspect Partitions Showing Signs of Rerun
 
 ```sql
 SELECT je.JOB_INSTANCE_ID,
@@ -842,11 +842,11 @@ HAVING COUNT(*) > 1
 ORDER BY se.STEP_NAME;
 ```
 
-Kết quả có hai lần `workerStep:partition0002` có thể là **retry/restart hợp lệ**, không nhất thiết là duplicate bug. Để phân biệt, kết hợp timestamp, commit/rollback count, mã owner, audit operation và việc hai attempt có từng thực sự chạy đồng thời hay không.
+Seeing `workerStep:partition0002` twice may be a **valid retry/restart**, not necessarily a duplicate bug. Correlate timestamps, commit/rollback counts, owner IDs, operation audits, and whether two attempts ever overlapped in execution time.
 
-### 13.5. Đối chiếu source manifest với ledger
+### 13.5. Reconcile Source Manifest Against Ledger
 
-Giả sử ứng dụng có bảng **không thuộc Spring Batch mặc định**:
+Assume custom application tables **not built into Spring Batch**:
 
 ```sql
 CREATE TABLE expected_operation (
@@ -856,7 +856,7 @@ CREATE TABLE expected_operation (
 );
 ```
 
-Query phát hiện **missing operation marker**:
+Query detecting **missing operation markers**:
 
 ```sql
 SELECT e.operation_id
@@ -868,9 +868,9 @@ WHERE e.manifest_id = :manifestId
 ORDER BY e.operation_id;
 ```
 
-Nếu `processed_operation` và `expected_operation` ở hai cluster khác nhau, không thể trực tiếp chạy JOIN này trừ khi đã đưa chúng về một môi trường đối soát thích hợp. Nếu side effect ngoài DB, **thiếu marker không chứng minh API ngoài chưa nhận lệnh**.
+If `processed_operation` and `expected_operation` reside on two separate clusters, you cannot run this JOIN directly unless staged into a suitable reconciliation environment. For external non-DB side effects, **a missing marker does not prove the external API never received the call**.
 
-Query phát hiện business operations không thuộc manifest được giao:
+Query detecting business operations outside the assigned manifest:
 
 ```sql
 SELECT p.operation_id
@@ -881,11 +881,11 @@ LEFT JOIN expected_operation e
 WHERE e.operation_id IS NULL;
 ```
 
-**Cẩn thận:** bảng `processed_operation` có thể chứa operation của **nhiều manifest**. Nếu chưa có trường `manifest_id` hoặc audit liên kết đầy đủ trong ledger, truy vấn thứ hai sẽ đưa ra cả dữ liệu hợp lệ của manifest khác. Chỉ dùng để đối soát khi đã có phạm vi ownership đúng; không xóa những row “thừa” bằng SQL này.
+**Caution:** `processed_operation` may hold operations from **many manifests**. Without a `manifest_id` column or complete ledger linkage, the second query will also return valid rows from other manifests. Use it only within a properly scoped ownership boundary; never delete "extra" rows via this SQL.
 
-### 13.6. Duplicate attempts khác duplicate commits
+### 13.6. Duplicate Attempts Differ from Duplicate Commits
 
-Nếu có bảng audit ứng dụng ghi **mỗi attempt** (ví dụ `processing_attempts` gồm `operation_id`, `worker_id`, `started_at`, `outcome`):
+If an application audit table logs **each attempt** (e.g., `processing_attempts` with `operation_id`, `worker_id`, `started_at`, `outcome`):
 
 ```sql
 SELECT operation_id,
@@ -898,26 +898,26 @@ HAVING COUNT(*) > 1
 ORDER BY attempt_count DESC;
 ```
 
-Đây chỉ chứng minh **có nhiều lần thử**, không chứng minh side effect đã commit nhiều lần. Để xác định duplicate *business effect*, cần audit commit/transaction từ hệ thống đích hoặc ràng buộc unique cùng phép kiểm trạng thái. Nếu ledger chỉ có unique PK, query `COUNT(*) ... GROUP BY operation_id` đương nhiên trả tối đa một hàng; nó cho biết constraint đang tồn tại, **không chứng minh mọi external side effect đã đúng**.
+This only proves **multiple attempts occurred**, not that side effects committed twice. Confirm duplicate *business effects* via target-system commit audits or unique constraints plus state verification. If the ledger enforces a unique PK, `COUNT(*) ... GROUP BY operation_id` naturally returns at most one row; it confirms the constraint exists, **not that every external side effect is intact**.
 
-## 14. Monitoring: phát hiện duplicate sớm mà không báo động giả
+## 14. Monitoring: Catch Duplicates Early Without False Alarms
 
-| Metric / tín hiệu | Mục đích | Cách tránh hiểu sai |
+| Metric / Signal | Purpose | How to Avoid Misreading |
 | --- | --- | --- |
-| Multiple active JobExecution per JobInstance | Cảnh báo launch/owner overlap | `STARTED` có thể stale, không chứng minh process sống |
-| Two scheduler leaders/epochs cùng phát request | Cảnh báo fencing/leader election lỗi | Cần log epoch + run key + source |
-| Worker processing attempts/operation | Phát hiện retry/redelivery tăng đột biến | Attempt > 1 không đồng nghĩa double commit |
-| `duplicateSuppressedCount` | Đo hiệu quả ledger và số replay | Giá trị cao có thể là dấu hiệu failover/recovery, không phải lỗi dữ liệu |
-| `payloadMismatchCount` | Cùng key nhưng payload khác | Đây là lỗi contract nghiêm trọng, cần quarantine |
-| `JMSRedelivered` và unacked request count | Thấy broker retry hoặc worker crash | Header không chứng minh DB chưa commit |
-| Reply correlation mismatch / stale reply | Phát hiện nhận nhầm JobInstance/run | Không bỏ reply sai vào hư không sau ACK |
-| Missing manifest operations | Phát hiện **gap** do RPO/checkpoint | Phải biết snapshot input và audit đầy đủ |
-| Business DB commit/rollback/lock wait | Đánh giá contention giữa worker | Lock wait tăng có thể do duplicate owner hoặc scale quá mức |
-| `OptimisticLockingFailureException` | Nghi ngờ hai writer cập nhật cùng StepExecution | Không “fix” bằng bỏ `VERSION` |
+| Multiple active `JobExecution`s per `JobInstance` | Alert on launch/owner overlap | `STARTED` may be stale; doesn't prove both processes live |
+| Two scheduler leaders/epochs dispatching | Alert on broken fencing/leader election | Log epoch + run key + source together |
+| Worker processing attempts per operation | Spot sudden spikes in retries/redeliveries | Attempts > 1 do not mean double commits |
+| `duplicateSuppressedCount` | Measure ledger effectiveness and replay volume | High counts can reflect healthy failover recovery, not corruption |
+| `payloadMismatchCount` | Same key with differing payloads | Severe contract breach; quarantine immediately |
+| `JMSRedelivered` and unacked request counts | Show broker retries or worker crashes | Header never proves DB didn't commit |
+| Reply correlation mismatch / stale replies | Detect cross-run or stale replies | Don't discard misrouted replies blindly after ACK |
+| Missing manifest operations | Catch **gaps** from RPO or checkpoint skew | Requires fixed input snapshot and complete audit |
+| Business DB commits/rollbacks/lock waits | Gauge worker contention | Rising lock waits may indicate duplicate owners or overscaling |
+| `OptimisticLockingFailureException` | Suspect two writers updating same `StepExecution` | Never "fix" by removing `VERSION` |
 
-Một dashboard tốt phân biệt **transport deliveries**, **worker attempts**, **unique business commits** và **manager accounted results**. Các con số này có thể **không bằng nhau** dù hệ thống đang hoạt động đúng.
+A strong dashboard separates **transport deliveries**, **worker attempts**, **unique business commits**, and **manager-accounted outcomes**. These counts may **legitimately differ** even while the system works correctly.
 
-### 14.1. Log cấu trúc gợi ý
+### 14.1. Suggested Structured Log Fields
 
 ```text
 jobName=settlePayments
@@ -936,98 +936,98 @@ duplicateSuppressed=true
 replyPublished=true
 ```
 
-Đây là **các field quan sát do ứng dụng tổng hợp**, không phải tất cả đều có sẵn trong `ChunkRequest` hay `JobRepository`. Không ghi token, secret, payload PII hoặc dữ liệu tài chính nhạy cảm. Giữ trace ID xuyên broker/API và đồng bộ thời gian giữa các node để so được timeline.
+These are **application-synthesized observability fields**; not all exist natively in `ChunkRequest` or `JobRepository`. Never log tokens, secrets, PII payloads, or sensitive financial details. Propagate trace IDs across broker/API boundaries and keep node clocks synchronized for timeline reconstruction.
 
-## 15. Runbook ngăn duplicate execution sau một sự cố failover
+## 15. Runbook to Prevent Duplicate Execution After a Failover
 
-Khôi phục hệ thống theo thứ tự **không còn hai owner → biết công việc nào đã commit → quyết định phần nào cần replay → restart có kiểm soát**. Đừng bắt đầu bằng việc gọi lại toàn bộ job.
+Recover in strict order: **eliminate dual owners → establish what committed → decide what needs replay → controlled restart**. Never start by re-invoking the entire job.
 
-### Pha A — Ngăn phát sinh công việc trùng mới
+### Phase A — Stop New Duplicate Work from Being Issued
 
-1. Đóng gate scheduler/JobLauncher cho **logical run bị ảnh hưởng**, không cho một loạt node đồng thời phát lệnh restart.
-2. Xác định owner hiện hành và các owner cũ đã mất lease. Thu hồi/fence quyền ghi của owner cũ trước khi cấp quyền giao việc mới.
-3. Ghi lại `jobName`, identifying `JobParameters`, `JobInstance ID`, `JobExecution ID`, scheduler epoch, worker IDs và các partition/chunk đang in-flight.
-4. Xác nhận DB chỉ có **một write primary hợp lệ**. Nếu chưa fencing được primary cũ, ngừng business writes có thể tạo duplicate; không tự promote thêm node.
-5. Nếu broker còn request/reply, **không purge queue** để “dọn cho sạch”; message có thể là chứng cứ duy nhất về công việc chưa được manager nhận kết quả.
+1. Gate schedulers/`JobLauncher` for **the impacted logical run** so multiple nodes do not trigger simultaneous restarts.
+2. Identify the current owner and any stale owners with expired leases. Revoke/fence old owners' write authority before granting new dispatch rights.
+3. Record `jobName`, identifying `JobParameters`, `JobInstance` ID, `JobExecution` ID, scheduler epoch, worker IDs, and in-flight partitions/chunks.
+4. Confirm the DB has **strictly one valid write primary**. If the old primary isn't fenced yet, pause business writes that risk duplicates; never manually promote extra nodes.
+5. If requests/replies remain on the broker, **never purge queues** "to clean up"; messages may be the sole record of work not yet acknowledged to the manager.
 
-### Pha B — Thu thập bằng chứng trạng thái thực
+### Phase B — Gather Evidence of True State
 
-1. Kiểm tra `BATCH_JOB_INSTANCE`/`BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` và các `ExecutionContext`; **không sửa status**.
-2. Kiểm tra liệu các manager/worker cũ còn sống hoặc còn giữ DB connection có quyền ghi; nếu có, dừng/fence an toàn.
-3. Lấy manifest/snapshot nguồn và **logical operation IDs** của job.
-4. Đối chiếu operation ledger/business DB trên primary mới: committed, not applied, unknown.
-5. Kiểm tra broker ready/unacked/redelivery/DLQ, replies còn chờ và routing của từng run.
-6. Kiểm tra RPO của cả metadata DB, business DB và broker; ghi nhận WAL/replication loss có thể có.
-7. Với external API, gọi endpoint kiểm tra trạng thái theo stable idempotency key trước khi kết luận một operation chưa thực hiện.
+1. Inspect `BATCH_JOB_INSTANCE`/`BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` and `ExecutionContext`s; **do not edit statuses**.
+2. Check whether old managers/workers remain alive or hold writable DB connections; if so, stop/fence them safely.
+3. Retrieve the source manifest/snapshot and job **logical operation IDs**.
+4. Reconcile the operation ledger/business DB on the new primary: committed, not applied, unknown.
+5. Inspect broker ready/unacked/redelivery/DLQ counts, pending replies, and per-run routing.
+6. Check RPO across metadata DB, business DB, and broker; note any possible WAL/replication loss.
+7. For external APIs, query status endpoints using stable idempotency keys before concluding an operation never ran.
 
-### Pha C — Chọn loại hành động cho từng nhóm công việc
+### Phase C — Choose Action Per Work Group
 
-| Bằng chứng sau failover | Quyết định gợi ý | Không được làm |
+| Post-Failover Evidence | Recommended Decision | What Never to Do |
 | --- | --- | --- |
-| Marker và business effect bền, metadata chưa ghi nhận | Cho replay idempotent để Batch hoàn tất/reconcile | Áp dụng lại side effect không có dedup |
-| Manifest có operation, ledger chưa có, downstream chưa xử lý được xác nhận | Chạy operation thiếu theo hợp đồng | Xóa checkpoint bừa để chạy lại mọi thứ |
-| Metadata báo `COMPLETED` nhưng business DB thiếu marker do RPO | Repair job từ manifest, sau đó đối soát | Coi `COMPLETED` là bằng chứng dữ liệu đủ |
-| Operation external API báo UNKNOWN | Quarantine, query provider/audit rồi quyết định | Gửi lại charge với idempotency key mới |
-| Worker cũ vẫn có quyền ghi | Fencing rồi mới chuyển owner | Hai worker cùng process scope bằng “may mắn” |
-| Reply sai JobInstance hoặc stale | Route/cách ly theo hợp đồng, kiểm tra DB | ACK và bỏ qua vô điều kiện |
-| Metadata `STARTED` stale | Theo quy trình recovery Spring Batch, có kiểm tra ownership | `UPDATE BATCH_JOB_EXECUTION SET STATUS='FAILED'` tùy tiện |
+| Marker & business effect durable; metadata missed it | Allow idempotent replay so Batch completes/reconciles | Reapply side effects without deduplication |
+| In manifest, absent from ledger, confirmed unprocessed downstream | Run missing operations per contract | Wipe checkpoints blindly to rerun everything |
+| Metadata says `COMPLETED`, ledger missing markers due to RPO | Run repair job from manifest, then reconcile | Treat `COMPLETED` as proof of data completeness |
+| External API operation is `UNKNOWN` | Quarantine, query provider/audit, then decide | Resend charge with a new idempotency key |
+| Old worker still holds write capability | Fence first before transferring ownership | Let two workers share scope hoping for "luck" |
+| Reply belongs to wrong `JobInstance` or is stale | Route/isolate per contract, verify DB | ACK and silently drop unconditionally |
+| Stale `STARTED` metadata | Follow Spring Batch recovery workflow after ownership check | Run ad-hoc `UPDATE BATCH_JOB_EXECUTION SET STATUS='FAILED'` |
 
-### Pha D — Resume theo một owner đã xác minh
+### Phase D — Resume Under a Single Verified Owner
 
-1. Xác nhận owner/leader epoch hiện hành, không còn old owner được phép ghi.
-2. Kiểm tra input snapshot và partition mapping không đổi so với lần chạy lỗi.
-3. Nếu trạng thái/restartability cho phép, dùng cơ chế **restart cùng JobInstance**; nếu cần repair riêng, tạo run có semantics nghiệp vụ riêng.
-4. Khởi động worker concurrency thấp trước, giám sát `duplicateSuppressedCount`, DB locks, connection pool, redelivery và throughput.
-5. Chỉ tăng throughput khi unique business operations và reconciliation tiến triển đúng.
-6. Không sử dụng retry vô hạn với commit outcome UNKNOWN hoặc payload mismatch.
+1. Confirm current owner/leader epoch, with zero old owners permitted to write.
+2. Verify input snapshot and partition mappings match the failed run.
+3. If state/restartability permits, **restart the exact `JobInstance`**; if dedicated repair is needed, launch a run with distinct business semantics.
+4. Start workers at low concurrency first; monitor `duplicateSuppressedCount`, DB locks, connection pools, redeliveries, and throughput.
+5. Increase throughput only once unique business operations and reconciliation progress cleanly.
+6. Never enable unbounded retries on `COMMIT` outcome `UNKNOWN` or payload mismatches.
 
-### Pha E — Kết thúc và ngăn tái diễn
+### Phase E — Close Out and Prevent Recurrence
 
-1. Kiểm tra manifest coverage: **không thiếu item** và không có side effect dư ngoài phạm vi được duyệt.
-2. Đối chiếu `StepExecution`/`JobExecution` với ledger và trạng thái hệ thống bên ngoài.
-3. Kiểm tra broker queue/reply không còn message vô chủ; xử lý DLQ có audit.
-4. Ghi RTO an toàn (bao gồm thời gian **reconcile**) và số duplicate attempts đã bị chặn.
-5. Tổ chức postmortem về owner/fencing, retention của ledger, reason code của failover và chất lượng monitoring.
+1. Verify manifest coverage: **zero missing items** and zero unapproved extra side effects.
+2. Cross-check `StepExecution`/`JobExecution` against the ledger and external system states.
+3. Verify broker request/reply queues hold zero ownerless messages; resolve DLQs with audit trails.
+4. Record safe RTO (including **reconciliation** duration) and blocked duplicate attempt counts.
+5. Run a postmortem covering ownership/fencing, ledger retention, failover root cause, and monitoring quality.
 
-**Nguyên tắc:** “resume” chỉ được coi là hoàn thành khi **business correctness** được kiểm tra, không chỉ khi JobExecution chuyển `COMPLETED` hoặc DB trả lời `SELECT 1`.
+**Rule:** "resumed" is complete only once **business correctness** is verified—not merely when `JobExecution` hits `COMPLETED` or the DB answers `SELECT 1`.
 
-## 16. Kiểm thử thực nghiệm: phải kích hoạt đúng failure window
+## 16. Empirical Testing: Must Hit Exact Failure Windows
 
-Một bài kiểm thử failover tốt cần hai quan sát độc lập:
+Strong failover tests require two independent observations:
 
-- **Hạ tầng/metadata:** scheduler owner, `JobRepository`, JMS delivery, worker attempts và status.
-- **Nghiệp vụ:** operation keys và side effects **đã commit thực sự**.
+- **Infrastructure/metadata:** scheduler owner, `JobRepository`, JMS deliveries, worker attempts, and statuses.
+- **Business:** operation keys and side effects **actually committed**.
 
-Với input mẫu 1000 logical operations trong manifest cố định, chunk size 100, hai manager dự phòng và ba worker, hãy chạy các ca sau trong **staging tách biệt**.
+Using a sample input of 1,000 logical operations in a fixed manifest, chunk size 100, two standby managers, and three workers, run the following cases in **isolated staging**.
 
-### 16.1. Ma trận failure injection
+### 16.1. Failure Injection Matrix
 
-| Test | Tình huống mô phỏng | Điều bắt buộc chứng minh |
+| Test | Simulated Scenario | Mandatory Proof |
 | --- | --- | --- |
-| **1. Hai scheduler đồng thời launch** | A và B cùng launch cùng identifying parameters | Một JobInstance logic, không có hai active owners hợp lệ cùng write |
-| **2. Leader mất mạng nhưng còn DB access** | A mất lease, vẫn giữ connection; B nhận epoch mới | A bị fencing khi viết với epoch cũ |
-| **3. Pause GC dài hơn TTL** | A bị pause 60 giây trên lease 30 giây rồi thức dậy | A không thể tiếp tục commit sau owner mới |
-| **4. Worker chết trước DB commit** | Kill sau item 70/100 trước commit | DB rollback toàn chunk hoặc theo hợp đồng; replay an toàn |
-| **5. Worker chết sau DB commit trước ACK** | Commit xong rồi kill trước JMS ACK/reply | Broker có thể redeliver nhưng side effect không lặp |
-| **6. Worker commit rồi reply mất** | Chặn reply queue hoặc manager consumer | Không lặp business effect; recovery của reply/accounting có kế hoạch |
-| **7. Reply redelivery** | Rollback reply consumer sau khi nhận | Manager/reply layer xử lý trùng phù hợp, không cộng contribution sai |
-| **8. Reply sai manager** | Hai JobInstance đồng thời dùng reply infrastructure | Correlation/router ngăn nhận/ACK reply của run khác |
-| **9. Metadata checkpoint lùi** | Failover metadata DB khi business DB giữ commit | Replay không tạo duplicate; marker và counter được đối soát |
-| **10. Business DB RPO lùi** | Promote standby async thiếu một số commit | Phát hiện **missing operations** dù metadata có `COMPLETED` |
-| **11. Commit outcome unknown** | Cắt connection lúc `COMMIT` | Không retry mù; phân loại và reconcile theo operation ID |
-| **12. Cùng operation ID, payload khác** | Gửi duplicate key với account/amount khác | Fail-fast; không coi payload sai là duplicate hợp lệ |
-| **13. Hai worker tranh cùng operation ID** | Hai transaction khác nhau ghi đồng thời | Unique constraint chặn double effect; không retry storm |
-| **14. Step scope thay đổi** | Đổi partition range/manifest giữa restart | Phát hiện mismatch, không mở rộng phạm vi đọc |
-| **15. Failover fencing authority** | Restore coordinator từ snapshot/replica trễ | Token không quay lùi hoặc hệ thống từ chối chuyển owner |
-| **16. External API timeout** | Provider đã charge nhưng worker không nhận response | Retry với cùng idempotency key hoặc reconcile; không double charge |
-| **17. Old owner reconnect sau resume** | Cho A hồi mạng khi B đã xử lý một phần | A không được phát/gửi thêm side effect |
-| **18. Poison request + redelivery** | Payload thiếu schema/không deserialize được | Retry có giới hạn, DLQ, không tạo response thành công giả |
+| **1. Two schedulers launch concurrently** | A and B both launch identical identifying parameters | One logical `JobInstance`; never two valid active owners writing concurrently |
+| **2. Leader loses network while keeping DB access** | A loses lease yet retains connection; B receives new epoch | A is fenced when writing with stale epoch |
+| **3. GC pause longer than TTL** | A pauses 60s on a 30s lease then wakes up | A cannot continue committing after new owner takes over |
+| **4. Worker dies before DB commit** | Kill after item 70/100 pre-commit | DB rolls back entire chunk or per contract; replay is safe |
+| **5. Worker dies after DB commit, before ACK** | Commit completes, then kill before JMS ACK/reply | Broker may redeliver, yet side effects do not repeat |
+| **6. Worker commits then reply is lost** | Block reply queue or manager consumer | Zero duplicate business effects; planned recovery for reply/accounting |
+| **7. Reply redelivery** | Roll back reply consumer post-receipt | Manager/reply layer deduplicates properly without inflating contributions |
+| **8. Reply hits wrong manager** | Two `JobInstance`s share reply infrastructure concurrently | Correlation/routing prevents consuming/ACKing another run's reply |
+| **9. Metadata checkpoint rolls back** | Fail over metadata DB while business DB keeps commits | Replay creates zero duplicates; markers and counters reconcile |
+| **10. Business DB RPO rolls back** | Promote async standby missing recent commits | **Missing operations** detected even if metadata shows `COMPLETED` |
+| **11. Commit outcome unknown** | Sever connection during `COMMIT` | Zero blind retries; classified and reconciled by operation ID |
+| **12. Same operation ID, different payload** | Send duplicate key with altered account/amount | Fail fast; never treat mismatched payload as valid duplicate |
+| **13. Two workers race same operation ID** | Two separate transactions write concurrently | Unique constraint blocks double effect without retry storms |
+| **14. Step scope mutated** | Change partition range/manifest across restarts | Mismatch detected; read scope never silently expands |
+| **15. Fencing authority fails over** | Restore coordinator from lagging replica/snapshot | Tokens never regress, or system rejects unsafe handoff |
+| **16. External API timeout** | Provider already charged while worker missed response | Retry with identical idempotency key or reconcile; zero double charges |
+| **17. Old owner reconnects post-resume** | Reconnect A after B processed partial work | A produces zero additional side effects |
+| **18. Poison request + redelivery** | Missing-schema / undeserializable payload | Bounded retries, DLQ routing, zero fake success responses |
 
-Không kiểm thử split-brain thật trên production; hãy dùng môi trường HA thử nghiệm với fencing và dữ liệu có thể phục hồi.
+Never test live split-brain against production; use a staging HA cluster with working fencing and recoverable data.
 
-### 16.2. Kiểm thử idempotent writer bằng JUnit
+### 16.2. Testing the Idempotent Writer with JUnit
 
-Ví dụ dưới đây là một **integration test fragment** với PostgreSQL, Spring context đã có `idempotentWorkerWriter` và `businessJdbcTemplate`, cùng một tài khoản đã được seed có balance `100.00`. Chạy test với cơ chế cleanup phù hợp để không phụ thuộc dữ liệu lần trước.
+The snippet below is an **integration test fragment** against PostgreSQL with a Spring context wired with `idempotentWorkerWriter` and `businessJdbcTemplate`, plus a seeded account holding balance `100.00`. Run with proper cleanup so tests don't depend on prior runs.
 
 ```java
 import example.batch.BusinessOperation;
@@ -1057,7 +1057,7 @@ class DuplicateExecutionIntegrationTest {
                 7L, 9001L, new BigDecimal("10.00"));
 
         writer.write(Chunk.of(op));
-        writer.write(Chunk.of(op)); // mô phỏng retry/redelivery
+        writer.write(Chunk.of(op)); // simulate retry/redelivery
 
         BigDecimal balance = jdbc.queryForObject("""
                 SELECT balance FROM account_balance
@@ -1076,182 +1076,182 @@ class DuplicateExecutionIntegrationTest {
 }
 ```
 
-**Không gắn transaction test bao ngoài rồi rollback tự động** nếu muốn xác minh writer có thể commit độc lập khi Spring Batch/JMS đã mất kết nối. Unit/integration test ở trên **chỉ kiểm tra replay tuần tự**, chưa chứng minh concurrency hay DB failover thực tế.
+**Do not wrap the test method in an outer auto-rollback transaction** if verifying that the writer commits independently when Spring Batch/JMS drops connectivity. The test above **verifies sequential replay only**—not concurrency or real DB failover.
 
-### 16.3. Kiểm thử cạnh tranh bằng hai transaction
+### 16.3. Testing Concurrency with Two Transactions
 
-Cho hai worker JVM (hoặc hai threads với riêng transaction context/connection) nhận cùng `operationId` cùng lúc. Dùng barrier để hai bên cố insert marker gần như đồng thời; sau đó assert:
+Have two worker JVMs (or two threads with separate transaction contexts/connections) receive the same `operationId` simultaneously. Use a barrier so both attempt marker insertion concurrently; then assert:
 
-- Tối đa một marker `processed_operation` được commit cho logical operation.
-- Balance thay đổi đúng `delta` một lần.
-- Worker thua cuộc nhận duplicate và đối chiếu payload, **không tạo exception vô hạn**.
-- Khi transaction thắng cuộc rollback, worker còn lại có cơ hội claim hợp lệ.
-- Sau retry, không có stale lock hoặc connection leak.
+- At most one `processed_operation` marker commits for that logical operation.
+- Account balance changes by `delta` strictly once.
+- The losing worker recognizes the duplicate and validates payload **without looping on exceptions**.
+- If the winning transaction rolls back, the peer worker can legitimately claim the key.
+- After retries, zero stale locks or leaked connections remain.
 
-**Lưu ý:** JUnit test chỉ gọi `writer.write(...)` hai lần nối tiếp không kiểm tra race; unique constraint trên DB thật mới là cơ chế bảo vệ khi concurrency.
+**Note:** a JUnit test calling `writer.write(...)` twice sequentially does not test races; real DB unique constraints are what protect under concurrency.
 
-### 16.4. Phép kiểm tổng thể sau khi thử failover
+### 16.4. Overall Validation After Failover Tests
 
-Với manifest 1000 operations hợp lệ, các điều kiện tối thiểu:
+For a manifest of 1,000 valid operations, minimum pass criteria:
 
-1. **Coverage:** 1000 logical operation IDs có trạng thái đã hoàn tất, hoặc có danh sách skip/failure được phê duyệt và đối soát.
-2. **Uniqueness:** không có operation nào tạo hai business effects đã commit.
-3. **Scope:** không xử lý tenant/file/range ngoài manifest.
-4. **Identity:** chỉ một active owner epoch nhận ghi cho run theo hợp đồng.
-5. **Metadata:** lịch sử restart còn nguyên, execution cũ và mới có trạng thái giải thích được.
-6. **Messaging:** request/reply còn tồn đều có owner và trạng thái xử lý rõ ràng.
-7. **Recovery:** những operation `UNKNOWN` không bị tự động replay vô trách nhiệm.
+1. **Coverage:** 1,000 logical operation IDs completed, or accounted for in an approved/reconciled skip/failure list.
+2. **Uniqueness:** zero operations produced two committed business effects.
+3. **Scope:** zero tenants/files/ranges processed outside the manifest.
+4. **Identity:** strictly one active owner epoch wrote for the run per contract.
+5. **Metadata:** restart history remains intact; old and new executions have explainable states.
+6. **Messaging:** every remaining request/reply has clear ownership and handling status.
+7. **Recovery:** zero `UNKNOWN` operations were recklessly auto-replayed.
 
-**Chỉ nhìn `STATUS=COMPLETED` hoặc queue request rỗng không đủ kết luận test pass.**
+**Checking `STATUS=COMPLETED` or an empty request queue alone never proves a test passed.**
 
-## 17. Ảnh hưởng hiệu năng của duplicate execution
+## 17. Performance Impact of Duplicate Execution
 
-Ngay cả khi idempotency thành công, việc **xử lý lại** vẫn tốn CPU, network, DB connection và transaction. Nếu failover khiến 20% chunk được giao lại, throughput có ích có thể giảm đáng kể.
+Even when idempotency succeeds, **reprocessing** still consumes CPU, network, DB connections, and transactions. If failover causes 20% of chunks to redeliver, useful throughput drops noticeably.
 
-Đặt:
+Let:
 
-- `N_unique`: số logical operations **mới được hoàn tất**;
-- `N_attempt`: tổng số attempts do worker thực hiện (bao gồm duplicate);
-- `T`: thời gian xử lý (giây).
+- `N_unique`: count of **newly completed** logical operations;
+- `N_attempt`: total worker attempts executed (including duplicates);
+- `T`: elapsed processing time (seconds).
 
-Một tỷ lệ quan sát đơn giản:
+A simple observability ratio:
 
 \[
 \text{Replay amplification} =
 \frac{N_{\mathrm{attempt}}}{N_{\mathrm{unique}}}
 \]
 
-Giả sử 10.000 logical operations nhưng worker phải xử lý 13.000 attempts sau failover:
+Suppose 10,000 logical operations require 13,000 worker attempts post-failover:
 
 \[
 \text{Replay amplification} = \frac{13\,000}{10\,000} = 1.3
 \]
 
-Giá trị 1.3 nghĩa là **trung bình 1,3 lần thử cho một operation duy nhất**, không có nghĩa 30% dữ liệu bị commit trùng. Nếu `N_unique=0` trong khoảng đo, tỷ lệ này không xác định; dashboard cần hiển thị “không có unique completion” thay vì chia cho 0.
+A value of 1.3 means **an average of 1.3 attempts per unique operation**—not that 30% of data double-committed. If `N_unique=0` during an interval, the ratio is undefined; dashboards should display "no unique completions" rather than dividing by zero.
 
-Throughput hữu ích:
+Useful throughput:
 
 \[
 R_{\mathrm{useful}} = \frac{N_{\mathrm{unique}}}{T}
 \]
 
-Tăng số worker trong khi nhiều request stale vẫn được redeliver có thể làm **attempt rate tăng** nhưng `R_useful` không tăng tương ứng. Cần theo dõi **new commits/s**, không chỉ messages consumed/s.
+Adding workers while stale requests flood redeliveries can **raise the attempt rate** without raising `R_useful`. Track **new commits/s**, not only messages consumed/s.
 
-### 17.1. Lease, fencing và contention
+### 17.1. Leases, Fencing, and Contention
 
-Kiểm tra epoch bằng `SELECT ... FOR UPDATE` trên **một row theo run** có thể vô tình khiến mọi worker ghi vào cùng run phải chờ khóa nối tiếp, làm mất hiệu năng partitioning. Đây là đánh đổi của mẫu đơn giản ở mục 5.4.
+Validating epochs with `SELECT ... FOR UPDATE` on **one row per run** can accidentally serialize all workers writing to that run on a single lock, eroding partitioning gains. That is the trade-off of the simple pattern in Section 5.4.
 
-Các hướng thiết kế khi throughput lớn:
+Designs for higher throughput:
 
-- Fencing ở **ranh giới claim một partition/worker task** thay vì lock chung cho mọi item, nhưng phải có cách resource chặn stale writes ở điểm commit.
-- Dùng **per-partition ownership/fencing** để giảm contention, với mapping scope ổn định.
-- Dùng một service write gateway có kiểm tra token và business operation ID theo atomic contract.
-- Giữ transaction đủ ngắn, tránh giữ lock trên ownership row trong một chunk kéo dài hàng phút.
-- Đo p95/p99 lock wait và số stale write bị từ chối trước khi chọn kiến trúc.
+- Fence at **the partition/worker-task claim boundary** rather than locking globally on every item, provided the resource still blocks stale writes at commit time.
+- Use **per-partition ownership/fencing** to reduce contention while preserving fixed scope mappings.
+- Route writes through a write-gateway service validating tokens and business operation IDs atomically.
+- Keep transactions short; avoid holding ownership-row locks across multi-minute chunks.
+- Measure p95/p99 lock waits and rejected stale writes before committing to a design.
 
-Không bỏ validation token chỉ để throughput đẹp nếu hệ thống thực sự cần ngăn old owner gây side effect.
+Never drop token validation solely for prettier throughput numbers if the system genuinely needs to block deposed owners from causing side effects.
 
-### 17.2. Thiết kế retention cho operation ledger
+### 17.2. Designing Retention for the Operation Ledger
 
-Một ledger lưu hàng trăm triệu operation IDs cần partitioning/index/retention riêng. Nếu xóa marker sau 7 ngày nhưng broker cho phép retry hay archive reprocess sau 30 ngày, **một request cũ có thể đi qua dedup và tạo side effect lần hai**.
+A ledger storing hundreds of millions of operation IDs needs dedicated partitioning, indexing, and retention. If markers are purged after 7 days while the broker allows retries or archive reprocessing after 30 days, **an old request can bypass deduplication and trigger side effects twice**.
 
-Lựa chọn retention dựa trên **cửa sổ replay tối đa và cam kết nghiệp vụ**:
+Base retention on **maximum replay windows and business commitments**:
 
-- Thời gian tồn tại request/reply/DLQ và khả năng replay thủ công.
-- Thời gian restart JobInstance và khôi phục DB backup.
-- Yêu cầu audit, chargeback hoặc chỉnh sửa dữ liệu đã publish.
-- Khả năng tạo một idempotency archive/tombstone khi muốn thu gọn ledger chi tiết.
+- Lifetime of requests, replies, DLQs, and manual replay windows.
+- `JobInstance` restart windows and DB backup restore windows.
+- Audit, chargeback, or post-publish adjustment requirements.
+- Archival/tombstone strategies when compacting detailed ledgers.
 
-Không xoá ledger chỉ vì `JobRepository` đã dọn JobExecution cũ; hai bộ dữ liệu có vai trò khác nhau.
+Never purge the ledger merely because `JobRepository` pruned old `JobExecution` rows; the two datasets serve different purposes.
 
-## 18. Anti-patterns dẫn tới duplicate sau failover
+## 18. Anti-Patterns Leading to Post-Failover Duplicates
 
-| Anti-pattern | Vì sao sai | Thay thế |
+| Anti-Pattern | Why It Fails | Replace With |
 | --- | --- | --- |
-| **Heartbeat timeout = old owner đã chết** | Process vẫn có thể ghi khi mất control-plane connectivity | Fencing token được resource enforce |
-| **TTL lock không có token** | Lease hết hạn nhưng old process vẫn giữ credentials | Monotonic epoch và stale write rejection |
-| **Hai scheduler cùng gọi launch lại** | Race ở quyền khởi động, có thể nhân đôi workload | Leader gate + JobRepository shared + unique run identity |
-| **Thêm identifying `runId=UUID` khi restart lỗi** | Tạo JobInstance khác và mất checkpoint | Restart đúng JobInstance hoặc rerun theo quy tắc |
-| **`UPDATE ... SET STATUS='FAILED'` bằng tay** | Có thể ép restart khi old execution vẫn sống | Runbook xác minh owner và metadata recovery |
-| **Dùng `JMSMessageID` làm key dedup** | Retry tạo message mới có ID khác | Stable logical operation ID |
-| **Dùng `JobExecution ID` làm key duy nhất** | Restart đổi execution ID | Business key độc lập attempt |
-| **Check duplicate trong RAM** | Crash làm mất state; worker khác không cùng thấy | Durable unique constraint/ledger |
-| **`SELECT` trước rồi `INSERT` không constraint** | Hai transaction có thể cùng thấy chưa có key | Unique constraint và atomic claim |
-| **Ghi marker trong transaction khác business write** | Crash tạo marker “đã làm” hoặc effect không marker | Marker + side effect trong cùng DB TX |
-| **Swallow exception và trả success reply** | Broker có thể ACK request dù DB rollback; manager ghi nhận sai | Error propagation/failure response đúng hợp đồng |
-| **Chỉ tăng retry count** | Mở rộng số lần thử mà không giải quyết outcome unknown | Idempotency/reconciliation và bounded retry |
-| **Chỉ đếm queue depth** | Request unacked hoặc reply pending vẫn tồn tại | Ready + unacked + reply + ledger |
-| **Coi `WRITE_COUNT` = business commit count** | Counts là metadata logic, có thể khác hiệu ứng DB | Ledger + business audit |
-| **Tin `COMPLETED` bảo đảm không có gap** | Business DB có thể mất WAL sau metadata commit | Manifest-to-ledger reconciliation |
-| **Dọn DLQ và stale replies ngay** | Mất bằng chứng và có thể mất việc thật | Quarantine + audit + owner/routing policy |
-| **Bỏ qua cùng operation ID nhưng payload khác** | Có thể che lỗi mapping hoặc chỉnh sửa dữ liệu | Fail-fast/mismatch audit |
-| **Fencing token lưu ở DB có thể quay lùi** | Failover async cấp lại epoch cũ | Authority bền/nhất quán và fencing của chính authority |
-| **Tạo 2 primary trong network partition** | Split-brain, hai lịch sử commit | HA controller, quorum và fencing trước promote |
-| **Tăng worker khi DB còn hồi phục** | Retry storm, pool exhaustion và lock contention | Ramp-up concurrency theo số liệu |
+| **Heartbeat timeout = old owner dead** | Process may still write while cut off from control plane | Resource-enforced fencing tokens |
+| **TTL lock without token** | Lease expires while old process retains credentials | Monotonic epochs and stale-write rejection |
+| **Two schedulers both relaunch** | Launch race can double-execute workload | Leader gate + shared `JobRepository` + unique run identity |
+| **Adding identifying `runId=UUID` on failed restart** | Creates different `JobInstance`, loses checkpoints | Restart exact `JobInstance` or follow rerun policy |
+| **Manual `UPDATE ... SET STATUS='FAILED'`** | Can force restart while old execution stays alive | Ownership-verification runbook and metadata recovery |
+| **Using `JMSMessageID` as dedup key** | Retries mint new messages with fresh IDs | Stable logical operation ID |
+| **Using `JobExecution ID` as unique key** | Restarts change execution ID | Attempt-independent business key |
+| **Checking duplicates in RAM** | Crash wipes state; peer workers don't see it | Durable unique constraint / ledger |
+| **`SELECT` then `INSERT` without constraint** | Two transactions can both see no key | Unique constraint and atomic claim |
+| **Writing marker in separate TX from business write** | Crash leaves "done" marker without effect or effect without marker | Marker + side effect in same DB TX |
+| **Swallowing exceptions and returning success reply** | Broker may ACK despite DB rollback; manager misrecords | Contract-compliant error propagation / failure replies |
+| **Merely raising retry counts** | Increases attempts without resolving unknown outcomes | Idempotency/reconciliation and bounded retries |
+| **Monitoring queue depth only** | Unacked requests or pending replies still exist | Ready + unacked + replies + ledger |
+| **Treating `WRITE_COUNT` = business commits** | Logical metadata counts diverge from DB effects | Ledger + business audits |
+| **Trusting `COMPLETED` guarantees zero gaps** | Business DB can lose WAL after metadata commit | Manifest-to-ledger reconciliation |
+| **Purging DLQ and stale replies immediately** | Destroys evidence and risks dropping real work | Quarantine + audit + owner/routing policy |
+| **Ignoring same operation ID with different payload** | Masks mapping bugs or data tampering | Fail-fast / mismatch audit |
+| **Storing fencing tokens in rollback-prone DB** | Async failover can reissue stale epochs | Durable/consistent authority with self-fencing |
+| **Allowing two primaries during network split** | Split-brain, divergent commit histories | HA controller, quorum, and pre-promote fencing |
+| **Scaling workers while DB is still recovering** | Retry storms, pool exhaustion, lock contention | Metric-driven concurrency ramp-up |
 
-### 18.1. Câu hỏi chẩn đoán nhanh
+### 18.1. Rapid Triage Questions
 
-Khi nghe “job chạy hai lần sau failover”, đừng kết luận ngay lỗi Spring Batch. Hãy hỏi theo thứ tự:
+When someone reports "the job ran twice after failover," do not jump to blaming Spring Batch. Ask in order:
 
-1. **Hai JobExecution cùng JobInstance hay hai JobInstance khác nhau?** Nếu khác, vì sao identifying parameters thay đổi?
-2. **Hai manager/worker có chạy chồng thời gian thật không?** Hay execution đầu chỉ còn trạng thái `STARTED` stale?
-3. **Duplicate là request delivery, gọi writer hay business commit?** Có bằng chứng nào từ ledger không?
-4. **Old owner có bị fence không?** Token có được kiểm tra ở resource đang ghi không?
-5. **Commit cuối đã rõ outcome chưa?** Nếu chưa, có external API nào đã được gọi không?
-6. **Metadata và business DB có RPO khác nhau không?** Có missing operation dù job báo `COMPLETED` không?
-7. **Các request/reply cũ có còn trong broker không?** Có dùng chung reply queue sai routing không?
+1. **Are there two `JobExecution`s in one `JobInstance`, or two distinct `JobInstance`s?** If distinct, why did identifying parameters change?
+2. **Did two managers/workers genuinely overlap in time?** Or was the first execution merely stale `STARTED`?
+3. **Was the duplicate a request delivery, a writer call, or a business commit?** What does the ledger show?
+4. **Was the old owner fenced?** Does the target resource actually validate the token on write?
+5. **Is the last commit outcome known?** If not, were external APIs called?
+6. **Do metadata and business DBs have different RPOs?** Are any operations missing despite `COMPLETED`?
+7. **Do stale requests/replies remain on the broker?** Are shared reply queues misrouting?
 
-Trả lời được bảy câu hỏi này sẽ giúp xác định **đúng tầng gây lặp**, tránh áp dụng một cách chữa sai vào toàn bộ hệ thống.
+Answering these seven questions pinpoints **the exact layer causing repetition**, preventing misguided fixes across the whole system.
 
-## 19. Checklist phòng ngừa duplicate execution khi scale-out
+## 19. Scale-Out Duplicate Execution Prevention Checklist
 
-- [ ] Logical job/run được xác định bằng **identifying JobParameters ổn định**; failover attempt không tạo JobInstance ngẫu nhiên.
-- [ ] Manager/worker dùng một `JobRepository` logic bền vững theo kiến trúc; không có hai metadata primary phân kỳ.
-- [ ] Scheduler có gate/leader election; owner cũ được **fence** khi quyền xử lý chuyển giao.
-- [ ] Có xác minh rằng lease TTL **không phải** cơ chế thu hồi side effect nếu resource không kiểm tra fencing token.
-- [ ] Epoch/tokens tăng đơn điệu và không quay lùi sau restore/DB failover; có kiểm thử old-owner reconnect.
-- [ ] Worker chỉ xử lý phạm vi `ExecutionContext` hoặc các item trong `ChunkRequest` được giao, không tự mở rộng scope.
-- [ ] Input manifest/snapshot và partition mapping ổn định khi restart cùng JobInstance.
-- [ ] Logical operation ID ổn định qua retry/restart/message redelivery và được chọn đúng semantics nghiệp vụ.
-- [ ] Unique constraint chống duplicate nằm trong database thật, không chỉ RAM hoặc check-before-insert.
-- [ ] Marker và thay đổi nghiệp vụ DB tham gia **cùng transaction**, không dùng `REQUIRES_NEW` ngoài ý muốn.
-- [ ] Cùng key nhưng payload khác gây lỗi/audit, không âm thầm coi là đã xử lý đúng.
-- [ ] Side effect bên ngoài DB có idempotency key/outbox/inbox/reconciliation phù hợp.
-- [ ] Retry có giới hạn/backoff; commit outcome UNKNOWN không được blind retry.
-- [ ] Remote chunking phân biệt request ACK, reply ACK, `ChunkResponse` và business commit.
-- [ ] Reply routing xác định đúng manager/run và có chính sách stale messages/durable reply.
-- [ ] `JobRepository` stale `STARTED` được xử lý theo runbook có xác minh tiến trình cũ dừng/fenced.
-- [ ] Có phép đối soát phát hiện **missing operations** ngay cả khi metadata `COMPLETED`.
-- [ ] Monitoring tách attempts, duplicate suppressed, new unique commits, active owners và broker redeliveries.
-- [ ] Retention operation ledger dài hơn toàn bộ cửa sổ replay/restart/DLQ/audit liên quan.
-- [ ] Đã thử hai schedulers đồng thời, worker crash sau DB commit, reply lost, metadata lag và business DB RPO lag.
-- [ ] Đã thử failover authority/epoch, expired lease/GC pause, stale owner reconnect và split-brain prevention.
-- [ ] Có runbook stop issuance → fence → inspect → reconcile → resume → verify, không tự chạy lại job khi DB vừa healthy.
+- [ ] Logical jobs/runs use **stable identifying `JobParameters`**; failover attempts never mint random `JobInstance`s.
+- [ ] Manager and workers share one durable logical `JobRepository`; two metadata primaries cannot diverge.
+- [ ] Schedulers enforce gating/leader election; deposed owners are **fenced** upon ownership transfer.
+- [ ] Verified that lease TTLs **do not** stop side effects unless target resources check fencing tokens.
+- [ ] Epochs/tokens increase monotonically and cannot regress on restore/DB failover; old-owner reconnect tested.
+- [ ] Workers process only their assigned `ExecutionContext` scope or `ChunkRequest` items without expanding scope.
+- [ ] Input manifests/snapshots and partition mappings stay fixed when restarting the same `JobInstance`.
+- [ ] Logical operation IDs stay invariant across retries, restarts, and redeliveries, matching business semantics.
+- [ ] Duplicate-blocking unique constraints live in the real database, not RAM or check-before-insert queries.
+- [ ] Markers and DB business mutations share **the same transaction**, without accidental `REQUIRES_NEW`.
+- [ ] Identical keys with differing payloads trigger errors/audits rather than silent suppression.
+- [ ] Non-DB external side effects use appropriate idempotency keys, outboxes, inboxes, or reconciliation.
+- [ ] Retries are bounded with backoff; `COMMIT` outcome `UNKNOWN` is never blindly retried.
+- [ ] Remote chunking distinguishes request ACK, reply ACK, `ChunkResponse`, and business commit.
+- [ ] Reply routing targets the right manager/run with policies for stale messages and durable replies.
+- [ ] Stale `STARTED` states in `JobRepository` follow a runbook confirming old processes stopped or were fenced.
+- [ ] Reconciliation detects **missing operations** even when metadata says `COMPLETED`.
+- [ ] Monitoring separates attempts, suppressed duplicates, new unique commits, active owners, and broker redeliveries.
+- [ ] Operation ledger retention exceeds all relevant replay, restart, DLQ, and audit windows.
+- [ ] Tested concurrent schedulers, post-commit worker crashes, lost replies, metadata lag, and business DB RPO lag.
+- [ ] Tested authority/epoch failover, expired-lease GC pauses, stale-owner reconnects, and split-brain prevention.
+- [ ] Runbook covers stop issuance → fence → inspect → reconcile → resume → verify, never auto-relaunching on DB recovery alone.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Duplicate execution sau failover** có nhiều biểu hiện: hai scheduler cùng phát một run, một partition có hai worker, một `ChunkRequest` bị redeliver hoặc một batch đọc lại item vì checkpoint bị lùi. Không phải tất cả những lần thử lại đều sai; điều cần ngăn là **hai owner cùng gây hiệu ứng không được phép** và **một logical business operation bị commit nhiều lần**.
+**Duplicate execution after failover** surfaces in many ways: two schedulers launching one run, two workers taking one partition, a redelivered `ChunkRequest`, or a batch re-reading items after a rolled-back checkpoint. Not every retry is wrong; what must be prevented is **two owners concurrently applying unauthorized effects** and **one logical business operation committing multiple times**.
 
-Một kiến trúc Spring Batch scale-out tin cậy cần kết hợp:
+A trustworthy scale-out Spring Batch architecture combines:
 
-1. **Quyền điều phối:** `JobRepository` đúng, identifying parameters ổn định, leader election và fencing khi cần.
-2. **Phạm vi công việc:** partition/chunk input cố định, không tự lấy thêm dữ liệu.
-3. **Transaction + idempotency:** operation key bền, unique constraint và xử lý payload mismatch, downstream dedup.
-4. **Recovery có bằng chứng:** kiểm tra trạng thái metadata, broker, ledger, kết quả external API và RPO mismatch trước restart.
-5. **Kiểm thử lỗi thực tế:** làm rõ chuyện gì xảy ra trước/sau DB commit, JMS ACK, reply, checkpoint và khi owner cũ sống lại.
+1. **Dispatch ownership:** consistent `JobRepository`, stable identifying parameters, leader election, and fencing where needed.
+2. **Fixed work scope:** immutable partition/chunk inputs without unauthorized work expansion.
+3. **Transactions + idempotency:** durable operation keys, unique constraints, payload-mismatch checks, and downstream deduplication.
+4. **Evidence-based recovery:** inspecting metadata, broker state, ledgers, external API states, and RPO mismatches before restarting.
+5. **Realistic fault testing:** proving behavior before/after DB commit, JMS ACK, reply delivery, checkpointing, and old-owner resurrection.
 
-**Mục tiêu không phải “writer không bao giờ chạy lại”** — điều này khó bảo đảm trong hệ thống có crash/restart. Mục tiêu là mỗi công việc được xử lý **đủ**, tác động nghiệp vụ **đúng một lần theo khóa logic**, và mọi kết quả chưa rõ được phát hiện, đối soát trước khi phát lại.
+**The goal is not "the writer never runs twice"**—that is impractical in systems subject to crashes and restarts. The goal is that every unit of work runs **completely**, business effects apply **strictly once per logical key**, and ambiguous outcomes are detected and reconciled prior to replay.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html) — repository transaction, isolation, concurrency và table prefix.
-- [Spring Batch 5.2 — Configuring a Job / Restartability](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html) — JobInstance, identifying parameters và restart.
-- [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html) — `JobOperator`, recovery và stale executions.
-- [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html) — JobExecution/StepExecution/ExecutionContext, `VERSION`.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html) — multi-threading, parallel steps và partitioning.
-- [Spring Batch 5.2 — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/externalizing-execution.html) — remote chunking và remote partitioning.
-- [Spring Integration — JMS Support](https://docs.spring.io/spring-integration/reference/jms.html) — request/reply adapters, ACK, transaction và error handling.
-- [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) — unique constraint và atomic claim cho idempotency.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html) — row locks và thứ tự ghi trong fencing.
-- [PostgreSQL — Failover](https://www.postgresql.org/docs/current/warm-standby-failover.html) — promote/fencing và rủi ro split-brain.
-- [Spring Framework — Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html) — `TransactionTemplate` và ranh giới local transaction.
+- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html) — repository transactions, isolation, concurrency, and table prefixes.
+- [Spring Batch 5.2 — Configuring a Job / Restartability](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html) — `JobInstance`, identifying parameters, and restarts.
+- [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html) — `JobOperator`, recovery, and stale executions.
+- [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html) — `JobExecution`/`StepExecution`/`ExecutionContext`, `VERSION`.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html) — multi-threading, parallel steps, and partitioning.
+- [Spring Batch 5.2 — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/externalizing-execution.html) — remote chunking and remote partitioning.
+- [Spring Integration — JMS Support](https://docs.spring.io/spring-integration/reference/jms.html) — request/reply adapters, ACKs, transactions, and error handling.
+- [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) — unique constraints and atomic claims for idempotency.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html) — row locks and write ordering in fencing.
+- [PostgreSQL — Failover](https://www.postgresql.org/docs/current/warm-standby-failover.html) — promote/fencing and split-brain risks.
+- [Spring Framework — Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html) — `TransactionTemplate` and local transaction boundaries.

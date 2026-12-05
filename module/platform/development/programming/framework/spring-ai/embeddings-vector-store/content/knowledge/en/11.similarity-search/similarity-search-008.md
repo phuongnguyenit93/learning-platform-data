@@ -1,22 +1,22 @@
-# Giới hạn về phân trang, sắp xếp và tính ổn định của tìm kiếm vector
+# Limitations on Pagination, Sorting, and Stability in Vector Search
 
-Tìm kiếm vector thường trả về những tài liệu gần câu hỏi nhất theo một phép đo khoảng cách hoặc độ tương đồng. Trong Spring AI, `SearchRequest` cho phép giới hạn số kết quả bằng `topK`, đặt ngưỡng tương đồng và lọc metadata. Tuy nhiên, tìm kiếm top-k không đồng nghĩa với phân trang như một truy vấn danh sách trong cơ sở dữ liệu quan hệ.
+Vector search typically returns the documents closest to the question according to a distance or similarity metric. In Spring AI, `SearchRequest` lets you limit the number of results with `topK`, set a similarity threshold, and filter metadata. However, top-k search is not equivalent to pagination like a list query in a relational database.
 
-Khi xây dựng ứng dụng `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, cần hiểu giới hạn của abstraction `VectorStore`: kết quả thường được xếp theo độ gần của vector, còn offset, cursor, sort theo nhiều trường và bảo đảm snapshot có thể phụ thuộc vào từng vector database. Nếu thiết kế giao diện nhiều trang mà không xét các giới hạn này, người dùng có thể gặp bản ghi trùng, bản ghi bị bỏ qua hoặc thứ tự thay đổi giữa các lần tải trang.
+When building a `SPRING_AI_EMBEDDINGS_VECTOR_STORE` application, you need to understand the limitations of the `VectorStore` abstraction: results are usually ordered by vector proximity, while offsets, cursors, multi-field sorting, and snapshot guarantees depend on each vector database. If you design a multi-page UI without accounting for these limitations, users may encounter duplicate records, skipped records, or changing order between page loads.
 
-## 1. topK là giới hạn số kết quả, không phải phân trang
+## 1. topK Is a Result Count Limit, Not Pagination
 
-Một truy vấn tương đồng thông thường có ba thành phần chính:
+A typical similarity query has three main components:
 
-- Vector truy vấn được tạo từ câu hỏi bằng embedding model.
-- Phép đo khoảng cách hoặc độ tương đồng dùng để so sánh vector truy vấn với vector đã lưu.
-- Số lượng kết quả tối đa cần trả về (`topK`), có thể kèm ngưỡng và điều kiện lọc.
+- A query vector generated from the question using an embedding model.
+- A distance or similarity metric used to compare the query vector against stored vectors.
+- A maximum number of results to return (`topK`), optionally accompanied by a threshold and filter conditions.
 
-Ví dụ với Spring AI:
+Example with Spring AI:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("Làm thế nào để thu hồi quyền truy cập khi nhân viên nghỉ việc?")
+    .query("How to revoke access when an employee leaves?")
     .topK(10)
     .similarityThreshold(0.70)
     .filterExpression("category == 'identity-lifecycle'")
@@ -25,110 +25,110 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = vectorStore.similaritySearch(request);
 ```
 
-`topK(10)` yêu cầu tối đa 10 kết quả phù hợp nhất. Nếu chỉ có 6 tài liệu vượt ngưỡng hoặc đáp ứng bộ lọc, kết quả có thể ít hơn 10. `similarityThreshold` cũng có thể loại các kết quả nằm dưới ngưỡng; vì thế `topK` là giới hạn trên, không phải cam kết luôn trả đủ số lượng.
+`topK(10)` requests at most 10 most relevant results. If only 6 documents exceed the threshold or match the filter, fewer than 10 results may be returned. `similarityThreshold` can also exclude results below the cutoff; thus `topK` is an upper bound, not a guarantee of always returning the full count.
 
-Trong API trừu tượng `SearchRequest`/`VectorStoreRetriever` của Spring AI, các tham số truy vấn phổ biến gồm query, topK, similarity threshold và metadata filter. API chung không định nghĩa một hợp đồng phân trang phổ quát với `page`, `offset`, `pageSize`, `Sort` hoặc continuation token. Một vector database cụ thể có thể hỗ trợ các tính năng đó qua API riêng, nhưng khả năng đó không tự động có ở mọi `VectorStore` implementation.
+In Spring AI's abstract `SearchRequest`/`VectorStoreRetriever` API, common query parameters include query, topK, similarity threshold, and metadata filter. The general API does not define a universal pagination contract with `page`, `offset`, `pageSize`, `Sort`, or continuation tokens. A specific vector database may support such features through its own API, but that capability is not automatically available across every `VectorStore` implementation.
 
-## 2. Vì sao phân trang vector khó hơn phân trang danh sách thông thường?
+## 2. Why Is Vector Pagination Harder Than Standard List Pagination?
 
-Với danh sách quan hệ, ứng dụng thường sắp xếp theo một cột ổn định rồi lấy một đoạn bằng `LIMIT` và `OFFSET`. Với tìm kiếm vector, thứ tự phụ thuộc vào khoảng cách giữa vector truy vấn và từng vector dữ liệu. Mỗi câu hỏi có thể tạo ra một thứ tự hoàn toàn khác.
+With relational lists, the application typically sorts by a stable column and fetches a slice using `LIMIT` and `OFFSET`. With vector search, order depends on the distance between the query vector and each data vector. Each question can produce an entirely different ordering.
 
-Ngoài ra, nhiều vector database dùng approximate nearest neighbor (ANN) để giảm độ trễ. ANN tìm một tập ứng viên gần nhất theo cấu trúc chỉ mục, chẳng hạn HNSW hoặc IVF, rồi xếp hạng các ứng viên tìm được. Kết quả thường rất hữu ích cho truy xuất nhưng không nhất thiết là top-k chính xác tuyệt đối trên toàn bộ dữ liệu.
+Furthermore, many vector databases use approximate nearest neighbor (ANN) search to reduce latency. ANN finds a set of nearest candidates via an index structure, such as HNSW or IVF, and ranks the found candidates. Results are typically very useful for retrieval, yet are not guaranteed to be the exact global top-k across the entire dataset.
 
-Các yếu tố khiến phân trang khó bảo đảm gồm:
+Factors making pagination hard to guarantee include:
 
-- **Không có offset chung:** interface Spring AI chuẩn không cung cấp offset hoặc page token cho mọi backend.
-- **Tập ứng viên ANN:** truy vấn sâu ở trang sau có thể cần nhiều ứng viên hơn; chỉ tăng offset không bảo đảm tìm được đúng các láng giềng tiếp theo.
-- **Thay đổi dữ liệu:** thêm, cập nhật hoặc xóa vector có thể làm thay đổi thứ hạng giữa hai lần tải trang.
-- **Thay đổi chỉ mục:** xây dựng lại index, thay tham số tìm kiếm ANN hoặc bảo trì backend có thể làm thay đổi tập ứng viên.
-- **Điều kiện lọc:** metadata filter có thể được áp dụng trước hoặc sau bước ANN tùy backend, ảnh hưởng số kết quả và chất lượng truy xuất.
-- **Điểm bằng nhau:** hai tài liệu có cùng khoảng cách hoặc cùng điểm tương đồng cần một khóa phụ để tạo thứ tự xác định.
+- **No universal offset:** the standard Spring AI interface does not provide offsets or page tokens across all backends.
+- **ANN candidate sets:** querying deeper on later pages may require more candidates; merely incrementing an offset does not guarantee finding the exact next neighbors.
+- **Data mutations:** adding, updating, or deleting vectors can shift rankings between two page loads.
+- **Index changes:** rebuilding an index, changing ANN search parameters, or backend maintenance can alter the candidate set.
+- **Filter conditions:** metadata filters may run before or after the ANN step depending on the backend, affecting result counts and retrieval quality.
+- **Tied scores:** two documents with the same distance or similarity score require a secondary key to establish deterministic ordering.
 
-Vì vậy, không nên giả định rằng gọi lại cùng câu hỏi với `topK` tăng dần sẽ luôn tạo ra các trang nối tiếp hoàn hảo.
+Therefore, do not assume that calling the same query repeatedly with increasing `topK` values will always yield seamless consecutive pages.
 
-## 3. Thứ tự mặc định của tìm kiếm tương đồng
+## 3. Default Ordering of Similarity Search
 
-Vector search thường ưu tiên tài liệu gần vector truy vấn nhất. Tuy nhiên, cách biểu diễn kết quả có thể là *distance* hoặc *similarity score*:
+Vector search generally prioritizes documents closest to the query vector. However, results may be represented as a *distance* or a *similarity score*:
 
-| Đại lượng | Ý nghĩa | Hướng sắp xếp phổ biến |
+| Quantity | Meaning | Common Sort Direction |
 |---|---|---|
-| Cosine distance | Khoảng cách góc giữa hai vector | Tăng dần; giá trị nhỏ hơn gần hơn |
-| Euclidean/L2 distance | Khoảng cách hình học giữa hai vector | Tăng dần; giá trị nhỏ hơn gần hơn |
-| Similarity score | Điểm tương đồng được backend tính hoặc chuẩn hóa | Thường giảm dần; giá trị lớn hơn phù hợp hơn |
+| Cosine distance | Angular distance between two vectors | Ascending; smaller values are closer |
+| Euclidean/L2 distance | Geometric distance between two vectors | Ascending; smaller values are closer |
+| Similarity score | Similarity calculated or normalized by the backend | Usually descending; larger values are better matches |
 
-Không nên lấy một điểm số từ backend rồi mặc định rằng giá trị lớn luôn tốt hơn. Hãy kiểm tra tài liệu của vector store và phép đo đã cấu hình. Cùng một con số có thể có ý nghĩa khác nhau giữa cosine similarity, cosine distance, inner product hoặc một score đã chuẩn hóa.
+Do not take a number from a backend and assume larger values are always better. Check the vector store documentation and configured metric. The same numeric value can mean different things across cosine similarity, cosine distance, inner product, or a normalized score.
 
-Trong Spring AI, `similarityThreshold` là điều kiện lọc kết quả theo ngưỡng tương đồng được abstraction định nghĩa. Ngưỡng này không phải cách chỉ định thứ tự tùy ý, cũng không phải một tiêu chuẩn chất lượng có thể chuyển nguyên vẹn giữa các backend. Cần đánh giá threshold trên tập dữ liệu và truy vấn của hệ thống.
+In Spring AI, `similarityThreshold` is a condition filtering results by the similarity threshold defined by the abstraction. This threshold is neither a way to specify arbitrary sorting nor a quality standard portable unchanged across backends. Evaluate the threshold on your system's dataset and queries.
 
-## 4. Tại sao kết quả có thể thay đổi giữa các lần truy vấn?
+## 4. Why Can Results Change Across Queries?
 
-Ngay cả khi người dùng gửi cùng một câu hỏi, danh sách kết quả vẫn có thể thay đổi nếu một trong các yếu tố đầu vào hoặc môi trường tìm kiếm thay đổi.
+Even when the user submits the exact same question, the result list can still change if any input or search environment factor changes.
 
-### Dữ liệu và embedding thay đổi
+### Data and Embedding Changes
 
-- Có tài liệu mới được thêm vào và có vector gần câu hỏi hơn.
-- Tài liệu cũ bị cập nhật, chia chunk lại hoặc xóa.
-- Embedding model, model version, số chiều hoặc quy tắc tiền xử lý văn bản thay đổi.
-- Vector truy vấn được tạo bởi model hoặc cấu hình khác với model dùng khi lập chỉ mục.
+- New documents are added with vectors closer to the question.
+- Existing documents are updated, re-chunked, or deleted.
+- The embedding model, model version, dimensions, or text preprocessing rules change.
+- The query vector is generated by a different model or configuration than the one used during indexing.
 
-Khi thay embedding model, cùng một chuỗi câu hỏi có thể tạo ra vector khác. Nếu chỉ mục vẫn chứa vector được tạo bởi model cũ, kết quả tìm kiếm có thể mất tính nhất quán hoặc không còn có ý nghĩa.
+When changing the embedding model, the same question string can produce a different vector. If the index still holds vectors created by the old model, search results can lose consistency or become meaningless.
 
-### Chỉ mục và tham số ANN thay đổi
+### Index and ANN Parameter Changes
 
-Các backend hỗ trợ HNSW, IVF hoặc một thuật toán ANN khác có thể cung cấp tham số kiểm soát số lượng ứng viên, mức độ tìm kiếm hoặc ngân sách tính toán. Thay đổi tham số này có thể đổi recall, latency và thứ hạng kết quả. Xây dựng lại index cũng có thể làm thay đổi cấu trúc tìm kiếm.
+Backends supporting HNSW, IVF, or another ANN algorithm may expose parameters controlling candidate count, search effort, or compute budget. Changing these parameters can trade recall, latency, and result order. Rebuilding the index can also alter the search structure.
 
-Với một truy vấn ANN, top-k là những kết quả tốt nhất trong tập ứng viên mà backend tìm được theo cấu hình hiện tại. Nếu yêu cầu kết quả chính xác tuyệt đối, hãy kiểm tra chế độ exact search của backend hoặc thực hiện đánh giá recall so với một truy vấn exact trên tập dữ liệu kiểm thử.
+For an ANN query, top-k consists of the best results among the candidates found by the backend under the current configuration. If strictly exact results are required, inspect the backend's exact-search mode or evaluate recall against an exact query on a test dataset.
 
-### Tie và thứ tự không xác định
+### Ties and Non-Deterministic Ordering
 
-Hai vector có thể có cùng khoảng cách sau khi làm tròn hoặc do nội dung trùng nhau. Nếu backend không áp dụng một khóa phụ, thứ tự giữa các kết quả đồng hạng có thể thay đổi. Giao diện nhiều trang nên có một quy tắc tie-breaker ổn định, thường là ID tài liệu duy nhất.
+Two vectors may have equal distance after rounding or due to duplicate content. If the backend does not apply a secondary key, ordering among tied results can fluctuate. Multi-page interfaces should use a deterministic tie-breaker, usually a unique document ID.
 
-## 5. Vì sao tăng topK rồi cắt trang không phải giải pháp phân trang tốt?
+## 5. Why Is Increasing topK and Slicing Not a Good Pagination Solution?
 
-Một cách làm đơn giản là gọi lần đầu với `topK(10)`, lần tiếp theo với `topK(20)` rồi bỏ 10 kết quả đầu để hiển thị trang thứ hai. Cách này có thể dùng cho tập nhỏ và cố định, nhưng có một số nhược điểm:
+A simple approach is to call `topK(10)` first, then `topK(20)` next and drop the first 10 results to display page two. This can work for small, static sets, but has several drawbacks:
 
-1. Backend phải tìm và trả lại toàn bộ kết quả của các trang trước trong mỗi lần gọi.
-2. Nếu dữ liệu hoặc index thay đổi, 10 kết quả đầu của lần gọi sau có thể khác lần trước; cắt 10 phần tử có thể gây trùng hoặc bỏ sót.
-3. Một số backend giới hạn số kết quả tối đa hoặc không bảo đảm ANN trả đủ các láng giềng sâu.
-4. Tăng `topK` làm tăng chi phí truy vấn, truyền dữ liệu và xử lý ở ứng dụng.
-5. Ứng dụng phải giữ lại toàn bộ danh sách lớn chỉ để hiển thị một trang nhỏ.
+1. The backend must search and return all results from earlier pages on every call.
+2. If data or the index changes, the first 10 results of the second call may differ from the first; slicing 10 items can cause duplicates or omissions.
+3. Some backends cap maximum results or do not guarantee ANN returns deep neighbors accurately.
+4. Increasing `topK` increases query cost, data transfer, and application processing.
+5. The application must hold the entire large list just to display one small page.
 
-Vì vậy, cách tăng `topK` rồi cắt danh sách chỉ nên là giải pháp tạm thời khi tập dữ liệu nhỏ, không thay đổi trong suốt phiên tìm kiếm và backend trả kết quả ổn định. Không nên dùng nó làm hợp đồng phân trang tổng quát.
+Thus, increasing `topK` and slicing the list should only be a temporary workaround when the dataset is small, static throughout the search session, and the backend returns stable results. Do not use it as a general pagination contract.
 
-## 6. Sắp xếp theo trường nghiệp vụ khác với độ tương đồng
+## 6. Sorting by Business Fields Differs from Similarity
 
-Người dùng có thể muốn tìm tài liệu liên quan đến câu hỏi rồi sắp xếp theo ngày cập nhật, mức ưu tiên, nguồn hoặc tên tài liệu. Đây là hai mục tiêu khác nhau:
+Users may want to find documents relevant to a question and then sort by update date, priority, source, or document title. These are two distinct goals:
 
-- **Vector ranking:** chọn tài liệu gần câu hỏi về mặt ngữ nghĩa.
-- **Business sorting:** sắp xếp kết quả theo quy tắc nghiệp vụ, ví dụ mới nhất trước hoặc mức ưu tiên cao nhất trước.
+- **Vector ranking:** selects documents semantically close to the question.
+- **Business sorting:** orders results by business rules, such as newest first or highest priority first.
 
-Nếu lấy top 20 theo độ tương đồng rồi sắp xếp 20 tài liệu đó theo `updatedAt`, ứng dụng chỉ có thể sắp xếp lại 20 ứng viên đã nhận. Nó không thể khẳng định rằng 20 tài liệu mới nhất trong toàn bộ tập tài liệu phù hợp đều đã xuất hiện trong top 20 tương đồng.
+If you fetch the top 20 by similarity and then sort those 20 documents by `updatedAt`, the application can only reorder the 20 received candidates. It cannot guarantee that the 20 newest documents across the entire matching corpus appeared in the top 20 by similarity.
 
-Các lựa chọn thường gặp:
+Common options:
 
-| Nhu cầu | Cách xử lý phù hợp |
+| Need | Suitable Approach |
 |---|---|
-| Ưu tiên độ liên quan ngữ nghĩa | Dùng thứ tự mặc định của similarity search |
-| Chỉ tìm trong một nhóm tài liệu | Dùng metadata filter trước hoặc trong truy vấn nếu backend hỗ trợ |
-| Muốn mới nhất trong các tài liệu liên quan | Lấy tập ứng viên đủ rộng rồi sắp xếp theo thời gian; ghi rõ đây là sort trong tập ứng viên |
-| Muốn thứ hạng kết hợp relevance và freshness | Dùng reranker hoặc công thức xếp hạng kết hợp được đánh giá trên dữ liệu thực tế |
-| Muốn sắp xếp toàn bộ bản ghi theo một cột | Dùng truy vấn database/search backend hỗ trợ filter và sort chính xác thay vì chỉ dựa vào topK của vector API |
+| Prioritize semantic relevance | Use the default similarity search ordering |
+| Search only within a document group | Use metadata filters before or during the query if supported by the backend |
+| Want newest among relevant documents | Fetch a sufficiently broad candidate set then sort by time; clearly state this sorts within the candidate set |
+| Want combined relevance and freshness ranking | Use a reranker or a combined ranking formula evaluated on real data |
+| Want all records sorted by a column | Use a database/search backend query supporting exact filtering and sorting instead of relying solely on the vector API's `topK` |
 
-Nếu cần xếp hạng kết hợp, có thể lấy nhiều ứng viên hơn `topK` hiển thị, sau đó dùng reranker hoặc điểm tổng hợp. Ví dụ về mặt khái niệm:
+If combined ranking is needed, you can fetch more candidates than the displayed `topK`, then apply a reranker or composite score. Conceptually:
 
 \[
 S(d,q) = \alpha \cdot R(d,q) + \beta \cdot F(d) + \gamma \cdot P(d)
 \]
 
-Trong đó `R(d,q)` là điểm liên quan với truy vấn, `F(d)` là điểm freshness và `P(d)` là điểm ưu tiên nghiệp vụ. Các điểm phải được chuẩn hóa về thang đo phù hợp; trọng số cần được chọn bằng đánh giá, không đặt tùy ý rồi coi là tối ưu.
+Where `R(d,q)` is query relevance, `F(d)` is freshness score, and `P(d)` is business priority score. Scores must be normalized to compatible scales; weights must be chosen through evaluation rather than set arbitrarily and assumed optimal.
 
-## 7. Chiến lược phân trang phù hợp
+## 7. Appropriate Pagination Strategies
 
-Không có một chiến lược duy nhất cho mọi quy mô và backend. Hãy chọn dựa trên yêu cầu về tính ổn định, số lượng kết quả và độ trễ.
+There is no single strategy for every scale and backend. Choose based on stability, result count, and latency requirements.
 
-### 7.1. Giới hạn kết quả cho một lần truy vấn
+### 7.1. Limiting Results for a Single Query
 
-Nếu giao diện chỉ cần hiển thị một danh sách ngắn các tài liệu liên quan nhất, hãy dùng `topK` làm giới hạn số kết quả. Đây là cách phù hợp nhất với API vector store trừu tượng và tránh tạo ra một cơ chế phân trang không được backend bảo đảm.
+If the UI only needs to show a short list of the most relevant documents, use `topK` as the result count limit. This best fits the abstract vector store API and avoids building a pagination mechanism not guaranteed by the backend.
 
 ```java
 List<Document> results = vectorStore.similaritySearch(
@@ -140,11 +140,11 @@ List<Document> results = vectorStore.similaritySearch(
 );
 ```
 
-Đặt `topK` theo số đoạn mà ứng dụng có thể sử dụng trong context, thay vì lấy hàng trăm kết quả rồi bỏ hầu hết.
+Set `topK` to the number of passages the application can use in context, rather than fetching hundreds of results only to discard most of them.
 
-### 7.2. Over-fetch rồi sắp xếp trong tập ứng viên
+### 7.2. Over-Fetching and Sorting Within the Candidate Set
 
-Nếu cần hiển thị vài trang nhỏ theo ngày hoặc ưu tiên nhưng vẫn muốn bắt đầu bằng vector search, có thể lấy một tập ứng viên lớn hơn, áp dụng sort nghiệp vụ trong tập đó rồi phân trang ở tầng ứng dụng.
+If you need to display a few small pages ordered by date or priority while starting from vector search, you can fetch a larger candidate set, apply business sorting within that set, and paginate in the application layer.
 
 ```java
 import java.util.Comparator;
@@ -169,15 +169,15 @@ List<Document> orderedCandidates = candidates.stream()
     .toList();
 ```
 
-Ví dụ này minh họa thứ tự theo `updatedAt` giảm dần rồi theo ID. Trong ứng dụng thực tế, cần kiểm tra kiểu dữ liệu metadata, xử lý trường null và parse timestamp thành `Instant` hoặc kiểu thời gian phù hợp thay vì so sánh chuỗi tùy tiện.
+This example illustrates ordering by `updatedAt` descending and then by ID. In real applications, verify metadata data types, handle null fields, and parse timestamps into `Instant` or an appropriate temporal type instead of arbitrary string comparison.
 
-Sau đó ứng dụng có thể cắt một trang từ `orderedCandidates`. Tuy nhiên, kết quả chỉ được phân trang trong 100 ứng viên đã lấy, không phải toàn bộ kho. Nếu cần trang sâu hơn, cần tăng tập ứng viên hoặc dùng cơ chế phân trang của backend.
+The application can then slice a page from `orderedCandidates`. However, results are only paginated within the 100 fetched candidates, not the entire store. If deeper pages are needed, increase the candidate set or use a backend pagination mechanism.
 
-### 7.3. Cursor/keyset pagination ở backend
+### 7.3. Cursor/Keyset Pagination in the Backend
 
-Nếu backend hỗ trợ truy vấn theo cursor hoặc keyset, nên dùng cursor chứa khóa sắp xếp cuối cùng của trang trước. Với thứ tự khoảng cách tăng dần và ID tăng dần, cursor có thể gồm `(distance, id)`.
+If the backend supports cursor or keyset queries, use a cursor containing the last sort keys from the previous page. For ascending distance and ascending ID, the cursor can consist of `(distance, id)`.
 
-Với PostgreSQL/PGvector, một truy vấn SQL minh họa cho exact distance search có thể dùng:
+With PostgreSQL/PGvector, an illustrative SQL query for exact distance search might look like:
 
 ```sql
 SELECT id, content, metadata,
@@ -190,97 +190,97 @@ ORDER BY embedding <=> CAST(:query_embedding AS vector) ASC, id ASC
 LIMIT :page_size;
 ```
 
-`<=>` là toán tử cosine distance trong pgvector; khoảng cách nhỏ hơn được xếp trước. `id` là tie-breaker để hai kết quả có cùng distance vẫn có thứ tự xác định. Câu lệnh trên minh họa truy vấn cho trang tiếp theo; trang đầu tiên chạy cùng điều kiện filter và `ORDER BY` nhưng bỏ điều kiện so sánh với cursor. Cursor của trang tiếp theo lưu `distance` và `id` cuối cùng của trang trước cùng với query vector, filter và phiên bản truy vấn.
+`<=>` is the cosine distance operator in pgvector; smaller distances rank earlier. `id` is a tie-breaker so two results with the same distance still have deterministic order. The query above illustrates fetching the next page; the first page runs the same filter and `ORDER BY` without the cursor comparison condition. The cursor for the next page stores the last `distance` and `id` of the previous page together with the query vector, filter, and query version.
 
-Đây là ví dụ SQL minh họa ý tưởng keyset, không phải câu lệnh thay thế trực tiếp cho mọi cấu hình Spring AI. Tên bảng/cột, kiểu metadata, cách bind vector và cú pháp cursor cần khớp schema thực tế. Với ANN index, điều kiện cursor và thứ tự truy vấn có thể ảnh hưởng kế hoạch thực thi hoặc không bảo đảm phân trang chính xác; cần kiểm tra execution plan và tài liệu PGvector/backend đang dùng. Exact search có thể phù hợp khi cần thứ tự chính xác nhưng có chi phí cao hơn trên tập dữ liệu lớn.
+This SQL is an illustrative example of the keyset concept, not a drop-in statement for every Spring AI configuration. Table/column names, metadata types, vector binding, and cursor syntax must match the actual schema. With an ANN index, cursor conditions and query ordering can affect the execution plan or fail to guarantee exact pagination; check the execution plan and the documentation of PGvector/your backend. Exact search can suit cases needing exact ordering, though at higher cost on large datasets.
 
-### 7.4. Snapshot hoặc search session cho giao diện nhiều trang
+### 7.4. Snapshots or Search Sessions for Multi-Page UIs
 
-Nếu người dùng cần duyệt nhiều trang với thứ tự ổn định, có thể tạo một search session:
+If users need to browse multiple pages with stable ordering, you can create a search session:
 
-1. Nhận câu hỏi, filter và cấu hình model.
-2. Truy xuất một tập kết quả giới hạn theo ngân sách.
-3. Lưu danh sách ID cùng thứ hạng hoặc cursor trong cache/session có TTL.
-4. Trả từng trang bằng cách đọc tiếp từ snapshot đó.
-5. Khi session hết hạn, yêu cầu tìm kiếm lại và tạo thứ hạng mới.
+1. Receive the question, filter, and model configuration.
+2. Retrieve a budget-bounded result set.
+3. Store the list of IDs along with ranks or cursors in a cache/session with a TTL.
+4. Serve each page by reading sequentially from that snapshot.
+5. When the session expires, require a fresh search and build a new ranking.
 
-Chiến lược này giữ thứ tự nhất quán trong một phiên duyệt ngay cả khi kho dữ liệu tiếp tục thay đổi. Đổi lại, cần quản lý bộ nhớ, TTL, quyền truy cập và giới hạn số kết quả được lưu.
+This strategy keeps ordering consistent within a browsing session even if the data store continues changing. In return, you must manage memory, TTL, access permissions, and the cap on stored results.
 
-## 8. Bảo đảm thứ tự ổn định khi có điểm bằng nhau
+## 8. Ensuring Deterministic Order on Tied Scores
 
-Nếu backend cho phép tùy chỉnh truy vấn, hãy bổ sung một trường duy nhất làm tie-breaker. Quy tắc thường dùng:
+If the backend allows query customization, add a unique field as a tie-breaker. Common rule:
 
-1. Sắp xếp theo distance tăng dần hoặc similarity score giảm dần.
-2. Nếu hai kết quả có cùng giá trị relevance, sắp xếp theo ID tăng dần.
+1. Sort by distance ascending or similarity score descending.
+2. If two results have the same relevance value, sort by ID ascending.
 
-Không nên chỉ sắp xếp theo timestamp nếu nhiều tài liệu có cùng thời điểm cập nhật. Hãy thêm một khóa duy nhất để tạo thứ tự toàn phần.
+Do not sort solely by timestamp if multiple documents share the same update time. Add a unique key to establish a total order.
 
-Với API Spring AI trừu tượng, không có tham số sort phụ phổ quát để buộc mọi backend áp dụng tie-breaker. Nếu ứng dụng cần bảo đảm này, hãy dùng tính năng backend cụ thể hoặc truy vấn SQL/search API riêng. Việc sort danh sách trả về trong Java chỉ sắp xếp các kết quả đã nhận và không sửa thứ tự toàn cục mà backend đã dùng để chọn topK.
+In the abstract Spring AI API, there is no universal secondary sort parameter forcing every backend to apply a tie-breaker. If your application requires this guarantee, use backend-specific features or a dedicated SQL/search API query. Sorting the returned list in Java only reorders the already received results and does not fix the global order the backend used when selecting `topK`.
 
-## 9. Giữ nguyên điều kiện truy vấn giữa các trang
+## 9. Preserving Query Conditions Across Pages
 
-Một cursor chỉ có ý nghĩa khi các trang tiếp theo dùng cùng ngữ cảnh tìm kiếm. Nên ràng buộc cursor với các thông tin:
+A cursor is meaningful only when subsequent pages use the same search context. Bind the cursor to:
 
-- Nội dung câu hỏi hoặc hash của vector truy vấn.
-- Provider, embedding model và phiên bản cấu hình embedding.
-- Metadata filter và phạm vi quyền truy cập.
-- Phép đo khoảng cách, ngưỡng similarity và số lượng ứng viên.
-- Phiên bản index hoặc snapshot dữ liệu nếu backend hỗ trợ.
-- Khóa sắp xếp và giá trị cuối trang trước.
+- The question text or a hash of the query vector.
+- Provider, embedding model, and embedding configuration version.
+- Metadata filter and access permission scope.
+- Distance metric, similarity threshold, and candidate count.
+- Index version or data snapshot if supported by the backend.
+- Sort keys and last values from the previous page.
 
-Không cho phép client sửa tùy ý cursor để bỏ qua filter tenant hoặc quyền truy cập. Có thể ký token cursor bằng HMAC hoặc lưu cursor ở server rồi chỉ trả về một mã tham chiếu khó đoán. Mỗi request trang tiếp theo vẫn phải xác thực người dùng và áp dụng lại phạm vi quyền phù hợp.
+Never let clients arbitrarily modify the cursor to bypass tenant filters or access permissions. You can sign the cursor token with HMAC or store the cursor server-side and return only an unguessable reference token. Every subsequent page request must still authenticate the user and re-apply the appropriate permission scope.
 
-Nếu người dùng thay câu hỏi, filter, embedding model hoặc sort, cần bắt đầu một search session mới. Dùng cursor cũ với điều kiện mới có thể dẫn đến kết quả trùng, thiếu hoặc sai thứ tự.
+If the user changes the question, filter, embedding model, or sort, start a new search session. Reusing an old cursor with new conditions can cause duplicate, missing, or misordered results.
 
-## 10. Kiểm thử tính ổn định và chất lượng phân trang
+## 10. Testing Stability and Pagination Quality
 
-Để đánh giá, hãy xây dựng tập kiểm thử gồm các câu hỏi cố định và dữ liệu được kiểm soát. Chạy nhiều lần với cùng query, filter, model và index, sau đó so sánh:
+To evaluate, build a test suite with fixed questions and controlled data. Run multiple times with the same query, filter, model, and index, then compare:
 
-- ID của kết quả và thứ tự từng vị trí.
-- Số kết quả trả về khi threshold được áp dụng.
-- Số ID trùng giữa các trang.
-- Số ID bị bỏ sót khi ghép tất cả trang so với tập kết quả tham chiếu.
-- Recall@k, MRR hoặc nDCG của các kết quả liên quan.
-- Latency, số ứng viên backend phải xử lý và chi phí truy vấn.
+- Result IDs and order at each position.
+- Number of returned results when a threshold is applied.
+- Count of duplicate IDs across pages.
+- Count of omitted IDs when combining all pages compared to a reference result set.
+- Recall@k, MRR, or nDCG of relevant results.
+- Latency, number of candidates processed by the backend, and query cost.
 
-Nên thử thêm các tình huống:
+Also test these scenarios:
 
-- Hai hoặc nhiều tài liệu có nội dung giống nhau hoặc điểm tương đồng bằng nhau.
-- Thêm hoặc xóa một vector giữa hai lần tải trang.
-- Cập nhật metadata khiến tài liệu vào hoặc ra khỏi filter.
-- Rebuild ANN index hoặc thay đổi tham số tìm kiếm.
-- Truy vấn không có kết quả vượt threshold.
-- Một trang cuối có ít kết quả hơn page size.
+- Two or more documents with identical content or equal similarity scores.
+- Adding or deleting a vector between two page loads.
+- Updating metadata so a document enters or leaves the filter.
+- Rebuilding the ANN index or changing search parameters.
+- Queries with no results exceeding the threshold.
+- A final page with fewer results than the page size.
 
-Nếu ứng dụng không cần trang sâu, hãy giới hạn số kết quả và đo chất lượng topK. Nếu cần phân trang thật sự, hãy kiểm thử trên backend production-like và xác định rõ bảo đảm nào đến từ API, bảo đảm nào do ứng dụng tự xây dựng.
+If the application does not need deep pagination, cap the result count and measure `topK` quality. If true pagination is needed, test on a production-like backend and clearly establish which guarantees come from the API and which are built by the application.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-**“topK chính là page size.”** `topK` giới hạn số kết quả tối đa cho một truy vấn. Nó không cung cấp offset, cursor hoặc snapshot cho trang tiếp theo.
+**"topK is page size."** `topK` caps the maximum results for a single query. It does not provide offsets, cursors, or snapshots for the next page.
 
-**“Gọi topK lớn hơn rồi bỏ kết quả đầu là phân trang ổn định.”** Cách này lặp lại công việc, bị giới hạn bởi backend và có thể thay đổi khi dữ liệu hoặc ANN index thay đổi.
+**"Calling a larger topK and dropping earlier items is stable pagination."** This repeats work, hits backend limits, and can shift whenever data or the ANN index changes.
 
-**“Similarity score luôn lớn hơn là tốt hơn.”** Một backend có thể trả distance, trong đó giá trị nhỏ hơn mới gần hơn. Phải xác định rõ metric và semantics của kết quả.
+**"Higher similarity score is always better."** A backend may return a distance, where smaller values are closer. Always determine the metric and result semantics clearly.
 
-**“Sort theo ngày sau khi similarity search cho kết quả mới nhất toàn kho.”** Sort phía ứng dụng chỉ áp dụng cho tập ứng viên đã truy xuất. Muốn bảo đảm sort toàn cục cần backend thực hiện kết hợp filter, ranking và sort phù hợp.
+**"Sorting by date after similarity search yields the newest results in the entire store."** Application-side sorting applies only to the retrieved candidate set. Global sorting requires the backend to execute the appropriate combination of filtering, ranking, and sorting.
 
-**“VectorStoreRetriever tự bảo đảm thứ tự ổn định.”** Interface cung cấp thao tác truy xuất; tính ổn định phụ thuộc backend, index, dữ liệu và tie-breaker.
+**"VectorStoreRetriever guarantees stable ordering by itself."** The interface provides retrieval operations; stability depends on the backend, index, data, and tie-breakers.
 
-**“ANN topK luôn là topK chính xác tuyệt đối.”** ANN đánh đổi một phần độ chính xác để tăng tốc. Hãy đo recall hoặc dùng exact search nếu yêu cầu nghiệp vụ cần thứ hạng chính xác.
+**"ANN topK is always the exact global topK."** ANN trades some accuracy for speed. Measure recall or use exact search if business requirements demand exact rankings.
 
-## 12. Quy trình lựa chọn thiết kế
+## 12. Design Selection Workflow
 
-1. Xác định giao diện chỉ cần danh sách top-k hay thực sự cần nhiều trang.
-2. Nếu chỉ cần một tập nhỏ tài liệu liên quan, dùng `SearchRequest.topK` và threshold.
-3. Nếu cần sort theo nghiệp vụ, xác định sort chỉ trong tập ứng viên hay trên toàn bộ dữ liệu.
-4. Nếu cần phân trang sâu, kiểm tra cursor/offset API và semantics của backend; không giả định Spring AI abstraction cung cấp sẵn.
-5. Thiết kế tie-breaker duy nhất, cursor gắn với query/filter/model và chính sách snapshot hoặc TTL.
-6. Kiểm thử dữ liệu thay đổi, điểm bằng nhau, ANN recall, kết quả trùng/bỏ sót và chi phí.
-7. Ghi rõ giới hạn của kết quả trong API ứng dụng để client hiểu đây là top-k, candidate page hay snapshot page.
+1. Determine whether the UI only needs a top-k list or genuinely requires multiple pages.
+2. If only a small set of relevant documents is needed, use `SearchRequest.topK` and threshold.
+3. If business sorting is needed, decide whether sorting applies only within the candidate set or across all data.
+4. If deep pagination is needed, check cursor/offset APIs and backend semantics; do not assume the Spring AI abstraction provides them out of the box.
+5. Design a unique tie-breaker, a cursor bound to query/filter/model, and a snapshot or TTL policy.
+6. Test mutating data, tied scores, ANN recall, duplicates/omissions, and cost.
+7. Clearly document result boundaries in the application API so clients know whether they are receiving top-k, a candidate page, or a snapshot page.
 
-Tìm kiếm vector tối ưu cho việc tìm nội dung liên quan theo ngữ nghĩa. Phân trang, sắp xếp nghiệp vụ và bảo đảm tính ổn định là các yêu cầu bổ sung cần được thiết kế theo khả năng của backend. Khi tách rõ ba lớp này, ứng dụng Spring AI có thể cung cấp trải nghiệm tìm kiếm nhất quán mà không hứa hẹn những bảo đảm mà API vector store không cung cấp.
+Vector search is optimized for finding semantically relevant content. Pagination, business sorting, and stability guarantees are additional requirements that must be designed around backend capabilities. By separating these three layers clearly, a Spring AI application can deliver a consistent search experience without promising guarantees that the vector store API does not provide.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – Vector Store API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI – SearchRequest API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.html)

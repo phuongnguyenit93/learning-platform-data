@@ -1,50 +1,50 @@
-# Tuple với @Tuple và @Element
+# Tuples with `@Tuple` and `@Element`
 
-Apache Cassandra hỗ trợ kiểu dữ liệu **tuple** để lưu một nhóm giá trị **có thứ tự và có thể khác kiểu** trong cùng một cột. Chẳng hạn, một điểm giao hàng có hai tọa độ `(latitude, longitude)`; một khoảng thời gian có thể chứa `(start_time, end_time)`. Khi dùng **Spring Data Cassandra**, hai annotation **`@Tuple`** và **`@Element`** giúp ánh xạ một giá trị tuple CQL thành **một lớp Java có thuộc tính rõ nghĩa**, thay vì luôn thao tác thủ công với `TupleValue` của Java Driver.
+Apache Cassandra supports the **tuple** data type to store an **ordered group of values that may have different types** in a single column. For example, a delivery point has two coordinates `(latitude, longitude)`, or a time window may hold `(start_time, end_time)`. When using **Spring Data Cassandra**, the **`@Tuple`** and **`@Element`** annotations map a CQL tuple value to a **Java class with meaningful property names**, instead of always manipulating the Java Driver's `TupleValue` manually.
 
-Đây là bài học trong chương **Kiểu dữ liệu** của module **`SPRING_DATA_CASSANDRA`**. Module hướng đến việc truy cập Apache Cassandra qua entity mapping, repository, `CassandraTemplate` và truy vấn CQL; thiết kế bảng theo truy vấn, partition key, tính nhất quán, paging và kiểm soát hiệu năng trong hệ phân tán vẫn là những yếu tố cần xét ngay cả khi chọn một kiểu dữ liệu nhỏ như tuple.
+This lesson is part of the **Data Types** chapter of the **`SPRING_DATA_CASSANDRA`** module. The module focuses on accessing Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL queries; query-driven table design, partition keys, consistency, paging, and performance control in a distributed system remain essential considerations even when choosing a small type like a tuple.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết đúng cú pháp CQL của `tuple<...>` và hiểu đặc tính **frozen ngầm định**.
-2. Tạo lớp Java `@Tuple` với các thuộc tính `@Element(0)`, `@Element(1)`… theo đúng thứ tự.
-3. Ánh xạ tuple thành một trường của entity `@Table`, đọc/ghi bằng repository hoặc `CassandraTemplate`.
-4. Phân biệt mapped tuple với `TupleValue` của Java Driver và với user-defined type (UDT).
-5. Xử lý null, thứ tự, thay đổi schema và chi phí cập nhật tuple mà không làm sai ý nghĩa dữ liệu.
+1. Write valid CQL `tuple<...>` syntax and understand its **implicitly frozen** nature.
+2. Create a `@Tuple` Java class with `@Element(0)`, `@Element(1)`, etc. in the right order.
+3. Map a tuple as a field of a `@Table` entity, and read/write it with a repository or `CassandraTemplate`.
+4. Distinguish mapped tuples from the Java Driver's `TupleValue` and from user-defined types (UDTs).
+5. Handle `null`, element order, schema changes, and tuple update costs without corrupting data semantics.
 
-## 1. Tuple trong CQL là gì?
+## 1. What Is a Tuple in CQL?
 
-**Tuple** là một dãy phần tử có vị trí cố định. Kiểu của từng vị trí được định nghĩa trong CQL schema, không lấy từ tên field Java.
+A **tuple** is a fixed-position sequence of elements. The type at each position is defined in the CQL schema, not inferred from Java field names.
 
 ```sql
--- Kiểu cột có hai phần tử, lần lượt là double và double:
+-- Column type with two elements, double and double respectively:
 pickup_coordinates tuple<double, double>
 
--- Kiểu cột có ba phần tử khác kiểu:
+-- Column type with three elements of different types:
 status_snapshot tuple<text, timestamp, int>
 ```
 
-Một giá trị cụ thể của `tuple<double, double>` có thể là `(10.8231, 106.6297)`. Trong bài này, ta thống nhất:
+A concrete value of `tuple<double, double>` might be `(10.8231, 106.6297)`. In this lesson, we adopt the convention:
 
-- Phần tử thứ **0** là **vĩ độ** (`latitude`).
-- Phần tử thứ **1** là **kinh độ** (`longitude`).
+- Element **0** is **latitude** (`latitude`).
+- Element **1** is **longitude** (`longitude`).
 
-Đổi thứ tự hai phần tử khiến giá trị mang **nghĩa khác** dù CQL vẫn xem đó là hai số `double` hợp lệ. Đây là rủi ro chính của tuple: schema chỉ bảo đảm **kiểu và vị trí**, không lưu tên nghiệp vụ cho từng vị trí.
+Swapping the two elements changes the value's **meaning** even though CQL still accepts both as valid `double` numbers. This is the main risk of tuples: the schema guarantees only **type and position**, storing no business name for each position.
 
-| Thuộc tính | Tuple CQL |
+| Property | CQL Tuple |
 | --- | --- |
-| Cách khai báo | `tuple<T1, T2, ..., Tn>` |
-| Cách viết literal | `(value1, value2, ..., valueN)` |
-| Kiểu phần tử | Có thể khác nhau ở từng vị trí |
-| Tên phần tử trong schema | Không có; ý nghĩa do thứ tự quy định |
-| Thứ tự | Cố định theo khai báo type |
-| Cập nhật một phần tử | Không hỗ trợ cập nhật độc lập từng vị trí; cần ghi lại cả tuple |
-| Trạng thái frozen | Tuple luôn có ngữ nghĩa frozen, không phải thêm `frozen<tuple<...>>` mới được xem như một giá trị nguyên khối |
-| Phù hợp | Nhóm nhỏ, cố định, ít thay đổi cấu trúc, có ý nghĩa gắn liền |
+| Declaration syntax | `tuple<T1, T2, ..., Tn>` |
+| Literal syntax | `(value1, value2, ..., valueN)` |
+| Element types | Can differ at each position |
+| Element names in schema | None; meaning is defined strictly by position |
+| Ordering | Fixed per type declaration |
+| Single-element update | Cannot update individual positions independently; the entire tuple must be rewritten |
+| Frozen behavior | Tuples always carry frozen semantics—no `frozen<tuple<...>>` wrapper is needed to treat them as a monolithic value |
+| Best suited for | Small, fixed groups with rarely changing structure whose meaning is tightly coupled |
 
-### Ví dụ bảng CQL
+### CQL Table Example
 
-Giả sử hệ thống ghi nhận tọa độ điểm lấy hàng:
+Suppose a system records pickup coordinates:
 
 ```sql
 CREATE TABLE IF NOT EXISTS delivery_points (
@@ -54,9 +54,9 @@ CREATE TABLE IF NOT EXISTS delivery_points (
 );
 ```
 
-Ở đây `delivery_id` là partition key, còn `pickup_coordinates` là **một cột mang giá trị tuple**. Các vị trí bên trong tuple **không phải clustering columns**, không được hash riêng để phân phối dữ liệu và không làm thay đổi token của `delivery_id`.
+Here `delivery_id` is the partition key, and `pickup_coordinates` is **a single column holding a tuple value**. Positions inside the tuple **are not clustering columns**, are not hashed individually for data distribution, and do not affect the token of `delivery_id`.
 
-Thêm bản ghi:
+Inserting a record:
 
 ```sql
 INSERT INTO delivery_points (
@@ -68,7 +68,7 @@ INSERT INTO delivery_points (
 );
 ```
 
-Đọc một partition theo khóa:
+Reading a partition by key:
 
 ```sql
 SELECT delivery_id, pickup_coordinates, status
@@ -76,21 +76,21 @@ FROM delivery_points
 WHERE delivery_id = 8d21c0b9-62e4-4e61-9898-d6a7a0190c12;
 ```
 
-Kết quả `pickup_coordinates` là một giá trị tuple gồm hai số theo đúng thứ tự cột đã định nghĩa. Không nên giả định CQL cho phép truy vấn mọi phần tử bằng cú pháp kiểu `pickup_coordinates.latitude`: tuple **không có field name** để truy cập như UDT.
+The returned `pickup_coordinates` is a tuple containing the two numbers in the exact column definition order. Never assume CQL supports querying elements via syntax like `pickup_coordinates.latitude`: tuples **have no field names** to access like UDTs.
 
-## 2. @Tuple và @Element có nhiệm vụ gì?
+## 2. What Do `@Tuple` and `@Element` Do?
 
-Spring Data Cassandra cung cấp hai annotation trong package `org.springframework.data.cassandra.core.mapping`:
+Spring Data Cassandra provides two annotations in `org.springframework.data.cassandra.core.mapping`:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Tuple;
 import org.springframework.data.cassandra.core.mapping.Element;
 ```
 
-- **`@Tuple`** đặt trên lớp Java để chỉ ra đối tượng được ánh xạ đến một tuple CQL.
-- **`@Element(index)`** đặt trên thuộc tính, accessor hoặc tham số constructor được hỗ trợ để chỉ ra vị trí phần tử trong tuple. Chỉ số **bắt đầu từ 0**, phải **duy nhất** và **liên tiếp**.
+- **`@Tuple`** marks a Java class as mapped to a CQL tuple.
+- **`@Element(index)`** marks a property, accessor, or supported constructor parameter to specify its position in the tuple. Indices are **0-based**, must be **unique**, and must be **contiguous**.
 
-Ví dụ:
+Example:
 
 ```java
 @Tuple
@@ -103,30 +103,30 @@ public class PickupCoordinates {
 }
 ```
 
-Lớp Java này mô tả tuple `tuple<double, double>` theo thứ tự:
+This Java class models `tuple<double, double>` in the order:
 
-| Chỉ số tuple | CQL type | Java field | Annotation |
+| Tuple Index | CQL Type | Java Field | Annotation |
 | ---: | --- | --- | --- |
 | 0 | `double` | `latitude` | `@Element(0)` |
 | 1 | `double` | `longitude` | `@Element(1)` |
 
-**Tên thuộc tính Java không quyết định thứ tự**. Nếu bạn đổi vị trí khai báo hai field trong file Java nhưng giữ `@Element(0)` trên `latitude` và `@Element(1)` trên `longitude`, ý nghĩa mapping không đổi. Nếu bạn đảo chính các **chỉ số annotation**, dữ liệu được ghi/đọc theo thứ tự mới và có thể sai nghiệp vụ.
+**Java property names do not determine order.** If you reorder the two field declarations in the Java file while keeping `@Element(0)` on `latitude` and `@Element(1)` on `longitude`, the mapping semantics stay unchanged. If you swap the **annotation indices**, data is written and read in the swapped order, silently corrupting domain meaning.
 
-### Không phải @Element của thư viện khác
+### Not `@Element` from Other Libraries
 
-Một số hệ thống mapping khác cũng có annotation liên quan “element”. Với Spring Data Cassandra, dùng chính xác:
+Several other mapping frameworks also define element-related annotations. For Spring Data Cassandra, import specifically:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Element;
 ```
 
-Đừng nhầm `@Element` này với `@ElementCollection` của JPA hoặc các annotation dành cho tài liệu XML. `@Element(0)` không có ý nghĩa đặt tên cột CQL; nó chỉ gán **ordinal index** của phần tử trong tuple.
+Do not confuse this `@Element` with JPA's `@ElementCollection` or XML-binding annotations. `@Element(0)` does not name a CQL column; it only assigns the tuple element's **ordinal index**.
 
-## 3. Ví dụ ánh xạ hoàn chỉnh từ CQL đến Java
+## 3. Complete Mapping Example from CQL to Java
 
-Giả sử Spring Boot đã cấu hình `CqlSession` trỏ đến keyspace chứa bảng `delivery_points`. Entity chính lưu một trường kiểu tuple.
+Assume Spring Boot has configured `CqlSession` pointing to the keyspace containing `delivery_points`. The main entity holds a tuple-typed field.
 
-### 3.1. Lớp mapped tuple
+### 3.1. The Mapped Tuple Class
 
 ```java
 package example.delivery.data;
@@ -169,11 +169,11 @@ public class PickupCoordinates {
 }
 ```
 
-**Vì sao dùng `Double` thay vì `double`?** Kiểu wrapper cho phép biểu diễn phần tử thiếu/`null` nếu dữ liệu nguồn có trạng thái đó. Với tọa độ thực tế, ứng dụng nên xác thực **cả hai tọa độ phải có giá trị hợp lệ** trước khi ghi; khả năng biểu diễn null của Java không đồng nghĩa null hợp lệ về nghiệp vụ. Nếu đặt primitive `double`, không thể trực tiếp biểu diễn null và cần quy tắc chuyển đổi rõ ràng.
+**Why use `Double` instead of `double`?** The wrapper type allows representing a missing/`null` element if source data has that state. For real coordinates, the application should validate that **both coordinates are valid** before writing; Java's ability to represent `null` does not mean `null` is valid in the domain. If primitive `double` is used, `null` cannot be represented directly and explicit conversion rules are needed.
 
-Đây là một **value object**: không có `@Table`, không có `@PrimaryKey` và cũng không tồn tại bảng `pickup_coordinates` riêng. Nó được lưu **bên trong một cột** của entity khác.
+This is a **value object**: it has no `@Table`, no `@PrimaryKey`, and no standalone `pickup_coordinates` table exists. It is stored **inside a single column** of another entity.
 
-### 3.2. Lớp entity chứa tuple
+### 3.2. Entity Class Containing the Tuple
 
 ```java
 package example.delivery.data;
@@ -233,15 +233,15 @@ public class DeliveryPoint {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `@Table("delivery_points")` ánh xạ **entity** sang bảng CQL.
-2. `@PrimaryKey("delivery_id")` xác định property khóa ứng với cột `delivery_id`.
-3. `@Column("pickup_coordinates")` xác định cột CQL có kiểu `tuple<double, double>`.
-4. `@Tuple` và `@Element` bên trong `PickupCoordinates` ánh xạ các **phần tử của giá trị cột**, không ánh xạ thêm hai cột vật lý `latitude` và `longitude`.
-5. `@Column("status")` là một cột CQL thông thường, độc lập với tuple.
+1. `@Table("delivery_points")` maps the **entity** to the CQL table.
+2. `@PrimaryKey("delivery_id")` identifies the key property matching `delivery_id`.
+3. `@Column("pickup_coordinates")` identifies the CQL column of type `tuple<double, double>`.
+4. `@Tuple` and `@Element` inside `PickupCoordinates` map the **elements of that column's value**, not two separate physical columns `latitude` and `longitude`.
+5. `@Column("status")` is a regular CQL column, independent of the tuple.
 
-### 3.3. Sơ đồ mapping
+### 3.3. Mapping Diagram
 
 ```mermaid
 flowchart LR
@@ -254,11 +254,11 @@ flowchart LR
     A --> H["status → status (text)"]
 ```
 
-Điểm cần phân biệt: **một giá trị tuple có nhiều phần tử nhưng vẫn chỉ là một giá trị cột**, còn một primary key tổng hợp của bảng là tập các **cột khóa riêng**. Hai cấu trúc đều có “nhiều thành phần” nhưng phục vụ mục đích khác nhau.
+Key distinction: **a tuple value has multiple elements yet remains a single column value**, whereas a composite table primary key is a set of **distinct key columns**. Both structures have "multiple components," yet serve completely different purposes.
 
-## 4. Dùng repository đọc và ghi mapped tuple
+## 4. Reading and Writing Mapped Tuples with a Repository
 
-Với `DeliveryPoint` đã ánh xạ, có thể khai báo repository:
+With `DeliveryPoint` mapped, you can declare a repository:
 
 ```java
 package example.delivery.data;
@@ -271,7 +271,7 @@ public interface DeliveryPointRepository
 }
 ```
 
-Ví dụ service sử dụng repository:
+Example service using the repository:
 
 ```java
 import java.util.UUID;
@@ -294,15 +294,15 @@ System.out.println(loaded.getPickupCoordinates().getLatitude());
 System.out.println(loaded.getPickupCoordinates().getLongitude());
 ```
 
-Ở đây Spring Data Cassandra dùng metadata `@Table` và `@Column` để xác định bảng/cột, sau đó dùng converter và `@Tuple`/`@Element` để chuyển giữa `PickupCoordinates` với giá trị tuple của driver.
+Here Spring Data Cassandra uses `@Table` and `@Column` metadata to locate the table and columns, then uses converters with `@Tuple`/`@Element` to translate between `PickupCoordinates` and the driver's tuple value.
 
-**Điều kiện tiên quyết:** session kết nối đúng keyspace, bảng đã tồn tại, entity và repository được Spring quản lý, và kiểu CQL đúng `tuple<double, double>`. Annotation mapping không đảm bảo tự tạo/migrate schema nếu ứng dụng chưa cấu hình quy trình schema phù hợp.
+**Prerequisites:** the session connects to the right keyspace, the table already exists, the entity and repository are Spring-managed, and the CQL column is `tuple<double, double>`. Mapping annotations do not guarantee automatic schema creation/migration unless the application explicitly configures a schema management workflow.
 
-Nếu trường `pickupCoordinates` là null, thao tác save/update có thể có ngữ nghĩa ghi giá trị null hoặc bỏ qua tùy API và tùy chọn ghi; đừng xem đây là cách cập nhật một phần tử tuple. Khi cần xóa tuple một cách có chủ đích, hãy xác định thao tác CQL tương ứng và ảnh hưởng tombstone thay vì trông chờ hành vi null mặc định của mọi API.
+If `pickupCoordinates` is `null`, `save`/`update` may write `null` or skip the column depending on the API and write options; never treat this as updating a single tuple element. When intentionally clearing a tuple, understand the corresponding CQL operation and tombstone impact rather than guessing default null behavior across APIs.
 
-## 5. Dùng CassandraTemplate và query theo partition key
+## 5. Using `CassandraTemplate` and Querying by Partition Key
 
-`CassandraTemplate` cũng sử dụng cùng metadata mapping nếu bạn truy vấn theo entity class:
+`CassandraTemplate` uses the same mapping metadata when querying by entity class:
 
 ```java
 import java.util.UUID;
@@ -324,11 +324,11 @@ if (point != null && point.getPickupCoordinates() != null) {
 }
 ```
 
-Đây là ví dụ **đọc theo đầy đủ partition key `delivery_id`**, phù hợp bảng `delivery_points`. Nếu hệ thống cần tra cứu theo bán kính tọa độ, biểu diễn tọa độ bằng tuple **không tự tạo index địa lý** hoặc cho phép Cassandra thực thi truy vấn không có partition key một cách hiệu quả. Truy vấn đó cần thiết kế dữ liệu/index/dịch vụ phù hợp riêng.
+This example **reads using the complete partition key `delivery_id`**, matching `delivery_points`. If the system must search within a coordinate radius, representing coordinates as a tuple **does not create a geospatial index** or let Cassandra execute partition-less queries efficiently. Radius queries require dedicated data/index/search service design.
 
-### 5.1. Cập nhật toàn bộ tuple qua CQL
+### 5.1. Updating an Entire Tuple via CQL
 
-Khi thay đổi địa điểm lấy hàng:
+When changing the pickup location:
 
 ```sql
 UPDATE delivery_points
@@ -336,7 +336,7 @@ SET pickup_coordinates = (10.8250, 106.6301)
 WHERE delivery_id = 8d21c0b9-62e4-4e61-9898-d6a7a0190c12;
 ```
 
-Tương tự trong Java, tạo một `PickupCoordinates` mới đầy đủ hai vị trí rồi lưu cập nhật theo API và semantics thích hợp của dự án. Ví dụ có chủ đích ghi **chỉ cột tuple** qua `CassandraTemplate` có thể xây `Update` theo tên cột:
+Similarly in Java, construct a new `PickupCoordinates` with both positions populated and save/update using the project's chosen API and semantics. An example intentionally updating **only the tuple column** via `CassandraTemplate` can build an `Update` by column name:
 
 ```java
 import org.springframework.data.cassandra.core.query.Criteria;
@@ -350,19 +350,19 @@ Update change = Update.update(
 cassandraTemplate.update(byId, change, DeliveryPoint.class);
 ```
 
-Đoạn ví dụ dùng converter của Spring Data Cassandra để ánh xạ đối tượng tuple khi tạo update. Với ứng dụng cụ thể, hãy kiểm tra API và custom conversion đang được dùng theo phiên bản Spring Data, cũng như hành vi null/TTL/write timestamp. Cập nhật cả cột tuple là yêu cầu của CQL; không có thao tác CQL phổ quát kiểu `SET pickup_coordinates[0] = ...` để thay riêng vĩ độ.
+This snippet relies on Spring Data Cassandra's converter to map the tuple object when constructing the update. For a concrete application, verify the exact API and custom conversions in your Spring Data version, as well as null/TTL/write-timestamp behavior. Updating the entire tuple column is required by CQL; there is no general CQL operation like `SET pickup_coordinates[0] = ...` to modify only latitude.
 
-## 6. Tuple luôn có ngữ nghĩa frozen
+## 6. Tuples Always Have Frozen Semantics
 
-Đối với Cassandra, tuple là một **giá trị tổng hợp bất biến theo từng lần ghi**: muốn thay một thành phần, bạn ghi lại **toàn bộ giá trị tuple**. Khác với một số collection hoặc UDT có thể hỗ trợ các thao tác cập nhật thành phần tùy cách khai báo, tuple luôn có ngữ nghĩa frozen.
+To Cassandra, a tuple is an **immutable composite value per write**: to modify one component, you rewrite the **entire tuple value**. Unlike certain collections or UDTs that can support partial field updates depending on declaration, tuples always carry frozen semantics.
 
-Ví dụ giá trị hiện tại:
+For example, suppose the current value is:
 
 ```text
 pickup_coordinates = (10.8231, 106.6297)
 ```
 
-Muốn đổi vĩ độ thành `10.8250` và giữ nguyên kinh độ, phải ghi:
+To change latitude to `10.8250` while keeping longitude unchanged, you must write:
 
 ```sql
 UPDATE delivery_points
@@ -370,46 +370,46 @@ SET pickup_coordinates = (10.8250, 106.6297)
 WHERE delivery_id = 8d21c0b9-62e4-4e61-9898-d6a7a0190c12;
 ```
 
-**Không thể** giả định rằng Cassandra hỗ trợ:
+**Do not** assume Cassandra supports:
 
 ```sql
--- Sai ý tưởng: tuple không cho cập nhật từng phần tử theo chỉ số.
+-- Wrong assumption: tuples do not allow updating individual elements by index.
 -- UPDATE delivery_points
 -- SET pickup_coordinates[0] = 10.8250
 -- WHERE delivery_id = ...;
 ```
 
-### Tác động khi có hai writer cùng sửa
+### Impact When Two Writers Edit Concurrently
 
-Giả sử bản ghi tuple đang là `(10.8231, 106.6297)`:
+Suppose the tuple currently holds `(10.8231, 106.6297)`:
 
-1. Request A đọc tuple, muốn đổi vĩ độ.
-2. Request B đọc tuple cũ, muốn đổi kinh độ.
-3. A ghi cả tuple mới `(10.8250, 106.6297)`.
-4. B ghi cả tuple `(10.8231, 106.6400)` dựa trên dữ liệu đọc cũ.
+1. Request A reads the tuple intending to change latitude.
+2. Request B reads the stale tuple intending to change longitude.
+3. A writes the entire new tuple `(10.8250, 106.6297)`.
+4. B writes the entire tuple `(10.8231, 106.6400)` based on stale data.
 
-Theo cơ chế hòa giải write timestamp của Cassandra, giá trị ghi cuối cùng được chấp nhận theo timestamp/rules có thể che thay đổi của request còn lại. Tuple **không có merge từng field**. Nếu cần tránh mất cập nhật, hãy thiết kế bảo đảm nghiệp vụ bằng cơ chế phù hợp (ví dụ lightweight transaction với điều kiện `IF` khi đáp ứng mô hình, hoặc tuần tự hóa cập nhật ở tầng ứng dụng), và đánh giá chi phí của các lựa chọn đó.
+Under Cassandra's write-timestamp conflict resolution, whichever write wins under timestamp rules can overwrite the other request's change. Tuples **have no per-field merge**. If lost updates must be prevented, implement appropriate business concurrency control (such as lightweight transactions with `IF` conditions where suitable, or serializing updates at the application layer) and evaluate the cost of those options.
 
-Tuple phù hợp cho dữ liệu vốn **được tạo, đọc và thay thế như một đơn vị**. Nếu hai thuộc tính thường xuyên bị sửa độc lập, nhiều khi nên cân nhắc hai cột thông thường hoặc một mô hình khác ngay khi thiết kế bảng.
+Tuples work best for data that is **created, read, and replaced as a single unit**. If two attributes are frequently modified independently, consider separate regular columns or a different model from the start.
 
-## 7. Null, số phần tử và thứ tự phải nhất quán
+## 7. Nulls, Element Count, and Order Must Stay Consistent
 
-### 7.1. Số vị trí cố định
+### 7.1. Fixed Number of Positions
 
-CQL type `tuple<double, double>` có **hai vị trí**. Khi viết tuple literal, phải cung cấp số giá trị tương ứng, kể cả khi một phần tử là `null`:
+The CQL type `tuple<double, double>` has **two positions**. When writing a tuple literal, you must supply the matching number of values, even if one element is `null`:
 
 ```sql
--- Đúng về cú pháp kiểu: hai vị trí.
+-- Syntactically valid for the type: two positions.
 UPDATE delivery_points
 SET pickup_coordinates = (null, 106.6297)
 WHERE delivery_id = 8d21c0b9-62e4-4e61-9898-d6a7a0190c12;
 ```
 
-Cú pháp trên minh họa khả năng có null trong tuple, **không phải giá trị tọa độ nên dùng trong production**. Hãy kiểm tra cả vĩ độ và kinh độ trước khi ghi nếu nghiệp vụ yêu cầu một cặp tọa độ đầy đủ.
+The syntax above demonstrates that tuples can hold null elements, **not a coordinate value to allow in production**. Validate both latitude and longitude before writing if the domain requires a complete coordinate pair.
 
-### 7.2. Chỉ số @Element duy nhất và liên tiếp
+### 7.2. Unique, Contiguous `@Element` Indices
 
-Đúng:
+Correct:
 
 ```java
 @Tuple
@@ -419,33 +419,33 @@ public class GeoPoint {
 }
 ```
 
-Không đúng:
+Incorrect:
 
 ```java
 @Tuple
 public class BrokenGeoPoint {
     @Element(0) private Double latitude;
-    @Element(2) private Double longitude; // Bỏ trống index 1.
+    @Element(2) private Double longitude; // Skips index 1.
 }
 ```
 
-Các chỉ số bắt đầu từ 0 và liên tiếp; không được trùng lặp chỉ số cho các field khác nhau. Spring Data dùng chỉ số đó để ánh xạ vào thứ tự CQL. Nếu mapping không khớp schema, việc đọc/ghi có thể thất bại hoặc trả dữ liệu sai nghĩa.
+Indices start at 0 and must be contiguous; never duplicate an index across different fields. Spring Data uses these indices to map to CQL positions. If the mapping diverges from the schema, reads/writes can fail or return semantically corrupted data.
 
-### 7.3. Primitive và wrapper
+### 7.3. Primitives vs. Wrappers
 
-| Java | CQL | Khi nào phù hợp? |
+| Java | CQL | When Appropriate? |
 | --- | --- | --- |
-| `Double` | `double` | Phần tử có thể null; cần validation trước khi dùng |
-| `double` | `double` | Bảo đảm không có null trên dữ liệu thực; cần thận trọng khi đọc dữ liệu cũ |
-| `Integer` | `int` | Tương tự, có thể null |
-| `String` | `text` | Nhãn hoặc mã kiểu text |
-| `Instant` | `timestamp` | Giá trị thời điểm tuyệt đối |
+| `Double` | `double` | Element can be null; validate before use |
+| `double` | `double` | Guaranteed non-null in real data; be cautious when reading legacy rows |
+| `Integer` | `int` | Similarly, nullable |
+| `String` | `text` | Text labels or codes |
+| `Instant` | `timestamp` | Absolute point-in-time values |
 
-Không dùng giá trị **0** làm mặc định cho phần tử không biết nếu `0` là giá trị hợp lệ. Với tọa độ, cần xác thực biên: vĩ độ từ **-90 đến 90**, kinh độ từ **-180 đến 180**, loại bỏ `NaN` hoặc vô cực trong luồng dữ liệu trước khi ghi.
+Never default an unknown element to **0** if `0` is a valid domain value. For coordinates, validate bounds: latitude from **-90 to 90**, longitude from **-180 to 180**, rejecting `NaN` or infinity in the data pipeline before writing.
 
-## 8. @CassandraType khi cần chỉ định kiểu CQL rõ ràng
+## 8. `@CassandraType` When Explicit CQL Typing Is Needed
 
-Spring Data Cassandra thường suy ra kiểu CQL từ khai báo Java. Khi cần chỉ định rõ kiểu, có thể kết hợp `@CassandraType` với `@Element`. Tài liệu Spring Data có ví dụ mapped tuple chứa `@CassandraType` trên field:
+Spring Data Cassandra usually infers CQL types from Java declarations. When explicit typing is required, combine `@CassandraType` with `@Element`. Spring Data documentation includes mapped-tuple examples placing `@CassandraType` on fields:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.CassandraType;
@@ -464,31 +464,31 @@ public class StatusSnapshot {
     @Element(2)
     private Integer revision;
 
-    // Constructor, getters/setters hoặc cơ chế tạo object phù hợp.
+    // Constructor, getters/setters, or appropriate object instantiation mechanism.
 }
 ```
 
-Kiểu CQL tương ứng cho ví dụ này có thể là:
+The corresponding CQL column type for this example can be:
 
 ```sql
 status_snapshot tuple<text, timestamp, int>
 ```
 
-Trong CQL, `text` và `varchar` là những tên kiểu chuỗi tương thích; `@CassandraType` còn hữu ích với những kiểu cần xác định tường minh hoặc khi custom conversion. Nếu dùng nhiều converter, đừng đoán kiểu từ tên Java mà hãy xác nhận metadata schema, thứ tự phần tử và khả năng serialize/deserialize của phiên bản Spring Data/driver đang dùng.
+In CQL, `text` and `varchar` are compatible string type names; `@CassandraType` is also helpful for types requiring explicit specification or custom conversions. When multiple converters are registered, do not guess types from Java names—verify schema metadata, element order, and serialization/deserialization behavior on your Spring Data/driver version.
 
-## 9. Mapped tuple khác TupleValue của Java Driver thế nào?
+## 9. How Mapped Tuples Differ from the Java Driver's `TupleValue`
 
-Java Driver cung cấp `TupleValue`, là biểu diễn ở mức driver của giá trị tuple. Nó cho phép truy cập theo **chỉ số** mà không cần tạo một domain class. Spring Data Cassandra cung cấp mapped tuple để code nghiệp vụ làm việc bằng **tên thuộc tính Java**.
+The Java Driver provides `TupleValue`, the driver-level representation of a tuple value. It accesses elements by **index** without requiring a domain class. Spring Data Cassandra provides mapped tuples so business code works with **named Java properties**.
 
-| Tiêu chí | `@Tuple` + `@Element` | `TupleValue` |
+| Criterion | `@Tuple` + `@Element` | `TupleValue` |
 | --- | --- | --- |
-| Mức trừu tượng | Domain/value object | Driver data type |
-| Cách đọc phần tử | `coordinates.getLatitude()` | `tupleValue.getDouble(0)` |
-| Nơi thích hợp | Entity/repository/template của Spring Data | CQL trực tiếp, truy vấn chẩn đoán, mapping tùy biến |
-| Rủi ro | Sai ordinal ở annotation; constructor/converter không tương thích | Nhầm index hoặc CQL type khi thao tác trực tiếp |
-| Nhu cầu converter | Spring Data chuyển giữa object và driver value | Code tự đọc/ghi theo API driver |
+| Abstraction level | Domain/value object | Driver data type |
+| Reading elements | `coordinates.getLatitude()` | `tupleValue.getDouble(0)` |
+| Best suited for | Spring Data entities/repositories/templates | Direct CQL, diagnostic queries, custom mappings |
+| Risks | Wrong annotation ordinals; incompatible constructor/converter | Wrong index or CQL type when accessing directly |
+| Conversion needed | Spring Data converts between object and driver value | Code reads/writes manually via driver API |
 
-Ví dụ truy vấn trực tiếp:
+Direct query example:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -509,23 +509,23 @@ if (row != null) {
 }
 ```
 
-Đây là ví dụ mã tập trung vào đọc giá trị. Trong production, dùng prepared statement và bind `delivery_id`, thay vì lắp chuỗi CQL từ dữ liệu đầu vào.
+This snippet focuses solely on reading the value. In production, use prepared statements and bind `delivery_id` instead of building CQL strings from input data.
 
-Nếu phần tử có thể null, cần gọi API kiểm tra null (ví dụ `value.isNull(0)`) trước khi dùng getter kiểu primitive. Nếu không, cách đọc có thể thất bại hoặc xử lý sai giá trị thiếu. Mapped tuple cũng cần validation tương tự ở domain layer.
+If an element can be null, call the null check API (e.g., `value.isNull(0)`) before calling primitive getters. Otherwise, reads can fail or misinterpret missing values. Mapped tuples likewise require validation at the domain layer.
 
-## 10. Phân biệt tuple, UDT, collection và các cột độc lập
+## 10. Distinguishing Tuples, UDTs, Collections, and Separate Columns
 
-Tuple không phải cách gom mọi dữ liệu có quan hệ thành một cột. Hãy so sánh:
+Tuples are not a catch-all way to pack related fields into one column. Compare:
 
-| Phương án | Ví dụ | Lợi thế | Giới hạn |
+| Option | Example | Advantages | Limitations |
 | --- | --- | --- | --- |
-| **Tuple** | `tuple<double, double>` | Gọn; biểu diễn một nhóm nhỏ có thứ tự cố định | Không có tên field trong CQL; thay đổi schema khó; ghi lại cả giá trị |
-| **UDT** | `address_type` với `street`, `city` | Cấu trúc có **tên trường**; dễ tự mô tả hơn | Cần `CREATE TYPE`/quản lý schema; hành vi cập nhật còn phụ thuộc frozen |
-| **Collection** | `list<text>`, `set<uuid>`, `map<text, int>` | Nhiều phần tử có cùng dạng hoặc quan hệ key/value | Không thay tuple nhiều kiểu có số vị trí cố định; có chi phí kích thước và thao tác riêng |
-| **Các cột riêng** | `latitude double, longitude double` | Có thể đọc và cập nhật theo cột, dễ dùng một số chiến lược truy vấn | Không được đóng gói thành một value object vật lý duy nhất |
-| **Bảng được thiết kế theo truy vấn** | `deliveries_by_region` | Hỗ trợ các hướng truy vấn/partition key khác | Cần đồng bộ dữ liệu và vận hành thêm bảng |
+| **Tuple** | `tuple<double, double>` | Compact; represents a small fixed-order group | No field names in CQL; hard to evolve schema; rewrites whole value |
+| **UDT** | `address_type` with `street`, `city` | Has **named fields**; more self-describing | Requires `CREATE TYPE`/schema management; update behavior depends on frozen |
+| **Collection** | `list<text>`, `set<uuid>`, `map<text, int>` | Multiple homogeneous elements or key/value pairs | Does not replace fixed-position multi-type tuples; has size and mutation costs |
+| **Separate columns** | `latitude double, longitude double` | Readable and updatable per column; fits certain query strategies | Not packaged as a single physical value object |
+| **Query-driven table** | `deliveries_by_region` | Supports alternative access paths/partition keys | Requires data synchronization and managing another table |
 
-### Ví dụ UDT để thấy khác biệt
+### UDT Example Showing the Difference
 
 ```sql
 CREATE TYPE address_type (
@@ -533,95 +533,95 @@ CREATE TYPE address_type (
     city text
 );
 
--- Cột UDT là một kiểu khác với tuple<text, text>.
--- Tùy thiết kế có thể khai báo cột frozen<address_type>.
+-- A UDT column is a different type from tuple<text, text>.
+-- Depending on the design, the column may be declared as frozen<address_type>.
 ```
 
-Một UDT định nghĩa trường bằng tên `street` và `city`, còn `tuple<text, text>` chỉ biết phần tử 0 và 1. Nếu schema dễ mở rộng hoặc cần truyền nhiều trường nghiệp vụ tự mô tả, UDT thường phù hợp hơn tuple.
+A UDT names its fields `street` and `city`, whereas `tuple<text, text>` only knows positions 0 and 1. If the schema is likely to evolve or carry multiple self-describing domain fields, a UDT is usually preferable to a tuple.
 
-### Khi nào tuple là lựa chọn hợp lý?
+### When Is a Tuple a Good Choice?
 
-Tuple phù hợp khi **mọi phần tử luôn đi cùng nhau** và cấu trúc ít thay đổi: cặp tọa độ, một khoảng thời gian gồm hai mốc, hoặc cặp đơn vị/giá trị có định dạng cố định. Tránh dùng tuple như một cách nhét nhiều trường vào cột rồi kỳ vọng query linh hoạt theo từng trường.
+A tuple fits when **all elements always belong together** and the structure rarely changes: a coordinate pair, a two-endpoint time range, or a fixed unit/value pair. Avoid using tuples to cram many fields into one column while expecting flexible per-field queries.
 
-## 11. Thay đổi schema tuple cần kế hoạch migration
+## 11. Tuple Schema Evolution Requires a Migration Plan
 
-Giả sử ban đầu:
+Suppose initially:
 
 ```sql
 pickup_coordinates tuple<double, double>
 ```
 
-Sau đó ứng dụng muốn thêm **độ cao** thành phần tử thứ 2:
+Later the application wants to add **altitude** as element index 2:
 
 ```sql
 pickup_coordinates tuple<double, double, double>
 ```
 
-Đây là **một kiểu tuple khác** so với type ban đầu. Không thể giả định chỉ thêm `@Element(2)` vào lớp Java là Cassandra sẽ tự đổi CQL schema hoặc tự bổ sung phần tử vào dữ liệu đã lưu.
+This is a **different tuple type** from the original. You cannot assume that simply adding `@Element(2)` to the Java class makes Cassandra alter the CQL schema or populate the extra element on existing rows.
 
-Phương án chuyển đổi thường cần:
+A transition plan typically requires:
 
-1. Định nghĩa schema mới tương thích, chẳng hạn tạo cột `pickup_coordinates_v2 tuple<double, double, double>` hoặc bảng mới theo kế hoạch.
-2. Xây `@Tuple` tương ứng với đủ ba ordinal `0`, `1`, `2`.
-3. Xác định giá trị mặc định/cách suy ra phần tử mới từ dữ liệu cũ.
-4. Backfill có giới hạn tải, đọc/ghi song song trong giai đoạn chuyển đổi khi cần.
-5. Kiểm thử ứng dụng đọc cả dữ liệu cũ/mới, kiểm tra TTL, write timestamp, tombstone và consistency trước khi ngừng dùng kiểu cũ.
+1. Defining a compatible new schema, such as adding a `pickup_coordinates_v2 tuple<double, double, double>` column or a new table per your migration plan.
+2. Updating the `@Tuple` class with all three contiguous ordinals `0`, `1`, `2`.
+3. Defining defaults or derivation rules for the new element from legacy rows.
+4. Rate-limited backfilling and dual-read/dual-write during the transition window when needed.
+5. Testing application reads across both old and new data, checking TTLs, write timestamps, tombstones, and consistency before retiring the legacy column.
 
-Thay đổi schema Cassandra phải được chuẩn bị trong quy trình migration của hệ thống. Việc đổi Java class **không tự chuyển các byte tuple đã được ghi trên SSTable**. Cũng không nên dựa vào việc `ALTER TABLE` có thể đổi tùy ý kiểu một cột đang có dữ liệu.
+Cassandra schema changes must be planned in the system's migration pipeline. Editing a Java class **does not rewrite tuple bytes already stored in SSTables**. Nor should you rely on `ALTER TABLE` arbitrarily changing the type of a populated column.
 
-## 12. Thiết kế bảng theo truy vấn: tuple không thay partition key
+## 12. Query-Driven Table Design: Tuples Do Not Replace Partition Keys
 
-Trong ví dụ `delivery_points`:
+In `delivery_points`:
 
 ```sql
 PRIMARY KEY (delivery_id)
 ```
 
-Cassandra dùng `delivery_id` để xác định partition và các replica. `pickup_coordinates` là dữ liệu **bên trong partition**; nó không giúp Cassandra tìm tất cả delivery gần một tọa độ. Các câu hỏi như:
+Cassandra uses `delivery_id` to locate the partition and replicas. `pickup_coordinates` is data **inside the partition**; it does not help Cassandra find all deliveries near a coordinate. Requirements like:
 
-- “Lấy chi tiết delivery theo ID” phù hợp bảng `delivery_points`.
-- “Lấy 30 delivery mới nhất trong một khu vực” có thể đòi hỏi **bảng riêng theo region/time bucket** với partition key được thiết kế từ hướng truy vấn.
-- “Tìm các delivery trong bán kính 3 km” cần xem xét chiến lược chỉ mục/truy vấn địa lý phù hợp thay vì chỉ vì cột là tuple mà dùng `ALLOW FILTERING`.
+- "Fetch delivery details by ID" fit `delivery_points`.
+- "Fetch the 30 latest deliveries in a region" may require a **separate region/time-bucket table** with a query-driven partition key.
+- "Find deliveries within a 3 km radius" requires an appropriate geospatial indexing/query strategy rather than running `ALLOW FILTERING` simply because coordinates are in a tuple.
 
-Khi dùng repository hoặc `CassandraTemplate`, hãy kiểm tra từng truy vấn CQL sinh ra có **đủ partition key** không. Việc mapping `@Tuple` đúng sẽ bảo đảm giá trị cột được chuyển đổi đúng; nó không bảo đảm truy vấn có hiệu năng tốt nếu mô hình dữ liệu bị lệch.
+When using repositories or `CassandraTemplate`, verify that every generated CQL query supplies the **full partition key**. Correct `@Tuple` mapping ensures column values convert properly; it does not make queries fast if the data model is misaligned.
 
-### Consistency và paging
+### Consistency and Paging
 
-Tuple không thay đổi cách chọn **consistency level**. Với RF và topology nhất định, các mức như `LOCAL_QUORUM` vẫn được áp dụng theo quy tắc replica như với các cột khác. Khi paging danh sách hàng, paging state gắn với **câu truy vấn các hàng**, không phải với từng phần tử của một tuple. Không nên nhầm việc đọc tuple có hai phần tử với việc phân trang hai bản ghi.
+Tuples do not change how **consistency levels** work. For a given replication factor and topology, levels such as `LOCAL_QUORUM` follow the same replica rules as any other column. When paginating a list of rows, paging state belongs to the **row query**, not to elements inside a tuple. Do not confuse reading a two-element tuple with paginating two rows.
 
-### Hiệu năng và dung lượng
+### Performance and Size
 
-Một tuple lớn bị ghi lại thường xuyên có thể tăng write amplification, chi phí I/O và lượng phiên bản dữ liệu cần compaction. Tuple **nhỏ, ổn định** thường là lựa chọn hợp lý hơn tuple chứa hàng chục hoặc hàng trăm phần tử thay đổi độc lập.
+A large tuple rewritten frequently increases write amplification, disk I/O, and old cell versions awaiting compaction. **Small, stable** tuples are far more suitable than tuples holding dozens or hundreds of independently changing elements.
 
-Nếu mỗi lần chỉ đổi một thuộc tính, cân nhắc chuyển các giá trị thành cột riêng/UDT được thiết kế đúng hoặc điều chỉnh model. Quan sát partition size, tỷ lệ update/delete, compaction backlog, latency p95/p99 và tải replica; không đánh giá hiệu năng chỉ từ kích thước Java object.
+If only one attribute changes at a time, consider separate columns, a well-designed UDT, or adjusting the data model. Monitor partition sizes, update/delete rates, compaction backlog, p95/p99 latency, and replica load—never judge performance purely by Java object size.
 
-## 13. Lỗi thường gặp khi dùng @Tuple và @Element
+## 13. Common Errors When Using `@Tuple` and `@Element`
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Giá trị vĩ độ/kinh độ bị đảo | `@Element(0)` và `@Element(1)` gắn sai field | Đối chiếu thứ tự với CQL tuple type và sample data |
-| Converter báo lỗi mapping | Field Java không khớp CQL type/ordinal hoặc constructor/property không ánh xạ được | Xem schema, package annotation và conversion config |
-| Hai field cùng `@Element(0)` | Ordinal bị trùng | Dùng index duy nhất, liên tiếp từ 0 |
-| Có `@Element(0)` và `@Element(2)` | Bỏ trống index 1 | Sửa index theo schema, không bỏ khoảng |
-| Khi ghi tuple mới mất cập nhật của writer khác | Tuple ghi lại toàn bộ giá trị | Kiểm soát cạnh tranh ghi, xem xét CAS/LWT hoặc thiết kế cột khác |
-| Đọc trực tiếp bị lỗi khi phần tử null | Gọi getter primitive của `TupleValue` khi giá trị thiếu | Kiểm tra `isNull(index)` và validate domain |
-| Entity không ánh xạ tuple | Import nhầm annotation hoặc field entity không đúng type/mapping | Kiểm tra `@Tuple`, `@Column`, conversion setup |
-| Đổi Java class ba field nhưng dữ liệu cũ không đọc đúng | Schema CQL vẫn là tuple hai phần tử | Lập migration/versioned column, test dữ liệu cũ |
-| Truy vấn theo latitude/longitude bị chậm | Tuple không tạo partition/index địa lý | Thiết kế bảng/index theo query shape, tránh quét rộng |
-| Dữ liệu lưu đúng nhưng giá trị nghiệp vụ sai | Hai phần tử cùng kiểu nên Cassandra không thể phát hiện đảo nghĩa | Test round-trip và validation cả hai chiều |
+| Latitude and longitude swapped | `@Element(0)` and `@Element(1)` placed on the wrong fields | Cross-check order against the CQL tuple type and sample data |
+| Converter reports mapping error | Java field mismatches CQL type/ordinal, or constructor/properties cannot bind | Inspect schema, annotation packages, and conversion config |
+| Two fields both annotated `@Element(0)` | Duplicate ordinal | Use unique, contiguous indices starting from 0 |
+| Has `@Element(0)` and `@Element(2)` | Skips index 1 | Align indices contiguously with the schema |
+| Writing a new tuple drops another writer's change | Tuple rewrites the entire value | Coordinate concurrent writes, consider CAS/LWT or separate columns |
+| Direct read fails on null element | Calling primitive `TupleValue` getter when value is missing | Check `isNull(index)` and validate in domain logic |
+| Entity fails to map tuple | Wrong annotation imported or mismatched entity field type/mapping | Verify `@Tuple`, `@Column`, and conversion setup |
+| Java class updated to 3 fields but legacy data fails | CQL schema is still a 2-element tuple | Plan a migration/versioned column and test legacy rows |
+| Queries by latitude/longitude are slow | Tuple does not create a partition or geospatial index | Design tables/indexes around query shapes; avoid broad scans |
+| Data saves cleanly yet business values are wrong | Both elements share a type so Cassandra cannot detect swapped semantics | Write bidirectional round-trip tests and domain validation |
 
-### Chẩn đoán theo thứ tự
+### Step-by-Step Diagnosis
 
-1. Xác minh schema CQL có đúng `tuple<T1, ..., Tn>` với số lượng và thứ tự kiểu dự kiến.
-2. Kiểm tra import `@Tuple` và `@Element` từ Spring Data Cassandra.
-3. Kiểm tra index liên tiếp `0..n-1`, Java type và các converter nếu có.
-4. Đọc một hàng bằng CQL rồi so kết quả qua repository/template.
-5. Nếu chỉ đường Spring thất bại, soát constructor/getter/setter, naming mapping và phiên bản thư viện.
-6. Nếu chỉ xảy ra lúc cao điểm, xem lại các update nguyên tuple, concurrency, kích thước partition và tải replica.
+1. Verify the CQL schema has `tuple<T1, ..., Tn>` with the expected arity and type order.
+2. Verify `@Tuple` and `@Element` imports come from Spring Data Cassandra.
+3. Verify contiguous `0..n-1` indices, Java types, and any custom converters.
+4. Read a raw row with CQL and compare against repository/template output.
+5. If only the Spring path fails, inspect constructors, getters/setters, naming strategy, and library versions.
+6. If errors appear only under peak load, review full-tuple updates, concurrency, partition sizes, and replica load.
 
-## 14. Bài thực hành: ghi, đọc và cập nhật tọa độ
+## 14. Hands-On Lab: Writing, Reading, and Updating Coordinates
 
-**Bước 1 — Tạo bảng** (trong keyspace thực hành đã chọn):
+**Step 1 — Create the table** (in your chosen practice keyspace):
 
 ```sql
 CREATE TABLE IF NOT EXISTS delivery_points (
@@ -631,7 +631,7 @@ CREATE TABLE IF NOT EXISTS delivery_points (
 );
 ```
 
-**Bước 2 — Ghi tuple bằng CQL:**
+**Step 2 — Write a tuple via CQL:**
 
 ```sql
 INSERT INTO delivery_points (
@@ -643,7 +643,7 @@ INSERT INTO delivery_points (
 );
 ```
 
-**Bước 3 — Đọc lại và xác nhận thứ tự:**
+**Step 3 — Read back and confirm element order:**
 
 ```sql
 SELECT pickup_coordinates
@@ -651,9 +651,9 @@ FROM delivery_points
 WHERE delivery_id = 8d21c0b9-62e4-4e61-9898-d6a7a0190c12;
 ```
 
-Kết quả mong đợi là `(10.8231, 106.6297)`, phần tử 0 là vĩ độ và phần tử 1 là kinh độ.
+The expected result is `(10.8231, 106.6297)`, where element 0 is latitude and element 1 is longitude.
 
-**Bước 4 — Dùng mapped tuple với repository:**
+**Step 4 — Use the mapped tuple with a repository:**
 
 ```java
 UUID id = UUID.fromString("8d21c0b9-62e4-4e61-9898-d6a7a0190c12");
@@ -666,7 +666,7 @@ DeliveryPoint result = repository.findById(id).orElseThrow();
 System.out.println(result.getPickupCoordinates().getLatitude());
 ```
 
-**Bước 5 — Thay toàn bộ tuple và đọc lại:**
+**Step 5 — Replace the full tuple and read back:**
 
 ```sql
 UPDATE delivery_points
@@ -674,75 +674,75 @@ SET pickup_coordinates = (10.8250, 106.6301)
 WHERE delivery_id = 8d21c0b9-62e4-4e61-9898-d6a7a0190c12;
 ```
 
-Quan sát rằng API đọc trả về hai giá trị mới; không có bước chỉ cập nhật riêng phần tử 0 bằng cách đánh index trong CQL.
+Observe that the read API returns both new values; there is no step that updates element 0 alone by indexing in CQL.
 
-**Bước 6 — Thử lỗi có kiểm soát:** trong một lớp thử nghiệm riêng, cố tình đảo hai ordinal `@Element` và so kết quả round-trip. Cả hai phần tử đều là `double` nên chương trình có thể không ném lỗi kiểu, nhưng **tọa độ bị đảo về mặt ngữ nghĩa**. Hoàn nguyên mapping và thêm kiểm tra giá trị kỳ vọng.
+**Step 6 — Controlled failure test:** in an isolated test class, intentionally swap the two `@Element` ordinals and inspect round-trip output. Because both elements are `double`, the program may not throw a type error, yet **coordinates are semantically inverted**. Revert the mapping and add assertions verifying expected values.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Câu 1.** Với `tuple<double, double>`, lớp `@Tuple` có `@Element(0) latitude` và `@Element(1) longitude`. Đổi thứ tự khai báo field trong mã Java nhưng giữ annotation có làm đổi mapping không?
-
-<details>
-<summary>Gợi ý trả lời</summary>
-
-Không. Mapping phụ thuộc **ordinal trong `@Element`**, không phụ thuộc thứ tự xuất hiện của field trong file Java. Đảo chỉ số annotation mới làm đổi thứ tự ý nghĩa.
-</details>
-
-**Câu 2.** Có thể dùng `UPDATE ... SET pickup_coordinates[0] = 11.0` để chỉ đổi vĩ độ không?
+**Question 1.** With `tuple<double, double>`, a `@Tuple` class has `@Element(0) latitude` and `@Element(1) longitude`. Does reordering the field declarations in Java source while keeping the annotations change the mapping?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. Tuple có ngữ nghĩa frozen, cần cập nhật **toàn bộ** cột tuple bằng một giá trị mới đủ phần tử, ví dụ `(11.0, 106.6297)`.
+No. Mapping depends on the **ordinal in `@Element`**, not the declaration order of fields in the Java file. Only swapping the annotation indices changes the positional mapping.
 </details>
 
-**Câu 3.** Hai request cùng đọc một tuple cũ; request A đổi phần tử đầu, B đổi phần tử sau. Rủi ro nào có thể xảy ra?
+**Question 2.** Can you run `UPDATE ... SET pickup_coordinates[0] = 11.0` to change only latitude?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Vì mỗi request ghi lại cả tuple, một giá trị mới có thể che giá trị của request còn lại theo cơ chế xử lý timestamp/xung đột. Cần kiểm soát cập nhật đồng thời hoặc mô hình dữ liệu phù hợp hơn.
+No. Tuples have frozen semantics, so you must update the **entire** tuple column with a complete new value, such as `(11.0, 106.6297)`.
 </details>
 
-**Câu 4.** Vì sao một lớp `@Tuple` không cần `@Table`?
+**Question 3.** Two requests read the same old tuple; request A modifies the first element, and B modifies the second element. What risk arises?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Vì lớp `@Tuple` ánh xạ một **giá trị của cột tuple**, còn `@Table` ánh xạ một entity/hàng đến bảng CQL. Lớp tuple không phải bảng riêng.
+Because each request rewrites the entire tuple, one update can overwrite the other request's change under timestamp conflict resolution. Concurrent updates must be coordinated or modeled differently.
 </details>
 
-**Câu 5.** Nếu muốn thêm phần tử altitude vào tuple đã lưu hai giá trị, chỉ thêm `@Element(2)` trong Java có đủ không?
+**Question 4.** Why does a `@Tuple` class not need `@Table`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. CQL type phải tương thích; dữ liệu cũ không tự đổi định dạng. Cần kế hoạch schema migration/phiên bản cột mới, backfill và tương thích đọc ghi.
+Because `@Tuple` maps a **tuple column's value**, whereas `@Table` maps an entity/row to a CQL table. A tuple class is not a standalone table.
 </details>
 
-**Câu 6.** Một repository ánh xạ tuple tọa độ đúng nhưng truy vấn “tìm mọi điểm trong bán kính 2 km” rất chậm. Annotation nào cần thêm?
+**Question 5.** If you want to add an `altitude` element to a tuple already storing two values, is adding `@Element(2)` in Java enough?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không có annotation tuple nào tự tạo đường truy vấn địa lý. Cần thiết kế partition/index/dịch vụ truy vấn theo yêu cầu, không dựa vào `@Tuple` hoặc quét `ALLOW FILTERING` để tìm trên toàn bộ cluster.
+No. The CQL type must match, and stored legacy data does not automatically change format. You need a schema migration/new column version, backfill, and read/write compatibility plan.
 </details>
 
-## 16. Ghi nhớ khi dùng Spring Data Cassandra
+**Question 6.** A repository maps coordinate tuples accurately, yet "find all points within a 2 km radius" is very slow. Which annotation should be added?
 
-- **Tuple CQL** là một dãy **có kiểu và có thứ tự cố định**, ví dụ `tuple<double, double>`; các phần tử không có tên trong schema.
-- **`@Tuple`** đánh dấu Java value object; **`@Element(index)`** ánh xạ từng field vào **ordinal từ 0, duy nhất và liên tiếp**.
-- **`@Table` và `@Column`** xác định bảng/cột của entity; **`@Tuple` không tạo bảng riêng** và không thay đổi partition key.
-- Tuple luôn có **ngữ nghĩa frozen**: muốn sửa một thành phần phải ghi lại **toàn bộ tuple**, cần lưu ý concurrency.
-- Kiểm tra **null, kiểu dữ liệu và thứ tự**; hai vị trí cùng kiểu có thể bị đảo mà không gây lỗi serialization.
-- **Mapped tuple** giúp dùng thuộc tính Java có tên; **`TupleValue`** phù hợp khi thao tác trực tiếp qua Java Driver.
-- Khi cần thay đổi schema hoặc truy vấn theo phần tử, hãy cân nhắc **UDT, các cột riêng hoặc bảng theo truy vấn** thay vì cố kéo dài một tuple vốn nên nhỏ và ổn định.
-- Dù dùng repository, `CassandraTemplate` hay CQL trực tiếp, vẫn phải thiết kế **partition key, consistency, paging và hiệu năng** theo mô hình phân tán của Cassandra.
+<details>
+<summary>Suggested Answer</summary>
 
-### Tài liệu tham khảo
+No tuple annotation automatically creates a geospatial access path. You must design partitions, indexes, or a dedicated query service for that requirement rather than relying on `@Tuple` or cluster-wide `ALLOW FILTERING` scans.
+</details>
+
+## 16. Key Takeaways for Spring Data Cassandra
+
+- A **CQL tuple** is a **typed, fixed-order** sequence, e.g., `tuple<double, double>`; elements have no names in the schema.
+- **`@Tuple`** marks the Java value object; **`@Element(index)`** maps each field to a **unique, contiguous 0-based ordinal**.
+- **`@Table` and `@Column`** specify the entity's table and columns; **`@Tuple` does not create a separate table** and does not alter the partition key.
+- Tuples always carry **frozen semantics**: updating one component requires rewriting the **entire tuple**, so account for concurrency.
+- Validate **nulls, types, and ordering**; two positions of the same type can be swapped without raising a serialization error.
+- **Mapped tuples** provide named Java properties; **`TupleValue`** suits direct Java Driver access.
+- When schema evolution or per-element queries are needed, consider **UDTs, separate columns, or query-driven tables** instead of stretching a tuple meant to stay small and stable.
+- Whether using repositories, `CassandraTemplate`, or raw CQL, always design **partition keys, consistency, paging, and performance** for Cassandra's distributed model.
+
+### References
 
 - [Spring Data Cassandra – Object Mapping: Mapped Tuple](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html)
-- [Spring Data Cassandra – API `@Tuple`](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/Tuple.html)
-- [Spring Data Cassandra – API `@Element`](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/Element.html)
+- [Spring Data Cassandra – `@Tuple` API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/Tuple.html)
+- [Spring Data Cassandra – `@Element` API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/Element.html)
 - [Spring Data Cassandra – CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html)
 - [Apache Cassandra – CQL Data Types: Tuples](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/types.html)

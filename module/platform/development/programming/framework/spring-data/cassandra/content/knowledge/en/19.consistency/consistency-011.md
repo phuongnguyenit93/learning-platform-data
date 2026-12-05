@@ -1,111 +1,111 @@
-# Giới hạn của việc suy ra tính tuần tự chỉ từ phép tính quorum
+# Limits of Inferring Ordering Solely from Quorum Math
 
-## Mục tiêu học tập
+## Learning objectives
 
-Khi làm việc với **Spring Data Cassandra**, chúng ta thường gặp công thức:
+When working with **Spring Data Cassandra**, we often encounter the formula:
 
 \[
 R + W > N
 \]
 
-Trong đó `N` là **replication factor** (số bản sao của dữ liệu trong phạm vi đang xét), `R` là số replica cần phản hồi cho lần đọc, còn `W` là số replica cần xác nhận cho lần ghi. Nếu `N = 3`, chọn `R = 2` và `W = 2` thì mọi tập hợp hai replica trong cùng nhóm ba replica đều giao nhau.
+Here `N` is the **replication factor** (the number of data copies within the scope under consideration), `R` is the number of replicas required to respond for a read, and `W` is the number of replicas required to acknowledge a write. If `N = 3`, choosing `R = 2` and `W = 2` means every subset of two replicas out of the same three replicas intersects.
 
-Đó là một quan sát toán học hữu ích. Nhưng **một tập hợp replica giao nhau không tự chứng minh ứng dụng có một lịch sử thao tác tuần tự đúng với mọi yêu cầu nghiệp vụ**. Để nói về tính tuần tự hoặc tuyến tính hóa, ta còn phải xem **cách xử lý ghi đồng thời, timestamp, phạm vi dữ liệu, read-modify-write, datacenter, retry và cơ chế điều kiện**.
+That is a useful mathematical observation. However, **intersecting replica sets do not by themselves prove an application has a sequential operation history satisfying every business requirement**. To speak of sequential ordering or linearizability, we must also examine **concurrent writes, timestamps, data scope, read-modify-write, datacenters, retries, and conditional mechanisms**.
 
-Bài học thuộc chương **Tính nhất quán** của module `SPRING_DATA_CASSANDRA`. Mục tiêu là giúp bạn dùng repository, `CassandraTemplate`, `CqlTemplate` hoặc `CqlSession` mà không lầm tưởng việc chọn `QUORUM` hoặc `LOCAL_QUORUM` có thể thay thế một giao thức đồng bộ truy cập dữ liệu.
+This lesson belongs to the **Consistency** chapter of the `SPRING_DATA_CASSANDRA` module. Its goal is to help you use repositories, `CassandraTemplate`, `CqlTemplate`, or `CqlSession` without mistakenly assuming that picking `QUORUM` or `LOCAL_QUORUM` can replace a data-access synchronization protocol.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Tính quorum cho replication factor cụ thể và chứng minh điều kiện giao nhau.
-- Phân biệt **quorum intersection**, **sequential consistency**, **linearizability** và **serializability**.
-- Giải thích vai trò của **last-write-wins theo timestamp**, kể cả khi request ghi đến sau đã nhận xác nhận quorum.
-- Nhận diện race condition kiểu **read-modify-write** mà quorum không giải quyết.
-- Phân tích sự khác nhau giữa `QUORUM` và `LOCAL_QUORUM` khi ứng dụng chạy nhiều datacenter.
-- Sử dụng đúng **lightweight transactions (LWT)** và điều kiện `IF` khi cần cơ chế compare-and-set trên một partition.
-- Thiết kế retry, đọc/ghi qua Spring Data và kiểm thử đồng thời dựa trên một **hợp đồng nhất quán rõ ràng**, thay vì dựa vào tên consistency level.
+- Compute quorum for a given replication factor and prove the overlap condition.
+- Distinguish **quorum intersection**, **sequential consistency**, **linearizability**, and **serializability**.
+- Explain the role of **timestamp-based last-write-wins**, even when a later write request received quorum acknowledgment.
+- Recognize **read-modify-write** race conditions that quorum does not solve.
+- Analyze differences between `QUORUM` and `LOCAL_QUORUM` when an application runs across multiple datacenters.
+- Properly use **lightweight transactions (LWT)** and `IF` conditions when compare-and-set on a partition is required.
+- Design retries, reads/writes through Spring Data, and concurrency tests based on an **explicit consistency contract**, rather than relying on a consistency level name.
 
-## 1. Các khái niệm dễ bị đánh đồng
+## 1. Concepts often conflated
 
-Trước khi bàn về quorum, cần phân biệt một số thuộc tính nhất quán.
+Before discussing quorum, distinguish several consistency properties.
 
-| Khái niệm | Nội dung chính | Điều không được suy ra |
+| Concept | Core meaning | What must not be inferred |
 | --- | --- | --- |
-| **Quorum intersection** | Hai tập replica đáp ứng ngưỡng đọc/ghi có ít nhất một replica chung. | Không có nghĩa các thao tác đã được sắp thành một lịch sử logic duy nhất. |
-| **Sequential consistency** (*nhất quán tuần tự*) | Kết quả tương đương một thứ tự tuần tự của các thao tác, vẫn giữ thứ tự chương trình của từng client. | Không nhất thiết giữ thứ tự thời gian thực giữa các client khác nhau. |
-| **Linearizability** (*tính tuyến tính hóa*) | Mỗi thao tác dường như xảy ra tức thời ở một điểm giữa lúc bắt đầu và lúc trả kết quả; thứ tự thời gian thực được tôn trọng. | Không tự tạo một giao dịch nguyên tử qua nhiều đối tượng/partition. |
-| **Serializability** (*khả tuần tự hóa*) | Kết quả các transaction tương đương một thứ tự transaction tuần tự nào đó. | Không đồng nghĩa mọi database operation đơn lẻ được tuyến tính hóa theo thời gian thực. |
-| **Last-write-wins (LWW)** | Trong xung đột giá trị, Cassandra so sánh timestamp và quy tắc giải quyết xung đột của dữ liệu. | Timestamp lớn hơn không nhất thiết là request được người dùng gửi sau về thời gian thực. |
+| **Quorum intersection** | The read-answering and write-acknowledging replica sets share at least one replica. | Does not mean operations are ordered into a single logical history. |
+| **Sequential consistency** | Outcomes match some sequential order of operations preserving each client's program order. | Does not necessarily preserve real-time order across different clients. |
+| **Linearizability** | Each operation appears to take effect atomically at a point between invocation and response; real-time order is respected. | Does not automatically create an atomic transaction across multiple objects/partitions. |
+| **Serializability** | Transaction outcomes match some serial execution order of transactions. | Does not mean every individual database operation is linearizable in real time. |
+| **Last-write-wins (LWW)** | On value conflicts, Cassandra compares timestamps and data conflict-resolution rules. | A larger timestamp is not necessarily the request sent later by wall-clock time. |
 
-Từ “tính tuần tự” trong thảo luận nhóm đôi khi được dùng chung để chỉ nhiều tính chất trên. Khi thiết kế hệ thống, **hãy gọi tên chính xác tính chất cần bảo đảm**: một lịch sử nhất quán theo thứ tự client, tính tuyến tính hóa của thao tác trên một khóa, hay một giao dịch bao trùm nhiều hàng.
+The phrase "ordering" (or sequentiality) in team discussions is sometimes used loosely for several of the properties above. When designing systems, **name the exact property that must hold**: a consistent history in client order, linearizability on a single key, or a transaction spanning multiple rows.
 
-### Ví dụ về thứ tự thời gian thực
+### Real-time ordering example
 
-Giả sử thao tác A hoàn thành và trả thành công **trước khi** client bắt đầu thao tác B:
+Suppose operation A completes and returns success **before** a client starts operation B:
 
 ```text
-Thời gian thực ───────────────────────────────────────────>
+Real time ─────────────────────────────────────────────────>
 
-Client A:   [ write(status = "PAID") ]-- trả thành công
+Client A:   [ write(status = "PAID") ]-- returns success
 
 Client B:                                      [ write(status = "SHIPPED") ]
-                                              ^ bắt đầu sau khi A hoàn tất
+                                              ^ starts after A finished
 ```
 
-Nếu API hứa **linearizability** cho register `status`, B là thao tác ghi đến sau về thời gian thực và lịch sử phải tôn trọng điều đó. Chỉ có một replica thuộc giao của các quorum không tự tạo ra quy tắc thứ tự ấy.
+If the API promises **linearizability** for the `status` register, B is the later write in real time and history must respect that. Merely having a replica in the intersection of quorums does not by itself enforce that ordering rule.
 
-## 2. Quorum trong Cassandra: một phép tính tập hợp
+## 2. Quorum in Cassandra: a set calculation
 
-Giả sử mỗi partition có `N = 3` replica:
+Suppose each partition has `N = 3` replicas:
 
 ```text
-Replica của partition P:
+Replicas of partition P:
   { A, B, C }
 
 Write quorum W = 2:
-  { A, B } xác nhận lần ghi
+  { A, B } acknowledge the write
 
 Read quorum R = 2:
-  { B, C } phản hồi lần đọc
+  { B, C } respond to the read
 
-Giao nhau:
+Intersection:
   { A, B } ∩ { B, C } = { B }
 ```
 
-Vì `W + R = 4 > 3`, **mọi tập con hai replica** lấy từ tập ba replica đều có ít nhất một phần tử chung.
+Since `W + R = 4 > 3`, **any two-replica subsets** drawn from the three-replica set share at least one common element.
 
-Tổng quát, với các tập `Wset` và `Rset` thuộc cùng tập `N` replica:
+More generally, for sets `Wset` and `Rset` drawn from the same `N` replicas:
 
 \[
 |Wset \cap Rset| \geq R + W - N
 \]
 
-Do đó, nếu `R + W > N`, vế phải lớn hơn 0 và giao không rỗng.
+Therefore, if `R + W > N`, the right-hand side is greater than 0 and the intersection is non-empty.
 
-### Vì sao giao nhau hữu ích?
+### Why is intersection useful?
 
-Nếu một giá trị mới đã được ghi và được xác nhận trên quorum, một lần đọc quorum sau đó trong **cùng phạm vi replica** có cơ hội quan sát ít nhất một bản sao đã nhận ghi đó. Cassandra có thể so sánh các phản hồi để chọn phiên bản dữ liệu theo ngữ nghĩa của hệ thống.
+If a new value was written and acknowledged by a quorum, a subsequent quorum read within the **same replica scope** has the opportunity to observe at least one copy that received that write. Cassandra can compare responses to pick the data version per system semantics.
 
-Trong tình huống một khóa, không có cạnh tranh phức tạp, timestamp được quản lý đúng và các replica tham gia tuân thủ những giả định cần thiết, quorum đọc/ghi có thể cho mức quan sát mạnh và hữu ích. Đây là lý do `QUORUM` và `LOCAL_QUORUM` được dùng trong nhiều workload.
+In single-key scenarios without complex contention, with properly managed timestamps, and when participating replicas satisfy the required assumptions, quorum reads/writes can provide strong and useful visibility. That is why `QUORUM` and `LOCAL_QUORUM` are used in many workloads.
 
-Tuy nhiên, **chứng minh tập hợp giao nhau là điều kiện về vị trí bản sao**, chưa phải chứng minh về **thứ tự thao tác ứng dụng**.
+However, **proving set intersection is a condition on replica placement**, not a proof of **application operation ordering**.
 
-### Bảng tính một số mức consistency
+### Calculation table for several consistency levels
 
-Với `RF = 3` trong một datacenter:
+With `RF = 3` in a single datacenter:
 
-| CL ghi | Ngưỡng W | CL đọc | Ngưỡng R | R + W > 3? |
+| Write CL | W threshold | Read CL | R threshold | R + W > 3? |
 | --- | ---: | --- | ---: | --- |
-| `ONE` | 1 | `ONE` | 1 | Không, 2 ≤ 3. |
-| `ONE` | 1 | `QUORUM` | 2 | Không, 3 ≤ 3. |
-| `QUORUM` | 2 | `QUORUM` | 2 | Có, 4 > 3. |
-| `ALL` | 3 | `ONE` | 1 | Có, 4 > 3. |
-| `ALL` | 3 | `QUORUM` | 2 | Có, 5 > 3. |
+| `ONE` | 1 | `ONE` | 1 | No, 2 ≤ 3. |
+| `ONE` | 1 | `QUORUM` | 2 | No, 3 ≤ 3. |
+| `QUORUM` | 2 | `QUORUM` | 2 | Yes, 4 > 3. |
+| `ALL` | 3 | `ONE` | 1 | Yes, 4 > 3. |
+| `ALL` | 3 | `QUORUM` | 2 | Yes, 5 > 3. |
 
-Điều kiện `R + W > N` là **quy tắc đếm ngưỡng trên một tập replica cố định**. Không thể bỏ qua topology, consistency level đặc biệt, các replica đang chuyển trạng thái và khác biệt local/global rồi thay trực tiếp mọi giá trị vào công thức.
+The `R + W > N` condition is a **threshold counting rule on a fixed replica set**. You cannot ignore topology, special consistency levels, transitioning replicas, and local/global differences and plug values blindly into the formula.
 
-## 3. Từ giao nhau đến lịch sử tuần tự: bước suy luận còn thiếu
+## 3. From intersection to sequential history: the missing reasoning step
 
-Hình dung một **register** có khóa `item_id` và một trường trạng thái:
+Imagine a **register** keyed by `item_id` with one status field:
 
 ```sql
 CREATE TABLE item_status_by_id (
@@ -114,61 +114,61 @@ CREATE TABLE item_status_by_id (
 );
 ```
 
-Giả sử `RF = 3`, mọi write/read đều đặt `QUORUM`. Một phép đọc sau khi một phép ghi hoàn thành có thể lấy phản hồi từ quorum giao với quorum đã ghi. Nhưng để kết luận “đây là register linearizable”, còn cần chứng minh:
+Suppose `RF = 3`, and all writes/reads use `QUORUM`. A read after a completed write gets responses from a quorum intersecting the write quorum. Yet to conclude "this is a linearizable register," you must still prove:
 
-1. **Phép ghi nào được coi là mới hơn?** Hệ thống có sử dụng thứ tự thời gian thực giữa các thao tác thành công không?
-2. **Khi hai client ghi đồng thời thì sao?** Có một cơ chế điều phối/đồng thuận cho thứ tự đó không?
-3. **Timestamp được cấp thế nào?** Nó có thể khác giữa client hoặc coordinator không?
-4. **Phép đọc xử lý các phiên bản cạnh tranh thế nào?** Chọn phiên bản nào khi có nhiều timestamp?
-5. **Thành công/timeout có nghĩa gì?** Một request chưa có response vẫn có thể đã ảnh hưởng một số replica.
-6. **Phạm vi cam kết là gì?** Một cell, một row, một partition hay nhiều partition?
-7. **Các read/write có dùng cùng phạm vi datacenter/replica không?**
+1. **Which write counts as newer?** Does the system use real-time ordering across completed operations?
+2. **What when two clients write concurrently?** Is there a coordination/consensus mechanism deciding that order?
+3. **How are timestamps assigned?** Can they differ across clients or coordinators?
+4. **How do reads handle competing versions?** Which version wins when multiple timestamps exist?
+5. **What do success/timeout mean?** A request without a response may still have affected some replicas.
+6. **What is the scope of the guarantee?** One cell, one row, one partition, or multiple partitions?
+7. **Do reads and writes use the same datacenter/replica scope?**
 
-Không câu hỏi nào trong số đó được trả lời chỉ bằng bất đẳng thức `R + W > N`.
+None of those questions are answered by the inequality `R + W > N` alone.
 
-### Điểm nhấn
+### Highlight
 
-**Giao quorum có thể giúp tìm thấy một phiên bản đã được ghi, nhưng tự nó không xác định phiên bản nào phải là “mới nhất” theo hợp đồng nghiệp vụ.**
+**Quorum intersection can help find a written version, yet by itself does not define which version must be "newest" under the business contract.**
 
-Quorum hoạt động trong một hệ thống cụ thể, với quy tắc chọn giá trị, timestamp và xử lý lỗi cụ thể. Không thể xem quorum như một thuật toán đồng thuận hoàn chỉnh.
+Quorum operates inside a concrete system with specific value-selection rules, timestamps, and error handling. Never treat quorum as a complete consensus algorithm.
 
-## 4. Phản ví dụ quan trọng: timestamp và last-write-wins
+## 4. Crucial counterexample: timestamps and last-write-wins
 
-Trong Cassandra, ghi thông thường dùng timestamp để phân giải xung đột giữa các giá trị. Cột có timestamp lớn hơn thường thắng cột có timestamp nhỏ hơn, theo quy tắc LWW/tombstone và các chi tiết phân giải xung đột của Cassandra.
+In Cassandra, regular writes use timestamps to resolve conflicts across values. Columns with a larger timestamp typically beat columns with a smaller timestamp, under Cassandra's LWW/tombstone and conflict-resolution rules.
 
-Timestamp không nhất thiết trùng với thứ tự request hoàn thành trên đồng hồ của người dùng. Ứng dụng có thể cung cấp timestamp CQL tường minh, hoặc timestamp được tạo ở một client/coordinator có đồng hồ lệch.
+Timestamps do not necessarily match request completion order on a user's clock. An application can supply an explicit CQL timestamp, or timestamps may be generated on a client/coordinator with clock skew.
 
-### 4.1. Một lịch sử với hai phép ghi *không đồng thời*
+### 4.1. A history with two *non-concurrent* writes
 
-Ban đầu `status = 'NEW'`.
+Initially `status = 'NEW'`.
 
 ```text
-Thời gian thực ─────────────────────────────────────────────>
+Real time ─────────────────────────────────────────────────>
 
 A: UPDATE status='PAID',    timestamp=2_000_000
-   [========== QUORUM thành công ==========]
+   [========== QUORUM succeeded ==========]
 
 B:                                         UPDATE status='SHIPPED',
                                            timestamp=1_000_000
-                                           [=== QUORUM thành công ===]
+                                           [=== QUORUM succeeded ===]
 
 C:                                                              QUORUM READ
                                                                  -> 'PAID'
 ```
 
-Trong ví dụ này B bắt đầu **sau khi A đã hoàn tất**, nhưng B mang timestamp **nhỏ hơn** timestamp của A. Cassandra có thể nhận thao tác B ở mức quorum, trong khi quy tắc LWW vẫn chọn giá trị A khi đọc.
+In this example B starts **after A already completed**, yet B carries a **smaller** timestamp than A. Cassandra can accept B at quorum while LWW rules still select A's value on read.
 
-Lệnh CQL minh họa việc cấp timestamp:
+Illustrative CQL statements supplying timestamps:
 
 ```sql
--- Một UUID đã có trong bảng, ví dụ phục vụ thí nghiệm.
+-- An existing UUID in the table, used as an experiment example.
 UPDATE item_status_by_id
 USING TIMESTAMP 2000000
 SET status = 'PAID'
 WHERE item_id = 11111111-1111-4111-8111-111111111111;
 
--- Được gửi sau khi thao tác trên trả thành công,
--- nhưng cố ý sử dụng timestamp nhỏ hơn:
+-- Sent after the operation above returned success,
+-- but intentionally using a smaller timestamp:
 UPDATE item_status_by_id
 USING TIMESTAMP 1000000
 SET status = 'SHIPPED'
@@ -179,31 +179,31 @@ FROM item_status_by_id
 WHERE item_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Hai câu `UPDATE` chỉ minh họa xung đột timestamp. Để tái hiện tình huống quorum, **consistency level phải được đặt ở công cụ gọi/driver**, không thể chỉ nhìn văn bản CQL rồi kết luận thao tác dùng `QUORUM`.
+The two `UPDATE` statements only illustrate timestamp conflict. To reproduce the quorum scenario, **consistency level must be set in the calling tool/driver**—you cannot read CQL text alone and conclude an operation used `QUORUM`.
 
-### 4.2. Vì sao ví dụ phá vỡ suy luận linearizability?
+### 4.2. Why does this example break linearizability reasoning?
 
-Nếu A đã hoàn tất trước khi B bắt đầu, một lịch sử tuyến tính hóa các phép ghi vào **một register có semantics ghi đè** phải đặt A trước B. Phép đọc C sau khi B hoàn tất phải nhận giá trị B nếu không có thao tác ghi khác.
+Since A completed before B began, a linearizable history of writes to **an overwrite register** must place A before B. Read C after B completed must return B if no other writes occurred.
 
-Nhưng ở lịch sử trên, C đọc lại A do timestamp A lớn hơn. Vì thế không thể suy ra tính tuyến tính hóa chỉ từ việc **cả ba request đều dùng quorum**.
+Yet in the history above, C reads A because A's timestamp is larger. Hence linearizability cannot be inferred simply because **all three requests used quorum**.
 
-Điểm sai không nằm ở công thức giao nhau: **quorum vẫn giao nhau**. Điểm sai là thay thế **thứ tự thời gian thực của thao tác** bằng **thứ tự timestamp** mà không chứng minh chúng luôn tương thích.
+The flaw is not in the overlap formula: **the quorums still intersected**. The flaw is substituting **timestamp order** for **real-time operation order** without proving they always agree.
 
-### 4.3. Ở production có thể có lệch timestamp như thế nào?
+### 4.3. How can timestamp skew happen in production?
 
-- Các client hoặc coordinator có đồng hồ hệ thống lệch nhau.
-- Ứng dụng chủ động gắn timestamp để replay/backfill dữ liệu.
-- Một bản ghi cũ được replay với timestamp lớn bất thường.
-- Các service triển khai quy tắc cấp timestamp không đồng nhất.
-- Retry hoặc request gửi trễ mang timestamp được tạo từ trước.
+- Clients or coordinators have skewed system clocks.
+- An application explicitly sets timestamps to replay or backfill data.
+- An older record is replayed with an unusually large timestamp.
+- Services implement inconsistent timestamp assignment rules.
+- Retries or delayed requests carry pre-generated timestamps.
 
-Java Driver có thể cung cấp cơ chế tạo timestamp nhằm giảm vấn đề ở phạm vi client, nhưng **một cơ chế monotonic trong một process không chứng minh timestamp tăng toàn cục giữa mọi client/datacenter**.
+The Java Driver can supply timestamp generators to mitigate issues within a client process, yet **a monotonic generator in one process does not prove timestamps increase globally across all clients and datacenters**.
 
-**Bài học:** khi cần tuân thủ thứ tự nghiệp vụ, không thể chỉ dựa vào đồng hồ/timestamp LWW cộng với quorum. Cần thiết kế điều kiện hoặc protocol phù hợp.
+**Lesson:** when business order must be respected, you cannot rely solely on LWW clocks/timestamps plus quorum. Design explicit conditions or an appropriate protocol.
 
-## 5. Hai phép ghi đồng thời: quorum không quyết định “ai thắng đúng nghiệp vụ”
+## 5. Two concurrent writes: quorum does not decide "who wins by business rules"
 
-Hai dịch vụ cùng cập nhật một trạng thái:
+Two services update the same state concurrently:
 
 ```text
 Service A                       Service B
@@ -214,27 +214,27 @@ Service A                       Service B
    +--- QUORUM ACK                  +--- QUORUM ACK
                    \                /
                     \              /
-                     Đọc trạng thái cuối
-                        theo LWW
+                     Read final state
+                        per LWW
 ```
 
-Nếu A và B diễn ra đồng thời, hợp đồng linearizability có thể chấp nhận một thứ tự nhất quán giữa hai thao tác, nhưng **quorum intersection không tự cung cấp quy tắc nghiệp vụ chọn thứ tự nào**. Cassandra giải quyết xung đột bằng timestamp và các quy tắc dữ liệu, không hỏi “quy trình xét duyệt nào được phép ghi sau”.
+If A and B happen concurrently, a linearizable contract may allow either consistent order between the two operations, yet **quorum intersection provides no business rule choosing which order**. Cassandra resolves conflicts via timestamps and data rules without asking "which approval workflow is allowed to write later."
 
-Điều đáng lo hơn là các trạng thái có thể mang **ràng buộc nghiệp vụ**: sau `APPROVED` không được tự chuyển sang `REJECTED` nếu chưa có bước hoàn tác. Một phép ghi `UPDATE` thông thường không tự kiểm tra máy trạng thái.
+More concerning, states often carry **business constraints**: after `APPROVED`, it must not silently flip to `REJECTED` without an undo step. An ordinary `UPDATE` write does not check a state machine.
 
-Quorum chỉ nói thao tác đã được đủ replica xác nhận theo consistency level, **không nói trạng thái mới là chuyển tiếp hợp lệ**.
+Quorum only states that enough replicas acknowledged per the consistency level; **it does not state that the new state is a valid transition**.
 
-### Dữ liệu nhiều cột và thay đổi trạng thái
+### Multiple columns and state changes
 
-Giả sử bảng có `status`, `approved_by`, `approved_at`. Ngay cả khi CQL ghi được nhiều cột trong một thao tác theo những bảo đảm atomicity tương ứng của Cassandra, **đừng suy ra các thay đổi trong hai thao tác nghiệp vụ khác nhau đã được xếp thành một lịch sử transaction toàn cục**.
+Suppose a table has `status`, `approved_by`, and `approved_at`. Even when CQL writes multiple columns in one operation under Cassandra's corresponding atomicity guarantees, **do not infer that changes from two distinct business operations were ordered into a global transaction history**.
 
-Nếu workflow cần so sánh trạng thái trước khi chuyển, hãy mô hình hóa điều kiện rõ ràng.
+If a workflow needs to compare state before transitioning, model the condition explicitly.
 
-## 6. Read-modify-write: lỗi lost update dù đọc/ghi đều QUORUM
+## 6. Read-modify-write: lost update bugs even when reads/writes are QUORUM
 
-Một lỗi phổ biến không đòi hỏi lệch đồng hồ.
+A common bug that does not even require clock skew.
 
-Giả sử một SKU còn **1 đơn vị hàng tồn** và hai đơn hàng muốn giữ hàng cùng lúc:
+Suppose a SKU has **1 unit of inventory left** and two orders try reserving stock simultaneously:
 
 ```sql
 CREATE TABLE stock_by_sku (
@@ -244,7 +244,7 @@ CREATE TABLE stock_by_sku (
 );
 ```
 
-Dữ liệu đầu:
+Initial data:
 
 ```text
 sku = 'SKU-001'
@@ -252,43 +252,43 @@ remaining = 1
 version = 7
 ```
 
-Hai service cùng thực hiện:
+Two services execute concurrently:
 
 ```text
-Thời điểm       Service A                       Service B
+Time            Service A                       Service B
 --------------------------------------------------------------------
 T1              QUORUM READ -> remaining=1
 T2                                              QUORUM READ -> remaining=1
-T3              Kiểm tra >0, quyết định giữ 1
-T4                                              Kiểm tra >0, quyết định giữ 1
+T3              Check >0, decide to hold 1
+T4                                              Check >0, decide to hold 1
 T5              QUORUM UPDATE remaining=0
 T6                                              QUORUM UPDATE remaining=0
-T7              Báo giữ hàng thành công          Báo giữ hàng thành công
+T7              Report hold succeeded           Report hold succeeded
 ```
 
-Cả hai service đều có thể nhận đủ xác nhận quorum, trạng thái lưu cuối vẫn là `remaining = 0`, nhưng **hai đơn hàng đã cùng được báo giữ thành công cho một đơn vị tồn kho**.
+Both services can receive full quorum acknowledgments, and the final stored state is `remaining = 0`, yet **both orders were told they successfully reserved the single remaining unit**.
 
-Đây là **check-then-act race**, còn gọi là lỗi *read-modify-write* hoặc một dạng *lost update* của quy trình nghiệp vụ.
+This is a **check-then-act race**, also known as a *read-modify-write* bug or a form of business-process *lost update*.
 
-### Vì sao R + W > N không cứu được?
+### Why can't R + W > N save you?
 
-Phép đọc của A và B đều hợp lệ và có thể cùng thấy giá trị `1`, bởi vì tại lúc đó chưa có cập nhật nào được commit. Phép tính giao quorum **không khóa hàng giữa phép đọc và phép ghi**; nó không buộc B phải kiểm tra lại dữ liệu ngay trước khi xác nhận giữ hàng.
+Both A's and B's reads are valid and can both observe `1`, because at that moment neither update had been committed. Quorum intersection **does not lock the row between the read and the write**; it does not force B to re-check the data immediately before confirming the reservation.
 
-Nâng `ONE` lên `QUORUM` làm thay đổi ngưỡng replica phản hồi, **không biến hai câu lệnh riêng thành một compare-and-set nguyên tử**.
+Raising `ONE` to `QUORUM` changes the replica response threshold; **it does not merge two separate statements into one atomic compare-and-set**.
 
-### Lưu ý về counter
+### Note on counters
 
-`counter` của Cassandra cung cấp ngữ nghĩa tăng/giảm khác với ghi số nguyên thường, nhưng không nên coi counter là giải pháp hoàn chỉnh cho bài toán tồn kho có điều kiện không âm hoặc giữ hàng một lần. Retry counter, ràng buộc nghiệp vụ và lỗi giữa nhiều hệ thống vẫn cần thiết kế riêng.
+Cassandra's `counter` offers increment/decrement semantics distinct from regular integer writes, yet counters should not be treated as a complete solution for non-negative inventory constraints or single-reservation holds. Counter retries, business constraints, and cross-system failures still need dedicated design.
 
-## 7. LWT: khi cần so sánh trạng thái rồi mới ghi
+## 7. LWT: when you must compare state before writing
 
-Đối với ràng buộc một hàng/partition, Cassandra cung cấp **lightweight transactions (LWT)** thông qua các câu lệnh có điều kiện, ví dụ `INSERT ... IF NOT EXISTS`, `UPDATE ... IF ...` hoặc `DELETE ... IF EXISTS` trong phạm vi được CQL hỗ trợ.
+For single-row/partition constraints, Cassandra provides **lightweight transactions (LWT)** via conditional statements such as `INSERT ... IF NOT EXISTS`, `UPDATE ... IF ...`, or `DELETE ... IF EXISTS` within CQL's supported scope.
 
-Các thao tác điều kiện sử dụng **Paxos/consensus** theo ngữ nghĩa của Cassandra, để quyết định thao tác có được áp dụng hay không.
+Conditional operations use **Paxos/consensus** per Cassandra semantics to decide whether the operation is applied.
 
-### 7.1. Compare-and-set theo version
+### 7.1. Compare-and-set by version
 
-Đối với bảng `stock_by_sku`, có thể dùng:
+For `stock_by_sku`, you can use:
 
 ```sql
 UPDATE stock_by_sku
@@ -298,23 +298,23 @@ WHERE sku = 'SKU-001'
 IF version = 7;
 ```
 
-Hai client cùng cố chuyển version `7 → 8`:
+Two clients both attempt transition `7 → 8`:
 
 ```text
-Ban đầu: remaining=1, version=7
+Initially: remaining=1, version=7
 
-Service A: IF version=7 -> áp dụng thành công
+Service A: IF version=7 -> applied successfully
            remaining=0, version=8
 
-Service B: IF version=7 -> không được áp dụng
-           vì version hiện tại không còn là 7
+Service B: IF version=7 -> not applied
+           because current version is no longer 7
 ```
 
-Phần kiểm tra `IF version = 7` cùng việc ghi các giá trị là một **conditional operation**. Với ngữ nghĩa LWT và phạm vi được hỗ trợ, chỉ một thao tác cạnh tranh có thể thắng điều kiện ban đầu.
+Checking `IF version = 7` together with writing the new values is one **conditional operation**. Under LWT semantics and supported scope, only one competing operation can win the initial condition.
 
-Khi nhận thất bại điều kiện, service B phải **đọc lại trạng thái và quyết định nghiệp vụ**: thông báo hết hàng, thử lại theo quy tắc có giới hạn, hay chọn một SKU khác. Không được coi `[applied]=false` là thành công chỉ vì request CQL không bị lỗi mạng.
+Upon receiving condition failure, Service B must **re-read state and make a business decision**: report out-of-stock, retry under bounded rules, or pick another SKU. Never treat `[applied]=false` as success simply because the CQL request suffered no network error.
 
-### 7.2. IF NOT EXISTS cho tạo bản ghi độc nhất
+### 7.2. IF NOT EXISTS for unique record creation
 
 ```sql
 INSERT INTO stock_by_sku (sku, remaining, version)
@@ -322,9 +322,9 @@ VALUES ('SKU-001', 1, 1)
 IF NOT EXISTS;
 ```
 
-Nếu hai tiến trình đồng thời muốn tạo cùng khóa, câu lệnh điều kiện giúp tránh việc cả hai tự tin đã tạo hàng mới. Tuy nhiên **khóa phải được thiết kế đúng phạm vi duy nhất**: nếu SKU chỉ duy nhất trong tenant thì primary key cũng phải thể hiện tenant.
+If two concurrent processes try creating the same key, the conditional statement prevents both from believing they created a brand-new row. However, **the key must match the uniqueness scope**: if SKU is unique only per tenant, the primary key must include tenant as well.
 
-### 7.3. IF EXISTS cho thao tác có điều kiện tồn tại
+### 7.3. IF EXISTS for existence-conditioned deletes
 
 ```sql
 DELETE FROM stock_by_sku
@@ -332,43 +332,43 @@ WHERE sku = 'SKU-001'
 IF EXISTS;
 ```
 
-Với lệnh này, kết quả điều kiện giúp phân biệt “đã áp dụng xóa” và “không áp dụng vì không có hàng”, tùy trạng thái được hệ thống quan sát. Nó không bảo đảm byte dữ liệu bị dọn khỏi mọi SSTable ngay sau khi xóa.
+With this statement, the conditional result distinguishes "delete applied" from "not applied because row was absent," based on observed state. It does not guarantee data bytes are purged from every SSTable right after deletion.
 
-## 8. SERIAL, LOCAL_SERIAL và consistency thường
+## 8. SERIAL, LOCAL_SERIAL, and regular consistency
 
-Với LWT, cần phân biệt **serial consistency level** của giai đoạn điều kiện/đồng thuận với **regular consistency level** của thao tác dữ liệu.
+With LWT, distinguish the **serial consistency level** of the conditional/consensus phase from the **regular consistency level** of the data operation.
 
-| Loại | Ví dụ | Chức năng |
+| Type | Examples | Function |
 | --- | --- | --- |
-| **Regular CL** | `ONE`, `LOCAL_QUORUM`, `QUORUM` | Mức xác nhận replica cho read/write theo quy tắc CQL. |
-| **Serial CL** | `SERIAL`, `LOCAL_SERIAL` | Phạm vi/điều kiện phối hợp của giao thức LWT. |
+| **Regular CL** | `ONE`, `LOCAL_QUORUM`, `QUORUM` | Replica acknowledgment threshold for reads/writes per CQL rules. |
+| **Serial CL** | `SERIAL`, `LOCAL_SERIAL` | Coordination scope/condition for the LWT protocol. |
 
-**`QUORUM` không phải tên khác của `SERIAL`.** Một lệnh `UPDATE ...` thông thường được gửi với `QUORUM` vẫn không phải thao tác CAS.
+**`QUORUM` is not another name for `SERIAL`.** A normal `UPDATE ...` sent with `QUORUM` is still not a CAS operation.
 
-### SERIAL và LOCAL_SERIAL khác nhau ở đâu?
+### How do SERIAL and LOCAL_SERIAL differ?
 
-- `SERIAL` áp dụng phạm vi serial consistency phù hợp với mô hình LWT toàn cụm theo semantics của Cassandra.
-- `LOCAL_SERIAL` giới hạn phạm vi điều phối serial consistency theo **datacenter cục bộ** trong những tình huống được hỗ trợ, có đánh đổi khác với phạm vi toàn cụm.
+- `SERIAL` applies cluster-wide serial consistency scope suited to global LWT per Cassandra semantics.
+- `LOCAL_SERIAL` confines serial consistency coordination to the **local datacenter** in supported situations, carrying different trade-offs than global scope.
 
-Trong triển khai nhiều datacenter, nếu hai khu vực cùng cạnh tranh trên một khóa, **không tự mặc định LOCAL_SERIAL ở hai DC sẽ tạo cùng bảo đảm điều phối toàn cục như SERIAL**. Cần xác định một chiến lược serial consistency nhất quán với topology và hợp đồng nghiệp vụ, không trộn tùy tiện các mức khi cần một điểm tuần tự hóa duy nhất.
+In multi-datacenter deployments, if two regions contend on the same key, **do not assume `LOCAL_SERIAL` in two DCs yields the same global coordination guarantee as `SERIAL`**. Define one serial consistency strategy matching topology and business contracts rather than mixing levels arbitrarily when a single serialization point is needed.
 
-### Không lạm dụng LWT
+### Do not overuse LWT
 
-LWT có chi phí phối hợp cao hơn ghi thông thường và có thể ảnh hưởng latency/throughput, đặc biệt khi có nhiều request tranh chấp cùng partition. Nó phù hợp khi **điều kiện nguyên tử thực sự cần thiết**.
+LWT has higher coordination cost than regular writes and can impact latency/throughput, especially when many requests contend on the same partition. Use it when **atomic conditions are genuinely needed**.
 
-Không chuyển mọi thao tác cập nhật log hoặc timestamp thành LWT chỉ vì muốn “nhất quán hơn”. Đầu tiên hãy xác định:
+Do not convert every log or timestamp update into an LWT just to "be more consistent." First ask:
 
-1. Quy tắc nghiệp vụ có cần phát hiện cạnh tranh không?
-2. Quy tắc ấy áp dụng trong cùng một partition/khóa không?
-3. Tất cả writer có dùng cùng protocol không?
-4. Chi phí latency và tranh chấp có chấp nhận được không?
-5. Nếu LWT thành công ở bảng này nhưng ghi bảng khác lỗi, sẽ xử lý thế nào?
+1. Does the business rule require detecting contention?
+2. Does that rule apply within a single partition/key?
+3. Do all writers use the same protocol?
+4. Are latency and contention costs acceptable?
+5. If LWT succeeds on this table while writing another table fails, how will that be handled?
 
-## 9. Java Driver: đặt regular CL và serial CL đúng vị trí
+## 9. Java Driver: putting regular CL and serial CL in the right places
 
-Spring Data Cassandra dựa trên Java Driver cho giao tiếp CQL. Khi cần một thao tác có điều kiện rõ ràng, có thể dùng `CqlSession` do Spring quản lý để chủ động câu lệnh và consistency levels.
+Spring Data Cassandra relies on the Java Driver for CQL communication. When an explicit conditional operation is needed, use the Spring-managed `CqlSession` to control the statement and consistency levels directly.
 
-Ví dụ Java Driver 4.x:
+Java Driver 4.x example:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -383,7 +383,7 @@ public final class StockCasGateway {
     private final PreparedStatement updateIfVersion;
 
     public StockCasGateway(CqlSession session) {
-        this.session = session; // Spring quản lý session/lifecycle.
+        this.session = session; // Spring manages session/lifecycle.
         this.updateIfVersion = session.prepare("""
             UPDATE stock_by_sku
             SET remaining = ?, version = ?
@@ -414,31 +414,31 @@ public final class StockCasGateway {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Prepared CQL có `IF version = ?` nên đây là **LWT**, không phải cập nhật thường.
-- `setConsistencyLevel(...)` đặt regular CL.
-- `setSerialConsistencyLevel(...)` đặt serial CL cho thao tác điều kiện.
-- `result.wasApplied()` cho biết điều kiện có được áp dụng hay không.
-- Tạo `PreparedStatement` một lần cho gateway; mỗi lời gọi tạo `BoundStatement` với tham số riêng.
-- `CqlSession` được inject, **không tự đóng sau mỗi request**.
+- The prepared CQL includes `IF version = ?`, making it an **LWT**, not a regular update.
+- `setConsistencyLevel(...)` sets regular CL.
+- `setSerialConsistencyLevel(...)` sets serial CL for the conditional operation.
+- `result.wasApplied()` indicates whether the condition was applied.
+- Prepare `PreparedStatement` once for the gateway; each call creates a `BoundStatement` with its own arguments.
+- `CqlSession` is injected and **never closed after each request**.
 
-Đây là ví dụ đặt `LOCAL_QUORUM + LOCAL_SERIAL` cho workload có chiến lược điều phối **trong phạm vi datacenter phù hợp**. Nó **không phải cấu hình khuyến nghị cho mọi ứng dụng đa DC**. Với yêu cầu điều phối toàn cụm, cần đánh giá `SERIAL`, regular CL tương ứng, topology và phiên bản Cassandra đang dùng.
+This example sets `LOCAL_QUORUM + LOCAL_SERIAL` for a workload with a coordination strategy **within an appropriate datacenter scope**. It is **not a blanket recommendation for every multi-DC application**. For cluster-wide coordination, evaluate `SERIAL`, matching regular CL, topology, and your Cassandra version.
 
-### Chỉ bảo đảm một phần của nghiệp vụ
+### Protects only part of the business process
 
-`tryUpdate(...)` trả `true` không nói:
+`tryUpdate(...)` returning `true` does not say:
 
-- Một đơn hàng ở bảng khác đã được ghi thành công.
-- Thanh toán đã hoàn tất.
-- Reservation đã được xác nhận ở dịch vụ bên ngoài.
-- Không có một writer khác cố tình ghi `remaining` bằng câu lệnh **không điều kiện**.
+- An order in another table was successfully written.
+- Payment completed.
+- A reservation was confirmed in an external service.
+- No other writer deliberately overwrote `remaining` using an **unconditional** statement.
 
-Nếu nghiệp vụ giữ hàng trải nhiều bảng/hệ thống, cần mô hình trạng thái, idempotency key, đối soát hoặc quy trình bù trừ phù hợp.
+If stock reservation spans multiple tables or systems, design state models, idempotency keys, reconciliation, or compensation workflows accordingly.
 
-## 10. Spring Data Repository và CassandraTemplate: CL không làm thay đổi semantics
+## 10. Spring Data Repository and CassandraTemplate: CL does not alter semantics
 
-Repository thông dụng:
+Typical repository:
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -448,7 +448,7 @@ public interface StockRepository
 }
 ```
 
-với entity:
+with entity:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -466,11 +466,11 @@ public class Stock {
     @Column("version")
     private Long version;
 
-    // Constructor, getters/setters theo quy ước dự án.
+    // Constructor, getters/setters per project conventions.
 }
 ```
 
-Gọi:
+Calling:
 
 ```java
 Stock stock = repository.findById("SKU-001").orElseThrow();
@@ -478,129 +478,129 @@ stock.setRemaining(stock.getRemaining() - 1);
 repository.save(stock);
 ```
 
-là mẫu **đọc rồi ghi**. Nếu không có cơ chế điều kiện đi kèm, việc chọn regular CL `QUORUM` vẫn không biến ba dòng trên thành CAS nguyên tử; hai service có thể cùng đọc một version và đưa ra cùng quyết định.
+is a **read-then-write** pattern. Without an accompanying conditional mechanism, picking regular CL `QUORUM` still does not turn those three lines into an atomic CAS; two services can read the exact same version and make the exact same decision.
 
-Đoạn mã là minh họa logic, giả định đã bổ sung getters/setters và inject repository. Đừng copy vào một luồng đặt hàng production mà không có bảo vệ cạnh tranh.
+This snippet illustrates logic and assumes getters/setters and repository injection exist. Never copy it into a production order flow without concurrency protection.
 
-### Có thể dùng optimistic locking của Spring Data không?
+### Can you use Spring Data optimistic locking?
 
-Một số thế hệ Spring Data Cassandra có hỗ trợ mô hình version/optimistic locking và cơ chế ghi có điều kiện tùy API/phiên bản. Nhưng không nên suy luận rằng **mọi** trường `version` hay mọi `repository.save()` đều tự động trở thành Paxos/LWT chỉ vì property được đặt tên `version`.
+Some Spring Data Cassandra generations support version/optimistic-locking models and conditional write mechanisms depending on API/version. However, never assume that **every** `version` field or every `repository.save()` automatically becomes Paxos/LWT merely because a property is named `version`.
 
-Khi muốn dùng cơ chế đó:
+When intending to use that feature:
 
-1. Kiểm tra support và annotation/API theo phiên bản Spring Data Cassandra thực.
-2. Kiểm tra CQL thực sự có điều kiện `IF` hoặc đường CAS phù hợp.
-3. Kiểm tra cách báo lỗi khi version không khớp.
-4. Đảm bảo mọi writer quan trọng tuân theo cùng chính sách.
-5. Có integration test với hai thao tác cạnh tranh cùng một khóa.
+1. Verify support and annotations/APIs for your exact Spring Data Cassandra version.
+2. Verify the actual CQL includes `IF` conditions or the proper CAS path.
+3. Verify how version-mismatch errors are surfaced.
+4. Ensure all significant writers obey the same policy.
+5. Write an integration test with two concurrent operations on the same key.
 
-Nếu API tầng Spring Data chưa diễn đạt được ràng buộc cần thiết, **prepared CQL qua `CqlSession` hoặc `CqlTemplate` thích hợp** là lựa chọn rõ ràng hơn việc tự suy đoán semantics.
+If the Spring Data layer API cannot express the required constraint cleanly, **prepared CQL via `CqlSession` or appropriate `CqlTemplate`** is clearer than guessing semantics.
 
-## 11. LOCAL_QUORUM trong nhiều datacenter: phép giao có thể biến mất
+## 11. LOCAL_QUORUM across multiple datacenters: intersection can vanish
 
-Giả sử keyspace dùng `NetworkTopologyStrategy` và có hai datacenter:
+Suppose a keyspace uses `NetworkTopologyStrategy` with two datacenters:
 
 ```text
 Datacenter DC-A:  A1, A2, A3   (RF=3)
 Datacenter DC-B:  B1, B2, B3   (RF=3)
 ```
 
-Một ghi dùng `LOCAL_QUORUM` tại DC-A chỉ cần **2 trong 3 replica của DC-A** xác nhận theo quy tắc tương ứng.
+A `LOCAL_QUORUM` write in DC-A only requires **2 of 3 replicas in DC-A** to acknowledge per its rules.
 
-Một lần đọc dùng `LOCAL_QUORUM` tại DC-B chỉ cần **2 trong 3 replica của DC-B** phản hồi.
+A `LOCAL_QUORUM` read in DC-B only requires **2 of 3 replicas in DC-B** to respond.
 
 ```text
-Write quorum tại DC-A: { A1, A2 }
+Write quorum in DC-A: { A1, A2 }
 
-Read quorum tại DC-B:  { B1, B2 }
+Read quorum in DC-B:  { B1, B2 }
 
-Giao nhau:
+Intersection:
   { A1, A2 } ∩ { B1, B2 } = ∅
 ```
 
-**Ở đây không có giao replica giữa hai tập local quorum.** Nhân bản sang DC-B vẫn có thể đang diễn ra khi request ở DC-A đã trả thành công; một phép đọc sớm tại DC-B có thể quan sát dữ liệu cũ theo những điều kiện vận hành nhất định.
+**Here there is zero replica overlap between the two local quorum sets.** Replication to DC-B may still be in flight when the DC-A request already returned success; an early read in DC-B can observe stale data under certain operational conditions.
 
-### Sai lầm trong phép tính
+### Mistake in the math
 
-Không được tính:
+Never compute:
 
 ```text
 DC-A: RF=3, W_LOCAL_QUORUM=2
 DC-B: RF=3, R_LOCAL_QUORUM=2
 
-2 + 2 > 3  => suy ra giao nhau
+2 + 2 > 3  => infer intersection
 ```
 
-vì hai số `2` trên **không chọn replica từ cùng một tập ba replica**. Để áp dụng bất đẳng thức giao, phải xác định tập gốc và phạm vi quorum cho đúng.
+because those two `2`s **do not pick replicas from the same three-replica set**. To apply the intersection inequality, identify the underlying set and quorum scope accurately.
 
-### Dùng cùng datacenter thì sao?
+### What about within the same datacenter?
 
-Khi cả read và write dùng `LOCAL_QUORUM` trong **cùng DC** với RF=3, các tập local quorum hai phần tử trong DC đó có giao nhau. Đây là một lý do LOCAL_QUORUM hữu ích để giảm độ trễ xuyên DC.
+When both read and write use `LOCAL_QUORUM` in the **same DC** with RF=3, two-element local quorum sets in that DC do intersect. This is one reason `LOCAL_QUORUM` helps reduce cross-DC latency.
 
-Nhưng **giao local quorum vẫn không chứng minh linearizability** của những thao tác có timestamp cạnh tranh hoặc read-modify-write không có điều kiện.
+Still, **local quorum intersection does not prove linearizability** for operations with competing timestamps or unconditional read-modify-write.
 
-### Một số điểm cần xét khi đọc xuyên vùng
+### Key points when reading cross-region
 
-| Yêu cầu | Điều cần làm rõ |
+| Requirement | What must be clarified |
 | --- | --- |
-| Người dùng ghi ở DC-A, đọc ngay ở DC-A | Đánh giá regular CL cùng phạm vi, timestamp và dữ liệu cạnh tranh. |
-| Ghi ở DC-A, đọc tức thì ở DC-B | Không dùng phép tính local quorum của mỗi DC để chứng minh giao toàn cục. |
-| Yêu cầu thao tác điều kiện trên nhiều DC | Xác định serial consistency và chiến lược client routing toàn cụm. |
-| Cần độ trễ thấp tại từng vùng | Thừa nhận và thiết kế rõ mức chậm đồng bộ xuyên vùng nếu phù hợp. |
-| Chuyển vùng khi DC lỗi | Kiểm tra semantics sau failover, khả năng đọc stale và các ghi chưa hoàn tất. |
+| User writes in DC-A, reads immediately in DC-A | Evaluate regular CL within the same scope, timestamps, and competing data. |
+| Writes in DC-A, reads immediately in DC-B | Do not use per-DC local quorum math to prove global intersection. |
+| Requires conditional operations across multiple DCs | Define serial consistency and cluster-wide client routing strategy. |
+| Needs low latency per region | Acknowledge and explicitly design acceptable cross-region replication lag if suitable. |
+| Shifts region during DC outage | Inspect post-failover semantics, stale-read risk, and incomplete writes. |
 
-Consistency level **không thay thế** việc ghi rõ hợp đồng đọc-sau-ghi giữa các khu vực.
+Consistency level **does not replace** documenting a clear cross-region read-after-write contract.
 
-## 12. Ghi/đọc lỗi timeout: phản hồi không phải nhật ký tuần tự hoàn chỉnh
+## 12. Write/read timeout errors: responses are not a complete sequential log
 
-Một request có thể timeout vì client chưa nhận đủ phản hồi trong thời gian cho phép. Điều đó **không chứng minh Cassandra chưa xử lý request**.
+A request can time out because the client did not receive enough responses within the allowed window. That **does not prove Cassandra never processed the request**.
 
-Ví dụ:
+Example:
 
 ```text
 Client         Coordinator             Replicas
   |                |                      |
   |--- UPDATE ---->|                      |
-  |                |--- gửi tới A, B, C -->
-  |                |<--- A đã nhận -------|
-  |                |<--- B phản hồi chậm -|
+  |                |--- send to A, B, C -->|
+  |                |<--- A received -------|
+  |                |<--- B responds slowly-|
   |<-- TIMEOUT ----|                      |
   |                                       |
-  |   Không biết chắc trạng thái cuối chỉ từ timeout
+  |   Final state uncertain from timeout alone
 ```
 
-Sau timeout, có thể xảy ra các trạng thái khác nhau tùy loại thao tác, mức consistency, các replica đã nhận và những request khác.
+After a timeout, different states may exist depending on operation type, consistency level, which replicas received it, and other concurrent requests.
 
-### Nguy cơ retry mù quáng
+### Risk of blind retries
 
-Nếu client thử lại một phép `UPDATE status='PAID'` mà không có thao tác cạnh tranh và semantics cho phép, retry có thể tương đối dễ xử lý hơn. Nhưng nếu:
+If a client retries `UPDATE status='PAID'` with no competing operations and compatible semantics, retrying may be relatively straightforward. However, if:
 
-- Có một ghi `status='REFUNDED'` vừa xảy ra sau đó.
-- Client retry bằng timestamp mới cao hơn.
-- Tác vụ còn phát sự kiện, gửi email, trừ tiền hoặc cộng counter.
+- A `status='REFUNDED'` write just happened afterward.
+- The client retries with a newer, higher timestamp.
+- The task also emits events, sends emails, charges money, or increments counters.
 
-thì retry có thể ghi đè trạng thái hợp lệ mới hoặc gây tác dụng phụ lặp.
+then a retry can overwrite a valid newer state or trigger duplicate side effects.
 
-Quorum không cung cấp **exactly-once execution**. Khi thiết kế retry, cần tính đến **idempotency**, trạng thái nghiệp vụ, thứ tự thao tác và kết quả không xác định của timeout.
+Quorum does not provide **exactly-once execution**. When designing retries, account for **idempotency**, business state, operation ordering, and uncertain timeout outcomes.
 
-### LWT timeout cũng cần xử lý thận trọng
+### LWT timeouts also require careful handling
 
-Một LWT bị timeout không thể mặc định coi như điều kiện đã thất bại; quyết định có thể đã được áp dụng hoặc đang được hoàn tất. Với workflow quan trọng:
+A timed-out LWT cannot be assumed to have failed its condition; the decision may already have been applied or be finalizing. For critical workflows:
 
-1. Ghi lại operation ID/ý định ở mức nghiệp vụ nếu cần.
-2. Đọc/xác minh trạng thái với semantics phù hợp trước khi thử lại.
-3. Chỉ retry có điều kiện, cùng khóa và cùng chính sách.
-4. Không biến exception timeout thành xác nhận “chưa đặt hàng”.
+1. Record the business-level operation ID/intent if needed.
+2. Read/verify state with appropriate semantics before retrying.
+3. Retry only conditionally, with the same key and same policy.
+4. Never turn a timeout exception into confirmation of "no order placed."
 
-## 13. Read repair, anti-entropy và tombstone không thay thế consensus
+## 13. Read repair, anti-entropy, and tombstones do not replace consensus
 
-Cassandra có các cơ chế giúp replica dần hội tụ và xử lý khác biệt, chẳng hạn **read repair** theo khả năng phiên bản, **repair/anti-entropy**, hinted handoff và compaction.
+Cassandra has mechanisms to help replicas gradually converge and resolve differences, such as **read repair** depending on version capabilities, **anti-entropy repair**, hinted handoff, and compaction.
 
-Các cơ chế này quan trọng về mặt vận hành, nhưng **mục đích của chúng khác với sắp thứ tự tuyến tính hóa tất cả request ứng dụng**.
+These mechanisms are operationally vital, yet **their purpose differs from linearizing all application requests**.
 
 ### Read repair
 
-Khi read path phát hiện replica có dữ liệu khác nhau, Cassandra có thể sử dụng cơ chế đối soát/repair theo phiên bản và cấu hình. Điều đó có thể cải thiện sự hội tụ của bản sao, nhưng không làm một quá trình:
+When the read path detects replicas holding different data, Cassandra can use reconciliation/repair mechanisms per version and configuration. That improves replica convergence, yet does not turn a sequence like:
 
 ```text
 read remaining
@@ -608,25 +608,25 @@ if remaining > 0:
     write remaining - 1
 ```
 
-trở thành một thao tác CAS nguyên tử.
+into an atomic CAS operation.
 
-### Repair và dữ liệu bị xóa
+### Repair and deleted data
 
-Tombstone đánh dấu giá trị/hàng đã xóa để các replica không tự đưa dữ liệu cũ trở lại trong các điều kiện thích hợp. Quá trình repair/compaction và cấu hình `gc_grace_seconds` có ảnh hưởng tới an toàn xóa.
+Tombstones mark deleted values/rows so replicas do not resurrect old data under proper conditions. Repair/compaction processes and `gc_grace_seconds` affect deletion safety.
 
-**Không nên giảm `gc_grace_seconds` hoặc bỏ repair chỉ để cải thiện hiệu năng** khi chưa hiểu topology và quy trình vận hành. Những thay đổi đó có thể ảnh hưởng tới tính đúng đắn của dữ liệu đã xóa.
+**Do not lower `gc_grace_seconds` or skip repair just to boost performance** without understanding topology and operational workflows. Those changes can compromise correctness of deleted data.
 
 ### Hinted handoff
 
-Hinted handoff có thể giúp chuyển lại một số ghi cho replica tạm thời vắng mặt theo giới hạn cơ chế của Cassandra. Nó không phải một “transaction log toàn cục” có thể chứng minh mọi thao tác đã được tuần tự hóa hay ngay lập tức xuất hiện ở mọi DC.
+Hinted handoff can replay some missed writes to temporarily absent replicas within Cassandra's mechanism limits. It is not a "global transaction log" proving every operation was serialized or instantly applied across every DC.
 
-### Kết luận phần này
+### Section conclusion
 
-**Replica convergence** và **operation serialization** là hai mục tiêu khác nhau. Một hệ thống có thể dần hội tụ về một giá trị theo timestamp nhưng không đáp ứng yêu cầu “hai client không bao giờ cùng giữ thành công đơn vị tồn cuối cùng”.
+**Replica convergence** and **operation serialization** are two distinct goals. A system can converge toward a value by timestamp while still failing the requirement "two clients must never both reserve the last remaining unit."
 
-## 14. Tính đúng trên nhiều partition và nhiều bảng
+## 14. Correctness across multiple partitions and multiple tables
 
-Cassandra khuyến khích **thiết kế bảng theo truy vấn**. Một thực thể nghiệp vụ có thể có nhiều cách nhìn:
+Cassandra encourages **query-driven table design**. One business entity may have multiple views:
 
 ```sql
 CREATE TABLE orders_by_id (
@@ -644,104 +644,104 @@ CREATE TABLE orders_by_customer (
 );
 ```
 
-Một đơn hàng được ghi ở cả hai bảng phục vụ:
+An order is written to both tables to serve:
 
-- Đọc chi tiết theo `order_id`.
-- Liệt kê đơn theo `customer_id` và `placed_at`.
+- Reading details by `order_id`.
+- Listing orders by `customer_id` and `placed_at`.
 
-Giả sử service ghi hai bảng đều bằng `QUORUM`:
+Suppose the service writes to both tables at `QUORUM`:
 
 ```text
-1) INSERT orders_by_id            -> QUORUM thành công
-2) INSERT orders_by_customer      -> TIMEOUT hoặc lỗi
+1) INSERT orders_by_id            -> QUORUM succeeded
+2) INSERT orders_by_customer      -> TIMEOUT or error
 ```
 
-Mỗi thao tác có thể đã tuân thủ ngưỡng quorum của riêng nó, nhưng **hai bảng có thể không đồng bộ với nhau**.
+Each operation may have honored its own quorum threshold, yet **the two tables can be out of sync with each other**.
 
-### Vì sao R + W > N không đủ?
+### Why is R + W > N not enough?
 
-Bất đẳng thức được lập cho **một tập replica của một partition**; nó không nói rằng hai thao tác trên hai partition/bảng sẽ:
+The inequality applies to **one replica set of one partition**; it does not state that two operations on two partitions/tables will:
 
-- Commit cùng nhau.
-- Rollback cùng nhau.
-- Được mọi reader nhìn thấy như một transaction nguyên tử.
-- Giữ một invariant xuyên hai bảng.
+- Commit together.
+- Roll back together.
+- Be observed by all readers as an atomic transaction.
+- Maintain a cross-table invariant.
 
-CQL `BATCH` có những bảo đảm atomicity/ghi theo cơ chế Cassandra, nhưng **không nên đồng nhất với transaction ACID có isolation và rollback của RDBMS trên mọi partition**. Batch nhiều partition còn tạo chi phí điều phối và không phải mẹo tăng tốc ghi.
+CQL `BATCH` offers atomicity/write guarantees per Cassandra's mechanics, yet **must not be equated with RDBMS ACID transactions offering isolation and rollback across arbitrary partitions**. Multi-partition batches also incur coordinator overhead and are not a write-speedup trick.
 
-### Các hướng kiến trúc
+### Architectural directions
 
-Tùy nghiệp vụ:
+Depending on business needs:
 
-1. Xác định **bảng nguồn** của trạng thái chính.
-2. Dùng ID thao tác/idempotency key để việc thử lại không tạo tác dụng phụ lặp.
-3. Theo dõi những cách nhìn dữ liệu cần được cập nhật.
-4. Thiết kế retry/đối soát khi một bảng phụ chưa được ghi.
-5. Với workflow quan trọng, dùng trạng thái chuyển tiếp hoặc một kiến trúc điều phối phù hợp.
+1. Identify the **source-of-truth table** for primary state.
+2. Use operation IDs/idempotency keys so retries never create duplicate side effects.
+3. Track which data views must be updated.
+4. Design retries/reconciliation when a secondary table write is missed.
+5. For critical workflows, use transitional states or an appropriate orchestration architecture.
 
-Không hứa “mọi danh sách/chi tiết đơn luôn nhất quán đồng thời” chỉ vì hai repository được cấu hình `LOCAL_QUORUM`.
+Never promise "all order lists and details are always simultaneously consistent" just because two repositories are configured with `LOCAL_QUORUM`.
 
-## 15. Thế nào là một hợp đồng nhất quán có thể kiểm thử?
+## 15. What makes a testable consistency contract?
 
-Thay vì phát biểu:
+Instead of stating:
 
-> “Hệ thống dùng QUORUM nên dữ liệu luôn tuần tự.”
+> "The system uses QUORUM so data is always sequentially ordered."
 
-hãy mô tả **bất biến nghiệp vụ** và phạm vi cần được bảo vệ.
+describe the **business invariant** and the scope that must be protected.
 
-Ví dụ:
+Examples:
 
-| Bài toán | Hợp đồng có thể kiểm thử | Cơ chế cần cân nhắc |
+| Problem | Testable contract | Mechanisms to consider |
 | --- | --- | --- |
-| Đọc cấu hình sau ghi trong một DC | Sau write thành công, read trong cùng DC theo chính sách đã chọn quan sát dữ liệu hợp lệ khi không có ghi cạnh tranh. | `LOCAL_QUORUM` đọc/ghi, đồng bộ timestamp và kiểm thử. |
-| Không bán quá số lượng tồn | Hai request tranh chấp trên cùng SKU không cùng xác nhận giữ đơn vị cuối. | CAS/LWT hoặc một cơ chế điều phối tồn kho khác. |
-| Không tạo hai hàng cùng định danh nghiệp vụ | Hai yêu cầu create trùng khóa không cùng được báo tạo mới. | `IF NOT EXISTS` trên khóa được thiết kế đúng. |
-| Quy trình trạng thái có điều kiện | Chỉ `NEW → PAID` khi trạng thái hiện tại là `NEW`. | `UPDATE ... IF status='NEW'`, kiểm tra applied. |
-| Hiển thị đơn ngay sau khi ghi cả hai bảng | Chi tiết và danh sách không bị lệch quá mức đã cam kết. | Điều phối/đối soát, xử lý partial failure. |
-| Đọc ngay sau ghi xuyên DC | Trạng thái từ DC-A phải được thấy tại DC-B theo SLA cụ thể. | Xác định chính sách cross-DC; không suy từ hai local quorum rời nhau. |
+| Reading config after writing in one DC | After a successful write, reads in the same DC under the chosen policy see valid data when no competing writes exist. | `LOCAL_QUORUM` read/write, timestamp alignment, and testing. |
+| Never oversell inventory | Two competing requests on the same SKU never both confirm reserving the final unit. | CAS/LWT or another inventory coordination mechanism. |
+| Never create two rows with the same business ID | Two duplicate-key create requests never both report creating a new row. | `IF NOT EXISTS` on a properly designed key. |
+| Conditional state workflow | `NEW → PAID` only when current state is `NEW`. | `UPDATE ... IF status='NEW'`, inspect applied. |
+| Display order immediately after writing both tables | Details and lists do not diverge beyond committed bounds. | Orchestration/reconciliation, partial-failure handling. |
+| Immediate cross-DC read after write | State from DC-A must become visible in DC-B within a specific SLA. | Define cross-DC policy; do not infer from two disjoint local quorums. |
 
-### Những câu hỏi cần đặt trước khi chọn consistency
+### Questions to ask before picking consistency
 
-- “Thành công” nghĩa là có bao nhiêu replica xác nhận, hay một quyết định nghiệp vụ đã được thống nhất?
-- Phải bảo đảm nhất quán **trên một key**, một partition, nhiều partition hay nhiều dịch vụ?
-- Có **nhiều writer đồng thời** không?
-- Thứ tự nào phải được giữ: thứ tự trong một client hay thời gian thực giữa nhiều client?
-- Có thể chấp nhận dữ liệu chậm đồng bộ bao lâu ở datacenter khác?
-- Nếu timeout, client sẽ kiểm tra hay thử lại theo chính sách nào?
-- Có yêu cầu không lặp tác dụng phụ (đặt hàng, thanh toán, thông báo) không?
+- Does "success" mean how many replicas acknowledged, or that a business decision was agreed upon?
+- Must consistency hold **for one key**, one partition, multiple partitions, or multiple services?
+- Are there **multiple concurrent writers**?
+- Which order must be preserved: single-client order or real-time order across multiple clients?
+- How much cross-datacenter sync lag is acceptable?
+- On timeout, how will the client check state or retry under policy?
+- Must side effects (orders, payments, notifications) never execute twice?
 
-Những câu hỏi này tạo ra hợp đồng, từ đó mới chọn regular CL, serial CL, mô hình khóa và workflow.
+These questions define the contract, from which you then choose regular CL, serial CL, key modeling, and workflows.
 
-## 16. Consistency level và hiệu năng: cần đánh đổi có đo lường
+## 16. Consistency level and performance: measurable trade-offs
 
-Chọn mức xác nhận replica mạnh hơn thường ảnh hưởng **độ trễ và khả dụng**:
+Choosing stronger replica acknowledgment generally impacts **latency and availability**:
 
-- `ONE` có thể phản hồi sớm hơn trong những tình huống nhất định, nhưng không bảo đảm giao với một read quorum nhỏ khác.
-- `LOCAL_QUORUM` yêu cầu đa số replica của local DC phản hồi, cân bằng giữa quan sát trong vùng và chi phí.
-- `QUORUM` được tính theo phạm vi replica thích hợp; trong nhiều DC, cách chọn replica/phạm vi có thể khác yêu cầu local.
-- `ALL` cần tất cả replica thuộc phạm vi quy định phản hồi, có tác động đáng kể đến khả dụng nếu có node lỗi.
-- `SERIAL`/`LOCAL_SERIAL` cho LWT có thêm giai đoạn đồng thuận và chi phí tranh chấp.
+- `ONE` may respond earlier in certain situations, yet does not guarantee overlap with another small read quorum.
+- `LOCAL_QUORUM` requires a majority of replicas in the local DC to respond, balancing regional visibility and cost.
+- `QUORUM` is computed over the relevant replica scope; across multiple DCs, replica/scope selection can differ from local requirements.
+- `ALL` requires all replicas in scope to respond, heavily affecting availability if a node fails.
+- `SERIAL`/`LOCAL_SERIAL` for LWT adds consensus phases and contention costs.
 
-Không có một bảng mức CL duy nhất bảo đảm **vừa latency tối thiểu, vừa khả dụng tối đa, vừa transaction tuyến tính hóa trên toàn cụm**.
+No single CL table guarantees **minimum latency, maximum availability, and cluster-wide linearizable transactions all at once**.
 
-### Bảng thực nghiệm cần thu thập
+### Empirical metrics to collect
 
-| Chỉ số | Mục tiêu kiểm tra |
+| Metric | Measurement goal |
 | --- | --- |
-| p50/p95/p99 latency đọc và ghi | Ảnh hưởng của CL dưới tải thật. |
-| Timeout và unavailable errors | Khả dụng khi node/DC chậm hoặc mất kết nối. |
-| Tỷ lệ LWT applied=false | Mức tranh chấp nghiệp vụ. |
-| LWT latency | Chi phí CAS khi nhiều client cùng cập nhật một khóa. |
-| Retry và kết quả không xác định | Tần suất phải đối soát sau timeout. |
-| Read repair/repair backlog | Tình trạng hội tụ và bảo trì replica. |
-| Hot partition/tombstone | Nguyên nhân query chậm không nằm ở mức CL. |
-| Cross-DC observation lag | Mức trễ dữ liệu mà người dùng giữa các vùng thực sự thấy. |
+| p50/p95/p99 read and write latency | CL impact under real load. |
+| Timeout and unavailable errors | Availability when nodes/DCs lag or disconnect. |
+| LWT `applied=false` rate | Business contention level. |
+| LWT latency | CAS cost when many clients update one key. |
+| Retries and uncertain outcomes | Frequency of post-timeout reconciliation. |
+| Read repair / repair backlog | Replica convergence and maintenance health. |
+| Hot partitions / tombstones | Slow-query causes unrelated to CL level. |
+| Cross-DC observation lag | Actual data lag users see across regions. |
 
-**Không sửa partition nóng bằng cách chuyển mọi query thành QUORUM**, cũng không giải quyết lost update bằng cách tăng page size.
+**Do not fix a hot partition by switching all queries to QUORUM**, and do not solve lost updates by raising page size.
 
-## 17. Paging và tính nhất quán nhiều lần đọc
+## 17. Paging and multi-read consistency
 
-Giả sử một repository trả:
+Suppose a repository returns:
 
 ```java
 Slice<Event> first = repository.findDailyEvents(
@@ -749,9 +749,9 @@ Slice<Event> first = repository.findDailyEvents(
         CassandraPageRequest.first(20));
 ```
 
-Đoạn mã là ví dụ bối cảnh, giả định các class/repository đã được định nghĩa và Spring Data Cassandra phiên bản đang dùng hỗ trợ API đó.
+This snippet is a contextual example assuming the classes/repository are defined and the Spring Data Cassandra version supports that API.
 
-Client lấy slice thứ hai vài giây sau:
+The client fetches the second slice a few seconds later:
 
 ```java
 Slice<Event> next = repository.findDailyEvents(
@@ -759,95 +759,95 @@ Slice<Event> next = repository.findDailyEvents(
         first.nextPageable());
 ```
 
-Ngay cả khi mỗi lần đọc dùng `QUORUM` hoặc `LOCAL_QUORUM`:
+Even when each read uses `QUORUM` or `LOCAL_QUORUM`:
 
-- Một hàng có thể được ghi mới hoặc xóa giữa hai lần gọi.
-- TTL có thể hết hạn.
-- Paging state là trạng thái tiếp tục truy vấn, **không phải một transaction snapshot xuyên nhiều HTTP request**.
-- Dữ liệu từ partition/ngày khác không tự được ghép vào cùng cursor.
+- A row may be newly inserted or deleted between the two calls.
+- A TTL may expire.
+- Paging state is a query continuation token, **not a transactional snapshot across multiple HTTP requests**.
+- Data from another partition/day is not automatically merged into the same cursor.
 
-Nếu ứng dụng cần báo cáo “ảnh chụp dữ liệu tại đúng một thời điểm”, phải thiết kế cơ chế snapshot/điểm chốt riêng theo yêu cầu, không suy ra chỉ từ **quorum + paging**.
+If the application needs a "point-in-time data snapshot" report, design a dedicated snapshot/cutoff mechanism as required rather than inferring it from **quorum + paging**.
 
-Tương tự, consistency của các lần đọc độc lập không tạo một **giao dịch đọc nhiều bảng** có cùng thời điểm quan sát.
+Similarly, consistency of independent reads does not create a **multi-table read transaction** at a single observation instant.
 
-## 18. Một quy trình lựa chọn công cụ
+## 18. A tool-selection workflow
 
 ```mermaid
 flowchart TD
-    A["Nhu cầu nghiệp vụ"] --> B{"Có nhiều writer cạnh tranh<br/>trên cùng trạng thái?"}
-    B -- "Không / rủi ro chấp nhận" --> C["Thiết kế schema và regular CL<br/>theo SLA đọc/ghi"]
-    B -- "Có" --> D{"Cần điều kiện nguyên tử<br/>trên cùng partition?"}
-    D -- "Có" --> E["LWT / CAS với IF<br/>và serial consistency phù hợp"]
-    D -- "Nhiều partition / hệ thống" --> F["Điều phối nghiệp vụ,<br/>idempotency và đối soát"]
-    E --> G["Kiểm thử đồng thời + timeout"]
+    A["Business need"] --> B{"Multiple competing writers<br/>on the same state?"}
+    B -- "No / risk accepted" --> C["Design schema and regular CL<br/>per read/write SLA"]
+    B -- "Yes" --> D{"Need atomic condition<br/>on a single partition?"}
+    D -- "Yes" --> E["LWT / CAS with IF<br/>and proper serial consistency"]
+    D -- "Multiple partitions / systems" --> F["Business orchestration,<br/>idempotency, and reconciliation"]
+    E --> G["Test concurrency + timeouts"]
     F --> G
     C --> G
-    G --> H["Đo latency, lỗi, khả dụng<br/>và hành vi cross-DC"]
+    G --> H["Measure latency, errors, availability,<br/>and cross-DC behavior"]
 ```
 
-Hình minh họa không thay thế đánh giá chuyên môn của từng hệ thống, nhưng giúp phân biệt ba nhóm vấn đề:
+This diagram does not replace system-specific expert review, yet helps separate three problem classes:
 
-1. **Chọn ngưỡng replica trả lời** → regular consistency level.
-2. **Quyết định có áp dụng thay đổi có điều kiện hay không** → LWT/CAS với serial consistency.
-3. **Giữ invariant nhiều thao tác/bảng/hệ thống** → thiết kế workflow, idempotency, đối soát hoặc cơ chế transaction thích hợp khác.
+1. **Choosing replica response thresholds** → regular consistency level.
+2. **Deciding whether a conditional change applies** → LWT/CAS with serial consistency.
+3. **Preserving invariants across operations/tables/systems** → workflow design, idempotency, reconciliation, or another suitable transaction mechanism.
 
-## 19. Lỗi thường gặp và hướng chẩn đoán
+## 19. Common mistakes and diagnostic guidance
 
-| Triệu chứng | Kết luận sai thường gặp | Nguyên nhân/hướng kiểm tra đúng |
+| Symptom | Common wrong conclusion | Actual cause / check direction |
 | --- | --- | --- |
-| Write QUORUM thành công nhưng read sau thấy giá trị cũ | “Quorum bị hỏng.” | Kiểm tra timestamp/LWW, ghi cạnh tranh, topology, read CL và phạm vi DC. |
-| Hai đơn cùng giữ đơn vị hàng cuối | “Tăng lên ALL là hết.” | Đây là race read-modify-write; cần CAS hoặc cơ chế điều phối. |
-| LOCAL_QUORUM ở DC-B chưa thấy ghi từ DC-A | “2 + 2 > 3 nên phải thấy.” | Hai quorum thuộc **hai tập replica khác nhau**, giao có thể rỗng. |
-| LWT không được áp dụng | “Cassandra báo lỗi ghi.” | Kiểm tra `[applied]`/`wasApplied()`: xung đột điều kiện là một kết quả hợp lệ. |
-| LWT timeout | “Chắc chắn chưa áp dụng.” | Kết quả có thể chưa xác định ở client; cần xác minh/truy vấn lại. |
-| Ghi vào bảng A rồi bảng B lỗi | “Cùng QUORUM nên tự rollback.” | Hai thao tác trên hai bảng không tạo một transaction RDBMS. |
-| Đọc sau paging trả kết quả thay đổi | “QUORUM phải tạo snapshot.” | Paging state không là snapshot transaction; dữ liệu có thể biến động. |
-| Retry làm trạng thái bị ghi đè | “Mỗi lần QUORUM thành công là an toàn.” | Xem timestamp, thứ tự thời gian thực, idempotency và nghiệp vụ. |
-| Chỉ một node trả dữ liệu khác | “Tăng CL là đủ, khỏi repair.” | Kiểm tra replica divergence, read repair/repair và tombstone. |
-| LWT latency tăng đột biến | “Cứ thêm session mới.” | Kiểm tra contention trên partition, quorum/serial CL, topology và tải. |
+| QUORUM write succeeded yet later read sees old value | "Quorum is broken." | Check timestamps/LWW, concurrent writes, topology, read CL, and DC scope. |
+| Two orders both reserved the last stock unit | "Raising to ALL fixes it." | Read-modify-write race; requires CAS or coordination. |
+| `LOCAL_QUORUM` in DC-B hasn't seen write from DC-A | "`2 + 2 > 3` so it must be visible." | The two quorums belong to **two different replica sets**; intersection can be empty. |
+| LWT was not applied | "Cassandra threw a write error." | Check `[applied]`/`wasApplied()`: condition conflict is a valid outcome. |
+| LWT timed out | "Definitely was not applied." | Client-side outcome may be uncertain; re-verify/query state. |
+| Wrote table A then table B failed | "Both are QUORUM so it auto-rolled back." | Two operations on two tables do not form an RDBMS transaction. |
+| Reads across pages show shifting results | "QUORUM must create a snapshot." | Paging state is not a snapshot transaction; data can mutate. |
+| Retry overwrote newer state | "Each QUORUM call succeeded so it's safe." | Inspect timestamps, real-time order, idempotency, and business logic. |
+| Only one node returns different data | "Raising CL is enough, skip repair." | Check replica divergence, read repair/repair, and tombstones. |
+| LWT latency spikes suddenly | "Just add a new session." | Check partition contention, quorum/serial CL, topology, and load. |
 
-### Trình tự debug khuyến nghị
+### Recommended debugging sequence
 
-1. **Viết rõ invariant:** điều gì được coi là kết quả đúng của nghiệp vụ?
-2. **Ghi lại lịch sử request:** thời điểm bắt đầu/kết thúc, client, khóa, dữ liệu, status, timeout.
-3. **Xác nhận schema và partition key:** mọi thao tác đang nhắm tới cùng partition hay nhiều partition?
-4. **Xác nhận CL từng request:** regular CL nào? Có LWT và serial CL hay chỉ ghi thường?
-5. **Xác nhận timestamp và writer cạnh tranh:** có giá trị timestamp bất thường hay client ngoài quy trình?
-6. **Xác nhận topology/DC:** QUORUM hay LOCAL_QUORUM, replica thuộc phạm vi nào?
-7. **Kiểm tra kết quả CAS:** `wasApplied()`, version hiện tại và nhánh conflict của service.
-8. **Kiểm tra retry/timeout:** có request được gửi lặp hoặc tác dụng phụ đã xảy ra không?
-9. **Đo khả dụng/hiệu năng:** p95 latency, replica health, repair, tombstone và contention.
+1. **State the invariant clearly:** what counts as a valid business outcome?
+2. **Record request history:** start/end times, client, keys, payload, status, timeouts.
+3. **Verify schema and partition keys:** do all operations target one partition or multiple?
+4. **Verify CL of every request:** which regular CL? Is there LWT and serial CL, or only regular writes?
+5. **Verify timestamps and competing writers:** any anomalous timestamps or out-of-band clients?
+6. **Verify topology/DC:** `QUORUM` or `LOCAL_QUORUM`, and which replica scope?
+7. **Inspect CAS results:** `wasApplied()`, current version, and the service's conflict branch.
+8. **Inspect retries/timeouts:** were requests retried or did side effects already happen?
+9. **Measure availability/performance:** p95 latency, replica health, repair, tombstones, and contention.
 
-Nếu mục tiêu là chứng minh tính tuyến tính hóa, **đừng dùng một vài lần đọc-ghi tuần tự trong integration test làm bằng chứng duy nhất**; cần các lịch sử cạnh tranh và một mô hình kiểm tra phù hợp.
+If your goal is to prove linearizability, **do not use a handful of sequential read-write integration tests as sole evidence**; you need concurrent histories and a proper verification model.
 
-## 20. Bộ kiểm thử có chủ đích
+## 20. Purposeful test suite
 
-### 20.1. Thử nghiệm lệch timestamp
+### 20.1. Timestamp skew experiment
 
-Chuẩn bị một bản ghi trạng thái với hai thao tác `UPDATE ... USING TIMESTAMP ...` trên cùng khóa. Cho phép request thứ nhất hoàn tất trước khi gửi request thứ hai nhưng cấp timestamp nhỏ hơn cho request thứ hai.
+Prepare a status record with two `UPDATE ... USING TIMESTAMP ...` operations on the same key. Let the first request finish before sending the second, yet assign a smaller timestamp to the second request.
 
-Kỳ vọng:
+Expectation:
 
-- Hai thao tác đều có thể được xác nhận theo regular CL đã đặt.
-- Giá trị cuối có thể do timestamp lớn hơn quyết định.
-- Kiểm thử chỉ ra **quorum ACK không đồng nghĩa thứ tự thời gian thực của write thắng**.
+- Both operations can be acknowledged at the configured regular CL.
+- The final value can be decided by the larger timestamp.
+- The test shows **quorum ACKs do not mean real-time write order wins**.
 
-Chỉ làm trên môi trường kiểm thử; đừng tạo timestamp bất thường trên dữ liệu production.
+Run only in a test environment; never inject anomalous timestamps into production data.
 
-### 20.2. Thử nghiệm lost update
+### 20.2. Lost-update experiment
 
-Tạo `stock_by_sku` có `remaining=1, version=7`. Dùng hai luồng đồng thời:
+Create `stock_by_sku` with `remaining=1, version=7`. Run two concurrent threads:
 
-1. Cùng đọc `remaining=1` với `QUORUM`.
-2. Cùng quyết định ghi `remaining=0`.
-3. Cùng gửi `UPDATE` thông thường với `QUORUM`.
-4. Quan sát cả hai service có thể tự ghi nhận “đã giữ hàng”.
+1. Both read `remaining=1` at `QUORUM`.
+2. Both decide to write `remaining=0`.
+3. Both send an ordinary `UPDATE` at `QUORUM`.
+4. Observe that both services may record "reserved stock."
 
-Đây là test về **nghiệp vụ**, nên phải kiểm tra số lần service xác nhận giữ hàng, không chỉ giá trị cuối `remaining`.
+This is a **business logic** test, so verify how many services confirmed the reservation, not only the final `remaining` value.
 
-### 20.3. Thử nghiệm cùng dữ liệu nhưng có CAS
+### 20.3. Same data experiment with CAS
 
-Thay câu lệnh ghi thông thường bằng:
+Replace the regular write statement with:
 
 ```sql
 UPDATE stock_by_sku
@@ -856,75 +856,75 @@ WHERE sku = 'SKU-001'
 IF version = 7;
 ```
 
-Đảm bảo hai client dùng serial consistency phù hợp, cùng một phạm vi khóa/cluster và không có writer không điều kiện chen vào.
+Ensure both clients use matching serial consistency, the same key/cluster scope, and no unconditional writer interferes.
 
-Kỳ vọng:
+Expectation:
 
-- Khi hai client tranh chấp cùng version ban đầu, không thể cả hai đều nhận kết quả **điều kiện được áp dụng** cho cùng transition đó.
-- Client không được áp dụng phải xử lý nhánh conflict.
-- Test cần thử thêm timeout/retry, không chỉ các trường hợp phản hồi thành công rõ ràng.
+- When two clients contend on the same initial version, both cannot receive **condition applied** for that same transition.
+- The unapplied client must execute its conflict branch.
+- Tests must also cover timeouts/retries, not only clean success responses.
 
-### 20.4. Thử nghiệm hai datacenter
+### 20.4. Two-datacenter experiment
 
-Với hệ thống test phù hợp:
+On a suitable test system:
 
-1. Xác định replication factor ở từng DC.
-2. Ghi bằng `LOCAL_QUORUM` tại DC-A.
-3. Đọc ngay tại DC-B bằng `LOCAL_QUORUM`.
-4. Quan sát hành vi trong điều kiện đồng bộ bình thường và khi có độ trễ/link failure.
+1. Determine the replication factor in each DC.
+2. Write using `LOCAL_QUORUM` in DC-A.
+3. Read immediately in DC-B using `LOCAL_QUORUM`.
+4. Observe behavior under normal sync and under latency/link failure.
 
-Mục tiêu là chứng minh **hai local quorum không tự có giao nhau**, không phải cố tình tạo một bài benchmark kết luận mọi cross-DC read sẽ luôn chậm.
+The goal is to prove **two local quorums do not automatically intersect**, not to build a benchmark claiming every cross-DC read is always slow.
 
-### 20.5. Thử nghiệm nhiều bảng
+### 20.5. Multi-table experiment
 
-Giả lập ghi vào `orders_by_id` thành công rồi `orders_by_customer` lỗi. Kiểm tra cơ chế retry/đối soát có thể khôi phục cách nhìn danh sách, không phát sự kiện tạo đơn hai lần hoặc gắn sai trạng thái.
+Simulate writing to `orders_by_id` succeeding while `orders_by_customer` fails. Verify retry/reconciliation mechanisms can restore the list view without emitting order-created events twice or setting wrong state.
 
-## 21. Bài tập vận dụng
+## 21. Applied exercises
 
-**Câu 1 — Tính giao quorum.** Một partition có ba replica. Write CL cần hai replica, read CL cần hai replica. Giao tối thiểu là bao nhiêu?
+**Question 1 — Quorum intersection.** A partition has three replicas. Write CL needs two replicas, read CL needs two replicas. What is the minimum overlap?
 
-**Gợi ý:** `2 + 2 - 3 = 1`. Có ít nhất một replica chung nếu hai tập đều được chọn từ **cùng tập ba replica**.
+**Hint:** `2 + 2 - 3 = 1`. At least one replica is shared if both sets are drawn from **the same three-replica set**.
 
-**Câu 2 — Công thức và tuyến tính hóa.** Hai ghi cùng khóa có timestamp lần lượt 2.000.000 và 1.000.000; ghi thứ hai bắt đầu sau khi ghi thứ nhất hoàn tất. Cả hai được xác nhận bằng QUORUM. Có thể kết luận lần đọc cuối chắc chắn thấy ghi thứ hai không?
+**Question 2 — Formula and linearizability.** Two writes on the same key have timestamps 2,000,000 and 1,000,000 respectively; the second write starts after the first finishes. Both are acknowledged at QUORUM. Can you conclude the final read definitely sees the second write?
 
-**Gợi ý:** Không. LWW có thể ưu tiên timestamp lớn hơn của ghi thứ nhất. Giao quorum không chứng minh thứ tự theo thời gian thực.
+**Hint:** No. LWW can prefer the first write's larger timestamp. Quorum intersection does not prove real-time ordering.
 
-**Câu 3 — Read-modify-write.** Hai service cùng đọc số lượng tồn bằng 1 ở QUORUM, rồi cùng cập nhật về 0 ở QUORUM. Có bảo đảm chỉ một đơn được xác nhận không?
+**Question 3 — Read-modify-write.** Two services both read inventory count 1 at QUORUM, then both update it to 0 at QUORUM. Is only one order guaranteed to confirm?
 
-**Gợi ý:** Không. Hai bước đọc/ghi riêng không có điều kiện nguyên tử. Cần CAS/LWT hoặc cơ chế điều phối đúng nghiệp vụ.
+**Hint:** No. Two separate read/write steps lack an atomic condition. You need CAS/LWT or proper business coordination.
 
-**Câu 4 — LOCAL_QUORUM đa vùng.** Ghi tại DC-A với LOCAL_QUORUM và đọc ở DC-B với LOCAL_QUORUM. Tại sao không được tính trực tiếp `2 + 2 > 3`?
+**Question 4 — Multi-region LOCAL_QUORUM.** Write in DC-A with `LOCAL_QUORUM` and read in DC-B with `LOCAL_QUORUM`. Why can't you directly compute `2 + 2 > 3`?
 
-**Gợi ý:** Hai tập quorum thuộc hai DC khác nhau; tập replica không có phần tử chung theo cấu trúc ví dụ.
+**Hint:** The two quorum sets belong to two different DCs; the replica sets share no elements in this example structure.
 
-**Câu 5 — IF và kết quả.** Một lệnh `UPDATE ... IF version = 7` trả `wasApplied() == false`. Có nên trả HTTP “đặt hàng thành công” không?
+**Question 5 — IF and outcomes.** An `UPDATE ... IF version = 7` returns `wasApplied() == false`. Should you return HTTP "order placed successfully"?
 
-**Gợi ý:** Không. Điều kiện không được áp dụng; cần xử lý conflict và trạng thái hiện tại theo nghiệp vụ.
+**Hint:** No. The condition was not applied; handle the conflict and current state per business rules.
 
-**Câu 6 — Serial CL.** Đặt `setConsistencyLevel(LOCAL_QUORUM)` trên một UPDATE thông thường có tương đương đặt `setSerialConsistencyLevel(LOCAL_SERIAL)` cho thao tác điều kiện không?
+**Question 6 — Serial CL.** Is setting `setConsistencyLevel(LOCAL_QUORUM)` on a normal UPDATE equivalent to setting `setSerialConsistencyLevel(LOCAL_SERIAL)` for conditional operations?
 
-**Gợi ý:** Không. Regular CL xác định ngưỡng replica phản hồi; serial CL liên quan đến giao thức LWT. Không có `IF` thì không có CAS từ cách gọi đó.
+**Hint:** No. Regular CL defines replica response thresholds; serial CL relates to the LWT protocol. Without `IF`, no CAS happens from that call.
 
-**Câu 7 — Timeout.** Sau một LWT timeout, client có được kết luận “không có gì xảy ra” không?
+**Question 7 — Timeouts.** After an LWT timeout, can the client conclude "nothing happened"?
 
-**Gợi ý:** Không. Phải xử lý kết quả chưa xác định, kiểm tra lại dữ liệu/operation ID và retry có điều kiện.
+**Hint:** No. Handle uncertain outcomes, re-check data/operation IDs, and retry conditionally.
 
-**Câu 8 — Hai bảng.** Ghi vào `orders_by_id` và `orders_by_customer` đều dự kiến QUORUM. Nếu thao tác thứ hai lỗi, bảng đầu có tự rollback không?
+**Question 8 — Two tables.** Writes to `orders_by_id` and `orders_by_customer` both target QUORUM. If the second fails, does the first table automatically roll back?
 
-**Gợi ý:** Không. Cần cơ chế workflow/đối soát; quorum áp dụng theo phạm vi replica của từng thao tác.
+**Hint:** No. You need workflows/reconciliation; quorum applies per replica scope of each individual operation.
 
-**Câu 9 — Read repair.** Read repair có tự giải quyết lỗi hai đơn cùng giữ đơn vị cuối cùng không?
+**Question 9 — Read repair.** Does read repair automatically solve the bug where two orders both reserve the last unit?
 
-**Gợi ý:** Không. Repair giúp dữ liệu replica hội tụ, còn việc kiểm tra tồn kho rồi trừ có điều kiện là bài toán điều phối thao tác.
+**Hint:** No. Repair helps replicas converge, whereas checking stock and conditionally decrementing is an operation-coordination problem.
 
-**Câu 10 — Phân trang.** Hai slice đều đọc bằng QUORUM. Có được coi chúng là cùng một snapshot bất biến không?
+**Question 10 — Paging.** Both slices are read with QUORUM. Can they be treated as one immutable snapshot?
 
-**Gợi ý:** Không. Dữ liệu có thể được ghi/xóa giữa hai lần đọc, paging state không tạo transaction snapshot.
+**Hint:** No. Data can be written/deleted between the two reads; paging state does not create a transactional snapshot.
 
-## Tổng kết
+## Summary
 
-Với replication factor `N`, điều kiện **`R + W > N`** chứng minh **quorum đọc và quorum ghi giao nhau** khi cả hai được chọn từ cùng tập replica thích hợp. Điều kiện này giúp lý giải vì sao các mức CL như `QUORUM` và `LOCAL_QUORUM` có thể cải thiện khả năng quan sát dữ liệu đã được xác nhận, nhưng **không tự chứng minh sequential consistency, linearizability hoặc serializability** của toàn bộ ứng dụng.
+With replication factor `N`, the **`R + W > N`** condition proves that **read quorum and write quorum intersect** when both are chosen from the same relevant replica set. This condition explains why CLs such as `QUORUM` and `LOCAL_QUORUM` can improve visibility of acknowledged data, yet **does not by itself prove sequential consistency, linearizability, or serializability** for the entire application.
 
-Để đánh giá tính tuần tự, còn phải xét **timestamp và last-write-wins**, ghi đồng thời, thứ tự thời gian thực, read-modify-write, timeout/retry, phạm vi datacenter và nhiều bảng. Khi cần **compare-and-set nguyên tử trên khóa/partition**, hãy dùng LWT với `IF` và serial consistency phù hợp; khi invariant trải nhiều partition hay hệ thống, cần thiết kế quy trình nghiệp vụ, idempotency và đối soát riêng.
+To evaluate ordering, you must also consider **timestamps and last-write-wins**, concurrent writes, real-time order, read-modify-write, timeouts/retries, datacenter scope, and multiple tables. When you need **atomic compare-and-set on a key/partition**, use LWT with `IF` and appropriate serial consistency; when invariants span multiple partitions or systems, design dedicated business workflows, idempotency, and reconciliation.
 
-Trong Spring Data Cassandra, repository, `CassandraTemplate` và `CqlSession` chỉ là những tầng truy cập khác nhau. **Chọn consistency level là chọn một phần hợp đồng về replica, không phải bật công tắc “mọi thao tác đều tuần tự”.** Hãy bắt đầu từ bất biến nghiệp vụ, chọn cơ chế tương ứng, rồi kiểm thử lịch sử cạnh tranh, dữ liệu xuyên vùng và hiệu năng trên mô hình phân tán thực tế.
+In Spring Data Cassandra, repositories, `CassandraTemplate`, and `CqlSession` are just different access layers. **Choosing a consistency level picks part of a replica contract, not a switch for "all operations are sequentially ordered."** Start from business invariants, choose the matching mechanism, and test concurrent histories, cross-region data, and performance on a realistic distributed model.

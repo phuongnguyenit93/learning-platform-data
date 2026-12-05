@@ -1,24 +1,24 @@
-# Thực hiện vòng CRUD và xác minh dữ liệu trong công cụ truy vấn Neo4j
+# Performing a Full CRUD Cycle and Verifying Data in Neo4j Query Tools
 
-Sau khi ứng dụng Spring Boot kết nối được tới Neo4j, bước tiếp theo là thực hiện vòng CRUD: tạo dữ liệu (Create), đọc dữ liệu (Read), cập nhật dữ liệu (Update) và xóa dữ liệu (Delete). Spring Data Neo4j cung cấp repository để thao tác với node entity, ánh xạ relationship và chạy Cypher. Neo4j Browser hoặc Cypher Shell giúp kiểm tra trực tiếp trạng thái đồ thị, nhờ đó ta có thể đối chiếu kết quả mà ứng dụng trả về với dữ liệu thực sự được lưu trong database.
+Once the Spring Boot application can connect to Neo4j, the next step is performing a full CRUD cycle: Create, Read, Update, and Delete. Spring Data Neo4j provides repositories to work with node entities, map relationships, and run Cypher. Neo4j Browser or Cypher Shell lets you inspect graph state directly, allowing you to compare what the application returns against what is actually persisted in the database.
 
-Bài học dùng ví dụ danh mục phim. Mỗi phim có mã nghiệp vụ, tiêu đề và năm phát hành. Một phim có thể liên kết với nhiều diễn viên qua relationship `ACTED_IN`; relationship lưu tên nhân vật. Qua ví dụ này, ta sẽ thực hiện CRUD cho node và relationship, sau đó dùng Cypher để xác minh từng thay đổi.
+This lesson uses a movie catalog example. Each movie has a business code, title, and release year. A movie can link to multiple actors via the `ACTED_IN` relationship; the relationship stores the character name. Through this example, we will perform CRUD for nodes and relationships, then use Cypher to verify each change.
 
-## 1. Luồng CRUD với Spring Data Neo4j
+## 1. The CRUD Flow with Spring Data Neo4j
 
-Với Spring Data Neo4j (SDN), một luồng CRUD thường đi qua các thành phần:
+With Spring Data Neo4j (SDN), a CRUD flow typically passes through these components:
 
-1. Entity Java mô tả node và relationship cần ánh xạ.
-2. Repository kế thừa `Neo4jRepository` cung cấp thao tác lưu, tìm kiếm và xóa.
-3. Service kết hợp nhiều thao tác trong một transaction nếu một nghiệp vụ cần tính nguyên tử.
-4. Neo4j Java Driver gửi câu lệnh tới database và SDN ánh xạ kết quả thành entity hoặc projection.
-5. Neo4j Browser hoặc Cypher Shell truy vấn trực tiếp để xác minh node, relationship và thuộc tính.
+1. Java entities describe the nodes and relationships to be mapped.
+2. Repositories extending `Neo4jRepository` provide save, query, and delete operations.
+3. Services combine multiple operations inside a single transaction when a business workflow requires atomicity.
+4. Neo4j Java Driver sends statements to the database and SDN maps the results into entities or projections.
+5. Neo4j Browser or Cypher Shell queries directly to verify nodes, relationships, and properties.
 
-CRUD không chỉ áp dụng cho node. Trong mô hình đồ thị, relationship cũng có thể được tạo, đọc, thay đổi thuộc tính và xóa. Khi relationship mang dữ liệu nghiệp vụ, chẳng hạn vai diễn của diễn viên trong một phim, ta cần kiểm tra cả hai đầu node lẫn thuộc tính trên relationship.
+CRUD does not apply only to nodes. In a graph model, relationships can also be created, read, have their properties updated, and be deleted. When a relationship carries business data, such as an actor's role in a movie, you need to verify both endpoint nodes as well as the properties on the relationship.
 
-## 2. Khai báo entity và repository
+## 2. Declaring Entities and Repositories
 
-Ví dụ dùng `Movie` và `Person` làm node. SDN cấp giá trị cho trường `id` bằng `@GeneratedValue`; đây là định danh phục vụ persistence. Ứng dụng còn có `code` là mã nghiệp vụ ổn định để tìm kiếm và trao đổi với hệ thống khác. Constraint duy nhất trong Neo4j bảo vệ `code` khỏi bị trùng.
+This example uses `Movie` and `Person` as nodes. SDN assigns a value to the `id` field via `@GeneratedValue`; this is the persistence identifier. The application also includes `code` as a stable business key for lookups and exchanging data with external systems. A uniqueness constraint in Neo4j protects `code` from duplicates.
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -117,11 +117,11 @@ public class ActingCredit {
 }
 ```
 
-Đây là các lớp minh họa cho cùng một mô hình; trong dự án Java, đặt mỗi lớp top-level (`Movie`, `Person`, `ActingCredit`) trong file riêng tương ứng. Các getter, setter và constructor phụ trợ được rút gọn để tập trung vào phần ánh xạ.
+These classes illustrate the same domain model together; in a Java project, place each top-level class (`Movie`, `Person`, `ActingCredit`) in its own corresponding file. Auxiliary getters, setters, and constructors are kept brief to focus on mapping.
 
-Trong ví dụ, relationship có hướng từ `Person` tới `Movie`, vì vậy collection `cast` khai báo trên `Movie` dùng `INCOMING`. `ActingCredit` lưu thuộc tính `character` của lần diễn xuất và `@TargetNode` trỏ tới node diễn viên. `@RelationshipId` là định danh nội bộ của relationship được SDN ánh xạ; không dùng nó làm mã nghiệp vụ.
+In this example, the relationship is directed from `Person` to `Movie`, so the `cast` collection declared on `Movie` uses `INCOMING`. `ActingCredit` stores the `character` property of the acting credit, and `@TargetNode` points to the actor node. `@RelationshipId` is the internal relationship identifier mapped by SDN; do not use it as a business key.
 
-Các repository có kiểu ID khớp với trường `@Id`:
+Repositories whose ID type matches the `@Id` field:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -140,9 +140,9 @@ public interface PersonRepository
 }
 ```
 
-`Neo4jRepository<Movie, Long>` cung cấp sẵn các phương thức như `save`, `findById`, `findAll`, `existsById`, `count`, `delete` và `deleteById`. Các phương thức `findByCode` và `findByReleaseYearGreaterThanEqual` minh họa query derivation: SDN tạo truy vấn dựa trên tên phương thức và thuộc tính entity.
+`Neo4jRepository<Movie, Long>` provides built-in methods such as `save`, `findById`, `findAll`, `existsById`, `count`, `delete`, and `deleteById`. `findByCode` and `findByReleaseYearGreaterThanEqual` illustrate query derivation: SDN builds queries from method names and entity properties.
 
-Tạo constraint cho mã nghiệp vụ trước khi nạp dữ liệu:
+Create constraints for the business keys before loading data:
 
 ```cypher
 CREATE CONSTRAINT movie_code_unique IF NOT EXISTS
@@ -154,11 +154,11 @@ FOR (p:Person)
 REQUIRE p.code IS UNIQUE;
 ```
 
-`id` được SDN sinh tự động để quản lý entity; `code` là thuộc tính do ứng dụng cấp và có ý nghĩa trong nghiệp vụ. Không nên dùng ID nội bộ của Neo4j như một mã công khai lâu dài trong API hoặc hệ thống bên ngoài.
+`id` is generated automatically by SDN for managing entities; `code` is an application-supplied property with business meaning. Do not use Neo4j's internal ID as a long-lived public identifier in APIs or external systems.
 
-## 3. Create — tạo node mới
+## 3. Create — Creating New Nodes
 
-Tạo một phim bằng cách khởi tạo entity rồi gọi `save`:
+Create a movie by instantiating the entity and calling `save`:
 
 ```java
 Movie movie = new Movie("MOV-001", "The Matrix", 1999);
@@ -168,18 +168,18 @@ System.out.println(saved.getId());
 System.out.println(saved.getCode());
 ```
 
-Vì entity mới chưa có giá trị `id` được sinh, SDN tạo node `Movie` và trả về entity có định danh đã được gán. Hãy dùng đối tượng được trả về để đọc ID hoặc các giá trị được cập nhật trong quá trình lưu.
+Because the new entity does not yet have a generated `id`, SDN creates a `Movie` node and returns an entity with the assigned identifier. Use the returned object to read the ID or any values updated during persistence.
 
-Tạo một diễn viên:
+Create an actor:
 
 ```java
 Person actor = new Person("PER-001", "Keanu Reeves");
 Person savedActor = personRepository.save(actor);
 ```
 
-Nếu request tạo phim có thể được gửi lặp, constraint trên `code` sẽ ngăn hai node `Movie` có cùng mã. Ứng dụng cần xử lý lỗi vi phạm constraint theo quy tắc nghiệp vụ, ví dụ trả về lỗi trùng mã hoặc đọc lại bản ghi đã tồn tại. Không nên chỉ kiểm tra `findByCode` rồi mới `save` như một cơ chế chống trùng tuyệt đối, vì hai request đồng thời vẫn có thể cùng vượt qua bước kiểm tra.
+If create requests may be sent repeatedly, the constraint on `code` prevents two `Movie` nodes from sharing the same code. The application should handle constraint violation errors according to business rules, such as returning a duplicate-code error or fetching the existing record. Do not rely solely on calling `findByCode` before `save` as an absolute deduplication mechanism, because two concurrent requests can still both pass the check.
 
-Có thể đóng gói thao tác tạo trong service:
+You can wrap creation in a service:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -201,34 +201,34 @@ public class MovieService {
 }
 ```
 
-Một lời gọi `save` thường đã có transaction do repository quản lý. Đặt `@Transactional` ở service đặc biệt hữu ích khi một nghiệp vụ gồm nhiều lần lưu node và relationship cần commit hoặc rollback cùng nhau.
+A single `save` call already runs inside a repository-managed transaction. Placing `@Transactional` on the service is especially useful when a business operation involves multiple node and relationship saves that must commit or roll back together.
 
-## 4. Read — đọc và tìm kiếm node
+## 4. Read — Reading and Querying Nodes
 
-Đọc theo ID:
+Read by ID:
 
 ```java
 Movie movie = movieRepository.findById(movieId)
     .orElseThrow(() -> new IllegalArgumentException("Movie not found"));
 ```
 
-Đọc theo mã nghiệp vụ:
+Read by business code:
 
 ```java
 Movie movie = movieRepository.findByCode("MOV-001")
     .orElseThrow(() -> new IllegalArgumentException("Movie not found"));
 ```
 
-Đọc danh sách phim từ một năm nhất định:
+Read a list of movies from a given year onward:
 
 ```java
 List<Movie> recentMovies =
     movieRepository.findByReleaseYearGreaterThanEqual(2020);
 ```
 
-Các phương thức trên trả về entity đã được SDN ánh xạ. Nếu màn hình chỉ cần một số thuộc tính, hãy cân nhắc projection hoặc một truy vấn Cypher tường minh để giới hạn dữ liệu được trả về. Khi đọc quan hệ, kết quả phụ thuộc vào cách truy vấn và độ sâu ánh xạ được cấu hình; nếu cần một tập relationship cụ thể, nên viết query thể hiện rõ mẫu đồ thị.
+These methods return entities mapped by SDN. If a screen only needs a few properties, consider a projection or an explicit Cypher query to limit the returned data. When reading relationships, results depend on the query and configured mapping depth; if you need a specific set of relationships, write a query that states the graph pattern explicitly.
 
-Ví dụ projection đọc dàn diễn viên của phim:
+Example projection for reading a movie's cast:
 
 ```java
 public interface CastMemberView {
@@ -237,7 +237,7 @@ public interface CastMemberView {
 }
 ```
 
-Bổ sung phương thức truy vấn sau vào `MovieRepository` đã khai báo ở trên:
+Add the following query method to the `MovieRepository` declared above:
 
 ```java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -252,11 +252,11 @@ import org.springframework.data.repository.query.Param;
 List<CastMemberView> findCastByCode(@Param("code") String code);
 ```
 
-Các bí danh trong `RETURN` phải khớp với tên getter của projection. Query này chỉ trả về tên diễn viên và tên nhân vật thay vì toàn bộ node và relationship.
+Aliases in `RETURN` must match the projection's getter names. This query returns only actor names and character names instead of entire nodes and relationships.
 
-## 5. Update — cập nhật thuộc tính node
+## 5. Update — Updating Node Properties
 
-Đối với cập nhật thông thường, đọc entity hiện tại, thay đổi thuộc tính rồi gọi `save`:
+For standard updates, load the current entity, modify its properties, and call `save`:
 
 ```java
 Movie movie = movieRepository.findByCode("MOV-001")
@@ -268,9 +268,9 @@ movie.setReleaseYear(1999);
 Movie updated = movieRepository.save(movie);
 ```
 
-Vì entity đã được đọc từ database và có ID, SDN nhận diện node cần cập nhật. Chỉ sửa những thuộc tính nghiệp vụ có chủ đích; tránh tạo một entity mới với ID cũ rồi vô tình ghi đè các thuộc tính hoặc relationship chưa tải.
+Because the entity was loaded from the database and has an ID, SDN recognizes which node to update. Only modify the intended business properties; avoid constructing a new entity with an old ID and accidentally overwriting unloaded properties or relationships.
 
-Khi cập nhật nhiều dữ liệu liên quan, dùng một transaction ở service:
+When updating multiple related pieces of data, use a service-level transaction:
 
 ```java
 @Transactional
@@ -282,11 +282,11 @@ public Movie renameMovie(String code, String newTitle) {
 }
 ```
 
-Nếu nhiều request có thể cập nhật cùng một node, cân nhắc optimistic locking bằng thuộc tính `@Version` để phát hiện xung đột. Khi xảy ra xung đột, ứng dụng cần đọc lại dữ liệu và quyết định hợp nhất hoặc trả lỗi; không tự động ghi đè mà không có quy tắc.
+If multiple requests can update the same node concurrently, consider optimistic locking with a `@Version` property to detect conflicts. When a conflict occurs, the application should reload the data and decide whether to merge or return an error; do not overwrite automatically without a policy.
 
-## 6. CRUD cho relationship
+## 6. CRUD for Relationships
 
-Node `Person` và `Movie` đã tồn tại. Để tạo relationship `ACTED_IN`, lấy hai entity rồi thêm `ActingCredit` vào collection của `Movie`:
+The `Person` and `Movie` nodes already exist. To create an `ACTED_IN` relationship, load both entities and add an `ActingCredit` to `Movie`'s collection:
 
 ```java
 Movie movie = movieRepository.findByCode("MOV-001")
@@ -298,9 +298,9 @@ movie.getCast().add(new ActingCredit(actor, "Neo"));
 movieRepository.save(movie);
 ```
 
-Vì `cast` là relationship được ánh xạ trên entity `Movie`, lưu aggregate sẽ lưu thay đổi relationship theo mapping đó. Với một nghiệp vụ gồm tìm hai node và nối chúng, đặt thao tác trong cùng một service transaction để tránh trạng thái dở dang.
+Because `cast` is a mapped relationship on the `Movie` entity, saving the aggregate persists the relationship change according to that mapping. For a workflow that finds two nodes and connects them, wrap the operations in a single service transaction to avoid partial states.
 
-Đọc relationship bằng query Cypher hoặc phương thức projection `findCastByCode` đã trình bày ở phần Read. Để kiểm tra trực tiếp trong Neo4j Browser:
+Read relationships via a Cypher query or the `findCastByCode` projection method shown in the Read section. To inspect directly in Neo4j Browser:
 
 ```cypher
 MATCH (p:Person)-[r:ACTED_IN]->(m:Movie)
@@ -313,7 +313,7 @@ RETURN p.code AS personCode,
 ORDER BY actor;
 ```
 
-Cập nhật thuộc tính relationship bằng cách sửa đối tượng `ActingCredit` đã tải rồi lưu lại aggregate:
+Update a relationship property by modifying the loaded `ActingCredit` object and saving the aggregate again:
 
 ```java
 ActingCredit credit = movie.getCast().stream()
@@ -325,9 +325,9 @@ credit.setCharacter("Thomas Anderson");
 movieRepository.save(movie);
 ```
 
-Ví dụ giả định mỗi cặp người–phim chỉ có một lượt `ACTED_IN` trong collection. Nếu nghiệp vụ cho phép nhiều lượt hoặc nhiều vai diễn giữa cùng hai node, cần có khóa nghiệp vụ riêng cho lượt tham gia để chọn đúng relationship cần sửa.
+This example assumes each person–movie pair has at most one `ACTED_IN` entry in the collection. If business rules allow multiple appearances or multiple roles between the same two nodes, define a dedicated business key for each credit to pick the exact relationship to modify.
 
-Xóa relationship bằng cách loại lượt casting khỏi collection được quản lý rồi lưu aggregate:
+Delete a relationship by removing the casting entry from the managed collection and saving the aggregate:
 
 ```java
 movie.getCast().removeIf(
@@ -336,17 +336,17 @@ movie.getCast().removeIf(
 movieRepository.save(movie);
 ```
 
-Thao tác này chỉ xóa relationship khỏi đồ thị; node `Person` vẫn tồn tại và có thể tiếp tục tham gia các phim khác. Nếu relationship không được ánh xạ trong aggregate hoặc cần cập nhật một lượng lớn quan hệ, dùng Cypher chuyên biệt để kiểm soát chính xác phạm vi thay đổi.
+This operation removes only the relationship from the graph; the `Person` node still exists and can continue participating in other movies. If a relationship is not mapped in the aggregate or you need to update a large volume of relationships, use dedicated Cypher to precisely control the scope of changes.
 
-## 7. Delete — xóa node và hiểu tác động lên relationship
+## 7. Delete — Deleting Nodes and Understanding Relationship Impact
 
-Xóa một phim theo ID:
+Delete a movie by ID:
 
 ```java
 movieRepository.deleteById(movieId);
 ```
 
-Hoặc xóa entity đã tải:
+Or delete a loaded entity:
 
 ```java
 Movie movie = movieRepository.findByCode("MOV-001")
@@ -354,36 +354,36 @@ Movie movie = movieRepository.findByCode("MOV-001")
 movieRepository.delete(movie);
 ```
 
-Trong đồ thị, một node có thể đang nối với nhiều node khác. Neo4j không cho phép `DELETE` một node vẫn còn relationship gắn vào nó. Lệnh Cypher `DETACH DELETE` xóa node cùng tất cả relationship gắn trực tiếp vào node đó; các node ở đầu kia vẫn tồn tại. Với ví dụ phim, xóa `Movie` không có nghĩa xóa các `Person` từng tham gia phim.
+In a graph, a node may be connected to many other nodes. Neo4j does not allow `DELETE` on a node that still has attached relationships. The Cypher `DETACH DELETE` command deletes the node together with all relationships directly attached to it; the nodes on the other ends remain intact. In the movie example, deleting `Movie` does not delete the `Person` nodes who acted in it.
 
-Có thể kiểm tra tác động bằng Cypher trong môi trường thử nghiệm:
+You can inspect this effect with Cypher in a test environment:
 
 ```cypher
 MATCH (m:Movie {code: 'MOV-001'})
 DETACH DELETE m;
 ```
 
-`DETACH DELETE` là thao tác phá hủy dữ liệu. Trước khi dùng trong nghiệp vụ, xác định rõ relationship nào sẽ bị xóa, có cần lưu lịch sử hoặc kiểm tra tham chiếu hay không. Nếu cần bảo toàn lịch sử, có thể chuyển trạng thái phim sang `ARCHIVED` thay vì xóa node. Khi xóa qua repository, hãy hiểu mapping và hành vi xóa của phiên bản SDN đang dùng; nếu cần bảo đảm quy tắc xóa cụ thể, thể hiện rõ bằng query/service và kiểm thử trên dữ liệu mẫu.
+`DETACH DELETE` is a destructive operation. Before using it in business logic, determine exactly which relationships will be removed and whether history needs to be preserved or references checked. If history must be retained, consider transitioning the movie's status to `ARCHIVED` instead of deleting the node. When deleting via a repository, understand the mapping and deletion behavior of your SDN version; if you need to enforce specific deletion rules, make them explicit in queries/services and test on sample data.
 
-Sau khi xóa, xác minh:
+After deleting, verify:
 
 ```cypher
 MATCH (m:Movie {code: 'MOV-001'})
 RETURN count(m) AS remainingMovies;
 ```
 
-Kết quả `remainingMovies = 0` cho biết không còn node phim có mã đó. Nếu cần kiểm tra diễn viên vẫn tồn tại:
+A result of `remainingMovies = 0` indicates no movie node with that code remains. To verify the actor still exists:
 
 ```cypher
 MATCH (p:Person {code: 'PER-001'})
 RETURN p.code, p.name;
 ```
 
-## 8. Xác minh dữ liệu trong Neo4j Browser
+## 8. Verifying Data in Neo4j Browser
 
-Neo4j Browser là công cụ chạy Cypher và hiển thị kết quả dạng bảng hoặc đồ thị. Trong môi trường phát triển cục bộ, mở địa chỉ HTTP đã cấu hình cho Neo4j Browser, đăng nhập đúng database rồi chạy các truy vấn xác minh. Browser thường dùng cổng HTTP `7474`; ứng dụng Spring Data Neo4j vẫn kết nối qua Bolt, thường là `7687`.
+Neo4j Browser is a tool for running Cypher and displaying results as tables or graphs. In a local development environment, open the configured HTTP URL for Neo4j Browser, sign in to the right database, and run verification queries. Browser usually uses HTTP port `7474`; the Spring Data Neo4j application still connects over Bolt, typically on `7687`.
 
-**Kiểm tra node Movie:**
+**Check Movie nodes:**
 
 ```cypher
 MATCH (m:Movie)
@@ -393,7 +393,7 @@ RETURN m.code AS code,
 ORDER BY code;
 ```
 
-**Kiểm tra node Person:**
+**Check Person nodes:**
 
 ```cypher
 MATCH (p:Person)
@@ -401,16 +401,16 @@ RETURN p.code AS code, p.name AS name
 ORDER BY code;
 ```
 
-**Kiểm tra relationship và thuộc tính:**
+**Check relationships and properties:**
 
 ```cypher
 MATCH (p:Person)-[r:ACTED_IN]->(m:Movie)
 RETURN p, r, m;
 ```
 
-Truy vấn cuối trả về cả hai node và relationship, nên Browser có thể hiển thị trực quan đồ thị. Có thể chuyển sang chế độ Table để xem từng thuộc tính và so sánh với kết quả mà service trả về.
+The last query returns both nodes and the relationship, so Browser can visualize the graph. You can switch to Table view to inspect every property and compare it against what the service returned.
 
-**Đếm số node và relationship:**
+**Count nodes and relationships:**
 
 ```cypher
 MATCH (m:Movie)
@@ -420,58 +420,58 @@ MATCH ()-[r:ACTED_IN]->()
 RETURN count(r) AS actingCreditCount;
 ```
 
-Khi chạy truy vấn kiểm tra sau mỗi bước CRUD, nên lọc theo `code` thay vì chỉ `MATCH` toàn bộ dữ liệu. Điều này giúp tránh nhầm lẫn khi database có dữ liệu từ các lần chạy trước.
+When running verification queries after each CRUD step, filter by `code` rather than matching the entire dataset. This prevents confusion when the database holds data from previous runs.
 
-## 9. Xác minh bằng Cypher Shell
+## 9. Verifying with Cypher Shell
 
-Cypher Shell là công cụ dòng lệnh để gửi Cypher trực tiếp tới endpoint Bolt. Ví dụ kết nối database cục bộ:
+Cypher Shell is a command-line tool for sending Cypher directly to a Bolt endpoint. Example connecting to a local database:
 
 ```bash
 cypher-shell -a bolt://localhost:7687 -u neo4j
 ```
 
-Nhập mật khẩu khi được hỏi, sau đó chạy truy vấn:
+Enter the password when prompted, then run the query:
 
 ```cypher
 MATCH (m:Movie {code: 'MOV-001'})
 RETURN m.code, m.title, m.releaseYear;
 ```
 
-Cypher Shell hữu ích trong môi trường không có giao diện đồ họa hoặc khi muốn lưu một tập truy vấn xác minh vào quy trình triển khai. Không đưa mật khẩu thật vào tham số dòng lệnh hoặc script được commit; ưu tiên cơ chế nhập tương tác hoặc secret của môi trường chạy.
+Cypher Shell is useful in headless environments or when saving a set of verification queries into deployment workflows. Never pass real passwords in command-line flags or committed scripts; prefer interactive prompts or runtime environment secrets.
 
-## 10. Quy trình kiểm thử trọn vòng CRUD
+## 10. Full End-to-End CRUD Verification Workflow
 
-Một kịch bản kiểm thử thủ công có thể thực hiện theo thứ tự sau:
+A manual test scenario can follow this sequence:
 
-1. **Chuẩn bị:** tạo unique constraint cho `Movie.code` và `Person.code`; xác nhận ứng dụng và Browser trỏ tới cùng database.
-2. **Create:** gọi service tạo `Movie(code = "MOV-001", title = "The Matrix", releaseYear = 1999)` và lưu `Person(code = "PER-001", name = "Keanu Reeves")`.
-3. **Verify create:** chạy `MATCH` theo từng `code` trong Browser và xác nhận mỗi mã chỉ có một node.
-4. **Read:** gọi `findByCode("MOV-001")`, kiểm tra tiêu đề và năm phát hành; so sánh với kết quả Cypher.
-5. **Create relationship:** thêm `ActingCredit` với nhân vật `Neo`, lưu `Movie`, rồi truy vấn `(Person)-[:ACTED_IN]->(Movie)` để xác nhận.
-6. **Update:** đổi tiêu đề phim hoặc tên nhân vật, lưu lại và chạy query xác minh để thấy giá trị mới.
-7. **Delete relationship:** xóa lượt casting khỏi collection, lưu aggregate và xác nhận relationship không còn trong khi hai node vẫn tồn tại.
-8. **Delete node:** xóa phim thử nghiệm, sau đó kiểm tra số node phim còn lại và xác nhận node diễn viên vẫn tồn tại.
+1. **Prepare:** create unique constraints for `Movie.code` and `Person.code`; confirm the application and Browser point to the same database.
+2. **Create:** call the service to create `Movie(code = "MOV-001", title = "The Matrix", releaseYear = 1999)` and save `Person(code = "PER-001", name = "Keanu Reeves")`.
+3. **Verify create:** run `MATCH` by each `code` in Browser and confirm only one node exists per code.
+4. **Read:** call `findByCode("MOV-001")`, inspect the title and release year, and compare with Cypher output.
+5. **Create relationship:** add an `ActingCredit` with character `Neo`, save `Movie`, then query `(Person)-[:ACTED_IN]->(Movie)` to verify.
+6. **Update:** change the movie title or character name, save again, and run a verification query to see the new value.
+7. **Delete relationship:** remove the casting entry from the collection, save the aggregate, and verify the relationship is gone while both nodes still exist.
+8. **Delete node:** delete the test movie, then check the remaining movie node count and verify the actor node still exists.
 
-Nếu một bước thất bại, ghi nhận thao tác nào đã chạy và trạng thái hiện tại trong database trước khi chạy lại. `save` và `MERGE` có thể được thiết kế để lặp an toàn theo khóa nghiệp vụ, nhưng một lệnh tạo mới không tự động trở thành idempotent nếu mỗi lần chạy sinh một mã khác.
+If any step fails, record which operation ran and the current state in the database before retrying. `save` and `MERGE` can be designed to be safely repeatable by business key, but a creation call does not automatically become idempotent if each run generates a different code.
 
-## 11. Các lỗi thường gặp khi thực hiện CRUD
+## 11. Common Mistakes When Performing CRUD
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra hoặc xử lý |
+| Symptom | Possible Cause | How to Check or Fix |
 |---|---|---|
-| `findByCode` không trả kết quả | Sai mã, sai database hoặc node chưa commit | Kiểm tra `spring.data.neo4j.database`, `code` và query trong Browser |
-| Tạo node trùng | Thiếu unique constraint hoặc mỗi lần tạo dùng một code mới | Tạo constraint và dùng mã nghiệp vụ ổn định |
-| `save` tạo node mới ngoài dự kiến | Entity mới được tạo lại hoặc ID không được giữ đúng | Đọc entity hiện tại rồi cập nhật; kiểm tra trường `@Id` |
-| Không thấy relationship sau khi lưu | Hướng relationship hoặc mapping collection không đúng, target node chưa được quản lý phù hợp | Kiểm tra `@Relationship`, `direction`, `@TargetNode` và Cypher trực tiếp |
-| Projection trả về null | Bí danh trong `RETURN` không khớp getter hoặc property không tồn tại | Đối chiếu tên cột trả về với projection và kiểm tra dữ liệu |
-| Xóa node báo còn relationship | Node vẫn có cạnh gắn vào | Xác định quan hệ cần giữ/xóa; dùng quy tắc xóa rõ ràng, cân nhắc `DETACH DELETE` |
-| Browser không thấy dữ liệu vừa lưu | Browser và ứng dụng đang kết nối khác database hoặc transaction chưa commit | Kiểm tra database đang chọn và ranh giới transaction |
+| `findByCode` returns no result | Wrong code, wrong database, or node not committed | Check `spring.data.neo4j.database`, `code`, and query in Browser |
+| Duplicate nodes created | Missing unique constraint or each creation uses a new code | Create constraints and use stable business keys |
+| `save` unexpectedly creates a new node | A brand-new entity was instantiated or ID was not preserved | Load the existing entity before updating; check `@Id` field |
+| Relationship missing after save | Wrong relationship direction or collection mapping, or target node not managed properly | Check `@Relationship`, `direction`, `@TargetNode`, and direct Cypher |
+| Projection returns null | Aliases in `RETURN` do not match getters or property does not exist | Match returned column aliases to projection methods and check data |
+| Deleting node reports remaining relationships | Node still has attached edges | Identify which relationships to keep/remove; define explicit deletion rules, consider `DETACH DELETE` |
+| Browser does not show recently saved data | Browser and application are connected to different databases or transaction not committed | Verify the active database and transaction boundaries |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. `Neo4jRepository<Movie, Long>` cho biết điều gì về entity và kiểu định danh?
-2. Vì sao ví dụ dùng cả `id` được sinh tự động và `code` nghiệp vụ?
-3. Khi nào nên đặt `@Transactional` ở service thay vì chỉ dựa vào transaction của repository?
-4. Vì sao `character` được lưu trên relationship `ACTED_IN`?
-5. Làm thế nào xác minh rằng cập nhật tiêu đề trong ứng dụng đã được lưu vào Neo4j?
-6. `DETACH DELETE` ảnh hưởng thế nào tới node đích và các node ở đầu kia của relationship?
-7. Nếu repository trả về phim nhưng projection dàn diễn viên rỗng, bạn sẽ kiểm tra mapping và Cypher theo thứ tự nào?
+1. What does `Neo4jRepository<Movie, Long>` tell you about the entity and its identifier type?
+2. Why does the example use both an auto-generated `id` and a business `code`?
+3. When should `@Transactional` be placed on a service instead of relying only on repository transactions?
+4. Why is `character` stored on the `ACTED_IN` relationship?
+5. How do you verify that a title update in the application was persisted to Neo4j?
+6. How does `DETACH DELETE` affect the target node and the nodes at the other end of its relationships?
+7. If a repository returns a movie but the cast projection is empty, in what order would you check the mapping and Cypher?

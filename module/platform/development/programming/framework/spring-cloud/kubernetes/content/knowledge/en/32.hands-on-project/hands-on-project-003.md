@@ -1,66 +1,66 @@
-# Nạp ConfigMap, Secret và cấu hình theo profile
+# Loading ConfigMaps, Secrets, and Profile-Specific Configuration
 
-## Mục tiêu thực hành
+## Hands-On Objectives
 
-Trong chương **Thực hành tổng hợp** của module **SPRING_CLOUD_KUBERNETES**, bạn sẽ tạo ứng dụng `warehouse-api`, nạp cấu hình từ ConfigMap và Secret qua Kubernetes API, rồi chạy cùng một image với profile `dev` và `prod`. Kết quả được kiểm chứng bằng giá trị cấu hình có hiệu lực, trạng thái Pod và các dấu đánh phiên bản không nhạy cảm.
+In the **Comprehensive Hands-On Project** chapter of the **SPRING_CLOUD_KUBERNETES** module, you will create the `warehouse-api` application, load configuration from ConfigMaps and Secrets via the Kubernetes API, and run the same image with `dev` and `prod` profiles. Results are verified using effective configuration values, Pod status, and non-sensitive version markers.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách cấu hình nghiệp vụ khỏi thông tin xác thực.
-- Khai báo đúng nguồn import, tên tài nguyên và namespace.
-- Dùng ServiceAccount, Role và RoleBinding cho việc đọc cấu hình.
-- Kết hợp cấu hình nền với phần ghi đè theo profile.
-- Giải thích vì sao sửa tài nguyên chưa làm tiến trình hiện tại đổi giá trị.
-- Xác định khi nào chỉ cần nạp lúc khởi động, khi nào mới cần Configuration Watcher hoặc tính năng khác.
+- Separate business configuration from credentials.
+- Declare the proper import source, resource names, and namespace.
+- Use ServiceAccount, Role, and RoleBinding for reading configuration.
+- Combine base configuration with profile-specific overrides.
+- Explain why modifying a resource does not immediately change values in a running process.
+- Determine when startup-only loading is sufficient and when Configuration Watcher or other features are needed.
 
-Bài tập sử dụng dữ liệu xác thực giả lập. `prod` trong bài là tên profile mô phỏng trong namespace lab, không phải môi trường production thật. Các đoạn mã và lệnh là nội dung để bạn thực hành; chúng chưa được chạy trên cluster của bạn.
+This exercise uses mock credentials. `prod` in this lesson is a simulated profile name inside the lab namespace, not a real production environment. The code snippets and commands are material for you to practice; they have not been run against your cluster.
 
-## 1. Chuẩn bị và kiến trúc của bài lab
+## 1. Preparation and Lab Architecture
 
-### 1.1. Công cụ và mốc phiên bản
+### 1.1. Tools and Version Pins
 
-Bạn cần Java 17 trở lên, Maven, công cụ build container, `kubectl`, một cluster có thể chạy image của bạn và quyền tạo tài nguyên trong namespace lab.
+You need Java 17 or higher, Maven, a container build tool, `kubectl`, a cluster capable of running your image, and permissions to create resources in the lab namespace.
 
-Mẫu dự án dùng Spring Boot **3.5.16**, Spring Cloud BOM **2025.0.3** và starter Fabric8 Config. BOM này quản lý Spring Cloud Kubernetes **3.3.3**. Đây là bộ phiên bản cố định để các cấu hình trong bài nhất quán; khi ghép vào dự án sẵn có, giữ bộ Boot/Cloud tương thích của dự án. [BOM 2025.0.3](https://github.com/spring-cloud/spring-cloud-release/blob/v2025.0.3/spring-cloud-dependencies/pom.xml), [Spring Boot 3.5.16](https://github.com/spring-projects/spring-boot/releases/tag/v3.5.16)
+The sample project uses Spring Boot **3.5.16**, Spring Cloud BOM **2025.0.3**, and the Fabric8 Config starter. This BOM manages Spring Cloud Kubernetes **3.3.3**. This is a fixed version set so configurations remain consistent throughout the lesson; when integrating into an existing project, keep that project's compatible Boot/Cloud matrix. [BOM 2025.0.3](https://github.com/spring-cloud/spring-cloud-release/blob/v2025.0.3/spring-cloud-dependencies/pom.xml), [Spring Boot 3.5.16](https://github.com/spring-projects/spring-boot/releases/tag/v3.5.16)
 
-Bài chọn **Config Data import**, không đồng thời thêm `spring-cloud-starter-bootstrap`. Spring Cloud Kubernetes yêu cầu chọn một trong hai cơ chế nạp này. [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html)
+This lesson chooses **Config Data import** without simultaneously adding `spring-cloud-starter-bootstrap`. Spring Cloud Kubernetes requires selecting one of these two loading mechanisms. [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html)
 
-### 1.2. Đường đi của cấu hình
+### 1.2. Configuration Flow
 
 ```mermaid
 flowchart TD
-    A[Deployment chọn profile dev hoặc prod] --> B[Ứng dụng khởi động]
-    C[ServiceAccount và RBAC] --> D[Kubernetes API]
+    A[Deployment selects dev or prod profile] --> B[Application starts]
+    C[ServiceAccount and RBAC] --> D[Kubernetes API]
     B --> D
-    D --> E[ConfigMap nền và ConfigMap theo profile]
-    D --> F[Secret nền và Secret theo profile]
+    D --> E[Base ConfigMap and profile-specific ConfigMap]
+    D --> F[Base Secret and profile-specific Secret]
     E --> G[Spring Environment]
     F --> G
-    G --> H[ConfigurationProperties và validation]
-    H --> I[Endpoint lab chỉ trả dữ liệu được chọn]
+    G --> H[ConfigurationProperties and validation]
+    H --> I[Lab endpoint returns only selected data]
 ```
 
-Không cần DiscoveryClient, Spring Cloud LoadBalancer hoặc Configuration Watcher để hoàn thành luồng nạp cấu hình lúc khởi động này. Ta sẽ tắt discovery và reload trong cấu hình mẫu để chức năng sử dụng khớp với quyền API được cấp.
+DiscoveryClient, Spring Cloud LoadBalancer, and Configuration Watcher are not needed to complete this startup configuration loading flow. We will disable discovery and reload in the sample configuration so that enabled features match the granted API permissions.
 
-### 1.3. Quy ước tài nguyên
+### 1.3. Resource Conventions
 
-| Thành phần | Tên hoặc giá trị |
+| Component | Name or Value |
 | --- | --- |
 | Namespace | `config-lab` |
-| Ứng dụng Spring | `warehouse-api` |
-| Deployment và Service | `warehouse-api` |
+| Spring application | `warehouse-api` |
+| Deployment and Service | `warehouse-api` |
 | ServiceAccount | `warehouse-api` |
-| ConfigMap nền | `warehouse-api` |
-| ConfigMap theo profile | `warehouse-api-dev`, `warehouse-api-prod` |
-| Secret nền | `warehouse-api` |
-| Secret theo profile | `warehouse-api-dev`, `warehouse-api-prod` |
-| Cổng ứng dụng | `8080` |
+| Base ConfigMap | `warehouse-api` |
+| Profile-specific ConfigMaps | `warehouse-api-dev`, `warehouse-api-prod` |
+| Base Secret | `warehouse-api` |
+| Profile-specific Secrets | `warehouse-api-dev`, `warehouse-api-prod` |
+| Application port | `8080` |
 
-ConfigMap và Secret có thể trùng tên vì là hai loại tài nguyên khác nhau. Profile là điều kiện chọn cấu hình của Spring, không phải một lớp phân quyền Kubernetes. Trong lab, ServiceAccount có quyền đọc tài nguyên cùng namespace, kể cả các Secret của cả hai profile.
+A ConfigMap and a Secret can share the same name because they are different resource types. A Spring profile is a configuration selection condition, not a Kubernetes authorization layer. In this lab, the ServiceAccount has read permissions for resources in the same namespace, including Secrets for both profiles.
 
-## 2. Tạo ứng dụng Spring Boot
+## 2. Creating the Spring Boot Application
 
-Các đường dẫn trong phần này là đường dẫn tương đối bên trong **dự án lab do bạn tạo**:
+Paths in this section are relative paths inside **the lab project you create**:
 
 ```text
 warehouse-api/
@@ -77,9 +77,9 @@ warehouse-api/
   k8s/30-app.yaml
 ```
 
-### 2.1. Dependency
+### 2.1. Dependencies
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -146,11 +146,11 @@ Nội dung `pom.xml`:
 </project>
 ```
 
-Chỉ chọn một họ Kubernetes client cho lab. Starter `...-fabric8-config` cung cấp phần tích hợp cấu hình; không cần thêm starter discovery hoặc loadbalancer để đọc ConfigMap.
+Choose only one Kubernetes client family for the lab. The `...-fabric8-config` starter provides the configuration integration; you do not need discovery or loadbalancer starters to read ConfigMaps.
 
-### 2.2. Cấu hình import và các nguồn cần tìm
+### 2.2. Import Configuration and Target Sources
 
-Nội dung `src/main/resources/application.yaml`:
+Contents of `src/main/resources/application.yaml`:
 
 ```yaml
 server:
@@ -201,22 +201,22 @@ management:
       enabled: false
 
 demo:
-  banner: "Thông điệp mặc định trong JAR"
+  banner: "Default message inside JAR"
   batch-size: 10
   audit-enabled: false
   config-version: jar-v1
   region: local
 ```
 
-Tên, namespace và quyền truy cập phải xác định được **trước khi** đọc nguồn ngoài. Ở đây tên nằm trong JAR; namespace lấy từ biến môi trường Downward API của Pod, với giá trị dự phòng dành riêng cho lab. Không đặt toàn bộ thông tin định vị nguồn vào chính nguồn mà ứng dụng chưa biết cách tìm.
+The name, namespace, and access permissions must be known **before** reading external sources. Here, the name lives in the JAR; the namespace comes from the Pod's Downward API environment variable, with a fallback value dedicated to the lab. Do not put all source-location metadata inside the very external source the application does not yet know how to locate.
 
-`secrets.enabled` và `secrets.enable-api` có vai trò khác nhau. Bật phần tích hợp Secret chưa đồng nghĩa đã cho phép đọc qua API; lab khai báo rõ cả hai. [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html)
+`secrets.enabled` and `secrets.enable-api` play different roles. Enabling Secret integration does not automatically allow reading through the API; the lab declares both explicitly. [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html)
 
-Hai nhánh config và secrets đều bật nguồn theo profile. Với profile `dev`, bộ nguồn cần quan sát là tên nền cộng phần có hậu tố `-dev`. Thuộc tính tương ứng của Secret được khai báo trong [SecretsConfigProperties v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java).
+Both config and secrets branches enable profile-specific sources. With profile `dev`, the sources to observe are the base name plus the `-dev` suffixed resource. The corresponding Secret properties are declared in [SecretsConfigProperties v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java).
 
-`management.health.kubernetes.enabled=false` tắt health contributor chuyên hiển thị thông tin Kubernetes trong lab này; readiness và liveness của Spring Boot vẫn được bật. Ta không cần thêm quyền đọc Pod chỉ để phục vụ phần quan sát đó. [Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/pod-health-indicator.html)
+`management.health.kubernetes.enabled=false` disables the health contributor dedicated to exposing Kubernetes metadata in this lab; Spring Boot's readiness and liveness probes remain enabled. We do not need to grant Pod read permissions just for that contributor. [Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/pod-health-indicator.html)
 
-### 2.3. Đăng ký các lớp cấu hình
+### 2.3. Registering Configuration Classes
 
 `WarehouseApplication.java`:
 
@@ -240,7 +240,7 @@ public class WarehouseApplication {
 }
 ```
 
-`DemoProperties.java` chỉ chứa cấu hình không nhạy cảm:
+`DemoProperties.java` holds only non-sensitive configuration:
 
 ```java
 package example.warehouse;
@@ -263,7 +263,7 @@ public record DemoProperties(
 }
 ```
 
-`PartnerCredentials.java` chứa thông tin xác thực. Lớp không sinh phương thức `toString()` in các trường:
+`PartnerCredentials.java` holds credentials. The class does not generate a `toString()` method that prints its fields:
 
 ```java
 package example.warehouse;
@@ -317,9 +317,9 @@ public class PartnerCredentials {
 }
 ```
 
-Không có username hoặc token mặc định trong JAR. Validation giúp phát hiện trường bắt buộc bị thiếu hoặc rỗng; nó không chứng minh token được một dịch vụ bên ngoài chấp nhận.
+There is no default username or token in the JAR. Validation catches missing or blank required fields; it does not prove that the token is accepted by an external service.
 
-### 2.4. Endpoint kiểm chứng không trả thông tin xác thực
+### 2.4. Verification Endpoint Without Returning Credentials
 
 `LabConfigController.java`:
 
@@ -381,11 +381,11 @@ public class LabConfigController {
 }
 ```
 
-`credentialSet` là dấu đánh phiên bản được chủ ý thiết kế là không nhạy cảm, chẳng hạn `dev-v1`. Endpoint không trả username, token, độ dài token hoặc hash của token. Chỉ thêm những trường đã được chọn vào DTO; không trả thẳng đối tượng `PartnerCredentials`.
+`credentialSet` is a version marker intentionally designed to be non-sensitive, such as `dev-v1`. The endpoint does not return username, token, token length, or a hash of the token. Only include explicitly selected fields in the DTO; never return the `PartnerCredentials` object directly.
 
-## 3. Tạo namespace và phân quyền đọc cấu hình
+## 3. Creating Namespace and Configuration Read Permissions
 
-Lưu phần sau thành `k8s/00-namespace-rbac.yaml` trong dự án lab:
+Save the following as `k8s/00-namespace-rbac.yaml` in the lab project:
 
 ```yaml
 apiVersion: v1
@@ -424,18 +424,18 @@ roleRef:
   name: warehouse-config-reader
 ```
 
-Lab chỉ nạp lúc khởi động nên không cấp `watch`, không cấp quyền ghi và không dùng ClusterRole. Quyền `list` với Secret cho phép đọc dữ liệu Secret trong namespace; cấu hình chọn một tên nguồn không tự thu hẹp quyền đó.
+Because the lab only loads at startup, it does not grant `watch`, does not grant write permissions, and does not use a ClusterRole. The `list` permission on Secrets allows reading Secret data within the namespace; configuring a single source name does not by itself narrow that RBAC permission.
 
-Vai trò của từng phần:
+Role of each component:
 
-| Thành phần | Việc thực hiện |
+| Component | Responsibility |
 | --- | --- |
-| ServiceAccount | Xác định danh tính ứng dụng khi gọi API |
-| Role | Cho đọc các loại tài nguyên cấu hình trong `config-lab` |
-| RoleBinding | Gắn Role với đúng ServiceAccount |
-| Deployment | Chỉ định Pod chạy bằng ServiceAccount này |
+| ServiceAccount | Identifies the application when calling the API |
+| Role | Allows reading configuration resource types in `config-lab` |
+| RoleBinding | Binds the Role to the right ServiceAccount |
+| Deployment | Specifies that Pods run with this ServiceAccount |
 
-Các lệnh thực hành tiếp theo dùng PowerShell tại thư mục gốc dự án lab:
+Subsequent hands-on commands use PowerShell at the lab project root:
 
 ```powershell
 kubectl config current-context
@@ -446,11 +446,11 @@ kubectl auth can-i get secrets -n config-lab --as=system:serviceaccount:config-l
 kubectl auth can-i list secrets -n config-lab --as=system:serviceaccount:config-lab:warehouse-api
 ```
 
-Kỳ vọng bốn phép kiểm tra quyền đều trả `yes`. Các phép kiểm tra `--as` yêu cầu người điều tra có quyền impersonation. Nếu tài khoản hiện tại không được phép impersonate, nhờ quản trị viên kiểm tra thay; không nhầm lỗi đó với quyền của Pod.
+Expect all four permission checks to return `yes`. `--as` checks require impersonation permissions for the investigator. If the current account is not allowed to impersonate, ask an administrator to check instead; do not mistake that error for the Pod's permissions.
 
-## 4. Tạo ConfigMap nền và phần ghi đè theo profile
+## 4. Creating Base ConfigMap and Profile Overrides
 
-Lưu vào `k8s/10-configmaps.yaml`:
+Save to `k8s/10-configmaps.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -459,7 +459,7 @@ metadata:
   name: warehouse-api
   namespace: config-lab
 data:
-  demo.banner: "Kho dùng cấu hình nền"
+  demo.banner: "Warehouse using base configuration"
   demo.batch-size: "20"
   demo.audit-enabled: "false"
   demo.config-version: "base-v1"
@@ -471,7 +471,7 @@ metadata:
   name: warehouse-api-dev
   namespace: config-lab
 data:
-  demo.banner: "Kho thử nghiệm"
+  demo.banner: "Test warehouse"
   demo.batch-size: "8"
   demo.audit-enabled: "true"
   demo.config-version: "dev-v1"
@@ -482,23 +482,23 @@ metadata:
   name: warehouse-api-prod
   namespace: config-lab
 data:
-  demo.banner: "Kho mô phỏng production"
+  demo.banner: "Production simulation warehouse"
   demo.batch-size: "100"
   demo.audit-enabled: "true"
   demo.config-version: "prod-v1"
 ```
 
-Tất cả giá trị trong `ConfigMap.data` là chuỗi; binder của Spring chuyển chúng sang kiểu `int` hoặc `boolean` trong `DemoProperties`. Vì thế phải đặt `"20"`, `"true"` trong manifest thay vì trông chờ Kubernetes nhận kiểu YAML tùy ý.
+All values in `ConfigMap.data` are strings; Spring's binder converts them to `int` or `boolean` in `DemoProperties`. Therefore, quote `"20"` and `"true"` in the manifest rather than expecting Kubernetes to accept arbitrary YAML scalar types.
 
-Ở nhánh 3.3, nguồn theo profile có thể bổ sung và ghi đè nguồn nền. Với `dev`, các trường trong `warehouse-api-dev` thay giá trị tương ứng từ `warehouse-api`; `demo.region` vẫn được kế thừa vì nguồn dev không định nghĩa khóa đó. [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html)
+In the 3.3 branch, profile-specific sources can supplement and override the base source. With `dev`, fields in `warehouse-api-dev` replace the corresponding values from `warehouse-api`; `demo.region` is still inherited because the dev source does not define that key. [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html)
 
-Không cần gắn label của Configuration Watcher để nạp các nguồn này bằng tên lúc khởi động. Label phục vụ chọn nguồn của Watcher là một chức năng khác.
+You do not need to attach Configuration Watcher labels to load these sources by name at startup. Labels used by Watcher to select sources are a separate feature.
 
-### 4.1. Đừng nhầm tên tài nguyên và tên file nhúng
+### 4.1. Do Not Confuse Resource Names with Embedded File Names
 
-Lab dùng các khóa cấu hình phẳng để nhìn rõ việc ghi đè. Nếu dùng YAML nhúng, `data` có thể chứa một khóa file như `application.yaml`, còn nội dung bên dưới là tài liệu cấu hình.
+This lab uses flat configuration keys to make overrides clearly visible. If embedded YAML is used, `data` can contain a file key such as `application.yaml`, with the configuration document underneath.
 
-Ví dụ **thay thế cách biểu diễn nguồn nền**, không tạo thêm một nguồn nền thứ hai:
+Example **alternative representation of the base source**—do not create a second base source alongside the first:
 
 ```yaml
 apiVersion: v1
@@ -509,20 +509,20 @@ metadata:
 data:
   application.yaml: |
     demo:
-      banner: "Kho dùng cấu hình nền"
+      banner: "Warehouse using base configuration"
       batch-size: 20
       audit-enabled: false
       config-version: base-v1
       region: ap-southeast-1
 ```
 
-`metadata.name: warehouse-api-dev` chọn tài nguyên Kubernetes theo profile; `application-dev.yaml` bên trong `data` lại là một khóa nội dung file. Đây là hai cách tổ chức có liên quan nhưng không phải cùng một tên. Khi bắt đầu, giữ một quy ước nhất quán như các tài nguyên tách riêng của lab.
+`metadata.name: warehouse-api-dev` selects a Kubernetes resource by profile; `application-dev.yaml` inside `data` is a file-content key. These are two related ways of organizing data, not the same name. When starting out, keep a consistent convention such as this lab's separate resources.
 
-Không vừa giữ khóa phẳng `demo.banner` vừa thêm cùng giá trị trong YAML nhúng rồi đoán theo vị trí hiển thị. Bộ nạp có thứ tự xử lý các dạng dữ liệu; việc trùng khóa làm nguồn hiệu lực khó nhận biết hơn.
+Do not keep a flat key `demo.banner` while simultaneously adding the same property in embedded YAML and guessing by display order. The loader processes data formats in a defined order; duplicate keys make the effective source harder to identify.
 
-## 5. Tạo Secret bằng dữ liệu giả lập
+## 5. Creating Secrets with Mock Data
 
-Lưu vào `k8s/20-secrets.yaml`:
+Save to `k8s/20-secrets.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -557,13 +557,13 @@ stringData:
   demo.partner.credential-set: "prod-v1"
 ```
 
-`stringData` cho phép khai báo chuỗi trong manifest; API chuyển chúng sang dữ liệu Secret. `data` thường hiển thị giá trị đã mã hóa Base64, nhưng Base64 không phải cơ chế mã hóa bảo mật. Những giá trị mẫu ở đây đều là giả lập. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
+`stringData` allows writing plain strings in manifests; the API converts them to Secret data. `data` normally displays Base64-encoded values, but Base64 is not a security encryption mechanism. All sample values here are mock data. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
 
-Ở profile dev, username được kế thừa từ Secret nền, còn token và marker lấy từ phần theo profile. Không đặt cùng các khóa `demo.partner.*` trong ConfigMap.
+In the dev profile, username is inherited from the base Secret, while token and marker come from the profile-specific Secret. Do not place the same `demo.partner.*` keys in ConfigMaps.
 
-Khi một khóa có ở cả ConfigMap và Secret, tài liệu nhánh 3.3 quy định giá trị ConfigMap có ưu tiên cao hơn. Đừng suy rằng Secret luôn thắng chỉ vì chứa dữ liệu nhạy cảm. Lab chủ động dùng các nhóm khóa khác nhau để tránh xung đột đó. [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html)
+When a key exists in both a ConfigMap and a Secret, the 3.3 documentation specifies that the ConfigMap value takes higher priority. Do not assume Secrets always win just because they hold sensitive data. The lab intentionally uses distinct key groups to avoid that conflict. [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html)
 
-Áp dụng và kiểm tra sự tồn tại của các nguồn:
+Apply and verify that the sources exist:
 
 ```powershell
 kubectl apply -f k8s/10-configmaps.yaml
@@ -572,13 +572,13 @@ kubectl -n config-lab get configmaps
 kubectl -n config-lab get secrets
 ```
 
-Danh sách Secret cho biết tên và số lượng key mà không cần giải mã giá trị. Khi kiểm tra luồng ứng dụng, dùng `credentialSet` và kết quả validation thay vì in token.
+The Secret list shows names and key counts without decoding values. When testing the application flow, rely on `credentialSet` and validation results instead of printing tokens.
 
-## 6. Build image và triển khai ứng dụng
+## 6. Building the Image and Deploying the Application
 
-### 6.1. Đóng gói một image dùng cho cả hai profile
+### 6.1. Packaging One Image for Both Profiles
 
-Nội dung `Dockerfile`:
+Contents of `Dockerfile`:
 
 ```dockerfile
 FROM eclipse-temurin:17-jre
@@ -589,7 +589,7 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/opt/app/app.jar"]
 ```
 
-Tại thư mục dự án lab:
+In the lab project directory:
 
 ```powershell
 mvn package
@@ -598,13 +598,13 @@ docker build -t $LabImage .
 docker push $LabImage
 ```
 
-Thay `registry.example.com/training` bằng registry mà cluster của bạn đọc được. Nếu dùng cluster local với cơ chế nạp image trực tiếp, nạp image theo công cụ đã thiết lập cho cluster đó. Dùng đúng tên image tương ứng trong manifest; tên registry mẫu không phải địa chỉ cung cấp sẵn ứng dụng.
+Replace `registry.example.com/training` with a registry readable by your cluster. If using a local cluster with direct image loading, load the image using the tool configured for that cluster. Use the exact corresponding image name in the manifest; the example registry name is not a pre-hosted application address.
 
-Profile được chọn lúc triển khai, nên không build riêng một image dev và một image prod chỉ để thay giá trị cấu hình.
+Profiles are selected at deployment time, so do not build separate dev and prod images just to change configuration values.
 
-### 6.2. Deployment và Service
+### 6.2. Deployment and Service
 
-Lưu vào `k8s/30-app.yaml`, thay image bằng tên bạn đã build:
+Save to `k8s/30-app.yaml`, replacing the image with the one you built:
 
 ```yaml
 apiVersion: apps/v1
@@ -678,11 +678,11 @@ spec:
   type: ClusterIP
 ```
 
-Pod cần token ServiceAccount vì ứng dụng đang gọi Kubernetes API. Không có `envFrom` hoặc volume cấu hình trong Deployment này: ConfigMap và Secret được đưa vào Spring Environment qua starter và import đã khai báo.
+The Pod needs the ServiceAccount token because the application calls the Kubernetes API. There is no `envFrom` or config volume in this Deployment: ConfigMaps and Secrets are injected into the Spring Environment via the declared starter and import.
 
-Bật profile qua `SPRING_PROFILES_ACTIVE` để thông tin này có trước khi lựa chọn nguồn profile. Không đặt `spring.profiles.active=prod` trong nguồn đang chờ profile prod được chọn. Spring Boot cũng có các giới hạn đối với việc khai báo active profile trong tài liệu cấu hình theo profile. [Spring Boot Profiles](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html)
+Activate the profile via `SPRING_PROFILES_ACTIVE` so this information is available before profile-specific source selection runs. Do not put `spring.profiles.active=prod` inside a source that itself waits for the prod profile to be chosen. Spring Boot also enforces restrictions on declaring active profiles inside profile-specific configuration documents. [Spring Boot Profiles](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html)
 
-Triển khai:
+Deploy:
 
 ```powershell
 kubectl apply -f k8s/30-app.yaml
@@ -691,26 +691,26 @@ kubectl -n config-lab get pods -l app=warehouse-api -o wide
 kubectl -n config-lab logs deployment/warehouse-api --since=10m --timestamps=true
 ```
 
-Kỳ vọng rollout hoàn tất và hai Pod Ready. Nếu rollout chưa hoàn tất, xem log của Pod mới trước khi kết luận cấu hình đã có hiệu lực.
+Expect the rollout to complete and two Pods to be Ready. If the rollout does not complete, inspect the new Pod's logs before concluding the configuration has taken effect.
 
-## 7. Kiểm chứng profile dev
+## 7. Verifying the dev Profile
 
-### 7.1. Đọc cấu hình đang có hiệu lực
+### 7.1. Reading the Effective Configuration
 
-Mở một terminal để chuyển tiếp cổng:
+Open a terminal to forward the port:
 
 ```powershell
 kubectl -n config-lab port-forward service/warehouse-api 18080:8080
 ```
 
-Trong terminal PowerShell khác:
+In another PowerShell terminal:
 
 ```powershell
 $Dev = Invoke-RestMethod -Uri 'http://localhost:18080/lab/config'
 $Dev | ConvertTo-Json -Depth 4
 ```
 
-Ví dụ kết quả, với tên Pod và thứ tự profile có thể khác:
+Example output, where Pod name and profile order may vary:
 
 ```json
 {
@@ -718,7 +718,7 @@ Ví dụ kết quả, với tên Pod và thứ tự profile có thể khác:
   "namespace": "config-lab",
   "application": "warehouse-api",
   "profiles": ["dev", "kubernetes"],
-  "banner": "Kho thử nghiệm",
+  "banner": "Test warehouse",
   "batchSize": 8,
   "auditEnabled": true,
   "configVersion": "dev-v1",
@@ -728,9 +728,9 @@ Ví dụ kết quả, với tên Pod và thứ tự profile có thể khác:
 }
 ```
 
-Spring Cloud Kubernetes có thể kích hoạt thêm profile nền tảng `kubernetes`. Vì thế kiểm tra danh sách **có** `dev` và **không có** `prod`, không bắt buộc mảng phải chỉ gồm một phần tử hoặc giữ một thứ tự nhất định.
+Spring Cloud Kubernetes may also activate the `kubernetes` platform profile. Therefore, check that the list **contains** `dev` and **does not contain** `prod`, rather than requiring a single-element array or a fixed order.
 
-Một phép kiểm tra bằng PowerShell:
+A PowerShell check:
 
 ```powershell
 if ($Dev.profiles -notcontains 'dev' -or
@@ -740,44 +740,44 @@ if ($Dev.profiles -notcontains 'dev' -or
     $Dev.batchSize -ne 8 -or
     $Dev.region -ne 'ap-southeast-1' -or
     $Dev.credentialsConfigured -ne $true) {
-    throw 'Cấu hình dev chưa đáp ứng kỳ vọng của lab.'
+    throw 'Dev configuration does not yet meet lab expectations.'
 }
 ```
 
-Kết quả thể hiện ba lớp:
+The output reflects three layers:
 
-| Giá trị | Nguồn kỳ vọng |
+| Value | Expected Source |
 | --- | --- |
 | `banner`, `batchSize`, `configVersion` | ConfigMap `warehouse-api-dev` |
-| `region` | ConfigMap nền `warehouse-api` |
+| `region` | Base ConfigMap `warehouse-api` |
 | `credentialSet` | Secret `warehouse-api-dev` |
-| Trạng thái thông tin xác thực đầy đủ | Bind và validation của `PartnerCredentials` |
+| Credentials completeness status | Binding and validation of `PartnerCredentials` |
 
-Marker xác nhận trường đánh phiên bản đã được nạp, không phải phép xác thực token với đối tác. Khi tích hợp dịch vụ thật, kiểm tra thêm chức năng sử dụng thông tin xác thực theo yêu cầu của dịch vụ đó.
+The marker confirms that the versioned field was loaded, not that the token authenticates against a partner service. When integrating a real service, also test functional usage of the credentials as required by that service.
 
-### 7.2. Xác minh cả hai replica
+### 7.2. Verifying Both Replicas
 
-Port-forward tới Service chọn một Pod tại lúc thiết lập; gọi nhiều lần qua đường đó không chứng minh hai replica đều đúng.
+Port-forwarding to a Service selects one Pod when established; calling multiple times through that tunnel does not prove both replicas are configured properly.
 
-Liệt kê các Pod, rồi lần lượt chuyển tiếp tới từng Pod:
+List the Pods, then forward to each Pod one at a time:
 
 ```powershell
 kubectl -n config-lab get pods -l app=warehouse-api -o wide
-$LabPod = 'THAY_BANG_TEN_POD_THUC_TE'
+$LabPod = 'REPLACE_WITH_ACTUAL_POD_NAME'
 kubectl -n config-lab port-forward pod/$LabPod 18081:8080
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://localhost:18081/lab/config'
 ```
 
-Dừng port-forward và lặp với Pod thứ hai. Kỳ vọng Pod khác tên nhưng có cùng bộ giá trị cấu hình dev.
+Stop port-forward and repeat with the second Pod. Expect a different Pod name with the exact same set of dev configuration values.
 
-Sau mỗi rollout ở các phần tiếp theo, ngắt port-forward cũ và mở lại tới Pod đang chạy. Một tunnel gắn với Pod cũ không tự trở thành bằng chứng cho Pod mới.
+After each rollout in the following sections, close the old port-forward and reopen it against a currently running Pod. A tunnel attached to an old Pod does not serve as evidence for a new Pod.
 
-## 8. Chuyển sang profile prod mà giữ nguyên image
+## 8. Switching to the prod Profile While Keeping the Same Image
 
 ```powershell
 kubectl -n config-lab set env deployment/warehouse-api SPRING_PROFILES_ACTIVE=prod
@@ -785,7 +785,7 @@ kubectl -n config-lab rollout status deployment/warehouse-api --timeout=180s
 kubectl -n config-lab get deployment warehouse-api -o 'jsonpath={.spec.template.spec.containers[0].image}'
 ```
 
-Thay biến môi trường trong Pod template tạo rollout mới; không cần chạy lại lệnh build image. Mở lại port-forward như phần trước, sau đó:
+Changing an environment variable in the Pod template triggers a new rollout; there is no need to rebuild the image. Reopen port-forward as in the previous section, then run:
 
 ```powershell
 $Prod = Invoke-RestMethod -Uri 'http://localhost:18080/lab/config'
@@ -796,58 +796,58 @@ if ($Prod.profiles -notcontains 'prod' -or
     $Prod.credentialSet -ne 'prod-v1' -or
     $Prod.batchSize -ne 100 -or
     $Prod.credentialsConfigured -ne $true) {
-    throw 'Cấu hình prod mô phỏng chưa đáp ứng kỳ vọng.'
+    throw 'Simulated prod configuration does not yet meet expectations.'
 }
 ```
 
-Bảng kỳ vọng ban đầu:
+Initial expectations table:
 
-| Thành phần | Không chọn dev/prod | Profile dev | Profile prod |
+| Item | Neither dev nor prod | dev Profile | prod Profile |
 | --- | --- | --- | --- |
-| ConfigMap bổ sung | Không có phần dev/prod | `warehouse-api-dev` | `warehouse-api-prod` |
+| Additional ConfigMap | No dev/prod source | `warehouse-api-dev` | `warehouse-api-prod` |
 | `batchSize` | 20 | 8 | 100 |
 | `auditEnabled` | false | true | true |
 | `configVersion` | base-v1 | dev-v1 | prod-v1 |
 | `credentialSet` | base-v1 | dev-v1 | prod-v1 |
 | `region` | ap-southeast-1 | ap-southeast-1 | ap-southeast-1 |
 
-Nếu muốn kiểm tra cột nền, bỏ riêng biến môi trường active profile:
+If you want to verify the base column, remove only the active profile environment variable:
 
 ```powershell
 kubectl -n config-lab set env deployment/warehouse-api SPRING_PROFILES_ACTIVE-
 kubectl -n config-lab rollout status deployment/warehouse-api --timeout=180s
 ```
 
-Ứng dụng vẫn có thể có profile nền tảng. Điều cần kiểm tra là không có dev/prod và các marker trở về `base-v1`.
+The application may still have platform profiles active. What to verify is that neither dev nor prod is present and markers revert to `base-v1`.
 
-Trước khi làm phần tiếp theo, chuyển lại dev và chờ rollout:
+Before proceeding to the next section, switch back to dev and wait for rollout:
 
 ```powershell
 kubectl -n config-lab set env deployment/warehouse-api SPRING_PROFILES_ACTIVE=dev
 kubectl -n config-lab rollout status deployment/warehouse-api --timeout=180s
 ```
 
-Các lệnh `set env` thay đổi Deployment đang chạy, không sửa file manifest lab. Khi muốn lưu trạng thái triển khai lâu dài, cập nhật giá trị tương ứng trong nguồn manifest. Việc apply lại manifest ban đầu sẽ đưa profile về `dev`.
+`set env` commands modify the live Deployment, not the lab manifest file. When persisting deployment state long-term, update the corresponding value in the source manifest. Re-applying the original manifest will return the profile to `dev`.
 
-## 9. Thực nghiệm thứ tự ưu tiên bằng một khóa không nhạy cảm
+## 9. Experimenting with Precedence Using a Non-Sensitive Key
 
-Trong luồng Config Data của bài, biến môi trường có thể ghi đè cấu hình từ file/import. Ta thử với banner để không đụng tới thông tin xác thực. [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html)
+In this lesson's Config Data flow, environment variables can override configuration from files/imports. We test with the banner so we do not touch credentials. [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html)
 
-Đảm bảo ứng dụng đang ở profile dev, rồi chạy:
+Ensure the application is on the dev profile, then run:
 
 ```powershell
 kubectl -n config-lab set env deployment/warehouse-api DEMO_BANNER=BannerFromEnvironment
 kubectl -n config-lab rollout status deployment/warehouse-api --timeout=180s
 ```
 
-Sau khi mở lại port-forward, đọc:
+After reopening port-forward, read:
 
 ```powershell
 $Override = Invoke-RestMethod -Uri 'http://localhost:18080/lab/config'
 $Override | Select-Object banner, batchSize, configVersion, credentialSet
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
 banner        : BannerFromEnvironment
@@ -856,55 +856,55 @@ configVersion : dev-v1
 credentialSet : dev-v1
 ```
 
-Đây là một khóa bị ghi đè, không phải toàn bộ ConfigMap bị bỏ qua. Nếu chỉ nhìn banner, bạn có thể kết luận nhầm rằng ứng dụng không đọc ConfigMap.
+Only one key was overridden; the entire ConfigMap was not ignored. Looking solely at banner could lead you to mistakenly conclude that the application is not reading the ConfigMap.
 
-Xóa phần ghi đè để khôi phục trạng thái lab:
+Remove the override to restore lab state:
 
 ```powershell
 kubectl -n config-lab set env deployment/warehouse-api DEMO_BANNER-
 kubectl -n config-lab rollout status deployment/warehouse-api --timeout=180s
 ```
 
-Tóm tắt những quan hệ ưu tiên đã quan sát:
+Summary of observed precedence relationships:
 
-| Phạm vi | Quan hệ trong bài |
+| Scope | Relationship in This Lesson |
 | --- | --- |
-| Cùng một họ nguồn | Nguồn theo profile bổ sung/ghi đè nguồn nền |
-| Giữa ConfigMap và Secret có cùng khóa | ConfigMap ưu tiên hơn theo mốc SCK 3.3 |
-| Luồng Config Data và env | Giá trị env có thể ghi đè dữ liệu import |
-| Validation | Kiểm tra kết quả cuối sau khi các nguồn được kết hợp |
+| Same source family | Profile-specific source supplements/overrides base source |
+| Between ConfigMap and Secret with the same key | ConfigMap takes precedence per SCK 3.3 |
+| Config Data flow and env vars | Env values can override imported data |
+| Validation | Checks final result after sources are combined |
 
-Không suy từ thứ tự các tài nguyên xuất hiện trong `kubectl get` ra thứ tự ưu tiên. Cũng không bật đồng thời dev và prod để thử mô phỏng hai môi trường; các nguồn của nhiều profile có thể cùng tham gia và tạo bộ cấu hình khó giải thích.
+Do not infer precedence order from the listing order in `kubectl get`. Also do not enable both dev and prod simultaneously to simulate two environments; sources from multiple profiles can participate together and create a hard-to-explain configuration set.
 
-Nếu cần kết hợp nhiều profile cho các chức năng độc lập, chẳng hạn `dev` và `metrics`, xác định khóa nào thuộc từng profile và kiểm tra bộ giá trị cuối. Lab này giữ một profile môi trường tại một thời điểm.
+If you need to combine multiple profiles for independent concerns, such as `dev` and `metrics`, identify which keys belong to each profile and verify the final set of values. This lab keeps one environment profile active at a time.
 
-## 10. Sửa ConfigMap hoặc Secret và quan sát thời điểm có hiệu lực
+## 10. Modifying ConfigMaps or Secrets and Observing When Changes Take Effect
 
-### 10.1. ConfigMap thay đổi nhưng Pod chưa được thay thế
+### 10.1. ConfigMap Changes Without Pod Replacement
 
-Đang ở dev, sửa **riêng tài nguyên `warehouse-api-dev`** trong `k8s/10-configmaps.yaml`:
+While in dev, edit **only the `warehouse-api-dev` resource** in `k8s/10-configmaps.yaml`:
 
 ```yaml
 data:
-  demo.banner: "Kho thử nghiệm đã cập nhật"
+  demo.banner: "Updated test warehouse"
   demo.batch-size: "12"
   demo.audit-enabled: "true"
   demo.config-version: "dev-v2"
 ```
 
-Phần trên là nội dung `data` thay thế của ConfigMap dev; giữ nguyên metadata và hai tài nguyên còn lại trong file.
+The snippet above is the replacement `data` block for the dev ConfigMap; keep metadata and the other two resources in the file unchanged.
 
-Áp dụng:
+Apply:
 
 ```powershell
 kubectl apply -f k8s/10-configmaps.yaml
 ```
 
-Đọc lại `/lab/config` trên một Pod đang chạy. Lab không bật cơ chế reload hoặc triển khai Watcher, nên bean đã bind vẫn giữ bộ giá trị lúc khởi động, chẳng hạn `batchSize=8` và `configVersion=dev-v1`.
+Query `/lab/config` on a running Pod again. The lab does not enable reload mechanisms or deploy Watcher, so bound beans retain their startup values, such as `batchSize=8` and `configVersion=dev-v1`.
 
-API đã nhận dữ liệu mới không đồng nghĩa đối tượng Java đã được bind lại. `kubectl apply` ConfigMap cũng không tự thay Pod template của Deployment để tạo rollout.
+The API receiving new data does not mean Java objects have been rebound. `kubectl apply` on a ConfigMap also does not alter the Deployment's Pod template to trigger a rollout.
 
-Cho ứng dụng nạp lại qua quá trình khởi động:
+Have the application reload through startup:
 
 ```powershell
 kubectl -n config-lab rollout restart deployment/warehouse-api
@@ -912,11 +912,11 @@ kubectl -n config-lab rollout status deployment/warehouse-api --timeout=180s
 kubectl -n config-lab get pods -l app=warehouse-api
 ```
 
-Mở lại port-forward, rồi kiểm tra cả hai replica. Kỳ vọng `batchSize=12`, `configVersion=dev-v2`, còn `credentialSet` vẫn là `dev-v1` vì chưa đổi Secret.
+Reopen port-forward, then verify both replicas. Expect `batchSize=12` and `configVersion=dev-v2`, while `credentialSet` remains `dev-v1` since the Secret has not changed.
 
-### 10.2. Secret có vòng đời cập nhật riêng
+### 10.2. Secrets Have Their Own Update Lifecycle
 
-Trong tài nguyên Secret `warehouse-api-dev` của `k8s/20-secrets.yaml`, thay phần tương ứng bằng:
+In the `warehouse-api-dev` Secret resource of `k8s/20-secrets.yaml`, replace the corresponding section with:
 
 ```yaml
 stringData:
@@ -924,7 +924,7 @@ stringData:
   demo.partner.credential-set: "dev-v2"
 ```
 
-Đây vẫn là dữ liệu giả lập. Áp dụng file, quan sát marker trước rollout, rồi khởi động lại:
+This is still mock data. Apply the file, observe the marker before rollout, then restart:
 
 ```powershell
 kubectl apply -f k8s/20-secrets.yaml
@@ -932,55 +932,55 @@ kubectl -n config-lab rollout restart deployment/warehouse-api
 kubectl -n config-lab rollout status deployment/warehouse-api --timeout=180s
 ```
 
-Sau khi mở lại port-forward tới Pod mới, kỳ vọng `credentialSet=dev-v2` và `credentialsConfigured=true`. Không cần giải mã hoặc in token để quan sát vòng đời nạp cấu hình.
+After reopening port-forward to a new Pod, expect `credentialSet=dev-v2` and `credentialsConfigured=true`. There is no need to decode or print the token to observe the configuration-loading lifecycle.
 
-ConfigMap và Secret là các tài nguyên khác nhau; cập nhật hai tài nguyên không phải một giao dịch nguyên tử. Nếu chúng phải đi cùng nhau, dùng quy ước phiên bản và kiểm tra tính tương thích trước khi thay workload. Hai marker trong lab giúp nhìn thấy một bộ dữ liệu như `configVersion=dev-v2`, `credentialSet=dev-v1` thay vì gọi chung là “đã cập nhật cấu hình”.
+ConfigMap and Secret are distinct resources; updating both resources is not an atomic transaction. If they must move together, use versioning conventions and check compatibility before replacing workloads. The two markers in this lab help reveal a mixed dataset such as `configVersion=dev-v2`, `credentialSet=dev-v1` instead of vaguely calling it "config updated".
 
-Với việc xoay thông tin xác thực thật, còn cần tính đến thời điểm phía đối tác chấp nhận hoặc thu hồi credential. Marker của bài chỉ xác nhận dữ liệu được nạp, không thay cho kiểm thử nghiệp vụ đó.
+With real credential rotation, you also need to account for when the partner accepts or revokes credentials. This lesson's markers only confirm data was loaded, and do not substitute for that business verification.
 
-### 10.3. Khi nào cần Configuration Watcher?
+### 10.3. When Is Configuration Watcher Needed?
 
-Nếu hệ thống chấp nhận nạp cấu hình khi tạo Pod, quy trình apply nguồn rồi rollout có thể đáp ứng yêu cầu. Nếu cần cập nhật mà không thay Pod, phải thiết kế thêm:
+If a system accepts loading configuration at Pod creation time, an apply-then-rollout workflow can satisfy requirements. If updates must take effect without replacing Pods, you must additionally design:
 
-- Đường thông báo tới đúng instance.
-- Cách đọc lại nguồn mới.
-- Loại bean và thành phần có thể thay đổi nóng.
-- Cách kiểm chứng hiệu lực trên các replica.
+- A notification channel to the right instances.
+- How to re-read new sources.
+- Which bean types and components can be hot-reloaded.
+- How to verify effectiveness across replicas.
 
-Không chỉ thêm endpoint refresh rồi giả định mọi đối tượng trong bài sẽ tự cập nhật. Mẫu `DemoProperties` ở đây được thiết kế cho nạp lúc khởi động, không phải một cam kết về khả năng refresh của các bean bất biến.
+Do not merely add a refresh endpoint and assume every object in this lesson will update automatically. The `DemoProperties` pattern here is designed for startup loading, not as a guarantee of refreshability for immutable beans.
 
-DiscoveryClient và Spring Cloud LoadBalancer không quyết định nguồn ConfigMap/Secret mà lab này đọc. Chỉ bổ sung các tính năng đó khi ứng dụng có nhu cầu tương ứng.
+DiscoveryClient and Spring Cloud LoadBalancer do not determine which ConfigMap/Secret sources this lab reads. Only add those features when the application actually needs them.
 
-## 11. Chẩn đoán lỗi theo đúng giai đoạn
+## 11. Diagnosing Errors by Stage
 
-### 11.1. Kubernetes từ chối manifest
+### 11.1. Kubernetes Rejects the Manifest
 
-**Dấu hiệu:** `kubectl apply` thất bại trước khi ứng dụng khởi động.
+**Symptom:** `kubectl apply` fails before the application starts.
 
-Kiểm tra schema, namespace và kiểu dữ liệu. Chẳng hạn `ConfigMap.data.demo.batch-size` phải là chuỗi, còn `spec.replicas` của Deployment là số. Phân biệt lỗi YAML của manifest với lỗi YAML nằm trong chuỗi file nhúng.
+Check schema, namespace, and data types. For instance, `ConfigMap.data.demo.batch-size` must be a string, whereas `spec.replicas` on a Deployment is an integer. Distinguish manifest YAML errors from YAML errors inside embedded file strings.
 
-Nếu dùng YAML nhúng, cần phân biệt hai lớp thụt lề: cấu trúc ConfigMap bên ngoài và tài liệu ứng dụng trong block scalar. Dùng UTF-8 cho các file có nội dung tiếng Việt.
+If using embedded YAML, distinguish the two indentation levels: the outer ConfigMap structure and the application document inside the block scalar. Use UTF-8 for files containing Vietnamese text.
 
-### 11.2. Ứng dụng không nạp nguồn Kubernetes
+### 11.2. Application Does Not Load Kubernetes Sources
 
-**Dấu hiệu:** banner và version còn là `jar-v1`, hoặc các trường Secret bắt buộc không bind được.
+**Symptom:** banner and version remain `jar-v1`, or required Secret fields fail to bind.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Starter config có trong artifact đã build không?
-2. `spring.config.import: "kubernetes:"` có trong cấu hình hiệu lực không?
-3. Có đang trộn bootstrap cũ và Config Data import không?
-4. `config.enabled`, `config.enable-api`, `secrets.enabled`, `secrets.enable-api` có đúng không?
-5. Namespace của cả hai họ nguồn có đúng với tài nguyên không?
-6. Tên nguồn có bị đổi bởi `config.name`, `secrets.name` hoặc danh sách `sources` không?
+1. Is the config starter included in the built artifact?
+2. Is `spring.config.import: "kubernetes:"` present in the effective configuration?
+3. Are legacy bootstrap and Config Data import being mixed?
+4. Are `config.enabled`, `config.enable-api`, `secrets.enabled`, and `secrets.enable-api` set properly?
+5. Does the namespace for both source families match the resources?
+6. Were source names changed by `config.name`, `secrets.name`, or the `sources` list?
 
-Trong lab, hai tên nguồn đã được đặt rõ thành `warehouse-api`. Chỉ thay `spring.application.name` không tự đổi hai giá trị đã cấu hình riêng này.
+In this lab, both source names are explicitly set to `warehouse-api`. Changing only `spring.application.name` does not automatically update those two explicitly configured properties.
 
-Không đổi sang `optional:` hoặc thêm credential mặc định vào JAR chỉ để làm Pod chạy được. Trước hết xác định vì sao nguồn cần thiết không được nạp.
+Do not switch to `optional:` or bake default credentials into the JAR just to get the Pod running. First determine why the required source was not loaded.
 
-### 11.3. Forbidden khi gọi Kubernetes API
+### 11.3. Forbidden When Calling the Kubernetes API
 
-**Dấu hiệu:** log ghi lỗi 403 liên quan `configmaps` hoặc `secrets`.
+**Symptom:** logs record 403 errors related to `configmaps` or `secrets`.
 
 ```powershell
 kubectl -n config-lab get deployment warehouse-api -o 'jsonpath={.spec.template.spec.serviceAccountName}'
@@ -989,97 +989,97 @@ kubectl -n config-lab get rolebinding warehouse-config-reader -o yaml
 kubectl -n config-lab get pods -l app=warehouse-api
 ```
 
-Đối chiếu ServiceAccount thực, namespace của RoleBinding, `subjects[].namespace` và resource đang bị từ chối. Nếu cần log của một Pod mới đang lỗi, chọn đúng tên:
+Cross-check the actual ServiceAccount, the RoleBinding's namespace, `subjects[].namespace`, and the denied resource. If you need logs from a failing new Pod, choose the exact name:
 
 ```powershell
-$LabPod = 'THAY_BANG_TEN_POD_MOI_DANG_LOI'
+$LabPod = 'REPLACE_WITH_FAILING_NEW_POD_NAME'
 kubectl -n config-lab logs $LabPod -c app --timestamps=true
 kubectl -n config-lab logs $LabPod -c app --previous --timestamps=true
 ```
 
-`--previous` chỉ có dữ liệu khi container có lần chạy trước. Lỗi kết nối API, CA hoặc token cũng cần được phân biệt với Forbidden; không tắt kiểm tra TLS để thay cho sửa đường truy cập.
+`--previous` only has data when the container had a prior run. API connection, CA, or token errors must also be distinguished from Forbidden; do not disable TLS verification instead of fixing the access path.
 
-Lab có bật fail-fast cho lỗi nạp nguồn. Không coi fail-fast là bằng chứng mọi tài nguyên theo profile mong muốn đều đã được chọn; việc chọn nguồn và việc giá trị đáp ứng yêu cầu còn cần marker cùng các phép kiểm tra đầu ra.
+The lab enables fail-fast for source-loading failures. Do not treat fail-fast as proof that all desired profile-specific resources were selected; source selection and whether values meet requirements still need markers and output checks.
 
-### 11.4. Profile không đúng hoặc nguồn theo profile không tham gia
+### 11.4. Wrong Profile or Profile-Specific Source Does Not Participate
 
-**Dấu hiệu:** active profile không có dev/prod như dự kiến, hoặc marker trở về base.
+**Symptom:** active profiles do not contain dev/prod as expected, or markers revert to base.
 
-Kiểm tra env của **Deployment/Pod đang thực sự phục vụ**, tên tài nguyên có hậu tố, namespace và `include-profile-specific-sources` của cả config lẫn secrets.
+Check the env of the **Deployment/Pod actually serving**, the suffixed resource names, the namespace, and `include-profile-specific-sources` for both config and secrets.
 
-Ví dụ dễ gặp:
+Common mismatches:
 
-| Sai lệch | Hệ quả cần kiểm tra |
+| Mismatch | Consequence to Check |
 | --- | --- |
-| Đặt nhầm tên `warehouse-dev` | Không khớp gốc nguồn `warehouse-api` |
-| Chọn profile `production` nhưng chỉ tạo `-prod` | Không cùng tên profile |
-| ConfigMap ở namespace khác | Không nằm trong phạm vi lookup đã cấu hình |
-| Chỉ tắt nguồn profile của secrets | ConfigMap và Secret có thể đến từ hai lớp khác nhau |
-| Đã đổi Deployment nhưng tunnel còn gắn Pod cũ | Kết quả quan sát chưa đại diện Pod mới |
+| Misnaming as `warehouse-dev` | Does not match the base source `warehouse-api` |
+| Selecting profile `production` while only creating `-prod` | Profile names do not match |
+| ConfigMap in another namespace | Outside the configured lookup scope |
+| Disabling profile sources only on secrets | ConfigMap and Secret may come from two different layers |
+| Deployment updated but tunnel still attached to old Pod | Observed results do not represent the new Pod |
 
-Tài nguyên còn tồn tại và ứng dụng còn chạy chưa đủ chứng minh cấu hình dev hoặc prod đã được chọn. Giá trị kế thừa có thể che một nguồn profile bị thiếu.
+Existing resources and a running application do not prove dev or prod configuration was selected. Inherited values can mask a missing profile source.
 
-### 11.5. Nguồn được đọc nhưng binding hoặc validation thất bại
+### 11.5. Source Is Read but Binding or Validation Fails
 
-**Dấu hiệu:** log báo không chuyển được `batch-size` sang số, hoặc validation không đạt.
+**Symptom:** logs report failure converting `batch-size` to a number, or validation fails.
 
-Lab yêu cầu `batch-size` trong khoảng 1–500. Giá trị `"many"` là lỗi chuyển kiểu; `"0"` có thể chuyển thành số nhưng không đạt ràng buộc. Phân biệt hai nguyên nhân để sửa đúng lớp.
+The lab requires `batch-size` between 1 and 500. The value `"many"` is a type conversion error; `"0"` converts to a number but fails the constraint. Distinguish both root causes to fix the right layer.
 
-Nếu bật `use-name-as-prefix` hoặc đặt `explicit-prefix` trong bài mở rộng dùng nhiều nguồn, tên khóa kết quả có thể đổi. Khi đó phải đổi prefix binding cho phù hợp hoặc bỏ việc thêm prefix theo hợp đồng dự kiến.
+If enabling `use-name-as-prefix` or setting `explicit-prefix` in an extended multi-source setup, resulting key names may change. You must then adjust the binding prefix accordingly or remove prefixing per the intended contract.
 
-Startup validation phát hiện thiếu/rỗng và một số giá trị sai miền. Nó không biết bạn đang muốn `dev-v1` thay vì `base-v1`; kỳ vọng môi trường vẫn cần được kiểm chứng riêng.
+Startup validation catches missing/blank values and certain out-of-range values. It does not know you intended `dev-v1` rather than `base-v1`; environment expectations still require explicit verification.
 
-### 11.6. Rollout lỗi nhưng Service vẫn trả HTTP 200
+### 11.6. Rollout Fails While Service Still Returns HTTP 200
 
-Với `maxUnavailable: 0`, Pod cũ có thể còn phục vụ trong khi Pod mới không khởi động được. Vì thế HTTP 200 từ Service không thay thế kết quả `rollout status`.
+With `maxUnavailable: 0`, old Pods can keep serving while new Pods fail to start. Therefore HTTP 200 from the Service does not replace `rollout status`.
 
-Đọc Pod name trong DTO, so với Pod mới và kiểm tra log của đúng revision. Sau khi khôi phục nguồn cấu hình hợp lệ, chờ rollout hoàn tất rồi mở lại tunnel để xác nhận lần nữa.
+Read the Pod name in the DTO, compare against new Pods, and inspect logs for that exact revision. After restoring valid configuration sources, wait for rollout completion and reopen the tunnel to re-verify.
 
-## 12. So sánh API, volume và biến môi trường
+## 12. Comparing API, Volume, and Environment Variables
 
-| Cách cung cấp cấu hình | Ai đọc dữ liệu Kubernetes? | Điểm cần hiểu |
+| Configuration Delivery Method | Who Reads Kubernetes Data? | Key Point to Understand |
 | --- | --- | --- |
-| SCK PropertySource qua API như lab | Tiến trình ứng dụng qua ServiceAccount | Cần bật đúng nhánh và RBAC; nguồn được bind khi khởi động |
-| Mount file rồi import file/config tree | Kubernetes đưa dữ liệu vào volume, ứng dụng đọc file | Không cần quyền API của ứng dụng chỉ cho việc đọc volume |
-| `env` hoặc `envFrom` | Kubernetes thiết lập môi trường container | Giá trị của tiến trình đang chạy không tự đổi theo tài nguyên |
+| SCK PropertySource via API as in lab | Application process via ServiceAccount | Must enable the right branch and RBAC; sources are bound at startup |
+| Mount file then import file/config tree | Kubernetes populates volume; application reads file | No application API permissions needed solely to read volumes |
+| `env` or `envFrom` | Kubernetes sets container environment | Running process values do not change automatically with the resource |
 
-Với volume ConfigMap, file được lan truyền cập nhật theo thời gian, còn mount bằng `subPath` không nhận các cập nhật ConfigMap như mount volume thông thường. Dữ liệu môi trường từ ConfigMap cần Pod được khởi động lại để nhận giá trị mới. [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
+With a ConfigMap volume, files receive updates over time, whereas `subPath` mounts do not receive ConfigMap updates like normal volume mounts. Environment data from a ConfigMap requires a Pod restart to receive new values. [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
 
-Nếu chuyển lab sang volume, cần thay đồng bộ import, Pod volume/mount và cách chọn tài nguyên theo môi trường. Một profile Spring không tự đổi `secretName` hoặc `configMap.name` trong Pod spec. Nếu không còn đọc cấu hình qua API, có thể thu hẹp quyền và tắt các nhánh API tương ứng.
+If migrating the lab to volumes, update import settings, Pod volumes/mounts, and environment-based resource selection together. A Spring profile does not automatically change `secretName` or `configMap.name` in a Pod spec. If you stop reading configuration via the API, you can narrow permissions and disable the corresponding API branches.
 
-Cách chọn tính năng phải gắn với nhu cầu triển khai. API giúp thấy rõ cơ chế PropertySource và RBAC của Spring Cloud Kubernetes; volume tận dụng cơ chế cung cấp file của Kubernetes. Cả hai đều cần một quyết định riêng về thời điểm ứng dụng nạp lại dữ liệu.
+Feature selection must align with deployment requirements. The API approach clearly illustrates Spring Cloud Kubernetes PropertySource and RBAC mechanics; volumes leverage Kubernetes's native file delivery. Both still require an explicit decision on when the application reloads data.
 
-## 13. Bảng nghiệm thu bài thực hành
+## 13. Hands-On Acceptance Checklist
 
-Hoàn thành lab bằng các bằng chứng sau:
+Complete the lab with the following evidence:
 
-| Phép kiểm chứng | Kỳ vọng |
+| Verification Check | Expectation |
 | --- | --- |
-| Khởi động dev | Hai Pod Ready, configVersion và credentialSet đúng dev |
-| Kế thừa cấu hình nền | Region vẫn lấy từ nguồn nền |
-| Chuyển prod | Cùng image, giá trị và marker đổi theo profile |
-| Bỏ dev/prod | Giá trị trở về lớp nền, không yêu cầu mảng profile rỗng |
-| Ghi đè banner bằng env | Banner đổi, các trường khác vẫn đúng nguồn |
-| Apply ConfigMap/Secret khi Pod chưa đổi | Bean đang chạy chưa tự nhận giá trị mới trong lab này |
-| Rollout sau cập nhật | Các Pod mới nạp bộ giá trị mong muốn |
-| Quan sát dữ liệu | Không trả username/token hoặc đối tượng chứa credential |
-| Phân quyền | Chỉ có quyền đọc cấu hình trong namespace lab |
-| Điều tra sự cố | Xác định được lỗi ở manifest, truy cập API, chọn profile, binding hoặc rollout |
+| Start dev | Two Pods Ready, configVersion and credentialSet match dev |
+| Inherit base config | Region still comes from the base source |
+| Switch to prod | Same image, values and markers change according to profile |
+| Remove dev/prod | Values revert to base layer; empty profile array is not required |
+| Override banner via env | Banner changes; other fields remain from their sources |
+| Apply ConfigMap/Secret without changing Pods | Running beans do not pick up new values in this lab |
+| Rollout after update | New Pods load the expected set of values |
+| Data exposure | Never returns username/token or credential-holding object |
+| Authorization | Only has read permissions for config in the lab namespace |
+| Incident investigation | Able to pinpoint errors in manifest, API access, profile selection, binding, or rollout |
 
-Bản ghi kết quả có thể ngắn gọn như sau:
+A result record can be concise like this:
 
 ```text
-Ứng dụng / namespace: warehouse-api / config-lab
-Image: <tag hoặc digest thực tế>
-Bộ phiên bản: Boot 3.5.16 / Cloud 2025.0.3 / SCK 3.3.3
-Nguồn: ConfigMap + Secret, đọc bằng API
+Application / namespace: warehouse-api / config-lab
+Image: <actual tag or digest>
+Version matrix: Boot 3.5.16 / Cloud 2025.0.3 / SCK 3.3.3
+Sources: ConfigMap + Secret, read via API
 ServiceAccount: warehouse-api
-Profile đang kiểm tra: <dev hoặc prod>
-configVersion / credentialSet: <hai marker không nhạy cảm>
-Region kế thừa: <giá trị quan sát>
-Replica đã kiểm tra: <số Pod>
-Cơ chế nhận cập nhật: khởi động Pod qua rollout
-Kết quả: <đạt hoặc lỗi cùng bằng chứng cụ thể>
+Profile under test: <dev or prod>
+configVersion / credentialSet: <two non-sensitive markers>
+Inherited region: <observed value>
+Checked replicas: <Pod count>
+Update mechanism: Pod startup via rollout
+Result: <pass or fail with concrete evidence>
 ```
 
-Ứng dụng đạt mục tiêu khi bạn giải thích được từng giá trị quan sát đến từ nguồn nào và vì sao nó có hiệu lực tại thời điểm đó. Đây là nền tảng để tiếp tục lựa chọn DiscoveryClient, LoadBalancer hoặc Configuration Watcher cho những nhu cầu thực sự xuất hiện trong triển khai.
+The application meets its goal when you can explain which source each observed value came from and why it is effective at that moment. This lays the foundation for subsequently choosing DiscoveryClient, LoadBalancer, or Configuration Watcher for genuine deployment needs.

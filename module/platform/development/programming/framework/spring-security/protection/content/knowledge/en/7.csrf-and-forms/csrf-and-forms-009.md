@@ -1,83 +1,83 @@
-# Đánh đổi khi đặt token trong tham số URL
+# Trade-Offs of Placing the Token in URL Parameters
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, Spring Security phối hợp bảo vệ CSRF, CORS, security headers/CSP/HSTS, HTTP firewall và session để ngăn các request trình duyệt gây thay đổi trạng thái ngoài ý muốn. Ở chương **CSRF và biểu mẫu**, một quyết định tưởng như nhỏ — gửi CSRF token trong **tham số URL** thay vì body/header — có thể ảnh hưởng đến cách request được xử lý, khả năng vận hành và mức độ rò rỉ dữ liệu bảo mật.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, Spring Security coordinates CSRF, CORS, security headers/CSP/HSTS, HTTP firewall, and session management to prevent unintended state-changing browser requests. In the **CSRF and Forms** chapter, a seemingly minor decision—sending the CSRF token in **URL query parameters** instead of the body or headers—can affect how requests are processed, operational behavior, and security data leakage.
 
-Có trường hợp kỹ thuật khiến cách này hấp dẫn: **file upload bằng HTML form thuần**, khi CSRF token nằm trong `multipart/form-data` nhưng server muốn kiểm tra CSRF *trước* khi phân tích multipart body. Gắn token vào query của **URL nhận POST** giúp bộ lọc đọc nó sớm hơn. Đổi lại, URL có thể bị ghi trong nhiều nơi mà body hoặc header nhạy cảm thường không xuất hiện.
+There is one technical scenario that makes this tempting: **file uploads via plain HTML forms**, where the CSRF token sits inside `multipart/form-data`, yet the server wants to check CSRF *before* parsing the multipart body. Putting the token into the query string of the **POST target URL** lets the filter read it earlier. In return, the URL may be recorded in many places where sensitive request bodies or headers normally do not appear.
 
-**Kết luận định hướng:** Đưa CSRF token vào URL là một **đánh đổi cần nhận biết, không phải lựa chọn mặc định**. Với JavaScript, ưu tiên gửi trong **HTTP header**; với form thường, ưu tiên hidden input trong **POST body** khi thứ tự xử lý phù hợp. Không nhầm CSRF token với session ID, access token hay URL ký sẵn (presigned URL).
+**Guiding conclusion:** Putting a CSRF token in the URL is a **known trade-off, not a default choice**. With JavaScript, prefer sending it in an **HTTP header**; with regular forms, prefer a hidden input in the **POST body** when processing order fits. Never confuse a CSRF token with a session ID, access token, or presigned URL.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Phân biệt CSRF token trong **query string**, **POST body** và **HTTP header**, hiểu tác động lên `CsrfFilter` và luồng Servlet/WebFlux.
-- Giải thích tại sao một URL chứa token dễ lan vào **access log, reverse proxy, hệ thống quan sát, browser history, Referer và công cụ analytics**.
-- Phân tích trường hợp file upload HTML thuần: chọn parse multipart trước security, token query hoặc chuyển sang JavaScript gửi header.
-- Thiết kế form POST không rò token qua URL; phân biệt **GET đọc dữ liệu** với **POST thay đổi trạng thái**.
-- Dùng Spring MVC/Servlet và JavaScript để thay URL token bằng header/body token mà không tắt CSRF.
-- Chẩn đoán 403 do CSRF so với 401/login redirect, lỗi CORS, thiếu quyền hoặc multipart parsing.
-- Viết kiểm thử MockMvc cho token trong parameter và header, đồng thời đánh giá rủi ro log/URL trong môi trường thử nghiệm.
-- Đối chiếu lựa chọn trên Spring WebFlux/Reactive và thiết kế phương án giảm thiểu khi hệ thống cũ chưa thể chuyển đổi.
+- Distinguish a CSRF token in the **query string**, **POST body**, and **HTTP header**, understanding their impact on `CsrfFilter` and Servlet/WebFlux flows.
+- Explain why a URL carrying a token easily leaks into **access logs, reverse proxies, observability systems, browser history, `Referer`, and analytics tools**.
+- Analyze plain HTML file uploads: choosing between parsing multipart before security, query tokens, or switching to JavaScript headers.
+- Design POST forms without leaking tokens via URLs; distinguish **GET for reading data** from **POST for mutating state**.
+- Use Spring MVC/Servlet and JavaScript to replace URL tokens with header/body tokens without disabling CSRF.
+- Diagnose 403 due to CSRF vs. 401/login redirects, CORS errors, insufficient permissions, or multipart parsing failures.
+- Write MockMvc tests for tokens in parameters and headers while evaluating log/URL exposure risks in test environments.
+- Compare options on Spring WebFlux/Reactive and design mitigations when legacy systems cannot migrate immediately.
 
-## 2. CSRF token có phải một thành phần của URL không?
+## 2. Is a CSRF Token Part of a URL?
 
-**Không bắt buộc.** CSRF token là dữ liệu mà server cấp cho một ngữ cảnh bảo mật để kiểm tra request thay đổi trạng thái có được khởi tạo theo luồng mong đợi hay không. Với ứng dụng trình duyệt xác thực bằng cookie, request có thể mang **session cookie** và **CSRF token** cùng lúc:
+**Not necessarily.** A CSRF token is server-issued data bound to a security context to verify that a state-changing request originated along the expected flow. For cookie-authenticated browser apps, a request can carry both a **session cookie** and a **CSRF token**:
 
-- **Cookie phiên** giúp server nhận diện trạng thái authentication/session; trình duyệt thường tự gửi cho origin phù hợp.
-- **CSRF token** được form hoặc JavaScript chủ động đính kèm, ví dụ một trường `_csrf` trong POST body hoặc header `X-CSRF-TOKEN`.
-- **`CsrfTokenRepository`** lưu/tải token kỳ vọng; **`CsrfTokenRequestHandler`** quyết định cách expose/đọc giá trị trong request.
-- **`CsrfFilter`** trên Servlet kiểm tra token cho các HTTP method được xem là cần bảo vệ (thông thường POST, PUT, PATCH, DELETE).
+- **Session cookie** identifies authentication/session state; browsers usually send it automatically to matching origins.
+- **CSRF token** is explicitly attached by the form or JavaScript, such as a `_csrf` field in the POST body or an `X-CSRF-TOKEN` header.
+- **`CsrfTokenRepository`** stores/loads the expected token; **`CsrfTokenRequestHandler`** determines how the value is exposed to and read from requests.
+- **`CsrfFilter`** on Servlet validates the token for protected HTTP methods (typically POST, PUT, PATCH, DELETE).
 
-Đối với Spring Security Servlet, repository mặc định thường là `HttpSessionCsrfTokenRepository`. Token kỳ vọng được gắn với session, không nhất thiết được cấp lại sau từng POST. Spring Security 6 mặc định có deferred CSRF token và cơ chế che token chống BREACH qua `XorCsrfTokenRequestAttributeHandler`: chuỗi token đã render có thể khác giữa các lần GET dù token kỳ vọng trong session vẫn như cũ.
+For Spring Security Servlet, the default repository is normally `HttpSessionCsrfTokenRepository`. The expected token is bound to the session and is not necessarily reissued after every POST. Spring Security 6 uses deferred CSRF tokens by default and BREACH masking via `XorCsrfTokenRequestAttributeHandler`: the rendered token string may change across GET requests even when the expected token in the session stays the same.
 
-### 2.1. Ba vị trí có thể gửi token
+### 2.1. Three Places a Token Can Be Sent
 
 ```http
-# Cách A — Query string trên URL của request POST
-POST /orders/confirm?_csrf=<token-duoc-render> HTTP/1.1
+# Option A — Query string on the POST request URL
+POST /orders/confirm?_csrf=<rendered-token> HTTP/1.1
 Cookie: JSESSIONID=<session-cookie>
 
-# Cách B — Trường trong POST body
+# Option B — Field in the POST body
 POST /orders/confirm HTTP/1.1
 Cookie: JSESSIONID=<session-cookie>
 Content-Type: application/x-www-form-urlencoded
 
-orderId=42&_csrf=<token-duoc-render>
+orderId=42&_csrf=<rendered-token>
 
-# Cách C — HTTP header
+# Option C — HTTP header
 POST /orders/confirm HTTP/1.1
 Cookie: JSESSIONID=<session-cookie>
-X-CSRF-TOKEN: <token-duoc-render>
+X-CSRF-TOKEN: <rendered-token>
 Content-Type: application/json
 
 {"orderId":42}
 ```
 
-Các ví dụ chỉ mô tả vị trí token, **không phải request có token thật**. Header name và parameter name có thể khác nếu ứng dụng tùy biến repository/handler; lấy chúng từ `CsrfToken.getHeaderName()` và `CsrfToken.getParameterName()` khi cần.
+These examples only show token placement—**not real request tokens**. Header and parameter names may differ if the application customizes the repository/handler; read them from `CsrfToken.getHeaderName()` and `CsrfToken.getParameterName()` when needed.
 
-`CsrfFilter` có thể nhận token được gửi theo header hoặc request parameter. Trong Servlet, request parameter có thể đến từ query string hoặc form body đã được parser cung cấp. Chính khả năng này khiến query parameter có vẻ là phương án xử lý nhanh cho multipart body. **Nhưng “Spring Security đọc được token” khác với “vị trí ấy an toàn để chứa token”.**
+`CsrfFilter` can accept a token sent via a header or a request parameter. In Servlet, a request parameter may come from the query string or a parsed form body. That capability makes query parameters look like a quick fix for multipart bodies. **However, "Spring Security can read the token" is not the same as "that location is safe to hold the token."**
 
-### 2.2. POST có query string vẫn là POST
+### 2.2. A POST with a Query String Is Still a POST
 
-Khi HTML form có:
+When an HTML form has:
 
 ```html
 <form method="post"
       action="/orders/confirm?_csrf=<token>"
       enctype="application/x-www-form-urlencoded">
-    <button type="submit">Xác nhận</button>
+    <button type="submit">Confirm</button>
 </form>
 ```
 
-request gửi đi là **POST**, vì `method="post"`; query chỉ là một phần của URL nhận request. **Không phải** vì có query token mà GET trở thành hành động an toàn để thay đổi dữ liệu. Một link `<a href="/orders/confirm?_csrf=...">` tạo GET và không nên dùng để xác nhận/xóa/đăng xuất.
+the submitted request is a **POST**, because `method="post"`; the query string is merely part of the target URL. Having a query token **does not** make GET a safe action for mutating data. A link `<a href="/orders/confirm?_csrf=...">` issues a GET and must not be used to confirm, delete, or log out.
 
-Chính sách CSRF mặc định của Spring Security thường **không kiểm tra token cho GET/HEAD/OPTIONS/TRACE**, bởi các method này phải được ứng dụng dùng theo đúng tính chất an toàn của HTTP. Token trong URL GET không làm cho một handler GET thay đổi trạng thái trở nên đúng thiết kế.
+Spring Security's default CSRF policy usually **does not check tokens on GET/HEAD/OPTIONS/TRACE**, because applications are expected to follow HTTP safe-method semantics for those methods. Putting a token in a GET URL does not make a state-changing GET handler well-designed.
 
-## 3. Vì sao đặt token vào URL đôi khi được lựa chọn?
+## 3. Why Is Putting the Token in the URL Sometimes Chosen?
 
-Trường hợp có lý do kỹ thuật rõ nhất là **file upload bằng HTML form thuần**, đặc biệt khi không có JavaScript.
+The clearest technical reason is **file upload with a plain HTML form**, especially without JavaScript.
 
-Với request multipart:
+With a multipart request:
 
 ```http
 POST /files/upload HTTP/1.1
@@ -87,58 +87,58 @@ Content-Type: multipart/form-data; boundary=----demo
 ------demo
 Content-Disposition: form-data; name="_csrf"
 
-<token-trong-multipart-body>
+<token-in-multipart-body>
 ------demo
 Content-Disposition: form-data; name="document"; filename="report.pdf"
 Content-Type: application/pdf
 
-<du-lieu-file>
+<file-data>
 ------demo--
 ```
 
-Trước khi server giải mã multipart body, `_csrf` có thể chưa khả dụng dưới dạng request parameter. Nếu filter kiểm tra CSRF muốn đọc hidden input, cần giải mã multipart **trước khi** kiểm tra token. Với Servlet, một cách là đặt `MultipartFilter` trước Spring Security.
+Before the server decodes the multipart body, `_csrf` may not yet be available as a request parameter. For the CSRF filter to read the hidden input, multipart must be decoded **before** checking the token. On Servlet, one way is placing `MultipartFilter` before Spring Security.
 
-Một số hệ thống muốn **giữ multipart parsing sau security** để giảm việc tạo file tạm bởi request không có quyền. Tài liệu Spring Security nêu lựa chọn gửi CSRF token qua query của **action URL** để filter có thể đọc token mà không phải parse multipart body.
+Some systems prefer to **keep multipart parsing after security** to reduce temporary file creation from unauthorized requests. Spring Security documentation mentions the option of passing the CSRF token in the **action URL** query string so the filter can read the token without parsing the multipart body.
 
 ```mermaid
 flowchart TD
-  A["HTML form multipart chỉ gửi POST body"] --> B{"Khi nào đọc được _csrf?"}
-  B --> C["Parse multipart trước security"]
-  C --> D["Token trong body; có thể tạo file tạm trước khi kiểm tra"]
-  B --> E["Giữ parser sau security"]
-  E --> F["Token trong query URL"]
-  F --> G["Filter đọc sớm; URL có nguy cơ rò token"]
-  A --> H["Nếu có JavaScript"]
-  H --> I["Gửi CSRF bằng HTTP header"]
-  I --> J["Filter kiểm tra sớm và không đưa token vào URL"]
+  A["Multipart HTML form sends POST body only"] --> B{"When can _csrf be read?"}
+  B --> C["Parse multipart before security"]
+  C --> D["Token in body; may write temp files before checking"]
+  B --> E["Keep parser after security"]
+  E --> F["Token in URL query"]
+  F --> G["Filter reads early; URL risks leaking token"]
+  A --> H["If JavaScript is available"]
+  H --> I["Send CSRF via HTTP header"]
+  I --> J["Filter checks early without putting token in URL"]
 ```
 
-**Lợi ích của query:** Token có sẵn ở URL của request POST; filter có thể đọc nó mà không cần parse multipart body chỉ để tìm token. **Chi phí:** Token nằm trong vị trí mà rất nhiều lớp hệ thống **mặc định ghi nhận** và có thể chia sẻ.
+**Benefit of query:** The token is immediately present on the POST request URL; the filter can read it without parsing the multipart body just to find the token. **Cost:** The token sits in a place that many system layers **log by default** and can share.
 
-Lưu ý: reverse proxy, WAF, CDN hoặc servlet container vẫn có thể **buffer toàn bộ HTTP body trước khi security filter chạy**. Gửi token trong query hoặc header không loại bỏ nhu cầu giới hạn request ở ingress.
+Note: a reverse proxy, WAF, CDN, or servlet container may still **buffer the entire HTTP body before security filters run**. Putting the token in a query string or header does not remove the need for request limits at ingress.
 
-## 4. Các kênh rò rỉ khi token xuất hiện trong URL
+## 4. Leakage Channels When Tokens Appear in URLs
 
-Không có chuyện token nằm trên URL là “mã hóa” chỉ vì website chạy HTTPS. HTTPS bảo vệ nội dung trên đường truyền, nhưng nhiều thành phần hợp lệ **nhìn thấy URL đã giải mã** và có thể lưu nó.
+Putting a token in a URL does not mean it is "encrypted" simply because the site runs over HTTPS. HTTPS protects traffic in transit, yet many legitimate components **see the decrypted URL** and can store it.
 
-| Kênh | Vì sao query token có thể đi vào? | Rủi ro thực tế |
+| Channel | Why Can Query Tokens Enter? | Practical Risk |
 | --- | --- | --- |
-| **Web server access logs** | Log request line hoặc `request_uri` thường chứa cả query. | Token nằm trong log có vòng đời lưu dài, nhiều người hoặc hệ thống được quyền đọc. |
-| **Reverse proxy, CDN, WAF** | Hệ thống bảo vệ/định tuyến lưu URI để chẩn đoán và phân tích traffic. | Token bị nhân bản sang nhiều hệ thống và nhà cung cấp dịch vụ. |
-| **APM, distributed tracing, error monitoring** | Instrumentation tự ghi request URL/attributes khi xử lý lỗi. | Token lọt vào traces, spans, dashboards, alert và báo cáo sự cố. |
-| **Analytics / RUM** | Công cụ quan sát có thể thu thập URL hiện tại hoặc URL của action/request. | Token vượt khỏi phạm vi ứng dụng và chính sách retention ban đầu. |
-| **Browser history/bookmark, copy link, screenshot** | URL có query có thể tồn tại trong history hoặc được người dùng/extension sao chép. | Token lộ trên thiết bị chung, nội dung hỗ trợ khách hàng hoặc bản ghi trình duyệt. |
-| **Referer header** | Khi URL chứa token trở thành URL của trang và phát sinh điều hướng/subrequest, URL ấy có thể được đưa vào Referer tùy chính sách. | Có thể rò sang hệ thống khác cùng origin và trong một số cấu hình sang origin bên ngoài. |
-| **Cache key, log từ cache** | Cache/proxy thường dùng URL làm phần của khóa và metadata. | Token có thể tồn tại ở metadata cache ngay cả khi response không được lưu. |
-| **Redirect / URL nối tiếp** | App hoặc middleware có thể giữ nguyên query khi redirect hoặc tạo link. | Token đi xa hơn endpoint dự kiến, xuất hiện trong URL của các trang kế tiếp. |
+| **Web server access logs** | Request-line or `request_uri` logs usually include the query string. | Tokens remain in long-lived logs readable by many staff or systems. |
+| **Reverse proxy, CDN, WAF** | Routing/security appliances record URIs for diagnostics and traffic analysis. | Tokens are replicated across multiple systems and third-party vendors. |
+| **APM, distributed tracing, error monitoring** | Instrumentation automatically captures request URLs/attributes on errors. | Tokens enter traces, spans, dashboards, alerts, and incident reports. |
+| **Analytics / RUM** | Observability scripts may collect the current URL or form action/request URLs. | Tokens leave the application's original boundary and retention policy. |
+| **Browser history/bookmarks, copied links, screenshots** | URLs with queries may persist in history or be copied by users/extensions. | Tokens leak on shared devices, support tickets, or browser recordings. |
+| **`Referer` header** | When a tokenized URL becomes a page URL and triggers navigation/subrequests, it can appear in `Referer` depending on policy. | Can leak to other same-origin systems and under some configurations to external origins. |
+| **Cache keys, cache logs** | Caches/proxies commonly use URLs as part of keys and metadata. | Tokens may persist in cache metadata even if the response is not cached. |
+| **Redirects / chained URLs** | Apps or middleware may preserve query strings across redirects or link builders. | Tokens travel beyond the intended endpoint into subsequent page URLs. |
 
-**Phân biệt mức độ chắc chắn:** Không phải mọi trình duyệt luôn lưu mọi POST action URL vào lịch sử, và không phải mọi trang luôn gửi toàn bộ query cho site khác trong `Referer`. Với chính sách hiện đại như `strict-origin-when-cross-origin`, request cross-origin HTTPS→HTTPS thường chỉ gửi *origin*, nhưng request **same-origin** vẫn có thể truyền đường dẫn/query đầy đủ. Rủi ro URL query nằm ở **tổng hợp nhiều kênh**, đặc biệt server/proxy logs, chứ không chỉ ở Referer.
+**Nuance on certainty:** Not every browser stores every POST action URL in history, and not every page sends full query strings to external sites in `Referer`. With modern policies like `strict-origin-when-cross-origin`, HTTPS→HTTPS cross-origin requests usually send only the *origin*, though **same-origin** requests can still transmit full paths/queries. The risk of URL queries lies in the **aggregate of many channels**—especially server/proxy logs—not just `Referer`.
 
-### 4.1. Mô hình rò rỉ token qua hệ thống quan sát
+### 4.1. Token Leakage Model Through Observability Systems
 
 ```text
-Browser gửi:
-POST /files/upload?_csrf=MASKED_TOKEN (cookie phiên đi kèm)
+Browser sends:
+POST /files/upload?_csrf=MASKED_TOKEN (session cookie attached)
                   |
                   v
 Reverse proxy  -----> access.log: "POST /files/upload?_csrf=..."
@@ -147,46 +147,46 @@ Reverse proxy  -----> access.log: "POST /files/upload?_csrf=..."
 APM/Tracing  ------> span.http.url: "/files/upload?_csrf=..."
                   |
                   v
-Spring Security -> CSRF hợp lệ -> Controller
+Spring Security -> Valid CSRF -> Controller
 
-Token được ghi vào log/traces có thể sống lâu hơn phiên.
+Tokens recorded in logs/traces may outlive the session.
 ```
 
-Khi token của một phiên bị lộ, bên khác **không tự có session cookie chỉ từ CSRF token**. Nhưng trong tấn công CSRF, mục tiêu là khiến **chính trình duyệt nạn nhân** gửi cookie có sẵn. Nếu kẻ tấn công lấy được CSRF token phù hợp với phiên của nạn nhân, một lớp bảo vệ có thể bị vô hiệu hóa trong ngữ cảnh đó. Mức độ khai thác còn phụ thuộc repository, thời hạn token, session, SameSite, các lớp bảo vệ khác và khả năng tạo request.
+If a session's token leaks, an outsider **does not automatically obtain the session cookie from the CSRF token alone**. Yet in a CSRF attack, the goal is to make **the victim's own browser** send its existing cookie. If an attacker obtains the CSRF token matching the victim's session, one layer of protection can be neutralized in that context. Exploitability still depends on the repository, token lifetime, session, `SameSite`, other defenses, and request capability.
 
-Không nên lập luận rằng token vô hại vì “nó chỉ là CSRF, không phải mật khẩu”. Nó vẫn là **giá trị cần tránh phát tán**.
+Never argue that a token is harmless because "it's only CSRF, not a password." It is still a **value that must not be broadcast**.
 
-### 4.2. HTTPS, SameSite và Referrer-Policy có đủ không?
+### 4.2. Are HTTPS, SameSite, and Referrer-Policy Enough?
 
-Không. Các lớp này có vai trò riêng:
+No. Each layer plays a different role:
 
-- **HTTPS + HSTS** giảm nguy cơ nghe lén/tấn công downgrade trên đường truyền, không ngăn máy chủ và proxy hợp lệ ghi request URL vào log.
-- **`Referrer-Policy: no-referrer`** có thể ngăn gửi Referer từ tài liệu, nhưng không xóa token khỏi URL request đang được phục vụ và không loại bỏ log/proxy/APM.
-- **`Cache-Control: no-store`** hạn chế lưu nội dung response trong cache, nhưng không bảo đảm mọi công cụ log/request tracing không ghi URL.
-- **Cookie `SameSite`** giúp giảm một số tình huống trình duyệt gửi cookie cross-site; không thay thế hoàn toàn CSRF protection.
-- **CSP và chống XSS** giảm việc mã trái phép đọc DOM/token. Nếu có XSS, kẻ tấn công có thể đọc token ở cả hidden input hoặc meta, nên CSP vẫn quan trọng nhưng không “hợp pháp hóa” URL token.
-- **CORS** quyết định quyền đọc response cross-origin của JavaScript; nó không mặc nhiên chặn một form cross-site gửi request.
+- **HTTPS + HSTS** reduces eavesdropping/downgrade attacks on the wire, without preventing legitimate servers and proxies from logging request URLs.
+- **`Referrer-Policy: no-referrer`** prevents `Referer` headers from documents, without stripping the token from the served request URL or removing proxy/APM logs.
+- **`Cache-Control: no-store`** limits caching response bodies, without guaranteeing logging/tracing tools won't record the URL.
+- **`SameSite` cookies** mitigate certain cross-site cookie-sending scenarios; they do not completely replace CSRF protection.
+- **CSP and XSS defenses** reduce unauthorized scripts reading the DOM/tokens. If XSS exists, an attacker can read tokens from hidden inputs or meta tags as well, so CSP remains vital—though it never "legitimizes" URL tokens.
+- **CORS** governs whether JavaScript can read cross-origin responses; it does not inherently stop a cross-site form from submitting a request.
 
-Nếu thiết kế có thể loại bỏ token khỏi URL, **loại bỏ tại nguồn** là biện pháp tốt hơn dựa vào các lớp giảm thiểu về sau.
+If the design can keep tokens out of URLs, **eliminating them at the source** is better than relying on downstream mitigations.
 
-## 5. So sánh URL, body và header
+## 5. Comparing URL, Body, and Header
 
-| Tiêu chí | Query URL | Hidden input trong POST body | Header do JavaScript gửi |
+| Criterion | URL Query | Hidden Input in POST Body | JavaScript-Sent Header |
 | --- | --- | --- | --- |
-| Dùng được với HTML form thuần | Có | Có | Không nếu không có JavaScript hoặc cơ chế client đặc biệt. |
-| `CsrfFilter` đọc trước multipart parse | Có thể | Có thể **không**, phụ thuộc filter/multipart parser | Có thể, nếu không có parser đặt trước security. |
-| Xuất hiện trong request URI và access log mặc định | **Có nguy cơ cao** | Thông thường không, nếu log không thu body | Thông thường không, nếu log không thu header; vẫn cần redaction. |
-| Có thể bị sao chép qua link/redirect/URL analytics | **Có nguy cơ** | Ít liên quan hơn | Ít liên quan hơn. |
-| Phụ thuộc xử lý boundary multipart | Không để đọc token | Có nếu token ở multipart body | Không để đọc token. |
-| Tính thuận tiện với Thymeleaf server-rendered | Cần cố ý cấu hình action/query | Tích hợp `th:action` thường tự chèn hidden field | Render meta hoặc GET token endpoint và JS. |
-| Có thể khắc phục lỗi session/token cũ bằng vị trí token? | **Không** | **Không** | **Không**. |
-| Khuyến nghị | Tránh; chỉ cân nhắc với ràng buộc legacy rõ ràng | Ưu tiên cho form thường | Ưu tiên với upload JavaScript. |
+| Works with plain HTML forms | Yes | Yes | No, unless JavaScript or a special client mechanism is used. |
+| `CsrfFilter` reads before multipart parse | Possible | Possibly **no**, depending on filter/multipart parser | Possible, if no parser is placed before security. |
+| Appears in request URI and default access logs | **High risk** | Normally no, if logs do not capture bodies | Normally no, if logs do not capture headers; still requires redaction. |
+| Can be copied via links/redirects/URL analytics | **Risky** | Less exposed | Less exposed. |
+| Depends on multipart boundary handling | Not for reading token | Yes, if token is in multipart body | Not for reading token. |
+| Convenience with server-rendered Thymeleaf | Must explicitly build action/query | `th:action` integration usually auto-inserts hidden field | Render meta tags or GET token endpoint + JS. |
+| Can token placement fix stale session/token errors? | **No** | **No** | **No**. |
+| Recommendation | Avoid; consider only under explicit legacy constraints | Preferred for standard forms | Preferred for JavaScript uploads. |
 
-Chú ý: **Header không phải nơi tuyệt đối không thể log**. Nếu APM thu toàn bộ request headers hoặc debug proxy bật log nhạy cảm, header CSRF cũng có thể bị ghi. Vì thế cần cấu hình **redaction** bất kể vị trí. Khác biệt là URI thường được nhiều lớp log mặc định hơn body/header.
+Note: **Headers are not immune to logging.** If APM captures all request headers or a debug proxy enables sensitive logging, CSRF headers can also be logged. Always configure **redaction** regardless of placement. The difference is that URIs are logged by default across far more infrastructure layers than bodies or headers.
 
-## 6. Ví dụ minh họa Servlet: form upload và URL token
+## 6. Illustrative Servlet Example: Upload Form and URL Token
 
-Giả sử ứng dụng Spring Boot 3 với Spring MVC, Spring Security, Thymeleaf hoặc JSP. Controller và filter chain minh họa:
+Suppose a Spring Boot 3 app uses Spring MVC, Spring Security, and Thymeleaf or JSP. Illustrative controller and filter chain:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -211,9 +211,9 @@ public class SecurityConfig {
 }
 ```
 
-`/files/**` cần authenticated user; POST `/files/upload` còn yêu cầu CSRF. `permitAll()` không tự tắt CSRF và một CSRF token đúng **không cấp quyền upload**.
+`/files/**` requires an authenticated user; `POST /files/upload` also requires CSRF. `permitAll()` does not automatically disable CSRF, and a valid CSRF token **does not grant upload permission**.
 
-Controller tối giản:
+Minimal controller:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -243,26 +243,26 @@ public class FileUploadController {
             @RequestParam("document") MultipartFile document) {
         if (document.isEmpty()) {
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Chưa chọn tệp");
+                    HttpStatus.BAD_REQUEST, "No file selected");
         }
 
-        // Demo: chỉ cho biết file đã được parser/controller tiếp nhận.
-        // Chưa kiểm tra nội dung và chưa lưu file bền vững.
+        // Demo: only indicates the file was received by parser/controller.
+        // Has not validated contents or persisted the file durably.
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(new UploadReceipt(document.getSize()));
     }
 }
 ```
 
-### 6.1. Cách dùng query token: ví dụ có chủ đích để thấy đánh đổi
+### 6.1. Using a Query Token: An Intentional Example to See the Trade-Off
 
-Trong JSP (Servlet), có thể tạo URL chứa CSRF parameter bằng taglib để escape giá trị query phù hợp:
+In JSP (Servlet), you can build a URL with a CSRF parameter using taglibs to URL-encode the query value properly:
 
 ```jsp
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
 
-<!-- Chỉ minh họa workaround khi không thể parse multipart trước security.
-     KHÔNG khuyến nghị làm mẫu mặc định cho sản phẩm. -->
+<!-- Illustrates a workaround only when multipart cannot be parsed before security.
+     NOT recommended as a default production pattern. -->
 <c:url var="unsafeUploadAction" value="/files/upload">
     <c:param name="${_csrf.parameterName}" value="${_csrf.token}" />
 </c:url>
@@ -270,85 +270,85 @@ Trong JSP (Servlet), có thể tạo URL chứa CSRF parameter bằng taglib đ�
 <form method="post"
       action="<c:out value='${unsafeUploadAction}'/>"
       enctype="multipart/form-data">
-    <label for="document">Tài liệu</label>
+    <label for="document">Document</label>
     <input id="document" name="document" type="file" required>
-    <button type="submit">Tải lên</button>
+    <button type="submit">Upload</button>
 </form>
 ```
 
-**Lưu ý:** Ví dụ này dùng JSP/JSTL tương ứng với Jakarta; môi trường Java EE/JSP cũ có URI taglib khác. `<c:url>` hỗ trợ xây URL có context path và encode tham số, `<c:out>` escape khi xuất vào HTML attribute. Tuy nhiên, **encode đúng không giải quyết rủi ro lộ token do nó vẫn nằm trong URL**.
+**Note:** This example uses Jakarta-compatible JSP/JSTL; older Java EE/JSP environments use a different taglib URI. `<c:url>` builds context-aware URLs and encodes parameters, while `<c:out>` escapes output into HTML attributes. However, **proper encoding does not solve token exposure because the token still sits in the URL**.
 
-Nếu server nhận POST `/files/upload?_csrf=...` và request handler đọc token từ parameter, `CsrfFilter` có thể xác minh trước khi parser cần đọc multipart body để tìm `_csrf`. Điều này chỉ đúng khi **không có middleware/multipart filter sớm** đã đọc body. Không dùng request action URL này như một link GET để thay đổi trạng thái; request vẫn phải là POST.
+If the server receives `POST /files/upload?_csrf=...` and the request handler reads the token from parameters, `CsrfFilter` can validate before a parser needs to read the multipart body for `_csrf`. This holds only when **no early middleware/multipart filter** has already read the body. Never treat this action URL as a GET link to mutate state; the request must remain a POST.
 
-Một biểu diễn tương đương để **nhận diện nguy cơ** (không dùng trong production):
+An equivalent representation to **spot the risk** (never use in production):
 
 ```html
-<!-- URL token có thể lọt vào log hoặc tracing của ứng dụng. -->
+<!-- URL tokens can leak into application logs or tracing. -->
 <form method="post"
-      action="/files/upload?_csrf=TOKEN_DA_DUOC_RENDER"
+      action="/files/upload?_csrf=RENDERED_TOKEN"
       enctype="multipart/form-data">
     <input type="file" name="document">
-    <button type="submit">Tải lên</button>
+    <button type="submit">Upload</button>
 </form>
 ```
 
-Không dùng `TOKEN_DA_DUOC_RENDER` làm token cố định hoặc coi đó là giá trị thật.
+Never use `RENDERED_TOKEN` as a fixed token or treat it as a real value.
 
-### 6.2. Nếu query token bị lộ thì chuyện gì xảy ra?
+### 6.2. What Happens If a Query Token Leaks?
 
-Giả sử mỗi request POST từ trang của người dùng có URI:
+Suppose every POST request from the user's page has the URI:
 
 ```text
 /files/upload?_csrf=masked-value...
 ```
 
-Một reverse proxy có thể lưu chính xác URI này. `masked-value` không nên bị xem là vô hại: nó là biểu diễn request token mà Spring Security có thể xác minh trong ngữ cảnh phù hợp. Nó có thể còn dùng được cho đến khi token kỳ vọng ở repository/phiên thay đổi; cơ chế XOR nhằm giảm nguy cơ BREACH khi phản hồi nén, **không biến token đã lộ thành an toàn để công khai**.
+A reverse proxy can record this exact URI. `masked-value` should not be dismissed as harmless: it is a request token representation that Spring Security can validate within the matching context. It may remain usable until the expected token in the repository/session changes; XOR masking mitigates BREACH on compressed responses, **not making a leaked token safe to expose publicly**.
 
-Với hệ thống log có nhiều người dùng, một người có quyền truy cập log có thể vô tình hoặc cố ý thấy token từ request của người khác. Trong thực tế còn có những yếu tố bảo vệ như thời gian sống phiên và quyền truy cập log; song thiết kế không nên tăng bề mặt lộ token nếu có đường thay thế.
+In multi-user logging systems, someone with log access may accidentally or intentionally view another user's request token. In practice, additional factors like session lifetime and log access controls apply; still, the architecture should not widen the token exposure surface when alternatives exist.
 
-## 7. Phương án thay thế A: hidden token trong POST body
+## 7. Alternative A: Hidden Token in the POST Body
 
-Đây là cách tự nhiên cho form thường trên Spring MVC + Thymeleaf:
+This is the natural approach for standard forms on Spring MVC + Thymeleaf:
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Tải tài liệu</title>
+    <title>Upload Document</title>
 </head>
 <body>
     <form method="post"
           th:action="@{/files/upload}"
           enctype="multipart/form-data">
-        <label for="document">Tài liệu</label>
+        <label for="document">Document</label>
         <input id="document" name="document" type="file" required>
-        <button type="submit">Tải lên</button>
+        <button type="submit">Upload</button>
     </form>
 </body>
 </html>
 ```
 
-Khi Spring MVC và Spring Security tích hợp đúng, `th:action` của form POST sử dụng `CsrfRequestDataValueProcessor` để chèn hidden input vào HTML đã render:
+When Spring MVC and Spring Security integrate properly, `th:action` on a POST form uses `CsrfRequestDataValueProcessor` to insert the hidden input into the rendered HTML:
 
 ```html
 <form method="post"
       action="/files/upload"
       enctype="multipart/form-data">
     <input id="document" name="document" type="file">
-    <button type="submit">Tải lên</button>
-    <input type="hidden" name="_csrf" value="token-tu-request">
+    <button type="submit">Upload</button>
+    <input type="hidden" name="_csrf" value="token-from-request">
 </form>
 ```
 
-**Điểm mạnh:** URL sạch, token không nằm trong request line. **Điểm khó với multipart:** Nếu token chỉ có trong multipart body, server có thể phải parse body trước `CsrfFilter`. Trên Servlet, giải pháp thường được Spring Security thảo luận là cấu hình `MultipartFilter` chạy trước `springSecurityFilterChain`:
+**Strength:** Clean URL—the token stays out of the request line. **Challenge with multipart:** If the token is only in the multipart body, the server may have to parse the body before `CsrfFilter`. On Servlet, the solution commonly discussed in Spring Security is configuring `MultipartFilter` to run before `springSecurityFilterChain`:
 
 ```java
 import jakarta.servlet.ServletContext;
 import org.springframework.security.web.context.AbstractSecurityWebApplicationInitializer;
 import org.springframework.web.multipart.support.MultipartFilter;
 
-// Ví dụ cho ứng dụng tự dùng Security initializer truyền thống.
+// Example for apps using the traditional Security initializer.
 public class SecurityInitializer
         extends AbstractSecurityWebApplicationInitializer {
 
@@ -360,13 +360,13 @@ public class SecurityInitializer
 }
 ```
 
-Ví dụ này dành cho kiểu ứng dụng dùng initializer. **Không thêm initializer này một cách máy móc vào Spring Boot** đã tự quản lý filter registration; với Boot cần cấu hình thứ tự `FilterRegistrationBean` phù hợp và kiểm chứng runtime.
+This example targets initializer-based apps. **Do not blindly add this initializer to Spring Boot**, which already manages filter registration; in Boot, configure `FilterRegistrationBean` ordering appropriately and verify at runtime.
 
-Đánh đổi chuyển từ **rò token qua URL** sang **tiêu tốn tài nguyên trước security**: multipart parser có thể ghi file tạm dù token sai hoặc request chưa authenticated. Phải giới hạn kích thước, số parts, concurrency, thời gian truyền và dung lượng vùng tạm, đồng thời kiểm tra cleanup ở các đường lỗi.
+The trade-off shifts from **URL token leakage** to **pre-security resource consumption**: the multipart parser may write temporary files even when the token is wrong or the request is unauthenticated. Enforce limits on size, part count, concurrency, transfer duration, and temp storage, and verify cleanup along error paths.
 
-### 7.1. Giới hạn tài nguyên là điều kiện bắt buộc
+### 7.1. Resource Limits Are Mandatory
 
-Ví dụ Spring Boot Servlet:
+Spring Boot Servlet example:
 
 ```properties
 spring.servlet.multipart.enabled=true
@@ -374,17 +374,17 @@ spring.servlet.multipart.max-file-size=5MB
 spring.servlet.multipart.max-request-size=6MB
 ```
 
-Các giá trị 5 MB/6 MB mang tính minh họa. Ứng dụng thật còn cần giới hạn tại reverse proxy, disk quotas, file count/concurrency và monitoring. `MultipartFile` chỉ biểu diễn file được request cung cấp; muốn lưu lâu dài cần service với quyền sở hữu, kiểm tra MIME/magic bytes, tên file an toàn và kho lưu trữ private.
+The 5 MB / 6 MB values are illustrative. Real applications also need limits at reverse proxies, disk quotas, file count/concurrency limits, and monitoring. `MultipartFile` only represents the uploaded part; durable storage requires a service enforcing ownership, MIME/magic-byte checks, safe filenames, and private storage.
 
-Một request CSRF sai trả 403 **không chứng minh** multipart parser chưa ghi temporary file nếu nó được cấu hình chạy trước security.
+A failed CSRF request returning 403 **does not prove** the multipart parser didn't write a temporary file if configured to run before security.
 
-## 8. Phương án thay thế B: gửi CSRF qua HTTP header
+## 8. Alternative B: Sending CSRF via an HTTP Header
 
-Nếu trang có JavaScript, header thường là cách tốt hơn: `CsrfFilter` có thể đọc token mà không cần query và không cần giải mã multipart body **chỉ để tìm token**.
+When JavaScript is available on the page, headers are usually superior: `CsrfFilter` can read the token without query parameters and without decoding the multipart body **just to find the token**.
 
-### 8.1. Expose token trong HTML
+### 8.1. Exposing the Token in HTML
 
-Thêm các meta tag vào trang Thymeleaf:
+Add meta tags to the Thymeleaf page:
 
 ```html
 <meta name="_csrf" th:content="${_csrf.token}">
@@ -394,12 +394,12 @@ Thêm các meta tag vào trang Thymeleaf:
       th:action="@{/files/upload}"
       enctype="multipart/form-data">
     <input type="file" name="document" required>
-    <button type="submit">Tải lên</button>
+    <button type="submit">Upload</button>
 </form>
 <p id="uploadStatus" role="status"></p>
 ```
 
-Token và tên header được render bởi Spring Security từ request hiện tại. Không hardcode `X-CSRF-TOKEN` nếu handler/repository có thể được tùy chỉnh. Không lấy raw token trực tiếp từ session repository rồi tự gắn header khi dùng XOR request handler mặc định.
+The token and header name are rendered by Spring Security from the current request. Never hardcode `X-CSRF-TOKEN` if the handler/repository can be customized. Never pull the raw token straight from the session repository and send it in a header when using the default XOR request handler.
 
 ### 8.2. fetch + FormData
 
@@ -427,35 +427,35 @@ form.addEventListener("submit", async (event) => {
 
         if (response.redirected || response.status === 401) {
             statusNode.textContent =
-                "Cần đăng nhập lại và mở trang tải tệp mới.";
+                "Please log in again and open a fresh upload page.";
             return;
         }
         if (response.status === 403) {
             statusNode.textContent =
-                "Yêu cầu không được chấp nhận. Hãy kiểm tra phiên và quyền.";
+                "Request could not be accepted. Check your session and permissions.";
             return;
         }
         if (!response.ok) {
             statusNode.textContent =
-                "Tải lên thất bại: HTTP " + response.status;
+                "Upload failed: HTTP " + response.status;
             return;
         }
 
-        statusNode.textContent = "Server đã tiếp nhận yêu cầu.";
+        statusNode.textContent = "Server received the request.";
     } catch {
         statusNode.textContent =
-            "Mất kết nối; hãy kiểm tra kết quả trước khi gửi lại.";
+            "Connection lost; verify the outcome before resubmitting.";
     }
 });
 ```
 
-**Tuyệt đối không tự gán `Content-Type: multipart/form-data` khi dùng `FormData`.** Trình duyệt cần tự thêm `boundary` khớp body. Nếu set Content-Type thiếu boundary, parser có thể trả 400/415 hoặc lỗi giải mã multipart.
+**Never manually assign `Content-Type: multipart/form-data` when using `FormData`.** The browser must attach the `boundary` matching the body. Setting `Content-Type` without a boundary can cause the parser to return 400/415 or fail decoding multipart.
 
-`FormData(form)` có thể vẫn chứa hidden `_csrf` tự chèn từ Thymeleaf; điều này không có nghĩa request URL phải chứa token. Filter có thể dùng token ở header trước khi cần parse body, **miễn là không có `MultipartFilter` hoặc middleware khác đã được đặt trước security**.
+`FormData(form)` may still include the hidden `_csrf` field auto-inserted by Thymeleaf; that does not mean the request URL has to contain the token. The filter can validate the header token before parsing the body, **as long as no `MultipartFilter` or other middleware runs ahead of security**.
 
-### 8.3. Khi không có template server-rendered
+### 8.3. When There Is No Server-Rendered Template
 
-Một SPA có thể GET token từ endpoint cùng origin có kiểm soát:
+An SPA can GET the token from a controlled same-origin endpoint:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -475,7 +475,7 @@ public class CsrfEndpoint {
                 CsrfToken.class.getName());
         if (csrf == null) {
             throw new IllegalStateException(
-                    "CSRF token chưa có trong request");
+                    "CSRF token is not yet present in request");
         }
 
         return ResponseEntity.ok()
@@ -486,84 +486,84 @@ public class CsrfEndpoint {
 }
 ```
 
-Nếu dùng security chain ví dụ ở mục 6 và muốn thêm endpoint này, cần cấu hình authorization tương ứng cho `/api/csrf`. Endpoint đọc token theo **request hiện tại**; không bỏ qua security filter chain và không biến người chưa authenticated thành user đã đăng nhập. Sau logout/login hoặc session timeout, cần lấy token trong ngữ cảnh mới.
+If using the example security chain from Section 6 and adding this endpoint, configure matching authorization for `/api/csrf`. The endpoint reads the token for the **current request**; it does not bypass the security filter chain and does not turn an unauthenticated caller into a logged-in user. After logout/login or session timeout, obtain a token in the new context.
 
-Nếu `fetch` bị redirect sang login, frontend có thể nhận HTML status 200 sau redirect. Kiểm tra `response.redirected` và `Content-Type` thay vì xem mọi 200 là JSON hợp lệ.
+If `fetch` gets redirected to login, the frontend may receive HTML with status 200 after the redirect. Check `response.redirected` and `Content-Type` rather than treating every 200 as valid JSON.
 
-## 9. Chọn phương án theo khả năng và rủi ro
+## 9. Choosing an Approach by Constraints and Risks
 
-Dùng bảng này khi thiết kế hoặc review hệ thống:
+Use this table when designing or reviewing systems:
 
-| Ràng buộc | Lựa chọn ưu tiên | Lý do |
+| Constraint | Preferred Choice | Reason |
 | --- | --- | --- |
-| Form POST thông thường, không có file | Hidden token trong body | Không cần parse multipart; tránh đặt token trên URL. |
-| Upload có JavaScript | CSRF header từ request hoặc GET token endpoint | Security có thể đọc trước multipart parse, URL sạch. |
-| Upload HTML thuần không JavaScript, giới hạn file nhỏ, môi trường kiểm soát | Hidden token + MultipartFilter trước security | Tránh URL leak; phải chấp nhận/giới hạn temporary files trước CSRF. |
-| Upload HTML thuần, yêu cầu không parse multipart trước security | Cân nhắc thay đổi kiến trúc; query token chỉ là ngoại lệ có kiểm soát | Không có lựa chọn vừa giữ mọi ràng buộc vừa loại bỏ toàn bộ đánh đổi. |
-| Hạ tầng log tất cả URL, không thể redaction | **Không đặt token trong query** | Rủi ro lộ token qua logs/tracing quá lớn. |
-| Giao dịch quan trọng (thanh toán, đổi quyền, xóa dữ liệu) | Body/header + authorization + idempotency | Token URL tăng bề mặt lộ; CSRF không bảo đảm lệnh chỉ thực hiện một lần. |
-| Client khác origin | Thiết kế CORS/credentials rõ ràng, ưu tiên API header nếu hợp lý | CORS preflight là cơ chế khác CSRF, không tắt CSRF chỉ để bỏ lỗi preflight. |
+| Standard POST form without files | Hidden token in body | No multipart parsing needed; keeps token out of URLs. |
+| Upload with JavaScript | CSRF header from request or GET token endpoint | Security can read before multipart parse; clean URLs. |
+| Plain HTML upload without JS, small file limits, controlled environment | Hidden token + `MultipartFilter` before security | Avoids URL leaks; must accept/bound temp files before CSRF. |
+| Plain HTML upload, strict requirement not to parse multipart before security | Reconsider architecture; query token only as a controlled exception | No option satisfies every constraint while eliminating all trade-offs. |
+| Infrastructure logs all URLs without redaction capability | **Never put tokens in query strings** | Risk of token leakage through logs/tracing is too high. |
+| High-value transactions (payments, role changes, deletions) | Body/header + authorization + idempotency | URL tokens widen exposure; CSRF does not guarantee single execution. |
+| Cross-origin clients | Explicit CORS/credentials design, prefer API headers if appropriate | CORS preflight is distinct from CSRF; never disable CSRF to bypass preflight errors. |
 
-**Chỉ cân nhắc ngoại lệ URL khi** đã xác nhận không thể dùng header hoặc body một cách chấp nhận được; đã xác định điểm ghi log/query, policy, giới hạn thời gian sống và kế hoạch thay thế. Nếu thiếu các điều kiện này, không “đổi bảo mật lấy tiện lợi” bằng cách thêm `?_csrf=...` vào mọi action.
+**Consider a URL exception only when** you have verified neither headers nor bodies can work acceptably, mapped all URL logging/query points, enforced policies, bounded lifetimes, and defined a replacement plan. Without those conditions, never "trade security for convenience" by appending `?_csrf=...` to every action.
 
-## 10. Nếu phải duy trì URL token: giảm thiểu và kế hoạch rút bỏ
+## 10. If a URL Token Must Be Kept Temporarily: Mitigations and Sunset Plan
 
-Với hệ thống cũ chưa thể thay ngay, có thể triển khai các biện pháp giảm thiểu nhưng **không xem chúng tương đương với loại bỏ token khỏi URL**.
+For legacy systems that cannot switch immediately, implement mitigations—but **do not equate them with removing the token from the URL**.
 
-### 10.1. Lập bản đồ nơi URL được quan sát
+### 10.1. Map Everywhere the URL Is Observed
 
-Kiểm tra các lớp sau bằng **dữ liệu giả hoặc canary**, không dùng token sản xuất thật trong báo cáo:
+Audit the following layers using **dummy or canary values**, never real production tokens in reports:
 
-1. Ingress/load balancer có log request target hoặc query string không?
-2. Reverse proxy/WAF/CDN có lưu full request URI trong sự kiện 403/413/5xx không?
-3. Tracing/APM có thu `http.url`, `url.full` hoặc request attributes chứa query không?
-4. Analytics có lấy URL đang hiển thị hoặc URL action của form không?
-5. Error reporting, support tooling, alert payload có gắn full URL không?
-6. Redirect, template link và response 3xx có vô tình giữ lại query token không?
-7. Trình duyệt hoặc extension có thể lưu/chụp/copy URL chứa token không?
+1. Do ingress/load balancers log request targets or query strings?
+2. Do reverse proxies/WAFs/CDNs capture full request URIs on 403/413/5xx events?
+3. Does tracing/APM collect `http.url`, `url.full`, or request attributes containing queries?
+4. Does analytics capture the current URL or form action URLs?
+5. Do error reporting, support tooling, or alert payloads attach full URLs?
+6. Do redirects, template links, and 3xx responses accidentally preserve query tokens?
+7. Can browsers or extensions store/screenshot/copy tokenized URLs?
 
-Khi một điểm ghi token, thay đổi cách thu thập hoặc làm sạch query **trước khi lưu**. Không chỉ ẩn token khi hiển thị dashboard; dữ liệu thô vẫn có thể tồn tại trong storage.
+Whenever a point records tokens, change collection or scrub queries **before persistence**. Do not merely mask tokens in dashboard UIs while raw values remain in storage.
 
-### 10.2. Ví dụ nguyên tắc redaction
+### 10.2. Redaction Principle Example
 
-Giả sử hệ thống nhận:
+Suppose the system receives:
 
 ```text
 POST /files/upload?folder=reports&_csrf=MASKED_VALUE&mode=replace
 ```
 
-Đối với log, chỉ ghi URI **đã loại hoặc che query nhạy cảm**, ví dụ:
+For logs, record only a URI with **sensitive queries removed or redacted**, for example:
 
 ```text
 POST /files/upload?folder=reports&_csrf=[REDACTED]&mode=replace
 ```
 
-Hoặc chỉ log đường dẫn ổn định `/files/upload` cùng request ID. Khi chọn allowlist, chỉ giữ những tên parameter thực sự cần; **không dựa vào danh sách denylist duy nhất** nếu còn tên token khác như `csrfToken`, `XSRF-TOKEN` hoặc khóa tùy biến.
+Or log only the stable path `/files/upload` with a request ID. When using allowlists, keep only genuinely required parameter names; **never rely solely on a denylist** if other token names like `csrfToken`, `XSRF-TOKEN`, or custom keys exist.
 
-Cần thực hiện redaction ở **mọi tầng** được quyền nhận URI. Thay đổi log của ứng dụng không có tác dụng với một proxy nằm trước nó đang ghi full URL. Nếu token từng bị phát tán, xử lý theo quy trình incident/retention của tổ chức, cân nhắc vô hiệu hóa phiên/token bị ảnh hưởng khi đánh giá thực tế cho thấy cần thiết.
+Apply redaction at **every layer** that receives the URI. Changing application logs alone does nothing if an upstream proxy already records full URLs. If tokens were exposed, follow organizational incident/retention procedures and consider invalidating affected sessions/tokens when risk assessment warrants it.
 
-### 10.3. Các biện pháp không đủ nếu đứng một mình
+### 10.3. Measures That Are Insufficient Alone
 
-| Biện pháp | Có ích gì? | Không giải quyết được gì? |
+| Measure | What Does It Help? | What Does It Fail to Solve? |
 | --- | --- | --- |
-| `Referrer-Policy: no-referrer` | Giảm gửi Referer từ trang | Không xóa query trong access log hoặc request URI. |
-| `Cache-Control: no-store` | Giảm lưu response trong cache | Không xóa request URI trong APM/CDN traces. |
-| HTTPS/HSTS | Bảo vệ đường truyền và chống downgrade | Proxy/server hợp lệ vẫn nhìn thấy URL. |
-| Token có thời hạn ngắn hơn | Giảm cửa sổ hiệu lực nếu token bị lộ | Không ngăn lộ; có thể tăng lỗi với form mở lâu. |
-| Ẩn tham số khỏi thanh địa chỉ sau redirect | Giảm một số trường hợp người dùng sao chép URL | POST action URL vẫn có thể đã bị log trước redirect. |
-| Thêm CSP | Giảm một số con đường khai thác XSS | Không làm query token bí mật trong logs. |
+| `Referrer-Policy: no-referrer` | Reduces `Referer` leakage from pages | Does not strip queries from access logs or request URIs. |
+| `Cache-Control: no-store` | Reduces caching of responses | Does not remove request URIs from APM/CDN traces. |
+| HTTPS/HSTS | Protects wire traffic and blocks downgrades | Legitimate proxies/servers still see the URL. |
+| Shorter token lifetimes | Shrinks exposure window if leaked | Does not stop leakage; increases errors on long-open forms. |
+| Hiding parameters from address bar after redirect | Reduces some user URL copy-paste cases | POST action URL may already have been logged before redirect. |
+| Adding CSP | Reduces some XSS exploitation paths | Does not make query tokens secret in logs. |
 
-Nếu chuyển URL token sang header/body, còn phải kiểm tra logs có vô tình ghi **toàn bộ headers/body** không. Nên áp dụng redaction đồng thời với nguyên tắc thu thập dữ liệu tối thiểu.
+When migrating URL tokens to headers/bodies, also check whether logs accidentally record **full headers or bodies**. Combine redaction with data-minimization principles.
 
-## 11. Reactive/WebFlux: lựa chọn tương đương nhưng cơ chế khác
+## 11. Reactive/WebFlux: Equivalent Choice, Different Mechanism
 
-Spring Security Reactive dùng `CsrfWebFilter`, repository mặc định thường là `WebSessionServerCsrfTokenRepository` và token được expose dưới dạng `Mono<CsrfToken>` trong `ServerWebExchange`. Không mang `MultipartFilter` Servlet sang WebFlux.
+Spring Security Reactive uses `CsrfWebFilter`, defaults to `WebSessionServerCsrfTokenRepository`, and exposes tokens as `Mono<CsrfToken>` on `ServerWebExchange`. Never bring Servlet's `MultipartFilter` into WebFlux.
 
-Cũng như Servlet, token nằm trong multipart body có thể cần đọc body để lấy tham số. Trên WebFlux, `ServerCsrfTokenRequestAttributeHandler` có tùy chọn `setTokenFromMultipartDataEnabled(boolean)`, **mặc định false**. Nếu sử dụng `XorServerCsrfTokenRequestAttributeHandler` và muốn form HTML thuần body-only hoạt động, cần bật tương ứng và đánh giá tiêu thụ tài nguyên.
+As in Servlet, tokens inside a multipart body may require reading the body to extract parameters. In WebFlux, `ServerCsrfTokenRequestAttributeHandler` provides `setTokenFromMultipartDataEnabled(boolean)`, which **defaults to false**. If using `XorServerCsrfTokenRequestAttributeHandler` and needing plain body-only HTML forms to work, enable it accordingly and evaluate resource consumption.
 
-### 11.1. WebFlux ưu tiên header khi JavaScript có sẵn
+### 11.1. WebFlux Prefers Headers When JavaScript Is Available
 
-Ví dụ Reactive security chain:
+Example Reactive security chain:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -589,7 +589,7 @@ public class ReactiveSecurityConfig {
 }
 ```
 
-Một endpoint GET có thể đưa token đến frontend mà không đưa nó vào query:
+A GET endpoint can deliver the token to the frontend without placing it in query strings:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -611,7 +611,7 @@ public class ReactiveCsrfEndpoint {
 
         if (publisher == null) {
             return Mono.error(new IllegalStateException(
-                    "Chưa có CSRF publisher trong exchange"));
+                    "No CSRF publisher in exchange"));
         }
 
         return publisher.map(token -> ResponseEntity.ok()
@@ -622,38 +622,38 @@ public class ReactiveCsrfEndpoint {
 }
 ```
 
-Đây là cấu hình **của một ứng dụng WebFlux riêng**. Không ép `Mono<CsrfToken>` thành `CsrfToken` hay gọi `block()` trong event loop. Khi frontend nhận được token, POST upload gửi qua header giống như ví dụ `FormData` ở mục 8. Chú ý session cookie, authentication và CORS nếu client khác origin.
+This configuration belongs to **a separate WebFlux application**. Never cast `Mono<CsrfToken>` to `CsrfToken` or call `block()` on the event loop. Once the frontend receives the token, POST uploads send it in a header just like the `FormData` example in Section 8. Watch session cookies, authentication, and CORS if the client is cross-origin.
 
-### 11.2. Nếu bắt buộc đọc token từ multipart body
+### 11.2. If Reading the Token from the Multipart Body Is Mandatory
 
-Ví dụ minh họa cấu hình handler Reactive:
+Illustrative Reactive handler configuration:
 
 ```java
 import org.springframework.security.web.server.csrf.XorServerCsrfTokenRequestAttributeHandler;
 
-// Trong cấu hình ServerHttpSecurity dành cho WebFlux:
+// Inside ServerHttpSecurity configuration for WebFlux:
 XorServerCsrfTokenRequestAttributeHandler handler =
         new XorServerCsrfTokenRequestAttributeHandler();
 
 handler.setTokenFromMultipartDataEnabled(true);
 
-// Gắn trong builder:
+// Wire in builder:
 // http.csrf(csrf -> csrf.csrfTokenRequestHandler(handler));
 ```
 
-Việc bật đọc token từ multipart body có thể khiến WebFlux phải phân tích dữ liệu multipart trước khi xác minh CSRF, tạo đánh đổi memory/disk tương tự Servlet. Nếu upload có JavaScript gửi header, không cần bật chỉ để tìm token trong body. Với WebFlux, cấu hình codec limits và multipart readers khác `spring.servlet.multipart.*` của Servlet.
+Enabling token reading from multipart bodies can force WebFlux to parse multipart data before verifying CSRF, creating memory/disk trade-offs similar to Servlet. If JavaScript uploads send headers, do not enable this just to look for body tokens. In WebFlux, codec limits and multipart readers are configured differently from Servlet's `spring.servlet.multipart.*`.
 
-### 11.3. Token query ở WebFlux có làm mất rủi ro URL không?
+### 11.3. Do Query Tokens in WebFlux Eliminate URL Risks?
 
-Không. Nếu hệ thống cho phép handler đọc token từ request parameter trong URL, các rủi ro logs, tracing, Referer và analytics **vẫn nguyên vẹn**. Đừng suy rằng đổi từ Servlet sang WebFlux làm token query an toàn hơn. Cần kiểm tra hành vi đọc token query trong **phiên bản request handler thực tế** trước khi chọn workaround; không tự giả định toàn bộ cơ chế parameter parsing giống Servlet.
+No. If the system allows handlers to read tokens from URL request parameters, all log, tracing, `Referer`, and analytics risks **remain intact**. Do not assume switching from Servlet to WebFlux makes query tokens safer. Verify query-token reading behavior in your **actual request handler version** before picking any workaround; never assume parameter parsing matches Servlet identically.
 
-## 12. Kiểm thử: vừa kiểm tra chức năng, vừa kiểm tra không rò token
+## 12. Testing: Verify Both Functionality and Absence of Token Leakage
 
-### 12.1. MockMvc — CSRF ở parameter và header
+### 12.1. MockMvc — CSRF in Parameters and Headers
 
-Với Spring Security Test, `csrf()` mặc định thêm token hợp lệ vào request parameter; `csrf().asHeader()` đặt token trong HTTP header. Hai cách này giúp chứng minh filter nhận dữ liệu từ các vị trí tương ứng, **nhưng `csrf()` không chứng minh token thật đã được nhúng vào URL action**.
+With Spring Security Test, `csrf()` adds a valid token to request parameters by default; `csrf().asHeader()` places the token in an HTTP header. Both verify the filter accepts tokens from those locations, **yet `csrf()` does not prove a real token was embedded into an action URL**.
 
-Ví dụ cho controller upload `/files/upload` ở mục 6:
+Example for the `/files/upload` controller from Section 6:
 
 ```java
 import static org.hamcrest.Matchers.is;
@@ -730,89 +730,89 @@ class CsrfTokenPlacementTests {
 }
 ```
 
-`MockMultipartFile` trong MockMvc dựng sẵn dữ liệu multipart. Vì vậy, những test trên **không khẳng định** `MultipartFilter` đã chạy đúng thứ tự hoặc temp file thực tế đã được tạo/cleanup. Ngoài MockMvc cần test embedded servlet container nếu đánh đổi về phân tích multipart là trọng tâm.
+`MockMultipartFile` in MockMvc pre-populates multipart data. Therefore, these tests **do not prove** `MultipartFilter` ran in the right order or that real temp files were created and cleaned up. Beyond MockMvc, run embedded servlet container tests if multipart parsing trade-offs are central.
 
-### 12.2. Kiểm thử cụ thể token trong query URL
+### 12.2. Specifically Testing Tokens in URL Query Strings
 
-Nếu phải chứng minh một hệ thống cũ nhận token ở **query** chứ không phải body, làm integration test bằng HTTP request thật:
+If you must verify that a legacy system accepts tokens in the **query string** rather than the body, run an integration test with real HTTP requests:
 
-1. GET form đã xác thực trong cùng session.
-2. Trích CSRF token của form test hoặc response token endpoint **theo request hiện hành**; không ghi giá trị token vào kết quả test.
-3. Dựng POST multipart với `_csrf` chỉ trong **query string** và **không gửi thêm token trong body/header**.
-4. Giữ cookie/session giống khi GET, xác nhận 201/2xx phù hợp controller nếu handler cho phép query token.
-5. Thử thay query token sai, kỳ vọng 403 theo cấu hình mặc định.
-6. Kiểm tra access logs/tracing của **môi trường test** xem URL chứa marker nhạy cảm có bị ghi lại không; cấu hình redaction nếu phát hiện.
-7. Đối chiếu với request gửi token qua header và URL sạch, sau đó ghi lại phương án được chọn.
+1. GET the authenticated form in the same session.
+2. Extract the test form's CSRF token or token endpoint response **for the current request**; never write token values into test output.
+3. Construct a multipart POST with `_csrf` only in the **query string** and **no token in body or headers**.
+4. Keep the same cookie/session as the GET and confirm 201/2xx from the controller if the handler allows query tokens.
+5. Replace with an invalid query token and expect 403 per default config.
+6. Inspect **test-environment** access logs/traces to see whether URLs with sensitive markers were recorded; configure redaction if detected.
+7. Compare against sending the token via a header with a clean URL, then document the chosen approach.
 
-Không sao chép CSRF token thật vào câu lệnh terminal, test report hoặc ảnh chụp công khai. Nên dùng client test tự giữ token trong bộ nhớ và ghi **chỉ** kết quả status cùng URL đã được redaction.
+Never copy real CSRF tokens into shell commands, test reports, or public screenshots. Have the test client keep tokens in memory and log **only** status codes and redacted URLs.
 
-### 12.3. Kiểm thử bảo mật vận hành
+### 12.3. Operational Security Testing
 
-| Ca kiểm thử | Điều cần quan sát | Điều kiện đạt |
+| Test Case | What to Observe | Pass Criteria |
 | --- | --- | --- |
-| POST thiếu CSRF | Status và controller side effect | 403 mặc định, không chạy nghiệp vụ upload. |
-| POST token sai trong query | CSRF validation | 403 mặc định, không có ghi file bền vững. |
-| POST token đúng trong query | Request URI/logs, status | Chức năng hoạt động trong test; ghi nhận rủi ro logs để quyết định có dùng hay không. |
-| POST token đúng trong header | Request header, body, status | Thành công, URL không chứa token. |
-| POST multipart body-only | Filter order và temp disk | Thành công khi có parser phù hợp; kiểm tra file tạm và cleanup. |
-| Session bị logout/timeout | Token cũ và cookie | Request cũ bị từ chối hoặc yêu cầu login theo cấu hình. |
-| Không đủ quyền | Authentication/authorization | Token CSRF đúng vẫn không đủ cấp quyền. |
-| Log/APM thu URI | Query redaction | Không có token thật trong log, traces, alert hoặc analytics thuộc phạm vi kiểm soát. |
-| File quá lớn hoặc nhiều parts | Proxy/container size limits | Bị chặn theo chính sách; không làm cạn disk/inode. |
-| Retry sau lỗi mạng | Trạng thái file/upload ID | Không tạo upload trùng ngoài ý muốn. |
+| POST missing CSRF | Status and controller side effects | 403 by default; upload logic does not execute. |
+| POST invalid token in query | CSRF validation | 403 by default; no durable file write. |
+| POST valid token in query | Request URI/logs, status | Works functionally in test; log exposure risk documented to decide usage. |
+| POST valid token in header | Request header, body, status | Succeeds; URL contains no token. |
+| Body-only multipart POST | Filter order and temp disk | Succeeds with proper parser; temp files and cleanup verified. |
+| Session logged out / timed out | Old token and cookie | Old request rejected or redirected to login per config. |
+| Insufficient permissions | Authentication/authorization | Valid CSRF token alone does not grant access. |
+| Logs/APM capturing URI | Query redaction | No real tokens appear in logs, traces, alerts, or analytics under control. |
+| Oversized file or too many parts | Proxy/container size limits | Blocked per policy; does not exhaust disk/inodes. |
+| Retry after network error | File/upload ID status | Does not create unintended duplicate uploads. |
 
-### 12.4. Giới hạn của kiểm thử đơn vị
+### 12.4. Limits of Unit Tests
 
-Một test `.with(csrf())` có thể pass ngay cả khi HTML thực tế **không có hidden input**. Một test HTTP nhận 201 có thể pass dù proxy **đã log token**. Do đó cần các tầng kiểm tra riêng:
+A `.with(csrf())` test can pass even when the actual HTML **lacks a hidden input**. An HTTP test returning 201 can pass even when a proxy **logged the token**. Therefore, separate verification layers are needed:
 
-- **View test:** HTML đã render có token ở vị trí mong muốn và không tự đưa vào URL nếu policy cấm.
-- **Filter test:** POST thiếu/sai token bị từ chối; token header/body đúng được chấp nhận.
-- **Container test:** thứ tự multipart parsing và tài nguyên tạm được quan sát.
-- **Operations test:** logs, APM, tracing, proxy và cache không lưu giá trị token ngoài policy.
-- **Business test:** owner, file validation và idempotency hoạt động độc lập với CSRF.
+- **View tests:** Rendered HTML places the token in the intended location and never puts it in URLs if policy forbids it.
+- **Filter tests:** Missing/wrong-token POSTs are rejected; valid header/body tokens are accepted.
+- **Container tests:** Multipart parsing order and temporary resources are observed directly.
+- **Operations tests:** Logs, APM, tracing, proxies, and caches do not retain token values outside policy.
+- **Business tests:** Ownership, file validation, and idempotency work independently of CSRF.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Diagnostics
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Form multipart có hidden `_csrf` nhưng POST 403 | Filter chưa đọc được parameter từ multipart body | Dùng header khi có JS hoặc cấu hình multipart parser trước security với giới hạn tài nguyên. |
-| Thêm `?_csrf=...` vào action thì hết 403 | Query token giúp filter đọc trước body, nhưng tăng rủi ro URL leak | Không coi là bản vá hoàn tất; đánh giá logs và ưu tiên chuyển sang header/body. |
-| GET trang chứa token bị ghi vào analytics | Token được đưa vào URL của tài liệu hoặc link | Xóa token khỏi URL; rà luồng redirect và công cụ quan sát. |
-| Token query vẫn bị 403 | Token khác phiên, handler/repository không khớp, URL encode sai | Kiểm tra token của request hiện tại, cookie, handler, URL encoding và security chain. |
-| Giá trị token hiển thị khác mỗi lần GET | XOR masking/BREACH protection | Không kết luận token repository đã xoay vòng. |
-| Token được redact ở app log nhưng vẫn xuất hiện trong proxy | Redaction chỉ triển khai tại một tầng | Xử lý URI ở ingress/CDN/WAF và APM trước khi persist. |
-| POST upload có CSRF header nhưng vẫn tạo temp file trước 403 | Middleware/MultipartFilter đã chạy trước security | Kiểm tra filter order hoặc buffering tầng proxy/container. |
-| CORS preflight thất bại khi dùng header | Header tùy chỉnh cần origin/headers/credentials phù hợp | Chỉnh allowlist CORS; không tắt CSRF. |
-| Sau logout form cũ POST 403 | Token/phiên đã bị xóa hoặc thay đổi | Đăng nhập lại và GET form/token mới. |
-| 403 dù token hợp lệ | Authorization/ownership từ chối | Kiểm tra quyền và loại lỗi; CSRF không cấp quyền. |
-| Token query nằm trong URL của redirect | App giữ query khi điều hướng | Không propagate query nhạy cảm; redirect về URL sạch. |
-| Log chứa session ID cùng CSRF token | Log cả cookie/query hoặc request dump | Khẩn trương rà quyền truy cập log, redaction và xử lý theo quy trình sự cố. |
+| Multipart form has hidden `_csrf`, yet POST returns 403 | Filter could not read parameter from multipart body | Use headers with JS or configure multipart parser before security with resource limits. |
+| Adding `?_csrf=...` to action stops the 403 | Query token lets filter read before body, yet raises URL leak risk | Do not treat as a final fix; audit logs and prefer migrating to headers/body. |
+| GET of tokenized page recorded in analytics | Token placed into document or link URLs | Remove tokens from URLs; audit redirects and observability tools. |
+| Query token still returns 403 | Wrong-session token, handler/repository mismatch, broken URL encoding | Check current request's token, cookie, handler, URL encoding, and security chain. |
+| Rendered token value differs on each GET | XOR masking/BREACH protection | Do not assume token repository rotated. |
+| Token redacted in app logs, still appears in proxy | Redaction applied at only one tier | Scrub URIs at ingress/CDN/WAF and APM before persistence. |
+| Header upload still creates temp files before 403 | Middleware/`MultipartFilter` ran before security | Check filter ordering or proxy/container buffering. |
+| CORS preflight fails when using header | Custom header needs matching origin/headers/credentials | Adjust CORS allowlist; do not disable CSRF. |
+| Old form POSTs return 403 after logout | Token/session was cleared or changed | Log back in and GET a fresh form/token. |
+| 403 despite valid token | Authorization/ownership denial | Check permissions and error type; CSRF does not grant access. |
+| Query token appears in redirect URL | App preserved query across navigation | Never propagate sensitive queries; redirect to clean URLs. |
+| Logs contain both session ID and CSRF token | Logging cookies/queries or full request dumps | Urgently audit log access, redaction, and follow incident procedures. |
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercise
 
-**Bối cảnh:** Ứng dụng nội bộ nhận tài liệu PDF qua `POST /files/upload`. Frontend hiện tại là JSP form HTML thuần. Nhóm phát triển gặp lỗi CSRF 403 khi upload và đề xuất sửa ngay thành `/files/upload?_csrf=...`. Hệ thống có reverse proxy, APM và một số trang còn dùng analytics.
+**Context:** An internal app accepts PDFs via `POST /files/upload`. The current frontend is a plain HTML JSP form. The dev team hit a 403 CSRF error on upload and proposed changing it immediately to `/files/upload?_csrf=...`. The stack includes a reverse proxy, APM, and analytics on some pages.
 
-Thực hiện:
+Carry out:
 
-1. Mô tả vì sao POST multipart hidden token có thể 403 khi security filter chạy trước multipart parser.
-2. Lập bảng so sánh ba lựa chọn: `MultipartFilter` trước security, CSRF token trong query và JavaScript gửi header. Nêu rõ **lợi ích** và **đánh đổi** của mỗi lựa chọn.
-3. Dùng tài liệu JSP để tạo URL query token **trong môi trường thử nghiệm**, không ghi secret vào log/report. Ghi nhận query xuất hiện ở những hệ thống nào.
-4. Thiết kế bản thay thế sử dụng Thymeleaf/JSP nhận token từ request và `fetch + FormData` gửi qua header. Chứng minh không cần viết token vào query.
-5. Nếu bắt buộc hỗ trợ trình duyệt không dùng JavaScript, chọn chiến lược parse multipart trước security cùng giới hạn file size, request size, concurrency và temp quotas; giải thích rủi ro DoS.
-6. Viết MockMvc tests cho token thiếu/sai, token parameter đúng, token header đúng. Giải thích vì sao test ấy chưa kiểm tra proxy logs hoặc filter order thật.
-7. Kiểm tra `Referrer-Policy`, `Cache-Control`, redaction APM, proxy logs và redirect. Đánh giá biện pháp nào chỉ giảm thiểu, biện pháp nào **loại bỏ nguồn phát tán**.
-8. Với ứng dụng WebFlux, chỉ ra khác biệt của `CsrfWebFilter`, `Mono<CsrfToken>` và tùy chọn `setTokenFromMultipartDataEnabled`.
-9. Viết quyết định kiến trúc: phương án nào được dùng trong production, cách triển khai và rollback, rủi ro còn lại và tiêu chí xác minh sau triển khai.
+1. Explain why a multipart POST with a hidden token can return 403 when the security filter runs before the multipart parser.
+2. Create a comparison table of the three options: `MultipartFilter` before security, CSRF token in query, and JavaScript sending a header. Clearly list **benefits** and **trade-offs** for each.
+3. Use a JSP page to generate a URL query token **in a test environment** without recording secrets in logs/reports. Document every system where the query appeared.
+4. Design a replacement using Thymeleaf/JSP reading the token from the request and `fetch + FormData` sending it in a header. Show that no token needs to be written to the query string.
+5. If supporting JavaScript-disabled browsers is mandatory, choose pre-security multipart parsing with file size, request size, concurrency, and temp quota limits; explain the DoS risk.
+6. Write MockMvc tests for missing/invalid tokens, valid parameter tokens, and valid header tokens. Explain why those tests do not inspect proxy logs or true filter order.
+7. Check `Referrer-Policy`, `Cache-Control`, APM redaction, proxy logs, and redirects. Evaluate which measures merely mitigate vs. **eliminate the leakage source**.
+8. For WebFlux, identify differences in `CsrfWebFilter`, `Mono<CsrfToken>`, and `setTokenFromMultipartDataEnabled`.
+9. Write an Architecture Decision Record: which approach goes to production, rollout and rollback plan, residual risks, and post-deployment verification criteria.
 
-**Đạt yêu cầu** khi người học hiểu token trong URL có thể giải quyết vấn đề thứ tự multipart parsing nhưng không phải đường truyền token ưu tiên; có thể thiết kế phương án an toàn hơn cho Servlet và Reactive; và kiểm tra được cả chức năng lẫn bề mặt rò token qua vận hành.
+**Completion criteria:** The learner understands that URL tokens can resolve multipart parsing order yet are not a preferred token channel; can design safer alternatives for Servlet and Reactive; and verifies both functionality and operational token-leakage surfaces.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): cách xử lý multipart, chiến lược CSRF token, deferred token và BREACH.
-- [Spring Security Reference — Servlet CSRF Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf()`, `csrf().asHeader()` và token sai.
-- [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` và repository/handler.
-- [Spring Security API — ServerCsrfTokenRequestAttributeHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/ServerCsrfTokenRequestAttributeHandler.html): tùy chọn đọc multipart body trên WebFlux.
-- [Spring Framework — MultipartFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/multipart/support/MultipartFilter.html): trách nhiệm và vị trí servlet filter.
-- [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy): ý nghĩa các chính sách Referer và giới hạn.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): bảo vệ CSRF và không đưa token vào URL/log.
-- [OWASP — Information Exposure Through Query Strings in URL](https://owasp.org/www-community/vulnerabilities/Information_exposure_through_query_strings_in_url): những kênh phát tán thông tin nhạy cảm từ query.
+- [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): multipart handling, CSRF token strategies, deferred tokens, and BREACH.
+- [Spring Security Reference — Servlet CSRF Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf()`, `csrf().asHeader()`, and invalid tokens.
+- [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` and repositories/handlers.
+- [Spring Security API — ServerCsrfTokenRequestAttributeHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/ServerCsrfTokenRequestAttributeHandler.html): option for reading multipart bodies in WebFlux.
+- [Spring Framework — MultipartFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/multipart/support/MultipartFilter.html): servlet filter responsibilities and placement.
+- [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy): semantics and limits of `Referer` policies.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF protection and keeping tokens out of URLs/logs.
+- [OWASP — Information Exposure Through Query Strings in URL](https://owasp.org/www-community/vulnerabilities/Information_exposure_through_query_strings_in_url): leakage channels for sensitive data in query strings.

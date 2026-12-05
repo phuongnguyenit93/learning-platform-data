@@ -1,28 +1,28 @@
-# Giới hạn kết quả bằng `offset`, `rows`, `skip` và `limit`
+# Limiting Results with `offset`, `rows`, `skip`, and `limit`
 
-Spring Data KeyValue cho phép giới hạn số entity được trả về từ một truy vấn. Trong `KeyValueQuery`, `offset` xác định số phần tử cần bỏ qua trước khi lấy kết quả, còn `rows` xác định số phần tử tối đa cần đọc. Hai phương thức fluent `skip(offset)` và `limit(rows)` lần lượt thiết lập hai giá trị này. Khi chỉ cần lấy một đoạn liên tiếp theo kiểu entity, `KeyValueOperations` còn cung cấp `findInRange(offset, rows, type)` và overload có `Sort`.
+Spring Data KeyValue allows limiting the number of entities returned by a query. In `KeyValueQuery`, `offset` specifies the number of elements to skip before returning results, while `rows` specifies the maximum number of elements to read. The two fluent methods `skip(offset)` and `limit(rows)` set these respective values. When you only need a contiguous slice by entity type, `KeyValueOperations` also provides `findInRange(offset, rows, type)` and an overload accepting `Sort`.
 
-Các thuộc tính này hữu ích khi chia dữ liệu thành từng lô, dựng phân trang hoặc giới hạn số kết quả để tránh đưa toàn bộ entity vào bộ nhớ ứng dụng. Cần kết hợp chúng với thứ tự sắp xếp ổn định để các lần truy vấn trả về những đoạn dữ liệu nhất quán.
+These properties are useful when splitting data into batches, building pagination, or capping result counts to avoid loading all entities into application memory. They should be combined with a deterministic sort order so repeated queries return consistent slices of data.
 
-## 1. Ý nghĩa của `offset` và `rows`
+## 1. Meaning of `offset` and `rows`
 
-Hai giá trị điều khiển đoạn kết quả được chọn:
+Two values control which slice of results is selected:
 
-- **`offset`** là số phần tử đầu tiên cần bỏ qua trong tập kết quả đã thỏa điều kiện truy vấn.
-- **`rows`** là số phần tử tối đa được lấy sau khi bỏ qua `offset` phần tử.
+- **`offset`** is the number of initial elements to skip in the result set matching the query condition.
+- **`rows`** is the maximum number of elements to retrieve after skipping `offset` elements.
 
-Ví dụ, nếu có 100 khách hàng sau khi lọc và sắp xếp, `offset = 20` và `rows = 10` sẽ lấy đoạn gồm các vị trí từ 21 đến 30 trong thứ tự kết quả đó.
+For example, if there are 100 customers after filtering and sorting, `offset = 20` and `rows = 10` will retrieve the slice spanning positions 21 through 30 in that result order.
 
-| Tham số | Kiểu | Ý nghĩa |
+| Parameter | Type | Meaning |
 | --- | --- | --- |
-| `offset` | `long` | Số phần tử bỏ qua. |
-| `rows` | `int` | Số phần tử tối đa cần đọc. |
+| `offset` | `long` | Number of elements to skip. |
+| `rows` | `int` | Maximum number of elements to read. |
 
-`offset` dùng `long` để biểu diễn vị trí lớn trong tập dữ liệu; `rows` dùng `int` vì giới hạn số phần tử trả về trong một lần đọc. Giá trị `rows` là giới hạn tối đa, nên nếu số phần tử còn lại ít hơn giới hạn thì kết quả thực tế sẽ ngắn hơn.
+`offset` uses `long` to represent large positions in a dataset; `rows` uses `int` since it bounds the number of elements returned in a single read. The `rows` value is an upper limit, so if fewer elements remain, the actual result will be shorter.
 
-## 2. Dùng `skip()` và `limit()` trong `KeyValueQuery`
+## 2. Using `skip()` and `limit()` in `KeyValueQuery`
 
-`KeyValueQuery<T>` lưu criteria, sort, offset và rows của một truy vấn. Hai phương thức fluent giúp thiết lập phạm vi kết quả ngay trên query object:
+`KeyValueQuery<T>` stores the criteria, sort, offset, and rows of a query. Two fluent methods let you set the result range directly on the query object:
 
 ```java
 import org.springframework.data.keyvalue.core.query.KeyValueQuery;
@@ -32,15 +32,15 @@ KeyValueQuery<String> query = new KeyValueQuery<>("status == 'ACTIVE'")
         .limit(10);
 ```
 
-Trong ví dụ:
+In this example:
 
-- Criteria chọn entity có `status` bằng `ACTIVE`.
-- `skip(20)` bỏ qua 20 entity đầu tiên trong tập đã khớp.
-- `limit(10)` giới hạn kết quả tối đa 10 entity tiếp theo.
+- The criteria selects entities whose `status` equals `ACTIVE`.
+- `skip(20)` skips the first 20 matching entities.
+- `limit(10)` caps the result at up to 10 subsequent entities.
 
-`skip(long)` là phương thức tiện ích gọi `setOffset(long)`. `limit(int)` gọi `setRows(int)`. Chúng thiết lập giá trị tương ứng trên query object; gọi lại phương thức sẽ thay giá trị trước đó, không cộng dồn thêm một đoạn skip hoặc limit.
+`skip(long)` is a convenience method that calls `setOffset(long)`. `limit(int)` calls `setRows(int)`. They assign the corresponding value on the query object; calling the method again replaces the previous value rather than accumulating another skip or limit segment.
 
-Có thể thiết lập cùng thông tin bằng setter:
+You can set the same values using setters:
 
 ```java
 KeyValueQuery<String> query = new KeyValueQuery<>("status == 'ACTIVE'");
@@ -48,11 +48,11 @@ query.setOffset(20);
 query.setRows(10);
 ```
 
-Hai cách trên có cùng ý nghĩa. Dùng chuỗi fluent khi muốn tạo query ngắn gọn; dùng setter khi cần xây dựng query qua nhiều bước hoặc các giá trị được tính riêng.
+Both approaches have the same meaning. Use the fluent chain when constructing concise queries; use setters when building a query across multiple steps or when the values are computed separately.
 
-## 3. Thực thi query bằng `KeyValueOperations.find()`
+## 3. Executing the Query with `KeyValueOperations.find()`
 
-Sau khi tạo `KeyValueQuery`, truyền query và kiểu entity vào `find()`:
+After building `KeyValueQuery`, pass the query and entity type into `find()`:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -79,15 +79,15 @@ public class CustomerQueryService {
 }
 ```
 
-`find(query, Customer.class)` trả về `Iterable<Customer>` chứa các entity khớp criteria trong phạm vi được giới hạn. Kiểu `Customer.class` giúp Spring Data xác định metadata entity và keyspace tương ứng.
+`find(query, Customer.class)` returns an `Iterable<Customer>` containing entities matching the criteria within the bounded range. The `Customer.class` type helps Spring Data identify entity metadata and the corresponding keyspace.
 
-Ví dụ giả định entity có property `status` và query engine có thể truy cập property đó. Với SpEL query engine mặc định, các property dùng trong criteria cần có getter và setter. Adapter có thể cung cấp query engine riêng, vì vậy khả năng truy vấn cụ thể còn phụ thuộc implementation được cấu hình.
+The example assumes the entity has a `status` property and that the query engine can access it. With the default SpEL query engine, properties used in criteria need getters and setters. An adapter may provide its own query engine, so exact query capabilities also depend on the configured implementation.
 
-## 4. Kết hợp offset/rows với sắp xếp
+## 4. Combining Offset/Rows with Sorting
 
-Chỉ dùng offset và rows mà không sắp xếp có thể làm các lần đọc trang không ổn định. Thứ tự duyệt trong một Map hoặc backend không có thứ tự tự nhiên được bảo đảm có thể thay đổi giữa các lần truy vấn. Khi đó, một entity có thể xuất hiện ở hai trang hoặc bị bỏ qua nếu thứ tự thay đổi trong lúc ứng dụng phân trang.
+Using offset and rows without sorting can make page reads unstable. Iteration order in a Map or a backend without a guaranteed natural order can change between queries. In that case, an entity could appear on two pages or be skipped if the order shifts while the application paginates.
 
-Hãy sắp xếp theo thuộc tính ổn định và thêm thuộc tính phân biệt duy nhất làm tiêu chí phụ. Ví dụ, sắp xếp theo `createdAt`, rồi theo `id`:
+Sort by a stable property and add a uniquely distinguishing property as a secondary criterion. For example, sort by `createdAt`, then by `id`:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -106,13 +106,13 @@ KeyValueQuery<String> query = new KeyValueQuery<>("status == 'ACTIVE'")
 Iterable<Customer> customers = keyValues.find(query, Customer.class);
 ```
 
-`orderBy(sort)` thêm thông tin sắp xếp vào query. Nếu đã có sort, phương thức này nối thêm điều kiện sắp xếp; `setSort(sort)` thay toàn bộ sort hiện tại. Khi dùng SpEL để sort, property cần có getter và setter theo yêu cầu của query engine mặc định.
+`orderBy(sort)` adds sorting information to the query. If a sort is already set, this method appends additional sort orders; `setSort(sort)` replaces the entire current sort. When using SpEL for sorting, properties need getters and setters as required by the default query engine.
 
-Sắp xếp theo một thuộc tính có thể trùng giá trị, chẳng hạn `createdAt`, chưa đủ để xác định thứ tự duy nhất. Thêm `id` làm tie-breaker giúp mỗi entity có vị trí xác định hơn. Điều này đặc biệt quan trọng khi ứng dụng đọc nhiều trang liên tiếp.
+Sorting by a property that can have duplicate values, such as `createdAt`, is not enough to establish a unique order. Adding `id` as a tie-breaker gives each entity a more deterministic position. This is especially important when the application reads multiple consecutive pages.
 
-## 5. Dùng `findInRange()` khi không cần criteria
+## 5. Using `findInRange()` When Criteria Are Not Needed
 
-Nếu chỉ cần lấy một đoạn entity theo kiểu mà không lọc bằng criteria, `KeyValueOperations` cung cấp `findInRange`:
+If you only need a slice of entities by type without filtering by criteria, `KeyValueOperations` provides `findInRange`:
 
 ```java
 Iterable<Customer> firstBatch =
@@ -122,13 +122,13 @@ Iterable<Customer> nextBatch =
         keyValues.findInRange(20, 20, Customer.class);
 ```
 
-Chữ ký API:
+API signature:
 
 ```java
 <T> Iterable<T> findInRange(long offset, int rows, Class<T> type);
 ```
 
-Overload có sắp xếp:
+Overload with sorting:
 
 ```java
 <T> Iterable<T> findInRange(
@@ -138,7 +138,7 @@ Overload có sắp xếp:
         Class<T> type);
 ```
 
-Ví dụ lấy 20 khách hàng tiếp theo theo thứ tự ID:
+Example retrieving the next 20 customers ordered by ID:
 
 ```java
 Iterable<Customer> customers = keyValues.findInRange(
@@ -149,25 +149,25 @@ Iterable<Customer> customers = keyValues.findInRange(
 );
 ```
 
-`findInRange` là cách gọi tiện lợi cho truy vấn chỉ cần phạm vi. Trong implementation `KeyValueTemplate`, phương thức này tạo một `KeyValueQuery`, thiết lập offset bằng `skip(offset)` và rows bằng `limit(rows)`, sau đó thực thi truy vấn. Nếu cần kết hợp criteria, sort và giới hạn, tạo `KeyValueQuery` rồi gọi `find(query, type)`.
+`findInRange` is a convenient call for range-only queries. In the `KeyValueTemplate` implementation, this method creates a `KeyValueQuery`, sets offset via `skip(offset)` and rows via `limit(rows)`, and executes the query. When you need to combine criteria, sorting, and limits, construct a `KeyValueQuery` and call `find(query, type)`.
 
-## 6. Tính offset cho phân trang
+## 6. Calculating Offset for Pagination
 
-Trong giao diện phân trang, người dùng thường chọn số trang và kích thước trang. Nếu số trang bắt đầu từ 0, công thức là:
+In paginated interfaces, users typically choose a page number and page size. If page numbers start at 0, the formula is:
 
 \[
 \text{offset} = \text{page} \times \text{pageSize}
 \]
 
-Ví dụ, page index bằng `3` (trang hiển thị thứ tư) với kích thước 10 có `offset = 30`. Nếu giao diện đánh số trang từ 1, công thức tương ứng là:
+For example, a page index of `3` (the fourth displayed page) with size 10 has `offset = 30`. If the UI numbers pages starting at 1, the corresponding formula is:
 
 \[
 \text{offset} = (\text{pageNumber} - 1) \times \text{pageSize}
 \]
 
-Hãy thống nhất quy ước đánh số trang ở API và giao diện. Một lỗi phổ biến là nhận `pageNumber` bắt đầu từ 1 nhưng dùng trực tiếp phép nhân của chỉ số bắt đầu từ 0, khiến trang đầu tiên bị bỏ qua.
+Keep page numbering conventions consistent between the API and UI. A common bug is receiving a 1-based `pageNumber` while directly applying the 0-based multiplication formula, causing the first page to be skipped.
 
-Ví dụ tính offset và gọi template:
+Example calculating offset and calling the template:
 
 ```java
 public Iterable<Customer> getPage(int pageNumber, int pageSize) {
@@ -189,20 +189,20 @@ public Iterable<Customer> getPage(int pageNumber, int pageSize) {
 }
 ```
 
-Ép `pageNumber` sang `long` trước khi nhân giúp tránh tràn số nguyên trong phép tính offset. Ở API nhận tham số từ client, cũng nên kiểm tra page size tối đa để tránh một request yêu cầu quá nhiều dữ liệu.
+Casting `pageNumber` to `long` before multiplying avoids integer overflow when computing the offset. In APIs accepting parameters from clients, also validate a maximum page size to prevent a single request from asking for too much data.
 
-## 7. Giá trị mặc định và giới hạn của tham số
+## 7. Default Values and Parameter Boundaries
 
-Theo Javadoc của `KeyValueQuery`:
+According to the Javadoc of `KeyValueQuery`:
 
-- `getOffset()` trả về giá trị âm nếu offset chưa được thiết lập. Giá trị offset âm có nghĩa không bỏ qua phần tử nào.
-- `getRows()` trả về giá trị âm nếu rows chưa được thiết lập. Giá trị rows âm có nghĩa lấy tất cả phần tử phù hợp.
-- `setOffset(offset)` dùng giá trị âm để biểu thị không áp dụng offset.
-- `setRows(rows)` dùng giá trị âm để biểu thị không giới hạn số phần tử.
+- `getOffset()` returns a negative value if offset has not been set. A negative offset means no elements are skipped.
+- `getRows()` returns a negative value if rows has not been set. A negative rows value means all matching elements are retrieved.
+- `setOffset(offset)` uses a negative value to indicate no offset is applied.
+- `setRows(rows)` uses a negative value to indicate no limit on the number of elements.
 
-Trong code ứng dụng, nên truyền offset không âm và rows dương đã được kiểm tra. Không nên dùng giá trị âm như cách phân trang thông thường, vì nó có nghĩa bỏ qua giới hạn và có thể khiến kết quả lớn hơn dự kiến.
+In application code, pass validated non-negative offsets and positive row counts. Do not use negative values for normal pagination, because they mean disabling the limit and can yield larger results than expected.
 
-Các kiểm tra đầu vào thường dùng:
+Common input checks:
 
 ```java
 if (offset < 0) {
@@ -213,17 +213,17 @@ if (rows <= 0) {
 }
 ```
 
-Javadoc mô tả giá trị âm là trạng thái không đặt giới hạn; không nên suy diễn rằng mọi adapter đều xử lý các giá trị bất thường khác như nhau. Hãy dùng giá trị hợp lệ theo hợp đồng của API và kiểm tra hành vi của adapter đang sử dụng.
+The Javadoc describes negative values as an unbounded state; do not assume every adapter handles other unusual values identically. Use valid values per the API contract and verify the behavior of the adapter in use.
 
-## 8. Kết hợp criteria, sort và giới hạn
+## 8. Combining Criteria, Sort, and Limits
 
-Một truy vấn thực tế thường kết hợp ba phần:
+A practical query often combines three parts:
 
-1. **Criteria:** xác định entity nào được chọn.
-2. **Sort:** xác định thứ tự các entity phù hợp.
-3. **Offset/rows:** chọn đoạn kết quả trong thứ tự đó.
+1. **Criteria:** determines which entities are selected.
+2. **Sort:** determines the order of matching entities.
+3. **Offset/rows:** selects a slice within that order.
 
-Ví dụ, lấy 25 đơn hàng có trạng thái `PAID`, mới nhất trước, với ID làm tiêu chí phụ:
+Example retrieving 25 orders with status `PAID`, newest first, with ID as a secondary criterion:
 
 ```java
 KeyValueQuery<String> query = new KeyValueQuery<>(
@@ -238,59 +238,59 @@ KeyValueQuery<String> query = new KeyValueQuery<>(
 Iterable<Order> orders = keyValues.find(query, Order.class);
 ```
 
-Query engine nhận criteria, sort, offset và rows để thực thi trên keyspace tương ứng. Khi tự viết adapter hoặc query engine, cần bảo đảm các thành phần này được áp dụng nhất quán. Nếu adapter bỏ qua offset hoặc rows, giới hạn do caller yêu cầu sẽ không được đáp ứng.
+The query engine receives the criteria, sort, offset, and rows to execute over the corresponding keyspace. When writing a custom adapter or query engine, ensure these components are applied consistently. If an adapter ignores offset or rows, the limits requested by the caller will not be honored.
 
-## 9. Chi phí và giới hạn của offset pagination
+## 9. Costs and Limitations of Offset Pagination
 
-Offset pagination đơn giản để triển khai, nhưng offset lớn có thể làm truy vấn tốn kém. Một query engine có thể cần duyệt hoặc sắp xếp nhiều phần tử trước khi bỏ qua các phần tử đầu tiên. Chi phí thực tế phụ thuộc cấu trúc lưu trữ, query engine, khả năng sort/index và cách adapter thực thi.
+Offset pagination is simple to implement, but large offsets can make queries expensive. A query engine may need to scan or sort many elements before skipping the leading items. Actual cost depends on storage structure, query engine, sorting/indexing capabilities, and how the adapter executes.
 
-Với Map adapter mặc định, dữ liệu nằm trong Map trong bộ nhớ và truy vấn/sắp xếp được xử lý bởi query engine. API trả về một đoạn kết quả không có nghĩa mọi bước xử lý bên dưới chỉ chạm đúng `rows` phần tử. Khi dữ liệu lớn, hãy đo thời gian thực thi và mức sử dụng bộ nhớ thay vì giả định offset/limit luôn có chi phí cố định.
+With the default Map adapter, data resides in an in-memory Map and querying/sorting is handled by the query engine. An API returning a slice does not mean the underlying processing touches only `rows` elements. When data grows large, measure execution time and memory usage instead of assuming offset/limit always has fixed cost.
 
-Nếu người dùng thường xuyên đi tới các trang rất sâu, cân nhắc cách duyệt theo cursor hoặc keyset khi backend và repository hỗ trợ. Cách này dùng giá trị của bản ghi cuối trang trước làm mốc cho truy vấn tiếp theo, thay vì bỏ qua một số lượng lớn phần tử. Không phải mọi adapter KeyValue đều cung cấp native cursor/keyset; hãy kiểm tra khả năng thực tế trước khi thiết kế.
+If users frequently jump to very deep pages, consider cursor- or keyset-based traversal when supported by the backend and repository. This approach uses the value of the last record from the previous page as a bookmark for the next query instead of skipping a large number of elements. Not every KeyValue adapter provides native cursor/keyset support; check actual capabilities before designing around it.
 
-## 10. Dữ liệu thay đổi giữa các lần lấy trang
+## 10. Data Changing Between Page Fetches
 
-Ngay cả khi đã sắp xếp, offset pagination vẫn có thể bị dịch chuyển nếu dữ liệu được thêm hoặc xóa giữa hai request. Ví dụ, client đọc trang đầu với `offset = 0`, sau đó một entity mới được chèn vào đầu thứ tự. Khi client đọc trang kế tiếp với `offset = 10`, một entity đã xuất hiện ở trang trước có thể bị lặp lại.
+Even when sorted, offset pagination can still shift if data is inserted or deleted between two requests. For example, a client reads the first page with `offset = 0`, and then a new entity is inserted at the start of the ordering. When the client reads the next page with `offset = 10`, an entity that appeared on the previous page may repeat.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Dùng sort ổn định, có tie-breaker duy nhất.
-- Nếu cần báo cáo nhất quán, xác định snapshot hoặc thời điểm chốt dữ liệu mà backend hỗ trợ.
-- Với luồng dữ liệu thay đổi liên tục, cân nhắc cursor/keyset pagination nếu adapter có thể biểu diễn điều kiện tiếp tục.
-- Tránh giả định nhiều request phân trang độc lập luôn đọc cùng một snapshot.
+- Use a deterministic sort with a unique tie-breaker.
+- If consistent reporting is required, identify a snapshot or point-in-time cutoff supported by the backend.
+- For continuously changing data streams, consider cursor/keyset pagination if the adapter can express continuation conditions.
+- Avoid assuming multiple independent pagination requests read the exact same snapshot.
 
-Map adapter không tự cung cấp snapshot transaction cho một chuỗi request phân trang. Nếu ứng dụng cần tính nhất quán mạnh hơn, yêu cầu đó phải được đáp ứng bởi backend hoặc một lớp điều phối dữ liệu riêng.
+The Map adapter does not automatically provide transactional snapshots across a sequence of pagination requests. If the application requires stronger consistency, that requirement must be met by the backend or a dedicated data-coordination layer.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Kết quả luôn bắt đầu từ phần tử đầu | Query chưa gọi `skip()` hoặc offset chưa được thiết lập | Kiểm tra `getOffset()` và giá trị truyền vào. |
-| Kết quả nhiều hơn mong đợi | `limit()`/`setRows()` chưa được áp dụng hoặc rows mang giá trị âm | Kiểm tra `getRows()` và bảo đảm rows dương. |
-| Trang kế tiếp bị trùng hoặc thiếu entity | Không sắp xếp ổn định hoặc dữ liệu thay đổi giữa các request | Thêm tie-breaker duy nhất và xem xét cursor/snapshot. |
-| Kết quả thay đổi thứ tự giữa các lần gọi | Dựa vào thứ tự tự nhiên của Map/backend | Truyền `Sort` tường minh. |
-| Property sort hoặc criteria không hoạt động | Query engine không truy cập được property hoặc adapter hỗ trợ khác | Kiểm tra getter/setter và khả năng của query engine. |
-| Trang sâu phản hồi chậm | Offset lớn cần duyệt/sắp xếp nhiều phần tử | Đo hiệu năng, cân nhắc keyset/cursor nếu backend hỗ trợ. |
-| Trang đầu tiên bị bỏ qua | Nhầm page number bắt đầu từ 1 với chỉ số bắt đầu từ 0 | Chuẩn hóa quy ước và công thức tính offset. |
+| Results always start from the first element | `skip()` was not called on the query or offset was not set | Check `getOffset()` and the passed value. |
+| More results than expected | `limit()`/`setRows()` was not applied or rows has a negative value | Check `getRows()` and ensure rows is positive. |
+| Next page has duplicates or missing entities | Unstable sorting or data changed between requests | Add a unique tie-breaker and consider cursors/snapshots. |
+| Result order changes across calls | Relying on Map/backend natural iteration order | Pass an explicit `Sort`. |
+| Property sort or criteria does not work | Query engine cannot access property or adapter supports it differently | Check getters/setters and query engine capabilities. |
+| Deep pages respond slowly | Large offset requires scanning/sorting many elements | Measure performance; consider keyset/cursor if backend supports it. |
+| First page is skipped | Confusing 1-based page numbers with 0-based indices | Standardize conventions and the offset calculation formula. |
 
-## 12. Checklist sử dụng `offset`, `rows`, `skip` và `limit`
+## 12. Checklist for Using `offset`, `rows`, `skip`, and `limit`
 
-- Dùng `offset` để bỏ qua số phần tử đã xác định.
-- Dùng `rows` để đặt giới hạn số entity tối đa được đọc.
-- Dùng `skip(offset)` và `limit(rows)` để thiết lập hai thuộc tính trên `KeyValueQuery`.
-- Dùng `findInRange(offset, rows, type)` khi chỉ cần lấy một đoạn theo kiểu.
-- Dùng `find(query, type)` khi cần kết hợp criteria, sort và giới hạn.
-- Sắp xếp theo thuộc tính ổn định và thêm ID làm tie-breaker.
-- Kiểm tra offset không âm, rows dương và page size tối đa.
-- Dùng kiểu `long` khi tính offset để tránh tràn số nguyên.
-- Đánh giá chi phí của offset lớn và hành vi khi dữ liệu thay đổi giữa các trang.
-- Kiểm tra adapter/query engine thực sự áp dụng sort, offset và rows như yêu cầu.
+- Use `offset` to skip a specified number of elements.
+- Use `rows` to cap the maximum number of entities read.
+- Use `skip(offset)` and `limit(rows)` to set both properties on `KeyValueQuery`.
+- Use `findInRange(offset, rows, type)` when you only need a slice by type.
+- Use `find(query, type)` when combining criteria, sorting, and limits.
+- Sort by a stable property and add ID as a tie-breaker.
+- Validate non-negative offset, positive rows, and maximum page size.
+- Use `long` when calculating offset to avoid integer overflow.
+- Evaluate the cost of large offsets and behavior when data changes between pages.
+- Verify that the adapter/query engine actually applies sort, offset, and rows as requested.
 
-`offset` và `rows` xác định đoạn kết quả; `skip()` và `limit()` là cách thiết lập chúng trên `KeyValueQuery`. `findInRange()` là lựa chọn ngắn gọn khi không cần criteria, còn `find(query, type)` hỗ trợ kết hợp lọc, sắp xếp và giới hạn. Khi dùng sort ổn định và kiểm tra chi phí theo adapter, ứng dụng có thể chia dữ liệu thành từng lô dễ kiểm soát hơn.
+`offset` and `rows` define the result slice; `skip()` and `limit()` set them on `KeyValueQuery`. `findInRange()` is a concise choice when criteria are unnecessary, while `find(query, type)` supports combining filtering, sorting, and limits. By using deterministic sorting and checking adapter costs, the application can partition data into manageable batches.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — `KeyValueQuery` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/query/KeyValueQuery.html)
 - [Spring Data KeyValue — `KeyValueTemplate` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueTemplate.html)
-- [Spring Data KeyValue — Template API, querying và sorting](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
+- [Spring Data KeyValue — Template API, querying and sorting](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 - [Spring Data KeyValue — `QueryEngine` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/QueryEngine.html)

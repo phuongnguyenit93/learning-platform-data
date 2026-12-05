@@ -1,20 +1,20 @@
-# Add, Modify, Delete và Modify DN trong LDAP
+# Add, Modify, Delete, and Modify DN in LDAP
 
-Trong **Spring Data LDAP**, ứng dụng Java quản lý các entry của dịch vụ thư mục thông qua repository và các API Spring LDAP như `LdapTemplate`. Khác với cơ sở dữ liệu quan hệ, LDAP tổ chức dữ liệu theo **Directory Information Tree (DIT)**, trong đó mỗi entry có **Distinguished Name (DN)** và bộ thuộc tính được schema xác định. Bốn thao tác quan trọng để thay đổi nội dung hoặc cấu trúc cây là **Add**, **Modify**, **Delete** và **Modify DN**.
+In **Spring Data LDAP**, a Java application manages directory service entries through repositories and Spring LDAP APIs such as `LdapTemplate`. Unlike relational databases, LDAP organizes data into a **Directory Information Tree (DIT)**, where each entry has a **Distinguished Name (DN)** and a set of attributes defined by a schema. The four key operations for altering content or tree structure are **Add**, **Modify**, **Delete**, and **Modify DN**.
 
-Bài học giải thích ý nghĩa của từng thao tác ở mức giao thức LDAP, điều kiện thành công, cách gọi bằng Spring LDAP và các lỗi dễ gặp. Mục tiêu là thao tác an toàn với entry đã ánh xạ sang Java, đồng thời hiểu rõ khi nào cần đổi thuộc tính và khi nào phải đổi DN.
+This lesson explains the meaning of each operation at the LDAP protocol level, its success conditions, how to invoke it with Spring LDAP, and common errors. The goal is to safely manipulate entries mapped to Java while knowing when to change attributes versus when to change the DN.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chỉ ra sự khác nhau giữa tạo entry mới, cập nhật thuộc tính, xóa entry và đổi tên/di chuyển entry.
-- Viết các lời gọi `LdapTemplate.bind`, `modifyAttributes`, `unbind` và `rename`.
-- Chọn đúng `ADD_ATTRIBUTE`, `REPLACE_ATTRIBUTE` và `REMOVE_ATTRIBUTE` trong JNDI.
-- Giải thích các điều kiện về DN cha, `objectClass`, schema, RDN, quyền truy cập và tính nguyên tử.
-- Liên hệ thao tác mức thấp với `LdapRepository`, ODM và xây dựng kiểm thử trên directory thử nghiệm.
+- Point out the differences between creating a new entry, updating attributes, deleting an entry, and renaming/moving an entry.
+- Write calls to `LdapTemplate.bind`, `modifyAttributes`, `unbind`, and `rename`.
+- Choose appropriately among `ADD_ATTRIBUTE`, `REPLACE_ATTRIBUTE`, and `REMOVE_ATTRIBUTE` in JNDI.
+- Explain requirements around parent DN, `objectClass`, schema, RDN, access permissions, and atomicity.
+- Relate low-level operations to `LdapRepository`, ODM, and build tests against a test directory.
 
-## 1. Đặt bốn thao tác vào mô hình DIT
+## 1. Placing the Four Operations in the DIT Model
 
-Xét một nhánh thư mục:
+Consider a directory branch:
 
 ```text
 dc=example,dc=org
@@ -26,40 +26,40 @@ dc=example,dc=org
     └── cn=backend
 ```
 
-Các nhãn phía trên là **RDN (Relative Distinguished Name)**. Chẳng hạn, DN đầy đủ của Lan là `uid=lan,ou=people,dc=example,dc=org`. Tài khoản hoặc API có thể tìm Lan bằng filter `(uid=lan)`, nhưng filter là **điều kiện truy vấn**, còn DN là **tên xác định một entry**. Các thao tác ghi thường nhắm tới DN, không chỉ tới `uid`.
+The labels above are **RDNs (Relative Distinguished Names)**. For instance, Lan's full DN is `uid=lan,ou=people,dc=example,dc=org`. An account or API can search for Lan with the filter `(uid=lan)`, but a filter is a **query condition**, whereas a DN is the **name identifying a specific entry**. Write operations typically target a DN, not just `uid`.
 
-| Thao tác LDAP | Mục đích | Trước → Sau | Có đổi DN? |
+| LDAP Operation | Purpose | Before → After | Changes DN? |
 | --- | --- | --- | --- |
-| **Add** | Tạo một entry chưa tồn tại | Thêm `uid=mai` dưới `ou=people` | Có DN mới |
-| **Modify** | Thay giá trị thuộc tính của entry hiện có | `mail: lan@old.example` → `mail: lan@example.org` | Thường **không** |
-| **Delete** | Xóa entry | Xóa entry lá `uid=mai` | DN đó không còn |
-| **Modify DN** | Đổi RDN hoặc chuyển entry/subtree sang parent khác | `uid=lan,ou=people,...` → `uid=lan,ou=staff,...` | **Có** |
+| **Add** | Create a non-existent entry | Add `uid=mai` under `ou=people` | Has a new DN |
+| **Modify** | Change attribute values of an existing entry | `mail: lan@old.example` → `mail: lan@example.org` | Usually **no** |
+| **Delete** | Delete an entry | Delete leaf entry `uid=mai` | That DN no longer exists |
+| **Modify DN** | Change the RDN or move an entry/subtree to another parent | `uid=lan,ou=people,...` → `uid=lan,ou=staff,...` | **Yes** |
 
-Một entry có thể có nhiều thuộc tính, chẳng hạn `uid`, `cn`, `sn`, `mail`, `objectClass`; schema quy định thuộc tính nào phải có (MUST), thuộc tính nào được phép (MAY) và kiểu giá trị. Việc API gọi đúng phương thức Java **không** có nghĩa server phải chấp nhận thay đổi: directory còn kiểm tra tên, schema, ràng buộc dữ liệu, ACL và trạng thái cây.
+An entry can have multiple attributes, such as `uid`, `cn`, `sn`, `mail`, `objectClass`; the schema dictates which attributes are mandatory (MUST), which are optional (MAY), and their value types. Calling the right Java API method does **not** guarantee the server must accept the change: the directory also checks naming, schema, data constraints, ACLs, and tree state.
 
-## 2. Đọc nhanh quy tắc chung trước khi ghi dữ liệu
+## 2. Quick General Rules Before Writing Data
 
-Trong ví dụ, `LdapContextSource` được giả định có base DN:
+In the examples, `LdapContextSource` is assumed to have base DN:
 
 ```text
 dc=example,dc=org
 ```
 
-Do đó `LdapTemplate` thường nhận **DN tương đối** như `uid=lan,ou=people`. Nếu context của ứng dụng có base khác hoặc rỗng, cách tạo DN truyền vào API cũng phải đổi tương ứng.
+Therefore `LdapTemplate` usually receives a **relative DN** such as `uid=lan,ou=people`. If the application's context has a different or empty base, how DNs are constructed and passed to the API must change accordingly.
 
-**Các điều kiện xuyên suốt:**
+**Cross-cutting conditions:**
 
-1. **Đúng DN:** mỗi thao tác làm việc với entry được xác định theo DN. Dựng DN bằng `LdapNameBuilder`, `LdapName` hoặc `Rdn`, thay vì nối chuỗi trực tiếp từ input.
-2. **Đúng schema:** entry phải có `objectClass` thích hợp và đáp ứng các yêu cầu MUST/MAY; thuộc tính RDN phải hợp lệ.
-3. **Đúng nhánh:** entry cha/naming context phải tồn tại, server phục vụ nhánh đó và cho phép các thao tác liên quan.
-4. **Đúng quyền:** tài khoản bind cần quyền tạo con, sửa thuộc tính, xóa entry hoặc đổi DN theo chính sách server; quyền đọc không đồng nghĩa quyền ghi.
-5. **Đúng kết nối:** ứng dụng phải bảo vệ thông tin đăng nhập và dữ liệu nhạy cảm qua TLS/LDAPS hợp lệ; không ghi secret vào log.
+1. **Correct DN:** each operation works on an entry identified by its DN. Build DNs using `LdapNameBuilder`, `LdapName`, or `Rdn` instead of concatenating raw strings from input.
+2. **Valid schema:** the entry must have appropriate `objectClass` values and satisfy MUST/MAY requirements; the RDN attribute must be valid.
+3. **Valid branch:** the parent entry/naming context must exist, and the server must serve that branch and permit the relevant operations.
+4. **Proper permissions:** the bind account needs permission to create children, modify attributes, delete entries, or rename DNs according to server policy; read permission does not imply write permission.
+5. **Secure connection:** the application must protect credentials and sensitive data via valid TLS/LDAPS; never write secrets to logs.
 
-## 3. Add: tạo entry mới
+## 3. Add: Creating a New Entry
 
-### 3.1. Ý nghĩa theo LDAP
+### 3.1. Meaning in LDAP
 
-**Add** yêu cầu server tạo một entry mới với **DN** và tập **attributes** ban đầu. Ví dụ, thêm Mai vào `ou=people`:
+**Add** asks the server to create a new entry with a **DN** and an initial set of **attributes**. For example, adding Mai to `ou=people`:
 
 ```ldif
 dn: uid=mai,ou=people,dc=example,dc=org
@@ -73,21 +73,21 @@ sn: Le
 mail: mai@example.org
 ```
 
-Với schema chuẩn `inetOrgPerson` kế thừa từ `person`, `cn` và `sn` là những thuộc tính bắt buộc. `uid` được dùng làm RDN trong ví dụ và cần phù hợp với naming rule/server. Entry `ou=people,dc=example,dc=org` phải tồn tại trước.
+With the standard `inetOrgPerson` schema inheriting from `person`, `cn` and `sn` are mandatory attributes. `uid` is used as the RDN in this example and must conform to naming rules/server settings. The entry `ou=people,dc=example,dc=org` must already exist.
 
-Server thường từ chối Add nếu:
+The server typically rejects Add if:
 
-- DN đã tồn tại, chẳng hạn `uid=mai,ou=people,...` đã có entry;
-- Parent không tồn tại hoặc nằm ngoài naming context mà server phục vụ;
-- Thiếu `objectClass`, `cn`, `sn` hoặc vi phạm schema/naming rule;
-- Principal không có quyền tạo entry dưới parent hoặc thêm các thuộc tính yêu cầu;
-- Giá trị chứa định dạng, số lượng hoặc ký tự không được schema chấp nhận.
+- The DN already exists, e.g., an entry already exists at `uid=mai,ou=people,...`;
+- The parent does not exist or lies outside the naming context served by the server;
+- `objectClass`, `cn`, `sn` is missing or violates schema/naming rules;
+- The principal lacks permission to create an entry under the parent or add the requested attributes;
+- Values have formats, multiplicity, or characters not accepted by the schema.
 
-LDAP Add **không giống** thao tác UPSERT mặc định: nếu entry đã tồn tại, thao tác tạo mới phải bị báo lỗi; ứng dụng cần quyết định rõ đó là cập nhật hay xung đột.
+LDAP Add is **not** a default UPSERT operation: if the entry already exists, creating a new one must fail with an error; the application must explicitly decide whether that is an update or a conflict.
 
-### 3.2. Tạo bằng `LdapTemplate.bind`
+### 3.2. Creating with `LdapTemplate.bind`
 
-Trong Spring LDAP, `bind` tương ứng với hành vi tạo entry. Ví dụ Java:
+In Spring LDAP, `bind` corresponds to the entry-creation action. Java example:
 
 ```java
 import javax.naming.Name;
@@ -127,13 +127,13 @@ public class PersonWriter {
 }
 ```
 
-`BasicAttributes(true)` dùng cách tra cứu **không phân biệt hoa/thường với tên thuộc tính** trong đối tượng `Attributes` của JNDI. Nó không thay thế matching rule của LDAP server đối với **giá trị**. Ví dụ định nghĩa `objectClass` đa trị qua `BasicAttribute` giúp server thấy đầy đủ schema class trong thao tác Add.
+`BasicAttributes(true)` uses **case-insensitive lookup for attribute names** inside the JNDI `Attributes` object. It does not replace the LDAP server's matching rules for **values**. Defining multi-valued `objectClass` via `BasicAttribute` lets the server see the complete schema classes during the Add operation.
 
-Đường dẫn `ou=people` được tính tương đối theo base DN cấu hình. `LdapNameBuilder` xử lý escape giá trị trong DN; tránh viết mã kiểu `"uid=" + userInput + ",ou=people"` vì RDN có ký tự đặc biệt phải tuân theo RFC 4514.
+The path `ou=people` is resolved relative to the configured base DN. `LdapNameBuilder` handles escaping values inside the DN; avoid code like `"uid=" + userInput + ",ou=people"` because RDNs with special characters must follow RFC 4514.
 
-### 3.3. Add với `DirContextAdapter` hoặc ODM
+### 3.3. Add with `DirContextAdapter` or ODM
 
-Spring LDAP còn có `DirContextAdapter` để xây dựng tập thuộc tính dễ đọc hơn:
+Spring LDAP also provides `DirContextAdapter` to construct attribute sets more readably:
 
 ```java
 import javax.naming.Name;
@@ -153,32 +153,32 @@ entry.setAttributeValue("mail", "mai@example.org");
 ldapTemplate.bind(dn, entry, null);
 ```
 
-Trong mô hình **Spring Data LDAP ODM**, nếu class Java được đánh dấu `@Entry`, field DN có `@Id` và các field thuộc tính được ánh xạ phù hợp, có thể gọi `ldapTemplate.create(person)` hoặc thao tác tạo thông qua repository. Cách tính DN phụ thuộc cấu hình `@Entry(base=...)`, field `@Id` và nếu sử dụng, các `@DnAttribute(index=...)`. Hãy kiểm tra DN cuối cùng trước khi ghi lên directory.
+In the **Spring Data LDAP ODM** model, if a Java class is annotated with `@Entry`, its DN field has `@Id`, and attribute fields are mapped properly, you can call `ldapTemplate.create(person)` or create via a repository. How the DN is computed depends on `@Entry(base=...)`, the `@Id` field, and, if used, `@DnAttribute(index=...)`. Verify the final DN before writing to the directory.
 
-## 4. Modify: thay đổi thuộc tính của entry hiện có
+## 4. Modify: Changing Attributes of an Existing Entry
 
-### 4.1. Phân biệt ba kiểu sửa thuộc tính
+### 4.1. Distinguishing Three Attribute Modification Types
 
-**Modify** làm việc với **một entry đã tồn tại**, được chọn bằng DN. Một `ModifyRequest` mang **danh sách các thay đổi theo thứ tự**; mỗi thay đổi chỉ rõ tên thuộc tính, loại thao tác và những giá trị liên quan.
+**Modify** operates on **an existing entry**, selected by DN. A `ModifyRequest` carries an **ordered list of modifications**; each modification specifies the attribute name, operation type, and relevant values.
 
-| Loại thay đổi LDAP | Hằng số JNDI | Ý nghĩa | Ví dụ |
+| LDAP Modification Type | JNDI Constant | Meaning | Example |
 | --- | --- | --- | --- |
-| **Add values** | `DirContext.ADD_ATTRIBUTE` | Thêm giá trị vào attribute hoặc tạo attribute nếu chưa tồn tại | Thêm một giá trị `mail` |
-| **Delete values/attribute** | `DirContext.REMOVE_ATTRIBUTE` | Bỏ các giá trị được chỉ định, hoặc toàn attribute nếu không có giá trị | Bỏ địa chỉ email cũ |
-| **Replace values** | `DirContext.REPLACE_ATTRIBUTE` | Thay toàn bộ tập giá trị; tập rỗng sẽ xóa attribute theo ngữ nghĩa LDAP | Đặt `mail` mới |
+| **Add values** | `DirContext.ADD_ATTRIBUTE` | Adds values to an attribute, or creates the attribute if it does not yet exist | Add a `mail` value |
+| **Delete values/attribute** | `DirContext.REMOVE_ATTRIBUTE` | Removes the specified values, or the entire attribute if no values are provided | Remove an old email address |
+| **Replace values** | `DirContext.REPLACE_ATTRIBUTE` | Replaces the entire set of values; an empty set deletes the attribute under LDAP semantics | Set a new `mail` |
 
-Ở đây cần phân biệt **Add entry** và **ADD_ATTRIBUTE**. Hai thao tác khác cấp độ:
+Here we must distinguish **Add entry** from **ADD_ATTRIBUTE**. The two operations are at different levels:
 
 ```text
-Add entry:     Tạo uid=mai,ou=people,...   (entry mới)
-ADD_ATTRIBUTE: Thêm mail=mai@work.example  (entry có sẵn)
+Add entry:     Create uid=mai,ou=people,...   (new entry)
+ADD_ATTRIBUTE: Add mail=mai@work.example      (existing entry)
 ```
 
-Với thuộc tính nhiều giá trị như `mail`, **Replace** thường ghi đè **toàn bộ tập giá trị**, chứ không chỉ thay một phần tử. Nếu muốn giữ email còn lại, cần xác định đầy đủ tập giá trị mới hoặc dùng Add/Remove phù hợp. Một số server không cho phép sửa những thuộc tính vận hành do server quản lý như `createTimestamp`, `modifyTimestamp`.
+For multi-valued attributes such as `mail`, **Replace** typically overwrites the **entire set of values**, rather than replacing just one element. If you want to keep remaining email addresses, specify the full new value set or use Add/Remove appropriately. Some servers disallow modifying server-managed operational attributes such as `createTimestamp` and `modifyTimestamp`.
 
-### 4.2. Modify bằng `ModificationItem[]`
+### 4.2. Modify Using `ModificationItem[]`
 
-Ví dụ thay email và thêm mô tả cho Lan trong **một LDAP Modify operation**:
+Example replacing the email and adding a description for Lan in **a single LDAP Modify operation**:
 
 ```java
 import javax.naming.Name;
@@ -206,11 +206,11 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(dn, changes);
 ```
 
-Nếu attribute `description` được schema cho phép nhưng chưa tồn tại, thao tác Replace có thể tạo nó. Nếu attribute không được phép theo `objectClass`, server báo lỗi schema. Phép Replace một giá trị yêu cầu kiểm tra thuộc tính có phải đa trị hay không, để tránh làm mất dữ liệu khác.
+If the `description` attribute is permitted by the schema but does not yet exist, the Replace operation can create it. If the attribute is not allowed by `objectClass`, the server reports a schema error. Replacing with a single value requires checking whether the attribute is multi-valued to avoid losing other data.
 
-### 4.3. Thêm và xóa *một giá trị* trong thuộc tính nhiều giá trị
+### 4.3. Adding and Removing *a Single Value* in a Multi-Valued Attribute
 
-Giả sử `mail` đã có hai giá trị, ta muốn thêm một email phụ:
+Suppose `mail` already has two values and you want to add a secondary email:
 
 ```java
 ModificationItem addSecondaryMail = new ModificationItem(
@@ -221,7 +221,7 @@ ldapTemplate.modifyAttributes(dn,
         new ModificationItem[] {addSecondaryMail});
 ```
 
-Xóa riêng một email:
+Removing a single specific email:
 
 ```java
 ModificationItem removeSecondaryMail = new ModificationItem(
@@ -232,7 +232,7 @@ ldapTemplate.modifyAttributes(dn,
         new ModificationItem[] {removeSecondaryMail});
 ```
 
-Xóa **toàn bộ** attribute tùy chọn `description`:
+Removing the **entire** optional `description` attribute:
 
 ```java
 ModificationItem removeDescription = new ModificationItem(
@@ -243,11 +243,11 @@ ldapTemplate.modifyAttributes(dn,
         new ModificationItem[] {removeDescription});
 ```
 
-Không được xóa `cn` hoặc `sn` nếu đây là giá trị bắt buộc duy nhất của `inetOrgPerson`, và không thể tùy ý xóa giá trị thuộc tính đang tạo nên RDN của entry. Phải tôn trọng quy tắc tên và schema của LDAP server.
+You cannot remove `cn` or `sn` if it is the sole mandatory value for `inetOrgPerson`, and you cannot arbitrarily delete an attribute value that forms the entry's RDN. You must respect the LDAP server's naming and schema rules.
 
-### 4.4. Modify qua `DirContextOperations`
+### 4.4. Modify via `DirContextOperations`
 
-Nếu cần sửa vài field của một entry có sẵn mà không muốn tự tính từng `ModificationItem`, Spring LDAP có `DirContextOperations`:
+When you need to edit several fields of an existing entry without manually computing each `ModificationItem`, Spring LDAP offers `DirContextOperations`:
 
 ```java
 import javax.naming.Name;
@@ -263,36 +263,36 @@ entry.setAttributeValue("description", "Backend engineer");
 ldapTemplate.modifyAttributes(entry);
 ```
 
-`lookupContext` đọc entry hiện tại và tạo adapter theo dõi thay đổi của thuộc tính. `modifyAttributes(entry)` gửi danh sách thay đổi đã tính được. Nếu hai client cùng đọc rồi cùng cập nhật, **lost update** vẫn có thể xảy ra: LDAP ODM không tự cung cấp transaction hoặc optimistic locking như cơ chế `@Version` trong một số ORM. Khi nghiệp vụ cần chống ghi đè đồng thời, kiểm tra khả năng hỗ trợ assertion control/versioning của directory và thiết kế quy tắc xử lý xung đột.
+`lookupContext` reads the current entry and creates an adapter that tracks attribute changes. `modifyAttributes(entry)` sends the computed list of changes. If two clients read and update concurrently, a **lost update** can still occur: LDAP ODM does not automatically provide transactions or optimistic locking like `@Version` in some ORMs. When business logic needs to prevent concurrent overwrites, check whether the directory supports assertion controls/versioning and design conflict-handling rules.
 
-### 4.5. Tính nguyên tử của một Modify
+### 4.5. Atomicity of a Single Modify
 
-**RFC 4511 yêu cầu toàn bộ danh sách thay đổi của cùng một ModifyRequest được xử lý theo thứ tự và nguyên tử**: nếu server trả lỗi, client có thể kỳ vọng không thay đổi nào trong danh sách được áp dụng; nếu thành công, tất cả đã được áp dụng. Đây là lợi thế của việc gửi hai hoặc ba `ModificationItem` trong **một** lời gọi `modifyAttributes`.
+**RFC 4511 requires the entire list of changes in a single ModifyRequest to be processed in order and atomically**: if the server returns an error, the client can expect no change in the list to have been applied; if it succeeds, all changes have been applied. This is the advantage of sending two or three `ModificationItem` entries in **one** `modifyAttributes` call.
 
-Điều đó **không** có nghĩa:
+This does **not** mean:
 
-- Hai lần gọi `modifyAttributes` độc lập tự động gộp thành một transaction.
-- Thao tác sửa entry A rồi entry B có rollback chung.
-- Nếu kết nối đứt trước khi nhận phản hồi, client biết chắc server đã hay chưa hoàn tất Modify.
+- Two independent `modifyAttributes` calls automatically combine into one transaction.
+- Modifying entry A and then entry B shares a rollback.
+- If the connection drops before receiving a response, the client knows for certain whether the server finished the Modify.
 
-Với lỗi mạng làm mất phản hồi, hãy **đọc lại entry** để xác định trạng thái trước khi quyết định retry.
+On network errors that lose the response, **re-read the entry** to determine its state before deciding to retry.
 
-## 5. Delete: xóa một entry
+## 5. Delete: Removing an Entry
 
-### 5.1. LDAP Delete chỉ xóa entry lá
+### 5.1. LDAP Delete Only Removes Leaf Entries
 
-**Delete** nhắm tới **DN của một entry đã tồn tại**. Theo RFC 4511, thao tác LDAP Delete thông thường chỉ được phép trên **leaf entry**, tức entry **không có con**.
+**Delete** targets the **DN of an existing entry**. Per RFC 4511, a standard LDAP Delete operation is only permitted on a **leaf entry**, i.e., an entry with **no children**.
 
 ```text
 dc=example,dc=org
-└── ou=people                  <- Có con: Delete thường bị từ chối
-    ├── uid=lan                <- Lá: có thể Delete nếu đủ quyền
-    └── uid=minh               <- Lá: có thể Delete nếu đủ quyền
+└── ou=people                  <- Has children: Delete is typically rejected
+    ├── uid=lan                <- Leaf: can be deleted with sufficient permissions
+    └── uid=minh               <- Leaf: can be deleted with sufficient permissions
 ```
 
-Xóa `ou=people` khi còn `uid=lan` và `uid=minh` thường trả về kết quả `notAllowedOnNonLeaf`. Muốn xóa toàn bộ cây con cần cơ chế xóa đệ quy ở phía ứng dụng hoặc extension chuyên biệt do server hỗ trợ; đây là thao tác có hậu quả lớn, phải tách khỏi đường xóa một entry thông thường.
+Deleting `ou=people` while `uid=lan` and `uid=minh` still exist usually returns `notAllowedOnNonLeaf`. Deleting an entire subtree requires an application-side recursive delete mechanism or a specialized server-supported extension; this is a high-impact operation and must be separated from standard single-entry deletion flows.
 
-### 5.2. Xóa bằng `LdapTemplate.unbind`
+### 5.2. Deleting with `LdapTemplate.unbind`
 
 ```java
 import javax.naming.Name;
@@ -305,60 +305,60 @@ Name dn = LdapNameBuilder.newInstance("ou=people")
 ldapTemplate.unbind(dn);
 ```
 
-`unbind` là tên API JNDI/Spring LDAP tương ứng với việc xóa entry. Nó **không phải** “đăng xuất” hay “LDAP bind lại” của tài khoản. Nếu DN không tồn tại, server sẽ trả lỗi phù hợp; nếu không có quyền xóa, server có thể trả `insufficientAccessRights` hoặc kết quả khác tùy ACL và chính sách tiết lộ thông tin của directory.
+`unbind` is the JNDI/Spring LDAP API name corresponding to deleting an entry. It is **not** "logging out" or "re-binding LDAP" for an account. If the DN does not exist, the server returns an appropriate error; if delete permission is missing, the server may return `insufficientAccessRights` or another result depending on ACLs and the directory's disclosure policy.
 
-Spring LDAP có API xóa đệ quy cho trường hợp đặc biệt (ví dụ overload `unbind(dn, true)` ở những phiên bản hỗ trợ). Không dùng làm mặc định trong tác vụ xóa người dùng vì dễ xóa cả entry con ngoài dự kiến. Một lần xóa lá cũng có thể làm tham chiếu trong các nhóm trở nên không hợp lệ nếu server không tự duy trì tham chiếu.
+Spring LDAP has a recursive delete API for special cases (for example, the `unbind(dn, true)` overload in versions that support it). Do not use it by default in user deletion tasks, as it can easily wipe out child entries unexpectedly. Deleting a leaf entry can also leave group references dangling if the server does not automatically maintain referential integrity.
 
-### 5.3. Các điều cần làm trước và sau Delete
+### 5.3. Checklist Before and After Delete
 
-Trước khi xóa entry, xác minh:
+Before deleting an entry, verify:
 
-- Đúng DN tuyệt đối hoặc DN tương đối theo `ContextSource`; tránh chọn nhầm entry có `uid` giống nhau ở OU khác.
-- Entity không còn con, hoặc có quy trình rõ ràng xử lý các entry con.
-- Quyền xóa phù hợp, cùng mọi chính sách khóa hoặc bảo vệ tài khoản.
-- Quan hệ tham chiếu từ nhóm (`member`/`uniqueMember`), thuộc tính `manager`, ACL và hệ thống ngoài có cần cập nhật.
-- Đã xác định đây là **xóa vĩnh viễn** hay chỉ cần vô hiệu hóa/ẩn tài khoản theo nghiệp vụ.
+- The exact absolute DN or relative DN matching `ContextSource`; avoid accidentally targeting an entry with the same `uid` in another OU.
+- The entry has no children, or a clear workflow exists to handle child entries.
+- Appropriate delete permissions, along with any account lock or protection policies.
+- Whether references from groups (`member`/`uniqueMember`), `manager` attributes, ACLs, and external systems need updating.
+- Whether this is a **permanent deletion** or whether business rules only require disabling/hiding the account.
 
-Sau khi Delete thành công, kiểm tra `lookup`/`findById` với DN cũ không còn trả về entry. Nếu ứng dụng có cache riêng hoặc dịch vụ khác giữ bản sao, cần chính sách đồng bộ hoặc invalidation phù hợp.
+After Delete succeeds, verify that `lookup`/`findById` with the old DN no longer returns the entry. If the application has its own cache or another service keeps a copy, an appropriate synchronization or invalidation policy is needed.
 
-## 6. Modify DN: đổi RDN hoặc di chuyển entry
+## 6. Modify DN: Renaming the RDN or Moving an Entry
 
-### 6.1. Modify DN khác Modify thường
+### 6.1. How Modify DN Differs from Regular Modify
 
-**Modify DN** thay đổi **tên phân biệt** của entry trong cây. Nó có thể:
+**Modify DN** changes the **distinguished name** of an entry in the tree. It can:
 
-1. Đổi **RDN** tại cùng parent.
-2. Chuyển entry sang **parent mới**, giữ nguyên RDN.
-3. Kết hợp đổi RDN và chuyển parent.
+1. Change the **RDN** under the same parent.
+2. Move the entry to a **new parent**, keeping the RDN.
+3. Combine changing the RDN and moving to a new parent.
 
-Ví dụ đổi RDN:
-
-```text
-Trước: uid=lan,ou=people,dc=example,dc=org
-Sau:   uid=lan.nguyen,ou=people,dc=example,dc=org
-```
-
-Ví dụ chuyển OU:
+Example changing the RDN:
 
 ```text
-Trước: uid=lan,ou=people,dc=example,dc=org
-Sau:   uid=lan,ou=staff,dc=example,dc=org
+Before: uid=lan,ou=people,dc=example,dc=org
+After:  uid=lan.nguyen,ou=people,dc=example,dc=org
 ```
 
-Thay giá trị của attribute `ou` trên entry người dùng **không** tự chuyển entry sang một parent khác. Vị trí trong DIT được biểu diễn bằng **DN**, do đó cần Modify DN để đổi nhánh.
+Example moving to another OU:
 
-### 6.2. Các trường của `ModifyDNRequest` theo RFC 4511
+```text
+Before: uid=lan,ou=people,dc=example,dc=org
+After:  uid=lan,ou=staff,dc=example,dc=org
+```
 
-| Trường | Ý nghĩa | Ví dụ |
+Changing the value of the `ou` attribute on a user entry does **not** automatically move the entry to another parent. Position in the DIT is represented by the **DN**, so Modify DN is required to switch branches.
+
+### 6.2. Fields of `ModifyDNRequest` per RFC 4511
+
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `entry` | DN hiện tại của entry | `uid=lan,ou=people,dc=example,dc=org` |
-| `newrdn` | RDN mới, kể cả khi chỉ chuyển parent và RDN không đổi | `uid=lan.nguyen` |
-| `deleteoldrdn` | Có xóa các giá trị thuộc tính của RDN cũ khỏi entry hay không | `TRUE` hoặc `FALSE` |
-| `newSuperior` (tùy chọn) | DN của parent mới nếu chuyển nhánh | `ou=staff,dc=example,dc=org` |
+| `entry` | Current DN of the entry | `uid=lan,ou=people,dc=example,dc=org` |
+| `newrdn` | New RDN, even when only moving parents and the RDN stays the same | `uid=lan.nguyen` |
+| `deleteoldrdn` | Whether to remove the old RDN attribute values from the entry | `TRUE` or `FALSE` |
+| `newSuperior` (optional) | DN of the new parent if moving branches | `ou=staff,dc=example,dc=org` |
 
-Với `deleteoldrdn=TRUE`, các giá trị của RDN cũ không còn cần cho RDN mới sẽ bị xóa khỏi attribute của entry (nếu schema cho phép). Với `FALSE`, chúng được giữ lại dưới dạng **giá trị thuộc tính thường**; điều này có thể gây bất ngờ khi đọc lại `uid` có nhiều giá trị. Khi dùng Spring LDAP `rename`, cần kiểm tra cấu hình và hành vi của JNDI provider/server đối với việc giữ hoặc xóa giá trị RDN cũ; API `LdapTemplate.rename(oldDn, newDn)` không phơi bày mọi trường của giao thức như tham số Java riêng biệt.
+With `deleteoldrdn=TRUE`, old RDN values no longer needed for the new RDN are removed from the entry's attributes (if schema permits). With `FALSE`, they are kept as **ordinary attribute values**; this can cause surprises when reading back a multi-valued `uid`. When using Spring LDAP `rename`, check the configuration and behavior of the JNDI provider/server regarding retaining or deleting old RDN values; the `LdapTemplate.rename(oldDn, newDn)` API does not expose every protocol field as separate Java parameters.
 
-### 6.3. Đổi DN bằng `LdapTemplate.rename`
+### 6.3. Changing a DN with `LdapTemplate.rename`
 
 ```java
 import javax.naming.Name;
@@ -375,13 +375,13 @@ Name newDn = LdapNameBuilder.newInstance("ou=staff")
 ldapTemplate.rename(oldDn, newDn);
 ```
 
-Ở ví dụ này, `ou=staff,dc=example,dc=org` phải tồn tại; tài khoản gọi API phải có quyền thích hợp với cả nơi đi và nơi đến. Nếu DN đích đã tồn tại, hoặc server không cho phép di chuyển giữa hai naming context, thao tác sẽ thất bại.
+In this example, `ou=staff,dc=example,dc=org` must exist; the account calling the API must have appropriate permissions for both source and destination. If the target DN already exists, or the server does not allow moving across two naming contexts, the operation will fail.
 
-**Không kỳ vọng di chuyển tự do giữa các LDAP server.** RFC 4511 không yêu cầu hỗ trợ mọi chuyển động entry/subtree giữa các DSA hay naming context. Nếu một entry có con, Modify DN có thể làm DN của cả subtree thay đổi theo, nhưng hỗ trợ cho phép di chuyển và các ràng buộc phụ thuộc server.
+**Do not expect unrestricted moves across LDAP servers.** RFC 4511 does not require supporting every entry/subtree move across DSAs or naming contexts. If an entry has children, Modify DN can cause the DNs of the entire subtree to change as well, though support for moves and constraints depend on the server.
 
-### 6.4. Các tham chiếu bằng DN sau khi đổi tên
+### 6.4. DN References After Renaming
 
-Giả sử nhóm backend có:
+Suppose the backend group contains:
 
 ```ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -390,38 +390,38 @@ cn: backend
 member: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Nếu Lan được chuyển sang `ou=staff`, giá trị `member` trong entry nhóm có thể **vẫn trỏ tới DN cũ**. Một số directory có overlay/plugin tự cập nhật tham chiếu; nhiều directory không có hoặc phải bật chức năng này. Ứng dụng cần xác minh trạng thái thực tế rồi cập nhật các tham chiếu bằng Modify khi cần.
+If Lan is moved to `ou=staff`, the `member` value in the group entry may **still point to the old DN**. Some directories have overlays/plugins that automatically update references; many directories do not, or require enabling the feature. The application needs to verify the actual state and update references with Modify when necessary.
 
-Các trường hợp liên quan khác gồm `manager`, thuộc tính nhóm `uniqueMember`, ứng dụng có cấu hình DN cố định, quyền truy cập dựa trên DN và cache danh tính ngoài LDAP. Tránh giả định rằng Modify DN tự cập nhật mọi quan hệ nghiệp vụ.
+Other related cases include `manager`, the group attribute `uniqueMember`, applications with hardcoded DNs, DN-based access permissions, and external identity caches. Avoid assuming that Modify DN automatically updates all business relationships.
 
-## 7. Phân biệt `bind`, `rebind`, `modifyAttributes` và `rename`
+## 7. Distinguishing `bind`, `rebind`, `modifyAttributes`, and `rename`
 
-Tên API Java có thể gây nhầm, nhất là `bind` khi tài liệu LDAP cũng dùng từ này cho **đăng nhập/xác thực**:
+Java API names can be confusing, especially `bind` when LDAP documentation also uses that word for **login/authentication**:
 
-| Spring LDAP API | Ý nghĩa khi quản lý dữ liệu | Nên dùng khi |
+| Spring LDAP API | Meaning When Managing Data | When to Use |
 | --- | --- | --- |
-| `LdapTemplate.bind(dn, ..., attrs)` | Tạo một entry | Add mới với DN chưa tồn tại |
-| `LdapTemplate.modifyAttributes(dn, items)` | Modify một entry bằng thay đổi thuộc tính | Update chính xác attribute/value |
-| `LdapTemplate.unbind(dn)` | Delete một entry | Xóa entry lá |
-| `LdapTemplate.rename(oldDn, newDn)` | Modify DN | Đổi RDN hoặc parent |
-| `LdapTemplate.rebind(dn, ..., attrs)` | Thay thế entry hiện có bằng thao tác kiểu unbind/bind | Chỉ dùng nếu thực sự muốn thay nguyên entry và đã hiểu tác động |
-| `LdapTemplate.create/update/delete(entity)` | Thao tác ODM với entity `@Entry` | Khi mô hình Java đã ánh xạ đầy đủ, kiểm soát DN và schema |
+| `LdapTemplate.bind(dn, ..., attrs)` | Create an entry | Add a new entry at a non-existent DN |
+| `LdapTemplate.modifyAttributes(dn, items)` | Modify an entry via attribute changes | Update specific attributes/values |
+| `LdapTemplate.unbind(dn)` | Delete an entry | Remove a leaf entry |
+| `LdapTemplate.rename(oldDn, newDn)` | Modify DN | Change RDN or parent |
+| `LdapTemplate.rebind(dn, ..., attrs)` | Replace an existing entry via an unbind/bind-like operation | Use only if you truly want to replace the entire entry and understand the impact |
+| `LdapTemplate.create/update/delete(entity)` | ODM operations with `@Entry` entities | When the Java model is fully mapped, with controlled DN and schema |
 
-**Phân biệt hai khái niệm “bind”:** LDAP protocol **Bind operation** dùng xác thực/thiết lập authentication state của phiên, còn phương thức JNDI/Spring `bind(dn, ..., attrs)` là API để **thêm entry**. Đọc chữ `bind` trong tên API phải dựa vào context, không thể kết luận nó luôn là đăng nhập.
+**Distinguishing the two meanings of "bind":** the LDAP protocol **Bind operation** authenticates/establishes the session's authentication state, whereas the JNDI/Spring method `bind(dn, ..., attrs)` is an API to **add an entry**. Interpreting the word `bind` in an API name must depend on context; you cannot assume it always means login.
 
-### 7.1. Vì sao `rebind` không phải Modify thông thường?
+### 7.1. Why `rebind` Is Not a Normal Modify
 
-`rebind` là cách thay entry khá thô: có thể loại bỏ các giá trị không được đưa vào object mới và không giữ được hành vi một `ModifyRequest` có danh sách thay đổi nguyên tử. Đặc biệt với entry có operational attributes, nhiều object class hoặc tham chiếu, thay toàn bộ entry có thể làm mất dữ liệu hoặc vi phạm schema. **Ưu tiên `modifyAttributes`** nếu mục tiêu là thay vài attribute.
+`rebind` is a fairly coarse way to replace an entry: it can drop values not included in the new object and does not preserve the behavior of a `ModifyRequest` with an atomic list of changes. Especially for entries with operational attributes, multiple object classes, or references, replacing the entire entry can lose data or violate schema. **Prefer `modifyAttributes`** when the goal is to change a few attributes.
 
-### 7.2. Thận trọng khi ODM tự tính lại DN
+### 7.2. Caution When ODM Recomputes the DN Automatically
 
-Spring LDAP ODM có các phương thức `create(Object)`, `update(Object)`, `delete(Object)`. Tài liệu API của `LdapTemplate.update(Object)` nêu rằng nếu DN được tính từ `@DnAttribute` khác DN đang lưu, cơ chế này có thể **unbind entry cũ rồi bind entry mới**. Đó không phải luôn là **một Modify DN operation nguyên tử** theo giao thức.
+Spring LDAP ODM provides `create(Object)`, `update(Object)`, and `delete(Object)`. The API documentation for `LdapTemplate.update(Object)` notes that if the DN computed from `@DnAttribute` differs from the stored DN, this mechanism may **unbind the old entry and bind the new entry**. That is not always an **atomic Modify DN operation** at the protocol level.
 
-Vì vậy, khi nghiệp vụ yêu cầu **đổi tên hoặc di chuyển entry**, hãy cân nhắc dùng `LdapTemplate.rename` một cách tường minh để server xử lý Modify DN, rồi đọc lại entry và cập nhật các tham chiếu liên quan. Không nên coi sửa `uid` trong object rồi gọi `save` là đủ để chứng minh một phép rename an toàn trong mọi phiên bản/framework.
+Therefore, when business requirements call for **renaming or moving an entry**, consider using `LdapTemplate.rename` explicitly so the server performs Modify DN, then re-read the entry and update related references. Do not assume modifying `uid` on an object and calling `save` guarantees a safe rename across all versions/frameworks.
 
-## 8. Ánh xạ với Spring Data LDAP repository
+## 8. Mapping with Spring Data LDAP Repositories
 
-Ở mức cao hơn, entity ODM có thể như sau:
+At a higher level, an ODM entity might look like this:
 
 ```java
 import javax.naming.Name;
@@ -451,7 +451,7 @@ public class Person {
     private String mail;
 
     public Person() {}
-    // Getter/setter tùy phong cách entity của ứng dụng.
+    // Getters/setters per the application's entity style.
 }
 ```
 
@@ -466,139 +466,139 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ```
 
-Các thao tác `save(entity)`, `findById(dn)` hoặc `deleteById(dn)` giúp lập trình viên làm việc ở mức object. Nhưng khi cần **phân biệt chính xác thao tác giao thức** và kiểm soát hậu quả của rename, Delete hay Modify giá trị đa trị, `LdapTemplate` vẫn là API trực tiếp, rõ ý nghĩa.
+Operations like `save(entity)`, `findById(dn)`, or `deleteById(dn)` let developers work at the object level. However, when you need to **distinguish exact protocol operations** and control the consequences of rename, Delete, or multi-valued attribute Modify, `LdapTemplate` remains the direct, explicit API.
 
-Khi gọi repository, phải hiểu:
+When calling a repository, understand that:
 
-- `@Id Name dn` đại diện **DN**, không chỉ chuỗi `uid`.
-- `@Entry(base=...)` xác định nhánh gốc của loại entity, không tự bảo đảm parent tồn tại.
-- `@Attribute` ánh xạ thuộc tính; server vẫn kiểm tra schema và ACL.
-- `@DnAttribute` có thể tham gia tính DN; thay nó có hậu quả lên định danh, không giống sửa `mail`.
-- Repository không tự tạo một transaction LDAP bao trùm nhiều entry khi ứng dụng gọi nhiều `save`.
+- `@Id Name dn` represents the **DN**, not just the `uid` string.
+- `@Entry(base=...)` specifies the root branch for the entity type; it does not automatically ensure the parent exists.
+- `@Attribute` maps attributes; the server still validates schema and ACLs.
+- `@DnAttribute` may participate in computing the DN; changing it affects identity, unlike editing `mail`.
+- Repositories do not automatically create an LDAP transaction spanning multiple entries when the application calls `save` multiple times.
 
-## 9. Tính nguyên tử, idempotency và xử lý lỗi
+## 9. Atomicity, Idempotency, and Error Handling
 
-### 9.1. Một thao tác khác chuỗi nhiều thao tác
+### 9.1. One Operation vs. a Sequence of Multiple Operations
 
-LDAP server trả một kết quả cho mỗi yêu cầu Add/Modify/Delete/Modify DN. Trong một **ModifyRequest**, mọi phần tử trong danh sách được thực hiện nguyên tử theo RFC 4511. Nhưng workflow:
+An LDAP server returns one result per Add/Modify/Delete/Modify DN request. Within a single **ModifyRequest**, all items in the list are executed atomically per RFC 4511. However, a workflow such as:
 
 ```text
-Add người dùng → Modify nhóm backend → Modify thuộc tính manager
+Add user → Modify backend group → Modify manager attribute
 ```
 
-gồm **ba yêu cầu độc lập**. Nếu yêu cầu thứ ba thất bại, hai yêu cầu đầu có thể đã thành công. Không được giả định một `@Transactional` thông thường của cơ sở dữ liệu sẽ rollback cả ba thao tác LDAP. Một số directory hỗ trợ extension giao dịch riêng, nhưng cần xác nhận cả server lẫn client thực sự hỗ trợ, cấu hình và sử dụng.
+consists of **three independent requests**. If the third request fails, the first two may already have succeeded. Never assume that a typical database `@Transactional` annotation will roll back all three LDAP operations. Some directories support dedicated transaction extensions, but you must confirm that both server and client actually support, configure, and use them.
 
-### 9.2. Retry sau lỗi mạng có thể tạo trạng thái khó đoán
+### 9.2. Retrying After a Network Error Can Produce Unpredictable State
 
-| Thao tác | Khi thử lại mù quáng | Cách tiếp cận an toàn hơn |
+| Operation | When Retrying Blindly | Safer Approach |
 | --- | --- | --- |
-| Add | Nếu lần đầu đã thành công, lần sau có thể báo `entryAlreadyExists` | Đọc DN đích, đối chiếu nội dung rồi quyết định |
-| Modify (ADD value) | Có thể thêm trùng giá trị và nhận `attributeOrValueExists` | Kiểm tra trạng thái hiện tại trước khi retry |
-| Modify (REPLACE) | Có thể ghi đè thay đổi hợp lệ mới hơn của client khác | Dùng kiểm soát đồng thời khi cần; đọc/đối chiếu |
-| Delete | Nếu lần đầu thành công, lần sau có thể báo `noSuchObject` | Xác minh DN đã vắng mặt và nghiệp vụ cho phép |
-| Modify DN | Nếu lần đầu thành công, DN cũ không còn và DN mới tồn tại | Kiểm tra cả DN cũ và DN mới, các tham chiếu liên quan |
+| Add | If the first attempt succeeded, the next may report `entryAlreadyExists` | Read the target DN, compare contents, then decide |
+| Modify (ADD value) | May add duplicate value and receive `attributeOrValueExists` | Check current state before retrying |
+| Modify (REPLACE) | May overwrite a newer valid change from another client | Use concurrency controls when needed; read/compare |
+| Delete | If the first attempt succeeded, the next may report `noSuchObject` | Verify the DN is absent and business rules allow |
+| Modify DN | If the first attempt succeeded, the old DN is gone and the new DN exists | Check both old and new DNs and related references |
 
-Nếu client mất kết nối **sau khi gửi yêu cầu nhưng trước khi nhận response**, client không thể chắc chắn server đã áp dụng thao tác hay chưa. Vì thế, retry phải dựa trên trạng thái directory và ý nghĩa nghiệp vụ, không chỉ dựa vào exception.
+If the client loses the connection **after sending a request but before receiving the response**, the client cannot be certain whether the server applied the operation. Therefore, retries must be based on directory state and business semantics, not solely on exceptions.
 
-### 9.3. Các mã lỗi thường gặp
+### 9.3. Common Error Codes
 
-| Mã lỗi LDAP / tên thường gặp | Ngữ cảnh | Hướng chẩn đoán |
+| LDAP Error Code / Common Name | Context | Diagnostic Direction |
 | --- | --- | --- |
-| `entryAlreadyExists (68)` | Add/Modify DN đến DN đã có | Kiểm tra DN đích và quy tắc duy nhất theo parent |
-| `noSuchObject (32)` | DN hoặc parent không tồn tại | Kiểm tra base DN, suffix và từng entry cha |
-| `objectClassViolation (65)` | Thiếu thuộc tính bắt buộc, class không phù hợp | Xem schema, `objectClass`, `cn`/`sn` |
-| `namingViolation (64)` | RDN hoặc vị trí entry không hợp lệ | Kiểm tra naming rule, parent và thuộc tính RDN |
-| `notAllowedOnNonLeaf (66)` | Delete một entry còn con | Liệt kê hậu duệ và chọn quy trình xóa phù hợp |
-| `insufficientAccessRights (50)` | Principal thiếu quyền ghi/đổi DN | Kiểm tra ACL và quyền trên source/destination |
-| `attributeOrValueExists (20)` | Thêm giá trị đã tồn tại | Đọc giá trị hiện tại trước khi thêm |
-| `noSuchAttribute (16)` | Gỡ giá trị/attribute không tồn tại | Kiểm tra entry đang có những attribute nào |
-| `constraintViolation (19)` | Vi phạm ràng buộc giá trị/schema/server | Kiểm tra tính đơn trị, syntax, policy |
-| `unwillingToPerform (53)` | Server từ chối do policy/trạng thái | Kiểm tra log, quyền, server capability |
+| `entryAlreadyExists (68)` | Add/Modify DN to an already-existing DN | Check target DN and uniqueness rules under parent |
+| `noSuchObject (32)` | DN or parent does not exist | Check base DN, suffix, and each parent entry |
+| `objectClassViolation (65)` | Missing required attribute, incompatible class | Inspect schema, `objectClass`, `cn`/`sn` |
+| `namingViolation (64)` | Invalid RDN or entry placement | Check naming rules, parent, and RDN attribute |
+| `notAllowedOnNonLeaf (66)` | Deleting an entry that still has children | List descendants and choose an appropriate deletion workflow |
+| `insufficientAccessRights (50)` | Principal lacks write/rename permission | Inspect ACLs and permissions on source/destination |
+| `attributeOrValueExists (20)` | Adding a value that already exists | Read current values before adding |
+| `noSuchAttribute (16)` | Removing a non-existent value/attribute | Check which attributes the entry currently has |
+| `constraintViolation (19)` | Violation of value/schema/server constraints | Check single-valuedness, syntax, policy |
+| `unwillingToPerform (53)` | Server refuses due to policy/state | Inspect logs, permissions, server capabilities |
 
-Spring LDAP thường chuyển lỗi JNDI/LDAP thành những ngoại lệ trong hierarchy `org.springframework.ldap`. Khi chẩn đoán, hãy ghi loại ngoại lệ, thao tác, DN mục tiêu và mã LDAP (nếu có), nhưng **không log mật khẩu hoặc giá trị nhạy cảm**.
+Spring LDAP typically translates JNDI/LDAP errors into exceptions in the `org.springframework.ldap` hierarchy. When diagnosing, log the exception type, operation, target DN, and LDAP code (if available), but **never log passwords or sensitive values**.
 
-## 10. Thực hành end-to-end trên directory thử nghiệm
+## 10. End-to-End Practice on a Test Directory
 
-Chuẩn bị một directory test, ví dụ OpenLDAP hoặc một máy chủ LDAP nhúng phù hợp với phiên bản dự án. Cấu hình `LdapContextSource` trỏ vào `dc=example,dc=org` qua LDAPS/TLS nếu cần, tạo trước hai entry cha `ou=people` và `ou=staff`. Dùng một **tài khoản thử nghiệm** có quyền giới hạn trong hai nhánh này. Không chạy ví dụ xóa hoặc di chuyển trên directory sản xuất.
+Prepare a test directory, such as OpenLDAP or an embedded LDAP server compatible with your project version. Configure `LdapContextSource` pointing to `dc=example,dc=org` over LDAPS/TLS if needed, and pre-create the two parent entries `ou=people` and `ou=staff`. Use a **test account** with permissions restricted to these two branches. Do not run delete or move examples against a production directory.
 
-### Bước 1: Add
+### Step 1: Add
 
-Tạo `uid=mai,ou=people` với đầy đủ `objectClass`, `uid`, `cn`, `sn`. Sau `bind`, thực hiện `lookup`/`findById` hoặc search tại base tương ứng để xác nhận:
+Create `uid=mai,ou=people` with complete `objectClass`, `uid`, `cn`, and `sn`. After `bind`, execute `lookup`/`findById` or search under the corresponding base to confirm:
 
 ```text
 uid=mai,ou=people,dc=example,dc=org
 ```
 
-### Bước 2: Modify
+### Step 2: Modify
 
-Dùng `REPLACE_ATTRIBUTE` thay `mail` thành `mai.new@example.org`, rồi kiểm tra đúng giá trị và không mất các attribute bắt buộc. Thêm hai `mail` nếu schema cho phép đa trị, sau đó xóa riêng một giá trị bằng `REMOVE_ATTRIBUTE`.
+Use `REPLACE_ATTRIBUTE` to change `mail` to `mai.new@example.org`, then verify the value is updated and no mandatory attributes were lost. Add two `mail` values if the schema allows multi-valued `mail`, then delete one specific value using `REMOVE_ATTRIBUTE`.
 
-### Bước 3: Modify DN
+### Step 3: Modify DN
 
-Di chuyển Mai từ `ou=people` sang `ou=staff`:
+Move Mai from `ou=people` to `ou=staff`:
 
 ```text
 oldDn = uid=mai,ou=people
 newDn = uid=mai,ou=staff
 ```
 
-Gọi `rename`, rồi xác minh **DN cũ không tìm được**, **DN mới tìm được** và các thuộc tính vẫn hợp lệ. Nếu entry có nhóm tham chiếu, kiểm tra cả DN trong `member`.
+Call `rename`, then verify **the old DN is not found**, **the new DN is found**, and attributes remain valid. If the entry is referenced by any group, check the DN in `member` as well.
 
-### Bước 4: Delete
+### Step 4: Delete
 
-Xóa `uid=mai,ou=staff` sau khi kiểm tra entry không có con. Xác minh DN mới không còn; `ou=staff` và `ou=people` vẫn tồn tại.
+Delete `uid=mai,ou=staff` after verifying the entry has no children. Verify the new DN is gone; `ou=staff` and `ou=people` still exist.
 
-### Bước 5: Thử các trường hợp lỗi có chủ đích
+### Step 5: Try Intentional Error Cases
 
-- Add cùng DN lần nữa để quan sát `entryAlreadyExists`.
-- Add vào parent không tồn tại để quan sát `noSuchObject`.
-- Bỏ `sn` khỏi entry `inetOrgPerson` mới để quan sát schema violation.
-- Delete một OU còn con để xác nhận server chặn thao tác xóa non-leaf.
-- Modify DN đến DN đã tồn tại hoặc parent không có quyền để kiểm tra báo lỗi.
-- Ngắt kết nối thử nghiệm đúng lúc gửi request, rồi đọc lại directory thay vì retry mù quáng.
+- Add the same DN again to observe `entryAlreadyExists`.
+- Add under a non-existent parent to observe `noSuchObject`.
+- Omit `sn` from a new `inetOrgPerson` entry to observe a schema violation.
+- Delete an OU that still has children to confirm the server blocks non-leaf deletion.
+- Modify DN to an already-existing DN or an unauthorized parent to verify error reporting.
+- Drop the test connection right as a request is sent, then re-read the directory instead of blindly retrying.
 
-Giới hạn thử nghiệm trong cây dữ liệu giả và phục hồi trạng thái sau mỗi case để những case sau không phụ thuộc vào kết quả case trước.
+Confine testing to the mock data tree and restore state after each case so subsequent cases do not depend on the outcome of earlier ones.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Lan đã tồn tại với `uid=lan,ou=people,...`. Muốn thay email thì chọn Add, Modify hay Modify DN?
+**Question 1.** Lan already exists at `uid=lan,ou=people,...`. To change her email, should you choose Add, Modify, or Modify DN?
 
-*Đáp án gợi ý:* **Modify**, vì DN giữ nguyên và chỉ đổi thuộc tính `mail`; dùng `REPLACE_ATTRIBUTE` nếu muốn thay tập giá trị hiện tại.
+*Suggested answer:* **Modify**, because the DN stays the same and only the `mail` attribute changes; use `REPLACE_ATTRIBUTE` if you want to replace the current set of values.
 
-**Câu 2.** Thêm email phụ cho Lan bằng `ADD_ATTRIBUTE` có giống Add một entry mới không?
+**Question 2.** Is adding a secondary email for Lan with `ADD_ATTRIBUTE` the same as adding a new entry?
 
-*Đáp án gợi ý:* Không. `ADD_ATTRIBUTE` thêm giá trị vào một **entry đã tồn tại**; Add tạo **entry mới** tại một DN chưa có.
+*Suggested answer:* No. `ADD_ATTRIBUTE` adds a value to an **existing entry**; Add creates a **new entry** at a non-existent DN.
 
-**Câu 3.** Xóa `ou=people` khi nó còn `uid=lan` và `uid=minh` sẽ xảy ra điều gì theo LDAP Delete thông thường?
+**Question 3.** What happens under standard LDAP Delete if you delete `ou=people` while it still contains `uid=lan` and `uid=minh`?
 
-*Đáp án gợi ý:* Bị từ chối vì parent là non-leaf; LDAP Delete theo RFC 4511 chỉ xóa entry lá.
+*Suggested answer:* It is rejected because the parent is a non-leaf entry; LDAP Delete per RFC 4511 deletes only leaf entries.
 
-**Câu 4.** Lan chuyển từ `ou=people` sang `ou=staff`. Có thể chỉ sửa attribute `ou` của Lan không?
+**Question 4.** Lan transfers from `ou=people` to `ou=staff`. Can you just modify Lan's `ou` attribute?
 
-*Đáp án gợi ý:* Không. Phải dùng **Modify DN** vì parent là thành phần của DN; phải bảo đảm parent đích tồn tại và quyền hợp lệ.
+*Suggested answer:* No. You must use **Modify DN** because the parent is part of the DN; you must ensure the target parent exists and permissions are valid.
 
-**Câu 5.** Một `ModifyRequest` có hai thay đổi: sửa `mail` và sửa `description`. Nếu phần thứ hai vi phạm schema, phần đầu có được ghi không?
+**Question 5.** A `ModifyRequest` contains two changes: updating `mail` and updating `description`. If the second part violates the schema, is the first part written?
 
-*Đáp án gợi ý:* Theo yêu cầu tính nguyên tử của RFC 4511, **không** thay đổi nào trong cùng request được áp dụng khi server trả lỗi.
+*Suggested answer:* Under RFC 4511's atomicity requirement, **no** changes in the same request are applied when the server returns an error.
 
-**Câu 6.** Gọi `ldapTemplate.update(entity)` sau khi thay `@DnAttribute` có luôn tương đương một LDAP Modify DN nguyên tử không?
+**Question 6.** Is calling `ldapTemplate.update(entity)` after changing `@DnAttribute` always equivalent to an atomic LDAP Modify DN?
 
-*Đáp án gợi ý:* Không. Đường cập nhật ODM có thể đi qua `unbind` rồi `bind` khi DN thay đổi. Với đổi tên hoặc chuyển nhánh, cần hiểu rõ API và cân nhắc gọi `rename` tường minh.
+*Suggested answer:* No. The ODM update path may go through `unbind` followed by `bind` when the DN changes. For renaming or moving branches, understand the API and consider calling `rename` explicitly.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Add** tạo entry mới tại DN chưa tồn tại; cần parent, `objectClass`, attribute bắt buộc và quyền phù hợp.
-- **Modify** thay **giá trị thuộc tính** của entry hiện có; `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE`/`REPLACE_ATTRIBUTE` khác nhau và toàn bộ danh sách thay đổi của **một** ModifyRequest là nguyên tử.
-- **Delete** xóa entry, thông thường chỉ cho phép **entry lá**; thao tác xóa cả subtree là trường hợp khác và cần kiểm soát riêng.
-- **Modify DN** thay tên hoặc vị trí entry trong DIT; có thể ảnh hưởng DN hậu duệ và tham chiếu từ nhóm/ứng dụng.
-- Spring LDAP cung cấp `bind`, `modifyAttributes`, `unbind`, `rename`; ODM/repository giúp làm việc với Java object nhưng **không thay thế** hiểu biết về giao thức.
-- Mọi thao tác ghi cần kiểm soát DN, schema, ACL, TLS, tính đồng thời và retry khi mất phản hồi.
+- **Add** creates a new entry at a non-existent DN; requires parent, `objectClass`, mandatory attributes, and appropriate permissions.
+- **Modify** changes **attribute values** of an existing entry; `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE`/`REPLACE_ATTRIBUTE` differ, and the entire list of modifications in **one** `ModifyRequest` is atomic.
+- **Delete** removes an entry, normally permitted only on **leaf entries**; deleting an entire subtree is a separate case requiring dedicated control.
+- **Modify DN** changes an entry's name or position in the DIT; it can affect descendant DNs and references from groups/applications.
+- Spring LDAP provides `bind`, `modifyAttributes`, `unbind`, and `rename`; ODM/repositories help work with Java objects, but **do not replace** understanding the protocol.
+- Every write operation requires controlling DN, schema, ACLs, TLS, concurrency, and retries when responses are lost.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511) (Add, Modify, Delete, Modify DN, result code).
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) (entry, schema, DIT và naming).
-- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514) (DN, RDN và escape).
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511) (Add, Modify, Delete, Modify DN, result codes).
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) (entries, schema, DIT, and naming).
+- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514) (DN, RDN, and escaping).
 - [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) (`bind`, `modifyAttributes`, `unbind`, `rename`, `create/update/delete`).
 - [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html).
 - [Spring LDAP — Simplifying Attribute Access with DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html).

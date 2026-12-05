@@ -1,49 +1,49 @@
-# Thu hồi quyền, rà soát quyền rộng và kiểm thử lỗi 403
+# Revoking Permissions, Auditing Broad Grants, and Testing 403 Errors
 
-Trong chương **Phân quyền RBAC** của module **SPRING_CLOUD_KUBERNETES**, việc cấp quyền chỉ là một nửa công việc. Khi ứng dụng bỏ một tính năng, thay cách nạp cấu hình hoặc kết thúc giai đoạn thử nghiệm, cần thu hồi quyền không còn dùng và chứng minh rằng quyền đó đã bị từ chối.
+In the **RBAC Authorization** chapter of the **SPRING_CLOUD_KUBERNETES** module, granting permissions is only half the job. When an application drops a feature, switches how it loads configuration, or finishes a pilot phase, unused permissions must be revoked and proven to be denied.
 
-Bài học xây dựng một quy trình gồm ba phần: xác định mọi đường cấp quyền liên quan, thu hẹp chúng theo nhu cầu thực tế, rồi kiểm tra cả chức năng được giữ lại và request phải nhận lỗi `403 Forbidden`. Ví dụ xuyên suốt là ứng dụng orders chỉ cần đọc một ConfigMap theo tên; quyền đọc rộng ConfigMap và Secret trước đây phải được gỡ bỏ.
+This lesson builds a three-part workflow: identify all relevant permission grant paths, narrow them to actual needs, then verify both retained functionality and that revoked requests receive `403 Forbidden`. The running example is the orders application that needs to read only a single ConfigMap by name; previously broad ConfigMap and Secret read permissions must be removed.
 
-Các lệnh thay đổi RBAC trong bài dành cho môi trường lab và danh tính quản lý lab. Chúng không phải các lệnh ứng dụng nghiệp vụ cần được phép thực hiện.
+The RBAC-modifying commands in this lesson are intended for a lab environment and a lab management identity. They are not commands the business application itself should be permitted to run.
 
-## 1. Xác định kết quả cần đạt trước khi thu hồi
+## 1. Define the Target Outcome Before Revoking
 
-Một yêu cầu như “bỏ quyền rộng của orders” chưa đủ cụ thể để kiểm chứng. Hãy chuyển nó thành ma trận hành vi:
+A request like "remove orders' broad permissions" is not concrete enough to verify. Turn it into a behavior matrix:
 
-| Request của ứng dụng orders | Trạng thái cuối mong muốn |
+| Request by the Orders Application | Desired Final State |
 | --- | --- |
-| Get ConfigMap `orders-service` trong namespace ứng dụng | Được phép |
-| Get ConfigMap không thuộc orders | Bị từ chối |
-| List hoặc watch toàn bộ ConfigMap trong namespace | Bị từ chối nếu ứng dụng không cần quan sát |
-| Get, list, watch Secret bằng Kubernetes API | Bị từ chối nếu ứng dụng không dùng đường này |
-| Ghi ConfigMap, sửa Deployment, quản lý RBAC | Bị từ chối |
-| Đọc cùng loại resource trong namespace khác | Bị từ chối nếu không có nhu cầu rõ ràng |
+| Get ConfigMap `orders-service` in the application namespace | Allowed |
+| Get a ConfigMap not belonging to orders | Denied |
+| List or watch all ConfigMaps in the namespace | Denied if the app does not need watching |
+| Get, list, or watch Secrets via the Kubernetes API | Denied if the app does not use this path |
+| Write ConfigMaps, modify Deployments, manage RBAC | Denied |
+| Read the same resource type in another namespace | Denied unless clearly required |
 
-Đối với một Configuration Watcher, ma trận sẽ khác: quyền list/watch nguồn theo dõi có thể vẫn cần giữ. Thu hồi quyền phải đi cùng lựa chọn tính năng đang triển khai, thay vì áp cùng một tập rule cho mọi tiến trình Spring.
+For a Configuration Watcher, the matrix differs: `list/watch` permissions on watched sources may still need to be kept. Revoking permissions must follow deployed feature choices rather than applying one rule set to every Spring process.
 
-### Role hẹp không phủ định Role rộng
+### A Narrow Role Does Not Override a Broad Role
 
-Kubernetes RBAC cộng quyền từ các rule áp dụng cho danh tính; không có rule deny để một Role hẹp phủ định quyền được cấp ở nơi khác. Vì vậy, tạo thêm Role chỉ cho get một ConfigMap không làm mất quyền đọc Secret từ binding cũ. Xem [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Kubernetes RBAC adds permissions from rules applying to an identity; there is no `deny` rule for a narrow Role to negate permissions granted elsewhere. Therefore, creating an extra Role that only gets one ConfigMap does not remove Secret read permissions from an old binding. See [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Có thể hình dung:
+You can picture it as:
 
 ```mermaid
 flowchart LR
-    A["ServiceAccount orders-app"] --> B["Binding cấu hình riêng"]
-    A --> C["Binding cũ cấp đọc rộng"]
-    A --> D["Binding cấp cho nhóm ServiceAccount"]
-    B --> E["Tập quyền thực tế"]
+    A["ServiceAccount orders-app"] --> B["Dedicated config binding"]
+    A --> C["Legacy broad read binding"]
+    A --> D["Binding granted to ServiceAccount group"]
+    B --> E["Effective permission set"]
     C --> E
     D --> E
 ```
 
-Thu hồi một đường cấp quyền chỉ đạt mục tiêu nếu không còn đường khác cấp cùng quyền đó.
+Revoking one grant path achieves the goal only if no other path grants that same permission.
 
-## 2. Xác định danh tính thật và các binding liên quan
+## 2. Identify the Real Identity and Related Bindings
 
-### 2.1. Bắt đầu từ Pod đang chạy
+### 2.1. Start from Running Pods
 
-Kiểm tra cả template của Deployment và Pod hiện tại:
+Check both the Deployment template and current Pods:
 
 ```powershell
 kubectl -n shop-prod get deployment orders-service -o jsonpath="{.spec.template.spec.serviceAccountName}"
@@ -51,20 +51,20 @@ kubectl -n shop-prod get deployment orders-service -o jsonpath="{.spec.template.
 kubectl -n shop-prod get pods -l app=orders-service -o custom-columns=NAME:.metadata.name,SERVICEACCOUNT:.spec.serviceAccountName
 ```
 
-Deployment đã đổi tài khoản chưa có nghĩa mọi Pod cũ đã được thay thế. Nếu không khai báo tài khoản riêng, Pod được gán ServiceAccount `default` của namespace. Cách gắn tài khoản được mô tả trong [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+The Deployment having a changed account does not mean every old Pod has been replaced. If no dedicated account is declared, Pods are assigned the namespace's `default` ServiceAccount. Account assignment is described in [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-Ví dụ danh tính cần rà soát:
+Example identity to audit:
 
 ```text
 ServiceAccount: shop-prod/orders-app
 Username: system:serviceaccount:shop-prod:orders-app
 ```
 
-Cũng cần kiểm tra client có dùng credential bên ngoài thay cho token trong Pod không. Một thử nghiệm với ServiceAccount đúng không đại diện cho tiến trình thực tế đang dùng kubeconfig của người vận hành.
+Also verify whether the client uses external credentials instead of the Pod's token. A test under the right ServiceAccount does not represent an actual process using an operator's kubeconfig.
 
-### 2.2. Đừng bỏ sót quyền cấp qua nhóm
+### 2.2. Do Not Miss Group-Granted Permissions
 
-ServiceAccount được nhận diện bằng username và các nhóm tương ứng. Những chủ thể cần xem xét gồm:
+A ServiceAccount is identified by its username and corresponding groups. Subjects to examine include:
 
 ```text
 ServiceAccount shop-prod/orders-app
@@ -74,20 +74,20 @@ Group system:serviceaccounts:shop-prod
 Group system:authenticated
 ```
 
-Hai nhóm ServiceAccount và quy tắc username được mô tả tại [Authenticating](https://kubernetes.io/docs/reference/access-authn-authz/authentication/). Một binding cấp cho nhóm có thể tiếp tục cấp quyền dù binding trực tiếp đến ServiceAccount đã bị xóa.
+Both ServiceAccount groups and username conventions are described in [Authenticating](https://kubernetes.io/docs/reference/access-authn-authz/authentication/). A binding granted to a group can keep granting permissions even after the direct binding to the ServiceAccount is deleted.
 
-### 2.3. Liệt kê binding ở phạm vi đủ rộng
+### 2.3. List Bindings Across a Sufficiently Broad Scope
 
-Người rà soát có quyền đọc RBAC có thể bắt đầu bằng:
+An auditor with RBAC read permissions can start with:
 
 ```powershell
 kubectl get rolebindings -A -o wide
 kubectl get clusterrolebindings -o wide
 ```
 
-RoleBinding nằm ở namespace đích được cấp quyền, không nhất thiết cùng namespace với ServiceAccount. ClusterRoleBinding áp dụng ở phạm vi cluster theo ClusterRole được tham chiếu. Xem cấu trúc [RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/) và [ClusterRoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-binding-v1/).
+A RoleBinding resides in the target namespace where permissions are granted, not necessarily the same namespace as the ServiceAccount. A ClusterRoleBinding applies cluster-wide per the referenced ClusterRole. See the structure of [RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/) and [ClusterRoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-binding-v1/).
 
-Đoạn PowerShell sau lọc các binding liên quan đến một ServiceAccount cùng các nhóm thông thường của nó:
+The following PowerShell snippet filters bindings associated with a ServiceAccount and its typical groups:
 
 ```powershell
 $saNamespace = "shop-prod"
@@ -100,11 +100,11 @@ $saGroups = @(
 )
 
 $roleBindingsJson = kubectl get rolebindings -A -o json
-if ($LASTEXITCODE -ne 0) { throw "Không đọc đủ RoleBinding." }
+if ($LASTEXITCODE -ne 0) { throw "Failed to read all RoleBindings." }
 $roleBindings = ($roleBindingsJson | ConvertFrom-Json).items
 
 $clusterBindingsJson = kubectl get clusterrolebindings -o json
-if ($LASTEXITCODE -ne 0) { throw "Không đọc đủ ClusterRoleBinding." }
+if ($LASTEXITCODE -ne 0) { throw "Failed to read all ClusterRoleBindings." }
 $clusterBindings = ($clusterBindingsJson | ConvertFrom-Json).items
 
 $matchedBindings = foreach ($binding in @($roleBindings) + @($clusterBindings)) {
@@ -145,86 +145,86 @@ $matchedBindings = foreach ($binding in @($roleBindings) + @($clusterBindings)) 
 $matchedBindings | Format-Table -AutoSize
 ```
 
-Đây là công cụ tìm đường tham chiếu, chưa phải bộ máy tính toàn bộ quyền hiệu lực. Cần đọc các Role/ClusterRole được tìm thấy và kiểm tra quyền thực tế. Nếu lệnh inventory bị Forbidden, phải ghi nhận phạm vi chưa kiểm tra được; không xem danh sách thiếu là bằng chứng “không còn binding”.
+This is a reference-discovery helper, not an engine computing all effective permissions. Inspect every discovered Role/ClusterRole and test actual permissions. If the inventory command gets Forbidden, record the unaudited scope; never treat an incomplete list as proof that "no bindings remain."
 
-Với từng kết quả, đọc đối tượng được tham chiếu:
+For each match, inspect the referenced object:
 
 ```powershell
 kubectl -n shop-prod get role orders-config-reader -o yaml
 kubectl get clusterrole shared-application-reader -o yaml
 ```
 
-Thay tên và namespace theo kết quả thật; không suy quyền chỉ từ tên như `reader`, `view` hay `application`.
+Substitute names and namespaces from actual output; never infer permissions solely from names like `reader`, `view`, or `application`.
 
-## 3. Nhận diện quyền rộng và nguồn tạo ra chúng
+## 3. Identify Broad Permissions and Their Source
 
-Rà soát theo nhu cầu nghiệp vụ, đồng thời chú ý các dấu hiệu sau:
+Audit against business requirements while watching for these signs:
 
-| Dấu hiệu | Điều cần xác minh |
+| Sign | What to Verify |
 | --- | --- |
-| `verbs: ["*"]` hoặc `resources: ["*"]` | Có đang cấp cả thao tác/resource không được ứng dụng sử dụng? |
-| ClusterRoleBinding cho ứng dụng một namespace | Có thật sự cần phạm vi cluster? |
-| Get/list/watch Secret không có nhu cầu rõ | Dữ liệu Secret có đang được mở rộng ngoài ý định? |
-| Quyền tạo Pod hoặc workload | Có khả năng chạy tiến trình với dữ liệu hay danh tính mạnh hơn? |
-| `pods/exec`, cấp token, `impersonate`, `bind`, `escalate` | Vì sao ứng dụng runtime cần những khả năng này? |
-| Binding đến `default` hoặc nhóm ServiceAccount rộng | Có bao nhiêu workload đang hưởng cùng quyền? |
-| Rule ghi cấu hình của ứng dụng chỉ cần đọc | Có thể loại bỏ create/update/patch/delete không? |
+| `verbs: ["*"]` or `resources: ["*"]` | Are unused verbs/resources being granted to the app? |
+| ClusterRoleBinding for a single-namespace app | Is cluster scope genuinely needed? |
+| Get/list/watch Secrets with no clear need | Is Secret data being exposed unintentionally? |
+| Permission to create Pods or workloads | Can it run processes with stronger data or identities? |
+| `pods/exec`, token creation, `impersonate`, `bind`, `escalate` | Why would a runtime application need these capabilities? |
+| Binding to `default` or a broad ServiceAccount group | How many workloads inherit those same permissions? |
+| Config write rules on a read-only application | Can `create/update/patch/delete` be removed? |
 
-Quyền list/watch Secret cũng có thể trả về nội dung. Quyền tạo workload còn có tác động gián tiếp qua resource được mount hoặc ServiceAccount được sử dụng. Các rủi ro này được giải thích trong [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Secret `list/watch` permissions can also return contents. Workload creation rights also carry indirect impact through mounted resources or selected ServiceAccounts. These risks are explained in [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-### Kiểm tra ClusterRole tổng hợp
+### Inspect Aggregated ClusterRoles
 
-Nếu ClusterRole có `aggregationRule`, các rule hiệu lực được tổng hợp từ những ClusterRole phù hợp selector. Khi rà soát, phải xem cả nguồn tổng hợp; sửa trực tiếp phần rule được controller quản lý có thể không tạo kết quả bền vững.
+If a ClusterRole has `aggregationRule`, effective rules are aggregated from ClusterRoles matching the selector. When auditing, check the aggregation sources too; editing controller-managed rules directly may not persist.
 
-Cấu trúc `aggregationRule` được mô tả tại [ClusterRole API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-v1/). Đây là lý do cần đọc đối tượng đang chạy thay vì chỉ xem một đoạn YAML được truyền trong tài liệu triển khai.
+`aggregationRule` structure is described in [ClusterRole API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-v1/). This is why you must inspect the live running objects rather than reading only a YAML snippet handed down in deployment docs.
 
-### Tìm bên quản lý desired state
+### Locate the Desired-State Owner
 
-Trước khi chỉnh quyền, xác định manifest, Helm release, operator hoặc quy trình GitOps nào tạo binding. Nếu controller vẫn khai báo binding rộng là trạng thái mong muốn, thao tác xóa trực tiếp có thể bị hoàn tác.
+Before modifying permissions, identify which manifest, Helm release, operator, or GitOps workflow creates the binding. If a controller still declares the broad binding as desired state, direct deletion can be reverted.
 
-Các role mặc định của Kubernetes còn có cơ chế tự đối soát riêng. Không sửa hàng loạt đối tượng `system:` để thu hẹp quyền ứng dụng; xem phần default roles và auto-reconciliation trong [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Kubernetes default roles also have their own reconciliation mechanism. Do not bulk-edit `system:` objects to narrow application permissions; see default roles and auto-reconciliation in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Với workload nghiệp vụ, thường nên thay binding do nhóm ứng dụng sở hữu và cập nhật nguồn triển khai tương ứng.
+For business workloads, you should normally replace bindings owned by the application team and update the corresponding deployment source.
 
-## 4. Lập kế hoạch thu hồi có thể kiểm chứng
+## 4. Build a Verifiable Revocation Plan
 
-Một kế hoạch thông thường có thể theo thứ tự:
+A typical plan can proceed in order:
 
-1. Ghi nhận danh tính, tính năng đang bật và các request cần giữ.
-2. Chụp kết quả quyền hiện tại và các binding cấp quyền.
-3. Tạo hoặc xác nhận Role/RoleBinding hẹp đáp ứng chức năng cần giữ.
-4. Gỡ đúng binding rộng hoặc đúng subject không còn được hưởng quyền.
-5. Kiểm tra lại cả request được phép lẫn request bị từ chối.
-6. Kiểm tra workload khi khởi động mới, refresh hoặc mở lại watch.
-7. Cập nhật desired state và lưu bằng chứng sau thay đổi.
+1. Record the identity, enabled features, and requests to retain.
+2. Snapshot current permission results and granting bindings.
+3. Create or confirm the narrow Role/RoleBinding serving retained functionality.
+4. Remove the exact broad binding or subject that should no longer hold permissions.
+5. Re-verify both allowed requests and denied requests.
+6. Test the workload on fresh startup, refresh, or watch reconnection.
+7. Update desired state and save post-change evidence.
 
-Ví dụ thông tin thay đổi:
+Example change record:
 
 ```text
 Workload: orders-service
-Danh tính: shop-prod/orders-app
-Giữ: get ConfigMap orders-service trong shop-prod
-Bỏ: đọc ConfigMap khác, đọc Secret qua API, watch cấu hình
-Nguồn quyền cần gỡ: RoleBinding orders-legacy-read
-Ảnh hưởng dự kiến: không có discovery hoặc watcher trong tiến trình này
-Kiểm chứng: request cấu hình chính thành công; request bị thu hồi nhận Forbidden
+Identity: shop-prod/orders-app
+Keep: get ConfigMap orders-service in shop-prod
+Remove: reading other ConfigMaps, reading Secrets via API, watching config
+Grant source to remove: RoleBinding orders-legacy-read
+Expected impact: no discovery or watcher in this process
+Verification: primary config request succeeds; revoked requests receive Forbidden
 ```
 
-Nếu Role rộng đang được dùng chung, sửa Role đó sẽ tác động mọi chủ thể đang được bind. Với một workload cụ thể, có thể cần tách danh tính hoặc tách binding trước.
+If the broad Role is shared, editing that Role affects all bound subjects. For a single workload, you may need to separate the identity or binding first.
 
-`roleRef` của một RoleBinding là trường bất biến. Thay vì cố patch nó sang Role khác, có thể tạo binding mới trỏ đến Role hẹp rồi xóa binding cũ sau khi kiểm chứng. Giới hạn trường này được mô tả trong [RoleBinding API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/).
+A RoleBinding's `roleRef` is immutable. Instead of trying to patch it to another Role, create a new binding pointing to the narrow Role and then delete the old binding after verification. This field restriction is described in [RoleBinding API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/).
 
-Thứ tự “cấp hẹp trước, bỏ rộng sau” phù hợp với việc thu hẹp quyền thông thường. Khi xử lý một danh tính đang bị lạm dụng, ưu tiên ngăn truy cập theo quy trình sự cố; không mặc định giữ quyền rộng chỉ để tránh gián đoạn.
+The "grant narrow first, remove broad second" order fits routine permission tightening. When handling a compromised identity, prioritize cutting access per incident procedures; do not leave broad permissions active by default just to avoid disruption.
 
-## 5. Lab: giữ quyền cấu hình riêng và thu hồi quyền đọc rộng
+## 5. Lab: Keep Dedicated Config Permissions and Revoke Broad Reads
 
-### 5.1. Mô hình và điều kiện
+### 5.1. Model and Prerequisites
 
-Lab dùng namespace `rbac-revoke-lab` đã tồn tại, ServiceAccount `orders-app`, hai ConfigMap và một Secret giả. Không dùng dữ liệu sản xuất cho Secret của lab.
+The lab uses an existing `rbac-revoke-lab` namespace, ServiceAccount `orders-app`, two ConfigMaps, and one dummy Secret. Do not use production data for the lab Secret.
 
-Một binding hẹp giữ quyền get `orders-service`. Binding `orders-legacy-read` mô phỏng quyền cũ cho đọc rộng ConfigMap và Secret. Mục tiêu là xóa binding cũ mà vẫn giữ được đường đọc cấu hình chính.
+One narrow binding holds `get` on `orders-service`. Binding `orders-legacy-read` simulates legacy permissions granting broad ConfigMap and Secret reads. The goal is to delete the legacy binding while keeping the primary config-reading path intact.
 
-### 5.2. Manifest trạng thái ban đầu
+### 5.2. Initial-State Manifests
 
 ```yaml
 apiVersion: v1
@@ -308,17 +308,17 @@ roleRef:
   name: legacy-config-reader
 ```
 
-Nếu lưu khối trên thành `rbac-revoke-lab-initial.yaml` tại môi trường học, người quản lý lab áp dụng:
+If saving the block above as `rbac-revoke-lab-initial.yaml` in the learning environment, the lab administrator applies:
 
 ```powershell
 kubectl apply -f .\rbac-revoke-lab-initial.yaml
 ```
 
-Secret chỉ chứa giá trị giả để có đối tượng tồn tại khi thử request. Việc dùng `stringData` trong manifest giúp nhập dữ liệu lab; không biến manifest thành nơi lưu credential thật. Xem đặc điểm resource tại [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+The Secret holds only a dummy value so an object exists when testing requests. Using `stringData` in the manifest helps populate lab data; do not turn manifests into storage for real credentials. See resource characteristics in [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-## 6. Ghi nhận quyền trước khi thay đổi
+## 6. Record Permissions Before Making Changes
 
-Các lệnh dưới đây dùng impersonation. Người kiểm thử phải được phép impersonate danh tính tương ứng. Không cấp quyền impersonate cho ứng dụng chỉ để phục vụ các kiểm tra này.
+The commands below use impersonation. The tester must be permitted to impersonate the corresponding identity. Do not grant impersonation permissions to the application just to run these checks.
 
 ```powershell
 $labNamespace = "rbac-revoke-lab"
@@ -334,67 +334,67 @@ kubectl auth can-i watch secrets --as=$workloadIdentity -n $labNamespace
 kubectl auth can-i patch configmaps/orders-service --as=$workloadIdentity -n $labNamespace
 ```
 
-Cú pháp kiểm tra một request theo verb/resource/name được mô tả trong [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+Syntax for checking a request by verb/resource/name is described in [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Kết quả dự kiến nếu không có cấp quyền bổ sung:
+Expected results if no extra permissions are granted:
 
-| Request | Trước thu hồi | Sau thu hồi |
+| Request | Before Revocation | After Revocation |
 | --- | --- | --- |
 | Get `configmaps/orders-service` | yes | yes |
 | Get `configmaps/unrelated-config` | yes | no |
-| List ConfigMap | yes | no |
-| Watch ConfigMap | yes | no |
+| List ConfigMaps | yes | no |
+| Watch ConfigMaps | yes | no |
 | Get `secrets/lab-only-secret` | yes | no |
-| List Secret | yes | no |
-| Watch Secret | yes | no |
+| List Secrets | yes | no |
+| Watch Secrets | yes | no |
 | Patch `configmaps/orders-service` | no | no |
 
-Có thể dùng `can-i --list` như thông tin hỗ trợ, nhưng vẫn cần kiểm tra từng request quan trọng theo đúng tên, namespace và verb.
+You can use `can-i --list` as supporting context, yet you still must verify every critical request with its exact name, namespace, and verb.
 
-Khi tự thêm `--as-group`, phải mô phỏng đủ nhóm cần thiết. Không truyền một nhóm tùy ý rồi cho rằng đã tái hiện danh tính workload. Implementation impersonation phân biệt trường hợp nhóm được chỉ định và nhóm ServiceAccount được suy ra; xem [impersonation filter của Kubernetes](https://github.com/kubernetes/apiserver/blob/v0.34.0/pkg/endpoints/filters/impersonation.go).
+When explicitly adding `--as-group`, simulate all required groups. Do not pass an arbitrary group and assume you reproduced the workload identity. The impersonation implementation distinguishes explicitly specified groups from inferred ServiceAccount groups; see [Kubernetes impersonation filter](https://github.com/kubernetes/apiserver/blob/v0.34.0/pkg/endpoints/filters/impersonation.go).
 
-## 7. Thu hồi đúng đường cấp quyền
+## 7. Revoke the Exact Grant Path
 
-Trong lab, dùng danh tính quản lý để xóa đúng binding cũ:
+In the lab, use the management identity to delete the exact legacy binding:
 
 ```powershell
 kubectl -n rbac-revoke-lab delete rolebinding orders-legacy-read
 ```
 
-Không dùng `--as=$workloadIdentity` cho thao tác quản lý này: ứng dụng không cần được cấp quyền tự sửa RBAC.
+Do not pass `--as=$workloadIdentity` for this administrative operation: the application does not need permission to edit RBAC itself.
 
-Lệnh nhắm đến một đối tượng cụ thể, không xóa cả namespace, ServiceAccount hoặc Role dùng chung. Cú pháp xóa theo loại và tên được mô tả tại [kubectl delete](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_delete/).
+The command targets a specific object rather than deleting the whole namespace, ServiceAccount, or shared Role. Deletion syntax by type and name is described in [kubectl delete](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_delete/).
 
-Kiểm tra binding hẹp vẫn tồn tại:
+Verify the narrow binding remains intact:
 
 ```powershell
 kubectl -n rbac-revoke-lab get rolebinding orders-config-reader -o yaml
 kubectl -n rbac-revoke-lab get rolebinding orders-legacy-read
 ```
 
-Lệnh thứ hai dự kiến trả NotFound vì **đối tượng binding đã bị xóa**. Đây chưa phải bằng chứng request đọc Secret của workload đã bị từ chối; bước kiểm tra quyền cần thực hiện riêng.
+The second command is expected to return NotFound because **the binding object was deleted**. This is not yet proof that the workload's Secret read requests are denied; permission checks must be executed separately.
 
-Role `legacy-config-reader` có thể vẫn tồn tại sau khi xóa binding. Một Role không tự cấp quyền cho ServiceAccount; cần có binding áp dụng. Không cần xóa Role dùng chung chỉ để gỡ quyền cho một workload.
+The `legacy-config-reader` Role can remain after deleting the binding. A Role alone grants no permissions to a ServiceAccount; an active binding is required. You do not need to delete a shared Role just to remove permissions from one workload.
 
-### Giữ thay đổi trong desired state
+### Persist the Change in Desired State
 
-Manifest trạng thái cuối phải bỏ binding `orders-legacy-read`. Không áp lại nguyên manifest trạng thái ban đầu sau lab, vì nó sẽ tạo lại binding rộng.
+The final-state manifest must omit the `orders-legacy-read` binding. Do not re-apply the original initial-state manifest after the lab, as it will recreate the broad binding.
 
-Việc chạy `kubectl apply` một tệp mới chỉ chứa binding hẹp không tự xóa mọi binding cũ không được nhắc đến. Cơ chế prune là một lựa chọn riêng cần quản lý phạm vi rõ ràng; xem [kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/). Với GitOps, dùng cơ chế quản lý và xóa đối tượng của quy trình đang triển khai.
+Running `kubectl apply` on a new file containing only the narrow binding does not automatically delete unmentioned legacy bindings. Pruning is a separate option whose scope must be carefully managed; see [kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/). With GitOps, use your deployment workflow's object management and deletion mechanisms.
 
-## 8. Kiểm thử lỗi 403 bằng request thực tế
+## 8. Test 403 Errors with Real Requests
 
-### 8.1. Trước hết giữ một phép kiểm tra dương
+### 8.1. First Keep a Positive Check
 
-Dùng cùng danh tính workload để đọc nguồn vẫn được phép:
+Use the same workload identity to read the still-permitted source:
 
 ```powershell
 kubectl --as=$workloadIdentity get --raw "/api/v1/namespaces/rbac-revoke-lab/configmaps/orders-service"
 ```
 
-Kết quả phải chứa ConfigMap orders. Phép kiểm tra này giúp chứng minh request đã đến được API server và danh tính thử nghiệm có thể đi qua đường xác thực/impersonation dự kiến.
+The output must contain the orders ConfigMap. This check proves requests reach the API server and the test identity traverses the expected authentication/impersonation path.
 
-### 8.2. Gửi request đã bị thu hồi
+### 8.2. Send Revoked Requests
 
 ```powershell
 kubectl --as=$workloadIdentity get --raw "/api/v1/namespaces/rbac-revoke-lab/secrets/lab-only-secret"
@@ -404,9 +404,9 @@ kubectl --as=$workloadIdentity get --raw "/api/v1/namespaces/rbac-revoke-lab/con
 kubectl --as=$workloadIdentity get --raw "/api/v1/namespaces/rbac-revoke-lab/configmaps?watch=true&timeoutSeconds=5"
 ```
 
-Các request này lần lượt kiểm tra get Secret, list ConfigMap và mở **watch mới**. Kỳ vọng là Forbidden cho đúng resource và danh tính, không phải chỉ một exit code khác không.
+These requests sequentially test Secret `get`, ConfigMap `list`, and opening a **new watch**. Expect `Forbidden` for the exact resource and identity, not merely a non-zero exit code.
 
-Một response Status minh họa:
+An illustrative Status response:
 
 ```json
 {
@@ -423,47 +423,47 @@ Một response Status minh họa:
 }
 ```
 
-`kubectl` có thể trình bày lỗi bằng dòng `Error from server (Forbidden)` thay vì in toàn bộ JSON. Nội dung quan trọng là danh tính, verb, resource, namespace và nguồn phản hồi.
+`kubectl` may format the error as `Error from server (Forbidden)` instead of printing raw JSON. The critical details are the identity, verb, resource, namespace, and response source.
 
-### 8.3. can-i=no chưa phải request tài nguyên nhận 403
+### 8.3. can-i=no Is Not Yet a Resource Request Receiving 403
 
-`kubectl auth can-i` hỏi về quyết định cho một hành động. Kết quả `no` hữu ích nhưng chưa chứng minh ứng dụng đã gửi request đúng và xử lý response bị từ chối.
+`kubectl auth can-i` queries the authorization decision for an action. A `no` result is useful, yet does not prove the application sent the right request and handled the denied response.
 
-Cần giữ hai bằng chứng: kết quả kiểm tra quyền và kết quả request tài nguyên thật. Trình tự xác thực/ủy quyền và các thuộc tính request được mô tả trong [Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+Keep both pieces of evidence: permission check results and real resource request results. The authentication/authorization sequence and request attributes are described in [Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-Đặc biệt, nếu người kiểm thử không được impersonate, cũng có thể nhận Forbidden nhưng lỗi nói về `impersonate`, không phải get/list/watch resource đích. Trường hợp đó là lỗi của phép thử, chưa phải kết quả thu hồi quyền workload.
+In particular, if the tester lacks impersonation rights, they can also receive Forbidden—yet the error mentions `impersonate`, not `get/list/watch` on the target resource. That is a test failure, not a workload permission revocation result.
 
-## 9. Thu hồi quyền có hiệu lực đến đâu?
+## 9. How Far Does Permission Revocation Reach?
 
-### 9.1. Request mới và luồng đang mở cần kiểm tra riêng
+### 9.1. New Requests and Already-Open Streams Must Be Checked Separately
 
-Với request mới, cần kiểm tra lại sau khi thay đổi policy được các thành phần liên quan quan sát. Không dùng một thời gian cố định như “đợi đúng một giây là xong” cho mọi cluster.
+For new requests, re-verify after policy changes are observed by relevant components. Do not rely on a fixed delay like "waiting one second is always enough" across all clusters.
 
-Không nên giả định xóa RoleBinding sẽ lập tức đóng mọi watch đã mở. Bộ lọc authorization kiểm tra request trước khi chuyển cho handler; từ cơ chế đó, cần kiểm chứng riêng vòng đời một luồng dài đã được chấp nhận. Căn cứ implementation tham chiếu là [authorization filter của Kubernetes](https://github.com/kubernetes/apiserver/blob/v0.34.0/pkg/endpoints/filters/authorization.go).
+Do not assume deleting a RoleBinding immediately closes every already-open watch. The authorization filter checks requests before passing them to handlers; from that mechanism, the lifecycle of an already-accepted long-lived stream must be verified separately. The reference implementation basis is [Kubernetes authorization filter](https://github.com/kubernetes/apiserver/blob/v0.34.0/pkg/endpoints/filters/authorization.go).
 
-Trong kế hoạch thu hồi, chủ động làm cho client đóng/mở lại luồng theo cách vận hành phù hợp, rồi xác minh watch mới bị từ chối. Không lấy việc một luồng cũ tiếp tục nhận dữ liệu làm bằng chứng rằng đã xác định đúng mọi nguyên nhân.
+In the revocation plan, actively trigger the client to close/reopen streams using an appropriate operational step, then verify the new watch is denied. Do not take an old stream continuing to receive events as proof that all causes were misidentified.
 
-### 9.2. Token và quyền là hai lớp khác nhau
+### 9.2. Tokens and Permissions Are Two Different Layers
 
-Xóa RoleBinding thay đổi đường cấp quyền; thao tác đó không tự xóa ServiceAccount hoặc làm token của nó mất hiệu lực xác thực.
+Deleting a RoleBinding changes permission grant paths; that operation does not delete the ServiceAccount or invalidate its token's authentication.
 
-Nếu credential bị lộ, phải xử lý vòng đời credential và các dữ liệu đã truy cập theo quy trình sự cố. Kubernetes có cơ chế token gắn với đối tượng và thời hạn; xem [Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/). Không coi việc tạo thêm một Role hẹp là biện pháp xử lý token bị lộ.
+If credentials were leaked, handle credential lifecycles and accessed data per incident procedures. Kubernetes has object-bound, time-limited token mechanisms; see [Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/). Do not treat creating an extra narrow Role as remediation for a leaked token.
 
-### 9.3. Dữ liệu đã đọc không tự biến mất
+### 9.3. Already-Read Data Does Not Disappear Automatically
 
-Sau thu hồi, ứng dụng có thể vẫn giữ cấu hình trong Environment, bean, cache discovery hoặc bộ nhớ khác. Quyền mới không thu hồi ngược những byte đã được đọc.
+After revocation, the application may still retain configuration in the Environment, beans, discovery caches, or other memory. New permissions do not retroactively erase bytes already read.
 
-Nếu Secret đã được đưa vào container bằng volume/env, đường cung cấp đó cũng phải được đánh giá riêng. Thu hồi quyền API của ứng dụng không tự xóa dữ liệu đã mount. Vì vậy, kết quả “ứng dụng vẫn chạy” chưa chứng minh quyền cũ còn tồn tại; cần gửi request mới dưới đúng danh tính.
+If Secrets were delivered into the container via volumes/env, that delivery path must be evaluated separately too. Revoking the application's API permissions does not automatically delete mounted data. Thus, "the application is still running" does not prove old permissions remain; send a fresh request under the exact identity.
 
-Ngược lại, ứng dụng đang chạy tốt từ cache cũng chưa chứng minh khởi động lại sẽ thành công sau thu hồi.
+Conversely, an application running cleanly from cache does not prove a restart will succeed after revocation either.
 
-## 10. Kiểm tra hành vi của ứng dụng Spring sau khi thu hẹp
+## 10. Verify Spring Application Behavior After Tightening
 
-### 10.1. Chỉ giữ get ConfigMap khi đường đọc thực sự dùng get
+### 10.1. Keep Only ConfigMap get When the Read Path Actually Uses get
 
-Nếu áp Role hẹp của lab cho ứng dụng Spring, cần bảo đảm implementation và chức năng bật khớp nhu cầu. Lấy **Spring Cloud Kubernetes 5.1.0, Kubernetes Java Client** làm mốc, đường đọc nguồn theo tên có thể chọn `SINGLE`; chế độ batch có nhu cầu list rộng hơn.
+If applying the lab's narrow Role to a Spring application, ensure the implementation and enabled features match the requirement. Taking **Spring Cloud Kubernetes 5.1.0, Kubernetes Java Client** as the baseline, the named-source read path can select `SINGLE`; batch mode has broader `list` requirements.
 
-Ví dụ phần lựa chọn nguồn:
+Example source selection snippet:
 
 ```yaml
 spring:
@@ -481,81 +481,81 @@ spring:
         enabled: false
 ```
 
-Đây chỉ là cấu hình liên quan đến nguồn nạp. Cần loại hoặc cấu hình riêng các chức năng khác đang gọi API trong cùng tiến trình. Không dùng Role chỉ get ConfigMap cho một ứng dụng vẫn cần discovery, informer hoặc metadata Pod qua API.
+This is only configuration related to loading sources. Remove or separately configure any other features calling the API in the same process. Do not use a ConfigMap-`get`-only Role for an application that still needs discovery, informers, or Pod metadata via the API.
 
-Cơ chế đọc, nguồn theo profile và fail-fast được mô tả trong [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+Read modes, profile-specific sources, and fail-fast are described in [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-### 10.2. Phân biệt quyền của ứng dụng và controller
+### 10.2. Distinguish Application and Controller Permissions
 
-Nếu orders nhận thông báo từ Configuration Watcher, quyền của watcher vẫn thuộc ServiceAccount riêng. Khi ứng dụng không cần watch trực tiếp, có thể thu hồi watch ở ứng dụng mà giữ quyền cần thiết cho controller.
+If orders receives notifications from Configuration Watcher, the watcher's permissions remain on a separate ServiceAccount. When the application does not need to watch directly, you can revoke `watch` on the application while keeping required permissions for the controller.
 
-Ngược lại, thu hồi quyền quan sát ở watcher có thể làm mất cập nhật cấu hình dù ứng dụng vẫn đọc được giá trị lúc khởi động. Vai trò thông báo của controller được mô tả trong [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Conversely, revoking observation permissions on the watcher can break configuration updates even though the application still reads startup values. The controller's notification role is described in [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu bỏ client-side discovery để gọi qua DNS, cần xác nhận ứng dụng thực sự không còn dùng đường khám phá API. Phạm vi namespace và các implementation DiscoveryClient được mô tả tại [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+If removing client-side discovery in favor of DNS calls, confirm the application truly no longer uses the API discovery path. Namespace scope and DiscoveryClient implementations are described in [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-### 10.3. Định nghĩa cách xử lý Forbidden
+### 10.3. Define How Forbidden Is Handled
 
-| Tình huống | Hành vi cần thiết kế và quan sát |
+| Situation | Behavior to Design and Observe |
 | --- | --- |
-| Cấu hình bắt buộc bị từ chối lúc startup | Lỗi rõ ràng; không đưa instance vào phục vụ với cấu hình chưa được xác định |
-| Nguồn cấu hình tùy chọn bị từ chối | Chính sách fallback có chủ đích và có tín hiệu quan sát |
-| Refresh không đọc được cấu hình mới | Biết đang giữ phiên bản cấu hình nào; không báo cập nhật thành công |
-| Discovery không đồng bộ lại được | Nhận diện dữ liệu có thể cũ và áp dụng chính sách vận hành của ứng dụng |
-| Watcher bị từ chối list/watch | Phát hiện chức năng cập nhật không hoạt động dù container còn chạy |
+| Required config denied at startup | Clear failure; do not put the instance into service with undefined config |
+| Optional config source denied | Intentional fallback policy with observable signals |
+| Refresh fails to read new config | Know which config version remains active; do not report update success |
+| Discovery fails to resync | Recognize data may be stale and apply the app's operational policy |
+| Watcher denied `list/watch` | Detect that the update feature is broken even while the container stays running |
 
-Không retry 403 liên tục mà không có giới hạn hay tín hiệu cảnh báo. Nếu đây là quyền cố ý bị thu hồi, retry dày không sửa được thiết kế; nếu đây là quyền cần giữ, phải truy ra request thiếu trước khi thay đổi rule.
+Do not retry `403` endlessly without limits or alerts. If this was an intentionally revoked permission, tight retries cannot fix the design; if it is a permission to keep, trace the missing request before changing rules.
 
-Khi kiểm thử, quan sát cả startup mới, thao tác refresh và mở lại watch. Một kiểm tra HTTP nghiệp vụ đơn lẻ chưa bao phủ được các đường này.
+When testing, observe fresh startups, refresh operations, and watch reconnections. A single business HTTP check does not cover these paths.
 
-## 11. Phân biệt 403 với các lỗi khác
+## 11. Distinguish 403 from Other Errors
 
-| Kết quả | Ý nghĩa cần kiểm tra |
+| Result | Meaning to Check |
 | --- | --- |
-| `403` cho đúng username và resource API | Request đã bị từ chối ở đường ủy quyền tương ứng |
-| `403` nói không được impersonate | Người kiểm thử chưa mô phỏng được workload |
-| `401` | Kiểm tra credential, token và đường xác thực |
-| `404` của RoleBinding đã xóa | Xác nhận đối tượng RBAC không còn, chưa xác nhận quyền hiệu lực |
-| `404` của resource cấu hình | Kiểm tra tên/namespace và việc resource tồn tại |
-| Timeout, lỗi DNS hoặc TLS | Kiểm tra kết nối trước khi kết luận về RBAC |
-| `403` từ HTTP Actuator | Kiểm tra xác thực/ủy quyền của ứng dụng nhận thông báo |
-| Request vẫn được phép | Tìm binding khác, nhóm khác, credential khác hoặc nguồn desired state khôi phục quyền |
+| `403` for the right username and API resource | Request was denied at the corresponding authorization path |
+| `403` saying cannot impersonate | Tester could not simulate the workload |
+| `401` | Check credentials, tokens, and the authentication path |
+| `404` on the deleted RoleBinding | Confirms the RBAC object is gone; does not yet confirm effective permissions |
+| `404` on the config resource | Check name/namespace and whether the resource exists |
+| Timeout, DNS error, or TLS error | Check connectivity before concluding anything about RBAC |
+| `403` from HTTP Actuator | Check authentication/authorization of the receiving application |
+| Request is still allowed | Find other bindings, other groups, other credentials, or desired-state sources restoring permissions |
 
-Một hệ thống có thể có proxy hoặc authorizer bổ sung; không phải mọi Forbidden đều do một RoleBinding duy nhất. Luôn xác định dịch vụ phát response và nội dung của lỗi.
+A system may have proxies or additional authorizers; not every Forbidden comes from a single RoleBinding. Always identify which service emitted the response and the exact error text.
 
-Nếu sau thu hồi request vẫn thành công, lần lượt kiểm tra:
+If requests still succeed after revocation, check sequentially:
 
-1. Request có dùng đúng danh tính workload không?
-2. Binding đã bị xóa có đúng namespace và tên không?
-3. Có RoleBinding khác hoặc ClusterRoleBinding cấp cùng quyền không?
-4. Quyền có đến từ một nhóm mà ServiceAccount thuộc về không?
-5. Controller/GitOps có tạo lại binding không?
-6. Client có đang dùng dữ liệu cũ thay vì gửi request mới không?
-7. Chính sách ủy quyền ngoài RBAC có ảnh hưởng quyết định không?
+1. Does the request use the exact workload identity?
+2. Did the deleted binding have the right namespace and name?
+3. Does another RoleBinding or ClusterRoleBinding grant the same permission?
+4. Does the permission come from a group the ServiceAccount belongs to?
+5. Did a controller/GitOps recreate the binding?
+6. Is the client serving stale data instead of sending a new request?
+7. Does an authorization policy outside RBAC affect the decision?
 
-Danh sách này giúp tránh tăng quyền trong lúc đang cần thu hồi quyền.
+This checklist prevents accidentally raising permissions while trying to revoke them.
 
-## 12. Lưu bằng chứng và tiêu chí hoàn tất
+## 12. Save Evidence and Completion Criteria
 
-Khi cluster đã cấu hình audit, đối chiếu metadata của request: user, nhóm, verb, request URI, objectRef, namespace và response status. Với phép thử impersonation, phân biệt người gọi ban đầu với danh tính được impersonate.
+When the cluster has auditing configured, inspect request metadata: user, groups, verb, request URI, objectRef, namespace, and response status. For impersonation tests, distinguish the original caller from the impersonated identity.
 
-Mức audit `Metadata` giúp ghi lại thông tin request mà không ghi request/response body. Không cần bật log toàn bộ payload Secret chỉ để chứng minh Forbidden; xem [Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
+The `Metadata` audit level logs request details without recording request/response bodies. You do not need to log full Secret payloads just to prove Forbidden; see [Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
 
-Một bản ghi kết quả có thể dùng cấu trúc:
+A result log can follow this structure:
 
 ```text
 Workload: orders-service
-Danh tính thử: system:serviceaccount:rbac-revoke-lab:orders-app
-Thay đổi: xóa RoleBinding orders-legacy-read
-Giữ lại: orders-config-reader
-Get ConfigMap orders-service: PASS, được phép
-Get Secret lab-only-secret: PASS, Forbidden cho get secrets
-List ConfigMap: PASS, Forbidden cho list configmaps
-Watch mới ConfigMap: PASS, Forbidden cho watch configmaps
-Desired state: không còn khai báo binding cũ
-Hành vi ứng dụng: đã kiểm tra các đường chạy phù hợp
-Giới hạn: dữ liệu đã đọc và luồng cũ được đánh giá riêng
+Tested identity: system:serviceaccount:rbac-revoke-lab:orders-app
+Change: deleted RoleBinding orders-legacy-read
+Retained: orders-config-reader
+Get ConfigMap orders-service: PASS, allowed
+Get Secret lab-only-secret: PASS, Forbidden for get secrets
+List ConfigMaps: PASS, Forbidden for list configmaps
+New Watch ConfigMaps: PASS, Forbidden for watch configmaps
+Desired state: legacy binding no longer declared
+App behavior: verified relevant execution paths
+Limits: previously read data and existing streams evaluated separately
 ```
 
-Các dòng PASS trên là **mẫu báo cáo cần điền sau khi thực hiện**, không phải kết quả chạy sẵn của bài học.
+The PASS lines above are a **report template to fill in after execution**, not pre-run output from this lesson.
 
-Hoàn tất thu hồi khi quyền cần thiết còn hoạt động, quyền dư bị từ chối bằng request mới, nguồn triển khai không khôi phục binding cũ, và hành vi ứng dụng sau thay đổi đã được kiểm tra đúng phạm vi. Không kết luận hoàn tất chỉ dựa vào một lệnh xóa thành công hoặc một kết quả `can-i=no`.
+Revocation is complete when required permissions still work, excess permissions are denied on new requests, deployment sources do not restore the old binding, and post-change application behavior has been verified within the right scope. Never declare completion solely from a successful delete command or a `can-i=no` result.

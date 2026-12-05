@@ -1,84 +1,84 @@
-# Thu hẹp lỗi bằng phiên bản, cấu hình hiệu lực và ca tái hiện tối thiểu
+# Isolating Failures with Versions, Effective Configuration, and Minimal Reproducible Examples
 
-Khi một command Spring Shell hoạt động ở máy này nhưng lỗi ở máy khác, hoặc chỉ lỗi khi chạy bằng profile/launcher nhất định, việc đọc riêng `application.yml` thường không đủ để tìm nguyên nhân. Ứng dụng có thể đang chạy một phiên bản dependency khác, nạp thêm file cấu hình bên ngoài, nhận giá trị ghi đè từ environment hoặc chọn một shell runner khác với điều bạn nghĩ.
+When a Spring Shell command works on one machine yet fails on another, or fails only under a specific profile or launcher, reading `application.yml` alone is rarely enough to find the root cause. The application may be running a different dependency version, loading an external config file, receiving an environment override, or selecting a different shell runner than expected.
 
-Cách chẩn đoán hiệu quả là thu hẹp ba yếu tố theo thứ tự: xác định chính xác phiên bản và cách khởi chạy; tìm giá trị cấu hình thực sự có hiệu lực cùng nguồn cung cấp; sau đó tạo một ca tái hiện nhỏ nhất vẫn giữ được lỗi. Mỗi lần chỉ thay đổi một yếu tố để biết điều gì làm lỗi xuất hiện hoặc biến mất.
+An effective way to diagnose is narrowing three factors in order: verify the exact runtime versions and launch setup; identify the effective configuration values and their property sources; and then build the smallest reproducible example that still triggers the failure. Change only one variable per run so you know what makes the error appear or vanish.
 
-## 1. Ghi lại triệu chứng trước khi thay đổi cấu hình
+## 1. Record the Symptom Before Changing Configuration
 
-Hãy mô tả lỗi bằng thông tin có thể kiểm tra lại:
+Describe the failure using verifiable facts:
 
-- Command nào được gọi và câu lệnh đầy đủ là gì?
-- Kết quả mong đợi và kết quả thực tế khác nhau ở đâu?
-- Lỗi xảy ra lúc khởi động, lúc đăng ký command, khi parse input hay trong lúc thực thi?
-- Ứng dụng chạy interactive, non-interactive hay từ script?
-- Lỗi có xảy ra ở mọi profile, hay chỉ ở `dev`, `test`, `staging` hoặc `prod`?
-- Lỗi có phụ thuộc thư mục làm việc, biến môi trường, launcher, OS hoặc JDK không?
-- Lần cuối command hoạt động là khi nào và thay đổi gần nhất là gì?
+- Which command was invoked and what was the exact command line?
+- Where do expected and actual outcomes differ?
+- Does the failure occur at startup, command registration, input parsing, or execution?
+- Is the application running interactively, non-interactively, or from a script?
+- Does the failure occur across all profiles, or only in `dev`, `test`, `staging`, or `prod`?
+- Does the failure depend on working directory, environment variables, launcher, OS, or JDK?
+- When did the command last work and what changed most recently?
 
-Phân biệt lỗi cấu hình với lỗi logic bằng một ví dụ cụ thể. Ví dụ: command `report export` luôn dùng endpoint sandbox dù profile production đã bật; hoặc command không xuất hiện khi chạy từ service nhưng xuất hiện khi chạy từ IDE.
+Separate configuration issues from logic bugs with a concrete example. For instance, `report export` always hits the sandbox endpoint even though the production profile is enabled; or a command disappears when launched as a service yet appears when launched from the IDE.
 
-Đừng thay nhiều property cùng lúc trước khi ghi nhận trạng thái ban đầu. Nếu thay đồng thời profile, config location, dependency và runner mode, bạn sẽ khó biết thay đổi nào đã sửa lỗi.
+Do not change multiple properties at once before recording the baseline state. If you simultaneously change profile, config location, dependencies, and runner mode, you cannot tell which change fixed the issue.
 
-## 2. Xác định chính xác phiên bản runtime
+## 2. Identify the Exact Runtime Versions
 
-Tên version trong `pom.xml` hoặc `build.gradle` chỉ cho biết version được khai báo. Dependency management, version catalog và dependency bắc cầu có thể khiến runtime resolve ra một version khác.
+Version strings in `pom.xml` or `build.gradle` only show what was declared. Dependency management, version catalogs, and transitive dependencies can make runtime resolve a different version.
 
-Ghi nhận ít nhất:
+Record at minimum:
 
-| Thành phần | Cần ghi lại |
+| Component | What to Record |
 |---|---|
-| Java runtime | Vendor, phiên bản và kiến trúc JVM |
-| Spring Boot | Version thực sự được resolve |
-| Spring Framework | Version thực sự được resolve |
-| Spring Shell | Version thực sự được resolve |
-| JLine | Version thực sự được resolve nếu dùng terminal tương tác |
-| Build tool | Maven/Gradle wrapper và version |
-| Artifact | JAR đang chạy, thời điểm build và commit tương ứng |
-| Hệ điều hành | OS, architecture và cách khởi chạy |
+| Java runtime | Vendor, version, and JVM architecture |
+| Spring Boot | Actually resolved version |
+| Spring Framework | Actually resolved version |
+| Spring Shell | Actually resolved version |
+| JLine | Actually resolved version if using interactive terminals |
+| Build tool | Maven/Gradle wrapper and version |
+| Artifact | Running JAR, build timestamp, and corresponding commit |
+| Operating system | OS, architecture, and launch method |
 
-Lấy thông tin Java:
+Get Java info:
 
 ```bash
 java -version
 ```
 
-Kiểm tra dependency Spring Shell bằng Maven:
+Check Spring Shell dependencies with Maven:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.springframework.shell
 ./mvnw dependency:tree -Dincludes=org.springframework.boot
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-shell --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-boot --configuration runtimeClasspath
 ```
 
-Nếu dùng Windows PowerShell, thay `./mvnw` bằng `.\mvnw.cmd` và `./gradlew` bằng `.\gradlew.bat` theo wrapper có trong dự án.
+On Windows PowerShell, substitute `.\mvnw.cmd` for `./mvnw` and `.\gradlew.bat` for `./gradlew` according to your project wrappers.
 
-Đối chiếu version thực tế với yêu cầu tương thích của Spring Shell. Chẳng hạn Spring Shell 4.x đi cùng hệ Spring Boot 4/Spring Framework 7; dự án 3.x có ma trận tương thích khác. Không kết luận lỗi là do code command trước khi xác nhận classpath runtime không trộn các major version.
+Cross-check resolved versions against Spring Shell compatibility requirements. For example, Spring Shell 4.x pairs with Spring Boot 4/Spring Framework 7; 3.x projects follow a different compatibility matrix. Never conclude the bug is in command code before confirming the runtime classpath does not mix major versions.
 
-Nếu có thể, ghi cả version hiển thị trong startup log và version trong dependency tree. Một JAR cũ được launcher chạy từ thư mục khác có thể không phải artifact bạn vừa build.
+Whenever possible, record both the version printed in startup logs and the version in the dependency tree. A stale JAR launched from another directory may not be the artifact you just built.
 
-## 3. Ghi lại cách khởi chạy và thư mục làm việc
+## 3. Record Launch Invocation and Working Directory
 
-Hai lần chạy cùng một JAR có thể nhận cấu hình khác nhau do thư mục làm việc, environment variables, JVM arguments hoặc launcher.
+Two launches of the exact same JAR can receive different configuration due to working directory, environment variables, JVM arguments, or launchers.
 
-Ghi lại:
+Record:
 
-- Lệnh đầy đủ dùng để chạy JAR hoặc executable.
-- Thư mục hiện tại tại thời điểm chạy.
-- Các JVM arguments bắt đầu bằng `-D`.
-- Các Spring Boot arguments bắt đầu bằng `--`.
-- Các biến môi trường liên quan đến `SPRING_` và prefix cấu hình của ứng dụng.
-- Profile đang hoạt động.
-- Config file bên ngoài, volume mount hoặc secret/config tree được import.
-- Chế độ shell và runner được chọn.
+- Full command used to launch the JAR or executable.
+- Current working directory at launch time.
+- JVM arguments starting with `-D`.
+- Spring Boot arguments starting with `--`.
+- Environment variables related to `SPRING_` and your application's config prefixes.
+- Active profiles.
+- External config files, volume mounts, or imported secret/config trees.
+- Selected shell mode and runner.
 
-Kiểm tra thư mục làm việc:
+Check working directory:
 
 ```bash
 pwd
@@ -90,32 +90,32 @@ PowerShell:
 Get-Location
 ```
 
-Spring Boot tìm file cấu hình bên ngoài JAR dựa trên các vị trí mặc định có liên quan đến current working directory. Vì vậy, chạy từ IDE, terminal, systemd hoặc CI runner có thể nạp các file `application.yml` khác nhau dù cùng một JAR.
+Spring Boot searches for external config files outside the JAR at default locations relative to the current working directory. Therefore, launching from an IDE, terminal, systemd, or CI runner can load different `application.yml` files even for the exact same JAR.
 
-Không gửi toàn bộ environment hoặc JVM arguments lên issue tracker nếu chúng chứa password, token, private key hay URL có credential. Chỉ thu thập các key liên quan và che giá trị nhạy cảm.
+Never post full environment dumps or JVM arguments to an issue tracker if they contain passwords, tokens, private keys, or credentialed URLs. Collect only relevant keys and redact sensitive values.
 
-## 4. Phân biệt file cấu hình với cấu hình hiệu lực
+## 4. Distinguish Config Files from Effective Configuration
 
-`application.yml` chỉ là một nguồn cấu hình. Spring Boot hợp nhất nhiều `PropertySource` vào `Environment`; nguồn có độ ưu tiên cao hơn có thể ghi đè giá trị từ nguồn thấp hơn.
+`application.yml` is only one configuration source. Spring Boot merges multiple `PropertySource` instances into `Environment`; higher-precedence sources override values from lower-precedence ones.
 
-Các nguồn thường gặp, từ ưu tiên thấp lên cao:
+Common sources, ordered from lowest to highest precedence:
 
-| Thứ tự | Nguồn | Ví dụ |
+| Order | Source | Example |
 |---:|---|---|
 | 1 | Default properties | `SpringApplication.setDefaultProperties(...)` |
-| 2 | `@PropertySource` | Property file được khai báo trên configuration class |
-| 3 | Config data | `application.yml`, file profile và file import |
-| 4 | Random property source | Các key `random.*` |
+| 2 | `@PropertySource` | Property files declared on configuration classes |
+| 3 | Config data | `application.yml`, profile files, and imported files |
+| 4 | Random property source | `random.*` keys |
 | 5 | OS environment variables | `APP_REMOTE_URL`, `SPRING_PROFILES_ACTIVE` |
 | 6 | JVM system properties | `-Dapp.remote-url=...` |
-| 7 | JNDI/servlet properties | Giá trị từ application server nếu có |
-| 8 | `SPRING_APPLICATION_JSON` | JSON cấu hình được đưa vào environment |
+| 7 | JNDI/servlet properties | Values from an application server if applicable |
+| 8 | `SPRING_APPLICATION_JSON` | Inline JSON config passed via environment |
 | 9 | Command-line properties | `--app.remote-url=...` |
 | 10 | Test property sources | `@SpringBootTest(properties=...)`, `@DynamicPropertySource`, `@TestPropertySource` |
 
-Đây là danh sách rút gọn các nguồn thường gặp trong ứng dụng CLI. Spring Boot có thể bổ sung nguồn khác tùy môi trường và test framework. Khi hai nguồn cùng khai báo một key, nguồn có ưu tiên cao hơn sẽ quyết định giá trị được bind.
+This is a condensed list of sources common in CLI applications. Spring Boot may add others depending on the environment and test framework. When two sources define the same key, the higher-precedence source determines the bound value.
 
-Ví dụ `application.yml` có:
+For example, `application.yml` contains:
 
 ```yaml
 app:
@@ -123,42 +123,42 @@ app:
     base-url: https://sandbox.example.test
 ```
 
-Nhưng shell được khởi chạy với:
+Yet the shell is launched with:
 
 ```bash
 APP_REMOTE_BASEURL=https://api.example.com \
 java -jar catalog-cli.jar
 ```
 
-Environment variable có thể ghi đè giá trị trong config data. Nếu chỉ đọc YAML, bạn có thể kết luận nhầm rằng ứng dụng đang gọi sandbox trong khi runtime thực tế gọi endpoint production.
+An environment variable can override config data values. Reading only the YAML file could mislead you into thinking the app calls sandbox when runtime actually calls the production endpoint.
 
-Một điểm dễ nhầm: `@PropertySource` được thêm vào `Environment` khi context refresh. Nó quá muộn để cấu hình một số thuộc tính được đọc trước refresh, chẳng hạn `logging.*` và `spring.main.*`. Với các thuộc tính bootstrap, hãy đặt chúng ở environment variable, system property hoặc command-line argument phù hợp.
+A common pitfall: `@PropertySource` is added to `Environment` during context refresh. That is too late to configure properties read before refresh, such as `logging.*` and `spring.main.*`. Place bootstrap properties in environment variables, system properties, or command-line arguments.
 
-## 5. Kiểm tra thứ tự nạp file và profile
+## 5. Check File Loading Order and Profiles
 
-Spring Boot tìm `application.properties`, `application.yaml` hoặc `application.yml` trong các vị trí mặc định như classpath root, classpath `/config`, current directory, thư mục `config/` và các thư mục con trực tiếp của `config/`.
+Spring Boot searches for `application.properties`, `application.yaml`, or `application.yml` in default locations such as classpath root, classpath `/config`, the current directory, the `config/` directory, and immediate subdirectories of `config/`.
 
-Trong nhóm config data, các file thường được xét theo thứ tự:
+Within config data, files are typically evaluated in this order:
 
-1. `application.yml` đóng gói bên trong JAR.
-2. `application-{profile}.yml` đóng gói bên trong JAR.
-3. `application.yml` nằm bên ngoài JAR.
-4. `application-{profile}.yml` nằm bên ngoài JAR.
+1. `application.yml` packaged inside the JAR.
+2. `application-{profile}.yml` packaged inside the JAR.
+3. `application.yml` outside the JAR.
+4. `application-{profile}.yml` outside the JAR.
 
-Nếu cùng một vị trí có cả `application.properties` và `application.yml`, file `.properties` được ưu tiên. Khi tìm giá trị bất ngờ, kiểm tra cả hai định dạng thay vì chỉ mở file YAML.
+If both `application.properties` and `application.yml` exist in the same location, `.properties` takes precedence. When hunting unexpected values, inspect both formats rather than opening only YAML files.
 
-Các file profile-specific ghi đè file không gắn profile. Nếu bật nhiều profile, profile đứng sau có thể ghi đè profile đứng trước. Ví dụ `spring.profiles.active=prod,region-eu` cho phép `application-region-eu.yml` ghi đè giá trị tương ứng từ `application-prod.yml`.
+Profile-specific files override non-profile files. When multiple profiles are active, later profiles can override earlier ones. For instance, `spring.profiles.active=prod,region-eu` lets `application-region-eu.yml` override matching values from `application-prod.yml`.
 
-Kiểm tra profile bằng startup log hoặc `Environment.getActiveProfiles()`. Đừng chỉ nhìn file `application-prod.yml` rồi giả định profile `prod` đang hoạt động.
+Confirm active profiles from startup logs or `Environment.getActiveProfiles()`. Never just see `application-prod.yml` in the repository and assume the `prod` profile is active.
 
-### `spring.config.location` và `spring.config.additional-location`
+### `spring.config.location` and `spring.config.additional-location`
 
-Hai property này có hành vi khác nhau:
+These two properties behave differently:
 
-- `spring.config.location` thay thế các vị trí tìm kiếm mặc định.
-- `spring.config.additional-location` bổ sung vị trí mới vào danh sách mặc định; file ở vị trí bổ sung có thể ghi đè file mặc định.
+- `spring.config.location` replaces the default search locations.
+- `spring.config.additional-location` adds new locations alongside default ones; files in additional locations can override default files.
 
-Ví dụ:
+Example:
 
 ```bash
 java \
@@ -167,11 +167,11 @@ java \
   -jar catalog-cli.jar
 ```
 
-Nếu dùng `spring.config.location` mà quên thêm một vị trí mặc định cần thiết, ứng dụng có thể không nạp file cấu hình bạn nghĩ nó đang dùng. Các thuộc tính `spring.config.name`, `spring.config.location` và `spring.config.additional-location` được đọc rất sớm; đặt chúng qua environment, system property hoặc command-line argument trước khi context khởi tạo.
+If you use `spring.config.location` and forget to include a needed default location, the application may skip the config file you expected it to read. `spring.config.name`, `spring.config.location`, and `spring.config.additional-location` are read very early; set them via environment variables, system properties, or command-line arguments before context initialization.
 
-### Kiểm tra `spring.config.import`
+### Check `spring.config.import`
 
-File cấu hình có thể import thêm file khác hoặc config tree:
+Configuration files can import additional files or config trees:
 
 ```yaml
 spring:
@@ -179,24 +179,24 @@ spring:
     import: "optional:file:./local-overrides.yml"
 ```
 
-Giá trị từ file import có thể ghi đè giá trị trong file khai báo import. Khi một property có giá trị bất ngờ, lần theo cả chuỗi import thay vì chỉ mở file gốc.
+Values from imported files can override values in the file declaring the import. When a property holds an unexpected value, trace the full import chain rather than checking only the root file.
 
-## 6. Tìm nguồn của một property cụ thể
+## 6. Trace the Source of a Specific Property
 
-Đừng dump toàn bộ `Environment`. Hãy chọn đúng key đang nghi ngờ và xác định:
+Do not dump the entire `Environment`. Pick the suspect key and determine:
 
-1. Giá trị runtime hiện tại là gì?
-2. Property source nào cung cấp giá trị đó?
-3. File hoặc dòng nào khai báo nó nếu có origin metadata?
-4. Có nguồn ưu tiên cao hơn ghi đè không?
+1. What is its current runtime value?
+2. Which property source supplies that value?
+3. Which file or line declared it if origin metadata is available?
+4. Is a higher-precedence source overriding it?
 
-Trong môi trường có Spring Boot Actuator, endpoint `env` có thể cho biết property source và origin của một key; `configprops` cho biết các giá trị đã bind vào `@ConfigurationProperties`. Ví dụ endpoint `env` có thể truy vấn một property cụ thể như `app.remote.base-url`.
+In environments with Spring Boot Actuator, the `env` endpoint shows the property source and origin of a key; `configprops` shows values bound to `@ConfigurationProperties`. For example, the `env` endpoint can query a specific property such as `app.remote.base-url`.
 
-Actuator chỉ hữu ích nếu ứng dụng có management endpoint phù hợp. Với CLI không mở HTTP management server, có thể kiểm tra `Environment` trong một diagnostic command hoặc integration test. Chỉ in những key không nhạy cảm và không hiển thị giá trị secret.
+Actuator helps only when the application exposes management endpoints. For CLIs without an HTTP management server, you can inspect `Environment` in a diagnostic command or integration test. Print only non-sensitive keys and never expose secret values.
 
-Các endpoint `/actuator/env`, `/actuator/configprops` và `/actuator/conditions` có thể chứa thông tin cấu hình nhạy cảm hoặc cấu trúc nội bộ. Chúng được sanitize mặc định ở các phiên bản Boot hiện hành; vẫn cần giữ endpoint sau authentication, chỉ expose trong môi trường cần thiết và không bật `show-values=always` trong production.
+The `/actuator/env`, `/actuator/configprops`, and `/actuator/conditions` endpoints can expose sensitive configuration or internal structure. They are sanitized by default in modern Boot releases; still keep endpoints behind authentication, expose them only where needed, and never enable `show-values=always` in production.
 
-Ví dụ một diagnostic component chỉ hiển thị profile và một số thuộc tính không nhạy cảm:
+Example diagnostic component displaying only active profiles and safe properties:
 
 ```java
 import java.util.Arrays;
@@ -225,13 +225,13 @@ public class RuntimeDiagnostics {
 }
 ```
 
-Ví dụ dùng API command annotation của Spring Shell 4. Nếu dự án đang dùng 3.x, đổi import theo package và command model của phiên bản đó. Không thêm password, token hoặc secret vào output diagnostic.
+This example uses Spring Shell 4's command annotation API. If your project is on 3.x, adjust imports and the command model for that version. Never include passwords, tokens, or secrets in diagnostic output.
 
-## 7. Kiểm tra cấu hình đã bind vào `@ConfigurationProperties`
+## 7. Check Configuration Bound to `@ConfigurationProperties`
 
-Một property có thể tồn tại trong `Environment` nhưng object cấu hình vẫn nhận giá trị sai do binding, tên prefix, kiểu dữ liệu hoặc validation.
+A property may exist in `Environment` yet the configuration object still receives the wrong value due to binding, prefix naming, data types, or validation.
 
-Ví dụ cấu hình có kiểu rõ ràng:
+Example strongly typed configuration:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -247,40 +247,40 @@ public record RemoteProperties(
 }
 ```
 
-Kiểm tra các điểm sau:
+Check the following:
 
-- Prefix trong `@ConfigurationProperties` có khớp YAML không?
-- Property name có đúng relaxed binding không?
-- Giá trị có chuyển đổi được sang kiểu Java không?
-- Có default value trong constructor hoặc field đang che mất cấu hình không?
-- Bean properties đã được bật bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties` chưa?
-- Có `@Validated` và validation provider khi cần kiểm tra ràng buộc không?
-- List, map hoặc nested object có bị ghi đè/merge theo quy tắc binding không?
+- Does the prefix in `@ConfigurationProperties` match the YAML?
+- Does the property name follow relaxed binding rules?
+- Can the value convert cleanly to the Java field type?
+- Is a constructor or field default masking missing configuration?
+- Are properties beans enabled via `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`?
+- Are `@Validated` and a validation provider present when enforcing constraints?
+- Are lists, maps, or nested objects being overridden/merged according to binding rules?
 
-Khi cấu hình sai, ưu tiên fail sớm với thông báo chỉ ra property và constraint. Tránh để endpoint rỗng hoặc timeout bằng `0` chạy sâu vào command rồi mới tạo lỗi khó hiểu.
+When configuration is invalid, prefer failing fast with a clear message naming the property and constraint. Avoid letting an empty endpoint or `0` timeout travel deep into command execution before causing cryptic errors.
 
-## 8. Kiểm tra điều kiện tạo bean và auto-configuration
+## 8. Check Bean Conditions and Auto-Configuration
 
-Nếu một bean hoặc command chỉ xuất hiện ở một profile, hãy xem các điều kiện tạo bean:
+If a bean or command appears only under one profile, inspect its bean creation conditions:
 
 - `@Profile`.
 - `@ConditionalOnProperty`.
-- `@ConditionalOnClass` hoặc `@ConditionalOnMissingClass`.
-- `@ConditionalOnBean` hoặc `@ConditionalOnMissingBean`.
+- `@ConditionalOnClass` or `@ConditionalOnMissingClass`.
+- `@ConditionalOnBean` or `@ConditionalOnMissingBean`.
 - `@ConditionalOnResource`.
-- Condition tùy chỉnh của ứng dụng hoặc starter.
+- Custom application or starter conditions.
 
-Chạy Spring Boot với `--debug` để in condition evaluation report:
+Run Spring Boot with `--debug` to print the condition evaluation report:
 
 ```bash
 java -jar catalog-cli.jar --debug
 ```
 
-Report cho biết auto-configuration nào match, không match và lý do. `--debug` của Spring Boot không có nghĩa là bật toàn bộ logger ở mức DEBUG.
+The report shows which auto-configurations matched, did not match, and why. Spring Boot's `--debug` flag does not set all loggers to DEBUG level.
 
-Với Actuator, endpoint `conditions` cho biết các điều kiện đã được đánh giá trên configuration và auto-configuration class. Endpoint này hữu ích khi một auto-configured bean không được tạo.
+With Actuator, the `conditions` endpoint shows conditions evaluated across configuration and auto-configuration classes. This is helpful when an auto-configured bean was not created.
 
-Nếu đang phát triển một auto-configuration hoặc starter riêng, có thể dùng `ApplicationContextRunner` để thử từng điều kiện với property/classpath khác nhau:
+If developing a custom auto-configuration or starter, you can use `ApplicationContextRunner` to test individual conditions under different properties or classpaths:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -310,21 +310,21 @@ class FeatureAutoConfigurationTests {
 }
 ```
 
-Đây là cách cô lập điều kiện Spring Boot mà không cần khởi chạy toàn bộ CLI, database hoặc terminal.
+This isolates Spring Boot conditions without booting the full CLI, database, or terminal.
 
-## 9. Kiểm tra riêng execution mode của Spring Shell
+## 9. Check Spring Shell's Execution Mode Separately
 
-Một số lỗi tưởng là cấu hình command nhưng thực tế do runner mode khác với cách gọi.
+Some bugs that look like command configuration issues are actually caused by a mismatch between the active runner mode and how the CLI is invoked.
 
-Trong Spring Shell 4.0.4:
+In Spring Shell 4.0.4:
 
-- Interactive mode được bật mặc định, kể cả khi truyền command-line arguments.
-- Để chạy command từ process arguments, đặt `spring.shell.interactive.enabled=false`.
-- Khi tắt interactive mode, shell chuyển sang `NonInteractiveShellRunner`.
-- Nếu dùng Spring Shell starter, interactive mode dùng `JLineShellRunner`; khi không có JLine trên classpath, shell dùng `SystemShellRunner`.
-- Mỗi application context chỉ có một `ShellRunner`.
+- Interactive mode is enabled by default, even when command-line arguments are passed.
+- To run a command from process arguments, set `spring.shell.interactive.enabled=false`.
+- When interactive mode is disabled, the shell switches to `NonInteractiveShellRunner`.
+- When using the Spring Shell starter, interactive mode uses `JLineShellRunner`; when JLine is absent from the classpath, the shell falls back to `SystemShellRunner`.
+- Each application context has a single `ShellRunner`.
 
-Ví dụ chạy command non-interactive:
+Example running a non-interactive command:
 
 ```bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
@@ -338,9 +338,9 @@ $env:SPRING_SHELL_INTERACTIVE_ENABLED = "false"
 java -jar .\catalog-cli.jar project list --format=json
 ```
 
-Nếu ứng dụng vẫn vào REPL thay vì chạy command từ process arguments, kiểm tra giá trị hiệu lực của `spring.shell.interactive.enabled`, launcher và profile. Đừng kết luận command registration bị lỗi khi runner chưa chuyển sang chế độ mong muốn.
+If the application still opens a REPL instead of running the command from process arguments, check the effective value of `spring.shell.interactive.enabled`, the launcher, and active profiles. Do not assume command registration is broken when the runner simply has not switched to the expected mode.
 
-Spring Shell có debug mode riêng:
+Spring Shell has its own debug mode:
 
 ```yaml
 spring:
@@ -349,21 +349,21 @@ spring:
       enabled: true
 ```
 
-`spring.shell.debug.enabled=true` in stack trace của lỗi command trong interactive mode. Nó khác với Boot `--debug`, vốn tập trung vào logging và condition report.
+`spring.shell.debug.enabled=true` prints stack traces for command errors in interactive mode. It differs from Boot's `--debug`, which focuses on logging and the condition report.
 
-## 10. Thu thập log có mục tiêu
+## 10. Collect Targeted Logs
 
-Không bật TRACE cho mọi package ngay từ đầu. Bật log theo lớp đang điều tra:
+Do not enable TRACE across every package from the start. Enable logging for the exact layer under investigation:
 
-| Mục tiêu | Cách bật |
+| Target | How to Enable |
 |---|---|
-| Condition report của Spring Boot | `--debug` |
-| Một số logger Spring/Boot ở mức TRACE | `--trace` |
-| Theo dõi file config được nạp | `logging.level.org.springframework.boot.context.config=TRACE` |
-| Stack trace lỗi command trong interactive shell | `spring.shell.debug.enabled=true` |
-| Logger của ứng dụng | `logging.level.com.acme=DEBUG` |
+| Spring Boot condition report | `--debug` |
+| Selected Spring/Boot loggers at TRACE | `--trace` |
+| Trace loaded config files | `logging.level.org.springframework.boot.context.config=TRACE` |
+| Command error stack traces in interactive shell | `spring.shell.debug.enabled=true` |
+| Application loggers | `logging.level.com.acme=DEBUG` |
 
-Ví dụ:
+Example:
 
 ```bash
 java -jar catalog-cli.jar \
@@ -371,38 +371,38 @@ java -jar catalog-cli.jar \
   --logging.level.org.springframework.boot.context.config=TRACE
 ```
 
-Nếu chỉ cần xem file cấu hình được nạp, logger `org.springframework.boot.context.config` ở TRACE thường hữu ích hơn việc bật log toàn bộ Spring.
+If you only need to see which config files were loaded, setting `org.springframework.boot.context.config` to TRACE is usually far more useful than enabling debug logs across all of Spring.
 
-Đối với lỗi startup, đọc phần đầu log để biết version, active profile và config location; sau đó đọc exception đầu tiên cùng root cause. Stack trace dài có thể chứa nhiều lỗi được wrap, nhưng exception cuối cùng không phải lúc nào cũng là nguyên nhân đầu tiên.
+For startup failures, read the top of the log to inspect versions, active profiles, and config locations; then read the very first exception and its root cause. Long stack traces often wrap multiple exceptions, and the outermost exception is not always the original cause.
 
-## 11. Tạo ca tái hiện tối thiểu (Minimal Reproducible Example)
+## 11. Build a Minimal Reproducible Example (MRE)
 
-Một ca tái hiện tối thiểu phải giữ lại mọi điều kiện cần để lỗi xảy ra và loại bỏ phần không liên quan. Mục tiêu là để người khác chạy được bằng một lệnh, với kết quả có thể dự đoán.
+A minimal reproducible example must retain every condition needed for the bug to occur while stripping away unrelated parts. The goal is letting someone else run a single command and get a predictable result.
 
-Giữ lại:
+Keep:
 
-1. Một build file có dependency version chính xác.
-2. Một application class và cấu hình Spring cần thiết.
-3. Một command nhỏ nhất vẫn tái hiện lỗi.
-4. Một service giả hoặc bean stub thay cho database/API thật nếu không cần chúng.
-5. Một config file và đúng profile gây lỗi.
-6. Một invocation đầy đủ cùng working directory và runner mode.
-7. Kết quả thực tế và kết quả mong đợi.
+1. One build file with exact dependency versions.
+2. One application class and required Spring configuration.
+3. The smallest command that still reproduces the bug.
+4. A fake service or stub bean instead of real databases/APIs when not needed.
+5. One config file and the exact profile triggering the issue.
+6. One complete invocation command with working directory and runner mode.
+7. Actual output and expected output.
 
-Loại bỏ:
+Remove:
 
-- Command không liên quan.
-- Module không cần thiết.
-- Kết nối production, dữ liệu thật và secret.
-- Custom starter hoặc auto-configuration không liên quan.
-- Các profile không tham gia tái hiện.
-- Build plugin hoặc logging customization không cần thiết.
+- Unrelated commands.
+- Unnecessary modules.
+- Production connections, real data, and secrets.
+- Unrelated custom starters or auto-configurations.
+- Profiles not involved in reproduction.
+- Unnecessary build plugins or logging customizations.
 
-Không đổi version hoặc property trước khi đã chứng minh lỗi trong bản tái hiện ban đầu. Nếu thay đổi dependency ngay khi tạo MRE, bạn có thể vô tình xóa điều kiện làm lỗi xảy ra.
+Do not change versions or properties before proving the bug in the initial reproduction. Changing dependencies while constructing an MRE can accidentally erase the condition causing the failure.
 
-## 12. Ví dụ cấu trúc một dự án tái hiện nhỏ
+## 12. Example Structure of a Small Reproduction Project
 
-Một dự án Spring Shell tối thiểu có thể chỉ cần:
+A minimal Spring Shell project may need only:
 
 ```text
 shell-repro/
@@ -484,129 +484,129 @@ app:
     enabled: true
 ```
 
-Chạy thử profile:
+Test the profile:
 
 ```bash
 SPRING_PROFILES_ACTIVE=prod java -jar target/shell-repro.jar probe config
 ```
 
-Nếu muốn command chạy từ process arguments trên Spring Shell 4, property `spring.shell.interactive.enabled=false` đã được đặt trong `application.yml`. Kết quả cho biết profile và property có hiệu lực. Ví dụ này minh họa cách tạo điểm quan sát nhỏ; hãy thay command/property bằng đúng yếu tố gây lỗi trong ứng dụng thật.
+Because we want the command to run from process arguments on Spring Shell 4, `spring.shell.interactive.enabled=false` is set in `application.yml`. The output reveals the active profile and effective properties. This example illustrates how to build a small observation point; substitute the exact command and properties failing in your real application.
 
-## 13. Kiểm tra một biến mỗi lần
+## 13. Change One Variable at a Time
 
-Sau khi có MRE, chạy một chuỗi thử nghiệm có kiểm soát:
+Once you have an MRE, run a controlled sequence of experiments:
 
-| Lần chạy | Thay đổi duy nhất | Câu hỏi cần trả lời |
+| Run | Single Change | Question to Answer |
 |---|---|---|
-| A | Cấu hình gốc, profile mặc định | Lỗi có xuất hiện không? |
-| B | Chỉ bật profile gây lỗi | Profile có làm thay đổi kết quả không? |
-| C | Chỉ bỏ environment variable nghi ngờ | Giá trị ghi đè có phải nguyên nhân không? |
-| D | Chỉ bỏ file external config | Lỗi có phụ thuộc file bên ngoài không? |
-| E | Chỉ đổi runner mode | Lỗi có phải do interactive/non-interactive không? |
-| F | Chỉ đổi dependency về version đã biết hoạt động | Có phải regression theo version không? |
+| A | Original config, default profile | Does the error appear? |
+| B | Enable only the failing profile | Does the profile change the outcome? |
+| C | Remove only the suspect environment variable | Was the override the cause? |
+| D | Remove only the external config file | Does the bug depend on external files? |
+| E | Switch only the runner mode | Is the bug specific to interactive/non-interactive mode? |
+| F | Switch only the dependency to a known-good version | Is it a version regression? |
 
-Ghi kết quả sau mỗi lần chạy. Khi một thay đổi làm lỗi biến mất, chạy lại bản gốc để xác nhận lỗi quay lại; sau đó áp dụng lại thay đổi để xác nhận kết quả ổn định.
+Record results after every run. When one change makes the bug disappear, re-run the baseline to confirm the bug returns; then re-apply the change to confirm the result is repeatable.
 
-Nếu nhiều thay đổi cần thiết cùng lúc, tiếp tục chia nhỏ cho đến khi xác định được tập điều kiện nhỏ nhất gây lỗi.
+If multiple changes seem required together, keep narrowing until you identify the minimal set of conditions triggering the bug.
 
-## 14. So sánh môi trường hoạt động và môi trường lỗi
+## 14. Compare Working and Failing Environments
 
-Tạo bảng so sánh thay vì gửi hai file cấu hình dài không có ngữ cảnh:
+Build a comparison table instead of sending two huge unannotated config files:
 
-| Dữ liệu | Máy hoạt động | Máy lỗi |
+| Item | Working Machine | Failing Machine |
 |---|---|---|
 | Java | JDK/version | JDK/version |
 | Spring Boot/Shell | Resolved versions | Resolved versions |
 | Active profiles | `dev` | `prod` |
 | Working directory | `./workspace` | `/opt/app` |
-| External config | Không có | `/etc/catalog-cli/` |
-| Environment override | Không có | `APP_FEATURE_ENABLED=false` |
+| External config | None | `/etc/catalog-cli/` |
+| Environment override | None | `APP_FEATURE_ENABLED=false` |
 | Runner mode | Interactive | Non-interactive |
-| Command invocation | `project list` trong REPL | Process arguments |
-| Artifact | Build mới nhất | JAR được copy từ release trước |
+| Command invocation | `project list` in REPL | Process arguments |
+| Artifact | Latest build | JAR copied from a previous release |
 
-So sánh từng hàng và chỉ điều tra các điểm khác biệt có liên quan đến triệu chứng. Nếu hai môi trường có cùng version nhưng khác active profile và config location, hãy xác minh effective property trước khi điều tra code.
+Compare row by row and investigate only differences relevant to the symptom. If two environments share identical versions yet differ in active profiles and config locations, verify effective properties before inspecting application code.
 
-## 15. Đóng gói thông tin tái hiện để gửi báo lỗi
+## 15. Package Reproduction Details for Bug Reports
 
-Một báo cáo hữu ích nên có:
+A helpful bug report should include:
 
-- Phiên bản Java, Spring Boot, Spring Framework và Spring Shell.
-- Dependency tree đã rút gọn cho các thư viện liên quan.
-- OS/architecture và build tool.
-- Câu lệnh khởi chạy đầy đủ, đã loại bỏ secret.
-- Working directory và active profiles.
-- Tên các config file/location đã nạp.
-- Giá trị và nguồn của các property không nhạy cảm có liên quan.
-- Log từ lúc bắt đầu đến exception/root cause.
-- Source code tối thiểu và file cấu hình đã được làm sạch.
-- Kết quả mong đợi, kết quả thực tế và các bước tái hiện.
-- Kết quả khi thay đổi một yếu tố để khoanh vùng.
+- Java, Spring Boot, Spring Framework, and Spring Shell versions.
+- Filtered dependency tree for relevant libraries.
+- OS/architecture and build tool.
+- Full launch command with secrets removed.
+- Working directory and active profiles.
+- Names/locations of loaded config files.
+- Values and property sources for relevant non-sensitive properties.
+- Logs from startup through the exception/root cause.
+- Sanitized minimal source code and config files.
+- Expected result, actual result, and reproduction steps.
+- Results from single-variable isolation checks.
 
-Không đính kèm file `.env`, credential, private key, access token, database dump hoặc log chưa rà soát. Thay secret bằng placeholder như `<REDACTED>` nhưng giữ nguyên tên property và cấu trúc cấu hình để người khác vẫn tái hiện được binding.
+Never attach `.env` files, credentials, private keys, access tokens, database dumps, or unreviewed logs. Replace secrets with placeholders like `<REDACTED>` while keeping property names and structure intact so others can still reproduce binding.
 
-## 16. Các lỗi thường gặp khi chẩn đoán
+## 16. Common Diagnostic Mistakes
 
-| Hiện tượng | Giả định sai thường gặp | Hướng kiểm tra |
+| Symptom | Common Wrong Assumption | What to Check |
 |---|---|---|
-| YAML ghi `false` nhưng code nhận `true` | Nghĩ file YAML là nguồn duy nhất | Kiểm tra environment, system property, JSON và CLI args |
-| Chạy từ IDE được nhưng service lỗi | Nghĩ cùng JAR luôn có cùng cấu hình | So sánh working directory, env, JVM args và external config |
-| Profile đúng nhưng endpoint sai | Nghĩ `application-prod.yml` luôn thắng | Kiểm tra external profile file, active profile order và environment override |
-| Thêm `spring.config.location` rồi mất property | Nghĩ nó chỉ bổ sung đường dẫn | Dùng `additional-location` nếu muốn giữ default locations |
-| Command không chạy khi truyền process args | Nghĩ Spring Shell tự chuyển sang non-interactive | Kiểm tra `spring.shell.interactive.enabled=false` |
-| Chỉ lỗi khi chạy một JAR đã phát hành | Nghĩ JAR chắc chắn mới nhất | Xác minh artifact path, checksum/build metadata và dependency tree |
-| Bean chỉ được tạo trong test | Nghĩ test context giống production | So sánh test properties, active profile, `@DynamicPropertySource` và component scan |
-| Auto-configuration không tạo bean | Nghĩ dependency có mặt là đủ | Xem `--debug`, condition report và endpoint `conditions` |
-| Property có trong Environment nhưng object nhận giá trị khác | Nghĩ binding luôn đúng | Kiểm tra prefix, kiểu, default, nested binding và validation |
-| Log không cho thấy file config | Chỉ bật root DEBUG | Bật TRACE cho `org.springframework.boot.context.config` |
-| Bản tái hiện không còn lỗi | Đã thay nhiều dependency/config khi thu gọn | Khôi phục version và thay đổi từng yếu tố một |
-| Báo lỗi nhưng không ai tái hiện được | Thiếu invocation/profile/version | Cung cấp MRE và câu lệnh đầy đủ đã làm sạch secret |
+| YAML says `false` yet code receives `true` | Assuming YAML is the sole source | Check env vars, system properties, JSON, and CLI args |
+| Works in IDE yet fails as a service | Assuming the same JAR always gets identical config | Compare working directory, env, JVM args, and external config |
+| Right profile yet wrong endpoint | Assuming `application-prod.yml` always wins | Check external profile files, active profile order, and env overrides |
+| Adding `spring.config.location` dropped properties | Assuming it only appends paths | Use `additional-location` to keep default locations |
+| Command does not run when passing process args | Assuming Spring Shell switches to non-interactive automatically | Check `spring.shell.interactive.enabled=false` |
+| Fails only when running a released JAR | Assuming the JAR is definitely up to date | Verify artifact path, checksum/build metadata, and dependency tree |
+| Bean exists only in tests | Assuming test context matches production | Compare test properties, active profiles, `@DynamicPropertySource`, and component scan |
+| Auto-configuration skips bean creation | Assuming having the dependency is enough | Inspect `--debug`, condition report, and `conditions` endpoint |
+| Property is in Environment yet object receives another value | Assuming binding always succeeds | Check prefix, types, defaults, nested binding, and validation |
+| Logs do not show config files | Only enabling root DEBUG | Enable TRACE on `org.springframework.boot.context.config` |
+| Reproduction stopped failing | Changed multiple dependencies/configs while minimizing | Restore original versions and change one variable at a time |
+| Reported bug cannot be reproduced by others | Missing invocation/profile/version details | Provide an MRE and full sanitized launch command |
 
-## 17. Quy trình chẩn đoán đề xuất
+## 17. Recommended Diagnostic Workflow
 
-Thực hiện theo thứ tự:
+Follow these steps in order:
 
-1. **Ghi lại lỗi.** Nêu command, input, expected/actual và thời điểm lỗi.
-2. **Ghi version.** Lấy Java và resolved Spring Shell/Boot/Framework từ runtime dependency tree.
-3. **Ghi invocation.** Thu thập working directory, process arguments, JVM arguments và runner mode.
-4. **Ghi profile.** Xác nhận active profiles từ log hoặc `Environment`.
-5. **Tìm effective property.** Chọn key liên quan, tìm giá trị và nguồn ghi đè.
-6. **Kiểm tra config loading.** Rà soát file external, `spring.config.location`, `additional-location` và import.
-7. **Kiểm tra binding/condition.** Xác nhận `@ConfigurationProperties`, validation và điều kiện tạo bean.
-8. **Bật log có mục tiêu.** Dùng Boot `--debug`, config TRACE hoặc Spring Shell debug khi phù hợp.
-9. **Tạo MRE.** Giữ đúng dependency, một command, một profile và cấu hình cần thiết.
-10. **Thay một yếu tố mỗi lần.** Ghi lại kết quả để tìm điều kiện tối thiểu gây lỗi.
-11. **Xác nhận lại.** Chạy lại bản gốc và bản đã sửa để chứng minh quan hệ nguyên nhân/kết quả.
-12. **Đóng gói báo cáo.** Gửi MRE, version, lệnh chạy, config đã làm sạch và log liên quan.
+1. **Record the error.** Document the command, input, expected/actual behavior, and failure stage.
+2. **Record versions.** Capture Java and resolved Spring Shell/Boot/Framework versions from the runtime dependency tree.
+3. **Record invocation.** Capture working directory, process arguments, JVM arguments, and runner mode.
+4. **Record profiles.** Confirm active profiles from logs or `Environment`.
+5. **Find effective properties.** Pick relevant keys, check effective values, and trace overriding sources.
+6. **Check config loading.** Audit external files, `spring.config.location`, `additional-location`, and imports.
+7. **Check binding/conditions.** Verify `@ConfigurationProperties`, validation, and bean conditions.
+8. **Enable targeted logs.** Use Boot `--debug`, config TRACE, or Spring Shell debug as appropriate.
+9. **Build an MRE.** Keep exact dependencies, one command, one profile, and minimal configuration.
+10. **Vary one factor at a time.** Log results to pinpoint the minimal failure condition.
+11. **Re-verify.** Re-run both baseline and fixed builds to prove cause and effect.
+12. **Package the report.** Share the MRE, versions, launch command, sanitized configs, and relevant logs.
 
-## 18. Checklist hoàn tất
+## 18. Completion Checklist
 
-- [ ] Đã ghi triệu chứng, command, input và expected/actual.
-- [ ] Đã xác nhận Java và version dependency thực sự được resolve.
-- [ ] Đã ghi lại artifact path, build và working directory.
-- [ ] Đã ghi process arguments, JVM arguments và environment keys liên quan.
-- [ ] Đã xác nhận active profiles.
-- [ ] Đã tìm property hiệu lực và nguồn cung cấp/ghi đè.
-- [ ] Đã kiểm tra external config locations và `spring.config.import`.
-- [ ] Đã phân biệt `spring.config.location` với `spring.config.additional-location`.
-- [ ] Đã kiểm tra binding và validation của `@ConfigurationProperties`.
-- [ ] Đã kiểm tra condition report nếu bean/auto-configuration không được tạo.
-- [ ] Đã xác nhận Spring Shell runner mode.
-- [ ] Đã bật logger có mục tiêu và thu thập root cause.
-- [ ] Đã tạo ca tái hiện tối thiểu với version và cấu hình cần thiết.
-- [ ] Đã thay đổi một yếu tố mỗi lần và ghi kết quả.
-- [ ] Đã loại bỏ secret khỏi log, config và gói tái hiện.
-- [ ] Đã xác nhận lỗi xuất hiện lại ở bản gốc và biến mất sau thay đổi sửa lỗi.
+- [ ] Recorded symptom, command, input, and expected/actual outcome.
+- [ ] Confirmed Java and actually resolved dependency versions.
+- [ ] Recorded artifact path, build details, and working directory.
+- [ ] Recorded process arguments, JVM arguments, and relevant environment keys.
+- [ ] Confirmed active profiles.
+- [ ] Traced effective properties and their supplying/overriding sources.
+- [ ] Checked external config locations and `spring.config.import`.
+- [ ] Distinguished `spring.config.location` from `spring.config.additional-location`.
+- [ ] Verified `@ConfigurationProperties` binding and validation.
+- [ ] Checked the condition report if a bean or auto-configuration was skipped.
+- [ ] Confirmed the Spring Shell runner mode.
+- [ ] Enabled targeted loggers and captured the root cause.
+- [ ] Created a minimal reproducible example with exact versions and configuration.
+- [ ] Changed one variable at a time and recorded outcomes.
+- [ ] Scrubbed secrets from logs, configs, and reproduction packages.
+- [ ] Verified the failure reproduces on the baseline and disappears after the fix.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) – thứ tự `PropertySource`, profile-specific files, external config locations và import.
-2. [Spring Boot – Properties and Configuration](https://docs.spring.io/spring-boot/how-to/properties-and-configuration.html) – cách thay đổi config locations và bật TRACE cho config loading.
-3. [Spring Boot – Logging](https://docs.spring.io/spring-boot/reference/features/logging.html) – `--debug`, `--trace` và cấu hình logger theo package.
-4. [Spring Boot – SpringApplication](https://docs.spring.io/spring-boot/reference/features/spring-application.html) – FailureAnalyzer và condition report khi startup thất bại.
-5. [Spring Boot – Creating Your Own Auto-configuration](https://docs.spring.io/spring-boot/reference/features/developing-auto-configuration.html) – condition annotations, `ApplicationContextRunner` và `ConditionEvaluationReport`.
-6. [Spring Boot Actuator – Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) – `env`, `configprops`, `conditions` và bảo vệ endpoint.
-7. [Spring Shell 4.0.4 – Execution](https://docs.spring.io/spring-shell/reference/execution.html) – interactive/non-interactive mode, `ShellRunner` và Spring Shell debug mode.
-8. [Spring Shell – Releases](https://github.com/spring-projects/spring-shell/releases) – kiểm tra bug fix và thay đổi theo version cụ thể.
+1. [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) – `PropertySource` ordering, profile-specific files, external config locations, and imports.
+2. [Spring Boot – Properties and Configuration](https://docs.spring.io/spring-boot/how-to/properties-and-configuration.html) – changing config locations and enabling TRACE for config loading.
+3. [Spring Boot – Logging](https://docs.spring.io/spring-boot/reference/features/logging.html) – `--debug`, `--trace`, and per-package logger configuration.
+4. [Spring Boot – SpringApplication](https://docs.spring.io/spring-boot/reference/features/spring-application.html) – `FailureAnalyzer` and condition reports on startup failure.
+5. [Spring Boot – Creating Your Own Auto-configuration](https://docs.spring.io/spring-boot/reference/features/developing-auto-configuration.html) – condition annotations, `ApplicationContextRunner`, and `ConditionEvaluationReport`.
+6. [Spring Boot Actuator – Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) – `env`, `configprops`, `conditions`, and securing endpoints.
+7. [Spring Shell 4.0.4 – Execution](https://docs.spring.io/spring-shell/reference/execution.html) – interactive/non-interactive modes, `ShellRunner`, and Spring Shell debug mode.
+8. [Spring Shell – Releases](https://github.com/spring-projects/spring-shell/releases) – checking bug fixes and changes by specific release.
 
-Thu hẹp lỗi bằng cách xác nhận phiên bản đang chạy, tìm giá trị cấu hình thực sự được dùng và giữ lại ca tái hiện nhỏ nhất có thể. Khi mỗi lần thử chỉ thay đổi một yếu tố, bạn sẽ biết chính xác lỗi phụ thuộc vào dependency, profile, property source, runner mode hay logic command.
+Isolate failures by verifying the running versions, tracing the actual effective configuration values, and keeping the smallest reproducible example possible. When each test changes only one variable, you learn precisely whether the issue depends on dependencies, profiles, property sources, runner mode, or command logic.

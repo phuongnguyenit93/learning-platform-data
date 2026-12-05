@@ -1,21 +1,21 @@
-# Tách quyền truy xuất chỉ đọc bằng VectorStoreRetriever theo phiên bản hỗ trợ
+# Separating Read-Only Retrieval Access with VectorStoreRetriever by Supported Version
 
-Trong một ứng dụng Spring AI, thành phần lập chỉ mục tài liệu cần thêm, cập nhật hoặc xóa dữ liệu trong vector store. Thành phần phục vụ truy vấn RAG thường chỉ cần tìm những `Document` gần với câu hỏi. Hai nhóm chức năng này có yêu cầu quyền hạn khác nhau.
+In a Spring AI application, the document indexing component needs to add, update, or delete data in the vector store. The RAG query-serving component typically only needs to find `Document` instances close to a question. These two functional groups have different permission requirements.
 
-Spring AI cung cấp `VectorStoreRetriever` để biểu diễn phần API truy xuất chỉ đọc. Service chỉ cần tìm kiếm có thể phụ thuộc vào interface này thay vì toàn bộ `VectorStore`. Cách tổ chức đó giúp giới hạn các thao tác mà service nhìn thấy trong mã nguồn, giảm phụ thuộc và thể hiện rõ trách nhiệm của từng thành phần.
+Spring AI provides `VectorStoreRetriever` to represent the read-only retrieval API surface. A service that only performs searches can depend on this interface instead of the full `VectorStore`. This organization limits the operations visible to the service in source code, reduces coupling, and makes each component's responsibilities explicit.
 
-Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, cần hiểu rõ phiên bản Spring AI đang dùng, vì `VectorStoreRetriever` xuất hiện từ dòng 1.0.0 và có thêm một overload tìm kiếm bằng vector tự tạo trong 2.1.0.
+For the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, it is important to understand the Spring AI version in use, because `VectorStoreRetriever` appeared starting in the 1.0.0 line and gained an overload for searching with a custom query vector in 2.1.0.
 
-## 1. Phân biệt VectorStore và VectorStoreRetriever
+## 1. Distinguishing VectorStore and VectorStoreRetriever
 
-`VectorStore` là abstraction quản lý kho vector. Nó hỗ trợ thêm tài liệu, xóa tài liệu và tìm kiếm tương đồng. `VectorStoreRetriever` là interface hẹp hơn, chỉ công bố các thao tác tìm kiếm tài liệu.
+`VectorStore` is the abstraction that manages a vector store. It supports adding documents, deleting documents, and performing similarity searches. `VectorStoreRetriever` is a narrower interface exposing only document retrieval operations.
 
-| Interface | Trách nhiệm | Các thao tác chính |
+| Interface | Responsibility | Key Operations |
 |---|---|---|
-| `VectorStoreRetriever` | Đọc và truy xuất tài liệu | `similaritySearch(String)`, `similaritySearch(SearchRequest)`; thêm overload nhận `float[]` từ 2.1.0 |
-| `VectorStore` | Quản lý dữ liệu và truy xuất | Các thao tác truy xuất kế thừa từ `VectorStoreRetriever`, cùng `add`, `delete` và các thao tác ghi khác |
+| `VectorStoreRetriever` | Read and retrieve documents | `similaritySearch(String)`, `similaritySearch(SearchRequest)`; plus an overload accepting `float[]` from 2.1.0 |
+| `VectorStore` | Manage data and retrieve | Retrieval operations inherited from `VectorStoreRetriever`, along with `add`, `delete`, and other write operations |
 
-Quan hệ kế thừa trong Spring AI:
+Inheritance relationship in Spring AI:
 
 ```java
 @FunctionalInterface
@@ -47,29 +47,29 @@ public interface VectorStore
 }
 ```
 
-Đây là phần API cốt lõi để minh họa quan hệ giữa hai interface; các phiên bản mới có thể bổ sung phương thức. Vì `VectorStore` kế thừa `VectorStoreRetriever`, một bean triển khai `VectorStore` cũng có thể được inject qua kiểu `VectorStoreRetriever`.
+This is the core API surface illustrating the relationship between the two interfaces; newer versions may add methods. Because `VectorStore` extends `VectorStoreRetriever`, a bean implementing `VectorStore` can also be injected via the `VectorStoreRetriever` type.
 
-Điểm quan trọng là service nhận `VectorStoreRetriever` chỉ thấy API tìm kiếm ở kiểu khai báo. Service không thể gọi `add()` hoặc `delete()` trực tiếp trên biến này nếu không đổi kiểu tham chiếu.
+The key point is that a service receiving `VectorStoreRetriever` sees only the search API on the declared type. The service cannot call `add()` or `delete()` directly on this variable without changing the reference type.
 
-## 2. Phiên bản Spring AI hỗ trợ
+## 2. Supported Spring AI Versions
 
-`VectorStoreRetriever` được đánh dấu `Since: 1.0.0` trong API chính thức. Khi dùng Spring AI 1.0.0 trở lên, có thể khai báo dependency vào interface này và inject bean `VectorStore` hiện có.
+`VectorStoreRetriever` is marked `Since: 1.0.0` in the official API. When using Spring AI 1.0.0 or later, you can declare a dependency on this interface and inject an existing `VectorStore` bean.
 
-| Phiên bản Spring AI | Khả năng liên quan |
+| Spring AI Version | Relevant Capabilities |
 |---|---|
-| Trước 1.0.0 | Chưa có interface `VectorStoreRetriever` trong API công khai; có thể tạo interface truy xuất riêng của ứng dụng làm adapter |
-| 1.0.0 trở lên | Có `VectorStoreRetriever` với tìm kiếm bằng chuỗi truy vấn hoặc `SearchRequest` |
-| 2.1.0 trở lên | Bổ sung `similaritySearch(float[] queryEmbedding, SearchRequest request)` để tìm kiếm bằng vector truy vấn do ứng dụng tự tạo |
+| Before 1.0.0 | `VectorStoreRetriever` interface is not yet in the public API; you can create an application-specific retrieval interface as an adapter |
+| 1.0.0 and later | Provides `VectorStoreRetriever` with search by query string or `SearchRequest` |
+| 2.1.0 and later | Adds `similaritySearch(float[] queryEmbedding, SearchRequest request)` for searching with an application-generated query vector |
 
-Overload nhận `float[]` trong 2.1.0 có implementation mặc định ném `UnsupportedOperationException`. Mỗi vector store phải chủ động hỗ trợ phương thức này. Vì vậy, chỉ dùng nó sau khi xác nhận implementation đang triển khai có hỗ trợ; không suy luận khả năng này chỉ từ việc ứng dụng đang chạy Spring AI 2.1.x.
+The overload accepting `float[]` in 2.1.0 has a default implementation that throws `UnsupportedOperationException`. Each vector store must explicitly support this method. Therefore, use it only after confirming the deployed implementation supports it; do not infer this capability solely from running Spring AI 2.1.x.
 
-Với `similaritySearch(String)` hoặc `similaritySearch(SearchRequest)` có query text, vector store cần embedding model để chuyển câu hỏi thành vector truy vấn. Ứng dụng chỉ đọc vẫn cần cấu hình model, credentials và kết nối mạng tương ứng. Nếu đã tự tạo vector truy vấn, overload nhận `float[]` trong 2.1.0 có thể bỏ qua embedding model của vector store, nhưng vector truy vấn phải được tạo bởi cùng model và cùng cấu hình với vector đã lưu.
+With `similaritySearch(String)` or `similaritySearch(SearchRequest)` containing query text, the vector store needs an embedding model to convert the question into a query vector. A read-only application still needs the corresponding model configuration, credentials, and network connectivity. If you already compute the query vector yourself, the `float[]` overload in 2.1.0 can bypass the vector store's embedding model, though the query vector must be generated by the same model and configuration as the stored vectors.
 
-Spring AI 2.1 được xây dựng trên Spring Boot 4.2; Spring AI 2.0 được xây dựng trên Spring Boot 4.1. Khi nâng cấp, hãy chọn Spring AI BOM tương thích với dòng Spring Boot của ứng dụng và không trộn các artifact khác phiên bản. Nếu chỉ cần API truy xuất chỉ đọc thông thường, không cần nâng cấp lên 2.1 chỉ vì `VectorStoreRetriever`: interface đã có từ 1.0.0.
+Spring AI 2.1 is built on Spring Boot 4.2; Spring AI 2.0 is built on Spring Boot 4.1. When upgrading, pick a Spring AI BOM compatible with your application's Spring Boot line and do not mix artifacts across versions. If you only need the standard read-only retrieval API, there is no need to upgrade to 2.1 just for `VectorStoreRetriever`: the interface has existed since 1.0.0.
 
-## 3. Inject VectorStoreRetriever vào service chỉ đọc
+## 3. Injecting VectorStoreRetriever into a Read-Only Service
 
-Khi Spring Boot đã cấu hình một bean `VectorStore`, có thể inject bean đó qua interface `VectorStoreRetriever` vì `VectorStore` là subtype của interface này.
+Once Spring Boot has configured a `VectorStore` bean, you can inject that bean via the `VectorStoreRetriever` interface because `VectorStore` is a subtype of it.
 
 ```java
 import java.util.List;
@@ -105,9 +105,9 @@ public class KnowledgeSearchService {
 }
 ```
 
-Service chỉ nhận interface truy xuất và không có phương thức thêm hoặc xóa tài liệu. Bean `VectorStore` được cấu hình qua starter hoặc `@Bean` vẫn có thể được sử dụng theo kiểu này; không cần tạo thêm một database vector khác chỉ để có interface đọc.
+The service accepts only the retrieval interface and exposes no methods to add or delete documents. A `VectorStore` bean configured via a starter or `@Bean` can still be consumed this way; there is no need to spin up a second vector database just to get a read interface.
 
-Nếu ứng dụng có nhiều vector store, hãy dùng `@Qualifier` để chọn đúng bean:
+If the application has multiple vector stores, use `@Qualifier` to select the right bean:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -118,15 +118,15 @@ public KnowledgeSearchService(
 }
 ```
 
-Tên qualifier phải khớp với tên bean thực tế. Nếu có nhiều bean cùng kiểu và không chỉ định qualifier hoặc `@Primary`, Spring có thể báo lỗi không xác định được bean cần inject.
+The qualifier name must match the actual bean name. If multiple beans of the same type exist and neither a qualifier nor `@Primary` is specified, Spring will fail to resolve which bean to inject.
 
-## 4. Điều chỉnh truy vấn bằng SearchRequest
+## 4. Tuning Queries with SearchRequest
 
-`similaritySearch(String)` là cách gọi ngắn khi chỉ cần truyền câu hỏi. Khi cần điều khiển kết quả, dùng `SearchRequest`:
+`similaritySearch(String)` is a shorthand when you only need to pass a question. When you need to control results, use `SearchRequest`:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("Nhân viên được cấp quyền truy cập như thế nào?")
+    .query("How are employees granted access permissions?")
     .topK(5)
     .similarityThreshold(0.72)
     .filterExpression("category == 'access-control'")
@@ -135,20 +135,20 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = retriever.similaritySearch(request);
 ```
 
-Các thuộc tính thường dùng:
+Commonly used properties:
 
-- `query`: văn bản được embedding để tìm các vector gần nhất.
-- `topK`: số kết quả tối đa muốn nhận. Giá trị mặc định của `SearchRequest` là 4.
-- `similarityThreshold`: ngưỡng tương đồng từ 0 đến 1. Giá trị mặc định là 0.0, nghĩa là chấp nhận mọi kết quả mà vector store trả về theo tiêu chí tìm kiếm của nó.
-- `filterExpression`: điều kiện lọc theo metadata của `Document`, chẳng hạn `category`, `source` hoặc `department`.
+- `query`: the text embedded to find the nearest vectors.
+- `topK`: the maximum number of results to return. The default value in `SearchRequest` is 4.
+- `similarityThreshold`: similarity threshold from 0 to 1. The default value is 0.0, meaning all results returned by the vector store under its search criteria are accepted.
+- `filterExpression`: filtering condition on `Document` metadata, such as `category`, `source`, or `department`.
 
-Ngưỡng tương đồng và cách tính điểm có thể phụ thuộc vector store, loại khoảng cách và cấu hình index. Hãy đánh giá ngưỡng bằng tập truy vấn có nhãn thay vì mặc định rằng một giá trị như 0.7 luôn có cùng ý nghĩa trên mọi backend.
+Similarity thresholds and scoring depend on the vector store, distance metric, and index configuration. Evaluate thresholds against a labeled query set rather than assuming a value like 0.7 means the same thing across every backend.
 
-Metadata filter giúp thu hẹp tập ứng viên. Ví dụ, `category == 'access-control'` chỉ tìm trong nhóm tài liệu có metadata tương ứng. Nếu tạo filter từ dữ liệu người dùng, cần xác thực và kiểm tra giá trị đầu vào; không ghép chuỗi tùy ý vào filter expression.
+Metadata filters narrow the candidate set. For example, `category == 'access-control'` searches only within documents carrying the matching metadata. If constructing filters from user input, validate and sanitize inputs; do not concatenate arbitrary strings into filter expressions.
 
-### Tìm kiếm bằng vector truy vấn tự tạo từ Spring AI 2.1.0
+### Searching with a Custom Query Vector Since Spring AI 2.1.0
 
-Khi ứng dụng đã tính vector truy vấn trước, có thể dùng overload mới mà không yêu cầu vector store tự gọi embedding model:
+When the application has already computed the query vector, you can use the new overload without requiring the vector store to call the embedding model itself:
 
 ```java
 float[] queryEmbedding = embeddingModel.embed(question);
@@ -162,11 +162,11 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = retriever.similaritySearch(queryEmbedding, request);
 ```
 
-Phương thức này bỏ qua trường query text trong `SearchRequest`; request chỉ cung cấp topK, threshold và metadata filter. Vector phải có số chiều hợp lệ, chỉ chứa giá trị hữu hạn và được tạo trong cùng không gian embedding với vector đã lập chỉ mục. Backend không hỗ trợ overload này sẽ ném `UnsupportedOperationException`.
+This method ignores the query text field in `SearchRequest`; the request supplies only topK, threshold, and metadata filter. The vector must have a valid dimensionality, contain only finite values, and be generated in the same embedding space as the indexed vectors. A backend that does not support this overload will throw `UnsupportedOperationException`.
 
-## 5. Tách service ghi và service đọc
+## 5. Separating Write Services and Read Services
 
-Một cách tổ chức phổ biến là để service lập chỉ mục phụ thuộc vào `VectorStore`, còn service truy vấn phụ thuộc vào `VectorStoreRetriever`:
+A common organization is to have the indexing service depend on `VectorStore`, while the query service depends on `VectorStoreRetriever`:
 
 ```java
 import java.util.List;
@@ -194,17 +194,17 @@ public class KnowledgeIndexer {
 }
 ```
 
-Service lập chỉ mục có API cần thiết để thêm và xóa tài liệu. `KnowledgeSearchService` ở phần trước chỉ phụ thuộc vào `VectorStoreRetriever`. Cách chia này làm rõ trách nhiệm và giúp review dễ nhận ra thành phần nào có quyền thực hiện thao tác thay đổi dữ liệu.
+The indexing service has the API needed to add and delete documents. `KnowledgeSearchService` in the earlier section depends only on `VectorStoreRetriever`. This split clarifies responsibilities and makes it obvious during code review which component is allowed to mutate data.
 
-Trong một Spring ApplicationContext, cả hai service có thể sử dụng cùng một backend và cùng một bean `VectorStore`. Việc khai báo kiểu interface khác nhau giới hạn các phương thức mà từng service sử dụng ở thời điểm biên dịch.
+Within a single Spring ApplicationContext, both services can use the same backend and the same `VectorStore` bean. Declaring distinct interface types restricts the methods each service can invoke at compile time.
 
-## 6. Phân biệt giới hạn interface với quyền bảo mật thực tế
+## 6. Distinguishing Interface Boundaries from Actual Security Permissions
 
-`VectorStoreRetriever` là ranh giới API ở tầng mã nguồn, không tự tạo ra một ranh giới bảo mật ở database. Trong triển khai thông thường, đối tượng thực tế được inject vẫn là một implementation của `VectorStore`; mã khác có thể nhận bean `VectorStore` hoặc thực hiện cast nếu có tham chiếu đến cùng đối tượng.
+`VectorStoreRetriever` is a source-code API boundary; it does not create a database-level security boundary on its own. In a typical deployment, the injected object is still a `VectorStore` implementation; other code could obtain the `VectorStore` bean or cast if it holds a reference to the same object.
 
-Nếu yêu cầu chỉ là tránh để service truy vấn gọi nhầm thao tác ghi, phụ thuộc vào `VectorStoreRetriever` là một thiết kế phù hợp. Nếu yêu cầu là tài khoản chạy truy vấn không thể thay đổi dữ liệu ngay cả khi mã ứng dụng gọi nhầm API, cần áp dụng quyền ở tầng database hoặc tách dịch vụ với credentials riêng.
+If the goal is solely to prevent the query service from accidentally invoking write operations, depending on `VectorStoreRetriever` is an appropriate design. If the requirement is that the query-running account cannot modify data even if application code calls the wrong API, enforce permissions at the database layer or split services with separate credentials.
 
-Với PostgreSQL và PGvector, có thể tạo role dành cho ứng dụng truy vấn và chỉ cấp quyền `SELECT` trên bảng vector:
+With PostgreSQL and PGvector, you can create a role for the query application and grant only `SELECT` on the vector table:
 
 ```sql
 CREATE ROLE rag_reader LOGIN;
@@ -214,15 +214,15 @@ GRANT USAGE ON SCHEMA public TO rag_reader;
 GRANT SELECT ON TABLE public.vector_store TO rag_reader;
 ```
 
-Thay database, schema và tên bảng theo cấu hình thực tế của PGvector. Cấu hình thông tin xác thực cho role bằng secret manager hoặc cơ chế xác thực do môi trường triển khai cung cấp. Role truy vấn không được là thành viên của role ghi, chủ sở hữu bảng hoặc role có quyền `INSERT`, `UPDATE`, `DELETE` hay DDL. Quản trị viên có thể cấp quyền cho bảng mới bằng default privileges nếu cần.
+Substitute the database, schema, and table names according to your actual PGvector configuration. Configure credentials for the role via a secret manager or the authentication mechanism provided by the deployment environment. The query role must not be a member of the write role, table owner, or any role holding `INSERT`, `UPDATE`, `DELETE`, or DDL privileges. Administrators can grant permissions on new tables using default privileges if needed.
 
-Trong ứng dụng chỉ đọc, schema nên được tạo trước bởi quy trình migration hoặc ứng dụng quản trị. Với PGvector, đặt `spring.ai.vectorstore.pgvector.initialize-schema: false` để ứng dụng truy vấn không cần quyền tạo extension hoặc bảng khi khởi động. Tài khoản đọc chỉ cần quyền kết nối, sử dụng schema và đọc bảng cần thiết.
+In a read-only application, the schema should be created beforehand by a migration pipeline or admin application. With PGvector, set `spring.ai.vectorstore.pgvector.initialize-schema: false` so the query application does not need permissions to create extensions or tables on startup. The read account only needs permission to connect, use the schema, and read the required table.
 
-Một filter metadata như `tenantId == 'tenant-a'` không tự thay thế quyền database. Giá trị tenant phải được lấy từ danh tính đã xác thực ở phía server; không tin giá trị tenant do client tự gửi. Nếu cần cách ly tenant ở mức dữ liệu, hãy kết hợp kiểm soát truy vấn với quyền database hoặc row-level security phù hợp.
+A metadata filter such as `tenantId == 'tenant-a'` does not replace database permissions on its own. The tenant value must be derived from a server-side authenticated identity; do not trust a tenant value submitted by the client. If data-level tenant isolation is required, combine query controls with database permissions or appropriate row-level security.
 
-## 7. Dùng retriever trong luồng RAG
+## 7. Using Retriever in a RAG Flow
 
-Trong RAG, retriever lấy các tài liệu liên quan rồi chuyển nội dung đó cho chat model để tạo câu trả lời. Service RAG không cần thao tác quản lý dữ liệu vector:
+In RAG, the retriever fetches relevant documents and passes their content to a chat model to generate an answer. The RAG service needs no vector data management operations:
 
 ```java
 import java.util.List;
@@ -254,7 +254,7 @@ public class KnowledgeAnswerService {
             .collect(Collectors.joining("\n\n"));
 
         return chatClient.prompt()
-            .system("Trả lời dựa trên ngữ cảnh sau. Nếu ngữ cảnh không đủ, hãy nói rõ.\n\n"
+            .system("Answer based on the following context. If the context is insufficient, state so clearly.\n\n"
                 + context)
             .user(question)
             .call()
@@ -263,24 +263,24 @@ public class KnowledgeAnswerService {
 }
 ```
 
-Đây là ví dụ rút gọn cho luồng truy xuất rồi sinh câu trả lời. Ứng dụng thực tế nên giới hạn số tài liệu, kiểm tra trường hợp không có kết quả, giữ thông tin nguồn để trích dẫn và xử lý ngữ cảnh dài trước khi gửi cho chat model.
+This is a streamlined example of a retrieve-then-generate flow. A production application should cap the number of documents, handle empty result sets, preserve source metadata for citations, and manage long context before sending to the chat model.
 
-### VectorStoreRetriever và VectorStoreDocumentRetriever là hai abstraction khác nhau
+### VectorStoreRetriever and VectorStoreDocumentRetriever Are Distinct Abstractions
 
-Spring AI còn có `VectorStoreDocumentRetriever` trong package `org.springframework.ai.rag.retrieval.search`. Đây là một adapter thuộc RAG retrieval API, triển khai `DocumentRetriever` và cung cấp builder với `vectorStore`, `topK`, `similarityThreshold` cùng `filterExpression`.
+Spring AI also includes `VectorStoreDocumentRetriever` in package `org.springframework.ai.rag.retrieval.search`. This is an adapter belonging to the RAG retrieval API that implements `DocumentRetriever` and offers a builder with `vectorStore`, `topK`, `similarityThreshold`, and `filterExpression`.
 
-Hai abstraction phục vụ các lớp khác nhau:
+The two abstractions serve different layers:
 
-| Thành phần | Package | Vai trò |
+| Component | Package | Role |
 |---|---|---|
-| `VectorStoreRetriever` | `org.springframework.ai.vectorstore` | Interface lõi chỉ đọc, cung cấp `similaritySearch` |
-| `VectorStoreDocumentRetriever` | `org.springframework.ai.rag.retrieval.search` | Adapter cho pipeline RAG, nhận `Query` và triển khai `DocumentRetriever` |
+| `VectorStoreRetriever` | `org.springframework.ai.vectorstore` | Core read-only interface providing `similaritySearch` |
+| `VectorStoreDocumentRetriever` | `org.springframework.ai.rag.retrieval.search` | Adapter for RAG pipelines, accepting `Query` and implementing `DocumentRetriever` |
 
-Nếu service chỉ cần tìm kiếm trực tiếp trong vector store, `VectorStoreRetriever` là dependency nhỏ gọn. Nếu đang xây dựng pipeline RAG theo abstraction `DocumentRetriever`, hãy cân nhắc `VectorStoreDocumentRetriever` và API của phiên bản tương ứng.
+If a service only needs direct search against the vector store, `VectorStoreRetriever` is a minimal dependency. If you are building a RAG pipeline around the `DocumentRetriever` abstraction, consider `VectorStoreDocumentRetriever` and the API of the corresponding version.
 
-## 8. Dùng interface truy xuất riêng khi phiên bản chưa hỗ trợ
+## 8. Using a Custom Retrieval Interface on Older Versions
 
-Nếu dự án đang dùng Spring AI trước 1.0.0 và chưa có `VectorStoreRetriever`, có thể tạo một interface thuộc ứng dụng để giới hạn API mà service truy vấn nhìn thấy:
+If a project is on Spring AI prior to 1.0.0 and lacks `VectorStoreRetriever`, you can define an application-owned interface to restrict the API visible to query services:
 
 ```java
 import java.util.List;
@@ -292,7 +292,7 @@ public interface KnowledgeRetriever {
 }
 ```
 
-Adapter triển khai interface này bằng API tìm kiếm của `VectorStore` trong phiên bản đang dùng:
+An adapter implements this interface using the `VectorStore` search API in the version being used:
 
 ```java
 import java.util.List;
@@ -317,11 +317,11 @@ public class VectorStoreKnowledgeRetriever implements KnowledgeRetriever {
 }
 ```
 
-Các service truy vấn chỉ phụ thuộc `KnowledgeRetriever`. Khi nâng cấp lên Spring AI 1.0.0 trở lên, có thể chuyển adapter sang `VectorStoreRetriever` nếu phù hợp. Cần đối chiếu chữ ký phương thức `similaritySearch` với đúng phiên bản cũ vì API vector store đã thay đổi qua các dòng phát hành.
+Query services depend only on `KnowledgeRetriever`. When upgrading to Spring AI 1.0.0 or later, you can switch the adapter to `VectorStoreRetriever` if appropriate. Check the `similaritySearch` method signature against your exact legacy version, as the vector store API evolved across release lines.
 
-## 9. Kiểm thử và các lỗi thường gặp
+## 9. Testing and Common Issues
 
-Có thể kiểm tra dependency injection bằng một Spring Boot test:
+You can verify dependency injection with a Spring Boot test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -344,32 +344,32 @@ class RetrieverConfigurationTest {
 }
 ```
 
-Test trên xác nhận Spring có thể inject bean qua interface truy xuất. Kiểm thử tích hợp nên gọi tìm kiếm trên vector store thử nghiệm để xác nhận kết nối, embedding model, metadata filter và kết quả.
+The test above confirms Spring can inject the bean through the retrieval interface. Integration tests should invoke searches against a test vector store to verify connectivity, the embedding model, metadata filters, and results.
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không tìm thấy bean `VectorStoreRetriever` | Chưa có bean `VectorStore`, thiếu starter hoặc auto-configuration chưa được kích hoạt | Kiểm tra dependency, datasource, embedding model và điều kiện auto-configuration |
-| Có nhiều bean `VectorStoreRetriever` | Ứng dụng có nhiều vector store | Dùng `@Qualifier` hoặc đánh dấu bean mặc định bằng `@Primary` |
-| Service đọc gọi được API ghi | Service đang inject `VectorStore` thay vì interface chỉ đọc | Đổi constructor dependency sang `VectorStoreRetriever` |
-| Tài khoản đọc vẫn ghi được database | Chỉ giới hạn kiểu Java, database credentials vẫn có quyền ghi | Dùng role database chỉ có `SELECT`, kiểm tra quyền kế thừa |
-| Lỗi quyền khi ứng dụng khởi động | PGvector cố khởi tạo schema bằng tài khoản đọc | Tạo schema qua migration và tắt `initialize-schema` ở ứng dụng đọc |
-| `UnsupportedOperationException` khi truyền `float[]` | Vector store implementation không hỗ trợ overload mới | Dùng `similaritySearch(SearchRequest)` hoặc chọn backend hỗ trợ, sau khi xác nhận phiên bản |
-| Kết quả truy xuất không đúng | Sai embedding model, metadata filter, threshold hoặc dữ liệu index | Kiểm tra cấu hình embedding, phiên bản index và tập truy vấn đánh giá |
+| `VectorStoreRetriever` bean not found | No `VectorStore` bean exists, missing starter, or auto-configuration not active | Check dependencies, datasource, embedding model, and auto-configuration conditions |
+| Multiple `VectorStoreRetriever` beans | Application has multiple vector stores | Use `@Qualifier` or mark the default bean with `@Primary` |
+| Read service can call write APIs | Service injects `VectorStore` instead of the read-only interface | Change constructor dependency to `VectorStoreRetriever` |
+| Read account can still write to database | Only Java type is restricted; database credentials still allow writes | Use a database role with `SELECT` only and check inherited privileges |
+| Permission error on application startup | PGvector attempts to initialize schema with the read account | Create schema via migrations and disable `initialize-schema` in the read app |
+| `UnsupportedOperationException` when passing `float[]` | Vector store implementation does not support the new overload | Use `similaritySearch(SearchRequest)` or choose a supporting backend after checking version |
+| Incorrect retrieval results | Wrong embedding model, metadata filter, threshold, or index data | Verify embedding configuration, index version, and evaluation query set |
 
-## 10. Quy trình triển khai
+## 10. Implementation Workflow
 
-1. Kiểm tra Spring AI version và xác nhận `VectorStoreRetriever` có trong API (từ 1.0.0).
-2. Cấu hình một bean `VectorStore` bằng starter hoặc Java configuration.
-3. Inject `VectorStoreRetriever` vào các service chỉ tìm kiếm; dùng `VectorStore` cho service lập chỉ mục và quản lý tài liệu.
-4. Dùng `SearchRequest` để kiểm soát `topK`, threshold và metadata filter.
-5. Nếu cần giới hạn quyền thật sự, dùng database role chỉ đọc và tách credentials khỏi tiến trình ghi.
-6. Với PGvector, chuẩn bị schema bằng migration và tắt schema initialization trong ứng dụng đọc.
-7. Kiểm thử injection, tìm kiếm, filter và quyền database; đánh giá chất lượng truy xuất trên tập câu hỏi đại diện.
-8. Chỉ dùng overload tìm kiếm bằng vector tự tạo từ Spring AI 2.1.0 khi implementation đã xác nhận hỗ trợ.
+1. Check the Spring AI version and confirm `VectorStoreRetriever` is present in the API (since 1.0.0).
+2. Configure a `VectorStore` bean via starter or Java configuration.
+3. Inject `VectorStoreRetriever` into search-only services; use `VectorStore` for indexing and document management services.
+4. Use `SearchRequest` to control `topK`, threshold, and metadata filters.
+5. When true permission enforcement is needed, use a read-only database role and isolate credentials from the write process.
+6. With PGvector, prepare the schema via migrations and disable schema initialization in the read application.
+7. Test injection, search, filters, and database permissions; evaluate retrieval quality on a representative question set.
+8. Only use the custom-vector search overload introduced in Spring AI 2.1.0 when the implementation is confirmed to support it.
 
-`VectorStoreRetriever` giúp mô tả chính xác quyền truy xuất mà một service cần. Khi kết hợp interface này với quyền database phù hợp, ứng dụng có thể tách rõ luồng đọc và luồng ghi, đồng thời giảm nguy cơ một thành phần truy vấn vô tình thay đổi dữ liệu đã lập chỉ mục.
+`VectorStoreRetriever` helps express the exact retrieval access a service needs. Pairing this interface with appropriate database permissions allows an application to separate read and write flows cleanly while reducing the risk of a query component accidentally mutating indexed data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Vector Store API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI 2.1.x API – VectorStoreRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStoreRetriever.html)

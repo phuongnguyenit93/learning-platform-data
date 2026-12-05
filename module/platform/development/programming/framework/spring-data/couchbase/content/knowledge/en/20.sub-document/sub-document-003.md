@@ -1,41 +1,41 @@
-# lookupIn và mutateIn tại lớp Java SDK
+# lookupIn and mutateIn at the Java SDK Layer
 
-## 1. Vì sao cần thao tác trực tiếp bằng Couchbase Java SDK?
+## 1. Why Operate Directly Through the Couchbase Java SDK?
 
-Trong module **SPRING_DATA_COUCHBASE**, người học xây dựng tầng truy cập dữ liệu Couchbase qua entity mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, quản lý bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive. Những cách này bổ trợ cho nhau; không phải thao tác nào cũng nên lấy cả một Java entity rồi `save` toàn bộ JSON.
+In the **SPRING_DATA_COUCHBASE** module, learners build the Couchbase data access layer through entity mapping, repositories, `CouchbaseTemplate`, SQL++ queries, bucket/scope/collection management, indexes, TTL, CAS, transactions, and reactive APIs. These approaches complement one another; not every operation should fetch an entire Java entity and `save` the whole JSON document.
 
-Giả sử document hồ sơ người dùng dài hàng chục kilobyte nhưng ứng dụng chỉ muốn:
+Suppose a user profile document is tens of kilobytes long, yet the application only wants to:
 
-- Lấy `profile.display_name` để hiển thị.
-- Xem `profile.phone` có tồn tại không.
-- Tăng `stats.views` lên một đơn vị.
-- Gắn thêm một tag vào `tags`.
-- Cập nhật `preferences.locale` mà giữ nguyên những field khác.
+- Fetch `profile.display_name` for display.
+- Check whether `profile.phone` exists.
+- Increment `stats.views` by one.
+- Append a tag to `tags`.
+- Update `preferences.locale` while leaving all other fields untouched.
 
-Couchbase Java SDK cung cấp hai phương thức **Key-Value Sub-document**:
+The Couchbase Java SDK provides two **Key-Value Sub-document** methods:
 
-- `Collection.lookupIn(id, specs)`: đọc một hay nhiều JSON paths.
-- `Collection.mutateIn(id, specs)`: biến đổi một hay nhiều JSON paths trong **cùng document**.
+- `Collection.lookupIn(id, specs)`: reads one or more JSON paths.
+- `Collection.mutateIn(id, specs)`: mutates one or more JSON paths within **the same document**.
 
-Ứng dụng gửi **document key, danh sách thao tác và đường dẫn JSON**, không phải tải body đầy đủ để chỉnh một property. Điều này có thể giảm lượng dữ liệu truyền qua mạng và chi phí serialization khi chỉ truy cập một phần nhỏ của document.
+The application sends **the document key, list of operations, and JSON paths** instead of loading the entire body just to modify one property. This can reduce network transfer and serialization overhead when accessing only a small slice of a document.
 
-**Sub-document không tạo document con độc lập.** Toàn bộ các path vẫn nằm trong cùng một Couchbase document, chia sẻ document key, CAS và expiry/TTL. `lookupIn` và `mutateIn` ở đây thuộc KV service, **khác** với SQL++ `SELECT`/`UPDATE` và không phải những phương thức tự động của `CouchbaseRepository`.
+**Sub-document does not create an independent child document.** All paths remain inside the same Couchbase document, sharing the document key, CAS, and expiry/TTL. `lookupIn` and `mutateIn` here belong to the KV service, which is **different** from SQL++ `SELECT`/`UPDATE` and not automatically generated methods of `CouchbaseRepository`.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lấy đúng `Collection` Java SDK từ bucket/scope/collection và chọn phương thức sync/async/reactive.
-2. Viết `LookupInSpec.get/exists/count`, đọc `LookupInResult` và xử lý lỗi từng spec.
-3. Viết `MutateInSpec` cho object, array và counter; hiểu `MutateInResult`.
-4. Dùng `MutateInOptions` cho CAS, expiry, durability, timeout và store semantics có chủ đích.
-5. Phân biệt atomicity của nhiều specs trong **một request** với nhiều requests hoặc nhiều documents.
-6. Xử lý JSON path MISSING/NULL/sai kiểu, schema cũ, serializer và exception.
-7. Thiết kế integration test, quan sát hiệu năng và phối hợp an toàn với Spring Data.
+1. Obtain the right Java SDK `Collection` from bucket/scope/collection and pick sync/async/reactive methods.
+2. Write `LookupInSpec.get/exists/count`, read `LookupInResult`, and handle per-spec errors.
+3. Write `MutateInSpec` for objects, arrays, and counters; understand `MutateInResult`.
+4. Use `MutateInOptions` for CAS, expiry, durability, timeout, and deliberate store semantics.
+5. Distinguish atomicity of multiple specs in **one request** from multiple requests or multiple documents.
+6. Handle MISSING/NULL/wrong-type JSON paths, legacy schemas, serializers, and exceptions.
+7. Design integration tests, observe performance, and coordinate safely with Spring Data.
 
-## 2. Mô hình dữ liệu và luồng xử lý
+## 2. Data Model and Processing Flow
 
-Giả sử ứng dụng dùng document key `user::42` trong collection `shop`.`app`.`users`:
+Suppose the application uses document key `user::42` in collection `shop`.`app`.`users`:
 
 ```json
 {
@@ -57,43 +57,43 @@ Giả sử ứng dụng dùng document key `user::42` trong collection `shop`.`a
 }
 ```
 
-Nếu cần lấy `display_name` và `views`, `get(id)` có thể trả cả body; `lookupIn` chỉ yêu cầu hai path. Nếu cần tăng `views`, `mutateIn` có thể dùng server-side counter mà không gửi body thay thế.
+If you only need `display_name` and `views`, `get(id)` returns the entire body; `lookupIn` requests only those two paths. If you need to increment `views`, `mutateIn` can use a server-side counter without sending a replacement body.
 
 ```mermaid
 flowchart TD
-    A["Java service"] --> B{"Đã biết document key?"}
-    B -->|"Không"| C["SQL++ hoặc thiết kế key lookup"]
-    B -->|"Có"| D{"Nhu cầu?"}
-    D -->|"Toàn aggregate"| E["Repository / CouchbaseTemplate / get"]
-    D -->|"Vài field"| F["Collection.lookupIn"]
-    D -->|"Sửa vài path"| G["Collection.mutateIn"]
+    A["Java service"] --> B{"Document key known?"}
+    B -->|"No"| C["SQL++ or design a key lookup"]
+    B -->|"Yes"| D{"Requirement?"}
+    D -->|"Whole aggregate"| E["Repository / CouchbaseTemplate / get"]
+    D -->|"A few fields"| F["Collection.lookupIn"]
+    D -->|"Modify a few paths"| G["Collection.mutateIn"]
     F --> H["KV Sub-document"]
     G --> H
-    E --> I["Mapping/SDK full document"]
+    E --> I["Mapping / SDK full document"]
 ```
 
-Điểm khác biệt cần nhớ:
+Key distinctions to keep in mind:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| Document key `user::42` | Chọn một document trong collection. |
-| JSON path `profile.display_name` | Chọn một phần trong body. |
-| `LookupInSpec` | Mô tả thao tác đọc; không thay đổi body. |
-| `MutateInSpec` | Mô tả thao tác sửa; có thể thay đổi CAS. |
-| `LookupInResult` | Trả nội dung/trạng thái theo vị trí spec và CAS. |
-| `MutateInResult` | Trả CAS/mutation metadata và output của một số specs như counter. |
-| SQL++ | Truy vấn trên tập documents, có query planning/index và consistency riêng. |
-| Spring Data mapping | Chuyển Java entity ↔ JSON; không tự được gọi bởi raw SDK subdoc. |
+| Document key `user::42` | Selects one document in the collection. |
+| JSON path `profile.display_name` | Selects part of the body. |
+| `LookupInSpec` | Describes a read operation; does not modify the body. |
+| `MutateInSpec` | Describes a write operation; can change CAS. |
+| `LookupInResult` | Returns content/status by spec position and CAS. |
+| `MutateInResult` | Returns CAS/mutation metadata and output from certain specs like counters. |
+| SQL++ | Queries across a set of documents, with its own query planning/indexes and consistency. |
+| Spring Data mapping | Converts Java entity ↔ JSON; not invoked automatically by raw SDK subdoc. |
 
-## 3. Lấy đúng `Collection` trong Java SDK
+## 3. Obtaining the Right `Collection` in the Java SDK
 
-Các đoạn code sử dụng Couchbase Java SDK 3.x (chính xác tên method/options cần đối chiếu với dependency thực tế của ứng dụng). Giả sử `Cluster` được quản lý bởi cấu hình an toàn hoặc bean của Spring và ứng dụng có quyền vào collection đích.
+The code snippets use Couchbase Java SDK 3.x (exact method names/options should be checked against your project's actual dependencies). Assume `Cluster` is managed via secure configuration or a Spring bean and the application has permissions for the target collection.
 
 ```java
 import com.couchbase.client.java.Cluster;
 import com.couchbase.client.java.Collection;
 
-// cluster đã được thiết lập bởi ứng dụng, không hard-code credential.
+// cluster has already been set up by the application; do not hard-code credentials.
 Collection users = cluster.bucket("shop")
     .scope("app")
     .collection("users");
@@ -101,16 +101,16 @@ Collection users = cluster.bucket("shop")
 String key = "user::42";
 ```
 
-Đây là **Couchbase SDK Collection**, không phải `java.util.Collection`.
+This is a **Couchbase SDK Collection**, not `java.util.Collection`.
 
-- `shop`: bucket chứa dữ liệu.
+- `shop`: bucket holding the data.
 - `app`: scope.
 - `users`: collection.
-- `key`: document ID, ví dụ `user::42`.
+- `key`: document ID, such as `user::42`.
 
-Trước khi thao tác, xác minh môi trường, RBAC, nơi khởi tạo `Cluster` và lifecycle của SDK client. Không tạo/đóng `Cluster` ở mỗi request HTTP. Nếu Spring Data repository đang trỏ collection khác, `users.lookupIn(...)` sẽ **không** tự chuyển sang collection của repository.
+Before operating, verify the environment, RBAC, where `Cluster` is initialized, and SDK client lifecycle. Never create/close a `Cluster` per HTTP request. If a Spring Data repository points to a different collection, `users.lookupIn(...)` will **not** automatically switch to the repository's collection.
 
-### 3.1. Chuẩn bị imports thông dụng
+### 3.1. Common Imports Setup
 
 ```java
 import java.time.Duration;
@@ -127,11 +127,11 @@ import com.couchbase.client.java.kv.MutateInResult;
 import com.couchbase.client.java.kv.MutateInSpec;
 ```
 
-Các ví dụ tiếp theo giả định `users` là biến `Collection` đã khởi tạo. Một số đoạn là **thân phương thức** để tập trung vào API, không phải file Java tự chạy nếu thiếu class, dependency injection và imports.
+The examples below assume `users` is an initialized `Collection` variable. Several snippets are **method bodies** to focus on the API rather than standalone Java files with class declarations, dependency injection, and imports.
 
-## 4. `lookupIn`: API, specs và kết quả
+## 4. `lookupIn`: API, Specs, and Results
 
-Hình dạng API chính:
+Primary API shape:
 
 ```java
 LookupInResult result =
@@ -140,7 +140,7 @@ LookupInResult result =
     ));
 ```
 
-Hoặc truyền `LookupInOptions`:
+Or pass `LookupInOptions`:
 
 ```java
 LookupInResult result = users.lookupIn(
@@ -151,17 +151,17 @@ LookupInResult result = users.lookupIn(
 );
 ```
 
-`LookupInOptions` là cách cấu hình riêng cho lần gọi lookup; không nhầm với `MutateInOptions` vốn dành cho ghi.
+`LookupInOptions` configures options specific to a lookup call; do not confuse it with `MutateInOptions`, which is for writes.
 
-### 4.1. Ba specs đọc cơ bản
+### 4.1. Three Basic Read Specs
 
-| `LookupInSpec` | Kết quả cần quan tâm | Trường hợp phù hợp |
+| `LookupInSpec` | Result of Interest | When Suitable |
 | --- | --- | --- |
-| `get(path)` | Giá trị JSON tại path | Cần nội dung field/nested object/array. |
-| `exists(path)` | Boolean thể hiện path tồn tại hay không | Chỉ cần biết có field, tiết kiệm payload. |
-| `count(path)` | Số phần tử trong array/object tương ứng | Cần count mà không tải toàn bộ array/object. |
+| `get(path)` | JSON value at path | Need field/nested object/array content. |
+| `exists(path)` | Boolean indicating whether path exists | Only need presence check, saving payload. |
+| `count(path)` | Number of elements in an array/object | Need count without transferring the whole array/object. |
 
-Ví dụ:
+Example:
 
 ```java
 LookupInResult result = users.lookupIn(
@@ -178,11 +178,11 @@ boolean hasPhone = result.exists(1);
 int tagCount = result.contentAs(2, Integer.class);
 ```
 
-**Chỉ số 0, 1, 2 là vị trí spec trong request**, không phải vị trí của JSON array `tags`. `result.contentAs(0, String.class)` đọc kết quả của `get` đầu tiên; `result.exists(1)` đọc kết quả của `exists` thứ hai.
+**Indexes 0, 1, and 2 are the positions of the specs in the request**, not positions inside the `tags` JSON array. `result.contentAs(0, String.class)` reads the first `get` result; `result.exists(1)` reads the second `exists` result.
 
-### 4.2. Đọc đúng kiểu JSON
+### 4.2. Reading the Right JSON Type
 
-Nếu JSON body có:
+If the JSON body contains:
 
 ```json
 {
@@ -191,7 +191,7 @@ Nếu JSON body có:
 }
 ```
 
-có thể đọc:
+you can read:
 
 ```java
 LookupInResult result = users.lookupIn(
@@ -207,11 +207,11 @@ JsonObject profile = result.contentAsObject(1);
 String name = profile.getString("display_name");
 ```
 
-`contentAs(index, Class<T>)` giải mã theo serializer và kiểu đích được chọn. `contentAsObject(index)` thuận tiện khi path trỏ object; `contentAsArray(index)` thích hợp với array; `contentAsBytes(index)` trả raw JSON bytes của một path.
+`contentAs(index, Class<T>)` decodes according to the configured serializer and target class. `contentAsObject(index)` is convenient when the path points to an object; `contentAsArray(index)` suits arrays; `contentAsBytes(index)` returns raw JSON bytes for a path.
 
-Không giả định serializer đọc number thành cùng wrapper type trên mọi pipeline. Chọn `Long.class`/`Integer.class` theo giá trị thực, miền số và codec của dự án; bổ sung test các giá trị biên. Với tiền tệ, không chuyển ngầm qua `double` nếu cần độ chính xác.
+Do not assume a serializer always decodes numbers into the exact same wrapper type across pipelines. Choose `Long.class`/`Integer.class` according to actual values, numeric range, and your project's codec; add tests for boundary values. For money, never implicitly convert through `double` when exact precision is required.
 
-### 4.3. Đọc array hoặc element
+### 4.3. Reading an Array or Element
 
 ```java
 LookupInResult result = users.lookupIn(
@@ -226,19 +226,19 @@ JsonArray tags = result.contentAsArray(0);
 String firstTag = result.contentAs(1, String.class);
 ```
 
-Trong path `tags[0]`, index 0 chọn **phần tử đầu tiên của array**; nó không liên quan đến spec index 1 dùng để giải mã.
+In path `tags[0]`, index 0 selects **the first element of the array**; it has nothing to do with spec index 1 used for decoding.
 
-### 4.4. Nhiều lookup specs cùng request
+### 4.4. Multiple Lookup Specs in One Request
 
-Couchbase thực hiện các specs đọc trong một `lookupIn` dựa trên **cùng phiên bản document**, thay vì mỗi path được đọc ở một KV round-trip riêng. Đây là đặc điểm hữu ích khi cần ghép nhiều giá trị nhất quán tại thời điểm lookup. Nhưng **sau khi lookup trả về**, writer khác vẫn có thể sửa document; nếu bước sau là mutation phụ thuộc snapshot, cần CAS.
+Couchbase executes read specs within a single `lookupIn` against **the same document version**, rather than reading each path in separate KV round trips. This is useful when combining multiple consistent values at lookup time. However, **after the lookup returns**, another writer can still update the document; if the next step is a snapshot-dependent mutation, use CAS.
 
-Tài liệu Sub-document hiện hành nêu giới hạn **tối đa 16 specs** trong một request. Không chia một phép kiểm tra atomic qua nhiều requests mà vẫn cho rằng tất cả đọc trên cùng snapshot.
+Current Sub-document documentation states a limit of **at most 16 specs** per request. Do not split an atomic check across multiple requests and assume they all read from the same snapshot.
 
-## 5. Lookup không thành công: lỗi từng spec khác lỗi cả request
+## 5. Unsuccessful Lookups: Per-Spec Errors vs. Request-Level Errors
 
-`lookupIn` có semantics quan trọng: các specs trong cùng request **độc lập về trạng thái thành công/thất bại**, dù cùng đọc một version của document.
+`lookupIn` has important semantics: specs in the same request **have independent success/failure statuses**, even while reading the same document version.
 
-Ví dụ:
+Example:
 
 ```java
 LookupInResult result = users.lookupIn(
@@ -253,18 +253,18 @@ LookupInResult result = users.lookupIn(
 String name = result.contentAs(0, String.class);
 boolean found = result.exists(2); // false
 
-// contentAs(1, String.class) cho path không tồn tại
-// có thể ném PathNotFoundException khi truy xuất content.
+// contentAs(1, String.class) for a non-existent path
+// may throw PathNotFoundException when accessing content.
 ```
 
-Điều cần hiểu:
+Key takeaways:
 
-- Một `get` path thiếu không làm mọi spec đọc khác tự trở thành thất bại.
-- `exists` thích hợp khi muốn kiểm tra path optional mà không đọc value.
-- Kiểm tra kết quả/thao tác giải mã riêng ở những vị trí có thể thất bại.
-- Document key không tồn tại là một lỗi **cấp document**, khác với một JSON path thiếu.
+- One `get` on a missing path does not automatically fail the other read specs.
+- `exists` is ideal when checking an optional path without reading its value.
+- Check results/decoding individually at spec positions that may fail.
+- A non-existent document key is a **document-level** error, distinct from a missing JSON path.
 
-Mẫu xử lý hẹp:
+Narrow handling pattern:
 
 ```java
 import com.couchbase.client.core.error.subdoc.PathNotFoundException;
@@ -276,15 +276,15 @@ LookupInResult result = users.lookupIn(
 
 try {
     String phone = result.contentAs(0, String.class);
-    // Sử dụng khi field có giá trị hợp lệ.
+    // Use when the field has a valid value.
 } catch (PathNotFoundException e) {
-    // Xử lý theo hợp đồng optional field, không tạo default bừa.
+    // Handle per the optional field contract; do not invent arbitrary defaults.
 }
 ```
 
-### 5.1. MISSING, NULL và sai kiểu
+### 5.1. MISSING, NULL, and Type Mismatch
 
-Ba JSON body dưới đây có ngữ nghĩa khác:
+The three JSON bodies below carry different semantics:
 
 ```json
 {"profile": {}}
@@ -298,13 +298,13 @@ Ba JSON body dưới đây có ngữ nghĩa khác:
 {"profile": {"phone": {"country_code": "+84"}}}
 ```
 
-Lần lượt: `phone` MISSING; `phone` tồn tại nhưng là JSON null; `phone` là JSON object (không phải string). Không xây chính sách data quality dựa trên việc mọi trường hợp đều thành Java `null`.
+Respectively: `phone` is MISSING; `phone` exists but is JSON null; `phone` is a JSON object (not a string). Never build a data-quality policy assuming all three turn into Java `null`.
 
-Một `get("profile.phone")` có thể trả null ở dạng thứ hai; một lần đọc `String.class` đối với dạng thứ ba có thể không đúng contract. Test riêng và phân biệt lỗi truy cập path với lỗi deserialize/validate.
+A `get("profile.phone")` may return null in the second form; reading as `String.class` in the third violates the contract. Test separately and distinguish path-access errors from deserialization/validation errors.
 
-### 5.2. Đọc từ replica là một lựa chọn nhất quán khác
+### 5.2. Reading from Replicas Is a Different Consistency Choice
 
-Với Couchbase Server **7.6 trở lên**, Java SDK hỗ trợ `lookupInAnyReplica`/`lookupInAllReplicas` theo khả năng phiên bản:
+On Couchbase Server **7.6 and newer**, the Java SDK supports `lookupInAnyReplica`/`lookupInAllReplicas` depending on version capabilities:
 
 ```java
 LookupInResult fromReplica = users.lookupInAnyReplica(
@@ -315,11 +315,11 @@ LookupInResult fromReplica = users.lookupInAnyReplica(
 );
 ```
 
-Đọc replica có thể trả một **phiên bản ít mới hơn** active copy tùy tình trạng replication. `lookupInAnyReplica` không mặc nhiên thay thế yêu cầu đọc trạng thái mới nhất để cập nhật có điều kiện. Không dùng bản đọc từ replica làm cơ sở trực tiếp cho quyết định tài chính/stock nhạy cảm nếu chưa đánh giá tính nhất quán.
+Replica reads may return a **less recent version** than the active copy depending on replication lag. `lookupInAnyReplica` does not automatically satisfy requirements to read the latest state for conditional updates. Never use a replica read as the direct basis for sensitive financial/inventory decisions without evaluating consistency.
 
-## 6. `mutateIn`: API sửa một hoặc nhiều path
+## 6. `mutateIn`: API for Modifying One or More Paths
 
-Hình dạng API chính:
+Primary API shape:
 
 ```java
 MutateInResult result = users.mutateIn(
@@ -332,18 +332,18 @@ MutateInResult result = users.mutateIn(
 long casAfter = result.cas();
 ```
 
-`MutateInSpec` mô tả từng thay đổi, `MutateInResult` trả metadata của mutation thành công. Có thể thêm `MutateInOptions` khi cần CAS, durability, expiry, timeout và outer document store semantics.
+`MutateInSpec` describes each change, and `MutateInResult` returns metadata from a successful mutation. You can pass `MutateInOptions` when CAS, durability, expiry, timeout, or outer document store semantics are needed.
 
-### 6.1. Các specs mutation trên object
+### 6.1. Mutation Specs on Objects
 
-| Spec | Ý nghĩa | Khi nào thất bại? |
+| Spec | Meaning | When Does It Fail? |
 | --- | --- | --- |
-| `insert(path,value)` | Chỉ thêm field **chưa tồn tại** | Field đã có; thiếu parent; sai path/type. |
-| `upsert(path,value)` | Thêm field nếu chưa có hoặc thay nếu có | Parent thiếu khi không bật tạo path; sai type/path. |
-| `replace(path,value)` | Thay field **đã tồn tại** | Field thiếu; path mismatch; document không tồn tại. |
-| `remove(path)` | Xóa field/path | Path không tồn tại hoặc thao tác không hợp lệ. |
+| `insert(path,value)` | Adds a field **only if it does not exist** | Field already exists; missing parent; invalid path/type. |
+| `upsert(path,value)` | Adds if absent or replaces if present | Missing parent when path creation is disabled; wrong type/path. |
+| `replace(path,value)` | Replaces a field **that already exists** | Missing field; path mismatch; document does not exist. |
+| `remove(path)` | Deletes a field/path | Path does not exist or invalid operation. |
 
-Ví dụ thêm locale phụ:
+Example adding a secondary preference:
 
 ```java
 users.mutateIn(
@@ -355,7 +355,7 @@ users.mutateIn(
 );
 ```
 
-Nếu `preferences.timezone` đã tồn tại, `insert` báo lỗi, không ghi đè. Nếu muốn cho phép thay hoặc tạo field thì dùng `upsert`:
+If `preferences.timezone` already exists, `insert` fails instead of overwriting. To allow either creating or replacing a field, use `upsert`:
 
 ```java
 users.mutateIn(
@@ -367,17 +367,17 @@ users.mutateIn(
 );
 ```
 
-`upsert` **ở path level** khác với `Collection.upsert(id, body)` ở document level. Mặc định outer document cần tồn tại trong `mutateIn`; tạo document mới là một tùy chọn **riêng** của `MutateInOptions`.
+`upsert` **at the path level** differs from `Collection.upsert(id, body)` at the document level. By default, the outer document must already exist for `mutateIn`; creating a new document is a **separate** option on `MutateInOptions`.
 
-### 6.2. Vì sao không dùng `upsert` thay cho mọi spec?
+### 6.2. Why Not Use `upsert` Instead of Every Spec?
 
-Đối với field bắt buộc như `profile.display_name`, việc `upsert` thành công khi field đang thiếu có thể che dấu schema bị hỏng. `replace` hữu ích vì buộc field phải tồn tại đúng chỗ. Với field được thiết kế optional, `upsert` phù hợp hơn.
+For a required field like `profile.display_name`, an `upsert` succeeding while the field was missing can hide a corrupted schema. `replace` is valuable because it enforces that the field already exists in the expected spot. For fields designed as optional, `upsert` fits better.
 
-Trong domain nhạy cảm, chọn spec dựa trên **hợp đồng dữ liệu và sự tồn tại mong đợi**, không chỉ để giảm số exception.
+In sensitive domains, choose specs based on **the data contract and expected presence**, not merely to minimize exceptions.
 
-## 7. Tạo nested path bằng `createPath()`
+## 7. Creating Nested Paths with `createPath()`
 
-Giả sử document hiện tại thiếu object `preferences.accessibility`:
+Suppose the current document lacks the `preferences.accessibility` object:
 
 ```json
 {
@@ -387,9 +387,9 @@ Giả sử document hiện tại thiếu object `preferences.accessibility`:
 }
 ```
 
-Một thao tác `upsert("preferences.accessibility.large_text", true)` có thể báo lỗi vì parent `preferences.accessibility` chưa tồn tại.
+An `upsert("preferences.accessibility.large_text", true)` call can fail because the parent `preferences.accessibility` does not exist yet.
 
-Trong SDK 3.x, có thể dùng:
+In SDK 3.x, you can use:
 
 ```java
 users.mutateIn(
@@ -402,18 +402,18 @@ users.mutateIn(
 );
 ```
 
-Tác dụng: cho phép tạo các object trung gian cần thiết khi có thể. **Không phải migration tự động**:
+Effect: allows creating required intermediate objects when possible. **It is not an automatic migration**:
 
-- Nếu `preferences` là string, không tự biến nó thành object mà không mất dữ liệu.
-- Nếu schema cũ dùng tên khác như `pref`, `createPath` không biết phải chuyển giá trị cũ.
-- Nếu là field bắt buộc mà thiếu do dữ liệu bị lỗi, việc tạo mới không giải thích nguồn gốc vấn đề.
-- Nếu nested JSON cần thêm audit, schema version hay ràng buộc nghiệp vụ, vẫn phải thực thi ở application layer.
+- If `preferences` is a string, it cannot safely turn it into an object without losing data.
+- If the old schema used another name such as `pref`, `createPath` does not know to move the old value.
+- If a required field is missing due to corrupted data, creating a new one does not explain the root cause.
+- If the nested JSON requires auditing, schema version, or business constraints, those must still be enforced at the application layer.
 
-Không bật tạo parent cho mọi mutation mù quáng; một typo trong path có thể sinh ra cây JSON ngoài dự kiến.
+Do not blindly enable parent creation on every mutation; a typo in a path could generate an unintended JSON tree.
 
-## 8. Sửa nhiều path atomic bằng một `mutateIn`
+## 8. Modifying Multiple Paths Atomically with One `mutateIn`
 
-Ví dụ cần đổi locale và tăng lượt xem:
+Example changing locale and incrementing views:
 
 ```java
 MutateInResult result = users.mutateIn(
@@ -427,23 +427,23 @@ MutateInResult result = users.mutateIn(
 );
 ```
 
-Với **cùng một document key**, các specs trong request mutation được áp dụng theo tính **nguyên tử (atomicity)**: nếu một mutation spec thất bại, toàn request không để lại trạng thái chỉ cập nhật một phần.
+For **the same document key**, specs in a mutation request are applied with **atomicity**: if one mutation spec fails, the entire request leaves no partially updated state.
 
-Cần phân biệt:
+Keep these distinct:
 
-| Trường hợp | Có atomicity chung? |
+| Case | Shared Atomicity? |
 | --- | --- |
-| Hai specs trong một `mutateIn(id,List.of(...))` | Có, trên một document. |
-| Hai lần gọi `mutateIn` tuần tự với cùng ID | Không có atomicity chung giữa hai requests. |
-| `mutateIn("user::42",...)` và `mutateIn("user::43",...)` | Không tự trở thành một transaction nhiều documents. |
-| Một `lookupIn` rồi một `mutateIn` | Hai requests; writer khác có thể xen giữa. |
-| Hai document có giao dịch nghiệp vụ chung | Cần transaction/thiết kế nhất quán riêng. |
+| Two specs in one `mutateIn(id,List.of(...))` | Yes, on one document. |
+| Two sequential `mutateIn` calls with the same ID | No shared atomicity across the two requests. |
+| `mutateIn("user::42",...)` and `mutateIn("user::43",...)` | Does not become a multi-document transaction. |
+| One `lookupIn` followed by one `mutateIn` | Two requests; another writer can interleave. |
+| Two documents sharing a business transaction | Requires a transaction or dedicated consistency design. |
 
-**Giới hạn:** mỗi `lookupIn` hoặc `mutateIn` có thể chứa tối đa **16 specs** theo tài liệu Sub-document SDK hiện hành. Nếu cần nhiều hơn, tách thao tác nhưng phải ý thức rằng atomicity ban đầu không còn bao phủ tất cả requests.
+**Limit:** each `lookupIn` or `mutateIn` can contain at most **16 specs** per current Sub-document SDK documentation. If you need more, split operations while recognizing that initial atomicity no longer spans all requests.
 
-### 8.1. Một spec lỗi thì xử lý thế nào?
+### 8.1. What Happens When One Spec Fails?
 
-Giả sử:
+Suppose:
 
 ```java
 users.mutateIn(
@@ -452,16 +452,16 @@ users.mutateIn(
         MutateInSpec.replace(
             "profile.city", "Ha Noi"),
         MutateInSpec.insert(
-            "profile.display_name", "Tên trùng")
+            "profile.display_name", "Duplicate name")
     )
 );
 ```
 
-Nếu `display_name` đã tồn tại, `insert` có thể lỗi `PathExistsException` (đôi khi được bao gói như lỗi multi-mutation theo SDK/protocol). Đừng coi `profile.city` đã được commit chỉ vì spec đó đứng trước. Trong một request `mutateIn` thất bại, phải đối chiếu lỗi và document state theo atomicity của request; không ghi audit "đổi city thành công" một cách độc lập.
+If `display_name` already exists, `insert` may fail with `PathExistsException` (sometimes wrapped as a multi-mutation exception depending on SDK/protocol). Do not assume `profile.city` was committed merely because its spec came first. On a failed `mutateIn` request, treat the error and document state atomically—never emit an audit log claiming "city updated successfully" independently.
 
-## 9. `MutateInResult`, CAS và kết quả bộ đếm
+## 9. `MutateInResult`, CAS, and Counter Results
 
-Một số specs mutation như `increment`/`decrement` trả về **giá trị counter mới**:
+Certain mutation specs such as `increment`/`decrement` return **the new counter value**:
 
 ```java
 MutateInResult result = users.mutateIn(
@@ -476,28 +476,28 @@ long viewsNow = result.contentAs(0, Long.class);
 long casAfter = result.cas();
 ```
 
-Các chỉ số trong `MutateInResult.contentAs(index,...)` cũng gắn với vị trí spec trong request. Không kỳ vọng `replace` thông thường sẽ trả lại giá trị field đã thay như một `lookupIn`; nếu cần biết giá trị sau ghi, bạn đã có value gửi đi hoặc có thể đọc lại.
+Indexes in `MutateInResult.contentAs(index,...)` also correspond to the spec's position in the request. Do not expect an ordinary `replace` to return the replaced field value like a `lookupIn`; if you need the post-write value, you already sent it or can read it back.
 
-`cas()` là **CAS của document sau mutation thành công**. Đây không phải body field `schema_version` và cũng không phải document key.
+`cas()` is **the document's CAS after a successful mutation**. It is neither the body field `schema_version` nor the document key.
 
-### 9.1. Sub-document counter không phải số thực tổng quát
+### 9.1. Sub-document Counters Are Not General Floating-Point Numbers
 
-`increment("stats.views",1)` và `decrement("stats.views",1)` phục vụ **số nguyên** theo semantics counter của Couchbase. Không dùng chúng như phép tính `BigDecimal` để quản lý tiền hoặc tỷ giá.
+`increment("stats.views",1)` and `decrement("stats.views",1)` operate on **integers** under Couchbase counter semantics. Do not use them like `BigDecimal` arithmetic for currency or exchange rates.
 
-Tài liệu Couchbase nêu subdoc counter có kiểm soát overflow/underflow theo miền số nguyên có dấu được hỗ trợ. Khi counter field chưa tồn tại, server có thể tạo giá trị theo semantics counter; với parent path còn thiếu có thể cần `createPath()`. Kiểm tra miền giá trị và hành vi lỗi thực tế trong SDK/server đang chạy.
+Couchbase documentation notes that subdoc counters check overflow/underflow within the supported signed integer range. When the counter field does not exist yet, the server can initialize it per counter semantics; if parent paths are missing, `createPath()` may be required. Verify value ranges and actual error behavior on your running SDK/server.
 
-## 10. Array operations: lưu ý chữ ký của Java SDK
+## 10. Array Operations: Java SDK Signature Notes
 
-Các thao tác array thường gặp trong `MutateInSpec`:
+Common array operations in `MutateInSpec`:
 
-- `arrayAppend(path, List<?> values)`: nối **một hay nhiều giá trị** vào cuối array.
-- `arrayPrepend(path, List<?> values)`: thêm một hay nhiều giá trị vào đầu.
-- `arrayInsert(pathWithIndex, List<?> values)`: chèn tại vị trí array.
-- `arrayAddUnique(path, Object value)`: thử thêm một giá trị không trùng với semantics được SDK hỗ trợ.
+- `arrayAppend(path, List<?> values)`: appends **one or more values** to the end of an array.
+- `arrayPrepend(path, List<?> values)`: prepends one or more values to the start.
+- `arrayInsert(pathWithIndex, List<?> values)`: inserts at an array position.
+- `arrayAddUnique(path, Object value)`: attempts to add a unique value under SDK-supported semantics.
 
-**Lưu ý chữ ký quan trọng:** trong Java SDK hiện hành, `arrayAppend`/`arrayPrepend`/`arrayInsert` nhận `List<?>`. Để thêm **một** string, truyền `List.of("vip")`, không giả định overload nhận trực tiếp `"vip"`.
+**Important signature note:** in the current Java SDK, `arrayAppend`/`arrayPrepend`/`arrayInsert` accept a `List<?>`. To append **one** string, pass `List.of("vip")` rather than assuming an overload taking `"vip"` directly.
 
-### 10.1. Append và prepend
+### 10.1. Append and Prepend
 
 ```java
 users.mutateIn(
@@ -517,9 +517,9 @@ users.mutateIn(
 );
 ```
 
-Nếu array trước đó là `["member","new"]`, append thêm `"vip"` vào cuối; prepend thêm `"featured"` vào đầu. Không tự bảo đảm array không chứa duplicate.
+If the array was `["member","new"]`, append adds `"vip"` at the end; prepend adds `"featured"` at the start. Neither automatically prevents duplicates.
 
-### 10.2. Insert ở vị trí array
+### 10.2. Inserting at an Array Position
 
 ```java
 users.mutateIn(
@@ -531,9 +531,9 @@ users.mutateIn(
 );
 ```
 
-Path `tags[1]` chọn **vị trí chèn**. Với array có hai phần tử, index 1 là vị trí giữa hai phần tử. Không dùng `arrayInsert("tags",...)` để chỉ định vị trí vì spec này đòi phần kết path là array index.
+Path `tags[1]` selects **the insertion position**. For a two-element array, index 1 inserts between the two elements. Do not call `arrayInsert("tags",...)` expecting positional insertion, because this spec requires the path to end with an array index.
 
-### 10.3. Thêm giá trị không trùng
+### 10.3. Adding a Unique Value
 
 ```java
 users.mutateIn(
@@ -545,11 +545,11 @@ users.mutateIn(
 );
 ```
 
-Nếu `"vip"` đã có, thao tác có thể báo `PathExistsException`. Theo tài liệu hiện hành, `arrayAddUnique` có giới hạn: có thể báo `PathMismatchException` nếu array chứa JSON floats/objects/arrays; thêm chính các loại giá trị này có thể báo lỗi tương ứng. Vị trí phần tử được thêm **không được đảm bảo**; đừng coi array như sorted set.
+If `"vip"` is already present, the operation throws `PathExistsException`. Per current documentation, `arrayAddUnique` has limitations: it may throw `PathMismatchException` if the array contains JSON floats, objects, or arrays, and adding those types can fail similarly. The position of the inserted element **is not guaranteed**; do not treat the array as a sorted set.
 
-### 10.4. Mảng object và business uniqueness
+### 10.4. Object Arrays and Business Uniqueness
 
-Nếu `items` gồm:
+If `items` contains:
 
 ```json
 {
@@ -560,7 +560,7 @@ Nếu `items` gồm:
 }
 ```
 
-Để đổi `items[1].qty`, có thể dùng:
+To update `items[1].qty`, you can use:
 
 ```java
 users.mutateIn(
@@ -571,13 +571,13 @@ users.mutateIn(
 );
 ```
 
-Đoạn trên chỉ đúng nếu document `user::42` thực sự có `items` với hình dạng đó, và `L2` vẫn ở index 1. Trong môi trường nhiều writer, array index có thể bị dịch khi insert/remove. Khi cập nhật theo `line_id`, hãy đọc array/ID, xác định index, rồi ghi có CAS; hoặc dùng keyed object/document-per-line phù hợp hơn.
+This only works if document `user::42` actually has `items` in that shape and `L2` is still at index 1. In a multi-writer environment, array indexes can shift on inserts/removes. When updating by `line_id`, read the array/IDs, resolve the index, and write with CAS; or use a more suitable keyed-object or document-per-line model.
 
-**Sub-document path không phải SQL++ predicate**: không có cú pháp tự tìm `items[?line_id="L2"]` theo business key.
+**A Sub-document path is not a SQL++ predicate**: there is no syntax that locates `items[?line_id="L2"]` by business key.
 
-## 11. Đọc một snapshot rồi cập nhật với CAS
+## 11. Reading a Snapshot Then Updating with CAS
 
-Giả sử yêu cầu nghiệp vụ: chỉ cho đổi `preferences.locale` khi giá trị hiện tại là `vi-VN`.
+Suppose a business rule states: only change `preferences.locale` when its current value is `vi-VN`.
 
 ```java
 import java.util.List;
@@ -609,48 +609,48 @@ if ("vi-VN".equals(locale)) {
 }
 ```
 
-CAS là một token liên quan **toàn document**: nếu writer khác thay bất kỳ phần nào của document sau khi lookup, CAS có thể đổi và mutation có điều kiện bị từ chối bằng `CasMismatchException`.
+CAS is a token tied to the **entire document**: if another writer alters any part of the document after the lookup, CAS changes and the conditional mutation is rejected with `CasMismatchException`.
 
-### 11.1. Khi nào không cần CAS?
+### 11.1. When Is CAS Not Required?
 
-Một phép `increment("stats.views",1)` độc lập hoặc hai `arrayAppend` có thể thực hiện trực tiếp ở server mà không cần client đọc trước; với các thao tác này SDK/server bảo vệ mutation của một document mà không phải đưa vòng read-modify-write về ứng dụng.
+An independent `increment("stats.views",1)` or two `arrayAppend` calls can run directly on the server without the client reading first; for these operations, the SDK/server protects single-document mutations without pulling a read-modify-write cycle into the application.
 
-Ngược lại, dùng CAS khi:
+Conversely, use CAS when:
 
-- Điều kiện mutation phụ thuộc giá trị vừa đọc.
-- Cần bảo đảm array index vẫn trỏ cùng phần tử.
-- Cần tương thích với một entity stale đã được Spring Data repository đọc.
-- Cần tránh ghi đè thay đổi từ một writer khác.
+- The mutation condition depends on a value just read.
+- You need to guarantee an array index still points to the same element.
+- You need compatibility with stale entities already loaded by a Spring Data repository.
+- You need to avoid overwriting changes from another writer.
 
-**Không có nghĩa** mọi thay đổi cùng document phải conflict nếu không truyền CAS. Couchbase có thể xử lý nhiều subdoc mutations trực tiếp một cách an toàn ở mức phép toán; CAS là công cụ kiểm soát **ý định dựa vào snapshot**.
+This **does not mean** every change to the same document must conflict if CAS is omitted. Couchbase can safely serialize many direct subdoc mutations at the operation level; CAS is the control mechanism for **snapshot-dependent intent**.
 
-### 11.2. Retry đúng khi CAS mismatch
+### 11.2. Retrying Correctly on CAS Mismatch
 
-Không retry mù cùng path nếu document đã đổi. Thay vào đó:
+Never blindly retry the same path if the document changed. Instead:
 
-1. Bắt `CasMismatchException`.
-2. Đọc lại field hoặc array đang quyết định logic.
-3. Kiểm tra lại invariant và xác định lại index nếu cần.
-4. Lặp với CAS mới trong giới hạn retry/backoff.
-5. Trả conflict cho nghiệp vụ nếu trạng thái đã không còn phù hợp.
+1. Catch `CasMismatchException`.
+2. Re-read the field or array governing the logic.
+3. Re-validate invariants and re-resolve indexes if needed.
+4. Loop with the new CAS within bounded retry/backoff limits.
+5. Return a business conflict if the state is no longer valid.
 
-Ví dụ sửa một line item theo index cũ mà không đọc lại array có thể ghi vào **sai line** sau khi writer khác chèn phần tử ở đầu.
+For example, updating a line item using an old index without re-reading the array could write to **the wrong line** after another writer inserted an element at the front.
 
-## 12. `MutateInOptions`: nhiều chính sách nằm ở request, không nằm ở spec
+## 12. `MutateInOptions`: Many Policies Live on the Request, Not the Spec
 
-`MutateInSpec` mô tả phần nào của JSON được sửa. `MutateInOptions` điều khiển các điều kiện áp dụng lên request/document:
+`MutateInSpec` describes which part of the JSON is modified. `MutateInOptions` controls conditions applied to the request/document:
 
-| Tùy chọn | Ý nghĩa | Điều cần nhớ |
+| Option | Meaning | What to Remember |
 | --- | --- | --- |
-| `cas(long)` | Ghi có điều kiện theo CAS hiện tại | Bảo vệ vòng đọc–đánh giá–ghi. |
-| `expiry(Duration/Instant)` | Đặt thời gian hết hạn document | Là metadata, không phải JSON field. |
-| `preserveExpiry(true)` | Yêu cầu giữ expiry hiện có | Không đồng thời đặt expiry mới cho cùng ý định. |
-| `durability(...)` | Đặt mức durable write | Có thể tăng latency, phụ thuộc cluster/server. |
-| `timeout(Duration)` | Đặt giới hạn thời gian client cho thao tác | Timeout không chứng minh mutation chưa xảy ra. |
-| `storeSemantics(StoreSemantics)` | Kiểm soát outer document phải có/được tạo | Khác với `upsert` một JSON path. |
-| `serializer(JsonSerializer)` | Dùng serializer đã chỉ định cho values | Không đồng nghĩa Spring Data custom conversions. |
+| `cas(long)` | Conditional write matching current CAS | Protects the read–evaluate–write cycle. |
+| `expiry(Duration/Instant)` | Sets document expiration time | Metadata, not a JSON field. |
+| `preserveExpiry(true)` | Requests preserving existing expiry | Do not set a new expiry simultaneously for the same intent. |
+| `durability(...)` | Sets durable write level | May increase latency; depends on cluster/server. |
+| `timeout(Duration)` | Sets client-side operation timeout | Timeout does not prove the mutation did not happen. |
+| `storeSemantics(StoreSemantics)` | Controls whether outer document must exist or be created | Distinct from `upsert` on a JSON path. |
+| `serializer(JsonSerializer)` | Uses specified serializer for values | Not equivalent to Spring Data custom conversions. |
 
-Ví dụ ghép CAS, TTL policy và timeout:
+Example combining CAS, TTL policy, and timeout:
 
 ```java
 MutateInOptions options = MutateInOptions.mutateInOptions()
@@ -668,11 +668,11 @@ users.mutateIn(
 );
 ```
 
-Đoạn code minh họa trường hợp `observedCas` lấy từ một `lookupIn` trước đó, và nhu cầu nghiệp vụ thực sự là **giữ expiry cũ**. Nếu một thao tác muốn gia hạn session, hãy chủ động đặt expiry policy mới thay vì copy tùy chọn trên.
+This snippet illustrates taking `observedCas` from an earlier `lookupIn` when the business need is truly to **preserve the old expiry**. If an operation is meant to extend a session, actively set a new expiry policy instead of copying this option.
 
-## 13. `storeSemantics`: phân biệt document-level và path-level upsert
+## 13. `storeSemantics`: Document-Level vs. Path-Level Upsert
 
-Mặc định outer document của `mutateIn` phải tồn tại (semantics thay thế/update). Nếu muốn một request có thể **tạo document mới** hoặc **thất bại khi document đã tồn tại**, SDK cung cấp `StoreSemantics` trong options:
+By default, the outer document for `mutateIn` must exist (replace/update semantics). If you want a request to **create a new document** or **fail when the document already exists**, the SDK provides `StoreSemantics` in options:
 
 ```java
 import com.couchbase.client.java.kv.StoreSemantics;
@@ -688,13 +688,13 @@ users.mutateIn(
 );
 ```
 
-`StoreSemantics.INSERT`: tạo outer document, nhưng thất bại nếu key đã tồn tại. `StoreSemantics.UPSERT`: tạo hoặc sửa outer document. `StoreSemantics.REPLACE`: chỉ sửa document đã tồn tại (mặc định). Chúng **không** thay thế ý nghĩa của `MutateInSpec.insert/upsert/replace` tại JSON path.
+`StoreSemantics.INSERT`: creates the outer document, failing if the key already exists. `StoreSemantics.UPSERT`: creates or modifies the outer document. `StoreSemantics.REPLACE`: modifies only an existing document (default). These **do not** replace the meaning of `MutateInSpec.insert/upsert/replace` at the JSON path level.
 
-**Cảnh báo thiết kế:** tạo document mới chỉ gồm `profile.display_name` có thể không phù hợp entity `UserDocument` nếu ứng dụng yêu cầu `_class`, `status`, `schema_version`, email hoặc những field bắt buộc. Với nghiệp vụ có aggregate invariant, nên tạo full entity hợp lệ qua repository/template hoặc một payload JSON chuẩn đã được validate.
+**Design warning:** creating a new document with only `profile.display_name` may violate the `UserDocument` entity contract if the application requires `_class`, `status`, `schema_version`, email, or other mandatory fields. For workflows with aggregate invariants, create a complete valid entity via repository/template or a validated standard JSON payload.
 
-## 14. Expiry/TTL: dùng `expiry` hay `preserveExpiry`?
+## 14. Expiry/TTL: Use `expiry` or `preserveExpiry`?
 
-Giả sử document session có TTL. Nếu bạn chỉ muốn thay `preferences.locale` nhưng **không thay thời điểm hết hạn**, cần xem xét:
+Suppose a session document has a TTL. If you only want to change `preferences.locale` **without changing its expiration time**, consider:
 
 ```java
 users.mutateIn(
@@ -708,7 +708,7 @@ users.mutateIn(
 );
 ```
 
-Nếu yêu cầu là đặt session còn sống thêm 30 phút, đó là **chính sách khác**:
+If the requirement is to keep the session alive for 30 more minutes, that is a **different policy**:
 
 ```java
 users.mutateIn(
@@ -722,15 +722,15 @@ users.mutateIn(
 );
 ```
 
-Không dùng hai chính sách khác nhau mà không hiểu precedence. Theo API, `preserveExpiry(true)` biểu đạt ý định giữ expiry đã có; `expiry(Duration)` đặt expiry mới. Hành vi mặc định và chi tiết tương thích của server/SDK cần được kiểm tra trong integration test, nhất là với bucket có max TTL.
+Do not mix two conflicting policies without understanding precedence. Per the API, `preserveExpiry(true)` expresses intent to retain existing expiry; `expiry(Duration)` sets a new expiry. Default behavior and server/SDK compatibility details must be verified in integration tests, especially with buckets enforcing a max TTL.
 
-TTL **không phải** một field `expires_at` trong JSON; subdoc `upsert("expires_at",...)` không đồng nghĩa chỉnh metadata expiry.
+TTL is **not** an `expires_at` field in JSON; subdoc `upsert("expires_at",...)` does not modify server expiry metadata.
 
-## 15. Durability không đồng nghĩa atomicity hoặc query consistency
+## 15. Durability Does Not Mean Atomicity or Query Consistency
 
-Mỗi `mutateIn` thành công trên một document áp dụng specs atomic, nhưng điều đó là khái niệm khác với **durability**: mutation được lưu/replicate đến mức nào trước khi báo thành công.
+Every successful `mutateIn` on one document applies specs atomically, which is distinct from **durability**: how strongly the mutation is persisted/replicated before returning success.
 
-Ví dụ với Couchbase Server hỗ trợ durable writes:
+Example with Couchbase Server supporting durable writes:
 
 ```java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -746,19 +746,19 @@ users.mutateIn(
 );
 ```
 
-Durability level mạnh hơn có thể tăng độ trễ hoặc không đáp ứng được nếu topology không phù hợp. Cần đánh giá availability/latency theo yêu cầu vận hành.
+Stronger durability levels can increase latency or fail if the cluster topology cannot satisfy them. Evaluate availability/latency against operational requirements.
 
-Ba khái niệm cần tách:
+Three concepts to keep separate:
 
-1. **Atomicity:** các specs trong một `mutateIn` có cùng kết quả thành công hoặc thất bại trên một document.
-2. **Durability:** mutation được lưu/replicate theo mức cam kết.
-3. **SQL++ query consistency:** secondary indexes/query thấy mutation ở thời điểm nào.
+1. **Atomicity:** specs in a single `mutateIn` succeed or fail together on one document.
+2. **Durability:** the mutation is persisted/replicated to the requested level.
+3. **SQL++ query consistency:** when secondary indexes/queries observe the mutation.
 
-Một KV `lookupIn` theo key có thể thấy giá trị vừa cập nhật trong khi SQL++ qua GSI vẫn chưa thấy nó do index visibility/scan consistency. Không suy rằng converter hoặc path sai chỉ vì SQL++ `SELECT` ngay sau mutation trả 0 rows.
+A KV `lookupIn` by key can observe the freshly updated value while SQL++ via GSI still misses it due to index visibility/scan consistency. Never conclude a converter or path is wrong just because a SQL++ `SELECT` right after mutation returns 0 rows.
 
 ## 16. Async API: `Collection.async().lookupIn/mutateIn`
 
-Couchbase Java SDK cung cấp asynchronous facade bằng `CompletableFuture`. Ví dụ lookup:
+The Couchbase Java SDK provides an asynchronous facade via `CompletableFuture`. Lookup example:
 
 ```java
 import java.util.List;
@@ -780,9 +780,9 @@ CompletableFuture<String> nameFuture = future.thenApply(
 );
 ```
 
-Chỉ gọi `thenApply` tạo pipeline xử lý kết quả; quan sát exception và completion bằng các API `CompletableFuture` thích hợp, tránh gọi `future.get()` rồi block trong executor không dành cho I/O.
+Calling `thenApply` builds a result-processing pipeline; observe exceptions and completion with appropriate `CompletableFuture` APIs, avoiding calling `future.get()` and blocking on non-I/O executors.
 
-### 16.1. Async mutation
+### 16.1. Async Mutation
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -801,11 +801,11 @@ CompletableFuture<Long> viewsFuture = changed.thenApply(
 );
 ```
 
-Async không làm thao tác tự có transaction hay validation. Bắt `CompletionException`/cause phù hợp với API khi xử lý error; phải phân biệt timeout, CAS mismatch và path mismatch trước khi retry.
+Async does not automatically add transactions or validation. Unwrap `CompletionException`/causes according to the API when handling errors; distinguish timeouts, CAS mismatches, and path mismatches before retrying.
 
 ## 17. Reactive API: `Collection.reactive().lookupIn/mutateIn`
 
-Với WebFlux và các API reactive, SDK cung cấp `ReactiveCollection` dựa trên Project Reactor:
+For WebFlux and reactive APIs, the SDK provides `ReactiveCollection` built on Project Reactor:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -833,11 +833,11 @@ Mono<Long> viewsMono = users.reactive().mutateIn(
 );
 ```
 
-Các `Mono` là publisher: cần subscribe hoặc verify trong test thì thao tác mới thực sự được thực thi theo lifecycle reactive. Không tự gọi `block()` trong event-loop production chỉ để lấy value.
+`Mono` instances are publishers: they must be subscribed to or verified in tests for the operation to execute along the reactive lifecycle. Never call `block()` inside a production event loop just to extract a value.
 
-### 17.1. Test reactive đúng cách
+### 17.1. Testing Reactive Flows Properly
 
-Khi dự án có dependency `reactor-test`:
+When the project includes `reactor-test`:
 
 ```java
 import reactor.test.StepVerifier;
@@ -847,42 +847,42 @@ StepVerifier.create(nameMono)
     .verifyComplete();
 ```
 
-Với negative test, dùng `expectErrorMatches` hoặc `expectErrorSatisfies` để xác minh **loại lỗi và ngữ cảnh**, không coi việc publisher được tạo không lỗi là test đã pass.
+For negative tests, use `expectErrorMatches` or `expectErrorSatisfies` to verify **the error type and context**—do not treat instantiating a publisher without error as a passing test.
 
-### 17.2. Chọn API thế nào?
+### 17.2. How to Choose an API
 
-| API | Kiểu trả về | Khi phù hợp |
+| API | Return Type | When Appropriate |
 | --- | --- | --- |
-| `users.lookupIn(...)` | `LookupInResult` | Service blocking, batch đơn giản, ứng dụng imperative. |
-| `users.async().lookupIn(...)` | `CompletableFuture<LookupInResult>` | Tích hợp async Java API hoặc compose futures. |
-| `users.reactive().lookupIn(...)` | `Mono<LookupInResult>` | Reactive service, WebFlux, Reactor composition. |
+| `users.lookupIn(...)` | `LookupInResult` | Blocking services, simple batches, imperative applications. |
+| `users.async().lookupIn(...)` | `CompletableFuture<LookupInResult>` | Integrating async Java APIs or composing futures. |
+| `users.reactive().lookupIn(...)` | `Mono<LookupInResult>` | Reactive services, WebFlux, Reactor composition. |
 
-Tất cả vẫn dùng **cùng semantics KV JSON path và CAS**. Không nên nghĩ rằng reactive SDK tự gọi Spring Data `MappingCouchbaseConverter` hoặc quản lý Spring transactions của repository.
+All three share **the same KV JSON path and CAS semantics**. Do not assume the reactive SDK automatically invokes Spring Data's `MappingCouchbaseConverter` or manages repository Spring transactions.
 
-## 18. Lỗi Sub-document: phân biệt nhiều tầng
+## 18. Sub-document Errors: Distinguishing Multiple Layers
 
-Sub-document có lỗi ngoài các lỗi KV thông thường. Một số lớp lỗi thường được dùng trong Couchbase Java SDK:
+Sub-document operations have specialized errors beyond standard KV errors. Common error classes in the Couchbase Java SDK include:
 
-| Loại lỗi | Nguyên nhân điển hình | Gợi ý xử lý |
+| Error Type | Typical Cause | Handling Guidance |
 | --- | --- | --- |
-| `DocumentDoesNotExistException` | Document key không tồn tại | Xác định not found hay retry/migration hợp lệ. |
-| `PathNotFoundException` | JSON path thiếu; parent thiếu khi chèn | Xác minh JSON, chọn đúng `insert/upsert/createPath`. |
-| `PathExistsException` | `insert` trên field đã có, hoặc `arrayAddUnique` gặp duplicate | Không coi là thành công; xem idempotency contract. |
-| `PathMismatchException` | Cú pháp path kỳ vọng object nhưng JSON thực là array/scalar hoặc type không hợp | Data quality/schema migration. |
-| `PathInvalidException` | Cú pháp path không phù hợp spec, ví dụ arrayInsert sai đích | Sửa path và thêm test. |
-| `DocumentNotJsonException` | Thao tác Sub-document trên binary document | Không tự parse dữ liệu phi JSON. |
-| `CasMismatchException` | CAS đã thay đổi trước mutation | Đọc lại, đánh giá lại rule, retry có giới hạn. |
-| `MultiMutationException` hoặc lỗi bao gói khác | Một spec trong request mutation thất bại | Xem context/cause và spec liên quan, không báo partial success. |
-| Timeout / availability / durability exception | Hạ tầng hoặc đáp ứng SLA không đủ | Phân biệt kết quả chưa chắc chắn với validation error. |
+| `DocumentDoesNotExistException` | Document key does not exist | Distinguish not found from valid retry/migration. |
+| `PathNotFoundException` | JSON path missing; missing parent on insert | Inspect JSON, choose proper `insert/upsert/createPath`. |
+| `PathExistsException` | `insert` on existing field, or duplicate in `arrayAddUnique` | Do not treat as success; review idempotency contract. |
+| `PathMismatchException` | Path expects an object but actual JSON is array/scalar or incompatible type | Data quality / schema migration. |
+| `PathInvalidException` | Path syntax invalid for spec, e.g. `arrayInsert` targeting wrong location | Fix path and add tests. |
+| `DocumentNotJsonException` | Sub-document operation on a binary document | Do not attempt to parse non-JSON data as JSON. |
+| `CasMismatchException` | CAS changed before mutation | Re-read, re-evaluate rules, bounded retry. |
+| `MultiMutationException` or other wrapper error | One spec in a mutation request failed | Inspect context/cause and spec; do not report partial success. |
+| Timeout / availability / durability exception | Infrastructure or SLA cannot be met | Distinguish uncertain outcome from validation errors. |
 
-Tên exception và cơ chế bao gói có thể khác giữa SDK versions, response types và hoàn cảnh; **test bằng dependency thực tế** trước khi viết error classifier cố định. Thông tin chi tiết error context của SDK hữu ích để xác định failed spec, path và request ID khi có.
+Exception names and wrapping behavior can vary across SDK versions, response types, and contexts; **test with your actual dependencies** before writing a rigid error classifier. SDK error context details are helpful for identifying the failed spec, path, and request ID when available.
 
-### 18.1. Không bắt chung rồi upsert bừa
+### 18.1. Do Not Catch Broadly and Blindly Upsert
 
-Một cách xử lý nguy hiểm:
+A dangerous pattern:
 
 ```java
-// Anti-pattern: nuốt mọi lỗi rồi ghi đè path bằng upsert.
+// Anti-pattern: swallow every error and overwrite the path with upsert.
 try {
     users.mutateIn(
         "user::42",
@@ -901,17 +901,17 @@ try {
 }
 ```
 
-Nếu lỗi thực sự là permission, timeout, CAS conflict hoặc schema hỏng, đoạn fallback này không xử lý đúng nguyên nhân; thậm chí có thể tạo cấu trúc ngoài ý định. Hãy phân loại theo exception/cause và hợp đồng dữ liệu.
+If the true error is permissions, timeout, CAS conflict, or a corrupted schema, this fallback fails to address the cause and may even create unintended structure. Classify by exception/cause and data contract.
 
-### 18.2. Timeout có thể không nói được mutation đã commit hay chưa
+### 18.2. Timeouts May Leave Mutation Commit Status Unknown
 
-Khi client timeout sau khi gửi request, server **có thể đã áp dụng** mutation nhưng client chưa nhận kết quả. Retry một `arrayAppend("events",...)` không có idempotency có thể thêm sự kiện hai lần; retry một lệnh thanh toán ngoài hệ thống có thể nguy hiểm hơn.
+When a client times out after sending a request, the server **may have already applied** the mutation while the client never received the response. Retrying an `arrayAppend("events",...)` without idempotency can duplicate the event; retrying an external payment action can be far worse.
 
-Giải pháp: đọc/đối chiếu lại trạng thái hoặc dùng business idempotency key/document key ổn định, không retry mù các mutation không idempotent.
+Solution: re-read/reconcile state or use a business idempotency key / deterministic document key instead of blindly retrying non-idempotent mutations.
 
-## 19. Xử lý JSON path đúng tại lớp SDK
+## 19. Handling JSON Paths Properly at the SDK Layer
 
-Sub-document path nhắm vào field **đã lưu**:
+Sub-document paths target **stored** fields:
 
 ```json
 {
@@ -922,15 +922,15 @@ Sub-document path nhắm vào field **đã lưu**:
 }
 ```
 
-- `profile.display_name`: một field nested.
-- `tags[0]`: phần tử đầu array.
-- `tags[-1]`: cú pháp mở rộng cho phần tử cuối theo tài liệu path hiện hành.
-- `profile`: trả cả object.
-- Path rỗng `""` trong một số specs áp dụng ở **root document**, không chỉ định một field.
+- `profile.display_name`: a nested field.
+- `tags[0]`: first element of the array.
+- `tags[-1]`: extended syntax for the last element per current path documentation.
+- `profile`: returns the entire object.
+- An empty path `""` in certain specs applies to the **root document**, not a single field.
 
-Tên path nhạy với cấu trúc JSON, không phải tên getter Java. Với literal field name chứa dấu chấm hoặc ngoặc vuông, Sub-document path hỗ trợ quoting/escaping theo quy tắc tương thích SQL++.
+Paths are sensitive to JSON structure, not Java getter names. For literal field names containing dots or brackets, Sub-document paths support quoting/escaping following SQL++-compatible rules.
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -940,31 +940,31 @@ Ví dụ JSON:
 }
 ```
 
-Cần quote literal key `display.name` thay vì diễn giải thành hai nested keys. Trong văn bản path:
+You must quote the literal key `display.name` rather than letting it be parsed as two nested keys. In path text:
 
 ```text
 settings.`display.name`
 ```
 
-Trong Java:
+In Java:
 
 ```java
 String literalKeyPath = "settings.`display.name`";
 ```
 
-Trong hai ví dụ trên, tên field đặc biệt được bao bởi dấu backtick. Với key chứa dấu quote, backslash hoặc backtick, cần áp dụng đúng quy tắc escape của JSON string và Sub-document path grammar; không ghép path trực tiếp từ request HTTP.
+In both examples above, the special field name is enclosed in backticks. When keys contain quotes, backslashes, or backticks, apply proper escaping rules for both JSON strings and the Sub-document path grammar; never construct paths directly from HTTP requests.
 
-### 19.1. Giới hạn đường dẫn và số specs
+### 19.1. Path and Spec Count Limits
 
-Theo tài liệu Sub-document hiện hành, path có giới hạn độ dài và độ sâu (ví dụ 1.024 ký tự và tối đa 32 cấp), cùng giới hạn **16 operations mỗi request**. Các ràng buộc này phụ thuộc server/protocol/SDK version và cần test với phiên bản đang chạy.
+Per current Sub-document documentation, paths have length and depth limits (for example, 1,024 characters and up to 32 levels), plus a limit of **16 operations per request**. These limits depend on server/protocol/SDK versions and should be tested against your running version.
 
-Không thiết kế domain document với nesting cực sâu rồi dựa vào việc Sub-document API sẽ xử lý mọi cấp.
+Do not design domain documents with extreme nesting depth expecting the Sub-document API to handle arbitrary depths.
 
-## 20. Chèn/xóa XATTR và metadata: phạm vi nâng cao
+## 20. Inserting/Removing XATTRs and Metadata: Advanced Scope
 
-Couchbase còn hỗ trợ **Extended Attributes (XATTRs)** qua một số Sub-document specs với `xattr()`, dành cho metadata ứng dụng/hệ thống theo chính sách riêng. XATTR **không phải** JSON field thường trong body và cũng không đồng nghĩa CAS/TTL server.
+Couchbase also supports **Extended Attributes (XATTRs)** via certain Sub-document specs with `xattr()`, intended for application/system metadata governed by dedicated policies. An XATTR **is not** a regular JSON field in the body, nor is it equivalent to server CAS/TTL.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 users.mutateIn(
@@ -978,18 +978,18 @@ users.mutateIn(
 );
 ```
 
-Khi áp dụng XATTR:
+When using XATTRs:
 
-- Kiểm tra quyền truy cập và phiên bản server/SDK.
-- Không dùng XATTR để lách validation hoặc lưu secret không được quản trị.
-- Không trộn lẫn path body với path XATTR nếu schema cần đọc từ SQL++/Search/SDK khác.
-- Không suy rằng `@TypeAlias`/`@Version` của Spring Data đã tự chuyển thành XATTR.
+- Check access permissions and server/SDK version support.
+- Do not use XATTRs to bypass validation or store unmanaged secrets.
+- Do not confuse body paths with XATTR paths if schemas need to be read from SQL++, Search, or other SDKs.
+- Do not assume Spring Data's `@TypeAlias`/`@Version` are automatically stored as XATTRs.
 
-Đối với bài này, trọng tâm vẫn là `lookupIn`/`mutateIn` trên **body JSON**; XATTR chỉ nhằm nhận diện một điểm mở rộng SDK.
+For this lesson, the focus remains `lookupIn`/`mutateIn` on the **JSON body**; XATTR is introduced only to recognize an SDK extension point.
 
-## 21. Ranh giới quan trọng với Spring Data repository và `CouchbaseTemplate`
+## 21. Important Boundary with Spring Data Repositories and `CouchbaseTemplate`
 
-Một entity Spring Data có thể dùng:
+A Spring Data entity might use:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -1011,13 +1011,13 @@ public class UserDocument {
     @Version
     private Long version;
 
-    // Constructors, getters và validation thuộc ứng dụng.
+    // Application constructors, getters, and validation.
 }
 ```
 
-Spring Data mapping có thể dùng `@Field("display_name")` ở field bên trong `Profile` hoặc custom `CouchbaseCustomConversions` cho value object. Raw `users.mutateIn(...)` **không tự gọi** các converter, entity callbacks, auditing listeners, domain methods hay Bean Validation của Spring Data.
+Spring Data mapping may use `@Field("display_name")` on a field inside `Profile` or custom `CouchbaseCustomConversions` for value objects. Raw `users.mutateIn(...)` **does not automatically invoke** Spring Data converters, entity callbacks, auditing listeners, domain methods, or Bean Validation.
 
-Ví dụ:
+Example:
 
 ```java
 users.mutateIn(
@@ -1029,29 +1029,29 @@ users.mutateIn(
 );
 ```
 
-Path `profile.display_name` phải đúng **tên JSON**. Nếu Java property tên `displayName` mà annotation `@Field("display_name")`, SDK không biết alias đó trừ khi người viết truyền đúng path.
+The path `profile.display_name` must match **the JSON name**. If the Java property is `displayName` with `@Field("display_name")`, the SDK does not know that alias unless the caller passes the exact JSON path.
 
-### 21.1. Khi nào nên dùng repository/template?
+### 21.1. When Should You Use Repository/Template?
 
-Dùng entity mapping nếu phải:
+Use entity mapping when you must:
 
-- Materialize và validate toàn aggregate.
-- Thực thi business method/state machine.
-- Sử dụng entity callbacks/auditing của Spring Data.
-- Đảm bảo custom conversions được dùng nhất quán cho nhiều properties.
-- Quản lý optimistic locking qua entity `@Version`.
+- Materialize and validate the entire aggregate.
+- Execute business methods or state machines.
+- Rely on Spring Data entity callbacks or auditing.
+- Ensure custom conversions apply consistently across multiple properties.
+- Manage optimistic locking via entity `@Version`.
 
-Dùng SDK Sub-document nếu đã biết key, thao tác nhỏ, JSON contract ổn định và business invariant có thể kiểm soát bằng một vài path/CAS.
+Use SDK Sub-document when the key is known, the operation is small, the JSON contract is stable, and business invariants can be enforced via a few paths and CAS.
 
-### 21.2. Phối hợp cả hai đường cần bảo vệ CAS
+### 21.2. Coordinating Both Paths Requires CAS Protection
 
-Nếu một Java entity được repository đọc tại CAS cũ, sau đó raw SDK `mutateIn` chỉnh `stats.views`, CAS document thay đổi. Một `repository.save` sau đó trên entity stale có thể bị optimistic locking từ chối nếu `@Version` được cấu hình đúng. Đây là cơ chế chống lost update đáng mong muốn.
+If a Java entity is read by a repository at an older CAS, and raw SDK `mutateIn` subsequently updates `stats.views`, the document CAS changes. A later `repository.save` on that stale entity will be rejected by optimistic locking if `@Version` is properly configured. That is desirable lost-update protection.
 
-Nếu bỏ locking hoặc ghi full document không có CAS, có nguy cơ writer sau ghi đè thay đổi vừa thực hiện qua Sub-document API. Cần test kịch bản xung đột này khi hai đường truy cập cùng ghi một collection.
+If locking is omitted or full-document writes run without CAS, a later writer risks overwriting updates just applied via the Sub-document API. Test this conflict scenario whenever both access paths write to the same collection.
 
-## 22. `lookupIn`/`mutateIn` không phải SQL++ và không tự sửa index
+## 22. `lookupIn`/`mutateIn` Are Not SQL++ and Do Not Fix Indexes
 
-Ví dụ SQL++ tìm nhiều users theo city:
+SQL++ example finding users by city:
 
 ```sql
 SELECT META(u).id AS userId,
@@ -1060,7 +1060,7 @@ FROM `shop`.`app`.`users` AS u
 WHERE u.profile.city = "Ha Noi";
 ```
 
-Một index có thể cần để phục vụ workload:
+An index may be needed for this workload:
 
 ```sql
 CREATE INDEX ix_users_profile_city
@@ -1069,19 +1069,19 @@ ON `shop`.`app`.`users`(
 );
 ```
 
-`users.lookupIn("user::42",...)` và `users.mutateIn("user::42",...)` không dùng index để tìm document, vì đã biết **document key**. Nhưng khi một mutation sửa `profile.city`, GSI liên quan vẫn cần được cập nhật theo cơ chế của Couchbase. Query SQL++ ngay sau KV mutation có thể chưa thấy dữ liệu khi scan consistency chưa yêu cầu read-after-write.
+`users.lookupIn("user::42",...)` and `users.mutateIn("user::42",...)` do not use an index to locate the document because **the document key** is already known. Yet when a mutation updates `profile.city`, any related GSI still must be updated by Couchbase's indexing pipeline. A SQL++ query immediately after a KV mutation may not see the update if scan consistency does not require read-after-write.
 
-Khi kiểm tra:
+When verifying:
 
-1. Đọc `lookupIn` theo key để xác nhận KV mutation.
-2. Đọc SQL++ với query consistency phù hợp nếu cần thấy mutation ngay.
-3. Dùng `EXPLAIN` nếu query theo field không dùng index mong đợi.
+1. Read via `lookupIn` by key to confirm the KV mutation.
+2. Run SQL++ with appropriate query consistency if immediate visibility is required.
+3. Use `EXPLAIN` if a query on the field does not use the expected index.
 
-Không coi một kết quả SQL++ thiếu document mới là bằng chứng SDK Sub-document cập nhật sai path.
+Never treat a SQL++ result missing a freshly mutated document as proof that SDK Sub-document wrote to the wrong path.
 
-## 23. Một adapter typed ở tầng persistence
+## 23. A Typed Persistence-Layer Adapter
 
-Thay vì để controller truyền path string tự do, có thể đóng gói thao tác SDK trong một adapter. Ví dụ đổi locale theo điều kiện CAS:
+Instead of letting controllers pass free-form path strings, encapsulate SDK operations inside an adapter. Example conditional locale update with CAS:
 
 ```java
 import java.util.List;
@@ -1136,15 +1136,15 @@ public final class UserPreferencePatchStore {
 }
 ```
 
-Mẫu có ba lớp bảo vệ: **whitelist path cố định**, **validation giá trị** và **CAS theo snapshot**. Chưa có authorization theo ID người dùng, audit, structured retry hay phân loại exception; đó là phần ứng dụng phải bổ sung trước production.
+This pattern provides three layers of defense: **a fixed path whitelist**, **value validation**, and **snapshot-based CAS**. It does not yet include user-ID authorization, auditing, structured retries, or exception mapping; those must be added by the application before production.
 
-**Không trả raw exception/payload nhạy cảm trực tiếp qua HTTP**. API service nên ánh xạ thành lỗi nghiệp vụ cụ thể như not found, conflicting update, invalid field hoặc service unavailable.
+**Never return raw exceptions or sensitive payloads directly over HTTP**. Service APIs should map them to clear business errors such as not found, conflicting update, invalid field, or service unavailable.
 
-## 24. Kiểm thử với Couchbase thật: ví dụ JUnit minh họa
+## 24. Testing Against Real Couchbase: Illustrative JUnit Examples
 
-Unit test có thể xác nhận code xây specs đúng nhưng không chứng minh server chấp nhận path, array mutation và CAS. Integration test cần một collection/key test cô lập.
+Unit tests can verify spec construction, yet cannot prove the server accepts the path, array mutation, or CAS behavior. Integration tests require an isolated test collection/key.
 
-### 24.1. Tạo document kiểm thử
+### 24.1. Creating the Test Document
 
 ```java
 import java.util.List;
@@ -1166,9 +1166,9 @@ JsonObject original = JsonObject.create()
 users.insert(id, original);
 ```
 
-Dùng ID test riêng và cleanup theo quy trình test. `insert` sẽ lỗi nếu key đã tồn tại, vì vậy test setup phải bảo đảm fixture mới và không ghi đè production.
+Use a dedicated test ID and clean up per your test lifecycle. `insert` fails if the key already exists, so test setup must ensure clean fixtures without touching production data.
 
-### 24.2. Assert lookup specs
+### 24.2. Asserting Lookup Specs
 
 ```java
 LookupInResult before = users.lookupIn(
@@ -1186,7 +1186,7 @@ assert !before.exists(1);
 assert before.contentAs(2, Integer.class) == 2;
 ```
 
-### 24.3. Assert atomic mutation và counter result
+### 24.3. Asserting Atomic Mutation and Counter Result
 
 ```java
 MutateInResult changed = users.mutateIn(
@@ -1219,184 +1219,183 @@ assert after.contentAs(1, Long.class) == 18L;
 assert after.contentAs(2, Integer.class) == 3;
 ```
 
-Counter ở đây là **spec thứ hai**, nên `changed.contentAs(1,Long.class)` mới là vị trí phù hợp. Test thêm rằng `profile.city` vẫn `Da Nang` và các field khác không bị ghi đè.
+The counter here is the **second spec**, so `changed.contentAs(1,Long.class)` is the matching index. Also verify `profile.city` remains `Da Nang` and other fields were not overwritten.
 
-### 24.4. Verify atomic failure
+### 24.4. Verifying Atomic Failure
 
-Tạo một `mutateIn` gồm:
+Construct a `mutateIn` containing:
 
-- `replace("profile.city","Ha Noi")` — hợp lệ.
-- `insert("profile.display_name","Duplicate")` — thất bại vì field đã tồn tại.
+- `replace("profile.city","Ha Noi")` — valid.
+- `insert("profile.display_name","Duplicate")` — fails because the field already exists.
 
-Sau exception, đọc lại `profile.city` để bảo đảm nó **không bị đổi thành `Ha Noi`** do request có atomicity trên cùng document. Đừng test bằng hai calls `mutateIn` riêng; chúng không có atomicity chung.
+After the exception, re-read `profile.city` to confirm it **was not changed to `Ha Noi`**, proving document-level atomicity for the request. Do not test this with two separate `mutateIn` calls; they share no atomicity.
 
-### 24.5. Verify CAS conflict
+### 24.5. Verifying CAS Conflict
 
-1. Client A gọi `lookupIn`, lưu `casA`.
-2. Client B gọi `mutateIn` tăng `stats.views`.
-3. Client A thử `mutateIn` với `.cas(casA)`.
-4. Kỳ vọng CAS conflict; đọc lại và đánh giá rule trước khi retry.
+1. Client A calls `lookupIn` and saves `casA`.
+2. Client B calls `mutateIn` to increment `stats.views`.
+3. Client A attempts `mutateIn` with `.cas(casA)`.
+4. Expect a CAS conflict; re-read and re-evaluate rules before retrying.
 
-Chỉ khẳng định loại exception cụ thể sau khi test với SDK dependency trong ứng dụng; error wrapping có thể khác với một thao tác async/reactive.
+Only assert specific exception classes after testing against your project's SDK dependency; error wrapping can differ for async/reactive calls.
 
-## 25. Ma trận kiểm thử trước production
+## 25. Pre-Production Testing Matrix
 
-| Nhóm | Tình huống | Kỳ vọng |
+| Group | Scenario | Expectation |
 | --- | --- | --- |
-| Collection/key | Key đúng, collection đúng | Không vô tình sửa document ở scope khác. |
-| Lookup | Một path string hợp lệ | `contentAs` trả đúng giá trị. |
-| Lookup | Nhiều specs | Vị trí index trùng với thứ tự specs. |
-| Lookup | `exists` trên missing path | Trả false, không coi cả request là thất bại. |
-| Lookup | `get` trên missing path | Lỗi ở spec khi đọc content theo semantics SDK. |
-| Lookup | Object/array | `contentAsObject/Array` khớp JSON shape. |
-| Mutation | `insert` trên field chưa có | Thêm field đúng. |
-| Mutation | `insert` trên field đã có | Báo PathExists/mutation error, không overwrite. |
-| Mutation | `replace` trên missing path | Thất bại, không tạo field ngoài hợp đồng. |
-| Mutation | `upsert(...).createPath()` | Tạo parent object khi phù hợp. |
-| Mutation | Parent là string/array sai kiểu | Phát hiện PathMismatch, không tự phá schema. |
-| Array | Append/prepend bằng `List.of` | Thứ tự đúng, duplicate policy rõ. |
-| Array | `arrayAddUnique` với primitive duplicate | Lỗi giá trị trùng theo SDK semantics. |
-| Counter | Nhiều increment đồng thời | Không mất tăng và không tràn miền hỗ trợ. |
-| Atomicity | Multi-spec có một spec lỗi | Body không bị commit một phần. |
-| CAS | Stale snapshot | Conflict được nhận diện. |
-| Expiry | `preserveExpiry(true)` | TTL còn theo ý định đã test. |
-| Durability | `MAJORITY` nếu yêu cầu | Behavior/latency theo topology. |
-| Async | `CompletableFuture` success/error | Không swallow exception. |
-| Reactive | `Mono` success/error | Publisher được subscribe và verify. |
-| Replica | Đọc replica `7.6+` | Không dựa vào đó như nguồn latest chắc chắn. |
-| Raw SDK vs Spring | SDK mutate rồi repository đọc | JSON hợp đồng và mapping nhất quán. |
-| SQL++ | KV mutation rồi SELECT | Kiểm tra scan consistency và index. |
-| Authorization | Client cố sửa path nhạy cảm | Bị chặn ở application service. |
-| Idempotency | Timeout sau append/increment | Không retry mù gây duplicate/double effect. |
+| Collection/key | Correct key, correct collection | Never accidentally modifies a document in another scope. |
+| Lookup | Single valid string path | `contentAs` returns the expected value. |
+| Lookup | Multiple specs | Result index matches spec order. |
+| Lookup | `exists` on missing path | Returns false without failing the entire request. |
+| Lookup | `get` on missing path | Spec-level error on content read per SDK semantics. |
+| Lookup | Object/array | `contentAsObject/Array` matches JSON shape. |
+| Mutation | `insert` on absent field | Adds field cleanly. |
+| Mutation | `insert` on existing field | Throws PathExists/mutation error; does not overwrite. |
+| Mutation | `replace` on missing path | Fails without creating out-of-contract fields. |
+| Mutation | `upsert(...).createPath()` | Creates parent objects when appropriate. |
+| Mutation | Parent is wrong-type string/array | Detects PathMismatch without corrupting schema. |
+| Array | Append/prepend with `List.of` | Correct order; duplicate policy clear. |
+| Array | `arrayAddUnique` with duplicate primitive | Fails with duplicate error per SDK semantics. |
+| Counter | Concurrent increments | No lost increments and no overflow beyond supported range. |
+| Atomicity | Multi-spec with one failing spec | Body is not partially committed. |
+| CAS | Stale snapshot | Conflict detected. |
+| Expiry | `preserveExpiry(true)` | TTL preserved as tested. |
+| Durability | `MAJORITY` when required | Behavior/latency verified against topology. |
+| Async | `CompletableFuture` success/error | Does not swallow exceptions. |
+| Reactive | `Mono` success/error | Publisher subscribed and signals verified. |
+| Replica | Replica read `7.6+` | Not relied upon as guaranteed latest state. |
+| Raw SDK vs Spring | SDK mutate then repository read | JSON contract and mapping stay consistent. |
+| SQL++ | KV mutation then SELECT | Scan consistency and indexes verified. |
+| Authorization | Client tries to modify sensitive path | Blocked in application service. |
+| Idempotency | Timeout after append/increment | No blind retry causing duplicate/double effect. |
 
-## 26. Thiết kế hiệu năng: nhỏ payload không đủ để thắng mọi workload
+## 26. Performance Design: Small Payloads Alone Do Not Win Every Workload
 
-Sub-document có thể giảm payload so với full `get/replace`, nhưng cần đo:
+Sub-document can shrink payloads compared to full `get/replace`, yet you must measure:
 
-- Kích thước JSON document và tỷ lệ field thực sự cần dùng.
-- Số specs trong một `lookupIn`/`mutateIn` (tối đa 16).
-- Số KV round trips: một `lookupIn` + một `mutateIn` có thể đắt hơn một thao tác đơn trong workload nhỏ.
-- CAS conflict rate nếu document nóng, vì mọi mutation đổi CAS toàn document.
-- Chi phí index maintenance khi field được đánh index.
-- Chi phí durability, timeout và retry.
-- Năng lực event-loop, cách chọn blocking/async/reactive và thời gian chờ.
-- Nhu cầu audit/validation mà Sub-document bỏ qua so với repository.
-- Tỷ lệ bản ghi schema V1/V2, lỗi path và dữ liệu không đúng contract.
+- JSON document size and fraction of fields actually needed.
+- Number of specs in one `lookupIn`/`mutateIn` (max 16).
+- Number of KV round trips: one `lookupIn` + one `mutateIn` can cost more than a single operation in small workloads.
+- CAS conflict rate on hot documents, since every mutation changes the document-wide CAS.
+- Index maintenance cost when fields are indexed.
+- Durability, timeout, and retry costs.
+- Event-loop capacity, blocking/async/reactive choices, and wait times.
+- Auditing/validation skipped by Sub-document compared to repositories.
+- Ratio of V1/V2 records, path errors, and off-contract data.
 
-Hãy benchmark với kích thước và mức đồng thời đại diện production (p50/p95/p99). Không chỉ so sánh một response sample rồi kết luận `mutateIn` luôn nhanh hơn `save`.
+Benchmark using production-representative sizes and concurrency (p50/p95/p99). Never compare a single sample response and declare `mutateIn` always faster than `save`.
 
-## 27. Quy trình debug thực tế
+## 27. Practical Debugging Workflow
 
-Khi SDK trả lỗi hoặc update không phản ánh như kỳ vọng:
+When the SDK returns an error or an update does not appear as expected:
 
-1. **Xác minh bucket, scope, collection và key**; phân biệt not found với sai path.
-2. **Đọc body raw theo key** hoặc dùng `lookupIn` lấy parent object để xem JSON type/name thật.
-3. **Kiểm tra spec và index**: `LookupInSpec` thứ mấy, `MutateInSpec` thứ mấy, array index/`List.of` có đúng không?
-4. **Đối chiếu path grammar**: dấu chấm, brackets, literal key quoting, case sensitivity.
-5. **Kiểm tra MISSING/NULL/type mismatch** thay vì đoán default.
-6. **Kiểm tra mutation error/cause**: PathNotFound, PathExists, PathMismatch, MultiMutation, CasMismatch, timeout.
-7. **Đọc lại CAS và expiry**; nếu có concurrency, tái kiểm tra intent nghiệp vụ.
-8. **Đối chiếu Spring Data mapping**: `@Field`, custom conversions, entity `@Version` và callbacks không tự được gọi.
-9. **Nếu SQL++ chưa thấy giá trị**: đối chiếu KV lookup, scan consistency và index.
-10. **Thêm regression test** cho fixture JSON và cách xử lý lỗi, không chỉ sửa một dòng path.
+1. **Verify bucket, scope, collection, and key**; distinguish not found from wrong path.
+2. **Read the raw body by key** or `lookupIn` the parent object to see actual JSON types and names.
+3. **Check specs and indexes**: which `LookupInSpec`, which `MutateInSpec`, and are array indexes/`List.of` correct?
+4. **Check path grammar**: dots, brackets, literal key quoting, case sensitivity.
+5. **Check MISSING/NULL/type mismatch** instead of guessing defaults.
+6. **Inspect mutation error/cause**: PathNotFound, PathExists, PathMismatch, MultiMutation, CasMismatch, timeout.
+7. **Re-read CAS and expiry**; under concurrency, re-check business intent.
+8. **Compare with Spring Data mapping**: `@Field`, custom conversions, entity `@Version`, and callbacks do not run automatically.
+9. **If SQL++ does not see the value yet**: compare KV lookup, scan consistency, and indexes.
+10. **Add a regression test** covering the JSON fixture and error handling, not just a one-line path fix.
 
-### Bảng triệu chứng thường gặp
+### Common Symptom Table
 
-| Triệu chứng | Khả năng cao | Hành động |
+| Symptom | Likely Cause | Action |
 | --- | --- | --- |
-| `lookupIn` đọc path khác dự kiến | Nhầm spec index hoặc JSON path | Kiểm tra thứ tự `List.of`, raw parent JSON. |
-| `exists` false nhưng get parent được | Field con MISSING | Phân biệt parent và child. |
-| `mutateIn` insert lỗi | Field đã tồn tại | Chọn replace/upsert đúng contract. |
-| `createPath` không giúp | Parent tồn tại nhưng sai JSON type | Migration/schema validation. |
-| Array append không compile | Truyền String thay vì `List<?>` | Dùng `List.of("value")`. |
-| Counter overflow | Giá trị vượt miền signed integer | Validate range và thiết kế counter phù hợp. |
-| Multi-spec thất bại | Một spec lỗi kéo theo toàn mutation | Kiểm tra failed spec/cause, không báo partial success. |
-| CAS mismatch sau lookup | Writer khác đã sửa document | Đọc lại, đánh giá lại rule. |
-| TTL không đúng | Expiry policy/default không được kiểm tra | Test `expiry`/`preserveExpiry`. |
-| Repository đọc sai sau SDK mutate | Bypass Spring converters/validation | Đồng bộ JSON schema hoặc dùng mapper. |
-| Query không thấy update | GSI consistency hoặc index path khác | KV lookup, query consistency, `EXPLAIN`. |
-| Reactive không thực thi | Chưa subscribe/verify publisher | `StepVerifier` hoặc consumer thích hợp. |
-| Timeout rồi duplicate event | Retry thao tác non-idempotent | State check/idempotency key. |
+| `lookupIn` reads unexpected path | Wrong spec index or JSON path | Check `List.of` ordering and raw parent JSON. |
+| `exists` false yet parent `get` works | Child field MISSING | Distinguish parent from child. |
+| `mutateIn` insert fails | Field already exists | Pick replace/upsert per contract. |
+| `createPath` does not help | Parent exists with wrong JSON type | Migration / schema validation. |
+| Array append fails to compile | Passed String instead of `List<?>` | Use `List.of("value")`. |
+| Counter overflow | Value exceeds signed integer range | Validate bounds and choose proper counter design. |
+| Multi-spec fails | One bad spec aborted the whole mutation | Inspect failed spec/cause; never report partial success. |
+| CAS mismatch after lookup | Another writer modified the document | Re-read and re-evaluate rules. |
+| Wrong TTL | Expiry policy/defaults unverified | Test `expiry`/`preserveExpiry`. |
+| Repository read fails after SDK mutate | Bypassed Spring converters/validation | Align JSON schema or use mapper. |
+| Query misses update | GSI consistency or different index path | KV lookup, query consistency, `EXPLAIN`. |
+| Reactive does not execute | Publisher not subscribed/verified | `StepVerifier` or appropriate consumer. |
+| Timeout leads to duplicate event | Retried non-idempotent operation | State check / idempotency key. |
 
-## 28. Bài thực hành
+## 28. Hands-on Exercises
 
-### Bài 1 — Một `lookupIn` nhiều specs
+### Exercise 1 — Multi-Spec `lookupIn`
 
-Chuẩn bị document `user::42` với profile, stats, tags. Gọi `get` hai fields, `exists` một path optional và `count` cho array. Giải thích index của `LookupInResult` và cố tình đảo thứ tự specs để quan sát tác động.
+Prepare document `user::42` with profile, stats, and tags. Call `get` for two fields, `exists` for an optional path, and `count` for the array. Explain `LookupInResult` indexes and intentionally reorder specs to observe the impact.
 
-### Bài 2 — Insert, replace và upsert
+### Exercise 2 — Insert, Replace, and Upsert
 
-Thử `insert` một field mới, `insert` lại cùng field, `replace` field tồn tại, `replace` field missing, rồi `upsert` field optional. Ghi rõ loại lỗi và JSON trước/sau. Không dùng `upsert` chỉ để che lỗi schema.
+Try `insert` on a new field, `insert` again on the same field, `replace` on an existing field, `replace` on a missing field, and `upsert` on an optional field. Record the error types and before/after JSON. Never use `upsert` just to hide schema bugs.
 
-### Bài 3 — Multi-spec atomicity và counter result
+### Exercise 3 — Multi-Spec Atomicity and Counter Results
 
-Trong một `mutateIn`, cập nhật locale, tăng views và append một tag. Đọc `MutateInResult.contentAs(...)` để lấy counter mới. Tạo một spec thứ ba sai path, xác minh toàn request thất bại nguyên tử và không ghi nửa dữ liệu.
+In one `mutateIn`, update locale, increment views, and append a tag. Read `MutateInResult.contentAs(...)` to retrieve the new counter. Introduce a third spec with a bad path and confirm the entire request fails atomically without partial writes.
 
-### Bài 4 — CAS với hai client
+### Exercise 4 — CAS with Two Clients
 
-Client A đọc `preferences.locale` và CAS; client B sửa `stats.likes`; A cố update locale với CAS cũ. Tạo retry có đọc lại/validate giá trị. Giải thích tại sao CAS conflict dù hai field khác nhau.
+Client A reads `preferences.locale` and CAS; Client B updates `stats.likes`; Client A tries to update locale with the stale CAS. Implement a retry that re-reads and re-validates the value. Explain why CAS conflicts occur even when two different fields are modified.
 
-### Bài 5 — Durability và expiry
+### Exercise 5 — Durability and Expiry
 
-Tạo document trong test collection có TTL ngắn. Thử mutation `preserveExpiry(true)` và mutation `expiry(Duration.ofMinutes(...))` ở hai test độc lập. Kiểm tra thời gian hết hạn được server ghi nhận. Nếu môi trường hỗ trợ, thử `DurabilityLevel.MAJORITY` và đo latency.
+Create a document in a test collection with a short TTL. Run `preserveExpiry(true)` and `expiry(Duration.ofMinutes(...))` mutations in two separate tests. Inspect the server-recorded expiration time. If your environment supports it, try `DurabilityLevel.MAJORITY` and measure latency.
 
-### Bài 6 — So sánh sync/async/reactive
+### Exercise 6 — Comparing Sync/Async/Reactive
 
-Viết cùng một lookup với `Collection.lookupIn`, `Collection.async().lookupIn` và `Collection.reactive().lookupIn`. Kiểm tra giá trị và lỗi giống nhau; không block trong luồng reactive. Với Reactor, dùng `StepVerifier`.
+Write the same lookup using `Collection.lookupIn`, `Collection.async().lookupIn`, and `Collection.reactive().lookupIn`. Verify values and errors match; do not block on reactive threads. For Reactor, use `StepVerifier`.
 
-### Bài 7 — Spring Data interoperability
+### Exercise 7 — Spring Data Interoperability
 
-Ghi `UserDocument` với `@Field("display_name")` bằng repository, sửa `profile.display_name` bằng raw SDK rồi đọc entity lại. Kiểm tra CAS/`@Version`, auditing và custom conversion. Ghi rõ phần nào SDK tự thực hiện và phần nào do application chịu trách nhiệm.
+Save a `UserDocument` with `@Field("display_name")` via a repository, modify `profile.display_name` with raw SDK calls, then read the entity back. Check CAS/`@Version`, auditing, and custom conversions. Document what the SDK handles itself vs. what the application owns.
 
-### Bài 8 — Debug path, security và mixed schema
+### Exercise 8 — Debugging Paths, Security, and Mixed Schemas
 
-Tạo fixture V1 lưu `profile.displayName` và V2 lưu `profile.display_name`. Viết adapter typed đọc được hai dạng có chủ đích, migrate bằng CAS và test key/path whitelist. Chặn request cố sửa `_class`, `roles` hoặc `balance_minor` từ client.
+Create a V1 fixture storing `profile.displayName` and a V2 fixture storing `profile.display_name`. Write a typed adapter that reads both formats intentionally, migrates with CAS, and tests the key/path whitelist. Block client requests attempting to modify `_class`, `roles`, or `balance_minor`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `Collection.lookupIn` và `Collection.mutateIn` khác nhau ở mục tiêu nào?
-2. Vì sao Sub-document KV cần document key mà không dùng SQL++ predicate tìm toàn collection?
-3. `LookupInSpec.get`, `exists`, `count` trả thông tin khác nhau thế nào?
-4. `result.contentAs(2, Long.class)` dùng index nào: JSON array hay vị trí spec?
-5. Các lookup specs trong cùng request có cùng snapshot document không?
-6. Nếu một `get` spec không tìm thấy path, các spec đọc khác có nhất thiết thất bại không?
-7. `MutateInSpec.insert` và `upsert` khác nhau khi field đã tồn tại ra sao?
-8. `createPath()` giúp gì khi parent object chưa có và không giúp gì khi parent là string?
-9. Một `mutateIn` với ba specs có thể commit một spec nếu spec khác lỗi không?
-10. Giới hạn số specs mỗi request là bao nhiêu theo tài liệu SDK hiện hành?
-11. `MutateInResult.contentAs` hữu ích cho loại spec nào?
-12. Vì sao `arrayAppend` trong Java SDK cần `List.of("vip")`?
-13. `arrayAddUnique` có phải unique constraint cho mọi JSON object không?
-14. CAS dùng để bảo vệ phần nào: một path riêng hay toàn document?
-15. Khi `CasMismatchException` xảy ra, vì sao phải đọc lại state trước retry?
-16. `storeSemantics(UPSERT)` khác `MutateInSpec.upsert(path,value)` ở đâu?
-17. `preserveExpiry` và `expiry` thể hiện hai chính sách TTL khác nhau thế nào?
-18. Durability có tự đảm bảo SQL++ query thấy mutation ngay không?
-19. `async().lookupIn` trả `CompletableFuture` hay `Mono`?
-20. Trong reactive pipeline, tại sao tạo publisher chưa có nghĩa mutation đã xong?
-21. Khi nào `lookupInAnyReplica` có thể trả dữ liệu cũ hơn active copy?
-22. Vì sao raw SDK Sub-document không tự dùng `@Field` hoặc `CouchbaseCustomConversions` của Spring Data?
-23. Tại sao repository `save` một entity stale có thể conflict sau SDK `mutateIn`?
-24. Vì sao không được nhận JSON path tùy ý từ người dùng?
-25. Timeout sau một `arrayAppend` có thể gây nguy cơ gì nếu retry ngay?
-26. Dùng công cụ gì để phân biệt lỗi query index visibility với lỗi KV mutation?
-27. XATTR khác JSON body path và TTL metadata thế nào?
-28. Khi nào nên dùng full entity/repository thay vì Sub-document?
+1. How do `Collection.lookupIn` and `Collection.mutateIn` differ in purpose?
+2. Why does KV Sub-document require a document key rather than running a SQL++ predicate across the collection?
+3. What different information do `LookupInSpec.get`, `exists`, and `count` return?
+4. Which index does `result.contentAs(2, Long.class)` use: JSON array index or spec position?
+5. Do lookup specs in the same request read from the same document snapshot?
+6. If one `get` spec fails to find its path, must the other read specs also fail?
+7. How do `MutateInSpec.insert` and `upsert` differ when a field already exists?
+8. What does `createPath()` help with when a parent object is missing, and why does it not help when the parent is a string?
+9. Can a `mutateIn` with three specs commit one spec if another fails?
+10. What is the maximum number of specs per request according to current SDK documentation?
+11. Which spec types benefit from `MutateInResult.contentAs`?
+12. Why does `arrayAppend` in the Java SDK require `List.of("vip")`?
+13. Does `arrayAddUnique` act as a unique constraint for arbitrary JSON objects?
+14. What scope does CAS protect: a single path or the entire document?
+15. When `CasMismatchException` occurs, why must you re-read state before retrying?
+16. How does `storeSemantics(UPSERT)` differ from `MutateInSpec.upsert(path,value)`?
+17. How do `preserveExpiry` and `expiry` express two different TTL policies?
+18. Does durability guarantee that a SQL++ query immediately sees the mutation?
+19. Does `async().lookupIn` return a `CompletableFuture` or a `Mono`?
+20. In a reactive pipeline, why does constructing a publisher not mean the mutation has completed?
+21. When can `lookupInAnyReplica` return older data than the active copy?
+22. Why does raw SDK Sub-document not automatically apply Spring Data `@Field` or `CouchbaseCustomConversions`?
+23. Why can saving a stale entity via a repository conflict after an SDK `mutateIn`?
+24. Why must arbitrary JSON paths never be accepted from users?
+25. What risk arises if you immediately retry an `arrayAppend` after a timeout?
+26. What tools help distinguish query index visibility lag from a failed KV mutation?
+27. How do XATTRs differ from JSON body paths and TTL metadata?
+28. When should you use full entities/repositories instead of Sub-document?
 
-## 29. Tài liệu tham khảo
+## 29. References
 
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, specs, atomicity, paths, errors, async/reactive và replica reads.
-- [Couchbase Java SDK — Collection API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Collection.html): chữ ký các phương thức `Collection.lookupIn/mutateIn`.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, specs, atomicity, paths, errors, async/reactive, and replica reads.
+- [Couchbase Java SDK — Collection API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Collection.html): method signatures for `Collection.lookupIn/mutateIn`.
 - [Couchbase Java SDK — LookupInSpec API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/LookupInSpec.html): `get`, `exists`, `count`.
-- [Couchbase Java SDK — MutateInSpec API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/MutateInSpec.html): các specs object, array, counter và root body.
+- [Couchbase Java SDK — MutateInSpec API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/MutateInSpec.html): object, array, counter, and root-body specs.
 - [Couchbase Java SDK — LookupInResult API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/LookupInResult.html): `contentAs`, `exists`, `cas`.
-- [Couchbase Java SDK — MutateInResult API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/MutateInResult.html): kết quả counter và mutation metadata.
-- [Couchbase Java SDK — MutateInOptions API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/MutateInOptions.html): CAS, expiry, durability và store semantics.
+- [Couchbase Java SDK — MutateInResult API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/MutateInResult.html): counter results and mutation metadata.
+- [Couchbase Java SDK — MutateInOptions API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/MutateInOptions.html): CAS, expiry, durability, and store semantics.
 - [Couchbase Java SDK — StoreSemantics API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/StoreSemantics.html): outer document `INSERT`, `UPSERT`, `REPLACE`.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): key-value operations và concurrency.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity mapping và `@Version`.
-- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): conversion của Spring Data, độc lập raw SDK access.
-- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): index trên JSON paths và truy vấn.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): key-value operations and concurrency.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity mapping and `@Version`.
+- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): Spring Data conversions, independent of raw SDK access.
+- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): indexes on JSON paths and querying.
 
-> **Kết luận:** `lookupIn` là **đọc chọn lọc theo JSON path**; `mutateIn` là **sửa nhiều path trong một mutation atomic trên một document**. Lớp Java SDK làm việc trực tiếp với **key, specs, result, CAS và options**, không tự gọi Spring Data mapping hay domain validation. Để ứng dụng đúng, hãy phân biệt lỗi từng lookup spec với mutation failure, chọn path/spec đúng kiểu JSON, bảo vệ snapshot bằng CAS khi cần, kiểm soát TTL/durability/idempotency và kiểm thử trên dữ liệu Couchbase thật.
-
+> **Conclusion:** `lookupIn` performs **selective reads by JSON path**; `mutateIn` performs **multi-path modifications in a single atomic mutation on one document**. The Java SDK layer works directly with **keys, specs, results, CAS, and options**, without automatically invoking Spring Data mapping or domain validation. To apply it properly, distinguish individual lookup-spec errors from mutation failures, pick JSON-type-appropriate paths/specs, protect snapshots with CAS when needed, manage TTL/durability/idempotency, and test against real Couchbase data.

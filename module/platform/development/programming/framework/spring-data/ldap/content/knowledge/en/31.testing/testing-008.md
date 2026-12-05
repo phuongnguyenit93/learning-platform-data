@@ -1,8 +1,8 @@
-# Kiểm thử ODM, Repository và thuộc tính nhiều giá trị
+# Testing ODM, Repositories, and Multi-Valued Attributes
 
-## 1. Vì sao kiểm thử LDAP cần một directory thật?
+## 1. Why Does LDAP Testing Need a Real Directory?
 
-Một entity Spring LDAP có thể trông giống một Java object thông thường:
+A Spring LDAP entity can look like an ordinary Java object:
 
 ```java
 @Entry(objectClasses = {"top", "groupOfUniqueNames"}, base = "ou=groups")
@@ -19,66 +19,66 @@ public class DirectoryGroup {
 }
 ```
 
-Nhưng object này được lưu trong một **directory phân cấp**, có DN, RDN, `objectClass`, schema, ACL và các attribute có thể chứa nhiều giá trị. Một test chỉ mock `LdapTemplate` có thể xác nhận service đã gọi một method, nhưng không chứng minh:
+Yet this object lives in a **hierarchical directory** with DNs, RDNs, `objectClass`, schemas, ACLs, and attributes capable of holding multiple values. A test that merely mocks `LdapTemplate` can confirm the service called a method, but it cannot prove:
 
-- ODM đọc đúng DN và ánh xạ đúng `@DnAttribute`/`@Attribute`.
-- Một attribute đa trị như `uniqueMember` được chuyển thành `Set<Name>`.
-- Repository tìm đúng entry theo DN hoặc query.
-- `save`/`update` chỉ thêm hoặc gỡ đúng giá trị, không làm mất member khác.
-- LDAP server chấp nhận entry theo schema và từ chối dữ liệu sai.
-- DN có ký tự cần escape được dựng và tìm đúng.
+- That ODM reads the right DN and maps `@DnAttribute`/`@Attribute` properly.
+- That a multi-valued attribute like `uniqueMember` converts into `Set<Name>`.
+- That the repository finds the expected entry by DN or query.
+- That `save`/`update` adds or removes only the intended values without dropping other members.
+- That the LDAP server accepts schema-valid entries and rejects invalid data.
+- That DNs with characters requiring escaping are constructed and resolved accurately.
 
-Vì vậy, bài này kết hợp **unit test cho logic thuần Java** với **integration test chạy trên LDAP server cô lập**. Phần thực hành dùng Spring Boot, Spring Data LDAP, Spring LDAP ODM, JUnit 5 và embedded UnboundID LDAP server.
+Therefore, this lesson pairs **unit tests for pure Java logic** with **integration tests running against an isolated LDAP server**. The hands-on examples use Spring Boot, Spring Data LDAP, Spring LDAP ODM, JUnit 5, and an embedded UnboundID LDAP server.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Chọn đúng test level cho mapper, ODM, repository và LDAP server.
-2. Dựng LDAP test directory có base DN, OU, user và group bằng LDIF.
-3. Dùng `@DataLdapTest` để kiểm thử slice của Spring Data LDAP.
-4. Viết entity ODM có `@Id Name`, `@DnAttribute` và attribute đa trị `Set<Name>`.
-5. Kiểm tra CRUD, derived query, query theo `LdapQuery` và DN.
-6. Kiểm tra add/remove nhiều giá trị mà không phụ thuộc thứ tự LDAP trả về.
-7. Phân biệt lỗi mapping với lỗi schema, ACL, DN, filter và server.
-8. Tạo fixture cô lập, cleanup rõ ràng và tránh test phụ thuộc thứ tự chạy.
+1. Select the right test level for mappers, ODM, repositories, and the LDAP server.
+2. Stand up a test LDAP directory with base DN, OUs, users, and groups using LDIF.
+3. Use `@DataLdapTest` for Spring Data LDAP slice testing.
+4. Author ODM entities with `@Id Name`, `@DnAttribute`, and multi-valued `Set<Name>` attributes.
+5. Test CRUD, derived queries, `LdapQuery` searches, and DN lookups.
+6. Test adding/removing multiple values without depending on LDAP return order.
+7. Distinguish mapping errors from schema, ACL, DN, filter, and server errors.
+8. Build isolated fixtures, implement explicit cleanup, and avoid order-dependent tests.
 
-## 2. Những gì cần kiểm thử trong một ứng dụng Spring Data LDAP
+## 2. What to Test in a Spring Data LDAP Application
 
-| Tầng | Thành phần | Câu hỏi kiểm thử |
+| Layer | Component | Testing question |
 | --- | --- | --- |
-| Mapping thuần | Hàm dựng DN, chuyển đổi value, validation | UID có được dựng thành DN đúng? Giá trị đầu vào có bị nối chuỗi nguy hiểm? |
-| ODM | `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, `@Transient` | Entry LDAP được đọc thành entity đúng và ghi trở lại đúng schema? |
-| Multi-valued attributes | `Set<Name>`, `Set<String>`, `uniqueMember`, `member` | Tập giá trị được đọc đủ, so sánh đúng và cập nhật đúng từng giá trị? |
-| Repository | `LdapRepository<T>`, CRUD, query methods | `findById`, `save`, `deleteById` và query trả đúng entry? |
-| LDAP integration | Bind, Search, Add, Modify, Delete | Server thực sự chấp nhận/từ chối thao tác theo schema và ACL? |
-| System behavior | Sync, concurrency, retry, paging/referral | Nhiều writer, timeout hoặc replica lag có làm mất membership? |
+| Pure mapping | DN builders, value converters, validation | Is a UID turned into the right DN? Is input dangerously concatenated? |
+| ODM | `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, `@Transient` | Are LDAP entries read into accurate entities and written back per schema? |
+| Multi-valued attributes | `Set<Name>`, `Set<String>`, `uniqueMember`, `member` | Are all values read, compared accurately, and updated individually? |
+| Repository | `LdapRepository<T>`, CRUD, query methods | Do `findById`, `save`, `deleteById`, and queries return the right entries? |
+| LDAP integration | Bind, Search, Add, Modify, Delete | Does the server accept/reject operations per schema and ACLs? |
+| System behavior | Sync, concurrency, retries, paging/referrals | Can concurrent writers, timeouts, or replica lag drop memberships? |
 
-Không nên dùng một test duy nhất để chứng minh tất cả. Ví dụ:
+Do not try to prove everything with a single test. For example:
 
-- Unit test có thể xác minh helper tạo DN, nhưng không kiểm tra server có entry ở DN đó.
-- Repository test có thể chứng minh derived query hoạt động với fixture, nhưng không chứng minh ACL production giống test server.
-- Integration test trên UnboundID chứng minh mapping và schema của fixture; không thay thế kiểm thử tương thích với Active Directory hoặc OpenLDAP đang vận hành.
+- Unit tests can verify a DN helper, but cannot check whether the server holds an entry at that DN.
+- Repository tests can prove derived queries work against a fixture, but cannot prove production ACLs match the test server.
+- Integration tests on UnboundID verify fixture mapping and schema; they do not replace compatibility testing against a running Active Directory or OpenLDAP instance.
 
-## 3. Chọn LDAP server cho test
+## 3. Choosing an LDAP Server for Tests
 
-Có ba lựa chọn thường gặp:
+There are three common choices:
 
-| Lựa chọn | Khi nên dùng | Ưu điểm | Giới hạn |
+| Choice | When to use | Advantages | Limitations |
 | --- | --- | --- | --- |
-| Embedded UnboundID | Unit/integration test nhanh cho ODM, repository, DN và schema chuẩn. | Chạy trong tiến trình test, không cần cài server ngoài. | Không mô phỏng mọi behavior vendor, ACL, replication hoặc extension. |
-| Container chạy OpenLDAP/Active Directory-compatible test server | Kiểm thử schema, overlay, ACL, referral hoặc behavior vendor. | Gần môi trường triển khai hơn. | Cần Docker/CI service, startup và cleanup. |
-| LDAP test environment dùng chung | Smoke/contract test với cấu hình gần production. | Xác minh TLS, bind identity, schema và policy thực tế. | Phải cô lập dữ liệu, tránh test phá dữ liệu của nhóm khác. |
+| Embedded UnboundID | Fast unit/integration tests for ODM, repositories, DNs, and standard schemas. | Runs in-process with tests; no external server install needed. | Does not emulate all vendor behaviors, ACLs, replication, or extensions. |
+| Containerized OpenLDAP / Active Directory-compatible test server | Testing schemas, overlays, ACLs, referrals, or vendor behaviors. | Closer to deployment environment. | Requires Docker/CI service, startup, and cleanup. |
+| Shared LDAP test environment | Smoke/contract tests with near-production settings. | Verifies TLS, bind identities, schemas, and real policies. | Must isolate data to avoid breaking other teams' tests. |
 
-**Mặc định cho bài học:** dùng embedded UnboundID để test mapping và CRUD cơ bản. Khi một behavior phụ thuộc vendor (ví dụ overlay `memberof`, linked attribute AD, range retrieval, password policy, referral hoặc ACL), bổ sung test trên đúng loại server đó.
+**Lesson default:** use embedded UnboundID for testing mapping and basic CRUD. When behavior depends on a specific vendor (such as OpenLDAP `memberof` overlay, AD linked attributes, range retrieval, password policies, referrals, or ACLs), add tests on that target server product.
 
-## 4. Cấu hình embedded LDAP với Spring Boot
+## 4. Configuring Embedded LDAP with Spring Boot
 
-Spring Boot có thể tự cấu hình LDAP server nhúng từ UnboundID khi dependency có mặt. Server thường khởi động trên port ngẫu nhiên; Spring Boot cấu hình các thành phần LDAP thông thường để ứng dụng/test dùng được.
+Spring Boot can auto-configure an embedded UnboundID LDAP server when the dependency is present. The server typically starts on a random port, and Spring Boot wires the standard LDAP beans for the application/tests to use.
 
-### 4.1. Dependency mẫu cho Gradle
+### 4.1. Sample Gradle Dependencies
 
-Ví dụ theo Spring Boot 3.x:
+Example for Spring Boot 3.x:
 
 ```kotlin
 dependencies {
@@ -89,11 +89,11 @@ dependencies {
 }
 ```
 
-Dùng Spring Boot dependency management/BOM để chọn version tương thích. Không nên tự ghim version UnboundID cũ nếu BOM hoặc hướng dẫn Spring Boot hiện hành đã quản lý phiên bản phù hợp.
+Use Spring Boot dependency management/BOM to select compatible versions. Avoid pinning an old UnboundID version manually when your BOM or current Spring Boot guide already manages a compatible version.
 
-### 4.2. Cấu hình test profile
+### 4.2. Test Profile Configuration
 
-Ví dụ `src/test/resources/application.yml`:
+Example `src/test/resources/application.yml`:
 
 ```yaml
 spring:
@@ -104,46 +104,46 @@ spring:
       ldif: classpath:ldap-test.ldif
 ```
 
-- `spring.ldap.embedded.base-dn` khai báo naming context của server nhúng.
-- `spring.ldap.embedded.ldif` chỉ định fixture nạp vào server.
-- `spring.ldap.base` giúp các thao tác ứng dụng dùng DN tương đối với `dc=example,dc=org`.
-- Nếu dùng nhiều base DN, cấu hình đúng dạng danh sách YAML; dấu phẩy trong DN phải nằm trong một chuỗi.
+- `spring.ldap.embedded.base-dn` declares the embedded server's naming context.
+- `spring.ldap.embedded.ldif` specifies the fixture loaded into the server.
+- `spring.ldap.base` allows application operations to use DNs relative to `dc=example,dc=org`.
+- If multiple base DNs are used, configure them as a YAML list; commas inside a single DN must stay inside one string.
 
-Nếu test cần service account riêng, cấu hình `spring.ldap.username`/`password` cùng fixture tài khoản và quyền tương ứng. Với test mapping cơ bản, không cần tạo thêm credential chỉ để làm cho ví dụ phức tạp hơn.
+If a test needs a dedicated service account, configure `spring.ldap.username`/`password` alongside the fixture account and matching permissions. For basic mapping tests, avoid adding extra credentials just to complicate the example.
 
-### 4.3. @DataLdapTest
+### 4.3. `@DataLdapTest`
 
-Spring Boot cung cấp `@DataLdapTest` để kiểm thử slice Spring Data LDAP. Với embedded LDAP khả dụng trên classpath, annotation này cấu hình LDAP nhúng, `LdapTemplate`, quét các class `@Entry` và cấu hình repository LDAP.
+Spring Boot provides `@DataLdapTest` for Spring Data LDAP slice testing. With embedded LDAP available on the classpath, this annotation configures embedded LDAP, `LdapTemplate`, scans `@Entry` classes, and registers LDAP repositories.
 
-Ví dụ import của Spring Boot 3.x:
+Spring Boot 3.x import example:
 
 ```java
 import org.springframework.boot.test.autoconfigure.data.ldap.DataLdapTest;
 ```
 
-Ở Spring Boot 4.x, package annotation đã chuyển sang:
+In Spring Boot 4.x, the annotation package moved to:
 
 ```java
 import org.springframework.boot.data.ldap.test.autoconfigure.DataLdapTest;
 ```
 
-Hãy dùng package tương ứng với major version của dự án. `@DataLdapTest` là test slice: các bean `@Component` và `@ConfigurationProperties` thông thường không được quét tự động; nếu test cần chúng, hãy import hoặc bật configuration có chủ đích.
+Use the package matching your project's major version. `@DataLdapTest` is a test slice: regular `@Component` and `@ConfigurationProperties` beans are not scanned automatically; if a test needs them, import or enable the relevant configuration explicitly.
 
-### 4.4. Khi cần kiểm thử trên LDAP server bên ngoài
+### 4.4. When Testing Against an External LDAP Server
 
-Có thể loại embedded auto-configuration khỏi `@DataLdapTest` rồi cấu hình `ContextSource` tới test server. Tên package của `EmbeddedLdapAutoConfiguration` cũng thay đổi giữa major version Spring Boot, nên lấy từ tài liệu của đúng version.
+You can exclude embedded auto-configuration from `@DataLdapTest` and point `ContextSource` at a test server. The package name of `EmbeddedLdapAutoConfiguration` also varies across Spring Boot major versions, so consult the documentation for your exact version.
 
-Đối với test server bên ngoài:
+For an external test server:
 
-- Dùng hostname/port test riêng.
-- Tạo suffix/base DN riêng cho build hoặc test run.
-- Dùng bind identity chỉ có quyền cần thiết.
-- Không dùng directory production.
-- Dọn fixture bằng API quản trị hoặc reset container sau test.
+- Use a dedicated test hostname/port.
+- Provision a dedicated suffix/base DN for the build or test run.
+- Use a bind identity with only necessary permissions.
+- Never use a production directory.
+- Clean up fixtures via admin APIs or reset the container after tests.
 
-## 5. Fixture LDIF: tạo cây directory nhất quán
+## 5. LDIF Fixture: Building a Consistent Directory Tree
 
-Tạo file `src/test/resources/ldap-test.ldif`:
+Create `src/test/resources/ldap-test.ldif`:
 
 ```ldif
 dn: dc=example,dc=org
@@ -199,7 +199,7 @@ uniqueMember: uid=linh,ou=people,dc=example,dc=org
 uniqueMember: uid=an,ou=people,dc=example,dc=org
 ```
 
-Fixture này tạo:
+This fixture creates:
 
 ```text
 dc=example,dc=org
@@ -212,18 +212,18 @@ dc=example,dc=org
         └── uniqueMember: uid=an,...
 ```
 
-Lưu ý schema:
+Schema notes:
 
-- `groupOfUniqueNames` dùng `uniqueMember` và yêu cầu có member theo schema chuẩn; vì vậy fixture không tạo group rỗng.
-- `inetOrgPerson` kế thừa các object class liên quan và cần các thuộc tính bắt buộc như `cn`, `sn`.
-- Tên attribute và object class không nên tùy tiện thay đổi trong LDIF chỉ để test pass.
-- Embedded server thường dùng schema chuẩn; nếu test custom schema, phải nạp schema extension đúng cách hoặc dùng server test hỗ trợ extension đó.
+- `groupOfUniqueNames` uses `uniqueMember` and requires at least one member in standard schemas; therefore the fixture does not create an empty group.
+- `inetOrgPerson` inherits the corresponding object classes and requires attributes such as `cn` and `sn`.
+- Do not arbitrarily alter attribute names or object classes in LDIF just to make tests pass.
+- Embedded servers typically use standard schemas; to test custom schemas, load schema extensions properly or use a test server supporting those extensions.
 
-## 6. Viết entity ODM cho group có nhiều DN member
+## 6. Writing an ODM Entity for a Group with Multiple Member DNs
 
-Spring LDAP ODM hỗ trợ ánh xạ attribute đa trị chứa DN thành `Set<Name>`. Đây là kiểu phù hợp cho membership, vì thứ tự các giá trị trong LDAP attribute không được đảm bảo như thứ tự phần tử trong một Java List.
+Spring LDAP ODM supports mapping multi-valued DN attributes to `Set<Name>`. This is the right type for memberships because the order of values inside an LDAP attribute is not guaranteed like element order in a Java `List`.
 
-### 6.1. Entity DirectoryGroup
+### 6.1. `DirectoryGroup` Entity
 
 ```java
 package com.example.directory.group;
@@ -290,19 +290,19 @@ public class DirectoryGroup {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@Entry` xác định object classes và base của các group entity.
-- `@Id` giữ DN dưới kiểu `javax.naming.Name`.
-- `@DnAttribute("cn")` lấy tên group từ RDN `cn=...`.
-- `@Attribute(name="cn")` ánh xạ cùng field tới attribute `cn` trong entry.
-- `@Attribute(name="uniqueMember")` ánh xạ attribute đa trị thành `Set<Name>`.
-- `Set<Name>` thể hiện tập DN; không giả định thứ tự server trả về.
-- `LinkedHashSet` giúp thứ tự iteration trong Java ổn định theo thứ tự thêm vào, nhưng **không** biến thứ tự LDAP thành một contract.
+- `@Entry` specifies the object classes and base for group entities.
+- `@Id` holds the DN as `javax.naming.Name`.
+- `@DnAttribute("cn")` extracts the group name from the `cn=...` RDN.
+- `@Attribute(name="cn")` maps the same field to the `cn` attribute in the entry.
+- `@Attribute(name="uniqueMember")` maps the multi-valued attribute to `Set<Name>`.
+- `Set<Name>` represents a set of DNs; do not assume server return order.
+- `LinkedHashSet` keeps Java iteration order consistent with insertion order, yet **does not** turn LDAP value order into a contract.
 
-**Không dùng `Set<String>` cho DN-valued attribute nếu mục tiêu là tận dụng so sánh DN.** `Name` biểu diễn DN có cấu trúc; so sánh DN không nên phụ thuộc chuỗi hiển thị.
+**Never use `Set<String>` for a DN-valued attribute if you intend to rely on DN comparison.** `Name` models a structured DN; DN comparisons should not depend on display string formatting.
 
-### 6.2. Group repository
+### 6.2. Group Repository
 
 ```java
 package com.example.directory.group;
@@ -317,11 +317,11 @@ public interface DirectoryGroupRepository
 }
 ```
 
-`LdapRepository<T>` mặc định dùng `javax.naming.Name` làm kiểu ID. Khác với một số repository SQL, Spring LDAP repository không hỗ trợ paging/sorting theo cùng cách thông thường vì giới hạn giao thức và implementation.
+`LdapRepository<T>` defaults to `javax.naming.Name` as its ID type. Unlike some SQL repositories, Spring LDAP repositories do not support paging/sorting in the same conventional way due to protocol and implementation constraints.
 
-### 6.3. Dựng DN trong test
+### 6.3. Constructing DNs in Tests
 
-Không nối chuỗi DN từ input:
+Never concatenate DNs from input strings:
 
 ```java
 import javax.naming.Name;
@@ -331,18 +331,18 @@ Name groupDn = LdapNameBuilder.newInstance("ou=groups")
     .add("cn", "developers")
     .build();
 
-// DN trong uniqueMember phải là DN đầy đủ, gồm cả naming context.
+// DN inside uniqueMember must be the full DN, including the naming context.
 Name linhDn = LdapNameBuilder.newInstance("dc=example,dc=org")
     .add("ou", "people")
     .add("uid", "linh")
     .build();
 ```
 
-`groupDn` là DN tương đối với `ContextSource.base=dc=example,dc=org` vì được dùng làm đích thao tác repository. Ngược lại, `uniqueMember` lưu DN của user như **giá trị attribute**, nên phải chứa DN đầy đủ: `uid=linh,ou=people,dc=example,dc=org`. Không cắt bỏ naming context khỏi DN-valued attribute.
+`groupDn` is relative to `ContextSource.base=dc=example,dc=org` because it targets a repository operation. Conversely, `uniqueMember` stores a user's DN as an **attribute value**, so it must hold the full DN: `uid=linh,ou=people,dc=example,dc=org`. Do not strip the naming context from DN-valued attributes.
 
-## 7. Kiểm thử repository bằng @DataLdapTest
+## 7. Testing Repositories with `@DataLdapTest`
 
-Ví dụ test slice dùng JUnit 5 và Spring Boot 3.x:
+Slice test example using JUnit 5 and Spring Boot 3.x:
 
 ```java
 package com.example.directory.group;
@@ -371,7 +371,7 @@ class DirectoryGroupRepositoryTests {
     }
 
     private Name personDn(String uid) {
-        // uniqueMember là DN-valued attribute: dùng DN đầy đủ.
+        // uniqueMember is a DN-valued attribute: use the full DN.
         return LdapNameBuilder.newInstance("dc=example,dc=org")
             .add("ou", "people")
             .add("uid", uid)
@@ -406,18 +406,18 @@ class DirectoryGroupRepositoryTests {
 }
 ```
 
-Test này kiểm tra cả hai chiều:
+This test verifies both directions:
 
-1. Repository truy xuất entry theo DN.
-2. ODM populate field `name` từ RDN và `cn`.
-3. ODM chuyển toàn bộ `uniqueMember` thành `Set<Name>`.
-4. Derived query dùng property `name` đã map tới LDAP attribute `cn`.
+1. The repository retrieves the entry by DN.
+2. ODM populates `name` from the RDN and `cn`.
+3. ODM converts all `uniqueMember` values into `Set<Name>`.
+4. The derived query uses Java property `name` mapped to LDAP attribute `cn`.
 
-Nếu test chạy trên Spring Boot 4.x, đổi import `DataLdapTest` sang package của Boot 4 như đã nêu ở mục cấu hình. Không thay import ngẫu nhiên giữa major version.
+If running on Spring Boot 4.x, switch the `DataLdapTest` import to the Boot 4 package mentioned in the configuration section. Do not mix imports arbitrarily across major versions.
 
-## 8. Kiểm thử CRUD và nhiều giá trị bằng repository
+## 8. Testing CRUD and Multi-Valued Attributes with a Repository
 
-LDAP không cung cấp transaction rollback kiểu database quan hệ cho mỗi test. Test cần dùng DN riêng và cleanup entry đã tạo. Ví dụ sau tạo group mới, đọc lại, cập nhật tập member rồi xóa:
+LDAP does not provide relational-database-style transaction rollback per test. Tests need dedicated DNs and explicit cleanup of created entries. The example below creates a new group, reads it back, updates its member set, and deletes it:
 
 ```java
 package com.example.directory.group;
@@ -445,7 +445,7 @@ class DirectoryGroupCrudTests {
     }
 
     private Name personDn(String uid) {
-        // uniqueMember là DN-valued attribute: dùng DN đầy đủ.
+        // uniqueMember is a DN-valued attribute: use the full DN.
         return LdapNameBuilder.newInstance("dc=example,dc=org")
             .add("ou", "people")
             .add("uid", uid)
@@ -480,7 +480,7 @@ class DirectoryGroupCrudTests {
                     personDn("an")
                 );
 
-            // UPDATE: thêm một DN, gỡ một DN.
+            // UPDATE: add one DN, remove one DN.
             loaded.addMember(personDn("hoa"));
             loaded.removeMember(personDn("an"));
             repository.save(loaded);
@@ -507,21 +507,21 @@ class DirectoryGroupCrudTests {
 }
 ```
 
-Các điều kiện của test:
+Prerequisites for this test:
 
-- `ou=groups` và các user member phải tồn tại trong fixture.
-- `groupOfUniqueNames` yêu cầu `uniqueMember`; test luôn giữ ít nhất một member.
-- UID/group CN được tạo riêng để tránh đụng fixture của test khác.
-- Nếu server kiểm tra referential integrity, member DN phải trỏ tới entry thực.
-- Khi test fail giữa chừng, khối `finally` dọn group fixture đã tạo.
+- `ou=groups` and the member user entries must exist in the fixture.
+- `groupOfUniqueNames` requires `uniqueMember`; the test always retains at least one member.
+- Group CNs are generated uniquely to avoid colliding with other tests' fixtures.
+- If the server enforces referential integrity, member DNs must point to real entries.
+- If the test fails midway, the `finally` block cleans up the created group fixture.
 
-Đây là ví dụ CRUD trên **một directory test**, không phải lời khẳng định `repository.save` có transaction. Nếu server trả timeout sau khi Add/Modify thành công, cleanup cần đọc lại DN trước khi quyết định trạng thái.
+This demonstrates CRUD against a **test directory**, not a claim that `repository.save` is transactional. If the server times out after an Add/Modify succeeds, cleanup must re-read the DN before deciding state.
 
-## 9. Kiểm thử ODM cập nhật tập DN theo equality
+## 9. Testing ODM Set Updates by DN Equality
 
-Spring LDAP ODM hỗ trợ attribute đa trị có giá trị kiểu `Name`. Khi gọi `addMember`/`removeMember` rồi `ldapTemplate.update(group)`, ODM tính các modification dựa trên **DN equality**, không dựa vào cách viết chuỗi DN.
+Spring LDAP ODM supports multi-valued attributes holding `Name` values. When calling `addMember`/`removeMember` followed by `ldapTemplate.update(group)`, ODM computes modifications using **DN equality**, not string formatting.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -548,7 +548,7 @@ class DirectoryGroupOdmUpdateTests {
     }
 
     private Name personDn(String uid) {
-        // uniqueMember là DN-valued attribute: dùng DN đầy đủ.
+        // uniqueMember is a DN-valued attribute: use the full DN.
         return LdapNameBuilder.newInstance("dc=example,dc=org")
             .add("ou", "people")
             .add("uid", uid)
@@ -592,71 +592,71 @@ class DirectoryGroupOdmUpdateTests {
 }
 ```
 
-Điều test cần chứng minh:
+What the test must prove:
 
-- `addMember` thêm đúng DN Hoa.
-- `removeMember` chỉ gỡ DN An.
-- Linh vẫn còn.
-- Reload từ LDAP cho kết quả đúng; không chỉ assert trên object Java đang ở memory.
+- `addMember` adds Hoa's DN.
+- `removeMember` removes only An's DN.
+- Linh remains present.
+- Reloading from LDAP returns the updated state; never assert only on the in-memory Java object.
 
-**Không chỉ gọi getter rồi assert ngay sau setter.** Cách đó kiểm tra Java Set, chưa kiểm tra ODM ghi đúng LDAP. Phải đọc lại entry bằng một operation LDAP mới.
+**Never call a getter and assert immediately after a setter.** That tests a Java `Set`, not whether ODM persisted changes to LDAP. Always re-read the entry with a fresh LDAP operation.
 
-## 10. Thuộc tính nhiều giá trị: không phụ thuộc thứ tự
+## 10. Multi-Valued Attributes: Never Depend on Order
 
-LDAP attribute là một tập các giá trị theo schema/matching rule, không phải một danh sách có thứ tự ổn định.
+An LDAP attribute is a set of values governed by schema/matching rules, not a stably ordered list.
 
-### 10.1. Nên dùng Set khi semantics là membership
+### 10.1. Use `Set` When Semantics Represent Membership
 
 ```java
 @Attribute(name = "uniqueMember")
 private Set<Name> members;
 ```
 
-Test đúng:
+Correct test:
 
 ```java
 assertThat(group.getMembers())
     .containsExactlyInAnyOrder(linhDn, anDn);
 ```
 
-Test không phù hợp:
+Improper test:
 
 ```java
-// Không nên giả định server trả theo thứ tự ghi.
+// Do not assume the server returns values in insertion order.
 assertThat(group.getMembers())
     .containsExactly(linhDn, anDn);
 ```
 
-Nếu dùng `List`, hãy coi thứ tự chỉ là thứ tự collection Java sau khi map, không phải cam kết của LDAP server.
+If using a `List`, treat order strictly as Java collection iteration order after mapping, never as an LDAP server guarantee.
 
-### 10.2. DN-valued attribute khác string-valued attribute
+### 10.2. DN-Valued Attributes Differ from String-Valued Attributes
 
-| LDAP attribute | Ví dụ value | Java mapping gợi ý |
+| LDAP attribute | Example value | Suggested Java mapping |
 | --- | --- | --- |
 | `uniqueMember` | `uid=linh,ou=people,dc=example,dc=org` | `Set<Name>` |
-| `member` | DN đầy đủ của user/group | `Set<Name>` khi ODM converter/schema phù hợp |
+| `member` | Full DN of user/group | `Set<Name>` when ODM converter/schema matches |
 | `memberUid` | `linh` | `Set<String>` |
-| `mail` (nếu schema cho phép nhiều value) | `linh@example.org` | `Set<String>` hoặc kiểu collection phù hợp converter |
-| `objectClass` | `top`, `person`, `inetOrgPerson` | Đọc như tập/collection string qua API phù hợp |
+| `mail` (if schema allows multiple values) | `linh@example.org` | `Set<String>` or converter-compatible collection type |
+| `objectClass` | `top`, `person`, `inetOrgPerson` | Read as a string set/collection via appropriate API |
 
-`memberUid` chỉ chứa UID, không chứa DN. Không map nó thành `Set<Name>` vì chuỗi UID không phải một distinguished name.
+`memberUid` holds only a UID, not a DN. Never map it to `Set<Name>` because a bare UID string is not a distinguished name.
 
-### 10.3. So sánh DN bằng Name
+### 10.3. Comparing DNs Using `Name`
 
-Hai chuỗi có thể biểu diễn cùng một DN nhưng khác cách viết/format. Ví dụ:
+Two strings can represent the exact same DN with different formatting. Example:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org
 UID=linh,OU=people,DC=example,DC=org
 ```
 
-Không nên dùng `String.equals` trên `Name.toString()` để xác định DN tương đương. Dùng `LdapNameBuilder`/`LdapName` để xây DN và kiểm tra bằng semantics DN. ODM của Spring LDAP dùng DN equality khi tính delta cho các giá trị kiểu `Name`.
+Never use `String.equals` on `Name.toString()` to test DN equivalence. Build DNs with `LdapNameBuilder`/`LdapName` and compare with DN semantics. Spring LDAP ODM uses DN equality when computing deltas for `Name`-typed values.
 
-## 11. Kiểm thử bằng LdapTemplate và DirContextAdapter
+## 11. Testing with `LdapTemplate` and `DirContextAdapter`
 
-Repository/ODM không phải cách duy nhất đọc multi-value attribute. `LdapTemplate` và `DirContextAdapter` giúp test trực tiếp giá trị LDAP trước hoặc sau mapping.
+Repositories/ODM are not the only way to read multi-valued attributes. `LdapTemplate` and `DirContextAdapter` let tests inspect raw LDAP values before or after mapping.
 
-### 11.1. Đọc tất cả giá trị string
+### 11.1. Reading All String Values
 
 ```java
 import org.springframework.ldap.core.DirContextOperations;
@@ -665,9 +665,9 @@ DirContextOperations context = ldapTemplate.lookupContext(groupDn);
 String[] values = context.getStringAttributes("uniqueMember");
 ```
 
-Đối với DN-valued attribute, nếu cần nhận object `Name` thay vì chuỗi, hãy dùng mapping ODM `Set<Name>` hoặc API đọc object attributes và chuyển đổi theo schema/representation đã xác minh. Không parse một mảng DN string bằng split dấu phẩy: dấu phẩy có thể xuất hiện trong RDN đã escape.
+For DN-valued attributes, when you need `Name` objects instead of strings, use ODM `Set<Name>` mapping or object attribute APIs and convert per verified schema/representation. Never parse a DN string array by splitting on commas: commas can appear inside escaped RDNs.
 
-### 11.2. Kiểm tra delta trước khi ghi
+### 11.2. Inspecting the Modification Delta Before Writing
 
 ```java
 import javax.naming.Name;
@@ -675,7 +675,7 @@ import javax.naming.directory.ModificationItem;
 import org.springframework.ldap.core.DirContextOperations;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-// groupDn là DN tương đối; member DN trong uniqueMember phải đầy đủ.
+// groupDn is a relative DN; member DNs inside uniqueMember must be full.
 Name hoaDn = LdapNameBuilder.newInstance("dc=example,dc=org")
     .add("ou", "people").add("uid", "hoa").build();
 Name anDn = LdapNameBuilder.newInstance("dc=example,dc=org")
@@ -700,29 +700,29 @@ assertThat(modifications).isNotEmpty();
 ldapTemplate.modifyAttributes(context);
 ```
 
-Đây là test mức Spring LDAP context adapter:
+This tests at the Spring LDAP context adapter level:
 
-- Kiểm tra số lượng và loại modification được tạo nếu test cần xác minh delta.
-- Sau khi gửi, đọc lại LDAP để xác minh state.
-- Không gọi `context.update()` để ghi; `update()` cập nhật snapshot nội bộ của adapter, không gửi ModifyRequest.
-- Nếu chỉ muốn thêm/xóa một DN, tránh `setAttributeValues` với toàn bộ snapshot cũ vì có thể tạo REPLACE.
+- Verify the count and types of modifications generated when tests need to assert the delta.
+- After submitting, re-read from LDAP to verify persisted state.
+- Do not call `context.update()` to persist writes; `update()` updates the adapter's internal snapshot without sending a ModifyRequest.
+- When you only want to add/remove one DN, avoid `setAttributeValues` with the full previous snapshot, as that can emit a REPLACE.
 
-### 11.3. Projection và quyền đọc
+### 11.3. Attribute Projection and Read Permissions
 
-Nếu query chỉ yêu cầu một số attribute, hoặc bind account không có quyền đọc `uniqueMember`, kết quả có thể không chứa attribute đó. Test cần phân biệt:
+If a query requests only selected attributes, or the bind account lacks read rights on `uniqueMember`, the result may omit that attribute. Tests must distinguish:
 
-- Attribute thực sự không tồn tại.
-- Projection không yêu cầu attribute.
-- ACL ẩn attribute.
-- Server trả partial result/referral hoặc lỗi đọc.
+- Attribute truly does not exist.
+- Projection did not request the attribute.
+- ACL hid the attribute.
+- Server returned a partial result/referral or read error.
 
-Không coi `null` là tập rỗng trong mọi tình huống; nếu test muốn xác nhận attribute vắng mặt, hãy dùng bind identity có quyền đọc và truy vấn đầy đủ attribute cần kiểm tra.
+Never treat `null` as an empty set in every scenario; when a test asserts an attribute is absent, use a bind identity with read rights and request all relevant attributes.
 
-## 12. Test filter và query repository
+## 12. Testing Repository Filters and Queries
 
-Spring Data LDAP repository có thể sinh query từ tên method hoặc khai báo query. Cần kiểm tra **scope**, **objectClass** và escaping.
+Spring Data LDAP repositories can derive queries from method names or explicit query declarations. Verify **scope**, **`objectClass`**, and escaping.
 
-### 12.1. Derived query
+### 12.1. Derived Queries
 
 ```java
 public interface DirectoryGroupRepository
@@ -732,9 +732,9 @@ public interface DirectoryGroupRepository
 }
 ```
 
-Method `findByName` được suy ra từ property entity `name`, được mapping tới LDAP attribute `cn`. Test nên tạo ít nhất hai group fixture và xác minh query trả đúng group, không trả group khác.
+`findByName` derives from entity property `name`, mapped to LDAP attribute `cn`. Tests should create at least two group fixtures and verify the query returns the right group without returning the other.
 
-### 12.2. LdapQuery trực tiếp
+### 12.2. Direct `LdapQuery`
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -746,57 +746,57 @@ List<DirectoryGroup> groups = repository.findAll(
 );
 ```
 
-Lợi ích của test trực tiếp:
+Benefits of direct `LdapQuery` tests:
 
-- Xác nhận search base tương đối đúng.
-- Xác nhận filter theo attribute thật.
-- Tránh vô tình tìm toàn subtree ngoài phạm vi.
-- Dễ viết case âm: không có group, sai OU hoặc filter không khớp.
+- Confirms the relative search base is right.
+- Confirms the filter targets the real attribute.
+- Prevents accidental searches across an out-of-scope subtree.
+- Makes negative cases straightforward: missing group, wrong OU, or non-matching filter.
 
-### 12.3. Kiểm tra filter injection
+### 12.3. Checking Filter Injection
 
-Không nối chuỗi filter từ input:
+Never concatenate filter strings from input:
 
 ```java
-// KHÔNG an toàn:
+// UNSAFE:
 String filter = "(cn=" + userInput + ")";
 ```
 
-Dùng query builder hoặc repository query parameter được Spring Data LDAP encode theo RFC 4515/RFC 2254 phù hợp version. Với query khai báo có SpEL hoặc property placeholder, cần chú ý các giá trị biểu thức có thể không tự được escape; kiểm thử input có ký tự đặc biệt như `*`, `(`, `)` và `\\`.
+Use query builders or repository query parameters encoded by Spring Data LDAP per RFC 4515/RFC 2254 for your version. With declared queries containing SpEL or property placeholders, watch closely for expression values that may not be auto-escaped; test inputs with special characters such as `*`, `(`, `)`, and `\\`.
 
-## 13. Test schema và trường hợp lỗi
+## 13. Testing Schemas and Failure Cases
 
-Một test tốt cần chứng minh server **từ chối** entry không hợp lệ, không chỉ kiểm tra đường thành công.
+A strong test suite proves the server **rejects** invalid entries, not just happy paths.
 
-| Trường hợp | Fixture/thao tác | Kỳ vọng |
+| Case | Fixture / operation | Expectation |
 | --- | --- | --- |
-| Thiếu `uniqueMember` trong `groupOfUniqueNames` | Add entry chỉ có `cn` | Server từ chối do vi phạm MUST. |
-| Thiếu `cn` | Add group thiếu naming/mandatory attribute | Server từ chối theo schema/naming. |
-| `uniqueMember` chứa DN sai syntax | Add giá trị không phải DN hợp lệ | Server/schema từ chối hoặc converter báo lỗi. |
-| Member DN không tồn tại | Add group tham chiếu DN giả | Hành vi phụ thuộc server/schema/overlay; không giả định mọi LDAP server kiểm tra referential integrity. |
-| Duplicate DN member | ADD cùng value hai lần | Kết quả theo equality matching rule; xử lý duplicate có chủ đích. |
-| Remove member không tồn tại | REMOVE một value không có | Server có thể trả noSuchAttribute; service xử lý theo desired state. |
-| Remove member cuối cùng | Gỡ giá trị duy nhất của `groupOfUniqueNames` | Server từ chối nếu vi phạm MUST. |
-| Bind identity thiếu quyền Modify | Thêm/xóa member | `insufficientAccessRights`. |
-| Entry không khớp `objectClasses` của entity | ODM read | Mapping không được coi entry là entity phù hợp hoặc phát sinh lỗi theo API/version. |
-| Attribute bị ACL ẩn | Read bằng principal giới hạn | Phân biệt access denied/hidden với attribute rỗng. |
-| DN có dấu phẩy escaped | Tạo/tìm member DN đặc biệt | DN builder và ODM map đúng; không split string. |
+| Missing `uniqueMember` in `groupOfUniqueNames` | Add entry with only `cn` | Server rejects due to `MUST` violation. |
+| Missing `cn` | Add group missing naming/mandatory attribute | Server rejects per schema/naming rules. |
+| `uniqueMember` contains malformed DN syntax | Add non-DN value | Server/schema rejects or converter fails. |
+| Non-existent member DN | Add group referencing dummy DN | Behavior depends on server/schema/overlay; never assume every LDAP server enforces referential integrity. |
+| Duplicate member DN | ADD same value twice | Behavior follows equality matching rule; handle duplicates deliberately. |
+| Remove non-existent member | REMOVE absent value | Server may return `noSuchAttribute`; service handles desired state. |
+| Remove last member | Remove the sole value of `groupOfUniqueNames` | Server rejects if `MUST` is violated. |
+| Bind identity lacks Modify rights | Add/remove member | `insufficientAccessRights`. |
+| Entry does not match entity `objectClasses` | ODM read | Mapping must not treat entry as a matching entity or throws per API/version. |
+| Attribute hidden by ACL | Read with restricted principal | Distinguish access denied/hidden from empty attribute. |
+| DN contains escaped comma | Create/find special member DN | DN builder and ODM map accurately without splitting strings. |
 
-### 13.1. Đừng tắt schema để làm test xanh
+### 13.1. Never Disable Schema Just to Make Tests Pass
 
-Embedded LDAP có thể cho phép tắt validation hoặc nạp schema tùy chỉnh. Chỉ tắt validation khi test có mục tiêu cụ thể là kiểm tra client mapping trên server không enforce schema. Nếu mục tiêu là xác minh dữ liệu directory hợp lệ, hãy để schema validation hoạt động và tạo fixture đúng.
+Embedded LDAP may allow disabling validation or loading custom schemas. Disable validation only when a test specifically targets client mapping against a non-validating server. When the goal is verifying valid directory data, keep schema validation enabled and write compliant fixtures.
 
-### 13.2. Không áp quy tắc của groupOfUniqueNames cho mọi nhóm
+### 13.2. Do Not Apply `groupOfUniqueNames` Rules to Every Group Type
 
-`groupOfNames`, `groupOfUniqueNames`, `posixGroup` và Active Directory group có schema/semantics khác nhau. Ví dụ `groupOfUniqueNames` dùng `uniqueMember`; `posixGroup` thường dùng `memberUid`; Active Directory dùng linked attribute `member` và có thêm quy tắc riêng. Test phải dùng đúng object class của hệ thống đích.
+`groupOfNames`, `groupOfUniqueNames`, `posixGroup`, and Active Directory groups differ in schema and semantics. For example, `groupOfUniqueNames` uses `uniqueMember`; `posixGroup` commonly uses `memberUid`; Active Directory uses linked `member` attributes with specific rules. Tests must use the object class of the target system.
 
-## 14. Test đồng thời và thay đổi nhiều member
+## 14. Testing Concurrency and Multi-Member Updates
 
-Một lỗi phổ biến là đọc toàn bộ membership, sửa Set trong Java rồi REPLACE toàn bộ attribute. Khi hai test/service cùng làm việc, một writer có thể ghi đè thay đổi của writer khác.
+A common bug is reading all memberships, mutating a `Set` in Java, and sending a `REPLACE` for the entire attribute. When two tests or services run concurrently, one writer can overwrite the other's changes.
 
-### 14.1. Test delta độc lập
+### 14.1. Independent Delta Tests
 
-Giả sử nhóm ban đầu có Linh và An:
+Suppose a group initially has Linh and An:
 
 ```text
 Initial = {Linh, An}
@@ -807,33 +807,33 @@ Writer B: remove An
 Expected = {Linh, Hoa}
 ```
 
-Nếu ODM dùng `Set<Name>` và `addMember`/`removeMember` để tạo delta, Spring LDAP tính modification theo DN equality. Tuy nhiên, test vẫn cần đọc lại từ server sau khi cả hai thao tác hoàn tất.
+When ODM uses `Set<Name>` and `addMember`/`removeMember` to compute deltas, Spring LDAP generates modifications by DN equality. Still, tests must re-read from the server after both operations complete.
 
-### 14.2. Hai thao tác trên cùng member
+### 14.2. Two Operations on the Same Member
 
-Nếu một writer ADD Hoa và writer khác REMOVE Hoa, kết quả phụ thuộc thứ tự server xử lý. LDAP không tự hiểu business rule “event mới hơn thắng”. Nếu nghiệp vụ yêu cầu thứ tự xác định, cần:
+If one writer ADDs Hoa while another REMOVEs Hoa, the outcome depends on server processing order. LDAP has no built-in "newer event wins" business rule. If the domain requires deterministic ordering, you need to:
 
-- Serialize event theo group stable ID.
-- Dùng source version/sequence để loại bỏ event cũ.
-- Reconcile từ authoritative membership source.
-- Cân nhắc LDAP Assertion Control nếu server hỗ trợ và cần conditional update.
+- Serialize events per group stable ID.
+- Use source version/sequence numbers to discard stale events.
+- Reconcile from the authoritative membership source.
+- Consider LDAP Assertion Control if the server supports it and conditional updates are needed.
 
-### 14.3. Không dùng @Transactional như rollback LDAP
+### 14.3. Never Use `@Transactional` as LDAP Rollback
 
-`@DataLdapTest` không biến LDAP thành database quan hệ có rollback tự động. Một test gọi repository.save/delete hoặc `LdapTemplate.modifyAttributes` đã gửi thao tác tới server; `@Transactional` trên test không đảm bảo hoàn tác các LDAP operation đó.
+`@DataLdapTest` does not turn LDAP into a relational database with automatic rollback. A test calling `repository.save/delete` or `LdapTemplate.modifyAttributes` has already sent requests to the server; `@Transactional` on a test does not guarantee undoing those LDAP operations.
 
-Hãy dùng DN fixture riêng, `@AfterEach` cleanup, reset embedded server hoặc tạo container mới theo test suite.
+Use isolated DN fixtures, `@AfterEach` cleanup, embedded server resets, or fresh containers per test suite.
 
-## 15. Test cleanup và tính độc lập giữa các test
+## 15. Test Cleanup and Test Isolation
 
-Các test cần chạy được:
+Tests must be able to run:
 
-- Một mình.
-- Theo thứ tự khác nhau.
-- Song song khi fixture độc lập.
-- Sau khi test trước thất bại.
+- Individually.
+- In arbitrary order.
+- In parallel when fixtures are isolated.
+- After a previous test fails.
 
-### 15.1. Dùng DN duy nhất cho dữ liệu tạo mới
+### 15.1. Use Unique DNs for Newly Created Data
 
 ```java
 String cn = "test-" + UUID.randomUUID();
@@ -842,9 +842,9 @@ Name groupDn = LdapNameBuilder.newInstance("ou=groups")
     .build();
 ```
 
-Không dùng một CN cố định cho test tạo mới nếu suite có thể chạy song song hoặc chạy lại trên server không reset.
+Never hardcode a single CN for create tests if the suite can run in parallel or re-run against an unreset server.
 
-### 15.2. Cleanup rõ ràng
+### 15.2. Explicit Cleanup
 
 ```java
 @AfterEach
@@ -853,135 +853,135 @@ void cleanup() {
         try {
             repository.deleteById(createdGroupDn);
         } catch (EmptyResultDataAccessException ignored) {
-            // Fixture đã được xóa trước cleanup.
+            // Fixture was already deleted before cleanup.
         }
     }
 }
 ```
 
-Chỉ bắt lỗi “entry không còn tồn tại” khi đó là trạng thái cleanup chấp nhận được. Không catch mọi `DataAccessException` rồi bỏ qua; nếu cleanup lỗi do ACL, schema hoặc network, test environment cần báo lỗi.
+Only catch and ignore "entry no longer exists" when that is an acceptable cleanup state. Never catch all `DataAccessException` and swallow them; if cleanup fails due to ACLs, schema, or networking, the test harness needs to report it.
 
-### 15.3. Reset fixture khi test thay đổi dữ liệu gốc
+### 15.3. Resetting Fixtures When Tests Mutate Seed Data
 
-Nếu test cập nhật group `developers` có sẵn trong LDIF, có thể:
+If a test updates the `developers` group seeded in LDIF, you can:
 
-- Tạo lại embedded server/context cho suite.
-- Lưu state ban đầu và khôi phục sau test.
-- Dùng một group test riêng thay vì sửa fixture dùng chung.
+- Recreate the embedded server/context for the suite.
+- Snapshot initial state and restore after the test.
+- Use a dedicated test group instead of mutating shared fixtures.
 
-Không để một test add/remove member làm test kế tiếp phụ thuộc vào trạng thái còn sót.
+Never let one test adding/removing members make the next test depend on leftover state.
 
-## 16. Test trên OpenLDAP hoặc Active Directory
+## 16. Testing Against OpenLDAP or Active Directory
 
-Embedded UnboundID phù hợp với kiểm thử mapping và repository cơ bản. Một số behavior cần test trên vendor:
+Embedded UnboundID fits basic mapping and repository checks. Certain behaviors must be tested on vendor servers:
 
-| Behavior | Vì sao cần server tương ứng |
+| Behavior | Why the corresponding server is needed |
 | --- | --- |
-| OpenLDAP `memberof` overlay | Overlay phải được cấu hình; UnboundID không tự mô phỏng behavior này. |
-| OpenLDAP ACL | Cú pháp và thứ tự ACL phụ thuộc cấu hình OpenLDAP. |
-| Active Directory linked `member` | AD quản lý linked attributes và backlink theo semantics riêng. |
-| Active Directory range retrieval | Group lớn có thể yêu cầu đọc attribute theo range. |
-| Referral/multiple naming context | Cần topology và server endpoint thật. |
-| TLS, certificate, SASL/Kerberos | Cần cấu hình truststore, identity và authentication mechanism phù hợp. |
-| Password policy/lockout | Phụ thuộc overlay hoặc vendor-specific account policy. |
-| Replication lag | Cần nhiều replica hoặc test environment hỗ trợ replication. |
+| OpenLDAP `memberof` overlay | The overlay must be configured; UnboundID does not emulate it automatically. |
+| OpenLDAP ACLs | ACL syntax and ordering depend on OpenLDAP configuration. |
+| Active Directory linked `member` | AD manages linked attributes and backlinks with its own semantics. |
+| Active Directory range retrieval | Large groups may require ranged attribute retrieval. |
+| Referrals / multiple naming contexts | Requires real topology and server endpoints. |
+| TLS, certificates, SASL/Kerberos | Requires real truststores, identities, and authentication mechanisms. |
+| Password policy / lockout | Depends on overlays or vendor-specific account policies. |
+| Replication lag | Requires multiple replicas or a replication-enabled test environment. |
 
-Đối với integration test container:
+For container integration tests:
 
-1. Pin image version, không dùng tag thay đổi theo thời gian.
-2. Khởi tạo suffix và schema fixture.
-3. Cấu hình bind identity có quyền tối thiểu.
-4. Đợi LDAP port và Bind/Search probe thành công trước test.
-5. Dùng base DN riêng cho test run.
-6. Dọn container sau suite.
+1. Pin image versions; never use mutable tags.
+2. Initialize suffix and schema fixtures.
+3. Configure a least-privilege bind identity.
+4. Wait for the LDAP port and a Bind/Search probe to succeed before running tests.
+5. Use an isolated base DN per test run.
+6. Clean up containers after the suite.
 
-Không chạy test destructive trên directory dùng chung hoặc production.
+Never run destructive tests on shared or production directories.
 
-## 17. Ma trận kiểm thử đầy đủ
+## 17. Comprehensive Test Matrix
 
-| Nhóm | Test case | Điều cần assert |
+| Category | Test case | What to assert |
 | --- | --- | --- |
-| ODM DN | Đọc group theo DN | `@Id Name` đúng, `@DnAttribute` populate đúng. |
-| ODM attribute | Đọc `cn` | `@Attribute` ánh xạ đúng. |
-| ODM multi-value | Đọc `uniqueMember` | Đủ member trong `Set<Name>`, không phụ thuộc thứ tự. |
-| ODM create | Tạo group mới | DN, object classes, mandatory attributes đúng. |
-| ODM update | Add/remove một member | Delta đúng, member khác không mất. |
-| ODM delete | Xóa fixture group | DN không còn trong directory test. |
-| Repository CRUD | save/findById/deleteById | Hành vi CRUD trên server đúng. |
-| Repository query | findByName/findAll(LdapQuery) | Search base/filter và kết quả đúng. |
-| DN equality | Hai cách biểu diễn cùng DN | Không tạo duplicate do khác format chuỗi. |
-| Schema | Thiếu MUST/attribute sai syntax | Server từ chối. |
-| ACL | Reader/writer khác quyền | Đúng operation được phép/từ chối. |
-| Filter | Ký tự đặc biệt | Parameter encoding không tạo filter injection. |
-| Concurrency | Hai delta khác member | Cả hai ý định được giữ. |
-| Same-value race | ADD và REMOVE cùng member | Kết quả theo ordering policy, không giả định cố định. |
-| Timeout | Response bị mất | Re-read/reconcile trước retry. |
-| Cleanup | Test fail giữa chừng | Fixture được dọn hoặc test báo cleanup failure. |
-| Vendor | Overlay/AD linked attribute/referral | Behavior khớp server triển khai. |
+| ODM DN | Read group by DN | `@Id Name` accurate, `@DnAttribute` populated accurately. |
+| ODM attribute | Read `cn` | `@Attribute` mapped accurately. |
+| ODM multi-value | Read `uniqueMember` | All members present in `Set<Name>`, order-independent. |
+| ODM create | Create new group | DN, object classes, mandatory attributes accurate. |
+| ODM update | Add/remove one member | Delta accurate, other members preserved. |
+| ODM delete | Delete fixture group | DN no longer exists in test directory. |
+| Repository CRUD | `save`/`findById`/`deleteById` | Server CRUD behavior accurate. |
+| Repository query | `findByName`/`findAll(LdapQuery)` | Search base/filter and results accurate. |
+| DN equality | Two representations of the same DN | No duplicates caused by string format differences. |
+| Schema | Missing `MUST` / wrong attribute syntax | Server rejects. |
+| ACL | Reader vs. writer permissions | Expected operations permitted/denied. |
+| Filter | Special characters | Parameter encoding prevents filter injection. |
+| Concurrency | Two deltas on different members | Both intents preserved. |
+| Same-value race | ADD and REMOVE on same member | Outcome follows ordering policy, no hardcoded assumption. |
+| Timeout | Response lost | Re-read/reconcile before retrying. |
+| Cleanup | Test fails midway | Fixture cleaned up or cleanup failure reported. |
+| Vendor | Overlays / AD linked attributes / referrals | Behavior matches target server. |
 
-## 18. Các lỗi thường gặp khi kiểm thử
+## 18. Common Testing Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `NoSuchBeanDefinitionException` cho repository | Slice không quét đúng package/repository. | Kiểm tra package test và repository scanning; không tự thêm cấu hình production không cần thiết. |
-| `NoSuchObjectException` | Base DN/parent OU hoặc fixture LDIF sai. | Xác minh LDIF, `spring.ldap.base` và DN tương đối. |
-| `ObjectClassViolationException` | Thiếu object class hoặc MUST attribute. | Đối chiếu schema và fixture. |
-| `ConverterException` | Java field type không có converter tương ứng. | Kiểm tra kiểu attribute, `Set<Name>` và converter mapping. |
-| `members` null | Attribute không có, bị projection/ACL ẩn hoặc mapping sai. | Đọc bằng principal có quyền và yêu cầu đúng attribute. |
-| Test thứ tự lúc pass lúc fail | Assert List order từ multi-valued attribute. | Dùng Set hoặc assert không phụ thuộc thứ tự. |
-| Repository tìm sai OU | Search base rộng/hẹp không đúng. | Ghi rõ base DN và filter trong test. |
-| Test pass đơn lẻ nhưng fail cả suite | Fixture dùng chung bị sửa và không cleanup. | DN duy nhất, reset fixture, cleanup trong finally/AfterEach. |
-| Test transaction rollback nhưng entry vẫn còn | LDAP operation không được rollback bởi transaction SQL. | Cleanup LDAP tường minh. |
-| Member bị mất sau update | Snapshot cũ bị REPLACE hoặc test sửa cùng fixture song song. | Kiểm tra modification delta và cô lập fixture. |
-| Test embedded pass, production fail | ACL/schema/overlay/vendor khác nhau. | Thêm contract test trên đúng LDAP server. |
-| Assertion DN string thất bại | So sánh chuỗi DN format khác nhau. | So sánh bằng `Name`/DN equality. |
+| `NoSuchBeanDefinitionException` for repository | Slice did not scan the right package/repository. | Verify test packages and repository scanning; avoid adding unnecessary production config. |
+| `NoSuchObjectException` | Wrong base DN/parent OU or LDIF fixture. | Verify LDIF, `spring.ldap.base`, and relative DNs. |
+| `ObjectClassViolationException` | Missing object class or `MUST` attribute. | Compare schema and fixture. |
+| `ConverterException` | Java field type lacks a matching converter. | Check attribute type, `Set<Name>`, and converter mapping. |
+| `members` is null | Attribute missing, hidden by projection/ACL, or wrong mapping. | Read with an authorized principal and request the attribute. |
+| Flaky order-dependent test | Asserting `List` order on multi-valued attribute. | Use `Set` or order-independent assertions. |
+| Repository searches wrong OU | Search base too broad/narrow. | Specify base DN and filter explicitly in tests. |
+| Passes alone, fails in suite | Shared fixture mutated without cleanup. | Use unique DNs, reset fixtures, clean up in `finally`/`@AfterEach`. |
+| Transaction rollback test leaves entry behind | LDAP operations are not rolled back by SQL transactions. | Perform explicit LDAP cleanup. |
+| Members disappear after update | Stale snapshot sent as `REPLACE` or concurrent tests mutating same fixture. | Inspect modification deltas and isolate fixtures. |
+| Passes embedded, fails in production | ACL/schema/overlay/vendor differences. | Add contract tests against the target LDAP server. |
+| DN string assertion fails | Comparing differently formatted DN strings. | Compare with `Name`/DN equality. |
 
-## 19. Checklist trước khi merge
+## 19. Pre-Merge Checklist
 
-- [ ] Test chạy trên LDAP server cô lập, không dùng production.
-- [ ] Fixture LDIF có base DN, parent OU, entry và group đúng schema.
-- [ ] Entity có `@Entry` và `@Id Name`.
-- [ ] `@DnAttribute` và `@Attribute` được kiểm tra cả khi đọc và ghi.
-- [ ] Attribute DN-valued được map thành `Set<Name>`.
-- [ ] Assertion không phụ thuộc thứ tự LDAP trả về.
-- [ ] Repository test có CRUD và ít nhất một query theo đúng scope.
-- [ ] Update test reload entry từ LDAP trước khi assert.
-- [ ] Có negative test cho schema, DN và ACL.
-- [ ] Test không dựa vào `@Transactional` để rollback LDAP.
-- [ ] Fixture mới có DN duy nhất; cleanup xử lý cả đường thành công và lỗi.
-- [ ] Test concurrency phân biệt delta khác member với race cùng member.
-- [ ] Query parameter được encode an toàn; không nối raw filter.
-- [ ] Behavior vendor-specific có integration test trên đúng loại directory.
-- [ ] Version Spring Boot và package `@DataLdapTest` được khớp.
+- [ ] Tests run against an isolated LDAP server, never production.
+- [ ] LDIF fixture includes schema-valid base DN, parent OUs, entries, and groups.
+- [ ] Entity declares `@Entry` and `@Id Name`.
+- [ ] `@DnAttribute` and `@Attribute` are tested on both reads and writes.
+- [ ] DN-valued attributes map to `Set<Name>`.
+- [ ] Assertions do not depend on LDAP return ordering.
+- [ ] Repository tests cover CRUD and at least one properly scoped query.
+- [ ] Update tests reload the entry from LDAP before asserting.
+- [ ] Negative tests cover schema, DNs, and ACLs.
+- [ ] Tests do not rely on `@Transactional` for LDAP rollback.
+- [ ] New fixtures use unique DNs; cleanup handles both success and failure paths.
+- [ ] Concurrency tests distinguish disjoint-member deltas from same-member races.
+- [ ] Query parameters are safely encoded; no raw filter concatenation.
+- [ ] Vendor-specific behaviors have integration tests against the right directory type.
+- [ ] Spring Boot version and `@DataLdapTest` package match.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-1. Tạo embedded LDAP server có base `dc=example,dc=org` và nạp LDIF chứa hai user, một group `groupOfUniqueNames`.
-2. Viết entity `DirectoryGroup` với `@Id Name`, `@DnAttribute("cn")` và `Set<Name> uniqueMember`.
-3. Viết `DirectoryGroupRepository extends LdapRepository<DirectoryGroup>`.
-4. Kiểm thử `findById` và `findByName`; giải thích attribute `name` được map tới `cn` như thế nào.
-5. Tạo group mới có hai member; lưu qua repository và đọc lại từ LDAP.
-6. Thêm một member, gỡ một member; xác minh member thứ ba không bị mất.
-7. Viết test xác nhận thứ tự member không được giả định.
-8. Tạo test thiếu `uniqueMember` và quan sát schema violation.
-9. Thay `Set<Name>` bằng `Set<String>`; mô tả khác biệt trong equality và conversion khi xử lý DN.
-10. Tạo test với DN chứa dấu phẩy trong RDN; dựng bằng `LdapNameBuilder` và xác minh không split chuỗi thủ công.
-11. Chạy hai test song song với fixture group riêng; chứng minh không có collision.
-12. Tạo test timeout giả lập sau ModifyRequest và thiết kế bước reconcile trước retry.
-13. Chạy cùng test trên OpenLDAP/Active Directory test server; ghi lại khác biệt schema, ACL và membership behavior.
+1. Set up an embedded LDAP server with base `dc=example,dc=org` and load an LDIF containing two users and one `groupOfUniqueNames` group.
+2. Write entity `DirectoryGroup` with `@Id Name`, `@DnAttribute("cn")`, and `Set<Name> uniqueMember`.
+3. Write `DirectoryGroupRepository extends LdapRepository<DirectoryGroup>`.
+4. Test `findById` and `findByName`; explain how `name` maps to `cn`.
+5. Create a new group with two members, save via the repository, and read it back from LDAP.
+6. Add one member and remove another; verify the third member is not lost.
+7. Write a test confirming member ordering is not assumed.
+8. Create a test omitting `uniqueMember` and observe the schema violation.
+9. Replace `Set<Name>` with `Set<String>`; describe differences in equality and conversion when handling DNs.
+10. Create a test with a DN containing a comma in its RDN; build it with `LdapNameBuilder` and verify no manual string splitting occurs.
+11. Run two parallel tests with separate group fixtures; demonstrate zero collisions.
+12. Create a test simulating a timeout after `ModifyRequest` and design a reconcile-before-retry step.
+13. Run the same tests on an OpenLDAP/Active Directory test server; document schema, ACL, and membership behavior differences.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Spring Boot — Testing Applications, Auto-configured Data LDAP Tests](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@DataLdapTest`, embedded LDAP, `LdapTemplate` và repository scan.
-- [Spring Boot — Working with NoSQL Technologies, LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html): embedded UnboundID, `spring.ldap.embedded.base-dn` và LDIF initialization.
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, `@DnAttribute` và `Set<Name>` cho DN-valued attribute.
-- [Spring LDAP — DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html): đọc attribute nhiều giá trị và theo dõi modification delta.
-- [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): embedded server, UnboundID, ApacheDS và fixture LDIF.
-- [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): `@EnableLdapRepositories`, kiểu ID `Name`, giới hạn paging/sorting.
-- [Spring Data LDAP — Usage](https://docs.spring.io/spring-data/ldap/reference/ldap/usage.html): entity ODM và repository CRUD.
-- [Spring Data LDAP — Query Methods](https://docs.spring.io/spring-data/ldap/reference/ldap/query-methods.html): derived query, `@Query` và parameter encoding.
-- [Oracle Java SE 17 — LdapName](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html): biểu diễn, so sánh và thao tác DN.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Add, Modify, Delete và kết quả LDAP.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attribute, objectClass, schema và matching rule.
-- [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): cú pháp DN và escaping.
-- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp filter và escaping giá trị.
+- [Spring Boot — Testing Applications, Auto-configured Data LDAP Tests](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@DataLdapTest`, embedded LDAP, `LdapTemplate`, and repository scanning.
+- [Spring Boot — Working with NoSQL Technologies, LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html): embedded UnboundID, `spring.ldap.embedded.base-dn`, and LDIF initialization.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, and `Set<Name>` for DN-valued attributes.
+- [Spring LDAP — DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html): reading multi-valued attributes and tracking modification deltas.
+- [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): embedded servers, UnboundID, ApacheDS, and LDIF fixtures.
+- [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): `@EnableLdapRepositories`, `Name` ID type, paging/sorting limitations.
+- [Spring Data LDAP — Usage](https://docs.spring.io/spring-data/ldap/reference/ldap/usage.html): ODM entities and repository CRUD.
+- [Spring Data LDAP — Query Methods](https://docs.spring.io/spring-data/ldap/reference/ldap/query-methods.html): derived queries, `@Query`, and parameter encoding.
+- [Oracle Java SE 17 — LdapName](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html): DN representation, comparison, and manipulation.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Add, Modify, Delete, and LDAP result codes.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attributes, `objectClass`, schemas, and matching rules.
+- [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN syntax and escaping.
+- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax and value escaping.

@@ -1,28 +1,28 @@
-# Kích hoạt spring-cloud-config-monitor và điều kiện sử dụng Bus
+# Enabling spring-cloud-config-monitor and prerequisites for using the Bus
 
-Khi cấu hình trong Git thay đổi, Config Server có thể đọc được nội dung mới, nhưng các Config Client đang chạy không tự biết rằng cần tải lại cấu hình. Một cách kích hoạt là gửi webhook từ hệ thống quản lý mã nguồn đến Config Server. **`spring-cloud-config-monitor`** cung cấp endpoint nhận thông báo thay đổi, phân tích các file bị ảnh hưởng và xác định ứng dụng cần refresh.
+When configuration in Git changes, Config Server can read the new content, but running Config Clients do not automatically know that they need to reload their configuration. One way to trigger this is by sending a webhook from the source control system to Config Server. **`spring-cloud-config-monitor`** provides an endpoint that receives change notifications, analyzes affected files, and determines which applications need to refresh.
 
-Để lan truyền sự kiện đến nhiều client, Config Server cần được tích hợp **Spring Cloud Bus** cùng message broker. Monitor tiếp nhận webhook và xác định phạm vi ứng dụng; Bus đảm nhiệm việc phát sự kiện đến các client tham gia. Hai thành phần có trách nhiệm khác nhau và phải được cấu hình đúng thì quy trình tự động mới hoạt động đầy đủ.
+To propagate events to multiple clients, Config Server must be integrated with **Spring Cloud Bus** and a message broker. Monitor receives the webhook and determines the application scope; the Bus handles publishing the event to participating clients. Both components have distinct responsibilities and must be configured properly for the automated workflow to function end to end.
 
-## 1. Vai trò của spring-cloud-config-monitor
+## 1. Role of spring-cloud-config-monitor
 
-`spring-cloud-config-monitor` là thành phần mở rộng cho Spring Cloud Config Server, cung cấp endpoint nhận notification từ các hệ thống quản lý source code như GitHub, GitLab, Bitbucket hoặc Gitea theo các định dạng webhook được hỗ trợ.
+`spring-cloud-config-monitor` is an extension for Spring Cloud Config Server that provides an endpoint to receive notifications from source code management systems such as GitHub, GitLab, Bitbucket, or Gitea in supported webhook formats.
 
-Khi có một push hoặc thay đổi repository, hệ thống quản lý mã nguồn gửi HTTP POST đến endpoint monitor. Monitor phân tích payload, trích xuất đường dẫn file được thêm, sửa hoặc xóa, rồi ánh xạ những đường dẫn đó sang tên application cấu hình.
+When a push or repository change occurs, the source control system sends an HTTP POST to the monitor endpoint. Monitor parses the payload, extracts added, modified, or removed file paths, and maps those paths to configuration application names.
 
-Ví dụ:
+For example:
 
-- Thay đổi `orders-service-prod.yml` có thể xác định ứng dụng bị ảnh hưởng là `orders-service`.
-- Thay đổi `inventory-service.yml` có thể xác định ứng dụng bị ảnh hưởng là `inventory-service`.
-- Thay đổi file dùng chung như `application.yml` có phạm vi rộng vì nhiều ứng dụng có thể kế thừa các thuộc tính trong file này.
+- Modifying `orders-service-prod.yml` can identify the affected application as `orders-service`.
+- Modifying `inventory-service.yml` can identify the affected application as `inventory-service`.
+- Modifying a shared file such as `application.yml` has a broad scope because multiple applications may inherit properties from this file.
 
-Monitor giúp chuyển thông tin từ sự kiện source control thành tín hiệu refresh có phạm vi phù hợp. Nó không lưu cấu hình, không thay thế Git backend và cũng không tự bảo đảm mọi client đã áp dụng thành công giá trị mới.
+Monitor turns source-control event information into an appropriately scoped refresh signal. It does not store configuration, does not replace the Git backend, and does not itself guarantee that every client has successfully applied the new values.
 
-## 2. Dependency cần có trên Config Server
+## 2. Required dependencies on Config Server
 
-Để kích hoạt endpoint monitor, thêm dependency `spring-cloud-config-monitor` vào ứng dụng Config Server. Nếu muốn webhook kích hoạt refresh phân tán, Config Server còn cần Spring Cloud Bus và binder tương ứng với broker.
+To enable the monitor endpoint, add the `spring-cloud-config-monitor` dependency to the Config Server application. If you want webhooks to trigger distributed refreshes, Config Server also needs Spring Cloud Bus and the binder corresponding to your broker.
 
-Ví dụ Gradle dùng RabbitMQ:
+Gradle example using RabbitMQ:
 
 ```gradle
 dependencies {
@@ -33,7 +33,7 @@ dependencies {
 }
 ```
 
-Nếu hệ thống dùng Kafka, thay starter Bus AMQP bằng binder Kafka phù hợp:
+If the system uses Kafka, replace the Bus AMQP starter with the appropriate Kafka binder:
 
 ```gradle
 dependencies {
@@ -44,9 +44,9 @@ dependencies {
 }
 ```
 
-Quản lý phiên bản các dependency bằng Spring Cloud release train tương thích với phiên bản Spring Boot của dự án. Không thêm đồng thời nhiều binder nếu kiến trúc chỉ sử dụng một broker.
+Manage dependency versions using a Spring Cloud release train compatible with your project's Spring Boot version. Do not add multiple binders simultaneously if the architecture only uses a single broker.
 
-Config Server vẫn cần được bật bằng `@EnableConfigServer`:
+Config Server still needs to be enabled with `@EnableConfigServer`:
 
 ```java
 @SpringBootApplication
@@ -58,17 +58,17 @@ public class ConfigServerApplication {
 }
 ```
 
-Khi dependency monitor có mặt trong classpath, endpoint monitor được cung cấp tại `/monitor`. Đây là endpoint của Config Monitor, không phải endpoint Actuator `/actuator/monitor`.
+When the monitor dependency is on the classpath, the monitor endpoint is exposed at `/monitor`. This is a Config Monitor endpoint, not the `/actuator/monitor` Actuator endpoint.
 
-## 3. Endpoint /monitor nhận webhook như thế nào?
+## 3. How the /monitor endpoint receives webhooks
 
-Hệ thống quản lý mã nguồn được cấu hình gửi webhook đến URL công khai hoặc URL nội bộ của Config Server, ví dụ:
+The source control system is configured to send webhooks to a public or internal URL of Config Server, for example:
 
 ```text
 POST https://config.example.internal/monitor
 ```
 
-Webhook thường được gửi khi có sự kiện push. Payload chứa danh sách commit và các đường dẫn file được thêm, sửa hoặc xóa. Ví dụ payload dạng push minh họa:
+Webhooks are typically sent on push events. The payload contains a list of commits and the added, modified, or removed file paths. Illustrative push-style payload example:
 
 ```json
 {
@@ -85,59 +85,59 @@ Webhook thường được gửi khi có sự kiện push. Payload chứa danh s
 }
 ```
 
-Định dạng payload thực tế phụ thuộc nhà cung cấp Git và loại sự kiện đã chọn. Config Monitor có hỗ trợ các định dạng webhook phổ biến, nhưng cần kiểm tra provider và phiên bản Spring Cloud đang sử dụng. Không nên giả định mọi webhook tùy chỉnh đều có cấu trúc tương thích.
+The actual payload format depends on the Git provider and the selected event type. Config Monitor supports common webhook formats, but you must verify your provider and Spring Cloud version. Do not assume every custom webhook has a compatible structure.
 
-Quá trình xử lý ở mức khái quát:
+High-level processing flow:
 
-1. Config Server nhận POST tại `/monitor`.
-2. Monitor nhận diện loại payload và trích xuất đường dẫn file thay đổi.
-3. Monitor xác định application tương ứng từ tên file/đường dẫn theo quy ước cấu hình.
-4. Nếu Bus được cấu hình, sự kiện refresh từ xa được phát cho application bị ảnh hưởng.
-5. Các client phù hợp nhận sự kiện, truy vấn Config Server và nạp lại cấu hình.
+1. Config Server receives a POST at `/monitor`.
+2. Monitor identifies the payload type and extracts the changed file paths.
+3. Monitor determines the corresponding applications from the filenames/paths according to configuration conventions.
+4. If the Bus is configured, a remote refresh event is published for the affected applications.
+5. Matching clients receive the event, query Config Server, and reload configuration.
 
-Đối với file dùng chung như `application.yml`, phạm vi ảnh hưởng có thể là nhiều ứng dụng. Hãy kiểm thử ánh xạ của từng loại đường dẫn trước khi đưa webhook vào production.
+For shared files like `application.yml`, the impact scope may span multiple applications. Test the mapping for each type of path before enabling webhooks in production.
 
-## 4. Cách monitor ánh xạ file thay đổi sang application
+## 4. How monitor maps changed files to applications
 
-Config Monitor sử dụng đường dẫn file trong payload để xác định ứng dụng cần refresh. Với quy ước file phổ biến của Config Server:
+Config Monitor uses file paths in the payload to identify which applications need to refresh. Under common Config Server file conventions:
 
-| File hoặc đường dẫn thay đổi | Phạm vi ứng dụng có thể bị ảnh hưởng |
+| Changed file or path | Potentially affected application scope |
 |---|---|
 | `orders-service.yml` | `orders-service` |
 | `orders-service-prod.yml` | `orders-service` |
 | `inventory-service.yml` | `inventory-service` |
-| `application.yml` | Cấu hình dùng chung, có thể ảnh hưởng nhiều ứng dụng |
-| `application-prod.yml` | Cấu hình dùng chung cho các ứng dụng yêu cầu profile `prod` |
+| `application.yml` | Shared configuration, may affect multiple applications |
+| `application-prod.yml` | Shared configuration for applications requesting the `prod` profile |
 
-Ánh xạ phụ thuộc cách repository được tổ chức và parser của monitor. Nếu file được đặt trong thư mục lồng nhau hoặc tên file tùy biến, cần xác nhận đường dẫn được nhận diện đúng. Tên application trong file phải nhất quán với `spring.application.name` mà client gửi đến Config Server.
+The mapping depends on how the repository is organized and on monitor's parser. If files are placed in nested directories or use custom filenames, verify that paths are recognized properly. The application name in the filename must match the `spring.application.name` that the client sends to Config Server.
 
-Monitor chủ yếu xác định phạm vi application từ thay đổi đường dẫn. Profile cụ thể mà client đang chạy vẫn do client yêu cầu khi lấy cấu hình. Một thay đổi ở `orders-service-prod.yml` có thể khiến các instance `orders-service` nhận refresh event; mỗi instance sẽ tải cấu hình theo profile đang hoạt động của chính nó.
+Monitor primarily determines the application scope from path changes. The specific profile a client runs with is still requested by the client when fetching configuration. A change in `orders-service-prod.yml` may cause `orders-service` instances to receive a refresh event; each instance loads configuration for its own active profiles.
 
-Với cấu hình dùng chung, cần cân nhắc phạm vi broadcast rộng. Nếu `application.yml` thay đổi, chỉ refresh một dịch vụ có thể khiến các ứng dụng khác tiếp tục giữ giá trị cũ. Hãy chọn chiến lược refresh theo phạm vi tác động của khóa cấu hình.
+For shared configuration, consider the broad broadcast scope. If `application.yml` changes, refreshing only one service can leave other applications holding stale values. Choose a refresh strategy matching the impact scope of the configuration keys.
 
-## 5. Điều kiện cần để monitor lan truyền qua Bus
+## 5. Conditions required for monitor to propagate over the Bus
 
-Có hai khả năng cần phân biệt:
+There are two scenarios to distinguish:
 
-**Chỉ có Config Monitor:** Config Server nhận webhook và phân tích thay đổi. Tuy nhiên, nếu không có cơ chế phân phối sự kiện đến các client, việc nhận webhook không tự làm cho mọi instance ở xa tải lại cấu hình.
+**Config Monitor only:** Config Server receives the webhook and analyzes changes. However, without an event distribution mechanism to clients, receiving the webhook does not automatically cause remote instances to reload configuration.
 
-**Config Monitor kết hợp Spring Cloud Bus:** Config Server có Bus starter và binder, kết nối được broker; các Config Client liên quan cũng tham gia cùng Bus. Khi monitor phát sự kiện refresh từ xa, Bus phân phối sự kiện đến các node phù hợp.
+**Config Monitor combined with Spring Cloud Bus:** Config Server has the Bus starter and binder and is connected to the broker; the relevant Config Clients also participate in the same Bus. When monitor publishes a remote refresh event, the Bus distributes the event to matching nodes.
 
-Để dùng Bus fan-out, cần các điều kiện sau:
+To use Bus fan-out, the following conditions are required:
 
-1. Config Server có `spring-cloud-config-monitor` để nhận webhook.
-2. Config Server có Spring Cloud Bus starter và binder cho broker đã chọn.
-3. Config Server kết nối broker thành công và có quyền publish.
-4. Các Config Client cần nhận sự kiện cũng có Bus starter/binder tương ứng.
-5. Các client kết nối cùng broker cluster và destination messaging tương thích.
-6. Mỗi node có Bus ID phù hợp để định tuyến sự kiện.
-7. Client vẫn truy cập được Config Server để tải cấu hình sau khi nhận event.
+1. Config Server has `spring-cloud-config-monitor` to receive webhooks.
+2. Config Server has the Spring Cloud Bus starter and binder for the chosen broker.
+3. Config Server connects to the broker successfully and has permission to publish.
+4. The Config Clients that need to receive events also have the corresponding Bus starter/binder.
+5. Clients connect to the same broker cluster and compatible messaging destination.
+6. Each node has an appropriate Bus ID for event routing.
+7. Clients can still reach Config Server to fetch configuration after receiving the event.
 
-Nếu thiếu Bus ở Config Server hoặc client, hoặc các node dùng broker/destination khác nhau, webhook có thể được nhận nhưng không tạo ra quá trình refresh phân tán như mong đợi. Trong trường hợp đó, cần một cơ chế khác như gọi `/actuator/refresh` trực tiếp từng instance hoặc dùng hệ thống điều phối riêng.
+If the Bus is missing on Config Server or clients, or if nodes use different brokers/destinations, the webhook may be received without producing the expected distributed refresh. In that case, an alternative mechanism is needed, such as calling `/actuator/refresh` directly on each instance or using a separate orchestration system.
 
-## 6. Cấu hình Config Server với Monitor và Bus
+## 6. Configuring Config Server with Monitor and Bus
 
-Ví dụ Config Server dùng Git và RabbitMQ:
+Example Config Server using Git and RabbitMQ:
 
 ```yaml
 server:
@@ -167,13 +167,13 @@ management:
         include: health,info
 ```
 
-Monitor endpoint `/monitor` không cần được thêm vào `management.endpoints.web.exposure.include`, vì nó không phải Actuator endpoint. Cấu hình exposure ở trên chỉ dành cho các endpoint Actuator được chọn.
+The `/monitor` endpoint does not need to be added to `management.endpoints.web.exposure.include` because it is not an Actuator endpoint. The exposure configuration above applies only to the selected Actuator endpoints.
 
-Thông tin đăng nhập broker phải được cung cấp qua secret manager hoặc cơ chế quản lý bí mật của nền tảng. Không commit username/password thật vào repository.
+Broker credentials must be supplied via a secret manager or the platform's secret management mechanism. Do not commit real usernames or passwords to the repository.
 
-## 7. Cấu hình Config Client tham gia Bus
+## 7. Configuring Config Client to join the Bus
 
-Mỗi client cần dependency Bus tương ứng và cấu hình kết nối broker. Ví dụ dùng RabbitMQ:
+Each client needs the corresponding Bus dependency and broker connection settings. Example using RabbitMQ:
 
 ```gradle
 dependencies {
@@ -183,7 +183,7 @@ dependencies {
 }
 ```
 
-Ví dụ cấu hình client dùng Config Data API:
+Example client configuration using the Config Data API:
 
 ```yaml
 spring:
@@ -201,13 +201,13 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Config Server và các client cần cùng tham gia kênh Bus mà hệ thống sử dụng. Trong môi trường nhiều replica, bảo đảm mỗi instance có định danh riêng và không vô tình bị cô lập sang destination khác.
+Config Server and clients must join the same Bus channel used by the system. In multi-replica environments, ensure each instance has a distinct identifier and is not inadvertently isolated onto a different destination.
 
-Nếu hệ thống dùng Kafka, sử dụng starter Bus Kafka và cấu hình `spring.kafka.bootstrap-servers` cùng các thông tin bảo mật tương ứng. Không trộn binder RabbitMQ ở Config Server với binder Kafka ở client nếu không có một kiến trúc bridge được thiết kế rõ ràng.
+If the system uses Kafka, use the Bus Kafka starter and configure `spring.kafka.bootstrap-servers` along with the corresponding security settings. Do not mix a RabbitMQ binder on Config Server with a Kafka binder on clients unless an explicitly designed bridge architecture is in place.
 
-## 8. Quy trình từ Git push đến refresh client
+## 8. End-to-end flow from Git push to client refresh
 
-Một quy trình tự động thường diễn ra như sau:
+An automated flow typically proceeds as follows:
 
 ```mermaid
 sequenceDiagram
@@ -226,69 +226,69 @@ sequenceDiagram
     Client->>Client: Refresh supported beans
 ```
 
-Các bước cần được sắp xếp đúng:
+Steps must occur in the proper order:
 
-1. Commit phải được push vào branch/tag mà Config Server đang đọc.
-2. Config Server phải nhìn thấy nội dung mới trước khi client fetch lại.
-3. Webhook cần đến đúng endpoint và payload phải được monitor nhận diện.
-4. Bus phải chuyển sự kiện đến các client cần cập nhật.
-5. Client phải lấy được cấu hình mới và áp dụng được thay đổi.
+1. The commit must be pushed to a branch/tag that Config Server reads from.
+2. Config Server must see the new content before clients re-fetch.
+3. The webhook must reach the right endpoint and the payload must be recognized by monitor.
+4. The Bus must deliver the event to the clients needing updates.
+5. Clients must retrieve the new configuration and apply the changes.
 
-Nếu webhook được gửi trước khi backend Config Server cập nhật trạng thái repository, client có thể fetch phiên bản cũ. Với Git backend, hãy kiểm tra fetch/refresh repository và `version` trong Environment response khi cần xác minh commit.
+If a webhook arrives before Config Server's backend updates its repository state, clients may fetch an older version. With a Git backend, verify repository fetch/refresh behavior and the `version` in the Environment response when confirming a commit.
 
-## 9. Bảo vệ webhook endpoint
+## 9. Securing the webhook endpoint
 
-Webhook là một HTTP endpoint có thể kích hoạt refresh nhiều ứng dụng. Nếu bất kỳ ai cũng có thể gửi payload đến `/monitor`, họ có thể tạo refresh không cần thiết, gây tải lên Config Server, broker và các client.
+A webhook is an HTTP endpoint capable of triggering refreshes across many applications. If anyone can send payloads to `/monitor`, they can trigger unnecessary refreshes, putting load on Config Server, the broker, and clients.
 
-Các biện pháp bảo vệ:
+Protective measures:
 
-- Chỉ cho phép webhook đi vào từ mạng hoặc nguồn gửi được kiểm soát.
-- Xác thực chữ ký webhook theo cơ chế của Git provider trước khi chấp nhận payload.
-- Nếu dùng shared secret, lưu secret trong secret manager và không ghi vào log.
-- Dùng TLS để bảo vệ payload trên đường truyền.
-- Áp dụng xác thực/phân quyền tại reverse proxy hoặc Spring Security phù hợp với cơ chế webhook.
-- Giới hạn tần suất và kích thước request; từ chối payload bất thường.
-- Ghi nhận repository, event type, commit ID, đường dẫn thay đổi và thời điểm xử lý để audit.
-- Không tin các trường application/path từ payload nếu chưa được kiểm tra và chuẩn hóa.
+- Only allow incoming webhooks from controlled networks or sender sources.
+- Validate webhook signatures according to the Git provider's mechanism before accepting the payload.
+- If using a shared secret, store it in a secret manager and never log it.
+- Use TLS to protect payloads in transit.
+- Enforce authentication/authorization at a reverse proxy or in Spring Security appropriate for the webhook mechanism.
+- Rate-limit and size-limit requests; reject anomalous payloads.
+- Audit the repository, event type, commit ID, changed paths, and processing timestamp.
+- Do not trust application/path fields from the payload without validation and normalization.
 
-Không nên giả định việc cài `spring-cloud-config-monitor` tự động xác minh chữ ký webhook của mọi Git provider. Hãy kiểm tra khả năng của phiên bản đang dùng và đặt lớp xác minh chữ ký ở gateway, reverse proxy hoặc bộ xử lý webhook phù hợp trước khi payload có thể kích hoạt refresh.
+Do not assume that installing `spring-cloud-config-monitor` automatically verifies webhook signatures for all Git providers. Check the capabilities of your running version and place a signature verification layer at the gateway, reverse proxy, or an appropriate webhook handler before a payload can trigger a refresh.
 
-## 10. Những lỗi thường gặp
+## 10. Common errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 |---|---|---|
-| Git push thành công nhưng không có refresh | Webhook chưa được cấu hình hoặc URL `/monitor` sai. | Kiểm tra webhook delivery log và HTTP response. |
-| `/monitor` trả lỗi | Payload không đúng định dạng provider được hỗ trợ hoặc endpoint không được đăng ký. | Kiểm tra dependency, phiên bản, event type và payload. |
-| Monitor nhận payload nhưng client không nhận event | Config Server thiếu Bus/binder hoặc broker không kết nối được. | Kiểm tra Bus dependency, broker logs và publish status. |
-| Một số client không refresh | Client thiếu Bus starter, sai destination, mất kết nối broker hoặc Bus ID không phù hợp. | Kiểm tra từng instance và cấu hình Bus. |
-| Refresh xong nhưng giá trị vẫn cũ | Config Server chưa đọc commit mới hoặc client có property source ưu tiên cao hơn. | Kiểm tra `version`, `propertySources` và Environment phía client. |
-| File dùng chung thay đổi nhưng chỉ một ứng dụng refresh | Mapping/path hoặc destination chỉ chọn một application. | Xác định phạm vi ảnh hưởng và phát refresh đến mọi ứng dụng kế thừa file chung. |
-| Refresh gây tải đột biến | Một webhook tạo broadcast đến quá nhiều client. | Giới hạn phạm vi, gom thay đổi hoặc điều phối theo nhóm. |
+| Git push succeeds but no refresh occurs | Webhook not configured or wrong `/monitor` URL. | Check webhook delivery logs and HTTP response. |
+| `/monitor` returns an error | Payload does not match a supported provider format or endpoint is not registered. | Check dependencies, version, event type, and payload. |
+| Monitor receives payload but clients do not receive event | Config Server missing Bus/binder or unable to connect to broker. | Check Bus dependency, broker logs, and publish status. |
+| Some clients do not refresh | Client missing Bus starter, wrong destination, lost broker connection, or mismatched Bus ID. | Inspect individual instances and Bus configuration. |
+| Refresh completes but values stay stale | Config Server has not read new commit or client has a higher-priority property source. | Check `version`, `propertySources`, and client-side Environment. |
+| Shared file changes but only one app refreshes | Mapping/path or destination targeted only a single application. | Determine impact scope and publish refresh to all apps inheriting the shared file. |
+| Refresh causes load spikes | Single webhook triggers broadcast to too many clients. | Narrow scope, batch changes, or orchestrate in groups. |
 
-## 11. Kiểm tra và vận hành webhook
+## 11. Testing and operating webhooks
 
-Trước khi bật webhook production, hãy thử với một thay đổi nhỏ và xác minh từng chặng:
+Before enabling webhooks in production, test with a small change and verify each stage:
 
-1. Tạo commit sửa một file application cụ thể.
-2. Xác nhận Git provider gửi đúng event đến `/monitor`.
-3. Kiểm tra log Config Server có nhận diện đúng đường dẫn và application không.
-4. Xác nhận Config Server đã đọc commit mới bằng Environment API.
-5. Kiểm tra sự kiện được publish lên broker.
-6. Theo dõi client nhận event và bắt đầu fetch cấu hình.
-7. Xác minh `Environment` và bean tiêu thụ đã nhận giá trị mới.
-8. Thử một thay đổi ở `application.yml` để xác nhận phạm vi nhiều ứng dụng được xử lý đúng.
+1. Create a commit modifying a single application-specific file.
+2. Confirm the Git provider sends the expected event to `/monitor`.
+3. Check Config Server logs to see if the path and application were identified properly.
+4. Confirm Config Server sees the new commit via the Environment API.
+5. Verify the event is published to the broker.
+6. Observe clients receiving the event and starting to fetch configuration.
+7. Verify that the `Environment` and consuming beans reflect the new values.
+8. Test a change in `application.yml` to confirm multi-application scope is handled properly.
 
-Nên lưu lại commit ID, event ID từ Git provider, danh sách application được monitor xác định, Bus destination và kết quả refresh. Những thông tin này giúp truy vết khi một dịch vụ không nhận được thay đổi.
+Record the commit ID, the event ID from the Git provider, the list of applications identified by monitor, the Bus destination, and the refresh outcome. This information aids traceability if a service fails to receive a change.
 
-Một HTTP response thành công từ `/monitor` chỉ cho biết request đã được endpoint tiếp nhận theo xử lý của nó; không chứng minh tất cả client đã tải và áp dụng cấu hình. Cần quan sát broker và client để xác nhận hoàn tất.
+A successful HTTP response from `/monitor` only indicates the request was accepted by the endpoint's handler; it does not prove all clients have downloaded and applied the configuration. Observe the broker and clients to confirm completion.
 
-## 12. Tổng kết
+## 12. Summary
 
-- `spring-cloud-config-monitor` bổ sung endpoint `/monitor` cho Config Server để nhận webhook thay đổi từ hệ thống quản lý mã nguồn.
-- Monitor phân tích các file được thêm/sửa/xóa và ánh xạ đường dẫn sang application bị ảnh hưởng.
-- Monitor không thay thế Config Server và không phải message broker.
-- Để lan truyền refresh đến nhiều client, Config Server và các client cần Spring Cloud Bus, binder và kết nối cùng broker/destination.
-- Git webhook kích hoạt quy trình; Config Server phải nhìn thấy commit mới trước khi client fetch lại.
-- File application-specific thường ánh xạ đến một ứng dụng; file `application.yml` dùng chung có thể ảnh hưởng nhiều ứng dụng.
-- Bảo vệ `/monitor` bằng xác minh webhook, TLS, giới hạn mạng và kiểm soát request; không mặc định rằng dependency monitor tự xác minh chữ ký.
-- Theo dõi từng chặng từ webhook, monitor, broker đến Config Client; không xem HTTP response của webhook là bằng chứng mọi instance đã refresh thành công.
+- `spring-cloud-config-monitor` adds the `/monitor` endpoint to Config Server to receive change webhooks from source control systems.
+- Monitor inspects added/modified/removed files and maps paths to affected applications.
+- Monitor does not replace Config Server and is not a message broker.
+- To propagate refreshes to multiple clients, Config Server and clients need Spring Cloud Bus, a binder, and connections to the same broker/destination.
+- Git webhooks trigger the workflow; Config Server must see the new commit before clients re-fetch.
+- Application-specific files usually map to one application; shared files like `application.yml` can affect multiple applications.
+- Secure `/monitor` with webhook verification, TLS, network restrictions, and request controls; do not assume the monitor dependency verifies signatures by itself.
+- Monitor every stage from webhook, monitor, and broker to Config Client; do not treat the webhook HTTP response as proof that all instances refreshed successfully.

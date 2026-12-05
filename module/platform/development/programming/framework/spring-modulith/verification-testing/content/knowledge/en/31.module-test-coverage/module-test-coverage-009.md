@@ -1,87 +1,87 @@
-# Nhận diện module có nhiều code nhưng ít bằng chứng kiểm thử
+# Identifying Modules with Heavy Code and Thin Test Evidence
 
-## 1. Bài toán: module “to” nhưng bằng chứng bảo vệ hành vi lại “mỏng”
+## 1. The Problem: A “Large” Module with “Thin” Behavioral Verification Evidence
 
-Một module Spring Modulith có thể có hàng nghìn dòng Java, hàng chục component và nhiều endpoint, nhưng chỉ có một bài `contextLoads()` hoặc vài test kiểm tra “không ném exception”. Nó **đã được thực thi**, song những hợp đồng quan trọng như *không hoàn tiền hai lần*, *không phát event khi giao dịch thất bại* hoặc *không truy cập package nội bộ của module khác* vẫn chưa có bằng chứng.
+A Spring Modulith module may contain thousands of lines of Java, dozens of components, and many endpoints, yet have only a single `contextLoads()` test or a few tests checking “does not throw.” It **has executed**, yet critical contracts—such as *never refunding twice*, *publishing no event when a transaction fails*, or *never accessing another module's internal package*—remain unverified.
 
-Trong chương **Coverage theo module** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu là rèn khả năng kiểm chứng ranh giới bằng `ApplicationModules` và các luật dependency, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, đồng thời xây quality gate CI chống phụ thuộc sai và hồi quy. Bài này tập trung đúng câu hỏi **“Nhận diện module có nhiều code nhưng ít bằng chứng”**: cách tìm nơi phải bổ sung test **trước tiên**, không phải một bài nhập môn về JUnit hay lý thuyết chung về coverage.
+In the **Module Coverage** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**, the goal is to sharpen your ability to verify boundaries with `ApplicationModules` and dependency rules, practice `@ApplicationModuleTest`, test events, databases, and integrations, and build CI quality gates preventing illegal dependencies and regressions. This lesson addresses the exact question **“Identifying modules with heavy code and thin evidence”**: how to locate where tests must be added **first**, rather than an introductory guide to JUnit or general coverage theory.
 
-**Định nghĩa làm việc:** Một module là **ứng viên evidence gap** khi có **phạm vi mã và rủi ro đáng kể**, nhưng không tìm được test **được CI thực thi** có assertion đủ mạnh để bảo vệ những hợp đồng quan trọng của module.
+**Working definition:** A module is an **evidence gap candidate** when it carries **significant code surface and risk**, yet lacks tests **executed by CI** with assertions strong enough to protect its critical contracts.
 
 ```mermaid
 flowchart LR
-    C["Code surface: size, complexity, churn"] --> T{"Có test có thể fail khi hợp đồng bị phá?"}
+    C["Code surface: size, complexity, churn"] --> T{"Are there tests that fail if contracts break?"}
     R["Risk: money, data, events, external calls"] --> T
-    T -->|Không hoặc thiếu| G["Evidence gap: ưu tiên bổ sung test"]
-    T -->|Có| V["Kiểm chứng quality của evidence"]
+    T -->|No or insufficient| G["Evidence gap: prioritize adding tests"]
+    T -->|Yes| V["Verify quality of evidence"]
     V --> M["Mutation / failure injection / CI report"]
-    M --> P["Giữ bằng chứng theo module và hợp đồng"]
+    M --> P["Track evidence by module and contract"]
 ```
 
-Ba mệnh đề cần phân biệt:
+Three propositions to keep distinct:
 
-1. **Nhiều code ≠ chất lượng kém**: một module gồm DTO/generated code có thể dài nhưng ít quyết định nghiệp vụ; một module nhỏ xử lý thanh toán lại có rủi ro rất cao.
-2. **Nhiều test ≠ nhiều bằng chứng**: 100 test cùng gọi một happy path với mock ở mọi tầng có thể không bảo vệ rollback, event contract hay concurrency.
-3. **Line coverage cao ≠ hợp đồng được chứng minh**: dòng `events.publishEvent(...)` được chạy không chứng minh đúng payload, event chỉ phát sau điều kiện hợp lệ hoặc consumer đã xử lý.
+1. **Lots of code ≠ poor quality**: a module full of DTOs/generated code can be long with few business decisions; a small module handling payments carries very high risk.
+2. **Lots of tests ≠ strong evidence**: 100 tests hitting the same happy path with mocks at every layer may fail to protect rollbacks, event contracts, or concurrency.
+3. **High line coverage ≠ proven contract**: executing `events.publishEvent(...)` does not prove the payload is right, the event fires only after valid conditions, or consumers processed it.
 
-Các số liệu mẫu trong bài là **giả định để hướng dẫn phân tích**, không phải số đo lấy từ repository của người học. `SPECIAL_NOTE` không có nội dung bổ sung.
+Sample figures in this lesson are **hypothetical data to guide analysis**, not metrics taken from the learner's repository. `SPECIAL_NOTE` adds no extra constraints.
 
-## 2. Lập “sổ bằng chứng” theo hợp đồng, không theo tên test
+## 2. Build an “Evidence Ledger” by Contract, Not by Test Name
 
-Trước khi gắn nhãn một module “ít test”, hãy liệt kê những *điều nó cam kết với bên ngoài*. Mỗi dòng là một **claim kiểm chứng được**, có điểm quan sát và cách cố ý làm sai để biết test có thật sự bảo vệ claim đó.
+Before labeling a module “under-tested,” list *what it promises to external callers*. Each row is a **verifiable claim**, paired with an observation point and a deliberate way to break it so you know the test truly guards that claim.
 
-Ví dụ module `refund` thực hiện yêu cầu hoàn tiền và phụ thuộc API công khai của module `payment`:
+For example, a `refund` module handles refund requests and depends on the `payment` module's public API:
 
-| Claim / hậu điều kiện của `refund` | Test cần có | Assertion hoặc bằng chứng cần nhìn | Phép thử làm test đỏ |
+| Claim / Postcondition of `refund` | Required Test | Assertion or Evidence to Inspect | Red-Making Probe |
 | --- | --- | --- | --- |
-| Số tiền `<= 0` bị từ chối | Unit policy | Exception type + không gọi payment port | Bỏ validation |
-| Hoàn tiền nhỏ được chấp nhận | Module behavior | Trạng thái lưu + event + lệnh gọi payment | Bỏ lưu, đổi event amount |
-| Khoản lớn cần duyệt thủ công | Boundary policy | Không gọi payment; event yêu cầu review | Đổi ngưỡng hoặc gọi payment nhầm |
-| Payment provider báo lỗi | Negative path | Không lưu trạng thái completed, không publish completed | Nuốt exception hoặc vẫn publish |
-| Trùng refund ID | Idempotency | Không tạo side effect thứ hai | Bỏ duplicate guard |
-| DB transaction rollback | Persistence integration | Row không tồn tại sau rollback thật | Bỏ rollback rule |
-| Event cho module khác | Event publication/consumer | Source event đúng; consumer completion test riêng | Bỏ event; listener không chạy |
-| Phụ thuộc qua API module hợp lệ | Architecture gate | `ApplicationModules.verify()` phải fail nếu vi phạm | Import `payment.internal` |
+| Amounts `<= 0` are rejected | Unit policy | Exception type + payment port not called | Remove validation |
+| Small refunds are auto-accepted | Module behavior | Saved state + event + payment call | Skip save, alter event amount |
+| Large amounts need manual review | Boundary policy | Payment not called; review-requested event | Shift threshold or mistakenly call payment |
+| Payment provider throws error | Negative path | Completed state not saved, completed event not published | Swallow exception or still publish |
+| Duplicate refund ID | Idempotency | No second side effect created | Remove duplicate guard |
+| DB transaction rollback | Persistence integration | Row absent after real rollback | Remove rollback rule |
+| Event for another module | Event publication/consumer | Source event accurate; separate consumer completion test | Remove event; listener never runs |
+| Dependencies use valid module API | Architecture gate | `ApplicationModules.verify()` must fail on violation | Import `payment.internal` |
 
-Một dòng chỉ được đánh dấu **“có bằng chứng”** khi có đủ bốn yếu tố:
+A row is marked **“evidenced”** only when all four elements hold:
 
-1. **Test được phát hiện và thực thi**: không bị `@Disabled`, tag filter hoặc quy tắc đặt tên bỏ qua.
-2. **Stimulus thích hợp**: đi qua nhánh mà claim nói tới, không chỉ khởi động Spring context.
-3. **Oracle có khả năng fail**: một assertion, Mockito verification, `PublishedEvents` cardinality/payload hoặc terminal `Scenario` thực sự chạy.
-4. **Đúng tầng quan sát**: mock interaction không bị gọi là persistence test, event nội bộ không bị gọi là broker delivery, DB query trong transaction chưa commit không bị gọi là durability.
+1. **Test is discovered and executed**: not skipped by `@Disabled`, tag filters, or naming rules.
+2. **Appropriate stimulus**: exercises the exact branch the claim describes, not just Spring context startup.
+3. **Fail-capable oracle**: an assertion, Mockito verification, `PublishedEvents` cardinality/payload, or terminal `Scenario` actually runs.
+4. **Right observation tier**: mock interactions are not called persistence tests, internal events are not called broker delivery, and DB queries inside uncommitted transactions are not called durability.
 
-### Các cấp độ bằng chứng có thể dùng khi rà soát
+### Evidence Tiers Useful During Review
 
-| Mức | Cách mô tả | Ví dụ |
+| Tier | Description | Example |
 | --- | --- | --- |
-| **E0 — chưa rõ** | Không tìm thấy testcase chạy trong CI bảo vệ claim | Một `@Test` rỗng hoặc không có test |
-| **E1 — hành vi cơ bản** | Có assertion về happy path hoặc validation | `RefundPolicyTests` |
-| **E2 — lỗi và cạnh biên** | Có negative cases, threshold, duplicate, failure injection | Payment failure không để lại completed event |
-| **E3 — ranh giới thực** | Có kiểm thử repository/consumer/provider phù hợp | Query DB sau commit, consumer event đúng ID |
-| **E4 — phục hồi** | Có retry/replay/rollback/idempotency sau lỗi được quan sát | Không double refund khi ACK bị mất |
+| **E0 — unclear** | No CI-executed testcase found protecting the claim | Empty `@Test` or no test |
+| **E1 — basic behavior** | Assertions cover happy path or validation | `RefundPolicyTests` |
+| **E2 — errors & boundaries** | Negative cases, thresholds, duplicates, failure injection | Payment failure leaves no completed event |
+| **E3 — real boundary** | Appropriate repository/consumer/provider tests | Post-commit DB query, consumer event matching ID |
+| **E4 — recovery** | Retry/replay/rollback/idempotency observed after failure | No double refund when ACK is lost |
 
-**Đây là nhãn mô tả, không phải thang điểm cộng dồn**: claim “amount phải lớn hơn 0” có thể đủ với E2 mà không cần Kafka; claim “không tính tiền hai lần sau redelivery” đòi E4 ở adapter/provider. Đừng bắt mọi claim phải đạt E4 hoặc cộng các nhãn thành “coverage 80%” không có ý nghĩa.
+**These are descriptive labels, not an additive scoring scale**: the claim “amount must be > 0” may be fully satisfied at E2 without Kafka; the claim “never double-charge after redelivery” demands E4 at the adapter/provider. Do not force every claim to E4 or sum labels into a meaningless “80% coverage.”
 
-## 3. Thu thập ba nguồn dữ liệu: code, execution và contract evidence
+## 3. Collect Three Data Sources: Code, Execution, and Contract Evidence
 
-Để nhận diện một module có **nhiều code nhưng ít bằng chứng**, cần đối chiếu **ba nguồn độc lập**.
+To identify a module with **heavy code and thin evidence**, cross-check **three independent sources**.
 
-### Nguồn A — code surface
+### Source A — Code Surface
 
-Thu thập theo **module mà Spring Modulith nhận diện**, không chỉ theo tên thư mục:
+Collect per **module recognized by Spring Modulith**, not merely directory names:
 
-- Số lớp và LOC của **production code**; loại trừ generated classes, test fixtures, build output và mapper được sinh tự động.
-- Các nhánh quyết định (*if/switch/exception handling*), handler bất đồng bộ, `@Transactional`, repository, listener và adapter ngoài.
-- Mức độ phụ thuộc vào module khác, public contracts và API/events được các module khác sử dụng.
-- Churn gần đây: số thay đổi liên quan tới behavior hoặc transaction; không đánh đồng format-only commits với rủi ro nghiệp vụ.
+- Class count and LOC of **production code**; exclude generated classes, test fixtures, build outputs, and auto-generated mappers.
+- Decision branches (*if/switch/exception handling*), async handlers, `@Transactional`, repositories, listeners, and external adapters.
+- Coupling to other modules, public contracts, and APIs/events consumed elsewhere.
+- Recent churn: changes affecting behavior or transactions; do not equate format-only commits with business risk.
 
-`ApplicationModules.of(ShopApplication.class)` là mô hình kiến trúc được Spring Modulith cung cấp; package gốc của module, named interfaces và dependency rules giúp xác định **đơn vị đánh giá**. Một module có thể có subpackages API/internal và một số class phát sinh; **đừng lấy glob tên package rồi tuyên bố đã map chính xác mọi class khi chưa đối chiếu mô hình module**.
+`ApplicationModules.of(ShopApplication.class)` supplies Spring Modulith's architectural model; module root packages, named interfaces, and dependency rules establish the **unit of evaluation**. A module may contain API/internal subpackages and generated classes; **do not glob package names and claim every class was mapped accurately without checking the module model**.
 
-### Nguồn B — execution coverage
+### Source B — Execution Coverage
 
-JaCoCo đo instruction/line/branch coverage của JVM classes; Gradle Java plugin có thể tạo báo cáo **XML + HTML**.
+JaCoCo measures instruction/line/branch coverage of JVM classes; the Gradle Java plugin can produce **XML + HTML** reports.
 
-Trong `build.gradle.kts` của dự án Java với plugin `jacoco`:
+In `build.gradle.kts` of a Java project with the `jacoco` plugin:
 
 ```kotlin
 plugins {
@@ -106,78 +106,78 @@ tasks.named("check") {
 }
 ```
 
-Đây là **đoạn cấu hình bổ sung** cho build đã có dependencies/JUnit Platform. `jacocoTestReport` **không mặc định phụ thuộc `test`**, nên `dependsOn(tasks.test)` là cần thiết khi muốn báo cáo luôn có dữ liệu test mới. Nếu có task `integrationTest` tách riêng, report của `test` **không tự cộng** execution data của task đó; phải tạo báo cáo tổng hợp hoặc báo cáo riêng theo task. Không trộn “coverage chỉ của unit” với “coverage toàn suite” mà không ghi rõ.
+This is an **additive configuration snippet** for a build already configured with dependencies and JUnit Platform. `jacocoTestReport` does **not depend on `test` by default**, so `dependsOn(tasks.test)` is required to ensure reports always reflect fresh test data. If a separate `integrationTest` task exists, `test`'s report **does not automatically include** its execution data; generate a merged report or separate per-task reports. Never mix “unit-only coverage” with “full-suite coverage” without stating so explicitly.
 
-XML của JaCoCo có counters theo package/class, ví dụ dạng **giả định**:
+JaCoCo XML contains counters per package/class, such as this **hypothetical** sample:
 
 ```xml
 <package name="com/example/shop/refund">
-  <!-- Các class/sourcefile và counters khác được lược bỏ -->
+  <!-- Other classes/sourcefiles and counters omitted -->
   <counter type="LINE" missed="340" covered="660"/>
   <counter type="BRANCH" missed="82" covered="38"/>
 </package>
 ```
 
-Từ đó tính `LINE = 660 / (340+660) = 66%`, `BRANCH = 38 / (82+38) ≈ 31,7%` cho package minh họa. Các package counters **không phản ánh trực tiếp số assertion**, chất lượng oracle, số behavior contract hay độ đúng của cleanup. Mức branch thấp là **tín hiệu truy vết**, không phải kết luận mọi nhánh đều quan trọng như nhau.
+From this, `LINE = 660 / (340+660) = 66%` and `BRANCH = 38 / (82+38) ≈ 31.7%` for the illustrative package. Package counters **do not directly reflect assertion count**, oracle quality, behavior contracts, or cleanup correctness. Low branch coverage is a **tracking signal**, not a conclusion that all branches carry equal risk.
 
-### Nguồn C — test execution + evidence ledger
+### Source C — Test Execution + Evidence Ledger
 
-Từ JUnit XML và CI reports, ghi lại test nào **thực sự chạy** (không chỉ có file `*Tests.java`), bao nhiêu passed/failed/skipped, các tags hoặc tasks đã chọn và test nào dùng fixture thật. Sau đó **review thủ công hoặc bằng mapping có kiểm soát** assertion gắn với các claim ở mục 2.
+From JUnit XML and CI reports, record which tests **actually ran** (not just `*Tests.java` files), how many passed/failed/skipped, which tags or tasks were selected, and which tests used real fixtures. Then **manually or via controlled mapping**, link assertions to the claims in section 2.
 
-| Chỉ báo | Nó trả lời | Không trả lời |
+| Indicator | What It Answers | What It Does Not Answer |
 | --- | --- | --- |
-| Số test methods/invocations | Có bao nhiêu lần test chạy? | Những tests đó bảo vệ hợp đồng gì? |
-| JaCoCo LINE/BRANCH | Đoạn mã nào đã được đi qua? | Oracle có kiểm tra đúng hậu điều kiện không? |
-| Assertion inventory | Có phép kiểm tra rõ ràng nào? | Một assertion có thật sự bắt lỗi khi production thay đổi không? |
-| Red-control/mutation result | Phép sửa sai có bị test bắt được? | Các failure mode chưa thử hoặc lỗi hạ tầng production |
-| Contract evidence map | Claim nào có test / tầng kiểm chứng tương ứng? | Không tự sinh từ report coverage thuần túy |
+| Test methods/invocations count | How many times tests ran? | Which contracts do those tests protect? |
+| JaCoCo LINE/BRANCH | Which code segments executed? | Did oracles check the right postconditions? |
+| Assertion inventory | What explicit checks exist? | Will an assertion actually fail if production breaks? |
+| Red-control/mutation result | Do tests catch intentional breaks? | Untested failure modes or production infra bugs |
+| Contract evidence map | Which claims have matching tests / verification tiers? | Cannot be generated from raw coverage reports |
 
-**Không dựa vào “assertions per LOC” như một tiêu chí tuyệt đối**: số assertion lớn có thể là trùng lặp. Hãy đo **tỷ lệ claim quan trọng có verification fail-closed**, ghi cả claim chưa có test và trách nhiệm của người sở hữu module.
+**Do not rely on “assertions per LOC” as an absolute metric**: high assertion counts can be redundant. Measure the **ratio of critical claims with fail-closed verification**, recording untested claims and module owner responsibilities.
 
-## 4. Xếp hạng ứng viên: nhiều code, ít bằng chứng, nhưng ưu tiên theo rủi ro
+## 4. Ranking Candidates: Heavy Code, Thin Evidence, Prioritized by Risk
 
-Giả sử sau khi ghép danh mục module với JaCoCo, JUnit XML và sổ bằng chứng, ta có dữ liệu **giả định**:
+Suppose after combining the module catalog with JaCoCo, JUnit XML, and the evidence ledger, we have **hypothetical** data:
 
-| Module | LOC production | Line / branch | Test thực thi | Claim quan trọng có bằng chứng | Yếu tố rủi ro | Nhận xét |
+| Module | Production LOC | Line / Branch | Executed Tests | Critical Claims Evidenced | Risk Factors | Assessment |
 | --- | ---: | --- | ---: | --- | --- | --- |
-| `refund` | 2.400 | 81% / **31%** | 3 | **2/8** | Tiền, payment gateway, duplicate | **Ưu tiên cao** dù line coverage đẹp |
-| `notification` | 1.850 | 87% / 73% | 8 | **2/9** | Async event, broker/retry | **Ưu tiên cao** vì thiếu bằng chứng delivery |
-| `catalog` | 1.100 | 68% / 62% | 22 | **8/9** | Đọc dữ liệu, ít side effect | Cải thiện nhánh chưa có test, không nhất thiết ưu tiên nhất |
-| `reporting` | 3.900 | 57% / 49% | 14 | **6/7** | Nhiều mapper/generated DTO | Rà soát phạm vi LOC trước khi gắn nhãn |
-| `payment-adapter` | 420 | 93% / 89% | 11 | **2/6** | External money transfer | **Ưu tiên cao dù ít code** |
+| `refund` | 2,400 | 81% / **31%** | 3 | **2/8** | Money, payment gateway, duplicates | **High priority** despite pretty line coverage |
+| `notification` | 1,850 | 87% / 73% | 8 | **2/9** | Async events, broker/retry | **High priority** due to missing delivery evidence |
+| `catalog` | 1,100 | 68% / 62% | 22 | **8/9** | Read-heavy, low side effects | Improve untested branches, not top urgency |
+| `reporting` | 3,900 | 57% / 49% | 14 | **6/7** | Many mappers/generated DTOs | Audit LOC scope before labeling |
+| `payment-adapter` | 420 | 93% / 89% | 11 | **2/6** | External money transfer | **High priority despite small code** |
 
-Số `2/8` là **số claim được review có đủ bằng chứng / tổng claim quan trọng trong danh mục này**, không phải metric tự có sẵn trong JaCoCo. Thứ tự ưu tiên không được suy ra chỉ từ `LOC/testCount`; ví dụ `payment-adapter` chỉ 420 LOC nhưng vẫn là điểm có thể gây thiệt hại cao.
+The `2/8` figure is **reviewed claims with sufficient evidence / total critical claims in this catalog**, not a built-in JaCoCo metric. Priority must not be derived solely from `LOC/testCount`; `payment-adapter` has only 420 LOC yet remains high-impact.
 
-### Phân loại theo hai trục
+### Two-Axis Classification
 
 ```text
-                           BẰNG CHỨNG ĐÁNG TIN
-                       mỏng                  đầy đủ hơn
-CODE SURFACE  lớn   ┌───────────────────┬───────────────────┐
-              / rủi ro│ P0: audit và      │ P1: kiểm tra      │
-              cao    │ bổ sung gate      │ nhánh còn thiếu  │
-                     ├───────────────────┼───────────────────┤
-              nhỏ   │ P1 nếu critical   │ Theo dõi thay    │
-              / thấp│ (ví dụ payment)   │ đổi định kỳ       │
-                     └───────────────────┴───────────────────┘
+                           CREDIBLE EVIDENCE
+                       thin                  more complete
+CODE SURFACE  large ┌───────────────────┬───────────────────┐
+              / high│ P0: audit and     │ P1: inspect       │
+              risk  │ add gates         │ missing branches  │
+                    ├───────────────────┼───────────────────┤
+              small │ P1 if critical    │ Monitor changes   │
+              / low │ (e.g., payment)   │ periodically      │
+                    └───────────────────┴───────────────────┘
 ```
 
-“Lớn” có thể là trên percentile 75 của **chính repo**, hoặc nhiều behavior branches/ownership; không dùng một ngưỡng LOC cố định cho mọi công ty. “Mỏng” là thiếu bằng chứng cho claim quan trọng, không phải mặc định dưới 80% line coverage.
+“Large” might mean above the 75th percentile of **your own repo**, or high branch/ownership complexity; do not enforce one fixed LOC threshold across every company. “Thin” means lacking evidence for critical claims, not automatically below 80% line coverage.
 
-### Quy trình xác nhận một ứng viên trước khi giao việc
+### Candidate Confirmation Process Before Assigning Work
 
-1. **Kiểm tra mapping:** Module có thật thuộc phạm vi Spring Modulith? Có named interface hoặc class nằm ngoài glob đã đếm?
-2. **Kiểm tra report scope:** JaCoCo đang cộng những test tasks nào? Integration/smoke tests có chạy ở pipeline khác không?
-3. **Kiểm tra generated code:** DTO, mapping code sinh ra hoặc adapter mỏng có chiếm phần lớn LOC không?
-4. **Kiểm tra test oracle:** Assertion có fail khi bỏ behavior? Test có chỉ `contextLoads()`, `assertDoesNotThrow()` hay stub mock mà không verify?
-5. **Kiểm tra hợp đồng khác tầng:** Test `PublishedEvents` chỉ xem event nội bộ, không thay cho broker hoặc listener sau commit.
-6. **Xác nhận ownership:** Người sở hữu module review danh sách claim và đánh dấu những claim thiếu bằng chứng; ghi lý do chấp nhận rủi ro nếu chưa xử lý.
+1. **Check mapping:** Is the module truly within Spring Modulith scope? Are named interfaces or classes sitting outside the counted glob?
+2. **Check report scope:** Which test tasks is JaCoCo aggregating? Do integration/smoke tests run in another pipeline?
+3. **Check generated code:** Do DTOs, generated mappers, or thin adapters dominate LOC?
+4. **Check test oracles:** Do assertions fail when behavior is removed? Do tests only do `contextLoads()`, `assertDoesNotThrow()`, or stub mocks without `verify`?
+5. **Check cross-tier contracts:** `PublishedEvents` tests only observe internal events, not brokers or post-commit listeners.
+6. **Confirm ownership:** Module owners review the claim list and flag missing evidence; document risk acceptance if deferred.
 
-**Đầu ra tốt là một backlog kiểm chứng có chủ đề**, chẳng hạn “REFUND-04: lỗi gateway không được publish `RefundCompleted`”, không phải “tăng coverage module refund từ 81% lên 90%” mà chưa rõ bảo vệ cái gì.
+**A good output is a themed verification backlog**, such as “REFUND-04: gateway failure must not publish `RefundCompleted`,” not “raise `refund` coverage from 81% to 90%” without specifying what is protected.
 
-## 5. Mẫu production nhỏ để phân biệt code đã chạy và hợp đồng đã kiểm tra
+## 5. Small Production Sample to Distinguish Executed Code from Verified Contracts
 
-Ta dùng module `refund` với hai nhánh: **hoàn tiền tự động** dưới/ngang ngưỡng và **yêu cầu duyệt** trên ngưỡng. `refund` phụ thuộc một public port của module `payment`, không truy cập implementation nội bộ. Ví dụ dùng **Java 17+, Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4, JUnit Jupiter 5** và BOM tương thích.
+We use a `refund` module with two branches: **automatic refund** at or below a threshold and **manual review required** above it. `refund` depends on a public port of `payment`, never touching internal implementations. Examples use **Java 17+, Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4, JUnit Jupiter 5**, and compatible BOMs.
 
 ```text
 src/main/java/com/example/shop/
@@ -198,7 +198,7 @@ src/test/java/com/example/shop/
   ModuleArchitectureTests.java
 ```
 
-Dependencies thiết yếu, được **thêm vào POM đã có Spring Boot/Modulith dependency management**, không phải POM hoàn chỉnh:
+Essential dependencies, **added to a POM that already has Spring Boot/Modulith dependency management**, not a full POM:
 
 ```xml
 <dependency>
@@ -233,7 +233,7 @@ public class ShopApplication {
 }
 ```
 
-### Public port của module `payment`
+### Public port of module `payment`
 
 `src/main/java/com/example/shop/payment/PaymentGateway.java`:
 
@@ -247,9 +247,9 @@ public interface PaymentGateway {
 }
 ```
 
-Trong bài test `@ApplicationModuleTest` của `refund`, port này được cấp bằng `@MockitoBean`. Để khởi động **full application** ngoài bài học, dự án cần một implementation/adapter của `PaymentGateway` thực sự được cấu hình trong module `payment`. Chúng ta **không** gọi mock test là bằng chứng provider tiền thật đã xử lý.
+In `refund`'s `@ApplicationModuleTest`, this port is supplied via `@MockitoBean`. To boot the **full application** outside this lesson, the project needs a real `PaymentGateway` implementation/adapter configured inside `payment`. We **never** call mock tests proof that a real money provider processed payments.
 
-### Chính sách phân nhánh dễ bỏ sót
+### Easily missed branching policy
 
 `src/main/java/com/example/shop/refund/RefundDecision.java`:
 
@@ -282,9 +282,9 @@ public class RefundPolicy {
 }
 ```
 
-**Ba nhánh có rủi ro khác nhau:** `amountMinor <= 0` bị từ chối, `amountMinor == 500_000` được xử lý tự động, `amountMinor == 500_001` phải duyệt. Chỉ gọi `decide(10_000)` hàng trăm lần có thể tạo coverage đẹp cho một nhánh nhưng **không bảo vệ ngưỡng**.
+**Three branches carrying distinct risks:** `amountMinor <= 0` is rejected, `amountMinor == 500_000` is auto-processed, `amountMinor == 500_001` requires review. Calling `decide(10_000)` hundreds of times produces nice coverage on one branch yet **fails to protect the threshold**.
 
-### Trạng thái và event của module
+### Module states and events
 
 `src/main/java/com/example/shop/refund/RefundStatus.java`:
 
@@ -360,9 +360,9 @@ public class RefundStore {
 }
 ```
 
-`RefundStore` là **state in-memory**, không phải database có transaction và durable unique constraint. Nó đủ để minh họa cách chứng minh *state của bean* và yêu cầu cleanup khi Spring context được cache, nhưng **không chứng minh** rollback hay chống duplicate trên nhiều process.
+`RefundStore` is **in-memory state**, not a database with transactions and durable unique constraints. It suffices to show how to verify *bean state* and enforce cleanup under Spring context caching, yet **does not prove** rollbacks or cross-process duplicate prevention.
 
-### Service dùng policy, port, store và event publisher
+### Service using policy, port, store, and event publisher
 
 `src/main/java/com/example/shop/refund/RefundService.java`:
 
@@ -419,11 +419,11 @@ public class RefundService {
 }
 ```
 
-**Hai giới hạn thiết kế cố ý để người học nhận diện evidence gap:** (1) Payment provider có thể đã thực hiện hoàn tiền nhưng ACK mất, rồi `store.save(...)` lỗi; in-memory state không rollback tiền ở provider. (2) `findById → gateway.refund → save` **không nguyên tử** dưới concurrent requests; hai thread cùng ID có thể gọi gateway trước khi một thread thắng `putIfAbsent`. Test tuần tự không đủ để chứng minh idempotency phân tán. Đây là **claim cần integration/transactional redesign**, không phải chi tiết nên giấu bằng test xanh.
+**Two intentional design limits so learners spot evidence gaps:** (1) The payment provider may complete the refund while the ACK is lost, and then `store.save(...)` fails; in-memory state cannot refund-revert money at the provider. (2) `findById → gateway.refund → save` is **not atomic** under concurrent requests; two threads with the same ID can both invoke the gateway before one wins `putIfAbsent`. Sequential tests cannot prove distributed idempotency. This is a **claim requiring integration/transactional redesign**, not a flaw to hide behind green tests.
 
-## 6. Phủ các **ranh giới quyết định** bằng JUnit unit test, không cần Spring context
+## 6. Cover **Decision Boundaries** with JUnit Unit Tests, Without a Spring Context
 
-Để bổ sung bằng chứng nhanh cho module nhiều nhánh, bắt đầu từ **policy thuần**. Đừng khởi động cả `@SpringBootTest` chỉ để kiểm ba giá trị biên của một hàm.
+To quickly add evidence to a branch-heavy module, start with **pure policies**. Do not boot `@SpringBootTest` just to test three boundary values of one function.
 
 File `src/test/java/com/example/shop/refund/RefundPolicyTests.java`:
 
@@ -469,22 +469,22 @@ class RefundPolicyTests {
 }
 ```
 
-**Vì sao test này là bằng chứng mạnh hơn `contextLoads()`?** Nếu đổi `amountMinor > 500_000L` thành `>=`, testcase `500000,AUTO` phải **đỏ**. Nếu bỏ validation, hai test của input âm/0 **đỏ**. Nếu chỉ có một testcase `policy.decide(1000) == AUTO`, bộ test không phân biệt được sự thay đổi của ngưỡng.
+**Why is this stronger evidence than `contextLoads()`?** If `amountMinor > 500_000L` changes to `>=`, testcase `500000,AUTO` must turn **red**. If validation is dropped, both non-positive tests turn **red**. With only `policy.decide(1000) == AUTO`, the suite cannot detect threshold shifts.
 
-### Không tối ưu số lượng test mà bỏ mất nghĩa của assertion
+### Do Not Optimize Test Count at the Expense of Assertion Meaning
 
-`@ParameterizedTest` có thể chạy nhiều invocation, nhưng một method dù có 100 dòng dữ liệu cùng nhánh `AUTO` vẫn không chứng minh được nhánh `REVIEW`. Với policy/decision tree, ưu tiên:
+`@ParameterizedTest` can run many invocations, yet a method feeding 100 rows into the `AUTO` branch still fails to prove `REVIEW`. For policies/decision trees, prioritize:
 
-- Giá trị **dưới, đúng bằng, trên** ranh giới.
-- Loại input không hợp lệ.
-- Những phân nhóm làm thay đổi **side effect**, không chỉ những giá trị được nhận.
-- Exception contract (type/message khi có ý nghĩa), không chỉ boolean `isNotNull()`.
+- Values **below, equal to, and above** boundaries.
+- Invalid input categories.
+- Partitions that alter **side effects**, not merely accepted values.
+- Exception contracts (type/message where meaningful), not just boolean `isNotNull()`.
 
-**Điểm dừng hợp lý:** Sau khi tất cả nhánh quyết định độc lập có oracle đủ mạnh, chuyển sang kiểm chứng behavior tích hợp. Không cần biến mọi permutation SKU/amount thành một testcase nếu chúng không tạo hành vi khác biệt.
+**Reasonable stopping point:** Once every independent decision branch has a strong oracle, move on to integrated behavior verification. There is no need to turn every SKU/amount permutation into a testcase when they produce identical behavior.
 
-## 7. `@ApplicationModuleTest`: chứng minh cả **hậu điều kiện**, không chỉ chạy code
+## 7. `@ApplicationModuleTest`: Prove **Postconditions**, Not Just Code Execution
 
-Unit test trên bảo vệ policy. Các claim như **gọi cổng thanh toán đúng một lần**, **lưu trạng thái**, **phát event đúng ID** hoặc **không có side effect khi lỗi** cần một test của module `refund`.
+The unit tests above protect the policy. Claims such as **calling the payment gateway once**, **persisting state**, **emitting events with matching IDs**, or **producing zero side effects on failure** require a `refund` module test.
 
 File `src/test/java/com/example/shop/refund/RefundEvidenceTests.java`:
 
@@ -511,7 +511,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @Tag("module")
 @Tag("refund")
-@DisplayName("Refund — bằng chứng cho các workflow có side effect")
+@DisplayName("Refund — evidence for workflows with side effects")
 @ApplicationModuleTest
 class RefundEvidenceTests {
 
@@ -528,7 +528,7 @@ class RefundEvidenceTests {
         try {
             RefundStatus result = refunds.request(id, amountMinor);
 
-            assertAll("Tự động hoàn tiền — một outcome nhất quán",
+            assertAll("Auto refund — one consistent outcome",
                 () -> assertThat(result)
                         .isEqualTo(RefundStatus.COMPLETED),
                 () -> verify(gateway, times(1))
@@ -538,7 +538,7 @@ class RefundEvidenceTests {
                                 id, amountMinor, RefundStatus.COMPLETED)),
                 () -> assertThat(events.ofType(RefundCompleted.class)
                         .matching(RefundCompleted::refundId, id))
-                        .as("Đúng một RefundCompleted có payload phù hợp")
+                        .as("Exactly one RefundCompleted with matching payload")
                         .singleElement()
                         .satisfies(e -> assertThat(e.amountMinor())
                                 .isEqualTo(amountMinor))
@@ -557,7 +557,7 @@ class RefundEvidenceTests {
         try {
             RefundStatus result = refunds.request(id, amountMinor);
 
-            assertAll("Khoản lớn phải review, chưa chuyển tiền",
+            assertAll("Large amount requires review, no money transferred",
                 () -> assertThat(result)
                         .isEqualTo(RefundStatus.PENDING_REVIEW),
                 () -> verifyNoInteractions(gateway),
@@ -593,7 +593,7 @@ class RefundEvidenceTests {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("PROVIDER_DOWN");
 
-            assertAll("Payment failure giữ nguyên hậu điều kiện",
+            assertAll("Payment failure preserves postconditions",
                 () -> verify(gateway, times(1))
                         .refund(id, amountMinor),
                 () -> assertThat(store.findById(id)).isEmpty(),
@@ -615,12 +615,12 @@ class RefundEvidenceTests {
         try {
             refunds.request(id, amountMinor);
 
-            // Hai stimuli CÓ CHỦ Ý: đang kiểm thử duplicate request.
+            // Two INTENTIONAL stimuli: testing duplicate request.
             assertThatThrownBy(() -> refunds.request(id, amountMinor))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("DUPLICATE_REFUND");
 
-            assertAll("Một ID tuần tự chỉ một lần gọi gateway",
+            assertAll("One ID sequentially calls gateway only once",
                 () -> verify(gateway, times(1))
                         .refund(id, amountMinor),
                 () -> assertThat(store.findById(id)).isPresent(),
@@ -635,58 +635,58 @@ class RefundEvidenceTests {
 }
 ```
 
-### Cách đọc bằng chứng đúng phạm vi
+### Reading Evidence Within Proper Scope
 
-| Điều test **có** | Điều test **chưa** có |
+| What the Test **Has** | What the Test **Lacks** |
 | --- | --- |
-| Spring bootstraps riêng module `refund`, service/store thật | Toàn bộ ứng dụng và adapter `payment` thật |
-| `@MockitoBean PaymentGateway` cung cấp phản hồi có thể điều khiển | Provider chuyển tiền bền vững, HTTP timeout/retry đúng |
-| `PublishedEvents` xác minh đúng source event của testcase | Consumer đã xử lý hoặc Kafka đã nhận record |
-| State trong singleton `RefundStore` đúng sau command | DB transaction, rollback sau commit, restart recovery |
-| Một ID gửi **tuần tự** hai lần không gây thêm gateway call | Hai requests **đồng thời** không gọi provider hai lần |
+| Spring bootstraps `refund` in isolation with real service/store | Full application and real `payment` adapter |
+| `@MockitoBean PaymentGateway` provides controllable responses | Durable money transfer, proper HTTP timeouts/retries |
+| `PublishedEvents` verifies exact source events for the testcase | Consumer processing or Kafka record delivery |
+| Singleton `RefundStore` state matches after command | DB transactions, post-commit rollback, restart recovery |
+| Same ID sent **sequentially** twice triggers no extra gateway call | Two **concurrent** requests not calling provider twice |
 
-Spring Modulith 1.4 dùng `@ApplicationModuleTest` mặc định `STANDALONE`; khi dependency ở module khác chưa được nạp, `@MockitoBean` cung cấp mock thích hợp. `RefundStore` là bean thật trong context và có thể tồn tại qua nhiều method do context caching, vì vậy UUID riêng và cleanup trong `finally` là bắt buộc cho ví dụ này.
+Spring Modulith 1.4 uses `@ApplicationModuleTest` in `STANDALONE` mode by default; when external module dependencies are not loaded, `@MockitoBean` supplies the appropriate mock. `RefundStore` is a real bean in the context and can persist across methods due to context caching, so unique UUIDs and cleanup in `finally` are mandatory for this example.
 
-**Lưu ý JUnit/Mockito:** `verifyNoInteractions(gateway)` ở test review khẳng định một hậu điều kiện có ý nghĩa. Nếu gateway vẫn bị gọi với bất kỳ ID nào, test phải đỏ. Stubbing `doThrow(...)` ở negative test chỉ chuẩn bị lỗi; các assertion về exception, store và event mới chứng minh nó được xử lý đúng.
+**JUnit/Mockito note:** `verifyNoInteractions(gateway)` in the review test asserts a meaningful postcondition. If the gateway is called with any ID, the test must turn red. Stubbing `doThrow(...)` in negative tests merely prepares the error; assertions on exceptions, store, and events prove it was handled properly.
 
-### Red-control cho chất lượng oracle
+### Red-Control for Oracle Quality
 
-Thực hiện **trên nhánh thử nghiệm**, rồi hoàn nguyên:
+Perform **on a test branch**, then revert:
 
-1. Bỏ `events.publishEvent(new RefundCompleted(...))`: bài refund thành công phải **đỏ** ở cardinality.
-2. Đổi `amountMinor` của event thành `amountMinor + 1`: test phải **đỏ** ở payload.
-3. Cho nhánh review gọi `gateway.refund(...)`: test phải **đỏ** ở `verifyNoInteractions`.
-4. Bỏ guard duplicate: test tuần tự phải **đỏ** tại số lần gọi hoặc exception contract.
-5. Đổi policy sang `>= 500_000L`: test boundary `500000,AUTO` phải **đỏ**.
+1. Remove `events.publishEvent(new RefundCompleted(...))`: the successful refund test must turn **red** on cardinality.
+2. Change event `amountMinor` to `amountMinor + 1`: test must turn **red** on payload.
+3. Let the review branch call `gateway.refund(...)`: test must turn **red** at `verifyNoInteractions`.
+4. Remove the duplicate guard: sequential test must turn **red** at call count or exception contract.
+5. Change policy to `>= 500_000L`: boundary test `500000,AUTO` must turn **red**.
 
-Nếu mutation chỉ làm Spring context không khởi động, hãy phân tích lỗi **setup**; đó chưa phải bằng chứng assertion đã bắt đúng hồi quy nghiệp vụ. Điều cần tìm là **failure tại oracle của claim đã định nghĩa**.
+If a mutation only breaks Spring context startup, diagnose **setup** errors; that is not proof that assertions caught a business regression. What you want is a **failure at the defined claim's oracle**.
 
-## 8. Những “vùng tối” sau khi JaCoCo và module tests đều xanh
+## 8. “Dark Zones” Remaining After JaCoCo and Module Tests Are Green
 
-Một lỗi thường gặp khi xếp hạng module là coi **bộ test hiện có** như toàn bộ phạm vi cần chứng minh. Hãy rà soát thêm các đường *thực thi khác context, khác transaction hoặc khác hệ thống*.
+A common mistake when ranking modules is treating the **existing test suite** as the full scope needing proof. Inspect paths *executing in another context, another transaction, or another system*.
 
-### Bảng đối chiếu: bằng chứng tưởng có và bằng chứng thực sự cần
+### Comparison Table: Assumed Evidence vs. Needed Evidence
 
-| Dấu hiệu khiến nhóm yên tâm | Evidence gap còn lại | Cách xác minh ở đúng tầng |
+| Reassuring Signal | Remaining Evidence Gap | How to Verify at the Right Layer |
 | --- | --- | --- |
-| `@SpringBootTest` khởi động thành công | Không có oracle của hợp đồng hoàn tiền | Assertion state/exception/event sau command |
-| Line coverage `refund` đạt 90% | Chưa chắc chạm nhánh `500000 / 500001` | Parameterized boundary tests và mutation `> ↔ >=` |
-| `verify(gateway).refund(...)` thành công | Không biết provider đã hoàn tiền hay bị nhân đôi | Integration contract test với idempotency key và trạng thái provider |
-| `RefundStore.findById(...)` trả record | Map in-memory không có transaction rollback/durability | Repository/DB thật, query sau commit, constraint |
-| `PublishedEvents` có `RefundCompleted` | Consumer chưa chắc được bootstrap/hoàn tất | `Scenario` chờ event/state kết quả của module consumer |
-| `@ApplicationModuleTest` xanh | Không chứng minh mọi module dependency hợp lệ nếu test không được chạy trong mọi CI job | Architecture gate riêng `ApplicationModules.verify()` |
-| Duplicate test **tuần tự** xanh | Hai request đồng thời có thể gọi provider hai lần | Test concurrency, atomic dedup DB và downstream idempotency |
-| Test provider failure ném exception | Provider có thể đã thực hiện side effect nhưng ACK bị mất | Failure injection sau commit/ACK, retry cùng ID |
-| Báo cáo XML chứa test class | Test có thể skipped/disabled hoặc filter chọn 0 invocations | CI assert số test **executed** phù hợp |
+| `@SpringBootTest` starts cleanly | No oracle for refund contracts | State/exception/event assertions after command |
+| `refund` line coverage hits 90% | Might miss `500000 / 500001` boundary | Parameterized boundary tests and `> ↔ >=` mutation |
+| `verify(gateway).refund(...)` passes | Unknown whether provider transferred or doubled | Integration contract test with idempotency key and provider state |
+| `RefundStore.findById(...)` returns record | In-memory map has no transaction rollback/durability | Real repository/DB, post-commit query, constraints |
+| `PublishedEvents` contains `RefundCompleted` | Consumer might not boot or finish | `Scenario` awaiting consumer's resulting event/state |
+| Green `@ApplicationModuleTest` | Does not verify all module dependencies if skipped in some CI jobs | Separate architecture gate `ApplicationModules.verify()` |
+| Green **sequential** duplicate test | Two concurrent requests could call provider twice | Concurrency test, atomic DB dedup, downstream idempotency |
+| Provider failure test throws exception | Provider may have applied side effect before ACK was lost | Failure injection post-commit/ACK, retry same ID |
+| XML report contains test class | Test might be skipped/disabled or filtered to 0 invocations | CI asserts positive **executed** test count |
 
-### Claim cần khung thời gian hoặc transaction riêng
+### Claims Needing Separate Time Windows or Transactions
 
-Ví dụ, nếu `refund` phát `RefundCompleted` và module `notification` lắng nghe theo `@TransactionalEventListener(AFTER_COMMIT)`, test chỉ dùng `PublishedEvents` **không thể** chứng minh notification hoàn tất. Khi có implementation consumer thật và transaction manager, bài test khác có thể dùng:
+For example, if `refund` emits `RefundCompleted` and module `notification` listens via `@TransactionalEventListener(AFTER_COMMIT)`, tests using only `PublishedEvents` **cannot** prove notification completed. With a real consumer implementation and transaction manager, another test can use:
 
 ```java
-// Mẫu mở rộng, chưa chạy độc lập với RefundStore in-memory phần 5.
-// Cần module notification, event RefundNoticeRecorded,
-// transaction manager và @ApplicationModuleTest(extraIncludes="notification").
+// Extended sample, does not run standalone with section 5 in-memory RefundStore.
+// Requires notification module, RefundNoticeRecorded event,
+// transaction manager, and @ApplicationModuleTest(extraIncludes="notification").
 scenario.publish(new RefundCompleted(id, amountMinor))
         .andWaitAtMost(Duration.ofSeconds(5))
         .forEventOfType(RefundNoticeRecorded.class)
@@ -695,39 +695,39 @@ scenario.publish(new RefundCompleted(id, amountMinor))
                 assertThat(event.refundId()).isEqualTo(id));
 ```
 
-**Giới hạn chính xác:** `Scenario.publish(...)` chỉ đưa event làm stimulus nên **không** kiểm lại đường `RefundService.request(...)`. Nếu muốn chứng minh cả command và consumer, dùng `scenario.stimulate(() -> refunds.request(...))`, đảm bảo transaction boundary phù hợp. Consumer phải thực sự được nạp; từ module `refund`, `ALL_DEPENDENCIES` không tự nạp một module chỉ **phụ thuộc ngược** vào `refund`. `Scenario` cần terminal `toArriveAndVerify(...)` (hoặc tương đương) để không xanh giả.
+**Exact limitation:** `Scenario.publish(...)` only injects an event as stimulus, so it does **not** re-test `RefundService.request(...)`. To prove both the command and consumer, use `scenario.stimulate(() -> refunds.request(...))`, ensuring proper transaction boundaries. Consumers must actually be loaded; from `refund`, `ALL_DEPENDENCIES` does not automatically load a module that only **reverse-depends** on `refund`. `Scenario` requires a terminal `toArriveAndVerify(...)` (or equivalent) to avoid false greens.
 
-### Claim về DB/rollback: kiểm tra sau khi transaction kết thúc
+### DB/Rollback Claims: Check After the Transaction Finishes
 
-Với `RefundStore` map trong ví dụ, một assertion `store.findById(id).isEmpty()` sau exception **chưa nói gì** về database rollback. Khi chuyển sang repository thật, hãy chọn một testcase kiểm chứng **ghi đã xảy ra rồi mới có lỗi**, transaction rollback và query bên ngoài transaction đó:
+With the sample `RefundStore` map, asserting `store.findById(id).isEmpty()` after an exception **says nothing** about database rollback. When moving to a real repository, pick a testcase proving **a write occurred before the failure**, the transaction rolled back, and a query outside that transaction sees nothing:
 
 ```text
-GIVEN: database/schema test cô lập, refundId mới, dữ liệu hợp lệ
-WHEN : một service @Transactional INSERT refund row
-       sau đó ném một unchecked exception (hoặc checked + rollbackFor)
-THEN : sau khi method/proxy kết thúc, query DB không thấy refund row
-       AFTER_COMMIT listener không được xử lý
-       refund provider không được gọi lại vô điều kiện
+GIVEN: isolated test database/schema, fresh refundId, valid data
+WHEN : a @Transactional service INSERTs a refund row
+       then throws an unchecked exception (or checked + rollbackFor)
+THEN : after method/proxy exits, DB query finds no refund row
+       AFTER_COMMIT listener is not executed
+       refund provider is not called again unconditionally
 ```
 
-Test của service ném exception **trước khi ghi row** nhưng DB rỗng không chứng minh rollback. Nếu test method được gắn `@Transactional` và tự rollback, nó có thể che việc service **thực tế không tự quản lý** transaction như thiết kế. Ngoài ra rollback DB không thể tự hủy việc gọi provider ngoài đã thành công, nên claim “không hoàn tiền trùng” phải được bảo vệ bằng durable dedup/idempotency hoặc compensation ở thiết kế thật.
+A service test throwing **before writing a row** while the DB stays empty does not prove rollback. If the test method itself carries `@Transactional` and auto-rolls back, it can mask the fact that the service **does not actually manage transactions** as designed. Furthermore, DB rollback cannot undo an already-succeeded external provider call, so “no duplicate refunds” must be guarded by durable dedup/idempotency or compensation in the real design.
 
-### Tách “module thiếu test” với “bằng chứng nằm ở nơi khác”
+### Separating “Module Lacks Tests” from “Evidence Lives Elsewhere”
 
-Trước khi tạo testcase mới, kiểm tra trong **danh mục CI/test đã được cho phép**, không đoán từ folder test cùng package:
+Before creating new testcases, check the **approved CI/test catalog**, rather than guessing from test folders in the same package:
 
-- Contract của `payment-adapter` có thể được kiểm trong `*IT` hoặc integration-test source set, không nằm trong JaCoCo report của `test`.
-- End-to-end scenario có thể nằm ở module consumer; cần map claim tới test đó dù test đặt package khác.
-- Một module nhỏ có thể dùng library đã được test kỹ, nhưng **quy tắc tích hợp của hệ thống** (mapping exception, retry, transaction) vẫn cần test.
-- Một test hiện có có thể bảo vệ nhiều claim, miễn mỗi claim có **assertion thật và failure sensitivity**.
+- `payment-adapter` contracts might be tested in `*IT` or an integration-test source set outside `test`'s JaCoCo report.
+- End-to-end scenarios might sit in a consumer module; map claims to that test even if it lives in another package.
+- A small module might wrap a well-tested library, yet **system integration rules** (exception mapping, retries, transactions) still require tests.
+- One existing test may protect multiple claims, provided each claim has **real assertions and failure sensitivity**.
 
-Mục tiêu là tìm **lỗ hổng bằng chứng**, không tạo test trùng lặp chỉ vì bộ lọc tìm kiếm không thấy lớp theo tên.
+The goal is finding **evidence gaps**, not writing redundant tests just because a filename filter missed a class.
 
-## 9. Chuyển phát hiện thành quality gate trong CI, không chỉ báo cáo
+## 9. Turn Findings into CI Quality Gates, Not Just Reports
 
-Một báo cáo review có thể kết luận `refund` là ứng viên ưu tiên, nhưng thay đổi tiếp theo vẫn dễ làm regression nếu không có gate được chạy bắt buộc.
+A review report may flag `refund` as top priority, yet subsequent changes will still regress easily without mandatory gates.
 
-### Gate 1 — cấu trúc module Spring Modulith
+### Gate 1 — Spring Modulith Module Structure
 
 File `src/test/java/com/example/shop/ModuleArchitectureTests.java`:
 
@@ -748,11 +748,11 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc Spring Modulith hỗ trợ như module cycles, truy cập package nội bộ và `allowedDependencies` khi khai báo. `@ApplicationModuleTest` trong 1.4 có `verifyAutomatically=true` mặc định, nhưng gate độc lập vẫn cần thiết nếu CI chạy chọn lọc test theo tags/module. Nó **không** chứng minh policy tiền hoặc provider side effects đúng; gate hành vi phải chạy riêng.
+`verify()` enforces Spring Modulith-supported rules such as module cycles, internal package access, and declared `allowedDependencies`. `@ApplicationModuleTest` in 1.4 defaults to `verifyAutomatically=true`, yet an independent gate remains essential if CI runs tests selectively by tag/module. It does **not** prove money policies or provider side effects are correct; behavioral gates must run separately.
 
-### Gate 2 — JaCoCo branch coverage chỉ là ngưỡng cảnh báo bổ sung
+### Gate 2 — JaCoCo Branch Coverage Is Only an Auxiliary Warning Threshold
 
-Với Gradle Kotlin DSL đã bật plugin `jacoco` và `test` sử dụng JUnit Platform (mục 3), có thể thêm một **ngưỡng minh họa** riêng cho package `refund`:
+With Gradle Kotlin DSL having `jacoco` and JUnit Platform enabled (section 3), you can add an **illustrative threshold** for package `refund`:
 
 ```kotlin
 tasks.jacocoTestCoverageVerification {
@@ -778,13 +778,13 @@ tasks.named("check") {
 }
 ```
 
-**60% là ngưỡng mẫu, không phải chuẩn chung.** Chỉ áp dụng khi package đã được map đúng và nhiệm vụ xây dựng báo cáo đã cộng các test tasks cần thiết. Với module có nhiều package/named interfaces, một filter package không tự đại diện cho toàn module; cấu hình `includes` cho tất cả package liên quan hoặc tổng hợp report theo cấu trúc Modulith.
+**60% is a sample threshold, not a universal standard.** Apply only when packages map cleanly and the report task aggregates the needed test tasks. For modules with multiple packages/named interfaces, a single package filter does not automatically represent the whole module; configure `includes` for all relevant packages or aggregate reports along Modulith structure.
 
-JaCoCo coverage verification nói được **“mã đã được đi qua”**, không nói được **“business claim được kiểm đúng”**. Đừng dùng ngưỡng branch để thay cho ledger các case payment failure, concurrent duplicate và commit/rollback.
+JaCoCo coverage verification tells you **“code was traversed”**, not **“business claims were verified accurately”**. Never substitute branch thresholds for a ledger of payment failures, concurrent duplicates, and commit/rollback cases.
 
-### Gate 3 — testcase thật + test-count guard + contract review
+### Gate 3 — Real Testcases + Test-Count Guard + Contract Review
 
-Một pipeline có thể tổ chức:
+A pipeline can be structured as:
 
 ```mermaid
 flowchart TD
@@ -792,72 +792,72 @@ flowchart TD
     A --> U["Unit policy: boundary & validation"]
     U --> M["Module evidence: payment port, store, events"]
     M --> I["Integration: DB / provider / consumer"]
-    I --> R["Báo cáo: JaCoCo + JUnit XML + contract ledger"]
-    R --> Q{Critical claims có evidence phù hợp?}
-    Q -->|Không| B[Chặn merge hoặc yêu cầu quyết định rủi ro được phê duyệt]
-    Q -->|Có| OK[Merge theo quality policy]
+    I --> R["Report: JaCoCo + JUnit XML + contract ledger"]
+    R --> Q{Do critical claims have matching evidence?}
+    Q -->|No| B[Block merge or require approved risk decision]
+    Q -->|Yes| OK[Merge per quality policy]
 ```
 
-Những kiểm tra cần **thực thi được**, không chỉ hiển thị:
+Checks that must be **enforceable**, not merely displayed:
 
-1. **Architecture test executed > 0** và khi `verify()` fail thì required CI check fail.
-2. **Các test critical của `refund` được CI chọn**: JUnit XML phải có testcase/invocations không bị skipped và test failures được truyền thành build failure.
-3. **Cổng integration cần thiết có thật**: payment-adapter DB/provider contract test không bị skip vĩnh viễn vì thiếu hạ tầng.
-4. **Không hạ ngưỡng để che lỗi**: khi threshold đỏ, xem nhánh thiếu và claim tương ứng trước khi quyết định exclusion.
-5. **Evidence ledger được cập nhật khi thêm public contract**, với chủ sở hữu và test chứng minh claim. Phần này có thể là một review checklist/manifest, không được khẳng định JaCoCo tự tính ra.
+1. **Architecture tests executed > 0** and when `verify()` fails, the required CI check fails.
+2. **Critical `refund` tests are selected by CI**: JUnit XML must show non-skipped testcases/invocations and test failures must fail the build.
+3. **Necessary integration ports are real**: `payment-adapter` DB/provider contract tests are not permanently skipped for lack of infrastructure.
+4. **Never lower thresholds to hide bugs**: when a threshold turns red, inspect missing branches and linked claims before granting exclusions.
+5. **Update the evidence ledger whenever adding public contracts**, with owners and claim-proving tests. This can be a review checklist/manifest; never claim JaCoCo generates it automatically.
 
-Nếu dùng Maven, đừng quên Surefire/Failsafe có **quy tắc discover tên lớp** khác nhau: một class mang tag `integration` nhưng không khớp pattern của Failsafe có thể bị bỏ lọt khi Surefire loại tag ấy. Dùng reports thực tế để xác nhận, không chỉ nhìn source annotations.
+When using Maven, remember Surefire and Failsafe follow **different class-name discovery rules**: a class tagged `integration` that does not match Failsafe's naming pattern may be dropped completely when Surefire excludes that tag. Use real reports to verify, not source annotations alone.
 
-### Quality gate ưu tiên việc **có bằng chứng** hơn số lượng test
+### Quality Gates Prioritize **Having Evidence** Over Test Counts
 
-Ví dụ một PR sửa `RefundService.request(...)` từ `amountMinor > 500_000L` sang `>=` phải làm `RefundPolicyTests` fail; một PR bỏ `RefundCompleted` phải làm `RefundEvidenceTests` fail. Đó là **red-control** cụ thể. Nếu PR chỉ tăng số test methods từ 3 lên 30 nhưng cả hai mutation vẫn sống, độ tin cậy **chưa tăng** tương xứng.
+For instance, a PR changing `RefundService.request(...)` from `amountMinor > 500_000L` to `>=` must break `RefundPolicyTests`; a PR dropping `RefundCompleted` must break `RefundEvidenceTests`. That is concrete **red-control**. If a PR merely increases test methods from 3 to 30 while both mutations survive, confidence has **not increased** proportionally.
 
-## 10. Quy trình audit, bài tập và checklist bàn giao
+## 10. Audit Process, Exercises, and Handover Checklist
 
-### Quy trình nhận diện một module mỏng bằng chứng
+### Process for Identifying an Evidence-Thin Module
 
-| Bước | Thao tác | Artifact đầu ra |
+| Step | Action | Output Artifact |
 | --- | --- | --- |
-| **1. Chốt scope** | Dùng mô hình `ApplicationModules` và ownership để xác định module/public APIs | Danh mục module và ranh giới |
-| **2. Đo code surface** | LOC production, branch points, external ports, transaction/event handlers, churn | Bảng surface/risk |
-| **3. Lấy execution** | Chạy các test tasks được CI dùng; xuất JaCoCo XML và JUnit XML | Báo cáo có timestamp/test count |
-| **4. Lập claim ledger** | Từ hợp đồng/incident/behavior, ghi claim critical và testcase có thể fail | Danh sách supported/missing |
-| **5. Red-control** | Cố ý sửa sai threshold, event, gateway call trên nhánh thử nghiệm | Bằng chứng test đỏ đúng oracle |
-| **6. Triaging** | Soát integration tests nằm ngoài package, generated code, framework ownership | Danh sách gap thật sau đối chiếu |
-| **7. Bổ sung test** | Unit → module → DB/broker/provider theo đúng tầng rủi ro | Test có assertion và cleanup |
-| **8. Đưa vào CI** | Required gates, zero-test guard, số liệu và review ledger | Gate ổn định chặn regression |
+| **1. Lock scope** | Use `ApplicationModules` model and ownership to define modules/public APIs | Module and boundary catalog |
+| **2. Measure code surface** | Production LOC, branch points, external ports, tx/event handlers, churn | Surface/risk table |
+| **3. Collect execution** | Run CI test tasks; export JaCoCo XML and JUnit XML | Timestamped report with test counts |
+| **4. Build claim ledger** | From contracts/incidents/behavior, list critical claims and fail-capable testcases | Supported/missing list |
+| **5. Red-control** | Intentionally break thresholds, events, gateway calls on a test branch | Proof tests fail at the right oracle |
+| **6. Triage** | Check out-of-package integration tests, generated code, framework ownership | Real gap list after reconciliation |
+| **7. Add tests** | Unit → module → DB/broker/provider at the right risk layer | Tests with assertions and cleanup |
+| **8. Enforce in CI** | Required gates, zero-test guard, metrics, and ledger review | Stable gate blocking regressions |
 
-### Bài tập thực hành đúng câu hỏi
+### Targeted Hands-On Exercises
 
-1. **Module to, test ít:** Dùng bảng giả định mục 4 để xếp hạng `refund`, `reporting` và `payment-adapter`. Vì sao `payment-adapter` chỉ 420 LOC vẫn có thể ưu tiên hơn `reporting`?
-2. **Branch gap:** Bổ sung cases 500.000 và 500.001 cho `RefundPolicy`. Đổi toán tử `>` thành `>=` và xác minh test đỏ.
-3. **Fake confidence:** Thay bốn tests của `RefundEvidenceTests` bằng một `contextLoads()`; JaCoCo và contract ledger còn chứng minh được những gì?
-4. **Event gap:** Bỏ `events.publishEvent(new RefundCompleted(...))`. Xác định test nào bắt regression và vì sao test chỉ assert trạng thái lưu là chưa đủ.
-5. **External boundary:** Cho gateway ném lỗi. Chứng minh không có `COMPLETED` record/event, nhưng giải thích vì sao một mock chưa thể chứng minh provider không đã chuyển tiền.
-6. **Concurrency:** Cho hai request cùng `refundId` chạy đồng thời với cổng payment giả có barrier. Tìm race giữa `findById` và `save`, sau đó đề xuất dedup/lock/unique constraint + idempotency key ở provider.
-7. **Evidence mapping:** Chọn một module có test trong `integrationTest` source set, nhưng report chỉ chạy `test`. Chỉ ra lý do branch coverage thấp/thiếu tưởng tượng và thiết kế report tổng hợp.
-8. **Architecture vs behavior:** Cho module `refund` import `payment.internal`, chạy `ApplicationModules.verify()`. Vì sao các test dùng `@MockitoBean` có thể không phát hiện được nếu architecture gate bị CI lọc đi?
-9. **Zero-test:** Cấu hình tag không tồn tại ở một CI stage; kiểm tra test count/report và bảo đảm stage required không báo xanh dù chạy 0 testcase.
-10. **Sổ bằng chứng:** Lập bảng ít nhất 8 claim của một module thật; với từng claim ghi testcase, assertion, failure mutation và mức bằng chứng còn thiếu. Không dùng “test class tồn tại” để tự đánh dấu covered.
+1. **Heavy code, few tests:** Use the hypothetical table in section 4 to rank `refund`, `reporting`, and `payment-adapter`. Why can `payment-adapter` at only 420 LOC outrank `reporting`?
+2. **Branch gap:** Add 500,000 and 500,001 cases for `RefundPolicy`. Flip `>` to `>=` and verify the test turns red.
+3. **Fake confidence:** Replace all four tests in `RefundEvidenceTests` with a single `contextLoads()`; what do JaCoCo and the contract ledger still prove?
+4. **Event gap:** Remove `events.publishEvent(new RefundCompleted(...))`. Identify which test catches the regression and why asserting saved state alone is insufficient.
+5. **External boundary:** Make the gateway throw an error. Prove no `COMPLETED` record/event exists, yet explain why a mock cannot prove the provider didn't transfer money.
+6. **Concurrency:** Run two concurrent requests with the same `refundId` against a fake payment port using a barrier. Expose the race between `findById` and `save`, then propose DB dedup/locking/unique constraints + provider idempotency keys.
+7. **Evidence mapping:** Pick a module whose tests sit in `integrationTest`, while reports only run `test`. Explain the apparent low/missing branch coverage and design an aggregate report.
+8. **Architecture vs. behavior:** Have `refund` import `payment.internal` and run `ApplicationModules.verify()`. Why might `@MockitoBean` tests miss this if CI filters out the architecture gate?
+9. **Zero-test:** Configure a nonexistent tag in a CI stage; inspect test counts/reports and ensure required stages never report green with 0 executed testcases.
+10. **Evidence ledger:** Build a table of at least 8 claims for a real module; for each claim list testcase, assertions, failing mutation, and missing evidence tier. Never mark “test class exists” as covered.
 
-### Checklist trước khi quyết định “module đã được bảo vệ”
+### Checklist Before Deciding a “Module Is Protected”
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Module boundary có được nhận diện đúng? | Mô hình `ApplicationModules` và ownership được đối chiếu |
-| Code surface đo đúng? | Loại trừ generated/test; có báo cáo branch/line rõ phạm vi |
-| Có kiểm tra JUnit tests thật sự được chạy? | CI test count và skipped/filtered được kiểm |
-| Các claim critical đã được liệt kê? | Ledger theo behavior, không chỉ tên class |
-| Có case âm và boundary? | Exception/state/event assertions cho các đường lỗi |
-| Có điểm quan sát đúng tầng? | Mock ≠ provider; in-memory ≠ DB; PublishedEvents ≠ consumer |
-| Có kiểm chứng chống false-green? | Mutation phá behavior làm oracle tương ứng fail |
-| Race/idempotency/rollback quan trọng có test thật? | DB/provider/async integration được lên lịch và có cleanup |
-| Architecture gate có độc lập? | `ApplicationModules.verify()` chạy trong required CI check |
-| Có kế hoạch xử lý claim còn thiếu? | Owner, priority, deadline hoặc quyết định rủi ro được phê duyệt |
+| Are module boundaries recognized accurately? | `ApplicationModules` model and ownership reconciled |
+| Is code surface measured cleanly? | Generated/test code excluded; branch/line scope clear |
+| Are JUnit tests verified to actually execute? | CI test count and skipped/filtered status checked |
+| Are critical claims inventoried? | Behavioral ledger, not just class names |
+| Do negative and boundary cases exist? | Exception/state/event assertions for error paths |
+| Are observation points at the right layer? | Mock ≠ provider; in-memory ≠ DB; `PublishedEvents` ≠ consumer |
+| Are anti-false-green checks verified? | Behavior-breaking mutations fail matching oracles |
+| Do critical races/idempotency/rollbacks have real tests? | DB/provider/async integrations scheduled with cleanup |
+| Is the architecture gate independent? | `ApplicationModules.verify()` runs in a required CI check |
+| Do remaining gaps have remediation plans? | Owner, priority, deadline, or approved risk decision |
 
-**Ghi nhớ:** Một module cần ưu tiên kiểm thử không phải đơn giản là module có **nhiều dòng Java và ít method `@Test`**, mà là module có **bề mặt thay đổi/rủi ro lớn và thiếu bằng chứng có thể làm test đỏ khi hợp đồng bị phá**. Hãy kết hợp mô hình module, JaCoCo, JUnit reports, sổ claim và red-controls. Bổ sung test đúng tầng — unit cho ranh giới logic, `@ApplicationModuleTest` cho hành vi module, database/consumer/provider integration cho side effect bền vững — rồi đưa các claim quan trọng cùng `ApplicationModules.verify()` vào CI bắt buộc.
+**Remember:** A module needing testing priority is not simply one with **many Java lines and few `@Test` methods**, but one with a **large change/risk surface lacking evidence capable of failing tests when contracts break**. Combine the module model, JaCoCo, JUnit reports, claim ledgers, and red-controls. Add tests at the right tier—unit for logic boundaries, `@ApplicationModuleTest` for module behavior, database/consumer/provider integration for durable side effects—and wire critical claims plus `ApplicationModules.verify()` into mandatory CI gates.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

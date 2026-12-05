@@ -1,37 +1,37 @@
-# Ranh giới giữa kiến thức cần cho ứng dụng và quản trị cụm chuyên sâu
+# Boundary Between Application-Level Knowledge and Advanced Cluster Administration
 
-> **Chương:** Nền tảng Couchbase  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase với document mapping, repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để đạt hiệu năng, tính nhất quán và khả năng vận hành.
+> **Chapter:** Couchbase Foundations  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the Couchbase access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++; designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Xác định **kiến thức Couchbase mà lập trình viên Spring Data phải nắm** để ứng dụng hoạt động chính xác.
-2. Phân biệt **thiết kế truy cập dữ liệu** với **cấu hình và điều hành cluster production**.
-3. Hiểu đủ về Data/Query/Index Service, vBucket, replica, failover và rebalance để đánh giá tác động lên request.
-4. Làm rõ những quyết định **phải phối hợp**: index, quyền, quota, durability, capacity, backup và RPO/RTO.
-5. Phân loại sự cố theo đường **KV**, **SQL++**, **mạng/TLS**, **cạnh tranh dữ liệu** hoặc **hạ tầng** trước khi chuyển cho đúng người xử lý.
-6. Đề xuất index/schema migration, đo đạc và cung cấp bằng chứng kỹ thuật có ích cho DBA/SRE.
-7. Chọn API đồng bộ, template hoặc reactive theo workload mà không nhầm kỹ thuật lập trình với việc tăng sức chứa cluster.
+1. Identify the **Couchbase knowledge a Spring Data developer must master** so the application works reliably.
+2. Distinguish **data access design** from **production cluster configuration and operations**.
+3. Understand enough about Data/Query/Index Services, vBuckets, replicas, failover, and rebalance to assess request impact.
+4. Clarify decisions that **must be coordinated**: indexes, permissions, quotas, durability, capacity, backups, and RPO/RTO.
+5. Classify incidents along **KV**, **SQL++**, **network/TLS**, **data contention**, or **infrastructure** paths before routing to the right owner.
+6. Propose index/schema migrations, collect measurements, and supply useful technical evidence to DBAs/SREs.
+7. Choose synchronous, template, or reactive APIs based on workload without mistaking programming style for cluster capacity scaling.
 
-## 2. Ranh giới không phải là “developer không cần hiểu hạ tầng”
+## 2. The Boundary Is Not "Developers Don't Need to Understand Infrastructure"
 
-Một ứng dụng sử dụng Couchbase không thể hoàn toàn bỏ qua cách dữ liệu được lưu trữ và truy vấn. Tuy nhiên, **biết cơ chế** khác với **chịu trách nhiệm cấu hình cơ chế**.
+An application using Couchbase cannot completely ignore how data is stored and queried. However, **understanding a mechanism** differs from **owning the configuration of that mechanism**.
 
-Ví dụ:
+For example:
 
-- Developer cần biết `findById(id)` thường dùng KV đến Data Service, còn `findByStatus(...)` thường dùng SQL++ và Global Secondary Index (GSI).
-- Developer cần biết failover có thể gây timeout và khiến kết quả mutation không rõ (*ambiguous outcome*).
-- Nhưng developer không nhất thiết được giao chỉnh số node, memory quota, replica placement hoặc hard failover trong production.
+- Developers need to know `findById(id)` typically uses KV to the Data Service, whereas `findByStatus(...)` typically uses SQL++ and a Global Secondary Index (GSI).
+- Developers need to know failovers can cause timeouts and **ambiguous mutation outcomes**.
+- Yet developers are not necessarily responsible for adjusting node counts, memory quotas, replica placement, or triggering hard failovers in production.
 
-Một nguyên tắc hữu ích:
+A useful guiding principle:
 
-> **Nhóm ứng dụng sở hữu tính đúng đắn và SLO của API; nhóm DBA/SRE/platform sở hữu sức khỏe, sức chứa và lifecycle của hệ thống database.** Những thay đổi ở ranh giới hai nhóm phải được phối hợp.
+> **The application team owns API correctness and SLOs; the DBA/SRE/platform team owns database health, capacity, and lifecycle.** Changes across the boundary must be coordinated.
 
-Ở một đội nhỏ, một người có thể kiêm cả phát triển và quản trị. Khi đó vẫn cần tách **quyền hạn, quy trình phê duyệt, backup, thử nghiệm và kế hoạch rollback**, thay vì bỏ kiểm soát vì “cùng một người làm”.
+In a small team, one person may wear both developer and administrator hats. Even then, keep **permissions, approval workflows, backups, testing, and rollback plans** separated rather than skipping controls because "it's the same person."
 
-## 3. Ba tầng trách nhiệm
+## 3. Three Tiers of Responsibility
 
 ~~~mermaid
 flowchart TD
@@ -41,36 +41,36 @@ flowchart TD
     A --> B --> C
 ~~~
 
-| Tầng | Quyết định điển hình | Người chủ trì |
+| Tier | Typical Decisions | Primary Owner |
 |---|---|---|
-| **Ứng dụng** | Document ID, JSON schema, repository, query, CAS, TTL, idempotency | Nhóm phát triển |
-| **Giao thoa** | Index migration, RBAC, consistency, durability, capacity planning, DR objectives | Cùng thống nhất |
-| **Cluster chuyên sâu** | Node/service placement, vBucket, failover/recovery, nâng cấp, backup/restore, tuning tài nguyên | DBA/SRE/platform hoặc dịch vụ managed |
+| **Application** | Document IDs, JSON schema, repositories, queries, CAS, TTL, idempotency | Development team |
+| **Shared interface** | Index migrations, RBAC, consistency, durability, capacity planning, DR objectives | Jointly agreed |
+| **Deep cluster ops** | Node/service placement, vBuckets, failover/recovery, upgrades, backup/restore, resource tuning | DBA/SRE/platform or managed service |
 
-Ranh giới này không cho phép developer đẩy mọi vấn đề hiệu năng sang DBA. Một query quét quá nhiều document hoặc một API ghi trùng vì thiếu idempotency vẫn cần sửa ở **ứng dụng**, dù cluster đã được quản lý tốt.
+This boundary does not let developers offload every performance issue onto DBAs. A query scanning far too many documents or an API creating duplicates due to missing idempotency must still be fixed in **the application**, even on a well-managed cluster.
 
-## 4. Bản đồ năng lực cần học
+## 4. Competency Map
 
-| Chủ đề | Developer cần thành thạo | Cần hiểu để chẩn đoán | DBA/SRE thường sở hữu |
+| Topic | Developer Must Master | Must Understand to Diagnose | DBA/SRE Usually Owns |
 |---|---|---|---|
-| **Document ID/JSON** | Định danh, schema, mapping, validation | Hot key, document size | Quota và storage |
-| **Bucket/scope/collection** | Chọn đúng keyspace | Quyền và ranh giới tài nguyên | Cấp/tổ chức tài nguyên |
-| **KV/SQL++** | Chọn đúng API, dùng parameterized query | Data/Query/Index Service | Bố trí service và sizing |
-| **GSI** | Thiết kế index theo query, đọc `EXPLAIN` | Index lag, IndexScan/Fetch/Sort | Index placement, replica, build |
-| **CAS** | Optimistic locking và xử lý conflict | Contention, hot key | Điều tra resource nếu quá tải |
-| **TTL** | Absolute/sliding expiry | MaxTTL và thay đổi khi update | Chính sách tài nguyên/retention |
-| **Consistency** | KV vs SQL++, request_plus, mutation state | Index backlog | Tuning Index Service |
-| **Durability** | Chọn yêu cầu và xử lý timeout mơ hồ | Replica, failover | HA topology và recovery |
-| **Transaction** | Boundary, idempotency, external side effects | Isolation/retry/chi phí | Hỗ trợ phiên bản, tài nguyên |
-| **Reactive** | Backpressure, concurrency, retry safety | Retry storm | Database capacity |
-| **Security** | SDK TLS, secrets, least privilege | Network/DNS/RBAC | PKI, firewall, rotation |
-| **Backup/DR** | Nêu RPO/RTO và kiểm thử ứng dụng sau restore | Khả năng mất dữ liệu | Backup/restore, XDCR, DR runbook |
+| **Document ID / JSON** | Naming, schema, mapping, validation | Hot keys, document sizes | Quotas and storage |
+| **Bucket / scope / collection** | Selecting the right keyspace | Permissions and resource boundaries | Provisioning/organizing resources |
+| **KV / SQL++** | Choosing the right API, parameterized queries | Data/Query/Index Services | Service placement and sizing |
+| **GSI** | Query-driven index design, reading `EXPLAIN` | Index lag, `IndexScan`/`Fetch`/`Sort` | Index placement, replicas, builds |
+| **CAS** | Optimistic locking and conflict handling | Contention, hot keys | Resource investigation under overload |
+| **TTL** | Absolute/sliding expiry | `maxTTL` and behavior on updates | Storage/retention policies |
+| **Consistency** | KV vs. SQL++, `request_plus`, `MutationState` | Index backlog | Index Service tuning |
+| **Durability** | Selecting levels and handling ambiguous timeouts | Replicas, failover | HA topology and recovery |
+| **Transactions** | Boundaries, idempotency, external side effects | Isolation/retries/overhead | Version support, cluster resources |
+| **Reactive** | Backpressure, concurrency, retry safety | Retry storms | Database capacity |
+| **Security** | SDK TLS, secrets, least privilege | Networking/DNS/RBAC | PKI, firewalls, rotation |
+| **Backup / DR** | Defining RPO/RTO and testing app post-restore | Data loss scenarios | Backup/restore, XDCR, DR runbooks |
 
-Đây là **mức độ trách nhiệm**, không phải lệnh cấm học sâu. Khi developer được giao on-call hay vận hành cluster, phạm vi cần học và quyền thao tác cũng tăng theo.
+This reflects **responsibility levels**, not a restriction against learning deeper topics. When developers join on-call rotations or operate clusters, their learning scope and operational permissions grow accordingly.
 
-## 5. Kiến thức bắt buộc: keyspace, document mapping và ID
+## 5. Essential Knowledge: Keyspace, Document Mapping, and IDs
 
-Mô hình logic:
+Logical model:
 
 ~~~text
 Bucket: commerce
@@ -81,7 +81,7 @@ Bucket: commerce
     └── Collection: products
 ~~~
 
-Trong Spring Data Couchbase:
+In Spring Data Couchbase:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -105,23 +105,23 @@ public class OrderDocument {
     private String status;
     private Long total;
 
-    // Constructor, getter/setter được lược bỏ.
+    // Constructors and getters/setters omitted.
 }
 ~~~
 
-Developer phải hiểu:
+Developers must understand:
 
-- `@Id` xác định document trong collection tương ứng; cùng ID ở collection khác có thể là document khác.
-- `@Scope` và `@Collection` xác định keyspace theo phiên bản Spring Data hỗ trợ.
-- `@Version` thường được gắn với cơ chế CAS, khác với `schemaVersion` trong JSON.
-- Quy tắc nghiệp vụ như `status = "PAID"` hay `total >= 0` là trách nhiệm của ứng dụng.
-- ID phải ổn định trong retry nếu muốn idempotency. Ví dụ `tenant::42::order::1001` không ép các document cùng tenant lên một Data node.
+- `@Id` identifies the document within its collection; the same ID in another collection is a separate document.
+- `@Scope` and `@Collection` specify the keyspace in supported Spring Data versions.
+- `@Version` typically binds to CAS, distinct from `schemaVersion` in JSON.
+- Business rules such as `status = "PAID"` or `total >= 0` belong to the application.
+- IDs must be deterministic across retries when idempotency is required. Prefixes like `tenant::42::order::1001` do not pin a tenant's documents onto one Data node.
 
-### Đâu là phần của quản trị?
+### Where Does Admin Take Over?
 
-DBA/SRE có thể tạo bucket/collection, cấu hình quota, retention/maxTTL và RBAC. Nhưng họ không thể quyết định thay ứng dụng rằng một order được hủy sau thanh toán có hợp lệ hay không, hoặc cấu trúc một aggregate nên gồm những trường nào.
+DBAs/SREs create buckets/collections, set quotas, configure retention/`maxTTL`, and manage RBAC. They cannot decide for the application whether cancelling an order after payment is permitted, or which fields belong inside an aggregate.
 
-## 6. Kiến thức bắt buộc: KV và SQL++ là hai đường truy cập khác nhau
+## 6. Essential Knowledge: KV and SQL++ Are Two Distinct Access Paths
 
 ~~~java
 import java.util.List;
@@ -137,31 +137,31 @@ public interface OrderRepository
 ~~~
 
 ~~~java
-// Theo ID: thông thường là đường KV trên Data Service.
+// By ID: typically the KV path on the Data Service.
 OrderDocument order = orderRepository
         .findById("tenant::42::order::1001")
         .orElseThrow();
 
-// Theo thuộc tính: thông thường là SQL++ qua Query/Index Service.
+// By attribute: typically SQL++ via Query/Index Service.
 List<OrderDocument> paidOrders =
         orderRepository.findByTenantIdAndStatus("42", "PAID");
 ~~~
 
-Developer cần biết lựa chọn API quyết định thành phần chịu tải:
+Developers must know how API choices dictate which components bear load:
 
-| Truy cập | Đường xử lý | Cần quan tâm |
+| Access Pattern | Processing Path | Key Concerns |
 |---|---|---|
-| `findById`, `deleteById`, mutation theo ID | KV / Data Service | ID, latency KV, CAS, TTL, retry |
-| Derived query theo trường | SQL++ / Query Service và thường là GSI | Query plan, Index Service, scan consistency |
-| `CouchbaseTemplate` theo ID | Thường KV | Mapping và semantics mutation |
-| Template/SDK chạy SQL++ | Query/Index Service | SQL++, index, query timeout |
-| Reactive repository | Tùy operation là KV hay SQL++ | Concurrency, backpressure, retry |
+| `findById`, `deleteById`, ID mutations | KV / Data Service | ID, KV latency, CAS, TTL, retries |
+| Derived query by fields | SQL++ / Query Service and usually GSI | Query plan, Index Service, scan consistency |
+| `CouchbaseTemplate` by ID | Typically KV | Mapping and mutation semantics |
+| Template/SDK running SQL++ | Query/Index Services | SQL++, indexes, query timeouts |
+| Reactive repository | Depends on KV vs. SQL++ operation | Concurrency, backpressure, retries |
 
-**Tăng Data node không tự sửa SQL++ thiếu index.** Chuyển sang reactive cũng không làm một câu query thiếu predicate hoặc scan quá rộng trở nên tối ưu.
+**Adding Data nodes does not fix a SQL++ query missing an index.** Switching to reactive APIs does not optimize a query with missing predicates or overly broad scans either.
 
-## 7. Kiến thức cần thành thạo về GSI, chưa cần vận hành Index Service
+## 7. Essential GSI Mastery Without Operating the Index Service
 
-Developer nên viết được query SQL++:
+Developers should be able to write SQL++ queries:
 
 ~~~sql
 SELECT META(o).id AS id, o.status, o.createdAt
@@ -172,7 +172,7 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Và đề xuất chỉ mục phù hợp:
+And propose a matching index:
 
 ~~~sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -181,7 +181,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ~~~
 
-Sau đó kiểm tra:
+Then verify it:
 
 ~~~sql
 EXPLAIN
@@ -193,34 +193,34 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Ở mức ứng dụng, cần nhận diện IndexScan, Fetch, Filter và Sort/Order. Không nhất thiết tự thiết kế index replica/partitioning của Index node hoặc điều chỉnh tài nguyên memory/storage.
+At the application level, learn to recognize `IndexScan`, `Fetch`, `Filter`, and `Sort`/`Order`. You do not necessarily need to design Index node partitioning/replicas or tune Index Service memory/storage quotas yourself.
 
-### Ranh giới thao tác trên production
+### Operational Boundary in Production
 
-| Công việc | App team | DBA/SRE |
+| Task | App Team | DBA/SRE |
 |---|---|---|
-| Mô tả query và đề xuất index | Chủ trì | Review |
-| Kiểm tra câu SQL++ do Spring Data tạo | Chủ trì | Hỗ trợ nếu cần |
-| Benchmark, đọc `EXPLAIN` | Chủ trì | Hỗ trợ tối ưu chuyên sâu |
-| Tạo index dev/test | Theo quyền môi trường | Quản lý tài nguyên |
-| Tạo/drop/build index production | Cung cấp migration và rollback | Chủ trì/phê duyệt theo quy trình |
-| Phân bổ Index Service, replica/placement | Cung cấp SLO, tải | Chủ trì |
+| Describe queries and propose indexes | Leads | Reviews |
+| Inspect SQL++ generated by Spring Data | Leads | Assists if needed |
+| Benchmark and analyze `EXPLAIN` | Leads | Assists with deep tuning |
+| Create dev/test indexes | Per environment permissions | Manages resources |
+| Create/drop/build production indexes | Provides migration and rollback | Leads/approves per change process |
+| Index Service placement, replicas/partitioning | Supplies SLOs and load specs | Leads |
 
-Không cấp đặc quyền tạo/drop index cho database user runtime của API chỉ vì muốn thao tác thuận tiện.
+Never grant index create/drop privileges to an API's runtime database user merely for convenience.
 
-## 8. CAS: kiến thức nghiệp vụ chứ không chỉ kỹ thuật server
+## 8. CAS: Business Correctness, Not Just Server Mechanics
 
-Hai request cùng đọc order:
+Two requests read the same order concurrently:
 
 ~~~text
 T0: status=NEW, CAS V1
-T1: Request A đọc V1
-T2: Request B đọc V1
-T3: A ghi PAID → CAS V2
-T4: B ghi CANCELLED dựa trên V1
+T1: Request A reads V1
+T2: Request B reads V1
+T3: A writes PAID → CAS V2
+T4: B writes CANCELLED based on V1
 ~~~
 
-Nếu B ghi đè không điều kiện, thay đổi của A có thể bị mất. **CAS** giúp phát hiện phiên bản đã thay đổi.
+If B overwrites unconditionally, A's change is lost. **CAS** detects that the version changed.
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -235,19 +235,19 @@ orders.replace(
 );
 ~~~
 
-Ứng dụng phải:
+The application must:
 
-1. Kiểm tra phép chuyển trạng thái hợp lệ.
-2. Bắt CAS mismatch/optimistic locking conflict.
-3. Đọc lại và đánh giá business rule khi thử lại.
-4. Có giới hạn retry; không bỏ CAS để “ghi cho được”.
-5. Viết test cho hai request đồng thời.
+1. Validate allowed state transitions.
+2. Catch CAS mismatch / optimistic locking conflicts.
+3. Re-read and re-evaluate business rules before retrying.
+4. Cap retries; never strip CAS checks just to "force the write."
+5. Write concurrency tests simulating two simultaneous requests.
 
-DBA/SRE không cần tham gia mỗi CAS conflict bình thường. Họ có thể cần điều tra nếu một hot key gây contention, độ trễ server hoặc retry storm vượt khả năng hệ thống.
+DBAs/SREs do not need to intervene on routine CAS conflicts. They get involved if a hot key triggers extreme contention, server latency spikes, or retry storms beyond cluster capacity.
 
-## 9. TTL/expiry: business lifecycle và chính sách cluster
+## 9. TTL/Expiry: Business Lifecycle and Cluster Policy
 
-Developer quyết định session tồn tại bao lâu, giỏ hàng hết hạn khi nào và dữ liệu thanh toán phải được lưu bao lâu. TTL/expiry là metadata Couchbase, khác với field `expiresAt` mà ứng dụng tự lưu trong JSON.
+Developers decide how long sessions stay valid, when shopping carts expire, and how long payment records must be retained. TTL/expiry is Couchbase metadata, distinct from an application-managed `expiresAt` JSON field.
 
 ~~~java
 import java.time.Duration;
@@ -260,30 +260,30 @@ sessions.upsert(
 );
 ~~~
 
-Developer cần hiểu:
+Developers must understand:
 
-- **Absolute expiry:** không vượt mốc cố định.
-- **Sliding expiry:** có thể gia hạn theo hoạt động hợp lệ.
-- `touch`, `getAndTouch` hoặc `preserveExpiry` theo SDK/version và policy.
-- Một thao tác update có thể thay đổi hạn; phải test rõ.
-- Document hết hạn không được xem là còn tồn tại trên KV; quá trình dọn vật lý/index có thể khác thời điểm hết hạn.
-- TTL không phải scheduler bảo đảm gửi notification đúng một thời điểm.
+- **Absolute expiry:** never exceeds a fixed cutoff.
+- **Sliding expiry:** extended upon valid user activity.
+- `touch`, `getAndTouch`, or `preserveExpiry` per SDK/version and policy.
+- Updates can alter or reset expiry; test explicitly.
+- Expired documents no longer exist for KV reads; physical compaction/index updates may occur asynchronously afterward.
+- TTL is not a timer guaranteeing notifications fire at an exact second.
 
-DBA/SRE đặt giới hạn cấu hình như bucket/collection maxTTL theo phiên bản, quản trị dung lượng và chính sách retention. **Hai đội phải thống nhất** để maxTTL ở hạ tầng không vô tình xóa order trước hạn cần thiết.
+DBAs/SREs configure bucket/collection `maxTTL` limits per version, manage storage capacity, and enforce retention policies. **Both teams must align** so infrastructure `maxTTL` never accidentally purges orders before business retention ends.
 
-## 10. Scan consistency: quyết định của ứng dụng, tài nguyên của cluster
+## 10. Scan Consistency: Application Choice, Cluster Cost
 
-GSI được Index Service cập nhật **bất đồng bộ** sau mutation ở Data Service. Vì vậy, lệnh KV ghi xong không chứng minh một query SQL++ theo field thấy thay đổi ngay.
+GSIs are updated **asynchronously** by the Index Service from Data Service mutations. Therefore, a completed KV write does not prove a field-based SQL++ query immediately sees the change.
 
-| Trường hợp | API/cơ chế phù hợp | Ghi chú |
+| Case | Appropriate API / Mechanism | Notes |
 |---|---|---|
-| Biết ID, cần đọc document vừa lưu | KV `get(id)` | Không cần scan GSI |
-| Danh sách cho phép cập nhật trễ | SQL++ `not_bounded` | Có thể chưa thấy mutation mới |
-| Danh sách phải theo kịp trước thời điểm query | `request_plus` | Có thể chờ index/backlog |
-| Query phải nhìn thấy mutation đã biết | `MutationState` và `consistentWith` | Cần token/result theo SDK |
-| Đọc replica | API replica read có chủ đích | Có thể đọc dữ liệu cũ |
+| ID known; need to read the just-saved doc | KV `get(id)` | No GSI scan required |
+| Listing tolerating brief update lag | SQL++ `not_bounded` | May miss recent mutations |
+| Listing must catch up as of query start | `request_plus` | May wait on index backlog |
+| Query must observe known mutations | `MutationState` and `consistentWith` | Requires SDK tokens/results |
+| Replica read | Explicit replica-read API | May return stale data |
 
-Ví dụ SDK:
+SDK example:
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -297,48 +297,48 @@ var rows = cluster.query(
 ).rowsAsObject();
 ~~~
 
-Developer cần chọn mức consistency theo SLA của endpoint; DBA/SRE cần xử lý khi Index Service backlog khiến `request_plus` chờ quá lâu.
+Developers pick consistency per endpoint SLA; DBAs/SREs address Index Service backlogs if `request_plus` waits too long.
 
-CAS không ép GSI cập nhật nhanh hơn. Thêm node không thay thế việc dùng index đúng.
+CAS does not force faster GSI updates. Adding nodes does not replace proper indexing.
 
-## 11. Durability, replica và failover: hiểu hệ quả, phân vai rõ ràng
+## 11. Durability, Replicas, and Failover: Understand Impact, Split Roles Clearly
 
-Developer cần phân biệt:
+Developers must distinguish:
 
-- **Atomicity:** thao tác trên một document là một đơn vị mutation, transaction phục vụ nhiều document khi phù hợp.
-- **Durability:** mức đảm bảo mutation đã được xác nhận tồn tại trước những lỗi được định nghĩa.
-- **Availability:** khả năng tiếp tục phục vụ khi node/service không khả dụng.
-- **Query freshness:** GSI đã theo kịp thay đổi nào.
+- **Atomicity:** single-document mutations are atomic units; transactions cover multiple documents when needed.
+- **Durability:** guarantee that an acknowledged mutation survives defined failure modes.
+- **Availability:** ability to keep serving when a node/service fails.
+- **Query freshness:** which mutations GSIs have ingested.
 
-Các mức synchronous durability hỗ trợ theo phiên bản/loại bucket có thể gồm:
+Synchronous durability levels supported per version/bucket type may include:
 
-| Mức | Ý nghĩa khái quát |
+| Level | General Meaning |
 |---|---|
-| Không yêu cầu durability đồng bộ bổ sung | Ack theo semantics mutation mặc định |
-| `MAJORITY` | Yêu cầu xác nhận theo đa số bản dữ liệu liên quan |
-| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Đa số xác nhận và active persist |
-| `PERSIST_TO_MAJORITY` | Persist tới đa số theo cơ chế hỗ trợ |
+| No extra synchronous durability requested | Acknowledged under default mutation semantics |
+| `MAJORITY` | Must be replicated to a majority of involved data copies |
+| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Replicated to majority and persisted on active node |
+| `PERSIST_TO_MAJORITY` | Persisted to a majority per supported mechanism |
 
-Không mức nào thay thế backup/restore hoặc tránh lỗi logic như xóa nhầm. Replica cũng không đảm bảo mọi mutation không yêu cầu durability đã có mặt trên bản sao trước response.
+No level replaces backups/restores or prevents logic errors like accidental deletes. Replicas also do not guarantee a mutation without durability has reached replicas before returning to the caller.
 
-### Developer sở hữu phần nào?
+### What Do Developers Own?
 
-- Nêu RPO/RTO của nghiệp vụ; cùng đội vận hành chọn durability thích hợp.
-- Xử lý timeout mơ hồ (**ambiguous outcome**) thay vì luôn mặc định ghi thất bại.
-- Dùng ID/idempotency key ổn định khi client retry.
-- Đo độ trễ mutation và tỷ lệ durability failure.
-- Viết test cạnh tranh, retry và failover được kiểm soát.
+- Defining business RPO/RTO and collaborating with ops to choose durability levels.
+- Handling **ambiguous timeouts** rather than always assuming the write failed.
+- Using deterministic IDs/idempotency keys when clients retry.
+- Measuring mutation latency and durability failure rates.
+- Writing controlled concurrency, retry, and failover tests.
 
-### DBA/SRE sở hữu phần nào?
+### What Do DBAs/SREs Own?
 
-- Số node, data replica, index replica, failure domain và capacity N-1.
-- Failover, recovery, rebalance, maintenance/upgrades.
-- Kiểm tra topology và đường mạng để SDK có thể nhận cluster map.
-- Backup/restore, DR và monitoring replica/cluster health.
+- Node counts, data replicas, index replicas, failure domains, and N-1 capacity.
+- Failover, recovery, rebalance, and maintenance/upgrades.
+- Verifying topology and networking so the SDK receives accurate cluster maps.
+- Backup/restore, DR, and replica/cluster health monitoring.
 
-## 12. Transaction nhiều document: boundary xuất phát từ invariant
+## 12. Multi-Document Transactions: Boundaries Driven by Invariants
 
-Nếu một workflow phải đồng thời tạo order và giữ tồn kho trong Couchbase, nhiều mutation KV riêng lẻ không tự nguyên tử với nhau. Developer có thể cần **Couchbase Transactions**.
+When a workflow must atomically create an order and reserve inventory inside Couchbase, separate KV mutations are not atomic together. Developers may need **Couchbase Transactions**.
 
 ~~~java
 cluster.transactions().run(ctx -> {
@@ -347,7 +347,7 @@ cluster.transactions().run(ctx -> {
     long available = current.getLong("availableStock");
 
     if (available < 1) {
-        throw new IllegalStateException("Hết hàng");
+        throw new IllegalStateException("Out of stock");
     }
 
     ctx.replace(
@@ -366,13 +366,13 @@ cluster.transactions().run(ctx -> {
 });
 ~~~
 
-Ví dụ minh họa API transaction Java SDK; code production cần validation, exception handling, idempotency và xác minh hỗ trợ của phiên bản server/SDK.
+This illustrates the Java SDK transaction API; production code needs validation, exception handling, idempotency, and server/SDK version verification.
 
-Đặc biệt: **transaction callback có thể được SDK thực hiện lại** trong một số tình huống xung đột. Không gọi payment gateway, gửi email hoặc publish message không idempotent trực tiếp trong callback. Các hệ thống ngoài Couchbase cần saga/outbox/idempotency theo kiến trúc phù hợp.
+Crucially: **transaction callbacks may be re-executed by the SDK** on certain conflict scenarios. Never call payment gateways, send emails, or publish non-idempotent messages directly inside the callback. External systems require sagas, outboxes, and idempotency tailored to your architecture.
 
-Developer quyết định invariant, boundary và xử lý lỗi. DBA/SRE xác minh capacity, compatibility và sức khỏe cluster khi workload transaction lớn. Không mặc định `@Transactional` của Spring tự cấu hình multi-document Couchbase transaction nếu chưa kiểm chứng transaction manager thực tế.
+Developers define invariants, boundaries, and error handling. DBAs/SREs verify capacity, compatibility, and cluster health under heavy transaction workloads. Never assume Spring `@Transactional` configures multi-document Couchbase transactions automatically without verifying your actual transaction manager.
 
-## 13. Reactive: khác cách viết, không khác sức chứa vật lý
+## 13. Reactive: Different Programming Style, Same Physical Capacity
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -387,21 +387,21 @@ public interface ReactiveOrderRepository
 }
 ~~~
 
-API reactive dùng `Mono`/`Flux`, hỗ trợ tổ chức pipeline I/O bất đồng bộ. Nhưng:
+Reactive APIs use `Mono`/`Flux` to organize asynchronous I/O pipelines. However:
 
-- Một document hot vẫn gây tranh chấp trên active vBucket.
-- Query SQL++ vẫn có GSI index lag và chi phí Index Service.
-- `retryWhen` có thể **resubscribe** và thực hiện lại mutation có side effect.
-- Backpressure không cung cấp durability, consistency hay transaction.
-- Concurrency lớn có thể đẩy Data/Query/Index Service vào quá tải.
+- A hot document still causes contention on its active vBucket.
+- SQL++ queries still incur GSI lag and Index Service cost.
+- `retryWhen` can **resubscribe** and repeat side-effecting mutations.
+- Backpressure does not provide durability, consistency, or transactions.
+- High concurrency can overwhelm Data/Query/Index Services.
 
-Developer cần quản lý concurrency, deadline và retry. DBA/SRE cần được cung cấp các số liệu tải thực tế nếu bottleneck ở cluster. Chuyển từ repository đồng bộ sang reactive **không** là biện pháp tự động sửa một query quá tốn tài nguyên.
+Developers must bound concurrency, deadlines, and retries. DBAs/SREs need real load metrics when clusters bottleneck. Switching from synchronous repositories to reactive **never** fixes an overly expensive query automatically.
 
-## 14. Network, TLS, secrets và RBAC là trách nhiệm chung
+## 14. Networking, TLS, Secrets, and RBAC Are Shared Responsibilities
 
-Một cluster hoàn toàn khỏe mạnh có thể không thể truy cập từ ứng dụng do DNS, firewall, certificate, authentication hoặc quyền database.
+A completely healthy cluster can still be unreachable from an application due to DNS, firewalls, certificates, authentication, or database permissions.
 
-Ví dụ cấu hình Spring Boot dùng placeholder:
+Example Spring Boot configuration using placeholders:
 
 ~~~yaml
 spring:
@@ -414,29 +414,29 @@ spring:
       bucket-name: "commerce"
 ~~~
 
-Placeholder phải được thay bằng cấu hình và secrets từ môi trường triển khai. Tên property cần xác minh theo Spring Boot/Spring Data version. Với TLS, connection scheme thường là `couchbases://` khi endpoint hỗ trợ và yêu cầu kết nối bảo mật.
+Replace placeholders with configuration and secrets from the deployment environment. Verify property keys against your Spring Boot/Spring Data version. With TLS, the connection scheme is typically `couchbases://` when supported and required for encrypted access.
 
-| Công việc | Ứng dụng | DBA/SRE/Security |
+| Task | Application Team | DBA / SRE / Security |
 |---|---|---|
-| Connection string, credentials ở runtime | Cấu hình/tích hợp secret manager | Cung cấp endpoint/database user |
-| RBAC | Liệt kê quyền đọc/ghi/query cần thiết | Cấp quyền least privilege |
-| TLS | Xác minh trust/hostname, không bypass cert | PKI, chứng chỉ, network policies |
-| DNS/firewall | Kiểm tra từ đúng runtime, cung cấp lỗi | Route, DNS, firewall, private connectivity |
-| Secret rotation | Hỗ trợ reload/reconnect, không log secret | Chính sách và kế hoạch rotation |
-| Đa tenant | Kiểm tra tenant trong business code | Isolation/RBAC theo thiết kế hệ thống |
+| Connection string, runtime credentials | Configures/integrates secrets manager | Provisions endpoints and database users |
+| RBAC | Lists required read/write/query privileges | Grants least-privilege roles |
+| TLS | Verifies trust/hostname; never bypasses certs | PKI, certificates, network policies |
+| DNS / firewalls | Tests from exact app runtime; reports errors | Routes, DNS, firewalls, private connectivity |
+| Secret rotation | Supports reload/reconnect; never logs secrets | Rotation policy and schedule |
+| Multi-tenancy | Enforces tenant checks in business code | System-level isolation/RBAC per design |
 
-Không dùng database admin credential cho runtime API, không tắt certificate verification để chữa lỗi kết nối, và không ghi secrets vào issue/tracing.
+Never use database admin credentials for runtime APIs, never disable certificate verification to bypass connection errors, and never paste secrets into tickets or traces.
 
-## 15. vBucket, rebalance và failover: hiểu đủ để phản ứng đúng
+## 15. vBuckets, Rebalance, and Failover: Know Enough to React Properly
 
-Developer cần biết:
+Developers should know:
 
-- vBucket là phân vùng logic; SDK dựa vào document ID và cluster map để tìm active Data node.
-- Replica là bản sao phục vụ HA, không phải backup và không mặc nhiên luôn mới nhất.
-- Rebalance di chuyển phân vùng khi topology thay đổi, có thể làm tăng tải hoặc latency.
-- Failover đưa bản replica phù hợp lên làm active theo điều kiện cluster, có thể phát sinh timeout/mutation ambiguous.
-- SDK tự quản lý topology/routing; ứng dụng không tự viết hàm hash chọn node.
-- `NOT_MY_VBUCKET` có thể liên quan map cũ, không phải bằng chứng document bị xóa.
+- vBuckets are logical partitions; the SDK uses the document ID and cluster map to locate the active Data node.
+- Replicas support HA—they are not backups and are not guaranteed to be synchronously up to date by default.
+- Rebalance moves partitions on topology changes and can temporarily raise load or latency.
+- Failover promotes eligible replicas to active per cluster rules, potentially causing timeouts or ambiguous mutations.
+- The SDK manages topology and routing automatically; application code never writes its own node-hashing function.
+- `NOT_MY_VBUCKET` relates to a stale map, not proof that a document was deleted.
 
 ~~~mermaid
 sequenceDiagram
@@ -445,115 +445,115 @@ sequenceDiagram
     participant Old as Old active Data node
     participant New as New active Data node
     App->>SDK: get(documentId)
-    SDK->>Old: KV request theo map cũ
-    Old-->>SDK: Routing error/timeout có thể xảy ra
+    SDK->>Old: KV request using stale map
+    Old-->>SDK: Routing error/timeout may occur
     Note over SDK: Refresh cluster map
-    SDK->>New: Retry theo chính sách và deadline
-    New-->>SDK: Document nếu sẵn sàng
-    SDK-->>App: Kết quả hoặc lỗi cuối
+    SDK->>New: Retry per policy and deadline
+    New-->>SDK: Document if available
+    SDK-->>App: Result or final error
 ~~~
 
-Không suy ra SDK sẽ luôn retry thành công trong mọi trường hợp. Mutation có thể không an toàn khi retry do kết quả ghi trước đó chưa rõ.
+Never assume the SDK will always retry every error to success. Retrying a mutation can be unsafe when the prior write outcome is ambiguous.
 
-**Những việc developer không tự ý làm ở production:** hard failover, xóa node, đổi replica count, chạy rebalance, drop index, chỉnh quota hệ thống hoặc disable TLS. Những thao tác này có thể ảnh hưởng **nhiều ứng dụng cùng cluster**.
+**Actions developers must never run unilaterally in production:** hard failover, node removal, changing replica counts, triggering rebalance, dropping indexes, editing system quotas, or disabling TLS. These actions can impact **every application sharing the cluster**.
 
-## 16. Danh mục quản trị chuyên sâu cần biết tên, chưa cần thao tác
+## 16. Advanced Cluster Admin Domains to Know by Name Without Operating Directly
 
-| Chuyên môn | Công việc điển hình | App team cung cấp gì |
+| Specialty | Typical Tasks | What the App Team Supplies |
 |---|---|---|
-| **Topology** | Số node, Data/Query/Index Service placement | Workload và SLO |
-| **Capacity** | RAM, CPU, disk/IOPS, network, quotas | Dung lượng, tốc độ tăng, peak traffic |
-| **HA** | Data/index replicas, failover, recovery | RTO/RPO, endpoints quan trọng |
-| **Data movement** | Rebalance, node replacement, upgrades | Cửa sổ bảo trì, compatibility test |
-| **Index administration** | Index replica, partition/build/rebuild | Query, explain/profile, index proposal |
-| **Storage maintenance** | Persistence, compaction, engine settings theo version | Retention, churn, write rate |
-| **Security infrastructure** | TLS PKI, firewall, network segmentation, audit | Runtime identities và least privilege |
-| **Backup/DR** | Backup policy, restore drills, XDCR/DR | Dữ liệu thiết yếu, yêu cầu khôi phục |
-| **Monitoring** | Service health, capacity và alert thresholds | Traces, request metrics và business impact |
+| **Topology** | Node counts, Data/Query/Index Service placement | Workload profiles and SLOs |
+| **Capacity** | RAM, CPU, disk/IOPS, networking, quotas | Data volume, growth rate, peak traffic |
+| **HA** | Data/index replicas, failover, recovery | RTO/RPO, critical endpoints |
+| **Data movement** | Rebalance, node replacement, upgrades | Maintenance windows, compatibility tests |
+| **Index administration** | Index replicas, partitioning, build/rebuild | Queries, explain/profiles, index proposals |
+| **Storage maintenance** | Persistence, compaction, version-specific engine tuning | Retention, churn, write rates |
+| **Security infrastructure** | TLS PKI, firewalls, network segmentation, audits | Runtime identities and least-privilege needs |
+| **Backup / DR** | Backup policies, restore drills, XDCR/DR | Critical datasets and recovery requirements |
+| **Monitoring** | Service health, capacity, alert thresholds | Traces, request metrics, business impact |
 
-Trong Couchbase Capella, nhà cung cấp quản lý nhiều tác vụ hạ tầng. Nhóm ứng dụng vẫn chịu trách nhiệm về schema, index, user/role, backup policy theo khả năng dịch vụ và logic truy cập. Các tùy chọn thực tế phụ thuộc tier/cloud/region, không thể coi mọi Capella deployment giống nhau.
+In Couchbase Capella, the provider manages many infrastructure tasks. The application team still owns schemas, indexes, users/roles, service-supported backup policies, and access logic. Exact options vary by tier/cloud/region—never treat all Capella deployments as identical.
 
-## 17. RACI: ai quyết định và ai làm?
+## 17. RACI: Who Decides and Who Executes?
 
-RACI dùng các vai trò: **R** = thực hiện, **A** = chịu trách nhiệm kết quả/quyết định, **C** = tham vấn, **I** = được thông báo.
+RACI roles: **R** = Responsible (executes), **A** = Accountable (owns outcome/decision), **C** = Consulted, **I** = Informed.
 
-| Công việc | App team | DBA/SRE | Security |
+| Task | App Team | DBA/SRE | Security |
 |---|---|---|---|
-| Document ID và schema nghiệp vụ | **R/A** | C | I |
-| SQL++ và index proposal | **R/A** | C | I |
-| Tạo/rebuild index production | C | **R/A** | I |
-| Quy tắc CAS, transaction, TTL và idempotency | **R/A** | C | C |
-| Replica/failover/rebalance | C | **R/A** | I |
-| RBAC runtime/rotation | R (yêu cầu) | R (cấp) | A theo policy |
-| Backup/restore | C (test application) | **R/A** | C |
-| SLO ứng dụng | **R/A** | C | I |
-| Sizing/upgrade cluster | C | **R/A** | C |
+| Document IDs and business schemas | **R/A** | C | I |
+| SQL++ queries and index proposals | **R/A** | C | I |
+| Creating/rebuilding production indexes | C | **R/A** | I |
+| CAS, transactions, TTL, and idempotency rules | **R/A** | C | C |
+| Replicas / failover / rebalance | C | **R/A** | I |
+| Runtime RBAC / credential rotation | R (requests) | R (provisions) | A per policy |
+| Backup / restore | C (tests app) | **R/A** | C |
+| Application SLOs | **R/A** | C | I |
+| Cluster sizing / upgrades | C | **R/A** | C |
 
-Đây là gợi ý, không phải mô hình bắt buộc. Ở một tổ chức khác, security/platform hoặc nhà cung cấp dịch vụ có thể đảm nhiệm thêm vai trò. Điều quan trọng là mỗi công việc có owner và quy trình phê duyệt.
+This is a template, not a rigid rule. In some organizations, security/platform teams or managed providers take additional responsibilities. What matters is clear ownership and approval workflows for every task.
 
-## 18. Quy trình đề xuất index an toàn
+## 18. Safe Index Proposal Workflow
 
-Một ticket “database chậm, tăng RAM” thiếu nhiều thông tin. Developer nên cung cấp:
+A ticket saying "database is slow, add RAM" lacks actionable detail. Developers should provide:
 
 ~~~text
 Service: order-api
-Environment: staging, dự kiến production sau review
+Environment: staging, targeting production after review
 Keyspace: commerce.sales.orders
 Endpoint: GET /orders?tenantId=...&status=...
-SQL++: đã parameterize, không kèm dữ liệu nhạy cảm
-SLO nội bộ (ví dụ): p95 < 200 ms ở 500 req/s
-Hiện trạng (ví dụ): p95 850 ms, scan 80.000 entries/query
-Bằng chứng: EXPLAIN/profile + khung thời gian đo
-Đề xuất: ix_orders_tenant_status_created
-Chi phí: storage/index maintenance, build time
-Kế hoạch: test tải trước/sau + rollback
+SQL++: parameterized, excluding sensitive data
+Internal SLO (example): p95 < 200 ms at 500 req/s
+Current state (example): p95 850 ms, scanning 80,000 entries/query
+Evidence: EXPLAIN/profile + measurement window
+Proposal: ix_orders_tenant_status_created
+Cost: storage/index maintenance, build time
+Plan: before/after load test + rollback
 Owner: app team, DBA review
 ~~~
 
-Các con số ở trên là **giả định giảng dạy**, không phải benchmark thật của Couchbase.
+The numbers above are **instructional placeholders**, not real Couchbase benchmarks.
 
-Ticket tốt chứa **triệu chứng, tác động, bằng chứng, phương án, chi phí, owner và validation**. Không cần developer biết cách tự phân bố Index replica trên các node để yêu cầu một index mới.
+A solid ticket includes **symptoms, impact, evidence, proposal, cost, owners, and validation**. Developers do not need to know how to balance index replicas across nodes to request a new index effectively.
 
-## 19. Triage sự cố: chọn đúng người xử lý
+## 19. Incident Triage: Routing to the Right Owner
 
-| Triệu chứng | Developer kiểm tra trước | Escalate khi |
+| Symptom | Developer Checks First | Escalate When |
 |---|---|---|
-| `findById` not-found | ID, keyspace, TTL, xóa thực sự, quyền | Nhiều ID biến mất hoặc có dấu hiệu sự cố cluster |
-| KV theo ID chậm | Tracing, body size, retry, hot key | Data node quá tải, rebalance, lỗi network |
-| Derived query chậm | SQL++, `EXPLAIN`, GSI, predicate, sort | Index/Query Service backlog hoặc thiếu capacity |
-| KV có doc, SQL++ chưa thấy | Scan consistency, index lag, filter | `request_plus` chờ quá lâu, index offline |
-| CAS conflict | Business rule, concurrent writers, retry | Conflict đột biến kèm hot key/server overload |
-| Session hết hạn bất thường | TTL, preserveExpiry, touch, maxTTL | Cấu hình bucket/collection hoặc chính sách cluster |
-| Durability timeout | SDK exception, deadline, replica requirement | Replica/node health hoặc failover |
-| Kết nối lỗi sau scale | SDK version, DNS, TLS, credentials | Topology/address/network policy |
-| Permission denied | User/role cần thiết, keyspace | Cấp RBAC theo quy trình |
-| Duplicate sau retry | ID/idempotency, ambiguous result | Nếu có bằng chứng sự cố hạ tầng đồng thời |
+| `findById` not-found | ID, keyspace, TTL, genuine deletion, permissions | Multiple IDs disappear or cluster-wide fault signs appear |
+| Slow ID-based KV | Tracing, body size, retries, hot keys | Data node overloaded, rebalance running, network errors |
+| Slow derived query | SQL++, `EXPLAIN`, GSI, predicates, sort | Index/Query Service backlog or capacity exhaustion |
+| KV finds doc, SQL++ misses it | Scan consistency, index lag, filters | `request_plus` stalls excessively or index offline |
+| CAS conflicts | Business rules, concurrent writers, retries | Sudden spike alongside hot keys or server overload |
+| Sessions expire unexpectedly | TTL, `preserveExpiry`, `touch`, `maxTTL` | Bucket/collection settings or cluster policy conflicts |
+| Durability timeouts | SDK exceptions, deadlines, replica settings | Replica/node health or failover events |
+| Connection errors after scaling | SDK version, DNS, TLS, credentials | Topology/advertised addresses/network policy |
+| Permission denied | Required user/roles, keyspace | Provision RBAC through official workflow |
+| Duplicates after retries | ID/idempotency, ambiguous outcomes | Concurrent infrastructure fault evidence |
 
-### Năm bước triage
+### Five-Step Triage
 
-1. Xác định **KV hay SQL++**, đọc hay ghi, đồng bộ hay reactive.
-2. Xác nhận **bucket/scope/collection/ID** và điều kiện tenant/TTL.
-3. Thu thập **thời điểm, tần suất, exception, timeout, p95/p99, correlation ID**.
-4. Tái hiện có kiểm soát, ưu tiên staging/dữ liệu giả lập; không thử ghi đè production.
-5. Chuyển đến đúng owner với bằng chứng và tác động nghiệp vụ, không chỉ gửi ảnh chụp màn hình lỗi.
+1. Identify **KV vs. SQL++**, read vs. write, synchronous vs. reactive.
+2. Confirm **bucket/scope/collection/ID** plus tenant and TTL conditions.
+3. Gather **timestamps, frequency, exceptions, timeouts, p95/p99, and correlation IDs**.
+4. Reproduce cleanly, preferably in staging with synthetic data; never test overwrites in production.
+5. Escalate to the right owner with evidence and business impact rather than just pasting an error screenshot.
 
-## 20. Observability: hai tầng cùng nhìn một sự cố
+## 20. Observability: Two Layers Viewing the Same Incident
 
-### Developer theo dõi
+### What Developers Track
 
-- p50/p95/p99 của KV get, mutation và SQL++ riêng biệt.
-- Error rate: document-not-found, CAS conflict, duplicate, timeout, ambiguous outcomes.
-- Query latency, scan consistency, truy vấn slow và số entry scan khi quan sát được.
-- Retry count/concurrency, `retryWhen` và deadline trong reactive pipeline.
-- Business metrics: order duplicate, payment double-charge, invalid state transition, unexpected expiry.
-- Trace IDs và khung thời gian trước/sau deploy.
+- Separate p50/p95/p99 for KV `get`, mutations, and SQL++.
+- Error rates: document-not-found, CAS conflicts, duplicates, timeouts, ambiguous outcomes.
+- Query latency, scan consistency, slow queries, and scanned entry counts when observable.
+- Retry counts/concurrency, `retryWhen`, and deadlines in reactive pipelines.
+- Business metrics: duplicate orders, double-charged payments, invalid state transitions, unexpected expirations.
+- Trace IDs and before/after deployment windows.
 
-### DBA/SRE theo dõi
+### What DBAs/SREs Track
 
-- Data/Query/Index Service health, throughput và saturation.
-- CPU, memory, disk/IOPS, network, node/replica states.
-- Active/replica vBucket placement, rebalance và failover.
-- GSI availability/index lag, backup success và DR readiness.
+- Data/Query/Index Service health, throughput, and saturation.
+- CPU, memory, disk/IOPS, networking, node/replica states.
+- Active/replica vBucket placement, rebalance, and failover events.
+- GSI availability/index lag, backup success, and DR readiness.
 
 ~~~text
 Application dashboard:
@@ -569,170 +569,170 @@ Cluster dashboard:
   - Backup/restore/security events
 ~~~
 
-Một đồ thị “cluster healthy” không tự chứng minh đơn hàng không bị tạo trùng. Ngược lại, một CAS conflict nghiệp vụ không tự chứng minh node database đang lỗi. Cần kết hợp dữ liệu qua timestamp/correlation ID và che/redact secrets, PII.
+A "cluster healthy" chart does not prove duplicate orders aren't occurring. Conversely, a business CAS conflict does not prove database nodes are failing. Correlate across both layers using timestamps and correlation IDs while redacting secrets and PII.
 
-## 21. Quy trình thay đổi schema/index trong release
+## 21. Schema and Index Change Process in Releases
 
-Một PR thêm derived query mới không nên được deploy trước khi index cần thiết đã sẵn sàng.
+Never deploy a PR introducing a new derived query before its supporting index is built and ready.
 
-1. **Thiết kế data contract:** JSON, ID, schemaVersion, TTL, business invariant.
-2. **Liệt kê đường truy cập:** KV/SQL++, predicate, sort, pagination, consistency.
-3. **Lập migration:** GSI mới, tài nguyên, thời gian build và rollback.
-4. **Review với DBA/SRE:** tác động storage, Index Service và các ứng dụng khác.
-5. **Thử staging:** dữ liệu/traffic đại diện, query plan và p95/p99.
-6. **Triển khai đúng thứ tự:** index sẵn sàng trước khi bật code phụ thuộc nó.
-7. **Quan sát sau release:** query errors, latency, index lag, CAS conflict.
-8. **Có điều kiện rollback:** rollback code và data/index migration được thiết kế riêng.
+1. **Design the data contract:** JSON shape, IDs, `schemaVersion`, TTL, business invariants.
+2. **Inventory access paths:** KV/SQL++, predicates, sorting, pagination, consistency.
+3. **Plan migrations:** new GSIs, resource footprint, build duration, and rollback.
+4. **Review with DBA/SRE:** storage, Index Service, and cross-application impact.
+5. **Test in staging:** representative data/traffic, query plans, and p95/p99 latency.
+6. **Roll out in order:** ensure indexes are ONLINE before enabling code that relies on them.
+7. **Monitor post-release:** query errors, latency, index lag, CAS conflicts.
+8. **Prepare rollback conditions:** keep code rollback and data/index migration rollback decoupled.
 
-Các thay đổi cần review đặc biệt: đổi ID format, bật TTL mặc định ở collection lưu dài hạn, `request_plus` toàn hệ thống, thêm nhiều index trùng chức năng, chuyển sang transaction nhiều document hoặc bật retry tự động trên mutation không idempotent.
+Changes requiring heightened review: changing ID formats, enabling default TTL on long-lived collections, system-wide `request_plus`, adding redundant overlapping indexes, introducing multi-document transactions, or enabling automatic retries on non-idempotent writes.
 
-## 22. Case study: tăng node hay tối ưu query?
+## 22. Case Study: Add Nodes or Tune the Query?
 
-Ứng dụng có endpoint:
+An application serves an endpoint:
 
 ~~~text
 GET /orders?tenantId=42&status=PAID
 p95: 900 ms
-SLO ví dụ: p95 < 200 ms
-GET /orders/{id} vẫn nhanh
+Example SLO: p95 < 200 ms
+GET /orders/{id} remains fast
 ~~~
 
-Một developer yêu cầu tăng Data node vì “database chậm”. Cách phân tích hiệu quả hơn:
+A developer asks to add Data nodes because "the database is slow." A better investigation:
 
-1. Endpoint bị chậm là SQL++ theo field, không phải KV theo ID.
-2. Lấy SQL++ thực của Spring Data, kiểm tra điều kiện `tenantId`/`status` và `_class` nếu framework thêm.
-3. Dùng `EXPLAIN`, xem GSI được chọn và số entry scan/Fetch/Sort.
-4. Tạo index proposal, đo trên staging và so sánh trước/sau.
-5. Nếu query đã tối ưu nhưng Index Service vẫn quá tải, cung cấp số liệu để DBA/SRE quyết định sizing và placement.
+1. The slow endpoint uses field-based SQL++, not ID-based KV.
+2. Capture the actual SQL++ generated by Spring Data, checking `tenantId`/`status` predicates and `_class` if added by the framework.
+3. Run `EXPLAIN` to inspect the chosen GSI and scan/Fetch/Sort counts.
+4. Draft an index proposal, benchmark in staging, and compare before/after metrics.
+5. If the query is already optimal yet the Index Service remains saturated, supply the metrics so DBAs/SREs can adjust sizing and placement.
 
-**App team** chịu trách nhiệm query/index proposal; **DBA/SRE** chịu trách nhiệm Index Service resource và rollout index production. Cả hai cùng chịu trách nhiệm SLO cuối cùng.
+**The app team** owns the query/index proposal; **DBAs/SREs** own Index Service resources and production index rollout. Both share accountability for the final SLO.
 
-## 23. Case study: trùng đơn sau failover
+## 23. Case Study: Duplicate Orders After Failover
 
-API `POST /orders` gửi `insert`. Khi node failover, request nhận timeout và client gửi lại.
+The `POST /orders` API calls `insert`. During a node failover, the request times out and the client retries.
 
-Nếu mỗi lần retry tạo một document ID mới, hệ thống có thể tạo **hai đơn cho một checkout** dù từng mutation KV là nguyên tử.
+If every retry generates a new document ID, the system can create **two orders for one checkout** even though each KV mutation is atomic.
 
-### Luồng idempotent
+### Idempotent Flow
 
 ~~~mermaid
 flowchart TD
     A["POST /orders + idempotency key"]
-    B["Tính order ID ổn định"]
-    C["insert theo ID"]
-    D{"Kết quả?"}
-    E["Success → trả order"]
-    F["Duplicate → đọc/đối chiếu request"]
-    G["Timeout ambiguous → kiểm tra ID"]
-    H{"Trạng thái hợp lệ đã có?"}
-    I["Trả kết quả đã lưu"]
-    J["Retry có giới hạn hoặc báo cần xác minh"]
+    B["Derive deterministic order ID"]
+    C["insert by ID"]
+    D{"Outcome?"}
+    E["Success → return order"]
+    F["Duplicate → read/reconcile request"]
+    G["Ambiguous timeout → check ID"]
+    H{"Valid state already exists?"}
+    I["Return stored result"]
+    J["Bounded retry or flag for verification"]
     A --> B --> C --> D
     D -->|"Success"| E
     D -->|"Duplicate"| F
     D -->|"Ambiguous"| G
     G --> H
-    H -->|"Có"| I
-    H -->|"Chưa rõ"| J
+    H -->|"Yes"| I
+    H -->|"Unclear"| J
 ~~~
 
-Phân vai:
+Role split:
 
-- **Developer:** ID/idempotency ổn định, xử lý ambiguous outcome, không charge payment hai lần.
-- **DBA/SRE:** kiểm tra failover, replica health, routing, RPO/RTO, vì sao timeout vượt SLO.
-- **Cả hai:** chọn durability, diễn tập và đo độ sẵn sàng sau node failure.
+- **Developers:** deterministic IDs/idempotency, handling ambiguous outcomes, preventing double payment charges.
+- **DBAs/SREs:** checking failover, replica health, routing, RPO/RTO, and why timeouts exceeded SLOs.
+- **Both:** choosing durability levels, running drills, and measuring availability during node failures.
 
-Không thể kết luận chỉ từ một timeout rằng lỗi hoàn toàn ở ứng dụng hay hoàn toàn ở cluster.
+A single timeout never proves the fault lies purely in the app or purely in the cluster.
 
-## 24. Khi nào cần học quản trị cụm chuyên sâu?
+## 24. When Do You Need Deeper Cluster Administration Skills?
 
-Developer có thể cần mức học sâu hơn khi:
+Developers may need deeper operational mastery when:
 
-- Trở thành tech lead chịu trách nhiệm capacity hoặc dữ liệu phân tán.
-- Được giao production on-call với quyền xử lý sự cố database.
-- Đảm nhiệm vai trò SRE/DBA/platform.
-- Xây dựng hệ thống có hot key, transaction contention, GSI khổng lồ hoặc write-heavy workloads.
-- Tham gia migration cluster, backup/restore DR, failover, version upgrades.
-- Cần tối ưu network/storage/CPU ở tầng hạ tầng.
+- Becoming a tech lead accountable for capacity or distributed data architecture.
+- Joining a production on-call rotation with database incident privileges.
+- Transitioning into SRE, DBA, or platform engineering roles.
+- Building systems with hot keys, heavy transaction contention, massive GSIs, or write-heavy workloads.
+- Leading cluster migrations, backup/restore DR, failovers, or version upgrades.
+- Tuning infrastructure-level networking, storage, or CPU bottlenecks.
 
-Lộ trình:
+Progression path:
 
-| Mức | Kiến thức | Mục tiêu |
+| Level | Knowledge | Goal |
 |---|---|---|
-| **Foundation** | Document, KV, SQL++, GSI, CAS, TTL | Viết API đúng |
-| **Production-aware** | SDK topology, replica, durability, scan consistency, metrics | Chẩn đoán và phối hợp |
-| **Platform collaboration** | Index review, capacity planning, DR objectives, security | Đề xuất và review thay đổi |
-| **Operator** | Failover/recovery/rebalance runbooks, upgrades, storage/network tuning | Vận hành production theo quyền được giao |
+| **Foundation** | Documents, KV, SQL++, GSIs, CAS, TTL | Write correct APIs |
+| **Production-aware** | SDK topology, replicas, durability, scan consistency, metrics | Diagnose and collaborate |
+| **Platform collaboration** | Index reviews, capacity planning, DR objectives, security | Propose and review changes |
+| **Operator** | Failover/recovery/rebalance runbooks, upgrades, storage/network tuning | Operate production per granted privileges |
 
-Thực hành quyền operator ở lab được kiểm soát và quy trình tổ chức, **không chạy failover hoặc restore trên production chỉ để học**.
+Practice operator privileges in controlled labs and approved workflows—**never run failovers or restores in production just to learn**.
 
-## 25. Bài tập tự đánh giá
+## 25. Self-Assessment Exercises
 
-### Bài tập A — ai chịu trách nhiệm?
+### Exercise A — Who Owns It?
 
-Phân loại công việc theo nhóm ứng dụng, DBA/SRE hoặc phối hợp:
+Classify each task as Application team, DBA/SRE, or Joint:
 
-1. Đặt `@Id`, `@Version` cho `OrderDocument`.
-2. Tạo GSI mới trong production.
-3. Chọn RPO cho thanh toán.
-4. Hard failover một Data node.
-5. Chẩn đoán session hết hạn sớm do TTL.
-6. Cấp database user quyền đọc/ghi collection.
-7. Viết idempotent retry sau ambiguous mutation.
-8. Diễn tập backup/restore và xác minh API sau phục hồi.
+1. Adding `@Id` and `@Version` to `OrderDocument`.
+2. Creating a new GSI in production.
+3. Choosing the RPO for payments.
+4. Hard-failing over a Data node.
+5. Diagnosing premature session expirations caused by TTL.
+6. Granting a database user collection read/write privileges.
+7. Writing idempotent retry logic after an ambiguous mutation.
+8. Running a backup/restore drill and validating APIs post-restore.
 
-### Bài tập B — lỗi ở lớp nào?
+### Exercise B — Which Layer Is Failing?
 
-`findById` nhanh nhưng `findByStatus` chậm. Nêu 5 bước điều tra trước khi xin tăng Data node và xác định số liệu nào cần lấy từ `EXPLAIN`.
+`findById` is fast while `findByStatus` is slow. List 5 diagnostic steps before requesting extra Data nodes and identify which metrics/operators to extract from `EXPLAIN`.
 
-### Bài tập C — CAS và nghiệp vụ
+### Exercise C — CAS and Business Logic
 
-Hai request đồng thời đổi `NEW → PAID` và `NEW → CANCELLED`. Tại sao thêm `@Version` giúp phát hiện xung đột nhưng chưa quyết định chuyển trạng thái nào hợp lệ?
+Two concurrent requests attempt `NEW → PAID` and `NEW → CANCELLED`. Why does adding `@Version` detect conflicts without deciding which state transitions are valid?
 
-### Bài tập D — TTL và retention
+### Exercise D — TTL and Retention
 
-Bucket có maxTTL làm order hết hạn sớm hơn chính sách lưu trữ. Ai phát hiện qua test? Ai quyết định retention nghiệp vụ? Ai thay setting và review tác động?
+A bucket has a `maxTTL` causing orders to expire before retention policy allows. Who catches this in testing? Who defines business retention? Who updates the setting and reviews the impact?
 
-### Bài tập E — reactive và resource
+### Exercise E — Reactive and Resources
 
-Sau khi chuyển sang `ReactiveCouchbaseRepository`, ứng dụng mở concurrency lớn làm Query latency tăng. Hãy giải thích vì sao reactive không tự cấp thêm Index Service và đề xuất các metric phối hợp.
+After switching to `ReactiveCouchbaseRepository`, an app opens high concurrency and query latency climbs. Explain why reactive does not add Index Service capacity and propose shared metrics to watch.
 
-### Bài tập F — bảo mật kết nối
+### Exercise F — Connection Security
 
-SDK bootstrap lỗi khi chuyển sang môi trường khác. Mô tả cách kiểm tra DNS, TLS/CA, firewall, database user và quyền **không tắt certificate verification** và không ghi password vào log.
+SDK bootstrap fails after moving to a new environment. Describe how to check DNS, TLS/CA, firewalls, database users, and privileges **without disabling certificate verification** and without logging passwords.
 
-### Bài tập G — đề xuất index
+### Exercise G — Index Proposal
 
-Viết một ticket migration index production gồm SQL++ parameterized, `EXPLAIN`, dự báo tải, rủi ro, người duyệt, cách benchmark và rollback.
+Draft a production index migration ticket including parameterized SQL++, `EXPLAIN`, load forecast, risks, approvers, benchmarking method, and rollback plan.
 
-## 26. Checklist trước production
+## 26. Pre-Production Checklist
 
-### Phạm vi ứng dụng
+### Application Scope
 
-- [ ] Định nghĩa bucket/scope/collection, document ID, schema và tenant boundary.
-- [ ] Phân biệt KV theo ID với SQL++ theo field; query có GSI phù hợp.
-- [ ] Có CAS/`@Version` cho read-modify-write cần chống lost update.
-- [ ] Có chính sách TTL, expiry và retention có kiểm thử.
-- [ ] Chọn consistency, durability và transaction theo business SLO/invariant.
-- [ ] Có ID/idempotency và xử lý timeout/ambiguous write.
-- [ ] Reactive concurrency/retry được giới hạn và có backpressure phù hợp.
-- [ ] Có metric/tracing, bảo vệ secrets và PII.
+- [ ] Define buckets/scopes/collections, document IDs, schemas, and tenant boundaries.
+- [ ] Distinguish ID-based KV operations from field-based SQL++; ensure queries have matching GSIs.
+- [ ] Use CAS/`@Version` for read-modify-write flows needing lost-update protection.
+- [ ] Define and test TTL, expiry, and retention policies.
+- [ ] Choose scan consistency, durability, and transactions aligned with business SLOs/invariants.
+- [ ] Implement deterministic IDs/idempotency and ambiguous timeout handling.
+- [ ] Bound reactive concurrency/retries and apply appropriate backpressure.
+- [ ] Instrument metrics/tracing while protecting secrets and PII.
 
-### Phối hợp vận hành
+### Operational Alignment
 
-- [ ] Index migration được DBA/SRE review, có plan rollback.
-- [ ] Runtime user chỉ có quyền cần thiết, không dùng admin account.
-- [ ] Kết nối DNS/TLS/network được kiểm thử từ đúng môi trường ứng dụng.
-- [ ] Đã thỏa thuận replica, RPO/RTO, backup/restore, năng lực chịu lỗi.
-- [ ] Có kênh escalation cho Data/Query/Index Service và failover.
-- [ ] Đã thử tải với dữ liệu/traffic đại diện và đo p95/p99.
-- [ ] Không thực hiện thay đổi cluster production ngoài change process.
-- [ ] Có xác minh ứng dụng sau schema/index/cluster version change.
+- [ ] Have index migrations reviewed by DBA/SRE with explicit rollback plans.
+- [ ] Scope runtime users to least privilege; never use admin accounts.
+- [ ] Test DNS/TLS/networking from the exact target application runtime.
+- [ ] Agree on replicas, RPO/RTO, backup/restore, and fault-tolerance capacity.
+- [ ] Establish escalation paths for Data/Query/Index Services and failovers.
+- [ ] Load-test with representative data/traffic and measure p95/p99.
+- [ ] Never make production cluster changes outside the change process.
+- [ ] Verify application behavior after schema, index, or cluster version changes.
 
-## 27. Tổng kết
+## 27. Summary
 
-Lập trình viên **Spring Data Couchbase** cần thành thạo **document mapping, ID, bucket/scope/collection, KV, SQL++, chỉ mục, CAS, TTL, scan consistency, transaction boundary, retry/idempotency và lựa chọn API reactive**. Họ cũng cần hiểu đủ về vBucket, replica, failover và Index Service để nhận diện tác động lên request và trao đổi chính xác với đội vận hành.
+A **Spring Data Couchbase** developer must master **document mapping, IDs, buckets/scopes/collections, KV, SQL++, indexes, CAS, TTL, scan consistency, transaction boundaries, retries/idempotency, and reactive API choices**. Developers also need enough understanding of vBuckets, replicas, failover, and the Index Service to anticipate request impact and collaborate clearly with operations teams.
 
-**Quản trị cụm chuyên sâu** tập trung vào topology, sizing, node/service placement, failover/recovery/rebalance, storage, index administration, TLS/network, backup và DR. Tại ranh giới hai tầng, cần thống nhất quyền, chỉ mục, durability, HA, SLO, kế hoạch triển khai và trách nhiệm xử lý sự cố.
+**Advanced cluster administration** focuses on topology, sizing, node/service placement, failover/recovery/rebalance, storage, index administration, TLS/networking, backups, and DR. Across the boundary between both roles, teams must align on permissions, indexes, durability, HA, SLOs, rollout plans, and incident triage responsibilities.
 
-**Năng lực quan trọng nhất không phải biết mọi lệnh quản trị, mà là viết ứng dụng đúng, nhận diện rủi ro đúng lớp và cung cấp bằng chứng để phối hợp với người vận hành đúng lúc.**
+**The most vital skill is not memorizing every admin command, but writing correct applications, spotting risks at the right layer, and supplying clear evidence to collaborate effectively with operators when it matters.**

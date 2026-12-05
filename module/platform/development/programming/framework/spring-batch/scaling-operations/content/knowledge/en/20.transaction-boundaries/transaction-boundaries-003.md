@@ -1,27 +1,27 @@
-# Transaction của partition worker trong Spring Batch
+# Partition Worker Transactions in Spring Batch
 
-Partitioning cho phép Spring Batch chia một workload dữ liệu lớn thành nhiều phần độc lập, sau đó thực thi các **worker Step** đồng thời. Nhờ vậy, job có thể sử dụng nhiều CPU core, nhiều kết nối database hoặc nhiều JVM. Tuy nhiên, việc chia một Step thành nhiều worker **không tạo ra một transaction toàn cục**: mỗi worker có `StepExecution` của riêng mình và, nếu dùng chunk-oriented processing, thường thực hiện **nhiều transaction theo từng chunk**.
+Partitioning allows Spring Batch to split a large data workload into multiple independent parts and then execute **worker Steps** concurrently. This enables a job to leverage multiple CPU cores, multiple database connections, or multiple JVMs. However, splitting a Step across multiple workers **does not create a global transaction**: each worker has its own `StepExecution` and, when using chunk-oriented processing, typically executes **multiple chunk-level transactions**.
 
-Ví dụ, worker A đã commit 20 chunk, worker B thất bại ở chunk thứ ba, còn worker C hoàn tất. Khi manager Step báo `FAILED`, dữ liệu đã commit ở A và C vẫn tồn tại. Nếu restart không quản lý đúng checkpoint, phạm vi partition và tính idempotent của writer, job có thể đọc lại dữ liệu đã xử lý, bỏ sót một số bản ghi hoặc lặp side effect bên ngoài database.
+For example, worker A has committed 20 chunks, worker B fails on the third chunk, and worker C finishes. When the manager Step reports `FAILED`, the data committed by A and C still exists. If restarts do not properly manage checkpoints, partition ranges, and writer idempotency, the job may re-read already processed data, skip certain records, or repeat side effects outside the database.
 
-Bài thuộc chương **Transaction boundary** của module **SPRING_BATCH_SCALING_OPERATIONS**. Trong định hướng mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và kiến trúc phân tán, bài tập trung giải thích **transaction của partition worker**: ai mở và commit transaction, ranh giới giữa manager và worker, rollback/retry/restart, giới hạn với nhiều nguồn tài nguyên, kiểm tra thread safety và cách đo bottleneck khi vận hành.
+This lesson belongs to the **Transaction boundary** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. Within the roadmap for scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed architectures, this lesson focuses on explaining **partition worker transactions**: who starts and commits the transaction, the boundary between manager and worker, rollback/retry/restart, limitations with multiple resource sources, thread safety verification, and how to measure operational bottlenecks.
 
-## 1. Những điều cần nắm trước tiên
+## 1. Prerequisites to Grasp First
 
-- Một **partition** là một phần việc logic, thường được định danh bằng tên partition và `ExecutionContext` chứa range, bucket, tenant hoặc file đầu vào.
-- Mỗi partition do Spring Batch quản lý thường có một **worker `StepExecution`** riêng. Worker có lifecycle và số đếm riêng, không chỉ là một `Runnable` không trạng thái.
-- Một worker chunk-oriented có thể thực hiện nhiều chunk; **mỗi chunk thường có transaction riêng** theo `PlatformTransactionManager` được cấu hình cho worker Step.
-- **Manager Step không sở hữu một transaction bao trùm tất cả worker.** Manager điều phối, ghi metadata và tổng hợp trạng thái, chứ không tự rollback mọi worker khi một phần thất bại.
-- `JobRepository` lưu metadata và `ExecutionContext` bền vững, nhưng tính nguyên tử giữa metadata, dữ liệu đích, message broker và API phụ thuộc transaction manager/resource thực tế.
-- **Commit của chunk** khác **StepExecution COMPLETED**, khác **manager COMPLETED**, và khác **dữ liệu nghiệp vụ đã đối soát đầy đủ**.
-- Khi worker chạy song song, phải kiểm tra cả transaction, thread safety, checkpoint, idempotency và giới hạn CPU/DB pool.
+- A **partition** is a logical unit of work, usually identified by a partition name and an `ExecutionContext` containing a range, bucket, tenant, or input file.
+- Each partition managed by Spring Batch typically has its own **worker `StepExecution`**. A worker has its own lifecycle and counts, rather than being just a stateless `Runnable`.
+- A chunk-oriented worker can execute many chunks; **each chunk typically has its own transaction** governed by the `PlatformTransactionManager` configured for the worker Step.
+- **The Manager Step does not own a transaction spanning all workers.** The manager coordinates, records metadata, and aggregates status; it does not automatically roll back all workers when one part fails.
+- `JobRepository` persists metadata and `ExecutionContext`, but atomicity across metadata, target data, message brokers, and APIs depends on the actual transaction managers and resources.
+- **Chunk commit** differs from **StepExecution COMPLETED**, differs from **manager COMPLETED**, and differs from **fully reconciled business data**.
+- When workers run concurrently, you must verify transactions, thread safety, checkpoints, idempotency, and CPU/DB pool limits together.
 
-## 2. Ba ranh giới không được nhầm lẫn
+## 2. Three Boundaries You Must Not Confuse
 
 ```mermaid
 flowchart TB
-    J["JobExecution"] --> M["Manager / PartitionStep\nĐiều phối partition, tổng hợp kết quả"]
-    M --> P["Partitioner\nTên + ExecutionContext"]
+    J["JobExecution"] --> M["Manager / PartitionStep\nCoordinates partitions, aggregates results"]
+    M --> P["Partitioner\nName + ExecutionContext"]
     P --> WA["Worker StepExecution A"]
     P --> WB["Worker StepExecution B"]
     P --> WC["Worker StepExecution C"]
@@ -30,38 +30,38 @@ flowchart TB
     WB --> B1["Chunk B1\nTransaction TB1"]
     WB --> B2["Chunk B2\nTransaction TB2"]
     WC --> C1["Chunk C1\nTransaction TC1"]
-    A1 --> DB["Database đích"]
+    A1 --> DB["Target database"]
     A2 --> DB
     B1 --> DB
     B2 --> DB
     C1 --> DB
 ```
 
-| Phạm vi | Đối tượng quản lý | Ranh giới commit/rollback |
+| Scope | Managing object | Commit/rollback boundary |
 | --- | --- | --- |
-| **Job/manager** | `JobExecution`, `PartitionStep`, `PartitionHandler` | Các transaction metadata/điều phối; **không** là transaction bao tất cả worker |
-| **Worker partition** | Worker `StepExecution`, reader/processor/writer riêng theo thiết kế | Nhiều chunk nối tiếp hoặc theo cấu hình worker; **không mặc định một transaction duy nhất cho cả worker** |
-| **Chunk** | `read → process → write` cùng xử lý checkpoint | Transaction chính cho một nhóm item; commit hoặc rollback **ở chunk đó** |
-| **Hệ thống ngoài** | API, file, broker, datastore khác | Có transaction/ack riêng hoặc không transactional; không tự rollback theo transaction DB của worker |
+| **Job/manager** | `JobExecution`, `PartitionStep`, `PartitionHandler` | Metadata/coordination transactions; **not** a transaction spanning all workers |
+| **Worker partition** | Worker `StepExecution`, separate reader/processor/writer by design | Multiple sequential chunks or per worker configuration; **not a single transaction for the whole worker by default** |
+| **Chunk** | `read → process → write` along with checkpoint handling | Primary transaction for a group of items; commits or rolls back **for that chunk** |
+| **External systems** | APIs, files, brokers, other datastores | Own transaction/ack or non-transactional; does not automatically roll back with the worker's DB transaction |
 
-Cần phân biệt thêm **local partitioning** (các worker trên những thread trong cùng JVM) và **remote partitioning** (worker có thể chạy ở JVM khác). Chúng cùng dựa trên khái niệm `StepExecution`/`ExecutionContext`, nhưng không có cách “truyền nguyên” JDBC transaction từ manager sang remote worker qua network.
+You should also distinguish **local partitioning** (workers on threads within the same JVM) from **remote partitioning** (workers may run in different JVMs). Both rely on the `StepExecution`/`ExecutionContext` model, yet there is no way to “pass through” a JDBC transaction intact from manager to remote worker over the network.
 
-### Ví dụ trạng thái sau lỗi
+### Example State After Failure
 
-Giả sử mỗi partition có 5.000 item, chunk size 500:
+Suppose each partition has 5,000 items with a chunk size of 500:
 
-| Partition | Chunk đã commit | Chunk lỗi | `BatchStatus` của worker |
+| Partition | Committed chunks | Failed chunk | Worker `BatchStatus` |
 | --- | ---: | --- | --- |
-| A | 10/10 | Không có | `COMPLETED` |
-| B | 4/10 | Chunk thứ 5 rollback, không phục hồi được | `FAILED` |
-| C | 10/10 | Không có | `COMPLETED` |
-| Manager | Không trực tiếp commit dữ liệu của các worker | Tổng hợp thấy B thất bại | Thường `FAILED` |
+| A | 10/10 | None | `COMPLETED` |
+| B | 4/10 | 5th chunk rolled back, unrecoverable | `FAILED` |
+| C | 10/10 | None | `COMPLETED` |
+| Manager | Does not directly commit worker data | Aggregation sees B failed | Usually `FAILED` |
 
-Trong ví dụ, B đã commit tối đa 2.000 output ở bốn chunk đầu nếu mỗi input tạo một output và không filter/skip. Lỗi chunk thứ năm **không hoàn tác** bốn chunk trước. Với worker C, dữ liệu đã commit cũng không bị đảo ngược vì B thất bại. Các `writeCount` trong StepExecution là metadata, vẫn phải đối soát database đích để xác minh dữ liệu bền vững.
+In this example, B committed up to 2,000 outputs across the first four chunks assuming one output per input and no filtering/skipping. The fifth chunk's failure **does not undo** the previous four chunks. For worker C, its committed data is likewise not reversed because B failed. `writeCount` values in `StepExecution` are metadata; you still need to reconcile against the target database to verify durable data.
 
-## 3. Transaction của một worker chunk bắt đầu và kết thúc ở đâu?
+## 3. Where Does a Worker Chunk Transaction Start and End?
 
-Khi khai báo:
+When declared as:
 
 ```java
 new StepBuilder("workerStep", jobRepository)
@@ -72,7 +72,7 @@ new StepBuilder("workerStep", jobRepository)
         .build();
 ```
 
-Spring Batch tổ chức vòng lặp xử lý chunk với một transaction manager được truyền vào. Trong chu trình chunk đồng bộ thông thường:
+Spring Batch organizes the chunk processing loop with the supplied transaction manager. In a standard synchronous chunk cycle:
 
 ```mermaid
 sequenceDiagram
@@ -82,39 +82,39 @@ sequenceDiagram
     participant P as ItemProcessor
     participant O as ItemWriter
     participant DB as Database
-    W->>TM: Begin transaction cho chunk #1
-    loop Đọc tới commit interval hoặc EOF
+    W->>TM: Begin transaction for chunk #1
+    loop Read until commit interval or EOF
         W->>R: read()
         R-->>W: item
         W->>P: process(item)
-        P-->>W: output / null để filter
+        P-->>W: output / null to filter
     end
     W->>O: write(Chunk<output>)
-    O->>DB: DML tham gia transaction nếu cấu hình đúng
-    alt Không có lỗi ở commit
-        W->>TM: Update checkpoint/metadata phù hợp; commit
-        TM-->>W: Commit thành công
-    else Lỗi cần rollback
+    O->>DB: DML participates in transaction if configured properly
+    alt No error on commit
+        W->>TM: Update appropriate checkpoint/metadata; commit
+        TM-->>W: Commit succeeded
+    else Error requiring rollback
         W->>TM: Rollback chunk #1
-        TM-->>W: Kết thúc transaction không commit
+        TM-->>W: Transaction ends without commit
     end
-    Note over W,DB: Chunk #2 nếu được xử lý sẽ dùng transaction mới
+    Note over W,DB: Chunk #2, if processed, will use a new transaction
 ```
 
-**Chú ý từng mốc:**
+**Note each milestone:**
 
-1. `process(item)` không tạo transaction riêng cho từng item chỉ vì nó được gọi nhiều lần. Với chunk 200, có thể có 200 lượt `process()` trong một transaction chính.
-2. `ItemWriter.write(...)` trả về không có nghĩa commit đã thành công. Commit có thể gặp lỗi sau khi writer hoàn tất.
-3. Nếu processor trả `null`, item được **filter** và không đưa vào writer; đó không phải lỗi phải rollback.
-4. Writer chỉ tham gia rollback nếu các thao tác ghi được quản lý bởi **đúng transaction/resource**. HTTP, email, file và các thao tác khác ngoài transaction không được tự động hoàn tác.
-5. Sau khi chunk lỗi, framework có thể rollback, retry hoặc skip tùy chính sách và pha lỗi. **Không suy số lần callback từ commit count** khi có phục hồi.
-6. Các chunk trước đã commit sẽ không tự bị rollback chỉ vì worker `StepExecution` cuối cùng `FAILED`.
+1. `process(item)` does not create a separate transaction per item simply because it is called multiple times. With a chunk of 200, there can be 200 `process()` invocations inside one main transaction.
+2. `ItemWriter.write(...)` returning does not mean the commit succeeded. Commit can still fail after the writer finishes.
+3. If the processor returns `null`, the item is **filtered** and omitted from the writer; that is not an error requiring rollback.
+4. The writer participates in rollback only if its writes are managed by **the right transaction/resource**. HTTP, email, files, and other out-of-transaction operations are not undone automatically.
+5. After a chunk fails, the framework may roll back, retry, or skip depending on policy and failure phase. **Do not infer callback invocation counts from commit counts** when recovery is active.
+6. Previously committed chunks are not automatically rolled back simply because the worker `StepExecution` ultimately ends as `FAILED`.
 
-Với reader JDBC cursor, cơ chế kết nối/cursor và việc lưu trạng thái có thể khác writer; không mặc định rằng vị trí đọc trong bộ nhớ được rewind chỉ vì transaction ghi DB rollback. Phải kiểm chứng contract `ItemStream`, `ExecutionContext` và tính ổn định của nguồn dữ liệu.
+With a JDBC cursor reader, connection/cursor mechanics and state persistence can differ from the writer; never assume the in-memory read position rewinds simply because the DB write transaction rolled back. You must verify the `ItemStream` contract, `ExecutionContext`, and data source stability.
 
-## 4. Transaction nằm ở thread đang thực thi chunk
+## 4. The Transaction Lives on the Thread Executing the Chunk
 
-Trong transaction imperative của Spring, `TransactionSynchronizationManager` gắn các tài nguyên transaction với **thread hiện tại**. Khi local partitioning sử dụng `TaskExecutor`, mỗi worker Step chạy trên một worker thread và mở transaction chunk **tại nơi nó thực thi**.
+In Spring imperative transactions, `TransactionSynchronizationManager` binds transactional resources to **the current thread**. When local partitioning uses a `TaskExecutor`, each worker Step runs on a worker thread and opens chunk transactions **where it executes**.
 
 ```mermaid
 sequenceDiagram
@@ -123,44 +123,44 @@ sequenceDiagram
     participant A as Worker thread A
     participant B as Worker thread B
     participant DB as Database
-    M->>E: Giao StepExecution A, B
+    M->>E: Dispatch StepExecution A, B
     E->>A: Execute worker A
     E->>B: Execute worker B
-    A->>DB: Begin TA / ghi chunk A
-    B->>DB: Begin TB / ghi chunk B
+    A->>DB: Begin TA / write chunk A
+    B->>DB: Begin TB / write chunk B
     A->>DB: COMMIT TA
     B->>DB: ROLLBACK TB
-    A-->>M: A đã hoàn tất
-    B-->>M: B lỗi
-    Note over M,DB: Transaction TA không bị rollback do TB thất bại
+    A-->>M: A completed
+    B-->>M: B failed
+    Note over M,DB: Transaction TA is not rolled back due to TB failing
 ```
 
-Một transaction đang mở ở thread manager **không tự chuyển** sang worker chỉ vì manager gọi `executor.execute(...)`. Tương tự, không truyền `Connection`, `EntityManager` hay các tài nguyên bind bằng `TransactionSynchronizationManager` qua thread để “chia sẻ” transaction.
+An open transaction on the manager thread **does not transfer** to a worker simply because the manager calls `executor.execute(...)`. Likewise, do not pass `Connection`, `EntityManager`, or resources bound by `TransactionSynchronizationManager` across threads to “share” a transaction.
 
-### So sánh với multi-threaded step
+### Comparison with Multi-threaded Steps
 
-| Kiến trúc | StepExecution | Chia sẻ reader state | Transaction |
+| Architecture | StepExecution | Reader state sharing | Transactions |
 | --- | --- | --- | --- |
-| Multi-threaded Step | Thường một `StepExecution` có nhiều chunk concurrent | Có thể dùng chung một reader step-scoped giữa các thread | Transaction theo chunk/thread thực thi |
-| Local partitioning | Một worker `StepExecution` cho mỗi partition | Reader `@StepScope` có thể riêng từng worker | Mỗi worker có nhiều transaction chunk độc lập |
-| Parallel steps | Mỗi Step có `StepExecution` riêng | Tùy bean được dùng chung hay không | Mỗi Step/chunk dùng transaction theo cấu hình |
-| Remote partitioning | Worker StepExecution ở môi trường worker | Bean/context của worker JVM | Transaction local của worker, không lan từ manager |
+| Multi-threaded Step | Usually one `StepExecution` with multiple concurrent chunks | A single step-scoped reader may be shared across threads | Per chunk / executing thread |
+| Local partitioning | One worker `StepExecution` per partition | `@StepScope` reader can be separate per worker | Each worker has multiple independent chunk transactions |
+| Parallel steps | Each Step has its own `StepExecution` | Depends on whether beans are shared | Each Step/chunk uses transactions per configuration |
+| Remote partitioning | Worker `StepExecution` in worker environment | Worker JVM beans/context | Worker-local transactions, not propagated from manager |
 
-**`@StepScope` là scope theo StepExecution, không phải theo thread.** Nếu cấu hình một worker Step vừa có partitioning vừa chạy multi-threaded chunk, các thread của cùng worker vẫn có thể chia sẻ reader step-scoped; yêu cầu thread safety và checkpoint trở nên phức tạp hơn.
+**`@StepScope` is scoped per `StepExecution`, not per thread.** If you configure a worker Step with both partitioning and multi-threaded chunks, threads within the same worker can still share the step-scoped reader; thread safety and checkpointing become significantly harder.
 
-## 5. Ví dụ xuyên suốt: mỗi worker đọc một khoảng ID
+## 5. End-to-End Example: Each Worker Reads an ID Range
 
-Ta xây dựng một ví dụ local partitioning Spring Batch 5.x, Java 17+ với PostgreSQL. Một job xử lý đơn hàng đã được chốt theo `batchId`; manager tạo bốn partition với khoảng ID nửa mở, mỗi worker đọc một khoảng và ghi đầu ra.
+Let's build a Spring Batch 5.x, Java 17+ local partitioning example with PostgreSQL. A job processes orders finalized under a `batchId`; the manager creates four partitions with half-open ID ranges, and each worker reads one range and writes outputs.
 
-Các giả định nghiệp vụ:
+Business assumptions:
 
-- Nguồn `staging_orders(batch_id, id, gross_amount)`; cặp `(batch_id, id)` xác định duy nhất item.
-- Dữ liệu của `batchId` không bị thay đổi trong vòng đời một JobInstance và những lần restart của nó.
-- Đích `processed_orders(batch_id, order_id, normalized_amount)` có khóa duy nhất `(batch_id, order_id)`.
-- Mỗi input có một output trừ khi được filter/skip theo một policy được công bố.
-- `partitionCount`, các khoảng khóa và tên partition được chốt và giữ ổn định khi restart.
+- Source `staging_orders(batch_id, id, gross_amount)`; the pair `(batch_id, id)` uniquely identifies an item.
+- Data for `batchId` is immutable throughout a `JobInstance`'s lifecycle and restarts.
+- Target `processed_orders(batch_id, order_id, normalized_amount)` has a unique key `(batch_id, order_id)`.
+- Every input produces one output unless filtered/skipped under a declared policy.
+- `partitionCount`, key ranges, and partition names are locked and kept stable across restarts.
 
-### 5.1. Các kiểu dữ liệu nhỏ, bất biến
+### 5.1. Small, Immutable Data Types
 
 ```java
 import java.math.BigDecimal;
@@ -171,9 +171,9 @@ public record OutputOrder(
         String batchId, long orderId, BigDecimal normalizedAmount) {}
 ```
 
-Trong project Java thực, mỗi `public record` thuộc file tương ứng; ví dụ đặt cạnh nhau để minh họa dữ liệu đi qua pipeline.
+In a real Java project, each `public record` belongs in its own file; here they are placed together to illustrate data flowing through the pipeline.
 
-### 5.2. Partitioner tạo công việc, không mở transaction cho mọi item
+### 5.2. Partitioner Creates Work, Not Per-Item Transactions
 
 ```java
 import java.util.LinkedHashMap;
@@ -221,13 +221,13 @@ public final class RangePartitioner implements Partitioner {
 }
 ```
 
-Mỗi key như `range-000` là định danh logic của partition, còn `startId/endId` mô tả tập input. Ví dụ `new RangePartitioner(1, 10001, 4)` tạo bốn khoảng: `[1,2501)`, `[2501,5001)`, `[5001,7501)`, `[7501,10001)`.
+Each key like `range-000` is the partition's logical identifier, while `startId/endId` describes the input slice. For example, `new RangePartitioner(1, 10001, 4)` creates four ranges: `[1,2501)`, `[2501,5001)`, `[5001,7501)`, `[7501,10001)`.
 
-**`gridSize` trong API là tham số gợi ý từ infrastructure**; Partitioner này cố ý dùng `partitionCount` đã chốt để giữ mapping ổn định khi restart. Trong production, kế hoạch chia dữ liệu cần được xây từ snapshot có kiểm soát, không tự lấy `MAX(id)` mới rồi thay đổi partition plan khi restart cùng JobInstance.
+**`gridSize` in the API is an infrastructure hint**; this Partitioner intentionally uses the locked `partitionCount` to keep the mapping stable on restarts. In production, the split plan should be built from a controlled snapshot rather than re-querying a new `MAX(id)` and altering the partition plan when restarting the same `JobInstance`.
 
-Partitioner không làm thay việc chứng minh hai partition không ghi chồng nhau, không đưa hàng vào sai tenant và không dùng nguồn dữ liệu biến động. Các điều kiện đó thuộc thiết kế dữ liệu và reader/writer.
+A Partitioner does not replace proving that two partitions do not overwrite each other, do not misroute rows across tenants, and do not read from a mutating source. Those guarantees belong to data design and reader/writer design.
 
-### 5.3. Worker reader được late bind từ StepExecutionContext
+### 5.3. Worker Reader Late-Bound from StepExecutionContext
 
 ```java
 import javax.sql.DataSource;
@@ -273,11 +273,11 @@ public JdbcCursorItemReader<InputOrder> partitionReader(
 }
 ```
 
-Giá trị `startId`/`endId` đến từ **worker `StepExecutionContext`**, không phải context của manager hay một biến mutable singleton. `@StepScope` giúp Spring tạo reader instance theo worker StepExecution. Kiểu trả về `JdbcCursorItemReader` cũng thể hiện contract `ItemStream` của reader stateful trong cấu hình Step.
+The `startId`/`endId` values come from **the worker's `StepExecutionContext`**, not the manager's context or a mutable singleton field. `@StepScope` lets Spring create a reader instance per worker `StepExecution`. Returning `JdbcCursorItemReader` also exposes the stateful reader's `ItemStream` contract in Step configuration.
 
-**Giới hạn:** `saveState(true)` không tự bảo đảm mọi tình huống restart. Cần `ORDER BY` xác định, input snapshot bất biến, `ExecutionContext` persist được, và cơ chế transaction/checkpoint đúng với datasource. Một cursor JDBC có lifecycle và connection riêng; không được tự giả định mọi lần `read()` đều nằm cùng transaction vật lý với writer.
+**Limitation:** `saveState(true)` does not automatically safeguard every restart case. You need deterministic `ORDER BY`, an immutable input snapshot, a persistable `ExecutionContext`, and proper transaction/checkpoint handling with the datasource. A JDBC cursor has its own lifecycle and connection; never assume every `read()` executes in the same physical transaction as the writer.
 
-### 5.4. Processor chỉ biến đổi dữ liệu
+### 5.4. Processor Only Transforms Data
 
 ```java
 import java.math.RoundingMode;
@@ -303,13 +303,13 @@ public ItemProcessor<InputOrder, OutputOrder> partitionProcessor(
 }
 ```
 
-Processor này không gọi API, không lưu `lastProcessedId` vào field, không gửi message và không update bảng đích trực tiếp. Khi worker rollback và xử lý lại item, phép biến đổi được thực hiện lại mà không có side effect phát sinh.
+This processor calls no APIs, stores no `lastProcessedId` in a field, sends no messages, and does not update the target table directly. When a worker rolls back and reprocesses items, the transformation repeats without generating side effects.
 
-`@StepScope` trong ví dụ dùng để late bind `batchId`; một processor stateless, không cần truy cập `StepExecutionContext` và dùng dependency thread-safe **không bắt buộc** phải step-scoped. Đừng dùng `@StepScope` như vật thay thế cho thiết kế thread-safe.
+`@StepScope` in the example is used for late-binding `batchId`; a stateless processor that needs no `StepExecutionContext` access and uses thread-safe dependencies **is not required** to be step-scoped. Never use `@StepScope` as a substitute for thread-safe design.
 
-### 5.5. Writer tham gia transaction chunk và chống ghi lặp
+### 5.5. Writer Participates in Chunk Transaction and Prevents Duplicate Writes
 
-Tạo bảng đích và constraint:
+Create the target table and constraint:
 
 ```sql
 CREATE TABLE processed_orders (
@@ -320,7 +320,7 @@ CREATE TABLE processed_orders (
 );
 ```
 
-Writer PostgreSQL:
+PostgreSQL writer:
 
 ```java
 import javax.sql.DataSource;
@@ -352,11 +352,11 @@ public JdbcBatchItemWriter<OutputOrder> partitionWriter(
 }
 ```
 
-Nếu `PlatformTransactionManager` của worker thực sự quản lý datasource mà writer dùng, các lệnh DML của writer tham gia transaction chunk. Khi writer hoặc commit thất bại, cần xét tình trạng transaction và checkpoint, thay vì kết luận chỉ từ số lần `write()`.
+If the worker's `PlatformTransactionManager` actually manages the datasource used by the writer, the writer's DML statements participate in the chunk transaction. When the writer or commit fails, inspect the transaction and checkpoint state rather than drawing conclusions solely from `write()` invocation counts.
 
-**Upsert có điều kiện:** với mô hình “mỗi cặp batch/order có một trạng thái kết quả”, cùng input và cùng thuật toán tạo lại cùng output là idempotent. Nhưng nếu nghiệp vụ cần append lịch sử, tạo nhiều event hoặc tích lũy `balance = balance + delta`, `ON CONFLICT DO UPDATE` không đủ. Phải chọn khóa nghiệp vụ, version/snapshot và cách xử lý lặp phù hợp.
+**Conditional upsert:** under a “one result state per batch/order pair” model, the same input and algorithm regenerating the same output is idempotent. However, if the business logic must append history, emit multiple events, or accumulate `balance = balance + delta`, `ON CONFLICT DO UPDATE` is insufficient. You must choose appropriate business keys, versioning/snapshots, and deduplication handling.
 
-### 5.6. Worker Step: nơi khai báo transaction boundary
+### 5.6. Worker Step: Where the Transaction Boundary Is Declared
 
 ```java
 import org.springframework.batch.core.Step;
@@ -385,11 +385,11 @@ public Step workerStep(
 }
 ```
 
-Ở đây `chunk(200, transactionManager)` đặt **transaction boundary cho chunk trong mỗi worker**, không đặt một transaction cho toàn bộ partition. Một partition xử lý 1.000 item có thể cần khoảng 5 chunk nếu không có filter/skip và điều kiện nguồn như giả định; commit/rollback được xử lý theo từng chunk.
+Here `chunk(200, transactionManager)` sets **the chunk transaction boundary inside each worker**, not a single transaction for the whole partition. A partition processing 1,000 items may take about 5 chunks assuming no filtering/skipping and the assumed source conditions; commit/rollback is handled chunk by chunk.
 
-Với `@StepScope` trên reader/processor, Step có thể được lắp bằng scoped proxy lúc khởi tạo application, còn đối tượng thực được tạo khi worker `StepExecution` đang chạy.
+With `@StepScope` on reader/processor, the Step can be wired using scoped proxies at application startup, while the actual target objects are instantiated when the worker `StepExecution` runs.
 
-### 5.7. Manager Step giao việc qua local TaskExecutor
+### 5.7. Manager Step Dispatches Work via a Local TaskExecutor
 
 ```java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -402,7 +402,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 @Bean
 public RangePartitioner orderPartitioner() {
-    // Chỉ dùng demo; plan production phải được chốt theo JobInstance.
+    // Demo only; production plans must be locked per JobInstance.
     return new RangePartitioner(1L, 10_001L, 4);
 }
 
@@ -415,7 +415,7 @@ public ThreadPoolTaskExecutor partitionExecutor() {
     executor.setThreadNamePrefix("partition-worker-");
     executor.setRejectedExecutionHandler(
             new ThreadPoolExecutor.AbortPolicy());
-    return executor; // Container Spring quản lý lifecycle bean.
+    return executor; // Spring container manages bean lifecycle.
 }
 
 @Bean
@@ -434,13 +434,13 @@ public Step managerStep(
 }
 ```
 
-Đặt các method `@Bean` này trong class `@Configuration` của ứng dụng cùng các bean khác và Job flow thích hợp. Cấu hình giả định sử dụng Spring Batch 5.x; các kiểu `InputOrder`/`OutputOrder`, DataSource, JobRepository và manager giao dịch cần được đăng ký phù hợp.
+Place these `@Bean` methods in an application `@Configuration` class alongside your other beans and an appropriate `Job` flow. The configuration assumes Spring Batch 5.x; `InputOrder`/`OutputOrder` types, `DataSource`, `JobRepository`, and transaction manager must be registered accordingly.
 
-Manager dùng executor để **đồng thời hóa worker Step**, không làm transaction của worker tự gộp thành một giao dịch. `gridSize(4)` chỉ là gợi ý về số phần cho cơ chế partitioning; với custom Partitioner, số partition thực tế phụ thuộc map được trả về. Tổng giới hạn đồng thời do handler/executor, pool DB và resource quyết định.
+The manager uses the executor to **run worker Steps concurrently**, without merging worker transactions into a single transaction. `gridSize(4)` is merely a hint for the number of partitions; with a custom `Partitioner`, the actual partition count depends on the returned map. Total concurrency limits are governed by the handler/executor, DB pool, and system resources.
 
-## 6. Điều gì xảy ra khi một worker thất bại giữa chừng?
+## 6. What Happens When a Worker Fails Mid-Run?
 
-Giả sử partition B có 1.000 item, chunk size 200:
+Suppose partition B has 1,000 items with a chunk size of 200:
 
 ```mermaid
 sequenceDiagram
@@ -448,47 +448,47 @@ sequenceDiagram
     participant B as Worker B
     participant TM as Tx manager B
     participant DB as Database
-    M->>B: Giao worker StepExecution B
+    M->>B: Dispatch worker StepExecution B
     B->>TM: Begin chunk #1
-    B->>DB: Ghi 200 output
+    B->>DB: Write 200 outputs
     B->>TM: COMMIT #1
     B->>TM: Begin chunk #2
-    B->>DB: Ghi 200 output
+    B->>DB: Write 200 outputs
     B->>TM: COMMIT #2
     B->>TM: Begin chunk #3
-    B->>DB: Writer ghi rồi ném exception
+    B->>DB: Writer writes then throws exception
     B->>TM: ROLLBACK #3
-    B-->>M: Worker FAILED (nếu không phục hồi)
-    Note over M,DB: 400 output đã commit không tự rollback
+    B-->>M: Worker FAILED (if unrecovered)
+    Note over M,DB: 400 committed outputs are not rolled back automatically
 ```
 
-Nếu worker B `FAILED` vì chunk #3 không được retry/skip thành công:
+If worker B ends as `FAILED` because chunk #3 cannot be retried or skipped successfully:
 
-- Chuỗi commit #1 và #2 đã bền vững nếu transaction thành công.
-- Thao tác ghi của chunk #3 trong đúng transaction thường bị rollback.
-- Partition A/C/D có thể đã commit độc lập.
-- `StepExecution` của B ghi lỗi và tiến độ đến mức metadata được persist. `ExitStatus` có thể kèm mô tả nguyên nhân.
-- Manager tổng hợp kết quả của các worker; với lỗi không phục hồi, manager thường thất bại. **Không có rollback nguyên tử xuyên mọi partition**.
-- Sau khi sửa nguyên nhân, cơ chế restart của Spring Batch cùng reader checkpoint và writer idempotent phải xử lý phần chưa hoàn tất.
+- Commits #1 and #2 remain durable if their transactions succeeded.
+- Writes from chunk #3 inside that transaction are typically rolled back.
+- Partitions A/C/D may have committed independently.
+- B's `StepExecution` records the error and progress to the extent metadata was persisted. `ExitStatus` may carry cause details.
+- The manager aggregates worker results; on unrecoverable failure, the manager typically fails. **There is no atomic rollback across all partitions.**
+- After fixing the root cause, Spring Batch restart mechanics along with reader checkpoints and an idempotent writer must handle the unfinished portion.
 
-### Ba mốc lỗi có tính chất khác nhau
+### Three Failure Points with Different Characteristics
 
-| Mốc lỗi | Dữ liệu DB của chunk | Trạng thái cần xác minh |
+| Failure point | Chunk DB data | State to verify |
 | --- | --- | --- |
-| Lỗi processor trước writer | Chưa ghi từ writer của chunk; những thay đổi DB khác trong transaction có thể rollback | Filter/skip/retry, state reader |
-| Writer đã chạy một phần rồi ném lỗi | Các DML cùng transaction được rollback, **nếu thực sự tham gia** | Có thao tác ghi ngoài transaction không? |
-| Mất kết nối ở lúc commit | Client có thể không biết DB đã commit hay chưa | Kiểm tra DB thực, checkpoint, khóa idempotency |
+| Processor error before writer | Nothing written by chunk writer; other DB changes in the transaction may roll back | Filter/skip/retry, reader state |
+| Writer partially ran then threw | DML statements in the same transaction roll back, **if truly enlisted** | Are there writes outside the transaction? |
+| Connection lost at commit | Client may not know whether the DB committed | Inspect actual DB, checkpoint, idempotency keys |
 
-**Không nên xóa toàn bộ dữ liệu của worker khi worker `FAILED`** chỉ vì không biết chính xác chunk nào đã commit. Làm vậy có thể xóa kết quả hợp lệ, phá dữ liệu downstream hoặc tạo một cửa sổ lỗi mới. Hãy xác định trạng thái commit và thực hiện một kế hoạch khôi phục/đối soát có kiểm soát.
+**Do not delete all data written by a worker when that worker becomes `FAILED`** simply because you are unsure which chunk committed. Doing so can wipe valid results, corrupt downstream data, or introduce a new failure window. Determine the commit state and execute a controlled recovery/reconciliation plan.
 
-## 7. Retry, skip và rollback của worker không phải một khái niệm
+## 7. Worker Retry, Skip, and Rollback Are Not the Same Concept
 
-Một worker Step có thể dùng tính năng fault tolerance để xử lý exception. Ví dụ chỉ minh họa phần mở rộng của cấu hình worker `StepBuilder` ở trên:
+A worker Step can enable fault tolerance to handle exceptions. The example below illustrates only the extension to the worker `StepBuilder` configuration above:
 
 ```java
 import org.springframework.dao.TransientDataAccessException;
 
-// Nối sau .reader(...).processor(...).writer(...) ở worker Step:
+// Append after .reader(...).processor(...).writer(...) on the worker Step:
 .faultTolerant()
     .retry(TransientDataAccessException.class)
     .retryLimit(3)
@@ -497,36 +497,36 @@ import org.springframework.dao.TransientDataAccessException;
 .build();
 ```
 
-`InvalidInputException` là exception nghiệp vụ do ứng dụng định nghĩa, ví dụ hàng có dữ liệu không hợp lệ. Trong ứng dụng thật, phải phân biệt lỗi transient và lỗi vĩnh viễn; không retry không giới hạn, không skip lỗi làm sai dữ liệu bắt buộc.
+`InvalidInputException` is an application-defined business exception, such as a row with invalid data. In real applications, distinguish transient failures from permanent ones; never retry infinitely, and never skip errors that corrupt mandatory data.
 
-| Khái niệm | Chức năng | Điều cần nhớ |
+| Concept | Purpose | Key reminder |
 | --- | --- | --- |
-| `rollback` | Không commit những thay đổi thuộc transaction hiện hành | Không tự hoàn tác chunk khác hoặc external side effect |
-| `retry` | Thử lại thao tác lỗi trong giới hạn được cấu hình | Có thể gọi processor/writer nhiều lần cho cùng item |
-| `skip` | Bỏ qua item lỗi theo chính sách cho phép | Cần đếm/đối soát item bị bỏ |
-| `filter` | Processor trả `null` để loại item trước writer | Không đồng nghĩa skip hoặc lỗi |
-| `restart` | Khởi chạy tiếp JobInstance theo metadata trước đó | Khác retry nội bộ chunk; phải giữ snapshot/partition mapping |
+| `rollback` | Discards changes within the current transaction | Does not undo other chunks or external side effects |
+| `retry` | Re-attempts a failed operation within configured limits | Can invoke processor/writer multiple times for the same item |
+| `skip` | Skips a faulty item under allowed policy | Must count/reconcile skipped items |
+| `filter` | Processor returns `null` to drop item before writer | Not synonymous with skip or error |
+| `restart` | Resumes a `JobInstance` from prior metadata | Distinct from intra-chunk retry; must preserve snapshot/partition mapping |
 
-Một exception được cấu hình skip **không có nghĩa luôn tránh được rollback** ở mọi pha read/process/write; fault-tolerant chunk có quy tắc và đường phục hồi khác nhau. Khi writer lỗi, framework có thể gọi lại một số callback để xác định item lỗi. Vì thế số lần `process()` thực tế không nhất thiết bằng `readCount`, và số lần `write()` không phải số commit.
+Configuring an exception as skippable **does not mean rollback is always avoided** across all read/process/write phases; fault-tolerant chunks have distinct rules and recovery paths. When the writer fails, the framework may re-invoke callbacks to isolate the failing item. Consequently, actual `process()` calls do not necessarily equal `readCount`, and `write()` calls do not equal commit counts.
 
-Nếu giới hạn retry/skip đã hết, worker Step có thể `FAILED`, còn các worker khác đã commit vẫn không bị tự rollback. **Chính sách retry của worker** cần được thiết kế cùng với retry/timeout của datasource, broker và Job orchestrator để tránh các tầng retry nhân lên thành một lượng lớn request.
+If retry/skip limits are exhausted, the worker Step may become `FAILED`, while other already-committed workers are not rolled back automatically. **Worker retry policies** must be designed alongside datasource, broker, and job orchestrator retries/timeouts so layered retries do not multiply into a request storm.
 
-## 8. Propagation khi processor hoặc writer gọi service khác
+## 8. Propagation When Processor or Writer Calls Another Service
 
-Trong chunk-oriented worker Step, transaction chunk đã được mở trên thread của worker. Khi processor gọi một service có `@Transactional` qua Spring AOP proxy, hành vi phụ thuộc propagation và transaction manager.
+In a chunk-oriented worker Step, the chunk transaction is already active on the worker thread. When a processor calls a `@Transactional` service via a Spring AOP proxy, behavior depends on propagation and the transaction manager.
 
-| Propagation của service | Khi worker đang có transaction chunk | Hệ quả |
+| Service propagation | When worker has an active chunk transaction | Consequence |
 | --- | --- | --- |
-| `REQUIRED` | Tham gia transaction đang có nếu manager/resource phù hợp | Commit/rollback cùng chunk |
-| `SUPPORTS` | Có thể tham gia transaction hiện hữu | Không tạo ranh giới commit riêng |
-| `MANDATORY` | Yêu cầu đang có transaction | Phát hiện cách gọi service ngoài transaction |
-| `REQUIRES_NEW` | Tạm ngưng transaction hiện tại và mở transaction mới | Transaction mới có thể commit dù chunk rollback; tăng nhu cầu connection |
-| `NOT_SUPPORTED` | Chạy ngoài transaction của chunk | Side effect không tự rollback theo chunk |
-| `NESTED` | Dùng savepoint/nested transaction khi manager hỗ trợ | Không mặc định khả dụng trên mọi resource |
+| `REQUIRED` | Joins the existing transaction if manager/resource match | Commits/rolls back with the chunk |
+| `SUPPORTS` | Can join the existing transaction | Does not create a separate commit boundary |
+| `MANDATORY` | Requires an active transaction | Catches calls made outside a transaction |
+| `REQUIRES_NEW` | Suspends the current transaction and opens a new one | New transaction can commit even if chunk rolls back; increases connection demand |
+| `NOT_SUPPORTED` | Runs outside the chunk transaction | Side effects do not roll back with the chunk |
+| `NESTED` | Uses savepoint/nested transaction when supported by manager | Not available by default on all resources |
 
-Đặt `@Transactional(REQUIRED)` trên service không có nghĩa tạo “transaction riêng của processor”. Nếu chunk đã có transaction phù hợp, service thường **tham gia** nó. Ngược lại, một service dùng `REQUIRES_NEW` có thể làm mất tính nguyên tử mong muốn.
+Putting `@Transactional(REQUIRED)` on a service does not mean “creating a separate processor transaction”. If the chunk already has a compatible transaction, the service usually **joins** it. Conversely, a service using `REQUIRES_NEW` can break the desired atomicity.
 
-Ví dụ rủi ro:
+Risky example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -538,16 +538,16 @@ public class AuditService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordSeenOrder(long orderId) {
-        // Ghi audit trong transaction độc lập.
+        // Write audit in an independent transaction.
     }
 }
 ```
 
-Nếu worker xử lý order 42, ghi audit bằng `REQUIRES_NEW` rồi writer lỗi, audit có thể đã commit trong khi kết quả order bị rollback. Retry có thể ghi thêm audit. Nếu nhiều worker cùng giữ outer connection rồi đòi thêm connection cho `REQUIRES_NEW`, còn có nguy cơ cạn connection pool.
+If a worker processes order 42, records the audit using `REQUIRES_NEW`, and then the writer fails, the audit may already be committed while the order result rolls back. Retries may write additional audits. If multiple workers simultaneously hold outer connections and demand extra connections for `REQUIRES_NEW`, connection pool exhaustion becomes a risk.
 
-**Cẩn trọng với proxy:** `@Transactional` thường được áp dụng khi lời gọi đi qua Spring proxy. Method tự gọi qua `this.method()` trong cùng bean có thể bỏ qua interception trong chế độ proxy thông thường. Phải kiểm tra đường gọi thật, không chỉ đọc annotation.
+**Beware of proxies:** `@Transactional` generally applies only when calls go through a Spring proxy. Self-invocation via `this.method()` within the same bean can bypass interception in standard proxy mode. Always verify actual call paths, not just annotations.
 
-### Quan sát transaction của thread worker
+### Inspecting the Worker Thread's Transaction
 
 ```java
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -559,53 +559,53 @@ String name =
         TransactionSynchronizationManager.getCurrentTransactionName();
 ```
 
-Nếu gọi từ `process()` trong worker chunk bình thường, `active` có thể là `true` vì transaction chunk đang hoạt động. Tuy nhiên điều đó **không chứng minh** một HTTP call, broker hoặc datasource thứ hai nằm trong transaction đó. Kiểm thử rollback với DB thật là bằng chứng quan trọng hơn flag.
+When called from `process()` inside a normal worker chunk, `active` may be `true` because the chunk transaction is active. However, that **does not prove** an HTTP call, broker, or second datasource is inside that transaction. Testing rollback against a real DB is stronger proof than checking a flag.
 
-## 9. Worker metadata và dữ liệu đích có luôn commit nguyên tử?
+## 9. Do Worker Metadata and Target Data Always Commit Atomically?
 
-**Không mặc định trong mọi cấu hình.** Spring Batch dùng `JobRepository` để lưu trạng thái `StepExecution` và `ExecutionContext`; worker Step dùng `PlatformTransactionManager` để quản lý transaction chunk. Tính nhất quán phụ thuộc:
+**Not by default in every configuration.** Spring Batch uses `JobRepository` to store `StepExecution` and `ExecutionContext` state; the worker Step uses `PlatformTransactionManager` to manage chunk transactions. Consistency depends on:
 
-1. `JobRepository` dùng datasource nào, với transaction manager nào.
-2. Reader và writer dùng datasource nào và kết nối nào tham gia transaction.
-3. Các thao tác metadata được cập nhật vào thời điểm nào trong vòng đời chunk/Step.
-4. Có transaction đa tài nguyên/JTA được thiết kế đúng hay không.
-5. Có side effect ngoài transaction (file, API, message) hay không.
+1. Which datasource and transaction manager `JobRepository` uses.
+2. Which datasource reader and writer use, and which connections enlist in the transaction.
+3. When metadata operations are updated during the chunk/Step lifecycle.
+4. Whether a multi-resource/JTA transaction is properly designed.
+5. Whether out-of-transaction side effects (files, APIs, messages) exist.
 
-### Trường hợp dùng cùng database và đúng transaction manager
+### Case: Same Database and Matching Transaction Manager
 
-Nếu writer, checkpoint metadata và các thao tác liên quan thực sự cùng tham gia **một transaction local** trên database, khả năng commit/rollback nhất quán sẽ tốt hơn. Tuy vậy vẫn cần phân biệt reader cursor, các transaction metadata ở thời điểm khác và đường lỗi khi process crash. Không suy đoán atomicity chỉ từ việc hai bean đều dùng JDBC.
+If the writer, checkpoint metadata, and related operations actually participate in **one local transaction** on the database, consistent commit/rollback behavior is much better achieved. Still, you must distinguish reader cursors, metadata transactions at different lifecycle points, and failure paths on process crashes. Do not infer atomicity merely because two beans both use JDBC.
 
-### Trường hợp dùng nhiều database hoặc metadata khác hệ
+### Case: Multiple Databases or Separate Metadata Store
 
-Ví dụ:
+For example:
 
-- `JobRepository` lưu ở DB-A.
-- Worker writer ghi ở DB-B.
-- Manager dùng broker giao việc remote.
+- `JobRepository` is stored in DB-A.
+- The worker writer writes to DB-B.
+- The manager uses a broker to dispatch remote work.
 
-Một transaction local ở DB-B không làm DB-A và broker cùng commit nguyên tử. Có thể xảy ra dữ liệu đã ghi ở DB-B nhưng metadata ở DB-A chưa cập nhật, khiến restart gửi lại công việc. **Idempotent writer và reconciliation** là thiết kế phòng vệ cần thiết; nếu nghiệp vụ đòi atomicity across resources, phải xem xét giao dịch phân tán hoặc mô hình nhất quán cuối cùng phù hợp, cùng chi phí vận hành thực tế.
+A local transaction on DB-B cannot make DB-A and the broker commit atomically together. Data may be written to DB-B while metadata in DB-A has not yet updated, causing restarts to re-dispatch work. **Idempotent writers and reconciliation** are essential defensive designs; if business rules require cross-resource atomicity, evaluate distributed transactions or an appropriate eventual-consistency model along with real operational cost.
 
-### Sơ đồ cửa sổ lỗi
+### Failure Window Diagram
 
 ```mermaid
 sequenceDiagram
     participant W as Worker
-    participant D as Database đích
+    participant D as Target database
     participant JR as JobRepository
-    W->>D: Ghi output chunk
-    D-->>W: Commit thành công
-    Note over W,JR: Ví dụ hai resource/transaction độc lập
-    W-xJR: Crash trước khi checkpoint được persist
-    Note over W,D: DB đã có output, metadata có thể chưa ghi nhận
-    W->>JR: Restart đọc trạng thái cũ
-    W->>D: Xử lý lại item có thể đã ghi
+    W->>D: Write chunk output
+    D-->>W: Commit succeeded
+    Note over W,JR: Example: two independent resources/transactions
+    W-xJR: Crash before checkpoint is persisted
+    Note over W,D: DB already has output, metadata may not yet record it
+    W->>JR: Restart reads old state
+    W->>D: Reprocesses items that may already be written
 ```
 
-Sơ đồ mô tả **tình huống có thể xảy ra khi các resource không commit nguyên tử**, không khẳng định Spring Batch luôn persist checkpoint sau DB commit theo một thứ tự cố định. Tùy implementation/config, thứ tự thao tác metadata và commit khác nhau. Trách nhiệm của thiết kế là **chịu được trạng thái không chắc chắn** ở biên lỗi.
+This diagram illustrates **a scenario that can happen when resources do not commit atomically**; it does not claim Spring Batch always persists checkpoints after DB commits in a fixed order. Depending on implementation/configuration, the order of metadata updates and commits varies. Your design's responsibility is to **tolerate uncertainty** across failure boundaries.
 
-## 10. External side effect: rollback DB không thu hồi được email hoặc message
+## 10. External Side Effects: DB Rollback Cannot Recall Emails or Messages
 
-Ví dụ không an toàn trong processor:
+Unsafe example inside a processor:
 
 ```java
 @Override
@@ -615,153 +615,153 @@ public OutputOrder process(InputOrder order) {
 }
 ```
 
-Worker gửi notification cho 200 item, sau đó writer gặp deadlock, transaction DB rollback. Framework có thể retry và gọi lại processor, làm notification bị phát lần thứ hai. Đây không phải lỗi transaction manager: **notification không nằm trong transaction DB của worker**.
+The worker sends notifications for 200 items, then the writer hits a deadlock and the DB transaction rolls back. The framework may retry and call the processor again, sending notifications a second time. This is not a transaction manager bug: **notifications are outside the worker's DB transaction**.
 
-### Thiết kế transactional outbox
+### Transactional Outbox Design
 
-Một mẫu hữu ích khi cần phát event gắn với kết quả DB:
+A useful pattern when events must be emitted alongside DB results:
 
-1. Processor chỉ tạo output và event data thuần, không gửi trực tiếp.
-2. Trong **cùng transaction DB** với bản ghi kết quả, writer lưu record outbox có `eventId`/khóa nghiệp vụ duy nhất.
-3. Sau commit, một publisher riêng đọc outbox chưa gửi, gửi message và ghi nhận trạng thái.
-4. Consumer xử lý lặp theo `eventId` để phòng trường hợp message redelivery.
+1. The processor creates only pure output and event data without sending directly.
+2. Within the **same DB transaction** as the output records, the writer inserts an outbox record with a unique `eventId`/business key.
+3. After commit, a separate publisher reads unsent outbox rows, dispatches messages, and updates their status.
+4. Consumers deduplicate by `eventId` to handle message redelivery.
 
 ```mermaid
 flowchart LR
-    C["Worker chunk transaction"] --> O["Ghi output"]
-    C --> E["Ghi outbox cùng DB transaction"]
-    O --> CO["Commit/rollback cùng nhau"]
+    C["Worker chunk transaction"] --> O["Write output"]
+    C --> E["Write outbox in same DB transaction"]
+    O --> CO["Commit/rollback together"]
     E --> CO
-    CO --> PUB["Publisher đọc outbox đã commit"]
+    CO --> PUB["Publisher reads committed outbox"]
     PUB --> MQ["Broker / API"]
-    MQ --> CON["Consumer idempotent"]
+    MQ --> CON["Idempotent consumer"]
 ```
 
-Outbox làm giảm rủi ro “DB rollback nhưng event đã được gửi”. Nó **không tự đảm bảo exactly-once delivery**: publisher có thể bị crash sau khi broker nhận event nhưng trước khi đánh dấu outbox là đã gửi. Idempotency ở downstream vẫn cần thiết.
+An outbox reduces the risk of “DB rolled back while event was already sent”. It **does not guarantee exactly-once delivery on its own**: the publisher can crash after the broker receives the event but before marking the outbox row as sent. Downstream idempotency remains necessary.
 
-Với các công việc như thu phí, trừ kho hay cập nhật hệ thống ngoài, có thể cần saga, idempotency key hoặc trạng thái bù trừ theo contract nghiệp vụ, chứ không mặc định chỉ một JDBC transaction là đủ.
+For operations such as charging payments, deducting inventory, or updating external systems, you may need sagas, idempotency keys, or compensating states per business contract rather than assuming a single JDBC transaction suffices.
 
-## 11. Restart sau lỗi worker: checkpoint và input phải ổn định
+## 11. Restarting After Worker Failure: Checkpoints and Inputs Must Be Stable
 
-Một worker `StepExecution` không chỉ có `BatchStatus` mà còn có `ExecutionContext`. Reader `ItemStream` có thể dùng context để lưu checkpoint; khi restart, framework có thể quyết định partition nào cần chạy lại hoặc tiếp tục theo trạng thái lưu trước đó.
+A worker `StepExecution` holds not only `BatchStatus` but also `ExecutionContext`. An `ItemStream` reader can use that context to save checkpoints; upon restart, the framework can determine which partitions must re-run or resume from previously persisted state.
 
-**Điều kiện quan trọng:**
+**Critical requirements:**
 
-- **Tên partition cố định**: `range-001` luôn đại diện cùng vùng input của JobInstance. Đừng thay tên/range theo số thread được cấp lúc restart.
-- **Input snapshot không đổi**: đừng lấy lại `MAX(id)` mới rồi phân vùng khác; nếu nguồn đang biến động, phải có cơ chế snapshot/watermark đủ chặt.
-- **Reader restartable**: `ItemStream.open/update/close` và checkpoint vận hành đúng với loại reader, ordering và transaction.
-- **Writer idempotent**: xử lý lại một item/chunk không tạo duplicate hoặc cộng dồn side effect.
-- **Không dùng field của processor làm checkpoint**: `lastSeenId` có thể tiến trước khi chunk được commit.
-- **Không coi worker `FAILED` là 0 output**: worker có thể đã commit nhiều chunk.
-- **Không sửa `JobRepository` trực tiếp bằng SQL** để gán trạng thái `COMPLETED` hoặc bỏ qua partition lỗi.
+- **Fixed partition names**: `range-001` always represents the same input slice for a `JobInstance`. Never alter names/ranges based on thread counts allocated at restart.
+- **Immutable input snapshot**: do not re-query a new `MAX(id)` and split differently; if the source is mutating, use a strict snapshot/watermark mechanism.
+- **Restartable reader**: `ItemStream.open/update/close` and checkpoints must behave properly for your reader type, ordering, and transactions.
+- **Idempotent writer**: reprocessing an item/chunk must not produce duplicates or accumulate duplicate side effects.
+- **Never use a processor field as a checkpoint**: `lastSeenId` can advance before the chunk commits.
+- **Never equate `FAILED` worker with zero output**: the worker may have committed many chunks.
+- **Never edit `JobRepository` directly via SQL** to force `COMPLETED` status or skip a failed partition.
 
-### Khi nào một partition COMPLETED có thể được bỏ qua?
+### When Can a COMPLETED Partition Be Skipped?
 
-Spring Batch có logic restart dựa vào metadata `StepExecution`/JobRepository và các điều kiện của Step. Với partition name và context ổn định, các worker đã hoàn tất thường có thể không cần xử lý lại; các worker chưa hoàn thành có thể được chạy/tiếp tục. Không nên tự suy luận chỉ từ chuỗi `ExitStatus.exitCode` hoặc từ thứ tự thread, bởi trạng thái lifecycle, thông tin restart và implementation splitter/handler đều quan trọng.
+Spring Batch implements restart logic based on `StepExecution`/`JobRepository` metadata and Step settings. With stable partition names and contexts, completed workers typically do not need reprocessing, while incomplete workers can be run/resumed. Do not reason solely from the `ExitStatus.exitCode` string or thread ordering, because lifecycle state, restart settings, and splitter/handler implementations all matter.
 
-### Mất kết nối ở biên commit: kết quả không chắc chắn
+### Connection Loss at the Commit Boundary: Uncertain Outcome
 
-Nếu connection mất đúng lúc commit, phía client đôi khi không biết DB thực sự đã nhận commit hay chưa. Cần:
+If the connection drops right at commit time, the client sometimes cannot tell whether the DB actually committed. You should:
 
-1. Tra cứu DB theo `batchId` và khóa nghiệp vụ.
-2. Đối chiếu metadata worker `StepExecution` và checkpoint.
-3. Kiểm tra event/API đã phát nếu có.
-4. Đánh giá writer idempotency trước khi restart.
-5. Restart qua cơ chế Spring Batch sau khi giải quyết nguyên nhân, rồi đối soát lần nữa.
+1. Query the DB by `batchId` and business keys.
+2. Cross-check worker `StepExecution` metadata and checkpoints.
+3. Inspect emitted events/APIs if applicable.
+4. Verify writer idempotency before restarting.
+5. Restart via supported Spring Batch mechanisms once the root cause is resolved, then reconcile again.
 
-Không lặp Job vô hạn chỉ vì exception được đánh dấu transient; khi backend đang quá tải, retry quá dày có thể làm lỗi lan rộng.
+Do not loop Jobs infinitely just because an exception is marked transient; when a backend is overloaded, aggressive retries can amplify failures.
 
-## 12. Local partitioning và remote partitioning có những biên bổ sung gì?
+## 12. What Extra Boundaries Do Local and Remote Partitioning Introduce?
 
-| Khía cạnh | Local partitioning | Remote partitioning |
+| Aspect | Local partitioning | Remote partitioning |
 | --- | --- | --- |
-| Nơi chạy worker | Thread trong cùng JVM | Một hoặc nhiều JVM/host khác nhau |
-| Ranh giới transaction | Transaction chunk local ở worker thread | Transaction chunk local ở JVM worker |
-| `ExecutionContext` | Manager/splitter gán vào worker StepExecution | Phải phân phối/khôi phục metadata worker theo cơ chế remote |
-| JobRepository | Thường dùng repository chung của ứng dụng | Cần thiết kế quyền truy cập/trạng thái worker theo kiến trúc phân tán |
-| Giao việc | `TaskExecutor`/`PartitionHandler` | Middleware/message/remote handler |
-| Lỗi điều phối | Executor rejection, worker exception | Thêm network timeout, message loss/redelivery, worker offline |
-| Độ tin cậy | Transaction + checkpoint + idempotency | Tất cả yêu cầu local, **thêm** ack/retry, deduplication và trạng thái không chắc chắn |
-| Giám sát | Thread pool, StepExecution, DB | Thêm queue depth, consumer lag, heartbeat, request correlation |
+| Where workers run | Threads within the same JVM | One or more separate JVMs/hosts |
+| Transaction boundary | Local chunk transactions on worker thread | Local chunk transactions on worker JVM |
+| `ExecutionContext` | Manager/splitter assigns to worker `StepExecution` | Must distribute/restore worker metadata via remote mechanism |
+| JobRepository | Usually shared application repository | Requires distributed design for worker access/state updates |
+| Dispatching work | `TaskExecutor`/`PartitionHandler` | Middleware/messaging/remote handler |
+| Coordination errors | Executor rejection, worker exceptions | Plus network timeouts, message loss/redelivery, offline workers |
+| Reliability | Transactions + checkpoints + idempotency | All local requirements, **plus** ack/retry, deduplication, and uncertain states |
+| Observability | Thread pool, `StepExecution`, DB | Plus queue depth, consumer lag, heartbeats, request correlation |
 
-**Remote worker không thể “kế thừa” transaction local của manager** qua message. Nếu worker đã commit output rồi process mất kết nối trước khi phản hồi, manager có thể chưa chắc đã nhận được kết quả. Khi công việc được giao lại, writer phải chịu được việc chạy lặp.
+**A remote worker cannot “inherit” the manager's local transaction** over a message. If a worker commits output and then its process loses connectivity before replying, the manager may remain uncertain whether the result arrived. When work is re-dispatched, the writer must tolerate repeated execution.
 
-### Đừng nhầm remote partitioning với remote chunking
+### Do Not Confuse Remote Partitioning with Remote Chunking
 
-Trong **remote partitioning**, manager tạo partition và worker thực thi **toàn worker Step** (gồm reader/process/write và nhiều chunk). Trong **remote chunking**, manager thường đọc/chia chunk và gửi dữ liệu tới worker để xử lý/ghi; ranh giới transaction và chủ sở hữu reader khác. Một công thức rollback/ack cho mô hình này không được áp nguyên xi cho mô hình kia.
+In **remote partitioning**, the manager creates partitions and workers execute **the entire worker Step** (including read/process/write and multiple chunks). In **remote chunking**, the manager typically reads/splits chunks and sends item payloads to workers for processing/writing; transaction boundaries and reader ownership differ. A rollback/ack recipe from one model cannot be copied blindly to the other.
 
-## 13. Thread safety và transaction isolation khi nhiều worker cùng ghi
+## 13. Thread Safety and Transaction Isolation When Multiple Workers Write Concurrently
 
-Một `PartitionStep` thường chạy nhiều worker song song. Mỗi worker có transaction riêng không có nghĩa database ngăn mọi race nghiệp vụ.
+A `PartitionStep` typically runs multiple workers in parallel. Having separate transactions per worker does not mean the database prevents all business race conditions.
 
-| Rủi ro | Dấu hiệu | Phòng vệ |
+| Risk | Symptoms | Mitigation |
 | --- | --- | --- |
-| Hai partition đọc chồng vùng | Trùng khóa, upsert conflict, tổng lệch | Chứng minh tập input rời nhau, tên/range ổn định |
-| Hai worker cập nhật chung account/aggregate | Lost update, lock wait, deadlock | Phân vùng theo khóa tranh chấp, lock/version, cập nhật có điều kiện |
-| Writer singleton giữ batch/tenant mutable | Ghi nhầm partition | Ưu tiên writer stateless, config bất biến, dependency thread-safe |
-| Processor dùng cache mutable không khóa | Kết quả phụ thuộc thứ tự thread | Stateless/immutable, cache đồng thời đúng contract |
-| `@StepScope` bị hiểu là thread scope | Race trong worker dùng multi-threaded chunk | Kiểm tra StepExecution vs thread, không chia sẻ reader stateful tùy tiện |
-| Nhiều worker giữ transaction dài | Pool cạn, chờ lock lâu, timeout | Chunk size hợp lý, index, pool/concurrency có giới hạn |
-| Retry đồng loạt khi DB quá tải | Lỗi dây chuyền, tăng rollback | Backoff, jitter, giới hạn đồng thời, phân loại exception |
+| Two partitions read overlapping ranges | Duplicate keys, upsert conflicts, skewed totals | Prove disjoint inputs, keep names/ranges stable |
+| Two workers update the same account/aggregate | Lost updates, lock waits, deadlocks | Partition by contended key, lock/version, conditional updates |
+| Singleton writer holds mutable batch/tenant state | Writing to wrong partition | Prefer stateless writers, immutable config, thread-safe dependencies |
+| Processor uses unsynchronized mutable cache | Output depends on thread scheduling | Stateless/immutable, properly contracted concurrent cache |
+| `@StepScope` mistaken for thread scope | Races inside worker using multi-threaded chunks | Check `StepExecution` vs thread, never share stateful readers carelessly |
+| Many workers hold long transactions | Pool exhaustion, long lock waits, timeouts | Reasonable chunk size, indexes, bounded pool/concurrency |
+| Simultaneous retries when DB is overloaded | Cascading failures, rising rollbacks | Backoff, jitter, concurrency caps, exception classification |
 
-**Transaction isolation** (ví dụ `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE`) giải quyết một số hiện tượng nhìn thấy dữ liệu và tranh chấp tùy DB. Nhưng tăng isolation không thay việc chia đúng tập dữ liệu, unique key, idempotency và thiết kế thuật toán. Đổi isolation hoặc timeout phải dựa trên yêu cầu nhất quán và kiểm thử dưới tải thực.
+**Transaction isolation** (such as `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE`) addresses certain visibility phenomena and contention depending on the DB. Yet raising isolation cannot replace proper dataset partitioning, unique keys, idempotency, and algorithm design. Changing isolation or timeouts must be driven by consistency requirements and tested under realistic load.
 
-### Một worker Step có nên bật thêm multi-threaded chunk?
+### Should a Worker Step Also Enable Multi-threaded Chunks?
 
-Có thể, nhưng đây là **hai lớp concurrency**: nhiều partition chạy đồng thời, mỗi partition lại có nhiều chunk concurrent. Reader step-scoped vẫn có **một instance cho StepExecution của worker đó**, nên có thể bị chia sẻ giữa các chunk thread. Checkpoint theo thứ tự đọc và thứ tự commit khác nhau có thể khó restart đúng.
+It is possible, but that introduces **two layers of concurrency**: multiple partitions running concurrently, each running multiple chunks concurrently. A step-scoped reader still has **one instance per worker `StepExecution`**, so it can be shared across chunk threads. Differing read and commit orders can make checkpoints hard to restart cleanly.
 
-Nếu yêu cầu phục hồi mạnh và nguồn stateful, ưu tiên nhiều partition độc lập với reader riêng, mỗi worker xử lý chunk tuần tự; chỉ thêm multi-threading bên trong worker sau khi chứng minh thread safety và restartability.
+If strong recoverability is required and sources are stateful, prefer multiple independent partitions with separate readers where each worker processes chunks sequentially; only add multi-threading inside a worker after proving thread safety and restartability.
 
-## 14. Đo nút thắt khi tăng số partition worker
+## 14. Measuring Bottlenecks When Scaling Partition Workers
 
-Giả sử mỗi worker có một transaction DB đang hoạt động, dùng một connection cho writer. Tăng từ 4 lên 16 worker không bảo đảm throughput tăng bốn lần, bởi database và hạ tầng có giới hạn.
+Suppose each worker has one active DB transaction using one connection for its writer. Increasing from 4 to 16 workers does not guarantee fourfold throughput, because the database and infrastructure have limits.
 
-| Nhóm metric | Quan sát cụ thể | Giải thích |
+| Metric group | Specific observations | Interpretation |
 | --- | --- | --- |
-| Worker | Số partition đang chạy, duration theo partition | Detect skew, worker chậm |
-| Chunk/transaction | Commit latency p95/p99, rollback count | Transaction có kéo dài/lỗi không |
-| StepExecution | `readCount`, `writeCount`, `filterCount`, `skipCount` | Tiến độ từng partition |
-| Connection pool | Active, idle, pending/wait duration | Quá nhiều worker so với số connection |
-| Database | Lock wait, deadlock, I/O throughput, WAL/redo | Bottleneck ghi và transaction |
-| Reader | Thời gian mở cursor, SQL latency, read throughput | Query range thiếu index/snapshot chậm |
-| Writer | Write batch latency, upsert conflict | Tranh chấp output và khóa |
+| Worker | Active partitions, duration per partition | Detect skew, slow workers |
+| Chunk/transaction | Commit latency p95/p99, rollback count | Are transactions dragging or failing? |
+| StepExecution | `readCount`, `writeCount`, `filterCount`, `skipCount` | Progress per partition |
+| Connection pool | Active, idle, pending/wait duration | Too many workers relative to connections |
+| Database | Lock waits, deadlocks, I/O throughput, WAL/redo | Write and transaction bottlenecks |
+| Reader | Cursor open time, SQL latency, read throughput | Missing range indexes or slow snapshots |
+| Writer | Write batch latency, upsert conflicts | Output contention and locking |
 | Executor | Active threads, queue size/wait, rejected tasks | Scheduling/overload |
-| End-to-end | Wall-clock, item/s sau commit, checksum/đối soát | Hiệu suất **và** dữ liệu đúng |
+| End-to-end | Wall-clock time, post-commit items/s, checksums/reconciliation | Throughput **and** correct data |
 
-Ví dụ lý tưởng: 8 worker, mỗi worker hoàn thành một chunk 200 item mỗi giây → năng lực tính toán gần 1.600 item/s. Nhưng nếu DB chỉ commit ổn định 900 item/s, số connection và lock wait sẽ tăng; throughput cuối không đạt 1.600. Tuning hợp lý là chọn concurrency theo bottleneck, không chỉ theo số CPU.
+Ideal example: 8 workers, each finishing one 200-item chunk per second → theoretical capacity near 1,600 items/s. However, if the DB can sustain commits at only 900 items/s, connection waits and lock waits will climb; net throughput will not reach 1,600. Sensible tuning selects concurrency around the bottleneck rather than solely by CPU count.
 
-### Chunk size và transaction duration
+### Chunk Size and Transaction Duration
 
-- Chunk nhỏ: commit nhiều hơn, overhead tương đối cao hơn, thường giảm phạm vi rollback và thời gian giữ lock.
-- Chunk lớn: có thể tối ưu JDBC batch, nhưng sử dụng RAM/connection lâu hơn và khi lỗi có nhiều item cần xử lý lại.
-- Nhiều worker với chunk lớn có thể làm DB giữ lock lâu, tăng deadlock hoặc timeout.
-- Cần đo cùng snapshot dữ liệu, giữ logic processor/writer và so sánh cả wall-clock lẫn correctness.
+- Small chunks: more commits, relatively higher overhead, typically smaller rollback scope and shorter lock retention.
+- Large chunks: can optimize JDBC batching, but hold RAM/connections longer and require reprocessing more items on failure.
+- Many workers with large chunks can make the DB hold locks longer, increasing deadlocks or timeouts.
+- Measure using the same data snapshot, keeping processor/writer logic fixed, and compare both wall-clock time and correctness.
 
-Không dựa vào tổng thời gian callback của các thread để ước lượng wall-clock. Các worker chạy song song nên tổng thời gian processor có thể lớn hơn thời gian Job thực tế.
+Do not estimate wall-clock time by summing callback durations across threads. Workers run concurrently, so cumulative processor time can exceed actual Job wall-clock time.
 
-## 15. Fault injection: chứng minh rollback thật thay vì chỉ kiểm tra log
+## 15. Fault Injection: Proving Real Rollback Instead of Only Checking Logs
 
-Một bộ test cần chạy trên database thực hoặc môi trường đại diện, vì việc `TransactionSynchronizationManager.isActualTransactionActive()` trả `true` **không chứng minh** mọi resource cùng transaction.
+A test suite should run against a real database or representative environment, because `TransactionSynchronizationManager.isActualTransactionActive()` returning `true` **does not prove** all resources share the transaction.
 
-| Kịch bản | Cách tạo lỗi | Điều bắt buộc phải kiểm tra |
+| Scenario | How to inject fault | Mandatory checks |
 | --- | --- | --- |
-| Processor ném exception | Item có dữ liệu không hợp lệ | Rollback/skip đúng policy; worker status hợp lý |
-| Writer fail giữa batch DML | Ném lỗi sau vài câu SQL trong cùng transaction | Không còn dữ liệu ghi một phần từ chunk đã rollback |
-| Lỗi transient được retry | Giả lập deadlock/timeout có kiểm soát | Không mất/trùng item; số retry hữu hạn |
-| Commit không chắc chắn | Ngắt kết nối ở gần commit | Truy vấn DB thực, checkpoint và idempotency |
-| Worker B fail, A/C thành công | Cho ba worker chạy đồng thời | A/C vẫn giữ output đã commit; manager không báo success giả |
-| Crash giữa các chunk | Kill JVM worker sau một số commit | Restart xử lý đúng phần còn lại |
-| Metadata và đích khác resource | Gây lỗi ở thời điểm commit khác nhau | Phát hiện cần xử lý lại item đã ghi; writer idempotent |
-| Processor gửi API rồi writer lỗi | Side effect trước rollback | Phát hiện duplicate; đánh giá outbox/idempotency |
-| Hai partition ghi chồng cùng khóa | Đưa range overlap có chủ đích | Test fail/đối soát; không chỉ nhìn duplicate row |
-| Thay đổi nguồn giữa restart | Chèn/xóa item trong input | Phát hiện vi phạm snapshot thay vì chạy mù |
-| Worker remote commit rồi mất ack | Bỏ response/giả lập redelivery | Worker chịu được xử lý lại, không nhân đôi kết quả |
+| Processor throws exception | Item with invalid data | Rollback/skip matches policy; reasonable worker status |
+| Writer fails mid-DML batch | Throw error after several SQL statements in the same transaction | No partial writes remain from the rolled-back chunk |
+| Transient error is retried | Simulate deadlock/timeout under control | No missing/duplicate items; bounded retries |
+| Uncertain commit | Drop connection right near commit | Query actual DB, checkpoints, and idempotency |
+| Worker B fails, A/C succeed | Run three workers concurrently | A/C keep committed outputs; manager does not report false success |
+| Crash between chunks | Kill worker JVM after several commits | Restart handles remaining portion accurately |
+| Metadata and target on separate resources | Trigger failure at different commit points | Detect need to reprocess already-written items; idempotent writer |
+| Processor calls API then writer fails | Side effect before rollback | Detect duplicates; evaluate outbox/idempotency |
+| Two partitions write overlapping keys | Introduce deliberate range overlap | Test fails/reconciles; look beyond duplicate rows |
+| Source mutates between restarts | Insert/delete items in input | Detect snapshot violation rather than running blindly |
+| Remote worker commits then loses ack | Drop response/simulate redelivery | Worker tolerates reprocessing without doubling results |
 
-### Đối soát SQL minh họa
+### Illustrative SQL Reconciliation
 
 ```sql
--- Tìm bản ghi nguồn không có kết quả trong cùng batch.
--- Chỉ dùng trực tiếp nếu mọi input phải sinh một output.
+-- Find source records without a corresponding output in the same batch.
+-- Use directly only when every input must produce one output.
 SELECT s.id
 FROM staging_orders s
 LEFT JOIN processed_orders o
@@ -770,7 +770,7 @@ LEFT JOIN processed_orders o
 WHERE s.batch_id = :batchId
   AND o.order_id IS NULL;
 
--- Tìm kết quả không thuộc snapshot nguồn.
+-- Find outputs that do not belong to the source snapshot.
 SELECT o.order_id
 FROM processed_orders o
 LEFT JOIN staging_orders s
@@ -779,85 +779,85 @@ LEFT JOIN staging_orders s
 WHERE o.batch_id = :batchId
   AND s.id IS NULL;
 
--- Đối chiếu tổng số và tổng giá trị.
+-- Reconcile total count and total value.
 SELECT COUNT(*) AS total_output,
        SUM(normalized_amount) AS total_amount
 FROM processed_orders
 WHERE batch_id = :batchId;
 ```
 
-Nếu có filter/skip/aggregate, cần điều chỉnh phép đối soát theo hợp đồng nghiệp vụ. Unique key giúp chống trùng hàng nhưng **không chứng minh giá trị đúng**: một upsert có thể ghi đè sai `normalized_amount`. Nên so checksum hoặc giá trị từng khóa với baseline độc lập khi cần độ tin cậy cao.
+If filtering, skipping, or aggregation is used, adjust reconciliation queries to match the business contract. A unique key prevents duplicate rows but **does not prove correct values**: an upsert could overwrite with a wrong `normalized_amount`. Compare checksums or per-key values against an independent baseline when high confidence is required.
 
-### Kiểm thử transaction của worker bằng service
+### Testing Worker Transactions with a Service
 
-Nếu một processor gọi service `@Transactional(REQUIRED)`, integration test có thể:
+If a processor calls a `@Transactional(REQUIRED)` service, an integration test can:
 
-1. Chạy worker Step với một range nhỏ, cho service ghi một row vào cùng DB.
-2. Cho writer ném lỗi để chunk rollback.
-3. Truy vấn DB sau rollback để xác nhận cả row service lẫn row writer không được commit.
-4. Lặp với service `REQUIRES_NEW` chỉ trong test để thấy row inner **có thể tồn tại** sau rollback outer, từ đó xác định rủi ro.
-5. Không áp dụng mẫu `REQUIRES_NEW` trong production nếu nghiệp vụ yêu cầu commit nguyên tử.
+1. Run the worker Step over a small range, having the service insert a row into the same DB.
+2. Have the writer throw an error so the chunk rolls back.
+3. Query the DB after rollback to confirm neither the service row nor the writer row was committed.
+4. Repeat with a `REQUIRES_NEW` service in tests only to observe that the inner row **can survive** outer rollback, demonstrating the risk.
+5. Do not use the `REQUIRES_NEW` pattern in production if the business requires atomic commits.
 
-## 16. Những hiểu lầm phổ biến
+## 16. Common Misconceptions
 
-| Hiểu lầm | Thực tế | Cách thiết kế |
+| Misconception | Reality | Design approach |
 | --- | --- | --- |
-| “Một worker Step là một transaction duy nhất” | Worker chunk-oriented thường có **nhiều transaction chunk** | Thiết kế checkpoint/commit theo chunk |
-| “Manager rollback được mọi partition” | Manager chỉ điều phối/tổng hợp, không có transaction toàn cục mặc định | Reader/writer idempotent, restart theo partition |
-| “Worker FAILED nghĩa là chưa ghi dữ liệu” | Nhiều chunk trước có thể đã commit | Đối soát DB và metadata |
-| “Writer trả về nghĩa là DB đã commit” | Commit có thể xảy ra sau writer và vẫn lỗi | Chịu được tình huống commit không chắc chắn |
-| “`@StepScope` tạo bean theo thread” | Scope theo StepExecution | Audit bean dùng chung khi bật multi-threaded chunk |
-| “`@Transactional` bảo vệ cả broker/API” | Local transaction chỉ bảo vệ resource tham gia | Outbox/ack/idempotency |
-| “Retry tự loại bỏ duplicate” | Retry có thể chạy lại cùng item/chunk | Unique key, xử lý lặp an toàn |
-| “Reader đã thấy ID X là đã commit X” | Reader có thể tiến trước khi transaction rollback | Dùng ItemStream/ExecutionContext/checkpoint đúng |
-| “Hai DB có cùng transactionManager bean là atomic” | Cần chứng minh resource thực và cơ chế distributed tx | Xác định topology transaction, test lỗi |
-| “Tăng worker luôn làm Job nhanh hơn” | DB pool/lock/I/O có thể nghẽn | Benchmark concurrency, chunk size và queue |
+| “A worker Step is one single transaction” | Chunk-oriented workers usually run **multiple chunk transactions** | Design checkpoints/commits per chunk |
+| “The manager can roll back all partitions” | The manager only coordinates/aggregates; no global transaction by default | Idempotent reader/writer, partition-level restarts |
+| “`FAILED` worker means no data was written” | Earlier chunks may already have committed | Reconcile DB and metadata |
+| “Writer returned means DB committed” | Commit occurs after writer and can still fail | Handle uncertain commit outcomes |
+| “`@StepScope` creates beans per thread” | Scoped per `StepExecution` | Audit shared beans when multi-threaded chunks are enabled |
+| “`@Transactional` also protects brokers/APIs” | Local transactions protect only participating resources | Outbox/ack/idempotency |
+| “Retry automatically eliminates duplicates” | Retry can re-run the same item/chunk | Unique keys, safe repeated processing |
+| “Reader saw ID X means X was committed” | Reader can advance before transaction rolls back | Proper `ItemStream`/`ExecutionContext`/checkpoints |
+| “Two DBs sharing a transactionManager bean are atomic” | Must prove actual resources and distributed tx mechanics | Map transaction topology, test failures |
+| “Adding workers always speeds up the Job” | DB pool/locks/I/O can saturate | Benchmark concurrency, chunk size, and queues |
 
-## 17. Checklist production: transaction của partition worker
+## 17. Production Checklist: Partition Worker Transactions
 
-- [ ] Mỗi partition có tên và `ExecutionContext` ổn định, phạm vi input không chồng lấn.
-- [ ] Đã xác định rõ manager Step, worker `StepExecution` và transaction chunk là các phạm vi khác nhau.
-- [ ] Worker Step dùng đúng `PlatformTransactionManager` cho resource cần ghi.
-- [ ] Đã kiểm tra reader/processor/writer và JobRepository dùng datasource/transaction manager nào.
-- [ ] Không dựa vào việc truyền transaction của manager qua `TaskExecutor` hoặc broker.
-- [ ] Reader `@StepScope` nhận đúng range/bucket/tenant; `ItemStream`/checkpoint có thể restart.
-- [ ] Processor ưu tiên stateless, không có side effect không idempotent.
-- [ ] Writer có unique key hoặc thiết kế chống ghi lặp phù hợp nghiệp vụ.
-- [ ] Không dùng `REQUIRES_NEW` tùy tiện bên trong processor/writer, đặc biệt khi DB pool nhỏ.
-- [ ] Retry/skip/fail được phân loại theo exception, có giới hạn và observability.
-- [ ] Đã kiểm thử lỗi read/process/write/commit và crash trước/sau commit.
-- [ ] `JobRepository` và DB đích được đánh giá về tính nguyên tử; có reconciliation khi khác resource.
-- [ ] Khi dùng remote partitioning, đã xử lý timeout, redelivery, ack và trạng thái không chắc chắn.
-- [ ] Các worker không chia sẻ mutable state hoặc connection không thread-safe.
-- [ ] Đã đo chunk duration, commit/rollback, DB lock, pool pending, queue wait và throughput thực.
-- [ ] Đã thử restart khi một worker thất bại nhưng worker khác đã hoàn tất.
-- [ ] Có runbook xác minh trạng thái commit và đối soát dữ liệu trước khi publish downstream.
+- [ ] Every partition has a stable name and `ExecutionContext`, with non-overlapping input ranges.
+- [ ] Manager Step, worker `StepExecution`, and chunk transactions are clearly distinguished as separate scopes.
+- [ ] Worker Step uses the right `PlatformTransactionManager` for the target resource being written.
+- [ ] Verified which datasource/transaction manager reader, processor, writer, and `JobRepository` use.
+- [ ] Do not rely on manager transactions propagating through `TaskExecutor` or a broker.
+- [ ] `@StepScope` reader receives exact range/bucket/tenant; `ItemStream`/checkpoint is restartable.
+- [ ] Processor is preferably stateless, with no non-idempotent side effects.
+- [ ] Writer has unique keys or business-appropriate duplicate write protection.
+- [ ] Avoid arbitrary `REQUIRES_NEW` inside processor/writer, especially with small DB pools.
+- [ ] Retry/skip/fail are classified by exception, bounded, and observable.
+- [ ] Tested errors across read/process/write/commit and crashes before/after commit.
+- [ ] `JobRepository` and target DB evaluated for atomicity; reconciliation exists when resources differ.
+- [ ] When using remote partitioning, timeouts, redeliveries, acks, and uncertain states are handled.
+- [ ] Workers do not share mutable state or non-thread-safe connections.
+- [ ] Measured chunk duration, commits/rollbacks, DB locks, pool pending waits, queue wait, and real throughput.
+- [ ] Tested restarts when one worker fails while other workers have already completed.
+- [ ] Runbooks exist to verify commit status and reconcile data before downstream publishing.
 
-## 18. Runbook khi một partition worker FAILED
+## 18. Runbook When a Partition Worker Fails (`FAILED`)
 
-1. **Khoanh vùng JobInstance/JobExecution**: xác định `batchId`, snapshot, worker name và thời gian lỗi.
-2. **Thu thập metadata worker**: `BatchStatus`, `ExitStatus`, `readCount`, `writeCount`, `commitCount`, `rollbackCount`, `skipCount`, trạng thái manager.
-3. **Xác định ranh giới lỗi**: lỗi trước writer, trong writer, ở commit, trong JobRepository hay khi gửi phản hồi remote.
-4. **Đối soát DB** theo khóa nghiệp vụ và phạm vi partition: kết quả đã commit, khóa thiếu/thừa, checksum/giá trị bất thường.
-5. **Kiểm tra side effect ngoài transaction**: outbox, broker, email, API và các ack bị mất.
-6. **Xác minh điều kiện restart**: tên/range partition không đổi, nguồn snapshot đúng, reader checkpoint và writer idempotent.
-7. **Khắc phục nguyên nhân**: sửa SQL/lock, cấu hình DB pool, dữ liệu lỗi hoặc retry policy, không tự gán JobRepository `COMPLETED`.
-8. **Restart qua cơ chế Spring Batch được hỗ trợ** khi an toàn; theo dõi worker chạy lại.
-9. **Đối soát lần cuối** và chỉ cho bước publish chạy khi mọi phần dữ liệu bắt buộc đạt điều kiện nghiệp vụ.
+1. **Isolate `JobInstance`/`JobExecution`**: identify `batchId`, snapshot, worker name, and failure timestamp.
+2. **Collect worker metadata**: `BatchStatus`, `ExitStatus`, `readCount`, `writeCount`, `commitCount`, `rollbackCount`, `skipCount`, and manager status.
+3. **Locate the failure boundary**: failure before writer, inside writer, at commit, inside `JobRepository`, or when sending a remote reply.
+4. **Reconcile the DB** by business key and partition range: committed results, missing/extra keys, anomalous checksums/values.
+5. **Check out-of-transaction side effects**: outbox, broker, email, APIs, and lost acks.
+6. **Verify restart preconditions**: unchanged partition names/ranges, valid input snapshot, reader checkpoints, and idempotent writer.
+7. **Fix the root cause**: resolve SQL/locking issues, DB pool sizing, bad data, or retry policy—never manually force `JobRepository` to `COMPLETED`.
+8. **Restart via supported Spring Batch mechanisms** once safe; monitor restarting workers.
+9. **Perform final reconciliation** and allow downstream publishing only after all required data satisfies business conditions.
 
-## 19. Câu hỏi thực hành và tự đánh giá
+## 19. Practice and Self-Assessment Questions
 
-1. Manager tạo 8 partition nhưng worker B thất bại sau bốn chunk thành công. Transaction nào được rollback, những dữ liệu nào có thể còn lại?
-2. Vì sao `@Transactional(REQUIRED)` bên trong processor có thể tham gia transaction chunk mà không tạo transaction riêng cho mỗi item?
-3. Nếu service `REQUIRES_NEW` commit rồi writer của chunk rollback, trạng thái hai bảng có thể như thế nào?
-4. Một worker remote commit DB nhưng broker mất ack. Transaction local của worker có ngăn message được xử lý lại không?
-5. Khi reader cursor đọc đến ID 800 nhưng chunk chứa ID 700–800 rollback, vì sao field `lastSeenId=800` không thể làm checkpoint?
-6. Tại sao `@StepScope` phù hợp với reader riêng từng partition nhưng không tự làm reader thread-safe trong worker có multi-threaded chunk?
-7. Nếu `JobRepository` ở DB-A và output ở DB-B, bạn sẽ thiết kế kiểm tra/khôi phục thế nào khi process crash ở biên commit?
-8. Một unique constraint ngăn duplicate row. Điều đó đã chứng minh mọi `normalized_amount` đúng chưa?
-9. Khi tăng số worker từ 4 lên 16, `rollbackCount` và lock wait tăng còn throughput giảm. Nên đo và điều chỉnh những tài nguyên nào?
-10. Hãy viết test fault injection trong đó A/C commit, B fail; sau restart, xác minh tập khóa và checksum toàn batch đúng như baseline tuần tự.
+1. The manager creates 8 partitions, and worker B fails after four successful chunks. Which transaction rolls back, and what data may remain?
+2. Why can `@Transactional(REQUIRED)` inside a processor join the chunk transaction without creating a separate transaction per item?
+3. If a `REQUIRES_NEW` service commits and then the chunk writer rolls back, what state might the two tables be in?
+4. A remote worker commits to the DB, then the broker drops the ack. Does the worker's local transaction prevent the message from being reprocessed?
+5. When a cursor reader advances to ID 800, and the chunk containing IDs 700–800 rolls back, why cannot a `lastSeenId=800` field serve as a checkpoint?
+6. Why does `@StepScope` fit per-partition separate readers, yet fail to make a reader thread-safe inside a worker running multi-threaded chunks?
+7. If `JobRepository` resides in DB-A and outputs go to DB-B, how would you design checks/recovery for a process crash right at the commit boundary?
+8. A unique constraint prevents duplicate rows. Does that prove every `normalized_amount` is accurate?
+9. When scaling workers from 4 to 16, `rollbackCount` and lock waits rise while throughput drops. Which resources should you measure and tune?
+10. Write a fault-injection test where A/C commit and B fails; after restart, verify the key set and total batch checksum match the sequential baseline.
 
-## Kết luận
+## Conclusion
 
-**Transaction của partition worker không phải một transaction duy nhất cho toàn worker, càng không phải transaction bao trùm mọi partition.** Trong Spring Batch chunk-oriented, mỗi worker `StepExecution` thực hiện các chunk có commit/rollback riêng trên thread hoặc JVM của nó. Manager điều phối và tổng hợp trạng thái; JobRepository lưu tiến độ, nhưng dữ liệu ở những resource khác nhau không tự commit nguyên tử. Vì vậy, mở rộng partitioning an toàn cần ba yếu tố đồng thời: **input/partition mapping ổn định, checkpoint và writer có khả năng phục hồi, cùng đối soát dữ liệu sau lỗi**. Hãy kiểm thử rollback, restart và trạng thái commit không chắc chắn ở mức đồng thời dự kiến trước khi đưa job lên production.
+**A partition worker's transaction is not a single transaction for the whole worker, much less a transaction spanning all partitions.** In chunk-oriented Spring Batch, each worker `StepExecution` executes chunks with their own commit/rollback boundaries on its thread or JVM. The manager coordinates and aggregates status; `JobRepository` persists progress, yet data across separate resources does not commit atomically by itself. Therefore, scaling partitioning safely requires three simultaneous pillars: **stable input/partition mapping, recoverable checkpoints and writers, and post-failure data reconciliation**. Test rollbacks, restarts, and uncertain commit states at target concurrency levels before deploying to production.

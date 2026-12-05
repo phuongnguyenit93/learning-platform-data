@@ -1,79 +1,79 @@
-# @AccessType, @ReadOnlyProperty và ý nghĩa được store áp dụng
+# @AccessType, @ReadOnlyProperty, and Store-Applied Semantics
 
-## 1. Metadata chung không đồng nghĩa với hành vi lưu trữ giống nhau
+## 1. Shared Metadata Does Not Mean Identical Storage Behavior
 
-Spring Data Commons cung cấp các abstraction và annotation dùng chung cho nhiều module Spring Data. Trong số đó, hai annotation thường xuất hiện khi xây dựng mô hình ánh xạ là:
+Spring Data Commons provides shared abstractions and annotations used across many Spring Data modules. Among them, two annotations commonly appear when building mapping models:
 
 ```java
 import org.springframework.data.annotation.AccessType;
 import org.springframework.data.annotation.ReadOnlyProperty;
 ```
 
-Chúng trả lời hai câu hỏi khác nhau:
+They answer two different questions:
 
-- `@AccessType`: hạ tầng ánh xạ truy cập giá trị thuộc tính bằng field hay bằng accessor?
-- `@ReadOnlyProperty`: thuộc tính có được đưa vào quá trình ghi dữ liệu do mapper hỗ trợ annotation này thực hiện hay không?
+- `@AccessType`: does the mapping infrastructure access the property value via field or via accessor?
+- `@ReadOnlyProperty`: is the property included in the write process performed by a mapper that supports this annotation?
 
-Commons mô tả metadata. Module kho dữ liệu, mapping converter và đường thực thi cụ thể quyết định metadata đó ảnh hưởng thế nào đến thao tác lưu trữ.
+Commons describes metadata. The data store module, mapping converters, and concrete execution path decide how that metadata affects storage operations.
 
-Ví dụ, việc bỏ một thuộc tính khỏi câu SQL `UPDATE` và việc bỏ một field khỏi document dùng để thay thế toàn bộ bản ghi có thể dẫn đến kết quả rất khác nhau. Không thể chỉ nhìn tên annotation để kết luận dữ liệu cũ trong store chắc chắn được giữ nguyên.
+For example, omitting a property from an SQL `UPDATE` statement and omitting a field from a document used to replace an entire record can lead to very different outcomes. You cannot look only at an annotation's name to conclude that old data in the store is definitely preserved.
 
-Mục tiêu của bài là đọc đúng metadata, chọn đúng cơ chế truy cập và kiểm tra tác động trên store đang dùng.
+The goal of this lesson is to read metadata accurately, choose the right access mechanism, and verify the impact on the store in use.
 
-## 2. Hai chiều ánh xạ và hai loại “đọc”
+## 2. Two Mapping Directions and Two Kinds of "Reading"
 
-Trước hết cần xác định chiều dữ liệu:
+First, identify the data direction:
 
 ```text
-Chiều nạp:
-Store → giá trị được giải mã → constructor/property accessor → object
+Load direction:
+Store → decoded value → constructor/property accessor → object
 
-Chiều lưu:
-Object → mapper lấy giá trị → bản ghi/document/câu lệnh → Store
+Save direction:
+Object → mapper extracts values → record/document/statement → Store
 ```
 
-Từ “đọc” dễ gây nhầm vì có thể chỉ:
+The word "read" can be confusing because it might mean:
 
-1. Đọc một bản ghi từ database để tạo object.
-2. Đọc giá trị từ object để chuẩn bị ghi vào database.
+1. Reading a record from the database to construct an object.
+2. Reading a value from an object to prepare to write to the database.
 
-Trong bài:
+In this lesson:
 
-- **Nạp từ store** là chiều database → object.
-- **Ghi xuống store** là chiều object → database.
-- **Field access** và **property access** là cách mapper làm việc với object Java, không phải cách database đọc ổ đĩa hoặc sử dụng index.
+- **Loading from the store** is the database → object direction.
+- **Writing to the store** is the object → database direction.
+- **Field access** and **property access** are how the mapper interacts with Java objects, not how the database reads disk blocks or uses indexes.
 
-Một field được đánh dấu `@ReadOnlyProperty` vẫn có thể được nạp từ store. Annotation này không mang nghĩa “mapper không được phép gán giá trị vào field Java”.
+A field marked with `@ReadOnlyProperty` can still be loaded from the store. This annotation does not mean "the mapper is forbidden from setting the value on the Java field."
 
-## 3. @AccessType: chọn field access hoặc property access
+## 3. @AccessType: Choosing Field Access or Property Access
 
-### 3.1. Hai kiểu truy cập
+### 3.1. Two Access Modes
 
 ```java
 @AccessType(AccessType.Type.FIELD)
 ```
 
-Với field access, mapper làm việc trực tiếp với field theo cơ chế accessor mà hạ tầng mapping sử dụng.
+With field access, the mapper works directly with the field according to the accessor mechanism used by the mapping infrastructure.
 
 ```java
 @AccessType(AccessType.Type.PROPERTY)
 ```
 
-Với property access, mapper sử dụng accessor của thuộc tính, chẳng hạn getter và setter phù hợp, trong những bước cần truy cập thuộc tính.
+With property access, the mapper uses the property's accessors, such as the appropriate getter and setter, in steps requiring property access.
 
-| Câu hỏi | Field access | Property access |
+| Question | Field access | Property access |
 | --- | --- | --- |
-| Lấy giá trị object khi ghi xuống store | Lấy từ field | Gọi getter phù hợp |
-| Gán thuộc tính sau khi tạo object | Gán field nếu thuộc tính cho phép | Gọi setter hoặc cơ chế accessor phù hợp |
-| Logic trong setter có nhất thiết chạy không? | Không nên kỳ vọng | Có thể chạy khi mapper thực hiện bước population qua setter |
-| Logic trong getter có thể ảnh hưởng dữ liệu được lưu không? | Getter không quyết định giá trị của field access | Có, nếu mapper lấy giá trị qua getter đó |
-| Có tự thay đổi tên cột hoặc field trong store không? | Không | Không |
+| Reading object value when writing to store | Read from field | Call matching getter |
+| Assigning property after object creation | Set field if property allows | Call setter or matching accessor mechanism |
+| Does setter logic necessarily run? | Should not be expected | May run when mapper performs population via setter |
+| Can getter logic affect persisted data? | Getter does not determine field-access values | Yes, if mapper reads values through that getter |
+| Does it change column or field names in store? | No | No |
 
-Trong mô hình mapping của Commons, field access thường là lựa chọn mặc định. Cần kiểm tra cấu hình và module thực tế nếu mô hình có annotation khác, thuộc tính kế thừa hoặc accessor đặc biệt.
+In Commons' mapping model, field access is typically the default choice. Check actual configuration and module rules if the model has other annotations, inherited properties, or special accessors.
 
-Không nên hiểu “trực tiếp” là bắt buộc dùng một lệnh reflection nhất định. Framework có thể tạo accessor tối ưu hoặc dùng cơ chế khác để thực hiện cùng ngữ nghĩa truy cập.
+Do not interpret "direct" as forcing a specific reflection call. The framework may generate an optimized accessor or use another mechanism to deliver the same access semantics.
 
-### 3.2. Ví dụ field access
+### 3.2. Field Access Example
 
 ```java
 import org.springframework.data.annotation.AccessType;
@@ -105,38 +105,38 @@ public class ProductCode {
 }
 ```
 
-Nếu mapper khởi tạo object bằng constructor không tham số rồi gán `sku` bằng field access, logic `normalize` trong setter không phải một bước bắt buộc của quá trình nạp.
+If the mapper instantiates the object using the no-arg constructor and assigns `sku` via field access, the `normalize` logic inside the setter is not a mandatory step during loading.
 
-Giả sử store có giá trị `" ab-10 "`. Object có thể nhận chính giá trị này qua field, mặc dù lời gọi `setSku(" ab-10 ")` từ code ứng dụng sẽ tạo ra `"AB-10"`.
+Suppose the store contains `" ab-10 "`. The object may receive that exact value via field access, even though calling `setSku(" ab-10 ")` from application code would produce `"AB-10"`.
 
-Đây là lý do không nên đặt một invariant bắt buộc của domain chỉ trong setter rồi mặc định mọi đường nạp dữ liệu đều đi qua setter đó.
+This is why you should not place a mandatory domain invariant solely in a setter and assume every data-loading path goes through that setter.
 
-### 3.3. Override cho một thuộc tính
+### 3.3. Overriding for a Single Property
 
-Giữ nguyên class ở trên và thay khai báo field bằng:
+Keeping the class above and replacing the field declaration with:
 
 ```java
 @AccessType(AccessType.Type.PROPERTY)
 private String sku;
 ```
 
-Annotation trên thuộc tính cho phép thay đổi lựa chọn truy cập của thuộc tính đó so với lựa chọn chung trên class, khi mapper sử dụng metadata này.
+The property-level annotation overrides the class-level access choice for that property, when the mapper uses this metadata.
 
-Với constructor không tham số và cặp accessor thích hợp, bước population qua setter sẽ chuẩn hóa giá trị:
+With a no-arg constructor and appropriate accessor pair, the population step via the setter will normalize the value:
 
 ```text
-Giá trị từ store: " ab-10 "
+Value from store: " ab-10 "
     → setSku(...)
-    → Giá trị trong object: "AB-10"
+    → Value in object: "AB-10"
 ```
 
-Khi ghi, getter trả lại `"AB-10"`. Một lần nạp rồi lưu có thể vì vậy biến đổi dữ liệu, ngay cả khi code nghiệp vụ không chủ động sửa SKU.
+When writing, the getter returns `"AB-10"`. A load-then-save cycle can therefore transform data, even when business code did not deliberately modify SKU.
 
-Sự biến đổi này có thể là chủ đích, nhưng phải được thiết kế và kiểm chứng. Không nên dùng setter ánh xạ để âm thầm “sửa” dữ liệu lịch sử nếu ứng dụng cần giữ nguyên giá trị gốc.
+This transformation may be intentional, but it must be designed and verified. Do not use a mapping setter to silently "clean up" historical data if the application needs to preserve the original value.
 
-### 3.4. Chú ý getter có tính toán hoặc tác dụng phụ
+### 3.4. Watch Out for Getters with Computation or Side Effects
 
-Getter dùng cho property access nên có hành vi dễ dự đoán:
+Getters used for property access should behave predictably:
 
 ```java
 public String getSku() {
@@ -144,91 +144,91 @@ public String getSku() {
 }
 ```
 
-Một getter vừa đọc vừa thay đổi trạng thái có thể gây khó đoán khi mapper gọi nhiều lần:
+A getter that both reads and mutates state can cause unpredictable behavior when the mapper invokes it multiple times:
 
 ```java
-// Tránh dùng làm accessor ánh xạ.
+// Avoid using as a mapping accessor.
 public String getSku() {
     this.sku = this.sku + "-READ";
     return this.sku;
 }
 ```
 
-Getter trả về chuỗi định dạng hiển thị cũng có thể làm dữ liệu lưu khác dữ liệu domain mong muốn. Ví dụ, getter trả giá tiền kèm ký hiệu tiền tệ không thích hợp làm accessor của một thuộc tính numeric.
+A getter returning a display-formatted string can also cause persisted data to differ from intended domain data. For instance, a getter returning a price with a currency symbol is unsuitable as an accessor for a numeric property.
 
-Nếu cần giá trị chỉ để hiển thị, hãy tách khỏi thuộc tính persistent hoặc đánh dấu không tham gia mapping bằng cơ chế phù hợp, thay vì thay đổi ngữ nghĩa getter của thuộc tính đang lưu.
+If a value is needed purely for display, separate it from persistent properties or exclude it from mapping using the appropriate mechanism, rather than altering the semantics of a persisted property's getter.
 
-## 4. @AccessType không thay thế chiến lược tạo object
+## 4. @AccessType Does Not Replace Object Creation Strategy
 
-Quá trình nạp entity thường có hai bước cần phân biệt:
+Entity loading typically has two distinct steps:
 
-1. Chọn constructor hoặc factory phù hợp để tạo instance.
-2. Population các thuộc tính còn lại, nếu cần.
+1. Selecting an appropriate constructor or factory to instantiate the object.
+2. Populating remaining properties, if needed.
 
-Một giá trị được truyền trực tiếp vào persistence constructor không bắt buộc phải đi qua setter, kể cả khi có accessor cho thuộc tính đó.
+A value passed directly into a persistence constructor does not have to go through a setter, even when an accessor exists for that property.
 
-Với object immutable, framework có thể phải tạo instance mới, dùng constructor hoặc wither theo khả năng mapping của module. Chỉ thêm `@AccessType(PROPERTY)` không tự sinh setter và không làm một thuộc tính immutable trở thành mutable.
+For immutable objects, the framework may need to create a new instance, using a constructor or wither according to the module's mapping capabilities. Merely adding `@AccessType(PROPERTY)` does not generate a setter and does not make an immutable property mutable.
 
-Do đó, khi phân tích hành vi hãy đặt các câu hỏi:
+Therefore, when analyzing behavior, ask:
 
-- Mapper đã chọn constructor hoặc factory nào?
-- Thuộc tính nào được cung cấp ngay trong bước tạo object?
-- Thuộc tính nào còn cần population?
-- Field, setter hoặc wither có đáp ứng yêu cầu của đường population đó không?
+- Which constructor or factory did the mapper select?
+- Which properties are supplied immediately during object creation?
+- Which properties still require population?
+- Do fields, setters, or withers satisfy the requirements of that population path?
 
-Ví dụ `ProductCode` ở phần trước cố ý có constructor không tham số và field có thể thay đổi để làm rõ sự khác biệt giữa field access và setter access. Không nên áp dụng nguyên xi kết luận “setter chắc chắn được gọi” cho mọi record hoặc entity immutable.
+The `ProductCode` example above intentionally has a no-arg constructor and a mutable field to highlight the difference between field access and setter access. Do not blindly apply the conclusion "the setter is definitely called" to every record or immutable entity.
 
-Một constructor bảo vệ invariant có thể hữu ích cho domain, nhưng việc lựa chọn persistence constructor và khả năng tái tạo object vẫn cần phù hợp module đang dùng.
+An invariant-enforcing constructor can be useful for the domain, but persistence constructor selection and object reconstruction capabilities must still fit the module in use.
 
-## 5. @ReadOnlyProperty: nạp được, bỏ khỏi chiều ghi do mapper quản lý
+## 5. @ReadOnlyProperty: Loadable, Excluded from Mapper-Managed Writes
 
-Khai báo:
+Declaration:
 
 ```java
 @ReadOnlyProperty
 private java.math.BigDecimal lineTotal;
 ```
 
-Ý nghĩa dự kiến trong một mapping implementation hỗ trợ annotation:
+Intended meaning in a mapping implementation supporting the annotation:
 
-- Thuộc tính vẫn là một phần của mô hình ánh xạ để có thể nhận giá trị đọc từ store.
-- Mapper không sử dụng thuộc tính này như một thuộc tính cần ghi xuống store.
-- Việc sửa giá trị trong object không tạo nghĩa vụ cho mapper ghi nó vào database.
+- The property remains part of the mapping model so it can receive values read from the store.
+- The mapper does not include this property as one to write to the store.
+- Modifying the value in the object creates no obligation for the mapper to write it to the database.
 
-Đây là lựa chọn phù hợp cho những thuộc tính do database hoặc một tiến trình khác quản lý, nếu store và đường ghi cụ thể áp dụng đúng ngữ nghĩa cần thiết.
+This is a suitable choice for properties managed by the database or another process, provided the specific store and write path apply the necessary semantics.
 
-### 5.1. Điều annotation không tự cung cấp
+### 5.1. What the Annotation Does Not Provide on Its Own
 
-`@ReadOnlyProperty` không tự:
+`@ReadOnlyProperty` does not by itself:
 
-- Tạo generated column, default value hoặc trigger.
-- Tính giá trị sau mỗi lần gọi setter.
-- Gọi lại database để lấy giá trị vừa được sinh.
-- Biến field Java thành `final`.
-- Chặn code ứng dụng gọi setter.
-- Ngăn một câu SQL thủ công hoặc native client sửa dữ liệu.
-- Thiết lập quyền truy cập database.
-- Bảo đảm field cũ được giữ nguyên khi thao tác lưu thay thế cả document.
+- Create a generated column, default value, or trigger.
+- Recompute the value after each setter call.
+- Query the database again to fetch the newly generated value.
+- Make the Java field `final`.
+- Prevent application code from calling the setter.
+- Prevent manual SQL or a native client from modifying the data.
+- Configure database permissions.
+- Guarantee the old field is preserved when a save operation replaces the whole document.
 
-Nếu database không có giá trị để trả về hoặc truy vấn không chọn cột tương ứng, annotation không tự tạo ra một giá trị có ý nghĩa.
+If the database has no value to return or the query does not select the corresponding column, the annotation does not conjure a meaningful value.
 
-### 5.2. So sánh với các khái niệm gần giống
+### 5.2. Comparison with Similar Concepts
 
-| Khai báo hoặc cơ chế | Nội dung chính | Có thay thế trực tiếp @ReadOnlyProperty không? |
+| Declaration or Mechanism | Core Meaning | Directly Replaces @ReadOnlyProperty? |
 | --- | --- | --- |
-| `@ReadOnlyProperty` của Spring Data | Loại thuộc tính khỏi chiều ghi do mapper hỗ trợ quản lý, vẫn có thể nạp từ store | Đây là ngữ nghĩa đang xét |
-| `@Transient` của Spring Data | Loại thuộc tính khỏi mapping thông thường | Không; thường cũng không nạp thuộc tính đó từ dữ liệu persistent |
-| Field `final` | Ràng buộc gán giá trị của Java | Không; field final vẫn có thể là một thuộc tính persistent |
-| Không có public setter | Hạn chế API sửa đổi từ code gọi | Không; field access hoặc constructor mapping vẫn có thể dùng thuộc tính |
-| `@Transactional(readOnly = true)` | Thuộc tính của transaction theo transaction manager và hạ tầng sử dụng | Không; không phải mapping annotation của một field |
-| `@Column(insertable = false, updatable = false)` của JPA | Cấu hình ghi cột do JPA provider quản lý | Là cơ chế JPA riêng, không phải annotation Commons có thể thay thế tùy ý |
-| Quyền chỉ đọc trong database | Hạn chế thao tác của tài khoản ở phía database | Không; đây là cơ chế thực thi quyền của store |
+| Spring Data `@ReadOnlyProperty` | Excludes property from write path managed by supporting mappers, still loadable from store | This is the semantics under discussion |
+| Spring Data `@Transient` | Excludes property from normal mapping | No; typically also does not load that property from persistent data |
+| `final` field | Java assignment constraint | No; a final field can still be a persistent property |
+| No public setter | Restricts mutation API for callers | No; field access or constructor mapping can still use the property |
+| `@Transactional(readOnly = true)` | Transaction attribute per transaction manager and infrastructure | No; not a field mapping annotation |
+| JPA `@Column(insertable = false, updatable = false)` | Column write configuration managed by the JPA provider | Separate JPA mechanism, not an interchangeable Commons annotation |
+| Database read-only privileges | Restricts account operations on the database side | No; this is a store permission enforcement mechanism |
 
-Đặc biệt, không ghép `@Transient` với `@ReadOnlyProperty` rồi mong nhận được một field “được đọc nhưng không ghi”. Nếu thuộc tính đã bị loại khỏi mapping, mục tiêu nạp nó từ store cũng có thể không còn được đáp ứng.
+In particular, do not combine `@Transient` with `@ReadOnlyProperty` expecting a field that is "read but not written." Once the property is excluded from mapping, loading it from the store may no longer be satisfied either.
 
-## 6. Kết hợp hai annotation: hai trục độc lập
+## 6. Combining Both Annotations: Two Independent Axes
 
-Ví dụ:
+Example:
 
 ```java
 @AccessType(AccessType.Type.PROPERTY)
@@ -236,28 +236,28 @@ Ví dụ:
 private java.time.Instant generatedAt;
 ```
 
-Có thể đọc metadata như sau:
+Metadata can be read as follows:
 
-1. Khi cần làm việc với thuộc tính theo cơ chế accessor, dùng property access.
-2. Khi mapper quyết định các thuộc tính tham gia ghi, thuộc tính này bị loại khỏi chiều ghi nếu module hỗ trợ `@ReadOnlyProperty`.
-3. Khi nạp giá trị từ store, mapper vẫn có thể cần constructor hoặc setter phù hợp để đưa giá trị vào object.
+1. When accessing the property via an accessor mechanism, use property access.
+2. When the mapper decides which properties participate in writes, this property is excluded from the write direction if the module supports `@ReadOnlyProperty`.
+3. When loading values from the store, the mapper may still need an appropriate constructor or setter to place the value into the object.
 
-| Access type | Read-only | Khi mapper chuẩn bị ghi thuộc tính | Khi mapper nạp thuộc tính |
+| Access type | Read-only | When mapper prepares to write property | When mapper loads property |
 | --- | --- | --- | --- |
-| FIELD | Không | Có thể lấy giá trị từ field | Có thể gán field hoặc cấp cho bước tạo object |
-| PROPERTY | Không | Có thể lấy giá trị qua getter | Có thể population qua setter hoặc cấp cho bước tạo object |
-| FIELD | Có | Bỏ khỏi chiều ghi của mapper hỗ trợ | Vẫn có thể nạp và gán field |
-| PROPERTY | Có | Bỏ khỏi chiều ghi của mapper hỗ trợ | Vẫn cần đường nạp tương thích với mô hình object |
+| FIELD | No | May read value from field | May set field or pass to object creation step |
+| PROPERTY | No | May read value via getter | May populate via setter or pass to object creation step |
+| FIELD | Yes | Excluded from write path of supporting mapper | Can still load and set field |
+| PROPERTY | Yes | Excluded from write path of supporting mapper | Still needs a load path compatible with the object model |
 
-Bảng mô tả ý nghĩa metadata, không phải cam kết về thứ tự gọi từng method nội bộ. Một mapper có thể kiểm tra metadata trước rồi không cần gọi getter của thuộc tính đã bị loại khỏi chiều ghi.
+This table describes metadata meaning, not a guarantee of the call order of internal methods. A mapper may check metadata first and avoid calling the getter of a property excluded from the write path.
 
-Nếu thuộc tính chỉ có getter, không có field có thể gán, không có setter và cũng không được constructor nhận, việc đọc nó từ store có thể không có đường population hợp lệ. `@ReadOnlyProperty` không sửa được thiết kế object thiếu đường khởi tạo đó.
+If a property only has a getter, no assignable field, no setter, and is not accepted by the constructor, reading it from the store may lack a valid population path. `@ReadOnlyProperty` cannot fix an object design missing that initialization path.
 
-## 7. Ví dụ Spring Data JDBC: cột tổng tiền do database tính
+## 7. Spring Data JDBC Example: Database-Computed Line Total Column
 
-### 7.1. Lược đồ dữ liệu
+### 7.1. Data Schema
 
-Giả sử dùng PostgreSQL với bảng sau:
+Assume PostgreSQL with the following table:
 
 ```sql
 CREATE TABLE invoice_line (
@@ -269,9 +269,9 @@ CREATE TABLE invoice_line (
 );
 ```
 
-SQL này dùng cú pháp generated column của PostgreSQL; database khác có thể yêu cầu DDL khác.
+This SQL uses PostgreSQL's generated column syntax; other databases may require different DDL.
 
-Database chịu trách nhiệm tính `line_total`. Ứng dụng ghi số lượng và đơn giá, rồi đọc tổng tiền đã được database tính.
+The database is responsible for computing `line_total`. The application writes quantity and unit price, then reads the database-computed total.
 
 ### 7.2. Entity
 
@@ -330,11 +330,11 @@ public class InvoiceLine {
 }
 ```
 
-Ví dụ giả định naming strategy ánh xạ `unitPrice` thành `unit_price` và `lineTotal` thành `line_total`. Nếu ứng dụng có naming strategy khác, cần khai báo tên cột tường minh bằng annotation relational phù hợp.
+The example assumes a naming strategy mapping `unitPrice` to `unit_price` and `lineTotal` to `line_total`. If the application uses a different naming strategy, declare column names explicitly with the appropriate relational annotation.
 
-Setter `setLineTotal` được giữ lại để cho thấy read-only mapping không có nghĩa object Java bất biến. Trong thiết kế domain thực tế, có thể hạn chế API setter nếu không muốn code nghiệp vụ tự sửa giá trị này.
+The `setLineTotal` setter is kept to show that read-only mapping does not mean the Java object is immutable. In real domain design, you can restrict the setter API if you do not want business code modifying this value directly.
 
-### 7.3. Repository và luồng ghi–đọc
+### 7.3. Repository and Write–Read Flow
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -344,14 +344,14 @@ public interface InvoiceLineRepository
 }
 ```
 
-Đoạn sử dụng, giả định repository đã được Spring Data JDBC cấu hình:
+Usage snippet, assuming the repository is configured by Spring Data JDBC:
 
 ```java
 InvoiceLine draft = new InvoiceLine();
 draft.setQuantity(4);
 draft.setUnitPrice(new java.math.BigDecimal("25.00"));
 
-// Có thể sửa object, nhưng giá trị này không phải nguồn ghi của mapper.
+// Object can be modified, but this value is not the mapper's write source.
 draft.setLineTotal(new java.math.BigDecimal("999.00"));
 
 InvoiceLine saved = repository.save(draft);
@@ -359,10 +359,10 @@ InvoiceLine saved = repository.save(draft);
 InvoiceLine reloaded = repository.findById(saved.getId())
         .orElseThrow(() -> new IllegalStateException("Invoice line not found"));
 
-System.out.println(reloaded.getLineTotal()); // Giá trị số tương ứng 100.00
+System.out.println(reloaded.getLineTotal()); // Numeric value corresponding to 100.00
 ```
 
-Trong đường ghi JDBC hỗ trợ `@ReadOnlyProperty`, hình dung SQL được rút gọn như sau:
+In a JDBC write path supporting `@ReadOnlyProperty`, the conceptual SQL simplifies to:
 
 ```sql
 INSERT INTO invoice_line (quantity, unit_price)
@@ -373,47 +373,47 @@ SET quantity = ?, unit_price = ?
 WHERE id = ?;
 ```
 
-`line_total` không phải cột được ứng dụng gán qua mapper. Database tự tính nó dựa trên `quantity` và `unit_price`.
+`line_total` is not a column assigned by the application via the mapper. The database computes it from `quantity` and `unit_price`.
 
-SQL thực tế có thể khác về quoting, thứ tự cột và cách lấy khóa sinh tự động. Mục tiêu cần kiểm tra là cột read-only không xuất hiện ở vị trí gán giá trị trong câu ghi.
+Actual SQL may differ in quoting, column order, and how generated keys are retrieved. The goal to verify is that the read-only column does not appear in a value-assignment position in the write statement.
 
-### 7.4. Vì sao cần nạp lại?
+### 7.4. Why Is Reloading Needed?
 
-Không giả định `save` tự refresh mọi thuộc tính do database sinh. Việc framework cập nhật generated ID cho object không chứng minh rằng các cột tính toán khác cũng đã được nạp lại.
+Do not assume `save` automatically refreshes all database-generated properties. The framework updating the generated ID on the object does not prove that other computed columns were reloaded as well.
 
-Trong ví dụ:
+In the example:
 
-- Object trước khi lưu đang chứa `lineTotal = 999.00`.
-- Database có thể đang chứa tổng tiền `100.00`.
-- Nếu đường ghi không reload cột này, object trả về từ `save` có thể vẫn chưa phản ánh giá trị database.
-- Lời gọi `findById` tường minh giúp đọc lại giá trị authoritative.
+- Before saving, the object holds `lineTotal = 999.00`.
+- The database may now hold a total of `100.00`.
+- If the write path does not reload this column, the object returned from `save` may still fail to reflect the database value.
+- An explicit `findById` call reads back the authoritative value.
 
-Khi thiết kế service, phải quyết định response cần giá trị từ object hiện có hay giá trị mới nhất từ database. Nếu phải reload, tính thêm chi phí truy vấn và yêu cầu nhất quán trong transaction phù hợp.
+When designing a service, decide whether the response needs the value from the in-memory object or the latest value from the database. If reloading is required, factor in the extra query cost and consistency needs within an appropriate transaction.
 
-Không dùng `@ReadOnlyProperty` để thay thế toàn bộ cơ chế nhận generated value chuyên biệt mà phiên bản hoặc store có thể cung cấp.
+Do not use `@ReadOnlyProperty` as a substitute for specialized generated-value retrieval mechanisms that your version or store may provide.
 
-## 8. Store quyết định annotation tác động đến thao tác nào
+## 8. The Store Decides Which Operations the Annotations Affect
 
-### 8.1. JDBC và R2DBC: kiểm tra cột được ghi và cột được chọn
+### 8.1. JDBC and R2DBC: Inspecting Written and Selected Columns
 
-Trong các đường mapping relational hỗ trợ annotation, một use case điển hình của `@ReadOnlyProperty` là đọc cột do database quản lý nhưng loại cột đó khỏi thao tác ghi do mapper sinh.
+In relational mapping paths that support the annotation, a typical use case for `@ReadOnlyProperty` is reading database-managed columns while excluding them from mapper-generated write operations.
 
-Tuy nhiên, cần kiểm tra riêng:
+However, verify separately:
 
-- `INSERT` và `UPDATE` do repository hoặc template sinh.
-- Custom query và projection có trả về cột đó hay không.
-- Cách nhận generated value sau ghi.
-- Các converter hoặc callback tùy biến trong ứng dụng.
+- `INSERT` and `UPDATE` generated by repositories or templates.
+- Whether custom queries and projections return that column.
+- How generated values are retrieved after writing.
+- Custom converters or callbacks in the application.
 
-Nếu một custom query chỉ chọn `id`, `quantity` và `unit_price`, không nên kỳ vọng mapper tự có thêm `line_total` để gán. Tác động khi thiếu cột còn phụ thuộc loại kết quả và cách khởi tạo object.
+If a custom query selects only `id`, `quantity`, and `unit_price`, do not expect the mapper to magically have `line_total` to assign. The impact of missing columns also depends on result types and how objects are instantiated.
 
-R2DBC sử dụng mô hình thực thi reactive. Việc hai module cùng dùng annotation không làm cho một ví dụ JDBC blocking trở thành ví dụ R2DBC có thể sao chép nguyên trạng.
+R2DBC uses a reactive execution model. Two modules sharing an annotation does not turn a blocking JDBC example into an R2DBC example that can be copied verbatim.
 
-### 8.2. MongoDB: bỏ field khi ghi khác với bảo toàn field trong document
+### 8.2. MongoDB: Omitting a Field on Write Differs from Preserving It in the Document
 
-Một mapping converter hỗ trợ `@ReadOnlyProperty` có thể bỏ thuộc tính khỏi document được tạo từ object. Điều quan trọng tiếp theo là thao tác lưu dùng document đó theo cách nào.
+A mapping converter supporting `@ReadOnlyProperty` can omit the property from the document generated from the object. The next critical question is how the save operation uses that document.
 
-Giả sử document hiện tại:
+Suppose the current document is:
 
 ```json
 {
@@ -423,7 +423,7 @@ Giả sử document hiện tại:
 }
 ```
 
-Model ánh xạ `externalScore` như read-only. Document chuẩn bị ghi có thể chỉ còn:
+The model maps `externalScore` as read-only. The document prepared for writing may retain only:
 
 ```json
 {
@@ -432,53 +432,53 @@ Model ánh xạ `externalScore` như read-only. Document chuẩn bị ghi có th
 }
 ```
 
-Nếu thao tác cuối cùng **thay thế toàn bộ document**, field không có trong document thay thế có thể bị mất khỏi bản ghi lưu trữ. Nếu thao tác chỉ cập nhật `name` bằng update có chọn lọc, `externalScore` có thể được giữ nguyên.
+If the final operation **replaces the entire document**, a field absent from the replacement document can be lost from the stored record. If the operation only updates `name` via a selective update, `externalScore` can be preserved.
 
-Vì vậy:
+Therefore:
 
 ```text
-Không đưa field vào document ghi
+Omitting a field from the write document
     ≠
-Bảo đảm field cũ trong database được giữ nguyên
+Guaranteeing the old field in the database is preserved
 ```
 
-Với nghiệp vụ cần bảo vệ field do hệ thống ngoài quản lý, phải xem rõ repository/template đang dùng replacement hay update chọn lọc. Không áp dụng suy luận từ `UPDATE` của JDBC cho mọi thao tác `save` document.
+For business requirements that protect fields managed by an external system, check explicitly whether the repository/template uses replacement or selective update. Do not apply inferences from JDBC `UPDATE` to every document `save` operation.
 
-### 8.3. JPA: provider quản lý entity mapping
+### 8.3. JPA: Provider Manages Entity Mapping
 
-Spring Data JPA sử dụng JPA provider để quản lý phần lớn ánh xạ entity và persistence context.
+Spring Data JPA uses the JPA provider to manage most entity mapping and the persistence context.
 
-Đối với entity JPA, cần sử dụng cơ chế mapping của provider, chẳng hạn:
+For JPA entities, use the provider's mapping mechanisms, such as:
 
-- `jakarta.persistence.Access` để chọn field access hoặc property access trong môi trường dùng Jakarta Persistence.
-- `jakarta.persistence.Column(insertable = false, updatable = false)` khi cần cấu hình không ghi một cột.
-- Cơ chế generated value hoặc refresh phù hợp provider để đọc giá trị database sinh.
+- `jakarta.persistence.Access` to choose field access or property access in a Jakarta Persistence environment.
+- `jakarta.persistence.Column(insertable = false, updatable = false)` when configuring a column not to be written.
+- Provider-appropriate generated value or refresh mechanisms to read database-generated values.
 
-Ứng dụng dùng dòng JPA cũ có thể sử dụng namespace `javax.persistence`; phải theo bộ dependency thực tế.
+Applications on older JPA lines may use the `javax.persistence` namespace; follow your actual dependencies.
 
-Không thay `@Access` của JPA bằng `@AccessType` của Commons rồi mặc định Hibernate hoặc provider khác sẽ thay đổi chiến lược truy cập entity. Tương tự, không dùng `@ReadOnlyProperty` như một cam kết tương đương với cấu hình cột JPA.
+Do not replace JPA's `@Access` with Commons' `@AccessType` and assume Hibernate or another provider will alter its entity access strategy. Similarly, do not treat `@ReadOnlyProperty` as an equivalent guarantee to JPA column configuration.
 
-Cũng cần tránh nhầm `org.springframework.data.annotation.Transient` với annotation transient của JPA khi đang cấu hình entity do provider quản lý.
+Also avoid confusing `org.springframework.data.annotation.Transient` with JPA's transient annotation when configuring provider-managed entities.
 
-### 8.4. Các store và đường thao tác khác
+### 8.4. Other Stores and Execution Paths
 
-Với Cassandra, Redis, Elasticsearch hoặc module khác, hãy kiểm tra mapping implementation của chính module và phiên bản đang dùng. Các câu hỏi quan trọng vẫn giống nhau:
+For Cassandra, Redis, Elasticsearch, or other modules, check the mapping implementation of your specific module and version. The key questions remain the same:
 
-1. Converter có sử dụng metadata Commons này không?
-2. Đường đọc và đường ghi có cùng đi qua converter đó không?
-3. Thao tác ghi là update một phần, upsert hay replacement?
-4. Field bị bỏ qua có được store giữ nguyên, đặt mặc định hoặc xóa bỏ?
-5. Query tùy biến, bulk operation hoặc native client có đi qua cùng cơ chế mapping không?
+1. Does the converter use this Commons metadata?
+2. Do both read and write paths go through that same converter?
+3. Is the write operation a partial update, upsert, or replacement?
+4. Is an omitted field kept intact, defaulted, or deleted by the store?
+5. Do custom queries, bulk operations, or native clients go through the same mapping mechanism?
 
-Tên `save` trên repository là abstraction thao tác, không mô tả đầy đủ câu lệnh hoặc giao thức thực thi ở mọi store.
+The name `save` on a repository is an operation abstraction; it does not fully describe the underlying statement or execution protocol across all stores.
 
-## 9. Không suy rộng sang CRUD, derived query, projection và auditing
+## 9. Do Not Overgeneralize to CRUD, Derived Queries, Projections, and Auditing
 
-### 9.1. CRUD và custom write
+### 9.1. CRUD and Custom Writes
 
-Một thuộc tính read-only vẫn có thể là metadata persistent để phục vụ chiều nạp. Điều đó không có nghĩa mọi đường ghi đều bị cấm sửa nó.
+A read-only property can still be persistent metadata for the load direction. That does not mean every write path is forbidden from modifying it.
 
-Ví dụ, một câu SQL thủ công:
+For example, a hand-written SQL statement:
 
 ```sql
 UPDATE some_table
@@ -486,45 +486,45 @@ SET externally_managed_value = ?
 WHERE id = ?;
 ```
 
-không tự bị vô hiệu hóa chỉ vì entity Java đánh dấu field tương ứng bằng `@ReadOnlyProperty`. Database có thể từ chối vì ràng buộc riêng, nhưng đó là một tầng thực thi khác.
+is not disabled simply because the Java entity marks the corresponding field with `@ReadOnlyProperty`. The database may reject it due to its own constraints, but that is a different execution layer.
 
-Cần áp dụng cùng nguyên tắc với native client hoặc lệnh update xây dựng thủ công: xác định phần nào đi qua mapping converter và phần nào do code tự chỉ định.
+Apply the same principle to native clients or manually constructed update commands: identify which parts pass through the mapping converter and which parts are specified directly by code.
 
-### 9.2. Derived query
+### 9.2. Derived Queries
 
-`@AccessType` không đổi tên thuộc tính mà cơ chế phân tích tên method nhìn thấy. Nó cũng không tự đổi `findBySku` thành truy vấn theo một tên cột khác.
+`@AccessType` does not change the property name seen by the method-name parser. It also does not turn `findBySku` into a query against a different column name on its own.
 
-`@ReadOnlyProperty` không có nghĩa thuộc tính bị cấm dùng làm điều kiện tìm kiếm. Khả năng truy vấn vẫn phụ thuộc thuộc tính, tên ánh xạ, kiểu dữ liệu và khả năng store.
+`@ReadOnlyProperty` does not mean the property is forbidden in search conditions. Queryability still depends on the property, mapped name, data type, and store capabilities.
 
-Annotation không tự tạo index, không khiến truy vấn theo generated column nhanh hơn và không thêm sự hỗ trợ cho một toán tử mà store chưa có.
+The annotation does not create an index, does not make queries on generated columns faster, and does not add support for an operator the store lacks.
 
-### 9.3. Projection
+### 9.3. Projections
 
-Projection có thể chỉ chọn một phần dữ liệu. Thuộc tính read-only chỉ có thể nhận giá trị nếu dữ liệu kết quả và đường mapping cung cấp được giá trị đó.
+A projection may select only a subset of data. A read-only property can only receive a value if the query result data and mapping path supply that value.
 
-Ví dụ, projection chỉ chứa `id` và `quantity` không trở thành projection có `lineTotal` nhờ annotation trên entity gốc.
+For example, a projection containing only `id` and `quantity` does not become a projection with `lineTotal` due to an annotation on the root entity.
 
-Cũng cần phân biệt interface projection được dựng từ dữ liệu kết quả với entity được nạp đầy đủ. Không dùng việc một getter projection trả giá trị làm bằng chứng rằng setter của entity đã chạy.
+Also distinguish an interface projection backed by query result data from a fully loaded entity. Do not use a projection getter returning a value as proof that the entity's setter executed.
 
 ### 9.4. Auditing
 
-Annotation auditing như `@CreatedDate` hoặc `@LastModifiedDate` mô tả metadata phục vụ hạ tầng auditing khi đã được bật và được module hỗ trợ.
+Auditing annotations such as `@CreatedDate` or `@LastModifiedDate` describe metadata for the auditing infrastructure when enabled and supported by the module.
 
-Nếu auditing phía ứng dụng gán thời gian vào object nhưng cùng thuộc tính lại bị loại khỏi chiều ghi bởi `@ReadOnlyProperty`, giá trị vừa gán có thể không được lưu qua mapper.
+If application-side auditing assigns a timestamp to the object while the same property is excluded from writes by `@ReadOnlyProperty`, the newly assigned value may not be saved by the mapper.
 
-Cần chọn rõ nguồn quản lý:
+Choose the source of truth explicitly:
 
-- Auditing ứng dụng gán và mapper ghi xuống store.
-- Database hoặc hệ thống khác quản lý, ứng dụng đọc lại.
-- Một thiết kế phối hợp có quy tắc cụ thể và kiểm chứng được.
+- Application auditing assigns it and the mapper writes it to the store.
+- Database or another system manages it, and the application reads it back.
+- A coordinated design with explicit, verifiable rules.
 
-Không chồng annotation rồi kỳ vọng framework tự suy ra thứ tự ưu tiên nghiệp vụ giữa các nguồn cập nhật.
+Do not stack annotations and expect the framework to infer business precedence between update sources.
 
-## 10. Quan sát metadata trước, xác minh thao tác thực tế sau
+## 10. Inspect Metadata First, Verify Actual Operations Second
 
-Khi chẩn đoán, có thể quan sát `PersistentEntity` và `PersistentProperty` do mapping context của store cung cấp.
+When diagnosing issues, you can inspect `PersistentEntity` and `PersistentProperty` provided by the store's mapping context.
 
-Ví dụ helper dùng abstraction Commons:
+Helper example using Commons abstractions:
 
 ```java
 import org.springframework.data.mapping.PersistentEntity;
@@ -556,9 +556,9 @@ public final class MappingMetadataPrinter {
 }
 ```
 
-Đầu vào `entity` cần lấy từ mapping context được converter hoặc module store thực tế sử dụng. Không tạo một context tùy ý rồi dùng kết quả của nó để kết luận về mapper khác trong ứng dụng.
+The `entity` input must come from the mapping context actually used by the converter or store module. Do not create an arbitrary context and use its results to draw conclusions about another mapper in the application.
 
-Với metadata dự kiến cho `lineTotal` trong ví dụ JDBC:
+With expected metadata for `lineTotal` in the JDBC example:
 
 ```text
 usePropertyAccess=false
@@ -566,91 +566,91 @@ isWritable=false
 isTransient=false
 ```
 
-Kết quả giúp giải thích cách framework nhìn thuộc tính. Nhưng metadata đúng chưa chứng minh câu SQL, document replacement hoặc custom query đã có hành vi mong muốn.
+The output helps explain how the framework views the property. However, accurate metadata does not yet prove the SQL statement, document replacement, or custom query behaves as desired.
 
-Cần quan sát thêm đầu ra converter, câu lệnh thực thi hoặc dữ liệu đọc lại từ store. Đặc biệt, `isWritable=false` không có nghĩa tài khoản database không có quyền ghi cột đó.
+You must also observe converter output, executed statements, or data read back from the store. In particular, `isWritable=false` does not mean the database account lacks permission to write that column.
 
-## 11. Kịch bản kiểm chứng có ý nghĩa
+## 11. Meaningful Verification Scenarios
 
-### 11.1. Kiểm tra field access và property access
+### 11.1. Verifying Field Access vs. Property Access
 
-Dùng giá trị store cố ý chưa chuẩn hóa, ví dụ `" ab-10 "`.
+Use an intentionally unnormalized store value, such as `" ab-10 "`.
 
-Với mô hình mutable và constructor không tham số:
+With a mutable model and a no-arg constructor:
 
-1. Nạp bằng cấu hình field access, ghi nhận giá trị trong object.
-2. Chuyển thuộc tính sang property access có setter chuẩn hóa.
-3. Nạp lại cùng dữ liệu và so sánh.
-4. Ghi object rồi quan sát giá trị thực sự được gửi xuống store.
+1. Load under field-access configuration, recording the value inside the object.
+2. Switch the property to property access with a normalizing setter.
+3. Reload the same data and compare.
+4. Save the object and observe the value actually sent to the store.
 
-Bài kiểm chứng phải xác định được mapper có đi qua setter hay không. Chỉ gọi `setSku` từ test rồi kiểm tra kết quả không xác minh được đường mapping.
+The verification must confirm whether the mapper passes through the setter. Calling `setSku` directly from a test and checking the result does not verify the mapping path.
 
-Không dùng một counter chưa được loại khỏi mapping để đếm số lần gọi setter trong entity, vì counter đó có thể tự trở thành thuộc tính persistent. Nếu cần đo lời gọi, chọn một kỹ thuật quan sát không làm thay đổi mô hình dữ liệu.
+Do not use a counter not excluded from mapping to count setter invocations inside the entity, as that counter itself could become a persistent property. If you need to measure calls, choose an observation technique that does not alter the data model.
 
-### 11.2. Kiểm tra read-only với generated column
+### 11.2. Verifying Read-Only with a Generated Column
 
-Trên bảng `invoice_line`:
+On the `invoice_line` table:
 
-1. Tạo object với số lượng `4`, đơn giá `25.00`, tổng tiền giả `999.00`.
-2. Gọi `save`.
-3. Xác nhận câu ghi không gán `line_total`.
-4. Đọc lại và kiểm tra tổng tiền bằng giá trị số `100.00`.
-5. Đổi số lượng thành `5`, giữ đơn giá, lưu rồi đọc lại.
-6. Kiểm tra tổng tiền bằng giá trị số `125.00`.
-7. Phân biệt trạng thái object ngay sau `save` với trạng thái object sau reload.
+1. Create an object with quantity `4`, unit price `25.00`, and fake line total `999.00`.
+2. Call `save`.
+3. Confirm the write statement does not assign `line_total`.
+4. Read back and verify line total equals numeric value `100.00`.
+5. Change quantity to `5`, keep unit price, save, and read back.
+6. Verify line total equals numeric value `125.00`.
+7. Distinguish the object state immediately after `save` from the object state after reload.
 
-Khi so sánh `BigDecimal`, chú ý scale nếu phép kiểm tra cần so sánh giá trị số. `100.0` và `100.00` có thể khác nhau theo `equals` dù tương đương về giá trị số.
+When comparing `BigDecimal`, watch out for scale if the check needs numeric-value comparison. `100.0` and `100.00` can differ under `equals` despite being numerically equivalent.
 
-### 11.3. Kiểm tra bảo toàn field trong store document
+### 11.3. Verifying Field Preservation in a Document Store
 
-Chuẩn bị document có field do hệ thống ngoài quản lý:
+Prepare a document containing a field managed by an external system:
 
-1. Đọc document thành object.
-2. Đổi một field ứng dụng được phép quản lý.
-3. Lưu qua đúng API ứng dụng dự định sử dụng.
-4. Đọc raw document từ store.
-5. Kiểm tra field ngoài có còn tồn tại và giữ nguyên không.
-6. So sánh với đường update có chọn lọc nếu thao tác trước dùng replacement.
+1. Read the document into an object.
+2. Modify a field the application is permitted to manage.
+3. Save through the exact API the application intends to use.
+4. Read the raw document from the store.
+5. Verify the external field still exists and remains unchanged.
+6. Compare against a selective update path if the previous operation used replacement.
 
-Kịch bản này kiểm tra yêu cầu nghiệp vụ “bảo toàn field”, thay vì chỉ kiểm tra “converter không đưa field vào document”.
+This scenario tests the business requirement of "preserving the field," rather than merely verifying "the converter omits the field from the document."
 
-## 12. Lỗi thường gặp và cách định hướng xử lý
+## 12. Common Errors and Troubleshooting Direction
 
-| Biểu hiện | Khả năng cần xem xét | Hướng xử lý |
+| Symptom | Possibility to Examine | Resolution Direction |
 | --- | --- | --- |
-| Setter không chạy khi nạp entity | Field access hoặc constructor mapping | Kiểm tra access type và chiến lược tạo object |
-| Giá trị bị trim hoặc đổi chữ hoa sau khi đọc rồi lưu | Setter/getter trong property access biến đổi dữ liệu | Tách chuyển đổi nghiệp vụ khỏi accessor hoặc xác nhận đây là chủ đích |
-| Field read-only luôn `null` khi nạp | Query thiếu dữ liệu, tên cột sai hoặc không có đường population | Kiểm tra kết quả query, metadata và constructor/accessor |
-| Giá trị database sinh chưa có ngay sau `save` | Đường ghi chưa reload generated property | Reload tường minh hoặc dùng cơ chế nhận generated value được store hỗ trợ |
-| Database báo không được gán generated column | Thuộc tính chưa bị loại khỏi đường ghi thực tế | Kiểm tra import annotation, mapper và câu ghi |
-| Thêm annotation Commons nhưng entity JPA không đổi hành vi | JPA provider dùng cơ chế mapping riêng | Sử dụng cấu hình JPA tương ứng và xác minh provider |
-| Document mất field chỉ đọc sau khi lưu | Document replacement bỏ field khỏi dữ liệu thay thế | Chọn đường update phù hợp với yêu cầu bảo toàn field |
-| Auditing cập nhật object nhưng dữ liệu không được lưu | Thuộc tính bị loại khỏi chiều ghi | Chọn lại nguồn quản lý và mapping của thuộc tính |
-| Field final vẫn xuất hiện trong dữ liệu ghi | `final` không đồng nghĩa read-only mapping | Dùng metadata đúng với mục tiêu và store |
-| Custom update vẫn sửa field read-only | Đường ghi tự chỉ định không bị annotation ràng buộc toàn bộ | Điều chỉnh custom write và ràng buộc store theo yêu cầu nghiệp vụ |
+| Setter does not run when loading entity | Field access or constructor mapping | Check access type and object creation strategy |
+| Value trimmed or uppercased after load-then-save | Setter/getter in property access transforms data | Separate business transformation from accessors or confirm it is intentional |
+| Read-only field always `null` on load | Query omits data, wrong column name, or missing population path | Check query result, metadata, and constructor/accessors |
+| Database-generated value absent right after `save` | Write path did not reload generated property | Reload explicitly or use store-supported generated-value retrieval |
+| Database rejects assigning generated column | Property not excluded from actual write path | Check annotation import, mapper, and write statement |
+| Added Commons annotation yet JPA entity unchanged | JPA provider uses its own mapping mechanism | Use corresponding JPA configuration and verify provider |
+| Document loses read-only field after save | Document replacement omits field from replacement data | Choose an update path matching field-preservation requirements |
+| Auditing updates object yet data is not saved | Property excluded from write direction | Reconcile source of truth and property mapping |
+| Final field still appears in written data | `final` does not mean read-only mapping | Use metadata matching the goal and store |
+| Custom update still modifies read-only field | Hand-written write path is not fully constrained by annotations | Adjust custom writes and store constraints per business rules |
 
-Khi điều tra, luôn ghi rõ phiên bản Commons, module store, loại entity và API thao tác được gọi. Không nâng annotation thành một cam kết toàn hệ thống khi mới kiểm tra một converter.
+When investigating, always note the Commons version, store module, entity type, and operation API invoked. Do not elevate an annotation into a system-wide guarantee after checking only one converter.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercise
 
-Thiết kế một mô hình sản phẩm có:
+Design a product model containing:
 
-- `sku`: cần quyết định có chuẩn hóa khi nạp hay không.
-- `unitPrice`: ứng dụng quản lý.
-- `lastCalculatedAt`: database hoặc hệ thống ngoài quản lý.
-- Một thuộc tính chỉ dùng hiển thị, không persistent.
+- `sku`: decide whether to normalize on load.
+- `unitPrice`: managed by the application.
+- `lastCalculatedAt`: managed by the database or an external system.
+- A display-only, non-persistent property.
 
-Thực hiện:
+Execute:
 
-1. Chọn store và mô tả đường đọc–ghi thực tế.
-2. Quyết định field access hay property access cho `sku`, giải thích ảnh hưởng lên dữ liệu lịch sử.
-3. Ánh xạ thuộc tính do store quản lý bằng cơ chế được module hỗ trợ.
-4. Loại thuộc tính hiển thị khỏi mapping thông thường.
-5. Chứng minh dữ liệu từ store được nạp vào đúng thuộc tính.
-6. Chứng minh thao tác ghi không gửi giá trị do ứng dụng tự gán cho thuộc tính read-only.
-7. Kiểm tra riêng việc giá trị cũ có được bảo toàn trong store.
-8. Xác định có cần reload sau ghi để trả response chính xác hay không.
+1. Choose a store and describe the actual read–write paths.
+2. Decide between field access or property access for `sku`, explaining the impact on historical data.
+3. Map the store-managed property using a mechanism supported by the module.
+4. Exclude the display property from normal mapping.
+5. Prove data from the store loads into the right property.
+6. Prove write operations do not send an application-assigned value for the read-only property.
+7. Separately verify whether old values are preserved in the store.
+8. Determine whether reloading after write is needed to return an accurate response.
 
-Kết quả đạt yêu cầu khi giải thích được cả ba lớp: metadata Commons mô tả gì, mapper của store thực hiện gì, và database hoặc hệ thống lưu trữ cuối cùng bảo đảm điều gì.
+The result is complete when you can explain all three layers: what Commons metadata describes, what the store's mapper executes, and what the database or storage system ultimately guarantees.
 
-`@AccessType` lựa chọn cách mapper truy cập object. `@ReadOnlyProperty` mô tả một thuộc tính được nạp nhưng loại khỏi chiều ghi trong mapping hỗ trợ annotation. Hành vi cuối cùng phải được đánh giá trên constructor/accessor, converter và thao tác cụ thể của store.
+`@AccessType` selects how the mapper accesses objects. `@ReadOnlyProperty` describes a property that is loaded yet excluded from writes in mapping implementations supporting the annotation. Final behavior must be evaluated across constructors/accessors, converters, and the store's specific operations.

@@ -1,25 +1,25 @@
-# Kiểm thử topology, converter và producer/consumer khác ngôn ngữ
+# Testing Topology, Converters, and Polyglot Producers/Consumers
 
-## 1. Tại sao test “đã gọi `convertAndSend`” chưa đủ?
+## 1. Why Testing "Called `convertAndSend`" Is Not Enough
 
-Trong ứng dụng dùng **Spring AMQP** và **RabbitMQ**, producer có thể publish thành công theo góc nhìn của Java nhưng consumer vẫn không nhận được dữ liệu đúng:
+In applications using **Spring AMQP** and **RabbitMQ**, a producer can publish successfully from Java's perspective while the consumer still fails to receive the right data:
 
-- Exchange tồn tại nhưng **binding** sai routing key; message không tới queue đích.
-- `RabbitTemplate` gửi object Java bằng một converter, còn consumer Python chỉ hiểu UTF-8 JSON; body hoặc `contentType` không đúng hợp đồng.
-- Cả producer và consumer Java cùng dùng header `__TypeId__` chứa tên class Java nên chạy tốt nội bộ, nhưng service Node.js/Python không hiểu class đó.
-- Consumer parse được dữ liệu nhưng ACK trước khi database commit; khi lỗi xảy ra, message đã bị xóa.
-- Một event được giao lại, service khác ngôn ngữ xử lý **hai lần** vì không dùng chung quy tắc idempotency.
+- The exchange exists, yet the **binding** uses the wrong routing key; the message never reaches the target queue.
+- `RabbitTemplate` sends a Java object with one converter, while a Python consumer expects UTF-8 JSON; the body or `contentType` violates the contract.
+- Both Java producer and consumer rely on the `__TypeId__` header carrying a Java class name so internal tests pass, yet Node.js/Python services cannot understand that class name.
+- The consumer parses the payload but ACKs before the database commits; when a crash happens, the message is gone.
+- An event is redelivered, and a polyglot service processes it **twice** because both sides do not share an idempotency contract.
 
-Bài **“Kiểm thử topology, converter và producer/consumer khác ngôn ngữ”** thuộc chương **Kiểm thử** trong module `SPRING_AMQP`. Ta sẽ kiểm tra exchange, queue và binding trên broker thật; kiểm thử `MessageConverter`; thiết kế **wire contract độc lập Java**; sau đó thực hiện hai chiều **Java → Python** và **Python → Java** với dữ liệu, metadata và kết quả nghiệp vụ có thể đối chiếu.
+This lesson, **"Testing Topology, Converters, and Polyglot Producers/Consumers"**, belongs to the **Testing** chapter of the `SPRING_AMQP` module. We verify exchanges, queues, and bindings on a real broker; test `MessageConverter`; design a **Java-independent wire contract**; and then test both **Java → Python** and **Python → Java** directions with verifiable payloads, metadata, and business outcomes.
 
-Sau khi học, bạn cần viết được một test plan chứng minh:
+After this lesson, you should be able to write a test plan proving:
 
-1. **Route đúng:** event có routing key hợp lệ được đưa tới queue cần thiết; routing key sai được phát hiện, không âm thầm mất event.
-2. **Giải mã đúng:** cùng body JSON/metadata được nhiều ngôn ngữ hiểu giống nhau.
-3. **Xử lý đúng:** lỗi, ACK, retry, DLQ, duplicate và schema version có kết quả nhất quán.
-4. **Phát hiện sai lệch:** một thay đổi exchange type, queue arguments, converter hoặc DTO làm test thất bại trước khi deploy.
+1. **Right routing:** events with valid routing keys reach the intended queue; invalid routing keys are detected rather than silently dropped.
+2. **Right decoding:** the exact same JSON body and metadata are interpreted identically across languages.
+3. **Right handling:** errors, ACKs, retries, DLQs, duplicates, and schema versions produce consistent outcomes.
+4. **Drift detection:** changing an exchange type, queue argument, converter, or DTO fails tests before deployment.
 
-## 2. Phân lớp kiểm thử
+## 2. Test Layering
 
 ```mermaid
 flowchart TB
@@ -29,19 +29,19 @@ flowchart TB
     P --> F["Failure & recovery tests<br/>redelivery, retry, DLQ, reconnect"]
 ```
 
-| Lớp | Môi trường | Nên kiểm tra | Không chứng minh được |
+| Layer | Environment | What to Test | Cannot Prove |
 | --- | --- | --- | --- |
-| Unit | JVM, không broker | JSON schema, Jackson mapping, validation, idempotency logic | Broker route thật, xác nhận gửi, redelivery |
-| `TestRabbitTemplate` hoặc mock | Spring context, không broker thật | Listener method, chuyển đổi/dispatch ở phạm vi mô phỏng | Binding, exchange type, queue durability, network failure |
-| Broker integration | RabbitMQ Testcontainers/broker thử nghiệm | Declaration, routing, publisher confirms, ACK/reject, DLX | Service Python/Node hiểu contract nếu chưa chạy chúng |
-| Polyglot contract | RabbitMQ thật + hai client khác ngôn ngữ | Bytes, charset, properties, JSON schema, hai chiều giao nhận | Độ tin cậy khi crash nếu chưa fault-inject |
-| Fault injection | Broker và DB thử nghiệm | Lost confirm, duplicate, retry/DLQ, commit/ACK window, reconnect | Tính đúng trong mọi tình huống chưa được mô hình hóa |
+| Unit | JVM, no broker | JSON schema, Jackson mapping, validation, idempotency logic | Real broker routing, publish confirms, redelivery |
+| `TestRabbitTemplate` or mocks | Spring context, no real broker | Listener methods, conversion/dispatch in simulation | Bindings, exchange types, queue durability, network failures |
+| Broker integration | RabbitMQ Testcontainers/test broker | Declarations, routing, publisher confirms, ACK/reject, DLX | That Python/Node services understand the contract unless run |
+| Polyglot contract | Real RabbitMQ + two cross-language clients | Bytes, charset, properties, JSON schema, bidirectional delivery | Crash reliability without fault injection |
+| Fault injection | Test broker and DB | Lost confirms, duplicates, retry/DLQ, commit/ACK window, reconnect | Correctness across unmodeled scenarios |
 
-Các công cụ `spring-rabbit-test` như `@RabbitListenerTest`, `RabbitListenerTestHarness`, `@SpringRabbitTest` và `TestRabbitTemplate` hữu ích cho lớp kiểm thử component. **Không dùng kết quả `TestRabbitTemplate` để khẳng định binding trên RabbitMQ là đúng**: template này định tuyến trực tiếp tới listener trong test context theo tên queue, không thực hiện exchange routing trên broker thật.
+`spring-rabbit-test` tools such as `@RabbitListenerTest`, `RabbitListenerTestHarness`, `@SpringRabbitTest`, and `TestRabbitTemplate` are valuable for component tests. **Never use `TestRabbitTemplate` results to claim RabbitMQ bindings are correct**: that template dispatches directly to listeners in the test context by queue name without executing exchange routing on a real broker.
 
-## 3. Thiết kế topology mẫu và các bất biến cần test
+## 3. Sample Topology and Invariants to Test
 
-Ta có sự kiện `OrderCreated` từ ứng dụng đặt hàng:
+Consider an `OrderCreated` event from an ordering application:
 
 ```mermaid
 flowchart LR
@@ -52,21 +52,21 @@ flowchart LR
     DLX -->|"orders.failed"| DLQ["orders.dead.q"]
 ```
 
-Một topology đúng cần chứng minh **nhiều bất biến cùng lúc**:
+A correct topology must prove **multiple invariants simultaneously**:
 
-| Bất biến | Phép kiểm thử | Dấu hiệu lỗi |
+| Invariant | Verification | Failure Symptom |
 | --- | --- | --- |
-| `orders.events.x` là direct exchange durable | Khai báo trên broker thử, inspect type/durable | Mismatch dẫn đến channel error `PRECONDITION_FAILED` |
-| `orders.created.q` tồn tại, durable | Passive declare hoặc `AmqpAdmin.getQueueProperties` | `404 NOT_FOUND` nếu queue thiếu |
-| Binding có routing key `orders.created` | Publish event có ID duy nhất, đọc đúng queue | Event không xuất hiện ở queue, dù queue tồn tại |
-| Sai key không được coi là đã route | `mandatory=true` + returns, đối chiếu ID | Publish có thể được confirm ACK nhưng không tới queue |
-| Dead-letter đúng đích | Reject không requeue, xác minh event ở `orders.dead.q` | Event mất hoặc vòng retry sai |
-| Queue arguments không bị đổi ngoài ý muốn | So sánh expected vs actual và kiểm tra redeclare | `PRECONDITION_FAILED` khi khác DLX/TTL/queue type |
-| Consumer dùng đúng virtual host | Kiểm tra `ConnectionFactory`, auth, vhost | Client nhìn topology của vhost khác |
+| `orders.events.x` is a durable direct exchange | Declare on test broker, inspect type/durability | Mismatch triggers channel error `PRECONDITION_FAILED` |
+| `orders.created.q` exists and is durable | Passive declare or `AmqpAdmin.getQueueProperties` | `404 NOT_FOUND` if queue is missing |
+| Binding has routing key `orders.created` | Publish event with unique ID, read from target queue | Event never appears in queue even though queue exists |
+| Wrong key is not treated as routed | `mandatory=true` + returns, reconcile by ID | Publish may get confirm ACK yet never reach a queue |
+| Dead-letter goes to right target | Reject without requeue, verify event in `orders.dead.q` | Event disappears or enters wrong retry loop |
+| Queue arguments not changed unexpectedly | Compare expected vs. actual and test redeclaration | `PRECONDITION_FAILED` when DLX/TTL/queue type differs |
+| Consumer uses the right virtual host | Check `ConnectionFactory`, auth, vhost | Client sees topology of a different vhost |
 
-### 3.1. Khai báo bằng Spring AMQP
+### 3.1. Declaring with Spring AMQP
 
-Ví dụ Java 17+, Spring Boot 3.x/Spring AMQP 3.x. Các tên cố định phục vụ lab; khi CI chạy song song, nên đặt namespace riêng theo test suite hoặc dùng broker container riêng.
+Java 17+, Spring Boot 3.x/Spring AMQP 3.x example. Fixed names are used for the lab; when CI runs suites in parallel, namespace names per suite or use isolated broker containers.
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -105,17 +105,17 @@ public class OrderContractTopology {
 }
 ```
 
-Đối với production, có thể ưu tiên **RabbitMQ policies** cho các giới hạn phù hợp (TTL/DLX) để giảm nguy cơ thay immutable queue arguments. Trong test, định nghĩa topology phải khớp với cách provision thực tế. Không xóa queue đang có dữ liệu chỉ vì một test phát hiện mismatch.
+For production, you may prefer **RabbitMQ policies** for applicable settings (TTL/DLX) to reduce the risk of modifying immutable queue arguments. In tests, topology definitions must match how production provisions them. Never delete a live queue holding data just because a test detected a mismatch.
 
-### 3.2. Broker có thể xác nhận publish nhưng message không tới queue
+### 3.2. Broker Can Confirm a Publish Even When the Message Never Reaches a Queue
 
-Trong AMQP 0-9-1, `basic.publish` đến một **exchange tồn tại** nhưng **không có binding phù hợp** có thể bị broker drop nếu `mandatory=false`. Publisher confirm ACK chỉ xác nhận broker đã xử lý publish, **không chứng minh message được định tuyến vào queue**. Với yêu cầu không được mất event, bật `mandatory=true`, publisher returns và verifies tương quan `CorrelationData`.
+In AMQP 0-9-1, `basic.publish` to an **existing exchange** with **no matching binding** can be silently dropped by the broker if `mandatory=false`. Publisher confirm ACK only confirms the broker processed the publish; it **does not prove the message was routed into a queue**. When events must not be lost, enable `mandatory=true`, publisher returns, and correlate via `CorrelationData`.
 
-Đối với **exchange không tồn tại**, broker có thể đóng channel bằng protocol exception. Do đó một test topology phải phân biệt **unroutable** với **exchange missing**, chứ không chỉ kiểm tra có exception hay không.
+For a **nonexistent exchange**, the broker closes the channel with a protocol exception. Therefore, topology tests must distinguish **unroutable** from **missing exchange**, rather than merely checking whether any exception occurred.
 
-## 4. Dùng Testcontainers để kiểm thử topology trên RabbitMQ thật
+## 4. Using Testcontainers to Test Topology on Real RabbitMQ
 
-Thư viện gợi ý cho Spring Boot 3.x:
+Suggested dependencies for Spring Boot 3.x:
 
 ```gradle
 dependencies {
@@ -129,11 +129,11 @@ dependencies {
 }
 ```
 
-Spring Boot BOM hoặc dependency management phải giữ các version tương thích. CI cần có Docker runtime được cho phép, đủ tài nguyên kéo và chạy RabbitMQ image. Test này **không** dựa vào một broker ở `localhost:5672` đang được developer chạy tình cờ.
+The Spring Boot BOM or dependency management must keep versions aligned. CI needs an authorized Docker runtime with enough resources to pull and run the RabbitMQ image. This test **does not** rely on a developer-local broker happening to run on `localhost:5672`.
 
-Các snippet bên dưới dùng **Testcontainers Java 1.x** (artifact `org.testcontainers:rabbitmq`, package `org.testcontainers.containers.RabbitMQContainer`) phổ biến với Spring Boot 3.x. Khi dùng **Testcontainers 2.x**, kiểm tra module `org.testcontainers:testcontainers-rabbitmq` và import `org.testcontainers.rabbitmq.RabbitMQContainer` theo tài liệu phiên bản; đừng phối hợp dependency 2.x với ví dụ import 1.x một cách máy móc.
+The snippets below use **Testcontainers Java 1.x** (artifact `org.testcontainers:rabbitmq`, package `org.testcontainers.containers.RabbitMQContainer`) common with Spring Boot 3.x. On **Testcontainers 2.x**, check `org.testcontainers:testcontainers-rabbitmq` and import `org.testcontainers.rabbitmq.RabbitMQContainer` per version docs; do not mechanically mix 2.x dependencies with 1.x imports.
 
-### 4.1. Tạo broker container và bind configuration
+### 4.1. Creating the Broker Container and Binding Configuration
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -208,11 +208,11 @@ class OrderTopologyIT {
 
     @Test
     void declarationAndBindingReallyWork() {
-        // Trong ứng dụng test chỉ dùng bộ topology IT này,
-        // không có @RabbitListener khác consume cùng queue.
+        // In the test app only this IT topology is used;
+        // no other @RabbitListener consumes the same queue.
         assertNotNull(admin.getQueueProperties(Q));
 
-        // Kết nối thực đến broker: kiểm tra binding gián tiếp.
+        // Real broker connection: verify binding indirectly.
         String id = UUID.randomUUID().toString();
         MessageProperties props = new MessageProperties();
         props.setContentType("application/json");
@@ -235,7 +235,7 @@ class OrderTopologyIT {
 
     @Test
     void unroutableMessageMustBeReturned() throws Exception {
-        // Không chạy song song test khác dùng cùng RabbitTemplate callback.
+        // Do not run another test concurrently using the same RabbitTemplate callback.
         CompletableFuture<ReturnedMessage> signal =
                 new CompletableFuture<>();
         template.setReturnsCallback(signal::complete);
@@ -249,38 +249,38 @@ class OrderTopologyIT {
 }
 ```
 
-Đây là **mẫu integration test tự chứa phần chính**, giả định test được chạy trong một Spring Boot app có auto-configuration cho AMQP. Lớp `@TestConfiguration` lồng trong test cung cấp exchange, queue và binding test. Test thứ hai xác minh **returned message** bằng publisher returns đã bật và `mandatory=true`; nó không thay thế publisher confirms. Phải cô lập các test suite để chúng không cùng consume `Q`; nếu không, `receive()` và `@RabbitListener` sẽ **cạnh tranh** lấy message khiến test thất thường. Callback trên template dùng chung cũng không nên bị nhiều test sửa cùng lúc.
+This is a **mostly self-contained integration test template**, assuming execution inside a Spring Boot app with AMQP auto-configuration. The nested `@TestConfiguration` declares the test exchange, queue, and binding. The second test verifies **returned messages** via enabled publisher returns and `mandatory=true`; it does not replace publisher confirms. Isolate suites so they never consume `Q` concurrently; otherwise `receive()` and `@RabbitListener` will **compete** for messages, making tests erratic. Callbacks on a shared template must also not be mutated concurrently by multiple tests.
 
-**Điểm cần biết:** `RabbitTemplate.receive(...)` là **polling consumer** riêng, không kiểm chứng method `@RabbitListener` hay transaction nghiệp vụ. Test trên chứng minh topology + bytes/properties; listener cần một test khác để đo kết quả xử lý sau ACK/DB commit.
+**Key distinction:** `RabbitTemplate.receive(...)` is a standalone **polling consumer**; it does not test `@RabbitListener` methods or business transactions. The test above verifies topology + wire bytes/properties; listeners need a separate test to verify outcomes after ACK/DB commit.
 
-### 4.2. Khi nào cần kiểm tra *từng thuộc tính* topology?
+### 4.2. When Must You Inspect *Individual* Topology Attributes?
 
-`AmqpAdmin.getQueueProperties(...)` hữu ích để xác minh queue tồn tại và metadata cơ bản, **không đủ để so toàn bộ binding/arguments**. Với hệ thống có DLX, TTL, quorum/classic queue hay policies quan trọng, có thể:
+`AmqpAdmin.getQueueProperties(...)` is useful for checking queue existence and basic metadata, **not sufficient for comparing every binding or argument**. When DLX, TTL, quorum/classic queues, or critical policies matter, you can:
 
-- Dùng RabbitMQ Management HTTP API trên **container/vhost thử nghiệm** để đọc exchange type, queue arguments, bindings và policy áp dụng.
-- Dùng RabbitMQ Java Client `queueDeclarePassive(...)`/`exchangeDeclarePassive(...)` để xác minh tồn tại, nhưng nhớ **passive declare không kiểm tra toàn bộ arguments**.
-- Bắn message định tuyến và kiểm tra nơi đến để xác minh behavior, bao gồm cả dead-letter.
-- Kiểm thử một trường hợp **redeclare sai thuộc tính** trên broker/queue thử riêng để xác nhận broker từ chối bằng `PRECONDITION_FAILED`, không làm hỏng channel đang dùng cho các test tiếp theo.
+- Query the RabbitMQ Management HTTP API on the **test container/vhost** to inspect exchange types, queue arguments, bindings, and applied policies.
+- Use RabbitMQ Java Client `queueDeclarePassive(...)`/`exchangeDeclarePassive(...)` to confirm existence, remembering **passive declare does not check all arguments**.
+- Route live test messages and inspect their destination to prove behavior, including dead-lettering.
+- Test a deliberate **mismatched-attribute redeclare** on an isolated test broker/queue to confirm the broker rejects with `PRECONDITION_FAILED`, without breaking the channel used by subsequent tests.
 
-Không dùng management API với credentials production trong CI. Nếu CI khai báo queue rồi **xóa cả vhost thử nghiệm** khi kết thúc, cách ly giữa test runs sẽ tốt hơn chạy các lệnh purge lên queue chung.
+Never use the management API with production credentials in CI. Having CI declare queues and **delete the entire test vhost** afterward gives cleaner isolation between runs than running purge commands on shared queues.
 
-## 5. MessageConverter: chỉ test round-trip Java là chưa đủ
+## 5. MessageConverter: Testing Only Java Round-Trips Is Not Enough
 
-Spring AMQP sử dụng `MessageConverter` để chuyển từ object ứng dụng sang `Message` (body + metadata) và ngược lại. `RabbitTemplate` và `@RabbitListener` có thể dùng converter **khác nhau** nếu cấu hình thiếu nhất quán.
+Spring AMQP uses `MessageConverter` to map between application objects and `Message` (body + metadata). `RabbitTemplate` and `@RabbitListener` can easily end up with **different converters** if configured inconsistently.
 
-### 5.1. Cần kiểm tra 5 lớp của hợp đồng
+### 5.1. Five Layers of the Contract to Verify
 
-| Lớp | Ví dụ | Lỗi thường gặp |
+| Layer | Example | Common Bugs |
 | --- | --- | --- |
-| Body bytes | UTF-8 JSON với dấu tiếng Việt | Producer dùng Java serialization hoặc charset sai |
-| Content metadata | `contentType=application/json`, `contentEncoding=UTF-8` | Consumer bỏ qua body hoặc converter chọn sai |
-| Business schema | `eventId`, `schemaVersion`, `orderId`, `occurredAt` | Đổi tên field, thêm enum value làm consumer cũ lỗi |
-| AMQP properties | `messageId`, `correlationId`, `deliveryMode=PERSISTENT` | Missing ID, timestamp/expiration dùng đơn vị khác |
-| Optional headers | `traceparent`, `x-business-correlation-id` | Bị mất header hoặc dùng value type không tương thích |
+| Body bytes | UTF-8 JSON with Vietnamese diacritics | Producer uses Java serialization or wrong charset |
+| Content metadata | `contentType=application/json`, `contentEncoding=UTF-8` | Consumer ignores body or picks wrong converter |
+| Business schema | `eventId`, `schemaVersion`, `orderId`, `occurredAt` | Renamed field or new enum value breaks old consumers |
+| AMQP properties | `messageId`, `correlationId`, `deliveryMode=PERSISTENT` | Missing ID, timestamp/expiration in different units |
+| Optional headers | `traceparent`, `x-business-correlation-id` | Stripped headers or incompatible value types |
 
-Hợp đồng **độc lập ngôn ngữ** nên đặc tả body bằng JSON Schema/Avro/Protobuf (tùy hệ thống) và định nghĩa các message properties cần thiết, không phụ thuộc tên class Java.
+A **language-independent** contract should specify the body via JSON Schema/Avro/Protobuf (depending on your stack) and define required message properties without relying on Java class names.
 
-### 5.2. Ví dụ golden fixture
+### 5.2. Golden Fixture Example
 
 ```json
 {
@@ -295,20 +295,20 @@ Hợp đồng **độc lập ngôn ngữ** nên đặc tả body bằng JSON Sch
 }
 ```
 
-Quy tắc **contract** cần thống nhất:
+Agreed **contract rules**:
 
-1. `eventId` định danh **logical event**; khi retry cùng event giữ nguyên ID.
-2. `schemaVersion` là số nguyên; không coi `1`, `"1"` và `1.0` là mặc nhiên tương đương nếu validation không cho phép.
-3. Số tiền dùng **minor units integer** hoặc decimal string có định nghĩa chính xác; tránh số thực double khi nghiệp vụ tiền tệ đòi chính xác.
-4. Timestamp dùng **UTC ISO-8601**; không dựa vào định dạng mặc định của `LocalDateTime`/Python `datetime`.
-5. `customerLabel` kiểm chứng Unicode, không chứa dữ liệu khách hàng thật trong fixture công khai.
-6. Trường mới phải có quy định forward/backward compatibility: bỏ qua unknown field, default khi thiếu, hoặc fail rõ ràng tùy version.
+1. `eventId` identifies the **logical event**; retries of the same event keep the exact same ID.
+2. `schemaVersion` is an integer; never treat `1`, `"1"`, and `1.0` as implicitly equivalent unless validation allows it.
+3. Monetary amounts use **minor-unit integers** or explicitly specified decimal strings; avoid `double` floating point when currency precision matters.
+4. Timestamps use **UTC ISO-8601**; do not rely on default `LocalDateTime` or Python `datetime` formatting.
+5. `customerLabel` exercises Unicode handling, without real customer data in public fixtures.
+6. New fields must define forward/backward compatibility rules: ignore unknown fields, default when absent, or fail explicitly per version.
 
-### 5.3. Kiểm tra JSON converter của Spring
+### 5.3. Testing Spring's JSON Converter
 
-Trong Spring AMQP **3.x**, converter JSON phổ biến là `Jackson2JsonMessageConverter`; Spring AMQP **4.x** chuyển sang `JacksonJsonMessageConverter` dùng Jackson 3. Đừng copy một converter class giữa hai major version mà không kiểm tra API/dependencies.
+In Spring AMQP **3.x**, the standard JSON converter is `Jackson2JsonMessageConverter`; Spring AMQP **4.x** switches to `JacksonJsonMessageConverter` backed by Jackson 3. Do not copy converter classes across major versions without checking APIs and dependencies.
 
-Ví dụ unit test cho Spring AMQP 3.x:
+Unit test example for Spring AMQP 3.x:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -358,7 +358,7 @@ class OrderJsonConverterTest {
         props.setContentEncoding("UTF-8");
         Message incoming = new Message(body, props);
 
-        // Không có __TypeId__: converter có thể trả Map mặc định.
+        // Without __TypeId__: the converter may return a Map by default.
         Object result = converter.fromMessage(incoming);
         assertInstanceOf(java.util.Map.class, result);
         var values = (java.util.Map<?, ?>) result;
@@ -368,13 +368,13 @@ class OrderJsonConverterTest {
 }
 ```
 
-Trong unit test này ta kiểm tra **body và metadata**, không ép mọi message cross-language phải chứa `__TypeId__`. Khi `@RabbitListener` có tham số DTO kiểu **concrete**, converter JSON của Spring có thể suy ra kiểu từ tham số method dù message không có Java type headers. Nếu dùng interface/abstract target, class-level `@RabbitListener` hoặc generic phức tạp, quy tắc type inference có thể khác.
+In this unit test we verify **body and metadata**, without requiring every cross-language message to carry `__TypeId__`. When `@RabbitListener` declares a **concrete** DTO parameter, Spring's JSON converter can infer the target type from the method parameter even without Java type headers. If you use an interface/abstract target, class-level `@RabbitListener`, or complex generics, type inference rules differ.
 
-**Cảnh báo bảo mật:** `__TypeId__`, `__ContentTypeId__`, `__KeyTypeId__` do Java converter tạo là metadata phụ thuộc implementation. Không cho message bên ngoài tùy ý yêu cầu deserialize thành bất kỳ class nào bằng cách `trustedPackages("*")`; ưu tiên DTO/schema tường minh và tập package/class được phép.
+**Security warning:** `__TypeId__`, `__ContentTypeId__`, and `__KeyTypeId__` generated by Java converters are implementation-specific metadata. Never let external messages dictate deserialization into arbitrary classes via `trustedPackages("*")`; prefer explicit DTOs/schemas and strict allowlisted packages/classes.
 
-### 5.4. Cấu hình converter ở cả template và listener
+### 5.4. Configuring the Converter on Both Template and Listener
 
-Ví dụ Spring Boot 3.x:
+Spring Boot 3.x example:
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -414,43 +414,43 @@ public class JsonMessagingConfiguration {
 }
 ```
 
-Với `@RabbitListener(queues = "...", containerFactory = "jsonListenerFactory")` nhận một DTO cụ thể, Spring có thể deserialize JSON từ Python (không có header class Java). Dù vậy cần test chính method signature dùng trong production, vì đổi signature từ DTO sang `Object` hoặc một interface có thể đổi cách converter xác định type.
+With `@RabbitListener(queues = "...", containerFactory = "jsonListenerFactory")` taking a concrete DTO, Spring can deserialize JSON sent from Python (without Java class headers). Still, test the exact method signature used in production, because changing a parameter from a DTO to `Object` or an interface changes how the converter resolves types.
 
-## 6. Kiểm thử tương thích đa ngôn ngữ: thống nhất wire contract
+## 6. Polyglot Compatibility Testing: Agreeing on the Wire Contract
 
-Lựa chọn để bắt đầu là **AMQP 0-9-1 ở cả hai phía**: Spring AMQP phía Java và Pika phía Python. Không trộn lẫn **AMQP 1.0** và 0-9-1 mà không có một bài compatibility riêng cho protocol translation.
+The starting choice is **AMQP 0-9-1 on both sides**: Spring AMQP in Java and Pika in Python. Do not mix **AMQP 1.0** and 0-9-1 without dedicated compatibility testing for protocol translation.
 
-### 6.1. Contract cho `OrderCreated` (AMQP 0-9-1)
+### 6.1. Contract for `OrderCreated` (AMQP 0-9-1)
 
 | Field | Java (`MessageProperties`) | Python (`pika.BasicProperties`) |
 | --- | --- | --- |
-| Body | `byte[]` chứa UTF-8 JSON | `bytes` từ `json.dumps(...).encode("utf-8")` |
+| Body | `byte[]` containing UTF-8 JSON | `bytes` from `json.dumps(...).encode("utf-8")` |
 | Content type | `setContentType("application/json")` | `content_type="application/json"` |
 | Charset | `setContentEncoding("UTF-8")` | `content_encoding="utf-8"` |
 | Message ID | `setMessageId(eventId)` | `message_id=event_id` |
 | Correlation ID | `setCorrelationId(workflowId)` | `correlation_id=workflow_id` |
 | Persistence | `MessageDeliveryMode.PERSISTENT` | `delivery_mode=2` |
-| Schema version | Trong JSON body | Trong JSON body |
+| Schema version | Inside JSON body | Inside JSON body |
 | Custom header | `setHeader("x-business-correlation-id", ...)` | `headers={"x-business-correlation-id": ...}` |
 
-`content_type` là tên property trong Pika; `contentType` là API phía Spring. Kiểu dữ liệu trong JSON/headers phải được quy ước: số nguyên dùng kiểu JSON number phù hợp; ID dùng string; timestamp dùng chuỗi UTC. **Không** đặt tên Java class vào body hoặc buộc Python phải phát `__TypeId__`.
+`content_type` is Pika's property name; `contentType` is Spring's API. Data types in JSON/headers must be standardized: integers use proper JSON numbers; IDs use strings; timestamps use UTC strings. **Never** embed Java class names in the body or force Python to emit `__TypeId__`.
 
-### 6.2. Python producer gửi cho Java consumer
+### 6.2. Python Producer Sending to Java Consumer
 
-Ví dụ script Python 3 dùng `pika` và môi trường RabbitMQ thử nghiệm:
+Python 3 example script using `pika` and a test RabbitMQ environment:
 
 ```python
 import json
 import os
 import pika
 
-# Không hard-code password production vào mã.
+# Never hardcode production passwords in code.
 url = os.environ.get(
     "AMQP_URL", "amqp://guest:guest@localhost:5672/%2F")
 connection = pika.BlockingConnection(pika.URLParameters(url))
 channel = connection.channel()
 
-# Khai báo tương đương với phía Java.
+# Declare topology matching the Java side.
 channel.exchange_declare(
     exchange="orders.events.x", exchange_type="direct", durable=True)
 channel.queue_declare(queue="orders.created.q", durable=True,
@@ -486,7 +486,7 @@ properties = pika.BasicProperties(
     headers={"x-business-correlation-id": "checkout-req-123"}
 )
 
-# Publisher confirms + mandatory để không âm thầm mất event unroutable.
+# Publisher confirms + mandatory to avoid silently dropping unroutable events.
 channel.confirm_delivery()
 try:
     channel.basic_publish(
@@ -500,13 +500,13 @@ finally:
     connection.close()
 ```
 
-**Điều kiện chạy:** Exchange `orders.dead.x` phải đã được provision nếu khai báo work queue dùng DLX và muốn dead-letter hoạt động; tên queue/exchange, DLX arguments phải **tương đương** với Java config. Khi có broker riêng cho test, nên provision topology bằng một công cụ duy nhất trước khi cả hai client kết nối. Ví dụ Python ở trên minh họa việc khai báo tương đương; không tự sửa queue production đang có arguments khác.
+**Execution requirements:** exchange `orders.dead.x` must already be provisioned if declaring a work queue with DLX and expecting dead-lettering to work; queue/exchange names and DLX arguments must be **identical** to the Java config. With a dedicated test broker, provision topology via a single tool before both clients connect. The Python snippet above illustrates matching declarations; never modify a live queue that has differing arguments.
 
-`channel.confirm_delivery()` của Pika đưa channel vào chế độ publisher confirms. Với `mandatory=True`, một publish không route được có thể được báo bằng `pika.exceptions.UnroutableError`. **Kết quả publish mất kết nối hoặc timeout có thể chưa xác định**; retry cùng logical event phải giữ `eventId`.
+Pika's `channel.confirm_delivery()` switches the channel into publisher confirms mode. With `mandatory=True`, an unroutable publish raises `pika.exceptions.UnroutableError`. **Publish outcomes on connection loss or timeout can be indeterminate**; retrying the same logical event must preserve `eventId`.
 
-### 6.3. Java consumer nhận JSON từ Python
+### 6.3. Java Consumer Receiving JSON from Python
 
-Một listener minh họa nhận **body bytes** để hoàn toàn không phụ thuộc Java type headers của sender:
+An illustrative listener reading **raw body bytes** so it has zero dependence on sender Java type headers:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -550,9 +550,9 @@ public class PythonCompatibleListener {
             throw new IllegalArgumentException("messageId mismatch");
         }
 
-        // Bên dưới phải commit inbox + side effect trong một DB transaction.
+        // Below must commit inbox + side effect in one DB transaction.
         service.applyOnce(eventId, event);
-        // AUTO ACK chỉ sau khi method trả về thành công.
+        // AUTO ACK only after the method returns cleanly.
     }
 }
 
@@ -561,13 +561,13 @@ interface OrderProcessingService {
 }
 ```
 
-Đoạn trên minh họa ranh giới wire protocol. Trong production, cần validate **đầy đủ** JSON Schema, giới hạn kích thước body, kiểm tra các giá trị enum/timestamp, và phân loại lỗi validation là lỗi vĩnh viễn để tránh requeue nóng. `ObjectMapper` ở đây là Jackson 2 theo Spring Boot 3.x; khi nâng Spring Boot/Jackson major version phải cập nhật dependency/API phù hợp.
+This snippet illustrates the wire-protocol boundary. In production, validate the **full** JSON Schema, cap body sizes, validate enum/timestamp values, and classify validation errors as permanent failures to avoid hot requeue loops. Here `ObjectMapper` is Jackson 2 per Spring Boot 3.x; when upgrading Spring Boot/Jackson major versions, update dependencies/APIs accordingly.
 
-Nếu dùng `@RabbitListener(OrderCreatedV1 event)` với `Jackson2JsonMessageConverter`, framework có thể suy kiểu DTO từ method signature. Đó là lựa chọn tiện hơn nhưng vẫn phải kiểm thử với **message thật do Python phát**, không chỉ một Java producer dùng cùng converter.
+If using `@RabbitListener(OrderCreatedV1 event)` with `Jackson2JsonMessageConverter`, the framework can infer the DTO type from the method signature. That is more ergonomic, yet still must be tested with **real messages emitted by Python**, not solely a Java producer using the same converter.
 
-### 6.4. Java producer gửi cho Python consumer
+### 6.4. Java Producer Sending to Python Consumer
 
-Java chủ động xây body UTF-8 JSON và AMQP properties để không buộc Python biết tên Java class:
+Java explicitly constructs UTF-8 JSON bytes and AMQP properties so Python never needs to know Java class names:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -600,9 +600,9 @@ public class CrossLanguagePublisher {
 }
 ```
 
-Ở đây `.send(...)` không đợi confirm. Khi xây test producer tin cậy, thêm `CorrelationData`, bật `publisher-confirm-type=correlated`, `publisher-returns=true`, `template.mandatory=true`, sau đó đợi confirm và kiểm tra returned message. Publisher confirm **không** có nghĩa Python consumer đã commit công việc.
+Here `.send(...)` does not wait for confirms. When building a reliable producer test, attach `CorrelationData`, enable `publisher-confirm-type=correlated`, `publisher-returns=true`, `template.mandatory=true`, await confirms, and check for returned messages. A publisher confirm **does not** mean the Python consumer has committed its work.
 
-Python consumer nhận một message rồi ACK **sau bước xử lý minh họa**:
+Python consumer receiving a message and ACKing **after the illustrative processing step**:
 
 ```python
 import json
@@ -626,16 +626,16 @@ def on_order_created(ch, method, properties, body):
                 or event.get("eventId") != properties.message_id):
             raise ValueError("Invalid event contract")
 
-        # DEMO: trong ứng dụng thật, phải commit DB/inbox trước ACK.
+        # DEMO: in a real application, commit DB/inbox before ACK.
         print("Received:", event["eventId"], event["orderId"])
         ch.basic_ack(delivery_tag=method.delivery_tag)
     except (ValueError, UnicodeDecodeError, KeyError) as exc:
         print("Invalid payload:", exc)
-        # Phụ thuộc queue có DLX phù hợp; không requeue vô hạn.
+        # Relies on the queue having a proper DLX; do not requeue infinitely.
         ch.basic_reject(
             delivery_tag=method.delivery_tag, requeue=False)
     except Exception:
-        # Lỗi tạm thời: cần retry có backoff/DLQ theo chính sách.
+        # Transient error: requires backoff retries/DLQ per policy.
         ch.basic_nack(
             delivery_tag=method.delivery_tag, requeue=True)
 
@@ -650,56 +650,56 @@ finally:
     connection.close()
 ```
 
-**Chỉ chạy một consumer nhận từ work queue khi cần so sánh toàn bộ message**: nếu Java và Python cùng subscribe `orders.created.q` thì chúng là **competing consumers** và có thể chia nhau các delivery, không phải mỗi ngôn ngữ đều nhận cùng message. Test hai chiều trên cùng queue phải chạy **tuần tự**, hoặc tạo hai queue độc lập được bind để nhận các bản copy.
+**Run only one consumer on the work queue when verifying full message delivery**: if Java and Python subscribe to `orders.created.q` at the same time, they act as **competing consumers** and split deliveries between them rather than each language receiving every message. Bidirectional tests on the same queue must run **sequentially**, or declare two separate queues bound to receive copies.
 
-## 7. Cross-language contract test matrix
+## 7. Cross-Language Contract Test Matrix
 
-Không dừng ở một message `"hello"` hoặc một DTO cực đơn giản. Cần có fixture đại diện cả dữ liệu hợp lệ và biên:
+Do not stop at a `"hello"` message or an overly trivial DTO. Include fixtures covering valid data and edge cases:
 
-| Mã | Producer → Consumer | Test data | Kỳ vọng |
+| Code | Producer → Consumer | Test Data | Expectation |
 | --- | --- | --- | --- |
-| CL-01 | Java → Java | JSON schema v1 chuẩn | Baseline parse đúng |
-| CL-02 | **Python → Java** | Unicode tiếng Việt, `message_id`, `correlation_id` | Java nhận bytes và business IDs chính xác |
-| CL-03 | **Java → Python** | Cùng event theo fixture | Python hiểu fields, số nguyên, timestamp |
-| CL-04 | Node.js → Java | JSON từ `amqplib`, `contentType` rõ ràng | Java không cần `__TypeId__` |
-| CL-05 | Java → Node.js | Bytes UTF-8, headers và persistent flag | Node không phụ thuộc Java serializer |
-| CL-06 | Python → Java | Thiếu `schemaVersion`, sai kiểu `eventId` | Validation fail có chủ đích, reject/DLQ |
-| CL-07 | Java → Python | Unknown field mới | Hành vi forward-compatible như hợp đồng |
-| CL-08 | Python → Java | Decimal/large integer, zero, null | Không mất độ chính xác hoặc thay null thành mặc định sai |
-| CL-09 | Hai ngôn ngữ | Cùng `eventId` được gửi lại | Side effect commit đúng một lần nhờ inbox |
-| CL-10 | Hai ngôn ngữ | `contentType` sai, binary protobuf gửi vào JSON queue | Lỗi converter được bắt; không ACK như thành công |
-| CL-11 | Hai ngôn ngữ | Publish tới key không binding | Có return/negative outcome, không báo success giả |
-| CL-12 | Hai ngôn ngữ | Producer/consumer restart và mất kết nối | Redelivery + idempotency đúng |
-| CL-13 | Hai ngôn ngữ | Correlation ID cho request/reply | Reply match chính xác, timeout có giới hạn |
-| CL-14 | Hai ngôn ngữ | Message lớn gần giới hạn broker | Hệ thống từ chối/giới hạn rõ; không làm hỏng consumer |
+| CL-01 | Java → Java | Standard JSON schema v1 | Baseline parses cleanly |
+| CL-02 | **Python → Java** | Vietnamese Unicode, `message_id`, `correlation_id` | Java receives exact bytes and business IDs |
+| CL-03 | **Java → Python** | Same fixture event | Python reads fields, integers, timestamps |
+| CL-04 | Node.js → Java | JSON from `amqplib`, explicit `contentType` | Java needs no `__TypeId__` |
+| CL-05 | Java → Node.js | UTF-8 bytes, headers, and persistent flag | Node does not depend on Java serializer |
+| CL-06 | Python → Java | Missing `schemaVersion`, wrong `eventId` type | Validation fails intentionally; reject/DLQ |
+| CL-07 | Java → Python | New unknown field | Forward-compatible behavior per contract |
+| CL-08 | Python → Java | Decimal/large integer, zero, null | No precision loss or wrong null defaults |
+| CL-09 | Both languages | Same `eventId` resent | Side effect commits once via inbox |
+| CL-10 | Both languages | Wrong `contentType`, binary protobuf sent to JSON queue | Converter error caught; never ACKed as success |
+| CL-11 | Both languages | Publish to unbound key | Return/negative outcome; never falsely marked successful |
+| CL-12 | Both languages | Producer/consumer restarts and disconnects | Redelivery + idempotency work properly |
+| CL-13 | Both languages | Correlation ID for request/reply | Replies match accurately, bounded timeouts |
+| CL-14 | Both languages | Large message near broker limits | System rejects/bounds cleanly without crashing consumer |
 
-**Node.js:** Nếu sử dụng `amqplib`, body được gửi bằng `Buffer.from(JSON.stringify(event), "utf8")` và properties có `contentType`, `contentEncoding`, `messageId`, `correlationId`, `persistent`; consumer nhận `msg.content` là `Buffer`, dùng `JSON.parse(msg.content.toString("utf8"))`. Một test Node.js cũng cần chờ publisher confirm khi dùng `ConfirmChannel` và chỉ ACK sau xử lý.
+**Node.js:** When using `amqplib`, publish the body with `Buffer.from(JSON.stringify(event), "utf8")` and properties `contentType`, `contentEncoding`, `messageId`, `correlationId`, and `persistent`; consumers receive `msg.content` as a `Buffer` and parse via `JSON.parse(msg.content.toString("utf8"))`. Node.js tests should also await publisher confirms with `ConfirmChannel` and ACK only after processing.
 
-### So sánh output nghiệp vụ thay vì byte-for-byte
+### Compare Business Output Instead of Byte-for-Byte Equality
 
-JSON object không có nghĩa **thứ tự key** phải giống giữa Java/Python/Node. Producer Python có thể xuất `"eventId"` trước `"orderId"` nhưng Java serializer đổi thứ tự. Các test schema nên parse JSON rồi so sánh cấu trúc:
+JSON objects do not guarantee **identical key order** across Java/Python/Node. A Python producer might serialize `"eventId"` before `"orderId"` while Java orders keys differently. Schema tests should parse JSON and compare semantic structure:
 
 ```text
 eventId            == "evt-2026-0001"
 schemaVersion      == 1
 totalMinorUnits    == 150000 (integer)
 currency           == "VND"
-occurredAt         parse thành cùng UTC instant
-customerLabel      giữ nguyên Unicode
+occurredAt         parses to the same UTC instant
+customerLabel      preserves Unicode
 ```
 
-Nếu hệ thống dùng chữ ký số trên **raw bytes** thay vì JSON semantic value, phải quy định **canonical JSON serialization** riêng; khi đó test byte-for-byte là bắt buộc. Đây là một yêu cầu khác với kiểm thử thông thường về tương thích schema.
+If a system computes digital signatures over **raw bytes** instead of semantic JSON values, define a dedicated **canonical JSON serialization**; byte-for-byte tests are mandatory in that case. That is a stricter requirement than typical schema compatibility testing.
 
-## 8. Test listener: quan sát đúng thời điểm xử lý và xác nhận
+## 8. Testing Listeners: Observing the Right Moment of Processing and Confirmation
 
-`@RabbitListenerTest` và `RabbitListenerTestHarness` trong `spring-rabbit-test` có thể spy/capture invocation của listener; một số test dùng latch/await để tránh ngủ cố định. Nhưng **kiểm tra method đã được gọi chưa đủ**:
+`@RabbitListenerTest` and `RabbitListenerTestHarness` in `spring-rabbit-test` can spy/capture listener invocations; some tests use latches/awaits to avoid fixed sleeps. Yet **checking that the method was invoked is not enough**:
 
-- Method trả về trước khi database commit? Có thể gây ACK sớm.
-- Có exception chuyển đổi payload trước khi method được gọi? Harness có thể không thấy một invocation thành công.
-- Exception có khiến requeue, DLQ hoặc retry không? Cần test với broker thật.
-- Khi listener đã commit nhưng ACK bị mất, handler có idempotent không?
+- Did the method return before the database committed? That can cause premature ACK.
+- Was there a payload conversion exception before the method was invoked? The harness may not observe a successful invocation.
+- Does an exception trigger requeue, DLQ, or retry? That must be tested against a real broker.
+- If the listener committed and the ACK was lost, is the handler idempotent?
 
-Một business handler nên được tách khỏi listener để test độc lập. Ví dụ với PostgreSQL:
+Isolate business handlers from listeners so they can be tested independently. PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -708,7 +708,7 @@ CREATE TABLE processed_events (
 );
 ```
 
-Pseudo-code trong **một database transaction**:
+Pseudo-code inside **one database transaction**:
 
 ```text
 BEGIN
@@ -722,9 +722,9 @@ COMMIT
 ACK delivery
 ```
 
-Đối với hai consumer chạy đồng thời hoặc một message bị redeliver, unique constraint phải ngăn duplicate trên database. Không chỉ dùng `if (!repository.exists(eventId)) insert` vì hai thread/process có thể cùng thấy event chưa tồn tại. `messageId` phải được producer giữ ổn định khi retry cùng logical event; nếu không, consumer cần dedup bằng `eventId` trong payload.
+Under two concurrent consumers or redeliveries, the unique constraint must block duplicates at the database layer. Never rely solely on `if (!repository.exists(eventId)) insert`, because two threads/processes can both observe the event missing. `messageId` must be kept stable by the producer across retries of the same logical event; otherwise, the consumer must deduplicate by payload `eventId`.
 
-## 9. Failure tests: làm thế nào để chứng minh không mất dữ liệu?
+## 9. Failure Tests: How to Prove Zero Data Loss?
 
 ```mermaid
 sequenceDiagram
@@ -733,34 +733,34 @@ sequenceDiagram
     participant C as Consumer
     participant DB as Database
     P->>R: Publish(eventId=E1)
-    R-->>P: Confirm có thể thất lạc
+    R-->>P: Confirm may be lost
     R->>C: Deliver E1
     C->>DB: BEGIN + insert inbox(E1) + side effect
     DB-->>C: COMMIT
-    Note over C,R: Consumer chết trước ACK
+    Note over C,R: Consumer dies before ACK
     R->>C: Redeliver E1
-    C->>DB: inbox(E1) đã tồn tại; không làm side effect
+    C->>DB: inbox(E1) already exists; skip side effect
     C-->>R: ACK E1
 ```
 
-| Failure injection | Cần chứng minh | Điều không được suy luận |
+| Fault Injection | What Must Be Proven | What Must Not Be Inferred |
 | --- | --- | --- |
-| Exchange không tồn tại | Publish lỗi rõ ràng, channel được phục hồi/đóng đúng | “Không có exception” nghĩa là đã route |
-| Binding thiếu, mandatory=false | Broker có thể discard message; test phải phát hiện config sai | Publisher confirm ACK nghĩa queue nhận |
-| Binding thiếu, mandatory=true | Returned message được callback ghi nhận, không mark outbox published | `basic.return` là consumer reject |
-| Consumer parse sai UTF-8/JSON | Reject/DLQ theo policy, không chạy side effect | Retry vô hạn là cách sửa schema |
-| Database lỗi tạm thời | Không ACK như success; retry có backoff | Requeue nhanh luôn an toàn |
-| Commit DB thành công nhưng ACK chưa tới broker | Có thể redeliver; inbox chặn xử lý lại | Delivery `redelivered=true` chứng minh DB đã commit |
-| Publisher đã được broker nhận nhưng confirm thất lạc | Retry cùng `eventId`; chấp nhận duplicate và dedup | Timeout nghĩa broker chắc chắn chưa có message |
-| DLX hoặc DLQ binding sai | Kiểm thử DLQ route riêng, cảnh báo failure | Chỉ cấu hình `x-dead-letter-exchange` là đủ |
-| Hai consumer khác ngôn ngữ cùng queue | Không bị lỗi transaction/dedup khi cạnh tranh | Mỗi consumer nhận mọi message |
-| Broker restart | Durable queue & persistent message phù hợp được khôi phục, producer xử lý uncertainty | Khai báo queue durable đảm bảo không mất mọi message trong mọi failure mode |
+| Exchange does not exist | Publish fails visibly; channel recovers/closes properly | "No exception" means it routed |
+| Missing binding, `mandatory=false` | Broker may discard message; test catches misconfiguration | Publisher confirm ACK means queue received it |
+| Missing binding, `mandatory=true` | Returned message captured by callback; outbox not marked published | `basic.return` is a consumer reject |
+| Consumer fails UTF-8/JSON parsing | Reject/DLQ per policy; zero side effects | Infinite retry fixes schema bugs |
+| Transient database error | Never ACK as success; retry with backoff | Fast requeue is always safe |
+| DB commit succeeds, ACK never reaches broker | Broker may redeliver; inbox blocks duplicate work | `redelivered=true` proves DB committed |
+| Broker received publish, confirm lost | Retry with same `eventId`; tolerate duplicates via dedup | Timeout means broker definitely never got the message |
+| Wrong DLX or DLQ binding | Dedicated DLQ routing test fails visibly | Declaring `x-dead-letter-exchange` alone is enough |
+| Two polyglot consumers on same queue | No transaction/dedup errors while competing | Every consumer receives every message |
+| Broker restart | Durable queues & persistent messages recover; producer handles uncertainty | Durable queues guarantee zero loss in every failure mode |
 
-### Tại sao các test phải có thời hạn chờ?
+### Why Must Tests Have Bounded Wait Deadlines?
 
-Một hệ thống bất đồng bộ không thể dùng `Thread.sleep(100)` rồi kết luận message chưa đến. Dùng `CountDownLatch`, `Awaitility` hoặc receive timeout đủ thực tế, có giới hạn trên để CI không treo. **Điều kiện hoàn tất** nên là business state đã được commit/quan sát hoặc một ACK/confirm tương ứng, không phải “callback bắt đầu chạy”.
+An asynchronous system cannot call `Thread.sleep(100)` and conclude no message arrived. Use `CountDownLatch`, `Awaitility`, or realistic receive timeouts with upper bounds so CI never hangs. **The completion condition** should be committed/observable business state or a matching ACK/confirm, not "the callback started executing".
 
-Ví dụ AssertJ/Awaitility giả lập:
+Illustrative AssertJ/Awaitility snippet:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -771,91 +771,91 @@ await().atMost(Duration.ofSeconds(15))
             assertEquals(1, orderRepository.countByEventId(eventId)));
 ```
 
-Ví dụ giả định `orderRepository` có method trên và tích hợp `awaitility` trong test dependencies; không dùng nó để khẳng định RabbitMQ ACK đã được broker ghi nhận nếu test không kiểm tra thêm phía broker.
+This assumes `orderRepository` provides that method and `awaitility` is in test dependencies; do not use it to claim RabbitMQ recorded an ACK unless the test verifies broker state separately.
 
-## 10. Quy trình CI: unit → broker → polyglot → fault injection
+## 10. CI Pipeline: Unit → Broker → Polyglot → Fault Injection
 
-### 10.1. Giai đoạn đầu: unit và schema contract
+### 10.1. Stage One: Unit and Schema Contracts
 
-Chạy trên mọi pull request:
+Run on every pull request:
 
-- JSON parsing, schema validation, converter configuration, unknown/missing fields, Unicode, số tiền và timestamp.
-- Unit test cho logic listener/service, idempotency và business state transitions.
-- So sánh fixture bằng JSON semantic equality, không phụ thuộc thứ tự key.
-- Ghi nhận rõ DTO/schema version nào đang được hỗ trợ; tránh thay field required không kiểm soát.
+- JSON parsing, schema validation, converter configuration, unknown/missing fields, Unicode, monetary amounts, and timestamps.
+- Unit tests for listener/service logic, idempotency, and business state transitions.
+- Fixture comparisons via semantic JSON equality, independent of key ordering.
+- Document supported DTO/schema versions clearly; avoid unguarded changes to required fields.
 
-### 10.2. Giai đoạn hai: RabbitMQ Testcontainers
+### 10.2. Stage Two: RabbitMQ Testcontainers
 
-Chạy khi thay đổi module AMQP hoặc mỗi pull request:
+Run on AMQP module changes or every pull request:
 
-- Provision topology trên broker sạch.
-- Test route đúng/sai, DLX, converter, properties, publisher confirms/returns và consumer acknowledgement.
-- Tạo namespace/container riêng cho suite; cleanup sau test.
-- Giữ broker version **tương thích với production**, đồng thời có pipeline kiểm tra bản RabbitMQ sẽ nâng cấp.
+- Provision topology on a clean broker.
+- Test valid/invalid routes, DLX, converters, properties, publisher confirms/returns, and consumer acknowledgements.
+- Isolate namespaces/containers per suite; clean up after tests.
+- Keep broker version **aligned with production**, alongside a pipeline testing upcoming RabbitMQ upgrades.
 
-### 10.3. Giai đoạn ba: polyglot interoperability
+### 10.3. Stage Three: Polyglot Interoperability
 
-Ví dụ test job gồm:
+Example test job sequence:
 
 ```text
 start RabbitMQ container
 provision canonical topology
-publish fixture bằng Python
-receive/assert bằng Java
-reset queue hoặc dùng queue khác
-publish fixture bằng Java
-receive/assert bằng Python
-chạy thêm Node.js khi có consumer/producer Node
+publish fixture with Python
+receive/assert with Java
+reset queue or use another queue
+publish fixture with Java
+receive/assert with Python
+run Node.js too when Node consumer/producer exists
 assert contract + metadata + idempotency + outcome
 ```
 
-Hai client phải dùng **cùng một broker/vhost** và các queue fixtures được phân tách để tránh race. Không chạy cùng lúc hai test cùng nhận từ một queue đã cấu hình competing consumers trừ khi chính đó là mục tiêu của test.
+Both clients must connect to **the same broker/vhost** with separated queue fixtures to avoid races. Never run two tests simultaneously reading from the same competing-consumer queue unless testing competing consumers explicitly.
 
-### 10.4. Giai đoạn bốn: fault injection và nightly
+### 10.4. Stage Four: Fault Injection and Nightly Runs
 
-Các test gây crash, network partition, TTL/DLX, chậm consumer hoặc broker restart thường tốn thời gian. Có thể đưa vào pipeline định kỳ/nightly **nhưng phải có giới hạn thời gian và tiêu chí fail rõ ràng**, không để lỗi bị đánh dấu thành “flaky, retry CI cho qua” không điều tra.
+Tests inducing crashes, network partitions, TTL/DLX delays, slow consumers, or broker restarts take longer. Place them in scheduled/nightly pipelines **with strict time limits and explicit failure criteria**; never dismiss failures as "flaky, just retry CI" without investigating.
 
-Trong tất cả giai đoạn, thu thập log gắn `eventId`, `correlationId`, queue, exchange, routing key và lỗi converter. Không ghi body đầy đủ của message chứa dữ liệu thật, credential hoặc thông tin cá nhân lên CI artifacts.
+Across all stages, collect logs tagged with `eventId`, `correlationId`, queue, exchange, routing key, and converter errors. Never write full message bodies containing real customer data, credentials, or PII into CI artifacts.
 
-## 11. Các lỗi phổ biến khi kiểm thử
+## 11. Common Testing Mistakes
 
-1. **“Unit test `RabbitTemplate` mock pass nghĩa topology đúng.”** Mock không kiểm tra broker, queue hay binding.
-2. **“Java producer và consumer cùng Jackson converter pass thì Python cũng đọc được.”** Java-to-Java có thể dựa vào type headers; cần fixture Python thật.
-3. **“Mọi message mặc nhiên có `messageId`.”** Không: publisher cần gán hoặc định nghĩa `eventId` bền vững trong payload.
-4. **“`CorrelationData.id` là `MessageProperties.correlationId`.”** Không: một cái ghép publisher confirm, cái kia thuộc message/application contract.
-5. **“`contentType=application/json` là chắc body hợp lệ.”** Metadata có thể sai; phải parse/validate body thật.
-6. **“Exchange và queue đã tồn tại thì routing đúng.”** Thiếu/sai binding vẫn làm message unroutable.
-7. **“Publisher confirm ACK chứng minh consumer đã commit.”** Không: đây là hai quá trình độc lập.
-8. **“Cứ bật `auto_ack=True` bên Python cho đơn giản.”** ACK tự động có thể xóa message khi handler chưa commit side effect.
-9. **“Thêm `Thread.sleep` đủ lâu sẽ hết test flaky.”** Nên dùng điều kiện/latch/timeout và cô lập queue; sleep là phỏng đoán.
-10. **“Java, Python, Node cùng consume một queue sẽ nhận giống nhau.”** Chúng là competing consumers; cần nhiều queue để fan-out bản copy.
-11. **“Bật `trustedPackages("*")` giúp converter đa ngôn ngữ.”** Đây không phải giải pháp portability và làm tăng rủi ro deserialization.
-12. **“Test chỉ cần payload happy path.”** Lỗi charset, version, missing header, duplicate, DLQ và lost ACK thường là nguồn incident.
+1. **"Mocked `RabbitTemplate` unit tests pass, so topology is right."** Mocks test neither broker, queues, nor bindings.
+2. **"Java producer and consumer using Jackson converter pass, so Python can read it."** Java-to-Java can rely on type headers; test with real Python fixtures.
+3. **"Every message automatically has `messageId`."** False: the producer must assign it or define a durable `eventId` in the payload.
+4. **"`CorrelationData.id` is `MessageProperties.correlationId`."** False: one correlates publisher confirms, the other belongs to the message/application contract.
+5. **"`contentType=application/json` guarantees a valid body."** Metadata can lie; parse and validate the actual body.
+6. **"Exchange and queue exist, so routing works."** Missing or wrong bindings still make messages unroutable.
+7. **"Publisher confirm ACK proves the consumer committed."** False: those are two independent processes.
+8. **"Just enable `auto_ack=True` in Python for simplicity."** Auto-ACK can discard messages before the handler commits side effects.
+9. **"Increasing `Thread.sleep` long enough eliminates flakiness."** Use conditional awaits/latches/timeouts and queue isolation; sleeps are guesswork.
+10. **"Java, Python, and Node consuming one queue will all get the same messages."** They become competing consumers; fan out copies via separate queues.
+11. **"Setting `trustedPackages("*")` makes converters polyglot."** That is neither a portability fix nor safe, and it expands deserialization risk.
+12. **"Tests only need happy-path payloads."** Charset bugs, version drift, missing headers, duplicates, DLQs, and lost ACKs cause real incidents.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao `TestRabbitTemplate` không thể chứng minh một binding giữa direct exchange và queue được khai báo đúng?
-2. Nêu ba phép kiểm tra cần làm khi exchange và queue đã tồn tại nhưng `@RabbitListener` không nhận message.
-3. `Jackson2JsonMessageConverter` có thể dùng `__TypeId__` cho việc gì? Vì sao không nên lấy tên class Java làm hợp đồng giữa Java và Python?
-4. Khác biệt giữa kiểm thử `toMessage/fromMessage` trên JVM và kiểm thử Python gửi JSON cho Java listener là gì?
-5. Khi đổi một field `totalMinorUnits` từ integer sang decimal string, cần cập nhật và chạy lại những test case nào?
-6. Vì sao `messageId`, `correlationId` và publisher `CorrelationData.id` không thể thay nhau một cách tùy tiện?
-7. Làm thế nào phân biệt một publish **unroutable** với publish đến exchange không tồn tại?
-8. Nếu Java và Python cùng subscribe `orders.created.q`, ai sẽ nhận một message? Muốn so kết quả hai consumer nên thay topology test ra sao?
-9. Test nào chứng minh không tạo hai shipment khi consumer crash sau DB commit trước ACK?
-10. Nên dùng `@RabbitListenerTest` trong trường hợp nào, và khi nào bắt buộc có Testcontainers RabbitMQ?
-11. Đề xuất bộ golden messages đủ kiểm chứng Unicode, timezone, số tiền, unknown field, missing schema version và header lỗi.
-12. Hãy thiết kế pipeline CI chạy tối thiểu hai chiều Java ↔ Python, bao gồm cleanup queue và một nhánh lỗi `mandatory=true`.
+1. Why can `TestRabbitTemplate` not prove that a binding between a direct exchange and a queue is declared properly?
+2. List three checks to perform when both exchange and queue exist yet `@RabbitListener` receives no messages.
+3. What does `Jackson2JsonMessageConverter` use `__TypeId__` for? Why should Java class names not form the contract between Java and Python?
+4. What is the difference between testing `toMessage/fromMessage` in the JVM and testing Python sending JSON to a Java listener?
+5. When changing `totalMinorUnits` from an integer to a decimal string, which test cases must be updated and rerun?
+6. Why are `messageId`, `correlationId`, and publisher `CorrelationData.id` not interchangeable?
+7. How do you distinguish an **unroutable** publish from publishing to a nonexistent exchange?
+8. If Java and Python both subscribe to `orders.created.q`, which one receives a message? How should you adjust the test topology to compare both consumers' outputs?
+9. Which test proves a second shipment is not created when a consumer crashes after a DB commit and before ACK?
+10. When should you use `@RabbitListenerTest`, and when is RabbitMQ Testcontainers mandatory?
+11. Propose a set of golden messages covering Unicode, timezones, monetary amounts, unknown fields, missing schema versions, and malformed headers.
+12. Design a CI pipeline running bidirectional Java ↔ Python tests, including queue cleanup and a `mandatory=true` failure branch.
 
-**Ghi nhớ:** Muốn bảo đảm hệ thống Spring AMQP hoạt động với nhiều ngôn ngữ, hãy kiểm thử từ **topology thật → body/metadata → business outcome**. Unit test converter kiểm tra logic Java nhưng không thay được RabbitMQ Testcontainers; Java ↔ Python/Node contract tests phải dựa trên **schema độc lập ngôn ngữ**, không dựa vào `__TypeId__`. Với các message quan trọng, bổ sung publisher confirms/returns, ACK sau commit, retry/DLQ và idempotency để kiểm thử không chỉ delivery thành công mà cả các cửa sổ lỗi.
+**Takeaway:** To ensure a Spring AMQP system works across languages, test from **real topology → body/metadata → business outcome**. Converter unit tests verify Java logic but cannot replace RabbitMQ Testcontainers; Java ↔ Python/Node contract tests must rely on a **language-independent schema**, never `__TypeId__`. For critical messages, add publisher confirms/returns, post-commit ACKs, retries/DLQ, and idempotency checks to test both successful delivery and failure windows.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, `TestRabbitTemplate`, `@RabbitAvailable`.
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): JSON converter, content type, `__TypeId__`, type inference và trusted packages.
-- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): `Jackson2JsonMessageConverter` cho dự án trên Spring AMQP 3.x.
-- [Spring AMQP — Listener Argument Conversion](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): suy kiểu theo `@RabbitListener` signature.
-- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): chạy broker tách biệt trong integration tests.
-- [RabbitMQ — Publishers and Unroutable Messages](https://www.rabbitmq.com/docs/publishers): publisher confirms, mandatory, returns và routing failure.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK, reject, redelivery và publisher confirms.
-- [Pika — Python RabbitMQ Client](https://pika.readthedocs.io/en/stable/): `BasicProperties`, `basic_publish`, consumer ACK và publisher confirms.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): JSON converters, content type, `__TypeId__`, type inference, and trusted packages.
+- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): `Jackson2JsonMessageConverter` for Spring AMQP 3.x projects.
+- [Spring AMQP — Listener Argument Conversion](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): type inference from `@RabbitListener` signatures.
+- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): running an isolated broker in integration tests.
+- [RabbitMQ — Publishers and Unroutable Messages](https://www.rabbitmq.com/docs/publishers): publisher confirms, mandatory, returns, and routing failures.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK, reject, redelivery, and publisher confirms.
+- [Pika — Python RabbitMQ Client](https://pika.readthedocs.io/en/stable/): `BasicProperties`, `basic_publish`, consumer ACKs, and publisher confirms.

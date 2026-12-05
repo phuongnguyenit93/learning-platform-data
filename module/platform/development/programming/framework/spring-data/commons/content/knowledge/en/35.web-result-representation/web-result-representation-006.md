@@ -1,103 +1,103 @@
-# PagedResourcesAssembler cho Page
+# PagedResourcesAssembler for Page
 
-## 1. Từ kết quả phân trang đến biểu diễn web có điều hướng
+## 1. From Paginated Query Results to a Navigable Web Representation
 
-Trong chương **Biểu diễn kết quả web** của module **SPRING_DATA_COMMONS**, Page là kết quả ở tầng truy vấn, còn response HTTP cần một hợp đồng mà client có thể đọc và điều hướng.
+In the **Web Result Representation** chapter of the **SPRING_DATA_COMMONS** module, `Page` is the result at the query layer, whereas the HTTP response needs a contract that clients can read and navigate.
 
-Một danh sách sản phẩm phân trang thường cần:
+A paginated product list typically requires:
 
-- Dữ liệu của các phần tử thuộc trang hiện tại.
-- Kích thước trang và số trang hiện tại.
-- Tổng số phần tử, tổng số trang nếu API lựa chọn cung cấp.
-- Liên kết tới chính trang đó và các trang có thể điều hướng.
-- Liên kết tới từng sản phẩm khi hợp đồng hypermedia yêu cầu.
+- Data for the elements on the current page.
+- Page size and current page number.
+- Total element count and total page count if the API chooses to provide them.
+- Links to the current page itself and navigable pages.
+- Links to individual products when the hypermedia contract requires them.
 
-PagedResourcesAssembler chuyển Page thành mô hình phân trang của Spring HATEOAS. Nó giúp tập trung việc xây dựng metadata và liên kết điều hướng, thay vì để mỗi controller tự ghép URL.
+`PagedResourcesAssembler` converts a `Page` into a Spring HATEOAS pagination model. It centralizes metadata and navigation link construction instead of letting every controller assemble URLs manually.
 
-Luồng sử dụng điển hình:
+Typical usage flow:
 
 ~~~text
 HTTP request
-    → Pageable và bộ lọc đã được xử lý
-    → service/repository trả Page<T>
-    → assembler của phần tử tạo representation
-    → PagedResourcesAssembler tạo mô hình của trang
-    → HTTP message converter serialize theo media type
+    → resolved Pageable and filters
+    → service/repository returns Page<T>
+    → element assembler creates representation
+    → PagedResourcesAssembler builds page model
+    → HTTP message converter serializes per media type
 ~~~
 
-Bài viết minh họa Spring MVC và API của Spring Data Commons 3.5.1. Những cấu hình serialization, URL và module dữ liệu thực tế vẫn cần được xác nhận trong ứng dụng sử dụng.
+This lesson illustrates Spring MVC and Spring Data Commons 3.5.1 APIs. Actual serialization settings, URLs, and data modules still need to be verified in the target application.
 
-## 2. Nhận diện đúng các kiểu và package
+## 2. Identifying the Correct Types and Packages
 
-Tên PagedResourcesAssembler được giữ lại dù kiểu kết quả hiện đại mang tên PagedModel. Khi đọc ví dụ cũ, cần kiểm tra cả package lẫn tên method.
+The name `PagedResourcesAssembler` was retained even though the modern result type is named `PagedModel`. When reading older examples, check both the package and method names.
 
-| Kiểu | Package | Vai trò trong bài |
+| Type | Package | Role in this lesson |
 | --- | --- | --- |
-| Page<T> | org.springframework.data.domain | Nội dung và thông tin phân trang từ đường truy vấn |
-| PagedResourcesAssembler<T> | org.springframework.data.web | Chuyển Page sang representation có liên kết |
-| PagedModel<T> | org.springframework.hateoas | Mô hình collection phân trang hỗ trợ hypermedia |
-| EntityModel<T> | org.springframework.hateoas | Bọc dữ liệu một phần tử và các link của phần tử đó |
-| RepresentationModelAssembler<T, R> | org.springframework.hateoas.server | Ánh xạ một phần tử thành representation R |
+| Page<T> | org.springframework.data.domain | Content and pagination info from the query path |
+| PagedResourcesAssembler<T> | org.springframework.data.web | Converts Page to a linked representation |
+| PagedModel<T> | org.springframework.hateoas | Paginated collection model supporting hypermedia |
+| EntityModel<T> | org.springframework.hateoas | Wraps one element's data and that element's links |
+| RepresentationModelAssembler<T, R> | org.springframework.hateoas.server | Maps an element to representation R |
 
-Điểm dễ nhầm là Spring Data còn có lớp **org.springframework.data.web.PagedModel<T>**. Lớp này cung cấp biểu diễn JSON ổn định cho Page, có từ Spring Data Commons 3.3; nó không phải kiểu PagedModel có hypermedia mà PagedResourcesAssembler trả về. [PagedModel của Spring Data](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/web/PagedModel.html), [PagedModel của Spring HATEOAS](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/PagedModel.html)
+A common point of confusion is that Spring Data also has **org.springframework.data.web.PagedModel<T>**. That class provides a stable JSON representation for `Page`, introduced in Spring Data Commons 3.3; it is not the hypermedia `PagedModel` returned by `PagedResourcesAssembler`. [Spring Data PagedModel](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/web/PagedModel.html), [Spring HATEOAS PagedModel](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/PagedModel.html)
 
-Trong bài này, khi code import PagedModel, luôn dùng:
+In this lesson, whenever code imports `PagedModel`, always use:
 
 ~~~java
 import org.springframework.hateoas.PagedModel;
 ~~~
 
-Không thay import bằng org.springframework.data.web.PagedModel chỉ vì IDE gợi ý cùng tên.
+Do not replace the import with `org.springframework.data.web.PagedModel` just because the IDE suggests the same short name.
 
-## 3. Assembler cung cấp gì?
+## 3. What Does the Assembler Provide?
 
-Lời gọi đơn giản:
+Simple invocation:
 
 ~~~java
 PagedModel<EntityModel<ProductView>> model =
         pageAssembler.toModel(page);
 ~~~
 
-Ở đây page có kiểu Page<ProductView>, còn pageAssembler có kiểu PagedResourcesAssembler<ProductView>.
+Here `page` has type `Page<ProductView>`, and `pageAssembler` has type `PagedResourcesAssembler<ProductView>`.
 
-Ba phần được kết hợp là:
+Three parts are combined:
 
-1. Nội dung trang được chuyển thành các representation.
-2. Metadata được lấy từ Page.
-3. Các pagination link được tạo theo thông tin trang và URI phù hợp.
+1. Page content is converted into representations.
+2. Metadata is extracted from `Page`.
+3. Pagination links are generated based on page info and appropriate URIs.
 
-Overload toModel(page) bọc từng phần tử bằng EntityModel, nhưng không tự phát minh link chi tiết cho mỗi ProductView. Nếu cần item-level self link, truyền thêm assembler của phần tử. [API PagedResourcesAssembler](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/web/PagedResourcesAssembler.html)
+The `toModel(page)` overload wraps each element in `EntityModel`, but does not invent detail links for each `ProductView`. If item-level self links are needed, pass an element assembler as well. [PagedResourcesAssembler API](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/web/PagedResourcesAssembler.html)
 
-### 3.1. Không dùng assembler để thay thế tầng truy vấn
+### 3.1. Do Not Use the Assembler to Replace the Query Layer
 
-Assembler không tự chọn store, tạo derived query, áp dụng Query by Example hoặc cấp quyền đọc dữ liệu. Trước khi nhận Page, service cần xác định đúng:
+The assembler does not choose stores, generate derived queries, apply Query by Example, or enforce data read permissions. Before receiving a `Page`, the service must properly determine:
 
-- Bộ lọc và phạm vi dữ liệu mà người gọi được phép xem.
-- Page size và các property sort được hỗ trợ.
-- Kiểu dữ liệu cần trả: entity, projection hoặc DTO.
-- Ý nghĩa của totalElements đối với tập kết quả ấy.
+- Filters and the data scope the caller is permitted to view.
+- Page size and supported sort properties.
+- Data type to return: entity, projection, or DTO.
+- Meaning of `totalElements` for that result set.
 
-Một representation đẹp không sửa được Page chứa sai dữ liệu hoặc total của một phạm vi khác.
+A clean representation cannot fix a `Page` containing wrong data or a total from a different scope.
 
-## 4. Chuẩn bị Spring Data Web và hypermedia
+## 4. Preparing Spring Data Web and Hypermedia
 
-Ứng dụng cần các thành phần tương ứng:
+The application needs the corresponding components:
 
-- Spring MVC để xử lý controller và HTTP representation.
-- Spring Data Web để resolve Pageable và PagedResourcesAssembler.
-- Spring HATEOAS cùng cấu hình media type dự định sử dụng.
+- Spring MVC to handle controllers and HTTP representations.
+- Spring Data Web to resolve `Pageable` and `PagedResourcesAssembler`.
+- Spring HATEOAS along with the intended media type configuration.
 
-Trong cấu hình thủ công, EnableSpringDataWebSupport bật các thành phần web của Spring Data và phát hiện hỗ trợ HATEOAS trên classpath. Trong Spring Boot, cần xác nhận cấu hình tự động tương ứng đang hoạt động, tránh đăng ký lại resolver một cách chồng chéo. [Spring Data Web và hypermedia support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
+In manual configuration, `EnableSpringDataWebSupport` enables Spring Data web components and detects HATEOAS support on the classpath. In Spring Boot, verify that the corresponding auto-configuration is active and avoid overlapping custom resolver registrations. [Spring Data Web and hypermedia support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
 
-PagedResourcesAssembler có thể được nhận trực tiếp qua tham số handler. Resolver của nó gắn assembler với Pageable phù hợp của method, nhờ đó việc sinh link có thể dùng cùng ngữ cảnh tham số phân trang. [Argument resolver của assembler, bản 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PagedResourcesAssemblerArgumentResolver.java)
+`PagedResourcesAssembler` can be injected directly as a handler parameter. Its resolver binds the assembler to the method's matching `Pageable`, allowing link generation to use the same pagination parameter context. [Assembler argument resolver, 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PagedResourcesAssemblerArgumentResolver.java)
 
-Chỉ thêm annotation produces cho HAL không tự đăng ký mọi serializer cần thiết. Cấu hình message converter và media type phải thực sự hỗ trợ mô hình được trả về.
+Adding a `produces` annotation for HAL alone does not register all necessary serializers. Message converter and media type configuration must actually support the returned model.
 
-## 5. Ví dụ DTO và assembler cho từng sản phẩm
+## 5. DTO and Item Assembler Example
 
-Ví dụ dùng Java 17 trở lên. Các public type dưới đây được hiểu là các type riêng trong cùng package.
+Examples use Java 17 or later. The public types below are meant to be separate types within the same package.
 
-### 5.1. DTO dành cho API
+### 5.1. Public API DTO
 
 ~~~java
 package com.example.catalog;
@@ -111,9 +111,9 @@ public record ProductView(Long id, String name, BigDecimal price) {
 }
 ~~~
 
-DTO làm rõ field mà API công bố. Annotation Relation đặt tên quan hệ collection dùng trong ví dụ HAL; tên này cần được giữ ổn định nếu client đã sử dụng.
+The DTO makes clear which fields the API exposes. The `@Relation` annotation sets the collection relation name used in the HAL example; this name must remain stable once clients depend on it.
 
-Service cung cấp hợp đồng đọc:
+The service provides the read contract:
 
 ~~~java
 package com.example.catalog;
@@ -129,9 +129,9 @@ public interface ProductReadService {
 }
 ~~~
 
-Implementation của service phải truy vấn đúng phạm vi được phép và dùng module dữ liệu phù hợp. Ví dụ tập trung vào biểu diễn kết quả nên không giả định entity mapping hay backend cụ thể.
+Service implementations must query the authorized scope and use the appropriate data module. The example focuses on result representation and therefore does not assume specific entity mappings or backends.
 
-### 5.2. Assembler của một phần tử
+### 5.2. Element Assembler
 
 ~~~java
 package com.example.catalog;
@@ -161,11 +161,11 @@ public class ProductModelAssembler
 }
 ~~~
 
-Assembler này tạo link chi tiết của sản phẩm. Nó không tạo first, prev, next hoặc last cho danh sách; đó là trách nhiệm của assembler trang.
+This assembler builds the product's detail link. It does not generate `first`, `prev`, `next`, or `last` for the list; that is the page assembler's responsibility.
 
-Nên giữ phép ánh xạ này nhẹ và có chủ đích. Nếu mapper đọc một quan hệ lazy hoặc tự gọi repository cho từng item, bước dựng representation có thể làm phát sinh thêm I/O.
+Keep this mapping lightweight and intentional. If the mapper accesses a lazy relationship or calls a repository per item, representation building can trigger extra I/O.
 
-## 6. Controller nhận Page và trả PagedModel
+## 6. Controller Receiving Page and Returning PagedModel
 
 ~~~java
 package com.example.catalog;
@@ -218,9 +218,9 @@ public class ProductController {
 }
 ~~~
 
-Page size 2 chỉ làm ví dụ ngắn và dễ quan sát. Ứng dụng thực tế cần chọn mặc định, giới hạn kích thước và quyền ghi đè phù hợp.
+A page size of 2 is used only to keep the example short and easy to inspect. Real applications should choose appropriate defaults, size limits, and override policies.
 
-Generic của các thành phần phải khớp:
+Component generics must align:
 
 ~~~text
 Page<ProductView>
@@ -230,18 +230,18 @@ Page<ProductView>
     → PagedModel<EntityModel<ProductView>>
 ~~~
 
-Nếu muốn mỗi item là một model tự định nghĩa kế thừa RepresentationModel, có thể đổi kiểu kết quả của item assembler tương ứng. Không bọc thêm EntityModel một cách máy móc quanh một model vốn đã có link.
+If you want each item to be a custom model extending `RepresentationModel`, change the item assembler's return type accordingly. Do not mechanically wrap another `EntityModel` around a model that already carries links.
 
-## 7. Đọc một response HAL cụ thể
+## 7. Reading a Concrete HAL Response
 
-Giả sử request:
+Suppose the request is:
 
 ~~~http
 GET /products?name=book&page=1&size=2&sort=id,asc
 Accept: application/hal+json
 ~~~
 
-Kết quả truy vấn có 5 sản phẩm phù hợp, trang hiện tại chứa 2 sản phẩm. Với đánh số từ 0 và cấu hình HAL của ví dụ, response có thể có dạng:
+The query matches 5 products, and the current page holds 2 products. With zero-based indexing and the example's HAL setup, the response may look like:
 
 ~~~json
 {
@@ -295,73 +295,73 @@ Kết quả truy vấn có 5 sản phẩm phù hợp, trang hiện tại chứa 
 }
 ~~~
 
-Đây là biểu diễn minh họa, không phải một bản chụp output đã chạy. Host, thứ tự query parameter và cách percent-encode có thể khác theo cấu hình.
+This is an illustrative representation, not captured output from a live run. Host, query parameter ordering, and percent-encoding details may vary by configuration.
 
-Phải phân biệt:
+Distinguish clearly:
 
-- _embedded.products: nội dung trang hiện tại.
-- _links ở cấp gốc: điều hướng của collection phân trang.
-- _links.self bên trong item: tài nguyên chi tiết của sản phẩm.
-- page: metadata của kết quả phân trang.
+- `_embedded.products`: content of the current page.
+- Root-level `_links`: navigation for the paginated collection.
+- `_links.self` inside an item: detail resource for the product.
+- `page`: metadata of the paginated result.
 
-HAL dùng cấu trúc _links và _embedded để thể hiện các quan hệ. Không suy rằng chỉ cần có đối tượng PagedModel là JSON ở mọi media type đều mang đúng cấu trúc HAL. [Spring HATEOAS và HAL](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal)
+HAL uses `_links` and `_embedded` structures to express relationships. Do not assume that merely having a `PagedModel` object produces HAL-structured JSON across all media types. [Spring HATEOAS and HAL](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal)
 
-## 8. Metadata và link điều hướng phải nhất quán
+## 8. Metadata and Navigation Links Must Be Consistent
 
-Với Page có chỉ số nội bộ 1, size 2, totalElements 5:
+For a `Page` with internal index 1, size 2, and `totalElements` 5:
 
-| Thuộc tính | Giá trị | Ý nghĩa |
+| Property | Value | Meaning |
 | --- | ---: | --- |
-| size | 2 | Kích thước trang được dùng |
-| number | 1 | Trang thứ hai theo cách đánh số từ 0 |
-| totalElements | 5 | Tổng số phần tử của tập kết quả |
-| totalPages | 3 | Số trang theo total và size |
+| size | 2 | Effective page size used |
+| number | 1 | Second page under zero-based numbering |
+| totalElements | 5 | Total elements in the result set |
+| totalPages | 3 | Number of pages given total and size |
 
-Size không phải lúc nào cũng bằng số item trong response: trang cuối của ví dụ chỉ còn một phần tử.
+`size` does not always equal the number of items in the response: the last page in this example has only one element.
 
-Ở cấu hình mặc định của assembler 3.5.1:
+With the default configuration of assembler 3.5.1:
 
-| Trạng thái Page | Các rel điều hướng điển hình |
+| Page state | Typical navigation rels |
 | --- | --- |
-| Trang đầu, có trang sau | self, next, first, last |
-| Trang giữa | self, prev, next, first, last |
-| Trang cuối, có trang trước | self, prev, first, last |
-| Một trang, không có trước/sau | self |
-| Không có dữ liệu ở trang đầu | self |
+| First page, with next page | self, next, first, last |
+| Middle page | self, prev, next, first, last |
+| Last page, with previous page | self, prev, first, last |
+| Single page, no prev/next | self |
+| No data on first page | self |
 
-First và last mặc định được thêm khi trang có khả năng điều hướng trước hoặc sau. Có thể yêu cầu luôn thêm chúng bằng setForceFirstAndLastRels(true). Thiết lập này không tạo thêm dữ liệu hoặc thay đổi total của Page. [Cơ chế pagination links, bản 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PagedResourcesAssembler.java)
+`first` and `last` are added by default when the page has previous or next navigation. You can request always including them via `setForceFirstAndLastRels(true)`. This setting does not generate additional data or change the `Page` total. [Pagination links mechanism, 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PagedResourcesAssembler.java)
 
-Không đánh giá sự tồn tại của prev chỉ bằng việc content rỗng hay không. Một request vượt quá trang cuối vẫn có thể mang chỉ số trang lớn và có đường quay lại, tùy Page được trả về.
+Do not evaluate whether `prev` exists solely by checking whether `content` is empty. A request past the last page may still carry a high page index and a link back, depending on the returned `Page`.
 
-Ứng dụng cần chọn chính sách cho request ngoài phạm vi. Assembler không tự chuyển một Page ngoài phạm vi thành HTTP 404 hoặc tự chạy lại query ở trang cuối.
+The application must decide on a policy for out-of-range requests. The assembler does not automatically turn an out-of-range `Page` into HTTP 404 or re-run the query for the last page.
 
-## 9. Giữ bộ lọc và cấu hình Pageable trong các link
+## 9. Preserving Filters and Pageable Configuration in Links
 
-Link next phải tiếp tục truy vấn cùng tập dữ liệu:
+The `next` link must continue querying the same dataset:
 
 ~~~text
-Hiện tại:
+Current:
     name=book, page=1, size=2, sort=id ASC
 
-Trang sau:
+Next page:
     name=book, page=2, size=2, sort=id ASC
 ~~~
 
-Trong luồng dùng URI request hiện tại, assembler có cơ sở để giữ các query parameter không phải paging và điều chỉnh tham số phân trang. Khi dùng base URI hoặc link tự cung cấp, chính URI đó phải chứa bộ lọc cần thiết.
+In flows using the current request URI, the assembler has a basis for preserving non-paging query parameters while adjusting pagination parameters. When passing a base URI or custom link, that URI itself must contain the necessary filters.
 
-Không kiểm tra link chỉ bằng cách tìm chuỗi page=2. Cần xác nhận cả path, filter, size, sort và cách đánh số.
+Do not verify links merely by checking for the substring `page=2`. Verify path, filters, size, sort, and numbering convention as well.
 
-### 9.1. Tên tham số tùy biến và đánh số từ 1
+### 9.1. Custom Parameter Names and 1-Based Indexing
 
-Nếu resolver dùng tên p và limit, link được tạo cần dùng p và limit. Nếu request đánh số trang từ 1, liên kết phải tuân thủ cách đánh số đó.
+If the resolver uses parameter names `p` and `limit`, generated links must use `p` and `limit`. If requests use 1-based page numbers, links must follow that numbering.
 
-HateoasPageableHandlerMethodArgumentResolver dùng cấu hình resolver để bổ sung tham số vào URI. Trong assembler 3.5.1, metadata number cũng được điều chỉnh khi resolver dùng one-indexed parameters. Vì vậy, không mặc định metadata luôn bắt đầu từ 0 trong mọi cấu hình. [Resolver sinh URI](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/HateoasPageableHandlerMethodArgumentResolver.java), [Tạo metadata của assembler](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PagedResourcesAssembler.java)
+`HateoasPageableHandlerMethodArgumentResolver` uses its resolver configuration to append parameters to URIs. In assembler 3.5.1, `number` metadata is also adjusted when the resolver uses one-indexed parameters. Therefore, do not assume metadata always starts at 0 in every configuration. [URI-generating resolver](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/HateoasPageableHandlerMethodArgumentResolver.java), [Assembler metadata creation](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PagedResourcesAssembler.java)
 
-Không tự new một assembler với resolver mặc định trong controller rồi kỳ vọng nó biết các tùy biến của resolver ứng dụng. Nên dùng assembler được hạ tầng web cung cấp hoặc chủ động truyền đúng resolver khi có nhu cầu cấu hình riêng.
+Do not manually `new` an assembler with a default resolver inside a controller and expect it to know your application's custom resolver settings. Use the assembler provided by web infrastructure or explicitly pass the matching resolver when custom configuration is needed.
 
-### 9.2. Nhiều Pageable trong một handler
+### 9.2. Multiple Pageables in One Handler
 
-Khi handler có nhiều bộ phân trang, cần qualifier tương ứng cho cả Pageable và assembler:
+When a handler has multiple paginators, use matching qualifiers for both `Pageable` and the assembler:
 
 ~~~java
 public void dashboard(
@@ -372,17 +372,17 @@ public void dashboard(
         @Qualifier("recent")
         PagedResourcesAssembler<ProductView> recentAssembler) {
 
-    // Mỗi assembler làm việc với Page tương ứng.
+    // Each assembler works with its corresponding Page.
 }
 ~~~
 
-Qualifier thuộc org.springframework.beans.factory.annotation.Qualifier. Theo quy ước resolver chuẩn, request có thể dùng featured_page và recent_page cùng các tham số liên quan.
+`Qualifier` belongs to `org.springframework.beans.factory.annotation.Qualifier`. Following standard resolver conventions, requests can use `featured_page` and `recent_page` along with related parameters.
 
-Đừng chọn assembler chỉ dựa vào generic ProductView: hai bộ phân trang có thể cùng kiểu nội dung. Hạ tầng cần biết chính tham số Pageable nào đang được biểu diễn. [Ghép assembler với Pageable theo qualifier](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PageableMethodParameterUtils.java)
+Do not pick an assembler solely by the `ProductView` generic: two paginators can share the same content type. Infrastructure needs to know which specific `Pageable` parameter is being represented. [Matching assembler with Pageable via qualifier](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PageableMethodParameterUtils.java)
 
-## 10. Cung cấp self link có chủ đích
+## 10. Providing an Explicit Self Link
 
-Khi URI công khai cần được xác định riêng, có overload nhận link:
+When the public URI must be specified explicitly, there is an overload accepting a link:
 
 ~~~java
 Link self = Link.of(
@@ -394,17 +394,17 @@ PagedModel<EntityModel<ProductView>> model =
         pageAssembler.toModel(page, itemAssembler, self);
 ~~~
 
-Link thuộc org.springframework.hateoas.Link. URL cố định ở đây chỉ để minh họa API; khi xây dựng URL thực tế, dùng URI/link builder và encode đầu vào đúng cách.
+`Link` belongs to `org.springframework.hateoas.Link`. The hardcoded URL here is just to demonstrate the API; when building real URLs, use a URI/link builder and encode inputs properly.
 
-Link truyền vào đóng vai trò self và cơ sở để tạo link điều hướng. Nếu chỉ truyền /products mà bỏ bộ lọc name, assembler không thể suy ra name từ Page.
+The passed link serves as `self` and as the base for generating navigation links. If you only pass `/products` and omit the `name` filter, the assembler cannot infer `name` from `Page`.
 
-Một self link tự cung cấp cũng phải phản ánh đúng page và size thực sự được dùng. Không dựa vào việc assembler sẽ tự sửa lại mọi chi tiết của self link khi request đã bị giới hạn page size.
+A self-supplied link must also accurately reflect the `page` and `size` actually used. Do not rely on the assembler automatically fixing every detail of the `self` link when the request's page size was capped.
 
-Đối với ứng dụng sau reverse proxy, cần kiểm tra scheme, host và path công khai trong link. Cấu hình forwarded header phải gắn với hạ tầng proxy được tin cậy; link tới hostname nội bộ không hữu dụng với client bên ngoài. [Forwarded headers trong Spring HATEOAS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder.forwarded-headers)
+For applications behind a reverse proxy, check public scheme, host, and path in links. Forwarded header configuration must align with trusted proxy infrastructure; links pointing to internal hostnames are useless to external clients. [Forwarded headers in Spring HATEOAS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder.forwarded-headers)
 
-## 11. Trang rỗng và kiểu collection
+## 11. Empty Pages and Collection Types
 
-Khi không có phần tử, serializer có thể thiếu thông tin để suy ra collection relation từ item. Nếu hợp đồng yêu cầu một relation rỗng tường minh, có thể dùng toEmptyModel:
+When there are no elements, the serializer may lack type info to infer the collection relation from items. If the contract requires an explicit empty relation, use `toEmptyModel`:
 
 ~~~java
 @GetMapping(
@@ -425,17 +425,17 @@ public PagedModel<?> list(
 }
 ~~~
 
-Đây là biến thể thay cho method list trước đó, không phải một endpoint thứ hai cùng mapping.
+This is a variant replacing the earlier `list` method, not a second endpoint with the same mapping.
 
-toEmptyModel yêu cầu Page không có content và nhận kiểu phần tử để tạo embedded collection rỗng. Với cấu hình relation/HAL phù hợp, có thể biểu diễn products là một mảng rỗng thay vì để client phải đoán kiểu collection. Cần kiểm thử JSON thực tế với cấu hình của ứng dụng.
+`toEmptyModel` requires a `Page` with no content and takes the element class to produce an empty embedded collection. With proper relation/HAL configuration, `products` can be represented as an empty array rather than forcing clients to guess the collection type. Test the actual JSON under your application's configuration.
 
-Phải giữ Page gốc khi xử lý rỗng. Không tùy tiện thay một trang ngoài phạm vi có total đã biết bằng Page.empty() rồi làm mất metadata truy vấn. [Các overload cho empty model](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/web/PagedResourcesAssembler.html)
+Preserve the original `Page` when handling empty results. Do not arbitrarily replace an out-of-range page with a known total using `Page.empty()` and lose query metadata. [Empty model overloads](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/web/PagedResourcesAssembler.html)
 
-Kiểu trả về PagedModel<?> ở biến thể này phản ánh việc nhánh rỗng sử dụng embedded wrapper nội bộ. Không ép kiểu không kiểm tra chỉ để giữ một chữ ký generic đẹp hơn.
+The `PagedModel<?>` return type in this variant reflects that the empty branch uses an internal embedded wrapper. Do not perform unchecked casts just to keep a prettier generic signature.
 
-## 12. Ánh xạ Page và giữ đúng metadata
+## 12. Mapping Page and Preserving Metadata
 
-Nếu repository trả Page<Product>, có thể ánh xạ một-một sang DTO bằng Page.map:
+If a repository returns `Page<Product>`, you can map one-to-one to DTOs with `Page.map`:
 
 ~~~java
 Page<ProductView> views = products.map(product ->
@@ -445,44 +445,44 @@ Page<ProductView> views = products.map(product ->
                 product.getPrice()));
 ~~~
 
-Sau đó dùng PagedResourcesAssembler<ProductView> cho Page<ProductView>.
+Then pass `Page<ProductView>` to `PagedResourcesAssembler<ProductView>`.
 
-Điểm cần tránh là chỉ lấy content, map thành List rồi tạo một Page mới không truyền thông tin paging/total phù hợp. Cách đó có thể khiến link và metadata phản ánh một danh sách cục bộ thay vì toàn bộ kết quả query.
+Avoid extracting `content`, mapping it to a `List`, and constructing a new `Page` without passing proper paging/total info. That can cause links and metadata to reflect a local list rather than the full query result.
 
-Cũng không nên:
+Also avoid:
 
 ~~~text
-Query một Page của toàn bộ dữ liệu
-    → bỏ các item không có quyền ở bộ nhớ
-    → vẫn giữ total ban đầu
-    → tạo PagedModel
+Query a Page of all data
+    → remove unauthorized items in memory
+    → keep the original total
+    → build PagedModel
 ~~~
 
-Cách làm này có thể tạo trang thiếu phần tử, tổng số sai hoặc metadata lộ phạm vi ngoài quyền. Điều kiện quyền và bộ lọc cần được xử lý trong đường truy vấn thích hợp; phép ánh xạ representation nên giữ cùng tập kết quả.
+This approach can yield underfilled pages, wrong totals, or metadata leaking counts outside the caller's permissions. Authorization rules and filters belong in the appropriate query path; representation mapping should preserve the same result set.
 
-Projection giúp chỉ lấy dữ liệu cần từ store khi module/query hỗ trợ. DTO ở tầng web và projection ở tầng truy vấn có thể phối hợp, nhưng không đồng nhất về trách nhiệm.
+Projections allow fetching only needed data from the store when supported by the module/query. Web-layer DTOs and query-layer projections can work together, though they remain distinct in responsibility.
 
-## 13. Assembler không xóa chi phí của Page
+## 13. The Assembler Does Not Eliminate Page Costs
 
-Page có totalElements và totalPages, nên đường query thường phải xác định tổng số kết quả. Chi phí đó phụ thuộc module, query và khả năng tối ưu; không nên khẳng định mọi Page luôn thực hiện đúng hai câu truy vấn.
+`Page` carries `totalElements` and `totalPages`, so the query path typically must determine the total result count. That cost depends on the module, query, and optimizations; do not claim every `Page` always runs exactly two queries.
 
-PagedResourcesAssembler không tự tạo câu count mới để thay cho repository. Nó sử dụng thông tin của Page và gọi assembler cho từng phần tử. Tuy nhiên, code ánh xạ hoặc getter của entity có thể gây I/O ngoài dự kiến.
+`PagedResourcesAssembler` does not issue a new count query in place of the repository. It consumes `Page` info and invokes the element assembler for each item. However, entity getters or mapping code can still trigger unexpected I/O.
 
-Nếu API chỉ cần biết có phần tiếp theo mà không cần tổng số, hãy đánh giá Slice và cơ chế biểu diễn phù hợp thay vì bịa total để dùng assembler của Page.
+If the API only needs to know whether a next chunk exists without needing a total count, evaluate `Slice` and an appropriate representation mechanism rather than fabricating a total just to use `Page`'s assembler.
 
-Một số giới hạn vẫn cần được xử lý riêng:
+Several limitations still require explicit handling:
 
-- Sort phải hợp lệ và có thứ tự phân biệt khi các giá trị chính bằng nhau.
-- Offset sâu có thể tốn chi phí tùy store.
-- Dữ liệu thay đổi giữa hai lần theo link có thể dịch chuyển vị trí phần tử.
-- Count và content cần có cùng điều kiện lọc và phạm vi quyền.
-- Liên kết hiện diện không thay thế kiểm tra quyền tại endpoint đích.
+- Sorting must be valid and have deterministic tie-breaking when primary values match.
+- Deep offsets can be expensive depending on the store.
+- Data changing between link traversals can shift element positions.
+- Count and content queries must share the same filter conditions and permission scope.
+- The presence of a link does not replace authorization checks on the target endpoint.
 
-Metadata của Page mô tả kết quả của đường đọc đã chọn; nó không tự tạo ra một snapshot bất biến xuyên nhiều request.
+`Page` metadata describes the result of the chosen read path; it does not create an immutable snapshot across requests.
 
-## 14. Kiểm thử assembler mà không cần database
+## 14. Testing the Assembler Without a Database
 
-Có thể kiểm thử cấu trúc model và link bằng một PageImpl tự tạo. Ví dụ JUnit 5:
+You can test model structure and links with a manually constructed `PageImpl`. JUnit 5 example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -545,59 +545,59 @@ class ProductPageAssemblerTest {
 
         assertTrue(model.hasLink(IanaLinkRelations.PREV));
 
-        // toModel(page) không tự tạo self link cho từng ProductView.
+        // toModel(page) does not automatically generate self links for each ProductView.
         var firstItem = model.getContent().iterator().next();
         assertFalse(firstItem.hasLink(IanaLinkRelations.SELF));
     }
 }
 ~~~
 
-Test dùng base URI tường minh nên không cần current request. Trong dự án thực tế, đặt test trong package phù hợp hoặc import ProductView.
+The test uses an explicit base URI and therefore needs no active current request. In a real project, place the test in the appropriate package or import `ProductView`.
 
-Các đoạn code là minh họa thiết kế kiểm thử, không phải xác nhận đã chạy thành công trong một môi trường cụ thể.
+Code snippets illustrate test design, not confirmation of passing execution in a specific environment.
 
-Test model trên chưa chứng minh JSON HAL đúng. Cần thêm kiểm thử HTTP với cấu hình thật:
+The model test above does not prove HAL JSON is correct. Add HTTP tests with real configuration:
 
-| Nhóm kiểm thử | Nội dung cần xác nhận |
+| Test group | What to verify |
 | --- | --- |
-| Trang đầu/giữa/cuối | Rel hiện diện hoặc vắng đúng trạng thái |
-| Chỉ một trang | Không xuất hiện next/prev không hợp lệ |
-| Rỗng | Relation collection và metadata theo hợp đồng |
-| Bộ lọc | Theo next vẫn dùng cùng filter |
-| Sort nhiều order | Link không làm mất thứ tự hoặc direction |
-| One-indexed | Link và metadata nhất quán với cấu hình |
-| Nhiều Pageable | Query parameter có đúng qualifier |
-| HAL negotiation | Content-Type và cấu trúc _embedded/_links đúng |
-| Proxy/public URL | Scheme, host, context path dùng được bên ngoài |
-| DTO và quyền | Không xuất hiện field hoặc tổng số ngoài phạm vi |
+| First/middle/last page | Rels present or absent matching page state |
+| Single page | No invalid next/prev links appear |
+| Empty | Collection relation and metadata match contract |
+| Filters | Following `next` keeps the same filters |
+| Multi-order sort | Links do not drop sort order or direction |
+| One-indexed | Links and metadata match configuration |
+| Multiple Pageables | Query parameters carry the right qualifiers |
+| HAL negotiation | `Content-Type` and `_embedded`/`_links` structure are correct |
+| Proxy/public URL | Scheme, host, and context path work externally |
+| DTO and permissions | No out-of-scope fields or totals leak |
 
-Nên parse URI để so sánh query parameter; thứ tự tham số và chi tiết encode không phải tiêu chí nghiệp vụ. Với HTTP test, có thể lấy next link từ response rồi gửi request tiếp theo để kiểm chứng việc điều hướng thực sự hoạt động.
+Parse URIs to compare query parameters; parameter order and encoding details are not business criteria. In HTTP tests, you can follow the `next` link from the response and issue the next request to verify navigation works end-to-end.
 
-## 15. Các lỗi thường gặp
+## 15. Common Errors
 
-| Biểu hiện | Nguyên nhân cần xem xét |
+| Symptom | Cause to examine |
 | --- | --- |
-| Import PagedModel nhưng không khớp generic | Chọn nhầm lớp của Spring Data thay vì Spring HATEOAS |
-| Có pagination link nhưng item không có self | Chỉ dùng overload toModel(page) |
-| Link next mất bộ lọc | Base URI hoặc self link tự cung cấp thiếu filter |
-| Metadata đúng nhưng URL đánh số sai | Resolver sinh link không cùng cấu hình với resolver đọc request |
-| Request có nhiều Pageable nhưng link dùng sai prefix | Thiếu hoặc sai qualifier của assembler |
-| JSON khác cấu trúc HAL dự kiến | Media type, message converter hoặc relation provider chưa phù hợp |
-| Mảng rỗng không có relation mong muốn | Chưa cung cấp thông tin kiểu hoặc chưa kiểm thử empty representation |
-| Total bị đổi sau khi map | Tạo Page mới từ content mà làm mất metadata |
-| Dựng response phát sinh nhiều query | Mapper hoặc getter tải thêm dữ liệu |
-| Link đã có nhưng endpoint đích từ chối | Link là gợi ý điều hướng; quyền vẫn được kiểm tra khi truy cập |
+| Imported `PagedModel` yet generics mismatch | Picked Spring Data's class instead of Spring HATEOAS's |
+| Pagination links exist yet items lack `self` | Used only the `toModel(page)` overload |
+| `next` link loses filters | Base URI or self-supplied link omitted filters |
+| Metadata is right yet URL page numbers are off | Link-building resolver has different config from request-reading resolver |
+| Request has multiple Pageables yet links use wrong prefix | Missing or mismatched qualifier on the assembler |
+| JSON differs from expected HAL structure | Media type, message converter, or relation provider mismatch |
+| Empty array lacks expected relation | Missing type info or empty representation not tested |
+| Total changed after mapping | Built a new `Page` from content and lost metadata |
+| Response building triggers extra queries | Mapper or getters load additional data |
+| Link exists yet target endpoint denies access | Links are navigation hints; permissions are still enforced on access |
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. PagedResourcesAssembler nhận Page và trả kiểu nào khi gọi toModel(page)?
-2. Vì sao toModel(page) không bảo đảm từng item có self link?
-3. Hai lớp PagedModel khác package có khác trách nhiệm gì?
-4. Trong response có 2 item nhưng size bằng 5, đây có nhất thiết là lỗi không?
-5. Vì sao next link phải giữ bộ lọc và sort?
-6. Khi có hai Pageable cùng kiểu nội dung, qualifier giúp giải quyết vấn đề gì?
-7. Khi nào cần toEmptyModel và vì sao nên giữ Page gốc?
-8. Kiểm thử model khác kiểm thử HAL serialization ở điểm nào?
-9. Assembler có tự giới hạn quyền, loại bỏ count query hoặc bảo đảm snapshot giữa các trang không?
+1. What input does `PagedResourcesAssembler` take, and what type does `toModel(page)` return?
+2. Why does `toModel(page)` not guarantee each item has a `self` link?
+3. How do the responsibilities of the two `PagedModel` classes in different packages differ?
+4. If a response has 2 items while `size` equals 5, is that necessarily a bug?
+5. Why must the `next` link preserve filters and sorting?
+6. When two `Pageable` parameters share the same content type, what problem do qualifiers solve?
+7. When is `toEmptyModel` needed, and why should the original `Page` be preserved?
+8. How does testing the model differ from testing HAL serialization?
+9. Does the assembler automatically enforce access limits, eliminate count queries, or guarantee snapshots across pages?
 
-Một response phân trang đáng tin cậy cần nội dung, metadata và liên kết cùng mô tả một tập kết quả. PagedResourcesAssembler giúp biểu diễn Page theo hướng đó khi được kết hợp với query đúng phạm vi, DTO phù hợp, cấu hình resolver nhất quán và media type đã được kiểm thử.
+A reliable paginated response requires content, metadata, and links to describe the same result set. `PagedResourcesAssembler` helps represent `Page` in this way when combined with properly scoped queries, appropriate DTOs, consistent resolver settings, and tested media types.

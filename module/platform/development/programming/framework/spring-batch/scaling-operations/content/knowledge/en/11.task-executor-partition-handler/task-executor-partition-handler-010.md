@@ -1,33 +1,33 @@
-# Xử lý worker timeout
+# Handling Worker Timeouts
 
-## 1. Bối cảnh: một worker bị kẹt có thể giữ cả PartitionStep
+## 1. Context: One Stuck Worker Can Hold the Entire PartitionStep
 
-Trong chương **TaskExecutorPartitionHandler** thuộc module **SPRING_BATCH_SCALING_OPERATIONS**, manager chia một step thành nhiều partition và dùng `TaskExecutorPartitionHandler` để chạy các worker `StepExecution` **ngay trong JVM**, thông qua một `TaskExecutor`. Đây là cách mở rộng Spring Batch rất hữu ích khi khối lượng dữ liệu lớn, có thể chia theo dải ID, thời gian hoặc tenant.
+In the **TaskExecutorPartitionHandler** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, the manager splits a step into multiple partitions and uses `TaskExecutorPartitionHandler` to execute worker `StepExecution` instances **within the same JVM** through a `TaskExecutor`. This is a very useful way to scale Spring Batch when data volume is large and can be partitioned by ID range, time, or tenant.
 
-Tình huống nguy hiểm xuất hiện khi một worker không kết thúc đúng thời gian dự kiến. Chẳng hạn job xử lý tám partition, bảy partition đã `COMPLETED` nhưng partition cuối đang chờ một HTTP endpoint không phản hồi hoặc một truy vấn JDBC bị khóa. Manager không thể kết luận toàn bộ partition step thành công khi còn worker chưa có kết quả cuối. Về vận hành, job trông như **bị treo**, dù những worker khác đã làm xong.
+A dangerous situation arises when one worker fails to finish within its expected timeframe. For example, a job processes eight partitions, seven reach `COMPLETED`, while the last partition hangs waiting on an unresponsive HTTP endpoint or a locked JDBC query. The manager cannot conclude that the partition step succeeded while a worker lacks a final outcome. Operationally, the job looks **stuck**, even though the other workers finished.
 
-Điều quan trọng là **`TaskExecutorPartitionHandler` không cung cấp một cam kết timeout/hủy worker tự động chỉ bằng `gridSize` hay số thread trong pool**. Timeout của HTTP client, database, transaction, executor shutdown và SLA của job là **những cơ chế khác nhau**. Xử lý worker timeout đúng đắn đòi hỏi định nghĩa thời hạn, phát hiện worker quá hạn, giới hạn thao tác I/O, dừng có kiểm soát và bảo vệ restart.
+Crucially, **`TaskExecutorPartitionHandler` does not provide automatic worker timeouts or cancellations merely via `gridSize` or thread pool size**. HTTP client, database, transaction, executor shutdown, and job SLA timeouts are **distinct mechanisms**. Handling worker timeouts properly requires defining deadlines, detecting overdue workers, bounding I/O operations, stopping cleanly, and safeguarding restarts.
 
-Bài học này tập trung vào:
+This lesson focuses on:
 
-- Phân biệt worker **chạy chậm**, worker **kẹt I/O**, **đợi task trong queue** và worker **đã lỗi nhưng metadata chưa được quan sát**.
-- Hiểu đường chờ kết quả của `TaskExecutorPartitionHandler` và những giới hạn của việc hủy thread.
-- Cấu hình timeout tại tầng HTTP/JDBC và xử lý lỗi qua chunk retry/rollback.
-- Thiết kế watchdog/alert cho `StepExecution` mà không phá trạng thái trong `JobRepository`.
-- Dừng job một cách có kiểm soát, đối chiếu dữ liệu sau lỗi rồi restart đúng `JobInstance`.
-- Tối ưu pool, `gridSize`, chunk size và tài nguyên DB/API thay vì tăng concurrency vô hạn.
+- Distinguishing a **slow** worker, an **I/O-blocked** worker, a task **waiting in the queue**, and a worker that **failed without observed metadata**.
+- Understanding `TaskExecutorPartitionHandler`'s result-waiting path and the limits of thread cancellation.
+- Configuring timeouts at the HTTP/JDBC layers and handling errors via chunk retry/rollback.
+- Designing a watchdog/alert for `StepExecution` without corrupting state in `JobRepository`.
+- Stopping a job cleanly, reconciling data after failure, and restarting the right `JobInstance`.
+- Tuning pool size, `gridSize`, chunk size, and DB/API resources instead of blindly adding concurrency.
 
-> **Nguyên tắc cốt lõi:** *Hết thời gian chờ* không có nghĩa *worker đã dừng an toàn*. Ngay cả khi caller ngừng đợi hoặc `Future` bị yêu cầu hủy, thread có thể vẫn đang thực hiện I/O hoặc commit. Không chạy lại một partition đang nghi ngờ còn hoạt động nếu chưa đánh giá trạng thái thực tế và khả năng ghi lặp an toàn.
+> **Core principle:** *Timing out* does not mean *the worker stopped safely*. Even if the caller stops waiting or `Future` is requested to cancel, the thread may still be executing I/O or committing. Never re-run a partition suspected of still running before assessing its actual state and write idempotency.
 
-## 2. Luồng điều phối của TaskExecutorPartitionHandler
+## 2. Coordination Flow of TaskExecutorPartitionHandler
 
-Một local partition step thường có:
+A local partition step typically runs as:
 
-1. `Partitioner` tạo map tên partition → `ExecutionContext`.
-2. `StepExecutionSplitter` chuẩn bị các worker `StepExecution` cần chạy dựa trên metadata và chính sách restart.
-3. `TaskExecutorPartitionHandler` giao chúng cho một `TaskExecutor`.
-4. Worker gọi `Step.execute(stepExecution)`, chạy các chunk và cập nhật `JobRepository`.
-5. Handler thu kết quả từ các task; manager tổng hợp `BatchStatus`, `ExitStatus` và counters của những worker liên quan.
+1. `Partitioner` produces a map of partition name → `ExecutionContext`.
+2. `StepExecutionSplitter` prepares the worker `StepExecution` instances to run based on metadata and restart policies.
+3. `TaskExecutorPartitionHandler` submits them to a `TaskExecutor`.
+4. Workers call `Step.execute(stepExecution)`, process chunks, and update `JobRepository`.
+5. The handler gathers task outcomes; the manager aggregates `BatchStatus`, `ExitStatus`, and counters across the workers.
 
 ```mermaid
 flowchart TD
@@ -36,60 +36,60 @@ flowchart TD
     H --> E["TaskExecutor: 4 threads"]
     E --> W0["worker:partition0<br/>COMPLETED"]
     E --> W1["worker:partition1<br/>COMPLETED"]
-    E --> W2["worker:partition2<br/>đợi HTTP / lock DB"]
+    E --> W2["worker:partition2<br/>waiting on HTTP / DB lock"]
     E --> W3["worker:partition3<br/>COMPLETED"]
-    W0 --> AG["Kết quả của các worker"]
+    W0 --> AG["Worker results"]
     W1 --> AG
     W3 --> AG
-    W2 -. "Chưa hoàn tất" .-> AG
-    AG --> J["Manager chờ đủ kết quả<br/>trước khi tổng hợp"]
+    W2 -. "Incomplete" .-> AG
+    AG --> J["Manager waits for all results<br/>before aggregating"]
 ```
 
-Với local partitioning, các worker nằm **trong cùng JVM**; handler không dùng broker để phát request như remote partitioning. Nói một worker “timeout” ở đây thường là kết luận của **giám sát hoặc tầng I/O**, không phải một bản tin timeout được framework tự tạo cho mọi partition.
+With local partitioning, workers run **inside the same JVM**; the handler does not dispatch requests over a broker as in remote partitioning. Saying a worker "timed out" here is usually a conclusion from **monitoring or the I/O layer**, not a timeout message automatically generated by the framework for every partition.
 
-### 2.1. `gridSize`, số partition và pool khác nhau
+### 2.1. `gridSize`, Partition Count, and Pool Are Different
 
-Ví dụ có tám partition nhưng executor chỉ có bốn thread:
+Suppose there are eight partitions while the executor has only four threads:
 
 ```text
-Thời gian ---->
+Time ---->
 Thread A: [partition0] ----- [partition4] -----
 Thread B: [partition1] ----- [partition5] -----
-Thread C: [partition2 -- mắc kẹt I/O ........]
+Thread C: [partition2 -- stuck on I/O ........]
 Thread D: [partition3] ----- [partition6] --- [partition7]
 
-Manager: đang chờ kết quả partition2
+Manager: waiting for partition2 result
 ```
 
-`gridSize(8)` chỉ gợi ý mức chia cho `Partitioner`; nếu partitioner tạo đúng tám phần thì handler có tám đơn vị công việc. `poolSize=4` quyết định khả năng chạy tối đa bốn task cùng lúc trong ví dụ. Một worker kẹt giữ mất một slot, khiến những phần việc khác có thể chậm theo.
+`gridSize(8)` only hints the split count to `Partitioner`; if the partitioner creates eight slices, the handler has eight work units. `poolSize=4` caps concurrent execution at four tasks in this example. One stuck worker occupies a slot, potentially delaying remaining work.
 
-**Không nên dùng tổng thời gian từ khi manager bắt đầu để suy một worker đã chạy quá lâu:** partition nằm trong queue có thể **chưa được bắt đầu**. Cần phân biệt thời gian đợi được giao việc với thời gian thực thi thực tế.
+**Do not use elapsed time since manager start alone to assume a worker has been running too long:** a partition sitting in the queue may **not have started yet**. Distinguish time waiting for dispatch from actual execution duration.
 
-## 3. “Timeout” gồm những loại nào?
+## 3. What Kinds of "Timeouts" Exist?
 
-| Loại thời hạn | Đối tượng áp dụng | Tình huống điển hình | Cách xử lý |
+| Timeout Type | Applies To | Typical Scenario | How to Handle |
 | --- | --- | --- | --- |
-| **Connection acquisition timeout** | JDBC/HTTP pool | Worker đợi connection rảnh quá lâu | Giới hạn pool wait, đo pending connections |
-| **Connect timeout** | Socket/network | TCP connection không thiết lập được | Cấu hình HTTP/database client |
-| **Read/response timeout** | Một request I/O | HTTP endpoint chậm hoặc không phản hồi | Client timeout, retry có chọn lọc |
-| **SQL statement/query timeout** | Truy vấn JDBC | Query bị lock hoặc chạy lâu | JDBC/driver/database statement timeout |
-| **Transaction timeout** | Transaction chunk | Chunk vượt ngân sách giao dịch | Transaction manager/resource; không coi là hủy mọi I/O |
-| **Worker execution deadline** | Một worker `StepExecution` | Partition chạy quá SLA | Watchdog/điều phối, stop và xác minh trạng thái |
-| **Job deadline** | Toàn bộ `JobExecution` | Job trễ giờ chốt số liệu | Giám sát, yêu cầu dừng, escalation |
-| **Executor shutdown wait** | Vòng đời executor/JVM | Ứng dụng đang tắt | Cấu hình shutdown, **không phải** timeout khi worker đang chạy |
+| **Connection acquisition timeout** | JDBC/HTTP pool | Worker waits too long for a free connection | Cap pool wait; measure pending connections |
+| **Connect timeout** | Socket/network | TCP handshake cannot complete | Configure HTTP/database client |
+| **Read/response timeout** | Single I/O request | HTTP endpoint is slow or unresponsive | Client timeout, selective retry |
+| **SQL statement/query timeout** | JDBC query | Query is locked or slow | JDBC/driver/database statement timeout |
+| **Transaction timeout** | Chunk transaction | Chunk exceeds transaction budget | Transaction manager/resource; do not assume all I/O aborts |
+| **Worker execution deadline** | One worker `StepExecution` | Partition exceeds SLA | Watchdog/orchestrator, stop and verify state |
+| **Job deadline** | Entire `JobExecution` | Job misses data-cutoff SLA | Monitoring, stop request, escalation |
+| **Executor shutdown wait** | Executor/JVM lifecycle | Application is shutting down | Shutdown config, **not** a running-worker timeout |
 
-Đặc biệt:
+Specifically:
 
-- `ThreadPoolTaskExecutor#setAwaitTerminationSeconds(...)` liên quan việc **chờ executor kết thúc khi shutdown**. Nó không đặt hạn mức chạy cho từng partition.
-- `setWaitForTasksToCompleteOnShutdown(...)` cũng là lựa chọn về shutdown; không phải deadline của `TaskExecutorPartitionHandler`.
-- `gridSize(...)` không phải timeout, và tăng `corePoolSize` không giải quyết một API đã ngừng phản hồi.
-- Transaction timeout không nhất thiết ngắt ngay một lời gọi HTTP đang blocking; hiệu lực phụ thuộc transaction manager, driver và resource được sử dụng.
+- `ThreadPoolTaskExecutor#setAwaitTerminationSeconds(...)` governs **waiting for the executor to terminate on shutdown**. It does not set a runtime cap per partition.
+- `setWaitForTasksToCompleteOnShutdown(...)` is likewise a shutdown option, not a `TaskExecutorPartitionHandler` deadline.
+- `gridSize(...)` is not a timeout, and raising `corePoolSize` will not fix an unresponsive API.
+- Transaction timeouts do not necessarily abort a blocking HTTP call immediately; effectiveness depends on the transaction manager, driver, and resources used.
 
-Để diễn giải chính xác timeout, luôn ghi rõ nó áp dụng ở **tầng nào**, **đơn vị thời gian** và **hành động sau khi hết hạn**.
+To interpret timeouts accurately, always state **which layer** it applies to, the **time unit**, and **what happens on expiration**.
 
-## 4. Điều gì xảy ra khi một worker không hoàn tất?
+## 4. What Happens When a Worker Never Finishes?
 
-Với cơ chế thực thi thông dụng, handler giao task rồi **đợi kết quả** của các worker. Nếu một task không trả về vì kẹt I/O, manager có thể tiếp tục đợi, dù các task khác đã hoàn thành. Không mặc định rằng `TaskExecutorPartitionHandler` sẽ tạo một `BatchStatus.FAILED` sau N giây.
+Under standard execution, the handler dispatches tasks and **waits for results** from all workers. If one task never returns because it is blocked on I/O, the manager can keep waiting even after every other task finishes. Never assume `TaskExecutorPartitionHandler` emits `BatchStatus.FAILED` after N seconds.
 
 ```mermaid
 sequenceDiagram
@@ -102,30 +102,30 @@ sequenceDiagram
     M->>H: handle(worker StepExecutions)
     H->>W1: execute(partition1)
     H->>W2: execute(partition2)
-    W1->>JR: cập nhật COMPLETED
-    W2->>IO: yêu cầu I/O blocking
-    Note over IO,W2: Không có response trong thời hạn mong đợi
-    Note over M,H: Handler còn chờ kết quả worker
-    IO--xW2: quá hạn ở tầng client nếu được cấu hình
-    W2->>JR: lỗi/rollback, cập nhật trạng thái khi step xử lý xong
-    W2-->>H: trả kết quả
-    H-->>M: tập kết quả để tổng hợp
+    W1->>JR: update COMPLETED
+    W2->>IO: blocking I/O request
+    Note over IO,W2: No response within expected window
+    Note over M,H: Handler keeps waiting for worker result
+    IO--xW2: client-layer timeout if configured
+    W2->>JR: error/rollback, update status once step exits
+    W2-->>H: return result
+    H-->>M: results collection for aggregation
 ```
 
-Nếu API client **không có timeout hữu hạn**, đoạn chờ có thể kéo dài không đoán trước. Nếu JDBC driver/socket **không phản ứng với interrupt**, việc gọi `Thread.interrupt()` cũng không chắc kết thúc ngay. Đó là lý do chiến lược đáng tin nhất bắt đầu từ **giới hạn I/O ở đúng client** và thiết kế tài nguyên phù hợp.
+If an API client has **no finite timeout**, waiting can stretch indefinitely. If a JDBC driver or socket **ignores interrupts**, calling `Thread.interrupt()` does not guarantee immediate exit either. That is why the most reliable strategy starts with **bounding I/O at the right client** and proper resource sizing.
 
-### Worker lỗi và worker kẹt là hai tình huống khác nhau
+### Failed Worker vs. Hung Worker Are Two Different Situations
 
-- **Lỗi có phản hồi:** HTTP client ném exception, chunk có thể retry/rollback theo cấu hình, `Step.execute(...)` hoàn tất và trạng thái thường trở thành `FAILED` nếu lỗi không được xử lý thành công.
-- **Kẹt không phản hồi:** Lời gọi I/O không kết thúc, step có thể vẫn `STARTED` và handler chưa thu được kết quả.
-- **Worker bị yêu cầu dừng:** Framework có thể ghi nhận yêu cầu stop và thực hiện dừng tại ranh giới phù hợp, nhưng không thể đảm bảo mọi I/O blocking dừng ngay lập tức.
-- **Manager hỏng/ứng dụng bị kill:** Các transaction đang chạy và metadata có thể ở trạng thái cần điều tra; kết luận restart phải dựa trên trạng thái repository và dữ liệu thật.
+- **Responsive failure:** the HTTP client throws an exception, the chunk retries/rolls back per config, `Step.execute(...)` exits, and status typically becomes `FAILED` if unhandled.
+- **Unresponsive hang:** the I/O call never returns, the step stays `STARTED`, and the handler never receives an outcome.
+- **Worker requested to stop:** the framework can record the stop signal and halt at appropriate boundaries, yet cannot guarantee every blocking I/O call aborts instantly.
+- **Manager crashes / app killed:** in-flight transactions and metadata may need investigation; restart decisions must rely on repository state and real target data.
 
-## 5. Ưu tiên phòng ngừa timeout ở tầng I/O
+## 5. Prioritize Timeout Prevention at the I/O Layer
 
-### 5.1. HTTP client: kết nối và đọc đều cần giới hạn
+### 5.1. HTTP Client: Both Connect and Read Must Be Bounded
 
-Với một worker gọi dịch vụ rủi ro, ví dụ cấu hình Java/Spring Framework 6.1+ bằng `RestClient`:
+For a worker calling a risk service, example Java/Spring Framework 6.1+ configuration using `RestClient`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -137,8 +137,8 @@ RestClient riskRestClient() {
     SimpleClientHttpRequestFactory requestFactory =
         new SimpleClientHttpRequestFactory();
 
-    requestFactory.setConnectTimeout(2_000); // 2 giây thiết lập kết nối
-    requestFactory.setReadTimeout(5_000);    // 5 giây đọc phản hồi
+    requestFactory.setConnectTimeout(2_000); // 2s connection establishment
+    requestFactory.setReadTimeout(5_000);    // 5s response read
 
     return RestClient.builder()
         .baseUrl("https://risk.example.internal")
@@ -147,9 +147,9 @@ RestClient riskRestClient() {
 }
 ```
 
-URL ở trên là **địa chỉ minh họa**, cần thay bằng endpoint nội bộ thật. Trong sản xuất, còn phải cấu hình authentication, giới hạn connection pool/đồng thời, metric và chính sách xử lý lỗi. **Read timeout không nhất thiết là deadline tuyệt đối cho toàn bộ nghiệp vụ**: tùy client/transport, nó có thể giới hạn thời gian đợi I/O cụ thể, không bao phủ nhiều lần retry, xếp hàng và toàn bộ chu kỳ chunk.
+The URL above is **illustrative**; replace it with your real internal endpoint. In production, also configure authentication, connection pool/concurrency limits, metrics, and error handling. **Read timeout is not necessarily an absolute business deadline**: depending on client/transport, it bounds a specific I/O wait, not multiple retries, queueing, or the entire chunk cycle.
 
-Một processor chỉ-đọc:
+A read-only processor:
 
 ```java
 record Invoice(long id, java.math.BigDecimal amount) {}
@@ -177,23 +177,23 @@ ItemProcessor<Invoice, ScoredInvoice> riskProcessor(
 }
 ```
 
-Ví dụ giả định API `GET` **không tạo side effect**, phù hợp với việc retry có chọn lọc. Nếu gọi `POST` để tạo đơn hàng hoặc thanh toán, một timeout **không chứng minh request chưa được server xử lý**; phải có idempotency key hoặc giao thức xác nhận.
+The example assumes a side-effect-free `GET` API suitable for selective retry. If calling `POST` to create orders or process payments, a timeout **does not prove the server never processed the request**; you need idempotency keys or a verification protocol.
 
-### 5.2. JDBC: timeout của query, connection và transaction
+### 5.2. JDBC: Query, Connection, and Transaction Timeouts
 
-Với partition reader/writer dùng database:
+For database-backed partition readers and writers:
 
-- Đặt giới hạn **lấy connection từ pool** để worker không chờ vô hạn.
-- Đặt **query/statement timeout** nơi driver và framework hỗ trợ; kiểm tra driver/database có thực thi và cách hủy query.
-- Giữ transaction chunk ngắn, tối ưu index cho predicate phân vùng.
-- Theo dõi **row lock / deadlock / connection wait**; giảm concurrency khi đã bão hòa.
-- Tránh giữ connection đọc/cursor quá lâu khi xử lý HTTP chậm; cân nhắc thiết kế staging nếu cần.
+- Cap **pool connection acquisition wait** so workers never block indefinitely.
+- Set **query/statement timeouts** where supported by driver and framework; verify whether the driver/DB enforces them and how queries cancel.
+- Keep chunk transactions short and optimize indexes for partition predicates.
+- Monitor **row locks / deadlocks / connection waits**; lower concurrency once saturated.
+- Avoid holding read connections/cursors open during slow HTTP calls; consider staging if needed.
 
-**Không có một lệnh timeout JDBC phù hợp mọi driver.** Ví dụ `Statement.setQueryTimeout(...)` được JDBC cung cấp nhưng khả năng áp dụng, đơn vị và cách phản ứng thực tế phụ thuộc driver và hệ quản trị database. Đừng dùng query timeout thay thế cho connection pool timeout.
+**No single JDBC timeout command works identically across all drivers.** For example, `Statement.setQueryTimeout(...)` is standard JDBC, yet support, granularity, and cancellation behavior vary by driver and database engine. Never treat query timeout as a substitute for connection pool timeout.
 
-### 5.3. Retry không được làm worker chậm vô hạn
+### 5.3. Retries Must Not Slow Workers Indefinitely
 
-Một worker gặp lỗi mạng tạm thời có thể retry chunk/item bằng fault tolerance của Spring Batch 5.x. Ví dụ nối vào phần cấu hình chunk step:
+A worker encountering transient network failures can retry chunks/items via Spring Batch 5.x fault tolerance. Example added to chunk step configuration:
 
 ```java
 new StepBuilder("riskWorkerStep", jobRepository)
@@ -207,15 +207,15 @@ new StepBuilder("riskWorkerStep", jobRepository)
     .build();
 ```
 
-Chỉ retry **lỗi thực sự tạm thời**; `ResourceAccessException` là ví dụ cho sự cố I/O client, không bao hàm tất cả mã HTTP hay lỗi hệ thống. Mỗi lần retry có thể tiêu tốn thêm thời gian timeout, connection và số request. Với hệ thống có rate limit, bổ sung backoff/jitter và giới hạn tổng ngân sách retry phù hợp.
+Retry **only genuinely transient errors**; `ResourceAccessException` illustrates client I/O faults, not every HTTP code or system error. Each retry consumes additional timeout budget, connections, and requests. Against rate-limited systems, add backoff/jitter and cap the total retry budget.
 
-Nếu một item luôn làm server treo, tăng `retryLimit` đơn thuần khiến partition giữ thread lâu hơn. Nếu lỗi là `4xx` do dữ liệu sai, retry liên tục thường vô ích. Định nghĩa rõ lỗi **retryable**, lỗi **skippable** và lỗi phải dừng partition.
+If an item consistently stalls the server, blindly raising `retryLimit` keeps the thread stuck longer. If errors are `4xx` caused by bad data, repeated retries are futile. Clearly distinguish **retryable**, **skippable**, and partition-failing errors.
 
-## 6. Ví dụ Spring Batch 5.x: local partitioning có I/O timeout
+## 6. Spring Batch 5.x Example: Local Partitioning with I/O Timeouts
 
-Ví dụ hoàn chỉnh về **khung cấu hình** dưới đây chia 4.000 hóa đơn thành tám partition. Mỗi worker đọc một dải ID, gọi API rủi ro và ghi bảng kết quả. Executor chỉ có tối đa bốn worker chạy đồng thời; các partition còn lại chờ trong queue.
+This complete **configuration skeleton** splits 4,000 invoices into eight partitions. Each worker reads an ID range, calls the risk API, and writes to an output table. The executor allows at most four concurrent workers; remaining partitions wait in the queue.
 
-Các bean `riskRestClient` và `riskProcessor` được định nghĩa ở mục trước; trong một dự án thực tế, chuyển các record DTO và bean vào class/package chung để các phương thức có thể import. Ví dụ yêu cầu Java 17+, Spring Batch 5.x và Spring Framework 6.1+ cho `RestClient`.
+`riskRestClient` and `riskProcessor` were defined earlier; in a real project, place DTO records and beans in shared classes/packages so methods can import them cleanly. This example requires Java 17+, Spring Batch 5.x, and Spring Framework 6.1+ for `RestClient`.
 
 ```java
 import java.util.LinkedHashMap;
@@ -243,7 +243,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.transaction.PlatformTransactionManager;
 
-// Đặt các @Bean trong một @Configuration class.
+// Place these @Bean methods inside a @Configuration class.
 
 @Bean
 Partitioner invoicePartitioner() {
@@ -361,44 +361,44 @@ Job riskJob(
 }
 ```
 
-### Cách các tầng timeout phối hợp
+### How Timeout Layers Coordinate
 
-| Cấu hình trong ví dụ | Tác dụng | Không có tác dụng |
+| Config in Example | What It Does | What It Does Not Do |
 | --- | --- | --- |
-| HTTP connect timeout 2 giây | Giới hạn pha thiết lập kết nối theo HTTP client | Không giới hạn tổng thời gian partition |
-| HTTP read timeout 5 giây | Giới hạn đợi đọc phản hồi theo client | Không đảm bảo toàn bộ HTTP retry kết thúc trong 5 giây |
-| Retry tối đa theo `retryLimit(3)` | Tránh retry vô hạn với loại lỗi đã chọn | Không thay thế read timeout hoặc deadline job |
-| `chunk(20)` | Nhóm tối đa 20 item mỗi chunk thông thường | Không phải 20 giây timeout |
-| `gridSize(8)` | Gợi ý cho partitioner chia tám vùng | Không tạo tám thread đồng thời hay timeout |
-| Pool bốn thread | Giới hạn worker task đồng thời trong executor này | Không hủy worker đã kẹt |
+| 2s HTTP connect timeout | Bounds connection establishment per HTTP client call | Does not cap total partition duration |
+| 5s HTTP read timeout | Bounds response wait per client call | Does not guarantee all HTTP retries finish within 5s |
+| Max retries via `retryLimit(3)` | Prevents infinite retries on selected exceptions | Does not replace read timeout or job deadline |
+| `chunk(20)` | Groups up to 20 items per normal chunk | Not a 20-second timeout |
+| `gridSize(8)` | Hints partitioner to split into eight slices | Does not spawn eight concurrent threads or add a timeout |
+| Four-thread pool | Caps concurrent worker tasks in this executor | Does not kill a hung worker |
 
-**Giới hạn của ví dụ:** Đây là cấu hình học thuật thể hiện các lớp bảo vệ. Chưa có cấu hình pool JDBC, query timeout, rate limiter, backoff, circuit breaker, broker hoặc cơ chế báo động SLA. Câu `INSERT` yêu cầu khóa duy nhất `invoice_risk.invoice_id` và chiến lược ghi lặp an toàn nếu có nguy cơ replay; không nên coi mọi rollback/restart là idempotent mặc định.
+**Example limitations:** This is an instructional setup showing protection layers. It omits JDBC pool config, query timeouts, rate limiters, backoff, circuit breakers, brokers, and SLA alerting. The `INSERT` assumes a unique key on `invoice_risk.invoice_id` and a safe rewrite strategy if replays can occur; never assume every rollback/restart is idempotent by default.
 
-### Tính ngân sách thời gian thực tế
+### Calculating a Realistic Time Budget
 
-Giả sử một worker xử lý 500 item trong partition, API cần trung bình 200 ms/item và có nhiều lần retry. **Một timeout 5 giây trên mỗi HTTP call không có nghĩa toàn partition chỉ chạy tối đa 5 giây**. Trong trường hợp xấu, nhiều item liên tiếp có thể dùng hết thời gian chờ và retry. Do đó, nếu SLA của partition là 10 phút, phải có giám sát riêng cho `StepExecution` và quy tắc xử lý khi quá hạn.
+Suppose a worker processes 500 items in its partition, the API averages 200 ms/item, and multiple retries occur. **A 5-second timeout per HTTP call does not mean the whole partition runs at most 5 seconds**. In the worst case, consecutive items can exhaust wait and retry budgets repeatedly. Therefore, if a partition's SLA is 10 minutes, you need dedicated `StepExecution` monitoring and overdue handling rules.
 
-## 7. Thiết kế giám sát worker quá thời hạn
+## 7. Designing Monitoring for Overdue Workers
 
-Không có một ngưỡng chung cho mọi partition. Một partition có 50.000 bản ghi có thể hợp lệ khi chạy lâu hơn partition có 500 bản ghi; một partition đang queue cũng không nên bị đánh dấu timeout như partition đã bắt đầu.
+No single threshold fits every partition. A 50,000-record partition legitimately runs longer than a 500-record partition; a queued partition should not be flagged as timed out like an actively running one.
 
-### 7.1. Những tín hiệu nên kết hợp
+### 7.1. Signals to Combine
 
-| Tín hiệu | Nguồn | Ý nghĩa |
+| Signal | Source | Meaning |
 | --- | --- | --- |
-| `StepExecution.START_TIME` | `JobRepository` | Worker bắt đầu khi nào |
-| `STATUS` | `BATCH_STEP_EXECUTION` | `STARTED`, `COMPLETED`, `FAILED`, `STOPPED`... |
-| `READ_COUNT`, `WRITE_COUNT`, `COMMIT_COUNT` | `JobRepository` | Worker có tiến triển qua các chunk không |
-| `LAST_UPDATED` | Metadata | Thời điểm cập nhật metadata gần nhất, **không phải** heartbeat chắc chắn của I/O |
-| Active threads / queue | `ThreadPoolTaskExecutor`, metrics | Worker đang chạy hay còn xếp hàng |
-| HTTP client latency và timeout | HTTP client/APM | Worker có bị kẹt ở endpoint nào |
-| JDBC pool pending, query/lock wait | Database / pool | Thiếu connection hay bị khóa |
-| Thread dump, stack trace | JVM diagnostic | Thread đang chờ socket, lock hoặc code nào |
-| Business progress | Số business ID hoàn tất ở đích | Metadata có phản ánh kết quả thật không |
+| `StepExecution.START_TIME` | `JobRepository` | When the worker began |
+| `STATUS` | `BATCH_STEP_EXECUTION` | `STARTED`, `COMPLETED`, `FAILED`, `STOPPED`, etc. |
+| `READ_COUNT`, `WRITE_COUNT`, `COMMIT_COUNT` | `JobRepository` | Whether the worker is advancing across chunks |
+| `LAST_UPDATED` | Metadata | Most recent metadata update, **not** a strict I/O heartbeat |
+| Active threads / queue | `ThreadPoolTaskExecutor`, metrics | Whether the worker is running or still queued |
+| HTTP client latency and timeouts | HTTP client/APM | Whether the worker is hung on an endpoint |
+| JDBC pool pending, query/lock waits | Database / pool | Connection starvation or locking |
+| Thread dumps, stack traces | JVM diagnostics | Which socket, lock, or code line the thread is blocked on |
+| Business progress | Completed business IDs at target | Whether metadata matches real output |
 
-**Không kết luận worker bị treo chỉ vì `LAST_UPDATED` không đổi trong 30 giây.** Một chunk xử lý I/O lâu có thể chưa đến ranh giới cập nhật checkpoint. Kết hợp thêm latency, stack trace, mức chờ connection và ngân sách thời gian của partition.
+**Never conclude a worker hung solely because `LAST_UPDATED` did not change for 30 seconds.** A slow I/O chunk may simply not have reached a checkpoint boundary yet. Correlate latency, stack traces, connection waits, and the partition's time budget.
 
-### 7.2. Truy vấn metadata kiểm tra tiến độ
+### 7.2. Metadata Query to Inspect Progress
 
 ```sql
 SELECT
@@ -419,251 +419,251 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY START_TIME, STEP_EXECUTION_ID;
 ```
 
-Kết quả thường có manager `riskManagerStep` và các worker `riskWorkerStep:partition0`, `riskWorkerStep:partition1` ... Nếu cần đếm partition đang chạy, lọc **worker step names**, tránh nhầm manager cũng là một worker.
+Results typically list manager `riskManagerStep` and workers `riskWorkerStep:partition0`, `riskWorkerStep:partition1`, etc. When counting active partitions, filter by **worker step names** so the manager is not miscounted as a worker.
 
-Đối với cùng `JobInstance` qua nhiều restart, cần xem nhiều `JobExecution`; mỗi lần thử có thể tạo các `StepExecution` mới. Đừng dùng một `STEP_EXECUTION_ID` cụ thể làm định danh ổn định của partition qua toàn bộ lịch sử.
+For the same `JobInstance` across multiple restarts, inspect all relevant `JobExecution` rows; each attempt creates new `StepExecution` records. Never use a specific `STEP_EXECUTION_ID` as a permanent partition identifier across run history.
 
-### 7.3. Thiết kế SLA theo lượng việc
+### 7.3. Designing Work-Volume-Aware SLAs
 
-Một quy tắc giám sát có thể xét:
+A monitoring rule might check:
 
 ```text
-Worker cần xem xét khi:
+Worker needs attention when:
     STATUS = STARTED
-    AND thời gian chạy > ngân sách cho partition
-    AND không có tiến triển commit/read/write trong một khoảng hợp lý
+    AND elapsed runtime > budget for partition
+    AND no commit/read/write progress for a reasonable interval
 
-Sau cảnh báo:
-    kiểm tra HTTP/DB/GC/thread dump
-    -> yêu cầu dừng có kiểm soát nếu cần
-    -> xác minh worker thực sự kết thúc
-    -> khôi phục bằng checkpoint và kiểm tra dữ liệu đích
+After alert:
+    inspect HTTP/DB/GC/thread dumps
+    -> issue controlled stop request if needed
+    -> verify worker truly exited
+    -> recover via checkpoints and reconcile target data
 ```
 
-Đây là **logic giám sát bên ngoài framework**, không phải một thuật toán timeout có sẵn của `TaskExecutorPartitionHandler`. Ngưỡng cần được điều chỉnh theo loại partition, khối lượng item và latency P95/P99 thực tế.
+This is **monitoring logic outside the framework**, not a built-in timeout algorithm in `TaskExecutorPartitionHandler`. Tune thresholds by partition type, item volume, and real P95/P99 latencies.
 
-## 8. Dừng một worker đang kẹt: làm được gì và không làm được gì?
+## 8. Stopping a Stuck Worker: What Works and What Doesn't?
 
-### 8.1. Yêu cầu dừng job qua JobOperator
+### 8.1. Requesting Job Stop via JobOperator
 
-Khi vận hành Spring Batch, một cách được hỗ trợ là **yêu cầu dừng `JobExecution`**, ví dụ qua `JobOperator` hoặc giao diện quản trị ứng dụng. Đây là **stop request**, không phải lệnh giết thread ngay lập tức.
+In Spring Batch operations, a supported approach is **requesting a `JobExecution` stop**, e.g., via `JobOperator` or an admin UI. This is a **stop request**, not an immediate thread kill command.
 
 ```java
 import org.springframework.batch.core.launch.JobOperator;
 
-// jobExecutionId là ID của JobExecution đang chạy.
-// Lệnh stop là yêu cầu dừng, không phải xác nhận mọi worker đã dừng.
+// jobExecutionId is the ID of the running JobExecution.
+// stop is a stop request, not confirmation that all workers exited.
 jobOperator.stop(jobExecutionId);
 ```
 
-Không truyền `STEP_EXECUTION_ID` thay cho `JOB_EXECUTION_ID`. Cần giám sát metadata đến khi job/step thật sự rời trạng thái đang chạy và thực thi các bước kiểm tra dữ liệu đích. Trong nhiều tình huống, Spring Batch nhận tín hiệu stop tại những ranh giới xử lý phù hợp; **một lời gọi I/O đang blocking có thể chưa thể dừng ngay**.
+Never pass `STEP_EXECUTION_ID` where `JOB_EXECUTION_ID` is expected. Monitor metadata until the job/step truly leaves the running state and run target data verification. In many cases, Spring Batch honors stop signals at cooperative boundaries; **a blocking I/O call may not stop immediately**.
 
-### 8.2. Thread interruption là tín hiệu hợp tác
+### 8.2. Thread Interruption Is a Cooperative Signal
 
-`Thread.interrupt()` hoặc `Future.cancel(true)` chủ yếu **phát tín hiệu ngắt**, không đảm bảo hủy được mọi công việc:
+`Thread.interrupt()` or `Future.cancel(true)` primarily **raises an interrupt signal**, without guaranteeing every operation aborts:
 
-- `Thread.sleep(...)` và một số thao tác có khả năng interrupt có thể ném `InterruptedException`.
-- HTTP/JDBC client hoặc driver có thể phản ứng khác nhau; việc cancel ở client cần được kiểm chứng.
-- Transaction có thể đang ở giai đoạn commit/rollback, và side effect ngoài transaction có thể đã xảy ra.
-- Việc bỏ qua interrupt flag trong code ứng dụng có thể khiến worker tiếp tục chạy.
+- `Thread.sleep(...)` and interruptible waits may throw `InterruptedException`.
+- HTTP/JDBC clients and drivers react differently; client cancellation must be tested empirically.
+- A transaction may already be committing/rolling back, and external side effects may have already fired.
+- Swallowing the interrupt flag in application code lets the worker keep running.
 
-Trong một task tự viết có đoạn đợi interruptible:
+In custom code with an interruptible wait:
 
 ```java
 try {
     performInterruptibleOperation();
 } catch (InterruptedException ex) {
-    Thread.currentThread().interrupt(); // giữ tín hiệu
+    Thread.currentThread().interrupt(); // preserve interrupt signal
     throw new IllegalStateException(
-        "Worker bị ngắt khi thực hiện thao tác có thể hủy", ex);
+        "Worker interrupted during cancellable operation", ex);
 }
 ```
 
-Đây là ví dụ **một nhánh xử lý interrupt của ứng dụng**, không phải API chuyên dụng để hủy partition. Với Spring Batch, exception xảy ra ở worker còn phải đi qua lifecycle `StepExecution` để metadata/transaction được xử lý nhất quán.
+This shows **one application interrupt-handling branch**, not a dedicated API for canceling partitions. In Spring Batch, exceptions thrown inside a worker must also pass through the `StepExecution` lifecycle so metadata and transactions settle consistently.
 
-### 8.3. Tại sao không nên “ép COMPLETED/FAILED” bằng SQL khi thread còn sống?
+### 8.3. Why You Must Never Force COMPLETED/FAILED via SQL While Threads Are Alive
 
-Giả sử watchdog nhận thấy partition 2 quá hạn và cập nhật thẳng `BATCH_STEP_EXECUTION.STATUS='FAILED'`. Worker 2 có thể **vẫn đang xử lý**, tiếp tục ghi DB và cập nhật repository sau đó. Điều này tạo hai nguồn sự thật xung đột, làm restart có thể chạy song song với worker cũ.
+Suppose a watchdog sees partition 2 overdue and directly updates `BATCH_STEP_EXECUTION.STATUS='FAILED'`. Worker 2 may **still be running**, writing to the DB and updating the repository afterward. That creates two conflicting sources of truth, allowing a restart to run concurrently alongside the old worker.
 
-Không sửa metadata trực tiếp để “giải phóng” job khi còn worker chưa dừng hoặc trạng thái thực chưa được đối chiếu. Nếu tiến trình bị crash khiến metadata kẹt `STARTED`, cần **quy trình khôi phục có kiểm soát** và công cụ/khả năng quản trị được Spring Batch hỗ trợ, kèm kiểm tra transaction và dữ liệu nghiệp vụ.
+Never edit metadata directly to "unstick" a job while a worker might still be running or real state is unverified. If a crash left metadata stuck in `STARTED`, use a **controlled recovery procedure** and Spring Batch-supported admin mechanisms alongside transaction and business data checks.
 
-## 9. Khi nào cần một timeout cứng cho toàn partition?
+## 9. When You Need a Hard Timeout for an Entire Partition
 
-`TaskExecutorPartitionHandler` không nên được xem như một `ExecutorService` tùy ý có phương thức setter `setWorkerTimeout(...)` phổ quát. Trong các API Spring Batch 5.x thông dụng, nó cho phép cấu hình `Step`, `TaskExecutor` và `gridSize`; **không có cấu hình deadline per-partition mặc định chỉ bằng một setter**.
+`TaskExecutorPartitionHandler` should not be treated like a generic `ExecutorService` with a universal `setWorkerTimeout(...)` setter. In standard Spring Batch 5.x APIs, it configures `Step`, `TaskExecutor`, and `gridSize`; **there is no built-in per-partition deadline configured via a single setter**.
 
-Nếu sản phẩm thực sự bắt buộc mỗi partition phải kết thúc trước một deadline:
+If a product strictly requires every partition to finish before a hard deadline:
 
-1. **Đầu tiên**, đặt timeout hữu hạn ở mọi I/O client và bound retry để worker có đường kết thúc xác định được trong điều kiện lỗi thường gặp.
-2. **Tiếp theo**, đặt SLA và giám sát riêng theo `StepExecution`: thời gian bắt đầu, khối lượng, tiến độ, external call, thread dump.
-3. **Sau đó**, dùng stop request/cooperative cancellation và chờ xác nhận kết thúc; không thay metadata tùy tiện.
-4. **Nếu cần điều phối custom**, có thể cân nhắc `PartitionHandler` riêng hoặc một cơ chế supervisor có giới hạn thời gian, nhưng phải triển khai đầy đủ hợp đồng quản lý `StepExecution`, hủy, cập nhật trạng thái và restart. Đây không phải tính năng thay thế an toàn chỉ bằng một dòng `Future.get(timeout)`.
-5. **Nếu cần cô lập tuyệt đối công việc có thể treo**, xem xét **remote partitioning** với tiến trình worker riêng để có thể quản lý sự cố của tiến trình; vẫn phải bảo vệ tác dụng phụ và metadata khi worker bị terminate.
+1. **First**, put finite timeouts on every I/O client and bound retries so workers have a deterministic exit path under common failures.
+2. **Next**, define per-`StepExecution` SLAs and monitoring: start time, volume, progress, external calls, thread dumps.
+3. **Then**, use stop requests/cooperative cancellation and wait for confirmed exit; never mutate metadata arbitrarily.
+4. **If custom orchestration is required**, consider a custom `PartitionHandler` or time-bounded supervisor, implementing the full contract for `StepExecution` management, cancellation, status updates, and restarts. This cannot be safely solved with a single `Future.get(timeout)` line.
+5. **If strict fault isolation is needed for hang-prone work**, consider **remote partitioning** with isolated worker processes so process crashes/kills can be managed separately—still guarding side effects and metadata upon termination.
 
-Ví dụ Java cơ bản về `Future.get(timeout)` chỉ cho biết caller hết thời gian đợi:
+A basic Java `Future.get(timeout)` snippet only indicates the caller stopped waiting:
 
 ```java
 try {
     future.get(30, java.util.concurrent.TimeUnit.SECONDS);
 } catch (java.util.concurrent.TimeoutException ex) {
-    future.cancel(true); // best effort: yêu cầu interrupt, KHÔNG đảm bảo đã dừng
+    future.cancel(true); // best effort: requests interrupt, does NOT guarantee stop
     throw ex;
 }
 ```
 
-**Không đưa snippet này vào handler rồi coi như đã có một giải pháp production.** Đây chỉ minh họa ngữ nghĩa `Future`; `TaskExecutorPartitionHandler` không cung cấp công khai một danh sách `Future` để tùy ý gọi như trên. Một handler tùy chỉnh phải phối hợp với transaction/lifecycle của Step, bảo toàn metadata và tránh cho cùng partition chạy hai lần. Việc ném `TimeoutException` ở manager **không chứng minh worker đã rollback hay ngừng ghi dữ liệu**.
+**Never drop this snippet into a handler and consider it production-ready.** It only illustrates `Future` semantics; `TaskExecutorPartitionHandler` does not expose an arbitrary `Future` list to wrap like this. A custom handler must align with Step transaction/lifecycle rules, preserve metadata, and prevent running the same partition twice. Throwing `TimeoutException` in the manager **does not prove the worker rolled back or stopped writing**.
 
-## 10. Retry/restart sau worker timeout
+## 10. Retry/Restart After a Worker Timeout
 
-### 10.1. Vì sao timeout dễ gây lỗi ghi trùng?
+### 10.1. Why Timeouts Easily Cause Duplicate Writes
 
-Kịch bản:
+Scenario:
 
-1. Worker A đọc 100 item trong partition0, xử lý và chuẩn bị ghi.
-2. HTTP endpoint hoặc database kéo dài bất thường; watchdog báo timeout.
-3. Operator yêu cầu dừng hoặc ứng dụng manager bị restart.
-4. Worker A có thể vẫn đang chạy, hoặc đã commit một phần chunk nhưng metadata chưa được quan sát đầy đủ.
-5. Manager mới giao lại partition0 khi chưa xác nhận worker cũ đã dừng.
-6. Hai worker có thể cùng ghi một số business key, tạo duplicate, lock hoặc dữ liệu không nhất quán.
+1. Worker A reads 100 items in `partition0`, processes them, and prepares to write.
+2. An HTTP endpoint or database stalls abnormally; a watchdog fires a timeout alert.
+3. An operator requests a stop or restarts the manager application.
+4. Worker A may still be running, or may have committed a partial chunk whose metadata has not been observed yet.
+5. The new manager re-dispatches `partition0` before confirming the old worker exited.
+6. Two workers write the same business keys concurrently, causing duplicates, locks, or inconsistent data.
 
-Đây là lý do chỉ dựa vào `BatchStatus` ở một thời điểm là chưa đủ. Cần đối chiếu **trạng thái worker thực tế, transaction, các bản ghi đích và checkpoint** trước khi replay.
+This is why checking `BatchStatus` at a single instant is insufficient. Reconcile **actual worker liveness, transactions, target rows, and checkpoints** before replaying.
 
-### 10.2. Các nguyên tắc phục hồi
+### 10.2. Recovery Principles
 
-- **Giữ partition key ổn định** qua các lần restart cùng `JobInstance`. Không đổi phạm vi `fromId/toId` ngẫu nhiên sau sự cố.
-- Dùng `@StepScope` cho reader/writer có state, để mỗi worker `StepExecution` có context riêng.
-- Đảm bảo reader checkpoint với `ItemStream` và `ExecutionContext` phù hợp; nguồn dữ liệu phải đủ ổn định để resume.
-- Ghi dữ liệu đích theo **business key** bất biến và thiết kế idempotent/upsert/deduplication khi có khả năng replay.
-- Với HTTP **POST** hoặc tác dụng phụ ngoài JDBC transaction, dùng idempotency key, outbox hoặc cơ chế bù.
-- Không cho hai execution của **cùng partition** ghi đồng thời nếu nghiệp vụ không thiết kế concurrency/fencing rõ ràng.
-- Chỉ publish kết quả khi mọi partition hợp lệ và bước đối soát dữ liệu hoàn tất.
+- **Keep partition keys stable** across restarts of the same `JobInstance`. Never randomly alter `fromId/toId` ranges after an incident.
+- Use `@StepScope` for stateful readers/writers so each worker `StepExecution` gets an isolated context.
+- Ensure readers checkpoint properly via `ItemStream` and `ExecutionContext`; source data must remain stable enough to resume.
+- Write targets using immutable **business keys** and idempotent/upsert/deduplication logic whenever replay is possible.
+- For HTTP **POST** or non-JDBC side effects, use idempotency keys, outboxes, or compensation flows.
+- Never allow two executions of **the same partition** to write concurrently without explicit concurrency/fencing design.
+- Publish results only once all valid partitions and data reconciliation checks finish.
 
-### 10.3. Một partition lỗi không rollback những partition đã hoàn thành
+### 10.3. One Failed Partition Does Not Roll Back Completed Partitions
 
-Nếu tám worker đã được giao việc, bảy `COMPLETED` và một `FAILED`:
+If eight workers were dispatched, seven `COMPLETED`, and one `FAILED`:
 
-- Các giao dịch đã commit ở bảy worker thành công **không tự rollback** khi manager báo lỗi.
-- Manager thường kết thúc `FAILED` sau khi handler trả tập kết quả và aggregator đánh giá trạng thái.
-- Khi restart cùng `JobInstance`, các partition `COMPLETED` thường được bỏ qua theo chính sách mặc định; phần lỗi được chạy lại hoặc tiếp tục theo checkpoint.
-- Nếu lỗi là **worker bị kẹt chưa có kết quả cuối** chứ không phải `FAILED` đã ghi nhận, phải giải quyết tình trạng kẹt/không rõ trạng thái trước khi quyết định restart.
+- Transactions committed by the seven successful workers **do not automatically roll back** when the manager fails.
+- The manager typically finishes `FAILED` after the handler returns results and the aggregator evaluates statuses.
+- When restarting the same `JobInstance`, `COMPLETED` partitions are normally skipped under default policy; failed slices re-run or resume from checkpoints.
+- If the failure was a **hung worker with no final result** rather than a recorded `FAILED`, resolve the hung/unknown state before deciding to restart.
 
-Đối với restart, `JobRepository` giúp xác định phần việc cần chạy lại nhưng không thay thế unique constraint, transaction và reconciliation ở dữ liệu đích.
+For restarts, `JobRepository` determines what work needs re-execution, yet it does not replace unique constraints, transactions, and target data reconciliation.
 
-## 11. Phân biệt TaskExecutorPartitionHandler và remote partitioning
+## 11. Comparing TaskExecutorPartitionHandler vs. Remote Partitioning
 
-| Tiêu chí | TaskExecutorPartitionHandler (local) | Remote partitioning |
+| Criterion | TaskExecutorPartitionHandler (local) | Remote Partitioning |
 | --- | --- | --- |
-| Nơi chạy worker | Trong cùng JVM với manager | JVM/host khác qua messaging |
-| Cách giao việc | `TaskExecutor`/task trong cùng tiến trình | `StepExecutionRequest` và cơ chế messaging/handler |
-| Nếu một worker block I/O | Giữ thread JVM; manager có thể chờ | Worker tiến trình khác có thể block; manager cần cơ chế timeout/reply/polling tương ứng |
-| Khả năng cô lập sự cố | Khó dừng riêng một thread đang kẹt | Có thể quản lý tiến trình/container riêng, nhưng phải xử lý metadata và side effect |
-| JobRepository | Theo dõi `StepExecution` của manager và worker | Cũng cần repository tương thích để theo dõi execution |
-| Nguy cơ mới | Thread/connection starvation, app shutdown chậm | Broker timeout, redelivery, mất kết nối, worker mất tích |
-| Restart | Dựa trên trạng thái và checkpoint từng partition | Dựa trên metadata cộng giao thức transport và khả năng replay |
+| Where workers run | Same JVM as manager | Different JVM/host via messaging |
+| Dispatch mechanism | `TaskExecutor`/tasks in same process | `StepExecutionRequest` and messaging/handler mechanics |
+| If one worker blocks on I/O | Holds a JVM thread; manager may wait | Remote process worker blocks; manager needs matching timeout/reply/polling |
+| Fault isolation | Hard to terminate a single hung thread cleanly | Can manage/restart separate worker processes or containers, still guarding metadata/side effects |
+| `JobRepository` | Tracks manager and worker `StepExecution` | Also requires a compatible shared repository to track executions |
+| New failure modes | Thread/connection starvation, slow app shutdown | Broker timeouts, redeliveries, network splits, vanished workers |
+| Restart | Relies on per-partition status and checkpoints | Relies on metadata plus transport protocol and replay safety |
 
-**Không suy luận rằng chuyển sang remote sẽ tự khắc phục timeout.** Nếu endpoint HTTP vẫn treo, worker remote cũng có thể treo. Remote partitioning chủ yếu giúp **tách lỗi và tài nguyên theo tiến trình**, còn timeout tại client, rate limit, restart/idempotency vẫn cần thiết kế như local partitioning.
+**Never assume switching to remote automatically eliminates timeouts.** If an HTTP endpoint hangs, a remote worker hangs too. Remote partitioning mainly **isolates faults and resources by process**, whereas client timeouts, rate limits, and restart/idempotency still require the same discipline as local partitioning.
 
-## 12. Đo tài nguyên và điều chỉnh concurrency để giảm timeout
+## 12. Measuring Resources and Tuning Concurrency to Prevent Timeouts
 
-Một worker timeout đôi khi không phải do mạng lỗi mà do **quá nhiều worker cùng tranh tài nguyên**. Ví dụ tăng pool từ bốn lên 32 nhưng database có tối đa 12 connection, mỗi worker mở cursor và thực hiện transaction ghi. Nhiều worker đợi connection, làm latency tăng, dẫn đến timeout dây chuyền.
+A worker timeout is sometimes caused not by a broken network, but by **too many workers fighting over shared resources**. For instance, raising the pool from four to 32 while the DB allows at most 12 connections—where each worker holds cursors and write transactions—forces workers to wait on connections, spiking latency and causing cascading timeouts.
 
-| Chỉ số | Tín hiệu quan trọng | Hướng xử lý |
+| Metric | Key Signal | Action to Take |
 | --- | --- | --- |
-| Active/queued executor tasks | Queue dài, nhiều task chưa bắt đầu | Điều chỉnh pool/queue và gridSize |
-| HTTP P95/P99 latency | Tail latency tăng khi concurrency tăng | Rate limit, bounded concurrency, timeout |
-| HTTP 429/503 | Dịch vụ phía sau quá tải | Backoff, quota, circuit breaker |
-| JDBC active/pending connections | Nhiều thread chờ pool | Cân đối worker, pool và số job |
-| Row lock/statement duration | DB giữ khóa lâu | Tối ưu query/index/transaction |
-| `StepExecution` duration | Một partition lâu hơn phần lớn còn lại | Kiểm tra skew, tài nguyên theo partition |
-| `READ_COUNT`/`COMMIT_COUNT` | Không tiến triển dù worker `STARTED` | Kiểm tra I/O, thread dump và checkpoint |
-| Retry/rollback count | Retry storm/rollback tăng | Phân loại lỗi, giới hạn retry |
-| GC pauses/heap | JVM mất thời gian GC hoặc thiếu bộ nhớ | Giảm chunk, queue hoặc concurrency |
-| Số record đích duy nhất | Đầy đủ và không trùng sau restart | Unique key, đối soát |
+| Active/queued executor tasks | Long queue, many unstarted tasks | Tune pool/queue and `gridSize` |
+| HTTP P95/P99 latency | Tail latency climbs as concurrency grows | Rate limits, bounded concurrency, timeouts |
+| HTTP 429/503 | Downstream service overloaded | Backoff, quotas, circuit breakers |
+| JDBC active/pending connections | Threads waiting on pool | Balance workers, pool size, and concurrent jobs |
+| Row locks/statement duration | DB holds locks too long | Optimize queries/indexes/transactions |
+| `StepExecution` duration | One partition vastly slower than the rest | Investigate skew and per-partition resources |
+| `READ_COUNT`/`COMMIT_COUNT` | No progress despite worker `STARTED` | Inspect I/O, thread dumps, and checkpoints |
+| Retry/rollback counts | Retry storms or rising rollbacks | Classify errors; cap retries |
+| GC pauses/heap | JVM spending heavy time in GC or short on heap | Shrink chunk size, queue, or concurrency |
+| Unique target record count | Complete without duplicates after restart | Unique keys and reconciliation |
 
-### Thực nghiệm minh họa
+### Illustrative Experiment
 
-Giả sử tám partition trên một JVM có bốn worker và HTTP endpoint cho phép 40 request/s. Hãy thử:
+Suppose eight partitions run on one JVM with four workers and an HTTP endpoint capped at 40 requests/s. Try:
 
-| Thử nghiệm | `gridSize` | Pool thread | Kỳ vọng cần kiểm chứng |
+| Trial | `gridSize` | Thread Pool | What to Verify |
 | --- | ---: | ---: | --- |
-| A | 4 | 2 | Baseline, ít concurrency |
-| B | 8 | 4 | Có thể che lấp latency tốt hơn |
-| C | 16 | 4 | Nhiều partition hơn, chưa tăng worker |
-| D | 16 | 8 | Có thể nhanh hơn hoặc làm API/DB quá tải |
-| E | 32 | 16 | Nguy cơ timeout/rate limit cao nếu đích không chịu được |
+| A | 4 | 2 | Baseline, low concurrency |
+| B | 8 | 4 | May hide latency better |
+| C | 16 | 4 | More partitions without adding workers |
+| D | 16 | 8 | Faster, or overloads API/DB |
+| E | 32 | 16 | High timeout/rate-limit risk if target saturates |
 
-Ghi lại **item/s thành công**, thời gian chờ queue, HTTP P95/P99, connection pool pending, số worker quá hạn, số retry và số business ID duy nhất. Khi tăng pool mà throughput không tăng còn timeout tăng, hãy **giảm concurrency**, tối ưu điểm nghẽn hoặc chia lại partition thay vì tăng tiếp.
+Record **committed items/s**, queue wait times, HTTP P95/P99, pending connection pool counts, overdue worker counts, retries, and unique business IDs. Once raising pool size stops raising throughput while timeouts climb, **lower concurrency**, fix the bottleneck, or re-slice partitions instead of adding more threads.
 
-### Đừng tính nhầm thời gian queue là thời gian worker xử lý
+### Do Not Mistake Queue Time for Worker Processing Time
 
-Một partition có `StepExecution` được tạo sớm nhưng nằm trong queue có thể chưa có một thread thực thi. Kết hợp `START_TIME`, task executor metrics và log “worker entered/exited” để phân biệt:
+A partition whose `StepExecution` is created early yet sits in the queue may not have a worker thread yet. Combine `START_TIME`, task executor metrics, and "worker entered/exited" logs to separate:
 
 ```text
-Thời gian hoàn tất partition
-    = thời gian đợi được giao task
-    + thời gian thực thi thực
-    + overhead cập nhật metadata
+Partition completion time
+    = dispatch queue wait time
+    + actual execution time
+    + metadata update overhead
 ```
 
-Tùy thời điểm framework đánh dấu start, chỉ đọc `START_TIME` từ một nguồn có thể chưa đủ để bóc tách ba phần này. Muốn đo chính xác, instrument lúc task bắt đầu và kết thúc, đồng thời không lưu state không thread-safe giữa các worker.
+Depending on when the framework stamps start time, reading `START_TIME` alone may not separate those three segments. To measure accurately, instrument task entry and exit without sharing unsafe state across workers.
 
-## 13. Quy trình runbook khi worker quá hạn
+## 13. Runbook When a Worker Times Out
 
-Khi dashboard báo một worker đã `STARTED` quá lâu:
+When a dashboard alerts that a worker has remained `STARTED` too long:
 
-1. **Định vị:** ghi nhận `JOB_EXECUTION_ID`, `STEP_EXECUTION_ID`, `STEP_NAME`, partition key, thời gian bắt đầu và config concurrency.
-2. **Phân loại:** worker còn trong queue, đang HTTP/JDBC blocking, đang commit, đang retry hay thực ra đã lỗi?
-3. **Quan sát:** kiểm tra `JobRepository`, thread dump, executor queue, HTTP timeout/429, JDBC pool và bảng đích.
-4. **Giảm tác động:** tránh khởi chạy thêm job/partition cùng phạm vi; giảm tải đầu vào hoặc concurrency theo chính sách vận hành.
-5. **Dừng có kiểm soát:** nếu cần, yêu cầu dừng job; theo dõi cho tới khi worker thực sự kết thúc. Không coi riêng việc gửi stop request là bằng chứng đã dừng.
-6. **Xác minh dữ liệu:** đối chiếu chunk đã commit và side effect bên ngoài transaction, business keys và checkpoint.
-7. **Khôi phục:** chỉ restart đúng `JobInstance` khi không còn worker cũ đang ghi xung đột, điều kiện nguồn ổn định và idempotency được bảo đảm.
-8. **Phòng tái phát:** sửa timeout tại client, query/index, retry/backoff, pool size và alert threshold; chạy thử fault injection.
+1. **Locate:** record `JOB_EXECUTION_ID`, `STEP_EXECUTION_ID`, `STEP_NAME`, partition key, start time, and concurrency settings.
+2. **Classify:** is the worker still queued, blocked on HTTP/JDBC, committing, retrying, or actually failed?
+3. **Observe:** inspect `JobRepository`, thread dumps, executor queue, HTTP timeouts/429s, JDBC pool, and target tables.
+4. **Contain impact:** prevent launching overlapping jobs/partitions for the same range; throttle inputs or concurrency per operational policy.
+5. **Stop cleanly:** if needed, request a job stop; watch until workers actually exit. Never treat issuing a stop request as proof of stopping.
+6. **Verify data:** reconcile committed chunks, external non-transactional side effects, business keys, and checkpoints.
+7. **Recover:** restart the exact `JobInstance` only after confirming no old workers remain writing concurrently, source inputs are stable, and idempotency holds.
+8. **Prevent recurrence:** fix client timeouts, queries/indexes, retry/backoff, pool limits, and alert thresholds; verify with fault injection.
 
-Nếu không thể dừng thread blocked hoặc manager không rõ trạng thái đã commit, nên **escalate theo quy trình sự cố** và xử lý dữ liệu trước khi replay. Việc kill JVM có thể cần thiết trong tình huống cực đoan nhưng là biện pháp ảnh hưởng toàn job/tiến trình, không phải cancellation an toàn cho riêng partition.
+If a blocked thread cannot stop or commit state remains unclear, **escalate via the incident process** and reconcile data before replaying. Killing the JVM may be necessary in extreme cases, but it impacts the whole process/job rather than safely canceling a single partition.
 
-## 14. Các lỗi cấu hình và ngộ nhận thường gặp
+## 14. Common Misconfigurations and Misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách đúng |
+| Misconception | Why It's Wrong | Correct Approach |
 | --- | --- | --- |
-| “`gridSize(8)` nghĩa là worker timeout sau 8 giây.” | `gridSize` gợi ý số partition | Cấu hình timeout ở client/giám sát |
-| “Tăng thread sẽ sửa worker đang kẹt HTTP.” | Không giải quyết request đã block | Giới hạn HTTP timeout, tìm nguyên nhân |
-| “`setAwaitTerminationSeconds(30)` là timeout cho partition.” | Chỉ áp dụng khi shutdown executor | Định nghĩa deadline execution riêng |
-| “`Future.cancel(true)` chứng minh DB đã rollback.” | Interrupt mang tính hợp tác | Xác minh trạng thái và transaction |
-| “`JobOperator.stop` dừng mọi I/O ngay lập tức.” | Stop request không bảo đảm abort blocking I/O | Quan sát completion và timeout tại client |
-| “`LAST_UPDATED` không đổi 10 giây là worker chết.” | Chunk có thể đang xử lý hợp lệ | Dùng nhiều tín hiệu và SLA theo workload |
-| “`FAILED` manager sẽ rollback mọi partition đã `COMPLETED`.” | Transaction worker độc lập | Dùng staging/idempotency và restart |
-| “Sửa STATUS trực tiếp trong DB để thoát treo.” | Worker còn sống có thể tiếp tục ghi | Dùng quy trình recovery và kiểm tra dữ liệu |
-| “HTTP 504 nghĩa là server chưa thực hiện POST.” | Server có thể đã xử lý request | Idempotency key, xác minh trạng thái nghiệp vụ |
-| “Chuyển sang remote partitioning sẽ hết mọi timeout.” | Endpoint và DB vẫn có thể kẹt | Cấu hình giới hạn I/O và quan sát end-to-end |
+| "`gridSize(8)` means workers time out after 8 seconds." | `gridSize` hints partition count | Configure timeouts in clients and monitoring |
+| "Adding threads will fix a worker hung on HTTP." | Does not unblock an already stalled request | Set HTTP timeouts and find root cause |
+| "`setAwaitTerminationSeconds(30)` is a partition timeout." | Applies only during executor shutdown | Define separate execution deadlines |
+| "`Future.cancel(true)` proves the DB rolled back." | Interruption is cooperative | Verify actual status and transactions |
+| "`JobOperator.stop` aborts all I/O instantly." | Stop requests do not guarantee aborting blocking I/O | Monitor completion and client timeouts |
+| "`LAST_UPDATED` unchanged for 10s means the worker died." | A chunk may still be legitimately running | Combine multiple signals and workload-aware SLAs |
+| "`FAILED` manager rolls back all `COMPLETED` partitions." | Worker transactions are independent | Use staging/idempotency and restarts |
+| "Update `STATUS` directly in the DB to unhang the job." | A live worker can still keep writing | Use proper recovery procedures and data checks |
+| "HTTP 504 means the server never processed the `POST`." | The server may have completed the request | Idempotency keys and business-state checks |
+| "Moving to remote partitioning eliminates all timeouts." | Endpoints and DBs can still stall | Bound I/O and monitor end-to-end |
 
-## 15. Bài thực hành: dựng và xử lý worker timeout
+## 15. Practice Lab: Simulating and Handling Worker Timeouts
 
-**Tình huống:** Một job có tám partition, mỗi partition chứa 500 hóa đơn. Processor gọi API tra cứu rủi ro. Khi tăng pool lên tám thread, hai worker thường xuyên bị timeout; có một lần job kẹt ở trạng thái `STARTED` rất lâu.
+**Scenario:** A job has eight partitions, each with 500 invoices. The processor calls a risk-lookup API. When the pool rises to eight threads, two workers frequently time out; once, the job got stuck in `STARTED` for a long time.
 
-Thực hiện:
+Steps to perform:
 
-1. Tạo local `PartitionStep` với `TaskExecutorPartitionHandler` (thông qua builder) và `gridSize=8`, executor bốn thread.
-2. Đặt HTTP connect timeout 2 giây, read timeout 5 giây, retry giới hạn và log partition key trên mỗi lỗi.
-3. Dùng API giả lập cố ý chậm 10 giây cho một số ID. Quan sát thời điểm lỗi client, retry và status worker/manager.
-4. Chạy lại mà cố ý **không cấu hình timeout trong môi trường thử nghiệm cô lập** để thấy worker bị giữ lâu; sau đó khôi phục timeout. Không áp dụng tình huống này lên production.
-5. Kiểm tra `BATCH_STEP_EXECUTION`, active/queued threads và thread dump để phân biệt “chưa được giao thread” với “đang chờ socket”.
-6. Gửi stop request qua kênh quản trị; xác minh job và từng worker **đã thực sự dừng** trước khi restart.
-7. Cố tình tạo lỗi sau khi một số chunk đã commit, restart cùng `JobInstance` và so sánh tập business key đầu ra: không trùng, không thiếu.
-8. Tăng pool từ 4 lên 8 rồi 16, giữ API quota cố định. So sánh throughput, P95 latency, `429`, pending JDBC connections và số timeout.
-9. Lập runbook một trang nêu ngưỡng cảnh báo, thông tin cần thu thập, điều kiện dừng, điều kiện an toàn để restart và phương án escalation.
+1. Build a local `PartitionStep` with `TaskExecutorPartitionHandler` (via builder), `gridSize=8`, and a four-thread executor.
+2. Configure a 2-second HTTP connect timeout, 5-second read timeout, bounded retries, and log the partition key on every error.
+3. Use a mock API configured to delay 10 seconds intentionally for specific IDs. Observe client timeout timestamps, retries, and worker/manager statuses.
+4. Re-run intentionally **without client timeouts in an isolated test environment** to observe workers staying blocked; then restore timeouts. Never apply this omission in production.
+5. Inspect `BATCH_STEP_EXECUTION`, active/queued threads, and thread dumps to distinguish "waiting for a thread" from "blocked on socket."
+6. Send a stop request through the admin path; verify the job and every worker **actually stopped** before restarting.
+7. Intentionally inject an error after a few committed chunks, restart the same `JobInstance`, and reconcile output business keys: zero duplicates, zero omissions.
+8. Raise the pool from 4 to 8 to 16 while keeping API quota fixed. Compare throughput, P95 latency, `429`s, pending JDBC connections, and timeout counts.
+9. Write a one-page runbook covering alert thresholds, diagnostics to collect, stop criteria, safe-restart criteria, and escalation paths.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. `TaskExecutorPartitionHandler` có tự áp deadline cố định cho mọi worker chỉ vì `gridSize` hay không?
-2. Vì sao `setAwaitTerminationSeconds` không giải quyết một worker đang chạy quá SLA?
-3. HTTP read timeout khác worker execution deadline ở điểm nào?
-4. Khi một worker bị kẹt nhưng các worker khác đã `COMPLETED`, manager có thể kết thúc thành công ngay không?
-5. Vì sao `Future.cancel(true)` và stop request không chứng minh worker đã ngừng ghi database?
-6. Những metric nào giúp phân biệt worker đợi queue với worker đợi connection pool?
-7. Khi restart, vì sao phải giữ partition key/`ExecutionContext` và bảo đảm idempotent writes?
-8. Khi nào nên cân nhắc custom `PartitionHandler` hoặc chuyển sang remote partitioning để cô lập sự cố?
+1. Does `TaskExecutorPartitionHandler` enforce a fixed deadline on all workers based on `gridSize`?
+2. Why does `setAwaitTerminationSeconds` fail to resolve a worker running past its SLA?
+3. How does an HTTP read timeout differ from a worker execution deadline?
+4. When one worker hangs while others are `COMPLETED`, can the manager finish successfully right away?
+5. Why do `Future.cancel(true)` and stop requests fail to prove a worker stopped writing to the database?
+6. Which metrics distinguish a worker waiting in the queue from a worker waiting on a connection pool?
+7. On restart, why must you preserve partition keys/`ExecutionContext` and ensure idempotent writes?
+8. When should you consider a custom `PartitionHandler` or remote partitioning for fault isolation?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [Spring Batch Reference — Scaling and Parallel Processing / Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
 - [Spring Batch 5.2 API — TaskExecutorPartitionHandler](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html).
@@ -672,4 +672,4 @@ Thực hiện:
 - [Spring Batch Reference — JobOperator](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html).
 - [Spring Framework API — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html).
 
-**Ghi nhớ:** Xử lý worker timeout trong `TaskExecutorPartitionHandler` bắt đầu bằng **timeout hữu hạn ở I/O client**, retry có giới hạn, executor/connection pool hợp lý và giám sát tiến độ `StepExecution`. `gridSize`, timeout shutdown của executor và stop request **không tự hủy an toàn một worker đang kẹt**. Khi sự cố xảy ra, phải xác minh worker thực sự kết thúc, bảo vệ metadata và dữ liệu đã commit, rồi restart có checkpoint/idempotency để mở rộng mà vẫn vận hành tin cậy.
+> **Key takeaway:** Handling worker timeouts in `TaskExecutorPartitionHandler` starts with **finite I/O client timeouts**, bounded retries, sensible executor/connection pools, and `StepExecution` progress monitoring. `gridSize`, executor shutdown timeouts, and stop requests **do not automatically and safely terminate a hung worker**. When incidents happen, verify workers truly exited, protect metadata and committed data, and restart with checkpoints and idempotency to scale reliably.

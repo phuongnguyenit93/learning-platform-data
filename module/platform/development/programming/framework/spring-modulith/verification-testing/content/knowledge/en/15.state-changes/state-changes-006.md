@@ -1,96 +1,96 @@
-# State change do event listener gây ra trong Spring Modulith
+# State Changes Caused by Event Listeners in Spring Modulith
 
-## 1. Vì sao cần kiểm thử trạng thái do listener cập nhật?
+## 1. Why Test State Updated by Listeners?
 
-Trong ứng dụng Spring Modulith, module phát sự kiện và module xử lý sự kiện có thể là hai thành phần độc lập. Module `orders` hoàn tất một đơn đặt hàng, công bố `OrderPlaced`; module `inventory` tiếp nhận sự kiện để giữ hàng trong kho. Sau khi listener xử lý, bản ghi đặt giữ hàng chuyển từ `PENDING` sang `RESERVED` hoặc `REJECTED`.
+In a Spring Modulith application, the module publishing an event and the module handling it can be two independent components. The `orders` module completes an order and publishes `OrderPlaced`; the `inventory` module receives the event to reserve stock. After the listener finishes processing, the reservation record transitions from `PENDING` to `RESERVED` or `REJECTED`.
 
-Kiểu phối hợp qua sự kiện giúp module giao tiếp bằng **hợp đồng nghiệp vụ công khai**, tránh gọi trực tiếp các repository hoặc service nội bộ của nhau. Tuy nhiên, test chỉ xác nhận `OrderPlaced` đã được phát hoặc handler đã được gọi **chưa chứng minh** trạng thái được cập nhật và commit đúng.
+Event-driven coordination lets modules communicate via **public business contracts**, avoiding direct calls to each other's internal repositories or services. However, a test that only confirms `OrderPlaced` was published or the handler was invoked **does not prove** the state was updated and committed properly.
 
-Bài học trong chương *State change* của module `SPRING_MODULITH_VERIFICATION_TESTING` tập trung vào **hành vi listener làm thay đổi state**. Nó kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp, bên cạnh kiểm chứng ranh giới module bằng `ApplicationModules` và quality gate trong CI.
+This lesson in the *State change* chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module focuses on **listener behavior that changes state**. It combines `@ApplicationModuleTest`, event, database, and integration testing alongside module boundary verification with `ApplicationModules` and CI quality gates.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Vẽ và giải thích đường đi từ event của module phát đến trạng thái đã commit trong module nhận.
-- Phân biệt listener đồng bộ, listener chạy bất đồng bộ và listener được gọi sau commit.
-- Viết `Scenario` phát event rồi chờ đúng kết quả nghiệp vụ do listener tạo ra.
-- Thiết kế listener có transaction riêng, xử lý lặp event phù hợp, và quan sát state qua API đúng ranh giới.
-- Điều tra lỗi khi sự kiện đã phát nhưng state chưa đổi; xây dựng test CI có khả năng phát hiện hồi quy.
+- Trace and explain the path from a publisher module's event to committed state in the receiving module.
+- Distinguish synchronous listeners, asynchronous listeners, and post-commit listeners.
+- Write a `Scenario` that publishes an event and waits for the exact business outcome produced by the listener.
+- Design listeners with proper transactions, appropriate duplicate-event handling, and boundary-compliant state observation.
+- Diagnose failures when an event was published yet state did not change, and build CI tests capable of catching regressions.
 
-## 2. Tình huống xuyên module: đơn hàng dẫn tới giữ hàng
+## 2. Cross-Module Scenario: An Order Triggers Inventory Reservation
 
-Giả sử hệ thống có hai module:
+Suppose the system has two modules:
 
-- **`orders`** sở hữu nghiệp vụ đặt hàng, phát `OrderPlaced(orderId, sku, quantity)` khi đơn được chấp nhận.
-- **`inventory`** sở hữu tồn kho và trạng thái đặt giữ hàng. Nó nhận `OrderPlaced` để xác định `RESERVED` (đủ hàng) hoặc `REJECTED` (không đủ hàng).
+- **`orders`** owns the ordering domain and publishes `OrderPlaced(orderId, sku, quantity)` when an order is accepted.
+- **`inventory`** owns stock and reservation state. It receives `OrderPlaced` to resolve `RESERVED` (sufficient stock) or `REJECTED` (insufficient stock).
 
 ```mermaid
 flowchart LR
-    A["Module orders"] -->|"public event: OrderPlaced"| B["Listener trong inventory"]
+    A["orders module"] -->|"public event: OrderPlaced"| B["Listener in inventory"]
     B --> C["Inventory application service"]
     C --> D[("Reservation / Stock DB")]
-    D --> E["PENDING → RESERVED hoặc REJECTED"]
+    D --> E["PENDING → RESERVED or REJECTED"]
     F["Module test"] -->|"Scenario.publish"| B
     F -->|"query / predicate"| E
 ```
 
-Đường phụ thuộc mong muốn: module `inventory` biết **kiểu sự kiện công khai** của `orders`; `orders` không import `inventory.internal.ReservationRepository`. Các ranh giới và dependency được kiểm chứng riêng bằng `ApplicationModules.of(...).verify()`.
+Expected dependency direction: the `inventory` module knows the **public event type** of `orders`; `orders` does not import `inventory.internal.ReservationRepository`. Boundaries and dependencies are verified separately via `ApplicationModules.of(...).verify()`.
 
-Bốn mốc kỹ thuật dễ bị nhầm lẫn:
+Four technical milestones that are easily confused:
 
-| Mốc | Điều đã xác nhận | Điều **chưa** thể kết luận |
+| Milestone | What is confirmed | What **cannot** yet be concluded |
 | --- | --- | --- |
-| Event được publish | Bộ phận phát đã gửi sự kiện qua cơ chế ứng dụng. | Listener đã chạy hay chưa. |
-| Listener bắt đầu | Handler được gọi với event. | Các quy tắc nghiệp vụ đã hoàn tất. |
-| Repository được gọi `save(...)` | Thao tác ghi được yêu cầu trong transaction. | Transaction đã commit và reader thấy state mới. |
-| Query API trả `RESERVED` | State mong đợi đã quan sát được qua đường đọc đã chọn. | Các thuộc tính khác cũng đúng, nếu test chưa kiểm tra. |
+| Event published | Publisher dispatched the event through the application mechanism. | Whether the listener ran. |
+| Listener started | Handler was invoked with the event. | That business rules completed. |
+| Repository `save(...)` called | A write was requested in a transaction. | That the transaction committed and readers see the new state. |
+| Query API returns `RESERVED` | Expected state was observed via the chosen read path. | That other fields are also right, if the test hasn't checked them. |
 
-Vì vậy, với bài test hành vi, tiêu chí tốt nhất thường là **trạng thái nghiệp vụ đã hiển thị qua API của module sở hữu**, thay vì chỉ đếm lời gọi handler hoặc event.
+Therefore, for behavioral tests, the best criterion is usually the **business state exposed through the owning module's API**, rather than simply counting handler invocations or events.
 
-## 3. Hợp đồng event và state của ví dụ
+## 3. Example Event and State Contracts
 
-Đây là các **kiểu minh họa do ứng dụng cung cấp**, không phải class Spring Modulith tự tạo. Mỗi khai báo `public` được đặt trong file Java riêng trong dự án thực:
+These are **illustrative application-provided types**, not classes generated by Spring Modulith. Each `public` declaration goes into its own Java file in a real project:
 
 ```java
 import java.util.UUID;
 
-// Trong public API của module orders:
+// In the public API of the orders module:
 public record OrderPlaced(UUID orderId, String sku, int quantity) {}
 
-// Trong module inventory:
+// In the inventory module:
 public enum ReservationStatus {
     PENDING, RESERVED, REJECTED
 }
 
-// Projection được module inventory công khai để truy vấn:
+// Projection publicly exposed by inventory for queries:
 public record ReservationView(
         UUID orderId, String sku, int quantity,
         ReservationStatus status, String reason) {}
 
-// Public query API thuộc module inventory:
+// Public query API belonging to inventory:
 public interface ReservationQueries {
     java.util.Optional<ReservationView> findByOrderId(UUID orderId);
 }
 ```
 
-Trạng thái mục tiêu phải có ý nghĩa nghiệp vụ:
+Target states must have clear business meaning:
 
-- `PENDING`: đã tạo yêu cầu giữ hàng nhưng listener chưa xử lý xong.
-- `RESERVED`: đã thực hiện thành công nghiệp vụ giữ hàng và dữ liệu được lưu.
-- `REJECTED`: listener đã xử lý và xác định không thể giữ hàng.
+- `PENDING`: reservation request created, listener not yet done processing.
+- `RESERVED`: stock reservation succeeded and data is persisted.
+- `REJECTED`: listener processed the request and determined stock cannot be reserved.
 
-Nếu không có khái niệm `PENDING` trong thiết kế thực, supplier có thể trả `Optional.empty()` trước khi listener tạo bản ghi; cần viết predicate xử lý trạng thái chưa có dữ liệu. Với quy trình có nhiều bước, một aggregate có thể chuyển qua thêm các trạng thái trung gian khác.
+If the real design has no `PENDING` concept, the supplier may return `Optional.empty()` before the listener creates a record; write the predicate to handle the not-yet-present state. For multi-step workflows, an aggregate may pass through additional intermediate states.
 
-### 3.1. Event là contract, không phải lệnh gọi trực tiếp
+### 3.1. Events Are Contracts, Not Direct Method Calls
 
-Khi `orders` công bố một event, nó thông báo *điều đã xảy ra*. `inventory` quyết định cách phản ứng và cập nhật dữ liệu thuộc quyền sở hữu của mình. Producer không cần biết tên repository, bảng hay cấu trúc entity của consumer.
+When `orders` publishes an event, it announces *what happened*. `inventory` decides how to react and updates the data it owns. The producer does not need to know the consumer's repository names, tables, or entity structures.
 
-Đừng làm test bằng cách gọi thẳng `listener.handle(event)` nếu mục tiêu là xác minh **đường giao tiếp qua event**. Gọi thẳng handler có ích cho unit test logic nhưng bỏ qua cấu hình dispatch, transaction, async và wiring thực tế mà test tích hợp cần bao phủ.
+Do not write tests by calling `listener.handle(event)` directly when the goal is to verify the **event communication path**. Calling the handler directly helps unit-test logic, but bypasses dispatch configuration, transactions, async execution, and real wiring that integration tests must cover.
 
-## 4. Listener làm thay đổi state như thế nào?
+## 4. How Does a Listener Change State?
 
-Một listener cơ bản có thể nhận `OrderPlaced`, gọi application service của module `inventory`, rồi service cập nhật aggregate. Phân tách listener và service giúp dễ kiểm soát transaction, thử nghiệm và trách nhiệm của từng lớp.
+A basic listener can receive `OrderPlaced`, call an application service in `inventory`, and let the service update the aggregate. Separating listener and service makes transactions, testing, and layer responsibilities easier to control.
 
-### 4.1. Ví dụ listener chạy sau commit và bất đồng bộ
+### 4.1. Example of a Post-Commit, Asynchronous Listener
 
 ```java
 import org.springframework.scheduling.annotation.Async;
@@ -115,18 +115,18 @@ class OrderPlacedListener {
 }
 ```
 
-Cần hiểu rõ điều kiện vận hành:
+Operational conditions to understand clearly:
 
-1. `@TransactionalEventListener(AFTER_COMMIT)` thường chỉ chạy khi transaction đã phát event được commit. Nếu không có transaction, listener mặc định không chạy, trừ khi cấu hình `fallbackExecution` phù hợp.
-2. `@Async` cho phép xử lý trên thread khác **khi hỗ trợ async được bật** và invocation đi qua cơ chế của Spring. Không mặc nhiên giả định `@Async` luôn hoạt động trong mọi cấu hình test.
-3. Transaction của publisher không tự trở thành transaction ghi của thread listener. Application service cần quản lý transaction cập nhật riêng.
-4. `@TransactionalEventListener` không đồng nghĩa trạng thái đã được cập nhật ngay lúc `publishEvent(...)` trả về.
+1. `@TransactionalEventListener(AFTER_COMMIT)` normally runs only when the transaction that published the event commits. Without a transaction, the listener does not run by default unless `fallbackExecution` is configured accordingly.
+2. `@Async` enables execution on another thread **when async support is enabled** and the invocation goes through Spring's proxy/mechanism. Never assume `@Async` is always active in every test configuration.
+3. The publisher's transaction does not automatically become the listener thread's write transaction. The application service needs to manage its own write transaction.
+4. `@TransactionalEventListener` does not mean state is updated by the time `publishEvent(...)` returns.
 
-Spring Modulith cũng có annotation chuyên dụng `@ApplicationModuleListener` cho listener module. Khi dùng annotation này, hãy đối chiếu tài liệu đúng phiên bản về các semantics async/transaction được ghép sẵn, rồi kiểm thử hành vi như với các annotation Spring tương đương.
+Spring Modulith also provides the dedicated `@ApplicationModuleListener` annotation for module listeners. When using it, consult the matching version's documentation for its bundled async/transaction semantics, then test behavior just like with equivalent Spring annotations.
 
-### 4.2. Service nghiệp vụ sở hữu transaction ghi
+### 4.2. Application Service Owning the Write Transaction
 
-Ví dụ tối giản theo mô hình aggregate và repository của chính module `inventory`:
+Minimal example following the `inventory` module's own aggregate and repository model:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -151,7 +151,7 @@ class InventoryApplicationService {
                 .orElseThrow();
 
         if (reservation.isTerminal()) {
-            return; // Đã xử lý: không giữ hàng lần thứ hai.
+            return; // Already processed: do not reserve stock a second time.
         }
 
         if (!stock.canReserve(event.sku(), event.quantity())) {
@@ -161,25 +161,25 @@ class InventoryApplicationService {
 
         stock.reserve(event.sku(), event.quantity());
         reservation.markReserved();
-        // Ví dụ giả định aggregate JPA đang managed và thay đổi
-        // được lưu khi transaction commit.
+        // Example assumes a managed JPA aggregate whose changes
+        // are persisted when the transaction commits.
     }
 }
 ```
 
-`ReservationRepository`, `Reservation` và `StockService` là **thành phần giả định**; cách triển khai thực tế tùy JPA, JDBC, MongoDB hoặc hệ thống tồn kho. Với JPA, thay đổi trên managed entity thường được ghi khi flush/commit; với adapter khác có thể cần gọi `save(...)` tường minh. Quan trọng là **update và kiểm tra invariant xảy ra trong transaction phù hợp**.
+`ReservationRepository`, `Reservation`, and `StockService` are **hypothetical components**; actual implementation depends on JPA, JDBC, MongoDB, or the inventory system. With JPA, changes on managed entities are usually persisted at flush/commit; with other adapters, an explicit `save(...)` call may be required. What matters is that **updates and invariant checks occur inside a proper transaction**.
 
-Đoạn `if (reservation.isTerminal())` minh họa tư tưởng idempotency, chưa thay thế được thiết kế chống xử lý trùng khi nhiều listener cạnh tranh. Phải sử dụng unique key, khóa/optimistic locking hoặc cơ chế đồng bộ phù hợp để tránh hai transaction cùng giữ hàng cho một event.
+The `if (reservation.isTerminal())` check illustrates the idempotency idea, yet is not enough to prevent duplicate processing under concurrent listeners. You must use unique keys, locking/optimistic locking, or an appropriate synchronization mechanism to prevent two transactions from reserving stock for the same event.
 
-### 4.3. Điều gì sẽ xảy ra nếu handler lỗi?
+### 4.3. What Happens If the Handler Fails?
 
-Một exception trong listener có thể khiến transaction ghi rollback. Event đã được phát nhưng state vẫn `PENDING`. Nếu listener chạy bất đồng bộ, exception có thể xuất hiện ở luồng xử lý khác; bài test chỉ chờ state sẽ timeout nếu không có cách công bố trạng thái lỗi.
+An exception inside the listener can roll back the write transaction. The event was published, yet state remains `PENDING`. If the listener runs asynchronously, the exception may occur on another worker thread; a test waiting only for state will time out unless an error state is also published.
 
-Khi ứng dụng cấu hình **Event Publication Registry** của Spring Modulith, thông tin event publication có thể được theo dõi để hỗ trợ xử lý publication chưa hoàn tất và cơ chế gửi/xử lý lại phù hợp. Registry không tự làm test pass, không đảm bảo mọi side effect được thực thi đúng một lần và không thay thế idempotency của domain service. Việc sử dụng cần phụ thuộc starter, cấu hình persistence và chính sách retry của dự án.
+When the application configures Spring Modulith's **Event Publication Registry**, event publication records can be tracked to support handling incomplete publications and appropriate republication/reprocessing. The registry does not magically make tests pass, does not guarantee every side effect executes exactly once, and does not replace domain-service idempotency. Using it depends on the starter, persistence configuration, and project retry policy.
 
-## 5. Kiểm thử event listener bằng `@ApplicationModuleTest` và `Scenario`
+## 5. Testing Event Listeners with `@ApplicationModuleTest` and `Scenario`
 
-Để chứng minh listener đã dẫn đến state mới, test nên quan sát **đầu ra bền vững** qua query API của module:
+To prove the listener led to the new state, the test should observe **durable output** through the module's query API:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -227,32 +227,32 @@ class InventoryEventListenerTests {
 }
 ```
 
-Trong ví dụ, `ReservationFixture` là helper do dự án tự triển khai để tạo reservation ban đầu và **commit** dữ liệu. Các import domain (`OrderPlaced`, `ReservationStatus`, v.v.) phụ thuộc package thực tế nên không được liệt kê.
+In this example, `ReservationFixture` is a project-implemented helper to create the initial reservation and **commit** the data. Domain imports (`OrderPlaced`, `ReservationStatus`, etc.) depend on actual packages and are omitted.
 
-Giá trị `5` giây chỉ minh họa; hãy chọn timeout từ độ trễ hợp lệ của hệ thống và môi trường CI. Một scenario như trên chỉ chạy đúng khi Spring test context có listener, service, repository và hạ tầng transaction cần thiết.
+`5` seconds is illustrative; pick a timeout based on valid system latency and the CI environment. Such a scenario runs properly only when the Spring test context includes the required listener, service, repository, and transaction infrastructure.
 
-Cách đọc kết quả test:
+How to read the test flow:
 
-1. Fixture tạo reservation `PENDING` và ghi xuống database.
-2. `Scenario.publish(...)` phát `OrderPlaced` trong ngữ cảnh kiểm thử; listener nhận event theo cấu hình.
-3. Listener yêu cầu service giữ hàng; service ghi state trong transaction và commit.
-4. `Supplier` đọc lại reservation theo đúng `orderId`. Khi state còn `PENDING`, predicate là `false`.
-5. Khi thấy `RESERVED`, predicate thành `true`; `andVerify(...)` kiểm chứng ID, SKU, số lượng và state.
-6. Nếu state không đạt trước giới hạn, scenario thất bại vì timeout, mở đường điều tra từ event tới database.
+1. The fixture creates a `PENDING` reservation and writes it to the database.
+2. `Scenario.publish(...)` publishes `OrderPlaced` in the test context; the listener receives the event per configuration.
+3. The listener invokes the service to reserve stock; the service writes state in a transaction and commits.
+4. `Supplier` re-reads the reservation for the exact `orderId`. While state is still `PENDING`, the predicate returns `false`.
+5. Once `RESERVED` is observed, the predicate returns `true`; `andVerify(...)` asserts ID, SKU, quantity, and status.
+6. If state is not reached before the limit, the scenario fails with a timeout, guiding investigation from event to database.
 
-**Không nên chỉ gọi `andWaitForStateChange(() -> reservations.findByOrderId(orderId))` mà bỏ predicate:** vì `Optional.of(PENDING)` đã có giá trị ngay từ đầu. Mục tiêu là trạng thái `RESERVED`, không phải sự tồn tại của bản ghi.
+**Do not call `andWaitForStateChange(() -> reservations.findByOrderId(orderId))` without a predicate:** `Optional.of(PENDING)` already holds a value right from the start. The goal is the `RESERVED` state, not the mere existence of a record.
 
-### 5.1. Có thể dùng `andWaitForStateChange` không kèm timeout?
+### 5.1. Can `andWaitForStateChange` Be Used Without a Timeout?
 
-Có thể dùng overload `andWaitForStateChange(supplier, predicate)` để chờ theo thời gian cấu hình mặc định của scenario; các bài test cần ngân sách rõ ràng trên CI nên cấu hình thời gian phù hợp. Với API cấu hình thời gian, chuỗi `andWaitAtMost(Duration).forStateChange(...)` là một cách diễn đạt minh bạch.
+You can use the `andWaitForStateChange(supplier, predicate)` overload to wait using the scenario's default configured duration; tests needing an explicit budget in CI should configure an appropriate limit. With the timeout API, chaining `andWaitAtMost(Duration).forStateChange(...)` expresses intent transparently.
 
-Việc chờ giúp giảm race condition khi event listener chạy async. Nó **không** làm cho listener hoạt động nếu context thiếu bean, transaction không commit hoặc predicate đòi một trạng thái không bao giờ xuất hiện.
+Waiting reduces race conditions when an event listener runs asynchronously. It **does not** make a listener work if the context is missing beans, a transaction fails to commit, or the predicate demands an unreachable state.
 
-## 6. Kiểm thử nhánh không đủ hàng và trạng thái terminal
+## 6. Testing Insufficient Stock and Terminal States
 
-Listener có thể xử lý thành công về mặt kỹ thuật nhưng đưa nghiệp vụ tới `REJECTED` thay vì `RESERVED`. Khi xác minh một test kỳ vọng giữ hàng thành công, nếu chỉ chờ `RESERVED`, test có thể timeout dù nghiệp vụ đã kết thúc bằng thất bại hợp lệ.
+A listener can succeed technically yet drive the domain to `REJECTED` instead of `RESERVED`. When verifying a test expecting successful reservation, waiting only for `RESERVED` can cause a timeout even though the workflow legitimately ended in failure.
 
-Nếu `REJECTED` thật sự là trạng thái **kết thúc**, có thể dừng chờ khi thấy một trong hai kết quả, rồi assert kỳ vọng:
+If `REJECTED` is genuinely a **terminal** state, you can stop waiting upon seeing either outcome and then assert the expected one:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
@@ -267,7 +267,7 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
                         .isEqualTo(ReservationStatus.RESERVED));
 ```
 
-Khi listener trả `REJECTED`, kịch bản dừng chờ và **assertion thất bại ngay**, giúp phân biệt với lỗi không có listener chạy. Ngược lại, khi yêu cầu bài test là **không đủ hàng dẫn đến REJECTED**, hãy chờ `REJECTED` và xác minh mã lý do `NOT_ENOUGH_STOCK`:
+When the listener writes `REJECTED`, the scenario stops waiting and **the assertion fails immediately**, distinguishing it from a listener that never ran. Conversely, when the test requirement is **insufficient stock leads to REJECTED**, wait for `REJECTED` and verify the `NOT_ENOUGH_STOCK` reason code:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-OUT", 100))
@@ -284,37 +284,37 @@ scenario.publish(new OrderPlaced(orderId, "SKU-OUT", 100))
         });
 ```
 
-Fixture cho ví dụ thứ hai phải tạo trạng thái tồn kho không đủ cho `SKU-OUT`; giả định đó là trách nhiệm của hạ tầng test. Đừng gọi đây là lỗi listener nếu business rule từ chối giữ hàng là kết quả đúng.
+The fixture for the second example must establish insufficient inventory for `SKU-OUT`; that setup is the responsibility of the test infrastructure. Do not call it a listener bug if rejecting the reservation is the correct business rule.
 
-## 7. Phân biệt test phát event, test listener và test tích hợp toàn luồng
+## 7. Distinguishing Event Publishing, Listener, and Full-Flow Integration Tests
 
-| Mục đích | Kích hoạt | Bằng chứng cần kiểm tra |
+| Purpose | Trigger | Evidence to verify |
 | --- | --- | --- |
-| **Producer contract**: module `orders` phải phát `OrderPlaced`. | Gọi API đặt hàng của `orders`. | Event loại đúng, chứa đúng business/correlation ID và dữ liệu. |
-| **Consumer contract**: listener `inventory` phản ứng với `OrderPlaced`. | `Scenario.publish(new OrderPlaced(...))`. | Reservation đổi `PENDING -> RESERVED/REJECTED` đúng điều kiện. |
-| **Integration end-to-end**: đặt hàng thực dẫn tới giữ hàng. | Gọi use case đặt hàng thật, đi qua event publication. | Public API của `inventory` trả state mong đợi; producer/consumer đều được bootstrap. |
-| **Architecture verification**: quan hệ phụ thuộc hợp lệ. | `ApplicationModules.of(...).verify()`. | Không có phụ thuộc trái ranh giới và quy tắc cấu trúc. |
+| **Producer contract**: `orders` must publish `OrderPlaced`. | Call `orders` ordering API. | Right event type, matching business/correlation ID and payload. |
+| **Consumer contract**: `inventory` listener reacts to `OrderPlaced`. | `Scenario.publish(new OrderPlaced(...))`. | Reservation transitions `PENDING -> RESERVED/REJECTED` per conditions. |
+| **Integration end-to-end**: real order placement leads to reservation. | Call real order placement use case, going through event publication. | Public API of `inventory` returns expected state; both producer/consumer bootstrapped. |
+| **Architecture verification**: valid dependency relationships. | `ApplicationModules.of(...).verify()`. | No boundary-violating dependencies or structural violations. |
 
-Một bài unit test gọi thẳng `OrderPlacedListener.on(event)` có thể chứng minh logic handler nhưng chưa kiểm tra wiring, dispatch, `@Async`, `@TransactionalEventListener` và transaction. Một bài test producer chỉ chờ event được phát lại chưa chứng minh consumer đã cập nhật database. Chọn bằng chứng theo hợp đồng mình muốn bảo vệ.
+A unit test calling `OrderPlacedListener.on(event)` directly can prove handler logic, yet fails to test wiring, dispatch, `@Async`, `@TransactionalEventListener`, and transactions. A producer test waiting only for the event to be published does not prove the consumer updated the database. Choose evidence matching the contract you intend to protect.
 
-Lưu ý `@ApplicationModuleTest` chủ yếu bootstraps module và các dependency được khai báo theo cấu hình. Một bài test ở `orders` không đương nhiên có mọi listener của `inventory`. Với consumer test, hãy đặt test đúng module hoặc cấu hình phạm vi phù hợp; với kiểm thử toàn luồng, chọn kiểu tích hợp bao phủ cả hai module.
+Note that `@ApplicationModuleTest` primarily bootstraps a module and its declared dependencies per configuration. A test in `orders` does not automatically include every listener in `inventory`. For consumer tests, place the test in the right module or configure the appropriate scope; for end-to-end flows, choose an integration scope covering both modules.
 
-## 8. Idempotency, event phát lại và tính nhất quán
+## 8. Idempotency, Replayed Events, and Consistency
 
-Trong hệ thống event-driven, sự kiện có thể được xử lý lại sau lỗi, restart, hoặc cơ chế tái công bố. Nếu mỗi lần nhận `OrderPlaced` đều trừ tồn kho, một duplicate có thể gây giữ hàng hai lần.
+In an event-driven system, an event can be reprocessed after errors, restarts, or republication mechanisms. If every `OrderPlaced` delivery deducts inventory, a duplicate could reserve stock twice.
 
-Thiết kế listener nên cân nhắc:
+Listener design should consider:
 
-1. **Khóa nghiệp vụ duy nhất:** chẳng hạn `orderId` hoặc một `eventId` gắn với operation.
-2. **Bất biến của aggregate:** reservation đã `RESERVED` không được giữ hàng thêm lần nữa.
-3. **Transaction nhất quán:** cập nhật lượng tồn và reservation cùng một ranh giới giao dịch nếu thuộc cùng nguồn dữ liệu.
-4. **Kiểm soát cạnh tranh:** optimistic lock, unique constraint, hoặc khóa phù hợp để tránh hai transaction cùng xử lý.
-5. **Quy tắc retry:** lỗi tạm thời được retry, lỗi nghiệp vụ cuối cùng ghi thành `REJECTED` nếu đó là hợp đồng của hệ thống.
+1. **Unique business key:** such as `orderId` or an operation-scoped `eventId`.
+2. **Aggregate invariants:** a reservation already `RESERVED` must not reserve stock a second time.
+3. **Consistent transactions:** update stock levels and reservation within the same transaction boundary when sharing a data source.
+4. **Concurrency control:** optimistic locking, unique constraints, or appropriate locks to prevent two transactions from processing simultaneously.
+5. **Retry rules:** transient failures are retried; permanent business failures end as `REJECTED` if that is the system contract.
 
-Ví dụ test bổ sung cho event phát lặp cần quan sát **số lượng hàng được giữ**, không chỉ `RESERVED`:
+An additional test for replayed events must observe the **reserved quantity**, not just `RESERVED`:
 
 ```java
-// Pseudocode theo hợp đồng fixture/queries của dự án.
+// Pseudocode matching the project's fixture/queries contract.
 var event = new OrderPlaced(orderId, "SKU-42", 2);
 
 scenario.publish(event)
@@ -326,29 +326,29 @@ scenario.publish(event)
         .andVerify(value ->
                 assertThat(value.orElseThrow().quantity()).isEqualTo(2));
 
-// Kiểm thử tiếp bằng cách phát lại event qua đường đi được hỗ trợ,
-// sau đó kiểm tra tổng lượng hàng giữ vẫn bằng 2 thay vì 4.
+// Continue testing by replaying the event through a supported path,
+// then verify total reserved quantity remains 2 instead of 4.
 ```
 
-Phần comment cuối là **bước bài tập**, không phải implementation đã đủ để kiểm thử xử lý trùng. Muốn kiểm tra thực sự, cần kích hoạt lại event và đọc số lượng tồn/ledger sau khi listener hoàn tất; riêng trạng thái `RESERVED` không chứng minh listener chỉ chạy một lần.
+The final comment is an **exercise step**, not a complete implementation for testing duplicate handling. To test properly, trigger the event again and inspect stock/ledger quantities after the listener completes; `RESERVED` status alone does not prove the listener ran only once.
 
-## 9. Vì sao test vẫn thấy trạng thái cũ dù listener đã chạy?
+## 9. Why Does the Test Still See Old State Even Though the Listener Ran?
 
-Có nhiều nguyên nhân khiến `andWaitForStateChange` không đạt điều kiện. Hãy phân loại theo chuỗi sự kiện → xử lý → lưu → đọc:
+Several causes can prevent `andWaitForStateChange` from meeting its condition. Classify along the chain event → processing → persistence → read:
 
-| Triệu chứng | Khả năng | Hướng điều tra |
+| Symptom | Possibility | Investigation direction |
 | --- | --- | --- |
-| Không thấy log listener. | Handler không có trong test context, event type sai, `AFTER_COMMIT` không được kích hoạt. | Kiểm tra bootstrap, bean, event và commit của publisher. |
-| Listener chạy nhưng transaction rollback. | Business rule ném exception, database constraint, lỗi kết nối. | Xem exception và transaction commit/rollback. |
-| Service thực thi nhưng state vẫn `PENDING`. | Thiếu thao tác lưu, sửa entity detached, kiểm tra idempotency sai. | Kiểm tra aggregate state, repository và flush/commit. |
-| Database là `RESERVED` nhưng supplier trả `PENDING`. | JPA persistence context cũ, transaction snapshot, cache hoặc replica trễ. | Dùng reader thấy dữ liệu đã commit, kiểm tra transaction và truy vấn. |
-| State là `REJECTED` nhưng test chờ `RESERVED`. | Nghiệp vụ đi vào nhánh thất bại. | Kiểm tra reason và thiết kế điều kiện dừng. |
-| Test pass ngay khi chưa đổi state. | Predicate chỉ kiểm tra `Optional.isPresent()` hoặc object khác `null`. | Kiểm tra trạng thái đích trong predicate. |
-| CI thỉnh thoảng timeout. | Race, fixture không cô lập, executor/database chậm, timeout thấp. | ID riêng, đo độ trễ, xác định điểm commit và điều chỉnh ngân sách. |
+| No listener logs seen. | Handler missing from test context, wrong event type, `AFTER_COMMIT` not triggered. | Check bootstrap, beans, event, and publisher commit. |
+| Listener runs but transaction rolls back. | Business rule threw exception, database constraint, connection error. | Inspect exceptions and transaction commit/rollback. |
+| Service runs yet state stays `PENDING`. | Missing save operation, mutating detached entity, faulty idempotency check. | Inspect aggregate state, repository, and flush/commit. |
+| Database is `RESERVED` yet supplier returns `PENDING`. | Stale JPA persistence context, snapshot transaction, cache, or lagging replica. | Use a reader that sees committed data; inspect transactions and queries. |
+| State is `REJECTED` yet test waits for `RESERVED`. | Workflow took the failure branch. | Inspect reason and stop-condition design. |
+| Test passes immediately without state changing. | Predicate only checks `Optional.isPresent()` or non-`null` object. | Check target status inside predicate. |
+| CI occasionally times out. | Race, unisolated fixtures, slow executor/database, low timeout. | Unique IDs, measure latency, verify commit point, tune budget. |
 
-Một nguồn lỗi quan trọng của JPA là **first-level cache**: giữ aggregate đã load trước khi publish rồi gọi lại getter trên cùng object có thể không phản ánh commit từ transaction khác. Ngay cả khi gọi `findById(...)` trong một persistence context kéo dài, JPA vẫn có thể trả entity managed cũ.
+A major source of JPA errors is the **first-level cache**: retaining an aggregate loaded before publish and calling a getter on the same object may not reflect commits from another transaction. Even when re-invoking `findById(...)` within a long-lived persistence context, JPA can still return the stale managed entity.
 
-Ví dụ nên tránh:
+Example to avoid:
 
 ```java
 Reservation oldEntity = reservationRepository
@@ -361,7 +361,7 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
                 reserved -> reserved);
 ```
 
-Thay bằng supplier thực sự đọc state quan sát được qua repository projection hoặc public query API có transaction đọc phù hợp:
+Replace with a supplier that truly reads observable state via a repository projection or public query API with an appropriate read transaction:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
@@ -373,18 +373,18 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
         .andVerify(value -> assertThat(value).isPresent());
 ```
 
-Đảm bảo fixture ban đầu đã commit; không buộc toàn bộ test vào một transaction kéo dài khiến listener khác thread không thể thấy dữ liệu hoặc reader nhìn mãi snapshot cũ. Tăng timeout không sửa được sai lầm giữ object cũ.
+Ensure initial fixtures are committed; do not force the entire test into a long-running transaction that prevents another-thread listener from seeing data or locks the reader onto an old snapshot. Increasing timeout will never fix the mistake of holding onto an old object.
 
-## 10. Event listener và ranh giới kiến trúc trong Spring Modulith
+## 10. Event Listeners and Architectural Boundaries in Spring Modulith
 
-Mục tiêu của Modulith là cho phép các module có trách nhiệm và dependency rõ ràng. Khi xây dựng consumer event:
+Modulith's goal is to give modules clear responsibilities and dependencies. When building event consumers:
 
-- Event contract được công bố qua API của module phát hoặc một named interface được phép dùng.
-- Module nhận sở hữu listener, application service và repository của chính dữ liệu mình quản lý.
-- Module phát không cập nhật trực tiếp repository của module nhận.
-- Test xuyên module truy vấn qua API công khai hoặc named interface, thay vì import `internal` package.
+- Event contracts are published via the producer module's API or a permitted named interface.
+- The receiving module owns its listener, application service, and repositories for the data it manages.
+- The publishing module does not directly update the receiving module's repositories.
+- Cross-module tests query through public APIs or named interfaces instead of importing `internal` packages.
 
-Ví dụ phép xác minh kiến trúc:
+Example architectural verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -399,65 +399,65 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`MySpringBootApplication.class` là tên minh họa; thay bằng class ứng dụng của dự án. Khi có quy định `@ApplicationModule(allowedDependencies = ...)` và `@NamedInterface`, phương thức `verify()` giúp phát hiện phụ thuộc vượt bề mặt công khai được phép.
+`MySpringBootApplication.class` is an illustrative name; replace it with your project's application class. When `@ApplicationModule(allowedDependencies = ...)` and `@NamedInterface` are defined, `verify()` catches dependencies exceeding the permitted public surface.
 
-Cần chạy **cả** test cấu trúc và test state. State đúng ở runtime không bảo đảm không có import sai ranh giới; ngược lại, dependency hợp lệ không bảo đảm listener đã cập nhật aggregate theo đúng nghiệp vụ.
+You must run **both** structural tests and state tests. Correct runtime state does not guarantee there are no boundary-violating imports; conversely, valid dependencies do not guarantee the listener updated the aggregate according to business rules.
 
-## 11. Quality gate và cách xây dựng bài test ổn định trên CI
+## 11. Quality Gates and Building CI-Stable Tests
 
-Các điều kiện nên có khi đưa kiểm thử listener vào pipeline:
+Recommended conditions when bringing listener tests into a pipeline:
 
-1. **Fixture riêng cho mỗi test**: `orderId`, SKU hoặc dữ liệu tồn kho không va chạm giữa các lần chạy.
-2. **Điểm xuất phát đã commit**: API đọc xác nhận `PENDING` trước khi publish event.
-3. **Đúng context và hạ tầng**: listener, executor async, transaction, database và các dependency cần thiết hoạt động trong test.
-4. **Predicate mô tả trạng thái đích**: `RESERVED` hoặc `REJECTED` kèm business fields, tránh điều kiện chỉ có dữ liệu.
-5. **Timeout hữu hạn, có căn cứ**: đủ cho độ trễ hợp lệ nhưng không che lỗi; log giữ correlation ID và state cuối khi timeout.
-6. **Kiểm chứng module độc lập**: chạy `ApplicationModules.verify()` để bắt phụ thuộc sai.
-7. **CI fail khi regression**: assertion, timeout hoặc vi phạm module phải trả mã lỗi.
+1. **Isolated fixtures per test**: `orderId`, SKU, or stock data must not collide across runs.
+2. **Committed starting point**: read API confirms `PENDING` before publishing the event.
+3. **Proper context and infrastructure**: listener, async executor, transactions, database, and required dependencies operate in tests.
+4. **Predicate describing target state**: `RESERVED` or `REJECTED` with business fields, avoiding data-presence-only conditions.
+5. **Bounded, evidence-based timeout**: enough for valid latency without hiding bugs; logs keep correlation ID and final state on timeout.
+6. **Independent module verification**: run `ApplicationModules.verify()` to catch invalid dependencies.
+7. **CI fails on regression**: assertions, timeouts, or module violations must return a non-zero exit code.
 
-Với dự án Gradle đã cấu hình JUnit tests trong `test` task, lệnh minh họa:
+For a Gradle project with JUnit tests configured in the `test` task, an illustrative command is:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu dự án chạy integration tests ở task riêng, phải thêm task đó vào pipeline. Không coi retry test tự động là cách giải quyết lỗi flaky: cần chẩn đoán transaction, async dispatch, stale data và fixture trước.
+If the project runs integration tests in a separate task, add that task to the pipeline as well. Do not treat automatic test retries as a fix for flaky tests: diagnose transactions, async dispatch, stale data, and fixtures first.
 
-### 11.1. Bộ bằng chứng tối thiểu khi một scenario timeout
+### 11.1. Minimum Evidence Set When a Scenario Times Out
 
-Trong log hoặc báo cáo thất bại, nên có:
+Logs or failure reports should include:
 
-- Business/correlation ID của event và aggregate (ví dụ `orderId`).
-- Event type, thời điểm publish, thời điểm listener bắt đầu/kết thúc.
-- State cuối cùng supplier quan sát và state mong đợi.
-- Lỗi handler/transaction nếu xảy ra; timeout được cấu hình.
+- Business/correlation ID of the event and aggregate (e.g., `orderId`).
+- Event type, publish timestamp, and listener start/end timestamps.
+- Last state observed by the supplier and expected state.
+- Handler/transaction errors if any; configured timeout.
 
-Thông tin này giúp phân biệt handler chưa chạy, ghi thất bại, reader stale hay predicate sai. Tránh ghi dữ liệu nhạy cảm của khách hàng hoặc chi tiết thanh toán vào log test.
+This information helps distinguish a listener that never ran, a failed write, a stale reader, or a wrong predicate. Avoid logging sensitive customer data or payment details into test logs.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-**Bài A — event làm đổi state:** tạo fixture reservation `PENDING`. Phát `OrderPlaced` với SKU đủ hàng, dùng `Scenario.andWaitForStateChange` chờ `RESERVED`; xác minh `orderId`, SKU và số lượng.
+**Exercise A — Event causes state change:** create a `PENDING` reservation fixture. Publish `OrderPlaced` with a SKU having sufficient stock, use `Scenario.andWaitForStateChange` to wait for `RESERVED`; verify `orderId`, SKU, and quantity.
 
-**Bài B — nhánh không đủ hàng:** tạo fixture không đủ tồn kho. Xác minh listener ghi `REJECTED` và mã `NOT_ENOUGH_STOCK`. So sánh test đợi `RESERVED` đến timeout với test đợi trạng thái kết thúc để thấy khác biệt chẩn đoán.
+**Exercise B — Insufficient stock branch:** create a fixture with insufficient stock. Verify the listener records `REJECTED` and reason code `NOT_ENOUGH_STOCK`. Compare a test waiting for `RESERVED` until timeout against one waiting for terminal states to see the diagnostic difference.
 
-**Bài C — thiếu transaction:** trên nhánh thử nghiệm, làm event được publish ngoài transaction trong khi listener yêu cầu `AFTER_COMMIT` (và không bật fallback). Quan sát listener không chạy. Khôi phục luồng publish có transaction phù hợp, chạy lại.
+**Exercise C — Missing transaction:** on an experimental branch, publish the event outside a transaction while the listener requires `AFTER_COMMIT` (with fallback disabled). Observe that the listener does not run. Restore the proper transactional publish flow and re-run.
 
-**Bài D — kiểm thử event lặp:** phát lại cùng event theo cơ chế dự án hỗ trợ; kiểm tra lượng tồn kho chỉ bị trừ một lần. Sử dụng ID duy nhất và cơ chế khóa/constraint để tránh cạnh tranh.
+**Exercise D — Duplicate-event testing:** replay the same event through a project-supported mechanism; verify stock is deducted only once. Use unique IDs and locking/constraints to avoid race conditions.
 
-**Bài E — so sánh phạm vi test:** viết unit test gọi thẳng listener rồi viết module test publish event thật. Nêu những tầng wiring/transaction/dispatch chỉ bài thứ hai bao phủ.
+**Exercise E — Comparing test scopes:** write a unit test calling the listener directly and a module test publishing a real event. Identify which wiring/transaction/dispatch layers only the second test covers.
 
-**Bài F — architecture gate:** bổ sung `ApplicationModules.of(...).verify()`. Tạo thử một import tới package `internal` module khác trên nhánh thực hành, kiểm tra gate phát hiện rồi hoàn nguyên.
+**Exercise F — Architecture gate:** add `ApplicationModules.of(...).verify()`. Temporarily introduce an import into another module's `internal` package on a practice branch, verify the gate catches it, then revert.
 
-**Tiêu chí hoàn thành:** event đi qua contract công khai; listener cập nhật state bằng transaction đúng; bài test quan sát trạng thái đã commit thay vì chỉ xác nhận event; predicate và timeout đủ rõ; và CI phát hiện được cả lỗi hành vi lẫn vi phạm ranh giới module.
+**Completion criteria:** events flow across public contracts; listeners update state in proper transactions; tests observe committed state rather than merely confirming event dispatch; predicates and timeouts are explicit; and CI catches both behavioral bugs and module boundary violations.
 
-## 13. Ghi nhớ và tham khảo
+## 13. Takeaways and References
 
-Một event listener đáng kiểm chứng không chỉ cần **nhận được event**, mà phải đưa dữ liệu về **trạng thái nghiệp vụ có thể quan sát**. Trong Spring Modulith, kiểm thử tốt diễn đạt ba điều: stimulus đúng, phản ứng của module nhận được commit, và API đọc trả đúng state. `Scenario` hỗ trợ chờ state trước khi assertion; kiểm chứng `ApplicationModules` bảo vệ ranh giới của những module phối hợp qua sự kiện.
+A trustworthy event listener must not merely **receive an event**, it must drive data into an **observable business state**. In Spring Modulith, good testing states three things: the right stimulus, the receiving module's committed reaction, and a read API returning the right state. `Scenario` helps wait for state before asserting; `ApplicationModules` verification protects the boundaries of event-coordinating modules.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): cách dùng `@ApplicationModuleTest`, `Scenario`, kiểm thử event và state.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event listener, xử lý bất đồng bộ và event publication registry.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và quy tắc phụ thuộc module.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): các pha của `@TransactionalEventListener` và quan hệ với commit.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async` và cấu hình executor.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): how to use `@ApplicationModuleTest`, `Scenario`, event testing, and state testing.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event listeners, asynchronous handling, and the event publication registry.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module dependency rules.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` phases and relationship to commits.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async` and executor configuration.

@@ -1,12 +1,12 @@
-# Custom repository endpoint
+# Custom Repository Endpoints
 
-Spring Data REST tự động xuất bản các repository thành REST resource: collection resource, item resource và các query method được công bố dưới `search`. Tuy nhiên, có những trường hợp endpoint cần kết hợp nhiều query, áp dụng quy tắc nghiệp vụ, hậu xử lý kết quả hoặc trả một representation riêng. Khi endpoint đó thuộc không gian URI của repository đã xuất bản, Spring Data REST cung cấp `@RepositoryRestController` để viết handler tùy chỉnh mà vẫn dùng được base path, message converter, exception handling và cấu hình CORS của Spring Data REST.
+Spring Data REST automatically publishes repositories as REST resources: collection resources, item resources, and query methods exposed under `search`. However, there are cases where an endpoint needs to combine multiple queries, apply business rules, post-process results, or return a custom representation. When that endpoint belongs to the URI space of a published repository, Spring Data REST provides `@RepositoryRestController` to write custom handlers while still using Spring Data REST's base path, message converters, exception handling, and CORS configuration.
 
-Một custom repository endpoint thường có ba phần: repository hoặc repository fragment thực hiện truy vấn, controller nhận HTTP request và điều phối, Spring HATEOAS model/assembler tạo representation cùng link. Controller trả `EntityModel`, `CollectionModel` hoặc `PagedModel` để client tiếp tục khám phá API qua hypermedia.
+A custom repository endpoint typically has three parts: a repository or repository fragment performing the query, a controller receiving and coordinating the HTTP request, and a Spring HATEOAS model/assembler creating the representation with links. The controller returns `EntityModel`, `CollectionModel`, or `PagedModel` so clients can continue discovering the API via hypermedia.
 
-## Khi nào cần custom repository endpoint?
+## When Do You Need a Custom Repository Endpoint?
 
-Không phải mọi query mới đều cần controller tùy chỉnh. Spring Data REST có thể tự xuất bản query method của repository dưới resource `search`. Ví dụ:
+Not every new query requires a custom controller. Spring Data REST can automatically publish repository query methods under the `search` resource. For example:
 
 ```java
 @RepositoryRestResource(path = "orders")
@@ -16,38 +16,38 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 }
 ```
 
-Query method có thể được xuất bản dưới `/orders/search/findByStatus`. Client có thể khám phá query resource thông qua link `search` của collection.
+The query method can be published under `/orders/search/findByStatus`. Clients can discover query resources through the collection's `search` link.
 
-Custom controller phù hợp hơn khi cần một endpoint có hợp đồng HTTP riêng, chẳng hạn:
+A custom controller is a better fit when you need an endpoint with its own HTTP contract, such as:
 
-- Kết hợp nhiều điều kiện nghiệp vụ mà không muốn công bố cấu trúc query method nội bộ.
-- Truy vấn dữ liệu rồi nhóm, tính toán hoặc hậu xử lý trước khi trả response.
-- Trả một DTO tổng hợp từ nhiều aggregate hoặc repository.
-- Tạo response riêng có pagination metadata, custom links hoặc affordance.
-- Duy trì một URI tương thích trong khi implementation truy vấn thay đổi.
+- Combining multiple business conditions without exposing internal query method structure.
+- Querying data and then grouping, computing, or post-processing before returning a response.
+- Returning a composite DTO aggregated from multiple aggregates or repositories.
+- Building a custom response with pagination metadata, custom links, or affordances.
+- Maintaining a compatible URI while the query implementation evolves.
 
-Ví dụ, hệ thống bán hàng cần endpoint `/orders/search/overdue` trả các đơn hàng quá hạn, chỉ gồm các trường mà màn hình vận hành cần, kèm link tới tài nguyên đơn hàng gốc. Đây là một custom search endpoint trong URI space của `OrderRepository`.
+For example, an order management system needs an `/orders/search/overdue` endpoint returning overdue orders with only the fields needed by the operations dashboard, plus links to the original order resources. This is a custom search endpoint within `OrderRepository`'s URI space.
 
-## Phân biệt query method, repository fragment và custom controller
+## Distinguishing Query Methods, Repository Fragments, and Custom Controllers
 
-Ba cơ chế thường được dùng cùng nhau nhưng giải quyết các lớp vấn đề khác nhau:
+These mechanisms are often used together, yet they solve different layers of the problem:
 
-| Cơ chế | Trách nhiệm | Tạo HTTP endpoint? |
+| Mechanism | Responsibility | Creates an HTTP Endpoint? |
 |---|---|---|
-| Repository query method | Khai báo truy vấn theo quy ước tên hoặc `@Query` | Có thể được Spring Data REST tự xuất bản dưới `search` |
-| Repository fragment | Đóng gói logic truy vấn hoặc thao tác dữ liệu tùy chỉnh | Không tự tạo endpoint HTTP |
-| `@RepositoryRestController` | Định nghĩa handler HTTP nằm trong URI space của Spring Data REST | Có |
-| `@BasePathAwareController` | Định nghĩa endpoint tùy chỉnh dưới base path nhưng không nhất thiết gắn với một repository resource | Có |
+| Repository query method | Declares a query by naming convention or `@Query` | Can be auto-published by Spring Data REST under `search` |
+| Repository fragment | Encapsulates custom query logic or data operations | Does not create an HTTP endpoint by itself |
+| `@RepositoryRestController` | Defines an HTTP handler inside Spring Data REST's URI space | Yes |
+| `@BasePathAwareController` | Defines a custom endpoint under the base path, not necessarily tied to a repository resource | Yes |
 
-Nếu chỉ cần query đơn giản và response mặc định là đủ, query method thường ít code hơn. Nếu logic truy vấn phức tạp, repository fragment giúp giữ logic ở tầng persistence. Nếu cần một HTTP contract riêng, controller kết nối các thành phần đó và định nghĩa response.
+If a simple query and default representation suffice, a query method takes less code. If the query logic is complex, a repository fragment keeps that logic in the persistence layer. If a custom HTTP contract is needed, a controller ties those pieces together and defines the response.
 
-## @RepositoryRestController là gì?
+## What is @RepositoryRestController?
 
-`@RepositoryRestController` đánh dấu một Spring MVC controller được xử lý bởi Spring Data REST. Controller này được phục vụ dưới base path được cấu hình trong `RepositoryRestConfiguration`, giống các endpoint repository khác. Ví dụ, nếu base path là `/api`, mapping `/orders/search/overdue` trở thành `/api/orders/search/overdue`.
+`@RepositoryRestController` marks a Spring MVC controller handled by Spring Data REST. This controller is served under the base path configured in `RepositoryRestConfiguration`, just like other repository endpoints. For example, if the base path is `/api`, the mapping `/orders/search/overdue` becomes `/api/orders/search/overdue`.
 
-Khác với `@RestController` thông thường, `@RepositoryRestController` đưa handler vào hạ tầng request mapping của Spring Data REST. Nhờ đó handler có thể dùng cấu hình message converter, exception handling và CORS tương ứng với repository. Nếu dùng `@Controller` hoặc `@RestController` thông thường, endpoint thuộc phạm vi Spring MVC chung của ứng dụng, nằm ngoài một số tích hợp đặc thù của Spring Data REST.
+Unlike a standard `@RestController`, `@RepositoryRestController` places the handler into Spring Data REST's request-mapping infrastructure. As a result, the handler can use the same message converter, exception handling, and CORS configuration as repositories. With a regular `@Controller` or `@RestController`, the endpoint belongs to the application's general Spring MVC scope, outside some Spring Data REST-specific integrations.
 
-Ví dụ khai báo base path với Spring Boot:
+Example declaring the base path in Spring Boot:
 
 ```yaml
 spring:
@@ -56,11 +56,11 @@ spring:
       base-path: /api
 ```
 
-Không thêm `/api` vào `@GetMapping` khi dùng `@RepositoryRestController`; base path được ghép tự động. Nếu lặp lại prefix, URI sẽ bị lồng sai, chẳng hạn `/api/api/orders/...`.
+Do not add `/api` to `@GetMapping` when using `@RepositoryRestController`; the base path is prepended automatically. Repeating the prefix produces an invalid double-prefixed URI such as `/api/api/orders/...`.
 
-## Tạo query method cho custom endpoint
+## Creating a Query Method for a Custom Endpoint
 
-Giả sử `Order` có `dueDate`, `status` và `customerId`. Repository cần trả các đơn hàng có ngày đến hạn trước một mốc nhất định:
+Suppose `Order` has `dueDate`, `status`, and `customerId`. The repository needs to return orders due before a given date:
 
 ```java
 import java.time.LocalDate;
@@ -84,9 +84,9 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 }
 ```
 
-`@RestResource(exported = false)` ngăn Spring Data REST xuất bản query method này như một search resource độc lập. Controller vẫn có thể gọi method đó qua bean `OrderRepository`. Cách này hữu ích khi muốn công bố một endpoint có tên và tham số ổn định hơn tên method truy vấn.
+`@RestResource(exported = false)` prevents Spring Data REST from publishing this query method as a standalone search resource. The controller can still call it via the `OrderRepository` bean. This is useful when you want to expose an endpoint with a cleaner name and parameters than the raw query method name.
 
-Nếu query method cần logic không thể biểu đạt gọn bằng query derivation, có thể chuyển phần truy vấn sang repository fragment:
+If the query method requires logic that cannot be expressed cleanly via query derivation, you can move the query logic into a repository fragment:
 
 ```java
 import java.time.LocalDate;
@@ -104,7 +104,7 @@ public interface OrderSearchRepository {
 }
 ```
 
-Trong phương án fragment, repository chính được khai báo như dưới đây thay cho interface chỉ dùng derived query ở ví dụ trước:
+With the fragment approach, the main repository is declared as shown below instead of an interface using only derived queries as in the previous example:
 
 ```java
 @RepositoryRestResource(path = "orders")
@@ -113,13 +113,13 @@ public interface OrderRepository extends
 }
 ```
 
-Implementation fragment có thể dùng `EntityManager`, Criteria API hoặc các repository khác để thực hiện truy vấn. Tên implementation phải tuân theo quy ước repository fragment của phiên bản Spring Data đang sử dụng. Controller không cần biết chi tiết truy vấn; nó chỉ gọi phương thức nghiệp vụ được cung cấp bởi repository.
+The fragment implementation can use `EntityManager`, the Criteria API, or other repositories to execute the query. The implementation name must follow the repository fragment naming convention of the Spring Data version in use. The controller does not need to know query details; it simply calls the business method provided by the repository.
 
-Khi dùng fragment, thay lời gọi `orders.findByDueDateBeforeAndStatus(...)` trong controller bằng `orders.findOverdue(...)`. Không cần giữ hai phương thức nếu chúng thực hiện cùng một truy vấn.
+When using a fragment, replace the call to `orders.findByDueDateBeforeAndStatus(...)` in the controller with `orders.findOverdue(...)`. There is no need to keep both methods if they run the same query.
 
-## Xây custom endpoint bằng @RepositoryRestController
+## Building a Custom Endpoint with @RepositoryRestController
 
-Controller dưới đây xuất bản endpoint `/api/orders/search/overdue`. Nó nhận ngày đến hạn, trạng thái và `Pageable`, gọi repository rồi chuyển kết quả thành `PagedModel`:
+The controller below publishes `/api/orders/search/overdue`. It accepts a due date, status, and `Pageable`, invokes the repository, and converts the result to a `PagedModel`:
 
 ```java
 import java.time.LocalDate;
@@ -172,16 +172,16 @@ public class OrderSearchController {
 }
 ```
 
-`@RepositoryRestController` đưa handler vào base path của Spring Data REST. `ResponseEntity` bảo đảm body được ghi qua cơ chế message conversion của Spring MVC. `PagedResourcesAssembler` chuyển `Page<Order>` thành `PagedModel` có metadata và pagination links; `OrderModelAssembler` chuyển từng `Order` thành `EntityModel<OrderResponse>`.
+`@RepositoryRestController` places the handler under Spring Data REST's base path. `ResponseEntity` ensures the body is written through Spring MVC's message conversion mechanism. `PagedResourcesAssembler` converts `Page<Order>` into a `PagedModel` with metadata and pagination links; `OrderModelAssembler` converts each `Order` into an `EntityModel<OrderResponse>`.
 
-Ví dụ gọi endpoint:
+Example endpoint call:
 
 ```http
 GET /api/orders/search/overdue?before=2026-11-01&status=OPEN&page=0&size=20 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Response có thể chứa collection kết quả, metadata trang và link điều hướng:
+The response can contain the result collection, page metadata, and navigation links:
 
 ```json
 {
@@ -215,13 +215,13 @@ Response có thể chứa collection kết quả, metadata trang và link điề
 }
 ```
 
-Tên relation `orders` phụ thuộc `LinkRelationProvider` và kiểu representation được dùng. Nếu tên relation là một phần ổn định của hợp đồng, cấu hình rõ bằng `@Relation` trên DTO hoặc representation model.
+The relation name `orders` depends on the `LinkRelationProvider` and the representation type used. If the relation name is a stable part of the contract, configure it explicitly using `@Relation` on the DTO or representation model.
 
-## Dùng EntityModel và CollectionModel cho response tùy chỉnh
+## Using EntityModel and CollectionModel for Custom Responses
 
-Không phải endpoint nào cũng cần phân trang. Nếu kết quả là một tài nguyên duy nhất, trả `EntityModel<T>` hoặc `RepresentationModel<T>` để gắn link. Nếu trả collection không phân trang, dùng `CollectionModel<T>`.
+Not every endpoint needs pagination. If the result is a single resource, return `EntityModel<T>` or `RepresentationModel<T>` to attach links. If returning an unpaginated collection, use `CollectionModel<T>`.
 
-Ví dụ endpoint trả danh sách nhà cung cấp đã chuẩn hóa từ repository:
+Example endpoint returning a normalized list of suppliers from a repository:
 
 ```java
 import java.util.List;
@@ -258,11 +258,11 @@ public class SupplierController {
 }
 ```
 
-`CollectionModel` cho biết body là collection hypermedia, còn link `self` cho client biết URI của search resource. Nếu từng phần tử cần link riêng, dùng `CollectionModel<EntityModel<T>>` và tạo item link qua assembler.
+`CollectionModel` indicates the body is a hypermedia collection, while the `self` link tells clients the search resource URI. If each element needs its own links, use `CollectionModel<EntityModel<T>>` and create item links through an assembler.
 
-## Tạo link tới repository resource đã xuất bản
+## Creating Links to Published Repository Resources
 
-Khi custom endpoint cần link tới resource do Spring Data REST quản lý, nên dùng `RepositoryEntityLinks` thay vì nối chuỗi URL thủ công. Thành phần này biết repository mapping, base path và cấu hình URI của item resource.
+When a custom endpoint needs links to resources managed by Spring Data REST, use `RepositoryEntityLinks` instead of concatenating URL strings manually. This component knows the repository mapping, base path, and item resource URI configuration.
 
 ```java
 import org.springframework.data.rest.webmvc.support.RepositoryEntityLinks;
@@ -296,36 +296,36 @@ public class OrderModelAssembler implements
 }
 ```
 
-`RepositoryEntityLinks` cung cấp các phương thức thường dùng:
+`RepositoryEntityLinks` provides commonly used methods:
 
-| Phương thức | Kết quả |
+| Method | Result |
 |---|---|
-| `linkToCollectionResource(Order.class)` | Link tới collection resource của repository |
-| `linkToItemResource(Order.class, id)` | Link tới một item resource |
-| `linkToPagedResource(Order.class, pageable)` | Link tới collection có tham số phân trang |
-| `linksToSearchResources(Order.class)` | Các link tới search resources đã xuất bản |
-| `linkToSearchResource(Order.class, relation)` | Link tới một query resource theo relation |
+| `linkToCollectionResource(Order.class)` | Link to the repository's collection resource |
+| `linkToItemResource(Order.class, id)` | Link to an item resource |
+| `linkToPagedResource(Order.class, pageable)` | Link to the collection with pagination parameters |
+| `linksToSearchResources(Order.class)` | Links to published search resources |
+| `linkToSearchResource(Order.class, relation)` | Link to a query resource by relation |
 
-Với link tới controller tự viết, `WebMvcLinkBuilder.linkTo(methodOn(...))` vẫn là lựa chọn phù hợp. Với link tới repository resource do Spring Data REST xuất bản, `RepositoryEntityLinks` giúp tránh phụ thuộc vào path và cách định danh item.
+For links to custom controllers, `WebMvcLinkBuilder.linkTo(methodOn(...))` remains the right choice. For links to repository resources published by Spring Data REST, `RepositoryEntityLinks` avoids coupling to paths and item identifier formatting.
 
-## @RepositoryRestController và @BasePathAwareController
+## @RepositoryRestController and @BasePathAwareController
 
-Hai annotation này đều đặt controller dưới base path Spring Data REST, nhưng mục đích khác nhau:
+Both annotations place a controller under Spring Data REST's base path, but their purposes differ:
 
-| Annotation | Phạm vi phù hợp |
+| Annotation | Appropriate Scope |
 |---|---|
-| `@RepositoryRestController` | Handler gắn với URI space của một repository đã xuất bản; có tích hợp CORS của repository và interceptor JPA Open EntityManager in View |
-| `@BasePathAwareController` | Endpoint tùy chỉnh dưới base path nhưng không phải thao tác dành riêng cho resource repository, ví dụ view hoặc resource tổng quát |
+| `@RepositoryRestController` | Handler tied to the URI space of a published repository; inherits repository CORS configuration and the JPA Open EntityManager in View interceptor |
+| `@BasePathAwareController` | Custom endpoint under the base path that is not specifically tied to a repository resource, such as general views or cross-cutting resources |
 
-Spring Data REST chỉ chuyển request tới `@RepositoryRestController` khi mapping của controller nằm trong URI space được quản lý bởi repository. Nếu muốn tạo `/api/reports/monthly` độc lập với `/orders` hay `/customers`, `@BasePathAwareController` thường diễn đạt ý định rõ hơn.
+Spring Data REST only routes requests to `@RepositoryRestController` when the controller mapping falls inside a URI space managed by a repository. If you want to create `/api/reports/monthly` independent of `/orders` or `/customers`, `@BasePathAwareController` usually expresses the intent more clearly.
 
-Nếu dùng `@RestController` thông thường, endpoint vẫn có thể hoạt động như một Spring MVC endpoint, nhưng không tự động tham gia các tích hợp riêng của Spring Data REST. Chọn annotation theo phạm vi URI và hành vi cần kế thừa.
+With a standard `@RestController`, the endpoint still works as a Spring MVC endpoint, but it does not automatically participate in Spring Data REST-specific integrations. Choose the annotation based on URI scope and the behavior you want to inherit.
 
-## Cấu hình CORS cho custom endpoint
+## Configuring CORS for Custom Endpoints
 
-Controller dùng `@RepositoryRestController` có thể kế thừa cấu hình CORS của repository tương ứng. Có thể dùng `@CrossOrigin` ở method nếu endpoint cần giới hạn riêng:
+A controller annotated with `@RepositoryRestController` can inherit the corresponding repository's CORS configuration. You can also use `@CrossOrigin` on a method when an endpoint needs specific restrictions:
 
-Đây là phần minh họa cấu hình annotation trên handler; phần thân truy vấn có thể dùng lại logic của `OrderSearchController` ở trên.
+This snippet illustrates annotation configuration on the handler; the query body can reuse the logic from `OrderSearchController` above.
 
 ```java
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -346,20 +346,20 @@ public class OrderSearchController {
     @GetMapping(path = "/orders/search/overdue",
             produces = MediaTypes.HAL_JSON_VALUE)
     public ResponseEntity<?> overdue(Pageable pageable) {
-        // Truy vấn và tạo PagedModel như ví dụ OrderSearchController.
+        // Query and build PagedModel as in the OrderSearchController example.
         PagedModel<?> model = createOverdueModel(pageable);
         return ResponseEntity.ok(model);
     }
 }
 ```
 
-Nếu cần cấu hình CORS toàn cục cho Spring Data REST, dùng `RepositoryRestConfigurer` và `configureRepositoryRestConfiguration(...)`. Cấu hình CORS MVC thông thường không tự động áp dụng cho các endpoint do Spring Data REST quản lý, vì chúng đi qua handler mapping riêng.
+If global CORS configuration for Spring Data REST is needed, use `RepositoryRestConfigurer` and `configureRepositoryRestConfiguration(...)`. Standard MVC CORS configuration does not automatically apply to endpoints managed by Spring Data REST because they go through a separate handler mapping.
 
-Không mở rộng `allowedOrigins` hoặc `allowedMethods` rộng hơn nhu cầu thực tế. Nếu bật credentials, origin không thể là wildcard `*`; hãy khai báo origin cụ thể và các header cần thiết.
+Do not broaden `allowedOrigins` or `allowedMethods` beyond actual needs. If credentials are enabled, the origin cannot be the wildcard `*`; declare specific origins and required headers explicitly.
 
-## Xử lý lỗi và validation
+## Error Handling and Validation
 
-Custom endpoint vẫn cần xác thực request giống controller thông thường. Với query parameter, dùng kiểu dữ liệu rõ ràng và annotation format để Spring chuyển đổi đầu vào:
+Custom endpoints still must validate requests just like regular controllers. For query parameters, use explicit types and format annotations so Spring converts inputs properly:
 
 ```java
 @GetMapping("/orders/search/overdue")
@@ -369,17 +369,17 @@ public ResponseEntity<?> overdue(
         @RequestParam OrderStatus status,
         Pageable pageable
 ) {
-    // Kiểm tra quyền và truy vấn.
+    // Check authorization and execute query.
 }
 ```
 
-Nếu tham số không hợp lệ, Spring có thể trả lỗi `400 Bad Request` do không chuyển đổi được kiểu hoặc do validation. Với dữ liệu nghiệp vụ không hợp lệ, có thể ném exception domain và ánh xạ sang status phù hợp bằng `@ExceptionHandler` hoặc cơ chế exception handling của ứng dụng.
+If a parameter is invalid, Spring can return `400 Bad Request` due to type conversion failure or validation failure. For invalid business input, throw domain exceptions and map them to appropriate statuses via `@ExceptionHandler` or the application's exception handling mechanism.
 
-Đừng trả entity persistence trực tiếp nếu response cần giới hạn trường hoặc có link tùy chỉnh. Dùng DTO và assembler để kiểm soát dữ liệu công khai. Đồng thời kiểm tra authorization ở controller/service; việc endpoint nằm trong Spring Data REST không tự động bảo đảm mọi query method đều có cùng chính sách quyền như các CRUD handler.
+Do not return persistence entities directly when a response needs restricted fields or custom links. Use DTOs and assemblers to control exposed data. Also enforce authorization in the controller/service; placing an endpoint inside Spring Data REST does not automatically guarantee every query method shares the same permission policy as CRUD handlers.
 
-## Kiểm thử custom repository endpoint
+## Testing Custom Repository Endpoints
 
-Test tích hợp cần xác nhận endpoint được đăng ký dưới base path, trả đúng media type và công bố các link cần thiết.
+Integration tests should confirm the endpoint is registered under the base path, returns the right media type, and publishes the required links.
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -418,52 +418,52 @@ class OrderSearchControllerTest {
 }
 ```
 
-Test cần được điều chỉnh theo base path, relation collection và dữ liệu test của ứng dụng. Nếu endpoint dùng `@RepositoryRestController`, gọi URL có base path đã cấu hình, ví dụ `/api`. Nếu controller không được đăng ký đúng URI space, test sẽ phát hiện lỗi `404` hoặc handler khác xử lý request.
+Tests should be tailored to the application's base path, collection relation, and test data. If the endpoint uses `@RepositoryRestController`, call the URL including the configured base path, such as `/api`. If the controller is not registered in the right URI space, tests will catch a `404` or another handler intercepting the request.
 
-Các trường hợp nên có thêm:
+Additional cases to include:
 
-- Tham số ngày sai định dạng trả `400 Bad Request`.
-- Trạng thái không hợp lệ được xử lý theo hợp đồng lỗi đã chọn.
-- Trang tiếp theo giữ nguyên filter và sort.
-- Collection rỗng vẫn có `self` link và metadata pagination phù hợp.
-- Người dùng không có quyền không thể truy vấn dữ liệu bị giới hạn.
-- Link item trỏ tới URI repository resource hợp lệ.
+- Invalid date format parameter returns `400 Bad Request`.
+- Invalid status values are handled per the chosen error contract.
+- The next page preserves filters and sorts.
+- Empty collections still contain a `self` link and appropriate pagination metadata.
+- Unauthorized users cannot query restricted data.
+- Item links point to valid repository resource URIs.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `@RestController` cho endpoint cần tích hợp Spring Data REST | Không dùng cùng handler mapping, message converter hoặc exception handling của Spring Data REST | Dùng `@RepositoryRestController` khi endpoint thuộc URI space repository |
-| Lặp base path trong `@GetMapping` | URL bị thêm prefix hai lần | Chỉ khai báo path tương đối dưới base path |
-| Dùng custom controller cho query đơn giản | Tăng code và trách nhiệm bảo trì | Cân nhắc query method tự xuất bản dưới `search` |
-| Cho rằng repository fragment tự tạo HTTP endpoint | Client không tìm thấy URI | Kết hợp fragment với query method được export hoặc controller |
-| Nối chuỗi URI item thủ công | Link hỏng khi đổi base path hoặc repository mapping | Dùng `RepositoryEntityLinks` |
-| Trả entity trực tiếp | Lộ trường nội bộ hoặc phụ thuộc persistence model | Dùng DTO, `EntityModel` và assembler |
-| Quên bọc collection bằng model HATEOAS | Response thiếu cấu trúc collection/link phù hợp | Dùng `CollectionModel` hoặc `PagedModel` |
-| Trùng path với resource/search handler khác | Handler mapping mơ hồ hoặc endpoint bị chiếm | Kiểm tra URI space và chọn path riêng trong repository namespace |
-| Cho rằng CORS MVC áp dụng tự động | Browser request bị chặn | Cấu hình CORS qua Spring Data REST khi endpoint thuộc SDR |
-| Không kiểm tra quyền truy cập | Custom query có thể trả dữ liệu vượt quyền | Kiểm tra authorization tại service/controller và truy vấn |
+| Using `@RestController` for endpoints that need Spring Data REST integration | Does not share Spring Data REST's handler mapping, message converters, or exception handling | Use `@RepositoryRestController` when the endpoint belongs to a repository's URI space |
+| Repeating the base path in `@GetMapping` | URL gets prefixed twice | Declare only the path relative to the base path |
+| Using a custom controller for simple queries | Adds boilerplate and maintenance burden | Consider auto-published query methods under `search` |
+| Assuming repository fragments auto-create HTTP endpoints | Clients cannot find the URI | Pair the fragment with an exported query method or controller |
+| Concatenating item URI strings manually | Links break when the base path or repository mapping changes | Use `RepositoryEntityLinks` |
+| Returning entities directly | Exposes internal fields or couples to persistence models | Use DTOs, `EntityModel`, and assemblers |
+| Forgetting to wrap collections in a HATEOAS model | Responses lack proper collection/link structure | Use `CollectionModel` or `PagedModel` |
+| Colliding paths with another resource/search handler | Ambiguous handler mapping or shadowed endpoints | Inspect the URI space and pick a distinct path in the repository namespace |
+| Assuming MVC CORS applies automatically | Browser requests get blocked | Configure CORS through Spring Data REST when endpoints belong to SDR |
+| Skipping access control checks | Custom queries may return unauthorized data | Enforce authorization in services/controllers and queries |
 
-## Quy trình triển khai
+## Implementation Workflow
 
-1. Xác định endpoint có thuộc URI space của một repository đã xuất bản hay không.
-2. Nếu chỉ cần query đơn giản, cân nhắc query method và `@RestResource` trước.
-3. Nếu cần HTTP contract tùy chỉnh, dùng `@RepositoryRestController`; nếu endpoint chỉ cần nằm dưới base path nhưng không gắn với repository, cân nhắc `@BasePathAwareController`.
-4. Đặt mapping tương đối với base path và repository path, tránh lặp prefix.
-5. Đưa logic truy vấn vào repository method hoặc repository fragment.
-6. Dùng DTO/assembler để tạo `EntityModel`, `CollectionModel` hoặc `PagedModel`.
-7. Dùng `RepositoryEntityLinks` cho link tới repository resource và `WebMvcLinkBuilder` cho controller tự viết.
-8. Kiểm tra CORS, validation, authorization và exception mapping.
-9. Viết MockMvc test cho base path, media type, link, pagination, lỗi đầu vào và quyền truy cập.
+1. Determine whether the endpoint belongs to the URI space of a published repository.
+2. If only a simple query is needed, consider a query method and `@RestResource` first.
+3. If a custom HTTP contract is needed, use `@RepositoryRestController`; if the endpoint simply needs to sit under the base path without tying to a repository, consider `@BasePathAwareController`.
+4. Set mappings relative to the base path and repository path, avoiding duplicate prefixes.
+5. Place query logic in a repository method or repository fragment.
+6. Use DTOs/assemblers to build `EntityModel`, `CollectionModel`, or `PagedModel`.
+7. Use `RepositoryEntityLinks` for links to repository resources and `WebMvcLinkBuilder` for custom controllers.
+8. Verify CORS, validation, authorization, and exception mapping.
+9. Write MockMvc tests for base path, media type, links, pagination, invalid inputs, and access control.
 
-## Kết luận
+## Conclusion
 
-Custom repository endpoint mở rộng Spring Data REST khi query method tự động không đủ để diễn đạt hợp đồng HTTP hoặc xử lý nghiệp vụ. `@RepositoryRestController` đưa handler vào URI space và hạ tầng của repository đã xuất bản; repository query method hoặc fragment thực hiện truy vấn; Spring HATEOAS assembler tạo representation cùng link. `RepositoryEntityLinks` giúp liên kết tới resource mà Spring Data REST xuất bản mà không hard-code URL. Khi chọn đúng loại controller, giữ base path nhất quán, kiểm soát dữ liệu trả về và kiểm thử endpoint qua MockMvc, custom endpoint có thể mở rộng API mà vẫn giữ trải nghiệm hypermedia đồng nhất.
+Custom repository endpoints extend Spring Data REST when automatic query methods are not enough to express the HTTP contract or business logic. `@RepositoryRestController` brings the handler into the URI space and infrastructure of published repositories; repository query methods or fragments execute the query; Spring HATEOAS assemblers create representations with links. `RepositoryEntityLinks` links to resources published by Spring Data REST without hardcoding URLs. By choosing the right controller annotation, keeping the base path consistent, controlling returned data, and testing endpoints with MockMvc, custom endpoints can expand the API while keeping a uniform hypermedia experience.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data REST – Overriding Response Handlers](https://docs.spring.io/spring-data/rest/reference/customizing/overriding-sdr-response-handlers.html): `@RepositoryRestController`, base path, URI space và `@BasePathAwareController`.
-- [Spring Data REST – Integration](https://docs.spring.io/spring-data/rest/reference/integration.html): sử dụng `RepositoryEntityLinks` để tạo link tới collection, item, page và search resource.
-- [Spring Data REST – Configuring the REST URL Path](https://docs.spring.io/spring-data/rest/reference/customizing/configuring-the-rest-url-path.html): `@RepositoryRestResource`, `@RestResource` và query method exposure.
-- [Spring Data REST – CORS Configuration](https://docs.spring.io/spring-data/rest/reference/customizing/configuring-cors.html): cấu hình CORS cho repository và custom REST controller.
-- [RepositoryRestController API](https://docs.spring.io/spring-data/rest/reference/api/java/org/springframework/data/rest/webmvc/RepositoryRestController.html): annotation và các thuộc tính path/value.
+- [Spring Data REST – Overriding Response Handlers](https://docs.spring.io/spring-data/rest/reference/customizing/overriding-sdr-response-handlers.html): `@RepositoryRestController`, base path, URI space, and `@BasePathAwareController`.
+- [Spring Data REST – Integration](https://docs.spring.io/spring-data/rest/reference/integration.html): using `RepositoryEntityLinks` to build links to collections, items, pages, and search resources.
+- [Spring Data REST – Configuring the REST URL Path](https://docs.spring.io/spring-data/rest/reference/customizing/configuring-the-rest-url-path.html): `@RepositoryRestResource`, `@RestResource`, and query method exposure.
+- [Spring Data REST – CORS Configuration](https://docs.spring.io/spring-data/rest/reference/customizing/configuring-cors.html): configuring CORS for repositories and custom REST controllers.
+- [RepositoryRestController API](https://docs.spring.io/spring-data/rest/reference/api/java/org/springframework/data/rest/webmvc/RepositoryRestController.html): annotation and path/value attributes.

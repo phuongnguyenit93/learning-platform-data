@@ -1,23 +1,23 @@
-# Dựng database, migration, constraint và dữ liệu mẫu
+# Setting Up the Database, Migrations, Constraints, and Seed Data
 
-Trong một ứng dụng Spring Data Neo4j (SDN), entity Java chỉ mô tả cách ánh xạ graph; chúng không tự tạo database, không thay thế quy trình quản lý schema và cũng không bảo đảm dữ liệu mẫu được nạp đúng thứ tự. Một project hoàn chỉnh cần có Neo4j instance, cấu hình kết nối, migration có version, constraint bảo vệ khóa nghiệp vụ và dữ liệu mẫu để kiểm tra repository.
+In a Spring Data Neo4j (SDN) application, Java entities only describe how to map the graph; they do not create the database, replace a schema management process, or guarantee that seed data is loaded in the proper order. A complete project needs a Neo4j instance, connection configuration, versioned migrations, constraints protecting business keys, and sample data to verify repositories.
 
-Bài capstone này dựng một graph quản lý khóa học. Ta chạy Neo4j bằng Docker, kết nối từ Spring Boot qua Neo4j Java Driver, dùng Neo4j Migrations để áp dụng Cypher migration, tạo uniqueness constraint và index, nạp node/relationship mẫu rồi xác minh bằng SDN repository và integration test. Đây là một cách thực hành trọn luồng cho module `SPRING_DATA_NEO4J`, nơi tầng dữ liệu đồ thị được xây dựng từ entity, relationship, repository, Cypher và transaction.
+This capstone builds a course management graph. We run Neo4j with Docker, connect from Spring Boot via the Neo4j Java Driver, use Neo4j Migrations to apply Cypher migrations, create uniqueness constraints and indexes, seed sample nodes/relationships, and verify everything with an SDN repository and integration tests. This provides end-to-end practice for the `SPRING_DATA_NEO4J` module, where the graph data layer is built from entities, relationships, repositories, Cypher, and transactions.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau khi hoàn thành, project có thể:
+Upon completion, the project can:
 
-1. Khởi động một Neo4j database riêng cho môi trường phát triển.
-2. Kết nối Spring Boot/SDN tới Neo4j qua Bolt.
-3. Tự động áp dụng migration khi ứng dụng khởi động trong môi trường local.
-4. Tạo uniqueness constraint để bảo vệ business key và index cho truy vấn thường dùng.
-5. Nạp dữ liệu mẫu theo thứ tự node trước, relationship sau.
-6. Thêm một migration mới để bổ sung thuộc tính và backfill dữ liệu cũ.
-7. Đọc dữ liệu đã migrate bằng repository SDN.
-8. Kiểm thử migration, constraint và mapping bằng Neo4j Testcontainers.
+1. Start a dedicated Neo4j database for the development environment.
+2. Connect Spring Boot/SDN to Neo4j over Bolt.
+3. Automatically apply migrations on application startup in the local environment.
+4. Create uniqueness constraints to protect business keys and indexes for common queries.
+5. Load sample data in order: nodes first, relationships second.
+6. Add a new migration to introduce a property and backfill existing data.
+7. Read migrated data using an SDN repository.
+8. Test migrations, constraints, and mapping with Neo4j Testcontainers.
 
-Graph cuối cùng có ba loại node và hai loại relationship:
+The final graph has three node types and two relationship types:
 
 ```mermaid
 flowchart LR
@@ -35,19 +35,19 @@ flowchart LR
     C2 -->|COVERS| T2
 ```
 
-| Thành phần | Business key | Property tiêu biểu |
+| Component | Business key | Typical properties |
 |---|---|---|
 | `Learner` | `email` | `displayName`, `active`, `createdAt` |
 | `Course` | `code` | `title`, `createdAt`, `level` |
 | `Topic` | `slug` | `name` |
-| `ENROLLED_IN` | Một learner đăng ký một course | `enrollmentId`, `status`, `enrolledAt` |
-| `COVERS` | Một course bao phủ một topic | `position` |
+| `ENROLLED_IN` | A learner enrolls in a course | `enrollmentId`, `status`, `enrolledAt` |
+| `COVERS` | A course covers a topic | `position` |
 
-Business key được chọn làm `@Id` trong ví dụ để repository có thể tìm node theo định danh nghiệp vụ. Constraint trong database bảo vệ tính duy nhất của key đó kể cả khi dữ liệu được ghi bằng Cypher, import job hoặc ứng dụng khác.
+The business key is chosen as `@Id` in the example so the repository can look up nodes by business identifier. Database constraints protect that key's uniqueness even when data is written by Cypher scripts, import jobs, or other applications.
 
-## 2. Cấu trúc project
+## 2. Project Structure
 
-Các file liên quan đến bài thực hành được tổ chức như sau:
+The files related to this practice are organized as follows:
 
 ```text
 neo4j-learning-app/
@@ -71,11 +71,11 @@ neo4j-learning-app/
             └── DatabaseMigrationTest.java
 ```
 
-Thư mục `src/main/resources/neo4j/migrations` là vị trí mặc định mà Neo4j Migrations Spring Boot Starter quét các script Cypher. Tên file migration có cấu trúc `V<version>__<description>.cypher`; hai dấu gạch dưới phân cách version và mô tả. Các version sẽ được áp dụng theo thứ tự.
+The `src/main/resources/neo4j/migrations` directory is the default location scanned by Neo4j Migrations Spring Boot Starter for Cypher scripts. Migration filenames follow `V<version>__<description>.cypher`; a double underscore separates the version from the description. Versions are applied in order.
 
-## 3. Chuẩn bị dependency
+## 3. Preparing Dependencies
 
-Ứng dụng dùng Spring Boot dependency management để quản lý phiên bản Spring Data Neo4j và Neo4j Java Driver. Thêm starter SDN và Neo4j Migrations Spring Boot Starter:
+The application uses Spring Boot dependency management to manage Spring Data Neo4j and Neo4j Java Driver versions. Add the SDN starter and Neo4j Migrations Spring Boot Starter:
 
 ```xml
 <dependencies>
@@ -112,13 +112,13 @@ Thư mục `src/main/resources/neo4j/migrations` là vị trí mặc định mà
 </dependencies>
 ```
 
-Neo4j Migrations là công cụ migration của Neo4j Labs, hoạt động trực tiếp trên Neo4j Java Driver. Bản 2.9.3 yêu cầu Java 17 trở lên và Neo4j Java Driver 5.2 trở lên. Hãy kiểm tra ma trận tương thích của phiên bản Spring Boot, SDN, Driver và Neo4j mà project đang dùng; không tự ghép các phiên bản rời rạc khi dependency management đã cung cấp bộ tương thích.
+Neo4j Migrations is a Neo4j Labs migration tool that operates directly on top of the Neo4j Java Driver. Version 2.9.3 requires Java 17 or later and Neo4j Java Driver 5.2 or later. Check the compatibility matrix of the Spring Boot, SDN, Driver, and Neo4j versions your project uses; do not mix arbitrary versions when dependency management already supplies a compatible set.
 
-Testcontainers 2.x đổi package của container class sang `org.testcontainers.neo4j` và dùng artifact có tiền tố `testcontainers-`. Nếu project vẫn dùng Testcontainers 1.x, import và dependency có thể khác.
+Testcontainers 2.x moved the container class package to `org.testcontainers.neo4j` and uses artifacts prefixed with `testcontainers-`. If your project still uses Testcontainers 1.x, imports and dependencies may differ.
 
-## 4. Dựng Neo4j bằng Docker Compose
+## 4. Setting Up Neo4j with Docker Compose
 
-Tạo file `compose.yaml` ở root project:
+Create `compose.yaml` at the project root:
 
 ```yaml
 services:
@@ -140,21 +140,21 @@ volumes:
   neo4j_logs:
 ```
 
-Khởi động database:
+Start the database:
 
 ```bash
 docker compose up -d
 ```
 
-Neo4j Browser có thể mở tại `http://localhost:7474`; ứng dụng Java kết nối qua Bolt ở `bolt://localhost:7687`. Tài khoản mẫu là `neo4j` với password `dev-password`.
+Neo4j Browser can be opened at `http://localhost:7474`; the Java application connects over Bolt at `bolt://localhost:7687`. The sample account is `neo4j` with password `dev-password`.
 
-Volume `neo4j_data` giữ database qua các lần restart container. Thư mục `./import` được mount read-only để minh họa nạp CSV ở phần sau. Password trong compose chỉ dùng cho môi trường local; môi trường dùng chung hoặc production phải lấy secret từ secret manager và không commit password thật vào source control.
+The `neo4j_data` volume preserves the database across container restarts. The `./import` directory is mounted read-only to demonstrate CSV loading later. The password in compose is for local development only; shared or production environments must retrieve secrets from a secret manager and never commit real passwords to source control.
 
-Nếu muốn tạo lại database từ đầu, chỉ chạy `docker compose down -v` khi chắc chắn volume này là dữ liệu phát triển có thể xóa. Thao tác `-v` xóa volume và toàn bộ graph đang lưu trong đó.
+If you want to recreate the database from scratch, run `docker compose down -v` only when you are sure this volume contains disposable development data. The `-v` option deletes the volume and the entire graph stored inside it.
 
-## 5. Cấu hình Spring Boot và Neo4j Migrations
+## 5. Configuring Spring Boot and Neo4j Migrations
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -173,19 +173,19 @@ org:
         - classpath:neo4j/migrations
 ```
 
-Các property có ý nghĩa:
+Meaning of these properties:
 
-- `spring.neo4j.uri` xác định Bolt endpoint. Khi chạy ứng dụng bên trong cùng Docker Compose network, dùng `bolt://neo4j:7687` thay cho `localhost`.
-- `spring.neo4j.authentication.*` là thông tin đăng nhập mà Neo4j Java Driver sử dụng.
-- `org.neo4j.migrations.enabled` bật tự động áp dụng migration khi Spring Boot khởi động.
-- `org.neo4j.migrations.locations-to-scan` chỉ rõ nơi chứa script. Đây cũng là vị trí mặc định của starter.
-- `org.neo4j.migrations.validate-on-migrate` bật kiểm tra version và checksum của migration đã áp dụng.
+- `spring.neo4j.uri` specifies the Bolt endpoint. When running the application inside the same Docker Compose network, use `bolt://neo4j:7687` instead of `localhost`.
+- `spring.neo4j.authentication.*` holds the credentials used by the Neo4j Java Driver.
+- `org.neo4j.migrations.enabled` enables automatic migration execution on Spring Boot startup.
+- `org.neo4j.migrations.locations-to-scan` specifies where scripts live. This is also the starter's default location.
+- `org.neo4j.migrations.validate-on-migrate` enables version and checksum validation for applied migrations.
 
-Neo4j Migrations lưu lịch sử migration trong graph metadata của database. Starter sẽ tìm script trong `classpath:neo4j/migrations`; nếu thư mục mặc định không tồn tại, ứng dụng có thể thất bại khi khởi động. Hãy tạo ít nhất một migration trước khi bật starter.
+Neo4j Migrations stores migration history in the database's graph metadata. The starter searches for scripts in `classpath:neo4j/migrations`; if the default folder does not exist, application startup can fail. Create at least one migration before enabling the starter.
 
-## 6. Migration V001 — Tạo constraint và index
+## 6. Migration V001 — Creating Constraints and Indexes
 
-Tạo file `V001__Create_constraints_and_indexes.cypher`:
+Create `V001__Create_constraints_and_indexes.cypher`:
 
 ```cypher
 CREATE CONSTRAINT learner_email_unique IF NOT EXISTS
@@ -205,17 +205,17 @@ FOR (c:Course)
 ON (c.title);
 ```
 
-Ba uniqueness constraint bảo vệ business key cho ba loại node. `MERGE` trong các migration sau có thể dựa vào những key này để tìm node hiện có và tránh tạo trùng khi dữ liệu được nạp lại.
+Three uniqueness constraints protect the business keys for the three node types. `MERGE` in later migrations can rely on these keys to match existing nodes and avoid duplicates when data is re-loaded.
 
-`CREATE RANGE INDEX` tạo index cho các truy vấn lọc hoặc tìm kiếm theo `Course.title`. Uniqueness constraint cũng được Neo4j hỗ trợ bằng một range index; không tạo thêm một index độc lập trên cùng label/property đã có uniqueness constraint vì sẽ trùng với index mà constraint sở hữu.
+`CREATE RANGE INDEX` creates an index for queries filtering or searching by `Course.title`. Uniqueness constraints are also backed by a range index in Neo4j; do not create a separate standalone index on a label/property pair that already has a uniqueness constraint, as it duplicates the constraint-owned index.
 
-`IF NOT EXISTS` giúp câu lệnh không lỗi khi constraint/index tương đương đã tồn tại. Nó không sửa dữ liệu vi phạm và không làm cho hai constraint khác nhau trở nên tương thích. Tên index và constraint phải duy nhất trong database.
+`IF NOT EXISTS` prevents the statement from failing if an equivalent constraint/index already exists. It does not fix violating data and does not make two conflicting constraints compatible. Index and constraint names must be unique within the database.
 
-### Kiểm tra dữ liệu trước khi thêm constraint vào graph có sẵn
+### Checking Data Before Adding Constraints to an Existing Graph
 
-Capstone bắt đầu bằng database trống, nhưng nếu áp dụng V001 lên graph đã tồn tại, hãy kiểm tra duplicate và property thiếu trước.
+The capstone starts with an empty database, but if you apply V001 to an existing graph, check for duplicates and missing properties first.
 
-Tìm learner thiếu email:
+Find learners missing an email:
 
 ```cypher
 MATCH (l:Learner)
@@ -223,7 +223,7 @@ WHERE l.email IS NULL
 RETURN l;
 ```
 
-Tìm email trùng:
+Find duplicate emails:
 
 ```cypher
 MATCH (l:Learner)
@@ -233,13 +233,13 @@ RETURN email, total
 ORDER BY total DESC;
 ```
 
-Lặp lại phép kiểm tra tương tự cho `Course.code` và `Topic.slug`. Constraint uniqueness không bắt buộc mọi node phải có property đó; nó chỉ bảo đảm các giá trị đã tồn tại không trùng nhau. Nếu domain yêu cầu property bắt buộc, hãy xác thực ở tầng ứng dụng hoặc dùng property existence/key constraint khi edition Neo4j hỗ trợ.
+Repeat similar checks for `Course.code` and `Topic.slug`. A uniqueness constraint does not require every node to possess the property; it only guarantees that existing values do not duplicate. If the domain requires a mandatory property, validate at the application layer or use property existence/key constraints when your Neo4j edition supports them.
 
-Tạo constraint là thao tác atomic và Neo4j cần quét dữ liệu hiện có trước khi constraint sẵn sàng. Với graph lớn, tính thời gian triển khai và xử lý mọi dữ liệu vi phạm trước khi chạy migration.
+Creating a constraint is an atomic operation, and Neo4j must scan existing data before the constraint becomes ready. On large graphs, budget deployment time and remediate any violating data before running the migration.
 
-## 7. Migration V002 — Nạp node và relationship mẫu
+## 7. Migration V002 — Seeding Sample Nodes and Relationships
 
-Tạo file `V002__Seed_learning_graph.cypher`. Dữ liệu mẫu dùng `UNWIND` để biến danh sách map thành các dòng và `MERGE` theo business key.
+Create `V002__Seed_learning_graph.cypher`. The seed script uses `UNWIND` to turn a list of maps into rows and `MERGE` on business keys.
 
 ```cypher
 UNWIND [
@@ -306,19 +306,19 @@ ON CREATE SET
     e.enrolledAt = date('2026-01-17');
 ```
 
-Thứ tự trong script có chủ đích:
+The ordering in the script is intentional:
 
-1. Tạo learner, course và topic trước.
-2. Tạo `COVERS` sau khi course và topic đã tồn tại.
-3. Tạo `ENROLLED_IN` sau khi learner và course đã tồn tại.
+1. Create learners, courses, and topics first.
+2. Create `COVERS` after courses and topics exist.
+3. Create `ENROLLED_IN` after learners and courses exist.
 
-`MERGE` cùng uniqueness constraint bảo vệ các node theo business key. `ON CREATE SET` chỉ thiết lập dữ liệu mặc định khi node hoặc relationship vừa được tạo; nếu migration script được chạy thủ công lại, dữ liệu hiện có không bị ghi đè tùy tiện. Dù vậy, versioned migration được quản lý bởi công cụ và không nên chạy lại thủ công trên database production.
+`MERGE` combined with uniqueness constraints protects nodes by business key. `ON CREATE SET` sets defaults only when the node or relationship is newly created; if a seed script is re-run manually, existing data is not arbitrarily overwritten. Even so, versioned migrations are managed by the migration tool and should not be re-run manually against a production database.
 
-Mỗi file Cypher versioned được áp dụng một lần theo lịch sử migration. Trong Neo4j Migrations, các statement trong một script mặc định chạy trong một transaction cho migration đó. Vì vậy V002 hoặc toàn bộ seed script sẽ commit thành công cùng nhau; nếu một statement lỗi, transaction migration sẽ rollback.
+Each versioned Cypher file is applied once according to migration history. In Neo4j Migrations, statements within a script run by default inside a single transaction for that migration. Therefore V002—the entire seed script—either commits together or rolls back if any statement fails.
 
-## 8. Migration V003 — Thêm property và backfill dữ liệu cũ
+## 8. Migration V003 — Adding a Property and Backfilling Existing Data
 
-Giả sử phiên bản tiếp theo của ứng dụng cần phân loại cấp độ khóa học. Thêm file `V003__Add_course_level.cypher`:
+Suppose the next version of the application needs to classify course difficulty levels. Add `V003__Add_course_level.cypher`:
 
 ```cypher
 MATCH (c:Course)
@@ -330,71 +330,71 @@ FOR (c:Course)
 ON (c.level);
 ```
 
-Đây là migration dữ liệu và schema trong cùng version:
+This combines a data migration and a schema migration in the same version:
 
-- `MATCH` tìm mọi course hiện có.
-- `WHERE c.level IS NULL` chỉ backfill node chưa có level.
-- `SET` thêm giá trị mặc định.
-- Index mới hỗ trợ các truy vấn lọc theo level.
+- `MATCH` finds all existing courses.
+- `WHERE c.level IS NULL` backfills only nodes missing a level.
+- `SET` assigns the default value.
+- The new index supports queries filtering by level.
 
-Khi thêm một property mới vào graph đang chạy, hãy xác định giá trị backfill phù hợp với dữ liệu cũ. Nếu giá trị mới phải được tính từ các property khác, thực hiện phép chuyển đổi trước khi ứng dụng mới phụ thuộc vào nó. Nếu cần nhiều bước hoặc thời gian triển khai dài, cân nhắc chiến lược expand–migrate–contract để các phiên bản ứng dụng cũ và mới cùng hoạt động trong giai đoạn chuyển đổi.
+When adding a new property to a live graph, determine an appropriate backfill value for existing data. If the new value must be derived from other properties, run the transformation before the new application depends on it. If multiple steps or an extended rollout window are needed, consider an expand–migrate–contract strategy so old and new application versions can coexist during the transition.
 
-Không sửa V001 hoặc V002 sau khi chúng đã được áp dụng. Nếu phát hiện thiếu constraint hoặc cần đổi cách seed, tạo migration version mới, ví dụ `V004__...cypher`. Neo4j Migrations lưu checksum của migration; thay nội dung file đã áp dụng làm validation thất bại.
+Do not edit V001 or V002 after they have been applied. If you discover a missing constraint or need to change seed data, create a new migration version, such as `V004__...cypher`. Neo4j Migrations stores a checksum for each migration; altering an already applied file causes validation to fail.
 
-## 9. Chạy migration và xác minh lịch sử
+## 9. Running Migrations and Verifying History
 
-Khi Spring Boot khởi động, Neo4j Migrations Spring Boot Starter:
+When Spring Boot starts, Neo4j Migrations Spring Boot Starter:
 
-1. Tạo kết nối bằng Neo4j Java Driver đã cấu hình qua `spring.neo4j.*`.
-2. Tìm migration script trong classpath location.
-3. Đọc lịch sử version đã áp dụng và kiểm tra checksum.
-4. Áp dụng migration còn pending theo thứ tự.
-5. Lưu trạng thái migration để lần khởi động sau biết những version đã hoàn tất.
+1. Opens a connection using the Neo4j Java Driver configured via `spring.neo4j.*`.
+2. Discovers migration scripts in the classpath location.
+3. Reads the history of applied versions and verifies checksums.
+4. Applies pending migrations in order.
+5. Records migration state so future startups know which versions have already completed.
 
-Khởi động ứng dụng local:
+Start the local application:
 
 ```bash
 mvn spring-boot:run
 ```
 
-Theo dõi log startup để xác nhận V001, V002 và V003 đã được áp dụng. Nếu ứng dụng không tìm thấy thư mục migration, kiểm tra vị trí file trong `src/main/resources/neo4j/migrations` và đường dẫn `locations-to-scan`.
+Watch the startup logs to confirm V001, V002, and V003 were applied. If the application cannot find the migrations directory, check the file path under `src/main/resources/neo4j/migrations` and the `locations-to-scan` setting.
 
-Neo4j Migrations cung cấp các thao tác quản lý phổ biến:
+Neo4j Migrations provides common management operations:
 
-| Thao tác | Mục đích |
+| Operation | Purpose |
 |---|---|
-| `info` | Xem database, migration đã áp dụng và migration còn pending |
-| `migrate` / `apply` | Áp dụng các migration còn thiếu |
-| `validate` | So sánh lịch sử trong database với version, thứ tự và checksum của file local |
-| `clean` | Xóa metadata migration; thao tác destructive, không dùng tùy tiện trên production |
+| `info` | Inspect database, applied migrations, and pending migrations |
+| `migrate` / `apply` | Apply pending migrations |
+| `validate` | Compare database history against local file versions, order, and checksums |
+| `clean` | Remove migration metadata; destructive operation, do not use casually in production |
 
-Trong môi trường local, có thể dùng Neo4j Migrations CLI để xem `info` hoặc chạy `validate` độc lập với ứng dụng. Trong production, chạy validation trong pipeline triển khai để phát hiện migration file bị sửa hoặc thiếu trước khi release.
+Locally, you can use the Neo4j Migrations CLI to inspect `info` or run `validate` independently of the application. In production, run validation in the deployment pipeline to catch modified or missing migration files before release.
 
-## 10. Kiểm tra constraint, index và graph sau migration
+## 10. Verifying Constraints, Indexes, and Graph After Migration
 
-Mở Neo4j Browser hoặc dùng Cypher Shell trên database `neo4j`.
+Open Neo4j Browser or use Cypher Shell against the `neo4j` database.
 
-Liệt kê constraint:
+List constraints:
 
 ```cypher
 SHOW CONSTRAINTS;
 ```
 
-Kết quả cần có:
+The output should include:
 
 - `learner_email_unique`
 - `course_code_unique`
 - `topic_slug_unique`
 
-Liệt kê index:
+List indexes:
 
 ```cypher
 SHOW INDEXES;
 ```
 
-Kiểm tra các index `course_title_idx` và `course_level_idx`. Index mới có thể cần thời gian population; xem `state` và `populationPercent` trong kết quả `SHOW INDEXES`, chỉ dựa vào index ở trạng thái sẵn sàng khi đánh giá hiệu năng.
+Check `course_title_idx` and `course_level_idx`. New indexes may take time to populate; inspect `state` and `populationPercent` in the `SHOW INDEXES` output, and rely on an index for performance evaluation only once it is online.
 
-Đếm node theo label:
+Count nodes by label:
 
 ```cypher
 MATCH (l:Learner)
@@ -407,9 +407,9 @@ MATCH (t:Topic)
 RETURN count(t) AS topics;
 ```
 
-Với seed data hiện tại, kết quả mong đợi là 2 learner, 2 course và 3 topic.
+With the current seed data, the expected counts are 2 learners, 2 courses, and 3 topics.
 
-Kiểm tra enrollment và topic:
+Inspect enrollments and topics:
 
 ```cypher
 MATCH (l:Learner)-[e:ENROLLED_IN]->(c:Course)
@@ -428,7 +428,7 @@ RETURN c.code AS course,
 ORDER BY course, position;
 ```
 
-Kiểm tra course đã được backfill:
+Verify courses were backfilled:
 
 ```cypher
 MATCH (c:Course)
@@ -436,11 +436,11 @@ RETURN c.code, c.title, c.level
 ORDER BY c.code;
 ```
 
-Cả hai course phải có `level = 'BEGINNER'` sau V003.
+Both courses should have `level = 'BEGINNER'` after V003.
 
-## 11. Ánh xạ dữ liệu bằng Spring Data Neo4j
+## 11. Mapping Data with Spring Data Neo4j
 
-Sau khi database đã có schema và seed data, tạo entity `Course`:
+Once the database has its schema and seed data, create the `Course` entity:
 
 ```java
 package com.example.learning.domain;
@@ -474,7 +474,7 @@ public class Course {
 }
 ```
 
-Ở đây `code` là business ID đã tồn tại trong graph. Không dùng `@GeneratedValue` vì code được cấp bởi nghiệp vụ và đã được seed trong migration.
+Here `code` is a business ID that already exists in the graph. Do not use `@GeneratedValue` because codes are assigned by the domain and seeded in the migration.
 
 Repository:
 
@@ -488,7 +488,7 @@ public interface CourseRepository extends Neo4jRepository<Course, String> {
 }
 ```
 
-Repository có thể đọc ngay dữ liệu do migration tạo:
+The repository can immediately read data created by migrations:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -510,13 +510,13 @@ public class CourseCatalogService {
 }
 ```
 
-Migration quản lý cấu trúc và dữ liệu khởi tạo của graph; SDN mapping quản lý cách Java đọc/ghi graph đó. `@Node` không tự tạo uniqueness constraint và `@Id` không thay thế migration schema. Hai lớp phải thống nhất về label, property key và business key.
+Migrations manage the graph's structure and initial data; SDN mapping governs how Java reads and writes that graph. `@Node` does not create uniqueness constraints automatically, and `@Id` does not replace schema migrations. Both layers must agree on labels, property keys, and business keys.
 
-## 12. Kiểm thử migration cùng repository bằng Testcontainers
+## 12. Testing Migrations and Repositories with Testcontainers
 
-Integration test cần Neo4j thật vì phải thực thi Cypher DDL, tạo constraint, chạy migration và kiểm tra SDN mapping. Testcontainers dựng database tạm thời; `@DataNeo4jTest` cấu hình repository/client của SDN.
+Integration tests need a real Neo4j instance because they execute Cypher DDL, create constraints, run migrations, and verify SDN mapping. Testcontainers spins up a temporary database; `@DataNeo4jTest` configures SDN repositories and clients.
 
-Khi dùng Neo4j Migrations Spring Boot Starter cùng `@DataNeo4jTest`, cần import migration auto-configuration vì test slice không tự bật tất cả auto-configuration của ứng dụng:
+When using Neo4j Migrations Spring Boot Starter alongside `@DataNeo4jTest`, import the migration auto-configuration because the test slice does not enable all application auto-configurations:
 
 ```java
 package com.example.learning;
@@ -589,20 +589,20 @@ class DatabaseMigrationTest {
 }
 ```
 
-Khi Spring test context khởi tạo, Neo4j container được bật và các property kết nối được đăng ký động. Migration auto-configuration áp dụng V001–V003 trước khi test đọc repository. Test xác minh đồng thời:
+When the Spring test context initializes, the Neo4j container starts and connection properties are registered dynamically. Migration auto-configuration applies V001–V003 before the test queries the repository. The test verifies all at once:
 
-- V001 đã tạo đủ ba uniqueness constraint.
-- V002 đã seed node course.
-- V003 đã backfill `level`.
-- SDN repository hydrate được entity từ graph.
+- V001 created all three uniqueness constraints.
+- V002 seeded course nodes.
+- V003 backfilled `level`.
+- The SDN repository hydrates the entity from the graph.
 
-Nếu dùng `@SpringBootTest` thay vì `@DataNeo4jTest`, migration starter đã nằm trong application auto-configuration nên thường không cần import thủ công. Chọn test slice khi chỉ kiểm tra tầng dữ liệu; chọn full context khi cần xác minh cả ứng dụng.
+If you use `@SpringBootTest` instead of `@DataNeo4jTest`, the migration starter is already part of application auto-configuration, so manual import is typically unnecessary. Choose a test slice when testing only the data layer; choose the full context when verifying the entire application.
 
-## 13. Nạp dữ liệu lớn từ CSV
+## 13. Loading Large Datasets from CSV
 
-Seed bằng `UNWIND` phù hợp với một tập dữ liệu nhỏ, ổn định và cần đi cùng version ứng dụng. Với dữ liệu lớn, có thể dùng `LOAD CSV` từ thư mục import đã mount vào container.
+Seeding with `UNWIND` works well for small, stable datasets that ship with the application version. For large datasets, you can use `LOAD CSV` from the import directory mounted into the container.
 
-Ví dụ file `import/learners.csv`:
+Example `import/learners.csv`:
 
 ```csv
 email,displayName
@@ -610,7 +610,7 @@ hoa@example.test,Hoa Le
 nam@example.test,Nam Pham
 ```
 
-Cypher import:
+Import Cypher:
 
 ```cypher
 LOAD CSV WITH HEADERS FROM 'file:///learners.csv' AS row
@@ -620,107 +620,107 @@ ON CREATE SET
     l.active = true;
 ```
 
-Nếu dữ liệu rất lớn, có thể chia batch bằng `CALL { ... } IN TRANSACTIONS OF 500 ROWS`. Tuy nhiên, lệnh này yêu cầu chạy trong implicit transaction. Neo4j Migrations mặc định chạy một file migration trong một transaction, nên không đặt `CALL ... IN TRANSACTIONS` vào script versioned mặc định. Hãy chạy bulk import bằng một job riêng hoặc công cụ ingestion phù hợp, có kiểm soát retry, checkpoint và idempotency.
+If the dataset is very large, you can batch with `CALL { ... } IN TRANSACTIONS OF 500 ROWS`. However, that clause requires running inside an implicit transaction. Neo4j Migrations executes each migration file in a single explicit transaction by default, so do not put `CALL ... IN TRANSACTIONS` inside a default versioned script. Run bulk imports through a dedicated job or suitable ingestion tool with retry, checkpointing, and idempotency controls.
 
-Với dữ liệu nhập từ CSV, vẫn cần:
+For CSV imports, still ensure you:
 
-- Tạo uniqueness constraint trước khi import.
-- Chuẩn hóa email, code và slug trước khi `MERGE`.
-- Kiểm tra dòng thiếu key hoặc sai kiểu dữ liệu.
-- Lưu báo cáo số dòng đọc, tạo mới, cập nhật và bị từ chối.
-- Chạy truy vấn đối soát sau import.
+- Create uniqueness constraints before importing.
+- Normalize emails, codes, and slugs before `MERGE`.
+- Check for rows missing keys or having invalid data types.
+- Record counts of rows read, created, updated, and rejected.
+- Run reconciliation queries after import.
 
-## 14. Quy trình triển khai migration trong production
+## 14. Production Migration Deployment Workflow
 
-Ở môi trường local, starter tự chạy migration khi ứng dụng khởi động là cách nhanh để thực hành. Với production nhiều replica, nên đưa migration thành một bước riêng trong pipeline triển khai:
+In local development, letting the starter run migrations automatically on startup is fast for hands-on iteration. In production with multiple replicas, make migrations a separate step in the deployment pipeline:
 
-1. Build artifact ứng dụng chứa migration scripts đã review.
-2. Backup database theo chính sách vận hành trước migration có thay đổi dữ liệu quan trọng.
-3. Chạy `validate` để xác minh lịch sử và checksum.
-4. Chạy migration bằng deployment job hoặc migration runner đúng một lần.
-5. Kiểm tra constraint, index state, số lượng node/relationship và dữ liệu backfill.
-6. Triển khai phiên bản ứng dụng tương thích với schema mới.
-7. Sau khi xác nhận không còn phiên bản cũ phụ thuộc schema cũ, mới chạy migration contract để xóa cấu trúc đã hết dùng.
+1. Build the application artifact containing reviewed migration scripts.
+2. Back up the database per operational policy before migrations that perform significant data changes.
+3. Run `validate` to verify history and checksums.
+4. Run migrations via a deployment job or migration runner exactly once.
+5. Verify constraints, index state, node/relationship counts, and backfilled data.
+6. Deploy the application version compatible with the new schema.
+7. Only after confirming no old replicas depend on the old schema, run a contract migration to remove obsolete structures.
 
-Nếu migration được chạy bởi job riêng, cấu hình `org.neo4j.migrations.enabled=false` ở application runtime để mỗi replica không tự khởi chạy migration. Job migration cần user có quyền tạo constraint/index và ghi dữ liệu; user runtime của ứng dụng chỉ nên có các quyền đọc/ghi graph cần thiết cho nghiệp vụ. Không dùng tài khoản quản trị Neo4j làm tài khoản mặc định cho mọi request ứng dụng.
+When migrations run in a separate job, set `org.neo4j.migrations.enabled=false` in the application runtime so each replica does not attempt to run migrations at startup. The migration job needs a user with privileges to create constraints/indexes and write data; the application runtime user should only hold the graph read/write privileges needed by the business logic. Never use the Neo4j admin account as the default account for every application request.
 
-Khi ứng dụng và migration job dùng chung Spring Boot config, thông tin xác thực của migration job có thể được cung cấp qua biến môi trường riêng trong bước deploy. Không ghi credential có quyền schema vào image hoặc repository.
+When the application and migration job share Spring Boot config, migration job credentials can be provided via separate environment variables in the deploy step. Never bake schema-privileged credentials into images or repositories.
 
-## 15. Rollback, sửa lỗi và nguyên tắc bất biến
+## 15. Rollback, Remediation, and Immutability Principles
 
-Migration versioned là lịch sử thay đổi database. Khi một migration đã áp dụng:
+Versioned migrations are an audit log of database changes. Once a migration has been applied:
 
-- Không sửa nội dung file cũ để “sửa nhanh”. Checksum sẽ không còn khớp lịch sử đã lưu.
-- Không xóa node/relationship metadata migration khỏi database bằng Cypher thủ công.
-- Không dùng `clean` trên production để chạy lại từ đầu. Đây là thao tác destructive và không phải rollback thông thường.
-- Nếu migration có lỗi, xác định database đã commit đến bước nào, kiểm tra lịch sử và logs, sau đó tạo migration mới để sửa trạng thái theo hướng tiến lên.
-- Với thay đổi phá hủy dữ liệu, chuẩn bị backup/restore hoặc kế hoạch phục hồi đã thử nghiệm trước khi triển khai.
+- Do not edit old files for a "quick fix." The checksum will no longer match the stored history.
+- Do not manually delete migration metadata nodes/relationships from the database via Cypher.
+- Do not use `clean` in production to start over. It is destructive and not a standard rollback.
+- If a migration fails, identify which step the database committed through, inspect history and logs, and then create a new forward migration to repair the state.
+- For destructive changes, prepare a tested backup/restore or recovery plan before deployment.
 
-Neo4j Migrations hỗ trợ `validate` để phát hiện thiếu version, sai thứ tự hoặc checksum khác nhau. Chỉ dùng thao tác repair khi đã xác định rõ lịch sử và trạng thái graph; không dùng repair để che giấu việc sửa migration đã phát hành.
+Neo4j Migrations supports `validate` to detect missing versions, out-of-order scripts, or mismatched checksums. Use repair operations only once history and graph state are clearly understood; never use repair to conceal edits to a released migration.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Spring Boot không khởi động vì migration location | Thiếu `src/main/resources/neo4j/migrations` hoặc cấu hình sai path | Tạo thư mục và ít nhất một script đúng naming convention; kiểm tra `locations-to-scan` |
-| Migration không được nhận diện | Tên file sai prefix, version, separator hoặc extension | Dùng dạng `V001__Description.cypher` |
-| Constraint creation thất bại | Graph cũ có duplicate hoặc property thiếu khi dùng constraint yêu cầu property | Chạy truy vấn preflight, làm sạch dữ liệu rồi tạo constraint |
-| `IF NOT EXISTS` nhưng constraint vẫn không được tạo | Có constraint/index xung đột trên cùng schema hoặc tên | Đọc notification và `SHOW CONSTRAINTS`/`SHOW INDEXES` trước khi đổi tên |
-| Migration validation báo checksum mismatch | File versioned đã áp dụng bị sửa | Khôi phục file nguyên bản và tạo migration version mới cho thay đổi |
-| Node bị tạo trùng khi import | Không có uniqueness constraint hoặc `MERGE` không dùng business key ổn định | Tạo constraint trước và `MERGE` theo key chuẩn hóa |
-| Relationship không được tạo | Node đầu/cuối chưa tồn tại nên `MATCH` không trả dòng | Kiểm tra thứ tự seed và đếm node trước khi tạo relationship |
-| Relationship bị trùng | Dùng `CREATE` trong seed script thay vì `MERGE` theo hai đầu và type | Dùng `MERGE` relationship, cân nhắc business key nếu domain cho phép nhiều cạnh cùng cặp |
-| Ứng dụng kết nối được nhưng migration lỗi quyền | Runtime user thiếu quyền `CREATE CONSTRAINT`, `CREATE INDEX` hoặc ghi dữ liệu | Chạy migration bằng user có quyền schema; giữ runtime user theo least privilege |
-| Test không thấy dữ liệu seed | Test slice chưa import migration auto-configuration | Thêm `@ImportAutoConfiguration(MigrationsAutoConfiguration.class)` |
-| Test container không khởi động | Docker daemon không sẵn sàng hoặc image tag không tồn tại | Kiểm tra Docker runtime và pin image Neo4j hợp lệ |
-| Index chưa dùng được ngay | Index vẫn đang population | Kiểm tra `SHOW INDEXES` và chờ trạng thái `ONLINE` |
-| Bulk import lỗi với `CALL IN TRANSACTIONS` | Đang chạy trong explicit transaction của migration | Chuyển bulk import sang implicit transaction/job riêng |
-| Mỗi replica đều cố chạy migration lúc startup | Migration được gắn vào app startup trong deployment nhiều instance | Chạy migration ở một pipeline job và tắt auto-run trong app runtime |
+| Spring Boot fails to start due to migration location | Missing `src/main/resources/neo4j/migrations` or misconfigured path | Create the folder and at least one validly named script; verify `locations-to-scan` |
+| Migration is not detected | Wrong filename prefix, version, separator, or extension | Use the `V001__Description.cypher` format |
+| Constraint creation fails | Existing graph has duplicates or missing properties for property-requiring constraints | Run preflight queries, clean data, then create the constraint |
+| `IF NOT EXISTS` used yet constraint is not created | Conflicting constraint/index on the same schema or name | Read notifications and `SHOW CONSTRAINTS`/`SHOW INDEXES` before renaming |
+| Migration validation reports checksum mismatch | Already-applied versioned file was modified | Restore the original file and create a new migration version for the change |
+| Duplicate nodes created during import | Missing uniqueness constraint or `MERGE` not using a stable business key | Create constraints first and `MERGE` on normalized keys |
+| Relationships not created | Start/end nodes do not exist so `MATCH` returns no rows | Verify seeding order and count nodes before creating relationships |
+| Duplicate relationships | Using `CREATE` in seed script instead of `MERGE` on endpoints and type | Use `MERGE` for relationships; consider a business key if multiple edges per pair are valid |
+| App connects but migration fails with permission error | Runtime user lacks `CREATE CONSTRAINT`, `CREATE INDEX`, or write privileges | Run migrations with a schema-privileged user; keep runtime user least-privilege |
+| Test does not see seeded data | Test slice did not import migration auto-configuration | Add `@ImportAutoConfiguration(MigrationsAutoConfiguration.class)` |
+| Test container fails to start | Docker daemon unavailable or nonexistent image tag | Check Docker runtime and pin a valid Neo4j image |
+| Index is not used immediately | Index is still populating | Check `SHOW INDEXES` and wait for `ONLINE` state |
+| Bulk import fails with `CALL IN TRANSACTIONS` | Running inside a migration's explicit transaction | Move bulk import to an implicit transaction/dedicated job |
+| Every replica tries to run migrations at startup | Migration tied to app startup in multi-instance deployment | Run migrations in a pipeline job and disable auto-run in app runtime |
 
-## 17. Bài tập mở rộng
+## 17. Extension Exercises
 
-Sau khi capstone cơ bản chạy thành công, hãy thực hiện các phần mở rộng sau:
+After the core capstone runs successfully, complete the following extensions:
 
-1. Thêm node `Instructor` với business key `employeeCode` và uniqueness constraint tương ứng.
-2. Thêm relationship `TEACHES` giữa instructor và course, có property `assignedAt`.
-3. Tạo V004 để thêm relationship mẫu bằng `MERGE`.
-4. Thêm property `publishedAt` cho course và backfill giá trị hợp lý trong V005.
-5. Viết repository method tìm course theo `level` và kiểm tra index bằng `EXPLAIN`.
-6. Viết integration test xác minh V004 tạo đúng số relationship và V005 backfill không ghi đè giá trị đã có.
-7. Tạo một migration cố ý vi phạm uniqueness constraint trong database test để quan sát lỗi và ghi lại error code.
+1. Add an `Instructor` node with business key `employeeCode` and a corresponding uniqueness constraint.
+2. Add a `TEACHES` relationship between instructor and course with an `assignedAt` property.
+3. Create V004 to add sample relationships using `MERGE`.
+4. Add a `publishedAt` property to courses and backfill sensible values in V005.
+5. Write a repository method to find courses by `level` and verify index usage with `EXPLAIN`.
+6. Write an integration test verifying V004 creates the right number of relationships and V005 backfilling does not overwrite existing values.
+7. Create a migration that intentionally violates a uniqueness constraint in a test database to observe the failure and record the error code.
 
-## 18. Tiêu chí nghiệm thu
+## 18. Acceptance Criteria
 
-- [ ] Neo4j khởi động bằng Docker Compose và dữ liệu tồn tại sau khi restart container.
-- [ ] Spring Boot kết nối bằng `spring.neo4j.*` properties.
-- [ ] Migration files nằm trong `classpath:neo4j/migrations` và có tên versioned hợp lệ.
-- [ ] V001 tạo ba uniqueness constraint và một index tìm kiếm course title.
-- [ ] V002 tạo đủ learner, course, topic và relationship mẫu.
-- [ ] V003 backfill `Course.level` và tạo index tương ứng.
-- [ ] `SHOW CONSTRAINTS` và `SHOW INDEXES` cho kết quả mong đợi.
-- [ ] Repository `CourseRepository` đọc được `SDN-101` với title và level chính xác.
-- [ ] Integration test chạy trên Neo4j Testcontainers và xác minh migration cùng mapping.
-- [ ] Migration đã áp dụng không bị sửa; thay đổi mới được thêm bằng version mới.
-- [ ] Production plan có bước validate, backup khi cần, migration job và quyền tối thiểu.
+- [ ] Neo4j starts with Docker Compose and data persists across container restarts.
+- [ ] Spring Boot connects using `spring.neo4j.*` properties.
+- [ ] Migration files reside in `classpath:neo4j/migrations` with valid versioned names.
+- [ ] V001 creates three uniqueness constraints and one course title search index.
+- [ ] V002 creates all sample learners, courses, topics, and relationships.
+- [ ] V003 backfills `Course.level` and creates the corresponding index.
+- [ ] `SHOW CONSTRAINTS` and `SHOW INDEXES` show the expected results.
+- [ ] `CourseRepository` reads `SDN-101` with accurate title and level.
+- [ ] Integration tests run on Neo4j Testcontainers and verify both migrations and mapping.
+- [ ] Applied migrations are untouched; new changes are added in new versions.
+- [ ] Production plan includes validation, backups where needed, a migration job, and least-privilege access.
 
-## 19. Tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao `@Node` và `@Id` không thay thế schema migration?
-2. Neo4j Migrations nhận diện file Cypher versioned dựa trên quy tắc tên nào?
-3. Vì sao phải tạo uniqueness constraint trước khi seed node bằng `MERGE`?
-4. Uniqueness constraint có bắt buộc property phải tồn tại không?
-5. Vì sao một uniqueness constraint thường đã có backing range index?
-6. Vì sao không nên sửa migration file sau khi đã áp dụng trên database dùng chung?
-7. `ON CREATE SET` giúp seed data tránh ghi đè dữ liệu hiện có như thế nào?
-8. Vì sao cần tạo node trước khi tạo relationship?
-9. Neo4j Migrations mặc định quản lý transaction theo từng script ra sao?
-10. Vì sao `CALL { ... } IN TRANSACTIONS` không phù hợp bên trong migration script mặc định?
-11. Vì sao `@DataNeo4jTest` cần import migration auto-configuration khi dùng Neo4j Migrations Starter?
-12. Production nên chạy migration ở bước nào khi ứng dụng có nhiều replica?
+1. Why do `@Node` and `@Id` not replace schema migrations?
+2. Which naming convention does Neo4j Migrations use to recognize versioned Cypher files?
+3. Why should uniqueness constraints be created before seeding nodes with `MERGE`?
+4. Does a uniqueness constraint require the property to exist on every node?
+5. Why does a uniqueness constraint typically already have a backing range index?
+6. Why should you not edit a migration file after it has been applied to a shared database?
+7. How does `ON CREATE SET` keep seed data from overwriting existing data?
+8. Why do nodes need to be created before relationships?
+9. How does Neo4j Migrations manage transactions per script by default?
+10. Why is `CALL { ... } IN TRANSACTIONS` unsuitable inside a default migration script?
+11. Why does `@DataNeo4jTest` need to import migration auto-configuration when using Neo4j Migrations Starter?
+12. At what stage should production run migrations when the application has multiple replicas?
 
-Một database SDN có thể tái tạo được khi môi trường Neo4j, schema, constraint và dữ liệu khởi tạo đều được quản lý rõ ràng. Hãy dựng Neo4j bằng container, dùng versioned Cypher migrations để tạo constraint/index và seed graph, thêm migration mới cho mọi thay đổi về sau, rồi xác minh bằng SDN repository và Testcontainers. Khi triển khai production, giữ migration bất biến, validate checksum, chạy migration có kiểm soát và tách quyền schema khỏi quyền runtime của ứng dụng.
+An SDN database is reproducible when the Neo4j environment, schema, constraints, and initial data are all explicitly managed. Run Neo4j in containers, use versioned Cypher migrations for constraints/indexes and graph seeding, add new migrations for subsequent changes, and verify via SDN repositories and Testcontainers. In production, keep migrations immutable, validate checksums, run migrations in a controlled step, and separate schema privileges from application runtime privileges.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2 — Getting Started](https://docs.spring.io/spring-data/neo4j/reference/getting-started.html)
 - [Spring Boot — Working with Neo4j](https://docs.spring.io/spring-boot/reference/data/nosql.html)

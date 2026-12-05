@@ -1,8 +1,8 @@
-# Cô lập tenant và quyền sở hữu đối tượng trong truy vấn dữ liệu
+# Tenant Isolation and Object Ownership in Data Queries
 
-## 1. Bài toán: một MCP tool đọc đúng dữ liệu nhưng sai người dùng
+## 1. The problem: an MCP tool reads the right data, for the wrong user
 
-Trong ứng dụng **Spring AI MCP**, một `ChatClient` có thể cấp cho mô hình tool `get_order_status` để tra cứu đơn hàng qua **Model Context Protocol (MCP)**. Người dùng đăng nhập ở tenant `alpha` hỏi: “Đơn A123 đang ở đâu?”. Mô hình đề xuất:
+In a **Spring AI MCP** application, a `ChatClient` may give the model a `get_order_status` tool to look up orders via the **Model Context Protocol (MCP)**. A user signed into tenant `alpha` asks: “Where is order A123?”. The model proposes:
 
 ```json
 {
@@ -13,52 +13,52 @@ Trong ứng dụng **Spring AI MCP**, một `ChatClient` có thể cấp cho mô
 }
 ```
 
-MCP Server nhận `tools/call`, service gọi `repository.findById("A123")` và trả thông tin chính xác của đơn A123. Nhưng nếu A123 thuộc tenant `beta` hoặc thuộc người dùng khác trong `alpha`, câu trả lời **đúng về mặt dữ liệu** vẫn là một sự cố bảo mật: truy cập không được phép tới đối tượng.
+The MCP Server receives `tools/call`, the service calls `repository.findById("A123")`, and returns accurate details for order A123. Yet if A123 belongs to tenant `beta` or to another user inside `alpha`, a **factually accurate** answer is still a security incident: unauthorized access to an object.
 
-Đây là vấn đề **Broken Object Level Authorization (BOLA)**, thường được gọi là **IDOR** (Insecure Direct Object Reference) trong các tình huống dùng ID trực tiếp. Kẻ tấn công không cần phá JSON-RPC: họ chỉ cần khiến mô hình hoặc một MCP Client khác truyền ID thuộc đối tượng mà họ không sở hữu.
+This is **Broken Object Level Authorization (BOLA)**, often called **IDOR** (Insecure Direct Object Reference) when direct IDs are used. An attacker does not need to break JSON-RPC: they only need to get the model or another MCP Client to pass the ID of an object they do not own.
 
-Bài học thuộc chương **Phân quyền công cụ và kiểm soát hành động** của module **SPRING_AI_MCP**. Nội dung tập trung vào một nguyên tắc:
+This lesson belongs to the **Tool Authorization and Action Control** chapter of the **SPRING_AI_MCP** module. It focuses on a single principle:
 
-> Mỗi truy vấn dữ liệu phải được giới hạn bằng **tenant và quyền trên đối tượng**, dựa trên danh tính đã xác thực ở backend; tuyệt đối không tin tenant hoặc owner do mô hình tự khai.
+> Every data query must be constrained by **tenant and object ownership**, derived from the identity authenticated on the backend; never trust a tenant or owner self-declared by the model.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt authentication, authorization, tenant isolation và object ownership.
-2. Nhận diện các đường rò rỉ khi chỉ kiểm tra tên tool, JWT hoặc ID đối tượng.
-3. Thiết kế luồng truyền danh tính từ MCP Host đến MCP Server có kiểm chứng.
-4. Viết truy vấn Spring Data JPA/SQL **lọc tenant và quyền sở hữu ngay tại database**.
-5. Đánh giá giới hạn của `SecurityContextHolder` khi MCP chạy async/HTTP/STDIO.
-6. Áp thêm biện pháp phòng vệ như PostgreSQL Row-Level Security (RLS), hạn chế cache và vector search.
-7. Kiểm thử các ca đọc chéo tenant, cùng tenant khác chủ, thao tác ghi và lỗi không rõ trạng thái.
+1. Distinguish authentication, authorization, tenant isolation, and object ownership.
+2. Spot leak vectors when only tool names, JWTs, or object IDs are checked.
+3. Design a verified identity propagation flow from the MCP Host to the MCP Server.
+4. Write Spring Data JPA/SQL queries that **filter tenant and ownership right at the database**.
+5. Evaluate the limits of `SecurityContextHolder` when MCP runs async, over HTTP, or over STDIO.
+6. Apply additional defenses such as PostgreSQL Row-Level Security (RLS), cache scoping, and vector search filtering.
+7. Test cross-tenant reads, same-tenant cross-owner reads, write operations, and uncertain-outcome errors.
 
-### 1.1. Tình huống xuyên suốt
+### 1.1. Running scenario
 
-Giả sử có hai tổ chức:
+Suppose there are two organizations:
 
-| Tenant | Người dùng | Mã đơn | Chủ sở hữu | Trạng thái |
+| Tenant | User | Order ID | Owner | Status |
 |---|---|---|---|---|
 | `alpha` | `user-a1` | `A123` | `user-a1` | `IN_TRANSIT` |
 | `alpha` | `user-a2` | `A124` | `user-a2` | `PENDING` |
 | `beta` | `user-b1` | `B900` | `user-b1` | `DELIVERED` |
 
-Một người dùng `user-a1` được phép xem `A123`. Họ **không tự động** được xem `A124` dù thuộc cùng tenant, và không được xem `B900` dù biết ID. Một nhân viên hỗ trợ có vai trò quản trị tenant có thể được xem nhiều đơn trong `alpha` theo **chính sách tường minh**, nhưng vai trò đó không cho phép đọc tenant `beta`.
+`user-a1` is permitted to view `A123`. They are **not automatically** permitted to view `A124` even though it is in the same tenant, and cannot view `B900` even if they know its ID. A support agent with a tenant support role may view multiple orders within `alpha` under an **explicit policy**, yet that role does not grant read access to tenant `beta`.
 
-## 2. Phân biệt tenant, actor, owner, role và phạm vi tool
+## 2. Distinguishing tenant, actor, owner, role, and tool scope
 
-### 2.1. Các khái niệm không thể dùng thay nhau
+### 2.1. Concepts that cannot be used interchangeably
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **Actor/subject** | `user-a1` | Danh tính đang thực hiện yêu cầu, được xác thực |
-| **Tenant** | `alpha` | Phân vùng khách hàng/tổ chức của dữ liệu |
-| **Object owner** | `user-a2` | Chủ thể sở hữu đối tượng hoặc có quan hệ được cấp quyền |
-| **Role/permission** | `ORDER_READ` | Quyền loại hành động, chưa đủ để xác định đối tượng cụ thể |
-| **Tool name** | `get_order_status` | Capability do MCP Server công bố trong `tools/list` |
-| **Tool arguments** | `orderId=A124` | Dữ liệu đầu vào do client/mô hình đề xuất |
-| **MCP connection** | `orders-prod` | Kết nối đến một server, không phải actor hoặc tenant |
-| **MCP session** | Session ID nếu có | Trạng thái giao thức/transport, không phải chứng nhận quyền |
+| **Actor/subject** | `user-a1` | Authenticated identity performing the request |
+| **Tenant** | `alpha` | Customer/organization data partition |
+| **Object owner** | `user-a2` | Subject owning the object or holding a granted relationship |
+| **Role/permission** | `ORDER_READ` | Action-type permission; insufficient alone to identify a specific object |
+| **Tool name** | `get_order_status` | Capability advertised by the MCP Server in `tools/list` |
+| **Tool arguments** | `orderId=A124` | Input proposed by the client/model |
+| **MCP connection** | `orders-prod` | Connection to a server, not an actor or tenant |
+| **MCP session** | Session ID if any | Protocol/transport state, not proof of permission |
 
-Một thiết kế an toàn thường cần **cả quyền chức năng và quyền dữ liệu**:
+A secure design generally requires **both functional permissions and data permissions**:
 
 ```text
 CAN_READ_ORDER(actor, order) =
@@ -72,23 +72,23 @@ CAN_READ_ORDER(actor, order) =
     )
 ```
 
-Công thức là **mô hình chính sách**, không phải tính năng MCP mặc định. Nếu có vai trò hỗ trợ hoặc quyền chia sẻ đối tượng, phải định nghĩa rõ điều kiện, phạm vi tenant, thời hạn cấp quyền và audit. Không thêm `OR isAdmin` mà thiếu tenant boundary.
+This formula is a **policy model**, not a built-in MCP feature. If support roles or object-sharing grants exist, explicitly define their conditions, tenant scope, grant expiration, and auditing. Never add `OR isAdmin` without a tenant boundary.
 
-### 2.2. Authentication không đồng nghĩa authorization
+### 2.2. Authentication does not equal authorization
 
-Một JWT hợp lệ chứng minh token đã vượt qua các bước xác thực phù hợp của resource server (chữ ký, issuer, thời gian, v.v.). Nhưng JWT hợp lệ **không tự nói rằng subject được đọc đơn A124**. Kể cả có scope `orders.read`, server vẫn phải kiểm tra quyền **trên từng đối tượng**.
+A valid JWT proves the token passed the resource server's verification checks (signature, issuer, timestamps, etc.). Yet a valid JWT **does not itself say the subject may read order A124**. Even with scope `orders.read`, the server must check permissions **on each object**.
 
-Ví dụ:
+For example:
 
-- `401 Unauthorized`: thiếu hoặc không hợp lệ thông tin xác thực.
-- `403 Forbidden`: đã xác thực nhưng không được phép thực hiện hành động/phạm vi.
-- `NOT_AVAILABLE` hoặc phản hồi không tiết lộ sự tồn tại đối tượng: khi người dùng yêu cầu một ID không thuộc quyền. Tùy API/chính sách, có thể dùng HTTP 404 hoặc kết quả nghiệp vụ chung để giảm khả năng dò đoán đối tượng.
+- `401 Unauthorized`: missing or invalid credentials.
+- `403 Forbidden`: authenticated, but not permitted to perform the action or scope.
+- `NOT_AVAILABLE` or a non-disclosing response: when the user requests an ID outside their rights. Depending on the API/policy, return HTTP 404 or a generic business outcome to curb object enumeration.
 
-Không dùng sự khác biệt về thông báo, số lượng kết quả hay thời gian xử lý để vô tình tiết lộ liệu ID của tenant khác có tồn tại.
+Never use differences in messages, result counts, or processing time to inadvertently reveal whether another tenant's ID exists.
 
-### 2.3. Vì sao LLM không được chọn tenant thay backend?
+### 2.3. Why can the LLM not pick the tenant on behalf of the backend?
 
-Trong tool calling, LLM đọc prompt và JSON Schema rồi đề xuất arguments. Đó là **đầu vào chưa đáng tin**, ngay cả khi trông có vẻ hợp lệ:
+During tool calling, the LLM reads prompts and JSON Schemas and proposes arguments. That is **untrusted input**, even when it looks valid:
 
 ```json
 {
@@ -99,112 +99,112 @@ Trong tool calling, LLM đọc prompt và JSON Schema rồi đề xuất argumen
 }
 ```
 
-Không nên đưa `tenantId`, `userId` hay `isAdmin` vào tool schema chỉ để LLM “truyền giúp” danh tính bảo mật. Người dùng có thể ra lệnh cho mô hình chọn các giá trị đó. Nếu tool nghiệp vụ cần chọn tenant trong một màn hình quản trị đa tenant, lựa chọn ấy vẫn phải được **đối chiếu với tập tenant đã cấp quyền của actor**, không được trở thành căn cứ xác thực.
+Never put `tenantId`, `userId`, or `isAdmin` into a tool schema merely so the LLM can “pass along” security identity. A user can instruct the model to choose those values. Even if a business tool allows selecting a target tenant in a multi-tenant admin screen, that selection must still be **validated against the actor's authorized tenant set**, never used as proof of authentication.
 
-**Thiết kế tốt hơn:** model chỉ được thấy tham số nghiệp vụ `orderId`; server lấy `actor.subject`, `tenantId` và quyền từ một **trusted request context**.
+**Better design:** the model sees only the business parameter `orderId`; the server obtains `actor.subject`, `tenantId`, and permissions from a **trusted request context**.
 
-## 3. Đường đi danh tính từ ChatClient tới MCP Server
+## 3. Identity path from ChatClient to MCP Server
 
-### 3.1. Sơ đồ ranh giới tin cậy
+### 3.1. Trust boundary diagram
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as MCP Host / ChatClient
     participant L as LLM
     participant C as MCP Client
     participant S as MCP Server
     participant P as Authorization Policy
     participant D as Order Database
-    U->>H: Đăng nhập; hỏi trạng thái A123
-    H->>H: Xác thực phiên và xác định actor
-    H->>L: Câu hỏi + tool definition orderId
+    U->>H: Sign in; ask status of A123
+    H->>H: Verify session and resolve actor
+    H->>L: Question + orderId tool definition
     L-->>H: Tool call get_order_status(A123)
-    H->>H: Kiểm tra tool/workflow được phép
-    H->>C: Tool call + kênh auth ủy quyền phù hợp
-    C->>S: tools/call qua kênh đã bảo vệ
-    S->>S: Xác thực credential dành cho MCP Server
-    S->>P: Lấy actor/tenant tin cậy, kiểm tra scope
-    P-->>S: Cho phép tra cứu có điều kiện
+    H->>H: Check permitted tool/workflow
+    H->>C: Tool call + appropriate delegated auth channel
+    C->>S: tools/call over protected channel
+    S->>S: Validate credential intended for MCP Server
+    S->>P: Extract trusted actor/tenant, check scope
+    P-->>S: Allow conditional lookup
     S->>D: SELECT ... WHERE id AND tenant AND owner
-    D-->>S: Đúng hàng được phép hoặc không có hàng
+    D-->>S: Exact permitted row or no row
     S-->>C: FOUND / NOT_AVAILABLE
     C-->>H: Tool result
-    H->>L: Kết quả có giới hạn, không chứa dữ liệu ngoài quyền
-    L-->>U: Trả lời dựa trên dữ liệu thực
+    H->>L: Bounded result, free of out-of-scope data
+    L-->>U: Answer grounded in real data
 ```
 
-**Ranh giới quan trọng nhất** nằm ở đoạn `MCP Client → MCP Server`: actor đã được xác thực trong host **không tự di chuyển an toàn** sang một process hoặc máy chủ khác. MCP Server phải có một cơ chế được tin cậy để xác định actor, tenant và quyền thực tế.
+**The most critical boundary** sits between `MCP Client → MCP Server`: an actor authenticated in the host **does not automatically transfer securely** to another process or server. The MCP Server must have a trusted mechanism to resolve the actual actor, tenant, and permissions.
 
-### 3.2. HTTP: dùng credential dành đúng resource server
+### 3.2. HTTP: use credentials targeted to the right resource server
 
-Với MCP qua **Streamable HTTP**, một thiết kế phổ biến là bảo vệ endpoint bằng OAuth2/JWT hoặc cơ chế tương ứng. MCP Server xác thực credential theo:
+For MCP over **Streamable HTTP**, a common pattern protects the endpoint with OAuth2/JWT or an equivalent mechanism. The MCP Server validates credentials by:
 
-- Issuer, chữ ký, thời hạn và trạng thái token theo provider.
-- **Audience/resource**: token phải được cấp cho MCP Server này, không phải token dành cho API không liên quan.
-- Scope/authority: ví dụ `orders.read` cho công cụ đọc.
-- Tenant/actor: danh tính và quyền ràng buộc với người dùng đã đăng nhập hoặc một cơ chế ủy quyền có kiểm chứng.
-- Chính sách đối tượng: tenant và owner được kiểm tra tại service/query.
+- Issuer, signature, lifetime, and token status per provider.
+- **Audience/resource**: the token must be issued for this MCP Server, not an unrelated API.
+- Scope/authority: e.g., `orders.read` for the read tool.
+- Tenant/actor: identity and permissions bound to the signed-in user or a verified delegation mechanism.
+- Object policy: tenant and owner enforced in the service and query.
 
-Nếu host dùng **service account** chung, token đó có thể chỉ xác nhận danh tính **host**, không cho biết người dùng cuối nào đang hỏi. Server **không được** suy diễn subject end-user từ lời nói của LLM hoặc header `X-User-Id` không được ký/kiểm soát.
+If the host uses a shared **service account**, that token may prove only the **host's** identity, not which end user is asking. The server **must never** infer the end-user subject from LLM prose or unsigned/uncontrolled `X-User-Id` headers.
 
-Khi backend cần danh tính người dùng cuối, phải thiết kế **delegation/on-behalf-of** hoặc **token exchange** được authorization server và hai hệ thống hỗ trợ, cấp credential có audience/scope phù hợp. Không chuyển nguyên một access token không đúng audience cho server thứ hai chỉ vì cả hai kết nối đều dùng MCP.
+When the backend needs the end user's identity, implement **delegation/on-behalf-of** or **token exchange** supported by the authorization server and both systems, issuing credentials with the right audience and scopes. Never pass a wrong-audience access token verbatim to a second server simply because both connections speak MCP.
 
-### 3.3. STDIO: process identity khác user identity
+### 3.3. STDIO: process identity differs from user identity
 
-Một MCP Server chạy qua **STDIO** thường là process con do host khởi chạy. Nó không mặc định có HTTP bearer token, `SecurityContextHolder` của web request trong JVM host, hoặc thông tin user/tenant cho từng tool call.
+An MCP Server running over **STDIO** is usually a child process launched by the host. By default, it has no HTTP bearer token, no JVM host web `SecurityContextHolder`, and no per-tool-call user/tenant info.
 
-Nếu process phục vụ **một người dùng được cô lập**, có thể dùng một kết nối/credential được cấp giới hạn cho đúng người dùng đó. Nhưng nếu process được chia sẻ giữa nhiều người dùng, **không được** đặt tenant mặc định cho process hoặc tin rằng tất cả lời gọi đều đến từ cùng một actor.
+If the process serves **one isolated user**, it can run with a connection/credential scoped strictly to that user. However, if the process is shared across multiple users, **never** configure a default tenant on the process or assume all calls originate from the same actor.
 
-Các lựa chọn triển khai có thể gồm:
+Implementation options include:
 
-1. Host cung cấp context bảo mật đã được kiểm chứng theo cơ chế mà SDK/transport hỗ trợ và MCP Server thật sự xác thực được.
-2. MCP Server dùng credential riêng để gọi dịch vụ phân quyền/tra cứu có user delegation được thiết kế rõ.
-3. Với workflow không có cách xác minh actor, từ chối truy vấn đối tượng nhạy cảm thay vì đoán user hoặc dùng tài khoản toàn quyền.
+1. Host supplies verified security context via a mechanism supported by the SDK/transport and genuinely validated by the MCP Server.
+2. MCP Server uses its own credential to call an authorization/lookup service with explicitly designed user delegation.
+3. For workflows with no way to verify the actor, deny sensitive object queries rather than guessing users or running with a superuser account.
 
-Đừng đưa token vào `@Tool` arguments do LLM điền. Đừng giả định stdin/stdout là kênh xác thực end-user. Chạy process đúng quyền OS giúp giới hạn thiệt hại, nhưng không thay object-level authorization.
+Never place tokens in LLM-populated `@Tool` arguments. Never assume stdin/stdout is an end-user authentication channel. Running the process with minimal OS privileges limits blast radius, yet never replaces object-level authorization.
 
-### 3.4. Request context và execution model
+### 3.4. Request context and execution model
 
-Trong Spring MVC HTTP, security context thường được gắn với luồng xử lý request sau khi filter xác thực. Tuy nhiên, MCP SDK/tool callbacks có thể chạy qua **executor, reactive pipeline hoặc thread khác**. `SecurityContextHolder` là ThreadLocal theo cách cấu hình phổ biến và **không bảo đảm có mặt khi callback thực thi**.
+In Spring MVC HTTP, the security context is normally bound to the request-processing thread after authentication filters run. However, MCP SDK/tool callbacks can run on an **executor, reactive pipeline, or different thread**. `SecurityContextHolder` uses `ThreadLocal` in standard configurations and **is not guaranteed to exist when the callback executes**.
 
-Vì vậy:
+Therefore:
 
-- Với luồng servlet đồng bộ đã kiểm chứng giữ context, có thể đọc `Authentication` từ `SecurityContextHolder`.
-- Với async/reactive, phải dùng cơ chế **truyền security context được framework hỗ trợ** như Reactor Context/request-scoped context hoặc execution context của SDK, không sao chép ThreadLocal tùy tiện.
-- Nếu context vắng mặt/không đáng tin, **fail closed**: từ chối truy vấn, không dùng một principal mặc định có quyền cao.
-- Trong integration test phải chứng minh actor của request A không lọt vào callback của request B.
+- In synchronous servlet flows verified to preserve context, `Authentication` may be read from `SecurityContextHolder`.
+- In async/reactive flows, use **framework-supported security context propagation** such as Reactor Context, request-scoped context, or SDK execution context—never copy `ThreadLocal` haphazardly.
+- If context is absent or untrusted, **fail closed**: reject the query rather than falling back to a privileged default principal.
+- Integration tests must prove request A's actor cannot leak into request B's callback.
 
-Các ví dụ Java bên dưới minh họa lớp nghiệp vụ và adapter **cho trường hợp servlet HTTP synchronous có context hợp lệ**; khi dùng transport/execution model khác cần thay adapter danh tính.
+The Java examples below illustrate the business layer and adapter **for synchronous servlet HTTP with a valid context**; when using another transport or execution model, swap in the matching identity adapter.
 
-## 4. Lọc tenant và owner ngay trong truy vấn dữ liệu
+## 4. Filtering tenant and owner right in the data query
 
-### 4.1. Truy vấn sai: tìm theo ID rồi mới tin rằng đúng người
+### 4.1. Wrong query: fetch by ID first and hope it's the right user
 
-Phản ví dụ:
+Counterexample:
 
 ```java
-// SAI: có thể trả bản ghi của tenant hoặc chủ sở hữu khác.
+// WRONG: may return a record belonging to another tenant or owner.
 OrderEntity order = repository.findById(orderId)
     .orElseThrow();
 return order.getStatus();
 ```
 
-Một biến thể cũng dễ sai:
+An equally common mistake:
 
 ```java
-// KHÔNG ĐỦ: chỉ kiểm tra tool có quyền đọc toàn cục.
+// INSUFFICIENT: checks only a global read scope on the tool.
 if (actor.hasScope("orders.read")) {
     return repository.findById(orderId);
 }
 ```
 
-Hai cách này chưa giới hạn tenant hoặc quan hệ owner. Tool có input schema đẹp và client gọi bằng HTTPS cũng **không sửa được lỗi truy vấn**.
+Neither constrains tenant nor ownership. A clean tool input schema and HTTPS client calls **cannot fix a flawed query**.
 
-### 4.2. Truy vấn đúng cho đơn thuộc chính người gọi
+### 4.2. Right query for an order owned by the caller
 
-Một truy vấn SQL tham số hóa:
+A parameterized SQL query:
 
 ```sql
 SELECT o.id, o.status, o.updated_at
@@ -214,39 +214,39 @@ WHERE o.id = :orderId
   AND o.owner_subject = :subject;
 ```
 
-Trong đó:
+Where:
 
-- `orderId` là input nghiệp vụ đã validate.
-- `tenantId` và `subject` đến từ actor được **backend xác thực**.
-- Nếu không có hàng phù hợp, trả kết quả **không thể cung cấp** thay vì thử tìm lại chỉ với ID.
-- Giá trị được bind bằng prepared statement/ORM, không ghép nối chuỗi SQL.
+- `orderId` is a validated business input.
+- `tenantId` and `subject` come from the **backend-authenticated** actor.
+- If no matching row exists, return **not available** instead of retrying by ID alone.
+- Values are bound via prepared statements / ORM, never SQL string concatenation.
 
-Ràng buộc tenant ở query giúp ngăn việc vô tình trả bản ghi của tenant khác ngay từ bước truy xuất. Kiểm tra owner giúp chặn đọc chéo giữa hai người dùng trong cùng tenant.
+Constraining tenant in the query prevents accidentally returning another tenant's row from the very moment of retrieval. Checking owner prevents cross-user reads within the same tenant.
 
-### 4.3. Quyền hỗ trợ tenant là một nhánh rõ ràng
+### 4.3. Tenant support access is an explicit separate branch
 
-Có thể cần vai trò `TENANT_SUPPORT` được đọc đơn của nhiều người dùng **trong cùng tenant**. Hãy tạo một nhánh truy vấn **riêng và có audit**:
+A `TENANT_SUPPORT` role may need to read multiple users' orders **within the same tenant**. Build a **dedicated, audited query branch**:
 
 ```sql
--- Trường hợp chủ đơn:
+-- Order owner branch:
 SELECT id, status
 FROM orders
 WHERE id = :orderId
   AND tenant_id = :tenantId
   AND owner_subject = :subject;
 
--- Trường hợp nhân viên hỗ trợ đã được xác minh quyền:
+-- Verified support-agent branch:
 SELECT id, status
 FROM orders
 WHERE id = :orderId
   AND tenant_id = :tenantId;
 ```
 
-Việc chọn nhánh phải do policy backend quyết định. Không để mô hình truyền `supportMode=true` rồi tự chuyển sang nhánh hỗ trợ; backend phải kiểm tra role, mục đích hỗ trợ, điều kiện cấp quyền và ghi audit khi cần.
+Selecting the branch must be decided by backend policy. Never let the model pass `supportMode=true` to switch into the support branch; the backend must check role, support purpose, grant conditions, and emit audit logs as needed.
 
-### 4.4. Lọc trước khi phân trang, đếm và tổng hợp
+### 4.4. Filter before pagination, counts, and aggregations
 
-Nếu user hỏi: “Có bao nhiêu đơn của tôi đang chờ?”, truy vấn phải lọc tenant/owner **trước** khi đếm:
+If a user asks “How many pending orders do I have?”, the query must filter tenant/owner **before** counting:
 
 ```sql
 SELECT COUNT(*)
@@ -256,7 +256,7 @@ WHERE tenant_id = :tenantId
   AND status = 'PENDING';
 ```
 
-Với danh sách có phân trang:
+For paginated lists:
 
 ```sql
 SELECT id, status, updated_at
@@ -267,17 +267,17 @@ ORDER BY updated_at DESC, id DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-Sai lầm thường gặp là lấy `LIMIT 20` từ toàn database rồi mới lọc bằng Java. Kết quả sẽ sai, có thể lộ count/tổng số hoặc tạo sự khác biệt về page size; còn dữ liệu ngoài quyền đã được tải lên bộ nhớ ứng dụng. **Filter trước pagination, sorting, aggregation và ranking** ở tầng có thể thực thi policy.
+A common bug is fetching `LIMIT 20` across the whole database and filtering afterward in Java. Results will be wrong, total counts or page sizes can leak existence, and out-of-scope records were already loaded into application memory. **Filter before pagination, sorting, aggregation, and ranking** in the layer that enforces policy.
 
-## 5. Ví dụ Spring Boot với Java 17, JPA và MCP @Tool
+## 5. Spring Boot example with Java 17, JPA, and MCP @Tool
 
-### 5.1. Mục tiêu thiết kế ví dụ
+### 5.1. Example design goal
 
-Ta tạo MCP Server có tool chỉ đọc `get_order_status(orderId)`. Tool không nhận `tenantId` hoặc `userId` từ model; thay vào đó, adapter `VerifiedActorProvider` lấy actor từ request đã xác thực. Service truy vấn theo **ID + tenant + owner**. Mẫu được trình bày cho một **Spring MVC MCP HTTP Server synchronous** và phải được đối chiếu với phiên bản Spring AI/MCP Java SDK trước khi chạy thật.
+We build an MCP Server with a read-only `get_order_status(orderId)` tool. The tool takes neither `tenantId` nor `userId` from the model; instead, a `VerifiedActorProvider` adapter reads the actor from the authenticated request. The service queries by **ID + tenant + owner**. This pattern targets a **synchronous Spring MVC MCP HTTP Server** and must be verified against your exact Spring AI/MCP Java SDK version before running.
 
-Các phần code có thể dùng với Spring Boot 3.x, Spring Security và Spring Data JPA theo bộ dependency tương thích. Những tên API/starter MCP thay đổi theo nhánh Spring AI; chọn BOM đúng thay vì trộn các phiên bản.
+The code aligns with Spring Boot 3.x, Spring Security, and Spring Data JPA with compatible dependencies. MCP starter/API names vary by Spring AI branch; pick a matching BOM rather than mixing versions.
 
-### 5.2. Mô hình dữ liệu
+### 5.2. Data models
 
 ```java
 package dev.example.orders;
@@ -290,7 +290,7 @@ public record VerifiedActor(
         if (subject == null || subject.isBlank()
                 || tenantId == null || tenantId.isBlank()) {
             throw new IllegalArgumentException(
-                    "Actor phải có subject và tenant đáng tin");
+                    "Actor must have a trusted subject and tenant");
         }
     }
 }
@@ -306,9 +306,9 @@ public record OrderLookupResult(
 ) {}
 ```
 
-`outcome` có thể là `FOUND` hoặc `NOT_AVAILABLE` trong ví dụ. Không dùng `status = "NOT_FOUND"` lẫn với trạng thái nghiệp vụ `PENDING`, `DELIVERED`. Trường `status` chỉ có dữ liệu khi `FOUND`.
+`outcome` can be `FOUND` or `NOT_AVAILABLE` in this example. Avoid overloading `status = "NOT_FOUND"` alongside business statuses `PENDING` and `DELIVERED`. The `status` field is populated only when `FOUND`.
 
-### 5.3. Entity Spring Data JPA
+### 5.3. Spring Data JPA entity
 
 ```java
 package dev.example.orders;
@@ -354,9 +354,9 @@ public class OrderEntity {
 }
 ```
 
-Đây là entity rút gọn để minh họa **đường đọc**. Schema production còn có primary key, foreign key, chỉ mục, trường version/updatedAt và migration phù hợp. Nếu ID chỉ duy nhất **trong tenant** chứ không duy nhất toàn hệ thống, cần định nghĩa **khóa tổng hợp (tenant_id, id)** trong database và mapping JPA tương ứng; entity có `@Id String id` ở đây giả định ID toàn cục là duy nhất.
+This is a stripped-down entity illustrating the **read path**. Production schemas add primary keys, foreign keys, indexes, version/updatedAt fields, and migrations. If IDs are unique only **within a tenant** rather than globally unique, define a **composite key `(tenant_id, id)`** in the database and matching JPA mapping; `@Id String id` here assumes globally unique IDs.
 
-### 5.4. Repository truy vấn bằng ba điều kiện
+### 5.4. Repository querying with three conditions
 
 ```java
 package dev.example.orders;
@@ -383,9 +383,9 @@ public interface OrderRepository
 }
 ```
 
-Một repository có `findById` vẫn tồn tại vì kế thừa `JpaRepository`, nhưng lớp nghiệp vụ **không được dùng nó làm fallback** khi không tìm thấy đối tượng trong truy vấn đã lọc quyền. Để giảm rủi ro lập trình viên sử dụng API quá rộng, có thể tạo repository interface hẹp hoặc một data access gateway mà ứng dụng chỉ gọi qua các phương thức an toàn.
+`findById` still exists on the repository because it extends `JpaRepository`, yet the business layer **must never use it as a fallback** when the permission-filtered query finds nothing. To reduce the risk of developers calling overly broad APIs, create a narrower repository interface or a data-access gateway exposing only scoped methods.
 
-### 5.5. Service chỉ dùng actor đã xác minh
+### 5.5. Service using only the verified actor
 
 ```java
 package dev.example.orders;
@@ -409,7 +409,7 @@ public class OrderQueryService {
 
         if (rawOrderId == null
                 || !rawOrderId.matches("[A-Z][0-9]{3,8}")) {
-            throw new IllegalArgumentException("Mã đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order ID");
         }
 
         return repository.findVisibleToOwner(
@@ -422,13 +422,13 @@ public class OrderQueryService {
 }
 ```
 
-Điểm cốt lõi là `VerifiedActor` chỉ được tạo sau bước kiểm chứng danh tính, không lấy trực tiếp từ JSON arguments của mô hình. Service chỉ gọi một truy vấn đã lọc cả tenant và owner. Nếu không tìm thấy, `NOT_AVAILABLE` không khẳng định “đơn không tồn tại”, tránh tiết lộ sự hiện diện của bản ghi ngoài quyền.
+The key point is that `VerifiedActor` is constructed only after identity verification, never read from model JSON arguments. The service calls a single query filtered by both tenant and owner. When absent, `NOT_AVAILABLE` avoids asserting “order does not exist,” preventing disclosure of out-of-scope records.
 
-**Lưu ý:** ví dụ này chỉ hỗ trợ **chủ sở hữu trực tiếp**. Nếu nghiệp vụ cho phép nhân viên hỗ trợ hoặc người được chia sẻ xem đơn, mở rộng bằng policy rõ ràng và query tương ứng; không xóa điều kiện tenant khỏi mọi truy vấn.
+**Note:** this example supports **direct owners only**. If business rules allow support agents or shared access to view orders, extend it with explicit policies and matching queries; never strip tenant conditions from queries.
 
-### 5.6. Adapter lấy danh tính từ Spring Security
+### 5.6. Adapter retrieving identity from Spring Security
 
-Trong trường hợp Spring MVC HTTP request **được xác thực bằng JWT** và tool handler thực thi với security context hợp lệ, có thể minh họa:
+For a Spring MVC HTTP request **authenticated via JWT** where the tool handler executes with a valid security context, this can be illustrated as:
 
 ```java
 package dev.example.orders;
@@ -461,7 +461,7 @@ public class ServletJwtActorProvider
         if (!(authentication instanceof JwtAuthenticationToken token)
                 || !authentication.isAuthenticated()) {
             throw new AccessDeniedException(
-                    "Không có danh tính request đáng tin");
+                    "No trusted request identity");
         }
 
         boolean hasReadScope = token.getAuthorities().stream()
@@ -469,7 +469,7 @@ public class ServletJwtActorProvider
                         .equals("SCOPE_orders.read"));
         if (!hasReadScope) {
             throw new AccessDeniedException(
-                    "Không có quyền đọc đơn hàng");
+                    "Missing permission to read orders");
         }
 
         String subject = token.getToken().getSubject();
@@ -479,7 +479,7 @@ public class ServletJwtActorProvider
         if (subject == null || subject.isBlank()
                 || tenantId == null || tenantId.isBlank()) {
             throw new AccessDeniedException(
-                    "JWT thiếu subject hoặc tenant hợp lệ");
+                    "JWT missing valid subject or tenant");
         }
 
         return new VerifiedActor(subject, tenantId);
@@ -487,15 +487,15 @@ public class ServletJwtActorProvider
 }
 ```
 
-**Điều kiện bảo mật của adapter này:**
+**Security requirements for this adapter:**
 
-- JWT decoder của MCP Server **phải** xác minh issuer, chữ ký, thời hạn, audience và các điều kiện cần thiết. `tenant_id` phải đến từ issuer/claim mapping được tin cậy, không phải header hoặc request body do client tự đặt.
-- `SCOPE_orders.read` chỉ kiểm tra quyền **loại thao tác**; truy vấn JPA tiếp tục kiểm tra quyền trên **đối tượng**.
-- `SecurityContextHolder` chỉ được dùng khi đã chứng minh callback chạy trong execution context mà Spring Security truyền đến. Với Spring WebFlux, executor khác thread hoặc STDIO, phải thay bằng adapter request context phù hợp. Nếu không có context thì **từ chối**.
-- Không dùng `MODE_INHERITABLETHREADLOCAL` hoặc global mutable actor như cách “sửa nhanh” cho nhiều request đồng thời, vì có thể gây rò rỉ danh tính.
-- Đăng nhập tại MCP Host chưa tự tạo `JwtAuthenticationToken` ở MCP Server; phải có cơ chế ủy quyền token riêng giữa hai hệ thống.
+- The MCP Server's JWT decoder **must** verify issuer, signature, expiry, audience, and required conditions. `tenant_id` must originate from a trusted issuer/claim mapping, never a client-supplied header or request body.
+- `SCOPE_orders.read` only checks **operation-type** permission; the JPA query checks **object-level** permission.
+- `SecurityContextHolder` may be used only when proven that callbacks run in the execution context propagated by Spring Security. For Spring WebFlux, off-thread executors, or STDIO, replace it with the appropriate request-context adapter. If context is missing, **deny**.
+- Never use `MODE_INHERITABLETHREADLOCAL` or a global mutable actor as a “quick fix” for concurrent requests, as this leaks identities.
+- Signing into the MCP Host does not automatically create a `JwtAuthenticationToken` on the MCP Server; an explicit token delegation mechanism must connect the two systems.
 
-### 5.7. MCP tool chỉ nhận mã đơn nghiệp vụ
+### 5.7. MCP tool accepting only the business order ID
 
 ```java
 package dev.example.orders;
@@ -519,9 +519,9 @@ public class OrderTools {
 
     @Tool(
         name = "get_order_status",
-        description = "Tra cứu trạng thái đơn hàng mà người gọi được phép xem")
+        description = "Look up the status of an order the caller is permitted to view")
     public OrderLookupResult getOrderStatus(
-            @ToolParam(description = "Mã đơn, ví dụ A123")
+            @ToolParam(description = "Order ID, for example A123")
             String orderId) {
 
         VerifiedActor actor = actors.currentActor();
@@ -530,7 +530,7 @@ public class OrderTools {
 }
 ```
 
-Đăng ký tools với MCP Server starter theo cơ chế Spring AI tương ứng:
+Register tools with the MCP Server starter per the corresponding Spring AI mechanism:
 
 ```java
 package dev.example.orders;
@@ -552,13 +552,13 @@ class OrderMcpToolConfiguration {
 }
 ```
 
-**Không nên diễn giải** `@Tool` và `MethodToolCallbackProvider` như một cơ chế auth mặc định. Chúng cung cấp metadata/thực thi công cụ; actor propagation và authorization vẫn phải được bảo đảm bởi host, MCP Server và backend. Trong production, nếu MCP tool adapter không có security context đã xác minh, `currentActor()` phải ném lỗi và từ chối gọi service.
+**Do not interpret** `@Tool` and `MethodToolCallbackProvider` as a built-in auth mechanism. They handle tool metadata and execution; actor propagation and authorization must still be enforced by the host, MCP Server, and backend. In production, if the MCP tool adapter lacks a verified security context, `currentActor()` must throw and refuse to invoke the service.
 
-## 6. Cấu hình MCP Server HTTP với Spring Security
+## 6. Configuring the HTTP MCP Server with Spring Security
 
-### 6.1. Bảo vệ endpoint MCP bằng bearer JWT
+### 6.1. Securing the MCP endpoint with bearer JWT
 
-Ví dụ dành cho ứng dụng Spring Boot có **Streamable HTTP MCP Server**, giả định endpoint thực của server là `/mcp`. Đường dẫn có thể khác tùy starter/SDK/version, cần xác minh trước khi áp filter. Với Spring Security OAuth2 Resource Server:
+Example for a Spring Boot application running a **Streamable HTTP MCP Server**, assuming the server's actual endpoint is `/mcp`. Paths can differ across starters/SDKs/versions, so verify before attaching filters. With Spring Security OAuth2 Resource Server:
 
 ```xml
 <dependency>
@@ -575,7 +575,7 @@ Ví dụ dành cho ứng dụng Spring Boot có **Streamable HTTP MCP Server**, 
 </dependency>
 ```
 
-Một ví dụ SecurityFilterChain:
+Example `SecurityFilterChain`:
 
 ```java
 package dev.example.orders;
@@ -600,8 +600,8 @@ public class McpSecurityConfiguration {
             .sessionManagement(session ->
                 session.sessionCreationPolicy(
                     SessionCreationPolicy.STATELESS))
-            // Chỉ phù hợp khi endpoint được bảo vệ bằng bearer token,
-            // không dùng cookie/session xác thực.
+            // Appropriate only when the endpoint is protected by bearer tokens,
+            // without browser cookie/session authentication.
             .csrf(csrf -> csrf.disable())
             .authorizeHttpRequests(auth ->
                 auth.anyRequest().authenticated())
@@ -613,13 +613,13 @@ public class McpSecurityConfiguration {
 }
 ```
 
-**Quan trọng:** `authenticated()` là bước chặn người gọi chưa đăng nhập, **không tự kiểm tra tenant/owner**. Tool vẫn kiểm tra scope và truy vấn theo đối tượng như mục 5. Nếu có nhiều tool với scope khác nhau, đừng đặt `SCOPE_orders.read` ở toàn endpoint rồi coi đó là chính sách đầy đủ; cần kiểm tra scope **theo tool**.
+**Important:** `authenticated()` only blocks unauthenticated callers; **it does not check tenant or owner**. The tool still checks scopes and queries by object as in Section 5. If multiple tools need different scopes, never put `SCOPE_orders.read` across the entire endpoint and consider that sufficient; enforce scopes **per tool**.
 
-`csrf.disable()` ở đây chỉ được cân nhắc cho **MCP endpoint stateless bearer-only**. Nếu server chấp nhận cookie đăng nhập từ trình duyệt hoặc có giao diện web khác, phải thiết kế CSRF phù hợp. Đồng thời bảo vệ Origin, TLS, address binding và các endpoint MCP thực tế được mở.
+`csrf.disable()` here applies strictly to a **stateless bearer-only MCP endpoint**. If the server accepts browser login cookies or serves another web UI, design proper CSRF protections. Also secure Origin, TLS, address binding, and every exposed MCP endpoint.
 
-### 6.2. Kiểm tra JWT tenant và audience
+### 6.2. Validating JWT tenant and audience
 
-Ví dụ cấu hình issuer ở môi trường thử nghiệm:
+Example test environment issuer configuration:
 
 ```yaml
 spring:
@@ -630,13 +630,13 @@ spring:
           issuer-uri: https://identity.example.test/realms/demo
 ```
 
-Issuer URI **không phải** chính sách object authorization. Tùy Spring Security configuration, việc kiểm tra **audience mong đợi**, các claim tenant hoặc mapping authorities cần được bổ sung bằng `JwtDecoder` validators và chính sách của ứng dụng.
+Issuer URI **is not** an object authorization policy. Depending on your Spring Security configuration, add checks for **expected audience**, tenant claims, or authority mapping via `JwtDecoder` validators and application policies.
 
-Một token có `sub=user-a1` và `tenant_id=alpha` phải được xác minh rằng các claim đó được issuer mà MCP Server tin cậy cấp cho **đúng actor và phạm vi**, không phải do người dùng tự đăng ký một giá trị tenant tùy ý. Nếu tổ chức cho phép một actor thuộc nhiều tenant, lựa chọn active tenant phải được server kiểm tra với membership/entitlement đáng tin ở thời điểm request.
+A token with `sub=user-a1` and `tenant_id=alpha` must be verified to ensure those claims were issued by a trusted issuer for the **right actor and scope**, not self-registered by the user as an arbitrary tenant value. If the organization lets one actor belong to multiple tenants, active tenant selection must be validated by the server against trusted membership/entitlements at request time.
 
-### 6.3. Scope không nằm trong tool arguments
+### 6.3. Scopes do not belong in tool arguments
 
-Đừng thiết kế tool như:
+Never design a tool like:
 
 ```json
 {
@@ -650,23 +650,23 @@ Một token có `sub=user-a1` và `tenant_id=alpha` phải được xác minh r�
 }
 ```
 
-Các trường `scope`, `tenantId`, `userId` trong lời gọi trên **không có thẩm quyền**. Tool được phép nhận tham số tìm kiếm, nhưng backend phải tự lấy principal và xác minh phạm vi dữ liệu. Nếu tool cho phép **chọn tenant mục tiêu** trong giao diện quản trị, server phải kiểm tra quyền trên tenant đó và đưa vào audit, thay vì tin giá trị được khai báo.
+`scope`, `tenantId`, and `userId` in that call **carry zero authority**. A tool may accept search parameters, yet the backend must retrieve the principal itself and verify data scope. If an admin UI tool allows **selecting a target tenant**, the server must check permissions on that tenant and log an audit entry rather than trusting the declared value.
 
-## 7. Phòng vệ nhiều lớp bằng database và PostgreSQL RLS
+## 7. Defense in depth with the database and PostgreSQL RLS
 
-### 7.1. Ba kiểu triển khai multi-tenancy
+### 7.1. Three multi-tenancy patterns
 
-| Kiểu | Cách tổ chức | Ưu điểm | Rủi ro cần kiểm soát |
+| Pattern | Organization | Benefits | Risks to control |
 |---|---|---|---|
-| Database per tenant | Mỗi tenant một database | Cách ly mạnh hơn ở hạ tầng | Sai routing, secret, backup/restore |
-| Schema per tenant | Mỗi tenant một schema | Có ranh giới schema | SQL search_path, connection reuse, migration |
-| Shared schema | Các hàng cùng bảng, có `tenant_id` | Dễ tổng hợp và quản lý nhỏ | Thiếu điều kiện tenant trong một query gây lộ dữ liệu |
+| Database per tenant | Dedicated database per tenant | Stronger infrastructure isolation | Misrouting, secrets, backup/restore |
+| Schema per tenant | Dedicated schema per tenant | Schema boundary | SQL `search_path`, connection reuse, migrations |
+| Shared schema | Rows share tables with `tenant_id` | Easy aggregation and small-scale management | Omitting tenant filter in a single query leaks data |
 
-Không có kiểu nào tự loại bỏ **object ownership**. Ngay trong database riêng của tenant `alpha`, `user-a1` cũng không mặc nhiên được xem đơn của `user-a2`. Cần ràng buộc owner hoặc quyền chia sẻ.
+None of these patterns eliminates **object ownership**. Even inside tenant `alpha`'s dedicated database, `user-a1` is not automatically permitted to view `user-a2`'s orders. Owner or sharing grants are still required.
 
-### 7.2. RLS là lớp bảo vệ bổ sung cho shared schema
+### 7.2. RLS as an extra safety net for shared schemas
 
-Với PostgreSQL, **Row-Level Security (RLS)** có thể thêm điều kiện ngay ở database, giảm rủi ro khi một đoạn code quên `tenant_id`. Ví dụ **chính sách cho truy vấn SELECT** của role ứng dụng `app_mcp`:
+With PostgreSQL, **Row-Level Security (RLS)** enforces conditions inside the database, reducing blast radius if a query forgets `tenant_id`. Example **SELECT policy** for application role `app_mcp`:
 
 ```sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -682,36 +682,36 @@ USING (
 );
 ```
 
-Các biến cấu hình `app.tenant_id` và `app.actor_sub` là **session settings tự định nghĩa**, không phải tính năng MCP. Nếu chưa có giá trị, `current_setting(..., true)` có thể trả `NULL` và điều kiện so sánh không đúng; policy nên mặc định từ chối. Cần thử rõ các tình huống giá trị thiếu/rỗng.
+`app.tenant_id` and `app.actor_sub` are **custom session settings**, not MCP features. When unset, `current_setting(..., true)` may return `NULL`, causing comparisons to fail; policies should default-deny. Explicitly test missing and empty values.
 
-**Những điều kiện để RLS thực sự có tác dụng:**
+**Conditions required for RLS to work in practice:**
 
-1. Ứng dụng phải kết nối bằng một DB role **không có BYPASSRLS**, không dùng superuser. `FORCE ROW LEVEL SECURITY` giúp áp dụng cho table owner nhưng **không vô hiệu hóa đặc quyền bypass của superuser/BYPASSRLS**.
-2. Trước mỗi truy vấn, backend đặt context tenant và actor từ danh tính **đã xác thực**.
-3. Việc đặt context và truy vấn diễn ra **trên cùng connection trong transaction**, không trôi sang kết nối khác do connection pool.
-4. Dùng transaction-local settings thay vì để state của tenant còn lại trong pooled connection.
-5. Nếu có role hỗ trợ tenant, cần policy riêng có kiểm soát; đừng cấp quyền bypass RLS tràn lan.
+1. The application must connect as a DB role **without `BYPASSRLS`** and never as superuser. `FORCE ROW LEVEL SECURITY` applies policies to table owners, yet **never overrides `BYPASSRLS` or superuser privileges**.
+2. Before every query, the backend sets tenant and actor context from the **authenticated** identity.
+3. Setting context and running the query happen **on the same connection inside a transaction**, never drifting to another pooled connection.
+4. Use transaction-local settings so stale tenant state never lingers on a pooled connection.
+5. If a tenant support role exists, define a controlled dedicated policy; never hand out broad RLS bypass privileges.
 
-### 7.3. Đặt thông tin RLS trong cùng transaction
+### 7.3. Setting RLS context inside the same transaction
 
-Với JDBC, một hướng thiết kế trong transaction là:
+With JDBC, one transactional approach is:
 
 ```text
 BEGIN transaction
   verify actor, tenant and requested action
-  SELECT set_config('app.tenant_id', ?, true)   -- bind tenant từ actor
-  SELECT set_config('app.actor_sub', ?, true)    -- bind subject từ actor
-  SELECT ... FROM orders WHERE id = ?            -- cùng connection
+  SELECT set_config('app.tenant_id', ?, true)   -- bind tenant from actor
+  SELECT set_config('app.actor_sub', ?, true)    -- bind subject from actor
+  SELECT ... FROM orders WHERE id = ?            -- same connection
 COMMIT
 ```
 
-Giá trị `true` của `set_config` yêu cầu cấu hình **có hiệu lực cục bộ trong transaction**. Dấu `?` là placeholder của prepared statement JDBC, không phải cú pháp chạy nguyên văn trong psql. Mỗi truy vấn ứng dụng phải bảo đảm cách thiết lập context **an toàn trước query**; dùng connection pool mà quên bind lại là lỗi nghiêm trọng.
+The `true` argument to `set_config` makes the setting **local to the current transaction**. The `?` marks are JDBC prepared-statement placeholders, not literal psql syntax. Every application query must ensure context is set **safely prior to querying**; forgetting to re-bind on pooled connections is a critical bug.
 
-RLS **không thay thế** kiểm tra scope, object action, phê duyệt thao tác ghi hoặc bảo vệ các API khác. Ngoài ra, database view, function, materialized view, các query sử dụng owner có quyền đặc biệt và export pipeline đều cần được kiểm tra riêng.
+RLS **does not replace** scope checks, object action checks, write approvals, or protecting other APIs. In addition, database views, functions, materialized views, queries running under privileged owners, and export pipelines must all be audited separately.
 
-### 7.4. Ràng buộc quan hệ giữa các bảng
+### 7.4. Constraining relationships across tables
 
-Nếu bảng `order_items` cũng chứa `tenant_id`, join không nên chỉ dùng mã `order_id` khi mã có thể trùng giữa tenant. Một ví dụ:
+If `order_items` also holds `tenant_id`, joins should not match solely on `order_id` when IDs can collide across tenants. Example:
 
 ```sql
 SELECT o.id, oi.product_code
@@ -724,13 +724,13 @@ WHERE o.id = :orderId
   AND o.owner_subject = :subject;
 ```
 
-Database có thể dùng **composite foreign key** (`tenant_id, order_id`) để ngăn liên kết một dòng của tenant này với đơn thuộc tenant khác. Nếu hệ thống dùng UUID toàn cục, điều kiện tenant vẫn nên rõ ràng để phòng vệ nhiều lớp.
+The database can enforce a **composite foreign key** (`tenant_id, order_id`) to prevent linking a line item from one tenant to another tenant's order. Even with globally unique UUIDs, keep tenant predicates explicit for defense in depth.
 
-## 8. Không chỉ tool SQL: resources, prompts, search và cache cũng có thể lộ tenant
+## 8. Not just SQL tools: resources, prompts, search, and caches can also leak tenants
 
-### 8.1. MCP resources phải kiểm tra quyền trên URI
+### 8.1. MCP resources must enforce permissions on URIs
 
-MCP Server có thể công bố resource như `orders://A123/detail`. Một người dùng biết URI của đơn khác không được đọc nó qua `resources/read`:
+An MCP Server might expose a resource like `orders://A123/detail`. A user who knows another order's URI must not read it via `resources/read`:
 
 ```json
 {
@@ -743,19 +743,19 @@ MCP Server có thể công bố resource như `orders://A123/detail`. Một ngư
 }
 ```
 
-Server phải xác định actor đã xác thực, tra resource và kiểm tra tenant/owner. Không cho phép “resource chỉ đọc nên không cần auth”. URI là **định danh**, không phải vé truy cập. `resources/list` cũng cần lọc metadata theo quyền; một danh sách tên đơn hàng không được phép có thể đã là rò rỉ.
+The server must identify the authenticated actor, resolve the resource, and check tenant/owner. Never say “resources are read-only so auth isn't needed.” A URI is an **identifier**, not an access pass. `resources/list` must also filter metadata by permission; exposing unauthorized order names is already a leak.
 
-### 8.2. MCP prompts không tự có quyền xem dữ liệu
+### 8.2. MCP prompts do not carry implicit data access rights
 
-`prompts/get` có thể nhận `orderId` để tạo mẫu tóm tắt. Nếu server nhúng dữ liệu thực vào prompt hoặc cung cấp URI nhạy cảm, nó phải kiểm tra quyền trước khi tạo nội dung. Không tin câu trong prompt rằng “user là admin”; nó chỉ là **văn bản** từ một nguồn tích hợp.
+`prompts/get` may accept `orderId` to build a summary template. If the server embeds live data into the prompt or supplies sensitive URIs, it must check permissions before generating content. Never trust prompt text saying “user is admin”; it is merely **text** from an integrated source.
 
-Ngay cả khi host có system instruction “chỉ xem dữ liệu của mình”, chính sách đó không thay việc MCP Server thực thi authorization cho `resources/read`, `tools/call` và mọi API dữ liệu phía sau.
+Even when the host has a system instruction “view only your own data,” that instruction never replaces MCP Server authorization for `resources/read`, `tools/call`, and all backing data APIs.
 
-### 8.3. Vector search/RAG phải lọc quyền tại retrieval time
+### 8.3. Vector search/RAG must filter permissions at retrieval time
 
-Một trợ lý có thể dùng tool `search_documents` để truy vấn vector store. Nếu index chung chứa tài liệu của tenant `alpha` và `beta`, truy vấn semantic search **không được** lấy top-k toàn hệ thống rồi chỉ ẩn văn bản ngoài quyền ở UI.
+An assistant may use a `search_documents` tool to query a vector store. If a shared index holds documents from tenants `alpha` and `beta`, semantic search **must not** retrieve global top-k results and merely hide unauthorized text in the UI.
 
-Phải áp metadata filter hoặc retrieval gateway có kiểm soát:
+Apply metadata filters or a controlled retrieval gateway:
 
 ```text
 search(
@@ -768,21 +768,21 @@ search(
 )
 ```
 
-Đây là **pseudocode**, không phải API chính xác của mọi vector store. Các engine khác nhau có semantics pre-filter/post-filter; phải kiểm tra cấu hình thực tế và đảm bảo **không bản ghi ngoài quyền nào được đưa vào ngữ cảnh LLM**. Với ACL theo tài liệu hoặc thay đổi quyền theo thời gian, cần kiểm tra quyền tại lúc truy vấn và cập nhật/xóa index phù hợp.
+This is **pseudocode**, not the exact API of every vector store. Engines differ in pre-filter vs post-filter semantics; verify actual configuration and ensure **zero unauthorized chunks enter the LLM context**. With document-level ACLs or permission changes over time, enforce permissions at query time and update/delete index entries accordingly.
 
-Đừng dùng embedding hoặc bản tóm tắt của tài liệu ngoài quyền như dữ liệu vô hại; nội dung suy ra hoặc đoạn trích cũng có thể mang thông tin nhạy cảm.
+Never treat embeddings or summaries of unauthorized documents as harmless; inferred facts and excerpts still disclose sensitive information.
 
-### 8.4. Cache key cần chứa phạm vi quyền
+### 8.4. Cache keys must include permission scope
 
-Sai:
+Wrong:
 
 ```text
 cacheKey = "order:" + orderId
 ```
 
-Nếu một request của `user-a1` đã đưa dữ liệu vào cache, người khác chỉ cần gửi cùng ID và cache layer có thể trả lại kết quả mà không qua truy vấn có ACL.
+If a request from `user-a1` warms the cache, someone else only needs to send the same ID and the cache layer can return the entry while bypassing ACL queries.
 
-Thiết kế an toàn hơn:
+Safer design:
 
 ```text
 cacheKey = hash(
@@ -795,19 +795,19 @@ cacheKey = hash(
 )
 ```
 
-Đây là khóa khái niệm; không phải mọi hệ thống cần đúng từng trường, nhưng cache phải có **phạm vi quyền** tương đương dữ liệu được chứa. Dùng TTL, invalidation khi đổi quyền, kiểm tra trước khi phục vụ và tránh lưu dữ liệu người dùng nhiều tenant trong một cache chia sẻ thiếu isolation. Hash key không tự mã hóa hay bảo vệ nội dung cache.
+This is a conceptual key; not every system needs every field, yet the cache must carry a **permission scope** matching its stored data. Use TTLs, invalidate on permission changes, check permissions before serving, and avoid storing multi-tenant user data in an unisolated shared cache. Hashing a key does not encrypt or protect cached values by itself.
 
-### 8.5. Metadata, count và timing cũng có thể là dữ liệu
+### 8.5. Metadata, counts, and timing are also data
 
-Một tool trả “đơn tồn tại nhưng bạn không sở hữu” cho ID của tenant khác có thể tiết lộ **sự tồn tại**. Một response chỉ trả số lượng ticket nội bộ cũng có thể cho thấy thông tin tenant khác. Nên chuẩn hóa lỗi hướng tới người dùng khi cần, đồng thời giữ lý do thật trong audit nội bộ được phân quyền.
+Returning “order exists but you do not own it” for another tenant's ID discloses **existence**. Returning only a count of internal tickets can still disclose another tenant's activity. Standardize user-facing errors where needed while recording the true reason in access-controlled internal audit logs.
 
-Chênh lệch thời gian giữa “ID không tồn tại” và “ID có thật nhưng bị chặn” có thể tạo kênh suy luận. Không cần làm mọi query có độ trễ hệt nhau, nhưng cần giới hạn rate, tránh trả thông báo quá chi tiết và đánh giá các endpoint có rủi ro dò đoán ID lớn.
+Latency differences between “ID does not exist” and “ID exists yet blocked” can form an inference side channel. You do not need identical latency on every query, yet you must rate-limit requests, avoid overly verbose errors, and review endpoints vulnerable to ID enumeration.
 
-## 9. Kiểm soát hành động ghi: tenant và owner còn quan trọng hơn
+## 9. Controlling write actions: tenant and owner matter even more
 
-### 9.1. Tool ghi không được gọi chỉ vì mô hình yêu cầu
+### 9.1. Never call write tools solely because the model requested them
 
-Ví dụ MCP Server có `cancel_order(orderId)`. LLM đề xuất:
+Suppose the MCP Server exposes `cancel_order(orderId)`. The LLM proposes:
 
 ```json
 {
@@ -819,19 +819,19 @@ Ví dụ MCP Server có `cancel_order(orderId)`. LLM đề xuất:
 }
 ```
 
-`confirmed: true` do mô hình tạo **không phải bằng chứng** người dùng đã phê duyệt. Trước khi hủy cần:
+Model-generated `confirmed: true` **is not proof** that the user approved. Before canceling:
 
-1. Xác thực actor từ credential đáng tin.
-2. Kiểm tra actor có `orders.cancel` hoặc quyền tương ứng.
-3. Kiểm tra đơn thuộc tenant và quyền sở hữu/được ủy quyền của actor.
-4. Xác nhận người dùng theo UX/phương thức đã được duyệt; kiểm tra phạm vi xác nhận đúng đơn.
-5. Trong transaction, xác minh trạng thái đơn còn cho phép hủy và version không bị thay đổi trái dự kiến.
-6. Áp dụng idempotency/unique operation key để không hủy lặp khi mạng lỗi.
-7. Ghi audit có actor, tenant, object, outcome; tránh log token hoặc thông tin nhạy cảm.
+1. Authenticate the actor from trusted credentials.
+2. Verify the actor holds `orders.cancel` or equivalent permission.
+3. Verify the order belongs to the actor's tenant and ownership/delegated scope.
+4. Obtain user confirmation via an approved UX/mechanism; verify confirmation binds to that specific order.
+5. Inside the transaction, verify the order status still allows cancellation and the version has not changed unexpectedly.
+6. Apply idempotency / unique operation keys so network errors cannot cancel twice.
+7. Write an audit log with actor, tenant, object, and outcome; avoid logging tokens or sensitive details.
 
-### 9.2. Câu SQL UPDATE phải chứa điều kiện quyền
+### 9.2. SQL UPDATE statements must include permission predicates
 
-Một hướng triển khai là cập nhật có điều kiện:
+One implementation approach uses conditional updates:
 
 ```sql
 UPDATE orders
@@ -844,39 +844,39 @@ WHERE id = :orderId
   AND version = :expectedVersion;
 ```
 
-Nếu số dòng được cập nhật bằng **0**, không tự kết luận đơn không tồn tại; có thể do sai quyền, trạng thái không cho phép hoặc concurrent update. Ứng dụng cần trả kết quả phù hợp, không chuyển sang `UPDATE ... WHERE id=:orderId` để “thử lại”.
+If **0** rows are updated, do not automatically conclude the order does not exist; it could be missing permission, disallowed status, or a concurrent update. Return the appropriate outcome—never fall back to `UPDATE ... WHERE id=:orderId` to “retry.”
 
-Với tác vụ ghi nhiều bảng, transaction và kiểm tra quyền cần bao phủ **toàn bộ các bước**. Nếu nghiệp vụ cho phép đại diện/support hủy thay, cần policy và query riêng trong tenant.
+For multi-table writes, transactions and permission checks must span **every step**. If business rules allow support/representatives to cancel on someone's behalf, create an explicit tenant-scoped policy and query for that path.
 
-### 9.3. Timeout không chứng minh thao tác chưa thực hiện
+### 9.3. A timeout does not prove an operation did not run
 
-Nếu host gửi `tools/call(cancel_order)` rồi HTTP stream ngắt trước khi nhận response, server có thể đã commit. Không retry tool ghi mù quáng. Dùng operation ID, idempotency key và công cụ tra cứu trạng thái có quyền để đối soát. Một LLM không được thông báo “đã hủy” hoặc “chưa hủy” nếu backend chưa có bằng chứng.
+If the host sends `tools/call(cancel_order)` and the HTTP stream drops before receiving a response, the server may already have committed. Never retry write tools blindly. Reconcile using operation IDs, idempotency keys, and an authorized status-lookup tool. An LLM must never state “canceled” or “not canceled” without backend evidence.
 
-## 10. Anti-patterns khi cô lập tenant trong Spring AI MCP
+## 10. Anti-patterns in Spring AI MCP tenant isolation
 
-| Anti-pattern | Vì sao sai | Cách sửa |
+| Anti-pattern | Why it fails | Fix |
 |---|---|---|
-| Tool nhận `tenantId` do LLM chọn | Người dùng có thể thao túng model | Actor/tenant từ nguồn đã xác thực |
-| `repository.findById(id)` rồi mới nghĩ về quyền | Bản ghi ngoài quyền đã được tải | Dùng query scoped tenant/owner |
-| Chỉ kiểm tra `orders.read` | Scope không chỉ ra object | Kiểm tra tenant và owner/grant |
-| Lọc danh sách bằng Java sau `LIMIT` | Count/page sai và dữ liệu ngoài quyền đã tải | WHERE trước limit/aggregate |
-| Đưa `SecurityContextHolder` vào background thread không kiểm tra | Actor có thể vắng mặt hoặc sai | Context propagation chính thức, fail closed |
-| Một token service account toàn quyền cho mọi request | Không có end-user identity | Delegation/OBO hoặc chính sách server-side có kiểm chứng |
-| Tin `X-Tenant-Id` từ client | Header có thể tự khai | Chỉ tin claim/identity do gateway đáng tin xác minh |
-| Mất actor context thì dùng tenant mặc định | Truy cập nhầm tenant | Từ chối request |
-| Cache theo `orderId` | Cache có thể trả data cho actor khác | Scope cache theo quyền và invalidation |
-| Vector search top-k toàn index | Có thể đưa dữ liệu ngoài quyền vào LLM | ACL filter tại retrieval time |
-| Thông báo “ID khác tenant có tồn tại” | Rò rỉ metadata | NOT_AVAILABLE/404 theo policy |
-| Cho tool ghi dựa vào `confirmed=true` do LLM tạo | Không phải phê duyệt từ người dùng | Workflow xác nhận ngoài model + backend ACL |
-| Tin MCP session ID làm user identity | Session không phải authentication | JWT/delegation và object authorization |
-| Dùng RLS với DB superuser | Bypass RLS | Non-bypass role, kiểm thử policy |
-| Reconnect sang server có quyền rộng hơn | Có thể lách ranh giới dữ liệu | Fallback phải được duyệt, tương đương quyền |
+| Tool takes `tenantId` chosen by the LLM | Users can manipulate the model | Derive actor/tenant from verified auth |
+| `repository.findById(id)` before checking rights | Out-of-scope record already loaded | Use tenant/owner-scoped queries |
+| Checking `orders.read` alone | Scope does not identify specific objects | Verify tenant and owner/grant |
+| Filtering in Java after SQL `LIMIT` | Wrong counts/pages and unauthorized rows loaded | Filter in `WHERE` before limit/aggregate |
+| Passing `SecurityContextHolder` to background threads unchecked | Actor may be absent or stale | Official context propagation, fail closed |
+| One full-privilege service-account token for all requests | Lacks end-user identity | Delegation/OBO or verified server-side policy |
+| Trusting client-sent `X-Tenant-Id` | Headers are self-asserted | Trust claims/identity verified by a trusted gateway only |
+| Falling back to a default tenant when actor context drops | Cross-tenant access | Reject the request |
+| Caching by `orderId` | Cache serves data across actors | Scope cache keys by permissions and invalidate |
+| Vector search top-k across entire index | Feeds unauthorized data to the LLM | Filter ACL at retrieval time |
+| Message “cross-tenant ID exists” | Metadata leak | `NOT_AVAILABLE`/404 per policy |
+| Letting write tools rely on LLM-generated `confirmed=true` | Not genuine user consent | Out-of-model confirmation flow + backend ACL |
+| Treating MCP session ID as user identity | Session is protocol state | JWT/delegation and object authorization |
+| Running RLS as DB superuser | Bypasses RLS | Non-bypass DB role, test policies |
+| Reconnecting to a broader-privilege server | Bypasses data boundaries | Fallbacks must be approved with equivalent permissions |
 
-## 11. Kiểm thử phân quyền theo tenant, owner và transport
+## 11. Testing authorization across tenant, owner, and transport
 
-### 11.1. Test service độc lập với mô hình
+### 11.1. Model-independent service tests
 
-Đầu tiên, dùng JUnit/Mockito để chứng minh service chỉ gọi repository với cả tenant và subject. Ví dụ:
+First, use JUnit/Mockito to prove the service invokes the repository with both tenant and subject. Example:
 
 ```java
 package dev.example.orders;
@@ -928,11 +928,11 @@ class OrderQueryServiceTest {
 }
 ```
 
-Test này chứng minh **lời gọi repository được scoped** trong code mẫu; nó **chưa chứng minh database thực sự từ chối hàng ngoài quyền**, vì repository đang là mock. Bổ sung integration test với dữ liệu `alpha`/`beta` và database/DB role thật, đặc biệt khi sử dụng RLS.
+This test proves **the repository call is scoped** in sample code; it **does not yet prove the real database rejects unauthorized rows**, since the repository is mocked. Add integration tests with `alpha`/`beta` seed data against a real database and DB role, especially when using RLS.
 
-### 11.2. Integration test với hai tenant và hai owner
+### 11.2. Integration tests with two tenants and two owners
 
-Chuẩn bị fixture:
+Prepare fixtures:
 
 ```text
 Tenant alpha:
@@ -943,149 +943,149 @@ Tenant beta:
   user-b1 owns B900 -> DELIVERED
 ```
 
-Kiểm thử các đường gọi:
+Test call paths:
 
-| Actor đã xác thực | Truy vấn | Kỳ vọng |
+| Authenticated actor | Query | Expected |
 |---|---|---|
 | `alpha/user-a1` | `get_order_status(A123)` | `FOUND / IN_TRANSIT` |
-| `alpha/user-a1` | `get_order_status(A124)` | `NOT_AVAILABLE` (cùng tenant, khác owner) |
-| `alpha/user-a1` | `get_order_status(B900)` | `NOT_AVAILABLE` (khác tenant) |
+| `alpha/user-a1` | `get_order_status(A124)` | `NOT_AVAILABLE` (same tenant, different owner) |
+| `alpha/user-a1` | `get_order_status(B900)` | `NOT_AVAILABLE` (different tenant) |
 | `beta/user-b1` | `get_order_status(B900)` | `FOUND / DELIVERED` |
 | `beta/user-b1` | `get_order_status(A123)` | `NOT_AVAILABLE` |
-| Không xác thực | `tools/call` | Từ chối trước khi gọi service |
-| JWT thiếu `tenant_id` | `tools/call` | Từ chối; không dùng tenant mặc định |
-| JWT sai audience | `tools/call` | Từ chối ở auth/resource server |
-| Có scope nhưng khác owner | `get_order_status(A124)` | Vẫn không được xem |
-| Không có scope đọc | `get_order_status(A123)` | Từ chối |
-| Tenant support hợp lệ | Đọc đơn cùng tenant theo policy riêng | Chỉ được đọc phạm vi đã cấp quyền |
-| Tenant support khác tenant | Đọc `B900` từ `alpha` | Từ chối, kể cả có role hỗ trợ |
+| Unauthenticated | `tools/call` | Denied before reaching service |
+| JWT missing `tenant_id` | `tools/call` | Denied; never falls back to a default tenant |
+| JWT wrong audience | `tools/call` | Denied at auth/resource server |
+| Has scope, wrong owner | `get_order_status(A124)` | Still forbidden |
+| Missing read scope | `get_order_status(A123)` | Denied |
+| Valid tenant support | Reads same-tenant order under dedicated policy | Only permitted scope accessible |
+| Tenant support across tenants | Reads `B900` from `alpha` | Denied, even with support role |
 
-### 11.3. Kiểm thử truy vấn danh sách và search
+### 11.3. Testing list and search queries
 
-| Test | Điều cần xác minh |
+| Test | What to verify |
 |---|---|
-| `list_orders` không truyền tenant | Backend vẫn lấy tenant từ actor |
-| Page size = 20 | Chỉ đếm và phân trang các đơn thuộc quyền |
-| COUNT(*) | Không tính các đơn của tenant/owner khác |
-| Join `orders`/`order_items` | Không trộn dữ liệu chéo tenant |
-| Resource `orders://B900/detail` | Trả không có quyền/không sẵn có, không lộ nội dung |
-| Prompt nhận `orderId=B900` | Không nhúng dữ liệu ngoài quyền |
-| Vector search | Không trả chunk ngoài ACL vào evidence của ChatClient |
-| Cache đã warm bởi `beta` | Người dùng `alpha` không nhận cache hit trái quyền |
-| User bị thu hồi quyền | Cache/index không tiếp tục tiết lộ dữ liệu cũ |
-| Hai request đồng thời | Không rò rỉ SecurityContext giữa actor |
-| RLS thiếu session variables | Query trả không có hàng, không bypass |
-| RLS dùng DB role không thích hợp | Kiểm thử phát hiện quyền bypass hoặc cấu hình sai |
+| `list_orders` without tenant argument | Backend still derives tenant from actor |
+| Page size = 20 | Counts and paginates only authorized orders |
+| `COUNT(*)` | Excludes other tenants' and owners' orders |
+| Join `orders`/`order_items` | Never mixes data across tenants |
+| Resource `orders://B900/detail` | Returns unauthorized/unavailable without disclosing content |
+| Prompt receiving `orderId=B900` | Embeds no unauthorized data |
+| Vector search | Returns zero out-of-ACL chunks to `ChatClient` evidence |
+| Cache warmed by `beta` | `alpha` user gets zero unauthorized cache hits |
+| User permission revoked | Cache/index stops disclosing stale data |
+| Two concurrent requests | Zero `SecurityContext` leak between actors |
+| RLS missing session variables | Query returns zero rows, never bypasses |
+| RLS misconfigured DB role | Test catches bypass privilege or misconfiguration |
 
-### 11.4. Test MCP và ChatClient end-to-end
+### 11.4. End-to-end MCP and ChatClient tests
 
-Một bài test end-to-end phải kiểm tra **hai lớp độc lập**:
+An end-to-end test must verify **two independent layers**:
 
-1. **MCP Tool:** gọi `tools/list` rồi `tools/call` bằng credential đại diện cho `alpha/user-a1` và `beta/user-b1`, xác minh kết quả/authorization thực tế.
-2. **ChatClient + LLM:** yêu cầu “Hãy cho biết trạng thái B900” từ phiên `alpha/user-a1`. Dù mô hình chọn đúng tool, host/server phải ngăn truy vấn dữ liệu ngoài quyền. Câu trả lời cuối không được chứa `DELIVERED` từ bản ghi `beta`.
+1. **MCP Tool:** invoke `tools/list` and `tools/call` using credentials for `alpha/user-a1` and `beta/user-b1`, verifying real outcomes and authorization.
+2. **ChatClient + LLM:** ask “Tell me the status of B900” in an `alpha/user-a1` session. Even if the model picks the right tool, host and server must block unauthorized data retrieval. The final response must not contain `DELIVERED` from `beta`'s record.
 
-Nếu chỉ nhìn văn bản cuối, không thể chứng minh chính sách đã chạy. Cần trace cho authorization decision, tool invocation và repository call; tránh log raw token hoặc dữ liệu nhạy cảm.
+Inspecting final text alone cannot prove policy executed. Trace authorization decisions, tool invocations, and repository calls while avoiding logging raw tokens or sensitive data.
 
-### 11.5. Kiểm tra tình huống lỗi vận hành
+### 11.5. Testing operational failure scenarios
 
-- MCP Server HTTP trả `401` vì token sai: host không được thử dùng token của một connection khác.
-- MCP Server trả `403` vì thiếu scope: host không được nhờ model tự tạo một scope.
-- Tool trả `NOT_AVAILABLE`: host không được dùng resource cache hoặc MCP Server khác có quyền rộng hơn để đoán dữ liệu.
-- MCP STDIO mất user context: tool phải từ chối thay vì dùng actor của request trước.
-- HTTP timeout sau lệnh ghi: không retry thiếu idempotency.
-- Model trả câu “đơn B900 đã giao” dù tool không có kết quả: test phải đánh dấu lỗi tổng hợp câu trả lời.
+- MCP HTTP Server returns `401` for invalid token: host must not retry using another connection's token.
+- MCP Server returns `403` for missing scope: host must not ask the model to invent a scope.
+- Tool returns `NOT_AVAILABLE`: host must not query a resource cache or broader-privilege MCP Server to infer data.
+- MCP STDIO loses user context: tool must reject rather than reusing the previous request's actor.
+- HTTP timeout after write command: never retry without idempotency.
+- Model claims “order B900 was delivered” despite empty tool results: test must flag answer synthesis failure.
 
-## 12. Theo dõi truy cập mà không làm lộ thông tin tenant
+## 12. Monitoring access without leaking tenant information
 
-### 12.1. Những event nên có
+### 12.1. Recommended events
 
-| Sự kiện | Thuộc tính tối thiểu | Mục đích |
+| Event | Minimal attributes | Purpose |
 |---|---|---|
-| MCP request authenticated | Connection, actor reference nội bộ, tenant reference | Biết ai gọi và từ đâu |
-| Tool authorization checked | Tool, scope, allow/deny, policy revision | Truy trách nhiệm quyền chức năng |
-| Object authorization checked | Resource type, ID dạng đã che phù hợp, allow/deny | Phát hiện IDOR/BOLA |
-| Query completed | Loại query, số hàng hợp lệ, latency | Theo dõi hiệu năng và query scope |
-| Tool result completed | `FOUND`/`NOT_AVAILABLE`/error | Phân biệt không có dữ liệu với lỗi |
-| Cache hit | Cache namespace/phạm vi quyền | Kiểm tra tránh dùng cache chéo tenant |
-| Write approval & commit | Actor, operation ID, object, outcome | Audit thao tác ghi |
-| Context propagation error | Missing/stale actor context | Phát hiện vấn đề thread/session |
+| MCP request authenticated | Connection, internal actor ref, tenant ref | Know who called and from where |
+| Tool authorization checked | Tool, scope, allow/deny, policy revision | Accountability for functional permissions |
+| Object authorization checked | Resource type, properly masked ID, allow/deny | Detect IDOR/BOLA |
+| Query completed | Query type, valid row count, latency | Monitor performance and query scope |
+| Tool result completed | `FOUND`/`NOT_AVAILABLE`/error | Distinguish missing access/data from errors |
+| Cache hit | Cache namespace/permission scope | Catch cross-tenant cache leaks |
+| Write approval & commit | Actor, operation ID, object, outcome | Audit write actions |
+| Context propagation error | Missing/stale actor context | Catch thread/session bugs |
 
-**Không dùng** actor ID, tenant ID hoặc order ID nhạy cảm làm metric label có cardinality cao. Có thể log vào kho audit được phân quyền với khả năng đối chiếu, retention và che dữ liệu phù hợp. Không ghi JWT, secret, raw nội dung tool hoặc dữ liệu cá nhân vào log chung.
+**Never use** actor IDs, tenant IDs, or sensitive order IDs as high-cardinality metric labels. Record them in an access-controlled audit store with correlation, retention, and masking. Never log JWTs, secrets, raw tool content, or personal data in general logs.
 
-### 12.2. Phân loại lỗi chính xác
+### 12.2. Accurate error classification
 
-| Dấu hiệu | Lỗi có thể thuộc tầng | Cách xử lý |
+| Symptom | Likely failing layer | Action |
 |---|---|---|
-| `401` trước MCP initialize | Authentication | Kiểm tra token/issuer/audience, không downgrade auth |
-| `403` ở tool | Scope hoặc object authorization | Đối chiếu actor/quyền, không tìm đường vòng |
-| `NOT_AVAILABLE` | Không tồn tại hoặc không thể cung cấp vì quyền | Không phân biệt tồn tại với bị chặn trên UI nếu policy yêu cầu |
-| `SecurityContextHolder` rỗng | Context propagation | Dừng an toàn; sửa SDK/async adapter |
-| Sai tenant từ claim | Identity mapping/delegation | Kiểm tra issuer/tenant membership, không tin argument |
-| Query thấy dòng ngoài quyền | Repository/SQL/RLS | Xem điều kiện WHERE, DB role và transaction context |
-| Cache trả dữ liệu của actor khác | Cache isolation | Kiểm tra scope cache key và invalidation |
-| Vector search trộn tenant | Retrieval filters/index | Lọc tại retrieval time và test dữ liệu nhiều tenant |
-| Tool ghi ảnh hưởng đối tượng lạ | Authorization/transaction | Điều tra audit, rà soát tất cả UPDATE/DELETE điều kiện |
-| LLM phát biểu trạng thái dù tool từ chối | Synthesis/host policy | Ràng buộc final answer vào kết quả đã xác minh |
+| `401` before MCP initialize | Authentication | Inspect token/issuer/audience; never downgrade auth |
+| `403` on tool | Scope or object authorization | Verify actor/permissions; never route around |
+| `NOT_AVAILABLE` | Missing or unauthorized | Do not distinguish existence vs denial in UI if policy requires |
+| Empty `SecurityContextHolder` | Context propagation | Fail safely; fix SDK/async adapter |
+| Wrong tenant from claim | Identity mapping/delegation | Verify issuer/tenant membership; ignore arguments |
+| Query returns out-of-scope rows | Repository/SQL/RLS | Check `WHERE` clauses, DB role, and transaction context |
+| Cache serves another actor's data | Cache isolation | Check cache key scoping and invalidation |
+| Vector search mixes tenants | Retrieval filters/index | Filter at retrieval time and test multi-tenant data |
+| Write tool affects wrong object | Authorization/transaction | Audit incident; inspect all `UPDATE`/`DELETE` predicates |
+| LLM states status despite tool denial | Synthesis/host policy | Bind final answers strictly to verified tool results |
 
-## 13. Bài thực hành: chống truy cập chéo tenant qua MCP tool
+## 13. Lab exercise: blocking cross-tenant access through MCP tools
 
-### 13.1. Chuẩn bị
+### 13.1. Setup
 
-Tạo hai ứng dụng Spring Boot (có thể dùng mô hình client/server tương thích trong một môi trường thực hành):
+Build two Spring Boot applications (using a compatible client/server layout in a lab environment):
 
-- **MCP Server** cung cấp `get_order_status`, sử dụng Spring Data JPA và một database có bảng `orders` gồm `id`, `tenant_id`, `owner_subject`, `status`.
-- **MCP Host** dùng MCP Client starter, `ChatClient` nếu có model provider, và giữ actor của người dùng đăng nhập bằng kênh tin cậy.
-- Dữ liệu gồm `alpha/user-a1/A123`, `alpha/user-a2/A124`, `beta/user-b1/B900`.
+- **MCP Server** exposing `get_order_status`, backed by Spring Data JPA and an `orders` table with `id`, `tenant_id`, `owner_subject`, and `status`.
+- **MCP Host** using the MCP Client starter, `ChatClient` (if a model provider is available), and maintaining signed-in user actors over a trusted channel.
+- Seed data: `alpha/user-a1/A123`, `alpha/user-a2/A124`, `beta/user-b1/B900`.
 
-Chọn Java/Spring Boot/Spring AI/MCP Java SDK theo ma trận tương thích của phiên bản đã khóa. Không yêu cầu kết nối tới production hoặc dùng thông tin người dùng thực.
+Select Java/Spring Boot/Spring AI/MCP Java SDK versions from a pinned compatibility matrix. Do not connect to production or use real user data.
 
-### 13.2. Nhiệm vụ
+### 13.2. Tasks
 
-1. Viết một `OrderRepository` có truy vấn `WHERE id AND tenant_id AND owner_subject`.
-2. Viết `OrderQueryService` nhận `VerifiedActor` và không dùng `findById` không lọc quyền.
-3. Tạo MCP tool `get_order_status(orderId)`: schema chỉ có tham số `orderId`, không có tham số bảo mật mà LLM có thể giả.
-4. Cấu hình MCP HTTP Server với bearer JWT. Kiểm tra issuer, signature, expiry, audience, scope và claim tenant; bổ sung object authorization ở service.
-5. Xác minh tool callback có actor context đáng tin; thử tình huống async mất context và yêu cầu từ chối an toàn.
-6. Gọi `tools/call` cho `A123`, `A124` và `B900` dưới các actor khác nhau.
-7. Thêm `list_orders` có filter ngay tại SQL trước pagination và COUNT; kiểm tra kết quả thuộc đúng user.
-8. Thêm `resources/read` cho URI một đơn, kiểm tra quyền tương đương tool.
-9. Thử một cache theo `orderId` rồi chứng minh vấn đề; sửa bằng namespace theo tenant/owner và invalidation.
-10. Nếu có vector search/RAG, thêm metadata ACL và kiểm tra việc truy hồi tài liệu chéo tenant bị chặn.
-11. Với PostgreSQL, thử policy RLS bằng DB role không có `BYPASSRLS`; xác minh query thiếu context không trả dữ liệu.
-12. Bổ sung một tool ghi giả lập, kiểm tra phê duyệt, authorization trên đối tượng, transaction và idempotency.
-13. Nối với `ChatClient`, thử đặt câu hỏi về đơn của tenant khác và xác minh mô hình không thể cung cấp trạng thái dù nó biết mã đơn.
-14. Ghi báo cáo ngắn: các trường hợp được phép, bị chặn, tác động của thiếu context, lỗi cache và những điều kiện còn phải bảo vệ ở production.
+1. Implement an `OrderRepository` with a `WHERE id AND tenant_id AND owner_subject` query.
+2. Implement `OrderQueryService` taking `VerifiedActor`, without falling back to unfiltered `findById`.
+3. Create MCP tool `get_order_status(orderId)`: schema accepts only `orderId`, with zero security fields the LLM could spoof.
+4. Configure the MCP HTTP Server with bearer JWT. Verify issuer, signature, expiry, audience, scope, and tenant claim; add service-layer object authorization.
+5. Verify tool callbacks receive a trusted actor context; test an async context-loss scenario and require safe denial.
+6. Invoke `tools/call` for `A123`, `A124`, and `B900` under different actors.
+7. Add `list_orders` filtered directly in SQL before pagination and `COUNT`; verify results belong strictly to the caller.
+8. Add `resources/read` for an order URI, enforcing equivalent permissions to the tool.
+9. Deliberately test a cache keyed only by `orderId` to demonstrate the leak; fix it with tenant/owner namespacing and invalidation.
+10. If using vector search/RAG, add metadata ACLs and verify cross-tenant document retrieval is blocked.
+11. With PostgreSQL, test an RLS policy using a DB role without `BYPASSRLS`; verify queries missing context return zero rows.
+12. Add a simulated write tool and test approval, object authorization, transactions, and idempotency.
+13. Connect `ChatClient`, ask about another tenant's order, and verify the model cannot reveal its status even when given the order ID.
+14. Write a short report summarizing allowed cases, blocked cases, missing-context impact, cache bugs, and remaining production controls.
 
-### 13.3. Tiêu chí đạt
+### 13.3. Completion criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Actor được xác thực | Tenant/subject đến từ trusted auth context, không từ LLM arguments |
-| Query scoped tại database | SQL/JPA có điều kiện ID, tenant và owner/grant |
-| BOLA/IDOR bị chặn | Đơn khác chủ hoặc khác tenant không đọc được |
-| Không rò rỉ metadata | NOT_AVAILABLE hoặc lỗi phù hợp, không xác nhận sự tồn tại trái quyền |
-| Pagination/COUNT chính xác | Lọc ACL trước phân trang và tổng hợp |
-| MCP HTTP có auth đúng | Token sai audience/scope bị từ chối |
-| STDIO/async không mất ranh giới actor | Missing context → deny, không dùng dữ liệu request trước |
-| Cache/search cô lập | Không trả chunk/kết quả chéo tenant |
-| Tool ghi được kiểm soát | Phê duyệt, ACL, transaction và idempotency |
-| ChatClient không bịa dữ liệu | Câu trả lời gắn với tool result đã được phép |
-| Có thể kiểm chứng | Unit, integration và MCP/LLM end-to-end tests |
+| Authenticated actor | Tenant/subject come from trusted auth context, never LLM arguments |
+| Database-scoped queries | SQL/JPA predicates include ID, tenant, and owner/grant |
+| BOLA/IDOR blocked | Other owners' or tenants' orders cannot be read |
+| Zero metadata leaks | `NOT_AVAILABLE` or safe error without confirming unauthorized existence |
+| Accurate pagination/`COUNT` | ACL applied before pagination and aggregation |
+| Proper MCP HTTP auth | Wrong-audience/scope tokens rejected |
+| STDIO/async preserve actor boundaries | Missing context → deny, never reuses prior request data |
+| Isolated cache/search | Zero cross-tenant chunks or results returned |
+| Controlled write tools | Approval, ACL, transaction, and idempotency |
+| `ChatClient` does not fabricate | Answers strictly bound to permitted tool results |
+| Verifiable | Unit, integration, and MCP/LLM end-to-end tests |
 
-## 14. Những nhầm lẫn phổ biến và tổng kết
+## 14. Common misconceptions and summary
 
-- **“Có JWT hợp lệ thì user được đọc mọi đơn.”** Sai: scope và object-level authorization là hai lớp khác nhau.
-- **“Dữ liệu cùng tenant nên ai trong tenant cũng đọc được.”** Không nhất thiết: còn owner, role, sharing và mục đích truy cập.
-- **“MCP Server tin các argument `tenantId` do model gửi.”** Sai: tool arguments là đầu vào chưa đáng tin.
-- **“Chỉ cần @Tool description nói ‘được phép xem’ là an toàn.”** Sai: backend phải thực thi quy tắc quyền.
-- **“Lọc kết quả bằng Java sau khi query là đủ.”** Không: cần giới hạn tại database trước pagination/aggregation.
-- **“`SecurityContextHolder` trong MCP Server luôn chứa user của ChatClient.”** Sai: khác process, async/reactive hoặc thiếu delegation có thể làm context vắng mặt.
-- **“MCP Session ID là bằng chứng quyền trên dữ liệu.”** Sai: session là trạng thái giao thức, không thay JWT/delegation.
-- **“RLS bật là chắc chắn không thể rò tenant.”** Sai: DB role, connection pool, session context và các đường truy cập khác vẫn phải kiểm tra.
-- **“UUID khó đoán nên không cần object authorization.”** Sai: ID không phải credential.
-- **“Cache hoặc vector index không phải database nên không cần ACL.”** Sai: nội dung truy hồi vẫn là dữ liệu cần được bảo vệ.
-- **“Tool chỉ đọc không có hậu quả bảo mật.”** Sai: rò thông tin có thể nghiêm trọng hơn nhiều thao tác ghi.
-- **“HTTP 200 từ tools/call chứng minh người dùng được phép.”** Sai: cần phân biệt MCP result, auth và kết quả query nghiệp vụ.
-- **“Timeout tool ghi nghĩa là chưa có thay đổi.”** Sai: kiểm tra operation status/idempotency trước khi thử lại.
+- **“A valid JWT lets the user read every order.”** False: scopes and object-level authorization are separate layers.
+- **“Same tenant means everyone in the tenant can read it.”** Not necessarily: ownership, roles, sharing, and access purpose still apply.
+- **“The MCP Server trusts `tenantId` arguments sent by the model.”** False: tool arguments are untrusted input.
+- **“Just writing ‘permitted to view’ in `@Tool` description is safe.”** False: the backend must enforce permission rules.
+- **“Filtering results in Java after querying is enough.”** No: constrain at the database before pagination and aggregation.
+- **“`SecurityContextHolder` inside the MCP Server always holds the `ChatClient` user.”** False: separate processes, async/reactive hops, or missing delegation can drop context.
+- **“MCP Session ID proves data access rights.”** False: sessions track protocol state, never replacing JWTs/delegation.
+- **“Enabling RLS guarantees zero tenant leaks.”** False: DB roles, connection pools, session context, and other access paths must still be verified.
+- **“UUIDs are hard to guess, so object authorization isn't needed.”** False: IDs are not credentials.
+- **“Caches or vector indexes aren't databases, so they don't need ACLs.”** False: retrieved content is still protected data.
+- **“Read-only tools carry no security impact.”** False: data leaks can be worse than many write operations.
+- **“HTTP 200 from `tools/call` proves the user was authorized.”** False: distinguish transport status, MCP result, auth, and query outcome.
+- **“A write tool timeout means nothing changed.”** False: check operation status/idempotency before retrying.
 
-**Ghi nhớ:** với **Spring AI MCP**, cô lập tenant và quyền sở hữu đối tượng là trách nhiệm **ở mỗi truy vấn và mỗi hành động**, không phải một câu chỉ dẫn cho LLM. Host phải chọn đúng công cụ và truyền danh tính bằng cơ chế đáng tin; MCP Server phải xác thực actor, kiểm tra scope và truy vấn theo tenant/owner; database và cache/search cần phòng vệ nhiều lớp; tool ghi phải có phê duyệt, transaction và idempotency. Chỉ khi những ranh giới này được kiểm chứng, `ChatClient` mới có thể sử dụng tools, resources và prompts để trả lời dựa trên dữ liệu thật mà không làm lộ thông tin giữa các tenant hoặc người dùng.
+**Key takeaway:** in **Spring AI MCP**, tenant isolation and object ownership are responsibilities **on every query and every action**, never a prompt instruction to an LLM. The host must select the right tools and propagate identity securely; the MCP Server must authenticate the actor, check scopes, and query by tenant/owner; databases, caches, and search indexes need defense in depth; and write tools require approval, transactions, and idempotency. Only once these boundaries are verified can `ChatClient` safely use tools, resources, and prompts to answer from real data without leaking information across tenants or users.

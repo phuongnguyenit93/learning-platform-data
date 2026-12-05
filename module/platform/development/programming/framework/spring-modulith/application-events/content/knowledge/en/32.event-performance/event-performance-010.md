@@ -1,455 +1,455 @@
-# Đo đạc bằng profiling
+# Measuring with Profiling
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, publisher, Event Publication Registry, listener và adapter externalization cùng tham gia vào đường đi của application event. Khi throughput giảm hoặc độ trễ tăng, chỉ nhìn tổng thời gian request hay số message trong broker thường không đủ để biết thành phần nào đang tiêu tốn CPU, cấp phát bộ nhớ, chờ lock hoặc chờ I/O. **Profiling** giúp quan sát hoạt động bên trong tiến trình Java để tìm vị trí thực sự gây tốn tài nguyên.
+In **SPRING_MODULITH_APPLICATION_EVENTS**, publishers, the Event Publication Registry, listeners, and externalization adapters all participate in the application event path. When throughput drops or latency rises, looking solely at total request time or broker message counts is rarely enough to tell which component is burning CPU, allocating memory, waiting on locks, or blocking on I/O. **Profiling** lets you inspect activity inside the Java process to pinpoint where resources are actually being spent.
 
-Profiling có giá trị nhất khi được thực hiện theo một giả thuyết cụ thể, trên workload đại diện và có số liệu trước/sau để so sánh. Mục tiêu không phải thu thập càng nhiều dữ liệu càng tốt, mà là xác định phần việc nào chiếm thời gian hoặc tài nguyên, vì sao nó xảy ra và thay đổi nào cải thiện được hiệu năng mà vẫn giữ đúng semantics giao sự kiện.
+Profiling is most valuable when guided by a concrete hypothesis, run on a representative workload, and backed by before/after measurements for comparison. The goal is not to collect as much data as possible, but to determine which piece of work consumes time or resources, why it occurs, and which change improves performance while preserving event delivery semantics.
 
-## 1. Phân biệt profiling với metrics, tracing và logging
+## 1. Distinguish Profiling from Metrics, Tracing, and Logging
 
-Bốn kỹ thuật quan sát bổ sung cho nhau nhưng trả lời những câu hỏi khác nhau:
+These four observability techniques complement one another while answering different questions:
 
-| Kỹ thuật | Câu hỏi chính | Ví dụ |
+| Technique | Core Question | Example |
 |---|---|---|
-| Metrics | Hệ thống đang hoạt động ở mức nào theo thời gian? | Event/s, listener latency p95, backlog, heap usage |
-| Distributed tracing | Một event đi qua những chặng nào và chặng nào chậm? | Publish → broker → consumer → projection |
-| Logging | Điều gì đã xảy ra tại một thời điểm cụ thể? | Listener lỗi với event ID, exception và correlation ID |
-| Profiling | CPU, bộ nhớ, lock và thread đang được dùng ở đâu bên trong JVM? | Serialization chiếm CPU, allocation tạo nhiều object, thread chờ connection |
+| Metrics | How is the system performing over time? | Events/s, listener latency p95, backlog, heap usage |
+| Distributed tracing | Which stages does an event pass through and which stage is slow? | Publish → broker → consumer → projection |
+| Logging | What happened at a specific moment? | Listener failed with event ID, exception, and correlation ID |
+| Profiling | Where inside the JVM are CPU, memory, locks, and threads being spent? | Serialization burning CPU, allocations creating many objects, threads waiting on connections |
 
-Metrics và tracing giúp khoanh vùng thành phần có vấn đề. Profiling đi sâu vào stack trace, method, thread hoặc loại allocation bên trong thành phần đó.
+Metrics and tracing help isolate the problematic component. Profiling drills into stack traces, methods, threads, or allocation types inside that component.
 
-Ví dụ, metric cho thấy thời gian xử lý OrderConfirmed tăng từ 15 ms lên 120 ms. Trace cho thấy phần lớn thời gian nằm trong InventoryListener. CPU profile có thể chỉ ra JSON mapping chiếm CPU; allocation profile có thể phát hiện listener tạo nhiều object trung gian; lock profile có thể cho thấy nhiều thread tranh chấp cùng một lock.
+For instance, metrics show `OrderConfirmed` handling rose from 15 ms to 120 ms. Traces show most of that time sits inside `InventoryListener`. A CPU profile may reveal JSON mapping dominating CPU; an allocation profile may spot excessive intermediate object creation; a lock profile may show multiple threads contending on one lock.
 
-Không dùng profiling thay cho metrics hoặc tracing. Một profile ngắn là ảnh chụp hoạt động của tiến trình trong một khoảng thời gian; nó không tự cho biết xu hướng backlog trong nhiều giờ hoặc SLO của từng consumer.
+Do not use profiling in place of metrics or tracing. A short profile is a snapshot of process behavior over a narrow window; it does not tell you multi-hour backlog trends or per-consumer SLOs.
 
-## 2. Bắt đầu bằng câu hỏi và giả thuyết
+## 2. Start with a Question and a Hypothesis
 
-Trước khi chạy profiler, hãy mô tả triệu chứng và giả thuyết cần kiểm chứng.
+Before running a profiler, state the symptom and the hypothesis you want to verify.
 
-Ví dụ:
+Examples:
 
-- Throughput listener giảm khi số event tăng: nghi ngờ CPU-bound hoặc contention.
-- Heap tăng nhanh khi backlog tăng: nghi ngờ payload lớn, queue trong bộ nhớ hoặc object được giữ tham chiếu quá lâu.
-- CPU thấp nhưng latency cao: nghi ngờ I/O wait, database lock, connection pool hoặc broker.
-- Chỉ một loại event chậm: nghi ngờ payload, serializer hoặc nhánh xử lý riêng của listener.
-- Độ trễ tăng sau khi thêm listener: nghi ngờ fan-out, transaction work hoặc executor dùng chung.
-- GC tăng khi event burst: nghi ngờ allocation rate cao hoặc object sống lâu do backlog.
-- Nhiều thread ở trạng thái WAITING/BLOCKED: nghi ngờ lock, queue hoặc pool bị cạn.
+- Listener throughput drops as event count grows: suspect CPU-bound work or contention.
+- Heap grows rapidly as backlogs build: suspect large payloads, in-memory queues, or objects retained too long.
+- Low CPU alongside high latency: suspect I/O waits, database locks, connection pools, or the broker.
+- Only one event type is slow: suspect its payload, serializer, or a listener-specific branch.
+- Latency rises after adding a listener: suspect fan-out, transaction work, or a shared executor.
+- GC spikes during event bursts: suspect high allocation rate or long-lived objects due to backlogs.
+- Many threads in `WAITING`/`BLOCKED` state: suspect locks, queues, or exhausted pools.
 
-Mỗi lần đo nên trả lời một câu hỏi chính. Nếu vừa thay serializer, tăng concurrency, đổi queue và bật thêm listener cùng lúc, sẽ khó xác định thay đổi nào tạo ra kết quả.
+Each profiling pass should answer one primary question. If you change the serializer, raise concurrency, resize queues, and enable another listener all at once, it becomes hard to attribute the outcome to any single change.
 
-Một giả thuyết tốt có thể bị bác bỏ bằng dữ liệu. Ví dụ: “JSON serialization chiếm hơn 30% CPU của publisher khi phát 2.000 event/giây”. Sau khi profile, có thể xác nhận hoặc loại bỏ giả thuyết đó.
+A good hypothesis is falsifiable with data. For example: "JSON serialization accounts for over 30% of publisher CPU at 2,000 events/second." After profiling, you can confirm or refute that hypothesis.
 
-## 3. Chọn loại profiling phù hợp
+## 3. Choose the Right Type of Profiling
 
-### CPU profiling
+### CPU Profiling
 
-CPU profile cho biết thread đang thực thi method nào trong khoảng thời gian lấy mẫu. Dùng khi CPU cao hoặc throughput bị giới hạn bởi xử lý tính toán.
+CPU profiles show which methods threads are actively executing during sampling intervals. Use them when CPU is high or throughput is compute-bound.
 
-Trong luồng event, stack có thể chỉ ra:
+In an event flow, stacks may highlight:
 
 - JSON serialization/deserialization.
-- Mapping DTO và validation.
-- Chuyển đổi collection hoặc stream.
-- Business rule trong listener.
-- Hashing, compression hoặc encryption payload.
-- Logging format và stack trace generation.
-- Framework dispatch hoặc reflection nếu xuất hiện đáng kể.
+- DTO mapping and validation.
+- Collection or stream transformations.
+- Business rules inside listeners.
+- Payload hashing, compression, or encryption.
+- Log formatting and stack trace generation.
+- Framework dispatch or reflection if prominent.
 
-CPU profile không trực tiếp đo thời gian chờ database hoặc network. Một method có tổng thời gian wall-clock dài có thể không xuất hiện nổi bật trong CPU flame graph nếu phần lớn thời gian của nó là chờ I/O.
+CPU profiles do not directly measure time spent waiting on databases or networks. A method with long wall-clock duration may barely appear in a CPU flame graph if most of its time is spent waiting on I/O.
 
-### Allocation profiling
+### Allocation Profiling
 
-Allocation profile cho biết object nào được tạo nhiều hoặc tiêu tốn nhiều byte. Dùng khi heap tăng, GC chạy thường xuyên hoặc event throughput tạo áp lực bộ nhớ.
+Allocation profiles show which object types are allocated frequently or consume the most bytes. Use them when heap grows, GC runs often, or event throughput creates memory pressure.
 
-Các nguồn allocation thường gặp:
+Common allocation sources:
 
-- Object graph lớn được serialize.
-- Tạo nhiều String hoặc byte array cho mỗi event.
-- Sao chép payload giữa adapter và converter.
-- Buffer tạm trong compression hoặc encryption.
-- Collection trung gian trong mapping.
-- Exception được tạo trong luồng lỗi/retry.
-- Message wrapper và metadata lặp lại.
+- Large object graphs being serialized.
+- Creating many `String`s or byte arrays per event.
+- Copying payloads between adapters and converters.
+- Temporary buffers during compression or encryption.
+- Intermediate collections during mapping.
+- Exceptions constructed in error/retry paths.
+- Repeated message wrappers and metadata.
 
-Phân biệt allocation rate với retained heap. Một object được tạo nhiều nhưng sống rất ngắn có thể làm tăng GC; object được giữ lại bởi queue hoặc cache có thể làm heap tăng lâu dài. Cần dùng heap analysis khi nghi ngờ retained object, không chỉ dựa vào allocation flame graph.
+Distinguish allocation rate from retained heap. Frequently allocated short-lived objects increase GC activity; objects retained by queues or caches cause sustained heap growth. Use heap analysis when retained objects are suspected, rather than relying solely on an allocation flame graph.
 
-### Lock và contention profiling
+### Lock and Contention Profiling
 
-Lock profile giúp tìm thread bị chặn hoặc chờ monitor. Với ứng dụng event-driven, contention có thể xuất hiện ở:
+Lock profiles uncover blocked threads or monitor waits. In event-driven applications, contention can appear at:
 
-- Một singleton listener có mutable state.
-- Shared cache hoặc map.
-- Khóa trên aggregate hoặc projection.
-- Database row lock.
-- Connection pool hoặc executor queue.
-- Một đoạn đồng bộ hóa bao quanh serialize hoặc xử lý event.
+- A singleton listener holding mutable state.
+- Shared caches or maps.
+- Locks on aggregates or projections.
+- Database row locks.
+- Connection pools or executor queues.
+- Synchronized blocks wrapping event serialization or handling.
 
-Nếu nhiều thread cùng chờ một lock, tăng concurrency có thể làm throughput tệ hơn. Hãy tìm critical section và thời gian giữ lock trước khi tăng số worker.
+If multiple threads wait on the same lock, raising concurrency can worsen throughput. Locate the critical section and hold duration before adding workers.
 
-### Wall-clock và I/O profiling
+### Wall-Clock and I/O Profiling
 
-Wall-clock profile ghi nhận thời gian thực mà thread dành cho cả chạy và chờ. Nó hữu ích khi CPU không cao nhưng request hoặc listener vẫn chậm.
+Wall-clock profiles record real elapsed time threads spend both running and waiting. They are useful when CPU is low yet requests or listeners remain slow.
 
-Cần phân biệt:
+Distinguish:
 - CPU execution time.
-- Thời gian chờ monitor/lock.
-- Thời gian chờ socket hoặc database.
-- Thời gian chờ executor hoặc queue.
-- Thời gian chờ scheduler và timer.
+- Monitor/lock wait time.
+- Socket or database wait time.
+- Executor or queue wait time.
+- Scheduler and timer wait time.
 
-Một profiler có thể đặt tên mode khác nhau; kiểm tra tài liệu của công cụ và phiên bản đang dùng trước khi diễn giải kết quả.
+Profilers may label modes differently; consult the documentation for your specific tool and version before interpreting results.
 
-## 4. Java Flight Recorder và JDK Mission Control
+## 4. Java Flight Recorder and JDK Mission Control
 
-Java Flight Recorder (JFR) là công cụ profiling và ghi sự kiện runtime tích hợp trong JDK hiện đại. JFR có thể thu thập thông tin về CPU samples, allocation, garbage collection, thread, lock, I/O và các sự kiện JVM khác với overhead thường phù hợp cho nhiều tình huống production khi cấu hình hợp lý.
+Java Flight Recorder (JFR) is a profiling and runtime event recording engine built into modern JDKs. JFR can capture CPU samples, allocations, garbage collection, threads, locks, I/O, and other JVM events with overhead typically suitable for many production scenarios when configured sensibly.
 
-JDK Mission Control (JMC) giúp mở file recording và phân tích:
-- Hot methods và execution samples.
-- Thread states và thread contention.
-- Allocation và garbage collection.
+JDK Mission Control (JMC) opens recording files and analyzes:
+- Hot methods and execution samples.
+- Thread states and thread contention.
+- Allocations and garbage collection.
 - Socket/file I/O.
-- GC pauses và heap behavior.
-- Các sự kiện runtime theo timeline.
+- GC pauses and heap behavior.
+- Runtime events along a timeline.
 
-### Bắt đầu recording bằng jcmd
+### Starting a Recording with jcmd
 
-Có thể kiểm tra tiến trình Java và recording đang có bằng các lệnh JDK:
+Inspect running Java processes and active recordings using JDK commands:
 
 ~~~bash
 jcmd -l
 jcmd <PID> JFR.check
 ~~~
 
-Bắt đầu một recording có thời hạn, dùng profile settings và ghi ra file:
+Start a time-bounded recording using profile settings and write to a file:
 
 ~~~bash
 jcmd <PID> JFR.start name=event-profile settings=profile duration=60s filename=event-profile.jfr
 ~~~
 
-Nếu muốn chủ động dừng trước thời hạn hoặc dump recording đang chạy:
+To stop early or dump an ongoing recording manually:
 
 ~~~bash
 jcmd <PID> JFR.dump name=event-profile filename=event-profile.jfr
 jcmd <PID> JFR.stop name=event-profile
 ~~~
 
-Thay `<PID>` bằng process ID thực tế. Các lệnh cần chạy bằng user có quyền attach phù hợp với JVM. Đường dẫn file phải có quyền ghi và đủ dung lượng. Tùy JDK version, runtime container và chính sách bảo mật, attach có thể bị giới hạn.
+Replace `<PID>` with the actual process ID. Commands must run as a user with appropriate JVM attach permissions. The target file path needs write permissions and sufficient disk space. Depending on JDK version, container runtime, and security policy, attach capabilities may be restricted.
 
-Có thể dùng `settings=default` cho recording nhẹ hơn hoặc `settings=profile` khi cần nhiều chi tiết hơn. Hãy kiểm tra cấu hình JFR và overhead trong môi trường đại diện trước khi thu trên production. Recording dài hoặc cấu hình quá chi tiết có thể tạo file lớn và tăng chi phí quan sát.
+Use `settings=default` for lighter overhead or `settings=profile` when more detail is needed. Test JFR settings and overhead in a representative environment before capturing in production. Long recordings or overly detailed configs can produce huge files and raise observability overhead.
 
-### Phân tích recording
+### Analyzing a Recording
 
-Mở file `event-profile.jfr` bằng JMC và kiểm tra theo giả thuyết:
+Open `event-profile.jfr` in JMC and inspect according to your hypothesis:
 
-1. Xem CPU usage và top methods trong khoảng tải cao.
-2. Chọn thread liên quan đến publisher hoặc listener.
-3. Kiểm tra stack trace có lặp lại ở serializer, mapper hoặc business code không.
-4. Xem allocation và GC nếu heap/GC là triệu chứng.
-5. Kiểm tra monitor blocked và thread park nếu throughput thấp dù CPU còn dư.
-6. Xem socket/database I/O nếu listener chờ downstream.
-7. So sánh các khoảng thời gian có và không có backlog.
+1. Check CPU usage and top methods during high-load windows.
+2. Filter to threads associated with publishers or listeners.
+3. Check whether stack traces repeat inside serializers, mappers, or business code.
+4. Inspect allocations and GC if heap/GC is the symptom.
+5. Check monitor blocks and thread parks if throughput is low despite spare CPU.
+6. Inspect socket/database I/O if listeners wait on downstream services.
+7. Compare windows with backlogs against windows without backlogs.
 
-Không kết luận từ một stack đơn lẻ. Hãy kiểm tra tỷ lệ xuất hiện, số thread bị ảnh hưởng, thời gian và mối liên hệ với workload.
+Never draw conclusions from a single stack trace. Verify occurrence frequency, number of affected threads, duration, and correlation with workload.
 
-## 5. Async-profiler và flame graph
+## 5. Async-profiler and Flame Graphs
 
-Async-profiler là một công cụ profiling cho JVM có thể lấy mẫu CPU, allocation, lock và một số dạng hoạt động khác tùy hệ điều hành và phiên bản. Công cụ thường tạo flame graph để biểu diễn stack trace tích lũy.
+Async-profiler is a JVM profiling tool capable of sampling CPU, allocations, locks, and other activity depending on the OS and version. It commonly generates flame graphs to visualize aggregated stack traces.
 
-Trong flame graph:
-- Trục ngang biểu diễn lượng mẫu tích lũy, không phải thứ tự thời gian.
-- Khối rộng cho biết stack hoặc method xuất hiện trong nhiều mẫu.
-- Khối cao thể hiện độ sâu của call stack.
-- Một nhánh rộng ở dưới thường là nơi đáng điều tra trước.
+In a flame graph:
+- The horizontal axis represents accumulated sample proportion, not chronological time order.
+- Wide frames indicate stacks or methods appearing in many samples.
+- Tall stacks show call stack depth.
+- Wide branches near the base are usually the first places to investigate.
 
-Có thể dùng các mode CPU, allocation hoặc lock để kiểm tra giả thuyết tương ứng. Hãy chọn mode theo tài liệu đúng phiên bản async-profiler, JVM và hệ điều hành. Không chạy đồng thời nhiều profiler nặng nếu chưa đánh giá overhead.
+Select CPU, allocation, or lock modes to test the matching hypothesis. Follow the documentation for your exact async-profiler version, JVM, and OS. Avoid running multiple heavy profilers simultaneously without measuring combined overhead.
 
-Flame graph giúp phát hiện hot path nhưng không chứng minh method đó là nguyên nhân gốc. Ví dụ Jackson xuất hiện rộng có thể do payload lớn, do serialize lặp hoặc do listener fan-out; cần kết hợp số event, kích thước payload và trace để giải thích.
+Flame graphs highlight hot paths, but do not prove a method itself is the root cause. For instance, Jackson appearing wide could stem from large payloads, repeated serialization, or listener fan-out; combine event rates, payload sizes, and traces to explain why.
 
-## 6. Profiling một luồng application event
+## 6. Profiling an Application Event Flow
 
-Đường đi event nên được chia thành các chặng có thể đo độc lập:
+Break the event path into independently measurable stages:
 
-1. Command handler và publisher tạo event.
-2. Ghi nhận publication vào Event Publication Registry.
-3. Serialize payload nếu implementation cần lưu event.
-4. Dispatch đến listener hoặc đưa task vào executor.
-5. Listener deserialize/map dữ liệu và thực hiện logic.
-6. Listener truy cập database hoặc dịch vụ ngoài.
-7. Registry cập nhật trạng thái hoàn tất.
-8. Adapter externalization gửi message đến broker nếu có.
-9. Consumer bên ngoài xử lý message và cập nhật projection.
+1. Command handler and publisher create the event.
+2. Publication is recorded in the Event Publication Registry.
+3. Payload is serialized if the implementation persists events.
+4. Event is dispatched to listeners or submitted to an executor.
+5. Listener deserializes/maps data and executes logic.
+6. Listener accesses the database or external services.
+7. Registry updates completion status.
+8. Externalization adapter sends messages to a broker if configured.
+9. External consumers process messages and update projections.
 
-Không phải ứng dụng nào cũng thực hiện mọi chặng theo cùng thứ tự hoặc dùng cùng serializer. Hãy dựa trên cấu hình thực tế và đo đúng ranh giới đang tồn tại.
+Not every application runs all stages in the same order or uses the same serializer. Base measurements on your actual configuration and boundaries.
 
-Một bảng phân tích có thể dùng:
+A breakdown table you can use:
 
-| Chặng | Metric/trace | Câu hỏi profiling |
+| Stage | Metric/Trace | Profiling Question |
 |---|---|---|
-| Publisher | Publish duration, event rate | Tạo event hoặc mapping có tốn CPU không? |
-| Registry persistence | DB duration, connection wait | Insert/update publication có chậm hoặc tranh chấp không? |
-| Serialization | Serialize duration, payload bytes | Mapper, reflection hoặc allocation có chiếm tài nguyên không? |
-| Executor | Queue depth, active threads | Task đang chờ hay thread bị block? |
-| Listener | Handler duration, CPU samples | Business logic nào là hot path? |
-| Downstream | DB/API latency, pool wait | Thread đang chờ tài nguyên nào? |
-| Externalization | Publish confirm latency, send rate | Network, conversion hay broker response gây chậm? |
-| Consumer | Consumer lag, processing duration | Nút thắt nằm ở dịch vụ nhận hay projection? |
+| Publisher | Publish duration, event rate | Does creating or mapping the event burn CPU? |
+| Registry persistence | DB duration, connection wait | Are publication inserts/updates slow or contended? |
+| Serialization | Serialize duration, payload bytes | Are mappers, reflection, or allocations consuming resources? |
+| Executor | Queue depth, active threads | Are tasks waiting or are threads blocked? |
+| Listener | Handler duration, CPU samples | Which business logic forms the hot path? |
+| Downstream | DB/API latency, pool wait | Which resource are threads waiting on? |
+| Externalization | Publish confirm latency, send rate | Is network, conversion, or broker response causing delay? |
+| Consumer | Consumer lag, processing duration | Is the bottleneck in the receiving service or projection? |
 
-Publication Registry đo trạng thái giao đến listener của ứng dụng; nó không thay thế profiling hoặc đo broker consumer. Nếu event được externalize, cần quan sát thêm chặng transport và consumer.
+The Publication Registry tracks delivery status to application listeners; it does not replace profiling or monitoring broker consumers. When events are externalized, observe transport and consumer stages as well.
 
-## 7. Tạo workload profiling đại diện
+## 7. Creating a Representative Profiling Workload
 
-Profile chỉ hữu ích nếu workload gần với production. Một test chỉ phát vài event nhỏ không phản ánh luồng có nhiều listener, payload lớn, database và retry.
+Profiles are only useful when the workload resembles production. A test emitting a handful of tiny events does not reflect flows with multiple listeners, large payloads, databases, and retries.
 
-Hãy chuẩn bị workload có kiểm soát:
+Prepare a controlled workload:
 
-- Event type đại diện cho luồng phổ biến và luồng nặng.
-- Payload với kích thước trung bình và phân vị lớn.
-- Số listener thực tế và fan-out tương ứng.
-- Tỷ lệ listener thành công/lỗi gần với workload dự kiến.
-- Cấu hình executor, connection pool và broker tương tự production.
-- Số instance và concurrency có ý nghĩa.
-- Tải ổn định đủ lâu để JIT warm-up và hệ thống đạt trạng thái steady state.
-- Một đợt burst nếu cần đánh giá allocation, queue và GC khi tải tăng đột biến.
+- Event types representing both common flows and heavy flows.
+- Payloads spanning median and high-percentile sizes.
+- Realistic listener counts and corresponding fan-out.
+- Listener success/failure ratios close to expected traffic.
+- Executor, connection pool, and broker configs matching production.
+- Meaningful instance counts and concurrency.
+- Steady load long enough for JIT warmup and steady-state behavior.
+- A burst phase when evaluating allocations, queues, and GC under spikes.
 
-Ghi lại tốc độ event, số listener, kích thước payload, backlog, latency p50/p95/p99, CPU, heap, GC và cấu hình môi trường cùng recording. Nếu không có thông tin workload, rất khó so sánh hai profile.
+Record event rate, listener count, payload size, backlog, p50/p95/p99 latency, CPU, heap, GC, and environment settings alongside each recording. Without workload metadata, comparing two profiles is nearly impossible.
 
-Không tạo tải production tùy tiện chỉ để lấy profile. Dùng staging hoặc canary có giới hạn; nếu cần thu production, chọn cửa sổ tải và thời lượng phù hợp với chính sách vận hành.
+Never generate synthetic production load just to grab a profile. Use staging or a bounded canary; when capturing in production, pick load windows and durations aligned with operational policy.
 
-## 8. Warm-up và cách lấy mẫu
+## 8. Warm-up and Sampling Practices
 
-JVM có JIT compilation, class loading, cache và connection pool. Những phút đầu sau startup có thể khác đáng kể so với steady state.
+The JVM performs JIT compilation, class loading, caching, and connection pooling. The first minutes after startup can look drastically different from steady state.
 
-Một quy trình đo hợp lý:
+A sound measurement procedure:
 
-1. Khởi động ứng dụng với cấu hình đã ghi lại.
-2. Đợi readiness và các dependency sẵn sàng.
-3. Phát workload warm-up để JIT và cache ổn định.
-4. Bắt đầu đo baseline metrics.
-5. Chạy workload ổn định trong khoảng thời gian xác định.
-6. Bắt đầu recording/profile trong cửa sổ đo.
-7. Kết thúc recording và lưu thông tin workload.
-8. Lặp lại cùng điều kiện để xác nhận kết quả có thể tái lập.
+1. Start the application with documented settings.
+2. Wait for readiness and dependencies to initialize.
+3. Run a warm-up workload so JIT and caches stabilize.
+4. Begin recording baseline metrics.
+5. Run steady load for a defined window.
+6. Capture the recording/profile during the measurement window.
+7. Stop the recording and archive workload metadata.
+8. Repeat under identical conditions to confirm reproducibility.
 
-Sampling profiler lấy mẫu stack theo chu kỳ, nên ít gây ảnh hưởng hơn instrumentation ở mọi method trong nhiều trường hợp. Nhưng sampling có thể bỏ lỡ method rất ngắn hoặc hiếm. Instrumentation profiler có thể đo chính xác hơn một số method nhưng làm thay đổi timing và overhead đáng kể.
+Sampling profilers inspect stacks periodically, causing far less perturbation than instrumenting every method in most cases. However, sampling can miss very brief or rare methods. Instrumentation profilers measure specific methods more precisely at the cost of altering timing and adding substantial overhead.
 
-Dùng sampling để tìm hot path trước. Chỉ dùng instrumentation hoặc event chi tiết hơn khi cần trả lời câu hỏi mà sampling không giải quyết được.
+Use sampling first to locate hot paths. Use instrumentation or finer-grained events only to answer questions sampling cannot resolve.
 
-## 9. Đọc CPU profile và flame graph
+## 9. Reading CPU Profiles and Flame Graphs
 
-Khi CPU profile cho thấy một method nổi bật, cần kiểm tra toàn bộ call path và workload liên quan.
+When a CPU profile highlights a prominent method, inspect the entire call path and associated workload.
 
-Ví dụ các dấu hiệu:
+Examples of common signals:
 
-- `ObjectMapper.writeValueAsBytes` hoặc các method Jackson rộng: kiểm tra payload size, cấu hình mapper và số lần serialize.
-- `StringBuilder`, encoder hoặc byte array copy rộng: kiểm tra tạo chuỗi, chuyển đổi charset và sao chép payload.
-- Collection mapping rộng: xem có tạo nhiều collection trung gian hoặc lặp qua dữ liệu không cần thiết.
-- Logging method rộng: giảm log đồng bộ hoặc format payload lớn ở hot path.
-- Reflection/proxy rộng: kiểm tra mapping và dispatch; không tối ưu framework internals nếu chưa chứng minh được lợi ích.
-- Domain method rộng: xem thuật toán, truy vấn lặp hoặc việc tải entity không cần thiết.
+- Wide `ObjectMapper.writeValueAsBytes` or Jackson frames: check payload size, mapper reuse/config, and serialization counts.
+- Wide `StringBuilder`, encoders, or byte-array copies: inspect string construction, charset conversion, and payload copying.
+- Wide collection mapping: check for unnecessary intermediate collections or redundant iterations.
+- Wide logging methods: reduce synchronous logging or formatting large payloads on hot paths.
+- Wide reflection/proxy frames: check mapping and dispatch; avoid tuning framework internals without proven gains.
+- Wide domain methods: examine algorithms, repeated queries, or unnecessary entity loading.
 
-CPU profile thể hiện nơi CPU được dùng, không phải nơi mọi latency phát sinh. Nếu CPU thấp mà listener chậm, chuyển sang wall-clock, thread, lock và I/O analysis.
+CPU profiles show where CPU is spent, not where all latency originates. If CPU is low while listeners are slow, switch to wall-clock, thread, lock, and I/O analysis.
 
-Sau khi thay đổi, đo lại cùng workload. Một method bớt CPU nhưng tạo thêm allocation hoặc tăng database round-trip có thể làm end-to-end latency xấu hơn.
+After making a change, re-measure on the same workload. A method that uses less CPU while allocating more objects or adding database round trips can worsen end-to-end latency.
 
-## 10. Đọc allocation và GC profile
+## 10. Reading Allocation and GC Profiles
 
-Event processing thường tạo nhiều object ngắn hạn: event envelope, DTO, JSON tree, byte array, message properties và collection. Allocation rate cao có thể khiến GC chạy thường xuyên, dù heap sau GC vẫn còn trống.
+Event processing often creates many short-lived objects: event envelopes, DTOs, JSON trees, byte arrays, message properties, and collections. High allocation rates can trigger frequent GC even when post-GC heap remains mostly free.
 
-Hãy xem:
+Inspect:
 - Bytes allocated per event.
-- Allocation rate theo thời gian.
-- Loại object được tạo nhiều nhất.
-- Object nào được giữ lại bởi queue hoặc listener.
-- GC frequency, pause duration và concurrent GC CPU.
-- Heap occupancy sau GC.
-- Số lượng thread-local hoặc cache giữ object lâu dài.
+- Allocation rate over time.
+- Most frequently allocated object types.
+- Objects retained by queues or listeners.
+- GC frequency, pause duration, and concurrent GC CPU.
+- Heap occupancy after GC.
+- Thread-locals or caches holding objects long-term.
 
-Các hướng tối ưu thường gặp:
-- Giảm payload và tránh serialize object graph dư thừa.
-- Tránh tạo nhiều bản sao byte array hoặc String.
-- Dùng DTO gọn thay entity ORM.
-- Hạn chế collection trung gian trong hot path.
-- Giới hạn queue trong bộ nhớ để backlog không giữ vô hạn object.
-- Không cache payload/event nếu không có chính sách kích thước và eviction rõ.
+Common optimization directions:
+- Shrink payloads and avoid serializing bloated object graphs.
+- Avoid creating redundant `byte[]` or `String` copies.
+- Use compact DTOs instead of ORM entities.
+- Limit intermediate collections on hot paths.
+- Bound in-memory queues so backlogs never retain unbounded objects.
+- Never cache payloads/events without explicit size caps and eviction policies.
 
-Không tối ưu bằng object pooling một cách mặc định. Pooling có thể giữ object lâu hơn, tạo contention và làm code phức tạp. Chỉ cân nhắc sau khi profile chứng minh allocation cụ thể là bottleneck và benchmark cho thấy cải thiện.
+Do not default to object pooling. Pooling can extend object lifetimes, introduce lock contention, and complicate code. Consider it only after profiling proves a specific allocation is the bottleneck and benchmarks confirm a net gain.
 
-## 11. Thread, lock và blocking I/O
+## 11. Threads, Locks, and Blocking I/O
 
-Event listener bất đồng bộ thường chạy trên executor. Nếu thread pool có nhiều thread nhưng downstream chỉ có ít connection, thread có thể chờ pool thay vì làm việc hữu ích.
+Asynchronous event listeners normally run on an executor. If a thread pool has many threads while downstream holds few connections, threads sit waiting on the pool instead of doing useful work.
 
-Khi profile thread, kiểm tra:
-- RUNNABLE: thread đang chạy hoặc sẵn sàng chạy; cần đối chiếu CPU.
-- BLOCKED: thread chờ monitor lock.
-- WAITING/TIMED_WAITING: thread chờ condition, queue, future, sleep hoặc timeout.
-- Socket read/write: thread chờ network.
-- JDBC call: thread chờ database hoặc connection pool.
-- Executor queue: task chưa được thread xử lý.
+When profiling threads, check:
+- `RUNNABLE`: threads running or ready to run; cross-check against CPU.
+- `BLOCKED`: threads waiting on monitor locks.
+- `WAITING`/`TIMED_WAITING`: threads waiting on conditions, queues, futures, sleeps, or timeouts.
+- Socket read/write: threads waiting on the network.
+- JDBC calls: threads waiting on the database or connection pool.
+- Executor queue: tasks not yet picked up by a thread.
 
-Một thread dump tại một thời điểm có thể giúp hiểu trạng thái, nhưng nhiều thread dump cách nhau một khoảng ngắn sẽ cho biết trạng thái có kéo dài hay chỉ thoáng qua. JFR có thể bổ sung timeline cho lock và thread events.
+One thread dump captures a single instant, whereas several dumps taken at short intervals show whether a state persists or is transient. JFR can supplement dumps with a timeline of lock and thread events.
 
-Nếu listener gọi dịch vụ ngoài đồng bộ, profiling có thể cho thấy phần lớn thời gian nằm ở socket wait. Khi đó tối ưu CPU không giải quyết được bottleneck; cần xem timeout, connection reuse, concurrency, batching, async client hoặc giới hạn tải.
+If a listener calls external services synchronously, profiling may reveal most time spent in socket waits. In that case, CPU tuning will not fix the bottleneck; look at timeouts, connection reuse, concurrency, batching, async clients, or load limits.
 
-## 12. Đo serializer và Event Publication Registry
+## 12. Measuring Serializers and the Event Publication Registry
 
-Serialization và persistence có thể nằm trên đường phát hoặc phục hồi publication. Hãy đo riêng thời gian và tài nguyên:
+Serialization and persistence can sit on both the publish path and the publication recovery path. Measure time and resources separately:
 
-- Thời gian serialize/deserialize theo event type.
-- Payload bytes trung bình và p95.
+- Serialization/deserialization duration per event type.
+- Average and p95 payload bytes.
 - Allocation bytes per event.
-- Thời gian ghi publication và cập nhật trạng thái hoàn tất.
-- Database connection acquisition và query latency.
-- Lock wait/deadlock.
-- Số publication chưa hoàn tất và tuổi lớn nhất.
+- Time to insert publications and update completion status.
+- Database connection acquisition and query latency.
+- Lock waits/deadlocks.
+- Incomplete publication count and oldest age.
 
-Không suy luận registry chậm chỉ từ việc bảng publication tăng. Có thể listener đang chậm hoặc executor không theo kịp. Cần kết hợp database metrics và profile thread để phân biệt thời gian query với thời gian chờ connection.
+Do not conclude the registry itself is slow merely because the publication table grows. Listeners might be slow or executors falling behind. Combine database metrics with thread profiles to separate query duration from connection wait time.
 
-Tránh viết truy vấn trực tiếp vào schema nội bộ của registry chỉ để đo performance nếu framework cung cấp API hoặc metric phù hợp. Schema có thể thay đổi theo implementation/version; dashboard nên dựa trên contract quan sát được.
+Avoid writing direct queries against internal registry schemas purely for performance monitoring when the framework provides appropriate APIs or metrics. Schemas may change across implementations/versions; dashboards should rely on observable contracts.
 
-## 13. Profiling listener và fan-out
+## 13. Profiling Listeners and Fan-out
 
-Một event có thể được giao cho nhiều listener. Tổng chi phí có thể tăng theo số listener, nhưng không nhất thiết tuyến tính vì listener dùng chung CPU, database, cache hoặc executor.
+One event can be delivered to multiple listeners. Total cost rises with listener count, though not necessarily linearly since listeners share CPU, databases, caches, or executors.
 
-Khi thêm listener mới, đo:
-- Chi phí dispatch và tạo publication.
-- Số publication tăng thêm trên mỗi event.
-- Executor queue và thread utilization.
-- Listener latency theo từng loại.
-- Database queries và connection usage.
-- Tổng CPU/alloc trên mỗi event nguồn.
-- Tác động đến các listener hiện có.
+When adding a new listener, measure:
+- Dispatch and publication creation cost.
+- Additional publications created per event.
+- Executor queue and thread utilization.
+- Latency per listener type.
+- Database queries and connection usage.
+- Total CPU/allocations per source event.
+- Impact on existing listeners.
 
-Nếu một listener rất chậm, hãy tách nó khỏi executor hoặc luồng có SLO nghiêm ngặt khi kiến trúc cho phép. Nếu nhiều listener cùng ghi một database, tối ưu truy vấn và transaction trước khi tăng concurrency.
+If one listener is very slow, isolate it from executors or lanes with strict SLOs where architecture permits. If several listeners write to the same database, optimize queries and transactions before scaling concurrency.
 
-Không kết luận một listener là nguyên nhân chỉ vì nó có duration lớn. Có thể listener đang chờ một downstream mà nhiều luồng khác cũng sử dụng. Tracing và profiling cần được đọc cùng nhau.
+Do not blame a listener solely because it exhibits high duration. That listener might be waiting on a shared downstream resource stressed by other flows. Read traces and profiles together.
 
-## 14. Profiling externalization và broker adapter
+## 14. Profiling Externalization and Broker Adapters
 
-Khi application event được externalize, có thêm serialization cho wire format, network I/O, broker confirm và consumer processing. Cần phân biệt thời gian publisher gửi message với thời gian consumer hoàn tất.
+When application events are externalized, wire-format serialization, network I/O, broker confirmations, and consumer processing come into play. Separate the time the publisher sends a message from the time consumers finish processing.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Adapter có serialize lại payload hay chuyển đổi DTO không?
-- Có sao chép payload nhiều lần giữa object, byte array và message wrapper không?
-- Publisher confirm latency có tăng không?
-- Connection/channel có được tái sử dụng không?
-- Broker có flow control hoặc disk alarm không?
-- Consumer prefetch và concurrency có phù hợp không?
-- Consumer lag tăng ở partition hoặc queue nào?
-- Retry có tạo thêm CPU/network load không?
+- Does the adapter re-serialize payloads or re-map DTOs?
+- Are payloads copied multiple times across objects, byte arrays, and message wrappers?
+- Is publisher confirm latency rising?
+- Are connections/channels being reused?
+- Is the broker experiencing flow control or disk alarms?
+- Are consumer prefetch and concurrency sized properly?
+- On which partitions or queues is consumer lag growing?
+- Are retries adding extra CPU/network load?
 
-Nếu publisher nhanh nhưng consumer lag tăng, profiling publisher không giải quyết được vấn đề. Cần profile consumer process và kiểm tra broker metrics riêng. Với RabbitMQ, quan sát ready/unacked và consumer count; với Kafka, xem consumer lag, partition assignment và poll/commit behavior.
+If the publisher is fast while consumer lag grows, profiling the publisher will not solve the problem. Profile the consumer process and inspect broker metrics separately. For RabbitMQ, monitor ready/unacked counts and consumer count; for Kafka, check consumer lag, partition assignments, and poll/commit behavior.
 
-## 15. Dùng tracing để nối profile với event
+## 15. Using Tracing to Link Profiles to Events
 
-Profiler thường quan sát stack trong JVM, trong khi tracing theo dõi một event cụ thể qua các chặng. Để kết nối hai góc nhìn, event nên mang metadata truy vết ổn định:
+Profilers examine stacks inside a JVM, while tracing follows a specific event across stages. To connect both views, events should carry stable tracing metadata:
 
-- eventId để nhận diện event.
-- correlationId để liên kết luồng nghiệp vụ.
-- causationId để biết message nào tạo ra event.
-- eventType để phân nhóm.
-- aggregateId hoặc business key khi được phép.
-- timestamp hoặc sequence có ý nghĩa.
+- `eventId` to identify the event.
+- `correlationId` to link the business flow.
+- `causationId` to identify which message triggered the event.
+- `eventType` for grouping.
+- `aggregateId` or business key when permitted.
+- Meaningful timestamps or sequence numbers.
 
-Không đưa các ID có cardinality cao thành metric tag. Chúng phù hợp với log/trace hoặc công cụ tra cứu có phân quyền. Metrics nên dùng tag giới hạn như event type, listener name, outcome và destination đã chuẩn hóa.
+Do not turn high-cardinality IDs into metric tags. They belong in logs/traces or permissioned lookup tools. Metrics should use bounded tags like normalized event type, listener name, outcome, and destination.
 
-Trong async execution, trace context cần được truyền qua executor hoặc transport bằng cơ chế instrumentation phù hợp. Không giả định ThreadLocal tự động tồn tại sau khi chuyển thread hoặc qua broker.
+In async execution, propagate trace context across executors or transports via proper instrumentation. Never assume `ThreadLocal` values survive thread hops or broker boundaries automatically.
 
-## 16. So sánh trước và sau tối ưu
+## 16. Comparing Before and After Optimization
 
-Một thay đổi chỉ được xem là cải thiện khi kết quả được đo lại trên cùng workload và điều kiện tương đương.
+A change counts as an improvement only after re-measuring on the same workload under equivalent conditions.
 
-Ghi baseline:
+Record a baseline:
 
-| Chỉ số | Trước thay đổi | Sau thay đổi |
-|---|---:|---:|
-| Event throughput | Đo thực tế | Đo lại |
-| Listener latency p95/p99 | Đo thực tế | Đo lại |
-| CPU per event | Đo thực tế | Đo lại |
-| Allocation bytes/event | Đo thực tế | Đo lại |
-| GC pause/time | Đo thực tế | Đo lại |
-| Oldest publication age | Đo thực tế | Đo lại |
-| Executor queue depth | Đo thực tế | Đo lại |
-| DB wait/lock time | Đo thực tế | Đo lại |
+| Metric | Before Change | After Change |
+|---|---|---|
+| Event throughput | Measured actual | Re-measured |
+| Listener latency p95/p99 | Measured actual | Re-measured |
+| CPU per event | Measured actual | Re-measured |
+| Allocation bytes/event | Measured actual | Re-measured |
+| GC pause/time | Measured actual | Re-measured |
+| Oldest publication age | Measured actual | Re-measured |
+| Executor queue depth | Measured actual | Re-measured |
+| DB wait/lock time | Measured actual | Re-measured |
 
-Giữ nguyên event mix, payload, listener set, concurrency, JVM flags và dependency version khi so sánh. Nếu một điều kiện buộc phải thay đổi, ghi rõ để tránh kết luận sai.
+Keep event mix, payloads, listener set, concurrency, JVM flags, and dependency versions constant across comparisons. If any condition must change, document it clearly to avoid false conclusions.
 
-Không chỉ tối ưu average latency. Theo dõi tail latency, tỷ lệ lỗi, retry, duplicate và backlog. Tối ưu throughput bằng cách tăng concurrency có thể làm p99 tệ hơn hoặc gây quá tải database.
+Do not optimize only for average latency. Watch tail latency, error rates, retries, duplicates, and backlogs. Boosting throughput by cranking up concurrency can worsen p99 or overload the database.
 
-## 17. Những sai lầm thường gặp khi profiling
+## 17. Common Profiling Mistakes
 
-**Profile workload không đại diện.** Event nhỏ, ít listener hoặc không có database khiến kết quả không giống production.
+**Profiling an unrepresentative workload.** Tiny events, few listeners, or no database yield results unlike production.
 
-**Đo ngay sau startup.** JIT, class loading và cache chưa ổn định có thể làm sai số liệu.
+**Measuring right after startup.** Unsettled JIT, class loading, and caches skew numbers.
 
-**Chỉ nhìn CPU.** CPU thấp nhưng thread có thể chờ lock, database, network hoặc executor.
+**Looking only at CPU.** CPU may be low while threads wait on locks, databases, networks, or executors.
 
-**Bật quá nhiều instrumentation.** Profiler có thể làm thay đổi timing, allocation và lock behavior.
+**Enabling excessive instrumentation.** Profilers can distort timing, allocations, and lock behavior.
 
-**Đọc flame graph như timeline.** Chiều ngang biểu diễn lượng mẫu tích lũy, không phải thứ tự thời gian.
+**Reading flame graphs as timelines.** Horizontal width represents accumulated sample volume, not chronological order.
 
-**Tối ưu method nổi bật mà không hiểu call path.** Method có thể xuất hiện rộng vì được gọi nhiều lần do một vòng lặp hoặc fan-out sai.
+**Optimizing a prominent method without understanding the call path.** A method may look wide because it is called repeatedly by a loop or misconfigured fan-out.
 
-**Thay nhiều biến cùng lúc.** Không thể quy kết cải thiện cho một thay đổi cụ thể.
+**Changing multiple variables at once.** Makes it impossible to attribute gains to a specific change.
 
-**Bỏ qua tính đúng đắn.** Giảm latency bằng cách bỏ listener, bỏ ack hoặc giảm độ bền publication có thể làm mất event hoặc sai nghiệp vụ.
+**Ignoring correctness.** Cutting latency by dropping listeners, skipping acks, or weakening publication durability can lose events or corrupt business state.
 
-**Giữ recording quá lâu.** File lớn, overhead và dữ liệu nhạy cảm có thể tạo rủi ro vận hành.
+**Leaving recordings running too long.** Large files, overhead, and sensitive data create operational risks.
 
-## 18. Quy trình profiling thực tế
+## 18. Practical Profiling Workflow
 
-Có thể áp dụng quy trình lặp sau:
+Follow this iterative process:
 
-1. **Xác định triệu chứng:** throughput, latency, CPU, heap, GC, lock hay backlog.
-2. **Chọn một giả thuyết:** nêu rõ thành phần và loại tài nguyên nghi ngờ.
-3. **Chọn workload:** event type, payload, listener, concurrency và tải đại diện.
-4. **Ghi baseline:** metrics, trace, JVM configuration và môi trường.
-5. **Warm-up:** để JVM và dependency đạt trạng thái ổn định.
-6. **Thu profile:** dùng JFR hoặc profiler phù hợp, giới hạn thời gian và mức chi tiết.
-7. **Phân tích:** tìm hot method, allocation, blocking, contention hoặc I/O wait.
-8. **Đối chiếu:** liên kết profile với listener, event type và trace.
-9. **Đưa ra một thay đổi nhỏ:** sửa bottleneck có bằng chứng.
-10. **Đo lại:** chạy cùng workload và so sánh cùng bộ chỉ số.
-11. **Kiểm tra tính đúng đắn:** xác minh publication không mất, listener không bị bỏ qua, retry/idempotency vẫn đúng.
-12. **Ghi kết quả:** lưu recording đã được làm sạch, cấu hình, giả thuyết, phát hiện và kết quả trước/sau.
+1. **Identify the symptom:** throughput, latency, CPU, heap, GC, locks, or backlog.
+2. **Pick one hypothesis:** name the suspected component and resource type.
+3. **Select a workload:** representative event types, payloads, listeners, concurrency, and load.
+4. **Capture the baseline:** metrics, traces, JVM configuration, and environment details.
+5. **Warm up:** allow the JVM and dependencies to reach steady state.
+6. **Capture the profile:** use JFR or a suitable profiler with bounded duration and detail.
+7. **Analyze:** locate hot methods, allocations, blocking, contention, or I/O waits.
+8. **Correlate:** link findings to listeners, event types, and traces.
+9. **Make one small change:** fix an evidenced bottleneck.
+10. **Re-measure:** run the same workload and compare the same metric set.
+11. **Verify correctness:** confirm no publications are lost, no listeners skipped, and retries/idempotency remain intact.
+12. **Document results:** save sanitized recordings, configs, hypotheses, findings, and before/after numbers.
 
-Nếu profile không xác nhận giả thuyết, quay lại metrics/tracing để chọn hướng khác. Không tối ưu theo cảm giác.
+If the profile disproves the hypothesis, return to metrics/tracing to choose a new direction. Never optimize by guesswork.
 
-## 19. Bảo mật và an toàn khi thu profile
+## 19. Security and Safety When Capturing Profiles
 
-Recording và heap dump có thể chứa thông tin nhạy cảm: chuỗi kết nối, token, payload event, dữ liệu cá nhân hoặc nội dung request. Dù profiler không cố ý thu payload, một số event hoặc heap snapshot có thể giữ tham chiếu đến object chứa dữ liệu đó.
+Recordings and heap dumps can contain sensitive data: connection strings, tokens, event payloads, personal data, or request bodies. Even if a profiler does not target payloads directly, events or heap snapshots can retain references to objects holding such data.
 
-Áp dụng các nguyên tắc:
+Apply these safeguards:
 
-- Chỉ thu profile trong thời gian và phạm vi cần thiết.
-- Dùng workload giả lập hoặc dữ liệu đã làm sạch khi có thể.
-- Bảo vệ file JFR, heap dump và flame graph như dữ liệu nội bộ.
-- Giới hạn quyền truy cập và thời gian lưu.
-- Không đính kèm payload hoặc secret vào báo cáo profiling.
-- Xóa recording tạm sau khi phân tích theo chính sách.
-- Đánh giá overhead trước khi bật profiler ở production.
-- Không dùng công cụ attach hoặc agent chưa được phê duyệt trên môi trường nhạy cảm.
+- Capture profiles only for the necessary duration and scope.
+- Use synthetic workloads or sanitized data whenever possible.
+- Protect JFR files, heap dumps, and flame graphs as sensitive internal artifacts.
+- Restrict access permissions and retention windows.
+- Never attach raw payloads or secrets to profiling reports.
+- Delete temporary recordings after analysis per policy.
+- Assess overhead before enabling profilers in production.
+- Never use unapproved attach tools or agents in sensitive environments.
 
-## 20. Checklist profiling cho application events
+## 20. Profiling Checklist for Application Events
 
-- [ ] Đã xác định triệu chứng và giả thuyết có thể kiểm chứng.
-- [ ] Đã có baseline metrics và trace.
-- [ ] Workload có event mix, payload và fan-out đại diện.
-- [ ] JVM đã warm-up trước khi đo.
-- [ ] Chọn đúng CPU, allocation, lock hoặc wall-clock profiling.
-- [ ] Recording có thời lượng và mức chi tiết giới hạn.
-- [ ] Đã kiểm tra hot methods và call stacks.
-- [ ] Đã phân tích allocation, GC và retained object khi cần.
-- [ ] Đã kiểm tra thread state, lock, executor và I/O wait.
-- [ ] Đã đo riêng publisher, registry, listener và adapter.
-- [ ] Đã phân biệt publication backlog với broker/consumer lag.
-- [ ] Có event/correlation metadata để nối profile với trace.
-- [ ] Đã so sánh trước/sau trên cùng workload.
-- [ ] Đã xác minh retry, idempotency và publication correctness sau tối ưu.
-- [ ] Recording và báo cáo được bảo vệ khỏi lộ dữ liệu nhạy cảm.
+- [ ] Defined a symptom and a testable hypothesis.
+- [ ] Captured baseline metrics and traces.
+- [ ] Workload reflects representative event mix, payloads, and fan-out.
+- [ ] JVM warmed up prior to measurement.
+- [ ] Selected appropriate CPU, allocation, lock, or wall-clock profiling.
+- [ ] Recording duration and detail level are bounded.
+- [ ] Inspected hot methods and call stacks.
+- [ ] Analyzed allocations, GC, and retained objects where needed.
+- [ ] Checked thread states, locks, executors, and I/O waits.
+- [ ] Measured publisher, registry, listeners, and adapters separately.
+- [ ] Distinguished publication backlogs from broker/consumer lag.
+- [ ] Event/correlation metadata links profiles with traces.
+- [ ] Compared before and after on the exact same workload.
+- [ ] Verified retry, idempotency, and publication correctness after optimization.
+- [ ] Recordings and reports are protected against sensitive data exposure.
 
-## 21. Nguyên tắc đo đạc bằng profiling
+## 21. Principles of Profiling-Driven Measurement
 
-Profiling giúp tìm chi phí thực sự bên trong JVM: CPU hot path, allocation, GC, lock contention và thời gian chờ I/O. Với Spring Modulith application events, hãy đo riêng publisher, Event Publication Registry, executor, listener và adapter externalization; dùng metrics và tracing để xác định chặng chậm, rồi dùng JFR hoặc profiler phù hợp để tìm nguyên nhân bên trong chặng đó.
+Profiling uncovers real costs inside the JVM: CPU hot paths, allocations, GC, lock contention, and I/O wait times. For Spring Modulith application events, measure publishers, the Event Publication Registry, executors, listeners, and externalization adapters separately; use metrics and tracing to narrow down the slow stage, then apply JFR or an appropriate profiler to uncover the root cause inside that stage.
 
-Luôn đo trên workload đại diện, có warm-up, baseline và so sánh trước/sau. Chỉ tối ưu khi có bằng chứng và xác minh lại tính đúng đắn của publication, retry và listener. Cách làm này giúp cải thiện hiệu năng mà vẫn giữ được độ tin cậy của giao tiếp bất đồng bộ giữa các module.
+Always measure on representative workloads with warm-up, baselines, and before/after comparisons. Optimize only on evidence and re-verify publication, retry, and listener correctness. This discipline improves performance while preserving the reliability of asynchronous inter-module communication.

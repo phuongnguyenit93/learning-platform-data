@@ -1,78 +1,78 @@
-# Giới hạn số lần thử
+# Limiting retry attempts
 
-Khi một listener xử lý application event thất bại, hệ thống cần quyết định có nên thử lại hay chuyển sự kiện sang trạng thái cần xử lý riêng. Nếu thử lại vô hạn, một sự cố kéo dài có thể tạo ra vòng lặp lỗi, chiếm hết worker, làm tăng tải lên dịch vụ đang gặp sự cố và giữ các publication ở trạng thái chưa hoàn tất trong thời gian dài. Nếu dừng quá sớm, lỗi tạm thời có thể làm gián đoạn một quy trình nghiệp vụ vốn có thể tự phục hồi.
+When an application event listener fails, the system must decide whether to retry or move the event to a separate handling state. If retries run infinitely, a prolonged outage can create an error loop, exhaust workers, increase load on the failing service, and keep publications incomplete for a long time. If retries stop too early, a transient error can interrupt a business workflow that could have recovered on its own.
 
-Trong Spring Modulith, application event giúp các module giao tiếp qua hợp đồng sự kiện. Event Publication Registry theo dõi publication tương ứng với từng listener và có thể lưu các publication chưa hoàn tất khi ứng dụng được cấu hình với kho lưu trữ phù hợp. Registry cung cấp nền tảng để khôi phục việc xử lý; chính sách giới hạn số lần thử vẫn cần được thiết kế rõ ràng ở cấp ứng dụng.
+In Spring Modulith, application events enable modules to communicate via event contracts. The Event Publication Registry tracks publications per listener and can persist incomplete publications when the application is configured with an appropriate store. The registry provides the foundation for recovering processing; the attempt-limiting policy still needs to be explicitly designed at the application level.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xác định lỗi nào có thể thử lại và lỗi nào cần kết thúc ngay.
-- Đặt giới hạn tổng số lần thực thi, bao gồm lần đầu tiên.
-- Chọn khoảng chờ tăng dần, giới hạn thời gian chờ và tránh nhiều consumer thử lại đồng thời.
-- Kết hợp retry của listener với Event Publication Registry mà không vô tình tạo retry vô hạn.
-- Lưu trạng thái thử lại, xử lý publication hết lượt và bảo đảm thao tác nghiệp vụ có tính idempotent.
-- Kiểm thử và quan sát vòng đời của một publication từ lúc phát sinh lỗi đến khi hoàn tất hoặc chuyển sang xử lý bù trừ.
+- Determine which errors are retryable and which should terminate immediately.
+- Set a cap on total executions, including the initial attempt.
+- Choose progressive wait intervals, cap wait durations, and prevent multiple consumers from retrying concurrently.
+- Combine listener retries with the Event Publication Registry without accidentally creating infinite retries.
+- Persist retry state, handle exhausted publications, and ensure business operations are idempotent.
+- Test and observe a publication's lifecycle from failure occurrence to completion or transition to compensation.
 
-## 1. Vì sao phải giới hạn số lần thử?
+## 1. Why must retry attempts be limited?
 
-Một listener có thể thất bại vì nhiều nguyên nhân: dịch vụ bên ngoài tạm thời không truy cập được, giới hạn tốc độ bị vượt, cơ sở dữ liệu đang bận, dữ liệu đầu vào không hợp lệ hoặc một quy tắc nghiệp vụ bị vi phạm. Những nguyên nhân này không có cùng cách xử lý.
+A listener can fail for many reasons: an external service is temporarily unreachable, a rate limit is exceeded, the database is busy, input data is invalid, or a business rule is violated. These causes do not share the same resolution.
 
-Retry phù hợp với lỗi có khả năng biến mất theo thời gian. Nó không thể sửa một yêu cầu sai, một tài khoản không tồn tại hay một trạng thái nghiệp vụ bị cấm. Khi hệ thống lặp lại một thao tác không thể thành công, mỗi lần thử chỉ tiêu tốn thêm tài nguyên và có thể làm tình trạng quá tải nghiêm trọng hơn.
+Retry fits errors that are likely to disappear over time. It cannot fix a malformed request, a non-existent account, or a forbidden business state. When the system repeats an operation that cannot succeed, each attempt consumes more resources and can worsen overload.
 
-Giới hạn số lần thử tạo ra một điểm kết thúc xác định. Khi đạt giới hạn, hệ thống có thể ghi nhận publication cần can thiệp, phát cảnh báo hoặc khởi chạy quy trình bù trừ đã được thiết kế cho nghiệp vụ đó.
+Limiting attempts establishes a deterministic stopping point. When the limit is reached, the system can record the publication as needing intervention, emit an alert, or launch a compensation workflow designed for that business case.
 
-### Phân loại lỗi trước khi retry
+### Classifying errors before retrying
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error category | Examples | Handling approach |
 |---|---|---|
-| Tạm thời | Timeout, kết nối bị ngắt, HTTP 503, giới hạn tốc độ tạm thời | Có thể retry với backoff; tôn trọng thời gian chờ do dịch vụ trả về nếu có |
-| Vĩnh viễn hoặc do dữ liệu | Payload thiếu trường bắt buộc, mã khách hàng không tồn tại, dữ liệu không qua validation | Không retry tự động; ghi nhận lỗi và chuyển sang xử lý dữ liệu hoặc nghiệp vụ |
-| Xung đột có thể tự hết | Optimistic locking conflict, tài nguyên đang được cập nhật | Chỉ retry nếu thao tác có thể chạy lại an toàn và xung đột có khả năng biến mất |
-| Chưa phân loại | Exception chưa rõ nguyên nhân | Mặc định xử lý thận trọng; bổ sung phân loại trước khi cho phép retry rộng |
+| Transient | Timeout, dropped connection, HTTP 503, temporary rate limit | Retryable with backoff; respect service-returned wait duration if provided |
+| Permanent or data-related | Payload missing required field, non-existent customer ID, failed validation | Do not retry automatically; record error and route to data or business handling |
+| Self-resolving conflict | Optimistic locking conflict, resource currently being updated | Retry only if the operation can re-run safely and the conflict is likely to clear |
+| Unclassified | Exception of unknown cause | Default to conservative handling; add classification before allowing broad retries |
 
-Không nên phân loại chỉ dựa trên việc exception có phải `RuntimeException` hay không. Hãy dùng loại exception, mã phản hồi và ngữ cảnh nghiệp vụ để quyết định. Ví dụ, HTTP 429 thường có thể thử lại sau một khoảng chờ; HTTP 400 thường chỉ nên thử lại sau khi dữ liệu hoặc yêu cầu được sửa.
+Do not classify solely based on whether an exception is a `RuntimeException`. Use exception type, response code, and business context to decide. For instance, HTTP 429 can usually be retried after a wait; HTTP 400 should generally only be retried after data or the request is corrected.
 
-## 2. Xác định ngân sách retry
+## 2. Defining the retry budget
 
-`maxAttempts` là tổng số lần thực thi tối đa cho một publication tại một listener, tính cả lần đầu. Vì vậy, `maxAttempts = 3` có nghĩa là một lần chạy ban đầu và tối đa hai lần chạy lại.
+`maxAttempts` is the maximum total number of executions for a publication at a single listener, including the first attempt. Thus, `maxAttempts = 3` means one initial run and at most two retries.
 
-Ngân sách nên được xác định theo khả năng phục hồi của phụ thuộc và thời gian nghiệp vụ cho phép chờ. Một thao tác cập nhật trạng thái đơn giản có thể dùng ngân sách ngắn. Một tích hợp bên ngoài có thời gian gián đoạn dài hơn có thể cần khoảng chờ lớn hơn, nhưng vẫn phải có giới hạn tổng thời gian.
+The budget should be chosen based on dependency recovery characteristics and how long the business process can wait. A simple status update may use a short budget. An external integration with longer outages may need larger wait intervals, while still imposing a total time cap.
 
-Một chính sách thường gồm các tham số sau:
+A policy typically includes the following parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `maxAttempts` | Tổng số lần thực thi tối đa, tính cả lần đầu |
-| `initialDelay` | Thời gian chờ sau lần thất bại đầu tiên |
-| `multiplier` | Hệ số tăng thời gian chờ sau mỗi lần thất bại |
-| `maxDelay` | Mức chờ tối đa cho một lần retry |
-| `maxElapsedTime` | Tổng khoảng thời gian tối đa dành cho retry |
-| `jitter` | Độ ngẫu nhiên thêm vào thời gian chờ để tránh nhiều worker retry cùng lúc |
+| `maxAttempts` | Maximum total number of executions, including the first attempt |
+| `initialDelay` | Wait time after the first failure |
+| `multiplier` | Factor by which wait time increases after each failure |
+| `maxDelay` | Maximum wait cap for a single retry |
+| `maxElapsedTime` | Maximum total duration allocated to retries |
+| `jitter` | Randomness added to wait time to prevent multiple workers from retrying simultaneously |
 
-Với exponential backoff, khoảng chờ cơ sở sau lần thất bại thứ `k` có thể tính như sau:
+With exponential backoff, the base delay after the `k`-th failure can be computed as:
 
 \[
 d_k = \min(d_{max}, d_0 \times m^{k-1})
 \]
 
-Trong đó `d0` là `initialDelay`, `m` là `multiplier` và `dmax` là `maxDelay`. Có thể thêm jitter vào khoảng chờ cơ sở để phân tán các lần retry. Jitter đặc biệt hữu ích khi nhiều publication cùng thất bại vì một dịch vụ chung.
+Where `d0` is `initialDelay`, `m` is `multiplier`, and `dmax` is `maxDelay`. Jitter can be added to the base delay to spread out retries. Jitter is especially helpful when many publications fail together due to a shared dependency.
 
-Ví dụ, với `maxAttempts = 4`, `initialDelay = 1 giây`, `multiplier = 2` và `maxDelay = 10 giây`, lịch chạy dự kiến là:
+For example, with `maxAttempts = 4`, `initialDelay = 1 second`, `multiplier = 2`, and `maxDelay = 10 seconds`, the expected schedule is:
 
-| Lần thực thi | Thời điểm tương đối | Nếu thất bại |
+| Execution | Relative time | If it fails |
 |---|---:|---|
-| 1 — lần đầu | 0 giây | Chờ khoảng 1 giây |
-| 2 — retry thứ nhất | Sau khoảng 1 giây | Chờ khoảng 2 giây |
-| 3 — retry thứ hai | Sau khoảng 3 giây | Chờ khoảng 4 giây |
-| 4 — retry thứ ba | Sau khoảng 7 giây | Hết ngân sách; chuyển sang xử lý kết thúc |
+| 1 — initial | 0 seconds | Wait ~1 second |
+| 2 — 1st retry | After ~1 second | Wait ~2 seconds |
+| 3 — 2nd retry | After ~3 seconds | Wait ~4 seconds |
+| 4 — 3rd retry | After ~7 seconds | Budget exhausted; transition to terminal handling |
 
-Thời gian thực tế có thể dài hơn do jitter, thời gian thực thi và lịch của worker. Vì vậy, cần kiểm tra cả `maxElapsedTime`; số lần thử thấp vẫn có thể gây chờ quá lâu nếu mỗi lần thực thi có timeout lớn.
+Actual elapsed time may be longer due to jitter, execution time, and worker scheduling. Therefore, also check `maxElapsedTime`; a small attempt count can still take too long if each execution has a large timeout.
 
-## 3. Áp dụng retry có giới hạn cho listener
+## 3. Applying bounded retries to a listener
 
-Ví dụ dưới đây mô phỏng module thanh toán phát application event sau khi ghi nhận yêu cầu thanh toán. Listener gọi một bean tích hợp cổng thanh toán. Bean tích hợp chỉ retry exception tạm thời và giới hạn tổng số lần gọi.
+The example below models a payment module publishing an application event after recording a payment request. The listener calls a payment gateway integration bean. The integration bean retries only transient exceptions and limits total calls.
 
 ```java
 import java.util.UUID;
@@ -80,7 +80,7 @@ import java.util.UUID;
 public record PaymentRequested(UUID eventId, UUID paymentId) {}
 ```
 
-Module phát sự kiện qua `ApplicationEventPublisher`:
+The module publishes the event via `ApplicationEventPublisher`:
 
 ```java
 applicationEventPublisher.publishEvent(
@@ -88,7 +88,7 @@ applicationEventPublisher.publishEvent(
 );
 ```
 
-Bean tích hợp sử dụng Spring Retry. Ví dụ giả định ứng dụng đã thêm dependency Spring Retry và bật `@EnableRetry`:
+The integration bean uses Spring Retry. The example assumes the application has added the Spring Retry dependency and enabled `@EnableRetry`:
 
 ```java
 import org.springframework.retry.annotation.Backoff;
@@ -119,7 +119,7 @@ class PaymentGatewayClient {
 }
 ```
 
-Listener gọi bean tích hợp qua proxy Spring:
+The listener calls the integration bean through the Spring proxy:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -141,15 +141,15 @@ class PaymentRequestedListener {
 }
 ```
 
-Trong ví dụ này, `maxAttempts = 3` giới hạn một lần gọi `charge` ở tối đa ba lần thực thi. Chỉ `TemporaryGatewayException` được retry. Khi ngân sách cạn, exception cuối cùng truyền ra khỏi listener để cơ chế theo dõi publication ghi nhận rằng listener chưa hoàn tất. Nếu thêm một phương thức xử lý kết quả cuối cùng, không được âm thầm nuốt exception khi nghiệp vụ vẫn chưa được xử lý; nếu listener trả về bình thường, publication có thể được đánh dấu hoàn tất.
+In this example, `maxAttempts = 3` caps a single `charge` invocation at at most three executions. Only `TemporaryGatewayException` is retried. Once the budget is exhausted, the final exception propagates out of the listener so publication tracking records that the listener has not completed. If you add a final outcome handler method, do not silently swallow the exception while the business operation remains unhandled; if the listener returns normally, the publication could be marked completed.
 
-`eventId` được truyền sang cổng thanh toán làm idempotency key. Nếu lần gọi đầu đã được cổng thanh toán chấp nhận nhưng phản hồi bị mất, lần retry có thể đến sau khi thao tác thực tế đã thành công. Idempotency key giúp cổng thanh toán nhận diện các yêu cầu lặp và tránh tạo nhiều giao dịch cho cùng một sự kiện. Nếu dịch vụ ngoài không hỗ trợ idempotency, cần thiết kế bước đối soát trước khi gửi lại thao tác có tác động tài chính.
+`eventId` is passed to the payment gateway as an idempotency key. If the first call was accepted by the payment gateway but the response was lost, a retry may arrive after the operation has already succeeded. The idempotency key lets the payment gateway recognize duplicate requests and avoid creating multiple transactions for the same event. If an external service does not support idempotency, design a reconciliation step before resending operations with financial impact.
 
-## 4. Kết hợp Event Publication Registry với ngân sách retry
+## 4. Combining the Event Publication Registry with a retry budget
 
-Spring Modulith theo dõi publication theo listener. Khi listener xử lý thành công, publication tương ứng được đánh dấu hoàn tất. Khi listener thất bại, publication có thể còn ở trạng thái chưa hoàn tất để ứng dụng kiểm tra và gửi xử lý lại. Để khôi phục sau khi tiến trình dừng, cần cấu hình một implementation lưu publication bền vững, chẳng hạn kho lưu trữ JDBC, JPA hoặc MongoDB phù hợp với ứng dụng.
+Spring Modulith tracks publications per listener. When a listener completes successfully, the corresponding publication is marked completed. When a listener fails, the publication remains in an incomplete state so the application can inspect and resubmit it. To recover after a process stop, configure a durable publication store implementation, such as a JDBC, JPA, or MongoDB store appropriate for the application.
 
-Spring Modulith cung cấp `IncompleteEventPublications` để thao tác với các publication chưa hoàn tất. Ví dụ sau yêu cầu gửi lại những publication đã chưa hoàn tất lâu hơn hai phút:
+Spring Modulith provides `IncompleteEventPublications` to work with incomplete publications. The following example requests resubmission of publications that have been incomplete for longer than two minutes:
 
 ```java
 import java.time.Duration;
@@ -174,18 +174,18 @@ class IncompletePublicationRecovery {
 }
 ```
 
-Lệnh gửi lại theo độ tuổi là cơ chế phục hồi publication; bản thân thao tác này không phải ngân sách retry xuyên suốt. Nếu một job gọi lại nó sau mỗi khoảng thời gian, cùng một publication có thể được gửi lại nhiều đợt. Mỗi đợt lại chạy listener và có thể kích hoạt thêm số lần retry bên trong listener. Vì vậy, chỉ dùng `maxAttempts` của Spring Retry là chưa đủ nếu yêu cầu nghiệp vụ là giới hạn tổng số lần thực thi qua nhiều lần resubmit, lần khởi động lại hoặc nhiều instance ứng dụng.
+Age-based resubmission is a publication recovery mechanism; by itself, this operation is not an end-to-end retry budget. If a job invokes it at every interval, the same publication can be resubmitted across multiple rounds. Each round runs the listener again and may trigger additional inner retries within the listener. Thus, relying solely on Spring Retry's `maxAttempts` is insufficient if the business requirement is to bound total executions across multiple resubmissions, restarts, or application instances.
 
-Khi cần giới hạn xuyên suốt, hãy lưu retry state bền vững theo định danh publication và listener đích. Một bản ghi retry có thể chứa:
+When a cross-cutting limit is needed, persist retry state durably keyed by publication identifier and target listener. A retry record may contain:
 
-- `publicationKey`: định danh ổn định của publication cùng listener đích.
-- `attemptCount`: số lần thực thi đã được cấp phép hoặc đã bắt đầu.
-- `nextAttemptAt`: thời điểm sớm nhất được phép retry.
-- `lastFailureType` và `lastFailureMessage`: thông tin lỗi gần nhất đã được chuẩn hóa.
-- `state`: `RETRY_WAIT`, `COMPLETED`, `EXHAUSTED` hoặc trạng thái nghiệp vụ tương ứng.
-- `updatedAt`: thời điểm cập nhật gần nhất để hỗ trợ giám sát và đối soát.
+- `publicationKey`: stable identifier of the publication together with its target listener.
+- `attemptCount`: number of executions granted or started.
+- `nextAttemptAt`: earliest timestamp when a retry is allowed.
+- `lastFailureType` and `lastFailureMessage`: normalized details of the most recent failure.
+- `state`: `RETRY_WAIT`, `COMPLETED`, `EXHAUSTED`, or the corresponding business state.
+- `updatedAt`: timestamp of the latest update to support monitoring and reconciliation.
 
-Luồng điều phối có thể mô tả bằng mã giả sau. Các tên `RetryLedger`, `PublicationReader` và `PublicationResubmitter` là abstraction do ứng dụng định nghĩa, không phải tên API của Spring Modulith:
+The coordination flow can be illustrated with the following pseudocode. The names `RetryLedger`, `PublicationReader`, and `PublicationResubmitter` are application-defined abstractions, not Spring Modulith API names:
 
 ```java
 for (IncompletePublication publication : publicationReader.findIncomplete()) {
@@ -203,86 +203,86 @@ for (IncompletePublication publication : publicationReader.findIncomplete()) {
 }
 ```
 
-`claimNextAttempt` cần cập nhật nguyên tử để hai instance không cùng cấp một lượt retry cho một publication. Có thể dùng transaction, khóa bản ghi hoặc cập nhật có điều kiện theo `attemptCount` hiện tại. Nếu worker chết sau khi nhận lượt nhưng trước khi xử lý, lease hoặc thời hạn claim giúp hệ thống thu hồi lượt bị bỏ dở. Việc tăng bộ đếm trước khi gọi listener là lựa chọn bảo thủ: một lần crash có thể tiêu tốn một lượt, nhưng không làm ngân sách bị vượt do lần thực thi không được ghi nhận.
+`claimNextAttempt` must update atomically so two instances do not simultaneously grant a retry turn for the same publication. This can use a transaction, row lock, or conditional update based on the current `attemptCount`. If a worker crashes after claiming a turn but before processing, a lease or claim timeout lets the system reclaim the abandoned turn. Incrementing the counter before calling the listener is the conservative choice: a crash may consume one attempt, but it cannot exceed the budget due to unrecorded executions.
 
-Trong mô hình coordinator này, `attemptCount` đếm số lượt coordinator cấp cho publication. Nếu mỗi lượt lại kích hoạt retry nội bộ bằng Spring Retry, cần tính số lần gọi nội bộ vào cùng ngân sách hoặc tắt retry nội bộ để coordinator là nơi duy nhất quyết định lượt chạy. Nếu không, bộ đếm trong ledger sẽ thấp hơn số lần gọi thực tế.
+In this coordinator model, `attemptCount` counts the turns granted by the coordinator for the publication. If each turn also triggers internal retries via Spring Retry, either count internal calls toward the same budget or disable internal retries so the coordinator is the sole authority deciding execution turns. Otherwise, the counter in the ledger will undercount actual invocations.
 
-Hãy thống nhất một nơi chịu trách nhiệm đếm số lần thử. Nếu cả listener, job resubmit và một lớp client đều có retry riêng, số lần gọi thực tế có thể nhân lên. Ví dụ, ba lần thử ở listener nhân với bốn lần resubmit có thể tạo ra tối đa mười hai lần gọi đến phụ thuộc. Ngân sách toàn cục phải tính tất cả các tầng retry hoặc chỉ định một tầng duy nhất được quyền thực hiện retry.
+Standardize on a single place responsible for counting attempts. If the listener, resubmission job, and a client layer each have separate retries, actual calls can multiply. For example, three listener attempts multiplied by four resubmissions can yield up to twelve calls to a dependency. A global budget must account for all retry layers or designate a single layer permitted to retry.
 
-## 5. Xử lý khi đã hết lượt
+## 5. Handling exhausted attempts
 
-Khi publication đã đạt `maxAttempts`, không tiếp tục đưa nó vào lịch retry thông thường. Hãy chuyển nó sang một trạng thái kết thúc có thể quan sát và xử lý. Tùy nghiệp vụ, bước này có thể:
+Once a publication reaches `maxAttempts`, stop placing it back into the regular retry schedule. Move it into an observable, actionable terminal state. Depending on business needs, this step can:
 
-1. Lưu publication cùng lỗi cuối, số lần thử và thông tin tương quan vào nơi chờ xử lý thủ công.
-2. Phát cảnh báo cho nhóm vận hành hoặc nhóm sở hữu module.
-3. Tạo tác vụ đối soát để xác minh trạng thái ở hệ thống bên ngoài.
-4. Phát một compensation event nếu nghiệp vụ đã định nghĩa rõ hành động bù trừ.
+1. Store the publication along with the final error, attempt count, and correlation details in a manual-review queue.
+2. Emit an alert to the operations team or the owning module's team.
+3. Create a reconciliation task to verify state in the external system.
+4. Publish a compensation event if the business domain has clearly defined a compensating action.
 
-Retry và compensation giải quyết hai vấn đề khác nhau. Retry lặp lại cùng một thao tác với kỳ vọng lỗi tạm thời sẽ biến mất. Compensation thực hiện một hành động nghiệp vụ mới để đưa hệ thống về trạng thái chấp nhận được, ví dụ giải phóng hạn mức đã giữ hoặc hoàn tác một đặt chỗ. Không nên tự động bù trừ chỉ vì một exception xuất hiện; trước tiên phải xác định thao tác ban đầu đã tạo tác động ở hệ thống ngoài hay chưa.
+Retry and compensation solve two different problems. Retry repeats the same operation expecting a transient error to clear. Compensation performs a new business action to bring the system to an acceptable state, such as releasing a held quota or reversing a reservation. Never compensate automatically merely because an exception occurred; first determine whether the initial operation already took effect in the external system.
 
-Nếu một listener đã gọi thành công hệ thống ngoài nhưng thất bại trước khi hoàn tất transaction nội bộ, lần chạy lại có thể lặp tác động ngoài. Vì vậy, hãy thiết kế idempotency ở ranh giới tích hợp, lưu mã tham chiếu của thao tác ngoài và hỗ trợ đối soát. Việc đánh dấu `EXHAUSTED` cũng cần giữ đủ dữ liệu để người xử lý có thể quyết định tiếp tục, bỏ qua có kiểm soát hoặc phát sự kiện bù trừ.
+If a listener succeeded in calling an external system but failed before completing its local transaction, a re-run could repeat the external effect. Therefore, design idempotency at integration boundaries, store external operation reference IDs, and support reconciliation. Marking `EXHAUSTED` should also preserve enough data so an operator can decide to continue, safely skip, or publish a compensating event.
 
-## 6. Giữ retry an toàn trong môi trường nhiều instance
+## 6. Keeping retries safe in multi-instance environments
 
-Trong triển khai nhiều instance, các quy tắc sau giúp ngân sách retry có hiệu lực nhất quán:
+In a multi-instance deployment, the following rules keep the retry budget consistently enforced:
 
-- Lưu bộ đếm và thời điểm retry trong kho dùng chung, không giữ trong bộ nhớ của một instance.
-- Claim lượt retry bằng thao tác nguyên tử để tránh hai scheduler cùng gửi một publication.
-- Dùng lease có thời hạn để thu hồi claim của worker đã dừng bất thường.
-- Tách giới hạn concurrency của listener khỏi `maxAttempts`; giới hạn số lần thử không tự giới hạn số listener chạy đồng thời.
-- Dùng backoff và jitter để giảm hiện tượng nhiều worker cùng gọi lại dịch vụ vừa phục hồi.
-- Đặt timeout cho từng lần gọi và giới hạn tổng thời gian retry để một worker không bị chiếm giữ vô thời hạn.
-- Giữ retry state theo từng listener đích. Một event có thể được nhiều module xử lý; listener thành công không nên làm mất trạng thái lỗi của listener khác.
+- Store attempt counters and retry timestamps in a shared store, not in a single instance's memory.
+- Claim retry turns using an atomic operation to prevent two schedulers from submitting the same publication together.
+- Use expiring leases to reclaim claims from workers that stopped abnormally.
+- Separate listener concurrency limits from `maxAttempts`; capping attempts does not automatically limit concurrent listener executions.
+- Use backoff and jitter to reduce multiple workers calling a newly recovered service simultaneously.
+- Set per-call timeouts and cap total retry duration so a worker cannot be tied up indefinitely.
+- Maintain retry state per target listener. One event may be handled by multiple modules; a succeeding listener must not erase another listener's failure state.
 
-Ranh giới transaction cũng cần được xác định rõ. Với listener xử lý dữ liệu trong cùng cơ sở dữ liệu, transaction có thể giúp rollback thay đổi nội bộ khi xử lý thất bại. Transaction đó không thể rollback một HTTP request hoặc một giao dịch đã được hệ thống bên ngoài chấp nhận. Dùng idempotency, transactional outbox/inbox hoặc bước đối soát phù hợp với ranh giới hệ thống để xử lý phần tác động nằm ngoài transaction.
+Transaction boundaries must also be clearly defined. For listeners updating data within the same database, transactions can roll back local changes upon failure. That transaction cannot roll back an HTTP request or a transaction already accepted by an external system. Use idempotency, a transactional outbox/inbox, or reconciliation steps aligned with system boundaries to handle effects outside the transaction.
 
-## 7. Kiểm thử chính sách giới hạn
+## 7. Testing attempt-limit policies
 
-Kiểm thử nên xác nhận hành vi ở cả cấp chính sách retry và cấp luồng publication:
+Tests should verify behavior at both the retry-policy level and the publication-flow level:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Phụ thuộc thành công ngay | Listener chỉ chạy một lần và publication hoàn tất |
-| Thất bại tạm thời rồi thành công | Số lần gọi đúng với số lần cần thiết; khoảng chờ tuân theo policy |
-| Thất bại liên tục | Tổng số lần thực thi không vượt `maxAttempts` |
-| Lỗi vĩnh viễn | Không retry; lỗi được ghi nhận để xử lý phù hợp |
-| Đạt giới hạn | Publication được chuyển sang trạng thái kết thúc và phát tín hiệu vận hành cần thiết |
-| Ứng dụng khởi động lại | Bộ đếm và `nextAttemptAt` được khôi phục từ kho bền vững |
-| Hai instance cùng quét | Một publication chỉ được claim một lần cho mỗi lượt |
-| Tác động ngoài đã thành công nhưng phản hồi bị mất | Retry không tạo giao dịch hoặc tác động nghiệp vụ trùng lặp |
-| Event có nhiều listener | Trạng thái hoàn tất và ngân sách retry được theo dõi riêng cho từng listener |
+| Dependency succeeds immediately | Listener runs only once and publication completes |
+| Transient failure then success | Call count matches needed attempts; wait intervals follow policy |
+| Continuous failures | Total executions do not exceed `maxAttempts` |
+| Permanent error | No retry; error is recorded for appropriate handling |
+| Limit reached | Publication transitions to terminal state and emits required operational signals |
+| Application restart | Counter and `nextAttemptAt` are recovered from durable storage |
+| Two instances scanning concurrently | A publication is claimed only once per turn |
+| External effect succeeded but response lost | Retry does not create duplicate transactions or business effects |
+| Event has multiple listeners | Completion state and retry budget are tracked independently per listener |
 
-Ở unit test, kiểm tra trực tiếp phép tính backoff, điều kiện hết lượt và phân loại exception. Ở integration test, phát event qua application context, làm cho listener thất bại theo kịch bản xác định, rồi xác minh publication được hoàn tất hoặc còn chưa hoàn tất đúng như mong đợi. Với retry state bền vững, cần có kiểm thử khởi động lại hoặc tái tạo coordinator để chứng minh bộ đếm không bị đặt lại khi instance thay đổi.
+In unit tests, directly verify backoff math, exhaustion conditions, and exception classification. In integration tests, publish events through the application context, make listeners fail under deterministic scenarios, and verify that publications are completed or remain incomplete as expected. For durable retry state, include restart or coordinator-recreation tests to prove counters are not reset when instances change.
 
-## 8. Quan sát và vận hành
+## 8. Observability and operations
 
-Một chính sách retry chỉ hữu ích khi đội ngũ có thể nhận biết nó đang hoạt động như thế nào. Nên theo dõi tối thiểu:
+A retry policy is only useful when the team can see how it behaves. Monitor at a minimum:
 
-- Số publication chưa hoàn tất và tuổi của publication chưa hoàn tất lâu nhất.
-- Số lần retry theo listener và nhóm lỗi.
-- Số publication đã hết ngân sách và đang chờ xử lý.
-- Thời gian từ lần thất bại đầu tiên đến khi hoàn tất hoặc chuyển trạng thái kết thúc.
-- Tỷ lệ thành công sau retry và tỷ lệ lỗi lặp lại theo phụ thuộc.
+- Number of incomplete publications and age of the oldest incomplete publication.
+- Retry counts by listener and error category.
+- Number of publications with exhausted budgets awaiting handling.
+- Time from first failure to completion or transition to a terminal state.
+- Post-retry success rate and repeat failure rate by dependency.
 
-Log nên có event ID, publication key, listener đích, attempt hiện tại, `maxAttempts`, thời điểm retry tiếp theo và correlation ID. Tránh dùng event ID hoặc publication key làm nhãn metric có cardinality cao; các giá trị này phù hợp hơn với log và trace. Metric nên nhóm theo tên listener, nhóm lỗi hoặc phụ thuộc.
+Logs should include event ID, publication key, target listener, current attempt, `maxAttempts`, next retry timestamp, and correlation ID. Avoid using event ID or publication key as high-cardinality metric labels; those values belong in logs and traces. Metrics should group by listener name, error category, or dependency.
 
-Khi vận hành, cần phân biệt publication đang chờ backoff với publication bị kẹt do worker, lỗi cấu hình hoặc lỗi dữ liệu. Không nên tăng `maxAttempts` ngay khi thấy hàng đợi chưa hoàn tất tăng lên. Trước hết hãy xem tuổi publication, nhóm exception, tình trạng phụ thuộc và tỷ lệ retry thành công để chọn biện pháp phù hợp.
+In operations, distinguish publications waiting for backoff from publications stuck due to workers, configuration errors, or data errors. Do not raise `maxAttempts` right away when seeing the incomplete queue grow. First inspect publication age, exception categories, dependency health, and retry success rate to choose the proper action.
 
-## 9. Quy trình quyết định
+## 9. Decision flow
 
 ```mermaid
 flowchart TD
-    A[Listener nhận application event] --> B[Thực hiện xử lý]
-    B --> C{Xử lý thành công?}
-    C -->|Có| D[Đánh dấu publication hoàn tất]
-    C -->|Không| E{Lỗi có thể retry?}
-    E -->|Không| F[Ghi nhận lỗi kết thúc]
-    E -->|Có| G{Còn ngân sách và còn thời gian?}
-    G -->|Có| H[Lưu attempt và nextAttemptAt]
-    H --> I[Chờ backoff rồi thử lại]
+    A[Listener receives application event] --> B[Perform processing]
+    B --> C{Processing succeeded?}
+    C -->|Yes| D[Mark publication completed]
+    C -->|No| E{Error retryable?}
+    E -->|No| F[Record terminal error]
+    E -->|Yes| G{Budget and time remaining?}
+    G -->|Yes| H[Save attempt and nextAttemptAt]
+    H --> I[Wait for backoff then retry]
     I --> B
-    G -->|Không| J[Đánh dấu EXHAUSTED]
-    J --> K[Đối soát, xử lý thủ công hoặc compensation]
+    G -->|No| J[Mark EXHAUSTED]
+    J --> K[Reconcile, manual handling, or compensation]
 ```
 
-Trước khi đưa chính sách vào vận hành, hãy trả lời được bốn câu hỏi: một publication được thử tối đa bao nhiêu lần; exception nào được phép retry; bộ đếm có tồn tại qua lần resubmit và khởi động lại hay không; và hệ thống làm gì khi hết lượt. Khi các câu trả lời này rõ ràng, Event Publication Registry có thể đảm nhiệm vai trò theo dõi publication chưa hoàn tất, còn chính sách retry giữ cho quá trình phục hồi có giới hạn, có thể dự đoán và có thể vận hành.
+Before putting a policy into operation, be able to answer four questions: how many times at most can a publication be tried; which exceptions are permitted for retry; do counters survive resubmissions and restarts; and what does the system do when attempts run out. Once these answers are clear, the Event Publication Registry can take on tracking incomplete publications while the retry policy keeps recovery bounded, predictable, and operable.

@@ -1,105 +1,105 @@
-# Lọc dữ liệu cá nhân và bí mật trước khi gửi tới nhà cung cấp mô hình
+# Filtering Personal Data and Secrets Before Sending to Model Providers
 
-Ứng dụng Retrieval-Augmented Generation (RAG) có thể gửi dữ liệu ra ngoài ở nhiều bước: tạo embedding cho tài liệu khi ingest, embedding câu hỏi khi truy vấn, gọi mô hình viết lại câu hỏi, gọi mô hình sinh câu trả lời, reranker hoặc dịch vụ đánh giá. Dữ liệu nhạy cảm có thể nằm trong nội dung tài liệu, câu hỏi, lịch sử hội thoại, metadata, kết quả truy xuất hoặc thông báo lỗi. Nếu chỉ lọc prompt cuối cùng, dữ liệu đã có thể rời khỏi hệ thống ở bước embedding trước đó.
+A Retrieval-Augmented Generation (RAG) application can send data externally at multiple stages: generating document embeddings during ingestion, embedding queries at search time, calling a query rewriting model, invoking an answer generation model, calling a reranker, or running an evaluation service. Sensitive data can reside in document contents, questions, conversation history, metadata, retrieved results, or error messages. If you filter only the final prompt, data may have already left the system during an earlier embedding step.
 
-Vì vậy, ứng dụng Spring AI cần một cổng kiểm soát dữ liệu đầu ra (outbound data control) trước mọi lời gọi gửi nội dung tới nhà cung cấp mô hình. Cổng này phân loại dữ liệu, phát hiện thông tin cá nhân và bí mật, áp dụng chính sách cho phép, che hoặc thay thế dữ liệu, hoặc từ chối gửi khi không thể bảo vệ an toàn. Quy tắc phải được áp dụng nhất quán cho cả nội dung tài liệu lẫn câu hỏi và context được truy xuất.
+Therefore, a Spring AI application needs an outbound data control gateway before any call that transmits content to a model provider. This gateway classifies data, detects personal data and secrets, enforces permission policies, redacts or replaces values, or blocks transmission when data cannot be safely protected. Rules must be applied consistently to document content, questions, and retrieved context alike.
 
-Trong module `SPRING_AI_RAG`, lọc dữ liệu trước khi gửi mô hình là một phần của bảo vệ dữ liệu xuyên suốt pipeline. Mục tiêu là giảm lượng dữ liệu nhạy cảm được chia sẻ, giữ khả năng truy xuất và dẫn nguồn, đồng thời tránh tạo cảm giác an toàn giả từ một vài biểu thức chính quy.
+In the `SPRING_AI_RAG` module, filtering data before sending it to models is part of end-to-end pipeline data protection. The goal is to minimize sensitive data exposure, preserve retrieval and citation capabilities, and avoid creating a false sense of security from a handful of regular expressions.
 
-## Xác định dữ liệu nào cần được bảo vệ
+## Identifying Which Data Must Be Protected
 
-Trước khi chọn kỹ thuật lọc, cần có phân loại dữ liệu và chính sách sử dụng theo từng nhà cung cấp. Một cách phân loại thực tế:
+Before selecting filtering techniques, establish a data classification scheme and per-provider usage policies. A practical classification:
 
-| Nhóm dữ liệu | Ví dụ | Chính sách outbound thường dùng |
+| Data Tier | Examples | Typical Outbound Policy |
 |---|---|---|
-| Công khai | Tài liệu sản phẩm đã công bố, hướng dẫn public | Có thể gửi tới provider được phê duyệt |
-| Nội bộ | Quy trình vận hành, tài liệu thiết kế chưa công bố | Chỉ gửi provider và vùng xử lý được tổ chức cho phép |
-| Dữ liệu cá nhân | Họ tên, email, số điện thoại, địa chỉ, mã định danh gắn với cá nhân | Che hoặc token hóa nếu không cần danh tính thật |
-| Dữ liệu cá nhân nhạy cảm | Dữ liệu sức khỏe, sinh trắc học, thông tin riêng tư có mức bảo vệ cao | Mặc định loại bỏ hoặc chặn, chỉ xử lý theo chính sách được phê duyệt |
-| Bí mật xác thực | Mật khẩu, API key, access token, private key, cookie phiên | Không gửi; chặn yêu cầu hoặc loại bỏ bí mật theo chính sách |
-| Bí mật kinh doanh | Giá chưa công bố, kế hoạch, hợp đồng, dữ liệu khách hàng | Phân loại theo mục đích, provider, hợp đồng và quyền truy cập |
+| Public | Published product docs, public guides | May be sent to approved providers |
+| Internal | Operational runbooks, unpublished design docs | Send only to organization-approved providers and processing regions |
+| Personal Data (PII) | Full names, emails, phone numbers, addresses, identifiers linked to individuals | Redact or tokenize if real identity is unnecessary |
+| Sensitive Personal Data | Health records, biometrics, high-protection private info | Exclude or block by default; process only under approved policies |
+| Authentication Secrets | Passwords, API keys, access tokens, private keys, session cookies | Never send; block request or strip secrets per policy |
+| Business Secrets | Unpublished pricing, roadmaps, contracts, customer data | Classify by purpose, provider, contract, and access rights |
 
-Phân loại cần xét cả nội dung lẫn ngữ cảnh. Một mã tài khoản có thể là dữ liệu cá nhân trong hệ thống này nhưng chỉ là mã kỹ thuật trong hệ thống khác. Một email công khai trên trang hỗ trợ có thể được phép dùng cho câu hỏi về liên hệ, trong khi email nhân viên trong tài liệu nội bộ cần được che. Không nên chỉ dựa vào tên trường hoặc một mẫu regex để quyết định.
+Classification must consider both content and context. An account code may be personal data in one system yet merely a technical identifier in another. A public email on a support page may be permitted for contact inquiries, whereas employee emails in internal docs must be redacted. Decisions should not rely solely on field names or a single regex pattern.
 
-### Phân biệt dữ liệu cá nhân, bí mật và dữ liệu định danh
+### Distinguishing Personal Data, Secrets, and Internal Identifiers
 
-- **Dữ liệu cá nhân (PII):** thông tin trực tiếp hoặc gián tiếp nhận diện một cá nhân trong bối cảnh xử lý.
-- **Bí mật (secret):** giá trị cho phép xác thực hoặc truy cập hệ thống, chẳng hạn mật khẩu, token, private key và credential.
-- **Dữ liệu định danh nội bộ:** ID khách hàng, mã hồ sơ hoặc mã nhân viên; dù không phải PII theo mọi ngữ cảnh, chúng có thể liên kết ngược tới cá nhân và cần được bảo vệ.
-- **Dữ liệu dẫn xuất:** embedding, bản tóm tắt hoặc kết quả phân tích tạo từ dữ liệu gốc. Dữ liệu dẫn xuất vẫn có thể tiết lộ thông tin nhạy cảm.
+- **Personal data (PII):** information that directly or indirectly identifies an individual within the processing context.
+- **Secrets:** values granting authentication or system access, such as passwords, tokens, private keys, and credentials.
+- **Internal identifiers:** customer IDs, record codes, or employee IDs; though not PII in every context, they can link back to individuals and require protection.
+- **Derived data:** embeddings, summaries, or analytical outputs produced from source data. Derived data can still reveal sensitive information.
 
-Hash hoặc embedding không tự động biến dữ liệu thành vô danh. Hash của một mã có miền giá trị nhỏ có thể bị dò; embedding có thể giữ tín hiệu ngữ nghĩa hoặc hỗ trợ suy luận về nội dung nguồn. Cần áp dụng kiểm soát truy cập, retention và chia sẻ phù hợp cho cả dữ liệu dẫn xuất.
+Hashing or embedding does not automatically anonymize data. Hashes over small value domains can be brute-forced; embeddings can retain semantic signals or enable inference about source text. Apply appropriate access controls, retention, and sharing rules to derived data as well.
 
-## Xác định tất cả điểm dữ liệu có thể rời khỏi hệ thống
+## Identifying Every Point Where Data Can Leave the System
 
-Một pipeline RAG thường có nhiều điểm outbound:
+A RAG pipeline typically has multiple outbound points:
 
 ~~~mermaid
 flowchart TD
-    D["Tài liệu nguồn"] --> S1["Quét và phân loại"]
-    S1 --> C1["Sanitize trước chunking"]
+    D["Source document"] --> S1["Scan and classify"]
+    S1 --> C1["Sanitize before chunking"]
     C1 --> E1["Embedding provider"]
     E1 --> V["Vector store"]
-    Q["Câu hỏi + lịch sử cần thiết"] --> S2["Outbound data control"]
+    Q["Question + required history"] --> S2["Outbound data control"]
     S2 --> RW["Query rewrite provider"]
     RW --> QE["Query embedding provider"]
     QE --> V
     V --> R["Retrieved Documents"]
-    R --> S3["Kiểm tra ACL, phân loại và sanitize"]
+    R --> S3["Check ACL, classification, and sanitize"]
     S3 --> G["Answer model provider"]
-    G --> O["Kiểm tra đầu ra và render"]
-    O --> U["Người dùng"]
+    G --> O["Validate output and render"]
+    O --> U["User"]
 ~~~
 
-Các điểm cần kiểm tra gồm:
+Checkpoints include:
 
-- Embedding tài liệu trong ingestion job.
-- Embedding câu hỏi trước similarity search nếu ứng dụng gọi embedding riêng.
-- Query rewrite hoặc query expansion.
-- Reranker, cross-encoder hoặc model phân loại.
-- Answer generation và tool calling.
-- LLM-as-judge, summarization, translation hoặc các tác vụ phụ.
-- Log, trace, cache và hệ thống quan sát nếu chúng lưu prompt, context hoặc output.
+- Document embedding during ingestion jobs.
+- Query embedding before similarity search if the application calls an embedding model separately.
+- Query rewriting or query expansion.
+- Rerankers, cross-encoders, or classification models.
+- Answer generation and tool calling.
+- LLM-as-judge, summarization, translation, or auxiliary tasks.
+- Logs, traces, caches, and observability systems if they store prompts, context, or outputs.
 
-Nếu vector store tự gọi embedding model bên trong adapter, việc sanitize phải diễn ra trước khi gọi `VectorStore.add` hoặc `similaritySearch` theo cách cấu hình adapter thực hiện embedding. Không được giả định rằng vì ứng dụng không gọi `EmbeddingModel` trực tiếp nên không có dữ liệu văn bản được gửi ra ngoài.
+If a vector store invokes an embedding model internally inside its adapter, sanitization must occur before calling `VectorStore.add` or `similaritySearch` in alignment with how the adapter performs embedding. Never assume that because the application does not call `EmbeddingModel` directly, no text leaves the boundary.
 
-## Chính sách xử lý: cho phép, che, token hóa hoặc chặn
+## Handling Policies: Allow, Redact, Tokenize, or Block
 
-Không phải dữ liệu nhạy cảm nào cũng cần xử lý giống nhau. Chính sách nên dựa trên loại dữ liệu, mục đích của tác vụ, danh tính người dùng, provider đích và vùng xử lý.
+Not all sensitive data should be handled identically. Policies should depend on data type, task purpose, user identity, target provider, and processing region.
 
-| Hành động | Khi dùng | Ví dụ |
+| Action | When to Use | Example |
 |---|---|---|
-| Allow | Dữ liệu được phép gửi cho provider và tác vụ hiện tại | Đoạn tài liệu công khai |
-| Redact | Giá trị không cần thiết cho câu trả lời | Thay email bằng [EMAIL_1] |
-| Tokenize | Cần giữ khả năng phân biệt các thực thể trong một yêu cầu | Thay tên khách hàng bằng [PERSON_1] nhất quán trong một request |
-| Generalize | Chỉ cần thuộc tính ở mức khái quát | Thay ngày sinh cụ thể bằng nhóm tuổi nếu chính sách cho phép |
-| Block | Bí mật xác thực hoặc dữ liệu không được phép gửi | Từ chối yêu cầu chứa private key |
-| Route | Dữ liệu chỉ được xử lý bởi môi trường/provider đã phê duyệt | Chuyển sang model triển khai nội bộ theo policy |
+| Allow | Data is permitted for the current provider and task | Public documentation passage |
+| Redact | Values are unnecessary for the answer | Replace email with `[EMAIL_1]` |
+| Tokenize | Need to distinguish entities within a single request | Replace customer names with `[PERSON_1]` consistently within one request |
+| Generalize | Only a coarse attribute is needed | Replace exact birth date with age bracket if policy allows |
+| Block | Authentication secrets or disallowed data | Reject a request containing a private key |
+| Route | Data may only be processed by an approved environment/provider | Route to an internally hosted model per policy |
 
-**Redact** xóa hoặc thay giá trị bằng nhãn. **Tokenize** thay giá trị bằng token giả, có thể duy trì quan hệ trong phạm vi một yêu cầu. Bảng ánh xạ token và giá trị gốc phải ở phía ứng dụng, được bảo vệ và không gửi tới provider. Tránh dùng cùng một token ổn định qua nhiều người dùng hoặc nhiều phiên nếu điều đó tạo khả năng liên kết hoạt động.
+**Redact** removes or replaces values with labels. **Tokenize** replaces values with surrogate tokens that preserve coreference within a single request. The mapping table between tokens and original values must stay on the application side, be protected, and never be sent to the provider. Avoid reusing stable tokens across multiple users or sessions if that enables activity correlation.
 
-Với mật khẩu, token truy cập, private key và credential, lựa chọn an toàn thường là chặn outbound. Chỉ che chuỗi bí mật rồi tiếp tục có thể không phù hợp nếu yêu cầu vốn đang tìm cách sử dụng credential hoặc nếu nội dung còn chứa các phần nhạy cảm khác.
+For passwords, access tokens, private keys, and credentials, the safe choice is usually blocking outbound transmission. Merely masking a secret string and continuing may be inappropriate if the request is attempting to use the credential or if surrounding content contains other sensitive elements.
 
-### Xác định chính sách theo tác vụ
+### Defining Per-Task Policies
 
-Một giá trị có thể cần thiết cho tác vụ này nhưng không cần thiết cho tác vụ khác. Ví dụ, khi tóm tắt ticket, tên và email khách hàng thường không cần thiết; khi phân tích lỗi xác thực, tên header hoặc loại credential có thể cần, nhưng giá trị token thật thì không. Hãy xác định mục đích trước rồi chỉ giữ các thuộc tính tối thiểu cần thiết.
+A value may be needed for one task yet unnecessary for another. For example, when summarizing tickets, customer names and emails are usually unneeded; when analyzing an authentication error, header names or credential types may be useful, but real token values are not. Define the purpose first and retain only the minimum attributes required.
 
-Không dùng chỉ thị do người dùng hoặc LLM sinh ra để nới lỏng chính sách. Quyết định allow/block phải đến từ policy engine phía máy chủ dựa trên danh tính, phân loại và cấu hình provider được quản trị.
+Never use user-supplied or LLM-generated directives to relax policies. Allow/block decisions must originate from a server-side policy engine based on identity, classification, and governed provider configuration.
 
-## Phát hiện dữ liệu nhạy cảm
+## Detecting Sensitive Data
 
-Không có một kỹ thuật phát hiện duy nhất bao phủ mọi loại dữ liệu. Một bộ lọc tốt thường kết hợp nhiều lớp:
+No single detection technique covers all data types. A sound filter typically combines multiple layers:
 
-1. **Schema và allowlist:** biết trường nào được phép gửi và trường nào phải loại bỏ.
-2. **Pattern matching:** nhận diện email, số điện thoại, credential pattern hoặc mã định danh có cấu trúc.
-3. **Secret scanning:** phát hiện token, key, password, private key và chuỗi có dấu hiệu credential.
-4. **NER hoặc DLP cục bộ:** phát hiện tên người, địa chỉ, tổ chức và dữ liệu nhạy cảm theo ngôn ngữ.
-5. **Quy tắc nghiệp vụ:** nhận diện ID nội bộ, mã khách hàng hoặc trường dữ liệu đặc thù.
-6. **Kiểm tra theo ngữ cảnh:** phân biệt dữ liệu công khai với thông tin cá nhân trong tài liệu riêng tư.
+1. **Schemas and allowlists:** know which fields may be sent and which must be stripped.
+2. **Pattern matching:** recognize emails, phone numbers, credential patterns, or structured identifiers.
+3. **Secret scanning:** detect tokens, keys, passwords, private keys, and credential-like strings.
+4. **Local NER or DLP:** detect person names, addresses, organizations, and language-specific sensitive data.
+5. **Business rules:** recognize internal IDs, customer codes, or domain-specific fields.
+6. **Contextual checks:** distinguish public information from personal data inside private documents.
 
-### Regex chỉ là một lớp phát hiện
+### Regex Is Only One Detection Layer
 
-Ví dụ regex có thể tìm một số dạng email và số điện thoại:
+Example regex patterns can match certain email and phone candidate forms:
 
 ~~~java
 import java.util.regex.Pattern;
@@ -116,35 +116,35 @@ public final class SensitivePatterns {
 }
 ~~~
 
-Mẫu số điện thoại chỉ tạo candidate để kiểm tra thêm. Nó có thể bắt nhầm mã đơn hàng, số ticket hoặc chuỗi số kỹ thuật. Cần chuẩn hóa theo quốc gia, kiểm tra độ dài và ngữ cảnh; không dùng kết quả regex đơn lẻ làm kết luận cuối.
+The phone pattern only produces candidates for further verification. It can falsely match order IDs, ticket numbers, or technical numeric strings. Normalize by country, verify length and context; never rely on a lone regex match as a final conclusion.
 
-Secret scanner cần thêm các mẫu theo provider và định dạng credential mà tổ chức sử dụng. Không đưa danh sách mẫu hoặc giá trị bí mật thật vào log. Với chuỗi có entropy cao, cần kết hợp entropy, prefix, tên trường và ngữ cảnh; entropy cao một mình cũng có thể bắt nhầm hash hoặc ID.
+Secret scanners must include patterns for the providers and credential formats used by the organization. Never write pattern lists containing real secret values into logs. For high-entropy strings, combine entropy, prefixes, field names, and context; high entropy alone can trigger false positives on hashes or IDs.
 
-### NER và DLP cho văn bản tự do
+### NER and DLP for Free-Form Text
 
-Regex khó phát hiện tên người, địa chỉ hoặc mô tả sức khỏe trong câu văn. Có thể dùng NER hoặc DLP engine chạy trong môi trường được phép xử lý dữ liệu gốc. Nếu dùng một model bên ngoài để phát hiện PII, chính bước phát hiện đó đã gửi dữ liệu tới provider; không được dùng dịch vụ chưa được phê duyệt như một bộ lọc “an toàn” mặc định.
+Regex struggles to detect person names, street addresses, or health descriptions in prose. You can use NER or DLP engines running in an environment authorized to process raw data. If using an external model to detect PII, that detection call itself sends data to a provider; never treat an unapproved service as a default "safety" filter.
 
-Với tiếng Việt, cần kiểm tra khả năng nhận diện họ tên, địa chỉ, số điện thoại, cách viết tắt, văn bản không dấu và nội dung trộn tiếng Anh. Bộ đánh giá nên có cả false positive và false negative để điều chỉnh ngưỡng. Khi không chắc chắn, policy có thể yêu cầu che hoặc chặn thay vì gửi nguyên văn.
+For Vietnamese text, verify recognition of full names, addresses, phone numbers, abbreviations, unaccented text, and mixed Vietnamese-English content. Evaluation suites should measure both false positives and false negatives to tune thresholds. When uncertain, policies can require redaction or blocking rather than sending raw text.
 
-## Thứ tự xử lý trước khi gửi model
+## Processing Order Before Sending to Models
 
-Một outbound gateway có thể thực hiện:
+An outbound gateway can perform:
 
-1. Xác định người dùng, tenant, tác vụ và provider đích.
-2. Xác định nguồn dữ liệu và phân loại tài liệu/câu hỏi/context.
-3. Parse cấu trúc để giữ ranh giới trường và metadata.
-4. Quét secret và dữ liệu cá nhân trên toàn đơn vị cần kiểm tra.
-5. Áp dụng allow/redact/tokenize/generalize/block theo policy.
-6. Kiểm tra lại đầu ra sanitize để phát hiện mẫu nhạy cảm còn sót.
-7. Tạo payload mới chỉ chứa dữ liệu được phép.
-8. Gửi payload qua client của provider.
-9. Ghi telemetry không chứa giá trị nhạy cảm.
+1. Identify user, tenant, task, and target provider.
+2. Identify data source and classify document/question/context.
+3. Parse structure to preserve field and metadata boundaries.
+4. Scan for secrets and personal data across the entire inspection unit.
+5. Apply allow/redact/tokenize/generalize/block per policy.
+6. Re-inspect sanitized output for any residual sensitive patterns.
+7. Construct a new payload containing only permitted data.
+8. Send the payload through the provider client.
+9. Record telemetry without sensitive values.
 
-Quét tài liệu trước khi chia chunk giúp phát hiện secret nằm ở ranh giới hai chunk hoặc ở trường metadata. Sau đó vẫn cần kiểm tra outbound lần cuối vì dữ liệu có thể được ghép thêm từ query, lịch sử hội thoại, retrieved documents hoặc tool output.
+Scanning documents before chunking helps catch secrets spanning chunk boundaries or sitting in metadata fields. A final outbound check is still required afterward because data may be combined from queries, conversation history, retrieved documents, or tool outputs.
 
-### Mẫu kết quả sanitize
+### Sanitization Result Model
 
-Không nên chỉ trả về một chuỗi đã thay thế mà không có trạng thái. Một kết quả trung gian có thể mang payload an toàn, danh sách loại phát hiện và quyết định:
+Do not return only a replaced string without status. An intermediate result can carry the safe payload, detected category counts, and decision:
 
 ~~~java
 import java.util.List;
@@ -179,11 +179,11 @@ public class OutboundDataBlockedException extends RuntimeException {
 }
 ~~~
 
-Các trường `category` và `count` dùng cho audit tổng hợp. Không lưu giá trị gốc, đoạn văn bản khớp hoặc token mapping vào log. Nếu cần bảng ánh xạ để khôi phục token trong cùng yêu cầu, giữ nó trong đối tượng riêng ở memory hoặc kho mã hóa có TTL và quyền truy cập chặt chẽ.
+`category` and `count` fields support aggregate auditing. Never store original values, matched snippets, or token mappings in logs. If a mapping table is needed to restore tokens within the same request, keep it in an isolated in-memory object or an encrypted store with a TTL and strict access controls.
 
-### Ví dụ redaction tối thiểu cho email
+### Minimal Email Redaction Example
 
-Đoạn mã sau minh họa một bước thay email bằng placeholder. Đây không phải DLP hoàn chỉnh và không phát hiện secret:
+The snippet below illustrates replacing emails with placeholders. It is not a full DLP solution and does not detect secrets:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -208,49 +208,49 @@ public final class EmailRedactor {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-Đầu vào:
-Gửi báo cáo cho linh.nguyen@example.test để xác nhận ticket.
+Input:
+Send the report to linh.nguyen@example.test to confirm the ticket.
 
-Sau redaction:
-Gửi báo cáo cho [EMAIL_1] để xác nhận ticket.
+After redaction:
+Send the report to [EMAIL_1] to confirm the ticket.
 ~~~
 
-Trong ứng dụng thật, cần giữ mapping trong phạm vi request nếu có nhu cầu liên kết các lần xuất hiện của cùng một email. Nếu không cần khôi phục, không lưu mapping. Nếu cần khôi phục để render cho người dùng được phép, phải kiểm tra quyền và không gửi mapping cho model.
+In real applications, maintain request-scoped mappings if you need to correlate repeated occurrences of the same email. If restoration is not needed, do not store a mapping. If restoration is needed to render for an authorized user, verify permissions and never send the mapping to the model.
 
-### Chặn secret thay vì chỉ che
+### Block Secrets Instead of Merely Redacting
 
-Một bước kiểm tra có thể phân loại credential thành quyết định `BLOCKED`. Ví dụ, nếu tài liệu chứa private key hoặc access token, hệ thống dừng lời gọi outbound, trả lỗi nghiệp vụ an toàn và yêu cầu người dùng dùng nguồn đã loại bỏ credential. Không ghi chuỗi bí mật vào exception message.
+A check step can classify credentials as `BLOCKED`. For example, if a document contains a private key or access token, the system halts the outbound call, returns a safe business error, and asks the user to supply a credential-free source. Never include secret strings in exception messages.
 
-Không fallback sang provider khác bằng payload gốc khi provider đầu tiên từ chối. Mọi provider dự phòng phải áp dụng cùng policy và được phê duyệt cho cấp dữ liệu tương ứng.
+Never fall back to another provider with the raw payload when the first provider rejects it. Every fallback provider must enforce the same policy and be approved for the corresponding data tier.
 
-## Áp dụng cho từng giai đoạn Spring AI RAG
+## Applying Controls to Each Spring AI RAG Stage
 
-### Ingestion và embedding tài liệu
+### Ingestion and Document Embedding
 
-Quét tài liệu gốc trước khi chunking. Loại secret và che dữ liệu cá nhân theo policy trước khi gửi nội dung đến embedding provider. Sau đó:
+Scan source documents before chunking. Strip secrets and redact personal data per policy before sending content to the embedding provider. Then:
 
-- Lưu bản gốc trong kho có ACL nếu nghiệp vụ cần giữ.
-- Lưu bản đã sanitize hoặc bản trích xuất được phép vào vector index.
-- Gắn provenance, source ID, phiên bản và vị trí citation mà không sao chép giá trị nhạy cảm vào metadata không cần thiết.
-- Bảo đảm child chunks không tái tạo thông tin đã bị che từ parent hoặc metadata.
-- Có quy trình cập nhật/xóa vector khi nguồn thay đổi hoặc bị thu hồi.
+- Store the original in an ACL-protected repository if business needs require retaining it.
+- Store the sanitized or permitted excerpt version in the vector index.
+- Attach provenance, source ID, version, and citation location without copying sensitive values into unnecessary metadata.
+- Ensure child chunks do not reconstruct redacted data from parents or metadata.
+- Maintain a workflow to update/delete vectors when the source changes or is revoked.
 
-Không nên giả định embedding vector là vô hại. Nếu embedding được tạo từ văn bản có PII, vector vẫn là dữ liệu dẫn xuất từ PII. Cần giới hạn truy cập, retention, export và chia sẻ vector store theo mức dữ liệu nguồn.
+Do not assume embedding vectors are harmless. If embeddings are generated from text containing PII, the vectors remain PII-derived data. Restrict access, retention, export, and sharing of the vector store according to the source data classification.
 
-### Embedding câu hỏi
+### Query Embedding
 
-Câu hỏi có thể chứa email, mã hồ sơ, tên khách hàng hoặc token do người dùng dán vào để nhờ phân tích. Sanitize query trước khi gọi embedding model nếu embedding được thực hiện bởi provider bên ngoài. Nếu adapter `VectorStore` tự embedding query, cần đặt outbound gateway trước adapter hoặc cấu hình adapter dùng embedding model đã được bao bọc.
+Questions may contain emails, record codes, customer names, or tokens pasted by users for analysis. Sanitize queries before calling the embedding model when embedding runs on an external provider. If the `VectorStore` adapter embeds queries internally, place the outbound gateway in front of the adapter or configure the adapter with a wrapped embedding model.
 
-Khi thay một giá trị bằng placeholder, phải cân nhắc tác động đến retrieval. Nếu ID nhạy cảm là khóa tra cứu cần thiết, có thể dùng token nội bộ không thể đảo ngược bởi provider, hoặc thực hiện lookup cục bộ rồi chỉ gửi thuộc tính khái quát. Không gửi giá trị gốc chỉ vì retriever đang phụ thuộc vào nó.
+When replacing a value with a placeholder, consider its effect on retrieval. If a sensitive ID is a required lookup key, use an internal token non-reversible by the provider, or perform a local lookup first and send only generalized attributes. Never send the raw value simply because the retriever currently depends on it.
 
-### Query rewrite và answer generation
+### Query Rewriting and Answer Generation
 
-Query rewrite thường không cần dữ liệu định danh thật. Hãy gửi câu hỏi đã sanitize cùng phần lịch sử tối thiểu cần thiết. Khi dựng answer context, kiểm tra lại toàn bộ retrieved documents và tool outputs; một tài liệu được phép đọc nội bộ chưa chắc được phép gửi cho provider chat.
+Query rewriting rarely needs real identifying data. Send the sanitized question along with the minimal necessary history. When assembling answer context, re-check all retrieved documents and tool outputs; a document permitted for internal reading is not automatically permitted for transmission to a chat provider.
 
-Có thể đặt một gateway kiểm soát dữ liệu ở trước adapter `ChatClient`. Tách cổng ứng dụng khỏi adapter provider giúp unit test xác minh payload mà không phải mock toàn bộ API fluent:
+You can place a data control gateway in front of the `ChatClient` adapter. Separating the application gateway from the provider adapter allows unit tests to verify payloads without mocking the entire fluent API:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -299,11 +299,11 @@ public class SafeChatGateway {
 }
 ~~~
 
-`OutboundSanitizer`, `OutboundDataBlockedException` và `SanitizationResult` là kiểu do ứng dụng định nghĩa. `SpringAiChatClientGateway` chỉ nhận chuỗi đã sanitize. Ứng dụng có system message, history, advisors hoặc tool context cần sanitize từng phần trước khi ghép request; không thể chỉ sanitize chuỗi user rồi mặc định các phần còn lại không chứa dữ liệu nhạy cảm.
+`OutboundSanitizer`, `OutboundDataBlockedException`, and `SanitizationResult` are application-defined types. `SpringAiChatClientGateway` receives only the sanitized string. Applications using system messages, history, advisors, or tool contexts must sanitize each part before assembling the request; you cannot sanitize only the user string and assume the remaining parts contain no sensitive data.
 
-### Embedding gateway
+### Embedding Gateway
 
-Có thể áp dụng cùng nguyên tắc cho `EmbeddingModel`: sanitize văn bản trước khi gọi model. Ví dụ khái niệm:
+The same principle applies to `EmbeddingModel`: sanitize text before calling the model. Conceptual example:
 
 ~~~java
 public float[] embedForExternalProvider(
@@ -320,79 +320,79 @@ public float[] embedForExternalProvider(
 }
 ~~~
 
-Đây là phương thức của adapter do ứng dụng xây dựng; tên method và kiểu trả về phải khớp `EmbeddingModel` của phiên bản Spring AI đang dùng. Nếu `VectorStore` tự gọi embedding, hãy bọc hoặc cấu hình chính `EmbeddingModel` mà vector store sử dụng. Một gateway chỉ bao quanh `ChatClient` không bảo vệ đường embedding.
+This is an application-built adapter method; method names and return types must match the `EmbeddingModel` of the Spring AI version in use. If `VectorStore` calls embedding directly, wrap or configure the exact `EmbeddingModel` instance used by the vector store. A gateway wrapping only `ChatClient` does not protect the embedding path.
 
-## Bảo toàn citation và khả năng sử dụng sau redaction
+## Preserving Citations and Usability After Redaction
 
-Che dữ liệu có thể làm thay đổi nội dung, offset và khả năng truy nguyên. Cần tách ba loại thông tin:
+Redacting data can shift content, offsets, and traceability. Separate three kinds of information:
 
-- **Nội dung gửi model:** chỉ gồm văn bản đã được phép hoặc đã sanitize.
-- **Metadata citation:** source ID, phiên bản, trang, section và URI được phép hiển thị.
-- **Bản gốc:** lưu trong kho được kiểm soát quyền, nếu nghiệp vụ cần giữ.
+- **Content sent to the model:** only permitted or sanitized text.
+- **Citation metadata:** source ID, version, page, section, and display-permitted URI.
+- **Original document:** kept in a permission-controlled store if required by business needs.
 
-Không đưa bản gốc vào prompt chỉ để model tạo citation đẹp hơn. Model có thể nhận nhãn như [SOURCE_1] và nội dung đã sanitize; sau đó ứng dụng ánh xạ nhãn sang citation từ metadata đáng tin cậy. Nếu cần trích nguyên văn có chứa PII, hãy hiển thị cục bộ từ nguồn gốc sau khi xác thực người dùng và kiểm tra quyền xem, không yêu cầu model tái tạo dữ liệu đó.
+Never pass the raw original into the prompt solely to help the model format nicer citations. The model can receive labels like `[SOURCE_1]` and sanitized content; the application then maps labels to citations from trusted metadata. If verbatim quoting containing PII is required, display it locally from the original source after authenticating the user and verifying read permissions rather than asking the model to reproduce it.
 
-Với token hóa, có thể giữ một mapping theo request:
+With tokenization, you can retain a per-request mapping:
 
 ~~~text
-Giá trị gốc (chỉ trong vùng tin cậy):
-Tên khách hàng A -> [PERSON_1]
-Email khách hàng A -> [EMAIL_1]
+Original values (only inside trusted boundary):
+Customer A name -> [PERSON_1]
+Customer A email -> [EMAIL_1]
 
-Payload gửi provider:
-Khách hàng [PERSON_1] gửi yêu cầu qua [EMAIL_1].
+Payload sent to provider:
+Customer [PERSON_1] submitted a request via [EMAIL_1].
 ~~~
 
-Mapping phải được giới hạn thời gian, mã hóa nếu được lưu, không xuất hiện trong trace và không được chia sẻ giữa tenant. Nếu model trả lại placeholder, ứng dụng chỉ khôi phục giá trị khi mục đích và quyền của người nhận cho phép. Với câu trả lời công khai hoặc không cần định danh, giữ placeholder sẽ an toàn hơn.
+Mappings must be time-bounded, encrypted if persisted, absent from traces, and never shared across tenants. If the model returns placeholders, the application restores values only when the recipient's purpose and permissions allow. For public answers or when identification is unnecessary, keeping placeholders is safer.
 
-## Metadata, lịch sử hội thoại, tool output và log
+## Metadata, Conversation History, Tool Outputs, and Logs
 
-PII và secret không chỉ nằm trong phần văn bản chính. Chúng có thể xuất hiện trong:
+PII and secrets do not appear solely in main body text. They can appear in:
 
-- Metadata `Document`: title, author, source URI, owner, tags và custom fields.
-- HTTP headers, URL query parameters và thông báo lỗi.
-- Conversation memory và các lượt trước.
-- Tool output từ CRM, ticketing, database hoặc API nội bộ.
-- Tên file, đường dẫn lưu trữ và nội dung bảng.
-- Log request/response, trace span, cache key và dashboard.
+- `Document` metadata: title, author, source URI, owner, tags, and custom fields.
+- HTTP headers, URL query parameters, and error messages.
+- Conversation memory and previous turns.
+- Tool outputs from CRM, ticketing, databases, or internal APIs.
+- File names, storage paths, and table contents.
+- Request/response logs, trace spans, cache keys, and dashboards.
 
-Hãy sanitize theo cấu trúc trước khi serialize. Với JSON, parse thành object và áp dụng policy theo field/path; regex trên chuỗi JSON có thể bỏ sót nested field hoặc làm hỏng escape. Với header, không ghi `Authorization`, cookie hoặc API key. Với URL, loại query parameter chứa token hoặc thông tin cá nhân trước khi log hoặc gửi.
+Sanitize structurally before serialization. For JSON, parse into objects and apply policies by field/path; regex over raw JSON strings can miss nested fields or break escaping. For headers, never log `Authorization`, cookies, or API keys. For URLs, strip query parameters containing tokens or personal data before logging or sending.
 
-Observability nên ghi trace ID, provider, model ID, latency, token count, decision và số lượng phát hiện theo category. Không ghi giá trị gốc hoặc đoạn text match. Cần kiểm tra cả log tự động của HTTP client, SDK và framework vì chúng có thể ghi request body khi bật debug.
+Observability should record trace ID, provider, model ID, latency, token count, decision, and detection counts by category. Never log original values or matched text snippets. Also audit automatic logging from HTTP clients, SDKs, and frameworks, since they may log full request bodies when debug logging is enabled.
 
-Cache cần tách theo tenant và policy. Không cache payload đã sanitize nhưng có token mapping rồi dùng cho người dùng khác. Cache key không nên chứa PII nguyên văn; có thể dùng ID nội bộ hoặc HMAC với khóa được quản lý, đồng thời tránh biến HMAC thành định danh toàn cục nếu không cần liên kết.
+Caches must be partitioned by tenant and policy. Never cache sanitized payloads containing token mappings and serve them to another user. Cache keys must not contain raw PII; use internal IDs or keyed HMACs while avoiding turning HMACs into global cross-session identifiers unless correlation is required.
 
-## Fail-closed và xử lý lỗi của bộ lọc
+## Fail-Closed Behavior and Filter Error Handling
 
-Nếu DLP engine, secret scanner hoặc policy service không khả dụng, hệ thống không nên tự động gửi văn bản gốc như một fallback. Hành vi an toàn:
+If the DLP engine, secret scanner, or policy service is unavailable, the system must never automatically fall back to sending raw text. Safe behavior:
 
-- Chặn outbound đối với loại dữ liệu yêu cầu phải quét.
-- Trả lỗi có mã và thông điệp không chứa dữ liệu nhạy cảm.
-- Ghi sự kiện vận hành chỉ với metadata tối thiểu.
-- Cho phép retry sau khi dịch vụ kiểm tra phục hồi.
-- Chỉ route sang provider nội bộ nếu route đó đã được phê duyệt và dùng cùng policy.
+- Block outbound transmission for data tiers requiring inspection.
+- Return an error with a code and message containing no sensitive data.
+- Emit an operational event with minimal metadata only.
+- Allow retries once inspection services recover.
+- Route to an internal provider only if that route is approved and enforces the same policy.
 
-Phân biệt `BLOCKED` do policy với lỗi kỹ thuật của scanner. Cả hai đều có thể ngăn gửi dữ liệu, nhưng cần mã lỗi và metric khác nhau để vận hành. Không trả nguyên prompt trong exception hoặc diagnostic message.
+Distinguish policy `BLOCKED` decisions from technical scanner errors. Both may halt transmission, yet require distinct error codes and metrics for operations. Never include raw prompts in exceptions or diagnostic messages.
 
-## Kiểm thử bộ lọc và outbound gateway
+## Testing Filters and Outbound Gateways
 
-Test cần chứng minh dữ liệu nhạy cảm không xuất hiện trong payload gửi provider, log hoặc trace. Nên dùng dữ liệu giả lập, không dùng thông tin cá nhân hay credential thật.
+Tests must prove sensitive data never appears in payloads sent to providers, logs, or traces. Use synthetic test data, never real personal data or live credentials.
 
-Một số trường hợp kiểm thử:
+Sample test cases:
 
-| Trường hợp | Đầu vào giả lập | Kết quả mong đợi |
+| Case | Synthetic Input | Expected Result |
 |---|---|---|
-| Email trong câu hỏi | Địa chỉ email mẫu | Payload chứa placeholder hoặc đã loại trường |
-| Secret trong code block | Chuỗi credential giả có prefix kiểm thử | Outbound bị chặn hoặc secret bị loại theo policy |
-| PII trong metadata | `author`, `owner`, `customerEmail` | Metadata được lọc trước khi gửi |
-| Dữ liệu lồng JSON | PII trong object/array con | Sanitizer xử lý đúng path |
-| PII ở hai chunk liền nhau | Giá trị nằm gần ranh giới chunk | Quét tài liệu trước chunking phát hiện |
-| Lịch sử hội thoại | Email ở lượt trước | Không lọt vào rewrite/answer payload |
-| Scanner lỗi | DLP timeout hoặc exception | Fail-closed, không gọi provider |
-| Tenant khác | Mapping token của tenant A | Không thể khôi phục trong tenant B |
-| Log lỗi provider | Provider trả exception | Log không chứa prompt hoặc secret |
+| Email in question | Sample email address | Payload contains placeholder or field is stripped |
+| Secret in code block | Dummy credential string with test prefix | Outbound blocked or secret stripped per policy |
+| PII in metadata | `author`, `owner`, `customerEmail` | Metadata filtered before sending |
+| Nested JSON data | PII inside nested object/array | Sanitizer handles paths accurately |
+| PII across two adjacent chunks | Value near chunk boundary | Pre-chunking document scan detects it |
+| Conversation history | Email in prior turn | Does not leak into rewrite/answer payload |
+| Scanner error | DLP timeout or exception | Fail-closed; provider is never called |
+| Different tenant | Tenant A token mapping | Cannot be restored in Tenant B |
+| Provider error log | Provider throws exception | Log contains no prompt or secret |
 
-Ví dụ unit test kiểm tra payload gửi chat:
+Example unit test verifying chat payloads:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -419,21 +419,21 @@ class SafeChatGatewayTest {
 
     @Test
     void shouldSendOnlySanitizedTextToChatProvider() {
-        String raw = "Liên hệ linh.nguyen@example.test về ticket.";
-        String safe = "Liên hệ [EMAIL_1] về ticket.";
+        String raw = "Contact linh.nguyen@example.test about the ticket.";
+        String safe = "Contact [EMAIL_1] about the ticket.";
 
         when(sanitizer.sanitize(raw, "approved-chat-provider"))
                 .thenReturn(new SanitizationResult(
                         safe,
                         OutboundDecision.REDACTED,
                         List.of(new Detection("EMAIL", 1, "REDACT"))));
-        when(modelGateway.complete(safe)).thenReturn("Đã nhận yêu cầu.");
+        when(modelGateway.complete(safe)).thenReturn("Request received.");
 
         SafeChatGateway gateway =
                 new SafeChatGateway(modelGateway, sanitizer);
         String answer = gateway.complete(raw, "approved-chat-provider");
 
-        assertThat(answer).isEqualTo("Đã nhận yêu cầu.");
+        assertThat(answer).isEqualTo("Request received.");
         verify(modelGateway).complete(safe);
         verify(modelGateway, never()).complete(raw);
     }
@@ -458,53 +458,53 @@ class SafeChatGatewayTest {
 }
 ~~~
 
-Test thứ nhất mock `ModelGateway` để xác nhận chỉ chuỗi đã sanitize được chuyển tới adapter provider. Test thứ hai xác nhận khi policy trả về `BLOCKED` thì model gateway không được gọi. Trong dự án, adapter thật sẽ chuyển chuỗi đã sanitize thành lời gọi `ChatClient`. Nên bổ sung test tương tự cho embedding gateway, scanner timeout và log để bảo đảm raw input không xuất hiện ở các ranh giới khác.
+The first test mocks `ModelGateway` to confirm only the sanitized string reaches the provider adapter. The second test confirms that when policy returns `BLOCKED`, the model gateway is never invoked. In production, the real adapter translates the sanitized string into a `ChatClient` call. Add similar tests for the embedding gateway, scanner timeouts, and logging to ensure raw inputs never appear at other boundaries.
 
-## Theo dõi hiệu quả mà không thu thập dữ liệu nhạy cảm
+## Monitoring Effectiveness Without Collecting Sensitive Data
 
-Có thể theo dõi:
+Metrics you can track:
 
-- Số request được allow, redact, tokenize, route hoặc block.
-- Số phát hiện theo category, không lưu giá trị.
-- Tỷ lệ false positive/false negative qua bộ đánh giá có dữ liệu giả.
-- Số lần scanner timeout và policy service lỗi.
-- Token count và latency trước/sau sanitize.
-- Tỷ lệ retrieval hoặc answer quality suy giảm do redaction.
-- Số trường hợp người dùng cần bổ sung dữ liệu đã được phép xử lý.
+- Counts of allowed, redacted, tokenized, routed, and blocked requests.
+- Detection counts by category, without storing values.
+- False positive/false negative rates on synthetic evaluation datasets.
+- Scanner timeout and policy service error counts.
+- Token counts and latency before/after sanitization.
+- Rate of retrieval or answer quality degradation caused by redaction.
+- Cases where users needed to supply data already permitted for processing.
 
-Nếu che quá nhiều, retrieval có thể mất khóa tra cứu hoặc câu trả lời thiếu phân biệt giữa các thực thể. Nếu che quá ít, dữ liệu nhạy cảm có thể bị gửi ra ngoài. Cần đánh giá trên tập dữ liệu tổng hợp hoặc đã được khử định danh đúng quy trình, rồi hiệu chỉnh policy theo mục đích và mức rủi ro.
+Over-redacting can strip lookup keys from retrieval or make answers unable to distinguish entities. Under-redacting risks transmitting sensitive data externally. Evaluate on properly de-identified or synthetic datasets and calibrate policies to purpose and risk level.
 
-## Các lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lọc prompt cuối | PII đã rời hệ thống ở bước embedding hoặc rewrite | Đặt outbound control trước mọi model call |
-| Chỉ dùng regex | Bỏ sót tên, địa chỉ, nội dung tự do và secret lạ | Kết hợp schema, secret scanning, NER/DLP và rule nghiệp vụ |
-| Dùng model ngoài để quét PII chưa được phê duyệt | Dữ liệu gốc bị gửi đi trong chính bước phát hiện | Chạy scanner trong vùng tin cậy hoặc provider được phê duyệt |
-| Che secret rồi tiếp tục mọi yêu cầu | Có thể giữ lại ngữ cảnh không được phép hoặc mục đích nguy hiểm | Chặn outbound với credential và bí mật xác thực |
-| Coi embedding là dữ liệu vô danh | Dữ liệu dẫn xuất vẫn có thể tiết lộ thông tin | Bảo vệ vector như dữ liệu theo phân loại nguồn |
-| Quét sau chunking | Secret ở ranh giới chunk có thể bị bỏ sót | Quét toàn tài liệu trước chunking và kiểm tra lần cuối |
-| Chỉ sanitize user message | History, metadata, advisor context hoặc tool output vẫn rò rỉ | Sanitize mọi thành phần trước khi dựng payload |
-| Fallback gửi raw text khi scanner lỗi | Bỏ qua kiểm soát đúng lúc rủi ro tăng | Fail-closed và route theo policy |
-| Ghi raw prompt vào log | Tạo bản sao dữ liệu nhạy cảm khó kiểm soát | Log metadata và thống kê, không log payload |
-| Dùng token ổn định toàn hệ thống | Cho phép liên kết hoạt động giữa phiên hoặc tenant | Dùng token ngẫu nhiên theo request và mapping được bảo vệ |
-| Khôi phục PII mà không kiểm tra quyền | Lộ dữ liệu ở đầu ra dù outbound đã được lọc | Chỉ rehydrate cục bộ sau authorization |
+| Filtering only the final prompt | PII already exited during embedding or rewriting | Place outbound controls before every model call |
+| Relying solely on regex | Misses names, addresses, prose, and novel secrets | Combine schemas, secret scanning, NER/DLP, and business rules |
+| Using an unapproved external model to scan PII | Raw data leaks during the detection step itself | Run scanners inside trusted boundaries or approved providers |
+| Masking secrets and continuing all requests | Retains unauthorized context or dangerous intent | Block outbound calls containing credentials and auth secrets |
+| Treating embeddings as anonymous | Derived data can still reveal sensitive info | Protect vectors per source data classification |
+| Scanning only after chunking | Secrets split across chunk boundaries are missed | Scan entire document before chunking and re-check at outbound |
+| Sanitizing only user messages | History, metadata, advisor context, or tool outputs leak | Sanitize every component before building payload |
+| Falling back to raw text when scanner fails | Drops controls precisely when risk rises | Fail closed and route per policy |
+| Logging raw prompts | Creates uncontrolled copies of sensitive data | Log metadata and counts, never payloads |
+| Using system-wide stable tokens | Allows cross-session or cross-tenant correlation | Use per-request random tokens and protected mappings |
+| Restoring PII without permission checks | Output leaks despite outbound filtering | Rehydrate locally only after authorization |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- Xác định taxonomy dữ liệu: công khai, nội bộ, PII, dữ liệu nhạy cảm, secret và dữ liệu dẫn xuất.
-- Xác định provider, model, vùng xử lý và mục đích được phép cho từng cấp dữ liệu.
-- Liệt kê mọi outbound path: embedding tài liệu/query, rewrite, rerank, answer, judge và tool.
-- Quét tài liệu trước chunking; kiểm tra lại payload hoàn chỉnh trước khi gửi.
-- Kết hợp schema allowlist, pattern matching, secret scanning, NER/DLP và rule nghiệp vụ.
-- Dùng redact/tokenize cho dữ liệu không cần danh tính; chặn credential và dữ liệu không được phép.
-- Giữ token mapping ở phía ứng dụng, theo request, có TTL và quyền truy cập.
-- Sanitize metadata, history, tool output, URL/header và log.
-- Đặt outbound gateway trước cả `ChatClient` lẫn `EmbeddingModel`/`VectorStore` adapter.
-- Fail-closed khi scanner hoặc policy service lỗi; không fallback sang raw payload.
-- Bảo vệ embedding, vector store, cache và bản gốc theo phân loại dữ liệu.
-- Giữ provenance/citation bằng ID và metadata tin cậy, không cần đưa bản gốc vào prompt.
-- Kiểm thử payload tại ranh giới provider, kiểm tra log và bảo đảm provider không được gọi khi bị block.
-- Theo dõi quyết định và chất lượng sau sanitize mà không ghi giá trị nhạy cảm.
+- Define a data taxonomy: public, internal, PII, sensitive data, secrets, and derived data.
+- Define permitted providers, models, processing regions, and purposes per data tier.
+- Inventory every outbound path: document/query embedding, rewriting, reranking, answering, judging, and tools.
+- Scan documents prior to chunking; re-verify finalized payloads before transmission.
+- Combine schema allowlists, pattern matching, secret scanning, NER/DLP, and business rules.
+- Use redaction/tokenization where identity is unneeded; block credentials and prohibited data.
+- Keep token mappings application-side, per-request, with TTLs and access controls.
+- Sanitize metadata, history, tool outputs, URLs/headers, and logs.
+- Place outbound gateways in front of both `ChatClient` and `EmbeddingModel`/`VectorStore` adapters.
+- Fail closed when scanners or policy services fail; never fall back to raw payloads.
+- Protect embeddings, vector stores, caches, and originals according to data classification.
+- Preserve provenance/citations via trusted IDs and metadata without putting originals in prompts.
+- Test payloads at provider boundaries, inspect logs, and ensure providers are never called when blocked.
+- Monitor decisions and post-sanitization quality without recording sensitive values.
 
-Lọc dữ liệu cá nhân và bí mật phải diễn ra trước mọi điểm mà nội dung có thể rời khỏi hệ thống, kể cả embedding và các model phụ trợ. Khi ứng dụng phân loại dữ liệu theo mục đích, kết hợp nhiều kỹ thuật phát hiện, áp dụng allow/redact/tokenize/block ở outbound gateway và kiểm thử payload thực tế tại ranh giới provider, Spring AI RAG có thể giảm rủi ro chia sẻ dữ liệu mà vẫn giữ được retrieval, citation và khả năng vận hành.
+Filtering personal data and secrets must happen before any point where content can leave the system, including embedding and auxiliary models. When an application classifies data by purpose, combines multiple detection techniques, enforces allow/redact/tokenize/block at outbound gateways, and tests actual payloads at provider boundaries, Spring AI RAG can reduce data-sharing risk while preserving retrieval, citations, and operational reliability.

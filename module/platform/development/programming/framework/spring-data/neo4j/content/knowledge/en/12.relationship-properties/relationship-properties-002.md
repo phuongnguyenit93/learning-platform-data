@@ -1,49 +1,49 @@
-# Thiết kế lớp thuộc tính quan hệ và @TargetNode
+# Designing Relationship Properties Classes and @TargetNode
 
-Trong Neo4j, relationship không chỉ nối hai node mà còn có thể mang property riêng. Ví dụ, một diễn viên tham gia một bộ phim với tên nhân vật, loại vai và thứ tự credit. Những thông tin này mô tả chính lần tham gia giữa diễn viên và phim; chúng không thuộc riêng node `Actor` hay node `Movie`.
+In Neo4j, a relationship not only connects two nodes, it can also carry its own properties. For example, an actor participates in a movie with a character name, role type, and billing order. This information describes the specific participation between the actor and the movie; it does not belong solely to the `Actor` node or the `Movie` node.
 
-Spring Data Neo4j (SDN) ánh xạ loại dữ liệu này bằng lớp được đánh dấu `@RelationshipProperties`. Bên trong lớp, `@TargetNode` xác định node ở đầu kia của relationship so với entity sở hữu trường quan hệ. Cách thiết kế này giúp ứng dụng thao tác với cả property của relationship lẫn entity đích như một cấu trúc miền thống nhất.
+Spring Data Neo4j (SDN) maps this kind of data using a class annotated with `@RelationshipProperties`. Inside the class, `@TargetNode` identifies the node at the other end of the relationship relative to the entity owning the relationship field. This design lets the application work with both the relationship's properties and the target entity as a unified domain structure.
 
-## 1. Khi nào cần lớp thuộc tính quan hệ?
+## 1. When Do You Need a Relationship Properties Class?
 
-Hãy bắt đầu từ câu hỏi: một thuộc tính mô tả bản thân đối tượng hay mô tả mối liên hệ giữa hai đối tượng?
+Start with the question: does an attribute describe the object itself, or does it describe the link between two objects?
 
-Giả sử hệ thống phim có hai node:
+Suppose a movie system has two nodes:
 
-- `Actor` mô tả diễn viên, với các property như `id`, `name`, `birthDate`.
-- `Movie` mô tả phim, với các property như `id`, `title`, `releaseYear`.
+- `Actor` describes an actor, with properties such as `id`, `name`, and `birthDate`.
+- `Movie` describes a movie, with properties such as `id`, `title`, and `releaseYear`.
 
-Một diễn viên có thể đóng nhiều phim, một phim có thể có nhiều diễn viên. Mỗi liên kết `ACTED_IN` có thể lưu:
+An actor can appear in multiple movies, and a movie can have multiple actors. Each `ACTED_IN` link can store:
 
-- `characterName`: tên nhân vật mà diễn viên đảm nhận trong phim đó.
-- `billingOrder`: thứ tự xuất hiện trong danh sách credit.
-- `creditType`: loại vai, chẳng hạn `LEAD`, `SUPPORTING` hoặc `CAMEO`.
-- `filmingStart`: ngày bắt đầu tham gia ghi hình nếu nghiệp vụ cần theo dõi.
+- `characterName`: the name of the character played by the actor in that movie.
+- `billingOrder`: the order in which the actor appears in the credits.
+- `creditType`: the role type, such as `LEAD`, `SUPPORTING`, or `CAMEO`.
+- `filmingStart`: the date filming started, if the business needs to track it.
 
-Các thuộc tính trên thay đổi theo từng cặp diễn viên và phim. Nếu đặt `characterName` lên `Actor`, diễn viên chỉ có thể có một tên nhân vật dùng chung cho mọi phim. Nếu đặt lên `Movie`, bộ phim chỉ có một tên nhân vật. Cả hai đều làm sai ý nghĩa dữ liệu. Đặt chúng trên relationship `ACTED_IN` thể hiện đúng ngữ cảnh.
+The attributes above vary per actor-movie pair. Placing `characterName` on `Actor` would mean an actor could only have one character name shared across every movie. Placing it on `Movie` would mean the movie only had one character name. Both distort the meaning of the data. Placing them on the `ACTED_IN` relationship expresses the exact context.
 
 ```mermaid
 flowchart LR
     A["Actor<br/>id, name"] -->|"ACTED_IN<br/>characterName<br/>billingOrder<br/>creditType"| M["Movie<br/>id, title"]
 ```
 
-| Vị trí lưu | Ví dụ | Khi phù hợp |
+| Storage Location | Examples | When Appropriate |
 |---|---|---|
-| Property của node `Actor` | `name`, `birthDate` | Dữ liệu mô tả diễn viên bất kể phim nào |
-| Property của node `Movie` | `title`, `releaseYear` | Dữ liệu mô tả phim bất kể diễn viên nào |
-| Property của relationship `ACTED_IN` | `characterName`, `billingOrder` | Dữ liệu chỉ có nghĩa khi diễn viên tham gia một phim cụ thể |
+| Property of node `Actor` | `name`, `birthDate` | Data describing the actor regardless of any movie |
+| Property of node `Movie` | `title`, `releaseYear` | Data describing the movie regardless of any actor |
+| Property of relationship `ACTED_IN` | `characterName`, `billingOrder` | Data meaningful only when an actor participates in a specific movie |
 
-Khi relationship chỉ cần type và hai đầu node, có thể ánh xạ trực tiếp bằng một trường entity như `Set<Movie>`. Khi relationship cần mang dữ liệu riêng, dùng `@RelationshipProperties` để mô hình hóa phần dữ liệu đó.
+When a relationship only needs a type and two endpoint nodes, it can be mapped directly via an entity field such as `Set<Movie>`. When a relationship needs to carry its own data, use `@RelationshipProperties` to model that data.
 
-## 2. Cấu trúc của @RelationshipProperties và @TargetNode
+## 2. Structure of @RelationshipProperties and @TargetNode
 
-Một lớp relationship properties thường có ba nhóm thành phần:
+A relationship properties class typically has three groups of components:
 
-1. `@RelationshipId`: định danh kỹ thuật của relationship, nếu cần SDN nhận diện relationship cụ thể trong quá trình mapping và cập nhật.
-2. Các field property thông thường: dữ liệu được lưu trên relationship trong Neo4j.
-3. Một field `@TargetNode`: entity ở đầu kia của relationship so với entity nguồn.
+1. `@RelationshipId`: the technical identifier of the relationship, if SDN needs to recognize the specific relationship during mapping and updates.
+2. Regular property fields: data stored on the relationship in Neo4j.
+3. One `@TargetNode` field: the entity at the other end of the relationship relative to the source entity.
 
-Ví dụ:
+Example:
 
 ```java
 @RelationshipProperties
@@ -63,15 +63,15 @@ public class ActingCredit {
 }
 ```
 
-`@RelationshipProperties` cho SDN biết lớp `ActingCredit` đại diện cho dữ liệu của relationship, không phải một node độc lập. Các field như `characterName` và `billingOrder` được ánh xạ thành property của relationship. `@TargetNode` đánh dấu entity `Movie` ở đầu đích.
+`@RelationshipProperties` tells SDN that `ActingCredit` represents relationship data rather than an independent node. Fields like `characterName` and `billingOrder` are mapped to properties on the relationship. `@TargetNode` marks the `Movie` entity at the target end.
 
-`@TargetNode` cần xuất hiện trên field tham chiếu tới node đích. Nó không phải annotation đánh dấu entity nguồn; entity nguồn chính là object chứa trường quan hệ. Một lớp relationship properties có một node đích được ánh xạ. Nếu nghiệp vụ cần nối thêm một đối tượng độc lập thứ ba, hãy xem xét mô hình hóa relationship hoặc node riêng thay vì cố nhồi thêm nhiều endpoint vào một lớp relationship properties.
+`@TargetNode` must appear on the field referencing the target node. It is not an annotation that marks the source entity; the source entity is the object containing the relationship field. A relationship properties class has a single mapped target node. If the business needs to connect a third independent object, consider modeling a separate relationship or node instead of trying to cram multiple endpoints into one relationship properties class.
 
-`@RelationshipId` là ID nội bộ do Neo4j/SDN quản lý để nhận diện relationship. Không dùng field này làm mã nghiệp vụ, mã credit công khai hoặc định danh ổn định qua các lần export/import. Nếu nghiệp vụ cần mã riêng, hãy khai báo property như `creditCode` và thiết kế constraint hoặc quy tắc duy nhất phù hợp. Việc có cần field `@RelationshipId` hay không phụ thuộc nhu cầu mapping; với relationship properties được cập nhật riêng lẻ, nên khai báo để SDN có thể nhận diện liên kết đã tồn tại.
+`@RelationshipId` is an internal ID managed by Neo4j/SDN to identify the relationship. Do not use this field as a business code, public credit ID, or stable identifier across exports/imports. If the business needs its own code, declare a property such as `creditCode` and design an appropriate constraint or uniqueness rule. Whether `@RelationshipId` is needed depends on mapping needs; for relationship properties that are updated individually, declaring it is recommended so SDN can identify the existing link.
 
-## 3. Khai báo entity nguồn với @Relationship
+## 3. Declaring the Source Entity with @Relationship
 
-Lớp relationship properties được sử dụng thông qua một trường trong entity nguồn. Trường này cần `@Relationship` để khai báo type và hướng của relationship.
+A relationship properties class is used via a field in the source entity. This field requires `@Relationship` to declare the type and direction of the relationship.
 
 ```java
 @Node("Actor")
@@ -87,7 +87,7 @@ public class Actor {
 }
 ```
 
-Entity đích:
+Target entity:
 
 ```java
 @Node("Movie")
@@ -102,33 +102,33 @@ public class Movie {
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-- `Actor` là node nguồn vì trường `credits` được khai báo trên entity `Actor`.
-- `ACTED_IN` là relationship type trong Neo4j.
-- `ActingCredit` mang property của relationship.
-- `ActingCredit.movie` là node đích nhờ `@TargetNode`.
-- `OUTGOING` có nghĩa relationship đi từ `Actor` tới `Movie`.
+- `Actor` is the source node because the `credits` field is declared on the `Actor` entity.
+- `ACTED_IN` is the relationship type in Neo4j.
+- `ActingCredit` carries the relationship's properties.
+- `ActingCredit.movie` is the target node thanks to `@TargetNode`.
+- `OUTGOING` means the relationship goes from `Actor` to `Movie`.
 
-Các lớp trên lược bỏ constructor, getter và setter để tập trung vào annotation. Ứng dụng thực tế cần cung cấp cách khởi tạo và truy cập property phù hợp với chiến lược mapping của mình.
+The classes above omit constructors, getters, and setters to focus on annotations. A real application needs to provide initialization and property access suited to its mapping strategy.
 
-### Hiểu hướng relationship
+### Understanding Relationship Direction
 
-`direction` được hiểu tương đối với entity chứa trường `@Relationship`. Với ví dụ trên, `OUTGOING` biểu diễn:
+`direction` is interpreted relative to the entity containing the `@Relationship` field. In the example above, `OUTGOING` represents:
 
 ```cypher
 (actor:Actor)-[:ACTED_IN]->(movie:Movie)
 ```
 
-Nếu khai báo `INCOMING` trên một trường quan hệ của entity `Movie`, node `Actor` sẽ là node đích của trường đó và relationship được đọc theo hướng đi vào `Movie`. Hướng truy vấn Cypher có thể ngược với hướng lưu trữ; không cần tạo thêm relationship ngược chỉ để truy vấn từ phía còn lại.
+If `INCOMING` is declared on a relationship field of the `Movie` entity, the `Actor` node is the target node of that field and the relationship is read in the direction incoming to `Movie`. Cypher query direction can be the reverse of the stored direction; there is no need to create an extra reverse relationship just to query from the other side.
 
-Nếu không chỉ định `direction`, SDN mặc định sử dụng `OUTGOING`. Dù vậy, khai báo tường minh thường giúp mô hình dễ đọc và tránh hiểu nhầm khi entity có nhiều relationship.
+If `direction` is omitted, SDN defaults to `OUTGOING`. Even so, declaring it explicitly usually makes the model easier to read and avoids misunderstandings when an entity has multiple relationships.
 
-## 4. Một cặp node có thể có nhiều relationship
+## 4. A Pair of Nodes Can Have Multiple Relationships
 
-Trong mô hình phim, một diễn viên có thể đóng nhiều nhân vật trong cùng một bộ phim. Khi đó, giữa cùng node `Actor` và node `Movie` có thể có nhiều relationship `ACTED_IN`, mỗi relationship mang `characterName` và `billingOrder` riêng.
+In the movie model, an actor can play multiple characters in the same movie. In that case, there can be multiple `ACTED_IN` relationships between the same `Actor` node and `Movie` node, each carrying its own `characterName` and `billingOrder`.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (a:Actor {id: 'actor-17'}), (m:Movie {id: 'movie-42'})
@@ -144,13 +144,13 @@ CREATE (a)-[:ACTED_IN {
 }]->(m);
 ```
 
-Trong Java, `List<ActingCredit>` có thể biểu diễn nhiều credit, kể cả khi chúng cùng trỏ tới một `Movie`. Dùng `Set` khi mô hình đảm bảo các phần tử là duy nhất theo quy tắc `equals`/`hashCode` của ứng dụng. Nếu hai credit cùng node đích nhưng property khác nhau, cần tránh cách so sánh khiến chúng bị xem là trùng nhau.
+In Java, `List<ActingCredit>` can represent multiple credits, even when they point to the same `Movie`. Use `Set` when the model guarantees elements are unique according to the application's `equals`/`hashCode` rules. If two credits share the same target node but have different properties, avoid equality logic that treats them as duplicates.
 
-Khi dữ liệu chỉ cho phép một relationship giữa mỗi cặp node, cần thể hiện quy tắc đó trong thao tác ghi. `CREATE` luôn tạo relationship mới; chạy lại có thể sinh bản ghi trùng. `MERGE` có thể dùng để nhận diện relationship theo pattern và property được chỉ định, nhưng phải chọn khóa nhận diện đúng với nghiệp vụ. Không nên `MERGE` chỉ theo hai node và type nếu giữa chúng hợp lệ có nhiều vai diễn.
+When the data allows only a single relationship between each pair of nodes, enforce that rule in write operations. `CREATE` always creates a new relationship; running it again can produce duplicate records. `MERGE` can be used to match a relationship by pattern and specified properties, but you must choose identifying keys that match the business rules. Do not `MERGE` solely by the two nodes and type if multiple roles between them are valid.
 
-## 5. Đọc và ghi relationship properties bằng Cypher
+## 5. Reading and Writing Relationship Properties with Cypher
 
-Neo4j lưu property trực tiếp trên relationship. Có thể tạo relationship cùng các property bằng Cypher:
+Neo4j stores properties directly on the relationship. You can create a relationship along with its properties in Cypher:
 
 ```cypher
 MATCH (a:Actor {id: $actorId}), (m:Movie {id: $movieId})
@@ -162,7 +162,7 @@ CREATE (a)-[r:ACTED_IN {
 RETURN a, r, m;
 ```
 
-Đọc property của relationship:
+Reading properties of a relationship:
 
 ```cypher
 MATCH (a:Actor {id: $actorId})-[r:ACTED_IN]->(m:Movie)
@@ -174,7 +174,7 @@ RETURN a.name AS actorName,
 ORDER BY r.billingOrder;
 ```
 
-Cập nhật một relationship cụ thể:
+Updating a specific relationship:
 
 ```cypher
 MATCH (a:Actor {id: $actorId})-[r:ACTED_IN]->(m:Movie {id: $movieId})
@@ -184,13 +184,13 @@ SET r.billingOrder = $newBillingOrder,
 RETURN r;
 ```
 
-Nếu cùng một diễn viên đóng nhiều nhân vật trong cùng phim, điều kiện `characterName` trong ví dụ chỉ là minh họa; ứng dụng cần có tiêu chí nhận diện đủ chính xác để cập nhật đúng relationship. Có thể dùng `@RelationshipId` khi entity đã được SDN đọc và mang theo ID kỹ thuật của relationship đó, hoặc dùng một business key được thiết kế riêng.
+If the same actor plays multiple characters in the same movie, the `characterName` condition in the example is purely illustrative; the application needs sufficiently precise identifying criteria to update the right relationship. You can use `@RelationshipId` when the entity has been read by SDN and carries that relationship's technical ID, or use a dedicated business key.
 
-Các tham số `$actorId`, `$movieId` và những giá trị khác được truyền riêng thay vì nối chuỗi Cypher. Cách này an toàn hơn và giúp Neo4j tái sử dụng kế hoạch truy vấn.
+Parameters `$actorId`, `$movieId`, and other values are passed separately rather than concatenated into the Cypher string. This is safer and helps Neo4j reuse query plans.
 
-## 6. Đọc relationship properties qua entity SDN
+## 6. Reading Relationship Properties Through SDN Entities
 
-Khi repository đọc entity `Actor` với quan hệ được ánh xạ, SDN có thể khởi tạo `ActingCredit` từ relationship và `Movie` ở đầu kia. Tầng ứng dụng thao tác với cả hai phần:
+When a repository reads an `Actor` entity with the mapped relationship, SDN can instantiate `ActingCredit` from the relationship and `Movie` at the other end. The application layer works with both parts:
 
 ```java
 Actor actor = actorRepository.findById(actorId)
@@ -205,9 +205,9 @@ for (ActingCredit credit : actor.getCredits()) {
 }
 ```
 
-Ví dụ giả định entity có getter và repository được cấu hình để tải relationship cần thiết. Dữ liệu relationship thực tế có mặt trong object phụ thuộc vào câu truy vấn và cấu hình mapping/fetch của SDN. Không nên giả định mọi truy vấn trả về node nguồn đều luôn tải toàn bộ đồ thị có thể đi tới.
+The example assumes the entity has getters and the repository is configured to load the required relationships. The actual relationship data present in the object depends on the query and SDN's mapping/fetch configuration. Do not assume every query returning a source node always loads the entire reachable graph.
 
-Nếu cần thêm một credit cho diễn viên, có thể xây dựng đối tượng relationship properties rồi thêm vào collection của entity nguồn:
+If you need to add a credit for an actor, you can construct a relationship properties object and add it to the source entity's collection:
 
 ```java
 ActingCredit credit = new ActingCredit();
@@ -220,13 +220,13 @@ actor.getCredits().add(credit);
 actorRepository.save(actor);
 ```
 
-Đây là phác thảo cho entity mutable có setter. Với entity bất biến, hãy tạo instance mới của `Actor` cùng collection đã cập nhật và dùng entity trả về từ `save`. Với cả hai kiểu, cần kiểm tra cách SDN nhận diện relationship đã tồn tại, nhất là khi cập nhật một credit thay vì tạo credit mới.
+This is an outline for a mutable entity with setters. With immutable entities, create a new instance of `Actor` with the updated collection and use the entity returned from `save`. With both styles, verify how SDN recognizes existing relationships, especially when updating a credit rather than creating a new one.
 
-## 7. Cập nhật relationship properties và vòng đời liên kết
+## 7. Updating Relationship Properties and Link Lifecycle
 
-Một relationship properties object đại diện cho một liên kết cụ thể. Khi tải dữ liệu và chỉnh sửa property, nên giữ lại identity của relationship để SDN phân biệt liên kết hiện hữu với liên kết mới.
+A relationship properties object represents a specific link. When loading data and editing properties, preserve the relationship's identity so SDN can distinguish an existing link from a new one.
 
-Ví dụ cập nhật credit trong bộ nhớ:
+Example of updating a credit in memory:
 
 ```java
 Actor actor = actorRepository.findById(actorId)
@@ -243,58 +243,58 @@ credit.setCreditType("SUPPORTING");
 actorRepository.save(actor);
 ```
 
-Ví dụ giả định `ActingCredit` có getter/setter và `@RelationshipId` được ánh xạ vào `id`. ID này giúp chọn đúng relationship đã tải. Không lấy `@RelationshipId` làm mã nghiệp vụ hiển thị cho người dùng.
+The example assumes `ActingCredit` has getters/setters and `@RelationshipId` is mapped to `id`. This ID helps select the right loaded relationship. Do not use `@RelationshipId` as a business code displayed to users.
 
-Khi cập nhật collection relationship, hãy phân biệt ba thao tác:
+When updating a relationship collection, distinguish three operations:
 
-- **Thêm:** thêm một đối tượng relationship properties mới với node đích và các property hợp lệ.
-- **Sửa:** cập nhật property của relationship hiện có, giữ identity và target node đúng.
-- **Gỡ:** loại relationship khỏi mô hình theo đúng quy tắc nghiệp vụ; xác định rõ có xóa liên kết hay cần lưu lịch sử trước khi gỡ.
+- **Add:** add a new relationship properties object with a valid target node and properties.
+- **Edit:** update properties of an existing relationship, keeping its identity and target node intact.
+- **Remove:** remove the relationship from the model according to business rules; determine clearly whether to delete the link or archive history before removing it.
 
-SDN thường ghi quan hệ thuộc aggregate khi lưu entity gốc. Việc thay đổi collection có thể ảnh hưởng đến relationship trong database; do đó không dùng một collection chưa tải đầy đủ như thể đó là toàn bộ danh sách relationship cần giữ. Với câu truy vấn tùy chỉnh chỉ tải một phần quan hệ, cần thiết kế thao tác cập nhật riêng để không vô tình loại bỏ các liên kết khác.
+SDN typically writes relationships belonging to the aggregate when saving the root entity. Modifying the collection can affect relationships in the database; therefore, do not treat a partially loaded collection as if it were the complete list of relationships to retain. For custom queries that load only part of the relationships, design dedicated update operations so you do not accidentally remove other links.
 
-Nếu thao tác gồm nhiều bước như kiểm tra phim, thêm credit và cập nhật thông tin diễn viên, đặt ranh giới transaction ở service bằng `@Transactional` để các thao tác cần nguyên tử cùng commit hoặc rollback.
+If an operation involves multiple steps such as checking the movie, adding a credit, and updating actor details, set a transaction boundary at the service level with `@Transactional` so the atomic operations commit or roll back together.
 
-## 8. Chọn property quan hệ hay node độc lập?
+## 8. Choosing Relationship Properties or an Independent Node?
 
-Không phải mọi dữ liệu nằm giữa hai đối tượng đều nên được biểu diễn thành relationship properties. Hãy xem xét liệu dữ liệu đó có cần định danh, vòng đời và các quan hệ riêng hay không.
+Not all data sitting between two objects should be represented as relationship properties. Consider whether that data needs its own identity, lifecycle, and relationships.
 
-| Tình huống | Mô hình phù hợp | Lý do |
+| Scenario | Appropriate Model | Reason |
 |---|---|---|
-| Tên nhân vật trong một lần diễn xuất | Property trên `ACTED_IN` | Chỉ có ý nghĩa với credit cụ thể |
-| Thứ tự credit trong một phim | Property trên `ACTED_IN` | Phụ thuộc vào cặp diễn viên và phim |
-| Ngày bắt đầu tham gia dự án | Property trên `WORKS_ON` | Mô tả mối quan hệ nhân viên - dự án |
-| Nhân vật hư cấu có tiểu sử, phe phái và liên kết với nhân vật khác | Node `Character` | Có danh tính và quan hệ độc lập |
-| Hợp đồng có số hợp đồng, trạng thái, tài liệu và lịch sử phê duyệt | Thường là node `Contract` | Có vòng đời nghiệp vụ riêng và nhiều liên kết |
+| Character name in a single acting appearance | Property on `ACTED_IN` | Only meaningful for that specific credit |
+| Billing order in a movie | Property on `ACTED_IN` | Depends on the actor-movie pair |
+| Project start date | Property on `WORKS_ON` | Describes the employee–project relationship |
+| Fictional character with biography, faction, and links to other characters | `Character` node | Has an independent identity and relationships |
+| Contract with contract number, status, documents, and approval history | Usually a `Contract` node | Has its own business lifecycle and multiple links |
 
-Một relationship properties class phù hợp với dữ liệu gọn, có kiểu property Neo4j hỗ trợ và phụ thuộc vào hai endpoint. Nếu cần gắn nhiều relationship khác, có quy trình trạng thái, phân quyền hoặc truy vấn như một đối tượng riêng, một node trung gian thường diễn đạt mô hình rõ hơn.
+A relationship properties class suits compact data with Neo4j-supported property types that depends on the two endpoints. If it needs additional relationships, a state workflow, authorization rules, or querying as an independent object, an intermediate node usually expresses the model more clearly.
 
-Ví dụ, nếu mỗi lần tham gia phim cần lưu hợp đồng diễn viên, ngày ký, trạng thái thanh toán, tài liệu và lịch sử phê duyệt, có thể tạo node `ActingContract` nối tới `Actor` và `Movie`. Khi đó, hợp đồng có thể có quan hệ riêng tới `Document`, `Payment` hoặc `Approval`.
+For example, if each movie participation needs to store an acting contract, signing date, payment status, documents, and approval history, you can create an `ActingContract` node connected to `Actor` and `Movie`. The contract can then have its own relationships to `Document`, `Payment`, or `Approval`.
 
-## 9. Ràng buộc kiểu dữ liệu và quy tắc nghiệp vụ
+## 9. Data Type Constraints and Business Rules
 
-Các field property trong lớp `@RelationshipProperties` cần có kiểu được Neo4j hỗ trợ hoặc converter tương ứng. Ví dụ `String`, `Integer`, `Boolean`, `LocalDate`, `LocalDateTime` và các kiểu collection phù hợp thường dùng được. Một object Java tùy ý không tự động trở thành property lồng nhau của relationship.
+Property fields in a `@RelationshipProperties` class must have types supported by Neo4j or a corresponding converter. For example, `String`, `Integer`, `Boolean`, `LocalDate`, `LocalDateTime`, and suitable collection types generally work. An arbitrary Java object does not automatically become a nested relationship property.
 
-Nếu cần lưu một cấu trúc phức tạp, có thể:
+If you need to store a complex structure, you can:
 
-- Chuyển đổi cấu trúc thành một property đơn như JSON string nếu chỉ cần lưu và đọc nguyên khối, đồng thời chấp nhận hạn chế truy vấn từng field.
-- Dùng converter để chuyển đổi kiểu miền sang kiểu property được Neo4j hỗ trợ.
-- Mô hình hóa dữ liệu thành node riêng nếu cần truy vấn, liên kết hoặc quản lý độc lập.
+- Convert the structure into a single property such as a JSON string if you only need to store and read it as a whole, while accepting limitations on querying individual fields.
+- Use a converter to translate the domain type into a property type supported by Neo4j.
+- Model the data as a separate node if it needs to be queried, linked, or managed independently.
 
-Các quy tắc nghiệp vụ như `billingOrder` phải dương, `creditType` thuộc danh sách hợp lệ, hoặc `filmingStart` không được sau `filmingEnd` cần được xác thực ở tầng service/domain. Annotation mapping chỉ mô tả cách lưu dữ liệu; nó không thay thế validation.
+Business rules such as `billingOrder` being positive, `creditType` belonging to a valid list, or `filmingStart` not being after `filmingEnd` should be validated at the service/domain layer. Mapping annotations only describe how data is stored; they do not replace validation.
 
-## 10. Repository và transaction
+## 10. Repository and Transaction
 
-Repository vẫn quản lý entity node gốc, ví dụ:
+The repository still manages the root node entity, for example:
 
 ```java
 public interface ActorRepository extends Neo4jRepository<Actor, String> {
 }
 ```
 
-`ActingCredit` không phải entity node độc lập nên không cần một `ActingCreditRepository`. Thao tác với credit thông qua entity nguồn `Actor`, hoặc dùng Cypher/`Neo4jClient` khi cần cập nhật relationship cụ thể.
+`ActingCredit` is not an independent node entity, so an `ActingCreditRepository` is not needed. Work with credits through the source entity `Actor`, or use Cypher/`Neo4jClient` when you need to update a specific relationship.
 
-Một service có thể quản lý việc thêm credit trong transaction:
+A service can manage adding a credit inside a transaction:
 
 ```java
 @Service
@@ -333,33 +333,33 @@ public class CastingService {
 }
 ```
 
-Đây là ví dụ minh họa entity mutable; cần bổ sung constructor, getter, setter và validation. Nếu cho phép nhiều credit giữa cùng hai node, service cần kiểm tra quy tắc trùng lặp trước khi thêm. Nếu dùng entity immutable, tạo một bản `Actor` mới có collection mới thay vì sửa trực tiếp collection hiện tại.
+This is an illustrative example for a mutable entity; constructors, getters, setters, and validation must be added. If multiple credits between the same two nodes are allowed, the service must check duplicate rules before adding. If using immutable entities, create a new `Actor` instance with a new collection instead of mutating the existing collection directly.
 
-Transaction giúp thao tác đọc hai node, thêm relationship và lưu entity nguồn nhất quán. Nó không tự giải quyết mọi quy tắc chống trùng; nếu nhiều request có thể đồng thời tạo cùng một credit, cần thiết kế khóa nghiệp vụ, constraint hoặc thao tác Cypher có điều kiện thích hợp.
+A transaction keeps reading the two nodes, adding the relationship, and saving the source entity consistent. It does not automatically solve every anti-duplication rule; if concurrent requests can create the same credit simultaneously, design appropriate business keys, constraints, or conditional Cypher operations.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Đặt `characterName` trên `Actor` | Một diễn viên không thể có tên nhân vật riêng cho từng phim | Đưa property lên relationship `ACTED_IN` |
-| Quên `@RelationshipProperties` | SDN không nhận diện lớp là mô hình thuộc tính relationship | Đánh dấu lớp bằng annotation đúng |
-| Quên `@TargetNode` | SDN không biết field nào là entity ở đầu kia của relationship | Đánh dấu field tham chiếu node đích |
-| Hiểu `@TargetNode` là node nguồn | Đọc sai hướng mapping | Entity chứa trường `@Relationship` mới là nguồn |
-| Dùng `@RelationshipId` làm ID nghiệp vụ | Phụ thuộc vào định danh kỹ thuật nội bộ | Tạo business key riêng nếu cần |
-| Dùng `Set` trong khi có thể có nhiều relationship hợp lệ giữa cùng hai node | Phần tử có thể bị loại do equality/hashCode | Dùng `List` hoặc định nghĩa equality đúng với nghiệp vụ |
-| Dùng `MERGE` theo cặp node và type trong mô hình có nhiều vai diễn | Các credit khác nhau có thể bị gộp thành một relationship | Chọn tiêu chí nhận diện relationship đủ cụ thể |
-| Lưu entity với collection chỉ tải một phần | Có thể làm sai trạng thái các liên kết khác nếu xem collection đó là đầy đủ | Phân biệt dữ liệu tải một phần và aggregate đầy đủ; dùng truy vấn cập nhật chuyên biệt khi cần |
-| Lưu object lồng tùy ý thành relationship property | Kiểu dữ liệu không được Neo4j hỗ trợ trực tiếp | Dùng converter, property đơn hoặc node riêng |
+| Putting `characterName` on `Actor` | An actor cannot have a different character name per movie | Move the property onto the `ACTED_IN` relationship |
+| Forgetting `@RelationshipProperties` | SDN does not recognize the class as a relationship property model | Annotate the class with the proper annotation |
+| Forgetting `@TargetNode` | SDN does not know which field is the entity at the other end of the relationship | Annotate the field referencing the target node |
+| Mistaking `@TargetNode` for the source node | Misreading mapping direction | The entity containing the `@Relationship` field is the source |
+| Using `@RelationshipId` as a business ID | Dependent on an internal technical identifier | Create a separate business key if needed |
+| Using `Set` when multiple valid relationships can exist between the same two nodes | Elements may be dropped due to equality/hashCode | Use `List` or define equality to match business semantics |
+| Using `MERGE` by node pair and type in a multi-role model | Different credits may be merged into a single relationship | Choose sufficiently specific relationship-matching criteria |
+| Saving an entity with a partially loaded collection | Can corrupt the state of other links if that collection is treated as complete | Distinguish partially loaded data from a full aggregate; use dedicated update queries when needed |
+| Storing an arbitrary nested object as a relationship property | Data type is not directly supported by Neo4j | Use a converter, a single property, or a separate node |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Khi nào nên đặt một thuộc tính lên node và khi nào nên đặt nó lên relationship?
-2. `@RelationshipProperties` cho SDN biết điều gì về một lớp Java?
-3. `@TargetNode` xác định endpoint nào và endpoint nguồn được xác định từ đâu?
-4. Trong mô hình `Actor` - `ACTED_IN` - `Movie`, `OUTGOING` được hiểu theo chiều nào?
-5. Vì sao `@RelationshipId` không nên được dùng làm mã nghiệp vụ?
-6. Khi một diễn viên đóng hai vai trong cùng phim, nên chọn `List` hay `Set` cho collection credit? Vì sao?
-7. Khi nào nên chuyển relationship properties thành một node độc lập?
-8. Vì sao cần cẩn thận khi lưu entity gốc với một collection relationship chỉ được tải một phần?
+1. When should an attribute be placed on a node and when should it be placed on a relationship?
+2. What does `@RelationshipProperties` tell SDN about a Java class?
+3. Which endpoint does `@TargetNode` identify, and where is the source endpoint determined from?
+4. In the `Actor` - `ACTED_IN` - `Movie` model, which way is `OUTGOING` interpreted?
+5. Why should `@RelationshipId` not be used as a business code?
+6. When an actor plays two roles in the same movie, should `List` or `Set` be chosen for the credits collection? Why?
+7. When should relationship properties be turned into an independent node?
+8. Why do you need to be careful when saving a root entity with a partially loaded relationship collection?
 
-Khi nắm được `@RelationshipProperties` và `@TargetNode`, người học có thể biểu diễn dữ liệu thuộc về mối liên hệ, truy cập node đích từ entity nguồn, đọc và cập nhật property bằng SDN/Cypher, đồng thời chọn đúng thời điểm nên dùng relationship properties hay node độc lập.
+Once you master `@RelationshipProperties` and `@TargetNode`, you can represent data belonging to a link, access the target node from the source entity, read and update properties with SDN/Cypher, and choose the right time to use relationship properties versus an independent node.

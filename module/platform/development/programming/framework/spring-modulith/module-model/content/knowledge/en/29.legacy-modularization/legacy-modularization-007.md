@@ -1,20 +1,20 @@
-# Chuyển dần sang allowedDependencies
+# Gradually Migrating to allowedDependencies
 
-## Vì sao cần chuyển đổi theo từng bước?
+## Why migrate step by step?
 
-Một ứng dụng Spring Boot lâu năm thường có nhiều package phụ thuộc trực tiếp vào nhau. Các lớp nghiệp vụ có thể import repository, entity hoặc service từ package của module khác. Khi bắt đầu áp dụng Spring Modulith, những quan hệ này có thể chưa tuân theo ranh giới module mong muốn.
+A long-standing Spring Boot application often has many packages depending directly on one another. Business classes may import repositories, entities, or services from other modules' packages. When first introducing Spring Modulith, those relationships may not follow the desired module boundaries yet.
 
-Nếu lập tức áp dụng danh sách phụ thuộc cho toàn bộ ứng dụng, nhiều vi phạm cũ sẽ xuất hiện cùng lúc. Nhóm phát triển khó phân biệt lỗi kiến trúc mới với những quan hệ đã tồn tại từ trước, đồng thời phải thay đổi quá nhiều phần mã trong một lần.
+If you enforce a dependency allowlist across the entire application immediately, numerous legacy violations surface at once. The development team struggles to distinguish newly introduced architectural errors from pre-existing relationships, while having to modify far too much code in a single pass.
 
-Spring Modulith cho phép khai báo allowedDependencies trên từng module. Khi một module khai báo danh sách này, mã nguồn bên trong module chỉ được phụ thuộc vào các module hoặc named interface đã liệt kê. Các module chưa khai báo danh sách vẫn giữ cách kiểm tra phụ thuộc mặc định. Vì vậy, có thể chuyển đổi từng module, xử lý một nhóm phụ thuộc, rồi mở rộng dần phạm vi kiểm soát.
+Spring Modulith allows declaring `allowedDependencies` per module. When a module declares this list, code inside that module may only depend on the listed modules or named interfaces. Modules without this declaration keep the default dependency checks. Therefore, you can migrate one module at a time, clean up one group of dependencies, and gradually expand control.
 
-Mục tiêu là đưa các quan hệ phụ thuộc hiện có thành hợp đồng rõ ràng, sau đó thu hẹp từng hợp đồng về đúng API công khai.
+The goal is to turn existing dependency relationships into explicit contracts, then narrow each contract down to the proper public API.
 
-## Hiểu đúng phạm vi của allowedDependencies
+## Understanding the exact scope of allowedDependencies
 
-allowedDependencies là danh sách các module mà module đang được khai báo được phép phụ thuộc vào. Quy tắc có hướng: nó kiểm soát các phụ thuộc đi ra từ module được đánh dấu.
+`allowedDependencies` is the list of modules that the annotated module is permitted to depend upon. The rule is directional: it constrains outgoing dependencies from the marked module.
 
-Ví dụ, nếu package orders được đánh dấu như sau:
+For example, if the `orders` package is annotated as follows:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -23,23 +23,23 @@ Ví dụ, nếu package orders được đánh dấu như sau:
 package com.acme.shop.orders;
 ~~~
 
-thì mã trong orders chỉ được phụ thuộc vào API được phép của catalog và customers, cùng những kiểu không thuộc application module. Việc một module khác phụ thuộc vào orders được kiểm tra theo metadata của module tiêu thụ đó.
+then code inside `orders` may only depend on the allowed APIs of `catalog` and `customers`, plus types outside any application module. Whether another module may depend on `orders` is checked against that consuming module's own metadata.
 
-Cần phân biệt ba trạng thái:
+Distinguish three states:
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 |---|---|
-| Không khai báo allowedDependencies | Không áp dụng allowlist phụ thuộc tường minh cho module này |
-| allowedDependencies có tên module hoặc named interface | Chỉ các phụ thuộc được liệt kê mới được phép |
-| allowedDependencies là mảng rỗng | Không cho phép module phụ thuộc vào application module khác |
+| `allowedDependencies` not declared | No explicit dependency allowlist is applied to this module |
+| `allowedDependencies` with module names or named interfaces | Only the listed dependencies are permitted |
+| `allowedDependencies` is an empty array | The module is not permitted to depend on any other application module |
 
-Mảng rỗng không có nghĩa là “chưa biết phụ thuộc nào”. Nó là một quy tắc chặt: module không được phụ thuộc vào module ứng dụng khác. Vì vậy, không nên thêm khai báo rỗng vào module legacy khi chưa xác nhận module đó thực sự độc lập.
+An empty array does not mean "dependencies unknown yet." It is a strict rule: the module cannot depend on any other application module. Therefore, do not add an empty declaration to a legacy module before confirming it is genuinely independent.
 
-Spring Modulith vẫn kiểm tra các quy tắc kiến trúc khác, kể cả khi module chưa khai báo allowlist. Những quy tắc quan trọng gồm không có chu trình phụ thuộc giữa các module và chỉ truy cập các package API được công bố của module khác. allowedDependencies bổ sung một lớp kiểm soát để giới hạn module nào được phép là dependency.
+Spring Modulith still verifies other architectural rules even when a module has not declared an allowlist. Key rules include having no dependency cycles between modules and accessing only exposed API packages of other modules. `allowedDependencies` adds another layer of control to restrict which modules are permitted as dependencies.
 
-## Đánh giá hiện trạng trước khi thêm allowlist
+## Assessing the current state before adding an allowlist
 
-Bắt đầu bằng việc tạo mô hình module từ lớp ứng dụng và chạy kiểm chứng:
+Start by building the module model from the application class and running verification:
 
 ~~~java
 package com.acme.shop;
@@ -56,7 +56,7 @@ class ModularityTests {
 }
 ~~~
 
-Nếu ứng dụng có nhiều vi phạm cũ, có thể thu thập danh sách trước để lập kế hoạch xử lý:
+If the application has many pre-existing violations, you can collect the list first to plan remediation:
 
 ~~~java
 var modules = ApplicationModules.of(ShopApplication.class);
@@ -65,32 +65,32 @@ modules.detectViolations()
     .forEach(System.out::println);
 ~~~
 
-Ghi nhận các thông tin sau cho từng quan hệ:
+Record the following details for each relationship:
 
-- Module nguồn đang import hoặc gọi module nào?
-- Kiểu được tham chiếu nằm ở package gốc, named interface hay package nội bộ?
-- Phụ thuộc đó có thực sự cần thiết cho nghiệp vụ không?
-- Có thể thay lời gọi trực tiếp bằng API công khai hoặc application event không?
-- Module sở hữu kiểu đang bị truy cập có thể công bố một hợp đồng nhỏ hơn không?
+- Which target module is the source module importing or calling?
+- Does the referenced type live in the root package, a named interface, or an internal package?
+- Is that dependency genuinely required by the business domain?
+- Can direct calls be replaced by a public API or an application event?
+- Can the module owning the accessed type expose a smaller contract?
 
-Không nên suy ra danh sách allowedDependencies chỉ từ tên package. Hãy dựa vào các phụ thuộc thực tế trong mã nguồn và quyết định quan hệ nào có ý nghĩa nghiệp vụ.
+Do not derive the `allowedDependencies` list solely from package names. Base it on actual dependencies in the source code and decide which relationships make business sense.
 
-Một bảng kiểm kê ban đầu có thể như sau:
+An initial inventory table might look like:
 
-| Module tiêu thụ | Module được sử dụng | Kiểu đang được tham chiếu | Hướng xử lý |
+| Consuming module | Used module | Referenced type | Remediation |
 |---|---|---|---|
-| orders | catalog | catalog.api.ProductCatalog | Giữ phụ thuộc qua API |
-| orders | customers | customers.internal.CustomerEntity | Thay bằng API hoặc DTO công khai |
-| billing | payments | payments.api.PaymentResult | Giữ named interface |
-| notifications | orders | orders.internal.OrderRepository | Chuyển sang event hoặc API truy vấn |
+| orders | catalog | catalog.api.ProductCatalog | Keep dependency via API |
+| orders | customers | customers.internal.CustomerEntity | Replace with public API or DTO |
+| billing | payments | payments.api.PaymentResult | Keep named interface |
+| notifications | orders | orders.internal.OrderRepository | Switch to event or query API |
 
-Bảng này là cơ sở để viết allowlist chính xác và chia công việc thành các thay đổi nhỏ.
+This table forms the baseline for writing accurate allowlists and breaking the work into small changes.
 
-## Dùng OPEN như cầu nối tạm thời cho module legacy
+## Using OPEN as a temporary bridge for legacy modules
 
-Trong hệ thống cũ, một module có thể đang được nhiều package khác truy cập vào các kiểu nằm sâu trong package con. Việc chuyển tất cả consumer sang API công khai có thể cần nhiều đợt triển khai.
+In a legacy system, a module may have multiple other packages accessing types deep inside its subpackages. Migrating all consumers to a public API may take several deployment waves.
 
-Spring Modulith cung cấp kiểu module OPEN để hỗ trợ chuyển đổi dần. Đặt annotation trên package gốc của module legacy:
+Spring Modulith provides the `OPEN` module type to support incremental migration. Place the annotation on the root package of the legacy module:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -99,22 +99,22 @@ Spring Modulith cung cấp kiểu module OPEN để hỗ trợ chuyển đổi d
 package com.acme.shop.catalog;
 ~~~
 
-Module OPEN cho phép các module khác truy cập những kiểu nội bộ của nó. Các kiểu trong package con cũng được đưa vào giao diện không tên của module, trừ những kiểu đã được gán rõ vào named interface.
+An `OPEN` module allows other modules to access its internal types. Types in subpackages are also included in the module's unnamed interface, except for types explicitly assigned to a named interface.
 
-Đây là cầu nối tương thích cho codebase đang được chuyển dần sang cấu trúc module. Nó giúp nhóm bắt đầu mô hình hóa module mà chưa phải lập tức di chuyển mọi kiểu đang bị sử dụng từ bên ngoài.
+This serves as a compatibility bridge for codebases gradually transitioning to a modular structure. It lets the team begin modeling modules without immediately moving every externally used type.
 
-Tuy nhiên, OPEN mở rộng phạm vi API mà module cung cấp. Khi module đã được đóng gói tốt, việc giữ OPEN thường cho thấy ranh giới hoặc cách tổ chức package vẫn còn cần cải thiện. Hãy ghi nhận module OPEN như một hạng mục chuyển đổi có chủ sở hữu và tiêu chí đóng lại.
+However, `OPEN` widens the API surface provided by the module. Once a module is well encapsulated, keeping `OPEN` usually signals that boundaries or package organization still need improvement. Track `OPEN` modules as transition work items with an owner and exit criteria.
 
-OPEN và allowedDependencies giải quyết hai câu hỏi khác nhau:
+`OPEN` and `allowedDependencies` answer two different questions:
 
-- OPEN quyết định các module khác có thể truy cập những kiểu nào của module này.
-- allowedDependencies quyết định module hiện tại được phép phụ thuộc vào những module hoặc named interface nào.
+- `OPEN` determines which types of this module other modules can access.
+- `allowedDependencies` determines which modules or named interfaces the current module is permitted to depend on.
 
-Không dùng OPEN để thay thế allowlist, và không nhầm allowlist của consumer với quyền công bố API của provider.
+Do not use `OPEN` as a substitute for an allowlist, and do not confuse a consumer's allowlist with a provider's API exposure.
 
-## Giai đoạn 1: Ghi nhận các phụ thuộc hiện có
+## Phase 1: Document existing dependencies
 
-Giả sử module orders đang sử dụng hai module catalog và customers. Một số lớp của orders gọi API công khai, nhưng cũng có lớp import trực tiếp entity nội bộ của customers.
+Suppose the `orders` module uses both `catalog` and `customers`. Some classes in `orders` call public APIs, while another class directly imports an internal entity of `customers`.
 
 ~~~java
 package com.acme.shop.orders;
@@ -123,13 +123,13 @@ import com.acme.shop.catalog.api.ProductCatalog;
 import com.acme.shop.customers.internal.CustomerEntity;
 ~~~
 
-Trước khi thêm allowedDependencies, hãy xác định các quan hệ cần giữ và những quan hệ cần refactor. Nếu chưa thể đóng ngay module customers vì còn nhiều consumer, có thể tạm thời khai báo customers là OPEN trong khi lập kế hoạch công bố API.
+Before adding `allowedDependencies`, identify which relationships should stay and which need refactoring. If `customers` cannot be closed immediately because many consumers remain, you can temporarily mark `customers` as `OPEN` while planning API exposure.
 
-Không thêm một danh sách rộng theo kiểu “cho phép mọi module đang tồn tại”. Hãy kiểm kê chính xác các module mà orders thực sự cần. Danh sách phụ thuộc có ý nghĩa khi nó phản ánh quyết định thiết kế, không chỉ sao chép mọi import hiện tại.
+Do not add a broad list along the lines of "allow all existing modules." Inventory accurately which modules `orders` actually needs. A dependency list is meaningful when it reflects design decisions, not just a copy of every current import.
 
-## Giai đoạn 2: Khai báo các phụ thuộc hợp lệ ban đầu
+## Phase 2: Declare initial valid dependencies
 
-Sau khi xác định orders cần catalog và customers, khai báo allowlist tại package gốc của orders:
+After determining that `orders` needs `catalog` and `customers`, declare the allowlist on the root package of `orders`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -141,20 +141,20 @@ Sau khi xác định orders cần catalog và customers, khai báo allowlist t�
 package com.acme.shop.orders;
 ~~~
 
-Ở bước này, mục tiêu là khóa phạm vi phụ thuộc giữa các module. Nếu orders còn phụ thuộc trực tiếp vào module khác mà chưa được liệt kê, kiểm chứng sẽ báo vi phạm. Hãy xem đó là tín hiệu để quyết định thêm một dependency có chủ đích hoặc refactor quan hệ không hợp lệ.
+At this step, the goal is to lock down the module-level dependency scope. If `orders` also directly depends on another unlisted module, verification reports a violation. Treat that as a signal to either add an intentional dependency or refactor the invalid relationship.
 
-Khai báo tên module như catalog cho phép sử dụng package API gốc của module đó. Nếu module cung cấp API ở package con được công bố bằng named interface, hãy khai báo chính xác giao diện đó thay vì mở rộng quyền truy cập không cần thiết.
+Declaring a module name like `catalog` permits using that module's root API package. If the module exposes an API in a subpackage via a named interface, declare that exact interface instead of broadening access unnecessarily.
 
-## Giai đoạn 3: Thu hẹp phụ thuộc vào named interface
+## Phase 3: Narrow dependencies to named interfaces
 
-Giả sử catalog có package API riêng:
+Suppose `catalog` has a dedicated API package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.catalog.api;
 ~~~
 
-Module orders chỉ cần ProductCatalog và ProductDetails từ named interface này. Hãy thay đổi allowlist:
+The `orders` module only needs `ProductCatalog` and `ProductDetails` from this named interface. Update the allowlist:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -163,7 +163,7 @@ Module orders chỉ cần ProductCatalog và ProductDetails từ named interface
 package com.acme.shop.orders;
 ~~~
 
-Nếu orders vẫn cần package gốc của catalog cho một API khác, hãy liệt kê cả hai dependency theo đúng nhu cầu:
+If `orders` still needs the root package of `catalog` for another API, list both dependencies according to actual need:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -175,22 +175,22 @@ Nếu orders vẫn cần package gốc của catalog cho một API khác, hãy l
 package com.acme.shop.orders;
 ~~~
 
-Các dạng khai báo thường gặp:
+Common declaration forms:
 
-| Giá trị | Phạm vi được phép |
+| Value | Permitted scope |
 |---|---|
-| catalog | Package API gốc của catalog |
-| catalog::api | Named interface api |
-| catalog::* | Tất cả named interface được khai báo, không bao gồm package gốc |
-| catalog::** | Package gốc và tất cả named interface được khai báo |
+| catalog | Root API package of `catalog` |
+| catalog::api | The `api` named interface |
+| catalog::* | All declared named interfaces, excluding the root package |
+| catalog::** | The root package and all declared named interfaces |
 
-Chỉ dùng * hoặc ** khi module thực sự cần toàn bộ các giao diện tương ứng. Trong quá trình chuyển đổi, khai báo một named interface cụ thể thường giúp xác định hợp đồng rõ ràng hơn.
+Use `*` or `**` only when the module genuinely needs all corresponding interfaces. During migration, declaring a specific named interface usually defines the contract much more clearly.
 
-## Giai đoạn 4: Refactor consumer khỏi package nội bộ
+## Phase 4: Refactor consumers off internal packages
 
-Khi module customers đã xác định được API phù hợp, tạo một hợp đồng công khai thay cho việc consumer import CustomerEntity.
+Once the `customers` module has defined an appropriate API, create a public contract to replace consumer imports of `CustomerEntity`.
 
-Ví dụ API:
+Example API:
 
 ~~~java
 package com.acme.shop.customers.api;
@@ -200,7 +200,7 @@ public interface CustomerDirectory {
 }
 ~~~
 
-Kiểu dữ liệu công khai:
+Public data type:
 
 ~~~java
 package com.acme.shop.customers.api;
@@ -212,14 +212,14 @@ public record CustomerDetails(
 ) {}
 ~~~
 
-Công bố package:
+Expose the package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.customers.api;
 ~~~
 
-Trong orders, thay import entity nội bộ bằng API:
+In `orders`, replace the internal entity import with the API:
 
 ~~~java
 package com.acme.shop.orders;
@@ -243,7 +243,7 @@ class OrderCustomerService {
 }
 ~~~
 
-Sau đó giới hạn allowlist của orders:
+Then constrain `orders`'s allowlist:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -255,25 +255,25 @@ Sau đó giới hạn allowlist của orders:
 package com.acme.shop.orders;
 ~~~
 
-Khi consumer không còn tham chiếu các kiểu nội bộ của customers, có thể chuyển customers từ OPEN về CLOSED (hoặc bỏ khai báo OPEN vì CLOSED là mặc định). Hãy chạy kiểm chứng để tìm những consumer khác vẫn còn sử dụng phần triển khai nội bộ trước khi đóng module.
+Once consumers no longer reference internal types of `customers`, switch `customers` from `OPEN` to `CLOSED` (or remove the `OPEN` declaration since `CLOSED` is the default). Run verification to catch any other consumers still using internal implementation details before closing the module.
 
-## Giai đoạn 5: Lặp lại theo từng module
+## Phase 5: Repeat module by module
 
-Không cần chuyển toàn bộ module trong một lần. Chọn một module có phạm vi vừa phải, hoàn thành các bước:
+You do not need to convert every module at once. Pick a moderately scoped module and complete these steps:
 
-1. Kiểm kê dependency thực tế của module.
-2. Xác định API gốc và named interface cần sử dụng.
-3. Khai báo allowedDependencies với các quan hệ hợp lệ.
-4. Refactor import nội bộ thành API công khai hoặc event contract.
-5. Đóng module provider nếu không còn lý do giữ OPEN.
-6. Chạy ApplicationModules.verify() và cập nhật tài liệu kiến trúc.
-7. Đánh dấu module đã chuyển đổi và chọn module tiếp theo.
+1. Inventory the module's actual dependencies.
+2. Identify the root APIs and named interfaces it needs to use.
+3. Declare `allowedDependencies` with valid relationships.
+4. Refactor internal imports into public APIs or event contracts.
+5. Close the providing module if there is no longer a reason to keep it `OPEN`.
+6. Run `ApplicationModules.verify()` and update architecture documentation.
+7. Mark the module as migrated and pick the next module.
 
-Ví dụ, nhóm có thể chuyển orders trước, sau đó đến billing và notifications. Mỗi module sau khi hoàn tất sẽ có một danh sách phụ thuộc rõ ràng, giúp thay đổi tiếp theo dễ đánh giá hơn.
+For example, the team can migrate `orders` first, followed by `billing` and `notifications`. Each completed module ends up with an explicit dependency list, making subsequent changes easier to evaluate.
 
-## Tích hợp verification vào CI
+## Integrating verification into CI
 
-Một test kiến trúc nên chạy trong pipeline CI để ngăn phụ thuộc mới vượt qua allowlist:
+An architecture test should run in the CI pipeline to prevent new dependencies from bypassing allowlists:
 
 ~~~java
 package com.acme.shop;
@@ -290,77 +290,77 @@ class ModularityTests {
 }
 ~~~
 
-Khi một pull request thêm import từ module mới hoặc truy cập package nội bộ, kiểm chứng sẽ báo lỗi nếu quan hệ đó vi phạm quy tắc hiện tại.
+When a pull request adds an import from a new module or accesses an internal package, verification fails if that relationship violates current rules.
 
-Hãy xử lý thông báo vi phạm theo thứ tự:
+Handle violation reports in order:
 
-- Xác định module chứa mã đang tạo dependency.
-- Xác định module đích và package/type bị tham chiếu.
-- Nếu quan hệ hợp lệ, công bố API phù hợp và thêm dependency cụ thể.
-- Nếu quan hệ không hợp lệ, refactor để loại bỏ phụ thuộc hoặc chuyển tương tác sang event.
-- Chạy lại verification và xác nhận allowlist vẫn phản ánh thiết kế mong muốn.
+- Identify the module containing the code creating the dependency.
+- Identify the target module and the referenced package/type.
+- If the relationship is valid, expose an appropriate API and add the specific dependency.
+- If the relationship is invalid, refactor to remove the dependency or switch the interaction to an event.
+- Re-run verification and confirm the allowlist still reflects the intended design.
 
-Không sửa allowlist chỉ để làm CI xanh. Mỗi dependency mới cần có lý do nghiệp vụ và một API được công bố phù hợp.
+Do not edit the allowlist just to turn CI green. Every new dependency needs a business reason and a properly exposed API.
 
-## Theo dõi tiến độ chuyển đổi
+## Tracking migration progress
 
-Một nhóm có thể theo dõi trạng thái từng module bằng bảng migration đơn giản:
+A team can track each module's status with a simple migration table:
 
-| Module | Trạng thái | Bước tiếp theo |
+| Module | Status | Next step |
 |---|---|---|
-| catalog | OPEN tạm thời | Chuyển consumer khỏi internal, sau đó đóng module |
-| customers | OPEN tạm thời | Công bố API và chuyển entity sang nội bộ |
-| orders | Có allowedDependencies | Thu hẹp dependency vào named interface |
-| billing | Chưa có allowlist | Kiểm kê các phụ thuộc hiện tại |
-| notifications | Đã đóng | Giữ verification trong CI |
+| catalog | Temporarily OPEN | Migrate consumers off internal, then close module |
+| customers | Temporarily OPEN | Expose API and move entity to internal |
+| orders | Has allowedDependencies | Narrow dependencies to named interfaces |
+| billing | No allowlist yet | Inventory current dependencies |
+| notifications | Closed | Keep verification running in CI |
 
-Đặt tiêu chí kết thúc rõ ràng cho từng module:
+Set clear exit criteria for each module:
 
-- Các consumer chỉ dùng package gốc hoặc named interface đã công bố.
-- allowedDependencies liệt kê đúng các module cần thiết.
-- Không còn dependency ngoài danh sách.
-- Module không cần OPEN nếu đã bảo vệ được phần nội bộ.
-- Verification chạy thành công trong CI.
+- Consumers use only root packages or exposed named interfaces.
+- `allowedDependencies` lists only the necessary modules.
+- No unlisted dependencies remain.
+- The module no longer needs `OPEN` once internals are protected.
+- Verification passes in CI.
 
-Nếu một module vẫn cần OPEN vì có consumer chưa thể refactor, hãy ghi rõ lý do, người phụ trách và bước tiếp theo. Không coi OPEN là trạng thái hoàn tất của quá trình modularization.
+If a module must stay `OPEN` because a consumer cannot be refactored yet, document the reason, owner, and next step. Do not treat `OPEN` as the finished state of modularization.
 
-## Những lỗi thường gặp khi chuyển đổi
+## Common mistakes during migration
 
-**Thêm allowlist rỗng cho module còn phụ thuộc.** Mảng rỗng cấm mọi dependency đến application module khác. Hãy kiểm kê trước khi chọn cấu hình này.
+**Adding an empty allowlist to a module that still has dependencies.** An empty array forbids all dependencies on other application modules. Inventory dependencies before choosing this configuration.
 
-**Khai báo dependency trên module provider thay vì consumer.** allowedDependencies kiểm soát các module mà module được đánh dấu có thể sử dụng. Hãy đặt annotation tại package gốc của module chứa mã đang gọi API bên ngoài.
+**Declaring dependencies on the provider module instead of the consumer.** `allowedDependencies` controls which modules the annotated module can use. Place the annotation on the root package of the module containing the code calling external APIs.
 
-**Chỉ thêm tên module mà không công bố API phù hợp.** allowlist không tự biến package internal thành API. Provider vẫn phải công bố package cần thiết hoặc duy trì OPEN tạm thời trong giai đoạn chuyển đổi.
+**Adding only module names without exposing proper APIs.** An allowlist does not automatically turn an internal package into an API. The provider must still expose the needed package or remain temporarily `OPEN` during transition.
 
-**Dùng catalog::** hoặc named interface không tồn tại. Tên module và tên named interface phải khớp với mô hình được phát hiện. Dùng cú pháp module::interface và xác nhận interface đó đã được khai báo.
+**Using catalog::** or a non-existent named interface. Module names and named interface names must match the detected model. Use the `module::interface` syntax and verify that the interface is declared.
 
-**Dùng wildcard quá rộng.** catalog::* cho phép tất cả named interface, còn catalog::** bao gồm cả package gốc. Chỉ chọn phạm vi này khi consumer thật sự cần.
+**Using overly broad wildcards.** `catalog::*` permits all named interfaces, while `catalog::**` includes the root package too. Choose these scopes only when the consumer genuinely needs them.
 
-**Giữ OPEN sau khi đã refactor xong.** Khi không còn consumer cần truy cập nội bộ, đóng module để khôi phục ranh giới bảo vệ.
+**Leaving OPEN enabled after refactoring finishes.** Once no consumers need internal access, close the module to restore boundary protection.
 
-**Cho rằng allowedDependencies loại bỏ mọi chu trình.** Allowlist kiểm soát dependency được phép; quy tắc không có chu trình vẫn được kiểm tra riêng. Một danh sách hợp lệ không làm cho đồ thị phụ thuộc vòng trở nên hợp lệ.
+**Assuming allowedDependencies eliminates all cycles.** An allowlist governs permitted dependencies; the no-cycles rule is still verified separately. A valid allowlist does not make a cyclic dependency graph valid.
 
-## Bài tập vận dụng
+## Practice exercise
 
-Một ứng dụng legacy có ba module: orders, customers và payments. Hiện tại orders import CustomerEntity từ customers.internal và PaymentRepository từ payments.internal. Module payments cũng truy cập một số kiểu trong orders.internal.
+A legacy application has three modules: `orders`, `customers`, and `payments`. Currently `orders` imports `CustomerEntity` from `customers.internal` and `PaymentRepository` from `payments.internal`. The `payments` module also accesses some types in `orders.internal`.
 
-Hãy lập kế hoạch chuyển đổi:
+Plan the migration:
 
-1. Chạy ApplicationModules.verify() và ghi nhận các dependency hiện có.
-2. Tạm đánh dấu customers và payments là OPEN nếu cần giữ tương thích trong lúc refactor.
-3. Công bố CustomerDirectory trong customers.api và PaymentOperations trong payments.api.
-4. Chuyển orders sang các API công khai, đồng thời chuyển giao tiếp hai chiều không cần kết quả tức thời sang domain event nếu phù hợp.
-5. Khai báo allowedDependencies cho orders và payments theo đúng API mà mỗi module cần.
-6. Refactor consumer còn lại khỏi các package internal rồi đóng các module đã hoàn tất.
-7. Giữ test verification trong CI để ngăn phụ thuộc mới vượt qua allowlist.
+1. Run `ApplicationModules.verify()` and record existing dependencies.
+2. Temporarily mark `customers` and `payments` as `OPEN` if compatibility is needed while refactoring.
+3. Expose `CustomerDirectory` in `customers.api` and `PaymentOperations` in `payments.api`.
+4. Migrate `orders` to the public APIs, while converting two-way interactions that do not need immediate results into domain events where appropriate.
+5. Declare `allowedDependencies` for `orders` and `payments` matching the exact APIs each module needs.
+6. Refactor remaining consumers off internal packages, then close completed modules.
+7. Keep verification tests in CI to prevent new dependencies from bypassing allowlists.
 
-Kết quả mong đợi: mỗi module có danh sách dependency được chủ đích hóa; consumer dùng API công khai hoặc named interface; package internal chỉ được sử dụng bên trong module sở hữu; các module đã hoàn tất không còn cần OPEN.
+Expected outcome: every module has an intentional dependency list; consumers use public APIs or named interfaces; internal packages are used only inside their owning modules; completed modules no longer need `OPEN`.
 
-## Tiêu chí hoàn tất
+## Completion criteria
 
-Bạn đã nắm được chủ đề khi có thể giải thích allowedDependencies kiểm soát hướng phụ thuộc nào, phân biệt allowlist với module OPEN, kiểm kê dependency của một codebase legacy, công bố named interface, refactor consumer khỏi package internal và chuyển từng module sang danh sách phụ thuộc tường minh mà vẫn giữ verification chạy trong CI.
+You have mastered this topic when you can explain which dependency direction `allowedDependencies` controls, distinguish allowlists from `OPEN` modules, inventory a legacy codebase's dependencies, expose named interfaces, refactor consumers off internal packages, and migrate each module to an explicit dependency list while keeping verification running in CI.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Fundamentals: Open Application Modules and Explicit Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

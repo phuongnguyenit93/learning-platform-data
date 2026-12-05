@@ -1,36 +1,36 @@
-# Tránh nhân đôi lịch sử khi nhiều thành phần cùng quản lý
+# Avoiding Duplicate History When Multiple Components Manage It
 
-Trong một ứng dụng Spring AI, lịch sử hội thoại có thể được quản lý bởi `ChatMemory`, memory advisor, vòng tool calling, session memory hoặc chính code điều phối của ứng dụng. Nếu nhiều thành phần cùng đọc, chèn và lưu một bản lịch sử mà không có ranh giới rõ ràng, mô hình có thể nhận một message nhiều lần, tool call bị lặp trong prompt hoặc repository lưu hai bản user/assistant message giống nhau.
+In a Spring AI application, conversation history may be managed by `ChatMemory`, memory advisors, the tool-calling loop, session memory, or the application's own orchestration code. If multiple components read, inject, and persist the same history without clear boundaries, the model can receive a message multiple times, tool calls can be duplicated in the prompt, or the repository can save two identical copies of user/assistant messages.
 
-Nguyên tắc quan trọng là xác định **một nguồn sở hữu lịch sử cho mỗi phạm vi**. Thành phần nào quản lý transcript của vòng tool calling thì thành phần còn lại chỉ nên xử lý phần lịch sử thuộc phạm vi của nó. Khi dùng memory advisor, đừng đồng thời tự nạp cùng lịch sử vào prompt hoặc tự append lại những message mà advisor đã lưu.
+The core principle is to establish **one owner of history per scope**. Whichever component manages the tool-calling loop transcript, the other components should only handle history belonging to their own scope. When using a memory advisor, do not simultaneously inject the same history manually into the prompt or manually re-append messages that the advisor already saved.
 
-## Phân biệt conversation history, memory và repository
+## Distinguishing conversation history, memory, and repository
 
-Các tên gọi thường được dùng gần nhau nhưng đảm nhiệm những việc khác nhau:
+These terms are often used closely together, but they have distinct responsibilities:
 
-| Thành phần | Trách nhiệm | Có tự quyết định prompt chứa gì không? |
+| Component | Responsibility | Decides what the prompt contains? |
 | --- | --- | --- |
-| Conversation history | Chuỗi message theo thứ tự: user, assistant, tool call và tool response | Là dữ liệu đầu vào có thể được dùng để dựng prompt. |
-| `ChatMemory` | Chọn và quản lý phần lịch sử cần giữ cho hội thoại | Có, thông qua việc lấy/lọc message. |
-| `ChatMemoryRepository` | Lưu và truy xuất message theo conversation ID | Không; repository chủ yếu đảm nhiệm persistence. |
-| Memory advisor | Đọc memory, đưa message vào request và lưu kết quả sau khi gọi model | Có; advisor quyết định lúc nào history được nạp và lưu. |
-| `ToolCallingAdvisor` | Điều phối các vòng model/tool call và giữ transcript trung gian trong vòng lặp | Có; mặc định nó giữ lịch sử của các iteration. |
-| Session memory | Lưu event theo session và dựng một view lịch sử theo turn | Có; session advisor đưa view phù hợp vào từng model call. |
-| Code điều phối của ứng dụng | Có thể tự tải, ghép và lưu message | Có nếu ứng dụng chủ động quản lý prompt và persistence. |
+| Conversation history | Ordered sequence of messages: user, assistant, tool calls, and tool responses | Acts as input data that can be used to build the prompt. |
+| `ChatMemory` | Selects and manages the portion of history retained for the conversation | Yes, by retrieving and filtering messages. |
+| `ChatMemoryRepository` | Stores and retrieves messages by conversation ID | No; the repository mainly handles persistence. |
+| Memory advisor | Reads memory, injects messages into the request, and saves results after calling the model | Yes; the advisor decides when history is loaded and saved. |
+| `ToolCallingAdvisor` | Orchestrates model/tool-call rounds and maintains intermediate transcript inside the loop | Yes; by default it keeps the history of iterations. |
+| Session memory | Stores events per session and builds a turn-aware history view | Yes; the session advisor injects the appropriate view into each model call. |
+| Application orchestration code | May manually load, assemble, and save messages | Yes, if the application actively manages prompts and persistence. |
 
-Repository không phải một memory advisor thứ hai. Có thể dùng một repository làm backend cho một `ChatMemory`; điều cần tránh là vừa để advisor lưu message vừa tự gọi API memory/repository để append lại đúng message đó.
+A repository is not a second memory advisor. A repository can serve as the backend for a `ChatMemory`; what you must avoid is letting an advisor persist messages while also manually calling the memory/repository API to append the exact same messages again.
 
-## Xác định message nào đang được quản lý ở đâu
+## Identifying where each message is managed
 
-Một vòng tool calling có thể tạo ra các message trung gian:
+A tool-calling loop can produce intermediate messages:
 
-1. `UserMessage` chứa yêu cầu ban đầu.
-2. `AssistantMessage` chứa tool call request từ mô hình.
-3. `ToolResponseMessage` chứa kết quả từ callback.
-4. Một `AssistantMessage` khác có thể tiếp tục yêu cầu tool.
-5. Cuối cùng là `AssistantMessage` chứa câu trả lời hoàn chỉnh.
+1. `UserMessage` containing the initial request.
+2. `AssistantMessage` containing tool-call requests from the model.
+3. `ToolResponseMessage` containing results from callbacks.
+4. Another `AssistantMessage` that may request additional tools.
+5. Finally, an `AssistantMessage` containing the complete answer.
 
-Khi mô hình gọi nhiều công cụ, chuỗi này có thể lặp lại nhiều lần trước câu trả lời cuối. Thành phần nằm ngoài vòng lặp thường chỉ nhìn thấy yêu cầu đầu vào và kết quả cuối; thành phần nằm trong vòng lặp có thể nhìn thấy từng tool call và tool response.
+When the model calls multiple tools, this sequence can repeat multiple times before the final answer. Components outside the loop typically only see the initial input request and the final result; components inside the loop can see every tool call and tool response.
 
 ```mermaid
 flowchart TD
@@ -45,38 +45,38 @@ flowchart TD
       A2
       T2
     end
-    subgraph Outer[Memory advisor ngoài vòng]
+    subgraph Outer[Memory advisor outside loop]
       U
       F
     end
 ```
 
-Nếu memory advisor ở ngoài vòng, nó không lưu transcript tool trung gian. Nếu memory advisor ở trong vòng, nó có thể lưu cả tool call request và tool response. Cả hai cách đều hợp lệ; vấn đề xuất hiện khi hai thành phần cùng cố làm chủ cùng một chuỗi message.
+If the memory advisor is outside the loop, it does not store intermediate tool transcripts. If the memory advisor is inside the loop, it can store both tool-call requests and tool responses. Both approaches are valid; issues arise when two components try to own the exact same message sequence.
 
-## Spring AI 1.x: tool loop nằm trong ChatModel
+## Spring AI 1.x: tool loop lives inside ChatModel
 
-Trong Spring AI 1.x, vòng thực thi tool nằm bên trong `ChatModel` thông qua `ToolCallingManager`. `ChatClient` advisor chain bao quanh một lần gọi model đã bao gồm toàn bộ vòng tool execution. Vì vậy, `MessageChatMemoryAdvisor` chỉ nhìn thấy request trước khi vòng bắt đầu và response cuối sau khi vòng hoàn tất.
+In Spring AI 1.x, the tool execution loop lives inside `ChatModel` via `ToolCallingManager`. The `ChatClient` advisor chain wraps a single model call that already encompasses the entire tool execution loop. As a result, `MessageChatMemoryAdvisor` only sees the request before the loop begins and the final response after the loop completes.
 
-Đây là lý do memory advisor mặc định của 1.x không lưu các tool call request và tool response trung gian. Nếu ứng dụng dùng `MessageChatMemoryAdvisor`, hãy để advisor quản lý việc đọc và ghi lịch sử user/assistant; không tự append lại cùng hai message sau `.call()`.
+This is why the default 1.x memory advisor does not persist intermediate tool-call requests and tool responses. If an application uses `MessageChatMemoryAdvisor`, let the advisor handle reading and writing user/assistant history; do not manually re-append those same two messages after `.call()`.
 
-Nếu cần lưu toàn bộ tool transcript trong 1.x, ứng dụng phải chuyển sang user-controlled tool execution hoặc xây dựng cơ chế điều phối riêng để nhận từng kết quả. Khi đó hãy chọn một nơi duy nhất để ghi message: memory advisor hoặc code điều phối thủ công. Không bật cả hai cho cùng một conversation.
+If you need to save the full tool transcript in 1.x, the application must switch to user-controlled tool execution or build custom orchestration to observe each result. In that case, pick a single place to record messages: either the memory advisor or manual orchestration code. Do not enable both for the same conversation.
 
-## Spring AI 2.0: hai cách đặt memory quanh ToolCallingAdvisor
+## Spring AI 2.0: two ways to place memory around ToolCallingAdvisor
 
-Từ Spring AI 2.0, `ToolCallingAdvisor` quản lý vòng tool calling trong advisor chain. Mặc định advisor này giữ lịch sử đầy đủ bên trong vòng lặp: user message, assistant tool-call request, tool response và các phản hồi mô hình tiếp theo.
+Starting in Spring AI 2.0, `ToolCallingAdvisor` manages the tool-calling loop inside the advisor chain. By default, this advisor keeps full history inside the loop: user messages, assistant tool-call requests, tool responses, and subsequent model replies.
 
-`ToolCallingAdvisor.DEFAULT_ORDER` mặc định là `Ordered.HIGHEST_PRECEDENCE + 300`. `MessageChatMemoryAdvisor` mặc định có order `Ordered.HIGHEST_PRECEDENCE + 200`, vì vậy memory nằm **ngoài** vòng tool calling.
+`ToolCallingAdvisor.DEFAULT_ORDER` defaults to `Ordered.HIGHEST_PRECEDENCE + 300`. `MessageChatMemoryAdvisor` defaults to `Ordered.HIGHEST_PRECEDENCE + 200`, so memory sits **outside** the tool-calling loop.
 
-| Vị trí | Memory advisor | ToolCallingAdvisor | Lịch sử được quản lý như thế nào? |
+| Placement | Memory advisor | ToolCallingAdvisor | How is history managed? |
 | --- | --- | --- | --- |
-| Ngoài vòng (mặc định) | Order nhỏ hơn `+300`, thường `+200` | Giữ internal history | Memory nạp một lần và lưu user/final assistant; tool advisor giữ các message trung gian. |
-| Trong vòng | Order lớn hơn `+300`, ví dụ `+400` | Tắt internal history | Memory advisor quản lý lịch sử ở từng iteration, bao gồm tool call và tool response. |
+| Outside the loop (default) | Order lower than `+300`, typically `+200` | Keeps internal history | Memory loads once and saves user/final assistant; the tool advisor retains intermediate messages. |
+| Inside the loop | Order higher than `+300`, e.g., `+400` | Internal history disabled | Memory advisor manages history at each iteration, including tool calls and tool responses. |
 
-Không nên bật đồng thời internal history của `ToolCallingAdvisor` và một memory advisor nằm trong vòng. Khi đó hai thành phần cùng đưa transcript vào các lượt model tiếp theo, có thể tạo message lặp hoặc prompt phình to.
+Do not simultaneously enable `ToolCallingAdvisor`'s internal history and place a memory advisor inside the loop. When both are active, both components inject the transcript into subsequent model turns, which can create duplicate messages or bloat the prompt.
 
-## Cách 1: để memory ở ngoài vòng lặp
+## Approach 1: keep memory outside the loop
 
-Đây là lựa chọn đơn giản và an toàn cho hầu hết ứng dụng. Memory advisor nạp lịch sử một lần trước khi tool loop bắt đầu và lưu user message cùng assistant response cuối khi vòng kết thúc. `ToolCallingAdvisor` tự giữ transcript trung gian trong request hiện tại.
+This is the simplest and safest option for most applications. The memory advisor loads history once before the tool loop starts and saves the user message and final assistant response once the loop ends. `ToolCallingAdvisor` handles intermediate transcripts within the current request.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -92,7 +92,7 @@ class ChatClientConfiguration {
     @Bean
     ChatClient chatClient(ChatModel chatModel, ChatMemory chatMemory) {
         var memoryAdvisor = MessageChatMemoryAdvisor.builder(chatMemory)
-                // Mặc định +200: nằm ngoài ToolCallingAdvisor (+300).
+                // Default +200: outside ToolCallingAdvisor (+300).
                 .build();
 
         return ChatClient.builder(chatModel)
@@ -102,33 +102,33 @@ class ChatClientConfiguration {
 }
 ```
 
-Mỗi request phải truyền conversation ID để memory biết lịch sử nào cần đọc và ghi:
+Each request must pass the conversation ID so memory knows which history to read and write:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
 
 String answer = chatClient.prompt()
-        .user("Kiểm tra trạng thái đơn hàng ORD-1001.")
+        .user("Check the status of order ORD-1001.")
         .tools(orderTools)
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- Memory advisor tải lịch sử đã lưu trước khi bắt đầu vòng tool calling.
-- ToolCallingAdvisor giữ các tool call request và tool response trong nội bộ vòng lặp.
-- Khi vòng hoàn tất, memory advisor lưu user message và assistant response cuối.
-- Repository không cần lưu các message tool trung gian.
+- The memory advisor loads saved history before starting the tool-calling loop.
+- `ToolCallingAdvisor` keeps tool-call requests and tool responses internal to the loop.
+- When the loop completes, the memory advisor saves the user message and final assistant response.
+- The repository does not need to store intermediate tool messages.
 
-Không gọi thêm `chatMemory.add(conversationId, ...)` trong controller/service cho cùng user message và final assistant message. Nếu làm vậy, lần gọi tiếp theo có thể nạp hai bản giống nhau.
+Do not also call `chatMemory.add(conversationId, ...)` in your controller/service for the same user message and final assistant message. If you do, the next call may load two identical copies.
 
-## Cách 2: đưa memory vào trong vòng lặp
+## Approach 2: move memory inside the loop
 
-Chỉ chọn cách này khi ứng dụng thực sự cần lưu transcript tool đầy đủ để các request sau xem lại công cụ đã được gọi và kết quả từng bước. Đặt memory advisor sau `ToolCallingAdvisor`, nghĩa là order lớn hơn `+300`, ví dụ `+400`.
+Only choose this approach when the application genuinely needs to persist full tool transcripts so later requests can review which tools were called and their step-by-step results. Place the memory advisor after `ToolCallingAdvisor`—meaning an order higher than `+300`, such as `+400`.
 
-Khi memory nằm trong vòng, cần tắt internal conversation history của `ToolCallingAdvisor` để chỉ còn memory advisor quản lý lịch sử giữa các iteration.
+When memory is inside the loop, `ToolCallingAdvisor`'s internal conversation history must be disabled so that only the memory advisor manages history between iterations.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -152,80 +152,80 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Request vẫn phải truyền đúng conversation ID:
+Requests must still pass the proper conversation ID:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tìm các đơn hàng trễ và kiểm tra tồn kho.")
+        .user("Find delayed orders and check inventory.")
         .tools(orderTools, inventoryTools)
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Khi memory advisor chạy trong vòng:
+When the memory advisor runs inside the loop:
 
-- Nó được gọi ở mỗi lần model iteration.
-- Tool call request và tool response có thể được lưu trong memory.
-- Lượt tiếp theo đọc transcript đã được cập nhật từ memory.
-- `ToolCallingAdvisor` chỉ chuyển system message và tool response mới nhất xuống advisor chain; memory advisor nạp phần lịch sử trước đó từ repository. Vì vậy không có một bản internal history thứ hai được gửi kèm.
+- It is invoked on every model iteration.
+- Tool-call requests and tool responses can be stored in memory.
+- Subsequent turns read the updated transcript from memory.
+- `ToolCallingAdvisor` passes only the system message and the latest tool response down the advisor chain; the memory advisor loads prior history from the repository. Thus, no duplicate internal history is sent along.
 
-### Khi nào phải gọi disableInternalConversationHistory()?
+### When must you call disableInternalConversationHistory()?
 
-Nếu tự tạo `ToolCallingAdvisor` như ví dụ trên, hãy gọi `.disableInternalConversationHistory()` một cách tường minh. Nếu để `ChatClient` tự đăng ký `ToolCallingAdvisor`, `DefaultChatClient` nhận diện một `MemoryAdvisor` nằm bên trong vòng và tự tắt internal history.
+If you construct `ToolCallingAdvisor` manually as shown above, call `.disableInternalConversationHistory()` explicitly. If you let `ChatClient` auto-register `ToolCallingAdvisor`, `DefaultChatClient` detects a `MemoryAdvisor` inside the loop and disables internal history automatically.
 
-Custom memory advisor không kế thừa `BaseChatMemoryAdvisor` cần triển khai marker interface `MemoryAdvisor` để `DefaultChatClient` nhận diện đúng. Nếu advisor tùy chỉnh chỉ implements `CallAdvisor` mà không khai báo marker, auto-registration có thể không biết advisor đó đang quản lý history; khi đó hãy tự cấu hình `ToolCallingAdvisor` và tắt internal history.
+A custom memory advisor that does not extend `BaseChatMemoryAdvisor` must implement the `MemoryAdvisor` marker interface for `DefaultChatClient` to recognize it properly. If a custom advisor only implements `CallAdvisor` without declaring the marker, auto-registration may not know that the advisor manages history; in that case, configure `ToolCallingAdvisor` manually and disable internal history.
 
-Không đăng ký thêm một `ToolCallingAdvisor` thứ hai nếu `ChatClient` đã tự động đăng ký. `ToolCallingAdvisor` là thành phần sở hữu vòng tool calling; chain chỉ nên có một `ToolAdvisor`.
+Do not register a second `ToolCallingAdvisor` if `ChatClient` already auto-registers one. `ToolCallingAdvisor` owns the tool-calling loop; the chain should only have one `ToolAdvisor`.
 
-## Repository phải hỗ trợ tool messages nếu memory nằm trong vòng
+## Repository must support tool messages if memory is inside the loop
 
-Không phải `ChatMemoryRepository` nào cũng lưu được toàn bộ message của tool calling. Repository cần serialize và khôi phục được:
+Not every `ChatMemoryRepository` can persist the full set of tool-calling messages. The repository must serialize and restore:
 
-- `AssistantMessage` có tool-call content.
-- `ToolResponseMessage` chứa kết quả của callback.
-- Thứ tự message giữa assistant tool call và tool response.
+- `AssistantMessage` containing tool-call content.
+- `ToolResponseMessage` containing callback results.
+- Message ordering between assistant tool calls and tool responses.
 
-Nếu repository chỉ hỗ trợ user/assistant text đơn giản, đưa memory vào trong vòng có thể làm mất tool transcript hoặc không thể dựng lại prompt hợp lệ. Tài liệu Spring AI 2.0.2 nêu `InMemoryChatMemoryRepository` làm ví dụ repository có thể lưu tool-call messages. Một số implementation khác cũng có thể hỗ trợ, nhưng hãy xác nhận khả năng serialize và khôi phục `AssistantMessage` có tool calls cùng `ToolResponseMessage` trước khi chuyển memory vào trong vòng.
+If a repository only supports plain user/assistant text, moving memory inside the loop can lose tool transcripts or fail to rebuild a valid prompt. Spring AI 2.0.2 documentation cites `InMemoryChatMemoryRepository` as an example repository capable of persisting tool-call messages. Other implementations may also support it, so verify serialization and restoration of `AssistantMessage` with tool calls alongside `ToolResponseMessage` before moving memory inside the loop.
 
-Với memory ngoài vòng, hạn chế này không ảnh hưởng vì repository chỉ nhận user message và assistant response cuối. Đây là một lý do quan trọng để giữ cấu hình mặc định nếu không có yêu cầu lưu tool transcript.
+With memory outside the loop, this limitation does not apply because the repository only receives the user message and final assistant response. This is a major reason to keep the default configuration unless persisting tool transcripts is required.
 
-## Tránh ghi cùng message từ memory advisor và code ứng dụng
+## Avoid writing the same message from both memory advisor and application code
 
-Một nguồn trùng phổ biến là controller/service vừa gọi `ChatClient` có memory advisor, vừa tự thêm message vào `ChatMemory`:
+A common source of duplication is a controller/service that both calls a `ChatClient` configured with a memory advisor and manually adds messages to `ChatMemory`:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
 
-// Không làm cả hai việc cho cùng một conversation:
+// Do not do both for the same conversation:
 String answer = chatClient.prompt()
         .user(userText)
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 
-// MessageChatMemoryAdvisor đã quản lý user/final assistant message.
+// MessageChatMemoryAdvisor already manages user/final assistant messages.
 chatMemory.add(conversationId, List.of(
         new UserMessage(userText),
         new AssistantMessage(answer)));
 ```
 
-Đoạn code trên append lại hai message mà advisor đã quản lý. Hãy chọn một trong hai mô hình:
+The snippet above re-appends two messages that the advisor already managed. Choose one of the two models:
 
-**Advisor quản lý memory:** ứng dụng chỉ truyền conversation ID và nội dung lượt mới; advisor tự nạp và lưu.
+**Advisor-managed memory:** the application passes only the conversation ID and the new turn's content; the advisor loads and saves automatically.
 
-**Ứng dụng quản lý thủ công:** không đăng ký memory advisor cho request đó; ứng dụng tự tải history, ghép vào prompt và append kết quả đúng một lần sau khi hoàn tất.
+**Application-managed memory:** do not register a memory advisor for that request; the application loads history, builds the prompt, and appends results exactly once after completion.
 
-Không trộn hai mô hình trên trong cùng một request.
+Never mix both models within the same request.
 
-## Tránh vừa truyền history thủ công vừa dùng memory advisor
+## Avoid passing history manually alongside a memory advisor
 
-Một trường hợp khác là code ứng dụng đã lấy lịch sử từ repository rồi truyền qua `.messages(...)`, trong khi memory advisor cũng tải cùng conversation ID:
+Another case occurs when application code fetches history from the repository and passes it via `.messages(...)`, while the memory advisor also loads the same conversation ID:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
 
-// Tránh truyền lại history đã được memory advisor tự nạp.
+// Avoid re-passing history already loaded automatically by the memory advisor.
 chatClient.prompt()
         .messages(chatMemory.get(conversationId))
         .user(userText)
@@ -233,37 +233,37 @@ chatClient.prompt()
         .call();
 ```
 
-Khi cả hai nguồn cùng thêm history, prompt có thể chứa message cũ hai lần. Nếu dùng memory advisor, chỉ truyền message mới của lượt hiện tại. Nếu tự dựng toàn bộ prompt từ history, bỏ memory advisor khỏi request đó.
+When both sources inject history, the prompt can contain old messages twice. When using a memory advisor, pass only the new message for the current turn. When building the entire prompt manually from history, omit the memory advisor from that request.
 
-Tương tự, không thêm một memory advisor vào `defaultAdvisors(...)` rồi lại thêm cùng advisor vào `.advisors(...)` ở từng request. Kiểm tra cả advisor mặc định của `ChatClient` lẫn advisor gắn ở cấp request.
+Similarly, do not add a memory advisor to `defaultAdvisors(...)` and then add the same advisor again via `.advisors(...)` on individual requests. Check both `ChatClient`'s default advisors and request-level advisors.
 
-## Chỉ dùng một memory advisor cho cùng một lịch sử
+## Use only one memory advisor for the same history
 
-`MessageChatMemoryAdvisor` và `PromptChatMemoryAdvisor` có cách đưa dữ liệu vào prompt khác nhau, nhưng nếu cả hai cùng đọc/ghi cùng conversation ID và cùng tập message thì chúng có thể lặp nội dung hoặc lưu trùng. `VectorStoreChatMemoryAdvisor` cũng có thể bổ sung lại nội dung đã được memory advisor khác cung cấp.
+`MessageChatMemoryAdvisor` and `PromptChatMemoryAdvisor` inject data into the prompt differently, yet if both read and write the same conversation ID and the same message set, they can duplicate content or persist twice. `VectorStoreChatMemoryAdvisor` may also re-inject content already supplied by another memory advisor.
 
-Trước khi kết hợp nhiều advisor, xác định rõ vai trò:
+Before combining multiple advisors, clearly define their roles:
 
-- Một advisor quản lý lịch sử hội thoại dạng message.
-- Advisor khác chỉ truy xuất tri thức liên quan (RAG) hoặc memory ngữ nghĩa, không append lại toàn bộ transcript.
-- Nếu thật sự cần nhiều nguồn memory, hãy định nghĩa phạm vi và nguồn dữ liệu riêng, ví dụ một nguồn cho hội thoại và một nguồn cho tri thức dài hạn.
+- One advisor manages message-based conversation history.
+- Another advisor only retrieves relevant knowledge (RAG) or semantic memory without re-appending the entire transcript.
+- If multiple memory sources are genuinely needed, define separate scopes and data sources—for example, one source for conversational turns and another for long-term knowledge.
 
-Không dùng hai advisor như hai bản sao của cùng một conversation log. Nếu một advisor chỉ đọc mà không ghi, hãy xác nhận rõ điều đó trong implementation và kiểm thử số lần message xuất hiện trong prompt.
+Do not use two advisors as two copies of the same conversation log. If one advisor is read-only and does not write, verify that explicitly in its implementation and test how many times messages appear in the prompt.
 
-## Spring AI 2.1: ưu tiên Session Memory
+## Spring AI 2.1: prefer Session Memory
 
-Từ Spring AI 2.1.0, `ChatMemory`, các repository tương ứng và `MessageChatMemoryAdvisor` đã bị deprecated để chuyển sang Session Memory. Session Memory lưu hội thoại dưới dạng append-only event log và dựng một view theo turn để đưa vào prompt. Cách này phù hợp hơn với tool calling vì có thể lưu tool request, tool result và câu trả lời cuối như một phần của cùng turn.
+Starting in Spring AI 2.1.0, `ChatMemory`, its corresponding repositories, and `MessageChatMemoryAdvisor` were deprecated in favor of Session Memory. Session Memory stores conversations as an append-only event log and constructs a turn-based view to feed into the prompt. This fits tool calling better because tool requests, tool results, and the final answer can all be stored as part of the same turn.
 
-`SessionAdvisors` phối hợp hai advisor với trách nhiệm khác nhau:
+`SessionAdvisors` coordinates two advisors with distinct responsibilities:
 
-| Advisor | Vị trí | Trách nhiệm |
+| Advisor | Placement | Responsibility |
 | --- | --- | --- |
-| `SessionTurnAdvisor` | Ngoài tool loop, mặc định order `HIGHEST_PRECEDENCE + 200` | Quản lý một lần gọi `ChatClient` như một turn, xử lý kết thúc turn và compaction. |
-| `ToolCallingAdvisor` | Ranh giới vòng lặp, mặc định order `HIGHEST_PRECEDENCE + 300` | Thực thi tool calls và điều phối các model iteration. |
-| `SessionMemoryAdvisor` | Trong tool loop, mặc định order `HIGHEST_PRECEDENCE + 1000` | Đọc session view và lưu message của từng model round, gồm tool request và tool result. |
+| `SessionTurnAdvisor` | Outside the tool loop, default order `HIGHEST_PRECEDENCE + 200` | Manages a `ChatClient` call as a single turn, handling turn completion and compaction. |
+| `ToolCallingAdvisor` | Loop boundary, default order `HIGHEST_PRECEDENCE + 300` | Executes tool calls and orchestrates model iterations. |
+| `SessionMemoryAdvisor` | Inside the tool loop, default order `HIGHEST_PRECEDENCE + 1000` | Reads the session view and saves messages for each model round, including tool requests and tool results. |
 
-Hai session advisor không phải hai bản sao cùng ghi một tập message. `SessionMemoryAdvisor` quản lý message ở từng round; `SessionTurnAdvisor` quản lý ranh giới của một lần gọi và compaction, bao gồm kết quả của vòng kết thúc mà không có model round tiếp theo như `returnDirect`.
+The two session advisors are not duplicates writing the same message set. `SessionMemoryAdvisor` manages messages per round; `SessionTurnAdvisor` manages call boundaries and compaction, including results from loops that terminate without another model round such as `returnDirect`.
 
-### Đăng ký SessionAdvisors một lần
+### Registering SessionAdvisors once
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -285,74 +285,74 @@ class SessionChatClientConfiguration {
 }
 ```
 
-Mỗi request truyền session ID:
+Each request passes the session ID:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tra cứu đơn hàng ORD-1001 và kiểm tra trạng thái giao hàng.")
+        .user("Look up order ORD-1001 and check delivery status.")
         .tools(orderTools, deliveryTools)
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ```
 
-Với cấu hình này, không thêm `MessageChatMemoryAdvisor` cho cùng session, không tự gọi `sessionService.appendMessage(...)` để ghi lại message mà `SessionMemoryAdvisor` đã lưu và không tự truyền lại toàn bộ session history qua `.messages(...)`. `SessionAdvisors` đã là điểm tích hợp duy nhất giữa session và `ChatClient`.
+With this setup, do not add `MessageChatMemoryAdvisor` for the same session, do not manually call `sessionService.appendMessage(...)` to re-record messages already saved by `SessionMemoryAdvisor`, and do not manually pass the entire session history via `.messages(...)`. `SessionAdvisors` is already the single integration point between sessions and `ChatClient`.
 
-`SessionMemoryAdvisor` là memory advisor nằm trong vòng; `ChatClient` nhận diện nó và tắt internal history của `ToolCallingAdvisor` để session trở thành nguồn sở hữu lịch sử. Nếu tự tạo các session advisor riêng lẻ, cần giữ đúng marker interface và order của chúng.
+`SessionMemoryAdvisor` is a memory advisor inside the loop; `ChatClient` recognizes it and disables `ToolCallingAdvisor`'s internal history so the session becomes the single owner of history. If constructing individual session advisors manually, preserve their proper marker interfaces and order values.
 
-### Session ID phải nhất quán
+### Session IDs must be consistent
 
-Một session ID là khóa xác định hội thoại. Nếu memory advisor dùng `conversation-A` nhưng code thủ công append vào `conversation-B`, lịch sử bị chia đôi. Nếu nhiều người dùng không liên quan dùng chung một ID, dữ liệu có thể bị trộn.
+A session ID is the key identifying a conversation. If the memory advisor uses `conversation-A` while manual code appends to `conversation-B`, history splits in two. If unrelated users share one ID, data can leak across conversations.
 
-- Tạo hoặc xác minh session ID ở tầng ứng dụng.
-- Truyền cùng ID trong mọi request thuộc cùng hội thoại.
-- Không dùng một ID mặc định toàn cục cho mọi người dùng.
-- Không thay ID giữa các advisor trong cùng một request.
-- Kiểm tra quyền truy cập session trước khi nạp hoặc ghi history.
+- Generate or verify the session ID in the application layer.
+- Pass the same ID on every request belonging to the same conversation.
+- Do not use a single global default ID for all users.
+- Do not switch IDs between advisors within the same request.
+- Check session access permissions before loading or writing history.
 
-Session Memory yêu cầu session ID trên mỗi request; thiếu ID sẽ gây lỗi thay vì tự tạo một session chung. Đây là hành vi bảo vệ ranh giới dữ liệu giữa các hội thoại.
+Session Memory requires a session ID on every request; omitting the ID fails rather than falling back to a shared session. This protects data boundaries between conversations.
 
-## Không dùng ToolContext làm nơi lưu conversation history
+## Do not use ToolContext as a store for conversation history
 
-`ToolContext` dành cho dữ liệu nội bộ do ứng dụng cung cấp khi thực thi tool, ví dụ `tenantId`, `userId` hoặc `requestId`. Nó không phải một memory store và không nên chứa toàn bộ conversation history.
+`ToolContext` is meant for internal application-provided data during tool execution, such as `tenantId`, `userId`, or `requestId`. It is not a memory store and should not hold the entire conversation history.
 
-Trong các phiên bản mới, cơ chế tự động đưa tool-call history vào `ToolContext` đã bị loại bỏ. Lịch sử thuộc trách nhiệm của advisor/session layer. Tool nên nhận input nghiệp vụ cùng context cần thiết cho lần thực thi, không tự quản lý transcript của hội thoại.
+In recent versions, the mechanism that automatically injected tool-call history into `ToolContext` was removed. History belongs to the advisor/session layer. Tools should receive business inputs plus the execution context they need, without managing the conversation transcript themselves.
 
-Nếu callback cần biết kết quả của một bước trước, hãy truyền dữ liệu cần thiết một cách tường minh qua arguments hợp lệ hoặc context do ứng dụng tạo, hoặc để model đọc lịch sử thông qua advisor. Đừng sao chép toàn bộ transcript vào `ToolContext` rồi lại đưa transcript đó qua memory advisor.
+If a callback needs to know the result of an earlier step, pass the necessary data explicitly via valid arguments or application-created context, or let the model read history via advisors. Do not copy the entire transcript into `ToolContext` while also supplying that transcript through a memory advisor.
 
-## Cách tự quản lý history nếu không dùng memory advisor
+## How to manage history manually without a memory advisor
 
-Một ứng dụng có thể tự quản lý transcript, nhưng khi đó cần sở hữu trọn quy trình:
+An application can manage transcripts manually, provided it owns the entire workflow:
 
-1. Tải history đúng conversation ID.
-2. Thêm message mới của người dùng đúng một lần.
-3. Gửi history vào prompt.
-4. Thu thập tool call request và tool response nếu ứng dụng tự điều khiển vòng tool calling.
-5. Thêm assistant response cuối đúng một lần.
-6. Lưu transcript theo đúng thứ tự và ranh giới turn.
+1. Load history for the right conversation ID.
+2. Append the user's new message exactly once.
+3. Pass the history into the prompt.
+4. Collect tool-call requests and tool responses if the application drives the tool-calling loop manually.
+5. Append the final assistant response exactly once.
+6. Persist the transcript in the proper order and along turn boundaries.
 
-Không đăng ký memory advisor cho cùng request nếu code đã làm các bước này. Nếu dùng `ChatClient` tự động thực thi tool loop và không có memory advisor, hãy xác định rõ nơi lấy và lưu các message cuối; muốn lưu từng tool message thì cần một vòng điều phối có thể quan sát từng iteration.
+Do not register a memory advisor for the same request if your code already performs these steps. If you use `ChatClient` to run the tool loop automatically without a memory advisor, clarify where final messages are fetched and saved; if you need to persist individual tool messages, use an orchestration loop that can observe each iteration.
 
-## Kiểm thử để phát hiện lịch sử bị nhân đôi
+## Testing to detect duplicated history
 
-Đừng chỉ kiểm tra câu trả lời cuối. Hãy kiểm tra các message thực sự được gửi đến model và số lần repository nhận lệnh ghi.
+Do not check only the final answer. Inspect the exact messages actually sent to the model and how many times the repository receives write calls.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Memory ngoài vòng | History được đọc một lần; repository chỉ lưu user message và assistant final một lần. |
-| Memory trong vòng | Advisor chạy mỗi iteration; ToolCallingAdvisor internal history đã tắt; mỗi tool call/result xuất hiện đúng một lần. |
-| Memory advisor + manual `chatMemory.add()` | Test phải phát hiện user/final assistant message bị ghi hai lần. |
-| Memory advisor + `.messages(history)` | Test phải phát hiện prompt chứa message cũ hai lần. |
-| Hai memory advisor cùng conversation ID | Xác minh chúng không cùng append một message hoặc lặp nội dung trong prompt. |
-| Default advisor và request advisor cùng là một instance | Xác minh advisor không bị chạy hai lần. |
-| SessionAdvisors | SessionMemoryAdvisor lưu từng round; SessionTurnAdvisor xử lý turn; không có append thủ công trùng. |
-| Tool call nhiều vòng | Tool request và tool response giữ đúng thứ tự, không bị mất hoặc lặp. |
-| `returnDirect` | Kiểm tra kết quả tool được lưu đúng theo loại memory và phiên bản. |
-| Hai session ID khác nhau | Không có message của session này xuất hiện trong prompt session kia. |
+| Memory outside loop | History is read once; repository saves user message and final assistant message only once. |
+| Memory inside loop | Advisor runs every iteration; `ToolCallingAdvisor` internal history is disabled; each tool call/result appears exactly once. |
+| Memory advisor + manual `chatMemory.add()` | Test must detect that user/final assistant messages were written twice. |
+| Memory advisor + `.messages(history)` | Test must detect that the prompt contains old messages twice. |
+| Two memory advisors with the same conversation ID | Verify they do not both append a message or duplicate content in the prompt. |
+| Same instance registered as both default advisor and request advisor | Verify the advisor is not executed twice. |
+| `SessionAdvisors` | `SessionMemoryAdvisor` saves each round; `SessionTurnAdvisor` handles turns; no duplicate manual appends. |
+| Multi-round tool calls | Tool requests and tool responses maintain proper order without drops or duplicates. |
+| `returnDirect` | Verify tool results are persisted properly per memory type and version. |
+| Two different session IDs | No message from one session appears in the other session's prompt. |
 
-Có thể dùng spy hoặc mock cho `ChatMemory`, `ChatMemoryRepository`, `SessionService` và model để đếm số lần `get`, `add`, `appendMessage` cũng như kiểm tra message list trong từng model call.
+You can use spies or mocks for `ChatMemory`, `ChatMemoryRepository`, `SessionService`, and the model to count calls to `get`, `add`, and `appendMessage` and inspect message lists on every model call.
 
-Ví dụ kiểm tra một user message chỉ được ghi một lần:
+Example verifying that a user message is written only once:
 
 ```java
 verify(chatMemory, times(1)).add(
@@ -362,38 +362,38 @@ verify(chatMemory, times(1)).add(
                 .count() == 1));
 ```
 
-Với memory trong vòng, nên kiểm tra prompt iteration thứ hai có đúng một bản tool-call request và tool response của iteration đầu. Với memory ngoài vòng, kiểm tra repository không nhận tool transcript trung gian và `ToolCallingAdvisor` vẫn gửi chúng đến model trong cùng request.
+With memory inside the loop, check that the second iteration's prompt contains exactly one copy of the first iteration's tool-call request and tool response. With memory outside the loop, verify that the repository does not receive intermediate tool transcripts while `ToolCallingAdvisor` still sends them to the model within the same request.
 
-## Lỗi thường gặp
+## Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Mô hình thấy câu hỏi cũ hai lần | Vừa dùng memory advisor vừa truyền toàn bộ history bằng `.messages(...)` | Chỉ dùng một nguồn nạp history. |
-| User/final assistant message xuất hiện hai bản trong repository | Memory advisor và controller cùng gọi API ghi | Chọn advisor hoặc code thủ công làm chủ persistence. |
-| Tool response bị lặp ở các iteration | Memory nằm trong vòng nhưng ToolCallingAdvisor vẫn giữ internal history | Tắt internal conversation history hoặc dùng auto-registration nhận diện MemoryAdvisor. |
-| Tool transcript không được lưu | Memory advisor nằm ngoài vòng | Chuyển memory vào trong vòng nếu repository hỗ trợ tool messages. |
-| Repository lỗi khi lưu tool response | Repository không hỗ trợ `AssistantMessage` tool call hoặc `ToolResponseMessage` | Dùng repository hỗ trợ đầy đủ hoặc giữ memory ngoài vòng. |
-| Một request có hai vòng tool calling | Tự thêm ToolCallingAdvisor trong khi auto-registration cũng bật | Chỉ để một `ToolAdvisor` sở hữu vòng lặp. |
-| Session có message lặp | Vừa dùng `SessionAdvisors` vừa tự append cùng event/message | Để session advisors quản lý message, trừ khi có event riêng không thuộc trách nhiệm của chúng. |
-| Lịch sử của hai người dùng bị trộn | Dùng chung conversation/session ID | Tạo ID riêng và kiểm tra quyền truy cập. |
-| Tool cố đọc lịch sử từ ToolContext | Nhầm context thực thi với memory | Đọc history ở advisor/session layer; chỉ truyền context ứng dụng cần thiết cho tool. |
+| Model sees the old question twice | Using a memory advisor while also passing full history via `.messages(...)` | Use only a single source to load history. |
+| User/final assistant messages appear twice in repository | Memory advisor and controller both call write APIs | Let either the advisor or manual code own persistence. |
+| Tool responses repeat across iterations | Memory is inside the loop while `ToolCallingAdvisor` still keeps internal history | Disable internal conversation history or rely on auto-registration detecting `MemoryAdvisor`. |
+| Tool transcript is not persisted | Memory advisor sits outside the loop | Move memory inside the loop if the repository supports tool messages. |
+| Repository fails when saving tool responses | Repository does not support tool-call `AssistantMessage` or `ToolResponseMessage` | Use a fully compatible repository or keep memory outside the loop. |
+| Single request runs two tool-calling loops | Manually added `ToolCallingAdvisor` while auto-registration is also active | Let only one `ToolAdvisor` own the loop. |
+| Session has duplicate messages | Using `SessionAdvisors` while also manually appending the same events/messages | Let session advisors manage messages unless appending separate custom events outside their scope. |
+| Two users' histories get mixed | Shared conversation/session ID | Generate separate IDs and enforce access checks. |
+| Tool tries to read history from `ToolContext` | Confusing execution context with memory | Read history in the advisor/session layer; pass only required application context to tools. |
 
-## Quy trình chọn một nguồn sở hữu history
+## Process for choosing a single history owner
 
-1. Xác định phiên bản Spring AI và vị trí vòng tool calling của phiên bản đó.
-2. Chọn memory ngoài vòng nếu chỉ cần lưu user message và câu trả lời cuối.
-3. Chỉ đưa memory vào trong vòng khi cần lưu tool transcript và repository hỗ trợ các message đó.
-4. Nếu memory nằm trong vòng, tắt internal history của ToolCallingAdvisor khi tự tạo advisor; với auto-registration, bảo đảm memory advisor được nhận diện qua marker `MemoryAdvisor`.
-5. Không vừa dùng memory advisor vừa tự tải/append cùng conversation history.
-6. Dùng một conversation/session ID nhất quán cho toàn bộ thành phần.
-7. Với Spring AI 2.1+, ưu tiên `SessionAdvisors` thay cho ChatMemory API đã deprecated.
-8. Kiểm thử số lần đọc/ghi, số lần message xuất hiện trong prompt và tính tách biệt giữa các session.
+1. Identify the Spring AI version and where its tool-calling loop resides.
+2. Choose memory outside the loop if you only need to save user messages and final answers.
+3. Move memory inside the loop only when persisting tool transcripts is needed and the repository supports those message types.
+4. If memory is inside the loop, disable `ToolCallingAdvisor`'s internal history when constructing it manually; with auto-registration, ensure the memory advisor is recognized via the `MemoryAdvisor` marker.
+5. Never use a memory advisor while also manually loading/appending the same conversation history.
+6. Use one consistent conversation/session ID across all components.
+7. On Spring AI 2.1+, prefer `SessionAdvisors` over the deprecated `ChatMemory` API.
+8. Test read/write counts, message occurrences in prompts, and isolation between sessions.
 
-Tránh nhân đôi lịch sử không phải là xóa bớt message một cách tùy ý. Đó là việc xác định rõ ai chịu trách nhiệm nạp, giữ transcript trong vòng tool calling và ghi lại kết quả cuối. Khi mỗi phạm vi chỉ có một nguồn sở hữu, model nhận đúng thứ tự message, repository không lưu trùng và các tool call có thể tiếp tục qua nhiều iteration mà không làm phình hội thoại.
+Avoiding duplicated history is not about arbitrarily deleting messages. It is about clearly assigning who is responsible for loading history, keeping the transcript inside the tool-calling loop, and saving final results. When each scope has a single owner, the model receives messages in the right order, the repository stores no duplicates, and tool calls can continue across multiple iterations without bloating the conversation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.0 Reference — Tool Calling và Conversation History](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html)
+- [Spring AI 2.0 Reference — Tool Calling and Conversation History](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html)
 - [Spring AI 2.0 Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
 - [Spring AI 2.0 Upgrade Notes — Memory Advisor Order](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html)
 - [Spring AI 2.1 Reference — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html)

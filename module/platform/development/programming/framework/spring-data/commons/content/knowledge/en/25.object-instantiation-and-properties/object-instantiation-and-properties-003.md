@@ -1,95 +1,95 @@
-# @PersistenceCreator và xử lý nhiều constructor
+# @PersistenceCreator and Handling Multiple Constructors
 
-Trong chương **Khởi tạo và gán thuộc tính** của Spring Data Commons, một câu hỏi quan trọng là: khi đọc dữ liệu đã lưu, framework phải dùng constructor nào để tạo lại đối tượng miền?
+In the **Object Instantiation and Properties** chapter of Spring Data Commons, a key question is: when reading stored data, which constructor must the framework use to recreate the domain object?
 
-Một lớp có thể có constructor tiện dụng cho ứng dụng, constructor đầy đủ phục vụ tái tạo trạng thái và cả constructor không tham số. Java phân biệt chúng bằng chữ ký khi mã nguồn gọi trực tiếp. Bộ ánh xạ dữ liệu lại cần một quy tắc khác để lựa chọn điểm khởi tạo. `@PersistenceCreator` giúp công bố lựa chọn đó trong hạ tầng ánh xạ Spring Data có hỗ trợ cơ chế này.
+A class may have a convenience constructor for the application, a full constructor for rehydrating state, and also a no-arg constructor. Java distinguishes them by signature when source code invokes them directly. A data mapper needs a different rule to choose the instantiation entry point. `@PersistenceCreator` declares that choice in Spring Data mapping infrastructure that supports this mechanism.
 
-Bài học tập trung vào Java, cách chọn constructor hoặc static factory và cách ghép giá trị dữ liệu với tham số. Spring Data Commons cung cấp abstraction dùng chung; việc tạo đối tượng thực tế còn phụ thuộc module kho dữ liệu. Đặc biệt, không được suy ra rằng annotation này sẽ thay thế quy tắc tạo entity của JPA provider.
+This lesson focuses on Java, how a constructor or static factory is chosen, and how data values are bound to parameters. Spring Data Commons provides shared abstractions; actual object creation also depends on the datastore module. In particular, do not infer that this annotation replaces a JPA provider's entity creation rules.
 
-## 1. Hai nhu cầu khác nhau: tạo mới và tái tạo
+## 1. Two Different Needs: Creation vs. Rehydration
 
-Giả sử ứng dụng quản lý một mặt hàng với các thuộc tính:
+Suppose an application manages an item with these properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `id` | Định danh đã được lưu |
-| `sku` | Mã mặt hàng |
-| `price` | Giá hiện tại |
-| `discontinued` | Mặt hàng đã ngừng kinh doanh hay chưa |
+| `id` | Stored identifier |
+| `sku` | Item SKU code |
+| `price` | Current price |
+| `discontinued` | Whether the item has been discontinued |
 
-Khi tạo mới, ứng dụng có thể chỉ cần:
+When creating a new item, the application may only need:
 
 ```java
 new CatalogItem("BOOK-001", new BigDecimal("125000"));
 ```
 
-Constructor tiện dụng đặt `id` là `null` và `discontinued` là `false`. Đó là một chính sách tạo mặt hàng mới.
+The convenience constructor sets `id` to `null` and `discontinued` to `false`. That is a policy for creating a new item.
 
-Khi đọc lại một mặt hàng đã tồn tại, bộ ánh xạ phải giữ trạng thái từ kho dữ liệu, bao gồm `id` và giá trị `discontinued` đã lưu. Việc tái tạo không được tự coi đối tượng là một mặt hàng mới.
+When reading an existing item back, the mapper must preserve state from the datastore, including the stored `id` and `discontinued` value. Rehydration must not treat the object as a brand-new item.
 
 ```text
-Tạo mới trong ứng dụng:
-    sku + price → đối tượng mới với các mặc định nghiệp vụ
+Creating new in application:
+    sku + price → new object with business defaults
 
-Đọc lại từ kho dữ liệu:
-    id + sku + price + discontinued → trạng thái đã tồn tại
+Reading back from datastore:
+    id + sku + price + discontinued → existing state
 ```
 
-Hai đường có thể chia sẻ một phần kiểm tra dữ liệu, nhưng không nhất thiết có cùng đầu vào hoặc cùng tác dụng phụ. Đây là lý do một lớp miền hợp lý vẫn có thể cần nhiều constructor.
+The two paths may share some data validation, but they do not necessarily have the same inputs or the same side effects. That is why a well-designed domain class may still need multiple constructors.
 
-## 2. Annotation xác định điểm khởi tạo
+## 2. The Annotation That Identifies the Instantiation Point
 
-Annotation được dùng trong bài là:
+The annotation used in this lesson is:
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
 ```
 
-Nó có thể đặt trên:
+It can be placed on:
 
-- Constructor được dùng để tái tạo đối tượng.
-- Static factory method được chọn làm điểm khởi tạo.
+- The constructor used to rehydrate the object.
+- A static factory method selected as the instantiation point.
 
-Annotation không phải một lệnh gọi constructor. Nó là metadata cho hạ tầng có sử dụng cơ chế creator của Spring Data.
+The annotation is not a constructor invocation. It is metadata for infrastructure that uses Spring Data's creator mechanism.
 
-Khi ứng dụng tự viết:
+When application code explicitly writes:
 
 ```java
 new CatalogItem("BOOK-001", price);
 ```
 
-Java vẫn gọi constructor khớp với đối số trong biểu thức đó. `@PersistenceCreator` trên một constructor khác không làm Java chuyển hướng lời gọi `new`.
+Java still calls the constructor matching the arguments in that expression. `@PersistenceCreator` on another constructor does not redirect Java `new` calls.
 
-Tương tự, annotation không biến một đối tượng miền thành Spring bean, không yêu cầu container tự inject mọi tham số constructor và không tự tạo truy vấn cơ sở dữ liệu.
+Similarly, the annotation does not turn a domain object into a Spring bean, does not ask the container to auto-inject all constructor parameters, and does not automatically generate database queries.
 
-## 3. Quy tắc lựa chọn creator trong mô hình Java
+## 3. Creator Selection Rules in the Java Model
 
-Với cơ chế ánh xạ đối tượng của Spring Data Commons, có thể đọc thứ tự lựa chọn theo các bước sau:
+For Spring Data Commons object mapping, the selection order can be read as the following steps:
 
-1. Nếu có một static factory method được đánh dấu `@PersistenceCreator`, dùng factory đó.
-2. Nếu lớp chỉ có một constructor, dùng constructor đó.
-3. Nếu có nhiều constructor và đúng một constructor được đánh dấu `@PersistenceCreator`, dùng constructor được đánh dấu.
-4. Nếu kiểu là Java record, dùng canonical constructor của record.
-5. Nếu có constructor không tham số, dùng constructor đó; các constructor còn lại không được chọn ở nhánh này.
+1. If a static factory method is annotated with `@PersistenceCreator`, use that factory.
+2. If the class has only a single constructor, use that constructor.
+3. If there are multiple constructors and exactly one constructor is annotated with `@PersistenceCreator`, use the annotated constructor.
+4. If the type is a Java record, use the record's canonical constructor.
+5. If a no-arg constructor exists, use that constructor; remaining constructors are not chosen in this branch.
 
-Các bước được xét theo thứ tự. Nhánh constructor không tham số không có nghĩa nó thắng một constructor đã được chọn rõ ở bước trước.
+The steps are evaluated in order. The no-arg constructor branch does not mean it wins over a creator explicitly chosen in an earlier step.
 
-| Hình dạng lớp | Lựa chọn cần hiểu |
+| Class shape | Choice to understand |
 | --- | --- |
-| Một constructor, không annotation | Constructor duy nhất có thể được dùng |
-| Nhiều constructor, một constructor có `@PersistenceCreator` | Constructor được đánh dấu |
-| Nhiều constructor, không đánh dấu, có constructor không tham số | Constructor không tham số là nhánh fallback |
-| Java record có canonical constructor và constructor tiện dụng, không creator tùy biến | Canonical constructor theo nhánh record |
-| Có một static factory được đánh dấu | Factory được chọn theo nhánh ưu tiên tương ứng |
-| Nhiều constructor, không đánh dấu, không có đường lựa chọn phù hợp | Không nên trông chờ framework tự đoán ý định |
+| Single constructor, no annotation | That sole constructor can be used |
+| Multiple constructors, one constructor has `@PersistenceCreator` | The annotated constructor |
+| Multiple constructors, unannotated, has a no-arg constructor | No-arg constructor is the fallback branch |
+| Java record with canonical constructor and convenience constructor, no custom creator | Canonical constructor per the record branch |
+| One annotated static factory | The factory is chosen under the corresponding priority branch |
+| Multiple constructors, unannotated, no matching selection path | Do not expect the framework to guess intent |
 
-Đừng suy luận rằng framework sẽ chọn constructor dài nhất, constructor viết đầu tiên hoặc constructor có nhiều tham số khớp tên nhất. Những tiêu chí đó không thay thế quy tắc lựa chọn creator.
+Do not infer that the framework selects the longest constructor, the first constructor written in the file, or the constructor with the most name-matching parameters. Those criteria do not replace the creator selection rules.
 
-Bài này chỉ mô tả trường hợp Java. Kotlin có quy tắc liên quan đến primary constructor, tham số mặc định và các đặc điểm ngôn ngữ khác; không áp dụng nguyên xi bảng trên cho mọi lớp Kotlin.
+This article describes Java only. Kotlin has rules involving primary constructors, default parameters, and other language features; do not apply the table above verbatim to every Kotlin class.
 
-## 4. Ví dụ đầy đủ với hai constructor
+## 4. Complete Example with Two Constructors
 
-Ví dụ sau phù hợp để minh họa đường đọc của các module dùng cơ chế ánh xạ Spring Data, chẳng hạn Spring Data MongoDB hoặc Spring Data JDBC. Cấu hình repository, converter và kiểu lưu cụ thể vẫn phải phù hợp với module được chọn.
+The following example illustrates the read path for modules using Spring Data mapping, such as Spring Data MongoDB or Spring Data JDBC. Repository configuration, converters, and concrete storage types must still match the chosen module.
 
 ```java
 package com.example.catalog;
@@ -109,12 +109,12 @@ public final class CatalogItem {
     private final BigDecimal price;
     private final boolean discontinued;
 
-    // Đường tạo mới trong mã ứng dụng.
+    // Path for creating new instances in application code.
     public CatalogItem(String sku, BigDecimal price) {
         this(null, sku, price, false);
     }
 
-    // Đường tái tạo từ trạng thái đã lưu.
+    // Path for rehydrating from stored state.
     @PersistenceCreator
     public CatalogItem(
             String id,
@@ -146,9 +146,9 @@ public final class CatalogItem {
 }
 ```
 
-Constructor được đánh dấu nhận đủ các thuộc tính bất biến. Bộ ánh xạ không cần dùng constructor tạo mới rồi tìm cách sửa lại các thuộc tính `final` đã mang mặc định khác.
+The annotated constructor receives all immutable properties. The mapper does not need to use the creation constructor and then try to mutate `final` fields that already received different defaults.
 
-Giả sử sau bước đọc và chuyển đổi kiểu, dữ liệu logic có các giá trị:
+Suppose after reading and type conversion, the logical data has these values:
 
 ```text
 id           = "item-42"
@@ -157,9 +157,9 @@ price        = 125000
 discontinued = true
 ```
 
-Đây là mô tả giá trị thuộc tính, không phải định dạng vật lý bắt buộc của MongoDB hay một bảng SQL.
+This describes property values, not a required physical format in MongoDB or an SQL table.
 
-Kết quả mong muốn tương đương về trạng thái với lời gọi:
+The desired result is equivalent in state to calling:
 
 ```java
 new CatalogItem(
@@ -169,15 +169,15 @@ new CatalogItem(
         true);
 ```
 
-Trạng thái `discontinued = true` phải được giữ lại. Constructor hai tham số vẫn có ích cho tạo mới trong ứng dụng nhưng không phải creator đã được chọn để tái tạo từ dữ liệu.
+The `discontinued = true` state must be preserved. The two-parameter constructor remains useful for creating new items in application code, but it is not the creator selected to rehydrate from data.
 
-Ví dụ này tập trung vào đường đọc. Việc gán ID phát sinh khi ghi một đối tượng bất biến còn có yêu cầu riêng về kiểu ID, phương thức tạo bản sao hoặc cơ chế cập nhật thuộc tính của module; annotation chọn creator không tự giải quyết toàn bộ yêu cầu ghi.
+This example focuses on the read path. Assigning generated IDs when writing an immutable object has additional requirements regarding ID types, copy methods, or the module's property update mechanism; the creator-selection annotation does not solve all write requirements by itself.
 
-## 5. Tham số constructor phải liên hệ được với thuộc tính
+## 5. Constructor Parameters Must Connect to Properties
 
-Chọn đúng constructor mới chỉ giải quyết câu hỏi “gọi điểm khởi tạo nào”. Framework còn phải biết giá trị nào được truyền vào từng tham số.
+Selecting the right constructor only answers "which instantiation point to invoke". The framework must also know which value goes into each parameter.
 
-Với constructor:
+With the constructor:
 
 ```java
 @PersistenceCreator
@@ -186,17 +186,17 @@ public CatalogItem(
         String sku,
         BigDecimal price,
         boolean discontinued) {
-    // Gán trạng thái tương ứng.
+    // Assign corresponding state.
 }
 ```
 
-các tên `id`, `sku`, `price` và `discontinued` biểu thị những thuộc tính miền cần lấy từ dữ liệu đã ánh xạ.
+the names `id`, `sku`, `price`, and `discontinued` represent domain properties to retrieve from mapped data.
 
-### 5.1. Giữ metadata tên tham số
+### 5.1. Retain Parameter Name Metadata
 
-Đối với constructor Java thông thường, nên cấu hình biên dịch để giữ tên tham số, chẳng hạn sử dụng tùy chọn `-parameters` trong cấu hình build phù hợp. Nếu bytecode chỉ cung cấp các tên như `arg0`, `arg1`, việc ghép tham số với thuộc tính có thể không thực hiện được như dự kiến.
+For regular Java constructors, configure compilation to retain parameter names, for instance using the `-parameters` flag in the appropriate build configuration. If bytecode only exposes names like `arg0` and `arg1`, binding parameters to properties may not work as expected.
 
-`@ConstructorProperties` cũng là một cách khai báo metadata tên tham số cho constructor trong trường hợp phù hợp:
+`@ConstructorProperties` is also a way to declare parameter name metadata for a constructor when appropriate:
 
 ```java
 import java.beans.ConstructorProperties;
@@ -215,33 +215,33 @@ public CatalogItem(
 }
 ```
 
-Đoạn trên minh họa metadata; trong lớp thực tế vẫn cần giữ những kiểm tra dữ liệu đã thiết kế. Danh sách tên trong `@ConstructorProperties` phải tương ứng đúng thứ tự tham số.
+The snippet above illustrates metadata; in an actual class, retain your designed data validations. The list of names in `@ConstructorProperties` must match the exact parameter order.
 
-Không nên dựa vào việc mã chạy được trong IDE để kết luận bản build phát hành luôn có cùng metadata. Cấu hình compiler của môi trường kiểm tra và phát hành cần nhất quán.
+Do not rely on code working in the IDE to conclude that the release build always includes the same metadata. Compiler configuration between test and release environments must be consistent.
 
-### 5.2. Tên thuộc tính không nhất thiết là tên lưu vật lý
+### 5.2. Property Names Need Not Equal Physical Storage Names
 
-Giả sử thuộc tính Java là `price` nhưng được ánh xạ sang trường hoặc cột `unit_price` bằng annotation của module cụ thể. Constructor thường vẫn nhận tham số gắn với thuộc tính miền `price`; metadata mapping chịu trách nhiệm nối thuộc tính đó với biểu diễn trong kho dữ liệu.
+Suppose the Java property is `price`, mapped to a field or column `unit_price` via a module-specific annotation. The constructor usually still accepts a parameter tied to the domain property `price`; mapping metadata is responsible for connecting that property to its datastore representation.
 
-Không tự đổi tham số thành `unit_price` chỉ vì tên cột hoặc trường lưu có dạng đó. Annotation mapping của MongoDB và JDBC cũng không được xem là một annotation dùng chung cho mọi module.
+Do not rename the parameter to `unit_price` just because the stored column or field has that form. Likewise, MongoDB and JDBC mapping annotations should not be treated as a single shared annotation across all modules.
 
-### 5.3. Kiểu dữ liệu phải chuyển đổi được
+### 5.3. Data Types Must Be Convertible
 
-Metadata tên tham số đúng không giúp một giá trị bất kỳ tự chuyển thành kiểu mong muốn. Chẳng hạn, để truyền vào `BigDecimal price`, converter phải tạo được một giá trị tương thích với `BigDecimal` từ biểu diễn lưu.
+Correct parameter name metadata does not automatically convert an arbitrary value to the desired type. For example, to pass into `BigDecimal price`, the converter must be able to produce a `BigDecimal`-compatible value from the stored representation.
 
-Cần phân biệt ba nhóm vấn đề:
+Distinguish three groups of issues:
 
-| Nhóm vấn đề | Ví dụ |
+| Issue group | Example |
 | --- | --- |
-| Chọn creator | Có nhiều constructor nhưng chưa xác định đường tái tạo |
-| Ghép tham số | Không biết tham số `arg0` tương ứng thuộc tính nào |
-| Chuyển đổi giá trị | Không chuyển được giá trị lưu thành kiểu tham số |
+| Creator selection | Multiple constructors exist without specifying the rehydration path |
+| Parameter binding | Cannot tell which property parameter `arg0` corresponds to |
+| Value conversion | Cannot convert stored value into the parameter type |
 
-Thêm `@PersistenceCreator` chỉ trực tiếp diễn đạt lựa chọn creator. Nó không tự sửa metadata tên tham số hoặc quy tắc chuyển đổi kiểu.
+Adding `@PersistenceCreator` only directly expresses creator selection. It does not fix parameter name metadata or type conversion rules.
 
-## 6. Dùng static factory làm creator
+## 6. Using a Static Factory as the Creator
 
-Đôi khi một factory có tên rõ ràng phù hợp hơn một constructor công khai. Với cùng lớp `CatalogItem`, có thể chuyển sang factory sau:
+Sometimes a clearly named factory fits better than a public constructor. For the same `CatalogItem` class, you can switch to the following factory:
 
 ```java
 @PersistenceCreator
@@ -254,24 +254,24 @@ public static CatalogItem restore(
 }
 ```
 
-Đây là **phương án thay thế** cho việc đánh dấu constructor đầy đủ ở phần trước: bỏ `@PersistenceCreator` khỏi constructor khi chọn factory làm đường tái tạo. Giữ một đường lựa chọn rõ ràng sẽ dễ bảo trì hơn việc cùng lúc đánh dấu nhiều điểm.
+This is an **alternative** to annotating the full constructor in the previous section: remove `@PersistenceCreator` from the constructor when choosing the factory as the rehydration path. Keeping a single clear selection path is easier to maintain than annotating multiple entry points at once.
 
-Tên `restore` chỉ diễn đạt ý định cho người đọc. Annotation mới là phần công bố factory với hạ tầng persistence. Đặt tên một method là `restore` hoặc `fromDatabase` mà không có cơ chế nhận diện phù hợp không tự làm nó trở thành creator.
+The name `restore` merely expresses intent to human readers. The annotation is what advertises the factory to the persistence infrastructure. Naming a method `restore` or `fromDatabase` without an appropriate recognition mechanism does not automatically make it a creator.
 
-Một factory phục vụ tái tạo nên:
+A factory for rehydration should:
 
-- Trả về đối tượng đúng kiểu cần ánh xạ.
-- Nhận các tham số có metadata đủ để liên hệ với thuộc tính.
-- Khôi phục dữ liệu cần thiết, không tự bỏ trạng thái lịch sử.
-- Tránh truy cập mạng, gửi thông báo hoặc gọi ngược repository để hoàn thành một lần tạo đối tượng.
+- Return an object of the exact mapped type.
+- Accept parameters with sufficient metadata to connect to properties.
+- Restore required data without discarding historical state.
+- Avoid network calls, sending notifications, or calling back into repositories just to complete object creation.
 
-Factory là static, vì vậy không dựa vào việc framework phải tạo trước một instance của lớp để gọi nó. Annotation không biến một instance method bất kỳ thành factory tương đương.
+A factory is static, so it does not rely on the framework instantiating the class first to call it. The annotation does not turn an arbitrary instance method into an equivalent factory.
 
-Metadata tham số vẫn cần được bảo đảm khi dùng static factory. `@ConstructorProperties` áp dụng cho constructor, nên không phải cách thay thế trực tiếp để đặt lên factory method.
+Parameter metadata must still be ensured when using a static factory. `@ConstructorProperties` applies to constructors, so it is not a direct option to place on a factory method.
 
-## 7. Khi có constructor không tham số
+## 7. When a No-Arg Constructor Exists
 
-Xét một lớp mutable:
+Consider a mutable class:
 
 ```java
 public class Customer {
@@ -305,9 +305,9 @@ public class Customer {
 }
 ```
 
-Trong nhánh lựa chọn Java đã mô tả, khi không có creator được chọn ở bước ưu tiên trước và có constructor không tham số, framework có thể dùng constructor không tham số rồi gán các thuộc tính còn lại theo cơ chế mapping.
+Under the Java selection branch described earlier, when no creator is selected at a higher-priority step and a no-arg constructor exists, the framework may invoke the no-arg constructor and then populate the remaining properties via its mapping mechanism.
 
-Nếu muốn dùng constructor đầy đủ cho việc tái tạo, hãy công bố rõ lựa chọn:
+If you want to use the full constructor for rehydration, declare the choice explicitly:
 
 ```java
 @PersistenceCreator
@@ -317,13 +317,13 @@ public Customer(String id, String name) {
 }
 ```
 
-Việc giữ constructor không tham số để phục vụ một công cụ khác không ngăn bạn chỉ định creator cho Spring Data. Tuy nhiên, phải hiểu công cụ nào đang tạo đối tượng ở từng đường chạy; các framework khác không tự dùng chung quy tắc này.
+Keeping a no-arg constructor for another tool does not stop you from specifying a creator for Spring Data. However, you must know which tool creates objects in each execution path; other frameworks do not automatically share this rule.
 
-Một tác động thường gặp khi bảo trì là thêm constructor không tham số và vô tình thay đường lựa chọn trước đó. Một tác động khác là thêm constructor tiện dụng vào lớp từng chỉ có một constructor. Việc đánh dấu đường tái tạo có chủ đích giúp tránh phụ thuộc vào giả định “lớp hiện chỉ có một constructor”.
+A common maintenance side effect is adding a no-arg constructor and accidentally altering the previously used selection path. Another is adding a convenience constructor to a class that previously had only one constructor. Intentionally annotating the rehydration path avoids depending on the assumption that "the class currently has only one constructor".
 
-## 8. Java record và canonical constructor
+## 8. Java Records and the Canonical Constructor
 
-Java record có một canonical constructor tương ứng với các record component:
+A Java record has a canonical constructor corresponding to its record components:
 
 ```java
 package com.example.catalog;
@@ -344,145 +344,145 @@ public record CatalogSnapshot(
 }
 ```
 
-Nếu không có creator tùy biến được chọn ở bước ưu tiên trước, canonical constructor là đường khởi tạo của record theo quy tắc tương ứng. Constructor hai tham số không tự trở thành đường tái tạo chỉ vì ngắn hoặc tiện dụng hơn.
+If no custom creator is chosen in a higher-priority step, the canonical constructor is the record's instantiation path under the corresponding rule. The two-parameter constructor does not become the rehydration path simply because it is shorter or more convenient.
 
-Không cần thêm `@PersistenceCreator` vào mọi record chỉ để nhắc lại điều đã được canonical constructor biểu đạt. Nếu có một nhu cầu creator đặc biệt, phải đánh giá đầy đủ tương tác với các constructor hoặc factory đã khai báo.
+There is no need to add `@PersistenceCreator` to every record merely to restate what the canonical constructor already expresses. If there is a special creator requirement, fully evaluate its interaction with declared constructors or factories.
 
-Ví dụ minh họa cơ chế lựa chọn, không cam kết rằng mọi module hoặc mọi kiểu mapping đều hỗ trợ record làm entity theo cùng cách. Với một DTO projection, việc sử dụng record cũng phải phù hợp với cơ chế tạo projection của module và loại truy vấn đang dùng.
+This example illustrates the selection mechanism; it does not promise that every module or every mapping type supports records as entities in the same way. For a DTO projection, using a record must also align with the projection creation mechanism of the module and query type in use.
 
-## 9. Creator được chọn không có nghĩa việc ánh xạ đã hoàn tất
+## 9. Selecting a Creator Does Not Mean Mapping Is Complete
 
-Quá trình đọc có thể được hình dung như sau:
+The read process can be pictured as follows:
 
 ```mermaid
 flowchart TD
-    A[Dữ liệu từ kho lưu trữ] --> B[Đọc metadata và chuyển đổi giá trị]
-    B --> C[Chọn constructor hoặc factory]
-    C --> D[Ghép giá trị với tham số]
-    D --> E[Tạo instance]
-    E --> F[Gán những thuộc tính chưa được creator xử lý nếu cần]
-    F --> G[Đối tượng trả về]
+    A[Data from datastore] --> B[Read metadata and convert values]
+    B --> C[Select constructor or factory]
+    C --> D[Bind values to parameters]
+    D --> E[Create instance]
+    E --> F[Populate properties not yet handled by creator if needed]
+    F --> G[Returned object]
 ```
 
-Sơ đồ thể hiện các trách nhiệm logic; thứ tự triển khai chi tiết có thể khác theo module.
+The diagram shows logical responsibilities; detailed execution order may vary by module.
 
-Nếu creator chỉ nhận `sku` và `price`, các thuộc tính như `id` hoặc `discontinued` vẫn phải được xử lý nếu chúng là một phần của mapping. Annotation không cho phép framework bỏ qua dữ liệu đó.
+If the creator only accepts `sku` and `price`, properties like `id` or `discontinued` still must be handled if they are part of the mapping. The annotation does not allow the framework to ignore that data.
 
-Với thuộc tính mutable, module có thể tiếp tục gán qua cơ chế property hoặc field access tương ứng. Với đối tượng bất biến, cần có đường tạo hoặc cập nhật trạng thái mà mapping infrastructure hỗ trợ. Một lớp có các field `final` nhưng không có creator đủ thông tin hay cơ chế tạo bản sao thích hợp có thể không được tái tạo đúng.
+For mutable properties, the module can continue assigning via the corresponding property or field access mechanism. For immutable objects, there must be a creation or state-update path supported by the mapping infrastructure. A class with `final` fields lacking a sufficiently informative creator or appropriate copy mechanism may fail to rehydrate properly.
 
-Đó là lý do constructor đầy đủ thường phù hợp với mô hình immutable: trạng thái cần thiết được truyền vào ngay từ đầu, thay vì yêu cầu bộ ánh xạ sửa một đối tượng đã tạo với mặc định khác.
+That is why a full constructor often fits immutable models well: required state is passed in up front, rather than asking the mapper to modify an object already constructed with different defaults.
 
-## 10. Giới hạn với JPA và các framework khác
+## 10. Boundaries with JPA and Other Frameworks
 
-### 10.1. JPA entity không được tạo chỉ theo quy tắc annotation này
+### 10.1. JPA Entities Are Not Created Solely by This Annotation Rule
 
-Spring Data JPA thường giao việc tạo và quản lý entity cho JPA provider. Yêu cầu constructor, quyền truy cập và proxy của entity phải tuân theo quy tắc JPA cùng khả năng cụ thể của provider.
+Spring Data JPA typically delegates entity creation and management to the JPA provider. Entity constructor requirements, visibility, and proxies must follow JPA rules and the specific provider's capabilities.
 
-Không nên viết một entity JPA chỉ có constructor đầy đủ, thêm `@PersistenceCreator`, rồi kết luận đã thay được yêu cầu constructor không tham số của mô hình entity JPA thông thường.
+Do not write a JPA entity with only a full constructor, add `@PersistenceCreator`, and conclude it replaces the no-arg constructor requirement of standard JPA entity models.
 
-Ngược lại, một class-based DTO projection trong truy vấn Spring Data có thể sử dụng thông tin constructor để xác định cách tạo DTO. Đây là một đường tạo đối tượng khác với việc JPA provider materialize một entity; việc áp dụng còn phụ thuộc module và hình thức truy vấn.
+Conversely, a class-based DTO projection in a Spring Data query may use constructor metadata to determine how to instantiate the DTO. That is a different object creation path from a JPA provider materializing an entity; applicability still depends on the module and query form.
 
-### 10.2. Các annotation có tên gần nhau không thay thế lẫn nhau
+### 10.2. Similarly Named Annotations Are Not Interchangeable
 
-| Annotation hoặc cơ chế | Phạm vi chính |
+| Annotation or mechanism | Primary scope |
 | --- | --- |
-| `@PersistenceCreator` | Chọn creator trong cơ chế Spring Data có hỗ trợ |
-| `@Autowired` | Chọn hoặc hỗ trợ dependency injection của Spring bean |
-| `@JsonCreator` | Tạo đối tượng khi Jackson xử lý JSON |
-| Constructor của JPA entity | Phải đáp ứng quy tắc của JPA và provider |
+| `@PersistenceCreator` | Selects creator in supported Spring Data mechanisms |
+| `@Autowired` | Selects or supports Spring bean dependency injection |
+| `@JsonCreator` | Creates objects when Jackson processes JSON |
+| JPA entity constructor | Must satisfy JPA and provider rules |
 
-Một lớp có thể được nhiều framework sử dụng, nhưng mỗi framework cần cấu hình phù hợp. Đặt `@JsonCreator` không đồng nghĩa Spring Data đã nhận được chỉ dẫn chọn constructor, và `@PersistenceCreator` không tự cấu hình JSON deserialization.
+A class may be used by multiple frameworks, but each framework needs its own appropriate configuration. Placing `@JsonCreator` does not tell Spring Data which constructor to choose, and `@PersistenceCreator` does not configure JSON deserialization.
 
-Trong mã cũ có thể gặp `@PersistenceConstructor`. Khi viết thiết kế mới, dùng `@PersistenceCreator` để diễn đạt lựa chọn constructor hoặc factory; việc chuyển mã cũ vẫn cần phù hợp với phiên bản Spring Data đang sử dụng.
+In legacy code you may encounter `@PersistenceConstructor`. When writing new designs, use `@PersistenceCreator` to declare constructor or factory selection; migrating legacy code still needs to match the Spring Data version in use.
 
-## 11. Dữ liệu thiếu, null và quy tắc nghiệp vụ
+## 11. Missing Data, null, and Business Rules
 
-Khi dữ liệu lịch sử thiếu một thuộc tính mà constructor mới yêu cầu, annotation không tạo ra giá trị mặc định theo ý định nghiệp vụ.
+When historical data lacks a property required by a new constructor, the annotation does not generate a default value matching business intent.
 
-Ví dụ, thêm `boolean discontinued` vào mô hình cần một quyết định rõ ràng về dữ liệu cũ:
+For example, adding `boolean discontinued` to a model requires clear decisions about legacy data:
 
-- Kho dữ liệu đã có trường hoặc cột tương ứng hay chưa?
-- Giá trị thiếu và giá trị null được converter của module biểu diễn thế nào?
-- Kiểu primitive có nhận được giá trị hợp lệ để gọi creator không?
-- Có cần migration dữ liệu hoặc một converter có chủ đích không?
+- Does the datastore already have the corresponding field or column?
+- How are missing values and null values represented by the module's converter?
+- Will a primitive type receive a valid value to invoke the creator?
+- Is a data migration or an intentional converter needed?
 
-Không dựa vào suy luận chung rằng “thiếu boolean thì mọi module đều truyền false”. Nếu dùng `Boolean` để biểu diễn trạng thái chưa biết, mô hình miền cũng phải định nghĩa cách xử lý trạng thái đó.
+Do not rely on a blanket assumption that "for a missing boolean, every module passes false". If using `Boolean` to represent an unknown state, the domain model must also define how to handle that state.
 
-Tương tự, `Objects.requireNonNull(price)` trong ví dụ sẽ từ chối dữ liệu không có giá. Đây là một lựa chọn của mô hình, không phải lỗi có thể giải quyết bằng việc thêm annotation chọn creator.
+Similarly, `Objects.requireNonNull(price)` in the example will reject data without a price. That is a modeling choice, not an error that can be solved by adding the creator-selection annotation.
 
-Khi bổ sung kiểm tra bất biến trong constructor, cần đánh giá cả dữ liệu đã tồn tại. Một quy tắc mới dành cho tạo sản phẩm mới không nhất thiết được áp dụng nguyên trạng cho mọi dữ liệu lịch sử mà không có migration.
+When adding invariant checks in a constructor, evaluate existing data too. A new rule meant for creating new products cannot necessarily be applied as-is to all historical data without migration.
 
-## 12. Tránh tác dụng phụ trong đường tái tạo
+## 12. Avoid Side Effects in the Rehydration Path
 
-Creator có thể được gọi nhiều lần khi cùng một bản ghi được đọc lại ở các truy vấn hoặc các lần làm việc khác nhau. Không nên coi mỗi lần constructor chạy là một sự kiện tạo aggregate mới trong nghiệp vụ.
+A creator may be called multiple times when the same record is read again across different queries or workflows. Do not treat each constructor invocation as a business event creating a new aggregate.
 
-Các thao tác dễ gây sai khi đặt trong creator phục vụ đọc lại gồm:
+Operations prone to causing bugs when placed in a read-time creator include:
 
-- Sinh lại ID dù dữ liệu đã có ID.
-- Gán thời điểm tạo bằng thời gian hiện tại.
-- Đặt lại trạng thái như `discontinued` về mặc định tạo mới.
-- Phát sự kiện “sản phẩm vừa được tạo” mỗi lần đọc dữ liệu.
-- Gọi repository để tải thêm dữ liệu ngay trong constructor.
+- Regenerating an ID even though the data already has an ID.
+- Assigning creation time using the current wall clock.
+- Resetting state such as `discontinued` back to a creation default.
+- Emitting a "product just created" event on every data read.
+- Calling a repository to load additional data directly inside the constructor.
 
-Nếu ứng dụng cần một đường tạo mới có sự kiện hoặc thời gian hiện tại, hãy biểu đạt bằng factory nghiệp vụ hoặc service rõ ràng. Đường `restore` có thể chỉ tái tạo trạng thái đã lưu và giữ các kiểm tra bất biến thực sự áp dụng cho trạng thái đó.
+If the application needs a creation path that emits events or uses the current time, express it via an explicit business factory or service. The `restore` path can simply reconstruct stored state and enforce invariants truly applicable to that state.
 
-Điều này cũng giúp kiểm tra dễ hơn: cùng bộ giá trị đầu vào nên tái tạo cùng trạng thái có thể quan sát, thay vì phụ thuộc vào đồng hồ hoặc một dịch vụ bên ngoài.
+This also makes testing easier: the same input values should rehydrate the same observable state rather than depending on the clock or an external service.
 
-## 13. Cách kiểm chứng khi tích hợp
+## 13. How to Verify During Integration
 
-Một lời gọi trực tiếp `new CatalogItem(...)` chỉ kiểm tra logic constructor. Nó không kiểm tra metadata của Spring Data, cách giữ tên tham số, converter hay quy tắc chọn creator.
+A direct call like `new CatalogItem(...)` only tests constructor logic. It does not test Spring Data metadata, parameter name retention, converters, or creator selection rules.
 
-Để kiểm chứng đầy đủ, dùng đường đọc thực tế của module đang dùng, thông qua repository hoặc mapping converter tương ứng.
+To verify thoroughly, use the real read path of the module in use, via the corresponding repository or mapping converter.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Đọc dữ liệu có ID và `discontinued = true` | Giữ đúng ID và trạng thái đã lưu |
-| Lớp có thêm constructor tiện dụng | Creator đã chỉ định vẫn là đường được sử dụng |
-| Dùng một static factory được đánh dấu | Factory được gọi và trả đúng trạng thái |
-| Bản build có metadata tên tham số | Các tham số được ghép đúng với thuộc tính |
-| Dữ liệu thiếu một thuộc tính bắt buộc | Kết quả hoặc lỗi phù hợp với chính sách đã định nghĩa |
-| Dữ liệu cần chuyển đổi kiểu | Converter tạo được kiểu đầu vào của creator |
-| Đối tượng bất biến có nhiều thuộc tính | Không cần đường gán thuộc tính trái với mô hình đã thiết kế |
-| Class dùng cho DTO projection | Đường truy vấn thực tế tạo được đúng DTO |
+| Read data with ID and `discontinued = true` | Preserves the exact stored ID and state |
+| Class has an additional convenience constructor | The designated creator is still the path used |
+| Using an annotated static factory | The factory is invoked and returns the expected state |
+| Build has parameter name metadata | Parameters bind accurately to properties |
+| Data missing a required property | Result or error matches the defined policy |
+| Data requiring type conversion | Converter produces the creator's input type |
+| Immutable object with multiple properties | No property population path contradicts the designed model |
+| Class used for DTO projection | The real query path constructs the right DTO |
 
-Một bài kiểm tra quan trọng là dùng trạng thái khác mặc định tạo mới. Nếu mọi dữ liệu kiểm tra đều có `id = null` và `discontinued = false`, bạn có thể không phát hiện được việc đường tái tạo đang vô tình áp dụng mặc định của đối tượng mới.
+An important test is using state different from creation defaults. If all test records have `id = null` and `discontinued = false`, you might fail to notice that the rehydration path is accidentally applying new-object defaults.
 
-Không cần phụ thuộc vào đúng tên exception cho mọi module. Hãy quan sát nguyên nhân: không chọn được creator, không biết tên tham số, không chuyển đổi được giá trị hay chính constructor từ chối trạng thái.
+You do not need to depend on identical exception names across every module. Observe the cause: unable to select creator, unknown parameter name, unable to convert value, or the constructor itself rejecting state.
 
-## 14. Những cấu hình cần tránh
+## 14. Configurations to Avoid
 
-### Đánh dấu nhiều constructor với cùng ý định tái tạo
+### Annotating Multiple Constructors with the Same Rehydration Intent
 
-`@PersistenceCreator` không phải cách để yêu cầu framework thử lần lượt các constructor đến khi một constructor chạy được. Hãy chọn một đường rõ ràng, thay vì đánh dấu mọi overload.
+`@PersistenceCreator` is not a way to ask the framework to try constructors one by one until one succeeds. Choose one clear path instead of annotating every overload.
 
-### Cho rằng annotation tự sửa tên tham số
+### Assuming the Annotation Fixes Parameter Names by Itself
 
-Một constructor được chọn nhưng có metadata không đầy đủ vẫn có thể thất bại ở bước ghép dữ liệu. Giải quyết lựa chọn creator và metadata tên tham số như hai việc riêng.
+A selected constructor with incomplete metadata can still fail during data binding. Solve creator selection and parameter name metadata as two separate tasks.
 
-### Thêm constructor không tham số để che lỗi mapping
+### Adding a No-Arg Constructor to Mask Mapping Errors
 
-Constructor không tham số có thể thay đổi đường khởi tạo và khiến vấn đề chuyển sang giai đoạn gán thuộc tính. Nó không tự làm một mô hình immutable trở thành mutable hoặc sửa các bất biến chưa được đáp ứng.
+A no-arg constructor can alter the instantiation path and push the problem into the property population phase. It does not turn an immutable model into a mutable one or fix unsatisfied invariants.
 
-### Đặt dependency dịch vụ vào constructor persistence
+### Placing Service Dependencies into the Persistence Constructor
 
-Tham số của creator được dùng để nhận giá trị từ dữ liệu và metadata mapping tương ứng. Không thêm một `PricingService` rồi giả định Spring sẽ tự inject service vào từng đối tượng được materialize như khi tạo Spring bean.
+Creator parameters exist to receive values from data and corresponding mapping metadata. Do not add a `PricingService` and assume Spring will automatically inject the service into each materialized object as it does when creating a Spring bean.
 
-### Dùng annotation thay cho migration dữ liệu
+### Using Annotations Instead of Data Migration
 
-Nếu bản ghi cũ thiếu trạng thái bắt buộc, cần xử lý schema, dữ liệu hoặc converter theo module. Annotation chọn creator không bổ sung được thông tin chưa tồn tại.
+If legacy records lack required state, address the schema, data, or converter as appropriate for the module. The creator-selection annotation cannot supply information that does not exist.
 
-## 15. Bài tập áp dụng
+## 15. Practice Exercise
 
-Một lớp `Subscription` có các thuộc tính `id`, `plan`, `startedAt` và `cancelled`. Ban đầu ứng dụng chỉ có constructor `(String plan)` để tạo gói mới; constructor đó gán thời điểm hiện tại và `cancelled = false`.
+A `Subscription` class has properties `id`, `plan`, `startedAt`, and `cancelled`. Initially the application only has constructor `(String plan)` to create a new plan; that constructor sets the current timestamp and `cancelled = false`.
 
-Sau khi bổ sung chức năng đọc lại dữ liệu, hãy trả lời:
+After adding read-back functionality, answer:
 
-1. Vì sao không nên dùng nguyên đường tạo mới để phục hồi một subscription đã bị hủy?
-2. Constructor hoặc factory phục vụ persistence cần nhận những giá trị nào?
-3. Nếu lớp có nhiều constructor, làm thế nào công bố lựa chọn creator?
-4. Metadata nào cần có để ghép tham số Java với thuộc tính?
-5. Nếu đây là entity JPA, cần kiểm tra quy tắc tạo entity của thành phần nào?
+1. Why should you not reuse the creation path to rehydrate a cancelled subscription?
+2. Which values must the persistence constructor or factory receive?
+3. If the class has multiple constructors, how do you declare the creator choice?
+4. What metadata must exist to bind Java parameters to properties?
+5. If this were a JPA entity, which component's entity creation rules must be checked?
 
-Hướng giải quyết là giữ một đường tạo mới rõ ràng, thêm một creator tái tạo đầy đủ trạng thái và đánh dấu khi cần. Giữ nguyên `startedAt` cùng `cancelled` từ dữ liệu, bảo đảm metadata tên tham số và kiểm tra qua module lưu trữ thực tế. Với entity JPA, phải đánh giá yêu cầu của JPA provider thay vì xem annotation Commons là sự thay thế cho cơ chế materialization của provider.
+The solution direction is to keep a clear creation path, add a full-state rehydration creator, and annotate it when needed. Preserve `startedAt` and `cancelled` from data, ensure parameter name metadata, and verify through the actual store module. For a JPA entity, evaluate the JPA provider's requirements instead of treating the Commons annotation as a replacement for the provider's materialization mechanism.
 
-Khi thiết kế một lớp có nhiều constructor, hãy luôn phân biệt ba câu hỏi: **creator nào được chọn, dữ liệu nào đi vào từng tham số và trạng thái nào còn phải được gán sau khi tạo đối tượng**. `@PersistenceCreator` làm rõ câu hỏi đầu tiên; một mapping đáng tin cậy cần trả lời được cả ba.
+When designing a class with multiple constructors, always separate three questions: **which creator is chosen, which data enters each parameter, and what state still needs to be populated after object creation**. `@PersistenceCreator` clarifies the first question; a reliable mapping must answer all three.

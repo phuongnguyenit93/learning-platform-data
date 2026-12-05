@@ -1,16 +1,16 @@
-﻿# Thay đổi cấu trúc đối tượng giữa các phiên bản ứng dụng
+﻿# Changing Object Structures Across Application Versions
 
-Spring Session lưu các thuộc tính HttpSession trong một repository như Redis hoặc JDBC để request tiếp theo, thậm chí một instance khác, có thể khôi phục cùng dữ liệu. Dữ liệu đó thường tồn tại lâu hơn một lần chạy ứng dụng. Vì vậy, khi triển khai phiên bản mới, cấu trúc lớp Java hoặc schema dữ liệu có thể đã thay đổi trong khi kho phiên vẫn còn các đối tượng được ghi bởi phiên bản cũ.
+Spring Session stores `HttpSession` attributes in a repository such as Redis or JDBC so subsequent requests—even on another instance—can restore the same data. That data often outlives a single application run. Consequently, when deploying a new version, Java class structures or data schemas may have changed while the session store still holds objects written by the previous version.
 
-Đây là vấn đề tương thích tuần tự hóa. Một phiên bản ứng dụng mới phải đọc được dữ liệu phiên cũ trong thời gian chuyển đổi, hoặc phải có kế hoạch chuyển đổi/loại bỏ phiên cũ có kiểm soát. Nếu không, request có thể thất bại khi deserialize thuộc tính, mất một phần trạng thái hoặc buộc người dùng đăng nhập lại ngoài dự kiến.
+This is a serialization compatibility problem. A new application version must be able to read old session data during the transition window, or have a controlled plan to migrate or retire legacy sessions. Otherwise, requests can fail when deserializing attributes, lose partial state, or unexpectedly force users to log in again.
 
-Bài học tập trung vào cách thay đổi cấu trúc đối tượng được lưu trong Spring Session khi nâng cấp ứng dụng, đặc biệt trong môi trường nhiều instance và triển khai rolling hoặc blue-green. Nguyên tắc cốt lõi là coi dữ liệu phiên như một hợp đồng dữ liệu tồn tại qua nhiều phiên bản phần mềm.
+This lesson focuses on changing object structures stored in Spring Session during application upgrades, particularly in multi-instance environments and rolling or blue-green deployments. The core principle is treating session data as a data contract that persists across software releases.
 
-## 1. Vì sao thay đổi lớp có thể làm hỏng phiên cũ?
+## 1. Why Can Class Changes Break Old Sessions?
 
-Một session có thể chứa các đối tượng Java do ứng dụng định nghĩa, ví dụ Cart, UserPreferences hoặc trạng thái quy trình thanh toán. Khi request kết thúc, Spring Session ghi các thuộc tính đó qua serializer của repository. Request sau đọc lại dữ liệu và khôi phục đối tượng.
+A session may hold application-defined Java objects, such as `Cart`, `UserPreferences`, or checkout workflow state. When a request completes, Spring Session writes those attributes through the repository's serializer. A later request reads the data back and restores the objects.
 
-Giả sử phiên bản 1 lưu:
+Suppose version 1 stores:
 
 ~~~java
 public class UserPreferences implements Serializable {
@@ -19,7 +19,7 @@ public class UserPreferences implements Serializable {
 }
 ~~~
 
-Ở phiên bản 2, nhóm phát triển đổi tên lớp, đổi kiểu field hoặc thay cấu trúc lồng nhau:
+In version 2, the team renames the class, changes field types, or changes nested structures:
 
 ~~~java
 public class UserPreferences implements Serializable {
@@ -29,26 +29,26 @@ public class UserPreferences implements Serializable {
 }
 ~~~
 
-Các byte đã lưu từ phiên bản 1 không tự biến thành cấu trúc mới. Kết quả phụ thuộc serializer và mức độ tương thích giữa hai schema. Với Java native serialization, một thay đổi không tương thích có thể gây InvalidClassException hoặc lỗi khôi phục trường. Với JSON, dữ liệu có thể đọc được nhưng field cũ, field thiếu hoặc type metadata có thể khiến quá trình mapping thất bại hoặc tạo giá trị mặc định ngoài ý muốn.
+Bytes saved by version 1 do not automatically transform into the new structure. The outcome depends on the serializer and compatibility between the two schemas. With Java native serialization, an incompatible change can trigger `InvalidClassException` or field restoration errors. With JSON, the data may parse, yet old fields, missing fields, or type metadata can cause mapping failures or produce unintended default values.
 
-Một số nguyên nhân thường gặp:
+Common causes include:
 
-- Đổi tên class hoặc package được ghi trong metadata kiểu.
-- Thay đổi serialVersionUID hoặc để Java tự tính UID rồi vô tình làm UID thay đổi.
-- Đổi kiểu field, ví dụ String thành một enum hoặc object phức tạp.
-- Đổi tên field khiến serializer không còn ánh xạ được dữ liệu cũ.
-- Xóa field mà logic nghiệp vụ mới vẫn giả định dữ liệu luôn có giá trị.
-- Thay đổi cấu trúc collection hoặc kiểu phần tử bên trong.
-- Đổi serializer, ObjectMapper hoặc chính sách polymorphic type giữa hai phiên bản.
-- Thay đổi classpath khiến class cũ không còn tồn tại khi deserialize.
+- Renaming a class or package recorded in type metadata.
+- Changing `serialVersionUID` or letting Java auto-compute the UID and inadvertently altering it.
+- Changing a field's type, such as `String` to an enum or complex object.
+- Renaming a field so the serializer can no longer map legacy data.
+- Removing a field that new business logic still assumes is populated.
+- Changing a collection structure or its element types.
+- Switching serializers, `ObjectMapper` setups, or polymorphic type policies between versions.
+- Classpath changes so the old class no longer exists during deserialization.
 
-Không phải mọi thay đổi đều gây lỗi. Thêm một field có thể tương thích với một số serializer nếu field mới có thể nhận giá trị mặc định. Nhưng tương thích kỹ thuật không đồng nghĩa tương thích nghiệp vụ: giá trị mặc định null, false hoặc 0 có thể làm sai quy trình nếu code mới giả định field đã được thiết lập.
+Not every change breaks compatibility. Adding a field can be compatible with some serializers if the new field can take a default value. However, technical compatibility does not equal business compatibility: default values like `null`, `false`, or `0` can corrupt workflows if new code assumes the field was explicitly set.
 
-## 2. Vị trí của serializer trong Spring Session
+## 2. Where the Serializer Sits in Spring Session
 
-Spring Session quản lý vòng đời phiên và ủy quyền việc lưu/đọc dữ liệu cho repository. Serializer là thành phần chuyển đổi thuộc tính phiên giữa object trong JVM và dạng dữ liệu lưu trữ.
+Spring Session manages the session lifecycle and delegates persistence and retrieval to the repository. The serializer converts session attributes between JVM objects and stored data formats.
 
-Luồng khái quát:
+High-level flow:
 
     Controller / Spring Security
               |
@@ -62,30 +62,30 @@ Luồng khái quát:
               v
        SessionRepository
               |
-              | serialize thuộc tính
+              | serialize attributes
               v
           Redis / JDBC
               |
-              | deserialize khi đọc
+              | deserialize on read
               v
-       Object trong JVM
+       Object in JVM
 
-Các lớp repository và serializer cụ thể phụ thuộc module, phiên bản và cấu hình:
+Specific repository and serializer classes depend on module, version, and configuration:
 
-| Thành phần | Điều cần xác định |
+| Component | What to Identify |
 |---|---|
-| Spring Session Redis | Serializer dùng cho dữ liệu phiên và từng session attribute |
-| Spring Session JDBC | Cách attribute được chuyển thành dữ liệu lưu trong cột tương ứng |
-| Serializer tùy chỉnh | Format, type metadata, quy tắc tương thích và cách xử lý dữ liệu cũ |
-| Ứng dụng | Các class thực tế được đặt trong HttpSession và vòng đời của chúng |
+| Spring Session Redis | The serializer used for session data and individual session attributes |
+| Spring Session JDBC | How attributes are converted into data stored in the corresponding column |
+| Custom serializer | Format, type metadata, compatibility rules, and legacy data handling |
+| Application | The actual classes placed into `HttpSession` and their lifecycles |
 
-Không nên giả định Redis và JDBC có cùng serializer hoặc cùng format lưu trữ. Cũng không nên dựa vào tên key, cột hoặc byte format nội bộ như một hợp đồng ổn định giữa mọi phiên bản. Trước khi nâng cấp, hãy xác định repository và serializer thực tế đang chạy bằng cấu hình ứng dụng và tài liệu đúng phiên bản.
+Never assume Redis and JDBC share the same serializer or storage format. Nor should you rely on internal key names, column names, or internal byte layouts as a stable contract across all versions. Before upgrading, verify the actual repository and serializer running via application configuration and version-matched documentation.
 
-## 3. Tương thích của Java native serialization
+## 3. Compatibility of Java Native Serialization
 
-Java serialization có thể được dùng để ghi object Serializable thành byte stream. Khi khôi phục, JVM kiểm tra thông tin lớp, bao gồm tên lớp và serialVersionUID.
+Java serialization can write `Serializable` objects as byte streams. When restoring, the JVM inspects class metadata, including class name and `serialVersionUID`.
 
-Ví dụ khai báo UID tường minh:
+Example explicit UID declaration:
 
 ~~~java
 public class CartSnapshot implements Serializable {
@@ -97,24 +97,24 @@ public class CartSnapshot implements Serializable {
 }
 ~~~
 
-Nếu không khai báo serialVersionUID, Java có thể tính một giá trị dựa trên cấu trúc lớp. Khi thay đổi class, UID được tính có thể thay đổi và dữ liệu cũ có thể không deserialize được. Khai báo UID tường minh giúp kiểm soát định danh phiên bản serialization.
+Without an explicit `serialVersionUID`, Java computes a value from class structure. When a class changes, the computed UID can change and legacy data may fail to deserialize. Declaring the UID explicitly lets you govern serialization version identity.
 
-Tuy nhiên, giữ nguyên serialVersionUID không tự làm mọi thay đổi tương thích. JVM vẫn cần xử lý được sự khác biệt về field và kiểu dữ liệu. Một số thay đổi có thể được hỗ trợ theo quy tắc Java serialization, nhưng đổi kiểu field, đổi class hoặc thay đổi cấu trúc object graph có thể gây lỗi hoặc làm mất dữ liệu.
+However, keeping `serialVersionUID` unchanged does not automatically make all changes compatible. The JVM still has to reconcile differences in fields and data types. Some changes are supported under Java serialization rules, whereas changing field types, changing class identity, or altering object graph structure can cause errors or data loss.
 
-Một số nguyên tắc khi dùng Java serialization:
+Guidelines when using Java serialization:
 
-- Khai báo serialVersionUID rõ ràng cho lớp được lưu trong session.
-- Không tùy tiện đổi kiểu hoặc đổi tên class/package nếu dữ liệu cũ còn tồn tại.
-- Khi thêm field, xác định giá trị mặc định và cách chuyển đổi dữ liệu cũ.
-- Khi xóa field, xác nhận code mới không còn phụ thuộc vào field đó.
-- Với thay đổi phức tạp, dùng readObject/readResolve hoặc lớp chuyển đổi có kiểm thử; không dùng chúng để che giấu một schema không rõ ràng.
-- Giữ class cũ trong classpath trong giai đoạn cần đọc dữ liệu cũ nếu chiến lược migration yêu cầu.
+- Declare `serialVersionUID` explicitly on classes stored in sessions.
+- Never arbitrarily change types or rename classes/packages while legacy data remains live.
+- When adding a field, define its default value and how legacy data is converted.
+- When removing a field, confirm new code no longer depends on it.
+- For complex changes, use `readObject`/`readResolve` or tested converter classes; never use them to mask an unclear schema.
+- Retain old classes on the classpath during the window where old data must be read if required by your migration strategy.
 
-serialVersionUID là một phần của hợp đồng serialization, không phải số phiên bản ứng dụng. Không tăng UID theo thói quen sau mọi lần sửa code nếu vẫn muốn đọc dữ liệu cũ; ngược lại, cũng không giữ UID cũ một cách máy móc khi cấu trúc đã thay đổi không tương thích.
+`serialVersionUID` is part of the serialization contract, not an application release number. Do not bump the UID out of habit on every code edit if you still need to read legacy data; conversely, do not mechanically retain the old UID when the structure has changed incompatibly.
 
-## 4. Tương thích khi dùng JSON hoặc serializer dựa trên schema
+## 4. Compatibility with JSON or Schema-Based Serializers
 
-JSON thường dễ kiểm tra và hỗ trợ nhiều loại client/service hơn byte stream Java, nhưng vẫn cần chính sách schema. Một JSON cũ có thể chứa:
+JSON is generally easier to inspect and works better across diverse clients/services than Java byte streams, yet it still requires a schema policy. Legacy JSON might contain:
 
 ~~~json
 {
@@ -123,7 +123,7 @@ JSON thường dễ kiểm tra và hỗ trợ nhiều loại client/service hơn
 }
 ~~~
 
-Phiên bản mới có thể mong đợi:
+The new version might expect:
 
 ~~~json
 {
@@ -136,26 +136,26 @@ Phiên bản mới có thể mong đợi:
 }
 ~~~
 
-Đây là thay đổi schema lớn: theme đổi từ chuỗi thành object, language đổi tên và compactLayout được thêm. Serializer JSON không thể tự suy luận đầy đủ ý nghĩa mới chỉ từ dữ liệu cũ. Cần một bước chuyển đổi rõ ràng.
+This is a major schema change: `theme` turned from a string into an object, `language` was renamed, and `compactLayout` was added. A JSON serializer cannot infer all new semantics from legacy data alone. An explicit conversion step is needed.
 
-Với JSON, nên ưu tiên DTO ổn định, field có ý nghĩa rõ ràng và schema version tường minh. Có thể xử lý field mới bị thiếu bằng default hợp lý, nhưng phải phân biệt dữ liệu cũ thiếu field với dữ liệu người dùng cố ý chọn giá trị rỗng.
+With JSON, favor stable DTOs, well-defined fields, and explicit schema versions. You can handle missing new fields with sensible defaults, provided you distinguish old data missing a field from a user intentionally selecting an empty value.
 
-Nếu dùng Jackson hoặc serializer có type metadata:
+When using Jackson or serializers with type metadata:
 
-- Giữ tên type/schema ổn định nếu dữ liệu tồn tại lâu.
-- Không để tên package Java trở thành hợp đồng lưu trữ không kiểm soát.
-- Cấu hình xử lý field không biết và field thiếu theo chủ đích.
-- Không bật polymorphic default typing rộng rãi cho dữ liệu không tin cậy.
-- Kiểm thử dữ liệu JSON cũ bằng đúng ObjectMapper và module đang triển khai.
-- Cân nhắc serializer theo DTO thay vì serialize trực tiếp entity hoặc object framework.
+- Keep type/schema names stable if data lives long.
+- Never let Java package names become an uncontrolled storage contract.
+- Configure handling for unknown and missing fields deliberately.
+- Never enable broad polymorphic default typing for untrusted data.
+- Test old JSON payloads using the exact `ObjectMapper` and modules being deployed.
+- Consider per-DTO serializers instead of directly serializing entities or framework objects.
 
-JSON dễ đọc hơn không có nghĩa tự động an toàn hơn. Type metadata có thể tạo rủi ro nếu dữ liệu không đáng tin cậy và deserializer cho phép khởi tạo type tùy ý. Session store cần được bảo vệ quyền truy cập và đường truyền; không xem dữ liệu Redis/JDBC là nguồn luôn đáng tin chỉ vì nó nằm phía server.
+JSON being human-readable does not automatically make it safer. Type metadata introduces risk if data is untrusted and the deserializer allows arbitrary type instantiation. Protect the session store's access and network transport; never treat Redis/JDBC data as inherently trusted just because it sits server-side.
 
-## 5. Đưa schema version vào dữ liệu session
+## 5. Embedding Schema Versions in Session Data
 
-Khi cấu trúc thuộc tính thay đổi qua nhiều lần triển khai, có thể thêm một trường version vào DTO hoặc envelope lưu trong session.
+When attribute structures evolve across multiple deployments, add a version field to the DTO or an envelope stored in the session.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class CartState implements Serializable {
@@ -168,7 +168,7 @@ public class CartState implements Serializable {
 }
 ~~~
 
-Khi đọc dữ liệu, ứng dụng kiểm tra schemaVersion rồi chuyển đổi sang cấu trúc hiện tại. Ví dụ một quy trình chuyển đổi:
+When reading data, the application checks `schemaVersion` and converts to the current structure. Example conversion flow:
 
 ~~~java
 CartState migrate(CartState state) {
@@ -178,7 +178,7 @@ CartState migrate(CartState state) {
     }
 
     if (state.getSchemaVersion() == 2) {
-        // Áp dụng các thay đổi từ schema 2 lên schema 3.
+        // Apply changes from schema 2 to schema 3.
         state.setSchemaVersion(3);
     }
 
@@ -186,9 +186,9 @@ CartState migrate(CartState state) {
 }
 ~~~
 
-Đoạn mã minh họa luồng nâng cấp từng bước. Trong ứng dụng thực tế, nên dùng DTO version riêng cho từng schema cũ và hàm chuyển đổi có kiểu rõ ràng thay vì sửa trực tiếp object cũ nếu cấu trúc đã thay đổi mạnh.
+This code illustrates a step-by-step upgrade path. In real applications, prefer separate DTO types per legacy schema with strongly typed converter functions rather than mutating old objects in place when structures change significantly.
 
-Một thiết kế khác là envelope:
+Another design is an envelope:
 
 ~~~json
 {
@@ -200,70 +200,70 @@ Một thiết kế khác là envelope:
 }
 ~~~
 
-Envelope cho phép xác định format trước khi chuyển payload. Nếu có nhiều kiểu dữ liệu session, có thể dùng version riêng theo loại thuộc tính thay vì một version chung cho toàn bộ session.
+An envelope identifies the format before binding the payload. If sessions store multiple data types, you can version each attribute type independently instead of using a single global version for the whole session.
 
-Không lưu version ở một nơi mà serializer không thể đọc trước khi deserialize class cũ. Với Java native serialization, nếu class không còn tương thích thì lỗi có thể xảy ra trước khi code migration nhận được object. Trong trường hợp đó, cần giữ class tương thích, dùng serializer trung gian có thể đọc dữ liệu cũ hoặc chủ động loại bỏ phiên cũ.
+Never store the version in a place the serializer cannot read before deserializing the old class. With Java native serialization, if the class is already incompatible, deserialization fails before migration code ever receives the object. In that case, keep the class compatible, use an intermediate serializer capable of reading old data, or proactively retire legacy sessions.
 
-## 6. Chiến lược expand-contract cho rolling deployment
+## 6. Expand-Contract Strategy for Rolling Deployments
 
-Trong triển khai nhiều instance, phiên bản cũ và mới có thể cùng nhận request trong một khoảng thời gian. Đây là lúc tương thích đọc/ghi quan trọng nhất.
+In multi-instance deployments, old and new versions serve requests simultaneously for a period. This is when read/write compatibility matters most.
 
-Giả sử V1 lưu schema 1 và V2 lưu schema 2. Nếu V2 ghi schema 2 trong khi instance V1 vẫn có thể đọc cùng session, V1 có thể thất bại khi deserialize hoặc bỏ qua dữ liệu mới. Do đó, không nên để phiên bản mới ghi format mà phiên bản cũ không đọc được trước khi các instance cũ đã được loại khỏi luồng request.
+Suppose V1 writes schema 1 and V2 writes schema 2. If V2 writes schema 2 while V1 instances can still read the same session, V1 may fail deserialization or drop new data. Therefore, do not let the new version write a format the old version cannot read until old instances are drained from the request path.
 
-Chiến lược expand-contract gồm các pha:
+The expand-contract strategy consists of phases:
 
-1. **Expand reader:** triển khai phiên bản trung gian có thể đọc schema cũ và schema mới, nhưng vẫn ghi schema cũ hoặc format tương thích với cả hai phiên bản.
-2. **Hoàn tất rollout reader:** bảo đảm tất cả instance đang hoạt động đều hiểu format mới.
-3. **Switch writer:** bật ghi schema mới sau khi không còn instance cũ chỉ đọc được schema cũ.
-4. **Migrate data:** chuyển dữ liệu session còn sống theo kiểu lazy khi đọc hoặc qua job có kiểm soát nếu repository hỗ trợ.
-5. **Contract:** sau khi dữ liệu cũ đã hết hạn hoặc được chuyển đổi, bỏ code đọc schema cũ và loại bỏ lớp/field cũ.
+1. **Expand reader:** deploy an intermediate version that reads both old and new schemas, while still writing the old schema or a format compatible with both versions.
+2. **Complete reader rollout:** ensure every active instance understands the new format.
+3. **Switch writer:** enable writing the new schema once no old-only readers remain.
+4. **Migrate data:** convert surviving session data lazily on read or via a controlled job if the repository supports it.
+5. **Contract:** after old data has expired or been migrated, remove old-schema reading code and retire old classes/fields.
 
-Bảng minh họa:
+Summary table:
 
-| Giai đoạn | Instance đang chạy | Đọc được | Ghi ra |
+| Phase | Running Instances | Can Read | Writes |
 |---|---|---|---|
-| Trước rollout | V1 | Schema 1 | Schema 1 |
+| Pre-rollout | V1 | Schema 1 | Schema 1 |
 | Expand | V1 + V1-compatible reader | Schema 1 | Schema 1 |
-| Reader rollout hoàn tất | V2 reader-compatible | Schema 1 và 2 | Tạm thời schema 1 |
-| Switch writer | V2 | Schema 1 và 2 | Schema 2 |
-| Contract hoàn tất | V2 mới | Schema 2 | Schema 2 |
+| Reader rollout complete | Reader-compatible V2 | Schema 1 and 2 | Temporarily schema 1 |
+| Switch writer | V2 | Schema 1 and 2 | Schema 2 |
+| Contract complete | Clean V2 | Schema 2 | Schema 2 |
 
-Tên V1-compatible reader trong bảng là một phiên bản trung gian, không nhất thiết phải là một release riêng. Điều quan trọng là trong mọi thời điểm có thể có nhiều instance cùng đọc một phiên, mọi writer phải tạo dữ liệu mà tất cả reader đang hoạt động có thể xử lý.
+"V1-compatible reader" in the table denotes an intermediate capability, not necessarily a separate release artifact. What matters is that at every moment when multiple instances can read the same session, every writer produces data that all active readers can process.
 
-Nếu không thể tạo phiên bản đọc tương thích, hãy cân nhắc một cửa sổ bảo trì, đổi namespace session store và yêu cầu người dùng xác thực lại. Đây là lựa chọn có tác động người dùng nhưng đôi khi an toàn hơn việc để request ngẫu nhiên thất bại trong rollout.
+If building a backward-compatible reader is impractical, consider a maintenance window, switching the session store namespace, and requiring users to re-authenticate. This impacts user experience but is often safer than intermittent request failures mid-rollout.
 
-## 7. Lazy migration khi đọc session
+## 7. Lazy Migration on Session Read
 
-Một cách phổ biến để chuyển đổi session là lazy migration. Khi request đọc phiên cũ, ứng dụng nhận diện schema version, chuyển đổi sang cấu trúc hiện tại rồi lưu lại.
+A common approach to migrating sessions is lazy migration. When a request reads an old session, the application detects the schema version, converts it to the current structure, and saves it back.
 
-Luồng:
+Flow:
 
-    Request tải session
+    Request loads session
             |
             v
-      Đọc schemaVersion
+      Read schemaVersion
             |
        +----+----+
        |         |
-     Mới nhất    Cũ
+     Latest     Old
        |         |
        v         v
-    Sử dụng    Chuyển đổi
+      Use     Convert
        |         |
        |         v
-       |      Cập nhật DTO
+       |     Update DTO
        |         |
        +----+----+
             |
             v
-       Lưu session
+       Save session
             |
             v
-       Xử lý request
+      Handle request
 
-Lazy migration phù hợp khi số session còn sống lớn nhưng chỉ một phần được sử dụng. Phiên không được truy cập sẽ tự hết hạn theo TTL và không cần chuyển đổi. Tuy nhiên, migration phải chạy an toàn khi request đồng thời đọc cùng session.
+Lazy migration works well when many sessions exist but only a fraction remain active. Untouched sessions expire naturally by TTL without needing conversion. However, migration must behave safely if concurrent requests read the same session.
 
-Một service có thể đóng gói việc đọc và chuyển đổi:
+A service can encapsulate reading and conversion:
 
 ~~~java
 public CurrentCartState loadCurrentCart(HttpSession session) {
@@ -276,37 +276,37 @@ public CurrentCartState loadCurrentCart(HttpSession session) {
 }
 ~~~
 
-cartStateMapper chịu trách nhiệm nhận diện kiểu/schema cũ và chuyển sang DTO hiện tại. Việc set lại thuộc tính giúp đánh dấu thay đổi theo chính sách lưu session phù hợp. Đoạn mã là minh họa; mapper cần xử lý rõ các phiên bản được hỗ trợ và từ chối dữ liệu không thể chuyển đổi.
+`cartStateMapper` is responsible for identifying old types/schemas and converting them into the current DTO. Calling `setAttribute` again marks the attribute dirty under the appropriate session persistence policy. This snippet is illustrative; the mapper must explicitly handle supported versions and reject unconvertible payloads.
 
-Không nên thực hiện migration trong mọi request nếu session đã ở schema mới. Hãy kiểm tra version, chỉ chuyển đổi khi cần và ghi metric số phiên được migrate để theo dõi tiến độ.
+Avoid running migration on every request if the session is already on the latest schema. Check the version, migrate only when needed, and emit metrics tracking migrated sessions to monitor progress.
 
-## 8. Migration chủ động và xử lý session không thể đọc
+## 8. Proactive Migration and Handling Unreadable Sessions
 
-Với một số thay đổi, lazy migration không đủ. Ví dụ, cần chuyển đổi một thuộc tính lớn hoặc loại bỏ dữ liệu cũ có vấn đề. Có thể cần job migration chủ động, nhưng phải hiểu repository và API truy vấn.
+For some changes, lazy migration is insufficient—for example, converting a large attribute or purging problematic legacy payloads. A proactive migration job may be needed, requiring clear knowledge of the repository and query APIs.
 
-Nếu repository hỗ trợ tìm phiên theo ID hoặc principal index, job có thể xử lý theo từng lô. Tránh quét toàn bộ Redis keyspace hoặc sửa trực tiếp cấu trúc nội bộ khi không có hợp đồng API. Job nên:
+If the repository supports looking up sessions by ID or principal index, a job can process them in batches. Avoid scanning the entire Redis keyspace or manually editing internal structures without an API contract. A job should:
 
-- Đọc một nhóm session có giới hạn.
-- Xác định schema version của từng thuộc tính.
-- Chuyển đổi dữ liệu bằng mapper đã kiểm thử.
-- Ghi phiên qua SessionRepository.
-- Ghi nhận kết quả, lỗi và số lần thử.
-- Có thể chạy lại mà không làm hỏng dữ liệu đã chuyển đổi.
+- Read a bounded batch of sessions.
+- Inspect the schema version of each attribute.
+- Convert data using a tested mapper.
+- Save the session through `SessionRepository`.
+- Record outcomes, errors, and retry counts.
+- Be idempotent so reruns do not corrupt already-migrated data.
 
-Nếu session không deserialize được, không thể luôn dùng code migration thông thường vì object chưa được tạo thành công. Các lựa chọn gồm:
+If a session cannot be deserialized, standard application migration code cannot always run because the object never instantiates. Options include:
 
-1. Giữ lại class cũ và serializer tương thích đủ lâu để đọc rồi chuyển đổi.
-2. Viết công cụ chuyển đổi chuyên biệt đọc format cũ, sau đó ghi format mới qua repository.
-3. Đánh dấu hoặc xóa các phiên không thể phục hồi theo chính sách đã thống nhất.
-4. Đổi namespace session store và yêu cầu đăng nhập lại nếu dữ liệu cũ không đáng giữ hoặc rủi ro chuyển đổi quá cao.
+1. Retaining old classes and compatible serializers long enough to read and migrate.
+2. Writing a dedicated migration tool that reads the old format and writes the new format via the repository.
+3. Flagging or deleting unrecoverable sessions according to an agreed policy.
+4. Switching the session store namespace and requiring re-login if old data is low value or migration risk is too high.
 
-Không bắt lỗi deserialize rồi âm thầm tạo session mới trong mọi trường hợp. Điều đó có thể che giấu lỗi dữ liệu, làm mất giỏ hàng hoặc khiến trạng thái xác thực biến mất mà không có quan sát. Nếu buộc phải loại bỏ phiên, hãy ghi metric và log có mã tương quan, không ghi session ID thô.
+Never catch deserialization errors and silently spawn a fresh session in all cases. That hides data corruption, drops carts, or wipes authentication state without observability. When sessions must be discarded, record metrics and log a correlation ID—never raw session IDs.
 
-## 9. Chọn DTO ổn định cho session
+## 9. Choosing Stable DTOs for Sessions
 
-Không nên lưu toàn bộ object graph của domain hoặc framework vào HttpSession. Entity JPA, Hibernate proxy, service bean, request object, connection, lambda hoặc class nội bộ thường gắn với cấu trúc runtime và thay đổi nhanh.
+Do not store full domain or framework object graphs in `HttpSession`. JPA entities, Hibernate proxies, service beans, request objects, connections, lambdas, or internal classes are tied to runtime structures and change rapidly.
 
-Nên tạo DTO dành riêng cho session:
+Create dedicated DTOs for sessions:
 
 ~~~java
 public class CheckoutSessionState implements Serializable {
@@ -320,105 +320,105 @@ public class CheckoutSessionState implements Serializable {
 }
 ~~~
 
-DTO chỉ chứa dữ liệu nhỏ cần thiết để tiếp tục tương tác. Ví dụ, thay vì lưu cả entity Cart có nhiều quan hệ JPA, có thể lưu cartReference hoặc danh sách mã sản phẩm. Khi request tiếp theo chạy, service tải dữ liệu nghiệp vụ mới nhất từ database.
+DTOs hold only the compact data needed to continue interaction. For instance, instead of storing an entire `Cart` entity with multiple JPA associations, store `cartReference` or a list of product codes. On the next request, the service loads fresh business data from the database.
 
-Lợi ích:
+Benefits:
 
-- Ít phụ thuộc vào entity và framework.
-- Dễ kiểm soát schema version.
-- Giảm kích thước session và chi phí serialization.
-- Dễ viết migration giữa các phiên bản.
-- Tránh vô tình lưu dữ liệu nhạy cảm hoặc trạng thái không còn hợp lệ.
+- Minimal coupling to entities and framework internals.
+- Easy schema version control.
+- Reduced session size and serialization overhead.
+- Simpler cross-version migrations.
+- Avoids accidentally persisting sensitive data or stale state.
 
-DTO ổn định không có nghĩa không bao giờ thay đổi. Nó chỉ tạo một hợp đồng nhỏ, có chủ đích, để thay đổi có thể được quản lý bằng version và migration.
+A stable DTO does not mean it never changes. It establishes a small, deliberate contract so changes can be managed via versioning and migrations.
 
-## 10. Phối hợp với TTL và vòng đời session
+## 10. Coordinating with TTL and Session Lifecycle
 
-Session thường có thời hạn không hoạt động. TTL giúp các session cũ tự được loại bỏ, nhưng không nên coi TTL là chiến lược migration duy nhất.
+Sessions typically have an inactive timeout. TTL lets old sessions clear automatically, though TTL should not be treated as the sole migration strategy.
 
-Nếu người dùng hoạt động thường xuyên, timeout có thể được gia hạn. Một phiên từ nhiều tháng trước có thể vẫn tồn tại nếu người dùng tiếp tục truy cập. Vì vậy, khi thay schema không tương thích, chờ TTL tự xóa có thể kéo dài hơn dự kiến.
+If a user stays active frequently, timeouts keep renewing. A session from months ago can survive if the user keeps visiting. Thus, when making an incompatible schema change, waiting for TTL expiry can take longer than anticipated.
 
-Có thể phối hợp các cách:
+Combine approaches:
 
-- Hỗ trợ đọc schema cũ trong một khoảng thời gian xác định.
-- Lazy migration khi session được truy cập.
-- Theo dõi số session còn ở schema cũ.
-- Đặt thời hạn hỗ trợ phiên bản schema cũ dựa trên chính sách sản phẩm.
-- Chủ động invalidate các phiên quá cũ nếu không thể duy trì tương thích.
-- Khi đổi serializer hoặc format hoàn toàn, cân nhắc namespace mới và buộc xác thực lại.
+- Support reading the old schema for a defined period.
+- Perform lazy migration as sessions are accessed.
+- Track the count of sessions still on the old schema.
+- Set a support cutoff for legacy schema versions based on product policy.
+- Proactively invalidate overly old sessions if compatibility cannot be maintained.
+- When switching serializers or formats completely, consider a new namespace and forced re-authentication.
 
-TTL của Redis/JDBC là thời hạn của session record, không phải bảo đảm mọi thuộc tính được chuyển đổi hoặc xóa chính xác tại một thời điểm tuyệt đối. Cần theo dõi cả session còn sống lẫn số bản ghi cũ chưa được xử lý.
+Redis/JDBC TTL governs session record lifetime—it does not guarantee every attribute transforms or disappears at one exact instant. Monitor both active session counts and remaining unmigrated records.
 
-## 11. Thay đổi serializer và namespace
+## 11. Changing Serializers and Namespaces
 
-Đổi serializer là thay đổi hợp đồng lưu trữ. Ví dụ, phiên bản cũ ghi Java serialization trong khi phiên bản mới đọc JSON. Hai định dạng không thể tự hiểu lẫn nhau nếu không có một lớp chuyển đổi.
+Switching serializers alters the storage contract. For example, an old version writes Java serialization while the new version reads JSON. The two formats cannot understand each other without a translation layer.
 
-Trước khi đổi serializer, hãy xác định:
+Before switching serializers, determine:
 
-- Dữ liệu session hiện có được serialize bằng serializer nào.
-- Serializer mới có thể đọc dữ liệu cũ hay không.
-- Type metadata hoặc tên class có được lưu trong payload không.
-- Cả phiên bản cũ và mới có cùng đọc/ghi trong giai đoạn rollout không.
-- Có thể chuyển đổi dữ liệu qua một định dạng trung gian hay không.
-- Thời gian sống tối đa của dữ liệu cũ là bao lâu.
+- Which serializer wrote existing session data.
+- Whether the new serializer can read old data.
+- Whether type metadata or class names are embedded in payloads.
+- Whether old and new versions read/write concurrently during rollout.
+- Whether data can be converted through an intermediate format.
+- Maximum lifetime of legacy data.
 
-Namespace tách dữ liệu của ứng dụng hoặc thế hệ schema trong Redis. Đổi namespace giúp phiên bản mới không đọc nhầm dữ liệu theo format cũ, nhưng cũng đồng nghĩa không tìm thấy session cũ trong namespace mới. Đây là cách cắt chuyển rõ ràng khi chấp nhận người dùng phải tạo phiên mới hoặc đăng nhập lại.
+Namespaces isolate data across applications or schema generations in Redis. Changing namespaces prevents the new version from misreading old-format payloads, though it also means old sessions are not found in the new namespace. This provides a clean cutover when requiring users to create new sessions or re-authenticate is acceptable.
 
-Không đổi namespace chỉ để né lỗi mà không thông báo tác động. Hãy đánh giá số phiên đang hoạt động, trải nghiệm đăng nhập lại, chính sách bảo mật và kế hoạch rollback. Nếu rollback về phiên bản cũ sau khi phiên bản mới đã ghi format mới, phiên bản cũ có thể không đọc được dữ liệu; rollback cần nằm trong kế hoạch tương thích từ đầu.
+Never change namespaces merely to dodge errors without communicating the impact. Assess active session counts, re-login experience, security policy, and rollback plans. If rolling back to the old version after the new version writes a new format, the old version may fail to read it; rollback must be part of compatibility planning from the outset.
 
-## 12. Bảo mật khi deserialize session
+## 12. Security When Deserializing Sessions
 
-Dữ liệu session thường chứa trạng thái xác thực và có thể chứa thông tin cá nhân. Serializer vì thế là ranh giới bảo mật.
+Session data typically carries authentication state and potentially personal information. The serializer therefore sits on a security boundary.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ ứng dụng và thành phần được phép mới có quyền đọc/ghi kho session.
-- Bảo vệ Redis/JDBC bằng xác thực, phân quyền mạng và mã hóa đường truyền phù hợp.
-- Tránh deserialize dữ liệu không tin cậy bằng cơ chế cho phép khởi tạo class tùy ý.
-- Nếu dùng Java serialization, giới hạn class được phép deserialize bằng cơ chế filter phù hợp với phiên bản JVM và thư viện.
-- Nếu dùng JSON polymorphic typing, cấu hình allowlist type thay vì bật default typing rộng.
-- Không lưu password, private key, access token dài hạn hoặc bí mật không cần thiết trong session.
-- Không ghi payload session hoặc session ID vào log để điều tra lỗi.
+- Only the application and authorized components should have read/write access to the session store.
+- Secure Redis/JDBC with authentication, network segmentation, and appropriate transport encryption.
+- Avoid deserializing untrusted data with mechanisms that allow arbitrary class instantiation.
+- If using Java serialization, restrict deserializable classes using filters suited to your JVM and library versions.
+- If using JSON polymorphic typing, configure a type allowlist rather than enabling broad default typing.
+- Never store passwords, private keys, long-lived access tokens, or unnecessary secrets in sessions.
+- Never log session payloads or session IDs when troubleshooting errors.
 
-Khi thay đổi cấu trúc dữ liệu, đừng nới lỏng deserialization policy chỉ để dữ liệu cũ đọc được. Hãy tạo migration có kiểm soát hoặc loại bỏ phiên cũ theo chính sách.
+When changing data structures, never relax deserialization policies just to make old data load. Write a controlled migration or retire old sessions per policy.
 
-## 13. Kiểm thử tương thích giữa các phiên bản
+## 13. Cross-Version Compatibility Testing
 
-Kiểm thử chỉ chạy phiên bản mới với session mới không phát hiện lỗi đọc dữ liệu cũ. Cần có fixture được tạo bởi phiên bản trước.
+Testing only the new version with brand-new sessions misses failures reading legacy data. You need fixtures generated by the previous version.
 
-Một bộ kiểm thử hữu ích:
+A useful test suite covers:
 
-1. Dùng phiên bản cũ tạo session với các thuộc tính đại diện.
-2. Lưu payload hoặc session fixture vào môi trường kiểm thử an toàn.
-3. Khởi chạy phiên bản mới với cùng serializer/repository và đọc fixture.
-4. Xác nhận các field cũ được ánh xạ đúng và field mới có giá trị mặc định hợp lệ.
-5. Chạy migration và lưu lại session theo schema mới.
-6. Đọc lại bằng phiên bản mới để xác nhận round-trip.
-7. Trong chiến lược rolling, xác nhận phiên bản cũ không nhận dữ liệu mới trước khi bị loại khỏi traffic.
-8. Kiểm thử class rename, field rename, đổi type, nested object và enum nếu các thay đổi đó nằm trong kế hoạch.
-9. Kiểm thử dữ liệu hỏng hoặc schema version không được hỗ trợ.
-10. Kiểm thử session hết hạn, invalidate và logout sau migration.
+1. Creating sessions with representative attributes using the old version.
+2. Storing payloads or session fixtures in a secure test environment.
+3. Starting the new version with the same serializer/repository and reading the fixtures.
+4. Verifying old fields map accurately and new fields receive valid defaults.
+5. Running migration and re-saving sessions under the new schema.
+6. Reading them back with the new version to confirm round-trip behavior.
+7. Under a rolling strategy, verifying the old version receives no incompatible new data before being drained from traffic.
+8. Testing class renames, field renames, type changes, nested objects, and enums if planned.
+9. Testing corrupted payloads or unsupported schema versions.
+10. Testing session expiration, invalidation, and logout after migration.
 
-Có thể lưu fixture JSON hoặc byte stream do bản build cũ tạo ra trong test resources. Không nên tự dựng payload bằng tay nếu format phụ thuộc serializer; fixture thật cho bằng chứng đáng tin cậy hơn.
+Store JSON or byte stream fixtures generated by previous builds in test resources. Do not hand-craft payloads if format depends on serializer internals; real fixtures yield far more reliable evidence.
 
-Ngoài kiểm thử đơn lẻ, nên chạy một bài kiểm thử tích hợp với hai instance hoặc hai phiên bản ứng dụng trong môi trường staging. Tạo session ở instance cũ, đọc ở instance mới, cập nhật ở instance mới rồi thử đọc ở instance cũ trong giai đoạn compatibility. Đây là cách phát hiện sớm lỗi mixed-version mà unit test không thấy.
+Beyond unit tests, run an integration test with two instances or two application versions in staging. Create a session on the old instance, read it on the new instance, update it on the new instance, and test reading it back on the old instance during the compatibility phase. This catches mixed-version bugs early that unit tests miss.
 
-## 14. Quy trình nâng cấp schema đề xuất
+## 14. Recommended Schema Upgrade Process
 
-Khi thay đổi một class đang được lưu trong session, hãy thực hiện theo trình tự:
+When changing a class stored in sessions, proceed sequentially:
 
-1. **Kiểm kê:** tìm các thuộc tính session có chứa class bị thay đổi và xác định repository/serializer đang dùng.
-2. **Đánh giá tương thích:** phân loại thay đổi là tương thích, cần chuyển đổi hay không thể đọc lại.
-3. **Thiết kế DTO/schema:** thêm version hoặc tạo DTO ổn định; định nghĩa default và mapper cho dữ liệu cũ.
-4. **Kiểm thử fixture:** đọc dữ liệu được ghi từ phiên bản cũ bằng code mới.
-5. **Triển khai reader trước:** bảo đảm mọi instance đang chạy có thể đọc các schema cần hỗ trợ.
-6. **Chuyển writer:** chỉ bắt đầu ghi schema mới sau khi không còn reader cũ không tương thích.
-7. **Migration và quan sát:** chuyển đổi lazy hoặc theo batch; theo dõi số phiên cũ, lỗi deserialize và tỷ lệ migration.
-8. **Contract:** ngừng hỗ trợ schema cũ sau khi dữ liệu đã được chuyển đổi hoặc hết hạn theo chính sách.
-9. **Chuẩn bị rollback:** bảo đảm phiên bản rollback đọc được dữ liệu đã ghi, hoặc có kế hoạch namespace/cắt phiên rõ ràng.
+1. **Inventory:** locate session attributes containing the modified class and identify the active repository/serializer.
+2. **Assess compatibility:** classify the change as compatible, needing conversion, or unreadable.
+3. **Design DTO/schema:** add versioning or create stable DTOs; define defaults and mappers for old data.
+4. **Test fixtures:** read data written by the prior version with the new code.
+5. **Deploy readers first:** ensure every running instance can read all supported schemas.
+6. **Switch writers:** start writing the new schema only after incompatible old readers are gone.
+7. **Migrate and observe:** convert lazily or in batches; track legacy session counts, deserialization errors, and migration rates.
+8. **Contract:** drop support for legacy schemas once data has migrated or expired by policy.
+9. **Prepare rollback:** confirm the rollback version can read newly written data, or prepare an explicit namespace/session-cut plan.
 
-Đối với thay đổi không tương thích lớn, lựa chọn an toàn có thể là tạo namespace session mới và yêu cầu xác thực lại. Đối với thay đổi nhỏ, DTO có version và lazy migration thường giữ trải nghiệm tốt hơn.
+For major incompatible changes, creating a new session namespace and requiring re-authentication is often safest. For smaller changes, versioned DTOs and lazy migration usually preserve a smoother user experience.
 
-## Kết luận
+## Conclusion
 
-Thay đổi cấu trúc đối tượng trong session là thay đổi hợp đồng dữ liệu tồn tại qua nhiều phiên bản ứng dụng. Kết quả phụ thuộc serializer, class metadata, schema và thời gian sống của phiên. Hãy xác định serializer thực tế, dùng DTO nhỏ và ổn định, quản lý schema version, viết migration có thể chạy lặp lại và áp dụng expand-contract khi rolling deployment. Kiểm thử bằng dữ liệu thật do phiên bản cũ tạo ra, theo dõi session chưa migrate và chỉ loại bỏ khả năng đọc schema cũ khi chắc chắn không còn instance hoặc dữ liệu cần nó.
+Changing session object structures alters a data contract that spans multiple application versions. Outcomes depend on the serializer, class metadata, schema, and session lifetime. Identify your actual serializer, use small stable DTOs, manage schema versions, write idempotent migrations, and apply expand-contract during rolling deployments. Test with real fixtures produced by the old version, monitor unmigrated sessions, and remove legacy schema support only when you are certain no instance or payload still relies on it.

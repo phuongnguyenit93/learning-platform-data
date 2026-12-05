@@ -1,40 +1,40 @@
-# Ràng buộc chéo giữa nhiều tùy chọn
+# Cross-Option Constraints Across Multiple Options
 
-Một command có thể nhận nhiều option mà từng giá trị riêng lẻ đều hợp lệ, nhưng tổ hợp của chúng lại không hợp lệ. Ví dụ `--from` và `--to` đều là ngày hợp lệ nhưng ngày kết thúc lại đứng trước ngày bắt đầu; `--username` có giá trị nhưng `--password` bị bỏ trống; hoặc người dùng truyền đồng thời hai nguồn dữ liệu loại trừ lẫn nhau.
+A command can accept multiple options whose individual values are valid, yet whose combination is invalid. For example, `--from` and `--to` are both valid dates, but the end date precedes the start date; `--username` has a value while `--password` is omitted; or the user passes two mutually exclusive input sources at the same time.
 
-Đây là **ràng buộc chéo** (cross-field hoặc cross-option validation). Với Spring Shell 4.x, có thể kiểm tra trực tiếp trong command method, gom các option thành một đối tượng rồi dùng Bean Validation, hoặc dùng cross-parameter constraint của Jakarta Bean Validation khi cần kiểm tra chữ ký method. Điều quan trọng là hoàn tất kiểm tra tổ hợp trước khi thực hiện thao tác có side effect như ghi file, cập nhật cơ sở dữ liệu hoặc gửi yêu cầu đến hệ thống khác.
+This is **cross-validation** (cross-field or cross-option validation). In Spring Shell 4.x, you can check this directly inside the command method, group options into an object and apply Bean Validation, or use Jakarta Bean Validation cross-parameter constraints when validating a method signature. The key requirement is completing combination checks before executing operations with side effects such as writing files, updating a database, or calling external systems.
 
-## 1. Ràng buộc chéo là gì?
+## 1. What Is Cross-Validation?
 
-Validation từng tham số kiểm tra một giá trị độc lập. Ràng buộc chéo kiểm tra quan hệ giữa hai hoặc nhiều giá trị.
+Single-parameter validation checks one value independently. Cross-validation checks relationships between two or more values.
 
-| Loại ràng buộc | Ví dụ | Điều cần kiểm tra |
+| Constraint Type | Example | Condition to Check |
 |---|---|---|
-| Thứ tự | `--from`, `--to` | Ngày kết thúc không đứng trước ngày bắt đầu |
-| Cặp phụ thuộc | `--username`, `--password` | Nếu có username thì phải có password và ngược lại |
-| Loại trừ lẫn nhau | `--file`, `--stdin` | Chỉ được chọn một nguồn đầu vào |
-| Ít nhất một giá trị | `--email`, `--phone` | Phải cung cấp ít nhất một kênh liên hệ |
-| Giới hạn tổng hợp | `--cpu`, `--memory` | Tổng tài nguyên yêu cầu không vượt quota |
-| Quan hệ min/max | `--min-price`, `--max-price` | Giá trị nhỏ nhất không lớn hơn giá trị lớn nhất |
-| Phụ thuộc vào cờ | `--encrypt`, `--key-file` | Bật mã hóa thì phải cung cấp file khóa |
+| Ordering | `--from`, `--to` | End date must not precede start date |
+| Dependent pair | `--username`, `--password` | If username is present, password must be present and vice versa |
+| Mutual exclusion | `--file`, `--stdin` | Only one input source may be chosen |
+| At least one value | `--email`, `--phone` | At least one contact channel must be provided |
+| Combined limit | `--cpu`, `--memory` | Total requested resources do not exceed quota |
+| Min/max relationship | `--min-price`, `--max-price` | Minimum value must not exceed maximum value |
+| Flag dependency | `--encrypt`, `--key-file` | Enabling encryption requires providing a key file |
 
-Ví dụ, mỗi option trong lệnh sau đều có thể chuyển đổi thành `LocalDate` thành công:
+For example, each option in the following command converts to `LocalDate` cleanly:
 
 ```text
 report-export --from=2026-12-20 --to=2026-12-01
 ```
 
-Nhưng tổ hợp ngày này không tạo thành một khoảng thời gian hợp lệ. `@Past`, `@Future` hoặc một constraint đơn tham số không thể diễn đạt đầy đủ quan hệ giữa hai ngày. Cần một bước kiểm tra cả hai giá trị cùng lúc.
+Yet this date combination does not form a valid date range. `@Past`, `@Future`, or any single-parameter constraint cannot express the relationship between the two dates. A step checking both values together is required.
 
-## 2. Phân biệt kiểm tra từng option và kiểm tra tổ hợp
+## 2. Distinguishing Per-Option Checks from Combination Checks
 
-Giả sử command tìm kiếm nhận hai giới hạn:
+Suppose a search command accepts two bounds:
 
 ```text
 product-search --min-price=100 --max-price=500
 ```
 
-Có thể kiểm tra từng option bằng các constraint độc lập:
+Each option can be validated with independent constraints:
 
 ```java
 import java.math.BigDecimal;
@@ -53,20 +53,20 @@ public String search(
 }
 ```
 
-Hai constraint `@DecimalMin` chỉ bảo đảm mỗi giá trị không âm. Chúng vẫn chấp nhận `--min-price=500 --max-price=100`, dù khoảng giá không hợp lệ.
+The two `@DecimalMin` constraints only guarantee each value is non-negative. They still accept `--min-price=500 --max-price=100`, even though the price range is invalid.
 
-Có thể phân loại quy tắc thành hai tầng:
+Rules can be divided into two layers:
 
-1. **Validation từng tham số:** kiểu dữ liệu, giá trị bắt buộc, độ dài, miền số, định dạng hoặc phần tử enum.
-2. **Validation tổ hợp:** quan hệ giữa các option, trạng thái phụ thuộc, lựa chọn loại trừ và quy tắc nghiệp vụ tổng hợp.
+1. **Per-parameter validation:** data types, required values, lengths, numeric bounds, formats, or enum members.
+2. **Combination validation:** relationships between options, dependent states, mutually exclusive choices, and aggregate business rules.
 
-Nên giữ constraint đơn giản ở tham số gần với dữ liệu mà nó kiểm tra. Đưa quy tắc cần nhiều giá trị vào một nơi có thể nhìn thấy đầy đủ các giá trị đó.
+Keep simple constraints directly on parameters close to the data they check. Place rules spanning multiple values somewhere all of those values are visible together.
 
-## 3. Cách đơn giản: kiểm tra trực tiếp trong command method
+## 3. Simple Approach: Checking Directly in the Command Method
 
-Nếu quy tắc chỉ được dùng bởi một command và có ít nhánh, kiểm tra trực tiếp là cách dễ đọc nhất.
+If a rule applies to only one command and has few branches, checking directly is the easiest approach to read.
 
-Ví dụ command xuất báo cáo theo khoảng ngày:
+Example of a date-range report export command:
 
 ```java
 import java.time.LocalDate;
@@ -99,16 +99,16 @@ public class ReportCommands {
 }
 ```
 
-Lời gọi hợp lệ:
+Valid invocations:
 
 ```text
 report-export
 report-export --from=2026-12-01 --to=2026-12-20
 ```
 
-Trong ví dụ này, `LocalDate` được nhập theo định dạng ISO `yyyy-MM-dd`, ví dụ `2026-12-01`. Hãy công bố định dạng ngày trong `description` hoặc help để người dùng không phải đoán.
+In this example, `LocalDate` is entered in ISO `yyyy-MM-dd` format, such as `2026-12-01`. Document the date format in `description` or help text so users do not have to guess.
 
-Lời gọi không hợp lệ:
+Invalid invocations:
 
 ```text
 report-export --from=2026-12-01
@@ -116,15 +116,15 @@ report-export --to=2026-12-20
 report-export --from=2026-12-20 --to=2026-12-01
 ```
 
-Biểu thức `(from == null) != (to == null)` phát hiện trường hợp chỉ có một trong hai option được cung cấp. Kiểm tra `to.isBefore(from)` chỉ chạy khi cả hai ngày đều có giá trị, vì vậy không phát sinh lỗi do dereference `null`.
+The expression `(from == null) != (to == null)` catches cases where only one of the two options is supplied. The `to.isBefore(from)` check runs only when both dates are present, preventing any `null` dereference error.
 
-Ưu điểm của cách này là dễ hiểu và không cần tạo thêm constraint. Khi cùng một quy tắc được dùng ở nhiều command hoặc cần thông báo lỗi có cấu trúc, hãy tách quy tắc ra một đối tượng riêng.
+The advantage of this approach is readability without creating extra constraint annotations. When the same rule is shared across multiple commands or requires structured error reporting, extract the rule into a dedicated object.
 
-## 4. Gom các option thành một đối tượng để kiểm tra cùng nhau
+## 4. Grouping Options into an Object to Validate Together
 
-Một cách tổ chức dễ mở rộng là tạo request object chứa các option liên quan. Đối tượng này biểu diễn một bộ lựa chọn hoàn chỉnh của command, ví dụ `DateRangeOptions`, `SearchFilter` hoặc `ImportOptions`.
+A scalable way to organize options is creating a request object holding related options. This object represents a complete set of choices for a command, such as `DateRangeOptions`, `SearchFilter`, or `ImportOptions`.
 
-Ví dụ record:
+Example record:
 
 ```java
 import java.time.LocalDate;
@@ -135,7 +135,7 @@ public record DateRangeOptions(
 }
 ```
 
-Command nhận các option rồi tạo record:
+The command accepts options and builds the record:
 
 ```java
 @Command(name = "report-export", description = "Export a report")
@@ -150,20 +150,20 @@ public String export(
 }
 ```
 
-Lợi ích của request object:
+Benefits of a request object:
 
-- Đặt tên cho một nhóm option có quan hệ với nhau.
-- Có thể kiểm tra tổ hợp mà không phụ thuộc trực tiếp vào chữ ký command method.
-- Dùng lại quy tắc trong nhiều command hoặc trong service.
-- Dễ viết unit test cho các tổ hợp hợp lệ và không hợp lệ.
+- Names a cohesive group of related options.
+- Allows validating combinations independently of the command method signature.
+- Reuses rules across multiple commands or inside services.
+- Simplifies unit testing valid and invalid combinations.
 
-Đối tượng này nên chứa dữ liệu đầu vào và quy tắc kiểm tra. Tránh đưa logic ghi file hoặc gọi API vào validator của nó.
+This object should hold input data and validation rules. Avoid putting file-writing or API-calling logic inside its validator.
 
-## 5. Dùng class-level constraint của Bean Validation
+## 5. Using Bean Validation Class-Level Constraints
 
-Jakarta Bean Validation hỗ trợ constraint ở cấp class. Constraint này nhận toàn bộ đối tượng nên có thể so sánh nhiều thuộc tính cùng lúc. Đây là lựa chọn phù hợp khi muốn khai báo quy tắc tổ hợp bằng annotation và dùng lại ở nhiều nơi.
+Jakarta Bean Validation supports class-level constraints. Such a constraint receives the entire object, allowing it to compare multiple properties simultaneously. This is a strong choice when you want to declare combination rules via annotations and reuse them across layers.
 
-### Bước 1: Khai báo annotation
+### Step 1: Declare the Annotation
 
 ```java
 import java.lang.annotation.Documented;
@@ -190,9 +190,9 @@ public @interface ValidDateRange {
 }
 ```
 
-`@Target(ElementType.TYPE)` cho phép đặt annotation trên class hoặc record. `validatedBy` chỉ định validator thực hiện quy tắc. Ba thuộc tính `message`, `groups` và `payload` là các thành phần chuẩn của custom Bean Validation constraint.
+`@Target(ElementType.TYPE)` allows placing the annotation on a class or record. `validatedBy` points to the validator implementing the rule. The three attributes `message`, `groups`, and `payload` are standard parts of a custom Bean Validation constraint.
 
-### Bước 2: Gắn constraint lên request object
+### Step 2: Attach the Constraint to the Request Object
 
 ```java
 import java.time.LocalDate;
@@ -204,7 +204,7 @@ public record DateRangeOptions(
 }
 ```
 
-### Bước 3: Viết validator kiểm tra cả hai trường
+### Step 3: Write the Validator Checking Both Fields
 
 ```java
 import jakarta.validation.ConstraintValidator;
@@ -249,22 +249,22 @@ public class DateRangeValidator
 }
 ```
 
-Validator xử lý ba trường hợp:
+The validator handles three cases:
 
-| `from` | `to` | Kết quả |
+| `from` | `to` | Result |
 |---|---|---|
-| `null` | `null` | Hợp lệ: người dùng không lọc theo ngày |
-| Có giá trị | `null` hoặc ngược lại | Không hợp lệ: phải cung cấp cả cặp |
-| `2026-12-01` | `2026-12-20` | Hợp lệ: ngày kết thúc không trước ngày bắt đầu |
-| `2026-12-20` | `2026-12-01` | Không hợp lệ: thứ tự ngày bị đảo |
+| `null` | `null` | Valid: user is not filtering by date |
+| Has value | `null` or vice versa | Invalid: both options in the pair must be provided |
+| `2026-12-01` | `2026-12-20` | Valid: end date is not before start date |
+| `2026-12-20` | `2026-12-01` | Invalid: date order is reversed |
 
-Nếu nghiệp vụ yêu cầu bắt buộc cả hai ngày, có thể thêm `@NotNull` lên từng component của record. Class-level constraint vẫn kiểm tra quan hệ thứ tự giữa hai ngày.
+If business rules require both dates, you can add `@NotNull` to each record component. The class-level constraint still checks the ordering relationship between them.
 
-## 6. Gọi `Validator` trước khi thực hiện nghiệp vụ
+## 6. Calling `Validator` Before Executing Business Logic
 
-Spring Boot có thể cấu hình Bean Validation thông qua provider như Hibernate Validator. Với ứng dụng Boot, thêm dependency `spring-boot-starter-validation`, sau đó inject `jakarta.validation.Validator` vào command bean.
+Spring Boot can configure Bean Validation via a provider such as Hibernate Validator. In a Boot application, add `spring-boot-starter-validation`, then inject `jakarta.validation.Validator` into the command bean.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.LocalDate;
@@ -310,13 +310,13 @@ public class ReportCommands {
 }
 ```
 
-`validator.validate(options)` chạy class-level constraint và trả về tập hợp vi phạm. Nếu có vi phạm, command dừng trước khi gọi `reportService.export`. Đây là điểm quan trọng: không bắt đầu thao tác có side effect khi bộ option chưa hợp lệ.
+`validator.validate(options)` executes the class-level constraint and returns the set of violations. If there are violations, the command stops before invoking `reportService.export`. This is critical: never start operations with side effects when the option set is invalid.
 
-Ngoài class-level constraint, request object có thể chứa constraint đơn thuộc tính như `@NotNull`, `@Positive`, `@Size` hoặc `@Pattern`. Khi gọi `validator.validate(options)`, Bean Validation kiểm tra cả constraint trên thuộc tính lẫn constraint ở cấp class.
+Besides class-level constraints, a request object can contain single-property constraints like `@NotNull`, `@Positive`, `@Size`, or `@Pattern`. Calling `validator.validate(options)` runs both property-level and class-level constraints.
 
-## 7. Trả lỗi validation rõ ràng và mã thoát phù hợp
+## 7. Returning Clear Validation Errors and Appropriate Exit Status
 
-Nên dùng một exception riêng cho tổ hợp option sai để phân biệt lỗi người dùng nhập với lỗi thực thi bất ngờ:
+Use a dedicated exception for invalid option combinations to distinguish user input errors from unexpected runtime failures:
 
 ```java
 public class InvalidCommandOptionsException extends RuntimeException {
@@ -327,7 +327,7 @@ public class InvalidCommandOptionsException extends RuntimeException {
 }
 ```
 
-Trong Spring Shell 4, có thể khai báo `ExitStatusExceptionMapper` bean và gắn nó vào command bằng thuộc tính `exitStatusExceptionMapper`:
+In Spring Shell 4, you can declare an `ExitStatusExceptionMapper` bean and attach it to a command via the `exitStatusExceptionMapper` attribute:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -351,7 +351,7 @@ public class ShellErrorConfiguration {
 }
 ```
 
-Gắn mapper vào command:
+Attach the mapper to the command:
 
 ```java
 @Command(
@@ -361,30 +361,30 @@ Gắn mapper vào command:
 public String export(
         @Option(longName = "from") LocalDate from,
         @Option(longName = "to") LocalDate to) {
-    // Giữ nguyên bước tạo DateRangeOptions, gọi Validator và dừng nếu có lỗi.
-    // Chỉ gọi reportService.export(...) sau khi tổ hợp đã hợp lệ.
+    // Keep the steps of creating DateRangeOptions, calling Validator, and stopping on errors.
+    // Only call reportService.export(...) after the combination is valid.
     return "Report export accepted";
 }
 ```
 
-Mapper giúp command trả thông tin lỗi cùng `ExitStatus` phù hợp. `ExitStatus` của Spring Shell biểu diễn trạng thái command; nó khác với JVM process exit code. Nếu command chạy non-interactive trong script hoặc CI, cần cấu hình và kiểm tra riêng cách trạng thái command được chuyển thành mã thoát của tiến trình.
+The mapper lets the command return error details alongside an appropriate `ExitStatus`. Spring Shell's `ExitStatus` represents command status; it differs from the JVM process exit code. If commands run non-interactively in scripts or CI, configure and verify how command status translates to the process exit code.
 
-Không nên trả một chuỗi thông báo lỗi như thể command đã thành công nếu automation cần phân biệt kết quả thành công và thất bại. Dùng exception có kiểu rõ ràng, mapper và mã thoát để caller có thể xử lý kết quả nhất quán.
+Do not return an error string as if the command succeeded if automation needs to distinguish success from failure. Use typed exceptions, mappers, and exit statuses so callers can handle results consistently.
 
-## 8. Phân biệt class-level và cross-parameter constraint
+## 8. Distinguishing Class-Level and Cross-Parameter Constraints
 
-Jakarta Bean Validation có hai cách diễn đạt ràng buộc nhiều giá trị:
+Jakarta Bean Validation provides two ways to express multi-value constraints:
 
-| Cách | Đối tượng validator nhận | Cách dùng |
+| Approach | Target Object Passed to Validator | Usage |
 |---|---|---|
-| Class-level constraint | Một object có nhiều thuộc tính | `@ValidDateRange` trên `DateRangeOptions` |
-| Cross-parameter constraint | Mảng tham số của method hoặc constructor | Annotation đặt trên method, validator nhận `Object[]` |
+| Class-level constraint | One object with multiple properties | `@ValidDateRange` on `DateRangeOptions` |
+| Cross-parameter constraint | Array of method or constructor parameters | Annotation placed on method; validator receives `Object[]` |
 
-Class-level constraint phù hợp khi command có thể tạo một request object từ nhiều option rồi kiểm tra object đó. Nó cũng giúp tái sử dụng quy tắc ở service hoặc nơi khác.
+Class-level constraints work well when a command constructs a request object from multiple options and validates that object. They also make rules reusable in services or elsewhere.
 
-Cross-parameter constraint phù hợp khi quy tắc gắn trực tiếp với một chữ ký method, ví dụ ngày bắt đầu và ngày kết thúc của method `schedule(start, end)`. Validator phải được đánh dấu bằng `@SupportedValidationTarget(ValidationTarget.PARAMETERS)` và triển khai `ConstraintValidator<..., Object[]>`.
+Cross-parameter constraints fit when a rule is tied directly to a method signature, such as start and end dates on `schedule(start, end)`. The validator must be annotated with `@SupportedValidationTarget(ValidationTarget.PARAMETERS)` and implement `ConstraintValidator<..., Object[]>`.
 
-Ví dụ phần khai báo validator:
+Example validator declaration:
 
 ```java
 import java.lang.annotation.Documented;
@@ -438,7 +438,7 @@ public class ConsistentRangeParametersValidator
 }
 ```
 
-Gắn annotation lên method và gọi `ExecutableValidator` tường minh:
+Attach the annotation to the method and invoke `ExecutableValidator` explicitly:
 
 ```java
 import java.lang.reflect.Method;
@@ -469,50 +469,50 @@ public String export(
 }
 ```
 
-Spring Shell 4 tự động áp dụng Bean Validation cho các annotation trên **tham số command**. Tài liệu Option Validation của Spring Shell 4 không cam kết tự chạy constraint đặt trên method declaration. Vì vậy, không nên chỉ gắn cross-parameter annotation lên method `@Command` rồi mặc định cho rằng Shell sẽ gọi nó.
+Spring Shell 4 automatically applies Bean Validation to annotations on **command parameters**. Spring Shell 4's Option Validation documentation does not guarantee automatic execution of constraints placed on the method declaration itself. Therefore, do not simply attach a cross-parameter annotation to a `@Command` method and assume the shell will invoke it.
 
-Nếu chọn cross-parameter constraint, hãy chủ động gọi `ExecutableValidator.validateParameters(...)` với method và mảng giá trị tương ứng, hoặc dùng class-level constraint trên request object như ví dụ trước. Với phần lớn command, request object thường dễ đọc và dễ kiểm thử hơn.
+If you choose a cross-parameter constraint, explicitly invoke `ExecutableValidator.validateParameters(...)` with the method and argument array, or use a class-level constraint on a request object as shown earlier. For most commands, a request object is easier to read and test.
 
-## 9. Các mẫu ràng buộc chéo thường gặp
+## 9. Common Cross-Option Constraint Patterns
 
-### Hai option loại trừ lẫn nhau
+### Two Mutually Exclusive Options
 
-Ví dụ command nhập dữ liệu từ file hoặc stdin:
+Example command accepting input from a file or stdin:
 
 ```java
 public record InputOptions(String file, Boolean stdin) {
 }
 ```
 
-Quy tắc:
+Rules:
 
-- Không có cả hai: không có nguồn dữ liệu.
-- Có cả hai: người dùng chọn hai nguồn cùng lúc.
-- Chỉ có một: lựa chọn hợp lệ.
+- Neither provided: no input source.
+- Both provided: user selected two sources simultaneously.
+- Exactly one provided: valid choice.
 
-Điều kiện logic:
+Logical condition:
 
 ```java
 boolean valid = (file != null) ^ Boolean.TRUE.equals(stdin);
 ```
 
-`^` là XOR: chỉ đúng khi đúng một vế đúng. Nếu `stdin` có thể được truyền rõ ràng là `false`, hãy xác định `false` có được xem như “không chọn stdin” hay không.
+`^` is XOR: true only when exactly one side is true. If `stdin` can be explicitly passed as `false`, determine whether `false` should be treated as “stdin not chosen”.
 
-### Một option yêu cầu option khác
+### One Option Requires Another Option
 
-Ví dụ xác thực tài khoản:
+Example account authentication:
 
 ```java
 boolean valid = (username == null) == (password == null);
 ```
 
-Biểu thức này cho phép cả hai cùng vắng mặt hoặc cùng có mặt. Nếu chỉ có một giá trị, tổ hợp không hợp lệ. Nếu nghiệp vụ chỉ yêu cầu “có username thì phải có password”, dùng điều kiện một chiều:
+This expression allows both to be absent or both to be present. If only one value is provided, the combination is invalid. If business rules only require “if username is present, password must be present”, use a one-way condition:
 
 ```java
 boolean valid = username == null || password != null;
 ```
 
-### Min và max
+### Min and Max
 
 ```java
 boolean valid = minPrice == null
@@ -520,94 +520,94 @@ boolean valid = minPrice == null
         || minPrice.compareTo(maxPrice) <= 0;
 ```
 
-Nếu nghiệp vụ yêu cầu phải có cả hai giá trị, kiểm tra sự hiện diện trước rồi mới so sánh. Với `BigDecimal`, dùng `compareTo` để so sánh giá trị số; `equals` còn xét cả scale nên `10.0` và `10.00` có thể không bằng nhau theo `equals`.
+If business rules require both values, check presence first before comparing. With `BigDecimal`, use `compareTo` for numeric comparison; `equals` also compares scale, so `10.0` and `10.00` are not equal under `equals`.
 
-### Option bật tính năng yêu cầu option cấu hình
+### Feature-Enabling Option Requires Configuration Option
 
-Ví dụ `--encrypt` yêu cầu `--key-file`:
+For example, `--encrypt` requires `--key-file`:
 
 ```java
 boolean valid = !encrypt || keyFile != null;
 ```
 
-Nếu `encrypt` là `true`, `keyFile` phải có. Nếu `encrypt` là `false`, key file có thể vắng mặt.
+If `encrypt` is `true`, `keyFile` must be present. If `encrypt` is `false`, the key file may be omitted.
 
-## 10. Cẩn thận với default value và giá trị vắng mặt
+## 10. Be Careful with Default Values and Absent Values
 
-Ràng buộc chéo thường cần biết option nào đã được cung cấp. Nếu đặt `defaultValue`, command nhận giá trị sau khi áp dụng default; lúc đó có thể không phân biệt được người dùng nhập giá trị hay hệ thống tự điền.
+Cross-validation often needs to know which options were actually supplied. If `defaultValue` is set, the command receives the value after applying the default; at that point it may be impossible to tell whether the user entered the value or the system filled it in.
 
-Ví dụ, nếu `--format` mặc định là `CSV`, command nhận `CSV` ở cả hai trường hợp:
+For example, if `--format` defaults to `CSV`, the command receives `CSV` in both cases:
 
 ```text
 report-export
 report-export --format=CSV
 ```
 
-Nếu quy tắc chỉ cần giá trị cuối cùng thì default không gây vấn đề. Nếu quy tắc cần biết người dùng có chủ động chọn option hay không, hãy cân nhắc:
+If a rule only depends on the final value, defaults cause no trouble. If a rule needs to know whether the user actively chose the option, consider:
 
-- Không khai báo default cho option đó; dùng wrapper type như `Boolean`, `Integer` hoặc `LocalDate` để biểu diễn giá trị vắng mặt.
-- Xác định rõ `false`, `null` và “không được cung cấp” có ý nghĩa khác nhau hay không.
-- Nếu cần phân biệt giá trị được nhập với giá trị mặc định, lấy thông tin presence từ command context hoặc một lớp binding phù hợp, thay vì suy luận chỉ từ giá trị Java.
+- Omitting the default on that option; use wrapper types like `Boolean`, `Integer`, or `LocalDate` to represent absence.
+- Clarifying whether `false`, `null`, and “not provided” have distinct meanings.
+- If you must distinguish an entered value from a default value, read presence info from the command context or an appropriate binding layer rather than inferring solely from the Java value.
 
-Tránh dùng primitive như `boolean` hoặc `int` khi quy tắc cần phân biệt vắng mặt với `false` hoặc `0`; primitive luôn có giá trị mặc định của Java và có thể làm mất thông tin presence.
+Avoid primitives like `boolean` or `int` when rules must distinguish absence from `false` or `0`; primitives always have a Java default value and lose presence information.
 
-## 11. Kiểm thử ràng buộc chéo
+## 11. Testing Cross-Option Constraints
 
-Mỗi quy tắc cần có ca hợp lệ và ca không hợp lệ. Với khoảng ngày, có thể xây dựng ma trận:
+Each rule needs valid and invalid test cases. For a date range, you can build a test matrix:
 
-| `--from` | `--to` | Kỳ vọng |
+| `--from` | `--to` | Expectation |
 |---|---|---|
-| Không có | Không có | Hợp lệ nếu cả hai option là bộ lọc tùy chọn |
-| Có | Không có | Không hợp lệ |
-| Không có | Có | Không hợp lệ |
-| `2026-12-01` | `2026-12-20` | Hợp lệ |
-| `2026-12-01` | `2026-12-01` | Hợp lệ nếu cho phép cùng ngày |
-| `2026-12-20` | `2026-12-01` | Không hợp lệ |
+| Absent | Absent | Valid if both options are optional filters |
+| Present | Absent | Invalid |
+| Absent | Present | Invalid |
+| `2026-12-01` | `2026-12-20` | Valid |
+| `2026-12-01` | `2026-12-01` | Valid if same day is allowed |
+| `2026-12-20` | `2026-12-01` | Invalid |
 
-Ngoài kết quả validation, cần xác nhận:
+Beyond validation outcomes, verify that:
 
-1. Command hiển thị thông báo có thể hành động, chỉ ra option cần sửa.
-2. Service không được gọi khi tổ hợp option không hợp lệ.
-3. Không ghi file, cập nhật database hoặc gọi API trước bước cross-validation.
-4. Default value không che khuất việc người dùng bỏ qua option nếu presence là một phần của quy tắc.
-5. Mã thoát phù hợp khi command chạy non-interactive.
-6. Nhiều vi phạm có thể được tổng hợp thành một thông báo dễ đọc.
+1. The command displays an actionable message pointing out which options to fix.
+2. The service is not invoked when the option combination is invalid.
+3. No files are written, databases updated, or APIs called before the cross-validation step.
+4. Default values do not mask omitted options when presence is part of the rule.
+5. Exit status is appropriate when the command runs non-interactively.
+6. Multiple violations can be aggregated into a readable message.
 
-Có thể unit test class-level validator bằng `Validator.validate()` với các record khác nhau. Sau đó viết kiểm thử tích hợp Spring Shell để xác nhận option được bind đúng, validation được gọi và command không thực hiện side effect khi dữ liệu sai.
+You can unit-test class-level validators using `Validator.validate()` with various record instances. Then write Spring Shell integration tests to verify that options bind properly, validation runs, and commands trigger no side effects on invalid data.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Chỉ dùng `@Min` và `@Max` cho từng option | Từng giá trị hợp lệ nhưng quan hệ giữa chúng sai | Bổ sung class-level hoặc cross-option validation |
-| Gọi service trước khi kiểm tra tổ hợp | Có thể tạo side effect với dữ liệu không hợp lệ | Validate toàn bộ option trước thao tác nghiệp vụ |
-| Đặt quá nhiều điều kiện trong command method | Khó đọc và khó tái sử dụng | Tách request object và validator |
-| Dùng method-level cross-parameter annotation nhưng không gọi validator | Constraint có thể không được thực thi bởi tích hợp tự động của Spring Shell 4 | Gọi `ExecutableValidator` tường minh hoặc validate DTO |
-| Dùng default khi cần biết option có được nhập hay không | Mất thông tin presence | Bỏ default hoặc kiểm tra presence từ context |
-| Dùng primitive cho option có trạng thái vắng mặt | Không phân biệt được `null` với `false`/`0` | Dùng wrapper type và quy định semantics |
-| Dùng `BigDecimal.equals` cho quan hệ số học | Giá trị bằng nhau nhưng scale khác nhau bị xem là khác | Dùng `compareTo` cho so sánh số |
-| Validator truy cập database hoặc gọi dịch vụ bên ngoài | Validation chậm, có side effect và khó test | Giữ constraint thuần; kiểm tra nghiệp vụ bên ngoài theo một bước rõ ràng |
+| Using only `@Min` and `@Max` per option | Individual values are valid yet their relationship is broken | Add class-level or cross-option validation |
+| Calling service before checking combination | May cause side effects with invalid data | Validate the entire option set before business actions |
+| Putting too many conditionals inside command methods | Hard to read and hard to reuse | Extract a request object and validator |
+| Placing method-level cross-parameter annotation without calling validator | Constraint may not be executed by Spring Shell 4's automatic integration | Call `ExecutableValidator` explicitly or validate a DTO |
+| Using default when needing to know if an option was entered | Presence information is lost | Remove default or inspect presence from context |
+| Using primitives for options with an absent state | Cannot distinguish `null` from `false`/`0` | Use wrapper types and define semantics |
+| Using `BigDecimal.equals` for numeric comparisons | Equal numeric values with different scales are treated as unequal | Use `compareTo` for numeric comparisons |
+| Accessing database or external services inside validator | Validation becomes slow, side-effectful, and hard to test | Keep constraints pure; perform external business checks in a dedicated step |
 
-## 13. Checklist trước khi thực thi command
+## 13. Pre-Execution Checklist for Commands
 
-- [ ] Đã liệt kê các quan hệ giữa những option trong command.
-- [ ] Đã tách constraint đơn tham số khỏi constraint tổ hợp.
-- [ ] Đã chọn cách kiểm tra phù hợp: điều kiện trực tiếp, request object hoặc cross-parameter constraint.
-- [ ] Nếu dùng Bean Validation, đã thêm provider phù hợp và inject `Validator`.
-- [ ] Class-level constraint kiểm tra toàn bộ thuộc tính liên quan.
-- [ ] Không giả định Spring Shell 4 tự chạy method-level cross-parameter constraint.
-- [ ] Đã kiểm tra `null`, default, `false`, `0` và trường hợp chỉ cung cấp một phần option.
-- [ ] Đã kiểm tra tổ hợp trước khi gọi service có side effect.
-- [ ] Thông báo lỗi chỉ rõ cách sửa tổ hợp option.
-- [ ] Đã ánh xạ lỗi đầu vào sang trạng thái/mã thoát phù hợp cho script và CI.
-- [ ] Đã có unit test cho validator và integration test cho command.
+- [ ] Listed all relationships between options in the command.
+- [ ] Separated single-parameter constraints from combination constraints.
+- [ ] Selected an appropriate validation approach: direct condition, request object, or cross-parameter constraint.
+- [ ] If using Bean Validation, added an appropriate provider and injected `Validator`.
+- [ ] Class-level constraint validates all related properties.
+- [ ] Not assuming Spring Shell 4 automatically runs method-level cross-parameter constraints.
+- [ ] Tested `null`, defaults, `false`, `0`, and partially supplied option pairs.
+- [ ] Validated combinations before invoking services with side effects.
+- [ ] Error messages clearly explain how to correct the option combination.
+- [ ] Mapped input errors to appropriate exit statuses/codes for scripts and CI.
+- [ ] Wrote unit tests for validators and integration tests for commands.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html) – Bean Validation tự động trên tham số command và ví dụ constraint đơn tham số.
-2. [Spring Shell 4 – Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html) – `ExitStatusExceptionMapper`, thông báo lỗi và trạng thái command.
-3. [Spring Framework – Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html) – cấu hình `Validator`, class-level/custom constraint và method validation.
-4. [Hibernate Validator – Cross-parameter constraints](https://docs.hibernate.org/stable/validator/reference/en-US/html_single/#section-cross-parameter-constraints) – validator nhận mảng tham số và `@SupportedValidationTarget(ValidationTarget.PARAMETERS)`.
-5. [Hibernate Validator – Class-level constraints](https://docs.hibernate.org/stable/validator/reference/en-US/html_single/#section-class-level-constraints) – constraint kiểm tra nhiều thuộc tính của một object.
+1. [Spring Shell 4 – Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html) – automatic Bean Validation on command parameters and single-parameter constraint examples.
+2. [Spring Shell 4 – Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html) – `ExitStatusExceptionMapper`, error messages, and command status.
+3. [Spring Framework – Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html) – `Validator` configuration, class-level/custom constraints, and method validation.
+4. [Hibernate Validator – Cross-parameter constraints](https://docs.hibernate.org/stable/validator/reference/en-US/html_single/#section-cross-parameter-constraints) – validators accepting parameter arrays and `@SupportedValidationTarget(ValidationTarget.PARAMETERS)`.
+5. [Hibernate Validator – Class-level constraints](https://docs.hibernate.org/stable/validator/reference/en-US/html_single/#section-class-level-constraints) – constraints validating multiple properties of an object.
 
-Ràng buộc chéo bảo đảm một command chỉ thực hiện tác vụ khi toàn bộ lựa chọn tạo thành một tổ hợp hợp lệ. Hãy kiểm tra các option cùng nhau trước khi gọi service, dùng request object khi quy tắc cần tái sử dụng và giữ thông báo lỗi đủ rõ để người dùng biết phải sửa lựa chọn nào.
+Cross-option constraints ensure a command executes its task only when all choices form a valid combination. Validate options together before calling services, use request objects when rules need reuse, and keep error messages clear enough for users to know which options to fix.

@@ -1,43 +1,43 @@
-# Đánh giá thay đổi nghiệp vụ khi thêm một mẫu truy vấn mới
+# Evaluating Business Changes When Adding a New Query Pattern
 
-> **Chủ đề:** Thiết kế theo truy vấn trong Spring Data Cassandra. Bài học hướng dẫn cách chuyển một yêu cầu nghiệp vụ mới thành quyết định về mô hình dữ liệu, repository, CQL, tính nhất quán, phân trang và chi phí vận hành trên Apache Cassandra.
+> **Topic:** Query-driven design in Spring Data Cassandra. This lesson walks through turning a new business requirement into decisions on data models, repositories, CQL, consistency, pagination, and operational costs on Apache Cassandra.
 
-## 1. Vì sao một màn hình mới có thể dẫn tới một bảng mới?
+## 1. Why can a new screen lead to a new table?
 
-Trong hệ quản trị quan hệ, khi sản phẩm cần thêm bộ lọc, lập trình viên thường nghĩ đến cách mở rộng `WHERE`, thêm index hoặc viết `JOIN`. Cassandra hoạt động theo một mô hình khác: dữ liệu được **phân phối theo partition key** và sắp xếp **trong từng partition** theo clustering columns. Vì vậy, một kiểu truy cập mới có thể đòi hỏi **bảng đọc mới**, ngay cả khi dữ liệu nghiệp vụ không đổi.
+In a relational database, when the product needs another filter, developers typically think of extending `WHERE`, adding an index, or writing a `JOIN`. Cassandra works under a different model: data is **distributed by partition key** and sorted **within each partition** by clustering columns. Consequently, a new access pattern may demand a **new read table**, even when the underlying business data has not changed.
 
-Ví dụ: hệ thống IoT đã có màn hình lịch sử của một thiết bị. Người vận hành giờ muốn xem những cảnh báo pin yếu mới nhất của **toàn bộ thiết bị trong một chi nhánh**. Cả hai màn hình dùng cùng sự kiện, nhưng cách tìm dữ liệu rất khác.
+For example, an IoT system already has a history screen for a single device. Operators now want to view the newest low-battery alerts across **all devices in a site**. Both screens use the same events, yet how data is looked up differs dramatically.
 
-Điểm cần đánh giá không phải là “có thể viết CQL chạy được không?” mà là:
+The evaluation question is not "can we write CQL that executes?" but:
 
-- Có biết đầy đủ partition key ngay khi nhận yêu cầu không?
-- Mỗi lần đọc cần chạm bao nhiêu partition, bao nhiêu replica, bao nhiêu dòng?
-- Truy vấn có trả thứ tự mong muốn mà không cần quét hoặc sắp xếp lượng dữ liệu lớn không?
-- Ghi dữ liệu sang một bảng khác làm tăng độ trễ, lưu trữ và gánh nặng đồng bộ thế nào?
-- Dữ liệu cũ, sự kiện tới muộn, phân trang và xóa dữ liệu sẽ được xử lý ra sao?
+- Is the complete partition key known as soon as the request arrives?
+- How many partitions, replicas, and rows must each read touch?
+- Does the query return the desired order without scanning or sorting large datasets?
+- How does writing data to another table increase latency, storage, and synchronization overhead?
+- How will old data, late events, pagination, and deletes be handled?
 
-**Mục tiêu học tập:** có thể lập bản đánh giá tác động trước khi sửa code; chọn giữa giữ bảng cũ, thêm bảng phục vụ truy vấn, dùng chỉ mục phù hợp hoặc chuyển nhu cầu sang hệ tìm kiếm/phân tích; và thiết kế quá trình chuyển đổi có thể kiểm chứng.
+**Learning objective:** be able to produce an impact assessment before changing code; choose between keeping the old table, adding a query-serving table, using an appropriate index, or moving the requirement to a search/analytics engine; and design a verifiable rollout process.
 
-## 2. Hệ thống hiện tại: lịch sử theo thiết bị và ngày
+## 2. Current system: history by device and day
 
-Giả sử nền tảng quản lý nhiều khách hàng (`tenant`), mỗi khách hàng có các chi nhánh (`site`) và nhiều thiết bị (`device`). Thiết bị gửi sự kiện với:
+Suppose a platform manages multiple tenants (`tenant`), each having sites (`site`) and many devices (`device`). Devices emit events with:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `tenant_id` | Khách hàng sở hữu dữ liệu |
-| `device_id` | Thiết bị phát sinh sự kiện |
-| `site_id` | Chi nhánh mà thiết bị thuộc về **tại thời điểm xảy ra sự kiện** |
-| `event_time` | Thời điểm sự kiện xảy ra, chuẩn hóa UTC |
-| `event_id` | Mã sự kiện ổn định qua các lần gửi lại |
+| `tenant_id` | Tenant owning the data |
+| `device_id` | Device that generated the event |
+| `site_id` | Site the device belonged to **at the time of the event** |
+| `event_time` | Event timestamp, normalized to UTC |
+| `event_id` | Event ID stable across retries |
 | `event_type` | `TEMPERATURE`, `BATTERY_LOW`, `DISCONNECTED`, ... |
-| `payload` | Chi tiết sự kiện (ví dụ chuỗi JSON) |
-| `received_at` | Thời điểm hệ thống nhận sự kiện |
+| `payload` | Event details (e.g., JSON string) |
+| `received_at` | Timestamp when the system ingested the event |
 
-Truy vấn đang phục vụ tốt là:
+The query currently served well is:
 
-> Xem tối đa 50 sự kiện mới nhất của một thiết bị vào một ngày UTC, hoặc đọc tiếp những sự kiện cũ hơn.
+> View up to the 50 newest events of a device on a UTC day, or load older events.
 
-Schema hiện tại:
+Current schema:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-`(tenant_id, device_id, event_day)` là **partition key tổng hợp**; `event_time` và `event_id` là **clustering columns**. Truy vấn phù hợp:
+`(tenant_id, device_id, event_day)` is the **composite partition key**; `event_time` and `event_id` are **clustering columns**. Matching query:
 
 ~~~sql
 SELECT event_time, event_id, event_type, payload
@@ -65,98 +65,98 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-Cassandra định tuyến trực tiếp đến partition của đúng thiết bị và ngày, rồi đọc theo thứ tự clustering đã lưu. **Cột `site_id` có tồn tại trong row không có nghĩa `site_id` là một khóa tra cứu hiệu quả.** Cột dữ liệu và partition key có vai trò hoàn toàn khác nhau.
+Cassandra routes directly to the partition of the exact device and day, then reads in stored clustering order. **The presence of column `site_id` in the row does not mean `site_id` is an efficient lookup key.** Data columns and partition keys serve completely different roles.
 
-## 3. Đọc yêu cầu nghiệp vụ mới như một hợp đồng truy vấn
+## 3. Reading the new business requirement as a query contract
 
-Product đưa ra user story:
+Product introduces a user story:
 
-> “Là nhân viên vận hành chi nhánh, tôi muốn xem 50 cảnh báo `BATTERY_LOW` mới nhất của tất cả thiết bị trong chi nhánh trong 24 giờ gần nhất, và có thể tải các trang cũ hơn.”
+> "As a site operator, I want to view the 50 most recent `BATTERY_LOW` alerts across all devices in my site over the past 24 hours, and be able to load older pages."
 
-Không nên bắt đầu bằng việc sửa repository. Trước hết phải làm rõ **hợp đồng đọc**:
+Do not start by editing a repository. First clarify the **read contract**:
 
-| Câu hỏi | Giả định được chốt cho ví dụ |
+| Question | Assumed agreement for the example |
 | --- | --- |
-| Người dùng chọn gì? | `tenantId`, `siteId`; loại cảnh báo cố định `BATTERY_LOW` |
-| Thứ tự? | `event_time` giảm dần; có tie-breaker ổn định |
-| Cửa sổ thời gian? | `[now - 24h, now)` theo UTC, tức bao gồm đầu, loại trừ cuối |
-| Kích thước trang? | 50 sự kiện mỗi trang, duyệt tiếp bằng con trỏ |
-| Độ mới chấp nhận? | Ví dụ cho phép độ trễ đồng bộ bảng đọc tối đa 10 giây |
-| Retention? | Ví dụ giữ dữ liệu cảnh báo 30 ngày |
-| Quyền truy cập? | Người dùng chỉ được xem `siteId` thuộc `tenantId` được cấp quyền |
-| Mục tiêu hiệu năng? | Ví dụ p95 dưới 300 ms cho trang đầu trong tải dự kiến |
+| What does the user select? | `tenantId`, `siteId`; fixed alert type `BATTERY_LOW` |
+| Order? | `event_time` descending; with a stable tie-breaker |
+| Time window? | `[now - 24h, now)` in UTC, i.e., start-inclusive, end-exclusive |
+| Page size? | 50 events per page, continuing via cursor |
+| Acceptable freshness? | For example, allow up to 10 seconds read-table sync lag |
+| Retention? | For example, retain alert data for 30 days |
+| Access control? | User may only view `siteId` belonging to an authorized `tenantId` |
+| Performance target? | For example, p95 under 300 ms for the first page at projected load |
 
-Các số 10 giây, 30 ngày và 300 ms là **giả định để luyện cách phân tích**, không phải bảo đảm mặc định của Cassandra. Trong dự án thật, chúng phải được thống nhất với product/SRE và được đo trong môi trường đại diện.
+Numbers like 10 seconds, 30 days, and 300 ms are **assumptions for practicing analysis**, not default Cassandra guarantees. In a real project, align them with product/SRE and measure in a representative environment.
 
-Cần hỏi thêm ngay nếu yêu cầu chưa rõ: “24 giờ” dựa vào `event_time` hay `received_at`? Thiết bị đổi chi nhánh thì sự kiện cũ thuộc chi nhánh cũ hay mới? Có lọc thêm trạng thái “chưa xử lý” hay không? Một số bộ lọc làm thay đổi partition key, khiến phương án thiết kế thay đổi hoàn toàn.
+Ask immediately if anything is unclear: does "24 hours" use `event_time` or `received_at`? If a device moves sites, do historical events belong to the old or new site? Is there an extra "unacknowledged" status filter? Certain filters change the partition key and completely alter the design choice.
 
-### Mô tả truy vấn dưới dạng access pattern
+### Describing the query as an access pattern
 
 ~~~text
-Tên:  Q2 — Các cảnh báo pin yếu mới nhất theo chi nhánh
+Name:     Q2 — Latest low-battery alerts by site
 
 Input:    tenantId, siteId, eventType=BATTERY_LOW, from, to, pageSize, cursor
-Filter:   [from, to), giới hạn 24 giờ
+Filter:   [from, to), capped at 24 hours
 Sort:     eventTime DESC, deviceId ASC, eventId ASC
-Output:   <= 50 cảnh báo + cursor để đọc tiếp
-Tenant:   Bắt buộc kiểm tra quyền trên site
-SLO:      p95 <= 300 ms (giả định cần kiểm thử)
+Output:   <= 50 alerts + cursor for continuation
+Tenant:   Mandatory authorization check on site
+SLO:      p95 <= 300 ms (assumption to benchmark)
 ~~~
 
-Định nghĩa chính xác này ngăn việc vô tình mở rộng sang “tìm mọi sự kiện theo bất kỳ điều kiện nào”, một yêu cầu không phù hợp với một bảng Cassandra đơn lẻ.
+This exact definition prevents accidentally expanding into "search any event by arbitrary conditions," a requirement ill-suited to a single Cassandra table.
 
-## 4. Phân tích khoảng cách: bảng cũ không phục vụ Q2
+## 4. Gap analysis: the old table does not serve Q2
 
-Bảng `events_by_device_day` tối ưu cho Q1: **một thiết bị + một ngày**. Với Q2, client chỉ biết `tenantId`, `siteId`, `eventType` và khoảng thời gian; client **không có danh sách partition key cho mọi thiết bị**.
+`events_by_device_day` is optimized for Q1: **one device + one day**. For Q2, the client only knows `tenantId`, `siteId`, `eventType`, and a time range; it **does not have a list of partition keys for all devices**.
 
-Ba cách thường được đề xuất nhưng có vấn đề:
+Three commonly proposed approaches that carry problems:
 
-1. **Thêm `WHERE site_id = ... AND event_type = ...` vào bảng cũ.** Hai cột này không nằm trong partition key hoặc clustering key. Cassandra không thể tự phân phối truy vấn như một cơ sở dữ liệu quan hệ có index phù hợp. `ALLOW FILTERING` không giải quyết giới hạn hiệu năng; nó có thể buộc hệ thống đọc nhiều dữ liệu để loại bỏ phần lớn kết quả.
-2. **Lấy danh sách tất cả thiết bị trong chi nhánh rồi fan-out.** Nếu chi nhánh có 2.000 thiết bị và cửa sổ kéo qua hai ngày UTC, có thể phải đọc tới khoảng 4.000 partition trước khi ghép kết quả. Cách này chỉ đáng cân nhắc với nhóm thiết bị nhỏ, số lần truy vấn ít và giới hạn chặt chẽ.
-3. **Dùng `CassandraTemplate` hay repository tạo câu CQL linh hoạt hơn.** API Java giúp viết truy vấn, nhưng **không thay đổi cách Cassandra định tuyến dữ liệu**. Khi access pattern không khớp schema, đổi API không giải quyết được nguyên nhân.
+1. **Add `WHERE site_id = ... AND event_type = ...` to the old table.** Neither column is in the partition key or clustering key. Cassandra cannot route the query like a relational database with appropriate indexes. `ALLOW FILTERING` does not fix performance limits; it can force the engine to read huge amounts of data only to discard most results.
+2. **Fetch every device in the site and fan out.** If a site has 2,000 devices and the window spans two UTC days, you might need to read up to ~4,000 partitions before merging results. This is only worth considering for small device sets, infrequent calls, and tight caps.
+3. **Use `CassandraTemplate` or a repository to build more flexible CQL.** Java APIs help write queries, yet **do not change how Cassandra routes data**. When the access pattern mismatches the schema, switching APIs does not fix the root cause.
 
-Điểm khác biệt là **hình dạng truy vấn**, không phải cú pháp hay framework. Trước khi quyết định, phải ước lượng số partition, kích thước kết quả, tần suất gọi và yêu cầu thứ tự.
+The difference is **query shape**, not syntax or framework. Before deciding, estimate partition counts, result sizes, call frequency, and ordering requirements.
 
-## 5. Ước lượng tải và kiểm tra phương án
+## 5. Estimating load and testing options
 
-Giả sử chi nhánh lớn nhất có 1.500 thiết bị, mỗi thiết bị gửi một sự kiện/phút:
+Suppose the largest site has 1,500 devices, each sending one event/minute:
 
 ~~~text
-Số sự kiện/ngày/chi nhánh = 1.500 × 60 × 24 = 2.160.000
-Tỉ lệ BATTERY_LOW giả định = 2%
-Số cảnh báo/ngày ≈ 43.200
-Kích thước một row projection giả định = 400 byte
-Dữ liệu row thô ≈ 17,3 MB/ngày/chi nhánh/loại cảnh báo
+Events/day/site = 1,500 × 60 × 24 = 2,160,000
+Assumed BATTERY_LOW rate = 2%
+Alerts/day ≈ 43,200
+Assumed projection row size = 400 bytes
+Raw row data ≈ 17.3 MB/day/site/alert-type
 ~~~
 
-Đây chỉ là **ước lượng dung lượng dữ liệu thô**, chưa gồm overhead, replication factor, memtable/SSTable, tombstone và compaction. Cần đo phân phối thực tế, đặc biệt **site có lưu lượng lớn nhất**, không chỉ số trung bình. Trong hệ thống sự kiện, cảnh báo có thể tăng đột biến đồng loạt khi nhiều thiết bị mất nguồn hoặc mất kết nối.
+This is only a **raw data volume estimate**, excluding overhead, replication factor, memtable/SSTables, tombstones, and compaction. Measure real distributions, especially **the highest-traffic site**, not just averages. In event systems, alerts can spike simultaneously when many devices lose power or connectivity.
 
-Một bảng dữ liệu riêng cho Q2 sẽ chỉ chứa sự kiện `BATTERY_LOW`, không nhất thiết sao chép toàn bộ 2,16 triệu sự kiện/ngày. Nếu Q2 chỉ truy cập khoảng 43.200 cảnh báo/ngày, việc lưu thêm một bản chiếu (projection) có thể hợp lý hơn hàng nghìn partition-read cho mỗi lần mở dashboard.
+A dedicated table for Q2 stores only `BATTERY_LOW` events, without needing to duplicate all 2.16 million events/day. If Q2 only touches ~43,200 alerts/day, maintaining an extra projection can be far more reasonable than thousands of partition reads on every dashboard load.
 
-Kết quả kiểm tra cần ghi được:
+Checks that must produce measurable results:
 
-- **Đọc:** số bucket/partition trên mỗi yêu cầu, số dòng quét để lấy 50 dòng, p95/p99.
-- **Ghi:** số row mới mỗi sự kiện, đỉnh ghi đồng thời, latency và failure rate.
-- **Dung lượng:** row/partition, byte/partition, retention, replication, tombstone.
-- **Tính đúng:** thời gian dữ liệu xuất hiện ở bảng mới, độ trùng/lỗi do retry, khớp dữ liệu cũ.
+- **Reads:** buckets/partitions per request, rows scanned to return 50 rows, p95/p99.
+- **Writes:** new rows per event, concurrent write peaks, latency, and failure rate.
+- **Storage:** rows/partition, bytes/partition, retention, replication, tombstones.
+- **Correctness:** time until data appears in the new table, duplicates/errors on retries, parity with legacy data.
 
-Các phép tính này là cơ sở ra quyết định; nếu kết quả cho thấy partition quá nóng, phải sửa bucket hoặc partition key **trước** khi triển khai.
+These calculations ground the decision; if numbers reveal a hot partition, adjust buckets or partition keys **before** rollout.
 
-## 6. Đặt các phương án cạnh nhau
+## 6. Comparing options side by side
 
-| Phương án | Khi nào có thể dùng | Giới hạn cần đánh giá |
+| Option | When viable | Limits to evaluate |
 | --- | --- | --- |
-| Giữ bảng cũ, fan-out theo thiết bị | Số thiết bị ít, ít request, chấp nhận chi phí ghép kết quả | Chi phí tăng theo số thiết bị × số ngày; sắp xếp và paging nhiều nguồn phức tạp |
-| Thêm bảng phục vụ Q2 | Mẫu truy vấn ổn định, được gọi thường xuyên, cần latency dự đoán được | Denormalization, thêm ghi và lưu trữ, đồng bộ và backfill |
-| Secondary index / Storage-Attached Index (nếu hệ Cassandra đang dùng hỗ trợ) | Filter có đặc tính phù hợp với chỉ mục, được đo bằng dữ liệu thực | Khả năng hỗ trợ phụ thuộc phiên bản/nền tảng; cần kiểm tra selectivity, latency, hot partition và consistency |
-| Materialized view | Chỉ trong các trường hợp đáp ứng ràng buộc kỹ thuật và vận hành của Cassandra | Không thay thế việc phân tích khóa truy vấn; cần đánh giá giới hạn, backfill và trạng thái view |
-| Công cụ search / OLAP riêng | Tìm kiếm tự do nhiều điều kiện, thống kê/tổng hợp nhiều thiết bị hoặc lịch sử dài | Đồng bộ thêm hệ thống, chi phí vận hành, độ trễ dữ liệu |
+| Keep old table, fan out by device | Few devices, low request rate, result-merge cost acceptable | Cost scales with devices × days; multi-source sorting and paging are complex |
+| Add a table serving Q2 | Stable, frequently called query pattern needing predictable latency | Denormalization, extra writes and storage, synchronization and backfill |
+| Secondary index / Storage-Attached Index (if supported by running Cassandra) | Filter properties suit the index, verified with real data | Support depends on version/platform; verify selectivity, latency, hot partitions, and consistency |
+| Materialized view | Only when Cassandra's technical and operational constraints are met | Does not replace query-key analysis; evaluate limits, backfill, and view state |
+| Dedicated search / OLAP engine | Free-form multi-condition search, cross-device stats/aggregations, or long history | Syncing another system, operational cost, data lag |
 
-**Lựa chọn của ví dụ:** thêm bảng `alerts_by_site_type_day` cho Q2. Quyết định này dựa trên giả định dashboard chạy thường xuyên, truy vấn cố định theo chi nhánh và loại cảnh báo, dữ liệu có thể chậm tối đa vài giây. Nó **không** có nghĩa luôn phải thêm bảng cho mọi yêu cầu sản phẩm.
+**Choice in this example:** add table `alerts_by_site_type_day` for Q2. This decision assumes the dashboard runs frequently, queries are fixed by site and alert type, and data can lag up to a few seconds. It does **not** mean adding a table for every product request.
 
-## 7. Thiết kế bảng mới theo Q2
+## 7. Designing the new table around Q2
 
-Thiết kế một bản chiếu lưu đúng các cột cần hiển thị, với partition key gồm khách hàng, chi nhánh, loại cảnh báo và ngày UTC:
+Design a projection storing only the columns needed for display, with a partition key comprising tenant, site, alert type, and UTC day:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.alerts_by_site_type_day (
@@ -178,16 +178,16 @@ CREATE TABLE IF NOT EXISTS telemetry.alerts_by_site_type_day (
 );
 ~~~
 
-Phân tích khóa:
+Key breakdown:
 
-- `(tenant_id, site_id, event_type, event_day)` là **partition key**. Mỗi tổ hợp khách hàng–chi nhánh–loại cảnh báo–ngày định tuyến tới một partition.
-- `event_time DESC` đưa cảnh báo mới nhất lên trước trong partition.
-- `device_id` và `event_id` làm **tie-breaker** và tránh ghi đè hai sự kiện có cùng timestamp nhưng khác thiết bị/sự kiện.
-- `message` và `received_at` là cột dữ liệu phục vụ UI, không tham gia định tuyến.
+- `(tenant_id, site_id, event_type, event_day)` is the **partition key**. Each tenant–site–alert-type–day tuple routes to one partition.
+- `event_time DESC` places newest alerts first within the partition.
+- `device_id` and `event_id` act as **tie-breakers** and prevent overwriting two events sharing the exact same timestamp from different devices/events.
+- `message` and `received_at` are UI data columns, not involved in routing.
 
-Không cần lưu toàn bộ JSON từ bảng Q1 nếu trang cảnh báo chỉ hiển thị thông điệp tóm tắt. Việc chọn payload nhỏ giảm chi phí truyền và đọc. Khi người dùng mở chi tiết sự kiện, ứng dụng có thể chuyển về truy vấn Q1 bằng `tenantId`, `deviceId`, ngày và khóa sự kiện.
+There is no need to copy the entire JSON payload from Q1 if the alert screen only shows a summary message. Keeping payloads slim cuts transfer and read costs. When a user opens event details, the app can query Q1 using `tenantId`, `deviceId`, date, and event key.
 
-### Ví dụ ghi bản chiếu
+### Example projection write
 
 ~~~sql
 INSERT INTO telemetry.alerts_by_site_type_day (
@@ -201,14 +201,14 @@ INSERT INTO telemetry.alerts_by_site_type_day (
     '2026-11-25T08:30:00Z',
     22222222-2222-4222-8222-222222222222,
     44444444-4444-4444-8444-444444444444,
-    'Pin thiết bị còn 8%',
+    'Device battery at 8%',
     '2026-11-25T08:30:02Z'
 );
 ~~~
 
-Nếu sự kiện được gửi lại, hãy giữ nguyên `event_id`, `device_id` và `event_time` đã chuẩn hóa đến **millisecond**. Ghi lại cùng primary key sẽ cập nhật cùng row. Tạo `event_id` mới trên mỗi retry sẽ gây trùng lặp ở bảng mới.
+If an event is redelivered, keep `event_id`, `device_id`, and millisecond-normalized `event_time` identical. Rewriting the same primary key updates the same row. Generating a new `event_id` on each retry causes duplicates in the new table.
 
-### CQL đọc một bucket
+### CQL reading one bucket
 
 ~~~sql
 SELECT event_time, device_id, event_id, message
@@ -222,38 +222,38 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-CQL này có **đầy đủ partition key** và lọc dải trên clustering column đầu tiên. Nó không cần `ALLOW FILTERING`, không dùng `JOIN` và không giả định sort toàn bộ các partition.
+This CQL provides the **full partition key** and a range filter on the first clustering column. It needs neither `ALLOW FILTERING` nor `JOIN`, and does not assume global sorting across partitions.
 
-## 8. Mẫu truy vấn “24 giờ gần nhất” cần xử lý nhiều bucket
+## 8. The "last 24 hours" pattern must handle multiple buckets
 
-Với ngày UTC là partition key, khoảng 24 giờ có thể chạm **hai ngày khác nhau**. Ví dụ lúc `2026-11-25T09:00:00Z`, cửa sổ là:
+With UTC date in the partition key, a 24-hour interval can span **two different days**. For example, at `2026-11-25T09:00:00Z`, the window is:
 
 ~~~text
 from = 2026-11-24T09:00:00Z
 to   = 2026-11-25T09:00:00Z (exclusive)
 
-Partition ngày 24:
+Day 24 partition:
   [2026-11-24T09:00:00Z, 2026-11-25T00:00:00Z)
 
-Partition ngày 25:
+Day 25 partition:
   [2026-11-25T00:00:00Z, 2026-11-25T09:00:00Z)
 ~~~
 
-Quy trình đọc:
+Read workflow:
 
-1. Chốt `from` và `to` trên server một lần cho toàn bộ lần duyệt; không tính lại `now()` khi client xin trang tiếp.
-2. Xác định các ngày UTC giao với `[from, to)`. Với cửa sổ 24 giờ, tối đa hai ngày; với cửa sổ tùy ý cần áp dụng giới hạn số ngày.
-3. Đọc từng partition với đúng khóa và giới hạn thời gian của nó; trong mỗi partition, dữ liệu đã sắp xếp theo `event_time DESC`.
-4. Ghép tối đa `pageSize` kết quả theo cùng thứ tự toàn cục, dùng `device_id` và `event_id` để phá hòa nếu timestamp bằng nhau.
-5. Trả continuation token có trạng thái đọc của từng partition và thông tin về bản ghi đã trả hoặc buffer chưa tiêu thụ.
+1. Fix `from` and `to` on the server once for the entire browse session; do not recompute `now()` when the client requests the next page.
+2. Determine UTC days intersecting `[from, to)`. For a 24-hour window, at most two days; for arbitrary windows, cap the number of days.
+3. Read each partition with its exact key and time bounds; inside each partition, data is already ordered by `event_time DESC`.
+4. Merge up to `pageSize` results in the same global order, using `device_id` and `event_id` to break timestamp ties.
+5. Return a continuation token holding each partition's read state plus info on returned records or unconsumed buffers.
 
-**Không thể dùng một `ORDER BY event_time DESC` để Cassandra sắp xếp chung hai partition.** Việc ghép là trách nhiệm của ứng dụng. Vì partition được chia theo ngày và khoảng thời gian không chồng nhau, có thể duyệt ngày mới trước rồi mới đến ngày cũ, nhưng cursor vẫn phải giữ tiến độ riêng và xét giới hạn thời gian chính xác.
+**A single `ORDER BY event_time DESC` cannot make Cassandra sort across two partitions.** Merging is the application's responsibility. Because partitions are split by day with non-overlapping ranges, you can read the newer day first and then the older day, though the cursor must still track per-partition progress and exact time boundaries.
 
-Nếu dashboard yêu cầu “mọi loại cảnh báo” thay vì một `event_type` cụ thể, `event_type` trong partition key hiện tại không còn phù hợp cho một truy vấn đơn. Cần đánh giá một bảng khác, fan-out trên tập loại nhỏ có giới hạn, hoặc chọn công cụ khác.
+If the dashboard asks for "all alert types" rather than one specific `event_type`, `event_type` in the current partition key no longer serves a single query. Evaluate another table, fanning out across a small bounded set of types, or picking a different engine.
 
-## 9. Ánh xạ bảng mới trong Spring Data Cassandra
+## 9. Mapping the new table in Spring Data Cassandra
 
-CQL quyết định access pattern; Spring Data Cassandra giúp tổ chức entity, repository, `CassandraTemplate` và các phép đọc/ghi. Ví dụ mã dưới đây minh họa cách biểu diễn **khóa chính tổng hợp** của bảng Q2; đặt các lớp vào những tệp Java riêng.
+CQL defines the access pattern; Spring Data Cassandra structures entities, repositories, `CassandraTemplate`, and read/write operations. The code below illustrates representing the **composite primary key** of the Q2 table; place classes in separate Java files.
 
 **`SiteAlertKey.java`**
 
@@ -413,7 +413,7 @@ public interface SiteAlertRepository
 }
 ~~~
 
-Ví dụ đọc **một** partition bằng repository:
+Example reading **one** partition via the repository:
 
 ~~~java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -430,155 +430,155 @@ if (first.hasNext()) {
 }
 ~~~
 
-Đây là phân trang **trong một bucket**, không phải lời giải hoàn chỉnh cho việc ghép nhiều ngày. `Slice` cung cấp thông tin “còn trang sau không?” mà không cần tổng số row, và `CassandraPageRequest` mang trạng thái tiếp tục phù hợp với Cassandra. Không thiết kế API cho phép nhảy đến `page=1000` bằng offset như SQL. Nếu cần điều kiện đọc động mà vẫn đúng khóa, có thể dùng `CassandraTemplate` với `Query` và `Criteria`; nhưng template vẫn bị ràng buộc bởi thiết kế partition.
+This paginates **within one bucket**, not a complete solution for stitching multiple days. `Slice` reports "is there a next page?" without needing a total row count, and `CassandraPageRequest` carries Cassandra-compatible continuation state. Do not design APIs allowing jumps to `page=1000` via SQL-style offsets. If dynamic read conditions within the right keys are needed, use `CassandraTemplate` with `Query` and `Criteria`; the template remains bound by the partition design.
 
-### Kiểm tra dữ liệu ngay tại tầng ứng dụng
+### Validating inputs right at the application layer
 
-Trước khi gọi repository, service nên:
+Before invoking the repository, the service should:
 
-- Xác thực người dùng được xem `tenantId` và `siteId`; Cassandra không tự thực hiện phân quyền nghiệp vụ theo chi nhánh.
-- Giới hạn `pageSize`, số bucket được duyệt, khoảng thời gian và số request đồng thời.
-- Chuẩn hóa `Instant` đến millisecond khi dùng trong khóa hoặc boundary; xác định rõ chính sách với thời điểm không nằm đúng millisecond.
-- Cố định `from`/`to` trong cursor; không dùng thời điểm mới ở mỗi trang.
-- Ràng buộc continuation token với điều kiện truy vấn, ký/xác minh token khi cần; không cho client tự thay paging state.
+- Authorize the user to view `tenantId` and `siteId`; Cassandra does not enforce site-level business authorization automatically.
+- Cap `pageSize`, buckets traversed, time window width, and concurrent requests.
+- Normalize `Instant` to millisecond precision when used in keys or boundaries; define clear rules for sub-millisecond timestamps.
+- Lock `from`/`to` inside the cursor; never substitute fresh timestamps on each page.
+- Bind continuation tokens to query conditions and sign/verify tokens when needed; never let clients tamper with paging state.
 
-## 10. Đường ghi: bảng mới không tự nhận dữ liệu
+## 10. Write path: a new table does not populate itself
 
-Thêm bảng CQL không khiến `alerts_by_site_type_day` tự có dữ liệu từ `events_by_device_day`. Hệ thống phải quyết định **ai tạo projection, khi nào và làm sao khôi phục khi lỗi**.
+Adding a CQL table does not make `alerts_by_site_type_day` receive data from `events_by_device_day` automatically. The system must decide **who builds the projection, when, and how to recover on failure**.
 
 ~~~mermaid
 flowchart LR
-    A["Sự kiện từ thiết bị"] --> B["Luồng ingest"]
-    B --> C["Bảng Q1: events_by_device_day"]
+    A["Event from device"] --> B["Ingest stream"]
+    B --> C["Q1 table: events_by_device_day"]
     B --> D{"BATTERY_LOW?"}
-    D -- Có --> E["Bảng Q2: alerts_by_site_type_day"]
-    D -- Không --> F["Không ghi projection"]
-    E --> G["API cảnh báo theo site"]
-    C --> H["API lịch sử theo device"]
+    D -- Yes --> E["Q2 table: alerts_by_site_type_day"]
+    D -- No --> F["Skip projection write"]
+    E --> G["Site alerts API"]
+    C --> H["Device history API"]
 ~~~
 
-Hai row ở Q1 và Q2 thường thuộc **hai partition khác nhau**. Ghi Q1 thành công rồi ghi Q2 thất bại sẽ để lại dữ liệu lệch; ghi Q2 xong nhưng Q1 thất bại cũng có thể xảy ra nếu thực hiện độc lập. Bọc hai lời gọi `repository.save(...)` trong một phương thức Java **không** tạo transaction ACID đa bảng như trong RDBMS.
+Rows in Q1 and Q2 typically belong to **two different partitions**. Succeeding on Q1 and failing on Q2 leaves skewed data; writing Q2 while Q1 fails can also happen if executed independently. Wrapping two `repository.save(...)` calls in a Java method does **not** create an RDBMS-style multi-table ACID transaction.
 
-Để vận hành vững hơn, nên lựa chọn một **nguồn sự kiện có khả năng phát lại** và consumer cập nhật các bảng theo cơ chế at-least-once, idempotent theo khóa sự kiện; hoặc sử dụng CDC/pipeline thích hợp được kiểm chứng. Ví dụ quy trình:
+For resilient operations, choose a **replayable event source** with consumers updating tables at-least-once and idempotently by event key, or use a verified CDC/pipeline mechanism. Example flow:
 
-1. Nhận sự kiện đã qua kiểm tra schema, `tenantId`, `siteId` và thời gian.
-2. Ghi vào nguồn bền vững có thể replay; phân phối đến writer Q1 và projector Q2.
-3. Projector chỉ tạo row Q2 cho `BATTERY_LOW`, giữ khóa ổn định để retry an toàn.
-4. Ghi nhận offset/checkpoint sau khi xử lý thành công theo cơ chế của pipeline; có retry, dead-letter và reconciliation phù hợp.
-5. Giám sát lag, số lần retry, số sự kiện thiếu bản chiếu và tuổi của dữ liệu hiển thị.
+1. Receive an event validated for schema, `tenantId`, `siteId`, and timestamp.
+2. Persist to a durable, replayable source; fan out to Q1 writer and Q2 projector.
+3. The projector writes Q2 rows only for `BATTERY_LOW`, preserving stable keys for safe retries.
+4. Commit offsets/checkpoints after successful processing per pipeline semantics, with retries, dead-letter queues, and reconciliation.
+5. Monitor lag, retry counts, events missing projections, and display-data age.
 
-Một `LOGGED BATCH` trên nhiều partition có chi phí cao và **không cung cấp isolation/rollback như một transaction quan hệ**; không nên dùng như giải pháp mặc định để “đồng bộ mọi bảng”. Việc chọn batch, CDC hay event log cần dựa trên nhu cầu atomicity, thứ tự sự kiện và khả năng vận hành.
+A multi-partition `LOGGED BATCH` carries high overhead and **does not provide relational transaction isolation/rollback**; do not use it as a default way to "sync every table." Choosing batches, CDC, or an event log should rest on atomicity needs, event ordering, and operational feasibility.
 
-**Độ mới của projection** là một yêu cầu riêng. Đặt consistency `LOCAL_QUORUM` cho đọc/ghi từng bảng giúp cải thiện đảm bảo ở **replica của cùng dữ liệu**, nhưng không làm Q2 xuất hiện ngay khi Q1 vừa ghi xong nếu projector đang chậm.
+**Projection freshness** is a separate requirement. Setting `LOCAL_QUORUM` consistency for each table's reads/writes improves guarantees across **replicas of the same record**, yet does not make Q2 appear immediately after Q1 finishes writing if the projector is lagging.
 
-## 11. Các tình huống nghiệp vụ dễ bị bỏ sót
+## 11. Business edge cases easy to overlook
 
-### Sự kiện đến muộn hoặc sai thứ tự
+### Late-arriving or out-of-order events
 
-Thiết bị mất kết nối và gửi bù sự kiện từ hôm qua. Nếu hệ thống chọn bucket theo `received_at`, cảnh báo sẽ xuất hiện sai ngày so với trục thời gian nghiệp vụ. Ở đây đã chốt **theo `event_time` UTC**, nên projector phải xác định `event_day` từ `event_time`.
+A device goes offline and backfills yesterday's events. If the system picks buckets from `received_at`, alerts appear on the wrong day relative to the business timeline. Since we agreed on **UTC `event_time`**, the projector must derive `event_day` from `event_time`.
 
-Timestamp trong Cassandra có độ chính xác millisecond. Nếu hai event khác nhau trùng millisecond, cặp `device_id`/`event_id` giúp tách row. Nếu một nguồn retry cùng sự kiện nhưng đổi timestamp hoặc ID, cần chuẩn hóa và deduplicate từ tầng ingest.
+Timestamps in Cassandra have millisecond precision. If two distinct events collide on the same millisecond, `(device_id, event_id)` separates rows. If a source retries the same event with a modified timestamp or ID, normalize and deduplicate at ingestion.
 
-### Thiết bị chuyển chi nhánh
+### Devices changing sites
 
-Giả sử thiết bị D thuộc site A khi sự kiện xảy ra, nhưng hôm nay chuyển sang site B. Với hợp đồng “site **tại thời điểm sự kiện**”, row projection của sự kiện cũ tiếp tục thuộc A. Nếu product muốn lịch sử tái quy về site hiện tại, đó là **một access pattern khác**: cần thay đổi dữ liệu/đọc hoặc một job di chuyển bản chiếu, không nên âm thầm cập nhật `site_id` của các row cũ.
+Suppose device D belonged to site A when an event happened, but moved to site B today. Under the contract "site **at the time of the event**," historical projection rows stay under A. If product wants historical records reassigned to the current site, that is **a different access pattern**: it requires changing the read/data model or running a projection migration job rather than silently updating `site_id` on old rows.
 
-### Thêm filter trạng thái xử lý
+### Adding an acknowledgment status filter
 
-“Chỉ xem cảnh báo **chưa được xác nhận**” nghe giống một điều kiện `WHERE acknowledged = false`. Nhưng `acknowledged` là trạng thái có thể đổi, còn bảng hiện tại được khóa theo site/type/day/time. Nếu đưa trạng thái biến đổi vào partition key, đổi trạng thái thường buộc **xóa row cũ và ghi row mới**, phát sinh tombstone, lỗi đồng bộ và race conditions. Cần đánh giá lại yêu cầu: trạng thái ít thay đổi hay rất thường xuyên, có cần truy vấn theo trạng thái không, có thể giữ index riêng/hàng đợi tác vụ hay không. Đừng thêm một cột rồi giả định Cassandra lọc nó hiệu quả.
+"Show only **unacknowledged** alerts" sounds like `WHERE acknowledged = false`. Yet `acknowledged` is mutable, while the current table is keyed by site/type/day/time. Placing mutable state in a partition key forces status changes to **delete the old row and insert a new row**, creating tombstones, sync bugs, and race conditions. Re-evaluate the requirement: how frequently does status change, must queries filter by status, or can a separate index/task queue serve it? Never add a column assuming Cassandra filters it efficiently.
 
-### Xóa dữ liệu, retention và TTL
+### Data deletion, retention, and TTL
 
-Q1 và Q2 phải có quy tắc retention nhất quán theo yêu cầu pháp lý/sản phẩm. TTL của Cassandra thường tính từ thời điểm **ghi** row, nên sự kiện đến muộn có thể tồn tại lâu hơn thời gian muốn giữ nếu chỉ áp TTL cố định từ lúc ingest. TTL cũng tạo tombstone; chọn compaction và thời gian grace cần dựa trên đặc trưng ghi, sửa, xóa và replica repair.
+Q1 and Q2 must have aligned retention rules per legal/product requirements. Cassandra TTL typically starts from the **row write time**, so late events can linger past the intended window if a fixed TTL is applied from ingest time. TTL also generates tombstones; compaction strategy and grace periods must fit write/update/delete patterns and replica repair.
 
-Khi cần xóa toàn bộ dữ liệu thiết bị hoặc một khách hàng, phải tìm và xóa **mọi bản chiếu có liên quan**, không chỉ Q1. Thiết kế quyền xóa dữ liệu phải có một danh mục các bảng phục vụ truy vấn để không bỏ sót.
+When deleting all data for a device or tenant, locate and delete **every related projection**, not just Q1. Data-deletion workflows must keep a catalog of all query-serving tables so nothing is missed.
 
-### Partition nóng hoặc quá lớn
+### Hot or oversized partitions
 
-Nếu một site tạo hàng trăm nghìn cảnh báo/ngày, `(tenant, site, type, day)` có thể trở thành partition quá lớn hoặc hot partition. Cân nhắc bucket theo giờ, hoặc shard có kiểm soát, nhưng mỗi thay đổi sẽ tăng số partition cần truy vấn và độ khó phân trang. Đo thực tế bằng workload đại diện, gồm cả đợt tăng cảnh báo đồng loạt.
+If one site emits hundreds of thousands of alerts/day, `(tenant, site, type, day)` can become an oversized or hot partition. Consider hourly buckets or controlled sharding, remembering each change increases partitions queried and pagination complexity. Benchmark with representative workloads, including coordinated alert bursts.
 
-## 12. Kế hoạch triển khai thay đổi an toàn
+## 12. Safe rollout plan for changes
 
-Với một bảng mới, rủi ro lớn nhất thường nằm ở **migration dữ liệu và chuyển luồng đọc**, không phải câu `CREATE TABLE`.
+With a new table, the biggest risk usually lies in **data migration and read-path cutover**, not the `CREATE TABLE` statement.
 
-| Giai đoạn | Thực hiện | Dấu hiệu đạt |
+| Phase | Action | Exit signal |
 | --- | --- | --- |
-| 1. Chốt contract | Ký duyệt filter, sort, độ mới, retention, SLO, phân quyền | Ví dụ truy vấn và tiêu chí chấp nhận rõ ràng |
-| 2. Đo tải | Thu thập QPS, site lớn nhất, row/ngày, fan-out, dung lượng, p95/p99 | Biết partition có nằm trong ngưỡng đo được không |
-| 3. Tạo schema | Tạo bảng Q2, cấu hình RF/consistency theo cluster và migration | Schema sẵn sàng trên môi trường thử nghiệm |
-| 4. Triển khai projection | Kết nối ingest/replay/CDC, đo lag và lỗi | Sự kiện mới xuất hiện ở Q2 đúng khóa và thời gian |
-| 5. Backfill lịch sử | Quét lịch sử Q1 **theo các partition đã biết**; dùng metadata phù hợp để tránh truy vấn toàn cluster; ghi Q2 có kiểm soát tốc độ | Bù đủ khoảng lịch sử cần phục vụ, có checkpoint |
-| 6. Đối soát | So sánh sự kiện nguồn với projection theo sample/site/day, kiểm tra duplicate/missing | Sai khác trong ngưỡng thỏa thuận |
-| 7. Shadow read/canary | Chạy API mới cho nội bộ rồi nhóm nhỏ; đo latency, error, tombstone, lag | Đạt SLO và tính đúng |
-| 8. Chuyển traffic | Bật feature flag có thể rollback về API cũ hoặc tạm tắt màn hình mới | Có runbook và dashboard theo dõi |
-| 9. Dọn nợ kỹ thuật | Đảm bảo worker retry, retention, alert và chi phí vận hành ổn định | Ownership vận hành rõ ràng |
+| 1. Lock contract | Sign off filters, sort, freshness, retention, SLO, authorization | Clear example queries and acceptance criteria |
+| 2. Measure load | Gather QPS, largest site, rows/day, fan-out, storage, p95/p99 | Confirmed partitions stay within measured bounds |
+| 3. Create schema | Create Q2 table, configure RF/consistency per cluster and migration plan | Schema verified in staging environment |
+| 4. Deploy projector | Wire ingest/replay/CDC, track lag and errors | New events land in Q2 with accurate keys and timestamps |
+| 5. Backfill history | Scan Q1 history **by known partitions**; use appropriate metadata to avoid full-cluster scans; rate-limit Q2 writes | Covered required history range with checkpoints |
+| 6. Reconcile | Compare source events vs projections by sample/site/day, check duplicates/missing | Discrepancies within agreed threshold |
+| 7. Shadow read/canary | Run new API internally then for a small cohort; measure latency, errors, tombstones, lag | Meets SLO and correctness |
+| 8. Shift traffic | Enable feature flag with rollback to legacy API or screen toggle | Runbook and monitoring dashboards active |
+| 9. Clean up tech debt | Verify worker retries, retention, alerts, and steady operational cost | Clear operational ownership |
 
-**Backfill cần chú ý:** Q1 chia dữ liệu theo tenant–device–day, nên không thể lấy toàn bộ sự kiện của một site chỉ bằng một `WHERE site_id = ...`. Công việc backfill phải có nguồn danh sách thiết bị/partition có kiểm soát hoặc pipeline sự kiện lịch sử. Tránh dùng `SELECT *` toàn cluster và tránh nhiều lần `COUNT(*)` trên partition lớn để so sánh số lượng.
+**Backfill caution:** Q1 splits data by tenant–device–day, so you cannot fetch all events for a site using `WHERE site_id = ...`. Backfill jobs must use a controlled device/partition list or historical event pipeline. Avoid cluster-wide `SELECT *` and avoid repeated `COUNT(*)` over large partitions for count comparisons.
 
-**Trình tự an toàn:** tạo bảng Q2 → bật nguồn ghi cho dữ liệu mới → bù dữ liệu cũ → đối soát → mở đọc cho người dùng. Nếu backfill và luồng mới chạy đồng thời, cần khóa sự kiện ổn định để viết lại cùng row, và checkpoint để tiếp tục sau lỗi. Khi có sửa/xóa trong thời gian backfill, cần định nghĩa cách reconciliation cập nhật trạng thái cuối cùng.
+**Safe sequence:** create Q2 table → enable writes for new data → backfill historical data → reconcile → enable user reads. If backfill and live writes run concurrently, use stable event keys to idempotently overwrite the same row, and checkpoint progress to resume after failures. When edits/deletes occur during backfill, define how reconciliation settles final state.
 
-## 13. Kiểm thử cần chứng minh điều gì?
+## 13. What must testing prove?
 
-Các tình huống sau kiểm tra **đúng access pattern** thay vì chỉ xác nhận phương thức repository trả về dữ liệu:
+The following cases verify **the actual access pattern** rather than merely confirming a repository method returns data:
 
-| Thử nghiệm | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Hai thiết bị cùng site phát `BATTERY_LOW` trong một ngày | Cả hai xuất hiện trong timeline site, sắp theo `event_time` |
-| Hai tenant có cùng `site_id` tình cờ | Dữ liệu bị tách nhờ `tenant_id` trong partition key và kiểm tra quyền ở API |
-| Sự kiện tới đúng 00:00 UTC | Được ghi vào bucket ngày mới |
-| Cửa sổ 24h qua hai ngày UTC | API đọc hai partition, không bỏ sót ranh giới và không nhân đôi |
-| Hai cảnh báo có cùng millisecond | Tie-breaker ổn định và row không ghi đè nhau |
-| Gửi lại cùng event | Không tạo row trùng khi bộ khóa không đổi |
-| Q1 ghi thành công nhưng Q2 tạm lỗi | Pipeline retry/replay bổ sung được projection; có đo lag |
-| Site có sự kiện tăng đột biến | Độ trễ, partition size và compaction vẫn trong mức chấp nhận hoặc có phương án chia bucket |
-| Client đổi filter nhưng giữ cursor cũ | API từ chối cursor, không trộn trạng thái phân trang |
-| Người dùng không có quyền trên site | Bị từ chối trước truy vấn dữ liệu |
-| TTL hết hạn hoặc yêu cầu xóa dữ liệu | Các bảng projection liên quan đều tuân thủ chính sách retention/xóa |
+| Two devices at same site emit `BATTERY_LOW` on one day | Both appear in the site timeline ordered by `event_time` |
+| Two tenants happen to share the same `site_id` | Data stays isolated via `tenant_id` in partition key and API authorization |
+| Event arrives at exactly 00:00 UTC | Written into the new day's bucket |
+| 24h window spans two UTC days | API reads both partitions without missing boundaries or duplicating items |
+| Two alerts share the exact millisecond | Deterministic tie-breaker prevents rows from overwriting each other |
+| Same event redelivered | No duplicate rows when key tuple stays unchanged |
+| Q1 write succeeds while Q2 temporarily fails | Retry/replay pipeline fills projection; lag is measured |
+| Site experiences alert burst | Latency, partition size, and compaction stay within bounds or bucketing strategy holds |
+| Client changes filters while reusing old cursor | API rejects cursor instead of mixing pagination state |
+| User lacks authorization for site | Rejected before querying database |
+| TTL expires or data deletion requested | All related projection tables follow retention/deletion policy |
 
-Nên kiểm thử với **nhiều thiết bị, nhiều partition, sự kiện tới muộn và lưu lượng cao**. Một vài row chạy đúng trên máy cục bộ không chứng minh schema đã phù hợp tải sản xuất. Với bảng đọc định hướng time series, tập trung theo dõi p95/p99, timeout, page size, số partition truy vấn, dropped mutations, tombstone scan, compaction backlog và projection lag.
+Test with **many devices, many partitions, late events, and high throughput**. A handful of rows working locally does not prove a schema fits production load. For time-series-oriented read tables, closely track p95/p99, timeouts, page size, partitions queried, dropped mutations, tombstone scans, compaction backlog, and projection lag.
 
-## 14. Mẫu phiếu đánh giá trước khi chấp nhận một access pattern
+## 14. Evaluation sheet template before accepting an access pattern
 
-Mỗi yêu cầu bổ sung màn hình hoặc bộ lọc nên có một bản ghi ngắn, có thể gửi review:
+Every request to add a screen or filter should have a concise, reviewable record:
 
 ~~~text
-Tên truy vấn: Q2 — BATTERY_LOW gần nhất theo site
-Chủ sở hữu nghiệp vụ: Đội vận hành
-Đầu vào: tenantId, siteId, eventType, from, to, cursor
-Dữ liệu trả về: 50 bản ghi/trang, eventTime DESC
-Giới hạn: tối đa 24h/truy vấn, retention 30 ngày
-Độ mới dữ liệu: <= 10 giây (mục tiêu giả định)
-SLO: p95 <= 300 ms (mục tiêu giả định)
-Bảng nguồn: events_by_device_day
-Bảng đọc đề xuất: alerts_by_site_type_day
-Partition key mới: (tenant_id, site_id, event_type, event_day)
+Query name: Q2 — Latest BATTERY_LOW by site
+Business owner: Operations team
+Inputs: tenantId, siteId, eventType, from, to, cursor
+Returned data: 50 records/page, eventTime DESC
+Limits: max 24h/query, 30-day retention
+Data freshness: <= 10 seconds (assumed target)
+SLO: p95 <= 300 ms (assumed target)
+Source table: events_by_device_day
+Proposed read table: alerts_by_site_type_day
+New partition key: (tenant_id, site_id, event_type, event_day)
 Clustering key: event_time DESC, device_id ASC, event_id ASC
-Ghi bổ sung: chỉ sự kiện BATTERY_LOW
-Phân trang: paging state mỗi bucket + cursor API
-Rủi ro: projector lag, dữ liệu muộn, hot partition, backfill
-Đo lường: QPS, latency, lag, sai khác đối soát, dung lượng
-Điều kiện rollout: backfill đạt, có dashboard/rollback
-Điều kiện xem lại thiết kế: thêm filter hoặc vượt ngưỡng tải
+Additional writes: BATTERY_LOW events only
+Pagination: per-bucket paging state + API cursor
+Risks: projector lag, late data, hot partitions, backfill
+Measurements: QPS, latency, lag, reconciliation drift, storage
+Rollout criteria: backfill verified, dashboard/rollback ready
+Re-evaluation triggers: added filters or load threshold exceeded
 ~~~
 
-Bản đánh giá nên chỉ rõ **mẫu truy vấn nào được hỗ trợ** và mẫu nào chưa được hỗ trợ. Điều này giúp tránh dùng nhầm một bảng có tên nghe gần đúng nhưng partition key lại phục vụ một câu hỏi khác.
+The evaluation sheet should explicitly state **which query patterns are supported** and which are not. This prevents misusing a table whose name sounds close while its partition key answers a different question.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-**Bài A — Phát hiện thay đổi mẫu truy vấn.** Với bảng Q1, product muốn xem “10 thiết bị phát sinh nhiều `DISCONNECTED` nhất trên toàn hệ thống trong tuần”. Hãy giải thích vì sao Q1 không phù hợp để trả một câu trả lời nhanh; phân biệt nhu cầu thống kê/top-N với nhu cầu timeline và đề xuất kiến trúc aggregate hoặc OLAP hợp lý.
+**Exercise A — Spotting a query-pattern shift.** On the Q1 table, product wants "the top 10 devices generating the most `DISCONNECTED` events system-wide this week." Explain why Q1 is unsuitable for answering this quickly; distinguish statistical/top-N needs from timeline needs, and propose an appropriate aggregation or OLAP architecture.
 
-**Bài B — Thử một access pattern khác.** Product đổi Q2 thành “mọi loại cảnh báo của một site, không chọn `eventType`”. Hãy thiết kế lại partition key hoặc trình bày cách fan-out trên tập loại nhỏ; ước lượng số partition cần đọc trong 24 giờ và những thay đổi ở API cursor.
+**Exercise B — Trying another access pattern.** Product changes Q2 to "all alert types of a site, without selecting `eventType`." Redesign the partition key or describe fanning out across a small set of types; estimate partitions read over 24 hours and changes to the API cursor.
 
-**Bài C — Lập kế hoạch vận hành.** Cho site có 100.000 cảnh báo mỗi ngày, row projection trung bình 700 byte, retention 30 ngày, RF=3. Ước lượng dung lượng dữ liệu thô và dung lượng sao lưu theo RF (chưa tính overhead); đề xuất tiêu chí đo để quyết định bucket ngày hay giờ. Đừng dùng chỉ kích thước row trung bình để kết luận partition an toàn.
+**Exercise C — Operational planning.** Given a site with 100,000 alerts/day, average projection row 700 bytes, 30-day retention, RF=3. Estimate raw data size and RF-replicated size (excluding overhead); propose measurement criteria to choose between daily and hourly buckets. Do not use average row size alone to declare a partition safe.
 
-**Bài D — Tình huống lỗi.** Hệ thống ghi Q1 thành công nhưng projector Q2 dừng trong 45 phút. Hãy mô tả cách phát hiện độ trễ, replay idempotent, đối soát và điều kiện bật lại trang cảnh báo. Nêu khác biệt giữa đảm bảo đọc consistency của một bảng và tính đầy đủ của hai bảng do pipeline khác nhau cập nhật.
+**Exercise D — Failure scenario.** The system writes Q1 successfully, but the Q2 projector stops for 45 minutes. Describe how to detect lag, replay idempotently, reconcile, and decide when to re-enable the alerts screen. Explain the difference between single-table read consistency and cross-table completeness maintained by separate pipelines.
 
-**Tiêu chí hoàn thành:** người học xác định rõ thay đổi trong input/filter/sort, tìm đúng partition key cho từng truy vấn, ước lượng chi phí đọc và ghi, nhận diện rủi ro đồng bộ/backfill, đồng thời trình bày kế hoạch kiểm chứng trước khi đưa tính năng lên sản xuất.
+**Completion criteria:** learners clearly identify changes in inputs/filters/sorting, find the right partition key per query, estimate read and write costs, spot synchronization/backfill risks, and present a verification plan before shipping to production.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — CQL](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): khóa phân vùng, clustering order và truy vấn.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): mô hình dữ liệu phục vụ access pattern.
-- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): khóa chính tổng hợp và entity mapping.
-- [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, repository và paging.
-- [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): truy vấn bằng template và criteria.
+- [Apache Cassandra — CQL](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): partition keys, clustering order, and queries.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): data models serving access patterns.
+- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): composite primary keys and entity mapping.
+- [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, repositories, and paging.
+- [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): querying with template and criteria.

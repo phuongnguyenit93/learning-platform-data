@@ -1,15 +1,15 @@
-# Xác thực trong cluster bằng ServiceAccount
+# In-Cluster Authentication with ServiceAccount
 
-## 1. ServiceAccount giải quyết vấn đề gì?
+## 1. What Problem Does a ServiceAccount Solve?
 
-Khi ứng dụng Spring chạy trong Kubernetes và cần đọc ConfigMap, Secret, Service hoặc EndpointSlice qua Kubernetes API, API server phải biết request đến từ danh tính nào. ServiceAccount cung cấp danh tính cho workload trong cluster.
+When a Spring application runs in Kubernetes and needs to read ConfigMaps, Secrets, Services, or EndpointSlices via the Kubernetes API, the API server must know which identity the request comes from. A ServiceAccount provides that identity for a workload inside the cluster.
 
-ServiceAccount không phải tài khoản người dùng của con người và cũng không phải credential của API nghiệp vụ. Nó là một identity namespaced được Pod sử dụng khi gọi Kubernetes API.
+A ServiceAccount is not a human user account and is not a credential for business APIs. It is a namespaced identity used by a Pod when calling the Kubernetes API.
 
-Một đường gọi đầy đủ có hai bước:
+A complete call path has two steps:
 
-1. **Authentication** xác định request thuộc ServiceAccount nào.
-2. **Authorization** kiểm tra ServiceAccount đó được phép làm gì bằng RBAC.
+1. **Authentication** determines which ServiceAccount the request belongs to.
+2. **Authorization** checks what that ServiceAccount is allowed to do via RBAC.
 
 ~~~text
 Spring Pod
@@ -18,46 +18,46 @@ Spring Pod
    v
 kube-apiserver
    |
-   +--> Authentication: đây là ServiceAccount nào?
+   +--> Authentication: which ServiceAccount is this?
    |
-   +--> Authorization: identity này có verb/resource/scope phù hợp không?
+   +--> Authorization: does this identity have the right verb/resource/scope?
    |
    v
 Kubernetes API response
 ~~~
 
-Nếu checkout chỉ gọi http://orders:8080 bằng Service DNS, nó không cần ServiceAccount có quyền list Pod để gửi HTTP. Nếu checkout dùng Spring Cloud Kubernetes Discovery hoặc Config integration dựa trên Kubernetes API, ServiceAccount và RBAC trở thành một phần của thiết kế.
+If `checkout` only calls `http://orders:8080` via Service DNS, it does not need a ServiceAccount with permission to list Pods in order to send HTTP requests. If `checkout` uses Spring Cloud Kubernetes Discovery or Config integration backed by the Kubernetes API, ServiceAccount and RBAC become part of the design.
 
-## 2. ServiceAccount và User khác nhau
+## 2. ServiceAccount vs. User
 
-Kubernetes có thể xác thực nhiều loại danh tính:
+Kubernetes can authenticate multiple types of identities:
 
-- người vận hành dùng certificate, token hoặc cơ chế tích hợp;
-- controller dùng ServiceAccount;
-- Pod dùng ServiceAccount được gán;
-- hệ thống bên ngoài dùng identity được cluster hỗ trợ.
+- operators using certificates, tokens, or integrated mechanisms;
+- controllers using ServiceAccounts;
+- Pods using their assigned ServiceAccounts;
+- external systems using cluster-supported identities.
 
-ServiceAccount được định danh theo namespace và tên, có dạng khái niệm:
+A ServiceAccount is identified by its namespace and name, conceptually in the form:
 
 ~~~text
 system:serviceaccount:<namespace>:<name>
 ~~~
 
-Ví dụ ServiceAccount tên checkout trong namespace shop được nhận diện khác với ServiceAccount checkout trong namespace staging.
+For example, a ServiceAccount named `checkout` in the `shop` namespace is identified differently from a ServiceAccount named `checkout` in the `staging` namespace.
 
-Không nên dùng ServiceAccount mặc định cho mọi workload. Dùng danh tính riêng giúp:
+Do not use the default ServiceAccount for every workload. Using a dedicated identity helps to:
 
-- ghi rõ ứng dụng nào đang gọi API;
-- cấp quyền theo đúng nhu cầu;
-- thu hồi hoặc thay đổi quyền của một workload riêng;
-- đọc audit log dễ hơn;
-- tránh một ứng dụng thừa hưởng quyền của ứng dụng khác.
+- make clear which application is calling the API;
+- grant permissions according to actual need;
+- revoke or change permissions for a single workload independently;
+- read audit logs more easily;
+- prevent one application from inheriting permissions of another.
 
-Tạo ServiceAccount không tự cấp quyền đọc resource. Quyền đến từ Role, ClusterRole và Binding.
+Creating a ServiceAccount does not automatically grant permission to read resources. Permissions come from Roles, ClusterRoles, and Bindings.
 
-## 3. Gán ServiceAccount cho Pod
+## 3. Assigning a ServiceAccount to a Pod
 
-Manifest tối thiểu:
+Minimal manifest:
 
 ~~~yaml
 apiVersion: v1
@@ -87,22 +87,22 @@ spec:
           image: registry.example.com/checkout:1.0.0
 ~~~
 
-Trường serviceAccountName nằm trong Pod template. Với Deployment, mọi Pod mới tạo từ template sẽ dùng ServiceAccount checkout. Pod đã tồn tại không tự đổi identity chỉ vì Deployment template được sửa; rollout hoặc thay Pod là một phần của quy trình cập nhật.
+The `serviceAccountName` field is inside the Pod template. With a Deployment, every newly created Pod from that template uses the `checkout` ServiceAccount. Existing Pods do not automatically change identity just because the Deployment template is edited; rolling out or replacing Pods is part of the update process.
 
-Nếu không chỉ rõ serviceAccountName, Pod có thể dùng ServiceAccount mặc định trong namespace theo cấu hình cluster. Không nên dựa vào hành vi mặc định cho workload cần quyền đặc biệt.
+If `serviceAccountName` is not specified, the Pod may use the `default` ServiceAccount in the namespace depending on cluster configuration. Do not rely on default behavior for workloads requiring specific permissions.
 
-## 4. Token trong cluster
+## 4. In-Cluster Tokens
 
-### 4.1. Client trong cluster lấy thông tin gì?
+### 4.1. What Information Does an In-Cluster Client Obtain?
 
-Một Kubernetes client chạy trong Pod thường cần:
+A Kubernetes client running inside a Pod typically needs:
 
-- endpoint API server;
-- CA certificate để xác minh server;
-- token hoặc credential của ServiceAccount;
-- namespace mặc định nếu client cần giới hạn phạm vi.
+- the API server endpoint;
+- the CA certificate to verify the server;
+- the ServiceAccount token or credentials;
+- the default namespace if the client needs to scope requests.
 
-Kubernetes có thể đưa thông tin ServiceAccount vào Pod qua projected volume. Đường dẫn thường gặp trong container là:
+Kubernetes can inject ServiceAccount information into a Pod via a projected volume. Common paths inside the container are:
 
 ~~~text
 /var/run/secrets/kubernetes.io/serviceaccount/token
@@ -110,59 +110,59 @@ Kubernetes có thể đưa thông tin ServiceAccount vào Pod qua projected volu
 /var/run/secrets/kubernetes.io/serviceaccount/namespace
 ~~~
 
-Đây là đường dẫn phổ biến, không nên coi là hợp đồng để ứng dụng tự hard-code trong mọi môi trường. Client library thường cung cấp cơ chế in-cluster configuration để đọc thông tin theo cách phù hợp.
+These are common paths, not a contract that an application should hard-code across every environment. Client libraries usually provide an in-cluster configuration mechanism to read this information appropriately.
 
-Spring Cloud Kubernetes và client library bên dưới có thể dùng in-cluster configuration khi ứng dụng chạy trong Pod. Ứng dụng thường không cần tự viết code đọc token nếu integration đã hỗ trợ cách cấu hình này.
+Spring Cloud Kubernetes and its underlying client library can use in-cluster configuration when the application runs in a Pod. The application typically does not need custom code to read the token if the integration already supports this configuration style.
 
-### 4.2. Token không phải mật khẩu ứng dụng
+### 4.2. A Token Is Not an Application Password
 
-ServiceAccount token dùng để xác thực với Kubernetes API. Nó không tự xác thực checkout với orders và không nên được gửi vào header của API nghiệp vụ trừ khi đó là một thiết kế identity rõ ràng, được bảo vệ riêng.
+A ServiceAccount token is used to authenticate to the Kubernetes API. It does not authenticate `checkout` to `orders` and should not be sent in business API headers unless that is an explicit, separately secured identity design.
 
-Không:
+Do not:
 
-- đưa token vào image;
-- commit token vào source;
-- ghi token vào log;
-- truyền token qua URL;
-- dùng token Kubernetes làm credential chung cho nhiều API.
+- bake tokens into container images;
+- commit tokens into source control;
+- write tokens to logs;
+- pass tokens in URLs;
+- reuse the Kubernetes token as a shared credential across multiple APIs.
 
-Nếu orders cần xác thực checkout, dùng cơ chế authentication của API nghiệp vụ, mTLS, workload identity hoặc token audience phù hợp theo thiết kế bảo mật của hệ thống.
+If `orders` needs to authenticate `checkout`, use business API authentication mechanisms, mTLS, workload identity, or an appropriate token audience according to the system's security design.
 
-### 4.3. Token ngắn hạn và projected token
+### 4.3. Short-Lived Tokens and Projected Tokens
 
-Các cluster hiện đại thường dùng ServiceAccount token có thời hạn và audience. Token có thể được kubelet hoặc cơ chế projected volume cập nhật khi sắp hết hạn. Ứng dụng hoặc client library cần đọc và refresh theo cách được hỗ trợ, thay vì giả định token là chuỗi vĩnh viễn.
+Modern clusters often use ServiceAccount tokens with expiration times and audiences. Tokens may be updated by the kubelet or the projected volume mechanism when nearing expiration. The application or client library must read and refresh them using supported mechanisms rather than assuming a token is a permanent string.
 
-Một client tự giữ token trong memory phải biết thời hạn của token và cách refresh. Thông thường nên dùng thư viện Kubernetes hoặc integration đã xử lý in-cluster authentication.
+A client holding a token in memory must track token expiration and refresh behavior. Usually, it is best to rely on a Kubernetes library or integration that already handles in-cluster authentication.
 
-Audience của token cũng quan trọng. Token dành cho một audience không nhất thiết hợp lệ với một API khác. Không mở rộng audience tùy tiện chỉ để làm lỗi authentication biến mất.
+The token's audience also matters. A token issued for one audience is not necessarily valid for another API. Do not broaden audiences arbitrarily just to make authentication errors disappear.
 
-## 5. Authentication không phải authorization
+## 5. Authentication Is Not Authorization
 
-Authentication trả lời “đây là ai?”. Authorization trả lời “identity này được phép làm gì?”.
+Authentication answers "who is this?". Authorization answers "what is this identity allowed to do?".
 
-Ví dụ:
+For example:
 
-- Token hợp lệ xác thực request là ServiceAccount checkout.
-- RBAC không có rule phù hợp khiến request bị từ chối 403.
-- Token hết hạn hoặc sai CA có thể khiến authentication hoặc TLS thất bại.
-- API server không truy cập được là lỗi kết nối, không phải lỗi RBAC.
+- A valid token authenticates the request as the `checkout` ServiceAccount.
+- Missing RBAC rules cause the request to be rejected with 403.
+- An expired token or wrong CA can cause authentication or TLS to fail.
+- An unreachable API server is a connectivity error, not an RBAC error.
 
-Bảng phân loại:
+Classification table:
 
-| Hiện tượng | Lớp cần kiểm tra |
+| Symptom | Layer to Check |
 | --- | --- |
-| Không kết nối được API server | DNS, route, Service và port API |
-| TLS certificate không hợp lệ | CA bundle, endpoint và trust configuration |
-| 401 Unauthorized | Token, audience, expiration hoặc authentication |
-| 403 Forbidden | Role, ClusterRole, Binding, verb, resource và namespace |
-| 404 Not Found | API path, group/version hoặc tên resource |
-| Request thành công nhưng không có dữ liệu | Selector, namespace, resource state và filter |
+| Cannot connect to API server | DNS, route, Service, and API port |
+| Invalid TLS certificate | CA bundle, endpoint, and trust configuration |
+| 401 Unauthorized | Token, audience, expiration, or authentication |
+| 403 Forbidden | Role, ClusterRole, Binding, verb, resource, and namespace |
+| 404 Not Found | API path, group/version, or resource name |
+| Request succeeds but returns no data | Selector, namespace, resource state, and filters |
 
-Không giải quyết 403 bằng cách thay token nếu token đã xác thực đúng nhưng identity không có quyền. Khi đó cần điều chỉnh RBAC theo nguyên tắc tối thiểu.
+Do not try to fix a 403 by replacing the token if the token already authenticates properly and the identity simply lacks permission. In that case, adjust RBAC according to the principle of least privilege.
 
-## 6. Role giới hạn trong một namespace
+## 6. Role Scoped to a Single Namespace
 
-Giả sử checkout cần đọc ConfigMap tên checkout-settings trong namespace shop. Có thể tạo Role:
+Suppose `checkout` needs to read a ConfigMap named `checkout-settings` in the `shop` namespace. You can create a Role:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -177,17 +177,17 @@ rules:
     verbs: ["get"]
 ~~~
 
-Role này thể hiện phạm vi hẹp:
+This Role demonstrates a narrow scope:
 
-- core API group được biểu diễn bằng chuỗi rỗng;
-- chỉ đọc ConfigMap;
-- chỉ một resource name;
-- chỉ verb get;
-- chỉ namespace shop.
+- the core API group is represented by an empty string;
+- only reads ConfigMaps;
+- only a single resource name;
+- only the `get` verb;
+- only the `shop` namespace.
 
-Không phải mọi thư viện đều chỉ dùng get một tên cụ thể. Một integration có thể cần list và watch để tìm hoặc theo dõi resource. Quyền phải khớp behavior thực tế của integration, nhưng không nên thêm list/watch chỉ vì thuận tiện khi chưa cần.
+Not every library uses only `get` on a specific name. An integration may need `list` and `watch` to discover or track resources. Permissions must match the actual behavior of the integration, though you should not add `list`/`watch` merely for convenience when unnecessary.
 
-Binding ServiceAccount vào Role:
+Binding the ServiceAccount to the Role:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -205,11 +205,11 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-RoleBinding là namespaced. Subject ServiceAccount cần ghi đúng namespace; RoleBinding trong shop không làm ServiceAccount checkout ở namespace khác được quyền.
+A RoleBinding is namespaced. The ServiceAccount subject must specify the exact namespace; a RoleBinding in `shop` does not grant permissions to a `checkout` ServiceAccount in another namespace.
 
-## 7. Role cho DiscoveryClient
+## 7. Role for DiscoveryClient
 
-Nếu DiscoveryClient cần đọc Service và EndpointSlice trong namespace shop, ví dụ khái niệm:
+If DiscoveryClient needs to read Services and EndpointSlices in the `shop` namespace, a conceptual example is:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -244,28 +244,28 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Resource và verb cụ thể phụ thuộc implementation, phiên bản và cách discovery được cấu hình. Có integration đọc Endpoints, có integration dùng EndpointSlice hoặc đọc thêm resource liên quan. Không sao chép rule này mà không kiểm tra nhu cầu thực tế.
+Specific resources and verbs depend on the implementation, version, and how discovery is configured. Some integrations read `Endpoints`, while others use `EndpointSlice` or read additional related resources. Do not copy this rule without checking actual requirements.
 
-Nếu checkout chỉ dùng DNS Service, không cần Role discovery này.
+If `checkout` only uses Service DNS, this discovery Role is not needed.
 
-## 8. ClusterRole và khi nào cần phạm vi cluster
+## 8. ClusterRole and When Cluster Scope Is Needed
 
-ClusterRole có thể mô tả quyền cấp cluster hoặc quyền có thể bind vào một namespace. Dùng ClusterRoleBinding sẽ cấp quyền theo phạm vi cluster cho subject, nên cần thận trọng.
+A ClusterRole can describe cluster-level permissions or permissions that can be bound within a single namespace. Using a ClusterRoleBinding grants cluster-wide permissions to the subject, so use caution.
 
-Chỉ cân nhắc phạm vi cluster khi yêu cầu thật sự là:
+Only consider cluster scope when the requirement truly involves:
 
-- discovery trên nhiều namespace;
-- controller quản lý resource toàn cluster;
-- policy hoặc operator cần đọc resource cấp cluster;
-- một integration được thiết kế rõ để quan sát nhiều namespace.
+- discovery across multiple namespaces;
+- controllers managing cluster-wide resources;
+- policies or operators that need to read cluster-level resources;
+- an integration explicitly designed to observe multiple namespaces.
 
-Nếu ứng dụng chỉ đọc ConfigMap và Service trong shop, Role và RoleBinding trong shop thường dễ kiểm tra hơn.
+If the application only reads ConfigMaps and Services in `shop`, a Role and RoleBinding in `shop` are usually easier to audit.
 
-Một ClusterRole có thể được bind vào một namespace bằng RoleBinding, nhưng cần đọc rõ namespace của binding và resource scope. Không suy ra rằng mọi ClusterRole đều buộc phải dùng ClusterRoleBinding.
+A ClusterRole can be bound to a single namespace using a RoleBinding, though you should clearly verify the binding's namespace and resource scope. Do not assume every ClusterRole must be paired with a ClusterRoleBinding.
 
-## 9. Automount và giảm bề mặt credential
+## 9. Automount and Reducing the Credential Surface
 
-Pod có thể tự động nhận ServiceAccount token theo cấu hình. Nếu workload không gọi Kubernetes API, có thể cân nhắc tắt automount cho Pod hoặc ServiceAccount:
+Pods can automatically receive a ServiceAccount token depending on configuration. If a workload does not call the Kubernetes API, consider disabling automount on the Pod or ServiceAccount:
 
 ~~~yaml
 apiVersion: v1
@@ -276,7 +276,7 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Hoặc ở Pod:
+Or on the Pod:
 
 ~~~yaml
 spec:
@@ -286,166 +286,167 @@ spec:
       image: registry.example.com/orders:1.0.0
 ~~~
 
-Không tắt token một cách máy móc nếu Spring Cloud Kubernetes integration cần gọi API. Cần xác định workload nào thực sự cần identity Kubernetes.
+Do not disable the token mechanically if Spring Cloud Kubernetes integrations need to call the API. Identify which workloads genuinely need a Kubernetes identity.
 
-Nếu Pod có sidecar hoặc agent cần token, việc tắt ở Pod có thể ảnh hưởng thành phần đó. Phạm vi automount phải được đánh giá cùng toàn bộ Pod design.
+If the Pod has a sidecar or agent that requires a token, disabling it at the Pod level can break that component. Automount scope must be evaluated alongside the entire Pod design.
 
-Nguyên tắc là không đưa credential Kubernetes vào workload chỉ gọi HTTP Service. Giảm token không cần thiết giúp hạn chế tác động khi một container bị khai thác.
+The principle is not to place Kubernetes credentials into workloads that only call HTTP Services. Eliminating unnecessary tokens limits the blast radius if a container is compromised.
 
-## 10. ServiceAccount cho Spring Cloud Kubernetes
+## 10. ServiceAccount for Spring Cloud Kubernetes
 
-Trước khi bật discovery hoặc config integration, ghi rõ:
+Before enabling discovery or config integration, document clearly:
 
 ~~~text
 Workload: checkout
 Namespace: shop
 ServiceAccount: checkout
 API resources: ConfigMap, Service, EndpointSlice
-Verbs: get/list/watch theo integration
-Scope: namespace shop
-Fallback: giá trị cache hoặc fail startup theo chính sách
+Verbs: get/list/watch per integration
+Scope: shop namespace
+Fallback: cached values or fail startup per policy
 ~~~
 
-Spring Cloud Kubernetes có thể dùng Kubernetes client library để tự nhận in-cluster configuration. Ứng dụng cần cấu hình đúng namespace, tên resource và mode discovery/config. Tên property và starter phải khớp phiên bản dependency của dự án.
+Spring Cloud Kubernetes can use the Kubernetes client library to automatically pick up in-cluster configuration. The application must configure the proper namespace, resource names, and discovery/config mode. Property names and starters must match the project's dependency version.
 
-Nếu integration không cần API server vì ConfigMap được inject bằng env hoặc volume, không bật client API chỉ để đọc lại dữ liệu đã có trong Pod.
+If the integration does not need the API server because ConfigMaps are injected via environment variables or volumes, do not enable the API client just to re-read data already present in the Pod.
 
-Khi API server tạm thời lỗi:
+When the API server temporarily fails:
 
-- discovery có thể dùng danh sách cache trong thời gian giới hạn;
-- config có thể dùng giá trị hiện hành;
-- startup có thể fail nếu cấu hình bắt buộc;
-- watcher cần reconnect;
-- ứng dụng phải có metric để cho biết dữ liệu đã cũ.
+- discovery can use the cached list for a bounded time;
+- config can retain current values;
+- startup can fail if configuration is mandatory;
+- watchers need to reconnect;
+- the application must expose metrics indicating stale data.
 
-Các lựa chọn này là chính sách ứng dụng, không tự sinh ra từ ServiceAccount.
+These choices are application policies; they do not emerge automatically from a ServiceAccount.
 
-## 11. Kiểm tra quyền của ServiceAccount
+## 11. Checking ServiceAccount Permissions
 
-Người vận hành có thể kiểm tra quyền dự kiến bằng auth can-i:
+Operators can check expected permissions using `auth can-i`:
 
 ~~~bash
 kubectl auth can-i get configmaps/checkout-settings \
   --as=system:serviceaccount:shop:checkout -n shop
 
 kubectl auth can-i list endpointslices \
+  --api-group=discovery.k8s.io \
   --as=system:serviceaccount:shop:checkout -n shop
 
 kubectl auth can-i list secrets \
   --as=system:serviceaccount:shop:checkout -n shop
 ~~~
 
-Kết quả mong muốn trong ví dụ:
+Expected results in this example:
 
-- get ConfigMap cần thiết: yes;
-- list EndpointSlice nếu discovery cần: yes;
-- list Secret khi không dùng Secret: no.
+- get required ConfigMap: `yes`;
+- list EndpointSlice if discovery needs it: `yes`;
+- list Secret when Secrets are unused: `no`.
 
-Lệnh này kiểm tra authorization theo policy hiện tại. Nó không chứng minh Pod có thể kết nối API server, token còn hạn, CA đúng hoặc integration dùng đúng namespace.
+This command checks authorization against the current policy. It does not prove the Pod can reach the API server, that the token is unexpired, that the CA is correct, or that the integration targets the right namespace.
 
-Không cấp quyền list Secret chỉ để thử xem RBAC có hoạt động hay không. Kiểm tra đúng resource cần thiết và thu hồi quyền tạm thời sau chẩn đoán.
+Do not grant permission to list Secrets just to test whether RBAC works. Check only the required resources and revoke any temporary diagnostic permissions afterward.
 
-## 12. Kiểm tra từ bên trong Pod
+## 12. Inspecting from Inside a Pod
 
-Khi cần chẩn đoán sâu, một client trong Pod có thể gọi API server bằng token và CA theo cơ chế được cluster hỗ trợ. Tuy nhiên, không nên in token ra terminal hoặc log.
+When deep diagnostics are needed, a client inside the Pod can call the API server using the token and CA via cluster-supported mechanisms. However, never print the token to a terminal or log.
 
-Một quy trình an toàn hơn:
+A safer workflow:
 
-1. Xác định Pod dùng ServiceAccount nào.
-2. Kiểm tra Role và Binding bằng quyền người vận hành.
-3. Dùng auth can-i để kiểm tra authorization.
-4. Xem event và log của integration.
-5. Kiểm tra endpoint API, CA và lỗi TLS mà không tiết lộ credential.
-6. Chỉ gọi resource tối thiểu cần kiểm tra.
+1. Identify which ServiceAccount the Pod uses.
+2. Inspect Roles and Bindings with operator privileges.
+3. Use `auth can-i` to verify authorization.
+4. Check integration events and logs.
+5. Verify the API endpoint, CA, and TLS errors without exposing credentials.
+6. Call only the minimal resource needed for verification.
 
-Ứng dụng production không nên tích hợp lệnh shell chẩn đoán vào health endpoint. Health endpoint không nên đọc toàn bộ Secret hoặc list mọi resource chỉ để báo “UP”.
+Production applications should not embed diagnostic shell commands into health endpoints. Health endpoints should not read all Secrets or list every resource just to report "UP".
 
-## 13. Token và rotation
+## 13. Tokens and Rotation
 
-Khi token được cấp theo projected volume, nội dung file có thể được thay đổi trong vòng đời Pod. Client library cần biết cách reload token hoặc tạo request bằng credential mới.
+When a token is provisioned via a projected volume, file contents can change during the Pod's lifecycle. The client library needs to know how to reload the token or issue requests using the refreshed credentials.
 
-Không đọc token một lần ở static initializer rồi giữ mãi nếu token có thời hạn. Nếu thư viện được dùng đã cung cấp in-cluster authentication và refresh, ưu tiên cơ chế đó.
+Do not read the token once in a static initializer and hold onto it forever if the token has an expiration. If the library in use already provides in-cluster authentication and refresh, prefer that mechanism.
 
-Khi rotation hoặc đổi Role:
+During rotation or Role changes:
 
-- request mới có thể thấy quyền mới sau khi policy được cập nhật;
-- client không nên cache authorization decision vô thời hạn;
-- token mới không tự mở quyền nếu RBAC chưa đổi;
-- token cũ không nên được coi là an toàn sau khi identity bị thu hồi;
-- cần theo dõi lỗi 401 và 403 riêng.
+- new requests can see updated permissions after the policy updates;
+- clients should not cache authorization decisions indefinitely;
+- a new token does not automatically grant permissions if RBAC has not changed;
+- an old token should not be treated as safe after an identity is revoked;
+- 401 and 403 errors should be tracked separately.
 
-Token authentication và RBAC update là hai sự kiện khác nhau. Đổi một không tự đổi sự kiện kia.
+Token authentication and RBAC updates are two distinct events. Changing one does not automatically change the other.
 
-## 14. Những lỗi phổ biến
+## 14. Common Mistakes
 
-### Pod dùng nhầm ServiceAccount
+### Pod Uses the Wrong ServiceAccount
 
-Deployment không có serviceAccountName hoặc template chưa rollout. Kiểm tra identity của Pod thật, không chỉ manifest mong muốn.
+The Deployment omits `serviceAccountName` or the template has not rolled out yet. Inspect the identity of the actual Pod, not just the desired manifest.
 
-### ServiceAccount tồn tại nhưng bị 403
+### ServiceAccount Exists but Gets 403
 
-Có thể thiếu RoleBinding, binding trỏ sai tên, resource sai apiGroup, verb thiếu hoặc namespace không đúng.
+There may be a missing RoleBinding, a binding pointing to the wrong name, a resource with the wrong `apiGroup`, a missing verb, or an incorrect namespace.
 
-### Token có nhưng API vẫn từ chối
+### Token Is Present but the API Still Rejects It
 
-Kiểm tra expiration, audience, CA, endpoint và clock của môi trường. Không mở quyền rộng hơn trước khi xác định lớp lỗi.
+Check expiration, audience, CA, endpoint, and environment clock skew. Do not widen permissions before identifying the failing layer.
 
-### Config integration đọc được một resource nhưng không watch được
+### Config Integration Reads One Resource but Cannot Watch
 
-get/list thành công không đồng nghĩa watch được. Cần kiểm tra verb watch và behavior của integration.
+Successful `get`/`list` does not imply `watch` works. Check the `watch` verb and the integration's behavior.
 
-### Discovery đọc Service nhưng không có instance
+### Discovery Reads Services but Finds No Instances
 
-Kiểm tra EndpointSlice, selector, readiness, namespace và cách integration lọc endpoint. Quyền API chỉ là một phần của đường discovery.
+Check EndpointSlices, selectors, readiness, namespace, and how the integration filters endpoints. API permissions are only one piece of the discovery path.
 
-### Tắt automount làm ứng dụng lỗi
+### Disabling Automount Breaks the Application
 
-Workload hoặc sidecar thật sự cần Kubernetes API. Khôi phục ở phạm vi cần thiết và cấp quyền tối thiểu thay vì bật quyền cluster-wide.
+The workload or a sidecar genuinely needs the Kubernetes API. Restore it at the necessary scope and grant least-privilege permissions rather than enabling cluster-wide rights.
 
-### Dùng token Kubernetes cho API nghiệp vụ
+### Using the Kubernetes Token for Business APIs
 
-Hai trust domain bị trộn lẫn. Thiết kế lại authentication của API nghiệp vụ và chỉ dùng ServiceAccount token cho Kubernetes API khi cần.
+Two trust domains are being mixed. Redesign business API authentication and use the ServiceAccount token solely for the Kubernetes API when needed.
 
-## 15. Bài tập thiết kế quyền
+## 15. Permission Design Exercise
 
-Giả sử checkout có ba chế độ:
+Suppose `checkout` has three modes:
 
-| Chế độ | Nhu cầu | Quyền dự kiến |
+| Mode | Requirement | Expected Permissions |
 | --- | --- | --- |
-| DNS only | Gọi orders bằng Service | Không cần đọc Kubernetes API |
-| Config startup | Đọc ConfigMap lúc startup qua API | get ConfigMap cụ thể |
-| Discovery runtime | Theo dõi Service và EndpointSlice | get/list/watch resource discovery |
+| DNS only | Call `orders` via Service | No Kubernetes API read permissions needed |
+| Config startup | Read ConfigMap at startup via API | `get` on the specific ConfigMap |
+| Discovery runtime | Track Services and EndpointSlices | `get`/`list`/`watch` on discovery resources |
 
-Hãy tạo ServiceAccount riêng cho checkout và chọn Role theo chế độ. Không dùng một ClusterRole có quyền đọc Pod, Secret, Service và ConfigMap chỉ vì có thể dùng cho cả ba.
+Create a dedicated ServiceAccount for `checkout` and choose the Role matching the mode. Do not use a single ClusterRole granting read access to Pods, Secrets, Services, and ConfigMaps just because it covers all three cases.
 
-Nếu sau này bật Configuration Watcher, cập nhật thiết kế thành một thay đổi có kiểm soát:
+If you later enable Configuration Watcher, update the design as a controlled change:
 
-- resource mới cần watch là gì;
-- namespace nào;
-- verb nào;
-- cấu hình mới áp dụng ra sao;
-- API mất kết nối thì fallback thế nào;
-- log và metric nào chứng minh watcher đang hoạt động.
+- what new resources need to be watched;
+- which namespaces;
+- which verbs;
+- how new configuration is applied;
+- how fallback behaves if the API loses connectivity;
+- which logs and metrics prove the watcher is operating.
 
-## 16. Quy trình triển khai an toàn
+## 16. Safe Deployment Workflow
 
-1. Tạo ServiceAccount riêng trong namespace workload.
-2. Gán ServiceAccount vào Pod template.
-3. Xác định chính xác resource và verb integration cần.
-4. Tạo Role trong namespace nếu phạm vi namespace đủ.
-5. Tạo RoleBinding trỏ đúng ServiceAccount.
-6. Kiểm tra auth can-i với danh tính đầy đủ.
-7. Triển khai một replica và quan sát log authentication/authorization.
-8. Kiểm tra hành vi khi API server tạm thời không truy cập được.
-9. Bảo vệ token, Secret và log.
-10. Chỉ mở rộng sang ClusterRole khi có yêu cầu được ghi rõ.
+1. Create a dedicated ServiceAccount in the workload namespace.
+2. Assign the ServiceAccount in the Pod template.
+3. Identify the exact resources and verbs required by the integration.
+4. Create a Role in the namespace if namespace scope is sufficient.
+5. Create a RoleBinding pointing to the exact ServiceAccount.
+6. Verify with `auth can-i` using the full identity.
+7. Deploy one replica and observe authentication/authorization logs.
+8. Test behavior when the API server is temporarily unreachable.
+9. Protect tokens, Secrets, and logs.
+10. Expand to a ClusterRole only when explicitly required and documented.
 
-Không dùng quyền quản trị cluster để chữa lỗi cấu hình namespace. Không dùng token của người vận hành trong image hoặc Secret của ứng dụng.
+Do not use cluster-admin privileges to work around namespace configuration errors. Do not embed operator tokens in images or application Secrets.
 
-## 17. Kết luận
+## 17. Conclusion
 
-ServiceAccount cung cấp danh tính cho Pod khi gọi Kubernetes API. Token và CA giúp client xác thực với API server; RBAC quyết định identity đó được phép đọc hoặc watch resource nào. Tạo ServiceAccount không tự cấp quyền, và có token hợp lệ không đồng nghĩa request được authorization.
+A ServiceAccount provides an identity for a Pod when calling the Kubernetes API. The token and CA allow the client to authenticate to the API server; RBAC determines which resources that identity may read or watch. Creating a ServiceAccount does not grant permissions on its own, and having a valid token does not mean a request is authorized.
 
-Với Spring Cloud Kubernetes, hãy tách ba trường hợp: gọi Service qua DNS không nhất thiết cần Kubernetes API; discovery hoặc config integration có thể cần ServiceAccount và Role; watcher cần thêm quyền watch và cơ chế reconnect. Dùng identity riêng, Role namespaced và quyền tối thiểu giúp ứng dụng dễ kiểm tra hơn và giảm tác động khi credential hoặc container bị lộ.
+For Spring Cloud Kubernetes, separate three cases: calling Services via DNS does not necessarily require the Kubernetes API; discovery or config integration may require a ServiceAccount and Role; watchers additionally require `watch` permissions and reconnect handling. Using dedicated identities, namespaced Roles, and least-privilege permissions makes applications easier to audit and limits impact if a credential or container is compromised.
 
-Authentication trong cluster là nền tảng cho DiscoveryClient, ConfigMap, Secret và Configuration Watcher, nhưng nó không thay thế authentication của API nghiệp vụ giữa các service.
+In-cluster authentication is the foundation for DiscoveryClient, ConfigMap, Secret, and Configuration Watcher, but it does not replace business API authentication between services.

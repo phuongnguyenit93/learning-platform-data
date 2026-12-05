@@ -1,31 +1,31 @@
-# Phạm vi quét entity và kích hoạt repository
+# Entity Scanning Scope and Repository Activation
 
-## 1. Vì sao cấu hình kết nối đúng vẫn chưa đủ?
+## 1. Why Is Correct Connection Configuration Still Not Enough?
 
-Một ứng dụng Spring Boot có thể kết nối được Couchbase nhưng vẫn không tạo ra bean `ProductRepository`, không nhận diện entity `ProductDocument` hoặc truy cập nhầm collection. Nguyên nhân không nhất thiết ở connection string hay bucket: **Spring cần biết nên tìm class nào, ở package nào và đăng ký chúng theo cơ chế nào**.
+A Spring Boot application can connect to Couchbase yet still fail to create the `ProductRepository` bean, fail to recognize the `ProductDocument` entity, or access the wrong collection. The root cause is not necessarily the connection string or bucket: **Spring needs to know which classes to look for, in which packages, and by which mechanism to register them**.
 
-Trong module **SPRING_DATA_COUCHBASE**, các API như `CouchbaseRepository`, `ReactiveCouchbaseRepository` và `CouchbaseTemplate` dựa trên mapping document và cấu hình hạ tầng. Phạm vi quét (*scanning*) vì thế là cầu nối giữa cách tổ chức mã Java với việc đọc/ghi vào bucket, scope và collection trên server.
+In the **SPRING_DATA_COUCHBASE** module, APIs such as `CouchbaseRepository`, `ReactiveCouchbaseRepository`, and `CouchbaseTemplate` rely on document mapping and infrastructure configuration. Scanning scope is therefore the bridge between how Java code is organized and reading/writing into buckets, scopes, and collections on the server.
 
-Bài học thuộc chương **Cấu hình kết nối**, tập trung vào hai nhiệm vụ:
+This lesson belongs to the **Connection Configuration** chapter and focuses on two tasks:
 
-1. **Quét entity:** xác định các class đại diện document và metadata mapping.
-2. **Kích hoạt repository:** phát hiện các interface repository, tạo proxy/bean và gắn chúng với hạ tầng Spring Data Couchbase.
+1. **Entity scanning:** identifying classes representing documents and their mapping metadata.
+2. **Repository activation:** discovering repository interfaces, creating proxies/beans, and wiring them to the Spring Data Couchbase infrastructure.
 
-Sau bài học, bạn có thể phân biệt ba cơ chế quét thường bị nhầm, dùng cấu trúc package mặc định hoặc cấu hình quét tường minh, chọn repository đồng bộ hay reactive, xử lý lỗi bean không xuất hiện và kiểm chứng khả năng truy cập collection thật.
+After this lesson, you can distinguish three commonly confused scanning mechanisms, use default package structures or explicit scan configurations, choose synchronous or reactive repositories, resolve missing-bean errors, and verify real collection access.
 
-Các ví dụ dựa trên **Spring Boot 3.x** và Spring Data Couchbase tương thích do Boot quản lý. Với phiên bản khác, hãy xác minh API và điều kiện auto-configuration của phiên bản dự án.
+The examples are based on **Spring Boot 3.x** and compatible Boot-managed Spring Data Couchbase. For other versions, verify the APIs and auto-configuration conditions for your project's version.
 
-## 2. Ba phạm vi quét là ba vấn đề khác nhau
+## 2. Three Scanning Scopes Are Three Distinct Concerns
 
-Trong một ứng dụng Spring có ít nhất ba cơ chế dễ bị coi là một:
+In a Spring application, there are at least three mechanisms often mistaken for one:
 
-| Cơ chế | Tìm gì? | Class/annotation thường liên quan | Kết quả |
+| Mechanism | What Does It Find? | Commonly Involved Classes/Annotations | Outcome |
 | --- | --- | --- | --- |
-| Component scan | Các bean ứng dụng như service, controller, configuration | `@SpringBootApplication`, `@ComponentScan`, `@Service` | Bean thông thường trong `ApplicationContext` |
-| Entity scan / mapping context | Các class document cùng metadata mapping | `@Document`, `@Id`, `@Scope`, `@Collection`, `@EntityScan` hoặc hook cấu hình mapping | Metadata phục vụ chuyển đổi Java object và Couchbase document |
-| Repository scan | Các interface Spring Data repository | `CouchbaseRepository`, `@EnableCouchbaseRepositories`, `@EnableReactiveCouchbaseRepositories` | Repository proxy/bean cho DI |
+| Component scan | Application beans like services, controllers, configurations | `@SpringBootApplication`, `@ComponentScan`, `@Service` | Regular beans in `ApplicationContext` |
+| Entity scan / mapping context | Document classes along with mapping metadata | `@Document`, `@Id`, `@Scope`, `@Collection`, `@EntityScan`, or mapping config hooks | Metadata for converting between Java objects and Couchbase documents |
+| Repository scan | Spring Data repository interfaces | `CouchbaseRepository`, `@EnableCouchbaseRepositories`, `@EnableReactiveCouchbaseRepositories` | Repository proxies/beans for DI |
 
-**Ví dụ:** một class `@Document` không cần `@Service` mới trở thành entity, và một interface `CouchbaseRepository` không cần `@Repository` chỉ để Spring Data nhận diện theo cơ chế repository scanning. Ngược lại, component scan tìm thấy một `@Service` không bảo đảm repository interface mà service inject đã được đăng ký.
+**Example:** a `@Document` class does not need `@Service` to become an entity, and a `CouchbaseRepository` interface does not need `@Repository` just for Spring Data to recognize it via repository scanning. Conversely, component scan finding a `@Service` does not guarantee the repository interface injected by that service has been registered.
 
 ~~~mermaid
 flowchart TD
@@ -43,11 +43,11 @@ flowchart TD
     J --> K["Cluster / Bucket / Scope / Collection"]
 ~~~
 
-Sơ đồ trình bày trường hợp Boot auto-configuration mặc định; nếu chủ động khai báo annotation scan hoặc cấu hình Java, các package nguồn có thể được thay đổi. `@ComponentScan(scanBasePackages = ...)` **không phải** cách tương đương để thay mọi phạm vi entity/repository scan.
+The diagram illustrates the default Boot auto-configuration case; if you explicitly declare scan annotations or Java config, source packages can be overridden. `@ComponentScan(scanBasePackages = ...)` is **not** an equivalent way to replace all entity/repository scanning scopes.
 
-## 3. Cấu trúc package được Spring Boot tự nhận diện
+## 3. Package Structure Automatically Recognized by Spring Boot
 
-Trường hợp đơn giản nhất là đặt main class ở **package cha** của entity, repository và service.
+The simplest setup is placing the main class in the **parent package** of entities, repositories, and services.
 
 ~~~text
 src/main/java/
@@ -77,9 +77,9 @@ public class CatalogApplication {
 }
 ~~~
 
-Với starter và cấu hình kết nối phù hợp, Spring Boot thường dùng package của main class làm điểm gốc auto-configuration. Các package con `domain`, `repository`, `service` vì thế nằm trong vùng tìm kiếm tự nhiên.
+With the right starter and connection configuration, Spring Boot typically uses the main class's package as the auto-configuration root. Subpackages `domain`, `repository`, and `service` therefore fall naturally within the search scope.
 
-### 3.1. Document entity
+### 3.1. Document Entity
 
 ~~~java
 package com.example.catalog.domain;
@@ -123,15 +123,15 @@ public class ProductDocument {
 }
 ~~~
 
-Các annotation phục vụ những vai trò riêng:
+The annotations serve distinct roles:
 
-- `@Document`: xác định class là document được Spring Data Couchbase mapping.
-- `@Id`: đánh dấu document key; không phải một cột khóa chính SQL.
-- `@Scope("commerce")` và `@Collection("products")`: chỉ định scope/collection mà entity sử dụng **bên trong bucket mặc định**.
+- `@Document`: identifies the class as a document mapped by Spring Data Couchbase.
+- `@Id`: marks the document key; not a SQL primary key column.
+- `@Scope("commerce")` and `@Collection("products")`: specify the scope/collection the entity uses **inside the default bucket**.
 
-Các annotation không tự tạo bucket, scope hay collection trên Couchbase. Những tài nguyên đó phải tồn tại trước khi ứng dụng thực hiện I/O.
+Annotations do not automatically create buckets, scopes, or collections on Couchbase. Those resources must exist before the application performs I/O.
 
-### 3.2. Repository interface
+### 3.2. Repository Interface
 
 ~~~java
 package com.example.catalog.repository;
@@ -144,9 +144,9 @@ public interface ProductRepository
 }
 ~~~
 
-Từ interface, Spring Data tạo repository proxy theo hạ tầng Couchbase khi interface nằm trong phạm vi repository scan. Không phải tự viết lớp `ProductRepositoryImpl` cho các phương thức CRUD cơ bản.
+From the interface, Spring Data creates a repository proxy backed by the Couchbase infrastructure when the interface lies within the repository scan scope. You do not need to write a `ProductRepositoryImpl` class manually for standard CRUD methods.
 
-### 3.3. Service tiêu thụ repository
+### 3.3. Service Consuming the Repository
 
 ~~~java
 package com.example.catalog.service;
@@ -171,11 +171,11 @@ public class ProductService {
 }
 ~~~
 
-`ProductService` được đăng ký nhờ component scan. `ProductRepository` là repository proxy. `ProductDocument` là metadata mapping; **không phải bean singleton ứng dụng** được inject như service.
+`ProductService` is registered by component scan. `ProductRepository` is a repository proxy. `ProductDocument` provides mapping metadata; it is **not an application singleton bean** injected like a service.
 
-## 4. Điều kiện để Spring Boot kích hoạt Couchbase repository
+## 4. Conditions for Spring Boot to Activate Couchbase Repositories
 
-Khi dùng Spring Boot, cần có starter Spring Data Couchbase cùng các điều kiện auto-configuration thích hợp:
+When using Spring Boot, the Spring Data Couchbase starter and appropriate auto-configuration conditions must be met:
 
 ~~~xml
 <dependency>
@@ -184,7 +184,7 @@ Khi dùng Spring Boot, cần có starter Spring Data Couchbase cùng các điề
 </dependency>
 ~~~
 
-Cấu hình kết nối ví dụ:
+Example connection configuration:
 
 ~~~yaml
 spring:
@@ -197,15 +197,15 @@ spring:
       bucket-name: "${COUCHBASE_BUCKET:inventory}"
 ~~~
 
-Ứng dụng sử dụng các thuộc tính `spring.couchbase.*` để cấu hình kết nối SDK và `spring.data.couchbase.bucket-name` để chọn bucket mặc định cho Spring Data.
+The application uses `spring.couchbase.*` properties to configure the SDK connection and `spring.data.couchbase.bucket-name` to select the default bucket for Spring Data.
 
-**Trong trường hợp thông thường, bạn không bắt buộc phải thêm `@EnableCouchbaseRepositories`**. Boot có thể kích hoạt quét repository tự động theo những package được auto-configuration nhận diện, miễn đáp ứng các điều kiện classpath và bean liên quan.
+**In typical cases, you do not have to add `@EnableCouchbaseRepositories`**. Boot can enable repository scanning automatically for packages recognized by auto-configuration, provided the related classpath and bean conditions are satisfied.
 
-Tuy nhiên, không nên suy ra “có starter” là chắc chắn proxy được tạo. Repository vẫn có thể bị bỏ sót nếu nằm ngoài vùng quét, bị vô hiệu hóa theo cấu hình, thuộc loại repository không phù hợp hoặc bị can thiệp bởi Java configuration khác.
+However, do not assume "having the starter" guarantees the proxy will be created. A repository can still be missed if it falls outside the scan area, is disabled by configuration, uses the wrong repository type, or is affected by custom Java configuration.
 
-## 5. Phân biệt phạm vi quét với phạm vi dữ liệu Couchbase
+## 5. Distinguishing Scan Scope from Couchbase Data Scope
 
-Giả sử:
+Suppose:
 
 ~~~text
 Couchbase Cluster
@@ -217,26 +217,26 @@ Couchbase Cluster
         └── Collection: _default
 ~~~
 
-Có hai quyết định hoàn toàn khác nhau:
+Two completely different decisions are involved:
 
-- **Package scan:** có tìm thấy `com.example.catalog.domain.ProductDocument` và `com.example.catalog.repository.ProductRepository` hay không?
-- **Data keyspace:** entity `ProductDocument` dùng bucket `inventory`, scope `commerce`, collection `products` hay một keyspace khác?
+- **Package scan:** are `com.example.catalog.domain.ProductDocument` and `com.example.catalog.repository.ProductRepository` discovered?
+- **Data keyspace:** does `ProductDocument` use bucket `inventory`, scope `commerce`, collection `products`, or another keyspace?
 
-Bảng đối chiếu:
+Comparison table:
 
-| Cấu hình | Giải quyết vấn đề | Không giải quyết |
+| Configuration | What It Resolves | What It Does Not Resolve |
 | --- | --- | --- |
-| `@EnableCouchbaseRepositories(basePackageClasses = ...)` | Interface repository nào được đăng ký | Bucket hoặc collection nào chứa dữ liệu |
-| `@EntityScan(basePackageClasses = ...)` trong Boot | Package nào là nguồn tìm entity cho mapping | Repository interface nào được tạo |
-| `getMappingBasePackage()` ở Java config | Package tìm document entity | Phạm vi repository scan |
-| `spring.data.couchbase.bucket-name` | Bucket mặc định | Java package của entity/repository |
-| `@Scope` / `@Collection` | Scope/collection của entity | Tạo Spring bean hoặc mở rộng package scan |
+| `@EnableCouchbaseRepositories(basePackageClasses = ...)` | Which repository interfaces are registered | Which bucket or collection holds the data |
+| `@EntityScan(basePackageClasses = ...)` in Boot | Which packages are searched for entity mapping | Which repository interfaces are created |
+| `getMappingBasePackage()` in Java config | Package searched for document entities | Repository scan scope |
+| `spring.data.couchbase.bucket-name` | Default bucket | Java packages of entities/repositories |
+| `@Scope` / `@Collection` | Scope/collection of the entity | Creating Spring beans or expanding package scan |
 
-Đừng cố sửa lỗi `NoSuchBeanDefinitionException` của repository bằng cách đổi tên collection hoặc tạo index. Ngược lại, khi repository bean đã tồn tại nhưng ghi nhầm keyspace, cần kiểm tra bucket/mapping chứ không mở rộng scan tùy tiện.
+Do not try to fix a repository `NoSuchBeanDefinitionException` by renaming a collection or creating an index. Conversely, when a repository bean exists yet writes to the wrong keyspace, inspect bucket/mapping settings instead of expanding package scans arbitrarily.
 
-## 6. Khi repository nằm ngoài package của main application
+## 6. When Repositories Live Outside the Main Application Package
 
-Giả sử một dự án lớn dùng các module Java riêng:
+Suppose a large project uses separate Java modules:
 
 ~~~text
 com.example.app
@@ -249,9 +249,9 @@ com.acme.shared.catalog
     └── ProductRepository.java
 ~~~
 
-Vì `com.acme.shared.catalog` không phải package con của `com.example.app`, cách quét mặc định của Boot **có thể không tìm thấy** repository/entity. Một cách xử lý là cấu hình tường minh.
+Because `com.acme.shared.catalog` is not a subpackage of `com.example.app`, Boot's default scan **may not find** the repository/entity. One solution is explicit configuration.
 
-### 6.1. Quét repository đồng bộ bằng marker class
+### 6.1. Scanning Synchronous Repositories with a Marker Class
 
 ~~~java
 package com.example.app.config;
@@ -268,9 +268,9 @@ public class CouchbaseRepositoryScanConfiguration {
 }
 ~~~
 
-`basePackageClasses` lấy package chứa `ProductRepository` để làm điểm bắt đầu quét. Cách viết này giúp compiler phát hiện một số lỗi khi đổi tên package, tốt hơn việc dùng một string viết tay.
+`basePackageClasses` uses the package containing `ProductRepository` as the scan starting point. This style lets the compiler catch errors during package renames, making it safer than a hardcoded string.
 
-Cùng một annotation cũng hỗ trợ xác định package qua tên chuỗi, ví dụ:
+The same annotation also supports specifying packages by string name, for example:
 
 ~~~java
 @EnableCouchbaseRepositories(
@@ -278,11 +278,11 @@ Cùng một annotation cũng hỗ trợ xác định package qua tên chuỗi, v
 )
 ~~~
 
-Chỉ cần chọn **một cách khai báo phù hợp**. Marker class thường dễ refactor hơn; string hữu ích khi package chưa có interface/class dùng làm marker.
+Simply choose **one appropriate declaration style**. A marker class is usually easier to refactor; strings are helpful when the target package does not yet have a marker interface/class.
 
-### 6.2. Tách riêng việc quét entity
+### 6.2. Separating Entity Scanning
 
-Với Spring Boot auto-configuration, có thể chỉ rõ package chứa document class:
+With Spring Boot auto-configuration, you can explicitly specify the package containing document classes:
 
 ~~~java
 package com.example.app.config;
@@ -297,13 +297,13 @@ public class CouchbaseEntityScanConfiguration {
 }
 ~~~
 
-`@EntityScan` cung cấp các package entity cho cơ chế auto-configuration của Spring Boot và những Spring Data store được Boot hỗ trợ. **Nó không tạo repository proxy**; vẫn cần repository scan đúng. Trong dự án dùng nhiều Spring Data store (chẳng hạn JPA và Couchbase), lựa chọn vùng quét entity cần được đánh giá tổng thể thay vì tùy tiện quét mọi package.
+`@EntityScan` provides entity packages to Spring Boot's auto-configuration and Boot-supported Spring Data stores. **It does not create repository proxies**; proper repository scanning is still needed. In projects using multiple Spring Data stores (such as JPA and Couchbase), choose entity scan ranges holistically rather than scanning all packages indiscriminately.
 
-Với Spring Data Couchbase cấu hình thủ công bằng `AbstractCouchbaseConfiguration`, có thể chủ động điều khiển phạm vi mapping bằng hook `getMappingBasePackage()` như phần tiếp theo.
+With manual Spring Data Couchbase configuration via `AbstractCouchbaseConfiguration`, you can control mapping scope directly using the `getMappingBasePackage()` hook, as shown next.
 
-### 6.3. Không thay tất cả bằng component scan
+### 6.3. Do Not Replace Everything with Component Scan
 
-Ví dụ:
+Example:
 
 ~~~java
 @SpringBootApplication(
@@ -314,13 +314,13 @@ Ví dụ:
 )
 ~~~
 
-Nó có thể mở rộng **component scan**, nhưng không nên dựa vào nó như một lời cam kết sẽ thay cả repository scan và entity scan. Auto-configuration packages, mapping context và annotation enable repository có hợp đồng riêng. Khi cố tình đặt repository/entity ngoài root, khai báo trực tiếp các phạm vi liên quan sẽ dễ hiểu và dễ kiểm chứng hơn.
+It can expand **component scan**, but should not be relied on as a guarantee to replace both repository scan and entity scan. Auto-configuration packages, mapping contexts, and repository-enabling annotations each have their own contracts. When intentionally placing repositories/entities outside the root package, declaring the relevant scopes explicitly is clearer and easier to verify.
 
-## 7. Java config qua `AbstractCouchbaseConfiguration`
+## 7. Java Config via `AbstractCouchbaseConfiguration`
 
-Một số ứng dụng không dùng cấu hình tự động hoàn toàn mà kế thừa `AbstractCouchbaseConfiguration` để khai báo hạ tầng Spring Data Couchbase. Khi đó phạm vi entity và repository cần được quyết định rõ.
+Some applications forego full auto-configuration and extend `AbstractCouchbaseConfiguration` to declare Spring Data Couchbase infrastructure. In that case, entity and repository scopes should be set explicitly.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ~~~java
 package com.example.app.config;
@@ -364,21 +364,21 @@ public class ManualCouchbaseConfiguration
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Bốn phương thức `getConnectionString()`, `getUserName()`, `getPassword()`, `getBucketName()` cung cấp cluster, user và bucket mặc định cho Spring Data.
-2. `getMappingBasePackage()` cho biết nơi tìm metadata mapping của document class.
-3. `@EnableCouchbaseRepositories` cho biết nơi quét các interface repository.
+1. The four methods `getConnectionString()`, `getUserName()`, `getPassword()`, and `getBucketName()` supply cluster, user, and default bucket to Spring Data.
+2. `getMappingBasePackage()` specifies where to search for document class mapping metadata.
+3. `@EnableCouchbaseRepositories` specifies where to scan for repository interfaces.
 
-Đoạn trên minh họa API kết nối của lớp cơ sở và đường đi scanning. Trong ứng dụng thật, nên bind thông tin kết nối bằng `@ConfigurationProperties` hoặc một bean settings thay vì gọi trực tiếp `System.getenv()` ở từng getter; quản lý secret theo môi trường và kiểm tra thiếu biến một cách chủ động.
+The snippet illustrates the base class's connection API and scanning paths. In real applications, bind connection settings via `@ConfigurationProperties` or a settings bean instead of calling `System.getenv()` directly in each getter; manage secrets per environment and validate missing variables proactively.
 
-**Không đồng thời tạo nhiều lớp cấu hình đầy đủ chỉ vì muốn mở rộng phạm vi quét.** Các bean hạ tầng có thể trùng hoặc làm Spring Boot auto-configuration lùi bước theo điều kiện bean. Tốt hơn là khai báo phạm vi quét nhất quán trong chiến lược cấu hình đang dùng.
+**Do not simultaneously create multiple full configuration classes just to expand scan scope.** Infrastructure beans may collide or cause Spring Boot auto-configuration to back off due to bean conditions. It is better to declare scan scopes consistently within your chosen configuration strategy.
 
-## 8. Repository đồng bộ và reactive phải được nhận diện đúng kiểu
+## 8. Synchronous and Reactive Repositories Must Match Their Type
 
-Spring Data Couchbase hỗ trợ API đồng bộ và reactive. Hai loại repository có interface và cơ chế scan khác nhau.
+Spring Data Couchbase supports both synchronous and reactive APIs. The two repository types use different interfaces and scanning annotations.
 
-### 8.1. Repository đồng bộ (imperative)
+### 8.1. Synchronous (Imperative) Repository
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -388,7 +388,7 @@ public interface ProductRepository
 }
 ~~~
 
-Kích hoạt quét tường minh khi cần:
+Explicitly enable scanning when needed:
 
 ~~~java
 import org.springframework.data.couchbase.repository.config.EnableCouchbaseRepositories;
@@ -398,9 +398,9 @@ import org.springframework.data.couchbase.repository.config.EnableCouchbaseRepos
 )
 ~~~
 
-Kết quả của `findById` theo kiểu `Optional<ProductDocument>`; `save` trả về entity. Thao tác này phù hợp với mô hình ứng dụng đồng bộ.
+`findById` returns `Optional<ProductDocument>`; `save` returns the entity. This suits synchronous application models.
 
-### 8.2. Repository reactive
+### 8.2. Reactive Repository
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -413,7 +413,7 @@ public interface ReactiveProductRepository
 }
 ~~~
 
-Kích hoạt quét reactive tường minh khi cần:
+Explicitly enable reactive scanning when needed:
 
 ~~~java
 import org.springframework.data.couchbase.repository.config.EnableReactiveCouchbaseRepositories;
@@ -423,16 +423,16 @@ import org.springframework.data.couchbase.repository.config.EnableReactiveCouchb
 )
 ~~~
 
-Sử dụng starter `spring-boot-starter-data-couchbase-reactive` và cấu hình API theo thiết kế ứng dụng. Một `Mono` hoặc `Flux` là pipeline reactive, khác với việc gọi repository đồng bộ rồi bọc kết quả bằng `Mono.just(...)`.
+Use the `spring-boot-starter-data-couchbase-reactive` starter and configure APIs according to the application design. A `Mono` or `Flux` is a reactive pipeline, unlike calling a synchronous repository and wrapping the result with `Mono.just(...)`.
 
-### 8.3. Không dùng annotation sai loại repository
+### 8.3. Do Not Use the Wrong Repository Annotation
 
-| Bạn muốn | Interface thường dùng | Annotation enable tường minh |
+| Goal | Typical Interface | Explicit Enable Annotation |
 | --- | --- | --- |
-| Đồng bộ | `CouchbaseRepository` | `@EnableCouchbaseRepositories` |
+| Synchronous | `CouchbaseRepository` | `@EnableCouchbaseRepositories` |
 | Reactive | `ReactiveCouchbaseRepository` | `@EnableReactiveCouchbaseRepositories` |
 
-Khi cả hai loại có mặt, tránh đưa mọi interface vào chung một vùng quét mà không kiểm soát loại repository. Phân chia package theo chế độ truy cập là một chiến lược rõ ràng:
+When both types exist, avoid placing every interface in one shared scan region without controlling repository types. Splitting packages by access mode is a clean strategy:
 
 ~~~text
 com.example.catalog
@@ -443,7 +443,7 @@ com.example.catalog
     └── ReactiveProductRepository.java
 ~~~
 
-Ví dụ một cấu hình scan có chủ đích:
+Example of an intentional scan configuration:
 
 ~~~java
 @Configuration
@@ -457,13 +457,13 @@ class CouchbaseRepositoryModesConfiguration {
 }
 ~~~
 
-Ví dụ giả định hai interface thuộc các package khác nhau và dự án thật sự cần cả hai loại. **Không bật cả hai chỉ vì starter cho phép**; nếu chọn WebFlux end-to-end, cân nhắc chỉ dùng reactive. Cũng không được tự ý tạo hai `Cluster` cho cùng một cluster chỉ để tách kiểu repository.
+The example assumes the two interfaces reside in different packages and the project genuinely needs both types. **Do not enable both just because the starter allows it**; if adopting WebFlux end-to-end, consider using reactive only. Likewise, never create two `Cluster` instances for the same cluster merely to separate repository styles.
 
-## 9. Interface cơ sở dùng chung và `@NoRepositoryBean`
+## 9. Shared Base Interfaces and `@NoRepositoryBean`
 
-Các dự án có thể tạo một interface cơ sở chứa quy ước chung cho mọi repository. Nếu interface đó xuất hiện trong vùng scan mà không gắn với một entity cụ thể, Spring Data có thể cố tạo bean cho chính nó.
+Projects may define a shared base interface containing conventions for all repositories. If that interface lies inside the scan area without binding to a concrete entity, Spring Data may try to instantiate a bean for the base interface itself.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -475,7 +475,7 @@ public interface BaseCouchbaseRepository<T, ID>
 }
 ~~~
 
-Repository thực tế:
+Concrete repository:
 
 ~~~java
 public interface ProductRepository
@@ -483,65 +483,65 @@ public interface ProductRepository
 }
 ~~~
 
-`@NoRepositoryBean` báo Spring Data **không tạo bean cho interface cơ sở**. Đây không phải annotation để vô hiệu hóa mọi repository con, cũng không liên quan trực tiếp đến bucket name hay SQL++ index.
+`@NoRepositoryBean` tells Spring Data **not to create a bean for the base interface**. It is not an annotation to disable child repositories, nor is it directly tied to bucket names or SQL++ indexes.
 
-Nếu bạn chủ động triển khai base repository tùy chỉnh, cần cấu hình repository factory/base class theo API Spring Data phù hợp; chỉ dùng `@NoRepositoryBean` không tự động gắn một implementation do bạn viết.
+If you implement custom base repository methods, configure the repository factory/base class per Spring Data's API; using `@NoRepositoryBean` alone does not automatically wire a custom implementation you wrote.
 
-## 10. Phạm vi quét không phải cơ chế định tuyến nhiều bucket
+## 10. Scan Scope Is Not a Multi-Bucket Routing Mechanism
 
-Một tình huống hay gặp: entity `ProductDocument` và `OrderDocument` đặt ở hai package khác nhau, nhưng cùng một `CouchbaseClientFactory` mặc định trỏ tới bucket `inventory`.
+A common scenario: `ProductDocument` and `OrderDocument` live in two different packages, while a single default `CouchbaseClientFactory` points to bucket `inventory`.
 
-Mở rộng `@EnableCouchbaseRepositories` sang package chứa `OrderRepository` **không làm repository đó tự dùng bucket `orders`**. Phạm vi quét quyết định **có bean repository nào**, trong khi factory/template và mapping quyết định **đích dữ liệu**.
+Expanding `@EnableCouchbaseRepositories` to the package containing `OrderRepository` **does not make that repository use bucket `orders` automatically**. Scan scope determines **which repository beans exist**, whereas factories/templates and mapping determine **where data goes**.
 
 ~~~mermaid
 flowchart LR
     A["Package repository.products"] --> C["Repository proxy"]
     B["Package repository.orders"] --> C
-    C --> D["CouchbaseClientFactory mặc định"]
+    C --> D["Default CouchbaseClientFactory"]
     D --> E["Bucket: inventory"]
-    E --> F["Scope + Collection theo mapping"]
+    E --> F["Scope + Collection per mapping"]
 ~~~
 
-Nếu cần nhiều bucket thật sự, phải thiết kế factory/template/repository gắn đúng bucket và phân biệt các bean thích hợp theo API của phiên bản Spring Data. Không đổi `@Collection("orders")` để kỳ vọng chuyển từ bucket `inventory` sang bucket `orders`.
+If multiple buckets are genuinely required, design factories/templates/repositories tied to the target buckets and distinguish beans properly according to your Spring Data version's API. Do not change `@Collection("orders")` expecting to switch from bucket `inventory` to bucket `orders`.
 
-Tương tự, đưa hai repository vào cùng package không đảm bảo chúng dùng cùng entity class hoặc cùng collection; mỗi repository khai báo generic entity riêng và entity có metadata mapping riêng.
+Similarly, placing two repositories in the same package does not force them to use the same entity class or collection; each repository declares its own entity type parameter, and each entity holds its own mapping metadata.
 
-## 11. Kết nối mapping với truy vấn SQL++ và chỉ mục
+## 11. Connecting Mapping to SQL++ Queries and Indexes
 
-Khi quét đúng entity/repository, bạn vẫn phải xác minh truy cập dữ liệu.
+Even after scanning entities/repositories properly, you still must verify data access.
 
-Các thao tác theo document ID như:
+Operations by document ID such as:
 
 ~~~java
 repository.findById("product::SKU-001");
 ~~~
 
-thường dùng Key-Value API của Couchbase và không đòi hỏi secondary index SQL++. Trái lại, phương thức truy vấn theo thuộc tính:
+usually use Couchbase's Key-Value API and do not require a SQL++ secondary index. In contrast, an attribute-based query method:
 
 ~~~java
-// Đặt trong ProductRepository:
+// Placed in ProductRepository:
 java.util.List<ProductDocument> findBySku(String sku);
 ~~~
 
-thường được Spring Data chuyển thành truy vấn SQL++ theo keyspace đã mapping. Query service và index tương ứng phải tồn tại, ví dụ minh họa:
+is typically translated by Spring Data into a SQL++ query against the mapped keyspace. The Query service and an appropriate index must exist, for example:
 
 ~~~sql
 CREATE INDEX ix_products_sku
 ON `inventory`.`commerce`.`products`(`sku`);
 ~~~
 
-Một repository được tạo thành công **không có nghĩa** index này đã tồn tại hoặc query đã sẵn sàng. Để tránh nhầm lỗi scanning với lỗi SQL++, hãy xác nhận lần lượt:
+A repository bean being created successfully **does not mean** this index exists or queries are ready. To avoid confusing scanning errors with SQL++ errors, verify in order:
 
-1. Bean repository có được tạo trong Spring context?
-2. Entity có ánh xạ đúng bucket/scope/collection?
-3. KV theo ID có chạy được không?
-4. Truy vấn SQL++ có index và quyền thích hợp không?
+1. Is the repository bean created in the Spring context?
+2. Does the entity map to the right bucket/scope/collection?
+3. Does KV access by ID work?
+4. Do SQL++ queries have the required index and permissions?
 
-Đọc theo ID, truy vấn theo thuộc tính, TTL, CAS, giao dịch và lựa chọn API reactive là những vấn đề độc lập với việc Spring phát hiện package nào. Tuy nhiên, cấu hình scanning đúng là điều kiện để các API Spring Data tham gia luồng dữ liệu.
+ID reads, attribute queries, TTL, CAS, transactions, and reactive API choices are independent of which packages Spring scans. Nevertheless, accurate scanning configuration is a prerequisite for Spring Data APIs to participate in the data flow.
 
-## 12. Tìm lỗi khi Spring không tạo repository bean
+## 12. Troubleshooting When Spring Does Not Create the Repository Bean
 
-Dấu hiệu phổ biến khi inject repository là một lỗi dạng:
+A common symptom when injecting a repository is an error like:
 
 ~~~text
 No qualifying bean of type
@@ -549,43 +549,43 @@ No qualifying bean of type
 available
 ~~~
 
-Bảng chẩn đoán:
+Diagnostic table:
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Spring không có bean `ProductRepository` | Repository nằm ngoài vùng quét | Kiểm tra vị trí main class, `@EnableCouchbaseRepositories` và package marker |
-| Service không được tạo | Component scan thiếu package `@Service` | Kiểm tra component scan, `@SpringBootApplication` |
-| Repository bean có nhưng ánh xạ entity sai | Entity chưa có metadata phù hợp hoặc mapping scan thiếu | Kiểm tra `@Document`, `@Id`, `@EntityScan`/`getMappingBasePackage()` |
-| Reactive repository không xuất hiện | Sai starter/annotation enable hoặc sai interface | Kiểm tra `ReactiveCouchbaseRepository` và `@EnableReactiveCouchbaseRepositories` |
-| Tạo hai bean trùng repository | Nhiều vùng scan chồng lấn hoặc cấu hình enable lặp | Thu hẹp scan và dùng một cấu hình chịu trách nhiệm |
-| Boot tự cấu hình bị thay đổi | Custom `AbstractCouchbaseConfiguration`/bean khác can thiệp | Kiểm tra hạ tầng Spring Data và bean definitions |
-| Repo có bean nhưng `findById` lỗi | Sai cluster/bucket/collection hoặc RBAC | Kiểm tra connection, mapping và quyền |
-| `findById` chạy, `findBySku` lỗi | Query service/index hoặc quyền SQL++ | Kiểm tra index đúng collection |
-| Test chạy, app chính lỗi | Test slice và app có package/auto-config khác nhau | So sánh cấu hình test với app thực tế |
-| Repo truy cập sai bucket | Factory/bucket config sai, không phải scan | Kiểm tra factory/template, property bucket |
+| Spring lacks `ProductRepository` bean | Repository is outside the scan scope | Check main class location, `@EnableCouchbaseRepositories`, and marker package |
+| Service is not created | Component scan misses `@Service` package | Check component scan and `@SpringBootApplication` |
+| Repository bean exists, entity mapping is wrong | Entity lacks proper metadata or mapping scan misses it | Check `@Document`, `@Id`, `@EntityScan`/`getMappingBasePackage()` |
+| Reactive repository does not appear | Wrong starter/enable annotation or wrong interface | Check `ReactiveCouchbaseRepository` and `@EnableReactiveCouchbaseRepositories` |
+| Duplicate repository beans created | Overlapping scan scopes or repeated enable configs | Narrow scan scopes and keep one responsible configuration |
+| Boot auto-configuration behavior changed | Custom `AbstractCouchbaseConfiguration`/bean interferes | Inspect Spring Data infrastructure and bean definitions |
+| Repository bean exists, `findById` fails | Wrong cluster/bucket/collection or RBAC | Verify connection, mapping, and permissions |
+| `findById` works, `findBySku` fails | Missing Query service/index or SQL++ permissions | Check index on the right collection |
+| Tests pass, main app fails | Test slice and app have different packages/auto-configs | Compare test configuration against the real app |
+| Repo accesses wrong bucket | Wrong factory/bucket config, not scan | Check factory/template and bucket properties |
 
-### Thứ tự xử lý hiệu quả
+### Effective Troubleshooting Order
 
 ~~~mermaid
 flowchart TD
-    A["Lỗi sử dụng repository"] --> B{"Có bean repository trong context?"}
-    B -- "Không" --> C["Classpath, package scan, annotation enable,<br/>imperative/reactive"]
-    B -- "Có" --> D{"Có metadata entity hợp lệ?"}
-    D -- "Không" --> E["@Document, @Id, entity mapping scan"]
-    D -- "Có" --> F{"KV theo ID truy cập được?"}
-    F -- "Không" --> G["Cluster, bucket, scope, collection, RBAC"]
-    F -- "Có" --> H{"Query theo thuộc tính được?"}
-    H -- "Không" --> I["Query service, index, quyền SQL++"]
-    H -- "Có" --> J["Kiểm chứng hoàn tất"]
+    A["Repository usage failure"] --> B{"Repository bean in context?"}
+    B -- "No" --> C["Classpath, package scan, enable annotation,<br/>imperative/reactive"]
+    B -- "Yes" --> D{"Valid entity metadata?"}
+    D -- "No" --> E["@Document, @Id, entity mapping scan"]
+    D -- "Yes" --> F{"KV by ID reachable?"}
+    F -- "No" --> G["Cluster, bucket, scope, collection, RBAC"]
+    F -- "Yes" --> H{"Attribute query works?"}
+    H -- "No" --> I["Query service, index, SQL++ permissions"]
+    H -- "Yes" --> J["Verification complete"]
 ~~~
 
-Không tăng timeout hoặc sửa query index khi nguyên nhân là repository interface không được scan. Cũng không mở rộng scan ra toàn classpath chỉ để thử, vì có thể kích hoạt những interface không mong muốn và làm tăng nguy cơ xung đột bean.
+Do not increase timeouts or tweak query indexes when the cause is an unscanned repository interface. Also do not widen scanning to the entire classpath just to test, as that can activate unintended interfaces and increase the risk of bean conflicts.
 
-## 13. Kiểm thử phạm vi quét và hành vi truy cập
+## 13. Testing Scanning Scope and Access Behavior
 
-### 13.1. Xác nhận proxy có trong context
+### 13.1. Confirming the Proxy Exists in the Context
 
-Một kiểm tra nhẹ để xác nhận repository bean đã được tạo (chưa cần thực hiện I/O Couchbase) có thể viết bằng `ApplicationRunner` dành cho local:
+A lightweight check to confirm the repository bean was created (without executing Couchbase I/O yet) can be written using a local `ApplicationRunner`:
 
 ~~~java
 import com.example.catalog.repository.ProductRepository;
@@ -610,68 +610,67 @@ class RepositoryScanProbe {
 }
 ~~~
 
-Phương thức trên nhận repository qua constructor injection của bean factory method. Nếu repository bị thiếu, Spring sẽ không tạo được runner/khởi động context. Kiểm tra này chỉ cho biết proxy có mặt, **chưa chứng minh** cluster có thể đọc bucket hay entity được ánh xạ đúng ở thao tác I/O.
+This method receives the repository via bean factory method dependency injection. If the repository is missing, Spring fails to construct the runner and start the context. This check only shows the proxy is present; it **does not prove** the cluster can read the bucket or that the entity maps properly during I/O.
 
-### 13.2. Kiểm tra KV thật sau khi bean đã có
+### 13.2. Testing Real KV After the Bean Exists
 
-Tiếp theo, trên môi trường local kiểm tra truy cập entity:
+Next, test entity access in the local environment:
 
 ~~~java
 @Bean
 @Profile("local")
 ApplicationRunner verifyMappedKv(ProductRepository repository) {
     return args -> {
-        // Không cần tạo document; Optional.empty() là hợp lệ.
+        // No need to create a document; Optional.empty() is valid.
         var result = repository.findById("probe::missing");
         System.out.println("KV read completed; present=" + result.isPresent());
     };
 }
 ~~~
 
-Ví dụ giả định bucket `inventory`, scope `commerce` và collection `products` đã tồn tại và user có quyền KV. Nếu đọc ID không tồn tại trả về `Optional.empty()` mà không exception, đường đọc KV tương ứng có thể hoạt động. Sau bước này mới kiểm tra query SQL++ theo thuộc tính với index đúng.
+The example assumes bucket `inventory`, scope `commerce`, and collection `products` exist and the user has KV permissions. If reading a non-existent ID returns `Optional.empty()` without throwing an exception, the KV read path works. Only after this step should you test attribute-based SQL++ queries with the proper index.
 
-Tùy hệ thống, có thể dùng một kiểm thử tích hợp thay vì `ApplicationRunner`. Tránh chạy các probe như trên trong production không kiểm soát, và không in credentials vào log để gỡ lỗi.
+Depending on the system, use an integration test instead of an `ApplicationRunner`. Avoid running probes like this unconditionally in production, and never print credentials into logs for debugging.
 
-### 13.3. Đối chiếu cả package và hạ tầng
+### 13.3. Checking Both Package and Infrastructure Sides
 
-Trước khi báo bài toán scanning đã được giải quyết, xác nhận cả hai loại điều kiện:
+Before declaring the scanning issue solved, verify both sets of conditions:
 
-- **Phía Java:** main class có vị trí phù hợp; repository interface có đúng kiểu; entity có `@Document` và `@Id`; cấu hình quét không chồng lấn; không có custom bean vô tình thay hạ tầng.
-- **Phía Couchbase:** cluster reachable; bucket tồn tại; scope/collection đúng; tài khoản có RBAC phù hợp; Query service và index có mặt cho truy vấn theo thuộc tính.
+- **Java side:** main class is positioned properly; repository interface has the right type; entity has `@Document` and `@Id`; scan configurations do not overlap; no custom bean unintentionally replaces infrastructure.
+- **Couchbase side:** cluster is reachable; bucket exists; scope/collection match; account has suitable RBAC; Query service and indexes exist for attribute-based queries.
 
-Một ứng dụng có thể thỏa mãn vế Java và thất bại hoàn toàn ở vế Couchbase, hoặc ngược lại. Tách hai vế giúp chẩn đoán chính xác.
+An application can satisfy the Java side and fail completely on the Couchbase side, or vice versa. Separating both sides makes diagnosis accurate.
 
-## 14. Tình huống thực hành: tách domain sang shared module
+## 14. Practice Scenario: Moving the Domain to a Shared Module
 
-Một đội chuyển `ProductDocument` và `ProductRepository` từ `com.example.catalog` sang thư viện `com.acme.shared.catalog` để nhiều service dùng chung. Sau đó `CatalogApplication` vẫn khởi động nhưng service không inject được `ProductRepository`.
+A team moves `ProductDocument` and `ProductRepository` from `com.example.catalog` into a shared library `com.acme.shared.catalog` used by multiple services. Afterward, `CatalogApplication` still starts, yet the service cannot inject `ProductRepository`.
 
-Hướng thực hiện:
+Recommended steps:
 
-1. Đối chiếu vị trí main class với package của repository và entity sau khi di chuyển.
-2. Khai báo `@EnableCouchbaseRepositories(basePackageClasses = ProductRepository.class)` trong lớp `@Configuration` thuộc vùng component scan.
-3. Bổ sung phạm vi entity phù hợp, ví dụ `@EntityScan(basePackageClasses = ProductDocument.class)` ở cấu hình Boot hoặc `getMappingBasePackage()` nếu sử dụng `AbstractCouchbaseConfiguration`.
-4. Xác nhận starter Couchbase hiện diện và không có repository scan trùng lặp.
-5. Khởi động context để thấy bean `ProductRepository` được tạo.
-6. Dùng `findById` trên môi trường local để kiểm tra ánh xạ tới `inventory.commerce.products`.
-7. Chỉ sau đó kiểm chứng `findBySku` và index SQL++ thích hợp.
+1. Compare the main class's package against the moved repository and entity packages.
+2. Declare `@EnableCouchbaseRepositories(basePackageClasses = ProductRepository.class)` on a `@Configuration` class inside the component scan scope.
+3. Add the appropriate entity scan scope, such as `@EntityScan(basePackageClasses = ProductDocument.class)` for Boot config or `getMappingBasePackage()` if using `AbstractCouchbaseConfiguration`.
+4. Confirm the Couchbase starter is present and there are no duplicate repository scans.
+5. Start the context to verify the `ProductRepository` bean is created.
+6. Use `findById` in a local environment to verify mapping to `inventory.commerce.products`.
+7. Only then verify `findBySku` and the appropriate SQL++ index.
 
-**Không nên** giải quyết bằng cách chuyển toàn bộ code dùng chung thành `@Service`, khai báo `@ComponentScan("com")` hoặc thêm tràn lan những bean `CouchbaseTemplate` mới. Những thay đổi đó không giải quyết đúng ranh giới repository/entity scanning và có thể gây vấn đề khác.
+**Do not** resolve this by turning all shared code into `@Service`, declaring `@ComponentScan("com")`, or adding extra `CouchbaseTemplate` beans everywhere. Those changes miss the repository/entity scanning boundary and can introduce new problems.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. `@SpringBootApplication(scanBasePackages = ...)` ảnh hưởng trực tiếp đến cơ chế scan nào?
-2. Vì sao `@EntityScan` không thay thế `@EnableCouchbaseRepositories`?
-3. Khi chỉ đổi tên collection trên entity, repository có phải được quét lại theo package mới không?
-4. Khác nhau thế nào giữa lỗi “không có bean `ProductRepository`” và lỗi “`ProductRepository.findById` truy cập sai bucket”?
-5. Tại sao `@NoRepositoryBean` phù hợp cho interface repository generic nhưng không dùng trên interface `ProductRepository` thực tế?
+1. Which scan mechanism does `@SpringBootApplication(scanBasePackages = ...)` directly affect?
+2. Why does `@EntityScan` not replace `@EnableCouchbaseRepositories`?
+3. When you only rename a collection on an entity, does the repository need to be re-scanned under a new package?
+4. How does "no `ProductRepository` bean" differ from "`ProductRepository.findById` accesses the wrong bucket"?
+5. Why is `@NoRepositoryBean` appropriate for a generic base repository interface but not on the concrete `ProductRepository` interface?
 
-**Đáp án định hướng:** component scan, mapping scan và repository scan có mục đích riêng. Entity metadata không tự tạo proxy repository; địa chỉ collection nằm ở mapping/hạ tầng data chứ không nằm ở package scan. `@NoRepositoryBean` ngăn tạo instance cho interface cơ sở không đủ thông tin entity cụ thể.
+**Guided answers:** component scan, mapping scan, and repository scan each have distinct purposes. Entity metadata does not create repository proxies; collection addresses belong to mapping/data infrastructure rather than package scanning. `@NoRepositoryBean` prevents creating a bean instance for a base interface lacking concrete entity type information.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Phạm vi quét entity** xác định lớp Java nào được Spring Data Couchbase xem là document để mapping; **kích hoạt repository** xác định interface nào trở thành bean proxy truy cập dữ liệu. Chúng khác với component scan của Spring và khác với thiết kế bucket/scope/collection phía Couchbase Server.
+**Entity scanning scope** determines which Java classes Spring Data Couchbase treats as mapped documents; **repository activation** determines which interfaces become data-access proxy beans. They are distinct from Spring component scanning and from bucket/scope/collection design on Couchbase Server.
 
-Trong ứng dụng Spring Boot đơn giản, cấu trúc package dưới main class cùng starter phù hợp thường đủ để auto-configuration kích hoạt repository. Khi mã nằm ngoài package gốc hoặc có Java config đặc biệt, dùng `@EntityScan`/`getMappingBasePackage()` và `@EnableCouchbaseRepositories` hoặc `@EnableReactiveCouchbaseRepositories` để diễn đạt chính xác phạm vi cần quét.
+In a simple Spring Boot application, placing packages beneath the main class together with the appropriate starter is usually enough for auto-configuration to activate repositories. When code lives outside the root package or uses custom Java config, use `@EntityScan`/`getMappingBasePackage()` and `@EnableCouchbaseRepositories` or `@EnableReactiveCouchbaseRepositories` to express the exact scan scope.
 
-Chỉ khi cả bean repository, entity mapping và data path đã được xác minh, bạn mới có nền tảng vững để triển khai `CouchbaseTemplate`, truy vấn SQL++, index, TTL, CAS, giao dịch hoặc API reactive mà không nhầm lỗi phát hiện class với lỗi kết nối hay tính nhất quán dữ liệu.
-
+Only once repository beans, entity mapping, and the data path are all verified do you have a solid foundation to implement `CouchbaseTemplate`, SQL++ queries, indexes, TTL, CAS, transactions, or reactive APIs without mistaking class-discovery errors for connectivity or data consistency issues.

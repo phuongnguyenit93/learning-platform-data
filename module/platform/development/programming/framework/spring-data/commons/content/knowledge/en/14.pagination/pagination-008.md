@@ -1,14 +1,14 @@
-# Pageable.unpaged và biến thể có Sort theo phiên bản
+# Pageable.unpaged and the Sort Variant by Version
 
-Trong chương **Phân trang** của Spring Data Commons (`SPRING_DATA_COMMONS`), một tham số `Pageable` không bắt buộc luôn mô tả một trang có số thứ tự và kích thước. Nó còn có thể biểu đạt yêu cầu **không áp dụng phân trang qua tham số này** bằng `Pageable.unpaged()`.
+In the **Pagination** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), a `Pageable` parameter does not always have to describe a page with a page number and size. It can also express a request **not to apply pagination through this parameter** using `Pageable.unpaged()`.
 
-Từ Spring Data Commons 3.2, có thêm `Pageable.unpaged(Sort)` để mang thứ tự sắp xếp mà vẫn không khai báo khoảng trang. Bài này phân biệt hai biến thể, cách dùng theo phiên bản và những điểm cần giữ đúng khi repository hoặc adapter nhận cả paged lẫn unpaged.
+Starting in Spring Data Commons 3.2, `Pageable.unpaged(Sort)` was added to carry sort ordering while still declaring no page range. This lesson distinguishes the two variants, version-specific usage, and what must remain accurate when a repository or adapter accepts both paged and unpaged requests.
 
-Commons cung cấp abstraction; module kho dữ liệu quyết định cách thực thi query tương ứng. Các ví dụ giả định module hỗ trợ kiểu query method và tham số đang minh họa.
+Commons provides the abstraction; the data store module decides how to execute the corresponding query. The examples assume the module supports the query method style and parameters illustrated.
 
-## 1. Unpaged biểu đạt điều gì?
+## 1. What Does Unpaged Express?
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -16,53 +16,53 @@ import org.springframework.data.domain.Pageable;
 Pageable request = Pageable.unpaged();
 ```
 
-Đối tượng này có:
+This object has:
 
 ```text
 isPaged()   = false
 isUnpaged() = true
 ```
 
-Ý nghĩa là không áp dụng một khoảng lấy theo page number/page size qua Pageable.
+The meaning is not to apply a fetch range by page number/page size through `Pageable`.
 
-Nó không tự làm những việc sau:
+It does not automatically do the following:
 
-- Bỏ điều kiện nghiệp vụ của query.
-- Chuyển repository sang đọc một bảng hoặc collection khác.
-- Xóa một giới hạn được khai báo ở nơi khác trong query.
-- Bảo đảm nguồn dữ liệu có quy mô nhỏ.
-- Biến kết quả thành một luồng streaming.
+- Drop the query's business conditions.
+- Switch the repository to reading a different table or collection.
+- Remove a limit declared elsewhere in the query.
+- Guarantee the data source is small.
+- Turn the result into a streaming flow.
 
-Nếu query đang lọc theo tenant và trạng thái, các điều kiện ấy vẫn có hiệu lực khi truyền unpaged.
+If the query filters by tenant and status, those conditions remain in effect when passing unpaged.
 
-Cần đọc unpaged như một chế độ của yêu cầu lấy dữ liệu, không phải tên gọi khác của “trang đầu”.
+Unpaged should be read as a mode of the data-fetching request, not another name for "first page".
 
-## 2. Unpaged không tham số không mang dynamic sort
+## 2. Parameterless Unpaged Carries No Dynamic Sort
 
-Với:
+With:
 
 ```java
 Pageable request = Pageable.unpaged();
 ```
 
-`request.getSort()` biểu đạt `Sort.unsorted()`.
+`request.getSort()` represents `Sort.unsorted()`.
 
-Có thể quan sát:
+You can observe:
 
 ```java
 System.out.println(request.isUnpaged());        // true
 System.out.println(request.getSort().isSorted()); // false
 ```
 
-Điều đó nói rằng request này không mang yêu cầu dynamic sort. Một thứ tự tĩnh trong tên method hoặc declared query vẫn có thể tồn tại.
+This indicates the request carries no dynamic sort requirement. A static order in the method name or declared query may still exist.
 
-Ví dụ method có `OrderByCreatedAtDesc` không mất thứ tự tĩnh chỉ vì caller dùng unpaged không tham số.
+For example, a method with `OrderByCreatedAtDesc` does not lose its static ordering just because the caller passes parameterless unpaged.
 
-Cũng không được suy rằng “unsorted” có nghĩa store phải trả theo thứ tự chèn. Nếu thứ tự là một phần của hợp đồng nghiệp vụ, hãy biểu đạt nó bằng cơ chế được module hỗ trợ.
+Nor should you infer that "unsorted" means the store must return insertion order. If ordering is part of the business contract, express it using a mechanism supported by the module.
 
-## 3. Biến thể unpaged(Sort) có từ Commons 3.2
+## 3. The unpaged(Sort) Variant Since Commons 3.2
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -76,7 +76,7 @@ Sort order = Sort.by(
 Pageable request = Pageable.unpaged(order);
 ```
 
-Đối tượng vẫn là unpaged:
+The object is still unpaged:
 
 ```text
 isPaged()   = false
@@ -84,33 +84,33 @@ isUnpaged() = true
 getSort()   = createdAt DESC, id DESC
 ```
 
-Sắp xếp và phân trang là hai chiều thông tin riêng. Có thứ tự không bắt buộc phải có page size.
+Sorting and pagination are two separate dimensions of information. Having an ordering does not require having a page size.
 
-API ghi mốc `Since: 3.2` cho overload nhận Sort. Tham số Sort không được null; khi không cần thứ tự, dùng `Sort.unsorted()`. Xem [API Pageable](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Pageable.html).
+The API marks `Since: 3.2` for the overload taking `Sort`. The `Sort` parameter must not be null; when no ordering is needed, use `Sort.unsorted()`. See [Pageable API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Pageable.html).
 
-Bảng phiên bản minh họa:
+Illustrative version table:
 
 | Spring Data Commons | unpaged() | unpaged(Sort) |
 | --- | --- | --- |
-| 3.1.x | Có dạng không tham số. | Chưa có overload này. |
-| Từ 3.2 | Có dạng không tham số. | Có dạng mang Sort. |
+| 3.1.x | Has parameterless form. | Does not yet have this overload. |
+| From 3.2 | Has parameterless form. | Has form carrying Sort. |
 
-Có thể đối chiếu mã nguồn [Pageable tại tag 3.1.0](https://github.com/spring-projects/spring-data-commons/blob/3.1.0/src/main/java/org/springframework/data/domain/Pageable.java) và [Pageable tại tag 3.2.0](https://github.com/spring-projects/spring-data-commons/blob/3.2.0/src/main/java/org/springframework/data/domain/Pageable.java).
+You can cross-check the source [Pageable at tag 3.1.0](https://github.com/spring-projects/spring-data-commons/blob/3.1.0/src/main/java/org/springframework/data/domain/Pageable.java) and [Pageable at tag 3.2.0](https://github.com/spring-projects/spring-data-commons/blob/3.2.0/src/main/java/org/springframework/data/domain/Pageable.java).
 
-Mốc này là phiên bản của artifact Spring Data Commons. Không tự suy ra API có sẵn chỉ từ số phiên bản Java, Spring Framework hoặc một dependency Spring khác.
+This milestone refers to the Spring Data Commons artifact version. Do not infer API availability solely from the version number of Java, Spring Framework, or another Spring dependency.
 
-## 4. Ví dụ repository dùng cùng điều kiện cho hai chế độ
+## 4. Repository Example Using the Same Criteria for Both Modes
 
-Giả sử mô hình `Ticket` có:
+Suppose the `Ticket` model has:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất. |
-| `tenantId` | `String` | Tenant sở hữu ticket. |
-| `status` | `TicketStatus` | Ví dụ OPEN hoặc CLOSED. |
-| `createdAt` | `Instant` | Thời điểm tạo. |
+| `id` | `Long` | Unique identifier. |
+| `tenantId` | `String` | Tenant owning the ticket. |
+| `status` | `TicketStatus` | For example OPEN or CLOSED. |
+| `createdAt` | `Instant` | Creation timestamp. |
 
-Mapping và cấu hình store được chuẩn bị riêng.
+Mapping and store configuration are prepared separately.
 
 ```java
 import java.util.List;
@@ -135,7 +135,7 @@ public interface TicketRepository extends CrudRepository<Ticket, Long> {
 }
 ```
 
-Trên Commons từ 3.2, caller có thể dùng overload Pageable:
+On Commons 3.2 and later, callers can use the `Pageable` overload:
 
 ```java
 Sort order = Sort.by(
@@ -150,9 +150,9 @@ List<Ticket> tickets = repository.findByTenantIdAndStatus(
 );
 ```
 
-Điều kiện vẫn là tenant ACME và trạng thái OPEN. Request yêu cầu thứ tự nhưng không đặt khoảng trang.
+The conditions remain tenant `ACME` and status `OPEN`. The request asks for ordering without setting a page range.
 
-Khi muốn lấy một trang:
+When wanting to fetch a page:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -164,13 +164,13 @@ List<Ticket> firstPage = repository.findByTenantIdAndStatus(
 );
 ```
 
-Hai lời gọi khác chế độ lấy kết quả, không khác điều kiện lọc.
+The two calls differ in result retrieval mode, not in filter conditions.
 
-Cần xác minh module và đường query thực tế có áp dụng Sort trong chế độ unpaged đúng như hợp đồng. Việc tạo đối tượng Pageable thành công mới chứng minh metadata đã được biểu đạt.
+Verify that the actual module and query path apply `Sort` in unpaged mode according to the contract. Successfully creating the `Pageable` object only proves the metadata was expressed.
 
-## 5. Không đọc page number, page size hoặc offset của unpaged
+## 5. Do Not Read Page Number, Page Size, or Offset of Unpaged
 
-Một điểm dễ gặp lỗi là code xử lý chung luôn gọi:
+A common pitfall is generic handling code unconditionally calling:
 
 ```java
 request.getPageNumber();
@@ -178,21 +178,21 @@ request.getPageSize();
 request.getOffset();
 ```
 
-Đối với unpaged chuẩn, các API này ném `UnsupportedOperationException`. Chúng không trả 0, kích thước vô hạn hoặc một giá trị sentinel để caller tự diễn giải.
+For standard unpaged objects, these APIs throw `UnsupportedOperationException`. They do not return 0, an infinite size, or a sentinel value for the caller to interpret.
 
-Các nhóm thao tác cần tách:
+Operation groups to separate:
 
-| Thao tác | Khi request là unpaged |
+| Operation | When request is unpaged |
 | --- | --- |
-| `isPaged()`, `isUnpaged()` | Dùng để phân nhánh chế độ. |
-| `getSort()` | Có thể đọc; unpaged vẫn có thể mang Sort. |
-| `getPageNumber()` | Không có số trang để đọc theo hợp đồng này. |
-| `getPageSize()` | Không có kích thước trang để đọc. |
-| `getOffset()` | Không có offset trang để đọc. |
+| `isPaged()`, `isUnpaged()` | Use to branch on mode. |
+| `getSort()` | Readable; unpaged can still carry Sort. |
+| `getPageNumber()` | No page number to read under this contract. |
+| `getPageSize()` | No page size to read. |
+| `getOffset()` | No page offset to read. |
 
-Triển khai tham chiếu có thể xem ở [Unpaged tại tag Commons 3.2.0](https://github.com/spring-projects/spring-data-commons/blob/3.2.0/src/main/java/org/springframework/data/domain/Unpaged.java).
+The reference implementation can be seen at [Unpaged at Commons tag 3.2.0](https://github.com/spring-projects/spring-data-commons/blob/3.2.0/src/main/java/org/springframework/data/domain/Unpaged.java).
 
-Một helper chỉ đọc metadata có thể viết:
+A metadata-reading helper can be written as:
 
 ```java
 import java.util.Objects;
@@ -218,15 +218,15 @@ static String describe(Pageable request) {
 }
 ```
 
-Nhánh unpaged được xử lý trước khi truy cập các thông tin trang. Nguyên tắc này cũng áp dụng cho logging, tracing và custom repository.
+The unpaged branch is handled before accessing page parameters. This principle also applies to logging, tracing, and custom repositories.
 
-Không ép mọi Pageable thành `PageRequest`. Đối tượng trả từ `unpaged(...)` thực hiện cùng interface nhưng không phải một PageRequest có kích thước đặc biệt.
+Do not cast every `Pageable` to `PageRequest`. The object returned from `unpaged(...)` implements the same interface, but is not a `PageRequest` with a special size.
 
-## 6. toOptional có thể làm mất Sort nếu dùng sai mục đích
+## 6. toOptional Can Lose Sort If Used for the Wrong Purpose
 
-`Pageable.toOptional()` trả Optional empty khi request là unpaged, kể cả khi unpaged mang Sort.
+`Pageable.toOptional()` returns an empty `Optional` when the request is unpaged, even if unpaged carries a `Sort`.
 
-Vì vậy, đoạn sau có thể làm mất thứ tự:
+Therefore, the following snippet can lose ordering:
 
 ```java
 Sort extracted = request.toOptional()
@@ -234,15 +234,15 @@ Sort extracted = request.toOptional()
     .orElse(Sort.unsorted());
 ```
 
-Với `Pageable.unpaged(order)`, nhánh map không chạy và `extracted` trở thành unsorted.
+With `Pageable.unpaged(order)`, the `map` branch does not run and `extracted` becomes unsorted.
 
-Nếu chỉ cần đọc thứ tự, dùng:
+If you only need to read the ordering, use:
 
 ```java
 Sort extracted = request.getSort();
 ```
 
-Nếu cần thứ tự dự phòng khi chưa có sort:
+If you need a fallback order when no sort is present:
 
 ```java
 Sort fallback = Sort.by(
@@ -253,32 +253,32 @@ Sort fallback = Sort.by(
 Sort effective = request.getSortOr(fallback);
 ```
 
-`getSortOr` chỉ trả một Sort phù hợp; nó không sửa request ban đầu. Muốn đưa thứ tự mới vào một yêu cầu unpaged trên API từ 3.2, tạo request tương ứng:
+`getSortOr` only returns an appropriate `Sort`; it does not modify the original request. To place the new ordering into an unpaged request on API 3.2+, create the corresponding request:
 
 ```java
 Pageable effectiveRequest = Pageable.unpaged(effective);
 ```
 
-Cách đọc đúng ở đây là:
+The proper way to read this is:
 
 ```text
-Optional empty: không có chế độ phân trang để biểu đạt qua phép chuyển này.
-Không có nghĩa: đối tượng request không còn thông tin hữu ích nào khác.
+Optional empty: there is no pagination mode to express via this conversion.
+Does not mean: the request object has no other useful information.
 ```
 
-Hành vi của `toOptional()` và các factory có trong [mã nguồn Pageable 3.2.0](https://github.com/spring-projects/spring-data-commons/blob/3.2.0/src/main/java/org/springframework/data/domain/Pageable.java).
+The behavior of `toOptional()` and the factories is in [Pageable 3.2.0 source](https://github.com/spring-projects/spring-data-commons/blob/3.2.0/src/main/java/org/springframework/data/domain/Pageable.java).
 
-## 7. Phiên bản chưa có unpaged(Sort): dùng hợp đồng Sort phù hợp
+## 7. Versions Without unpaged(Sort): Use an Appropriate Sort Contract
 
-Nếu dự án dùng Commons 3.1.x, lời gọi:
+If the project uses Commons 3.1.x, the call:
 
 ```java
 Pageable.unpaged(order);
 ```
 
-không có overload tương ứng để biên dịch.
+has no corresponding overload to compile.
 
-Với repository đã có dạng query method nhận riêng Sort, có thể viết:
+With a repository that already has a query method form taking `Sort` directly, you can write:
 
 ```java
 List<Ticket> tickets = repository.findByTenantIdAndStatus(
@@ -288,12 +288,12 @@ List<Ticket> tickets = repository.findByTenantIdAndStatus(
 );
 ```
 
-Đây là lời gọi không yêu cầu phân trang và có thứ tự, theo khả năng query method của module. Nó không cần mô phỏng một trang có kích thước rất lớn.
+This is an unpaged, ordered call according to the module's query method capabilities. It does not need to simulate a page with a huge size.
 
-Hai overload trong repository ở phần trước có cùng điều kiện nghiệp vụ, nhưng một dạng nhận Pageable và một dạng nhận Sort. Không gộp chúng thành chữ ký:
+The two overloads in the earlier repository share the same business criteria, except one takes `Pageable` and the other takes `Sort`. Do not merge them into a signature like:
 
 ```java
-// Không hợp lệ như một query method của hạ tầng repository.
+// Invalid as a query method of the repository infrastructure.
 List<Ticket> findByTenantIdAndStatus(
     String tenantId,
     TicketStatus status,
@@ -302,21 +302,21 @@ List<Ticket> findByTenantIdAndStatus(
 );
 ```
 
-Pageable đã có thông tin Sort; tổ hợp Pageable và Sort riêng trong cùng query method là tổ hợp loại trừ. Quy tắc special parameter và dạng query nhận Sort được mô tả trong [Spring Data Commons — Paging, Sorting and Limiting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.special-parameters).
+`Pageable` already carries `Sort` information; combining `Pageable` and a separate `Sort` in the same query method is mutually exclusive. Special parameter rules and `Sort`-accepting query forms are described in [Spring Data Commons — Paging, Sorting and Limiting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.special-parameters).
 
-### Phân biệt lỗi biên dịch và lỗi runtime do dependency
+### Distinguishing Compile Errors and Runtime Errors Caused by Dependencies
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| IDE/compiler không tìm thấy unpaged(Sort) | Phiên bản Commons trên compile classpath có API này không. |
-| Code đã build nhưng runtime báo NoSuchMethodError liên quan overload | Artifact Commons được nạp ở runtime có khớp API lúc build không. |
-| Factory tạo được nhưng query không giữ thứ tự | Đường xử lý của module, phiên bản và query thực tế. |
+| IDE/compiler cannot find unpaged(Sort) | Does the Commons version on the compile classpath have this API. |
+| Code built fine, but runtime throws NoSuchMethodError on overload | Does the Commons artifact loaded at runtime match the build-time API. |
+| Factory creates fine, yet query does not preserve ordering | The module's processing path, version, and actual query. |
 
-Khi dùng dependency management hoặc BOM, cần giữ bộ phiên bản tương thích. Không xem việc chỉ thay một JAR Commons là cách nâng cấp toàn bộ khả năng của module store.
+When using dependency management or a BOM, keep compatible version sets. Do not treat swapping a single Commons JAR as a way to upgrade all capabilities of a store module.
 
-## 8. Một trang rất lớn vẫn là paged
+## 8. A Very Large Page Is Still Paged
 
-Ví dụ:
+Example:
 
 ```java
 Pageable request = PageRequest.of(
@@ -326,24 +326,24 @@ Pageable request = PageRequest.of(
 );
 ```
 
-Đối tượng trên vẫn có `isPaged() == true`. Nó có page number, page size và giới hạn hữu hạn được khai báo.
+The object above still has `isPaged() == true`. It has a page number, page size, and a finite declared limit.
 
-So sánh:
+Comparison:
 
-| Yêu cầu | Chế độ | Khoảng lấy |
+| Request | Mode | Fetch range |
 | --- | --- | --- |
-| `Pageable.unpaged()` | Unpaged. | Không có khoảng trang qua Pageable. |
-| `Pageable.unpaged(order)` | Unpaged, có Sort. | Không có khoảng trang qua Pageable. |
-| `PageRequest.of(0, 20, order)` | Paged. | Trang đầu, tối đa 20 phần tử. |
-| `PageRequest.of(0, Integer.MAX_VALUE, order)` | Paged. | Một trang với kích thước hữu hạn rất lớn. |
+| `Pageable.unpaged()` | Unpaged. | No page range via Pageable. |
+| `Pageable.unpaged(order)` | Unpaged, with Sort. | No page range via Pageable. |
+| `PageRequest.of(0, 20, order)` | Paged. | First page, at most 20 elements. |
+| `PageRequest.of(0, Integer.MAX_VALUE, order)` | Paged. | One page with a very large finite size. |
 
-Dùng page size rất lớn có thể tạo hành vi giới hạn và metadata khác với unpaged, đồng thời vẫn có thể làm ứng dụng tải nhiều dữ liệu.
+Using a very large page size can produce limiting behavior and metadata different from unpaged, while still potentially causing the application to load large amounts of data.
 
-Tương tự, `Pageable.ofSize(20)` tạo yêu cầu trang đầu có kích thước 20. Nó không phải một cách tạo unpaged.
+Similarly, `Pageable.ofSize(20)` creates a first-page request of size 20. It is not a way to create an unpaged request.
 
-## 9. Unpaged không xóa những giới hạn khác của query
+## 9. Unpaged Does Not Remove Other Query Limits
 
-Ví dụ một query method theo tên:
+Example of a derived query method by name:
 
 ```java
 List<Ticket> findTop100ByTenantIdOrderByCreatedAtDescIdDesc(
@@ -352,36 +352,36 @@ List<Ticket> findTop100ByTenantIdOrderByCreatedAtDescIdDesc(
 );
 ```
 
-Trong module hỗ trợ cấu trúc này, `Top100` đã biểu đạt giới hạn của query. Truyền `Pageable.unpaged()` không tự xóa giới hạn đó.
+In modules supporting this construct, `Top100` already expresses the query's limit. Passing `Pageable.unpaged()` does not automatically remove that limit.
 
-Tương tự, declared query hoặc API store có thể có giới hạn riêng. Cần đọc cả hợp đồng query, không chỉ trạng thái Pageable.
+Similarly, declared queries or store APIs may have their own limits. Read the full query contract, not just the `Pageable` state.
 
-Cũng phân biệt:
+Also distinguish:
 
-- Unpaged không tham số không mang dynamic Sort.
-- Thứ tự tĩnh trong query có thể vẫn được áp dụng.
-- Không có khoảng trang không đồng nghĩa không có điều kiện lọc.
-- Không có khoảng trang không tự bảo đảm kết quả chứa mọi bản ghi của toàn bộ database.
+- Parameterless unpaged carries no dynamic `Sort`.
+- Static ordering inside the query may still be applied.
+- Having no page range does not mean having no filter conditions.
+- Having no page range does not guarantee the result contains every record in the entire database.
 
-Nếu cần lấy tất cả phần tử khớp theo nghĩa nghiệp vụ, phải xác định rõ cả bộ lọc và những giới hạn còn lại.
+If all business-matching elements must be retrieved, clarify both the filters and any remaining limits.
 
-## 10. Kiểu kết quả không tự bật lại phân trang
+## 10. Return Type Does Not Automatically Re-Enable Pagination
 
-Một query method có thể trả List hoặc Page tùy hợp đồng được module hỗ trợ.
+A query method may return `List` or `Page` depending on the contract supported by the module.
 
-Với List và request unpaged, ứng dụng có thể nhận toàn bộ tập khớp nếu không có giới hạn khác. Điều đó có thể làm tăng lượng dữ liệu materialize trong bộ nhớ.
+With `List` and an unpaged request, the application may receive the entire matching set if no other limits exist. That can significantly increase the amount of data materialized in memory.
 
-Với một query method trả `Page<Ticket>`, truyền unpaged không tự biến request thành một PageRequest có kích thước mặc định. Page là kiểu đóng gói kết quả; Pageable là yêu cầu điều khiển việc lấy kết quả.
+With a query method returning `Page<Ticket>`, passing unpaged does not automatically turn the request into a `PageRequest` with a default size. `Page` is the result-wrapping type; `Pageable` is the request controlling how results are fetched.
 
-Khi dùng Page, đọc metadata từ kết quả theo hợp đồng của Page. Không quay lại gọi `getPageSize()` trên request unpaged để tự tính tổng số trang.
+When using `Page`, read metadata from the result per `Page`'s contract. Do not go back and call `getPageSize()` on the unpaged request to calculate total pages yourself.
 
-Cũng không khẳng định mọi query trả Page với unpaged luôn phát cùng số câu lệnh đếm. Cách thực thi phụ thuộc module, query và phiên bản; quan sát query thực tế nếu chi phí này quan trọng.
+Nor should you claim every query returning `Page` with unpaged always issues the same number of count statements. Execution depends on module, query, and version; observe actual queries if that cost matters.
 
-Nếu use case chỉ cần một danh sách không phân trang, một hợp đồng List với Sort hoặc unpaged có Sort thường dễ đọc hơn việc tạo metadata phân trang không cần thiết.
+If the use case only needs an unpaged list, a `List` contract with `Sort` or unpaged with `Sort` is often easier to read than generating unnecessary pagination metadata.
 
-## 11. Một factory chọn chế độ có thể giữ chính sách rõ ràng
+## 11. A Mode-Selecting Factory Can Keep Policy Explicit
 
-Ví dụ sau dùng API từ Commons 3.2:
+The following example uses API from Commons 3.2:
 
 ```java
 import java.util.Objects;
@@ -414,36 +414,36 @@ static Pageable createRequest(
 }
 ```
 
-Hợp đồng của helper:
+Contract of the helper:
 
-- Sort luôn được giữ trong cả hai chế độ.
-- Page và size chỉ được dùng, kiểm tra khi bật phân trang.
-- Giới hạn 200 là chính sách ví dụ của ứng dụng, không phải mặc định Commons.
-- Chế độ unpaged không bị thay bằng một page size giả.
+- `Sort` is always preserved in both modes.
+- `page` and `size` are only used and validated when pagination is enabled.
+- The limit of 200 is an illustrative application policy, not a Commons default.
+- Unpaged mode is not replaced with a fake page size.
 
-Nếu sản phẩm yêu cầu từ chối việc gửi page/size khi chọn unpaged, cần bổ sung chính sách validation đó ở ranh giới nhận yêu cầu. Hai cách đều cần được mô tả rõ; helper trên chọn bỏ qua hai số trong nhánh unpaged.
+If product requirements demand rejecting `page`/`size` parameters when unpaged is selected, add that validation policy at the request-receiving boundary. Either approach should be clearly documented; the helper above chooses to ignore the two numbers in the unpaged branch.
 
-Không mặc định một tham số giao diện hoặc HTTP tên “unpaged” sẽ tự được mọi resolver chuyển thành request này. Việc cung cấp chế độ đó thuộc hợp đồng của ứng dụng.
+Do not assume a UI or HTTP parameter named "unpaged" will automatically be converted into this request by every resolver. Providing that mode belongs to the application's contract.
 
-## 12. Chọn unpaged theo quy mô và cách tiêu thụ dữ liệu
+## 12. Choosing Unpaged by Data Scale and Consumption Pattern
 
-Một số use case phù hợp để cân nhắc:
+Some suitable use cases to consider:
 
-| Nhu cầu | Hướng lựa chọn |
+| Need | Selection direction |
 | --- | --- |
-| Danh mục hoặc tập dữ liệu đã được giới hạn rõ bằng nghiệp vụ | Có thể dùng unpaged khi quy mô phù hợp. |
-| Muốn không phân trang nhưng vẫn có thứ tự | unpaged(Sort) từ 3.2, hoặc query nhận riêng Sort khi thích hợp. |
-| Tập dữ liệu lớn cần duyệt từng phần | Cân nhắc Slice, scrolling hoặc cơ chế đọc theo phần của module. |
-| Cần xử lý streaming | Chọn API streaming được module hỗ trợ và quản lý tài nguyên. |
-| Giao diện cần tổng số và điều hướng trang | Giữ một hợp đồng phân trang đáp ứng nhu cầu đó. |
+| Reference lists or datasets already tightly bounded by business rules | Unpaged can be used when scale is appropriate. |
+| Want no pagination yet still need ordering | `unpaged(Sort)` from 3.2, or a query accepting `Sort` directly when suitable. |
+| Large dataset needing incremental traversal | Consider `Slice`, scrolling, or partial reading mechanisms of the module. |
+| Need streaming processing | Choose a streaming API supported by the module and manage resources. |
+| UI needs totals and page navigation | Keep a pagination contract that meets that need. |
 
-Unpaged không tạo cursor, không tự chọn index và không bảo đảm mức bộ nhớ cố định. Store có thể phải sort một tập dữ liệu lớn trước khi ứng dụng nhận kết quả.
+Unpaged does not create a cursor, does not pick indexes for you, and does not guarantee bounded memory usage. The store may have to sort a large dataset before the application receives results.
 
-Khi cung cấp chức năng xuất dữ liệu, cần xác định phạm vi dữ liệu và cách tiêu thụ. Việc bỏ phân trang ở một query trả List có thể thay đổi mạnh lượng dữ liệu giữ trong một lần gọi.
+When providing export functionality, define the data scope and consumption model. Dropping pagination on a `List`-returning query can drastically alter how much data is held in a single call.
 
-## 13. Thực hành đối chiếu các yêu cầu
+## 13. Practice Comparing Requests
 
-Giả sử dữ liệu cố định, thời điểm cùng ngày và múi giờ:
+Suppose fixed data, timestamps on the same day and timezone:
 
 | id | tenantId | status | createdAt |
 | --- | --- | --- | --- |
@@ -454,7 +454,7 @@ Giả sử dữ liệu cố định, thời điểm cùng ngày và múi giờ:
 | 105 | ACME | OPEN | 10:02 |
 | 106 | ACME | OPEN | 09:59 |
 
-Dùng điều kiện tenant ACME, trạng thái OPEN, với:
+Using conditions tenant `ACME`, status `OPEN`, with:
 
 ```java
 Sort order = Sort.by(
@@ -463,24 +463,24 @@ Sort order = Sort.by(
 );
 ```
 
-Kỳ vọng, khi module thực hiện đúng hợp đồng:
+Expectations, when the module fulfills the contract properly:
 
-| Request | Nội dung kỳ vọng |
+| Request | Expected content |
 | --- | --- |
-| `PageRequest.of(0, 2, order)` | ID 105, 102. |
-| `PageRequest.of(1, 2, order)` | ID 101, 106. |
-| `Pageable.unpaged(order)` | ID 105, 102, 101, 106. |
-| `Pageable.unpaged()` | Cùng bốn ticket khớp; request không quyết định dynamic order. |
+| `PageRequest.of(0, 2, order)` | IDs 105, 102. |
+| `PageRequest.of(1, 2, order)` | IDs 101, 106. |
+| `Pageable.unpaged(order)` | IDs 105, 102, 101, 106. |
+| `Pageable.unpaged()` | Same four matching tickets; request does not dictate dynamic order. |
 
-Ticket 103 và 104 vẫn bị loại trong chế độ unpaged vì các điều kiện nghiệp vụ không bị bỏ.
+Tickets 103 and 104 are still excluded in unpaged mode because business conditions are not dropped.
 
-Thêm các kiểm tra về metadata và đường thực thi:
+Additional checks on metadata and execution path:
 
-1. Cả hai biến thể unpaged có isPaged bằng false không?
-2. Sort có còn đúng sau khi đi qua helper hoặc adapter không?
-3. Có nơi nào đọc page size hoặc offset trước khi kiểm tra chế độ không?
-4. Có logic dùng toOptional rồi vô tình làm mất Sort không?
-5. API có tồn tại trên đúng phiên bản Commons được build và chạy không?
-6. Query thực tế có bỏ giới hạn theo Pageable nhưng giữ đúng bộ lọc và thứ tự không?
+1. Do both unpaged variants have `isPaged` equal to false?
+2. Is `Sort` still intact after passing through helpers or adapters?
+3. Does any place read page size or offset before checking the mode?
+4. Does any logic use `toOptional` and accidentally lose `Sort`?
+5. Does the API exist on the exact Commons version built and run?
+6. Does the actual query remove the `Pageable` limit while preserving filters and ordering?
 
-Khi đổi phiên bản hoặc module store, kiểm chứng lại các phần này trên đúng cấu hình ứng dụng. Hợp đồng cần giữ là chế độ lấy kết quả, điều kiện nghiệp vụ và thứ tự đã công bố.
+When changing versions or store modules, re-verify these points against the exact application configuration. The contract to preserve is the result-fetching mode, business criteria, and published ordering.

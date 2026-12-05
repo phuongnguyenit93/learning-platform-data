@@ -1,24 +1,24 @@
-# Kiểm thử self link
+# Testing self links
 
-## Mục tiêu
+## Objectives
 
-Trong API HATEOAS, self link xác định URI của representation hiện tại. Với item resource, link này dẫn tới chính item đó; với collection resource, nó dẫn tới collection cùng trạng thái truy vấn hiện tại. Một response có thể chứa dữ liệu đúng nhưng vẫn có hợp đồng hypermedia sai nếu self link thiếu, trỏ nhầm tài nguyên hoặc làm mất các tham số tìm kiếm.
+In a HATEOAS API, the self link identifies the URI of the current representation. For an item resource, this link points to that item itself; for a collection resource, it points to the collection along with its current query state. A response can contain accurate data yet still have a broken hypermedia contract if the self link is missing, points to the wrong resource, or drops search parameters.
 
-Kiểm thử self link cần xác nhận cả relation và đích đến của href. Với Spring HATEOAS, cách đáng tin cậy là gọi endpoint qua MockMvc, nhận HAL JSON rồi kiểm tra nội dung _links.self.href. Cách này bao phủ controller mapping, WebMvcLinkBuilder, request context, message converter và Jackson hypermedia module.
+Testing a self link requires verifying both the relation and the target href. With Spring HATEOAS, the reliable approach is to call the endpoint via MockMvc, receive the HAL JSON, and assert the contents of `_links.self.href`. This covers controller mappings, `WebMvcLinkBuilder`, the request context, message converters, and the Jackson hypermedia module.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích self relation trong representation HATEOAS.
-- Kiểm tra self link của item resource bằng MockMvc.
-- Xác nhận href chứa đúng path variable và trỏ tới tài nguyên hiện tại.
-- Kiểm tra self link của collection và trang phân trang.
-- Phân biệt unit test link model với HTTP integration test.
-- Kiểm tra link khi ứng dụng có context path hoặc proxy.
-- Nhận diện các lỗi phổ biến khi test HAL links.
+- Explain the self relation in a HATEOAS representation.
+- Test the self link of an item resource using MockMvc.
+- Verify that the href contains the right path variable and points to the current resource.
+- Test the self link of a collection and a paginated page.
+- Distinguish assembler unit tests from HTTP integration tests.
+- Test links when the application uses a context path or proxy.
+- Identify common mistakes when testing HAL links.
 
-## Self link là một phần của hợp đồng API
+## Self links as part of the API contract
 
-Trong HAL, links được đặt trong _links. Relation self xác định URI của resource representation hiện tại:
+In HAL, links are placed inside `_links`. The `self` relation identifies the URI of the current resource representation:
 
 ~~~json
 {
@@ -32,23 +32,23 @@ Trong HAL, links được đặt trong _links. Relation self xác định URI c�
 }
 ~~~
 
-Client có thể theo self link để tải lại hoặc làm mới representation. Vì vậy, self link cần trỏ tới đúng tài nguyên được mô tả trong response.
+Clients can follow the self link to reload or refresh the representation. Therefore, the self link must point to the exact resource described in the response.
 
-Khi kiểm thử, đừng chỉ xác nhận _links tồn tại. Một assertion như jsonPath("$._links").exists() không phát hiện trường hợp self link trỏ nhầm collection, nhầm ID hoặc một endpoint cũ. Test cần kiểm tra relation cụ thể và URI đích.
+When testing, do not merely check that `_links` exists. An assertion such as `jsonPath("$._links").exists()` will not catch cases where the self link points to the wrong collection, the wrong ID, or a stale endpoint. Tests must check the specific relation and target URI.
 
-Các điều cần xác minh:
+Items to verify:
 
-- Response có relation self.
-- Href không rỗng và là URI hợp lệ.
-- Path của href trỏ tới đúng resource.
-- Path variable trong href khớp ID của response.
-- Href không bị thay bằng một URL hard-code cũ.
-- Với collection có filter hoặc pagination, self link giữ ngữ cảnh truy vấn.
-- Response được serialize theo media type mà client yêu cầu.
+- The response has the `self` relation.
+- The href is non-empty and is a valid URI.
+- The href path points to the right resource.
+- The path variable in the href matches the ID in the response.
+- The href has not been replaced with an old hardcoded URL.
+- For collections with filters or pagination, the self link preserves the query context.
+- The response is serialized in the media type requested by the client.
 
-## Tạo self link bằng WebMvcLinkBuilder
+## Creating a self link with WebMvcLinkBuilder
 
-Giả sử controller quản lý đơn hàng tại /api/orders/{id}. Assembler chuyển domain object thành DTO và gắn self link theo mapping của controller:
+Suppose a controller manages orders at `/api/orders/{id}`. An assembler converts the domain object into a DTO and attaches a self link based on the controller's mapping:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -77,9 +77,9 @@ class OrderModelAssembler
 }
 ~~~
 
-methodOn(...) tạo proxy để Spring HATEOAS đọc mapping của method. Nó không gọi method controller thật. linkTo(...) dùng mapping cùng request context để tạo URI. withSelfRel() gắn relation chuẩn self cho link.
+`methodOn(...)` creates a proxy so Spring HATEOAS can inspect the method mapping. It does not invoke the real controller method. `linkTo(...)` uses the mapping together with the request context to generate the URI. `withSelfRel()` assigns the standard `self` relation to the link.
 
-Controller trả representation do assembler tạo:
+The controller returns the representation built by the assembler:
 
 ~~~java
 import java.util.UUID;
@@ -111,7 +111,7 @@ class OrderController {
 }
 ~~~
 
-Các kiểu domain trong ví dụ có thể là record đơn giản:
+The domain types in this example can be simple records:
 
 ~~~java
 import java.util.UUID;
@@ -123,13 +123,13 @@ record OrderResponse(UUID id, String status) {
 }
 ~~~
 
-Khi mapping /api/orders/{id} thay đổi, link builder tiếp tục đọc mapping mới từ controller. Test self link sẽ phát hiện nếu code vô tình quay lại URL hard-code không còn đúng với mapping.
+When the `/api/orders/{id}` mapping changes, the link builder continues reading the new mapping from the controller. Self link tests will catch cases where code accidentally falls back to a hardcoded URL that no longer matches the mapping.
 
-## Kiểm thử item self link bằng MockMvc
+## Testing an item self link with MockMvc
 
-MockMvc tạo request servlet giả lập và chạy qua Spring MVC. Vì WebMvcLinkBuilder cần request context để tạo URI đầy đủ, đây là cách phù hợp để kiểm tra link được phát ra trong response HTTP.
+MockMvc creates a simulated servlet request and runs it through Spring MVC. Because `WebMvcLinkBuilder` needs a request context to construct full URIs, this is the right way to inspect links emitted in HTTP responses.
 
-Ví dụ dùng @WebMvcTest để chỉ khởi tạo web layer:
+Example using `@WebMvcTest` to load only the web layer:
 
 ~~~java
 import static org.hamcrest.Matchers.endsWith;
@@ -179,23 +179,23 @@ class OrderControllerLinkTest {
 }
 ~~~
 
-Assertion endsWith(...) cho phép host và port trong MockMvc thay đổi theo test environment, nhưng vẫn xác nhận path cuối trỏ đúng ID. Nếu API có base path hoặc context path khác, cập nhật suffix theo hợp đồng công khai của ứng dụng.
+The `endsWith(...)` assertion allows the host and port in MockMvc to vary by test environment while still confirming that the trailing path points to the exact ID. If the API has a different base path or context path, update the suffix to match the application's public contract.
 
-MockitoBean thuộc Spring Framework 6.2 trở lên. Với dự án Spring Boot cũ hơn, có thể dùng MockBean từ Spring Boot Test. WebMvcTest chỉ nạp web slice; Import đưa assembler thực tế vào test để link được tạo theo đúng code production.
+`MockitoBean` belongs to Spring Framework 6.2 and later. For older Spring Boot projects, you can use `MockBean` from Spring Boot Test. `@WebMvcTest` loads only the web slice; `@Import` brings the real assembler into the test so links are generated by the actual production code.
 
-Test trên kiểm tra nhiều lớp cùng lúc:
+The test above verifies multiple layers at once:
 
-1. Mapping GET /api/orders/{id} được chọn.
-2. Service trả đúng order có ID đã yêu cầu.
-3. Assembler tạo EntityModel và relation self.
-4. WebMvcLinkBuilder tạo href từ controller mapping.
-5. Message converter serialize model thành HAL JSON.
+1. The `GET /api/orders/{id}` mapping is matched.
+2. The service returns the order with the requested ID.
+3. The assembler builds the `EntityModel` and the `self` relation.
+4. `WebMvcLinkBuilder` creates the href from the controller mapping.
+5. The message converter serializes the model into HAL JSON.
 
-Nếu test chỉ tạo EntityModel bằng tay rồi kiểm tra hasLink("self"), nó không xác minh URI do mapping tạo ra và cũng không kiểm tra HAL serializer.
+If a test manually builds an `EntityModel` and only checks `hasLink("self")`, it neither verifies the URI produced by the mapping nor exercises the HAL serializer.
 
-## Kiểm tra self link trỏ đúng tài nguyên
+## Verifying the self link points to the right resource
 
-Có thể tăng độ chắc chắn bằng cách đọc href từ response rồi gọi lại URI đó. Cách này xác nhận link không chỉ đúng về hình thức mà còn dẫn tới endpoint có thể truy cập.
+You can increase confidence by reading the href from the response and invoking that URI again. This confirms that the link is not only well-formed but also leads to a reachable endpoint.
 
 ~~~java
 import java.net.URI;
@@ -218,15 +218,15 @@ mockMvc.perform(get(selfUri.getRawPath())
         .andExpect(jsonPath("$.id").value(id.toString()));
 ~~~
 
-Trong ví dụ này, test lấy path từ href để gửi request trong cùng MockMvc instance. Nếu link chứa query string có ý nghĩa, cần giữ cả raw query khi tạo request thứ hai. Nếu ứng dụng triển khai dưới context path, cần giữ context path theo cấu hình test.
+In this example, the test extracts the path from the href to issue a request within the same MockMvc instance. If the link contains a meaningful query string, preserve the raw query when building the second request. If the application is deployed under a context path, preserve the context path according to your test configuration.
 
-Khi endpoint yêu cầu authentication, request theo self link phải mang cùng thông tin xác thực phù hợp. Self link không bỏ qua security filter và không bảo đảm người dùng vẫn có quyền ở lần gọi tiếp theo.
+When an endpoint requires authentication, the follow-up request to the self link must carry appropriate credentials. A self link does not bypass security filters and does not guarantee that the user still has permission on subsequent calls.
 
-Không phải mọi self link đều phải được kiểm thử bằng cách gọi lại. Với endpoint có side effect hoặc yêu cầu dữ liệu biến động, assertion trên URI cùng một test riêng cho khả năng truy cập thường rõ ràng hơn.
+Not every self link needs to be tested with a follow-up call. For endpoints with side effects or volatile data, assertions on the URI combined with a dedicated reachability test are usually clearer.
 
-## Kiểm thử self link của collection
+## Testing a collection self link
 
-Collection resource cũng có self link. Với collection không phân trang:
+Collection resources also have self links. For an unpaginated collection:
 
 ~~~java
 mockMvc.perform(get("/api/orders")
@@ -238,7 +238,7 @@ mockMvc.perform(get("/api/orders")
                 .value(endsWith("/api/orders")));
 ~~~
 
-Self link của collection đại diện collection hiện tại, không phải một item trong collection. Nếu collection response có embedded items, mỗi item có thể có self link riêng:
+The collection's self link represents the current collection, not an item within it. If the collection response has embedded items, each item can have its own self link:
 
 ~~~json
 {
@@ -262,29 +262,29 @@ Self link của collection đại diện collection hiện tại, không phải 
 }
 ~~~
 
-Test cần phân biệt hai cấp:
+Tests need to distinguish the two levels:
 
-- $._links.self.href là self link của collection.
-- $._embedded.orders[0]._links.self.href là self link của item đầu tiên.
+- `$._links.self.href` is the collection's self link.
+- `$._embedded.orders[0]._links.self.href` is the first item's self link.
 
-Nếu chỉ kiểm tra $.._links.self.href bằng JSONPath recursive descent, test có thể tìm thấy link self của item và bỏ sót việc self link cấp collection bị thiếu.
+If you only check `$.._links.self.href` with JSONPath recursive descent, the test might match an item's self link and miss that the collection-level self link is absent.
 
-## Kiểm thử self link của trang phân trang
+## Testing the self link of a paginated page
 
-Với PagedModel, self link cần phản ánh trang và filter hiện tại. Ví dụ request:
+With `PagedModel`, the self link must reflect the current page and filters. Example request:
 
 ~~~http
 GET /api/orders?status=PAID&page=1&size=10
 Accept: application/hal+json
 ~~~
 
-Self link cần giữ các tham số đang xác định representation:
+The self link needs to preserve the parameters defining the representation:
 
 ~~~text
 /api/orders?status=PAID&page=1&size=10
 ~~~
 
-Có thể kiểm tra từng query parameter mà không phụ thuộc thứ tự chúng xuất hiện trong URI:
+You can assert each query parameter without depending on the order they appear in the URI:
 
 ~~~java
 import static org.hamcrest.Matchers.allOf;
@@ -305,13 +305,13 @@ mockMvc.perform(get("/api/orders")
                         containsString("size=10"))));
 ~~~
 
-Không nên so sánh toàn bộ href bằng một chuỗi tuyệt đối nếu host, port, context path hoặc thứ tự query parameters thay đổi theo môi trường. Hãy kiểm tra chính xác những phần thuộc hợp đồng: resource path, filter, page và size.
+Do not compare the entire href against an absolute string if the host, port, context path, or query parameter order varies across environments. Verify the exact parts that belong to the contract: resource path, filters, page, and size.
 
-Với filter có ký tự đặc biệt hoặc Unicode, URI có thể encode giá trị. Khi đó nên parse URI và kiểm tra query parameter đã decode thay vì tìm chuỗi thô. Điều này tránh test phụ thuộc vào cách percent-encoding được biểu diễn.
+For filters with special characters or Unicode, the URI may encode values. In that case, parse the URI and check the decoded query parameters rather than searching for raw substrings. This keeps tests from coupling to how percent-encoding is formatted.
 
-## Unit test assembler và HTTP test khác nhau thế nào?
+## How do assembler unit tests and HTTP tests differ?
 
-Có thể kiểm thử assembler riêng để xác minh model chứa relation self:
+You can test an assembler in isolation to verify that the model contains the `self` relation:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -324,64 +324,64 @@ EntityModel<OrderResponse> model = assembler.toModel(order);
 assertThat(model.hasLink(IanaLinkRelations.SELF)).isTrue();
 ~~~
 
-Unit test này nhanh và hữu ích khi assembler có nhiều nhánh tạo links. Tuy nhiên, WebMvcLinkBuilder cần request context để tạo URI. Nếu gọi assembler ngoài request context, test có thể gặp lỗi thiếu ServletRequestAttributes hoặc phải tự thiết lập request giả.
+This unit test is fast and helpful when the assembler has multiple branching rules for building links. However, `WebMvcLinkBuilder` requires a request context to construct URIs. Calling the assembler outside a request context can fail with a missing `ServletRequestAttributes` error or force you to set up a mock request manually.
 
-Không nên tự tạo request context phức tạp chỉ để test một href đã được MockMvc bao phủ. Dùng:
+Avoid building complex fake request contexts just to test an href already covered by MockMvc. Use:
 
-- Unit test cho logic chọn relation, trạng thái và dữ liệu model.
-- MockMvc test cho URI thực tế, controller mapping, request context và HAL serialization.
-- Integration test với application context đầy đủ khi cần xác minh cấu hình proxy, context path, security hoặc message converter tùy chỉnh.
+- Unit tests for relation selection logic, state rules, and model data.
+- MockMvc tests for actual URIs, controller mappings, request contexts, and HAL serialization.
+- Integration tests with the full application context when you need to verify proxy configuration, context paths, security, or custom message converters.
 
-Nếu muốn test unit assembler độc lập, có thể tách logic quyết định relation khỏi phần tạo URI. Khi đó unit test kiểm tra quyết định nghiệp vụ, còn MockMvc kiểm tra link builder.
+If you want to unit test an assembler independently, you can separate relation decision logic from URI generation. That way, unit tests verify business decisions while MockMvc verifies the link builder.
 
-## Kiểm tra context path và forwarded headers
+## Testing context paths and forwarded headers
 
-Trong production, API có thể được triển khai sau gateway hoặc reverse proxy. URI bên ngoài có thể chứa context path hoặc host khác với servlet container. Self link phải phù hợp với URI công khai mà client dùng để gọi API.
+In production, an API may be deployed behind a gateway or reverse proxy. External URIs may include a context path or host different from the servlet container's. The self link must match the public URI clients use to call the API.
 
-Ví dụ:
+For example:
 
 ~~~text
 https://gateway.example.com/store/api/orders/order-42
 ~~~
 
-Trong khi ứng dụng nội bộ nhận request tại:
+While the internal application receives the request at:
 
 ~~~text
 http://orders-service:8080/api/orders/order-42
 ~~~
 
-Nếu proxy gửi forwarded headers và Spring Framework được cấu hình để xử lý chúng, link builder có thể tạo URI công khai. Chỉ tin forwarded headers từ proxy đáng tin cậy; không chấp nhận host hoặc scheme tùy ý do client gửi.
+If the proxy sends forwarded headers and Spring Framework is configured to handle them, the link builder can produce the public URI. Only trust forwarded headers from a trusted proxy; never accept arbitrary client-supplied host or scheme headers.
 
-Trong test, hãy thiết lập context path hoặc forwarded headers theo đúng cấu hình triển khai rồi kiểm tra href. Tránh hard-code host nội bộ trong assembler vì nó làm hỏng links khi ứng dụng chạy qua gateway.
+In tests, configure the context path or forwarded headers to match your deployment setup and then assert the href. Avoid hardcoding internal hosts inside assemblers because doing so breaks links when the application runs behind a gateway.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-- **Chỉ kiểm tra _links tồn tại:** kiểm tra riêng _links.self.href và xác minh URI đích.
-- **Kiểm tra self bằng recursive JSONPath:** có thể vô tình khớp self link của item thay vì collection; dùng JSONPath đúng cấp.
-- **So sánh nguyên URL tuyệt đối:** test dễ hỏng do host, port hoặc context path thay đổi; kiểm tra path và query thuộc hợp đồng.
-- **Không gửi Accept HAL JSON:** test có thể nhận media type khác hoặc không kiểm tra được HAL serialization.
-- **Unit test WebMvcLinkBuilder ngoài request context:** dùng MockMvc để cung cấp request context thực tế.
-- **Dùng URL hard-code trong assembler:** tạo link từ controller mapping bằng linkTo(methodOn(...)).
-- **Self link dùng nhầm ID:** xác nhận href chứa đúng path variable của response.
-- **Collection self link trỏ tới item:** phân biệt self link cấp collection và cấp item.
-- **Paged self link làm mất filter:** kiểm tra filter, page và size của request hiện tại.
-- **Tin forwarded headers không kiểm soát:** cấu hình trusted proxy trước khi dùng host/scheme được forward.
-- **Cho rằng self link cấp quyền:** endpoint vẫn phải xác thực và phân quyền ở mỗi request.
+- **Checking only that `_links` exists:** assert `_links.self.href` specifically and verify the target URI.
+- **Checking self with recursive JSONPath:** may accidentally match an item's self link instead of the collection's; use level-specific JSONPath.
+- **Comparing full absolute URLs:** tests become brittle when host, port, or context path changes; assert the contract path and query parameters.
+- **Not sending Accept HAL JSON:** the test may receive a different media type or fail to verify HAL serialization.
+- **Unit testing `WebMvcLinkBuilder` outside a request context:** use MockMvc to supply a realistic request context.
+- **Hardcoding URLs in assemblers:** build links from controller mappings using `linkTo(methodOn(...))`.
+- **Self link using the wrong ID:** verify the href contains the exact path variable from the response.
+- **Collection self link pointing to an item:** distinguish collection-level and item-level self links.
+- **Paged self link losing filters:** verify the current request's filters, page, and size.
+- **Trusting forwarded headers unconditionally:** configure trusted proxies before relying on forwarded host or scheme values.
+- **Assuming a self link grants permissions:** endpoints must still authenticate and authorize every request.
 
-## Quy trình kiểm thử self link
+## Self link testing workflow
 
-1. Xác định resource được kiểm thử là item, collection hay paged collection.
-2. Gửi request qua MockMvc với media type hypermedia mà API công bố.
-3. Xác minh response status và Content-Type.
-4. Kiểm tra relation $._links.self.href ở đúng cấp representation.
-5. Xác minh path variable, collection path hoặc query parameters khớp request.
-6. Khi cần, gọi lại href để xác nhận link dẫn tới đúng resource.
-7. Kiểm thử context path và forwarded headers theo cấu hình triển khai.
-8. Giữ unit test cho logic assembler và HTTP test cho URI/serialization.
+1. Determine whether the resource under test is an item, a collection, or a paginated collection.
+2. Send a request through MockMvc with the hypermedia media type advertised by the API.
+3. Verify the response status and `Content-Type`.
+4. Assert `$._links.self.href` at the proper representation level.
+5. Confirm that the path variable, collection path, or query parameters match the request.
+6. When appropriate, follow the href to verify the link resolves to the right resource.
+7. Test context paths and forwarded headers according to the deployment configuration.
+8. Keep unit tests for assembler logic and HTTP tests for URIs and serialization.
 
-Self link là một phần của hợp đồng hypermedia mà client dựa vào để nhận diện và truy cập representation hiện tại. Kiểm thử qua MockMvc giúp xác minh link được tạo từ mapping thực tế, serialize đúng trong HAL và tiếp tục hoạt động khi URI, context path hoặc cách triển khai thay đổi.
+The self link is part of the hypermedia contract that clients rely on to identify and access the current representation. Testing with MockMvc verifies that links are generated from actual mappings, serialized properly in HAL, and continue to work when URIs, context paths, or deployment topologies change.
 
-## Tài liệu tham khảo
+## References
 
 - Spring HATEOAS Reference Documentation, Building links in Spring MVC: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder
 - Spring HATEOAS Reference Documentation, Representation models: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models

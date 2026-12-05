@@ -1,53 +1,53 @@
-# Giới hạn kích thước và phân chia cấu hình hợp lý
+# Size Limits and Reasonable Configuration Splitting
 
-Trong chương **ConfigMap** của module **SPRING_CLOUD_KUBERNETES**, giới hạn dung lượng không chỉ là một lỗi cần xử lý khi triển khai. Nó giúp xác định dữ liệu nào phù hợp để làm cấu hình, nên chia theo ranh giới nào và ứng dụng phải nạp, kiểm tra, cập nhật các phần đó ra sao.
+In the **ConfigMap** chapter of the **SPRING_CLOUD_KUBERNETES** module, size limits are not merely an error to handle during deployment. They help determine which data belongs in configuration, along what boundaries it should be split, and how the application must load, validate, and update those parts.
 
-Một ConfigMap lớn chứa mọi cấu hình có thể khó kiểm soát quyền và phạm vi cập nhật. Ngược lại, chia mỗi khóa thành một ConfigMap tạo thêm nhiều resource, phụ thuộc và điểm có thể sai. Mục tiêu là giữ các nhóm cấu hình nhỏ, có trách nhiệm rõ ràng và đáp ứng cách ứng dụng Spring sử dụng chúng.
+One large ConfigMap holding all configuration can make permission and update scope hard to control. Conversely, putting every key into its own ConfigMap creates more resources, dependencies, and failure points. The goal is to keep configuration groups small, clearly scoped by responsibility, and aligned with how the Spring application consumes them.
 
-## 1. Giới hạn cơ bản: 1 MiB dữ liệu cho một ConfigMap
+## 1. Fundamental limit: 1 MiB of data per ConfigMap
 
-Kubernetes quy định dữ liệu trong một ConfigMap không được vượt **1 MiB**, tương đương **1.048.576 byte**. Đây là giới hạn theo resource, không phải dung lượng riêng cho từng khóa hoặc từng file nhúng. ConfigMap dành cho dữ liệu không nhạy cảm; tài liệu cũng khuyến nghị dùng nơi lưu trữ khác nếu dữ liệu cấu hình quá lớn. Xem [ConfigMaps của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Kubernetes specifies that the data in a single ConfigMap must not exceed **1 MiB**, equal to **1,048,576 bytes**. This is a per-resource limit, not a separate quota per key or per embedded file. ConfigMap is intended for non-sensitive data; the documentation also recommends using another storage mechanism if configuration data grows too large. See [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Ví dụ minh họa, dùng KiB với quy ước 1 KiB = 1.024 byte:
+Illustrative examples, using KiB with the convention 1 KiB = 1,024 bytes:
 
-| Dữ liệu trong một ConfigMap | Tổng | Đánh giá riêng về ngưỡng 1 MiB |
+| Data inside one ConfigMap | Total | Assessment against the 1 MiB threshold |
 | --- | --- | --- |
-| Một giá trị 700 KiB | 700 KiB | Chưa vượt |
-| Hai giá trị, mỗi giá trị 600 KiB | 1.200 KiB | Vượt |
-| Mười file nhúng, mỗi file 110 KiB | 1.100 KiB | Vượt |
-| Ba ConfigMap riêng, mỗi resource 400 KiB | 400 KiB/resource | Từng resource chưa vượt |
+| One 700 KiB value | 700 KiB | Within limit |
+| Two 600 KiB values | 1,200 KiB | Exceeds |
+| Ten embedded files, 110 KiB each | 1,100 KiB | Exceeds |
+| Three separate ConfigMaps, 400 KiB each | 400 KiB/resource | Each resource within limit |
 
-Bảng chỉ đánh giá ngưỡng dữ liệu. Một object chưa vượt 1 MiB vẫn có thể bị từ chối vì cấu trúc không hợp lệ, annotation quá lớn, chính sách admission hoặc lỗi khác.
+This table evaluates only the data threshold. An object under 1 MiB can still be rejected due to invalid structure, oversized annotations, admission policies, or other errors.
 
-Các thao tác sau không tạo thêm dung lượng cho cùng một ConfigMap:
+The following actions do not add extra capacity to the same ConfigMap:
 
-- Chuyển từ nhiều khóa phẳng sang một khóa `application.yaml`.
-- Chia nội dung thành nhiều file nhưng vẫn đưa tất cả vào cùng resource.
-- Chuyển sang namespace khác.
-- Mount chính ConfigMap đó thành volume.
-- Tăng heap JVM, số replica hoặc cấu hình retry của Spring.
+- Switching from many flat keys to a single `application.yaml` key.
+- Splitting content into multiple files while keeping all of them in the same resource.
+- Moving to another namespace.
+- Mounting that same ConfigMap as a volume.
+- Increasing JVM heap, replica count, or Spring retry settings.
 
-Giới hạn được kiểm tra ở Kubernetes API, trước khi Spring có cơ hội đọc phiên bản dữ liệu mới.
+The limit is enforced at the Kubernetes API before Spring ever has a chance to read the new version of the data.
 
-## 2. Đo byte của dữ liệu, không đếm ký tự hoặc dòng YAML
+## 2. Measure data bytes, not characters or YAML lines
 
-Để hiểu cách tính, có thể đối chiếu hàm `ValidateConfigMap` trong mã nguồn Kubernetes v1.34.0. Hàm cộng độ dài byte của các giá trị `data` và `binaryData`, rồi so sánh với giới hạn. Với `binaryData`, đó là dữ liệu nhị phân sau giải mã của biểu diễn API. Xem [mã kiểm tra ConfigMap](https://github.com/kubernetes/kubernetes/blob/v1.34.0/pkg/apis/core/validation/validation.go).
+To see how it is calculated, you can inspect the `ValidateConfigMap` function in Kubernetes v1.34.0 source code. The function sums the byte lengths of `data` and `binaryData` values and compares against the limit. For `binaryData`, this refers to the decoded binary payload from the API representation. See [ConfigMap validation source](https://github.com/kubernetes/kubernetes/blob/v1.34.0/pkg/apis/core/validation/validation.go).
 
-Công thức cho phần dữ liệu theo cách kiểm tra đó:
+Formula for the data portion under that validation check:
 
 ```text
 payloadBytes =
-    tổng số byte UTF-8 của các giá trị data
-    + tổng số byte nhị phân của các giá trị binaryData
+    total UTF-8 bytes of data values
+    + total binary bytes of binaryData values
 ```
 
-Hằng số được dùng trong kiểm tra có giá trị `1 * 1024 * 1024`; xem [định nghĩa giới hạn trong Kubernetes](https://github.com/kubernetes/kubernetes/blob/v1.34.0/pkg/apis/core/types.go). Khi cần phân tích chi tiết hành vi cluster, đối chiếu phiên bản và chính sách đang vận hành.
+The constant used in the check has value `1 * 1024 * 1024`; see [limit definition in Kubernetes](https://github.com/kubernetes/kubernetes/blob/v1.34.0/pkg/apis/core/types.go). When analyzing cluster behavior in detail, verify against the exact running version and policies.
 
-Tên khóa, metadata và cú pháp bao ngoài của manifest không nằm trong tổng payload của phép kiểm tra trên. Chúng vẫn có quy tắc hợp lệ và chi phí lưu trữ, truyền tải riêng. Vì vậy, kích thước file YAML hoặc JSON đầy đủ là một chỉ số bổ sung, không phải phép đo thay thế chính xác.
+Key names, metadata, and the outer manifest syntax are not included in the payload sum of that check. They still have their own validation rules and storage/transport overhead. Therefore, the size of the full YAML or JSON file is a supplementary metric, not an exact substitute measurement.
 
-### Nội dung nhúng cũng là dữ liệu
+### Embedded content is also data
 
-Với khai báo:
+With this declaration:
 
 ```yaml
 apiVersion: v1
@@ -57,74 +57,74 @@ metadata:
   namespace: checkout
 data:
   application.yaml: |-
-    # Ghi chú này là một phần của chuỗi được lưu.
+    # This comment is part of the stored string.
     app:
       client:
         timeout: 2s
 ```
 
-Comment ở bên trong chuỗi `application.yaml`, khoảng trắng và ký tự xuống dòng của chuỗi đều góp vào dung lượng. Comment YAML bên ngoài dữ liệu thì không trở thành một giá trị trong `data`.
+Comments inside the `application.yaml` string, whitespace, and newlines in the string all count toward capacity. YAML comments outside the data field do not become a value in `data`.
 
-Các chỉ số sau không tương đương:
+The following metrics are not equivalent:
 
-- Số dòng trong file.
-- Số ký tự hiển thị.
-- Độ dài chuỗi Java hoặc PowerShell.
-- Số byte UTF-8.
+- Number of lines in the file.
+- Number of visible characters.
+- Java or PowerShell string length.
+- Number of UTF-8 bytes.
 
-Văn bản tiếng Việt có thể dùng nhiều byte cho một ký tự. Trong Java, cần đo bằng cách mã hóa UTF-8, chẳng hạn:
+Localized text such as Vietnamese can use multiple bytes per character. In Java, measure using UTF-8 encoding, for example:
 
 ```java
 byte[] payload = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
 int payloadBytes = payload.length;
 ```
 
-Không dùng `text.length()` làm số byte của chuỗi cấu hình.
+Do not use `text.length()` as the byte count of a configuration string.
 
-### Base64 và nén không tự giải quyết thiết kế
+### Base64 and compression do not solve design issues by themselves
 
-Nếu ghi chuỗi Base64 vào `data`, chuỗi đã mã hóa vẫn chiếm dung lượng. Đổi sang `binaryData` cũng không bỏ qua giới hạn tổng dữ liệu của resource.
+If you write a Base64 string into `data`, the encoded string still consumes capacity. Moving to `binaryData` also does not bypass the resource's total data limit.
 
-Nén rồi lưu một khối dữ liệu có thể yêu cầu mã giải nén và parser riêng. Spring Cloud Kubernetes không tự suy ra mọi chuỗi nén là tài liệu cấu hình để giải nén và bind. Chỉ chọn cách đó khi đã thiết kế rõ định dạng và đường đọc; không coi đây là bước sửa mặc định cho một ConfigMap quá lớn.
+Compressing and storing a data block can require custom decompression code and parsers. Spring Cloud Kubernetes does not automatically treat arbitrary compressed strings as configuration documents to decompress and bind. Choose that approach only when format and loading path are explicitly designed; do not treat it as a default fix for an oversized ConfigMap.
 
-## 3. Phân biệt lỗi dữ liệu với lỗi annotation
+## 3. Distinguish data errors from annotation errors
 
-Một ConfigMap có payload vài trăm KiB có thể bị báo lỗi kiểu:
+A ConfigMap with a few hundred KiB payload can still fail with an error like:
 
 ```text
 metadata.annotations: Too long ...
 262144 bytes
 ```
 
-Đây có thể là giới hạn tổng kích thước annotation **256 KiB**, khác với ngưỡng payload 1 MiB. Mã kiểm tra annotation cộng byte của cả tên và giá trị annotation; xem [ValidateAnnotationsSize](https://github.com/kubernetes/kubernetes/blob/v1.34.0/staging/src/k8s.io/apimachinery/pkg/api/validation/objectmeta.go).
+This can be the **256 KiB** total annotation size limit, distinct from the 1 MiB payload threshold. Annotation validation sums bytes of both annotation keys and values; see [ValidateAnnotationsSize](https://github.com/kubernetes/kubernetes/blob/v1.34.0/staging/src/k8s.io/apimachinery/pkg/api/validation/objectmeta.go).
 
-Client-side apply có thể ghi bản cấu hình đã áp dụng vào annotation `kubectl.kubernetes.io/last-applied-configuration`. Với ConfigMap chứa nhiều nội dung, bản sao này có thể làm annotation vượt ngưỡng dù dữ liệu chưa đạt 1 MiB. Cơ chế đó được mô tả trong [Declarative Management of Kubernetes Objects](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/).
+Client-side apply can write a copy of the applied configuration into the `kubectl.kubernetes.io/last-applied-configuration` annotation. For ConfigMaps holding substantial content, this copy can push annotations over the threshold even when data is under 1 MiB. That mechanism is described in [Declarative Management of Kubernetes Objects](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/).
 
-Cần đọc đúng trường mà API báo lỗi:
+Read the exact field reported by the API error:
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Direction to investigate |
 | --- | --- |
-| Tổng dữ liệu vượt 1.048.576 byte | Giảm dữ liệu, chia resource hoặc đổi nơi lưu |
-| `metadata.annotations` vượt 262.144 byte | Kiểm tra annotation và cơ chế apply |
-| Request quá lớn ở một tầng khác | Kiểm tra kích thước request, công cụ và hạ tầng |
-| Dữ liệu hợp lệ nhưng không bind được | Kiểm tra hợp đồng thuộc tính và kiểu Java |
+| Total data exceeds 1,048,576 bytes | Reduce data, split resources, or change storage |
+| `metadata.annotations` exceeds 262,144 bytes | Inspect annotations and apply mechanism |
+| Request too large at another layer | Inspect request size, tooling, and infrastructure |
+| Valid data yet binding fails | Inspect property contract and Java types |
 
-Server-side apply quản lý quyền sở hữu trường qua `managedFields`. Nó không nâng ngưỡng dữ liệu ConfigMap lên trên 1 MiB. Khi chuyển cách apply, cần kiểm tra annotation cũ và hành vi migration của công cụ; không giả định một lệnh mới tự loại bỏ mọi metadata đã có. Xem [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+Server-side apply tracks field ownership via `managedFields`. It does not raise the ConfigMap data limit above 1 MiB. When switching apply modes, inspect legacy annotations and tool migration behavior; do not assume a new command automatically removes all existing metadata. See [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 
-Không xóa annotation một cách tùy tiện để “làm nhẹ object” nếu chưa hiểu pipeline nào đang dựa vào nó để quản lý thay đổi.
+Do not arbitrarily delete annotations to "lighten the object" without understanding which pipeline relies on them for change management.
 
-## 4. Đo dung lượng của một ConfigMap thực tế
+## 4. Measuring the size of an actual ConfigMap
 
-Đo **kết quả đã render**, không chỉ file nguồn của template. Một giá trị được chèn vào khi render có thể làm manifest cuối khác đáng kể so với template.
+Measure the **rendered output**, not only the template source file. Values injected during rendering can make the final manifest significantly larger than the template.
 
-Ví dụ PowerShell dưới đọc một ConfigMap đã tồn tại, cộng số byte và chỉ in số liệu tổng hợp. Nó không in nội dung cấu hình:
+The PowerShell example below reads an existing ConfigMap, sums bytes, and prints only summary numbers. It does not print configuration contents:
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 
 $configMapJson = kubectl -n checkout get configmap checkout-core -o json
 if ($LASTEXITCODE -ne 0) {
-    throw 'Không đọc được ConfigMap checkout-core'
+    throw 'Cannot read ConfigMap checkout-core'
 }
 
 $configMap = ($configMapJson -join [Environment]::NewLine) |
@@ -162,73 +162,73 @@ if ($null -ne $configMap.binaryData) {
 }
 ```
 
-Ví dụ giả định terminal nhận JSON Unicode đúng từ `kubectl`. Nếu dữ liệu đã bị lỗi mã hóa trước lúc chuyển thành object thì phép đo UTF-8 không còn phản ánh đúng bản gốc.
+The example assumes the terminal receives valid Unicode JSON from `kubectl`. If data suffered encoding corruption before being parsed into an object, the UTF-8 measurement will no longer accurately reflect the original.
 
-Để khảo sát một manifest chưa được tạo, có thể dùng JSON từ bước render hoặc từ:
+To inspect a manifest that has not yet been created, you can use JSON from the rendering step or from:
 
 ```bash
 kubectl create --dry-run=client -f checkout-core.yaml -o json
 ```
 
-Sau đó đưa JSON của **một ConfigMap** vào cùng logic tính toán. Nếu đầu vào là `List` hoặc chứa nhiều tài liệu, phải đo từng ConfigMap, không cộng cả tập rồi so sánh với giới hạn của một resource.
+Then feed the JSON of **one ConfigMap** into the same calculation logic. If the input is a `List` or contains multiple documents, measure each ConfigMap individually rather than summing the whole batch and comparing against a single-resource limit.
 
-Cũng cần kiểm tra với API server trong môi trường phù hợp, chẳng hạn:
+You should also test against the API server in an appropriate environment, such as:
 
 ```bash
 kubectl apply --server-side --field-manager=config-size-check --dry-run=server -f checkout-core.yaml
 ```
 
-Dry-run có thể bị từ chối vì quyền, conflict hoặc admission; không phải mọi lỗi đều là lỗi dung lượng. Các lệnh trong bài là hướng dẫn thực hành, không phải những lần chạy đã được thực hiện.
+A dry-run can be rejected due to permissions, conflicts, or admission; not every failure is a size error. The commands in this lesson are practice instructions, not commands from an executed run.
 
-## 5. Chọn dữ liệu phù hợp trước khi chia nhỏ
+## 5. Select appropriate data before splitting
 
-Trước một ConfigMap đang tăng nhanh, hãy hỏi phần nào thực sự là cấu hình khởi động của ứng dụng.
+Faced with a fast-growing ConfigMap, ask which parts are genuinely application startup configuration.
 
-| Nội dung | Nơi lưu phù hợp với mục đích |
+| Content | Storage fit for purpose |
 | --- | --- |
-| URL dịch vụ, timeout, giới hạn kết nối | ConfigMap nếu không nhạy cảm |
-| Một nhóm feature flag nhỏ | ConfigMap, với cơ chế cập nhật đã xác định |
-| Mật khẩu, token, khóa truy cập | Secret hoặc hệ thống quản lý bí mật phù hợp |
-| Danh mục sản phẩm, bảng giá, dữ liệu từng khách hàng | Cơ sở dữ liệu hoặc dịch vụ dữ liệu |
-| File quy tắc lớn, nhiều phiên bản | Kho file/object storage, volume hoặc dịch vụ chuyên biệt |
-| Model, ảnh, dữ liệu nhị phân lớn | Kho artifact hoặc nơi lưu file phù hợp |
-| Giá trị mặc định đi cùng mã ứng dụng | Có thể đóng gói trong artifact nếu vòng đời phù hợp |
+| Service URLs, timeouts, connection limits | ConfigMap if non-sensitive |
+| A small set of feature flags | ConfigMap, with a defined update mechanism |
+| Passwords, tokens, access keys | Secret or suitable secret management system |
+| Product catalogs, price tables, per-customer data | Database or data service |
+| Large rule files, multi-version datasets | File/object storage, volumes, or dedicated service |
+| Models, images, large binary data | Artifact repository or suitable file storage |
+| Default values tied closely to app code | Can be packaged inside artifact if lifecycle matches |
 
-Secret không phải một cách “nâng cấp dung lượng” cho dữ liệu lớn. Đổi nơi lưu dựa trên độ nhạy cảm và đường sử dụng, không dựa vào mong muốn tránh lỗi ConfigMap.
+Secrets are not a "capacity upgrade" for large data. Choose storage based on sensitivity and access patterns, not on avoiding ConfigMap limits.
 
-Nếu dùng kho bên ngoài, cấu hình nhỏ trong ConfigMap có thể chỉ chứa định danh phiên bản, URI hoặc checksum. Ứng dụng vẫn cần đường tải dữ liệu, xác thực, xử lý lỗi và quy tắc kiểm tra tương ứng; Spring không tự tải và áp dụng mọi URI xuất hiện trong một thuộc tính.
+When using external storage, a small ConfigMap entry can hold just a version identifier, URI, or checksum. The application still needs the corresponding download path, authentication, error handling, and validation rules; Spring does not automatically fetch and apply every URI appearing in a property.
 
-Mount volume cũng cần nói rõ nguồn. Volume tham chiếu ConfigMap vẫn phụ thuộc vào ConfigMap và ngưỡng của nó. Volume chứa file từ nơi lưu trữ khác mới là một kiến trúc khác.
+Volume mounts must also specify their backing source clearly. A volume referencing a ConfigMap still depends on the ConfigMap and its limits. Only a volume holding files from another storage backend represents a different architecture.
 
-## 6. Chia theo trách nhiệm, quyền sở hữu và nhịp thay đổi
+## 6. Split by responsibility, ownership, and change cadence
 
-Ranh giới tốt thường được xác định bằng các câu hỏi:
+Good boundaries are usually identified by asking:
 
-1. Các khóa có phục vụ cùng một thành phần không?
-2. Chúng có do cùng nhóm sở hữu không?
-3. Chúng có thay đổi cùng lúc không?
-4. Ai cần được phép sửa hoặc đọc nhóm này?
-5. Có cần cập nhật nguyên khối để giữ tương thích không?
+1. Do the keys serve the same component?
+2. Are they owned by the same team?
+3. Do they change together?
+4. Who needs permission to edit or read this group?
+5. Must they be updated atomically to preserve compatibility?
 
-Ví dụ ứng dụng `checkout-service` có ba nhóm:
+Example `checkout-service` application with three groups:
 
-| ConfigMap | Nội dung chính | Đặc điểm thay đổi |
+| ConfigMap | Core content | Change characteristics |
 | --- | --- | --- |
-| `checkout-core` | Client URL, timeout, giới hạn retry | Thay đổi cùng cấu hình tích hợp |
-| `checkout-features` | Các feature flag nhỏ | Có thể thay đổi độc lập |
-| `checkout-observability` | Mức log và tùy chọn quan sát | Do vận hành điều chỉnh |
+| `checkout-core` | Client URL, timeout, retry limits | Changes alongside integration settings |
+| `checkout-features` | Small feature flags | Can change independently |
+| `checkout-observability` | Log levels and observability options | Adjusted by operations |
 
-Đây là một thiết kế minh họa, không phải yêu cầu mọi ứng dụng đều cần ba ConfigMap.
+This is an illustrative design, not a requirement that every application must have three ConfigMaps.
 
-Không nên chia máy móc thành `part-001`, `part-002` chỉ để mỗi phần vừa dưới ngưỡng. Cách chia đó có thể giữ nguyên một khối dữ liệu lớn nhưng thêm công việc ghép, kiểm tra thứ tự và xử lý thiếu phần.
+Do not mechanically split into `part-001`, `part-002` just to fit each piece under the threshold. That approach preserves a single large data block while adding assembly work, ordering checks, and partial-failure handling.
 
-Ngược lại, tách mỗi khóa thành một resource làm tăng số lượng nguồn mà không nhất thiết tạo được ranh giới vận hành có ích. Giữ cùng nhau những khóa phải được hiểu và thay đổi cùng nhau.
+Conversely, putting every key in its own resource increases resource count without necessarily creating useful operational boundaries. Keep together keys that must be understood and changed together.
 
-## 7. Ví dụ phân chia và nạp bằng Spring Cloud Kubernetes
+## 7. Example of splitting and loading with Spring Cloud Kubernetes
 
-Các namespace, ServiceAccount và dependency Kubernetes Config tương thích được giả định đã chuẩn bị. Những đoạn manifest dưới dùng dữ liệu nhỏ để thể hiện cách tổ chức.
+Namespaces, ServiceAccounts, and compatible Kubernetes Config dependencies are assumed to be prepared. The manifests below use small datasets to show organization.
 
-### Nhóm tích hợp
+### Integration group
 
 ```yaml
 apiVersion: v1
@@ -242,7 +242,7 @@ data:
   app.client.max-attempts: "3"
 ```
 
-### Nhóm tính năng
+### Feature group
 
 ```yaml
 apiVersion: v1
@@ -255,7 +255,7 @@ data:
   app.features.express-checkout-enabled: "false"
 ```
 
-### Nhóm quan sát
+### Observability group
 
 ```yaml
 apiVersion: v1
@@ -267,7 +267,7 @@ data:
   logging.level.example.checkout: "INFO"
 ```
 
-Cấu hình khởi động của ứng dụng:
+Application startup configuration:
 
 ```yaml
 spring:
@@ -294,82 +294,82 @@ spring:
         enabled: false
 ```
 
-Danh sách `sources` nạp ba ConfigMap; cơ chế hỗ trợ nhiều nguồn theo tên được mô tả trong [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+The `sources` list loads three ConfigMaps; support for multiple named sources is described in [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Ví dụ chủ động dùng các nhóm khóa khác nhau. Tắt prefix giúp giữ đúng hợp đồng tên thuộc tính đang dùng. Nếu hai nguồn vô tình chứa cùng khóa, vẫn cần xét thứ tự ghi đè; việc chia resource không tự tạo namespace cho khóa Spring.
+The example intentionally uses non-overlapping key groups. Disabling prefixes keeps the active property naming contract intact. If two sources accidentally contain the same key, override order still applies; splitting resources does not automatically namespace Spring keys.
 
-Tên như `checkout-core` hoặc `checkout-features` cũng không tự cho Configuration Watcher biết phải gửi refresh cho ứng dụng `checkout-service`. Nếu cần theo dõi động, phải thiết kế thêm quan hệ từ nguồn đến ứng dụng.
+Names like `checkout-core` or `checkout-features` also do not automatically tell Configuration Watcher to send refreshes to `checkout-service`. If dynamic watching is needed, the source-to-application mapping must be designed explicitly.
 
-## 8. Chi phí của việc tách thành nhiều ConfigMap
+## 8. Costs of splitting into multiple ConfigMaps
 
-Tách một object thành nhiều object có thể giúp rõ trách nhiệm, nhưng không đảm bảo hệ thống nhẹ hơn.
+Splitting one object into multiple objects can clarify ownership, yet does not guarantee a lighter system.
 
-Có thể dùng mô hình ước lượng:
+You can use an estimation model:
 
 ```text
-Dung lượng dữ liệu mà mỗi instance phải xử lý
-    ≈ tổng dung lượng các nguồn mà instance thực sự đọc
+Data volume each instance must process
+    ≈ total size of sources the instance actually reads
 ```
 
-Đây là mô hình phân tích, không phải công thức dự báo chính xác heap hoặc số request. Client có thể cache, đọc theo batch hoặc đọc từng resource; parser và binder cũng tạo cấu trúc trong bộ nhớ.
+This is an analytical model, not an exact predictor of heap or request counts. Clients may cache, batch-read, or read per resource; parsers and binders also allocate structures in memory.
 
-Những yếu tố cần đo khi tăng số nguồn:
+Factors to measure when increasing source count:
 
-- Thời gian chuẩn bị Environment và khởi động ứng dụng.
-- Tổng dữ liệu API trả về, không chỉ số resource được chọn.
-- Số nguồn mà mỗi instance thật sự cần.
-- Số instance khởi động hoặc refresh cùng lúc.
-- Mức độ lan truyền khi một ConfigMap dùng chung thay đổi.
-- Lỗi tải thiếu một phần cấu hình.
+- Environment preparation time and application startup time.
+- Total data returned by the API, not just the selected resource count.
+- Number of sources each instance genuinely needs.
+- Number of instances starting or refreshing simultaneously.
+- Blast radius when a shared ConfigMap changes.
+- Partial configuration loading failures.
 
-Một số dòng Spring Cloud Kubernetes hỗ trợ chế độ đọc theo batch hoặc đọc riêng theo tên. Cần đối chiếu phiên bản đang dùng trước khi suy luận rằng “chỉ chọn ba tên thì client chắc chắn chỉ tải đúng ba object”. Tài liệu [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) trình bày các chế độ đọc và ảnh hưởng đến quyền truy cập.
+Some Spring Cloud Kubernetes branches support batch reading or per-name reading modes. Check the version in use before assuming "selecting three names means the client strictly downloads only three objects." [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) covers read modes and their impact on access permissions.
 
-Cùng một nguyên tắc áp dụng cho DiscoveryClient, LoadBalancer hoặc health indicator: chỉ bật tính năng cần dùng. Không thêm các nhóm cấu hình và quyền truy cập của tính năng khác chỉ vì chúng cùng thuộc Spring Cloud Kubernetes.
+The same principle applies to DiscoveryClient, LoadBalancer, or health indicators: enable only the features needed. Do not add configuration groups and permissions for other features simply because they belong to Spring Cloud Kubernetes.
 
-## 9. Phân quyền phải đi cùng đường đọc thực tế
+## 9. Permissions must align with the actual reading path
 
-Tách ConfigMap theo nhóm sở hữu có thể giúp tổ chức quyền sửa. Tuy nhiên, danh sách `sources` của ứng dụng chỉ chọn dữ liệu, không tự giới hạn quyền Kubernetes của ServiceAccount.
+Splitting ConfigMaps by owning team can help organize edit permissions. However, an application's `sources` list only selects data; it does not restrict the ServiceAccount's Kubernetes permissions.
 
-Ví dụ, nếu Role cho phép `list` toàn bộ ConfigMap trong namespace thì ServiceAccount có phạm vi đọc rộng hơn ba tên được liệt kê. Nếu muốn giới hạn theo `resourceNames`, phải bảo đảm request của client tương thích; không thể chỉ thêm giới hạn tên vào Role rồi giả định mọi cơ chế list vẫn hoạt động.
+For example, if a Role allows `list` across all ConfigMaps in a namespace, the ServiceAccount has broader read access than the three listed names. If you want to restrict by `resourceNames`, ensure the client's requests are compatible; you cannot simply add name restrictions to the Role and assume all list mechanisms keep working.
 
-Cần ghi lại cho từng nguồn:
+Document for each source:
 
-| Điều cần ghi | Ví dụ |
+| Item to document | Example |
 | --- | --- |
 | Resource | `checkout/checkout-features` |
-| Chủ sở hữu nội dung | Nhóm phụ trách tính năng |
-| Danh tính ứng dụng đọc | ServiceAccount của checkout-service |
-| Cách đọc | Kubernetes Config Data qua API |
-| Quyền cần dùng | Theo chế độ đọc thực tế |
-| Cách đưa bản mới vào ứng dụng | Rollout hoặc refresh đã thiết kế |
+| Content owner | Feature team |
+| Reading app identity | `checkout-service` ServiceAccount |
+| Read method | Kubernetes Config Data via API |
+| Required permissions | Per actual read mode |
+| How new versions reach app | Designed rollout or refresh |
 
-Nếu dùng ConfigMap chung giữa nhiều dịch vụ, một thay đổi có thể ảnh hưởng nhiều người tiêu thụ. Tách riêng theo trách nhiệm chỉ có ích khi quyền sửa và quy trình triển khai cũng phản ánh ranh giới đó.
+If a ConfigMap is shared across multiple services, one change can impact multiple consumers. Splitting by responsibility only pays off when edit permissions and deployment processes reflect those same boundaries.
 
-## 10. Nhiều ConfigMap không tạo ra một giao dịch cập nhật chung
+## 10. Multiple ConfigMaps do not form a shared update transaction
 
-Giả sử có hai thay đổi phụ thuộc nhau:
+Suppose there are two interdependent changes:
 
 ```text
-checkout-core: dùng giao thức mới với hệ thống thanh toán
-checkout-features: bật tính năng yêu cầu giao thức mới
+checkout-core: use new protocol with payment system
+checkout-features: enable feature requiring the new protocol
 ```
 
-Cập nhật cả hai trong một file manifest không biến chúng thành một giao dịch nguyên tử trên nhiều resource. Ứng dụng hoặc watcher có thể quan sát trạng thái trung gian: phần này đã mới, phần kia còn cũ.
+Updating both in one manifest file does not turn them into an atomic multi-resource transaction. The application or watcher can observe an intermediate state: one part is already new while the other is still old.
 
-Vì vậy:
+Therefore:
 
-- Những khóa nhỏ bắt buộc nhất quán có thể nên ở cùng một ConfigMap.
-- Những nhóm độc lập có thể cập nhật riêng.
-- Một tập dữ liệu lớn cần nhất quán nguyên khối có thể cần nơi lưu và giao thức phiên bản khác.
-- Refresh cần được xem như một luồng cập nhật của ứng dụng, không chỉ là sự kiện “resource đã đổi”.
+- Small keys that must remain mutually consistent may belong in the same ConfigMap.
+- Independent groups can be updated separately.
+- A large dataset requiring atomic consistency may need a different storage backend and versioning protocol.
+- Refresh must be treated as an application update flow, not merely a "resource changed" event.
 
-Configuration Watcher hỗ trợ gửi thông báo refresh, nhưng cần cấu hình đúng nguồn theo dõi, ứng dụng đích, quyền truy cập và endpoint hoặc bus. Nó không tự tạo giao dịch cho nhiều ConfigMap. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher helps deliver refresh notifications, but requires properly configured watched sources, target applications, permissions, and endpoints or bus. It does not create transactions across multiple ConfigMaps. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Ngay cả khi Environment đã được cập nhật, một client tạo sẵn từ cấu hình cũ có thể vẫn cần được tạo lại hoặc cập nhật theo cơ chế phù hợp.
+Even once Environment is updated, a client already constructed from old configuration may still need to be recreated or updated via an appropriate mechanism.
 
-## 11. Dùng phiên bản khi cần triển khai một bộ cấu hình
+## 11. Using versioning when deploying a configuration set
 
-Một phương án là tạo bộ resource mới có tên theo phiên bản:
+One approach is creating a new set of versioned resources:
 
 ```text
 checkout-core-r17
@@ -377,47 +377,47 @@ checkout-features-r17
 checkout-observability-r17
 ```
 
-Trình tự triển khai có thể là:
+A deployment sequence can be:
 
-1. Tạo và kiểm tra toàn bộ resource của bộ `r17`.
-2. Kiểm tra hợp đồng dữ liệu và tính tương thích giữa các nhóm.
-3. Đổi cấu hình khởi động của bản triển khai mới sang các tên `r17`.
-4. Tạo Pod mới và xác minh cấu hình thực sự được nạp.
-5. Giữ bộ cũ đủ thời gian phục vụ rollback.
-6. Dọn các phiên bản không còn được tham chiếu theo quy trình của đội.
+1. Create and verify all resources for set `r17`.
+2. Verify data contracts and compatibility across groups.
+3. Update the new deployment's startup configuration to the `r17` names.
+4. Create new Pods and confirm the configuration is actually loaded.
+5. Retain the old set long enough to support rollback.
+6. Clean up unreferenced versions per team procedures.
 
-Có thể khai báo `immutable: true` cho ConfigMap nếu chọn mô hình tạo resource mới thay vì sửa dữ liệu của cùng tên. Đánh dấu immutable không tự đổi tham chiếu trong Deployment hay tự tạo một rollout.
+You can set `immutable: true` on ConfigMaps if choosing the model of creating new resources rather than mutating data under the same name. Marking immutable does not automatically update Deployment references or trigger a rollout.
 
-Trong bộ cấu hình, nên có định danh phiên bản riêng cho từng phần và một phiên bản mong đợi do bản triển khai cung cấp. Ứng dụng kiểm tra các phần bắt buộc có mặt và tương thích trước khi nhận lưu lượng.
+Within the configuration set, give each part its own version identifier plus an expected version supplied by the deployment. The application checks that mandatory parts are present and compatible before accepting traffic.
 
-Ví dụ hợp đồng:
+Example contract:
 
 ```text
-Bản triển khai mong đợi: r17
-Nhóm core cung cấp:     r17
-Nhóm features cung cấp: r17
+Expected by deployment: r17
+Core group provides:    r17
+Features group provides: r17
 ```
 
-Nếu thiếu một nhóm hoặc nhận phiên bản khác, ứng dụng cần xử lý theo chính sách đã định, thay vì im lặng lấy mặc định. Một khóa phiên bản bị trùng và ghi đè giữa mọi nguồn sẽ không chứng minh từng phần đã được nạp; cần tên định danh phân biệt cho từng nhóm.
+If a group is missing or reports a different version, the application should act according to defined policy rather than silently falling back to defaults. A duplicate version key overridden across all sources does not prove every part loaded; use distinct identifier keys per group.
 
-Cách làm này giảm nguy cơ đọc một bộ bị trộn phiên bản, nhưng không biến rollout nhiều Pod thành chuyển đổi đồng thời. Trong rollout, Pod cũ và Pod mới vẫn có thể cùng tồn tại; giao thức và dữ liệu phải chịu được giai đoạn đó.
+This approach reduces the risk of reading a mixed-version set, though it does not turn a multi-Pod rollout into an instantaneous simultaneous switchover. During a rollout, old and new Pods can still coexist; protocols and data must tolerate that transition window.
 
-## 12. Quy trình quyết định khi ConfigMap tăng nhanh
+## 12. Decision workflow when a ConfigMap grows rapidly
 
-Khi một ConfigMap tiến gần ngưỡng, có thể xử lý theo trình tự:
+When a ConfigMap approaches the threshold, handle it in order:
 
-| Bước | Việc cần làm | Kết quả mong muốn |
+| Step | Action | Expected outcome |
 | --- | --- | --- |
-| 1 | Đo payload đã render và kiểm tra annotation | Biết đúng loại giới hạn |
-| 2 | Liệt kê nhóm dữ liệu và người sử dụng | Nhìn thấy dữ liệu thừa hoặc đặt sai chỗ |
-| 3 | Chuyển dữ liệu lớn không phù hợp ra nơi lưu khác | ConfigMap giữ vai trò cấu hình |
-| 4 | Chia theo trách nhiệm, vòng đời và quyền sở hữu | Có ranh giới vận hành rõ |
-| 5 | Khai báo nguồn và chủ động kiểm soát khóa trùng | Giá trị hiệu lực giải thích được |
-| 6 | Thiết kế cập nhật, kiểm tra phiên bản và rollback | Tránh bộ cấu hình bị trộn |
-| 7 | Đo lại khởi động, đọc API và refresh | Xác nhận thiết kế đáp ứng thực tế |
+| 1 | Measure rendered payload and check annotations | Identify the exact limit hit |
+| 2 | List data groups and consumers | Spot redundant or misplaced data |
+| 3 | Move oversized non-fit data to other storage | ConfigMap keeps its configuration role |
+| 4 | Split by responsibility, lifecycle, and ownership | Establish clear operational boundaries |
+| 5 | Declare sources and explicitly control duplicate keys | Effective values are explainable |
+| 6 | Design updates, version checks, and rollback | Avoid mixed configuration sets |
+| 7 | Re-measure startup, API reads, and refresh | Confirm the design meets production reality |
 
-Nên đặt ngưỡng cảnh báo nội bộ thấp hơn giới hạn cứng, dựa trên tốc độ tăng dữ liệu, công cụ apply và yêu cầu vận hành. Đó là chính sách của đội, không phải một ngưỡng Kubernetes mới; cũng không có một tỷ lệ dự phòng đảm bảo mọi manifest sẽ được chấp nhận.
+Set internal warning thresholds below the hard limit based on data growth rate, apply tooling, and operational needs. That is a team policy, not a new Kubernetes limit; nor is there a universal buffer percentage guaranteeing every manifest will be accepted.
 
-Nếu cập nhật ConfigMap bị API từ chối vì dung lượng, đừng kết luận cấu hình đang chạy đã thay đổi. Phải xác nhận phiên bản resource còn tồn tại và giá trị ứng dụng đang dùng. Tăng retry hoặc chạy lại refresh không làm một bản cấu hình chưa được lưu thành bản hợp lệ.
+If a ConfigMap update is rejected by the API due to size, do not assume the running configuration changed. Verify which resource version remains in place and what values the application is actually using. Increasing retries or re-triggering refresh will not make an unsaved configuration valid.
 
-Phân chia hợp lý nghĩa là mỗi ConfigMap chứa một nhóm cấu hình có thể giải thích được: **dùng cho ai, do ai sở hữu, lớn bao nhiêu, cập nhật khi nào và cần nhất quán với phần nào**. Số resource và kích thước từng phần là kết quả của thiết kế đó.
+Reasonable splitting means each ConfigMap holds a configuration group you can explain: **who uses it, who owns it, how large it is, when it updates, and what else it must stay consistent with**. Resource count and individual sizes follow naturally from that design.

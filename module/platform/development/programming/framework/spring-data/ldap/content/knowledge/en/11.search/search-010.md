@@ -1,32 +1,32 @@
-# Ảnh hưởng của alias và chính sách dereference
+# Impact of Aliases and Dereference Policies
 
-Trong **Spring Data LDAP**, một tên phân biệt (DN) thường xác định trực tiếp một entry trong Directory Information Tree (DIT). Tuy nhiên, LDAP còn hỗ trợ **alias entry**: một entry có tên riêng nhưng trỏ tới entry khác bằng DN trong attribute `aliasedObjectName`. Alias giúp duy trì tên cũ sau khi tổ chức di chuyển hoặc đổi cấu trúc nhánh directory.
+In **Spring Data LDAP**, a Distinguished Name (DN) usually identifies an entry directly in the Directory Information Tree (DIT). However, LDAP also supports **alias entries**: entries that have their own names yet point to another entry via a DN stored in the `aliasedObjectName` attribute. Aliases help preserve legacy names after an organization moves or restructures directory branches.
 
-Khi ứng dụng tìm kiếm qua alias, cần quyết định **có dereference alias hay không, và dereference ở giai đoạn nào**. Chính sách này ảnh hưởng đến entry được tìm thấy, phạm vi search, số lượng kết quả, quyền truy cập thực tế và khả năng tương thích giữa các LDAP server.
+When an application searches across aliases, it must decide **whether to dereference aliases, and at which phase**. That policy affects which entries are found, search scope, result counts, effective access permissions, and compatibility across LDAP servers.
 
-Một khái niệm khác dễ bị nhầm là **LDAP referral**. Alias trỏ tới một DN; referral cung cấp một hoặc nhiều URL để client tiếp tục truy cập server/directory khác. Alias thường được server xử lý trong quá trình search; referral được trả cho client để client quyết định theo, bỏ qua hoặc xử lý thủ công.
+Another concept easily confused with aliases is the **LDAP referral**. An alias points to a DN; a referral supplies one or more URLs for the client to continue querying another server or directory. Aliases are typically handled by the server during search; referrals are returned to the client so the client decides whether to follow, ignore, or handle them manually.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện alias entry và attribute `aliasedObjectName` theo RFC 4512.
-- Phân biệt alias dereferencing với referral handling.
-- Giải thích bốn chính sách `never`, `searching`, `finding` và `always`.
-- Cấu hình alias dereferencing qua JNDI LDAP provider và Spring LDAP ContextSource.
-- Hiểu vì sao `SearchControls.setDerefLinkFlag(...)` không điều khiển LDAP alias.
-- Đánh giá tác động lên base DN, search scope, filter, kết quả trùng và hiệu năng.
-- Thiết kế ACL, giới hạn referral và kiểm thử để tránh truy cập ngoài phạm vi dự kiến.
+- Identify alias entries and the `aliasedObjectName` attribute per RFC 4512.
+- Distinguish alias dereferencing from referral handling.
+- Explain the four policies `never`, `searching`, `finding`, and `always`.
+- Configure alias dereferencing via the JNDI LDAP provider and Spring LDAP `ContextSource`.
+- Understand why `SearchControls.setDerefLinkFlag(...)` does not control LDAP aliases.
+- Evaluate effects on base DN, search scope, filters, duplicate results, and performance.
+- Design ACLs, referral limits, and tests to avoid out-of-scope access.
 
-## 1. Alias entry trong LDAP là gì?
+## 1. What Is an Alias Entry in LDAP?
 
-Alias là một entry có tên riêng, nhưng chỉ tới một đối tượng khác trong directory. Theo RFC 4512, alias entry:
+An alias is an entry with its own name that points to another object in the directory. Per RFC 4512, an alias entry:
 
-- Thuộc structural object class `alias`.
-- Bắt buộc có attribute `aliasedObjectName` chứa DN được trỏ tới.
-- Là entry lá, không có subordinate entry.
-- Có thể trỏ tới entry thường hoặc một alias khác.
-- Có thể có nhiều alias cùng trỏ tới một entry đích.
+- Belongs to the structural object class `alias`.
+- Must contain the `aliasedObjectName` attribute holding the target DN.
+- Is a leaf entry with no subordinate entries.
+- Can point to a regular entry or another alias.
+- Multiple aliases can point to the same target entry.
 
-Ví dụ directory có nhánh nhân viên:
+Suppose a directory has an employee branch:
 
 ```text
 dc=example,dc=org
@@ -36,7 +36,7 @@ dc=example,dc=org
     └── uid=mai
 ```
 
-Sau khi đổi tên nhánh hoặc duy trì tên cũ cho ứng dụng, quản trị viên tạo alias `cn=staff` trỏ tới `ou=people`:
+After renaming a branch or keeping an old name for applications, an administrator creates alias `cn=staff` pointing to `ou=people`:
 
 ```ldif
 dn: cn=staff,dc=example,dc=org
@@ -47,24 +47,24 @@ cn: staff
 aliasedObjectName: ou=people,dc=example,dc=org
 ```
 
-Khi client tìm kiếm qua alias và chính sách dereference cho phép, server có thể xử lý search như thể tên alias đang chỉ tới nhánh `ou=people`.
+When a client searches via the alias and the dereference policy permits it, the server can process the search as if the alias name points to the `ou=people` branch.
 
-### 1.1. Alias giữ tên cũ khi directory thay đổi
+### 1.1. Aliases preserve legacy names when the directory changes
 
-Giả sử trước đây ứng dụng sử dụng:
+Suppose applications previously used:
 
 ```text
 ou=hardware,dc=example,dc=org
 ou=software,dc=example,dc=org
 ```
 
-Hai nhóm được hợp nhất vào:
+Both groups were merged into:
 
 ```text
 ou=engineering,dc=example,dc=org
 ```
 
-Directory có thể giữ các tên cũ bằng alias:
+The directory can keep the old names using aliases:
 
 ```text
 ou=hardware  ──────┐
@@ -72,17 +72,17 @@ ou=hardware  ──────┐
 ou=software  ──────┘
 ```
 
-Các ứng dụng cũ tiếp tục sử dụng DN quen thuộc trong khi directory đã tổ chức lại. Alias không sao chép dữ liệu; nó cung cấp một tên khác để phân giải tới đối tượng đích.
+Legacy applications continue using familiar DNs while the directory is reorganized. An alias does not duplicate data; it provides another name that resolves to the target object.
 
-### 1.2. Alias không phải bản sao entry
+### 1.2. An alias is not a copy of the entry
 
-Alias entry không chứa toàn bộ attribute của đối tượng đích. Attribute `aliasedObjectName` lưu tên được trỏ tới. Khi dereference, server thực hiện phân giải tên theo quy tắc LDAP.
+An alias entry does not hold all attributes of the target object. The `aliasedObjectName` attribute stores the referenced name. When dereferencing, the server performs name resolution per LDAP rules.
 
-Nếu tắt dereference, ứng dụng có thể nhìn thấy chính alias entry cùng `objectClass: alias` và `aliasedObjectName` thay vì các attribute của entry đích. Kết quả cụ thể còn phụ thuộc base, scope, filter và khả năng của server.
+If dereferencing is disabled, the application may see the alias entry itself along with `objectClass: alias` and `aliasedObjectName` instead of the target entry's attributes. Exact results also depend on base, scope, filter, and server capabilities.
 
-### 1.3. Alias có thể trỏ tiếp tới alias
+### 1.3. An alias can point to another alias
 
-Ví dụ:
+Example:
 
 ```text
 cn=old-staff
@@ -94,31 +94,31 @@ cn=staff
 ou=people
 ```
 
-RFC 4511 cho phép quá trình dereference đệ quy khi alias trỏ tới alias. Server **MUST phát hiện vòng lặp alias** để tránh việc phân giải lặp vô hạn và nguy cơ từ chối dịch vụ.
+RFC 4511 allows recursive dereferencing when an alias points to another alias. The server **MUST detect alias loops** to prevent infinite resolution and denial-of-service risks.
 
-Không tự xây vòng alias trong dữ liệu production. Khi import hoặc cập nhật alias, cần xác minh target DN và phát hiện chu trình ở quy trình quản trị dữ liệu.
+Never construct alias cycles in production data. When importing or updating aliases, verify target DNs and detect cycles in data-administration workflows.
 
-## 2. Alias dereferencing diễn ra ở đâu?
+## 2. Where Does Alias Dereferencing Happen?
 
-Trong LDAP protocol, SearchRequest có trường `derefAliases`. Trường này xác định server có dereference alias trong hai giai đoạn hay không:
+In the LDAP protocol, `SearchRequest` includes the `derefAliases` field. This field determines whether the server dereferences aliases during two phases:
 
-1. Khi định vị đối tượng được chỉ định bởi base DN.
-2. Khi tìm kiếm các entry subordinate nằm trong search scope.
+1. When locating the object named by the base DN.
+2. When searching subordinate entries within the search scope.
 
-RFC 4511 định nghĩa bốn giá trị:
+RFC 4511 defines four values:
 
-| Giá trị LDAP | Giá trị JNDI | Ý nghĩa |
+| LDAP value | JNDI value | Meaning |
 | --- | --- | --- |
-| `neverDerefAliases (0)` | `never` | Không dereference alias ở base object hoặc trong quá trình search |
-| `derefInSearching (1)` | `searching` | Dereference alias gặp trong các entry được tìm bên dưới base; không dereference alias dùng làm base |
-| `derefFindingBaseObj (2)` | `finding` | Dereference alias khi định vị base object; không dereference alias gặp trong các subordinate entry |
-| `derefAlways (3)` | `always` | Dereference cả alias ở base object lẫn alias gặp trong quá trình search |
+| `neverDerefAliases (0)` | `never` | Do not dereference aliases at the base object or during search |
+| `derefInSearching (1)` | `searching` | Dereference aliases encountered among entries searched beneath the base; do not dereference an alias used as the base |
+| `derefFindingBaseObj (2)` | `finding` | Dereference an alias when locating the base object; do not dereference aliases encountered among subordinate entries |
+| `derefAlways (3)` | `always` | Dereference both an alias at the base object and aliases encountered during search |
 
-Tên trong cột JNDI là các giá trị chuỗi mà JDK LDAP provider sử dụng qua environment property `java.naming.ldap.derefAliases`.
+The names in the JNDI column are the string values used by the JDK LDAP provider via the environment property `java.naming.ldap.derefAliases`.
 
-### 2.1. Phân biệt giai đoạn tìm base và tìm subordinate
+### 2.1. Distinguishing base lookup from subordinate search
 
-Giả sử:
+Suppose:
 
 ```text
 cn=staff,dc=example,dc=org
@@ -131,7 +131,7 @@ ou=people,dc=example,dc=org
           alias -> uid=mai,ou=archive,dc=example,dc=org
 ```
 
-Ứng dụng search với:
+The application searches with:
 
 ```text
 base  = cn=staff,dc=example,dc=org
@@ -139,56 +139,56 @@ scope = SUBTREE
 filter = (objectClass=inetOrgPerson)
 ```
 
-Các chế độ có hành vi khái quát:
+General behavior by mode:
 
-| Chế độ | Alias dùng làm base `cn=staff` | Alias nằm trong subtree `cn=old-employee` |
+| Mode | Alias used as base `cn=staff` | Alias inside subtree `cn=old-employee` |
 | --- | --- | --- |
-| `never` | Giữ nguyên alias, không chuyển tới target | Không dereference |
-| `searching` | Không dereference để tìm base | Dereference nếu alias nằm trong search scope |
-| `finding` | Dereference để tìm base `ou=people` | Không dereference alias subordinate |
-| `always` | Dereference để tìm base `ou=people` | Dereference alias subordinate |
+| `never` | Keeps alias as is; does not follow to target | Not dereferenced |
+| `searching` | Not dereferenced when locating base | Dereferenced if alias lies within search scope |
+| `finding` | Dereferenced to locate base `ou=people` | Subordinate aliases not dereferenced |
+| `always` | Dereferenced to locate base `ou=people` | Subordinate aliases dereferenced |
 
-Bảng mô tả chính sách ở mức LDAP SearchRequest. Việc entry cụ thể có xuất hiện trong kết quả còn phụ thuộc filter, scope, quyền, schema và cách server triển khai alias.
+This table describes the policy at the LDAP `SearchRequest` level. Whether a specific entry appears in results also depends on filter, scope, permissions, schema, and how the server implements aliases.
 
-### 2.2. `searching` có thể mở rộng vùng search
+### 2.2. `searching` can expand the search area
 
-Khi alias nằm trong search scope được dereference, target của alias trở thành một điểm bắt đầu search bổ sung. Với scope subtree, server có thể tiếp tục tìm trong subtree của target; với scope single-level, search áp dụng trên target theo quy tắc RFC nhưng không tự động mở rộng xuống toàn bộ subordinate của target.
+When an alias within the search scope is dereferenced, the alias target becomes an additional search starting point. With subtree scope, the server can continue searching the target's subtree; with single-level scope, the search applies to the target per RFC rules without automatically descending into all subordinates of the target.
 
-Do đó, alias có thể khiến một search bắt đầu ở một nhánh nhưng đi tới dữ liệu nằm ở nhánh khác. Đây là hành vi hữu ích khi tổ chức lại DIT, nhưng phải được tính đến khi thiết kế quyền và phạm vi dữ liệu.
+Consequently, an alias can cause a search starting in one branch to reach data located in another branch. This behavior is useful during DIT reorganization, but must be accounted for when designing permissions and data boundaries.
 
-### 2.3. Server có thể trả entry trùng?
+### 2.3. Can the server return duplicate entries?
 
-Nhiều alias có thể trỏ tới cùng một target. RFC 4511 nói server **SHOULD loại bỏ entry trùng** phát sinh do alias dereferencing trong search. Đây là khuyến nghị của giao thức, không nên dùng nó thay cho kiểm tra thực tế trên directory product.
+Multiple aliases can point to the same target. RFC 4511 states that servers **SHOULD eliminate duplicate entries** produced by alias dereferencing during a search. This is a protocol recommendation and must not replace testing against your actual directory product.
 
-Nếu ứng dụng cần tính duy nhất:
+If the application requires uniqueness:
 
-- Xác định khóa nhận diện theo DN đích hoặc identifier nghiệp vụ.
-- Kiểm tra hành vi server khi nhiều alias cùng trỏ tới một entry.
-- Không mặc định rằng số kết quả bằng số entry vật lý trong subtree.
-- Kiểm thử kết quả khi alias trỏ chéo nhiều nhánh.
+- Identify records by target DN or a business identifier.
+- Test server behavior when multiple aliases point to one entry.
+- Do not assume result count equals physical entry count in the subtree.
+- Test results when aliases point across multiple branches.
 
-## 3. Cấu hình alias dereferencing trong JNDI
+## 3. Configuring Alias Dereferencing in JNDI
 
-Với JDK LDAP provider mặc định, alias policy được cấu hình qua environment property:
+With the default JDK LDAP provider, alias policy is configured via the environment property:
 
 ```text
 java.naming.ldap.derefAliases
 ```
 
-Các giá trị:
+Values:
 
-| Giá trị | Mô tả |
+| Value | Description |
 | --- | --- |
-| `always` | Dereference alias khi tìm base và khi search subordinate |
-| `never` | Không dereference alias |
-| `finding` | Chỉ dereference trong lúc phân giải tên/base |
-| `searching` | Dereference alias sau khi đã định vị base |
+| `always` | Dereference aliases when locating the base and when searching subordinates |
+| `never` | Never dereference aliases |
+| `finding` | Dereference only while resolving the name/base |
+| `searching` | Dereference aliases after locating the base |
 
-**Điểm quan trọng:** Oracle JNDI LDAP provider ghi nhận mặc định của property này là `always` nếu không được thiết lập. Đây là mặc định của provider JDK được mô tả trong tài liệu Oracle; không suy rộng thành mặc định bắt buộc cho mọi LDAP client hoặc mọi server.
+**Important note:** Oracle's JNDI LDAP provider documents that this property defaults to `always` when unset. That is the JDK provider default described in Oracle's documentation; do not generalize it as a mandatory default for every LDAP client or server.
 
-### 3.1. Cấu hình qua InitialDirContext
+### 3.1. Configuring via InitialDirContext
 
-Ví dụ JNDI trực tiếp:
+Direct JNDI example:
 
 ```java
 import java.util.Hashtable;
@@ -218,17 +218,17 @@ environment.put(
 InitialDirContext context = new InitialDirContext(environment);
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `never` yêu cầu JDK LDAP provider không dereference alias khi đọc.
-- Alias entry được xử lý như entry mang tên alias theo quy tắc server.
-- Property được cung cấp khi tạo initial context.
+- `never` instructs the JDK LDAP provider not to dereference aliases when reading.
+- Alias entries are treated as entries bearing the alias name per server rules.
+- The property is supplied when creating the initial context.
 
-Không ghi mật khẩu thật trong source code hoặc log; ví dụ dùng biến lấy từ secret store.
+Never hardcode real passwords in source code or logs; this example uses a variable loaded from a secret store.
 
-### 3.2. Cấu hình qua Spring LDAP ContextSource
+### 3.2. Configuring via Spring LDAP ContextSource
 
-Spring LDAP cho phép truyền JNDI environment properties bằng `AbstractContextSource.setBaseEnvironmentProperties(...)`:
+Spring LDAP allows passing JNDI environment properties via `AbstractContextSource.setBaseEnvironmentProperties(...)`:
 
 ```java
 import java.util.Map;
@@ -260,49 +260,49 @@ public class DirectoryConfiguration {
 }
 ```
 
-Ví dụ dùng `never` để ứng dụng có hành vi đọc directory dễ dự đoán hơn khi alias không phải một phần của hợp đồng dữ liệu. Nếu nghiệp vụ cần alias, chọn `finding`, `searching` hoặc `always` có chủ đích và kiểm thử trên đúng server.
+The example uses `never` for more predictable directory reading when aliases are not part of the data contract. If business logic needs aliases, deliberately choose `finding`, `searching`, or `always` and test against the actual server.
 
-`setReferral("ignore")` ở ví dụ trên là cấu hình referral, **không phải** alias dereferencing. Hai policy độc lập; phần 9 sẽ giải thích referral.
+`setReferral("ignore")` in the snippet above configures referral handling, **not** alias dereferencing. The two policies are independent; section 9 explains referrals.
 
-### 3.3. Property có hiệu lực khi tạo Context
+### 3.3. The property takes effect when the Context is created
 
-JNDI LDAP provider dùng `java.naming.ldap.derefAliases` khi tạo context. Oracle lưu ý việc thay property qua `Context.addToEnvironment(...)` hoặc `removeFromEnvironment(...)` sau khi context đã tạo không làm thay đổi hành vi của context đó.
+The JNDI LDAP provider reads `java.naming.ldap.derefAliases` when creating a context. Oracle notes that modifying the property via `Context.addToEnvironment(...)` or `removeFromEnvironment(...)` after context creation does not alter that context's behavior.
 
-Vì vậy:
+Therefore:
 
-- Cấu hình property trước khi tạo context.
-- Với Spring, cấu hình trên ContextSource trước khi ứng dụng sử dụng context.
-- Nếu đổi alias policy, tạo context mới để xác minh hành vi mới.
-- Không thay environment property trên context đang được chia sẻ trong pool rồi kỳ vọng các request khác nhau có policy riêng.
+- Configure the property before creating the context.
+- In Spring, configure it on `ContextSource` before the application uses contexts.
+- If changing alias policy, create a new context to verify the updated behavior.
+- Never mutate environment properties on a pooled shared context expecting per-request policy overrides.
 
-### 3.4. Chính sách phụ thuộc provider
+### 3.4. Provider-dependent properties
 
-`java.naming.ldap.derefAliases` là property của JDK/Sun LDAP provider. Nếu ứng dụng dùng provider JNDI khác hoặc LDAP SDK khác, cần kiểm tra tài liệu provider đó. Đừng cho rằng mọi thư viện đều hiểu cùng tên property hoặc cùng giá trị mặc định.
+`java.naming.ldap.derefAliases` is a property of the JDK/Sun LDAP provider. If the application uses another JNDI provider or LDAP SDK, consult that library's documentation. Do not assume every library uses the same property name or default value.
 
-## 4. SearchControls.setDerefLinkFlag không điều khiển LDAP alias
+## 4. SearchControls.setDerefLinkFlag Does Not Control LDAP Aliases
 
-Một nhầm lẫn phổ biến là gọi:
+A common mistake is calling:
 
 ```java
 SearchControls controls = new SearchControls();
 controls.setDerefLinkFlag(true);
 ```
 
-rồi nghĩ rằng đã bật LDAP alias dereferencing.
+and thinking LDAP alias dereferencing has been enabled.
 
-Điều đó **không đúng**. `SearchControls.setDerefLinkFlag(...)` là cờ dereference link của JNDI naming API; Oracle ghi rõ cờ này **không liên quan** đến alias dereferencing của LDAP.
+That is **incorrect**. `SearchControls.setDerefLinkFlag(...)` is a link-dereference flag for the JNDI naming API; Oracle explicitly states this flag is **unrelated** to LDAP alias dereferencing.
 
-Hai cơ chế khác nhau:
+The two mechanisms are distinct:
 
-| Cơ chế | Cấu hình | Tác dụng |
+| Mechanism | Configuration | Effect |
 | --- | --- | --- |
-| LDAP alias dereferencing | `java.naming.ldap.derefAliases` | Điều khiển trường `SearchRequest.derefAliases` của LDAP |
-| JNDI link dereferencing | `SearchControls.setDerefLinkFlag(...)` | Điều khiển xử lý link trong JNDI search API |
-| LDAP referral handling | `java.naming.referral` / `ContextSource.setReferral(...)` | Điều khiển client xử lý referral URL |
+| LDAP alias dereferencing | `java.naming.ldap.derefAliases` | Controls LDAP's `SearchRequest.derefAliases` field |
+| JNDI link dereferencing | `SearchControls.setDerefLinkFlag(...)` | Controls link handling in the JNDI search API |
+| LDAP referral handling | `java.naming.referral` / `ContextSource.setReferral(...)` | Controls how the client handles referral URLs |
 
-Nếu ứng dụng chỉ đổi `SearchControls.setDerefLinkFlag(true)` mà không cấu hình alias policy, hành vi LDAP alias vẫn do environment/provider quyết định.
+If an application only changes `SearchControls.setDerefLinkFlag(true)` without setting the alias policy, LDAP alias behavior remains governed by the environment/provider.
 
-### 4.1. Ví dụ LdapTemplate search
+### 4.1. LdapTemplate search example
 
 ```java
 import javax.naming.directory.SearchControls;
@@ -324,48 +324,48 @@ public List<PersonSummary> findPeople(LdapTemplate ldapTemplate) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `SearchControls` điều khiển scope, count limit, time limit và attribute trả về.
-- Alias dereferencing được cấu hình ở ContextSource/JNDI environment.
-- `LdapTemplate.search(...)` sử dụng ContextSource đã cấu hình để tạo context thực hiện search.
+- `SearchControls` controls scope, count limit, time limit, and returning attributes.
+- Alias dereferencing is configured on `ContextSource`/JNDI environment.
+- `LdapTemplate.search(...)` uses the configured `ContextSource` to obtain a context for executing the search.
 
-Nếu muốn quan sát alias entry như một entry riêng, cấu hình `never` trên ContextSource rồi tìm theo filter/base phù hợp. Không cố dùng cờ link trong SearchControls để thay đổi alias policy.
+To inspect alias entries as standalone entries, configure `never` on `ContextSource` and query with matching filters/bases. Do not try using the link flag on `SearchControls` to alter alias policy.
 
-## 5. Ảnh hưởng đến lookup, search và thao tác ghi
+## 5. Impact on Lookup, Search, and Write Operations
 
-Oracle mô tả `java.naming.ldap.derefAliases` ảnh hưởng tới các thao tác đọc directory của JNDI. Việc dereference alias chỉ áp dụng cho search; các thao tác update như add, modify và delete không dereference alias.
+Oracle documents that `java.naming.ldap.derefAliases` affects JNDI directory read operations. Alias dereferencing applies only to searches; update operations such as add, modify, and delete do not dereference aliases.
 
-| Operation | Ảnh hưởng của alias policy |
+| Operation | Impact of alias policy |
 | --- | --- |
-| Search | Có; server xử lý theo `derefAliases` trong SearchRequest |
-| Lookup/read | JDK LDAP provider áp dụng alias policy cho các thao tác đọc |
-| Add | Không tự chuyển alias DN sang target DN |
-| Modify | Không tự chuyển alias DN sang target DN |
-| Delete | Không tự chuyển alias DN sang target DN |
+| Search | Yes; server processes per `derefAliases` in `SearchRequest` |
+| Lookup/read | JDK LDAP provider applies alias policy to read operations |
+| Add | Does not automatically translate alias DN to target DN |
+| Modify | Does not automatically translate alias DN to target DN |
+| Delete | Does not automatically translate alias DN to target DN |
 
-Điều này đặc biệt quan trọng khi dùng Spring Data LDAP repository. Repository method không có một tham số alias policy riêng cho từng lần gọi; behavior của operation đọc phụ thuộc ContextSource/provider mà repository sử dụng. Đừng giả định một derived query method tự thay đổi dereference mode.
+This is especially important when using Spring Data LDAP repositories. Repository methods have no per-call alias policy parameter; read behavior depends on the `ContextSource`/provider backing the repository. Never assume a derived query method switches dereference mode on its own.
 
-### 5.1. Đọc qua alias và ghi qua alias là hai chuyện khác nhau
+### 5.1. Reading via an alias and writing via an alias are different
 
-Giả sử:
+Suppose:
 
 ```text
 cn=staff,dc=example,dc=org
     alias -> ou=people,dc=example,dc=org
 ```
 
-Search qua `cn=staff` với `always` có thể đọc các entry trong `ou=people`. Nhưng nếu ứng dụng gọi Modify bằng DN `cn=staff,...`, provider không tự chuyển thao tác ghi sang target như thể alias là một đường dẫn ghi thông thường.
+Searching via `cn=staff` with `always` can read entries in `ou=people`. However, if the application calls Modify using DN `cn=staff,...`, the provider does not automatically redirect the write to the target as if the alias were a normal write path.
 
-Khi cần sửa target, hãy dùng DN thật đã được xác minh của target. Khi cần sửa alias entry, thao tác phải nhắm tới chính DN alias và tuân theo schema/ACL của alias.
+When updating the target, use the target's verified real DN. When updating the alias entry itself, target the alias DN and adhere to alias schema and ACLs.
 
-Không dựa vào việc “đọc qua alias thành công” để kết luận “ghi qua alias sẽ sửa entry đích”.
+Never rely on "reading via an alias succeeded" to assume "writing via the alias will modify the target entry."
 
-### 5.2. Alias và base DN của ContextSource
+### 5.2. Aliases and ContextSource base DN
 
-Spring LDAP thường cấu hình base DN trên ContextSource. DN được truyền vào LdapTemplate thường là DN tương đối với base này.
+Spring LDAP typically configures a base DN on `ContextSource`. DNs passed to `LdapTemplate` are usually relative to that base.
 
-Ví dụ:
+Example:
 
 ```text
 ContextSource base:
@@ -374,121 +374,121 @@ dc=example,dc=org
 LdapTemplate search base:
 cn=staff
 
-DN hiệu lực:
+Effective DN:
 cn=staff,dc=example,dc=org
 ```
 
-Nếu `cn=staff` là alias, policy dereference ảnh hưởng đến việc server định vị base object. Khi dùng `never` hoặc `searching`, alias tại base không được dereference theo định nghĩa RFC. Một search có thể thất bại hoặc trả kết quả khác so với khi dùng `finding`/`always`.
+If `cn=staff` is an alias, the dereference policy affects how the server resolves the base object. With `never` or `searching`, an alias at the base is not dereferenced per RFC rules. A search may fail or return different results than with `finding`/`always`.
 
-Khi gặp `NameNotFoundException` hoặc kết quả rỗng, kiểm tra:
+When encountering `NameNotFoundException` or empty results, check:
 
-- DN tương đối và base suffix có ghép đúng không?
-- Alias có tồn tại và target DN có hợp lệ không?
-- Alias policy có cho dereference tại giai đoạn tìm base không?
-- Service account có quyền đọc target không?
-- Directory server có hỗ trợ alias dereferencing không?
+- Are the relative DN and base suffix joined correctly?
+- Does the alias exist, and is its target DN valid?
+- Does the alias policy allow dereferencing at the base-resolution phase?
+- Does the service account have read permission on the target?
+- Does the directory server support alias dereferencing?
 
-## 6. Chọn chính sách dereference theo nghiệp vụ
+## 6. Choosing a Dereference Policy for Business Needs
 
-Không có một mode tối ưu cho mọi ứng dụng. Chọn dựa trên việc ứng dụng có chấp nhận tên alias như một phần của directory contract hay không.
+No single mode is optimal for every application. Choose based on whether the application accepts alias names as part of its directory contract.
 
-| Policy | Khi phù hợp | Hạn chế cần biết |
+| Policy | When appropriate | Limitations to know |
 | --- | --- | --- |
-| `never` | Muốn chỉ đọc entry đúng DN; cần hành vi dễ dự đoán; alias không được phép mở rộng search | Alias base không tự phân giải; tên tương thích cũ không hoạt động như target |
-| `searching` | Muốn alias bên trong subtree được mở rộng nhưng base phải là entry thật | Alias dùng làm base không được phân giải |
-| `finding` | Muốn chấp nhận alias làm base DN nhưng không mở rộng alias nằm trong subtree | Alias subordinate không được phân giải |
-| `always` | Ứng dụng chủ động dùng alias làm tên thay thế ở cả base và subordinate | Có thể mở rộng phạm vi search và tăng độ phức tạp kết quả |
+| `never` | Want to read only exact-DN entries; need predictable behavior; aliases must not expand searches | Base aliases are not auto-resolved; legacy compatibility names do not resolve to targets |
+| `searching` | Want aliases inside the subtree expanded, while the base must be a real entry | An alias used as the base is not resolved |
+| `finding` | Want to accept an alias as the base DN without expanding aliases inside the subtree | Subordinate aliases are not resolved |
+| `always` | Application actively uses aliases as alternate names at both base and subordinate levels | Can widen search scope and increase result complexity |
 
-### 6.1. Khuyến nghị cho ứng dụng nghiệp vụ
+### 6.1. Recommendations for business applications
 
-Nếu directory không sử dụng alias như một tính năng được thiết kế, hãy chọn policy tường minh và kiểm thử, thường là `never` để tránh việc một alias bất ngờ chuyển search sang nhánh khác.
+If the directory does not use aliases as a designed feature, choose an explicit policy and test it—typically `never`, so an unexpected alias cannot redirect a search into another branch.
 
-Nếu tổ chức dùng alias để tương thích tên cũ:
+If the organization uses aliases for legacy name compatibility:
 
-- Chọn `finding` nếu chỉ cần alias ở base DN.
-- Chọn `searching` nếu chỉ cần alias nằm trong phạm vi tìm subordinate.
-- Chọn `always` nếu cả hai hành vi đều là yêu cầu.
+- Choose `finding` if aliases are needed only at the base DN.
+- Choose `searching` if aliases are needed only within the subordinate search scope.
+- Choose `always` if both behaviors are required.
 
-Đừng bật `always` chỉ vì đó là mặc định của JDK provider. Hãy xác nhận tác động lên tenant, ACL, scope và dữ liệu được trả về.
+Never leave `always` enabled merely because it is the JDK provider default. Verify its impact on tenants, ACLs, scope, and returned data.
 
-### 6.2. Policy không thay thế ACL
+### 6.2. Policies do not replace ACLs
 
-Alias dereferencing không cấp quyền mới. Server vẫn áp dụng quyền truy cập đối với thao tác và dữ liệu đích theo policy của directory. Tuy vậy, alias có thể khiến ứng dụng yêu cầu dữ liệu ở một nhánh khác mà developer không dự kiến.
+Alias dereferencing grants no new permissions. The server still enforces access permissions on the operation and target data per directory policy. Even so, aliases can cause the application to request data from a branch the developer did not anticipate.
 
-Vì thế:
+Therefore:
 
-- ACL phải giới hạn service account trên cả alias entry và target.
-- Không để alias do người dùng không tin cậy tạo ra trỏ sang subtree nhạy cảm.
-- Không cho client gửi DN tùy ý rồi dựa vào alias để định tuyến dữ liệu.
-- Kiểm tra quyền theo đối tượng/tenant sau khi xác định target.
+- ACLs must restrict the service account on both alias entries and targets.
+- Never allow untrusted users to create aliases pointing into sensitive subtrees.
+- Never accept arbitrary client-supplied DNs and rely on aliases for data routing.
+- Verify object/tenant permissions after resolving the target.
 
-## 7. Rủi ro về phạm vi search, kết quả và hiệu năng
+## 7. Risks to Search Scope, Results, and Performance
 
-Alias dereferencing có thể làm search khác đáng kể so với việc chỉ đi qua cây DN ban đầu.
+Alias dereferencing can make a search behave very differently from merely walking the initial DN tree.
 
-### 7.1. Mở rộng ngoài subtree dự kiến
+### 7.1. Expanding outside the intended subtree
 
-Giả sử API chỉ cho phép tìm nhân viên trong:
+Suppose an API only permits searching employees in:
 
 ```text
 ou=public,dc=example,dc=org
 ```
 
-Nhưng một alias nằm trong nhánh đó trỏ tới:
+Yet an alias inside that branch points to:
 
 ```text
 ou=executives,dc=example,dc=org
 ```
 
-Nếu policy cho dereference trong search, server có thể tìm thêm ở target. Ứng dụng có nguy cơ nhận kết quả từ nhánh ngoài dự kiến nếu ACL và filter cho phép.
+If policy permits dereferencing during search, the server can search inside the target as well. The application risks returning entries from an unintended branch if ACLs and filters allow.
 
-Đối với multi-tenant:
+For multi-tenant systems:
 
-- Không coi base DN do client gửi là ranh giới bảo mật.
-- Ràng buộc tenant và base DN ở server-side.
-- Không cho tenant quản lý alias trỏ sang tenant khác.
-- Kiểm thử alias cross-subtree với đúng service account.
+- Never treat a client-supplied base DN as a security boundary.
+- Bind tenant identity and base DN on the server side.
+- Never allow tenants to manage aliases pointing into other tenants.
+- Test cross-subtree aliases using the actual service account.
 
-### 7.2. Vòng lặp alias
+### 7.2. Alias loops
 
-Ví dụ lỗi:
+Broken example:
 
 ```text
 cn=alias-a -> cn=alias-b
 cn=alias-b -> cn=alias-a
 ```
 
-RFC 4511 yêu cầu server phát hiện loop. Ứng dụng vẫn cần:
+RFC 4511 requires servers to detect loops. Applications still need to:
 
-- Không tạo alias cycle trong công cụ quản trị.
-- Theo dõi lỗi dereference/loop từ server.
-- Đặt timeout và giới hạn tài nguyên cho search.
-- Không retry liên tục một lỗi dữ liệu/schema cố định.
+- Prevent alias cycles in administrative tooling.
+- Monitor dereference/loop errors from the server.
+- Configure timeouts and resource limits on searches.
+- Never infinitely retry deterministic data/schema errors.
 
-### 7.3. Kết quả trùng và thứ tự
+### 7.3. Duplicate results and ordering
 
-Nhiều alias có thể trỏ cùng một entry. Server SHOULD loại duplicate entry trong search do dereferencing tạo ra, nhưng ứng dụng nên kiểm tra hành vi thực tế. Nếu cần danh sách duy nhất, hãy xác định khóa đích ổn định và có quy tắc loại trùng rõ ràng.
+Multiple aliases can point to the same entry. Servers SHOULD suppress duplicate entries created by dereferencing during search, yet applications should verify actual server behavior. If a unique list is required, identify entries by a stable target key and apply explicit deduplication rules.
 
-Alias dereferencing cũng có thể làm tập kết quả lớn hơn, khiến:
+Alias dereferencing can also enlarge the result set, causing:
 
-- Search mất nhiều thời gian hơn.
-- Count limit bị chạm sớm hơn.
-- Kết quả vượt giới hạn server.
-- Phân trang hoặc đồng bộ dữ liệu khó dự đoán hơn.
+- Longer search execution times.
+- Earlier count-limit hits.
+- Results exceeding server limits.
+- Less predictable pagination or data synchronization.
 
-Đặt scope, filter, count/time limit phù hợp. Không dùng alias như một cách gom toàn bộ DIT mà không đánh giá chi phí.
+Set appropriate scope, filters, and count/time limits. Never use aliases to aggregate the entire DIT without evaluating cost.
 
-### 7.4. Filter được áp dụng lên đối tượng được dereference
+### 7.4. Filters apply to the dereferenced object
 
-Khi server dereference alias trong search, filter được áp dụng trong quá trình tìm kiếm target theo quy tắc LDAP. Alias entry và entry đích có thể có attribute khác nhau. Không giả định filter khớp trên alias thì cũng khớp trên target.
+When a server dereferences an alias during search, filters are evaluated while searching the target per LDAP rules. An alias entry and its target entry can have different attributes. Do not assume a filter matching the alias will also match the target.
 
-Nếu ứng dụng cần liệt kê alias entry, dùng policy `never` và filter phù hợp với alias object class/attribute. Nếu cần tìm đối tượng đích, dùng policy phù hợp và filter theo schema của target.
+If the application needs to list alias entries themselves, use `never` and a filter targeting alias object classes/attributes. If it needs target objects, use an appropriate policy and filters matching the target schema.
 
-## 8. Alias trong thực tế: ví dụ truy vấn và kiểm thử
+## 8. Aliases in Practice: Query and Testing Examples
 
-### 8.1. Dữ liệu LDIF mẫu
+### 8.1. Sample LDIF data
 
-Entry đích:
+Target entries:
 
 ```ldif
 dn: ou=people,dc=example,dc=org
@@ -518,11 +518,11 @@ cn: staff
 aliasedObjectName: ou=people,dc=example,dc=org
 ```
 
-Đây là LDIF minh họa theo schema alias chuẩn. Một số directory product có giới hạn riêng về việc tạo hoặc dereference alias; hãy xác minh khả năng hỗ trợ trước khi dùng trong production.
+This LDIF illustrates standard alias schema. Some directory products impose specific restrictions on creating or dereferencing aliases; verify support before relying on them in production.
 
-### 8.2. Search qua alias base
+### 8.2. Searching through an alias base
 
-Giả sử base search là `cn=staff`:
+Suppose the search base is `cn=staff`:
 
 ```java
 SearchControls controls = new SearchControls();
@@ -536,27 +536,27 @@ List<PersonSummary> people = ldapTemplate.search(
         personSummaryMapper());
 ```
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- `finding` hoặc `always`: server có thể phân giải alias base tới `ou=people` rồi search.
-- `never` hoặc `searching`: server không dereference alias base theo định nghĩa policy; kết quả có thể là lỗi base hoặc tập kết quả khác.
+- `finding` or `always`: the server can resolve the alias base to `ou=people` and search.
+- `never` or `searching`: the server does not dereference the alias base per policy; the outcome may be a base error or a different result set.
 
-Đây là ví dụ phụ thuộc directory server. Hãy kiểm tra bằng integration test trên đúng sản phẩm, schema và quyền bind.
+This behavior depends on the directory server. Verify via integration tests against your exact product, schema, and bind permissions.
 
-### 8.3. Search alias nằm trong subtree
+### 8.3. Searching an alias located inside a subtree
 
-Giả sử search base là `ou=directory,dc=example,dc=org` và một alias nằm bên dưới trỏ tới `ou=archive,dc=example,dc=org`.
+Suppose the search base is `ou=directory,dc=example,dc=org` and an alias underneath points to `ou=archive,dc=example,dc=org`.
 
-Nếu scope là subtree:
+With subtree scope:
 
-- `searching` và `always` có thể mở rộng search tới target alias.
-- `never` và `finding` không dereference alias subordinate.
+- `searching` and `always` can expand the search to the alias target.
+- `never` and `finding` do not dereference subordinate aliases.
 
-Không dùng alias để trỏ sang nhánh khác nếu yêu cầu bảo mật chỉ cho phép search trong một subtree cố định.
+Never place aliases pointing to other branches if security requirements restrict searches to one fixed subtree.
 
-### 8.4. Test từng policy thay vì chỉ test default
+### 8.4. Testing every policy instead of only the default
 
-Integration test nên tạo context riêng cho từng mode:
+Integration tests should create separate contexts for each mode:
 
 ```java
 Map<String, Object> environment = Map.of(
@@ -568,36 +568,36 @@ source.setBase("dc=example,dc=org");
 source.setBaseEnvironmentProperties(environment);
 ```
 
-Tạo các test case với:
+Create test cases covering:
 
-1. Alias được dùng làm base DN.
-2. Alias nằm trong subordinate scope.
-3. Alias trỏ tới target ngoài subtree.
-4. Hai alias cùng trỏ tới một target.
-5. Alias chain có nhiều bước.
-6. Alias cycle.
-7. Target không tồn tại hoặc account không có quyền đọc target.
+1. An alias used as the base DN.
+2. An alias located inside the subordinate scope.
+3. An alias pointing to a target outside the subtree.
+4. Two aliases pointing to the same target.
+5. A multi-hop alias chain.
+6. An alias cycle.
+7. A nonexistent target or an account lacking read access to the target.
 
-Không dùng một test server không hỗ trợ alias rồi kết luận mọi LDAP server đều xử lý giống nhau. Kiểm tra feature support và hành vi của directory product đang triển khai.
+Do not use a test server that lacks alias support and conclude all LDAP servers behave identically. Verify feature support and behavior on the directory product being deployed.
 
-## 9. Phân biệt alias với LDAP referral
+## 9. Distinguishing Aliases from LDAP Referrals
 
-Alias và referral đều giúp một tên dẫn tới dữ liệu khác, nhưng cơ chế hoạt động khác nhau.
+Both aliases and referrals let one name lead to other data, but their mechanisms differ.
 
-| Tiêu chí | Alias | Referral |
+| Criterion | Alias | Referral |
 | --- | --- | --- |
-| Thông tin trỏ tới | DN trong `aliasedObjectName` | Một hoặc nhiều URL trong referral |
-| Ai xử lý | LDAP server dereference trong search | Client nhận referral và quyết định xử lý |
-| Có thể dẫn sang server khác? | Alias trỏ DN; việc phân giải diễn ra trong directory server xử lý alias | Có; URL có thể chỉ tới host/port/server khác |
-| Điều khiển chính | `java.naming.ldap.derefAliases` | `java.naming.referral` hoặc `ContextSource.setReferral(...)` |
-| Các mode | never/searching/finding/always | ignore/follow/throw |
-| Rủi ro chính | Mở rộng phạm vi search, loop, duplicate | Theo URL ngoài dự kiến, credential delegation, partial results |
+| Target reference | DN in `aliasedObjectName` | One or more URLs in the referral |
+| Who processes it | LDAP server dereferences during search | Client receives referral and decides how to handle it |
+| Can it point to another server? | Alias points to a DN; resolution occurs within the directory server handling the alias | Yes; URLs can point to a different host/port/server |
+| Main control | `java.naming.ldap.derefAliases` | `java.naming.referral` or `ContextSource.setReferral(...)` |
+| Modes | never/searching/finding/always | ignore/follow/throw |
+| Primary risks | Expanding search scope, loops, duplicates | Following unexpected URLs, credential delegation, partial results |
 
-### 9.1. Referral là gì?
+### 9.1. What is a referral?
 
-Referral cung cấp thông tin về một server hoặc dịch vụ khác có thể tiếp tục xử lý operation. Trong LDAP search, server có thể trả `SearchResultReference` khi cần client truy vấn thêm server khác để hoàn tất search.
+A referral provides information about another server or service that can continue processing an operation. During an LDAP search, a server can return `SearchResultReference` when the client must query additional servers to complete the search.
 
-Ví dụ referral entry có thể chứa URL:
+An example referral entry may contain a URL:
 
 ```ldif
 dn: ou=partners,dc=example,dc=org
@@ -608,23 +608,23 @@ ou: partners
 ref: ldap://partner-directory.example.net/ou=partners,dc=partner,dc=net
 ```
 
-Ví dụ chỉ minh họa ý tưởng referral; schema/DIT content rule và khả năng tạo referral entry phụ thuộc directory server.
+This example only illustrates the referral concept; schema/DIT content rules and support for referral entries depend on the directory server.
 
-Khác với alias, referral được gửi về client. Client phải quyết định có theo URL đó hay không và dùng credential/TLS nào.
+Unlike an alias, a referral is sent back to the client. The client must decide whether to follow that URL and which credentials/TLS settings to use.
 
-### 9.2. Chính sách referral trong JNDI
+### 9.2. Referral policies in JNDI
 
-JNDI dùng property `java.naming.referral`, cũng là hằng `Context.REFERRAL`:
+JNDI uses the `java.naming.referral` property, also defined as the constant `Context.REFERRAL`:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `ignore` | Không tự động follow referral; tùy server/provider có thể gặp PartialResultException nếu kết quả chưa đầy đủ |
-| `follow` | LDAP provider tự động follow referral |
-| `throw` | Ném ReferralException để ứng dụng xử lý thủ công |
+| `ignore` | Do not follow referrals automatically; depending on server/provider, may encounter `PartialResultException` if results are incomplete |
+| `follow` | LDAP provider follows referrals automatically |
+| `throw` | Throws `ReferralException` for manual application handling |
 
-JDK LDAP provider mặc định `ignore` nếu không cấu hình. Spring LDAP cung cấp `AbstractContextSource.setReferral(String)` để chọn chiến lược.
+The JDK LDAP provider defaults to `ignore` when unconfigured. Spring LDAP provides `AbstractContextSource.setReferral(String)` to choose a strategy.
 
-Ví dụ:
+Example:
 
 ```java
 LdapContextSource source = new LdapContextSource();
@@ -633,49 +633,49 @@ source.setBase("dc=example,dc=org");
 source.setReferral("follow");
 ```
 
-Không bật `follow` chỉ để hết lỗi partial result. Referral có thể trỏ tới host khác, yêu cầu TLS trust, DNS, port, credential và ACL khác. Phải xác định rõ endpoint được phép và cách xác thực khi follow.
+Never enable `follow` solely to silence partial-result errors. Referrals can point to different hosts requiring different TLS trust, DNS, ports, credentials, and ACLs. Explicitly verify allowed endpoints and authentication rules before following referrals.
 
-### 9.3. Referral có thể làm lộ credential
+### 9.3. Referrals can expose credentials
 
-Khi client tự động follow referral, cần đánh giá:
+When a client automatically follows referrals, evaluate:
 
-- Referral URL có nằm trong allowlist hostname/domain không?
-- Có yêu cầu TLS và hostname verification không?
-- Client có gửi credential tới server được referral chỉ định không?
-- Credential có được phép dùng ở directory đích không?
-- Có giới hạn số lần/hop referral để tránh vòng lặp không?
-- Referral có dẫn tới mạng nội bộ hoặc endpoint không đáng tin cậy không?
+- Is the referral URL within an approved hostname/domain allowlist?
+- Are TLS and hostname verification enforced?
+- Will the client send credentials to the referred server?
+- Are those credentials authorized on the destination directory?
+- Are referral hops capped to prevent loops?
+- Could a referral point to an internal network address or untrusted endpoint?
 
-Không follow URL referral tùy ý từ directory không tin cậy. Một referral có thể là điểm điều hướng kết nối tới host mà ứng dụng không định truy cập.
+Never follow arbitrary referral URLs from an untrusted directory. A referral can redirect connections to a host the application never intended to contact.
 
-### 9.4. Spring LDAP và PartialResultException
+### 9.4. Spring LDAP and PartialResultException
 
-Tài liệu `LdapTemplate` lưu ý một số Active Directory server không tự xử lý referral theo cách mà JNDI provider mong đợi; search có thể phát sinh `PartialResultException`.
+The `LdapTemplate` documentation notes that some Active Directory servers do not handle referrals the way the JNDI provider expects; searches can raise `PartialResultException`.
 
-Spring LDAP có thuộc tính:
+Spring LDAP offers the property:
 
 ```java
 ldapTemplate.setIgnorePartialResultException(true);
 ```
 
-Khi bật, `LdapTemplate` bỏ qua PartialResultException để search trả về bình thường. **Điều này có thể làm kết quả không đầy đủ và che mất tín hiệu rằng còn referral/chưa đọc hết dữ liệu.** Tài liệu Spring LDAP cũng lưu ý không có cách đơn giản để nhận thông báo từng PartialResultException đã bị bỏ qua, ngoài log.
+When enabled, `LdapTemplate` ignores `PartialResultException` so the search returns normally. **This can yield incomplete results and hide the signal that referrals or unread data remain.** Spring LDAP documentation also notes there is no simple way to be notified of each ignored `PartialResultException` beyond logs.
 
-Chỉ bật workaround này nếu nghiệp vụ chấp nhận kết quả một phần và đã hiểu chính xác referral nào bị bỏ qua. Không bật để biến một search cần đầy đủ dữ liệu thành vẻ ngoài thành công.
+Enable this workaround only if business logic tolerates partial results and you understand exactly which referrals are skipped. Never enable it to give a search requiring complete data the appearance of success.
 
-### 9.5. Referral và alias có thể cùng xuất hiện
+### 9.5. Referrals and aliases can occur together
 
-Một search có thể gặp alias ở một nhánh và referral ở nhánh khác. Khi đó:
+A search can encounter an alias in one branch and a referral in another. In that situation:
 
-- Alias policy điều khiển server phân giải DN alias.
-- Referral policy điều khiển client có follow URL server trả về không.
-- Cả hai có thể ảnh hưởng tập kết quả cuối cùng.
-- Một kết quả thành công ở tầng HTTP không chứng minh search đã thu thập đủ mọi nhánh.
+- Alias policy controls server-side resolution of alias DNs.
+- Referral policy controls whether the client follows server-returned URLs.
+- Both can affect the final result set.
+- An HTTP-layer success does not prove the search collected every branch.
 
-Hãy kiểm tra riêng từng policy và log trạng thái kết quả đầy đủ/partial.
+Test each policy independently and log complete vs. partial result status.
 
-## 10. Cấu hình Spring LDAP tách biệt alias và referral
+## 10. Configuring Spring LDAP to Keep Aliases and Referrals Separate
 
-Một cấu hình rõ ràng nên đặt hai policy riêng biệt:
+A clear configuration sets both policies explicitly:
 
 ```java
 import java.util.Map;
@@ -699,200 +699,200 @@ public class DirectoryContextConfiguration {
         source.setUserDn(bindDn);
         source.setPassword(password);
 
-        // Alias dereferencing do JDK LDAP provider điều khiển.
+        // Alias dereferencing controlled by the JDK LDAP provider.
         source.setBaseEnvironmentProperties(Map.of(
                 "java.naming.ldap.derefAliases", "never"));
 
-        // Referral handling do JNDI/Spring ContextSource điều khiển.
+        // Referral handling controlled by JNDI/Spring ContextSource.
         source.setReferral("ignore");
         return source;
     }
 }
 ```
 
-Đây là cấu hình minh họa cho JDK LDAP provider. Nếu dùng provider khác, xác minh property alias tương ứng. `never` và `ignore` là hai lựa chọn độc lập:
+This is an illustrative configuration for the JDK LDAP provider. If using another provider, verify its corresponding alias property. `never` and `ignore` are two independent choices:
 
-- `never`: không dereference LDAP alias.
-- `ignore`: không tự động follow LDAP referral.
+- `never`: do not dereference LDAP aliases.
+- `ignore`: do not automatically follow LDAP referrals.
 
-Nếu ứng dụng cần alias tương thích tên cũ, thay `never` bằng mode đã được lựa chọn theo base/search semantics. Nếu ứng dụng cần follow referral, đánh giá hostname, TLS và credential trước khi đặt `follow`.
+If the application needs aliases for legacy name compatibility, replace `never` with the mode matching your base/search semantics. If the application needs to follow referrals, evaluate hostnames, TLS, and credentials before setting `follow`.
 
-## 11. Bảo mật và kiểm soát quyền khi dùng alias/referral
+## 11. Security and Access Control with Aliases/Referrals
 
-Alias/referral có thể làm một search vượt khỏi hình dung ban đầu của developer. Các biện pháp sau giúp giữ phạm vi truy cập rõ ràng:
+Aliases and referrals can push a search beyond what a developer initially envisioned. The following measures keep access boundaries clear:
 
-1. **Ràng buộc base DN ở server:** không nhận base DN tùy ý từ client.
-2. **Least privilege:** service account chỉ đọc những subtree/attribute cần thiết, kể cả target alias.
-3. **Allowlist referral host:** chỉ follow URL đã được quản trị viên phê duyệt.
-4. **TLS:** xác minh certificate và hostname cho mọi endpoint referral.
-5. **Giới hạn alias chain/referral hops:** tránh vòng lặp hoặc truy cập không giới hạn.
-6. **Giới hạn search:** dùng scope/filter/count/time limit phù hợp.
-7. **Kiểm tra kết quả partial:** không coi một phần dữ liệu là đầy đủ.
-8. **Quan sát:** ghi nhận policy, logical directory, operation và trạng thái; không log credential hoặc raw DN nhạy cảm.
+1. **Enforce base DN on the server:** never accept arbitrary base DNs from clients.
+2. **Least privilege:** service accounts read only required subtrees and attributes, including alias targets.
+3. **Allowlist referral hosts:** follow only administrator-approved URLs.
+4. **TLS:** verify certificates and hostnames for every referral endpoint.
+5. **Cap alias chains/referral hops:** prevent loops or unbounded traversal.
+6. **Bound searches:** apply appropriate scope, filters, and count/time limits.
+7. **Check partial results:** never treat partial data as complete.
+8. **Observability:** record policy, logical directory, operation, and status; never log credentials or sensitive raw DNs.
 
-### 11.1. Alias không phải cơ chế ủy quyền
+### 11.1. Aliases are not an authorization mechanism
 
-Không dùng alias để thay thế phân quyền. Nếu người dùng được phép tra cứu trong OU A, không có nghĩa alias từ OU A sang OU B tự động được phép. Authorization phải dựa trên principal, tenant, target object và policy của ứng dụng.
+Never use aliases as a substitute for access control. Allowing a user to look up entries in OU A does not mean an alias from OU A to OU B should automatically be permitted. Authorization must rely on principal, tenant, target object, and application policy.
 
-### 11.2. Không để client điều khiển alias policy
+### 11.2. Never let clients control alias policy
 
-Tránh API kiểu:
+Avoid APIs like:
 
 ```text
 GET /api/people?derefAliases=always
 ```
 
-Nếu client có thể chọn policy, họ có thể mở rộng search sang alias target mà ứng dụng không dự kiến. Alias policy là cấu hình server-side theo directory/use case, không phải tham số tự do của request.
+If clients can choose the policy, they can expand searches into alias targets the application never intended. Alias policy is a server-side configuration per directory and use case, not a free-form request parameter.
 
-### 11.3. Không follow referral theo URL tùy ý
+### 11.3. Never follow referrals to arbitrary URLs
 
-Referral là dữ liệu do directory trả về. Nếu directory hoặc một referral entry bị thay đổi bởi principal không đáng tin, ứng dụng có thể bị điều hướng tới endpoint ngoài dự kiến. Dùng allowlist, kiểm tra TLS và kiểm soát credential forwarding trước khi follow.
+Referrals are data returned by the directory. If a directory or referral entry is altered by an untrusted principal, the application can be redirected to unexpected endpoints. Enforce allowlists, TLS checks, and credential-forwarding controls before following referrals.
 
-## 12. Kiểm thử alias và referral
+## 12. Testing Aliases and Referrals
 
-Kiểm thử phải xác minh **entry nào được trả về**, không chỉ xác minh ContextSource khởi tạo thành công.
+Tests must verify **which entries are returned**, not merely that `ContextSource` initializes cleanly.
 
-### 12.1. Ma trận alias dereference
+### 12.1. Alias dereference matrix
 
-Chuẩn bị:
+Prepare:
 
-- Một target entry.
-- Một alias trỏ tới target làm base.
-- Một alias nằm trong subordinate search scope.
-- Một alias trỏ tới alias khác.
-- Hai alias trỏ cùng target.
-- Một alias cycle trong môi trường test riêng.
+- A target entry.
+- An alias pointing to the target used as the base.
+- An alias inside the subordinate search scope.
+- An alias pointing to another alias.
+- Two aliases pointing to the same target.
+- An alias cycle in an isolated test environment.
 
-Chạy cùng filter/scope với từng policy:
+Run the same filter/scope under each policy:
 
-| Test | Base alias | Alias subordinate | Kết quả cần quan sát |
+| Test | Base alias | Subordinate alias | Outcome to observe |
 | --- | --- | --- | --- |
-| `never` | Không dereference | Không dereference | Alias entry không được thay bằng target |
-| `searching` | Không dereference | Dereference | Alias base không được tự phân giải |
-| `finding` | Dereference | Không dereference | Base target được tìm thấy |
-| `always` | Dereference | Dereference | Cả hai vị trí alias được xử lý |
+| `never` | Not dereferenced | Not dereferenced | Alias entry is not replaced by target |
+| `searching` | Not dereferenced | Dereferenced | Base alias is not auto-resolved |
+| `finding` | Dereferenced | Not dereferenced | Base target is found |
+| `always` | Dereferenced | Dereferenced | Aliases in both positions are resolved |
 
-Kết quả chi tiết có thể khác theo directory product và schema. Ghi lại LDAP result code, JNDI exception, số entry và DN được trả về.
+Exact results may vary by directory product and schema. Record LDAP result codes, JNDI exceptions, entry counts, and returned DNs.
 
-### 12.2. Kiểm thử alias loop
+### 12.2. Testing alias loops
 
-Tạo alias cycle trong directory test, không dùng dữ liệu production. Xác minh server phát hiện loop và trả lỗi phù hợp thay vì giữ operation vô hạn. Ghi nhận timeout/exception và đảm bảo ứng dụng không retry vô hạn lỗi dữ liệu này.
+Create an alias cycle in a test directory, never using production data. Verify the server detects the loop and returns an appropriate error instead of hanging indefinitely. Record timeouts/exceptions and ensure the application does not infinitely retry this data error.
 
-### 12.3. Kiểm thử referral riêng
+### 12.3. Testing referrals separately
 
-Tạo referral test trỏ tới server test thứ hai:
+Create a test referral pointing to a second test server:
 
-- `ignore`: xác minh ứng dụng không tự follow và hiểu rõ partial result behavior.
-- `follow`: xác minh client kết nối tới đúng endpoint allowlist, TLS và credential đúng.
-- `throw`: nếu dùng JNDI trực tiếp, xác minh ReferralException được xử lý; với LdapTemplate cần lưu ý abstraction không cung cấp quy trình manual referral đầy đủ.
+- `ignore`: verify the application does not auto-follow and understand partial-result behavior.
+- `follow`: verify the client connects only to allowlisted endpoints with valid TLS and credentials.
+- `throw`: if using JNDI directly, verify `ReferralException` handling; with `LdapTemplate`, note the abstraction does not provide a full manual referral workflow.
 
-Đừng dùng alias test để thay cho referral test; hai cơ chế khác nhau.
+Do not substitute alias tests for referral tests; they are different mechanisms.
 
-### 12.4. Kiểm thử PartialResultException
+### 12.4. Testing PartialResultException
 
-Với server trả continuation reference:
+With a server returning continuation references:
 
-- Xác minh search có hoàn tất toàn bộ nhánh hay chỉ một phần.
-- Kiểm tra `ignorePartialResultException=false` để nhận diện lỗi.
-- Nếu bật true, xác minh nghiệp vụ chấp nhận tập kết quả một phần và có telemetry thích hợp.
-- Không đánh dấu đồng bộ hoàn tất nếu referral bị bỏ qua mà chưa xử lý.
+- Verify whether the search covered all branches or only part of them.
+- Test with `ignorePartialResultException=false` to detect errors.
+- If set to `true`, verify business logic accepts partial result sets and emits proper telemetry.
+- Never mark synchronization complete if referrals were skipped unhandled.
 
-### 12.5. Kiểm thử quyền
+### 12.5. Testing permissions
 
-Dùng đúng service account giống production:
+Use a service account matching production:
 
-- Có quyền đọc target alias.
-- Không có quyền đọc subtree nhạy cảm ngoài phạm vi.
-- Alias trỏ ra ngoài subtree không làm API lộ dữ liệu.
-- Referral tới host ngoài allowlist bị từ chối.
-- Referral target dùng certificate sai bị từ chối.
-- Credential không bị gửi tới host ngoài dự kiến.
+- Permitted to read alias targets.
+- Not permitted to read out-of-scope sensitive subtrees.
+- Aliases pointing outside the subtree do not cause the API to leak data.
+- Referrals to non-allowlisted hosts are rejected.
+- Referral targets with invalid certificates are rejected.
+- Credentials are never sent to unintended hosts.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Search qua alias base không thấy dữ liệu | Policy là `never` hoặc `searching` | Kiểm tra có cần `finding`/`always` không |
-| Search subordinate không mở rộng alias | Policy là `never` hoặc `finding` | Dùng `searching`/`always` nếu nghiệp vụ yêu cầu |
-| Bật `SearchControls.setDerefLinkFlag(true)` nhưng alias vẫn không đổi | Cờ này không liên quan LDAP alias | Dùng JNDI `java.naming.ldap.derefAliases` |
-| Mặc định JDK dereference quá rộng | Property không đặt, JDK provider mặc định `always` | Đặt mode tường minh |
-| Search trả thêm entry từ nhánh khác | Alias target nằm ngoài subtree dự kiến | Kiểm tra policy, target DN, ACL và base DN |
-| Kết quả có duplicate | Nhiều alias cùng trỏ target; server behavior khác nhau | Kiểm thử, deduplicate theo khóa đích nếu cần |
-| Alias cycle gây lỗi | Dữ liệu alias tạo vòng | Sửa dữ liệu, ghi nhận lỗi, không retry vô hạn |
-| Modify qua alias không sửa target | Update operation không dereference alias | Dùng DN thật của target |
-| Referral không được theo | Policy `ignore` hoặc server/provider trả partial result | Xác minh referral policy và SearchResultReference |
-| Follow referral bị TLS/auth lỗi | Referral endpoint có trust/credential khác | Allowlist host, cấu hình TLS và credential hợp lệ |
-| Active Directory search ném PartialResultException | Server/provider xử lý referral không tương thích | Chỉ cân nhắc workaround sau khi đánh giá dữ liệu thiếu |
-| Bật ignorePartialResultException làm search “thành công” | Tín hiệu partial result bị bỏ qua | Đảm bảo nghiệp vụ chấp nhận incomplete results |
-| Đổi property nhưng context vẫn hành xử cũ | Environment đã được dùng khi context khởi tạo | Tạo context mới và kiểm thử lại |
-| Alias policy khác nhau giữa môi trường | Provider/server hoặc property mặc định khác nhau | Cấu hình tường minh và test từng môi trường |
+| Searching through base alias returns no data | Policy is `never` or `searching` | Check whether `finding`/`always` is needed |
+| Subordinate search does not expand aliases | Policy is `never` or `finding` | Use `searching`/`always` if required by business logic |
+| Enabled `SearchControls.setDerefLinkFlag(true)` yet aliases unchanged | Flag is unrelated to LDAP aliases | Use JNDI `java.naming.ldap.derefAliases` |
+| JDK default dereferences too broadly | Property unset; JDK provider defaults to `always` | Set mode explicitly |
+| Search returns extra entries from another branch | Alias target lies outside expected subtree | Check policy, target DN, ACLs, and base DN |
+| Results contain duplicates | Multiple aliases point to target; server behavior varies | Test and deduplicate by target key if needed |
+| Alias cycle causes error | Alias data forms a loop | Fix data, record error, never retry infinitely |
+| Modifying via alias does not update target | Update operations do not dereference aliases | Use the target's real DN |
+| Referral not followed | Policy is `ignore` or server/provider returns partial result | Check referral policy and `SearchResultReference` |
+| Following referral hits TLS/auth error | Referral endpoint has different trust/credentials | Allowlist host, configure valid TLS and credentials |
+| Active Directory search throws `PartialResultException` | Incompatible server/provider referral handling | Consider workaround only after assessing missing data |
+| Enabling `ignorePartialResultException` makes search "succeed" | Partial-result signal was suppressed | Ensure business logic accepts incomplete results |
+| Changed property yet context behaves as before | Environment was captured when context initialized | Create a new context and re-test |
+| Alias behavior differs across environments | Different providers/servers or defaults | Configure explicitly and test each environment |
 
-## 14. Bài tập tự luyện
+## 14. Self-Practice Exercises
 
-**Câu 1.** Alias entry lưu DN target ở attribute nào? Alias object class có đặc điểm cấu trúc gì?
+**Question 1.** In which attribute does an alias entry store the target DN? What structural characteristics does the `alias` object class have?
 
-*Gợi ý:* `aliasedObjectName`; alias là structural object class và alias entry là leaf, không có subordinate.
+*Hint:* `aliasedObjectName`; `alias` is a structural object class and an alias entry is a leaf with no subordinates.
 
-**Câu 2.** Khác nhau giữa `searching` và `finding` là gì?
+**Question 2.** What is the difference between `searching` and `finding`?
 
-*Gợi ý:* Searching dereference alias trong subordinate search scope; finding dereference alias khi định vị base object.
+*Hint:* `searching` dereferences aliases within the subordinate search scope; `finding` dereferences an alias when locating the base object.
 
-**Câu 3.** JDK LDAP provider mặc định dereference alias theo mode nào nếu không cấu hình property?
+**Question 3.** Which alias dereference mode does the JDK LDAP provider default to if the property is not configured?
 
-*Gợi ý:* Oracle JNDI LDAP provider mô tả mặc định `always`; đừng suy rộng mặc định này cho mọi provider.
+*Hint:* Oracle's JNDI LDAP provider documents `always` as the default; do not generalize this default to every provider.
 
-**Câu 4.** Vì sao `SearchControls.setDerefLinkFlag(true)` không thay thế `java.naming.ldap.derefAliases=always`?
+**Question 4.** Why does `SearchControls.setDerefLinkFlag(true)` not replace `java.naming.ldap.derefAliases=always`?
 
-*Gợi ý:* Một cờ xử lý link của JNDI; property kia điều khiển trường alias dereference trong LDAP SearchRequest.
+*Hint:* One flag controls JNDI link handling; the property controls the alias dereferencing field in LDAP `SearchRequest`.
 
-**Câu 5.** Có nên cho phép alias trong OU public trỏ sang OU payroll không?
+**Question 5.** Should an alias inside a public OU be allowed to point into a payroll OU?
 
-*Gợi ý:* Không nếu policy/authorization không cho phép. Alias có thể mở rộng search sang target ngoài subtree dự kiến.
+*Hint:* No, unless policy and authorization permit it. An alias can expand searches to targets outside the intended subtree.
 
-**Câu 6.** Alias có tự động được dereference khi gọi Modify/Delete không?
+**Question 6.** Are aliases automatically dereferenced when calling Modify/Delete?
 
-*Gợi ý:* Không. Alias dereferencing chỉ áp dụng cho thao tác đọc/search theo JNDI provider; update operation không tự chuyển sang target.
+*Hint:* No. Alias dereferencing applies to read/search operations per the JNDI provider; update operations do not redirect to the target.
 
-**Câu 7.** Referral khác alias ở điểm quan trọng nhất nào?
+**Question 7.** What is the most important difference between a referral and an alias?
 
-*Gợi ý:* Alias chứa DN và được server dereference; referral chứa URL và client quyết định follow.
+*Hint:* An alias holds a DN and is dereferenced by the server; a referral holds URLs and the client decides whether to follow them.
 
-**Câu 8.** Vì sao bật `ignorePartialResultException=true` có thể nguy hiểm với job đồng bộ?
+**Question 8.** Why can setting `ignorePartialResultException=true` be dangerous for a sync job?
 
-*Gợi ý:* Job có thể đánh dấu hoàn tất dù một số referral/nhánh chưa được đọc; dữ liệu đồng bộ bị thiếu.
+*Hint:* The job can mark itself complete even though some referrals/branches were never read, leaving synced data incomplete.
 
-**Câu 9.** Nếu alias policy đổi nhưng Context đã được tạo, thay environment property có chắc tác dụng không?
+**Question 9.** If the alias policy changes after a `Context` has already been created, will changing the environment property take effect?
 
-*Gợi ý:* Oracle JNDI provider dùng property khi tạo context; cần tạo context mới để áp dụng.
+*Hint:* The Oracle JNDI provider reads the property at context creation time; a new context must be created for it to apply.
 
-**Câu 10.** Cần kiểm thử những gì khi bật referral follow?
+**Question 10.** What must be tested when enabling referral following?
 
-*Gợi ý:* Host allowlist, TLS/hostname, credential forwarding, referral limit/hop, partial result và quyền ở directory đích.
+*Hint:* Host allowlists, TLS/hostname verification, credential forwarding, referral hop limits, partial results, and permissions on the destination directory.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **Alias entry** thuộc object class `alias` và lưu DN đích trong `aliasedObjectName`; alias là leaf entry.
-- LDAP SearchRequest có bốn mode: `neverDerefAliases`, `derefInSearching`, `derefFindingBaseObj` và `derefAlways`.
-- Với JDK LDAP provider, property là **`java.naming.ldap.derefAliases`**; giá trị chuỗi gồm `never`, `searching`, `finding`, `always`. Oracle mô tả mặc định provider là `always`.
-- `searching` áp dụng cho alias trong subordinate search scope; `finding` áp dụng cho alias ở base object.
-- `SearchControls.setDerefLinkFlag(...)` **không liên quan** đến LDAP alias dereferencing.
-- Alias policy ảnh hưởng đọc/search; add/modify/delete không tự dereference alias tới target.
-- Alias có thể mở rộng search ra ngoài subtree dự kiến, tạo kết quả trùng hoặc loop; server MUST phát hiện alias loop.
-- **Alias khác referral:** alias trỏ DN và server xử lý; referral chứa URL và client quyết định follow.
-- Referral policy dùng `ignore/follow/throw` qua JNDI `Context.REFERRAL` hoặc Spring `ContextSource.setReferral(...)`.
-- Không bật follow referral nếu chưa kiểm tra hostname, TLS, credential delegation, allowlist và giới hạn hop.
-- `ignorePartialResultException=true` có thể che kết quả search không đầy đủ; chỉ dùng khi nghiệp vụ chấp nhận partial result.
-- Kiểm thử trên đúng directory product, provider, schema, service account và môi trường triển khai.
+- An **alias entry** belongs to object class `alias` and stores the target DN in `aliasedObjectName`; aliases are leaf entries.
+- LDAP `SearchRequest` defines four modes: `neverDerefAliases`, `derefInSearching`, `derefFindingBaseObj`, and `derefAlways`.
+- For the JDK LDAP provider, the property is **`java.naming.ldap.derefAliases`**; string values are `never`, `searching`, `finding`, and `always`. Oracle documents the provider default as `always`.
+- `searching` applies to aliases in the subordinate search scope; `finding` applies to an alias at the base object.
+- `SearchControls.setDerefLinkFlag(...)` is **unrelated** to LDAP alias dereferencing.
+- Alias policy affects reads/searches; add/modify/delete do not automatically dereference aliases to targets.
+- Aliases can expand searches beyond the expected subtree, introduce duplicates, or form loops; servers MUST detect alias loops.
+- **Aliases differ from referrals:** aliases point to DNs and are handled by the server; referrals hold URLs and the client decides whether to follow them.
+- Referral policies use `ignore`/`follow`/`throw` via JNDI `Context.REFERRAL` or Spring `ContextSource.setReferral(...)`.
+- Never enable referral following without verifying hostnames, TLS, credential delegation, allowlists, and hop limits.
+- `ignorePartialResultException=true` can mask incomplete search results; use it only when business logic accepts partial results.
+- Test against the actual directory product, provider, schema, service account, and deployment environment.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
-- [RFC 4511 — LDAP: The Protocol, mục 4.5.1.3](https://www.rfc-editor.org/rfc/rfc4511): bốn giá trị SearchRequest.derefAliases, semantics tìm base/subordinate và phát hiện alias loop.
-- [RFC 4512 — LDAP Directory Information Models, mục 2.6](https://www.rfc-editor.org/rfc/rfc4512): alias object class, aliasedObjectName, alias entry là leaf.
-- [Oracle JNDI Tutorial — Dereferencing Aliases](https://docs.oracle.com/javase/jndi/tutorial/ldap/misc/aliases.html): property java.naming.ldap.derefAliases, bốn mode, mặc định JDK provider và khác biệt với SearchControls link flag.
-- [Oracle JNDI/LDAP Service Provider — Guidelines](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap-gl.html): alias property và referral environment.
-- [Java API — SearchControls](https://docs.oracle.com/en/java/javase/24/docs/api/java.naming/javax/naming/directory/SearchControls.html): dereference link flag và search controls.
-- [Spring LDAP API — AbstractContextSource](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html): setBaseEnvironmentProperties và setReferral.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): search, DirContextProcessor và xử lý PartialResultException.
-- [Oracle JNDI Tutorial — Referrals](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/jndi.html): ignore/follow/throw và xử lý referral.
-- [Oracle JNDI Tutorial — Referrals Overview](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/overview.html): so sánh alias và referral; DN so với URL.
-- [RFC 3296 — Named Subordinate References in LDAP Directories](https://www.rfc-editor.org/rfc/rfc3296): ManageDsaIT và referral entries.
+- [RFC 4511 — LDAP: The Protocol, Section 4.5.1.3](https://www.rfc-editor.org/rfc/rfc4511): four `SearchRequest.derefAliases` values, base/subordinate semantics, and alias loop detection.
+- [RFC 4512 — LDAP Directory Information Models, Section 2.6](https://www.rfc-editor.org/rfc/rfc4512): `alias` object class, `aliasedObjectName`, and alias entries as leaves.
+- [Oracle JNDI Tutorial — Dereferencing Aliases](https://docs.oracle.com/javase/jndi/tutorial/ldap/misc/aliases.html): `java.naming.ldap.derefAliases` property, four modes, JDK provider default, and difference from the `SearchControls` link flag.
+- [Oracle JNDI/LDAP Service Provider — Guidelines](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap-gl.html): alias property and referral environment.
+- [Java API — SearchControls](https://docs.oracle.com/en/java/javase/24/docs/api/java.naming/javax/naming/directory/SearchControls.html): dereference link flag and search controls.
+- [Spring LDAP API — AbstractContextSource](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html): `setBaseEnvironmentProperties` and `setReferral`.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `search`, `DirContextProcessor`, and `PartialResultException` handling.
+- [Oracle JNDI Tutorial — Referrals](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/jndi.html): `ignore`/`follow`/`throw` and referral handling.
+- [Oracle JNDI Tutorial — Referrals Overview](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/overview.html): comparing aliases and referrals; DN vs. URL.
+- [RFC 3296 — Named Subordinate References in LDAP Directories](https://www.rfc-editor.org/rfc/rfc3296): ManageDsaIT and referral entries.

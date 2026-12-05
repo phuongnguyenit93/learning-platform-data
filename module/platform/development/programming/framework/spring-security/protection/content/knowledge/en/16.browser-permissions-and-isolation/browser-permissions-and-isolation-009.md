@@ -1,18 +1,18 @@
-# HeaderWriter tương ứng và khác biệt hỗ trợ theo phiên bản
+# Corresponding HeaderWriters and Version Support Differences
 
-## 1. Tại sao không thể sao chép một cấu hình security headers cho mọi dự án?
+## 1. Why Can't One Security Header Configuration Be Copied to Every Project?
 
-Trong module **SPRING_SECURITY_HTTP_PROTECTION**, người học triển khai các lớp phòng vệ HTTP và trình duyệt của Spring Security, từ **CSRF, CORS, security headers, CSP, HSTS** đến **HTTP firewall và bảo vệ session** cho cả **Servlet** và **Reactive/WebFlux**. Ở chương **Quyền và cô lập trình duyệt**, nhiều header quan trọng có quan hệ với nhau nhưng không được cấu hình hoàn toàn giống nhau trong mọi phiên bản Spring Security.
+In the **SPRING_SECURITY_HTTP_PROTECTION** module, learners implement Spring Security's HTTP and browser defense layers, from **CSRF, CORS, security headers, CSP, and HSTS** to **HTTP firewall and session protection** for both **Servlet** and **Reactive/WebFlux**. In the **Browser Permissions and Isolation** chapter, several important headers are interrelated yet are not configured identically across all Spring Security versions.
 
-Giả sử một hệ thống có:
+Suppose a system has:
 
-- Ứng dụng Servlet phục vụ giao diện tại `https://learn.example.com`.
-- API Reactive/WebFlux tại `https://api.example.com`.
-- Một trang mô phỏng `/isolated/**` cần phối hợp COOP và COEP.
-- Một số tài nguyên `/assets/public/**` cần được nhúng cross-origin, trong khi tài liệu tài khoản phải có bảo vệ chặt hơn.
-- Một popup OAuth cũ cần giữ `window.opener` trong những điều kiện đã được kiểm thử.
+- A Servlet application serving the UI at `https://learn.example.com`.
+- A Reactive/WebFlux API at `https://api.example.com`.
+- A simulation page `/isolated/**` needing coordinated COOP and COEP.
+- Some `/assets/public/**` resources needing cross-origin embedding, while account documents require stricter protection.
+- A legacy OAuth popup needing to retain `window.opener` under verified conditions.
 
-Nhóm phát triển muốn thêm các response header:
+The development team wants to add the following response headers:
 
 ```http
 Referrer-Policy: strict-origin-when-cross-origin
@@ -22,25 +22,25 @@ Cross-Origin-Embedder-Policy: require-corp
 Cross-Origin-Resource-Policy: same-origin
 ```
 
-Nhưng khi xem hai codebase khác phiên bản, một bên có DSL chuyên dụng, một bên không nhận ra tên method; hoặc một ví dụ Servlet dùng `HttpSecurity` trong khi dự án Reactive chỉ có `ServerHttpSecurity`. Một số header được Spring Security ghi **mặc định**, một số cần bật **tường minh**, và một số cần **chọn khác nhau theo response** chứ không được áp toàn site.
+Yet when comparing two codebases on different versions, one has a dedicated DSL while the other does not recognize the method name; or a Servlet example uses `HttpSecurity` while a Reactive project only has `ServerHttpSecurity`. Some headers are written by Spring Security **by default**, some require **explicit activation**, and some must be **chosen per response** rather than applied site-wide.
 
-**Bài này giải quyết việc lựa chọn API/header writer đúng, không chỉ thuộc lòng tên header.**
+**This lesson addresses choosing the right API/header writer, not merely memorizing header names.**
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `HeaderWriter` của Servlet với `ServerHttpHeadersWriter` của WebFlux và điểm gắn vào security chain.
-2. Xác định header nào có thể dùng DSL chuyên dụng, header nào nên phát bằng **static writer** khi API thiếu hoặc phiên bản không tương thích.
-3. Đọc bảng khả năng tương thích **theo phiên bản thư viện thực tế**, không suy từ một bài blog hoặc tên Spring Boot.
-4. Giữ các default security headers, tránh phát header trùng/mâu thuẫn và chọn **phạm vi theo URL**.
-5. Viết test với `MockMvc`, `WebTestClient` và browser để kiểm tra **cả response header lẫn hiệu lực thực tế**.
+1. Distinguish Servlet's `HeaderWriter` from WebFlux's `ServerHttpHeadersWriter` and where each attaches to the security chain.
+2. Identify which headers have dedicated DSLs and which should be emitted using a **static writer** when the API is absent or incompatible across versions.
+3. Read compatibility expectations **against actual resolved library versions**, rather than guessing from a blog post or Spring Boot name.
+4. Preserve default security headers, avoid duplicate/conflicting headers, and choose **per-URL scoping**.
+5. Write tests with `MockMvc`, `WebTestClient`, and browsers to verify **both response headers and real-world behavior**.
 
-## 2. HeaderWriter là gì và nằm ở bước nào?
+## 2. What Is a HeaderWriter and Where Does It Run?
 
-**Header writer** là thành phần của Spring Security được dùng để **ghi một hay nhiều HTTP response headers** trong quá trình xử lý request. Nó không tự sửa JavaScript, không truy cập phần cứng thay browser, không thêm quyền CORS vào request khác và không phải bộ máy phân quyền.
+A **header writer** is a Spring Security component used to **write one or more HTTP response headers** during request processing. It does not modify JavaScript, access hardware on the browser's behalf, add CORS permissions to other requests, or act as an authorization engine.
 
-Trong Servlet, cấu hình chủ yếu đi qua:
+In Servlet, configuration primarily flows through:
 
 ```text
 HTTP request
@@ -48,7 +48,7 @@ HTTP request
     ▼
 Spring Security filter chain
     │  authentication / authorization / CSRF / ...
-    │  HeaderWriterFilter và các HeaderWriter được cấu hình
+    │  HeaderWriterFilter and configured HeaderWriters
     ▼
 Servlet controller / resource handler / error handler
     │
@@ -56,31 +56,31 @@ Servlet controller / resource handler / error handler
 HTTP response + security headers
     │
     ▼
-Browser áp dụng CSP / COOP / COEP / CORP / ...
+Browser enforces CSP / COOP / COEP / CORP / ...
 ```
 
-Đây là sơ đồ **khái niệm**, không phải lịch gọi chính xác của mọi filter hay thời điểm response commit. Một header writer có thể đăng ký thao tác ghi theo vòng đời response để header hiện diện khi response được gửi; thời điểm cụ thể phụ thuộc framework, loại response và phiên bản.
+This is a **conceptual** diagram, not the exact invocation schedule of every filter or response commit point. A header writer can register write operations along the response lifecycle so headers are present when the response is sent; exact timing depends on the framework, response type, and version.
 
-Trong Reactive/WebFlux, thành phần tương ứng là một **reactive header writer** được gọi bởi security web filter infrastructure trong luồng `ServerWebExchange`. Đây **không** phải Servlet filter chạy trên `HttpServletRequest`.
+In Reactive/WebFlux, the equivalent component is a **reactive header writer** invoked by the security web filter infrastructure on a `ServerWebExchange`. It is **not** a Servlet filter running on `HttpServletRequest`.
 
-| Bề mặt | Servlet | Reactive/WebFlux |
+| Surface | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
-| Builder bảo mật | `HttpSecurity` | `ServerHttpSecurity` |
-| Chain được đăng ký | `SecurityFilterChain` | `SecurityWebFilterChain` |
-| Interface writer | `HeaderWriter` | `ServerHttpHeadersWriter` |
-| Writer tĩnh thường dùng | `StaticHeadersWriter` | `StaticServerHttpHeadersWriter` |
-| Thêm writer | `headers(h -> h.addHeaderWriter(...))` | `headers(h -> h.addWriter(...))` |
-| Chọn chain theo URL | `securityMatcher(...)` | `securityMatcher(ServerWebExchangeMatcher)` |
-| HTTP test | `MockMvc` | `WebTestClient` |
-| Cơ chế phân quyền | `authorizeHttpRequests(...)` | `authorizeExchange(...)` |
+| Security builder | `HttpSecurity` | `ServerHttpSecurity` |
+| Registered chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
+| Writer interface | `HeaderWriter` | `ServerHttpHeadersWriter` |
+| Common static writer | `StaticHeadersWriter` | `StaticServerHttpHeadersWriter` |
+| Adding a writer | `headers(h -> h.addHeaderWriter(...))` | `headers(h -> h.addWriter(...))` |
+| Selecting chain by URL | `securityMatcher(...)` | `securityMatcher(ServerWebExchangeMatcher)` |
+| HTTP testing | `MockMvc` | `WebTestClient` |
+| Authorization mechanism | `authorizeHttpRequests(...)` | `authorizeExchange(...)` |
 
-**Điểm quan trọng:** DSL Servlet và Reactive không hoàn toàn đồng nhất. Thấy một method `crossOriginOpenerPolicy()` hay `permissionsPolicy()` trong một ví dụ không có nghĩa nó tồn tại ở **cả hai API**, ở **mọi phiên bản**, hay nhận cùng enum/kiểu cấu hình.
+**Key point:** Servlet and Reactive DSLs are not completely uniform. Seeing a `crossOriginOpenerPolicy()` or `permissionsPolicy()` method in one example does not mean it exists in **both APIs**, in **every version**, or accepts the same enum/configuration types.
 
-## 3. Hai chiến lược phát header: DSL chuyên dụng và writer tổng quát
+## 3. Two Header-Emission Strategies: Dedicated DSL and Generic Writer
 
-### 3.1. DSL chuyên dụng: khi phiên bản hỗ trợ
+### 3.1. Dedicated DSL: When Supported by the Version
 
-Một số header có phương thức cấu hình riêng trong Spring Security. Ví dụ quen thuộc trên Servlet là:
+Certain headers have dedicated configuration methods in Spring Security. A familiar Servlet example is:
 
 ```java
 .headers(headers -> headers
@@ -90,18 +90,18 @@ Một số header có phương thức cấu hình riêng trong Spring Security. 
             .STRICT_ORIGIN_WHEN_CROSS_ORIGIN)))
 ```
 
-Đây là **đoạn trích bên trong `HttpSecurity`**, không phải lớp Java độc lập. Các import/package và chữ ký cần đối chiếu với phiên bản dự án. Ưu điểm của DSL chuyên dụng là API định danh rõ chính sách, có thể hỗ trợ enum, validator, điều kiện HTTPS và những giá trị bảo mật thường dùng.
+This is an **excerpt inside `HttpSecurity`**, not a standalone Java class. Imports/packages and signatures must be checked against your project's version. The advantage of a dedicated DSL is clear policy-naming APIs that can support enums, validators, HTTPS conditions, and common secure values.
 
-Nhưng có giới hạn:
+However, there are limitations:
 
-- Method hoặc enum có thể **không tồn tại** trên dependency đang dùng.
-- Một DSL mới có thể đã được thêm ở nhánh phiên bản sau, hoặc chỉ xuất hiện ở Servlet/Reactive tại thời điểm nhất định.
-- Chính sách của browser tiếp tục phát triển; cú pháp hỗ trợ trong thư viện có thể khác nhau giữa các bản.
-- Một header có DSL riêng **không có nghĩa** header đó tự được bật mặc định.
+- Methods or enums may **not exist** in the dependency currently in use.
+- A newer DSL may have been added in a later release branch, or appear in Servlet vs. Reactive at different times.
+- Browser policies continue evolving; syntax supported by the library can differ across releases.
+- Having a dedicated DSL for a header **does not mean** that header is enabled automatically by default.
 
-### 3.2. Static writer: fallback rõ ràng cho header có giá trị cố định
+### 3.2. Static Writer: Explicit Fallback for Fixed Header Values
 
-Khi cần phát một response header với giá trị cố định, có thể thêm writer:
+When emitting a response header with a fixed value, you can add a writer:
 
 **Servlet:**
 
@@ -119,54 +119,54 @@ Khi cần phát một response header với giá trị cố định, có thể t
         "Cross-Origin-Opener-Policy", "same-origin")))
 ```
 
-Lợi ích:
+Benefits:
 
-1. Tên header/value phản ánh đúng giá trị browser cần nhận.
-2. Giảm phụ thuộc vào việc một **DSL riêng cho header đó** đã có trong phiên bản chưa.
-3. Dễ kiểm tra bằng HTTP test vì có giá trị mong đợi cụ thể.
-4. Có thể sử dụng khi chỉ cần một **policy cố định** theo chain.
+1. Header name/value accurately reflects what the browser needs to receive.
+2. Reduces dependence on whether a **dedicated DSL for that header** exists in the current version.
+3. Easy to verify via HTTP tests because there is a concrete expected value.
+4. Works well when only a **fixed policy** per chain is required.
 
-Giới hạn:
+Limitations:
 
-- Writer tĩnh **không hiểu ngữ nghĩa browser**; nhập sai `camera=(self)` hoặc sai origin, Java có thể vẫn phát đúng chuỗi sai đó.
-- Không thay authentication/authorization, CSP, CORS hay quyền người dùng.
-- Có nguy cơ tạo **header trùng** nếu cùng header được phát bởi writer khác hoặc proxy.
-- Một số header **không nên được tự phát tĩnh theo kiểu đơn giản**, đặc biệt HSTS khi cần điều kiện HTTPS, hoặc CORS khi giá trị phụ thuộc origin/preflight.
+- Static writers **do not understand browser semantics**; mistype `camera=(self)` or an origin, and Java will still emit that exact broken string.
+- Does not replace authentication/authorization, CSP, CORS, or user permissions.
+- Risks creating **duplicate headers** if the same header is emitted by another writer or proxy.
+- Some headers **should not be emitted statically in a naive way**, notably HSTS when HTTPS conditions apply, or CORS when values depend on `Origin` and preflight.
 
-**Không phải cứ có header mới là nên dùng static writer.** Chọn API chuyên dụng khi API thực sự có và phù hợp; dùng writer tĩnh có kiểm soát khi nó diễn đạt đúng chính sách và có test.
+**Do not default to a static writer for every new header.** Prefer dedicated APIs when actually available and suitable; use static writers deliberately when they express the policy cleanly and are backed by tests.
 
-## 4. Ma trận chọn công cụ cho các security headers
+## 4. Tool Selection Matrix for Security Headers
 
-| Header/cơ chế | Mục đích | Gợi ý API trong Spring Security | Điểm cần kiểm tra |
+| Header / mechanism | Purpose | API suggestion in Spring Security | What to verify |
 | --- | --- | --- | --- |
-| `X-Content-Type-Options` | Giảm MIME sniffing trong trường hợp áp dụng | Default headers hoặc DSL phù hợp | Không tùy tiện tắt `nosniff` chỉ để sửa MIME sai ở CDN. |
-| `X-Frame-Options` | Bảo vệ iframe với `DENY`/`SAMEORIGIN` | DSL `frameOptions` hoặc writer chuyên dụng | Phân biệt với CSP `frame-ancestors`, kiểm tra trên response bị nhúng. |
-| `Strict-Transport-Security` | Yêu cầu HTTPS theo cơ chế HSTS | DSL HSTS/header writer chuyên dụng | **Chỉ cho response HTTPS** theo điều kiện áp dụng; cân nhắc includeSubDomains/preload. |
-| Cache-control security headers | Tránh cache nhạy cảm theo mặc định bảo mật | Cấu hình mặc định hoặc DSL cache control | Chính sách cache response business có thể khác theo route. |
-| `Content-Security-Policy` | Hạn chế nguồn script, ảnh, frame, kết nối... | DSL CSP/writer chuyên dụng hoặc tĩnh khi phù hợp | Browser diễn giải nhiều directive, report-only, nhiều policy đồng thời. |
-| `Referrer-Policy` | Hạn chế thông tin URL nguồn gửi trong `Referer` | DSL `referrerPolicy` nếu có; fallback writer tĩnh | Kiểm tra cả same-origin và cross-origin, policy trên **trang nguồn**. |
-| `Permissions-Policy` | Giới hạn API như camera/microphone/geolocation | DSL nếu phiên bản có; fallback writer tĩnh | Cú pháp allowlist, iframe `allow`, user permission, browser support. |
-| `Cross-Origin-Opener-Policy` | Quan hệ top-level windows/opener | DSL/writer riêng nếu có; fallback writer tĩnh | `same-origin` có thể phá popup OAuth; kiểm tra policy cả hai cửa sổ. |
-| `Cross-Origin-Embedder-Policy` | Điều kiện tài nguyên cross-origin | DSL/writer riêng nếu có; fallback writer tĩnh | `require-corp` có thể chặn CDN/iframe, `credentialless` thay credentials ở một số request. |
-| `Cross-Origin-Resource-Policy` | Quyền dùng response tài nguyên trong `no-cors` | DSL/writer riêng nếu có; fallback writer tĩnh trên **resource** | `same-origin`/`same-site`/`cross-origin` theo tài nguyên public/private. |
-| `X-Permitted-Cross-Domain-Policies` | Meta-policy của một số client Adobe legacy | Writer chuyên dụng nếu có; static writer tĩnh | Không thay CORS, không đồng nghĩa bảo vệ `clientaccesspolicy.xml` của Silverlight. |
-| **CORS** | Cho request CORS từ origin được phép | CORS processor/configuration source qua `http.cors(...)` | **Không** chỉ đặt ACAO tĩnh; cần preflight, credentials, `Origin`, `Vary` và đúng route. |
+| `X-Content-Type-Options` | Reduces MIME sniffing where applicable | Default headers or matching DSL | Do not casually disable `nosniff` just to mask bad MIME types on a CDN. |
+| `X-Frame-Options` | Iframe protection with `DENY`/`SAMEORIGIN` | `frameOptions` DSL or dedicated writer | Distinguish from CSP `frame-ancestors`; verify on the embedded response. |
+| `Strict-Transport-Security` | Enforces HTTPS via HSTS | Dedicated HSTS DSL / header writer | **Only on HTTPS responses** per applicable rules; evaluate `includeSubDomains`/preload. |
+| Cache-control security headers | Prevents caching sensitive responses under secure defaults | Default config or cache control DSL | Business response caching needs may vary by route. |
+| `Content-Security-Policy` | Restricts script, image, frame, connection sources, etc. | CSP DSL / dedicated writer, or static where suitable | Browsers interpret multiple directives, report-only, and concurrent policies. |
+| `Referrer-Policy` | Limits source URL details sent in `Referer` | `referrerPolicy` DSL if present; static writer fallback | Test both same-origin and cross-origin; policy sits on **source page**. |
+| `Permissions-Policy` | Restricts APIs like camera/microphone/geolocation | DSL if version supports it; static writer fallback | Allowlist syntax, iframe `allow`, user consent, browser support. |
+| `Cross-Origin-Opener-Policy` | Top-level window/opener relationships | Dedicated DSL/writer if present; static writer fallback | `same-origin` can break OAuth popups; check policies on both windows. |
+| `Cross-Origin-Embedder-Policy` | Cross-origin resource loading conditions | Dedicated DSL/writer if present; static writer fallback | `require-corp` can block CDNs/iframes; `credentialless` alters credentials on some requests. |
+| `Cross-Origin-Resource-Policy` | Resource response usage permission in `no-cors` | Dedicated DSL/writer if present; static writer fallback on **resource** | `same-origin`/`same-site`/`cross-origin` based on public/private assets. |
+| `X-Permitted-Cross-Domain-Policies` | Meta-policy for certain legacy Adobe clients | Dedicated writer if present; static writer | Does not replace CORS; does not imply Silverlight `clientaccesspolicy.xml` protection. |
+| **CORS** | Permits CORS requests from allowed origins | CORS processor / `CorsConfigurationSource` via `http.cors(...)` | **Never** set only static ACAO; needs preflight, credentials, `Origin`, `Vary`, and right routes. |
 
-**Ma trận này mô tả chiến lược**, không cam kết tên DSL chuyên dụng xuất hiện ở mọi bản Spring Security. Đối với `COOP`, `COEP`, `CORP` và `Permissions-Policy`, phương án kiểm soát được trên nhiều codebase là **writer tĩnh + test header**, sau khi xác minh API và các header mặc định của phiên bản đang chạy.
+**This matrix describes strategy**, not a guarantee that dedicated DSL names appear in every Spring Security release. For `COOP`, `COEP`, `CORP`, and `Permissions-Policy`, a controllable approach across many codebases is **static writer + header tests**, after checking your running version's APIs and default headers.
 
-## 5. Những header nào có sẵn mặc định?
+## 5. Which Headers Are Included by Default?
 
-Spring Security thường cấu hình một tập response security headers mặc định khi phần headers được bật. Tập chính xác **phụ thuộc phiên bản, Servlet/Reactive và cấu hình thực tế**.
+Spring Security typically configures a default set of HTTP security response headers when headers support is enabled. The exact set **depends on version, Servlet vs. Reactive, and actual configuration**.
 
-Những header phổ biến từng xuất hiện trong cấu hình mặc định gồm:
+Common headers that have appeared in default configurations include:
 
-- `Cache-Control`, `Pragma`, `Expires` với mục đích hạn chế cache cho các response phù hợp.
+- `Cache-Control`, `Pragma`, and `Expires` to restrict caching on applicable responses.
 - `X-Content-Type-Options: nosniff`.
-- `X-Frame-Options`, thường `DENY` trong cấu hình mặc định hiện đại.
-- `Strict-Transport-Security` trong **điều kiện response HTTPS** của HSTS writer khi được bật.
-- `X-XSS-Protection` trong một số dòng phiên bản, với giá trị mặc định đã thay đổi theo thời gian; cơ chế XSS filter cũ của browser không phải biện pháp phòng XSS đáng tin hiện nay.
+- `X-Frame-Options`, typically `DENY` in modern default configurations.
+- `Strict-Transport-Security` under **HTTPS response conditions** of the HSTS writer when enabled.
+- `X-XSS-Protection` in certain release lines, with default values that evolved over time; older browser XSS filters are not a reliable modern XSS defense.
 
-Trong khi đó, **không nên giả định** Spring Security tự cấu hình một chính sách phù hợp cho ứng dụng đối với:
+Meanwhile, **do not assume** Spring Security automatically configures an app-appropriate policy for:
 
 ```http
 Content-Security-Policy
@@ -177,82 +177,82 @@ Cross-Origin-Embedder-Policy
 Cross-Origin-Resource-Policy
 ```
 
-Các header này cần **lựa chọn giá trị theo nghiệp vụ**. Ví dụ `Cross-Origin-Embedder-Policy: require-corp` sẽ ảnh hưởng tới resource graph của toàn tài liệu; một default không có ngữ cảnh ứng dụng có thể gây hỏng chức năng.
+These headers require **business-driven value selection**. For instance, `Cross-Origin-Embedder-Policy: require-corp` affects the entire document's resource graph; a context-free default would easily break functionality.
 
-### Đừng “khôi phục” header đã lỗi thời chỉ để làm đẹp điểm chấm
+### Do Not "Restore" Obsolete Headers Just to Boost Scanner Scores
 
-`X-XSS-Protection` là một ví dụ về header lịch sử: các browser hiện đại không dựa vào bộ lọc này như biện pháp chống XSS. Thay vì đặt những giá trị legacy một cách máy móc, hãy duy trì **output encoding**, CSP phù hợp, kiểm tra input, review dependency và các lớp kiểm soát hiện hành. Khi công cụ audit phàn nàn, phải xem **browser mục tiêu và khuyến nghị hiện hành**, không lấy một checklist cũ làm chân lý tuyệt đối.
+`X-XSS-Protection` is an example of a historical header: modern browsers do not rely on this filter as an XSS defense. Instead of mechanically emitting legacy values, maintain **output encoding**, appropriate CSP, input validation, dependency review, and modern controls. When an audit tool complains, consult **target browsers and current guidance**, rather than treating an old checklist as absolute truth.
 
-### HSTS có ngoại lệ quan trọng
+### HSTS Has an Important Exception
 
-**Không phát `Strict-Transport-Security` bừa bãi trên HTTP.** Header HSTS chỉ có ý nghĩa khi được browser chấp nhận từ kết nối HTTPS hợp lệ. Writer HSTS chuyên dụng thường xử lý điều kiện này. Nếu dùng writer tĩnh cho HSTS mà không tính đến kết nối/proxy, có thể tạo header vô nghĩa hoặc gây hiểu nhầm trong test. Cấu hình `includeSubDomains`/`preload` còn ảnh hưởng cả hạ tầng và cần đánh giá trước.
+**Do not emit `Strict-Transport-Security` indiscriminately over plain HTTP.** HSTS headers are only meaningful when accepted by browsers over valid HTTPS connections. Dedicated HSTS writers typically handle this condition. Using a static writer for HSTS without accounting for transport/proxies can produce meaningless headers or misleading tests. Configuring `includeSubDomains`/`preload` also impacts broader infrastructure and must be evaluated beforehand.
 
-## 6. Khác biệt hỗ trợ theo phiên bản: ba lớp phải kiểm tra
+## 6. Version Support Differences: Three Layers to Verify
 
-Khi một ví dụ từ tài liệu không biên dịch, cần phân biệt **ba loại khác biệt**:
+When an example from documentation fails to compile, distinguish **three types of differences**:
 
-1. **Phiên bản Spring Security:** method, enum, writer, package hoặc cách cấu hình thay đổi.
-2. **Loại ứng dụng:** Servlet và Reactive có builder và writer khác nhau.
-3. **Phiên bản browser:** một header dù được Spring phát đúng vẫn có thể không được browser hỗ trợ đầy đủ.
+1. **Spring Security version:** methods, enums, writers, packages, or configuration styles change.
+2. **Application type:** Servlet and Reactive have distinct builders and writers.
+3. **Browser version:** a header emitted properly by Spring may still lack full support in a given browser.
 
-### 6.1. Các dòng Spring Security cần lưu ý
+### 6.1. Spring Security Release Lines to Note
 
-| Dòng phiên bản | Lưu ý thực hành |
+| Version line | Practical notes |
 | --- | --- |
-| **Spring Security 5.x** | Nhiều ứng dụng Servlet cũ có `WebSecurityConfigurerAdapter`; phong cách DSL không nhất thiết giống cấu hình component-based. Một số DSL/header mới chưa có hoặc khác chữ ký. |
-| **Spring Security 5.7/5.8** | Giai đoạn chuyển dần sang cấu hình bean `SecurityFilterChain`; `WebSecurityConfigurerAdapter` đã bị deprecate trong 5.7. Cần chuẩn bị migration. |
-| **Spring Security 6.x** | `WebSecurityConfigurerAdapter` đã bị loại bỏ; thường dùng `SecurityFilterChain`/`SecurityWebFilterChain` và lambda DSL. Các mã Servlet tùy biến dùng `jakarta.servlet` thay `javax.servlet` trong hệ sinh thái tương ứng. |
-| **Các dòng mới hơn (ví dụ 7.x nếu dự án đã dùng)** | Phải đọc tài liệu/Javadoc **đúng version** về DSL, các API deprecate/removed và default headers; không giả định code từ 5.x/6.x luôn hợp lệ. |
+| **Spring Security 5.x** | Many older Servlet apps use `WebSecurityConfigurerAdapter`; DSL style may differ from component-based configs. Some newer header DSLs are absent or have different signatures. |
+| **Spring Security 5.7/5.8** | Transition period toward `SecurityFilterChain` beans; `WebSecurityConfigurerAdapter` was deprecated in 5.7. Plan migration. |
+| **Spring Security 6.x** | `WebSecurityConfigurerAdapter` was removed; `SecurityFilterChain`/`SecurityWebFilterChain` and lambda DSLs are standard. Custom Servlet code uses `jakarta.servlet` instead of `javax.servlet` in matching ecosystems. |
+| **Newer lines (e.g., 7.x if used by the project)** | Read documentation/Javadoc for the **exact version** regarding DSLs, deprecated/removed APIs, and default headers; do not assume 5.x/6.x snippets remain valid unchanged. |
 
-**Bảng trên không định nghĩa mốc xuất hiện của từng writer cụ thể.** Việc Spring Security hỗ trợ `HeaderWriter` hay một header riêng không chứng minh rằng **DSL cho tất cả giá trị mới** đã có từ cùng một version; cũng không nên đoán một API có sẵn chỉ từ số phiên bản major.
+**The table above does not define exact introduction milestones for every specific writer.** Spring Security supporting `HeaderWriter` or a dedicated header does not prove that **DSLs for every new value** existed in the same release; never guess API availability from major version numbers alone.
 
-### 6.2. Quy trình xác nhận phiên bản thật
+### 6.2. Process for Confirming the Real Version
 
-Trước khi chọn mã, xác minh:
+Before choosing code, verify:
 
-- Version **Spring Security** được dependency management thực tế resolve, không chỉ `spring-boot-starter-security` khai báo gián tiếp.
-- Ứng dụng đang chạy **Servlet** (Spring MVC) hay **Reactive/WebFlux**.
-- Trong IDE/Javadoc của **đúng version**, builder `HeadersConfigurer` hoặc `ServerHttpSecurity.HeaderSpec` có method nào.
-- Writer được import từ package nào, enum/constructor nào còn được hỗ trợ.
-- Có cấu hình proxy/nginx/gateway hoặc filter riêng ghi cùng header không.
+- The **Spring Security** version actually resolved by dependency management, not just an indirect `spring-boot-starter-security` declaration.
+- Whether the app runs **Servlet** (Spring MVC) or **Reactive/WebFlux**.
+- In the IDE/Javadoc for that **exact version**, which methods `HeadersConfigurer` or `ServerHttpSecurity.HeaderSpec` exposes.
+- Which package the writer imports from, and which enums/constructors remain supported.
+- Whether proxy/nginx/gateway configs or custom filters emit the same header.
 
-Ví dụ các cách kiểm tra dependency trong dự án bình thường (đây là **lệnh để người học tham khảo**, không phải thao tác của bài biên soạn):
+Example commands to inspect dependencies in an ordinary project (these are **reference commands for learners**, not actions run while authoring):
 
 ```bash
-# Với Maven, tùy cấu trúc pom.xml:
+# With Maven, depending on pom.xml structure:
 ./mvnw dependency:tree -Dincludes=org.springframework.security
 
-# Với Gradle:
+# With Gradle:
 ./gradlew dependencyInsight \
   --dependency spring-security-web \
   --configuration runtimeClasspath
 ```
 
-Nếu project dùng `spring-security-webflux`, `spring-security-config` hoặc starter khác, chọn đúng module và configuration. **Không đọc/version-check bằng cách đoán từ một đoạn code lấy trên mạng.**
+If the project uses `spring-security-webflux`, `spring-security-config`, or another starter, choose the corresponding module and configuration. **Never verify versions by guessing from an online snippet.**
 
-### 6.3. Cách chọn API an toàn trước khi nâng cấp
+### 6.3. Safe API Selection Path Before Upgrading
 
 ```text
-Xác nhận runtime Spring Security + Servlet/WebFlux
+Confirm Spring Security runtime + Servlet/WebFlux
            │
            ▼
-Header cần viết đã có DSL phù hợp?
-      ├── Có  → dùng DSL chuyên dụng khi đáp ứng yêu cầu
-      │          kiểm thử giá trị và điều kiện phát
-      └── Chưa / khác API
-               → dùng static writer nếu policy là chuỗi cố định
-                  không có điều kiện động phức tạp
+Does the desired header have a matching DSL?
+      ├── Yes → use dedicated DSL when requirements match;
+      │         test emitted value and conditions
+      └── Not yet / API differs
+               → use static writer if policy is a fixed string
+                 with no complex dynamic conditions
            │
            ▼
-Kiểm tra có writer/default/proxy khác cùng tên?
+Check for other writers/defaults/proxies with same header name?
            │
            ▼
-Chọn chain đúng → test response → test browser thật
+Select right chain → test responses → test in real browsers
 ```
 
-## 7. Servlet: cấu hình một chain với nhóm header rõ ràng
+## 7. Servlet: Configuring One Chain with a Clear Header Group
 
-Ví dụ Servlet dưới đây chọn một chính sách thận trọng cho **trang thông thường**: giữ default security headers và bổ sung ba header mà ứng dụng chủ động chọn. COEP `require-corp` **chưa áp toàn website**.
+The Servlet example below picks a conservative policy for **regular pages**: keeping default security headers and adding three intentionally chosen headers. COEP `require-corp` is **not applied site-wide yet**.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -286,7 +286,7 @@ public class HttpHeaderSecurityConfig {
 }
 ```
 
-Response HTML kỳ vọng, nếu request đi qua chain:
+Expected HTML response, if the request traverses this chain:
 
 ```http
 Referrer-Policy: strict-origin-when-cross-origin
@@ -294,33 +294,33 @@ Permissions-Policy: camera=(), microphone=(), geolocation=()
 Cross-Origin-Opener-Policy: same-origin
 ```
 
-Những header mặc định khác vẫn được Spring Security xử lý theo phiên bản/cấu hình, **không bị tắt**.
+Other default headers remain handled by Spring Security according to version/config, **not turned off**.
 
-**Chú ý:**
+**Notes:**
 
-- `authenticated()` chỉ minh họa authorization. Ứng dụng thật phải có login/role/tenant và CSRF/session tương ứng.
-- `Permissions-Policy: camera=()` có thể chặn tính năng lớp học video; cần ngoại lệ theo trang nếu sản phẩm có use case thật.
-- `COOP: same-origin` có thể cắt opener của OAuth popup; không đặt toàn site nếu chưa kiểm kê luồng popup.
-- Các static writers phát header **cố định cho response trong chain**; chúng không tự đánh giá origin của request hay tự xử lý browser compatibility.
+- `authenticated()` only illustrates authorization. Real apps require login/roles/tenants and matching CSRF/session controls.
+- `Permissions-Policy: camera=()` can block video classroom features; add per-page exceptions where the product has real use cases.
+- `COOP: same-origin` can sever OAuth popup openers; do not set it site-wide without auditing popup flows.
+- Static writers emit **fixed headers for responses in the chain**; they neither evaluate request `Origin` nor handle browser compatibility themselves.
 
-### Khi dự án hỗ trợ DSL referrerPolicy
+### When the Project Supports the `referrerPolicy` DSL
 
-Nếu version đã có DSL phù hợp, có thể thay writer tĩnh `Referrer-Policy` bằng:
+If your version includes the corresponding DSL, you can replace the static `Referrer-Policy` writer with:
 
 ```java
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 
-// Bên trong .headers(headers -> ...)
+// Inside .headers(headers -> ...)
 .referrerPolicy(referrer -> referrer
     .policy(ReferrerPolicyHeaderWriter.ReferrerPolicy
         .STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
 ```
 
-**Chỉ chọn một cách phát cho mỗi header.** Không giữ writer tĩnh `Referrer-Policy` đồng thời với DSL riêng trừ khi đã xác minh chắc chắn sự phối hợp được chủ đích và không tạo response mâu thuẫn.
+**Choose only one emission mechanism per header.** Do not keep a static `Referrer-Policy` writer alongside the dedicated DSL unless you have explicitly verified their interaction is intentional and produces no conflicting response.
 
-## 8. Reactive/WebFlux: dùng đúng ServerHttpHeadersWriter
+## 8. Reactive/WebFlux: Using the Right `ServerHttpHeadersWriter`
 
-Với WebFlux, lớp dùng ở Servlet **không được truyền trực tiếp** vào `ServerHttpSecurity`. Ví dụ tương ứng:
+With WebFlux, classes used in Servlet **cannot be passed directly** into `ServerHttpSecurity`. Corresponding example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -354,31 +354,31 @@ public class ReactiveHeaderSecurityConfig {
 }
 ```
 
-Về mặt HTTP/browser, giá trị các header là như nhau cho Servlet và Reactive. Khác biệt thực sự là:
+From an HTTP/browser standpoint, the header values are identical for Servlet and Reactive. The actual differences are:
 
-1. Reactive builder `ServerHttpSecurity` thay cho `HttpSecurity`.
-2. Reactive `StaticServerHttpHeadersWriter` thay cho Servlet `StaticHeadersWriter`.
-3. Reactive chain và matcher hoạt động trên `ServerWebExchange`.
-4. Test Reactve bằng `WebTestClient`; test Servlet thường dùng `MockMvc`.
+1. Reactive builder `ServerHttpSecurity` instead of `HttpSecurity`.
+2. Reactive `StaticServerHttpHeadersWriter` instead of Servlet `StaticHeadersWriter`.
+3. Reactive chains and matchers operate on `ServerWebExchange`.
+4. Reactive tests use `WebTestClient`; Servlet tests typically use `MockMvc`.
 
-**Không copy những import `javax.servlet` hoặc `jakarta.servlet` vào ví dụ Reactive.** Một lớp custom writer Servlet không đột nhiên trở thành Reactive chỉ vì được gọi từ WebFlux.
+**Never copy `javax.servlet` or `jakarta.servlet` imports into Reactive examples.** A custom Servlet writer class does not magically become Reactive just because WebFlux calls it.
 
-## 9. Cấu hình theo route: chính sách của tài liệu và resource không giống nhau
+## 9. Per-Route Configuration: Document and Resource Policies Differ
 
-Một lỗi thiết kế nguy hiểm là gắn **COEP `require-corp`** hoặc **CORP `cross-origin`** lên mọi response, kể cả nơi không cần thiết. Hãy đặt chính sách theo chức năng:
+A dangerous design error is attaching **COEP `require-corp`** or **CORP `cross-origin`** to every response, even where unnecessary. Assign policies by function:
 
-| Route | Loại response | Header theo ví dụ |
+| Route | Response type | Headers in example |
 | --- | --- | --- |
-| `/isolated/**` | HTML cần cross-origin isolation | `COOP: same-origin`, `COEP: require-corp`. |
-| `/auth/popup-launcher` | HTML mở popup OAuth đã kiểm chứng | `COOP: same-origin-allow-popups`. |
-| `/assets/public/**` | Ảnh/script thật sự public | `CORP: cross-origin` trên resource. |
-| `/assets/private/**` | Ảnh/file theo user | `CORP: same-origin` + quyền server + cache riêng. |
-| `/account/**` | HTML tài khoản | `COOP: same-origin`, `Referrer-Policy` phù hợp. |
-| Các route khác | HTML/API bình thường | Chỉ phát những header có yêu cầu rõ, giữ default security headers. |
+| `/isolated/**` | HTML needing cross-origin isolation | `COOP: same-origin`, `COEP: require-corp`. |
+| `/auth/popup-launcher` | HTML opening verified OAuth popup | `COOP: same-origin-allow-popups`. |
+| `/assets/public/**` | Genuinely public images/scripts | `CORP: cross-origin` on resource. |
+| `/assets/private/**` | User-scoped images/files | `CORP: same-origin` + server permissions + private caching. |
+| `/account/**` | Account HTML | `COOP: same-origin`, appropriate `Referrer-Policy`. |
+| Other routes | Ordinary HTML/APIs | Emit only explicitly required headers; preserve default security headers. |
 
-### 9.1. Servlet: ba chain thể hiện sự khác biệt
+### 9.1. Servlet: Three Chains Illustrating Differences
 
-Ví dụ tập trung vào route cô lập, popup và fallback. Đây là **phương án thay thế** cho cấu hình một chain ở mục 7, không đăng ký đồng thời các bean trùng vai trò.
+This example focuses on isolated routes, popup routes, and fallback. It is an **alternative** to the single-chain configuration in Section 7; do not register overlapping beans simultaneously.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -435,11 +435,11 @@ public class ScopedServletHeadersConfig {
 }
 ```
 
-**Quan trọng:** `securityMatcher(...)` quyết định chain xử lý request và **header writer nào chạy**; `requestMatchers(...)` trong `authorizeHttpRequests` chỉ điều khiển quyền truy cập. Chain `@Order(1)` phải được xét trước chain fallback, nếu không policy cô lập có thể không được áp dụng.
+**Important:** `securityMatcher(...)` decides which chain processes the request and **which header writers execute**; `requestMatchers(...)` inside `authorizeHttpRequests` only controls access permissions. The `@Order(1)` chain must be evaluated before the fallback chain, otherwise isolation policies may never apply.
 
-Trong ví dụ, `/isolated/**` và `/auth/popup-launcher` **không tự có `Referrer-Policy` của chain `others`**. Nếu một baseline chung phải áp trên mọi route, hãy khai báo cùng baseline trong từng chain liên quan hoặc cấu hình phù hợp ở tầng chung, rồi kiểm tra không bị ghi đè. **Đừng suy rằng các chain tự “kế thừa” headers của nhau.**
+In this example, `/isolated/**` and `/auth/popup-launcher` **do not automatically receive `Referrer-Policy` from the `others` chain**. If a shared baseline must apply to every route, declare that same baseline in each relevant chain or configure it appropriately at a shared layer, verifying it is not overwritten. **Never assume chains "inherit" headers from one another.**
 
-### 9.2. Reactive: phạm vi route tương đương
+### 9.2. Reactive: Equivalent Route Scoping
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -502,54 +502,54 @@ public class ScopedReactiveHeadersConfig {
 }
 ```
 
-Ứng dụng Reactive phải tích hợp chain với các filter xác thực/OAuth của dự án. **Không thể xem đoạn demo này là cấu hình OAuth2 login hoàn chỉnh**: callback và authorization endpoints cần được xử lý bởi security infrastructure đúng. Khi có `/admin/**`, `/assets/**` hay endpoint khác, cân nhắc thêm matcher và security rules cụ thể.
+Reactive applications must integrate chains with the project's authentication/OAuth filters. **Do not treat this demo snippet as a complete OAuth2 login configuration**: callback and authorization endpoints must be handled by the right security infrastructure. When `/admin/**`, `/assets/**`, or other endpoints exist, add explicit matchers and security rules accordingly.
 
-## 10. Khi một header không nên được viết bằng StaticHeadersWriter
+## 10. When a Header Should Not Be Written with `StaticHeadersWriter`
 
-Không phải response header nào cũng phù hợp với một giá trị cố định toàn site.
+Not every response header suits a fixed site-wide value.
 
-### 10.1. CORS: giá trị phụ thuộc Origin và preflight
+### 10.1. CORS: Values Depend on `Origin` and Preflight
 
-Sai lầm thường gặp:
+Common mistake:
 
 ```java
-// Không coi đây là cấu hình CORS hoàn chỉnh.
+// Do not treat this as a complete CORS configuration.
 .addHeaderWriter(new StaticHeadersWriter(
     "Access-Control-Allow-Origin", "*"))
 ```
 
-Một response ACAO tĩnh:
+A static ACAO response:
 
-- Không xác định rõ những method/header được phép cho **preflight**.
-- Không xử lý đúng credentialed requests.
-- Có thể vô tình mở dữ liệu nếu API và quyền server được thiết kế sai.
-- Không thay thế `CorsFilter`/CORS processor khi cần đọc `Origin` và trả lời OPTIONS.
-- Không có cơ chế phân biệt cache theo `Origin` khi phản hồi biến thiên.
+- Does not properly specify allowed methods/headers for **preflight**.
+- Does not handle credentialed requests properly.
+- Can accidentally expose data if APIs and server permissions are misdesigned.
+- Does not replace `CorsFilter`/CORS processors when reading `Origin` and responding to OPTIONS.
+- Lacks cache differentiation by `Origin` when responses vary.
 
-Trong Spring Security Servlet, hãy dùng `http.cors(...)` với cấu hình CORS phù hợp; trong Reactive, dùng `ServerHttpSecurity.cors(...)`/reactive CORS infrastructure theo phiên bản. CORS phải được tích hợp sao cho **preflight không bị chặn sai bởi authentication/CSRF**.
+In Spring Security Servlet, use `http.cors(...)` with proper CORS configuration; in Reactive, use `ServerHttpSecurity.cors(...)`/reactive CORS infrastructure according to version. Integrate CORS so **preflight requests are not mistakenly blocked by authentication/CSRF**.
 
-Ví dụ ý định chính sách CORS:
+Example intended CORS policy:
 
 ```http
 Access-Control-Allow-Origin: https://dashboard.partner.example
 Vary: Origin
 ```
 
-Nếu dùng credentials, cần cấu hình `Access-Control-Allow-Credentials` và origin allowlist phù hợp; không kết hợp `Access-Control-Allow-Origin: *` với credentialed CORS request.
+If credentials are used, configure `Access-Control-Allow-Credentials` and an appropriate origin allowlist; never combine `Access-Control-Allow-Origin: *` with credentialed CORS requests.
 
-### 10.2. HSTS: chỉ phát khi đúng điều kiện
+### 10.2. HSTS: Emit Only Under the Right Conditions
 
-HSTS được browser xử lý trong ngữ cảnh HTTPS hợp lệ. Nếu reverse proxy chấm dứt TLS còn application thấy HTTP nội bộ, việc tự gắn HSTS tĩnh có thể che giấu lỗi cấu hình. Ưu tiên DSL/writer HSTS có kiểm soát, cấu hình trusted proxy và kiểm thử response HTTPS thực; phải có quyết định rõ về `includeSubDomains`, `max-age` và preload.
+Browsers process HSTS in valid HTTPS contexts. If a reverse proxy terminates TLS while the application sees internal HTTP, statically attaching HSTS can mask misconfiguration. Prefer controlled HSTS DSLs/writers, configure trusted proxy settings, and test live HTTPS responses; make explicit decisions on `includeSubDomains`, `max-age`, and preload.
 
-### 10.3. Header phụ thuộc người dùng hoặc host
+### 10.3. Headers Depending on User Input or Host
 
-Không lấy `Host`, `Origin`, `Referer` hoặc query parameter chưa được xác minh để ghép thẳng vào `Permissions-Policy`, CSP `frame-ancestors` hay ACAO. Một policy tạo động cần **danh sách origin tin cậy có kiểm soát**, nguồn cấu hình được phê duyệt, escaping/validation phù hợp và test.
+Do not take unverified `Host`, `Origin`, `Referer`, or query parameters and concatenate them directly into `Permissions-Policy`, CSP `frame-ancestors`, or ACAO. Dynamically built policies require a **controlled list of trusted origins**, approved configuration sources, proper escaping/validation, and tests.
 
-Nếu chỉ có một số origin đối tác cố định, **khai báo theo chain/route** thường dễ kiểm soát hơn một writer tự động phản chiếu bất kỳ origin nào được yêu cầu.
+When there are only a few fixed partner origins, **declaring per chain/route** is typically easier to audit than a writer reflecting arbitrary requested origins.
 
-## 11. Header trùng: nguyên nhân và cách xử lý
+## 11. Duplicate Headers: Causes and Remedies
 
-Một ứng dụng có thể phát cùng header tại nhiều tầng:
+An application may emit the same header across multiple layers:
 
 ```text
 Spring Security HeadersConfigurer
@@ -565,66 +565,66 @@ CDN / WAF
 Browser
 ```
 
-Ví dụ không mong muốn:
+Undesirable example:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Opener-Policy: same-origin-allow-popups
 ```
 
-Không nên giả định browser sẽ chọn “mức bảo vệ mạnh nhất” hoặc “giá trị cuối cùng” theo cách thuận tiện. **Quy tắc cú pháp và xử lý header trùng có thể khác giữa các header và phiên bản browser**; phát trùng còn làm khó audit và chẩn đoán.
+Do not assume browsers will conveniently pick the "strongest protection" or "last value". **Syntax and duplicate-header handling rules can vary across headers and browser versions**; emitting duplicates also complicates audits and troubleshooting.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. Dùng **DSL riêng và static writer** cho cùng tên header.
-2. App viết header, proxy lại thêm hoặc thay giá trị khác.
-3. Hai component nội bộ cùng cấu hình header mà không có owner.
-4. Một response được tạo ngoài Spring Security chain, nên header chỉ xuất hiện ở vài route.
-5. CDN cache response cũ với header khác cấu hình mới.
+1. Using both a **dedicated DSL and a static writer** for the same header name.
+2. App writes a header, and a proxy adds or replaces a different value.
+3. Two internal components configure the header without a clear owner.
+4. A response is generated outside the Spring Security chain, so headers appear only on some routes.
+5. CDN caches an old response with headers differing from the new config.
 
-### Quy trình gỡ lỗi
+### Debugging Workflow
 
-- Xác định **response nào** chứa duplicate (HTML, PNG, redirect, error page).
-- Dùng DevTools hoặc HTTP client quan sát **các header thực sự nhận**, không chỉ test code.
-- Kiểm tra tầng phát dự kiến (Spring Security writer/DSL; reverse proxy/CDN).
-- Chọn **một owner cho mỗi header theo route** và xóa cấu hình chồng chéo.
-- Kiểm thử lại với cache/redirect và các status có liên quan.
+- Identify **which response** contains the duplicate (HTML, PNG, redirect, error page).
+- Use DevTools or an HTTP client to observe **actual received headers**, not just test code.
+- Check expected emission layers (Spring Security writer/DSL; reverse proxy/CDN).
+- Designate **one owner per header per route** and remove overlapping configurations.
+- Re-test across caches, redirects, and relevant status codes.
 
-**Đừng tắt toàn bộ phần headers** để loại một header trùng:
+**Never disable the entire headers section** just to remove one duplicate header:
 
 ```java
-// Tránh chữa lỗi bằng cách làm mất mọi lớp bảo vệ mặc định.
+// Avoid fixing errors by losing all default defense layers.
 http.headers(headers -> headers.disable());
 ```
 
-Thay vào đó, sửa **writer/header cụ thể** hoặc điểm phát ở proxy.
+Instead, fix the **specific writer/header** or proxy emission point.
 
-## 12. Spring Security default header và vấn đề thứ tự chain
+## 12. Spring Security Default Headers and Chain Ordering Issues
 
-Một ứng dụng có nhiều chain có thể cho kết quả:
+An application with multiple chains can produce:
 
-| Request | Chain thực tế | Header được thêm |
+| Request | Actual chain | Added headers |
 | --- | --- | --- |
 | `GET /isolated/simulator` | `isolated` | COOP `same-origin` + COEP `require-corp`. |
 | `GET /auth/popup-launcher` | `popup` | COOP `same-origin-allow-popups`. |
-| `GET /account/security` | `others` | `Referrer-Policy` trong ví dụ fallback. |
-| `GET /assets/logo.png` | `others` nếu không có chain asset riêng | Không tự có `CORP: cross-origin` chỉ vì file được gọi là asset. |
+| `GET /account/security` | `others` | `Referrer-Policy` in fallback example. |
+| `GET /assets/logo.png` | `others` if no separate asset chain | Does not get `CORP: cross-origin` just because the file is called an asset. |
 
-**Quan trọng:** mỗi request thường được xử lý bởi **chain khớp đầu tiên**, không phải “gộp header từ mọi chain có khả năng khớp”. Những header baseline cần dùng mọi nơi phải được cấu hình theo thiết kế chung thật sự và được kiểm thử trên từng chain.
+**Crucial:** each request is typically handled by the **first matching chain**, rather than "merging headers from all potentially matching chains". Baseline headers needed everywhere must be configured intentionally across the design and tested on every chain.
 
-Một dấu hiệu lỗi matcher: endpoint `/isolated/simulator` chỉ nhận `Referrer-Policy` từ fallback, không có COEP. Trước khi sửa writer, hãy xác minh `securityMatcher` và `@Order`, route rewrite ở gateway và đường dẫn Spring thực sự nhìn thấy.
+A sign of a matcher bug: `/isolated/simulator` receives only `Referrer-Policy` from the fallback, without COEP. Before changing writers, verify `securityMatcher` and `@Order`, gateway route rewrites, and the path Spring actually sees.
 
-Với **Reactive**, `securityMatcher` nhận matcher dành cho `ServerWebExchange`; không copy nguyên API `HttpSecurity.securityMatcher(String...)` từ Servlet sang WebFlux.
+For **Reactive**, `securityMatcher` takes a `ServerWebExchange` matcher; do not copy Servlet's `HttpSecurity.securityMatcher(String...)` API directly into WebFlux.
 
-### Static assets nằm ngoài security chain
+### Static Assets Outside Security Chains
 
-Nếu `https://cdn.example.com/logo.png` được Nginx hoặc CDN trả trực tiếp, Spring không xử lý request đó. **CORP phải nằm trên response ảnh tại CDN**. Test MockMvc ở ứng dụng HTML không thể xác nhận CORP tại server tài nguyên ngoài.
+If `https://cdn.example.com/logo.png` is returned directly by Nginx or a CDN, Spring never handles that request. **CORP must reside on the image response at the CDN.** MockMvc tests in the HTML app cannot verify CORP on an external resource server.
 
-## 13. Kiểm thử HTTP phía Servlet bằng MockMvc
+## 13. HTTP Testing on Servlet with MockMvc
 
-Kiểm thử HTTP xác minh **server có phát giá trị header đúng trên response không**. Nó không mô phỏng cách browser xử lý popup, camera hoặc resource `no-cors`.
+HTTP tests verify **whether the server emits the right header values on responses**. They do not simulate how browsers handle popups, cameras, or `no-cors` resources.
 
-Giả sử các route tồn tại trong fixture và user `viewer` có quyền:
+Assume routes exist in the fixture and user `viewer` has access:
 
 ```java
 mockMvc.perform(get("/isolated/simulator").with(user("viewer")))
@@ -649,11 +649,11 @@ mockMvc.perform(get("/account/security").with(user("viewer")))
         "strict-origin-when-cross-origin"));
 ```
 
-Đây là **phần thân test minh họa**; cần `MockMvc`, controller/handler fixture, `spring-security-test`, static imports `get`, `user`, `status`, `header`. Nếu controller chuyển hướng login hoặc trả `404`, điều chỉnh test cho đúng response bạn muốn kiểm tra. Test `doesNotExist` chỉ đúng khi không có proxy/other writer nào thêm COEP trong môi trường đang chạy test.
+These are **illustrative test bodies**; they require `MockMvc`, controller/handler fixtures, `spring-security-test`, and static imports `get`, `user`, `status`, and `header`. If a controller redirects to login or returns `404`, adjust the test to check the intended response. The `doesNotExist` check only holds when no proxy or other writer adds COEP in the test environment.
 
-### Kiểm tra header không bị trùng
+### Checking That Headers Are Not Duplicated
 
-Với `MockMvc`, có thể kiểm tra số giá trị của một header trong response:
+With `MockMvc`, you can inspect all values of a header in the response:
 
 ```java
 MvcResult result = mockMvc.perform(
@@ -666,11 +666,11 @@ List<String> values = result.getResponse().getHeaders(
 assertThat(values).containsExactly("same-origin");
 ```
 
-Đoạn minh họa cần import `MvcResult`, `List` và assertion library (ví dụ AssertJ). Nếu một proxy thêm header **sau** ứng dụng, test `MockMvc` sẽ không thấy thay đổi đó; cần kiểm tra response cuối ở staging.
+This illustrative snippet requires importing `MvcResult`, `List`, and an assertion library (e.g., AssertJ). If a proxy adds headers **after** the application, `MockMvc` tests will not see that change; inspect final responses in staging.
 
-### Header mặc định vẫn còn?
+### Are Default Headers Still Present?
 
-Nếu chính sách yêu cầu `X-Content-Type-Options: nosniff`, thêm regression assertion:
+If policy requires `X-Content-Type-Options: nosniff`, add a regression assertion:
 
 ```java
 mockMvc.perform(get("/account/security").with(user("viewer")))
@@ -678,11 +678,11 @@ mockMvc.perform(get("/account/security").with(user("viewer")))
         "X-Content-Type-Options", "nosniff"));
 ```
 
-Đối với HSTS, chỉ assert khi kiểm thử response HTTPS đúng; không dùng request HTTP thường rồi kết luận HSTS writer bị lỗi.
+For HSTS, assert only when testing a real HTTPS response; never run an ordinary HTTP request and conclude the HSTS writer is broken.
 
-## 14. Kiểm thử Reactive bằng WebTestClient
+## 14. Reactive Testing with WebTestClient
 
-Ví dụ tương ứng cho `SecurityWebFilterChain`:
+Corresponding example for `SecurityWebFilterChain`:
 
 ```java
 webTestClient.mutateWith(mockUser("viewer"))
@@ -712,54 +712,54 @@ webTestClient.mutateWith(mockUser("viewer"))
         "strict-origin-when-cross-origin");
 ```
 
-`mockUser` có thể import từ `SecurityMockServerConfigurers` trong `spring-security-test`. Kiểm tra **cả giá trị và phạm vi**: route `/isolated/**` không được vô tình nhận COOP dành cho OAuth launcher, còn trang launcher không được tự nhận COEP `require-corp` nếu ứng dụng chưa có nhu cầu.
+`mockUser` can be imported from `SecurityMockServerConfigurers` in `spring-security-test`. Verify **both values and scope**: `/isolated/**` must not accidentally receive the OAuth launcher's COOP, and the launcher page must not receive `COEP: require-corp` unless the app requires it.
 
-### Test header chưa đủ để chứng minh browser hỗ trợ
+### Header Tests Alone Do Not Prove Browser Support
 
-`WebTestClient` và `MockMvc` có thể PASS khi browser mục tiêu:
+`WebTestClient` and `MockMvc` can pass while target browsers:
 
-- Không hỗ trợ một directive `Permissions-Policy` nhất định.
-- Đã cắt `window.opener` dù ứng dụng mong popup callback.
-- Chặn ảnh CDN thiếu CORP dưới `COEP: require-corp`.
-- Không chấp nhận response CORS vì credential hoặc preflight.
+- Do not support a given `Permissions-Policy` directive.
+- Sever `window.opener` despite the app expecting a popup callback.
+- Block CDN images lacking CORP under `COEP: require-corp`.
+- Reject CORS responses due to credentials or preflight.
 
-Do đó phải kết hợp **HTTP test** với **browser integration test** cho những chính sách tác động hành vi.
+Therefore, combine **HTTP tests** with **browser integration tests** for behavior-affecting policies.
 
-## 15. Browser test: xác nhận hiệu lực chứ không chỉ chuỗi header
+## 15. Browser Tests: Verifying Enforcement, Not Just Header Strings
 
-### 15.1. COOP và popup OAuth
+### 15.1. COOP and OAuth Popups
 
-Trên một môi trường test do bạn quản lý:
+In a test environment you control:
 
 - Opener `http://localhost:8080/auth/popup-launcher`.
 - Popup `http://localhost:9090/popup.html`.
 
-Hai URL khác origin vì port, dù có thể cùng site. Thử response opener:
+Both URLs are cross-origin due to port, though they may be same-site. Test the opener response with:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 ```
 
-và:
+and:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin-allow-popups
 ```
 
-Khi popup phía 9090 dùng `unsafe-none`/không có COOP, browser hiện đại có thể **cắt opener** ở trường hợp đầu và **giữ opener** trong trường hợp sau. Mở popup bằng click thật, kiểm tra `window.opener` trong popup và `window.closed`/`WindowProxy.closed` ở opener.
+When the 9090 popup uses `unsafe-none`/no COOP, modern browsers can **sever opener** in the first case and **retain opener** in the second. Open the popup from a real click, inspect `window.opener` inside the popup, and check `window.closed`/`WindowProxy.closed` on the opener.
 
-**Không xem popup không mở là bằng chứng của COOP**: browser có popup blocker, lỗi DNS, redirect hoặc CSP riêng.
+**Never treat a popup failing to open as proof of COOP**: browsers have popup blockers, DNS errors, redirects, or separate CSP rules.
 
-### 15.2. COEP + CORP: resource `no-cors`
+### 15.2. COEP + CORP: `no-cors` Resources
 
-Trang A ở `http://localhost:8080/isolated/demo` gửi:
+Page A at `http://localhost:8080/isolated/demo` sends:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-và tải ảnh:
+and loads an image:
 
 ```html
 <img
@@ -768,25 +768,25 @@ và tải ảnh:
   alt="Logo">
 ```
 
-Với tài nguyên ảnh PNG công khai hợp lệ ở origin 9090:
+With a valid public PNG resource on origin 9090:
 
-| Header resource 9090 | Kỳ vọng trong browser có COEP `require-corp` |
+| 9090 resource header | Expectation in browser with `COEP: require-corp` |
 | --- | --- |
-| Không CORP/CORS | Ảnh `no-cors` có thể bị chặn. |
-| `Cross-Origin-Resource-Policy: cross-origin` | Có thể hiển thị, nếu CSP/MIME và điều kiện khác cho phép. |
-| Chỉ `Access-Control-Allow-Origin` nhưng ảnh vẫn `no-cors` | Không đủ thay CORP cho `no-cors`. |
+| No CORP/CORS | `no-cors` image may be blocked. |
+| `Cross-Origin-Resource-Policy: cross-origin` | May render, if CSP/MIME and other conditions permit. |
+| Only `Access-Control-Allow-Origin` while image remains `no-cors` | Insufficient to substitute for CORP on `no-cors`. |
 
-Với `<img crossorigin="anonymous">`, request chuyển sang `cors` và cần CORS hợp lệ; `CORP: cross-origin` đơn lẻ không cấp quyền CORS.
+With `<img crossorigin="anonymous">`, the request switches to `cors` and requires valid CORS; `CORP: cross-origin` alone grants no CORS permission.
 
-### 15.3. Permissions-Policy cho camera và microphone
+### 15.3. Permissions-Policy for Camera and Microphone
 
-Tại trang không cần thiết bị:
+On a page not needing devices:
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=()
 ```
 
-Với browser hỗ trợ, có thể kiểm tra:
+In supporting browsers, you can inspect:
 
 ```javascript
 const policy = document.permissionsPolicy ?? document.featurePolicy;
@@ -796,9 +796,9 @@ if (policy && typeof policy.allowsFeature === "function") {
 }
 ```
 
-Một API introspection trả `true` chỉ cho biết **policy không chặn** tính năng ở ngữ cảnh đó, **không** chứng minh người dùng đã cấp quyền. Với iframe họp, còn cần `allow="camera; microphone"`, header của cha, policy kế thừa, HTTPS/secure context, thiết bị và consent.
+An introspection API returning `true` only indicates **the policy does not block** the feature in that context; it does **not** prove the user granted permission. For meeting iframes, you still need `allow="camera; microphone"`, the parent header, inherited policies, HTTPS/secure context, hardware, and consent.
 
-### 15.4. Mục tiêu cross-origin isolation
+### 15.4. Cross-Origin Isolation Goal
 
 ```javascript
 console.table({
@@ -807,126 +807,126 @@ console.table({
 });
 ```
 
-`crossOriginIsolated` bằng `true` là tín hiệu phù hợp cho những API yêu cầu isolation, nhưng không chỉ dựa vào hai response headers để bảo đảm nó: còn có browser support, ngữ cảnh frame/ancestor và những điều kiện liên quan. Một trang có COOP tốt nhưng không có COEP phù hợp vẫn có thể `false`.
+`crossOriginIsolated === true` is a useful signal for APIs requiring isolation, yet do not rely solely on two response headers to guarantee it: browser support, frame/ancestor contexts, and related conditions also matter. A page with proper COOP but missing compatible COEP can still report `false`.
 
-## 16. Những sai lầm khi di trú từ codebase cũ
+## 16. Mistakes When Migrating from Legacy Codebases
 
-### “Ở Spring Security 5.x code hoạt động, sang 6.x class không còn”
+### "Code worked in Spring Security 5.x, but classes are gone in 6.x"
 
-Kiểm tra code có dùng `WebSecurityConfigurerAdapter` không; API này bị deprecate ở 5.7 và loại bỏ trong 6.0. Thiết kế component-based với `SecurityFilterChain` là hướng đi tiêu chuẩn cho Servlet; Reactive sử dụng `SecurityWebFilterChain`.
+Check whether the code uses `WebSecurityConfigurerAdapter`; this API was deprecated in 5.7 and removed in 6.0. Component-based configuration with `SecurityFilterChain` is the standard path for Servlet; Reactive uses `SecurityWebFilterChain`.
 
-Nếu có custom Servlet filter/writer, rà soát thay đổi `javax.servlet` → `jakarta.servlet` trong hệ sinh thái Spring Framework/Security tương ứng. Không chỉ sửa import mà quên dependency management, test và container.
+If there are custom Servlet filters/writers, review the `javax.servlet` → `jakarta.servlet` transition in the matching Spring Framework/Security ecosystem. Do not change only imports while overlooking dependency management, tests, and containers.
 
-### “Đã copy headers DSL từ Servlet sang WebFlux nhưng build lỗi”
+### "Copied the headers DSL from Servlet to WebFlux and the build failed"
 
-Builder Reactive khác Servlet; dùng `ServerHttpSecurity`, `ServerHttpHeadersWriter` và `SecurityWebFilterChain`. Một DSL hoặc enum có cùng tên chính sách **không được đảm bảo** có trong cả hai. Chọn writer tĩnh Reactve khi policy cố định và API phù hợp.
+Reactive builders differ from Servlet; use `ServerHttpSecurity`, `ServerHttpHeadersWriter`, and `SecurityWebFilterChain`. A DSL or enum sharing a policy name is **not guaranteed** to exist in both stacks. Choose a Reactive static writer when the policy is fixed and the API fits.
 
-### “Header writer chạy đúng nhưng tài nguyên iframe vẫn hỏng”
+### "Header writer runs fine, yet iframe resources still break"
 
-Xác định **header thuộc response nào**. COEP trên trang cha khác CORP trên resource; CSP `frame-ancestors`/XFO nằm ở response iframe; Permissions-Policy có thể đòi điều kiện trên cả cha và iframe `allow`. Đừng thêm CORP của ảnh vào HTML rồi mong iframe/ảnh tự được phép.
+Verify **which response each header belongs on**. COEP on the parent page differs from CORP on resources; CSP `frame-ancestors`/XFO sit on the iframe response; Permissions-Policy can require conditions on both parent and iframe `allow`. Do not add an image's CORP to HTML expecting iframes/images to be permitted automatically.
 
-### “Đã thêm Permissions-Policy mà camera vẫn mở trên browser cũ”
+### "Added Permissions-Policy, yet camera still opens on an older browser"
 
-Không phải mọi browser/version đều hỗ trợ mọi directive. Writer của Spring chỉ gửi một chuỗi HTTP; nó không thể buộc client chưa hỗ trợ thực thi policy. Cần xác định tập browser hỗ trợ, kiểm thử và biện pháp bổ sung về quyền/cách sử dụng thiết bị.
+Not every browser/version supports every directive. Spring's writer merely sends an HTTP string; it cannot force an unsupported client to enforce the policy. Define supported browser matrices, test them, and add supplementary controls around permissions and device usage.
 
-### “Tăng version Spring thì tự có CSP, COEP chặt hơn”
+### "Upgrading Spring version automatically gives stricter CSP and COEP"
 
-Không nên giả định. Mặc định security headers có thể thay đổi theo version, nhưng **giá trị CSP/COEP cụ thể** thường phải được chọn theo ứng dụng. Hãy ghi **header baseline mong đợi** thành test; so sánh trước/sau upgrade và thay đổi có kiểm soát.
+Never assume that. Default security headers can evolve across versions, yet **specific CSP/COEP values** usually must be chosen per application. Capture **expected baseline headers** in tests; compare before/after upgrades and make intentional changes.
 
-### “Security chain chỉ permitAll nên không chạy HeaderWriter”
+### "Security chain only has `permitAll`, so HeaderWriter didn't run"
 
-`permitAll()` không đồng nghĩa security chain biến mất; các filters và header writers vẫn có thể chạy cho response thuộc chain. Ngược lại, request không đi qua Spring Security (CDN/static proxy) không nhận writer của Spring. Hãy kiểm tra **chain matching và đường request thực tế**, không suy luận từ `permitAll`.
+`permitAll()` does not make the security chain disappear; filters and header writers still run for responses belonging to that chain. Conversely, requests bypassing Spring Security (CDN/static proxies) never trigger Spring writers. Check **chain matching and actual request paths**, rather than inferring from `permitAll`.
 
-### “COEP bị gỡ trong Java nhưng production vẫn có require-corp”
+### "Removed COEP in Java, yet production still returns `require-corp`"
 
-Gateway/CDN có thể phát header sau Spring, hoặc response được cache. Test bằng DevTools/HTTP response qua hostname cuối, kiểm tra tầng phát và invalidation cache trước khi quy nguyên nhân cho writer.
+A gateway/CDN may emit the header after Spring, or responses may be cached. Test via DevTools/HTTP responses against the final hostname, inspecting emission layers and cache invalidation before blaming the Java writer.
 
-## 17. Quy trình nâng cấp có kiểm chứng
+## 17. Verifiable Upgrade Process
 
-Khi chuyển từ một phiên bản Spring Security sang phiên bản khác, nên dùng quy trình lặp lại được:
+When migrating from one Spring Security version to another, follow a repeatable process:
 
-1. **Chốt baseline:** liệt kê các route tài liệu/asset/API và response headers thực tế trước khi nâng cấp, gồm cả lỗi/redirect.
-2. **Xác nhận dependency:** ghi rõ Spring Boot, Spring Security, Servlet/Reactive, Java và thư viện liên quan thực sự được resolve.
-3. **Phân loại writer:** default headers; DSL chuyên dụng; static writer; custom/proxy writer.
-4. **Đối chiếu API/Javadoc:** xác minh signature, enum, method deprecate, sự khác nhau giữa Servlet và Reactive.
-5. **Không thay policy cùng lúc với đổi API:** trước tiên giữ **cùng giá trị header** trên các route; thay đổi chính sách bảo mật như COEP `credentialless` ở một đợt riêng để dễ chẩn đoán.
-6. **Chạy HTTP tests:** đảm bảo status, tên/value header, không trùng, route đúng và bảo vệ default còn nguyên.
-7. **Chạy browser regression:** COOP popup, COEP/CORP CDN, CORS API, Permissions-Policy iframe, `Referrer-Policy` điều hướng.
-8. **Xác minh sau proxy/CDN:** đặc biệt HSTS HTTPS, redirects, cache, CSP, COEP/CORP và header chồng.
-9. **Theo dõi và rollback hẹp:** nếu một SDK hỏng, điều chỉnh policy ở đúng route/asset hoặc đưa ra ngoại lệ có thời hạn; không tắt toàn bộ security headers.
+1. **Record baseline:** list document/asset/API routes and live response headers before upgrading, including errors/redirects.
+2. **Confirm dependencies:** record exact resolved versions of Spring Boot, Spring Security, Servlet/Reactive, Java, and related libraries.
+3. **Categorize writers:** default headers; dedicated DSLs; static writers; custom/proxy writers.
+4. **Check API/Javadoc:** verify signatures, enums, deprecated methods, and differences between Servlet and Reactive.
+5. **Do not change policies simultaneously with APIs:** first keep the **same header values** per route; introduce policy changes like `COEP: credentialless` in a separate step for clean diagnostics.
+6. **Run HTTP tests:** verify status codes, header names/values, absence of duplicates, accurate route matching, and intact default protections.
+7. **Run browser regressions:** COOP popups, COEP/CORP CDNs, CORS APIs, Permissions-Policy iframes, and `Referrer-Policy` navigations.
+8. **Verify behind proxy/CDN:** especially HSTS over HTTPS, redirects, caching, CSP, COEP/CORP, and overlapping headers.
+9. **Monitor and narrow rollback:** if an SDK breaks, adjust policy on the specific route/asset or grant a time-bound exception; never disable all security headers.
 
-### Ma trận kiểm thử bảo vệ tối thiểu
+### Minimum Protection Test Matrix
 
-| Trường hợp | Kiểm thử Spring | Kiểm thử browser/hạ tầng |
+| Scenario | Spring test | Browser / infrastructure test |
 | --- | --- | --- |
-| Tài liệu cần isolation | COOP `same-origin`, COEP `require-corp` | `crossOriginIsolated`, asset graph, browser mục tiêu. |
-| Trang mở OAuth popup | COOP `same-origin-allow-popups` khi có nhu cầu | Popup/callback/redirect và `window.opener`, `state`/PKCE. |
-| Ảnh/script public | CORP `cross-origin` trên response resource nếu cần | Ảnh `no-cors` và `cors`, CSP, MIME, CDN. |
-| Ảnh private | CORP `same-origin`, auth/authorization | Không hiển thị trái phép trong ngữ cảnh cross-origin; không rò qua cache. |
-| Trang bình thường | Referrer/Permissions Policy theo thiết kế | `Referer`, `getUserMedia` trong browser hỗ trợ. |
-| CORS API | ACAO/preflight đúng origin, credential hợp lệ | `fetch` được đọc theo đúng origin/permission. |
-| Header mặc định | `nosniff`, XFO/HSTS theo yêu cầu | HTTPS production và response cuối qua proxy. |
+| Documents needing isolation | `COOP: same-origin`, `COEP: require-corp` | `crossOriginIsolated`, asset graph, target browsers. |
+| OAuth popup opener page | `COOP: same-origin-allow-popups` when needed | Popup/callback/redirects and `window.opener`, `state`/PKCE. |
+| Public images/scripts | `CORP: cross-origin` on resource response if needed | `no-cors` and `cors` images, CSP, MIME, CDN. |
+| Private images | `CORP: same-origin`, auth/authorization | Not rendered unauthorized cross-origin; not leaked via cache. |
+| Regular pages | Referrer/Permissions Policy per design | `Referer`, `getUserMedia` in supporting browsers. |
+| CORS API | ACAO/preflight for right origin, valid credentials | `fetch` readable only with right origin/permissions. |
+| Default headers | `nosniff`, XFO/HSTS per requirements | Production HTTPS and final proxy responses. |
 
-## 18. Bài tập vận dụng
+## 18. Applied Exercises
 
-**Bài A — Chọn writer.** Một ứng dụng Spring Security Servlet cần phát `Permissions-Policy: camera=(), microphone=()`, nhưng version hiện tại không có DSL `permissionsPolicy`. Hãy đề xuất cách cấu hình không cần nâng cấp ngay và nêu hai điều phải kiểm tra.
+**Exercise A — Choosing a writer.** A Spring Security Servlet app must emit `Permissions-Policy: camera=(), microphone=()`, yet the current version lacks a `permissionsPolicy` DSL. Propose a configuration without upgrading immediately and list two checks to perform.
 
-**Bài B — Servlet sang Reactive.** Một developer copy `StaticHeadersWriter` và `HttpSecurity.headers(...addHeaderWriter(...))` sang WebFlux. Nêu các lớp/API cần thay, và vì sao không chỉ sửa tên `HttpSecurity` thành `ServerHttpSecurity`.
+**Exercise B — Servlet to Reactive.** A developer copied `StaticHeadersWriter` and `HttpSecurity.headers(...addHeaderWriter(...))` into WebFlux. Name the classes/APIs that must change, and why changing `HttpSecurity` to `ServerHttpSecurity` alone is insufficient.
 
-**Bài C — Header trùng.** Response production có hai dòng `Cross-Origin-Opener-Policy`: `same-origin` và `same-origin-allow-popups`. MockMvc chỉ thấy `same-origin`. Hãy chỉ ra các tầng cần kiểm tra và cách thiết kế một owner cho chính sách.
+**Exercise C — Duplicate headers.** Production responses contain two `Cross-Origin-Opener-Policy` lines: `same-origin` and `same-origin-allow-popups`. MockMvc sees only `same-origin`. List the layers to inspect and how to establish a single policy owner.
 
-**Bài D — HSTS.** Nhóm phát triển muốn dùng `StaticHeadersWriter("Strict-Transport-Security", "...")` trên mọi HTTP/HTTPS response. Vì sao phương án này cần cân nhắc? Hãy mô tả điều kiện và cách test phù hợp.
+**Exercise D — HSTS.** A team wants to use `StaticHeadersWriter("Strict-Transport-Security", "...")` on every HTTP/HTTPS response. Why does this warrant caution? Describe proper conditions and testing.
 
-**Bài E — COEP và CDN.** Trang HTML gửi `COEP: require-corp`, nhưng ảnh CDN cross-origin `no-cors` thiếu `Cross-Origin-Resource-Policy`. Thêm `CORP: cross-origin` vào response HTML có giúp không? Nên thêm ở đâu, hoặc chọn cách tải nào khác?
+**Exercise E — COEP and CDN.** An HTML page sends `COEP: require-corp`, yet a cross-origin `no-cors` CDN image lacks `Cross-Origin-Resource-Policy`. Does adding `CORP: cross-origin` to the HTML response help? Where should it be added, or what alternative loading mode exists?
 
-**Bài F — Mặc định và migration.** Một dự án nâng từ Spring Security 5.x lên 6.x, chuyển sang `SecurityFilterChain`. Cần viết các test nào để chứng minh header default, header tự chọn và bảo vệ route không thay đổi ngoài ý muốn?
+**Exercise F — Defaults and migration.** A project upgrades from Spring Security 5.x to 6.x, switching to `SecurityFilterChain`. Which tests should be written to prove default headers, custom headers, and route protections did not regress unintentionally?
 
-**Bài G — CORS.** Một nhóm dùng static writer `Access-Control-Allow-Origin: *` để sửa API cần cookies. Giải thích vì sao không phải giải pháp hợp lệ cho credentialed CORS và mô tả cấu hình phù hợp.
+**Exercise G — CORS.** A team uses a static writer `Access-Control-Allow-Origin: *` to fix an API needing cookies. Explain why this is invalid for credentialed CORS and describe the right configuration.
 
-**Bài H — Route.** Policy `COOP: same-origin-allow-popups` chỉ cần trên `/auth/popup-launcher`; trang `/isolated/**` cần `same-origin` + `require-corp`. Hãy thiết kế các chain theo `@Order`, và viết một assertion chứng minh launcher **không nhận COEP** ngoài ý muốn.
+**Exercise H — Routing.** `COOP: same-origin-allow-popups` is needed only on `/auth/popup-launcher`; `/isolated/**` needs `same-origin` + `require-corp`. Design the chains with `@Order`, and write an assertion proving the launcher **does not unintentionally receive COEP**.
 
-### Gợi ý đáp án
+### Answer Hints
 
-- **A:** dùng Servlet `StaticHeadersWriter` trong `headers(...addHeaderWriter(...))`, test header và browser hỗ trợ; tránh writer trùng.
-- **B:** dùng `ServerHttpSecurity`, `SecurityWebFilterChain`, `StaticServerHttpHeadersWriter`, `addWriter` và matcher Reactive.
-- **C:** kiểm tra writer/DSL Java, filter/web filter, proxy/ingress/CDN và cache; chọn một nguồn phát header.
-- **D:** HSTS dành cho HTTPS hợp lệ; cân nhắc TTL/subdomains/preload, reverse proxy và test HTTPS thực.
-- **E:** CORP phải nằm trên **response ảnh CDN**; có thể chuyển ảnh sang `cors` với `crossorigin` và ACAO hợp lệ nếu phù hợp.
-- **F:** test header mặc định, header mới, route cụ thể, duplicate, HSTS HTTPS, auth/CSRF và browser flows.
-- **G:** với credentials cần origin cụ thể được cho phép và `Access-Control-Allow-Credentials: true` khi nghiệp vụ yêu cầu, dùng CORS infrastructure, giữ authorization/CSRF/cookie.
-- **H:** route `/isolated/**` trước launcher rồi fallback; MockMvc/WebTestClient assert `Cross-Origin-Embedder-Policy` không tồn tại tại launcher trong môi trường chỉ có app writer.
+- **A:** use Servlet `StaticHeadersWriter` inside `headers(...addHeaderWriter(...))`, test headers and browser support; avoid duplicate writers.
+- **B:** use `ServerHttpSecurity`, `SecurityWebFilterChain`, `StaticServerHttpHeadersWriter`, `addWriter`, and Reactive matchers.
+- **C:** inspect Java writers/DSLs, filters/web filters, proxies/ingress/CDN, and caches; designate one header emission source.
+- **D:** HSTS belongs on valid HTTPS; evaluate TTL/subdomains/preload, reverse proxies, and real HTTPS tests.
+- **E:** CORP belongs on the **CDN image response**; optionally switch the image to `cors` with `crossorigin` and valid ACAO if suitable.
+- **F:** test default headers, custom headers, specific routes, duplicates, HSTS over HTTPS, auth/CSRF, and browser flows.
+- **G:** with credentials, specify explicit allowed origins and `Access-Control-Allow-Credentials: true` when business requires, use CORS infrastructure, and preserve authorization/CSRF/cookies.
+- **H:** route `/isolated/**` before launcher, then fallback; MockMvc/WebTestClient assert `Cross-Origin-Embedder-Policy` does not exist on the launcher in app-writer-only environments.
 
-## 19. Checklist trước khi merge
+## 19. Pre-Merge Checklist
 
-Đối với mỗi header quan trọng:
+For every critical header:
 
-1. **Đúng tên và giá trị HTTP?** Cú pháp `Permissions-Policy` khác CSP; `CORP` có `same-origin`/`same-site`/`cross-origin`, không có `none`.
-2. **Đúng response?** COOP/COEP thường thuộc tài liệu; CORP thuộc resource; CORS thuộc endpoint/resource đích.
-3. **Đúng framework?** `HeaderWriter`/`HttpSecurity` cho Servlet; `ServerHttpHeadersWriter`/`ServerHttpSecurity` cho Reactive.
-4. **Đúng version?** Method/enum/constructor hiện hữu trong dependency đang resolve; không dùng API chỉ có ở blog mới.
-5. **Không vô hiệu hóa default headers?** Không sử dụng `headers(...disable())` để sửa một header riêng.
-6. **Không bị trùng?** Writer, DSL, filter, gateway/CDN không phát giá trị mâu thuẫn.
-7. **Đúng chain?** Matcher và thứ tự `@Order` tương ứng, không kỳ vọng header tự kế thừa từ chain khác.
-8. **Đúng semantics browser?** MockMvc/WebTestClient PASS vẫn cần test popup, iframe, CDN/CORS và browser support.
-9. **Giữ các lớp phòng vệ khác?** Authentication, CSRF, quyền server, CSP, cookie session, HSTS và HTTP firewall vẫn hoạt động.
-10. **Có kế hoạch nâng cấp?** Mỗi ngoại lệ legacy có owner, bằng chứng và lộ trình loại bỏ.
+1. **Correct HTTP name and value?** `Permissions-Policy` syntax differs from CSP; `CORP` uses `same-origin`/`same-site`/`cross-origin`, never `none`.
+2. **Right response?** COOP/COEP usually belong on documents; CORP on resources; CORS on target endpoints/resources.
+3. **Right framework?** `HeaderWriter`/`HttpSecurity` for Servlet; `ServerHttpHeadersWriter`/`ServerHttpSecurity` for Reactive.
+4. **Right version?** Methods/enums/constructors exist in resolved dependencies; no APIs taken blindly from newer blogs.
+5. **Default headers preserved?** Never use `headers(...disable())` to fix a single header.
+6. **No duplicates?** Writers, DSLs, filters, gateways/CDNs do not emit conflicting values.
+7. **Right chain?** Matchers and `@Order` line up; never expect headers to inherit across chains automatically.
+8. **Browser semantics verified?** Passing MockMvc/WebTestClient still requires testing popups, iframes, CDN/CORS, and browser support.
+9. **Other defense layers intact?** Authentication, CSRF, server permissions, CSP, cookie sessions, HSTS, and HTTP firewall remain active.
+10. **Upgrade/retirement plan?** Every legacy exception has an owner, evidence, and removal roadmap.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**`HeaderWriter` và `ServerHttpHeadersWriter` là công cụ phát HTTP response headers, còn tác động bảo mật được quyết định bởi chính sách cụ thể và browser.** Khi ứng dụng Servlet/WebFlux khác phiên bản, không nên ép dùng một DSL đã thấy trên mạng; hãy kiểm tra dependency, khả năng hỗ trợ trong builder và chọn **DSL chuyên dụng hoặc static writer phù hợp**.
+**`HeaderWriter` and `ServerHttpHeadersWriter` are tools for emitting HTTP response headers, while actual security impact is determined by concrete policies and browsers.** Across different Servlet/WebFlux versions, do not force a DSL copied from the internet; verify your dependencies, builder support, and pick the **right dedicated DSL or static writer**.
 
-Với các header của chương **Quyền và cô lập trình duyệt**, cần đặc biệt ghi nhớ: **COOP bảo vệ quan hệ cửa sổ**, **COEP yêu cầu điều kiện nhúng/tải**, **CORP nằm trên response tài nguyên**, **CORS cần bộ xử lý request/preflight phù hợp**, **Permissions-Policy giới hạn khả năng API** và **Referrer-Policy giới hạn thông tin URL nguồn**. Những chính sách này bổ sung cho CSRF, CSP, HSTS và session security chứ không thay thế chúng.
+For the headers in the **Browser Permissions and Isolation** chapter, keep clear distinctions in mind: **COOP protects window relationships**, **COEP enforces embedding/loading requirements**, **CORP lives on resource responses**, **CORS needs proper request/preflight handling**, **Permissions-Policy limits API capabilities**, and **Referrer-Policy limits source URL details**. These policies complement CSRF, CSP, HSTS, and session security rather than replacing them.
 
-Quy trình thực hành bền vững là **chọn đúng header → đúng writer/framework/version → đúng route/response → readback/test HTTP → kiểm thử browser → xác minh qua proxy/CDN**, với ngoại lệ được kiểm soát và không làm yếu các security headers mặc định.
+The sustainable workflow is **pick the right header → right writer/framework/version → right route/response → HTTP readback/tests → browser verification → proxy/CDN verification**, with controlled exceptions and without weakening default security headers.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): default headers, CSP, referrer và cách cấu hình HTTP headers trong Servlet.
-- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): API và cấu hình response headers trong WebFlux.
-- [Spring Security — API documentation](https://docs.spring.io/spring-security/site/docs/current/api/): tra `HeaderWriter`, `StaticHeadersWriter`, `ServerHttpHeadersWriter` và builder theo version phù hợp.
-- [MDN — Permissions-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy): cú pháp và khả năng tương thích của các feature directive.
-- [MDN — Cross-Origin-Opener-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy): opener và top-level window isolation.
-- [MDN — Cross-Origin-Embedder-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Embedder-Policy): tài nguyên cross-origin, `require-corp` và `credentialless`.
-- [MDN — Cross-Origin-Resource-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Resource-Policy): chính sách của response tài nguyên.
-- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): preflight, credentials và chính sách chia sẻ response.
-- [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy): thông tin URL nguồn và các giá trị chính sách.
+- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): default headers, CSP, referrer, and configuring HTTP headers in Servlet.
+- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): APIs and configuring response headers in WebFlux.
+- [Spring Security — API documentation](https://docs.spring.io/spring-security/site/docs/current/api/): look up `HeaderWriter`, `StaticHeadersWriter`, `ServerHttpHeadersWriter`, and builders per version.
+- [MDN — Permissions-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy): syntax and compatibility of feature directives.
+- [MDN — Cross-Origin-Opener-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy): opener and top-level window isolation.
+- [MDN — Cross-Origin-Embedder-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Embedder-Policy): cross-origin resources, `require-corp`, and `credentialless`.
+- [MDN — Cross-Origin-Resource-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Resource-Policy): resource response policy.
+- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): preflight, credentials, and response sharing policy.
+- [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy): source URL disclosure and policy values.

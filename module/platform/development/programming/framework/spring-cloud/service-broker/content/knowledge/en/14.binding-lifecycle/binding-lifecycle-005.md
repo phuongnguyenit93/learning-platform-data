@@ -1,26 +1,26 @@
-# Hủy binding đồng bộ hoặc bất đồng bộ
+# Synchronous or asynchronous binding deletion
 
-## Mục tiêu và bối cảnh
+## Objectives and context
 
-Service binding tạo quan hệ giữa một service instance và một consumer, thường là ứng dụng hoặc workload cần sử dụng tài nguyên. Khi binding được tạo, broker có thể cấp database user, access key, token, quyền truy cập queue, cấu hình route hoặc thông tin mount. Khi consumer không còn cần dịch vụ, platform gọi unbind để broker thu hồi quyền đã cấp.
+A service binding creates a relationship between a service instance and a consumer, usually an application or workload that needs to use a resource. When a binding is created, the broker may provision a database user, access key, token, queue access permissions, route configuration, or mount details. When the consumer no longer needs the service, the platform calls unbind so the broker revokes the granted permissions.
 
-Hủy binding là thao tác bảo mật quan trọng. Nếu broker chỉ xóa bản ghi binding trong database mà không vô hiệu hóa credentials ở backend, ứng dụng vẫn có thể truy cập tài nguyên bằng thông tin đã nhận trước đó. Ngược lại, nếu broker xóa toàn bộ service instance khi chỉ cần hủy một binding, các consumer khác đang sử dụng instance có thể bị gián đoạn.
+Deleting a binding is a critical security operation. If the broker only deletes the binding record in its database without invalidating credentials on the backend, the application can still access the resource using the information it previously received. Conversely, if the broker deletes the entire service instance when only one binding needs to be deleted, other consumers using the instance can be disrupted.
 
-Bài học này thuộc chương Vòng đời liên kết của module Spring Cloud Service Broker. Nội dung tập trung vào vòng đời unbind, cách xử lý đồng bộ và cách phối hợp cleanup nền khi cần nhiều bước. Một điểm giao thức cần nắm rõ: OSB API chuẩn yêu cầu thao tác unbind được xử lý đồng bộ. Broker có thể dùng worker hoặc queue cho phần cleanup nội bộ sau khi quyền truy cập đã bị vô hiệu hóa, nhưng không được giả định endpoint unbind có cơ chế 202 Accepted và last_operation giống provision, update hoặc deprovision.
+This lesson belongs to the Binding Lifecycle chapter of the Spring Cloud Service Broker module. The content focuses on the unbind lifecycle, synchronous handling, and coordinating background cleanup when multiple steps are needed. One protocol point to understand clearly: the standard OSB API requires unbind operations to be handled synchronously. A broker may use a worker or queue for internal cleanup after access permissions have been invalidated, but must not assume the unbind endpoint has a 202 Accepted and last_operation mechanism like provision, update, or deprovision.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu request DELETE service binding và các định danh cần kiểm tra.
-- Phân biệt unbind với deprovision.
-- Thiết kế quy trình thu hồi credentials và quyền truy cập an toàn.
-- Triển khai unbind đồng bộ trong Spring Cloud Service Broker.
-- Dùng background worker cho phần cleanup còn lại mà không làm sai hợp đồng OSB API.
-- Xử lý request lặp, timeout, lỗi một phần và binding không tồn tại.
-- Kiểm thử việc thu hồi quyền và bảo đảm không ảnh hưởng consumer khác.
+- Understand the DELETE service binding request and the identifiers that must be verified.
+- Distinguish unbind from deprovision.
+- Design a secure workflow for revoking credentials and access permissions.
+- Implement synchronous unbind in Spring Cloud Service Broker.
+- Use a background worker for remaining cleanup without violating the OSB API contract.
+- Handle repeated requests, timeouts, partial failures, and non-existent bindings.
+- Test permission revocation and ensure other consumers are unaffected.
 
-## 1. Unbind trong Open Service Broker API
+## 1. Unbind in the Open Service Broker API
 
-Platform yêu cầu hủy một binding qua endpoint:
+The platform requests deletion of a binding via the endpoint:
 
 ~~~http
 DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}?service_id={service_id}&plan_id={plan_id}
@@ -28,7 +28,7 @@ Authorization: Basic <broker-credentials>
 X-Broker-API-Version: <supported-version>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 DELETE /v2/service_instances/instance-100/service_bindings/binding-app-200?service_id=service-postgresql&plan_id=plan-standard
@@ -36,29 +36,29 @@ Authorization: Basic <broker-credentials>
 X-Broker-API-Version: <supported-version>
 ~~~
 
-Request xác định binding bằng ba định danh chính:
+The request identifies the binding using three main identifiers:
 
-| Thành phần | Nguồn | Vai trò |
+| Component | Source | Role |
 |---|---|---|
-| instance_id | Path | Service instance đang được consumer sử dụng |
-| binding_id | Path | Binding cần thu hồi |
-| service_id | Query | Xác nhận loại service của instance |
-| plan_id | Query | Xác nhận plan đang được platform tham chiếu |
-| Authorization | Header | Xác thực platform gọi broker |
-| X-Broker-API-Version | Header | Phiên bản OSB API |
+| instance_id | Path | Service instance being used by the consumer |
+| binding_id | Path | Binding to be revoked |
+| service_id | Query | Confirm the instance's service type |
+| plan_id | Query | Confirm the plan referenced by the platform |
+| Authorization | Header | Authenticate the platform calling the broker |
+| X-Broker-API-Version | Header | OSB API version |
 
-Broker cần xác thực platform, tìm binding trong phạm vi instance và tenant phù hợp, sau đó đối chiếu service_id và plan_id với dữ liệu đã lưu. Chỉ khi các kiểm tra này thành công mới bắt đầu thu hồi quyền.
+The broker must authenticate the platform, locate the binding within the appropriate instance and tenant scope, and verify `service_id` and `plan_id` against stored data. Only when these checks pass should permission revocation begin.
 
-### 1.1. Unbind khác deprovision
+### 1.1. Unbind differs from deprovision
 
-Hai thao tác có mục tiêu khác nhau:
+The two operations have different goals:
 
-| Thao tác | Đối tượng | Kết quả |
+| Operation | Target | Outcome |
 |---|---|---|
-| Unbind | Quan hệ giữa một consumer và service instance | Thu hồi credentials hoặc quyền của consumer |
-| Deprovision | Service instance và tài nguyên được quản lý | Thu hồi tài nguyên của instance theo chính sách |
+| Unbind | Relationship between a consumer and a service instance | Revoke the consumer's credentials or permissions |
+| Deprovision | Service instance and managed resources | Revoke the instance's resources according to policy |
 
-Một instance có thể có nhiều binding. Ví dụ, database billing có thể được dùng bởi billing-api, billing-worker và reporting-job. Khi billing-api ngừng sử dụng, broker chỉ thu hồi binding của billing-api. Database và các binding còn lại phải tiếp tục hoạt động.
+An instance can have multiple bindings. For example, a billing database may be used by billing-api, billing-worker, and reporting-job. When billing-api stops using it, the broker revokes only billing-api's binding. The database and remaining bindings must continue operating.
 
 ~~~mermaid
 flowchart TD
@@ -67,55 +67,55 @@ flowchart TD
     I --> B2[Binding: billing-worker]
     I --> B3[Binding: reporting-job]
     B1 --> U[DELETE binding billing-api]
-    U --> R[Thu hồi user và credentials riêng]
-    B2 --> KEEP1[Giữ nguyên]
-    B3 --> KEEP2[Giữ nguyên]
-    I --> DB[Database vẫn hoạt động]
+    U --> R[Revoke dedicated user and credentials]
+    B2 --> KEEP1[Keep intact]
+    B3 --> KEEP2[Keep intact]
+    I --> DB[Database remains active]
 ~~~
 
-Vì vậy, backend adapter của unbind cần nhận binding ID hoặc backend principal ID tương ứng. Không dùng lệnh xóa toàn bộ database chỉ vì một binding bị xóa.
+Therefore, the unbind backend adapter must receive the binding ID or corresponding backend principal ID. Do not issue a command to delete the entire database simply because a single binding was deleted.
 
-## 2. Ranh giới đồng bộ và bất đồng bộ của OSB API
+## 2. Synchronous and asynchronous boundaries in the OSB API
 
-OSB API có hỗ trợ asynchronous operation cho một số thao tác vòng đời service instance, thường là provision, update và deprovision. Những thao tác này có thể dùng accepts_incomplete=true, trả HTTP 202 Accepted và cho platform truy vấn endpoint last_operation.
+The OSB API supports asynchronous operations for certain service instance lifecycle actions, typically provision, update, and deprovision. These operations can use `accepts_incomplete=true`, return HTTP `202 Accepted`, and allow the platform to query the `last_operation` endpoint.
 
-Với unbind, hợp đồng OSB API chuẩn yêu cầu xử lý đồng bộ. Request DELETE binding không dùng accepts_incomplete để khởi tạo một operation unbind bất đồng bộ và không có endpoint last_operation dành riêng cho binding.
+For unbind, the standard OSB API contract requires synchronous processing. The DELETE binding request does not use `accepts_incomplete` to initiate an asynchronous unbind operation, and there is no dedicated `last_operation` endpoint for bindings.
 
-Điều này không ngăn broker dùng queue hoặc worker bên trong. Cần phân biệt hai lớp:
+This does not prevent the broker from using queues or workers internally. Two layers must be distinguished:
 
-- **Đồng bộ ở giao thức:** endpoint DELETE chỉ trả thành công khi điều kiện hoàn tất của unbind đã đạt, đặc biệt là credentials hoặc quyền truy cập đã không còn sử dụng được.
-- **Bất đồng bộ nội bộ:** sau khi quyền đã bị vô hiệu hóa, broker có thể xếp các công việc dọn dẹp phụ trợ vào queue, chẳng hạn xóa metadata, giải phóng cache hoặc thu hồi tài nguyên phụ không còn ảnh hưởng đến khả năng truy cập.
+- **Synchronous at the protocol level:** the DELETE endpoint returns success only when the unbind completion criteria have been met, specifically that credentials or access permissions can no longer be used.
+- **Asynchronous internally:** after permissions have been disabled, the broker can enqueue auxiliary cleanup jobs—such as deleting metadata, releasing caches, or reclaiming secondary resources that no longer affect access.
 
-Không được trả HTTP 202 cùng operation token cho unbind rồi kỳ vọng platform polling last_operation như khi deprovision. Đây không phải luồng asynchronous unbind của OSB API chuẩn.
+Do not return HTTP 202 with an operation token for unbind and expect the platform to poll `last_operation` as it does for deprovision. That is not the standard OSB API asynchronous unbind flow.
 
-### 2.1. Mẫu A: thu hồi hoàn toàn đồng bộ
+### 2.1. Pattern A: fully synchronous revocation
 
-Mẫu này phù hợp khi backend có thể vô hiệu hóa credentials và xóa các tài nguyên riêng của binding trong thời gian ngắn.
+This pattern fits when the backend can invalidate credentials and delete binding-specific resources within a short time.
 
-Quy trình:
+Workflow:
 
-1. Xác minh instance, binding, service, plan và quyền sở hữu.
-2. Chuyển binding sang REVOKING.
-3. Thu hồi user, token, key hoặc ACL ở backend.
-4. Xác nhận credentials cũ không còn hợp lệ.
-5. Xóa secret reference và dữ liệu binding cần thiết.
-6. Đánh dấu binding UNBOUND hoặc xóa bản ghi theo chính sách lưu trữ.
-7. Trả response thành công cho platform.
+1. Verify instance, binding, service, plan, and ownership.
+2. Transition the binding to REVOKING.
+3. Revoke the user, token, key, or ACL on the backend.
+4. Confirm old credentials are no longer valid.
+5. Delete the secret reference and necessary binding data.
+6. Mark the binding UNBOUND or delete the record according to retention policy.
+7. Return a successful response to the platform.
 
-Endpoint chỉ hoàn tất khi quyền truy cập của binding đã bị thu hồi. Nếu backend không phản hồi hoặc việc thu hồi thất bại, broker cần giữ lại trạng thái để retry an toàn.
+The endpoint completes only when the binding's access permissions have been revoked. If the backend does not respond or revocation fails, the broker must preserve state for safe retries.
 
-### 2.2. Mẫu B: vô hiệu hóa đồng bộ, cleanup phụ trợ bất đồng bộ
+### 2.2. Pattern B: synchronous invalidation, asynchronous auxiliary cleanup
 
-Một số backend có nhiều bước dọn dẹp. Ví dụ, broker có thể vô hiệu hóa database role ngay lập tức nhưng việc xóa audit artifact, cache entry hoặc tài nguyên phụ mất nhiều thời gian.
+Some backends involve multiple cleanup steps. For example, the broker can disable a database role immediately, whereas deleting audit artifacts, cache entries, or auxiliary resources takes longer.
 
-Có thể thực hiện:
+You can proceed as follows:
 
-1. Thu hồi hoặc vô hiệu hóa quyền truy cập ngay trong request unbind.
-2. Xác nhận credentials cũ không còn hoạt động.
-3. Ghi binding ở trạng thái REVOKED hoặc UNBOUND.
-4. Ghi cleanup event vào transactional outbox trong cùng transaction.
-5. Trả response thành công cho OSB API.
-6. Worker xử lý các tác vụ housekeeping còn lại.
+1. Revoke or disable access permissions immediately during the unbind request.
+2. Confirm old credentials no longer work.
+3. Record the binding in the REVOKED or UNBOUND state.
+4. Write a cleanup event to a transactional outbox in the same transaction.
+5. Return a successful response for the OSB API.
+6. A worker processes the remaining housekeeping tasks.
 
 ~~~mermaid
 sequenceDiagram
@@ -127,57 +127,57 @@ sequenceDiagram
     participant W as Cleanup Worker
 
     P->>API: DELETE service binding
-    API->>DB: Xác minh binding và owner
+    API->>DB: Verify binding and owner
     API->>BE: Disable credential / revoke grant
     BE-->>API: Access revoked
-    API->>DB: Lưu UNBOUND + cleanup outbox
+    API->>DB: Save UNBOUND + cleanup outbox
     API-->>P: 200 OK
     Q->>W: Cleanup event
-    W->>BE: Xóa metadata hoặc tài nguyên phụ
+    W->>BE: Delete metadata or auxiliary resources
     BE-->>W: Cleanup result
-    W->>DB: Cập nhật cleanup state
+    W->>DB: Update cleanup state
 ~~~
 
-Trong mẫu này, worker không được trì hoãn việc thu hồi quyền truy cập. Những công việc đưa vào queue phải là công việc có thể chạy sau khi consumer đã mất quyền sử dụng binding.
+In this pattern, the worker must never delay revoking access permissions. Jobs placed into the queue must be tasks that can safely run after the consumer has already lost access via the binding.
 
-### 2.3. Mẫu C: không thể vô hiệu hóa quyền trong request
+### 2.3. Pattern C: unable to disable permissions within the request
 
-Nếu backend chỉ có thể thu hồi credentials bằng một workflow kéo dài và trong thời gian chờ credentials vẫn còn hiệu lực, broker không được trả thành công sớm. Vì OSB API chuẩn không cung cấp asynchronous unbind, broker nên:
+If the backend can only revoke credentials via a long-running workflow and credentials remain valid while waiting, the broker must not return success early. Because the standard OSB API does not provide asynchronous unbind, the broker should:
 
-- Trả lỗi tạm thời phù hợp nếu chưa thể hoàn tất.
-- Giữ binding ở trạng thái REVOKE_PENDING hoặc REVOKE_RETRY_WAIT.
-- Ghi operation nội bộ để worker thử lại nếu phù hợp.
-- Cho phép platform retry cùng DELETE request.
-- Đảm bảo request lặp không tạo thêm quyền hoặc xóa nhầm binding khác.
+- Return an appropriate transient error if it cannot complete yet.
+- Keep the binding in `REVOKE_PENDING` or `REVOKE_RETRY_WAIT`.
+- Record an internal operation so a worker can retry if appropriate.
+- Allow the platform to retry the same DELETE request.
+- Ensure repeated requests do not grant extra permissions or accidentally delete another binding.
 
-Nếu broker có thể vô hiệu hóa credential bằng một thao tác nhanh, ví dụ disable user hoặc revoke token, hãy thực hiện bước đó đồng bộ trước; phần cleanup dài hơn có thể chạy nền sau khi access đã bị khóa.
+If the broker can disable credentials with a fast operation, such as disabling a user or revoking a token, perform that step synchronously first; longer cleanup can run in the background after access is blocked.
 
-## 3. Mô hình dữ liệu và trạng thái binding
+## 3. Data model and binding states
 
-Broker cần lưu thông tin đủ để biết quyền nào phải thu hồi. Không nên chỉ lưu binding_id và instance_id nếu backend cần principal ID hoặc secret reference để revoke.
+The broker needs to store enough information to know which permissions must be revoked. Do not store only `binding_id` and `instance_id` if the backend requires a principal ID or secret reference to revoke.
 
-Một binding record có thể chứa:
+A binding record can contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| binding_id | ID do platform cung cấp |
-| instance_id | Service instance sở hữu binding |
-| service_id | Service definition đã chọn |
-| plan_id | Plan được tham chiếu khi tạo binding |
-| platform_id | Platform đã đăng ký broker |
-| tenant_id | Tenant sở hữu instance |
-| consumer_id | Ứng dụng hoặc workload sử dụng binding |
-| backend_principal_id | User, role, key hoặc principal ở backend |
-| secret_ref | Tham chiếu tới secret đã cấp |
-| state | Trạng thái vòng đời binding |
-| version | Phiên bản để kiểm soát cập nhật đồng thời |
-| created_at / revoked_at | Thời điểm tạo và thu hồi |
+| binding_id | ID supplied by the platform |
+| instance_id | Service instance owning the binding |
+| service_id | Selected service definition |
+| plan_id | Plan referenced when creating the binding |
+| platform_id | Platform registered with the broker |
+| tenant_id | Tenant owning the instance |
+| consumer_id | Application or workload using the binding |
+| backend_principal_id | User, role, key, or principal on the backend |
+| secret_ref | Reference to the issued secret |
+| state | Binding lifecycle state |
+| version | Version for controlling concurrent updates |
+| created_at / revoked_at | Creation and revocation timestamps |
 
-Không lưu password hoặc access token ở dạng bản rõ trong bảng binding. Lưu secret trong secret manager và giữ secret_ref để broker có thể truy xuất đúng thông tin cần thu hồi.
+Do not store passwords or access tokens in plaintext in the binding table. Store secrets in a secret manager and keep `secret_ref` so the broker can retrieve the exact information needed for revocation.
 
 ### 3.1. State machine
 
-Một state machine đơn giản:
+A simple state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -191,45 +191,45 @@ stateDiagram-v2
     UNBOUND --> [*]
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- BINDING: broker đang tạo quyền và credentials.
-- BOUND: consumer đã được cấp quyền sử dụng instance.
-- REVOKING: broker đang vô hiệu hóa quyền.
-- REVOKE_RETRY_WAIT: lần thu hồi gần nhất thất bại tạm thời, chờ retry.
-- UNBOUND: quyền của binding đã bị thu hồi.
+- BINDING: the broker is creating permissions and credentials.
+- BOUND: the consumer has been granted permission to use the instance.
+- REVOKING: the broker is disabling permissions.
+- REVOKE_RETRY_WAIT: the most recent revocation failed transiently, awaiting retry.
+- UNBOUND: the binding's permissions have been revoked.
 
-Có thể lưu trạng thái cleanup phụ trợ riêng. Ví dụ, binding đã UNBOUND nhưng cleanup event vẫn ở PENDING. Trạng thái này hợp lệ nếu quyền truy cập đã bị vô hiệu hóa và công việc còn lại không ảnh hưởng đến bảo mật hoặc tính đúng đắn của unbind.
+Auxiliary cleanup state can be stored separately. For example, the binding is already UNBOUND while the cleanup event is still PENDING. This state is valid if access permissions have already been disabled and the remaining work does not affect security or unbind correctness.
 
-### 3.2. Không xóa record quá sớm
+### 3.2. Do not delete the record too early
 
-Nếu xóa bản ghi binding trước khi backend revoke thành công, broker có thể mất thông tin cần thiết để thử lại. Một trình tự an toàn:
+If the binding record is deleted before the backend revoke succeeds, the broker can lose the information needed to retry. A safe sequence:
 
-- Đọc và khóa binding.
-- Chuyển state sang REVOKING.
-- Gọi backend để revoke.
-- Xác nhận revoke.
-- Xóa secret hoặc đánh dấu secret đã thu hồi.
-- Ghi state UNBOUND và audit.
-- Giữ tombstone hoặc audit record theo chính sách.
+- Read and lock the binding.
+- Transition state to REVOKING.
+- Call the backend to revoke.
+- Confirm revocation.
+- Delete the secret or mark the secret revoked.
+- Persist UNBOUND state and audit record.
+- Retain a tombstone or audit record per policy.
 
-Tombstone giúp nhận biết request DELETE lặp và ngăn một binding ID cũ bị hiểu nhầm là binding mới.
+A tombstone helps recognize repeated DELETE requests and prevents an old binding ID from being mistaken for a new binding.
 
-## 4. Xác minh request trước khi revoke
+## 4. Verifying the request before revoking
 
-Unbind cũng cần xác minh định danh và quyền sở hữu. Một request hợp lệ về mặt HTTP vẫn có thể tham chiếu sai binding hoặc tenant.
+Unbind also requires verifying identifiers and ownership. A request that is valid at the HTTP level can still reference the wrong binding or tenant.
 
-Các bước xác minh:
+Verification steps:
 
-1. Xác thực platform và kiểm tra API version.
-2. Tìm service instance trong phạm vi platform/tenant.
-3. Tìm binding theo binding_id và instance_id.
-4. So sánh service_id và plan_id với bản ghi đã lưu.
-5. Kiểm tra consumer và tenant có đúng phạm vi sở hữu.
-6. Kiểm tra trạng thái binding.
-7. Chỉ sau đó mới gọi backend revoke.
+1. Authenticate the platform and check the API version.
+2. Locate the service instance within the platform/tenant scope.
+3. Locate the binding by `binding_id` and `instance_id`.
+4. Compare `service_id` and `plan_id` against the stored record.
+5. Verify that the consumer and tenant fall within the proper ownership scope.
+6. Check the binding state.
+7. Only then invoke the backend revoke.
 
-Ví dụ truy vấn có scope:
+Scoped query example:
 
 ~~~sql
 SELECT binding_id,
@@ -248,51 +248,51 @@ WHERE binding_id = :bindingId
   AND platform_id = :authenticatedPlatformId;
 ~~~
 
-Không tìm binding chỉ bằng binding_id rồi xóa. Việc ràng buộc binding với instance và platform giúp ngăn IDOR và tránh một platform tác động lên binding thuộc platform khác.
+Do not look up a binding solely by `binding_id` and delete it. Binding the record to the instance and platform helps prevent IDOR and keeps one platform from affecting a binding belonging to another platform.
 
-### 4.1. Kiểm tra service_id và plan_id
+### 4.1. Checking service_id and plan_id
 
-Service ID và plan ID trong query phải khớp với dữ liệu broker đã lưu theo hợp đồng OSB API. Không dùng giá trị từ request để ghi đè bản ghi binding.
+The service ID and plan ID in the query must match the data stored by the broker per the OSB API contract. Do not use values from the request to overwrite the binding record.
 
-Nếu plan của instance đã được cập nhật, broker phải duy trì mapping nhất quán giữa binding và instance. Một số binding được tạo theo plan tại thời điểm bind; một số policy có thể dùng plan hiện tại của instance. Cần xác định rõ mô hình dữ liệu của broker và đối chiếu theo hợp đồng mà platform gửi. Không chấp nhận một plan ID bất kỳ chỉ vì nó thuộc cùng service.
+If the instance's plan was updated, the broker must maintain a consistent mapping between the binding and the instance. Some bindings are created under the plan at bind time; some policies may use the instance's current plan. Clearly define your broker's data model and validate against the contract sent by the platform. Do not accept an arbitrary plan ID merely because it belongs to the same service.
 
-## 5. Thu hồi credentials và quyền backend
+## 5. Revoking credentials and backend permissions
 
-Credentials là phần nhạy cảm nhất của binding. Consumer có thể đã sao chép credentials vào environment, secret store hoặc cấu hình runtime. Xóa secret trong broker không làm credentials đã phát hành tự động mất hiệu lực.
+Credentials are the most sensitive part of a binding. Consumers may have copied credentials into environment variables, secret stores, or runtime configs. Deleting the secret inside the broker does not automatically invalidate already issued credentials.
 
-Do đó, revoke phải diễn ra ở backend hoặc tại lớp kiểm soát truy cập mà backend tin cậy.
+Therefore, revocation must happen on the backend or at an access-control layer trusted by the backend.
 
-Ví dụ theo loại backend:
+Examples by backend type:
 
-| Backend | Hành động revoke |
+| Backend | Revocation action |
 |---|---|
-| PostgreSQL | Disable hoặc drop role riêng của binding; thu hồi session nếu chính sách yêu cầu |
-| Redis | Disable ACL user hoặc thu hồi key tương ứng |
-| Kafka/RabbitMQ | Xóa principal, credential hoặc ACL riêng |
-| Object storage | Disable access key hoặc xóa policy gắn với binding |
-| Kubernetes | Xóa hoặc vô hiệu hóa credential/Secret và RBAC riêng |
-| API service | Revoke token, client credential hoặc grant |
+| PostgreSQL | Disable or drop the binding's dedicated role; terminate sessions if policy requires |
+| Redis | Disable ACL user or revoke corresponding key |
+| Kafka/RabbitMQ | Delete dedicated principal, credentials, or ACL |
+| Object storage | Disable access key or delete policy attached to the binding |
+| Kubernetes | Delete or invalidate dedicated credentials/Secret and RBAC |
+| API service | Revoke token, client credentials, or grant |
 
-Nếu backend dùng một tài khoản chung cho nhiều binding, broker không thể xóa tài khoản đó khi unbind một consumer. Nên tạo principal riêng cho từng binding hoặc có cơ chế grant/revoke theo từng consumer.
+If the backend uses one shared account for multiple bindings, the broker cannot delete that account when unbinding a single consumer. Create a dedicated principal per binding or have a per-consumer grant/revoke mechanism.
 
-### 5.1. Thứ tự thu hồi
+### 5.1. Revocation order
 
-Một thứ tự thường dùng:
+A common order:
 
-1. Chuyển binding sang REVOKING để ngăn cấp lại hoặc thao tác xung đột.
-2. Vô hiệu hóa credentials hoặc quyền ở backend.
-3. Thu hồi session hoặc connection nếu backend hỗ trợ và policy yêu cầu.
-4. Xóa secret hoặc đánh dấu secret đã thu hồi.
-5. Xóa ACL, network rule hoặc metadata riêng của binding.
-6. Lưu audit và chuyển binding sang UNBOUND.
+1. Transition the binding to REVOKING to prevent re-issuance or conflicting operations.
+2. Disable credentials or permissions on the backend.
+3. Terminate sessions or connections if supported by the backend and required by policy.
+4. Delete the secret or mark the secret revoked.
+5. Delete ACLs, network rules, or metadata specific to the binding.
+6. Persist audit record and transition the binding to UNBOUND.
 
-Không xóa secret trước khi đã bảo đảm backend không còn chấp nhận credential cũ, trừ khi có cơ chế khác để tìm và revoke principal. Nếu mất thông tin nhận diện backend principal, cleanup có thể không thể hoàn tất.
+Do not delete the secret before ensuring the backend no longer accepts the old credentials, unless another mechanism exists to locate and revoke the principal. Losing the backend principal identifier can prevent cleanup from ever completing.
 
-## 6. Xử lý đồng bộ trong Spring Cloud Service Broker
+## 6. Synchronous processing in Spring Cloud Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction ServiceInstanceBindingService để ứng dụng xử lý vòng đời binding. Implementation nhận request unbind và trả về response khi phần xử lý đồng bộ đã hoàn tất.
+Spring Cloud Open Service Broker provides the `ServiceInstanceBindingService` abstraction for applications to handle the binding lifecycle. The implementation receives the unbind request and returns a response once synchronous processing is complete.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @Service
@@ -328,13 +328,13 @@ public class BrokerBindingService
 }
 ~~~
 
-Đây là ví dụ theo phong cách API reactive của Spring Cloud Open Service Broker. Chữ ký method, package và builder cần khớp phiên bản dependency mà ứng dụng đang sử dụng. Application service phải hoàn tất bước revoke bắt buộc trước khi Mono phát ra response thành công.
+This is an example in the reactive API style of Spring Cloud Open Service Broker. Method signatures, packages, and builders must match the dependency version your application uses. The application service must complete the mandatory revocation step before the `Mono` emits a successful response.
 
-Không gọi block() trong reactive handler để chờ backend. Hãy dùng API reactive tương ứng hoặc chuyển blocking I/O sang scheduler phù hợp với giới hạn concurrency. Dù implementation dùng reactive, hợp đồng HTTP của unbind vẫn là đồng bộ: response thành công chỉ được phát khi quyền truy cập đã được vô hiệu hóa.
+Do not call `block()` inside a reactive handler to wait on the backend. Use the appropriate reactive API or offload blocking I/O to a bounded scheduler with concurrency limits. Even when the implementation is reactive, the HTTP contract of unbind remains synchronous: a successful response is emitted only after access permissions have been disabled.
 
 ### 6.1. Application service
 
-Application service có thể chia thành các bước:
+The application service can be broken into steps:
 
 ~~~java
 public Mono<Void> unbind(UnbindCommand command) {
@@ -357,34 +357,34 @@ public Mono<Void> unbind(UnbindCommand command) {
 }
 ~~~
 
-Đây là pseudocode minh họa thứ tự xử lý. Trong implementation thật, cần xem xét transaction boundaries và reactive transaction manager. Không giữ database lock trong khi gọi một backend chậm nếu có thể thay bằng state transition có điều kiện và lease ngắn.
+This is pseudocode illustrating the processing sequence. In a real implementation, consider transaction boundaries and a reactive transaction manager. Do not hold a database lock while calling a slow backend if it can be replaced with a conditional state transition and a short lease.
 
-### 6.2. Transaction và backend không cùng một hệ thống
+### 6.2. Transactions and backend on separate systems
 
-Không thể dùng một transaction database để rollback thao tác revoke đã thực hiện ở backend. Vì vậy, broker cần lưu trạng thái trung gian:
+A database transaction cannot roll back a revocation already executed on the backend. Therefore, the broker must persist intermediate states:
 
-- Ghi REVOKING trước khi gọi backend.
-- Gọi revoke bằng định danh ổn định.
-- Nếu revoke thành công, ghi UNBOUND.
-- Nếu backend timeout, tra cứu principal hoặc trạng thái quyền trước khi retry.
-- Nếu backend trả lỗi tạm thời, lưu REVOKE_RETRY_WAIT và cho phép request lặp hoặc worker tiếp tục.
+- Write REVOKING before calling the backend.
+- Invoke revoke with a stable identifier.
+- If revoke succeeds, write UNBOUND.
+- If the backend times out, check the principal or permission state before retrying.
+- If the backend returns a transient error, save `REVOKE_RETRY_WAIT` and allow repeated requests or a worker to proceed.
 
-Không đánh dấu UNBOUND chỉ vì broker đã gửi lệnh revoke. Cần có bằng chứng backend đã vô hiệu hóa quyền hoặc một cơ chế chặn truy cập khác đã được kích hoạt.
+Do not mark UNBOUND merely because the broker sent a revoke command. There must be evidence that the backend disabled permissions or that another access-blocking mechanism has been activated.
 
-## 7. Cleanup nền sau khi access đã bị revoke
+## 7. Background cleanup after access is revoked
 
-Khi unbind có nhiều công việc phụ trợ, broker có thể ghi cleanup event vào outbox sau khi đã vô hiệu hóa credentials. Các công việc nền có thể gồm:
+When unbind involves multiple auxiliary tasks, the broker can write a cleanup event to an outbox after credentials have been invalidated. Background tasks can include:
 
-- Xóa cache entry liên quan binding.
-- Xóa metadata hoặc artifact tạm.
-- Thu hồi resource phụ không còn được dùng.
-- Cập nhật inventory hoặc billing record.
-- Xóa Secret trong Kubernetes sau khi workload đã được cập nhật.
-- Gửi audit event đến hệ thống giám sát.
+- Deleting cache entries related to the binding.
+- Deleting temporary metadata or artifacts.
+- Reclaiming unused auxiliary resources.
+- Updating inventory or billing records.
+- Deleting a Kubernetes Secret after workloads have been updated.
+- Emitting audit events to monitoring systems.
 
-Những tác vụ này chỉ được đưa sang background worker nếu việc trì hoãn không khiến credentials cũ còn hiệu lực hoặc tạo ra quyền truy cập ngoài ý muốn.
+These tasks may be offloaded to a background worker only if delaying them neither leaves old credentials valid nor grants unintended access.
 
-Ví dụ transaction sau revoke:
+Example post-revoke transaction:
 
 ~~~java
 @Transactional
@@ -407,155 +407,155 @@ public void completeUnbind(
 }
 ~~~
 
-Sau khi transaction commit, publisher gửi cleanup event đến queue. Worker có thể retry mà không ảnh hưởng đến kết quả unbind đã trả cho platform.
+After the transaction commits, a publisher sends the cleanup event to a queue. The worker can retry without affecting the unbind outcome already returned to the platform.
 
-### 7.1. Theo dõi cleanup nội bộ
+### 7.1. Tracking internal cleanup
 
-Broker có thể có bảng cleanup_task riêng:
+The broker can maintain a separate `cleanup_task` table:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| cleanup_id | ID công việc cleanup |
-| binding_id | Binding liên quan |
+| cleanup_id | Cleanup task ID |
+| binding_id | Associated binding |
 | state | PENDING, RUNNING, RETRY_WAIT, SUCCEEDED, FAILED |
-| attempt | Số lần thử |
-| next_attempt_at | Thời điểm thử tiếp |
-| error_code | Lỗi đã chuẩn hóa |
-| completed_at | Thời điểm hoàn tất |
+| attempt | Number of attempts |
+| next_attempt_at | Next retry timestamp |
+| error_code | Standardized error |
+| completed_at | Completion timestamp |
 
-Đây là trạng thái nội bộ, không phải operation token cho platform polling theo OSB API. Endpoint last_operation của service instance không nên bị dùng để mô phỏng trạng thái unbind.
+This is internal state, not an operation token for platform polling under the OSB API. The service instance's `last_operation` endpoint must not be used to simulate unbind state.
 
-## 8. Idempotency và request DELETE lặp
+## 8. Idempotency and repeated DELETE requests
 
-Platform có thể gửi lại DELETE nếu response bị mất hoặc kết nối bị ngắt. Broker phải xử lý request lặp mà không tạo lỗi nguy hiểm.
+The platform may resend DELETE if a response is lost or the connection drops. The broker must handle repeated requests without causing dangerous errors.
 
-Các trường hợp:
+Cases:
 
-| Trạng thái binding | Request lặp | Hành vi |
+| Binding state | Repeated request | Behavior |
 |---|---|---|
-| BOUND | DELETE hợp lệ | Bắt đầu revoke |
-| REVOKING | DELETE cùng binding | Tiếp tục hoặc trả kết quả retryable theo trạng thái hiện tại |
-| REVOKE_RETRY_WAIT | DELETE cùng binding | Thử lại revoke hoặc giữ lịch retry |
-| UNBOUND | DELETE lặp | Không tạo side effect; phản hồi theo mã 200/410 của hợp đồng |
-| Không tồn tại | DELETE | Trả kết quả not found/gone theo OSB API version |
-| ID hoặc owner không khớp | DELETE | Từ chối, không gọi backend |
+| BOUND | Valid DELETE | Start revoke |
+| REVOKING | DELETE for same binding | Continue or return retryable result based on current state |
+| REVOKE_RETRY_WAIT | DELETE for same binding | Retry revoke or keep retry schedule |
+| UNBOUND | Repeated DELETE | Produce no side effects; respond per contract 200/410 code |
+| Non-existent | DELETE | Return not found/gone per OSB API version |
+| ID or owner mismatch | DELETE | Reject without calling backend |
 
-Idempotency cần được áp dụng ở nhiều lớp:
+Idempotency must be enforced at multiple layers:
 
-- Unique key cho binding_id trong phạm vi instance.
-- Backend principal ID ổn định.
-- Revoke API có khả năng gọi lặp hoặc tra cứu trạng thái.
-- Conditional state transition để chỉ một request bắt đầu revoke.
-- Tombstone hoặc audit record để nhận biết binding đã kết thúc.
-- Request lặp không tạo cleanup task trùng không cần thiết.
+- Unique key for `binding_id` within the instance scope.
+- Stable backend principal ID.
+- Revoke API capable of repeated calls or state lookup.
+- Conditional state transition so only one request starts revocation.
+- Tombstone or audit record to recognize terminated bindings.
+- Repeated requests do not create unnecessary duplicate cleanup tasks.
 
-Nếu backend trả "principal not found", broker chỉ coi đó là revoke hoàn tất sau khi xác minh đúng tenant, đúng principal và đúng binding. Không được biến mọi lỗi 404 thành thành công nếu có nguy cơ ID sai.
+If the backend returns "principal not found", the broker treats it as revocation complete only after verifying the right tenant, principal, and binding. Do not turn every 404 error into success if there is a risk of the wrong ID.
 
-## 9. Xử lý lỗi và timeout
+## 9. Error handling and timeouts
 
-Unbind có thể gặp lỗi trước, trong hoặc sau khi backend revoke.
+Unbind can encounter errors before, during, or after backend revocation.
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling approach |
 |---|---|
-| Binding không tồn tại | Trả response theo hợp đồng OSB API |
-| service_id hoặc plan_id không khớp | Từ chối trước khi gọi backend |
-| Caller không có quyền | Từ chối và ghi audit |
-| Backend timeout | Tra cứu trạng thái principal trước khi retry |
-| Backend trả 429 | Tôn trọng Retry-After và retry có giới hạn |
-| Backend trả 5xx | Giữ REVOKING/RETRY_WAIT và cho phép retry |
-| Backend trả 401/403 | Dừng retry mù quáng, cảnh báo lỗi credentials/quyền |
-| Revoke thành công nhưng xóa secret thất bại | Giữ trạng thái revoke đã hoàn tất, retry cleanup secret |
-| Cleanup phụ trợ thất bại | Giữ cleanup task pending; không khôi phục quyền đã thu hồi |
+| Binding does not exist | Return response per OSB API contract |
+| `service_id` or `plan_id` mismatch | Reject before calling backend |
+| Caller lacks permission | Reject and record audit event |
+| Backend timeout | Check principal state before retrying |
+| Backend returns 429 | Respect Retry-After and retry within limits |
+| Backend returns 5xx | Keep REVOKING/RETRY_WAIT and allow retry |
+| Backend returns 401/403 | Stop blind retries, alert on credential/permission error |
+| Revoke succeeds but secret deletion fails | Keep completed revoke state, retry secret cleanup |
+| Auxiliary cleanup fails | Keep cleanup task pending; do not restore revoked permissions |
 
-Nếu backend revoke thất bại và credentials vẫn còn hiệu lực, broker không nên trả success. Có thể trả lỗi tạm thời để platform retry DELETE. Nếu broker tiếp tục retry nội bộ, cần bảo đảm request lặp và worker không tranh chấp trên cùng binding.
+If backend revocation fails and credentials remain valid, the broker must not return success. It can return a transient error so the platform retries DELETE. If the broker continues retrying internally, ensure repeated requests and workers do not contend on the same binding.
 
-Nếu revoke đã thành công nhưng việc dọn secret hoặc metadata phụ trợ thất bại, broker có thể trả thành công khi điều kiện unbind đã đạt, đồng thời giữ cleanup task để xử lý tiếp.
+If revocation succeeded but cleaning up the secret or auxiliary metadata fails, the broker can return success once unbind criteria are met, while keeping the cleanup task to process later.
 
-## 10. Bảo mật và cô lập consumer
+## 10. Security and consumer isolation
 
-Binding thường chứa credentials hoặc quyền truy cập cụ thể. Vì vậy, unbind cần bảo đảm không tác động đến consumer khác và không làm lộ thông tin bí mật.
+Bindings typically contain specific credentials or access permissions. Therefore, unbind must ensure it does not affect other consumers and does not expose secret information.
 
-Các nguyên tắc:
+Principles:
 
-- Gắn binding với instance, tenant và consumer đã xác thực.
-- Tạo principal hoặc credential riêng cho từng binding nếu backend hỗ trợ.
-- Không dùng binding_id do client gửi để xóa một principal chưa được đối chiếu ownership.
-- Vô hiệu hóa quyền backend trước khi xóa secret reference.
-- Không ghi credentials, access token hoặc connection string vào log.
-- Ghi audit cho actor, tenant, binding ID, operation và kết quả.
-- Giới hạn quyền của broker service account chỉ ở phạm vi cần thiết.
-- Kiểm tra backend ownership tag trước khi xóa resource nếu provider hỗ trợ.
+- Associate the binding with the authenticated instance, tenant, and consumer.
+- Create a dedicated principal or credential per binding if supported by the backend.
+- Do not use a client-supplied `binding_id` to delete a principal whose ownership has not been verified.
+- Disable backend permissions before deleting the secret reference.
+- Do not log credentials, access tokens, or connection strings.
+- Audit actor, tenant, binding ID, operation, and outcome.
+- Restrict the broker service account's permissions to only what is necessary.
+- Check backend ownership tags before deleting resources if supported by the provider.
 
-Với Kubernetes, nếu credentials được lưu trong Secret, xóa Secret chỉ ngăn workload mới đọc secret từ API; pod hoặc tiến trình đã đọc giá trị trước đó có thể vẫn giữ credential trong bộ nhớ. Backend credential phải được revoke hoặc rotate để giá trị cũ mất hiệu lực. Sau đó controller mới dọn Secret và cập nhật workload theo chính sách.
+With Kubernetes, if credentials are stored in a Secret, deleting the Secret only stops new workloads from reading it from the API; pods or processes that already read the value may still hold the credentials in memory. Backend credentials must be revoked or rotated so the old values become invalid. Only then should the controller clean up the Secret and update workloads per policy.
 
-## 11. Tương tác với Cloud Foundry và Kubernetes
+## 11. Interaction with Cloud Foundry and Kubernetes
 
 ### 11.1. Cloud Foundry
 
-Cloud Foundry gọi broker để tạo binding và khi ứng dụng bỏ dịch vụ, platform gọi unbind. Broker cần thu hồi thông tin xác thực hoặc quyền đã cấp cho application binding.
+Cloud Foundry calls the broker to create a binding, and when an app stops using a service, the platform calls unbind. The broker must revoke the authentication details or permissions issued for the application binding.
 
-Một luồng điển hình:
+A typical flow:
 
-1. Ứng dụng được bind với service instance.
-2. Broker tạo credentials hoặc quyền backend riêng cho ứng dụng.
-3. Platform cung cấp thông tin binding cho ứng dụng.
-4. Khi người dùng unbind, Cloud Controller gọi DELETE service binding.
-5. Broker vô hiệu hóa credentials hoặc grant tương ứng.
-6. Broker trả kết quả unbind theo hợp đồng.
-7. Platform cập nhật trạng thái binding của ứng dụng.
+1. The app is bound to the service instance.
+2. The broker creates dedicated credentials or backend permissions for the app.
+3. The platform supplies binding information to the app.
+4. When a user unbinds, Cloud Controller calls DELETE service binding.
+5. The broker disables the corresponding credentials or grants.
+6. The broker returns the unbind result per contract.
+7. The platform updates the app's binding state.
 
-Không deprovision database chỉ vì một ứng dụng Cloud Foundry bị unbind. Service instance có thể còn được các ứng dụng khác sử dụng.
+Do not deprovision a database simply because a single Cloud Foundry application is unbound. The service instance may still be used by other applications.
 
 ### 11.2. Kubernetes
 
-Kubernetes có thể tích hợp service broker qua controller hoặc adapter. Controller theo dõi resource đại diện cho binding và gọi endpoint unbind khi resource bị xóa hoặc spec thay đổi.
+Kubernetes can integrate with a service broker via a controller or adapter. The controller watches a resource representing the binding and calls the unbind endpoint when the resource is deleted or its spec changes.
 
-Một quy trình dùng finalizer:
+A workflow using finalizers:
 
-1. Controller nhận biết binding resource đang bị xóa.
-2. Finalizer giữ resource trong API server.
-3. Controller gọi DELETE binding trên broker.
-4. Broker revoke quyền và trả kết quả đồng bộ.
-5. Controller xóa Secret hoặc tài nguyên liên quan theo chính sách.
-6. Controller gỡ finalizer sau khi đã hoàn tất.
+1. The controller detects that the binding resource is being deleted.
+2. The finalizer retains the resource in the API server.
+3. The controller calls DELETE binding on the broker.
+4. The broker revokes permissions and returns the result synchronously.
+5. The controller deletes the Secret or related resources per policy.
+6. The controller removes the finalizer after completion.
 
-Nếu broker trả lỗi tạm thời, controller giữ finalizer và retry. Không gỡ finalizer trước khi binding đã được thu hồi, nếu không Kubernetes có thể xóa object trong khi backend credentials vẫn còn hiệu lực.
+If the broker returns a transient error, the controller keeps the finalizer and retries. Do not remove the finalizer before the binding has been revoked, otherwise Kubernetes could delete the object while backend credentials are still active.
 
 ~~~mermaid
 flowchart LR
-    U[Binding CR bị xóa] --> C[Controller]
-    C --> F[Finalizer giữ resource]
+    U[Binding CR deleted] --> C[Controller]
+    C --> F[Finalizer retains resource]
     F --> API[DELETE OSB Binding]
     API --> R[Broker revoke credentials]
     R --> OK[Unbind complete]
     OK --> S[Cleanup Secret / metadata]
-    S --> D[Gỡ finalizer]
-    D --> END[Resource được xóa]
+    S --> D[Remove finalizer]
+    D --> END[Resource deleted]
 ~~~
 
-## 12. Kiểm thử unbind đồng bộ và cleanup nền
+## 12. Testing synchronous unbind and background cleanup
 
-Một bộ test cần xác nhận cả kết quả giao thức lẫn trạng thái quyền backend.
+A test suite must verify both protocol outcomes and backend permission states.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Binding tồn tại, credentials hợp lệ | Backend revoke thành công và endpoint trả success |
-| Binding không tồn tại | Response theo OSB API; không tạo side effect |
-| service_id sai | Từ chối trước khi gọi backend |
-| plan_id sai | Từ chối trước khi gọi backend |
-| Binding thuộc tenant khác | Không cho phép revoke |
-| Backend revoke timeout nhưng đã vô hiệu hóa credential | Tra cứu backend rồi cập nhật state đúng |
-| Backend revoke timeout và credential còn hiệu lực | Không trả success; giữ trạng thái để retry |
-| Backend trả 429 | Retry có backoff hoặc platform retry |
-| Secret cleanup lỗi sau revoke | Unbind đã hoàn tất; cleanup task tiếp tục |
-| DELETE được gửi hai lần | Không tạo side effect nguy hiểm hoặc principal trùng |
-| Một binding bị hủy | Binding khác và service instance vẫn hoạt động |
-| Worker cleanup bị restart | Cleanup task được phục hồi từ database/outbox |
-| Kubernetes controller restart | Finalizer giữ resource cho đến khi unbind hoàn tất |
+| Binding exists, credentials valid | Backend revoke succeeds and endpoint returns success |
+| Binding does not exist | Response complies with OSB API; no side effects |
+| Wrong `service_id` | Rejected before calling backend |
+| Wrong `plan_id` | Rejected before calling backend |
+| Binding belongs to another tenant | Revocation disallowed |
+| Backend revoke times out after disabling credentials | Backend checked and state updated accurately |
+| Backend revoke times out while credentials remain valid | Does not return success; preserves state for retry |
+| Backend returns 429 | Retry with backoff or platform retry |
+| Secret cleanup fails after revoke | Unbind completed; cleanup task continues |
+| DELETE sent twice | No dangerous side effects or duplicate principals |
+| One binding deleted | Other bindings and service instance keep operating |
+| Cleanup worker restarted | Cleanup task recovered from database/outbox |
+| Kubernetes controller restarted | Finalizer retains resource until unbind completes |
 
-### 12.1. Unit test cho việc revoke trước khi hoàn tất
+### 12.1. Unit test for revoking before completion
 
-Ví dụ kiểm tra service gọi backend revoke trước khi đánh dấu binding UNBOUND:
+Example verifying that the service calls backend revoke before marking the binding UNBOUND:
 
 ~~~java
 @Test
@@ -571,81 +571,81 @@ void revokesBackendAccessBeforeMarkingBindingUnbound() {
 }
 ~~~
 
-Đây là ví dụ minh họa. Test thực tế cần dùng API reactive hoặc mock phù hợp với implementation và kiểm tra response OSB chỉ được phát sau khi bước revoke bắt buộc hoàn tất.
+This is an illustrative example. Actual tests should use reactive APIs or mocks appropriate to your implementation and verify that the OSB response is emitted only after the mandatory revocation step completes.
 
-### 12.2. Test không ảnh hưởng binding khác
+### 12.2. Testing non-interference with other bindings
 
-Tạo hai binding cùng trỏ tới một instance, sau đó unbind một binding. Xác nhận:
+Create two bindings pointing to the same instance, then unbind one binding. Verify:
 
-- Principal của binding bị hủy đã bị vô hiệu hóa.
-- Principal của binding còn lại vẫn hoạt động.
-- Service instance vẫn ở trạng thái READY.
-- Backend database hoặc tài nguyên dùng chung không bị xóa.
-- Audit ghi đúng consumer và binding đã bị hủy.
+- The canceled binding's principal is disabled.
+- The remaining binding's principal still works.
+- The service instance remains in the READY state.
+- The backend database or shared resources were not deleted.
+- Audit records the exact consumer and binding that were deleted.
 
-## 13. Quan sát và audit
+## 13. Observability and auditing
 
-Các trường nên có trong log hoặc trace:
+Fields that should appear in logs or traces:
 
-- instance_id và binding_id.
-- service_id và plan_id.
-- platform_id và tenant_id.
-- consumer_id đã được che hoặc mã hóa phù hợp.
-- backend_principal_id theo chính sách bảo vệ.
-- trạng thái binding trước và sau.
-- thời gian revoke và cleanup.
-- cleanup task ID nếu có.
-- correlation ID và kết quả request.
+- `instance_id` and `binding_id`.
+- `service_id` and `plan_id`.
+- `platform_id` and `tenant_id`.
+- `consumer_id` appropriately masked or encoded.
+- `backend_principal_id` according to protection policy.
+- binding state before and after.
+- revoke and cleanup duration.
+- cleanup task ID if applicable.
+- correlation ID and request outcome.
 
-Không ghi Authorization header, password, token hoặc connection string. Description gửi platform nên ngắn gọn và không lộ thông tin backend.
+Do not log the Authorization header, passwords, tokens, or connection strings. Descriptions sent to the platform should be concise and not leak backend details.
 
-Metric hữu ích:
+Useful metrics:
 
-- Số request unbind theo kết quả.
-- Thời gian revoke credentials.
-- Số binding ở REVOKING hoặc REVOKE_RETRY_WAIT.
-- Số cleanup task pending.
-- Số lần retry backend revoke.
-- Số request bị từ chối do ownership hoặc service/plan mismatch.
-- Số binding bị phát hiện còn principal backend sau khi đã đánh dấu UNBOUND.
+- Unbind request count by outcome.
+- Credential revocation duration.
+- Number of bindings in REVOKING or REVOKE_RETRY_WAIT.
+- Number of pending cleanup tasks.
+- Number of backend revoke retries.
+- Number of requests rejected due to ownership or service/plan mismatch.
+- Number of bindings detected still having a backend principal after being marked UNBOUND.
 
-Cảnh báo khi binding ở REVOKING quá lâu, cleanup task vượt ngưỡng hoặc backend revoke liên tục thất bại. Những chỉ số này giúp phát hiện credential có thể còn hiệu lực sau khi platform đã yêu cầu hủy binding.
+Alert when a binding stays in REVOKING too long, cleanup tasks exceed thresholds, or backend revocations fail repeatedly. These indicators help detect credentials that might still be valid after the platform requested binding deletion.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-- **Chỉ xóa binding record:** credentials backend vẫn còn hiệu lực.
-- **Xóa cả service instance:** làm gián đoạn các consumer khác.
-- **Trả thành công trước khi revoke:** platform tin rằng quyền đã mất nhưng consumer vẫn truy cập được.
-- **Giả lập async unbind bằng 202:** không tuân theo hợp đồng asynchronous operation chuẩn của OSB API.
-- **Xóa secret trước khi revoke:** broker có thể mất dữ liệu cần để vô hiệu hóa principal.
-- **Không lưu trạng thái REVOKING:** request lặp có thể tạo nhiều workflow xung đột.
-- **Không có idempotency:** retry có thể gây lỗi hoặc xóa nhầm principal.
-- **Không phân biệt cleanup bắt buộc và phụ trợ:** tác vụ phụ trợ chậm làm kéo dài unbind không cần thiết hoặc cleanup quan trọng bị bỏ sót.
-- **Coi 404 backend luôn là thành công:** có thể che giấu sai tenant hoặc sai resource ID.
-- **Gỡ Kubernetes finalizer quá sớm:** object biến mất nhưng backend binding vẫn hoạt động.
-- **Không kiểm thử consumer khác:** một binding bị hủy có thể ảnh hưởng toàn bộ instance.
+- **Deleting only the binding record:** backend credentials remain valid.
+- **Deleting the entire service instance:** disrupts other consumers.
+- **Returning success before revoking:** the platform believes access is gone while the consumer can still connect.
+- **Simulating async unbind with 202:** does not follow the standard asynchronous operation contract of the OSB API.
+- **Deleting the secret before revoking:** the broker can lose the data needed to disable the principal.
+- **Not persisting REVOKING state:** repeated requests can spawn conflicting workflows.
+- **Lacking idempotency:** retries can cause errors or delete the wrong principal.
+- **Not separating mandatory from auxiliary cleanup:** slow auxiliary tasks unnecessarily prolong unbind, or critical cleanup is skipped.
+- **Always treating backend 404 as success:** can mask a wrong tenant or wrong resource ID.
+- **Removing the Kubernetes finalizer too early:** the object disappears while the backend binding remains active.
+- **Not testing other consumers:** deleting one binding can affect the entire instance.
 
-## 15. Quy trình triển khai unbind an toàn
+## 15. Safe unbind implementation sequence
 
-Khi xây dựng một binding service, hãy triển khai theo thứ tự:
+When building a binding service, implement in this order:
 
-1. Xác định dữ liệu binding và backend principal cần quản lý.
-2. Lưu instance, service, plan, tenant và consumer khi bind.
-3. Thiết kế state machine cho BOUND, REVOKING, UNBOUND và retry.
-4. Xác minh caller, instance, binding, service_id, plan_id và ownership.
-5. Dùng conditional update hoặc lock để chỉ một request thực hiện revoke.
-6. Vô hiệu hóa credentials hoặc quyền backend.
-7. Xác nhận credential cũ không còn sử dụng được.
-8. Xóa secret reference và hoàn tất trạng thái binding.
-9. Ghi audit và outbox event cho cleanup phụ trợ.
-10. Trả response đồng bộ theo OSB API.
-11. Dùng worker retry các cleanup task không ảnh hưởng đến access đã bị revoke.
-12. Kiểm thử request lặp, backend timeout, tenant mismatch và binding dùng chung instance.
+1. Identify the binding data and backend principal to manage.
+2. Save instance, service, plan, tenant, and consumer at bind time.
+3. Design a state machine for BOUND, REVOKING, UNBOUND, and retries.
+4. Verify caller, instance, binding, `service_id`, `plan_id`, and ownership.
+5. Use conditional updates or locking so only one request performs revocation.
+6. Disable credentials or backend permissions.
+7. Confirm old credentials can no longer be used.
+8. Delete the secret reference and finalize binding state.
+9. Write audit and outbox events for auxiliary cleanup.
+10. Return a synchronous response per the OSB API.
+11. Use a worker to retry cleanup tasks that do not affect revoked access.
+12. Test repeated requests, backend timeouts, tenant mismatches, and bindings sharing an instance.
 
-Nếu không thể vô hiệu hóa quyền trong request, hãy giữ trạng thái để retry và trả lỗi phù hợp. Không tuyên bố unbind thành công khi consumer vẫn còn quyền truy cập.
+If permissions cannot be disabled within the request, preserve state for retries and return an appropriate error. Never declare unbind successful while the consumer still retains access.
 
-## Kết luận
+## Conclusion
 
-Hủy binding thu hồi quyền của một consumer đối với service instance; nó không xóa service instance hoặc tài nguyên dùng chung. Broker phải xác minh binding, service, plan và ownership, sau đó vô hiệu hóa credentials hoặc grant ở backend trước khi đánh dấu unbind hoàn tất.
+Binding deletion revokes a single consumer's permissions for a service instance; it does not delete the service instance or shared resources. The broker must verify the binding, service, plan, and ownership, then disable credentials or grants on the backend before marking unbind complete.
 
-OSB API chuẩn yêu cầu unbind đồng bộ. Broker vẫn có thể dùng queue và worker cho cleanup phụ trợ sau khi quyền truy cập đã bị vô hiệu hóa, với điều kiện response thành công chỉ được trả khi ranh giới bảo mật đã đạt. Trong Spring Cloud Service Broker, hãy kết hợp ServiceInstanceBindingService, application service, backend adapter idempotent, trạng thái REVOKING/UNBOUND, outbox và audit để xử lý request lặp, timeout và lỗi một phần mà không ảnh hưởng đến consumer khác.
+The standard OSB API requires synchronous unbind. A broker can still use queues and workers for auxiliary cleanup after access permissions have been disabled, provided a success response is returned only once the security boundary has been reached. In Spring Cloud Service Broker, combine `ServiceInstanceBindingService`, an application service, an idempotent backend adapter, REVOKING/UNBOUND states, an outbox, and auditing to handle repeated requests, timeouts, and partial failures without affecting other consumers.

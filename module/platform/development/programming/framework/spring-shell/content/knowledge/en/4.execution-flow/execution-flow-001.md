@@ -1,15 +1,15 @@
-# Từ dòng người dùng nhập đến các token của parser
+# From User Input Line to Parser Tokens
 
-Một command line bắt đầu bằng một dòng ký tự mà người dùng nhập vào terminal hoặc một dòng được đọc từ script. Spring Shell phải hiểu dòng đó theo cấu trúc: tên command, các subcommand, option có tên và argument theo vị trí. Quá trình này gọi là parsing. Kết quả parsing được chuyển cho lớp thực thi để tìm command phù hợp và cung cấp các giá trị đầu vào cho command.
+A command line starts as a line of characters entered by a user in the terminal or read from a script. Spring Shell must understand that line structurally: the command name, subcommands, named options, and positional arguments. This process is called parsing. The parsing result is passed to the execution layer to locate the matching command and supply input values to it.
 
-Trong Spring Shell, parser là ranh giới giữa văn bản người dùng nhập và cấu trúc dữ liệu mà ứng dụng có thể xử lý. Hiểu ranh giới này giúp thiết kế cú pháp CLI rõ ràng, xử lý đúng dấu cách và dấu nháy, cũng như tìm nguyên nhân khi command không nhận được giá trị mong muốn.
+In Spring Shell, the parser is the boundary between raw user-entered text and data structures that the application can process. Understanding this boundary helps design clear CLI syntax, handle spaces and quotes properly, and diagnose why a command does not receive the expected values.
 
-## 1. Vị trí của parser trong luồng nhập lệnh
+## 1. Position of the Parser in the Input Flow
 
-Spring Shell tách việc nhận dòng lệnh khỏi việc phân tích dòng lệnh. Thành phần nhận input biết cách lấy một dòng từ terminal hoặc file; parser hiểu ý nghĩa cú pháp của dòng đó.
+Spring Shell separates receiving a command line from analyzing the command line. The input component knows how to obtain a line from a terminal or file; the parser understands the syntactic meaning of that line.
 
 ~~~text
-Người dùng nhập lệnh hoặc script cung cấp một dòng
+User enters a command or a script provides a line
                  |
                  v
       Terminal / InputProvider
@@ -27,36 +27,36 @@ Người dùng nhập lệnh hoặc script cung cấp một dòng
              ParsedInput
                  |
                  v
-   Lớp thực thi tra command và xử lý tham số
+Execution layer looks up command and processes parameters
 ~~~
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Vai trò trong luồng |
+| Component | Role in the flow |
 |---|---|
-| Terminal và JLine | Nhận phím, hiển thị prompt, hỗ trợ sửa dòng, lịch sử và hoàn thành lệnh khi ứng dụng chạy tương tác |
-| InputProvider | Cung cấp một dòng input thông qua phương thức readInput() |
-| InteractiveShellRunner | Điều phối vòng lặp tương tác; kết nối input provider, parser và command registry |
-| CommandParser | API nhận chuỗi input thô và phân tích thành cấu trúc ParsedInput |
-| DefaultCommandParser | Bộ phân tích mặc định của Spring Shell 4.x; dùng CommandRegistry để hiểu command và subcommand đã đăng ký |
-| ParsedInput | Kết quả có cấu trúc gồm tên command, subcommand, option và argument |
+| Terminal and JLine | Captures keystrokes, displays the prompt, supports line editing, history, and command completion when the application runs interactively |
+| InputProvider | Provides a line of input through the readInput() method |
+| InteractiveShellRunner | Orchestrates the interactive loop; connects the input provider, parser, and command registry |
+| CommandParser | API that receives a raw input string and parses it into a ParsedInput structure |
+| DefaultCommandParser | The default parser in Spring Shell 4.x; uses CommandRegistry to recognize registered commands and subcommands |
+| ParsedInput | Structured result containing the command name, subcommands, options, and arguments |
 
-InputProvider là một abstraction. Với terminal JLine, JLineInputProvider lấy dòng đã được người dùng xác nhận từ LineReader. ConsoleInputProvider đọc từ Java Console, còn FileInputProvider cung cấp input từ file. Các provider này có cùng hợp đồng: trả về dòng lệnh hoặc null khi hết input. Vì thế, command có thể được đưa vào shell qua bàn phím hoặc script mà không phải viết lại parser.
+InputProvider is an abstraction. With a JLine terminal, JLineInputProvider retrieves the line confirmed by the user from LineReader. ConsoleInputProvider reads from the Java Console, while FileInputProvider provides input from a file. These providers share the same contract: return a command line or null when input is exhausted. Because of this, commands can be fed into the shell via keyboard or script without rewriting the parser.
 
-InteractiveShellRunner được xây dựng với ba dependency là InputProvider, CommandParser và CommandRegistry. Trong ứng dụng Spring Boot, auto-configuration thường tạo runner và các bean cần thiết; ứng dụng thông thường không phải tự khởi tạo runner.
+InteractiveShellRunner is constructed with three dependencies: InputProvider, CommandParser, and CommandRegistry. In a Spring Boot application, auto-configuration usually creates the runner and required beans; typical applications do not need to instantiate the runner manually.
 
-## 2. Hai parser có vai trò khác nhau khi dùng JLine
+## 2. Two Parsers with Different Roles When Using JLine
 
-Khi bật tích hợp JLine, có thể gặp từ “parser” ở hai lớp khác nhau:
+When JLine integration is enabled, you may encounter the term “parser” at two different layers:
 
-- Parser của JLine làm việc với buffer đang được người dùng chỉnh sửa. Nó hỗ trợ nhận biết vùng trích dẫn, trạng thái dấu nháy và thông tin cần thiết để hoàn thành lệnh hoặc chèn candidate đúng cú pháp. Spring Shell có ExtendedDefaultParser, dựa trên JLine DefaultParser và tạo CompletingParsedLine.
-- CommandParser của Spring Shell nhận toàn bộ dòng lệnh sau khi người dùng nhấn Enter và tạo ParsedInput. Đây là parser của cú pháp command được xử lý ở bước thực thi.
+- The JLine parser works on the buffer currently being edited by the user. It supports recognizing quoted regions, quote state, and the information needed to complete commands or insert candidates with valid syntax. Spring Shell includes ExtendedDefaultParser, which is based on JLine DefaultParser and produces a CompletingParsedLine.
+- Spring Shell's CommandParser receives the entire command line after the user presses Enter and produces a ParsedInput. This is the command-syntax parser processed in the execution step.
 
-Hai lớp này phối hợp nhưng không thay thế nhau. JLine parser giúp trải nghiệm nhập liệu và completion; CommandParser biến dòng lệnh đã nhận thành tên command, subcommand, option và argument. Khi chạy từ file, input provider có thể bỏ qua giao diện JLine nhưng dòng lệnh vẫn được CommandParser phân tích.
+These two layers cooperate but do not replace each other. The JLine parser enhances the input and completion experience; CommandParser turns the received command line into a command name, subcommands, options, and arguments. When running from a file, the input provider may bypass the JLine interface, yet the command line is still parsed by CommandParser.
 
-## 3. CommandParser và DefaultCommandParser
+## 3. CommandParser and DefaultCommandParser
 
-Spring Shell 4.x định nghĩa hợp đồng CommandParser trong package org.springframework.shell.core.command. API cốt lõi của nó rất gọn:
+Spring Shell 4.x defines the CommandParser contract in the org.springframework.shell.core.command package. Its core API is very concise:
 
 ~~~java
 public interface CommandParser {
@@ -64,7 +64,7 @@ public interface CommandParser {
 }
 ~~~
 
-Phương thức parse nhận chuỗi thô và trả về ParsedInput. Bộ cài đặt mặc định là DefaultCommandParser. Nó được tạo với CommandRegistry để xác định tên command và chuỗi subcommand có thể nhận diện trong ứng dụng:
+The parse method receives a raw string and returns a ParsedInput. The default implementation is DefaultCommandParser. It is constructed with a CommandRegistry to identify the command names and subcommand sequences that can be recognized in the application:
 
 ~~~java
 import org.springframework.shell.core.command.CommandParser;
@@ -80,24 +80,24 @@ class ParserDemo {
 }
 ~~~
 
-Trong ứng dụng thực tế, parser thường được cấu hình như một bean để runner sử dụng. Đoạn mã trên minh họa hợp đồng API và cách gọi parser trực tiếp, hữu ích khi cần kiểm tra hoặc tìm hiểu kết quả parsing.
+In real applications, the parser is typically configured as a bean for the runner to use. The snippet above illustrates the API contract and how to invoke the parser directly, which is useful when inspecting or understanding parsing results.
 
-ParsedInput là một record chứa bốn phần:
+ParsedInput is a record containing four parts:
 
-| Thành phần | Kiểu dữ liệu | Ý nghĩa |
+| Field | Data type | Meaning |
 |---|---|---|
-| commandName | String | Tên command gốc |
-| subCommands | List<String> | Các thành phần subcommand theo thứ tự |
-| options | List<CommandOption> | Các option được nhận diện cùng giá trị và metadata của chúng |
-| arguments | List<CommandArgument> | Các argument theo vị trí, được đánh chỉ số từ 0 |
+| commandName | String | Root command name |
+| subCommands | List<String> | Subcommand components in order |
+| options | List<CommandOption> | Recognized options along with their values and metadata |
+| arguments | List<CommandArgument> | Positional arguments, indexed starting from 0 |
 
-CommandOption mô tả option và giá trị runtime, gồm tên ngắn, tên dài, mô tả, trạng thái bắt buộc, giá trị mặc định, giá trị nhận được và kiểu dữ liệu. CommandArgument biểu diễn một argument runtime với index và value. Nhờ đó, lớp phía sau không cần tự phân tích lại chuỗi văn bản ban đầu.
+CommandOption describes an option and its runtime value, including short name, long name, description, required flag, default value, received value, and data type. CommandArgument represents a runtime argument with an index and value. As a result, downstream layers do not need to re-parse the original text string.
 
-## 4. Tách từ và giữ nguyên giá trị có dấu cách
+## 4. Word Splitting and Preserving Values Containing Spaces
 
-Theo cú pháp Spring Shell 4.x, khoảng trắng phân tách các từ trong dòng lệnh. Nếu một argument hoặc giá trị option có chứa khoảng trắng, phải đặt toàn bộ giá trị trong dấu nháy đơn hoặc nháy kép.
+According to Spring Shell 4.x syntax, whitespace separates words in a command line. If an argument or option value contains spaces, the entire value must be enclosed in single or double quotes.
 
-Ví dụ:
+Example:
 
 ~~~text
 report -- "Quarterly sales"
@@ -105,20 +105,20 @@ report --message='Quarterly sales'
 report --message="Quarterly sales"
 ~~~
 
-Trong cả ba trường hợp, giá trị được chuyển tiếp không chứa dấu nháy bao ngoài:
+In all three cases, the forwarded value does not contain the outer enclosing quotes:
 
 ~~~text
 Quarterly sales
 ~~~
 
-Hai loại dấu nháy có thể lồng nhau. Khi dùng dấu nháy kép bao ngoài, dấu nháy đơn bên trong là ký tự bình thường; khi dùng dấu nháy đơn bao ngoài, dấu nháy kép bên trong cũng được giữ:
+The two quote types can be nested. When double quotes are used on the outside, inner single quotes are treated as ordinary characters; when single quotes are used on the outside, inner double quotes are also preserved:
 
 ~~~text
 report --message="I'm ready"
 report --message='He said "Run the report"'
 ~~~
 
-Nếu cần đặt chính loại dấu nháy đang bao ngoài vào trong giá trị, dùng dấu gạch chéo ngược để escape. Một dấu gạch chéo ngược thực sự bên trong giá trị được trích dẫn cũng phải được escape:
+If you need to include the same quote character as the outer enclosing quote inside a value, use a backslash to escape it. A literal backslash inside a quoted value must also be escaped:
 
 ~~~text
 report --message="He said \"Run it!\""
@@ -126,26 +126,26 @@ report --message='It\'s ready'
 report --path="C:\\reports\\Q4"
 ~~~
 
-Kết quả tương ứng:
+Corresponding results:
 
-| Input | Giá trị parser giữ lại |
+| Input | Value retained by the parser |
 |---|---|
 | --message="He said \"Run it!\"" | He said "Run it!" |
 | --message='It\'s ready' | It's ready |
 | --path="C:\\reports\\Q4" | C:\reports\Q4 |
 
-Một số quy tắc cần nhớ:
+Several rules to remember:
 
-- Dấu nháy chỉ bị bỏ khi toàn bộ giá trị được bao bởi cặp dấu nháy tương ứng.
-- Dấu nháy nằm giữa một giá trị không tự động bị loại bỏ. Ví dụ value1"inside"value2 vẫn giữ nguyên các dấu nháy ở giữa.
-- Escape sequence chỉ được xử lý bên trong giá trị đã được đặt trong dấu nháy.
-- Dòng có dấu nháy mở nhưng không đóng sẽ bị từ chối với lỗi parsing.
+- Quotes are stripped only when the entire value is enclosed by a matching pair of quotes.
+- Quotes in the middle of a value are not automatically removed. For example, value1"inside"value2 keeps the inner quotes intact.
+- Escape sequences are only processed inside quoted values.
+- A line with an opening quote but no closing quote is rejected with a parsing error.
 
-Những quy tắc này áp dụng cho cú pháp Spring Shell. Không nên mặc định các cơ chế mở rộng của Bash hoặc PowerShell như biến môi trường, glob, command substitution hay pipe sẽ tự động hoạt động trong command line của Spring Shell.
+These rules apply to Spring Shell syntax. You should not assume that Bash or PowerShell expansion mechanisms such as environment variables, globs, command substitution, or pipes will automatically work in the Spring Shell command line.
 
-## 5. Nhận diện command, subcommand, option và argument
+## 5. Recognizing Commands, Subcommands, Options, and Arguments
 
-Sau khi hiểu ranh giới giữa các từ, DefaultCommandParser phân loại chúng theo cú pháp command. Cấu trúc khái quát:
+After determining word boundaries, DefaultCommandParser classifies them according to the command syntax. General structure:
 
 ~~~text
 CommandSyntax ::= CommandName [SubCommandName]* [Option | Argument]*
@@ -157,15 +157,15 @@ LongOption ::= '--' String ['=' | ' ']? String
 Argument ::= String
 ~~~
 
-Command và subcommand nằm ở phần đầu của dòng. Các phần tiếp theo có thể là option hoặc argument; option và argument có thể xuất hiện xen kẽ. Argument được đánh index từ 0 theo thứ tự xuất hiện của các argument, không tính option.
+The command and subcommands appear at the beginning of the line. Subsequent tokens can be options or arguments; options and arguments may be interleaved. Arguments are indexed starting at 0 in the order the arguments appear, excluding options.
 
-Ví dụ:
+Example:
 
 ~~~text
 catalog product find --tag="release candidate" page-42 --limit=10
 ~~~
 
-Nếu CommandRegistry có command catalog và chuỗi subcommand product find, kết quả có cấu trúc khái niệm như sau:
+If CommandRegistry contains the command catalog and the subcommand sequence product find, the result has the following conceptual structure:
 
 ~~~yaml
 commandName: catalog
@@ -182,11 +182,11 @@ arguments:
     value: page-42
 ~~~
 
-Đây là cách biểu diễn để đọc kết quả, không phải định dạng YAML mà parser trả về. API thật trả về một ParsedInput với danh sách CommandOption và CommandArgument.
+This is a representation for reading the result, not a YAML format returned by the parser. The actual API returns a ParsedInput with a list of CommandOption and CommandArgument instances.
 
-### 5.1. Option dạng ngắn và dạng dài
+### 5.1. Short and Long Options
 
-Option có tên dài bắt đầu bằng hai dấu gạch ngang; option ngắn bắt đầu bằng một dấu gạch ngang và một ký tự:
+Long-name options begin with two dashes; short options begin with a single dash and one character:
 
 ~~~text
 report --format=csv
@@ -195,43 +195,43 @@ report -f=csv
 report -f csv
 ~~~
 
-Các cách viết trên biểu diễn cùng ý nghĩa khi option được đăng ký với tên dài format và tên ngắn f. Có thể đặt option trước hoặc sau argument:
+All of these forms express the same meaning when the option is registered with the long name format and short name f. Options can be placed before or after arguments:
 
 ~~~text
 report "Quarterly sales" --format=csv
 report --format=csv "Quarterly sales"
 ~~~
 
-Không hỗ trợ gộp nhiều option ngắn thành một chuỗi như -abc. Hãy viết từng option rõ ràng, ví dụ -a -b -c.
+Grouping multiple short options into a single token such as -abc is not supported. Write each option explicitly, for example -a -b -c.
 
-Để tránh mơ hồ, cú pháp tài liệu yêu cầu option có giá trị đi kèm, kể cả option kiểu boolean. Cách viết tường minh như --verbose=true giúp parser phân biệt giá trị option với argument theo vị trí.
+To avoid ambiguity, the documented syntax requires options to have an accompanying value, including boolean options. Explicit syntax such as --verbose=true helps the parser distinguish an option value from a positional argument.
 
-### 5.2. Dấu phân cách -- cho argument
+### 5.2. The -- Separator for Arguments
 
-Khi command không khai báo option, hoặc có subcommand nhưng không dùng option, cần dùng dấu phân cách -- trước các argument để tránh parser nhầm chúng với tên subcommand:
+When a command declares no options, or has subcommands without using options, you need to use the -- separator before arguments so the parser does not mistake them for subcommand names:
 
 ~~~text
 search -- report-final
 catalog product -- report-final
 ~~~
 
-Dấu -- báo rằng các từ tiếp theo là argument. Cách viết này cũng hữu ích khi argument bắt đầu bằng dấu gạch ngang:
+The -- marker indicates that the following words are arguments. This syntax is also useful when an argument starts with a dash:
 
 ~~~text
 search -- --archived
 ~~~
 
-Nếu command có nhiều argument, thứ tự của chúng quyết định index. Ví dụ:
+If a command has multiple arguments, their order determines their index. Example:
 
 ~~~text
 copy source.txt backup/source.txt --overwrite=true
 ~~~
 
-Hai argument có index 0 và 1; overwrite là option có tên.
+The two arguments have index 0 and 1; overwrite is a named option.
 
-### 5.3. Nhiều argument với @Arguments
+### 5.3. Multiple Arguments with @Arguments
 
-Khi command cần nhận một danh sách giá trị thay vì một argument đơn, có thể dùng annotation @Arguments trên tham số kiểu mảng hoặc collection. Mặc định, tham số này thu thập các argument còn lại. Thuộc tính arity giới hạn số argument được thu thập khi command có nhiều nhóm tham số:
+When a command needs to receive a list of values instead of a single argument, you can use the @Arguments annotation on an array or collection parameter. By default, this parameter collects all remaining arguments. The arity attribute limits the number of arguments collected when a command has multiple parameter groups:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Arguments;
@@ -248,11 +248,11 @@ class GreetingCommands {
 }
 ~~~
 
-Với lệnh greet -- Lan Minh An, parser tạo các argument theo thứ tự; bước binding đưa chúng vào mảng names. Nếu một phần tử chứa dấu cách, vẫn phải đặt phần tử đó trong dấu nháy, ví dụ greet -- "Lan Minh" An. Dấu nháy giữ một giá trị thành một argument; @Arguments gom nhiều argument thành một collection. Đây là hai việc khác nhau.
+With the command greet -- Lan Minh An, the parser creates the arguments in order; the binding step places them into the names array. If an element contains spaces, that element must still be enclosed in quotes, for example greet -- "Lan Minh" An. Quotes keep one value as a single argument; @Arguments gathers multiple arguments into one collection. These are two distinct mechanisms.
 
-## 6. Ví dụ xuyên suốt: từ dòng nhập đến ParsedInput
+## 6. End-to-End Example: From Input Line to ParsedInput
 
-Giả sử ứng dụng có command khai báo như sau:
+Suppose the application declares a command as follows:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -263,33 +263,33 @@ import org.springframework.stereotype.Component;
 @Component
 class ReportCommands {
 
-    @Command(name = "report", description = "Tạo báo cáo")
+    @Command(name = "report", description = "Generate a report")
     String generate(
-            @Argument(index = 0, description = "Tên báo cáo") String title,
+            @Argument(index = 0, description = "Report name") String title,
             @Option(longName = "format", defaultValue = "txt") String format,
             @Option(longName = "output") String output) {
-        return "Đã tạo báo cáo: " + title;
+        return "Report generated: " + title;
     }
 }
 ~~~
 
-Người dùng nhập:
+The user enters:
 
 ~~~text
 report "Quarterly sales" --format=csv --output="reports/Q4 report.csv"
 ~~~
 
-Có thể lần theo quá trình như sau:
+We can trace the process as follows:
 
-1. JLine nhận các phím, cập nhật buffer và hiển thị dòng lệnh. Khi người dùng nhấn Enter, JLineInputProvider trả về dòng đã nhập.
-2. InputProvider chuyển dòng đó tới vòng lặp của shell runner.
-3. CommandParser nhận chuỗi thô và DefaultCommandParser phân tích cú pháp.
-4. Parser nhận diện report là commandName. Không có subcommand.
-5. Parser nhận diện format và output là hai option. Giá trị của chúng lần lượt là csv và reports/Q4 report.csv.
-6. Parser nhận diện Quarterly sales là argument có index 0.
-7. Parser trả về ParsedInput. Lớp thực thi dùng cấu trúc này cùng metadata command để tiếp tục xử lý lời gọi.
+1. JLine captures the keystrokes, updates the buffer, and displays the command line. When the user presses Enter, JLineInputProvider returns the entered line.
+2. InputProvider passes that line to the shell runner loop.
+3. CommandParser receives the raw string and DefaultCommandParser parses the syntax.
+4. The parser recognizes report as commandName. There are no subcommands.
+5. The parser recognizes format and output as two options. Their values are csv and reports/Q4 report.csv, respectively.
+6. The parser recognizes Quarterly sales as an argument with index 0.
+7. The parser returns ParsedInput. The execution layer uses this structure together with command metadata to continue processing the invocation.
 
-Kết quả ParsedInput được mô tả rút gọn:
+The resulting ParsedInput can be summarized as:
 
 ~~~text
 commandName = "report"
@@ -303,51 +303,51 @@ arguments = [
 ]
 ~~~
 
-Parser đã hoàn thành việc hiểu cấu trúc cú pháp. Việc gán argument vào tham số title, gán option vào format và output, áp dụng giá trị mặc định, chuyển kiểu, kiểm tra option bắt buộc và validation thuộc các bước xử lý tham số tiếp theo. Không nên nhầm việc tách từ với việc xác nhận dữ liệu nghiệp vụ hợp lệ.
+The parser has finished understanding the syntactic structure. Assigning the argument to the title parameter, assigning options to format and output, applying default values, converting types, checking required options, and validation belong to subsequent parameter-processing steps. Word splitting should not be confused with business-data validation.
 
-## 7. Khi nào cần tùy biến CommandParser?
+## 7. When Should You Customize CommandParser?
 
-DefaultCommandParser đáp ứng cú pháp option và argument phổ biến. Spring Shell 4.x cho phép thay đổi quy tắc bằng cách triển khai CommandParser và đăng ký implementation phù hợp trong Spring application context. Framework sẽ sử dụng parser được cấu hình cho quá trình phân tích command.
+DefaultCommandParser satisfies common option and argument syntax. Spring Shell 4.x allows changing the rules by implementing CommandParser and registering the appropriate implementation in the Spring application context. The framework will use the configured parser for command parsing.
 
-Tùy biến chỉ cần thiết khi sản phẩm thực sự có ngôn ngữ lệnh riêng, chẳng hạn:
+Customization is only necessary when the product genuinely has its own command language, for example:
 
-- Muốn dùng dấu phân cách hoặc quy tắc quote khác với cú pháp mặc định.
-- Cần biểu diễn một cấu trúc lệnh đặc thù mà cú pháp command/subcommand/option hiện tại không thể diễn đạt.
-- Phải tương thích với cú pháp của một công cụ CLI cũ.
+- You want to use different delimiters or quoting rules from the default syntax.
+- You need to represent a specialized command structure that the current command/subcommand/option syntax cannot express.
+- You must maintain compatibility with the syntax of a legacy CLI tool.
 
-Trước khi viết parser riêng, hãy xem có thể biểu diễn yêu cầu bằng command, subcommand, @Argument, @Option hoặc @Arguments hay không. Parser tùy chỉnh là thành phần hạ tầng: lỗi ở đây có thể ảnh hưởng đến mọi command trong ứng dụng. Cần có test cho dấu nháy, escape, option, argument, subcommand và input không hợp lệ.
+Before writing a custom parser, check whether the requirement can be expressed using commands, subcommands, @Argument, @Option, or @Arguments. A custom parser is an infrastructure component: a bug here can affect every command in the application. You should write tests for quotes, escapes, options, arguments, subcommands, and invalid input.
 
-## 8. Lỗi thường gặp khi phân tích dòng lệnh
+## 8. Common Errors When Parsing Command Lines
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 |---|---|---|
-| Giá trị bị tách thành nhiều argument | Giá trị có dấu cách nhưng không được đặt trong dấu nháy | Bao toàn bộ giá trị bằng dấu nháy đơn hoặc kép |
-| Parser báo lỗi dù command tồn tại | Dấu nháy được mở nhưng chưa đóng | Kiểm tra cặp dấu nháy và ký tự escape |
-| Option không nhận đúng giá trị | Dùng sai tên option hoặc thiếu giá trị sau option | Đối chiếu tên ngắn/dài đã đăng ký và truyền giá trị rõ ràng |
-| Một chuỗi option ngắn không hoạt động | Đang viết gộp như -abc | Tách thành -a -b -c |
-| Argument bị hiểu là subcommand | Command không khai báo option hoặc cú pháp có subcommand gây mơ hồ | Dùng -- trước danh sách argument |
-| Dấu nháy xuất hiện trong giá trị ngoài ý muốn | Dấu nháy nằm giữa token, không bao toàn bộ giá trị | Đặt dấu nháy bao quanh toàn bộ giá trị |
-| Escape không có tác dụng | Escape sequence nằm ngoài vùng được trích dẫn | Đặt giá trị trong dấu nháy và escape đúng ký tự |
+| Value is split into multiple arguments | The value contains spaces but is not enclosed in quotes | Wrap the entire value in single or double quotes |
+| Parser reports an error even though the command exists | A quote was opened but not closed | Check matching quote pairs and escape characters |
+| Option does not receive the expected value | Wrong option name or missing value after the option | Verify registered short/long names and pass the value explicitly |
+| A combined short-option string does not work | Options are combined like -abc | Split into -a -b -c |
+| Argument is interpreted as a subcommand | Command declares no options or subcommand syntax is ambiguous | Use -- before the argument list |
+| Quotes appear unexpectedly inside the value | Quotes are in the middle of a token instead of wrapping the entire value | Place quotes around the entire value |
+| Escape sequence has no effect | Escape sequence is outside a quoted region | Enclose the value in quotes and escape the proper character |
 
-Khi điều tra lỗi, hãy ghi lại chính xác dòng input mà người dùng đã gửi, sau đó kiểm tra theo thứ tự: dấu nháy và escape, ranh giới giữa command/subcommand, cú pháp option, vị trí argument, cuối cùng là metadata command. Cách này giúp xác định lỗi nằm ở cú pháp hay ở bước binding tham số.
+When investigating an issue, record the exact input line submitted by the user, then inspect in order: quotes and escapes, command/subcommand boundaries, option syntax, argument positions, and finally command metadata. This approach helps determine whether the issue lies in syntax parsing or in parameter binding.
 
-## 9. Bài tập thực hành
+## 9. Hands-On Exercise
 
-Giả sử ứng dụng có command deploy, subcommand staging và option region, tag. Hãy phân tích dòng:
+Suppose the application has a deploy command, a staging subcommand, and region and tag options. Analyze the following line:
 
 ~~~text
 deploy staging --region=ap-southeast-1 "release candidate" --tag="build 42"
 ~~~
 
-Tự xác định:
+Determine for yourself:
 
-1. commandName là gì?
-2. subCommands chứa những giá trị nào?
-3. Có bao nhiêu option và giá trị của mỗi option là gì?
-4. Có bao nhiêu argument? Index và value của từng argument?
-5. Vì sao release candidate chỉ là một argument?
+1. What is commandName?
+2. What values does subCommands contain?
+3. How many options are there, and what is the value of each option?
+4. How many arguments are there? What are the index and value of each argument?
+5. Why is release candidate only a single argument?
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~text
 commandName = "deploy"
@@ -361,9 +361,9 @@ arguments = [
 ]
 ~~~
 
-Bài tập bổ sung: thử report --message=value1"inside"value2 và quan sát rằng dấu nháy nằm giữa token được giữ nguyên. Sau đó thử report --message="release candidate mà không có dấu nháy đóng để quan sát lỗi parsing.
+Bonus exercise: try report --message=value1"inside"value2 and observe that quotes in the middle of a token are preserved. Then try report --message="release candidate without a closing quote to observe the parsing error.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
 - [Spring Shell – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [Spring Shell API – CommandParser](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandParser.html)

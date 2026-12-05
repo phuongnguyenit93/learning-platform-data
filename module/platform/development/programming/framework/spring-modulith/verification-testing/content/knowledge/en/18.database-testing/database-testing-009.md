@@ -1,29 +1,29 @@
-# Tạo dữ liệu test không phụ thuộc thứ tự
+# Creating Order-Independent Test Data
 
-Một bài kiểm thử `reserveStock()` chạy độc lập thì xanh, nhưng chạy sau `releaseStock()` lại đỏ vì lượng tồn kho đã thay đổi. Một bài khác chỉ xanh sau khi `createOrder()` đã chạy, bởi nó ngầm sử dụng đơn hàng do bài trước tạo. Có nhóm dùng `@TestMethodOrder` để “ổn định” bộ test, hoặc chạy `DELETE FROM ...` đầu mỗi test nhưng vẫn gặp lỗi ngẫu nhiên khi CI chia test sang nhiều worker.
+A `reserveStock()` test passes when run alone, yet fails when run after `releaseStock()` because stock counts changed. Another test passes only after `createOrder()` runs first, because it implicitly relies on an order created by that earlier test. Some teams add `@TestMethodOrder` to “stabilize” the suite, or execute `DELETE FROM ...` before each test, yet still encounter random failures once CI distributes tests across multiple workers.
 
-Những triệu chứng này cho thấy bài test **không tự sở hữu tiền điều kiện** của mình. Kết quả phụ thuộc trạng thái còn sót, thứ tự chạy, thời gian hiện tại hoặc công việc nền chưa kết thúc. Khi bổ sung `@ApplicationModuleTest` và PostgreSQL thật, vấn đề không tự biến mất: Spring Modulith lựa chọn phạm vi application module, còn dữ liệu và transaction phải được thiết kế rõ.
+These symptoms show that a test **does not own its own preconditions**. Results depend on leftover state, execution order, wall-clock time, or unfinished background work. Adding `@ApplicationModuleTest` and real PostgreSQL does not automatically solve this: Spring Modulith selects application module scope, whereas data and transactions must still be designed intentionally.
 
-Bài **“Tạo dữ liệu test không phụ thuộc thứ tự”** thuộc chương **Database testing** của **SPRING_MODULITH_VERIFICATION_TESTING**. Ta sẽ thiết kế fixture xác định, độc lập giữa các phương thức test; kiểm tra quyền sở hữu bảng theo module; thử cả rollback và commit thật; cô lập event listener, dữ liệu sau migration và tác dụng phụ khi chạy song song. Kết quả được kết nối với `ApplicationModules.verify()`, kiểm thử module/integration và quality gate CI nhằm ngăn phụ thuộc sai cùng hồi quy.
+The lesson **“Creating Order-Independent Test Data”** belongs to the **Database testing** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. We will design deterministic fixtures independent across test methods, enforce per-module table ownership, exercise both rollbacks and real commits, and isolate event listeners, post-migration data, and parallel side effects. Results connect with `ApplicationModules.verify()`, module/integration testing, and CI quality gates to prevent invalid dependencies and regressions.
 
-> **Nguyên tắc:** Mỗi test phải tự tạo hoặc được cấp **đúng trạng thái ban đầu nó cần**, chỉ thay đổi dữ liệu thuộc phạm vi của mình, và không đòi hỏi test khác chạy trước hay sau.
+> **Principle:** Every test must create or receive **the exact initial state it needs**, mutate only data within its own scope, and never require another test to run before or after it.
 
-## 1. Kết quả học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện phụ thuộc thứ tự trong fixture, `@BeforeAll`, shared static state, auto-generated ID, dữ liệu thời gian và listener chạy nền.
-2. Thiết kế **Given–When–Then** với tiền điều kiện được tạo lại độc lập cho mỗi test, bao gồm cả các trường hợp không hợp lệ.
-3. Phân biệt fixture dữ liệu nghiệp vụ, migration/schema, reference data và dữ liệu hạ tầng.
-4. Tạo fixture bằng `@Sql`, `JdbcTemplate`, repository hoặc test-data builder mà không tạo phụ thuộc vào test khác.
-5. Chọn chính sách rollback/cleanup khi có test-managed transaction, transaction production, `REQUIRES_NEW` và `AFTER_COMMIT`.
-6. Dùng ID và `Clock` có chủ đích để test lặp lại được, không phụ thuộc sequence hay đồng hồ hệ thống.
-7. Kiểm thử module Spring Modulith qua **API công khai**, kết hợp `@ApplicationModuleTest`, PostgreSQL/Testcontainers và xác minh kiến trúc.
-8. Thiết lập CI chạy test với thứ tự khác nhau, lặp lại và song song mà không che lỗi bằng `@TestMethodOrder`.
+1. Spot order dependencies in fixtures, `@BeforeAll`, shared static state, auto-generated IDs, timestamps, and background listeners.
+2. Design **Given–When–Then** scenarios whose preconditions are reconstructed independently for every test, including invalid cases.
+3. Separate scenario business data from migrations/schemas, reference data, and infrastructure data.
+4. Build fixtures via `@Sql`, `JdbcTemplate`, repositories, or test-data builders without introducing dependencies on other tests.
+5. Select rollback/cleanup policies across test-managed transactions, production transactions, `REQUIRES_NEW`, and `AFTER_COMMIT`.
+6. Use intentional IDs and `Clock` injection so tests repeat cleanly without relying on sequences or the system clock.
+7. Test Spring Modulith modules through their **public APIs**, combining `@ApplicationModuleTest`, PostgreSQL/Testcontainers, and architecture verification.
+8. Configure CI to run tests in randomized orders, repeatedly, and in parallel without masking flaws via `@TestMethodOrder`.
 
-## 2. Thế nào là “không phụ thuộc thứ tự”?
+## 2. What Does “Order-Independent” Mean?
 
-Xét hai bài test `A` và `B`. Một thiết kế tốt phải khiến **cả hai** hoàn thành đúng khi chạy:
+Consider two tests `A` and `B`. A sound design allows **both** to pass cleanly when executed as:
 
 ```text
 A
@@ -32,53 +32,53 @@ B
 B
 A
 
-A, B trên các test worker khác nhau
+A, B on different test workers
 
-A chạy lặp lại sau chính nó
+A runs repeatedly after itself
 ```
 
-Mục tiêu không phải mọi hệ thống đều có thể chạy song song vô hạn; một số integration test cần tài nguyên độc quyền. Mục tiêu là: **kết quả kiểm thử không bị quyết định bởi dữ liệu mà một test khác vô tình để lại**. Nếu một test phải chạy tuần tự vì sử dụng database chung, đó phải là **ràng buộc hạ tầng được công bố**, không phải phụ thuộc nghiệp vụ vào test trước.
+The goal is not infinite parallelism for every system; some integration tests require exclusive resources. The goal is: **test outcomes are never decided by data accidentally left behind by another test**. If a test must run sequentially due to a shared database, that must be an **explicit infrastructure constraint**, not a business dependency on an earlier test.
 
-### 2.1. Công thức tư duy
+### 2.1. A Mental Model
 
-Một test có thể được xem như:
+Any test can be framed as:
 
 ```text
-Given:  S0 = trạng thái ban đầu đã kiểm soát
-When:   f(input) = hành vi thực sự được kiểm tra
+Given:  S0 = controlled initial state
+When:   f(input) = behavior actually under test
 Then:   assert(output, S1)
-Finish: dọn S1 hoặc hủy cả môi trường cô lập
+Finish: clean up S1 or tear down isolated environment
 ```
 
-Nếu `S0` ngầm bao gồm “bản ghi do test X tạo hôm qua”, test chưa độc lập. Nếu assertion đọc tổng số bản ghi của **cả database** trong khi test khác có thể thêm dữ liệu, kết quả cũng chưa độc lập.
+If `S0` implicitly includes “the record created yesterday by test X,” the test is not independent. If an assertion counts rows across the **entire database** while another test can insert rows, the result is not independent either.
 
-### 2.2. Ba tiêu chí cần tách
+### 2.2. Three Criteria to Keep Separate
 
-| Tiêu chí | Câu hỏi kiểm chứng | Không đồng nghĩa với |
+| Criterion | Verification question | Does not automatically mean |
 | --- | --- | --- |
-| **Deterministic** | Cùng input và trạng thái có cùng kết quả hợp đồng? | Không nhất thiết mỗi ID sinh ra giống nhau |
-| **Order-independent** | Chạy trước/sau test khác có giữ kết quả? | Không tự bảo đảm có thể chạy parallel |
-| **Parallel-safe** | Khi chạy đồng thời, fixture/cleanup có đụng nhau? | Không đồng nghĩa đã test race condition nghiệp vụ |
+| **Deterministic** | Do identical inputs and state yield the same contract outcome? | Not necessarily identical generated IDs on every run |
+| **Order-independent** | Does running before/after other tests preserve the outcome? | Does not automatically guarantee parallel safety |
+| **Parallel-safe** | When running concurrently, do fixtures/cleanups collide? | Does not mean business race conditions were tested |
 
-Ví dụ dùng `UUID.randomUUID()` cho một request ID test là ổn **nếu assertion so với ID vừa tạo**, chứ không phụ thuộc vào giá trị UUID cụ thể. Ngược lại, dùng `LocalDateTime.now()` rồi assert một ngày/giờ tuyệt đối thường không deterministic.
+For instance, generating `UUID.randomUUID()` for a test request ID is fine **if assertions compare against that generated ID** rather than a hardcoded UUID. Conversely, calling `LocalDateTime.now()` and asserting an absolute timestamp is usually non-deterministic.
 
-## 3. Bốn loại trạng thái khiến test rò sang nhau
+## 3. Four Sources of State That Leak Between Tests
 
-Trong một ứng dụng Spring Modulith, state không nằm riêng ở database:
+In a Spring Modulith application, state does not live exclusively in the database:
 
-| Nguồn state | Ví dụ | Vì sao có thể ảnh hưởng test kế tiếp |
+| State source | Examples | Why it affects the next test |
 | --- | --- | --- |
-| **Database nghiệp vụ** | `inventory_stock`, `stock_reservation`, `sales_order` | Dữ liệu đã commit hoặc cleanup thiếu |
-| **Spring context / JVM** | static list, bean cache, fake clock thay đổi, in-memory event probe | `ApplicationContext` được cache và tái sử dụng |
-| **Công việc bất đồng bộ** | `@ApplicationModuleListener`, `@Async`, scheduler | Worker có thể chạy sau khi method test kết thúc |
-| **Tài nguyên ngoài** | Broker, Redis, HTTP sandbox, file | DB rollback không hoàn tác side effect đó |
+| **Business database** | `inventory_stock`, `stock_reservation`, `sales_order` | Committed rows or incomplete cleanup |
+| **Spring context / JVM** | Static lists, bean caches, mutable fake clocks, in-memory event probes | `ApplicationContext` is cached and reused |
+| **Asynchronous work** | `@ApplicationModuleListener`, `@Async`, schedulers | Workers can execute after the test method returns |
+| **External resources** | Brokers, Redis, HTTP sandboxes, files | DB rollback does not undo external side effects |
 
-Trong chương này ta ưu tiên database, nhưng **thiết kế fixture đúng phải xác định cả những state liên quan**. Ví dụ một test tạo reservation rồi phát `StockReserved`; Fulfillment có thể lưu `picking_task` trong transaction riêng. Việc cleanup hai bảng Inventory không đủ nếu `picking_task` còn tồn tại và consumer dùng lại ID cũ.
+In this chapter we focus on the database, yet **proper fixture design accounts for all related state**. For example, a test creates a reservation and emits `StockReserved`; Fulfillment may insert a `picking_task` in its own transaction. Cleaning up two Inventory tables is insufficient if `picking_task` remains behind and a consumer later reuses an ID.
 
-### 3.1. State có thể ẩn trong assertion
+### 3.1. State Can Hide Inside Assertions
 
 ```java
-// Phản mẫu: không giới hạn phạm vi dữ liệu đang đếm.
+// Anti-pattern: failing to scope the counted rows.
 assertThat(
     jdbc.queryForObject(
         "SELECT count(*) FROM stock_reservation",
@@ -87,9 +87,9 @@ assertThat(
 ).isEqualTo(1);
 ```
 
-Khi một test khác có reservation riêng trong cùng schema, số đếm toàn bảng có thể lớn hơn `1` dù use case đang test vẫn đúng.
+When another test has its own reservation in the same schema, a table-wide count exceeds `1` even when the use case under test worked properly.
 
-Nên assert **đối tượng do scenario sở hữu**:
+Assert on **records owned by the scenario**:
 
 ```java
 Integer rows = jdbc.queryForObject(
@@ -99,14 +99,14 @@ Integer rows = jdbc.queryForObject(
 assertThat(rows).isEqualTo(1);
 ```
 
-Việc query theo `requestId` là một phần của isolation, không chỉ là chi tiết cú pháp SQL.
+Filtering by `requestId` is part of isolation, not merely an SQL syntax detail.
 
-## 4. Những phản mẫu phụ thuộc thứ tự điển hình
+## 4. Classic Order-Dependent Anti-Patterns
 
-### 4.1. Test B sử dụng dữ liệu do test A tạo
+### 4.1. Test B Consumes Data Created by Test A
 
 ```java
-// PHẢN MẪU: hai phương thức test ngầm phụ thuộc thứ tự.
+// ANTI-PATTERN: two test methods implicitly depend on order.
 @Test
 void createStock() {
     jdbc.update(
@@ -120,15 +120,15 @@ void reserveStock() {
     inventory.reserve(new ReserveStock(
         "SKU-1", 2, UUID.randomUUID()
     ));
-    // Bài này không tự tạo SKU-1.
+    // This test never creates SKU-1 itself.
 }
 ```
 
-JUnit không bắt buộc chạy `createStock()` trước `reserveStock()`. Ngay cả khi đặt thứ tự, hai test đã mất độc lập.
+JUnit does not guarantee `createStock()` runs before `reserveStock()`. Even if forced into order, both tests have lost independence.
 
-**Cách sửa:** `reserveStock()` tự tạo tồn `5` bằng fixture trong `Given`, rồi mới gọi API. `createStock()` có thể tồn tại như một test độc lập cho API tạo SKU, nhưng không trở thành bước setup ẩn của test khác.
+**Fix:** `reserveStock()` seeds its own stock of `5` in `Given` before invoking the API. `createStock()` can exist as a standalone test for SKU creation, never as hidden setup for another test.
 
-### 4.2. `@TestMethodOrder` dùng để che state leak
+### 4.2. Using `@TestMethodOrder` to Mask State Leaks
 
 ```java
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -148,84 +148,84 @@ class OrderWorkflowTests {
 }
 ```
 
-Nếu đây là **một workflow duy nhất**, hãy cân nhắc viết **một test** thực hiện create → pay → cancel và assert từng mốc. Nếu đó là ba yêu cầu nghiệp vụ độc lập, mỗi test cần `Given` riêng.
+If this represents **one single workflow**, write **one test** running create → pay → cancel and asserting each milestone. If these are three independent business commands, give each test its own `Given`.
 
-`@TestMethodOrder` có các use case có chủ đích, nhưng không nên là biện pháp mặc định để giữ một bộ test CRUD xanh.
+`@TestMethodOrder` has deliberate uses, yet should never serve as the default crutch to keep a CRUD suite green.
 
-### 4.3. Dữ liệu được tạo trong `@BeforeAll`
+### 4.3. Data Seeded in `@BeforeAll`
 
 ```java
 @BeforeAll
 static void seedOnce() {
-    // Tạo một record dùng chung cho mọi test method.
+    // Create one record shared across all test methods.
 }
 ```
 
-Nếu test thứ nhất cập nhật hoặc xóa record, test thứ hai nhận state khác. Đặc biệt `@BeforeAll` không tự nằm trong test-managed transaction của từng phương thức.
+If the first test updates or deletes the record, the second test observes altered state. Furthermore, `@BeforeAll` does not execute inside each test method's test-managed transaction.
 
-Nếu thật sự có reference data bất biến dùng chung, cần quy định **không test nào chỉnh sửa** nó và có schema/database phù hợp. Những bản ghi có thể thay đổi theo use case nên thuộc `@BeforeEach`, test fixture hoặc database riêng.
+If genuinely immutable shared reference data exists, enforce that **no test ever mutates it** and isolate schemas/databases appropriately. Mutable scenario records belong in `@BeforeEach`, per-test fixtures, or dedicated databases.
 
-### 4.4. Assert ID từ auto-increment/sequence
+### 4.4. Asserting Auto-Increment / Sequence IDs
 
 ```java
-// Phản mẫu.
+// Anti-pattern.
 assertThat(order.getId()).isEqualTo(1L);
 ```
 
-Với PostgreSQL, `nextval()` thường không rollback theo cách rollback hàng dữ liệu. Một test insert rồi rollback vẫn có thể làm sequence tăng. Assertion phụ thuộc `id=1` dễ thất bại khi chạy sau test khác.
+In PostgreSQL, `nextval()` does not roll back when rows roll back. A rolled-back insert test still advances the sequence. Asserting `id=1` easily breaks when run after another test.
 
-Nên assert ID **tồn tại, đúng định dạng, liên kết đúng dữ liệu**, hoặc truyền ID chủ đích nếu domain contract cho phép:
+Assert that an ID **is present, well-formed, and linked to the right business data**, or pass explicit IDs when the domain contract allows:
 
 ```java
 assertThat(order.getId()).isNotNull();
 assertThat(order.getRequestId()).isEqualTo(requestId);
 ```
 
-### 4.5. Dùng đồng hồ hệ thống mà không kiểm soát
+### 4.5. Reading the System Clock Uncontrolled
 
 ```java
-// Phản mẫu khi thời điểm có ý nghĩa quyết định.
+// Anti-pattern when exact timestamp matters.
 assertThat(reservation.getExpiresAt())
     .isEqualTo(Instant.now().plusSeconds(900));
 ```
 
-Hai lần gọi `Instant.now()` không cùng thời điểm; timezone, tải CI và sai số scheduler có thể tạo test không ổn định. Hãy inject `Clock` và cố định thời gian khi kiểm tra expiry, deadline hoặc lịch chạy.
+Two `Instant.now()` calls never read the exact same instant; timezones, CI load, and scheduler jitter cause flaky failures. Inject `Clock` and fix time whenever testing expirations, deadlines, or schedules.
 
-### 4.6. `DELETE FROM table` trên database dùng chung
+### 4.6. `DELETE FROM table` on a Shared Database
 
 ```sql
 DELETE FROM stock_reservation;
 DELETE FROM inventory_stock;
 ```
 
-Script này chỉ an toàn với **database/schema thuộc riêng test hoặc suite tuần tự có độc quyền**. Nếu test khác đang sử dụng cùng bảng, script có thể xóa nhầm fixture của nó. Có cleanup không đồng nghĩa có isolation.
+This script is safe only on a **dedicated test database/schema or an exclusively locked sequential suite**. If another test uses the same tables concurrently, the script wipes its fixtures. Having cleanup does not equal having isolation.
 
-## 5. Thiết kế fixture như một hợp đồng Given–When–Then
+## 5. Designing Fixtures as a Given–When–Then Contract
 
-Một fixture tốt trả lời được:
+A solid fixture answers:
 
-1. **Dữ liệu nào bắt buộc có?** Ví dụ `SKU-A` còn `5`.
-2. **Ai sở hữu dữ liệu?** `inventory` sở hữu tồn, `ordering` sở hữu đơn.
-3. **Dữ liệu nào cố ý không tồn tại?** Chưa có reservation với `requestId` đang test.
-4. **Test thay đổi gì?** Giữ `2`, hoặc cố giữ `6` khi chỉ còn `5`.
-5. **Đo kết quả ở đâu?** Trạng thái DB sau commit, event publication hay API response.
-6. **Ai dọn dữ liệu?** Rollback test, cleanup theo ID, schema/database riêng hoặc teardown environment.
+1. **Which data must exist?** E.g., `SKU-A` has `5` available.
+2. **Who owns the data?** `inventory` owns stock; `ordering` owns orders.
+3. **Which data must deliberately be absent?** No reservation exists yet for the tested `requestId`.
+4. **What does the test change?** Reserves `2`, or tries to reserve `6` when only `5` exist.
+5. **Where are outcomes measured?** Post-commit DB state, event publication, or API responses.
+6. **Who cleans up?** Test rollback, ID-scoped cleanup, dedicated schema/DB, or environment teardown.
 
-Ví dụ một **bảng kịch bản**:
+Example **scenario table**:
 
 | Test case | Given | When | Then |
 | --- | --- | --- | --- |
-| Giữ hàng thành công | SKU-X có `available=5`, chưa có request R | `reserve(X,2,R)` | Tồn `3`, đúng 1 reservation R |
-| Không đủ tồn | SKU-Y có `available=1` | `reserve(Y,2,R)` | Lỗi nghiệp vụ; tồn vẫn `1`, không có reservation R |
-| Request lặp | R đã được xử lý trước đó trong **chính fixture của test** | Gửi lại R | Theo idempotency contract, không trừ tồn hai lần |
-| DB lỗi sau giảm tồn | Có tồn `5`, điểm lỗi insert được kiểm soát | Reserve thất bại | Rollback tồn về `5` |
-| Tranh tồn cuối | Một SKU có `available=1` đã commit | Hai thread cùng reserve `1` | Tối đa một thành công, không oversell |
+| Successful reservation | `SKU-X` has `available=5`, no request `R` | `reserve(X,2,R)` | Stock `3`, exactly 1 reservation `R` |
+| Insufficient stock | `SKU-Y` has `available=1` | `reserve(Y,2,R)` | Business error; stock remains `1`, no reservation `R` |
+| Duplicate request | `R` already processed inside **this test's own fixture** | Resend `R` | Per idempotency contract, never deduct stock twice |
+| DB failure after decrement | Stock `5`, controlled insert fault | Reserve fails | Stock rolls back to `5` |
+| Contention for last unit | One SKU with committed `available=1` | Two threads reserve `1` | At most one succeeds, no oversell |
 
-Test “request lặp” **phải tự chuẩn bị trạng thái R đã xử lý** trong `Given`, không trông chờ một test đặt hàng thành công chạy trước.
+The “duplicate request” test **must create the already-processed state for `R` inside its own `Given`**, never relying on a prior happy-path ordering test to have run first.
 
-### 5.1. Test data builder không phải một database chứa sẵn
+### 5.1. A Test Data Builder Is Not a Pre-Populated Database
 
-Một `InventoryFixture` hoặc `OrderBuilder` nên giúp biểu đạt dữ liệu:
+An `InventoryFixture` or `OrderBuilder` should express data cleanly:
 
 ```java
 fixture.stockAvailable(5);
@@ -233,20 +233,20 @@ fixture.activeReservation("SKU-A", requestId);
 fixture.orderPendingPayment(customerId);
 ```
 
-Nhưng tên method phải phản ánh **dữ liệu thật đã tạo** và các invariant cần giữ. Không viết helper “ma thuật” âm thầm tạo 15 bảng hoặc publish event khiến người đọc test không thể xác định `Given`.
+Method names must reflect **the actual rows created** and invariants preserved. Never write “magic” helpers that silently populate 15 tables or emit events so test readers cannot tell what `Given` actually contains.
 
-### 5.2. Reference data khác dữ liệu tình huống
+### 5.2. Reference Data Differs from Scenario Data
 
-Có hai lớp dữ liệu:
+There are two classes of data:
 
-- **Reference data gần như bất biến:** danh mục quốc gia, currency codes, bảng trạng thái chuẩn, cấu hình hệ thống. Có thể được seed bằng migration/test setup chung khi có chính sách rõ.
-- **Scenario data:** order, reservation, stock, payment request, customer test. Nên tạo riêng mỗi test vì thường bị sửa hoặc xóa bởi use case.
+- **Nearly immutable reference data:** country catalogs, currency codes, standard status tables, system settings. Can be seeded via migrations or shared setup under a strict policy.
+- **Scenario data:** orders, reservations, stock, payment requests, test customers. Should be created per test because use cases mutate or delete them.
 
-Không cố biến một order hoặc một phiếu giữ có trạng thái thay đổi thành “reference data dùng chung”.
+Never turn a mutable order or reservation into “shared reference data.”
 
-## 6. Ví dụ xuyên suốt: Inventory giữ hàng cho Ordering
+## 6. Running Example: Inventory Reserving Stock for Ordering
 
-Ứng dụng Spring Modulith có cấu trúc:
+The Spring Modulith application has structure:
 
 ```text
 com/example/shop/
@@ -275,7 +275,7 @@ com/example/shop/
     └── internal/StockReservedListener.java
 ```
 
-`inventory` là **owner** của tồn và reservation. `ordering` chỉ được gọi API công khai của Inventory, không cập nhật `inventory_stock` trực tiếp. `fulfillment` nghe event được công bố và sở hữu dữ liệu chuẩn bị hàng của mình.
+`inventory` is the **owner** of stock and reservations. `ordering` only invokes Inventory's public API and never updates `inventory_stock` directly. `fulfillment` listens to published events and owns its picking data.
 
 ```mermaid
 flowchart LR
@@ -286,9 +286,9 @@ flowchart LR
     F["fulfillment listener"] -->|"event DTO"| E
 ```
 
-### 6.1. Schema từ migration
+### 6.1. Schema from Migrations
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -306,9 +306,9 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Đây là **schema tối giản để dạy fixture**; production có thể cần trạng thái, thời hạn, kho/tenant, ledger và release logic. Khi test, tạo schema từ **migration production** (Flyway/Liquibase), không tự để Hibernate `create-drop` dựng một schema khác khiến migration lỗi vẫn test xanh.
+This is a **minimal schema for teaching fixtures**; production may require statuses, expirations, warehouses/tenants, a ledger, and release logic. In tests, construct schemas from **production migrations** (Flyway/Liquibase), never letting Hibernate `create-drop` build a divergent schema that keeps tests green despite broken migrations.
 
-### 6.2. Contract API module
+### 6.2. Module API Contract
 
 ```java
 // inventory/reservations/package-info.java
@@ -330,7 +330,7 @@ public record ReserveStock(
     public ReserveStock {
         if (sku == null || sku.isBlank() ||
             quantity <= 0 || requestId == null) {
-            throw new IllegalArgumentException("Lệnh giữ hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid reservation command");
         }
     }
 }
@@ -354,27 +354,27 @@ public interface InventoryReservations {
 }
 ```
 
-Chúng ta sẽ viết test gọi `InventoryReservations`, không gọi thẳng `ReservationRepository` làm đường use case. `JdbcTemplate` ở **test code của module owner** được dùng để seed/đọc hậu điều kiện, không có nghĩa Ordering production được phép ghi bảng Inventory.
+Our tests will invoke `InventoryReservations` rather than calling `ReservationRepository` directly as the use case path. `JdbcTemplate` in **the owning module's test code** seeds/inspects postconditions—it does not authorize production Ordering to write to Inventory tables.
 
-### 6.3. Giả định của implementation
+### 6.3. Implementation Assumptions
 
-Giả sử service:
+Assume the service:
 
-1. Thực thi một câu `UPDATE inventory_stock ... WHERE available >= :quantity`.
-2. Nếu không cập nhật được đúng một hàng, ném lỗi `InsufficientStock`.
-3. Tạo reservation gắn `requestId`.
-4. Lưu reservation trong **cùng một transaction** với giảm tồn.
-5. Khi thành công có thể phát `StockReserved` theo hợp đồng.
+1. Executes an `UPDATE inventory_stock ... WHERE available >= :quantity`.
+2. Throws `InsufficientStock` if fewer than one row updated.
+3. Creates a reservation linked to `requestId`.
+4. Saves the reservation in **the same transaction** as the stock decrement.
+5. On success, can emit `StockReserved` per contract.
 
-Chi tiết tồn kho theo lô hoặc phát event bền vững nằm ngoài ví dụ fixture; những tính năng đó cần test riêng. Quan trọng ở đây là mỗi test **tự xây tiền điều kiện** trước khi gọi API.
+Lot-level inventory or durable event publication lies outside this fixture example and needs dedicated tests. What matters here is that each test **constructs its own preconditions** before calling the API.
 
-## 7. Một fixture SQL có thể hiểu và tái tạo được
+## 7. An Understandable, Reproducible SQL Fixture
 
-Với **database/schema chỉ dành cho một lớp test tuần tự**, có thể dùng:
+For a **database/schema dedicated to one sequential test class**, you can use:
 
 ```sql
 -- src/test/resources/fixtures/inventory/stock-five.sql
--- Chỉ dùng trong schema test cô lập; không dùng trên DB shared đang chạy parallel.
+-- Use only in an isolated test schema; do not use on a shared DB running in parallel.
 DELETE FROM stock_reservation;
 DELETE FROM inventory_stock;
 
@@ -382,16 +382,16 @@ INSERT INTO inventory_stock(sku, available)
 VALUES ('SKU-FIVE', 5);
 ```
 
-Điểm tốt:
+Strengths:
 
-- Explicit column list, không phụ thuộc thứ tự cột hiện tại.
-- Giá trị nghiệp vụ có ý nghĩa (`available=5`).
-- Xóa bảng con trước bảng cha theo foreign key.
-- Test có tiền điều kiện rõ ở **mỗi lần chạy**.
+- Explicit column list, independent of physical column order.
+- Meaningful domain value (`available=5`).
+- Deletes child table before parent table to respect foreign keys.
+- Gives the test clear preconditions on **every single run**.
 
-Nhưng có **điều kiện mạnh**: không có test khác đang dùng các bảng này trong schema đó. Đoạn `DELETE` toàn bảng **không** an toàn nếu hai lớp `@ApplicationModuleTest` cùng datasource/schema chạy song song.
+Yet there is a **strict prerequisite**: no other test is touching those tables in that schema. Whole-table `DELETE` is **unsafe** when two `@ApplicationModuleTest` classes share a datasource/schema concurrently.
 
-### 7.1. Dùng `@Sql` cho mỗi phương thức test
+### 7.1. Using `@Sql` Per Test Method
 
 ```java
 @ApplicationModuleTest
@@ -403,23 +403,23 @@ class InventoryWithSqlTests {
 
     @Test
     void reservesTwoUnits() {
-        // Fixture được chạy cho test này trước khi method thực hiện.
+        // Fixture runs for this test before the method executes.
     }
 
     @Test
     void rejectsTooLargeRequest() {
-        // Fixture được chạy lại cho test này.
+        // Fixture runs again for this test.
     }
 }
 ```
 
-Import: `org.springframework.modulith.test.ApplicationModuleTest`, `org.springframework.test.context.jdbc.Sql`, `org.junit.jupiter.api.Test`.
+Imports: `org.springframework.modulith.test.ApplicationModuleTest`, `org.springframework.test.context.jdbc.Sql`, `org.junit.jupiter.api.Test`.
 
-`BEFORE_TEST_METHOD` làm seed xảy ra trước mỗi test method, không phải một lần cho cả class. Tuy nhiên, muốn có **isolation thật**, phải xét transaction mode và những side effect/commit từ test trước. Nếu `@Sql` tham gia transaction hiện tại, nó có thể cùng rollback; nếu test không có transaction bao ngoài, script có thể commit theo cấu hình.
+`BEFORE_TEST_METHOD` runs the seed before every test method, not once for the whole class. Still, **true isolation** requires verifying transaction modes and side effects/commits from prior tests. If `@Sql` joins an active transaction, it can roll back with it; if the test has no outer transaction, the script commits per configuration.
 
-### 7.2. Có nên dùng `@Sql AFTER_TEST_METHOD`?
+### 7.2. Should You Use `@Sql AFTER_TEST_METHOD`?
 
-Có thể khai báo cleanup script sau test:
+You can declare a post-test cleanup script:
 
 ```java
 @Sql(
@@ -428,29 +428,29 @@ Có thể khai báo cleanup script sau test:
 )
 ```
 
-Nhưng hai lưu ý:
+Two caveats apply:
 
-1. Trong test-managed transaction, cleanup tham gia transaction nào phụ thuộc cấu hình; nó có thể bị rollback cùng transaction của test.
-2. Với event listener bất đồng bộ, cleanup chạy sau test method **không đồng nghĩa consumer đã xử lý xong**.
+1. Inside a test-managed transaction, which transaction cleanup joins depends on config; the cleanup might roll back along with the test transaction.
+2. With asynchronous event listeners, post-method cleanup **does not mean consumers have finished**.
 
-Nếu muốn dọn **dữ liệu đã commit** (kể cả từ `REQUIRES_NEW`), cần cơ chế cleanup có transaction riêng phù hợp và chờ các tác vụ liên quan hoàn tất. Không tự mặc định `AFTER_TEST_METHOD` sẽ chữa mọi rò state.
+To clean up **committed data** (including `REQUIRES_NEW`), use a cleanup mechanism with its own committing transaction and wait for related async tasks to finish. Never assume `AFTER_TEST_METHOD` fixes all state leaks automatically.
 
-### 7.3. Đừng che lỗi fixture bằng `ON CONFLICT DO NOTHING`
+### 7.3. Never Hide Fixture Collisions with `ON CONFLICT DO NOTHING`
 
 ```sql
--- Có thể che lỗi collision nếu dùng bừa.
+-- Can mask collision errors if used carelessly.
 INSERT INTO inventory_stock(sku, available)
 VALUES ('SKU-FIVE', 5)
 ON CONFLICT (sku) DO NOTHING;
 ```
 
-Nếu bản ghi tồn tại từ test trước nhưng `available=2`, `DO NOTHING` giữ nguyên giá trị `2`; test tưởng vừa seed `5` mà thực tế không phải. Chỉ dùng upsert khi **ngữ nghĩa mong muốn đã rõ**, và phải assert trạng thái sau seed.
+If a row remains from an earlier test with `available=2`, `DO NOTHING` leaves `2` intact; the test thinks it seeded `5` when it did not. Use upserts only when **intended semantics are explicit**, and assert state after seeding.
 
-## 8. Fixture builder riêng cho mỗi test, không xóa toàn bảng
+## 8. Per-Test Fixture Builders Without Whole-Table Deletes
 
-Một giải pháp linh hoạt cho test có thể chạy song song là **cấp định danh riêng theo scenario**. Thay vì xóa mọi hàng, mỗi test tạo SKU mới và cleanup đúng SKU đó.
+A flexible solution for tests that may run in parallel is **allocating scenario-specific identifiers**. Instead of wiping every row, each test creates a fresh SKU and cleans up only that SKU.
 
-### 8.1. Helper đơn giản với `JdbcTemplate`
+### 8.1. Simple Helper Using `JdbcTemplate`
 
 ```java
 // src/test/java/com/example/shop/inventory/InventoryFixture.java
@@ -513,11 +513,11 @@ final class InventoryFixture {
 }
 ```
 
-Mỗi instance helper chỉ giữ những SKU mà **test đó** tạo. Không dùng `static List<String> ownedSkus` cho nhiều test concurrent, vì test này có thể dọn ID của test khác.
+Each helper instance tracks only SKUs created by **that test**. Never use a `static List<String> ownedSkus` across concurrent tests, or one test can delete another test's IDs.
 
-**Điều kiện của helper:** Chưa tính đến event consumer ghi bảng phụ thuộc reservation, transaction riêng hoặc test process bị kill. Với các integration test đó, phải bổ sung cleanup theo `reservationId` hoặc cấp database/schema riêng cho workflow.
+**Helper limitations:** It does not yet account for event consumers writing dependent tables, independent transactions, or killed test processes. For those integration tests, add cleanup by `reservationId` or assign dedicated databases/schemas per workflow.
 
-### 8.2. Test thực tế không phụ thuộc thứ tự
+### 8.2. Practical Order-Independent Tests
 
 ```java
 // src/test/java/com/example/shop/inventory/InventoryOrderIndependentTests.java
@@ -583,50 +583,50 @@ class InventoryOrderIndependentTests {
 }
 ```
 
-Điều kiện để hai test có ý nghĩa:
+Conditions for these two tests to be meaningful:
 
-- Có schema từ migration và implementation `InventoryReservations` thực, giao dịch đúng.
-- Lỗi hết hàng của implementation là `IllegalStateException` hoặc subtype; production nên định nghĩa lỗi nghiệp vụ công khai và test loại lỗi chính xác.
-- Không đặt `@Transactional` ở lớp test vì các phương thức trên muốn quan sát trạng thái đã commit hoặc rollback **do service** khi lời gọi kết thúc.
-- `@BeforeEach` tạo helper mới cho từng test; mặc định vòng đời instance test của JUnit Jupiter cũng là per-method khi không cấu hình khác.
-- `@AfterEach` cleanup theo đúng SKU đã tạo, xóa bảng con trước bảng cha.
-- Không có consumer/scheduler riêng vẫn đang ghi theo SKU sau cleanup; nếu có, đổi chiến lược isolation hoặc chờ hoàn thành.
+- Migrations created the schema and `InventoryReservations` has a real transactional implementation.
+- Shortage error in the implementation is `IllegalStateException` or a subtype; production should define a public domain exception and test that exact type.
+- No `@Transactional` on the test class, because these methods observe committed or rolled-back state **managed by the service** once the call returns.
+- `@BeforeEach` creates a fresh helper per test; JUnit Jupiter's default test instance lifecycle is also per-method unless altered.
+- `@AfterEach` cleans up only the created SKU, deleting child rows before parent rows.
+- No consumer/scheduler continues writing for that SKU after cleanup; otherwise tighten isolation or await completion.
 
-Hai bài này có thể chạy theo thứ tự bất kỳ, và có khả năng chạy đồng thời về **data key**, nhưng kết luận parallel-safe còn phụ thuộc toàn bộ hạ tầng/lifecycle chứ không chỉ helper.
+These two tests can run in any order and avoid **data-key collisions**, though full parallel safety still depends on overall infrastructure and lifecycle configuration rather than the helper alone.
 
-### 8.3. Vì sao đọc DB bằng JDBC là chấp nhận được trong test?
+### 8.3. Why Is Reading the DB with JDBC Acceptable in Tests?
 
-Trong production, Ordering không được sửa bảng Inventory; nó chỉ gọi API công khai. Nhưng ở **test của module owner Inventory**, `JdbcTemplate` là test infrastructure để seed/đọc hậu điều kiện, không phải business dependency xuyên module.
+In production, Ordering must not touch Inventory tables; it calls only the public API. Yet in **the owning module Inventory's tests**, `JdbcTemplate` is test infrastructure for seeding and reading postconditions—not a cross-module business dependency.
 
-Nếu test chỉ gọi thẳng `ReservationRepository.save(...)`, nó không kiểm tra logic `InventoryReservations.reserve(...)`. Ngược lại, test này gọi API công khai và dùng SQL để xác nhận hậu điều kiện — đúng mục tiêu module boundary.
+If a test merely called `ReservationRepository.save(...)`, it would skip `InventoryReservations.reserve(...)` logic. Calling the public API and verifying postconditions via SQL directly serves module-boundary testing.
 
-## 9. Tạo ID test: ổn định kỳ vọng, không cố định mọi giá trị
+## 9. Generating Test IDs: Stable Expectations Without Hardcoding Every Value
 
-Có hai yêu cầu đôi khi tưởng mâu thuẫn:
+Two seemingly conflicting goals arise:
 
-- Khi test đọc log/failure, muốn ID có thể liên hệ rõ với scenario.
-- Khi test chạy lặp và song song trên database chung, không muốn hai test dùng cùng primary key.
+- When inspecting logs/failures, IDs should trace cleanly back to a scenario.
+- When running repeatedly and in parallel against a shared DB, two tests must never collide on primary keys.
 
-Giải pháp là **tách định danh do test tạo và điều kiện kỳ vọng**.
+The solution is **decoupling generated test identifiers from expected invariants**.
 
-### 9.1. UUID cho scenario data
+### 9.1. UUIDs for Scenario Data
 
 ```java
 UUID requestId = UUID.randomUUID();
 String sku = "IT-" + UUID.randomUUID();
 ```
 
-Giá trị ID có thể thay đổi mỗi lần chạy nhưng assertion vẫn deterministic:
+Actual ID values vary per run while assertions remain deterministic:
 
 ```java
 assertThat(fixture.reservationCount(requestId)).isEqualTo(1);
 ```
 
-Không cần biết UUID sẽ là gì trước khi test bắt đầu.
+There is no need to know the UUID value before the test starts.
 
-### 9.2. Fixed UUID khi bài test cần xác minh giá trị cụ thể
+### 9.2. Fixed UUIDs When a Test Verifies Specific Values
 
-Một test serialization hoặc migration có thể cần:
+A serialization or migration test may need:
 
 ```java
 UUID requestId = UUID.fromString(
@@ -634,28 +634,28 @@ UUID requestId = UUID.fromString(
 );
 ```
 
-ID cố định hữu ích cho test **ở database/schema riêng**, nhưng nếu hai job cùng dùng DB shared, hai fixture cố định vẫn có thể trùng. Đừng lựa chọn ID cố định vì “deterministic” rồi quên phạm vi độc quyền của dữ liệu.
+Fixed IDs work cleanly **in dedicated databases/schemas**, yet collide if two jobs share a DB. Never pick fixed IDs for “determinism” while forgetting data exclusivity.
 
-### 9.3. Sequence và `IDENTITY`
+### 9.3. Sequences and `IDENTITY`
 
-Không assert ID auto-increment bắt đầu ở `1` hoặc tăng liên tục. Với PostgreSQL, `nextval()` không được rollback giống hàng dữ liệu. Sau một test rollback hoặc insert thất bại, sequence vẫn có thể tăng. Hãy assert ID không null, unique khi cần, và liên hệ tới request/business key.
+Never assert that auto-increment IDs start at `1` or increment contiguously. In PostgreSQL, `nextval()` does not roll back like data rows. After a rolled-back test or failed insert, sequences still advance. Assert that IDs are non-null, unique where required, and linked to the request/business key.
 
-### 9.4. Random có seed cho dữ liệu số lượng lớn
+### 9.4. Seeded Randomness for Large Datasets
 
-Với property-based test hoặc generator cần tạo 1000 record, dùng một `seed` được ghi trong failure message giúp tái hiện dữ liệu:
+For property-based tests or generators creating 1,000 rows, log the `seed` in failure messages so datasets reproduce:
 
 ```java
 long seed = 20261126L;
 Random random = new Random(seed);
 ```
 
-**Không** dùng random để quyết định kết quả assertion rồi để test “tùy may mắn”. Nếu nhiều test chạy song song, mỗi test cần generator instance riêng, không dùng shared mutable `Random` dẫn tới chuỗi phụ thuộc lịch gọi giữa các test.
+**Never** use randomness to decide assertion outcomes and leave tests “to luck.” When tests run in parallel, give each test its own generator instance rather than sharing a mutable `Random` whose call sequence varies with scheduling.
 
-## 10. Thời gian là một phần của fixture
+## 10. Time Is Part of the Fixture
 
-Đối với reservation expiry, payment deadline hay lịch giao hàng, dữ liệu đầu vào bao gồm **thời gian hiện tại**. Sử dụng `Clock` inject được sẽ giúp test không phụ thuộc thứ tự hoặc tốc độ CI.
+For reservation expirations, payment deadlines, or delivery schedules, input data includes **current time**. Injecting `Clock` keeps tests independent of execution order and CI speed.
 
-### 10.1. Production service nhận `Clock`
+### 10.1. Production Service Accepting `Clock`
 
 ```java
 @Service
@@ -673,9 +673,9 @@ class ReservationExpiryPolicy {
 }
 ```
 
-Các import: `java.time.Clock`, `java.time.Instant`, `java.time.Duration`, `org.springframework.stereotype.Service`. Production cần định nghĩa bean `Clock` rõ ràng, ví dụ `Clock.systemUTC()`, ở cấu hình hạ tầng thuộc đúng module/configuration.
+Imports: `java.time.Clock`, `java.time.Instant`, `java.time.Duration`, `org.springframework.stereotype.Service`. Production configuration must expose an explicit `Clock` bean, e.g., `Clock.systemUTC()`, in the proper infrastructure module/config.
 
-### 10.2. Test dùng thời gian cố định
+### 10.2. Tests Using a Fixed Time
 
 ```java
 @TestConfiguration
@@ -692,9 +692,9 @@ static class FixedClockTestConfig {
 }
 ```
 
-Khai báo `@Import(FixedClockTestConfig.class)` tại lớp test cần cấu hình này. Import tương ứng: `org.springframework.boot.test.context.TestConfiguration`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Primary`, `org.springframework.context.annotation.Import`, `java.time.Clock`, `java.time.Instant`, `java.time.ZoneOffset`.
+Register `@Import(FixedClockTestConfig.class)` on the test class needing it. Required imports: `org.springframework.boot.test.context.TestConfiguration`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Primary`, `org.springframework.context.annotation.Import`, `java.time.Clock`, `java.time.Instant`, `java.time.ZoneOffset`.
 
-Một assertion:
+An assertion:
 
 ```java
 assertThat(policy.expiresAt()).isEqualTo(
@@ -702,48 +702,48 @@ assertThat(policy.expiresAt()).isEqualTo(
 );
 ```
 
-Đây là **trích đoạn**; đưa code vào dự án cần bean production, class test và `@Autowired` đúng.
+This is an **excerpt**; applying it requires production beans, a test class, and proper `@Autowired` wiring.
 
-### 10.3. Tránh bean clock có mutable state chia sẻ
+### 10.3. Avoid Shared Mutable Clock Beans
 
-Nếu `MutableClock` được đặt trong Spring singleton rồi test A đặt giờ `10:00`, test B đặt `11:00`, hai test có thể va chạm dù không ghi cùng bảng. Có thể dùng:
+If a `MutableClock` sits in a Spring singleton and Test A sets `10:00` while Test B sets `11:00`, both tests collide even if they never touch the same DB table. Prefer:
 
-- `Clock.fixed` immutable theo một test context ổn định.
-- Instance policy/service thuần Java với Clock riêng cho unit test.
-- Context hoặc resource isolation nếu mỗi test cần sửa clock khác nhau.
-- Khôi phục đúng state với serialization khi cần, nhưng không lạm dụng context mutable global.
+- Immutable `Clock.fixed` within a stable test context.
+- Pure Java policy/service instances with per-test `Clock` in unit tests.
+- Context or resource isolation when different tests must mutate clocks.
+- Serializing/restoring state when necessary, without abusing global mutable context state.
 
-Không dùng cùng một global fake clock rồi trông chờ `@Rollback` database dọn cả trạng thái JVM.
+Never share one global fake clock and expect DB `@Rollback` to reset JVM state.
 
-## 11. Test lifecycle: `@BeforeEach`, `@AfterEach` và callback Spring
+## 11. Test Lifecycle: `@BeforeEach`, `@AfterEach`, and Spring Callbacks
 
-Với JUnit Jupiter, mỗi bài test có thể được thiết kế thành:
+With JUnit Jupiter, structure each test as:
 
 ```java
 @BeforeEach
 void setUp() {
-    // Tạo fixture owner mới, seed tiền điều kiện phù hợp.
+    // Create a fresh fixture owner and seed required preconditions.
 }
 
 @Test
 void scenario() {
-    // Khi test bắt đầu, Given đã được xác định.
+    // When the test begins, Given is already established.
 }
 
 @AfterEach
 void tearDown() {
-    // Dọn tài nguyên do scenario sở hữu.
+    // Clean up resources owned by this scenario.
 }
 ```
 
-Nếu Spring Test có test-managed transaction:
+When Spring Test manages a transaction:
 
-- `@BeforeEach` và `@AfterEach` thường chạy **trong transaction của test**.
-- `@BeforeTransaction` chạy **trước** transaction của test.
-- `@AfterTransaction` chạy **sau khi** transaction của test kết thúc.
-- `@BeforeAll` không tự thuộc transaction của từng test.
+- `@BeforeEach` and `@AfterEach` typically run **inside the test transaction**.
+- `@BeforeTransaction` runs **before** the test transaction opens.
+- `@AfterTransaction` runs **after** the test transaction finishes.
+- `@BeforeAll` does not belong to individual test transactions.
 
-### 11.1. Khi nào rollback là cleanup đủ?
+### 11.1. When Is Rollback Sufficient Cleanup?
 
 ```java
 @ApplicationModuleTest
@@ -752,18 +752,18 @@ class InventoryTransactionalTests {
 
     @Test
     void storesReservationThenRollsBack() {
-        // Seed và reserve cùng tham gia test transaction.
+        // Seed and reserve both join the test transaction.
     }
 }
 ```
 
-Nếu **toàn bộ** fixture và thay đổi đều tham gia test-managed transaction, rollback mặc định có thể dọn chúng. Nhưng nếu service gọi `REQUIRES_NEW`, worker khác hoặc gửi message ngoài DB, những tác dụng đó có thể tồn tại.
+If **all** fixtures and mutations participate in the test-managed transaction, default rollback cleans them up. Yet if the service invokes `REQUIRES_NEW`, spawns another worker, or sends external messages, those side effects persist.
 
-**Không kết luận** test này đã chứng minh service production tự commit/rollback đúng. Service `REQUIRED` có thể chỉ tham gia transaction do test mở và chưa commit khi method trả kết quả.
+**Never conclude** this test proved production services commit/roll back cleanly on their own. A `REQUIRED` service may simply join the test transaction without committing before returning.
 
-### 11.2. Dùng `@BeforeTransaction`/`@AfterTransaction` có chủ đích
+### 11.2. Using `@BeforeTransaction`/`@AfterTransaction` Intentionally
 
-Ví dụ để xác minh rollback đưa DB về một **baseline đã commit**:
+To verify rollback restores the DB to a **committed baseline**:
 
 ```java
 @ApplicationModuleTest
@@ -772,62 +772,62 @@ class InventoryRollbackStateTests {
 
     @BeforeTransaction
     void seedCommittedBaseline() {
-        // Seed dữ liệu bên ngoài test transaction.
+        // Seed data outside the test transaction.
     }
 
     @Test
     void performsWorkInsideTransaction() {
-        // Thay đổi nhưng không commit.
+        // Mutate state without committing.
     }
 
     @AfterTransaction
     void verifiesAndCleansBaseline() {
-        // Kiểm tra sau rollback rồi dọn dữ liệu đã commit.
+        // Inspect post-rollback state, then clean up committed fixtures.
     }
 }
 ```
 
-Đây là khung mô tả lifecycle; cần thêm fixture, API gọi và assertion cụ thể. Không seed trong `@BeforeEach` rồi ở `@AfterTransaction` lại mong fixture vẫn còn: seed đó thường cũng bị rollback nếu thuộc test transaction.
+This is a lifecycle skeleton; add concrete fixtures, API calls, and assertions. Never seed in `@BeforeEach` and expect `@AfterTransaction` to still see those rows: fixtures inside the test transaction normally roll back too.
 
-### 11.3. `@TestInstance(PER_CLASS)` và mutable test fields
+### 11.3. `@TestInstance(PER_CLASS)` and Mutable Test Fields
 
-JUnit Jupiter mặc định thường dùng test instance mới cho mỗi method. Khi chuyển sang `@TestInstance(PER_CLASS)`, các field mutable có thể được chia sẻ giữa methods; nếu chạy parallel sẽ dễ sinh race hoặc phụ thuộc thứ tự. Dùng `PER_CLASS` khi có lý do rõ và bảo đảm state được reset/cô lập đúng.
+JUnit Jupiter creates a fresh test instance per method by default. Switching to `@TestInstance(PER_CLASS)` shares mutable fields across methods, inviting races or order dependencies under parallel execution. Use `PER_CLASS` only with clear justification and strict state isolation/resets.
 
-## 12. `@Sql` mode, rollback và dữ liệu đã commit
+## 12. `@Sql` Modes, Rollback, and Committed Data
 
-Spring Test `@Sql` có nhiều cách chạy script; đừng coi toàn bộ là “seed tạm luôn rollback”.
+Spring Test `@Sql` can run scripts in different ways; never treat all of them as “temporary seeds that always roll back.”
 
-| Cách seed | Khả năng visibility | Dọn bằng rollback test? |
+| Seeding approach | Visibility | Cleaned by test rollback? |
 | --- | --- | --- |
-| `@Sql` tham gia test transaction | Thread trong cùng transaction thấy dữ liệu; thread khác có thể chưa thấy | Có, nếu không có commit khác |
-| `@SqlConfig(transactionMode=ISOLATED)` | Fixture được commit riêng theo cấu hình phù hợp | **Không**, cần cleanup ngoài |
-| `JdbcTemplate` trong test không transactional | Thường auto-commit từng statement | **Không**, cần cleanup |
-| `@BeforeTransaction` seed bằng JDBC | Thường đã commit trước test transaction | **Không**, cần cleanup |
-| Service `@Transactional(REQUIRES_NEW)` | Giao dịch riêng có thể commit | **Không** theo rollback transaction ngoài |
-| HTTP request `RANDOM_PORT` | Service server thread tự quản transaction | **Không** theo rollback của JUnit thread |
+| `@Sql` joining test transaction | Same-transaction threads see data; other threads may not | Yes, unless committed elsewhere |
+| `@SqlConfig(transactionMode=ISOLATED)` | Fixture commits independently per configuration | **No**, requires explicit cleanup |
+| `JdbcTemplate` in non-transactional test | Usually auto-commits per statement | **No**, requires cleanup |
+| `@BeforeTransaction` JDBC seed | Normally committed prior to test transaction | **No**, requires cleanup |
+| `@Transactional(REQUIRES_NEW)` service | Inner transaction can commit independently | **No** via outer rollback |
+| `RANDOM_PORT` HTTP request | Server thread manages its own transactions | **No** via JUnit-thread rollback |
 
-### 12.1. Fixture cho concurrency phải commit trước
+### 12.1. Concurrency Fixtures Must Commit First
 
-Một concurrency test tạo hai thread cùng giữ hàng cần một SKU có `available=1` mà **cả hai đều nhìn thấy**. Nếu seed trong test-managed transaction chưa commit, worker thread có thể báo không tìm thấy SKU. Khi đó test thất bại vì fixture visibility, không chứng minh được concurrency bug.
+A concurrency test spawning two threads to reserve stock needs an `available=1` SKU that **both threads can see**. If seeded inside an uncommitted test-managed transaction, worker threads report SKU not found. The test then fails from fixture visibility rather than proving a concurrency bug.
 
-### 12.2. Fixture setup không nên làm phát event nghiệp vụ ngoài ý muốn
+### 12.2. Fixture Setup Should Not Trigger Unintended Business Events
 
-Nếu cần dựng một reservation đã tồn tại, gọi `InventoryReservations.reserve(...)` để seed có thể:
+If you need an existing reservation, calling `InventoryReservations.reserve(...)` to seed it can:
 
-- Trừ tồn thực.
+- Actually decrement stock.
 - Publish `StockReserved`.
-- Khởi động Fulfillment listener.
-- Ghi event registry.
+- Trigger Fulfillment listeners.
+- Write to the event registry.
 
-Điều này có thể là **đúng** nếu test đang kiểm tra workflow đầy đủ. Nhưng với test “request đã tồn tại và cần retry”, đôi khi nên seed state qua test infrastructure (SQL hoặc builder) để không kích hoạt side effect không thuộc `Given`.
+That may be **desirable** when testing a full workflow. Yet for a “request already exists and must retry” test, seeding state via test infrastructure (SQL or builders) avoids firing side effects outside `Given`.
 
-Hãy ghi rõ mục tiêu: **fixture bằng API** để giữ invariant xuyên module, hay **fixture bằng SQL** để dựng một trạng thái xác định mà không chạy tác dụng nghiệp vụ? Cả hai có thể hợp lệ khi phạm vi phù hợp.
+State the intent explicitly: **API-based fixtures** to uphold cross-module invariants, or **SQL-based fixtures** to construct a known state without firing business side effects? Both are valid in the right context.
 
-## 13. PostgreSQL/Testcontainers: tách môi trường để fixture đáng tin
+## 13. PostgreSQL/Testcontainers: Isolating Environments for Reliable Fixtures
 
-Một fixture được thiết kế đẹp vẫn có thể không độc lập nếu tất cả test chạy trên một database lâu đời, có dữ liệu từ lần chạy trước. Vì vậy, các bài database/module test rủi ro cao nên chạy trên một **database test được cấp và kiểm soát vòng đời**.
+Even a well-crafted fixture loses independence if every test runs on a long-lived database holding leftovers from prior runs. Therefore, high-risk database/module tests should run against a **lifecycle-controlled test database**.
 
-### 13.1. Khung `@ApplicationModuleTest` với PostgreSQL
+### 13.1. `@ApplicationModuleTest` Skeleton with PostgreSQL
 
 ```java
 package com.example.shop.inventory;
@@ -847,17 +847,17 @@ class InventoryPostgresFixtureTests {
     static PostgreSQLContainer<?> postgres =
         new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Bổ sung @Test và @Autowired service, JdbcTemplate, fixture.
+    // Add @Test and @Autowired service, JdbcTemplate, fixtures.
 }
 ```
 
-Đây là **khung kết nối**, chưa có test assertion. `@ServiceConnection` cần Spring Boot có tích hợp Testcontainers tương ứng (ví dụ dòng 3.1+) và các dependency thích hợp. Test cần PostgreSQL JDBC driver, Testcontainers PostgreSQL/JUnit Jupiter, runtime hỗ trợ container, Spring Modulith test và migration được cấu hình.
+This is a **connection skeleton** without assertions yet. `@ServiceConnection` requires Spring Boot Testcontainers integration (e.g., 3.1+) and compatible dependencies. Tests need the PostgreSQL JDBC driver, Testcontainers PostgreSQL/JUnit Jupiter, a container runtime, Spring Modulith test starter, and configured migrations.
 
-`postgres:16-alpine` chỉ là major version minh họa. Nếu production dùng PostgreSQL version/extension khác, hãy chọn engine tương ứng cho những test phụ thuộc transaction, locking, index và SQL dialect.
+`postgres:16-alpine` is an illustrative major version. If production uses another PostgreSQL version or extensions, match them in tests covering transactions, locking, indexes, and SQL dialects.
 
-### 13.2. Testcontainers không tự tạo schema nghiệp vụ
+### 13.2. Testcontainers Does Not Create Business Schemas Automatically
 
-Database mới không tự có `inventory_stock` hoặc `stock_reservation`. Với Flyway/JPA, cấu hình test minh họa:
+A fresh database has neither `inventory_stock` nor `stock_reservation`. With Flyway/JPA, illustrative test configuration is:
 
 ```properties
 spring.flyway.enabled=true
@@ -865,84 +865,84 @@ spring.flyway.locations=classpath:db/migration
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Khi dự án dùng Flyway, các migration production phải tạo schema trước khi fixture/test truy vấn. Hibernate `validate` giúp bắt một số lệch mapping nhưng **không tự xác minh mọi unique/check/index**. Không dùng `ddl-auto=create-drop` để biến schema thử nghiệm thành cấu trúc khác production chỉ nhằm cho test CRUD xanh.
+When using Flyway, production migrations must build the schema before fixtures/tests run. Hibernate `validate` catches certain mapping drifts yet **does not verify all unique/check constraints or indexes**. Never use `ddl-auto=create-drop` to create a test-only schema differing from production just so CRUD tests pass.
 
-### 13.3. Một container không tương đương một database cho mỗi test
+### 13.3. One Container Does Not Equal One Database Per Test
 
-`static @Container` thường được dùng chung bởi các method trong một test class. Nếu các method chạy đồng thời, chúng vẫn có thể đụng cùng bảng và fixture.
+`static @Container` is shared by methods within a test class. If methods execute concurrently, they still contend on the same tables and fixtures.
 
-Các chiến lược:
+Strategies:
 
-| Mức isolation | Cách làm | Lưu ý |
+| Isolation level | Implementation | Caveats |
 | --- | --- | --- |
-| Container riêng theo class | Mỗi class có DB vật lý riêng | Cần bảo đảm Spring context cache không giữ datasource tới container đã stop |
-| Container dùng chung, schema riêng theo class/suite | Giảm startup | Cấu hình Flyway, JPA và native SQL trỏ cùng schema |
-| Database dùng chung, SKU/request riêng theo method | Nhanh | Mọi query/cleanup/listener phải lọc theo namespace |
-| Suite tuần tự trên DB riêng | Phù hợp script reset toàn bảng | Không được chia sẻ với fork/CI job khác |
+| Container per class | Each class gets its own physical DB | Ensure Spring context cache does not retain datasources to stopped containers |
+| Shared container, schema per class/suite | Cuts startup cost | Point Flyway, JPA, and native SQL to the exact same schema |
+| Shared DB, SKU/request ID per method | Fast | Every query, cleanup, and listener must filter by namespace |
+| Sequential suite on dedicated DB | Suits whole-table reset scripts | Never share with other forks/CI jobs |
 
-Testcontainers có thể giảm xác suất gặp state từ lần chạy trước, nhưng **chỉ chính sách isolation** mới bảo đảm fixture của mỗi test không đụng nhau khi parallel.
+Testcontainers reduces leftover state from prior builds, yet **only an explicit isolation policy** prevents test fixtures from colliding under parallel runs.
 
-### 13.4. Chú ý Spring test context caching
+### 13.4. Watch Out for Spring Test Context Caching
 
-Spring có thể cache `ApplicationContext` giữa các lớp có cấu hình phù hợp. Nếu class A kết thúc và static container bị dừng, nhưng context cũ vẫn được class B tái sử dụng, datasource có thể trỏ tới container không còn sống.
+Spring caches `ApplicationContext` across classes with matching configs. If Class A finishes and stops its static container while Class B reuses the cached context, the datasource points at a dead container.
 
-Vì vậy:
+Therefore:
 
-- Chọn lifecycle container phù hợp với lifecycle context.
-- Với singleton container cho cả suite/JVM, giữ container sống đủ lâu và tách data state.
-- Với per-class container, cấu hình context scope/cache sao cho không dùng lại connection chết.
-- Đừng dùng `@DirtiesContext` như cách dọn bảng: nó reset context, **không đảm bảo xóa DB**.
+- Align container lifecycle with context lifecycle.
+- With a suite/JVM-wide singleton container, keep it alive throughout and isolate data state.
+- With per-class containers, scope contexts/caches so dead connections are never reused.
+- Never use `@DirtiesContext` as table cleanup: it resets contexts, **not database rows**.
 
-Đây là lý do cần chạy **cả suite nhiều class**, không chỉ từng test class độc lập.
+That is why you must run **multi-class suites**, not just isolated single classes.
 
-## 14. Kiểm thử transaction production mà không tạo phụ thuộc thứ tự
+## 14. Testing Production Transactions Without Creating Order Dependencies
 
-Trong bài ví dụ `InventoryOrderIndependentTests`, lớp test **không** có `@Transactional`. Khi gọi `inventory.reserve(...)` qua Spring proxy, service `@Transactional(REQUIRED)` có thể tự mở/commit transaction, và truy vấn JDBC sau lời gọi quan sát state đã commit.
+In `InventoryOrderIndependentTests`, the test class **omits** `@Transactional`. Calling `inventory.reserve(...)` through the Spring proxy lets the `@Transactional(REQUIRED)` service open/commit its own transaction, and subsequent JDBC queries observe committed state.
 
-### 14.1. Tại sao cần cả test rollback và test commit?
+### 14.1. Why Do You Need Both Rollback Tests and Commit Tests?
 
-| Kiểu test | Mục tiêu chính | State còn lại sau test |
+| Test style | Primary goal | Remaining state after test |
 | --- | --- | --- |
-| `@Transactional` ở cấp test | Test logic DB trong transaction và rollback để dọn | Thường không còn các thay đổi cùng transaction |
-| Không `@Transactional` ở cấp test | Kiểm chứng service tự commit/rollback đúng | Có thể còn các thay đổi đã commit |
-| `TestTransaction.end()` sau `flagForCommit()` | Quan sát state sau commit test transaction có chủ đích | Phần đã commit không được rollback cuối test |
-| Integration test HTTP `RANDOM_PORT` | Kiểm tra server-side transaction thực | Có thể còn state server đã commit |
+| `@Transactional` on test | Test DB logic in-tx and roll back to clean up | Usually zero same-transaction changes remain |
+| No `@Transactional` on test | Verify service commits/rolls back properly on its own | Committed changes may remain |
+| `TestTransaction.end()` after `flagForCommit()` | Inspect state after intentional test-tx commit | Committed portion cannot roll back at test end |
+| `RANDOM_PORT` HTTP integration | Verify real server-side transactions | Server-committed state may remain |
 
-**Không nên** gắn `@Transactional` đồng loạt lên mọi test chỉ để đạt thứ tự độc lập. Cách đó có thể che mất `AFTER_COMMIT`, lỗi ở commit và sai ranh giới transaction production.
+**Never** slap `@Transactional` onto every test merely to achieve order independence. Doing so hides `AFTER_COMMIT`, commit-time errors, and broken production transaction boundaries.
 
-### 14.2. Kiểm tra rollback của service có lỗi giữa hai bước
+### 14.2. Testing Service Rollback on Mid-Operation Failures
 
-Kịch bản:
+Scenario:
 
 ```text
 Given:
   SKU-X.available = 5
-  requestId R chưa tồn tại
+  requestId R does not exist yet
 
 When:
-  service trừ tồn 2
-  INSERT stock_reservation phát sinh lỗi có chủ đích
-  service transaction kết thúc bằng rollback
+  service decrements stock by 2
+  INSERT stock_reservation intentionally throws
+  service transaction finishes with rollback
 
 Then:
   SKU-X.available = 5
-  không có reservation mới không hợp lệ
+  no invalid new reservation exists
 ```
 
-Test cần:
+Tests must:
 
-1. Tự seed SKU-X với fixture **đã commit**.
-2. Gây lỗi **sau giảm tồn**, không chỉ ném exception trước khi vào service.
-3. Gọi bean Spring thực qua proxy.
-4. Để transaction lỗi kết thúc.
-5. Đọc lại DB bằng connection/transaction mới.
-6. Dọn SKU-X theo namespace hoặc hủy schema riêng.
+1. Seed `SKU-X` using a **committed** fixture.
+2. Induce the failure **after decrementing stock**, not before entering the service.
+3. Call the real Spring bean through its proxy.
+4. Let the failed transaction conclude.
+5. Re-read the DB via a fresh connection/transaction.
+6. Clean up `SKU-X` by namespace or destroy the dedicated schema.
 
-Nếu SQL lỗi ở PostgreSQL, transaction đang hoạt động thường ở trạng thái aborted cho tới rollback. Không tiếp tục SELECT trong transaction lỗi rồi kết luận database hỏng.
+On PostgreSQL SQL errors, the active transaction enters an aborted state until rolled back. Never keep `SELECT`ing inside the aborted transaction and conclude the database is broken.
 
-### 14.3. Khi request ID đã tồn tại
+### 14.3. When Request ID Already Exists
 
-Một test idempotency cần **tự tạo request đã xử lý** ngay trong `Given`:
+An idempotency test must **create its own already-processed request** inside `Given`:
 
 ```java
 String sku = fixture.stockWithAvailable(5);
@@ -952,63 +952,63 @@ var first = inventory.reserve(
     new ReserveStock(sku, 2, requestId)
 );
 
-// Act của test là lần gọi thứ hai với cùng requestId.
-// Contract idempotency có thể trả receipt cũ hoặc lỗi có ý nghĩa;
-// cần kiểm tra theo semantics production đã xác định.
+// The test's Act is the second call with the same requestId.
+// The idempotency contract may return the prior receipt or a meaningful error;
+// verify against the defined production semantics.
 ```
 
-Không nên dựa vào bài `reservesTwoUnits()` để “chuẩn bị” request cho một bài test khác. Nếu service chỉ dựa vào constraint `UNIQUE(request_id)` và trả lỗi khi gửi lại, test phải xác minh đúng policy đó; không tự giả định đã hỗ trợ idempotent replay.
+Never depend on `reservesTwoUnits()` to “prepare” a request for another test. If the service relies solely on `UNIQUE(request_id)` and rejects duplicates, test that exact policy rather than assuming idempotent replay is implemented.
 
-## 15. Dữ liệu sau migration: schema và fixture là hai vòng đời
+## 15. Post-Migration Data: Schemas and Fixtures Have Two Lifecycles
 
-Một test upgrade schema có thể cần dựng database ở version cũ, seed dữ liệu lịch sử, rồi chạy migration mới. Đây là **một scenario độc lập**, không phải chuỗi ba bài test phụ thuộc nhau.
+A schema upgrade test may initialize an old version, seed legacy rows, and apply the new migration. That is **one self-contained scenario**, never a chain of three mutually dependent tests.
 
-### 15.1. Phản mẫu: ba test cùng chia một database version
+### 15.1. Anti-Pattern: Three Tests Sharing One Database Version
 
 ```text
 Test A: migrate V1
 Test B: seed legacy reservation
-Test C: migrate V2 và assert
+Test C: migrate V2 and assert
 ```
 
-Nếu runner đổi thứ tự, Test C chạy trên database chưa có V1 hoặc Test B insert vào schema mới. Không nên dùng JUnit test ordering để nối các bước phụ thuộc của **một workflow nâng cấp duy nhất**.
+If the runner reorders tests, Test C runs without `V1` or Test B inserts into the new schema. Never use JUnit method ordering to stitch together steps of **a single upgrade workflow**.
 
-### 15.2. Gộp vào một test nâng cấp có kiểm soát
+### 15.2. Combine into One Controlled Upgrade Test
 
 ```text
-Một test upgrade:
-  1. Cấp PostgreSQL database mới.
-  2. Chạy migration tới V1.
-  3. Seed dữ liệu hợp lệ theo schema V1, COMMIT.
-  4. Chạy các migration còn lại đến V2.
-  5. Assert dữ liệu cũ vẫn đúng + schema mới hợp lệ.
-  6. Hủy database hoặc schema đã cấp.
+Single upgrade test:
+  1. Provision a fresh PostgreSQL database.
+  2. Migrate up to V1.
+  3. Seed valid data matching V1 schema, COMMIT.
+  4. Apply remaining migrations through V2.
+  5. Assert legacy data remains intact + new schema is valid.
+  6. Tear down the provisioned database or schema.
 ```
 
-Các bước thuộc **cùng một test scenario**; không cần test khác chạy trước. Khi dùng Flyway có thể cấu hình `target("1")` trong một test harness độc lập, sau đó tạo Flyway instance khác chạy đến latest trên **cùng database test tạm**.
+All steps belong to **one test scenario**; no prior test needs to run first. With Flyway, set `target("1")` in an isolated harness, then run a second Flyway pass to latest on **the same temporary test database**.
 
-### 15.3. Không trộn reference data và migration tùy tiện
+### 15.3. Never Mix Reference Data and Migrations Carelessly
 
-Nếu migration tạo `currency_codes` hoặc trạng thái chuẩn như dữ liệu reference bắt buộc, fixture không nên xóa bảng đó rồi mong module hoạt động. Ngược lại, migration không nên chèn hàng triệu order hoặc reservation chỉ để làm dữ liệu test.
+If migrations insert `currency_codes` or standard statuses as required reference data, fixtures must not wipe that table and expect modules to work. Conversely, migrations must not insert millions of orders or reservations purely as test data.
 
-Một phân chia hợp lý:
+A clean separation:
 
 ```text
-Migration/seed reference:
-  schema, constraints, reference codes cần thiết và có version.
+Migrations / reference seeds:
+  schemas, constraints, required versioned reference codes.
 
-Fixture per test:
-  products/stock/orders/payments/reservations thuộc scenario.
+Per-test fixtures:
+  scenario-specific products/stock/orders/payments/reservations.
 
 Integration environment:
-  event registry, broker topics và config được cấp theo suite/job.
+  event registry, broker topics, and suite/job-scoped configuration.
 ```
 
-### 15.4. Ưu tiên dữ liệu giống nghiệp vụ, không chỉ “đủ hàng”
+### 15.4. Prefer Business-Realistic Data Over “Just Enough Stock”
 
-Khi cần test Order có giá trị tiền, tạo fixture nhất quán về currency, quantity, price snapshot, trạng thái payment và thời điểm. Dữ liệu vô nghĩa chỉ để vượt constraint có thể khiến test che regression ở bước xử lý thực.
+When testing Orders with monetary totals, craft consistent currencies, quantities, price snapshots, payment statuses, and timestamps. Meaningless dummy values added just to appease constraints can mask real processing regressions.
 
-Ví dụ tiền điều kiện:
+Example preconditions:
 
 ```text
 Product SKU-P:
@@ -1022,13 +1022,13 @@ Order request:
   expectedSubtotal = 500_000 VND
 ```
 
-Nếu test Inventory không quan tâm giá, **không** cần seed bảng Payment/Price chỉ để làm test “đầy đủ”; hãy giữ fixture nhỏ nhất vẫn phản ánh invariant đang kiểm chứng.
+If an Inventory test does not care about pricing, **do not** seed Payment/Price tables just to look “complete”; keep fixtures minimal while faithfully representing the invariant under test.
 
-## 16. Thiết kế dữ liệu xuyên module mà không mở repository
+## 16. Designing Cross-Module Data Without Exposing Repositories
 
-Khi Ordering cần đặt đơn và giữ hàng, `ordering` không được inject `inventory.internal.StockJpaRepository` chỉ để setup production data. Module boundary và test fixture là hai vấn đề cần giải quyết riêng.
+When Ordering needs to place an order and reserve stock, `ordering` must not inject `inventory.internal.StockJpaRepository` even for setup convenience. Module boundaries and test fixtures are separate concerns.
 
-### 16.1. Công bố hợp đồng module
+### 16.1. Publish Module Contracts
 
 ```java
 // inventory/reservations/package-info.java
@@ -1044,9 +1044,9 @@ package com.example.shop.inventory.reservations;
 package com.example.shop.ordering;
 ```
 
-Với thiết kế này, Ordering gọi `InventoryReservations.reserve(...)`, không import entity/repository nội bộ.
+With this design, Ordering calls `InventoryReservations.reserve(...)` and never imports internal entities or repositories.
 
-### 16.2. Kiểm chứng kiến trúc
+### 16.2. Verify Architecture
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -1064,19 +1064,19 @@ class ModularityTests {
 }
 ```
 
-`ApplicationModules.verify()` giúp phát hiện phụ thuộc vòng, truy cập kiểu nội bộ của closed module và dependency trái với `allowedDependencies` đã cấu hình. Nó **không**:
+`ApplicationModules.verify()` detects dependency cycles, access to closed-module internals, and dependencies violating `allowedDependencies`. It **does not**:
 
-- Tạo hoặc reset fixture.
-- Phát hiện mọi chuỗi SQL cross-module.
-- Chứng minh transaction đã commit/rollback đúng.
-- Đảm bảo event consumer đã hoàn tất.
-- Phát hiện phụ thuộc thứ tự giữa các test method.
+- Create or reset fixtures.
+- Inspect every cross-module SQL string.
+- Prove transactions committed or rolled back properly.
+- Guarantee event consumers finished.
+- Catch order dependencies among test methods.
 
-Vì thế phải chạy **architecture test và test dữ liệu** cùng nhau. Một test về dữ liệu có thể xanh dù module vi phạm quyền truy cập repository.
+Therefore, run **architecture tests and data tests** together. Data tests can pass even while a module violates repository ownership.
 
-### 16.3. `@ApplicationModuleTest` với dependency trực tiếp
+### 16.3. `@ApplicationModuleTest` with Direct Dependencies
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.shop.ordering;
@@ -1090,29 +1090,29 @@ class OrderingInventoryIntegrationTests {
 
     @Test
     void placingOrderUsesInventoryContract() {
-        // Given: fixture Inventory và Ordering thuộc scenario này.
-        // When: gọi API đặt đơn của Ordering.
-        // Then: đơn + reservation đúng kết quả, không oversell.
+        // Given: Inventory and Ordering fixtures for this scenario.
+        // When: invoke Ordering's place-order API.
+        // Then: order + reservation reach valid states, no oversell.
     }
 }
 ```
 
-Đây là **khung thiết kế**, chưa có assertion thực thi. `DIRECT_DEPENDENCIES` cho phép bootstrap module và các dependency trực tiếp theo đồ thị, nhưng **không tự tách database**. `STANDALONE` phù hợp khi chỉ kiểm thử Inventory; `ALL_DEPENDENCIES` cần dùng khi thực sự cần cả dependency bắc cầu.
+This is a **design skeleton** without runnable assertions yet. `DIRECT_DEPENDENCIES` bootstraps the module and its declared direct dependencies without **automatically splitting databases**. `STANDALONE` suits testing Inventory alone; `ALL_DEPENDENCIES` is reserved for cases genuinely needing transitive dependencies.
 
-### 16.4. Fixture trong test không phải API production
+### 16.4. Test Fixtures Are Not Production APIs
 
-Trong integration test, một test helper có thể seed bảng của Inventory để chuẩn bị use case Ordering, nếu có **ràng buộc test rõ** và không bị import vào production. Tuy nhiên:
+In an integration test, a test helper may seed Inventory tables to prepare an Ordering use case, provided **strict test scoping** keeps it out of production imports:
 
-- Đặt helper trong test source set; không xuất bản như API module.
-- Cần đúng dữ liệu owner; không tạo `stock_reservation` sai invariant.
-- Test phải gọi **API Ordering** ở bước When.
-- Query hậu điều kiện có thể dùng SQL nhưng phải giới hạn request ID/scenario.
+- Place helpers in the test source set; never publish them as module APIs.
+- Respect owner invariants; never insert invalid `stock_reservation` rows.
+- Invoke **Ordering's API** in the `When` step.
+- Postcondition SQL queries are allowed if scoped to the scenario's request ID.
 
-Đừng sửa thiết kế production bằng cách để Ordering tự cập nhật `inventory_stock` chỉ vì test setup đơn giản hơn.
+Never weaken production design by letting Ordering update `inventory_stock` directly just to simplify test setup.
 
-## 17. Event test: không để consumer của test trước ảnh hưởng test sau
+## 17. Event Tests: Never Let an Earlier Test's Consumer Affect Later Tests
 
-Giả sử Inventory phát `StockReserved` và Fulfillment tạo `picking_task` khi xử lý event.
+Suppose Inventory publishes `StockReserved` and Fulfillment creates a `picking_task` upon handling it.
 
 ```java
 // inventory/events/package-info.java
@@ -1141,21 +1141,21 @@ public record StockReserved(
 package com.example.shop.fulfillment;
 ```
 
-Fulfillment có thể dùng `@ApplicationModuleListener` với transaction/asynchronous semantics theo phiên bản và cấu hình Spring Modulith. Một test producer chỉ kiểm tra `PublishedEvents` **không tự chứng minh** listener Fulfillment đã xử lý thành công.
+Fulfillment may use `@ApplicationModuleListener` with transactional/asynchronous semantics per Spring Modulith version and configuration. A producer test inspecting only `PublishedEvents` **does not prove** Fulfillment's listener processed the event successfully.
 
-### 17.1. Publication, commit và consume là ba mốc khác nhau
+### 17.1. Publication, Commit, and Consumption Are Three Distinct Checkpoints
 
-| Mốc | Một assertion phù hợp | Kết luận chưa thể rút ra |
+| Checkpoint | Appropriate assertion | Conclusion not yet proven |
 | --- | --- | --- |
-| Event được publish | `PublishedEvents` có đúng payload | DB đã commit |
-| Producer transaction commit | Truy vấn DB sau lời gọi service | Listener đã hoàn tất |
-| Consumer hoàn tất | `picking_task` tồn tại và đúng reservation ID | Mọi consumer khác cũng thành công |
+| Event published | `PublishedEvents` contains matching payload | DB committed |
+| Producer tx committed | DB query after service call returns | Listener finished |
+| Consumer finished | `picking_task` exists with matching reservation ID | All other consumers succeeded too |
 
-Nếu test dùng `@Transactional` ở cấp test và rollback mặc định, event có thể đã được publish nhưng callback `AFTER_COMMIT` không được gọi. Khi test mục tiêu là consumer, phải cho producer **commit thật** và chuẩn bị cleanup phù hợp.
+When a test carries test-level `@Transactional` with default rollback, events publish yet `AFTER_COMMIT` callbacks never fire. When testing consumers, let the producer **truly commit** and arrange proper cleanup.
 
-### 17.2. Dùng `PublishedEvents` trong module test
+### 17.2. Using `PublishedEvents` in Module Tests
 
-Ví dụ trích đoạn:
+Excerpt example:
 
 ```java
 @Autowired PublishedEvents events;
@@ -1180,20 +1180,20 @@ void publishesEventForCurrentRequestOnly() {
 }
 ```
 
-Import `org.springframework.modulith.test.PublishedEvents` cùng các kiểu event/AssertJ phù hợp và đặt đoạn này trong class test có `fixture`, `inventory` đã inject. API filtering có thể có khác biệt giữa các version dependency; mục tiêu là assert **event của đúng scenario** thay vì chỉ đếm mọi event từng đi qua toàn context.
+Import `org.springframework.modulith.test.PublishedEvents` along with matching event/AssertJ types inside a test class with `fixture` and `inventory` injected. Filtering APIs can vary across dependency versions; the goal is asserting **events belonging to the exact scenario** instead of counting every event across the entire context.
 
-### 17.3. Integration test consumer phải chờ có điều kiện
+### 17.3. Consumer Integration Tests Must Await Conditions
 
-Nếu listener chạy bất đồng bộ, test:
+When a listener runs asynchronously, tests should:
 
-1. Tạo stock và request ID riêng.
-2. Gọi service producer, để transaction commit.
-3. Chờ bảng `picking_task` có đúng `reservationId`.
-4. Assert payload/quantity.
-5. Khi cần, phát lại event để test idempotency.
-6. Chỉ cleanup sau khi các worker liên quan đã hoàn tất.
+1. Create distinct stock and request IDs.
+2. Invoke the producer service and let the transaction commit.
+3. Wait until `picking_task` contains the matching `reservationId`.
+4. Assert payload/quantity values.
+5. Replay the event if testing idempotency.
+6. Clean up only after all participating workers finish.
 
-Ví dụ skeleton với Awaitility (nếu dự án có dependency):
+Awaitility skeleton example (if your project includes the dependency):
 
 ```java
 await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
@@ -1205,44 +1205,44 @@ await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
 });
 ```
 
-Cần import `org.awaitility.Awaitility.await` và `java.time.Duration`. Đây là **trích đoạn**, không tự thành test nếu chưa bootstrapped Fulfillment và DB consumer. Tránh `Thread.sleep(1000)` cố định: test có thể lúc xanh lúc đỏ theo máy chạy CI.
+Import `org.awaitility.Awaitility.await` and `java.time.Duration`. This is an **excerpt**, not a runnable test without Fulfillment and consumer DB setup. Avoid fixed `Thread.sleep(1000)` calls, which fluctuate across fast and slow CI runners.
 
-### 17.4. Event Publication Registry có thể giữ state giữa các test
+### 17.4. The Event Publication Registry Can Retain State Across Tests
 
-Khi cấu hình persistence cho Spring Modulith Event Publication Registry:
+When configuring persistence for Spring Modulith's Event Publication Registry:
 
-- Test consumer fail có chủ đích có thể để lại publication chưa hoàn thành.
-- Startup resubmission/retry của context sau có thể xử lý publication cũ.
-- Dữ liệu registry phải được cô lập theo database/schema hoặc có chính sách cleanup theo publication/scenario ID.
-- Không tự hard-code tên bảng registry: nó phụ thuộc persistence module và version.
-- Consumer phải idempotent để event giao lại không tạo hai side effect.
+- Tests intentionally failing consumers leave incomplete publications behind.
+- Startup resubmission/retries in a later context may pick up old publications.
+- Isolate registry data by database/schema or clean up by publication/scenario ID.
+- Never hardcode registry table names blindly: they depend on persistence module and version.
+- Make consumers idempotent so redeliveries never duplicate side effects.
 
-**Không coi rollback producer là cách xóa mọi publication và consumer data**, vì semantics phụ thuộc cách registry/listener thực thi và transaction đã commit.
+**Never rely on producer rollback to erase all publications and consumer rows**, since exact behavior depends on how the registry and listeners commit.
 
-## 18. Test song song khác với concurrency test
+## 18. Parallel Tests Differ from Concurrency Tests
 
-Một test độc lập cần không xung đột với **test khác**. Concurrency test lại **cố ý** cho hai worker cạnh tranh trên cùng business key để xác minh race condition.
+An independent test must never collide with **another test**. A concurrency test **deliberately** races two workers on the same business key to verify race handling.
 
-### 18.1. Hai trục isolation
+### 18.1. Two Axes of Isolation
 
 ```mermaid
 flowchart TD
-    S["Test scenario A<br/>database/namespace riêng"] --> W1["Worker 1"]
+    S["Test scenario A<br/>dedicated database/namespace"] --> W1["Worker 1"]
     S --> W2["Worker 2"]
-    W1 --> K["Cùng SKU-LAST-UNIT"]
+    W1 --> K["Same SKU-LAST-UNIT"]
     W2 --> K
-    X["Test scenario B<br/>database/namespace khác"] --> Y["SKU thuộc B"]
+    X["Test scenario B<br/>different database/namespace"] --> Y["B's own SKU"]
 ```
 
-Giữa scenario A và B, ta cần isolation. **Bên trong scenario A**, hai worker phải dùng cùng SKU để test cạnh tranh thật.
+Between scenarios A and B, isolate strictly. **Inside scenario A**, both workers share the exact same SKU to test genuine contention.
 
-### 18.2. Một concurrency test có Given riêng
+### 18.2. A Concurrency Test with Its Own Given
 
 ```java
 @Test
 void onlyOneCallerReservesLastUnit() throws Exception {
     InventoryFixture fixture = new InventoryFixture(jdbc);
-    String sku = fixture.stockWithAvailable(1); // Đã commit trước worker.
+    String sku = fixture.stockWithAvailable(1); // Committed before workers start.
 
     var pool = Executors.newFixedThreadPool(2);
     var ready = new CountDownLatch(2);
@@ -1251,7 +1251,7 @@ void onlyOneCallerReservesLastUnit() throws Exception {
     Callable<Boolean> attempt = () -> {
         ready.countDown();
         if (!start.await(5, TimeUnit.SECONDS)) {
-            throw new IllegalStateException("Worker chưa khởi động");
+            throw new IllegalStateException("Worker did not start");
         }
         try {
             inventory.reserve(
@@ -1285,38 +1285,38 @@ void onlyOneCallerReservesLastUnit() throws Exception {
 }
 ```
 
-Các import cần bổ sung: `java.util.UUID`, `java.util.concurrent.*`, `java.util.stream.Stream` và exception `InsufficientStock` công khai của Inventory. Đây là **trích đoạn trong lớp test** có `jdbc`, `inventory`; dùng datasource auto-commit hoặc seed được commit độc lập và **không** có `@Transactional` ở cấp test.
+Additional imports: `java.util.UUID`, `java.util.concurrent.*`, `java.util.stream.Stream`, and Inventory's public `InsufficientStock`. This is a **method excerpt inside a test class** providing `jdbc` and `inventory`, using an auto-commit datasource or independently committed seed and **no** test-level `@Transactional`.
 
-**Điểm cần lưu ý trong test thực:** Nếu worker còn treo sau `awaitTermination` timeout, không nên cleanup ngay trong khi thread vẫn có thể ghi. Hãy báo lỗi rõ và dùng database/schema dành riêng cho scenario để hạ tầng test thu hồi an toàn. Ví dụ này giả định hai worker kết thúc trong timeout và cần bổ sung xử lý khi không kết thúc.
+**Practical caveat:** If a worker hangs past `awaitTermination`, do not run cleanup while that thread might still write. Fail loudly and rely on scenario-scoped databases/schemas for safe teardown. This snippet assumes both workers finish within timeout and needs extra handling if they stall.
 
-### 18.3. Assertions phải chứng minh invariant, không chỉ test pass
+### 18.3. Assertions Must Prove Invariants, Not Just That the Test Passed
 
-Để chắc chắn hơn:
+To raise confidence:
 
-- Assert đúng một request thành công theo hợp đồng từ chối ngay.
-- Assert tồn cuối `0`, không âm.
-- Assert đúng **một reservation** cho SKU đó.
-- Assert các exception khác `InsufficientStock` không bị nuốt.
-- Nếu DB dùng retry/serialization failure, test phải theo policy thực thay vì coi mọi lỗi là “hết hàng”.
-- Dùng PostgreSQL production-type, không chỉ mock repository.
+- Assert exactly one request succeeds under fail-fast semantics.
+- Assert final stock is `0`, never negative.
+- Assert exactly **one reservation** exists for that SKU.
+- Ensure exceptions other than `InsufficientStock` are never swallowed.
+- If the DB uses retries/serialization failures, test according to actual policy rather than treating every error as “out of stock.”
+- Use production-type PostgreSQL rather than mocked repositories alone.
 
-Một lần chạy hai worker không chứng minh mọi lịch xen kẽ đều an toàn; phối hợp với atomic update, constraint/lock và chạy nhiều kịch bản có kiểm soát.
+One two-thread run does not prove every interleaving is safe; pair with atomic updates, constraints/locks, and controlled repeated scenarios.
 
-## 19. Kiểm tra test không phụ thuộc thứ tự bằng JUnit và CI
+## 19. Verifying Order Independence with JUnit and CI
 
-Không thể chỉ đọc code rồi kết luận tuyệt đối rằng các test độc lập. Hãy **chủ động thay đổi thứ tự và mức parallelism**.
+You cannot prove tests are independent just by reading code. **Actively vary execution order and parallelism.**
 
-### 19.1. Đảo thứ tự test methods
+### 19.1. Randomizing Test Method Order
 
-JUnit Jupiter có hỗ trợ method ordering. Cấu hình minh họa trong `junit-platform.properties`:
+JUnit Jupiter supports method ordering. Illustrative config in `junit-platform.properties`:
 
 ```properties
 junit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random
 ```
 
-Mục tiêu là phát hiện test vô tình phụ thuộc vào method chạy trước. Với lỗi khó tái hiện, lưu giá trị seed/configuration của lần chạy thất bại để chạy lại cùng điều kiện. Không phải mọi test cần gắn `@TestMethodOrder`: các test đáng tin phải có `Given` độc lập dù runner chọn lịch nào.
+This exposes tests that implicitly rely on an earlier method. When a failure is hard to reproduce, record the random seed/config so you can replay the exact order. Individual classes should not need `@TestMethodOrder`: reliable tests keep `Given` independent regardless of runner ordering.
 
-### 19.2. Thử parallel execution có kiểm soát
+### 19.2. Controlled Parallel Execution Testing
 
 ```properties
 junit.jupiter.execution.parallel.enabled=true
@@ -1324,168 +1324,168 @@ junit.jupiter.execution.parallel.mode.default=concurrent
 junit.jupiter.execution.parallel.mode.classes.default=concurrent
 ```
 
-Chỉ bật khi các database/shared-resource tests đã được cô lập hoặc khóa. Cấu hình này giúp **phát hiện cạnh tranh state**, nhưng không thay thế migration, fixture và cleanup policy.
+Enable only once DB/shared-resource tests are isolated or locked. This **surfaces shared-state races**, though it never replaces migration, fixture, and cleanup policies.
 
-Nếu một nhóm integration test buộc phải dùng database riêng có reset toàn bảng:
+If an integration group must share a dedicated database with whole-table resets:
 
 ```java
 @Execution(ExecutionMode.SAME_THREAD)
 @ResourceLock("inventory-test-database")
 class InventorySequentialIntegrationTests {
-    // Test methods phối hợp trong cùng JUnit engine.
+    // Test methods coordinate within the same JUnit engine.
 }
 ```
 
-Import các type từ `org.junit.jupiter.api.parallel`. `@ResourceLock` chỉ điều phối những bài test dùng **cùng lock name** trong phạm vi JUnit engine; nó **không** khóa các JVM forks hoặc CI shards khác.
+Import types from `org.junit.jupiter.api.parallel`. `@ResourceLock` coordinates only tests sharing **the exact lock name** inside one JUnit engine; it **does not** lock other JVM forks or CI shards.
 
-### 19.3. Chạy lại suite thay vì chỉ chạy test đỏ
+### 19.3. Re-Run the Suite, Not Just the Failing Test
 
-Một quy trình gợi ý:
+Recommended workflow:
 
-1. Chạy riêng test vừa viết để loại lỗi cơ bản.
-2. Chạy **toàn test class** với thứ tự ngẫu nhiên.
-3. Chạy cùng các class khác cùng dùng datasource.
-4. Chạy suite nhiều lần trên database/schema được cấp mới.
-5. Chạy với parallelism gần cấu hình CI.
-6. Nếu thất bại, lưu seed, test class, database/schema, request ID và log transaction.
+1. Run the newly written test alone to clear basic bugs.
+2. Run **the whole test class** in randomized order.
+3. Run alongside other classes sharing the datasource.
+4. Run the suite repeatedly against freshly provisioned databases/schemas.
+5. Run with parallelism matching CI settings.
+6. On failure, record seeds, test class, DB/schema, request IDs, and transaction logs.
 
-Khi suite chỉ đỏ khi chạy cùng một class khác, kiểm tra fixture, `@Sql`, static state, connection pool, event async và container lifecycle **trước khi** tăng sleep hoặc gắn `@TestMethodOrder`.
+Whenever a suite fails only alongside another class, inspect fixtures, `@Sql`, static state, connection pools, async events, and container lifecycles **before** adding sleeps or `@TestMethodOrder`.
 
-### 19.4. Test method order chưa đủ để bắt CI job sharing
+### 19.4. Method Ordering Alone Does Not Catch CI Job Sharing
 
-Hai CI jobs có thể cùng trỏ `jdbc:postgresql://shared-host/shop_test` dù trong mỗi job JUnit chạy tuần tự. Khi đó random method order trong một JVM không giúp cô lập những process khác.
+Two CI jobs can both hit `jdbc:postgresql://shared-host/shop_test` even if JUnit runs sequentially inside each job. Random method ordering inside one JVM cannot isolate separate processes.
 
-Một policy CI nên cấp DB/schema theo `runId/shardId`, không để mọi PR mặc định dùng cùng database test với dữ liệu đã commit.
+CI policy should allocate DBs/schemas by `runId/shardId` rather than letting every PR share one test database containing committed rows.
 
-## 20. Quality gate CI theo từng tầng
+## 20. Layered CI Quality Gates
 
-Một pipeline có thể phân lớp:
+A pipeline can be structured in layers:
 
 ```text
 Pull request
   |
-  +-- Unit tests không DB
+  +-- Unit tests without DB
   |      -> Domain behavior, deterministic builders, Clock
   |
   +-- Architecture gate
   |      -> ApplicationModules.verify()
-  |      -> Không cycle, không import internal, đúng allowedDependencies
+  |      -> No cycles, no internal imports, valid allowedDependencies
   |
   +-- Database/module tests
   |      -> @ApplicationModuleTest + PostgreSQL/Testcontainers
-  |      -> Fixture độc lập, commit/rollback và constraint
+  |      -> Independent fixtures, commits/rollbacks, constraints
   |
   +-- Order-independence gate
-  |      -> Random order, test lặp lại, mixed class run
+  |      -> Random order, repeated runs, mixed class execution
   |
   +-- Parallel/integration gate
-  |      -> Namespace/schema riêng; transaction và event async
+  |      -> Dedicated namespaces/schemas; transactions and async events
   |
   +-- Event/contract gate
-  |      -> AFTER_COMMIT, retry, idempotency, consumer data
+  |      -> AFTER_COMMIT, retries, idempotency, consumer data
   |
-  +-- Các gate bắt buộc đạt -> xét merge
+  +-- Required gates pass -> eligible for merge review
 ```
 
-### 20.1. Gate bắt buộc cần có
+### 20.1. Mandatory Gates
 
-| Gate | Bằng chứng bắt buộc | Phản mẫu gate giả |
+| Gate | Required evidence | Fake-gate anti-pattern |
 | --- | --- | --- |
-| Architecture | `ApplicationModules.verify()` thật sự chạy và fail khi vi phạm | File test tồn tại nhưng bị skip |
-| Fixture | Mỗi test tự tạo Given, có cleanup/isolation | Test dùng hàng của test trước |
-| Database | Migration + test trên engine phù hợp | Hibernate `create-drop` che migration |
-| Transaction | Đúng bài test commit và rollback | Mọi test có `@Transactional` rồi kết luận service commit đúng |
-| Event | Consumer hoàn thành theo điều kiện, chống lặp | Chỉ assert event đã publish |
-| Parallel | Không trùng PK/fixture/cleanup giữa shards | Chỉ dùng `@ResourceLock` trong một JVM |
-| Repeatability | Chạy lại trên môi trường sạch với thứ tự khác | Retry test đỏ cho đến khi tự xanh |
+| Architecture | `ApplicationModules.verify()` actually executes and fails on violations | Test file exists yet is skipped |
+| Fixtures | Every test constructs its own `Given` with cleanup/isolation | Test consumes rows from an earlier test |
+| Database | Migrations + tests run on an appropriate engine | Hibernate `create-drop` hides broken migrations |
+| Transactions | Dedicated tests for commits and rollbacks | Putting `@Transactional` everywhere and claiming services commit properly |
+| Events | Consumers complete conditionally with duplicate protection | Asserting only that events were published |
+| Parallelism | Zero PK/fixture/cleanup collisions across shards | Relying solely on `@ResourceLock` inside one JVM |
+| Repeatability | Re-running on clean environments in varied orders passes | Retrying flaky failures until green |
 
-CI cần chạy **những test được yêu cầu thực sự** qua JUnit/Maven Surefire/Failsafe hoặc Gradle tasks tương ứng. Nếu container runtime hoặc migration không khả dụng, job phải báo lỗi rõ; không tự âm thầm thay PostgreSQL bằng H2 rồi coi đó là bằng chứng tương đương.
+CI must execute **all required tests** via JUnit/Maven Surefire/Failsafe or Gradle tasks. If container runtimes or migrations are unavailable, fail loudly rather than silently swapping PostgreSQL for H2 and calling it equivalent.
 
-### 20.2. Chỉ dùng dữ liệu test và quyền thích hợp
+### 20.2. Use Only Test Data and Proper Privileges
 
-Các fixture có `DELETE`, `TRUNCATE` hoặc migration. Không bao giờ dùng JDBC URL và credentials production cho chúng. Với shared CI service:
+Fixtures run `DELETE`, `TRUNCATE`, or migrations. Never give them production JDBC URLs or production credentials. On shared CI services:
 
-- Tạo DB/schema riêng theo job trước khi Spring context khởi động.
-- Dùng user quyền phù hợp và giới hạn tài nguyên.
-- Ghi log tên DB/schema khi test bắt đầu (không log secrets).
-- Teardown **chỉ xóa** tài nguyên đã cấp cho đúng job.
-- Với test bị kill, có cơ chế thu hồi tài nguyên mồ côi theo quy trình vận hành.
+- Provision per-job DBs/schemas before Spring contexts start.
+- Use least-privilege users and resource quotas.
+- Log DB/schema names at test startup (never secrets).
+- Teardown **deletes only** resources allocated to that job.
+- Provide operational reclamation for orphaned resources when jobs are aborted.
 
-### 20.3. Flakiness là tín hiệu, không phải lỗi nhỏ để bỏ qua
+### 20.3. Flakiness Is a Signal, Not Minor Noise to Ignore
 
-Khi một bài test xanh 9/10 lần rồi đỏ lần thứ mười, nguyên nhân có thể là phụ thuộc state hoặc race. Không đánh dấu non-blocking chỉ vì rerun xanh. Cần chẩn đoán và quyết định test đúng hay code production có bug cạnh tranh.
+When a test passes 9/10 times and fails the tenth, the culprit is usually state leakage or a race condition. Never mark it non-blocking just because a rerun passed. Diagnose whether the test or production code harbors a concurrency bug.
 
-## 21. Chẩn đoán test phụ thuộc thứ tự theo triệu chứng
+## 21. Diagnosing Order-Dependent Tests by Symptom
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra/cách sửa |
+| Symptom | Possible cause | How to check / fix |
 | --- | --- | --- |
-| Test B chỉ xanh sau A | B dựa trên bản ghi do A tạo | Thêm fixture riêng trong Given của B |
-| Chạy lại cùng test bị duplicate key | Dữ liệu đã commit không được dọn hoặc ID cố định dùng lại | Cleanup theo key, schema/DB mới, ID scenario riêng |
-| Chạy `@TestMethodOrder` thì xanh | Có workflow ẩn chia qua nhiều tests | Gộp một workflow test hoặc tách Given từng test |
-| Trên máy local xanh, CI parallel đỏ | Hai tests dùng cùng SKU/DB hoặc cleanup toàn bảng | Namespace/schema theo scenario, kiểm tra forks/shards |
-| Test nhìn thấy tồn sai dù vừa seed | Seed `ON CONFLICT DO NOTHING` bỏ qua row cũ | Assert seed thật và không che collision |
-| Test không thấy fixture từ thread khác | Fixture nằm trong transaction chưa commit | Commit trước khi worker start |
-| Test thấy event nhưng không có picking task | Test rollback hoặc listener chưa hoàn tất | Cho producer commit, chờ consumer với timeout |
-| Chạy một test xong test khác nhận event cũ | Publication registry/queue còn dữ liệu | Cô lập event state và cleanup đúng scenario |
-| Assert ID `1` lúc đúng lúc sai | Auto-increment/sequence tăng từ test khác | Assert theo business key, không phụ thuộc ID kế tiếp |
-| Assert timestamp lệch vài ms | Dùng `Instant.now()` hai lần hoặc Clock mutable | Inject `Clock.fixed`/kiểm tra time policy |
-| Test `@BeforeAll` gây state lạ | Record dùng chung bị update qua các tests | Chỉ dùng immutable reference; scenario data per test |
-| `@DirtiesContext` mà vẫn còn dữ liệu | DB state tồn tại ngoài Spring context | Reset DB/schema, không chỉ reset context |
-| Test có rollback nhưng audit vẫn còn | `REQUIRES_NEW` đã commit độc lập | Cleanup audit riêng hoặc schema cô lập |
-| Database mới nhưng thiếu bảng | Migration không chạy hoặc schema/search path sai | Kiểm tra Flyway/Liquibase và datasource |
-| JPA test xanh nhưng SQL test đỏ | Persistence context trả entity cached, mapping/schema lệch | Đọc sau transaction bằng JDBC/context mới |
-| Test đầu run xanh, cuối run đỏ | Listener/scheduler chạy nền hoặc state singleton | Chờ completion, reset state, isolate context |
-| `ApplicationModules.verify()` xanh nhưng module sửa bảng chéo | SQL string không tạo Java type dependency | Review SQL/ownership, bổ sung integration checks |
+| Test B passes only after A | B relies on rows created by A | Seed dedicated fixtures in B's `Given` |
+| Re-running same test hits duplicate key | Committed rows uncleaned or fixed IDs reused | Key-scoped cleanup, fresh schema/DB, per-scenario IDs |
+| Passes with `@TestMethodOrder` | Hidden workflow split across tests | Merge into one workflow test or isolate each test's `Given` |
+| Passes locally, fails in CI parallel | Shared SKU/DB or whole-table cleanup | Per-scenario namespaces/schemas, check forks/shards |
+| Sees wrong stock right after seeding | `ON CONFLICT DO NOTHING` skipped stale row | Assert seed succeeded; never mask collisions |
+| Invisible fixture from another thread | Fixture sits in uncommitted transaction | Commit before worker threads start |
+| Sees event yet no picking task | Test rolled back or listener still running | Let producer commit; await consumer with timeout |
+| One test finishes, next receives old event | Leftover rows in publication registry/queue | Isolate event state and clean up per scenario |
+| Asserting ID `1` flakes | Auto-increment/sequence advanced by prior test | Assert by business key instead of sequential IDs |
+| Timestamp assertion off by a few ms | Calling `Instant.now()` twice or mutable `Clock` | Inject `Clock.fixed` and verify time policy |
+| `@BeforeAll` causes strange state | Shared record mutated across tests | Keep reference data immutable; scenario data per test |
+| `@DirtiesContext` leaves rows behind | DB state lives outside Spring context | Reset DB/schema, not just context |
+| Rollback test leaves audit rows | `REQUIRES_NEW` committed independently | Clean up audit rows separately or isolate schema |
+| Fresh DB missing tables | Migrations skipped or wrong schema/search path | Check Flyway/Liquibase and datasource |
+| JPA test passes, SQL test fails | Persistence context returned cached entity; mapping/schema drift | Read post-transaction via JDBC/fresh context |
+| Early tests pass, late tests fail | Background listener/scheduler or singleton state | Await completion, reset state, isolate contexts |
+| `verify()` passes yet modules edit each other's tables | SQL strings create no Java type dependency | Review SQL/ownership and add integration checks |
 
-### 21.1. Quy trình debug mười câu hỏi
+### 21.1. Ten-Question Debugging Checklist
 
-Khi gặp lỗi phụ thuộc thứ tự:
+When facing an order-dependent failure:
 
-1. Bài test đỏ có tự tạo **toàn bộ Given** không?
-2. Nó có đọc bảng theo `requestId`/business key riêng hay đếm toàn bảng?
-3. Trước test có script `DELETE/TRUNCATE` nào chạy từ test khác không?
-4. Fixture thuộc transaction nào; đã commit khi người đọc khác truy vấn chưa?
-5. Service có transaction riêng `REQUIRES_NEW` hoặc dùng executor/thread khác không?
-6. Hai tests có dùng cùng JDBC URL, schema, tên bảng và khóa không?
-7. Spring context/cache/static bean có state mutable từ bài trước không?
-8. Event listener hoặc scheduler có còn xử lý khi cleanup chạy không?
-9. Có auto-increment sequence, `Clock.systemUTC()` hay random generator shared ảnh hưởng assertion không?
-10. Test dùng dữ liệu của module nào và đã qua API/ownership đúng chưa?
+1. Does the failing test create **its entire `Given`** itself?
+2. Does it query by its own `requestId`/business key rather than counting the whole table?
+3. Did any `DELETE/TRUNCATE` from another test run beforehand?
+4. Which transaction owns the fixture; did it commit before other readers queried?
+5. Does the service open `REQUIRES_NEW` or use another executor/thread?
+6. Do two tests share the same JDBC URL, schema, table names, and keys?
+7. Does a Spring context/cache/static bean hold mutable state from an earlier test?
+8. Are event listeners or schedulers still running when cleanup fires?
+9. Do sequences, `Clock.systemUTC()`, or shared random generators affect assertions?
+10. Whose data does the test touch, and did it go through the right API/ownership?
 
-Trả lời các câu hỏi bằng **bằng chứng**: log test ID, request ID, schema, transaction scope và các câu SQL trong môi trường test. Không sửa bằng cách tăng timeout hoặc ép thứ tự khi chưa tìm được nguồn state.
+Answer with **evidence**: log test IDs, request IDs, schemas, transaction scopes, and SQL statements in the test environment. Never “fix” by bumping timeouts or forcing execution order before finding the leaking state.
 
-### 21.2. Một kỹ thuật tự kiểm tra fixture
+### 21.2. A Fixture Self-Test Technique
 
-Trong một môi trường có thể hủy được:
+In a disposable environment:
 
-1. Chạy test A độc lập trên database trống.
-2. Chạy test B độc lập trên database trống.
-3. Chạy A→B trên database/schema có reset rõ.
-4. Chạy B→A.
-5. Chạy A hai lần liên tiếp.
-6. Chạy A và B song song nếu chính sách test cho phép.
+1. Run test A alone against an empty database.
+2. Run test B alone against an empty database.
+3. Run A→B with explicit reset between them.
+4. Run B→A.
+5. Run A twice back-to-back.
+6. Run A and B in parallel if test policy allows.
 
-Nếu bất kỳ lượt nào chỉ thành công nhờ state còn từ lượt trước, test chưa độc lập. **Không** thực hiện kiểu thử nghiệm này trên shared database có dữ liệu không thuộc quyền test.
+If any pass depends on state remaining from a prior run, the tests are not yet independent. **Never** run this experiment against a shared database holding non-test data.
 
-## 22. Thiết kế dữ liệu biên cho một bài test độc lập
+## 22. Designing Boundary Data for Independent Tests
 
-Fixture **không cần lớn**, nhưng phải thể hiện điều kiện chính xác. Ví dụ Inventory:
+Fixtures **do not need to be large**, yet must express exact conditions. Inventory examples:
 
-| Trường hợp | Given cần tự tạo | Kết quả |
+| Case | Self-created `Given` | Expected outcome |
 | --- | --- | --- |
-| Số lượng hợp lệ | Tồn `5` | Giữ `2` còn `3` |
-| Tồn đúng bằng nhu cầu | Tồn `2` | Giữ `2` còn `0` |
-| Tồn không đủ | Tồn `1` | Giữ `2` bị từ chối, tồn không đổi |
-| SKU không tồn tại | Không seed SKU yêu cầu | Lỗi rõ ràng, không tạo reservation |
-| Quantity bằng `0` | Không bắt buộc seed nếu validation xảy ra trước DB | `ReserveStock` từ chối giá trị |
-| Request lặp | Tự tạo lần gọi/record đầu trong **cùng test** | Không giữ hai lần theo policy |
-| Constraint insert lỗi | Seed tình huống lỗi sau update | Rollback tồn |
-| Hai yêu cầu đồng thời | Tồn `1` đã commit | Tối đa một thành công |
-| Reservation hết hạn | Clock cố định và phiếu giữ có expiry | Policy hết hạn đúng mốc |
+| Valid quantity | Stock `5` | Reserves `2`, `3` left |
+| Exact stock match | Stock `2` | Reserves `2`, `0` left |
+| Insufficient stock | Stock `1` | Reserving `2` rejected; stock unchanged |
+| Nonexistent SKU | Do not seed requested SKU | Explicit error, no reservation created |
+| Quantity `0` | No DB seed required if validation precedes DB | `ReserveStock` rejects value |
+| Duplicate request | Create first call/row inside **the same test** | Never reserves twice per policy |
+| Insert constraint error | Seed failure condition post-update | Stock rolls back |
+| Two concurrent requests | Committed stock `1` | At most one succeeds |
+| Expired reservation | Fixed `Clock` + hold with expiry | Expiration policy triggers at exact boundary |
 
-### 22.1. Trường hợp “không tồn tại” cũng là dữ liệu
+### 22.1. “Does Not Exist” Is Data Too
 
-Đối với case SKU không tồn tại, `Given` không phải “không cần làm gì”. Cần bảo đảm **SKU test chọn thực sự chưa tồn tại**:
+For a nonexistent-SKU case, `Given` is not “do nothing.” Verify that **the chosen test SKU is genuinely absent**:
 
 ```java
 String missingSku = "IT-MISSING-" + UUID.randomUUID();
@@ -1497,23 +1497,23 @@ Integer count = jdbc.queryForObject(
 assertThat(count).isZero();
 ```
 
-Nếu test dùng `SKU-UNKNOWN` cố định trên database nhiều test chia sẻ, có thể có test khác đã tạo SKU đó. Dùng một định danh riêng giúp tiền điều kiện “không tồn tại” đáng tin hơn.
+If a test reuses a fixed `SKU-UNKNOWN` on a database shared by many tests, another test may have inserted it. Using a unique identifier makes the “absent” precondition trustworthy.
 
-### 22.2. Không lạm dụng fixture to khổng lồ
+### 22.2. Do Not Overuse Giant Fixtures
 
-Một seed SQL hàng nghìn dòng với hàng chục khách hàng, chi nhánh và sản phẩm có thể che nguyên nhân của mỗi assertion. Thực hành tốt là tạo **một business scenario nhỏ** có những quan hệ bắt buộc, không thêm dữ liệu chỉ vì nó có sẵn trong sample dump.
+A thousand-line SQL seed packed with dozens of customers, branches, and products obscures what each assertion depends on. Best practice is creating **one small business scenario** containing only necessary relationships rather than keeping extra rows just because a sample dump had them.
 
-Khi cần test hiệu năng/large dataset, tạo **một loại test riêng** với generator có seed, quy mô và đặc điểm dữ liệu được định nghĩa; đừng làm mọi bài module test chậm để đổi lấy cảm giác “giống production”.
+When testing performance or large datasets, build **a separate test category** with seeded generators, explicit scale, and defined distributions—never slow down every module test just to feel “production-like.”
 
-## 23. Bài thực hành: Booking–Seating–Payment
+## 23. Hands-On Exercise: Booking–Seating–Payment
 
-Một ứng dụng đặt vé có các module:
+A ticketing application contains:
 
-- `seating`: sở hữu `seat`, `seat_hold` và invariant không giữ trùng ghế cho một suất diễn.
-- `booking`: sở hữu `booking`, chỉ gọi `SeatHolds.hold(...)` qua API công khai.
-- `payment`: sở hữu `payment_request`, xử lý event `BookingPlaced` sau khi Booking commit.
+- `seating`: owns `seat`, `seat_hold`, and the invariant prohibiting duplicate active holds per seat/show.
+- `booking`: owns `booking`, calling only the public `SeatHolds.hold(...)` API.
+- `payment`: owns `payment_request`, processing `BookingPlaced` after Booking commits.
 
-Mã test hiện tại:
+Current test code:
 
 ```java
 @ApplicationModuleTest
@@ -1535,66 +1535,66 @@ class BookingTests {
     @Test
     @Order(3)
     void createPaymentRequest() {
-        // Giả định BookingPlaced đã được test 2 publish.
+        // Assumes BookingPlaced was published by test 2.
     }
 }
 ```
 
-Đây là **phản mẫu minh họa**, không phải Java có đủ schema/API để chạy. Nó có ba phụ thuộc thứ tự: ghế từ test 1, booking từ test 2, event từ test 2. Nếu event listener chạy bất đồng bộ, cả `@TestMethodOrder` cũng không bảo đảm listener đã hoàn tất trước test 3.
+This is an **illustrative anti-pattern**, not runnable Java with complete schema/API. It carries three order dependencies: seat from test 1, booking from test 2, and event from test 2. With asynchronous listeners, even `@TestMethodOrder` cannot guarantee the listener finishes before test 3 runs.
 
-### 23.1. Nhiệm vụ của người học
+### 23.1. Learner Tasks
 
-1. Chuyển bài kiểm tra **giữ ghế thành công** thành test tự seed show và ghế.
-2. Chuyển bài **ghế đã giữ** thành test tự seed/call lần giữ đầu trong chính `Given`, rồi gọi lần hai trong `When`.
-3. Tạo `showId`, `seatId`, `bookingId` hoặc request ID riêng theo scenario; không dùng `SHOW-1/A-01` chung cho nhiều test suite.
-4. Thiết kế fixture helper có hàm seed seat và cleanup theo show/seat key.
-5. Nếu hai test chạy song song trong cùng PostgreSQL, xác định các bảng, FK và side effect cần cleanup theo owner.
-6. Viết một test **workflow hoàn chỉnh** Booking→SeatAllocation→Payment khi cần kiểm tra nhiều bước trong cùng một use case; đừng chia nó thành ba methods có thứ tự.
-7. Viết một test consumer event độc lập: tự tạo `BookingPlaced` theo đường phù hợp, commit transaction để listener `AFTER_COMMIT` chạy, chờ kết quả và assert idempotency.
-8. Viết một test concurrency hai requests cùng giữ **một ghế thuộc cùng scenario**.
-9. Dùng `ApplicationModules.verify()` chặn Booking import `seating.internal.SeatHoldRepository`.
-10. Thiết lập CI chạy các tests theo thứ tự khác nhau và chạy nhiều class trên PostgreSQL/schema được cấp riêng.
+1. Refactor the **successful seat hold** test so it seeds its own show and seat.
+2. Refactor the **already-held seat** test so it seeds/invokes the first hold inside its own `Given`, then attempts the second in `When`.
+3. Generate per-scenario `showId`, `seatId`, `bookingId`, or request IDs rather than sharing `SHOW-1/A-01` across suites.
+4. Design a fixture helper with seat seeding and show/seat-scoped cleanup.
+5. If two tests run concurrently in the same PostgreSQL instance, identify which tables, FKs, and side effects require owner-scoped cleanup.
+6. Write one **complete workflow test** Booking→SeatAllocation→Payment when verifying a single multi-step use case; do not split it into three ordered methods.
+7. Write an independent event-consumer test: trigger `BookingPlaced` appropriately, commit the transaction so `AFTER_COMMIT` listeners run, await completion, and assert idempotency.
+8. Write a concurrency test with two requests racing for **one seat in the same scenario**.
+9. Use `ApplicationModules.verify()` to block Booking from importing `seating.internal.SeatHoldRepository`.
+10. Configure CI to run tests in varied orders and across multiple classes on dedicated PostgreSQL/schemas.
 
-### 23.2. Phương án thiết kế dữ liệu
+### 23.2. Data Design Outline
 
 ```text
-Scenario A — booking thành công:
+Scenario A — successful booking:
   Given:
-    show A_ID được tạo trong fixture
-    seat A_SEAT còn trống
-    bookingId/requestId riêng
+    show A_ID created in fixture
+    seat A_SEAT available
+    unique bookingId/requestId
   When:
-    Booking API đặt vé
+    Booking API places booking
   Then:
-    Booking state hợp lệ
-    một seat hold gắn requestId
+    Booking state valid
+    one seat hold tied to requestId
   Cleanup:
-    chờ side effects, xóa đúng dữ liệu A hoặc hủy schema A
+    await side effects, delete only A's data or drop schema A
 
-Scenario B — ghế đã giữ:
+Scenario B — already-held seat:
   Given:
-    show B_ID độc lập với A_ID
+    show B_ID independent of A_ID
     seat B_SEAT
-    giữ ghế lần đầu trong chính scenario B
+    initial seat hold created inside scenario B itself
   When:
-    thử giữ lần hai với requestId khác
+    attempt second hold with different requestId
   Then:
-    bị từ chối theo contract
-    chỉ một seat hold còn hiệu lực
+    rejected per contract
+    only one active seat hold remains
   Cleanup:
-    dữ liệu của B, không đụng A
+    B's data only, never touching A
 
 Scenario C — event consumer:
   Given:
-    Payment data/consumer DB riêng
-    event có bookingId C_ID
+    isolated Payment data/consumer DB
+    event carrying bookingId C_ID
   When:
-    phát event theo transaction/phase phù hợp
+    emit event under matching transaction/phase
   Then:
-    một payment request cho C_ID, kể cả khi replay
+    one payment request for C_ID, even on replay
 ```
 
-### 23.3. Kiểm chứng module đúng chiều
+### 23.3. Properly Directed Module Verification
 
 ```java
 // seatallocation/holds/package-info.java
@@ -1624,86 +1624,86 @@ package com.example.tickets.booking.events;
 package com.example.tickets.payment;
 ```
 
-Với thiết kế trên, test API Booking và Payment vẫn phải xác minh **dữ liệu và event đúng**; còn kiểm thử kiến trúc kiểm tra module source không phụ thuộc repository/aggregate nội bộ của module khác.
+With this design, Booking and Payment API tests still verify **accurate data and events**, while architectural verification ensures modules never depend on another module's internal repositories or aggregates.
 
-### 23.4. Gợi ý bài test nghiệm thu
+### 23.4. Suggested Acceptance Tests
 
-| ID | Ca nghiệm thu | Độc lập kiểu nào? |
+| ID | Acceptance case | How is it independent? |
 | --- | --- | --- |
-| B1 | Booking thành công trên ghế còn trống | Tự seed show/seat/ID |
-| B2 | Ghế bị giữ trùng | Tự seed một hold ban đầu |
-| B3 | Không đủ/không hợp lệ | Tự seed trạng thái từ chối |
-| B4 | Producer rollback | Fixture, transaction và event scope độc lập |
-| B5 | Payment event replay | Booking ID/event ID riêng; payment constraint chống lặp |
-| B6 | Hai worker tranh ghế | Cùng ghế **trong** scenario, khác scenario bên ngoài |
-| B7 | `verify()` bắt import internal | Không phụ thuộc DB/fixture |
-| B8 | Suite random order + parallel | Không đọc/ghi state của test khác |
+| B1 | Successful booking on available seat | Seeds its own show/seat/IDs |
+| B2 | Duplicate seat hold | Seeds its own initial hold |
+| B3 | Insufficient/invalid input | Seeds its own rejection preconditions |
+| B4 | Producer rollback | Isolated fixture, transaction, and event scope |
+| B5 | Payment event replay | Distinct booking/event ID; payment duplicate constraint |
+| B6 | Two workers race for a seat | Same seat **inside** scenario, separate scenarios outside |
+| B7 | `verify()` catches internal imports | Independent of DB/fixtures |
+| B8 | Random order + parallel suite | Neither reads nor writes another test's state |
 
-### 23.5. Câu hỏi phản biện
+### 23.5. Review Questions
 
-- **Nếu `@BeforeEach` seed cùng `showId` cho cả hai tests, đã độc lập chưa?** Chỉ khi có database/schema độc quyền hoặc cleanup và không có test khác tranh ID; trên shared DB parallel vẫn có nguy cơ collision.
-- **Nếu mọi test đều `@Transactional`, có thể bỏ cleanup không?** Không nếu listener, `REQUIRES_NEW`, HTTP/server thread hoặc tài nguyên ngoài đã commit riêng.
-- **Nếu `@Sql` chạy trước mỗi test nhưng dùng `ON CONFLICT DO NOTHING`, đã đảm bảo tiền điều kiện chưa?** Chưa; hàng cũ có thể còn giá trị khác.
-- **Nếu test B dùng ID của test A nhưng có `@TestMethodOrder`, đã đáp ứng yêu cầu không phụ thuộc thứ tự chưa?** Không.
-- **Nếu `ApplicationModules.verify()` xanh, có chứng minh test data sạch không?** Không; đây là lớp kiểm chứng kiến trúc Java.
+- **If `@BeforeEach` seeds the same `showId` for two tests, are they independent?** Only with an exclusive DB/schema or cleanup and zero concurrent contention; on a shared parallel DB they still risk collisions.
+- **If every test is `@Transactional`, can we skip cleanup?** Not if listeners, `REQUIRES_NEW`, HTTP/server threads, or external resources commit independently.
+- **If `@Sql` runs before every test using `ON CONFLICT DO NOTHING`, are preconditions guaranteed?** No; stale rows can retain prior values.
+- **If test B reuses test A's ID with `@TestMethodOrder`, does it satisfy order independence?** No.
+- **If `ApplicationModules.verify()` passes, does that prove test data is clean?** No; that checks Java architectural boundaries.
 
-## 24. Checklist trước khi coi fixture là độc lập
+## 24. Checklist Before Calling Fixtures Independent
 
-- [ ] Mỗi test mô tả đầy đủ **Given**, không phụ thuộc test khác chạy trước.
-- [ ] Nếu một workflow nhiều bước cần cùng state, các bước nằm **trong cùng test scenario**.
-- [ ] Không dùng `@TestMethodOrder` để che test dependency.
-- [ ] Không dùng mutable `@BeforeAll`/static singleton làm nơi lưu scenario data.
-- [ ] Các dữ liệu có thể thay đổi được tạo riêng từng test, khác với reference data bất biến.
-- [ ] Mọi INSERT fixture có danh sách cột và dữ liệu nghiệp vụ hợp lệ.
-- [ ] Không dùng `ON CONFLICT DO NOTHING` để làm ngơ collision mà không kiểm tra giá trị cuối.
-- [ ] Dùng `requestId`/business key riêng và assert theo **scope scenario**, không đếm toàn bảng.
-- [ ] Không assert ID sequence cố định/liên tục sau rollback.
-- [ ] Với thời gian nghiệp vụ, dùng `Clock` được kiểm soát thay vì phụ thuộc `Instant.now()` của máy CI.
-- [ ] Fixture builder giúp hiểu dữ liệu, không âm thầm tạo các side effect không liên quan.
-- [ ] `@BeforeEach`/`@AfterEach` và `@Sql` chạy ở transaction scope được hiểu rõ.
-- [ ] Phân biệt seed trong test transaction với seed `ISOLATED`/đã commit.
-- [ ] Test production commit/rollback không bị `@Transactional` ở cấp test che sai ranh giới.
-- [ ] `REQUIRES_NEW`, async listener và scheduler có cleanup/isolation riêng khi cần.
-- [ ] Nếu chia sẻ schema, cleanup chỉ xóa hàng do test sở hữu và đúng thứ tự FK.
-- [ ] Nếu dùng reset toàn bảng, database/schema phải là tài nguyên độc quyền.
-- [ ] Database migration production được chạy trong test; không dùng `create-drop` che lỗi.
-- [ ] Testcontainers lifecycle phù hợp Spring context cache và CI parallelism.
-- [ ] Test event phân biệt publication, commit và consumer hoàn tất.
-- [ ] Publication registry, broker/cache và event retry không làm rò dữ liệu sang test kế tiếp.
-- [ ] Concurrency test có fixture đã commit và worker dùng transaction độc lập.
-- [ ] `@ApplicationModuleTest` gọi API module, không biến repository nội bộ thành API production.
-- [ ] `ApplicationModules.verify()` chạy trong CI để chặn import nội bộ, cycle, allowedDependencies sai.
-- [ ] SQL cross-module được review vì không phải mọi quan hệ dữ liệu đều tạo dependency Java.
-- [ ] Suite được thử chạy riêng, đảo thứ tự, chạy lặp và chạy parallel theo chính sách CI.
-- [ ] Mọi test fixture/teardown chỉ dùng credentials/database test thuộc quyền được cấp.
-- [ ] Lỗi thứ tự hoặc flakiness là tín hiệu cần sửa, không phải điều có thể bỏ qua nhờ retry.
+- [ ] Each test defines its full **Given** without depending on prior tests.
+- [ ] When a multi-step workflow shares state, all steps live **in the same test scenario**.
+- [ ] Never use `@TestMethodOrder` to hide test dependencies.
+- [ ] Never store mutable scenario data in `@BeforeAll` or static singletons.
+- [ ] Mutable records are created per test, distinct from immutable reference data.
+- [ ] All fixture `INSERT`s specify explicit column lists and domain-valid values.
+- [ ] Never use `ON CONFLICT DO NOTHING` to ignore collisions without verifying final values.
+- [ ] Use distinct `requestId`/business keys and assert within **scenario scope**, not whole-table counts.
+- [ ] Never assert hardcoded or contiguous sequence IDs after rollbacks.
+- [ ] Use an injected `Clock` for business time rather than relying on CI wall-clock `Instant.now()`.
+- [ ] Fixture builders clarify data setup without silently firing unrelated side effects.
+- [ ] Understand the transaction scope in which `@BeforeEach`/`@AfterEach` and `@Sql` run.
+- [ ] Distinguish in-transaction seeds from `ISOLATED`/committed seeds.
+- [ ] Production commit/rollback tests are not masked by test-level `@Transactional`.
+- [ ] `REQUIRES_NEW`, async listeners, and schedulers have dedicated cleanup/isolation where needed.
+- [ ] On shared schemas, cleanup deletes only test-owned rows in FK order.
+- [ ] Whole-table resets run only on exclusively owned databases/schemas.
+- [ ] Production DB migrations run in tests; never mask errors with `create-drop`.
+- [ ] Testcontainers lifecycles align with Spring context caching and CI parallelism.
+- [ ] Event tests separate publication, commit, and consumer completion.
+- [ ] Publication registries, brokers/caches, and retries do not leak state into the next test.
+- [ ] Concurrency tests commit fixtures first and use independent worker transactions.
+- [ ] `@ApplicationModuleTest` exercises module APIs without promoting internal repositories to production APIs.
+- [ ] `ApplicationModules.verify()` runs in CI to block internal imports, cycles, and disallowed dependencies.
+- [ ] Cross-module SQL is reviewed because not all data coupling creates Java dependencies.
+- [ ] Suites are tested standalone, in random order, repeated, and in parallel per CI policy.
+- [ ] All fixtures/teardown use only authorized test credentials and test databases.
+- [ ] Order failures and flakiness are treated as defects to fix, never brushed aside with retries.
 
-## 25. Sơ đồ lựa chọn chiến lược tạo dữ liệu test
+## 25. Decision Flowchart for Test Data Isolation
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu viết test DB"] --> B["Tự xác định Given và owner dữ liệu"]
-    B --> C{"Có commit/side effect<br/>ngoài test transaction?"}
-    C -->|"Không"| D["Fixture per test + rollback khi phù hợp"]
-    C -->|"Có"| E["Fixture key riêng + cleanup committed state"]
-    D --> F{"Nhiều test có thể dùng<br/>cùng DB đồng thời?"}
+    A["Start writing DB test"] --> B["Define Given and data owner"]
+    B --> C{"Any commit or side effect<br/>outside test transaction?"}
+    C -->|"No"| D["Per-test fixture + rollback where suitable"]
+    C -->|"Yes"| E["Unique-key fixture + committed-state cleanup"]
+    D --> F{"Can multiple tests share<br/>the same DB concurrently?"}
     E --> F
-    F -->|"Có"| G["Namespace/schema/database riêng"]
-    F -->|"Không"| H["DB test độc quyền, reset có kiểm soát"]
-    G --> I["Test module + DB + event assertions"]
+    F -->|"Yes"| G["Dedicated namespace/schema/database"]
+    F -->|"No"| H["Exclusive test DB, controlled reset"]
+    G --> I["Module + DB + event assertions"]
     H --> I
     I --> J["Random order + repeat + parallel CI"]
-    J --> K["ApplicationModules.verify() + quality gate"]
+    J --> K["ApplicationModules.verify() + quality gates"]
 ```
 
-## 26. Tổng kết
+## 26. Summary
 
-**Dữ liệu test không phụ thuộc thứ tự không có nghĩa mọi test phải dùng cùng một fixture cố định.** Ngược lại, mỗi test cần một tập tiền điều kiện **có thể tái tạo, có owner và có phạm vi rõ**: các hàng nó tạo, các ID nó sử dụng, thời gian nghiệp vụ, transaction thực thi, event có thể sinh ra và cơ chế cleanup phù hợp.
+**Order-independent test data does not mean every test reuses one fixed fixture.** On the contrary, each test needs **reproducible, owned, and well-scoped** preconditions: the rows it inserts, the IDs it generates, its business clock, its executing transactions, potential emitted events, and matching cleanup.
 
-Khi kiểm thử Spring Modulith, hãy tách ba loại bằng chứng:
+When verifying Spring Modulith, separate three kinds of evidence:
 
-1. **Dữ liệu đúng và độc lập:** Given được dựng cho chính test; assertions không dựa vào test trước, sequence hoặc state nền ngẫu nhiên.
-2. **Hành vi module đúng:** `@ApplicationModuleTest` chạy qua API công khai với database production-type khi cần; commit/rollback và event được quan sát đúng thời điểm.
-3. **Kiến trúc đúng:** `ApplicationModules.verify()` kiểm tra dependency hợp lệ; test/integration và review SQL bảo vệ ownership của repository và dữ liệu.
+1. **Accurate, independent data:** `Given` is constructed for the test itself; assertions never lean on earlier tests, sequences, or arbitrary background state.
+2. **Accurate module behavior:** `@ApplicationModuleTest` runs through public APIs on a production-type database when warranted; commits/rollbacks and events are observed at the right checkpoints.
+3. **Accurate architecture:** `ApplicationModules.verify()` validates module dependencies; integration tests and SQL reviews protect repository and data ownership.
 
-Kết hợp fixture per-test, `Clock` có chủ đích, PostgreSQL/Testcontainers, kiểm soát event/transaction và CI chạy đảo thứ tự sẽ biến một bộ test “xanh khi may mắn” thành **quality gate đáng tin**, có khả năng phát hiện hồi quy nghiệp vụ và phụ thuộc sai giữa các module trước khi thay đổi được triển khai.
+Combining per-test fixtures, controlled `Clock`, PostgreSQL/Testcontainers, transaction/event discipline, and randomized-order CI runs turns a suite that passes “with luck” into a **trustworthy quality gate** capable of catching business regressions and invalid module dependencies before changes ship.

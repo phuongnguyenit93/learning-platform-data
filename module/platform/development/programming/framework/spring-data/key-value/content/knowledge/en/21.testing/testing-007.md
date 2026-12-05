@@ -1,24 +1,24 @@
-# Kiểm tra thứ tự ổn định, phân trang và tổng số phần tử
+# Testing Stable Ordering, Pagination, and Total Element Count
 
-Một truy vấn phân trang chỉ đáng tin cậy khi ba phần được kiểm tra cùng nhau: **thứ tự kết quả**, **ranh giới của từng trang** và **tổng số phần tử phù hợp**. Một danh sách có đúng số phần tử nhưng thứ tự thay đổi giữa các lần gọi vẫn có thể làm giao diện lặp hoặc bỏ sót bản ghi. Tương tự, trang đầu có thể đúng nhưng tổng số lại bị tính theo số phần tử trong trang thay vì toàn bộ tập kết quả.
+A paginated query is only reliable when three parts are tested together: **result ordering**, **page boundaries**, and **total matching element count**. A list with the right item count whose order shifts between calls can still cause the UI to duplicate or skip records. Similarly, the first page might be correct while the total count is computed from the page's element count instead of the full result set.
 
-Với Spring Data KeyValue, có thể dùng `KeyValueQuery` để mang criteria, `Sort`, offset và số hàng cần trả về; `KeyValueOperations.find` lấy nội dung trang, còn `count` đếm các entity thỏa criteria. Khi dùng Map adapter, cần kiểm tra rõ thứ tự bằng sort tường minh vì thứ tự duyệt Map không phải thứ tự nghiệp vụ được bảo đảm.
+With Spring Data KeyValue, you can use `KeyValueQuery` to carry criteria, `Sort`, offset, and the number of rows to return; `KeyValueOperations.find` fetches the page content, while `count` counts entities matching the criteria. When using the Map adapter, verify ordering explicitly using a `Sort` because Map iteration order is not a guaranteed business order.
 
-## Ba hợp đồng cần kiểm tra
+## Three Contracts to Verify
 
-| Hợp đồng | Câu hỏi cần trả lời | Cách xác minh |
+| Contract | Question to Answer | How to Verify |
 |---|---|---|
-| Thứ tự ổn định | Cùng dữ liệu và cùng sort có trả cùng thứ tự không? | Sort theo tiêu chí nghiệp vụ và tie-breaker duy nhất |
-| Phân trang | Offset/limit có trả đúng lát cắt của danh sách đã sắp xếp không? | Kiểm tra từng trang, ranh giới và phần tử trùng/lọt |
-| Tổng số | Count có đếm toàn bộ entity khớp điều kiện không? | So sánh count với tổng tập kết quả, không phải page size |
+| Stable ordering | Do the same data and sort yield the same order? | Sort by business criterion plus a unique tie-breaker |
+| Pagination | Do offset/limit return the exact slice of the sorted list? | Test each page, boundaries, and duplicates/gaps |
+| Total count | Does count count all entities matching the condition? | Compare count against the full result set, not page size |
 
-Các kiểm thử này nên dùng một bộ dữ liệu có chủ ý chứa các giá trị sort trùng nhau, dữ liệu không khớp criteria và số phần tử không chia hết cho page size. Fixture đơn giản nhưng có thể phát hiện nhiều lỗi thường gặp.
+These tests should use an intentional dataset containing duplicate sort values, data not matching the criteria, and a total element count not divisible by page size. A simple fixture can catch many common bugs.
 
-## Vì sao cần tie-breaker?
+## Why Is a Tie-Breaker Necessary?
 
-Giả sử ứng dụng sắp xếp sản phẩm theo thời điểm tạo tăng dần. Hai sản phẩm có thể được tạo trong cùng một đơn vị thời gian và có cùng giá trị `createdAt`. Nếu chỉ sort theo thuộc tính này, comparator xem hai sản phẩm là bằng nhau; thứ tự tương đối giữa chúng có thể phụ thuộc thứ tự đầu vào hoặc implementation.
+Suppose the application sorts products by creation timestamp ascending. Two products may be created in the same time unit and share the same `createdAt` value. If sorting only by this property, the comparator treats both products as equal; their relative order can depend on insertion order or implementation details.
 
-Hãy thêm ID duy nhất làm tiêu chí phụ:
+Add a unique ID as a secondary criterion:
 
 ~~~java
 Sort sort = Sort.by(
@@ -27,13 +27,13 @@ Sort sort = Sort.by(
 );
 ~~~
 
-Tiêu chí đầu tiên xác định thứ tự nghiệp vụ. ID chỉ được dùng để phá hòa khi `createdAt` bằng nhau. Nếu ID duy nhất trong keyspace, tổ hợp hai tiêu chí tạo ra thứ tự toàn phần cho các entity trong tập dữ liệu.
+The first criterion establishes the business order. The ID is only used to break ties when `createdAt` values are equal. If IDs are unique within the keyspace, combining both criteria produces a total ordering over the entities in the dataset.
 
-Không dùng thứ tự duyệt của `HashMap` để phá hòa. `HashMap` không cam kết thứ tự; `LinkedHashMap` giữ thứ tự chèn theo cấu hình mặc định, còn `TreeMap` sắp xếp theo key. Những đặc tính đó không thay thế sort nghiệp vụ trên thuộc tính entity.
+Do not rely on `HashMap` iteration order as a tie-breaker. `HashMap` makes no ordering guarantees; `LinkedHashMap` preserves insertion order by default, while `TreeMap` sorts by key. Those traits do not replace business sorting on entity properties.
 
-## Fixture phù hợp cho kiểm thử
+## Suitable Fixture for Testing
 
-Ví dụ dùng entity `Product` với ID, thời điểm tạo và trạng thái:
+The example uses a `Product` entity with ID, creation timestamp, and status:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -71,20 +71,20 @@ public class Product {
 }
 ~~~
 
-Dữ liệu kiểm thử được chọn để có hai sản phẩm cùng thời điểm tạo, một sản phẩm không hoạt động và tổng số kết quả hoạt động không chia hết cho page size:
+The test data is chosen to include two products with the same creation timestamp, one inactive product, and a total active count not divisible by page size:
 
-| ID | createdAt | active | Có khớp criteria active không? |
+| ID | createdAt | active | Matches active criteria? |
 |---|---:|---|---|
-| P-03 | 20 | true | Có |
-| P-02 | 10 | true | Có |
-| P-01 | 10 | true | Có |
-| P-04 | 5 | false | Không |
+| P-03 | 20 | true | Yes |
+| P-02 | 10 | true | Yes |
+| P-01 | 10 | true | Yes |
+| P-04 | 5 | false | No |
 
-Với sort `createdAt ASC, id ASC`, danh sách khớp đầy đủ phải là `P-01, P-02, P-03`. Nếu page size là 2, trang đầu chứa P-01 và P-02; trang thứ hai chỉ chứa P-03; tổng số phù hợp vẫn là 3.
+With sort `createdAt ASC, id ASC`, the full matching list must be `P-01, P-02, P-03`. With a page size of 2, the first page contains P-01 and P-02; the second page contains only P-03; the total matching count remains 3.
 
-## Cấu hình kiểm thử với MapKeyValueAdapter
+## Test Configuration with MapKeyValueAdapter
 
-Một test có thể tạo adapter và template mới trước mỗi trường hợp. Như vậy, dữ liệu từ test trước không rò sang test sau:
+A test can create a fresh adapter and template before each case. That way, data from a previous test never leaks into the next test:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -104,13 +104,13 @@ KeyValueAdapter adapter = new MapKeyValueAdapter(
 KeyValueOperations operations = new KeyValueTemplate(adapter);
 ~~~
 
-Ở đây `ConcurrentHashMap` là Map nền, `PredicateQueryEngine` xử lý Java `Predicate`, còn `PathSortAccessor` tạo comparator theo property path. Các thành phần này cần tương thích với kiểu criteria và sort mà test gửi vào.
+Here `ConcurrentHashMap` is the backing Map, `PredicateQueryEngine` evaluates Java `Predicate` instances, and `PathSortAccessor` builds comparators from property paths. These components must be compatible with the criteria and sort types sent by the tests.
 
-Map adapter phù hợp để kiểm tra logic mapping, criteria, thứ tự và phân trang trong một tiến trình. Kết quả này không chứng minh backend khác có cùng cách sort, paging, transaction hoặc độ bền dữ liệu.
+The Map adapter is suitable for testing mapping logic, criteria, ordering, and pagination within a single process. These results do not prove that another backend has identical sorting, paging, transactions, or data durability.
 
-## Ví dụ JUnit kiểm tra sort, trang và count
+## JUnit Example Testing Sort, Pages, and Count
 
-Đoạn test dưới đây khởi tạo một kho mới cho mỗi test, nạp fixture, rồi kiểm tra thứ tự và tổng số:
+The test below initializes a fresh store for each test, loads the fixture, and checks ordering and total count:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -219,21 +219,21 @@ class ProductQueryPaginationTest {
 }
 ~~~
 
-Test minh họa các hợp đồng:
+The test demonstrates these contracts:
 
-- Hai lần truy vấn cùng dữ liệu và cùng sort cho thứ tự giống nhau.
-- Tie-breaker ID sắp xếp ổn định hai sản phẩm có cùng `createdAt`.
-- Hai trang ghép lại thành đúng danh sách đã sắp xếp, không trùng và không thiếu phần tử.
-- `count(query, Product.class)` trả tổng số entity khớp criteria, không phải số entity trong trang.
-- Offset vượt quá số kết quả trả về trang rỗng, nhưng count vẫn giữ tổng số phù hợp.
+- Two queries with the same data and sort yield the same order.
+- The ID tie-breaker deterministically orders two products with the same `createdAt`.
+- Combined pages form the exact sorted list with no duplicates and no missing elements.
+- `count(query, Product.class)` returns the total entities matching criteria, not the number of entities on the page.
+- An offset beyond the result count returns an empty page, while count retains the total matching count.
 
-Vì `KeyValueOperations.find` trả về `Iterable`, helper chuyển kết quả sang list bằng `forEach` thay vì giả định Iterable có phương thức `stream()`. Khi cần biên dịch test trên phiên bản Java cũ, có thể thay `List.of` bằng `Arrays.asList`.
+Because `KeyValueOperations.find` returns `Iterable`, the helper converts results to a list using `forEach` instead of assuming Iterable has a `stream()` method. If compiling the test on an older Java version, `List.of` can be replaced with `Arrays.asList`.
 
-## Đếm tổng số và xây dựng Page
+## Counting Total Elements and Building a Page
 
-`KeyValueOperations.find(query, type)` trả về các entity trong trang. `KeyValueOperations.count(query, type)` đếm entity thỏa criteria trong keyspace. Trong hợp đồng query engine, thao tác count nhận criteria và keyspace; không nhận sort, offset hay rows. Vì vậy, count là tổng số phần tử khớp điều kiện, độc lập với page size.
+`KeyValueOperations.find(query, type)` returns the entities on the page. `KeyValueOperations.count(query, type)` counts entities matching criteria in the keyspace. In the query engine contract, the count operation takes criteria and keyspace; it does not take sort, offset, or rows. Therefore, count is the total number of matching elements, independent of page size.
 
-Nếu API ứng dụng cần trả về Spring Data `Page<T>`, service có thể kết hợp nội dung trang với count:
+If the application API needs to return a Spring Data `Page<T>`, the service can combine page content with count:
 
 ~~~java
 import java.util.ArrayList;
@@ -271,68 +271,68 @@ public Page<Product> findActive(Pageable pageable) {
 }
 ~~~
 
-Ví dụ minh họa cách ghép hai kết quả. Trong ứng dụng thực tế, hãy xác định chính sách sort cho phép và bảo đảm ID được thêm làm tie-breaker đúng một lần. Nếu sort do client cung cấp, chỉ chấp nhận các property đã được cho phép. Cũng cần kiểm tra page size và offset để tránh truy vấn quá lớn.
+This example illustrates how to combine the two results. In a real application, define an allowlisted sort policy and ensure ID is appended as a tie-breaker exactly once. If sort comes from a client, only accept allowlisted properties. Also validate page size and offset to prevent oversized queries.
 
-Hai lời gọi `find` và `count` là hai thao tác riêng. Khi dữ liệu thay đổi giữa hai lần gọi, nội dung trang và tổng số có thể phản ánh hai trạng thái khác nhau. `PageImpl` không tự tạo transaction hoặc snapshot cho adapter.
+The `find` and `count` calls are two separate operations. When data changes between the two calls, the page content and total count may reflect two different states. `PageImpl` does not automatically create a transaction or snapshot for the adapter.
 
-## Phân biệt thứ tự ổn định với snapshot nhất quán
+## Distinguishing Stable Ordering from Consistent Snapshots
 
-Sort toàn phần giải quyết sự mơ hồ thứ tự khi tập dữ liệu không đổi. Nó không khóa dữ liệu và không đảm bảo các trang được đọc tại cùng một thời điểm.
+Total ordering resolves order ambiguity when the dataset is unchanged. It does not lock data and does not guarantee pages are read at the exact same point in time.
 
-Ví dụ:
+For example:
 
-1. Trang đầu lấy offset 0, size 2 và trả P-01, P-02.
-2. Một entity mới P-00 được thêm vào đầu thứ tự.
-3. Trang thứ hai lấy offset 2, size 2 và có thể trả P-02, P-03.
+1. The first page fetches offset 0, size 2 and returns P-01, P-02.
+2. A new entity P-00 is inserted at the start of the ordering.
+3. The second page fetches offset 2, size 2 and may return P-02, P-03.
 
-P-02 xuất hiện ở cả hai trang vì vị trí của các entity đã dịch chuyển. Một bản ghi bị xóa trước offset cũng có thể khiến bản ghi bị bỏ qua. Đây là đặc tính của offset pagination trên tập dữ liệu thay đổi.
+P-02 appears on both pages because entity positions shifted. A record deleted before the offset can likewise cause a record to be skipped. This is an inherent property of offset pagination over a mutating dataset.
 
-Nếu nghiệp vụ yêu cầu nhiều trang phản ánh cùng một snapshot, backend cần cung cấp transaction/snapshot phù hợp hoặc ứng dụng phải dùng một mốc dữ liệu cố định. Với backend hỗ trợ cursor/keyset, có thể tiếp tục từ cặp giá trị sort cuối cùng như `(createdAt, id)`; query engine phải thực thi điều kiện cursor tương ứng. Map adapter không tự cung cấp snapshot bền vững qua nhiều request.
+If business rules require multiple pages to reflect a single snapshot, the backend must provide an appropriate transaction/snapshot or the application must pin a fixed data watermark. With a backend supporting cursor/keyset pagination, you can resume from the last sort key pair such as `(createdAt, id)`; the query engine must execute the corresponding cursor condition. The Map adapter does not automatically provide durable snapshots across multiple requests.
 
-## Các trường hợp biên cần kiểm tra
+## Edge Cases to Test
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Không có entity khớp criteria | Trang rỗng, count bằng 0 |
-| Page size bằng 1 | Mỗi trang tối đa một entity |
-| Offset bằng tổng số phần tử | Trang rỗng, count không đổi |
-| Offset lớn hơn tổng số | Trang rỗng, không lỗi do truy cập ngoài phạm vi |
-| Tổng số không chia hết cho page size | Trang cuối có ít phần tử hơn |
-| Nhiều entity có cùng sort key | Tie-breaker quyết định thứ tự |
-| Sort không khai báo | Không kiểm tra một thứ tự Map cụ thể |
-| Property sort có giá trị null | Kết quả theo chính sách null của accessor/backend |
-| Dữ liệu đổi giữa hai trang | Kiểm tra và ghi nhận giới hạn offset pagination |
-| Dữ liệu đổi giữa find và count | Chấp nhận khác snapshot hoặc dùng cơ chế snapshot của backend |
+| No entity matches criteria | Empty page, count equals 0 |
+| Page size equals 1 | Each page has at most one entity |
+| Offset equals total element count | Empty page, count unchanged |
+| Offset greater than total count | Empty page, no out-of-bounds errors |
+| Total count not divisible by page size | Last page has fewer elements |
+| Multiple entities share the same sort key | Tie-breaker determines order |
+| No sort specified | Do not assert a specific Map order |
+| Sort property has null value | Result follows accessor/backend null policy |
+| Data mutates between two pages | Test and document offset pagination limits |
+| Data mutates between find and count | Accept snapshot skew or use backend snapshot support |
 
-Đặc biệt, không viết test kỳ vọng thứ tự của `HashMap` khi query không có Sort. Test khi đó chỉ nên kiểm tra tập phần tử, chẳng hạn so sánh set ID, hoặc thêm sort tường minh nếu thứ tự là một phần của hợp đồng.
+In particular, never write tests expecting `HashMap` ordering when a query has no Sort. In that case, tests should only check element sets, such as comparing ID sets, or add an explicit sort if ordering is part of the contract.
 
-## Kiểm thử với Repository và adapter thực tế
+## Testing with Repositories and Real Adapters
 
-Các test dùng trực tiếp `KeyValueOperations` xác nhận query, sort accessor và adapter. Nếu ứng dụng công bố repository, nên có thêm integration test cho repository proxy và query method được sử dụng:
+Tests using `KeyValueOperations` directly verify queries, the sort accessor, and the adapter. If the application exposes repositories, add integration tests for the repository proxy and query methods in use:
 
-- Xác nhận repository dùng đúng keyspace và adapter.
-- Xác nhận phương thức query nhận `Sort` hoặc `Pageable` được cấu hình đúng.
-- Xác nhận query creator tạo criteria tương thích với query engine.
-- Xác nhận sort accessor được sử dụng trong đường repository.
-- Xác nhận count của query method có cùng tiêu chí lọc với content.
+- Confirm the repository uses the right keyspace and adapter.
+- Confirm query methods accepting `Sort` or `Pageable` are configured properly.
+- Confirm the query creator builds criteria compatible with the query engine.
+- Confirm the sort accessor is invoked through the repository path.
+- Confirm the count for the query method applies the same filter criteria as content.
 
-Không suy ra mọi Map repository đều hỗ trợ mọi dạng `Page<T>` hoặc `Pageable` chỉ từ việc `KeyValueQuery` có offset và rows. Hãy kiểm tra chữ ký query method và khả năng của phiên bản Spring Data KeyValue đang dùng.
+Do not assume every Map repository supports every form of `Page<T>` or `Pageable` just because `KeyValueQuery` has offset and rows. Check the query method signatures and capabilities of your Spring Data KeyValue version.
 
-Khi thay Map adapter bằng backend khác, giữ lại các test hợp đồng quan trọng nhưng chạy lại trên adapter thật. Backend có thể khác về collation, null ordering, sort native, snapshot, transaction và cách tính count.
+When replacing the Map adapter with another backend, keep the key contract tests but re-run them on the real adapter. Backends may differ in collation, null ordering, native sorting, snapshots, transactions, and count computation.
 
-## Checklist trước khi phát hành truy vấn phân trang
+## Checklist Before Releasing Paginated Queries
 
-1. Criteria lọc đúng tập dữ liệu cần hiển thị.
-2. Sort có tiêu chí nghiệp vụ và tie-breaker duy nhất.
-3. Test lặp lại cùng query trên cùng fixture cho cùng thứ tự.
-4. Offset và rows trả đúng lát cắt của danh sách đã sắp xếp.
-5. Các trang liền kề không trùng và không thiếu khi dữ liệu không đổi.
-6. Trang cuối và trang vượt cuối được xử lý đúng.
-7. Count phản ánh toàn bộ tập phù hợp, không phải page size.
-8. Find và count dùng cùng criteria.
-9. Có ghi nhận giới hạn khi dữ liệu thay đổi giữa các request.
-10. Integration test chạy trên adapter/backend triển khai thật.
+1. Criteria filter the exact dataset meant to be displayed.
+2. Sort has business criteria plus a unique tie-breaker.
+3. Repeated tests of the same query on the same fixture yield the same order.
+4. Offset and rows return the exact slice of the sorted list.
+5. Adjacent pages have no duplicates or gaps when data is unchanged.
+6. The last page and pages past the end are handled properly.
+7. Count reflects the entire matching set, not page size.
+8. Find and count use identical criteria.
+9. Limitations when data changes between requests are documented.
+10. Integration tests run on the real deployment adapter/backend.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử phân trang cần xác minh đồng thời thứ tự, nội dung từng trang và tổng số. Dùng sort có tie-breaker duy nhất để tạo thứ tự toàn phần; dùng offset/rows để lấy lát cắt; dùng `count(query, type)` để đếm toàn bộ phần tử khớp criteria. Với Map adapter, không dựa vào thứ tự duyệt Map và không nhầm page size với snapshot nhất quán. Hãy kiểm thử dữ liệu trùng sort key, trang cuối, offset vượt cuối và thay đổi dữ liệu giữa các lần gọi trên adapter thực tế.
+Pagination testing must verify ordering, individual page content, and total count together. Use a sort with a unique tie-breaker to establish total ordering; use offset/rows to slice results; use `count(query, type)` to count all elements matching criteria. With the Map adapter, do not rely on Map iteration order and do not confuse page size with consistent snapshots. Test duplicate sort keys, the last page, out-of-range offsets, and data mutations between calls on the real adapter.

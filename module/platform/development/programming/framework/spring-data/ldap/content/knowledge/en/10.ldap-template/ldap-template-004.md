@@ -1,18 +1,18 @@
-# Chọn AttributesMapper, ContextMapper hoặc callback xử lý kết quả
+# Choosing AttributesMapper, ContextMapper, or a Result-Processing Callback
 
-Trong **Spring Data LDAP**, ứng dụng Java có thể truy cập thư mục LDAP qua `LdapRepository`, qua cơ chế Object-Directory Mapping (ODM) hoặc truy vấn trực tiếp bằng **`LdapTemplate`**. Khi gọi `LdapTemplate.search(...)`, một quyết định quan trọng là **chuyển từng kết quả LDAP thành dữ liệu Java theo cách nào**: chỉ đọc attributes, cần thêm DN hay xử lý ngay từng entry mà không phải tạo một danh sách DTO.
+In **Spring Data LDAP**, Java applications can access an LDAP directory via `LdapRepository`, Object-Directory Mapping (ODM), or direct queries with **`LdapTemplate`**. When calling `LdapTemplate.search(...)`, an important decision is **how to turn each LDAP result into Java data**: reading attributes only, also needing the DN, or processing each entry immediately without building a DTO list.
 
-Ba lựa chọn phổ biến là:
+Three common choices are:
 
-1. **`AttributesMapper<T>`** — ánh xạ tập thuộc tính `Attributes` của mỗi entry thành đối tượng Java.
-2. **`ContextMapper<T>`** — ánh xạ ngữ cảnh entry, thường là `DirContextAdapter` có cả **DN** và helper đọc attribute.
-3. **`NameClassPairCallbackHandler`** — nhận một callback cho từng kết quả và tự quyết định làm gì với kết quả đó.
+1. **`AttributesMapper<T>`** — maps the `Attributes` set of each entry into a Java object.
+2. **`ContextMapper<T>`** — maps the entry context, usually a `DirContextAdapter` providing both the **DN** and attribute-reading helpers.
+3. **`NameClassPairCallbackHandler`** — receives a callback for each result and decides what to do with it directly.
 
-Bài học đi sâu vào ngữ nghĩa và API của ba cách, tiêu chí lựa chọn, ví dụ Java, hiệu năng, bảo mật filter, giới hạn kết quả và kiểm thử với directory. Bạn sẽ biết khi nào một mapper gọn là đủ và khi nào cần context hoặc callback.
+This lesson examines the semantics and APIs of all three approaches, selection criteria, Java examples, performance, filter security, result limits, and directory testing. You will learn when a compact mapper suffices and when context or a callback is needed.
 
-## 1. Dữ liệu thực tế được mapper xử lý
+## 1. The Actual Data Processed by a Mapper
 
-Giả sử LDAP server có entry:
+Suppose the LDAP server contains this entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -27,7 +27,7 @@ mail: lan@example.org
 mail: lan.work@example.org
 ```
 
-Entry này nằm trong **Directory Information Tree (DIT)**. `dn` là định danh phân cấp của entry; `uid`, `cn`, `sn`, `mail` và `objectClass` là các thuộc tính LDAP. Một LDAP SearchRequest còn có:
+This entry sits in the **Directory Information Tree (DIT)**. `dn` is the entry's hierarchical identifier; `uid`, `cn`, `sn`, `mail`, and `objectClass` are LDAP attributes. An LDAP SearchRequest also has:
 
 ```text
 Search base : ou=people,dc=example,dc=org
@@ -35,7 +35,7 @@ Search scope: SUBTREE
 Filter      : (&(objectClass=inetOrgPerson)(uid=lan))
 ```
 
-Mỗi entry trả về thường được JNDI biểu diễn qua `javax.naming.directory.SearchResult`, cung cấp tên của kết quả cùng một tập `Attributes`. `LdapTemplate` có thể chuyển dữ liệu này tới mapper hoặc callback:
+Each returned entry is typically represented in JNDI by `javax.naming.directory.SearchResult`, providing the result's name along with an `Attributes` set. `LdapTemplate` can route this data to a mapper or callback:
 
 ```text
 LDAP SearchResult
@@ -47,42 +47,42 @@ LDAP SearchResult
    │      └── DirContextAdapter -> T -> List<T>
    │
    └── NameClassPairCallbackHandler
-          └── SearchResult -> xử lý từng entry; không trả List<T>
+          └── SearchResult -> process each entry; does not return List<T>
 ```
 
-**Base/scope/filter quyết định entry nào khớp; mapper/callback quyết định cách kết quả được xử lý.** Việc dùng `ContextMapper` không khiến LDAP server tìm được nhiều entry hơn, còn callback không tự động giới hạn số kết quả hoặc tối ưu filter.
+**Base/scope/filter determine which entries match; the mapper/callback determines how results are handled.** Using `ContextMapper` does not cause the LDAP server to find more entries, and a callback does not automatically limit result counts or optimize the filter.
 
-## 2. Bảng lựa chọn nhanh
+## 2. Quick Selection Table
 
-| Nhu cầu nghiệp vụ | Chọn | Vì sao |
+| Business Need | Choose | Why |
 | --- | --- | --- |
-| Trả tên/email cho một trang danh bạ | **`AttributesMapper<T>`** | Chỉ cần attributes; mapping đơn giản |
-| Ánh xạ DTO không cần DN | **`AttributesMapper<T>`** | Không phụ thuộc đối tượng context của factory |
-| Phải biết DN để phân biệt người trùng `uid` ở hai OU | **`ContextMapper<T>`** | Lấy `getDn()` hoặc `getNameInNamespace()` |
-| Cần các helper `getStringAttribute` và `getStringAttributes` | **`ContextMapper<T>`** | Dùng `DirContextOperations` |
-| Chỉ đếm số kết quả search nhận được | **Callback** | Không phải tạo DTO rồi giữ danh sách |
-| Tích lũy thống kê hoặc đưa từng entry sang một bộ xử lý | **Callback** | Tạo side effect khi đang duyệt từng kết quả |
-| Quản lý entity với `@Entry`/`@Id`/`@Attribute` | **ODM/repository** | Tránh ánh xạ lại mô hình đối tượng đã khai báo |
-| Cần LDAP controls, ví dụ phân trang | **`DirContextProcessor` phối hợp** | Điều khiển request/response, không thay thế mapper |
+| Return names/emails for a directory page | **`AttributesMapper<T>`** | Only attributes are needed; simple mapping |
+| Map a DTO without needing the DN | **`AttributesMapper<T>`** | No dependency on factory context objects |
+| Must know the DN to distinguish people sharing `uid` in two OUs | **`ContextMapper<T>`** | Accesses `getDn()` or `getNameInNamespace()` |
+| Need helpers like `getStringAttribute` and `getStringAttributes` | **`ContextMapper<T>`** | Uses `DirContextOperations` |
+| Only count the search results received | **Callback** | Avoids creating DTOs and retaining a list |
+| Accumulate statistics or stream each entry to a processor | **Callback** | Produces side effects while iterating each result |
+| Manage entities with `@Entry`/`@Id`/`@Attribute` | **ODM/repository** | Avoids remapping an already-declared object model |
+| Need LDAP controls, such as paging | **`DirContextProcessor` alongside** | Controls request/response, does not replace the mapper |
 
-Mapper **trả một đối tượng Java cho mỗi entry** để Spring LDAP thu thập vào `List<T>`. Callback **thực hiện một hành động với mỗi kết quả** và overload callback của `search` trả `void`.
+A mapper **returns one Java object per entry** for Spring LDAP to collect into `List<T>`. A callback **performs an action for each result** and the callback overloads of `search` return `void`.
 
-## 3. AttributesMapper: chỉ cần thuộc tính LDAP
+## 3. AttributesMapper: When You Only Need LDAP Attributes
 
-### 3.1. Hợp đồng API
+### 3.1. API Contract
 
-`AttributesMapper<T>` thuộc `org.springframework.ldap.core`, có phương thức:
+`AttributesMapper<T>` belongs to `org.springframework.ldap.core` and has the method:
 
 ```java
 T mapFromAttributes(javax.naming.directory.Attributes attributes)
         throws javax.naming.NamingException;
 ```
 
-Nó nhận **tập LDAP attributes của một entry**, không nhận trực tiếp DN/context theo hợp đồng interface. Không nên cố tìm một attribute tên `dn` để dựng lại tên entry, vì DN là **tên phân biệt**, không phải attribute nội dung thông thường như `cn`.
+It receives **one entry's LDAP attributes**, and does not receive the DN/context directly under the interface contract. Do not try to look up an attribute named `dn` to reconstruct the entry name, because DN is a **distinguished name**, not an ordinary content attribute like `cn`.
 
-### 3.2. Ví dụ: DTO liên hệ theo `uid`
+### 3.2. Example: Contact DTO by `uid`
 
-Giả sử `LdapContextSource` được cấu hình base `dc=example,dc=org`; vì vậy `ou=people` trong query là base tương đối. Ví dụ dùng Java 17+ để viết `record`; có thể thay bằng POJO.
+Assume `LdapContextSource` is configured with base `dc=example,dc=org`; therefore `ou=people` in the query is a relative base. The example uses Java 17+ for `record`; you can replace it with a POJO.
 
 ```java
 import java.util.List;
@@ -131,16 +131,16 @@ public class ContactSearchService {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `.is(uid)` xây equality filter từ giá trị đầu vào và escape theo cú pháp LDAP filter; không cần nối chuỗi.
-- `.attributes("uid", "cn", "mail")` hạn chế dữ liệu trả về để giảm lưu lượng và chi phí ánh xạ.
-- `.countLimit(100)` đặt giới hạn kết quả được trả về, **không bảo đảm `uid` là duy nhất** và không phải chỉ dẫn dùng index.
-- Hàm `firstValue` bảo vệ trường hợp attribute không tồn tại. Nó lấy **một giá trị**, phù hợp chỉ khi DTO thật sự cần một giá trị.
+- `.is(uid)` builds an equality filter from the input value and escapes it according to LDAP filter syntax; no string concatenation needed.
+- `.attributes("uid", "cn", "mail")` restricts returned data to reduce network traffic and mapping overhead.
+- `.countLimit(100)` sets a cap on returned results; it **does not guarantee `uid` is unique** and is not an index hint.
+- `firstValue` guards against missing attributes. It reads **one value**, suitable only when the DTO genuinely needs a single value.
 
-### 3.3. Thuộc tính đa trị và nhị phân
+### 3.3. Multi-Valued and Binary Attributes
 
-Ví dụ trên có hai giá trị `mail` nhưng hàm `firstValue` chỉ đọc một. Nếu nghiệp vụ cần toàn bộ email, có thể duyệt các giá trị của `Attribute`:
+The example entry above has two `mail` values, yet `firstValue` reads only one. If business logic requires all emails, iterate over the `Attribute` values:
 
 ```java
 import java.util.ArrayList;
@@ -163,36 +163,36 @@ static List<String> stringValues(Attributes attrs, String name)
 }
 ```
 
-LDAP attribute đa trị **không mặc nhiên có thứ tự có ý nghĩa**. Khi cần ảnh `jpegPhoto` hoặc attribute nhị phân, JNDI có thể trả `byte[]`, không phải `String`. Phải đối chiếu LDAP schema/syntax và kiểu dữ liệu thực tế thay vì ép mọi `Object` sang `String`.
+Multi-valued LDAP attributes **do not inherently have a meaningful order**. When reading `jpegPhoto` or binary attributes, JNDI may return `byte[]`, not `String`. Always check the LDAP schema/syntax and actual runtime type instead of casting every `Object` to `String`.
 
-**Khi AttributesMapper chưa đủ:** nếu directory có cả `uid=lan,ou=people,...` và `uid=lan,ou=contractors,...`, DTO chỉ chứa `uid`/`cn` không nói rõ entry đến từ OU nào. Cần DN để sửa/xóa đúng entry thì nên chọn `ContextMapper`.
+**When AttributesMapper is not enough:** if the directory contains both `uid=lan,ou=people,...` and `uid=lan,ou=contractors,...`, a DTO containing only `uid`/`cn` does not indicate which OU the entry came from. When you need the DN to update or delete the exact entry, choose `ContextMapper`.
 
-## 4. ContextMapper: dùng khi cần DN và ngữ cảnh entry
+## 4. ContextMapper: When You Need the DN and Entry Context
 
-### 4.1. Hợp đồng và đối tượng thực tế
+### 4.1. Contract and Runtime Object
 
-`ContextMapper<T>` có phương thức:
+`ContextMapper<T>` has the method:
 
 ```java
 T mapFromContext(Object context)
         throws javax.naming.NamingException;
 ```
 
-Giá trị `context` được tạo qua **`DirObjectFactory`** của `ContextSource`. Với factory mặc định `DefaultDirObjectFactory`, Spring LDAP thường truyền vào một `DirContextAdapter`, triển khai `DirContextOperations`.
+The `context` argument is created by `ContextSource`'s **`DirObjectFactory`**. With the default `DefaultDirObjectFactory`, Spring LDAP passes a `DirContextAdapter`, which implements `DirContextOperations`.
 
-Một số API tiện dụng của `DirContextOperations`:
+Useful APIs on `DirContextOperations`:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `getStringAttribute("cn")` | Đọc một giá trị chuỗi của `cn` |
-| `getStringAttributes("mail")` | Đọc các giá trị chuỗi của `mail` |
-| `getDn()` | DN **tương đối với base của `ContextSource`** |
-| `getNameInNamespace()` | Tên đầy đủ của entry trong LDAP namespace |
-| `getReferralUrl()` / `isReferral()` | Thông tin referral khi cách xử lý và server có trả |
+| `getStringAttribute("cn")` | Reads one string value of `cn` |
+| `getStringAttributes("mail")` | Reads string values of `mail` |
+| `getDn()` | DN **relative to the `ContextSource` base** |
+| `getNameInNamespace()` | Full name of the entry in the LDAP namespace |
+| `getReferralUrl()` / `isReferral()` | Referral details when referral handling and server return them |
 
-Nếu ứng dụng có **custom `DirObjectFactory`**, object có thể không phải `DirContextOperations`. Vì vậy, casting trong ví dụ chỉ hợp lệ theo giả định factory mặc định.
+If the application uses a **custom `DirObjectFactory`**, the object might not be a `DirContextOperations`. Therefore, the cast in the example is only valid under the default factory assumption.
 
-### 4.2. Ví dụ: lấy cả DN để định danh
+### 4.2. Example: Retrieving the DN for Identification
 
 ```java
 import java.util.List;
@@ -231,7 +231,7 @@ public class PersonWithDnService {
 }
 ```
 
-Với Lan, DTO có thể chứa:
+For Lan, the DTO may hold:
 
 ```text
 fullDn   = uid=lan,ou=people,dc=example,dc=org
@@ -239,18 +239,18 @@ uid      = lan
 fullName = Nguyen Thi Lan
 ```
 
-**Đừng nhầm hai cách lấy DN:**
+**Do not confuse the two DN methods:**
 
-| Phương thức | Ví dụ, với ContextSource base `dc=example,dc=org` |
+| Method | Example with ContextSource base `dc=example,dc=org` |
 | --- | --- |
 | `entry.getDn()` | `uid=lan,ou=people` |
 | `entry.getNameInNamespace()` | `uid=lan,ou=people,dc=example,dc=org` |
 
-Để dựng DN từ input, dùng `LdapNameBuilder`/`LdapName` nhằm xử lý các ký tự đặc biệt theo RFC 4514. **Escape DN** và **escape LDAP filter** là hai quy tắc khác nhau.
+To construct a DN from input, use `LdapNameBuilder`/`LdapName` to handle special characters per RFC 4514. **DN escaping** and **LDAP filter escaping** are two distinct rule sets.
 
-### 4.3. Tái sử dụng mapper với `AbstractContextMapper`
+### 4.3. Reusing a Mapper with `AbstractContextMapper`
 
-Khi nhiều service sử dụng cùng mapping, có thể viết một mapper riêng:
+When multiple services share the same mapping, you can write a dedicated mapper:
 
 ```java
 import org.springframework.ldap.core.DirContextOperations;
@@ -269,32 +269,32 @@ public final class LocatedPersonMapper
 }
 ```
 
-`AbstractContextMapper` thực hiện phần ép kiểu cho factory mặc định, còn lớp con chỉ cần xử lý `DirContextOperations`. Mapper nên **stateless**, không giữ đối tượng context sau lượt tìm kiếm và không có side effect ngoài ý muốn.
+`AbstractContextMapper` handles the cast for the default factory, so subclasses only need to process `DirContextOperations`. Mappers should be **stateless**, never retaining the context object after the search or causing unintended side effects.
 
-### 4.4. Lưu ý về returning object flag
+### 4.4. Note on the Returning Object Flag
 
-Một số overload mức thấp nhận `SearchControls`. Khi dùng `ContextMapper` trong luồng tự cấu hình search/callback, **`SearchControls#setReturningObjFlag(true)`** có vai trò quan trọng để đối tượng được trả về có thể được factory chuyển thành context. Những overload `LdapTemplate.search(LdapQuery, ContextMapper<T>)` thông dụng đã phụ trách phần cấu hình cần thiết; không nên giả định giá trị mặc định của JNDI khi tự ghép `SearchControls` và handler cấp thấp.
+Some low-level overloads accept `SearchControls`. When using `ContextMapper` in a manually configured search/callback flow, **`SearchControls#setReturningObjFlag(true)`** is essential so the factory can convert the returned object into a context. Common overloads like `LdapTemplate.search(LdapQuery, ContextMapper<T>)` already handle the required setup; do not rely on JNDI defaults when assembling low-level `SearchControls` and handlers manually.
 
-Việc `ContextMapper` có DN không đòi hỏi tải mọi attribute: `.attributes("uid", "cn")` vẫn giới hạn tập attribute của response.
+Having the DN in `ContextMapper` does not require loading every attribute: `.attributes("uid", "cn")` still restricts the response's attribute set.
 
-## 5. Callback: xử lý từng kết quả mà không cần List
+## 5. Callback: Processing Each Result Without a List
 
-### 5.1. Interface callback của Spring LDAP
+### 5.1. Spring LDAP's Callback Interface
 
-`NameClassPairCallbackHandler` có phương thức:
+`NameClassPairCallbackHandler` defines:
 
 ```java
 void handleNameClassPair(javax.naming.NameClassPair pair)
         throws javax.naming.NamingException;
 ```
 
-`LdapTemplate` gọi callback một lần cho mỗi phần tử trả về. Với `search(...)` thông thường, phần tử là `javax.naming.directory.SearchResult` (một subtype của `NameClassPair`); các thao tác `list` hoặc `listBindings` có thể truyền kiểu `NameClassPair`/`Binding` khác. Không ép tất cả mọi callback của mọi API sang `SearchResult`.
+`LdapTemplate` invokes the callback once per returned item. For ordinary `search(...)` calls, the item is a `javax.naming.directory.SearchResult` (a subtype of `NameClassPair`); `list` or `listBindings` operations may pass other `NameClassPair`/`Binding` types. Do not cast callbacks across all APIs unconditionally to `SearchResult`.
 
-Callback phù hợp để **đếm**, **tổng hợp**, **kiểm tra chất lượng dữ liệu** hoặc **chuyển từng entry tới consumer**. Khác các overload mapper, overload callback của `search` không tạo `List<T>` để trả về.
+Callbacks are suited for **counting**, **aggregating**, **checking data quality**, or **forwarding each entry to a consumer**. Unlike mapper overloads, the callback overloads of `search` do not build and return a `List<T>`.
 
-### 5.2. Ví dụ: đếm kết quả
+### 5.2. Example: Counting Results
 
-Spring LDAP có handler đếm sẵn:
+Spring LDAP provides a built-in counting handler:
 
 ```java
 import org.springframework.ldap.core.support.CountNameClassPairCallbackHandler;
@@ -311,9 +311,9 @@ ldapTemplate.search(query, counter);
 int returnedEntries = counter.getNoOfRows();
 ```
 
-`getNoOfRows()` trả **số entry handler đã nhận**, không phải server-side COUNT và không mặc nhiên bằng tổng số user trong directory. ACL, base/scope, size limit và phân trang có thể làm tập kết quả nhỏ hơn tập dữ liệu thực.
+`getNoOfRows()` returns the **number of entries received by the handler**, not a server-side COUNT and not necessarily the total number of users in the directory. ACLs, base/scope, size limits, and paging can make the returned set smaller than the actual dataset.
 
-### 5.3. Ví dụ: xử lý từng `SearchResult`
+### 5.3. Example: Processing Each `SearchResult`
 
 ```java
 import java.util.function.Consumer;
@@ -351,37 +351,37 @@ public class UidProcessor {
 }
 ```
 
-Trong ví dụ này, `sink` tiêu thụ **giá trị chuỗi độc lập**, không cần giữ `SearchResult` hoặc `DirContext` sau khi search kết thúc.
+In this example, `sink` consumes **standalone string values**, without holding onto `SearchResult` or `DirContext` after the search finishes.
 
-**Những giới hạn cần hiểu rõ:**
+**Limitations to understand clearly:**
 
-- Callback **không phải reactive stream** và không tự kích hoạt LDAP paging; nó được gọi trong quá trình duyệt kết quả đồng bộ.
-- Nếu callback xử lý chậm (ví dụ mỗi entry gọi một HTTP API), context bị giữ lâu và có thể làm các request khác phải chờ pool.
-- Nếu callback ném exception ở entry thứ 100, 99 entry trước có thể đã tạo side effect. **Một search không phải transaction** cho tất cả hành động callback.
-- Không giữ trực tiếp đối tượng context hoặc `SearchResult` để sử dụng không đồng bộ sau khi search hoàn tất.
-- Callback giảm nhu cầu tích lũy `List<T>` nhưng không miễn chi phí server tìm và truyền các entry.
+- A callback is **not a reactive stream** and does not automatically enable LDAP paging; it runs synchronously while iterating results.
+- If the callback is slow (for instance, calling an HTTP API per entry), the context is held open longer and may cause other requests to wait on the pool.
+- If the callback throws an exception on the 100th entry, the previous 99 entries may already have produced side effects. **A search is not a transaction** covering all callback actions.
+- Do not retain context objects or `SearchResult` directly for asynchronous use after the search completes.
+- Callbacks avoid accumulating a `List<T>`, but do not eliminate server-side search and network transfer costs.
 
-### 5.4. Vòng đời `NamingEnumeration` và `DirContext`
+### 5.4. Lifecycle of `NamingEnumeration` and `DirContext`
 
-Với các overload tìm kiếm tiêu chuẩn, `LdapTemplate` chịu trách nhiệm mượn `DirContext` từ `ContextSource`, duyệt `NamingEnumeration`, gọi mapper/callback, đóng enumeration và giải phóng context (hoặc trả về pool). Đồng thời Spring LDAP chuyển các lỗi JNDI phổ biến sang hệ phân cấp exception của thư viện.
+With standard search overloads, `LdapTemplate` takes care of borrowing a `DirContext` from `ContextSource`, iterating the `NamingEnumeration`, invoking the mapper/callback, closing the enumeration, and releasing the context (or returning it to the pool). Spring LDAP also translates common JNDI errors into the library's exception hierarchy.
 
-Vì vậy, **không gọi `close()` trên context được mapper/callback cấp và không giữ context cho thread khác**. Nếu tự dùng JNDI bên ngoài `LdapTemplate`, lập trình viên phải quản lý `NamingEnumeration` và `DirContext` trong `finally`.
+Therefore, **never call `close()` on the context provided to a mapper/callback and never keep the context for another thread**. If you use JNDI directly outside `LdapTemplate`, you must manage `NamingEnumeration` and `DirContext` inside `finally` blocks yourself.
 
-## 6. Liên hệ với lookup, repository và ODM
+## 6. Relationship to Lookup, Repositories, and ODM
 
-| Phương thức | Khi nào dùng? | Kết quả |
+| Method | When to Use | Result |
 | --- | --- | --- |
-| `search(LdapQuery, AttributesMapper<T>)` | Biết filter, cần attributes của nhiều entry | `List<T>` |
-| `search(LdapQuery, ContextMapper<T>)` | Biết filter, cần DN và context của nhiều entry | `List<T>` |
-| `search(LdapQuery, NameClassPairCallbackHandler)` | Biết filter, muốn xử lý từng kết quả | `void` |
-| `lookup(Name, AttributesMapper<T>)` | Đã biết DN, chỉ cần attributes | Một object `T` |
-| `lookup(Name, ContextMapper<T>)` | Đã biết DN, cần context | Một object `T` |
-| `findByDn(Name, Person.class)` | Có entity ODM và DN | Một entity đã ánh xạ |
-| `LdapRepository<Person>` | Thao tác entity theo phương thức repository | Entity hoặc tập entity |
+| `search(LdapQuery, AttributesMapper<T>)` | Filter known, need attributes of multiple entries | `List<T>` |
+| `search(LdapQuery, ContextMapper<T>)` | Filter known, need DN and context of multiple entries | `List<T>` |
+| `search(LdapQuery, NameClassPairCallbackHandler)` | Filter known, want to process each result inline | `void` |
+| `lookup(Name, AttributesMapper<T>)` | DN already known, need attributes only | Single object `T` |
+| `lookup(Name, ContextMapper<T>)` | DN already known, need context | Single object `T` |
+| `findByDn(Name, Person.class)` | Have ODM entity and DN | Single mapped entity |
+| `LdapRepository<Person>` | Entity operations via repository methods | Entity or collection of entities |
 
-Nếu đã biết **DN chính xác**, dùng `lookup` hoặc `findByDn` thường thể hiện ý định tốt hơn việc search với filter rộng. Nếu chỉ biết `uid`, `mail` hoặc một điều kiện khác, cần search phù hợp.
+If the **exact DN** is already known, using `lookup` or `findByDn` usually expresses intent better than searching with a broad filter. If you only know `uid`, `mail`, or another condition, use an appropriate search.
 
-### 6.1. Ví dụ Spring Data LDAP entity
+### 6.1. Spring Data LDAP Entity Example
 
 ```java
 import javax.naming.Name;
@@ -402,26 +402,26 @@ public class Person {
     private String surname;
 
     public Person() {}
-    // Getter/setter theo quy ước entity.
+    // Getters/setters per entity convention.
 }
 ```
 
-ODM/repository tốt khi nghiệp vụ quản lý trọn entity và CRUD. `AttributesMapper` có thể nhẹ hơn cho API danh bạ chỉ trả `cn`/`mail`; `ContextMapper` phù hợp cho màn hình cần DN để điều hướng hoặc xác định entry cần sửa. Không có yêu cầu toàn bộ service phải dùng cùng một loại mapper, nhưng cần thống nhất **`ContextSource`, base DN, ACL và bảo mật kết nối**.
+ODM/repositories work well when business logic manages full entities and CRUD. `AttributesMapper` can be lighter for a directory API returning only `cn`/`mail`; `ContextMapper` suits screens needing the DN to navigate or identify the entry to edit. There is no requirement that every service use the same mapper type, but **`ContextSource`, base DN, ACLs, and connection security** should be consistent.
 
-## 7. Base, scope, filter và thuộc tính trả về
+## 7. Base, Scope, Filter, and Returned Attributes
 
-Chọn mapper đúng không cứu được một truy vấn có filter quá rộng hoặc search base sai.
+Choosing the right mapper cannot rescue a query with an overly broad filter or the wrong search base.
 
-| Cấu hình query | Tác dụng | Lưu ý |
+| Query Setting | Effect | Notes |
 | --- | --- | --- |
-| `base("ou=people")` | Chỉ xét nhánh `people` | Tương đối với base của `ContextSource` |
-| `searchScope(SearchScope.ONELEVEL)` | Chỉ entry con trực tiếp | Bỏ sót các OU sâu hơn |
-| `searchScope(SearchScope.SUBTREE)` | Base và mọi hậu duệ | Có thể trả rất nhiều entry |
-| `attributes("uid", "cn")` | Hạn chế dữ liệu được trả | Mapper phải xử lý field không yêu cầu |
-| `countLimit(100)` | Giới hạn số kết quả | Không phải paging hay tổng số entry |
-| Filter `(uid=lan)` | Tra cứu chính xác | Có thể hưởng lợi từ index equality trên server |
+| `base("ou=people")` | Restricts to the `people` branch | Relative to the `ContextSource` base |
+| `searchScope(SearchScope.ONELEVEL)` | Direct child entries only | Misses deeper OUs |
+| `searchScope(SearchScope.SUBTREE)` | Base and all descendants | May return very many entries |
+| `attributes("uid", "cn")` | Limits returned data | Mapper must handle unrequested fields |
+| `countLimit(100)` | Caps result count | Not paging or total entry count |
+| Filter `(uid=lan)` | Exact lookup | Can benefit from server equality indexes |
 
-Ví dụ filter an toàn:
+Safe filter example:
 
 ```java
 LdapQuery query = LdapQueryBuilder.query()
@@ -430,73 +430,73 @@ LdapQuery query = LdapQueryBuilder.query()
         .and("uid").is(userSuppliedUid);
 ```
 
-Tránh xây filter bằng chuỗi:
+Avoid building filters by string concatenation:
 
 ```java
-// KHÔNG AN TOÀN: input có thể chứa *, (, ), \ và ký tự đặc biệt.
+// UNSAFE: input may contain *, (, ), \, and special characters.
 String filter = "(uid=" + userSuppliedUid + ")";
 ```
 
-`LdapQueryBuilder` hỗ trợ escape **giá trị LDAP filter** theo cú pháp phù hợp. Nếu cần DN từ input, dùng `LdapNameBuilder` để escape **DN**, không dùng chung hàm escape của filter. Đồng thời, không cho input người dùng tự chọn attribute name hoặc search base tùy ý nếu chưa có allowlist và kiểm soát quyền.
+`LdapQueryBuilder` escapes **LDAP filter values** according to the proper syntax. If you need a DN from input, use `LdapNameBuilder` to escape the **DN**, not the filter-escaping utility. Also, do not let user input choose attribute names or arbitrary search bases without an allowlist and access control.
 
-Đối với hàng nghìn kết quả, có thể cân nhắc **paged results control** nếu server hỗ trợ và dùng `DirContextProcessor` trong Spring LDAP để phối hợp xử lý control. Callback **không tự phân trang**, còn `countLimit` có thể cắt mất những kết quả mà nghiệp vụ cần.
+For thousands of results, consider the **paged results control** if supported by the server and use `DirContextProcessor` in Spring LDAP to coordinate control handling. Callbacks **do not paginate automatically**, and `countLimit` can truncate results the business process needs.
 
-## 8. Xử lý an toàn và hiệu năng
+## 8. Safety and Performance Practices
 
-### 8.1. Tối thiểu hóa dữ liệu
+### 8.1. Data Minimization
 
-Một API chỉ cần `cn` và `mail` không nên yêu cầu toàn bộ attributes rồi chuyển tiếp ra ngoài. LDAP ACL là một lớp bảo vệ, nhưng mapper và DTO vẫn phải tuân nguyên tắc **chỉ tải và chỉ xuất bản dữ liệu cần thiết**. Tránh log credential, token hoặc thông tin cá nhân không cần thiết.
+An API that only needs `cn` and `mail` should not request all attributes and forward them externally. LDAP ACLs provide one layer of defense, but mappers and DTOs must still follow the principle of **loading and exposing only necessary data**. Avoid logging credentials, tokens, or unnecessary personal information.
 
-### 8.2. Callback không luôn tốt hơn List
+### 8.2. Callbacks Are Not Always Better Than Lists
 
-Đối với 20 entry, mapper trả `List<Contact>` thường rõ ràng và dễ kiểm thử. Với nhiều entry, callback có thể tránh tích lũy danh sách lớn, nhưng một callback làm thao tác I/O chậm cho từng entry có thể **tăng tổng độ trễ và thời gian chiếm context**. Thử nghiệm cần đo p50/p95/p99, CPU, bộ nhớ, kích thước kết quả và số context active/idle.
+For 20 entries, a mapper returning `List<Contact>` is usually clearer and easier to test. With many entries, a callback can avoid accumulating a large list, yet a callback performing slow I/O per entry can **increase total latency and context hold time**. Benchmarking should measure p50/p95/p99, CPU, memory, result sizes, and active/idle context counts.
 
-### 8.3. Lỗi và tính nhất quán
+### 8.3. Errors and Consistency
 
-Một mapper có thể ném `NamingException` khi đọc attribute lỗi, và Spring sẽ xử lý theo luồng exception phù hợp. Callback có side effect có thể dừng giữa chừng khi gặp lỗi mạng hoặc exception từ consumer. Nếu nghiệp vụ phải đồng bộ dữ liệu sang một hệ thống khác, nên thiết kế **idempotency, checkpoint và retry có kiểm soát**; không giả định tất cả kết quả search được xử lý nguyên tử.
+A mapper may throw `NamingException` on attribute read errors, and Spring handles it through its exception translation flow. A callback with side effects may stop midway on a network error or consumer exception. If business logic syncs data to another system, design **idempotency, checkpoints, and bounded retries**; never assume all search results are processed atomically.
 
-## 9. Những lỗi thường gặp
+## 9. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| DTO cần DN nhưng mapper chỉ có attributes | Chọn `AttributesMapper` cho yêu cầu định danh | Dùng `ContextMapper` |
-| `getDn()` thiếu suffix `dc=example,dc=org` | DN tương đối với base của `ContextSource` | Dùng `getNameInNamespace()` cho DN đầy đủ |
-| `ClassCastException` khi ép `DirContextOperations` | Custom `DirObjectFactory` trả kiểu khác | Xác minh factory hoặc dùng mapping tương thích |
-| `NullPointerException` ở `attrs.get("mail").get()` | Attribute không tồn tại, không yêu cầu hoặc bị ACL ẩn | Kiểm tra `null` và cấu hình query |
-| `mail` có nhiều giá trị nhưng DTO chỉ có một | Gọi `Attribute.get()` hoặc `getStringAttribute` | Duyệt tất cả values nếu cần |
-| Đọc `jpegPhoto` như `String` gây lỗi | Thuộc tính binary trả `byte[]` | Dùng kiểu dữ liệu/schema phù hợp |
-| Callback trả `void` nhưng code muốn `List<T>` | Chọn sai overload | Dùng mapper hoặc tự thu thập có chủ đích |
-| Callback xử lý 100 entry rồi lỗi | Side effect tuần tự, không có transaction chung | Thiết kế retry/idempotency |
-| `getNoOfRows()` không bằng tổng số user | Query, size limit, ACL hoặc paging | Chỉ coi đó là số kết quả đã xử lý |
-| Search chậm dù không tạo `List<T>` | Server filter không tối ưu hoặc handler chậm | Giới hạn base/scope, index và chi phí callback |
-| DTO thiếu `cn` sau khi thêm `attributes("uid")` | Search không yêu cầu `cn` | Điều chỉnh returned attributes |
-| Người dùng nhập `*` khiến filter rộng bất ngờ | Ghép chuỗi filter trực tiếp | Dùng `LdapQueryBuilder` |
+| DTO needs DN, but mapper only receives attributes | Chose `AttributesMapper` for an identity-sensitive requirement | Use `ContextMapper` |
+| `getDn()` lacks the `dc=example,dc=org` suffix | DN is relative to the `ContextSource` base | Use `getNameInNamespace()` for the full DN |
+| `ClassCastException` when casting to `DirContextOperations` | Custom `DirObjectFactory` returns a different type | Check the factory or use a compatible mapping |
+| `NullPointerException` at `attrs.get("mail").get()` | Attribute missing, not requested, or hidden by ACL | Check `null` and query configuration |
+| `mail` has multiple values, but DTO only has one | Called `Attribute.get()` or `getStringAttribute` | Iterate all values if required |
+| Reading `jpegPhoto` as `String` fails | Binary attribute returns `byte[]` | Use the appropriate data type/schema |
+| Callback returns `void` when caller wants `List<T>` | Chose the wrong overload | Use a mapper or collect intentionally |
+| Callback processes 100 entries then fails | Sequential side effects without a shared transaction | Design retries/idempotency |
+| `getNoOfRows()` does not equal total user count | Query, size limit, ACL, or paging | Treat it strictly as processed result count |
+| Search is slow even without building `List<T>` | Unoptimized server filter or slow handler | Constrain base/scope, indexes, and callback cost |
+| DTO misses `cn` after adding `attributes("uid")` | Search did not request `cn` | Adjust returned attributes |
+| User entering `*` causes unexpectedly broad filter | Direct string concatenation of filter | Use `LdapQueryBuilder` |
 
-## 10. Thực hành và kiểm thử
+## 10. Practice and Testing
 
-Trên directory test, tạo ba entry giả:
+In a test directory, create three sample entries:
 
 ```text
 dc=example,dc=org
 └── ou=people
-    ├── uid=lan   (cn, sn, hai mail)
-    ├── uid=minh  (cn, sn, một mail)
-    └── uid=mai   (cn, sn, không có mail)
+    ├── uid=lan   (cn, sn, two emails)
+    ├── uid=minh  (cn, sn, one email)
+    └── uid=mai   (cn, sn, no email)
 ```
 
-Thực hiện:
+Perform the following:
 
-1. **AttributesMapper:** tìm Lan, tạo DTO `Contact` từ `uid`, `cn`, `mail`; kiểm tra dữ liệu đúng.
-2. **Thiếu attribute:** tìm Mai và xác minh mapper không ném `NullPointerException` khi `mail` vắng mặt.
-3. **Đa trị:** chuyển hai email của Lan thành danh sách bằng `stringValues(...)`.
-4. **ContextMapper:** so sánh `getDn()` và `getNameInNamespace()` với base DN thật.
-5. **Callback:** dùng `CountNameClassPairCallbackHandler` để đếm kết quả đã trả; thay `countLimit` để quan sát giới hạn.
-6. **Lỗi callback:** giả lập exception sau vài entry và xác minh ứng dụng không xem đó là thao tác đồng bộ hoàn tất.
-7. **Filter injection:** thử input có `*`, dấu ngoặc hoặc dấu gạch chéo ngược; bảo đảm builder giữ ngữ nghĩa equality.
-8. **Quyền và dữ liệu:** kiểm tra với tài khoản có quyền đọc hạn chế, đảm bảo mapper xử lý attribute không được trả về.
-9. **Tải lớn:** so sánh memory và latency giữa mapper trả `List<T>` với callback xử lý từng entry, đồng thời đo thời gian server search.
+1. **AttributesMapper:** find Lan, build DTO `Contact` from `uid`, `cn`, `mail`; verify accurate data.
+2. **Missing attribute:** find Mai and verify the mapper does not throw `NullPointerException` when `mail` is absent.
+3. **Multi-valued:** convert Lan's two emails into a list using `stringValues(...)`.
+4. **ContextMapper:** compare `getDn()` and `getNameInNamespace()` against the real base DN.
+5. **Callback:** use `CountNameClassPairCallbackHandler` to count returned results; vary `countLimit` to observe the cap.
+6. **Callback error:** simulate an exception after a few entries and verify the application does not treat it as a completed sync.
+7. **Filter injection:** test inputs containing `*`, parentheses, or backslashes; verify the builder preserves equality semantics.
+8. **Permissions and data:** test with a read-restricted account to ensure the mapper handles unreturned attributes.
+9. **High load:** compare memory and latency between a mapper returning `List<T>` and a callback processing each entry, while also measuring server search time.
 
-### Unit test đơn giản cho logic AttributesMapper
+### Simple Unit Test for AttributesMapper Logic
 
 ```java
 import javax.naming.directory.Attributes;
@@ -514,57 +514,57 @@ AttributesMapper<Contact> mapper = value ->
                             ? null : (String) value.get("mail").get());
 
 Contact contact = mapper.mapFromAttributes(attrs);
-// Kỳ vọng: contact.uid() = "mai", contact.email() = null.
+// Expected: contact.uid() = "mai", contact.email() = null.
 ```
 
-Đoạn minh họa trên giả định record `Contact` đã được định nghĩa như ở phần trước. Unit test bảo đảm ánh xạ Java đúng, còn **integration test với directory** mới xác minh được DN, search base, schema, ACL, `DirObjectFactory` và kết nối.
+The snippet above assumes `Contact` is defined as shown earlier. Unit tests verify Java mapping logic, while **integration tests against a directory** verify DNs, search base, schema, ACLs, `DirObjectFactory`, and connectivity.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** API chỉ trả `cn` và `mail`, không cần DN. Nên dùng API nào?
+**Question 1.** An API only returns `cn` and `mail`, and does not need the DN. Which API should you use?
 
-*Gợi ý:* `AttributesMapper<T>`, giới hạn attributes và xử lý giá trị đa trị đúng yêu cầu.
+*Hint:* `AttributesMapper<T>`, limit attributes, and handle multi-valued attributes as required.
 
-**Câu 2.** Hai entry cùng có `uid=lan` dưới hai OU. API cần phân biệt hai DN. Chọn gì?
+**Question 2.** Two entries share `uid=lan` under two different OUs. The API must distinguish both DNs. What should you choose?
 
-*Gợi ý:* `ContextMapper<T>`, đọc `getNameInNamespace()`.
+*Hint:* `ContextMapper<T>`, reading `getNameInNamespace()`.
 
-**Câu 3.** Chỉ cần biết có bao nhiêu entry được một search trả về mà không cần giữ danh sách. Chọn gì?
+**Question 3.** You only need to know how many entries a search returned without keeping the list. What should you choose?
 
-*Gợi ý:* Callback `CountNameClassPairCallbackHandler`; không nhầm số đã nhận với tổng số entry toàn directory.
+*Hint:* Callback `CountNameClassPairCallbackHandler`; do not confuse the count received with the total entries in the whole directory.
 
-**Câu 4.** Callback có tự bật server-side paging không?
+**Question 4.** Does a callback automatically enable server-side paging?
 
-*Gợi ý:* Không. Paging cần LDAP controls/`DirContextProcessor` và phải có hỗ trợ từ server.
+*Hint:* No. Paging requires LDAP controls/`DirContextProcessor` and server support.
 
-**Câu 5.** Tại sao `getDn()` đôi khi chỉ trả `uid=lan,ou=people`?
+**Question 5.** Why does `getDn()` sometimes return only `uid=lan,ou=people`?
 
-*Gợi ý:* Nó trả DN tương đối với base của `ContextSource`; dùng `getNameInNamespace()` khi cần DN đầy đủ.
+*Hint:* It returns the DN relative to the `ContextSource` base; use `getNameInNamespace()` when you need the full DN.
 
-**Câu 6.** Nếu `attrs.get("mail")` trả `null`, có thể khẳng định entry không có email không?
+**Question 6.** If `attrs.get("mail")` returns `null`, can you conclude the entry has no email?
 
-*Gợi ý:* Chưa chắc; query có thể không yêu cầu attribute đó, hoặc ACL không cho đọc.
+*Hint:* Not necessarily; the query might not have requested that attribute, or ACLs might disallow reading it.
 
-**Câu 7.** Callback đã gửi 50 entry tới API ngoài trước khi exception xảy ra. Cả lần search có rollback không?
+**Question 7.** A callback sent 50 entries to an external API before an exception occurred. Does the search roll back?
 
-*Gợi ý:* Không. Cần thiết kế idempotency và xác minh trạng thái các side effect khi retry.
+*Hint:* No. Design idempotency and verify the state of side effects when retrying.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **`AttributesMapper`** dành cho **attribute → DTO**; dùng khi không cần DN và cần xử lý thuộc tính thiếu, đa trị, binary.
-- **`ContextMapper`** dành cho **entry context → DTO**; dùng khi cần **DN** hoặc các helper của `DirContextOperations`.
-- **`NameClassPairCallbackHandler`** thực hiện một hành động **cho mỗi kết quả**, không trả `List<T>`, không tự paging và không mang lại transaction.
-- `LdapTemplate` quản lý vòng đời `DirContext`/`NamingEnumeration`; không giữ context hoặc result sống ngoài callback.
-- **Base + scope + filter** quyết định kết quả; chỉ yêu cầu attributes cần thiết và dùng builder an toàn với input.
-- Nếu quản lý trọn entity Spring Data LDAP, dùng repository/ODM khi phù hợp; mapper/callback hữu ích khi cần DTO hoặc cách xử lý kết quả chuyên biệt.
+- **`AttributesMapper`** is for **attributes → DTO**; use it when the DN is not needed and handle missing, multi-valued, and binary attributes.
+- **`ContextMapper`** is for **entry context → DTO**; use it when you need the **DN** or `DirContextOperations` helpers.
+- **`NameClassPairCallbackHandler`** performs an action **for each result**, does not return `List<T>`, does not paginate automatically, and does not provide transactions.
+- `LdapTemplate` manages the lifecycle of `DirContext`/`NamingEnumeration`; never keep contexts or results alive beyond the callback.
+- **Base + scope + filter** determine the results; request only needed attributes and use safe builders for user inputs.
+- When managing full Spring Data LDAP entities, use repositories/ODM where appropriate; mappers/callbacks are helpful when you need DTOs or specialized result processing.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): các overload `search` và quản lý tài nguyên.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `search` overloads and resource management.
 - [Spring LDAP API — AttributesMapper](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/AttributesMapper.html): `mapFromAttributes(Attributes)`.
-- [Spring LDAP API — ContextMapper](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextMapper.html): `mapFromContext(Object)` và `DirObjectFactory`.
-- [Spring LDAP API — DirContextAdapter](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextAdapter.html): `getDn()` và `getNameInNamespace()`.
-- [Spring LDAP API — NameClassPairCallbackHandler](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/NameClassPairCallbackHandler.html): callback từng kết quả.
+- [Spring LDAP API — ContextMapper](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextMapper.html): `mapFromContext(Object)` and `DirObjectFactory`.
+- [Spring LDAP API — DirContextAdapter](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextAdapter.html): `getDn()` and `getNameInNamespace()`.
+- [Spring LDAP API — NameClassPairCallbackHandler](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/NameClassPairCallbackHandler.html): per-result callback.
 - [Spring LDAP API — CountNameClassPairCallbackHandler](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/CountNameClassPairCallbackHandler.html): `getNoOfRows()`.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository và ODM.
-- [RFC 4511](https://www.rfc-editor.org/rfc/rfc4511) và [RFC 4515](https://www.rfc-editor.org/rfc/rfc4515): SearchRequest và LDAP filter.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories and ODM.
+- [RFC 4511](https://www.rfc-editor.org/rfc/rfc4511) and [RFC 4515](https://www.rfc-editor.org/rfc/rfc4515): SearchRequest and LDAP filters.

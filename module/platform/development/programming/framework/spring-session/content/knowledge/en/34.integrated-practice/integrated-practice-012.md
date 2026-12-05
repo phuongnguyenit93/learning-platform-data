@@ -1,33 +1,33 @@
-# Tạo sự cố kho, thu bằng chứng và thực hiện quy trình phục hồi
+# Inducing a Store Outage, Collecting Evidence, and Executing a Recovery Procedure
 
-Spring Session lưu trạng thái phiên trong một kho dùng chung như Redis hoặc JDBC để nhiều instance Spring có thể xử lý request của cùng một người dùng. Khi kho session gặp sự cố, ảnh hưởng không chỉ là lỗi cache: ứng dụng có thể không tải được SecurityContext, không lưu được lần đăng nhập mới, không cập nhật được lastAccessedTime hoặc không thu hồi được phiên khi logout.
+Spring Session stores session state in a shared store such as Redis or JDBC so multiple Spring instances can handle requests for the same user. When the session store experiences an outage, the impact goes beyond a cache failure: the application may fail to load `SecurityContext`, fail to persist new logins, fail to update `lastAccessedTime`, or fail to revoke sessions on logout.
 
-Bài thực hành này mô phỏng một sự cố kho session trong môi trường nhiều instance. Mục tiêu là nhận diện phạm vi ảnh hưởng, thu thập bằng chứng trước khi thay đổi hệ thống, phân loại lỗi ứng dụng/mạng/backend, chọn hành động giảm thiểu phù hợp, khôi phục dịch vụ và xác minh an toàn sau phục hồi. Quy trình áp dụng cho Redis và JDBC, nhưng lệnh chẩn đoán cụ thể khác nhau theo backend và nền tảng triển khai.
+This practice simulates a session store incident in a multi-instance environment. The goal is to identify blast radius, collect evidence before altering the system, classify application/network/backend errors, choose appropriate mitigation actions, restore service, and verify safety post-recovery. The procedure applies to both Redis and JDBC, though specific diagnostic commands differ by backend and deployment platform.
 
-## 1. Kịch bản sự cố
+## 1. Incident Scenario
 
-Một ứng dụng thương mại điện tử chạy ba instance Spring Session phía sau load balancer. Tất cả instance sử dụng chung Redis để lưu session. Trong giờ cao điểm, người dùng báo:
+An e-commerce application runs three Spring Session instances behind a load balancer. All instances share Redis for session storage. During peak traffic, users report:
 
-- Một số request trả 5xx hoặc timeout.
-- Một số người dùng bị yêu cầu đăng nhập lại dù cookie vẫn còn.
-- Đăng nhập mới đôi khi thành công ở bước xác thực nhưng response kết thúc bằng lỗi.
-- Logout hoặc cập nhật giỏ hàng không ổn định.
-- Dashboard Redis cho thấy độ trễ tăng, số kết nối cao và bộ nhớ gần giới hạn.
+- Some requests return 5xx errors or time out.
+- Some users are forced to log in again despite still holding cookies.
+- New logins occasionally pass authentication yet end with an error response.
+- Logout or cart updates behave erratically.
+- Redis dashboards show rising latency, high connection counts, and memory nearing its limit.
 
-Giả thuyết ban đầu có thể là Redis quá tải, mạng giữa ứng dụng và Redis có vấn đề, connection pool cạn, Redis failover, maxmemory/noeviction gây lỗi ghi hoặc session key bị eviction. Không kết luận nguyên nhân chỉ từ biểu hiện người dùng bị logout: session miss cũng có thể do cookie sai, namespace lệch, serializer không tương thích hoặc session hết hạn thật.
+Initial hypotheses could include Redis overload, network issues between the app and Redis, connection pool exhaustion, Redis failover, `maxmemory`/`noeviction` write failures, or session key eviction. Never conclude the root cause solely from users being logged out: session misses can also stem from bad cookies, namespace mismatches, incompatible serializers, or genuine session expiration.
 
-### Mục tiêu phục hồi
+### Recovery Objectives
 
-1. Bảo vệ chức năng xác thực và dữ liệu phiên còn hợp lệ.
-2. Xác định ứng dụng nào, instance nào và nhóm request nào bị ảnh hưởng.
-3. Thu bằng chứng đủ để xác định nguyên nhân gốc.
-4. Khôi phục khả năng đọc/ghi session có kiểm soát.
-5. Xác minh login, request đã xác thực, cập nhật session, logout và expiration.
-6. Ghi nhận dữ liệu nào có thể đã mất và quyết định có cần yêu cầu đăng nhập lại.
+1. Protect authentication integrity and still-valid session data.
+2. Identify which applications, instances, and request groups are affected.
+3. Collect sufficient evidence to pinpoint the root cause.
+4. Restore session read/write capability in a controlled manner.
+5. Verify logins, authenticated requests, session updates, logout, and expiration.
+6. Account for data that may have been lost and decide whether re-authentication is required.
 
-## 2. Hiểu đường đi của session trước khi điều tra
+## 2. Understanding the Session Path Before Investigating
 
-Một request đi qua SessionRepositoryFilter. Filter đọc session ID qua cookie hoặc header, tải session từ repository khi cần, cho ứng dụng truy cập HttpSession và lưu thay đổi theo lifecycle của request.
+A request passes through `SessionRepositoryFilter`. The filter reads the session ID from a cookie or header, loads the session from the repository when needed, exposes `HttpSession` to the application, and saves changes according to the request lifecycle.
 
 ~~~mermaid
 flowchart TD
@@ -46,77 +46,77 @@ flowchart TD
     R --> H
 ~~~
 
-Các điểm cần kiểm tra:
+Checkpoints:
 
-- Tất cả instance có dùng cùng backend, endpoint, namespace/schema và serializer không?
-- Có bao nhiêu ứng dụng dùng chung Redis hoặc database?
-- Cookie name, Domain, Path, Secure, SameSite hoặc header resolver có đồng nhất không?
-- Spring Session có được auto-configure đúng và SessionRepositoryFilter có mặt trên mọi node không?
-- Spring Security có lưu SecurityContext trong session không?
-- Redis/JDBC có HA, replication, backup và monitoring như thế nào?
-- Ứng dụng có local fallback hoặc cache session riêng không?
+- Do all instances use the same backend, endpoint, namespace/schema, and serializer?
+- How many applications share the Redis instance or database?
+- Are cookie name, `Domain`, `Path`, `Secure`, `SameSite`, or header resolvers uniform?
+- Is Spring Session auto-configured properly and is `SessionRepositoryFilter` active on every node?
+- Does Spring Security store `SecurityContext` in the session?
+- How are HA, replication, backups, and monitoring configured for Redis/JDBC?
+- Does the application have any local fallback or private session cache?
 
-Nên có sơ đồ kết nối, tên service, địa chỉ endpoint nội bộ, namespace/schema, owner backend và runbook sẵn trước sự cố. Không lưu password, token hoặc session ID trong sơ đồ hay ticket.
+Maintain connection diagrams, service names, internal endpoint addresses, namespaces/schemas, backend owners, and runbooks before incidents happen. Never store passwords, tokens, or session IDs in diagrams or tickets.
 
-## 3. Nhận biết sự cố và xác định phạm vi ảnh hưởng
+## 3. Detecting the Incident and Determining Blast Radius
 
-Khi cảnh báo hoặc ticket xuất hiện, ghi nhận:
+When an alert fires or a ticket arrives, record:
 
-- Thời điểm bắt đầu và thời điểm phát hiện.
-- Endpoint, HTTP status và tỷ lệ lỗi.
-- Instance/pod/zone xử lý request.
-- Redis/JDBC latency, error rate, connection count và CPU/memory.
-- Tỷ lệ login failure, session lookup miss và logout failure.
-- Số người dùng/tenant bị ảnh hưởng, nếu có thể xác định mà không thu thập dữ liệu nhạy cảm.
-- Thay đổi gần nhất: deploy, cấu hình, secret rotation, network policy, failover, migration hoặc tăng tải.
+- Start time and detection time.
+- Endpoints, HTTP statuses, and error rates.
+- Affected instances/pods/zones handling requests.
+- Redis/JDBC latency, error rates, connection counts, and CPU/memory.
+- Login failure rates, session lookup misses, and logout failures.
+- Number of affected users/tenants, if determinable without collecting sensitive data.
+- Recent changes: deployments, config updates, secret rotations, network policies, failovers, migrations, or traffic spikes.
 
-Phân biệt các nhóm biểu hiện:
+Distinguish symptom patterns:
 
-| Biểu hiện | Hướng nghi ngờ | Bằng chứng cần lấy |
+| Symptom | Suspected Area | Evidence to Collect |
 | --- | --- | --- |
-| Tất cả instance lỗi cùng lúc | Backend hoặc mạng dùng chung | Redis/JDBC health, network metrics, backend logs |
-| Chỉ một instance lỗi | Cấu hình, DNS, pool hoặc network của node | Pod events, app logs, connection metrics |
-| Chỉ login mới lỗi | Lỗi create/save hoặc ghi SecurityContext | Save latency, OOM/SQL errors, auth logs |
-| Session cũ đọc được nhưng cập nhật lỗi | Backend read OK, write path có vấn đề | Redis write error, JDBC transaction/constraint |
-| Người dùng bị logout hàng loạt | Session miss, eviction, restore hoặc namespace mismatch | evicted_keys, TTL, failover, deploy/config history |
-| Request chậm nhưng ít lỗi | Saturation hoặc queueing | p95/p99, pool wait, CPU, Redis command latency |
-| Logout không có hiệu lực | Delete failure hoặc node dùng store khác | deleteById errors, namespace/schema, stale cache |
+| All instances fail simultaneously | Shared backend or shared network | Redis/JDBC health, network metrics, backend logs |
+| Only one instance fails | Node config, DNS, pool, or network | Pod events, app logs, connection metrics |
+| Only new logins fail | Create/save failure or `SecurityContext` write error | Save latency, OOM/SQL errors, auth logs |
+| Old sessions read fine yet updates fail | Backend reads OK, write path broken | Redis write errors, JDBC transactions/constraints |
+| Mass user logouts | Session misses, eviction, restore, or namespace mismatch | `evicted_keys`, TTL, failover, deploy/config history |
+| Slow requests with few errors | Saturation or queueing | p95/p99, pool wait, CPU, Redis command latency |
+| Logout has no effect | Delete failure or nodes using different stores | `deleteById` errors, namespace/schema, stale caches |
 
-Đừng xem một session miss là bằng chứng backend đã xóa session. Trước hết phải phân biệt session không tồn tại/hết hạn với lỗi không truy cập được kho. Nếu repository hoặc wrapper biến lỗi backend thành null, đó là lỗi cần điều tra riêng.
+Do not treat a session miss as proof the backend deleted the session. First distinguish nonexistent/expired sessions from store reachability failures. If a repository or wrapper turns backend errors into `null`, treat that as a separate defect to investigate.
 
-## 4. Bảo toàn bằng chứng trước khi thay đổi
+## 4. Preserving Evidence Before Making Changes
 
-Trong giai đoạn đầu, ưu tiên thao tác chỉ đọc. Ghi lại thời điểm, múi giờ, nguồn lấy dữ liệu và người thực hiện. Giữ log/metrics theo retention phù hợp để có thể đối chiếu trước và sau khi phục hồi.
+Early on, prioritize read-only actions. Record timestamps, time zones, data sources, and operators. Retain logs/metrics per retention policy for pre- and post-recovery comparison.
 
-Thu thập:
+Collect:
 
-- Application logs của tất cả instance bị ảnh hưởng.
-- Load balancer/reverse proxy access logs đã redact cookie và session header.
-- Metrics Redis/JDBC và dashboard trong khoảng thời gian xảy ra sự cố.
-- Redis slow log hoặc database slow query log nếu đã bật.
-- Pod/container restart, OOM kill, readiness/liveness failures và deployment events.
-- Thay đổi cấu hình, secret, network policy và hạ tầng.
-- Error stack trace đã loại bỏ session ID, cookie, token và dữ liệu người dùng.
-- Snapshot/backup metadata: thời điểm tạo, trạng thái hoàn tất, key ID mã hóa và vị trí lưu.
+- Application logs from all affected instances.
+- Load balancer/reverse proxy access logs with cookies and session headers redacted.
+- Redis/JDBC metrics and dashboards spanning the incident window.
+- Redis slow logs or database slow query logs if enabled.
+- Pod/container restarts, OOM kills, readiness/liveness failures, and deployment events.
+- Configuration, secret, network policy, and infrastructure changes.
+- Error stack traces stripped of session IDs, cookies, tokens, and user data.
+- Snapshot/backup metadata: creation time, completion status, encryption key ID, and storage location.
 
-Không ghi hoặc gửi nguyên giá trị Cookie, Set-Cookie, header session, SecurityContext hay toàn bộ session attributes vào ticket. Session ID là bearer credential. Nếu cần đối chiếu cùng một phiên trong log, dùng correlation ID ngẫu nhiên riêng không thể dùng để xác thực.
+Never write or paste raw `Cookie`, `Set-Cookie`, session headers, `SecurityContext`, or full session attributes into tickets. A session ID is a bearer credential. To correlate the same session across logs, use a random, non-authenticating correlation ID.
 
-Không chạy lệnh xóa, flush, restore, failover thủ công hoặc thay maxmemory policy trong khi chưa hiểu phạm vi ảnh hưởng. Không khởi động lại tất cả instance cùng lúc: việc đó có thể làm mất thêm bằng chứng và tạo thêm tải reconnect lên backend.
+Do not run delete, flush, restore, manual failover commands, or change `maxmemory` policies before understanding the blast radius. Never restart all instances at once: that destroys evidence and causes a reconnect storm against the backend.
 
-## 5. Thu bằng chứng từ ứng dụng Spring
+## 5. Collecting Evidence from the Spring Application
 
-Từ mỗi instance, thu thập:
+From each instance, gather:
 
-- Timestamp, instance ID, pod/host và zone.
-- Tỷ lệ request thành công/thất bại theo endpoint.
-- Exception class và nguyên nhân gốc khi repository truy cập backend.
-- Redis/JDBC connection pool active, idle, pending và timeout.
-- Repository find/save/delete latency và error count nếu đã instrument.
-- JVM heap, GC pause, thread pool và request queue.
-- Phiên bản ứng dụng, Spring Boot, Spring Session và Spring Data client.
-- Runtime configuration không nhạy cảm: backend type, namespace/schema, timeout, cookie/header resolver và flush/save mode.
+- Timestamp, instance ID, pod/host, and zone.
+- Request success/failure rates by endpoint.
+- Exception classes and root causes when the repository accesses the backend.
+- Redis/JDBC connection pool active, idle, pending, and timeout counts.
+- Repository find/save/delete latencies and error counts if instrumented.
+- JVM heap, GC pauses, thread pools, and request queues.
+- Application, Spring Boot, Spring Session, and Spring Data client versions.
+- Non-sensitive runtime configuration: backend type, namespace/schema, timeout, cookie/header resolver, and flush/save modes.
 
-Ví dụ log lỗi cần phân loại:
+Example error log worth classifying:
 
 ~~~text
 Session repository read failed
@@ -127,25 +127,25 @@ exception=RedisConnectionFailureException
 correlationId=req-7f3a
 ~~~
 
-Ví dụ trên không ghi session ID hoặc cookie. Giữ cause chain để phân biệt timeout, DNS failure, authentication failure, TLS error, OOM và lỗi serialization.
+The example above omits session IDs and cookies. Preserve the cause chain to distinguish timeouts, DNS failures, authentication failures, TLS errors, OOM, and serialization errors.
 
-### Kiểm tra khác biệt giữa các instance
+### Checking Differences Across Instances
 
-So sánh các giá trị:
+Compare these settings:
 
-- Redis host/cluster endpoint và TLS mode.
+- Redis host/cluster endpoint and TLS mode.
 - Namespace.
-- JDBC URL/schema/table name.
-- Serializer và classpath.
+- JDBC URL/schema/table names.
+- Serializer and classpath.
 - Session timeout.
-- Cookie name hoặc header resolver.
+- Cookie name or header resolver.
 - Spring Session repository implementation.
 
-Nếu chỉ một node có namespace hoặc serializer khác, request được load balancer chuyển đến node đó có thể nhận session miss hoặc deserialize error. Không giải quyết bằng sticky session; sửa cấu hình lệch và xác minh rollout.
+If just one node has a different namespace or serializer, requests routed there by the load balancer may suffer session misses or deserialization errors. Do not paper over this with sticky sessions; fix the drifted configuration and verify rollout.
 
-## 6. Chẩn đoán Redis theo hướng chỉ đọc
+## 6. Read-Only Redis Diagnostics
 
-Với Redis, thu thập tình trạng server bằng công cụ được cấp quyền:
+With Redis, gather server state using authorized tools:
 
 ~~~text
 PING
@@ -160,25 +160,25 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ~~~
 
-Managed Redis có thể giới hạn CONFIG GET hoặc ROLE. Dùng dashboard/API chính thức của nhà cung cấp nếu command bị chặn. Không thử bypass quyền quản trị.
+Managed Redis may restrict `CONFIG GET` or `ROLE`. Use the provider's official dashboard/API if commands are blocked. Never attempt to bypass administrative controls.
 
-Các thông tin cần xem:
+Metrics to inspect:
 
-- Server có trả lời PING ổn định không?
-- used_memory, used_memory_peak, maxmemory và used_memory_rss.
-- maxmemory-policy hiện tại.
-- evicted_keys và expired_keys có tăng đột biến không?
-- connected_clients, blocked_clients và client buffer.
-- rejected connections hoặc error count.
-- master/replica role, replication link và lag.
-- RDB/AOF trạng thái gần nhất và lỗi persistence.
-- Command latency, slow log và network throughput.
+- Does the server respond consistently to `PING`?
+- `used_memory`, `used_memory_peak`, `maxmemory`, and `used_memory_rss`.
+- Current `maxmemory-policy`.
+- Are `evicted_keys` and `expired_keys` spiking?
+- `connected_clients`, `blocked_clients`, and client buffers.
+- Rejected connections or error counts.
+- Master/replica roles, replication links, and lag.
+- Latest RDB/AOF status and persistence errors.
+- Command latency, slow logs, and network throughput.
 
-Nếu Redis báo OOM khi maxmemory-policy là noeviction, thao tác ghi có thể bị từ chối. Nếu evicted_keys tăng, key session có thể bị loại bỏ trước idle timeout. Nếu replication lag tăng, failover có thể làm mất các write gần đây. Đây là ba tình huống khác nhau và cần phương án phục hồi riêng.
+If Redis reports OOM with `maxmemory-policy` set to `noeviction`, writes can be rejected. If `evicted_keys` rises, session keys may be evicted before their idle timeout. If replication lag grows, failover can lose recent writes. These are three distinct situations requiring distinct recovery plans.
 
-### Các lệnh quan sát bổ sung
+### Additional Observation Commands
 
-Trong môi trường kiểm soát, có thể dùng:
+In controlled environments, you may use:
 
 ~~~text
 SLOWLOG GET 20
@@ -186,24 +186,24 @@ LATENCY LATEST
 CLIENT LIST
 ~~~
 
-CLIENT LIST có thể chứa địa chỉ client và metadata kết nối; hạn chế quyền xem và redact trước khi chia sẻ. Tránh dùng MONITOR liên tục trong production vì overhead lớn và có thể làm lộ command/data. Tránh KEYS * trên kho lớn vì có thể chặn Redis; dùng SCAN có giới hạn khi cần khảo sát key theo namespace.
+`CLIENT LIST` can contain client addresses and connection metadata; restrict access and redact before sharing. Avoid continuous `MONITOR` in production due to high overhead and potential exposure of commands/data. Avoid `KEYS *` on large keyspaces since it can block Redis; use bounded `SCAN` when surveying keys by namespace.
 
-Không đọc payload session thật chỉ để xác nhận sự cố. Nếu bắt buộc phải kiểm tra cấu trúc, dùng bản sao đã được bảo vệ trong môi trường cô lập và dữ liệu đã được phê duyệt.
+Never inspect real session payloads merely to confirm an incident. If structural inspection is unavoidable, use a protected copy inside an isolated environment with approved data.
 
-## 7. Chẩn đoán JDBC theo hướng chỉ đọc
+## 7. Read-Only JDBC Diagnostics
 
-Với Spring Session JDBC, kiểm tra:
+With Spring Session JDBC, inspect:
 
-- Database endpoint, DNS, TLS và authentication.
-- Connection pool active/idle/pending và acquisition timeout.
-- Số connection đang mở, transaction duration và lock waits.
-- Query latency, deadlock, rollback và constraint errors.
-- CPU, memory, IOPS, storage latency và replication lag.
-- Số lượng hàng trong bảng session và bảng attributes.
-- Index/query plan của truy vấn find/update/cleanup.
-- Trạng thái schema migration giữa các instance.
+- Database endpoint, DNS, TLS, and authentication.
+- Connection pool active/idle/pending counts and acquisition timeouts.
+- Open connection count, transaction durations, and lock waits.
+- Query latency, deadlocks, rollbacks, and constraint errors.
+- CPU, memory, IOPS, storage latency, and replication lag.
+- Row counts in the session table and attributes table.
+- Indexes/query plans for find/update/cleanup queries.
+- Schema migration state across instances.
 
-Ví dụ truy vấn tổng quan, điều chỉnh tên schema/bảng theo phiên bản:
+Overview query example (adjust schema/table names per version):
 
 ~~~sql
 SELECT COUNT(*) AS session_rows
@@ -213,299 +213,299 @@ SELECT COUNT(*) AS attribute_rows
 FROM SPRING_SESSION_ATTRIBUTES;
 ~~~
 
-Chỉ chạy truy vấn trên khi có quyền đọc và biết đúng schema. COUNT trên bảng rất lớn có thể tốn tài nguyên; dùng thống kê hệ quản trị hoặc bảng monitoring nếu phù hợp. Không SELECT toàn bộ serialized attributes để đưa vào ticket.
+Run the queries above only with read privileges and confirmed schemas. `COUNT` on huge tables can be expensive; use DBMS statistics or monitoring tables where appropriate. Never `SELECT` raw serialized attributes into a ticket.
 
-Kiểm tra lỗi connection pool trước khi tăng pool size. Tăng số connection quá mức có thể làm database quá tải hơn. Nếu database đang lock hoặc cạn I/O, ưu tiên giảm tải và tìm query/transaction gây nghẽn.
+Check connection pool errors before enlarging the pool size. Adding excessive connections can worsen database overload. If the database is locked or I/O-starved, prioritize shedding load and locating blocking queries/transactions.
 
-## 8. Phân loại nguyên nhân gốc
+## 8. Classifying Root Causes
 
-Một cây quyết định giúp thu hẹp phạm vi:
+A decision tree helps narrow the scope:
 
 ~~~mermaid
 flowchart TD
-    A["Session request lỗi"] --> B{"Instance có kết nối backend?"}
-    B -->|Không| C["Kiểm tra DNS, network, TLS, credentials"]
-    B -->|Có| D{"Backend có trả lời ổn định?"}
-    D -->|Không| E["Kiểm tra saturation, failover, DB/Redis health"]
-    D -->|Có| F{"Lỗi chủ yếu ở read hay write?"}
-    F -->|Read| G["Kiểm tra namespace, ID resolver, expiry, serializer"]
-    F -->|Write| H["Kiểm tra OOM, transaction, pool, flush/save mode"]
-    G --> I["Đối chiếu session miss với TTL, eviction và deploy"]
-    H --> J["Giảm tải, sửa capacity hoặc schema/config"]
-    I --> K["Chọn phục hồi có kiểm soát"]
+    A["Session request fails"] --> B{"Can instance reach backend?"}
+    B -->|No| C["Check DNS, network, TLS, credentials"]
+    B -->|Yes| D{"Is backend responding stably?"}
+    D -->|No| E["Check saturation, failover, DB/Redis health"]
+    D -->|Yes| F{"Errors mostly on read or write?"}
+    F -->|Read| G["Check namespace, ID resolver, expiry, serializer"]
+    F -->|Write| H["Check OOM, transactions, pool, flush/save mode"]
+    G --> I["Correlate session misses with TTL, eviction, and deploys"]
+    H --> J["Shed load, fix capacity or schema/config"]
+    I --> K["Choose controlled recovery"]
     J --> K
     C --> K
     E --> K
 ~~~
 
-Các nhóm nguyên nhân:
+Root cause categories:
 
-1. **Network/DNS/TLS:** instance không thể kết nối hoặc xác minh chứng chỉ backend.
-2. **Authentication/ACL:** Redis ACL hoặc database credential bị thay đổi, hết hạn hay thiếu quyền.
-3. **Capacity:** Redis maxmemory, database connection pool, CPU, IOPS hoặc storage đã bão hòa.
-4. **Eviction/expiration:** key session bị loại bỏ hoặc hết hạn.
-5. **Failover/replication:** node mới không có đầy đủ write gần nhất.
-6. **Configuration drift:** namespace, schema, timeout, serializer hoặc resolver khác nhau.
-7. **Application defect:** serialize lỗi, request ghi session quá lớn, custom repository bug hoặc filter order sai.
-8. **Schema/version mismatch:** code mới chạy với schema cũ hoặc các node dùng phiên bản không tương thích.
+1. **Network/DNS/TLS:** instances cannot connect or verify backend certificates.
+2. **Authentication/ACL:** Redis ACLs or database credentials changed, expired, or lack permissions.
+3. **Capacity:** Redis `maxmemory`, database connection pool, CPU, IOPS, or storage saturated.
+4. **Eviction/expiration:** session keys were evicted or expired.
+5. **Failover/replication:** the new primary lacks all recent writes.
+6. **Configuration drift:** mismatched namespaces, schemas, timeouts, serializers, or resolvers.
+7. **Application defect:** serialization bugs, oversized session writes, custom repository bugs, or wrong filter ordering.
+8. **Schema/version mismatch:** new code running against an old schema or nodes running incompatible versions.
 
-Không thay đổi đồng thời nhiều biến. Thay một nguyên nhân có giả thuyết rõ, quan sát kết quả và ghi lại thời điểm để tránh làm mất khả năng xác định root cause.
+Never change multiple variables simultaneously. Change one hypothesis-backed variable, observe outcomes, and log timestamps to preserve root-cause traceability.
 
-## 9. Đánh giá mức độ ảnh hưởng và quyết định containment
+## 9. Assessing Impact and Deciding Containment
 
-Phân loại theo chức năng:
+Classify by functionality:
 
-- Request công khai không dùng session.
-- Request cần đọc session để xác thực.
-- Login mới cần tạo và ghi session.
-- Request cập nhật session attributes.
-- Logout/thu hồi session.
-- Tác vụ nền hoặc WebSocket phụ thuộc session.
+- Public requests that do not use sessions.
+- Requests needing to read sessions for authentication.
+- New logins needing to create and save sessions.
+- Requests updating session attributes.
+- Logout/session revocation.
+- Background tasks or WebSockets relying on sessions.
 
-Nếu repository không truy cập được, request cần xác minh session phải fail closed. Không bỏ qua lỗi rồi cho phép request được bảo vệ tiếp tục như người dùng đã xác thực. Không fallback sang local in-memory session trên từng node: điều này tạo nhiều bản session không đồng nhất và có thể khiến logout ở node A không có hiệu lực ở node B.
+If the repository is unreachable, requests requiring session verification must fail closed. Never swallow errors and allow protected requests to proceed as authenticated users. Never fall back to per-node local in-memory sessions: this creates inconsistent session islands and can prevent a logout on node A from taking effect on node B.
 
-Containment có thể gồm:
+Containment measures may include:
 
-- Giảm hoặc tạm dừng endpoint không thiết yếu đang tạo nhiều session.
-- Giới hạn retry và request concurrency.
-- Tách workload cache không quan trọng khỏi Redis session nếu đang dùng chung.
-- Tăng capacity theo quy trình hạ tầng đã được phê duyệt.
-- Chuyển traffic khỏi node ứng dụng có cấu hình sai.
-- Nếu backend đang failover, chờ endpoint ổn định và kiểm tra replication trước khi mở lại traffic.
+- Throttling or pausing non-essential endpoints that create many sessions.
+- Bounding retries and request concurrency.
+- Separating non-critical cache workloads from session Redis if shared.
+- Scaling capacity via approved infrastructure procedures.
+- Draining traffic away from a misconfigured application node.
+- If the backend is failing over, waiting for endpoints to stabilize and checking replication before reopening traffic.
 
-Không xóa cookie hàng loạt khi chưa xác định session còn nguyên vẹn. Không khôi phục snapshot cũ ngay khi backend vừa lên: snapshot có thể làm mất session mới hoặc hồi sinh session đã logout/thu hồi.
+Do not mass-delete cookies before verifying whether sessions remain intact. Do not immediately restore an old snapshot the moment the backend comes back: snapshots can lose fresh sessions or resurrect logged-out/revoked sessions.
 
-## 10. Quy trình phục hồi Redis
+## 10. Redis Recovery Procedures
 
-### Trường hợp A: Redis tạm mất kết nối
+### Case A: Temporary Redis Disconnect
 
-1. Xác nhận DNS, route, TLS certificate và ACL.
-2. Kiểm tra Redis endpoint và trạng thái HA.
-3. Xác nhận ứng dụng reconnect được bằng health check.
-4. Kiểm tra read/write test bằng namespace kiểm thử riêng và dữ liệu giả.
-5. Mở traffic từng phần, theo dõi lỗi repository và latency.
+1. Verify DNS, routing, TLS certificates, and ACLs.
+2. Check the Redis endpoint and HA status.
+3. Confirm application reconnection via health checks.
+4. Run read/write checks in an isolated test namespace with synthetic data.
+5. Reopen traffic gradually while monitoring repository errors and latency.
 
-Không dùng lệnh ghi trực tiếp vào key session production để thử kết nối.
+Never write directly to production session keys just to test connectivity.
 
-### Trường hợp B: Redis đầy với noeviction
+### Case B: Redis Full with noeviction
 
-1. Xác nhận OOM/rejected write và mức memory.
-2. Xác định workload nào chiếm bộ nhớ; không giả định toàn bộ là session.
-3. Nếu dùng chung cache, giảm tải hoặc tách workload cache theo runbook.
-4. Mở rộng memory hoặc chuyển sang node/cluster có capacity đã chuẩn bị.
-5. Xác nhận headroom trước khi cho phép tạo session mới.
-6. Thực hiện login/update test với account giả.
+1. Confirm OOM/rejected writes and memory usage levels.
+2. Identify which workloads consume memory; never assume all memory belongs to sessions.
+3. If sharing Redis with caches, throttle or isolate cache workloads per runbook.
+4. Expand memory or switch to a node/cluster with provisioned capacity.
+5. Confirm headroom before allowing new session creation.
+6. Run login/update tests with a synthetic test account.
 
-Không chuyển sang allkeys-lru chỉ để hết OOM nếu session cần tồn tại đến timeout. Chính sách eviction có thể làm mất phiên đang hoạt động. Thay đổi maxmemory-policy là quyết định kiến trúc và bảo mật, không phải thao tác chữa cháy mặc định.
+Do not switch to `allkeys-lru` merely to stop OOM errors if sessions must survive until timeout. Eviction policies can drop active sessions. Changing `maxmemory-policy` is an architectural and security decision, not a default firefighting tweak.
 
-### Trường hợp C: Eviction làm mất session
+### Case C: Eviction Causes Session Loss
 
-1. Ghi nhận evicted_keys và thời gian bắt đầu tăng.
-2. Xác định session miss có tương quan với eviction không.
-3. Dừng áp lực từ workload cache hoặc mở rộng capacity.
-4. Đánh giá session nào có thể đã mất; không thể khôi phục attributes chỉ từ cookie.
-5. Yêu cầu người dùng xác thực lại theo chính sách nếu session record không còn.
-6. Xác minh logout/revocation và không tạo session thay thế từ ID cũ.
+1. Record `evicted_keys` and when the increase started.
+2. Verify whether session misses correlate with evictions.
+3. Stop pressure from cache workloads or expand capacity.
+4. Assess which sessions may have been lost; attributes cannot be reconstructed from cookies alone.
+5. Require users to re-authenticate per policy if session records are gone.
+6. Verify logout/revocation and never fabricate replacement sessions from old IDs.
 
-Không tự tái tạo SecurityContext hoặc quyền từ dữ liệu trong cookie. Cookie chỉ là định danh, không phải bản sao session có thể tin cậy.
+Never reconstruct `SecurityContext` or permissions from cookie contents. Cookies are identifiers, not trustworthy session backups.
 
-### Trường hợp D: Redis failover hoặc restore
+### Case D: Redis Failover or Restore
 
-1. Xác nhận role, replication link, lag và persistence status.
-2. Xác định write nào có thể mất trong cửa sổ failover.
-3. Xác nhận endpoint ứng dụng kết nối là endpoint chính thức sau failover.
-4. Kiểm tra namespace, TTL và session lookup.
-5. Nếu restore snapshot cũ, đánh giá nguy cơ hồi sinh session đã bị thu hồi.
-6. Khi không thể bảo đảm trạng thái thu hồi, đổi namespace/purge session đã restore hoặc yêu cầu xác thực lại.
-7. Chỉ mở traffic khi kiểm thử read/write/logout đã đạt.
+1. Confirm role, replication links, lag, and persistence status.
+2. Assess which writes may have been lost during the failover window.
+3. Confirm applications connect to the authoritative endpoint post-failover.
+4. Check namespace, TTLs, and session lookups.
+5. If restoring an older snapshot, evaluate the risk of resurrecting revoked sessions.
+6. When revocation integrity cannot be guaranteed, rotate namespaces/purge restored sessions or require re-authentication.
+7. Reopen traffic only after read/write/logout checks pass.
 
-## 11. Quy trình phục hồi JDBC
+## 11. JDBC Recovery Procedures
 
-### Trường hợp A: Database không kết nối được
+### Case A: Database Unreachable
 
-1. Kiểm tra endpoint, DNS, route, TLS và credential.
-2. Xác nhận database có nhận connection và còn capacity.
-3. Kiểm tra connection pool có đang giữ connection lỗi hoặc cạn không.
-4. Xác nhận application instances dùng cùng database/schema.
-5. Kiểm tra bằng một truy vấn health nhẹ và thao tác session giả trong môi trường test.
-6. Mở traffic từng phần và theo dõi connection acquisition, query latency và rollback.
+1. Check endpoint, DNS, routing, TLS, and credentials.
+2. Confirm the database accepts connections and has capacity.
+3. Check whether the connection pool holds broken connections or is exhausted.
+4. Confirm all application instances point to the same database/schema.
+5. Verify with a lightweight health query and synthetic session operations in a test scope.
+6. Reopen traffic gradually while monitoring connection acquisition, query latency, and rollbacks.
 
-Không tăng pool size một cách mù quáng khi database đã quá tải.
+Never increase pool size blindly while the database is already overloaded.
 
-### Trường hợp B: Lock, deadlock hoặc storage saturation
+### Case B: Locks, Deadlocks, or Storage Saturation
 
-1. Thu deadlock/lock wait reports và query latency.
-2. Xác định transaction nào giữ lock lâu.
-3. Kiểm tra cleanup job có đang quét quá nhiều bản ghi không.
-4. Giảm concurrency hoặc tạm điều chỉnh lịch cleanup theo runbook.
-5. Xử lý index/query plan hoặc tăng capacity sau khi xác định nguyên nhân.
-6. Xác nhận session read/write/delete hoạt động và transaction commit.
+1. Collect deadlock/lock-wait reports and query latencies.
+2. Identify which transactions hold locks for long durations.
+3. Check whether the cleanup job is scanning excessive rows.
+4. Reduce concurrency or temporarily adjust the cleanup schedule per runbook.
+5. Fix indexes/query plans or add capacity once the root cause is identified.
+6. Confirm session read/write/delete operations succeed and transactions commit.
 
-Không xóa hàng session hoặc attributes thủ công để giải phóng database nếu chưa có quy trình được kiểm chứng. Có thể làm mất quan hệ metadata/attributes hoặc để lại dữ liệu mồ côi.
+Never manually delete session or attribute rows to free database space without a verified procedure. Doing so can break metadata/attribute relationships or leave orphaned data.
 
-### Trường hợp C: Schema mismatch sau deploy
+### Case C: Schema Mismatch After Deploy
 
-1. Xác định phiên bản ứng dụng và schema migration hiện tại.
-2. So sánh với migration history được quản lý.
-3. Xác nhận tất cả node đang chạy phiên bản tương thích.
-4. Áp dụng migration theo thứ tự đã kiểm thử.
-5. Không chạy lại migration không idempotent hoặc sửa schema bằng tay khi chưa có kế hoạch.
-6. Kiểm tra create/find/save/delete và cleanup sau migration.
+1. Identify running application versions and current schema migrations.
+2. Compare against managed migration history.
+3. Confirm all nodes run compatible versions.
+4. Apply migrations in the tested order.
+5. Never re-run non-idempotent migrations or hand-edit schemas without a plan.
+6. Verify create/find/save/delete and cleanup after migration.
 
-## 12. Phân biệt khôi phục dịch vụ và khôi phục session
+## 12. Distinguishing Service Recovery from Session Recovery
 
-Backend có thể khỏe trở lại nhưng dữ liệu session đã mất hoặc không nhất quán. Hai mục tiêu phải được kiểm tra riêng:
+The backend may be healthy again while session data is lost or inconsistent. Both goals must be verified separately:
 
-- **Khôi phục dịch vụ:** ứng dụng kết nối Redis/JDBC, request không còn timeout, create/read/update/delete hoạt động.
-- **Khôi phục trạng thái session:** các session trước sự cố có còn record hợp lệ, principal index đúng, TTL đúng và trạng thái logout/revocation được giữ không?
+- **Service recovery:** applications connect to Redis/JDBC, requests no longer time out, and create/read/update/delete succeed.
+- **Session state recovery:** do pre-incident sessions still have valid records, accurate principal indexes, proper TTLs, and preserved logout/revocation states?
 
-Nếu dữ liệu session không thể khôi phục đầy đủ, không cố làm cho người dùng tiếp tục phiên bằng cách đoán hoặc dựng lại attributes. Yêu cầu đăng nhập lại là hành vi có thể chấp nhận khi được thực hiện an toàn và truyền thông rõ ràng.
+If session data cannot be fully restored, never try to keep users logged in by guessing or synthesizing attributes. Requiring re-login is acceptable when handled safely and communicated clearly.
 
-Với session chứa dữ liệu tạm như giỏ hàng, wizard hoặc lựa chọn người dùng, đánh giá xem dữ liệu đó có nguồn nghiệp vụ độc lập hay chỉ tồn tại trong session. Dữ liệu quan trọng cần nằm trong database nghiệp vụ có backup/transaction riêng, không phụ thuộc vào backup session để phục hồi.
+For sessions holding temporary data such as carts, wizards, or user choices, assess whether that data has an independent business source or lived solely in the session. Critical data belongs in a business database with its own backups and transactions, not relying on session backups for recovery.
 
-## 13. Kiểm tra an toàn sau phục hồi
+## 13. Post-Recovery Safety Verification
 
-Trước khi mở traffic hoàn toàn, thực hiện một ma trận kiểm thử:
+Before reopening full traffic, run a verification matrix:
 
-| Kiểm tra | Thực hiện | Kết quả mong đợi |
+| Check | Action | Expected Result |
 | --- | --- | --- |
-| Backend health | Ping/health query từ từng instance | Kết nối ổn định |
-| Session create | Login account kiểm thử | Session được lưu và cookie/header được phát |
-| Session read | Request tiếp theo đến node khác | Principal/attribute được tải đúng |
-| Session update | Cập nhật một attribute | Giá trị được đọc lại ở node khác |
-| Logout | Invalidate ở node A | Node B không chấp nhận ID cũ |
-| Expiration | Chờ quá idle timeout | Session hết hạn theo chính sách |
-| Principal index | Tra cứu session test theo principal | Index đúng và không có dữ liệu chéo |
-| Error handling | Ngắt kết nối có kiểm soát trong test | Request được bảo vệ fail closed, lỗi được quan sát |
-| Multi-node | Luân phiên request qua tất cả node | Không phụ thuộc local session |
-| Monitoring | Theo dõi latency, errors, pool và memory | Các chỉ số trở về vùng vận hành |
+| Backend health | Ping/health query from each instance | Stable connectivity |
+| Session create | Log in with test account | Session saved and cookie/header issued |
+| Session read | Subsequent request to another node | Principal/attributes loaded accurately |
+| Session update | Update an attribute | Updated value read on another node |
+| Logout | Invalidate on node A | Node B rejects the old ID |
+| Expiration | Wait past idle timeout | Session expires per policy |
+| Principal index | Look up test session by principal | Index accurate with no cross-user leak |
+| Error handling | Controlled disconnect in test | Protected requests fail closed; errors observed |
+| Multi-node | Alternate requests across all nodes | No local session dependency |
+| Monitoring | Watch latency, errors, pools, and memory | Metrics back in normal operating range |
 
-Không dùng tài khoản người dùng thật hoặc session production để test. Dùng principal và dữ liệu giả, namespace riêng và dọn đúng phạm vi.
+Never use real user accounts or production sessions for testing. Use synthetic principals and data, an isolated namespace, and scoped cleanup.
 
-## 14. Theo dõi sau khi mở traffic
+## 14. Monitoring After Reopening Traffic
 
-Trong giai đoạn ổn định sau phục hồi, theo dõi sát:
+During post-recovery stabilization, closely monitor:
 
-- Tỷ lệ 5xx, timeout và repository exception.
-- Redis used_memory, evicted_keys, OOM, latency và replication lag.
-- JDBC active/pending connections, query latency, lock waits và rollback.
-- Session lookup miss và login failure.
-- Tỷ lệ tạo session mới bất thường.
-- Logout và session invalidation failures.
-- p95/p99 của endpoint có session.
-- Sự khác biệt giữa các instance.
+- 5xx rates, timeouts, and repository exceptions.
+- Redis `used_memory`, `evicted_keys`, OOM, latency, and replication lag.
+- JDBC active/pending connections, query latency, lock waits, and rollbacks.
+- Session lookup misses and login failures.
+- Unusual spikes in new session creation rates.
+- Logout and session invalidation failures.
+- p95/p99 latency on session-backed endpoints.
+- Behavioral divergence across instances.
 
-So sánh với baseline trước sự cố. Nếu login rate tăng đột biến, có thể nhiều người dùng phải đăng nhập lại; điều này có thể làm IdP hoặc auth service quá tải. Giới hạn tải và mở rộng capacity theo kế hoạch nếu cần.
+Compare against the pre-incident baseline. If login rates spike sharply, many users may be re-authenticating simultaneously, which can overload the IdP or auth service. Rate-limit and scale capacity according to plan if needed.
 
-## 15. Thu thập timeline và bằng chứng cho RCA
+## 15. Building a Timeline and Collecting Evidence for RCA
 
-Sau khi hệ thống ổn định, lập timeline:
+Once the system stabilizes, construct a timeline:
 
-| Thời điểm | Sự kiện | Nguồn bằng chứng | Tác động |
+| Time | Event | Evidence Source | Impact |
 | --- | --- | --- | --- |
-| T0 | Metric đầu tiên vượt ngưỡng | Monitoring alert | Bắt đầu suy giảm |
-| T1 | Repository timeout/OOM tăng | Application/backend logs | Request đọc/ghi lỗi |
-| T2 | Incident được xác nhận | Incident channel | Kích hoạt response |
-| T3 | Containment được áp dụng | Change log | Tải giảm hoặc traffic chuyển |
-| T4 | Backend phục hồi | Health/metrics | Read/write khả dụng |
-| T5 | Kiểm thử session hoàn tất | Test report | Xác nhận an toàn |
-| T6 | Mở traffic hoàn toàn | Deployment/traffic log | Dịch vụ ổn định |
+| T0 | First metric crosses threshold | Monitoring alert | Degradation begins |
+| T1 | Repository timeouts/OOM rise | Application/backend logs | Read/write requests fail |
+| T2 | Incident declared | Incident channel | Response activated |
+| T3 | Containment applied | Change log | Load reduced or traffic shifted |
+| T4 | Backend recovered | Health/metrics | Reads/writes available |
+| T5 | Session checks completed | Test report | Safety confirmed |
+| T6 | Full traffic restored | Deployment/traffic log | Service stable |
 
-RCA cần nêu:
+The RCA must document:
 
-- Trigger và nguyên nhân gốc.
-- Vì sao cảnh báo không phát hiện sớm hơn.
-- Session nào bị mất hoặc có nguy cơ mất.
-- Có nguy cơ session bị hồi sinh sau restore không.
-- Các thay đổi cấu hình/hạ tầng đã thực hiện.
-- Cách xác minh kết quả.
-- Việc cần làm để tránh lặp lại.
+- Trigger and root cause.
+- Why alerts did not detect the issue earlier.
+- Which sessions were lost or at risk of loss.
+- Whether there was any risk of resurrecting sessions after restore.
+- Configuration/infrastructure changes made.
+- How results were verified.
+- Action items to prevent recurrence.
 
-Không đưa credential, cookie, session ID hoặc payload session vào RCA.
+Never include credentials, cookies, session IDs, or session payloads in the RCA.
 
-## 16. Lỗi ứng phó thường gặp
+## 16. Common Response Mistakes
 
-| Hành động sai | Rủi ro | Cách làm phù hợp |
+| Mistake | Risk | Recommended Practice |
 | --- | --- | --- |
-| Flush toàn bộ Redis để giải phóng RAM | Xóa mọi session và key của workload khác | Phân tích memory, tách workload và mở rộng capacity |
-| Chuyển eviction policy sang LRU để giảm OOM | Session đang hoạt động có thể bị loại bỏ | Đánh giá noeviction/capacity và tác động write failure |
-| Retry vô hạn khi Redis/JDBC down | Tăng tải và làm cạn thread/connection pool | Retry giới hạn, backoff và circuit breaker |
-| Fallback local session ở từng node | Split-brain, logout không nhất quán | Fail closed và phục hồi shared repository |
-| Restore backup cũ ngay | Mất session mới hoặc hồi sinh session đã revoke | Kiểm tra backup, revocation state và restore plan |
-| Restart tất cả app instance cùng lúc | Tăng reconnect storm và mất bằng chứng | Drain/roll từng node và quan sát |
-| Ghi cookie/session ID vào ticket | Lộ bearer credential | Redact và dùng correlation ID |
-| Xóa hàng JDBC thủ công | Hỏng quan hệ metadata/attributes | Dùng repository API hoặc migration đã kiểm thử |
-| Tăng pool không giới hạn | Làm backend quá tải hơn | Đo saturation và đặt pool theo capacity |
+| Flushing all of Redis to free RAM | Deletes all sessions and keys of other workloads | Analyze memory, separate workloads, and scale capacity |
+| Switching eviction policy to LRU to stop OOM | Active sessions can be silently evicted | Evaluate `noeviction`/capacity and write-failure impact |
+| Unbounded retries when Redis/JDBC is down | Amplifies load and exhausts thread/connection pools | Bounded retries, backoff, and circuit breakers |
+| Falling back to per-node local sessions | Split-brain, inconsistent logouts | Fail closed and restore the shared repository |
+| Immediately restoring an old backup | Loses new sessions or resurrects revoked sessions | Check backups, revocation state, and restore plan |
+| Restarting all app instances simultaneously | Triggers reconnect storms and destroys evidence | Drain/roll nodes one by one and observe |
+| Pasting cookies/session IDs into tickets | Exposes bearer credentials | Redact and use correlation IDs |
+| Manually deleting JDBC rows | Corrupts metadata/attribute relationships | Use repository APIs or tested migrations |
+| Increasing pools without limits | Further overwhelms the backend | Measure saturation and size pools to capacity |
 
-## 17. Runbook rút gọn cho on-call
+## 17. Condensed On-Call Runbook
 
-### Trong 5 phút đầu
+### In the First 5 Minutes
 
-- Xác nhận incident và phạm vi instance/endpoint.
-- Kiểm tra Redis/JDBC health, latency, memory/connection pool.
-- Thu application logs và backend metrics đã redact.
-- Kiểm tra deploy/config/secret/network changes gần nhất.
-- Không flush, restore hoặc đổi eviction policy vội.
+- Confirm the incident and scope of instances/endpoints.
+- Check Redis/JDBC health, latency, and memory/connection pools.
+- Collect redacted application logs and backend metrics.
+- Check recent deploy/config/secret/network changes.
+- Do not flush, restore, or hastily change eviction policies.
 
-### Sau khi xác định nhóm lỗi
+### After Identifying the Failure Category
 
-- Network/TLS/ACL: sửa đường kết nối hoặc credential theo quy trình.
-- Redis OOM: xác định workload, capacity và policy; không retry vô hạn.
-- Redis eviction: xác định session loss, ngừng nguồn memory pressure và đánh giá login lại.
-- JDBC saturation: giảm concurrency, kiểm tra locks, pool và query.
-- Schema/serializer mismatch: đồng bộ version và migration đã kiểm thử.
-- Failover/restore: xác minh replication, TTL và revocation state.
+- Network/TLS/ACL: fix connectivity or credentials per procedure.
+- Redis OOM: identify workloads, capacity, and policy; avoid unbounded retries.
+- Redis eviction: assess session loss, stop memory pressure, and evaluate re-login.
+- JDBC saturation: reduce concurrency, inspect locks, pools, and queries.
+- Schema/serializer mismatch: align versions and tested migrations.
+- Failover/restore: verify replication, TTLs, and revocation state.
 
-### Trước khi kết thúc incident
+### Before Closing the Incident
 
-- Test login, read, update, logout và expiration.
-- Kiểm tra tất cả node dùng cùng repository và cấu hình.
-- Theo dõi error rate, session miss, latency và pool/memory.
-- Ghi timeline, tác động và quyết định phục hồi session.
-- Chuyển các hành động phòng ngừa thành công việc có owner và thời hạn.
+- Test login, read, update, logout, and expiration.
+- Verify all nodes use the same repository and configuration.
+- Monitor error rates, session misses, latency, and pools/memory.
+- Record the timeline, impact, and session recovery decisions.
+- Convert preventive actions into tracked tasks with owners and due dates.
 
-## 18. Bài tập thực hành trong môi trường thử nghiệm
+## 18. Practice Exercise in a Test Environment
 
-Thực hiện trong môi trường local/staging có dữ liệu giả, không dùng production:
+Perform in a local/staging environment with synthetic data, never in production:
 
-1. Khởi động hai hoặc ba instance Spring Session cùng kết nối một Redis hoặc JDBC test store.
-2. Tạo session và xác nhận request có thể đi qua các node.
-3. Ghi baseline: repository latency, Redis memory hoặc JDBC pool, session miss và request error.
-4. Tạo sự cố có kiểm soát: dừng Redis test container, chặn kết nối test, làm đầy một Redis riêng hoặc giới hạn connection pool JDBC.
-5. Thu log/metrics và ghi lại thời điểm phát sinh lỗi.
-6. Xác nhận request được bảo vệ không fail open và không tạo local session thay thế.
-7. Khôi phục backend theo đúng loại sự cố.
-8. Chạy lại ma trận login/read/update/logout/expiration.
-9. Kiểm tra session nào còn hợp lệ và session nào cần đăng nhập lại.
-10. Viết timeline và RCA ngắn với nguyên nhân, tác động, bằng chứng và hành động phòng ngừa.
+1. Start two or three Spring Session instances connected to one Redis or JDBC test store.
+2. Create a session and verify requests traverse multiple nodes.
+3. Record baseline metrics: repository latency, Redis memory or JDBC pool, session misses, and request errors.
+4. Induce a controlled outage: stop the test Redis container, block test connections, fill an isolated Redis instance, or constrain the JDBC connection pool.
+5. Collect logs/metrics and record when errors start.
+6. Confirm protected requests do not fail open and do not create fallback local sessions.
+7. Recover the backend according to the outage type.
+8. Re-run the login/read/update/logout/expiration matrix.
+9. Verify which sessions remain valid and which require re-authentication.
+10. Write a brief timeline and RCA covering cause, impact, evidence, and preventive actions.
 
-Không dùng lệnh phá hủy như FLUSHDB, xóa bảng hoặc restore snapshot trên kho có dữ liệu ngoài bài tập. Nếu cần mô phỏng mất dữ liệu, tạo instance riêng với volume và namespace chỉ dành cho test.
+Never run destructive commands like `FLUSHDB`, table drops, or snapshot restores on stores holding data outside this exercise. If simulating data loss, spin up an isolated instance with a dedicated test volume and namespace.
 
-## 19. Checklist chuẩn bị trước sự cố
+## 19. Pre-Incident Readiness Checklist
 
-- [ ] Có sơ đồ từ load balancer đến mọi instance và shared session store.
-- [ ] Có owner/on-call và quyền truy cập chẩn đoán Redis/JDBC.
-- [ ] Có dashboard memory, eviction, OOM, connection pool, latency và replication.
-- [ ] Có log repository errors với correlation ID và redaction.
-- [ ] Có baseline session create/read/update/delete.
-- [ ] Có backup/restore runbook và biết RPO/RTO.
-- [ ] Có quy trình xử lý session bị mất hoặc bị thu hồi.
-- [ ] Có quy tắc fail closed và không fallback local session.
-- [ ] Có test môi trường cô lập cho Redis/JDBC outage, failover và capacity.
-- [ ] Có checklist xác minh sau phục hồi trên tất cả instance.
+- [ ] Architecture diagram from load balancer to every instance and shared session store exists.
+- [ ] Owners/on-call contacts and diagnostic access to Redis/JDBC are established.
+- [ ] Dashboards cover memory, eviction, OOM, connection pools, latency, and replication.
+- [ ] Repository errors are logged with correlation IDs and redaction.
+- [ ] Baselines exist for session create/read/update/delete.
+- [ ] Backup/restore runbooks exist with known RPO/RTO.
+- [ ] Procedures exist for handling lost or revoked sessions.
+- [ ] Fail-closed rules and no-local-session-fallback policies are enforced.
+- [ ] Isolated test exercises exist for Redis/JDBC outages, failovers, and capacity limits.
+- [ ] Post-recovery verification checklist covers all instances.
 
-## 20. Checklist đóng sự cố
+## 20. Incident Closure Checklist
 
-- [ ] Nguyên nhân đã được xác định hoặc có giả thuyết còn mở được ghi rõ.
-- [ ] Bằng chứng trước/sau phục hồi đã được lưu an toàn.
-- [ ] Redis/JDBC health, capacity và latency trở lại ngưỡng.
-- [ ] Mọi instance dùng cùng repository, namespace/schema, serializer và timeout.
-- [ ] Login mới tạo được session bền vững.
-- [ ] Session hiện có được đọc và cập nhật giữa các node.
-- [ ] Logout và expiration hoạt động đúng.
-- [ ] Không có fallback cục bộ hoặc fail-open.
-- [ ] Đã đánh giá session bị mất, session bị revoke và rủi ro restore cũ.
-- [ ] Người dùng bị ảnh hưởng được thông báo nếu phải đăng nhập lại.
-- [ ] RCA và hành động phòng ngừa có owner/thời hạn.
+- [ ] Root cause is identified or open hypotheses are explicitly documented.
+- [ ] Pre- and post-recovery evidence is safely archived.
+- [ ] Redis/JDBC health, capacity, and latency have returned within thresholds.
+- [ ] All instances use the same repository, namespace/schema, serializer, and timeout.
+- [ ] New logins create durable sessions.
+- [ ] Existing sessions are read and updated across nodes.
+- [ ] Logout and expiration function properly.
+- [ ] No local fallback or fail-open behavior occurred.
+- [ ] Lost sessions, revoked sessions, and old-restore risks have been evaluated.
+- [ ] Affected users are notified if re-login is required.
+- [ ] RCA and preventive actions have assigned owners and deadlines.
 
-Sự cố kho session cần được xử lý như sự cố của thành phần xác thực và trạng thái người dùng. Thu thập bằng chứng trước khi thay đổi, phân biệt lỗi backend với session miss, giữ fail-closed, khôi phục Redis/JDBC theo đúng nguyên nhân và xác minh login/read/update/logout trên nhiều node. Nếu session record đã mất hoặc trạng thái thu hồi không còn đáng tin cậy, yêu cầu xác thực lại an toàn thường tốt hơn việc dựng lại một phiên không có đủ bằng chứng.
+A session store outage must be treated as an authentication and user-state incident. Collect evidence before making changes, distinguish backend errors from session misses, stay fail-closed, recover Redis/JDBC according to the exact root cause, and verify login/read/update/logout across multiple nodes. If session records were lost or revocation state can no longer be trusted, safely requiring re-authentication is far better than reconstructing a session without sufficient evidence.

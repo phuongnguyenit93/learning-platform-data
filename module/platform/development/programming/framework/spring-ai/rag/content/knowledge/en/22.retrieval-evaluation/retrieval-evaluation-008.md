@@ -1,61 +1,61 @@
-# Giữ tập kiểm chứng riêng và tránh điều chỉnh chỉ để khớp bộ mẫu
+# Keeping a Separate Verification Set and Avoiding Tuning to Match Sample Queries
 
-Một hệ thống Spring AI RAG có thể được cải thiện liên tục bằng cách thay embedding model, chunking strategy, query transformation, metadata filter, `topK`, similarity threshold, hybrid weights hoặc reranker. Mỗi thay đổi đều có thể làm thứ hạng retrieval tốt hơn trên một bộ câu hỏi đã biết. Nhưng nếu nhóm liên tục điều chỉnh dựa trên cùng một tập câu hỏi và nhãn relevance, hệ thống có thể dần ghi nhớ đặc điểm của bộ mẫu đó mà không cải thiện khả năng xử lý câu hỏi mới.
+A Spring AI RAG system can be continuously improved by changing the embedding model, chunking strategy, query transformation, metadata filters, `topK`, similarity threshold, hybrid weights, or reranker. Every change may improve retrieval ranking on a known set of questions. However, if the team keeps tuning against the exact same question set and relevance labels, the system can gradually memorize peculiarities of that sample set without improving its ability to handle new questions.
 
-Để đo khả năng tổng quát hóa, cần giữ riêng một tập kiểm chứng chưa được dùng để điều chỉnh. Tập phát triển (*development/validation set*) được phép dùng nhiều lần để phân tích và chọn cấu hình. Tập kiểm tra cuối (*holdout test set*) được giữ kín hoặc chỉ công bố kết quả tổng hợp ở những thời điểm đã định. Khi một thay đổi được chọn dựa trên kết quả test, test set đã trở thành một phần của vòng phát triển và không còn là phép đo độc lập cho quyết định tiếp theo.
+To measure generalization, you must keep a separate verification set that has never been used for tuning. The development set (*development/validation set*) may be used repeatedly for analysis and configuration selection. The final verification set (*holdout test set*) is kept locked or only reported as aggregate results at scheduled checkpoints. Once a change is selected based on test results, the test set has become part of the development loop and is no longer an independent measurement for subsequent decisions.
 
-## 1. Vì sao cần giữ tập kiểm chứng riêng?
+## 1. Why Keep a Separate Verification Set?
 
-Một benchmark không chỉ là danh sách câu hỏi. Nó gồm query, corpus snapshot, relevance judgments, quy tắc đánh giá và các quyết định về cách tính metric. Khi nhóm xem kết quả của từng query rồi chỉnh prompt, filter hoặc trọng số để cải thiện đúng những trường hợp đó, thông tin của benchmark đã ảnh hưởng đến hệ thống.
+A benchmark is not merely a list of questions. It consists of queries, a corpus snapshot, relevance judgments, evaluation rules, and metric computation decisions. When a team inspects per-query results and then tweaks prompts, filters, or weights to fix those exact cases, information from the benchmark has leaked into the system.
 
-Ví dụ, một retriever có nDCG@10 thấp ở các câu hỏi về mã lỗi. Nhóm đọc các query test, thêm từ khóa đặc biệt vào query rewrite prompt, điều chỉnh threshold cho các mã lỗi rồi chạy lại. Điểm test tăng, nhưng kết quả đó không còn đo khả năng tổng quát hóa trên câu hỏi mã lỗi chưa từng thấy. Nhóm đã dùng test như validation.
+For example, a retriever scores low nDCG@10 on error-code queries. The team reads the test queries, adds special keywords to the query rewrite prompt, adjusts thresholds for error codes, and reruns. The test score rises, yet that score no longer measures generalization on unseen error-code questions. The team has turned test into validation.
 
-Giữ holdout riêng giúp trả lời câu hỏi quan trọng: cấu hình đã chọn có còn hoạt động tốt trên những truy vấn chưa được dùng để ra quyết định không? Điều này đặc biệt cần thiết khi RAG có nhiều tham số tương tác và số lượng câu hỏi đánh giá còn hạn chế.
+Keeping a separate holdout helps answer the critical question: does the chosen configuration still perform well on queries that played no part in decision-making? This is especially essential when RAG has many interacting parameters and the number of evaluation questions is limited.
 
-## 2. Phân biệt train, development/validation và holdout test
+## 2. Distinguishing Train, Development/Validation, and Holdout Test
 
-Không phải mọi hệ thống retrieval đều huấn luyện mô hình riêng, nhưng vẫn cần phân chia dữ liệu theo vai trò đánh giá.
+Not every retrieval system trains its own models, yet data still needs to be partitioned by evaluation role.
 
-| Tập | Mục đích | Có được xem kết quả chi tiết để điều chỉnh không? |
+| Set | Purpose | Allowed to Inspect Detailed Results for Tuning? |
 |---|---|---|
-| Train | Huấn luyện reranker, classifier, query rewrite model hoặc tham số học được nếu có | Có, trong phạm vi huấn luyện |
-| Development/validation | So sánh cấu hình, chọn prompt, threshold, topK, weights và chiến lược retrieval | Có; đây là tập dùng cho quyết định phát triển |
-| Holdout test | Đo cuối cùng trên dữ liệu chưa tham gia lựa chọn cấu hình | Hạn chế; chỉ chạy theo quy trình đã định và ưu tiên báo cáo tổng hợp |
-| Challenge set | Kiểm tra nhóm tình huống hiếm, khó hoặc rủi ro cao | Dùng để phát hiện điểm yếu; nếu sửa dựa trên kết quả thì phải tạo vòng kiểm tra mới |
+| Train | Train rerankers, classifiers, query rewrite models, or learnable parameters if any | Yes, within training scope |
+| Development/validation | Compare configs, select prompts, thresholds, `topK`, weights, and retrieval strategies | Yes; this set drives development decisions |
+| Holdout test | Final measurement on data uninvolved in configuration selection | Restricted; run only per defined protocol and prioritize aggregate reports |
+| Challenge set | Probe rare, hard, or high-risk scenarios | Used to expose weaknesses; if fixed based on results, a new verification cycle is needed |
 
-Trong nhiều dự án RAG, không có bước train trực tiếp trên query set. Khi đó, có thể chỉ có development/validation và holdout test. Nếu huấn luyện reranker hoặc mô hình query transformation, phải có thêm train set và tránh để dữ liệu test lọt vào quá trình huấn luyện.
+In many RAG projects, there is no direct training step on the query set. In that case, you may only have development/validation and holdout test sets. If you train a reranker or query transformation model, maintain a separate train set and prevent test data from entering training.
 
-Tên gọi “validation” đôi khi được dùng cho mọi tập đánh giá. Trong bài này, `validation` là tập được phép dùng để chọn cấu hình; `test` là tập giữ riêng để ước lượng kết quả sau cùng. Nhóm cần ghi rõ vai trò của từng tập trong manifest, không chỉ đặt tên folder.
+The label “validation” is sometimes used loosely for any evaluation set. In this lesson, `validation` is the set permitted for choosing configurations; `test` is the set held back for final performance estimation. The team must state each set's role explicitly in a manifest rather than relying solely on folder names.
 
-## 3. Phân chia dữ liệu phù hợp với bài toán retrieval
+## 3. Splitting Data Appropriately for Retrieval
 
-Với RAG, việc chia dữ liệu không đơn giản là xáo trộn các chunk rồi chia ngẫu nhiên. Các query, phiên bản tài liệu, chunk và hội thoại có quan hệ với nhau. Nếu các bản gần trùng nhau xuất hiện ở cả validation và test, kết quả có thể cao giả tạo.
+In RAG, splitting data is not as simple as shuffling chunks and splitting randomly. Queries, document versions, chunks, and conversations are interconnected. If near-duplicates appear in both validation and test, scores can look artificially high.
 
-Trước khi chia, hãy xác định mục tiêu tổng quát hóa:
+Before splitting, define your generalization target:
 
-| Mục tiêu đánh giá | Đơn vị nên nhóm khi chia | Ví dụ |
+| Evaluation Goal | Unit to Group When Splitting | Example |
 |---|---|---|
-| Câu hỏi mới trên cùng kho tri thức | Nhóm theo ý định/query gốc, conversation hoặc người dùng | Các cách diễn đạt của cùng một câu hỏi nằm chung một split |
-| Người dùng mới | User/account hoặc tenant group | Không để query của cùng người dùng xuất hiện ở cả dev và test |
-| Tài liệu/nguồn mới | `source_id`, source family hoặc nhóm tài liệu liên quan | Các phiên bản và chunk của cùng tài liệu nằm cùng nhóm |
-| Nội dung mới theo thời gian | Mốc thời gian và corpus snapshot | Query sau ngày cutoff được đánh giá trên tài liệu có sẵn tại thời điểm tương ứng |
-| Tenant mới | Tenant hoặc nhóm tenant | Không để dữ liệu của cùng tenant rò qua các split khi mục tiêu là đánh giá khả năng tổng quát hóa tenant |
+| New questions on the same knowledge base | Group by intent/root query, conversation, or user | Different phrasings of the same question stay in the same split |
+| New users | User/account or tenant group | Do not let queries from the same user appear in both dev and test |
+| New documents/sources | `source_id`, source family, or related document group | Versions and chunks of the same document stay in the same group |
+| New content over time | Timestamp cutoff and corpus snapshot | Queries after the cutoff are evaluated on documents available at that point |
+| New tenants | Tenant or tenant group | Prevent data from the same tenant leaking across splits when evaluating tenant generalization |
 
-Không có một chiến lược chia duy nhất phù hợp cho mọi câu hỏi. Với sản phẩm thực tế, người dùng thường hỏi trên cùng một kho tri thức đang hoạt động; holdout query theo thời gian hoặc theo conversation có thể phản ánh mục tiêu này tốt hơn việc loại toàn bộ tài liệu khỏi corpus. Nếu mục tiêu là kiểm tra khả năng xử lý nguồn tài liệu mới, cần một phép đánh giá riêng theo source group.
+No single split strategy fits every question. In real products, users typically query the same active knowledge base; time-based or conversation-based query holdouts may reflect that goal better than stripping whole documents from the corpus. If the goal is testing handling of new document sources, run a separate source-group evaluation.
 
-## 4. Không chia ngẫu nhiên các biến thể của cùng một query
+## 4. Do Not Randomly Split Variants of the Same Query
 
-Một câu hỏi có thể được viết thành nhiều cách:
+A single question can be phrased in multiple ways:
 
-- “Điều kiện nào cần đạt trước khi triển khai?”
-- “Trước khi release, cần kiểm tra điều kiện gì?”
-- “Khi nào dịch vụ được phép nhận traffic?”
+- “What conditions must be met before deployment?”
+- “Before releasing, which conditions need to be checked?”
+- “When is the service allowed to receive traffic?”
 
-Nếu một biến thể nằm trong validation và biến thể khác nằm trong test, hai tập không độc lập về ý định. Nhóm có thể điều chỉnh query rewrite prompt dựa trên một câu rồi vô tình tối ưu cho câu còn lại.
+If one variant lands in validation and another lands in test, the two sets are not intent-independent. The team might tune the query rewrite prompt on one phrasing and inadvertently optimize for the other.
 
-Hãy tạo `intent_group_id` hoặc một khóa nhóm tương đương. Tất cả paraphrase, follow-up cùng một ngữ cảnh, câu hỏi được sinh từ cùng template và bản dịch tương đương nên được gán vào cùng split.
+Create an `intent_group_id` or equivalent grouping key. All paraphrases, follow-ups sharing a context, template-generated questions, and equivalent translations should be assigned to the same split.
 
-Ví dụ cấu trúc query dataset:
+Example query dataset record:
 
 ```json
 {
@@ -63,43 +63,43 @@ Ví dụ cấu trúc query dataset:
   "intent_group_id": "intent-readiness-before-release-17",
   "conversation_group_id": "conv-group-81",
   "split": "validation",
-  "query": "Khi nào dịch vụ được phép nhận traffic?",
-  "language": "vi"
+  "query": "When is the service allowed to receive traffic?",
+  "language": "en"
 }
 ```
 
-`intent_group_id` là khóa nhóm do bộ dữ liệu quản lý, không phải thứ mà retriever tự suy ra ở runtime. Khi chia split, group ID phải được giữ nguyên để mọi biến thể của cùng ý định đi cùng nhau.
+`intent_group_id` is a grouping key managed by the dataset, not something the retriever infers at runtime. When splitting, keep group IDs intact so all variants of the same intent travel together.
 
-## 5. Tránh rò rỉ giữa các chunk và phiên bản tài liệu
+## 5. Preventing Leakage Across Chunks and Document Versions
 
-Chunking tạo nhiều đoạn từ một tài liệu. Nếu chunk đầu nằm trong train/dev và chunk thứ hai của cùng section nằm trong test, nội dung trùng lặp hoặc ngữ cảnh lân cận có thể làm kết quả đánh giá lạc quan.
+Chunking produces multiple segments from a single document. If the first chunk lands in train/dev and the second chunk from the same section lands in test, overlapping content or neighboring context can produce overly optimistic evaluation scores.
 
-Các nguyên tắc nên áp dụng:
+Rules to follow:
 
-- Nếu đánh giá tổng quát hóa sang tài liệu mới, chia theo `source_id` hoặc source family trước khi chia chunk.
-- Các chunk cùng section, các bản copy và các phiên bản gần trùng nên được gom vào cùng group khi mục tiêu là kiểm tra khả năng tổng quát hóa nguồn.
-- Nếu đánh giá query mới trên một corpus chung, giữ corpus snapshot giống nhau cho các split; chỉ tách query set, không tùy tiện bỏ tài liệu cần truy xuất khỏi test.
-- Nếu đánh giá theo thời gian, dùng corpus snapshot phù hợp với thời điểm query; không cho phép tài liệu phát hành sau cutoff xuất hiện như thể người dùng đã có thể truy cập trước đó.
-- Nếu cùng tài liệu có `v3` và `v4`, ghi rõ version policy. Không để qrels tham chiếu một version nhưng run sử dụng version khác.
+- When evaluating generalization to new documents, split by `source_id` or source family before chunking.
+- Chunks from the same section, duplicate copies, and near-duplicate versions should stay in the same group when testing source generalization.
+- When evaluating new queries on a shared corpus, keep the corpus snapshot identical across splits; split only the query set instead of arbitrarily removing retrievable documents from test.
+- When evaluating across time, use corpus snapshots matching query timestamps; never allow documents published after the cutoff to appear as if users could have accessed them earlier.
+- If the same document has `v3` and `v4`, state the version policy explicitly. Never let qrels reference one version while the run indexes another.
 
-**Hai phép đánh giá cần được phân biệt:**
+**Two evaluations must be distinguished:**
 
-1. *Query holdout trên cùng corpus*: các query test chưa được dùng để tuning, nhưng retriever tìm trên corpus production-like giống môi trường thật.
-2. *Source holdout*: một nhóm nguồn hoặc source family không tham gia phát triển; dùng để kiểm tra khả năng xử lý tài liệu mới hoặc cấu trúc nguồn mới.
+1. *Query holdout on the same corpus*: test queries have not been used for tuning, while the retriever searches a production-like corpus matching the live environment.
+2. *Source holdout*: a group of sources or source family excluded from development; used to test handling of new documents or unfamiliar source structures.
 
-Không gọi một phép đánh giá là source holdout nếu các chunk hoặc bản sao của cùng nguồn vẫn xuất hiện trong dữ liệu phát triển.
+Never call an evaluation a source holdout if chunks or copies of the same source still appear in development data.
 
-## 6. Tạo validation và test set từ query có nhãn
+## 6. Building Validation and Test Sets from Labeled Queries
 
-Một query evaluation thường có query text, split, corpus snapshot và qrels. Qrels ghi mức độ liên quan của tài liệu hoặc evidence đối với query.
+An evaluation query typically includes query text, split, corpus snapshot, and qrels. Qrels record the relevance grade of documents or evidence for the query.
 
-Ví dụ một bản ghi query:
+Example query record:
 
 ```json
 {
   "query_id": "q-test-001",
   "split": "test",
-  "query": "Điều kiện nào phải đạt trước khi ứng dụng nhận traffic?",
+  "query": "Which conditions must be met before the application receives traffic?",
   "corpus_snapshot": "kb-2026-10-15",
   "qrels": {
     "deployment-guide@v4#readiness": 3,
@@ -109,102 +109,102 @@ Ví dụ một bản ghi query:
 }
 ```
 
-Grade `0` nghĩa là tài liệu đã được đánh giá và không liên quan. Tài liệu chưa được đánh giá phải được biểu diễn là `unjudged` hoặc không có judgment theo schema đã định nghĩa; không tự động coi thiếu nhãn là `0`.
+Grade `0` means the document was evaluated and found irrelevant. Unreviewed documents must be represented as `unjudged` or missing a judgment per the defined schema; never automatically treat missing labels as `0`.
 
-Nếu test set bị lộ qrels, người phát triển có thể vô tình tối ưu theo tài liệu đáp án. Vì vậy, có thể tách quyền truy cập: nhóm đánh giá giữ qrels đầy đủ; nhóm phát triển chỉ nhận aggregate score và các lỗi đã được làm mờ hoặc gom nhóm.
+If test-set qrels leak, developers can unintentionally optimize toward ground-truth documents. Therefore, separate access permissions: the evaluation owner holds full qrels; developers receive only aggregate scores and anonymized or grouped error summaries.
 
-## 7. Xây qrels độc lập và giảm pooling bias
+## 7. Building Independent Qrels and Reducing Pooling Bias
 
-Qrels không nên được tạo chỉ từ kết quả của retriever đang được tối ưu. Nếu lấy top-k từ một hệ thống duy nhất rồi gán nhãn, các tài liệu mà hệ thống đó không tìm được sẽ không có cơ hội được đánh giá.
+Qrels should not be built solely from the output of the retriever under optimization. If you take top-k from a single system and label them, documents missed by that system never get a chance to be evaluated.
 
-Một quy trình tốt hơn:
+A better process:
 
-1. Tạo candidate pool từ nhiều hệ thống: vector search, keyword search, hybrid retrieval, reranker và truy vấn tham chiếu.
-2. Bổ sung nguồn do chuyên gia tìm thủ công hoặc tài liệu đã biết là chứa bằng chứng.
-3. Gộp trùng theo đơn vị đánh giá trước khi gửi gán nhãn.
-4. Ẩn tên retriever, điểm số và thứ hạng khỏi người gán nhãn khi có thể.
-5. Dùng rubric cố định cho relevance grade và ghi lại evidence span hỗ trợ nhãn cao.
-6. Có người đánh giá thứ hai hoặc adjudication cho trường hợp mơ hồ và nhóm rủi ro cao.
-7. Đánh dấu tài liệu chưa được đánh giá là `unjudged`, không gán 0 chỉ vì nó không nằm trong pool ban đầu.
-8. Phiên bản hóa qrels và lưu lại nguồn candidate đã dùng để tạo pool.
+1. Build a candidate pool from multiple systems: vector search, keyword search, hybrid retrieval, rerankers, and reference queries.
+2. Add sources found manually by experts or known to contain evidence.
+3. Deduplicate by evaluation unit before sending for annotation.
+4. Hide retriever names, scores, and ranks from annotators whenever possible.
+5. Use a fixed rubric for relevance grades and record evidence spans supporting high grades.
+6. Use a second annotator or adjudication for ambiguous cases and high-risk groups.
+7. Mark unreviewed documents as `unjudged`, rather than assigning 0 simply because they fell outside the initial pool.
+8. Version qrels and record which candidate sources contributed to the pool.
 
-Khi thêm retriever mới, có thể cần mở rộng pool và gán nhãn các kết quả mới. Việc mở rộng qrels phải được ghi thành một version mới; không âm thầm thay đổi qrels trong khi vẫn báo cáo cùng một benchmark version.
+When adding a new retriever, you may need to expand the pool and label newly surfaced results. Expanding qrels must be recorded as a new version; never silently alter qrels while still reporting the same benchmark version.
 
-## 8. Chỉ dùng validation để chọn cấu hình retrieval
+## 8. Using Validation Only for Retrieval Configuration Selection
 
-Các quyết định kỹ thuật cần được lựa chọn trên development/validation set. Ví dụ:
+Technical decisions should be selected on the development/validation set. For example:
 
-| Thành phần | Tham số có thể điều chỉnh | Cần ghi nhận |
+| Component | Tunable Parameters | Must Record |
 |---|---|---|
-| Embedding | Model ID, dimensions, preprocessing | Phiên bản model và cấu hình embedding |
-| Chunking | Chunk size, overlap, parser, semantic boundary | Phiên bản chunker và corpus/index snapshot |
-| Query transformation | Prompt version, rewrite/compression/translation policy | Template ID/version và điều kiện kích hoạt |
-| Vector retrieval | `topK`, similarity threshold, metric | Search request và provider configuration |
-| Keyword retrieval | Analyzer, fields, BM25 parameters | Index schema và analyzer version |
-| Hybrid fusion | Candidate depth, RRF `k`, source weights | Thuật toán và tham số fusion |
-| Reranker | Model ID, candidate count, cutoff | Model version và inference settings |
-| Context selection | Token budget, deduplication, source diversity | Quy tắc chọn tài liệu cuối |
+| Embedding | Model ID, dimensions, preprocessing | Model version and embedding configuration |
+| Chunking | Chunk size, overlap, parser, semantic boundary | Chunker version and corpus/index snapshot |
+| Query transformation | Prompt version, rewrite/compression/translation policy | Template ID/version and trigger conditions |
+| Vector retrieval | `topK`, similarity threshold, metric | Search request and provider configuration |
+| Keyword retrieval | Analyzer, fields, BM25 parameters | Index schema and analyzer version |
+| Hybrid fusion | Candidate depth, RRF `k`, source weights | Fusion algorithm and parameters |
+| Reranker | Model ID, candidate count, cutoff | Model version and inference settings |
+| Context selection | Token budget, deduplication, source diversity | Final document selection rules |
 
-Nếu thử nhiều cấu hình, lưu toàn bộ experiment chứ không chỉ giữ cấu hình thắng. Điều này giúp phát hiện trường hợp nhóm đã thử hàng trăm biến thể nhưng chỉ báo cáo biến thể có điểm cao nhất. Chọn tham số theo metric chính đã định nghĩa, đồng thời xem các slice và guardrail như latency, cost, ACL correctness và citation coverage.
+When testing multiple configurations, log every experiment rather than keeping only the winner. This exposes cases where a team ran hundreds of variants and reported only the highest-scoring one. Select parameters using defined primary metrics while checking slices and guardrails such as latency, cost, ACL correctness, and citation coverage.
 
-## 9. Không biến validation thành test thứ hai
+## 9. Do Not Turn Validation into a Second Test Set
 
-Validation được phép dùng nhiều lần, nhưng vẫn có thể bị overfit khi nhóm liên tục xem từng query và chỉnh hệ thống theo lỗi cụ thể. Để giảm rủi ro:
+Validation may be used repeatedly, yet it can still overfit if the team continually inspects individual queries and patches the system for specific failures. To reduce risk:
 
-- Giữ query validation đủ đa dạng, không chỉ gồm các ví dụ dễ hoặc lỗi đã biết.
-- Không thêm mọi lỗi vừa gặp vào validation rồi tối ưu trực tiếp mà không phân loại nguyên nhân.
-- Tách validation chính khỏi challenge set cho các trường hợp hiếm.
-- Dùng cross-validation hoặc nhiều fold khi dữ liệu nhỏ và quyết định có nhiều tham số.
-- Giới hạn số lần thử hoặc ghi rõ toàn bộ số experiment đã chạy.
-- Dành một holdout test cuối không được xem kết quả từng query trong quá trình tuning.
-- Khi validation bị dùng quá nhiều, tạo một development set mới từ dữ liệu mới và giữ test cũ kín nếu nó chưa bị truy cập.
+- Keep validation queries sufficiently diverse rather than limited to easy cases or known bugs.
+- Do not dump every encountered bug into validation and optimize directly against it without root-cause categorization.
+- Separate main validation from a challenge set for rare edge cases.
+- Use cross-validation or multiple folds when data is small and decisions involve many parameters.
+- Cap trial counts or explicitly report the total number of experiments executed.
+- Reserve a final holdout test whose per-query results are not inspected during tuning.
+- When validation becomes overused, construct a fresh development set from new data while keeping the old test set locked if unexposed.
 
-Cross-validation có thể giúp tận dụng dữ liệu nhỏ bằng cách luân phiên fold phát triển/đánh giá. Tuy nhiên, nó không thay thế một test set độc lập nếu toàn bộ kết quả của các fold đã được dùng để lựa chọn cấu hình cuối.
+Cross-validation helps leverage small datasets by rotating dev/eval folds. However, it does not replace an independent test set if results across all folds were used to select the final configuration.
 
-## 10. Khóa holdout test và quy định quyền truy cập
+## 10. Locking the Holdout Test and Enforcing Access Control
 
-Holdout test cần có quy trình quản trị, không chỉ là một folder tên `test`.
+A holdout test requires governance processes, not just a folder named `test`.
 
-Một cách tổ chức:
+One organizational layout:
 
-| Vai trò | Quyền nên có |
+| Role | Recommended Access |
 |---|---|
-| Developer | Đọc development data và qrels validation; không đọc qrels test |
-| Evaluation owner | Quản lý test query, qrels, corpus snapshot và chạy harness |
-| Reviewer | Xem manifest, aggregate report và quyết định phát hành |
-| CI/evaluation service | Chạy cấu hình đã khai báo trên test set theo quyền được cấp |
+| Developer | Read development data and validation qrels; no access to test qrels |
+| Evaluation owner | Manage test queries, qrels, corpus snapshots, and run the harness |
+| Reviewer | View manifests, aggregate reports, and release decisions |
+| CI/evaluation service | Run declared configurations on the test set under scoped permissions |
 
-Có thể giữ test qrels trong kho riêng hoặc mã hóa, chỉ evaluation service được đọc. Nếu nhóm cần phản hồi nhanh, service có thể trả aggregate metrics, khoảng tin cậy và các cảnh báo theo nhóm, nhưng không xuất toàn bộ query, qrels hoặc từng cặp lỗi cho developer.
+You can keep test qrels in a separate encrypted store readable only by the evaluation service. If the team needs fast feedback, the service can return aggregate metrics, confidence intervals, and per-group alerts without exposing full queries, qrels, or individual failure pairs to developers.
 
-Không để test data lọt vào:
+Prevent test data from leaking into:
 
-- Prompt engineering notebook hoặc tài liệu ví dụ của developer.
-- Few-shot examples dùng trong query rewrite hoặc reranker.
-- Fine-tuning dataset, synthetic query generator hoặc prompt optimizer.
-- Cache dùng chung giữa các split.
-- Dashboard hiển thị nội dung test chi tiết cho người đang tuning.
+- Developer prompt-engineering notebooks or example docs.
+- Few-shot examples used in query rewriters or rerankers.
+- Fine-tuning datasets, synthetic query generators, or prompt optimizers.
+- Caches shared across splits.
+- Dashboards displaying detailed test contents to people actively tuning the system.
 
-## 11. Chạy test theo một protocol cố định
+## 11. Running Tests Under a Fixed Protocol
 
-Trước khi chạy holdout, cần chốt protocol để các lần so sánh có thể tái hiện.
+Before running the holdout, lock the protocol so comparisons remain reproducible.
 
-Protocol nên định nghĩa:
+The protocol should define:
 
-1. Dataset version và split name.
-2. Query IDs được đưa vào phép đánh giá.
-3. Corpus/index snapshot, document version policy và metadata filter.
-4. Embedding, retriever, query transformer, fusion và reranker version.
-5. `topK`, threshold, candidate depth, context budget và deduplication rule.
-6. Metric, cutoff, gain function và cách xử lý unjudged/unanswerable query.
-7. Random seed hoặc cấu hình sampling nếu có thành phần ngẫu nhiên.
-8. Số lần chạy và cách tổng hợp kết quả.
-9. Quyền truy cập và cách xuất báo cáo.
+1. Dataset version and split name.
+2. Query IDs included in the evaluation run.
+3. Corpus/index snapshot, document version policy, and metadata filters.
+4. Versions of embeddings, retriever, query transformer, fusion, and reranker.
+5. `topK`, threshold, candidate depth, context budget, and deduplication rules.
+6. Metrics, cutoffs, gain function, and handling of unjudged/unanswerable queries.
+7. Random seeds or sampling configuration if stochastic components exist.
+8. Number of runs and aggregation method.
+9. Access permissions and report export rules.
 
-Không so sánh hai retriever nếu một hệ thống dùng corpus snapshot mới hơn, qrels khác version hoặc cutoff khác mà không ghi rõ. Những khác biệt đó có thể tạo ra điểm số cao hơn mà không phải do thuật toán tốt hơn.
+Never compare two retrievers if one uses a newer corpus snapshot, a different qrels version, or a different cutoff without explicit disclosure. Those differences can yield higher scores unrelated to a better algorithm.
 
-## 12. Manifest cho một lần đánh giá
+## 12. Manifest for an Evaluation Run
 
-Mỗi experiment nên có manifest máy đọc được. Ví dụ:
+Each experiment should have a machine-readable manifest. Example:
 
 ```yaml
 experiment_id: rag-retrieval-2026-11-28-017
@@ -233,114 +233,114 @@ evaluation:
   random_seed: 1729
 ```
 
-Manifest trên là ví dụ. Trước lần chạy cuối, `split` phải là `test` và experiment phải dùng cấu hình đã được chọn từ validation. Không chỉnh các tham số retrieval sau khi đã xem kết quả test rồi tiếp tục gọi lần chạy đó là một phép xác nhận độc lập.
+The manifest above is an example. Prior to the final run, `split` must be `test` and the experiment must use the exact configuration selected on validation. Never tweak retrieval parameters after seeing test results and still call that run an independent confirmation.
 
-Nên lưu manifest cùng output ranking, aggregate report, thời điểm chạy và mã commit/configuration. Nếu dữ liệu test cần giữ kín, report công khai chỉ nên chứa thông tin được phép; raw run và qrels được lưu trong kho đánh giá có phân quyền.
+Save the manifest alongside ranked outputs, aggregate reports, run timestamps, and commit/configuration hashes. If test data must remain confidential, public reports should contain only permitted summaries; raw runs and qrels reside in an access-controlled evaluation repository.
 
-## 13. Ví dụ quy trình chọn cấu hình và chạy holdout
+## 13. Example Workflow for Configuration Selection and Holdout Testing
 
-Giả sử nhóm đang chọn `topK`, threshold và RRF parameter cho một RAG nội bộ.
+Suppose a team is choosing `topK`, threshold, and RRF parameters for an internal RAG system.
 
-**Giai đoạn phát triển:**
+**Development phase:**
 
-- Dùng validation set có query về định nghĩa, troubleshooting, mã lỗi, câu hỏi đa nguồn và follow-up.
-- Chạy các cấu hình `topK` khác nhau, chẳng hạn 5, 10, 20.
-- So sánh vector-only, keyword-only và hybrid retrieval.
-- Chọn tham số dựa trên nDCG@10, Recall@10, latency và cost.
-- Ghi lại các experiment đã thử, bao gồm cấu hình không tốt.
+- Use a validation set covering definitions, troubleshooting, error codes, multi-source questions, and follow-ups.
+- Run varying `topK` configurations such as 5, 10, and 20.
+- Compare vector-only, keyword-only, and hybrid retrieval.
+- Select parameters based on nDCG@10, Recall@10, latency, and cost.
+- Record all attempted experiments, including poorly performing configurations.
 
-**Giai đoạn khóa cấu hình:**
+**Configuration freeze phase:**
 
-- Chốt embedding model, chunker, query transformer, filter, fusion và reranker.
-- Ghi manifest và commit/config version.
-- Không tiếp tục sửa prompt hoặc threshold dựa trên từng query validation sau khi đã bắt đầu phép chạy test.
+- Lock the embedding model, chunker, query transformer, filters, fusion, and reranker.
+- Record the manifest and commit/config version.
+- Stop modifying prompts or thresholds based on individual validation queries once the test run begins.
 
-**Giai đoạn kiểm tra cuối:**
+**Final verification phase:**
 
-- Evaluation owner chạy đúng manifest trên holdout test.
-- Báo cáo MRR/nDCG/Recall theo cutoff đã định, cùng khoảng tin cậy và slice.
-- Kiểm tra guardrail như tenant leakage, version correctness, latency, cost và citation coverage.
-- Reviewer quyết định phát hành hoặc yêu cầu quay lại development.
+- The evaluation owner runs the exact manifest on the holdout test.
+- Report MRR/nDCG/Recall at defined cutoffs alongside confidence intervals and slices.
+- Check guardrails such as tenant leakage, version correctness, latency, cost, and citation coverage.
+- The reviewer approves release or sends it back to development.
 
-Nếu kết quả test không đạt, nhóm có thể phân tích nguyên nhân ở mức tổng hợp hoặc chuyển các ví dụ cần sửa thành một development set mới. Sau khi thay đổi hệ thống dựa trên test, cần một holdout mới hoặc một đợt dữ liệu mới để xác nhận độc lập.
+If test results fall short, the team can analyze causes at an aggregate level or convert failure themes into a new development set. After modifying the system based on test findings, a fresh holdout or new data slice is required for independent confirmation.
 
-## 14. Kiểm soát overfitting khi có nhiều lần thử
+## 14. Controlling Overfitting Across Many Trials
 
-Khi thử nhiều cấu hình, xác suất tìm được một cấu hình có điểm cao do ngẫu nhiên tăng lên. Nếu chỉ báo cáo cấu hình tốt nhất trong hàng trăm thử nghiệm, điểm validation có thể lạc quan hơn chất lượng thực.
+When trying many configurations, the probability of finding one with a high score by chance increases. If you report only the best configuration out of hundreds of trials, validation scores can appear more optimistic than true performance.
 
-Các biện pháp giảm rủi ro:
+Risk-reduction measures:
 
-- Xác định metric chính và guardrail trước khi chạy experiment.
-- Đặt giả thuyết cho từng thay đổi, ví dụ “hybrid retrieval cải thiện mã lỗi chính xác nhưng không làm giảm query ngữ nghĩa”.
-- Thay đổi từng nhóm tham số khi muốn xác định nguyên nhân; nếu thay nhiều thành phần cùng lúc, ghi rõ đây là so sánh toàn pipeline.
-- Dùng paired comparison trên cùng query IDs để giảm nhiễu giữa hai cấu hình.
-- Ước lượng khoảng tin cậy bằng bootstrap theo query hoặc group độc lập.
-- Xem kết quả theo slice và không chọn cấu hình chỉ dựa trên một aggregate score.
-- Ghi số lần thử và tránh liên tục tối ưu theo nhiễu nhỏ hơn độ bất định của metric.
+- Define primary metrics and guardrails before running experiments.
+- Formulate a hypothesis for each change, e.g., “hybrid retrieval improves exact error-code matches without hurting semantic queries”.
+- Vary one parameter group at a time when isolating root causes; if changing multiple components at once, mark it clearly as a full-pipeline comparison.
+- Use paired comparisons on the exact same query IDs to reduce noise between two configurations.
+- Estimate confidence intervals via query-level or independent-group bootstrapping.
+- Inspect slice-level results and never choose a configuration from a single aggregate score.
+- Record trial counts and avoid continually optimizing on tiny fluctuations smaller than metric uncertainty.
 
-Nếu có nhiều tham số và dữ liệu nhỏ, có thể dùng nested cross-validation: vòng trong để chọn tham số, vòng ngoài để ước lượng hiệu năng của quy trình lựa chọn. Với một hệ thống RAG đã triển khai, holdout theo thời gian hoặc test set kín vẫn hữu ích để xác nhận trên dữ liệu mới.
+With many parameters and small datasets, you can use nested cross-validation: an inner loop selects parameters while an outer loop estimates performance of the selection procedure. For deployed RAG systems, time-based holdouts or locked test sets remain valuable for confirming on fresh data.
 
-## 15. Tránh leakage từ LLM và công cụ đánh giá
+## 15. Preventing Leakage from LLMs and Evaluation Tools
 
-Không chỉ query và qrels mới có thể rò rỉ. Các mô hình hoặc công cụ phụ trợ cũng có thể làm benchmark mất tính độc lập.
+Queries and qrels are not the only things that can leak. Auxiliary models or tools can also compromise benchmark independence.
 
-- Không đưa test query hoặc qrels vào few-shot prompt của query transformer.
-- Không dùng test examples để tạo synthetic training data hoặc fine-tune reranker.
-- Nếu dùng LLM-as-a-judge, không đưa đáp án chuẩn hoặc relevance grade vào prompt chấm điểm trừ khi giao thức đánh giá yêu cầu rõ ràng.
-- Giữ model judge version và rubric cố định giữa các lần so sánh.
-- Không dùng output của judge để chỉnh prompt rồi lại báo cáo cùng test set như kết quả độc lập.
-- Nếu benchmark công khai có thể đã nằm trong dữ liệu huấn luyện của model, xem nó là nguồn tham khảo bổ sung và kiểm tra bằng holdout nội bộ.
-- Không để cache response hoặc embedding của test query được tái sử dụng trong train/dev theo cách làm lộ nhãn hoặc output.
+- Never place test queries or qrels into few-shot prompts of a query transformer.
+- Never use test examples to generate synthetic training data or fine-tune a reranker.
+- When using LLM-as-a-judge, exclude reference answers or relevance grades from scoring prompts unless explicitly required by the evaluation protocol.
+- Keep the judge model version and rubric constant across comparisons.
+- Never use judge outputs to tune prompts and then report on the same test set as an independent result.
+- If a public benchmark may already reside in a model's training data, treat it as a supplementary reference and verify with an internal holdout.
+- Never let cached responses or embeddings from test queries be reused in train/dev in ways that expose labels or outputs.
 
-LLM judge có thể hữu ích để mở rộng đánh giá groundedness hoặc relevance, nhưng không thay thế hoàn toàn qrels do con người xác minh. Với các quyết định quan trọng, cần kiểm tra mẫu thủ công và đo mức đồng thuận giữa judge với người đánh giá.
+An LLM judge helps scale groundedness or relevance evaluation, yet it cannot fully replace human-verified qrels. For critical decisions, audit manual samples and measure agreement between the judge and human evaluators.
 
-## 16. Chọn cách chia theo mục tiêu sản phẩm
+## 16. Choosing Split Strategies by Product Goal
 
-| Mục tiêu | Split phù hợp | Cần kiểm tra thêm |
+| Goal | Appropriate Split | Extra Checks Needed |
 |---|---|---|
-| Tối ưu retrieval cho câu hỏi mới trên cùng knowledge base | Query holdout theo intent/conversation; cùng corpus snapshot | Paraphrase leakage và qrels completeness |
-| Đánh giá trên tài liệu mới | Source-group holdout | Chunk/version overlap và metadata schema drift |
-| Đánh giá hệ thống theo thời gian | Temporal holdout với corpus snapshot theo thời điểm | Tài liệu tương lai, version rollout và thay đổi policy |
-| Đánh giá đa tenant | Tenant-group holdout hoặc tenant-isolation test | ACL và cross-tenant leakage |
-| Đánh giá câu hỏi hội thoại | Conversation-group split | Các turn trong cùng conversation phải cùng split |
-| Đánh giá query đa ngôn ngữ | Group các bản dịch/paraphrase của cùng intent | Không để bản dịch tương đương rơi vào split khác |
+| Optimizing retrieval for new questions on the same knowledge base | Intent/conversation-grouped query holdout; same corpus snapshot | Paraphrase leakage and qrels completeness |
+| Evaluating on new documents | Source-group holdout | Chunk/version overlap and metadata schema drift |
+| Evaluating the system over time | Temporal holdout with point-in-time corpus snapshots | Future documents, version rollouts, and policy changes |
+| Multi-tenant evaluation | Tenant-group holdout or tenant-isolation tests | ACLs and cross-tenant leakage |
+| Conversational query evaluation | Conversation-group split | All turns of the same conversation stay in the same split |
+| Multilingual query evaluation | Group translations/paraphrases of the same intent | Prevent equivalent translations from landing in separate splits |
 
-Một sản phẩm có thể cần nhiều benchmark song song. Query holdout phản ánh chất lượng trên câu hỏi mới; source holdout phản ánh khả năng tổng quát hóa sang tài liệu mới; temporal holdout phản ánh môi trường dữ liệu thay đổi. Không gộp mọi mục tiêu vào một điểm duy nhất rồi mất khả năng giải thích.
+A product may need multiple parallel benchmarks. Query holdouts reflect performance on new questions; source holdouts reflect generalization to new documents; temporal holdouts reflect evolving data environments. Never collapse every goal into a single score and lose interpretability.
 
-## 17. Theo dõi chất lượng sau khi triển khai
+## 17. Monitoring Quality After Deployment
 
-Holdout test là phép đo offline. Sau khi triển khai, truy vấn thực tế có thể thay đổi theo sản phẩm, người dùng, tài liệu và thời gian. Cần kết hợp offline evaluation với theo dõi production.
+A holdout test is an offline measurement. After deployment, real queries can shift with product changes, users, documents, and time. Combine offline evaluation with production monitoring.
 
-Các hoạt động hữu ích:
+Useful practices:
 
-- Theo dõi phân bố query, ngôn ngữ, độ dài và loại ý định so với validation/test.
-- Lấy mẫu có kiểm soát các request production để chuyên gia gán nhãn bổ sung.
-- Theo dõi drift của corpus, embedding, document version và query distribution.
-- Chạy shadow hoặc canary trước khi chuyển toàn bộ traffic sang retriever mới.
-- So sánh latency, token usage, cost, empty-result rate và citation validity.
-- Tạo một benchmark version mới từ dữ liệu mới đã được làm sạch và gán nhãn.
-- Giữ test cũ để theo dõi hồi quy trên các tình huống ổn định, nhưng không dùng nó làm nguồn duy nhất để tuning liên tục.
+- Monitor distributions of queries, languages, lengths, and intent types relative to validation/test.
+- Perform controlled sampling of production requests for expert supplemental labeling.
+- Track drift in the corpus, embeddings, document versions, and query distributions.
+- Run shadow or canary deployments before routing full traffic to a new retriever.
+- Compare latency, token usage, cost, empty-result rates, and citation validity.
+- Create a new benchmark version from freshly sanitized and labeled data.
+- Keep old test sets for regression tracking on stable scenarios, but never rely on them solely for continuous tuning.
 
-Nếu một test set cũ đã được dùng nhiều lần để ra quyết định, hãy coi nó là regression/development set. Tạo một holdout mới từ giai đoạn dữ liệu sau đó để đo hiệu năng độc lập.
+Once an old test set has been used repeatedly to make decisions, reclassify it as a regression/development set. Build a fresh holdout from a later data period to measure performance independently.
 
-## 18. Checklist trước khi công bố kết quả retrieval
+## 18. Checklist Before Publishing Retrieval Results
 
-- Vai trò train, validation, test và challenge set được ghi rõ.
-- Query paraphrase, follow-up và cùng intent được gom vào cùng split.
-- Cách chia theo source, tenant hoặc thời gian phù hợp mục tiêu tổng quát hóa.
-- Chunk và phiên bản tài liệu không rò giữa các split khi đang đánh giá source generalization.
-- Corpus snapshot của mỗi phép chạy được cố định và có version.
-- Qrels được tạo độc lập, có rubric và phân biệt grade 0 với unjudged.
-- Candidate pool gồm nhiều nguồn và có kiểm soát pooling bias.
-- Mọi lựa chọn prompt, embedding, chunking, topK, threshold, fusion và reranker chỉ dùng development/validation.
-- Holdout qrels và kết quả chi tiết được giới hạn quyền truy cập.
-- Protocol, metric, cutoff, seed và manifest được lưu cùng experiment.
-- Báo cáo có aggregate score, slice, khoảng tin cậy và số query hợp lệ.
-- LLM judge, few-shot examples và synthetic data không sử dụng test labels.
-- Khi test result đã ảnh hưởng đến tuning, benchmark được chuyển vai trò và có holdout mới cho xác nhận độc lập.
-- Production monitoring và quy trình tạo benchmark version mới được xác định.
+- Roles of train, validation, test, and challenge sets are clearly documented.
+- Query paraphrases, follow-ups, and shared-intent queries reside in the same split.
+- Splitting by source, tenant, or time aligns with the generalization goal.
+- Chunks and document versions do not leak across splits when evaluating source generalization.
+- Each run's corpus snapshot is fixed and versioned.
+- Qrels are created independently, follow a rubric, and distinguish grade 0 from unjudged.
+- Candidate pools combine multiple sources and control for pooling bias.
+- All prompt, embedding, chunking, `topK`, threshold, fusion, and reranker choices rely solely on development/validation.
+- Holdout qrels and granular outputs are access-restricted.
+- Protocol, metrics, cutoffs, seeds, and manifests are saved alongside experiments.
+- Reports include aggregate scores, slices, confidence intervals, and valid query counts.
+- LLM judges, few-shot examples, and synthetic data do not use test labels.
+- Whenever test results have influenced tuning, the benchmark is reclassified and a new holdout is created for independent confirmation.
+- Production monitoring and processes for creating new benchmark versions are established.
 
-## Tài liệu tham khảo
+## References
 
 - [Introduction to Information Retrieval — Evaluation in Information Retrieval](https://nlp.stanford.edu/IR-book/html/htmledition/evaluation-in-information-retrieval-1.html)
 - [NIST — Text REtrieval Conference (TREC)](https://trec.nist.gov/)

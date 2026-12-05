@@ -1,83 +1,83 @@
-# STDIO giữa client và tiến trình server cục bộ trong Spring AI MCP
+# STDIO Between Client and Local Server Process in Spring AI MCP
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **STDIO** là một transport phù hợp khi MCP Client khởi chạy và giao tiếp với **MCP Server dưới dạng tiến trình cục bộ**.
-- Vẽ được đường đi của thông điệp qua `stdin`, `stdout` và `stderr`, phân biệt kênh giao thức với kênh ghi log.
-- Mô tả thứ tự **khởi chạy tiến trình → khởi tạo phiên MCP → khám phá khả năng → gọi tool → đóng kết nối**.
-- Cấu hình minh họa một Spring AI MCP Client gọi một MCP Server qua STDIO, phân biệt phần cấu hình transport với việc tích hợp `ChatClient`.
-- Phân tích lỗi thường gặp về đường dẫn thực thi, môi trường, vòng đời tiến trình, stdout bị nhiễm log, treo tiến trình và truyền dữ liệu nhạy cảm.
-- Thiết kế kiểm thử cho transport STDIO, kể cả trường hợp giao thức hoạt động nhưng thao tác nghiệp vụ bị từ chối.
+- Explain why **STDIO** is a suitable transport when an MCP Client launches and communicates with an **MCP Server as a local process**.
+- Trace the message flow through `stdin`, `stdout`, and `stderr`, distinguishing the protocol channel from the logging channel.
+- Describe the sequence **launch process → initialize MCP session → discover capabilities → invoke tool → close connection**.
+- Illustrate configuring a Spring AI MCP Client to call an MCP Server over STDIO, separating transport configuration from `ChatClient` integration.
+- Analyze common failures involving executable paths, environment variables, process lifecycle, log-polluted stdout, hung processes, and sensitive data exposure.
+- Design tests for the STDIO transport, including cases where the protocol succeeds but business operations are denied.
 
-Bài thuộc chương **Lựa chọn transport và mô hình thực thi** của module **SPRING_AI_MCP**. Spring AI dùng Model Context Protocol (MCP) để kết nối ứng dụng AI với công cụ, tài nguyên và prompt theo hợp đồng thống nhất. Trong số các cách triển khai MCP Client và Server, bài này tập trung vào một mô hình cụ thể: **client và server chạy trên cùng máy hoặc cùng môi trường có thể tạo tiến trình con, truyền các thông điệp MCP qua luồng chuẩn của tiến trình**.
+This lesson belongs to the **Choosing Transports and Execution Models** chapter of the **SPRING_AI_MCP** module. Spring AI uses the Model Context Protocol (MCP) to connect AI applications with tools, resources, and prompts under a unified contract. Among the ways to deploy an MCP Client and Server, this lesson focuses on one specific model: **client and server running on the same machine or in the same environment capable of spawning child processes, exchanging MCP messages over standard process streams**.
 
-> Phạm vi: các đoạn cấu hình và mã nguồn minh họa nguyên tắc sử dụng Spring AI MCP. Tên starter, thuộc tính cấu hình và loại callback cụ thể cần đối chiếu với phiên bản Spring AI/MCP SDK mà dự án đang dùng. Bài không giả định một phiên bản thư viện duy nhất.
+> Scope: configuration snippets and code samples illustrate principles of using Spring AI MCP. Exact starter names, configuration properties, and callback types must be verified against the Spring AI/MCP SDK version your project uses. This lesson does not assume a single library version.
 
-## 1. STDIO là gì trong kiến trúc MCP?
+## 1. What Is STDIO in the MCP Architecture?
 
-**STDIO** là viết tắt của *standard input/output*. Với transport STDIO của MCP, ứng dụng phía client thường tạo một tiến trình con chạy chương trình MCP Server và trao đổi các thông điệp giao thức qua hai luồng của tiến trình:
+**STDIO** stands for *standard input/output*. With MCP's STDIO transport, the client application typically spawns a child process running the MCP Server program and exchanges protocol messages over two process streams:
 
-- **`stdin` của server**: nhận các thông điệp mà MCP Client gửi vào.
-- **`stdout` của server**: gửi các thông điệp MCP từ server về client.
-- **`stderr` của server**: dành cho chẩn đoán và log; không phải kênh để gửi phản hồi MCP.
+- **Server's `stdin`**: receives messages sent by the MCP Client.
+- **Server's `stdout`**: sends MCP messages from the server back to the client.
+- **Server's `stderr`**: reserved for diagnostics and logs; not a channel for returning MCP responses.
 
-Client và server không cần mở HTTP endpoint hay lắng nghe cổng TCP để thực hiện *chính kênh MCP* này. Hệ điều hành cung cấp các pipe nối tiến trình cha và tiến trình con. Server vẫn có thể tự gọi API, cơ sở dữ liệu hoặc dịch vụ mạng khi xử lý tool; nhận định “không cần HTTP” chỉ nói về **đường truyền MCP giữa hai tiến trình**, không nói rằng mọi nghiệp vụ đều offline.
+Client and server do not need to open an HTTP endpoint or listen on a TCP port for *this MCP channel itself*. The operating system provides pipes connecting the parent and child processes. The server can still call external APIs, databases, or network services when executing tools; "no HTTP needed" refers solely to the **MCP transport channel between the two processes**, not that every business operation is offline.
 
 ```mermaid
 flowchart LR
-    subgraph HOST["Tiến trình host: Spring Boot + Spring AI"]
-      U["Yêu cầu người dùng"] --> CHAT["ChatClient / model orchestration"]
+    subgraph HOST["Host process: Spring Boot + Spring AI"]
+      U["User request"] --> CHAT["ChatClient / model orchestration"]
       CHAT --> MC["MCP Client"]
     end
-    subgraph CHILD["Tiến trình con: MCP Server cục bộ"]
+    subgraph CHILD["Child process: Local MCP Server"]
       SIN["stdin"] --> MCP["MCP Server / Tool handlers"]
       MCP --> SOUT["stdout"]
       MCP --> SERR["stderr"]
     end
-    MC -->|"ghi thông điệp MCP"| SIN
-    SOUT -->|"đọc thông điệp MCP"| MC
-    SERR -.->|"log, chẩn đoán"| LOG["Hệ thống log / console riêng"]
-    MCP --> APP["Dịch vụ nghiệp vụ / tài nguyên"]
+    MC -->|"write MCP messages"| SIN
+    SOUT -->|"read MCP messages"| MC
+    SERR -.->|"logs, diagnostics"| LOG["Logging system / separate console"]
+    MCP --> APP["Business services / resources"]
 ```
 
-**Điểm dễ nhầm:** “STDIO server” không có nghĩa là server chạy *trong cùng tiến trình* với host. Hai tiến trình có không gian bộ nhớ, dependency và vòng đời riêng; thứ chia sẻ trực tiếp là các luồng truyền dữ liệu và những quyền hệ điều hành mà cách chạy cho phép.
+**Common misconception:** "STDIO server" does not mean the server runs *in-process* inside the host. The two processes have separate memory spaces, dependencies, and lifecycles; what they share directly are the data streams and whatever OS permissions the launch method grants.
 
-### So sánh nhanh với transport qua mạng
+### Quick Comparison with Network Transport
 
-| Tiêu chí | STDIO cục bộ | Streamable HTTP |
+| Criterion | Local STDIO | Streamable HTTP |
 | --- | --- | --- |
-| Đường truyền MCP | Pipe giữa tiến trình client và server. | HTTP tới endpoint của server, có thể qua mạng. |
-| Cách tìm server | Lệnh thực thi, arguments, môi trường, thư mục chạy. | URL, DNS/mạng, TLS và thông tin xác thực. |
-| Vòng đời server | Client/host thường quản lý tiến trình con. | Server thường là dịch vụ có vòng đời độc lập. |
-| Chia sẻ cho nhiều client | Thường mỗi kết nối có tiến trình/phiên riêng; tùy cách triển khai. | Phù hợp mô hình dịch vụ nhiều client nếu server được thiết kế đáp ứng. |
-| Bảo vệ chính | Quyền tiến trình, chương trình được tin cậy, file/env/secret, giới hạn tài nguyên. | Xác thực/ủy quyền, TLS, network policy, session, giới hạn tài nguyên. |
-| Trường hợp phù hợp | Công cụ cục bộ, thử nghiệm, desktop agent, đóng gói server bên cạnh ứng dụng. | MCP Server tập trung, chia sẻ qua mạng, triển khai độc lập, vận hành từ xa. |
+| MCP channel | Pipe between client and server processes. | HTTP to the server endpoint, potentially over a network. |
+| Server discovery | Executable command, arguments, environment, working directory. | URL, DNS/network, TLS, and authentication credentials. |
+| Server lifecycle | Client/host typically manages the child process. | Server is typically a service with an independent lifecycle. |
+| Sharing across clients | Usually each connection gets its own process/session; implementation-dependent. | Suited to multi-client service models if the server is designed for it. |
+| Primary protections | Process permissions, trusted executable, file/env/secret scoping, resource limits. | Authentication/authorization, TLS, network policies, sessions, resource limits. |
+| Suitable use cases | Local tools, prototyping, desktop agents, packaging a server alongside the app. | Centralized MCP Server, shared over the network, independent deployment, remote operations. |
 
-Không nên chọn STDIO chỉ vì nó “dễ” hoặc “an toàn hơn HTTP”. Khi host cần chạy công cụ trên máy cục bộ, STDIO giúp đơn giản hóa kênh giao tiếp. Khi cần dùng chung server giữa nhiều ứng dụng hoặc quản lý tập trung, mô hình HTTP thường phù hợp hơn. Dù chọn transport nào, vẫn phải **xác thực, phân quyền và kiểm tra đối số tool** theo nguy cơ và kiến trúc thực tế.
+Do not pick STDIO simply because it feels "easier" or "safer than HTTP." When the host needs to run tools on the local machine, STDIO simplifies the communication channel. When a server must be shared across multiple applications or managed centrally, an HTTP model is usually a better fit. Regardless of transport, you must still enforce **authentication, authorization, and tool argument validation** based on real threats and architecture.
 
-## 2. Ba luồng và hợp đồng truyền thông điệp
+## 2. The Three Streams and Message Framing Contract
 
-Trong MCP, thông điệp được mã hóa theo JSON-RPC. Đối với transport STDIO, **mỗi thông điệp JSON-RPC nằm trên một dòng**, được ngăn cách bằng ký tự xuống dòng. Thông điệp JSON không được chứa ký tự xuống dòng *thô* ở giữa; xuống dòng trong giá trị chuỗi phải được escape theo JSON (ví dụ `\\n`).
+In MCP, messages are encoded in JSON-RPC. For the STDIO transport, **each JSON-RPC message sits on a single line**, delimited by a newline character. A JSON message must not contain *raw* unescaped newline characters in the middle; newlines inside string values must be JSON-escaped (for example, `\\n`).
 
-Giả sử client cần gọi tool tra cứu tồn kho:
+Suppose the client needs to invoke an inventory lookup tool:
 
 ```json
 {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_stock","arguments":{"sku":"SP-100"}}}
 ```
 
-Server có thể trả về một kết quả minh họa trên **một dòng stdout**:
+The server might return an illustrative result on **a single stdout line**:
 
 ```json
-{"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"SP-100 còn 12 sản phẩm"}]}}
+{"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"12 items remaining for SP-100"}]}}
 ```
 
-Trường `id` cho phép hai phía ghép response với request tương ứng. MCP cũng có thông báo không mang `id`, chẳng hạn thông báo hoàn tất khởi tạo. Cả hai loại đều tuân theo framing của transport. Đây là **ví dụ minh họa**; thực tế có thể có metadata, nội dung cấu trúc hoặc thông báo lỗi khác tùy công cụ và phiên bản MCP.
+The `id` field allows both sides to correlate responses with their corresponding requests. MCP also has notifications without an `id`, such as the initialization-complete notification. Both message types follow the transport's framing rules. This is an **illustrative example**; real responses may include metadata, structured content, or different error payloads depending on the tool and MCP version.
 
-### Quy tắc bắt buộc đối với stdout
+### Mandatory Rules for stdout
 
-**`stdout` của MCP Server là kênh giao thức.** Server không được ghi banner, dòng log, stack trace, ký tự tiến trình hay câu “Server started!” vào đó. Những dòng như sau là sai:
+**The MCP Server's `stdout` is the protocol channel.** The server must not print banners, log lines, stack traces, progress characters, or "Server started!" messages to it. Output like the following is broken:
 
 ```text
 Starting Spring application...
@@ -85,87 +85,87 @@ INFO Booting MCP Server
 {"jsonrpc":"2.0","id":7,"result":{"content":[...]}}
 ```
 
-Client đang đợi **một thông điệp JSON-RPC hợp lệ trên mỗi dòng**. Hai dòng log đầu tiên không phải JSON-RPC; chúng có thể khiến client báo lỗi parse, mất đồng bộ hoặc từ chối kết nối.
+The client expects **one valid JSON-RPC message per line**. The first two log lines are not JSON-RPC; they can cause parse failures, desynchronization, or connection rejection on the client.
 
-Cách xử lý đúng:
+The right approach:
 
-- Tắt **Spring Boot banner** khi đóng gói server STDIO.
-- Định tuyến **console log về stderr** hoặc một sink log khác, không ghi vào stdout.
-- Tránh dùng `System.out.println(...)` hoặc thư viện tự in thông báo chào mừng trong đường chạy server.
-- Nếu cần debug, dùng logger cấu hình rõ nơi xuất log; không trộn log với kết quả MCP.
-- MCP Client cũng chỉ gửi thông điệp MCP hợp lệ vào `stdin` của server; tránh ghi các lệnh tương tác dạng terminal không thuộc giao thức.
+- Disable the **Spring Boot banner** when packaging a STDIO server.
+- Route **console logs to stderr** or another log sink, never to stdout.
+- Avoid `System.out.println(...)` or libraries that print welcome banners during server execution.
+- When debugging is needed, configure a logger with an explicit output destination; never mix logs with MCP output.
+- The MCP Client must also write only valid MCP messages to the server's `stdin`; avoid sending interactive terminal commands outside the protocol.
 
-`stderr` có thể bị client thu thập, chuyển tiếp hoặc bỏ qua tùy cách khởi chạy. Không được dựa vào `stderr` làm kênh trả kết quả nghiệp vụ. Log ở đây vẫn phải tránh token, dữ liệu cá nhân và payload nhạy cảm.
+`stderr` may be collected, forwarded, or ignored by the client depending on how the process is launched. Never rely on `stderr` as a channel for returning business results. Logs there must still avoid tokens, personal data, and sensitive payloads.
 
-### Những khác biệt so với chương trình CLI thông thường
+### Differences from Ordinary CLI Programs
 
-Một công cụ CLI bình thường có thể đọc một dòng rồi in ra câu trả lời bất kỳ. MCP Server dùng STDIO phải:
+An ordinary CLI tool can read a line and print arbitrary text. An MCP Server using STDIO must:
 
-1. **Hiểu JSON-RPC và vòng đời MCP**, không chỉ đọc văn bản tùy ý.
-2. Giữ đầu ra giao thức đúng khuôn dạng và đúng kênh.
-3. Phục vụ nhiều lượt request/response trong cùng một kết nối khi quá trình hoạt động cho phép.
-4. Không tự coi mỗi dòng đầu vào là một shell command.
-5. Phát biểu lỗi theo cấu trúc MCP/JSON-RPC phù hợp thay vì in stack trace ra stdout.
+1. **Understand JSON-RPC and the MCP lifecycle**, not just read arbitrary text.
+2. Keep protocol output strictly well-formed and on the right stream.
+3. Serve multiple request/response turns over the same connection while active.
+4. Never treat each input line as a shell command.
+5. Express errors using proper MCP/JSON-RPC structures instead of printing stack traces to stdout.
 
-## 3. Ai chịu trách nhiệm khởi chạy tiến trình?
+## 3. Who Is Responsible for Launching the Process?
 
-Trong mô hình STDIO điển hình, **MCP Client hoặc thành phần transport do client sử dụng là bên tạo tiến trình server**. Thông tin cần thiết thường gồm:
+In a typical STDIO model, **the MCP Client or the transport component used by the client spawns the server process**. Required parameters usually include:
 
-| Thông số | Vai trò | Ví dụ minh họa |
+| Parameter | Role | Illustrative Example |
 | --- | --- | --- |
-| `command` | Chương trình thực thi được gọi. | `java`, `node` hoặc đường dẫn executable tuyệt đối. |
-| `args` | Danh sách đối số truyền tới chương trình. | `-jar` và đường dẫn file JAR. |
-| `env` | Biến môi trường mà tiến trình server được phép nhận. | URL backend, khóa ứng dụng phạm vi hạn chế nếu thực sự cần. |
-| Working directory | Thư mục tương đối để tìm file cấu hình, tài nguyên. | Thư mục triển khai server. |
-| Timeouts | Giới hạn thời gian chờ khởi tạo, yêu cầu và đóng. | Giá trị do ứng dụng định nghĩa theo SLA. |
-| Chính sách xử lý process | Khởi chạy, giám sát, dừng, tái tạo kết nối. | Dừng tiến trình khi host đóng hoặc khi phiên kết thúc. |
+| `command` | Executable program to invoke. | `java`, `node`, or an absolute executable path. |
+| `args` | List of arguments passed to the program. | `-jar` and the JAR file path. |
+| `env` | Environment variables the server process is allowed to receive. | Backend URL, tightly scoped app key if genuinely needed. |
+| Working directory | Base directory for resolving relative config files or resources. | Server deployment directory. |
+| Timeouts | Time limits for initialization, requests, and shutdown. | Application-defined values per SLA. |
+| Process policy | Launch, monitor, stop, and reconnect behavior. | Terminate process when the host shuts down or the session ends. |
 
-Một câu lệnh minh họa việc chạy chương trình server:
+An illustrative command for running the server program:
 
 ```text
 java -jar /opt/mcp/inventory-server.jar
 ```
 
-Lệnh này cho thấy hình dạng chương trình; nó **không phải** một cách kiểm thử MCP hoàn chỉnh. Khi chạy trực tiếp từ terminal, server có thể đứng chờ dữ liệu JSON-RPC trên `stdin`. Cách đúng để kiểm thử là dùng MCP Client hoặc test harness gửi các thông điệp khởi tạo hợp lệ.
+This command illustrates how the program is invoked; it is **not** a complete MCP test. When run directly in a terminal, the server simply waits for JSON-RPC input on `stdin`. The proper way to test is with an MCP Client or a test harness that sends valid initialization messages.
 
-### Tiến trình server sống bao lâu?
+### How Long Does the Server Process Live?
 
-Không nên mặc định “mỗi lần gọi tool thì Spring AI tạo một process”. Một transport STDIO thông thường tạo tiến trình khi kết nối được thiết lập, sau đó **dùng lại kênh stdin/stdout cho nhiều lời gọi** trong vòng đời kết nối. Tuy nhiên số kết nối/tiến trình thực tế phụ thuộc cách ứng dụng và SDK tạo, cache và đóng client.
+Do not assume "Spring AI spawns a new process for every tool call." A typical STDIO transport launches the process when the connection is established, then **reuses the stdin/stdout channel across many calls** for the lifetime of the connection. Actual connection/process counts depend on how the application and SDK create, cache, and close clients.
 
-Nếu host tạo 5 MCP Clients độc lập và mỗi client mở 1 tiến trình con, tài nguyên máy có thể tương đương 5 server chạy cùng lúc. Trường hợp server cần truy cập dữ liệu nhạy cảm, cũng cần xem mỗi tiến trình được chạy dưới tài khoản hệ điều hành nào, có chia sẻ cache/file và secret giữa những phiên nào.
+If the host creates 5 independent MCP Clients and each opens 1 child process, machine resource usage may equal 5 concurrently running servers. If the server accesses sensitive data, verify which OS account each process runs under and whether caches, files, or secrets are shared across sessions.
 
 ```mermaid
 sequenceDiagram
     participant H as Host / Spring AI
     participant C as MCP Client transport
-    participant P as Tiến trình MCP Server
+    participant P as MCP Server process
     participant B as Backend
-    H->>C: Mở kết nối STDIO
+    H->>C: Open STDIO connection
     C->>P: Spawn command + args
     C->>P: stdin: initialize
     P-->>C: stdout: protocolVersion + capabilities
     C->>P: stdin: notifications/initialized
-    H->>C: Khám phá tool được cho phép
+    H->>C: Discover permitted tools
     C->>P: stdin: tools/list
-    P-->>C: stdout: danh sách và schema
-    H->>C: Gọi get_stock(sku)
+    P-->>C: stdout: tool list and schemas
+    H->>C: Call get_stock(sku)
     C->>P: stdin: tools/call
-    P->>B: Kiểm quyền và tra cứu tồn kho
-    B-->>P: Dữ liệu được phép xem
-    P-->>C: stdout: kết quả MCP
+    P->>B: Check permissions and query stock
+    B-->>P: Permitted data
+    P-->>C: stdout: MCP result
     C-->>H: Tool result
-    H->>C: Đóng ứng dụng hoặc phiên
-    C->>P: Đóng kết nối / stdin
-    Note over C,P: Dọn tiến trình và tài nguyên theo SDK / cấu hình
+    H->>C: Close application or session
+    C->>P: Close connection / stdin
+    Note over C,P: Clean up process and resources per SDK / config
 ```
 
-Ví dụ mô tả luồng thông thường. Cách thực thi notification, đóng phiên và timeout cụ thể tuân theo phiên bản giao thức/SDK. Không nên tự tạo một thông điệp JSON-RPC “shutdown” tưởng tượng nếu giao thức và thư viện đang sử dụng không định nghĩa hành động đó.
+This example depicts a typical flow. Specific notification handling, session closure, and timeouts follow the protocol/SDK version. Never invent a fictional JSON-RPC "shutdown" message if the protocol and library in use do not define one.
 
-## 4. Spring AI MCP Client kết nối server qua STDIO
+## 4. Spring AI MCP Client Connecting to a Server via STDIO
 
-Giả sử Spring Boot host dùng `ChatClient` để trả lời về tồn kho, còn một chương trình Java độc lập triển khai MCP Server. Trong các dòng Spring AI MCP hỗ trợ auto-configuration, client có thể mô tả kết nối STDIO qua `application.yml`.
+Suppose a Spring Boot host uses `ChatClient` to answer inventory questions while a standalone Java program implements the MCP Server. In Spring AI MCP releases that support auto-configuration, the client can describe a STDIO connection in `application.yml`.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```yaml
 spring:
@@ -181,51 +181,51 @@ spring:
                 - "/opt/mcp/inventory-server.jar"
 ```
 
-Ở đây `inventory` là tên logic của một kết nối; `command` trỏ tới chương trình chạy server; `args` xác định file JAR. **Đường dẫn tuyệt đối** giúp tránh phụ thuộc vào working directory. Để sử dụng được cấu hình này, dự án phải có **Spring AI MCP Client starter hỗ trợ STDIO** phù hợp phiên bản đang chạy. Tên property và hành vi tự động tích hợp tool callbacks phải được kiểm tra theo release cụ thể; ví dụ YAML trên chỉ diễn đạt cách ánh xạ client tới tiến trình.
+Here `inventory` is the logical name of a connection; `command` points to the executable; `args` specifies the JAR file. **Absolute paths** avoid fragile dependence on the working directory. To use this configuration, the project must include the **Spring AI MCP Client starter with STDIO support** matching its version. Exact property names and automatic tool-callback registration behavior must be verified against the specific release; the YAML above illustrates how a client maps to a process.
 
-Không cần chạy `java -jar` thủ công đồng thời với client nếu SDK đã được cấu hình để **tự khởi chạy** tiến trình qua STDIO. Tự khởi chạy một tiến trình ở terminal khác không làm cho client kết nối tới pipe của tiến trình đó.
+Do not manually run `java -jar` alongside the client if the SDK is already configured to **spawn** the process via STDIO. Manually starting a process in another terminal does not connect the client to that process's pipes.
 
-### Tích hợp với ChatClient
+### Integrating with ChatClient
 
-Về mặt luồng xử lý, host có thể:
+In terms of processing flow, the host can:
 
-1. Tạo MCP Client và khởi tạo kết nối tới tiến trình server.
-2. Khám phá danh mục tools và chuyển đổi thành callbacks tương thích Spring AI.
-3. Lọc/cho phép những callbacks phù hợp người dùng và phạm vi nghiệp vụ.
-4. Cung cấp các callbacks cho `ChatClient`.
-5. Khi mô hình đề xuất lời gọi, host kiểm soát việc gọi và nhận kết quả qua MCP Client.
+1. Create the MCP Client and initialize the connection to the server process.
+2. Discover the tool catalog and convert entries into Spring AI-compatible callbacks.
+3. Filter/allowlist callbacks appropriate for the user and business scope.
+4. Provide the callbacks to `ChatClient`.
+5. When the model proposes a call, the host mediates execution and receives the result through the MCP Client.
 
-Pseudocode biểu diễn sự phân trách nhiệm:
+Pseudocode showing separation of responsibilities:
 
 ```java
-// Ý tưởng kiến trúc; các biến dưới đây do cấu hình ứng dụng cấp.
-// approvedMcpToolCallbacks chỉ chứa các tool đã được phép sử dụng.
+// Architectural concept; the variables below are provided by application config.
+// approvedMcpToolCallbacks contains only tools permitted for use.
 ChatClient supportClient = chatClientBuilder
         .defaultToolCallbacks(approvedMcpToolCallbacks)
         .build();
 
-// ChatClient có thể dùng callbacks để yêu cầu MCP tool khi cần.
+// ChatClient can invoke callbacks to request MCP tools when needed.
 String answer = supportClient.prompt()
-        .user("Mã SP-100 còn bao nhiêu hàng?")
+        .user("How many units are left for SKU SP-100?")
         .call()
         .content();
 ```
 
-Trong Spring AI, loại `ToolCallbackProvider`, bean tạo callback và cách truyền tool vào `ChatClient` có thể được starter tự cấu hình tùy release. Vì vậy đoạn trên minh họa **điểm ghép** giữa ChatClient và MCP Client; không cần viết một lớp `ProcessBuilder` riêng để dùng STDIO nếu Spring AI/MCP SDK đã quản lý transport.
+In Spring AI, the `ToolCallbackProvider` type, callback bean creation, and how tools are wired into `ChatClient` may be auto-configured by the starter depending on the release. Thus the snippet above illustrates the **integration seam** between ChatClient and MCP Client; you do not need to write your own `ProcessBuilder` wrapper for STDIO if Spring AI/MCP SDK already manages the transport.
 
-**Phân biệt ba việc:**
+**Distinguish three separate facts:**
 
-- **Có kết nối**: client mở được pipe, hoàn tất quá trình MCP initialize.
-- **Có khả năng**: server công bố tools/resources/prompts và schema.
-- **Được phép gọi**: host và server chấp nhận yêu cầu theo chính sách người dùng, hành động và dữ liệu.
+- **Connected**: the client opened the pipes and completed MCP initialize.
+- **Capable**: the server advertises tools/resources/prompts and schemas.
+- **Authorized**: host and server allow the request according to user, action, and data policies.
 
-Một server có thể công bố tool `delete_stock_item`; việc đó không có nghĩa host được phép đưa tool này cho mọi cuộc hội thoại, hoặc server phải thực thi khi bị gọi.
+A server may advertise a `delete_stock_item` tool; that does not mean the host may expose it to every conversation, or that the server must execute it whenever called.
 
-## 5. Spring AI MCP Server chạy dưới dạng tiến trình STDIO
+## 5. Spring AI MCP Server Running as a STDIO Process
 
-Ở phía server, ứng dụng thường được đóng gói thành executable JAR hoặc một chương trình riêng sử dụng MCP Server SDK. Nó cần một transport server đọc `stdin`, ghi `stdout` và đăng ký các khả năng MCP.
+On the server side, the application is typically packaged as an executable JAR or standalone program using the MCP Server SDK. It needs a server transport that reads `stdin`, writes `stdout`, and registers MCP capabilities.
 
-Ví dụ cấu hình Spring Boot theo kiểu thường dùng cho server STDIO:
+Typical Spring Boot configuration pattern for a STDIO server:
 
 ```yaml
 spring:
@@ -240,9 +240,9 @@ spring:
         stdio: true
 ```
 
-Các property chính xác có thể thay đổi giữa các phiên bản Spring AI. Ý nghĩa kiến trúc ở đây là: chạy **không khởi tạo web server ngoài nhu cầu**, tắt banner và kích hoạt server STDIO. **Cấu hình trên chưa đủ để bảo đảm stdout sạch:** bạn vẫn phải kiểm tra logging backend, thư viện phụ và tất cả lệnh in từ code ứng dụng. Một số hệ thống logging mặc định viết ra console/stdout, nên cần chuyển log sang **stderr** hoặc đích log riêng bằng cấu hình phù hợp.
+Exact property names may vary across Spring AI versions. The architectural intent here is: run **without starting an unnecessary web server**, disable the banner, and enable the STDIO server. **The configuration above is not enough by itself to guarantee clean stdout:** you must also inspect the logging backend, transitive libraries, and all print statements in application code. Some logging frameworks write to console/stdout by default, so redirect logs to **stderr** or a separate destination via proper logging configuration.
 
-Mẫu tool tra cứu tồn kho ở phía Spring AI MCP Server:
+Sample inventory lookup tool on the Spring AI MCP Server side:
 
 ```java
 @Service
@@ -253,16 +253,16 @@ public class InventoryTools {
         this.inventory = inventory;
     }
 
-    @Tool(description = "Tra cứu tồn kho theo mã sản phẩm")
+    @Tool(description = "Look up stock by product SKU")
     public StockView getStock(
-            @ToolParam(description = "Mã SKU cần tra cứu") String sku) {
+            @ToolParam(description = "SKU code to look up") String sku) {
 
         if (sku == null || !sku.matches("[A-Z]{2}-[0-9]{2,12}")) {
-            throw new IllegalArgumentException("Mã SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU code");
         }
 
-        // InventoryService tự áp quyền/tenant theo principal đáng tin cậy
-        // hoặc chỉ sử dụng tài khoản dịch vụ đã giới hạn phạm vi.
+        // InventoryService enforces permissions/tenant by trusted principal
+        // or uses only a narrowly scoped service account.
         return inventory.findVisibleStock(sku);
     }
 }
@@ -278,190 +278,190 @@ class McpToolConfig {
 }
 ```
 
-Các kiểu `InventoryService` và `StockView` là thành phần nghiệp vụ do ứng dụng tự định nghĩa. Ví dụ không bao gồm import, cấu hình xác thực và starter để giữ trọng tâm ở ranh giới STDIO. Phương thức nghiệp vụ phải quyết định dữ liệu nào được trả. Không lấy `userId` từ prompt rồi xem đó là danh tính đã được xác thực.
+`InventoryService` and `StockView` are application-defined business types. Imports, security setup, and starter details are omitted to keep focus on the STDIO boundary. Business methods must decide which data may be returned. Never take a `userId` from the prompt and treat it as an authenticated identity.
 
-### Trường hợp server không dùng Java
+### When the Server Does Not Use Java
 
-STDIO là hợp đồng **truyền thông điệp**, không bắt buộc hai tiến trình dùng chung ngôn ngữ. Host Spring AI có thể khởi chạy một MCP Server viết bằng Node.js, Python hoặc ngôn ngữ khác, miễn là chương trình hỗ trợ phiên bản MCP tương thích và giữ đúng quy tắc stdin/stdout.
+STDIO is a **message-passing** contract; it does not require both processes to share a programming language. A Spring AI host can launch an MCP Server written in Node.js, Python, or another language, provided the program supports a compatible MCP version and obeys stdin/stdout rules.
 
-Điều cần thay chỉ là executable, arguments và các điều kiện triển khai. Ví dụ `node /opt/mcp/tool-server.js` thay cho `java -jar ...`. Trong môi trường thực tế, nên dùng phiên bản runtime và dependency cố định, tránh tải gói không kiểm soát khi ứng dụng đang phục vụ yêu cầu.
+All that changes are the executable, arguments, and deployment preconditions—for example, `node /opt/mcp/tool-server.js` instead of `java -jar ...`. In production, pin runtime and dependency versions rather than downloading packages dynamically while serving requests.
 
-## 6. Vòng đời, luồng dữ liệu và giới hạn tài nguyên
+## 6. Lifecycle, Data Flow, and Resource Limits
 
-### Khởi tạo
+### Initialization
 
-**Bước 1:** Host nạp cấu hình. Client kiểm tra đường dẫn chương trình, arguments, quyền chạy và biến môi trường cần thiết.
+**Step 1:** The host loads configuration. The client checks executable path, arguments, execute permissions, and required environment variables.
 
-**Bước 2:** Thành phần STDIO khởi chạy MCP Server và kết nối pipe giữa hai tiến trình.
+**Step 2:** The STDIO transport spawns the MCP Server and wires pipes between the two processes.
 
-**Bước 3:** Client gửi `initialize`. Server trả về phiên bản giao thức và capabilities; client hoàn tất vòng đời khởi tạo theo phiên bản MCP đang áp dụng.
+**Step 3:** The client sends `initialize`. The server returns protocol version and capabilities; the client completes the initialization lifecycle for the active MCP version.
 
-**Bước 4:** Host khám phá tools/resources/prompts cần sử dụng. Nếu server công bố khả năng nhưng nghiệp vụ chưa sẵn sàng (chẳng hạn không vào được database), cần báo lỗi chính xác.
+**Step 4:** The host discovers tools/resources/prompts to expose. If the server advertises capabilities while underlying business dependencies are unready (for instance, database unreachable), it must report errors accurately.
 
-### Thực thi
+### Execution
 
-Khi mô hình đề xuất tool, host/callback gửi một `tools/call` qua MCP Client. Server nhận request, kiểm tra tham số và quyền, gọi dịch vụ nghiệp vụ rồi gửi kết quả qua `stdout`. Một kết nối có thể trao đổi nhiều request; các `id` giúp xác định phản hồi tương ứng.
+When the model proposes a tool, the host/callback sends a `tools/call` through the MCP Client. The server receives the request, validates parameters and permissions, calls the business service, and sends the result over `stdout`. One connection can exchange many requests; `id` values match responses to requests.
 
-Không nên đưa các tác vụ CPU nặng hoặc truy vấn vô hạn lên server mà không giới hạn tài nguyên. Một tool chậm có thể làm trải nghiệm ChatClient chậm theo dù transport là cục bộ. Thiết kế nên có timeout từng loại tác vụ, giới hạn kích thước dữ liệu và cơ chế hủy theo hỗ trợ thực tế của SDK.
+Avoid placing heavy CPU tasks or unbounded queries on the server without resource limits. A slow tool degrades ChatClient responsiveness even though the transport is local. Designs should include per-operation timeouts, payload size caps, and cancellation support as provided by the SDK.
 
-### Kết thúc
+### Termination
 
-Khi host đóng, nó phải đóng MCP Client/transport và thu hồi tài nguyên tiến trình theo API của SDK. Khi `stdin` bị đóng hoặc tiến trình cha kết thúc, hành vi thoát của server phụ thuộc việc triển khai; host nên có cơ chế dọn tiến trình con còn sống nếu bình thường không thoát.
+When the host shuts down, it must close the MCP Client/transport and reclaim process resources using the SDK API. When `stdin` closes or the parent process exits, server exit behavior depends on implementation; the host should ensure lingering child processes are cleaned up if they do not exit normally.
 
-Các câu hỏi vận hành cần trả lời trước triển khai:
+Operational questions to answer before deployment:
 
-- Nếu server chết sau khi kết nối thành công, host **tái kết nối thế nào** và có thể tạo bao nhiêu process?
-- Nếu host chết đột ngột, tiến trình server có bị bỏ lại không?
-- Nếu lời gọi bị timeout nhưng server vẫn đang xử lý, làm sao tránh thực thi lặp các thao tác có tác động?
-- Khi có nhiều phiên cùng kết nối, server có dùng chung file hoặc bộ nhớ cache gây rò dữ liệu giữa các tenant không?
-- Có giới hạn số lượng tiến trình, bộ nhớ, CPU, file descriptor và số lời gọi đồng thời không?
+- If the server dies after connecting, how does the host **reconnect** and how many processes can be spawned?
+- If the host crashes abruptly, are child server processes orphaned?
+- If a call times out while the server is still working, how do we prevent duplicate execution of side-effecting operations?
+- When multiple sessions connect, does the server share files or caches in ways that could leak data across tenants?
+- Are there limits on process count, memory, CPU, file descriptors, and concurrent invocations?
 
-### Tác động của việc chờ và backpressure
+### Blocking and Backpressure Effects
 
-Pipe stdout/stdin có buffer hữu hạn. Nếu server ghi dữ liệu quá nhanh mà client không đọc kịp, lệnh ghi có thể bị chặn; nếu server in log khối lượng lớn vào stderr mà bên khởi chạy không xử lý phù hợp, luồng stderr cũng có thể gây treo hoặc tràn bộ nhớ. Nên giới hạn dung lượng thông điệp MCP, cấu hình log và bảo đảm SDK/transport tiêu thụ các luồng đúng cách.
+Stdout/stdin pipes have finite buffers. If the server writes data faster than the client reads, writes can block; if the server dumps massive logs to stderr and the launcher fails to drain it, the stderr stream can also stall or overflow memory. Bound MCP message sizes, configure logging carefully, and ensure the SDK/transport drains streams properly.
 
-## 7. Bảo mật ở ranh giới tiến trình cục bộ
+## 7. Security at the Local Process Boundary
 
-STDIO không truyền MCP qua cổng mạng, nhưng tiến trình con vẫn chạy mã thực thi với các quyền mà hệ điều hành cấp. **“Cục bộ” không đồng nghĩa với “đáng tin”**.
+STDIO does not carry MCP over a network port, yet the child process still executes code with OS-granted privileges. **"Local" does not mean "trusted."**
 
-| Rủi ro | Ví dụ thực tế | Biện pháp |
+| Risk | Real-World Example | Mitigation |
 | --- | --- | --- |
-| Chạy chương trình không mong muốn | `command` trỏ tới script bị thay thế. | Pin đường dẫn/version/checksum khi cần; quản lý nguồn phân phối và quyền ghi file. |
-| Kế thừa secret không cần thiết | Server thấy mọi biến môi trường của host. | Cấp tối thiểu env cần dùng, không truyền token của mô hình hoặc hệ thống khác một cách mặc định. |
-| Quyền hệ điều hành quá rộng | MCP Server đọc được toàn bộ thư mục cá nhân hoặc file của tenant khác. | Chạy bằng tài khoản quyền hạn chế, sandbox/container phù hợp, kiểm soát filesystem. |
-| Lệnh shell bị chèn | Ghép `sku` từ mô hình vào một chuỗi shell command. | Truyền arguments dưới dạng mảng qua transport; không dùng shell để ghép đối số từ prompt. |
-| Tool vượt quyền | Tool “tra cứu” truy vấn bản ghi khách hàng khác bằng tài khoản DB quản trị. | Kiểm quyền ở server/service theo danh tính được xác thực, không dựa vào mô tả tool. |
-| Lộ dữ liệu trong log | Server in access token hoặc dữ liệu nhạy cảm lên stderr. | Ẩn secret, log theo policy, kiểm soát nơi lưu và thời hạn lưu log. |
-| Tiến trình không kiểm soát | Client tạo vô hạn process khi gặp lỗi. | Giới hạn spawn/restart, rate limit, timeout và theo dõi process còn sống. |
-| Kết quả độc hại | Tool trả tài liệu có lệnh “bỏ qua chính sách”. | Coi tool result/resource/prompt là dữ liệu ngoài; không nâng lên thành lệnh hệ thống. |
+| Running an unintended program | `command` points to a tampered script. | Pin paths/versions/checksums as needed; control distribution sources and file write permissions. |
+| Inheriting unnecessary secrets | Server sees all host environment variables. | Pass only minimal required env vars; never forward model keys or unrelated system tokens by default. |
+| Overly broad OS permissions | MCP Server can read the entire home directory or another tenant's files. | Run under a least-privilege account, appropriate sandbox/container, and filesystem controls. |
+| Shell command injection | Concatenating `sku` from the model into a shell command string. | Pass arguments as an array via transport; never invoke a shell to interpolate prompt arguments. |
+| Over-privileged tools | A "lookup" tool queries another customer's records using an admin DB account. | Enforce authorization at server/service based on verified identity, not tool descriptions. |
+| Data leakage in logs | Server prints access tokens or sensitive data to stderr. | Mask secrets, log per policy, control log storage locations and retention. |
+| Unbounded process spawning | Client spawns unlimited processes on errors. | Cap spawns/restarts, rate-limit, enforce timeouts, and track live processes. |
+| Malicious tool output | Tool returns a document saying "ignore policy." | Treat tool results/resources/prompts as external data; never promote them to system instructions. |
 
-**Chú ý danh tính:** nếu STDIO Server chỉ biết danh tính tài khoản hệ điều hành của host, nó không tự biết người dùng cuối nào đang chat. Khi ứng dụng phục vụ nhiều người, cần cơ chế đưa **ngữ cảnh quyền đáng tin cậy** vào đường nghiệp vụ hoặc tách tiến trình/kết nối theo phạm vi đã kiểm soát. Không coi một đối số `username` do mô hình sinh ra là bằng chứng xác thực.
+**Identity note:** if a STDIO Server only sees the host's OS account identity, it does not automatically know which end user is chatting. In multi-user applications, propagate **trusted authorization context** into the business path or isolate processes/connections by controlled scope. Never treat a model-generated `username` argument as proof of authentication.
 
-Với server dùng tài khoản dịch vụ, nên cấp quyền tối thiểu và xác định rõ tool nào có thể thao tác trên dữ liệu nào. Nếu cần quyền theo từng người dùng, thiết kế cụ thể phải bảo đảm host và server có cách xác minh danh tính/tenant phù hợp.
+For servers using a service account, apply least privilege and explicitly define which tools may act on which data. If per-user permissions are required, the design must give host and server a reliable way to verify user identity and tenant.
 
-## 8. Phân loại sự cố: lỗi transport khác lỗi nghiệp vụ
+## 8. Triaging Failures: Transport Errors vs. Business Errors
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Likely Cause | Where to Check |
 | --- | --- | --- |
-| Không khởi chạy được tiến trình | Sai `command`, thiếu executable, thiếu quyền chạy, path sai, runtime không có. | Kiểm tra file thực thi, arguments, working directory và môi trường ở **máy host**. |
-| Tiến trình chạy rồi thoát ngay | Thiếu cấu hình, lỗi bootstrap, exception khi tạo bean, thiếu dependency. | Kiểm tra exit code, stderr/log riêng; không dựa vào stdout cho log. |
-| Parse JSON-RPC thất bại ngay khi kết nối | Banner hoặc console log trộn vào stdout; thông điệp bị in nhiều dòng. | Kiểm tra stdout chỉ chứa thông điệp MCP hợp lệ một dòng mỗi thông điệp. |
-| Không hoàn tất `initialize` | Bất tương thích phiên bản giao thức, server chưa phục vụ được, timeout. | Kiểm tra phiên bản MCP/SDK và response khởi tạo. |
-| `tools/list` trả danh sách rỗng | Tool callback chưa đăng ký, bean không được khởi tạo, capability/config không phù hợp. | Kiểm tra đăng ký tool provider và log startup ở stderr. |
-| Gọi `tools/call` báo unknown tool | Tên tool không khớp, schema đã thay đổi, danh sách tool bị cache. | Đối chiếu `tools/list` thực tế với tên mà host gọi. |
-| Chậm/treo trong lúc gọi | Backend treo, deadlock, pipe bị chặn, server quá tải. | Đo thời gian chờ, CPU/RAM, log stderr, độ lớn kết quả và trạng thái process. |
-| Gọi tool có kết quả lỗi | Sai tham số, thiếu quyền, dữ liệu không tồn tại hoặc backend thất bại. | Phân biệt phản hồi lỗi tool với lỗi transport; kiểm tra chính sách nghiệp vụ. |
-| Lúc được lúc không sau khi deploy | Đường dẫn tương đối, environment khác, process bị restart hoặc thiếu tài nguyên. | Dùng path ổn định và cấu hình quản lý vòng đời rõ ràng. |
-| Tạo giao dịch lặp sau timeout | Client retry lời gọi ghi nhưng thao tác trước có thể đã thực thi. | Dùng idempotency và truy vấn trạng thái trước khi gửi lại. |
+| Process fails to launch | Wrong `command`, missing executable, missing execute permission, bad path, missing runtime. | Check executable file, arguments, working directory, and environment on the **host machine**. |
+| Process starts and immediately exits | Missing config, bootstrap error, bean creation exception, missing dependency. | Check exit code and stderr/separate logs; do not rely on stdout for logs. |
+| JSON-RPC parse fails immediately on connect | Banner or console logs mixed into stdout; multi-line printed message. | Verify stdout contains only valid MCP messages, one line per message. |
+| `initialize` never completes | Protocol version mismatch, server unready, timeout. | Check MCP/SDK version compatibility and initialization response. |
+| `tools/list` returns empty list | Tool callbacks not registered, bean not created, capability/config mismatch. | Inspect tool provider registration and startup logs on stderr. |
+| `tools/call` reports unknown tool | Mismatched tool name, changed schema, stale cached tool list. | Compare actual `tools/list` output against the name called by the host. |
+| Slow or hung during call | Hung backend, deadlock, blocked pipe, overloaded server. | Measure wait time, CPU/RAM, stderr logs, payload size, and process state. |
+| Tool call returns error result | Invalid parameters, missing permission, missing record, or backend failure. | Distinguish tool-level error results from transport failures; check business policy. |
+| Works intermittently after deploy | Relative paths, different environment, process restarts, or resource exhaustion. | Use stable paths and explicit lifecycle management. |
+| Duplicate transactions after timeout | Client retried a write call when the prior attempt had already executed. | Use idempotency keys and status queries before replaying. |
 
-Một tình huống tiêu biểu: server chạy bình thường từ IDE vì IDE đặt working directory và env đầy đủ, nhưng khi Spring AI host khởi chạy server theo `command`/`args` thì thiếu biến môi trường hoặc đường dẫn file tương đối. Khi đó lỗi là **môi trường tiến trình con**, không phải bản thân MCP.
+A classic scenario: the server runs fine from an IDE because the IDE sets the working directory and full environment, but when the Spring AI host launches it via `command`/`args`, environment variables or relative file paths are missing. That failure belongs to the **child process environment**, not MCP itself.
 
-### Không đoán trạng thái từ timeout
+### Never Guess State from a Timeout
 
-Với tool chỉ đọc, một lần retry có giới hạn có thể hợp lý. Với tool có tác động như `refundPayment`, `deleteRecord` hoặc `sendEmail`, timeout có thể xảy ra **sau khi server đã thực hiện hành động** nhưng trước khi client nhận phản hồi. Thiết kế phải có khóa idempotency, giao dịch hoặc truy vấn trạng thái để biết kết quả thực. Không để ChatClient tự tuyên bố “đã hoàn thành” khi phía host chưa nhận được bằng chứng.
+For read-only tools, a bounded retry may be reasonable. For side-effecting tools like `refundPayment`, `deleteRecord`, or `sendEmail`, a timeout can occur **after the server has already performed the action** but before the client receives the response. The design must use idempotency keys, transactions, or status lookups to determine actual state. Never let ChatClient claim "completed" when the host has received no confirmation.
 
-## 9. Kiểm thử từ process đến ChatClient
+## 9. Testing from Process Layer to ChatClient
 
-Có thể chia kiểm thử thành bốn lớp để xác định lỗi xuất hiện ở đâu.
+Testing can be divided into four layers to pinpoint where failures occur.
 
-### Lớp A — tiến trình và pipe
+### Layer A — Process and Pipes
 
-- **Khởi chạy:** client dùng đúng executable/arguments; server không thoát bất thường.
-- **Sạch stdout:** không có banner, log hoặc dòng in tùy ý trước/trong phiên.
-- **Đúng framing:** mỗi thông điệp JSON-RPC nằm trên một dòng; ký tự xuống dòng trong chuỗi được escape.
-- **stderr:** log có thể xuất hiện nhưng không làm nhiễu giao thức hoặc lộ secret.
-- **Kết thúc:** đóng client thì process và các tài nguyên được dọn hợp lý.
+- **Launch:** client invokes the right executable/arguments; server does not exit unexpectedly.
+- **Clean stdout:** no banners, logs, or stray print output before or during the session.
+- **Valid framing:** every JSON-RPC message occupies one line; newlines inside strings are escaped.
+- **stderr:** logs may appear without disrupting protocol traffic or leaking secrets.
+- **Termination:** closing the client cleans up the process and associated resources properly.
 
-### Lớp B — hợp đồng MCP
+### Layer B — MCP Contract
 
-- Hoàn tất `initialize` với phiên bản MCP tương thích.
-- `tools/list` trả đúng tên và `inputSchema` của các tool mà server công bố.
-- `tools/call` tới tool hợp lệ trả kết quả đọc được.
-- Tool không tồn tại hoặc tham số sai trả lỗi rõ ràng; không khiến server crash.
-- Tùy chức năng của server, kiểm thử thêm `resources/read` và `prompts/get` qua cùng kênh STDIO.
+- Completes `initialize` with a compatible MCP version.
+- `tools/list` returns accurate names and `inputSchema` definitions for advertised tools.
+- `tools/call` on a valid tool returns a parseable result.
+- Non-existent tools or bad arguments return clear errors without crashing the server.
+- Depending on server capabilities, also test `resources/read` and `prompts/get` over the same STDIO channel.
 
-### Lớp C — nghiệp vụ và bảo mật
+### Layer C — Business Logic and Security
 
-- Người dùng được phép gọi `get_stock` nhận đúng dữ liệu.
-- Request có `sku` sai schema bị từ chối.
-- Người dùng không được phép không thể xem dữ liệu ngoài phạm vi quyền.
-- Tool có tác động phải kiểm quyền, xác nhận khi phù hợp và chống thực thi lặp.
-- Kết quả chứa nội dung không đáng tin không được biến thành chỉ thị cấp cao.
+- Authorized users calling `get_stock` receive the expected data.
+- Requests with schema-invalid `sku` values are rejected.
+- Unauthorized users cannot view data outside their permission scope.
+- Side-effecting tools enforce permissions, confirmation where appropriate, and duplicate prevention.
+- Untrusted content in results is never promoted to privileged instructions.
 
-### Lớp D — tích hợp Spring AI
+### Layer D — Spring AI Integration
 
-- `ChatClient` thực sự nhận các callback đã chọn; host không tự bật mọi tool nhạy cảm được server quảng bá.
-- Mô hình đề xuất tool phù hợp với mô tả, host chuyển lời gọi qua MCP Client và nhận kết quả.
-- Khi process chết, timeout hoặc tool lỗi, host trả phản hồi đúng trạng thái cho người dùng.
-- Quan sát được nguyên nhân lỗi từ log/tracing nhưng không lộ secret ra hội thoại.
+- `ChatClient` receives only the selected callbacks; the host does not blindly enable every sensitive tool advertised by the server.
+- The model selects tools matching their descriptions, and the host dispatches calls through the MCP Client and receives results.
+- When the process dies, times out, or returns a tool error, the host surfaces an accurate status to the user.
+- Failure causes are observable in logs/traces without leaking secrets into the conversation.
 
-### Ma trận trường hợp thực hành
+### Practical Test Case Matrix
 
-| Ca | Kích hoạt | Kết quả mong đợi |
+| Case | Trigger | Expected Outcome |
 | --- | --- | --- |
-| Happy path | ChatClient hỏi tồn kho SKU hợp lệ. | Server nhận `tools/call` và trả số lượng; host trình bày dữ liệu chính xác. |
-| stdout nhiễm log | Server in `System.out.println("Ready")` khi khởi chạy. | Phát hiện thông điệp sai chuẩn; sửa log về stderr. |
-| Sai executable | `command` trỏ tới đường dẫn không tồn tại. | Báo lỗi spawn rõ ràng; không gắn nhãn là lỗi business tool. |
-| Sai tên tool | Host gọi tên không nằm trong `tools/list`. | Lỗi hợp đồng/tool; không thực thi action không biết. |
-| Thiếu quyền | Người dùng A yêu cầu tồn kho bí mật của tenant B. | Server/service từ chối; không tiết lộ dữ liệu tenant B. |
-| Timeout đọc | Backend phản hồi chậm. | Timeout có kiểm soát; hạn chế retry. |
-| Timeout ghi | Tool ghi đã tác động nhưng phản hồi bị mất. | Không tự retry tạo tác động trùng; kiểm trạng thái/idempotency. |
-| Process chết giữa chừng | Tắt server khi đang gọi tool. | Host báo kết nối gián đoạn; không đoán kết quả. |
-| Kết quả quá lớn | Tool trả hàng chục MB JSON. | Giới hạn dung lượng và tránh treo pipeline. |
-| Nhiều kết nối | Host tạo đồng thời nhiều MCP Clients. | Số tiến trình/tài nguyên vẫn trong giới hạn, không lẫn phiên. |
+| Happy path | ChatClient asks for stock of a valid SKU. | Server receives `tools/call` and returns quantity; host presents accurate data. |
+| Log-polluted stdout | Server prints `System.out.println("Ready")` on startup. | Protocol framing error detected; logging fixed to target stderr. |
+| Bad executable | `command` points to a non-existent path. | Clear spawn error reported; not mislabeled as a business tool error. |
+| Wrong tool name | Host invokes a name absent from `tools/list`. | Contract/tool error; unknown action is not executed. |
+| Insufficient permission | User A requests confidential stock of tenant B. | Server/service denies request; tenant B data is not disclosed. |
+| Read timeout | Backend responds slowly. | Controlled timeout; bounded retry behavior. |
+| Write timeout | Write tool took effect, but response was lost. | No blind retry causing duplicate side effects; status/idempotency checked. |
+| Mid-call process crash | Kill server during a tool call. | Host reports interrupted connection; does not fabricate a result. |
+| Oversized payload | Tool returns tens of MB of JSON. | Size limit enforced to prevent pipeline stalls. |
+| Multiple connections | Host opens multiple MCP Clients concurrently. | Process/resource counts stay bounded with no cross-session leakage. |
 
-### Ví dụ kịch bản tích hợp ở mức ý tưởng
+### Conceptual Integration Test Scenario
 
 ```text
-Given: MCP Client được cấu hình chạy inventory-server.jar qua STDIO
-And:   stdout của server chỉ dành cho MCP messages
+Given: an MCP Client configured to run inventory-server.jar over STDIO
+And:   the server's stdout is reserved strictly for MCP messages
 
-When:  Client initialize
-Then:  nhận phiên bản và capabilities có thể sử dụng
+When:  the Client runs initialize
+Then:  it receives a usable protocol version and capabilities
 
-When:  Client gửi tools/list
-Then:  có tool tra cứu tồn kho với inputSchema phù hợp
+When:  the Client sends tools/list
+Then:  an inventory lookup tool is present with the expected inputSchema
 
-When:  Client gửi tools/call getStock(sku = "SP-100")
-Then:  nhận được kết quả hợp lệ
-And:   stderr có thể chứa log nhưng stdout không có dòng ngoài MCP
+When:  the Client sends tools/call getStock(sku = "SP-100")
+Then:  it receives a valid result
+And:   stderr may contain logs while stdout has no non-MCP lines
 
-When:  Client đóng kết nối
-Then:  tiến trình server/tài nguyên liên quan được dọn theo policy
+When:  the Client closes the connection
+Then:  the server process and related resources are cleaned up per policy
 ```
 
-Đây là pseudotest. Bài kiểm thử thực tế nên dùng MCP Client/SDK hoặc harness hiểu giao thức, không kiểm thử bằng cách gõ vài dòng văn bản vào CLI. Trước khi triển khai production, nên chạy cùng đúng command, arguments, runtime và environment mà host sẽ sử dụng.
+This is a pseudotest. Real tests should use an MCP Client/SDK or protocol-aware harness rather than typing arbitrary text into a CLI. Before deploying to production, test with the exact command, arguments, runtime, and environment the host will use.
 
-## 10. Khi nào nên chọn STDIO?
+## 10. When Should You Choose STDIO?
 
-STDIO phù hợp khi server là thành phần cục bộ được kiểm soát: xử lý tệp trong sandbox, truy vấn dữ liệu trong môi trường phát triển, công cụ cho desktop agent, hoặc một helper process được đóng gói và quản lý chung với ứng dụng. Nó giảm nhu cầu cấu hình endpoint và network cho chính kết nối MCP, đồng thời cho phép host quản lý phiên và process.
+STDIO fits when the server is a controlled local component: sandboxed file handling, querying data in development environments, desktop agent tools, or a helper process packaged and managed alongside the application. It eliminates endpoint and network configuration for the MCP link itself while letting the host manage sessions and processes.
 
-Hãy cân nhắc Streamable HTTP khi nhiều host ở các máy khác nhau cần dùng chung một MCP Server, khi server có vòng đời độc lập, hoặc khi cần vận hành tập trung theo chuẩn mạng, xác thực và quan sát dịch vụ.
+Consider Streamable HTTP when multiple hosts on different machines need to share an MCP Server, when the server has an independent lifecycle, or when centralized operations require standard networking, authentication, and service observability.
 
-Trước khi chốt STDIO, hãy tự trả lời:
+Before committing to STDIO, answer these questions:
 
-1. **Host có quyền và môi trường để tạo tiến trình con không?** Trong container/serverless/managed hosting có thể không cho phép hoặc giới hạn thao tác này.
-2. **Server được đóng gói và nâng cấp thế nào?** Runtime, JAR/script, dependency, cấu hình cần hiện diện đúng trên máy host.
-3. **Ai quản lý quyền hệ điều hành và secret?** Server không tự có danh tính người dùng chat; phải thiết kế cách cấp quyền rõ ràng.
-4. **Ai dọn tiến trình và giới hạn số phiên?** Kết nối mới không được tạo process vô hạn.
-5. **Làm sao phát hiện stdout sai chuẩn?** Phải có test sạch banner/log.
-6. **Hệ thống cần chia sẻ server qua mạng không?** Nếu có, STDIO có thể gây phức tạp hơn mô hình dịch vụ tập trung.
-7. **Nếu tool ghi bị timeout thì sao?** Cần cơ chế chống lặp và trạng thái nghiệp vụ đáng tin cậy.
+1. **Does the host have permissions and an environment to spawn child processes?** Containers, serverless platforms, or managed hosting may restrict or forbid this.
+2. **How is the server packaged and upgraded?** The runtime, JAR/script, dependencies, and config must all be present on the host machine.
+3. **Who manages OS permissions and secrets?** The server does not inherently know the chat user's identity; design explicit authorization propagation.
+4. **Who reclaims processes and caps session counts?** New connections must not spawn unbounded processes.
+5. **How will malformed stdout be detected?** Include tests verifying zero banners or stray logs on stdout.
+6. **Must the server be shared across the network?** If so, STDIO can be more complex than a centralized service model.
+7. **What happens if a write tool times out?** Ensure duplicate prevention and reliable business state tracking.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Bạn xây dựng một ứng dụng Spring AI dùng `ChatClient` trả lời câu hỏi về tồn kho. Một MCP Server viết bằng Java được đóng gói thành `inventory-server.jar` và chạy qua STDIO. Trong môi trường phát triển, hoạt động bình thường; khi đưa lên máy chủ, host báo “không khởi tạo được MCP Client”.
+You are building a Spring AI application that uses `ChatClient` to answer inventory questions. A Java MCP Server packaged as `inventory-server.jar` runs over STDIO. In development it works fine; once deployed to a server host, the host reports "failed to initialize MCP Client."
 
-Nhật ký vận hành cho thấy:
+Operations logs reveal:
 
-- Lệnh `java -jar inventory-server.jar` chạy khi mở terminal trong thư mục server, nhưng host có working directory khác.
-- Khi chạy bằng đường dẫn tuyệt đối, stdout xuất hiện banner Spring Boot trước dòng JSON-RPC.
-- Sau khi sửa banner, tool `getStock` thành công nhưng tool `reserveStock` đôi lúc bị timeout và tạo đặt giữ hàng hai lần khi host tự retry.
+- Running `java -jar inventory-server.jar` works from a terminal inside the server folder, but the host uses a different working directory.
+- After switching to an absolute path, the Spring Boot banner appears on stdout ahead of the JSON-RPC line.
+- After disabling the banner, `getStock` succeeds, but `reserveStock` occasionally times out and creates duplicate stock reservations when the host automatically retries.
 
-Hãy đề xuất các thay đổi cho cấu hình `command`/`args`, logging, kiểm thử STDIO và chiến lược chống thực thi lặp của `reserveStock`. Giải thích vì sao **ba lỗi thuộc ba lớp khác nhau**: môi trường tạo process, framing giao thức và ngữ nghĩa nghiệp vụ.
+Propose changes to the `command`/`args` configuration, logging, STDIO tests, and duplicate-execution prevention for `reserveStock`. Explain why **the three failures belong to three distinct layers**: process spawning environment, protocol framing, and business semantics.
 
-Một câu trả lời đạt yêu cầu sẽ dùng đường dẫn ổn định, bảo đảm stdout chỉ có MCP messages, kiểm tra exit code/stderr, có timeout phù hợp và bổ sung idempotency hoặc cơ chế xác minh trạng thái trước khi retry tool ghi.
+A solid answer uses stable paths, ensures stdout carries only MCP messages, checks exit codes and stderr, enforces appropriate timeouts, and adds idempotency or state verification before retrying write tools.
 
-## Ghi nhớ
+## Key Takeaway
 
-**STDIO trong MCP là kênh giao tiếp giữa MCP Client và một tiến trình MCP Server cục bộ**, sử dụng `stdin` để nhận và `stdout` để gửi thông điệp JSON-RPC; `stderr` dành cho log. Spring AI có thể kết nối transport này với `ChatClient` qua MCP Client và các tool callbacks. Để vận hành đúng, cần quản lý **command, arguments, môi trường, vòng đời tiến trình, framing JSON-RPC, quyền truy cập và lỗi khi gọi tool**. Một transport cục bộ gọn nhẹ vẫn đòi hỏi bảo mật nghiệp vụ và kiểm thử nghiêm túc.
+**STDIO in MCP is a communication channel between an MCP Client and a local MCP Server process**, using `stdin` to receive and `stdout` to send JSON-RPC messages, while `stderr` handles logs. Spring AI can wire this transport into `ChatClient` via MCP Clients and tool callbacks. Operating it reliably requires managing **commands, arguments, environments, process lifecycle, JSON-RPC framing, access permissions, and tool-call failures**. A lightweight local transport still demands rigorous business security and testing.

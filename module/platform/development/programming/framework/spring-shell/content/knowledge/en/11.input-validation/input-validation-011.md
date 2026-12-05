@@ -1,34 +1,34 @@
-# Kiểm thử ràng buộc ở đúng mô hình annotation hoặc builder đang dùng
+# Testing Constraints in the Annotation or Builder Model in Use
 
-Khi người dùng nhập command, Spring Shell cần kiểm tra đầu vào trước khi gọi nghiệp vụ. Một số kiểm tra thuộc parser, chẳng hạn option có được truyền hay không và chuỗi có chuyển được thành số nguyên không. Những kiểm tra khác là ràng buộc dữ liệu, chẳng hạn mã SKU không được rỗng, số lượng phải lớn hơn 0 hoặc mật khẩu phải có độ dài tối thiểu. Sau đó, service còn phải kiểm tra quy tắc nghiệp vụ như sản phẩm có tồn tại và người dùng có quyền điều chỉnh tồn kho.
+When a user enters a command, Spring Shell needs to validate inputs before invoking business logic. Some checks belong to the parser, such as whether an option was supplied and whether a string can be converted to an integer. Other checks are data constraints, such as a non-blank SKU code, a quantity greater than 0, or a password meeting minimum length. Afterward, the service must also enforce business rules such as whether the product exists and whether the user is authorized to adjust inventory.
 
-Spring Shell tích hợp Bean Validation để kiểm tra các annotation trên tham số command trước khi thực thi. Cách khai báo này phù hợp với command dùng annotation. Khi đăng ký command bằng `CommandRegistration` và một `Function<CommandContext, ?>`, builder mô tả cấu trúc option nhưng không cung cấp thuộc tính tương đương `@Min`, `@Pattern` hay `@NotBlank` trên từng option. Target cần gọi `jakarta.validation.Validator` hoặc ủy quyền cho service đã có cơ chế validation.
+Spring Shell integrates Bean Validation to check annotations on command parameters before execution. This declarative style fits annotation-based commands. When registering a command with `CommandRegistration` and a `Function<CommandContext, ?>`, the builder describes the option structure but provides no attributes equivalent to `@Min`, `@Pattern`, or `@NotBlank` per option. The target must invoke `jakarta.validation.Validator` or delegate to a service that already applies validation.
 
-Bài học dùng Spring Shell 3.1.3 làm mốc cho legacy annotation, annotation model mới và `CommandRegistration`; phần cuối đối chiếu cú pháp annotation trong Spring Shell 4.0.4. Ví dụ dùng Spring Boot 3.x, Jakarta Bean Validation và Java 17.
+This lesson uses Spring Shell 3.1.3 as the baseline for the legacy annotation model, the new annotation model, and `CommandRegistration`; the final section compares annotation syntax in Spring Shell 4.0.4. Examples use Spring Boot 3.x, Jakarta Bean Validation, and Java 17.
 
-## 1. Phân biệt các lớp kiểm tra đầu vào
+## 1. Distinguishing Input Validation Layers
 
-Không phải mọi lỗi đầu vào đều là lỗi Bean Validation. Hãy xác định dữ liệu đang ở giai đoạn nào và cơ chế nào chịu trách nhiệm kiểm tra.
+Not every input error is a Bean Validation error. Identify which stage the data is in and which mechanism is responsible for checking it.
 
-| Lớp kiểm tra | Câu hỏi cần trả lời | Ví dụ | Cơ chế phù hợp |
+| Validation Layer | Question to Answer | Example | Appropriate Mechanism |
 |---|---|---|---|
-| Phân tích cú pháp | Token có khớp cú pháp command không? | Thiếu `--sku`, sai arity, option không tồn tại | Spring Shell parser |
-| Chuyển đổi kiểu | Giá trị có chuyển được sang kiểu Java không? | `abc` không chuyển thành `Integer` | Spring `ConversionService` / parser |
-| Ràng buộc dữ liệu | Giá trị đã bind có thỏa giới hạn khai báo không? | SKU không rỗng, quantity từ 1 đến 10.000 | Bean Validation |
-| Quy tắc nghiệp vụ | Thao tác có hợp lệ với trạng thái hiện tại không? | SKU có tồn tại, kho còn đủ hàng, người dùng có quyền | Service/use case |
+| Syntax parsing | Do tokens match command syntax? | Missing `--sku`, wrong arity, unknown option | Spring Shell parser |
+| Type conversion | Can the value convert to the Java type? | `abc` cannot convert to `Integer` | Spring `ConversionService` / parser |
+| Data constraints | Does the bound value satisfy declared limits? | Non-blank SKU, quantity from 1 to 10,000 | Bean Validation |
+| Business rules | Is the operation valid for current state? | SKU exists, sufficient stock, user authorized | Service/use case |
 
-Ví dụ với command `stock adjust`:
+Example with the `stock adjust` command:
 
-- Không truyền `--sku`: parser báo thiếu option bắt buộc.
-- Truyền `--quantity abc`: parser không chuyển được `abc` thành số nguyên.
-- Truyền `--quantity 0`: chuyển đổi thành công, nhưng `@Min(1)` từ chối giá trị.
-- Truyền `--quantity 5` cho SKU không tồn tại: dữ liệu qua được parse và Bean Validation, nhưng service từ chối vì vi phạm nghiệp vụ.
+- Omitting `--sku`: the parser reports a missing required option.
+- Passing `--quantity abc`: the parser cannot convert `abc` to an integer.
+- Passing `--quantity 0`: conversion succeeds, but `@Min(1)` rejects the value.
+- Passing `--quantity 5` for a non-existent SKU: data passes parsing and Bean Validation, but the service rejects it due to a business rule violation.
 
-Tách các lớp này giúp thông báo lỗi rõ ràng và giúp bài kiểm thử nhắm đúng thành phần cần xác minh.
+Separating these layers keeps error messages clear and targets tests at the exact component being verified.
 
-## 2. Chuẩn bị Bean Validation
+## 2. Preparing Bean Validation
 
-Spring Shell tích hợp với Jakarta Bean Validation. Ứng dụng cần có implementation của đặc tả này trên classpath; trong ứng dụng Spring Boot, dependency thường dùng là `spring-boot-starter-validation`.
+Spring Shell integrates with Jakarta Bean Validation. The application needs an implementation of this specification on the classpath; in a Spring Boot application, the standard dependency is `spring-boot-starter-validation`.
 
 **Maven:**
 
@@ -39,29 +39,29 @@ Spring Shell tích hợp với Jakarta Bean Validation. Ứng dụng cần có i
 </dependency>
 ```
 
-Với Spring Boot, starter này đưa Hibernate Validator và các thành phần cần thiết vào ứng dụng. Nếu không dùng Spring Boot, cần cấu hình một Bean Validation provider và có thể khai báo `LocalValidatorFactoryBean` để đăng ký `Validator` trong Spring context.
+With Spring Boot, this starter brings Hibernate Validator and required components into the application. If not using Spring Boot, configure a Bean Validation provider and optionally declare `LocalValidatorFactoryBean` to register a `Validator` in the Spring context.
 
-Các constraint thông dụng:
+Commonly used constraints:
 
-| Annotation | Điều kiện |
+| Annotation | Condition |
 |---|---|
-| `@NotNull` | Giá trị không phải `null` |
-| `@NotBlank` | Chuỗi không `null`, không rỗng và có ký tự không phải khoảng trắng |
-| `@NotEmpty` | Chuỗi, collection, map hoặc mảng không `null` và không rỗng |
-| `@Size(min, max)` | Kích thước chuỗi/collection/mảng nằm trong giới hạn |
-| `@Min(value)` / `@Max(value)` | Giá trị số nằm trong giới hạn |
-| `@Positive` / `@PositiveOrZero` | Giá trị số dương hoặc không âm |
-| `@Pattern(regexp)` | Chuỗi khớp biểu thức chính quy |
-| `@Email` | Chuỗi có định dạng email được validator chấp nhận |
-| `@Valid` | Kiểm tra tiếp các đối tượng lồng bên trong |
+| `@NotNull` | Value is not `null` |
+| `@NotBlank` | String is not `null`, not empty, and contains a non-whitespace character |
+| `@NotEmpty` | String, collection, map, or array is not `null` and not empty |
+| `@Size(min, max)` | Length/size of string/collection/array falls within bounds |
+| `@Min(value)` / `@Max(value)` | Numeric value falls within bounds |
+| `@Positive` / `@PositiveOrZero` | Numeric value is positive or non-negative |
+| `@Pattern(regexp)` | String matches regular expression |
+| `@Email` | String has an email format accepted by the validator |
+| `@Valid` | Cascades validation into nested objects |
 
-Constraint chỉ có hiệu lực khi có validator thực sự được gọi. Đặt annotation lên một field hoặc tham số không tự làm cho mọi lời gọi Java trong ứng dụng được kiểm tra.
+Constraints take effect only when a validator is actually invoked. Placing annotations on a field or parameter does not automatically validate every plain Java call across the application.
 
-## 3. Legacy annotation model: @ShellMethod và @ShellOption
+## 3. Legacy Annotation Model: `@ShellMethod` and `@ShellOption`
 
-Trong Spring Shell 3.1.x, legacy annotation model dùng `@ShellComponent`, `@ShellMethod` và `@ShellOption`. Spring Shell đọc các constraint trên tham số command và kiểm tra chúng trước khi gọi phương thức.
+In Spring Shell 3.1.x, the legacy annotation model uses `@ShellComponent`, `@ShellMethod`, and `@ShellOption`. Spring Shell reads constraints on command parameters and checks them before invoking the method.
 
-Ví dụ, mã sản phẩm phải có dạng `SKU-` theo sau bởi 3 đến 12 chữ cái in hoa hoặc chữ số; số lượng điều chỉnh phải nằm trong khoảng từ 1 đến 10.000:
+For example, a product code must match `SKU-` followed by 3 to 12 uppercase letters or digits; adjustment quantity must fall between 1 and 10,000:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -82,7 +82,7 @@ public class StockCommands {
         this.inventoryService = inventoryService;
     }
 
-    @ShellMethod(value = "Điều chỉnh số lượng tồn kho.", key = "stock adjust")
+    @ShellMethod(value = "Adjust inventory quantity.", key = "stock adjust")
     public String adjust(
             @ShellOption(value = "--sku")
             @NotBlank
@@ -98,11 +98,11 @@ public class StockCommands {
 }
 ```
 
-Các lệnh mẫu:
+Sample commands:
 
 ```text
 shell:>stock adjust --sku SKU-123 --quantity 5
-Đã điều chỉnh tồn kho.
+Inventory adjusted.
 
 shell:>stock adjust --sku SKU-123 --quantity 0
 The following constraints were not met:
@@ -113,26 +113,26 @@ The following constraints were not met:
   --sku String : must match "SKU-[A-Z0-9]{3,12}"
 ```
 
-Thông báo thực tế phụ thuộc phiên bản, message bundle và cách hiển thị kết quả. Điểm quan trọng là khi constraint không đạt, phương thức `adjust` không được gọi.
+Actual messages depend on the version, message bundle, and result rendering. The key point is that when a constraint fails, the `adjust` method is never called.
 
-### 3.1. Phân biệt required với @NotBlank
+### 3.1. Distinguishing `required` from `@NotBlank`
 
-Option bắt buộc và constraint kiểm tra nội dung giải quyết hai vấn đề khác nhau:
+Required options and content-checking constraints solve two different problems:
 
-- `@ShellOption` không có default (hoặc cấu hình mandatory tương ứng) khiến parser yêu cầu người dùng truyền option.
-- `@NotBlank` kiểm tra giá trị chuỗi sau khi đã được bind.
+- `@ShellOption` with no default (or corresponding mandatory configuration) makes the parser require the user to pass the option.
+- `@NotBlank` validates the string value after binding.
 
-Nếu người dùng truyền `--sku ""` hoặc `--sku "   "`, option đã hiện diện nên kiểm tra required không đủ để từ chối chuỗi rỗng. `@NotBlank` xử lý trường hợp đó. `@NotNull` cũng không thay thế `@NotBlank`, vì chuỗi rỗng không phải `null`.
+If a user passes `--sku ""` or `--sku "   "`, the option is present, so a required check alone cannot reject empty strings. `@NotBlank` handles that case. `@NotNull` does not replace `@NotBlank` either, since an empty string is not `null`.
 
-### 3.2. Ràng buộc trên method
+### 3.2. Constraints on Methods
 
-Tài liệu Spring Shell 3.1.3 nêu rõ constraint trên tham số command và constraint ở cấp method được kích hoạt trước khi command thực thi. Constraint ở cấp method hữu ích cho điều kiện liên quan nhiều tham số, chẳng hạn ngày bắt đầu phải trước ngày kết thúc.
+Spring Shell 3.1.3 documentation states that constraints on command parameters and method-level constraints are triggered before command execution. Method-level constraints are useful for conditions spanning multiple parameters, such as a start date preceding an end date.
 
-Với constraint cross-parameter tùy chỉnh, cần khai báo validator theo Bean Validation API với `@SupportedValidationTarget(ValidationTarget.PARAMETERS)`. Đây là phần mở rộng nâng cao; với command đơn giản, nên ưu tiên constraint trên từng tham số hoặc chuyển dữ liệu thành một request object để kiểm tra tập trung.
+For custom cross-parameter constraints, declare the validator per the Bean Validation API with `@SupportedValidationTarget(ValidationTarget.PARAMETERS)`. This is an advanced extension; for simple commands, prefer per-parameter constraints or map inputs into a request object for centralized validation.
 
-## 4. Annotation model mới trong Spring Shell 3.1.x
+## 4. New Annotation Model in Spring Shell 3.1.x
 
-Spring Shell 3.1.x có annotation model mới dùng `@Command` và `@Option`. Constraint Bean Validation vẫn được đặt trực tiếp trên tham số phương thức command; khác biệt nằm ở annotation dùng để đăng ký command và option.
+Spring Shell 3.1.x includes a newer annotation model using `@Command` and `@Option`. Bean Validation constraints are still placed directly on command method parameters; the difference lies in the annotations used to register commands and options.
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -153,7 +153,7 @@ public class StockCommands {
         this.inventoryService = inventoryService;
     }
 
-    @Command(command = "stock adjust", description = "Điều chỉnh số lượng tồn kho.")
+    @Command(command = "stock adjust", description = "Adjust inventory quantity.")
     public String adjust(
             @Option(longNames = "sku", required = true)
             @NotBlank
@@ -169,22 +169,22 @@ public class StockCommands {
 }
 ```
 
-Lớp chứa command cần được đăng ký bằng `@EnableCommand` hoặc `@CommandScan` theo cấu hình của ứng dụng. Ví dụ trên chỉ minh họa phần khai báo command và constraint.
+The command class must be registered via `@EnableCommand` or `@CommandScan` according to the application configuration. The example above illustrates only the command and constraint declarations.
 
-### 4.1. Không trộn annotation của hai mô hình
+### 4.1. Do Not Mix Annotations from Both Models
 
-| Mục đích | Legacy model | New annotation model |
+| Purpose | Legacy Model | New Annotation Model |
 |---|---|---|
-| Đánh dấu lớp command | `@ShellComponent` | Bean Spring, thường là `@Component` |
-| Đánh dấu phương thức | `@ShellMethod` | `@Command` |
-| Khai báo tên option | `@ShellOption` | `@Option` |
-| Ràng buộc dữ liệu | `@NotBlank`, `@Min`, `@Pattern`, ... | Cùng các constraint Bean Validation |
+| Mark command class | `@ShellComponent` | Spring bean, typically `@Component` |
+| Mark command method | `@ShellMethod` | `@Command` |
+| Declare option name | `@ShellOption` | `@Option` |
+| Data constraints | `@NotBlank`, `@Min`, `@Pattern`, ... | Same Bean Validation constraints |
 
-Không đặt `@ShellOption` lên phương thức `@Command` hoặc `@Option` lên phương thức legacy rồi kỳ vọng framework tự hợp nhất hai mô hình. Hãy chọn một cách đăng ký command nhất quán; các constraint Jakarta Validation có thể dùng chung.
+Do not place `@ShellOption` on a `@Command` method or `@Option` on a legacy method and expect the framework to merge both models automatically. Pick one consistent command registration style; Jakarta Validation constraints work across both.
 
-## 5. Programmatic model: phân biệt kiểm tra parser và Bean Validation
+## 5. Programmatic Model: Distinguishing Parser Checks from Bean Validation
 
-Với `CommandRegistration`, builder mô tả command và option. Các cấu hình như `.required()`, `.type(...)`, `.arity(...)` và `.defaultValue(...)` kiểm soát việc phân tích và bind đầu vào.
+With `CommandRegistration`, the builder describes the command and options. Settings such as `.required()`, `.type(...)`, `.arity(...)`, and `.defaultValue(...)` control input parsing and binding.
 
 ```java
 CommandRegistration registration = CommandRegistration.builder()
@@ -209,13 +209,13 @@ CommandRegistration registration = CommandRegistration.builder()
         .build();
 ```
 
-Builder có thể tự từ chối option bị thiếu hoặc giá trị không chuyển được sang kiểu khai báo. Tuy nhiên, `.required()` không kiểm tra chuỗi có rỗng hay không, `.type(Integer.class)` không kiểm tra số lượng có dương hay không, và `.arity(...)` chỉ kiểm tra số token được nhận. Những cấu hình này không thay thế `@NotBlank`, `@Min` hoặc `@Max`.
+The builder automatically rejects missing options or values that cannot convert to the declared type. However, `.required()` does not check whether a string is blank, `.type(Integer.class)` does not check whether quantity is positive, and `.arity(...)` only checks the number of received tokens. These configurations do not replace `@NotBlank`, `@Min`, or `@Max`.
 
-Với target dạng `Function<CommandContext, ?>`, builder không có thuộc tính constraint tương đương để gắn `@Min` hoặc `@Pattern` trực tiếp lên từng `OptionSpec`. Hãy tạo một đối tượng đầu vào có constraint rồi gọi `Validator.validate(...)` trước khi gọi service.
+For `Function<CommandContext, ?>` targets, the builder has no equivalent constraint attributes to attach `@Min` or `@Pattern` directly to each `OptionSpec`. Create an input object with constraints and invoke `Validator.validate(...)` before calling the service.
 
-## 6. Kiểm tra Bean Validation thủ công trong builder target
+## 6. Manual Bean Validation Inside a Builder Target
 
-Tạo request object gom các giá trị cần kiểm tra. Constraint đặt trên record component sẽ được Bean Validation sử dụng khi kiểm tra instance.
+Create a request object grouping the values to validate. Constraints placed on record components are used by Bean Validation when validating an instance.
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -235,7 +235,7 @@ public record AdjustStockRequest(
 }
 ```
 
-Sau đó, inject `jakarta.validation.Validator` vào cấu hình đăng ký command:
+Next, inject `jakarta.validation.Validator` into the command registration configuration:
 
 ```java
 import java.util.Comparator;
@@ -258,7 +258,7 @@ public class StockCommandConfiguration {
 
         return CommandRegistration.builder()
                 .command("stock adjust")
-                .description("Điều chỉnh số lượng tồn kho.")
+                .description("Adjust inventory quantity.")
                 .withOption()
                     .longNames("sku")
                     .type(String.class)
@@ -283,7 +283,7 @@ public class StockCommandConfiguration {
                                     .map(v -> v.getPropertyPath() + ": " + v.getMessage())
                                     .collect(Collectors.joining("; "));
                             throw new IllegalArgumentException(
-                                    "Dữ liệu không hợp lệ: " + message);
+                                    "Invalid data: " + message);
                         }
 
                         return inventoryService.adjust(
@@ -295,21 +295,21 @@ public class StockCommandConfiguration {
 }
 ```
 
-Trong ví dụ này, parser vẫn kiểm tra option bắt buộc và chuyển `quantity` sang `Integer`. Sau khi tạo `AdjustStockRequest`, Bean Validation kiểm tra định dạng SKU và giới hạn số lượng. Chỉ khi không còn violation, target mới gọi `inventoryService.adjust(...)`.
+In this example, the parser still checks required options and converts `quantity` to `Integer`. After constructing `AdjustStockRequest`, Bean Validation checks the SKU format and quantity bounds. Only when zero violations remain does the target invoke `inventoryService.adjust(...)`.
 
-Nếu muốn giữ thông báo lỗi thân thiện và mã thoát phù hợp, có thể dùng exception riêng cho lỗi đầu vào và cấu hình `CommandExceptionResolver` cho command. Không nên trả về kết quả thành công khi validation thất bại.
+To preserve friendly error messages and appropriate exit codes, use a dedicated input exception and configure a `CommandExceptionResolver` for the command. Never return a success result when validation fails.
 
-### 6.1. Vì sao nên gom dữ liệu vào request object?
+### 6.1. Why Group Data into a Request Object?
 
-Một request object giúp kiểm tra các ràng buộc liên quan nhiều trường và dùng lại cùng constraint trong nhiều kênh đầu vào. Ví dụ, nếu `startDate` phải trước `endDate`, có thể đặt class-level constraint lên request và kiểm tra toàn bộ object bằng `validator.validate(request)`.
+A request object makes it easy to check multi-field constraints and reuse the same constraints across multiple input channels. For example, if `startDate` must precede `endDate`, place a class-level constraint on the request and validate the entire object with `validator.validate(request)`.
 
-Không nên đặt truy vấn database vào `ConstraintValidator` chỉ để kiểm tra SKU có tồn tại. Đó là quy tắc nghiệp vụ cần thực hiện trong service, nơi có transaction, quyền truy cập và ngữ cảnh phù hợp.
+Avoid placing database queries inside a `ConstraintValidator` just to verify whether an SKU exists. That is a business rule belonging in the service, where transactions, permissions, and proper context reside.
 
-## 7. Kiểm tra ở service/use case
+## 7. Validating in the Service/Use Case
 
-Một service có thể được gọi từ CLI, REST API, batch hoặc message consumer. Những quy tắc quan trọng cần được bảo vệ ở tầng nghiệp vụ để không phụ thuộc vào việc caller có đi qua Spring Shell hay không.
+A service can be invoked from the CLI, a REST API, batch jobs, or message consumers. Critical rules must be enforced in the business layer so they do not depend on whether the caller went through Spring Shell.
 
-Ví dụ:
+Example:
 
 ```java
 public String adjust(String sku, int quantity) {
@@ -318,23 +318,23 @@ public String adjust(String sku, int quantity) {
 
     if (quantity > product.getMaximumAdjustment()) {
         throw new InvalidStockAdjustmentException(
-                "Số lượng vượt mức điều chỉnh cho phép.");
+                "Quantity exceeds allowed adjustment limit.");
     }
 
-    // Kiểm tra quyền, trạng thái kho và cập nhật theo quy tắc nghiệp vụ.
-    return "Đã điều chỉnh tồn kho.";
+    // Check permissions, warehouse status, and update per business rules.
+    return "Inventory adjusted.";
 }
 ```
 
-Nếu muốn dùng Bean Validation ở biên service, có thể khai báo constraint trên tham số phương thức và dùng Spring method validation với class `@Validated`. Đây là cơ chế method validation của Spring Framework, dựa trên AOP proxy. Nó khác với cơ chế Spring Shell kiểm tra constraint trên tham số command trước khi target chạy.
+If you want to use Bean Validation at the service boundary, declare constraints on method parameters and enable Spring method validation with `@Validated` on the class. That is Spring Framework's method validation mechanism based on AOP proxies. It is distinct from Spring Shell checking constraints on command parameters prior to target execution.
 
-## 8. Kiểm thử constraint trong annotation model
+## 8. Testing Constraints in the Annotation Model
 
-Nên có hai lớp kiểm thử: kiểm thử validator/constraint độc lập và kiểm thử tích hợp qua Spring Shell. Unit test xác nhận rule đúng; integration test xác nhận Spring Shell thực sự kích hoạt rule trước khi gọi command.
+Maintain two layers of tests: standalone validator/constraint tests and integration tests through Spring Shell. Unit tests verify the rule itself; integration tests verify Spring Shell actually activates the rule before invoking the command.
 
-### 8.1. Unit test cho request hoặc constraint
+### 8.1. Unit Tests for the Request or Constraint
 
-Với annotation model, có thể kiểm tra trực tiếp đối tượng hoặc validator được dùng cho command. Ví dụ kiểm tra request object:
+With the annotation model, you can directly test the object or validator used by the command. Example testing a request object:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -384,11 +384,11 @@ class AdjustStockRequestValidationTests {
 }
 ```
 
-Unit test này kiểm tra constraint trên request. Với command annotation, vẫn cần integration test để chứng minh Spring Shell đã đọc annotation trên tham số phương thức.
+This unit test checks constraints on the request. For annotated commands, an integration test is still needed to prove Spring Shell reads the annotations on the method parameters.
 
-### 8.2. Integration test qua ShellTestClient
+### 8.2. Integration Tests via `ShellTestClient`
 
-Spring Shell 3.1.3 cung cấp `spring-shell-test` và `spring-shell-test-autoconfigure`. `@ShellTest` tạo môi trường kiểm thử shell; `ShellTestClient` có thể chạy command non-interactive và đọc màn hình kết quả.
+Spring Shell 3.1.3 provides `spring-shell-test` and `spring-shell-test-autoconfigure`. `@ShellTest` sets up the shell testing environment; `ShellTestClient` runs commands non-interactively and reads the resulting screen.
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -432,17 +432,17 @@ class StockCommandValidationTests {
 }
 ```
 
-Phương thức `nonInterative(...)` là tên API trong Spring Shell 3.1.x. Các bản mới hơn có thể cung cấp tên `nonInteractive(...)`; hãy dùng API của đúng phiên bản dependency. Trong Spring Shell 4.0.4, phần validation minh họa lỗi command với trạng thái `USAGE_ERROR`, vì vậy kiểm tra cả nội dung lỗi và việc target không được thực thi.
+`nonInterative(...)` is the API name in Spring Shell 3.1.x. Newer versions may provide `nonInteractive(...)`; use the API matching your dependency version. In Spring Shell 4.0.4, the validation section illustrates command errors with status `USAGE_ERROR`, so verify both the error content and that the target is not executed.
 
-## 9. Kiểm thử constraint trong programmatic builder
+## 9. Testing Constraints in the Programmatic Builder
 
-Với builder target dạng `Function`, hãy kiểm thử cả validator lẫn đường chạy command:
+For `Function`-based builder targets, test both the validator and the command execution path:
 
-1. Unit test `validator.validate(request)` với dữ liệu hợp lệ và không hợp lệ.
-2. Integration test gửi token qua `CommandRegistration` và xác nhận target không gọi service khi request vi phạm constraint.
-3. Kiểm thử riêng các lỗi parser như thiếu option, sai kiểu hoặc sai arity; đây không phải Bean Validation violation.
+1. Unit test `validator.validate(request)` with valid and invalid data.
+2. Integration test sending tokens through `CommandRegistration` and verify the target does not invoke the service when the request violates constraints.
+3. Separately test parser errors such as missing options, wrong types, or wrong arity; these are not Bean Validation violations.
 
-Ví dụ unit test cho request dùng trong builder:
+Example unit test for a request used in a builder:
 
 ```java
 @Test
@@ -459,85 +459,85 @@ void builderRequestRejectsQuantityAboveLimit() {
 }
 ```
 
-Trong integration test của builder command, gửi `stock adjust --sku SKU-123 --quantity 0`, kiểm tra thông báo `Dữ liệu không hợp lệ` có trường `quantity`, và xác nhận `InventoryService` chưa được gọi. Gửi `--quantity abc` trong một test riêng để xác nhận parser từ chối lỗi chuyển đổi trước khi Function được thực thi.
+In the integration test for the builder command, send `stock adjust --sku SKU-123 --quantity 0`, verify the `Invalid data` message references `quantity`, and assert `InventoryService` was never called. Send `--quantity abc` in a separate test to confirm the parser rejects conversion errors before the Function executes.
 
-Nếu builder dùng `.withTarget().method(...)` để gọi một phương thức POJO thay vì Function, hãy kiểm tra hành vi của adapter method target trên đúng phiên bản. Khi cần hành vi nhất quán, có thể đặt validation rõ ràng trong request/service hoặc dùng Function và gọi `Validator` trực tiếp như ví dụ trên.
+If the builder uses `.withTarget().method(...)` to call a POJO method instead of a Function, verify the method target adapter's behavior on your exact version. When consistent behavior is needed, place validation explicitly in the request/service or use a Function and call `Validator` directly as shown above.
 
-## 10. Kiểm thử ràng buộc tùy chỉnh và ràng buộc nhiều trường
+## 10. Testing Custom and Multi-Field Constraints
 
-Khi constraint mặc định không diễn đạt đủ quy tắc, có thể tạo annotation `@Constraint` và lớp `ConstraintValidator`.
+When built-in constraints cannot express a rule, create a `@Constraint` annotation and a `ConstraintValidator` class.
 
-Ví dụ nghiệp vụ yêu cầu ngày bắt đầu không được sau ngày kết thúc. Có thể tạo request object với class-level constraint `@ValidDateRange` rồi gọi `validator.validate(request)` trong builder target. Với annotation command, constraint có thể được đặt lên kiểu tham số request và kích hoạt cascade bằng `@Valid` nếu đường bind hỗ trợ kiểu đó.
+For example, business rules require a start date not to follow an end date. Create a request object with a class-level `@ValidDateRange` constraint and call `validator.validate(request)` in the builder target. With annotated commands, the constraint can be placed on a request parameter type and cascaded via `@Valid` if the binding pipeline supports that type.
 
-Khi kiểm thử custom constraint, cần bao gồm:
+When testing custom constraints, include:
 
-- Dữ liệu nằm đúng biên dưới và biên trên.
-- Dữ liệu lệch một đơn vị so với biên.
-- Giá trị `null`, chuỗi rỗng hoặc collection rỗng nếu các trường hợp này có ý nghĩa.
-- Hai trường hợp liên trường: ngày bắt đầu trước ngày kết thúc và ngày bắt đầu sau ngày kết thúc.
-- Message template và message sau khi nội suy.
-- Constraint không làm thay đổi dữ liệu hoặc gọi service ngoài dự kiến.
+- Values right on the lower and upper bounds.
+- Values one unit outside each bound.
+- `null`, empty strings, or empty collections if those cases are meaningful.
+- Both cross-field cases: start date before end date and start date after end date.
+- Message templates and interpolated messages.
+- Verification that the constraint never mutates data or calls services unexpectedly.
 
-## 11. Các lỗi kiểm thử thường gặp
+## 11. Common Testing Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Annotation có trên tham số nhưng không có lỗi validation | Thiếu Bean Validation provider hoặc command không đi qua cơ chế validation của Spring Shell | Kiểm tra dependency `spring-boot-starter-validation`, mô hình đăng ký và phiên bản |
-| Option thiếu bị báo lỗi nhưng chuỗi rỗng vẫn qua | Chỉ dùng `required`, chưa dùng `@NotBlank` | Kết hợp required với constraint nội dung |
-| `--quantity abc` báo lỗi parse thay vì `@Min` | Chuyển đổi kiểu thất bại trước Bean Validation | Kiểm thử lỗi parse riêng; dùng số hợp lệ nhưng nằm ngoài miền để kiểm tra `@Min` |
-| Builder command không kích hoạt `@Min` trên Function target | Function chỉ nhận `CommandContext`; builder không tự áp constraint lên giá trị option | Tạo request object và gọi `Validator.validate` trong target |
-| Validation thất bại nhưng service vẫn chạy | Target gọi service trước khi kiểm tra violation | Chỉ gọi service sau khi tập violation rỗng |
-| Test khởi tạo shell bị treo hoặc không ổn định | Test vô tình chạy REPL tương tác hoặc đọc màn hình quá sớm | Dùng `ShellTestClient` non-interactive và chờ output bằng Awaitility |
-| Test không tìm thấy thông báo lỗi | Nội dung thay đổi theo locale hoặc phiên bản | Kiểm tra message ổn định, tên option hoặc `ConstraintViolation` thay vì khớp toàn bộ chuỗi |
-| Constraint trong service không chạy | Service chưa bật method validation hoặc lời gọi không đi qua Spring proxy | Kiểm tra `@Validated`, provider và đường gọi qua proxy |
+| Annotations exist on parameters yet no validation error occurs | Missing Bean Validation provider or command bypasses Spring Shell's validation mechanism | Check `spring-boot-starter-validation` dependency, registration model, and version |
+| Missing option fails yet empty string passes | Only `required` was configured without `@NotBlank` | Combine requiredness with content constraints |
+| `--quantity abc` produces parse error instead of `@Min` | Type conversion fails before Bean Validation | Test parse errors separately; use a valid integer outside bounds to test `@Min` |
+| Builder command does not trigger `@Min` on Function target | Function only receives `CommandContext`; builder does not apply constraints to option values automatically | Construct a request object and call `Validator.validate` in the target |
+| Validation fails yet service still runs | Target calls service before checking violations | Call the service only when the violations set is empty |
+| Shell startup test hangs or flakes | Test accidentally launches interactive REPL or reads screen too early | Use non-interactive `ShellTestClient` and wait for output with Awaitility |
+| Test cannot find error message text | Text varies by locale or version | Assert stable substrings, option names, or `ConstraintViolation` instead of exact full-string matches |
+| Service constraint does not run | Service lacks method validation or call bypasses Spring proxy | Verify `@Validated`, provider, and proxy call path |
 
-## 12. Ma trận kiểm thử đề xuất
+## 12. Recommended Test Matrix
 
-Với command điều chỉnh tồn kho, tối thiểu nên có các trường hợp sau:
+For the inventory adjustment command, cover at least these cases:
 
-| Đầu vào | Lớp dự kiến xử lý | Kết quả mong đợi |
+| Input | Expected Handling Layer | Expected Outcome |
 |---|---|---|
-| Không truyền `--sku` | Parser | Báo thiếu option bắt buộc |
-| `--sku ""` | Bean Validation | `@NotBlank` thất bại |
-| `--sku bad` | Bean Validation | `@Pattern` thất bại |
-| `--quantity abc` | Parser/conversion | Không chuyển được thành Integer |
-| `--quantity 0` | Bean Validation | `@Min(1)` thất bại |
-| `--quantity 10001` | Bean Validation | `@Max(10000)` thất bại |
-| `--quantity 5` với SKU không tồn tại | Service | Báo không tìm thấy sản phẩm |
-| `--quantity 5` với SKU hợp lệ | Service | Điều chỉnh thành công |
+| Omit `--sku` | Parser | Reports missing required option |
+| `--sku ""` | Bean Validation | `@NotBlank` fails |
+| `--sku bad` | Bean Validation | `@Pattern` fails |
+| `--quantity abc` | Parser/conversion | Cannot convert to Integer |
+| `--quantity 0` | Bean Validation | `@Min(1)` fails |
+| `--quantity 10001` | Bean Validation | `@Max(10000)` fails |
+| `--quantity 5` with non-existent SKU | Service | Reports product not found |
+| `--quantity 5` with valid SKU | Service | Adjustment succeeds |
 
-Với annotation model, xác nhận constraint được kích hoạt trước khi phương thức command chạy. Với builder model, xác nhận Function gọi `Validator` trước khi gọi service. Với cả hai, kiểm tra thông báo đủ rõ để người vận hành sửa đúng option.
+With the annotation model, verify constraints activate before the command method runs. With the builder model, verify the Function calls `Validator` before calling the service. In both models, verify error messages are clear enough for operators to fix the right option.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design Principles
 
-- Dùng constraint trên tham số command cho kiểm tra dữ liệu đơn giản, độc lập từng tham số.
-- Dùng request object khi có nhiều trường cần kiểm tra cùng nhau hoặc cần tái sử dụng constraint ở nhiều đầu vào.
-- Dùng `.required()`, `.type()`, `.arity()` và `.defaultValue()` trong builder cho cấu trúc và parse option.
-- Dùng `Validator` trong Function target khi builder cần kiểm tra constraint Bean Validation.
-- Để service bảo vệ quy tắc nghiệp vụ và trạng thái dữ liệu, kể cả khi command đã qua Bean Validation.
-- Không dùng `@NotNull` thay cho `@NotBlank`; không dùng `required` thay cho kiểm tra nội dung chuỗi.
-- Kiểm thử riêng parse, Bean Validation và nghiệp vụ để xác định lỗi thuộc lớp nào.
-- Tránh đưa thông tin nhạy cảm như mật khẩu vào thông báo lỗi hoặc log. Ví dụ Spring Shell chính thức cũng khuyến cáo không in mật khẩu ra terminal.
+- Use constraints on command parameters for simple, independent per-parameter checks.
+- Use a request object when multiple fields must be validated together or constraints must be reused across inputs.
+- Use `.required()`, `.type()`, `.arity()`, and `.defaultValue()` in builders for option structure and parsing.
+- Use `Validator` inside Function targets when a builder needs Bean Validation constraints.
+- Keep business rules and state invariants protected inside services, even when commands already passed Bean Validation.
+- Never substitute `@NotNull` for `@NotBlank`; never substitute `required` for string content checks.
+- Test parsing, Bean Validation, and business rules separately to pinpoint which layer owns each failure.
+- Avoid putting sensitive information such as passwords in error messages or logs. Official Spring Shell examples likewise advise against printing passwords to the terminal.
 
-## 14. Ranh giới phiên bản
+## 14. Version Boundaries
 
-Spring Shell 3.1.3 mô tả legacy annotation model (`@ShellMethod`, `@ShellOption`), new annotation model (`@Command`, `@Option`) và programmatic model (`CommandRegistration`). Phần Validation của tài liệu 3.1.3 nêu constraint trên tham số command và ở cấp method được kích hoạt trước khi thực thi.
+Spring Shell 3.1.3 documents the legacy annotation model (`@ShellMethod`, `@ShellOption`), the new annotation model (`@Command`, `@Option`), and the programmatic model (`CommandRegistration`). The Validation section of the 3.1.3 docs states that constraints on command parameters and method-level constraints are triggered prior to execution.
 
-Spring Shell 4.x đã bỏ legacy annotation model. Trong Spring Shell 4.0.4, tài liệu Option Validation minh họa constraint trên tham số `@Option` của phương thức `@Command`; lỗi được hiển thị kèm tên option và trạng thái `USAGE_ERROR`. Với builder target nhận `CommandContext`, tiếp tục phân biệt cấu hình parser với kiểm tra Bean Validation tường minh.
+Spring Shell 4.x removed the legacy annotation model. In Spring Shell 4.0.4, the Option Validation documentation illustrates constraints on `@Option` parameters of `@Command` methods; errors are displayed with the option name and `USAGE_ERROR` status. For builder targets receiving `CommandContext`, continue separating parser configuration from explicit Bean Validation checks.
 
-Khi nâng phiên bản, hãy chạy lại integration test cho từng command. Đừng chỉ kiểm tra unit test của `Validator`, vì unit test không chứng minh Spring Shell đã kết nối đúng annotation, parser, target và result handler.
+When upgrading versions, rerun integration tests for every command. Do not rely solely on `Validator` unit tests, because unit tests do not prove Spring Shell wired annotations, parser, target, and result handler together properly.
 
-## 15. Tổng kết
+## 15. Summary
 
-Trong annotation model, Spring Shell có thể đọc constraint Bean Validation trực tiếp trên tham số command và kiểm tra trước khi gọi phương thức. Dùng `@NotBlank`, `@Pattern`, `@Min`, `@Max` và các constraint phù hợp; kết hợp required của option với constraint nội dung để xử lý cả trường hợp thiếu và rỗng.
+In the annotation model, Spring Shell reads Bean Validation constraints directly on command parameters and validates them before invoking the method. Use `@NotBlank`, `@Pattern`, `@Min`, `@Max`, and other suitable constraints; combine option requiredness with content constraints to handle both missing and blank values.
 
-Trong programmatic builder, `.required()`, `.type()` và `.arity()` kiểm tra cấu trúc đầu vào. Với target dạng Function, hãy tạo request object có constraint, gọi `Validator.validate(...)`, xử lý violation rồi mới gọi service. Luôn kiểm thử ở ba lớp: parser, Bean Validation và nghiệp vụ; integration test qua `ShellTestClient` xác nhận command thực sự tuân thủ các ràng buộc.
+In the programmatic builder, `.required()`, `.type()`, and `.arity()` check input structure. For Function targets, build a constrained request object, call `Validator.validate(...)`, handle violations, and only then call the service. Always test across all three layers—parser, Bean Validation, and business logic—using `ShellTestClient` integration tests to confirm commands enforce constraints end to end.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — mục 5.7 Validation, 4.1 Registration và 11 Testing.
-- [Spring Shell 4.0.4 Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html) — constraint trên tham số `@Option`, thông báo vi phạm và trạng thái `USAGE_ERROR`.
-- [Spring Shell 4.0.4 Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) — khai báo `@Command`, `@Option` và cấu trúc tham số.
-- [Spring Shell 3.1.x ShellTestClient API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/test/ShellTestClient.html) — chạy phiên shell tương tác và non-interactive trong kiểm thử.
-- [Spring Framework: Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html) — provider, `Validator`, custom constraint và method validation.
-- [Spring Boot: Validation](https://docs.spring.io/spring-boot/reference/io/validation.html) — cấu hình method validation và dependency Bean Validation trong ứng dụng Spring Boot.
+- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — sections 5.7 Validation, 4.1 Registration, and 11 Testing.
+- [Spring Shell 4.0.4 Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html) — constraints on `@Option` parameters, violation messages, and `USAGE_ERROR` status.
+- [Spring Shell 4.0.4 Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) — `@Command`, `@Option` declarations, and parameter structure.
+- [Spring Shell 3.1.x ShellTestClient API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/test/ShellTestClient.html) — running interactive and non-interactive shell sessions in tests.
+- [Spring Framework: Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html) — providers, `Validator`, custom constraints, and method validation.
+- [Spring Boot: Validation](https://docs.spring.io/spring-boot/reference/io/validation.html) — method validation setup and Bean Validation dependencies in Spring Boot applications.

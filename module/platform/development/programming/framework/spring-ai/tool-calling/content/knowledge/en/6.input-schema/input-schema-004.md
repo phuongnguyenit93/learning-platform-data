@@ -1,16 +1,16 @@
-# Kiểu nguyên thủy, chuỗi, enum và trường có cấu trúc
+# Primitives, Strings, Enums, and Structured Fields
 
-Input schema là hợp đồng mô tả dữ liệu mà mô hình được phép gửi khi yêu cầu ứng dụng thực thi một tool. Trong Spring AI, schema này thường được suy ra từ chữ ký phương thức được đánh dấu bằng `@Tool` hoặc từ kiểu đầu vào của một `ToolCallback`.
+An input schema is the contract describing the data a model is permitted to send when requesting that the application execute a tool. In Spring AI, this schema is typically inferred from the signature of a method annotated with `@Tool` or from the input type of a `ToolCallback`.
 
-Kiểu Java ảnh hưởng trực tiếp đến hình dạng JSON Schema: chuỗi trở thành `string`, số nguyên trở thành `integer`, số thực trở thành `number`, giá trị đúng/sai trở thành `boolean`, enum trở thành chuỗi có tập giá trị cho phép, còn record hoặc POJO trở thành đối tượng có các thuộc tính con.
+Java types directly influence the shape of the JSON Schema: strings become `string`, whole numbers become `integer`, floating-point or decimal numbers become `number`, true/false values become `boolean`, enums become strings with an allowed value set, and records or POJOs become objects with nested properties.
 
-Thiết kế schema tốt giúp mô hình tạo đối số rõ ràng và giúp ứng dụng kiểm tra dữ liệu dễ hơn. Tuy nhiên, schema chỉ mô tả hình dạng dữ liệu. Backend vẫn phải xác thực giá trị, kiểm tra quyền và áp dụng quy tắc nghiệp vụ trước khi thực thi.
+Good schema design helps the model produce clear arguments and makes data checks easier for the application. However, the schema only describes the shape of the data. The backend must still validate values, verify permissions, and enforce business rules before execution.
 
-## 1. Input schema được dùng ở đâu trong tool calling?
+## 1. Where Is the Input Schema Used in Tool Calling?
 
-Khi ứng dụng cung cấp một tool cho mô hình, nó gửi kèm định nghĩa tool gồm tên, mô tả và input schema. Mô hình đọc định nghĩa đó để quyết định có gọi tool hay không và cần tạo những đối số nào.
+When an application provides a tool to the model, it sends a tool definition containing the name, description, and input schema. The model reads that definition to decide whether to invoke the tool and what arguments to generate.
 
-Ví dụ, tool `lookupInventory` cần biết SKU và kho:
+For example, a `lookupInventory` tool needs a SKU and a warehouse:
 
 ~~~java
 @Component
@@ -24,23 +24,23 @@ class InventoryTools {
 
     @Tool(
         name = "lookupInventory",
-        description = "Tra cứu số lượng tồn kho của một SKU tại một kho."
+        description = "Look up stock quantity for a SKU at a warehouse."
     )
     public StockView lookupInventory(
-            @ToolParam(description = "Mã SKU cần tra cứu") String sku,
-            @ToolParam(description = "Kho cần tra cứu") String warehouse) {
+            @ToolParam(description = "SKU code to look up") String sku,
+            @ToolParam(description = "Warehouse to look up") String warehouse) {
         return inventoryService.lookup(sku, warehouse);
     }
 }
 ~~~
 
-Từ chữ ký phương thức, Spring AI có thể tạo schema đầu vào để mô hình biết rằng:
+From the method signature, Spring AI can generate an input schema telling the model that:
 
-- `sku` là một chuỗi.
-- `warehouse` là một chuỗi.
-- Cả hai trường đều là đối số của tool.
+- `sku` is a string.
+- `warehouse` is a string.
+- Both fields are arguments to the tool.
 
-Khi mô hình muốn tra cứu, nó có thể tạo lời gọi có dạng khái niệm:
+When the model wants to run a lookup, it can produce a call conceptually shaped like:
 
 ~~~json
 {
@@ -49,153 +49,153 @@ Khi mô hình muốn tra cứu, nó có thể tạo lời gọi có dạng khái
 }
 ~~~
 
-Ứng dụng nhận tool call, phân giải callback tương ứng, chuyển đối số thành kiểu Java và thực thi phương thức. Tool result sau đó được đưa trở lại cuộc hội thoại để mô hình tiếp tục trả lời.
+The application receives the tool call, resolves the matching callback, converts the arguments into Java types, and executes the method. The tool result is then placed back into the conversation so the model can continue responding.
 
-Cần phân biệt ba việc:
+Keep three responsibilities distinct:
 
-1. **Mô tả schema:** cho mô hình biết dữ liệu cần cung cấp và định dạng mong đợi.
-2. **Chuyển đổi dữ liệu:** ánh xạ JSON arguments sang kiểu Java mà phương thức nhận.
-3. **Xác thực và thực thi:** ứng dụng kiểm tra dữ liệu, quyền và trạng thái nghiệp vụ rồi mới gọi service.
+1. **Schema description:** tells the model what data to supply and in what format.
+2. **Data conversion:** maps JSON arguments into the Java types expected by the method.
+3. **Validation and execution:** the application checks data, permissions, and business state before calling the service.
 
-Schema hỗ trợ bước đầu và một phần bước chuyển đổi. Nó không thay thế xác thực ở bước thứ ba.
+The schema assists with the first step and part of the conversion step. It does not replace validation in the third step.
 
-## 2. Ánh xạ kiểu Java sang JSON Schema
+## 2. Mapping Java Types to JSON Schema
 
-Các kiểu dữ liệu phổ biến được biểu diễn trong JSON Schema như sau:
+Common data types are represented in JSON Schema as follows:
 
-| Kiểu Java | Kiểu JSON Schema thường dùng | Ví dụ JSON |
+| Java Type | Common JSON Schema Type | JSON Example |
 |---|---|---|
 | `String`, `char`, `Character` | `string` | `"A-100"` |
 | `int`, `Integer`, `long`, `Long` | `integer` | `20` |
 | `float`, `Float`, `double`, `Double`, `BigDecimal` | `number` | `12.5` |
 | `boolean`, `Boolean` | `boolean` | `true` |
-| `enum` | `string` kèm danh sách `enum` | `"HANOI"` |
-| `record` hoặc POJO | `object` với các thuộc tính | `{"sku":"A-100"}` |
-| `List<T>` hoặc mảng | `array` với schema của phần tử | `["A-100","B-200"]` |
+| `enum` | `string` with an `enum` list | `"HANOI"` |
+| `record` or POJO | `object` with properties | `{"sku":"A-100"}` |
+| `List<T>` or array | `array` with element schema | `["A-100","B-200"]` |
 
-Đây là cách ánh xạ khái niệm. Schema thực tế có thể có thêm mô tả, ràng buộc, trường bắt buộc và cấu trúc phụ thuộc vào phiên bản Spring AI, Jackson và provider.
+This is a conceptual mapping. The actual schema may contain extra descriptions, constraints, required fields, and structures depending on your Spring AI, Jackson, and provider versions.
 
-### 2.1. Kiểu số nguyên
+### 2.1. Integer Types
 
-Dùng `int` hoặc `Integer` cho số lượng, số lần, số trang hay các giá trị đếm. Dùng `long` hoặc `Long` khi phạm vi giá trị có thể vượt giới hạn của `int`.
+Use `int` or `Integer` for quantities, counts, page numbers, or discrete counters. Use `long` or `Long` when values may exceed the range of `int`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Tool(
     name = "findLowStock",
-    description = "Tìm sản phẩm có số lượng tồn kho thấp hơn ngưỡng."
+    description = "Find products whose stock quantity is below a threshold."
 )
 public List<StockView> findLowStock(
-        @ToolParam(description = "Ngưỡng số lượng tồn kho, là số nguyên không âm")
+        @ToolParam(description = "Stock quantity threshold, a non-negative integer")
         int threshold) {
 
     if (threshold < 0) {
-        throw new IllegalArgumentException("Ngưỡng phải không âm");
+        throw new IllegalArgumentException("Threshold must be non-negative");
     }
 
     return inventoryService.findBelow(threshold);
 }
 ~~~
 
-Schema đầu vào có thuộc tính `threshold` kiểu `integer`. Mô hình nên gửi số JSON như `5` thay vì chuỗi `"5"`.
+The input schema has a `threshold` property of type `integer`. The model should send a JSON number such as `5` rather than the string `"5"`.
 
-Các lưu ý:
+Key considerations:
 
-- Số lượng sản phẩm thường là số nguyên, không dùng `double` nếu không có phần thập phân.
-- Kiểm tra giá trị âm, giá trị vượt giới hạn và quy tắc nghiệp vụ tại backend.
-- Nếu dữ liệu có thể lớn hơn phạm vi kiểu Java, cần chọn kiểu phù hợp và xác thực trước khi chuyển đổi.
-- Không dựa vào mô tả schema để bảo đảm mô hình không gửi số ngoài phạm vi.
+- Product quantities are usually integers; avoid `double` when there is no fractional part.
+- Validate negative values, out-of-bounds values, and business rules on the backend.
+- If incoming values could exceed the Java type's range, pick an appropriate type and validate before conversion.
+- Do not rely on schema descriptions to guarantee the model will not send out-of-range numbers.
 
-### 2.2. Kiểu số thực
+### 2.2. Floating-Point and Decimal Types
 
-Dùng `BigDecimal` cho giá tiền hoặc đại lượng cần giữ độ chính xác thập phân. `float` và `double` phù hợp với một số phép đo, thống kê hoặc tính toán khoa học, nhưng biểu diễn nhị phân có thể gây sai số làm tròn.
+Use `BigDecimal` for monetary amounts or quantities requiring decimal precision. `float` and `double` fit certain measurements, statistics, or scientific calculations, though binary representation can introduce rounding errors.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Tool(
     name = "findProductsByPrice",
-    description = "Tìm sản phẩm theo khoảng giá."
+    description = "Find products within a price range."
 )
 public List<ProductView> findProductsByPrice(
-        @ToolParam(description = "Giá thấp nhất, tính theo VND")
+        @ToolParam(description = "Minimum price, in VND")
         BigDecimal minimumPrice,
-        @ToolParam(description = "Giá cao nhất, tính theo VND")
+        @ToolParam(description = "Maximum price, in VND")
         BigDecimal maximumPrice) {
 
     if (minimumPrice.signum() < 0
             || maximumPrice.compareTo(minimumPrice) < 0) {
-        throw new IllegalArgumentException("Khoảng giá không hợp lệ");
+        throw new IllegalArgumentException("Invalid price range");
     }
 
     return productService.findByPriceRange(minimumPrice, maximumPrice);
 }
 ~~~
 
-Schema biểu diễn hai đối số là `number`. Ứng dụng cần thống nhất đơn vị tiền tệ và quy tắc làm tròn. Đừng để mô hình tự đoán đơn vị khi có thể mô tả rõ trong `description` hoặc dùng trường riêng cho currency.
+The schema represents both arguments as `number`. The application should establish consistent currency units and rounding rules. Never leave the model guessing the unit when you can specify it in `description` or use a dedicated currency field.
 
-### 2.3. Kiểu boolean
+### 2.3. Boolean Types
 
-Dùng `boolean` hoặc `Boolean` cho lựa chọn hai trạng thái, ví dụ có bao gồm sản phẩm hết hàng hay không.
+Use `boolean` or `Boolean` for binary choices, such as whether to include out-of-stock items.
 
 ~~~java
 @Tool(
     name = "searchInventory",
-    description = "Tìm tồn kho theo SKU và tùy chọn bao gồm hàng đã hết."
+    description = "Search inventory by SKU and optionally include out-of-stock items."
 )
 public List<StockView> searchInventory(
-        @ToolParam(description = "Mã SKU cần tìm") String sku,
-        @ToolParam(description = "Có bao gồm sản phẩm hết hàng hay không")
+        @ToolParam(description = "SKU code to search") String sku,
+        @ToolParam(description = "Whether to include out-of-stock products")
         boolean includeZeroStock) {
 
     return inventoryService.search(sku, includeZeroStock);
 }
 ~~~
 
-Đối số JSON phải là `true` hoặc `false`, không phải chuỗi `"true"` hoặc `"false"`.
+The JSON argument must be `true` or `false`, not the string `"true"` or `"false"`.
 
-Không dùng boolean khi nghiệp vụ có hơn hai trạng thái. Ví dụ, trạng thái đơn hàng nên là enum như `PENDING`, `CONFIRMED`, `CANCELLED`. Hai boolean như `isApproved` và `isRejected` còn có thể tạo ra trạng thái mâu thuẫn khi cùng đúng.
+Do not use booleans when the domain has more than two states. For instance, order status should be an enum such as `PENDING`, `CONFIRMED`, `CANCELLED`. Two booleans like `isApproved` and `isRejected` can also create contradictory states when both are true.
 
-## 3. Chuỗi và quy tắc nhập liệu
+## 3. Strings and Input Rules
 
-`String` là kiểu phổ biến nhất trong input schema: SKU, mã khách hàng, mã đơn, từ khóa tìm kiếm, tên kho hoặc nội dung ghi chú.
+`String` is the most common type in input schemas: SKUs, customer codes, order IDs, search keywords, warehouse names, or notes.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Tool(
     name = "findCustomer",
-    description = "Tra cứu khách hàng theo mã khách hàng."
+    description = "Look up a customer by customer code."
 )
 public CustomerView findCustomer(
-        @ToolParam(description = "Mã khách hàng, ví dụ CUS-10025")
+        @ToolParam(description = "Customer code, e.g. CUS-10025")
         String customerCode) {
 
     if (customerCode == null || customerCode.isBlank()) {
-        throw new IllegalArgumentException("Mã khách hàng không được để trống");
+        throw new IllegalArgumentException("Customer code must not be blank");
     }
 
     return customerService.findByCode(customerCode.trim());
 }
 ~~~
 
-Schema có thể chỉ biểu diễn `customerCode` là `string`. Những quy tắc như không rỗng, độ dài tối đa, định dạng mã hoặc tập ký tự hợp lệ cần được mô tả và xác thực.
+The schema may simply represent `customerCode` as `string`. Rules such as non-emptiness, maximum length, code format, or allowed character sets must be both described and validated.
 
-Một số nguyên tắc khi thiết kế trường chuỗi:
+Guidelines for designing string fields:
 
-- Đặt tên theo ý nghĩa nghiệp vụ, chẳng hạn `customerCode` thay vì `value`.
-- Mô tả định dạng bằng ví dụ cụ thể như `CUS-10025` hoặc `SKU-AB12`.
-- Phân biệt mã định danh với tên hiển thị. Mã thường ổn định và phù hợp để tra cứu hơn.
-- Giới hạn độ dài và loại bỏ ký tự không hợp lệ ở backend.
-- Chuẩn hóa khoảng trắng hoặc chữ hoa/thường theo quy tắc của hệ thống.
-- Không dùng một chuỗi tự do để nhận dữ liệu có cấu trúc như nhiều mã, nhiều trạng thái hoặc nhiều thuộc tính.
+- Name fields after business semantics, such as `customerCode` instead of `value`.
+- Describe formats with concrete examples such as `CUS-10025` or `SKU-AB12`.
+- Distinguish identifiers from display names. Codes are generally more stable and reliable for lookups.
+- Bound length and reject invalid characters on the backend.
+- Normalize whitespace or casing according to system rules.
+- Never use a single free-form string to receive structured data such as multiple codes, multiple statuses, or multiple attributes.
 
-Nếu tool nhận nội dung văn bản tự do, hãy xem đó là dữ liệu không đáng tin cậy. Không thực thi SQL, shell command, biểu thức hoặc URL chỉ vì chúng xuất hiện trong một chuỗi mà mô hình gửi đến.
+If a tool accepts free-form text, treat it as untrusted data. Never execute SQL, shell commands, expressions, or URLs just because they appear inside a string sent by the model.
 
-## 4. Enum: giới hạn giá trị bằng tập lựa chọn
+## 4. Enums: Restricting Values with a Choice Set
 
-Enum phù hợp khi một trường chỉ nhận một số giá trị hữu hạn đã được xác định trong mã nguồn. Ví dụ, kho hàng có thể được biểu diễn bằng enum:
+An enum works well when a field accepts only a finite set of values defined in source code. For example, warehouses can be represented by an enum:
 
 ~~~java
 public enum WarehouseCode {
@@ -205,23 +205,23 @@ public enum WarehouseCode {
 }
 ~~~
 
-Dùng enum trong chữ ký tool:
+Use the enum in the tool signature:
 
 ~~~java
 @Tool(
     name = "lookupInventory",
-    description = "Tra cứu tồn kho theo SKU và mã kho."
+    description = "Look up inventory by SKU and warehouse code."
 )
 public StockView lookupInventory(
-        @ToolParam(description = "Mã SKU cần tra cứu") String sku,
-        @ToolParam(description = "Mã kho: HANOI, HO_CHI_MINH hoặc DA_NANG")
+        @ToolParam(description = "SKU code to look up") String sku,
+        @ToolParam(description = "Warehouse code: HANOI, HO_CHI_MINH, or DA_NANG")
         WarehouseCode warehouse) {
 
     return inventoryService.lookup(sku, warehouse);
 }
 ~~~
 
-Schema tương ứng có dạng khái niệm:
+The corresponding schema conceptually looks like:
 
 ~~~json
 {
@@ -231,35 +231,35 @@ Schema tương ứng có dạng khái niệm:
     "HO_CHI_MINH",
     "DA_NANG"
   ],
-  "description": "Mã kho cần tra cứu"
+  "description": "Warehouse code to look up"
 }
 ~~~
 
-Nhờ danh sách giá trị cho phép, mô hình có thể chọn một giá trị enum thay vì tự tạo tên kho bất kỳ. Khi chuyển thành Java, giá trị phải khớp với quy tắc chuyển đổi enum mà ứng dụng đang dùng.
+With an explicit list of allowed values, the model can pick a valid enum value instead of inventing an arbitrary warehouse name. When converted to Java, the value must match the enum deserialization rules configured in the application.
 
-### 4.1. Chọn giá trị enum ổn định
+### 4.1. Choosing Stable Enum Values
 
-Giá trị enum là một phần của hợp đồng giữa ứng dụng và mô hình. Vì vậy:
+Enum values are part of the contract between the application and the model. Therefore:
 
-- Dùng mã ngắn, ổn định, không phụ thuộc ngôn ngữ hiển thị.
-- Không đổi tên hằng enum tùy tiện sau khi đã công bố schema.
-- Mô tả rõ ý nghĩa của từng lựa chọn trong tool description hoặc mô tả trường.
-- Xử lý trường hợp mô hình gửi giá trị ngoài danh sách hoặc sai chữ hoa/thường.
-- Nếu giá trị hiển thị cho người dùng khác với mã nội bộ, ánh xạ chúng ở lớp ứng dụng.
+- Use short, stable codes independent of UI display language.
+- Do not arbitrarily rename enum constants after publishing the schema.
+- Clearly describe the meaning of each option in the tool description or field description.
+- Handle cases where the model sends an unlisted value or mismatched casing.
+- If user-facing labels differ from internal codes, map between them in the application layer.
 
-Ví dụ, giao diện có thể hiển thị “Hồ Chí Minh”, nhưng mã dùng trong API là `HO_CHI_MINH`. Tránh sử dụng nhãn giao diện có dấu làm giá trị enum nếu hệ thống đã có mã ổn định.
+For instance, the UI might display "Hồ Chí Minh", while the API code is `HO_CHI_MINH`. Avoid using accented UI labels as enum values when the system already uses stable codes.
 
-### 4.2. Khi nào không nên dùng enum?
+### 4.2. When Should You Avoid Enums?
 
-Không dùng enum cho dữ liệu có thể thay đổi thường xuyên hoặc có số lượng lớn, ví dụ danh sách khách hàng, mã sản phẩm, mã kho do người quản trị thêm mới. Những giá trị đó nên được kiểm tra bằng service hoặc repository.
+Do not use enums for data that changes frequently or has high cardinality, such as customer lists, product SKUs, or warehouse codes added dynamically by administrators. Those values should be validated by a service or repository.
 
-Nếu enum thay đổi theo tenant hoặc theo quyền của người dùng, schema tĩnh có thể không phản ánh đúng lựa chọn hiện tại. Có thể lọc danh sách tool hoặc xây dựng schema theo ngữ cảnh được phép, nhưng backend vẫn phải xác minh quyền khi thực thi.
+If valid choices vary by tenant or user permissions, a static schema might not accurately reflect currently permitted options. You can filter tool lists or construct schemas per allowed context, yet the backend must still verify authorization at execution time.
 
-## 5. Trường có cấu trúc: object và record lồng nhau
+## 5. Structured Fields: Nested Objects and Records
 
-Khi một tool cần nhiều thuộc tính có quan hệ với nhau, hãy nhóm chúng thành một kiểu dữ liệu có cấu trúc thay vì tạo một danh sách tham số dài.
+When a tool requires multiple related attributes, group them into a structured data type instead of creating a long parameter list.
 
-Ví dụ, bộ lọc tồn kho có thể gồm khoảng số lượng và lựa chọn bao gồm hàng hết:
+For example, an inventory filter might combine a quantity range and an out-of-stock toggle:
 
 ~~~java
 public record QuantityRange(
@@ -273,20 +273,20 @@ public record InventoryFilter(
 ) {}
 ~~~
 
-Sau đó khai báo tool nhận bộ lọc:
+Then declare the tool receiving the filter:
 
 ~~~java
 @Tool(
     name = "searchInventory",
-    description = "Tìm sản phẩm theo SKU, kho và bộ lọc tồn kho."
+    description = "Search products by SKU, warehouse, and inventory filter."
 )
 public List<StockView> searchInventory(
-        @ToolParam(description = "Mã SKU hoặc tiền tố SKU")
+        @ToolParam(description = "SKU code or SKU prefix")
         String sku,
-        @ToolParam(description = "Mã kho cần tìm")
+        @ToolParam(description = "Warehouse code to search")
         WarehouseCode warehouse,
         @ToolParam(
-            description = "Điều kiện lọc tồn kho, có thể bỏ qua",
+            description = "Inventory filter criteria, optional",
             required = false
         )
         InventoryFilter filter,
@@ -294,7 +294,7 @@ public List<StockView> searchInventory(
 
     String tenantId = (String) toolContext.getContext().get("tenantId");
     if (tenantId == null || tenantId.isBlank()) {
-        throw new AccessDeniedException("Thiếu tenant đã xác thực");
+        throw new AccessDeniedException("Missing authenticated tenant");
     }
 
     validateFilter(filter);
@@ -310,28 +310,28 @@ void validateFilter(InventoryFilter filter) {
     Integer max = filter.quantity().maximum();
 
     if (min != null && min < 0) {
-        throw new IllegalArgumentException("Số lượng tối thiểu phải không âm");
+        throw new IllegalArgumentException("Minimum quantity must be non-negative");
     }
     if (max != null && max < 0) {
-        throw new IllegalArgumentException("Số lượng tối đa phải không âm");
+        throw new IllegalArgumentException("Maximum quantity must be non-negative");
     }
     if (min != null && max != null && min > max) {
-        throw new IllegalArgumentException("Khoảng số lượng không hợp lệ");
+        throw new IllegalArgumentException("Invalid quantity range");
     }
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `sku` là chuỗi.
-- `warehouse` là enum.
-- `filter` là object.
-- `filter.quantity` là object con.
-- `minimum` và `maximum` là số nguyên.
-- `includeZeroStock` là boolean.
-- `ToolContext` mang tenant ID do máy chủ cung cấp và không phải trường mà mô hình tự điền.
+- `sku` is a string.
+- `warehouse` is an enum.
+- `filter` is an object.
+- `filter.quantity` is a nested object.
+- `minimum` and `maximum` are integers.
+- `includeZeroStock` is a boolean.
+- `ToolContext` carries the server-supplied tenant ID and is not a field for the model to fill in.
 
-Một schema khái niệm cho tool này:
+A conceptual schema for this tool:
 
 ~~~json
 {
@@ -339,7 +339,7 @@ Một schema khái niệm cho tool này:
   "properties": {
     "sku": {
       "type": "string",
-      "description": "Mã SKU hoặc tiền tố SKU"
+      "description": "SKU code or SKU prefix"
     },
     "warehouse": {
       "type": "string",
@@ -365,54 +365,54 @@ Một schema khái niệm cho tool này:
 }
 ~~~
 
-Đây là minh họa hình dạng schema. Danh sách trường bắt buộc, cách biểu diễn kiểu nullable và mô tả của thuộc tính lồng nhau phụ thuộc bộ sinh schema và phiên bản framework. Hãy kiểm tra tool definition thực tế mà ứng dụng gửi đến provider thay vì giả định schema được sinh đúng như ví dụ.
+This illustrates the schema shape. The exact required list, nullable representation, and nested property descriptions depend on the schema generator and framework version. Inspect the actual tool definition sent to the provider rather than assuming the schema matches the illustration verbatim.
 
-### 5.1. Object phù hợp hơn một chuỗi JSON tự do
+### 5.1. Objects Are Better Than Free-Form JSON Strings
 
-Không nên nhận một chuỗi như `"{\"minimum\":5,\"maximum\":20}"` rồi tự parse trong tool nếu có thể khai báo trực tiếp một record `QuantityRange`. Kiểu có cấu trúc giúp:
+Avoid accepting a raw string like `"{\"minimum\":5,\"maximum\":20}"` and parsing it manually inside the tool when you can declare a `QuantityRange` record directly. Structured types help because:
 
-- Mô hình biết rõ tên và kiểu của từng trường.
-- Ứng dụng nhận được đối tượng Java có cấu trúc.
-- Có thể xác thực từng trường và mối quan hệ giữa các trường.
-- Unit test dễ kiểm tra các trường hợp hợp lệ và không hợp lệ.
-- Giảm lỗi do JSON lồng nhau sai cú pháp hoặc sai tên thuộc tính.
+- The model clearly sees the name and type of every field.
+- The application receives a structured Java object.
+- Individual fields and cross-field relationships can be validated cleanly.
+- Unit tests can easily cover valid and invalid cases.
+- Errors from malformed nested JSON or misspelled property names are reduced.
 
-Dùng chuỗi JSON tự do chỉ khi tool thực sự cần nhận một tài liệu JSON động, không có cấu trúc cố định và ứng dụng có parser cùng quy tắc kiểm tra riêng.
+Use a raw JSON string only when the tool genuinely must accept a dynamic JSON document without a fixed structure and the application has its own dedicated parser and validation rules.
 
-### 5.2. Danh sách và mảng
+### 5.2. Lists and Arrays
 
-Nếu một trường nhận nhiều giá trị cùng kiểu, dùng `List<T>` hoặc mảng. Ví dụ, tool có thể nhận danh sách SKU:
+When a field accepts multiple values of the same type, use `List<T>` or an array. For instance, a tool can accept a list of SKUs:
 
 ~~~java
 @Tool(
     name = "lookupManyInventory",
-    description = "Tra cứu tồn kho cho một danh sách mã SKU."
+    description = "Look up inventory for a list of SKU codes."
 )
 public List<StockView> lookupManyInventory(
-        @ToolParam(description = "Danh sách mã SKU cần tra cứu")
+        @ToolParam(description = "List of SKU codes to look up")
         List<String> skus) {
 
     if (skus == null || skus.isEmpty() || skus.size() > 50) {
-        throw new IllegalArgumentException("Danh sách SKU phải có từ 1 đến 50 phần tử");
+        throw new IllegalArgumentException("SKU list must contain 1 to 50 items");
     }
 
     return inventoryService.lookupMany(skus);
 }
 ~~~
 
-Schema của `skus` có kiểu `array` và phần tử có kiểu `string`. Ứng dụng cần giới hạn số phần tử, kiểm tra từng mã, loại bỏ phần tử trùng nếu nghiệp vụ yêu cầu và kiểm soát kích thước kết quả trả về.
+The schema for `skus` has type `array` with elements of type `string`. The application must bound the element count, validate each code, deduplicate if business logic requires it, and control response size.
 
-Nếu phần tử là record, schema của mảng sẽ chứa schema object cho từng phần tử. Chỉ dùng cấu trúc lồng sâu khi nghiệp vụ thực sự cần; schema quá phức tạp khiến mô hình khó tạo đối số và khó bảo trì.
+If the elements are records, the array schema embeds the object schema for each element. Use deep nesting only when the domain truly demands it; overly complex schemas make it harder for models to form arguments and harder to maintain.
 
-## 6. Required, optional và nullable
+## 6. Required, Optional, and Nullable
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not identical:
 
-- **Required:** thuộc tính phải xuất hiện trong JSON.
-- **Optional:** thuộc tính có thể bị bỏ khỏi JSON.
-- **Nullable:** thuộc tính xuất hiện nhưng giá trị có thể là `null` nếu schema cho phép.
+- **Required:** the property must appear in the JSON.
+- **Optional:** the property may be omitted from the JSON.
+- **Nullable:** the property is present, and its value may be `null` if the schema permits.
 
-Ví dụ, hai JSON sau khác nhau:
+For example, the following two JSON payloads differ:
 
 ~~~json
 {
@@ -429,22 +429,22 @@ Ví dụ, hai JSON sau khác nhau:
 }
 ~~~
 
-Trong JSON thứ nhất, trường `filter` bị bỏ qua. Trong JSON thứ hai, trường `filter` có mặt và giá trị là `null`. Không nên mặc định rằng `required = false` đồng nghĩa schema chấp nhận `null`.
+In the first JSON, `filter` is omitted. In the second JSON, `filter` is present with a value of `null`. Do not assume `required = false` means the schema permits `null`.
 
-### 6.1. Dùng @ToolParam để mô tả tham số tùy chọn
+### 6.1. Using @ToolParam to Describe Optional Parameters
 
-Với tham số phương thức, có thể khai báo rõ một tham số không bắt buộc:
+For method parameters, you can explicitly declare a parameter as optional:
 
 ~~~java
 @Tool(
     name = "searchProducts",
-    description = "Tìm sản phẩm theo từ khóa và tùy chọn giới hạn kết quả."
+    description = "Search products by keyword with an optional result limit."
 )
 public List<ProductView> searchProducts(
-        @ToolParam(description = "Từ khóa tìm kiếm")
+        @ToolParam(description = "Search keyword")
         String keyword,
         @ToolParam(
-            description = "Số kết quả tối đa, mặc định do ứng dụng quyết định",
+            description = "Maximum number of results, defaulted by the application",
             required = false
         )
         Integer limit) {
@@ -454,85 +454,85 @@ public List<ProductView> searchProducts(
 }
 ~~~
 
-Trong ví dụ, `limit` có thể không xuất hiện trong đối số. Ứng dụng chọn giá trị mặc định và giới hạn khoảng hợp lệ. Không phụ thuộc vào mô hình để áp dụng giới hạn tối đa.
+In this example, `limit` may be absent from the arguments. The application selects a default and clamps the value to a valid range. Never depend on the model to enforce maximum limits.
 
-Với tham số bắt buộc, giữ `required = true` hoặc dùng giá trị mặc định của annotation theo phiên bản đang dùng. Với tham số tùy chọn, kiểm tra cả trường hợp bị bỏ qua lẫn trường hợp nhận `null` nếu provider/schema cho phép.
+For required parameters, keep `required = true` or rely on the annotation's default in your active version. For optional parameters, handle both omission and `null` if the provider/schema allows it.
 
-### 6.2. Primitive và wrapper
+### 6.2. Primitives vs. Wrappers
 
-Kiểu nguyên thủy Java như `int` và `boolean` không thể nhận `null`. Kiểu wrapper như `Integer` và `Boolean` có thể biểu diễn giá trị thiếu sau khi chuyển đổi.
+Java primitives such as `int` and `boolean` cannot hold `null`. Wrapper types such as `Integer` and `Boolean` can represent a missing value after conversion.
 
-Tuy nhiên, việc dùng wrapper không tự động làm trường thành optional. Thuộc tính có bắt buộc hay không còn phụ thuộc schema và cấu hình `@ToolParam`. Vì vậy:
+However, using a wrapper does not automatically make a field optional. Whether a property is required depends on the schema and `@ToolParam` configuration. Therefore:
 
-- Dùng primitive khi giá trị bắt buộc và luôn có giá trị hợp lệ.
-- Dùng wrapper khi cần biểu diễn trạng thái chưa có dữ liệu.
-- Khai báo tính required/optional rõ ràng.
-- Kiểm tra giá trị `null` tại backend trước khi dùng.
-- Không suy luận rằng schema hỗ trợ nullable chỉ vì Java field dùng wrapper.
+- Use primitives when a value is required and always has a valid value.
+- Use wrappers when you need to represent an unprovided value.
+- Declare required/optional status explicitly.
+- Check for `null` on the backend before use.
+- Do not infer that the schema allows nullable just because a Java field uses a wrapper.
 
-## 7. Mô tả trường để mô hình chọn đúng giá trị
+## 7. Describing Fields So the Model Picks the Right Values
 
-Tên và kiểu dữ liệu cho biết hình dạng, nhưng mô tả giúp mô hình hiểu ý nghĩa nghiệp vụ. Mỗi tham số nên có mô tả ngắn, cụ thể.
+Names and data types communicate shape, while descriptions help the model grasp business meaning. Every parameter should have a concise, specific description.
 
-Ví dụ, hai trường sau đều là chuỗi nhưng ý nghĩa rất khác:
+For example, the two fields below are both strings, yet their meanings differ sharply:
 
-- `customerCode`: mã định danh khách hàng, ví dụ `CUS-10025`.
-- `customerName`: tên hiển thị của khách hàng, có thể không duy nhất.
+- `customerCode`: customer identifier code, e.g. `CUS-10025`.
+- `customerName`: customer display name, which may not be unique.
 
-Mô tả tốt nên trả lời:
+A good description should answer:
 
-1. Trường này đại diện cho dữ liệu gì?
-2. Định dạng hoặc đơn vị nào được chấp nhận?
-3. Có ví dụ giá trị hợp lệ không?
-4. Có điều kiện nghiệp vụ nào quan trọng không?
+1. What data does this field represent?
+2. What format or unit is accepted?
+3. Is there an example of a valid value?
+4. Are there any important business conditions?
 
-Tránh mô tả chung chung như “giá trị cần tìm”, “thông tin đầu vào” hoặc “tham số”. Mô tả cũng không nên chứa bí mật, dữ liệu cá nhân thật hoặc hướng dẫn nội bộ không cần thiết cho việc chọn tool.
+Avoid vague descriptions such as "value to find", "input info", or "parameter". Descriptions should also never contain secrets, real personal data, or internal instructions unnecessary for tool selection.
 
-Đối với enum, mô tả các lựa chọn bằng ngôn ngữ dễ hiểu. Đối với số, nêu đơn vị và giới hạn. Đối với object, giải thích mục đích của nhóm thuộc tính và quan hệ giữa chúng.
+For enums, explain the choices in plain language. For numbers, state units and bounds. For objects, explain the purpose of the property group and relationships between fields.
 
-## 8. Xác thực dữ liệu sau khi nhận tool arguments
+## 8. Validating Data After Receiving Tool Arguments
 
-Ngay cả khi đối số được parse thành Java object và đúng kiểu schema, dữ liệu vẫn có thể sai hoặc không được phép sử dụng.
+Even when arguments parse into a Java object and conform to the schema, the data can still be wrong or unauthorized.
 
-Ví dụ, `minimum = 10` và `maximum = 5` đều là số nguyên hợp lệ, nhưng khoảng tìm kiếm không hợp lệ. Mã kho `HANOI` có thể là enum hợp lệ nhưng người dùng hiện tại không có quyền xem kho đó.
+For example, `minimum = 10` and `maximum = 5` are both valid integers, yet the search range is invalid. Warehouse code `HANOI` may be a valid enum value, yet the current user may lack permission to view that warehouse.
 
-Ứng dụng cần kiểm tra theo nhiều lớp:
+The application must validate across multiple layers:
 
-| Lớp | Nội dung kiểm tra | Ví dụ |
+| Layer | What Is Checked | Example |
 |---|---|---|
-| Kiểu và cấu trúc | Có parse được và đúng kiểu không? | `limit` phải là số nguyên |
-| Giá trị | Có nằm trong phạm vi cho phép không? | `limit` từ 1 đến 50 |
-| Quan hệ trường | Các trường có nhất quán không? | `minimum <= maximum` |
-| Tồn tại | Tài nguyên có thực sự tồn tại không? | SKU có trong catalog |
-| Phân quyền | Người dùng có quyền thao tác không? | Tenant có quyền xem kho |
-| Trạng thái nghiệp vụ | Trạng thái hiện tại có cho phép không? | Đơn chưa bị hủy |
+| Type and structure | Is it parseable and the right type? | `limit` must be an integer |
+| Value | Is it within the allowed range? | `limit` from 1 to 50 |
+| Cross-field consistency | Are fields mutually consistent? | `minimum <= maximum` |
+| Existence | Does the resource actually exist? | SKU exists in catalog |
+| Authorization | Is the user permitted to act? | Tenant can view the warehouse |
+| Business state | Does current state permit the action? | Order is not cancelled |
 
-Có thể dùng Bean Validation như `@NotBlank`, `@Min`, `@Max` và validator tùy chỉnh trong lớp nghiệp vụ. Không giả định mọi annotation validation đều tự động chuyển thành ràng buộc JSON Schema; hãy kiểm tra schema được sinh ra. Dù schema có thể biểu diễn một giới hạn, backend vẫn cần thực hiện validation trước khi gọi service hoặc ghi dữ liệu.
+You can use Bean Validation annotations such as `@NotBlank`, `@Min`, `@Max`, and custom validators in the business layer. Do not assume all validation annotations are automatically translated into JSON Schema constraints; inspect the generated schema. Even when a schema expresses a bound, the backend must still validate before calling services or writing data.
 
-Các giá trị tin cậy như tenant ID, user ID và vai trò nên lấy từ security context hoặc `ToolContext` do máy chủ tạo. Không khai báo chúng thành trường đầu vào để mô hình tự cung cấp.
+Trusted values such as tenant ID, user ID, and roles should come from the security context or server-created `ToolContext`. Never declare them as input fields for the model to supply.
 
-## 9. Kiểm tra schema thực tế và kiểm thử
+## 9. Inspecting the Real Schema and Testing
 
-Schema được sinh tự động có thể thay đổi theo phiên bản Spring AI, Jackson, kiểu dữ liệu và provider. Nên kiểm tra định nghĩa thực tế thay vì chỉ kiểm tra chữ ký Java.
+Auto-generated schemas can vary across Spring AI versions, Jackson versions, data types, and providers. Inspect the actual definition rather than relying solely on the Java signature.
 
-Một bộ kiểm thử hữu ích gồm:
+A useful test suite covers:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| String hợp lệ | Chuỗi được parse đúng, giữ đúng mã |
-| String rỗng hoặc quá dài | Backend từ chối theo quy tắc |
-| Integer hợp lệ | Giá trị được ánh xạ thành kiểu số nguyên |
-| Number ngoài phạm vi | Validation từ chối trước khi truy cập dữ liệu |
-| Boolean | Chỉ nhận giá trị boolean hợp lệ |
-| Enum hợp lệ | Giá trị ánh xạ đúng hằng enum |
-| Enum ngoài danh sách | Không gọi service |
-| Object lồng nhau | Các thuộc tính con được chuyển đổi chính xác |
-| Optional bị bỏ qua | Ứng dụng dùng giá trị mặc định đúng |
-| Null | Được xử lý theo hợp đồng nullable đã định |
-| Mảng rỗng/quá lớn | Kiểm tra số phần tử và giới hạn request |
-| Sai quyền | Callback từ chối trước khi truy cập tài nguyên |
+| Valid string | String parses properly, code preserved accurately |
+| Blank or oversized string | Backend rejects per rules |
+| Valid integer | Value maps to integer type |
+| Out-of-range number | Validation rejects before data access |
+| Boolean | Only valid boolean values accepted |
+| Valid enum | Value maps to the right enum constant |
+| Unlisted enum | Service is not called |
+| Nested object | Nested properties convert accurately |
+| Omitted optional field | Application applies the right default |
+| Null | Handled per defined nullable contract |
+| Empty/oversized array | Element count and request limits enforced |
+| Unauthorized access | Callback rejects before accessing resources |
 
-Ví dụ kiểm tra validation của một bộ lọc:
+Example of testing filter validation:
 
 ~~~java
 @Test
@@ -549,37 +549,36 @@ void rejectsInvalidQuantityRange() {
 }
 ~~~
 
-Ngoài unit test cho validation, nên có integration test dùng model giả lập hoặc tool call có đối số xác định để xác minh:
+Beyond unit tests for validation, write integration tests using a mock model or deterministic tool call arguments to verify:
 
-1. Tool definition được gửi cùng prompt.
-2. Input schema có tên trường, kiểu và mô tả như mong đợi.
-3. Tool arguments được chuyển thành kiểu Java đúng.
-4. `ToolContext` không xuất hiện trong schema đầu vào của mô hình.
-5. Callback chỉ gọi service sau khi validation và phân quyền thành công.
-6. Tool result được trả về cuộc hội thoại với dữ liệu cần thiết.
+1. The tool definition is sent along with the prompt.
+2. The input schema has the expected field names, types, and descriptions.
+3. Tool arguments convert into the right Java types.
+4. `ToolContext` does not appear in the model's input schema.
+5. The callback invokes the service only after validation and authorization succeed.
+6. The tool result is returned to the conversation with the necessary data.
 
-Nếu cần log schema để chẩn đoán, chỉ log định nghĩa không chứa dữ liệu nhạy cảm và không log API key hay tool arguments của người dùng trong production.
+If you log schemas for diagnostics, log only definitions without sensitive data, and never log API keys or user tool arguments in production.
 
-## 10. Nguyên tắc thiết kế schema dễ dùng và an toàn
+## 10. Principles for Designing Usable and Safe Schemas
 
-- Dùng kiểu nguyên thủy và wrapper đúng với ý nghĩa dữ liệu.
-- Dùng `String` cho mã hoặc văn bản; mô tả định dạng rõ ràng.
-- Dùng enum cho tập lựa chọn nhỏ, ổn định và có giới hạn.
-- Dùng record/POJO cho nhóm thuộc tính có quan hệ; tránh chuỗi JSON tự do khi cấu trúc đã biết.
-- Dùng List hoặc mảng khi cần nhiều phần tử cùng kiểu và giới hạn kích thước.
-- Đặt tên trường theo ngôn ngữ nghiệp vụ, tránh tên mơ hồ.
-- Khai báo required/optional có chủ đích; phân biệt trường bị bỏ qua và `null`.
-- Không đưa thông tin xác thực hoặc quyền hạn vào schema.
-- Xác thực kiểu, giá trị, quan hệ trường, tồn tại và quyền ở backend.
-- Kiểm tra schema thực tế được sinh ra sau khi nâng cấp Spring AI hoặc Jackson.
-- Giữ input schema nhỏ và rõ để mô hình có thể tạo arguments chính xác.
+- Use primitive and wrapper types that match data semantics.
+- Use `String` for codes or text; describe formats clearly.
+- Use enums for small, stable, finite sets of choices.
+- Use records/POJOs for related attribute groups; avoid free-form JSON strings when the structure is known.
+- Use `List` or arrays when multiple items of the same type are needed, and cap collection sizes.
+- Name fields using domain language and avoid vague names.
+- Declare required/optional status intentionally; distinguish omitted fields from `null`.
+- Never place authentication info or permissions in the schema.
+- Validate types, values, cross-field rules, existence, and permissions on the backend.
+- Inspect the generated schema after upgrading Spring AI or Jackson.
+- Keep input schemas small and clear so the model can generate accurate arguments.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): khai báo `@Tool`, `@ToolParam`, input schema, `ToolCallback` và cách thực thi tool.
-- [Spring AI — Tool Context](https://docs.spring.io/spring-ai/reference/api/tools.html#_tool_context): truyền dữ liệu ngữ cảnh server-side cho tool mà không yêu cầu mô hình cung cấp.
-- [JSON Schema — Types](https://json-schema.org/understanding-json-schema/reference/type): các kiểu string, number, integer, boolean, object và array.
-- [JSON Schema — Enumerated values](https://json-schema.org/understanding-json-schema/reference/enum): giới hạn giá trị của một thuộc tính bằng enum.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): declaring `@Tool`, `@ToolParam`, input schemas, `ToolCallback`, and tool execution.
+- [Spring AI — Tool Context](https://docs.spring.io/spring-ai/reference/api/tools.html#_tool_context): passing server-side context data to tools without asking the model to supply it.
+- [JSON Schema — Types](https://json-schema.org/understanding-json-schema/reference/type): `string`, `number`, `integer`, `boolean`, `object`, and `array` types.
+- [JSON Schema — Enumerated values](https://json-schema.org/understanding-json-schema/reference/enum): restricting a property's values using `enum`.
 
-Schema là hợp đồng đầu vào giữa mô hình và ứng dụng. Hãy thiết kế nó rõ ràng để mô hình dễ tạo yêu cầu, đồng thời giữ việc xác thực và quyết định thực thi ở phía máy chủ.
-
+The schema is the input contract between the model and the application. Design it clearly so the model can form requests easily, while keeping validation and execution decisions on the server side.

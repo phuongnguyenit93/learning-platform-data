@@ -1,65 +1,65 @@
-# Chính sách giữ dữ liệu, sao lưu và xóa theo yêu cầu dịch vụ
+# Data Retention, Backup, and Deletion Policies by Service Requirements
 
-Khi nền tảng yêu cầu thu hồi một service instance, service broker phải xử lý cả tài nguyên hạ tầng lẫn dữ liệu mà tài nguyên đó chứa. Xóa một database, cache hoặc object storage không đơn giản là gọi API delete của nhà cung cấp rồi đánh dấu instance đã hoàn tất. Broker cần biết dữ liệu nào phải xóa, dữ liệu nào được giữ theo hợp đồng, có cần sao lưu trước khi xóa hay không, bản sao lưu tồn tại trong bao lâu và làm thế nào để chứng minh yêu cầu xóa đã được thực hiện.
+When the platform requests deprovisioning a service instance, the service broker must handle both the infrastructure resources and the data contained within them. Deleting a database, cache, or object storage is not as simple as calling a provider's delete API and marking the instance complete. The broker needs to know which data must be deleted, which data is retained under contract, whether a backup is required before deletion, how long backups persist, and how to prove deletion requests were fulfilled.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, chính sách giữ dữ liệu và xóa dữ liệu là một phần của vòng đời dịch vụ theo Open Service Broker API (OSB API). Chính sách cần được xác định theo service, plan, tenant và nghĩa vụ áp dụng; được thực thi nhất quán trong thao tác deprovision; đồng thời có thể kiểm tra, truy vết và phục hồi khi nhà cung cấp xử lý bất đồng bộ.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, data retention and deletion policies are part of the service lifecycle under the Open Service Broker API (OSB API). Policies must be defined by service, plan, tenant, and applicable obligations; enforced consistently during deprovisioning; and auditable, traceable, and recoverable when providers process asynchronously.
 
-Bài học này trình bày cách xây dựng chính sách retention, backup và deletion; thiết kế quy trình thu hồi; xử lý bản sao lưu, replica, secret và metadata; cùng các nguyên tắc triển khai trong Spring Cloud Open Service Broker.
+This lesson covers how to design retention, backup, and deletion policies; structure the reclamation workflow; handle backups, replicas, secrets, and metadata; and apply implementation principles in Spring Cloud Open Service Broker.
 
-## 1. Deprovision là kết thúc vòng đời tài nguyên
+## 1. Deprovision as the end of the resource lifecycle
 
-Trong OSB API, nền tảng yêu cầu broker thu hồi một service instance thông qua thao tác deprovision. Với API v2, endpoint có dạng:
+In the OSB API, the platform asks the broker to reclaim a service instance via the deprovision operation. For API v2, the endpoint has the form:
 
 ~~~http
 DELETE /v2/service_instances/{instance_id}?service_id={service_id}&plan_id={plan_id}&accepts_incomplete=true
 ~~~
 
-Nền tảng gửi định danh instance cùng thông tin service và plan theo hợp đồng. Broker tìm trạng thái instance, kiểm tra điều kiện thu hồi và điều phối việc xóa tài nguyên ở nhà cung cấp.
+The platform sends the instance identifier along with service and plan information per the contract. The broker looks up the instance state, checks reclamation preconditions, and orchestrates deleting resources at the provider.
 
-Một quy trình deprovision có thể bao gồm:
+A deprovision workflow may include:
 
-1. Xác nhận instance tồn tại và thuộc service, plan tương ứng.
-2. Kiểm tra trạng thái hiện tại và các operation đang chạy.
-3. Xác nhận các binding đã được xử lý theo quy trình của nền tảng và broker.
-4. Đánh giá chính sách backup, retention, legal hold và yêu cầu xóa.
-5. Thu hồi credentials, quyền truy cập và các tài nguyên phụ.
-6. Xóa hoặc lên lịch xóa tài nguyên chính tại provider.
-7. Xử lý snapshot, replica, backup và dữ liệu dẫn xuất theo chính sách.
-8. Xác nhận kết quả, lưu bằng chứng vận hành và cập nhật trạng thái instance.
+1. Confirming the instance exists and belongs to the corresponding service and plan.
+2. Checking the current state and any running operations.
+3. Confirming bindings have been handled according to platform and broker workflows.
+4. Evaluating backup, retention, legal hold, and deletion policies.
+5. Revoking credentials, access permissions, and auxiliary resources.
+6. Deleting or scheduling deletion of the primary resource at the provider.
+7. Handling snapshots, replicas, backups, and derived data per policy.
+8. Confirming outcomes, recording operational evidence, and updating instance state.
 
-Deprovision không đồng nghĩa với việc chỉ xóa một bản ghi trong database của broker. Broker phải điều phối tài nguyên thực tế và theo dõi kết quả cho đến khi đạt trạng thái mà hợp đồng dịch vụ cam kết.
+Deprovision does not mean merely deleting a record in the broker's database. The broker must orchestrate the actual resources and track results until reaching the state committed in the service contract.
 
-### Phân biệt unbind và deprovision
+### Distinguishing unbind and deprovision
 
-Unbind thu hồi một binding cụ thể, thường bao gồm user, credential, role hoặc quyền truy cập được cấp cho một ứng dụng. Deprovision thu hồi service instance và tài nguyên do instance đó quản lý.
+Unbind revokes a specific binding, typically including a user, credentials, roles, or access permissions granted to an application. Deprovision reclaims the service instance and resources managed by that instance.
 
-Hai thao tác có liên quan nhưng khác phạm vi:
+These operations are related but differ in scope:
 
-| Thao tác | Phạm vi | Ví dụ |
+| Operation | Scope | Example |
 |---|---|---|
-| Unbind | Một consumer/binding | Thu hồi user ứng dụng và credential của nó |
-| Deprovision | Toàn bộ service instance | Xóa database và tài nguyên liên quan |
-| Retention | Dữ liệu được giữ theo thời hạn/chính sách | Giữ snapshot mã hóa trong 7 ngày nếu hợp đồng cho phép |
-| Purge | Xóa dữ liệu khỏi các nơi lưu giữ được quản lý | Xóa snapshot, replica và bản sao tạm theo lịch |
+| Unbind | One consumer/binding | Revoke the application user and its credentials |
+| Deprovision | Entire service instance | Delete the database and associated resources |
+| Retention | Data kept per duration/policy | Keep encrypted snapshots for 7 days if permitted by contract |
+| Purge | Delete data from managed storage locations | Delete expired snapshots, replicas, and temporary copies on schedule |
 
-Nền tảng thường thực hiện unbind trước deprovision. Broker vẫn cần kiểm tra trạng thái binding trong kho dữ liệu của mình để tránh xóa instance khi còn quyền truy cập chưa được thu hồi. Chi tiết hành vi và mã lỗi phải tuân theo phiên bản OSB API cùng nền tảng tích hợp thực tế.
+The platform usually executes unbind before deprovision. The broker still needs to check binding state in its data store to avoid deleting an instance while unrevoked access permissions remain. Exact behavior and error codes must adhere to the OSB API version and the integrated platform.
 
-## 2. Xây dựng chính sách dữ liệu theo service và plan
+## 2. Designing data policies by service and plan
 
-Không nên áp dụng một chính sách retention giống nhau cho mọi dịch vụ. Database giao dịch, cache tạm thời, object storage và message broker có đặc tính dữ liệu khác nhau.
+You should not apply the same retention policy to every service. Transactional databases, ephemeral caches, object storage, and message brokers have different data characteristics.
 
-Một chính sách cần trả lời rõ:
+A policy must clearly answer:
 
-- Dữ liệu nào thuộc service instance?
-- Khi deprovision, dữ liệu được xóa ngay, giữ trong một khoảng thời gian hay sao lưu trước?
-- Backup có được tạo tự động hay chỉ khi người dùng yêu cầu?
-- Backup được mã hóa bằng khóa nào và ai có quyền khôi phục?
-- Thời hạn lưu backup và thời điểm purge là bao lâu?
-- Có ngoại lệ do legal hold, điều tra sự cố hoặc nghĩa vụ lưu trữ không?
-- Sau khi xóa, dữ liệu còn tồn tại trong replica, log, cache, export hoặc backup nào?
-- Người dùng có thể yêu cầu xóa sớm hoặc tải bản sao trước khi thu hồi không?
+- Which data belongs to the service instance?
+- Upon deprovision, is data deleted immediately, retained for a period, or backed up first?
+- Are backups created automatically or only when requested by the user?
+- Which key encrypts backups and who has restore permissions?
+- How long is the backup retention period and when does purging happen?
+- Are there exceptions for legal holds, incident investigations, or retention obligations?
+- After deletion, does data still exist in any replicas, logs, caches, exports, or backups?
+- Can users request early deletion or download a copy before reclamation?
 
-Một policy nội bộ có thể mô tả như sau:
+An internal policy could be described as follows:
 
 ~~~yaml
 retention:
@@ -79,107 +79,107 @@ retention:
     restore-after-deprovision: restricted
 ~~~
 
-Đây là cấu hình minh họa cho ứng dụng broker, không phải schema chuẩn của OSB API. Tên trường, thời hạn và hành vi phải được điều chỉnh theo hợp đồng dịch vụ, chính sách tổ chức, nhà cung cấp và nghĩa vụ pháp lý áp dụng.
+This is an illustrative configuration for a broker application, not a standard OSB API schema. Field names, durations, and behaviors must be tailored to the service contract, organizational policies, providers, and applicable legal obligations.
 
-### Chính sách phải minh bạch với người sử dụng
+### Policies must be transparent to users
 
-Nếu plan giữ backup trong 7 ngày sau khi thu hồi, thông tin này cần được công bố trong tài liệu dịch vụ hoặc giao diện quản trị phù hợp. Người dùng cần biết:
+If a plan retains backups for 7 days after reclamation, this information must be published in service documentation or an appropriate admin interface. Users need to know:
 
-- Backup có được tạo hay không.
-- Backup giữ trong bao lâu.
-- Có phát sinh chi phí lưu trữ không.
-- Ai được phép yêu cầu restore.
-- Khi nào dữ liệu được purge vĩnh viễn theo khả năng của provider.
-- Dữ liệu nào có thể được giữ lại vì nghĩa vụ pháp lý hoặc vận hành.
+- Whether backups are created.
+- How long backups are kept.
+- Whether storage costs apply.
+- Who is allowed to request a restore.
+- When data is permanently purged based on provider capabilities.
+- Which data may be retained for legal or operational obligations.
 
-Không nên âm thầm giữ bản sao dữ liệu vô thời hạn sau deprovision. Nếu có retention, cần có mục đích, thời hạn, quyền truy cập và cơ chế purge rõ ràng.
+Never silently retain copies of data indefinitely after deprovision. If retention exists, it must have a clear purpose, duration, access controls, and purge mechanism.
 
-## 3. Phân loại dữ liệu trước khi xóa
+## 3. Classifying data before deletion
 
-Một service instance thường có nhiều loại dữ liệu nằm ở các hệ thống khác nhau. Muốn xóa đúng, broker cần lập danh mục dữ liệu và xác định nguồn chịu trách nhiệm.
+A service instance often holds multiple types of data across different systems. To delete accurately, the broker needs a data inventory and must identify the responsible source.
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý cần xem xét |
+| Data group | Examples | Handling to consider |
 |---|---|---|
-| Dữ liệu chính | Database rows, object, message | Xóa hoặc giữ theo policy đã công bố |
-| Tài nguyên phụ | Volume, replica, shard, queue | Xóa cùng instance hoặc theo quy trình riêng |
-| Binding và secret | Username, password, token, certificate | Thu hồi quyền và xóa secret theo policy |
-| Backup và snapshot | Database dump, volume snapshot | Giữ theo retention hoặc purge |
-| Dữ liệu tạm | Export, staging file, temporary volume | Xóa sau khi thao tác hoàn tất hoặc hết TTL |
-| Metadata broker | Instance ID, plan, provider resource ID, operation | Giữ tối thiểu để audit và đối soát |
-| Log và audit | Event, access log, operation history | Áp dụng retention riêng, tránh lưu payload nhạy cảm |
-| Dữ liệu dẫn xuất | Cache, search index, analytics copy | Xác định chủ sở hữu và gửi yêu cầu xóa phù hợp |
+| Primary data | Database rows, objects, messages | Delete or retain per published policy |
+| Auxiliary resources | Volumes, replicas, shards, queues | Delete with the instance or via separate workflow |
+| Bindings and secrets | Usernames, passwords, tokens, certificates | Revoke permissions and delete secrets per policy |
+| Backups and snapshots | Database dumps, volume snapshots | Retain per retention or purge |
+| Temporary data | Exports, staging files, temporary volumes | Delete once operation finishes or TTL expires |
+| Broker metadata | Instance ID, plan, provider resource ID, operation | Retain minimally for auditing and reconciliation |
+| Logs and audits | Events, access logs, operation history | Apply separate retention, avoid storing sensitive payloads |
+| Derived data | Caches, search indexes, analytics copies | Identify owner and issue appropriate deletion requests |
 
-Không phải tất cả dữ liệu trong bảng đều do broker trực tiếp lưu. Broker cần biết hệ thống nào sở hữu từng loại dữ liệu và adapter nào chịu trách nhiệm yêu cầu xóa.
+Not all data in this table is stored directly by the broker. The broker must know which system owns each data type and which adapter is responsible for issuing deletions.
 
-### Tách dữ liệu nghiệp vụ khỏi metadata vận hành
+### Separating business data from operational metadata
 
-Sau khi xóa database, broker có thể vẫn cần giữ một tombstone hoặc bản ghi tối thiểu để:
+After deleting a database, the broker may still need to keep a tombstone or minimal record to:
 
-- Nhận diện request deprovision được gửi lại.
-- Tránh tạo lại tài nguyên khi xử lý retry cũ.
-- Đối soát với provider khi kết quả xóa chưa rõ.
-- Chứng minh operation đã hoàn tất.
-- Phục vụ audit theo thời hạn được phép.
+- Recognize retried deprovision requests.
+- Avoid recreating resources when processing stale retries.
+- Reconcile with the provider when deletion outcomes are unclear.
+- Prove the operation completed.
+- Support auditing within allowed retention periods.
 
-Tombstone không nên chứa dữ liệu nghiệp vụ hoặc credentials. Chỉ lưu các định danh, trạng thái, fingerprint, thời điểm và tham chiếu cần thiết theo chính sách retention của metadata.
+A tombstone must not contain business data or credentials. Store only identifiers, states, fingerprints, timestamps, and references required under metadata retention policy.
 
-## 4. Backup trước khi deprovision
+## 4. Backing up before deprovision
 
-Backup trước khi xóa có thể giúp khôi phục khi người dùng thu hồi nhầm hoặc cần di chuyển dữ liệu. Tuy nhiên, không phải mọi dịch vụ đều nên tự động backup trước khi deprovision.
+Backing up before deletion can enable recovery if a user accidentally deprovisions or needs to migrate data. However, not every service should automatically create a backup before deprovisioning.
 
-Một số trường hợp backup có ích:
+Cases where a backup is useful:
 
-- Database lưu dữ liệu quan trọng và plan có chính sách recovery window.
-- Người dùng đã đăng ký yêu cầu export trước khi thu hồi.
-- Quy trình chuyển đổi nhà cung cấp cần snapshot nhất quán.
-- Hợp đồng dịch vụ yêu cầu lưu bản sao trong một thời hạn cụ thể.
+- The database stores critical data and the plan specifies a recovery window.
+- The user opted into an export request before reclamation.
+- A provider migration workflow requires a consistent snapshot.
+- The service contract mandates retaining a copy for a specified period.
 
-Một số trường hợp không nên tự động tạo backup:
+Cases where automatic backups should not be created:
 
-- Cache hoặc dữ liệu tạm có thể tái tạo.
-- Người dùng yêu cầu xóa dữ liệu ngay và không có nghĩa vụ giữ bản sao.
-- Backup sẽ tạo bản sao dữ liệu nhạy cảm vượt phạm vi cho phép.
-- Nhà cung cấp không hỗ trợ snapshot nhất quán hoặc không thể bảo vệ bản sao phù hợp.
+- Caches or ephemeral data that can be regenerated.
+- The user requested immediate data deletion with no retention obligation.
+- Backing up would copy sensitive data beyond authorized boundaries.
+- The provider does not support consistent snapshots or cannot adequately protect the copy.
 
-Chính sách nên phân biệt **backup-before-delete** với **backup-required**. Một policy có thể cho phép tạo backup nếu người dùng chọn, nhưng không bắt buộc. Nếu backup là bắt buộc, deprovision chỉ được tiếp tục sau khi backup hoàn tất và được xác minh, trừ khi có quy trình ngoại lệ được phê duyệt.
+Policies should distinguish **backup-before-delete** from **backup-required**. A policy might allow creating a backup if chosen by the user without making it mandatory. If backup is mandatory, deprovisioning must proceed only after the backup completes and is verified, unless an approved exception process exists.
 
-### Backup cần có tính nhất quán
+### Backups must be consistent
 
-Với database, snapshot ở cấp volume chưa chắc tạo ra backup nhất quán về mặt ứng dụng. Có thể cần checkpoint, flush, transaction log hoặc cơ chế snapshot do database/provider hỗ trợ.
+For databases, a volume-level snapshot does not necessarily produce an application-consistent backup. Checkpoints, flushes, transaction logs, or database/provider-supported snapshot mechanisms may be needed.
 
-Với object storage, cần xác định tập object, version, multipart upload và metadata cần sao lưu.
+For object storage, specify the set of objects, versions, multipart uploads, and metadata to back up.
 
-Với message broker, cần cân nhắc queue, topic, offset, consumer state và retention của message. Sao lưu cấu hình broker không đồng nghĩa đã sao lưu toàn bộ message.
+For message brokers, consider queues, topics, offsets, consumer state, and message retention. Backing up broker configuration does not mean all messages have been backed up.
 
-Backup record nên lưu:
+Backup records should store:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| backupId | Định danh bản sao lưu |
-| instanceId | Service instance nguồn |
-| providerBackupId | ID snapshot/backup ở provider |
-| createdAt | Thời điểm tạo |
-| expiresAt | Thời điểm hết hạn |
-| encryptionKeyRef | Tham chiếu khóa mã hóa |
-| checksum/verification | Kết quả kiểm tra tính toàn vẹn |
-| state | CREATING, AVAILABLE, FAILED, EXPIRED hoặc trạng thái nội bộ |
-| retentionPolicyId | Chính sách quyết định thời hạn giữ |
+| backupId | Backup identifier |
+| instanceId | Source service instance |
+| providerBackupId | Snapshot/backup ID at the provider |
+| createdAt | Creation timestamp |
+| expiresAt | Expiration timestamp |
+| encryptionKeyRef | Reference to encryption key |
+| checksum/verification | Integrity verification result |
+| state | CREATING, AVAILABLE, FAILED, EXPIRED, or internal state |
+| retentionPolicyId | Policy governing retention duration |
 
-Không lưu khóa mã hóa hoặc secret trực tiếp trong record backup. Chỉ lưu tham chiếu đến hệ thống quản lý khóa.
+Do not store encryption keys or secrets directly in the backup record. Store only a reference to the key management system.
 
-## 5. Retention, legal hold và quyền xóa
+## 5. Retention, legal holds, and deletion rights
 
-Retention là khoảng thời gian dữ liệu được giữ lại theo mục đích đã xác định. Legal hold là trạng thái tạm ngăn việc xóa một số dữ liệu do nghĩa vụ pháp lý hoặc yêu cầu bảo toàn chứng cứ.
+Retention is the period data is kept for a defined purpose. A legal hold is a temporary state preventing deletion of specific data due to legal obligations or evidence preservation requirements.
 
-Hai khái niệm này cần được mô hình hóa riêng:
+These two concepts should be modeled separately:
 
-- **Retention period**: thời hạn giữ thông thường, ví dụ backup hết hạn sau 7 ngày.
-- **Legal hold**: ngoại lệ có phạm vi, lý do, người phê duyệt và thời điểm bắt đầu/kết thúc.
-- **Deletion request**: yêu cầu xóa từ chủ thể hoặc người có quyền theo hợp đồng.
-- **Purge schedule**: lịch xóa dữ liệu hết thời hạn.
-- **Retention exception**: ngoại lệ có căn cứ, được kiểm soát và có ngày rà soát.
+- **Retention period**: standard retention duration, e.g., backups expire after 7 days.
+- **Legal hold**: an exception with scope, reason, approver, and start/end timestamps.
+- **Deletion request**: deletion request from the data subject or authorized party under contract.
+- **Purge schedule**: schedule for deleting expired data.
+- **Retention exception**: justified, controlled exception with a review date.
 
-Một record legal hold có thể gồm:
+A legal hold record might include:
 
 ~~~json
 {
@@ -194,42 +194,42 @@ Một record legal hold có thể gồm:
 }
 ~~~
 
-Ví dụ chỉ minh họa metadata. Không nên đưa nội dung điều tra, dữ liệu cá nhân hoặc chi tiết nhạy cảm vào trường reason nếu mã lý do là đủ.
+This example illustrates metadata only. Do not put investigation details, personal data, or sensitive information into the reason field when a reason code suffices.
 
-Legal hold phải có phạm vi cụ thể. Một hold trên backup không nhất thiết cần ngăn thu hồi network endpoint hoặc thu hồi credentials. Ngược lại, không được xóa bản sao thuộc phạm vi hold chỉ vì service instance đã bị deprovision.
+Legal holds must have a specific scope. A hold on backups does not necessarily need to block revoking network endpoints or revoking credentials. Conversely, copies covered by a hold must not be deleted merely because the service instance was deprovisioned.
 
-Khi có deletion request, broker cần kiểm tra nghĩa vụ lưu giữ bắt buộc và chính sách hợp đồng. Nếu dữ liệu phải được giữ lại, cần giới hạn phạm vi và thời gian, ghi nhận lý do, thông báo theo quy trình và rà soát định kỳ. Không nên dùng legal hold như một cách giữ dữ liệu không thời hạn mà không có người chịu trách nhiệm.
+When receiving a deletion request, the broker must check mandatory retention obligations and contractual policies. If data must be retained, limit scope and duration, record the reason, notify per procedure, and review periodically. Never use legal holds as a way to keep data indefinitely without an accountable owner.
 
-## 6. Xóa mềm và xóa vật lý
+## 6. Soft delete and hard delete
 
-Xóa mềm (soft delete) thường đánh dấu tài nguyên hoặc bản ghi là đã thu hồi, đồng thời giữ một số dữ liệu trong thời hạn cho phép. Xóa vật lý (hard delete/purge) loại bỏ dữ liệu khỏi nơi lưu trữ được quản lý theo khả năng của hệ thống.
+Soft delete typically marks a resource or record as deprovisioned while retaining certain data for an allowed period. Hard delete (purge) removes data from managed storage according to system capabilities.
 
-Hai bước có thể được tách ra:
+The two phases can be separated:
 
-1. **Deprovision**: ngừng cung cấp service instance, thu hồi quyền truy cập và xóa hoặc vô hiệu hóa tài nguyên chính.
-2. **Purge**: xóa backup, snapshot, replica, export và metadata hết hạn theo lịch retention.
+1. **Deprovision**: stop serving the service instance, revoke access, and delete or disable the primary resource.
+2. **Purge**: delete expired backups, snapshots, replicas, exports, and metadata according to the retention schedule.
 
-Không nên coi soft delete là hoàn thành yêu cầu xóa nếu người dùng được hứa rằng dữ liệu sẽ bị xóa vĩnh viễn ngay. Ngược lại, nếu policy quy định một recovery window, cần giải thích rõ dữ liệu còn được giữ trong khoảng thời gian đó và ai có quyền khôi phục.
+Do not treat soft delete as fulfilling a deletion request if users were promised data would be permanently deleted immediately. Conversely, if policy defines a recovery window, clearly explain that data remains retained during that window and who has permission to restore.
 
-Một số provider không xóa vật lý ngay lập tức khi nhận API delete. Họ có thể đánh dấu resource là deleting, chờ background job hoặc giữ snapshot theo chính sách riêng. Broker phải phân biệt trạng thái yêu cầu đã được tiếp nhận với trạng thái dữ liệu đã được purge.
+Some providers do not physically erase immediately upon receiving a delete API call. They may mark the resource as deleting, wait for a background job, or retain snapshots under their own policy. The broker must distinguish between request acceptance and confirmed data purge.
 
 ### Cryptographic erasure
 
-Nếu dữ liệu được mã hóa bằng khóa riêng cho từng instance hoặc nhóm dữ liệu, việc hủy khóa có thể khiến dữ liệu còn trên storage không thể giải mã. Đây là một kỹ thuật hỗ trợ xóa dữ liệu, nhưng chỉ có ý nghĩa khi:
+If data is encrypted with a key dedicated to each instance or data group, destroying the key can render remaining storage data undecryptable. This is a supporting technique for data erasure, though it is meaningful only when:
 
-- Mọi bản sao cần xóa đều được mã hóa bằng khóa nằm trong phạm vi kiểm soát.
-- Không tồn tại bản sao plaintext hoặc khóa phụ có thể khôi phục dữ liệu.
-- Khóa không được backup hoặc nhân bản ngoài chính sách.
-- Hệ thống quản lý khóa xác nhận thao tác hủy khóa.
-- Quy trình có bằng chứng và audit trail.
+- Every copy requiring erasure is encrypted with keys within controlled scope.
+- No plaintext copies or secondary keys exist that could recover the data.
+- Keys are not backed up or replicated outside policy.
+- The key management system confirms key destruction.
+- The workflow produces evidence and an audit trail.
 
-Cryptographic erasure không thay thế việc xóa resource, metadata, bản sao plaintext và các bản sao do provider quản lý ngoài phạm vi khóa đó.
+Cryptographic erasure does not replace deleting resources, metadata, plaintext copies, and provider-managed copies outside that key's scope.
 
-## 7. Xây dựng quy trình deprovision theo state machine
+## 7. Building the deprovision workflow with a state machine
 
-Xóa dữ liệu thường có nhiều bước và có thể chạy bất đồng bộ. Broker nên lưu tiến độ từng bước thay vì chỉ có một cờ deleted.
+Data deletion often involves multiple steps and can run asynchronously. The broker should persist per-step progress instead of using a single `deleted` flag.
 
-Một state machine nội bộ có thể là:
+An internal state machine could look like:
 
 ~~~mermaid
 stateDiagram-v2
@@ -250,122 +250,122 @@ stateDiagram-v2
     BLOCKED --> VALIDATING: condition resolved
 ~~~
 
-Các trạng thái này là mô hình nội bộ, không phải enum bắt buộc của OSB API. Broker ánh xạ chúng sang phản hồi đồng bộ hoặc bất đồng bộ và trạng thái last operation theo hợp đồng.
+These states are an internal model, not mandatory OSB API enums. The broker maps them to synchronous or asynchronous responses and last operation states per the contract.
 
-### Các bước thực thi
+### Execution steps
 
-**Bước 1: Khóa instance và tạo operation**
+**Step 1: Lock the instance and create the operation**
 
-Tạo operation deprovision ổn định, lưu instance ID, request fingerprint, policy version và thời điểm bắt đầu. Ngăn update hoặc bind mới khi instance đang thu hồi.
+Create a stable deprovision operation, recording the instance ID, request fingerprint, policy version, and start time. Block new updates or binds while the instance is deprovisioning.
 
-**Bước 2: Kiểm tra binding và quyền truy cập**
+**Step 2: Check bindings and access permissions**
 
-Xác định binding còn tồn tại, thu hồi credential hoặc yêu cầu nền tảng hoàn tất unbind theo hợp đồng. Thu hồi quyền trực tiếp ở provider nếu policy yêu cầu.
+Identify remaining bindings, revoke credentials, or require the platform to complete unbinds per contract. Revoke permissions directly at the provider if policy requires.
 
-**Bước 3: Đánh giá retention và backup**
+**Step 3: Evaluate retention and backups**
 
-Đọc policy áp dụng cho instance, kiểm tra legal hold và quyết định có cần tạo backup. Nếu backup bắt buộc, chờ provider xác nhận backup đã sẵn sàng và kiểm tra tính toàn vẹn.
+Read the policy applicable to the instance, check legal holds, and decide whether a backup is needed. If backup is mandatory, wait for the provider to confirm the backup is ready and verify integrity.
 
-**Bước 4: Xóa tài nguyên chính**
+**Step 4: Delete the primary resource**
 
-Gọi provider adapter để xóa resource. Nếu provider trả operation ID, lưu lại và theo dõi tiến độ. Nếu timeout, không giả định thao tác thất bại; chuyển sang trạng thái chưa xác định và reconcile.
+Call the provider adapter to delete the resource. If the provider returns an operation ID, store it and track progress. On timeout, do not assume the operation failed; transition to an unknown state and reconcile.
 
-**Bước 5: Xử lý dữ liệu phụ**
+**Step 5: Handle auxiliary data**
 
-Xóa replica, volume, temporary export, credential, secret, cache và tài nguyên phụ theo dependency graph. Không xóa backup còn trong thời hạn retention hoặc thuộc legal hold.
+Delete replicas, volumes, temporary exports, credentials, secrets, caches, and auxiliary resources following the dependency graph. Do not delete backups still within their retention period or under legal hold.
 
-**Bước 6: Ghi nhận kết quả và lên lịch purge**
+**Step 6: Record results and schedule purge**
 
-Khi tài nguyên chính được xác nhận đã xóa, lưu tombstone, kết quả operation và lịch purge. Công việc purge backup và dữ liệu còn lại có thể chạy bằng worker riêng.
+Once the primary resource is confirmed deleted, save the tombstone, operation outcome, and purge schedule. Purging remaining backups and data can run in a separate worker.
 
-**Bước 7: Hoàn tất và lưu audit**
+**Step 7: Complete and record audit**
 
-Khi các điều kiện deprovision theo hợp đồng hoàn tất, trả kết quả cho nền tảng. Lưu bằng chứng cần thiết trong thời hạn audit, không giữ dữ liệu nghiệp vụ đã bị yêu cầu xóa.
+When contractual deprovision conditions are met, return the outcome to the platform. Retain required evidence for the audit period without keeping business data requested to be deleted.
 
-## 8. Xử lý bất đồng bộ trong deprovision
+## 8. Asynchronous processing in deprovision
 
-Provider có thể cần thời gian để xóa database lớn, giải phóng volume hoặc xóa snapshot. Nếu client OSB cho phép bất đồng bộ, broker có thể tiếp nhận yêu cầu, trả operation ID và cho nền tảng truy vấn last operation.
+Providers may need time to delete large databases, release volumes, or remove snapshots. If the OSB client allows asynchronous operations, the broker can accept the request, return an operation ID, and let the platform poll last operation.
 
-Một record operation có thể gồm:
+An operation record may include:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| operationId | Định danh thao tác deprovision |
-| instanceId | Instance đang thu hồi |
-| policyVersion | Phiên bản retention/deletion policy áp dụng |
-| currentStep | Bước đang thực hiện |
-| providerOperationId | ID tác vụ xóa ở provider |
-| backupId | Backup được tạo nếu policy yêu cầu |
-| legalHoldState | Trạng thái hold tại thời điểm xử lý |
-| state | Trạng thái tổng thể |
-| startedAt, updatedAt | Thời điểm cập nhật |
-| failureCode | Mã lỗi đã làm sạch |
+| operationId | Deprovision operation identifier |
+| instanceId | Instance being deprovisioned |
+| policyVersion | Applied retention/deletion policy version |
+| currentStep | Currently executing step |
+| providerOperationId | Delete task ID at the provider |
+| backupId | Backup created if required by policy |
+| legalHoldState | Hold state at processing time |
+| state | Overall state |
+| startedAt, updatedAt | Update timestamps |
+| failureCode | Sanitized error code |
 
-Luồng bất đồng bộ:
+Asynchronous flow:
 
-1. Ghi instance ở trạng thái DEPROVISIONING và tạo operation.
-2. Ghi event vào outbox trong cùng transaction.
-3. Trả response async theo hợp đồng nếu request chấp nhận.
-4. Worker xử lý từng bước theo policy.
-5. Worker lưu checkpoint sau mỗi side effect.
-6. Last operation trả trạng thái đang chạy, thành công hoặc thất bại.
-7. Reconciliation tiếp quản operation bị treo hoặc có kết quả provider chưa rõ.
+1. Persist the instance in `DEPROVISIONING` state and create the operation.
+2. Write an outbox event in the same transaction.
+3. Return the async response per contract if accepted by the request.
+4. Worker executes each step according to policy.
+5. Worker saves a checkpoint after each side effect.
+6. Last operation returns in-progress, succeeded, or failed state.
+7. Reconciliation takes over stuck operations or indeterminate provider results.
 
-Nếu client không chấp nhận async mà provider không thể hoàn thành đồng bộ, broker cần trả lỗi theo quy tắc OSB API tương ứng. Không trả thành công chỉ vì đã đưa lệnh xóa vào queue.
+If the client does not accept async while the provider cannot complete synchronously, the broker must return an error per the applicable OSB API rules. Do not return success merely because the delete command was pushed to a queue.
 
-## 9. Idempotency và phục hồi khi xóa bị gián đoạn
+## 9. Idempotency and recovery when deletion is interrupted
 
-Nền tảng có thể gửi lại DELETE do timeout hoặc mất response. Deprovision cần idempotent: cùng instance và cùng yêu cầu thu hồi không được tạo nhiều side effect nguy hiểm.
+The platform may resend DELETE due to timeouts or lost responses. Deprovision must be idempotent: the same instance and same reclamation request must not trigger dangerous multiple side effects.
 
-Các quy tắc nên áp dụng:
+Rules to apply:
 
-- Cùng instance đang DEPROVISIONING: trả lại operation hiện có.
-- Instance đã được thu hồi: xử lý lặp theo ngữ nghĩa idempotent của OSB API và trạng thái broker.
-- Instance không tồn tại nhưng provider resource còn: chạy reconciliation theo external reference nếu có đủ bằng chứng sở hữu.
-- Cùng instance ID nhưng request không tương thích với bản ghi hiện tại: không xóa một tài nguyên khác.
-- Provider timeout sau lệnh delete: tra cứu trạng thái resource hoặc operation trước khi gửi lại.
-- Backup đã tạo nhưng xóa resource thất bại: giữ backup theo policy và tiếp tục xử lý hoặc dọn dẹp khi kết quả cuối cùng được xác định.
+- Same instance already `DEPROVISIONING`: return the existing operation.
+- Instance already deprovisioned: handle duplicates per OSB API idempotent semantics and broker state.
+- Instance missing while provider resource still exists: run reconciliation via external reference if ownership evidence is sufficient.
+- Same instance ID but request incompatible with the current record: do not delete a different resource.
+- Provider timeout after delete command: query resource or operation state before resending.
+- Backup created but resource delete failed: retain backup per policy and continue processing or clean up once final outcome is determined.
 
-Không dùng việc xóa bản ghi instance nội bộ làm dấu hiệu duy nhất rằng resource đã bị xóa. Giữ tombstone đủ lâu để nhận diện retry và tránh tạo lại tài nguyên do request cũ.
+Do not use deletion of the internal instance record as the sole indicator that the resource is gone. Keep a tombstone long enough to recognize retries and avoid recreating resources from stale requests.
 
-### Transactional outbox và dependency graph
+### Transactional outbox and dependency graph
 
-Nếu xóa cần nhiều bước, broker có thể lưu các task theo dependency:
+If deletion requires multiple steps, the broker can persist tasks according to dependencies:
 
 ~~~mermaid
 flowchart TD
-    Start["Deprovision operation"] --> Revoke["Thu hồi binding/credentials"]
-    Revoke --> Backup{"Backup bắt buộc?"}
-    Backup -->|Có| Snapshot["Tạo và xác minh backup"]
-    Backup -->|Không| Delete["Xóa tài nguyên chính"]
+    Start["Deprovision operation"] --> Revoke["Revoke bindings/credentials"]
+    Revoke --> Backup{"Backup required?"}
+    Backup -->|Yes| Snapshot["Create and verify backup"]
+    Backup -->|No| Delete["Delete primary resource"]
     Snapshot --> Delete
-    Delete --> Replica["Xóa replica và volume phụ"]
-    Replica --> Secret["Xóa secret và temporary export"]
-    Secret --> Retention["Đặt lịch purge backup theo policy"]
-    Retention --> Audit["Ghi audit và hoàn tất operation"]
+    Delete --> Replica["Delete replicas and auxiliary volumes"]
+    Replica --> Secret["Delete secrets and temporary exports"]
+    Secret --> Retention["Schedule backup purge per policy"]
+    Retention --> Audit["Record audit and complete operation"]
 ~~~
 
-Mỗi bước cần có trạng thái, retry policy và idempotency key riêng. Một bước hoàn tất không nên bị chạy lại theo cách tạo thêm backup hoặc xóa nhầm tài nguyên của instance khác.
+Each step needs its own state, retry policy, and idempotency key. A completed step should not re-execute in a way that creates extra backups or deletes another instance's resources.
 
-## 10. Bảo vệ backup, secret và dữ liệu còn giữ lại
+## 10. Protecting backups, secrets, and retained data
 
-Dữ liệu được giữ lại sau deprovision vẫn cần bảo vệ như dữ liệu đang hoạt động.
+Data retained after deprovision still requires the same protection as active data.
 
-- Mã hóa backup khi truyền và khi lưu.
-- Giới hạn quyền restore theo tenant, service role và quy trình phê duyệt.
-- Dùng khóa riêng hoặc phạm vi khóa phù hợp để tránh truy cập chéo tenant.
-- Ghi audit cho thao tác tạo, đọc, restore, export và purge backup.
-- Không lưu password hoặc secret trong backup metadata, log hay operation error.
-- Đặt TTL và lifecycle rule cho object storage chứa backup.
-- Kiểm tra quyền truy cập của provider support account và service account.
-- Xóa credential cũ và thu hồi token sau khi binding hoặc instance bị thu hồi.
-- Bảo đảm bản backup được khôi phục thử nghiệm theo lịch nếu đó là cam kết của dịch vụ.
+- Encrypt backups in transit and at rest.
+- Restrict restore permissions by tenant, service role, and approval workflow.
+- Use dedicated keys or proper key scoping to prevent cross-tenant access.
+- Audit backup creation, reading, restoration, export, and purge operations.
+- Never store passwords or secrets in backup metadata, logs, or operation errors.
+- Set TTLs and lifecycle rules on object storage holding backups.
+- Review access permissions of provider support accounts and service accounts.
+- Delete old credentials and revoke tokens once bindings or instances are deprovisioned.
+- Ensure backups are periodically test-restored if committed in the service offering.
 
-Nếu người dùng yêu cầu xóa dữ liệu, broker cần kiểm tra cả backup và bản sao. Xóa bản chính nhưng để bản export không kiểm soát hoặc bản snapshot tồn tại vô thời hạn sẽ không đáp ứng chính sách đã công bố.
+If a user requests data deletion, the broker must check both backups and copies. Deleting the primary copy while leaving unmanaged exports or indefinite snapshots fails to meet the published policy.
 
-## 11. Ví dụ mô hình hóa DeprovisionPolicy trong Java
+## 11. Modeling DeprovisionPolicy in Java
 
-Một model nội bộ có thể biểu diễn các lựa chọn retention:
+An internal model can represent retention choices:
 
 ~~~java
 public record DeprovisionPolicy(
@@ -392,9 +392,9 @@ public record DeprovisionPolicy(
 }
 ~~~
 
-Model này minh họa cấu hình policy, không phải kiểu dữ liệu có sẵn trong Spring Cloud Open Service Broker. Trong hệ thống thật, cần kiểm tra quyền chỉnh sửa policy, đơn vị thời gian, giá trị mặc định, thời điểm bắt đầu retention và cách xử lý policy version cũ.
+This model illustrates policy configuration, not a built-in type in Spring Cloud Open Service Broker. In a real system, validate policy modification permissions, time units, defaults, when retention starts, and how older policy versions are handled.
 
-Một service điều phối có thể có cấu trúc:
+A coordinating service may be structured as:
 
 ~~~java
 @Service
@@ -464,58 +464,57 @@ public class DeprovisionCoordinator {
 }
 ~~~
 
-Đây là skeleton minh họa ranh giới trách nhiệm; repository, service và exception là abstraction của ứng dụng. Phần kiểm tra legal hold trong ví dụ chỉ minh họa một policy có thể chặn xóa tài nguyên. Trong thực tế, hold có thể chỉ áp dụng cho dữ liệu hoặc backup cụ thể; broker cần đánh giá phạm vi hold trước khi quyết định bước nào được phép tiếp tục.
+This is a skeleton illustrating responsibility boundaries; repositories, services, and exceptions are application abstractions. The legal hold check in the example merely illustrates a policy that can block resource deletion. In practice, a hold may apply only to specific data or backups; the broker must evaluate hold scope before deciding which steps are allowed to proceed.
 
-Không giữ database transaction mở trong khi tạo backup hoặc gọi provider. Hãy reserve instance và ghi operation/outbox trong transaction ngắn, sau đó để worker xử lý các bước dài.
+Do not keep database transactions open while creating backups or calling providers. Reserve the instance and write the operation/outbox in a short transaction, then let workers execute long-running steps.
 
-## 12. Kiểm thử chính sách retention và deletion
+## 12. Testing retention and deletion policies
 
-Kiểm thử cần chứng minh dữ liệu được giữ hoặc xóa đúng policy, đồng thời thao tác deprovision có thể retry và phục hồi.
+Testing must prove that data is retained or deleted according to policy, and that deprovision operations can retry and recover.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Plan không yêu cầu backup | Không tạo backup ngoài chính sách |
-| Backup tùy chọn được bật | Tạo backup theo lựa chọn và policy |
-| Backup bắt buộc thất bại | Không xóa resource chính nếu policy yêu cầu backup trước |
-| Backup thành công | Lưu backup ID, thời hạn và trạng thái xác minh |
-| Legal hold chặn resource | Không thực hiện bước xóa nằm trong phạm vi hold |
-| Legal hold chỉ áp dụng backup | Xử lý các tài nguyên ngoài phạm vi hold theo policy |
-| Unbind chưa hoàn tất | Không thu hồi instance theo cách để lại credential hoạt động |
-| Provider delete timeout | Giữ trạng thái chưa xác định và reconcile |
-| Retry cùng deprovision | Trả operation hiện có hoặc kết quả đã hoàn tất |
-| Backup hết retention | Tạo purge task và xác nhận kết quả |
-| Replica hoặc export còn sót | Reconciliation phát hiện và xử lý |
-| Broker restart giữa quy trình | Worker tiếp tục từ checkpoint bền vững |
-| Tenant A yêu cầu restore | Không thể truy cập backup của tenant B |
-| Purge hoàn tất | Chỉ giữ metadata audit được phép theo retention |
+| Plan does not require backup | No extra backup created outside policy |
+| Optional backup enabled | Backup created per selection and policy |
+| Mandatory backup fails | Primary resource is not deleted if policy requires backup first |
+| Backup succeeds | Persists backup ID, expiration, and verification state |
+| Legal hold blocks resource | Deletion steps within hold scope are not executed |
+| Legal hold applies only to backup | Resources outside hold scope are processed per policy |
+| Unbind incomplete | Instance is not deprovisioned in a way leaving active credentials |
+| Provider delete times out | Retains indeterminate state and reconciles |
+| Retry same deprovision | Returns existing operation or completed result |
+| Backup retention expires | Creates purge task and confirms result |
+| Leftover replica or export | Reconciliation detects and handles it |
+| Broker restarts mid-workflow | Worker resumes from durable checkpoint |
+| Tenant A requests restore | Cannot access tenant B's backup |
+| Purge completes | Retains only audit metadata permitted under retention |
 
-Ngoài unit test cho policy evaluator, cần kiểm thử tích hợp với provider sandbox hoặc test double có thể mô phỏng backup, delete, timeout và eventual consistency. Kiểm tra số lần gọi provider, trạng thái operation, thời hạn backup, quyền truy cập và audit event.
+Besides unit tests for the policy evaluator, integration tests are needed with a provider sandbox or test doubles simulating backups, deletions, timeouts, and eventual consistency. Verify provider call counts, operation states, backup expirations, access permissions, and audit events.
 
-Một bài kiểm thử restore định kỳ có thể xác nhận backup thực sự dùng được. Backup có trạng thái AVAILABLE nhưng không thể restore sẽ không đáp ứng mục đích recovery.
+Periodic restore tests confirm backups are actually usable. A backup marked `AVAILABLE` that cannot be restored fails to meet recovery objectives.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-**Xóa bản ghi broker trước khi xóa tài nguyên provider.** Nếu provider từ chối hoặc timeout, broker mất thông tin để tiếp tục thu hồi. Hãy giữ trạng thái và tombstone cho đến khi xác định được kết quả.
+**Deleting broker records before deleting provider resources.** If the provider rejects or times out, the broker loses the details needed to continue reclamation. Keep state and tombstones until the outcome is determined.
 
-**Tạo backup tự động cho mọi service.** Cache, dữ liệu tạm hoặc yêu cầu xóa ngay có thể không phù hợp với việc tạo bản sao. Hãy dựa vào policy của service/plan và yêu cầu đã được công bố.
+**Automatically creating backups for every service.** Caches, ephemeral data, or immediate deletion requests may be incompatible with creating copies. Rely on the service/plan policy and published terms.
 
-**Giữ backup không có thời hạn.** Backup cần retention, quyền truy cập, chi phí và purge schedule rõ ràng.
+**Retaining backups indefinitely.** Backups need clear retention periods, access controls, costs, and purge schedules.
 
-**Cho rằng xóa primary resource là đã xóa toàn bộ dữ liệu.** Replica, snapshot, export, log, cache và secret có thể còn tồn tại. Cần inventory và dependency graph.
+**Assuming deleting the primary resource deletes all data.** Replicas, snapshots, exports, logs, caches, and secrets may still exist. Maintain an inventory and dependency graph.
 
-**Coi timeout là xóa thất bại.** Provider có thể đã xóa tài nguyên nhưng response bị mất. Reconcile trước khi gửi lại lệnh hoặc hoàn tất operation.
+**Treating timeouts as deletion failures.** The provider may have deleted the resource while the response was lost. Reconcile before resending commands or completing the operation.
 
-**Dùng legal hold để chặn mọi thao tác.** Hold có phạm vi. Thu hồi credential hoặc network access có thể vẫn cần thiết dù một bản backup phải được giữ lại.
+**Using legal holds to block every operation.** Holds have scope. Revoking credentials or network access may still be required even when a backup must be kept.
 
-**Xóa secret mà không thu hồi quyền ở provider.** Xóa secret trong kho của broker không tự vô hiệu hóa credential đã được provider cấp. Phải revoke hoặc disable quyền ở nguồn.
+**Deleting secrets without revoking permissions at the provider.** Deleting a secret in the broker's store does not automatically invalidate credentials provisioned at the provider. Permissions must be revoked or disabled at the source.
 
-**Báo hoàn tất trước khi dữ liệu được xử lý theo cam kết.** Phân biệt việc tiếp nhận deprovision, việc xóa resource chính và việc purge backup theo retention. Response OSB và tài liệu dịch vụ phải phản ánh đúng phạm vi hoàn tất.
+**Reporting completion before data is processed as committed.** Distinguish accepting deprovision, deleting the primary resource, and purging backups per retention. OSB responses and service documentation must accurately reflect completion scope.
 
-## 14. Nguyên tắc triển khai trong Spring Cloud Service Broker
+## 14. Implementation principles in Spring Cloud Service Broker
 
-Trong ứng dụng Spring Cloud Open Service Broker, handler deprovision nên chuyển request sang một coordinator quản lý policy và state machine. Policy được xác định theo service/plan và phiên bản áp dụng cho instance; không nên đọc một cấu hình mới rồi áp ngược vào instance cũ nếu điều đó làm thay đổi cam kết retention đã có.
+In a Spring Cloud Open Service Broker application, the deprovision handler should route requests to a coordinator managing policies and state machines. Policies are determined by service/plan and the version applied to the instance; avoid reading new configuration and retroactively applying it to older instances if doing so alters existing retention commitments.
 
-Lưu operation, policy version, backup reference, legal hold state và checkpoint một cách bền vững. Tách provider adapter cho backup, delete, revoke credential và purge. Dùng outbox/worker cho các bước dài, idempotency cho retry và reconciliation khi provider trả kết quả chưa rõ. Giữ tombstone và audit metadata tối thiểu trong thời hạn được phép để nhận diện request lặp và chứng minh trạng thái xử lý.
+Durably persist operations, policy versions, backup references, legal hold state, and checkpoints. Separate provider adapters for backup, delete, credential revocation, and purge. Use outbox/workers for long-running steps, idempotency for retries, and reconciliation when providers return indeterminate results. Keep minimal tombstones and audit metadata within permitted retention periods to recognize duplicate requests and prove processing status.
 
-Catalog mô tả khả năng dịch vụ, nhưng chính sách giữ và xóa dữ liệu cần được tài liệu hóa trong mô tả plan và hợp đồng dịch vụ phù hợp. Khi deprovision, broker phải thực hiện đúng chính sách đã công bố: thu hồi quyền truy cập, xử lý tài nguyên chính, quản lý backup và xóa dữ liệu phụ theo thời hạn. Một quy trình rõ ràng giúp nền tảng biết khi nào instance đã được thu hồi và giúp người sử dụng hiểu dữ liệu của họ được giữ, khôi phục hoặc xóa như thế nào.
-
+The catalog describes service capabilities, while data retention and deletion policies should be documented in plan descriptions and appropriate service agreements. During deprovisioning, the broker must enforce the published policy accurately: revoke access, handle primary resources, manage backups, and purge auxiliary data on schedule. A clear workflow lets the platform know when an instance has been deprovisioned and helps users understand how their data is retained, restored, or deleted.

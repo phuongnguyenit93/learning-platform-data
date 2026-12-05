@@ -1,53 +1,53 @@
-# Triển khai sau gateway hoặc load balancer có hỗ trợ streaming
+# Deploying Behind a Streaming-Capable Gateway or Load Balancer
 
-Một **MCP Server** viết bằng **Spring AI** có thể hoạt động tốt khi MCP Client gọi trực tiếp tới cổng HTTP nội bộ nhưng lại gặp lỗi ngay sau khi được đặt sau **API gateway, reverse proxy, ingress controller hoặc load balancer**. Những sự cố thường gặp gồm: client kết nối được nhưng không nhận sự kiện SSE cho tới khi request kết thúc; stream bị cắt sau thời gian idle; client nhận **Mcp-Session-Id** từ node A nhưng lời gọi tiếp theo bị gửi tới node B; request timeout sau khi backend đã commit thao tác ghi; hoặc edge proxy làm mất header giao thức và xác thực.
+An **MCP Server** written in **Spring AI** can work smoothly when an MCP Client calls its internal HTTP port directly, yet fail immediately once placed behind an **API gateway, reverse proxy, ingress controller, or load balancer**. Common failures include: the client connects but receives no SSE events until the request ends; streams drop after an idle period; the client receives `Mcp-Session-Id` from node A while the next request is routed to node B; requests time out after the backend already committed a write operation; or an edge proxy strips protocol and authentication headers.
 
-Bài học **“Triển khai sau gateway hoặc load balancer có hỗ trợ streaming”** thuộc chương **Triển khai, vận hành và nâng cấp** của module **SPRING_AI_MCP**. Module này khám phá cách Spring AI triển khai **Model Context Protocol** để ứng dụng AI truy cập **tools, resources và prompts** theo hợp đồng thống nhất, tạo MCP Server/Client, tích hợp **ChatClient**, chọn transport và kiểm thử tình huống lỗi khi gọi công cụ. Bài hiện tại đi sâu vào **ranh giới mạng production**: **Streamable HTTP**, JSON-RPC, SSE, TLS, proxy buffering, session affinity, scaling, timeout, rolling upgrades và observability.
+The lesson **"Deploying Behind a Streaming-Capable Gateway or Load Balancer"** belongs to the **Deployment, Operations, and Upgrades** chapter of the **SPRING_AI_MCP** module. This module explores how Spring AI implements the **Model Context Protocol** so AI applications access **tools, resources, and prompts** via a unified contract, build MCP Servers/Clients, integrate `ChatClient`, select transports, and test tool invocation errors. This lesson focuses on the **production network boundary**: **Streamable HTTP**, JSON-RPC, SSE, TLS, proxy buffering, session affinity, scaling, timeouts, rolling upgrades, and observability.
 
-**Nguyên tắc cốt lõi:** một gateway “hỗ trợ HTTP” chưa chắc hỗ trợ **streaming đúng nghĩa**. Phải kiểm chứng **dữ liệu được chuyển từng phần, không bị buffer vô hạn, headers còn nguyên, session được định tuyến đúng, timeout và connection lifecycle có giới hạn, quyền được kiểm tra trên từng request**. Đồng thời **Streamable HTTP không đồng nghĩa transport HTTP+SSE cũ**: mọi yêu cầu phải dựa trên **protocol revision, MCP Java SDK và cấu hình Spring AI thực tế**.
+**Core principle:** a gateway that "supports HTTP" does not necessarily support **true streaming**. You must verify **chunked incremental delivery, no unbounded buffering, preserved headers, accurate session routing, bounded timeouts and connection lifecycles, and per-request authorization checks**. At the same time, **Streamable HTTP is not the legacy HTTP+SSE transport**: every requirement must be grounded in your **actual protocol revision, MCP Java SDK, and Spring AI configuration**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ đường đi **Spring AI ChatClient → MCP Client → gateway/load balancer → MCP Server → backend**.
-2. Phân biệt **HTTP POST** mang JSON-RPC request với **SSE response** và **GET stream** khi revision/mode hỗ trợ.
-3. Phân biệt **legacy HTTP+SSE** với **Streamable HTTP**, tránh dùng nhầm endpoint/headers.
-4. Chẩn đoán **response buffering, gzip/compression, cache, proxy timeout, connection reset, slow consumer**.
-5. Chọn **stateless** hoặc **stateful** server và hiểu yêu cầu route session trên nhiều pods.
-6. Giải thích bẫy **hash(Mcp-Session-Id)** và giới hạn của cookie-based stickiness.
-7. Chia **connect/request/read/idle/write/drain deadlines** đúng theo từng hop.
-8. Đọc cấu hình mẫu **NGINX reverse proxy** và **Kubernetes ingress** mà không nhầm chúng là chuẩn chung.
-9. Bảo vệ TLS termination, **Origin/Host/Forwarded**, CORS, OAuth bearer tokens và per-tool authorization.
-10. Thiết kế **readiness, graceful drain, rolling updates, reconnect, resumption** theo capability.
-11. Dùng **idempotency/reconciliation** cho tools ghi để tránh thực thi lặp sau timeout.
-12. Thiết kế **metrics, tracing, structured logs, alerts** cho HTTP và MCP streams.
-13. Kiểm thử thực qua gateway với **MCP Client SDK, SSE streaming test client và fault injection**.
-14. Áp dụng checklist vận hành và nghiệm thu để phát hành an toàn.
+1. Trace the path **Spring AI ChatClient → MCP Client → gateway/load balancer → MCP Server → backend**.
+2. Distinguish **HTTP POST** carrying JSON-RPC requests from **SSE responses** and **GET streams** when supported by the revision/mode.
+3. Distinguish **legacy HTTP+SSE** from **Streamable HTTP**, avoiding mismatched endpoints/headers.
+4. Diagnose **response buffering, gzip/compression, caching, proxy timeouts, connection resets, and slow consumers**.
+5. Choose between **stateless** and **stateful** servers and understand multi-pod session routing requirements.
+6. Explain the **`hash(Mcp-Session-Id)`** trap and the limits of cookie-based stickiness.
+7. Allocate **connect/request/read/idle/write/drain deadlines** accurately per hop.
+8. Read sample **NGINX reverse proxy** and **Kubernetes ingress** configurations without mistaking them for universal standards.
+9. Secure TLS termination, **Origin/Host/Forwarded**, CORS, OAuth bearer tokens, and per-tool authorization.
+10. Design **readiness, graceful draining, rolling updates, reconnect, and resumption** per actual capabilities.
+11. Apply **idempotency/reconciliation** for write tools to avoid duplicate execution after timeouts.
+12. Design **metrics, tracing, structured logs, and alerts** for HTTP and MCP streams.
+13. Test live through the gateway using **MCP Client SDK, an SSE streaming test client, and fault injection**.
+14. Apply an operational and acceptance checklist for safe releases.
 
-## 2. Tình huống: trợ lý kho sau nhiều tầng proxy
+## 2. Scenario: Warehouse Assistant Behind Multiple Proxy Tiers
 
-Hệ thống **warehouse-assistant** có:
+The **warehouse-assistant** system consists of:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| **ChatClient/host** | warehouse-host | Diễn giải nhiệm vụ và điều phối ToolCallbacks. |
-| **MCP Client** | Client được Spring AI quản lý | Gửi JSON-RPC đến MCP Servers. |
-| **API gateway** | Edge gateway của tổ chức | Xác thực ban đầu, quota, TLS và routing. |
-| **L7 LB/ingress** | NGINX, cloud LB hoặc ingress | Chọn backend, quản lý HTTP streams. |
-| **inventory-mcp** | Nhiều Spring Boot pods | get_stock, reserve_stock qua Streamable HTTP. |
-| **docs-mcp** | MCP Server riêng | resources/read và prompts/get. |
-| **stock-backend** | Database/services | Nguồn sự thật nghiệp vụ. |
+| **ChatClient/host** | `warehouse-host` | Interprets user tasks and coordinates `ToolCallbacks`. |
+| **MCP Client** | Spring AI-managed client | Sends JSON-RPC requests to MCP Servers. |
+| **API gateway** | Organizational edge gateway | Initial auth, quotas, TLS, and routing. |
+| **L7 LB/ingress** | NGINX, cloud LB, or ingress | Backend selection and HTTP stream handling. |
+| **`inventory-mcp`** | Multiple Spring Boot pods | `get_stock`, `reserve_stock` over Streamable HTTP. |
+| **`docs-mcp`** | Separate MCP Server | `resources/read` and `prompts/get`. |
+| **`stock-backend`** | Database/services | Business source of truth. |
 
-Người dùng hỏi:
+The user asks:
 
-> Kho HCM còn bao nhiêu SKU-18? Nếu đủ thì giữ năm đơn vị cho yêu cầu R-105.
+> How many units of SKU-18 are left in the HCM warehouse? If enough, reserve five units for request R-105.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart LR
-    USER["Người dùng"] --> CHAT["Spring AI ChatClient"]
+    USER["User"] --> CHAT["Spring AI ChatClient"]
     CHAT --> CLIENT["MCP Client / ToolCallback"]
     CLIENT --> GW["API gateway / TLS"]
     GW --> LB["L7 load balancer / ingress"]
@@ -55,44 +55,44 @@ flowchart LR
     LB --> B["inventory-mcp pod B"]
     A --> DB[("Inventory database")]
     B --> DB
-    CLIENT --> DOCS["docs-mcp / server riêng"]
+    CLIENT --> DOCS["docs-mcp / separate server"]
 ~~~
 
-Những request cùng một nghiệp vụ có thể đi qua **HTTP/2 tới edge**, **HTTP/1.1 từ edge tới ingress** rồi **HTTP/1.1 tới Spring Boot**. Cách chuyển này có thể hợp lệ nếu mọi hop vẫn thực hiện đúng framing/streaming/timeout. Một hop buffer hoặc cắt stream sớm sẽ phá toàn bộ đường đi.
+Requests for the same workflow may travel over **HTTP/2 to the edge**, **HTTP/1.1 from edge to ingress**, and **HTTP/1.1 to Spring Boot**. This protocol hop translation works if every hop preserves proper framing, streaming, and timeouts. Any single hop buffering or prematurely severing streams breaks the entire path.
 
-### 2.1. Hai loại tool khác nhau về retry
+### 2.1. Two Tool Types Differ on Retries
 
-- **get_stock** đọc dữ liệu: có thể retry có giới hạn sau lỗi kết nối theo quyền, version và deadline.
-- **reserve_stock** ghi dữ liệu: phải dùng operation ID/idempotency key do host/backend kiểm soát; **timeout không chứng minh transaction chưa commit**.
+- **`get_stock`** (read): may perform bounded retries on connection errors within permission, version, and deadline constraints.
+- **`reserve_stock`** (write): must use a host/backend-controlled operation ID/idempotency key; **a timeout does not prove the transaction failed to commit**.
 
-MCP result được parse/validate rồi mới vào ChatClient. Không cho gateway hoặc model tự quyết định rằng một request ghi thất bại để gửi một reservation mới.
+MCP results are parsed and validated before entering `ChatClient`. Never let the gateway or model assume a write request failed and submit a brand-new reservation.
 
-## 3. Streamable HTTP, SSE và legacy HTTP+SSE
+## 3. Streamable HTTP, SSE, and Legacy HTTP+SSE
 
-**SSE (Server-Sent Events)** là cách stream thông tin qua HTTP. **Streamable HTTP** là transport MCP có thể dùng **application/json** hoặc **text/event-stream** cho phản hồi trong những revision phù hợp. **Legacy HTTP+SSE** thuộc transport cũ, có cách tổ chức endpoints khác.
+**SSE (Server-Sent Events)** is a mechanism for streaming events over HTTP. **Streamable HTTP** is an MCP transport that can return **`application/json`** or **`text/event-stream`** responses in supporting revisions. **Legacy HTTP+SSE** is an older transport with a different endpoint layout.
 
-| Khía cạnh | Streamable HTTP | Legacy HTTP+SSE |
+| Aspect | Streamable HTTP | Legacy HTTP+SSE |
 |---|---|---|
-| Client request | JSON-RPC qua POST tại endpoint MCP. | Cơ chế POST messages cũ, thường endpoint riêng. |
-| Response | JSON hoặc SSE tùy request/negotiation. | Thường dùng một kết nối SSE riêng. |
-| GET | Có thể mở server→client stream nếu hỗ trợ. | SSE thường là đường nhận chính trong transport cũ. |
-| Session | Theo protocol revision, stateful/stateless. | Theo cơ chế của transport đời cũ. |
-| Gateway | Phải giữ đúng method, path, headers và streaming. | Không reuse mọi quy tắc/endpoint của Streamable HTTP. |
+| Client request | JSON-RPC via POST at the MCP endpoint. | Legacy POST message mechanism, typically a separate endpoint. |
+| Response | JSON or SSE depending on request/negotiation. | Typically uses a separate SSE connection. |
+| GET | May open a server→client stream if supported. | SSE is typically the primary receive channel in legacy transport. |
+| Session | Stateful or stateless per protocol revision. | Follows legacy transport mechanics. |
+| Gateway | Must preserve exact methods, paths, headers, and streaming. | Cannot reuse all Streamable HTTP rules/endpoints verbatim. |
 
-### 3.1. Các HTTP methods phải test theo revision
+### 3.1. HTTP Methods to Test per Revision
 
-Với những revisions Streamable HTTP có hành vi tương ứng:
+In Streamable HTTP revisions with corresponding behavior:
 
-- **POST** nhận JSON-RPC request/notification/response từ client theo contract.
-- **GET** có thể mở SSE stream cho server-initiated messages nếu server/mode hỗ trợ.
-- **DELETE** có thể đóng phiên khi server đã cấp session và hỗ trợ termination.
-- Nếu **GET/DELETE không hỗ trợ**, server có thể phản hồi **405 Method Not Allowed** theo contract; không suy rằng POST hỏng.
+- **POST** accepts JSON-RPC requests, notifications, and responses from the client per contract.
+- **GET** may open an SSE stream for server-initiated messages if supported by server/mode.
+- **DELETE** may terminate a session when the server issues sessions and supports termination.
+- If **GET/DELETE are unsupported**, the server may return **405 Method Not Allowed** per contract; do not conclude POST is broken.
 
-**Không gộp mọi POST thành “HTTP 200 có JSON body”**. Notifications không có JSON-RPC request ID nên có cách HTTP acknowledgement khác; test phải kiểm message type và protocol revision.
+**Never reduce every POST to "HTTP 200 with a JSON body".** Notifications carry no JSON-RPC request ID and have distinct HTTP acknowledgements; tests must inspect message types and protocol revisions.
 
-### 3.2. Hình thức JSON-RPC không thay khi qua gateway
+### 3.2. JSON-RPC Payloads Stay Intact Through the Gateway
 
-Một lời gọi tools/call minh họa:
+Illustrative `tools/call` request:
 
 ~~~http
 POST /mcp HTTP/1.1
@@ -116,9 +116,9 @@ MCP-Protocol-Version: <negotiated-version>
 }
 ~~~
 
-**Đây là ví dụ minh họa**, không phải request được gửi nguyên văn: bearer token, version header, session header và cách initialize/discovery phải phù hợp revision/mode và MCP Java SDK cụ thể.
+**This is an illustrative example**, not a literal template to hardcode: bearer tokens, version headers, session headers, and initialize/discovery steps must match your specific revision/mode and MCP Java SDK.
 
-Một response JSON minh họa:
+Illustrative JSON response:
 
 ~~~json
 {
@@ -126,7 +126,7 @@ Một response JSON minh họa:
   "id": 42,
   "result": {
     "content": [
-      {"type": "text", "text": "SKU-18 còn 42 đơn vị."}
+      {"type": "text", "text": "SKU-18 has 42 units remaining."}
     ],
     "structuredContent": {
       "sku": "SKU-18",
@@ -137,42 +137,42 @@ Một response JSON minh họa:
 }
 ~~~
 
-Nếu response được stream dưới dạng SSE, JSON-RPC message xuất hiện theo event framing của transport; gateway không được chèn banner/log hoặc chuyển nội dung tùy tiện.
+If the response streams as SSE, JSON-RPC messages appear inside transport event framing; the gateway must never inject banners/logs or arbitrarily alter payloads.
 
-## 4. Headers và HTTP policy đi qua gateway
+## 4. Headers and HTTP Policies Crossing the Gateway
 
-| Thuộc tính | Lỗi thường gặp | Cách xử lý |
+| Attribute | Common Failure | Remedy |
 |---|---|---|
-| **Path /mcp** | Rewrite sang path không đúng. | Route có kiểm chứng, không nhầm endpoint khác. |
-| **Method** | Chặn POST/GET/DELETE hợp lệ. | Allow theo revision và nhu cầu. |
-| **Content-Type** | Đổi application/json sang form. | Giữ JSON-RPC body. |
-| **Accept** | Loại text/event-stream. | Giữ khả năng negotiation phù hợp. |
-| **MCP-Protocol-Version** | Proxy bỏ custom header. | Forward khi revision yêu cầu. |
-| **Mcp-Session-Id** | Bị strip hoặc thay đổi. | Giữ/kiểm khi stateful. |
-| **Authorization** | Drop hoặc forward sai resource server. | Forward qua trusted hop với audience/scope đúng. |
-| **Origin/Host** | Bỏ qua hoặc tin header client giả. | Validate theo threat model. |
-| **Forwarded/X-Forwarded** | Trust client-controlled IP/scheme. | Edge ghi đè và giới hạn trusted proxies. |
-| **Content-Type response** | SSE thành text/html. | Không phá JSON/SSE response type. |
-| **Response body** | Gateway chèn JSON wrapper. | Giữ JSON-RPC nguyên nghĩa. |
-| **Streaming flush** | Đệm tới EOF. | Flush events sớm. |
-| **Cache** | Cache JSON-RPC response theo path. | Tắt cache cho endpoint streaming/nhạy cảm. |
-| **Request/response size** | Limits không phù hợp. | Bounded nhưng đủ cho hợp đồng. |
+| **Path `/mcp`** | Rewritten to the wrong path. | Verify exact routing; never collide with other endpoints. |
+| **Method** | Valid POST/GET/DELETE blocked. | Allow methods matching revision and requirements. |
+| **`Content-Type`** | Rewritten from `application/json` to form encoding. | Preserve JSON-RPC bodies untouched. |
+| **`Accept`** | Strips `text/event-stream`. | Preserve negotiation headers. |
+| **`MCP-Protocol-Version`** | Proxy drops custom header. | Forward when required by revision. |
+| **`Mcp-Session-Id`** | Stripped or altered. | Preserve/validate when stateful. |
+| **`Authorization`** | Dropped or forwarded to wrong resource server. | Forward across trusted hops with matching audience/scope. |
+| **`Origin`/`Host`** | Ignored or blindly trusted from client. | Validate per threat model. |
+| **`Forwarded`/`X-Forwarded`** | Trusting client-supplied IP/scheme. | Edge overwrites and restricts trusted proxies. |
+| **Response `Content-Type`** | SSE rewritten to `text/html`. | Preserve JSON/SSE response types. |
+| **Response body** | Gateway wraps JSON payload. | Keep raw JSON-RPC intact. |
+| **Streaming flush** | Buffered until EOF. | Flush events immediately. |
+| **Cache** | Caching JSON-RPC responses by path. | Disable caching for streaming/sensitive endpoints. |
+| **Request/response size** | Misaligned limits. | Bounded yet sufficient for tool/resource contracts. |
 
-### 4.1. Không nhầm HTTP status với JSON-RPC outcome
+### 4.1. Do Not Confuse HTTP Status with JSON-RPC Outcome
 
-HTTP **200** vẫn có thể chứa một **JSON-RPC error object**. Một tool trả **isError:true** là lỗi ở tầng tool, không tự đồng nghĩa HTTP 500. HTTP **401/403** do gateway/resource server là lỗi xác thực/quyền. Log/traces/alerts phải phân loại đúng ba lớp này.
+HTTP **200** can still contain a **JSON-RPC error object**. A tool returning **`isError: true`** is a tool-level error, not automatically HTTP 500. HTTP **401/403** from a gateway or resource server is an auth/permission failure. Logs, traces, and alerts must classify these three layers separately.
 
-### 4.2. Custom headers với browser clients
+### 4.2. Custom Headers for Browser Clients
 
-Một client chạy trong browser có thể cần CORS preflight **OPTIONS** và response headers **Access-Control-Allow-Headers** cho Authorization/MCP-Protocol-Version/Mcp-Session-Id. Nếu browser phải đọc session header trả về, cần **Access-Control-Expose-Headers** theo chính sách. Server-side Spring AI MCP Client thường không phụ thuộc CORS như trình duyệt.
+A browser-based client may require CORS preflight **OPTIONS** and **`Access-Control-Allow-Headers`** for `Authorization`, `MCP-Protocol-Version`, and `Mcp-Session-Id`. If the browser reads returned session headers, **`Access-Control-Expose-Headers`** is also needed per policy. Server-side Spring AI MCP Clients typically do not depend on browser CORS.
 
-CORS không thay **OAuth/Authorization**. Không mở wildcard origins với credentialed browser access khi không phù hợp security policy. Không cho tất cả các methods chỉ vì browser cần OPTIONS.
+CORS does not replace **OAuth/Authorization**. Never allow wildcard origins with credentialed browser access unless explicitly permitted by security policy, and never permit all HTTP methods solely to satisfy browser OPTIONS.
 
-## 5. Streaming thực sự: không chỉ là Content-Type SSE
+## 5. True Streaming: More Than `Content-Type` SSE
 
-Một proxy có thể trả **200 text/event-stream** nhưng vẫn giữ response trong buffer, không chuyển event đầu tiên cho client. SSE stream có thể sống lâu hoặc không kết thúc, nên kiểu test đọc hết body trước khi assert thường **treo hoặc cho kết quả sai**.
+A proxy may return **200 `text/event-stream`** yet buffer the response internally without flushing the first event to the client. Because SSE streams can stay open indefinitely or long-lived, naive tests that read the entire response body before asserting will **hang or produce misleading results**.
 
-### 5.1. Đường đi một stream
+### 5.1. Path of a Stream
 
 ~~~mermaid
 sequenceDiagram
@@ -181,65 +181,65 @@ sequenceDiagram
     participant G as Gateway
     participant L as Load Balancer
     participant S as MCP Server
-    C->>G: POST/GET theo revision
+    C->>G: POST/GET per revision
     G->>L: Forward
     L->>S: Forward
     S-->>L: SSE event 1
     L-->>G: Flush event 1
     G-->>C: Flush event 1
-    Note over C,S: Stream vẫn đang mở
+    Note over C,S: Stream remains open
     S-->>L: SSE event 2
     L-->>G: Flush event 2
     G-->>C: Flush event 2
 ~~~
 
-### 5.2. Những yếu tố có thể phá stream
+### 5.2. Factors That Break Streaming
 
-- **Proxy response buffering**, gom chunks cho tới EOF.
-- **Compression/gzip** có thể làm chậm flush nếu buffer chưa đầy.
-- **Response caching** không phù hợp nội dung sống.
-- **WAF body inspection** buộc buffer/giới hạn thời lượng.
-- **CDN/proxy** không hỗ trợ stream dài theo cấu hình thực.
-- **HTTP/2 ↔ HTTP/1.1 conversion** làm thay đổi flush behavior.
-- **Proxy idle/read timeout** cắt kết nối khi không có bytes.
-- **Connection drain timeout** đóng stream khi deploy hoặc scale down.
-- **Client HTTP library** chỉ trả nội dung sau khi đọc hết body.
-- **Slow consumer** làm server/gateway tăng buffer không giới hạn.
+- **Proxy response buffering** accumulating chunks until EOF.
+- **Compression/gzip** delaying flushes until compression buffers fill.
+- **Response caching** incompatible with live streams.
+- **WAF body inspection** forcing buffering or duration limits.
+- **CDNs/proxies** lacking long-lived stream support in their active config.
+- **HTTP/2 ↔ HTTP/1.1 translation** altering flush boundaries.
+- **Proxy idle/read timeouts** severing connections during silent intervals.
+- **Connection drain timeouts** closing streams during deploys or scale-down.
+- **Client HTTP libraries** waiting for full body completion before yielding data.
+- **Slow consumers** causing unbounded buffer growth on servers or gateways.
 
-### 5.3. Test flush theo kiểu event-gate
+### 5.3. Event-Gate Flush Testing
 
 ~~~text
 Server:
-  Event #1 sẵn sàng → phát và flush.
-  Event #2 bị chặn bởi latch chưa mở.
+  Event #1 ready → emit and flush.
+  Event #2 blocked behind an unopened latch.
 
 Client:
-  Nhận event #1 trước deadline.
-  Xác minh latch #2 vẫn chưa mở.
+  Receive event #1 before deadline.
+  Verify latch #2 is still closed.
 
-Sau đó:
-  Mở latch #2.
-  Nhận event #2.
-  Đóng client stream.
-  Assert server activeStreams về baseline.
+Then:
+  Open latch #2.
+  Receive event #2.
+  Close client stream.
+  Assert server activeStreams returns to baseline.
 ~~~
 
-Test này phải chạy qua **đúng gateway và LB**, không chỉ direct tới pod. Dùng streaming client và timeout hữu hạn; không trông chờ **Thread.sleep(1000)** để chứng minh có flush.
+This test must run through the **actual gateway and LB**, not directly against a pod. Use a real streaming client with finite deadlines; never rely on `Thread.sleep(1000)` to prove flushing works.
 
-### 5.4. Backpressure và bounded buffers
+### 5.4. Backpressure and Bounded Buffers
 
-Một SSE consumer chậm hơn tốc độ server phát có thể làm tăng memory ở ứng dụng, proxy hoặc socket queue. Cần giới hạn:
+An SSE consumer slower than the server's emission rate can bloat memory inside the application, proxy, or socket queues. Enforce bounds on:
 
-1. Số concurrent streams theo server/tenant.
-2. Bytes/events đang chờ gửi.
-3. Timeout write/slow consumer.
-4. Chính sách overflow: drop/disconnect/error theo hợp đồng.
-5. Cleanup subscription/emitter khi client ngắt.
-6. Metrics active streams, queued bytes, dropped events và latency.
+1. Concurrent streams per server/tenant.
+2. Queued bytes/events awaiting delivery.
+3. Write/slow-consumer timeouts.
+4. Overflow policy: drop, disconnect, or error per contract.
+5. Subscription/emitter cleanup when the client disconnects.
+6. Metrics for active streams, queued bytes, dropped events, and latency.
 
-Reactor backpressure trên WebFlux **không tự bảo đảm mọi HTTP hop có backpressure end-to-end**; Servlet/WebMVC cũng cần giới hạn async emitters/executor/queues phù hợp.
+Reactor backpressure in WebFlux **does not automatically provide end-to-end backpressure across every HTTP hop**; Servlet/WebMVC equally requires bounding async emitters, executors, and queues.
 
-## 6. Timeout và keepalive phải được hoạch định theo từng hop
+## 6. Timeouts and Keepalives Must Be Planned Hop by Hop
 
 ~~~text
 ChatClient overall deadline
@@ -251,56 +251,56 @@ ChatClient overall deadline
             → Spring Boot handler/dependency timeout
 ~~~
 
-**Một timeout ngắn hơn ở giữa có thể cắt kết nối** dù hai đầu sẵn sàng chờ lâu hơn.
+**Any shorter timeout in the middle can cut the connection** even when both ends are willing to wait longer.
 
-### 6.1. Những loại timeout cần phân biệt
+### 6.1. Timeouts to Distinguish
 
-| Loại | Ý nghĩa | Điều cần xác minh |
+| Type | Meaning | What to Verify |
 |---|---|---|
-| **Connect** | Thiết lập TCP/TLS/upstream. | Hữu hạn, có retry/backoff. |
-| **Overall deadline** | Tổng thời gian cho một operation. | Không vượt SLA nghiệp vụ. |
-| **Response headers** | Thời gian chờ headers đầu tiên. | SSE có thể trả headers sớm. |
-| **Idle/read** | Khoảng không có bytes. | Phù hợp heartbeat/stream. |
-| **Write/send** | Thời gian gửi tới consumer chậm. | Không giữ sockets vô hạn. |
-| **HTTP keepalive** | Tái sử dụng TCP connection nhàn rỗi. | Khác lifetime SSE stream. |
-| **Session TTL** | State session còn hiệu lực. | Không đồng nghĩa TCP lifetime. |
-| **Drain grace** | Cho in-flight requests kết thúc khi rollout. | Đủ cho nghiệp vụ nhưng có giới hạn. |
+| **Connect** | Establishing TCP/TLS/upstream connection. | Finite, with bounded retry/backoff. |
+| **Overall deadline** | Total budget for one operation. | Fits within business SLA. |
+| **Response headers** | Wait time for initial headers. | SSE can flush headers early. |
+| **Idle/read** | Interval with zero bytes flowing. | Aligned with heartbeats/streams. |
+| **Write/send** | Time sending to a slow consumer. | Never holds sockets indefinitely. |
+| **HTTP keepalive** | Reusing idle TCP connections. | Distinct from SSE stream lifetime. |
+| **Session TTL** | How long session state stays valid. | Distinct from TCP connection lifetime. |
+| **Drain grace** | Window for in-flight requests during rollout. | Sufficient for business work yet bounded. |
 
-### 6.2. Tool deadline khác GET stream lifetime
+### 6.2. Tool Deadlines Differ from GET Stream Lifetimes
 
-Một tools/call có thể có deadline nghiệp vụ **60 giây** theo SLO cụ thể, nhưng GET SSE stream (nếu dùng để nhận server notifications) có thể sống lâu và reconnect định kỳ. Đừng đặt một request timeout chung cho cả hai loại rồi cho rằng lỗi đã được sửa.
+A `tools/call` might carry a **60-second** business SLO deadline, whereas a GET SSE stream (if used for server notifications) might stay open much longer and reconnect periodically. Never apply one uniform request timeout to both and consider the issue solved.
 
-### 6.3. Heartbeat không phải tool result
+### 6.3. Heartbeats Are Not Tool Results
 
-SSE heartbeat/comment bytes theo cơ chế transport hỗ trợ có thể tránh idle cutoff. Nhưng phải:
+Transport-supported SSE heartbeats/comments can prevent idle cutoffs, provided they:
 
-- Được **SDK/transport** phát đúng định dạng.
-- Đi qua mọi proxy mà không bị buffer.
-- Có khoảng cách phù hợp với idle threshold của từng hop.
-- Không tự tạo JSON-RPC tool result giả.
-- Không gia hạn session/auth vô hạn chỉ vì có heartbeat.
-- Không thay việc đo resource leak và reconnect behavior.
+- Are emitted by the **SDK/transport** in valid format.
+- Traverse every proxy unbuffered.
+- Occur more frequently than every hop's idle threshold.
+- Never fabricate fake JSON-RPC tool results.
+- Never extend session/auth lifetimes indefinitely just because heartbeats flow.
+- Never replace leak detection and reconnect testing.
 
-Không có một giá trị timeout/heartbeat đúng cho mọi cloud LB; xác minh giới hạn từng provider và cấu hình release.
+No single timeout or heartbeat interval fits every cloud LB; verify your specific provider limits and release settings.
 
-### 6.4. Timeout sau side effect là UNKNOWN
+### 6.4. Timeout After a Side Effect Is `UNKNOWN`
 
-Nếu reserve_stock đã COMMIT trong database nhưng gateway ngắt response, MCP Client chỉ thấy timeout. Host không được báo chắc chắn thất bại hoặc retry bằng requestId mới. Cần **idempotency key, operation status và reconciliation** đúng nghiệp vụ.
+If `reserve_stock` COMMITS in the database right before the gateway drops the response, the MCP Client sees only a timeout. The Host must neither declare definite failure nor retry with a new requestId. Enforce **idempotency keys, operation status lookups, and business reconciliation**.
 
-## 7. Stateful và stateless: quyết định scale ngang
+## 7. Stateful vs. Stateless: Horizontal Scaling Decisions
 
-Một MCP Server sử dụng Streamable HTTP có thể chạy theo thiết kế **stateful** hoặc **stateless** tùy protocol revision, Spring AI/MCP Java SDK và tính năng ứng dụng. Đây là quyết định kiến trúc deployment, không chỉ là một flag.
+An MCP Server using Streamable HTTP can run as **stateful** or **stateless** depending on the protocol revision, Spring AI/MCP Java SDK, and application features. This is a deployment architecture decision, not merely a config flag.
 
-### 7.1. Stateless transport
+### 7.1. Stateless Transport
 
-Trong profile stateless phù hợp:
+In a suitable stateless profile:
 
-- Mỗi request mang đầy đủ thông tin mà contract yêu cầu.
-- Một pod không cần giữ MCP session state để xử lý request tiếp theo.
-- Gateway/LB có thể phân phối POST requests tới các healthy pods mà không dựa vào sticky session.
-- Database, idempotency store hoặc workflow state vẫn có thể nằm ở hạ tầng chia sẻ.
-- Resource server xác thực và kiểm tra quyền từng request.
-- Khả năng server-initiated notifications, sampling, elicitation, subscription hoặc resumption phải được kiểm tra riêng.
+- Each request carries everything required by the contract.
+- A pod needs no local MCP session state to serve subsequent requests.
+- The gateway/LB can distribute POST requests across healthy pods without sticky sessions.
+- Databases, idempotency stores, or workflow state can still live in shared infrastructure.
+- The resource server authenticates and authorizes every request.
+- Server-initiated notifications, sampling, elicitation, subscriptions, or resumption must be evaluated separately.
 
 ~~~text
 POST /mcp → Pod A → get_stock(SKU-18)
@@ -308,11 +308,11 @@ POST /mcp → Pod B → get_stock(SKU-19)
 POST /mcp → Pod C → reserve_stock(operation=R1)
 ~~~
 
-Stateless **không đồng nghĩa không có state nghiệp vụ**. Reserve_stock vẫn cần transaction, unique operation key và nguồn dữ liệu nhất quán. **Không tự quảng cáo các capabilities cần session/connection liên tục nếu mode stateless không hỗ trợ chúng.**
+Stateless **does not mean zero business state**. `reserve_stock` still needs transactions, unique operation keys, and consistent storage. **Never advertise capabilities requiring persistent session/connection state if stateless mode does not support them.**
 
-### 7.2. Stateful session
+### 7.2. Stateful Sessions
 
-Một server có thể cấp **Mcp-Session-Id** và giữ state về kết nối/notifications/pending operations theo revision được triển khai.
+A server may issue an **`Mcp-Session-Id`** and retain connection, notification, or pending-operation state per deployed revision.
 
 ~~~mermaid
 sequenceDiagram
@@ -320,115 +320,115 @@ sequenceDiagram
     participant LB as Load Balancer
     participant A as MCP Pod A
     participant B as MCP Pod B
-    C->>LB: Setup theo revision
+    C->>LB: Setup per revision
     LB->>A: Initial request
     A-->>C: Response + sessionId S-A
     C->>LB: tools/list + Mcp-Session-Id S-A
-    LB->>B: Route sai pod
-    B-->>C: Unknown session / lỗi theo contract
+    LB->>B: Routed to wrong pod
+    B-->>C: Unknown session / contract error
 ~~~
 
-**LB không tự biết nội dung MCP session**. Header **Mcp-Session-Id** chỉ có ý nghĩa với backend/route controller đã hiểu nó; một pod B độc lập không tự nhìn thấy state mà pod A giữ trong memory.
+**The LB does not natively understand MCP session state.** The **`Mcp-Session-Id`** header only has meaning to backends or a session-aware router; an independent pod B cannot see in-memory state held inside pod A.
 
-### 7.3. Session ID không thay credential
+### 7.3. Session IDs Do Not Replace Credentials
 
-- **Mcp-Session-Id không là bearer token** hoặc bằng chứng quyền.
-- Vẫn xác thực/authorize trên request theo security profile.
-- Không cho client B gửi session ID của A để lấy data/notifications.
-- Session TTL khác HTTP connection lifetime.
-- Không log nguyên session ID công khai.
-- Không cho stale session tái dùng sau logout/revocation hoặc server restart nếu không được thiết kế.
+- **`Mcp-Session-Id` is not a bearer token** or proof of authorization.
+- Continue authenticating and authorizing every request per security profile.
+- Never allow client B to send client A's session ID to hijack data or notifications.
+- Session TTL differs from HTTP connection lifetime.
+- Never log raw session IDs publicly.
+- Never allow stale sessions to be reused after logout, revocation, or server restart unless explicitly designed and safe.
 
-### 7.4. Chọn theo yêu cầu sản phẩm
+### 7.4. Choosing Based on Product Requirements
 
-| Nhu cầu | Hướng xem xét |
+| Requirement | Architectural Direction |
 |---|---|
-| Chỉ gọi tool request-response đơn giản | Stateless, nếu SDK/revision hỗ trợ và hợp đồng đúng. |
-| Long-lived server notifications | Stateful hoặc backplane chuyên dụng đã kiểm chứng. |
-| Server-side sampling/elicitation | Kiểm tra capability và connection/session semantics. |
-| Scale nhiều pods không sticky | Stateless hoặc shared-state thực sự được hỗ trợ. |
-| Resumable streams | Chỉ dùng cơ chế resumption khi transport/revision hỗ trợ. |
-| Tool ghi nghiệp vụ lâu | Dùng operation store/idempotency độc lập session. |
+| Simple request-response tool calls | Stateless, if supported by SDK/revision and contract. |
+| Long-lived server notifications | Stateful or a verified dedicated backplane. |
+| Server-side sampling/elicitation | Verify capability and connection/session semantics. |
+| Multi-pod scaling without stickiness | Stateless or genuinely supported shared state. |
+| Resumable streams | Enable resumption only when transport/revision supports it. |
+| Long-running write tools | Use a session-independent operation store and idempotency. |
 
-**Không kết luận Redis giải quyết mọi stateful MCP Server.** Chỉ chia sẻ session ID/metadata không đồng bộ được SSE subscribers, pending replies, cancellation và security context giữa các nodes.
+**Do not conclude Redis solves every stateful MCP Server.** Sharing only session IDs/metadata does not synchronize live SSE subscribers, pending replies, cancellations, or security contexts across nodes.
 
-## 8. Session affinity và bẫy định tuyến
+## 8. Session Affinity and Routing Traps
 
-Những hướng phổ biến:
+Common approaches:
 
-1. **Sticky cookie** của LB/ingress buộc một client tiếp tục đi tới backend ban đầu.
-2. **Session-aware routing** giữ ánh xạ session ID → backend owner.
-3. **State store/backplane chia sẻ** nếu SDK/ứng dụng có thiết kế tương thích.
-4. **Stateless architecture** nếu tính năng cho phép.
+1. **LB/ingress sticky cookies** binding a client to its original backend.
+2. **Session-aware routing** maintaining a session ID → owner backend mapping.
+3. **Shared state store/backplane** if supported by the SDK/application design.
+4. **Stateless architecture** when features permit.
 
-### 8.1. Vì sao hash(Mcp-Session-Id) có thể sai ngay từ đầu?
+### 8.1. Why `hash(Mcp-Session-Id)` Can Fail Immediately
 
 ~~~text
 Initial request:
-  MCP Client chưa có Session ID.
-  LB chọn Pod A.
-  Pod A tạo session S-A.
+  MCP Client has no Session ID yet.
+  LB picks Pod A.
+  Pod A creates session S-A.
 
 Second request:
-  MCP Client gửi Mcp-Session-Id: S-A.
-  LB băm S-A → có thể chọn Pod B.
+  MCP Client sends Mcp-Session-Id: S-A.
+  LB hashes S-A → may pick Pod B.
 
 Result:
-  Pod B không biết S-A.
-  tools/list bị từ chối/không có session.
+  Pod B does not know S-A.
+  tools/list is rejected / session missing.
 ~~~
 
-Để hash theo session đúng, **session allocator và routing scheme phải đồng bộ**, hoặc gateway có bảng ánh xạ session owner. Không đơn giản viết **hash $http_mcp_session_id consistent;** rồi mặc định mọi ID do bất kỳ pod sinh ra sẽ route trở lại pod đó.
+For session hashing to work, **the session allocator and routing scheme must align**, or the gateway must maintain an owner mapping table. You cannot simply write `hash $http_mcp_session_id consistent;` and assume any ID generated by any pod hashes back to that same pod.
 
-### 8.2. Sticky cookie cũng không tự giải quyết
+### 8.2. Sticky Cookies Do Not Solve Everything Either
 
-- MCP Client SDK cần **nhận và gửi lại cookie** mà LB cấp.
-- Cookie Path/Domain/Secure/SameSite và expiry phải đúng cho loại client.
-- Cookie không thay Authorization hoặc scope.
-- Một pod bị xóa sau deploy khiến cookie trỏ backend không còn.
-- Nhiều replicas/rolling updates phải có chiến lược drain và reconnect.
-- Nếu client thư viện không giữ cookie jar, cấu hình ingress cookie affinity có thể vô hiệu.
+- The MCP Client SDK must **store and resend cookies** issued by the LB.
+- Cookie `Path`/`Domain`/`Secure`/`SameSite` and expiry must match the client type.
+- Cookies never replace Authorization or scopes.
+- When a pod is removed after deployment, the cookie points to a vanished backend.
+- Multi-replica rolling updates still require draining and reconnect logic.
+- If a client library lacks a cookie jar, ingress cookie affinity silently fails.
 
-### 8.3. Shared session state có nhiều tầng hơn key-value
+### 8.3. Shared Session State Has More Layers Than Key-Value Storage
 
-Ngay cả khi session ID được lưu trong database/Redis, phải giải quyết:
+Even when session IDs sit in a database or Redis, you must still resolve:
 
-- Stream/connection thực tế đang nằm trên node nào.
-- Server-initiated notifications được chuyển tới đúng kết nối.
-- Request ID correlation, in-flight tool result và cancellation.
-- Tenant/principal ownership khi load balancing.
-- Cleanup khi client disconnect, pod crash hoặc session timeout.
-- Concurrent updates trên session data.
-- SDK có hỗ trợ storage/backplane đó hay không.
+- Which node actually holds the open stream/connection.
+- How server-initiated notifications reach the active connection.
+- Request ID correlation, in-flight tool results, and cancellations.
+- Tenant/principal ownership across load-balanced requests.
+- Cleanup on client disconnects, pod crashes, and session timeouts.
+- Concurrent updates to session data.
+- Whether the SDK actually supports that storage/backplane.
 
-Nếu chưa có thiết kế hoàn chỉnh, **đừng khai báo stateful multi-pod as-ready chỉ vì cache session ID được**.
+Without a complete design, **never mark stateful multi-pod scaling ready simply because you can cache a session ID**.
 
-### 8.4. Test route qua hai pods
+### 8.4. Two-Pod Routing Test
 
-1. Seed hai pods với instance IDs nội bộ test, dùng **một gateway thật**.
-2. MCP Client thiết lập session qua gateway.
-3. Ghi nhận pod owner và session ID một cách an toàn trong test telemetry.
-4. Gửi tools/list, tools/call và GET stream nếu hỗ trợ.
-5. Kiểm mọi request thuộc session tới node có state hoặc shared state phù hợp.
-6. Khởi động lại pod owner, kiểm behavior theo contract.
-7. Thử client B dùng session A cùng/khác token và xác minh bị từ chối.
-8. Kiểm session không bị gửi sang tool/server khác chỉ vì cùng public hostname.
+1. Seed two pods with internal test instance IDs behind a **real gateway**.
+2. Have the MCP Client establish a session through the gateway.
+3. Record the owner pod and session ID safely in test telemetry.
+4. Send `tools/list`, `tools/call`, and GET stream if supported.
+5. Verify every session request reaches the owning node or valid shared state.
+6. Restart the owner pod and verify contract-defined recovery behavior.
+7. Have client B replay client A's session with the same or different token and verify rejection.
+8. Confirm sessions cannot cross to a different tool/server merely sharing a public hostname.
 
-## 9. TLS termination và chuỗi Forwarded/Host headers
+## 9. TLS Termination and `Forwarded`/`Host` Header Chains
 
-Khi client gọi **https://mcp.example.invalid/mcp** nhưng Spring Boot pod nhận **http://pod-ip:port/mcp**, gateway có thể gửi **Forwarded**, **X-Forwarded-Proto**, **X-Forwarded-Host** và **X-Forwarded-For**.
+When a client calls **`https://mcp.example.invalid/mcp`** while the Spring Boot pod receives **`http://pod-ip:port/mcp`**, the gateway may attach **`Forwarded`**, **`X-Forwarded-Proto`**, **`X-Forwarded-Host`**, and **`X-Forwarded-For`**.
 
 ~~~mermaid
 flowchart LR
     C["MCP Client"] -->|"HTTPS + Bearer"| EDGE["Trusted edge / TLS termination"]
     EDGE -->|"Internal HTTP/TLS"| INGRESS["Ingress / load balancer"]
-    INGRESS -->|"Internal network/mTLS tùy policy"| MCP["Spring Boot MCP Server"]
+    INGRESS -->|"Internal network/mTLS per policy"| MCP["Spring Boot MCP Server"]
     MCP --> AUTH["Resource server + tool policy"]
 ~~~
 
-### 9.1. Không tin header giả từ Internet
+### 9.1. Never Trust Spoofed Headers from the Internet
 
-Một attacker có thể gửi:
+An attacker can send:
 
 ~~~http
 X-Forwarded-Proto: https
@@ -436,46 +436,46 @@ X-Forwarded-Host: internal-admin.invalid
 X-Forwarded-For: 127.0.0.1
 ~~~
 
-Nếu Spring Boot/gateway tin chúng khi chưa có trusted-proxy boundary, client có thể giả scheme/host/IP và ảnh hưởng redirects, URL generation, access controls, logging hoặc Origin checks.
+If Spring Boot or the gateway trusts these without a trusted-proxy boundary, clients can spoof scheme, host, or IP—subverting redirects, URL generation, access controls, logs, or Origin checks.
 
-**Edge phải loại bỏ/ghi đè forwarded headers do client gửi**, chỉ nhận chuỗi proxy đáng tin. Nếu Spring Boot có chế độ xử lý forwarded headers, cấu hình ấy chỉ an toàn khi mạng/proxy đầu vào đã kiểm soát đúng.
+**The edge must strip/overwrite client-supplied forwarded headers**, trusting only the vetted proxy chain. Enabling forwarded-header handling in Spring Boot is safe only when ingress networking strictly enforces trusted proxies.
 
-### 9.2. TLS bảo vệ từng hop theo policy
+### 9.2. Protect Every Hop with TLS per Policy
 
-- **Public hop:** HTTPS, certificate/hostname hợp lệ, không downgrade.
-- **Internal hop:** private network có network policy; cân nhắc TLS/mTLS nếu trust model yêu cầu.
-- **Backend hostname validation:** không bỏ qua certificate check chỉ để “sửa” lỗi staging.
-- **Secrets:** không đưa bearer tokens vào query string, log URL hoặc traces.
-- **Authorization forwarding:** chỉ truyền token tới resource server đúng audience, không route fallback sang server khác.
-- **Host/Origin:** kiểm tra host hợp lệ và Origin theo threat model; CORS không thay auth.
-- **Ingress management plane:** health/config endpoints không tự public cùng /mcp.
+- **Public hop:** HTTPS, valid certificate/hostname, no downgrades.
+- **Internal hop:** private network with NetworkPolicy; add TLS/mTLS if required by the trust model.
+- **Backend hostname validation:** never disable certificate verification just to "fix" staging errors.
+- **Secrets:** never place bearer tokens in query strings, logged URLs, or traces.
+- **Authorization forwarding:** forward tokens only to the resource server matching the audience; never fail over to another server.
+- **Host/Origin:** validate allowed hosts and Origins per threat model; CORS is not authentication.
+- **Ingress management plane:** keep health/config endpoints separate from public `/mcp` routes.
 
-### 9.3. Gateway authentication không thay per-tool authorization
+### 9.3. Gateway Authentication Does Not Replace Per-Tool Authorization
 
-Một user có thể được phép đi vào endpoint /mcp, nhưng:
+A user may be allowed through `/mcp`, yet:
 
 ~~~text
 get_stock:
   stock:read
 
 reserve_stock:
-  stock:reserve + đúng warehouse + approval nếu cần
+  stock:reserve + authorized warehouse + approval if required
 
 resources/read:
-  tài liệu thuộc tenant/cấp quyền tương ứng
+  documents scoped to matching tenant/clearance
 ~~~
 
-MCP Server hoặc application service vẫn phải kiểm **principal, tenant, object-level permission và side effects**. Không dùng role do model sinh trong tool arguments làm nguồn tin.
+The MCP Server or application service must still enforce **principal, tenant, object-level permissions, and side effects**. Never trust a role generated by the model inside tool arguments.
 
-### 9.4. Browser CORS khác server-to-server
+### 9.4. Browser CORS Differs from Server-to-Server
 
-Browser client có thể cần preflight OPTIONS, Allow-Origin, Allow-Headers cho Authorization/MCP-Protocol-Version/Mcp-Session-Id và Expose-Headers cho session ID nếu thực sự cần. Spring AI backend-to-backend Client thường không cần CORS.
+Browser clients may need preflight OPTIONS, `Allow-Origin`, `Allow-Headers` for `Authorization`/`MCP-Protocol-Version`/`Mcp-Session-Id`, and `Expose-Headers` for session IDs if genuinely needed. Spring AI backend-to-backend Clients typically do not need CORS.
 
-Không cho wildcard credentials, không mở tất cả methods vô điều kiện, và đừng xem Origin như authentication credential. Cần **Origin/Host validation** thực sự với local servers có nguy cơ DNS rebinding.
+Never allow wildcard credentialed access, never open all methods unconditionally, and never treat `Origin` as an authentication credential. Enforce genuine **`Origin`/`Host` validation** on local servers exposed to DNS rebinding risks.
 
-## 10. Ví dụ NGINX reverse proxy cho Streamable HTTP
+## 10. NGINX Reverse Proxy Example for Streamable HTTP
 
-Dưới đây là một **cấu hình minh họa**, không phải file hoàn chỉnh cho mọi phiên bản NGINX hoặc một profile bảo mật production sẵn sàng dùng. Ví dụ giả định upstream Spring Boot chạy Streamable HTTP ở **/mcp**, proxy xử lý TLS bên ngoài, và server chưa yêu cầu một cơ chế sticky session cụ thể.
+Below is an **illustrative configuration**, not a complete template for every NGINX version or a production-ready security profile. It assumes upstream Spring Boot serves Streamable HTTP on **`/mcp`**, external TLS terminates at the proxy, and the server does not yet require a specific sticky session mechanism.
 
 ~~~nginx
 upstream inventory_mcp {
@@ -490,7 +490,7 @@ server {
 
     # ssl_certificate /path/managed/fullchain.pem;
     # ssl_certificate_key /path/managed/privatekey.pem;
-    # TLS policy/headers được quản lý bởi hạ tầng.
+    # TLS policies/headers are managed by infrastructure.
 
     location = /mcp {
         proxy_pass http://inventory_mcp/mcp;
@@ -501,70 +501,70 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header Connection "";
 
-        # Cho phép SSE response đi qua sớm.
+        # Allow SSE responses to flush promptly.
         proxy_buffering off;
         proxy_cache off;
         gzip off;
 
-        # Tinh chỉnh theo SLO, idle heartbeat và giới hạn LB.
+        # Tune per SLO, idle heartbeats, and LB limits.
         proxy_connect_timeout 5s;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
 
-        # Request body size là policy của ứng dụng.
+        # Request body size follows application policy.
         client_max_body_size 1m;
     }
 }
 ~~~
 
-### 10.1. Những dòng quan trọng
+### 10.1. Key Directives Explained
 
-| Directive | Ý nghĩa | Cần kiểm chứng |
+| Directive | Meaning | What to Verify |
 |---|---|---|
-| **proxy_buffering off** | Hạn chế proxy response buffering. | SSE event #1 đến client trước event #2/EOF. |
-| **proxy_cache off** | Không cache response động. | Mỗi JSON-RPC request có outcome riêng. |
-| **gzip off** | Tránh response compression buffering trong mẫu này. | Không giả định mọi compression phải tắt trong mọi topology. |
-| **proxy_http_version 1.1** | Dùng H1 upstream tới server mẫu. | Upstream không bị đổi framing sai. |
-| **Connection ""** | Không gửi giá trị Connection không phù hợp tới upstream. | Kiểm keepalive/stream và phiên bản NGINX. |
-| **proxy_read_timeout** | Giới hạn idle giữa các lần đọc upstream, không phải tổng lifetime. | Stream không bị cắt khi có heartbeat hợp lệ. |
-| **proxy_send_timeout** | Liên quan thời gian truyền request upstream. | Không giải quyết mọi slow downstream consumer. |
-| **proxy_connect_timeout** | Thời gian kết nối upstream. | Có deadline hữu hạn. |
-| **client_max_body_size** | Giới hạn request body. | Phù hợp kích thước hợp đồng tools/resources. |
+| **`proxy_buffering off`** | Prevents proxy response buffering. | SSE event #1 reaches client before event #2/EOF. |
+| **`proxy_cache off`** | Disables caching dynamic responses. | Each JSON-RPC request gets its own live outcome. |
+| **`gzip off`** | Avoids compression-buffer flush delays in this sample. | Do not assume compression must be disabled in every topology. |
+| **`proxy_http_version 1.1`** | Uses HTTP/1.1 to the sample upstream. | Upstream framing remains intact. |
+| **`Connection ""`** | Avoids forwarding incompatible `Connection` headers upstream. | Test keepalive/streaming on your NGINX version. |
+| **`proxy_read_timeout`** | Idle gap limit between upstream reads, not total lifetime. | Streams survive valid heartbeat intervals. |
+| **`proxy_send_timeout`** | Timeout for transmitting requests upstream. | Does not by itself resolve slow downstream consumers. |
+| **`proxy_connect_timeout`** | Upstream connect timeout. | Enforces a finite connect deadline. |
+| **`client_max_body_size`** | Request body cap. | Fits tool/resource contract sizes. |
 
-**Các giá trị 5s, 3600s, 1m, 32 là ví dụ**, không phải khuyến nghị áp chung. Cần đối chiếu ingress ngoài, cloud LB, ứng dụng, budgets hạ tầng và SLO thực. Có thể có WAF/proxy khác vẫn buffer SSE ngay cả khi NGINX ở hop này đã tắt.
+**Values like `5s`, `3600s`, `1m`, and `32` are examples**, not universal defaults. Align them with external ingress, cloud LBs, application deadlines, infrastructure budgets, and real SLOs. Upstream WAFs or other proxies may still buffer SSE even when this NGINX hop disables buffering.
 
-### 10.2. Những điều cấu hình mẫu chưa giải quyết
+### 10.2. What This Sample Configuration Does Not Cover
 
-- Authorization/OAuth và token audience.
-- Origin/CORS/CSRF/security filters phù hợp.
-- Session affinity của MCP stateful transport.
-- Rate limits, allowed methods, request validation.
-- Proxy protocol/Forwarded trusted chain.
-- Nhiều ingress/load balancer nằm ngoài NGINX.
-- Health/readiness probes và drain lúc deploy.
-- mTLS nội bộ và network policy.
-- Replay/resumption, SSE heartbeat và idempotency.
-- Alerting, tracing, log redaction và incident response.
+- OAuth/Authorization and token audience checks.
+- Origin/CORS/CSRF and security filters.
+- Stateful MCP session affinity.
+- Rate limits, allowed methods, and request validation.
+- Trusted `Forwarded`/Proxy Protocol chains.
+- Additional ingress/load balancer hops outside NGINX.
+- Health/readiness probes and deploy draining.
+- Internal mTLS and NetworkPolicies.
+- Replay/resumption, SSE heartbeats, and idempotency.
+- Alerting, tracing, log redaction, and incident response.
 
-**Không dùng nguyên cấu hình này cho stateful multi-pod production** mà chưa thiết kế route session đúng. Nếu server có session-local state, upstream round-robin có thể gửi request tiếp theo sang node khác.
+**Never deploy this configuration as-is for stateful multi-pod production** without proper session routing. If the server stores session-local state, upstream round-robin will send follow-up requests to the wrong node.
 
-### 10.3. X-Accel-Buffering không phải phép màu
+### 10.3. `X-Accel-Buffering` Is Not Magic
 
-Một số ứng dụng có thể trả response header **X-Accel-Buffering: no** để yêu cầu NGINX không buffer. Nhưng gateway/controller có thể bỏ qua hoặc override header, và có thể tồn tại nhiều hops phía trước. Hãy kiểm tra **wire-level flush qua public URL**, không chỉ grep một dòng config.
+Some applications return **`X-Accel-Buffering: no`** to ask NGINX not to buffer. However, gateways or controllers can ignore or override that header, and upstream hops in front may still buffer. Always verify **wire-level flushing through the public URL**, not merely by grepping a config line.
 
-### 10.4. Request buffering khác response buffering
+### 10.4. Request Buffering Differs from Response Buffering
 
-**proxy_buffering** ảnh hưởng response từ upstream. **proxy_request_buffering** ảnh hưởng việc proxy có gom request body của client trước khi forward hay không. JSON-RPC POST thông thường thường có body hữu hạn; không nhất thiết phải tắt request buffering. Chỉ điều chỉnh nếu có lý do theo contract/request streaming và đã test security/size limits.
+**`proxy_buffering`** governs upstream responses. **`proxy_request_buffering`** governs whether the proxy buffers the client request body before forwarding. Standard JSON-RPC POSTs carry finite bodies, so disabling request buffering is not always required. Adjust it only when contract/request streaming demands it and after testing security/size caps.
 
-## 11. Kubernetes Service, Ingress và controller-specific annotations
+## 11. Kubernetes Service, Ingress, and Controller-Specific Annotations
 
-Kubernetes **Service** phân phối traffic tới pods; **Ingress** (hoặc Gateway API tương ứng) định nghĩa HTTP routing. **SSE behavior phụ thuộc implementation và cấu hình ingress controller/gateway**, không phải chỉ vì Kubernetes có resource kind Ingress.
+Kubernetes **Service** distributes traffic across pods; **Ingress** (or Gateway API) defines HTTP routing. **SSE behavior depends on the specific ingress controller/gateway implementation and configuration**, not merely on having a Kubernetes `Ingress` resource.
 
-### 11.1. Ví dụ Service và Ingress cho NGINX Ingress Controller
+### 11.1. Service and Ingress Example for NGINX Ingress Controller
 
 ~~~yaml
-# MINH HỌA cho một NGINX ingress controller hỗ trợ
-# các annotations dưới đây. Không phải YAML portable.
+# ILLUSTRATIVE example for an NGINX ingress controller supporting
+# the annotations below. Not portable YAML.
 apiVersion: v1
 kind: Service
 metadata:
@@ -604,133 +604,133 @@ spec:
                   number: 80
 ~~~
 
-**Đây là cấu hình riêng cho một dòng NGINX ingress controller**, không phải thuộc tính chuẩn Kubernetes hoặc bảo đảm mọi sản phẩm gắn nhãn “NGINX” đều nhận annotation giống nhau. Kiểm tra **tài liệu, version, chính sách tổ chức và ingressClassName** thật trước khi sử dụng.
+**These annotations are specific to one NGINX ingress controller line**, not standard Kubernetes fields, nor guaranteed to work across every product branded "NGINX". Verify your actual **controller documentation, version, organizational policy, and `ingressClassName`**.
 
-### 11.2. Các giới hạn cần chú ý
+### 11.2. Constraints to Watch For
 
-- Một số ingress controller có default response buffering hoặc idle timeout khác.
-- Annotations có thể bị policy tổ chức cấm hoặc bỏ qua.
-- Gateway/LB đứng trước ingress vẫn có idle timeout nhỏ hơn.
-- TLS secret chỉ áp dụng hop TLS được khai báo, không tự bảo vệ pod-to-pod.
-- Ingress rule có thể rewrite path hoặc proxy subpath không như client mong.
-- Service round-robin không hiểu session state của MCP.
-- HPA scale down có thể ngắt streams nếu không drain.
-- NetworkPolicy và authentication thường phải cấu hình ở lớp khác.
+- Some ingress controllers have different default response buffering or idle timeouts.
+- Annotations may be disallowed or ignored by cluster policies.
+- A gateway/LB in front of the ingress may enforce a shorter idle timeout.
+- TLS secrets protect only the declared TLS hop, not pod-to-pod traffic automatically.
+- Ingress rules may rewrite paths or handle subpaths differently than clients expect.
+- Service round-robin has no awareness of MCP session state.
+- HPA scale-down can sever active streams without proper draining.
+- NetworkPolicies and authentication typically belong at separate layers.
 
-### 11.3. Gateway API không đồng nghĩa tự có streaming
+### 11.3. Gateway API Does Not Automatically Guarantee Streaming
 
-Gateway API cung cấp mô hình routing/chính sách có cấu trúc, nhưng **mức độ hỗ trợ streaming, timeouts, retries, session affinity và filters vẫn phụ thuộc controller**. Đừng chuyển annotations NGINX sang Envoy/Traefik/cloud LB mà giữ nguyên kỳ vọng. Tạo một **provider-specific overlay** và chạy contract tests cho từng hạ tầng.
+Gateway API provides structured routing and policy resources, yet **streaming support, timeouts, retries, session affinity, and filters still depend on the underlying controller**. Never copy NGINX expectations straight to Envoy, Traefik, or cloud LBs. Create a **provider-specific overlay** and run contract tests per infrastructure target.
 
-## 12. Cloud load balancer và những giới hạn cần kiểm chứng
+## 12. Cloud Load Balancers and Limits to Verify
 
-Các cloud L7 load balancers khác nhau có thể có:
+Different cloud L7 load balancers vary in:
 
-- Idle timeout và maximum connection duration khác nhau.
-- Khả năng HTTP/2/H1 trên client/upstream hops khác nhau.
-- Cookie stickiness/target group semantics khác nhau.
-- Health check behavior, deregistration delay/drain khác nhau.
-- WAF/response inspection hoặc buffering policy khác nhau.
-- Giới hạn đồng thời connections và header/body size khác nhau.
-- TLS/certificate, access logs và tracing khác nhau.
-- Hỗ trợ WebSocket không đồng nghĩa bảo đảm SSE sẽ hoạt động như mong muốn.
+- Idle timeouts and maximum connection durations.
+- HTTP/2 vs. HTTP/1.1 behavior across client and upstream hops.
+- Cookie stickiness and target-group semantics.
+- Health check behavior and deregistration/drain delays.
+- WAF/response inspection and buffering policies.
+- Concurrent connection limits and header/body size caps.
+- TLS/certificate handling, access logs, and tracing.
+- WebSocket support, which does **not** guarantee SSE behaves identically.
 
-Không có một cấu hình “SSE=true” chuẩn dùng cho mọi cloud provider. Khi chọn sản phẩm LB, lập bảng **capabilities cần thiết → tính năng được kiểm chứng → test evidence**, thay vì dựa vào tên dịch vụ.
+No universal `"SSE=true"` flag exists across cloud providers. Build a matrix of **required capabilities → verified features → test evidence** rather than trusting product marketing names.
 
-### 12.1. Đừng đặt cả chính sách retry ở LB
+### 12.1. Do Not Leave Retry Policies Solely to the LB
 
-Gateway có thể tự retry một HTTP POST sau khi upstream reset. Với **tools/call** có side effect, request có thể đã đến server và commit trước khi response mất. **Không bật retry mù các POST /mcp** theo quy tắc “idempotent GET only” hay policy HTTP chung nếu không phân biệt JSON-RPC semantics và operation key.
+A gateway may automatically retry an HTTP POST after an upstream reset. For side-effecting **`tools/call`** requests, the server may have already executed and committed before the response dropped. **Never blindly enable POST retries on `/mcp`** under generic HTTP rules without accounting for JSON-RPC semantics and operation keys.
 
-Nếu LB cần tự retry vì hạ tầng, chứng minh rõ **request chưa được gửi upstream** hoặc backend có idempotency bảo đảm. Mặt khác, nên để host/business layer quản lý retry/reconciliation theo tool type.
+If infrastructure-level LB retries are enabled, prove **the request never reached upstream** or that backends guarantee idempotency. Otherwise, keep retry and reconciliation decisions in the host/business layer per tool type.
 
-### 12.2. Load balancing một SSE stream khác các POST độc lập
+### 12.2. Load Balancing an SSE Stream Differs from Independent POSTs
 
-Một SSE connection đã mở thường gắn với một upstream connection/route trong lifetime của nó. Các POST tiếp theo có thể bị route tới pods khác. Nếu server lưu state session cho stream trên pod A, còn POST tương ứng đi pod B, cần session-aware routing hoặc backplane; **đừng nhầm việc GET stream giữ kết nối với việc toàn bộ session đã sticky**.
+An open SSE connection stays pinned to one upstream connection/route for its lifetime, while subsequent POSTs can land on different pods. If pod A holds session state for the stream while a follow-up POST hits pod B, you need session-aware routing or a shared backplane; **never mistake a persistent GET stream for full-session stickiness**.
 
-### 12.3. Khi nào nên đặt session ở hạ tầng?
+### 12.3. When Should Sessions Live in Infrastructure?
 
-Chỉ khi có câu trả lời được kiểm chứng cho:
+Only when you have verified answers for:
 
-1. Session được cấp lúc nào và bởi ai?
-2. LB nhận biết session owner bằng cách nào?
-3. Client có gửi cookie/header cần cho affinity không?
-4. Khi backend rời pool, session được migrate, invalidate hay reconnect?
-5. Hai principals có thể chia sẻ một cookie/header không?
-6. Nếu có nhiều region/availability zones, route session có nhất quán không?
-7. SDK có hỗ trợ resume hoặc externalize state thật không?
+1. When is a session issued and by whom?
+2. How does the LB identify the session owner?
+3. Does the client send the required affinity cookies/headers?
+4. When a backend leaves the pool, is the session migrated, invalidated, or reconnected?
+5. Can two principals ever share the same cookie/header?
+6. Across multiple regions/AZs, does session routing remain consistent?
+7. Does the SDK truly support resumption or externalized state?
 
-Nếu thiếu câu trả lời, coi stateful scale-out là **thiết kế chưa hoàn tất**, không chỉ một thông số LB chưa chỉnh.
+Without clear answers, treat stateful scale-out as an **incomplete design**, not an untuned LB setting.
 
-## 13. Rate limits, WAF và hạn chế lạm dụng streaming
+## 13. Rate Limits, WAFs, and Preventing Streaming Abuse
 
-Khi gateway trở thành public boundary của MCP Server, một endpoint **/mcp** có thể mang nhiều nghiệp vụ rất khác nhau. **tools/list** là discovery; **tools/call** có thể đọc hoặc ghi; **resources/read** có thể trả tài liệu lớn; **GET SSE** có thể giữ connection lâu. Vì vậy quota HTTP chung theo request/giây là cần nhưng chưa đủ.
+Once a gateway serves as the public boundary of an MCP Server, a single **`/mcp`** endpoint carries vastly different operations: **`tools/list`** is discovery; **`tools/call`** may read or write; **`resources/read`** may return large files; **`GET SSE`** may hold long-lived connections. Generic HTTP requests-per-second quotas alone are insufficient.
 
-### 13.1. Nên giới hạn những tài nguyên nào?
+### 13.1. What Resources Should Be Bounded?
 
-| Tài nguyên | Rủi ro | Hạn chế gợi ý |
+| Resource | Risk | Suggested Guardrail |
 |---|---|---|
-| **POST request rate** | Request storm, token/DB overload. | Quota theo principal/client/server, burst budget. |
-| **Concurrent tool calls** | Giữ nhiều worker/connection. | Semaphore/bulkhead theo tool và tenant. |
-| **Concurrent SSE streams** | Exhaust file descriptors, sockets, memory. | Per-user/client/tenant concurrent stream limits. |
-| **Request body size** | JSON quá lớn, memory pressure. | Bytes/depth/field-size bounds theo schema. |
-| **Resource output size** | Truyền file/tài liệu quá lớn. | Bytes, pagination/stream policy. |
-| **Notification rate** | SSE queue tăng nhanh. | Bounded queue/drop/disconnect policy. |
-| **Session count/TTL** | Session leak. | TTL, cleanup, quotas và idle reaping. |
-| **Retry concurrency** | Client retry storm sau 503. | Backoff+jitter, shared retry budget/circuit breaker. |
-| **Tool-specific cost** | Tool ghi/API bên ngoài đắt. | Rate/approval theo action và ngân sách. |
+| **POST request rate** | Request storms, token/DB overload. | Quotas per principal/client/server with burst budgets. |
+| **Concurrent tool calls** | Exhausting workers/connections. | Semaphores/bulkheads per tool and tenant. |
+| **Concurrent SSE streams** | Exhausting file descriptors, sockets, memory. | Concurrent stream caps per user/client/tenant. |
+| **Request body size** | Oversized JSON causing memory pressure. | Byte, nesting-depth, and field-size limits per schema. |
+| **Resource output size** | Transferring oversized files/docs. | Byte caps, pagination, or streaming limits. |
+| **Notification rate** | Unbounded SSE queue growth. | Bounded queues with drop/disconnect policies. |
+| **Session count/TTL** | Session leaks. | TTLs, cleanup, quotas, and idle reaping. |
+| **Retry concurrency** | Client retry storms after 503s. | Backoff + jitter, shared retry budgets/circuit breakers. |
+| **Tool-specific cost** | Expensive writes or external APIs. | Action-specific rate limits, approvals, and budgets. |
 
-### 13.2. HTTP 429 không chứng minh tool chưa chạy
+### 13.2. HTTP 429 Does Not Prove a Tool Never Ran
 
-Nếu gateway từ chối request **trước khi forward**, có thể chứng minh server chưa nhận nó trong topology đã kiểm chứng. Nhưng nếu response **429** đến từ một service phía sau hoặc bị retry/transform qua nhiều hops, client không thể suy ra trạng thái nghiệp vụ chỉ từ status. Với tool ghi, phải xác minh **error source và execution point**.
+If the gateway rejects a request **before forwarding**, topology evidence can prove the server never received it. Yet if **`429`** originates from a downstream service or traverses retries/transformations across hops, the client cannot infer execution state from the status code alone. For write tools, verify **error origin and execution point**.
 
-### 13.3. WAF body inspection có thể gây buffering
+### 13.3. WAF Body Inspection Can Cause Buffering
 
-Một WAF/gateway thường kiểm JSON request body trước khi forward, điều này có thể phù hợp vì JSON-RPC POST thường có body hữu hạn. Nhưng nếu WAF muốn **đọc toàn bộ response body trước khi gửi**, SSE stream sẽ bị chặn tới EOF. Hãy:
+A WAF/gateway often inspects JSON request bodies before forwarding, which works well for finite JSON-RPC POST bodies. However, if the WAF tries to **read the entire response body before sending**, SSE streams will stall until EOF. Therefore:
 
-1. Giới hạn request body và validate JSON-RPC ở server.
-2. Định nghĩa policy WAF chỉ kiểm những phần cần thiết.
-3. Chọn profile bypass/streaming response inspection có kiểm soát nếu sản phẩm hỗ trợ.
-4. Giữ authn/authz/Origin checks ở gateway/server.
-5. Kiểm thử với payload độc hại/malformed và SSE flush qua full topology.
+1. Bound request body sizes and validate JSON-RPC at the server.
+2. Scope WAF rules strictly to what needs inspection.
+3. Configure controlled streaming-response bypass profiles if supported.
+4. Keep authn/authz/Origin checks active at gateway and server.
+5. Test both malicious/malformed payloads and SSE flushing end-to-end.
 
-**Tắt response inspection không có nghĩa tắt toàn bộ bảo mật**. Phải thay bằng guardrails phù hợp: server-side validation, allowlist paths/headers, per-tool policy và network isolation.
+**Disabling response inspection does not mean disabling security.** Replace it with appropriate guardrails: server-side validation, path/header allowlists, per-tool policies, and network isolation.
 
-### 13.4. Phân loại overload cho ChatClient
+### 13.4. Classifying Overload for `ChatClient`
 
-Khi gateway giới hạn request, host nên nhận **error category** như RATE_LIMITED/UNAVAILABLE thay vì một tool result giả. Với get_stock có thể retry theo deadline/Retry-After khi hợp đồng cho phép. Với reserve_stock phải cân nhắc idempotency, operation status và side effects; không để LLM tự quyết định số lần retry.
+When the gateway throttles requests, the host should receive a clean **error category** such as `RATE_LIMITED` or `UNAVAILABLE` rather than a fake tool result. For `get_stock`, bounded retries honoring deadlines and `Retry-After` may fit the contract. For `reserve_stock`, rely on idempotency, operation status, and side-effect checks—never let the LLM decide retry counts.
 
-## 14. Spring Boot WebMVC và WebFlux phía sau proxy
+## 14. Spring Boot WebMVC and WebFlux Behind a Proxy
 
-Spring AI MCP Server có thể được xây trên **Spring WebMVC/Servlet** hoặc **Spring WebFlux/reactive** tùy starter và dependency. Cả hai cung cấp Streamable HTTP theo contract đã được triển khai, nhưng runtime characteristics khác nhau.
+A Spring AI MCP Server can run on **Spring WebMVC/Servlet** or **Spring WebFlux/reactive** depending on starters and dependencies. Both implement Streamable HTTP per contract, yet their runtime characteristics differ.
 
 ### 14.1. WebMVC/Servlet
 
-Một SSE response có thể dùng **Servlet async**, emitter hoặc transport-specific writer do SDK lựa chọn. Cần quan sát:
+An SSE response may use **Servlet async**, emitters, or SDK-specific streaming writers. Monitor:
 
-- Servlet request threads có được giải phóng khi stream chuyển sang async không?
-- Executor cho streaming có giới hạn thread/queue không?
-- Client disconnect có gọi cleanup và loại emitter/session không?
-- Response buffer có được flush kịp thời trước ingress không?
-- Security context trong async worker có được propagation đúng không?
-- Proxy idle timeout có nhỏ hơn khoảng im lặng giữa events không?
-- Blocking backend calls có vượt quá thread pool trong lúc scale không?
+- Are Servlet request threads released once the stream enters async mode?
+- Does the streaming executor bound threads and queues?
+- Do client disconnects trigger cleanup and remove emitters/sessions?
+- Are response buffers flushed promptly before hitting the ingress?
+- Does the security context propagate cleanly into async worker threads?
+- Is the proxy idle timeout shorter than quiet intervals between events?
+- Can blocking backend calls saturate the thread pool under load?
 
-**Đừng giả định Spring MVC tự có reactive backpressure end-to-end**. Streaming writer chậm có thể tiêu tốn thread/queue và cần giới hạn.
+**Never assume Spring MVC automatically provides end-to-end reactive backpressure.** Slow streaming writers can consume threads and queues unless bounded.
 
-### 14.2. WebFlux/reactive
+### 14.2. WebFlux/Reactive
 
-Với Reactor/Netty pipeline, cần kiểm:
+For Reactor/Netty pipelines, verify:
 
-- Không gọi blocking JDBC hoặc synchronous remote client trực tiếp trên event loop.
-- Nếu phải dùng blocking API, offload theo bounded scheduler hoặc thay bằng driver phù hợp.
-- Cancellation của HTTP stream có tới publisher/gateway adapter khi được hỗ trợ không?
-- Reactor context/security principal không bị mất khi đổi scheduler.
-- Bounded buffering khi SSE consumer chậm.
-- Metrics active subscriptions và queue depth có cảnh báo.
-- Không hứa một cancel sẽ rollback transaction đã commit.
+- Never invoke blocking JDBC or synchronous HTTP clients directly on the event loop.
+- Offload unavoidable blocking APIs to bounded schedulers or switch to reactive drivers.
+- Does HTTP stream cancellation propagate to publishers/gateway adapters when supported?
+- Does Reactor context/security principal survive scheduler hops?
+- Is buffering bounded when an SSE consumer is slow?
+- Are active subscriptions and queue depths monitored and alerted?
+- Never promise cancellation will roll back an already committed transaction.
 
-### 14.3. Một lỗi chung: context propagation
+### 14.3. A Shared Pitfall: Context Propagation
 
-Có thể có hai clients đồng thời:
+Consider two concurrent clients:
 
 ~~~text
 Client A:
@@ -742,14 +742,14 @@ Client B:
   call get_stock(SKU-18)
 ~~~
 
-Dù WebMVC dùng MDC/ThreadLocal và WebFlux dùng Reactor context/instrumentation, kết quả và logs **không được trộn tenant/principal**. Không đọc tenant từ tool arguments do model sinh. Gateway authentication, resource-server verification và execution-time authorization phải cho cùng identity.
+Whether WebMVC uses MDC/`ThreadLocal` or WebFlux uses Reactor context/instrumentation, results and logs **must never mix tenants or principals**. Never read tenants from model-generated tool arguments. Gateway auth, resource-server verification, and execution-time authorization must resolve the exact same identity.
 
-### 14.4. Cấu hình Spring Boot graceful shutdown
+### 14.4. Spring Boot Graceful Shutdown Configuration
 
-Một ví dụ cấu hình Spring Boot phổ biến:
+Common Spring Boot configuration snippet:
 
 ~~~yaml
-# application.yaml MINH HỌA, cần kiểm tra Boot release.
+# ILLUSTRATIVE application.yaml; verify your Boot release.
 server:
   shutdown: graceful
 
@@ -758,37 +758,37 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Nó có thể giúp server **không nhận mới các request khi shutdown và chờ hoạt động đang chạy trong giới hạn**, tùy web server/release. Nhưng không tự xử lý tất cả long-lived SSE, session state hoặc LB deregistration. Cần test đúng behavior thay vì chỉ nhìn YAML.
+This can help the server **stop accepting new requests on shutdown and let active ones finish within a budget**, depending on the web server/release. However, it does not automatically manage all long-lived SSE streams, session state, or LB deregistration. Test real behavior rather than trusting YAML alone.
 
-### 14.5. Quản lý lifecycle của MCP Client/Server beans
+### 14.5. Managing Lifecycle of MCP Client/Server Beans
 
-Nếu MCP Server/Client hoặc ToolCallbackProvider có vòng đời riêng, shutdown phải:
+If MCP Server/Client or `ToolCallbackProvider` beans manage their own lifecycles, shutdown must:
 
-- Ngừng tạo new tool calls khi **DRAINING**.
-- Cho requests đã nhận hoàn tất trong ngân sách.
-- Hủy subscriptions/SSE theo chính sách.
-- Đóng DB/external clients và child processes có thứ tự.
-- Không làm mất idempotency operation status.
-- Không tự reconnect hoặc publish catalog sau khi context đã bắt đầu CLOSED.
+- Stop starting new tool calls when **`DRAINING`**.
+- Allow accepted requests to finish within budget.
+- Cancel SSE/subscriptions per policy.
+- Close DB/external clients and child processes in order.
+- Preserve idempotency operation statuses.
+- Never reconnect or republish catalogs once context shutdown (`CLOSED`) begins.
 
-Không khẳng định một Spring AI starter cụ thể làm mọi bước trên ở mọi version; hãy kiểm tra bằng integration tests.
+Do not assume a specific Spring AI starter performs every step above in every version; verify via integration tests.
 
-## 15. Rolling update, readiness và graceful draining
+## 15. Rolling Updates, Readiness, and Graceful Draining
 
-Kubernetes rollout có thể xóa pod đang giữ một SSE stream sống lâu. Nếu không có drain, client thấy connection reset; nếu có nhưng drain vô hạn, deployment có thể không bao giờ hoàn thành.
+A Kubernetes rollout can terminate a pod holding a long-lived SSE stream. Without draining, clients hit connection resets; with unbounded draining, deployments can stall indefinitely.
 
-### 15.1. Trạng thái pod có mục đích khác nhau
+### 15.1. Pod States Serve Different Purposes
 
-| Tín hiệu/trạng thái | Có nghĩa | Không chứng minh |
+| Signal / State | Means | Does NOT Prove |
 |---|---|---|
-| **Liveness** | Tiến trình còn có thể hoạt động hoặc nên restart. | MCP tools, auth và stream đều healthy. |
-| **Readiness** | Có thể nhận traffic mới. | Mọi backend dependency luôn thành công. |
-| **Startup probe** | Cho ứng dụng thời gian khởi động. | Không thay ongoing readiness. |
-| **MCP capability check** | Phiên bản/server công bố tính năng cần thiết. | Connection cũ vẫn thuộc pod sau rollout. |
-| **DRAINING** | Pod ngừng nhận traffic mới, xử lý in-flight theo policy. | Mọi SSE stream sẽ tự đóng trong thời hạn. |
-| **CLOSED** | Resources/process đã đóng. | Backend transaction không cần reconciliation. |
+| **Liveness** | Process can still run or needs restart. | MCP tools, auth, and streams are healthy. |
+| **Readiness** | Ready to accept new traffic. | Every backend dependency always succeeds. |
+| **Startup probe** | Gives the app time to boot. | Does not replace ongoing readiness. |
+| **MCP capability check** | Server version exposes required capabilities. | Old connections survive rollout. |
+| **`DRAINING`** | Pod refuses new traffic; finishes in-flight work per policy. | Every SSE stream will close cleanly within budget. |
+| **`CLOSED`** | Resources and processes closed. | Backend transactions need no reconciliation. |
 
-### 15.2. Thứ tự drain hợp lý
+### 15.2. Sound Drain Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -800,7 +800,7 @@ sequenceDiagram
     K->>S: Begin termination / preStop signal
     S->>S: Mark DRAINING / readiness false
     LB->>LB: Stop routing NEW requests to A
-    Note over LB,S: Cần thời gian propagation
+    Note over LB,S: Requires propagation window
     S->>S: Finish bounded in-flight tools/call
     S-->>C: Close/end supported streams by policy
     C->>C: Reconnect/discover as needed
@@ -808,24 +808,24 @@ sequenceDiagram
     K->>S: Shutdown after grace period
 ~~~
 
-Đây là **trình tự thiết kế**, không phải đảm bảo Kubernetes/ingress tự đồng bộ từng bước. Có race giữa readiness false, endpoint propagation, LB deregistration và traffic cũ; cần tính margin và test.
+This is a **design sequence**, not a guarantee that Kubernetes and every ingress synchronize steps automatically. Races exist between readiness flipping false, endpoint propagation, LB deregistration, and active traffic—leave margin and test it.
 
-### 15.3. Rolling update với sessions
+### 15.3. Rolling Updates with Sessions
 
-Nếu pod A sở hữu session S-A nhưng bị xóa:
+If pod A owns session `S-A` and is terminated:
 
-- Cookie affinity tới A không còn hữu ích.
-- Client cần xử lý disconnect, **session invalid/re-establish** theo revision.
-- Host phải làm mới catalog/capabilities nếu server version đổi.
-- Không nhầm reconnect với bảo đảm requests ghi chưa chạy.
-- Nếu resumption được hỗ trợ, cần kiểm last event ID/retention/ownership.
-- Nếu không hỗ trợ, client phải tạo session mới và tiếp tục nghiệp vụ theo trạng thái đã xác minh.
+- Cookie affinity to pod A stops working.
+- Clients must handle disconnects and **re-establish or invalidate sessions** per revision.
+- The Host must refresh catalogs/capabilities if the server version changed.
+- Never confuse reconnecting with a guarantee that prior write requests did not run.
+- If resumption is supported, verify last event IDs, retention, and ownership.
+- If unsupported, clients must open a new session and resume business flows using verified state.
 
-### 15.4. Kubernetes deployment strategy minh họa
+### 15.4. Illustrative Kubernetes Deployment Strategy
 
 ~~~yaml
-# MINH HỌA chiến lược rollout, không đủ để
-# thành một Deployment production đầy đủ.
+# ILLUSTRATIVE rollout strategy snippet; incomplete as a full
+# production Deployment.
 spec:
   replicas: 3
   strategy:
@@ -849,11 +849,11 @@ spec:
             failureThreshold: 2
 ~~~
 
-**YAML này là một mảnh cấu hình minh họa, không deploy được riêng lẻ**. Nó cũng giả định actuator readiness path đang được cấu hình và bảo vệ đúng; không mặc định Spring Boot release nào cũng expose y hệt. Quan trọng hơn, **terminationGracePeriodSeconds=60 không tự ép LB dừng route mới đúng lúc hoặc tự xử lý SSE**. Phải phối hợp readiness, drain controller, proxy deregistration và host reconnect.
+**This YAML is an illustrative fragment, not deployable standalone.** It also assumes the Actuator readiness path is properly configured and secured; do not assume every Spring Boot release exposes it identically. More importantly, **`terminationGracePeriodSeconds=60` does not force the LB to stop routing new traffic on time or manage SSE streams automatically**. Coordinate readiness, drain controllers, proxy deregistration, and host reconnection.
 
-### 15.5. Dùng budgets thay vì chờ vô hạn
+### 15.5. Use Time Budgets Instead of Waiting Forever
 
-Chọn các giá trị có ý nghĩa:
+Define realistic time budgets:
 
 ~~~text
 T_readiness_propagation
@@ -862,82 +862,82 @@ T_max_inflight_tool_call
 T_stream_close_notification
 T_k8s_termination_grace
 
-Cần thiết kế quan hệ thời gian hợp lý,
-nhưng không thể đảm bảo bằng một phép cộng
-nếu hạ tầng có deadline cứng hoặc stream vô hạn.
+Design sensible timing relationships among these,
+though simple addition cannot guarantee outcomes if infrastructure
+enforces hard deadlines or streams stay open forever.
 ~~~
 
-SSE GET lâu dài có thể cần **chủ động đóng/reconnect** thay vì cố chờ nó tự kết thúc trước termination. Với tool ghi đã commit, việc đóng kết nối không phải rollback.
+Long-lived GET SSE streams may need **proactive close-and-reconnect** rather than waiting passively for them to finish before termination. For committed write tools, closing the stream does not roll back the commit.
 
-## 16. Reconnect, replay và resumption: không suy từ SSE support
+## 16. Reconnect, Replay, and Resumption: Never Infer from SSE Alone
 
-Một kết nối streaming có thể đứt do mobile network, gateway idle timer, pod restart hoặc token hết hạn. Client cần chính sách reconnect, nhưng mức **replay** phụ thuộc MCP revision/mode.
+Streaming connections drop due to mobile networks, gateway idle timers, pod restarts, or expired tokens. Clients need reconnect policies, while **replay** support depends on your MCP revision and mode.
 
-### 16.1. Reconnect không phải replay
+### 16.1. Reconnect Is Not Replay
 
-- **Reconnect**: mở connection/session mới hoặc khôi phục transport theo profile.
-- **Resumption**: lấy tiếp những events/messages bị bỏ lỡ dựa trên cơ chế protocol.
-- **Retry tools/call**: gửi lại một operation, có thể gây side effects.
-- **Idempotency**: backend bảo đảm cùng operation key không tạo giao dịch mới.
-- **Reconciliation**: kiểm tra operation đã hoàn tất hay chưa.
+- **Reconnect:** open a new connection/session or restore transport per profile.
+- **Resumption:** fetch missed events/messages via a protocol mechanism.
+- **Retry `tools/call`:** re-send an operation, risking duplicate side effects.
+- **Idempotency:** backend guarantees the same operation key never creates a second transaction.
+- **Reconciliation:** verify whether an operation completed.
 
-Năm khái niệm trên khác nhau. Đặc biệt, **Last-Event-ID** nếu được hỗ trợ cho SSE resumption không phải idempotency key của reserve_stock.
+These five concepts are distinct. In particular, **`Last-Event-ID`** (when supported for SSE resumption) is not `reserve_stock`'s idempotency key.
 
-### 16.2. Khi server hỗ trợ event resumption
+### 16.2. When the Server Supports Event Resumption
 
-Nếu protocol revision và SDK có hỗ trợ **event ID/resumption**:
+If the protocol revision and SDK support **event IDs/resumption**:
 
-1. Server phát event IDs đúng định dạng/stream scope.
-2. Client lưu last event ID theo policy.
-3. Sau disconnect, client reconnect theo hướng dẫn SDK.
-4. Gateway không xóa headers/event IDs cần thiết.
-5. Server replay trong retention window phù hợp.
-6. Không replay side-effecting command chỉ vì replay một notification.
-7. Cross-tenant event ID/session ownership được kiểm.
-8. Hết replay window có lỗi/fallback rõ, không bịa events.
+1. The server emits properly formatted, stream-scoped event IDs.
+2. The client persists the last event ID per policy.
+3. After disconnecting, the client reconnects per SDK rules.
+4. The gateway preserves required headers and event IDs.
+5. The server replays within a bounded retention window.
+6. Replaying a notification never re-executes side-effecting commands.
+7. Cross-tenant event ID/session ownership is enforced.
+8. Expired replay windows return a clear error/fallback rather than fabricating events.
 
-Nếu server không hỗ trợ, **đừng dựng một request tự chế có Last-Event-ID rồi khẳng định resumption hoạt động**.
+If unsupported, **never craft a custom `Last-Event-ID` header and claim resumption works**.
 
-### 16.3. Giới hạn retry storm
+### 16.3. Limiting Retry Storms
 
-Nhiều clients có thể reconnect cùng lúc khi gateway deploy hoặc một region bị lỗi. Host/gateway cần:
+Many clients may reconnect simultaneously during a gateway deploy or regional blip. Hosts and gateways need:
 
-- Exponential backoff có jitter.
-- Retry budget và circuit breaker per server.
+- Exponential backoff with jitter.
+- Per-server retry budgets and circuit breakers.
 - Bounded concurrent reconnect attempts.
-- Token refresh theo OAuth flow hợp lệ, không chia sẻ token giữa servers.
-- Catalog refresh theo single-flight để tránh tools/list storm.
-- Deadlines riêng cho connect và tool operations.
-- Log/metrics có phân loại reconnect reason.
+- Token refresh via valid OAuth flows without sharing tokens across servers.
+- Single-flight catalog refreshes to avoid `tools/list` storms.
+- Separate deadlines for connects vs. tool operations.
+- Logs/metrics categorizing reconnect reasons.
 
-### 16.4. Dữ liệu sau reconnect có thể khác
+### 16.4. Data May Change After Reconnect
 
-Server mới có thể công bố tool khác, inputSchema/outputSchema mới, hoặc resources/prompts đã đổi. Host không nên dùng mãi một **ToolCallback snapshot từ connection cũ**. Lúc gọi phải kiểm tra **server identity, connection generation, schema và authorization**, rồi cập nhật catalog theo chính sách.
+A restarted server may advertise new tools, updated `inputSchema`/`outputSchema`, or changed resources/prompts. Hosts must never cling forever to a **stale `ToolCallback` snapshot from an old connection**. On invocation, validate **server identity, connection generation, schema, and authorization**, refreshing the catalog per policy.
 
-## 17. Retry an toàn, idempotency và transaction state
+## 17. Safe Retries, Idempotency, and Transaction State
 
-### 17.1. Ba thời điểm network failure
+### 17.1. Three Points of Network Failure
 
 ~~~text
-A. Gateway từ chối request trước khi forward.
-B. Backend nhận request nhưng chưa/không hoàn tất.
-C. Backend đã COMMIT, response mất trước khi client nhận.
+A. Gateway rejects the request before forwarding.
+B. Backend receives the request but has not/did not finish.
+C. Backend COMMITTED, and the response is lost before reaching the client.
 ~~~
 
-Trong A, với bằng chứng transport đủ mạnh, server có thể chưa thực thi. Trong B và C, client có thể không biết outcome. **Không dùng một timeout hoặc HTTP 502/503 chung để suy chắc trạng thái giao dịch**.
+In A, strong transport evidence may show the server never executed the request. In B and C, the client may not know the outcome. **Never use a generic timeout or HTTP 502/503 to assert transaction state.**
 
-### 17.2. Ma trận retry theo tool
+### 17.2. Retry Matrix by Tool
 
-| Tool | Side effect | Retry phù hợp |
+| Tool | Side Effect | Appropriate Retry Policy |
 |---|---|---|
-| **get_stock** | Đọc, giả định idempotent theo contract. | Có thể retry có giới hạn khi auth/deadline còn đúng. |
-| **list_documents** | Đọc, có thể có chi phí backend. | Theo policy và quota; không retry storm. |
-| **reserve_stock** | Ghi reservation. | Dùng operation ID/idempotency, query status. |
-| **create_shipment** | Có thể tạo vận đơn thật. | Không retry mù sau outcome UNKNOWN. |
-| **charge_payment** | Tác dụng tài chính. | Approval/idempotency/reconciliation bắt buộc. |
-| **delete_records** | Không thể đảo ngược. | Chỉ retry khi backend có bảo đảm cụ thể. |
+| **`get_stock`** | Read; idempotent per contract. | Bounded retries while auth and deadlines hold. |
+| **`list_documents`** | Read; potentially costly on backend. | Policy- and quota-bounded; avoid retry storms. |
+| **`reserve_stock`** | Writes a reservation. | Use operation ID/idempotency; query status. |
+| **`create_shipment`** | May create a physical shipment. | Never blindly retry after `UNKNOWN` outcome. |
+| **`charge_payment`** | Financial side effect. | Mandatory approval, idempotency, and reconciliation. |
+| **`delete_records`** | Irreversible. | Retry only with explicit backend guarantees. |
 
-### 17.3. Ví dụ timeout sau COMMIT
+### 17.3. Example: Timeout After `COMMIT`
 
 ~~~mermaid
 sequenceDiagram
@@ -953,71 +953,71 @@ sequenceDiagram
     S-->>LB: Tool success result
     LB--xC: Connection reset/timeout
     C->>C: UNKNOWN completion
-    C->>S: Query operation status R1 nếu API cho phép
+    C->>S: Query operation status R1 if API supports it
     S-->>C: SUCCEEDED
 ~~~
 
-**Idempotency key** nên do host/backend phát hành cho **một ý định nghiệp vụ**, lưu với payload fingerprint/trạng thái và được sử dụng nhất quán khi đối soát. **JSON-RPC request id** chỉ dùng correlation của giao thức, không thay operationId.
+The **idempotency key** should be issued by the host/backend for **one business intent**, persisted alongside a payload fingerprint/status, and reused consistently during reconciliation. A **JSON-RPC request ID** correlates protocol messages on a wire—it does not replace an `operationId`.
 
-### 17.4. Gateway retry policy nên phân biệt execution point
+### 17.4. Gateway Retry Policies Must Respect Execution Points
 
-Một HTTP POST /mcp có thể chứa tools/list (read) hoặc reserve_stock (write); gateway L7 thường không hiểu ý nghĩa method trong JSON-RPC body. Chính sách an toàn nhất khi chưa có lớp hiểu nghiệp vụ là **tránh auto-retry POST sau khi request có thể đã tới backend**, hoặc chỉ dùng retry được chứng minh an toàn theo đặc điểm hạ tầng.
+An HTTP `POST /mcp` may carry `tools/list` (read) or `reserve_stock` (write); an L7 gateway rarely understands the JSON-RPC method inside the body. Without business-aware inspection, the safest policy is **avoiding automatic POST retries once a request may have reached the backend**, or retrying only with proven infrastructure/idempotency guarantees.
 
-**Không “sửa” 504 bằng cách tăng attempts ở LB** khi một tool ghi có thể đã commit.
+**Never "fix" 504s by increasing LB retry counts** when a write tool could already have committed.
 
-### 17.5. Result không chắc chắn phải trung thực
+### 17.5. Honest Messaging for Uncertain Results
 
-Mẫu thông điệp người dùng phù hợp:
+Appropriate user-facing message:
 
-> Yêu cầu đặt trước đã được gửi nhưng kết nối đến hệ thống kho bị ngắt trước khi xác minh kết quả. Tôi chưa gửi thêm yêu cầu để tránh đặt trùng. Cần kiểm tra trạng thái theo mã yêu cầu trước khi tiếp tục.
+> The reservation request was sent, but the connection to the warehouse system dropped before the outcome could be verified. I have not submitted another request to avoid duplicate reservations. Please check the status using the request ID before proceeding.
 
-Không nói “đã đặt xong” nếu không có bằng chứng; cũng không nói “chưa đặt” chỉ vì response bị mất.
+Never claim "reservation succeeded" without evidence; equally, never claim "not reserved" solely because the response dropped.
 
-## 18. Quan sát hệ thống: logs, metrics và distributed traces
+## 18. Observability: Logs, Metrics, and Distributed Traces
 
-Một deployment nhiều gateway/LB khó chẩn đoán nếu chỉ nhìn log của MCP Server. Nên quan sát **từng hop** để xác định latency, buffering, disconnect và lỗi auth.
+Multi-hop gateway/LB deployments are hard to debug from MCP Server logs alone. Observe **every hop** to pinpoint latency, buffering, disconnects, and auth failures.
 
-### 18.1. Những thông tin cần gắn với request
+### 18.1. Fields to Attach to Requests
 
-| Trường | Tác dụng |
+| Field | Purpose |
 |---|---|
-| **serverId** | Xác định MCP Server. |
-| **publicToolName/mcpToolName** | Định tuyến tool, tách tên public và tên gốc. |
-| **transport** | streamable-http, không nhầm stdio/legacy. |
-| **protocolRevision** | Chẩn đoán upgrade mismatch. |
-| **correlationId** | Liên kết user request trong host và backend. |
-| **traceId/spanId** | Liên kết spans qua các hops. |
-| **jsonRpcId** | Ghép response trong connection/protocol context. |
-| **httpStatus** | HTTP layer response. |
-| **mcpErrorCategory** | Protocol/tool/business error classification. |
-| **durationMs** | Đo latency ở một step. |
-| **streamTerminationReason** | client_cancel, idle_timeout, upstream_reset... |
-| **connectionGeneration** | Phân biệt reconnect và catalog cũ. |
+| **`serverId`** | Identifies the MCP Server. |
+| **`publicToolName`/`mcpToolName`** | Routes tools, separating public names from internal names. |
+| **`transport`** | `streamable-http`, never confused with stdio/legacy. |
+| **`protocolRevision`** | Diagnoses upgrade mismatches. |
+| **`correlationId`** | Links user requests across host and backend. |
+| **`traceId`/`spanId`** | Connects spans across network hops. |
+| **`jsonRpcId`** | Matches responses within a connection/protocol context. |
+| **`httpStatus`** | HTTP-layer status code. |
+| **`mcpErrorCategory`** | Protocol/tool/business error classification. |
+| **`durationMs`** | Step-level latency. |
+| **`streamTerminationReason`** | `client_cancel`, `idle_timeout`, `upstream_reset`, etc. |
+| **`connectionGeneration`** | Distinguishes reconnects from stale catalogs. |
 
-**Không log raw bearer token, session ID nguyên văn, full JSON-RPC arguments hay nội dung tài liệu riêng tư**. Session/request IDs khác trace ID; không dùng các giá trị đó làm metric labels không giới hạn.
+**Never log raw bearer tokens, verbatim session IDs, full JSON-RPC arguments, or private document contents.** Session/request IDs are not trace IDs; never turn unbounded IDs into metric labels.
 
-### 18.2. Metrics có ích cho gateway và server
+### 18.2. Useful Metrics for Gateways and Servers
 
-| Metric khái niệm | Dùng để |
+| Conceptual Metric | Purpose |
 |---|---|
-| **mcp_http_requests_total** | Request rate, HTTP status classes. |
-| **mcp_http_request_duration_seconds** | p50/p95/p99 HTTP latency. |
-| **mcp_tool_call_duration_seconds** | Latency của tools/call theo tool/outcome. |
-| **mcp_active_sse_streams** | Số stream còn mở. |
-| **mcp_sse_stream_disconnects_total** | Lỗi disconnect theo reason. |
-| **mcp_sse_event_flush_delay_seconds** | Thời gian từ server emit tới client nhận (test/telemetry). |
-| **mcp_gateway_upstream_reset_total** | Sự cố ở hop upstream. |
-| **mcp_sessions_active** | Session stateful còn sống. |
-| **mcp_session_not_found_total** | Lỗi session không thuộc backend. |
-| **mcp_client_reconnect_total** | Reconnect rate. |
-| **mcp_tool_unknown_completion_total** | Tool ghi có outcome chưa xác minh. |
-| **mcp_auth_denied_total** | Auth/permission denials. |
-| **mcp_request_queue_depth** | Pressure, backlog và slow consumer. |
-| **mcp_retry_total** | Retry counts theo category, kiểm storm. |
+| **`mcp_http_requests_total`** | Request rate and HTTP status classes. |
+| **`mcp_http_request_duration_seconds`** | p50/p95/p99 HTTP latency. |
+| **`mcp_tool_call_duration_seconds`** | `tools/call` latency by tool and outcome. |
+| **`mcp_active_sse_streams`** | Currently open streams. |
+| **`mcp_sse_stream_disconnects_total`** | Disconnect counts by reason. |
+| **`mcp_sse_event_flush_delay_seconds`** | Delay from server emit to client receipt (tests/telemetry). |
+| **`mcp_gateway_upstream_reset_total`** | Upstream hop reset failures. |
+| **`mcp_sessions_active`** | Live stateful sessions. |
+| **`mcp_session_not_found_total`** | Session misses routed to wrong backend. |
+| **`mcp_client_reconnect_total`** | Reconnect rate. |
+| **`mcp_tool_unknown_completion_total`** | Write tools with unverified outcomes. |
+| **`mcp_auth_denied_total`** | Auth/permission denials. |
+| **`mcp_request_queue_depth`** | Pressure, backlogs, and slow consumers. |
+| **`mcp_retry_total`** | Retry counts by category to detect storms. |
 
-Tên các metrics là **gợi ý do ứng dụng có thể tự triển khai**, không phải metric names mặc định của Spring AI/MCP SDK. Nếu dùng Micrometer/OTel, tránh duplicate instrumentation.
+These metric names are **application-definable suggestions**, not default Spring AI/MCP SDK metrics. When using Micrometer/OTel, avoid duplicate instrumentation.
 
-### 18.3. Trace span qua nhiều proxy
+### 18.3. Trace Spans Across Multiple Proxies
 
 ~~~text
 Chat request trace
@@ -1031,113 +1031,113 @@ Chat request trace
   └─ final response composition
 ~~~
 
-Hệ thống gateway có thể không tạo span hoặc không forward trace context trừ khi cấu hình riêng. Đừng giả định W3C traceparent luôn được truyền qua mọi HTTP/STDIO transport. **Correlation không phải authority** và không nên cho client-supplied trace headers tác động quyền.
+Gateways may neither emit spans nor forward trace context unless explicitly configured. Never assume W3C `traceparent` automatically crosses every HTTP/STDIO transport. **Correlation is not authority**—never let client-supplied trace headers influence permissions.
 
-### 18.4. Phân biệt 504 do gateway và tool error
+### 18.4. Distinguishing Gateway 504s from Tool Errors
 
-Một tool có thể trả **isError:true** vì thiếu tồn kho dù HTTP 200 và MCP Server khỏe. Một gateway có thể trả HTTP 504 do idle timeout dù backend COMMIT. Dashboard phải giữ riêng:
+A tool may return **`isError: true`** due to insufficient stock even when HTTP is 200 and the MCP Server is healthy. Conversely, a gateway may return HTTP 504 on an idle timeout even though the backend COMMITTED. Dashboards must keep separate:
 
 - HTTP failures.
 - JSON-RPC protocol errors.
 - Tool business errors.
 - Auth failures.
-- Unknown business completion.
+- Unknown business completions.
 - Stream idle disconnects.
 - Backpressure/overload.
 
-Nếu gộp tất cả “non-success” vào HTTP 5xx, việc tuning timeout hoặc retry có thể làm tình hình tệ hơn.
+Lumping every "non-success" into HTTP 5xx leads to tuning timeouts or retries in ways that worsen outages.
 
-## 19. Quy trình xử lý sự cố production theo triệu chứng
+## 19. Production Troubleshooting by Symptom
 
-### 19.1. Triệu chứng: tools/list chạy, SSE không có event
+### 19.1. Symptom: `tools/list` Works, SSE Delivers No Events
 
-1. Kiểm server có thật sự phát event theo SDK/revision không.
-2. Test direct pod và qua gateway với **event-gate**.
-3. Xem proxy_buffering, gzip, caching và WAF inspection.
-4. Kiểm Accept/Content-Type, HTTP version conversion.
-5. Kiểm client có dùng streaming body reader không.
-6. Nếu đi qua nhiều hops, test từng hop để xác định vị trí mất flush.
+1. Verify the server actually emits events under its SDK/revision.
+2. Test direct-to-pod vs. through-gateway with **event-gate**.
+3. Check `proxy_buffering`, gzip, caching, and WAF inspection.
+4. Check `Accept`/`Content-Type` and HTTP version translation.
+5. Verify the client uses a streaming body reader.
+6. Across multiple hops, test each hop individually to isolate where flushing stalls.
 
-**Đừng tăng tất cả timeout trước khi kiểm buffering**; stream bị đệm và stream bị cắt là hai lỗi khác nhau.
+**Never crank up all timeouts before checking buffering**; buffered streams and severed streams are completely different problems.
 
-### 19.2. Triệu chứng: stream đứt đều sau một khoảng cố định
+### 19.2. Symptom: Streams Drop Regularly After a Fixed Interval
 
-1. Đo thời gian từ byte/event cuối đến disconnect.
-2. So từng idle timeout ở client, CDN, gateway, LB, ingress, server.
-3. Kiểm heartbeat có thực sự đi qua mọi hop không.
-4. Phân biệt request deadline với SSE idle lifetime.
-5. Kiểm cloud LB connection lifetime cap nếu có.
-6. Điều chỉnh theo policy và test reconnect/cleanup.
+1. Measure time from the last byte/event to disconnect.
+2. Compare idle timeouts across client, CDN, gateway, LB, ingress, and server.
+3. Verify heartbeats actually traverse every hop unbuffered.
+4. Separate request deadlines from SSE idle lifetimes.
+5. Check cloud LB maximum connection lifetime caps.
+6. Align timeouts per policy and test reconnect/cleanup.
 
-### 19.3. Triệu chứng: unknown session sau mở phiên
+### 19.3. Symptom: Unknown Session After Opening a Session
 
-1. Xác nhận session mode thật và header được cấp.
-2. Kiểm response header được forward/expose tới client.
-3. Kiểm client có gửi lại session ID/cookie đúng không.
-4. Ghi owner pod/route qua test telemetry.
-5. Tìm cross-node routing do round-robin hoặc hash header sai.
-6. Thiết kế sticky routing thật, backplane hoặc stateless nếu phù hợp.
-7. Test reconnect sau pod owner bị xóa.
+1. Confirm the active session mode and issued headers.
+2. Verify response headers are forwarded/exposed to the client.
+3. Confirm the client sends the session ID/cookie back properly.
+4. Log owner pod/route in test telemetry.
+5. Look for cross-node routing caused by round-robin or flawed header hashing.
+6. Implement true sticky routing, a backplane, or stateless mode if suitable.
+7. Test reconnection after terminating the owner pod.
 
-### 19.4. Triệu chứng: 401 sau proxy/TLS offload
+### 19.4. Symptom: 401 After Proxy/TLS Offload
 
-1. Phân biệt 401 từ gateway hay resource server.
-2. Kiểm audience/issuer/expiration và token forwarding.
-3. Kiểm proxy không làm mất Authorization.
-4. Kiểm trusted Forwarded/Host chain.
-5. Kiểm browser CORS preflight riêng với request thật.
-6. Không thử bằng admin token hay tắt auth để “sửa” production.
+1. Distinguish a gateway 401 from a resource-server 401.
+2. Check audience, issuer, expiration, and token forwarding.
+3. Verify the proxy does not strip `Authorization`.
+4. Verify the trusted `Forwarded`/`Host` chain.
+5. Test browser CORS preflight separately from the actual request.
+6. Never work around production issues with admin tokens or disabled auth.
 
-### 19.5. Triệu chứng: restart pod tạo request lặp
+### 19.5. Symptom: Pod Restarts Trigger Duplicate Requests
 
-1. Kiểm LB automatic retry cho POST.
-2. Kiểm host reconnect/retry policy.
-3. Kiểm operationId/idempotency store và transaction state.
-4. Kiểm client có nhầm JSON-RPC request ID với operation key không.
-5. Kiểm server có graceful drain và outbox/audit phù hợp.
-6. Dừng auto-retry tool ghi không an toàn và thực hiện reconciliation.
+1. Check automatic LB retries on POST.
+2. Check host reconnect/retry policies.
+3. Inspect the `operationId`/idempotency store and transaction states.
+4. Verify the client does not mistake JSON-RPC request IDs for operation keys.
+5. Verify graceful draining and outbox/audit records.
+6. Disable unsafe write-tool auto-retries and run reconciliation.
 
-## 20. Chiến lược kiểm thử nhiều tầng trước khi phát hành
+## 20. Multi-Layered Pre-Release Testing Strategy
 
-Không thể kết luận gateway “hỗ trợ streaming” chỉ từ việc HTTP 200 hoặc một unit test tool handler PASS. Cần kết hợp:
+You cannot conclude a gateway "supports streaming" from an HTTP 200 or passing unit tests on tool handlers. Combine:
 
-1. **Domain unit tests:** quy tắc inventory, quyền, idempotency không phụ thuộc MCP.
-2. **MCP adapter/contract tests:** tools/list, tools/call, resources/read, prompts/get, schema và error mappings.
-3. **Direct-to-pod real HTTP tests:** xác minh Streamable HTTP server chạy độc lập.
-4. **Gateway/LB real HTTP tests:** cùng bộ contract tests qua full topology.
-5. **SSE flush/lifecycle tests:** event-gate, slow consumer, cancellation, cleanup.
-6. **Multi-pod tests:** stateful affinity hoặc stateless balancing.
-7. **Security tests:** authn/authz, Host/Origin/Forwarded, CORS, session ownership.
-8. **Fault injection:** timeout, reset, 503/429, pod restart, drain.
-9. **Performance/soak tests:** active streams, queues, memory, p95/p99, reconnect storm.
-10. **ChatClient fake-model tests:** routing/tool policies không cần live LLM.
+1. **Domain unit tests:** inventory rules, permissions, and idempotency independent of MCP.
+2. **MCP adapter/contract tests:** `tools/list`, `tools/call`, `resources/read`, `prompts/get`, schemas, and error mappings.
+3. **Direct-to-pod real HTTP tests:** verify the Streamable HTTP server standalone.
+4. **Gateway/LB real HTTP tests:** run the identical contract suite through the full topology.
+5. **SSE flush/lifecycle tests:** event-gate, slow consumers, cancellation, and cleanup.
+6. **Multi-pod tests:** stateful affinity or stateless load balancing.
+7. **Security tests:** authn/authz, Host/Origin/Forwarded spoofing, CORS, session ownership.
+8. **Fault injection:** timeouts, resets, 503/429, pod restarts, draining.
+9. **Performance/soak tests:** active streams, queues, memory, p95/p99, reconnect storms.
+10. **`ChatClient` fake-model tests:** routing and tool policies without requiring a live LLM.
 
-### 20.1. So sánh direct-to-pod và qua gateway
+### 20.1. Comparing Direct-to-Pod vs. Through-Gateway
 
 ~~~text
 Test A: MCP SDK Client → http://pod:8080/mcp
 Test B: MCP SDK Client → https://mcp.example.invalid/mcp
             (gateway → LB → ingress → pod)
 
-Dùng:
-  cùng protocol revision, caller/tenant,
-  tool definitions và dữ liệu test.
+Use:
+  identical protocol revision, caller/tenant,
+  tool definitions, and test data.
 
-So:
+Compare:
   method, headers, content type
   tools/list, tools/call, result/error
   auth/resource permissions
   SSE flush, disconnect, cancellation
-  latency và streaming lifecycle
+  latency and streaming lifecycle
 ~~~
 
-Nếu A PASS nhưng B FAIL, kiểm tra **routing, header stripping, TLS, CORS, buffering, timeout hoặc session affinity**. Nếu A/B đều FAIL, bắt đầu từ SDK/server/handler/security/backend.
+If A PASSES while B FAILS, inspect **routing, header stripping, TLS, CORS, buffering, timeouts, or session affinity**. If both A and B FAIL, start with the SDK, server, handlers, security, or backend.
 
-### 20.2. MCP Client SDK test driver
+### 20.2. MCP Client SDK Test Driver
 
 ~~~java
-// PSEUDOCODE — interface do nhóm test tự định nghĩa.
-// Không phải API của Spring AI hoặc MCP Java SDK.
+// PSEUDOCODE — test-team-defined interface.
+// Not a Spring AI or MCP Java SDK API.
 public interface McpGatewayTestDriver extends AutoCloseable {
     void connectAndNegotiate(
         java.net.URI endpoint,
@@ -1157,16 +1157,16 @@ public interface McpGatewayTestDriver extends AutoCloseable {
 }
 ~~~
 
-Các kiểu **TestIdentity**, **ToolDefinition**, **ToolResult**, **StreamProbe** và driver là abstraction của test harness. Implementation thật phải dùng đúng **MCP Java SDK/revision**, kết nối/initialize/session, HTTP client, headers và subscriber/cancellation tương ứng.
+`TestIdentity`, `ToolDefinition`, `ToolResult`, `StreamProbe`, and the driver itself are test-harness abstractions. Real implementations must use the actual **MCP Java SDK/revision**, handling connection/initialize/session flows, HTTP clients, headers, and subscribers/cancellation.
 
-### 20.3. Raw HTTP cho negative tests
+### 20.3. Raw HTTP for Negative Tests
 
-MCP SDK Client chứng minh compatibility của hai phía. Raw HTTP client hữu ích để kiểm malformed JSON, unknown method, status/headers, Origin/CORS, forwarded header spoofing, Content-Type và SSE streaming. **Đừng coi HTTP 200 là tool success**; còn phải parse JSON-RPC id/result/error, isError và structuredContent.
+The MCP SDK Client proves two-sided compatibility. A raw HTTP client is valuable for testing malformed JSON, unknown methods, status codes/headers, Origin/CORS, forwarded-header spoofing, `Content-Type`, and raw SSE streaming. **Never equate HTTP 200 with tool success**; parse JSON-RPC `id`/`result`/`error`, `isError`, and `structuredContent`.
 
-### 20.4. Bài test first-event flush
+### 20.4. First-Event Flush Test
 
 ~~~java
-// PSEUDOCODE với test hook điều khiển event source.
+// PSEUDOCODE with a test hook controlling the event source.
 GatewayStreamProbe probe =
     fixture.openSseStreamViaGateway();
 
@@ -1178,8 +1178,8 @@ assertTrue(
     )
 );
 
-// Event #2 chưa được phát. Client đã thấy #1
-// nên proxy không chờ EOF hoặc event #2.
+// Event #2 has not been emitted yet. Client already saw #1,
+// proving the proxy did not wait for EOF or event #2.
 assertFalse(probe.serverHasEmitted("event-two"));
 
 probe.serverEmit("event-two");
@@ -1198,103 +1198,103 @@ assertTrue(
 );
 ~~~
 
-Các helpers là test abstractions phải tự triển khai. Khi test MCP thực, event source phải **phát messages hợp lệ với revision**; không tự chèn text tùy ý vào JSON-RPC response. Test cần chạy **through gateway** với bounded deadlines và cleanup cả khi assertions FAIL.
+These helpers are test abstractions you must implement. In real MCP tests, the event source must **emit messages valid for your protocol revision**; never inject arbitrary plain text into JSON-RPC responses. Run the test **through the gateway** with bounded deadlines and clean up even when assertions fail.
 
-## 21. Ma trận kiểm thử gateway/load balancer
+## 21. Gateway / Load Balancer Test Matrix
 
-Mỗi ca có precondition, protocol revision, server mode, gateway/controller version, request, expected outcome và evidence. **NOT_APPLICABLE** chỉ đúng khi capability optional không được sản phẩm yêu cầu.
+Each case records preconditions, protocol revision, server mode, gateway/controller version, request, expected outcome, and evidence. **`NOT_APPLICABLE`** is valid only when an optional capability is not required by the product.
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected Outcome |
 |---|---|---|
-| **G01** | Direct tools/list. | MCP result hợp lệ. |
-| **G02** | Gateway tools/list. | Contract tương đương direct. |
-| **G03** | Gateway get_stock. | availableQuantity đúng. |
-| **G04** | Gateway reserve_stock có quyền. | Đúng một reservation. |
-| **G05** | resources/read nếu hỗ trợ. | URI/dữ liệu đúng quyền. |
-| **G06** | prompts/get nếu hỗ trợ. | Prompt hợp lệ, không leak. |
-| **G07** | Path rewrite sai. | Routing mismatch được phát hiện. |
-| **G08** | POST bị gateway chặn. | Không báo transport healthy. |
-| **G09** | GET SSE khi hỗ trợ. | Stream nhận/đóng đúng. |
-| **G10** | GET không hỗ trợ. | 405/behavior theo revision. |
-| **G11** | DELETE session khi hỗ trợ. | Đóng đúng session. |
-| **G12** | MCP-Protocol-Version bị strip. | Version mismatch được phát hiện. |
-| **G13** | Mcp-Session-Id bị strip. | Session error được phát hiện. |
-| **G14** | Authorization bị mất. | Reject an toàn. |
-| **G15** | Accept bị sửa. | Negotiation mismatch rõ. |
-| **G16** | Content-Type bị đổi. | Input validation/protocol failure. |
-| **G17** | Unknown JSON-RPC method. | Protocol error đúng lớp. |
-| **G18** | Unknown tool name. | Không nhầm method not found. |
-| **G19** | Notification POST không có id. | HTTP acknowledgement theo contract. |
-| **G20** | Response application/json. | Parse id/result/error đúng. |
-| **G21** | SSE event đầu. | Đến client trước EOF. |
-| **G22** | Compression delayed flush. | Test phát hiện cấu hình không phù hợp. |
-| **G23** | Proxy buffering bật. | First-event test FAIL. |
-| **G24** | WAF giữ toàn response. | Không đạt streaming SLO. |
-| **G25** | SSE qua nhiều LB hops. | Không hop nào giữ event tới EOF. |
-| **G26** | Client SSE đọc chậm. | Bounded queue/memory. |
-| **G27** | Nhiều SSE streams đồng thời. | Giới hạn concurrency/cleanup. |
-| **G28** | Client đóng stream. | No leak/no fake success. |
-| **G29** | Gateway idle timeout ngắn. | Chẩn đoán đúng hop. |
-| **G30** | Heartbeat qua gateway nếu hỗ trợ. | Không buffer heartbeat. |
-| **G31** | Tool request deadline. | Timeout hữu hạn. |
-| **G32** | GET SSE lifetime dài. | Policy reconnect/idle riêng. |
-| **G33** | H2 client, H1 upstream. | Transport vẫn hợp lệ. |
-| **G34** | TLS certificate/hostname sai. | Kết nối bị từ chối. |
-| **G35** | Forwarded header giả. | Không tin dữ liệu client. |
-| **G36** | Host/Origin không được phép. | Reject theo policy. |
-| **G37** | Browser CORS OPTIONS. | Preflight đúng, không mở quyền. |
-| **G38** | Browser cần đọc session header. | Expose-Headers đúng khi cho phép. |
-| **G39** | Token sai issuer/audience. | Reject trước side effect. |
-| **G40** | Read-only gọi reserve_stock. | Không ghi DB. |
-| **G41** | Tenant A đọc resource tenant B. | Object-level deny. |
-| **G42** | Stateful session tạo ở pod A. | Request tiếp đến owner/shared state. |
-| **G43** | Hash session tới pod B. | Test phát hiện unknown session. |
-| **G44** | Client SDK không giữ LB cookie. | Test phát hiện affinity failure. |
-| **G45** | User B dùng session của A. | Không được truy cập. |
-| **G46** | Stateless mode nhiều replicas. | Requests độc lập pod-local state. |
-| **G47** | Pod owner restart. | Reconnect/re-establish hợp lệ. |
-| **G48** | Server version mới đổi tool schema. | Refresh catalog/ToolCallbacks. |
-| **G49** | Scale-down khi SSE mở. | Bounded drain/cleanup. |
-| **G50** | Readiness false. | Ngừng new routing sau propagation. |
-| **G51** | Graceful shutdown với in-flight read. | Kết thúc hoặc lỗi rõ theo deadline. |
-| **G52** | reserve_stock COMMIT rồi mất response. | UNKNOWN và reconciliation. |
-| **G53** | Gateway tự retry POST. | Không ghi trùng. |
-| **G54** | HTTP 503/502. | Bounded retry/breaker theo server. |
-| **G55** | HTTP 429. | Rate/backoff đúng policy. |
-| **G56** | Connection refused. | Connect timeout hữu hạn. |
-| **G57** | Upstream reset khi stream. | Không parse partial success giả. |
-| **G58** | Log collector lỗi. | Không treo tool do optional telemetry. |
-| **G59** | Hai tenants đồng thời. | Không trộn principal/context. |
-| **G60** | Hai MCP Servers có tool cùng tên. | Route đúng serverId. |
-| **G61** | Token/session ID trong logs. | Redaction, không lộ secret. |
-| **G62** | Request malformed/quá lớn. | Bounded reject, không OOM. |
-| **G63** | Reconnect storm sau rollout. | Jitter/backoff/quota. |
-| **G64** | Event resumption khi hỗ trợ. | Scope, replay window và ownership đúng. |
-| **G65** | Event resumption không hỗ trợ. | Không báo PASS giả. |
-| **G66** | Gateway deploy khi SSE đang mở. | Drain/close behavior rõ. |
-| **G67** | Browser CORS allowlist đổi. | Không tự bật wildcard credentials. |
-| **G68** | Cloud LB timeout nhỏ hơn ingress. | Khoanh đúng hop gây disconnect. |
-| **G69** | Nhiều pods chung data backend. | Parity và authorization. |
-| **G70** | Upgrade MCP SDK. | Không regress protocol/transport. |
+| **G01** | Direct `tools/list`. | Valid MCP result. |
+| **G02** | Gateway `tools/list`. | Contract matches direct call. |
+| **G03** | Gateway `get_stock`. | Accurate `availableQuantity`. |
+| **G04** | Authorized gateway `reserve_stock`. | Exactly one reservation created. |
+| **G05** | `resources/read` if supported. | URI/data scoped by permissions. |
+| **G06** | `prompts/get` if supported. | Valid prompt, zero leaks. |
+| **G07** | Wrong path rewrite. | Routing mismatch caught. |
+| **G08** | POST blocked by gateway. | Transport not reported healthy. |
+| **G09** | GET SSE when supported. | Stream receives events and closes cleanly. |
+| **G10** | GET unsupported. | 405/behavior matches revision. |
+| **G11** | DELETE session when supported. | Closes the targeted session. |
+| **G12** | `MCP-Protocol-Version` stripped. | Version mismatch caught. |
+| **G13** | `Mcp-Session-Id` stripped. | Session failure caught. |
+| **G14** | `Authorization` dropped. | Safely rejected. |
+| **G15** | `Accept` altered. | Clear negotiation mismatch. |
+| **G16** | `Content-Type` altered. | Input validation/protocol failure. |
+| **G17** | Unknown JSON-RPC method. | Protocol error at correct layer. |
+| **G18** | Unknown tool name. | Not confused with method-not-found. |
+| **G19** | Notification POST without `id`. | HTTP acknowledgement per contract. |
+| **G20** | `application/json` response. | `id`/`result`/`error` parsed cleanly. |
+| **G21** | First SSE event. | Reaches client before EOF. |
+| **G22** | Compression delayed flush. | Test flags misconfiguration. |
+| **G23** | Proxy buffering enabled. | First-event test FAILS. |
+| **G24** | WAF holds full response. | Fails streaming SLO. |
+| **G25** | SSE across multiple LB hops. | No hop holds events until EOF. |
+| **G26** | Slow SSE client reader. | Bounded queues/memory. |
+| **G27** | Many concurrent SSE streams. | Concurrency caps and cleanup hold. |
+| **G28** | Client closes stream. | Zero leaks, no fake success. |
+| **G29** | Short gateway idle timeout. | Pinpoints offending hop. |
+| **G30** | Heartbeats through gateway if supported. | Heartbeats are not buffered. |
+| **G31** | Tool request deadline. | Finite timeout enforced. |
+| **G32** | Long GET SSE lifetime. | Separate reconnect/idle policy. |
+| **G33** | HTTP/2 client, HTTP/1.1 upstream. | Transport stays valid. |
+| **G34** | Bad TLS certificate/hostname. | Connection rejected. |
+| **G35** | Spoofed `Forwarded` header. | Client data untrusted. |
+| **G36** | Disallowed `Host`/`Origin`. | Rejected per policy. |
+| **G37** | Browser CORS OPTIONS. | Valid preflight without widening permissions. |
+| **G38** | Browser needs session header. | `Expose-Headers` set only when permitted. |
+| **G39** | Token wrong issuer/audience. | Rejected before side effects. |
+| **G40** | Read-only caller invokes `reserve_stock`. | Zero DB writes. |
+| **G41** | Tenant A reads tenant B resource. | Object-level denial. |
+| **G42** | Stateful session created on pod A. | Follow-up reaches owner/shared state. |
+| **G43** | Session hash sends request to pod B. | Test catches unknown session. |
+| **G44** | Client SDK drops LB cookie. | Test catches affinity failure. |
+| **G45** | User B replays User A's session. | Access denied. |
+| **G46** | Stateless mode across multiple replicas. | Requests independent of pod-local state. |
+| **G47** | Owner pod restarts. | Clean reconnect/re-establishment. |
+| **G48** | New server version alters tool schema. | Refreshes catalog/`ToolCallbacks`. |
+| **G49** | Scale-down while SSE open. | Bounded drain and cleanup. |
+| **G50** | Readiness false. | New routing stops after propagation. |
+| **G51** | Graceful shutdown with in-flight read. | Finishes or fails clearly at deadline. |
+| **G52** | `reserve_stock` COMMITS then loses response. | Marked `UNKNOWN` and reconciled. |
+| **G53** | Gateway auto-retries POST. | Zero duplicate writes. |
+| **G54** | HTTP 503/502. | Bounded retry/breaker per server. |
+| **G55** | HTTP 429. | Rate/backoff obeys policy. |
+| **G56** | Connection refused. | Finite connect timeout. |
+| **G57** | Upstream reset mid-stream. | No fake partial success parsed. |
+| **G58** | Log collector fails. | Optional telemetry never hangs tools. |
+| **G59** | Two concurrent tenants. | Zero principal/context mixing. |
+| **G60** | Two MCP Servers share tool name. | Routed to correct `serverId`. |
+| **G61** | Token/session ID in logs. | Redacted; zero secret leaks. |
+| **G62** | Malformed/oversized request. | Bounded rejection, no OOM. |
+| **G63** | Post-rollout reconnect storm. | Jitter/backoff/quotas hold. |
+| **G64** | Event resumption when supported. | Scope, replay window, and ownership hold. |
+| **G65** | Event resumption unsupported. | No false PASS reported. |
+| **G66** | Gateway deploy while SSE open. | Clear drain/close behavior. |
+| **G67** | Browser CORS allowlist changes. | Never enables wildcard credentials. |
+| **G68** | Cloud LB timeout shorter than ingress. | Isolates exact disconnecting hop. |
+| **G69** | Multiple pods share backend data. | Consistent behavior and authorization. |
+| **G70** | MCP SDK upgrade. | Zero protocol/transport regressions. |
 
-**Đây là ma trận đề xuất, không phải 70 bài test đã được chạy.** Nhóm test bắt buộc phụ thuộc sản phẩm; nếu server notifications/SSE là chức năng chính thì event flush, session routing và reconnect cần nằm trong nhóm P0, không chỉ kiểm cuối release.
+**This is a proposed test matrix, not 70 tests already executed.** Mandatory test groups depend on your product; if server notifications/SSE are core features, event flushing, session routing, and reconnection belong in P0—not left until release day.
 
-## 22. Quy trình phát hành và nâng cấp an toàn
+## 22. Safe Release and Upgrade Process
 
-### 22.1. Trước triển khai
+### 22.1. Before Deployment
 
-1. Khóa **Spring AI, MCP Java SDK, Spring Boot và MCP protocol revision**.
-2. Chọn stateful/stateless, chứng minh capabilities thực.
-3. Ghi topology gateway/LB/ingress và timeout của từng hop.
-4. Kiểm cả POST JSON và SSE qua public-like hostname.
-5. Kiểm TLS, audience, Origin/Host/Forwarded, CORS nếu cần.
-6. Chốt tools/resources/prompts schema và migration strategy.
-7. Kiểm metric/tracing/redaction theo từng server/stream.
-8. Kiểm WAF/size/rate/backpressure budgets.
-9. Kiểm session routing với ít nhất hai pods nếu stateful.
-10. Test timeout-after-commit và idempotency/reconciliation.
+1. Pin **Spring AI, MCP Java SDK, Spring Boot, and MCP protocol revision**.
+2. Choose stateful vs. stateless and prove actual capabilities.
+3. Document gateway/LB/ingress topology and per-hop timeouts.
+4. Test both JSON POSTs and SSE through a public-like hostname.
+5. Verify TLS, audience, `Origin`/`Host`/`Forwarded`, and CORS if required.
+6. Lock down tools/resources/prompts schemas and migration plans.
+7. Verify metrics, tracing, and redaction per server/stream.
+8. Verify WAF, size, rate, and backpressure budgets.
+9. Test session routing across at least two pods if stateful.
+10. Test timeout-after-commit and idempotency/reconciliation.
 
-### 22.2. Trong triển khai
+### 22.2. During Deployment
 
 ~~~mermaid
 flowchart TD
@@ -1308,191 +1308,191 @@ flowchart TD
     VERIFY --> DONE["Release complete"]
 ~~~
 
-Một canary chỉ có liveness xanh không đủ; cần kiểm MCP methods và stream delivery qua proxy, nhất là khi nâng transport SDK hoặc thay ingress.
+A canary with green liveness is not enough; verify MCP methods and stream delivery through the proxy, especially when upgrading transport SDKs or altering ingress configs.
 
-### 22.3. Sau triển khai
+### 22.3. After Deployment
 
-- So sánh 401/403, 429, HTTP 5xx, JSON-RPC errors, tool business errors.
-- Theo dõi p95/p99, active streams, idle disconnects, reconnect storms.
-- Kiểm unknown session rate và traffic giữa pods.
-- Kiểm latency hop tới gateway và backend.
-- Kiểm memory/CPU/thread/scheduler saturation.
-- Kiểm operations UNKNOWN và reconciliation backlog.
-- Kiểm tool catalog version và schema drift.
-- Không đóng incident chỉ vì health endpoint trả 200.
+- Compare 401/403, 429, HTTP 5xx, JSON-RPC errors, and tool business errors.
+- Monitor p95/p99 latency, active streams, idle disconnects, and reconnect storms.
+- Monitor unknown-session rates and cross-pod traffic.
+- Monitor per-hop latency to gateway and backend.
+- Monitor memory, CPU, thread, and scheduler saturation.
+- Monitor `UNKNOWN` operations and reconciliation backlogs.
+- Monitor tool catalog versions and schema drift.
+- Never close an incident merely because the health endpoint returns 200.
 
-### 22.4. Rollback không khôi phục session hoặc giao dịch
+### 22.4. Rollback Does Not Restore Sessions or Undo Transactions
 
-Server mới có thể cấp session ID hoặc thực thi giao dịch trước khi rollback. Host cần **re-discovery/re-auth** và đối soát operation status. Rollback không tự hủy reservation đã commit hoặc tự đưa session về node cũ.
+A newer server may have issued session IDs or executed transactions before rollback. Hosts must **re-discover/re-authenticate** and reconcile operation status. Rollbacks neither cancel committed reservations nor move sessions back to old nodes.
 
-### 22.5. Nâng cấp tool contract khi old/new pods cùng tồn tại
+### 22.5. Upgrading Tool Contracts While Old and New Pods Coexist
 
-Nếu tools/list từ pod A có **reserve_stock v1** nhưng pod B có **reserve_stock v2** với required field khác, một load balancer không session-affine có thể khiến catalog mà model thấy không khớp server thực thi.
+If `tools/list` on pod A advertises **`reserve_stock` v1** while pod B advertises **`reserve_stock` v2** with different required fields, a non-session-affine load balancer can mismatch the catalog the model sees against the server executing the call.
 
-Cần chọn một chiến lược đã kiểm chứng:
+Choose a verified strategy:
 
-1. Duy trì backward-compatible schema trong deployment window.
-2. Versioned tool names/aliases đúng semantics và quyền.
-3. Deploy backend hỗ trợ cả hai versions trong thời gian chuyển.
-4. Phân vùng traffic theo client/contract version hoặc session nếu cần.
-5. Refresh ToolCallback catalog/generation khi version thay đổi.
-6. Không auto-map tool bằng fuzzy name.
-7. Không chuyển POST tool ghi sang phiên bản khác sau timeout mà chưa kiểm operation status.
+1. Keep schemas backward-compatible across the deployment window.
+2. Version tool names/aliases with matching semantics and permissions.
+3. Deploy backends supporting both versions during transition.
+4. Partition traffic by client/contract version or session if needed.
+5. Refresh the `ToolCallback` catalog/generation on version changes.
+6. Never auto-map tools via fuzzy name matching.
+7. Never fail over a write POST to another version after a timeout without checking operation status.
 
-## 23. Bài thực hành: triển khai warehouse-mcp sau gateway
+## 23. Lab: Deploying `warehouse-mcp` Behind a Gateway
 
-Chuẩn bị **hai MCP Server pods** có tools **get_stock**, **reserve_stock**, cùng fake/test database; thêm optional resource/prompt khi revision hỗ trợ, gateway/NGINX ingress test và một MCP Client SDK client.
+Prepare **two MCP Server pods** exposing **`get_stock`** and **`reserve_stock`** against a fake/test database, plus optional resources/prompts if supported by your revision, a test gateway/NGINX ingress, and an MCP Client SDK test client.
 
-### 23.1. Phần A — Baseline
+### 23.1. Part A — Baseline
 
-1. Khóa versions và protocol revision.
-2. Chạy Streamable HTTP endpoint nội bộ, ví dụ /mcp.
-3. Dùng MCP Client test connect/negotiation theo revision.
-4. Seed SKU-18 với onHand 70, reserved 28 → available 42.
-5. Gọi tools/list và get_stock, validate structuredContent.
-6. Gọi reserve_stock với operation ID được host quản lý.
-7. Kiểm permission, schema và database side effects.
-8. Lưu baseline traces/latency để so qua gateway.
+1. Pin library versions and protocol revision.
+2. Run the internal Streamable HTTP endpoint, e.g. `/mcp`.
+3. Use an MCP Client to test connect/negotiation per revision.
+4. Seed SKU-18 with `onHand` 70, `reserved` 28 → `available` 42.
+5. Call `tools/list` and `get_stock`, validating `structuredContent`.
+6. Call `reserve_stock` with a host-managed operation ID.
+7. Verify permissions, schemas, and database side effects.
+8. Save baseline traces/latencies for comparison through the gateway.
 
-### 23.2. Phần B — Proxy và streaming
+### 23.2. Part B — Proxy and Streaming
 
-1. Đặt gateway/LB trước pod với TLS test.
-2. Giữ đúng HTTP methods, request/response headers và path.
-3. Cấu hình response streaming/limits.
-4. Test tools/list/call qua gateway.
-5. Test event #1 trước event #2/EOF.
-6. Thử compression/WAF và xác định buffering.
-7. Gây slow consumer, kiểm bounded memory/queue.
-8. Thử idle timeout và heartbeat nếu hỗ trợ.
-9. Client đóng stream, kiểm cleanup.
-10. Ghi unsupported capability minh bạch.
+1. Place a gateway/LB in front of pods with test TLS.
+2. Preserve HTTP methods, request/response headers, and paths.
+3. Configure response streaming and limits.
+4. Test `tools/list` and `tools/call` through the gateway.
+5. Verify event #1 arrives before event #2/EOF.
+6. Test compression/WAF and check for buffering.
+7. Simulate a slow consumer and verify bounded memory/queues.
+8. Test idle timeouts and heartbeats if supported.
+9. Close the client stream and verify cleanup.
+10. Document any unsupported capabilities transparently.
 
-### 23.3. Phần C — Multi-pod và bảo mật
+### 23.3. Part C — Multi-Pod and Security
 
-1. Chạy ít nhất hai backend pods và kiểm readiness.
-2. Với stateless: requests có thể tới mọi healthy pod.
-3. Với stateful: ghi owner pod sau khi cấp session.
-4. Thử routing tiếp theo với header/cookie; tránh hash-only trap.
-5. Restart pod owner, kiểm reconnect/session behavior.
-6. Thử hai tenants, wrong token audience và read-only user.
-7. Gửi Origin/Host/Forwarded giả, kiểm policy tại edge.
-8. Thử browser CORS OPTIONS nếu sản phẩm hỗ trợ browser.
-9. Không log raw token, session ID hay sensitive tool payload.
-10. Kiểm per-resource và per-tool authorization ngay tại backend.
+1. Run at least two backend pods and verify readiness.
+2. If stateless: confirm requests succeed across any healthy pod.
+3. If stateful: log the owner pod when a session is issued.
+4. Test follow-up routing via headers/cookies; avoid the hash-only trap.
+5. Restart the owner pod and verify reconnect/session behavior.
+6. Test two tenants, a wrong token audience, and a read-only user.
+7. Send spoofed `Origin`/`Host`/`Forwarded` headers and verify edge rejection/overwriting.
+8. Test browser CORS OPTIONS if browser clients are supported.
+9. Verify zero raw tokens, session IDs, or sensitive tool payloads appear in logs.
+10. Verify per-resource and per-tool authorization directly at the backend.
 
-### 23.4. Phần D — Fault injection và rolling update
+### 23.4. Part D — Fault Injection and Rolling Updates
 
-1. Mở SSE stream dài và một tools/call đang xử lý.
-2. Đưa pod sang DRAINING, đánh readiness false.
-3. Quan sát LB deregistration propagation và in-flight behavior.
-4. Khởi động pod mới, reconnect và refresh catalog.
-5. Giả lập reserve_stock COMMIT nhưng response bị cắt.
-6. Query status bằng cùng operation ID, không tạo bản ghi thứ hai.
-7. Inject 429, 502, 503, idle timeout và TCP reset.
-8. Kiểm backoff/jitter, retry budgets và circuit breaker.
-9. Kiểm docs-mcp hoặc MCP Servers khác vẫn khỏe khi inventory lỗi.
-10. Kiểm logs/metrics/traces chỉ ra hop gây lỗi.
-11. Thử nâng schema giữa hai pod versions và xác minh không gọi tool ghi sai contract.
-12. Chạy test lại qua public-like URL sau rollback.
+1. Open a long SSE stream alongside an active `tools/call`.
+2. Transition the pod to `DRAINING` and flip readiness false.
+3. Observe LB deregistration propagation and in-flight behavior.
+4. Start a new pod, reconnect, and refresh the catalog.
+5. Simulate `reserve_stock` COMMITTING with a severed response.
+6. Query status using the same operation ID; confirm no second reservation is created.
+7. Inject 429, 502, 503, idle timeouts, and TCP resets.
+8. Verify backoff/jitter, retry budgets, and circuit breakers.
+9. Verify `docs-mcp` or other MCP Servers stay healthy while inventory fails.
+10. Verify logs/metrics/traces pinpoint which hop failed.
+11. Upgrade schemas across two pod versions and confirm write tools never run under a mismatched contract.
+12. Re-run tests via the public-like URL after rollback.
 
-### 23.5. Điều kiện nghiệm thu
+### 23.5. Acceptance Criteria
 
 ~~~text
-Điều kiện                                                   | Kỳ vọng
--------------------------------------------------------------+--------
-MCP SDK client gọi direct và qua gateway                    | PASS
-tools/list/tools/call schema và result nhất quán            | PASS
-Path/method/header đúng protocol revision                   | PASS
-SSE event đầu đến client trước EOF                          | PASS
-Không nhầm legacy SSE với Streamable HTTP                   | PASS
-Không buffer vô hạn qua gateway/LB/ingress                  | PASS
-Idle/request/write deadlines có phân loại                  | PASS
-Stateful affinity hoặc stateless scale-out được chứng minh  | PASS
-Session ID không thay OAuth/authorization                   | PASS
-TLS/Origin/Host/Forwarded qua trusted boundary              | PASS
-Bearer audience và tool/object scope chính xác              | PASS
-Browser CORS đúng nếu có browser client                     | PASS
-Rolling update có readiness/drain/reconnect                 | PASS
-Tool ghi timeout không tạo giao dịch trùng                   | PASS
-LB không retry POST side-effecting thiếu bảo đảm             | PASS
-Slow consumer và active streams có giới hạn                 | PASS
-Client cancel/close giải phóng stream/session              | PASS
-Observability phân biệt gateway, MCP và backend errors      | PASS
-Server khác không bị kéo sập khi inventory lỗi              | PASS
-Unsupported capabilities được nêu NOT_APPLICABLE            | PASS
+Criterion                                                    | Expected
+-------------------------------------------------------------+---------
+MCP SDK client succeeds direct and through gateway           | PASS
+tools/list & tools/call schemas and results consistent       | PASS
+Path/method/headers match protocol revision                  | PASS
+First SSE event reaches client before EOF                    | PASS
+Legacy SSE never confused with Streamable HTTP               | PASS
+No unbounded buffering across gateway/LB/ingress             | PASS
+Idle/request/write deadlines properly separated              | PASS
+Stateful affinity or stateless scale-out proven              | PASS
+Session ID never substitutes for OAuth/authorization         | PASS
+TLS/Origin/Host/Forwarded enforced at trusted boundary       | PASS
+Bearer audience and tool/object scopes accurate              | PASS
+Browser CORS valid if browser clients supported              | PASS
+Rolling updates coordinate readiness/drain/reconnect         | PASS
+Write-tool timeout creates zero duplicate transactions       | PASS
+LB never retries side-effecting POSTs without guarantees     | PASS
+Slow consumers and active streams bounded                    | PASS
+Client cancel/close releases streams and sessions            | PASS
+Observability distinguishes gateway, MCP, and backend errors | PASS
+Other servers stay isolated when inventory fails             | PASS
+Unsupported capabilities marked NOT_APPLICABLE               | PASS
 ~~~
 
-### 23.6. Câu hỏi tự kiểm tra
+### 23.6. Self-Check Questions
 
-**Câu 1.** tools/list trả 200 qua gateway có chứng minh SSE streaming không?
+**Q1.** Does `tools/list` returning 200 through a gateway prove SSE streaming works?
 
-**Gợi ý:** không; tools/list có thể trả JSON, phải test flush SSE trước EOF.
+**Hint:** No; `tools/list` may return plain JSON. You must test SSE flushing before EOF.
 
-**Câu 2.** Vì sao proxy_buffering off ở ingress có thể chưa đủ?
+**Q2.** Why might `proxy_buffering off` at the ingress not be enough?
 
-**Gợi ý:** WAF, CDN hoặc cloud LB đứng trước vẫn buffer; phải test toàn bộ hops.
+**Hint:** An upstream WAF, CDN, or cloud LB in front may still buffer; test across all hops.
 
-**Câu 3.** Vì sao hash Mcp-Session-Id có thể đưa session pod A sang B?
+**Q3.** Why can hashing `Mcp-Session-Id` route a pod A session to pod B?
 
-**Gợi ý:** initial request chưa có ID và pod A tạo ID không nhất thiết hash về A.
+**Hint:** The initial request has no ID yet, and the ID generated by pod A does not necessarily hash back to A.
 
-**Câu 4.** Sticky cookie có thay authentication không?
+**Q4.** Do sticky cookies replace authentication?
 
-**Gợi ý:** không, session affinity không cấp quyền.
+**Hint:** No; session affinity never grants permissions.
 
-**Câu 5.** GET SSE stream có nên có cùng deadline với reserve_stock không?
+**Q5.** Should a GET SSE stream share the same deadline as `reserve_stock`?
 
-**Gợi ý:** không nhất thiết; stream idle/reconnect và nghiệp vụ ghi là hai kiểu thời gian.
+**Hint:** Not necessarily; stream idle/reconnect lifetimes and write operations have different time profiles.
 
-**Câu 6.** Timeout sau reserve_stock có bảo đảm chưa COMMIT không?
+**Q6.** Does a timeout after `reserve_stock` guarantee it never COMMITTED?
 
-**Gợi ý:** không, phải đối soát theo operation ID.
+**Hint:** No; reconcile via the operation ID.
 
-**Câu 7.** Vì sao retry mọi HTTP POST /mcp có thể nguy hiểm?
+**Q7.** Why can retrying every HTTP `POST /mcp` be dangerous?
 
-**Gợi ý:** JSON-RPC body có thể chứa tool ghi đã commit.
+**Hint:** The JSON-RPC body may contain a write tool that already committed.
 
-**Câu 8.** Readiness false có ngăn mọi traffic ngay lập tức không?
+**Q8.** Does readiness flipping false stop all traffic instantaneously?
 
-**Gợi ý:** không; còn độ trễ propagation và in-flight requests.
+**Hint:** No; endpoint propagation delays and in-flight requests still exist.
 
-**Câu 9.** WebFlux backpressure có bảo đảm cloud LB không buffer không?
+**Q9.** Does WebFlux backpressure guarantee a cloud LB won't buffer?
 
-**Gợi ý:** không; mỗi hop có queue/buffer riêng.
+**Hint:** No; each hop maintains its own queues and buffers.
 
-**Câu 10.** GET/DELETE/resumption có phải tính năng bắt buộc mọi revision không?
+**Q10.** Are GET, DELETE, and resumption mandatory in every revision?
 
-**Gợi ý:** không; kiểm theo capability/mode đã khóa.
+**Hint:** No; verify against your pinned capabilities and mode.
 
-**Câu 11.** CORS có thay OAuth và per-tool authorization không?
+**Q11.** Does CORS replace OAuth and per-tool authorization?
 
-**Gợi ý:** không; CORS điều khiển browser access, không xác thực quyền.
+**Hint:** No; CORS governs browser cross-origin access, not authorization.
 
-**Câu 12.** Vì sao nâng MCP Java SDK cần chạy lại gateway integration tests khi unit tests xanh?
+**Q12.** Why must gateway integration tests re-run after upgrading MCP Java SDK even if unit tests pass?
 
-**Gợi ý:** transport framing, session và headers có thể đổi độc lập business logic.
+**Hint:** Transport framing, session mechanics, and headers can change independently of business logic.
 
-## 24. Tổng kết
+## 24. Summary
 
-1. **Streaming đúng nghĩa là client nhận event khi stream còn mở**, không chỉ Content-Type text/event-stream.
-2. **Streamable HTTP khác legacy HTTP+SSE**; test method/path/headers theo revision.
-3. **Gateway/LB/ingress phải giữ nguyên nghĩa JSON-RPC**, không rewrite hoặc chèn nội dung tùy ý.
-4. **Buffering, compression, WAF và idle timeout** là nguồn lỗi SSE phổ biến.
-5. **Timeout phải được thiết kế theo từng hop**, tách operation deadline và stream lifetime.
-6. **Heartbeat chỉ hữu ích khi thực sự qua toàn bộ hops**, không thay bảo mật.
-7. **Stateless hỗ trợ scale ngang khi hợp đồng cho phép**, nhưng không xóa state nghiệp vụ.
-8. **Stateful sessions cần routing owner/backplane thật**, không chỉ một header hay cache.
-9. **Hash session header đơn thuần có thể sai ngay sau khi cấp session**; sticky cookie cũng cần SDK client hỗ trợ.
-10. **TLS, trusted Forwarded/Host/Origin, token audience và per-tool authorization** phải được xử lý độc lập.
-11. **NGINX/Kubernetes annotations là cấu hình phụ thuộc controller/version**, không portable.
-12. **Không retry mù POST /mcp**, vì tool ghi có thể commit trước khi response mất.
-13. **Readiness/drain/rolling updates/reconnect phải phối hợp**, không chỉ chờ grace period.
-14. **SSE resumption không phải retry tools/call và không phải idempotency**.
-15. **WebMVC/Servlet và WebFlux/reactive có lifecycle khác**, cần kiểm async/cancel/context.
-16. **WAF, rate limits, bounded buffers và quotas** phải bảo toàn streaming lẫn an toàn.
-17. **Logs, metrics, traces qua từng hop** giúp phân biệt gateway timeout với business error.
-18. **So sánh direct-to-pod và through-gateway** để khoanh vùng lỗi.
-19. **Multi-pod session, timeout-after-commit và rollout tests** quan trọng hơn một happy-path đơn lẻ.
-20. **Mục tiêu là hợp đồng MCP đúng, phục hồi và kiểm soát quyền**, không chỉ endpoint trả 200.
+1. **True streaming means clients receive events while the stream stays open**, not merely seeing `Content-Type: text/event-stream`.
+2. **Streamable HTTP differs from legacy HTTP+SSE**; test methods, paths, and headers against your revision.
+3. **Gateways/LBs/ingresses must preserve JSON-RPC semantics**, never rewriting or wrapping payloads arbitrarily.
+4. **Buffering, compression, WAFs, and idle timeouts** are top causes of broken SSE.
+5. **Timeouts must be planned hop by hop**, separating operation deadlines from stream lifetimes.
+6. **Heartbeats help only when they pass unbuffered through every hop**, and never replace security.
+7. **Stateless mode enables horizontal scaling when contracts permit**, without eliminating business state.
+8. **Stateful sessions require true owner routing or a backplane**, not just a header or cache.
+9. **Simple session-header hashing can fail right after session creation**; sticky cookies also require client SDK support.
+10. **TLS, trusted `Forwarded`/`Host`/`Origin`, token audiences, and per-tool authorization** must be enforced independently.
+11. **NGINX/Kubernetes annotations depend on controller and version** and are not portable.
+12. **Never blindly retry `POST /mcp`**, as write tools may commit before responses drop.
+13. **Readiness, draining, rolling updates, and reconnection must coordinate**, rather than relying solely on grace periods.
+14. **SSE resumption is neither `tools/call` retry nor idempotency**.
+15. **WebMVC/Servlet and WebFlux/reactive have distinct lifecycles** requiring async, cancellation, and context checks.
+16. **WAFs, rate limits, bounded buffers, and quotas** must protect both streaming and security.
+17. **Per-hop logs, metrics, and traces** separate gateway timeouts from business errors.
+18. **Comparing direct-to-pod vs. through-gateway** isolates network/proxy faults quickly.
+19. **Multi-pod session, timeout-after-commit, and rollout tests** matter more than a single happy-path check.
+20. **The goal is a reliable, recoverable, authorized MCP contract**, not merely an endpoint returning 200.
 
-Trong module **SPRING_AI_MCP**, ChatClient và MCP Client giúp ứng dụng AI gọi tools, resources và prompts qua hợp đồng thống nhất, nhưng **gateway hoặc load balancer là một phần của hợp đồng vận hành ấy**. Triển khai production thành công đòi hỏi **JSON-RPC đúng, SSE flush thật, phiên/tenant không bị lẫn khi phân phối nhiều nodes, nâng cấp có drain/reconnect an toàn và timeout không tạo tác dụng phụ lặp**. Những điều đó cần được kiểm chứng qua toàn bộ đường mạng, không chỉ bằng cấu hình trên giấy.
+In the **SPRING_AI_MCP** module, `ChatClient` and MCP Client let AI applications invoke tools, resources, and prompts under a unified contract—and **the gateway or load balancer is part of that operational contract**. Production success requires **valid JSON-RPC, real SSE flushing, isolated multi-node sessions/tenants, safe drain-and-reconnect upgrades, and timeouts that never duplicate side effects**. Verify all of these across the full network path, not just in config files on paper.

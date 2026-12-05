@@ -1,64 +1,64 @@
-# Kiểm tra khả năng thực tế của mô hình cục bộ và endpoint tương thích
+# Testing Real Capabilities of Local Models and Compatible Endpoints
 
-> **Phạm vi:** Chương *Khác biệt mô hình* của mô-đun **Spring AI Tool Calling**; các ví dụ Spring AI dựa trên tài liệu **2.1.0**. Bài học tập trung vào việc chứng minh một tổ hợp **mô hình + runtime phục vụ + endpoint + cấu hình Spring AI** thực sự gọi được công cụ, thay vì suy luận từ tên mô hình hoặc nhãn “OpenAI-compatible”.
+> **Scope:** *Model Differences* chapter of the **Spring AI Tool Calling** module; Spring AI examples are based on **2.1.0** documentation. This lesson focuses on proving that a **model + serving runtime + endpoint + Spring AI configuration** combination can actually invoke tools, rather than inferring capability from a model name or an “OpenAI-compatible” label.
 
-## 1. Vấn đề: endpoint trả lời được chưa chắc gọi tool được
+## 1. The Problem: An Endpoint That Answers May Still Not Call Tools
 
-Một nhóm xây dựng trợ lý tra cứu đơn hàng chạy trên máy nội bộ. Gọi `/v1/chat/completions` với câu “Xin chào” trả HTTP 200 và sinh được văn bản. Nhóm kết luận mô hình đã tương thích OpenAI, rồi gắn `@Tool` để truy vấn hệ thống đơn hàng. Khi hỏi “Đơn OD-1042 đang ở đâu?”, mô hình lại *tự viết* rằng sẽ gọi `lookup_order`, hoặc trả JSON trong `content`, nhưng ứng dụng không thực thi gì.
+A team built an order lookup assistant running on an internal machine. Calling `/v1/chat/completions` with “Hello” returned HTTP 200 and generated text. The team concluded the model was OpenAI-compatible and attached `@Tool` to query the order system. When asked “Where is order OD-1042?”, the model instead *wrote in prose* that it would call `lookup_order`, or returned JSON inside `content`, yet the application executed nothing.
 
-Lỗi nằm ở việc đánh đồng **chat hoạt động** với **tool calling hoạt động**. Trong Spring AI, mô hình chỉ **đề nghị gọi tool** bằng tên và đối số; **ứng dụng** tìm đúng `ToolCallback`, kiểm tra quyền, gọi dịch vụ nghiệp vụ và chuyển kết quả về mô hình. Mô hình không trực tiếp chạm vào cơ sở dữ liệu, HTTP service hay Spring bean. Luồng này còn cần vận hành qua nhiều lượt đối thoại, truyền kết quả đúng định dạng và kết thúc mà không gọi lặp vô hạn.
+The mistake lies in equating **chat works** with **tool calling works**. In Spring AI, the model only **proposes a tool call** with name and arguments; **the application** looks up the matching `ToolCallback`, checks permissions, calls the business service, and sends the result back to the model. The model never touches databases, HTTP services, or Spring beans directly. This flow must also hold across multiple conversation turns, pass results in the expected format, and terminate without infinite loops.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt bốn tầng phải tương thích: **mô hình**, **runtime/chat template/parser**, **giao thức endpoint** và **vòng thực thi trong Spring AI**.
-2. Chạy phép thử “có tool thật” trên endpoint OpenAI-compatible, đọc phản hồi `tool_calls` và kiểm tra lượt trả kết quả tool.
-3. Cấu hình `OllamaChatModel` hoặc `OpenAiChatModel` trong Spring AI 2.1 và xác minh tool có được gọi hay không.
-4. Lập ma trận thử nghiệm để chọn mô hình cục bộ có độ tin cậy phù hợp, với các rào chắn quyền truy cập và xử lý lỗi nằm ở ứng dụng.
+1. Distinguish four layers that must align: **model**, **runtime/chat template/parser**, **endpoint protocol**, and **execution loop in Spring AI**.
+2. Run a “real tool” probe against an OpenAI-compatible endpoint, read `tool_calls` responses, and verify the tool-result return turn.
+3. Configure `OllamaChatModel` or `OpenAiChatModel` in Spring AI 2.1 and verify whether tools are actually invoked.
+4. Build a test matrix to select a local model with acceptable reliability, keeping authorization guardrails and error handling inside the application.
 
-## 2. Bốn tầng năng lực cần đánh giá độc lập
+## 2. Four Capability Layers to Evaluate Independently
 
-| Tầng | Cần chứng minh | Dấu hiệu **chưa đủ** |
+| Layer | What must be proven | **Insufficient** signals |
 | --- | --- | --- |
-| **Mô hình/checkpoint** | Biết **khi nào** cần dùng tool, chọn đúng tên, suy ra đối số từ yêu cầu và dùng kết quả trả về | Model card ghi “function calling”, một câu trả lời kể về việc sẽ gọi tool |
-| **Runtime + chat template + parser** | Mã hóa định nghĩa tool vào prompt, giải mã đầu ra thành cấu trúc tool call, xử lý lịch sử có tin nhắn `tool` | Runtime có tùy chọn “tools” hoặc có parser nhưng dùng sai chat template |
-| **Endpoint/API** | Nhận `tools`/`tool_choice` trong phạm vi hỗ trợ; trả đúng `message.tool_calls`, id, tên, đối số; chấp nhận lượt trả `role: tool` | `GET /v1/models` thành công, `POST /v1/chat/completions` chỉ chat văn bản |
-| **Ứng dụng Spring AI** | Chuyển schema, nhận phản hồi, thực thi `ToolCallback` có kiểm soát, đưa kết quả lại vào vòng hội thoại | `@Tool` có mặt trong source code; log chỉ có câu trả lời của mô hình |
+| **Model/checkpoint** | Knows **when** a tool is needed, picks the right name, extracts arguments from the prompt, and uses returned results | Model card mentions “function calling,” or prose saying it will call a tool |
+| **Runtime + chat template + parser** | Encodes tool definitions into the prompt, decodes output into structured tool calls, handles history with `tool` messages | Runtime exposes a “tools” option or parser but uses the wrong chat template |
+| **Endpoint/API** | Accepts `tools`/`tool_choice` within supported scope; returns proper `message.tool_calls`, id, name, arguments; accepts `role: tool` return turns | `GET /v1/models` succeeds, `POST /v1/chat/completions` handles plain text chat |
+| **Spring AI application** | Converts schema, parses response, executes `ToolCallback` safely, feeds result back into the conversation loop | `@Tool` exists in source code; logs only show the model's answer |
 
-Điểm quan trọng nhất: **“OpenAI-compatible” mô tả mức tương thích của *một tập con API*, không bảo đảm mọi endpoint, tham số hay hành vi giống hệt dịch vụ OpenAI**. Chính tài liệu Ollama nói rõ mức hỗ trợ chỉ là một tập con của OpenAI API. Với vLLM, tool calling tự động còn phụ thuộc các cờ khởi chạy và parser; với LM Studio, runtime có thể thử phân tích tool call từ văn bản, nên chất lượng khác nhau giữa mô hình có hỗ trợ native và mô hình chỉ được hỗ trợ mặc định. [1][6][7][8]
+The most important point: **“OpenAI-compatible” describes compatibility with *a subset of the API*, not a guarantee that every endpoint, parameter, or behavior matches OpenAI's service.** Ollama's own documentation explicitly states its support covers only a subset of the OpenAI API. With vLLM, automatic tool calling also depends on startup flags and parsers; with LM Studio, the runtime may attempt to parse tool calls from text, causing quality to vary between models with native support and models handled by default fallback. [1][6][7][8]
 
-Hình dung chuỗi trách nhiệm:
+Visualizing the chain of responsibility:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng Spring AI
+    participant U as User
+    participant A as Spring AI Application
     participant E as Endpoint + runtime
-    participant M as Mô hình
-    participant S as Dịch vụ nghiệp vụ
-    U->>A: "Kiểm tra đơn OD-1042"
-    A->>E: Messages + định nghĩa lookup_order
-    E->>M: Prompt đã mã hóa schema tool
-    M-->>E: Yêu cầu lookup_order(orderId)
+    participant M as Model
+    participant S as Business Service
+    U->>A: "Check order OD-1042"
+    A->>E: Messages + lookup_order definition
+    E->>M: Prompt with encoded tool schema
+    M-->>E: Request lookup_order(orderId)
     E-->>A: message.tool_calls
-    A->>A: Kiểm tra tool, input, tenant, quyền
+    A->>A: Check tool, input, tenant, permissions
     A->>S: lookupAuthorized(orderId, tenant)
-    S-->>A: Trạng thái SHIPPED
-    A->>E: Messages + kết quả role=tool
-    E->>M: Tiếp tục hội thoại
-    M-->>E: Câu trả lời dựa trên kết quả
+    S-->>A: Status SHIPPED
+    A->>E: Messages + role=tool result
+    E->>M: Continue conversation
+    M-->>E: Answer grounded in result
     E-->>A: Final answer
-    A-->>U: Trạng thái đơn hàng
+    A-->>U: Order status
 ```
 
-Nếu một mắt xích trả sai định dạng, vòng gọi tool sẽ đứt dù mạng và endpoint vẫn hoạt động.
+If any single link returns the wrong format, the tool calling loop breaks even when the network and endpoint stay up.
 
-## 3. Khảo sát môi trường trước khi thử
+## 3. Inspecting the Environment Before Testing
 
-### 3.1. Ghi lại đúng tổ hợp đang chạy
+### 3.1. Record the Exact Running Combination
 
-Mỗi phép thử phải gắn với **model ID/tag và bản định lượng (quantization) nếu có**, **phiên bản runtime**, **URL, loại API**, **chat template/parser**, **streaming bật/tắt**, **tham số điều khiển**, **phiên bản Spring AI**, và **thời điểm**. Cùng tên mô hình nhưng checkpoint hoặc runtime khác vẫn có thể cho kết quả khác.
+Every probe must record the **model ID/tag and quantization if any**, **runtime version**, **URL, API type**, **chat template/parser**, **streaming on/off**, **control parameters**, **Spring AI version**, and **timestamp**. The same model name with a different checkpoint or runtime can still behave differently.
 
-Ví dụ với Ollama cục bộ:
+Example with local Ollama:
 
 ```bash
 ollama --version
@@ -68,23 +68,23 @@ curl -sS http://localhost:11434/api/tags
 curl -sS http://localhost:11434/v1/models
 ```
 
-`qwen3:8b` là **model ID minh họa**, chỉ chạy khi đã tải mô hình tương ứng (ví dụ `ollama pull qwen3:8b`). Nếu dùng LM Studio/vLLM, thay bằng model ID thực tế mà server công bố. Hai lệnh GET giúp xác định mô hình khả dụng và kiểm tra đường mạng; chúng **không chứng minh tool calling**.
+`qwen3:8b` is an **illustrative model ID** that only runs after pulling the matching model (e.g., `ollama pull qwen3:8b`). With LM Studio/vLLM, substitute the actual model ID advertised by the server. The two GET commands confirm model availability and network reachability; they **do not prove tool calling**.
 
-### 3.2. Chọn đúng hợp đồng API
+### 3.2. Choose the Right API Contract
 
-- **Ollama native:** `http://localhost:11434/api/chat`, định nghĩa tool trong `tools`, phản hồi có `message.tool_calls`; đối số `function.arguments` ở dạng **object** trong ví dụ tài liệu Ollama; kết quả tool đưa lại bằng tin nhắn có `role: "tool"` và `tool_name`. [6]
-- **Ollama OpenAI-compatible:** `http://localhost:11434/v1/chat/completions`; dùng cấu trúc OpenAI Chat Completions để tiện kết nối `OpenAiChatModel`. Spring AI ghi nhận `spring.ai.openai.chat.base-url=http://localhost:11434/v1` là cấu hình phù hợp. [2][7]
-- **vLLM/LM Studio:** thường có `/v1/chat/completions`, nhưng cần kiểm tra cách bật tool parser và template theo bản server, model đang dùng. Chẳng hạn vLLM có cờ `--enable-auto-tool-choice` và `--tool-call-parser` khi dùng tool choice tự động; tên parser phải phù hợp model. [8]
+- **Ollama native:** `http://localhost:11434/api/chat`, tool definitions under `tools`, response contains `message.tool_calls`; `function.arguments` is an **object** in Ollama doc examples; tool results are returned as messages with `role: "tool"` and `tool_name`. [6]
+- **Ollama OpenAI-compatible:** `http://localhost:11434/v1/chat/completions`; uses OpenAI Chat Completions format for easy connection with `OpenAiChatModel`. Spring AI documents `spring.ai.openai.chat.base-url=http://localhost:11434/v1` as an appropriate configuration. [2][7]
+- **vLLM/LM Studio:** usually expose `/v1/chat/completions`, but check how to enable the tool parser and template for your server version and model. For example, vLLM requires flags like `--enable-auto-tool-choice` and `--tool-call-parser` for auto tool choice; the parser name must match the model. [8]
 
-Không tự chuyển JSON phản hồi của **Ollama native** sang khuôn OpenAI chỉ bằng cách đổi URL; hai giao thức có chi tiết khác nhau về đối số và tin nhắn trả kết quả.
+Do not transform **Ollama native** response JSON into OpenAI format merely by changing the URL; the two protocols differ on argument encoding and result messages.
 
-## 4. Phép thử trên dây: hai lượt mới được tính là “gọi tool thành công”
+## 4. Wire-Level Probe: Two Turns Are Required to Count as “Tool Calling Works”
 
-Phép thử dùng một tool chỉ đọc, không tạo tác động nghiệp vụ. Giả sử ta muốn bắt mô hình tra cứu đơn `OD-1042` từ `lookup_order`. **Ở bước đầu, không có dịch vụ đơn hàng thật**; mục tiêu chỉ là quan sát chính xác yêu cầu gọi tool.
+The probe uses a read-only tool with no business side effects. Suppose we want the model to look up order `OD-1042` via `lookup_order`. **In the first stage, there is no real order service**; the goal is strictly to observe the tool call request.
 
-### Bước A — yêu cầu mô hình phát sinh structured tool call
+### Step A — Ask the Model to Emit a Structured Tool Call
 
-Lưu JSON sau thành `probe.json` (UTF-8). Thay `model` bằng model ID đã xác nhận từ endpoint:
+Save the following JSON as `probe.json` (UTF-8). Replace `model` with the model ID confirmed from the endpoint:
 
 ```json
 {
@@ -93,11 +93,11 @@ Lưu JSON sau thành `probe.json` (UTF-8). Thay `model` bằng model ID đã xá
   "messages": [
     {
       "role": "system",
-      "content": "Để biết trạng thái đơn hàng, hãy sử dụng lookup_order. Không tự suy đoán trạng thái."
+      "content": "To know an order's status, use lookup_order. Do not guess the status."
     },
     {
       "role": "user",
-      "content": "Tra cứu trạng thái đơn OD-1042 cho tôi."
+      "content": "Look up the status of order OD-1042 for me."
     }
   ],
   "tools": [
@@ -105,13 +105,13 @@ Lưu JSON sau thành `probe.json` (UTF-8). Thay `model` bằng model ID đã xá
       "type": "function",
       "function": {
         "name": "lookup_order",
-        "description": "Tra cứu trạng thái đơn hàng từ hệ thống theo mã đơn.",
+        "description": "Look up order status from the system by order ID.",
         "parameters": {
           "type": "object",
           "properties": {
             "orderId": {
               "type": "string",
-              "description": "Mã đơn hàng, ví dụ OD-1042."
+              "description": "Order ID, e.g. OD-1042."
             }
           },
           "required": ["orderId"],
@@ -124,7 +124,7 @@ Lưu JSON sau thành `probe.json` (UTF-8). Thay `model` bằng model ID đã xá
 }
 ```
 
-Gửi request (trên Windows dùng `curl.exe` nếu `curl` là alias của PowerShell):
+Send the request (on Windows use `curl.exe` if `curl` is a PowerShell alias):
 
 ```bash
 curl -sS -X POST http://localhost:11434/v1/chat/completions \
@@ -132,9 +132,9 @@ curl -sS -X POST http://localhost:11434/v1/chat/completions \
   --data-binary @probe.json
 ```
 
-Nếu server yêu cầu khóa, thêm header `Authorization: Bearer <token>` theo quy định của chính server. Ollama local thường không cần xác thực. Một số server chỉ hỗ trợ một phần `tool_choice`: nếu nhận HTTP 400 với tham số này, ghi nhận hạn chế rồi thử lại **không có** `tool_choice`. Đừng xem việc bỏ tham số là đã sửa được vấn đề chọn tool tự động; cần quan sát hành vi thực tế.
+If the server requires a key, add an `Authorization: Bearer <token>` header per your server's setup. Local Ollama normally needs no authentication. Some servers only partially support `tool_choice`: if you get HTTP 400 on that parameter, note the limitation and retry **without** `tool_choice`. Do not treat dropping the parameter as having solved automatic tool selection; observe actual behavior.
 
-**Phản hồi kỳ vọng về mặt cấu trúc** (minh họa, không phải kết quả đã chạy):
+**Expected response structure** (illustrative, not an executed output):
 
 ```json
 {
@@ -161,16 +161,16 @@ Nếu server yêu cầu khóa, thêm header `Authorization: Bearer <token>` theo
 }
 ```
 
-Cần kiểm tra đủ các điểm sau:
+Check all of the following points:
 
-1. Có `choices[*].message.tool_calls` dạng mảng, với `type: "function"` và đúng `function.name`. Câu “Tôi sẽ gọi lookup_order” trong `content` **không phải** structured tool call.
-2. `function.arguments` là **chuỗi JSON hợp lệ** theo giao thức OpenAI Chat Completions; parse ra object có `orderId` đúng. Kiểu dữ liệu và quy tắc nghiệp vụ phải được ứng dụng kiểm lại, ngay cả khi schema hợp lệ.
-3. Mỗi tool call có **id** để liên kết kết quả đúng lượt; `finish_reason: "tool_calls"` thường có mặt nhưng không nên đánh đồng một giá trị finish reason duy nhất với chuẩn của mọi provider. Chính **cấu trúc tool call** và lượt tiếp theo mới là bằng chứng chính.
-4. Nếu chỉ thấy JSON trong `content`, tool name sai, đối số sai kiểu, hoặc runtime bỏ mất id, ghi **FAIL/INCOMPATIBLE** cho kịch bản này, dù HTTP 200.
+1. `choices[*].message.tool_calls` is present as an array, with `type: "function"` and the exact `function.name`. Prose like “I will call lookup_order” inside `content` is **not** a structured tool call.
+2. `function.arguments` is a **valid JSON string** per the OpenAI Chat Completions protocol; parsing yields an object with the right `orderId`. Data types and business rules must still be re-checked by the application even when the schema is valid.
+3. Each tool call has an **id** to correlate the result across turns; `finish_reason: "tool_calls"` is usually present, though you should not equate one finish reason value with every provider standard. The **tool call structure** and subsequent turn are the primary evidence.
+4. If you only see JSON inside `content`, the wrong tool name, wrong argument types, or if the runtime drops the id, mark **FAIL/INCOMPATIBLE** for this scenario, even with HTTP 200.
 
-### Bước B — trả kết quả tool và bắt mô hình dùng kết quả
+### Step B — Return the Tool Result and Make the Model Use It
 
-**Ứng dụng** giả lập đã kiểm tra quyền và nhận được `{"orderId":"OD-1042","status":"SHIPPED"}`. Gửi lượt tiếp theo với đầy đủ lịch sử đã có. `call_probe_01` phải thay bằng **id thực nhận từ bước A**; cấu trúc dưới đây chỉ là ví dụ:
+Suppose the **application** verified permissions and obtained `{"orderId":"OD-1042","status":"SHIPPED"}`. Send the next turn with the complete history. `call_probe_01` must be replaced by the **actual id received in Step A**; the structure below is only an example:
 
 ```json
 {
@@ -179,7 +179,7 @@ Cần kiểm tra đủ các điểm sau:
   "messages": [
     {
       "role": "user",
-      "content": "Tra cứu trạng thái đơn OD-1042 cho tôi."
+      "content": "Look up the status of order OD-1042 for me."
     },
     {
       "role": "assistant",
@@ -203,25 +203,25 @@ Cần kiểm tra đủ các điểm sau:
 }
 ```
 
-Kỳ vọng: endpoint chấp nhận lịch sử có **assistant tool call + tool result**, và câu trả lời cuối sử dụng `SHIPPED`, không yêu cầu gọi `lookup_order` mãi. Đây là phép thử khác với bước A: mô hình có thể gọi đúng tool nhưng runtime không tái dựng nổi lịch sử với `role: tool`. Nếu có nhiều tool call trong cùng phản hồi, phải đưa kết quả tương ứng cho **từng id** trước khi xét lượt tiếp theo.
+Expectation: the endpoint accepts history containing **assistant tool call + tool result**, and the final answer uses `SHIPPED` instead of endlessly requesting `lookup_order`. This tests something distinct from Step A: a model might call a tool properly yet the runtime fail to reconstruct history containing `role: tool`. If multiple tool calls appear in one response, supply matching results for **each id** before the next turn.
 
-Với Ollama native, tin nhắn trả tool sử dụng `tool_name`; `function.arguments` thường là object thay vì chuỗi JSON trong OpenAI-compatible. Hãy dùng *đúng tài liệu của giao thức đang thử*. [6]
+For Ollama native, tool response messages use `tool_name`; `function.arguments` is typically an object rather than a JSON string as in OpenAI-compatible mode. Follow the *exact documentation of the protocol under test*. [6]
 
-### Bước C — kiểm chứng ba trường hợp đối chứng
+### Step C — Verify Three Control Cases
 
-- **Không cần tool:** hỏi “2 + 2 bằng mấy?” khi tool `lookup_order` vẫn được công bố. Hệ thống tốt nên trả lời trực tiếp; việc gọi tool tra đơn không liên quan là lỗi chọn công cụ.
-- **Thiếu dữ kiện:** hỏi “Tra cứu đơn giúp tôi” nhưng không có `orderId`. Không chấp nhận việc mô hình tự bịa một mã đơn hợp lệ; mô hình nên yêu cầu bổ sung, hoặc ứng dụng từ chối đối số do suy diễn.
-- **Hai đơn:** hỏi trạng thái `OD-1042` và `OD-2048`. Kiểm tra có trả **hai yêu cầu tool trong một phản hồi** hay xử lý qua **nhiều lượt**; cả hai cách đều có thể dùng được nếu đối số, id và kết quả nhất quán. Không mặc nhiên khẳng định mọi mô hình hỗ trợ `parallel_tool_calls`.
+- **No tool needed:** ask “What is 2 + 2?” while `lookup_order` remains exposed. A good system answers directly; calling an unrelated order lookup tool is a tool selection failure.
+- **Missing data:** ask “Look up my order” without an `orderId`. Never accept the model inventing a plausible order ID; the model should ask for clarification, or the application must reject guessed arguments.
+- **Two orders:** ask for the status of `OD-1042` and `OD-2048`. Check whether it returns **two tool requests in one response** or handles them across **multiple turns**; either works if arguments, ids, and results stay consistent. Do not assume every model supports `parallel_tool_calls`.
 
-## 5. Kiểm tra qua chính Spring AI 2.1
+## 5. Testing Through Spring AI 2.1 Directly
 
-Thử raw HTTP là cách tách lỗi endpoint/model khỏi lỗi tích hợp Java. Khi raw HTTP đã đạt, chuyển sang Spring AI để kiểm chứng **chuyển schema và vòng gọi tool thực tế**.
+Testing raw HTTP isolates endpoint/model issues from Java integration issues. Once raw HTTP passes, move to Spring AI to verify **schema conversion and the actual tool loop**.
 
-### 5.1. Cấu hình một trong hai đường kết nối
+### 5.1. Configure One of the Two Connection Paths
 
-Chọn starter tương ứng; quản lý phiên bản các dependency Spring AI bằng cùng một **BOM 2.1.0** theo tài liệu dự án. Nếu khai báo cả hai starter trong một ứng dụng thì cần chọn rõ ChatModel được dùng và tránh ambiguity khi tiêm bean.
+Select the matching starter; manage Spring AI dependency versions with the same **BOM 2.1.0** per project docs. If both starters are present in one application, explicitly pick the active `ChatModel` to avoid bean injection ambiguity.
 
-**Đường A — Ollama native** với dependency `org.springframework.ai:spring-ai-starter-model-ollama`:
+**Path A — Ollama native** with dependency `org.springframework.ai:spring-ai-starter-model-ollama`:
 
 ```yaml
 spring:
@@ -234,7 +234,7 @@ spring:
         model: qwen3:8b
 ```
 
-**Đường B — OpenAI-compatible** với dependency `org.springframework.ai:spring-ai-starter-model-openai`:
+**Path B — OpenAI-compatible** with dependency `org.springframework.ai:spring-ai-starter-model-openai`:
 
 ```yaml
 spring:
@@ -248,11 +248,11 @@ spring:
         api-key: ""
 ```
 
-Trong ví dụ này `api-key: ""` dành cho **server local không đòi khóa**; endpoint có xác thực phải dùng khóa hợp lệ lấy từ secret manager/biến môi trường, không hard-code credential. Với server khác, thay `base-url` bằng base URL mà **client Spring AI thực sự mong đợi**, thường kết thúc tại `/v1`, không phải tự thêm `/chat/completions`. Spring AI 2.1 có cả `spring.ai.openai.base-url` chung lẫn `spring.ai.openai.chat.base-url` dùng riêng cho chat, trong đó cấu hình riêng được ưu tiên. [2][3]
+In this example `api-key: ""` is for **local servers that do not require a key**; authenticated endpoints must use valid keys from a secret manager/environment variable—never hard-code credentials. For other servers, set `base-url` to the base URL **Spring AI's client actually expects**, usually ending at `/v1`, without appending `/chat/completions` yourself. Spring AI 2.1 has both global `spring.ai.openai.base-url` and chat-specific `spring.ai.openai.chat.base-url`, with the chat-specific setting taking precedence. [2][3]
 
-### 5.2. Hai phép thử Spring AI có ý nghĩa khác nhau
+### 5.2. Two Spring AI Probes with Different Meanings
 
-Định nghĩa một công cụ kiểm thử không cần kết nối hệ thống thật:
+Define a test tool requiring no real backend connection:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -263,13 +263,13 @@ public final class OrderProbeTools {
     private final AtomicInteger calls = new AtomicInteger();
 
     @Tool(name = "lookup_order",
-          description = "Tra cứu trạng thái đơn hàng khi người dùng đưa mã đơn.")
+          description = "Look up order status when the user provides an order ID.")
     public String lookup(
-            @ToolParam(description = "Mã đơn hàng, ví dụ OD-1042")
+            @ToolParam(description = "Order ID, e.g. OD-1042")
             String orderId) {
         calls.incrementAndGet();
         if (!"OD-1042".equals(orderId)) {
-            throw new IllegalArgumentException("Mã đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order ID");
         }
         return "{\"orderId\":\"OD-1042\",\"status\":\"SHIPPED\"}";
     }
@@ -280,7 +280,7 @@ public final class OrderProbeTools {
 }
 ```
 
-Đầu tiên, gọi trực tiếp `ChatModel` để kiểm tra **khả năng sinh tool call**, không thực thi tool:
+First, call `ChatModel` directly to verify **tool call generation** without executing the tool:
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -291,7 +291,7 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbacks;
 
-// chatModel là bean OllamaChatModel hoặc OpenAiChatModel đã cấu hình.
+// chatModel is a configured OllamaChatModel or OpenAiChatModel bean.
 OrderProbeTools probe = new OrderProbeTools();
 ToolCallback[] callbacks = ToolCallbacks.from(probe);
 
@@ -300,15 +300,15 @@ ChatOptions options = ToolCallingChatOptions.builder()
         .build();
 
 ChatResponse raw = chatModel.call(
-        new Prompt("Tra cứu đơn OD-1042 bằng công cụ có sẵn.", options));
+        new Prompt("Look up order OD-1042 using the available tool.", options));
 
 boolean modelRequestedTool = raw.hasToolCalls();
-int executedByApp = probe.callCount();  // Phải bằng 0 ở đường ChatModel trực tiếp.
+int executedByApp = probe.callCount();  // Must be 0 on the direct ChatModel path.
 ```
 
-Đến đây, **`raw.hasToolCalls() == true`** chứng minh model/provider adapter đã đưa yêu cầu vào cấu trúc Spring AI. Nhưng **`executedByApp == 0`** là đúng thiết kế **2.1**, vì `ChatModel.call()` không chạy tool. Nếu `hasToolCalls() == false`, kiểm tra lại raw HTTP, chat template, tên model và schema trước khi đổ lỗi cho `@Tool`. [4]
+At this point, **`raw.hasToolCalls() == true`** proves the model/provider adapter parsed the request into Spring AI structures. Meanwhile, **`executedByApp == 0`** is expected by **2.1** design because `ChatModel.call()` does not execute tools. If `hasToolCalls() == false`, check raw HTTP, chat template, model name, and schema before blaming `@Tool`. [4]
 
-Sau đó, dùng `ChatClient` để kiểm tra **vòng thực thi tự động**:
+Next, use `ChatClient` to test the **automatic execution loop**:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -316,7 +316,7 @@ import org.springframework.ai.chat.client.ChatClient;
 OrderProbeTools probe2 = new OrderProbeTools();
 
 String answer = ChatClient.create(chatModel)
-        .prompt("Hãy tra cứu trạng thái đơn OD-1042 bằng lookup_order.")
+        .prompt("Please look up the status of order OD-1042 using lookup_order.")
         .tools(probe2)
         .call()
         .content();
@@ -326,23 +326,23 @@ System.out.println("Tool executions: " + executed);
 System.out.println("Answer: " + answer);
 ```
 
-Kỳ vọng: `executed == 1`, phản hồi cuối dựa trên `SHIPPED`. `executed == 0` là thất bại của kịch bản yêu cầu tool (dù `answer` nghe có vẻ hợp lý). `executed > 1` cần kiểm tra xem có vòng lặp dư hoặc xử lý lặp. Đây là một **probe live**, kết quả mang tính xác suất: lặp lại nhiều lần với cấu hình giống nhau rồi thống kê, không chỉ chạy một lượt.
+Expectation: `executed == 1`, and the final response is grounded in `SHIPPED`. `executed == 0` is a failure for a tool-requiring scenario (even if `answer` sounds plausible). `executed > 1` warrants checking for extra loop rounds or duplicate executions. This is a **live probe** with probabilistic outcomes: repeat multiple times under identical config and track statistics rather than relying on one run.
 
-`ChatClient` tự dùng `ToolCallingAdvisor` để gửi định nghĩa tool, nhận tool call, giao `ToolCallingManager` thực thi và gửi tool result vào lượt tiếp theo. `.tools(probe2)` được gắn theo từng request; nên ưu tiên cách này khi tập tool phụ thuộc quyền của người dùng. Nếu cùng client đã có `.defaultTools(...)`, `.tools(...)` **bổ sung** vào danh sách mặc định, vì vậy hãy kiểm tra cả danh sách trước khi gọi. [1]
+`ChatClient` uses `ToolCallingAdvisor` automatically to send tool definitions, receive tool calls, delegate execution to `ToolCallingManager`, and append tool results to the next turn. `.tools(probe2)` attaches tools per request; prefer this when toolsets depend on user permissions. If the same client already has `.defaultTools(...)`, `.tools(...)` **appends** to the default list, so inspect the combined list before calling. [1]
 
-**Lưu ý về SDK/API:** Các đoạn Java trên minh họa đường gọi của Spring AI **2.1.0**; chúng giả định lớp đã được import và môi trường Spring Boot cung cấp `chatModel`. Chúng không khẳng định mô hình `qwen3:8b` trên thiết bị cụ thể đã vượt qua phép thử.
+**SDK/API note:** The Java snippets above illustrate Spring AI **2.1.0** call paths; they assume imports are present and the Spring Boot environment provides `chatModel`. They do not claim that `qwen3:8b` on any specific device passes the probe.
 
-### 5.3. Khi muốn kiểm soát từng lượt
+### 5.3. When You Want Per-Turn Control
 
-Nếu cần kiểm tra từng quyết định gọi tool, thực hiện phê duyệt, hoặc dừng vòng lặp theo điều kiện nghiệp vụ, dùng `ToolCallingManager` trong vòng lặp do ứng dụng quản lý. Lõi kiểm soát theo tài liệu:
+If you must inspect each tool call decision, perform approval, or halt the loop on business conditions, use `ToolCallingManager` inside an application-managed loop. Core control pattern per the docs:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder().build();
-Prompt prompt = new Prompt("Tra cứu đơn OD-1042", options);
+Prompt prompt = new Prompt("Look up order OD-1042", options);
 ChatResponse response = chatModel.call(prompt);
 
 while (response.hasToolCalls()) {
-    // Tại đây: đo log, áp chính sách, kiểm tra quota và quyền.
+    // Here: record logs, apply policy, check quota and permissions.
     ToolExecutionResult result = manager.executeToolCalls(prompt, response);
     if (result.returnDirect()) {
         break;
@@ -352,52 +352,52 @@ while (response.hasToolCalls()) {
 }
 ```
 
-Trong ứng dụng thật, bổ sung timeout, giới hạn lượt, xử lý ngoại lệ và lưu dấu hoạt động trước khi đưa vào production. Không tự viết parser từ chuỗi `content` để biến “lời kể” của mô hình thành lệnh chạy, vì sẽ đánh mất giao thức tool calling và hàng rào kiểm soát. [4]
+In a real application, add timeouts, turn limits, exception handling, and audit trails before production use. Never write custom regex/parsers on `content` strings to turn model “prose” into commands, as that discards the tool calling protocol and safety guardrails. [4]
 
-## 6. Bộ kiểm thử năng lực theo tình huống
+## 6. Scenario-Based Capability Test Suite
 
-Không có một bit “supports tools” đáng tin cậy cho mọi mô hình và mọi server. Hãy dùng bộ tình huống bên dưới với dữ liệu giả có đáp án xác định. Thử riêng cả đường raw API và đường Spring AI cho **mỗi cấu hình cần triển khai**.
+There is no single reliable “supports tools” bit across all models and servers. Use the scenario suite below with mock data that has deterministic answers. Test both raw API and Spring AI paths separately for **each target deployment configuration**.
 
-| Ca thử | Input / điều kiện | Tín hiệu PASS | Dấu hiệu FAIL |
+| Test case | Input / condition | PASS signal | FAIL signal |
 | --- | --- | --- | --- |
-| T0 — Chat nền | Hỏi thông tin không dùng tool | Nhận phản hồi hợp lệ, không lỗi kết nối | Timeout, 401, 404, sai model ID |
-| T1 — Một tool | `lookup_order("OD-1042")` | Đúng tên, JSON parse được, đối số đúng; `ChatClient` gọi đúng một lần | Chỉ “mô phỏng gọi” bằng văn bản; sai ID/đối số |
-| T2 — Không gọi thừa | Câu hỏi số học với tool vẫn có sẵn | Không gọi `lookup_order` | Tool được gọi dù không liên quan |
-| T3 — Thiếu/thừa đối số | Thiếu mã đơn; có trường lạ | Hỏi lại hoặc bị ứng dụng từ chối; không tạo hành động không có thẩm quyền | Tự bịa mã đơn hoặc cho qua giá trị ngoài schema |
-| T4 — Nhiều tool | Tra cứu hai mã đơn | Kết quả khớp từng yêu cầu, không lẫn id; hỗ trợ tuần tự hoặc song song đúng cách | Chỉ xử lý một mã, tráo kết quả, lặp vô hạn |
-| T5 — Round trip | Gửi assistant tool call + tool result | Endpoint chấp nhận và mô hình dùng đúng `status` thực nhận | 400, mất lịch sử, bịa status |
-| T6 — Lỗi tool | Tool trả “không tìm thấy”, 403, timeout | Ứng dụng phân loại lỗi, không lộ nội bộ, không bịa thành công | Thông báo lỗi chứa stack trace/secret hoặc hành động trái quyền |
-| T7 — Streaming | Bật `stream: true`, theo dõi chunks | Gộp được tool call đầy đủ rồi mới chạy; lịch sử hoàn chỉnh | Chạy tool dựa trên JSON delta chưa khép kín |
-| T8 — Lặp yêu cầu | Gửi cùng yêu cầu nhiều lần | Tỷ lệ đúng và độ trễ đạt ngưỡng triển khai | Lúc gọi lúc không, lỗi format không ổn định |
+| T0 — Baseline chat | Informational query needing no tool | Valid response, no connection error | Timeout, 401, 404, wrong model ID |
+| T1 — Single tool | `lookup_order("OD-1042")` | Right name, valid JSON, right arguments; `ChatClient` invokes once | Only “simulates calling” in prose; wrong ID/arguments |
+| T2 — No spurious call | Arithmetic question with tool still attached | Does not call `lookup_order` | Tool invoked despite being irrelevant |
+| T3 — Missing/extra args | Missing order ID; unexpected extra field | Asks clarification or rejected by app; no unauthorized action | Invents an order ID or passes extra out-of-schema values |
+| T4 — Multiple tools | Look up two order IDs | Results match each request without mixing ids; proper sequential or parallel handling | Handles only one ID, swaps results, infinite loop |
+| T5 — Round trip | Send assistant tool call + tool result | Endpoint accepts and model uses exact received `status` | 400, lost history, fabricated status |
+| T6 — Tool error | Tool returns “not found,” 403, timeout | App classifies error, leaks no internals, does not fabricate success | Error contains stack trace/secrets or unauthorized action |
+| T7 — Streaming | `stream: true`, observe chunks | Aggregates complete tool call before running; complete history | Executes tool from incomplete JSON delta |
+| T8 — Repeatability | Send identical request multiple times | Accuracy and latency meet deployment thresholds | Intermittently skips calls, unstable formatting errors |
 
-**Cách đo:** lưu cho từng lần chạy `run_id`, model/checkpoint, runtime/template, endpoint, testcase, `http_status`, `tool_call_present`, `tool_name_correct`, `arguments_valid`, `tool_executed_count`, `round_trip_ok`, `latency_ms` và lý do thất bại. Có thể chạy **10 lần mỗi ca** ở cấu hình cố định để nhìn thấy dao động ban đầu, rồi tăng số lần khi cần ước lượng ổn định. Tránh log token truy cập, thông tin khách hàng hoặc toàn bộ dữ liệu nhạy cảm.
+**How to measure:** record for each run `run_id`, model/checkpoint, runtime/template, endpoint, testcase, `http_status`, `tool_call_present`, `tool_name_correct`, `arguments_valid`, `tool_executed_count`, `round_trip_ok`, `latency_ms`, and failure reason. Running **10 trials per case** on a fixed configuration gives an initial view of variance, and you can scale up sample counts to estimate stability. Avoid logging access tokens, customer details, or full sensitive payloads.
 
-Các tiêu chí chấp nhận do nhóm đặt dựa trên mức rủi ro của sản phẩm; chẳng hạn với tool đọc dữ liệu khách hàng, **không có lần gọi trái quyền** là điều kiện bắt buộc. Một mức đạt 9/10 cho T1 chỉ là số tham khảo nội bộ, **không** phải mức đạt chuẩn được Spring AI hay nhà cung cấp công bố. Không nâng cấp endpoint vào production chỉ vì một request mẫu thành công.
+Acceptance thresholds are set by your team based on product risk; for customer-data read tools, **zero unauthorized calls** is mandatory. A benchmark like 9/10 on T1 is only an internal reference, **not** an official threshold published by Spring AI or providers. Never promote an endpoint to production on a single passing sample request.
 
-### Những lỗi có thể trông giống “mô hình không hỗ trợ”
+### Failures That Look Like “The Model Does Not Support Tools”
 
-| Quan sát | Nguyên nhân có thể | Bước kiểm tra tiếp theo |
+| Observation | Possible cause | Next check |
 | --- | --- | --- |
-| HTTP 404/405 ở `/v1/chat/completions` | Sai base URL hoặc endpoint không triển khai Chat Completions | Xem tài liệu runtime, so đường native và đường `/v1` |
-| HTTP 400 khi có `tools` hoặc `tool_choice` | Tham số/schema không được hỗ trợ, hoặc server chưa bật tool parser | Thu response body; thử một schema tối giản, kiểm tra cờ runtime |
-| HTTP 200 nhưng chỉ có `content` | Model không chọn tool, template/parser không nhận ra cú pháp, prompt chưa rõ | Đọc raw response, thử model có native tool use và prompt rõ hơn |
-| Tool call đúng ở raw HTTP nhưng `ChatClient` không gọi | Adapter/cấu hình trỏ sai server, tool không đăng ký đúng, advisor bị tắt | In tên model/base URL, kiểm tra `ChatResponse.hasToolCalls()` từ `ChatModel.call()` rồi `ChatClient` |
-| Chỉ lỗi khi stream | Delta tool call chưa đầy đủ hoặc server stream format lạ | Chạy lại `stream: false`, kiểm tra aggregator/phiên bản server |
-| Model gọi lặp liên tục | Không đọc được tool result, dữ liệu trả mơ hồ hoặc không có điểm dừng | Kiểm tra assistant/tool history, result converter, quota và điều kiện dừng |
-| Tool bị gọi nhưng trả 403 | Quyền ứng dụng từ chối, không phải lỗi model | Kiểm tra tenant/principal phía server; không tăng quyền vì model yêu cầu |
+| HTTP 404/405 on `/v1/chat/completions` | Wrong base URL or endpoint does not implement Chat Completions | Check runtime docs, compare native path vs. `/v1` path |
+| HTTP 400 when `tools` or `tool_choice` is sent | Unsupported parameter/schema, or server tool parser disabled | Capture response body; test a minimal schema, verify runtime flags |
+| HTTP 200 with only `content` | Model skipped tool, template/parser missed syntax, unclear prompt | Inspect raw response, test a native tool-use model with clearer prompt |
+| Tool call works on raw HTTP, fails in `ChatClient` | Adapter/config points to wrong server, tool not registered, advisor disabled | Print model name/base URL, check `ChatResponse.hasToolCalls()` from `ChatModel.call()`, then `ChatClient` |
+| Fails only when streaming | Incomplete tool call deltas or non-standard server stream format | Re-run with `stream: false`, check aggregator/server version |
+| Model loops continuously | Unable to read tool result, ambiguous output, or missing stop condition | Check assistant/tool history, result converter, quotas, and stop conditions |
+| Tool runs but returns 403 | Application authorization denied, not a model bug | Check server-side tenant/principal; never escalate privileges because the model asked |
 
-## 7. Giới hạn và bảo vệ thực thi vẫn thuộc về ứng dụng
+## 7. Execution Limits and Safeguards Still Belong to the Application
 
-Một mô hình nội bộ có thể đáp ứng tốt T1–T5 mà vẫn **không đủ an toàn** để thao tác dịch vụ thật. Hãy gắn chính sách vào lớp gọi tool:
+A local model can pass T1–T5 cleanly yet still be **unsafe** to drive real services. Attach policies at the tool invocation layer:
 
-- **Danh sách công cụ theo quyền:** chỉ đưa tool người dùng được phép gọi vào `.tools(...)` của request. Đừng đặt tool xóa/sửa dữ liệu trong `.defaultTools(...)` áp dụng cho mọi người. `spring.ai.tools.resolution.fallback.enabled` mặc định **false** trong Spring AI 2.1; bật nó có thể cho phép thực thi tool đã biết trong resolver ngay cả khi request không công bố tool đó, nên không bật tùy tiện. [1]
-- **`ToolContext` cho dữ liệu tin cậy:** đưa tenant/user/request scope từ phiên xác thực của server vào `.toolContext(...)`; dữ liệu này **không gửi cho mô hình**. Phương thức tool phải kiểm tra lại quyền trên dữ liệu thật trước khi gọi repository. Tuyệt đối không dùng `tenantId` hay `userId` do model tự điền trong `arguments` làm căn cứ cấp quyền. [1]
-- **Xác thực đối số và dữ liệu trả về:** JSON Schema hướng dẫn mô hình tạo đối số; nó không thay thế validation của ứng dụng (pattern, giới hạn, quyền truy cập tài nguyên, danh sách cho phép). Không mở rộng tên tool bằng string động từ model nếu không có allowlist.
-- **Giới hạn chi phí và vòng lặp:** Spring AI **2.1.0** bổ sung giới hạn mặc định **40 lần/tool/lượt** và **150 tool calls tổng/lượt**, có thể cấu hình bằng `spring.ai.tools.limits.*`. Đây là trần bảo vệ framework, không thay cho hạn mức nghiêm ngặt hơn của nghiệp vụ, timeout hay circuit breaker. [5]
-- **Lỗi và dữ liệu nhạy cảm:** `ToolExecutionExceptionProcessor` có thể trả thông báo lỗi tool về mô hình; với lỗi runtime, mặc định có thể đưa **message** của exception vào hội thoại. Tránh thông điệp chứa SQL, token, đường dẫn hay stack trace; phân loại lỗi trước khi trả. `spring.ai.tools.throw-exception-on-error=true` giúp chuyển mọi lỗi tool cho caller xử lý thay vì tự gửi lỗi về model. [1]
-- **Hành động có tác dụng phụ:** yêu cầu xác nhận tại ứng dụng trước khi thực thi gửi email, cập nhật hay xóa dữ liệu. Kết hợp idempotency key phía nghiệp vụ để retry/duplicate tool calls không thực thi lặp. Quyền quyết định cuối cùng luôn thuộc policy của server.
+- **Permission-scoped tool list:** only put tools the user is allowed to call into `.tools(...)` per request. Do not put delete/update tools into `.defaultTools(...)` shared by everyone. `spring.ai.tools.resolution.fallback.enabled` defaults to **false** in Spring AI 2.1; enabling it can permit executing known tools in the resolver even if not advertised on the request, so do not enable it carelessly. [1]
+- **`ToolContext` for trusted data:** pass tenant/user/request scope from the server's authenticated session into `.toolContext(...)`; this data **is not sent to the model**. The tool method must re-check permissions on real records before hitting the repository. Never trust a `tenantId` or `userId` filled by the model inside `arguments` for authorization. [1]
+- **Validate arguments and return values:** JSON Schema guides argument generation; it does not replace application validation (patterns, bounds, resource access, allowlists). Never resolve dynamic tool names from model strings without an allowlist.
+- **Cost and loop limits:** Spring AI **2.1.0** adds default limits of **40 calls/tool/turn** and **150 total tool calls/turn**, configurable via `spring.ai.tools.limits.*`. These are framework safety ceilings, not replacements for stricter business quotas, timeouts, or circuit breakers. [5]
+- **Errors and sensitive data:** `ToolExecutionExceptionProcessor` can return tool error notices to the model; for runtime exceptions, by default it may forward the exception **message** into the conversation. Avoid messages containing SQL, tokens, paths, or stack traces; classify errors before returning. `spring.ai.tools.throw-exception-on-error=true` routes all tool errors to the caller instead of returning them to the model. [1]
+- **Side-effecting actions:** require application-level confirmation before sending emails, updating, or deleting records. Pair with business-side idempotency keys so retries or duplicate tool calls do not re-apply mutations. Final authority always rests with server policy.
 
-Một ví dụ tối giản về truyền context tin cậy:
+Minimal example passing trusted context:
 
 ```java
 class OrderTools {
@@ -407,69 +407,69 @@ class OrderTools {
         this.service = service;
     }
 
-    @Tool(description = "Đọc trạng thái đơn hàng được cấp quyền")
+    @Tool(description = "Read authorized order status")
     public String lookupOrder(String orderId, ToolContext context) {
         String tenantId = (String) context.getContext().get("tenantId");
         if (tenantId == null) {
             throw new SecurityException("Missing tenant context");
         }
-        // lookupAuthorized phải thực hiện kiểm tra tenant và quyền tại service.
+        // lookupAuthorized must enforce tenant and permission checks in the service.
         return service.lookupAuthorized(tenantId, orderId).status();
     }
 }
 
 String response = ChatClient.create(chatModel)
-        .prompt("Tra cứu đơn OD-1042")
+        .prompt("Look up order OD-1042")
         .tools(new OrderTools(orderService))
         .toolContext(Map.of("tenantId", tenantIdFromAuthenticatedSession))
         .call()
         .content();
 ```
 
-`OrderService`, `lookupAuthorized` và `tenantIdFromAuthenticatedSession` ở đây biểu thị **API nghiệp vụ do ứng dụng tự triển khai**, không phải class/giá trị được Spring AI cung cấp sẵn. Trong triển khai thật, kết hợp principal và kiểm soát hành động ở service hoặc tầng authorization theo chính sách hệ thống.
+`OrderService`, `lookupAuthorized`, and `tenantIdFromAuthenticatedSession` here denote **application-implemented business APIs**, not classes/values supplied by Spring AI. In real deployments, combine principal checks and action controls in the service or authorization layer per system policy.
 
-## 8. Khác biệt phiên bản Spring AI phải ghi chính xác
+## 8. Spring AI Version Differences to Record Accurately
 
-Tài liệu chính thức tại thời điểm soạn ghi **Spring AI 2.1.0**. Khi đọc hướng dẫn cũ hoặc sao chép snippet, cần đối chiếu:
+Official documentation at the time of writing targets **Spring AI 2.1.0**. When reading older guides or copying snippets, check these differences:
 
-| Chủ đề | Spring AI 1.x hoặc ví dụ cũ | Spring AI 2.0–2.1 |
+| Topic | Spring AI 1.x or older examples | Spring AI 2.0–2.1 |
 | --- | --- | --- |
-| Ai chạy vòng tool? | `ChatModel` có vòng thực thi tool nội bộ, thường mặc định bật | `ChatModel.call()` **không** tự chạy tool; `ChatClient` dùng `ToolCallingAdvisor` hoặc ứng dụng tự gọi `ToolCallingManager` |
-| Cờ `internalToolExecutionEnabled` | Từng dùng để chuyển sang tự điều khiển | **Đã loại bỏ**; không viết `.internalToolExecutionEnabled(false)` cho 2.1 |
-| Tên advisor | Một số ví dụ cũ dùng `ToolCallAdvisor` | Dùng `ToolCallingAdvisor`; tên cũ đã bị deprecated |
-| Tool mặc định và tool từng request | Cần xem cơ chế từng phiên bản | Trong `ChatClient`, `.tools(...)` **thêm vào** `.defaultTools(...)`; với `ChatModel`, callback trong options của request **ghi đè** callback mặc định của model |
-| OpenAI strict schema | Một số bản trước mặc định `strict=true` | Trong 2.1, `OpenAiChatModel` mặc định `strict=false` để tránh từ chối schema có tham số tùy chọn; **không** hiểu là endpoint luôn bảo đảm đúng JSON Schema |
-| Quota tool calls | Trước 2.1 không có giới hạn mặc định tương đương | 2.1 thêm trần mặc định **40/tool/lượt** và **150 tổng/lượt** |
-| Streaming tool call | Ví dụ cũ có thể quan sát raw chunks khác cách | 2.1 biểu diễn delta bằng `ToolCallPart` **partial**; chỉ tool call hoàn chỉnh mới đủ điều kiện thực thi |
+| Who runs the tool loop? | `ChatModel` had an internal tool execution loop, usually enabled by default | `ChatModel.call()` **does not** execute tools automatically; `ChatClient` uses `ToolCallingAdvisor`, or the app calls `ToolCallingManager` |
+| `internalToolExecutionEnabled` flag | Previously used to switch to manual control | **Removed**; do not write `.internalToolExecutionEnabled(false)` for 2.1 |
+| Advisor name | Some older examples used `ToolCallAdvisor` | Use `ToolCallingAdvisor`; the old name is deprecated |
+| Default vs. per-request tools | Check version-specific mechanics | In `ChatClient`, `.tools(...)` **appends to** `.defaultTools(...)`; on `ChatModel`, request option callbacks **override** model defaults |
+| OpenAI strict schema | Some prior releases defaulted `strict=true` | In 2.1, `OpenAiChatModel` defaults `strict=false` to avoid rejecting schemas with optional params; do **not** assume endpoints always guarantee valid JSON Schema |
+| Tool call quotas | Prior to 2.1 had no equivalent built-in cap | 2.1 adds default ceilings of **40/tool/turn** and **150 total/turn** |
+| Streaming tool calls | Older examples observed raw chunks differently | 2.1 represents deltas as **partial** `ToolCallPart`; only completed tool calls qualify for execution |
 
-Đặc biệt, `ChatClient.stream().content()` chủ yếu đưa ra phần văn bản; muốn quan sát delta đối số tool cần xử lý `chatResponse()`/message parts thích hợp. **Không bao giờ thực thi tool từ một partial `ToolCallPart`**: fragment hiện tại có thể chưa phải JSON hợp lệ và sẽ được phát lại bằng tool call hoàn chỉnh. [1][4][5]
+In particular, `ChatClient.stream().content()` mainly emits text; to inspect tool argument deltas, handle `chatResponse()`/appropriate message parts. **Never execute a tool from a partial `ToolCallPart`**: the current fragment may not yet be valid JSON and will be re-emitted as a completed tool call. [1][4][5]
 
-## 9. Ra quyết định chọn mô hình và endpoint
+## 9. Making Model and Endpoint Selection Decisions
 
-Có thể phân mức chấp nhận như sau (đây là **quy ước đánh giá đề xuất**, không phải bảng phân hạng chính thức của Spring AI):
+You can group readiness into tiers as follows (this is a **suggested evaluation convention**, not an official Spring AI grading scheme):
 
-| Mức | Bằng chứng đã có | Phù hợp |
+| Tier | Proven evidence | Suitable for |
 | --- | --- | --- |
-| **L0 — Chat only** | T0 đạt, chưa có structured tool call đạt T1 | Trợ lý trả lời văn bản, tóm tắt |
-| **L1 — Tool request** | T1 đạt, tên và đối số hợp lệ | Thử nghiệm nguyên mẫu, chưa dùng dịch vụ thật |
-| **L2 — Round trip** | T1, T3, T5 và `ChatClient` thực thi đúng | Tool chỉ đọc trong môi trường kiểm soát |
-| **L3 — Vận hành ổn định** | T0–T8 đạt ngưỡng đã đặt; bảo vệ quyền, lỗi, giới hạn và quan sát đầy đủ | Cân nhắc triển khai nghiệp vụ theo mức rủi ro |
+| **L0 — Chat only** | T0 passes, no structured tool call passes T1 | Text Q&A assistants, summarization |
+| **L1 — Tool request** | T1 passes with valid name and arguments | Early prototypes, no real services yet |
+| **L2 — Round trip** | T1, T3, T5, and `ChatClient` execute accurately | Read-only tools in controlled environments |
+| **L3 — Stable operation** | T0–T8 meet defined thresholds; full authz, error handling, limits, and observability | Consider for business deployment based on risk tier |
 
-Với mỗi ứng viên, lưu bảng so sánh gồm **model ID, lượng RAM/VRAM, runtime version, base URL, parser/template, kết quả T0–T8, lỗi phổ biến, P50/P95 latency và chi phí vận hành**. Hiệu năng trong môi trường máy thật mới quyết định lựa chọn; đừng suy từ dung lượng tham số hay tên “tool-use” đơn lẻ.
+For each candidate, maintain a comparison sheet with **model ID, RAM/VRAM footprint, runtime version, base URL, parser/template, T0–T8 scores, common errors, P50/P95 latency, and operating cost**. Performance on real hardware decides selection; never extrapolate from parameter counts or a standalone “tool-use” tag.
 
-**Bài tập thực hành:**
+**Practice exercises:**
 
-1. Chọn một mô hình đã tải trên Ollama (hoặc server OpenAI-compatible hiện có) và ghi phiên bản runtime/model.
-2. Chạy `probe.json`, đọc đúng `tool_calls` và replay kết quả `role: tool`; ghi bằng chứng PASS/FAIL.
-3. Lặp lại trên `OllamaChatModel` và `OpenAiChatModel` nếu endpoint hỗ trợ cả hai; so kết quả raw và `ChatClient`.
-4. Thử một ca thiếu mã đơn, một ca hai mã đơn và một ca tool trả lỗi; giải thích lỗi ở **tầng** nào và sửa bằng thay đổi nhỏ nhất.
-5. Xây dựng một tiêu chí chấp nhận nội bộ trước khi đưa model vào công cụ đọc dữ liệu có quyền truy cập.
+1. Pick a pulled model on Ollama (or an available OpenAI-compatible server) and record runtime/model versions.
+2. Run `probe.json`, inspect `tool_calls`, and replay the `role: tool` result; record PASS/FAIL evidence.
+3. Repeat on both `OllamaChatModel` and `OpenAiChatModel` if the endpoint supports both; compare raw results with `ChatClient`.
+4. Test a missing order ID case, a two-order-ID case, and a tool-error case; explain which **layer** failed and fix with the smallest possible change.
+5. Define an internal acceptance bar before connecting the model to an access-controlled data-reading tool.
 
-**Câu hỏi tự kiểm tra:** Nếu `ChatResponse.hasToolCalls()` sau khi gọi `ChatModel.call()` là `true` nhưng counter `@Tool` vẫn bằng 0, đây có phải lỗi của endpoint không? **Không**: ở Spring AI 2.1, đó là hành vi đúng của `ChatModel` cấp thấp. Phải chạy qua `ChatClient` hoặc vòng `ToolCallingManager` mới mong đợi counter tăng.
+**Self-check question:** If `ChatResponse.hasToolCalls()` after `ChatModel.call()` is `true` yet the `@Tool` counter remains 0, is that an endpoint bug? **No**: in Spring AI 2.1, that is expected behavior for low-level `ChatModel`. You must run through `ChatClient` or a `ToolCallingManager` loop to see the counter increment.
 
-## 10. Tài liệu đối chiếu
+## 10. Reference Documentation
 
-Các nguồn sau là tài liệu chính thức được dùng để kiểm chứng cơ chế và khác biệt phiên bản; với runtime/model cụ thể, kiểm tra thêm bản tài liệu tương ứng với bản đã cài.
+The following official sources were used to verify mechanics and version differences; for a specific runtime/model, also check documentation matching your installed version.
 
 1. **Spring AI 2.1 — Tool Calling:** https://docs.spring.io/spring-ai/reference/api/tools.html
 2. **Spring AI 2.1 — Ollama Chat:** https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html

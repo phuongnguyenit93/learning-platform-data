@@ -1,76 +1,76 @@
-# Tạo Observation cho toàn bộ tác vụ nghiệp vụ
+# Creating Observations for an Entire Business Task
 
-> **Chương:** Quan sát tùy chỉnh
+> **Chapter:** Custom Observability
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ. Đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm chất lượng qua từng phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality using datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows. Also measure metrics, traces, cost, and latency to identify causes of quality degradation across prompt, model, and pipeline versions.
 >
-> **Bối cảnh kỹ thuật:** Java 21, Spring Boot 4.2.x và Spring AI 2.1.x. API chi tiết có thể thay đổi theo dependency/BOM thực tế; ví dụ dưới đây dùng Micrometer Observation API và cần đối chiếu với phiên bản đang được project quản lý.
+> **Technical context:** Java 21, Spring Boot 4.2.x, and Spring AI 2.1.x. Detailed APIs may vary depending on actual dependencies/BOM; the examples below use the Micrometer Observation API and should be verified against the version managed by your project.
 
-## 1. Vì sao cần Observation ở cấp tác vụ nghiệp vụ?
+## 1. Why Do We Need Observations at the Business-Task Level?
 
-Một request hỏi đáp RAG có thể đi qua nhiều thành phần:
+A RAG Q&A request may pass through many components:
 
-1. Nhận câu hỏi và xác định workflow.
-2. Nạp lịch sử hội thoại và dựng prompt.
-3. Tạo embedding cho query.
-4. Tìm tài liệu trong VectorStore.
-5. Lọc, rerank và ghép context.
-6. Gọi ChatModel để tạo câu trả lời.
-7. Gọi một hoặc nhiều tools.
-8. Đọc kết quả tool và gọi model thêm lần nữa.
-9. Kiểm tra citation, factuality hoặc policy.
-10. Trả response về client.
+1. Receive the question and determine the workflow.
+2. Load conversation history and build the prompt.
+3. Generate an embedding for the query.
+4. Search for documents in the VectorStore.
+5. Filter, rerank, and assemble the context.
+6. Call the ChatModel to generate an answer.
+7. Invoke one or more tools.
+8. Read the tool results and call the model again.
+9. Check citations, factuality, or policy.
+10. Return the response to the client.
 
-Spring AI và các integration có thể tạo observation cho những lần gọi model, embedding, vector store hoặc tool đã được instrument. Những observation đó trả lời được câu hỏi như “ChatModel call mất bao lâu?” hoặc “VectorStore operation có lỗi không?”.
+Spring AI and its integrations can create observations for instrumented model, embedding, vector store, or tool calls. Those observations answer questions such as “How long did the ChatModel call take?” or “Did the VectorStore operation fail?”.
 
-Nhưng người vận hành còn cần biết **toàn bộ tác vụ trả lời câu hỏi này đã diễn ra thế nào**:
+However, operators also need to know **how the entire task of answering this question unfolded**:
 
-- Workflow nào được thực thi?
-- Tác vụ bắt đầu và kết thúc ở đâu?
-- Tổng thời gian người dùng chờ là bao lâu?
-- Có bao nhiêu lần retrieval, model call, tool call và retry?
-- Lỗi xảy ra ở stage nào?
-- Tác vụ hoàn thành, từ chối, timeout hay thất bại?
-- Các stage con có liên hệ với cùng một business request không?
+- Which workflow was executed?
+- Where did the task start and end?
+- What was the total time the user waited?
+- How many retrievals, model calls, tool calls, and retries occurred?
+- At which stage did an error happen?
+- Did the task complete, get rejected, time out, or fail?
+- Are the child stages correlated with the same business request?
 
-Đây là lý do cần một Observation bao quanh **ranh giới nghiệp vụ**. Observation cấp tác vụ đóng vai trò parent; những observation ở tầng framework/model/retrieval/tool là các operation con khi context được truyền đúng.
+This is why we need an Observation wrapping the **business boundary**. The task-level observation acts as the parent; observations at the framework/model/retrieval/tool layer become child operations when context is propagated properly.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Observation cấp business task với observation của từng model/tool operation.
-2. Chọn ranh giới bắt đầu và kết thúc cho một tác vụ nghiệp vụ.
-3. Tạo custom Observation bằng ObservationRegistry.
-4. Tổ chức parent/child observations cho RAG và tool calling.
-5. Đặt tên observation và low-cardinality tags có kiểm soát.
-6. Phân biệt metric dimensions với trace-only attributes.
-7. Ghi nhận exception, timeout và business outcome.
-8. Truyền observation context qua executor, async và reactive flows.
-9. Tích hợp custom observation với Spring AI instrumentation.
-10. Kiểm thử observation lifecycle và phát hiện context bị mất.
-11. Tránh duplicate spans, high-cardinality metrics và rò rỉ dữ liệu.
-12. Dùng traces để điều tra một business task qua nhiều thành phần.
+1. Distinguish a business-task-level Observation from observations of individual model/tool operations.
+2. Choose the start and end boundaries for a business task.
+3. Create custom Observations using `ObservationRegistry`.
+4. Organize parent/child observations for RAG and tool calling.
+5. Name observations and control low-cardinality tags.
+6. Distinguish metric dimensions from trace-only attributes.
+7. Record exceptions, timeouts, and business outcomes.
+8. Propagate observation context across executors, async, and reactive flows.
+9. Integrate custom observations with Spring AI instrumentation.
+10. Test the observation lifecycle and detect lost context.
+11. Avoid duplicate spans, high-cardinality metrics, and data leaks.
+12. Use traces to investigate a business task across multiple components.
 
-## 2. Observation, metric, span và trace khác nhau thế nào?
+## 2. How Do Observation, Metric, Span, and Trace Differ?
 
-Các khái niệm này liên quan nhưng không đồng nghĩa.
+These concepts are related, not synonymous.
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Observation | Abstraction của Micrometer để ghi nhận một operation | app.ai.business.task |
-| ObservationRegistry | Registry điều phối lifecycle, handlers, filters và conventions | Registry được Spring Boot cấu hình |
-| Observation.Context | Context chứa metadata và trạng thái của operation | Workflow, error, key-values |
-| ObservationHandler | Thành phần nhận lifecycle callbacks | Meter handler, tracing handler |
-| Meter/metric | Số liệu tổng hợp theo thời gian | Count, duration, error rate |
-| Span | Một operation có thời gian trong distributed trace | Business task hoặc model call |
-| Trace | Cây/cấu trúc các spans liên quan | Một request RAG gồm retrieval, model và tools |
+| Observation | Micrometer's abstraction for recording an operation | app.ai.business.task |
+| ObservationRegistry | Registry coordinating lifecycle, handlers, filters, and conventions | Registry configured by Spring Boot |
+| Observation.Context | Context holding metadata and state of the operation | Workflow, error, key-values |
+| ObservationHandler | Component receiving lifecycle callbacks | Meter handler, tracing handler |
+| Meter/metric | Aggregated measurements over time | Count, duration, error rate |
+| Span | A timed operation within a distributed trace | Business task or model call |
+| Trace | Tree/structure of related spans | A RAG request covering retrieval, model, and tools |
 
-Micrometer Observation là lớp instrumentation thống nhất. Các handlers quyết định observation được xuất ra đâu và theo hình thức nào. Khi có tracing handler, một Observation có thể tạo span. Khi có meter handler, observation có thể đóng góp vào timer/counter.
+Micrometer Observation is a unified instrumentation layer. Handlers decide where and in what form an observation is exported. When a tracing handler is present, an Observation can produce a span. When a meter handler is present, the observation can contribute to timers/counters.
 
-Không phải mọi Observation đều tự động trở thành span hoặc metric. Điều đó phụ thuộc handlers, registry và cấu hình ứng dụng.
+Not every Observation automatically becomes a span or metric. That depends on the handlers, registry, and application configuration.
 
-### Ví dụ cấu trúc
+### Example Structure
 
 ~~~text
 Trace: support-answer request
@@ -86,75 +86,75 @@ Trace: support-answer request
     └── app.ai.answer.validate
 ~~~
 
-Đây là cấu trúc khái niệm. Tên span con thực tế do Spring AI, provider integration và custom instrumentation quyết định.
+This is a conceptual structure. The actual child span names are determined by Spring AI, provider integrations, and custom instrumentation.
 
-## 3. Chọn đúng ranh giới của business task
+## 3. Choosing the Right Business-Task Boundary
 
-Một Observation nghiệp vụ nên bao phủ một đơn vị công việc mà product owner hoặc operator hiểu được.
+A business Observation should cover a unit of work that a product owner or operator understands.
 
-Ví dụ:
-- answer_support_question: xử lý một câu hỏi hỗ trợ.
-- resolve_order_status: tra cứu trạng thái đơn hàng.
-- summarize_policy_document: tóm tắt tài liệu chính sách.
-- evaluate_rag_case: chạy một case evaluation offline.
-- execute_refund_workflow: xử lý một workflow hoàn tiền có tool side effect.
+Examples:
+- answer_support_question: handle a support question.
+- resolve_order_status: look up order status.
+- summarize_policy_document: summarize a policy document.
+- evaluate_rag_case: run an offline evaluation case.
+- execute_refund_workflow: execute a refund workflow with tool side effects.
 
-### Điểm bắt đầu
+### Start Point
 
-Bắt đầu khi ứng dụng chấp nhận responsibility cho tác vụ, thường tại application service/use-case boundary sau khi đã xác định request context.
+Start when the application accepts responsibility for the task, typically at the application service/use-case boundary after the request context has been determined.
 
-### Điểm kết thúc
+### End Point
 
-Kết thúc khi:
-- response đã được tạo xong;
-- workflow hoàn tất;
-- workflow từ chối theo policy;
-- lỗi không thể phục hồi được trả ra;
-- timeout/deadline kết thúc tác vụ.
+End when:
+- the response has been generated;
+- the workflow completes;
+- the workflow is rejected by policy;
+- an unrecoverable error is returned;
+- a timeout/deadline terminates the task.
 
-Nếu task có background continuation sau khi HTTP response đã trả về, cần quyết định đó là một task riêng có correlation/link tới request ban đầu, hay vẫn là một trace dài. Không kéo một span HTTP mở hàng phút chỉ vì một job hậu xử lý còn chạy.
+If a task has a background continuation after the HTTP response has been returned, decide whether that is a separate task with a correlation/link back to the original request, or still a single long trace. Do not keep an HTTP span open for minutes just because a post-processing job is still running.
 
-### Đơn vị quan sát cần ổn định
+### Keeping the Unit of Observation Stable
 
-Một business task ID nên đại diện cho một lần thực thi nghiệp vụ. Retry của cùng một task có thể là attempt/child operation riêng, nhưng không tạo ra một business task mới nếu semantics không thay đổi.
+One business task ID should represent one business execution. Retries of the same task can be separate attempts/child operations, without creating a new business task if the semantics have not changed.
 
-## 4. Thiết kế taxonomy cho custom observations
+## 4. Designing a Taxonomy for Custom Observations
 
-Tên observation phải ổn định, có cấu trúc và không chứa dữ liệu động.
+Observation names must be stable, structured, and free of dynamic data.
 
-Ví dụ:
+Examples:
 
 | Observation name | Boundary |
 |---|---|
-| app.ai.business.task | Toàn bộ tác vụ AI nghiệp vụ |
-| app.ai.prompt.prepare | Dựng prompt/history |
+| app.ai.business.task | Entire AI business task |
+| app.ai.prompt.prepare | Prompt/history preparation |
 | app.ai.rag.retrieve | Retrieval pipeline |
-| app.ai.rag.context.assemble | Ghép context |
-| app.ai.answer.validate | Kiểm tra answer |
-| app.ai.tool.workflow | Một bước điều phối tool ở cấp nghiệp vụ |
-| app.ai.evaluation.case | Một case evaluation offline |
+| app.ai.rag.context.assemble | Context assembly |
+| app.ai.answer.validate | Answer validation |
+| app.ai.tool.workflow | A business-level tool orchestration step |
+| app.ai.evaluation.case | An offline evaluation case |
 
-Không đặt tên như:
+Do not name them like:
 - answer_for_customer_123;
 - retrieve_policy_2026_11_27;
 - model_call_gpt_request_123.
 
-Tên động làm cardinality tăng, khó tổng hợp metrics và có thể đưa dữ liệu nhạy cảm vào telemetry.
+Dynamic names increase cardinality, make metric aggregation difficult, and can leak sensitive data into telemetry.
 
-### Phân biệt name và contextual name
+### Distinguishing Name and Contextual Name
 
-- Observation name là tên kỹ thuật ổn định dùng cho instrumentation.
-- Contextual name là nhãn dễ đọc hơn cho trace/span nếu handler hỗ trợ.
+- Observation name is the stable technical name used for instrumentation.
+- Contextual name is a more human-readable label for traces/spans if supported by the handler.
 
-Có thể giữ app.ai.business.task làm name và đặt contextual name answer-support-question. Không đưa câu hỏi thật hoặc user ID vào contextual name.
+You can keep `app.ai.business.task` as the name and set the contextual name to `answer-support-question`. Do not put real user questions or user IDs into the contextual name.
 
-## 5. Low-cardinality và high-cardinality key-values
+## 5. Low-Cardinality and High-Cardinality Key-Values
 
-Đây là quyết định quan trọng khi thiết kế custom Observation.
+This is a critical design decision for custom Observations.
 
-### Low-cardinality
+### Low-Cardinality
 
-Dùng cho các dimension có tập giá trị hữu hạn, ổn định:
+Use for dimensions with a finite, stable set of values:
 
 - workflow: support_answer, order_lookup, policy_summary;
 - operation: answer, retrieve, validate;
@@ -163,11 +163,11 @@ Dùng cho các dimension có tập giá trị hữu hạn, ổn định:
 - scenario: rag, tool, no_context;
 - environment: dev, staging, prod.
 
-Các giá trị này phù hợp để làm metric tags khi đã kiểm soát cardinality.
+These values are suitable as metric tags once cardinality is controlled.
 
-### High-cardinality
+### High-Cardinality
 
-Dùng cho dữ liệu định danh phục vụ điều tra trace, khi policy cho phép:
+Use for identifying data that aids trace investigation, when policy allows:
 
 - evaluation.run_id;
 - case.reference;
@@ -175,25 +175,25 @@ Dùng cho dữ liệu định danh phục vụ điều tra trace, khi policy cho
 - prompt.revision;
 - corpus.revision.
 
-High-cardinality values có thể hữu ích trên trace nhưng không nên được xuất thành metric labels không giới hạn.
+High-cardinality values can be helpful on traces but should not be exported as unbounded metric labels.
 
-### Không đưa dữ liệu nhạy cảm vào telemetry
+### Do Not Put Sensitive Data into Telemetry
 
-Không gắn:
-- raw user prompt;
-- email, số điện thoại, account ID;
-- access token, API key, session cookie;
-- tool arguments có thông tin cá nhân;
-- toàn bộ retrieved document content;
-- raw model response.
+Do not attach:
+- raw user prompts;
+- emails, phone numbers, account IDs;
+- access tokens, API keys, session cookies;
+- tool arguments containing personal data;
+- full retrieved document content;
+- raw model responses.
 
-Nếu cần liên kết tới bản ghi nghiệp vụ, dùng opaque reference đã được policy cho phép và giữ dữ liệu gốc trong hệ thống có access control/retention riêng.
+If you need to link to a business record, use a policy-approved opaque reference and keep the original data in a system with dedicated access control and retention.
 
-## 6. Tạo Observation bằng ObservationRegistry
+## 6. Creating Observations with ObservationRegistry
 
-Spring Boot có thể cung cấp ObservationRegistry đã được cấu hình cùng Actuator/Micrometer. Inject registry này vào application service.
+Spring Boot can provide an `ObservationRegistry` configured alongside Actuator/Micrometer. Inject this registry into your application service.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -225,22 +225,22 @@ public class BusinessTaskObserver {
 }
 ~~~
 
-Observation.createNotStarted(...) tạo observation gắn với registry. Các key-values được khai báo trước khi bắt đầu. observe(...) quản lý lifecycle start/scope/stop quanh supplier và cho phép exception đi qua lifecycle để handler ghi nhận lỗi.
+`Observation.createNotStarted(...)` creates an observation attached to the registry. Key-values are declared before starting. `observe(...)` manages the start/scope/stop lifecycle around the supplier and lets exceptions pass through the lifecycle so handlers record errors.
 
-### Quy tắc quan trọng
+### Important Rules
 
-- Dùng registry do Spring quản lý trong ứng dụng.
-- Không tự tạo ObservationRegistry.create() cho mỗi request.
-- Không gọi start() mà quên stop().
-- Không mở scope rồi quên đóng.
-- Không dùng low-cardinality tag để chứa request ID.
-- Không tạo observation tên động theo từng user/case.
+- Use the Spring-managed registry in the application.
+- Do not create `ObservationRegistry.create()` per request.
+- Do not call `start()` and forget `stop()`.
+- Do not open a scope and forget to close it.
+- Do not use a low-cardinality tag to hold a request ID.
+- Do not create dynamic observation names per user/case.
 
-Với tác vụ trả về void, có thể dùng overload nhận Runnable nếu phiên bản Micrometer đang dùng hỗ trợ; hoặc trả một giá trị đơn giản từ supplier.
+For void tasks, you can use the overload accepting a `Runnable` if supported by your Micrometer version, or return a simple value from a supplier.
 
-## 7. Bao toàn bộ business use case bằng một Observation
+## 7. Wrapping an Entire Business Use Case with One Observation
 
-Ví dụ sau minh họa một application service xử lý câu hỏi hỗ trợ bằng RAG.
+The following example illustrates an application service that handles support questions using RAG.
 
 ### File SupportAnswerService.java
 
@@ -296,11 +296,11 @@ public class SupportAnswerService {
                     .lowCardinalityKeyValue("model_role", "generator")
                     .observe(() -> chatClient.prompt()
                             .system("""
-                                Trả lời dựa trên context được cung cấp.
-                                Nếu context không đủ, hãy nói rõ giới hạn.
+                                Answer based on the provided context.
+                                If the context is insufficient, clearly state the limitation.
                                 """)
                             .user(user -> user.text("""
-                                Câu hỏi:
+                                Question:
                                 {question}
 
                                 Context:
@@ -315,17 +315,17 @@ public class SupportAnswerService {
 }
 ~~~
 
-PolicyRetriever là abstraction của project, không phải class built-in. Đoạn code rút gọn phần prompt/context để làm rõ ranh giới observation.
+`PolicyRetriever` is a project-specific abstraction, not a built-in class. The snippet omits detailed prompt/context handling to keep the observation boundaries clear.
 
-Khi business observation đang active trong scope, những observations con được tạo trong cùng execution có thể kế thừa parent context qua tracing handler. Nếu asynchronous boundary không truyền context, span con có thể trở thành root hoặc trace khác; cần kiểm tra điều này ở phần context propagation.
+When the business observation is active in scope, child observations created within the same execution can inherit the parent context via the tracing handler. If an asynchronous boundary does not propagate context, the child span can become a new root or a separate trace; verify this in the context propagation section.
 
-Spring AI có thể đã instrument ChatClient/ChatModel/VectorStore. Không bọc lại cùng một operation bằng một custom span trùng tên chỉ để đo duration lần nữa. Hãy tạo business parent và giữ instrumentation có sẵn ở tầng component.
+Spring AI may already instrument `ChatClient`/`ChatModel`/`VectorStore`. Do not wrap the exact same operation in a duplicate custom span just to measure duration again. Create a business parent and keep the built-in instrumentation at the component layer.
 
-## 8. Tạo child observations cho từng stage
+## 8. Creating Child Observations for Each Stage
 
-Một business task thường có nhiều stage. Chỉ cần tạo child observation cho stage có ý nghĩa vận hành hoặc cần phân tích riêng.
+A business task often has multiple stages. Create child observations only for stages that have operational meaning or need separate analysis.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Document> documents = Observation
@@ -344,22 +344,22 @@ ValidationResult validation = Observation
         .observe(() -> validator.validate(answer, documents));
 ~~~
 
-Không cần tạo span cho từng phép nối chuỗi hoặc getter. Quá nhiều spans làm trace nặng, tăng chi phí export và khiến operator khó tìm stage quan trọng.
+There is no need to create spans for every string concatenation or getter. Too many spans bloat traces, increase export cost, and make it harder for operators to spot important stages.
 
-### Chọn child span theo câu hỏi vận hành
+### Choosing Child Spans Based on Operational Questions
 
-Tạo observation khi cần trả lời:
-- Stage này có chậm hoặc lỗi độc lập không?
-- Có retry riêng không?
-- Có dependency/provider riêng không?
-- Có cần đo duration/count theo workflow không?
-- Có boundary bảo mật hoặc side effect cần audit không?
+Create an observation when you need to answer:
+- Can this stage be slow or fail independently?
+- Does it have its own retries?
+- Does it use a separate dependency/provider?
+- Do we need duration/count metrics by workflow?
+- Is there a security boundary or side effect requiring an audit trail?
 
-## 9. Observation cho RAG workflow
+## 9. Observations for a RAG Workflow
 
-Một RAG task có thể gồm các custom stages:
+A RAG task may include the following custom stages:
 
-| Stage | Thuộc tính hữu ích |
+| Stage | Useful attributes |
 |---|---|
 | Query preparation | query_mode, language |
 | Embedding | model role, provider, result |
@@ -370,7 +370,7 @@ Một RAG task có thể gồm các custom stages:
 | Answer generation | model role, prompt revision |
 | Grounding validation | validator role, outcome |
 
-### Ví dụ trace
+### Example Trace
 
 ~~~text
 app.ai.business.task
@@ -383,21 +383,21 @@ app.ai.business.task
   └── app.ai.answer.validate
 ~~~
 
-Không đưa raw query, document text hoặc embedding vector vào span attributes. Nếu cần điều tra một case cụ thể, dùng opaque reference tới evaluation artifact đã được bảo vệ.
+Do not put raw queries, document text, or embedding vectors into span attributes. If you need to investigate a specific case, use an opaque reference to a protected evaluation artifact.
 
-## 10. Observation cho tool calling và workflow nhiều bước
+## 10. Observations for Tool Calling and Multi-Step Workflows
 
-Tool calling có thể tạo side effects. Cần quan sát được:
-- tool workflow bắt đầu từ yêu cầu nghiệp vụ nào;
-- tool nào được chọn;
-- tool execution thành công hay thất bại;
-- retry có xảy ra không;
-- tool output có được dùng để tạo answer không;
-- workflow kết thúc ở trạng thái nào.
+Tool calling can produce side effects. You need visibility into:
+- which business request initiated the tool workflow;
+- which tool was selected;
+- whether tool execution succeeded or failed;
+- whether retries occurred;
+- whether the tool output was used to generate the answer;
+- what terminal state the workflow reached.
 
-Không ghi raw tool arguments nếu chúng chứa dữ liệu nhạy cảm. Dùng tool name/schema revision và outcome classification có tập giá trị hữu hạn.
+Do not record raw tool arguments if they contain sensitive data. Use the tool name/schema revision and a bounded outcome classification.
 
-### Ví dụ
+### Example
 
 ~~~java
 public OrderStatus lookupOrder(String orderReference) {
@@ -411,36 +411,36 @@ public OrderStatus lookupOrder(String orderReference) {
 }
 ~~~
 
-Nếu orderReference là mã định danh nhạy cảm, không đưa nó vào low/high-cardinality attributes. Hệ thống audit nghiệp vụ có thể lưu reference theo policy riêng.
+If `orderReference` is a sensitive identifier, do not place it in low- or high-cardinality attributes. A business audit system can store references under a separate policy.
 
-### Tool loop
+### Tool Loop
 
-Một tool loop có thể gọi model nhiều lần. Business observation nên bao toàn bộ loop; mỗi model call và tool execution là child operation tương ứng. Tổng business duration sẽ bao gồm thời gian chờ tất cả calls, orchestration và retries.
+A tool loop may call the model multiple times. The business observation should wrap the entire loop; each model call and tool execution becomes a corresponding child operation. Total business duration will include waiting across all calls, orchestration, and retries.
 
-## 11. Ghi nhận business outcome và exception
+## 11. Recording Business Outcomes and Exceptions
 
-Observation lifecycle ghi nhận error khi operation ném exception qua observe(...). Điều này hữu ích cho exception metrics/traces, nhưng không phải mọi kết quả nghiệp vụ không thành công đều là exception.
+The Observation lifecycle records an error when an operation throws an exception through `observe(...)`. This is useful for exception metrics/traces, but not every unsuccessful business result is an exception.
 
-Ví dụ:
-- user không đủ quyền;
-- context không có tài liệu phù hợp;
-- model chủ động abstain;
-- validation từ chối answer;
-- tool trả trạng thái not found.
+Examples:
+- the user lacks permission;
+- the context has no relevant documents;
+- the model intentionally abstains;
+- validation rejects the answer;
+- a tool returns a not-found status.
 
-Đây có thể là outcome hợp lệ theo nghiệp vụ. Hãy phân biệt:
-- success: workflow hoàn tất bình thường;
-- rejected: bị policy từ chối;
-- abstained: không đủ evidence;
-- not_found: không có dữ liệu;
+These may all be valid business outcomes. Distinguish them clearly:
+- success: workflow completed normally;
+- rejected: rejected by policy;
+- abstained: insufficient evidence;
+- not_found: no data available;
 - error: execution exception;
-- timeout: vượt deadline.
+- timeout: deadline exceeded.
 
-Dùng counter riêng hoặc custom context/handler để ghi business outcome. Đừng biến mọi rejected hoặc abstained thành exception chỉ để có error metric.
+Use a dedicated counter or a custom context/handler to record business outcomes. Do not turn every `rejected` or `abstained` result into an exception just to get an error metric.
 
-### Phân loại lỗi
+### Error Classification
 
-Dùng nhóm lỗi có cardinality thấp:
+Use low-cardinality error categories:
 - provider_timeout;
 - rate_limited;
 - retrieval_unavailable;
@@ -449,17 +449,17 @@ Dùng nhóm lỗi có cardinality thấp:
 - judge_failure;
 - unexpected.
 
-Không dùng exception message làm metric tag. Message có thể chứa URL, query, IDs hoặc dữ liệu do user cung cấp.
+Do not use exception messages as metric tags. Messages can contain URLs, queries, IDs, or user-supplied data.
 
-## 12. Thời gian của business task và stage durations
+## 12. Business-Task Timing and Stage Durations
 
-Parent observation duration đo toàn bộ thời gian tác vụ theo boundary. Child observations đo thời gian từng stage.
+The parent observation duration measures the total task time across the boundary. Child observations measure individual stage durations.
 
-Ví dụ:
+Example:
 
 | Observation | Duration |
 |---|---:|
-| Business task | 1.850 ms |
+| Business task | 1,850 ms |
 | Prompt preparation | 20 ms |
 | RAG retrieval | 180 ms |
 | ChatModel call 1 | 950 ms |
@@ -467,27 +467,27 @@ Ví dụ:
 | ChatModel call 2 | 430 ms |
 | Answer validation | 120 ms |
 
-Tổng child duration không nhất thiết bằng parent duration:
-- có orchestration và serialization chưa instrument;
-- spans có thể overlap khi chạy song song;
-- queue/scheduler delay có thể nằm ngoài child operation;
-- parent có overhead và wait time.
+The sum of child durations does not necessarily equal the parent duration:
+- there is uninstrumented orchestration and serialization;
+- spans may overlap when running in parallel;
+- queue/scheduler delays may lie outside child operations;
+- the parent includes overhead and wait time.
 
-Không cộng duration parent với duration child khi tính tổng latency. Parent đã bao gồm phần thời gian của child theo execution boundary.
+Do not add parent duration and child durations together when computing total latency. The parent already includes the child durations within its execution boundary.
 
-## 13. Context propagation qua executor và thread pool
+## 13. Context Propagation Across Executors and Thread Pools
 
-Observation scope thường gắn với execution context hiện tại. Khi code chuyển sang thread khác, ThreadLocal context không tự động được truyền trong mọi executor.
+An observation scope is typically tied to the current execution context. When code switches to another thread, `ThreadLocal` context is not automatically propagated across every executor.
 
-Hậu quả thường gặp:
-- business parent kết thúc ở thread request;
-- child model/tool operation chạy ở worker thread nhưng không có parent;
-- trace bị tách thành root mới;
-- correlation giữa log và span bị mất.
+Common consequences:
+- the business parent finishes on the request thread;
+- the child model/tool operation runs on a worker thread without a parent;
+- the trace splits into a new root;
+- correlation between logs and spans is lost.
 
-Spring Framework cung cấp ContextPropagatingTaskDecorator trong các phiên bản hỗ trợ Micrometer context propagation. Có thể dùng nó khi cấu hình executor.
+Spring Framework provides `ContextPropagatingTaskDecorator` in versions supporting Micrometer context propagation. You can use it when configuring executors.
 
-### Ví dụ cấu hình
+### Configuration Example
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -511,13 +511,13 @@ public class AiExecutorConfiguration {
 }
 ~~~
 
-Kiểm tra dependency context-propagation có trên classpath và executor thực sự được dùng bởi workflow. Chỉ khai báo decorator bean mà không gắn vào executor không tạo ra propagation.
+Verify that the `context-propagation` dependency is on the classpath and that the executor is actually used by the workflow. Declaring a decorator bean without attaching it to the executor will not enable propagation.
 
-ContextPropagatingTaskDecorator có overhead; phù hợp với task cần truyền observation/logging context. Không nên tạo hàng triệu task cực nhỏ chỉ để dùng decorator mà không đo overhead.
+`ContextPropagatingTaskDecorator` has overhead; it is appropriate for tasks that need observation/logging context propagated. Do not spawn millions of tiny tasks through the decorator without measuring overhead.
 
-## 14. Context propagation trong CompletableFuture
+## 14. Context Propagation in CompletableFuture
 
-Nếu dùng CompletableFuture, hãy submit task qua executor đã được cấu hình context propagation.
+If using `CompletableFuture`, submit tasks through an executor configured with context propagation.
 
 ~~~java
 CompletableFuture<Answer> future =
@@ -526,114 +526,114 @@ CompletableFuture<Answer> future =
                 aiTaskExecutor);
 ~~~
 
-Tránh:
-- gọi CompletableFuture.supplyAsync(...) không truyền executor rồi giả định context sẽ tự động truyền;
-- tạo thread thủ công trong service;
-- giữ Observation scope mở qua một asynchronous boundary không được quản lý;
-- đóng parent observation ngay sau khi submit task trong khi business task vẫn đang chạy.
+Avoid:
+- calling `CompletableFuture.supplyAsync(...)` without an executor and assuming context will propagate automatically;
+- manually creating threads inside a service;
+- keeping an Observation scope open across an unmanaged asynchronous boundary;
+- closing the parent observation immediately after submitting a task while the business task is still running.
 
-Nếu business operation thực sự bất đồng bộ, parent lifecycle phải bao đúng thời gian công việc. Có thể dùng async orchestration phù hợp hoặc tạo một observation riêng cho background task và liên kết với request bằng correlation/trace link theo khả năng tracing backend.
+If a business operation is truly asynchronous, the parent lifecycle must span the actual work duration. Use appropriate async orchestration, or create a separate observation for the background task and link it to the request via correlation/trace links if supported by your tracing backend.
 
-## 15. Reactive flows: không stop Observation trước khi subscription hoàn tất
+## 15. Reactive Flows: Do Not Stop an Observation Before Subscription Completes
 
-Một lỗi dễ gặp là gọi observation.observe(() -> mono/flux). Supplier chỉ trả về publisher rất nhanh; lifecycle observation có thể kết thúc trước khi publisher được subscribe và xử lý xong.
+A common mistake is calling `observation.observe(() -> mono/flux)`. The supplier only returns the publisher very quickly; the observation lifecycle can finish before the publisher is subscribed to and processed.
 
-Với reactive stack:
-- dùng integration Observation/Reactor do Spring Boot/Spring hỗ trợ;
-- đảm bảo context được truyền qua Reactor Context;
-- dùng instrumentation hỗ trợ reactive lifecycle thay vì bọc một publisher bằng synchronous observe;
-- đặt observation boundary ở quanh subscription/terminal signal;
-- kiểm tra cancellation, error và completion đều đóng lifecycle đúng cách.
+For reactive stacks:
+- use the Observation/Reactor integration supported by Spring Boot/Spring;
+- ensure context is propagated through Reactor Context;
+- use instrumentation supporting reactive lifecycles rather than wrapping a publisher in synchronous `observe`;
+- place the observation boundary around subscription/terminal signals;
+- verify that cancellation, error, and completion all close the lifecycle properly.
 
-Không gọi subscribe() bên trong service chỉ để observation được bắt đầu. Việc tự subscribe thường làm mất control flow, error handling và request context.
+Do not call `subscribe()` inside a service just to start an observation. Manual subscription usually breaks control flow, error handling, and request context.
 
-### Ba terminal signals cần phân biệt
+### Three Terminal Signals to Distinguish
 
-| Signal | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| onComplete | Publisher hoàn tất bình thường |
-| onError | Publisher kết thúc do lỗi |
-| cancel | Subscriber hủy trước khi hoàn tất |
+| onComplete | Publisher completed normally |
+| onError | Publisher terminated with an error |
+| cancel | Subscriber cancelled before completion |
 
-Một request bị client cancel vẫn là một event vận hành có ý nghĩa. Nếu cần metric cancellation riêng, ghi outcome có cardinality thấp theo cơ chế phù hợp của reactive instrumentation.
+A client-cancelled request is still a meaningful operational event. If you need a separate cancellation metric, record a low-cardinality outcome using your reactive instrumentation's mechanism.
 
-## 16. ObservationConvention để chuẩn hóa metadata
+## 16. ObservationConvention for Standardizing Metadata
 
-Khi có nhiều use cases, việc mỗi service tự đặt tên/tag có thể dẫn đến taxonomy không nhất quán. ObservationConvention cho phép chuẩn hóa:
+When you have many use cases, letting each service define its own names and tags leads to an inconsistent taxonomy. `ObservationConvention` allows standardizing:
 - observation name;
 - contextual name;
 - low-cardinality key-values;
 - high-cardinality key-values;
-- điều kiện convention áp dụng cho context.
+- conditions under which the convention applies to a context.
 
-Một convention phù hợp khi:
-- nhiều module cùng dùng một business observation type;
-- naming/tags phải theo schema chung;
-- cần enforce tập tag được phép;
-- muốn tách metadata policy khỏi business logic.
+A convention is appropriate when:
+- multiple modules share a business observation type;
+- naming/tags must follow a common schema;
+- you need to enforce an allowed set of tags;
+- you want to separate metadata policy from business logic.
 
-Với một vài observations đơn giản, tạo trực tiếp bằng Observation.createNotStarted(...) thường dễ đọc hơn. Đừng xây convention framework phức tạp khi chỉ có một use case.
+For a few simple observations, creating them directly with `Observation.createNotStarted(...)` is usually easier to read. Do not build a complex convention framework when you only have one use case.
 
-### Nguyên tắc convention
+### Convention Guidelines
 
-- Tên cố định, có namespace.
-- Low-cardinality values từ enum hoặc mapping đóng.
-- Không tự đưa mọi field của request vào attributes.
-- High-cardinality values chỉ được thêm khi có use case trace rõ ràng.
-- Version convention nếu thay đổi semantics của metrics/tags.
+- Fixed, namespaced names.
+- Low-cardinality values from enums or closed mappings.
+- Do not automatically dump every request field into attributes.
+- Add high-cardinality values only when there is a clear trace use case.
+- Version the convention if metric/tag semantics change.
 
-## 17. ObservationHandler, ObservationFilter và ObservationPredicate
+## 17. ObservationHandler, ObservationFilter, and ObservationPredicate
 
-ObservationRegistry cho phép cấu hình lifecycle handlers và các điểm mở rộng.
+`ObservationRegistry` allows configuring lifecycle handlers and extension points.
 
-| Extension | Vai trò |
+| Extension | Role |
 |---|---|
-| ObservationHandler | Nhận sự kiện start/error/stop/scope và xuất dữ liệu |
-| ObservationFilter | Biến đổi hoặc bổ sung context trước khi xử lý tiếp theo |
-| ObservationPredicate | Quyết định observation có được tạo/ghi nhận không |
-| ObservationConvention | Chuẩn hóa name và key-values |
+| ObservationHandler | Receives start/error/stop/scope events and exports data |
+| ObservationFilter | Transforms or enriches context before further processing |
+| ObservationPredicate | Decides whether an observation is created/recorded |
+| ObservationConvention | Standardizes names and key-values |
 
-Trong ứng dụng Spring Boot, ưu tiên các auto-configured handlers và exporters đã được cấu hình. Chỉ thêm custom handler khi có yêu cầu rõ ràng như:
-- đếm business outcome đặc thù;
-- tích hợp với hệ thống telemetry nội bộ;
-- chuẩn hóa metadata;
-- kiểm thử lifecycle.
+In Spring Boot applications, prefer the auto-configured handlers and exporters. Only add custom handlers when there is a clear need, such as:
+- counting domain-specific business outcomes;
+- integrating with internal telemetry systems;
+- normalizing metadata;
+- testing lifecycle behavior.
 
-Không tạo handler gửi HTTP request đồng bộ trong onStop; điều đó có thể làm tăng latency của chính request đang được quan sát. Export telemetry nên dùng exporter/batching phù hợp.
+Do not build a handler that makes synchronous HTTP requests in `onStop`; that can increase latency for the very request being observed. Telemetry export should use proper exporters and batching.
 
-## 18. Tích hợp custom business Observation với Spring AI
+## 18. Integrating Custom Business Observations with Spring AI
 
-Spring AI có instrumentation cho một số thành phần framework. Khi bật đúng observability configuration, các operation như ChatClient, ChatModel, EmbeddingModel, VectorStore và tool execution có thể phát sinh observations.
+Spring AI provides instrumentation for several framework components. When the appropriate observability configuration is enabled, operations such as `ChatClient`, `ChatModel`, `EmbeddingModel`, `VectorStore`, and tool execution can emit observations.
 
-Custom business observation bổ sung lớp ngữ nghĩa mà component instrumentation không biết:
+Custom business observations add the semantic layer that component instrumentation does not know about:
 - workflow=support_answer;
 - scenario=rag_tool;
 - operation=resolve_request;
 - business-level terminal outcome.
 
-### Không tạo hai spans cho cùng một operation
+### Do Not Create Two Spans for the Same Operation
 
-Ví dụ, nếu Spring AI đã tạo observation cho ChatModel call, không tạo thêm một custom observation cùng mô tả đúng ChatModel call đó chỉ để lấy duration. Thay vào đó:
-- business parent bao workflow;
-- custom child cho orchestration stage mà framework chưa instrument;
-- giữ nguyên observation của Spring AI ở tầng model/tool/vector store.
+For example, if Spring AI already creates an observation for a `ChatModel` call, do not create an extra custom observation describing that exact same `ChatModel` call just to capture duration. Instead:
+- wrap the workflow in a business parent;
+- add custom child observations for orchestration stages that the framework does not instrument;
+- keep Spring AI's built-in observations at the model/tool/vector store layers.
 
-### Kiểm tra cấu hình
+### Configuration Checklist
 
-- Actuator/Observation infrastructure có trên classpath.
-- ObservationRegistry được Spring Boot quản lý.
-- Các Spring AI observation được bật theo phiên bản và property tương ứng.
-- Tracing bridge/exporter được cấu hình nếu cần distributed traces.
-- Context propagation được bật cho executor/reactive flows.
-- Kiểm tra trace thực tế để xác nhận parent-child relation.
+- Actuator/Observation infrastructure is on the classpath.
+- `ObservationRegistry` is managed by Spring Boot.
+- Spring AI observations are enabled according to the corresponding version and properties.
+- A tracing bridge/exporter is configured if distributed traces are required.
+- Context propagation is enabled for executors/reactive flows.
+- Real traces are inspected to confirm parent-child relationships.
 
-Tên observation/property cụ thể có thể thay đổi theo phiên bản Spring AI. Đối chiếu reference đúng BOM của project thay vì copy tên property từ một phiên bản khác.
+Specific observation/property names can vary across Spring AI versions. Check the reference docs matching your project's BOM instead of copying property names from another version.
 
-## 19. Metrics từ business observations
+## 19. Metrics from Business Observations
 
-Một business observation có thể cung cấp timer/count và các low-cardinality tags cho metrics handler.
+A business observation can provide timers/counts and low-cardinality tags to the metrics handler.
 
-Ví dụ các dimension hữu ích:
+Examples of useful dimensions:
 
 | Metric concept | Tags |
 |---|---|
@@ -644,36 +644,36 @@ Ví dụ các dimension hữu ích:
 | Tool duration | tool, workflow, outcome |
 | Validation duration | validator, workflow |
 
-Tên metric thực tế phụ thuộc registry/handler và naming convention. Kiểm tra MeterRegistry hoặc metrics endpoint thay vì giả định tên metric sẽ giống hệt observation name.
+Actual metric names depend on the registry/handler and naming convention. Inspect `MeterRegistry` or the metrics endpoint instead of assuming metric names will be identical to observation names.
 
-### Cardinality budget
+### Cardinality Budget
 
-Nếu có:
+If you have:
 - 5 workflows;
 - 4 operations;
 - 3 environments;
 - 5 outcomes;
 
-thì số tổ hợp tối đa theo các dimension này là \(5 \times 4 \times 3 \times 5 = 300\), trước khi tính các tags khác. Nếu thêm request ID với hàng triệu giá trị, cardinality tăng không kiểm soát.
+then the maximum number of combinations across these dimensions is \(5 \times 4 \times 3 \times 5 = 300\), before counting other tags. If you add a request ID with millions of values, cardinality grows out of control.
 
-Đặt allowlist cho keys/values và review khi thêm tag mới.
+Establish an allowlist for keys/values and review before adding new tags.
 
-## 20. Traces để điều tra một business task
+## 20. Using Traces to Investigate a Business Task
 
-Khi nhận incident “câu trả lời policy mất 8 giây”, trace cấp business giúp tìm đúng stage.
+When an incident arrives saying “the policy answer took 8 seconds”, business-level traces help pinpoint the right stage.
 
-### Quy trình điều tra
+### Investigation Workflow
 
-1. Tìm business task span theo service/workflow/time window.
-2. Xác định total duration và terminal status.
-3. Xem child spans theo timeline.
-4. Tìm stage có duration cao hoặc exception.
-5. Mở model/tool/retrieval span tương ứng.
-6. Đối chiếu provider metadata, prompt revision và corpus/index revision.
-7. Kiểm tra retries, timeout và context propagation.
-8. Liên kết trace với evaluation case/report reference nếu được phép.
+1. Find the business task span by service/workflow/time window.
+2. Check the total duration and terminal status.
+3. Inspect child spans along the timeline.
+4. Locate the stage with high duration or an exception.
+5. Open the corresponding model/tool/retrieval span.
+6. Cross-check provider metadata, prompt revision, and corpus/index revision.
+7. Check retries, timeouts, and context propagation.
+8. Link the trace with an evaluation case/report reference if permitted.
 
-### Ví dụ
+### Example
 
 ~~~text
 app.ai.business.task             8.2 s
@@ -686,13 +686,13 @@ app.ai.business.task             8.2 s
   └── app.ai.answer.validate     0.5 s
 ~~~
 
-Trong ví dụ, tool workflow là nơi cần điều tra trước. Không suy ra rằng model chậm chỉ vì toàn bộ AI request mất 8.2 giây.
+In this example, the tool workflow is the first place to investigate. Do not assume the model is slow simply because the overall AI request took 8.2 seconds.
 
-## 21. Cấu hình observability trong Spring Boot
+## 21. Configuring Observability in Spring Boot
 
-Một cấu hình nền thường gồm Actuator và Micrometer registry/tracing bridge phù hợp với backend.
+A baseline setup typically includes Actuator and a Micrometer registry/tracing bridge suited to your backend.
 
-### Dependency minh họa
+### Illustrative Dependencies
 
 ~~~xml
 <dependencies>
@@ -701,13 +701,13 @@ Một cấu hình nền thường gồm Actuator và Micrometer registry/tracing
         <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
 
-    <!-- Chọn registry/exporter phù hợp với hạ tầng thực tế. -->
+    <!-- Choose the registry/exporter matching your actual infrastructure. -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-registry-prometheus</artifactId>
     </dependency>
 
-    <!-- Nếu dùng OpenTelemetry tracing qua Micrometer Tracing: -->
+    <!-- If using OpenTelemetry tracing via Micrometer Tracing: -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-tracing-bridge-otel</artifactId>
@@ -715,9 +715,9 @@ Một cấu hình nền thường gồm Actuator và Micrometer registry/tracing
 </dependencies>
 ~~~
 
-Dùng dependency management/BOM của Spring Boot để chọn version tương thích. Không tự pin các version Micrometer riêng lẻ nếu Boot BOM đã quản lý.
+Use Spring Boot's dependency management/BOM to select compatible versions. Do not manually pin individual Micrometer versions if the Boot BOM already manages them.
 
-### Cấu hình ví dụ
+### Example Configuration
 
 ~~~yaml
 management:
@@ -733,13 +733,13 @@ management:
       probability: 0.10
 ~~~
 
-Đây là cấu hình minh họa; endpoint exposure, exporter và property cụ thể phải theo phiên bản Boot và policy triển khai. Sampling 10% không có nghĩa mọi business task đều xuất thành trace. Metrics và traces có sampling semantics khác nhau.
+This is an illustrative configuration; endpoint exposure, exporters, and exact properties must follow your Boot version and deployment policy. A 10% sampling probability does not mean every business task is exported as a trace. Metrics and traces have different sampling semantics.
 
-Không expose actuator endpoints công khai nếu chưa có network/auth controls. Chỉ bật endpoint cần thiết và bảo vệ access.
+Do not expose actuator endpoints publicly without network/auth controls. Enable only the necessary endpoints and restrict access.
 
-## 22. Kiểm thử custom Observation
+## 22. Testing Custom Observations
 
-Có thể tạo registry riêng trong unit test và đăng ký một handler ghi nhận lifecycle events.
+You can create a dedicated registry in unit tests and register a handler that records lifecycle events.
 
 ### File BusinessObservationTest.java
 
@@ -832,48 +832,48 @@ class BusinessObservationTest {
 }
 ~~~
 
-Ví dụ test kiểm tra lifecycle cơ bản của Observation API. Khi tích hợp với tracing exporter thật, cần có integration test để xác minh trace ID, parent span và context propagation. Không dùng unit test registry đơn giản để kết luận exporter/backend đã nhận trace.
+This example test verifies the basic lifecycle of the Observation API. When integrating with a real tracing exporter, write integration tests to verify trace IDs, parent spans, and context propagation. Do not rely on simple unit-test registry checks to conclude that your exporter/backend actually receives traces.
 
-## 23. Những lỗi triển khai thường gặp
+## 23. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ instrument ChatModel | Không thấy tổng workflow | Thêm business parent |
-| Tạo Observation tên động | Metric cardinality tăng | Dùng taxonomy tên cố định |
-| Gắn request ID vào low-cardinality tag | Metrics bùng cardinality | Chỉ dùng trace attribute khi được phép |
-| Gắn raw prompt vào span | Rò rỉ dữ liệu | Dùng reference đã bảo vệ |
-| Không truyền context sang executor | Trace bị tách | Context propagation decorator |
-| Bọc Mono bằng synchronous observe | Observation kết thúc trước subscription | Dùng reactive instrumentation |
-| Tạo custom span trùng Spring AI span | Double-count duration | Chỉ thêm business/stage spans còn thiếu |
-| Quên stop observation | Span/timer không hoàn tất | Dùng observe hoặc try/finally |
-| Gửi telemetry đồng bộ trong handler | Tăng latency | Dùng exporter/batching |
-| Ghi mọi business rejection thành error | Error rate sai | Tách business outcome và exception |
-| Sampling quá thấp khi điều tra incident | Thiếu trace | Tail sampling/temporary policy theo hạ tầng |
-| Không ghi version metadata | Khó so sánh run | Lưu prompt/model/corpus/policy revision |
+| Instrumenting only ChatModel | Cannot see overall workflow | Add a business parent |
+| Creating dynamic Observation names | Metric cardinality explodes | Use a fixed naming taxonomy |
+| Putting request ID in a low-cardinality tag | Metrics blow up in cardinality | Use trace attributes only when permitted |
+| Putting raw prompts into spans | Data leak | Use protected references |
+| Not propagating context to executors | Traces get split | Context propagation decorator |
+| Wrapping Mono with synchronous observe | Observation ends before subscription | Use reactive instrumentation |
+| Creating custom spans duplicating Spring AI spans | Double-counts duration | Add only missing business/stage spans |
+| Forgetting to stop an observation | Span/timer never completes | Use observe or try/finally |
+| Sending telemetry synchronously in a handler | Increases latency | Use exporters/batching |
+| Recording every business rejection as an error | Skewed error rate | Separate business outcome from exceptions |
+| Sampling too low during incident investigation | Missing traces | Tail sampling or temporary policy per infrastructure |
+| Omitting version metadata | Hard to compare runs | Store prompt/model/corpus/policy revisions |
 
-## 24. Bài thực hành: instrument một workflow RAG có tool
+## 24. Hands-On Exercise: Instrumenting a RAG Workflow with Tools
 
-Tạo workflow resolve-support-request gồm:
-1. Nhận câu hỏi.
+Build a `resolve-support-request` workflow consisting of:
+1. Receive the question.
 2. Retrieve policy documents.
-3. Generate answer.
-4. Nếu cần, gọi order_status tool.
-5. Generate final answer.
-6. Validate factuality/citation.
-7. Trả response.
+3. Generate an answer.
+4. If needed, call the `order_status` tool.
+5. Generate the final answer.
+6. Validate factuality/citations.
+7. Return the response.
 
-### Yêu cầu
+### Requirements
 
-- Một parent observation app.ai.business.task.
-- Child observations cho retrieval, context assembly, validation và business tool workflow.
-- Spring AI auto observations giữ nguyên cho ChatModel/EmbeddingModel/VectorStore/tool operations.
-- Low-cardinality tags gồm workflow, scenario, operation và outcome theo allowlist.
-- Không đưa raw prompt, document text, order reference hay user ID vào metrics/traces.
-- Error, abstention, not-found và timeout có outcome riêng.
-- Async executor truyền được context.
-- Unit test kiểm tra lifecycle; integration test xác nhận parent-child trace.
+- One parent observation `app.ai.business.task`.
+- Child observations for retrieval, context assembly, validation, and the business tool workflow.
+- Keep Spring AI auto-observations intact for ChatModel/EmbeddingModel/VectorStore/tool operations.
+- Low-cardinality tags including `workflow`, `scenario`, `operation`, and `outcome` following an allowlist.
+- Do not include raw prompts, document text, order references, or user IDs in metrics/traces.
+- Distinct outcomes for `error`, `abstained`, `not_found`, and `timeout`.
+- Async executor propagates context properly.
+- Unit tests verify lifecycle; integration tests verify parent-child traces.
 
-### Kết quả mong đợi
+### Expected Output
 
 ~~~text
 app.ai.business.task
@@ -886,47 +886,47 @@ app.ai.business.task
   └── app.ai.answer.validate
 ~~~
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Một trace cho thấy toàn bộ business task.
-- Có thể xác định stage gây chậm hoặc lỗi.
-- Metrics tổng hợp theo workflow mà không chứa request IDs.
-- Tool side effects có trace/audit reference phù hợp.
-- Không có duplicate span cho cùng operation.
-- Test xác nhận exception vẫn kết thúc lifecycle.
+- A single trace shows the entire business task.
+- Slow or failing stages can be identified directly.
+- Metrics aggregate by workflow without containing request IDs.
+- Tool side effects have appropriate trace/audit references.
+- No duplicate spans exist for the same operation.
+- Tests confirm that exceptions still complete the lifecycle.
 
-## 25. Checklist trước khi đưa custom observations vào production
+## 25. Production Readiness Checklist for Custom Observations
 
-- [ ] Business task boundary có start/end rõ ràng.
-- [ ] Tên observation cố định và có namespace.
-- [ ] Parent observation bao đúng toàn bộ workflow.
-- [ ] Child observations chỉ được thêm cho stage có ý nghĩa.
-- [ ] Spring AI built-in observations không bị duplicate.
-- [ ] ObservationRegistry được inject từ Spring container.
-- [ ] Lifecycle start/stop/error được quản lý an toàn.
-- [ ] Low-cardinality tags có allowlist và budget.
-- [ ] High-cardinality attributes chỉ phục vụ trace use case được phê duyệt.
-- [ ] Không ghi raw prompt, PII, secrets, document text hoặc tool arguments nhạy cảm.
-- [ ] Business outcome được phân biệt với exception.
-- [ ] Executor/CompletableFuture truyền context đúng cách.
-- [ ] Reactive lifecycle gắn với subscription và terminal signals.
-- [ ] ObservationConvention/Handler chỉ được thêm khi có nhu cầu rõ.
-- [ ] Exporter không block request thread.
-- [ ] Sampling policy được hiểu và kiểm soát.
-- [ ] Metrics và traces được bảo vệ bằng access/retention policy.
-- [ ] Unit test xác minh start/error/stop.
-- [ ] Integration test xác minh trace parent-child và context propagation.
-- [ ] Có dashboard/trace query phục vụ câu hỏi vận hành cụ thể.
+- [ ] Business task boundary has a clear start and end.
+- [ ] Observation names are fixed and namespaced.
+- [ ] Parent observation properly wraps the entire workflow.
+- [ ] Child observations are added only for meaningful stages.
+- [ ] Spring AI built-in observations are not duplicated.
+- [ ] `ObservationRegistry` is injected from the Spring container.
+- [ ] Start/stop/error lifecycle is managed safely.
+- [ ] Low-cardinality tags have an allowlist and budget.
+- [ ] High-cardinality attributes serve only approved trace use cases.
+- [ ] No raw prompts, PII, secrets, document text, or sensitive tool arguments are recorded.
+- [ ] Business outcomes are separated from exceptions.
+- [ ] Executors/`CompletableFuture` propagate context properly.
+- [ ] Reactive lifecycles are tied to subscriptions and terminal signals.
+- [ ] `ObservationConvention`/handlers are added only when clearly needed.
+- [ ] Exporters do not block request threads.
+- [ ] Sampling policy is understood and controlled.
+- [ ] Metrics and traces are protected by access/retention policies.
+- [ ] Unit tests verify start/error/stop.
+- [ ] Integration tests verify parent-child traces and context propagation.
+- [ ] Dashboards/trace queries exist to answer concrete operational questions.
 
-## Tài liệu tham khảo
+## References
 
-1. [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, registry, conventions và handlers.
-2. [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): truyền context qua ThreadLocal và reactive contexts.
-3. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Observation, tracing, metrics và context propagation.
-4. [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html): observability và propagation trong Spring.
-5. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): built-in observations cho ChatClient, model, tools và vector store.
-6. [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): span, context, parent-child và trace lifecycle.
-7. [OpenTelemetry — Semantic Conventions for GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): attributes cho GenAI operations.
-8. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong logs và telemetry.
+1. [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, registry, conventions, and handlers.
+2. [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): propagating context across `ThreadLocal` and reactive contexts.
+3. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Observation, tracing, metrics, and context propagation.
+4. [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html): observability and propagation in Spring.
+5. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): built-in observations for ChatClient, models, tools, and vector stores.
+6. [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): spans, context, parent-child relationships, and trace lifecycle.
+7. [OpenTelemetry — Semantic Conventions for GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): attributes for GenAI operations.
+8. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in logs and telemetry.
 
-> **Ghi nhớ:** Component observations cho biết từng model, retriever hoặc tool đã làm gì. Business Observation kết nối các operation đó thành một tác vụ mà người vận hành hiểu được. Hãy đặt parent ở application boundary, truyền context qua mọi execution boundary, giữ tags có cardinality thấp và bảo vệ dữ liệu trước khi export telemetry.
+> **Key Takeaway:** Component observations tell you what each model, retriever, or tool did. A Business Observation connects those operations into a task that operators can understand. Place the parent at the application boundary, propagate context across every execution boundary, keep tags low-cardinality, and protect data before exporting telemetry.

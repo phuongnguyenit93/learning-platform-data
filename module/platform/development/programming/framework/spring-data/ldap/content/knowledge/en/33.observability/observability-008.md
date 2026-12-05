@@ -1,25 +1,25 @@
-# Giới hạn log thuộc tính, bộ lọc và thông tin xác thực
+# Restricting Logging of Attributes, Filters, and Credentials
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java truy cập directory qua **Spring Data LDAP repository**, **LdapTemplate** và các cơ chế bind của LDAP. Khi một truy vấn chậm, bind thất bại hoặc một thuộc tính không được đọc, log giúp đội vận hành tìm nguyên nhân. Nhưng một LDAP request có thể chứa **DN, tên người dùng, email, group membership, search filter và thông tin xác thực**. Ghi nguyên request, toàn bộ Attributes hoặc exception message vào log có thể làm lộ dữ liệu directory và bí mật đăng nhập.
+In **SPRING_DATA_LDAP**, Java applications access a directory via **Spring Data LDAP repositories**, **LdapTemplate**, and LDAP bind mechanisms. When a query is slow, a bind fails, or an attribute cannot be read, logs help operations teams identify the cause. Yet an LDAP request can contain **DNs, usernames, emails, group memberships, search filters, and credentials**. Writing raw requests, full `Attributes`, or raw exception messages to logs can expose directory data and login secrets.
 
-Bài thuộc chương **Quan sát**, tập trung vào giới hạn những gì được ghi log đối với **LDAP attributes, search filters và credentials**. Mục tiêu không phải tắt quan sát, mà là thiết kế telemetry đủ để chẩn đoán mà không biến log, metrics hay trace thành một bản sao của directory.
+This lesson belongs to the **Observability** chapter and focuses on restricting what gets logged for **LDAP attributes, search filters, and credentials**. The goal is not to turn off observability, but to design telemetry sufficient for diagnosis without turning logs, metrics, or traces into a copy of the directory.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại dữ liệu LDAP theo mức nhạy cảm và xác định thông tin tuyệt đối không ghi log.
-- Thiết kế **allowlist** cho log event và **denylist** cho secrets/PII.
-- Ghi operation, directory alias, search scope, attribute names, duration và outcome mà không ghi raw DN/filter/attribute values.
-- Cấu hình log level Spring Boot/Spring LDAP an toàn cho production.
-- Xử lý exception LDAP mà không phát tán diagnostic message, bind DN hoặc dữ liệu trong cause chain.
-- Thiết kế metrics/tracing với nhãn có cardinality thấp, không dùng username hoặc DN làm label.
-- Phân biệt application log, security audit, metrics, trace và health check.
-- Kiểm thử redaction, kiểm soát quyền đọc log, retention và khả năng truy vết qua correlation ID.
+- Classify LDAP data by sensitivity level and identify information that must never be logged.
+- Design an **allowlist** for log events and a **denylist** for secrets/PII.
+- Log operation, directory alias, search scope, attribute names, duration, and outcome without logging raw DNs/filters/attribute values.
+- Configure safe Spring Boot/Spring LDAP log levels for production.
+- Handle LDAP exceptions without leaking diagnostic messages, bind DNs, or data in the cause chain.
+- Design metrics/tracing with low-cardinality labels without using usernames or DNs as labels.
+- Distinguish application logs, security audits, metrics, traces, and health checks.
+- Test redaction, log access control, retention, and traceability via correlation IDs.
 
-## 1. Vì sao log LDAP cần giới hạn?
+## 1. Why Must LDAP Logging Be Restricted?
 
-Một lần tìm user có thể tạo ra dữ liệu quan sát như:
+A single user lookup can generate observable data such as:
 
 ~~~text
 Operation: search
@@ -32,49 +32,49 @@ Result:
   telephoneNumber: +84-28-5550-0101
 ~~~
 
-Những trường này hữu ích khi debug, nhưng chúng cũng tiết lộ:
+These fields help during debugging, yet they also expose:
 
-- **Cấu trúc tổ chức** qua OU, naming context và DN.
-- **Danh tính cá nhân** qua uid, cn, mail, phone và group membership.
-- **Quy tắc nghiệp vụ** qua filter, base DN và tên thuộc tính.
-- **Bí mật đăng nhập** nếu log cả BindRequest, password, token hoặc cấu hình kết nối.
-- **Thông tin hệ thống nội bộ** qua hostname, referral URL, bind identity và diagnostic message.
+- **Organizational structure** via OUs, naming contexts, and DNs.
+- **Personal identity** via `uid`, `cn`, `mail`, phone, and group membership.
+- **Business rules** via filters, base DNs, and attribute names.
+- **Login secrets** if full `BindRequest` objects, passwords, tokens, or connection settings are logged.
+- **Internal system details** via hostnames, referral URLs, bind identities, and diagnostic messages.
 
-Log thường được gửi tới nhiều nơi: stdout của container, file, agent thu thập, SIEM, hệ thống APM, kho tìm kiếm và bản sao lưu. Người có quyền đọc log có thể rộng hơn người có quyền đọc LDAP. Vì vậy, **quyền truy cập directory không tự động giới hạn được quyền truy cập log**.
+Logs typically flow to many places: container stdout, files, log collectors, SIEMs, APM platforms, search indexes, and backups. People with log-read access may be a broader group than those authorized to read LDAP. Therefore, **directory access controls do not automatically restrict log access**.
 
-### 1.1. Nguyên tắc quan sát an toàn
+### 1.1. Safe Observability Principles
 
-1. **Log metadata của operation**, không dump request/response LDAP.
-2. **Allowlist field** được ghi; không dựa vào việc “nhớ xóa” từng trường nhạy cảm.
-3. **Không ghi credentials** ở bất kỳ mức log nào, kể cả DEBUG/TRACE.
-4. **Không ghi raw filter, full DN hoặc attribute values** theo mặc định.
-5. **Không đưa dữ liệu cá nhân vào metric labels** hoặc trace baggage.
-6. **Phân loại lỗi trước khi ghi**, tránh log trực tiếp exception message chưa kiểm soát.
-7. Giữ **correlation ID** để nối các log event của cùng một request mà không phải ghi username.
-8. Hạn chế quyền truy cập, retention và export của log/trace/metrics.
+1. **Log operation metadata**, never dump raw LDAP requests/responses.
+2. **Allowlist fields** to record; never rely on "remembering to strip" individual sensitive fields.
+3. **Never log credentials** at any log level, including DEBUG/TRACE.
+4. **Never log raw filters, full DNs, or attribute values** by default.
+5. **Never place personal data in metric labels** or trace baggage.
+6. **Classify errors before logging**, avoiding logging uncontrolled exception messages directly.
+7. Keep a **correlation ID** to link log events of the same request without logging usernames.
+8. Restrict access permissions, retention, and exports of logs/traces/metrics.
 
-## 2. Phân loại dữ liệu LDAP trước khi log
+## 2. Classifying LDAP Data Before Logging
 
-| Dữ liệu | Ví dụ | Rủi ro | Mặc định |
+| Data | Example | Risk | Default |
 | --- | --- | --- | --- |
-| **Bind password / user password** | Password trong BindRequest, userPassword, unicodePwd | Chiếm tài khoản, leo thang quyền | **Tuyệt đối không log** |
-| **Access token / client secret / private key** | Bearer token, bind secret | Truy cập hệ thống trái phép | **Tuyệt đối không log** |
-| **Raw LDAP filter** | (&(uid=an)(mail=...)) | Lộ danh tính, điều kiện tìm kiếm và input của người dùng | Không log; ghi filter category/template |
-| **Full DN** | uid=an,ou=people,dc=example,dc=org | PII và cấu trúc nội bộ | Không log mặc định; dùng directory alias hoặc ID đã bảo vệ |
-| **Bind DN / service account DN** | uid=svc-reader,ou=service,... | Lộ tên tài khoản kỹ thuật và cấu trúc OU | Không log; dùng bindProfile/directoryAlias |
-| **Attribute values** | mail, telephoneNumber, member, description | PII, quyền truy cập, dữ liệu nội bộ | Không log giá trị |
-| **Attribute names** | uid, mail, member | Có thể tiết lộ schema và use case | Có thể log khi cần, qua allowlist |
-| **Base DN / naming context** | ou=people,dc=example,dc=org | Lộ topology directory | Dùng alias như people-base |
-| **Server hostname / IP** | ldap01.internal.example | Lộ topology mạng | Dùng alias; chi tiết chỉ ở kênh vận hành hạn chế |
-| **LDAP result code category** | INVALID_CREDENTIALS, TIMEOUT | Rủi ro thấp nếu đã chuẩn hóa | Có thể log |
-| **Duration / result count** | 42 ms / 1 entry | Rủi ro thấp | Có thể log |
-| **Correlation ID / operation ID** | UUID ngẫu nhiên | Có thể liên kết hoạt động | Có thể log, không nhúng PII vào ID |
+| **Bind password / user password** | Password in `BindRequest`, `userPassword`, `unicodePwd` | Account takeover, privilege escalation | **Strictly never log** |
+| **Access token / client secret / private key** | Bearer token, bind secret | Unauthorized system access | **Strictly never log** |
+| **Raw LDAP filter** | `(&(uid=an)(mail=...))` | Exposes identity, search criteria, and user input | Do not log; log filter category/template |
+| **Full DN** | `uid=an,ou=people,dc=example,dc=org` | PII and internal structure | Do not log by default; use directory alias or protected ID |
+| **Bind DN / service account DN** | `uid=svc-reader,ou=service,...` | Exposes technical account names and OU structure | Do not log; use `bindProfile`/`directoryAlias` |
+| **Attribute values** | `mail`, `telephoneNumber`, `member`, `description` | PII, access rights, internal data | Do not log values |
+| **Attribute names** | `uid`, `mail`, `member` | May reveal schema and use case | Log only when needed, via allowlist |
+| **Base DN / naming context** | `ou=people,dc=example,dc=org` | Reveals directory topology | Use an alias such as `people-base` |
+| **Server hostname / IP** | `ldap01.internal.example` | Reveals network topology | Use alias; details only in restricted ops channel |
+| **LDAP result code category** | `INVALID_CREDENTIALS`, `TIMEOUT` | Low risk once normalized | Safe to log |
+| **Duration / result count** | `42 ms` / `1 entry` | Low risk | Safe to log |
+| **Correlation ID / operation ID** | Random UUID | Links related activity | Safe to log; never embed PII in ID |
 
-**Raw filter không trở nên an toàn chỉ vì đã escape đúng.** LdapQueryBuilder giúp tránh LDAP filter injection; nó không che giấu dữ liệu người dùng khỏi log. Tương tự, DN được escape đúng cú pháp vẫn có thể chứa tên và cấu trúc tổ chức nhạy cảm.
+**A raw filter does not become safe merely because it is properly escaped.** `LdapQueryBuilder` prevents LDAP filter injection; it does not hide user data from logs. Likewise, a syntactically escaped DN can still contain sensitive names and organizational hierarchy.
 
-### 2.1. Allowlist tốt hơn denylist
+### 2.1. Allowlisting Beats Denylisting
 
-Ví dụ event được phép ghi:
+Example allowed log event:
 
 ~~~json
 {
@@ -92,9 +92,9 @@ Ví dụ event được phép ghi:
 }
 ~~~
 
-Event này trả lời được: thao tác nào, trên directory nào, dùng scope nào, loại truy vấn nào, đọc những attribute nào, mất bao lâu và có thành công không.
+This event answers: which operation, on which directory, using which scope, which query kind, which requested attributes, how long it took, and whether it succeeded.
 
-Không thêm những trường như:
+Do not add fields such as:
 
 ~~~text
 filter=(uid=an)
@@ -104,23 +104,23 @@ attributes.mail=an@example.org
 password=...
 ~~~
 
-Không nên xây event bằng cách serialize toàn bộ request object rồi dùng regex xóa vài key. Khi object thêm field mới, secret mới có thể tự động lọt vào log. Hãy **tạo log event từ những trường đã được phê duyệt**.
+Never build events by serializing an entire request object and running regexes to strip a few keys. When a new field is added to the object, new secrets can silently leak into logs. **Construct log events strictly from approved fields.**
 
-## 3. Không ghi credentials: quy tắc bắt buộc
+## 3. Never Log Credentials: Mandatory Rule
 
-Các thông tin sau không được đưa vào log, trace, metric, audit event, exception detail hoặc message trả về client:
+The following information must never enter logs, traces, metrics, audit events, exception details, or client error responses:
 
-- Password của service bind và password do người dùng nhập.
-- userPassword, unicodePwd, password hash hoặc credential material lấy từ directory.
-- OAuth access token, refresh token, API key, cookie session, private key và secret của TLS client certificate.
-- Toàn bộ JNDI environment map hoặc cấu hình ContextSource có chứa secret.
-- Raw BindRequest, protocol dump, packet capture chưa được lọc hoặc debug payload chứa credentials.
+- Service bind passwords and user-entered passwords.
+- `userPassword`, `unicodePwd`, password hashes, or credential material retrieved from the directory.
+- OAuth access tokens, refresh tokens, API keys, session cookies, private keys, and TLS client certificate secrets.
+- Full JNDI environment maps or `ContextSource` configurations containing secrets.
+- Raw `BindRequest`s, protocol dumps, unfiltered packet captures, or debug payloads containing credentials.
 
-**Không log password đã hash rồi coi là an toàn.** Hash có thể cho phép dò đoán từ điển, đặc biệt với mật khẩu yếu hoặc hash scheme cũ. Không cần log password để phân biệt lỗi bind; hãy log operation và error category.
+**Never log hashed passwords assuming they are safe.** Hashes allow offline dictionary guessing, especially for weak passwords or legacy hash schemes. You do not need to log passwords to distinguish bind errors; log the operation and error category instead.
 
-### 3.1. Không đưa secret vào source hoặc log cấu hình
+### 3.1. Keep Secrets Out of Source Code and Configuration Logs
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 spring:
@@ -131,9 +131,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-LDAP_BIND_PASSWORD phải đến từ secret manager hoặc cơ chế cấp secret của môi trường. Không commit .env chứa giá trị thật, không in Environment, ContextSource, LdapContextSource hoặc bean config ra log.
+`LDAP_BIND_PASSWORD` must come from a secret manager or environment secret injection. Never commit `.env` files with real values, and never print `Environment`, `ContextSource`, `LdapContextSource`, or bean configs to logs.
 
-Tránh:
+Avoid:
 
 ~~~java
 log.debug("LDAP config: {}", ldapContextSource);
@@ -141,13 +141,13 @@ log.info("LDAP environment: {}", environment.getSystemProperties());
 log.debug("Bind user={}, password={}", bindDn, password);
 ~~~
 
-Ngay cả khi toString() hiện tại không in password, không nên dựa vào implementation detail ấy. Một wrapper, version hoặc custom bean có thể serialize thêm thông tin về sau.
+Even if `toString()` today does not print the password, do not rely on that implementation detail. A wrapper, library upgrade, or custom bean can serialize more fields later.
 
-## 4. Giới hạn log ở Spring Boot và Spring LDAP
+## 4. Restricting Logging in Spring Boot and Spring LDAP
 
-Spring Boot sử dụng logging facade; ứng dụng thường dùng **SLF4J** và một logging backend như Logback. Spring LDAP và các thư viện JNDI có thể phát sinh log ở các mức khác nhau tùy phiên bản và cấu hình.
+Spring Boot uses a logging facade; applications typically use **SLF4J** with a backend like Logback. Spring LDAP and JNDI libraries can emit logs at varying levels depending on version and configuration.
 
-Nếu ứng dụng cần metrics và health endpoints, có thể thêm:
+If the application needs metrics and health endpoints, you can add:
 
 ~~~groovy
 dependencies {
@@ -157,9 +157,9 @@ dependencies {
 }
 ~~~
 
-Registry Prometheus chỉ cần khi hệ thống thực sự scrape bằng Prometheus; chọn registry phù hợp với nền tảng quan sát của tổ chức. Phiên bản dependency nên được quản lý bởi Spring Boot dependency management/BOM tương thích.
+The Prometheus registry is needed only if your system actually scrapes with Prometheus; choose the registry matching your organization's observability platform. Manage dependency versions through a compatible Spring Boot dependency management/BOM.
 
-Production nên bắt đầu với mức log ít chi tiết:
+Production should start with low-verbosity log levels:
 
 ~~~yaml
 logging:
@@ -170,19 +170,19 @@ logging:
     org.springframework.security.ldap: INFO
 ~~~
 
-Tên package logger cụ thể có thể thay đổi theo dependency/version. Hãy kiểm tra logger thực tế trong ứng dụng và test log output. **Không bật DEBUG/TRACE toàn bộ package LDAP trong production theo thói quen**, nhất là khi chưa biết thư viện ghi những gì.
+Exact logger package names may vary by dependency/version. Inspect active loggers in your app and test log output. **Never leave DEBUG/TRACE enabled across entire LDAP packages in production by habit**, especially without knowing everything the library logs.
 
-Nếu cần debug tạm thời:
+If temporary debugging is necessary:
 
-1. Dùng môi trường test hoặc canary có dữ liệu giả.
-2. Xác định đúng logger và đúng khoảng thời gian.
-3. Kiểm tra output thực tế với dữ liệu kiểm thử có marker bí mật giả.
-4. Bảo đảm appender không ghi request/response, filter, password hoặc attribute values.
-5. Đặt thời hạn tắt debug và xác minh log level đã trở lại.
+1. Use a test environment or canary with synthetic data.
+2. Target the exact logger and exact time window.
+3. Verify actual output using test data with synthetic secret markers.
+4. Ensure appenders do not write requests/responses, filters, passwords, or attribute values.
+5. Set an expiration to disable debug and verify log levels revert.
 
-### 4.1. Không dump toàn bộ Attributes hoặc Context
+### 4.1. Never Dump Entire `Attributes` or `Context` Objects
 
-Tránh:
+Avoid:
 
 ~~~java
 ldapTemplate.search(query, (ContextMapper<PersonEntry>) context -> {
@@ -191,9 +191,9 @@ ldapTemplate.search(query, (ContextMapper<PersonEntry>) context -> {
 });
 ~~~
 
-DirContextOperations, Attributes, Attribute, SearchResult và NamingEnumeration có thể chứa dữ liệu directory. Tránh gọi toString() để debug hoặc serialize chúng thành JSON.
+`DirContextOperations`, `Attributes`, `Attribute`, `SearchResult`, and `NamingEnumeration` can hold directory data. Avoid calling `toString()` for debugging or serializing them to JSON.
 
-Nên ghi metadata:
+Log metadata instead:
 
 ~~~java
 log.debug(
@@ -204,18 +204,18 @@ log.debug(
     "SUCCESS");
 ~~~
 
-Ở đây requestedFields là danh sách tên attribute đã được allowlist, không phải giá trị attribute. Nếu schema field names cũng nhạy cảm trong môi trường của bạn, thay bằng projection alias như user-basic.
+Here `requestedFields` is an allowlisted list of attribute names, not attribute values. If schema field names themselves are sensitive in your environment, replace them with a projection alias such as `user-basic`.
 
-### 4.2. Không log raw filter
+### 4.2. Never Log Raw Filters
 
-Tránh:
+Avoid:
 
 ~~~java
 String filter = "(&(objectClass=inetOrgPerson)(uid=" + uid + "))";
 log.debug("LDAP search filter={}", filter);
 ~~~
 
-Ngay cả khi filter được xây bằng LdapQueryBuilder, đừng ghi query.toString() hoặc filter string để tiện debug. Thay bằng **filterType** do code định nghĩa:
+Even when a filter is built with `LdapQueryBuilder`, never log `query.toString()` or the filter string for convenience. Use a code-defined **`filterType`** instead:
 
 ~~~java
 log.info(
@@ -226,31 +226,31 @@ log.info(
     "USER_BASIC");
 ~~~
 
-USER_BY_UID mô tả mục đích query, không chứa giá trị uid. Khi cần điều tra một request cụ thể, dùng correlation ID và hệ thống audit có kiểm soát.
+`USER_BY_UID` describes the query's intent without containing the `uid` value. When investigating a specific request, use the correlation ID and a controlled audit system.
 
-## 5. Thiết kế event log cho LDAP operation
+## 5. Designing Log Events for LDAP Operations
 
-Một log event hữu ích nên có các trường:
+A useful log event should include fields such as:
 
-| Field | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| event | Tên event | ldap.operation |
-| operation | Loại thao tác | search, lookup, bind, modify, rename, delete |
-| directory | Alias cấu hình | people-primary |
-| baseAlias | Alias của search base | people |
-| filterType | Tên truy vấn trong code | USER_BY_UID |
-| scope | Phạm vi tìm | OBJECT, ONELEVEL, SUBTREE |
-| projection | Bộ attribute đã được phê duyệt | USER_BASIC |
-| resultCount | Số kết quả | 1 |
-| durationMs | Thời gian | 24 |
-| outcome | Kết quả chuẩn hóa | SUCCESS, FAILURE, TIMEOUT |
-| errorCategory | Nhóm lỗi | INVALID_CREDENTIALS, ACCESS_DENIED |
-| correlationId | Liên kết với HTTP request/job | UUID ngẫu nhiên |
-| attempt | Lần thử | 1 |
+| `event` | Event name | `ldap.operation` |
+| `operation` | Operation type | `search`, `lookup`, `bind`, `modify`, `rename`, `delete` |
+| `directory` | Configured alias | `people-primary` |
+| `baseAlias` | Alias of search base | `people` |
+| `filterType` | Query name in code | `USER_BY_UID` |
+| `scope` | Search scope | `OBJECT`, `ONELEVEL`, `SUBTREE` |
+| `projection` | Approved attribute set | `USER_BASIC` |
+| `resultCount` | Result count | `1` |
+| `durationMs` | Duration | `24` |
+| `outcome` | Normalized outcome | `SUCCESS`, `FAILURE`, `TIMEOUT` |
+| `errorCategory` | Error category | `INVALID_CREDENTIALS`, `ACCESS_DENIED` |
+| `correlationId` | Link to HTTP request/job | Random UUID |
+| `attempt` | Attempt number | `1` |
 
-Không cần mọi event phải có tất cả field. **Bind** không có search scope; **modify** có thể có loại modification nhưng không cần giá trị trước/sau; **health check** có operation name riêng.
+Not every event needs every field. **Bind** has no search scope; **modify** may record modification type without old/new values; **health checks** use a distinct operation name.
 
-### 5.1. Event cho search
+### 5.1. Event for Search
 
 ~~~json
 {
@@ -267,7 +267,7 @@ Không cần mọi event phải có tất cả field. **Bind** không có search
 }
 ~~~
 
-### 5.2. Event cho bind
+### 5.2. Event for Bind
 
 ~~~json
 {
@@ -281,9 +281,9 @@ Không cần mọi event phải có tất cả field. **Bind** không có search
 }
 ~~~
 
-Không ghi bind DN, username, password hoặc toàn bộ LDAP result diagnostic. bindProfile là alias do ứng dụng định nghĩa, không phải chuỗi DN của principal.
+Never log the bind DN, username, password, or raw LDAP result diagnostics. `bindProfile` is an application-defined alias, not the principal's DN string.
 
-### 5.3. Event cho modify
+### 5.3. Event for Modify
 
 ~~~json
 {
@@ -298,20 +298,20 @@ Không ghi bind DN, username, password hoặc toàn bộ LDAP result diagnostic.
 }
 ~~~
 
-changeSet là nhãn nghiệp vụ; event không chứa DN, old values, new values hoặc credentials. Với dữ liệu nhạy cảm hơn, chỉ ghi changeSet và số attribute, không ghi tên attribute.
+`changeSet` is a business label; the event contains no DN, old values, new values, or credentials. For more sensitive data, log only `changeSet` and attribute count, omitting attribute names.
 
-## 6. Ghi log an toàn trong service Spring
+## 6. Safe Logging in a Spring Service
 
-Ví dụ service dưới đây tìm người dùng theo uid. Nó chỉ log metadata đã chọn trước:
+The service example below looks up users by `uid`. It logs only pre-selected metadata:
 
-- Operation là **search**.
-- Directory alias là **people-primary**.
-- Filter type là **USER_BY_UID**.
-- Scope là **SUBTREE**.
-- Projection là **USER_BASIC**.
-- Thời gian, số kết quả, outcome và error category.
+- Operation is **search**.
+- Directory alias is **people-primary**.
+- Filter type is **USER_BY_UID**.
+- Scope is **SUBTREE**.
+- Projection is **USER_BASIC**.
+- Duration, result count, outcome, and error category.
 
-Nó không log giá trị uid, raw filter, DN, attribute values hoặc exception message.
+It does not log `uid` values, raw filters, DNs, attribute values, or exception messages.
 
 ~~~java
 package org.example.directory.service;
@@ -352,7 +352,7 @@ public class ObservableDirectorySearchService {
     public List<UserSummary> findByUid(
             String uid, String correlationId) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("invalid uid");
         }
         String safeCorrelationId =
                 correlationId != null
@@ -390,7 +390,7 @@ public class ObservableDirectorySearchService {
             return results;
         } catch (RuntimeException ex) {
             outcome = "FAILURE";
-            // Không ghi ex.getMessage(), stack trace hoặc cause chain.
+            // Never log ex.getMessage(), stack trace, or cause chain.
             errorCategory = "LDAP_OPERATION_FAILED";
             throw ex;
         } finally {
@@ -434,11 +434,11 @@ public class ObservableDirectorySearchService {
 }
 ~~~
 
-Đây là mẫu instrumentation minh họa; ứng dụng thật nên lấy **correlationId** từ middleware/tracing context đáng tin cậy, hoặc tự tạo UUID nếu chưa có. Không lấy giá trị tùy ý từ query string rồi ghi nguyên văn. Nếu lỗi cần điều tra sâu, hãy gắn một **internal incident/reference ID** và gửi diagnostic đã được lọc tới kênh vận hành có quyền hạn riêng.
+This is an illustrative instrumentation pattern; production apps should pull **`correlationId`** from trusted middleware/tracing context, or generate a UUID if absent. Never accept arbitrary query-string values and log them verbatim. When deep investigation is needed, attach an **internal incident/reference ID** and send redacted diagnostics to a separately authorized operational channel.
 
-### 6.1. Vì sao không log exception trực tiếp?
+### 6.1. Why Not Log Exceptions Directly?
 
-Tránh:
+Avoid:
 
 ~~~java
 catch (RuntimeException ex) {
@@ -447,9 +447,9 @@ catch (RuntimeException ex) {
 }
 ~~~
 
-Throwable có thể chứa message, nested cause và stack context. Một số exception/provider có thể đính kèm DN, URL, filter, referral hoặc thông tin server. Nếu đưa cả exception vào logger, backend thường ghi stack trace và message.
+A `Throwable` can carry messages, nested causes, and stack context. Some exceptions/providers attach DNs, URLs, filters, referrals, or server details. Passing the full exception to the logger usually writes both stack trace and message.
 
-Mẫu an toàn hơn:
+Safer pattern:
 
 ~~~java
 catch (RuntimeException ex) {
@@ -464,13 +464,13 @@ catch (RuntimeException ex) {
 }
 ~~~
 
-**Không có nghĩa là bỏ mọi khả năng chẩn đoán.** Có thể phân loại lỗi theo loại exception/result code đã được allowlist, ví dụ INVALID_CREDENTIALS, ACCESS_DENIED, TIMEOUT, COMMUNICATION_FAILURE, NO_SUCH_OBJECT hoặc SCHEMA_REJECTED. Chỉ ghi category đã chuẩn hóa; không ghi diagnostic text do server trả về.
+**This does not mean abandoning diagnostics.** You can classify failures into allowlisted exception/result-code categories such as `INVALID_CREDENTIALS`, `ACCESS_DENIED`, `TIMEOUT`, `COMMUNICATION_FAILURE`, `NO_SUCH_OBJECT`, or `SCHEMA_REJECTED`. Log only the normalized category; never log raw diagnostic text returned by the server.
 
-Nếu cần stack trace để điều tra sự cố, hãy cân nhắc một **restricted diagnostic sink** có quyền đọc hẹp, retention ngắn, redaction đã kiểm thử và quy trình bật/tắt được phê duyệt. Không chuyển nguyên exception sang sink chung chỉ vì nó được đánh dấu “debug”.
+If stack traces are needed for troubleshooting, consider a **restricted diagnostic sink** with narrow read permissions, short retention, tested redaction, and an approved enable/disable workflow. Never route raw exceptions to general logs simply by tagging them "debug."
 
-### 6.2. Không tự tạo correlation ID từ dữ liệu cá nhân
+### 6.2. Never Derive Correlation IDs from Personal Data
 
-Correlation ID nên là UUID ngẫu nhiên hoặc ID do gateway tạo. Không dùng:
+Correlation IDs should be random UUIDs or gateway-generated IDs. Never use:
 
 ~~~text
 correlationId = username
@@ -479,19 +479,19 @@ correlationId = email
 correlationId = hash(username)
 ~~~
 
-Hash của username/email có thể bị dò ngược bằng dictionary khi không gian giá trị nhỏ. Nếu cần liên kết cùng một subject qua nhiều hệ thống, dùng **opaque identifier** được thiết kế riêng và kiểm soát quyền; không tự hash PII để đưa vào log.
+Hashes of usernames/emails can be reversed by dictionary attacks when the input space is small. If you need to correlate the same subject across systems, use a purpose-built, access-controlled **opaque identifier**; never hash PII on the fly to put in logs.
 
-## 7. Metrics: theo dõi sức khỏe mà không dùng dữ liệu người dùng làm nhãn
+## 7. Metrics: Monitoring Health Without Using User Data as Labels
 
-Metrics giúp trả lời những câu hỏi như:
+Metrics help answer questions like:
 
-- Tỷ lệ LDAP operation thành công/thất bại đang thay đổi thế nào?
-- Search, bind và modify mất bao lâu?
-- Có bao nhiêu timeout, communication failure hoặc access denied?
-- Connection pool có cạn kết nối hoặc chờ quá lâu không?
-- Directory nào có latency tăng bất thường?
+- How is the LDAP operation success/failure rate changing?
+- How long do search, bind, and modify calls take?
+- How many timeouts, communication failures, or access-denied errors occurred?
+- Is the connection pool running out of connections or waiting too long?
+- Which directory is experiencing unusual latency?
 
-Với **Micrometer**, một timer có thể đo thời gian operation:
+With **Micrometer**, a timer can measure operation duration:
 
 ~~~java
 Timer.builder("ldap.operation")
@@ -503,11 +503,11 @@ Timer.builder("ldap.operation")
     .record(elapsedNanos, TimeUnit.NANOSECONDS);
 ~~~
 
-Các tag trên có số lượng giá trị giới hạn, do ứng dụng kiểm soát. Timer cũng có thể cung cấp số lần gọi và phân phối thời gian theo cấu hình registry.
+These tags have bounded values controlled by the application. The timer can also expose call counts and latency distributions depending on registry settings.
 
-### 7.1. Không dùng high-cardinality labels
+### 7.1. Never Use High-Cardinality Labels
 
-**Không** tạo metric như:
+**Do not** create metrics like:
 
 ~~~text
 ldap.operation{uid="an"}
@@ -517,23 +517,23 @@ ldap.bind{username="an"}
 ldap.operation{correlationId="..."}
 ~~~
 
-Mỗi username, DN, filter hoặc correlation ID có thể tạo một time series mới. Điều này làm metrics backend phình lớn, tăng chi phí và đồng thời lưu PII. **Không dùng giá trị người dùng, DN, filter, email, exception message hoặc request ID làm metric tag.**
+Every username, DN, filter, or correlation ID spawns a new time series. That bloats the metrics backend, drives up cost, and stores PII. **Never use user values, DNs, filters, emails, exception messages, or request IDs as metric tags.**
 
-Các tag thường phù hợp nếu tập giá trị nhỏ và được kiểm soát:
+Appropriate tags when values are small and controlled:
 
-| Tag | Giá trị ví dụ | Điều kiện |
+| Tag | Example Values | Constraint |
 | --- | --- | --- |
-| operation | search, bind, modify, rename | Enum cố định trong code |
-| directory | people-primary, groups-read | Alias cấu hình hữu hạn |
-| outcome | success, failure, timeout | Enum cố định |
-| errorCategory | access_denied, unavailable | Chỉ category chuẩn hóa, số loại giới hạn |
-| scope | object, onelevel, subtree | Enum LDAP |
+| `operation` | `search`, `bind`, `modify`, `rename` | Fixed enum in code |
+| `directory` | `people-primary`, `groups-read` | Finite configured alias |
+| `outcome` | `success`, `failure`, `timeout` | Fixed enum |
+| `errorCategory` | `access_denied`, `unavailable` | Normalized categories only, bounded set |
+| `scope` | `object`, `onelevel`, `subtree` | LDAP enum |
 
-Không đưa baseDn hoặc serverHost làm tag nếu hệ thống có nhiều giá trị thay đổi theo tenant/request. Dùng alias cấu hình có số lượng hữu hạn.
+Do not use `baseDn` or `serverHost` as tags if values vary dynamically per tenant/request. Use finite configured aliases.
 
-### 7.2. Result count có thể nhạy cảm
+### 7.2. Result Counts Can Be Sensitive
 
-Số lượng kết quả không phải secret đăng nhập, nhưng trong một số use case nó có thể tiết lộ quy mô nhóm hoặc số người trong tổ chức. Nếu count nhạy cảm, ghi bucket:
+Result count is not a login credential, yet in some use cases it can reveal group size or organizational headcount. When count is sensitive, log buckets instead:
 
 ~~~text
 ZERO
@@ -542,58 +542,58 @@ TWO_TO_TEN
 MORE_THAN_TEN
 ~~~
 
-Không ghi danh sách DN/uid để giải thích vì sao kết quả có số lượng đó. Dùng filter type, base alias, scope, latency và mã lỗi chuẩn hóa.
+Never log DN/uid lists to explain why a count had that value. Rely on filter type, base alias, scope, latency, and normalized error codes.
 
-## 8. Distributed tracing: trace operation, không trace payload
+## 8. Distributed Tracing: Trace Operations, Not Payloads
 
-Trace giúp nối HTTP request, application service và LDAP operation. Một span có thể ghi:
+Traces link HTTP requests, application services, and LDAP operations. A span can record:
 
-| Trace attribute | Giá trị an toàn |
+| Trace Attribute | Safe Value |
 | --- | --- |
-| Span name | ldap.search |
-| Operation | search |
-| Directory alias | people-primary |
-| Filter type | USER_BY_UID |
-| Search scope | SUBTREE |
-| Result count/bucket | ONE |
-| Duration | Giá trị do tracing SDK đo |
-| Error category | TIMEOUT hoặc ACCESS_DENIED |
+| Span name | `ldap.search` |
+| Operation | `search` |
+| Directory alias | `people-primary` |
+| Filter type | `USER_BY_UID` |
+| Search scope | `SUBTREE` |
+| Result count/bucket | `ONE` |
+| Duration | Value measured by tracing SDK |
+| Error category | `TIMEOUT` or `ACCESS_DENIED` |
 
-Không thêm:
+Do not attach:
 
-- Raw LDAP filter hoặc base DN.
-- Full DN, username, email, group members.
-- Bind identity, password hoặc token.
-- Toàn bộ attributes/result objects.
-- Những giá trị trên vào **trace baggage** hoặc span events.
+- Raw LDAP filters or base DNs.
+- Full DNs, usernames, emails, or group members.
+- Bind identities, passwords, or tokens.
+- Full attributes/result objects.
+- Any of the above inside **trace baggage** or span events.
 
-Trace thường được chia sẻ với APM, đội vận hành và dịch vụ bên ngoài. Quyền xem trace có thể khác quyền xem LDAP. **Bật auto-instrumentation không đồng nghĩa payload được tự động redacted**; cần kiểm tra instrumentation agent và exporter thực tế.
+Traces are often shared across APM tools, operations teams, and external services. Trace permissions may differ from LDAP permissions. **Enabling auto-instrumentation does not mean payloads are automatically redacted**; audit your actual instrumentation agent and exporter.
 
-### 8.1. Correlation ID và trace ID
+### 8.1. Correlation IDs and Trace IDs
 
-Ưu tiên dùng trace ID/correlation ID do middleware tạo để liên kết log. Nếu cần truyền correlation ID qua service, hãy:
+Prefer middleware-generated trace IDs/correlation IDs to join logs. When propagating correlation IDs across services:
 
-1. Chỉ chấp nhận định dạng được kiểm soát (ví dụ UUID).
-2. Không nhúng username, DN hoặc email vào ID.
-3. Không đưa ID vào metric labels.
-4. Không nhận giá trị tùy ý từ HTTP header rồi ghi trực tiếp nếu gateway chưa validate.
-5. Giới hạn phạm vi và retention theo chính sách observability.
+1. Accept only validated formats (such as UUIDs).
+2. Never embed usernames, DNs, or emails inside IDs.
+3. Never place IDs in metric labels.
+4. Never accept arbitrary HTTP header values and log them verbatim if the gateway has not validated them.
+5. Enforce scope and retention per observability policy.
 
-Nếu dùng MDC của SLF4J, chỉ đưa correlation ID đã xác thực vào MDC và xóa nó sau request để tránh rò context sang thread/reused executor. Không đưa toàn bộ request headers hoặc security principal object vào MDC.
+When using SLF4J MDC, store only the validated correlation ID in MDC and clear it after the request so context never leaks across pooled threads/reused executors. Never place entire request headers or security principal objects into MDC.
 
-## 9. Phân biệt application log, audit log và diagnostic log
+## 9. Distinguishing Application Logs, Audit Logs, and Diagnostic Logs
 
-Ba loại log phục vụ các mục đích khác nhau:
+Three log types serve distinct purposes:
 
-| Loại | Câu hỏi cần trả lời | Dữ liệu phù hợp | Kiểm soát |
+| Type | Question Answered | Appropriate Data | Controls |
 | --- | --- | --- | --- |
-| **Application log** | Operation có thành công/chậm/lỗi không? | Operation, alias, duration, outcome, error category | Quyền vận hành, retention theo môi trường |
-| **Security audit** | Ai thực hiện hành động nào, vào lúc nào, kết quả gì? | Actor ID được kiểm soát, action, target reference được bảo vệ, approval/correlation ID | Quyền hẹp, chống sửa, retention theo policy |
-| **Restricted diagnostic** | Vì sao một lỗi kỹ thuật cụ thể xảy ra? | Thông tin kỹ thuật tối thiểu đã redaction, stack trace được kiểm soát | Chỉ nhóm hỗ trợ được cấp quyền, bật theo thời hạn |
+| **Application log** | Did the operation succeed/run slowly/fail? | Operation, alias, duration, outcome, error category | Ops permissions, environment retention |
+| **Security audit** | Who performed which action, when, and with what result? | Controlled actor ID, action, protected target reference, approval/correlation ID | Narrow access, tamper-resistance, policy retention |
+| **Restricted diagnostic** | Why did a specific technical failure happen? | Minimal redacted technical info, controlled stack trace | Authorized support group only, time-boxed activation |
 
-Audit có thể cần định danh actor/target để đáp ứng yêu cầu truy vết, nhưng **không vì thế mà được phép ghi password, token hoặc toàn bộ LDAP attributes**. Nếu cần liên kết target, ưu tiên opaque ID hoặc tham chiếu được mã hóa/quản lý khóa, không dùng DN raw trong log phổ thông.
+Audits may need actor/target identifiers for accountability, yet **even audits must never log passwords, tokens, or full LDAP attributes**. To link targets, prefer opaque IDs or encrypted/key-managed references rather than raw DNs in general logs.
 
-### 9.1. Ví dụ audit event
+### 9.1. Example Audit Event
 
 ~~~json
 {
@@ -608,62 +608,62 @@ Audit có thể cần định danh actor/target để đáp ứng yêu cầu tru
 }
 ~~~
 
-Đây là schema audit minh họa. Nếu chính sách tổ chức bắt buộc lưu danh tính thật, phải đặt audit store trong vùng kiểm soát tương ứng và hạn chế quyền truy cập. Không dùng application log thay cho audit trail bất biến.
+This is an illustrative audit schema. If organizational policy mandates storing real identities, place the audit store in a correspondingly controlled zone with restricted access. Never use application logs as a substitute for an immutable audit trail.
 
-## 10. Health check và readiness cho LDAP
+## 10. Health Checks and Readiness for LDAP
 
-Một ứng dụng có thể đang sống nhưng không truy cập được directory. Nên phân biệt:
+An application process can be alive while unable to reach the directory. Distinguish:
 
-- **Liveness:** JVM/process còn hoạt động; không nên restart app chỉ vì LDAP tạm thời mất kết nối.
-- **Readiness:** ứng dụng có thể phục vụ những request cần LDAP hay không.
-- **Dependency health:** directory có thể được kết nối bằng cách kiểm tra nhẹ, có timeout và giới hạn tần suất.
+- **Liveness:** JVM/process is running; never restart the app merely because LDAP temporarily loses connectivity.
+- **Readiness:** whether the application can serve requests that require LDAP.
+- **Dependency health:** whether the directory is reachable via a lightweight, bounded-timeout, rate-limited check.
 
-Health check LDAP nên:
+LDAP health checks should:
 
-1. Dùng operation nhẹ, timeout rõ ràng và tài khoản kiểm tra có quyền tối thiểu.
-2. Không thực hiện search toàn subtree hoặc bind với password người dùng.
-3. Không log DN/bind credentials trong health response.
-4. Không expose health detail công khai; giới hạn endpoint theo network/role.
-5. Tránh chạy probe quá thường xuyên làm tăng tải LDAP hoặc tạo cảnh báo giả.
-6. Phân biệt lỗi tạm thời, lỗi cấu hình secret và certificate/TLS.
+1. Use lightweight operations, explicit timeouts, and a least-privilege check account.
+2. Never run full subtree searches or bind with real user passwords.
+3. Never log DNs/bind credentials in health responses.
+4. Never expose health details publicly; restrict endpoints by network/role.
+5. Avoid overly frequent polling that adds LDAP load or triggers false alerts.
+6. Distinguish transient errors, secret misconfiguration, and certificate/TLS errors.
 
-Nếu dùng Spring Boot Actuator, chỉ expose những endpoint cần thiết và bảo vệ bằng network policy/authentication. Không công khai endpoint như env, configprops, loggers, heapdump hoặc các endpoint có thể tiết lộ cấu hình, log level hay dữ liệu nhạy cảm. Tên endpoint/khả năng phụ thuộc version và cấu hình Actuator.
+With Spring Boot Actuator, expose only required endpoints and protect them via network policy/authentication. Never expose endpoints such as `env`, `configprops`, `loggers`, `heapdump`, or endpoints capable of revealing configuration, log levels, or sensitive data. Exact endpoint names/capabilities depend on Actuator version and configuration.
 
-### 10.1. Không để health check trở thành một lần xác thực người dùng
+### 10.1. Never Turn Health Checks into User Authentication
 
-Health probe không nên dùng username/password thật của một nhân viên để thử bind. Dùng service identity riêng, giới hạn quyền và vòng đời secret. Nếu probe chỉ cần biết kết nối directory còn sẵn sàng, hãy dùng một phép kiểm tra nhẹ được server và chính sách vận hành chấp nhận.
+Health probes must not use an employee's real username/password to test binds. Use a dedicated service identity with bounded permissions and secret lifecycle. When a probe only needs to verify directory connectivity, use a lightweight check approved by server and operational policy.
 
-## 11. Redaction và chuẩn hóa log
+## 11. Redaction and Log Normalization
 
-**Redaction phải xảy ra trước khi dữ liệu rời application boundary.** Đừng đợi tới SIEM hoặc log search mới thay thế một số chuỗi, vì dữ liệu đã có thể được sao chép sang file, queue, backup hoặc APM.
+**Redaction must happen before data leaves the application boundary.** Do not wait until the SIEM or log search platform to mask strings, because data may already have been copied to files, queues, backups, or APM tools.
 
-### 11.1. Những cách redaction không đủ an toàn
+### 11.1. Redaction Approaches That Are Not Safe Enough
 
-- Chỉ che chuỗi có tên password, nhưng để lọt userPassword, unicodePwd, credentials hoặc authorization.
-- Regex xóa DN theo dấu phẩy; DN có escaping và attribute values có thể chứa dấu phẩy.
-- Hash username/email rồi ghi làm correlation ID; giá trị dễ dò bằng từ điển.
-- Che raw filter sau khi filter đã được ghi vào exception message hoặc stack trace.
-- Xóa trường nhạy cảm khỏi JSON response nhưng vẫn log nguyên entity trước khi mapping.
-- Bật TRACE rồi dựa vào log processor lọc payload sau khi thu thập.
+- Masking only fields named `password` while leaking `userPassword`, `unicodePwd`, `credentials`, or `authorization`.
+- Regex-stripping DNs by commas; DNs support escaping and attribute values can contain commas.
+- Hashing usernames/emails and logging them as correlation IDs; values are easy to dictionary-crack.
+- Masking raw filters after the filter was already embedded in an exception message or stack trace.
+- Stripping sensitive fields from JSON responses while still logging the full raw entity before mapping.
+- Enabling TRACE and relying on a downstream log processor to scrub payloads after collection.
 
-### 11.2. Cách làm có kiểm soát
+### 11.2. Controlled Approach
 
-1. Định nghĩa một DTO/event class chỉ có các trường an toàn.
-2. Không đưa LDAP object, raw query, Attributes hoặc credentials vào event.
-3. Dùng enum/alias cố định cho operation, directory, scope, filter type và outcome.
-4. Nếu có giá trị cần liên kết, dùng opaque ID được tạo ở application layer và được quản lý như dữ liệu nhạy cảm.
-5. Kiểm thử serialized output của log appender, trace exporter và metrics endpoint.
-6. Dùng marker giả như SECRET_MARKER_DO_NOT_LOG_42 trong test; xác minh marker không xuất hiện trong bất kỳ output nào.
+1. Define a dedicated DTO/event class containing only safe fields.
+2. Never pass LDAP objects, raw queries, `Attributes`, or credentials into the event.
+3. Use fixed enums/aliases for operation, directory, scope, filter type, and outcome.
+4. When a linkable value is required, use an opaque ID generated at the application layer and governed as sensitive data.
+5. Test serialized output of log appenders, trace exporters, and metrics endpoints.
+6. Use synthetic markers like `SECRET_MARKER_DO_NOT_LOG_42` in tests; verify the marker appears in zero outputs.
 
-### 11.3. Tránh log injection
+### 11.3. Preventing Log Injection
 
-Nếu log một trường do caller cung cấp, ký tự newline/control có thể tạo log line giả hoặc làm hỏng parser. Tốt nhất **không log raw input**. Nếu một field đầu vào thực sự cần xuất hiện, validate theo allowlist, giới hạn độ dài và encode bằng structured logging; không nối trực tiếp chuỗi vào log message.
+If a caller-supplied field is logged, newline/control characters can forge fake log lines or break parsers. Best practice is **never logging raw user input**. If an input field genuinely must appear, validate against an allowlist, cap length, and encode via structured logging; never concatenate strings directly into log messages.
 
-Correlation ID, directory alias, operation và filter type nên được sinh/chọn bởi ứng dụng, không phải lấy nguyên văn từ người dùng.
+Correlation IDs, directory aliases, operations, and filter types should be generated or chosen by the application, never copied verbatim from users.
 
-## 12. Cấu hình Actuator và endpoint quan sát
+## 12. Actuator Configuration and Observability Endpoints
 
-Ví dụ cấu hình expose một số endpoint cần thiết:
+Example configuration exposing selected required endpoints:
 
 ~~~yaml
 management:
@@ -676,105 +676,105 @@ management:
       show-details: when-authorized
 ~~~
 
-Prometheus endpoint chỉ có nếu ứng dụng đã thêm registry/exporter tương ứng. Endpoint **health**, **info** và **prometheus** vẫn cần được bảo vệ theo network policy, authentication và phân quyền của môi trường. Không expose rộng tất cả endpoint chỉ để thuận tiện debug.
+The Prometheus endpoint exists only if the corresponding registry/exporter is added. Even **health**, **info**, and **prometheus** must be protected per your environment's network policy, authentication, and authorization. Never expose all endpoints broadly just for debugging convenience.
 
-Một số quy tắc:
+Key rules:
 
-- Không public endpoint hiển thị environment, configuration properties, loggers hoặc heap dump.
-- Không để health detail chứa hostname, DN, bind principal, secret hoặc exception diagnostic.
-- Không cấp quyền thay đổi log level cho người dùng API thông thường.
-- Nếu cho phép thay đổi logger level khi sự cố, giới hạn operator, audit thao tác và tự khôi phục sau thời gian được phê duyệt.
-- Không expose metrics endpoint ra Internet nếu không có authentication/network control phù hợp.
+- Never make endpoints showing environment, configuration properties, loggers, or heap dumps public.
+- Never allow health details to contain hostnames, DNs, bind principals, secrets, or exception diagnostics.
+- Never allow regular API users to change log levels.
+- If runtime log-level changes are allowed during incidents, restrict to operators, audit the action, and auto-revert after an approved window.
+- Never expose metrics endpoints to the Internet without proper authentication/network controls.
 
-## 13. Runbook: điều tra lỗi mà không cần dump LDAP payload
+## 13. Runbook: Investigating Failures Without Dumping LDAP Payloads
 
-### 13.1. Search chậm
+### 13.1. Slow Search
 
-Thu thập:
+Collect:
 
-- Directory alias và base alias.
+- Directory alias and base alias.
 - Filter type, search scope, projection alias.
-- Duration, result count hoặc count bucket.
-- Outcome, error category, connection pool wait time nếu có.
+- Duration, result count or count bucket.
+- Outcome, error category, connection pool wait time if available.
 - Trace/correlation ID.
 
-Điều tra:
+Investigate:
 
-1. So sánh latency theo directory alias và filter type.
-2. Xác minh search scope có rộng hơn use case không.
-3. Kiểm tra projection có yêu cầu quá nhiều attribute không.
-4. Kiểm tra index của attribute được tìm kiếm và tải LDAP server qua dashboard vận hành.
-5. Kiểm tra connection pool, DNS, TLS handshake và network latency.
-6. Nếu cần dữ liệu cụ thể, dùng công cụ LDAP có quyền hạn riêng trên môi trường phù hợp; không yêu cầu bật raw filter logging trên production.
+1. Compare latency across directory aliases and filter types.
+2. Verify whether the search scope is broader than the use case requires.
+3. Check whether the projection requests too many attributes.
+4. Check indexes on searched attributes and LDAP server load via ops dashboards.
+5. Check connection pool, DNS, TLS handshakes, and network latency.
+6. If specific entry data is required, use an appropriately authorized LDAP tool in the right environment; never demand turning on raw filter logging in production.
 
-### 13.2. Bind thất bại
+### 13.2. Bind Failure
 
-Ghi operation bind, bindProfile, directory alias, duration và error category đã chuẩn hóa. Phân biệt:
+Log the `bind` operation, `bindProfile`, directory alias, duration, and normalized error category. Distinguish:
 
-| Category | Hướng điều tra |
+| Category | Investigation Path |
 | --- | --- |
-| INVALID_CREDENTIALS | Kiểm tra secret/version của service bind hoặc kết quả xác thực user theo luồng được phép |
-| ACCESS_DENIED | Kiểm tra ACL và quyền của bind identity |
-| TIMEOUT | Kiểm tra network, server load và timeout |
-| TLS_FAILURE | Kiểm tra truststore, certificate chain, hostname và thời hạn chứng chỉ |
-| COMMUNICATION_FAILURE | Kiểm tra DNS, route, connection pool và tình trạng server |
+| `INVALID_CREDENTIALS` | Check service bind secret/version or user auth outcome via approved flow |
+| `ACCESS_DENIED` | Check ACLs and permissions of the bind identity |
+| `TIMEOUT` | Check network, server load, and timeouts |
+| `TLS_FAILURE` | Check truststore, certificate chain, hostname, and cert expiration |
+| `COMMUNICATION_FAILURE` | Check DNS, routing, connection pool, and server status |
 
-Không yêu cầu người vận hành gửi password vào ticket/chat hoặc chụp màn hình secret. Nếu service secret nghi bị lộ, dùng quy trình rotate secret và kiểm tra nơi đã thu thập log.
+Never ask operators to paste passwords into tickets/chats or screenshot secrets. If a service secret may have leaked, execute secret rotation and inspect all log sinks that ingested the logs.
 
-### 13.3. Entry không tìm thấy
+### 13.3. Entry Not Found
 
-Chỉ ghi operation, base alias, filter type, scope và outcome NO_SUCH_OBJECT/NOT_FOUND. Kiểm tra:
+Log only operation, base alias, filter type, scope, and outcome `NO_SUCH_OBJECT`/`NOT_FOUND`. Check:
 
-- Entry có thể đã rename/move hay bị xóa.
-- Base alias và naming context có đúng không.
-- Search scope có bao phủ OU hiện tại không.
-- Service account có quyền đọc entry không.
-- Ứng dụng có dùng DN cache đã stale không.
+- Whether the entry was renamed/moved or deleted.
+- Whether base alias and naming context are right.
+- Whether search scope covers the current OU.
+- Whether the service account has permission to read the entry.
+- Whether the app is holding a stale cached DN.
 
-Không ghi full DN cũ và mới vào application log phổ thông. Nếu cần so sánh, dùng công cụ quản trị directory có quyền truy cập phù hợp và ghi kết quả đã bảo vệ vào incident record.
+Never log old and new full DNs into general application logs. If comparison is needed, use an appropriately authorized directory admin tool and record protected findings in the incident record.
 
-### 13.4. Access denied hoặc schema error
+### 13.4. Access Denied or Schema Error
 
-Ghi error category và operation; kiểm tra ACL, objectClass, MUST/MAY attributes, loại operation và identity được chọn. Không ghi toàn bộ entry để “xem thiếu field nào”. Nếu cần kiểm tra schema, sử dụng công cụ quản trị với quyền phù hợp và chỉ trích xuất thuộc tính liên quan.
+Log error category and operation; inspect ACLs, `objectClass`, `MUST`/`MAY` attributes, operation type, and chosen identity. Never dump the whole entry just to "see which field is missing." When schema inspection is needed, use an admin tool with appropriate permissions and extract only the relevant attribute metadata.
 
-## 14. Retention, quyền truy cập và xử lý sự cố lộ log
+## 14. Retention, Access Control, and Handling Log Exposure Incidents
 
-Log, trace và metrics là các bản sao dữ liệu vận hành. Cần áp dụng:
+Logs, traces, and metrics are copies of operational data. Enforce:
 
-1. **Least privilege:** chỉ nhóm cần thiết mới đọc log LDAP; phân tách quyền đọc application log, security audit và restricted diagnostics.
-2. **Encryption:** bảo vệ dữ liệu khi truyền tới collector và khi lưu trữ.
-3. **Retention:** đặt thời hạn theo mục đích; không giữ log chi tiết vô hạn.
-4. **Access audit:** ghi lại ai truy cập/export dữ liệu log nhạy cảm.
-5. **Masking:** che dữ liệu ở nguồn và kiểm tra cả bản sao, archive, alert, dashboard.
-6. **Integrity:** audit log cần chống sửa/xóa theo yêu cầu quản trị.
-7. **Data minimization:** tránh log payload ngay từ đầu; retention ngắn không biến việc thu thập secret thành an toàn.
+1. **Least privilege:** only teams that need it should read LDAP logs; separate permissions across application logs, security audits, and restricted diagnostics.
+2. **Encryption:** protect data in transit to collectors and at rest.
+3. **Retention:** set purpose-bound TTLs; never retain detailed logs forever.
+4. **Access audit:** record who accesses/exports sensitive log data.
+5. **Masking:** scrub data at the source and verify copies, archives, alerts, and dashboards.
+6. **Integrity:** audit logs require tamper/deletion resistance per governance rules.
+7. **Data minimization:** avoid logging payloads in the first place; short retention does not make logging secrets safe.
 
-Nếu phát hiện password/token hoặc dữ liệu LDAP nhạy cảm đã bị ghi:
+If passwords/tokens or sensitive LDAP data are discovered in logs:
 
-- Hạn chế ngay quyền truy cập và export tới log store bị ảnh hưởng.
-- Xác định khoảng thời gian, service, appender, collector và các bản sao có thể đã nhận dữ liệu.
-- Thực hiện rotate/revoke credential nếu secret có nguy cơ bị lộ.
-- Làm sạch hoặc expire dữ liệu theo khả năng và chính sách của log platform, bao gồm index, archive, backup và bản export.
-- Kiểm tra access audit để xác định phạm vi truy cập.
-- Sửa nguồn phát sinh, thêm regression test và xác minh lại tất cả sink.
+- Immediately restrict read and export access to the affected log store.
+- Identify the time window, services, appenders, collectors, and downstream copies that may have ingested the data.
+- Rotate/revoke credentials if any secret could be exposed.
+- Purge or expire data per log platform capabilities and policy, including indexes, archives, backups, and exports.
+- Check access audits to determine exposure scope.
+- Fix the source bug, add regression tests, and re-verify every sink.
 
-Xóa một document khỏi dashboard không chứng minh dữ liệu đã biến mất khỏi archive hoặc backup. Ghi lại quyết định và kết quả xử lý theo quy trình incident của tổ chức.
+Deleting a document from a dashboard does not prove the data vanished from archives or backups. Record decisions and remediation outcomes per your organization's incident process.
 
-## 15. Kiểm thử log safety
+## 15. Testing Log Safety
 
-Kiểm thử phải bao phủ **toàn bộ đường đi của telemetry**, không chỉ kiểm tra một dòng logger:
+Testing must cover **the entire telemetry pipeline**, not just a single logger assertion:
 
-1. Application log và console output.
-2. File appender/rolling archive.
-3. JSON log encoder và collector agent.
-4. Exception handler và error response.
-5. Metrics endpoint/exporter.
-6. Trace exporter, baggage và span events.
-7. Security audit và restricted diagnostic sink.
+1. Application logs and console output.
+2. File appenders/rolling archives.
+3. JSON log encoders and collector agents.
+4. Exception handlers and error responses.
+5. Metrics endpoints/exporters.
+6. Trace exporters, baggage, and span events.
+7. Security audits and restricted diagnostic sinks.
 
-### 15.1. Marker test
+### 15.1. Marker Tests
 
-Dùng giá trị giả, không phải secret thật:
+Use synthetic values, never real secrets:
 
 ~~~text
 uid: secret-marker-user-42
@@ -784,19 +784,19 @@ filter: (uid=secret-marker-user-42)
 dn: uid=secret-marker-user-42,ou=people,dc=example,dc=org
 ~~~
 
-Thực hiện một search, một bind thất bại và một modify thất bại trong môi trường test. Thu thập mọi log/trace/metric output, rồi xác nhận các marker nhạy cảm không xuất hiện. Đặc biệt kiểm tra:
+Run a search, a failed bind, and a failed modify in a test environment. Capture all log/trace/metric outputs and verify sensitive markers never appear. Check specifically:
 
-- Log event do service tự tạo.
-- Log ở mức DEBUG/TRACE của thư viện khi thử trong test.
-- Exception message và nested cause.
-- Response body trả cho HTTP client.
-- Log được serialize thành JSON.
+- Service-emitted log events.
+- Library DEBUG/TRACE logs when exercised in tests.
+- Exception messages and nested causes.
+- Response bodies returned to HTTP clients.
+- JSON-serialized logs.
 
-Không dùng password thật trong test chỉ để chứng minh redaction.
+Never use real passwords in tests just to demonstrate redaction.
 
-### 15.2. Test allowlist event
+### 15.2. Allowlist Event Tests
 
-Một cách kiểm tra là serialize event class chuyên dụng rồi xác nhận chỉ các field được phê duyệt tồn tại. Không serialize trực tiếp đối tượng LDAP:
+One check is to serialize the dedicated event class and verify only approved fields exist. Never serialize raw LDAP objects directly:
 
 ~~~java
 package org.example.directory.observability;
@@ -813,70 +813,70 @@ public record LdapOperationEvent(
 }
 ~~~
 
-Event class không có property cho password, bind DN, raw filter, full DN hoặc attribute values. Khi cần thêm trường mới, review phải xác nhận mục đích, mức nhạy cảm và cardinality trước khi thêm.
+The event class has no properties for password, bind DN, raw filter, full DN, or attribute values. Whenever adding a new field, code review must confirm its purpose, sensitivity level, and cardinality first.
 
-### 15.3. Ma trận kiểm thử
+### 15.3. Test Matrix
 
-| Ca | Dữ liệu/điều kiện | Kết quả cần xác minh |
+| Case | Data / Condition | Outcome to Verify |
 | --- | --- | --- |
-| Search thành công | uid giả và projection cơ bản | Log chỉ có filterType, alias, scope, count, duration |
-| Search chậm | Giả lập latency | Có slow-operation event, không có raw filter |
-| Bind thất bại | Password marker giả | Marker không xuất hiện ở log/trace/response |
-| Service bind lỗi | Secret test sai | Error category phù hợp, không log bind DN/password |
-| LDAP timeout | Fault injection test | Timeout được phân loại, không dump exception message |
-| Entry không tồn tại | DN test không tồn tại | Log NOT_FOUND/NO_SUCH_OBJECT và base alias |
-| ACL từ chối | Service account thiếu quyền | Log ACCESS_DENIED, không dump Attributes |
-| Attribute nhiều giá trị | Mail/phone có nhiều value | Không log các value |
-| DEBUG/TRACE trong test | Logger thư viện được bật có kiểm soát | Kiểm tra payload không chứa marker |
-| Metrics | Nhiều uid khác nhau | Số time series không tăng theo uid |
-| Trace | Nhiều request khác nhau | Không có DN/filter/credential trong span/baggage |
-| Correlation ID | Header sai định dạng | Bị thay thế/từ chối; không log raw header |
-| Actuator | Request từ caller không đủ quyền | Endpoint detail/metrics không bị lộ |
-| Log injection | Input có newline/control | Không tạo log line giả |
-| Secret incident | Marker xuất hiện ở test sink | Alert/quy trình xử lý xác định được sink và retention |
+| Successful search | Synthetic `uid` and basic projection | Logs show only `filterType`, alias, scope, count, duration |
+| Slow search | Simulated latency | Slow-operation event emitted, no raw filter |
+| Failed bind | Synthetic password marker | Marker never appears in logs/traces/responses |
+| Service bind error | Invalid test secret | Accurate error category, no bind DN/password logged |
+| LDAP timeout | Fault injection test | Timeout classified, no exception message dump |
+| Entry missing | Nonexistent test DN | Logs `NOT_FOUND`/`NO_SUCH_OBJECT` and base alias |
+| ACL denied | Service account lacks rights | Logs `ACCESS_DENIED`, no `Attributes` dump |
+| Multi-valued attribute | `mail`/`phone` with multiple values | Values never logged |
+| DEBUG/TRACE in tests | Controlled library logger enabled | Verify payloads contain no markers |
+| Metrics | Many distinct `uid` values | Time-series count does not grow with `uid` |
+| Traces | Many distinct requests | No DN/filter/credential in spans/baggage |
+| Correlation ID | Malformed header | Replaced/rejected; raw header never logged |
+| Actuator | Under-privileged caller request | Endpoint details/metrics not leaked |
+| Log injection | Input with newlines/control chars | No forged log lines |
+| Secret incident | Marker detected in test sink | Alert/remediation identifies sink and retention |
 
-## 16. Checklist triển khai production
+## 16. Production Deployment Checklist
 
-- [ ] Log level mặc định phù hợp; không bật DEBUG/TRACE toàn bộ LDAP package.
-- [ ] Không log password, token, key, JNDI environment hoặc raw BindRequest.
-- [ ] Không log raw filter, full DN, bind DN hoặc attribute values theo mặc định.
-- [ ] Log event được xây từ allowlist, không serialize LDAP object.
-- [ ] Exception được phân loại; không ghi message/cause chain chưa redaction vào log chung.
-- [ ] Correlation ID được validate và không chứa PII.
-- [ ] Metric labels có cardinality thấp; không chứa uid, DN, filter hoặc request ID.
-- [ ] Trace spans không có payload, credentials hoặc PII trong baggage.
-- [ ] Health/readiness operation nhẹ, timeout rõ và không dùng credential người dùng.
-- [ ] Actuator/metrics endpoint được bảo vệ; không expose cấu hình/secret.
-- [ ] Log store có access control, encryption, retention và access audit.
-- [ ] Có marker tests kiểm tra log, trace, metrics, error response và archive.
-- [ ] Có runbook xử lý secret đã bị log và quy trình rotate/revoke.
+- [ ] Default log levels are appropriate; DEBUG/TRACE is not enabled across whole LDAP packages.
+- [ ] Passwords, tokens, keys, JNDI environments, and raw `BindRequest`s are never logged.
+- [ ] Raw filters, full DNs, bind DNs, and attribute values are not logged by default.
+- [ ] Log events are built from an allowlist rather than serializing LDAP objects.
+- [ ] Exceptions are classified; unredacted messages/cause chains are never written to general logs.
+- [ ] Correlation IDs are validated and contain no PII.
+- [ ] Metric labels have low cardinality; never include `uid`, DN, filter, or request ID.
+- [ ] Trace spans have no payloads, credentials, or PII in baggage.
+- [ ] Health/readiness operations are lightweight, bounded by timeouts, and never use user credentials.
+- [ ] Actuator/metrics endpoints are secured; configuration/secrets are never exposed.
+- [ ] Log stores enforce access control, encryption, retention, and access auditing.
+- [ ] Marker tests cover logs, traces, metrics, error responses, and archives.
+- [ ] Runbook exists for leaked secrets in logs along with rotate/revoke procedures.
 
-## 17. Tổng kết và bài tập tự luyện
+## 17. Summary and Practice Exercises
 
-Quan sát LDAP cần đủ thông tin để tìm ra **operation nào chậm, lỗi ở bước nào, directory nào bị ảnh hưởng và kết quả ra sao**. Những thông tin đó thường có thể lấy từ **operation name, directory alias, filter type, search scope, projection, duration, outcome, error category và correlation ID**. Không cần ghi password, raw filter, full DN hoặc toàn bộ LDAP attributes để đạt khả năng chẩn đoán tốt.
+LDAP observability needs enough signal to determine **which operation was slow, which step failed, which directory was affected, and what happened**. That information normally comes from **operation name, directory alias, filter type, search scope, projection, duration, outcome, error category, and correlation ID**. You do not need to log passwords, raw filters, full DNs, or full LDAP attributes to achieve strong diagnostic power.
 
-**Credentials tuyệt đối không được log.** Raw filter, DN và attribute values cũng cần được coi là dữ liệu nhạy cảm. Dùng allowlist event, exception classification, metrics labels có cardinality thấp, trace không chứa payload, health check có kiểm soát và restricted audit/diagnostic sink khi thực sự cần. Bảo vệ log bằng quyền truy cập, encryption, retention và kiểm thử marker trên toàn bộ telemetry pipeline.
+**Credentials must never be logged.** Raw filters, DNs, and attribute values must also be treated as sensitive data. Use allowlisted events, exception classification, low-cardinality metric labels, payload-free traces, bounded health checks, and restricted audit/diagnostic sinks when genuinely required. Protect logs with access controls, encryption, retention, and marker tests across the whole telemetry pipeline.
 
-**Bài tập:**
+**Exercises:**
 
-1. Liệt kê những trường có thể xuất hiện trong một LDAP SearchRequest và phân loại trường nào được log, trường nào không.
-2. Thiết kế một log event cho search theo uid mà không chứa uid, raw filter hoặc DN.
-3. Vì sao log exception bằng cách truyền cả Throwable vào logger có thể làm lộ dữ liệu directory?
-4. Viết metric timer cho search, bind và modify với tag có cardinality thấp.
-5. Giải thích vì sao hash username không phải correlation ID an toàn.
-6. Phân biệt application log, security audit và restricted diagnostic log.
-7. Thiết kế health check LDAP có timeout và tài khoản tối thiểu; giải thích vì sao không nên restart app khi directory tạm thời unavailable.
-8. Viết test marker để xác minh password giả không xuất hiện trong log, trace, metrics hoặc HTTP response.
-9. Khi cần bật DEBUG để điều tra lỗi, bạn sẽ giới hạn môi trường, thời gian và quyền truy cập như thế nào?
-10. Nếu phát hiện bind password đã được ghi vào archive, những bản sao và hành động nào cần được xem xét?
+1. List fields that can appear in an LDAP `SearchRequest` and classify which may be logged and which must not.
+2. Design a log event for searching by `uid` without containing `uid`, raw filter, or DN.
+3. Why can logging exceptions by passing the whole `Throwable` to a logger leak directory data?
+4. Write timer metrics for search, bind, and modify using low-cardinality tags.
+5. Explain why hashing a username is not a safe correlation ID.
+6. Distinguish application logs, security audit logs, and restricted diagnostic logs.
+7. Design an LDAP health check with timeouts and a least-privilege account; explain why apps should not restart when the directory is temporarily unavailable.
+8. Write a marker test verifying a synthetic password never appears in logs, traces, metrics, or HTTP responses.
+9. When DEBUG must be enabled to investigate an issue, how will you constrain scope, duration, and access?
+10. If a bind password is discovered in log archives, which copies and remediation actions must be reviewed?
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html) — cấu hình logging và log levels.
-- [Spring Boot Actuator — Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — exposure và bảo vệ endpoint.
-- [Spring Boot Actuator — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — tích hợp Micrometer và metrics.
-- [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/) — Timer, MeterRegistry, tags và cardinality.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — LdapTemplate, query builder và LDAP operations.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — dữ liệu không nên log, kiểm soát truy cập và xử lý log.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — lưu trữ, truy cập và xoay vòng secrets.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — LDAP Bind/Search requests và response.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html) — logging configuration and log levels.
+- [Spring Boot Actuator — Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — endpoint exposure and protection.
+- [Spring Boot Actuator — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — Micrometer integration and metrics.
+- [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/) — `Timer`, `MeterRegistry`, tags, and cardinality.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — `LdapTemplate`, query builder, and LDAP operations.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — data not to log, access controls, and log handling.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — secret storage, access, and rotation.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — LDAP Bind/Search requests and responses.

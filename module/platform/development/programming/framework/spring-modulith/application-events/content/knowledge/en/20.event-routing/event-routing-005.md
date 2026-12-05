@@ -1,24 +1,24 @@
 # Partition key
 
-Khi một ứng dụng phát nhiều event cùng lúc, hệ thống cần quyết định event nào đi tới partition, queue hoặc consumer nào. Quyết định này ảnh hưởng trực tiếp tới thứ tự xử lý, khả năng mở rộng và phân phối tải. Partition key là giá trị ổn định được dùng để gom các event có quan hệ với nhau vào cùng một vùng xử lý.
+When an application emits many events concurrently, the system must decide which partition, queue, or consumer each event goes to. That decision directly impacts processing order, scalability, and load distribution. A partition key is a stable value used to group related events into the same processing lane.
 
-Trong hệ thống Spring Modulith, cần phân biệt hai lớp định tuyến. Ở bên trong ứng dụng, Spring Modulith phân phối application event tới các listener đã đăng ký theo kiểu event và ranh giới module. Khi event được externalize ra message broker như Kafka, partition key thuộc lớp vận chuyển và quyết định cách broker phân vùng thông điệp. Một partition key được chọn tốt giúp giữ thứ tự trong phạm vi nghiệp vụ cần thiết mà vẫn phân phối tải giữa các partition.
+In a Spring Modulith system, distinguish between two routing layers. Inside the application, Spring Modulith delivers application events to registered listeners based on event type and module boundaries. When events are externalized to a message broker such as Kafka, the partition key belongs to the transport layer and determines how the broker partitions messages. A well-chosen partition key preserves ordering within the required business scope while distributing load across partitions.
 
-Bài này giải thích cách chọn partition key theo aggregate, tenant và yêu cầu thứ tự; cách đưa key vào luồng event; các giới hạn khi thay đổi số partition; cách xử lý hot partition, duplicate và schema; cùng những kiểm thử cần có.
+This article explains how to choose partition keys by aggregate, tenant, and ordering needs; how to carry keys through the event pipeline; constraints when changing partition counts; how to handle hot partitions, duplicates, and schemas; and what tests to write.
 
-## 1. Partition key giải quyết vấn đề gì?
+## 1. What problem does a partition key solve?
 
-Giả sử hệ thống xử lý các event OrderPlaced, PaymentCaptured và OrderShipped. Với cùng một đơn hàng, nghiệp vụ có thể yêu cầu các event được xử lý theo thứ tự phát sinh. Trong khi đó, event của những đơn hàng khác nhau có thể xử lý song song.
+Suppose a system processes `OrderPlaced`, `PaymentCaptured`, and `OrderShipped` events. For a single order, the business may require events to be processed in the order they occurred. Meanwhile, events for different orders can be processed in parallel.
 
-Nếu mọi event được gửi vào một partition duy nhất, thứ tự dễ quản lý nhưng thông lượng bị giới hạn bởi một luồng xử lý. Nếu phân phối ngẫu nhiên vào nhiều partition, hệ thống có thể tăng mức song song nhưng các event của cùng đơn hàng có thể tới những consumer khác nhau và hoàn tất không đúng thứ tự.
+If all events are sent into a single partition, ordering is easy to manage, but throughput is bottlenecked by a single processing stream. If distributed randomly across multiple partitions, concurrency improves, yet events for the same order can reach different consumers and complete out of order.
 
-Partition key tạo ra quy tắc nhóm:
+A partition key establishes a grouping rule:
 
-- Các event có cùng key được đưa về cùng partition theo thuật toán phân vùng của broker.
-- Các key khác nhau có thể được phân phối lên các partition khác nhau.
-- Với broker bảo đảm thứ tự trong từng partition như Kafka, event của cùng key có thể được đọc theo thứ tự ghi trong partition đó.
+- Events with the same key are routed to the same partition by the broker's partitioning algorithm.
+- Different keys can be distributed across different partitions.
+- On brokers that guarantee ordering within each partition such as Kafka, events sharing a key can be read in the order they were written to that partition.
 
-Ví dụ, dùng orderId làm key:
+For example, using `orderId` as the key:
 
 ~~~text
 Partition 0: order-A / OrderPlaced
@@ -32,25 +32,25 @@ Partition 2: order-C / OrderPlaced
               order-C / PaymentCaptured
 ~~~
 
-Các event của order-A cùng đi vào partition 0; order-B và order-C có thể được xử lý độc lập ở partition khác. Việc chọn partition cụ thể trong ví dụ chỉ minh họa; broker quyết định bằng partitioner và cấu hình thực tế.
+Events for `order-A` all land in partition 0; `order-B` and `order-C` can be processed independently in other partitions. The specific partition assignments in the example are illustrative; the broker determines actual placement using the partitioner and runtime configuration.
 
-Partition key không làm cho toàn hệ thống có thứ tự toàn cục. Nó xác định phạm vi event cần được gom cùng nhau để broker có thể bảo đảm thứ tự trong phạm vi partition.
+A partition key does not impose global ordering across the entire system. It defines the scope of events that must be grouped together so the broker can guarantee ordering within a partition.
 
-## 2. Phân biệt định tuyến module và phân vùng broker
+## 2. Distinguishing module routing and broker partitioning
 
-Spring Modulith tổ chức module dựa trên ranh giới nghiệp vụ. ApplicationEventPublisher phát event trong ứng dụng, còn các listener như @ApplicationModuleListener nhận event phù hợp. Event Publication Registry có thể theo dõi publication cho từng listener và hỗ trợ phục hồi publication chưa hoàn tất.
+Spring Modulith organizes modules around business boundaries. `ApplicationEventPublisher` publishes events inside the application, while listeners such as `@ApplicationModuleListener` receive matching events. The Event Publication Registry can track publications per listener and support recovering incomplete publications.
 
-Các cơ chế đó không tự động phân phối listener theo partition key. Trong luồng nội bộ, việc listener nào nhận event được xác định bởi loại event và cấu hình listener. Nếu listener chạy bất đồng bộ, thứ tự và concurrency phụ thuộc cơ chế thực thi cùng thiết kế ứng dụng.
+Those mechanisms do not automatically distribute listeners by partition key. In the internal flow, which listener receives an event is determined by event type and listener configuration. If a listener runs asynchronously, ordering and concurrency depend on the execution mechanism and application design.
 
-Khi event được chuyển qua ranh giới tiến trình tới broker, partition key mới tham gia quyết định partition hoặc nhóm xử lý. Một luồng điển hình:
+Only when an event crosses process boundaries to a broker does the partition key participate in selecting a partition or processing group. A typical flow:
 
 ~~~mermaid
 flowchart LR
-    A[Module nghiệp vụ] --> B[Application event]
+    A[Business module] --> B[Application event]
     B --> C[Event Publication Registry]
-    C --> D[Externalization hoặc outbox relay]
+    C --> D[Externalization or outbox relay]
     D --> E[Message broker]
-    E --> F[Partitioner dùng partition key]
+    E --> F[Partitioner uses partition key]
     F --> G[Partition 0]
     F --> H[Partition 1]
     F --> I[Partition 2]
@@ -59,24 +59,24 @@ flowchart LR
     I --> J
 ~~~
 
-Ví dụ, module Order phát OrderPlaced. Một listener nội bộ có thể cập nhật read model trong cùng ứng dụng. Nếu event cần gửi tới các service bên ngoài, adapter hoặc relay chuyển nó thành message có key là orderId. Cùng một event có thể phục vụ cả listener nội bộ và luồng externalization; hai đường giao event có thể có semantics, retry và trạng thái khác nhau.
+For instance, the Order module publishes `OrderPlaced`. An internal listener may update a read model within the same application. If the event needs to reach external services, an adapter or relay converts it into a message keyed by `orderId`. The same event can serve both internal listeners and the externalization pipeline; the two delivery paths may have different semantics, retries, and states.
 
-Không nên gán ý nghĩa partition key cho @ApplicationModuleListener nếu implementation không sử dụng key đó. Hãy đặt key ở lớp transport khi tạo message cho broker.
+Do not ascribe partition-key semantics to `@ApplicationModuleListener` if the implementation does not use that key. Set the key at the transport layer when constructing messages for the broker.
 
-## 3. Chọn partition key theo aggregate
+## 3. Choosing partition keys by aggregate
 
-### 3.1. Aggregate ID là lựa chọn mặc định tốt
+### 3.1. Aggregate ID is a strong default
 
-Nếu cần giữ thứ tự các thay đổi của cùng một aggregate, dùng aggregate ID làm partition key. Ví dụ:
+When changes to the same aggregate must stay ordered, use the aggregate ID as the partition key. For example:
 
-- orderId cho vòng đời đơn hàng.
-- accountId cho các thay đổi số dư tài khoản.
-- shipmentId cho các cập nhật vận chuyển.
-- customerId nếu các event cần thứ tự ở phạm vi khách hàng.
+- `orderId` for the order lifecycle.
+- `accountId` for account balance changes.
+- `shipmentId` for shipping updates.
+- `customerId` if events require customer-level ordering.
 
-Key nên phản ánh đúng phạm vi mà nghiệp vụ yêu cầu tuần tự hóa. Nếu hai event chỉ cần thứ tự trong cùng một đơn hàng, không cần dùng customerId khiến mọi đơn hàng của một khách hàng bị gom vào cùng partition.
+The key should match the exact scope that the business requires to be serialized. If two events only need ordering within the same order, avoid using `customerId`, which would force every order from a customer into the same partition.
 
-Ví dụ event có định danh aggregate và sequence:
+Example of an event carrying an aggregate identifier and sequence:
 
 ~~~java
 public record OrderEvent(
@@ -88,7 +88,7 @@ public record OrderEvent(
 ) {}
 ~~~
 
-Khi chuyển event sang Kafka, adapter dùng orderId làm key:
+When sending the event to Kafka, the adapter uses `orderId` as the key:
 
 ~~~java
 @Component
@@ -111,66 +111,66 @@ class OrderEventPublisher {
 }
 ~~~
 
-Ví dụ dùng Spring Kafka để minh họa cách truyền key. Serializer, topic, broker acknowledgement và xử lý lỗi cần cấu hình theo ứng dụng. Nếu dùng Spring Modulith externalization hoặc outbox relay, hãy chuyển partition key từ event/metadata sang message record tại adapter tương ứng; chi tiết API phụ thuộc integration và phiên bản thư viện.
+This example uses Spring Kafka to illustrate passing the key. Serializers, topics, broker acknowledgements, and error handling must be configured per application. If using Spring Modulith externalization or an outbox relay, propagate the partition key from the event/metadata to the message record at the corresponding adapter; exact APIs depend on the integration and library version.
 
-### 3.2. Key phải ổn định qua vòng đời event
+### 3.2. Keys must remain stable across the event lifecycle
 
-Các event cùng aggregate phải tạo ra cùng một key. Không dùng giá trị thay đổi theo từng lần publish như timestamp, random UUID mới hoặc ID của lần retry.
+Events for the same aggregate must produce the exact same key. Do not use values that change on each publish attempt, such as timestamps, new random UUIDs, or retry attempt IDs.
 
-Key cần được xác định một lần từ dữ liệu nghiệp vụ có định danh ổn định. Khi retry hoặc replay, dùng lại key gốc. Nếu tạo key mới cho mỗi lần gửi, broker có thể đưa cùng event vào partition khác, làm mất tính tuần tự mong muốn.
+The key should be derived once from business data with a stable identifier. On retry or replay, reuse the original key. Generating a fresh key on each send can cause the broker to place the same event in a different partition, breaking the desired ordering.
 
-Đối với event được lưu trong outbox, có thể lưu aggregate_id riêng và dùng nó làm key khi relay gửi message. Không nên suy ra key từ JSON payload bằng cách parse tùy tiện ở nhiều nơi; hãy có một quy tắc mapping tập trung và được kiểm thử.
+For events persisted in an outbox, you can store `aggregate_id` separately and use it as the key when the relay sends the message. Avoid extracting keys by ad-hoc JSON payload parsing scattered across multiple places; maintain a single centralized, tested mapping rule.
 
-### 3.3. Key khác event ID
+### 3.3. Key vs. event ID
 
-Event ID định danh một lần phát sinh event và thường được dùng cho deduplication. Partition key xác định nhóm event cần cùng partition. Hai giá trị này có mục đích khác nhau:
+An event ID identifies a single event occurrence and is typically used for deduplication. A partition key identifies the group of events that belong on the same partition. These two values serve different purposes:
 
-| Giá trị | Ví dụ | Mục đích |
+| Value | Example | Purpose |
 |---|---|---|
-| eventId | evt-7f... | Nhận diện event, chống xử lý trùng |
-| aggregateId | order-42 | Gom các event của một aggregate vào cùng partition |
-| correlationId | checkout-91 | Liên kết các bước trong một luồng nghiệp vụ |
-| causationId | evt-previous | Chỉ ra event/command gây ra event hiện tại |
+| eventId | evt-7f... | Identifies the event, prevents duplicate processing |
+| aggregateId | order-42 | Groups events of one aggregate onto the same partition |
+| correlationId | checkout-91 | Links steps across a business flow |
+| causationId | evt-previous | Points to the event/command that caused the current event |
 
-Không dùng eventId làm partition key nếu mục tiêu là giữ thứ tự theo aggregate; mỗi event có eventId khác nhau nên sẽ không được gom chung.
+Do not use `eventId` as the partition key if the goal is preserving per-aggregate order; each event has a distinct `eventId`, so events will not be grouped together.
 
-## 4. Chọn phạm vi key: aggregate, tenant hay kết hợp?
+## 4. Choosing key scope: aggregate, tenant, or composite?
 
-Không có một key đúng cho mọi ứng dụng. Hãy chọn phạm vi nhỏ nhất vẫn đáp ứng yêu cầu thứ tự và cô lập tải.
+No single key fits every application. Pick the narrowest scope that still satisfies ordering requirements and load isolation.
 
-| Partition key | Khi phù hợp | Rủi ro |
+| Partition key | When appropriate | Risk |
 |---|---|---|
-| aggregateId | Cần thứ tự trong một đơn hàng/tài khoản/giao dịch | Nhiều aggregate nóng có thể lệch tải |
-| tenantId | Mọi event của tenant cần tuần tự hoặc tenant là đơn vị xử lý | Tenant lớn có thể tạo hot partition |
-| tenantId + aggregateId | Cần tránh trùng ID giữa tenant và giữ thứ tự trong aggregate | Cần chuẩn hóa cách tạo composite key |
-| customerId | Các aggregate của một khách hàng phải được xử lý tuần tự | Một khách hàng hoạt động nhiều có thể tạo điểm nóng |
-| eventId | Chỉ khi không cần gom event theo aggregate | Không giữ thứ tự theo nghiệp vụ |
+| aggregateId | Ordering is needed within one order/account/transaction | Hot aggregates can skew load |
+| tenantId | All events of a tenant must be sequential or tenant is the unit of processing | A large tenant can create a hot partition |
+| tenantId + aggregateId | Avoid ID collisions across tenants while preserving per-aggregate order | Composite key formatting must be normalized |
+| customerId | Aggregates belonging to one customer must be processed sequentially | A highly active customer can create a hotspot |
+| eventId | Only when no per-aggregate grouping is needed | Does not preserve business ordering |
 
-Với multi-tenant, nếu aggregate ID chỉ duy nhất trong phạm vi tenant, composite key có thể là:
+In multi-tenant systems, if aggregate IDs are only unique within a tenant, a composite key can be:
 
 ~~~java
 String partitionKey = tenantId + ":" + orderId;
 ~~~
 
-Nếu aggregate ID đã duy nhất toàn hệ thống và tenant không phải phạm vi tuần tự hóa, có thể chỉ dùng aggregate ID. Tránh đưa tenant vào key chỉ vì hệ thống có nhiều tenant; mỗi key nên có lý do nghiệp vụ.
+If aggregate IDs are globally unique and the tenant is not the serialization boundary, using just the aggregate ID is sufficient. Avoid adding the tenant into the key solely because the system is multi-tenant; every key component should have a business reason.
 
-Composite key cần chuẩn hóa encoding để tránh nhập nhằng. Nếu thành phần có thể chứa dấu phân cách, hãy dùng định dạng có escaping, length-prefix hoặc encoding ổn định. Không để các giá trị như tenant-a:order-b được tạo từ hai cách serialize khác nhau.
+Composite keys need normalized encoding to prevent ambiguity. If components can contain delimiters, use a format with escaping, length-prefixing, or deterministic encoding. Never allow values like `tenant-a:order-b` to be produced by two inconsistent serialization schemes.
 
-## 5. Kafka partitioning và bảo đảm thứ tự
+## 5. Kafka partitioning and ordering guarantees
 
-Kafka lưu message trong topic theo partition. Producer gửi key và partitioner chọn partition tương ứng. Với partitioner mặc định, các message có cùng key thường được ánh xạ tới cùng partition khi cấu hình partition count và thuật toán không thay đổi.
+Kafka stores messages in a topic split by partitions. Producers send a key and the partitioner picks the corresponding partition. With the default partitioner, messages with the same key typically map to the same partition as long as partition count and algorithm remain unchanged.
 
-Trong một partition, Kafka giữ thứ tự offset. Consumer đọc partition theo thứ tự đó. Trong consumer group, tại một thời điểm một partition được gán cho một consumer trong group. Vì vậy, nếu mọi event của một aggregate cùng key và cùng partition, consumer group có thể xử lý chúng theo thứ tự đọc của partition.
+Within a partition, Kafka maintains offset order. Consumers read the partition in that order. In a consumer group, a partition is assigned to one consumer in the group at a time. Therefore, if all events for an aggregate share the same key and land in the same partition, the consumer group can process them in the partition's read order.
 
-Tuy nhiên, cần phân biệt ba khái niệm:
+However, distinguish three concepts:
 
-- Thứ tự ghi: thứ tự message được broker append vào partition.
-- Thứ tự đọc: consumer nhận message theo offset trong partition.
-- Thứ tự hoàn tất nghiệp vụ: thời điểm side effect của consumer thực sự commit.
+- Write order: the order in which messages are appended to the partition by the broker.
+- Read order: the order in which a consumer receives messages by offset within the partition.
+- Business completion order: the order in which consumer side effects actually commit.
 
-Nếu consumer xử lý bất đồng bộ nhiều message trong cùng partition rồi commit kết quả không theo thứ tự, thứ tự hoàn tất nghiệp vụ có thể khác thứ tự đọc. Khi nghiệp vụ yêu cầu tuần tự, consumer cần xử lý tuần tự trong partition hoặc dùng cơ chế sequence/version để phát hiện và chặn event đến sai thứ tự.
+If a consumer processes multiple messages from the same partition asynchronously and commits results out of order, business completion order can diverge from read order. When the business requires sequential execution, the consumer must process sequentially within the partition or use sequence/version checks to detect and reject out-of-order events.
 
-Một consumer có thể kiểm tra orderVersion:
+A consumer can validate `orderVersion`:
 
 ~~~java
 @Transactional
@@ -178,7 +178,7 @@ public void handle(OrderEvent event) {
     OrderProjection projection = projections.get(event.orderId());
 
     if (event.orderVersion() <= projection.version()) {
-        return; // event cũ hoặc đã được áp dụng
+        return; // stale or already applied event
     }
 
     if (event.orderVersion() != projection.version() + 1) {
@@ -194,66 +194,66 @@ public void handle(OrderEvent event) {
 }
 ~~~
 
-Ví dụ này giả định projection bắt đầu từ version liên tục và mọi version đều được phát. Nếu event được lọc hoặc snapshot đã nhảy version, cần điều chỉnh quy tắc sequence tương ứng. Không nên dùng timestamp thay thế cho version nếu aggregate có sequence đáng tin cậy.
+This example assumes projections start from contiguous versions and every version is published. If events are filtered or snapshots skip versions, adjust the sequence rule accordingly. Avoid substituting timestamps for versions when an aggregate has a reliable sequence.
 
-## 6. Số partition và thay đổi partition count
+## 6. Partition count and changing partition count
 
-Số partition ảnh hưởng tới mức song song tối đa, khả năng phân phối tải và ánh xạ key. Tăng partition count có thể giúp tăng concurrency, nhưng không phải thao tác trung tính đối với ordering.
+Partition count affects maximum concurrency, load distribution, and key mapping. Increasing partition count can raise concurrency, but it is not neutral with respect to ordering.
 
-Với partitioner dựa trên hash(key) modulo số partition, khi số partition thay đổi, cùng một key có thể được ánh xạ tới partition khác. Message cũ vẫn nằm ở partition cũ, message mới có thể sang partition mới. Consumer đọc hai partition độc lập, vì vậy không còn một luồng offset duy nhất bảo đảm thứ tự giữa toàn bộ lịch sử của key đó.
+With a partitioner based on `hash(key) modulo partitionCount`, changing the partition count can map the same key to a different partition. Older messages stay on the old partition, while new messages may go to a new partition. Consumers read the two partitions independently, so there is no longer a single offset stream guaranteeing order across the entire history of that key.
 
-Trước khi tăng partition count cho topic cần thứ tự theo aggregate, hãy đánh giá:
+Before increasing the partition count of a topic that needs per-aggregate ordering, evaluate:
 
-- Có thể chấp nhận thay đổi thứ tự trong giai đoạn chuyển đổi không?
-- Có cần drain hoặc pause producer trước khi thay đổi không?
-- Có thể tạo topic phiên bản mới và chuyển đổi theo checkpoint không?
-- Consumer có kiểm tra aggregate sequence để phát hiện event đến sai thứ tự không?
-- Các hệ thống downstream có dựa vào thứ tự broker hay có cơ chế version riêng?
+- Can ordering anomalies during the transition window be tolerated?
+- Do producers need to be drained or paused before the change?
+- Can you create a new versioned topic and cut over at a checkpoint?
+- Do consumers check aggregate sequence numbers to detect out-of-order events?
+- Do downstream systems rely on broker ordering or maintain their own versioning?
 
-Nếu cần giữ thứ tự nghiêm ngặt qua nhiều năm, phải có kế hoạch partitioning và migration từ đầu. Một lựa chọn là dùng topic mới với quy tắc phân vùng mới, replay/catch-up có kiểm soát rồi chuyển consumer. Chi tiết triển khai phụ thuộc broker và yêu cầu downtime.
+If strict ordering must hold over years, plan partitioning and migration strategies upfront. One option is introducing a new topic with the new partitioning scheme, performing controlled replay/catch-up, and switching consumers. Implementation details depend on the broker and downtime tolerances.
 
-Không chọn số partition chỉ dựa trên số consumer mong muốn. Hãy cân nhắc thông lượng, kích thước message, số aggregate hoạt động đồng thời, độ trễ và chi phí quản trị.
+Do not pick a partition count solely from the desired number of consumers. Weigh throughput, message size, concurrently active aggregates, latency, and operational overhead.
 
-## 7. Hot partition và phân phối tải
+## 7. Hot partitions and load distribution
 
-Partition key tốt giữ thứ tự nhưng cũng có thể tạo hot partition. Nếu một key phát sinh lượng event lớn hơn nhiều key khác, toàn bộ event của key đó dồn về một partition. Tăng số consumer không giúp xử lý nhanh hơn nếu partition nóng vẫn chỉ được một consumer trong group sở hữu tại một thời điểm.
+A good partition key preserves ordering, yet it can also create a hot partition. If one key generates far more events than others, all events for that key funnel into a single partition. Adding more consumers will not speed up processing if that hot partition can still only be owned by one consumer in the group at a time.
 
-Dấu hiệu hot partition:
+Signs of a hot partition:
 
-- Một partition có lag cao trong khi các partition khác gần như rỗng.
-- Throughput hoặc byte rate chênh lệch lớn giữa các partition.
-- Consumer xử lý một số key chiếm phần lớn thời gian.
-- Một tenant hoặc aggregate tạo lượng event vượt xa phần còn lại.
+- One partition exhibits high lag while other partitions remain nearly empty.
+- Throughput or byte rate varies dramatically across partitions.
+- Consumers spend most of their time processing a handful of keys.
+- One tenant or aggregate produces far more events than the rest.
 
-Các cách xử lý:
+Mitigation approaches:
 
-1. Đo phân phối key trước khi thay đổi chiến lược.
-2. Xác định liệu thứ tự cần thiết ở phạm vi aggregate, tenant hay toàn bộ entity.
-3. Nếu key quá rộng, thu hẹp phạm vi tuần tự hóa, ví dụ từ customerId xuống orderId khi nghiệp vụ cho phép.
-4. Nếu một aggregate thực sự cần thông lượng rất cao, xem xét chia nhỏ aggregate hoặc thiết kế luồng xử lý theo sequence có kiểm soát.
-5. Tách luồng event có đặc tính tải khác nhau sang topic riêng nếu điều đó phản ánh ranh giới nghiệp vụ rõ ràng.
+1. Measure key distribution before changing strategies.
+2. Verify whether ordering is truly required at the aggregate, tenant, or full-entity level.
+3. If the key is too broad, narrow the serialization scope, such as moving from `customerId` down to `orderId` when business rules permit.
+4. If a single aggregate genuinely demands very high throughput, consider splitting the aggregate or designing a sequence-controlled pipeline.
+5. Separate event streams with vastly different load profiles into dedicated topics when doing so aligns with clear business boundaries.
 
-Không thêm random suffix vào key chỉ để chia tải nếu các event của cùng aggregate phải có thứ tự. Làm vậy sẽ phân tán cùng một aggregate ra nhiều partition. Chỉ dùng sharding key có suffix khi có một cơ chế sequence/merge rõ ràng ở phía consumer và nghiệp vụ chấp nhận sự phức tạp đó.
+Do not append a random suffix to a key solely to spread load if events for the same aggregate must stay ordered. Doing so scatters the same aggregate across multiple partitions. Only use suffixed sharding keys when the consumer implements an explicit sequence/merge mechanism and the business accepts that complexity.
 
-## 8. Null key, key thay đổi và duplicate
+## 8. Null keys, changing keys, and duplicates
 
-### 8.1. Null key
+### 8.1. Null keys
 
-Nếu producer gửi message không có key, partitioner có thể phân phối theo round-robin, sticky hoặc thuật toán cụ thể của client. Cách phân phối này phù hợp khi không cần thứ tự theo aggregate, nhưng không bảo đảm các event liên quan được gom cùng partition.
+If a producer sends a message without a key, the partitioner may distribute it using round-robin, sticky partitioning, or a client-specific strategy. This works when per-aggregate ordering is unnecessary, but offers no guarantee that related events land in the same partition.
 
-Với luồng cần ordering, hãy từ chối hoặc cảnh báo event thiếu key trước khi gửi. Đừng âm thầm thay key bằng eventId hoặc timestamp.
+For streams requiring ordering, reject or alert on events missing a key before sending. Do not silently substitute `eventId` or a timestamp as the key.
 
-### 8.2. Key thay đổi
+### 8.2. Changing keys
 
-Một aggregate cần có key ổn định. Nếu key đổi giữa các phiên bản ứng dụng, event trước và sau thay đổi có thể nằm ở hai partition khác nhau. Khi thay đổi định danh hoặc chiến lược key, cần migration plan và kiểm tra sequence.
+An aggregate needs a stable key. If the key changes across application versions, events before and after the change can land on two different partitions. When changing identifiers or key strategies, prepare a migration plan and verify sequences.
 
-Nếu aggregate được hợp nhất hoặc chuyển tenant, hãy xác định mốc chuyển đổi và cách xử lý event cũ. Có thể cần lưu key version hoặc routing metadata để relay biết event thuộc chính sách nào.
+If aggregates are merged or moved across tenants, define a cutover point and how older events are handled. You may need to store a key version or routing metadata so the relay knows which policy applies to each event.
 
-### 8.3. Duplicate vẫn có thể xảy ra
+### 8.3. Duplicates can still occur
 
-Partition key không phải idempotency key và không ngăn broker hoặc producer gửi trùng. Retry sau timeout có thể tạo duplicate; consumer vẫn cần eventId và deduplication.
+A partition key is not an idempotency key and does not stop brokers or producers from sending duplicates. Retries after timeouts can create duplicates; consumers still need `eventId` and deduplication.
 
-Một bảng processed_event có thể dùng unique constraint theo consumer và event ID:
+A `processed_event` table can enforce a unique constraint by consumer and event ID:
 
 ~~~sql
 CREATE TABLE processed_event (
@@ -264,28 +264,28 @@ CREATE TABLE processed_event (
 );
 ~~~
 
-Ghi nhận event ID và side effect database trong cùng transaction. Nếu consumer gọi dịch vụ ngoài, dùng idempotency key riêng cho API đó hoặc đối soát trước khi gửi lại. Partition key chỉ giúp nhóm và sắp xếp event trong phạm vi partition.
+Record the event ID and database side effects in the same transaction. If the consumer calls an external service, pass a dedicated idempotency key to that API or reconcile before retrying. A partition key only groups and orders events within a partition.
 
-## 9. Partition key trong các broker khác nhau
+## 9. Partition keys across different brokers
 
-Thuật ngữ và semantics không giống nhau ở mọi broker.
+Terminology and semantics differ across brokers.
 
-| Hệ thống | Cơ chế tương ứng | Cần lưu ý |
+| System | Equivalent mechanism | Things to note |
 |---|---|---|
-| Apache Kafka | Message key và partitioner | Cùng key thường ánh xạ tới cùng partition; ordering nằm trong partition |
-| RabbitMQ | Routing key kết hợp exchange và binding | Routing key chọn queue theo loại exchange; không tự tạo ordering theo aggregate trên nhiều consumer |
-| Amazon SQS FIFO | MessageGroupId | Message cùng group được xử lý theo thứ tự trong group; group khác có thể xử lý song song |
-| Các broker/sharding khác | Routing key hoặc shard key | Phải kiểm tra quy tắc hash, ordering, redelivery và giới hạn concurrency của sản phẩm |
+| Apache Kafka | Message key and partitioner | Same key typically maps to the same partition; ordering is per partition |
+| RabbitMQ | Routing key combined with exchange and bindings | Routing key selects queues per exchange type; does not automatically preserve per-aggregate ordering across multiple consumers |
+| Amazon SQS FIFO | MessageGroupId | Messages in the same group are processed in order within that group; different groups can run concurrently |
+| Other brokers/sharding | Routing key or shard key | Must check the product's hashing, ordering, redelivery, and concurrency limits |
 
-Không chuyển nguyên khái niệm Kafka partition key sang RabbitMQ routing key. Với RabbitMQ, routing key là chuỗi dùng để exchange định tuyến message tới queue theo binding; nó không nhất thiết là khóa phân vùng ổn định. Với SQS FIFO, MessageGroupId thể hiện nhóm thứ tự và có semantics riêng của dịch vụ.
+Do not map the Kafka partition key concept directly onto a RabbitMQ routing key. In RabbitMQ, the routing key is a string used by an exchange to route messages to queues via bindings; it is not necessarily a stable partitioning key. In SQS FIFO, `MessageGroupId` represents an ordering group and carries service-specific semantics.
 
-Khi viết adapter, đặt tên field theo khái niệm trung lập như routingKey hoặc orderingKey ở domain/transport boundary, rồi ánh xạ sang message key, routing key hoặc MessageGroupId theo broker. Tài liệu và test cần ghi rõ semantics cụ thể.
+When writing adapters, name fields using neutral concepts like `routingKey` or `orderingKey` at the domain/transport boundary, then map them to message keys, routing keys, or `MessageGroupId` per broker. Documentation and tests should explicitly specify the exact semantics.
 
-## 10. Kết hợp partition key với outbox và Spring Modulith
+## 10. Combining partition keys with outbox and Spring Modulith
 
-Trong ứng dụng Spring Modulith, service nghiệp vụ có thể publish application event trong transaction. Nếu event cần được chuyển tới broker đáng tin cậy, transactional outbox lưu event cùng transaction nghiệp vụ. Relay đọc outbox rồi gửi message với key đã chọn.
+In a Spring Modulith application, a business service can publish application events inside a transaction. When events must be delivered reliably to a broker, a transactional outbox persists events in the same business transaction. A relay reads the outbox and dispatches messages with the chosen key.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -311,7 +311,7 @@ public UUID place(PlaceOrderCommand command) {
 }
 ~~~
 
-Relay lấy aggregate ID từ bản ghi outbox làm key:
+The relay takes the aggregate ID from the outbox record as the key:
 
 ~~~java
 public void publish(OutboxRecord record) {
@@ -325,73 +325,73 @@ public void publish(OutboxRecord record) {
 }
 ~~~
 
-Để giữ thứ tự của cùng aggregate, relay còn phải tránh gửi version sau trước version trước. Chỉ dùng key không bảo đảm thứ tự nếu nhiều relay gửi đồng thời và gửi event của cùng aggregate theo thứ tự khác nhau. Có thể claim theo aggregate, serialize việc gửi theo key hoặc để consumer kiểm tra sequence và xử lý gap.
+To preserve order for the same aggregate, the relay must also avoid sending a later version before an earlier version. A key alone does not guarantee order if multiple relays send concurrently and dispatch events for the same aggregate out of order. You can claim per aggregate, serialize sending per key, or let consumers verify sequence numbers and handle gaps.
 
-Nếu ứng dụng dùng Event Publication Registry cho listener nội bộ, publication hoàn tất của listener nội bộ không đồng nghĩa broker đã nhận integration event. Hai luồng cần metric, retry và trạng thái riêng. Nếu dùng externalization tích hợp sẵn, xác minh cách adapter xác định destination, key và acknowledgement theo đúng phiên bản thư viện.
+If the application uses the Event Publication Registry for internal listeners, a completed publication for an internal listener does not mean the broker has received the integration event. The two streams need separate metrics, retries, and states. If using built-in externalization, verify how the adapter resolves destinations, keys, and acknowledgements for your exact library version.
 
-## 11. Quan sát phân vùng và vận hành
+## 11. Observing partitioning and operations
 
-Để biết partition key có hoạt động đúng, quan sát ở cả producer, broker và consumer.
+To verify that partition keys are working properly, observe producer, broker, and consumer together.
 
 **Producer:**
 
-- Tỷ lệ event thiếu key hoặc key không hợp lệ.
-- Số lượng key khác nhau và phân phối event theo key.
-- Tỷ lệ lỗi gửi, retry và thời gian chờ acknowledgement.
-- Số event theo event type, tenant và aggregate.
+- Rate of events missing keys or carrying invalid keys.
+- Number of distinct keys and event distribution per key.
+- Send error rate, retries, and time waiting for acknowledgement.
+- Event counts by event type, tenant, and aggregate.
 
 **Broker:**
 
-- Message rate và byte rate theo partition.
-- Partition leader/replica health nếu broker có khái niệm tương ứng.
-- Retention, under-replicated partitions và lỗi publish.
-- Consumer lag theo partition.
+- Message rate and byte rate per partition.
+- Partition leader/replica health if the broker exposes those concepts.
+- Retention, under-replicated partitions, and publish errors.
+- Consumer lag per partition.
 
 **Consumer:**
 
-- Throughput, latency và lỗi theo partition.
-- Aggregate sequence gap hoặc event đến sai thứ tự.
-- Duplicate bị loại qua idempotency.
-- Số key hoặc aggregate chiếm phần lớn thời gian xử lý.
+- Throughput, latency, and errors per partition.
+- Aggregate sequence gaps or out-of-order events.
+- Duplicates filtered out via idempotency.
+- Keys or aggregates consuming the majority of processing time.
 
-Không log toàn bộ payload chỉ để tìm partition key. Ghi key hoặc hash an toàn, eventId, aggregateId, sequence, partition và correlationId để truy vết. Nếu key chứa dữ liệu nhạy cảm, dùng ID opaque hoặc hash ổn định; không dùng email, số điện thoại hay thông tin cá nhân làm key.
+Do not log full payloads just to find a partition key. Log the key or a safe hash, `eventId`, `aggregateId`, sequence, partition, and `correlationId` for tracing. If a key contains sensitive data, use opaque IDs or stable hashes; never use email addresses, phone numbers, or personal data as keys.
 
-Khi phát hiện một partition nóng, hãy so sánh phân phối key trước khi tăng partition count hoặc thay đổi partitioner. Một thay đổi key có thể ảnh hưởng thứ tự và cần migration như thay đổi hợp đồng message.
+When spotting a hot partition, compare key distribution before increasing partition counts or changing the partitioner. Changing a key can affect ordering and requires a migration just like a message contract change.
 
-## 12. Kiểm thử chiến lược partition key
+## 12. Testing a partition key strategy
 
-Các test cần chứng minh quy tắc key ổn định và thứ tự được giữ trong phạm vi yêu cầu.
+Tests should prove that key derivation is deterministic and ordering holds within the required scope.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Hai event của cùng aggregate | Cùng key được tạo ra |
-| Event của hai aggregate khác nhau | Key khác nhau theo quy tắc đã chọn |
-| Retry cùng event | Key giữ nguyên qua các lần gửi |
-| Replay từ outbox | Key được lấy từ metadata gốc, không tạo mới |
-| Event thiếu aggregate ID | Bị từ chối hoặc đưa vào luồng lỗi theo chính sách |
-| Tenant có ID trùng nhau | Composite key không gây va chạm |
-| Key chứa ký tự phân cách | Encoding tạo ra giá trị không nhập nhằng |
-| Consumer nhận version tăng dần | Projection áp dụng đúng thứ tự |
-| Consumer nhận version bị thiếu | Gap được phát hiện và có retry/recovery |
-| Hai relay gửi cùng aggregate | Không gửi version sau trước version trước |
-| Partition count thay đổi | Kịch bản migration và ordering được kiểm tra |
-| Key phân phối lệch | Metric phát hiện hot partition |
+| Two events for the same aggregate | Identical key is produced |
+| Events for two different aggregates | Keys differ per the chosen rule |
+| Retrying the same event | Key remains unchanged across attempts |
+| Replaying from outbox | Key comes from original metadata, not regenerated |
+| Event missing aggregate ID | Rejected or routed to error flow per policy |
+| Tenants with colliding IDs | Composite key prevents collisions |
+| Key containing delimiter characters | Encoding produces unambiguous values |
+| Consumer receives increasing versions | Projection applies in the expected order |
+| Consumer sees a missing version | Gap is detected and triggers retry/recovery |
+| Two relays publishing the same aggregate | Later version is not sent before earlier version |
+| Partition count changes | Migration and ordering behavior are verified |
+| Skewed key distribution | Metrics detect the hot partition |
 
-Unit test cho hàm tạo key có thể kiểm tra quy tắc ghép tenant và aggregate. Integration test với broker thật hoặc môi trường broker tương thích cần xác minh message thực sự được ghi vào partition mong đợi và consumer quan sát thứ tự phù hợp.
+Unit tests for key generation can verify tenant-and-aggregate composition rules. Integration tests with a real broker or compatible broker environment should verify that messages actually land in the expected partitions and consumers observe the intended ordering.
 
-Một test chỉ kiểm tra KafkaTemplate.send(topic, key, payload) được gọi với key đúng chưa chứng minh broker partitioner và consumer thực thi đúng. Với yêu cầu ordering quan trọng, hãy kiểm tra end-to-end ở cấp broker.
+A test that only asserts `KafkaTemplate.send(topic, key, payload)` was called with the right key does not prove the broker partitioner and consumer behave correctly. For critical ordering requirements, verify end-to-end at the broker level.
 
-## 13. Quy trình chọn partition key
+## 13. Partition key selection workflow
 
-Khi thiết kế một luồng event mới, có thể đi theo trình tự:
+When designing a new event stream, follow this sequence:
 
-1. Xác định loại event và nơi nhận: listener nội bộ Spring Modulith hay broker bên ngoài.
-2. Xác định ranh giới nghiệp vụ cần giữ thứ tự: aggregate, tenant hay một nhóm khác.
-3. Chọn ID ổn định làm key và xác định encoding.
-4. Đưa key vào metadata/outbox để retry và replay luôn dùng lại key gốc.
-5. Xác định số partition, partitioner và concurrency dựa trên throughput thực tế.
-6. Đặt quy tắc sequence/version ở consumer nếu thứ tự nghiệp vụ quan trọng.
-7. Đo phân phối key, lag và hot partition trước khi tăng partition hoặc đổi key.
-8. Kiểm thử duplicate, retry, replay, migration và event đến sai thứ tự.
+1. Identify the event type and target audience: internal Spring Modulith listeners or an external broker.
+2. Identify the business boundary requiring ordering: aggregate, tenant, or another grouping.
+3. Choose a stable ID as the key and define its encoding.
+4. Store the key in metadata/outbox so retries and replays always reuse the original key.
+5. Determine partition count, partitioner, and concurrency based on real throughput.
+6. Enforce sequence/version checks in consumers when business ordering matters.
+7. Measure key distribution, lag, and hot partitions before increasing partitions or changing keys.
+8. Test duplicates, retries, replays, migrations, and out-of-order events.
 
-Partition key tốt phản ánh đúng phạm vi tuần tự hóa của nghiệp vụ. Trong nhiều hệ thống, aggregate ID là lựa chọn tự nhiên vì nó gom các thay đổi của cùng một aggregate mà vẫn cho phép các aggregate khác chạy song song. Với Spring Modulith, việc định tuyến event nội bộ vẫn dựa trên listener và ranh giới module; khi event đi qua broker, adapter/relay mới ánh xạ aggregate key sang cơ chế partition hoặc routing cụ thể.
+A good partition key mirrors the business's serialization boundary. In many systems, the aggregate ID is the natural choice because it groups changes for one aggregate while allowing other aggregates to run concurrently. With Spring Modulith, internal event routing still relies on listeners and module boundaries; when events cross to a broker, adapters/relays map the aggregate key to the concrete partitioning or routing mechanism.

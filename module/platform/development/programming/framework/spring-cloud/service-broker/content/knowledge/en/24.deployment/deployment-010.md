@@ -1,57 +1,57 @@
-# Quy trình phục hồi broker và đối soát tài nguyên sau sự cố
+# Broker Recovery and Post-Incident Resource Reconciliation
 
-## Vì sao phục hồi service broker phức tạp?
+## Why Is Service Broker Recovery Complex?
 
-Service broker quản lý một vòng đời trải qua nhiều hệ thống: platform gọi OSB API, broker lưu instance/binding/operation, worker gọi provider để tạo hoặc thay đổi tài nguyên, rồi broker trả kết quả cho platform. Các thành phần này không nằm trong một transaction duy nhất. Khi database broker hỏng, Pod bị mất, provider ngừng hoạt động hoặc mạng bị chia cắt, trạng thái giữa broker và provider có thể không còn khớp.
+A service broker manages a lifecycle spanning multiple systems: the platform calls the OSB API, the broker persists instances/bindings/operations, workers call providers to create or modify resources, and the broker returns results to the platform. These components do not participate in a single transaction. When the broker database fails, a Pod is lost, a provider goes down, or the network partitions, state between the broker and provider can fall out of sync.
 
-Ví dụ, broker đã tạo database trên provider nhưng chưa ghi `provider_resource_id` vào database nội bộ. Sau khi khôi phục database từ backup cũ, broker có thể không biết database đó đã tồn tại. Nếu worker chạy lại provision với một định danh mới, hệ thống có thể tạo database trùng. Trường hợp ngược lại cũng nguy hiểm: database broker ghi instance `READY` nhưng provider đã mất tài nguyên do sự cố riêng.
+For example, the broker created a database on the provider but did not yet write `provider_resource_id` into its internal database. After restoring the database from an older backup, the broker may not know that database already exists. If a worker reruns provisioning with a new identifier, the system can create a duplicate database. The reverse is equally dangerous: the broker database marks an instance `READY` while the provider lost the resource due to a separate incident.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, phục hồi cần giữ được ba loại sự thật:
+With `SPRING_CLOUD_SERVICE_BROKER`, recovery must preserve three kinds of truth:
 
-- **Platform intent:** platform đã yêu cầu service instance hoặc binding nào và đang mong đợi kết quả nào.
-- **Broker ledger:** broker đã tiếp nhận operation nào, đã thực hiện bước nào và lưu mapping nào tới provider resource.
-- **Provider reality:** tài nguyên, credential, policy và trạng thái thực tế đang tồn tại ở hệ thống cung cấp dịch vụ.
+- **Platform intent:** which service instances or bindings the platform requested and what outcome it expects.
+- **Broker ledger:** which operations the broker accepted, which steps executed, and which mappings to provider resources were saved.
+- **Provider reality:** the actual resources, credentials, policies, and states currently existing in the service-provisioning system.
 
-OSB API xem platform là nguồn sự thật về service instance và binding ở cấp vòng đời. Broker cần duy trì đủ dữ liệu để thực hiện các yêu cầu platform và đối soát với provider. OSB API không cung cấp một endpoint chuẩn để broker liệt kê toàn bộ instance của platform; vì vậy broker không thể giả định rằng nó có thể khôi phục toàn bộ intent chỉ bằng cách gọi platform. Operation ledger, backup và định danh ổn định là nền tảng phục hồi.
+The OSB API treats the platform as the lifecycle-level source of truth for service instances and bindings. The broker must retain sufficient data to fulfill platform requests and reconcile with providers. The OSB API does not provide a standard endpoint for a broker to list all platform instances; therefore the broker cannot assume it can rebuild all intent merely by calling the platform. Operation ledgers, backups, and stable identifiers are the foundation of recovery.
 
-## Mục tiêu phục hồi và các bất biến cần giữ
+## Recovery Objectives and Invariants to Protect
 
-Trước khi thiết kế runbook, xác định Recovery Time Objective (RTO) và Recovery Point Objective (RPO):
+Before designing a runbook, define the Recovery Time Objective (RTO) and Recovery Point Objective (RPO):
 
-- **RTO:** thời gian tối đa chấp nhận để broker trở lại khả năng phục vụ.
-- **RPO:** lượng dữ liệu tối đa có thể mất tính theo thời gian, ví dụ tối đa 5 phút operation metadata.
+- **RTO:** the maximum acceptable time for the broker to return to service.
+- **RPO:** the maximum amount of data loss measured in time, such as at most 5 minutes of operation metadata.
 
-RPO của broker cần được đánh giá cùng khả năng phục hồi của provider. Nếu database broker có thể mất 5 phút dữ liệu nhưng provider side effect vẫn diễn ra liên tục, có thể xuất hiện tài nguyên được tạo sau thời điểm backup mà broker không còn mapping.
+The broker's RPO must be evaluated alongside provider recoverability. If the broker database can lose 5 minutes of data while provider side effects continue occurring, resources may exist that were created after the backup timestamp and lack mappings in the broker.
 
-Một số bất biến nên được bảo vệ trong mọi tình huống:
+Several invariants should be protected in all situations:
 
-1. Không tạo side effect mới khi kết quả của operation trước trên cùng resource còn chưa xác định.
-2. Một operation được retry phải dùng lại operation ID và provider idempotency key đã lưu.
-3. Không xóa provider resource nếu chưa xác minh quyền sở hữu và liên kết với instance/binding cụ thể.
-4. Không đánh dấu instance `READY` chỉ vì broker process đã khởi động hoặc database nội bộ đã được restore.
-5. Không đánh dấu operation `SUCCEEDED` trước khi kết quả và mapping cần thiết đã được persist bền vững.
-6. Không cấp lại credential cũ nếu broker không thể xác minh credential đó còn hợp lệ và an toàn.
-7. Mọi quyết định reconcile phải có audit record, operation reference và kết quả kiểm tra.
+1. Never trigger new side effects while the outcome of a prior operation on the same resource remains indeterminate.
+2. Any retried operation must reuse the stored operation ID and provider idempotency key.
+3. Never delete a provider resource without verifying ownership and linkage to a specific instance/binding.
+4. Never mark an instance `READY` merely because the broker process started or the internal database was restored.
+5. Never mark an operation `SUCCEEDED` before required results and mappings are durably persisted.
+6. Never reissue old credentials if the broker cannot verify they remain valid and secure.
+7. Every reconciliation decision must have an audit record, operation reference, and verification result.
 
-Các bất biến này quan trọng hơn việc đưa mọi endpoint trở lại trạng thái `200` càng sớm càng tốt. Trong thời gian phục hồi, broker có thể tạm dừng một số thao tác mutation để tránh làm sai lệch tài nguyên.
+These invariants matter more than bringing every endpoint back to HTTP `200` as quickly as possible. During recovery, the broker may pause certain mutations to avoid corrupting resources.
 
-## Kiến trúc dữ liệu phục hồi
+## Recovery Data Architecture
 
-Broker nên lưu trạng thái vận hành ở kho bền vững, không phụ thuộc vào memory của Pod. Tối thiểu cần các nhóm dữ liệu:
+The broker should store operational state in durable storage independent of Pod memory. At minimum, retain these data groups:
 
-| Dữ liệu | Nội dung cần giữ | Mục đích phục hồi |
+| Data | Contents to Retain | Recovery Purpose |
 |---|---|---|
-| Service instance ledger | `instance_id`, service/plan ID, provider resource ID, state, revision. | Tìm tài nguyên provider thuộc instance. |
-| Binding ledger | `binding_id`, `instance_id`, consumer reference, provider credential/resource reference, state. | Thu hồi hoặc tái tạo binding đúng consumer. |
-| Operation ledger | operation ID, loại thao tác, request fingerprint, state, step/checkpoint, provider job ID. | Biết thao tác đã chạy đến đâu. |
-| Idempotency ledger | Key ổn định, request identity, kết quả provider hoặc resource reference. | Retry an toàn sau timeout/restart. |
-| Outbox/inbox | Event cần gửi và message đã nhận/xử lý. | Khôi phục job không bị mất hoặc xử lý lặp có kiểm soát. |
-| Audit log | Actor, thời điểm, action, trạng thái trước/sau, quyết định cleanup. | Điều tra và chứng minh thao tác phục hồi. |
-| Secret references | ID trong secret store, version, rotation metadata. | Khôi phục khả năng truy cập secret mà không lưu secret dạng rõ trong DB. |
+| Service instance ledger | `instance_id`, service/plan ID, provider resource ID, state, revision. | Locate provider resources belonging to an instance. |
+| Binding ledger | `binding_id`, `instance_id`, consumer reference, provider credential/resource reference, state. | Revoke or recreate bindings for the exact consumer. |
+| Operation ledger | operation ID, operation type, request fingerprint, state, step/checkpoint, provider job ID. | Know how far an operation progressed. |
+| Idempotency ledger | Stable key, request identity, provider result or resource reference. | Safe retry after timeouts/restarts. |
+| Outbox/inbox | Events to send and messages received/processed. | Recover jobs without loss or uncontrolled duplication. |
+| Audit log | Actor, timestamp, action, before/after states, cleanup decisions. | Investigate and prove recovery actions. |
+| Secret references | Secret store ID, version, rotation metadata. | Restore secret access without storing plaintext secrets in the DB. |
 
-Backup cần bao gồm database và các metadata cần để giải mã hoặc truy cập secret store. Backup DB mà không có key encryption, secret reference hoặc cấu hình provider account tương ứng có thể không đủ để khôi phục service.
+Backups must include the database as well as metadata needed to decrypt or access the secret store. Backing up the DB without encryption keys, secret references, or corresponding provider account configurations may be insufficient to restore service.
 
-Ví dụ cấu trúc operation ledger:
+Example operation ledger structure:
 
 ```text
 broker_operation
@@ -79,219 +79,219 @@ updated_at
 completed_at
 ```
 
-Đây là mô hình nội bộ minh họa. Không lưu password hoặc token dạng rõ trong operation record. Các trường định danh và checkpoint phải đủ để worker xác định cùng một ý định sau restart hoặc database restore.
+This is an illustrative internal model. Never store plaintext passwords or tokens inside operation records. Identifiers and checkpoints must suffice for a worker to determine the exact same intent after a restart or database restore.
 
-## Phân biệt các nguồn trạng thái
+## Distinguishing Sources of State
 
-Không nên gộp trạng thái broker và provider thành một field duy nhất. Broker cần biết cả điều nó đã ghi nhận lẫn điều provider xác nhận.
+Do not collapse broker and provider state into a single field. The broker needs to know both what it recorded and what the provider confirms.
 
-| Broker ledger | Provider lookup | Diễn giải | Hướng xử lý |
+| Broker Ledger | Provider Lookup | Interpretation | Remediation |
 |---|---|---|---|
-| Instance `READY` | Resource tồn tại và khớp | Hai phía nhất quán. | Tiếp tục phục vụ theo policy. |
-| Instance `PROVISIONING` | Resource đã tồn tại, cấu hình khớp | Provider đã hoàn tất nhưng broker chưa cập nhật terminal state. | Xác minh ownership rồi persist mapping/state. |
-| Instance `READY` | Resource không tồn tại | Broker có thể giữ trạng thái cũ sau provider failure hoặc xóa ngoài luồng. | Chuyển sang trạng thái cần xử lý; không cấp binding mới cho resource mất. |
-| Không có mapping | Resource có marker của broker | Có thể là side effect sau backup hoặc operation mất mapping. | Xác minh marker, tenant và operation trước khi nhận mapping. |
-| Binding `BOUND` | Credential/relation không tồn tại | Binding không còn hoạt động thực tế. | Thu hồi/đánh dấu invalid và yêu cầu bind lại theo quy trình. |
-| Binding `UNBINDING` | Credential đã bị thu hồi | Provider đã hoàn tất một phần cleanup. | Ghi nhận bước hoàn tất và tiếp tục phần còn lại. |
-| Operation `IN_PROGRESS` quá hạn | Provider job vẫn chạy | Provider còn xử lý. | Theo dõi job; không khởi chạy operation trùng. |
-| Operation `IN_PROGRESS` quá hạn | Không tìm thấy job/resource | Có thể chưa thực hiện hoặc provider không còn giữ dấu vết. | Tra cứu bằng idempotency key/marker; nếu chưa đủ bằng chứng, yêu cầu can thiệp. |
+| Instance `READY` | Resource exists and matches | Both sides consistent. | Continue serving per policy. |
+| Instance `PROVISIONING` | Resource already exists, config matches | Provider finished, but broker has not saved terminal state. | Verify ownership, then persist mapping/state. |
+| Instance `READY` | Resource does not exist | Broker may hold stale state after provider failure or out-of-band deletion. | Move to remediation state; block new bindings to missing resource. |
+| No mapping | Resource carries broker marker | Likely a side effect after backup or an operation lost its mapping. | Verify marker, tenant, and operation before adopting mapping. |
+| Binding `BOUND` | Credential/relation missing | Binding is no longer functional in reality. | Revoke/mark invalid and require rebinding per workflow. |
+| Binding `UNBINDING` | Credential already revoked | Provider already completed partial cleanup. | Record completed step and finish remaining cleanup. |
+| Overdue `IN_PROGRESS` operation | Provider job still running | Provider is still processing. | Continue polling job; do not start a duplicate operation. |
+| Overdue `IN_PROGRESS` operation | Job/resource not found | May not have run or provider no longer holds trace. | Look up via idempotency key/marker; if evidence is insufficient, require intervention. |
 
-Không phải mọi provider đều hỗ trợ lookup theo idempotency key hoặc tag. Provider adapter cần khai báo khả năng tra cứu, cách xác minh ownership và mức độ chắc chắn của kết quả. Nếu không thể chứng minh một resource thuộc broker, không tự động adopt hoặc delete nó.
+Not every provider supports lookups by idempotency key or tag. Provider adapters must declare their lookup capabilities, how ownership is verified, and confidence level of results. If a resource cannot be proven to belong to the broker, never automatically adopt or delete it.
 
-## Quy trình phục hồi tổng thể sau sự cố
+## Overall Post-Incident Recovery Workflow
 
-Một runbook có thể chia thành các giai đoạn sau:
+A runbook can be divided into the following phases:
 
 ```mermaid
 flowchart TD
-    A["Phát hiện sự cố"] --> B["Kích hoạt recovery mode"]
-    B --> C["Fence worker cũ và ngăn split brain"]
-    C --> D["Khôi phục DB, queue và secret access"]
-    D --> E["Kiểm tra tính toàn vẹn ledger/outbox"]
-    E --> F["Đối soát operation với provider"]
-    F --> G{"Có thể xác minh trạng thái?"}
-    G -->|"Có"| H["Persist mapping và state đã xác minh"]
-    G -->|"Không"| I["Giữ RECONCILIATION_REQUIRED"]
-    H --> J["Chạy kiểm tra readiness và smoke test"]
+    A["Incident detected"] --> B["Activate recovery mode"]
+    B --> C["Fence old workers and prevent split brain"]
+    C --> D["Restore DB, queue, and secret access"]
+    D --> E["Verify ledger/outbox integrity"]
+    E --> F["Reconcile operations with provider"]
+    F --> G{"Can state be verified?"}
+    G -->|"Yes"| H["Persist verified mapping and state"]
+    G -->|"No"| I["Keep RECONCILIATION_REQUIRED"]
+    H --> J["Run readiness checks and smoke tests"]
     I --> J
-    J --> K["Mở lại admission theo từng loại operation"]
-    K --> L["Theo dõi backlog và sai lệch"]
+    J --> K["Reopen admission by operation type"]
+    K --> L["Monitor backlog and drift"]
 ```
 
-### Giai đoạn 1: Khoanh vùng và bảo vệ dữ liệu
+### Phase 1: Containment and Data Protection
 
-1. Xác định phạm vi: một Pod, một node, database, queue, provider hay toàn region.
-2. Ghi nhận thời điểm bắt đầu, operation có thể bị ảnh hưởng và các provider account liên quan.
-3. Nếu kết quả operation không xác định, tạm dừng admission của mutation bị ảnh hưởng.
-4. Ngăn worker cũ tiếp tục ghi dữ liệu nếu đang chuyển sang instance database khác.
-5. Bảo toàn log, event, backup metadata và provider request ID trước khi cleanup.
+1. Identify scope: a Pod, node, database, queue, provider, or entire region.
+2. Record start time, potentially impacted operations, and involved provider accounts.
+3. If operation outcomes are uncertain, pause admission for affected mutations.
+4. Prevent old workers from continuing to write data if failing over to another database instance.
+5. Preserve logs, events, backup metadata, and provider request IDs before cleanup.
 
-Không xóa queue hoặc operation record để “làm sạch” hệ thống trong lúc chưa hiểu trạng thái. Các message và checkpoint có thể là bằng chứng duy nhất để khôi phục tài nguyên.
+Never purge queues or operation records to "clean up" the system before understanding state. Those messages and checkpoints may be the only evidence for recovering resources.
 
-### Giai đoạn 2: Fence worker và tránh split brain
+### Phase 2: Fencing Workers and Preventing Split Brain
 
-Nếu broker chạy nhiều replica, phải bảo đảm chỉ một tập worker được phép xử lý operation trên cùng resource sau khi chuyển vùng hoặc khôi phục database.
+When a broker runs multiple replicas, ensure only one set of workers is allowed to process operations on the same resource after a region switch or database restore.
 
-- Dùng lease/lock phân tán và fencing token tăng dần.
-- Dừng worker ở vùng cũ trước khi mở worker ở vùng mới.
-- Kiểm tra queue consumer group và quyền ghi database.
-- Không để hai cluster cùng nhận request OSB cho một broker identity trong khi chưa có cơ chế active-active được thiết kế.
-- Đảm bảo idempotency key vẫn giống nhau sau failover.
+- Use distributed leases/locks and monotonically increasing fencing tokens.
+- Stop workers in the old region before starting workers in the new region.
+- Verify queue consumer groups and database write permissions.
+- Do not let two clusters accept OSB requests for the same broker identity without an explicitly designed active-active architecture.
+- Ensure idempotency keys remain identical after failover.
 
-DNS failover hoặc scale Deployment không tự bảo đảm tránh split brain. Nếu hai vùng cùng xử lý một operation, một worker cũ có thể ghi kết quả muộn và ghi đè state mới. Fencing token hoặc cơ chế version check ở database giúp từ chối write từ worker đã mất quyền.
+DNS failover or Deployment scaling does not automatically prevent split brain. If two regions process the same operation concurrently, an older worker can write late results and overwrite newer state. Fencing tokens or database version checks reject writes from workers that lost ownership.
 
-### Giai đoạn 3: Khôi phục database và queue
+### Phase 3: Restoring the Database and Queue
 
-Khôi phục database theo quy trình backup/PITR đã kiểm thử:
+Restore the database using tested backup/PITR procedures:
 
-1. Chọn backup và thời điểm restore phù hợp với RPO.
-2. Khôi phục vào một database/cluster được cô lập.
-3. Kiểm tra schema version, row count và constraint quan trọng.
-4. Xác minh operation, instance, binding, idempotency và outbox có liên kết hợp lệ.
-5. Kiểm tra secret reference và key encryption có thể truy cập.
-6. Chỉ mở quyền ghi cho đúng broker deployment đã được fence.
+1. Select a backup and restore point aligned with RPO.
+2. Restore into an isolated database/cluster.
+3. Verify schema version, row counts, and key constraints.
+4. Verify integrity across operation, instance, binding, idempotency, and outbox links.
+5. Verify secret references and encryption keys are accessible.
+6. Enable writes only for the properly fenced broker deployment.
 
-Queue cần được xử lý cùng database. Với transactional outbox, event chưa publish có thể được publish lại. Với message đã publish nhưng worker chưa ack, queue có thể redeliver. Cả hai trường hợp đều yêu cầu worker idempotent và kiểm tra operation terminal trước provider call.
+Queues must be handled alongside the database. With a transactional outbox, unpublished events can be republished. For messages already published but unacknowledged by workers, queues may redeliver them. Both cases require idempotent workers and terminal-state checks before provider calls.
 
-Không replay toàn bộ queue ngay lập tức nếu provider đang suy giảm hoặc chưa có quota. Chia batch, giới hạn concurrency và ưu tiên operation theo rủi ro/tuổi backlog.
+Do not replay the entire queue immediately if the provider is degraded or lacks quota. Batch replays, cap concurrency, and prioritize operations by risk and backlog age.
 
-## Khôi phục sau khi database broker bị mất dữ liệu
+## Recovery After Broker Database Data Loss
 
-Database restore có thể quay về một thời điểm trước một số provider side effect. Đây là trường hợp cần đối soát cẩn thận nhất.
+A database restore may roll back to a timestamp before certain provider side effects occurred. This case demands the most careful reconciliation.
 
-Ví dụ:
+Example:
 
-1. Backup được tạo lúc 10:00.
-2. Provision `inst-100` bắt đầu lúc 10:02.
-3. Provider tạo database lúc 10:03.
-4. Broker lưu mapping lúc 10:04.
-5. Database broker hỏng lúc 10:05.
-6. Restore từ backup 10:00.
+1. Backup taken at 10:00.
+2. Provision `inst-100` starts at 10:02.
+3. Provider creates database at 10:03.
+4. Broker saves mapping at 10:04.
+5. Broker database fails at 10:05.
+6. Restored from the 10:00 backup.
 
-Sau restore, broker không còn operation hoặc mapping `inst-100`, nhưng provider database vẫn tồn tại. Không được chạy provision mới với một operation ID khác. Trước hết phải tìm tài nguyên bằng tên xác định, tag/marker hoặc provider idempotency key đã ghi ở hệ thống ngoài database nếu có.
+After restore, the broker has neither the operation nor the `inst-100` mapping, yet the provider database still exists. Never run a fresh provision with a different operation ID. First search for the resource using deterministic names, tags/markers, or provider idempotency keys recorded outside the database if available.
 
-Nếu broker không còn idempotency key do restore lùi thời gian, cần dùng dấu vết khác như provider job ID, audit log, immutable event store hoặc resource marker. Đây là lý do cần lưu operation journal và backup với RPO thấp, đồng thời có thể lưu bản sao audit/outbox ở storage độc lập.
+If the broker lost the idempotency key due to point-in-time rollback, rely on other traces such as provider job IDs, audit logs, immutable event stores, or resource markers. This is why maintaining an operation journal and low-RPO backups—and optionally storing copies of audit/outbox logs in independent storage—is essential.
 
-### Đối soát tài nguyên không còn mapping
+### Reconciling Unmapped Resources
 
-Một tài nguyên provider không có mapping trong database broker có thể là:
+A provider resource missing a mapping in the broker database may be:
 
-- Side effect hợp lệ bị mất mapping sau restore.
-- Resource do người dùng tạo ngoài broker.
-- Resource của broker khác hoặc tenant khác.
-- Resource mồ côi từ sự cố trước.
+- A valid side effect whose mapping was lost during restore.
+- A resource created by a user outside the broker.
+- A resource belonging to another broker or another tenant.
+- An orphaned resource from an earlier incident.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Liệt kê resource theo provider account/project mà broker quản lý.
-2. Lọc theo tag/label, naming convention hoặc ownership marker của broker.
-3. Đối chiếu `instance_id`, `operation_id`, tenant và thời điểm tạo nếu có.
-4. Kiểm tra cấu hình thực tế và service plan dự kiến.
-5. Nếu đủ bằng chứng, tạo lại mapping với audit event ghi rõ nguồn khôi phục.
-6. Nếu thiếu bằng chứng, đưa vào danh sách review; không tự động xóa hoặc nhận quyền sở hữu.
+1. List resources under the provider accounts/projects managed by the broker.
+2. Filter by broker tags/labels, naming conventions, or ownership markers.
+3. Cross-reference `instance_id`, `operation_id`, tenant, and creation timestamp where available.
+4. Inspect actual configuration against the expected service plan.
+5. With sufficient evidence, recreate the mapping with an audit event citing the recovery source.
+6. Without sufficient evidence, move to a review list; do not automatically delete or claim ownership.
 
-Không dùng tên tài nguyên đơn thuần làm bằng chứng ownership. Tên có thể trùng, bị tái sử dụng hoặc được người dùng tạo thủ công.
+Never treat a resource name alone as proof of ownership. Names can collide, be reused, or be created manually by users.
 
-## Khôi phục sau provider outage
+## Recovery After a Provider Outage
 
-Khi provider API không truy cập được nhưng broker database vẫn hoạt động, broker cần bảo vệ operation đang chạy và tránh tạo retry storm.
+When a provider API is unreachable while the broker database remains healthy, the broker must protect in-flight operations and avoid triggering a retry storm.
 
-1. Giữ operation chưa xác định ở trạng thái nội bộ `IN_PROGRESS` hoặc `RECONCILIATION_REQUIRED` tùy khả năng xác định kết quả.
-2. Tôn trọng timeout, retry budget, backoff, jitter và `Retry-After` nếu provider trả throttling.
-3. Không đổi provider idempotency key khi retry cùng operation.
-4. Giới hạn concurrency/rate để khi provider phục hồi, broker không gửi toàn bộ backlog cùng lúc.
-5. Kiểm tra provider health trước khi mở admission mới.
-6. Xử lý operation cũ theo thứ tự và mức ưu tiên đã định, tránh starvation của deprovision/cleanup.
+1. Keep indeterminate operations in internal state `IN_PROGRESS` or `RECONCILIATION_REQUIRED` depending on verifiability.
+2. Honor timeouts, retry budgets, backoff, jitter, and `Retry-After` when the provider throttles.
+3. Never change the provider idempotency key when retrying the same operation.
+4. Cap concurrency/rate so the broker does not flood the provider with the entire backlog upon recovery.
+5. Verify provider health before reopening new admission.
+6. Process older operations in defined order and priority, avoiding starvation of deprovision/cleanup tasks.
 
-Provider outage không đồng nghĩa broker phải đánh dấu mọi operation `FAILED` ngay lập tức. Nếu broker đã trả `202 Accepted`, nền tảng có thể tiếp tục polling `last_operation`; broker cần giữ trạng thái nhất quán và terminal state chỉ khi đã có kết quả xác định hoặc deadline/policy yêu cầu kết thúc.
+A provider outage does not mean the broker must immediately mark every operation `FAILED`. If the broker already returned `202 Accepted`, the platform will continue polling `last_operation`; the broker should maintain consistent state and transition to a terminal state only upon confirmed outcomes or deadline/policy requirements.
 
-## Khôi phục operation và outbox
+## Recovering Operations and Outbox Events
 
-Mỗi operation cần được phân loại sau khi phục hồi:
+Each operation should be classified after recovery:
 
-| Nhóm | Dấu hiệu | Hành động |
+| Group | Indicator | Action |
 |---|---|---|
-| Chưa bắt đầu | `PENDING`, không có provider request reference. | Đưa lại vào queue nếu request intent còn hợp lệ. |
-| Provider đang xử lý | Có provider job ID và job còn active. | Tiếp tục polling provider job, không tạo job mới. |
-| Provider đã xong, broker chưa persist | Resource/job tồn tại và có thể xác minh. | Persist provider result và cập nhật instance/binding. |
-| Provider thất bại, không có side effect | Có response terminal xác nhận không tạo resource. | Đánh dấu operation failed và lưu lỗi. |
-| Side effect một phần | Một số bước đã thành công, một số chưa. | Tiếp tục workflow hoặc compensation theo checkpoint. |
-| Kết quả không xác định | Timeout, mất provider history, không có marker. | Giữ reconciliation required và cần quyết định có kiểm soát. |
-| Operation đã terminal | Broker record cho biết succeeded/failed và mapping đã persist. | Không chạy lại side effect; chỉ xử lý message redelivery như duplicate. |
+| Not started | `PENDING`, no provider request reference. | Re-enqueue if the request intent is still valid. |
+| Provider processing | Has provider job ID and job is still active. | Resume polling provider job; do not create a new job. |
+| Provider finished, broker not persisted | Resource/job exists and is verifiable. | Persist provider result and update instance/binding. |
+| Provider failed, no side effect | Terminal response confirming no resource was created. | Mark operation failed and store error. |
+| Partial side effect | Some steps succeeded, others did not. | Resume workflow or compensate from checkpoint. |
+| Indeterminate outcome | Timeout, lost provider history, no marker. | Keep reconciliation required and mandate controlled decision. |
+| Terminal operation | Broker record shows succeeded/failed and mapping is persisted. | Do not rerun side effects; treat message redeliveries as duplicates. |
 
-Outbox event có thể được phát lại sau restore. Trước khi thực hiện, worker phải đọc operation record mới nhất, kiểm tra state và fencing token. Event cũ không được phép làm lùi trạng thái hoặc ghi đè kết quả mới hơn.
+Outbox events may be replayed after a restore. Before acting, workers must read the latest operation record, verify state, and check the fencing token. Older events must never regress state or overwrite newer outcomes.
 
-## Đối soát service instance và binding
+## Reconciling Service Instances and Bindings
 
-### Service instance
+### Service Instances
 
-Đối soát instance nên kiểm tra:
+Instance reconciliation should check:
 
-- `instance_id`, `service_id`, `plan_id` và tenant/platform reference.
-- Provider resource ID, account/project và ownership marker.
-- Provider state, desired configuration và revision.
-- Operation gần nhất, operation đang chạy và checkpoint.
-- Binding đang tồn tại có phụ thuộc vào instance hay không.
+- `instance_id`, `service_id`, `plan_id`, and tenant/platform references.
+- Provider resource ID, account/project, and ownership markers.
+- Provider state, desired configuration, and revision.
+- Latest operation, in-flight operations, and checkpoints.
+- Whether existing bindings depend on the instance.
 
-Nếu instance trong broker `READY` nhưng provider resource không tồn tại, không cho phép bind mới. Tạo incident hoặc state nội bộ cần phục hồi, sau đó xác định có thể recreate, restore từ backup provider hay phải thông báo platform rằng instance không còn usable.
+If the broker shows an instance `READY` while the provider resource is missing, disallow new bindings. Open an incident or remediation state, then determine whether to recreate, restore from provider backups, or notify the platform that the instance is no longer usable.
 
-Nếu provider resource tồn tại nhưng broker ledger không có instance, chỉ adopt khi chứng minh được resource thuộc một operation của broker và platform intent có thể được xác định. Nếu không, giữ orphan candidate để review.
+If the provider resource exists while the broker ledger lacks the instance, adopt it only when proven to belong to a broker operation and platform intent can be established. Otherwise, keep it as an orphan candidate for review.
 
-### Service binding
+### Service Bindings
 
-Đối soát binding cần kiểm tra credential/role/grant cụ thể:
+Binding reconciliation must verify specific credentials/roles/grants:
 
-- Binding ID có tồn tại trong broker ledger không?
-- Provider credential hoặc role có tồn tại và còn hiệu lực không?
-- Secret reference có thể truy cập không?
-- Consumer reference có khớp app/route/volume context đã lưu không?
-- Binding đang `BOUND`, `UNBINDING`, `FAILED` hay cần rotation?
+- Does the binding ID exist in the broker ledger?
+- Does the provider credential or role exist and remain valid?
+- Is the secret reference accessible?
+- Does the consumer reference match the saved app/route/volume context?
+- Is the binding `BOUND`, `UNBINDING`, `FAILED`, or due for rotation?
 
-Không khôi phục bằng cách ghi lại password cũ từ log hoặc tạo credential mới rồi ghi đè Secret mà không có quy trình rotation. Nếu credential đã bị lộ hoặc secret store mất key, phải chạy rotation có kiểm soát, cập nhật consumer theo chính sách và thu hồi credential cũ sau khi xác minh.
+Never recover by copying old passwords from logs or generating new credentials and overwriting Secrets without a rotation procedure. If credentials were exposed or the secret store lost keys, run a controlled rotation, update consumers per policy, and revoke old credentials after verification.
 
-## Reconciliation an toàn và có thể chạy lặp
+## Safe, Repeatable Reconciliation
 
-Reconciliation không phải một lệnh “sửa mọi thứ cho giống database”. Nó là quy trình so sánh desired state, broker ledger và provider reality rồi áp dụng hành động có bằng chứng.
+Reconciliation is not a command to "force everything to match the database." It is a process of comparing desired state, broker ledger, and provider reality, then applying evidence-backed actions.
 
-Một vòng reconcile:
+A reconciliation cycle:
 
-1. Chọn resource/operation cần kiểm tra bằng trạng thái và tuổi bản ghi.
-2. Đọc broker ledger và snapshot revision.
-3. Tra cứu provider theo ID hoặc marker đã xác minh.
-4. So sánh trạng thái và cấu hình.
-5. Phân loại drift: missing, orphan candidate, partial, stale credential hoặc operation still running.
-6. Chọn hành động không phá hủy trước: cập nhật mapping, tiếp tục polling, tạo cleanup task hoặc đưa vào review.
-7. Thực hiện mutation bằng idempotency key và fencing.
-8. Persist kết quả, actor/reason và provider evidence.
-9. Chạy lại kiểm tra để xác nhận trạng thái hội tụ.
+1. Select resources/operations to inspect by state and record age.
+2. Read the broker ledger and snapshot revision.
+3. Query the provider by verified ID or marker.
+4. Compare state and configuration.
+5. Classify drift: missing, orphan candidate, partial, stale credential, or operation still running.
+6. Prefer non-destructive actions first: update mappings, resume polling, create cleanup tasks, or queue for review.
+7. Execute mutations with idempotency keys and fencing.
+8. Persist outcomes, actor/reason, and provider evidence.
+9. Re-check to confirm state has converged.
 
-Reconciliation phải idempotent: chạy lại cùng một vòng không tạo thêm tài nguyên, credential hoặc delete request ngoài ý muốn. Mỗi hành động cần có precondition về revision/ownership để tránh xử lý trên snapshot đã cũ.
+Reconciliation must be idempotent: rerunning the same pass must not create extra resources, credentials, or unintended delete requests. Every action needs revision/ownership preconditions to avoid acting on stale snapshots.
 
-### Phân loại drift
+### Drift Classification
 
-| Drift | Ví dụ | Hành động an toàn ban đầu |
+| Drift | Example | Initial Safe Action |
 |---|---|---|
-| Missing provider resource | Broker `READY`, provider không tìm thấy resource. | Chặn bind mới, xác minh provider account và kiểm tra backup. |
-| Unmapped provider resource | Provider có resource marker của broker nhưng DB không có mapping. | Xác minh ownership/operation rồi mới adopt. |
-| Partial provisioning | Database có nhưng role/network policy thiếu. | Tiếp tục bước còn thiếu hoặc compensation. |
-| Stale binding | Ledger `BOUND`, credential đã thu hồi. | Đánh dấu cần rebind/rotation và thông báo qua kênh vận hành phù hợp. |
-| Pending deletion | Broker `DEPROVISIONING`, provider vẫn còn resource. | Tiếp tục cleanup theo resource ID đã xác minh. |
-| Unknown ownership | Resource trùng tên nhưng marker không khớp. | Không adopt hoặc delete tự động; đưa vào review. |
+| Missing provider resource | Broker `READY`, provider cannot find resource. | Block new bindings, verify provider account, and inspect backups. |
+| Unmapped provider resource | Provider has resource with broker marker, DB lacks mapping. | Verify ownership/operation before adopting. |
+| Partial provisioning | Database exists, but role/network policy is missing. | Resume missing steps or compensate. |
+| Stale binding | Ledger `BOUND`, credentials already revoked. | Flag for rebind/rotation and notify via operational channels. |
+| Pending deletion | Broker `DEPROVISIONING`, provider still holds resource. | Continue cleanup by verified resource ID. |
+| Unknown ownership | Matching resource name, mismatched marker. | Do not auto-adopt or delete; route to review. |
 
-## Quy trình recovery cho Spring Cloud Service Broker
+## Recovery Workflow for Spring Cloud Service Broker
 
-Trong ứng dụng Spring, có thể tổ chức các thành phần sau:
+Inside a Spring application, the following components can be organized:
 
-- `RecoveryModeService`: bật/tắt chế độ hạn chế admission và xác định loại operation được phép.
-- `OperationRepository`: truy vấn operation chưa terminal hoặc quá hạn.
-- `OutboxRepository`: phát lại event chưa hoàn tất sau khi kiểm tra operation.
-- `ProviderAdapter`: lookup resource/job và kiểm tra ownership theo từng provider.
-- `InstanceReconciliationService`: so sánh broker instance với provider resource.
-- `BindingReconciliationService`: kiểm tra credential, role, grant và Secret reference.
-- `RecoveryCoordinator`: điều phối batch, concurrency, checkpoint và audit.
-- `FencingService`: cấp token/lease để chỉ worker hợp lệ được ghi kết quả.
+- `RecoveryModeService`: toggles admission-restriction modes and defines allowed operation types.
+- `OperationRepository`: queries non-terminal or overdue operations.
+- `OutboxRepository`: replays incomplete events after checking operation state.
+- `ProviderAdapter`: looks up resources/jobs and checks ownership per provider.
+- `InstanceReconciliationService`: compares broker instances against provider resources.
+- `BindingReconciliationService`: checks credentials, roles, grants, and Secret references.
+- `RecoveryCoordinator`: orchestrates batching, concurrency, checkpoints, and auditing.
+- `FencingService`: issues tokens/leases so only valid workers persist outcomes.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 public Mono<ReconciliationResult> reconcile(OperationSnapshot snapshot) {
@@ -311,130 +311,130 @@ public Mono<ReconciliationResult> reconcile(OperationSnapshot snapshot) {
 }
 ```
 
-Đây là pseudocode domain-level, không phải API cố định của Spring Cloud Open Service Broker. `OperationSnapshot`, `ReconciliationResult`, `ProviderEvidence` và policy là kiểu nội bộ. Triển khai thật cần xử lý timeout, provider error, stale revision, transaction, lease renewal và audit. Không giữ transaction database mở trong khi gọi provider.
+This is domain-level pseudocode, not a fixed Spring Cloud Open Service Broker API. `OperationSnapshot`, `ReconciliationResult`, `ProviderEvidence`, and policies are internal types. Real implementations must handle timeouts, provider errors, stale revisions, transactions, lease renewals, and auditing. Never hold a database transaction open while calling a provider.
 
-### Recovery mode
+### Recovery Modes
 
-Một cách vận hành hữu ích là có các chế độ:
+A practical operational pattern defines explicit modes:
 
-| Mode | Hành vi |
+| Mode | Behavior |
 |---|---|
-| `NORMAL` | Nhận và xử lý operation theo quota bình thường. |
-| `READ_ONLY_RECOVERY` | Cho phép catalog/status và truy vấn; tạm dừng mutation chưa an toàn. |
-| `RECONCILING` | Chỉ worker phục hồi được chạy theo batch/concurrency giới hạn. |
-| `LIMITED_ADMISSION` | Nhận operation mới có chọn lọc sau khi dữ liệu cốt lõi đã ổn định. |
-| `NORMAL_AFTER_RECOVERY` | Mở lại toàn bộ chức năng sau smoke test và phê duyệt vận hành. |
+| `NORMAL` | Accepts and processes operations under normal quotas. |
+| `READ_ONLY_RECOVERY` | Allows catalog/status and queries; pauses unsafe mutations. |
+| `RECONCILING` | Only recovery workers run under bounded batch sizes and concurrency. |
+| `LIMITED_ADMISSION` | Selectively accepts new operations once core data is stabilized. |
+| `NORMAL_AFTER_RECOVERY` | Reopens all capabilities after smoke tests and operational sign-off. |
 
-Mode có thể được lưu ở cấu hình điều phối bền vững hoặc hệ thống control plane, không chỉ trong memory của một Pod. Nếu mỗi replica có giá trị recovery mode riêng, có thể xảy ra tình trạng Pod này nhận provision còn Pod khác đang khóa mutation.
+Modes should be stored in durable orchestration configuration or a control plane, not only in a single Pod's memory. If each replica holds an independent recovery mode, one Pod might accept provisions while another rejects mutations.
 
-## Ví dụ runbook: khôi phục sau khi broker database bị restore lùi
+## Example Runbook: Recovering After a Broker Database Rollback Restore
 
-Giả sử database broker được khôi phục về backup trước 15 phút, trong khi provider vẫn hoạt động và có thể đã tạo hoặc xóa tài nguyên trong khoảng thời gian bị mất.
+Suppose the broker database was restored to a backup from 15 minutes ago, while the provider kept running and may have created or deleted resources during the lost window.
 
-### Bước 1: Cô lập mutation
+### Step 1: Isolate Mutations
 
-- Bật `READ_ONLY_RECOVERY` hoặc giới hạn các endpoint mutation.
-- Dừng worker cũ và xác nhận fencing token của chúng không còn hợp lệ.
-- Giữ platform polling endpoint nếu broker có đủ dữ liệu để trả trạng thái; nếu không, phản hồi lỗi tạm thời theo hợp đồng và giữ incident.
+- Enable `READ_ONLY_RECOVERY` or restrict mutation endpoints.
+- Stop old workers and confirm their fencing tokens are invalidated.
+- Keep platform polling endpoints up if the broker has sufficient data to return status; otherwise return transient contract errors and hold the incident open.
 
-### Bước 2: Khôi phục và kiểm tra ledger
+### Step 2: Restore and Verify the Ledger
 
-- Khôi phục DB từ backup/PITR.
-- Kiểm tra instance/binding/operation/outbox counts và constraints.
-- Kiểm tra secret store, key encryption và provider credentials.
-- Xác định khoảng thời gian dữ liệu có thể bị mất.
+- Restore the DB from backup/PITR.
+- Verify instance/binding/operation/outbox counts and constraints.
+- Verify secret store, encryption keys, and provider credentials.
+- Determine the exact time window of potential data loss.
 
-### Bước 3: Thu thập provider evidence
+### Step 3: Collect Provider Evidence
 
-- Liệt kê resource có broker tag/marker trong account/project liên quan.
-- Tra cứu operation/job theo idempotency key nếu provider hỗ trợ.
-- Đối chiếu resource ID, tenant, plan và thời điểm tạo.
-- Không xóa resource chỉ vì không có mapping trong bản DB đã restore.
+- List resources carrying broker tags/markers in the relevant accounts/projects.
+- Look up operations/jobs by idempotency key where supported by the provider.
+- Cross-check resource IDs, tenants, plans, and creation timestamps.
+- Never delete a resource merely because it lacks a mapping in the restored DB.
 
-### Bước 4: Phân loại và phục hồi
+### Step 4: Classify and Recover
 
-- Tái tạo mapping cho resource đã xác minh.
-- Tiếp tục operation đang chạy bằng cùng key.
-- Tạo cleanup task cho resource một phần đã xác minh.
-- Đưa resource không rõ ownership vào review.
-- Không đánh dấu `READY` cho instance chưa qua provider health/readiness check.
+- Recreate mappings for verified resources.
+- Resume in-flight operations using the same keys.
+- Create cleanup tasks for verified partial resources.
+- Route resources with unclear ownership to review.
+- Do not mark instances `READY` until they pass provider health/readiness checks.
 
-### Bước 5: Mở lại có kiểm soát
+### Step 5: Reopen in a Controlled Manner
 
-- Chạy smoke test catalog và truy vấn instance/operation.
-- Provision/bind thử trong tenant test nếu được phép.
-- Kiểm tra queue age, provider 429/5xx, DB pool và reconciliation backlog.
-- Chuyển từ `RECONCILING` sang `LIMITED_ADMISSION`, sau đó `NORMAL` khi các tiêu chí đạt.
-- Lưu post-incident record và các operation/resource được xử lý thủ công.
+- Run catalog smoke tests and instance/operation queries.
+- Run test provision/bind in a test tenant if permitted.
+- Monitor queue age, provider 429/5xx rates, DB pools, and reconciliation backlogs.
+- Transition from `RECONCILING` to `LIMITED_ADMISSION`, then `NORMAL` once criteria are met.
+- Archive the post-incident record and manually handled operations/resources.
 
-## Bảo vệ backup, restore và secret
+## Protecting Backups, Restores, and Secrets
 
-Backup broker có thể chứa dữ liệu nhạy cảm hoặc metadata đủ để thao tác lên provider. Cần:
+Broker backups can contain sensitive data or metadata sufficient to act against providers. Be sure to:
 
-- Mã hóa backup và kiểm soát quyền restore.
-- Lưu bản backup ở failure domain khác với database chính.
-- Kiểm tra khả năng giải mã và truy cập key trong recovery drill.
-- Sao lưu operation ledger, outbox, idempotency key và audit theo RPO đã chọn.
-- Quản lý secret trong secret manager; database chỉ giữ reference/version.
-- Xoay credential nếu key hoặc secret store bị nghi ngờ lộ.
-- Ghi audit cho thao tác restore, mapping lại resource và cleanup thủ công.
-- Có retention và quy trình xóa backup theo chính sách dữ liệu.
+- Encrypt backups and restrict restore permissions.
+- Store backups in a different failure domain from the primary database.
+- Test decryption and key access during recovery drills.
+- Back up operation ledgers, outboxes, idempotency keys, and audits per chosen RPO.
+- Manage secrets in a secret manager; keep only references/versions in the database.
+- Rotate credentials if keys or the secret store are suspected compromised.
+- Audit restore actions, resource remappings, and manual cleanups.
+- Enforce retention and backup deletion procedures per data policy.
 
-Không xuất toàn bộ database hoặc backup ra máy cá nhân để điều tra. Dùng môi trường recovery được kiểm soát, mã hóa và giới hạn người truy cập.
+Never export the entire database or backups onto personal laptops for investigation. Use a controlled, encrypted recovery environment with restricted access.
 
-## Kiểm thử disaster recovery
+## Disaster Recovery Testing
 
-Một kế hoạch recovery chỉ đáng tin khi đã diễn tập. Nên kiểm tra ít nhất:
+A recovery plan is trustworthy only after rehearsals. Test at least:
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Outcome to Verify |
 |---|---|
-| Broker Pod crash giữa provider call và persist | Operation được tìm lại bằng key/marker; không tạo resource trùng. |
-| Database failover | API/worker kết nối lại và không có split brain. |
-| Restore từ backup/PITR cũ | Resource provider tạo sau backup được phát hiện và mapping lại an toàn. |
-| Queue redelivery | Operation terminal không gọi provider lại. |
-| Provider outage dài | Retry bị giới hạn, queue không tăng vô hạn, operation không bị kết luận sai. |
-| Secret store outage | Broker không cấp credential giả hoặc trả secret cũ chưa xác minh. |
-| Một binding credential bị mất | Binding được phát hiện stale và rotation/rebind có kiểm soát. |
-| Hai worker cùng nhận một operation | Lease/fencing ngăn worker cũ ghi đè state. |
-| Region failover | Chỉ một vùng có quyền mutation cho cùng broker identity. |
-| Cleanup một phần | Reconciliation tiếp tục từ checkpoint và không xóa resource ngoài quyền sở hữu. |
+| Broker Pod crashes between provider call and persist | Operation is recovered via key/marker; no duplicate resource is created. |
+| Database failover | API/workers reconnect cleanly with no split brain. |
+| Restore from older backup/PITR | Provider resources created after the backup are detected and safely remapped. |
+| Queue redelivery | Terminal operations do not re-invoke the provider. |
+| Prolonged provider outage | Retries are bounded, queues do not grow unboundedly, and operations are not misclassified. |
+| Secret store outage | Broker never issues fake credentials or unverified stale secrets. |
+| Lost binding credentials | Binding is detected as stale and undergoes controlled rotation/rebind. |
+| Two workers claim the same operation | Leases/fencing prevent the old worker from overwriting state. |
+| Region failover | Only one region holds mutation authority for the same broker identity. |
+| Partial cleanup | Reconciliation resumes from checkpoint without deleting unowned resources. |
 
-Đo thời gian thực tế để khôi phục so với RTO; xác định lượng operation có thể mất so với RPO. Nếu recovery drill chỉ kiểm tra database restore mà không kiểm tra provider resource và secret access, bài kiểm thử chưa đầy đủ.
+Measure actual recovery time against RTO and potential operation loss against RPO. A recovery drill that tests only database restoration without verifying provider resources and secret access is incomplete.
 
-## Observability trong và sau phục hồi
+## Observability During and After Recovery
 
-Theo dõi các metric riêng cho recovery:
+Track recovery-specific metrics:
 
-- Số operation `IN_PROGRESS`, `RECONCILIATION_REQUIRED`, `CLEANUP_REQUIRED`.
-- Tuổi operation chưa terminal lâu nhất.
-- Số resource provider chưa có mapping.
-- Số instance/binding có drift theo loại.
-- Số operation được adopt, retry, compensate hoặc xử lý thủ công.
-- Queue depth, oldest message age, retry và dead-letter count.
-- Provider lookup latency, 429/5xx và quota usage.
-- DB restore timestamp, replication lag và connection pool wait.
-- Secret lookup/rotation failure.
-- Thời gian chuyển từng recovery mode và thời gian đạt RTO.
+- Counts of `IN_PROGRESS`, `RECONCILIATION_REQUIRED`, and `CLEANUP_REQUIRED` operations.
+- Age of the oldest non-terminal operation.
+- Number of unmapped provider resources.
+- Instance/binding drift counts by category.
+- Operations adopted, retried, compensated, or handled manually.
+- Queue depth, oldest message age, retries, and dead-letter counts.
+- Provider lookup latency, 429/5xx counts, and quota usage.
+- DB restore timestamp, replication lag, and connection pool waits.
+- Secret lookup/rotation failures.
+- Time spent in each recovery mode and time to reach RTO.
 
-Log có cấu trúc nên mang `operation_id`, `instance_id`, `binding_id`, provider resource ID, tenant reference, fencing token và reconciliation decision. Không dùng các ID tùy biến này làm metric label có cardinality cao; dùng log/trace có kiểm soát. Không log secret hoặc raw credentials.
+Structured logs should carry `operation_id`, `instance_id`, `binding_id`, provider resource ID, tenant reference, fencing token, and reconciliation decision. Never use these dynamic IDs as high-cardinality metric labels; use controlled logs/traces instead. Never log secrets or raw credentials.
 
-## Checklist phục hồi và đối soát
+## Recovery and Reconciliation Checklist
 
-1. Có RTO/RPO cho API, database, queue và operation processing.
-2. Backup bao gồm instance, binding, operation, idempotency, outbox và audit metadata cần thiết.
-3. Secret references và encryption keys có thể khôi phục độc lập.
-4. Có recovery mode dùng chung giữa các replica.
-5. Worker cũ được fence trước khi worker mới nhận mutation.
-6. Provider adapter có cách lookup resource/job và xác minh ownership.
-7. Operation retry dùng lại operation ID và idempotency key ổn định.
-8. Outbox/queue replay kiểm tra operation terminal và fencing token.
-9. Resource không có mapping không bị tự động adopt/delete khi chưa xác minh.
-10. Instance `READY` được xác nhận bằng provider evidence.
-11. Binding credentials được kiểm tra; secret mất hoặc nghi lộ được rotation.
-12. Partial side effect được xử lý qua checkpoint, compensation và reconciliation.
-13. Admission chỉ mở lại sau smoke test và tiêu chí readiness.
-14. Recovery drill đo RTO/RPO và có post-incident record.
+1. Defined RTO/RPO for the API, database, queue, and operation processing.
+2. Backups include instances, bindings, operations, idempotency records, outboxes, and required audit metadata.
+3. Secret references and encryption keys are independently recoverable.
+4. A shared recovery mode exists across replicas.
+5. Old workers are fenced before new workers accept mutations.
+6. Provider adapters can look up resources/jobs and verify ownership.
+7. Operation retries reuse operation IDs and stable idempotency keys.
+8. Outbox/queue replays check terminal operation status and fencing tokens.
+9. Unmapped resources are never auto-adopted or auto-deleted without verification.
+10. `READY` instances are backed by provider evidence.
+11. Binding credentials are verified; lost or suspected-exposed secrets are rotated.
+12. Partial side effects are resolved via checkpoints, compensation, and reconciliation.
+13. Admission reopens only after smoke tests and readiness criteria pass.
+14. Recovery drills measure RTO/RPO and produce post-incident records.
 
-## Kết luận
+## Conclusion
 
-Phục hồi service broker là quá trình đưa broker ledger, operation, binding và provider resource về trạng thái nhất quán có thể chứng minh. Sau crash hoặc database restore, không được giả định trạng thái trong backup phản ánh đầy đủ side effect đã xảy ra ở provider. Hãy fence worker cũ, khôi phục operation/outbox, tra cứu provider bằng ID hoặc marker, xác minh ownership, rồi mới persist mapping, retry hoặc cleanup. Với Spring Cloud Service Broker, operation ledger bền vững, idempotency key ổn định, recovery mode và reconciliation có audit giúp broker trở lại phục vụ an toàn mà không tạo tài nguyên trùng hoặc xóa nhầm tài nguyên của tenant khác.
+Service broker recovery is the process of returning the broker ledger, operations, bindings, and provider resources to a provably consistent state. After a crash or database restore, never assume the state inside a backup fully reflects side effects that already occurred at providers. Fence old workers, restore operations/outboxes, query providers by ID or marker, verify ownership, and only then persist mappings, retry, or clean up. With Spring Cloud Service Broker, a durable operation ledger, stable idempotency keys, recovery modes, and audited reconciliation bring the broker back into service safely without creating duplicate resources or mistakenly deleting another tenant's resources.

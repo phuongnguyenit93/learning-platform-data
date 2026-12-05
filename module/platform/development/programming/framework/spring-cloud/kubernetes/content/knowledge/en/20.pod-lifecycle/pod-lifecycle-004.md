@@ -1,47 +1,47 @@
-# Liveness và tránh khởi động lại vì phụ thuộc bên ngoài gián đoạn
+# Liveness and Avoiding Restarts Caused by External Dependency Outages
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Vòng đời Pod** của module **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn thiết kế liveness để Kubernetes chỉ khởi động lại container khi việc đó có cơ sở giúp ứng dụng phục hồi.
+In the **Pod Lifecycle** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you through designing liveness so Kubernetes restarts a container only when doing so has a sound basis for helping the application recover.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi nội bộ của tiến trình với lỗi database, broker, DNS hoặc HTTP API bên ngoài.
-- Tách liveness, readiness và startup probe trong ứng dụng Spring.
-- Tránh dùng health tổng hợp làm tín hiệu restart.
-- Giữ ứng dụng còn khả năng phản hồi khi phụ thuộc chậm hoặc mất kết nối.
-- Kiểm chứng hành vi bằng probe, sự kiện Kubernetes và restart count.
+- Distinguish internal process failures from failures of databases, brokers, DNS, or external HTTP APIs.
+- Separate liveness, readiness, and startup probes in a Spring application.
+- Avoid using aggregate health as a restart signal.
+- Keep the application responsive when dependencies are slow or disconnected.
+- Verify behavior using probes, Kubernetes events, and restart counts.
 
-Ví dụ cấu hình dùng Spring Boot **3.5.x** với Actuator; phần liên hệ Spring Cloud Kubernetes dùng ngữ cảnh nhánh **3.3.x**. Chọn phiên bản thư viện theo BOM tương thích của dự án, không ghép phiên bản chỉ dựa trên tên tính năng.
+The configuration examples use Spring Boot **3.5.x** with Actuator; references to Spring Cloud Kubernetes use the **3.3.x** branch context. Select library versions according to your project's compatible BOM rather than mixing versions based solely on feature names.
 
-## 1. Liveness là quyết định phục hồi bằng restart
+## 1. Liveness Is a Recovery-by-Restart Decision
 
-Khi thiết kế liveness, câu hỏi cần đặt ra là:
+When designing liveness, ask yourself:
 
-> Nếu khởi động lại container này ngay bây giờ, lỗi có khả năng được khắc phục nhờ tái tạo trạng thái bên trong tiến trình không?
+> If this container is restarted right now, is the failure likely to be resolved by recreating the process's internal state?
 
-Một database dùng chung đang dừng không được sửa bằng cách khởi động lại mọi ứng dụng kết nối tới nó. Tương tự, restart JVM không khôi phục một dịch vụ đối tác bị gián đoạn hoặc một bản ghi DNS bị cấu hình sai.
+A shared database being down is not fixed by restarting every application connected to it. Likewise, restarting the JVM will not restore a disrupted partner service or a misconfigured DNS record.
 
-Liveness nên tập trung vào khả năng tiến trình tiếp tục hoạt động hoặc tự phục hồi. Một trạng thái nội bộ không thể phục hồi bằng các cơ chế sẵn có có thể là lý do hợp lệ để restart. Một lời gọi mạng thất bại đơn lẻ thường chưa phải lý do đó.
+Liveness should focus on the process's ability to keep running or recover internally. An internal state that cannot recover through built-in mechanisms can be a valid reason to restart. A single failed network call usually is not.
 
-### Ba loại probe dẫn tới ba hành động khác nhau
+### Three Probe Types Lead to Three Different Actions
 
-| Probe | Câu hỏi chính | Hành động khi thất bại đủ ngưỡng |
+| Probe | Primary Question | Action When Failures Reach Threshold |
 | --- | --- | --- |
-| Startup | Container đã vượt qua giai đoạn khởi động mà probe đại diện chưa? | Container bị dừng, rồi xử lý theo restart policy |
-| Liveness | Container còn khả năng hoạt động theo tín hiệu đã thiết kế không? | Container bị dừng, rồi xử lý theo restart policy |
-| Readiness | Instance hiện có nên nhận lưu lượng phục vụ không? | Instance bị đánh dấu chưa sẵn sàng; probe vẫn tiếp tục |
+| Startup | Has the container passed the startup phase represented by the probe? | Container is stopped, then handled per restart policy |
+| Liveness | Is the container still capable of operating per the designed signal? | Container is stopped, then handled per restart policy |
+| Readiness | Should this instance receive serving traffic right now? | Instance is marked unready; probes continue |
 
-Khi có startup probe, liveness và readiness chưa chạy cho tới khi startup thành công. Readiness thất bại tự nó không yêu cầu kubelet restart container. Với Deployment thông thường, restart policy là `Always`. [Kubernetes: Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+When a startup probe is present, liveness and readiness do not run until startup succeeds. A readiness failure by itself does not instruct the kubelet to restart the container. For a standard Deployment, the restart policy is `Always`. [Kubernetes: Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Một lần liveness failure thường làm **container trong Pod** restart; nó không đồng nghĩa tạo Pod mới với UID mới. Khi điều tra, cần phân biệt restart container, rollout Deployment, eviction và Pod bị xóa rồi được controller thay thế.
+A liveness failure normally restarts the **container inside the Pod**; it does not mean a new Pod with a new UID is created. During investigation, distinguish container restarts, Deployment rollouts, evictions, and Pods deleted and replaced by a controller.
 
-## 2. Vì sao đưa phụ thuộc bên ngoài vào liveness gây lỗi dây chuyền?
+## 2. Why Putting External Dependencies in Liveness Causes Cascading Failures
 
-Giả sử `report-api` có ba replica, dùng chung PostgreSQL và một API cung cấp dữ liệu. Bạn cấu hình:
+Suppose `report-api` has three replicas, sharing PostgreSQL and a data-provider API. You configure:
 
 ```yaml
-# Ví dụ thiết kế không phù hợp nếu health tổng hợp chứa kiểm tra phụ thuộc.
+# Poor design example if aggregate health includes dependency checks.
 livenessProbe:
   httpGet:
     path: /actuator/health
@@ -50,51 +50,51 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Endpoint tổng hợp có thể chứa indicator `db` hoặc custom indicator gọi HTTP. Khi PostgreSQL gián đoạn, health tổng hợp chuyển sang trạng thái lỗi dù JVM vẫn xử lý HTTP và có thể chờ database phục hồi.
+The aggregate endpoint may include a `db` indicator or a custom indicator making HTTP calls. When PostgreSQL goes down, aggregate health transitions to a failing state even though the JVM can still handle HTTP and wait for the database to recover.
 
-Chuỗi hệ quả có thể là:
+The resulting cascade can look like:
 
-1. Cả ba replica báo liveness thất bại.
-2. Kubelet dừng các container sau khi đạt ngưỡng.
-3. Các instance mới lại mở connection pool, nạp cache và chạy logic khởi tạo.
-4. Database vẫn gián đoạn, hoặc vừa phục hồi nhưng phải nhận nhiều kết nối cùng lúc.
-5. Ứng dụng tiếp tục restart; thời gian phục hồi của cả hệ thống dài hơn.
+1. All three replicas report liveness failure.
+2. Kubelet stops the containers after hitting the threshold.
+3. New instances reopen connection pools, reload caches, and run initialization logic.
+4. The database is still down, or just recovering only to be hit by many simultaneous connections.
+5. Applications keep restarting; recovery time for the entire system lengthens.
 
 ```mermaid
 flowchart TD
-    A[Database dùng chung gián đoạn] --> B[Health tổng hợp báo lỗi]
-    B --> C[Liveness dùng nhầm health tổng hợp]
-    C --> D[Nhiều container bị restart]
-    D --> E[Mở lại kết nối và nạp lại dữ liệu]
-    E --> F[Tăng áp lực lúc phụ thuộc phục hồi]
+    A[Shared database outage] --> B[Aggregate health reports failure]
+    B --> C[Liveness mistakenly uses aggregate health]
+    C --> D[Multiple containers get restarted]
+    D --> E[Reopen connections and reload data]
+    E --> F[Increase load while dependency is recovering]
     F --> A
-    A --> G[Giữ liveness theo trạng thái nội bộ]
-    G --> H[Timeout và cô lập lời gọi ra ngoài]
-    H --> I[Readiness hoặc suy giảm chức năng theo chính sách]
-    I --> J[Tiến trình còn sống để phục hồi]
+    A --> G[Keep liveness tied to internal state]
+    G --> H[Apply timeouts and isolate outbound calls]
+    H --> I[Adjust readiness or degrade gracefully per policy]
+    I --> J[Process stays alive to recover]
 ```
 
-Đây là phân tích của tình huống mẫu: số replica, tải khởi tạo và cách dùng pool quyết định mức độ ảnh hưởng thực tế. Không cần xảy ra một vòng lặp vô hạn thì thiết kế đã có vấn đề; chỉ vài lần restart đồng loạt cũng có thể làm mất các chức năng vốn vẫn phục vụ được.
+This is an analysis of the sample scenario: replica count, initialization load, and pool usage determine the real-world impact. A design does not have to hit an infinite loop to be flawed; even a few simultaneous restarts can take down features that could otherwise keep serving.
 
-### Khi nào việc restart có cơ sở hơn?
+### When Is Restarting More Justified?
 
-| Tình huống | Hướng xử lý ưu tiên | Có nên gắn trực tiếp vào liveness? |
+| Scenario | Preferred Handling | Should It Be Wired Directly to Liveness? |
 | --- | --- | --- |
-| Database dùng chung mất kết nối | Timeout, phục hồi kết nối, readiness theo hợp đồng phục vụ | Không |
-| API đối tác trả lỗi tạm thời | Circuit breaker, giới hạn retry, fallback hợp lệ | Không |
-| Cache ngoài gián đoạn nhưng dữ liệu gốc còn dùng được | Bỏ qua cache hoặc suy giảm chức năng | Không |
-| Kubernetes API server tạm không truy cập được | Giữ trạng thái còn dùng được nếu thiết kế cho phép; retry có giới hạn | Không chỉ vì API server không truy cập được |
-| Worker thiết yếu bị hỏng vĩnh viễn, cơ chế tự khôi phục đã thất bại | Tín hiệu nội bộ đáng tin cậy và kế hoạch phục hồi | Có thể |
-| HTTP server không còn phản hồi do trạng thái nội bộ bị kẹt | Điều tra tài nguyên và điều kiện restart | Có thể |
-| Credential sai do cấu hình triển khai | Sửa cấu hình hoặc rollout có chủ đích | Restart lặp lại thường không giải quyết nguyên nhân |
+| Shared database loses connectivity | Timeouts, connection recovery, readiness per serving contract | No |
+| Partner API returns transient errors | Circuit breaker, bounded retries, valid fallback | No |
+| External cache down while source data still works | Bypass cache or degrade gracefully | No |
+| Kubernetes API server temporarily unreachable | Keep working state if design permits; bounded retries | Not solely because the API server is unreachable |
+| Essential worker permanently broken, internal recovery failed | Reliable internal signal and recovery plan | Possibly |
+| HTTP server unresponsive due to wedged internal state | Investigate resources and restart conditions | Possibly |
+| Wrong credentials from deployment config | Fix config or perform an intentional rollout | Repeated restarts usually do not fix the root cause |
 
-Không suy ra “có thể restart” chỉ từ một exception. Cần xác định lỗi thuộc tiến trình này, điều kiện phục hồi và bằng chứng rằng tạo lại tiến trình giúp giải quyết lỗi.
+Do not infer "restart is appropriate" from a single exception. Identify whether the fault belongs to this process, what the recovery conditions are, and whether evidence shows recreating the process resolves it.
 
-## 3. Dùng health group riêng của Spring Boot
+## 3. Using Spring Boot's Dedicated Health Groups
 
-Spring Boot cung cấp các trạng thái availability và health group dành cho probe. Ví dụ này tách rõ nhóm liveness và readiness thay vì để kubelet gọi health tổng hợp.
+Spring Boot provides availability states and dedicated health groups for probes. This example separates liveness and readiness groups instead of having the kubelet call aggregate health.
 
-Thêm Actuator vào ứng dụng đã có Spring Boot parent hoặc BOM:
+Add Actuator to an application that already uses a Spring Boot parent or BOM:
 
 ```xml
 <dependency>
@@ -103,7 +103,7 @@ Thêm Actuator vào ứng dụng đã có Spring Boot parent hoặc BOM:
 </dependency>
 ```
 
-Cấu hình ứng dụng:
+Application configuration:
 
 ```yaml
 server:
@@ -127,23 +127,23 @@ management:
           include: readinessState
 ```
 
-Các đường dẫn dùng trong ví dụ:
+Paths used in the example:
 
-| Mục đích | Đường dẫn |
+| Purpose | Path |
 | --- | --- |
-| Health tổng hợp cho giám sát | `/actuator/health` |
-| Nhóm liveness | `/actuator/health/liveness` |
-| Nhóm readiness | `/actuator/health/readiness` |
-| Liveness trên cổng ứng dụng | `/livez` |
-| Readiness trên cổng ứng dụng | `/readyz` |
+| Aggregate health for monitoring | `/actuator/health` |
+| Liveness group | `/actuator/health/liveness` |
+| Readiness group | `/actuator/health/readiness` |
+| Liveness on the application port | `/livez` |
+| Readiness on the application port | `/readyz` |
 
-`probes.enabled` cho phép dùng probe cả khi chạy ngoài Kubernetes. `add-additional-paths` cung cấp `/livez` và `/readyz` trên cổng ứng dụng. Spring Boot mặc định không thêm indicator khác vào hai nhóm probe; ví dụ ghi rõ thành phần nhóm để thể hiện chủ đích. [Spring Boot 3.5: Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+`probes.enabled` enables probes even when running outside Kubernetes. `add-additional-paths` exposes `/livez` and `/readyz` on the application port. Spring Boot does not add other indicators to the two probe groups by default; the example lists the group members explicitly to show intent. [Spring Boot 3.5: Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Tên `livenessState` và `readinessState` trong danh sách nhóm là ID của health contributor, cần viết đúng. Đây không phải tên Pod, tên Service hay tên role leader.
+`livenessState` and `readinessState` in the group lists are health contributor IDs and must be spelled accurately. They are not Pod names, Service names, or leader role names.
 
-### Health tổng hợp có thể lỗi trong khi liveness vẫn tốt
+### Aggregate Health Can Fail While Liveness Remains Healthy
 
-Giả sử ứng dụng có indicator database đang hoạt động và chỉ kết nối tới database bị ngắt:
+Suppose the application has an active database indicator and only the connection to the database breaks:
 
 ```text
 /actuator/health           -> DOWN
@@ -151,30 +151,30 @@ Giả sử ứng dụng có indicator database đang hoạt động và chỉ k�
 /livez                    -> UP
 ```
 
-Đây có thể là kết quả hoàn toàn hợp lệ. Health tổng hợp cho biết phụ thuộc có vấn đề; liveness cho biết việc restart tiến trình không phải biện pháp xử lý lỗi đó.
+This can be a completely valid result. Aggregate health indicates a dependency issue; liveness indicates that restarting the process is not the remedy for that issue.
 
-Với cấu hình readiness chỉ chứa `readinessState`, lỗi database cũng không tự làm readiness chuyển trạng thái. Ứng dụng cần quyết định riêng liệu còn phục vụ được hợp đồng đã công bố hay phải tạm rời khỏi luồng nhận request.
+With a readiness group containing only `readinessState`, a database failure does not automatically flip readiness either. The application must decide separately whether it can still honor its published contract or must temporarily leave the request-serving pool.
 
-Không cần tắt toàn bộ health indicator để có liveness độc lập. Giữ thông tin về database hoặc broker cho giám sát, đồng thời chọn đúng nhóm cho kubelet.
+You do not have to disable all health indicators to keep liveness independent. Keep database or broker health details for monitoring while pointing the kubelet to the right groups.
 
-## 4. Availability state không phải bộ phát hiện mọi kiểu treo
+## 4. Availability State Is Not a Detector for Every Hang
 
-Spring Boot coi context đã refresh thành công là dấu mốc liveness hợp lệ; readiness còn gắn với việc hoàn tất các runner khởi động. Ứng dụng có thể đọc hoặc công bố thay đổi availability state. [Spring Boot 3.5: Application Availability](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html#features.spring-application.application-availability).
+Spring Boot treats a successfully refreshed context as a valid liveness milestone; readiness is additionally tied to completing startup runners. Applications can read or publish availability state changes. [Spring Boot 3.5: Application Availability](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html#features.spring-application.application-availability).
 
-Từ đó cần hiểu hai giới hạn:
+From this, understand two limitations:
 
-- `LivenessState.CORRECT` không có nghĩa Spring tự phát hiện mọi deadlock, mọi worker đã chết hoặc mọi lỗi logic.
-- Health group chỉ kiểm tra các contributor được chọn; nếu một worker quan trọng bị kẹt nhưng HTTP server vẫn phản hồi, probe có thể vẫn thành công.
+- `LivenessState.CORRECT` does not mean Spring automatically detects every deadlock, dead worker, or logic error.
+- A health group only evaluates its selected contributors; if a critical worker gets stuck while the HTTP server still responds, the probe can still succeed.
 
-Nếu ứng dụng cần tín hiệu tiến triển của worker thiết yếu, hãy định nghĩa rõ điều kiện mà tín hiệu đó đại diện. Ví dụ, worker có còn cập nhật trạng thái tiến triển khi có công việc hay không, nó có chủ động ở trạng thái chờ hợp lệ không, và cơ chế tự khôi phục nội bộ đã thử những gì.
+If the application needs a progress signal for an essential worker, define clearly what condition that signal represents. For example, whether the worker still updates progress state when work exists, whether it is intentionally in a valid idle wait state, and what internal self-recovery mechanisms have already been attempted.
 
-Một heartbeat chỉ cập nhật sau mỗi lời gọi database thành công lại đưa database vào liveness theo cách gián tiếp. Khi database mất kết nối, heartbeat ngừng và ứng dụng có thể bị restart dù bản thân worker vẫn đang xử lý lỗi đúng thiết kế.
+A heartbeat that updates only after each successful database call sneaks the database back into liveness indirectly. When the database disconnects, the heartbeat stops and the application may be restarted even though the worker itself is handling the error as designed.
 
-Tương tự, không công bố `LivenessState.BROKEN` chỉ vì một lời gọi HTTP đối tác timeout. Việc phân loại lỗi phải dựa trên khả năng phục hồi của tiến trình, không dựa riêng vào việc một tác vụ có thành công hay không.
+Similarly, do not publish `LivenessState.BROKEN` just because a partner HTTP call timed out. Fault classification must rest on process recoverability, not merely whether a task succeeded.
 
-## 5. Cấu hình ba probe cho một Deployment
+## 5. Configuring Three Probes for a Deployment
 
-Giả sử ứng dụng đã chứa cấu hình Actuator ở trên, dùng đường dẫn mặc định và lắng nghe cổng 8080. Namespace `training` đã tồn tại. Image dưới đây là chỗ giữ tên; cần thay bằng image ứng dụng thực tế trước khi triển khai.
+Assume the application already contains the Actuator configuration above, uses default paths, and listens on port 8080. The `training` namespace already exists. The image below is a placeholder; replace it with the actual application image before deploying.
 
 ```yaml
 apiVersion: apps/v1
@@ -238,31 +238,31 @@ spec:
       targetPort: http
 ```
 
-Các giá trị trên là điểm bắt đầu để thực hành, không phải mặc định phù hợp cho mọi workload.
+These values are a starting point for practice, not universal defaults for every workload.
 
-- Startup probe cho ngân sách khởi động cỡ `60 × 5 = 300` giây. Nó dùng liveness để kiểm tra dấu mốc khởi động nội bộ.
-- Sau khi startup thành công, liveness kiểm tra định kỳ và cần ba lần thất bại liên tiếp trước khi dẫn tới xử lý restart.
-- Readiness cần hai lần thành công liên tiếp để được công nhận sẵn sàng sau một giai đoạn lỗi, giúp hạn chế dao động.
+- The startup probe provides a startup budget of roughly `60 × 5 = 300` seconds. It uses liveness to check the internal startup milestone.
+- Once startup succeeds, liveness runs periodically and requires three consecutive failures before triggering a restart.
+- Readiness requires two consecutive successes to be considered ready again after an error period, helping dampen flapping.
 
-Thời gian phát hiện lỗi không phải đồng hồ chính xác bằng tích số ngưỡng và chu kỳ. Nó còn phụ thuộc thời điểm lỗi xuất hiện, thời lượng từng lần kiểm tra và lập lịch của kubelet. Thời gian dừng container, restart và backoff cũng nằm ngoài phép tính đơn giản này.
+Failure detection time is not an exact clock equal to threshold times period. It also depends on when the fault began, how long each check takes, and kubelet scheduling. Container shutdown time, restart time, and backoff also sit outside this simple product.
 
-Startup probe có thể thành công trước khi toàn bộ runner hoàn tất; readiness tiếp tục chặn việc nhận traffic trong giai đoạn chưa sẵn sàng. Startup probe cũng chỉ có ngân sách hữu hạn: nếu ứng dụng không thể mở HTTP server vì chờ một phụ thuộc mãi mãi, cần xử lý logic khởi tạo đó.
+The startup probe can succeed before all runners finish; readiness continues blocking traffic while not yet ready. The startup probe also has a finite budget: if the application cannot open its HTTP server because it waits forever on a dependency, fix that initialization logic.
 
-Các trường `timeoutSeconds`, `periodSeconds`, `failureThreshold` và `successThreshold` có ngữ nghĩa riêng; liveness và startup chỉ cho phép `successThreshold: 1`. HTTP probe đánh giá mã phản hồi, không đọc ý nghĩa JSON health của ứng dụng. [Kubernetes: Configure Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+`timeoutSeconds`, `periodSeconds`, `failureThreshold`, and `successThreshold` each have specific semantics; liveness and startup only allow `successThreshold: 1`. HTTP probes evaluate response codes rather than parsing the application's JSON health semantics. [Kubernetes: Configure Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-## 6. Readiness cần theo hợp đồng phục vụ
+## 6. Readiness Should Follow the Serving Contract
 
-Tách database khỏi liveness không có nghĩa mọi instance luôn phải nhận traffic khi database hỏng. Readiness cần phản ánh khả năng phục vụ có ích của instance.
+Separating the database from liveness does not mean every instance must always receive traffic when the database is broken. Readiness should reflect whether the instance can serve useful work.
 
-### Trường hợp A: phụ thuộc là tùy chọn hoặc có fallback hợp lệ
+### Case A: The Dependency Is Optional or Has a Valid Fallback
 
-Nếu API vẫn trả được báo cáo đã chốt từ dữ liệu cục bộ, nhưng tính năng làm mới báo cáo đang lỗi, có thể giữ readiness và chỉ báo lỗi ở thao tác bị ảnh hưởng.
+If the API can still serve finalized reports from local data while the report-refresh feature is failing, you can keep readiness up and return errors only for the affected operation.
 
-Điều kiện là fallback có ý nghĩa nghiệp vụ, có giới hạn độ cũ rõ ràng và phản hồi không gây hiểu nhầm về chất lượng dữ liệu. Một response nhanh nhưng sai dữ liệu không phải phục hồi thành công.
+The condition is that the fallback makes business sense, has clear staleness bounds, and responses do not mislead callers about data quality. A fast response with wrong data is not a successful recovery.
 
-### Trường hợp B: phụ thuộc bắt buộc cho toàn bộ request
+### Case B: The Dependency Is Mandatory for All Requests
 
-Nếu mọi request hữu ích đều cần PostgreSQL và không có fallback, có thể đưa `db` vào readiness:
+If every useful request requires PostgreSQL and there is no fallback, you can include `db` in readiness:
 
 ```yaml
 management:
@@ -273,143 +273,143 @@ management:
           include: "readinessState,db"
 ```
 
-Đây là thay đổi của nhóm readiness, còn nhóm liveness vẫn chỉ kiểm tra trạng thái nội bộ. Cấu hình chỉ hợp lệ khi contributor `db` thực sự tồn tại; cần có datasource và health contributor tương ứng.
+This changes only the readiness group, while the liveness group continues checking internal state only. The configuration is valid only when the `db` contributor actually exists; a matching datasource and health contributor are required.
 
-Vì database được dùng chung, một outage có thể làm tất cả replica unready. Hãy xác định trước trải nghiệm phía gọi khi không còn endpoint sẵn sàng; mã lỗi và cách trả lỗi còn tùy Service, ingress, gateway và đường kết nối. Không mặc định mọi tầng đều trả HTTP 503.
+Because the database is shared, an outage can turn every replica unready. Define upfront what the caller experience should be when zero ready endpoints remain; error codes and how errors are returned depend on the Service, ingress, gateway, and connection path. Do not assume every layer returns HTTP 503.
 
-### Trường hợp C: chỉ một instance bị lỗi đường kết nối
+### Case C: Only One Instance Has a Broken Connection Path
 
-Nếu một Pod có vấn đề truy cập database nhưng các Pod khác vẫn phục vụ được, readiness có thể giúp chuyển lưu lượng sang instance còn hoạt động. Tuy nhiên, restart có giải quyết được Pod đó hay không vẫn là một câu hỏi riêng.
+If one Pod has trouble reaching the database while other Pods still serve properly, readiness can shift traffic toward healthy instances. However, whether restarting that Pod will fix it remains a separate question.
 
-### Readiness không điều khiển mọi nguồn công việc
+### Readiness Does Not Control All Sources of Work
 
-Readiness chủ yếu tham gia điều phối lưu lượng qua các thành phần có sử dụng trạng thái sẵn sàng. Nó không tự dừng scheduler, consumer của queue hoặc client gọi thẳng Pod IP.
+Readiness mainly participates in traffic routing through components that honor readiness state. It does not automatically stop schedulers, queue consumers, or clients calling Pod IPs directly.
 
-Nếu DiscoveryClient và Spring Cloud LoadBalancer được dùng để chọn instance ở phía client, cần kiểm chứng chính sách chọn instance của cấu hình thực tế. Không suy ra mọi luồng client sẽ hành xử giống định tuyến qua Kubernetes Service.
+If DiscoveryClient and Spring Cloud LoadBalancer are used for client-side instance selection, verify the instance-selection policy of your actual configuration. Do not assume every client flow behaves identically to routing through a Kubernetes Service.
 
 
-## 7. Giữ liveness độc lập cả ở mức tài nguyên thực thi
+## 7. Keep Liveness Independent at the Execution Resource Level Too
 
-Chỉ đổi đường dẫn probe chưa đủ nếu toàn bộ HTTP thread bị giữ bởi các lời gọi ra ngoài. Ví dụ, API đối tác ngừng trả lời, mỗi request chiếm một thread và tất cả thread phục vụ HTTP đều chờ vô hạn.
+Changing the probe path alone is not enough if all HTTP threads are held by outbound calls. For example, if a partner API stops responding, each request occupies a thread, and every HTTP serving thread blocks indefinitely.
 
-Lúc này `/livez` không gọi API đối tác nhưng cũng không có tài nguyên để trả lời. Kubelet vẫn có thể timeout và restart container. Phụ thuộc bên ngoài đã tác động tới liveness **qua cạn tài nguyên**, thay vì qua một health indicator.
+At that point `/livez` does not call the partner API, yet it has no resources left to respond. The kubelet can still time out and restart the container. The external dependency has impacted liveness **through resource exhaustion**, rather than through a health indicator.
 
-### Các lớp bảo vệ cần phối hợp
+### Defensive Layers to Combine
 
-| Cơ chế | Mục đích | Giới hạn cần hiểu |
+| Mechanism | Purpose | Limitation to Understand |
 | --- | --- | --- |
-| Connect timeout | Chặn thời gian thiết lập kết nối quá lâu | Không thay thế timeout đọc hoặc deadline toàn yêu cầu |
-| Read/response timeout | Giới hạn chờ phản hồi theo khả năng client | Không nhất thiết bao phủ thời gian chờ lấy connection hoặc xếp hàng |
-| Deadline tổng thể | Giới hạn ngân sách cho cả thao tác | Cần truyền và thực thi qua các bước liên quan |
-| Connection pool có giới hạn | Giới hạn kết nối và thời gian chờ lấy connection | Pool quá nhỏ có thể tạo hàng chờ; quá lớn có thể quá tải phụ thuộc |
-| Bulkhead | Tách giới hạn đồng thời theo loại phụ thuộc hoặc loại công việc | Hàng chờ không giới hạn vẫn có thể làm cạn bộ nhớ |
-| Circuit breaker | Từ chối nhanh lời gọi mới khi đã có đủ bằng chứng lỗi | Không tự hủy mọi lời gọi đang kẹt |
-| Retry có ngân sách | Thử lại lỗi có khả năng phục hồi | Retry ở nhiều tầng dễ nhân số lần gọi |
-| Backoff và jitter | Giảm việc nhiều instance thử lại cùng lúc | Không làm phụ thuộc bị hỏng trở nên khỏe |
+| Connect timeout | Caps overly slow connection setup | Does not replace read timeout or overall request deadline |
+| Read/response timeout | Caps waiting for a response per client capability | Does not necessarily cover waiting to acquire a connection or queuing |
+| Overall deadline | Caps the time budget for the whole operation | Must be propagated and enforced across involved steps |
+| Bounded connection pool | Limits connections and connection wait times | Too small creates queues; too large can overload the dependency |
+| Bulkhead | Isolates concurrency limits per dependency or workload type | An unbounded queue can still exhaust memory |
+| Circuit breaker | Fails new calls fast once enough failure evidence exists | Does not automatically cancel calls already stuck in flight |
+| Budgeted retry | Retries recoverable failures | Retrying across multiple layers easily multiplies call volume |
+| Backoff and jitter | Reduces simultaneous retries across instances | Does not make a broken dependency healthy |
 
-Những cơ chế này cần được áp dụng ở đường nghiệp vụ có gọi ra ngoài, không thêm các lời gọi đó vào probe. Kiểm tra tổng thời gian của một request, gồm cả lấy connection, chờ hàng đợi, các lần retry và xử lý phản hồi.
+Apply these mechanisms on outbound business paths; never add such outbound calls into probes. Measure total request time, including acquiring a connection, queue wait time, retries, and response handling.
 
-`timeoutSeconds: 2` của kubelet chỉ là thời hạn của lần kiểm tra probe. Nó không cấu hình timeout cho JDBC hoặc HTTP client trong ứng dụng, cũng không chứng minh mọi tác vụ phía server đã bị hủy khi phía gọi hết thời gian chờ.
+Kubelet's `timeoutSeconds: 2` is only the deadline for a single probe check. It does not configure timeouts for JDBC or HTTP clients inside the application, nor does it prove server-side tasks get canceled when a caller times out.
 
-### Cùng cổng ứng dụng hay cổng management riêng?
+### Same Application Port or Separate Management Port?
 
-Nếu chỉ kiểm tra một management server riêng còn hoạt động, trong khi cổng nghiệp vụ đã hết khả năng nhận kết nối, probe có thể báo tốt nhưng dịch vụ không phục vụ được.
+If you only probe a separate management server that is still alive while the business port can no longer accept connections, probes may report healthy while the service cannot serve requests.
 
-Dùng `/livez` trên cổng nghiệp vụ giúp quan sát khả năng phản hồi của hạ tầng HTTP chính. Đổi lại, cần kiểm soát tải để một phụ thuộc chậm không chiếm hết hạ tầng đó. Nếu chủ động dùng cổng quản trị riêng, phải bổ sung cách kiểm chứng khả năng phục vụ của cổng nghiệp vụ.
+Serving `/livez` on the business port lets you observe the responsiveness of the primary HTTP infrastructure. In return, you must control load so a slow dependency cannot exhaust that infrastructure. If you intentionally use a separate management port, add another way to verify the business port's serving capability.
 
-Endpoint probe nên có đường xử lý ngắn, không chờ database, DNS ngoài, Kubernetes API hoặc dịch vụ xác thực từ xa. Chi phí của nó cần đủ thấp để vẫn phản hồi trong điều kiện tải nằm trong thiết kế.
+Probe endpoints should have a short execution path and never wait on a database, external DNS, the Kubernetes API, or a remote auth service. Their overhead must be low enough to keep responding under designed load conditions.
 
-Nếu có 50 Pod và mỗi probe thực hiện một lời gọi database sau mỗi 5 giây, riêng probe đã tạo khoảng 10 lời gọi mỗi giây. Đây là phép tính cho ví dụ mẫu, chưa tính monitor khác hay retry. Khi hệ thống đang lỗi, loại tải lặp này cần được cân nhắc đặc biệt.
+If there are 50 Pods and each probe runs a database query every 5 seconds, probes alone generate about 10 queries per second. That is a calculation for the sample scenario, before counting other monitors or retries. When the system is already degraded, this repetitive load deserves special care.
 
-## 8. Liên hệ với các thành phần Spring Cloud Kubernetes
+## 8. Relationship to Spring Cloud Kubernetes Components
 
-Spring Cloud Kubernetes hỗ trợ tích hợp ứng dụng với môi trường Kubernetes, nhưng mỗi tính năng có vai trò riêng trong vòng đời vận hành.
+Spring Cloud Kubernetes helps integrate an application with the Kubernetes environment, but each feature has a distinct role in the operational lifecycle.
 
-### Pod Health Indicator không thay thế hợp đồng liveness
+### Pod Health Indicator Does Not Replace the Liveness Contract
 
-Ở nhánh 3.3.x, Kubernetes HealthContributor công bố thông tin như tên Pod, địa chỉ, namespace, ServiceAccount, node và việc ứng dụng đang ở trong hay ngoài Kubernetes. Tài liệu cũng cung cấp thuộc tính `management.health.kubernetes.enabled` để bật hoặc tắt contributor này. [Spring Cloud Kubernetes 3.3: Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
+In the 3.3.x branch, the Kubernetes HealthContributor exposes details such as Pod name, address, namespace, ServiceAccount, node, and whether the application is running inside or outside Kubernetes. The documentation also provides `management.health.kubernetes.enabled` to enable or disable this contributor. [Spring Cloud Kubernetes 3.3: Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
 
-Việc có thông tin Pod trong health response không chứng minh toàn bộ logic nghiệp vụ còn tiến triển. Ngược lại, không lấy được metadata Kubernetes cũng chưa chứng minh JVM cần restart.
+Having Pod metadata in a health response does not prove business logic is making progress. Conversely, failing to fetch Kubernetes metadata does not prove the JVM needs a restart.
 
-Hãy kiểm tra thành phần thực tế của các health group, không suy ra rằng contributor nào nằm trong health tổng hợp cũng phải xuất hiện trong liveness. Ví dụ ở bài này chọn rõ `livenessState`, nên contributor Kubernetes không được tự đưa vào nhóm liveness đó.
+Check the actual membership of your health groups rather than assuming every contributor in aggregate health appears in liveness. This lesson's example explicitly selects `livenessState`, so the Kubernetes contributor is not automatically included in that liveness group.
 
-HTTP probe thông thường gọi endpoint của ứng dụng; nó không cần ứng dụng đi gọi Kubernetes API server cho mỗi lần kiểm tra. Quyền RBAC mà DiscoveryClient hoặc chức năng đọc cấu hình cần là một vấn đề riêng.
+Standard HTTP probes call an endpoint on the application; they do not require the application to call the Kubernetes API server on every check. RBAC permissions needed by DiscoveryClient or config reading are a separate concern.
 
-### DiscoveryClient và Spring Cloud LoadBalancer
+### DiscoveryClient and Spring Cloud LoadBalancer
 
-Khi API server hoặc cơ chế cập nhật danh sách instance gián đoạn, ứng dụng có thể tiếp tục dùng dữ liệu đã biết nếu thiết kế và cấu hình cho phép. Danh sách rỗng, danh sách cũ và không thể làm mới danh sách cần có cách xử lý rõ ràng ở đường gọi dịch vụ.
+When the API server or instance-list updates are disrupted, the application can continue using previously known data if its design and configuration allow it. Empty lists, stale lists, and refresh failures must all be handled explicitly on the service-calling path.
 
-Không dùng “lần làm mới discovery gần nhất thất bại” làm bằng chứng duy nhất để báo liveness lỗi. Nếu không có đích gọi hợp lệ, request liên quan nên kết thúc có kiểm soát hoặc sử dụng fallback phù hợp.
+Never use "the latest discovery refresh failed" as the sole reason to fail liveness. If no valid target exists, affected requests should fail cleanly or use an appropriate fallback.
 
-### ConfigMap, Secret và Configuration Watcher
+### ConfigMap, Secret, and Configuration Watcher
 
-Phân biệt hai thời điểm:
+Distinguish two points in time:
 
-- **Khởi động:** ứng dụng có thể chưa chạy được nếu thiếu cấu hình bắt buộc hoặc không đọc được Secret cần thiết.
-- **Đang chạy:** một lần theo dõi hoặc cập nhật thất bại không nhất thiết làm bộ cấu hình đã nạp trở nên không dùng được.
+- **Startup:** the application may be unable to start if mandatory configuration is missing or a required Secret cannot be read.
+- **Runtime:** a failed watch or update does not necessarily render the already-loaded configuration unusable.
 
-Nếu credential hiện tại bị thu hồi và không còn thực hiện được tác vụ bắt buộc, xử lý readiness hoặc lỗi nghiệp vụ theo hợp đồng. Nếu ứng dụng chưa từng khởi tạo thành công vì thiếu cấu hình, sửa đường cung cấp cấu hình và chính sách khởi động; không giả báo liveness tốt để che lỗi.
+If current credentials are revoked and mandatory operations can no longer run, handle readiness or business errors according to the contract. If the application has never initialized successfully due to missing configuration, fix the configuration supply and startup policy; never fake healthy liveness to mask the error.
 
-Một cơ chế triển khai hoặc cập nhật cấu hình cũng có thể chủ động làm ứng dụng restart. Cần phân biệt hành động đó với restart do liveness, thông qua sự kiện, thời điểm thay đổi cấu hình và trạng thái container.
+A deployment or configuration-update mechanism may also intentionally trigger an application restart. Distinguish that action from a liveness restart using events, configuration change timestamps, and container status.
 
-Chỉ thêm những chức năng Spring Cloud Kubernetes mà triển khai thực sự cần. Một ứng dụng chỉ cần probe Spring Boot không phải bật discovery, reload hay watcher để có liveness.
+Only include the Spring Cloud Kubernetes features your deployment actually needs. An application that only needs Spring Boot probes does not need discovery, reload, or watcher enabled just to have liveness.
 
-## 9. Đường probe phải truy cập được và trả đúng tín hiệu
+## 9. Probe Paths Must Be Reachable and Return the Right Signal
 
-### Tránh để xác thực làm sai ý nghĩa probe
+### Avoid Authentication Breaking Probe Semantics
 
-Nếu ứng dụng dùng Spring Security, endpoint probe cần một chính sách truy cập phù hợp với kubelet. Không buộc đường probe phụ thuộc vào một máy chủ xác thực bên ngoài.
+If the application uses Spring Security, probe endpoints need an access policy suitable for the kubelet. Do not make the probe path depend on an external authentication server.
 
-Kiểm tra riêng các đường `/livez` và `/readyz`, không chỉ đường `/actuator/health/**`. Nếu cho phép probe không xác thực, giữ phản hồi tối thiểu và vẫn áp dụng chính sách bảo vệ cho các endpoint quản trị khác.
+Test `/livez` and `/readyz` specifically, not only `/actuator/health/**`. If you permit unauthenticated probes, keep their responses minimal and continue enforcing security policies on other management endpoints.
 
-Các dấu hiệu cấu hình sai thường gặp:
+Common misconfiguration symptoms:
 
-- `404`: đường dẫn hoặc base path không khớp, probe chưa bật, hoặc gọi sai cổng.
-- `401/403`: chính sách xác thực hoặc phân quyền chưa cho phép probe.
-- Redirect tới trang đăng nhập: đường kiểm tra không còn trực tiếp phản ánh trạng thái ứng dụng.
-- Connection refused: ứng dụng chưa lắng nghe, bind sai địa chỉ, sai cổng hoặc tiến trình đã dừng.
-- Timeout: cần phân biệt ứng dụng xử lý chậm, cạn tài nguyên và lỗi đường mạng.
+- `404`: mismatched path or base path, probes not enabled, or wrong port.
+- `401/403`: authentication or authorization policy does not allow probes.
+- Redirect to a login page: the check path no longer directly reflects application state.
+- Connection refused: application not listening yet, bound to the wrong address, wrong port, or process stopped.
+- Timeout: distinguish slow application processing, resource exhaustion, and network issues.
 
-HTTP probe coi mã từ 200 tới dưới 400 là thành công theo quy tắc của Kubernetes. Vì vậy, cần kiểm tra cả response thực tế và hành vi redirect, tránh để một trang đăng nhập trả thành công bị hiểu thành health tốt. [Kubernetes: HTTP liveness probe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/#define-a-liveness-http-request).
+HTTP probes treat status codes from 200 up to (below) 400 as success per Kubernetes rules. Therefore, inspect both the actual response and redirect behavior so a login page returning success is never mistaken for healthy status. [Kubernetes: HTTP liveness probe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/#define-a-liveness-http-request).
 
-### Đúng đường đi mạng
+### Right Network Path
 
-Trong cấu hình thông thường, kubelet kiểm tra địa chỉ Pod và cổng đã khai báo, không đi qua public ingress của ứng dụng. Một lần gọi thành công qua ingress chưa chứng minh kubelet truy cập được cùng endpoint.
+In typical setups, the kubelet probes the Pod IP and declared port rather than going through the application's public ingress. A successful call through the ingress does not prove the kubelet can reach the same endpoint.
 
-Nếu có service mesh, proxy hoặc chính sách mạng, kiểm tra cách chúng tác động đến probe ở môi trường thực tế. Đừng đổi liveness thành một lần gọi Service của chính ứng dụng: yêu cầu đó có thể bị đưa sang replica khác và che việc replica đang được kiểm tra bị hỏng.
+If there is a service mesh, proxy, or network policy, check how it affects probes in the real environment. Never point liveness to a call through the application's own Service: that request could be routed to a different replica and hide the fact that the probed replica is broken.
 
-Không dùng TCP probe chỉ để che lỗi HTTP probe mà chưa hiểu nguyên nhân. Cổng mở chỉ cho biết kết nối TCP có thể được thiết lập, chưa chứng minh luồng xử lý HTTP cần kiểm tra còn hoạt động.
+Do not switch to a TCP probe merely to hide an HTTP probe error without understanding the root cause. An open port only shows a TCP connection can be established; it does not prove the HTTP handler under test is working.
 
-## 10. Thực hành: phụ thuộc gián đoạn nhưng container không restart
+## 10. Hands-On: Dependency Outage Without Container Restarts
 
-Bài thực hành này dành cho môi trường thử. Các lệnh và kết quả dưới đây mô tả cách kiểm chứng, không phải khẳng định đã được chạy trên cluster của người học.
+This exercise is for a test environment. The commands and expected outcomes below describe how to verify behavior, not a claim that they were already run on your cluster.
 
-### 10.1. Chuẩn bị và chụp trạng thái ban đầu
+### 10.1. Prepare and Capture Initial State
 
-Chuẩn bị:
+Prepare:
 
-- Ba replica `report-api` với cấu hình health group và probe đã nêu.
-- Một phụ thuộc thử nghiệm có thể chủ động ngắt kết nối hoặc làm chậm.
-- Nếu dùng PostgreSQL, có datasource và indicator `db`; client có timeout hữu hạn.
-- Một API nghiệp vụ để kiểm tra chức năng còn phục vụ được và chức năng bị ảnh hưởng.
-- Không rollout, scale hoặc thay Pod trong lúc đo outage, để dễ xác định nguyên nhân thay đổi.
+- Three `report-api` replicas with the health group and probe configuration shown above.
+- A test dependency you can deliberately disconnect or slow down.
+- If using PostgreSQL, a datasource and `db` indicator; the client must have bounded timeouts.
+- A business API to test both unaffected features and the affected feature.
+- Do not roll out, scale, or replace Pods while measuring the outage, so the cause of any change stays clear.
 
-Quan sát trạng thái:
+Observe state:
 
 ```bash
 kubectl -n training get pods -l app=report-api -o wide
 kubectl -n training get endpointslices -l kubernetes.io/service-name=report-api
 ```
 
-Ghi lại tên Pod, UID, restart count của container `app` và thời điểm bắt đầu. Khi có nhiều container, kiểm tra đúng container ứng dụng thay vì chỉ nhìn một con số tổng hợp.
+Record Pod names, UIDs, the `app` container's restart count, and the start timestamp. When multiple containers exist, inspect the right application container instead of looking only at an aggregate number.
 
-Mở port-forward trong một terminal riêng:
+Start port-forwarding in a separate terminal:
 
 ```bash
 kubectl -n training port-forward deployment/report-api 18080:8080
 ```
 
-Sau đó kiểm tra endpoint. Trên Windows PowerShell dùng `curl.exe`; trên môi trường có curl thông thường có thể dùng `curl`:
+Then check the endpoints. On Windows PowerShell use `curl.exe`; in environments with standard curl you can use `curl`:
 
 ```powershell
 curl.exe -i --max-time 3 http://localhost:18080/livez
@@ -417,73 +417,73 @@ curl.exe -i --max-time 3 http://localhost:18080/readyz
 curl.exe -i --max-time 3 http://localhost:18080/actuator/health
 ```
 
-Port-forward của Deployment chọn một Pod, không kiểm tra đủ ba replica. Khi cần so sánh từng replica, port-forward tới từng Pod tương ứng. Cách gọi này cũng không thay thế việc kiểm chứng đường mạng từ kubelet.
+Port-forwarding to a Deployment picks one Pod and does not check all three replicas. To compare individual replicas, port-forward to each specific Pod. Nor does calling this way replace verifying the network path from the kubelet.
 
-### 10.2. Ngắt một phụ thuộc tùy chọn
+### 10.2. Disconnect an Optional Dependency
 
-Trong môi trường thử, ngắt phụ thuộc tùy chọn hoặc phụ thuộc có fallback đã được xác định. Quan sát lâu hơn cửa sổ phát hiện lỗi của liveness.
+In the test environment, disconnect an optional dependency or one with a defined fallback. Observe longer than the liveness failure detection window.
 
-Kết quả mong muốn:
+Expected outcomes:
 
-- `/livez` vẫn phản hồi thành công trong giới hạn thời gian.
-- `/readyz` vẫn thành công nếu instance tiếp tục đáp ứng hợp đồng phục vụ.
-- API phụ thuộc có fallback hoặc báo lỗi có kiểm soát; các API không liên quan vẫn hoạt động.
-- Restart count của container ứng dụng không tăng vì lỗi phụ thuộc này.
+- `/livez` continues responding successfully within the timeout.
+- `/readyz` remains successful if the instance continues meeting its serving contract.
+- Dependent APIs use the fallback or return controlled errors; unrelated APIs keep working.
+- The application container's restart count does not increase due to this dependency failure.
 
-Nếu indicator tương ứng nằm trong health tổng hợp, `/actuator/health` có thể báo lỗi. Điều đó không làm thí nghiệm thất bại nếu probe đúng vẫn tốt và hành vi nghiệp vụ phù hợp.
+If the corresponding indicator is in aggregate health, `/actuator/health` may report failure. That does not mean the experiment failed as long as the right probes stay healthy and business behavior matches policy.
 
-### 10.3. Ngắt một phụ thuộc bắt buộc
+### 10.3. Disconnect a Mandatory Dependency
 
-Trong biến thể ứng dụng mà PostgreSQL bắt buộc cho mọi request, dùng readiness chứa `readinessState,db`. Chuẩn bị biến thể này trước khi đo để không nhầm restart do rollout với restart do outage.
+In the application variant where PostgreSQL is required for every request, use a readiness group containing `readinessState,db`. Prepare this variant before measuring so you do not confuse rollout restarts with outage restarts.
 
-Khi database gián đoạn, kỳ vọng:
+During the database outage, expect:
 
 ```text
-liveness:     vẫn thành công
-readiness:    thất bại sau ngưỡng đã cấu hình
-restartCount: không tăng vì outage database
-traffic:      được xử lý theo chính sách khi Pod không sẵn sàng
+liveness:     remains successful
+readiness:    fails after the configured threshold
+restartCount: does not increase due to the database outage
+traffic:      handled per policy when Pods are unready
 ```
 
-Khi database phục hồi, kiểm tra pool kết nối hoạt động trở lại, readiness phục hồi và request nghiệp vụ thành công mà không cần can thiệp restart thủ công.
+When the database recovers, verify that the connection pool resumes working, readiness recovers, and business requests succeed without manual restart intervention.
 
-### 10.4. Làm phụ thuộc phản hồi rất chậm
+### 10.4. Make the Dependency Respond Very Slowly
 
-Lỗi “không trả lời” thường bộc lộ việc thiếu timeout rõ hơn lỗi “trả ngay HTTP 500”. Tạo tải có kiểm soát cùng với độ trễ phụ thuộc và theo dõi:
+A "no response" fault often exposes missing timeouts better than an immediate HTTP 500. Generate controlled load alongside dependency latency and watch:
 
-- Số lời gọi đang chờ, mức dùng pool và độ dài hàng đợi.
-- Độ trễ `/livez` trên chính cổng ứng dụng.
-- CPU, bộ nhớ, thời gian GC và số thread đang hoạt động.
-- Số retry, số lần circuit breaker từ chối và lỗi request.
+- In-flight calls, pool utilization, and queue depth.
+- `/livez` latency on the application's own port.
+- CPU, memory, GC pauses, and active threads.
+- Retries, circuit breaker rejections, and request errors.
 
-Nếu liveness timeout, kiểm tra việc giới hạn tài nguyên và tổng ngân sách chờ. Tăng `failureThreshold` có thể trì hoãn restart nhưng không tự sửa hàng chờ vô hạn hoặc thread bị giữ quá lâu.
+If liveness times out, inspect resource limits and total wait budgets. Raising `failureThreshold` may delay a restart, but it will not fix unbounded queues or threads held too long.
 
-### 10.5. Kiểm tra lỗi nội bộ và khởi động chậm
+### 10.5. Test Internal Faults and Slow Startup
 
-Cần kiểm tra cả chiều ngược lại: liveness có phát hiện được điều kiện nội bộ mà bạn chủ động thiết kế để restart hay không?
+You must also test the opposite direction: does liveness detect an internal condition you intentionally designed to trigger a restart?
 
-Trong ứng dụng thử có cơ chế tạo lỗi được kiểm soát, làm HTTP server hoặc thành phần được liveness đại diện không thể phục hồi. Xác minh probe thất bại đủ ngưỡng, sự kiện ghi đúng lý do và container được khởi động lại theo policy. Không dùng việc ngắt database làm phép thay thế cho lỗi nội bộ.
+In a test build with a controlled fault-injection hook, render the HTTP server or the component represented by liveness unrecoverable. Verify that the probe fails past the threshold, events record the right reason, and the container is restarted per policy. Do not use a database outage as a substitute for an internal fault.
 
-Với khởi động chậm, tạo độ trễ ở giai đoạn phù hợp trong ngân sách startup probe. Kỳ vọng không bị liveness kill sớm, chưa nhận traffic khi chưa ready và cuối cùng phục vụ được. Kiểm tra thêm trường hợp vượt ngân sách startup để biết hành động khi ứng dụng không khởi động được.
+For slow startup, inject delay at the appropriate stage within the startup probe budget. Expect no premature liveness kills, no traffic received while unready, and eventual serving readiness. Also test exceeding the startup budget to observe behavior when the application fails to start.
 
-### Ma trận chấp nhận
+### Acceptance Matrix
 
-| Tình huống | Liveness | Readiness | Restart vì probe |
+| Scenario | Liveness | Readiness | Restart Due to Probe |
 | --- | --- | --- | --- |
-| Chạy bình thường | Thành công | Thành công | Không |
-| Phụ thuộc tùy chọn lỗi, còn phục vụ đúng hợp đồng | Thành công | Có thể giữ thành công | Không |
-| Phụ thuộc bắt buộc lỗi và được đưa vào readiness | Thành công | Thất bại | Không do readiness |
-| HTTP server kẹt lâu, probe không phản hồi | Thất bại | Có thể thất bại | Có, khi đủ điều kiện |
-| Chưa vượt qua startup probe | Chưa thực hiện | Chưa thực hiện | Chỉ nếu startup thất bại đủ ngưỡng |
-| Cấu hình probe sai đường hoặc bị chặn xác thực | Có thể thất bại dù ứng dụng còn chạy | Có thể thất bại | Có thể có; cần sửa cấu hình |
+| Normal operation | Succeeds | Succeeds | No |
+| Optional dependency fails, still serves per contract | Succeeds | Can stay successful | No |
+| Mandatory dependency fails and is included in readiness | Succeeds | Fails | Not from readiness |
+| HTTP server wedged long-term, probe unresponsive | Fails | Likely fails | Yes, once threshold met |
+| Startup probe not passed yet | Not run yet | Not run yet | Only if startup exceeds threshold |
+| Misconfigured probe path or blocked by auth | Can fail while app still runs | Can fail | Possible; fix configuration |
 
-Một thí nghiệm chỉ đạt khi vừa tránh restart không cần thiết, vừa giữ được phản hồi có giới hạn và phục hồi sau outage. Restart count không tăng nhưng mọi request bị treo vô hạn vẫn là thất bại của thiết kế.
+An experiment passes only when it both avoids unnecessary restarts and preserves bounded responsiveness and post-outage recovery. Zero restart count while every request hangs indefinitely is still a design failure.
 
-## 11. Điều tra restart dựa trên bằng chứng
+## 11. Investigating Restarts Using Evidence
 
-Khi container restart trong lúc database gián đoạn, không kết luận ngay database nằm trong liveness. Có thể tồn tại nhiều chuỗi nguyên nhân khác nhau.
+When a container restarts during a database outage, do not immediately conclude the database is in liveness. Multiple causal chains can produce that symptom.
 
-Ví dụ PowerShell sau dùng tên Pod minh họa; thay bằng Pod thực tế đang điều tra:
+The PowerShell example below uses a sample Pod name; replace it with the actual Pod under investigation:
 
 ```powershell
 $podName = 'report-api-abc123-xyz89'
@@ -494,29 +494,29 @@ kubectl -n training logs $podName -c app --previous
 kubectl -n training get events --field-selector "involvedObject.name=$podName" --sort-by=.lastTimestamp
 ```
 
-`--previous` chỉ có ích khi còn log của lần chạy container trước đó. Sự kiện Kubernetes cũng có thời gian lưu hữu hạn; nên thu thập trong khoảng xảy ra lỗi.
+`--previous` helps only when logs from the previous container run are still retained. Kubernetes events also have finite retention; collect them around the time of the failure.
 
-| Bằng chứng | Hướng điều tra |
+| Evidence | Investigation Direction |
 | --- | --- |
-| Sự kiện liveness probe failed rồi container bị dừng | Đúng path/port, HTTP status, thời gian phản hồi, thành phần health group |
-| Readiness probe failed nhưng restart count không tăng | Có thể là hành vi đúng theo chính sách phục vụ |
-| Trạng thái kết thúc có reason `OOMKilled` | Áp lực bộ nhớ, heap/native memory, giới hạn container |
-| Ứng dụng tự thoát kèm stack trace | Exception khởi động hoặc runtime, không nhất thiết do probe |
-| Pod mới có UID khác | Rollout, eviction, xóa Pod hoặc controller thay thế |
-| Probe timeout dưới tải và phụ thuộc chậm | Cạn thread/pool, CPU throttling, GC hoặc lỗi mạng |
-| `CrashLoopBackOff` | Đây là biểu hiện backoff sau các lần dừng; cần tìm lý do dừng trước đó |
+| Liveness probe failed event followed by container stop | Verify path/port, HTTP status, response time, health group members |
+| Readiness probe failed while restart count stays flat | May be expected behavior under serving policy |
+| Terminated state shows reason `OOMKilled` | Memory pressure, heap/native memory, container limits |
+| Application exits on its own with a stack trace | Startup or runtime exception, not necessarily a probe |
+| New Pod has a different UID | Rollout, eviction, Pod deletion, or controller replacement |
+| Probe timeouts under load and slow dependency | Thread/pool exhaustion, CPU throttling, GC, or network fault |
+| `CrashLoopBackOff` | Backoff state after repeated stops; find the reason for earlier stops |
 
-Không dùng riêng exit code 137 để khẳng định OOM; cần đối chiếu reason, sự kiện và số liệu tài nguyên. Cũng không so sánh restart count của Pod cũ với Pod mới rồi kết luận lỗi đã hết, vì Pod mới bắt đầu một vòng đời khác.
+Do not use exit code 137 alone to assert OOM; cross-check the termination reason, events, and resource metrics. Also do not compare the restart count of an old Pod with a new Pod and conclude the fault is gone, because a new Pod starts a fresh lifecycle.
 
-Các tín hiệu vận hành hữu ích gồm tỷ lệ lỗi request, độ trễ theo từng phụ thuộc, trạng thái readiness, độ trễ probe, restart theo container và số replica thực sự phục vụ được. Ghép chúng theo thời gian để phân biệt nguyên nhân với hệ quả.
+Useful operational signals include request error rate, per-dependency latency, readiness state, probe latency, per-container restarts, and the number of actually serving replicas. Align them along a timeline to separate cause from effect.
 
-## 12. Quy tắc thiết kế áp dụng vào dự án
+## 12. Design Rules to Apply to Your Project
 
-Một cấu hình liveness phù hợp cần có bốn thuộc tính:
+A sound liveness configuration has four properties:
 
-1. **Có mục tiêu phục hồi:** thất bại biểu thị điều kiện mà restart tiến trình có cơ sở giúp giải quyết.
-2. **Độc lập với outage bên ngoài:** không trực tiếp kiểm tra database, broker, discovery hoặc API đối tác chỉ để quyết định restart.
-3. **Phản hồi có giới hạn:** đường probe ngắn; đường nghiệp vụ có timeout, giới hạn đồng thời và hàng chờ phù hợp để không làm probe chết đói.
-4. **Được kiểm chứng hai chiều:** outage phụ thuộc không tạo restart hàng loạt, còn lỗi nội bộ được thiết kế để restart vẫn được phát hiện.
+1. **Recovery-targeted:** failure represents a condition that restarting the process can reasonably resolve.
+2. **Independent of external outages:** never check databases, brokers, discovery, or partner APIs directly just to decide whether to restart.
+3. **Bounded responsiveness:** probe paths stay short; business paths enforce timeouts, concurrency limits, and queues so probes are not starved.
+4. **Verified in both directions:** dependency outages do not trigger mass restarts, while internal faults designed for restart are still detected.
 
-Readiness quyết định có nên nhận công việc phục vụ tại thời điểm hiện tại; startup bảo vệ giai đoạn khởi động; liveness quyết định khi nào cần tái tạo tiến trình. Giữ đúng ranh giới này giúp ứng dụng Spring trên Kubernetes còn khả năng quan sát và tự phục hồi trong lúc các phụ thuộc bị gián đoạn.
+Readiness decides whether to accept serving work right now; startup protects the initialization phase; liveness decides when the process needs to be recreated. Keeping those boundaries clear ensures a Spring application on Kubernetes remains observable and self-healing even while its dependencies are disrupted.

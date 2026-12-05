@@ -1,26 +1,26 @@
-# Lỗi tạm thời của nhà cung cấp và lỗi không nên thử lại
+# Transient Provider Errors and Non-Retryable Failures
 
-## Bối cảnh
+## Context
 
-Service broker theo Open Service Broker API (OSB API) là lớp trung gian giữa Platform và provider thực sự cấp phát tài nguyên. Khi provision database, tạo cache, cập nhật plan hoặc thu hồi tài nguyên trên cloud/Kubernetes, broker có thể gặp lỗi từ mạng, quota, credential, policy, API provider hoặc trạng thái tài nguyên. Một số lỗi chỉ tồn tại trong thời gian ngắn và có thể tự hết; một số lỗi sẽ tiếp tục xảy ra cho đến khi cấu hình hoặc yêu cầu được sửa.
+A service broker under the Open Service Broker API (OSB API) serves as the intermediary between the Platform and the provider that actually provisions resources. When provisioning databases, creating caches, updating plans, or reclaiming resources on cloud/Kubernetes, the broker may encounter errors from networking, quotas, credentials, policies, provider APIs, or resource state. Some failures are short-lived and self-healing; others will continue failing until configuration or the request is corrected.
 
-Phân loại sai lỗi gây ra hai nhóm sự cố. Nếu broker không retry lỗi tạm thời, một thao tác có thể thất bại dù provider chỉ bị gián đoạn vài giây. Nếu broker retry lỗi vĩnh viễn, hệ thống tạo tải vô ích, làm tăng chi phí, kéo dài thời gian xử lý và có thể gây side effect lặp. Vì vậy, broker phải xác định lỗi theo nguyên nhân và trạng thái nghiệp vụ, không chỉ nhìn vào HTTP status do provider trả về.
+Misclassifying errors causes two classes of incidents. If the broker fails to retry transient errors, an operation may fail even though the provider suffered only a few seconds of disruption. If the broker retries permanent errors, the system generates wasted load, increases costs, prolongs processing time, and risks duplicate side effects. Therefore, the broker must classify errors by root cause and business state rather than looking solely at the HTTP status returned by the provider.
 
-Trong module SPRING_CLOUD_SERVICE_BROKER, chính sách lỗi cần phối hợp ba lớp:
+In the `SPRING_CLOUD_SERVICE_BROKER` module, error policy must coordinate across three layers:
 
-- **OSB API boundary:** chuyển lỗi thành HTTP status và JSON error response phù hợp khi request chưa được chấp nhận hoàn tất.
-- **Operation lifecycle:** sau khi trả 202 Accepted, lưu lỗi vào operation và cung cấp qua last_operation.
-- **Provider adapter/worker:** phân loại lỗi, retry có giới hạn, reconcile kết quả không chắc chắn và bảo đảm idempotency.
+- **OSB API boundary:** convert failures into appropriate HTTP statuses and JSON error responses when the request has not yet been accepted as complete.
+- **Operation lifecycle:** after returning `202 Accepted`, persist errors on the operation and expose them via `last_operation`.
+- **Provider adapter/worker:** classify errors, apply bounded retries, reconcile uncertain outcomes, and guarantee idempotency.
 
-## 1. Hai thời điểm phát sinh lỗi
+## 1. Two Points in Time Where Errors Occur
 
-Điều đầu tiên cần xác định là lỗi xuất hiện trước hay sau khi broker chấp nhận một asynchronous operation.
+The first thing to determine is whether the error occurs before or after the broker accepts an asynchronous operation.
 
-### Lỗi trước khi chấp nhận operation
+### Errors Before Accepting the Operation
 
-Broker chưa trả 202 và chưa cam kết thực hiện công việc nền. Nếu request không hợp lệ, caller không được phép hoặc provider từ chối vì điều kiện nghiệp vụ rõ ràng, broker có thể trả lỗi HTTP tương ứng ngay trong response của request.
+The broker has not returned 202 and has not committed to background execution. If the request is invalid, the caller is unauthorized, or the provider rejects it due to a clear business condition, the broker can return the corresponding HTTP error immediately in the request response.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -32,23 +32,23 @@ Retry-After: 10
 }
 ~~~
 
-Response 503 cho biết broker hiện không thể xử lý request vì dependency tạm thời không sẵn sàng. Platform có thể retry theo policy của nó. Broker không được trả 503 nếu request thực chất sai dữ liệu hoặc caller không có quyền.
+A 503 response indicates the broker cannot currently process the request because a dependency is temporarily unavailable. The Platform may retry according to its own policy. The broker must not return 503 if the request actually has bad data or the caller lacks permission.
 
-### Lỗi sau khi đã trả 202 Accepted
+### Errors After Returning 202 Accepted
 
-Khi broker đã chấp nhận operation và trả 202, request HTTP ban đầu đã kết thúc. Nếu provider lỗi trong lúc worker chạy, broker không thể đổi response 202 cũ thành 503. Thay vào đó, broker cập nhật operation:
+Once the broker has accepted the operation and returned 202, the initial HTTP request is over. If the provider fails while the worker is running, the broker cannot retroactively change the earlier 202 response into 503. Instead, the broker updates the operation:
 
-- Giữ state in progress khi lỗi được xem là tạm thời và còn retry trong budget.
-- Chuyển sang succeeded khi provider đã đạt target state và broker xác minh được kết quả.
-- Chuyển sang failed khi lỗi không thể khắc phục tự động hoặc retry budget đã hết.
+- Keep state `in progress` when the error is considered transient and retry budget remains.
+- Transition to `succeeded` once the provider reaches the target state and the broker verifies the result.
+- Transition to `failed` when the error cannot be recovered automatically or the retry budget is exhausted.
 
-Platform đọc kết quả qua endpoint last_operation:
+The Platform reads the result via the `last_operation` endpoint:
 
 ~~~http
 GET /v2/service_instances/db-42/last_operation?service_id=postgres&plan_id=standard&operation=provision-7f31a9
 ~~~
 
-Trong lúc retry, response có thể là:
+During retries, the response may be:
 
 ~~~json
 {
@@ -57,7 +57,7 @@ Trong lúc retry, response có thể là:
 }
 ~~~
 
-Khi hết khả năng tự phục hồi:
+Once automatic recovery is exhausted:
 
 ~~~json
 {
@@ -66,203 +66,203 @@ Khi hết khả năng tự phục hồi:
 }
 ~~~
 
-Description phải ngắn gọn, an toàn và đủ hữu ích để Platform/operator hiểu bước tiếp theo. Không đưa stack trace, access token, credential hoặc response thô của provider vào last_operation.
+`description` must be concise, safe, and helpful enough for the Platform/operator to understand the next step. Never include stack traces, access tokens, credentials, or raw provider responses in `last_operation`.
 
-## 2. Phân loại lỗi theo khả năng phục hồi
+## 2. Classifying Errors by Recoverability
 
-Phân loại nên dựa trên nguyên nhân, khả năng sửa chữa và mức độ chắc chắn về side effect.
+Classification should be based on root cause, remediability, and certainty regarding side effects.
 
-| Nhóm lỗi | Ví dụ | Có nên retry tự động? |
+| Error group | Examples | Should auto-retry? |
 |---|---|---|
-| Lỗi mạng tạm thời | Connection reset, timeout ngắn, DNS lookup chập chờn | Có điều kiện, sau khi đánh giá kết quả có thể đã xảy ra |
-| Provider quá tải/throttling | HTTP 429, một số 503 | Có, tôn trọng Retry-After và budget |
-| Provider gián đoạn | HTTP 502/503 hoặc lỗi gateway tạm thời | Có điều kiện |
-| Lock/version contention | Kubernetes resourceVersion conflict, lock tạm thời | Có, sau khi đọc lại trạng thái và tính lại thay đổi |
-| Eventual consistency | Resource vừa tạo chưa xuất hiện trong lần đọc tiếp theo | Retry polling có giới hạn |
-| Request sai | Thiếu tham số, sai định dạng, giá trị ngoài miền cho phép | Không |
-| Plan/capability không hỗ trợ | Provider không hỗ trợ tính năng được yêu cầu | Không cho đến khi đổi plan/cấu hình |
-| Quyền bị từ chối | Provider credential thiếu IAM role hoặc policy | Không retry liên tục; cần sửa quyền |
-| Quota cứng | Tài khoản/region hết quota và không có dấu hiệu quota sắp được giải phóng | Không tự retry vô hạn |
-| Trạng thái nghiệp vụ xung đột | Instance đang có update khác, binding thuộc consumer khác | Không retry ngay; giải quyết xung đột trước |
-| Kết quả không xác định | Timeout sau khi gửi lệnh tạo/xóa tài nguyên | Reconcile trước khi quyết định retry |
+| Transient network error | Connection reset, short timeout, flaky DNS lookup | Conditionally, after evaluating whether side effects may have occurred |
+| Provider overload/throttling | HTTP 429, certain 503s | Yes, honoring `Retry-After` and budget |
+| Provider disruption | HTTP 502/503 or temporary gateway failure | Conditionally |
+| Lock/version contention | Kubernetes `resourceVersion` conflict, temporary lock | Yes, after re-reading state and recomputing changes |
+| Eventual consistency | Newly created resource not yet visible on immediate follow-up read | Bounded polling retry |
+| Invalid request | Missing parameter, wrong format, out-of-range value | No |
+| Unsupported plan/capability | Provider does not support the requested feature | No, until plan/configuration changes |
+| Permission denied | Provider credential lacks IAM role or policy | Do not keep retrying; fix permissions |
+| Hard quota | Account/region exhausted quota with no sign of imminent release | Do not auto-retry indefinitely |
+| Conflicting business state | Instance has another update, binding belongs to another consumer | Do not retry immediately; resolve conflict first |
+| Indeterminate outcome | Timeout after sending create/delete resource command | Reconcile before deciding to retry |
 
-Một lỗi không tự động trở thành transient chỉ vì provider trả 5xx. Ngược lại, một lỗi có HTTP 409 hoặc 429 có thể phục hồi được nếu nguyên nhân là contention hoặc throttling. Adapter cần đọc error code/provider reason và ngữ cảnh operation để phân loại.
+An error does not automatically become transient just because the provider returned 5xx. Conversely, an error with HTTP 409 or 429 may be recoverable if the cause is contention or throttling. Adapters must inspect error codes/provider reasons and operation context to classify accurately.
 
-### Lỗi tạm thời thường gặp
+### Common Transient Errors
 
-- Kết nối TCP bị reset trong lúc provider đang bảo trì.
-- Provider API trả 429 do giới hạn request rate.
-- Gateway trả 502/503 khi upstream tạm thời không khỏe.
-- DNS resolver tạm thời không truy vấn được.
-- Kubernetes API trả conflict vì resourceVersion đã thay đổi; broker có thể GET resource mới và tính lại patch.
-- Provider chấp nhận lệnh nhưng tài nguyên cần thời gian để chuyển sang READY.
-- Database failover làm một request đọc/ghi thất bại trong một khoảng ngắn.
+- TCP connection reset while the provider is undergoing maintenance.
+- Provider API returns 429 due to request rate limits.
+- Gateway returns 502/503 when upstream is temporarily unhealthy.
+- DNS resolver temporarily unreachable.
+- Kubernetes API returns conflict because `resourceVersion` changed; the broker can GET the latest resource and recompute the patch.
+- Provider accepts the command, but the resource needs time to transition to `READY`.
+- Database failover causes a brief read/write request failure.
 
-### Lỗi không nên thử lại với cùng input
+### Errors That Should Not Be Retried with the Same Input
 
-- Plan không cung cấp tính năng được yêu cầu.
-- Parameter sai kiểu, sai miền giá trị hoặc vi phạm validation.
-- Region không hỗ trợ loại tài nguyên.
-- Provider xác nhận quota đã vượt giới hạn cứng và cần operator tăng quota hoặc đổi plan.
-- Service account của broker thiếu quyền tạo resource.
-- Credential đã bị revoke hoặc hết hạn mà broker không có cơ chế refresh.
-- Chính sách bảo mật từ chối yêu cầu.
-- Instance hoặc binding đang ở trạng thái không cho phép thao tác.
+- Plan does not offer the requested capability.
+- Parameter has wrong type, out-of-bounds value, or validation failure.
+- Region does not support the resource type.
+- Provider confirms a hard quota limit was reached and requires an operator to raise quota or change plans.
+- Broker's service account lacks permission to create resources.
+- Credentials were revoked or expired and the broker has no refresh mechanism.
+- Security policy rejects the request.
+- Instance or binding is in a state that disallows the operation.
 
-Một số lỗi có thể thay đổi nhóm khi điều kiện thay đổi. Ví dụ quota có thể được giải phóng sau khi tài nguyên khác bị xóa; tuy nhiên broker không nên polling/retry liên tục nếu không có tín hiệu quota đã thay đổi. Cần xác định điều kiện phục hồi, thời gian chờ và giới hạn số lần thử.
+Some errors can change category when conditions change. For example, quota may be freed after another resource is deleted; however, the broker should not poll/retry continuously without a signal that quota changed. Define recovery criteria, wait times, and maximum attempt limits.
 
-## 3. Phân biệt lỗi của caller với lỗi credential của broker
+## 3. Distinguishing Caller Errors from Broker Credential Errors
 
-Không ánh xạ trực tiếp mọi HTTP 401/403 của provider thành 401/403 trả về Platform. Có hai ranh giới xác thực khác nhau:
+Do not map every provider HTTP 401/403 directly into 401/403 returned to the Platform. There are two distinct authentication boundaries:
 
-1. Platform gọi broker và cung cấp credential của Platform.
-2. Broker dùng credential/service account của chính broker để gọi provider.
+1. The Platform calls the broker and supplies the Platform's credentials.
+2. The broker uses its own credentials/service account to call the provider.
 
-Nếu Platform gửi sai credential tới broker, broker trả 401 Unauthorized. Nếu Platform đã được xác thực nhưng credential nội bộ của broker hết hạn hoặc thiếu quyền ở provider, đây là lỗi vận hành phía broker. Trả 401 cho Platform sẽ khiến Platform nghĩ rằng credential của nó sai và có thể không retry hoặc báo lỗi sai đối tượng.
+If the Platform sends wrong credentials to the broker, the broker returns 401 Unauthorized. If the Platform was authenticated, yet the broker's internal credentials expired or lack permissions at the provider, that is a broker-side operational error. Returning 401 to the Platform makes the Platform think its own credentials are wrong and may stop it from retrying or alert the wrong party.
 
-Ví dụ phân loại:
+Classification examples:
 
-| Nguồn lỗi | Ý nghĩa | Hành vi |
+| Error source | Meaning | Behavior |
 |---|---|---|
-| Broker authentication trả 401 | Platform chưa xác thực | Trả 401 |
-| Broker authorization trả 403 | Platform không có quyền gọi thao tác | Trả 403 |
-| Provider trả 401 vì broker token hết hạn | Credential nội bộ cần refresh/rotate | Thử refresh theo policy; nếu không phục hồi, ghi lỗi vận hành và báo lỗi broker phù hợp |
-| Provider trả 403 vì IAM role thiếu quyền | Cấu hình quyền của broker sai | Dừng retry vô ích, cảnh báo operator |
+| Broker authentication returns 401 | Platform is unauthenticated | Return 401 |
+| Broker authorization returns 403 | Platform lacks permission to call operation | Return 403 |
+| Provider returns 401 because broker token expired | Internal credentials need refresh/rotation | Attempt refresh per policy; if unrecoverable, log operational error and report appropriate broker error |
+| Provider returns 403 because IAM role lacks permission | Broker permission configuration is wrong | Stop futile retries, alert operator |
 
-Không để Platform đổi credential của nó để chữa một lỗi IAM của broker. Error description cũng không nên tiết lộ tên service account, policy ARN, token hoặc thông tin bảo mật của provider.
+Do not force the Platform to rotate its credentials to fix a broker IAM issue. Error descriptions must also never reveal service account names, policy ARNs, tokens, or provider security details.
 
-## 4. Bảng quyết định cho các HTTP status từ provider
+## 4. Decision Table for Provider HTTP Statuses
 
-HTTP status là tín hiệu đầu vào, không phải chính sách retry hoàn chỉnh. Adapter nên kết hợp status với provider error code, operation phase, tính idempotent của lệnh và trạng thái tài nguyên.
+HTTP status is an input signal, not a complete retry policy. The adapter should combine status with provider error codes, operation phase, command idempotency, and resource state.
 
-| Provider status | Cách diễn giải thường gặp | Quyết định phía broker |
+| Provider status | Common interpretation | Broker-side decision |
 |---|---|---|
-| 400 | Request provider sai hoặc schema không hợp lệ | Kiểm tra lỗi do input hay do broker tạo request sai; không retry cùng payload |
-| 401 | Provider credential không hợp lệ/hết hạn | Refresh nếu hỗ trợ; nếu không, dừng và báo vận hành |
-| 403 | Thiếu quyền hoặc policy từ chối | Không retry liên tục; cần sửa quyền/policy |
-| 404 | Resource không tồn tại hoặc endpoint sai | Theo operation: delete có thể đã đạt mục tiêu; read/provision cần kiểm tra scope và mapping |
-| 409 | Conflict, version mismatch, resource đã tồn tại | Đọc lại trạng thái, phân biệt conflict có thể giải quyết với xung đột nghiệp vụ |
-| 422 | Provider không chấp nhận cấu hình/ngữ nghĩa request | Thường là lỗi input/capability; không retry cùng payload |
-| 429 | Rate limit/throttling | Retry theo Retry-After hoặc backoff, có budget |
-| 500 | Provider internal error | Có thể tạm thời; cần phân loại reason và reconcile nếu kết quả không chắc chắn |
-| 502 | Gateway nhận phản hồi upstream không hợp lệ | Thường transient; retry có giới hạn |
-| 503 | Provider/service tạm không sẵn sàng | Retry có giới hạn, tôn trọng Retry-After |
-| 504 | Gateway timeout | Kết quả có thể không xác định; reconcile trước khi lặp side effect |
+| 400 | Invalid provider request or schema | Check whether caused by caller input or broker bug constructing the request; do not retry same payload |
+| 401 | Invalid/expired provider credentials | Refresh if supported; otherwise halt and alert operations |
+| 403 | Missing permission or policy denial | Do not keep retrying; fix permissions/policy |
+| 404 | Resource does not exist or wrong endpoint | Depends on operation: delete may already have achieved its goal; read/provision must verify scope and mapping |
+| 409 | Conflict, version mismatch, resource already exists | Re-read state; distinguish resolvable contention from business conflict |
+| 422 | Provider rejects configuration/request semantics | Usually input/capability error; do not retry same payload |
+| 429 | Rate limit/throttling | Retry per `Retry-After` or backoff, within budget |
+| 500 | Provider internal error | Possibly transient; classify reason and reconcile if outcome uncertain |
+| 502 | Gateway received invalid upstream response | Usually transient; bounded retry |
+| 503 | Provider/service temporarily unavailable | Bounded retry, honoring `Retry-After` |
+| 504 | Gateway timeout | Outcome may be indeterminate; reconcile before repeating side effects |
 
-### Không sao chép status provider ra OSB một cách máy móc
+### Do Not Mechanically Copy Provider Statuses to OSB
 
-Ví dụ, provider trả 403 vì broker service account thiếu IAM permission. Nếu broker trả 403 cho Platform, Platform có thể hiểu caller không được phép và không báo đúng đội vận hành. Broker cần chuyển lỗi thành lỗi dependency/broker-side phù hợp, thường là 5xx khi request đồng bộ hoặc operation failed sau 202.
+For example, the provider returns 403 because the broker service account lacks an IAM permission. If the broker returns 403 to the Platform, the Platform may think the caller is unauthorized and fail to notify the right operations team. The broker must translate the failure into an appropriate dependency/broker-side error—typically 5xx for synchronous requests or operation `failed` after 202.
 
-Tương tự, provider trả 409 do Kubernetes resourceVersion conflict có thể được giải quyết bằng GET mới và retry patch. Nhưng OSB 409 gửi cho Platform có thể biểu thị xung đột trạng thái nghiệp vụ của service instance. Hai lỗi cùng status nhưng ý nghĩa và người chịu trách nhiệm khác nhau.
+Similarly, a provider 409 from a Kubernetes `resourceVersion` conflict can be resolved by fetching the new version and retrying the patch. In contrast, an OSB 409 sent to the Platform may denote a business state conflict on the service instance. Both share a status number, yet their meanings and responsible parties differ.
 
-## 5. Quy tắc chọn retry
+## 5. Rules for Choosing to Retry
 
-Chỉ retry khi tất cả điều kiện sau được thỏa mãn:
+Retry only when all of the following conditions are satisfied:
 
-1. Lỗi được phân loại là transient hoặc có tín hiệu phục hồi rõ ràng.
-2. Thao tác có thể lặp an toàn, hoặc broker có idempotency/reconciliation đủ để tránh side effect trùng.
-3. Retry còn nằm trong thời gian deadline và budget đã cấu hình.
-4. Provider không yêu cầu chờ một thời điểm cụ thể lâu hơn deadline.
-5. Operation chưa bị hủy hoặc thay thế bởi thao tác mới.
-6. Retry không làm vượt quota, rate limit hoặc giới hạn concurrency của provider.
+1. The error is classified as transient or has a clear recovery signal.
+2. The operation is safe to repeat, or the broker has sufficient idempotency/reconciliation to prevent duplicate side effects.
+3. The retry remains within the configured deadline and budget.
+4. The provider has not requested waiting past the deadline.
+5. The operation has not been cancelled or superseded by a newer operation.
+6. Retrying will not breach provider quotas, rate limits, or concurrency limits.
 
-Nếu một điều kiện không đạt, broker nên dừng retry hoặc chuyển sang reconcile/manual intervention theo loại lỗi. Không có chính sách “retry mọi exception” trong worker.
+If any condition is unmet, the broker should stop retrying or transition to reconciliation/manual intervention depending on the error type. There should be no "retry every exception" policy in workers.
 
-### Retry cho thao tác đọc và thao tác có side effect
+### Retrying Read Operations vs. Side-Effecting Operations
 
-GET trạng thái provider thường an toàn để retry, nhưng vẫn cần backoff và rate limit. PUT/POST tạo tài nguyên, PATCH thay đổi cấu hình và DELETE có side effect cần thận trọng hơn.
+`GET` calls for provider status are usually safe to retry, though they still require backoff and rate limiting. `PUT`/`POST` creating resources, `PATCH` modifying configuration, and `DELETE` with side effects demand greater caution.
 
-Trước khi retry lệnh tạo tài nguyên sau timeout, broker phải xác định provider đã tạo tài nguyên chưa. Có thể dùng idempotency token do provider hỗ trợ, deterministic resource name, tag chứa operation ID hoặc truy vấn trạng thái theo owner metadata.
+Before retrying a resource creation command after a timeout, the broker must determine whether the provider already created the resource. You can use provider-supported idempotency tokens, deterministic resource names, tags carrying the operation ID, or state queries scoped by owner metadata.
 
-Đối với delete, provider trả NotFound có thể được xem là thành công nếu broker xác minh đúng resource ID và owner scope; không được xóa hoặc coi thành công chỉ dựa trên tên tài nguyên không duy nhất.
+For delete, a provider returning `NotFound` may be treated as succeeded if the broker verifies the exact resource ID and owner scope; never delete or treat as succeeded based merely on non-unique resource names.
 
-## 6. Exponential backoff, jitter và Retry-After
+## 6. Exponential Backoff, Jitter, and Retry-After
 
-Retry dồn dập có thể làm provider quá tải nặng hơn. Broker nên dùng exponential backoff với jitter, có thời gian tối thiểu/tối đa và tổng deadline rõ ràng.
+Aggressive retries can worsen provider overload. The broker should use exponential backoff with jitter, bounded by explicit min/max delays and an overall deadline.
 
-Một công thức tham khảo:
+A reference formula:
 
 \[
 delay_n = \min(delay_{max}, delay_{base} \times 2^n) + jitter
 \]
 
-Trong đó:
+Where:
 
-- delay_base là thời gian chờ ban đầu.
-- n là số lần retry đã thực hiện.
-- delay_max giới hạn khoảng chờ tối đa.
-- jitter là thành phần ngẫu nhiên để các worker không đồng loạt retry.
+- `delay_base` is the initial wait duration.
+- `n` is the number of retries already attempted.
+- `delay_max` caps the maximum wait interval.
+- `jitter` is a random component preventing workers from retrying in lockstep.
 
-Ví dụ policy:
+Policy example:
 
-| Lần retry | Backoff cơ sở minh họa |
+| Retry attempt | Illustrative base backoff |
 |---|---:|
-| 1 | 1 giây |
-| 2 | 2 giây |
-| 3 | 4 giây |
-| 4 | 8 giây |
-| 5 | 16 giây |
+| 1 | 1 second |
+| 2 | 2 seconds |
+| 3 | 4 seconds |
+| 4 | 8 seconds |
+| 5 | 16 seconds |
 
-Đây chỉ là ví dụ; production cần điều chỉnh theo provider quota, latency, deadline của operation và số lượng worker.
+This is only an example; production settings must be tuned to provider quotas, latency, operation deadlines, and worker count.
 
-### Tôn trọng Retry-After
+### Honoring Retry-After
 
-Nếu provider trả 429 hoặc 503 kèm Retry-After, broker nên chờ ít nhất tới thời điểm provider chỉ định, trong giới hạn deadline và policy của mình. Retry-After có thể biểu diễn số giây hoặc HTTP date. Cần parse an toàn, xử lý giá trị sai định dạng và tránh retry sớm hơn chỉ vì backoff nội bộ ngắn hơn.
+If the provider returns 429 or 503 with `Retry-After`, the broker should wait at least until the time indicated by the provider, within its deadline and policy bounds. `Retry-After` may be expressed in seconds or as an HTTP date. Parse it safely, handle malformed values, and avoid retrying earlier simply because an internal backoff calculation is shorter.
 
-Nếu thời gian Retry-After vượt deadline còn lại, broker nên giữ operation chờ theo policy dài hạn hoặc kết thúc với lỗi có thể hành động được; không bỏ qua header rồi tiếp tục gửi request liên tục.
+If `Retry-After` exceeds the remaining deadline, the broker should keep the operation waiting under a long-term policy or terminate with an actionable failure; do not ignore the header and keep firing requests.
 
-### Lưu thời điểm retry bền vững
+### Persisting Retry Timestamps Durably
 
-Với asynchronous operation, lưu retry_count và next_attempt_at trong database. Worker không nên dùng Thread.sleep trong một thread để chờ nhiều phút. Thay vào đó, chuyển operation sang RETRY_WAIT, nhả lease và để scheduler/queue phát lại khi đến hạn. Sau restart, thời điểm retry vẫn được giữ nguyên.
+For asynchronous operations, persist `retry_count` and `next_attempt_at` in the database. Workers should not use `Thread.sleep` inside a thread to wait for minutes. Instead, transition the operation to `RETRY_WAIT`, release the lease, and let the scheduler/queue redeliver it when due. After a restart, the scheduled retry time remains preserved.
 
-## 7. Retry budget và deadline
+## 7. Retry Budget and Deadlines
 
-Số lần retry không phải mục tiêu tự thân. Broker cần giới hạn theo:
+Retry count is not a goal in itself. The broker must enforce limits by:
 
-- Số lần gọi provider tối đa cho từng phase.
-- Tổng thời gian operation được phép chạy.
-- Số lần retry liên tiếp cho cùng error category.
-- Ngân sách request toàn hệ thống tới provider.
-- Retry budget theo tenant/plan nếu cần bảo vệ fairness.
+- Maximum provider calls per phase.
+- Total time an operation is allowed to run.
+- Consecutive retries for the same error category.
+- System-wide request budget toward a provider.
+- Per-tenant/plan retry budgets if fairness protection is needed.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
-| Tham số | Giá trị ví dụ | Mục đích |
+| Parameter | Example value | Purpose |
 |---|---:|---|
-| Max attempts | 6 | Giới hạn số lần gọi trong một phase |
-| Base delay | 1 giây | Bắt đầu backoff |
-| Max delay | 30 giây | Tránh chờ tăng vô hạn |
-| Operation deadline | 15 phút | Giới hạn thời gian xử lý nền |
-| Reconcile attempts | 3 | Xác định kết quả sau timeout |
+| Max attempts | 6 | Cap calls within a single phase |
+| Base delay | 1 second | Initial backoff |
+| Max delay | 30 seconds | Avoid unbounded wait growth |
+| Operation deadline | 15 minutes | Cap background processing duration |
+| Reconcile attempts | 3 | Determine outcome after timeout |
 
-Các giá trị phải được cấu hình theo loại service/plan và cam kết với Platform. Không áp dụng cùng deadline cho thao tác tạo database vài phút và thao tác thu hồi token vài giây.
+Values must be configured per service/plan type and SLAs agreed with the Platform. Do not apply the same deadline to a multi-minute database creation and a few-second token revocation.
 
-Khi hết budget:
+When the budget is exhausted:
 
-- Nếu provider đã đạt target state, đánh dấu succeeded.
-- Nếu lỗi terminal đã rõ, đánh dấu failed với description an toàn.
-- Nếu kết quả vẫn không xác định, chuyển trạng thái reconciliation/manual review theo chính sách và cảnh báo operator; không tuyên bố thành công hay thất bại khi chưa có căn cứ.
+- If the provider has already reached the target state, mark `succeeded`.
+- If a terminal failure is clear, mark `failed` with a safe description.
+- If the outcome remains indeterminate, transition to reconciliation/manual review per policy and alert operators; do not claim success or failure without evidence.
 
-## 8. Xử lý timeout và kết quả không xác định
+## 8. Handling Timeouts and Indeterminate Outcomes
 
-Timeout không chứng minh provider không thực hiện thao tác. Ví dụ:
+A timeout does not prove the provider failed to execute the operation. Example:
 
-1. Broker gửi yêu cầu tạo database.
-2. Provider nhận và tạo resource.
-3. Response bị mất trên mạng.
-4. Broker nhận timeout.
+1. Broker sends database creation request.
+2. Provider receives it and creates the resource.
+3. Response is lost on the network.
+4. Broker observes a timeout.
 
-Nếu broker retry create ngay mà provider không hỗ trợ idempotency, có thể tạo database thứ hai.
+If the broker immediately retries creation without provider-side idempotency, it may create a second database.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Lưu operation ID và idempotency token trước khi gọi provider.
-2. Gửi lệnh với token hoặc metadata liên kết operation nếu provider hỗ trợ.
-3. Nếu timeout, đánh dấu kết quả UNKNOWN/RECONCILING.
-4. Tìm resource theo token, deterministic name hoặc owner tag.
-5. Nếu resource đã tồn tại và đúng target, ghi nhận resource ID và tiếp tục.
-6. Nếu provider xác nhận chưa có side effect, retry lệnh theo cùng identity.
-7. Nếu không thể xác định, giữ trạng thái cần reconcile và yêu cầu can thiệp theo SLA.
+1. Persist the operation ID and idempotency token before calling the provider.
+2. Send the command with the token or metadata linking the operation if supported by the provider.
+3. On timeout, mark the outcome `UNKNOWN`/`RECONCILING`.
+4. Look up the resource by token, deterministic name, or owner tag.
+5. If the resource already exists and matches the target, record the resource ID and proceed.
+6. If the provider confirms no side effect occurred, retry the command with the same identity.
+7. If indeterminate, keep the state needing reconciliation and request intervention per SLA.
 
 ~~~mermaid
 flowchart TD
@@ -277,44 +277,44 @@ flowchart TD
     D -->|Still unknown| I[Keep RECONCILING and alert]
 ~~~
 
-Không tạo operation ID mới chỉ vì một lần provider call timeout. Operation ID OSB đại diện cho công việc Platform đã yêu cầu; retry provider phải tiếp tục cùng operation và cùng idempotency identity nội bộ.
+Never generate a new operation ID just because a provider call timed out. The OSB operation ID represents the work requested by the Platform; provider retries must continue under the same operation and the same internal idempotency identity.
 
-## 9. Circuit breaker, bulkhead và backpressure
+## 9. Circuit Breaker, Bulkhead, and Backpressure
 
-Khi provider liên tục trả lỗi transient, retry từng operation có thể tạo retry storm. Circuit breaker giúp tạm ngừng gọi provider khi tỷ lệ lỗi vượt ngưỡng:
+When a provider continuously returns transient errors, per-operation retries can trigger a retry storm. A circuit breaker temporarily halts calls to the provider when error rates cross a threshold:
 
-- **Closed:** cho phép request đi qua và theo dõi lỗi.
-- **Open:** từ chối hoặc trì hoãn call mới trong thời gian cooldown.
-- **Half-open:** cho phép một số probe để kiểm tra provider đã phục hồi chưa.
+- **Closed:** allows requests through and monitors failures.
+- **Open:** rejects or defers new calls during a cooldown period.
+- **Half-open:** permits a few probes to check whether the provider has recovered.
 
-Circuit breaker nên được áp dụng theo dependency/provider/region phù hợp. Một sự cố ở region A không nhất thiết phải chặn mọi operation ở region B.
+Circuit breakers should be scoped appropriately per dependency/provider/region. An outage in region A should not necessarily block operations in region B.
 
-Bulkhead giới hạn concurrency để một provider chậm không chiếm hết worker hoặc connection pool. Backpressure và queue partitioning giúp broker kiểm soát lượng operation chờ. Khi queue backlog lớn, broker có thể giảm tốc độ claim job và trả 503 trước khi nhận request mới nếu chưa thể đảm bảo lưu operation.
+Bulkheads limit concurrency so a slow provider cannot exhaust all workers or connection pools. Backpressure and queue partitioning help the broker control pending operations. When queue backlog grows large, the broker can slow job claims and return 503 before accepting new requests if durable operation persistence cannot be guaranteed.
 
-Không dùng circuit breaker để đánh dấu operation failed ngay khi provider tạm mở circuit. Operation đã được chấp nhận có thể ở RETRY_WAIT/WAITING_PROVIDER cho tới khi deadline hoặc retry budget kết thúc.
+Do not use an open circuit breaker to immediately mark an already-accepted operation `failed`. Accepted operations can remain in `RETRY_WAIT`/`WAITING_PROVIDER` until their deadline or retry budget expires.
 
-## 10. Ánh xạ lỗi provider sang OSB API
+## 10. Mapping Provider Errors to the OSB API
 
-Broker cần giữ ranh giới giữa lỗi request và lỗi dependency:
+The broker must maintain the boundary between request errors and dependency errors:
 
-| Tình huống | Nếu xảy ra trước khi chấp nhận async | Nếu xảy ra sau khi trả 202 |
+| Scenario | If it occurs before accepting async | If it occurs after returning 202 |
 |---|---|---|
-| Request parameters sai | 400 Bad Request với description phù hợp | Không áp dụng; validation phải hoàn tất trước khi accept |
-| Platform credential sai | 401 Unauthorized | Worker không xác thực Platform lại; đây là lỗi broker/provider khác |
-| Platform không có quyền | 403 Forbidden | Không chuyển thành provider permission error |
-| Instance/binding không tồn tại | 404/410 theo endpoint OSB tương ứng | Cập nhật operation theo loại thao tác; không dùng nhầm status |
-| Operation xung đột | 409 hoặc 422 ConcurrencyError theo contract | Không tạo side effect song song; lưu kết quả theo operation |
-| Cần async nhưng Platform chưa chấp thuận | 422 với error AsyncRequired | Không được xảy ra nếu broker chỉ accept sau khi kiểm tra |
-| Provider throttling tạm thời | 503 hoặc response phù hợp; có thể Retry-After | Giữ in progress và schedule retry |
-| Provider 5xx tạm thời | 502/503 hoặc lỗi broker phù hợp | Retry/reconcile; cuối cùng succeeded hoặc failed |
-| Provider credential broker sai | 5xx và cảnh báo vận hành | Retry refresh có giới hạn hoặc failed khi không phục hồi |
-| Provider từ chối cấu hình vĩnh viễn do input của caller | 4xx phù hợp với ý nghĩa OSB request | Mark failed với description an toàn |
+| Invalid request parameters | 400 Bad Request with appropriate description | Not applicable; validation must finish before acceptance |
+| Wrong Platform credentials | 401 Unauthorized | Worker does not re-authenticate Platform; this is a different broker/provider error |
+| Platform lacks permission | 403 Forbidden | Never turn into a provider permission error |
+| Instance/binding does not exist | 404/410 per corresponding OSB endpoint | Update operation per operation type; do not misuse status |
+| Conflicting operation | 409 or 422 `ConcurrencyError` per contract | Do not create parallel side effects; persist result on operation |
+| Async required but Platform disallowed | 422 with error `AsyncRequired` | Should not occur if broker accepts only after checking |
+| Temporary provider throttling | 503 or appropriate response; optional `Retry-After` | Keep `in progress` and schedule retry |
+| Temporary provider 5xx | 502/503 or appropriate broker error | Retry/reconcile; eventually `succeeded` or `failed` |
+| Wrong broker provider credentials | 5xx and operational alert | Bounded refresh retry or `failed` if unrecoverable |
+| Provider permanently rejects config due to caller input | 4xx matching OSB request semantics | Mark `failed` with safe description |
 
-### Error response body
+### Error Response Body
 
-OSB error response nên có JSON object với description rõ ràng. Khi contract cần error code, ví dụ AsyncRequired hoặc ConcurrencyError, dùng trường error tương ứng. Không sao chép nguyên văn provider response vào body.
+OSB error responses should contain a JSON object with a clear `description`. When the contract requires an error code, such as `AsyncRequired` or `ConcurrencyError`, populate the `error` field accordingly. Never copy raw provider responses verbatim into the body.
 
-Ví dụ lỗi request có thể sửa:
+Example of a fixable request error:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -325,7 +325,7 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ dependency tạm thời:
+Example of a temporary dependency failure:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -337,7 +337,7 @@ Retry-After: 15
 }
 ~~~
 
-Ví dụ concurrency:
+Example of concurrency:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Entity
@@ -349,15 +349,15 @@ Content-Type: application/json
 }
 ~~~
 
-HTTP status phải phản ánh lỗi tại ranh giới broker/Platform. Không để provider status 403 hoặc 409 tự động quyết định status OSB nếu nguyên nhân và đối tượng chịu trách nhiệm khác nhau.
+HTTP statuses must reflect errors at the broker/Platform boundary. Never let a provider's 403 or 409 automatically dictate the OSB status when the root cause and responsible party differ.
 
-Provider trả 400/422 chỉ nên được ánh xạ thành lỗi 4xx của Platform khi broker xác định nguyên nhân thực sự nằm trong input hoặc lựa chọn plan của caller. Nếu broker tự tạo request sai schema, gửi trường không hợp lệ hoặc dùng API provider sai phiên bản, đó là lỗi triển khai phía broker; hãy ghi nhận như lỗi broker/provider-side, trả 5xx nếu request còn đồng bộ hoặc cập nhật operation failed nếu đã trả 202, đồng thời cảnh báo đội vận hành.
+A provider 400/422 should only be mapped to a Platform 4xx error when the broker verifies the cause truly stems from caller input or plan selection. If the broker itself constructed a malformed request, sent invalid fields, or used the wrong provider API version, that is a broker-side implementation bug; record it as a broker/provider-side error, return 5xx if the request is still synchronous or mark the operation `failed` if 202 was already returned, and alert the operations team.
 
-## 11. Mô hình exception trong Spring Cloud
+## 11. Exception Modeling in Spring Cloud
 
-Provider adapter nên chuyển lỗi SDK/HTTP/client thành các exception miền có kiểu rõ ràng. Application service không nên phải phân tích chuỗi message hoặc phụ thuộc trực tiếp vào exception của từng SDK.
+The provider adapter should convert SDK/HTTP/client errors into strongly typed domain exceptions. Application services should not parse message strings or depend directly on individual SDK exception types.
 
-Một taxonomy tham khảo:
+A reference taxonomy:
 
 ~~~java
 sealed class ProviderFailure extends RuntimeException
@@ -404,9 +404,9 @@ final class ProviderOutcomeUnknown extends ProviderFailure {
 }
 ~~~
 
-Đây là ví dụ Java minh họa; có thể dùng record, sealed interface hoặc hierarchy phù hợp với Java version của dự án. Các exception nên mang error category, provider code đã chuẩn hóa, retryAfter, operation phase và safe description. Không đưa secret hoặc raw provider body vào message.
+This is illustrative Java; you can use records, sealed interfaces, or a hierarchy suited to your project's Java version. Exceptions should carry error category, normalized provider code, `retryAfter`, operation phase, and a safe description. Never put secrets or raw provider bodies in exception messages.
 
-### Chuẩn hóa trong provider adapter
+### Normalizing Inside the Provider Adapter
 
 ~~~java
 ProviderResource createDatabase(CreateDatabaseCommand command) {
@@ -435,11 +435,11 @@ ProviderResource createDatabase(CreateDatabaseCommand command) {
 }
 ~~~
 
-Tên exception SDK ở đây là placeholder, không phải class có sẵn của mọi provider. Adapter thực tế phải map mã lỗi và response cụ thể của cloud/Kubernetes client.
+The SDK exception names here are placeholders, not built-in classes of every provider. Real adapters must map the specific error codes and responses of the cloud/Kubernetes client.
 
-## 12. Retry worker và cập nhật last_operation
+## 12. Retry Worker and Updating last_operation
 
-Worker nên phân nhánh theo loại lỗi:
+The worker should branch based on failure category:
 
 ~~~java
 void execute(Operation operation) {
@@ -473,13 +473,13 @@ void execute(Operation operation) {
 }
 ~~~
 
-Đoạn mã là pseudocode minh họa. Trong implementation, mọi thay đổi state phải kiểm tra operation version/fencing token và được lưu bền vững. Retry scheduling không nên block worker thread bằng sleep; ghi next_attempt_at rồi để scheduler/queue phát lại.
+This snippet is illustrative pseudocode. In a real implementation, every state change must check operation version/fencing tokens and be persisted durably. Retry scheduling must not block worker threads with sleep; record `next_attempt_at` and let the scheduler/queue redeliver it.
 
-Nếu provider transient nhưng còn budget, last_operation tiếp tục trả state in progress. Khi hết budget, worker ghi state failed và safe description. Nếu provider đã hoàn thành trong lúc broker timeout, reconciliation sẽ phát hiện và đánh dấu succeeded thay vì failed.
+If the provider failure is transient and budget remains, `last_operation` continues returning `in progress`. Once the budget is exhausted, the worker writes state `failed` and a safe description. If the provider actually completed while the broker timed out, reconciliation discovers it and marks `succeeded` instead of `failed`.
 
-## 13. Không retry nhiều tầng cùng lúc
+## 13. Do Not Retry Across Multiple Layers Simultaneously
 
-Một request có thể đi qua nhiều lớp đều có retry:
+A request can pass through several layers that each have retry mechanisms:
 
 ~~~text
 Platform
@@ -489,132 +489,132 @@ Platform
               -> HTTP transport retry
 ~~~
 
-Nếu mỗi lớp retry 3 lần, số lần gọi thực tế có thể nhân lên nhanh hơn dự kiến. Ví dụ 3 lần ở ba tầng có thể tạo tới 27 lần thử cho một ý định. Điều này làm provider quá tải và khiến operation vượt deadline.
+If each layer retries 3 times, the actual number of calls can multiply far faster than expected. For example, 3 attempts across three layers can generate up to 27 attempts for a single intent. This overloads providers and pushes operations past deadlines.
 
-Chọn một tầng chịu trách nhiệm retry nghiệp vụ. SDK có thể retry rất ít cho lỗi transport an toàn, nhưng application layer phải biết tổng attempt/deadline và tắt hoặc giới hạn retry ngầm của SDK khi cần. Platform retry request HTTP là một cơ chế riêng; broker vẫn phải idempotent để Platform retry không tạo side effect mới.
+Designate a single layer responsible for business retries. An SDK may perform minimal retries for safe transport glitches, but the application layer must account for total attempts/deadlines and disable or constrain implicit SDK retries where needed. Platform HTTP request retries are a separate mechanism; the broker must still be idempotent so Platform retries do not create duplicate side effects.
 
-Ghi lại attempt count ở tầng nghiệp vụ và correlation metadata để biết mỗi lần gọi thuộc cùng operation. Không cộng retry HTTP của Platform vào retry count của provider một cách mơ hồ.
+Record attempt counts at the business layer alongside correlation metadata so every call can be traced to the same operation. Do not ambiguously mix Platform HTTP retries into provider retry counts.
 
-## 14. Compensation và lỗi sau side effect một phần
+## 14. Compensation and Failures After Partial Side Effects
 
-Provision/update có thể gồm nhiều bước. Một số bước thành công rồi bước sau thất bại:
+Provision/update workflows can consist of multiple steps. Earlier steps may succeed before a later step fails:
 
-1. Tạo network rule thành công.
-2. Tạo database thành công.
-3. Cấp credential thất bại vì provider IAM.
+1. Creating network rule succeeds.
+2. Creating database succeeds.
+3. Issuing credentials fails due to provider IAM.
 
-Broker phải quyết định tiếp tục sửa lỗi, retry bước cấp credential, hoặc chạy compensation để dọn tài nguyên đã tạo. Không đánh dấu FAILED rồi bỏ quên network/database tồn tại mà không có mapping trong broker.
+The broker must decide whether to fix and resume, retry the credential step, or execute compensation to clean up created resources. Never mark `FAILED` and abandon an existing network/database without tracking it in the broker.
 
-### Chọn retry hay compensation
+### Choosing Retry vs. Compensation
 
-| Trạng thái | Hành động |
+| State | Action |
 |---|---|
-| Lỗi transient ở bước hiện tại, các bước trước còn hợp lệ | Retry đúng bước hiện tại |
-| Provider đã thực hiện bước nhưng response mất | Reconcile, không tạo lại |
-| Lỗi permanent khiến target không thể đạt được | Chạy compensation nếu workflow yêu cầu rollback |
-| Compensation cũng lỗi transient | Retry compensation có giới hạn và lưu trạng thái |
-| Compensation không thể hoàn tất | Đánh dấu cần operator intervention và cảnh báo |
+| Transient failure on current step, prior steps remain valid | Retry only the current step |
+| Provider executed the step, but response was lost | Reconcile; do not recreate |
+| Permanent failure making target unreachable | Run compensation if workflow requires rollback |
+| Compensation also hits transient failure | Bounded retry of compensation and persist state |
+| Compensation cannot complete | Flag for operator intervention and alert |
 
-Với update có migration dữ liệu, rollback có thể không an toàn hoặc không thể thực hiện. Khi đó cần forward recovery: sửa nguyên nhân và tiếp tục đưa tài nguyên tới target state. Chính sách lỗi phải được định nghĩa theo workflow, không mặc định mọi lỗi đều rollback.
+For updates involving data migrations, rollback may be unsafe or impossible. In that case, forward recovery is needed: fix the root cause and continue driving the resource toward the target state. Error policies must be defined per workflow rather than assuming every failure rolls back.
 
-## 15. Description an toàn và hữu ích
+## 15. Safe and Helpful Descriptions
 
-Error description được Platform/operator đọc, nên mô tả nguyên nhân ở mức có thể hành động mà không làm lộ chi tiết nội bộ.
+Error descriptions are read by the Platform/operators, so they should explain the cause at an actionable level without exposing internal details.
 
-| Không nên trả | Nên trả |
+| Do not return | Return instead |
 |---|---|
-| Full stack trace của SDK | "The provider is temporarily unavailable." |
-| Authorization header hoặc token | "The broker could not authenticate with the provider; contact the service operator." |
-| SQL query chứa dữ liệu nhạy cảm | "The provider rejected the requested database configuration." |
-| Raw cloud response chứa account/resource metadata | "The requested region does not support this service plan." |
-| Nội dung exception có secret | Safe description được tạo từ error category |
+| Full SDK stack trace | `"The provider is temporarily unavailable."` |
+| Authorization header or token | `"The broker could not authenticate with the provider; contact the service operator."` |
+| SQL query containing sensitive data | `"The provider rejected the requested database configuration."` |
+| Raw cloud response containing account/resource metadata | `"The requested region does not support this service plan."` |
+| Exception text containing secrets | Safe description derived from error category |
 
-Chi tiết đầy đủ có thể được giữ trong log nội bộ đã kiểm soát quyền truy cập, gắn operation ID và request correlation. Log cũng phải mask credential, token, password và parameter nhạy cảm.
+Full details can be retained in access-controlled internal logs tagged with operation ID and request correlation. Logs must also mask credentials, tokens, passwords, and sensitive parameters.
 
-## 16. Kiểm thử phân loại lỗi và retry
+## 16. Testing Error Classification and Retries
 
-Test phải xác nhận không chỉ số lần gọi provider mà cả trạng thái operation, response OSB và side effect.
+Tests must verify not only provider call counts, but also operation state, OSB responses, and side effects.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Provider trả 429 kèm Retry-After | Operation chờ đủ thời gian, không retry sớm |
-| Provider trả 503 tạm thời | Retry theo backoff khi còn budget |
-| Provider trả 400 validation | Không retry cùng payload |
-| Provider trả 403 do broker IAM | Không trả nhầm 403 của caller; alert operator |
-| Provider trả 409 resourceVersion conflict | GET mới, tính lại và retry có giới hạn |
-| Provider trả 409 xung đột nghiệp vụ | Không retry cho đến khi xung đột được giải quyết |
-| Provider timeout sau create | Reconcile trước khi gọi create lại |
-| Provider timeout nhưng resource đã READY | Operation được đánh dấu succeeded |
-| Provider timeout và resource chưa tồn tại | Retry cùng idempotency token |
-| Provider lỗi sau 202 | last_operation giữ in progress khi retry, failed khi terminal |
-| Retry budget hết | Không phát thêm provider call |
-| Circuit breaker open | Operation được trì hoãn, không tạo retry storm |
-| Provider credential hết hạn | Refresh có giới hạn hoặc báo lỗi vận hành |
-| Side effect một phần | Retry đúng phase hoặc compensation |
-| Broker restart trong RETRY_WAIT | next_attempt_at và attempt count được giữ nguyên |
-| Error description | Không chứa stack trace, secret hoặc raw provider response |
+| Provider returns 429 with `Retry-After` | Operation waits the full duration; does not retry early |
+| Provider returns temporary 503 | Retries with backoff while budget remains |
+| Provider returns 400 validation | Does not retry with the same payload |
+| Provider returns 403 due to broker IAM | Does not mistakenly return caller 403; alerts operator |
+| Provider returns 409 `resourceVersion` conflict | Fetches latest, recomputes, and performs bounded retry |
+| Provider returns 409 business conflict | Does not retry until conflict is resolved |
+| Provider timeout after create | Reconciles before calling create again |
+| Provider timeout, yet resource is `READY` | Operation marked `succeeded` |
+| Provider timeout and resource does not exist | Retries with the same idempotency token |
+| Provider fails after 202 | `last_operation` stays `in progress` during retries, `failed` when terminal |
+| Retry budget exhausted | No further provider calls issued |
+| Circuit breaker open | Operation deferred; no retry storm generated |
+| Provider credential expired | Bounded refresh or operational failure alert |
+| Partial side effects | Retries appropriate phase or compensates |
+| Broker restarts during `RETRY_WAIT` | `next_attempt_at` and attempt count preserved |
+| Error description | Contains no stack traces, secrets, or raw provider responses |
 
-### Test không retry lỗi permanent
+### Testing Non-Retry of Permanent Failures
 
-1. Mock provider adapter trả ProviderPermanentFailure.
-2. Gửi provision request.
-3. Xác nhận provider call chỉ xảy ra một lần cho phase đó.
-4. Xác nhận operation chuyển failed nếu đã accept async, hoặc trả lỗi HTTP phù hợp nếu chưa accept.
-5. Xác nhận không tạo retry event/queue message tiếp theo.
-6. Xác nhận description an toàn và log nội bộ có correlation để điều tra.
+1. Mock provider adapter to throw `ProviderPermanentFailure`.
+2. Send provision request.
+3. Verify the provider call occurs only once for that phase.
+4. Verify the operation transitions to `failed` if async was accepted, or returns the appropriate HTTP error if not yet accepted.
+5. Verify no follow-up retry event/queue message is produced.
+6. Verify the description is safe and internal logs contain correlation for investigation.
 
-### Test timeout có kết quả không xác định
+### Testing Timeouts with Indeterminate Outcomes
 
-Giả lập provider đã tạo resource nhưng client nhận timeout. Xác nhận worker chuyển sang reconciliation, tìm được resource theo operation token/tag và hoàn tất cùng operation ID. Kiểm tra provider không có tài nguyên trùng.
+Simulate a provider creating the resource while the client experiences a timeout. Verify the worker transitions to reconciliation, locates the resource via the operation token/tag, and completes the same operation ID. Confirm the provider has no duplicate resources.
 
-## 17. Quan sát và vận hành
+## 17. Observability and Operations
 
-Các metric nên theo dõi:
+Metrics to track:
 
-- Số lỗi provider theo provider, region và error category.
-- Tỷ lệ transient/permanent/unknown outcome.
-- Retry attempts và retry exhaustion.
-- Thời gian chờ Retry-After.
-- Operation age và số operation ở RETRY_WAIT/RECONCILING.
-- Circuit breaker state và thời gian ở OPEN.
-- Queue backlog, worker concurrency và provider latency.
-- Số resource mồ côi được phát hiện trong reconciliation.
+- Provider error counts by provider, region, and error category.
+- Ratio of transient / permanent / unknown outcomes.
+- Retry attempts and retry exhaustion counts.
+- `Retry-After` wait durations.
+- Operation age and count of operations in `RETRY_WAIT`/`RECONCILING`.
+- Circuit breaker state and time spent in `OPEN`.
+- Queue backlog, worker concurrency, and provider latency.
+- Count of orphaned resources detected during reconciliation.
 
-Log nên có operation ID, instance ID, provider request/reference ID, error category, attempt number, retry deadline và correlation ID. Tránh dùng instance ID/request identity làm metric label không giới hạn cardinality. Dùng log/trace để điều tra một operation cụ thể.
+Logs should contain operation ID, instance ID, provider request/reference ID, error category, attempt number, retry deadline, and correlation ID. Avoid using instance ID/request identities as unbounded-cardinality metric labels. Use logs/traces to investigate specific operations.
 
-Alert phù hợp:
+Appropriate alerts:
 
-- Tỷ lệ 429/503 vượt ngưỡng trong một region.
-- Nhiều operation hết retry budget cùng lúc.
-- Operation RECONCILING quá lâu.
-- Provider credential permission failure.
-- Circuit breaker mở liên tục.
-- Queue backlog tăng trong khi worker throughput giảm.
+- 429/503 error rate exceeding threshold in a region.
+- Multiple operations exhausting retry budgets simultaneously.
+- Operations stuck in `RECONCILING` too long.
+- Provider credential permission failures.
+- Circuit breaker opening repeatedly.
+- Growing queue backlog while worker throughput drops.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Phân biệt lỗi trước khi accept request và lỗi sau khi trả 202.
-- [ ] Phân loại provider error theo nguyên nhân, không chỉ theo HTTP status.
-- [ ] Tách Platform authentication khỏi provider credential của broker.
-- [ ] Không retry request sai, quyền bị từ chối hoặc cấu hình không được hỗ trợ.
-- [ ] Retry transient có backoff, jitter, Retry-After và deadline.
-- [ ] Có retry budget theo operation/phase.
-- [ ] Reconcile sau timeout hoặc kết quả provider không xác định.
-- [ ] Provider side effect có idempotency token/tag hoặc cách tra cứu resource.
-- [ ] Lưu retry_count, next_attempt_at và operation state bền vững.
-- [ ] Không block worker thread bằng sleep khi chờ retry dài.
-- [ ] Dùng circuit breaker, bulkhead và backpressure để tránh retry storm.
-- [ ] Tránh retry nhân lên ở Platform, application, SDK và transport.
-- [ ] Sau 202, lỗi được phản ánh qua last_operation.
-- [ ] Side effect một phần có retry phase, compensation hoặc forward recovery.
-- [ ] Error description không tiết lộ secret, stack trace hoặc raw provider response.
-- [ ] Có test xác nhận lỗi permanent không phát retry và timeout không tạo resource trùng.
+- [ ] Distinguish failures before accepting a request from failures after returning 202.
+- [ ] Classify provider errors by root cause, not merely HTTP status.
+- [ ] Separate Platform authentication from the broker's provider credentials.
+- [ ] Do not retry invalid requests, denied permissions, or unsupported configurations.
+- [ ] Retry transient failures with backoff, jitter, `Retry-After`, and deadlines.
+- [ ] Enforce retry budgets per operation/phase.
+- [ ] Reconcile after timeouts or indeterminate provider outcomes.
+- [ ] Attach idempotency tokens/tags or resource lookup keys to provider side effects.
+- [ ] Persist `retry_count`, `next_attempt_at`, and operation state durably.
+- [ ] Never block worker threads with sleep during long retry waits.
+- [ ] Use circuit breakers, bulkheads, and backpressure to prevent retry storms.
+- [ ] Prevent multiplicative retries across Platform, application, SDK, and transport.
+- [ ] After 202, expose failures via `last_operation`.
+- [ ] Handle partial side effects with phase retries, compensation, or forward recovery.
+- [ ] Ensure error descriptions never leak secrets, stack traces, or raw provider responses.
+- [ ] Write tests verifying permanent failures trigger no retries and timeouts create no duplicate resources.
 
-## Kết luận
+## Conclusion
 
-Lỗi tạm thời của provider có thể được thử lại khi broker có căn cứ rằng lỗi sẽ phục hồi, thao tác lặp an toàn và vẫn còn retry budget. Lỗi do request sai, plan không hỗ trợ, quyền bị từ chối hoặc quota cứng không nên được retry liên tục với cùng điều kiện. HTTP status của provider chỉ là một tín hiệu; broker phải phân loại theo nguyên nhân, ranh giới xác thực và trạng thái side effect. Với request đồng bộ, broker trả HTTP error phù hợp; sau khi đã trả 202, broker giữ operation in progress trong lúc retry và ghi failed khi lỗi trở thành terminal. Backoff, Retry-After, reconciliation, idempotency, circuit breaker và description an toàn giúp service broker Spring Cloud phục hồi đúng cách mà không tạo tài nguyên trùng hoặc làm provider quá tải.
+Transient provider failures can be retried when the broker has reason to believe recovery will occur, repeating the operation is safe, and retry budget remains. Failures caused by invalid requests, unsupported plans, denied permissions, or hard quotas must not be continuously retried under the same conditions. A provider's HTTP status is only one signal; the broker must classify by root cause, authentication boundaries, and side-effect state. For synchronous requests, the broker returns an appropriate HTTP error; after returning 202, the broker keeps the operation `in progress` while retrying and records `failed` once the failure becomes terminal. Backoff, `Retry-After`, reconciliation, idempotency, circuit breakers, and safe descriptions allow a Spring Cloud service broker to recover gracefully without creating duplicate resources or overloading providers.
 
-## Tài liệu tham khảo
+## References
 
 - [Open Service Broker API specification — Asynchronous Operations](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#asynchronous-operations)
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)

@@ -1,61 +1,61 @@
-# Triển khai thay đổi schema cùng mã công cụ tương thích
+# Deploying Schema Changes Alongside Compatible Tool Code
 
-Trong một ứng dụng **SPRING_AI_TOOL_CALLING**, mô hình yêu cầu gọi `get_order_status` bằng đối số JSON và Spring AI chuyển yêu cầu ấy đến phương thức `@Tool` hoặc `ToolCallback`. Khi nhóm phát triển thêm tham số, đổi tên tool hay thay cấu trúc kết quả, việc triển khai **mã Java** và **schema mà mô hình nhìn thấy** phải được phối hợp. Nếu chỉ sửa một phía, các lượt hội thoại đang chạy, dữ liệu lịch sử hoặc phiên bản ứng dụng chưa nâng cấp có thể tiếp tục gọi hợp đồng cũ và thất bại.
+In a **SPRING_AI_TOOL_CALLING** application, the model requests calling `get_order_status` with JSON arguments, and Spring AI routes that request to a `@Tool` method or `ToolCallback`. When a development team adds parameters, renames a tool, or changes the result structure, deploying **Java code** and **the schema seen by the model** must be coordinated. If only one side is modified, in-flight conversations, historical data, or un-upgraded application replicas may keep calling the old contract and fail.
 
-Bài thuộc chương **Vận hành**, dùng **Spring AI 2.1.0** làm mốc. Mục tiêu là nhận diện thay đổi tương thích, viết code xử lý cả hợp đồng cũ và mới, phát hành nhiều bước có khả năng quay lui, kiểm thử schema và theo dõi an toàn khi nâng cấp tool gọi dịch vụ nghiệp vụ. Các quy tắc đặt tên phiên bản và lộ trình triển khai dưới đây là **quy ước thiết kế của ứng dụng**, không phải chức năng tự động mà Spring AI cung cấp.
+This lesson belongs to the **Operations** chapter, using **Spring AI 2.1.0** as the baseline. The goal is to classify compatibility changes, write code handling both old and new contracts, roll out in multiple stages with rollback capability, test schemas, and monitor safely when upgrading tools that call domain services. The version naming rules and rollout steps below are **application design conventions**, not automatic features provided by Spring AI.
 
-## 1. Hợp đồng tool gồm những gì?
+## 1. What Does a Tool Contract Consist Of?
 
-Với Spring AI 2.1.0, `ToolCallback` chứa hai phần: `ToolDefinition` mô tả công cụ cho mô hình và logic `call(...)` thực thi công cụ trong ứng dụng. `ToolDefinition` có ba thành phần:
+In Spring AI 2.1.0, a `ToolCallback` contains two parts: a `ToolDefinition` describing the tool to the model and the `call(...)` logic executing the tool in the application. `ToolDefinition` has three components:
 
-| Thành phần | Nơi thể hiện | Vì sao ảnh hưởng tương thích |
+| Component | Where Expressed | Why It Affects Compatibility |
 | --- | --- | --- |
-| **Tên tool** | `ToolDefinition.name()`, ví dụ `get_order_status_v1` | Mô hình gửi lại đúng tên này; callback cần được gắn vào request và tìm được ở thời điểm thực thi. |
-| **Mô tả** | `ToolDefinition.description()` hoặc `@Tool(description=...)` | Thay đổi cách mô hình lựa chọn tool; có thể thay đổi hành vi dù chữ ký Java giữ nguyên. |
-| **JSON Schema đầu vào** | `ToolDefinition.inputSchema()` | Quy định đối số, kiểu dữ liệu, thuộc tính bắt buộc và cách mô hình tạo lời gọi. |
-| **Mã thực thi** | Phương thức `@Tool` hoặc `ToolCallback.call(...)` | Phải parse/validate đúng đối số, phân quyền, gọi backend và xử lý lỗi theo hợp đồng được công bố. |
-| **Dạng kết quả** | Giá trị Java được `ToolCallResultConverter` chuyển thành chuỗi gửi lại mô hình | Trường và ý nghĩa của dữ liệu trả về phải ổn định với người dùng kết quả; đây là hợp đồng ứng dụng cần tự quản lý. |
-| **Ngữ cảnh thực thi** | `ToolContext` | Truyền danh tính, tenant hoặc request-scoped data đáng tin cậy; dữ liệu này không phải đối số JSON do mô hình tạo. |
+| **Tool name** | `ToolDefinition.name()`, e.g., `get_order_status_v1` | The model sends back this exact name; the callback must be attached to the request and resolvable at execution time. |
+| **Description** | `ToolDefinition.description()` or `@Tool(description=...)` | Changes how the model selects the tool; can alter behavior even when the Java signature stays identical. |
+| **Input JSON Schema** | `ToolDefinition.inputSchema()` | Defines arguments, data types, required properties, and how the model constructs calls. |
+| **Execution code** | `@Tool` method or `ToolCallback.call(...)` | Must parse/validate arguments properly, enforce authorization, call the backend, and handle errors per the published contract. |
+| **Result format** | Java value converted by `ToolCallResultConverter` into a string sent back to the model | Returned fields and semantics must remain stable for consumers of the result; this is an application contract you must manage yourself. |
+| **Execution context** | `ToolContext` | Passes trusted identity, tenant, or request-scoped data; this data is not a model-generated JSON argument. |
 
-`@Tool` và `@ToolParam` cho phép Spring AI tạo schema từ chữ ký phương thức. Mặc định **các tham số được xem là bắt buộc**; dùng `@ToolParam(required = false)` để đánh dấu một tham số có thể bỏ qua. `ToolContext` không xuất hiện trong schema gửi cho mô hình. <https://docs.spring.io/spring-ai/reference/api/tools.html>
+`@Tool` and `@ToolParam` let Spring AI generate the schema from the method signature. By default, **parameters are treated as required**; use `@ToolParam(required = false)` to mark a parameter as optional. `ToolContext` does not appear in the schema sent to the model. <https://docs.spring.io/spring-ai/reference/api/tools.html>
 
-Một thay đổi nhỏ trong Java có thể là thay đổi hợp đồng lớn: đổi `String orderId` thành `Long orderId`, thêm `Boolean includeHistory` mà quên `required = false`, đổi tên thuộc tính hoặc sửa mô tả tool đều cần được đánh giá. Việc sửa Java thành công về mặt biên dịch **không bảo đảm mô hình hoặc callback cũ còn dùng được**.
+A small change in Java can be a major contract change: changing `String orderId` to `Long orderId`, adding `Boolean includeHistory` while forgetting `required = false`, renaming a property, or editing the tool description all require evaluation. Successful Java compilation **does not guarantee the model or older callbacks still work**.
 
-### Ba loại tương thích cần kiểm soát
+### Three Compatibility Dimensions to Control
 
-1. **Tương thích đầu vào:** JSON do phiên bản mô hình/ứng dụng cũ phát ra vẫn được callback đang phục vụ chấp nhận.
-2. **Tương thích kết quả và hành vi:** các trường cũ, ý nghĩa trạng thái, mã lỗi và quyền vẫn được giữ theo cam kết.
-3. **Tương thích triển khai:** trong lúc có nhiều replica hoặc cuộc hội thoại kéo dài, đúng tool name, schema và callback còn khả dụng cho từng request.
+1. **Input compatibility:** JSON emitted by an older model/app version is still accepted by the serving callback.
+2. **Output and behavioral compatibility:** existing fields, status meanings, error codes, and permissions remain preserved as promised.
+3. **Deployment compatibility:** while multiple replicas exist or long-lived conversations run, the right tool name, schema, and callback remain available for each request.
 
-Đồng thời kiểm tra **khả năng nhà cung cấp mô hình**: JSON Schema được Spring AI sinh ra không đồng nghĩa mọi model, API hoặc gateway đều hỗ trợ mọi keyword, chế độ strict JSON hay kiểu nullable giống nhau.
+Also check **model provider capabilities**: a JSON Schema generated by Spring AI does not mean every model, API, or gateway supports the same keywords, strict JSON modes, or nullable types identically.
 
-## 2. Phân loại thay đổi trước khi viết code
+## 2. Classifying Changes Before Writing Code
 
-| Thay đổi đề xuất | Đánh giá | Cách triển khai an toàn |
+| Proposed Change | Assessment | Safe Deployment Approach |
 | --- | --- | --- |
-| Cải thiện mô tả của tham số mà không thay ý nghĩa | Thường tương thích ở mức JSON, nhưng có rủi ro mô hình chọn/sinh đối số khác | Kiểm thử lại độ chính xác chọn tool và arguments. |
-| Thêm tham số **tùy chọn**, có giá trị mặc định ở server | Thường tương thích với payload cũ | Đặt `required = false`; callback chịu được `null`/trường vắng mặt; thử provider thực tế. |
-| Thêm trường mới vào kết quả, vẫn giữ các trường cũ | Có thể tương thích với consumer linh hoạt | Không đổi ý nghĩa trường cũ, kiểm tra consumer/model không phụ thuộc danh sách trường cố định. |
-| Thêm tham số bắt buộc | **Breaking** với payload cũ | Tạo contract mới hoặc duy trì adapter cũ để bổ sung dữ liệu đáng tin cậy. |
-| Đổi tên tool, tên thuộc tính, hoặc kiểu dữ liệu | **Breaking** | Đặt tên phiên bản mới; giữ tên và callback cũ trong giai đoạn chuyển tiếp. |
-| Biến optional thành required; thu hẹp enum; đổi đơn vị tiền/timestamp | **Breaking hoặc thay đổi ngữ nghĩa nguy hiểm** | Tạo phiên bản riêng, chuyển đổi rõ đơn vị/kiểu, kiểm thử đầu vào biên. |
-| Xóa trường kết quả, đổi `status` từ chuỗi sang object | **Breaking** với consumer cũ | Cung cấp kết quả cũ cho v1 và kết quả mới cho v2. |
-| Thay hành động đọc thành ghi; thêm side effect | Thay đổi quyền và nghiệp vụ, dù schema giống | Tạo tool có tên/mô tả khác, phân quyền và xác nhận độc lập. |
-| Thay `returnDirect`, cơ chế xác nhận hoặc mã lỗi | Thay đổi hợp đồng vận hành | Review riêng luồng điều phối, retry, logging và hành vi downstream. |
+| Improve parameter description without changing meaning | Usually JSON-compatible, though risks altering how the model selects/generates arguments | Re-test tool selection and argument accuracy. |
+| Add an **optional** parameter with a server-side default | Usually compatible with old payloads | Set `required = false`; ensure callback tolerates `null`/missing field; test against real provider. |
+| Add new field to result while preserving old fields | Can be compatible with flexible consumers | Keep old field meanings unchanged; verify consumers/models do not depend on a fixed field list. |
+| Add a required parameter | **Breaking** for old payloads | Create a new contract or maintain an old adapter that supplies trusted data. |
+| Rename tool, property name, or data type | **Breaking** | Introduce a new versioned name; keep old name and callback during transition. |
+| Turn optional into required; narrow enum; change currency/timestamp units | **Breaking or dangerous semantic change** | Create a separate version, convert units/types explicitly, test boundary inputs. |
+| Remove result field, change `status` from string to object | **Breaking** for old consumers | Serve the old result shape for v1 and the new result shape for v2. |
+| Change read action to write; add side effects | Changes permissions and business semantics, even with identical schema | Create a tool with a different name/description, independent permissions, and confirmation. |
+| Change `returnDirect`, confirmation mechanism, or error codes | Changes operational contract | Separately review orchestration flow, retries, logging, and downstream behavior. |
 
-Một sửa đổi **tương thích cú pháp** chưa chắc **tương thích ngữ nghĩa**. Ví dụ thêm `includeHistory = false` là optional, nhưng nếu callback mới trả kèm lịch sử nhạy cảm khi tham số thiếu thì đây vẫn là thay đổi không an toàn.
+A **syntactically compatible** edit is not necessarily **semantically compatible**. For example, adding `includeHistory = false` is optional, but if the new callback returns sensitive history when the parameter is omitted, it is still an unsafe change.
 
-Không xem việc “mô hình có thể tự học từ prompt” là cơ chế migration. Tool name và JSON Schema là hợp đồng máy móc; input từ mô hình vẫn cần kiểm tra như input từ bên ngoài.
+Do not treat "the model can figure it out from the prompt" as a migration mechanism. Tool names and JSON Schemas are machine contracts; model inputs must still be validated like external inputs.
 
-## 3. Ví dụ thay đổi có kiểm soát: tra trạng thái đơn hàng v1 → v2
+## 3. Controlled Change Example: Order Status Lookup v1 → v2
 
-**Yêu cầu ban đầu:** `get_order_status_v1` nhận `orderId`, trả lại `orderId` và `status`.
+**Initial requirement:** `get_order_status_v1` takes `orderId`, returns `orderId` and `status`.
 
-**Yêu cầu mới:** cho phép xem thêm sự kiện gần đây của đơn hàng nếu `includeHistory=true`, nhưng dữ liệu lịch sử chỉ được trả cho người có quyền. Tham số mới là tùy chọn và mặc định không lấy lịch sử. Với v2, kết quả có thêm `recentEvents`; v1 tiếp tục giữ nguyên kết quả cũ.
+**New requirement:** optionally include recent order events when `includeHistory=true`, but history data may only be returned to authorized callers. The new parameter is optional and defaults to not fetching history. For v2, the result adds `recentEvents`; v1 continues returning the exact old result.
 
-### 3.1. JSON Schema tham chiếu
+### 3.1. Reference JSON Schemas
 
-V1 có dạng tối giản:
+Minimal shape of V1:
 
 ```json
 {
@@ -63,14 +63,14 @@ V1 có dạng tối giản:
   "properties": {
     "orderId": {
       "type": "string",
-      "description": "Mã đơn hàng"
+      "description": "Order ID"
     }
   },
   "required": ["orderId"]
 }
 ```
 
-V2 chỉ bổ sung tham số tùy chọn:
+V2 only adds an optional parameter:
 
 ```json
 {
@@ -78,22 +78,22 @@ V2 chỉ bổ sung tham số tùy chọn:
   "properties": {
     "orderId": {
       "type": "string",
-      "description": "Mã đơn hàng"
+      "description": "Order ID"
     },
     "includeHistory": {
       "type": "boolean",
-      "description": "Có trả sự kiện gần đây hay không; mặc định false"
+      "description": "Whether to return recent events; defaults to false"
     }
   },
   "required": ["orderId"]
 }
 ```
 
-Hai đoạn trên là **hình dạng hợp đồng rút gọn để so sánh**, không phải bản sao từng byte của schema do Spring AI tạo. Schema thực tế có thể thêm từ khóa, `format` hoặc cấu trúc khác tùy kiểu Java và phiên bản `JsonSchemaGenerator`. Khi triển khai, luôn trích từ `ToolCallback.getToolDefinition().inputSchema()` để đối chiếu.
+The two snippets above are **simplified contract shapes for comparison**, not byte-for-byte copies of schemas generated by Spring AI. Actual schemas may include extra keywords, `format`, or different structures depending on Java types and the `JsonSchemaGenerator` version. When deploying, always extract from `ToolCallback.getToolDefinition().inputSchema()` for comparison.
 
-### 3.2. Triển khai hai callback cùng dùng một domain service
+### 3.2. Implementing Two Callbacks Sharing One Domain Service
 
-Mẫu sau tách định nghĩa tool v1 và v2 nhưng dùng lại cùng tầng truy vấn. `OrderQueryService` là **giao diện nghiệp vụ do ứng dụng triển khai**, có nhiệm vụ kiểm tra quyền trên bản ghi thật. `TrustedCaller` được tạo bởi lớp xác thực server sau khi kiểm tra session/JWT; không được lấy trực tiếp từ prompt.
+The pattern below separates v1 and v2 tool definitions while reusing the same query layer. `OrderQueryService` is an **application-implemented domain interface** responsible for enforcing permissions on real records. `TrustedCaller` is constructed by the server authentication layer after verifying the session/JWT; it must never be taken directly from prompts.
 
 ```java
 import java.util.List;
@@ -108,10 +108,10 @@ record StatusV1(String orderId, String status) {}
 record StatusV2(String orderId, String status, List<String> recentEvents) {}
 
 interface OrderQueryService {
-    // Kiểm tra caller, tenant, quyền ORDER_READ và orderId tại backend.
+    // Validates caller, tenant, ORDER_READ permission, and orderId at the backend.
     OrderSnapshot readAuthorized(TrustedCaller caller, String orderId);
 
-    // Kiểm tra thêm quyền ORDER_HISTORY trên chính đơn hàng.
+    // Additionally validates ORDER_HISTORY permission on that specific order.
     List<String> recentEventsAuthorized(TrustedCaller caller, String orderId);
 }
 
@@ -143,9 +143,9 @@ final class OrderToolsV1 {
     }
 
     @Tool(name = "get_order_status_v1",
-          description = "Đọc trạng thái đơn hàng người gọi được phép xem")
+          description = "Read the status of an order the caller is authorized to view")
     public StatusV1 getStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext context) {
         var caller = ToolSecurity.requireCaller(context);
         var snapshot = service.readAuthorized(
@@ -163,11 +163,11 @@ final class OrderToolsV2 {
     }
 
     @Tool(name = "get_order_status_v2",
-          description = "Đọc trạng thái đơn hàng; tùy chọn lấy lịch sử gần đây")
+          description = "Read order status; optionally retrieve recent history")
     public StatusV2 getStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             @ToolParam(
-                description = "Có lấy lịch sử hay không; mặc định false",
+                description = "Whether to retrieve history; defaults to false",
                 required = false
             ) Boolean includeHistory,
             ToolContext context) {
@@ -182,22 +182,22 @@ final class OrderToolsV2 {
 }
 ```
 
-Điểm thiết kế đáng chú ý:
+Notable design points:
 
-- V1 giữ nguyên **tên, đầu vào và kết quả** cũ; V2 có tên riêng. Cùng dùng một domain service để tránh hai logic nghiệp vụ phân kỳ.
-- `Boolean` là kiểu wrapper, cho phép xử lý giá trị thiếu/`null`; `Boolean.TRUE.equals(includeHistory)` bảo đảm mặc định `false` ngay cả khi model bỏ trường. `@ToolParam(required = false)` giúp schema phản ánh điều đó.
-- `ToolContext` chứa caller đáng tin cậy và không phải trường mà mô hình tự tạo. Cả v1 và v2 đều kiểm tra quyền ở domain service; lấy lịch sử đòi thêm quyền, không chỉ dựa vào `includeHistory=true`.
-- DTO kết quả riêng cho từng phiên bản khiến field mới của v2 không làm thay đổi payload của v1. Spring AI mặc định chuyển kết quả Java thành chuỗi bằng `DefaultToolCallResultConverter`; cần kiểm tra JSON thực tế vì `ToolDefinition` chỉ mô tả **input schema**, không tự bảo đảm dạng output.
-- Tool method được đánh dấu `@Component` để Spring có thể quản lý và thuận lợi khi biên dịch AOT/native image; đăng ký bean **không có nghĩa công cụ tự động được cấp cho tất cả request**.
+- V1 preserves the old **name, inputs, and result**; V2 has its own name. Both share one domain service so two business logics never diverge.
+- `Boolean` is a wrapper type, allowing handling of missing/`null` values; `Boolean.TRUE.equals(includeHistory)` guarantees a `false` default even if the model omits the field. `@ToolParam(required = false)` reflects that in the schema.
+- `ToolContext` carries a trusted caller and is not a model-generated field. Both v1 and v2 check permissions in the domain service; retrieving history requires additional authorization, never just `includeHistory=true`.
+- Separate result DTOs per version keep v2's new field from altering v1's payload. Spring AI converts Java results to strings by default via `DefaultToolCallResultConverter`; inspect the actual JSON because `ToolDefinition` only describes the **input schema**, not the output shape.
+- Tool beans are annotated with `@Component` so Spring can manage them and AOT/native image compilation handles them cleanly; registering the bean **does not mean the tool is automatically granted to all requests**.
 
-Với một thay đổi chỉ thêm tham số tùy chọn, có thể giữ một tên tool và mở rộng trực tiếp nếu mọi consumer, provider và luồng đang chạy đều đã được xác minh tương thích. **Hai tên v1/v2 trong ví dụ là chiến lược giảm rủi ro khi chưa thể bảo đảm các điều kiện ấy.**
+For a change that solely adds an optional parameter, you may keep one tool name and extend in place if all consumers, providers, and in-flight flows have been verified compatible. **Two names v1/v2 in this example represent a risk-reduction strategy when those guarantees cannot yet be ensured.**
 
-### 3.3. Chọn hợp đồng theo request
+### 3.3. Selecting the Contract per Request
 
-Spring AI 2.1.0 cho phép cấp `@Tool` objects trực tiếp bằng `ChatClient.prompt().tools(...)`. Trong giai đoạn rollout, chọn **một phiên bản cho từng request** để mô hình không tự lựa giữa hai tool cùng chức năng:
+Spring AI 2.1.0 lets you supply `@Tool` objects directly via `ChatClient.prompt().tools(...)`. During rollout, select **one version per request** so the model does not choose arbitrarily between two tools serving the same purpose:
 
 ```yaml
-# Cờ riêng của ứng dụng, không phải thuộc tính tích hợp Spring AI.
+# Application-specific flag, not a built-in Spring AI property.
 app:
   ai:
     order-tools:
@@ -235,7 +235,7 @@ final class OrderAssistant {
 
     OrderAssistant(ChatClient.Builder builder,
             OrderToolsV1 v1, OrderToolsV2 v2, OrderToolRollout rollout) {
-        this.client = builder.build(); // Không cấu hình defaultTools quyền cao.
+        this.client = builder.build(); // Do not configure high-privilege defaultTools.
         this.v1 = v1;
         this.v2 = v2;
         this.rollout = rollout;
@@ -257,13 +257,13 @@ final class OrderAssistant {
 }
 ```
 
-`app.ai.order-tools.v2-enabled` chỉ là feature flag của ứng dụng; đổi giá trị trong config không bảo đảm tất cả replica áp dụng ngay. Với hội thoại có tool call chờ thực thi hoặc chờ phê duyệt, bản sản xuất nên **ghim phiên bản tool ở phiên/turn** và lưu lại phiên bản đó cùng dữ liệu tiếp tục hội thoại. Cần giữ đúng callback đã gắn vào prompt khi thực thi hoặc tiếp tục một tool call bị tạm dừng; không lấy cờ mới rồi vô tình dùng schema khác.
+`app.ai.order-tools.v2-enabled` is only an application feature flag; changing the config value does not guarantee every replica adopts it instantaneously. For conversations with pending tool calls awaiting execution or approval, production systems should **pin the tool version to the session/turn** and persist that version alongside conversation continuation state. Keep the exact callback attached to the prompt when executing or resuming a paused tool call; never read a newer flag and inadvertently use a different schema.
 
-Không đặt cả v1 và v2 vào `defaultTools(...)` nếu request phải chọn theo version. Trong Spring AI 2.1, `.tools(...)` trên request **cộng thêm** vào `.defaultTools(...)`, không ghi đè default. Đồng thời, tránh hai callback **cùng tên** trong một tập tool; tên trùng có thể làm đăng ký hoặc dispatch thất bại.
+Do not put both v1 and v2 into `defaultTools(...)` if requests must select by version. In Spring AI 2.1, `.tools(...)` on a request **appends** to `.defaultTools(...)` rather than overriding defaults. Also avoid two callbacks **with the same name** in one tool set; duplicate names can cause registration or dispatch to fail.
 
-## 4. Lấy schema thực sự từ Spring AI và lập dấu vết phiên bản
+## 4. Extracting the Real Schema from Spring AI and Tracking Versions
 
-Đừng tự gõ lại JSON Schema rồi cho rằng nó khớp Java. Trong CI hoặc phép thử local, trích hợp đồng do Spring AI dựng từ chính `@Tool`:
+Do not hand-type JSON Schema and assume it matches Java. In CI or local tests, extract the contract generated by Spring AI directly from `@Tool`:
 
 ```java
 import org.springframework.ai.support.ToolCallbacks;
@@ -275,15 +275,15 @@ for (ToolCallback callback : callbacks) {
     String toolName = definition.name();
     String actualSchema = definition.inputSchema();
 
-    // Trong bài test: parse actualSchema như JSON, lưu snapshot đã chuẩn hóa;
-    // so với hợp đồng đã duyệt theo toolName.
+    // In tests: parse actualSchema as JSON, store a canonicalized snapshot;
+    // compare against the approved contract by toolName.
     verifyApprovedContract(toolName, actualSchema);
 }
 ```
 
-Đoạn trên là phần lõi của một phép thử/snapshot (`verifyApprovedContract(...)` do dự án tự cài đặt). Khi phân tích diff, nên **parse JSON thành cây rồi chuẩn hóa thứ tự key**; so sánh nguyên chuỗi dễ báo thay đổi giả do thứ tự JSON hoặc format. Ngược lại, không bỏ qua thay đổi ở `required`, `enum`, tên thuộc tính, `type` và những annotation làm đổi ý nghĩa.
+The snippet above is the core of a snapshot/contract test (`verifyApprovedContract(...)` is implemented by the project). When diffing, **parse JSON into a tree and canonicalize key order**; raw string comparison easily reports false diffs due to key order or formatting. Conversely, never ignore changes to `required`, `enum`, property names, `type`, or annotations altering semantics.
 
-Một mục trong registry hợp đồng của ứng dụng có thể ghi:
+An entry in the application's contract registry might record:
 
 ```yaml
 toolName: get_order_status_v2
@@ -291,139 +291,138 @@ contractVersion: 2
 implementationVersion: release-2026-11
 springAiVersion: 2.1.0
 modelProvider: verified-provider
-inputSchemaHash: "<sha256 cua JSON da chuan hoa>"
+inputSchemaHash: "<sha256 of canonicalized JSON>"
 responseContract: "StatusV2: orderId:string, status:string, recentEvents:string[]"
 risk: read-with-sensitive-history
 owner: order-platform
 rollbackContract: get_order_status_v1
 ```
 
-Đây là **dữ liệu registry minh họa**, không phải YAML bắt buộc của Spring AI. Hash dùng để kiểm toán/schema diff; không nên đưa giá trị hash vào tool name mà mô hình phải tự suy đoán. Tool name có hậu tố phiên bản chỉ là quy ước ổn định, dễ phân biệt trong trace và thực thi.
+This is **illustrative registry data**, not required Spring AI YAML. The hash supports auditing/schema diffing; do not embed the hash into the tool name that the model has to infer. A version-suffixed tool name is merely a stable convention that is easy to distinguish in traces and execution.
 
-## 5. Quy trình phát hành expand → chuyển lưu lượng → contract
+## 5. Rollout Workflow: Expand → Shift Traffic → Contract
 
 ```mermaid
 flowchart TD
-    A[Chụp hợp đồng v1 hiện tại] --> B[Deploy backend hiểu cả v1 và v2]
-    B --> C[Giữ v1 active; kiểm thử schema và quyền v2]
-    C --> D{Contract + E2E + quyền đạt?}
-    D -- Không --> E[Giữ v1; sửa callback/schema]
+    A[Snapshot current v1 contract] --> B[Deploy backend supporting both v1 and v2]
+    B --> C[Keep v1 active; verify v2 schema and permissions]
+    C --> D{Contract + E2E + auth pass?}
+    D -- No --> E[Keep v1; fix callback/schema]
     E --> C
-    D -- Có --> F[Bật v2 cho canary]
-    F --> G[Theo dõi lỗi arguments, callback và kết quả]
-    G --> H{V2 ổn định?}
-    H -- Không --> I[Chuyển request mới về v1]
+    D -- Yes --> F[Enable v2 for canary]
+    F --> G[Monitor argument errors, callbacks, and results]
+    G --> H{V2 stable?}
+    H -- No --> I[Route new requests back to v1]
     I --> G
-    H -- Có --> J[Mở rộng v2; duy trì v1 cho phiên cũ]
-    J --> K[Hết cửa sổ tương thích, xác nhận không còn caller v1]
-    K --> L[Gỡ v1 theo kế hoạch riêng]
+    H -- Yes --> J[Expand v2; keep v1 for older sessions]
+    J --> K[Compatibility window ends; confirm no v1 callers remain]
+    K --> L[Remove v1 under a separate plan]
 ```
 
-### Pha A — Baseline và xác định người tiêu thụ
+### Phase A — Baseline and Consumer Identification
 
-Kiểm kê: tool name, `inputSchema`, mô tả, kết quả thực, callback/service version, model/provider, quy tắc quyền, prompt hay workflow nào gọi tool, phiên hội thoại đang chờ và thời hạn giữ lịch sử. Ghi lại số lượng lời gọi v1 trên môi trường sản xuất trước khi thay đổi.
+Inventory: tool name, `inputSchema`, description, actual outputs, callback/service version, model/provider, authorization rules, prompts or workflows invoking the tool, waiting conversation sessions, and history retention windows. Record production v1 invocation volume before making changes.
 
-Tạo tập mẫu đại diện, kể cả JSON thiếu trường, có trường `null`, sai kiểu, enum lạ, mã đơn sai tenant, nhiều tool call trong một lượt và lỗi backend. Quy định từ đầu **điều kiện đạt/điều kiện rollback** bằng số liệu; ví dụ tỷ lệ tool arguments được validate, tỷ lệ domain từ chối hợp lệ, timeout và lỗi mất callback.
+Build a representative test corpus, including JSON with missing fields, `null` fields, wrong types, unexpected enums, wrong-tenant order IDs, multiple tool calls in a turn, and backend errors. Define **pass/rollback criteria** upfront using metrics—for instance, argument validation rate, valid domain denial rate, timeouts, and missing callback errors.
 
-### Pha B — Expand: triển khai mã tương thích trước
+### Phase B — Expand: Deploy Compatible Code First
 
-Deploy callback v1 và v2 đến các replica mà vẫn **chỉ công bố v1** cho yêu cầu người dùng. Domain service mới phục vụ cả hai hợp đồng. Nếu cần thay đổi database hoặc API backend, bổ sung khả năng đọc/ghi dữ liệu cũ trước; không xóa trường hoặc enum mà code cũ vẫn cần.
+Deploy both v1 and v2 callbacks to replicas while **advertising only v1** to user requests. The new domain service handles both contracts. If database or backend API changes are needed, add compatibility for reading/writing old data first; never drop fields or enums that older code still relies on.
 
-Trong rolling deployment nhiều replica, một replica cũ có thể chưa có v2. Vì vậy không bật phân phối v2 toàn hệ thống cho đến khi mọi instance nhận được traffic có thể xử lý nó, hoặc có routing theo phiên bản đã kiểm chứng.
+During a multi-replica rolling deployment, older replicas may not yet have v2. Therefore, do not enable global v2 traffic routing until every instance receiving traffic can handle it, or verified version-aware routing is in place.
 
-### Pha C — Chuyển lưu lượng có kiểm soát
+### Phase C — Controlled Traffic Shift
 
-Bật v2 cho một nhóm/tenant thử nghiệm, xác minh provider và model cụ thể sinh arguments theo schema mới. Công bố v1 cho các phiên đã ghim v1; ghi `toolName` và `contractVersion` trong session/trace. Điều kiện chọn tool cần nằm trong **logic máy chủ**, không được suy ra bằng cách để mô hình chọn giữa một danh sách v1/v2 tùy ý.
+Enable v2 for a test group/tenant, verifying the specific provider and model produce arguments matching the new schema. Advertise v1 for v1-pinned sessions; record `toolName` and `contractVersion` in session/trace logs. Tool selection logic must live in **server-side code**, never left to the model picking arbitrarily between a v1/v2 pair.
 
-Không dùng cùng một cuộc hội thoại đang có tool call v1 chờ thực thi rồi đổi sang một callback v2 có schema khác. Với Spring AI 2.x, `ToolCallingAdvisor` điều phối vòng lặp qua `ToolCallingManager`; nếu dùng `ChatModel.call(...)` trực tiếp thì phải tự điều phối và giữ mapping tool/arguments nhất quán. Các lượt bị tạm dừng để xác nhận càng cần bảo quản prompt, reply và tập tool gốc.
+Do not take an existing conversation with a pending v1 tool call and switch it mid-flight to a v2 callback with a different schema. In Spring AI 2.x, `ToolCallingAdvisor` orchestrates the loop via `ToolCallingManager`; if calling `ChatModel.call(...)` directly, orchestrate manually and keep tool/argument mappings consistent. Paused turns awaiting confirmation especially require preserving the original prompt, reply, and tool set.
 
-### Pha D — Mở rộng, loại bỏ hợp đồng cũ có điều kiện
+### Phase D — Expand and Conditionally Retire the Old Contract
 
-Chỉ bắt đầu loại bỏ v1 khi hoàn tất cửa sổ tương thích đã công bố, không còn request/session/workflow tích cực yêu cầu v1, tất cả consumer đã đổi và rollback sang v1 không còn cần thiết. Gỡ định nghĩa khỏi request, resolver/catalog và sau cùng mới xóa mã v1. Nếu contract cũ được dùng bởi tác nhân ngoài ứng dụng như MCP client hoặc dịch vụ khác, phải có quy trình deprecation/notice riêng.
+Only start removing v1 once the announced compatibility window has closed, no active requests/sessions/workflows require v1, all consumers have migrated, and rolling back to v1 is no longer needed. Remove the definition from requests, resolver/catalog, and finally delete v1 code. If the old contract is consumed by external agents such as MCP clients or other services, follow a dedicated deprecation/notice process.
 
-## 6. Các điểm dễ gây sai lệch phiên bản trong Spring AI 2.1
+## 6. Common Version Pitfalls in Spring AI 2.1
 
-### 6.1. JSON Schema của `@ToolParam` và Java không phải hai nguồn sự thật
+### 6.1. `@ToolParam` JSON Schema and Java Are Not Two Sources of Truth
 
-Chữ ký Java và annotation sinh input schema. Một trường mới `Boolean includeHistory` mặc định là required nếu không ghi `@ToolParam(required = false)`. Đánh dấu optional trên schema nhưng sau đó ép `Objects.requireNonNull(includeHistory)` trong callback cũng làm mất tính tương thích. Hãy thống nhất annotation, giá trị mặc định, validation và hành vi nghiệp vụ.
+Java signatures and annotations generate the input schema. A new field `Boolean includeHistory` defaults to required unless `@ToolParam(required = false)` is specified. Marking it optional in the schema while enforcing `Objects.requireNonNull(includeHistory)` inside the callback also breaks compatibility. Align annotations, default values, validation, and domain behavior.
 
-Không dùng `Optional<T>` làm tham số của `MethodToolCallback`; tài liệu Spring AI khuyến nghị dùng `@Nullable` hoặc `@ToolParam(required = false)`. Tránh các kiểu `CompletableFuture`, `Mono`, `Flux` làm tham số/giá trị trả về cho phương thức tool vì chúng không được biểu diễn hợp lệ như đối số/kết quả tool.
+Do not use `Optional<T>` as a `MethodToolCallback` parameter; Spring AI documentation recommends `@Nullable` or `@ToolParam(required = false)`. Avoid `CompletableFuture`, `Mono`, or `Flux` as tool method parameters or return types because they are not validly represented as tool arguments/results.
 
-### 6.2. Mỗi provider có giới hạn JSON Schema khác nhau
+### 6.2. Different Providers Enforce Different JSON Schema Limits
 
-Một tool gửi qua OpenAI, Anthropic, Bedrock hay model local có thể được provider kiểm tra khác nhau. Nếu bật chế độ strict schema riêng của provider, một thay đổi vốn hợp lệ trong JSON Schema có thể bị từ chối do subset keyword được hỗ trợ. Cần thử **đúng model ID, endpoint, phiên bản API, mode call/stream** đang dùng; đừng kết luận chỉ từ phép thử parse JSON ở backend.
+A tool sent to OpenAI, Anthropic, Bedrock, or a local model can be validated differently by each provider. When a provider's strict schema mode is enabled, an otherwise valid JSON Schema change may be rejected due to supported keyword subsets. Always test against **the exact model ID, endpoint, API version, and call/stream mode** used in production; do not rely solely on backend JSON parsing tests.
 
-### 6.3. Tool context và quyền truy cập nằm ngoài input schema
+### 6.3. Tool Context and Access Control Live Outside the Input Schema
 
-Đổi từ `orderId` sang `tenantId + orderId` trong schema để “tăng an toàn” có thể khiến mô hình tự chế ra `tenantId`. Thông tin danh tính/tenant đáng tin phải đi qua `ToolContext` do ứng dụng tạo và được service kiểm tra lại; chỉ nhận từ model các tham số cần thiết cho nghiệp vụ. Khi thay schema, cũng phải thử quyền của callback cũ và callback mới.
+Changing the schema from `orderId` to `tenantId + orderId` to "increase safety" can invite the model to hallucinate `tenantId`. Trusted identity/tenant information must flow through application-created `ToolContext` and be re-verified by the service; accept from the model only the parameters needed for the business task. Whenever changing a schema, re-test permissions on both the old and new callbacks.
 
-### 6.4. Thay đổi Spring AI và MCP cũng ảnh hưởng hợp đồng
+### 6.4. Spring AI and MCP Upgrades Also Affect Contracts
 
-Spring AI **2.0** chuyển vòng lặp tool từ `ChatModel` sang `ToolCallingAdvisor` của `ChatClient`; `ChatModel.call(...)` trực tiếp trả về tool call thô và không tự thực thi. Trong 2.1, cần giữ nguyên nguyên tắc này khi nâng cấp nhiều thành phần. `ToolCallbacks.from(...)` nằm trong `org.springframework.ai.support.ToolCallbacks`; API 2.x dùng `ToolCallback`/`@Tool` thay cho `toolNames(...)` cũ để đăng ký công cụ.
+Spring AI **2.0** moved the tool loop from `ChatModel` to `ChatClient`'s `ToolCallingAdvisor`; calling `ChatModel.call(...)` directly returns raw tool calls without executing them. In 2.1, preserve this boundary when upgrading components. `ToolCallbacks.from(...)` resides in `org.springframework.ai.support.ToolCallbacks`; 2.x APIs use `ToolCallback`/`@Tool` instead of the legacy `toolNames(...)` registration mechanism.
 
-Từ Spring AI **2.0.1**, `spring.ai.tools.resolution.fallback.enabled` mặc định `false`. Khi bị tắt, `ToolCallingManager` chỉ thực thi những callback gắn vào request. Không bật fallback chỉ để cứu lỗi do rút v1 quá sớm: tìm lại tool theo tên từ resolver rộng có thể tạo đường chạy công cụ mà request hiện tại không được phép.
+Since Spring AI **2.0.1**, `spring.ai.tools.resolution.fallback.enabled` defaults to `false`. When disabled, `ToolCallingManager` executes only callbacks attached to the request. Do not turn on fallback just to rescue errors from retiring v1 too early: resolving tools by name from a broad resolver can open execution paths not permitted for the current request.
 
-Với MCP server/client, hợp đồng công cụ còn nằm ở `inputSchema` từ server ngoài. Spring AI 2.1.0 ghi nhận thay đổi SDK liên quan `McpSchema.Tool.inputSchema()` dùng `Map<String,Object>` thay cho `JsonSchema` cũ, và MCP server kiểm tra đối số theo schema mặc định. Nếu pipeline có MCP, cần chạy lại contract test ở phía **server và client**, không chỉ test `@Tool` local.
+With MCP servers/clients, tool contracts also reside in `inputSchema` from external servers. Spring AI 2.1.0 notes SDK changes around `McpSchema.Tool.inputSchema()` using `Map<String,Object>` instead of the older `JsonSchema`, and MCP servers validate arguments against schemas by default. If your pipeline includes MCP, re-run contract tests on both **server and client** sides, not only local `@Tool` tests.
 
-Tài liệu nâng cấp Spring AI cũng nêu thay đổi `BeanOutputConverter` dùng chung `JsonSchemaGenerator`, bổ sung `format` và điều chỉnh trạng thái required theo annotation. Đây là lời nhắc nên snapshot schema sau mỗi lần nâng phiên bản thư viện/serializer, kể cả khi không chỉnh mã tool.
+Spring AI upgrade notes also highlight `BeanOutputConverter` sharing `JsonSchemaGenerator`, adding `format` and adjusting requiredness based on annotations. This is a reminder to snapshot schemas after every library/serializer upgrade, even when tool code itself wasn't touched.
 
-## 7. Bộ kiểm thử tương thích bắt buộc trước rollout
+## 7. Mandatory Compatibility Test Suite Before Rollout
 
-| Lớp kiểm thử | Trường hợp | Điều kiện đạt |
+| Test Layer | Case | Pass Criteria |
 | --- | --- | --- |
-| **Schema snapshot** | Sinh định nghĩa cho v1/v2 bằng `ToolCallbacks.from(...)` | Tên khác nhau, v1 không đổi, v2 có `orderId` required và `includeHistory` optional. |
-| **Đầu vào cũ** | Gọi v1 với `{"orderId":"ORD-19"}` | Callback và backend vẫn xử lý, trả `StatusV1`. |
-| **Đầu vào v2 tối thiểu** | Gọi v2 chỉ có `orderId` | `includeHistory` được hiểu là false; không lấy dữ liệu lịch sử. |
-| **Đầu vào v2 đầy đủ** | `{"orderId":"ORD-19","includeHistory":true}` | Trả lịch sử khi caller có đúng quyền trên đơn. |
-| **Schema sai** | `orderId` null, chuỗi rỗng, sai kiểu, `includeHistory` sai kiểu | Từ chối có kiểm soát; không gọi backend khi đối số không hợp lệ. |
-| **Quyền và tenant** | Caller tenant A hỏi đơn tenant B | Cả v1/v2 từ chối, không rò dữ liệu, không dựa vào tenant do model sinh. |
-| **Quyền lịch sử** | Có quyền đọc trạng thái nhưng thiếu quyền xem sự kiện | V1 vẫn được đọc; v2 yêu cầu lịch sử bị từ chối ở service. |
-| **Tool catalog** | Canary chỉ bật v2, request cũ ghim v1 | Mô hình nhìn đúng một hợp đồng và callback đúng phiên bản được thực thi. |
-| **Lặp nhiều vòng** | Model gọi tool, nhận kết quả, hỏi tiếp hoặc gọi tool khác | `ToolCallingAdvisor` giữ lịch sử đúng; không sinh lại tool call sai contract. |
-| **Streaming** | Cùng yêu cầu qua `.stream()` | Tool call và kết quả được ghép/thực thi đúng với model/adapter đã kiểm chứng. |
-| **Rolling deployment** | Một số replica chưa nâng cấp, flag bắt đầu thay đổi | Không chuyển v2 đến replica chưa có v2; không thất lạc session ghim v1. |
-| **Rollback** | Tắt cờ v2 sau khi canary lỗi | Request mới trở về v1, phiên đang chạy hoàn tất đúng phiên bản hoặc dừng có kiểm soát. |
-| **MCP** | MCP server kiểm tra input, client gửi args cũ/mới | Các hợp đồng được dự kiến đều vượt qua kiểm tra; lỗi schema có mã/nhật ký rõ ràng. |
+| **Schema snapshot** | Generate definitions for v1/v2 via `ToolCallbacks.from(...)` | Distinct names, v1 unchanged, v2 has `orderId` required and `includeHistory` optional. |
+| **Old input** | Call v1 with `{"orderId":"ORD-19"}` | Callback and backend still process it and return `StatusV1`. |
+| **Minimal v2 input** | Call v2 with only `orderId` | `includeHistory` defaults to false; history data is not fetched. |
+| **Full v2 input** | `{"orderId":"ORD-19","includeHistory":true}` | Returns history when caller has the required permission on that order. |
+| **Invalid schema** | `orderId` null, empty string, wrong type, `includeHistory` wrong type | Controlled rejection; backend is not called on invalid arguments. |
+| **Permissions and tenant** | Tenant A caller queries tenant B order | Both v1 and v2 deny, no data leakage, never relies on model-supplied tenant. |
+| **History permission** | Has status-read permission but lacks event-view permission | V1 still reads status; v2 history request is denied by the service. |
+| **Tool catalog** | Canary enables only v2, legacy request pinned to v1 | Model sees the single right contract and the matching callback version executes. |
+| **Multi-round loop** | Model calls tool, receives result, asks follow-up or calls another tool | `ToolCallingAdvisor` preserves history accurately; does not regenerate off-contract tool calls. |
+| **Streaming** | Same request over `.stream()` | Tool calls and results assemble/execute properly with verified model/adapter. |
+| **Rolling deployment** | Some replicas un-upgraded while flag starts flipping | V2 is never routed to replicas lacking v2; v1-pinned sessions are not lost. |
+| **Rollback** | Turn v2 flag off after canary failure | New requests revert to v1; in-flight sessions finish on the right version or stop cleanly. |
+| **MCP** | MCP server validates input, client sends old/new args | Expected contracts pass validation; schema failures carry clear codes/logs. |
 
-Ngoài unit test của callback, cần **contract test** với schema thực tế và **end-to-end test** với model/provider triển khai. Không xem việc LLM tự nói “đã gọi tool thành công” là bằng chứng; theo dõi số lần callback thực thi, arguments được validate và kết quả thật. Dùng tool đọc hoặc môi trường dữ liệu giả cho smoke test để tránh thao tác ghi không mong muốn.
+Beyond callback unit tests, run **contract tests** against real schemas and **end-to-end tests** with the target model/provider. Do not treat the LLM saying "I called the tool successfully" as proof; verify callback execution counts, validated arguments, and actual results. Use read-only tools or mock data environments in smoke tests to prevent unwanted writes.
 
-Với thay đổi kết quả, lưu các mẫu JSON output v1/v2 và kiểm tra các consumer downstream có đọc được. Đặc biệt kiểm tra chuyển đổi của `ToolCallResultConverter` khi đổi Jackson record/annotation, field naming và giá trị `null`.
+For output changes, save v1/v2 JSON output samples and verify downstream consumers can parse them. Specifically check `ToolCallResultConverter` conversions whenever changing Jackson records/annotations, field naming, or `null` values.
 
-## 8. Quan sát, phát hiện lỗi và quay lui
+## 8. Observability, Failure Detection, and Rollback
 
-Gắn các trường vận hành tối thiểu: `correlationId`, `toolName`, `contractVersion`, `implementationVersion`, `modelId`, `provider`, `deploymentId`, thời gian xử lý, trạng thái validate và mã lỗi tổng quát. Spring AI phát observation `spring.ai.tool`; dùng thêm audit ở domain nếu tool có side effect. Tránh đưa raw arguments/kết quả chứa dữ liệu đơn hàng, token và thông tin cá nhân vào log công khai.
+Attach minimal operational fields: `correlationId`, `toolName`, `contractVersion`, `implementationVersion`, `modelId`, `provider`, `deploymentId`, latency, validation status, and general error code. Spring AI emits `spring.ai.tool` observations; add domain-level auditing if the tool has side effects. Avoid logging raw arguments/results containing order data, tokens, or personal information into general logs.
 
-| Triệu chứng sau triển khai | Khả năng cao | Cách ứng phó |
+| Post-Deployment Symptom | Likely Cause | Response |
 | --- | --- | --- |
-| Model gọi `get_order_status_v1` nhưng request chỉ gắn v2 | Session cũ bị đổi contract giữa chừng hoặc đã thu hồi v1 sớm | Khôi phục routing/ghim v1 cho session cũ; kiểm tra catalog và lịch sử. |
-| `No ToolCallback found for tool name` | Tên tool không khớp hoặc callback thiếu trong request | Kiểm tra tên, tập tool cấp theo request, cờ rollout và fallback. |
-| HTTP 400 do JSON Schema | Provider không chấp nhận schema mới hoặc options strict khác | Chuyển về v1, giảm schema tới cấu trúc được hỗ trợ và test đúng endpoint. |
-| Tool v2 thiếu `includeHistory` nên thất bại | Schema yêu cầu sai hoặc callback không có default | Đặt optional đúng và chịu được giá trị null; phát hành sửa mã cùng schema. |
-| Người dùng đọc được lịch sử ngoài quyền | Bug phân quyền backend, không phải vấn đề mô hình đơn thuần | Chặn tại domain ngay, thu hồi quyền, audit và xử lý sự cố dữ liệu. |
-| Lỗi chỉ xuất hiện ở vài replica | Rolling deployment và flag lệch phiên bản | Dừng rollout, kiểm tra readiness/schema version và routing; đợi đồng bộ trước khi bật tiếp. |
-| Tool thực thi lại sau retry | Retry không phân biệt lỗi, thiếu idempotency cho tool ghi | Ngăn retry ở hành động ghi, dùng idempotency key và đối soát giao dịch. |
+| Model calls `get_order_status_v1` but request only attaches v2 | Existing session switched contracts mid-flight or v1 retired prematurely | Restore routing/pinning to v1 for existing sessions; inspect catalog and history. |
+| `No ToolCallback found for tool name` | Name mismatch or callback missing from request | Check name, per-request tool set, rollout flag, and fallback setting. |
+| HTTP 400 due to JSON Schema | Provider rejects new schema or strict option differs | Revert to v1, simplify schema to supported constructs, and test the exact endpoint. |
+| v2 tool fails when `includeHistory` omitted | Wrong requiredness in schema or callback lacks default | Mark optional properly and handle null safely; ship code and schema fix together. |
+| User reads history without authorization | Backend authorization bug, not purely a model issue | Block at domain immediately, revoke permissions, audit, and run data incident response. |
+| Errors appear only on some replicas | Rolling deployment with skewed flags/versions | Pause rollout, inspect readiness/schema version and routing; wait for sync before resuming. |
+| Tool re-executes after retry | Blind retry without distinguishing error, missing idempotency on write tool | Disable retries on write actions, use idempotency keys, and reconcile transactions. |
 
-**Rollback hiệu quả phải quay lại cả lựa chọn tool và implementation còn tương thích.** Nếu mã cũ đã xóa field/backend API cần thiết, chỉ tắt cờ v2 sẽ không cứu được v1. Vì vậy giữ giai đoạn expand đủ lâu, tránh schema migration phá hủy dữ liệu cho đến khi hệ thống hết sử dụng hợp đồng cũ.
+**Effective rollback requires reverting both tool selection and keeping a compatible implementation.** If new code already deleted fields/backend APIs needed by v1, flipping the v2 flag off alone will not rescue v1. Keep the expand phase long enough and avoid destructive schema migrations until the system has finished draining the old contract.
 
-## 9. Checklist triển khai an toàn
+## 9. Safe Deployment Checklist
 
-- [ ] Đã kiểm kê tool name, mô tả, JSON input, output, domain semantics, quyền và consumer hiện có.
-- [ ] Đã phân loại thay đổi additive/optional và breaking; có quyết định giữ tên hoặc tạo version mới.
-- [ ] Đã lấy `inputSchema()` thực tế từ Spring AI 2.1.0, chuẩn hóa và lưu snapshot được duyệt.
-- [ ] `@ToolParam`, kiểu Java, giá trị mặc định, validation và xử lý `null` phản ánh cùng một hợp đồng.
-- [ ] Có callback cũ và mới cùng sử dụng nghiệp vụ thống nhất; quyền và tenant được kiểm tra ở service.
-- [ ] Các request chỉ được cấp phiên bản tool phù hợp; không để `defaultTools` hoặc resolver phá chính sách.
-- [ ] Có chiến lược ghim version cho conversation/paused tool call và routing qua nhiều replica.
-- [ ] Đã kiểm thử schema, payload cũ, payload mới, output, quyền, lỗi, streaming và model/provider thật.
-- [ ] Có canary, số liệu quan sát và ngưỡng dừng; rollback được thử trước khi mở rộng traffic.
-- [ ] Chỉ gỡ phiên bản cũ sau khi hết cửa sổ tương thích và không còn caller/session cần đến nó.
-- [ ] Nếu tích hợp MCP, đã đối chiếu input schema phía server và kiểm thử validation cho cả hai version.
+- [ ] Inventoried existing tool name, description, JSON input, output, domain semantics, permissions, and consumers.
+- [ ] Classified additive/optional vs. breaking changes; decided whether to preserve the name or introduce a new version.
+- [ ] Extracted actual `inputSchema()` from Spring AI 2.1.0, canonicalized it, and saved an approved snapshot.
+- [ ] `@ToolParam`, Java types, defaults, validation, and `null` handling reflect the exact same contract.
+- [ ] Old and new callbacks share unified business logic; permissions and tenant checks are enforced in the service.
+- [ ] Requests receive only the appropriate tool version; neither `defaultTools` nor resolvers bypass policy.
+- [ ] Version-pinning strategy exists for conversations/paused tool calls and routing across multiple replicas.
+- [ ] Tested schemas, old payloads, new payloads, outputs, permissions, errors, streaming, and real model/provider.
+- [ ] Canary, observability metrics, and stop thresholds are configured; rollback tested before widening traffic.
+- [ ] Old version removed only after the compatibility window expires and zero callers/sessions still need it.
+- [ ] If MCP is integrated, server-side input schemas were compared and validation tested for both versions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `@ToolParam`, `ToolDefinition`, `ToolCallback`, schema, `ToolContext`, đăng ký tool và resolver.
-- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): khác biệt giữa `ChatModel` trực tiếp và vòng lặp `ChatClient`.
-- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): điều phối nhiều lượt và trách nhiệm thực thi callback.
-- [Spring AI 2.1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi Java/JSON Schema, tool registration, fallback, MCP và tương thích phiên bản.
-- [Spring AI 2.1.0 API — ToolCallbacks](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/support/ToolCallbacks.html): `ToolCallbacks.from(...)` để lấy callback từ `@Tool` objects.
-
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `@ToolParam`, `ToolDefinition`, `ToolCallback`, schemas, `ToolContext`, tool registration, and resolvers.
+- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): differences between direct `ChatModel` and the `ChatClient` loop.
+- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): multi-turn orchestration and callback execution responsibilities.
+- [Spring AI 2.1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): Java/JSON Schema changes, tool registration, fallback, MCP, and version compatibility.
+- [Spring AI 2.1.0 API — ToolCallbacks](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/support/ToolCallbacks.html): `ToolCallbacks.from(...)` to obtain callbacks from `@Tool` objects.

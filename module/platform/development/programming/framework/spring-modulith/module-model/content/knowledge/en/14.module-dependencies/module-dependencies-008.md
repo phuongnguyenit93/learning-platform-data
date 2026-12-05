@@ -1,12 +1,12 @@
-# Đọc nguồn gốc dependency qua API model
+# Inspecting Dependency Origins via the API Model
 
-Khi Spring Modulith phát hiện một quan hệ phụ thuộc giữa hai application module, ta thường cần biết thêm ba điều: **type nào ở module nguồn tạo ra dependency, type nào ở module đích được tham chiếu và dependency thuộc loại nào**. Chỉ nhìn sơ đồ `orders → inventory` cho biết hướng phụ thuộc ở cấp module, nhưng chưa đủ để tìm lớp cần xem lại.
+When Spring Modulith detects a dependency relationship between two application modules, we often need to know three additional things: **which type in the source module creates the dependency, which type in the target module is referenced, and what kind of dependency it is**. Simply looking at an `orders → inventory` diagram shows the module-level dependency direction, but is not enough to pinpoint the class that needs review.
 
-Spring Modulith cung cấp `ApplicationModule`, `ApplicationModuleDependencies` và `ApplicationModuleDependency` để truy vấn mô hình này. Trong đó, `ApplicationModuleDependency` là đối tượng quan trọng nhất khi cần đọc nguồn gốc của từng dependency: nó cung cấp source type, target type, target module và dependency type.
+Spring Modulith provides `ApplicationModule`, `ApplicationModuleDependencies`, and `ApplicationModuleDependency` to query this model. Among them, `ApplicationModuleDependency` is the most important object when inspecting the origin of each dependency: it provides the source type, target type, target module, and dependency type.
 
-## 1. Bắt đầu từ ApplicationModules
+## 1. Starting from ApplicationModules
 
-Giả sử ứng dụng bán hàng có hai module:
+Suppose an e-commerce application has two modules:
 
 ```text
 com.example.shop
@@ -20,7 +20,7 @@ com.example.shop
         └── OrderService.java
 ```
 
-Module `orders` sử dụng chức năng kiểm tra tồn kho được công khai bởi `inventory`:
+The `orders` module uses the stock-checking capability exposed by `inventory`:
 
 ```java
 package com.example.shop.inventory;
@@ -48,36 +48,36 @@ public class OrderService {
 
     public void validate(String sku, int quantity) {
         if (!stockAvailability.isAvailable(sku, quantity)) {
-            throw new IllegalStateException("Không đủ hàng trong kho");
+            throw new IllegalStateException("Insufficient stock in inventory");
         }
     }
 }
 ```
 
-Trước tiên, tạo mô hình module từ lớp Spring Boot application:
+First, build the module model from the Spring Boot application class:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Sau đó tìm module sở hữu type nguồn. `getModuleByType(Class<?>)` trả về `Optional<ApplicationModule>`:
+Then find the module owning the source type. `getModuleByType(Class<?>)` returns an `Optional<ApplicationModule>`:
 
 ```java
 ApplicationModule orders = modules.getModuleByType(OrderService.class)
         .orElseThrow(() -> new IllegalStateException(
-                "Không tìm thấy module chứa OrderService"));
+                "Module containing OrderService not found"));
 ```
 
-Ta đã xác định được module nguồn `orders`. Bước tiếp theo là lấy các dependency mà module này thực sự có.
+We have identified the source module `orders`. The next step is retrieving the dependencies this module actually has.
 
-## 2. Phân biệt dependency được khai báo và dependency thực tế
+## 2. Distinguishing declared dependencies from materialized dependencies
 
-Spring Modulith mô hình hóa hai góc nhìn khác nhau:
+Spring Modulith models two different perspectives:
 
-- **Allowed dependencies:** những module mà module nguồn được phép phụ thuộc theo cấu hình, chẳng hạn `allowedDependencies` trong `@ApplicationModule` hoặc các module được khai báo là shared.
-- **Materialized dependencies:** những quan hệ phụ thuộc thực tế được phát hiện từ các type trong mã nguồn.
+- **Allowed dependencies:** modules that the source module is permitted to depend on by configuration, such as `allowedDependencies` in `@ApplicationModule` or modules declared as shared.
+- **Materialized dependencies:** actual dependency relationships detected from types in the source code.
 
-Có thể đọc allow-list bằng `getAllowedDependencies(modules)` và đọc dependency thực tế bằng `getDirectDependencies(modules)`:
+You can read the allow-list using `getAllowedDependencies(modules)` and read actual dependencies using `getDirectDependencies(modules)`:
 
 ```java
 var allowed = orders.getAllowedDependencies(modules);
@@ -91,15 +91,15 @@ actual.uniqueModules().forEach(module ->
         System.out.println(module.getDisplayName()));
 ```
 
-Hai danh sách trả lời hai câu hỏi khác nhau. Một module có thể được cho phép sử dụng nhưng hiện chưa có code nào tham chiếu đến nó. Ngược lại, dependency thực tế đến một module chưa được cho phép có thể là nguyên nhân khiến `verify()` báo vi phạm.
+The two lists answer two different questions. A module may be permitted for use while no code currently references it. Conversely, an actual dependency on a module that has not been allowed can be the reason `verify()` reports a violation.
 
-Nếu module không khai báo allow-list tường minh, đừng diễn giải một danh sách khai báo rỗng thành kết luận rằng module không được phép phụ thuộc vào bất kỳ module nào. Hãy phân biệt trường hợp không có giới hạn được khai báo với trường hợp có allow-list nhưng không chứa module đích.
+If a module does not declare an explicit allow-list, do not interpret an empty declared list as a conclusion that the module is forbidden from depending on any module. Distinguish the case where no restriction is declared from the case where an allow-list exists but does not include the target module.
 
-Vì vậy, khi điều tra dependency, hãy xem cả chính sách được khai báo lẫn quan hệ được phát hiện. Không nên kết luận một dependency đang tồn tại chỉ vì nó xuất hiện trong allow-list.
+Therefore, when investigating dependencies, examine both the declared policy and the detected relationships. Do not conclude that a dependency exists merely because it appears in the allow-list.
 
-## 3. Lấy các dependency trực tiếp của module
+## 3. Retrieving a module's direct dependencies
 
-`ApplicationModule.getDirectDependencies(ApplicationModules, DependencyType...)` trả về các dependency trực tiếp của module hiện tại. Kết quả có kiểu `ApplicationModuleDependencies`.
+`ApplicationModule.getDirectDependencies(ApplicationModules, DependencyType...)` returns the direct dependencies of the current module. The result has type `ApplicationModuleDependencies`.
 
 ```java
 import org.springframework.modulith.core.ApplicationModuleDependencies;
@@ -109,30 +109,30 @@ ApplicationModuleDependencies dependencies = orders.getDirectDependencies(module
 dependencies.stream().forEach(System.out::println);
 ```
 
-`ApplicationModuleDependencies` là tập hợp các dependency đã được Spring Modulith phát hiện. Một số phương thức thường dùng:
+`ApplicationModuleDependencies` is the collection of dependencies detected by Spring Modulith. Some commonly used methods:
 
-| API | Công dụng |
+| API | Purpose |
 |---|---|
-| `stream()` | Duyệt từng `ApplicationModuleDependency` để xem nguồn và đích cụ thể |
-| `uniqueModules()` | Lấy các module đích duy nhất, bỏ trùng module |
-| `contains(ApplicationModule)` | Kiểm tra có dependency đến module được truyền vào không |
-| `containsModuleNamed(String)` | Kiểm tra có dependency đến module mang tên tương ứng không |
-| `contains(String)` | Kiểm tra có dependency đến type theo tên đầy đủ không |
-| `withType(DependencyType)` | Tạo tập dependency chỉ gồm một loại đã chọn |
-| `isEmpty()` | Kiểm tra tập dependency có rỗng không |
+| `stream()` | Iterate over each `ApplicationModuleDependency` to inspect specific sources and targets |
+| `uniqueModules()` | Retrieve unique target modules, deduplicating repeated modules |
+| `contains(ApplicationModule)` | Check whether a dependency exists on the given module |
+| `containsModuleNamed(String)` | Check whether a dependency exists on a module with the corresponding name |
+| `contains(String)` | Check whether a dependency exists on a type by its fully qualified name |
+| `withType(DependencyType)` | Create a dependency collection containing only one selected type |
+| `isEmpty()` | Check whether the dependency collection is empty |
 
-Nếu chỉ cần biết `orders` phụ thuộc vào những module nào, `uniqueModules()` là đủ. Nếu cần biết lớp nào tạo ra từng quan hệ, hãy dùng `stream()` để đọc từng dependency object.
+If you only need to know which modules `orders` depends on, `uniqueModules()` is sufficient. If you need to know which class creates each relationship, use `stream()` to inspect each dependency object.
 
-## 4. Đọc source type, target type và target module
+## 4. Reading source type, target type, and target module
 
-`ApplicationModuleDependency` cung cấp bốn thông tin cốt lõi:
+`ApplicationModuleDependency` provides four core pieces of information:
 
-- `getSourceType()` trả về Java type tạo ra dependency.
-- `getTargetType()` trả về Java type mà source type phụ thuộc vào.
-- `getTargetModule()` trả về application module sở hữu target type.
-- `getDependencyType()` trả về loại dependency mà Spring Modulith phân loại.
+- `getSourceType()` returns the Java type creating the dependency.
+- `getTargetType()` returns the Java type that the source type depends on.
+- `getTargetModule()` returns the application module owning the target type.
+- `getDependencyType()` returns the dependency category classified by Spring Modulith.
 
-Ví dụ, in các quan hệ trực tiếp của `orders` theo dạng dễ đọc:
+For example, printing the direct relationships of `orders` in a readable format:
 
 ```java
 import org.springframework.modulith.core.ApplicationModuleDependency;
@@ -148,35 +148,35 @@ dependencies.stream().forEach(dependency -> {
 });
 ```
 
-Một kết quả minh họa có thể có dạng:
+An illustrative output may look like:
 
 ```text
 com.example.shop.orders.internal.OrderService
   --[USES_COMPONENT]-->
 com.example.shop.inventory.StockAvailability
-  (module: Tồn kho)
+  (module: Inventory)
 ```
 
-Đọc theo chiều source → target giúp xác định đúng module nào đang tạo dependency. Nếu thấy `OrderService` là source type, ta biết cần bắt đầu điều tra từ lớp xử lý đơn hàng; `StockAvailability` là target type cho biết hợp đồng mà lớp đó đang sử dụng.
+Reading in the source → target direction helps identify exactly which module is creating the dependency. Seeing `OrderService` as the source type tells us to start investigating from the order handling class; `StockAvailability` as the target type shows the contract that class is using.
 
-## 5. Phân biệt các loại dependency
+## 5. Distinguishing dependency types
 
-`DependencyType` phân loại quan hệ giữa các application module. Những giá trị chính gồm:
+`DependencyType` classifies relationships between application modules. The main values include:
 
-| Loại | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| `DEFAULT` | Nhóm dependency mặc định, không thuộc các loại chuyên biệt như entity, event listener hoặc component |
-| `USES_COMPONENT` | Dependency qua component; module đích cần được bootstrap để module nguồn hoạt động |
-| `ENTITY` | Module nguồn tham chiếu entity thuộc module đích |
-| `EVENT_LISTENER` | Module nguồn khai báo listener cho event do module đích công bố; module đích không cần được bootstrap chỉ để chạy module nguồn theo quan hệ listener này |
+| `DEFAULT` | Default dependency category, not belonging to specialized kinds such as entity, event listener, or component |
+| `USES_COMPONENT` | Dependency via a component; the target module needs to be bootstrapped for the source module to run |
+| `ENTITY` | Source module references an entity belonging to the target module |
+| `EVENT_LISTENER` | Source module declares a listener for an event published by the target module; the target module does not need to be bootstrapped just to run the source module under this listener relationship |
 
-Ví dụ, `OrderService` inject một component do `inventory` cung cấp có thể được biểu diễn bằng `USES_COMPONENT`. Nếu code tham chiếu entity của module khác, mô hình có thể phân loại thành `ENTITY`. Một listener nhận event của module khác tạo quan hệ `EVENT_LISTENER`.
+For example, `OrderService` injecting a component provided by `inventory` may be represented with `USES_COMPONENT`. If code references an entity from another module, the model may classify it as `ENTITY`. A listener receiving another module's event creates an `EVENT_LISTENER` relationship.
 
-Loại dependency giúp hiểu bản chất quan hệ, nhưng không thay thế việc đọc source và target type. Hai dependency cùng loại vẫn có thể được tạo bởi những lớp khác nhau và tham chiếu những type khác nhau.
+The dependency type helps understand the nature of the relationship, but does not replace reading the source and target types. Two dependencies of the same type can still be created by different classes and reference different types.
 
-## 6. Lọc dependency theo loại
+## 6. Filtering dependencies by type
 
-Các phương thức `getDirectDependencies(...)` và `getAllDependencies(...)` nhận danh sách `DependencyType` tùy chọn. Ta có thể lọc để điều tra một nhóm quan hệ cụ thể:
+The `getDirectDependencies(...)` and `getAllDependencies(...)` methods accept an optional list of `DependencyType` values. You can filter to investigate a specific group of relationships:
 
 ```java
 import org.springframework.modulith.core.DependencyType;
@@ -190,25 +190,25 @@ componentDependencies.stream().forEach(dependency ->
                 dependency.getTargetType().getName()));
 ```
 
-Hoặc chỉ xem dependency do event listener tạo ra:
+Or inspect only dependencies created by event listeners:
 
 ```java
 var eventDependencies = orders.getDirectDependencies(
         modules, DependencyType.EVENT_LISTENER);
 ```
 
-Ở cấp `ApplicationModuleDependencies`, `withType(DependencyType)` cũng có thể lọc một tập dependency đã lấy được:
+At the `ApplicationModuleDependencies` level, `withType(DependencyType)` can also filter an already retrieved dependency collection:
 
 ```java
 var eventOnly = orders.getDirectDependencies(modules)
         .withType(DependencyType.EVENT_LISTENER);
 ```
 
-Lọc theo loại hữu ích khi một module có nhiều kiểu tích hợp. Ví dụ, nhóm có thể muốn xem các dependency component để tìm coupling giữa service, rồi xem riêng event listener để đánh giá các quan hệ giao tiếp bất đồng bộ.
+Filtering by type is useful when a module has multiple integration styles. For example, a team may want to view component dependencies to find coupling between services, and separately inspect event listeners to evaluate asynchronous communication relationships.
 
-## 7. Phân biệt dependency trực tiếp và dependency bắc cầu
+## 7. Distinguishing direct dependencies from transitive dependencies
 
-Giả sử mô hình có các quan hệ:
+Suppose the model has the following relationships:
 
 ```text
 orders ───────> inventory
@@ -216,15 +216,15 @@ orders ───────> inventory
    └──────────> shipping ───────> inventory
 ```
 
-`orders` phụ thuộc trực tiếp vào `inventory` và `shipping`. `shipping` cũng phụ thuộc vào `inventory`. Khi xem toàn bộ dependency bắc cầu của `orders`, ta có thể thấy những module mà `orders` phụ thuộc thông qua các module trung gian.
+`orders` directly depends on `inventory` and `shipping`. `shipping` also depends on `inventory`. When viewing all transitive dependencies of `orders`, we can see the modules that `orders` depends on through intermediate modules.
 
-Spring Modulith cung cấp:
+Spring Modulith provides:
 
-- `getDirectDependencies(modules)`: chỉ lấy dependency trực tiếp.
-- `getAllDependencies(modules)`: lấy dependency của module, bao gồm cả dependency bắc cầu.
-- `getDependencies(modules, DependencyDepth, DependencyType...)`: chọn độ sâu và loại dependency cần truy vấn.
+- `getDirectDependencies(modules)`: retrieves only direct dependencies.
+- `getAllDependencies(modules)`: retrieves the module's dependencies, including transitive ones.
+- `getDependencies(modules, DependencyDepth, DependencyType...)`: selects the depth and dependency types to query.
 
-Ví dụ:
+For example:
 
 ```java
 import org.springframework.modulith.core.DependencyDepth;
@@ -239,13 +239,13 @@ var allLevels = orders.getDependencies(
         modules, DependencyDepth.ALL);
 ```
 
-`DependencyDepth.IMMEDIATE` giới hạn ở cấp trực tiếp; `DependencyDepth.ALL` bao gồm các cấp bắc cầu. Hãy dùng dependency trực tiếp khi tìm lớp đang tạo ra một cạnh cụ thể. Dùng toàn bộ dependency khi muốn hiểu phạm vi module mà một module phụ thuộc gián tiếp.
+`DependencyDepth.IMMEDIATE` restricts to the direct level; `DependencyDepth.ALL` includes transitive levels. Use direct dependencies when looking for the class creating a specific edge. Use all dependencies when you want to understand the broader scope of modules a module depends on indirectly.
 
-Không nên nhầm danh sách module duy nhất với danh sách dependency chi tiết. Một module đích có thể được tham chiếu bởi nhiều source type hoặc qua nhiều target type. `uniqueModules()` gom các module đích thành một danh sách, trong khi `stream()` giữ lại từng `ApplicationModuleDependency` để điều tra nguồn gốc.
+Do not confuse the list of unique modules with the detailed dependency list. A target module may be referenced by multiple source types or through multiple target types. `uniqueModules()` aggregates target modules into one list, whereas `stream()` preserves each `ApplicationModuleDependency` for root-cause investigation.
 
-## 8. Tìm module và type tạo ra dependency cụ thể
+## 8. Finding the module and types creating a specific dependency
 
-Nếu biết module đích cần điều tra, có thể lọc các dependency theo target module hoặc target type:
+If you already know the target module to investigate, you can filter dependencies by target module or target type:
 
 ```java
 var inventory = modules.getModuleByName("inventory").orElseThrow();
@@ -259,7 +259,7 @@ dependenciesToInventory.forEach(dependency ->
                 dependency.getTargetType().getName()));
 ```
 
-Nếu đã biết target type, có thể lọc theo tên đầy đủ:
+If you already know the target type, you can filter by fully qualified name:
 
 ```java
 import com.example.shop.inventory.StockAvailability;
@@ -269,25 +269,25 @@ var dependenciesToStockAvailability = orders.getDirectDependencies(modules).stre
                 .equals(StockAvailability.class.getName()));
 ```
 
-Kết quả cho biết những source type nào trong `orders` tham chiếu `StockAvailability`. Nếu có nhiều kết quả, hãy điều tra từng source type vì chúng có thể đại diện cho các use case khác nhau.
+The result shows which source types in `orders` reference `StockAvailability`. If there are multiple results, investigate each source type because they may represent different use cases.
 
-## 9. API model cho biết đến đâu?
+## 9. How far does the API model take you?
 
-`ApplicationModuleDependency` cung cấp nguồn gốc ở cấp type. Nó cho biết lớp nguồn và lớp đích, nhưng không cung cấp trực tiếp tên method, field, constructor parameter hoặc số dòng đã tạo ra dependency.
+`ApplicationModuleDependency` provides origin information at the type level. It tells you the source class and target class, but does not directly provide the method name, field name, constructor parameter, or line number that created the dependency.
 
-Ví dụ, nếu kết quả chỉ ra:
+For example, if the result indicates:
 
 ```text
 OrderService -> StockAvailability
 ```
 
-ta biết lớp `OrderService` phụ thuộc vào `StockAvailability`. Để tìm chính xác constructor, field hoặc method nào tham chiếu type này, hãy dùng Find Usages của IDE hoặc tìm kiếm trong source code với tên type. API model đóng vai trò chỉ đường để thu hẹp phạm vi điều tra.
+we know the `OrderService` class depends on `StockAvailability`. To locate the exact constructor, field, or method referencing this type, use your IDE's Find Usages or search the source code by type name. The API model acts as a signpost to narrow down the investigation scope.
 
-Ngoài ra, API model chỉ phản ánh các dependency mà Spring Modulith phát hiện trong phạm vi module và classpath được phân tích. Một dependency tới type ngoài application module, type bị loại trừ hoặc code không nằm trong phạm vi import có thể không xuất hiện như một cạnh giữa hai application module.
+Additionally, the API model only reflects dependencies that Spring Modulith detects within the analyzed modules and classpath scope. A dependency on a type outside application modules, an excluded type, or code outside the analyzed scope may not appear as an edge between two application modules.
 
-## 10. Kết hợp truy vết với verification
+## 10. Combining tracing with verification
 
-Đọc dependency model giúp tìm nguồn gốc và hiểu cấu trúc; `verify()` kiểm tra các quy tắc kiến trúc. Hai thao tác bổ trợ nhau:
+Reading the dependency model helps trace origins and understand structure; `verify()` checks architectural rules. The two operations complement each other:
 
 ```java
 package com.example.shop;
@@ -317,21 +317,21 @@ class ModuleDependencyTests {
 }
 ```
 
-Khi test chạy, phần truy vết in ra các dependency trực tiếp của `orders`; `verify()` sau đó kiểm tra những quy tắc module đã cấu hình, như dependency được phép và truy cập API nội bộ. Việc đọc được một dependency trong model không tự chứng minh dependency đó hợp lệ.
+When the test runs, the tracing code prints the direct dependencies of `orders`; `verify()` then checks configured module rules, such as allowed dependencies and internal API access. Being able to read a dependency in the model does not by itself prove that the dependency is valid.
 
-## 11. Quy trình điều tra dependency
+## 11. Dependency investigation workflow
 
-Khi phát hiện một cạnh đáng ngờ trong sơ đồ module, hãy làm theo trình tự:
+When you spot a suspicious edge in the module diagram, follow this sequence:
 
-1. Tạo `ApplicationModules` từ lớp gốc của ứng dụng.
-2. Tìm module nguồn bằng `getModuleByType()` hoặc `getModuleByName()`.
-3. Lấy `getDirectDependencies(modules)` để tập trung vào các cạnh trực tiếp.
-4. Duyệt `ApplicationModuleDependencies.stream()` để đọc `getSourceType()`, `getTargetType()`, `getTargetModule()` và `getDependencyType()`.
-5. Nếu cần, lọc theo target module, target type hoặc `DependencyType`.
-6. Dùng IDE Find Usages để tìm method, field hoặc constructor cụ thể trong source type.
-7. Kiểm tra dependency bắc cầu bằng `getAllDependencies()` hoặc `getDependencies(..., DependencyDepth.ALL)` khi cần hiểu phạm vi rộng hơn.
-8. Gọi `ApplicationModules.verify()` để xác nhận các quy tắc kiến trúc.
+1. Build `ApplicationModules` from the application's root class.
+2. Locate the source module using `getModuleByType()` or `getModuleByName()`.
+3. Retrieve `getDirectDependencies(modules)` to focus on direct edges.
+4. Iterate over `ApplicationModuleDependencies.stream()` to read `getSourceType()`, `getTargetType()`, `getTargetModule()`, and `getDependencyType()`.
+5. If needed, filter by target module, target type, or `DependencyType`.
+6. Use IDE Find Usages to find the exact method, field, or constructor in the source type.
+7. Check transitive dependencies with `getAllDependencies()` or `getDependencies(..., DependencyDepth.ALL)` when a broader scope is needed.
+8. Call `ApplicationModules.verify()` to confirm architectural rules.
 
-Khi kết hợp module-level graph với source type và target type, ta có thể đi từ một cạnh tổng quát như `orders → inventory` đến đúng lớp tạo ra quan hệ. Điều đó giúp nhóm đánh giá dependency có phản ánh hợp đồng nghiệp vụ hay đang ràng buộc module vào implementation không cần thiết.
+By combining the module-level graph with source types and target types, you can go from a high-level edge like `orders → inventory` down to the exact class creating the relationship. That helps the team assess whether a dependency reflects a business contract or unnecessarily ties a module to an implementation.
 
-Tài liệu tham khảo: [ApplicationModule Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html), [ApplicationModuleDependencies Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependencies.html), [ApplicationModuleDependency Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html), [DependencyType Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html).
+References: [ApplicationModule Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html), [ApplicationModuleDependencies Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependencies.html), [ApplicationModuleDependency Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html), [DependencyType Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html).

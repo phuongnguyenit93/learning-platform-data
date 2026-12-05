@@ -1,29 +1,29 @@
-# Đo lường và vận hành
+# Observability and Operations
 
-Một luồng application event chỉ đáng tin cậy khi nhóm phát triển biết event đang ở đâu, listener xử lý mất bao lâu, lỗi nào đang lặp lại và cần làm gì khi publication bị kẹt. Log rời rạc hoặc chỉ kiểm tra ứng dụng còn sống không đủ để vận hành một hệ thống bất đồng bộ. Cần kết hợp metrics, logs, traces, trạng thái publication, backlog và quy trình xử lý sự cố.
+An application event flow is reliable only when the engineering team knows where events are, how long listeners take, which errors repeat, and what to do when publications get stuck. Scattered logs or merely checking that the application process is alive are not enough to operate an asynchronous system. You need metrics, logs, traces, publication status, backlog visibility, and incident-response procedures working together.
 
-Bài thực hành này xây dựng bộ đo lường và vận hành cho luồng Spring Modulith: module Orders phát `OrderPlaced`, module Inventory nhận event để giữ hàng, sau đó phát `InventoryReserved` hoặc `InventoryRejected`. Ta sẽ xác định SLI/SLO, thêm instrumentation bằng Micrometer, theo dõi Event Publication Registry, thiết kế dashboard/alert, lập runbook và diễn tập các lỗi thường gặp.
+This hands-on exercise builds observability and operations for a Spring Modulith flow: the Orders module emits `OrderPlaced`, and the Inventory module consumes it to reserve stock and then publishes `InventoryReserved` or `InventoryRejected`. We will define SLIs/SLOs, add instrumentation with Micrometer, monitor the Event Publication Registry, design dashboards and alerts, create runbooks, and drill common failure modes.
 
-## 1. Mục tiêu của dự án
+## 1. Project Goals
 
-Sau khi hoàn thành, hệ thống cần trả lời được các câu hỏi sau mà không phải đọc thủ công từng log:
+Upon completion, the system should answer the following questions without manually reading through raw logs:
 
-- Có bao nhiêu event được phát và bao nhiêu listener xử lý thành công?
-- Listener nào đang chậm hoặc có tỷ lệ lỗi tăng?
-- Publication nào chưa hoàn tất và đã chờ bao lâu?
-- Event có bị retry hoặc giao lại nhiều lần không?
-- Nếu có broker, consumer lag và dead-letter queue đang ở trạng thái nào?
-- Một order cụ thể đã đi qua những bước nào?
-- Khi có cảnh báo, thao tác khôi phục an toàn là gì?
+- How many events were emitted and how many listeners succeeded?
+- Which listeners are slow or experiencing rising error rates?
+- Which publications remain incomplete and how long have they been waiting?
+- Are events being retried or redelivered repeatedly?
+- If a broker is present, what are the consumer lag and dead-letter queue states?
+- Which steps has a specific order passed through?
+- When an alert fires, what is the safe recovery procedure?
 
-Phạm vi vận hành gồm cả luồng nội bộ trong modular monolith và phần externalization nếu ứng dụng gửi event ra broker. Không phải mọi ứng dụng đều cần Kafka/RabbitMQ; chỉ bật dashboard broker khi topology thực tế có broker.
+Operational scope covers both internal flows inside the modular monolith and externalization when the application sends events to a broker. Not every application needs Kafka or RabbitMQ; enable broker dashboards only when the actual topology includes a broker.
 
-## 2. Mô hình luồng cần quan sát
+## 2. Flow Model to Observe
 
-Ví dụ sử dụng hai module:
+The example uses two modules:
 
-- `orders`: tạo đơn, lưu trạng thái `PENDING_INVENTORY` và phát `OrderPlaced`.
-- `inventory`: nhận event, kiểm tra tồn kho, ghi reservation và phát event kết quả.
+- `orders`: creates orders, saves state `PENDING_INVENTORY`, and publishes `OrderPlaced`.
+- `inventory`: receives the event, checks stock, records a reservation, and emits the outcome event.
 
 ```mermaid
 flowchart LR
@@ -36,47 +36,47 @@ flowchart LR
     G --> H[Order state updated]
 ```
 
-Nếu event được externalize, thêm adapter/outbox và broker vào đúng ranh giới. Hãy phân biệt trạng thái publication nội bộ với trạng thái delivery tới broker và trạng thái xử lý của consumer. Một broker confirm không đồng nghĩa business listener đã hoàn tất.
+If events are externalized, add the adapter/outbox and broker at the proper boundary. Distinguish internal publication status from broker delivery status and consumer processing status. A broker confirmation does not mean business listeners have completed.
 
-## 3. Xác định SLI và SLO trước khi tạo dashboard
+## 3. Defining SLIs and SLOs Before Building Dashboards
 
-SLI là chỉ số phản ánh chất lượng dịch vụ; SLO là mục tiêu cần đạt cho SLI trong một khoảng thời gian. Chọn chỉ số theo điều người dùng hoặc quy trình nghiệp vụ cảm nhận.
+An SLI is an indicator reflecting service quality; an SLO is the target for that SLI over a time window. Choose indicators based on what users or business processes experience.
 
-| SLI | Cách đo | Ý nghĩa |
+| SLI | How It Is Measured | Meaning |
 |---|---|---|
-| Event processing success rate | Số lần xử lý thành công / tổng số lần xử lý hợp lệ | Listener có hoàn thành công việc không? |
-| Event processing latency | Thời gian từ nhận event đến khi listener hoàn tất | Consumer có xử lý đủ nhanh không? |
-| End-to-end business latency | Từ `occurredAt` tới khi order rời trạng thái chờ | Quy trình nghiệp vụ có bị chậm không? |
-| Oldest incomplete publication | Tuổi publication chưa hoàn tất lâu nhất | Có công việc bị kẹt không? |
-| Retry rate | Số lần retry / số lần xử lý | Dependency có đang không ổn định? |
-| Backlog size/age | Số publication hoặc outbox delivery đang chờ và tuổi của chúng | Hệ thống có theo kịp tốc độ phát event không? |
-| Duplicate rate | Số event bị nhận diện là duplicate | Có redelivery hoặc retry bất thường không? |
+| Event processing success rate | Successful executions / total valid executions | Are listeners finishing their work? |
+| Event processing latency | Time from receiving the event to listener completion | Are consumers processing fast enough? |
+| End-to-end business latency | From `occurredAt` until the order leaves its pending state | Is the business workflow slowing down? |
+| Oldest incomplete publication | Age of the oldest incomplete publication | Is work stuck? |
+| Retry rate | Retries / total executions | Is a dependency unstable? |
+| Backlog size/age | Pending publications or outbox deliveries and their age | Is the system keeping up with emission rate? |
+| Duplicate rate | Events recognized as duplicates | Are abnormal redeliveries or retries happening? |
 
-Ví dụ SLO ban đầu cho một hệ thống nội bộ:
+Example initial SLOs for an internal system:
 
-- 99% `OrderPlaced` được Inventory xử lý trong vòng 5 giây.
-- 99,9% event hợp lệ được xử lý thành công hoặc chuyển sang trạng thái lỗi có thể quan sát trong 10 phút.
-- Không có publication chưa hoàn tất nào tồn tại quá 15 phút mà không có cảnh báo.
+- 99% of `OrderPlaced` events are processed by Inventory within 5 seconds.
+- 99.9% of valid events succeed or reach an observable error state within 10 minutes.
+- No incomplete publication exists longer than 15 minutes without alerting.
 
-Đây chỉ là giá trị khởi đầu minh họa. Hãy chọn ngưỡng dựa trên SLA nghiệp vụ, lưu lượng, thời gian xử lý thực tế và khả năng phục hồi. Đừng đặt SLO chỉ vì một con số đẹp trên dashboard.
+These are illustrative starting values. Pick thresholds based on business SLAs, traffic, actual processing times, and recovery capability. Never choose an SLO just because a number looks nice on a dashboard.
 
-## 4. Phân biệt các loại thời gian
+## 4. Distinguishing Latency Components
 
-Để tìm đúng bottleneck, không gộp tất cả độ trễ thành một con số:
+To locate bottlenecks accurately, do not lump all latency into a single number:
 
-| Thời gian | Điểm bắt đầu/kết thúc | Nơi giúp điều tra |
+| Duration | Start/End Points | Where It Helps Investigate |
 |---|---|---|
-| Publish latency | Bắt đầu publish đến khi publisher hoàn tất theo API | Publisher/adapter |
-| Publication wait | Publication được ghi nhận đến khi listener bắt đầu | Event infrastructure/executor |
-| Listener duration | Listener bắt đầu đến khi xử lý xong | Listener/application service |
-| Broker delivery latency | Producer gửi đến consumer nhận | Broker/transport |
-| End-to-end latency | Event xảy ra đến khi trạng thái nghiệp vụ đích được commit | Correlation/trace và database |
+| Publish latency | Start of publish until publisher finishes per API | Publisher/adapter |
+| Publication wait | Publication recorded until listener begins | Event infrastructure/executor |
+| Listener duration | Listener starts until processing finishes | Listener/application service |
+| Broker delivery latency | Producer send until consumer receipt | Broker/transport |
+| End-to-end latency | Event occurs until target business state commits | Correlation/traces and database |
 
-Với listener `AFTER_COMMIT` hoặc `@ApplicationModuleListener`, thời điểm publish và thời điểm listener chạy có thể khác nhau. Dùng timestamp có semantics rõ ràng, đồng bộ clock giữa các process và ưu tiên trace/span duration cho các đoạn xử lý trong cùng một trace.
+With `AFTER_COMMIT` or `@ApplicationModuleListener` listeners, publish time and listener execution time can differ. Use timestamps with clear semantics, synchronize clocks across processes, and prefer trace/span durations for segments within the same trace.
 
-## 5. Thiết kế event metadata để truy vết
+## 5. Designing Event Metadata for Tracing
 
-Event contract nên có định danh ổn định để nối các bước xử lý:
+Event contracts should include stable identifiers to link processing steps:
 
 ```java
 public record OrderPlaced(
@@ -89,21 +89,21 @@ public record OrderPlaced(
 ) {}
 ```
 
-Ý nghĩa:
+Meanings:
 
-- `eventId`: định danh một event; giữ nguyên qua retry và replay.
-- `orderId`: business key để tra cứu trạng thái đơn hàng.
-- `correlationId`: liên kết nhiều event trong cùng một luồng nghiệp vụ.
-- `causationId`: event hoặc command trực tiếp tạo ra event hiện tại, nếu có.
-- `occurredAt`: thời điểm nghiệp vụ xảy ra, không phải thời điểm consumer nhận.
+- `eventId`: identifies an event; preserved across retries and replays.
+- `orderId`: business key to inspect order state.
+- `correlationId`: links multiple events within the same business flow.
+- `causationId`: the event or command that directly caused the current event, if any.
+- `occurredAt`: when the business fact occurred, not when the consumer received it.
 
-Nếu event contract đã được phát hành, không thêm field tùy tiện mà bỏ qua schema compatibility. Có thể mang correlation metadata trong envelope/header nếu không muốn thay đổi payload nghiệp vụ. Event ID và order ID có cardinality cao; dùng chúng trong log/trace, không dùng làm metric label.
+If an event contract is already published, do not add fields casually while ignoring schema compatibility. Carry correlation metadata in an envelope/headers if you prefer not to alter the business payload. Event IDs and order IDs have high cardinality; use them in logs/traces, never as metric labels.
 
-## 6. Structured logging
+## 6. Structured Logging
 
-Log có cấu trúc giúp tìm kiếm theo event ID, module, listener, outcome và correlation ID. Tránh log câu văn không có field nhất quán hoặc log toàn bộ payload ở mọi bước.
+Structured logs let you search by event ID, module, listener, outcome, and correlation ID. Avoid unstructured sentences lacking consistent fields or logging entire payloads at every step.
 
-Ví dụ với SLF4J:
+Example with SLF4J:
 
 ```java
 @Component
@@ -135,13 +135,13 @@ class InventoryEventListener {
 }
 ```
 
-Ví dụ dùng `MDC.putCloseable` của SLF4J để tự khôi phục MDC sau khi xử lý. Cần xử lý trường hợp metadata có thể null và điều chỉnh theo phiên bản SLF4J. Với listener bất đồng bộ, không giả định MDC hoặc `ThreadLocal` tự truyền từ publisher thread sang executor thread; hãy dùng cơ chế context propagation phù hợp hoặc đưa correlation metadata trong event/envelope.
+The example uses SLF4J's `MDC.putCloseable` to restore MDC automatically afterward. Handle nullable metadata appropriately and adapt to your SLF4J version. For asynchronous listeners, do not assume MDC or `ThreadLocal` automatically propagates from the publisher thread to the executor thread; use an appropriate context-propagation mechanism or carry correlation metadata on the event/envelope.
 
-Log nên ghi các mốc chính: nhận event, bắt đầu use case, hoàn tất, retry hoặc chuyển trạng thái lỗi. Không ghi access token, thông tin thanh toán, địa chỉ đầy đủ hoặc payload chứa dữ liệu cá nhân nếu không có nhu cầu và policy rõ ràng.
+Logs should capture key milestones: event received, use case started, completed, retried, or transitioned to an error state. Never log access tokens, payment details, full addresses, or payloads containing personal data without a clear need and policy.
 
-## 7. Dùng Micrometer Observation cho listener
+## 7. Using Micrometer Observation for Listeners
 
-Micrometer Observation cung cấp một điểm instrumentation có thể tạo metrics và, khi có tracing bridge phù hợp, spans. Đặt observation quanh use case xử lý event để đo duration và ghi nhận lỗi:
+Micrometer Observation provides a single instrumentation point that produces metrics and, when a tracing bridge is present, spans. Wrap the event-handling use case with an observation to measure duration and record errors:
 
 ```java
 @Component
@@ -170,13 +170,13 @@ class InventoryEventListener {
 }
 ```
 
-Tên observation và low-cardinality values nên ổn định. `event.id` và `order.id` chỉ nên là high-cardinality context cho trace/log; không chuyển chúng thành metric tags. Khi `reserve` ném exception, observation ghi nhận lỗi và exception tiếp tục đi lên để infrastructure xử lý theo policy.
+Observation names and low-cardinality values should remain stable. `event.id` and `order.id` should only serve as high-cardinality context for traces/logs; never turn them into metric tags. When `reserve` throws an exception, the observation records the error and the exception continues propagating so infrastructure handles it per policy.
 
-Nếu ứng dụng đã dùng Spring Boot/Micrometer Observation hoặc instrumentation của Spring Modulith, tránh tạo span trùng lặp cho cùng một đoạn xử lý. Chọn một boundary rõ: framework span cho dispatch và observation riêng cho business use case nếu cần phân biệt hai thời gian.
+If the application already uses Spring Boot/Micrometer Observation or Spring Modulith's instrumentation, avoid creating duplicate spans for the same execution segment. Pick clear boundaries: framework spans for dispatch and a dedicated observation for the business use case if distinguishing the two durations is needed.
 
-## 8. Tạo metrics với Micrometer
+## 8. Creating Metrics with Micrometer
 
-Metrics nên trả lời câu hỏi vận hành bằng tập tag có cardinality thấp. Ví dụ dùng `MeterRegistry`:
+Metrics should answer operational questions using low-cardinality tag sets. Example using `MeterRegistry`:
 
 ```java
 @Component
@@ -209,64 +209,64 @@ class EventProcessingMetrics {
 }
 ```
 
-Chỉ dùng `error_type` là nhóm exception đã chuẩn hóa, không dùng message hoặc stack trace làm tag. Không thêm `eventId`, `orderId`, email, tenant tùy ý hoặc URL đầy đủ vào metric labels vì số lượng time series có thể tăng không giới hạn.
+Use `error_type` only for standardized exception categories, never exception messages or stack traces. Never add `eventId`, `orderId`, emails, arbitrary tenant IDs, or full URLs to metric labels because time series can grow unbounded.
 
-Trong ứng dụng thực, nên bọc việc ghi metric trong một interceptor/decorator hoặc helper để listener không phải tự quản lý nhiều nhánh instrumentation. Đảm bảo mỗi lần xử lý chỉ tăng đúng một outcome. Nếu đã dùng Observation handler tạo metric, tránh đếm trùng bằng custom counter cùng ý nghĩa.
+In a real application, wrap metric recording in an interceptor/decorator or helper so listeners do not manage multiple instrumentation branches themselves. Ensure each execution increments exactly one outcome. If an Observation handler already emits metrics, avoid double-counting with custom counters of the same meaning.
 
-## 9. Bộ metrics tối thiểu
+## 9. Minimal Metric Set
 
-Một bộ metrics vận hành có thể gồm:
+An operational metric set can include:
 
-| Metric | Type gợi ý | Tags giới hạn |
+| Metric | Suggested Type | Bounded Tags |
 |---|---|---|
 | `app.events.received` | Counter | event type, listener |
 | `app.events.processed` | Counter | event type, listener, outcome |
 | `app.events.processing` | Timer | event type, listener |
 | `app.events.retry` | Counter | event type, listener, retry reason |
 | `app.events.duplicate` | Counter | event type, consumer |
-| `app.events.incomplete` | Gauge | listener hoặc destination |
-| `app.events.oldest.incomplete.seconds` | Gauge | listener hoặc destination |
+| `app.events.incomplete` | Gauge | listener or destination |
+| `app.events.oldest.incomplete.seconds` | Gauge | listener or destination |
 | `app.outbox.pending` | Gauge | destination |
 | `app.outbox.publish` | Timer | destination, outcome |
 | `app.outbox.failed` | Counter | destination, error category |
 
-Tên metric là convention do ứng dụng chọn, không phải metric mặc định được Spring Modulith bảo đảm cung cấp. Dùng prefix thống nhất và mô tả đơn vị. Với duration, dùng `Timer`; với số lượng đang tồn tại, dùng `Gauge`; với tổng sự kiện tích lũy, dùng `Counter`.
+These metric names are application-chosen conventions, not metrics guaranteed out of the box by Spring Modulith. Use consistent prefixes and include units. Use `Timer` for durations, `Gauge` for current counts, and `Counter` for cumulative totals.
 
-## 10. Đo publication chưa hoàn tất
+## 10. Measuring Incomplete Publications
 
-Spring Modulith Event Publication Registry theo dõi publication tới listener được quản lý. Khi dùng persistence implementation phù hợp, có thể truy vấn hoặc resubmit publication chưa hoàn tất theo API được hỗ trợ trong phiên bản ứng dụng.
+Spring Modulith's Event Publication Registry tracks publications to managed listeners. With a suitable persistence implementation, incomplete publications can be queried or resubmitted using the APIs supported by your application version.
 
-Nhóm vận hành cần biết:
+Operations teams need to know:
 
-- Có bao nhiêu publication chưa hoàn tất theo listener?
-- Publication cũ nhất đã chờ bao lâu?
-- Lỗi gần nhất thuộc loại nào?
-- Listener nào có failure rate cao?
-- Publication có tiếp tục được xử lý sau khi dependency phục hồi không?
+- How many publications are incomplete per listener?
+- How long has the oldest publication been waiting?
+- What category is the most recent error?
+- Which listeners have high failure rates?
+- Do publications resume processing after dependencies recover?
 
-Không truy cập hoặc sửa trực tiếp bảng nội bộ của registry để tạo dashboard hay đánh dấu publication hoàn tất. Dùng API/abstraction công khai được cung cấp bởi phiên bản Spring Modulith và persistence implementation. Nếu cần metric về incomplete publication, xây một adapter vận hành đọc qua abstraction phù hợp hoặc cập nhật metric từ luồng dispatch/recovery do ứng dụng sở hữu.
+Never query or mutate internal registry tables directly to build dashboards or mark publications complete. Use the public APIs/abstractions provided by your Spring Modulith version and persistence implementation. If you need metrics for incomplete publications, build an operational adapter reading through the appropriate abstraction or update metrics from application-owned dispatch/recovery paths.
 
-Phân biệt `incomplete` với `failed permanently`. Một publication có thể đang chờ listener, đang được retry hoặc cần can thiệp. Dashboard phải thể hiện trạng thái đủ rõ để operator không resubmit nhầm một event đang xử lý.
+Distinguish `incomplete` from `failed permanently`. A publication may be waiting for a listener, undergoing retry, or requiring intervention. Dashboards must display state clearly enough so operators do not accidentally resubmit an event that is still running.
 
-## 11. Theo dõi outbox và broker nếu có externalization
+## 11. Monitoring Outbox and Broker When Externalizing
 
-Nếu ứng dụng dùng transactional outbox, đo riêng trạng thái delivery:
+If the application uses a transactional outbox, measure delivery states separately:
 
-- Số row `PENDING`, `IN_FLIGHT`, `RETRY`, `PUBLISHED`, `FAILED`.
-- Tuổi outbox row pending lâu nhất.
-- Attempt count và thời điểm retry tiếp theo.
-- Lease hết hạn hoặc worker claim thất bại.
-- Publish latency và confirm latency theo destination.
+- Row counts for `PENDING`, `IN_FLIGHT`, `RETRY`, `PUBLISHED`, and `FAILED`.
+- Age of the oldest pending outbox row.
+- Attempt count and next retry time.
+- Expired leases or failed worker claims.
+- Publish latency and confirm latency per destination.
 
-Nếu dùng Kafka, bổ sung consumer lag theo group/topic/partition, producer error, request latency và số record bị từ chối. Nếu dùng RabbitMQ, bổ sung queue depth, unacked messages, redelivery, publish confirm, returned message và DLQ depth.
+For Kafka, add consumer lag by group/topic/partition, producer errors, request latency, and rejected record counts. For RabbitMQ, add queue depth, unacked messages, redeliveries, publish confirms, returned messages, and DLQ depth.
 
-Không trộn backlog registry nội bộ, outbox pending và broker consumer lag thành một chỉ số chung. Chúng biểu diễn các giai đoạn khác nhau của pipeline; một stage có thể khỏe trong khi stage kế tiếp bị nghẽn.
+Do not merge internal registry backlog, outbox pending rows, and broker consumer lag into one combined metric. They represent distinct pipeline stages; one stage can be healthy while the next stage is congested.
 
-## 12. Distributed tracing và correlation
+## 12. Distributed Tracing and Correlation
 
-Trace giúp nối publisher, listener và các lời gọi downstream. Với một luồng nhiều module trong cùng process, có thể tạo span cho event dispatch và span cho business processing. Khi externalize qua broker, trace context có thể được truyền qua message headers nếu instrumentation và adapter hỗ trợ.
+Traces link publishers, listeners, and downstream calls. For a multi-module flow inside one process, you can create spans for event dispatch and business processing. When externalizing across a broker, trace context can propagate via message headers if instrumentation and adapters support it.
 
-Một trace có thể biểu diễn:
+A trace can represent:
 
 ```mermaid
 flowchart TD
@@ -279,25 +279,25 @@ flowchart TD
     G --> H[Orders result listener]
 ```
 
-Mỗi span nên có operation name ổn định và low-cardinality attributes như module, event type, listener, outcome. Event ID, order ID và correlation ID là dữ liệu định danh có cardinality cao; chỉ gắn ở span/log khi hệ thống tracing cho phép và có policy bảo mật.
+Each span should have a stable operation name and low-cardinality attributes such as module, event type, listener, and outcome. Event ID, order ID, and correlation ID are high-cardinality identifiers; attach them to spans/logs only when permitted by the tracing system and security policy.
 
-Khi qua broker, trace có thể bị tách thành trace mới nếu context propagation không được cấu hình. Trong trường hợp đó, giữ correlation ID và causation ID trong envelope để liên kết bằng log hoặc trace links. Không tự copy toàn bộ `ThreadLocal` sang thread khác.
+Across a broker, traces may split into a new trace if context propagation is not configured. In that case, preserve correlation ID and causation ID in the envelope to connect events via logs or trace links. Never manually copy an entire `ThreadLocal` across threads.
 
-## 13. Health check không thay thế event health
+## 13. Health Checks Do Not Replace Event Health
 
-Ứng dụng trả HTTP 200 hoặc health endpoint `UP` không chứng minh event pipeline đang xử lý bình thường. Broker có thể unavailable, listener có thể fail liên tục hoặc publication backlog tăng trong khi web server vẫn phục vụ request.
+An application returning HTTP 200 or `UP` on a health endpoint does not prove the event pipeline is healthy. The broker can be unavailable, listeners can be failing continuously, or the publication backlog can grow while the web server keeps serving requests.
 
-Phân biệt:
+Distinguish:
 
-- **Liveness:** process còn hoạt động và không bị treo.
-- **Readiness:** ứng dụng sẵn sàng nhận traffic theo dependency cần thiết.
-- **Event pipeline health:** publication, listener, outbox và broker có đáp ứng mục tiêu vận hành không.
+- **Liveness:** the process is alive and not deadlocked.
+- **Readiness:** the application is ready to accept traffic based on required dependencies.
+- **Event pipeline health:** publications, listeners, outbox, and broker are meeting operational targets.
 
-Không đưa mọi lỗi broker tạm thời vào liveness để orchestrator restart liên tục, tạo vòng lặp crash. Readiness có thể phản ánh dependency bắt buộc đối với use case cần publish đồng bộ; với outbox, ứng dụng có thể vẫn nhận request và lưu intent trong database khi broker tạm unavailable. Hãy quyết định theo kiến trúc và khả năng chịu backlog.
+Do not wire transient broker errors into liveness probes, or the orchestrator will restart pods in a crash loop. Readiness may reflect mandatory dependencies for use cases requiring synchronous publishing; with an outbox, the application can still accept requests and persist intent in the database while the broker is temporarily unavailable. Decide based on architecture and backlog tolerance.
 
-## 14. Cấu hình Actuator và export metrics
+## 14. Configuring Actuator and Exporting Metrics
 
-Spring Boot Actuator có thể cung cấp health, metrics và endpoint scrape cho hệ thống giám sát. Ví dụ cấu hình:
+Spring Boot Actuator can expose health, metrics, and scrape endpoints for monitoring systems. Example configuration:
 
 ```yaml
 management:
@@ -314,225 +314,225 @@ management:
       application: spring-modulith-application-events
 ```
 
-Endpoint `prometheus` cần registry/exporter tương ứng trong dependency. Chỉ expose những endpoint cần thiết và bảo vệ bằng network policy/authentication. Không mở endpoint metrics hoặc environment/configuration ra Internet công khai.
+The `prometheus` endpoint requires the corresponding registry/exporter dependency. Expose only needed endpoints and protect them with network policies and authentication. Never expose metrics or environment/configuration endpoints to the public Internet.
 
-Nếu dùng OpenTelemetry hoặc tracing backend khác, cấu hình exporter, sampling, resource attributes và propagation theo nền tảng vận hành. Không bật sampling 100% trong production lưu lượng lớn nếu chưa đánh giá chi phí và dữ liệu nhạy cảm.
+If using OpenTelemetry or another tracing backend, configure exporters, sampling, resource attributes, and propagation per platform standards. Do not enable 100% sampling in high-traffic production without evaluating cost and sensitive-data exposure.
 
-## 15. Thiết kế dashboard vận hành
+## 15. Designing Operational Dashboards
 
-Dashboard nên được chia theo câu hỏi:
+Organize dashboards around the questions operators ask:
 
-### Tổng quan event pipeline
+### Event Pipeline Overview
 
-- Event throughput theo event type.
-- Success/failure rate theo listener.
+- Event throughput by event type.
+- Success/failure rate by listener.
 - p50/p95/p99 processing latency.
-- Incomplete publication count và oldest age.
-- Retry/duplicate count.
+- Incomplete publication count and oldest age.
+- Retry/duplicate counts.
 
-### Theo module/listener
+### By Module/Listener
 
-- Listener nào chậm nhất?
-- Listener nào có failure rate cao?
-- Số publication đang chờ theo listener?
-- Processing duration có thay đổi sau deployment không?
+- Which listener is slowest?
+- Which listener has a high failure rate?
+- How many publications are pending per listener?
+- Did processing duration change after a deployment?
 
-### Theo broker/destination
+### By Broker/Destination
 
-- Outbox pending/failed theo destination.
-- Broker publish latency và error rate.
-- Consumer lag hoặc queue depth.
-- DLQ size và redelivery rate.
+- Outbox pending/failed by destination.
+- Broker publish latency and error rate.
+- Consumer lag or queue depth.
+- DLQ size and redelivery rate.
 
-### Theo nghiệp vụ
+### By Business View
 
-- Số order còn ở `PENDING_INVENTORY`.
-- Tuổi order pending lâu nhất.
-- Tỷ lệ order được giữ hàng thành công/từ chối.
-- End-to-end latency từ tạo đơn đến kết quả inventory.
+- Number of orders still in `PENDING_INVENTORY`.
+- Age of the oldest pending order.
+- Rate of orders with inventory reserved vs. rejected.
+- End-to-end latency from order creation to inventory result.
 
-Dashboard kỹ thuật và dashboard nghiệp vụ bổ trợ nhau. Một listener có thể có latency thấp nhưng vẫn xử lý sai business state; ngược lại, broker lag tăng chưa chắc người dùng bị ảnh hưởng nếu consumer có đủ buffer và SLO chưa bị vi phạm.
+Technical dashboards and business dashboards complement one another. A listener can have low latency while still producing wrong business state; conversely, rising broker lag does not necessarily impact users if consumers have sufficient buffer and SLOs remain intact.
 
-## 16. Alert theo triệu chứng và tác động
+## 16. Alerting on Symptoms and Impact
 
-Alert nên kích hoạt hành động cụ thể, không chỉ báo một metric tăng nhẹ.
+Alerts should trigger concrete action, not merely report a slight bump in a metric.
 
-| Alert | Điều kiện minh họa | Hành động đầu tiên |
+| Alert | Illustrative Condition | First Action |
 |---|---|---|
-| Old incomplete publication | Tuổi publication vượt SLO | Xác định listener và lỗi gần nhất |
-| Listener failure spike | Failure ratio vượt ngưỡng trong cửa sổ đủ dài | Kiểm tra deployment, dependency và exception category |
-| Backlog growing | Pending count/age tăng liên tục | So sánh ingress rate với processing throughput |
-| Outbox stuck | Delivery pending/lease hết hạn quá lâu | Kiểm tra dispatcher, DB lock và broker connectivity |
-| Consumer lag high | Lag vượt ngưỡng và tiếp tục tăng | Kiểm tra consumer capacity, rebalance và xử lý chậm |
-| DLQ messages | DLQ có message mới hoặc tăng nhanh | Phân loại lỗi, giữ payload và mở quy trình điều tra |
-| Business process stuck | Order ở trạng thái chờ vượt thời hạn | Tra trace/event ID và kiểm tra publication/consumer |
+| Old incomplete publication | Publication age exceeds SLO | Identify the listener and latest error |
+| Listener failure spike | Failure ratio exceeds threshold over a sustained window | Check deployments, dependencies, and exception categories |
+| Backlog growing | Pending count/age grows continuously | Compare ingress rate with processing throughput |
+| Outbox stuck | Pending delivery or expired lease lasts too long | Check dispatcher, DB locks, and broker connectivity |
+| Consumer lag high | Lag exceeds threshold and keeps rising | Check consumer capacity, rebalances, and slow processing |
+| DLQ messages | DLQ receives new messages or grows rapidly | Classify errors, preserve payloads, and start investigation |
+| Business process stuck | Orders remain in a pending state past threshold | Inspect traces/event IDs and check publications/consumers |
 
-Dùng cửa sổ thời gian, mức độ và điều kiện kéo dài để tránh alert noise. Ví dụ, một lỗi đơn lẻ được retry thành công có thể chỉ cần metric; lỗi kéo dài làm backlog vượt SLO mới cần page on-call.
+Use time windows, severity levels, and sustained-condition thresholds to avoid alert noise. For example, a single transient error that retries successfully may only need a metric; prolonged errors pushing backlog past SLO should page on-call.
 
-## 17. Runbook khi listener thất bại
+## 17. Runbook for Listener Failures
 
-Khi alert báo listener `inventory` thất bại, thực hiện theo trình tự:
+When an alert reports that the `inventory` listener is failing, follow these steps:
 
-1. Xác định event type, listener, thời điểm bắt đầu và phiên bản vừa deploy.
-2. Xem failure rate, duration, retry count và oldest incomplete publication.
-3. Lấy một `eventId` mẫu từ log/trace và kiểm tra trạng thái order tương ứng.
-4. Phân loại lỗi: dữ liệu không hợp lệ, lỗi domain, database, dependency ngoài hay timeout.
-5. Kiểm tra listener có nuốt exception hoặc đánh dấu publication hoàn tất nhầm không.
-6. Xác minh dependency đã phục hồi và capacity còn đủ để xử lý backlog.
-7. Dùng cơ chế retry/resubmit được hỗ trợ sau khi hiểu trạng thái xử lý.
-8. Theo dõi duplicate, business state và backlog sau khi phục hồi.
-9. Ghi lại nguyên nhân, event ID liên quan và thao tác đã thực hiện.
+1. Identify the event type, listener, start time, and recent deployments.
+2. Inspect failure rate, duration, retry count, and oldest incomplete publication.
+3. Grab a sample `eventId` from logs/traces and check the corresponding order state.
+4. Classify the error: invalid data, domain error, database issue, external dependency, or timeout.
+5. Check whether the listener is swallowing exceptions or falsely marking publications complete.
+6. Verify the dependency has recovered and enough capacity exists to drain the backlog.
+7. Invoke the supported retry/resubmission mechanism once processing state is understood.
+8. Monitor duplicates, business state, and backlog after recovery.
+9. Document root cause, affected event IDs, and actions taken.
 
-Không resubmit hàng loạt ngay khi thấy publication incomplete. Trước hết xác minh consumer idempotent và event có thể xử lý lại an toàn. Nếu listener đã thực hiện side effect ngoài database trước khi thất bại, cần reconciliation với hệ thống đích.
+Never bulk-resubmit immediately upon seeing incomplete publications. First verify the consumer is idempotent and the event is safe to reprocess. If the listener executed an external side effect outside the database before failing, reconcile with the target system.
 
-## 18. Runbook khi outbox hoặc broker bị nghẽn
+## 18. Runbook for Outbox or Broker Congestion
 
-Nếu ứng dụng dùng outbox/broker:
+If the application uses an outbox or broker:
 
-1. Kiểm tra oldest pending outbox row và số lượng delivery theo destination.
-2. Xác định dispatcher còn chạy, lease có hết hạn và DB query có bị lock không.
-3. Kiểm tra broker connectivity, authentication, publish confirm và quota.
-4. So sánh event ingress rate với publish/consume throughput.
-5. Khôi phục broker hoặc dispatcher theo quy trình hạ tầng.
-6. Điều chỉnh concurrency/batch chỉ khi database và broker còn capacity.
-7. Theo dõi backlog drain rate, consumer lag và DLQ.
-8. Đối soát event ID trong khoảng thời gian bị ảnh hưởng.
+1. Check the oldest pending outbox row and delivery counts per destination.
+2. Confirm the dispatcher is running, leases have not expired, and DB queries are not blocked by locks.
+3. Check broker connectivity, authentication, publish confirms, and quotas.
+4. Compare event ingress rate against publish/consume throughput.
+5. Restore the broker or dispatcher per infrastructure procedures.
+6. Adjust concurrency/batch size only if the database and broker have headroom.
+7. Watch backlog drain rate, consumer lag, and DLQ.
+8. Reconcile event IDs across the impacted time window.
 
-Không xóa outbox row để làm giảm dashboard. Không tăng vô hạn worker concurrency khi broker đang quá tải; điều đó có thể làm lỗi và retry tăng thêm.
+Never delete outbox rows just to make dashboards look clean. Never raise worker concurrency unboundedly while a broker is overloaded; doing so amplifies errors and retries.
 
-## 19. Retry, DLQ và phục hồi
+## 19. Retries, DLQ, and Recovery
 
-Retry nên có giới hạn, exponential backoff và jitter. Phân biệt lỗi tạm thời với lỗi vĩnh viễn:
+Retries should be bounded with exponential backoff and jitter. Distinguish transient errors from permanent errors:
 
-- Network timeout hoặc broker unavailable: có thể retry.
-- Authentication/ACL sai: cảnh báo, tránh retry dày đặc.
-- Payload không deserialize được: quarantine hoặc DLQ để điều tra.
-- Vi phạm invariant nghiệp vụ: xử lý như kết quả domain hoặc exception có phân loại, không retry vô hạn.
+- Network timeouts or broker unavailability: retryable.
+- Invalid authentication/ACL: alert and avoid tight retries.
+- Unparseable/undeserializable payload: quarantine or DLQ for investigation.
+- Business invariant violations: handle as domain outcomes or classified exceptions, never infinite retries.
 
-DLQ giữ message không thể xử lý tự động để người vận hành điều tra. Khi replay, cần ghi nhận ai thực hiện, lý do, phạm vi event, thời gian và kết quả. Giữ nguyên event ID để consumer deduplicate. Nếu cần sửa payload, tạo quy trình repair có version/audit thay vì sửa message âm thầm.
+A DLQ holds messages that cannot be processed automatically for operator investigation. When replaying, record who performed it, why, the event scope, timestamp, and outcome. Preserve event IDs so consumers deduplicate. If a payload must be corrected, use a versioned/audited repair workflow rather than silently mutating messages.
 
-Với Event Publication Registry, dùng API recovery/resubmission được hỗ trợ bởi phiên bản Spring Modulith. Không cập nhật trực tiếp bảng nội bộ để đánh dấu publication hoàn tất hoặc xóa lỗi.
+For the Event Publication Registry, use the recovery/resubmission APIs supported by your Spring Modulith version. Never update internal tables directly to mark publications complete or erase errors.
 
-## 20. Capacity planning và đo throughput
+## 20. Capacity Planning and Measuring Throughput
 
-Một hệ thống có thể xử lý tốt ở tải bình thường nhưng backlog tăng khi event đến nhanh hơn tốc độ listener. Đo ít nhất:
+A system may perform fine under normal load yet build backlog when events arrive faster than listeners process them. Measure at least:
 
-- Ingress rate: event được phát mỗi giây.
-- Processing rate: event listener hoàn tất mỗi giây.
-- Average/p95 processing duration.
-- Concurrency và queue/executor utilization.
-- Database connection pool usage và transaction duration.
-- Retry amplification: số lần xử lý trên mỗi event ID.
-- Broker lag/queue depth nếu có.
+- Ingress rate: events emitted per second.
+- Processing rate: event listeners completed per second.
+- Average and p95 processing duration.
+- Concurrency and queue/executor utilization.
+- Database connection pool usage and transaction duration.
+- Retry amplification: executions per event ID.
+- Broker lag/queue depth if applicable.
 
-Nếu ingress rate lớn hơn processing rate trong thời gian dài, backlog sẽ tăng. Tăng thread pool chỉ hữu ích khi bottleneck là concurrency và downstream còn capacity. Nếu database hoặc API đối tác đang nghẽn, tăng concurrency có thể làm tình hình xấu hơn.
+If ingress rate exceeds processing rate over a sustained period, backlog grows. Increasing thread pool sizes helps only when concurrency is the bottleneck and downstream capacity remains available. If the database or partner API is already saturated, raising concurrency can make matters worse.
 
-Ví dụ ước lượng: nếu có 400 event/giây và mỗi listener trung bình dùng 25 ms CPU, lượng CPU thuần lý thuyết khoảng 10 core trước khi tính I/O, GC, serialization và contention. Dùng load test trên môi trường gần mục tiêu để xác nhận; không dùng phép tính này thay cho benchmark.
+Rough estimation example: 400 events/second with an average 25 ms CPU per listener requires roughly 10 cores of pure CPU before accounting for I/O, GC, serialization, and lock contention. Run load tests in a production-like environment to validate; never substitute back-of-the-envelope math for benchmarks.
 
-## 21. Load test và kiểm tra backpressure
+## 21. Load Testing and Backpressure Verification
 
-Thiết kế load test với các mức:
+Design load tests across stages:
 
-1. **Baseline:** lưu lượng bình thường và payload trung bình.
-2. **Peak:** lưu lượng đỉnh dự kiến trong khoảng thời gian xác định.
-3. **Burst:** tăng đột ngột để quan sát queue/backlog.
-4. **Slow consumer:** cố ý làm listener chậm để kiểm tra backpressure.
-5. **Dependency degraded:** làm database hoặc service ngoài chậm/lỗi.
-6. **Recovery:** khôi phục dependency và đo tốc độ backlog drain.
+1. **Baseline:** normal traffic and average payload sizes.
+2. **Peak:** expected peak load over a defined window.
+3. **Burst:** sudden spike to observe queues and backlog.
+4. **Slow consumer:** intentionally slow down listeners to verify backpressure.
+5. **Dependency degraded:** introduce latency or failures in the database or external service.
+6. **Recovery:** restore the dependency and measure backlog drain rate.
 
-Theo dõi p95/p99 latency, error rate, backlog age, CPU, memory, GC, database pool và broker lag. Không chỉ đo tổng số event được gửi; cần kiểm tra business state cuối cùng và duplicate.
+Monitor p95/p99 latency, error rate, backlog age, CPU, memory, GC, database pools, and broker lag. Do not measure only total events sent; verify final business state and absence of duplicates.
 
-Backpressure có thể đến từ bounded executor queue, broker consumer pause, rate limit hoặc giảm producer rate. Chọn cơ chế theo kiến trúc. Queue không giới hạn trong memory có thể biến burst thành OutOfMemoryError thay vì tạo một backlog có thể quan sát.
+Backpressure can come from bounded executor queues, broker consumer pauses, rate limiting, or throttling producers. Choose the mechanism suited to your architecture. An unbounded in-memory queue can turn a burst into an `OutOfMemoryError` instead of an observable backlog.
 
-## 22. Failure drills
+## 22. Failure Drills
 
-Diễn tập lỗi có kiểm soát để xác minh runbook và cơ chế phục hồi:
+Run controlled failure drills to validate runbooks and recovery mechanisms:
 
-| Drill | Cách tạo tình huống | Điều cần quan sát |
+| Drill | How to Induce | What to Observe |
 |---|---|---|
-| Listener exception | Cho use case ném lỗi có chủ đích trong test/staging | Publication incomplete, retry/error log và alert |
-| Slow listener | Thêm độ trễ có giới hạn trong môi trường test | Duration, backlog age và executor utilization |
-| Database unavailable | Làm datasource test không truy cập được | Transaction rollback, connection errors và recovery |
-| Broker unavailable | Dừng broker test hoặc chặn kết nối trong staging | Outbox pending, retry và publish recovery |
-| Duplicate delivery | Gửi lại cùng event ID | Inbox ngăn business effect lặp |
-| Process restart | Dừng ứng dụng khi còn publication/outbox pending | Công việc được phục hồi sau restart |
-| Poison message | Gửi payload không hợp lệ | Quarantine/DLQ và alert |
+| Listener exception | Have the use case throw an intentional error in test/staging | Incomplete publication, retry/error logs, and alerts |
+| Slow listener | Inject bounded latency in a test environment | Duration, backlog age, and executor utilization |
+| Database unavailable | Make the test datasource unreachable | Transaction rollbacks, connection errors, and recovery |
+| Broker unavailable | Stop the test broker or block connectivity in staging | Outbox pending, retries, and publish recovery |
+| Duplicate delivery | Resend the same event ID | Inbox prevents duplicate business effects |
+| Process restart | Stop the application while publications/outbox remain pending | Work recovers after restart |
+| Poison message | Send an invalid payload | Quarantine/DLQ and alerts |
 
-Không thực hiện failure drill phá hoại trên production nếu chưa có quy trình được phê duyệt. Bắt đầu ở integration test hoặc staging, giới hạn blast radius và ghi nhận kết quả.
+Never run destructive failure drills in production without an approved procedure. Start in integration tests or staging, bound the blast radius, and document findings.
 
-## 23. Kiểm tra tính đúng đắn của metrics
+## 23. Verifying Metric Correctness
 
-Metrics sai còn nguy hiểm hơn thiếu metrics vì có thể tạo cảm giác hệ thống khỏe. Kiểm tra:
+Wrong metrics are more dangerous than missing metrics because they create false confidence. Verify:
 
-- Counter success chỉ tăng sau khi use case hoàn tất theo semantics đã chọn.
-- Failure counter tăng khi exception thực sự được truyền ra.
-- Duplicate được đếm riêng, không gộp vào business failure.
-- Retry attempt không bị tính như một event nghiệp vụ mới.
-- Timer đo đúng listener/use case, không bao gồm thời gian chờ ngoài phạm vi.
-- Gauge backlog phản ánh dữ liệu hiện tại và không giữ giá trị stale sau restart.
-- Tag values có tập hữu hạn và không chứa ID riêng.
+- Success counters increment only after the use case completes per chosen semantics.
+- Failure counters increment when exceptions actually propagate.
+- Duplicates are counted separately, not lumped into business failures.
+- Retry attempts are not counted as brand-new business events.
+- Timers measure the intended listener/use case without unrelated wait time.
+- Backlog gauges reflect current state and do not retain stale values after restarts.
+- Tag values come from bounded sets and never contain individual IDs.
 
-Nếu một event được xử lý ba lần do retry nhưng cuối cùng thành công, cần phân biệt số lần attempt và số event ID hoàn tất. Hai con số trả lời hai câu hỏi khác nhau.
+If an event runs three times due to retries before succeeding, distinguish attempt counts from completed event ID counts. Those two numbers answer different questions.
 
-## 24. Bảo mật và retention của telemetry
+## 24. Telemetry Security and Retention
 
-Logs, traces và DLQ có thể chứa dữ liệu nghiệp vụ. Đặt policy cho:
+Logs, traces, and DLQs can contain business data. Establish policies for:
 
-- Field nào được log và field nào phải mask.
-- Ai được quyền tìm kiếm trace/log chứa order ID hoặc customer ID.
-- Thời gian lưu log, trace và DLQ.
-- Quy trình xóa hoặc ẩn dữ liệu theo yêu cầu hợp lệ.
-- Secret không xuất hiện trong exception message, headers hoặc metric tags.
-- Endpoint Actuator/Prometheus được giới hạn trong network nội bộ.
+- Which fields may be logged and which must be masked.
+- Who has permission to search traces/logs containing order IDs or customer IDs.
+- Retention periods for logs, traces, and DLQs.
+- Deletion or redaction procedures for valid compliance requests.
+- Ensuring secrets never appear in exception messages, headers, or metric tags.
+- Restricting Actuator/Prometheus endpoints to internal networks.
 
-Correlation ID nên là opaque identifier, không nhúng email, số điện thoại hoặc thông tin cá nhân. Không dùng toàn bộ event payload làm trace attribute.
+Correlation IDs should be opaque identifiers without embedded emails, phone numbers, or personal details. Never attach full event payloads as trace attributes.
 
-## 25. Kiểm thử instrumentation
+## 25. Testing Instrumentation
 
-Instrumentation cũng cần test để tránh metric sai hoặc làm thay đổi hành vi listener:
+Instrumentation needs tests too, so metrics stay accurate without altering listener behavior:
 
-- Listener thành công tăng success counter đúng một lần.
-- Listener thất bại tăng failure counter và exception vẫn được truyền ra.
-- Timer ghi nhận duration cả khi method ném exception.
-- Duplicate được đếm riêng theo outcome.
-- Event ID không xuất hiện trong meter tags.
-- MDC được dọn sau xử lý để không rò context sang message tiếp theo.
-- Observation kết thúc khi method thành công hoặc thất bại.
+- A successful listener increments the success counter exactly once.
+- A failing listener increments the failure counter and still propagates the exception.
+- Timers record duration even when the method throws an exception.
+- Duplicates are counted separately by outcome.
+- Event IDs do not appear in meter tags.
+- MDC is cleared after execution so context does not leak to the next message.
+- Observations finish whether the method succeeds or fails.
 
-Dùng `SimpleMeterRegistry` cho unit test metrics và integration test với cấu hình thực để xác minh exporter/Observation handler. Không cần broker cho mọi test instrumentation; chỉ dùng broker container khi cần kiểm tra end-to-end context propagation qua transport.
+Use `SimpleMeterRegistry` for metric unit tests and real-configuration integration tests to verify exporters and Observation handlers. Not every instrumentation test needs a broker; use a broker container only when verifying end-to-end context propagation across transport.
 
-## 26. Kế hoạch triển khai theo từng bước
+## 26. Step-by-Step Implementation Plan
 
-Một kế hoạch thực hành có thể chia thành các bước:
+A practical implementation plan can follow these steps:
 
-1. Chọn một event quan trọng, ví dụ `OrderPlaced`, và xác định business outcome cần theo dõi.
-2. Thống nhất event ID, correlation ID, occurredAt và naming convention.
-3. Thêm structured logs tại publisher, listener và kết quả nghiệp vụ.
-4. Thêm Observation/Timer và counter với tag cardinality thấp.
-5. Xác định cách đọc publication incomplete qua API được hỗ trợ.
-6. Nếu có outbox/broker, thêm backlog, publish latency, consumer lag và DLQ metrics.
-7. Tạo dashboard tổng quan, theo listener và theo nghiệp vụ.
-8. Đặt alert theo SLO và oldest pending age.
-9. Viết runbook cho listener failure, broker outage và backlog growth.
-10. Diễn tập duplicate, restart, slow consumer và dependency outage ở test/staging.
-11. Đo baseline, peak, burst và recovery throughput.
-12. Review log/trace retention, quyền truy cập và dữ liệu nhạy cảm.
+1. Pick a key event such as `OrderPlaced` and define the business outcome to track.
+2. Standardize event ID, correlation ID, `occurredAt`, and naming conventions.
+3. Add structured logs at the publisher, listener, and business outcome points.
+4. Add Observations/Timers and counters with low-cardinality tags.
+5. Define how to read incomplete publications through supported APIs.
+6. If using an outbox/broker, add backlog, publish latency, consumer lag, and DLQ metrics.
+7. Build overview, per-listener, and business dashboards.
+8. Configure alerts based on SLOs and oldest pending age.
+9. Write runbooks for listener failures, broker outages, and backlog growth.
+10. Drill duplicates, restarts, slow consumers, and dependency outages in test/staging.
+11. Measure baseline, peak, burst, and recovery throughput.
+12. Review log/trace retention, access control, and sensitive data handling.
 
-## 27. Checklist vận hành
+## 27. Operational Checklist
 
-- [ ] Event có event ID, correlation/causation metadata và timestamp rõ nghĩa.
-- [ ] Structured logs có event type, listener, outcome và định danh truy vết.
-- [ ] Listener duration, success, failure, retry và duplicate được đo.
-- [ ] Metric tags có cardinality thấp; ID riêng chỉ nằm trong log/trace.
-- [ ] Publication incomplete và oldest age được quan sát qua abstraction được hỗ trợ.
-- [ ] Outbox/broker metrics được tách khỏi registry metrics nếu có externalization.
-- [ ] Dashboard thể hiện kỹ thuật lẫn business process state.
-- [ ] Alert gắn với SLO và có hành động/runbook cụ thể.
-- [ ] Retry có giới hạn; DLQ/quarantine có quy trình replay có audit.
-- [ ] Health check không gây restart loop khi dependency tạm thời lỗi.
-- [ ] Capacity test đo ingress, processing, backlog và recovery rate.
-- [ ] Failure drills xác minh restart, duplicate, slow listener và dependency outage.
-- [ ] Telemetry không làm lộ secret hoặc dữ liệu nhạy cảm.
-- [ ] Có owner chịu trách nhiệm theo dõi và xử lý cảnh báo.
+- [ ] Events include event ID, correlation/causation metadata, and clear timestamps.
+- [ ] Structured logs include event type, listener, outcome, and trace identifiers.
+- [ ] Listener duration, successes, failures, retries, and duplicates are measured.
+- [ ] Metric tags have low cardinality; individual IDs live only in logs/traces.
+- [ ] Incomplete publications and oldest age are observed via supported abstractions.
+- [ ] Outbox/broker metrics are separated from registry metrics when externalizing.
+- [ ] Dashboards show both technical health and business process state.
+- [ ] Alerts align with SLOs and link to concrete actions/runbooks.
+- [ ] Retries are bounded; DLQ/quarantine has an audited replay process.
+- [ ] Health checks do not cause restart loops during transient dependency errors.
+- [ ] Capacity tests measure ingress, processing, backlog, and recovery rates.
+- [ ] Failure drills verify restarts, duplicates, slow listeners, and dependency outages.
+- [ ] Telemetry never exposes secrets or sensitive personal data.
+- [ ] Owners are assigned to monitor and respond to alerts.
 
-Đo lường và vận hành application events cần theo dõi toàn bộ hành trình từ lúc event được tạo đến khi trạng thái nghiệp vụ đích được commit. Trong Spring Modulith, kết hợp Event Publication Registry, listener instrumentation, structured logs, Micrometer metrics và tracing giúp tìm ra publication bị kẹt, listener chậm hoặc lỗi lặp. Khi có outbox/broker, đo riêng delivery và consumer lag; sau đó dùng dashboard, alert, runbook, load test và failure drills để bảo đảm hệ thống có thể phát hiện, phục hồi và giải thích sự cố một cách an toàn.
+Observing and operating application events requires tracking the entire journey from event creation to target business state commit. In Spring Modulith, combining the Event Publication Registry, listener instrumentation, structured logs, Micrometer metrics, and tracing surfaces stuck publications, slow listeners, and recurring errors. When an outbox or broker is present, measure delivery and consumer lag separately; then use dashboards, alerts, runbooks, load tests, and failure drills to ensure the system can safely detect, recover from, and explain incidents.

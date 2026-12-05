@@ -1,102 +1,102 @@
-# Xử lý nhiều thay đổi liên tiếp và tránh refresh quá mức
+# Handling Rapid Consecutive Changes and Avoiding Excessive Refreshes
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Cập nhật cấu hình** của module **SPRING_CLOUD_KUBERNETES**, việc nhận được thông báo ConfigMap hoặc Secret thay đổi mới chỉ là bước đầu. Khi nhiều thay đổi đến gần nhau, gọi refresh cho từng sự kiện có thể làm ứng dụng liên tục nạp lại nguồn, vô hiệu hóa bean và tạo lại tài nguyên.
+In the **Configuration Updates** chapter of the **SPRING_CLOUD_KUBERNETES** module, receiving a notification that a ConfigMap or Secret changed is only the first step. When multiple changes arrive close together, triggering a refresh for every single event can cause the application to repeatedly reload sources, invalidate beans, and recreate resources.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trì hoãn, debounce, giới hạn tần suất, gom thay đổi và bỏ qua cấu hình không đổi.
-- Thiết kế xử lý tuần tự mà vẫn giữ được thay đổi đến trong lúc refresh.
-- Phân biệt sự kiện đã nhận, cấu hình mong muốn và cấu hình thực sự đã áp dụng.
-- Xử lý lỗi, retry và nhiều replica mà không tạo thêm đợt refresh dồn dập.
-- Xác định phần nào do Configuration Watcher cung cấp và phần nào cần tự tích hợp.
+- Distinguish delay, debounce, rate limiting, change coalescing, and skipping unchanged configuration.
+- Design sequential processing while still preserving changes that arrive during an active refresh.
+- Distinguish received events, desired configuration, and actually applied configuration.
+- Handle errors, retries, and multiple replicas without creating cascading refresh storms.
+- Identify what Configuration Watcher provides and what you must integrate yourself.
 
-Mục tiêu vận hành là **hội tụ về cấu hình mong muốn hợp lệ với số lần áp dụng cần thiết**, đồng thời kiểm soát ảnh hưởng đến các yêu cầu đang phục vụ.
+The operational goal is **converging to the valid desired configuration with only the necessary number of applications**, while controlling impact on in-flight requests.
 
-## 1. Vì sao một lần chỉnh cấu hình có thể tạo nhiều refresh?
+## 1. Why can one configuration edit trigger multiple refreshes?
 
-Giả sử dịch vụ `orders` có ba thay đổi liên tiếp:
+Suppose the `orders` service experiences three rapid edits:
 
-| Thời điểm minh họa | Thay đổi |
+| Illustrative timestamp | Change |
 |---|---|
-| 0 ms | Tăng timeout thanh toán |
-| 400 ms | Điều chỉnh số lần thử lại |
-| 900 ms | Sửa lại timeout sau khi kiểm tra |
-| Sau đó | Một đường gửi thông báo thử lại vì chưa nhận được phản hồi |
+| 0 ms | Increase payment timeout |
+| 400 ms | Adjust retry count |
+| 900 ms | Tune timeout again after verification |
+| Later | A notification sender retries after not receiving a response |
 
-Nếu mỗi thông báo lập tức kích hoạt refresh trên sáu Pod, ba thay đổi đã có thể tạo 18 lần thực thi refresh. Thông báo gửi lại hoặc hai đường kích hoạt độc lập có thể làm số lần gọi tăng thêm.
+If each notification immediately triggers a refresh across six Pods, three edits can easily produce 18 refresh executions. Redelivered notifications or two independent trigger paths can drive the call count even higher.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Người vận hành chỉnh từng key thay vì công bố một bộ cấu hình hoàn chỉnh.
-- Pipeline cập nhật nhiều ConfigMap/Secret liên quan theo từng thao tác.
-- Nhiều thành phần cùng gửi refresh: watcher, pipeline và lời gọi quản trị thủ công.
-- Một request timeout khiến bên gửi thử lại dù bên nhận có thể đã xử lý.
-- Nhiều watcher replica cùng hoạt động khi chưa có cơ chế phối hợp phù hợp.
-- Tài nguyên thay metadata, đồng bộ lại hoặc được quan sát lại dù dữ liệu nghiệp vụ không đổi.
+- Operators edit individual keys one by one instead of publishing a complete configuration bundle.
+- Pipelines update multiple related ConfigMaps/Secrets in separate steps.
+- Multiple components issue refreshes simultaneously: watcher, pipeline, and manual admin calls.
+- A request timeout causes the sender to retry even though the receiver may have already processed it.
+- Multiple watcher replicas act concurrently without proper coordination.
+- Resources update metadata, resync, or get re-observed even when business data did not change.
 
-Không cần kết luận Kubernetes watch luôn gửi trùng hay đảo thứ tự. Vấn đề là đường xử lý tổng thể có nhiều bước và không nên dựa vào giả định mỗi thay đổi chỉ dẫn tới đúng một lần áp dụng.
+You do not need to assume Kubernetes watches always send duplicates or reorder events. The point is that the end-to-end processing pipeline has multiple steps and should not rely on the assumption that each edit produces exactly one apply.
 
-Trong Spring Cloud, refresh có thể tác động tới binding cấu hình và vòng đời bean trong refresh scope. Việc bean khởi tạo lại có thể diễn ra khi được sử dụng sau đó, nên chi phí không chỉ nằm trong thời gian trả lời HTTP của endpoint. Xem [Spring Cloud Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+In Spring Cloud, refresh can affect configuration binding and bean lifecycles in refresh scope. Bean recreation may occur lazily on subsequent usage, so the cost is not limited to the HTTP response time of the endpoint. See [Spring Cloud Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-## 2. Sự kiện là tín hiệu để kiểm tra lại trạng thái
+## 2. An event is a signal to re-check state
 
-Một sự kiện nói rằng “nguồn có thể đã thay đổi”. Nó không nhất thiết là một yêu cầu nghiệp vụ bắt buộc phải thực thi độc lập.
+An event says “the source may have changed.” It is not necessarily a business command that must execute independently.
 
-Ví dụ:
+For example:
 
 ```text
-Cấu hình đang dùng: A
+Currently active configuration: A
 
-Các bản được công bố nhanh: B -> C -> D
+Rapidly published versions: B -> C -> D
 
-Chính sách hội tụ trạng thái:
-  đọc lại trạng thái mong muốn và áp dụng D nếu D hợp lệ
+State-convergence policy:
+  re-read desired state and apply D if D is valid
 ```
 
-Bỏ qua B và C có thể phù hợp khi đó chỉ là những giá trị timeout trung gian. Tuy nhiên, nếu mỗi bước là một hành động bắt buộc, như kích hoạt một quy trình thanh toán hay một migration, không được dùng ConfigMap rồi mong thuật toán gom sự kiện thực thi đầy đủ từng bước. Những hành động đó cần luồng công việc hoặc thông điệp có ngữ nghĩa riêng.
+Skipping B and C may be appropriate when they are just intermediate timeout values. However, if each step is a mandatory action—such as triggering a payment workflow or a migration—do not use a ConfigMap and expect an event-coalescing algorithm to execute every step faithfully. Those actions require workflows or messages with dedicated semantics.
 
-Cách suy nghĩ theo trạng thái mong muốn phù hợp với mô hình vòng lặp điều hòa của Kubernetes: quan sát, đối chiếu và đưa trạng thái hiện tại gần với trạng thái mong muốn. Xem [Kubernetes Controllers](https://kubernetes.io/docs/concepts/architecture/controller/).
+Thinking in terms of desired state aligns with Kubernetes' reconciliation loop model: observe, compare, and bring current state toward desired state. See [Kubernetes Controllers](https://kubernetes.io/docs/concepts/architecture/controller/).
 
-Nên lưu ít nhất ba thông tin:
+Track at least three pieces of state:
 
-| Thông tin | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `observed` | Đã nhận tín hiệu hoặc quan sát nguồn |
-| `desired` | Bộ cấu hình hiện muốn áp dụng |
-| `applied` | Bộ cấu hình đã được áp dụng và xác minh theo tiêu chí của ứng dụng |
+| `observed` | Signal received or source observed |
+| `desired` | Configuration set currently desired to apply |
+| `applied` | Configuration set already applied and verified against app criteria |
 
-Nhận được sự kiện không được coi là đã áp dụng thành công. HTTP gửi refresh thành công cũng không tự chứng minh mọi client bên trong ứng dụng đã hoạt động với bản mới.
+Receiving an event must not be treated as a successful apply. An HTTP 200 from sending refresh also does not prove every client inside the application is already operating on the new version.
 
-## 3. Phân biệt các cơ chế hạn chế refresh
+## 3. Distinguishing refresh-throttling mechanisms
 
-| Cơ chế | Cách hoạt động | Giới hạn chính |
+| Mechanism | How it works | Main limitation |
 |---|---|---|
-| Delay | Chờ một khoảng trước khi xử lý từng tín hiệu | Có thể vẫn xử lý đủ mọi tín hiệu |
-| Debounce ở cuối đợt | Chờ nguồn yên trong một khoảng rồi xử lý | Thay đổi liên tục có thể làm chờ mãi |
-| Giới hạn tần suất | Chặn các lần thực thi diễn ra quá gần nhau | Phải giữ lại công việc còn cần làm |
-| Gom thay đổi | Nhiều tín hiệu cùng dẫn tới một lần đọc trạng thái mới nhất | Cần xác định đúng phạm vi gom |
-| Bỏ qua bản không đổi | Không áp dụng nếu cấu hình hiệu lực bằng bản đang dùng | Phải so sánh đúng dữ liệu hiệu lực |
-| Chỉ một lần đang chạy | Không chạy hai lần refresh đồng thời trong cùng phạm vi | Vẫn cần xử lý tín hiệu đến trong lúc chạy |
+| Delay | Waits an interval before processing each signal | Can still execute every single signal |
+| Trailing-edge debounce | Waits until the source stays quiet for an interval before processing | Continuous edits can starve execution indefinitely |
+| Rate limiting | Blocks executions occurring too close together | Must retain pending work that still needs to run |
+| Coalescing | Multiple signals collapse into one read of the latest state | Must define the coalescing scope accurately |
+| No-op skipping | Skips applying if effective configuration matches active configuration | Must compare true effective data |
+| Single-flight execution | Never runs two refreshes concurrently in the same scope | Still must capture signals arriving mid-run |
 
-Các cơ chế bổ sung cho nhau. Chỉ khóa để hai refresh không chạy đồng thời vẫn có thể tạo một hàng dài các lần refresh tuần tự không cần thiết.
+These mechanisms complement one another. Merely locking so two refreshes cannot run concurrently can still build a long queue of redundant sequential refreshes.
 
-### Ví dụ với khoảng chờ 1,5 giây
+### Example with a 1.5-second wait
 
-Sự kiện đến tại `0`, `0,4` và `0,9` giây:
+Events arrive at `0`, `0.4`, and `0.9` seconds:
 
-- Delay 1,5 giây cho từng sự kiện có thể tạo ba tác vụ tại `1,5`, `1,9` và `2,4` giây.
-- Debounce ở cuối đợt dự kiến tạo một lượt xử lý tại `2,4` giây, nếu không có thay đổi mới.
-- Giới hạn một lượt mỗi 5 giây cần giữ trạng thái còn chờ; không được đơn giản loại bỏ sự kiện cuối vì nó đến quá sớm.
+- A 1.5-second per-event delay can schedule three tasks at `1.5`, `1.9`, and `2.4` seconds.
+- Trailing-edge debounce is expected to produce one processing pass at `2.4` seconds, assuming no further edits arrive.
+- A limit of one pass every 5 seconds must retain pending state; never simply drop the final event because it arrived too early.
 
-Đây là minh họa thuật toán, không phải cam kết về thời điểm thực thi của scheduler hoặc một cấu hình mặc định của Spring.
+This is an algorithmic illustration, not a guarantee of scheduler timing or a built-in Spring default configuration.
 
-## 4. Configuration Watcher không tự thay thế mọi cơ chế điều phối
+## 4. Configuration Watcher does not replace every orchestration mechanism
 
-Configuration Watcher có thể theo dõi ConfigMap/Secret được chọn và gửi thông báo refresh qua HTTP hoặc Spring Cloud Bus. Với HTTP, cần lưu ý việc nhắm tới các instance được phát hiện, thay vì chỉ một địa chỉ cân bằng tải.
+Configuration Watcher can monitor selected ConfigMaps/Secrets and send refresh notifications via HTTP or Spring Cloud Bus. Over HTTP, note that it targets discovered instances rather than a single load-balanced address.
 
-Tài liệu cung cấp thuộc tính trì hoãn:
+The documentation provides a delay property:
 
 ```yaml
 env:
@@ -104,31 +104,31 @@ env:
     value: "10000"
 ```
 
-Giá trị ở đây tính theo mili giây và chỉ là ví dụ. Một mục đích quan trọng là chờ dữ liệu mount được kubelet cập nhật trước khi ứng dụng đọc lại. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+The value here is in milliseconds and is purely an example. One major purpose is waiting for mounted data to be updated by kubelet before the application re-reads it. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Không suy ra từ thuộc tính này rằng thư viện bảo đảm:
+Do not infer from this property that the library guarantees:
 
-- Gom mọi sự kiện gần nhau thành một refresh.
-- Giới hạn số lần refresh trong một khoảng.
-- Hủy tác vụ cũ khi có sự kiện mới.
-- So sánh cấu hình hiệu lực trước khi vô hiệu hóa bean.
-- Xác minh tất cả Pod đã áp dụng cùng phiên bản.
+- Coalescing all closely spaced events into a single refresh.
+- Rate-limiting refreshes within a time window.
+- Canceling older tasks when new events arrive.
+- Comparing effective configuration before invalidating beans.
+- Verifying that all Pods applied the same version.
 
-Các phần tiếp theo trình bày **thiết kế bộ điều phối bổ sung**. Những tên như `quietPeriod` và `minInterval` là tham số của thiết kế minh họa, không phải thuộc tính Spring Cloud Kubernetes được cung cấp sẵn.
+The following sections present a **supplementary orchestrator design**. Names such as `quietPeriod` and `minInterval` are parameters of the illustrative design, not built-in Spring Cloud Kubernetes properties.
 
-Nếu dùng nguyên Configuration Watcher, trước hết hãy giảm nguồn phát thay đổi, chọn đúng tài nguyên cần theo dõi và đo số refresh thực tế. Chỉ xây thêm bộ điều phối khi nhu cầu vận hành đủ rõ.
+If using Configuration Watcher out of the box, first reduce churn at the source, select only the resources that truly need watching, and measure real refresh counts. Build an additional orchestrator only when operational needs justify it.
 
-## 5. Giảm số thay đổi ngay tại nơi công bố
+## 5. Reducing churn right at the publishing source
 
-Trước khi thêm timer và hàng đợi, giảm số lần ghi không cần thiết:
+Before adding timers and queues, cut down unnecessary writes:
 
-1. Chuẩn bị toàn bộ bộ cấu hình mới ở pipeline hoặc công cụ quản trị.
-2. Kiểm tra cú pháp, kiểu dữ liệu, giới hạn và quan hệ giữa các trường.
-3. Công bố một bộ dữ liệu hoàn chỉnh trong một lần cập nhật tài nguyên khi có thể.
-4. Không liên tục ghi lại cùng dữ liệu chỉ để cập nhật dấu thời gian.
-5. Tách cấu hình cần refresh khỏi metadata và cấu hình không liên quan.
+1. Prepare the complete new configuration bundle in the pipeline or admin tool.
+2. Validate syntax, types, bounds, and cross-field relationships.
+3. Publish a complete dataset in a single resource update whenever possible.
+4. Do not repeatedly rewrite identical data just to bump a timestamp.
+5. Separate refreshable configuration from metadata and unrelated settings.
 
-Ví dụ một ConfigMap không nhạy cảm:
+Example of a non-sensitive ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -146,64 +146,64 @@ data:
   app.checkout.max-attempts: "2"
 ```
 
-Label chọn nguồn và annotation ánh xạ tới ứng dụng được mô tả trong [Monitoring ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html#monitoring-configmaps-and-secrets).
+Source-selection labels and app-mapping annotations are described in [Monitoring ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html#monitoring-configmaps-and-secrets).
 
-Một lần ghi ConfigMap không tạo giao dịch với Secret khác hoặc với backend. Nếu hai nguồn phải đi cùng nhau, cần một hợp đồng phiên bản, bản kê khai release hoặc cơ chế kiểm tra tính đầy đủ trước khi áp dụng.
+A single ConfigMap write does not form a transaction with another Secret or with a backend. If two sources must move together, define a version contract, release manifest, or completeness check prior to applying.
 
-Tránh đưa bí mật vào ConfigMap chỉ để gom mọi dữ liệu vào một đối tượng.
+Avoid stuffing secrets into ConfigMaps just to pack all data into one object.
 
-## 6. Chọn đúng khóa để gom công việc
+## 6. Choosing the right key for coalescing work
 
-Khóa gom thường phải phản ánh phạm vi cấu hình ảnh hưởng tới ứng dụng:
+The coalescing key should reflect the configuration scope affecting the application:
 
 ```text
-Phạm vi điều phối tập trung:
-  cluster + namespace + ứng dụng + profile/bộ nguồn
+Centralized orchestration scope:
+  cluster + namespace + application + profile/source set
 
-Phạm vi thực thi cục bộ:
-  phạm vi cấu hình + định danh instance
+Local execution scope:
+  configuration scope + instance identifier
 ```
 
-Nếu `orders-runtime` và một Secret cùng ảnh hưởng tới một lần refresh của `orders`, chỉ gom theo tên tài nguyên có thể vẫn tạo hai refresh gần nhau. Ngược lại, gom mọi ứng dụng vào một khóa toàn cụm khiến thay đổi của dịch vụ A trì hoãn dịch vụ B.
+If both `orders-runtime` and a Secret affect a single refresh of `orders`, keying only by resource name can still trigger two back-to-back refreshes. Conversely, collapsing all applications onto a single cluster-wide key lets changes in service A delay service B.
 
-Các trạng thái tối thiểu cho mỗi khóa:
+Minimum per-key states:
 
-| Trạng thái | Vai trò |
+| State | Role |
 |---|---|
-| Có thay đổi còn chờ | Biết cần đọc lại nguồn sau khi kết thúc lượt hiện tại |
-| Thời điểm tín hiệu đầu/cuối của đợt chờ | Tính debounce và giới hạn chờ |
-| Số thứ tự tín hiệu nội bộ | Phát hiện thay đổi đến trong lúc xử lý |
-| Đang chạy | Bảo đảm một lượt thực thi trong phạm vi đó |
-| Thời điểm bắt đầu lần gần nhất | Giới hạn tần suất |
-| Bản áp dụng thành công gần nhất | Bỏ qua cấu hình không đổi |
-| Thời điểm retry tiếp theo và ngân sách lỗi | Tránh thử lại dồn dập |
+| Pending change flag | Tracks whether sources must be re-read after the current pass finishes |
+| First/last timestamp of waiting batch | Computes debounce and maximum coalesce wait |
+| Internal signal sequence number | Detects changes arriving during execution |
+| Running flag | Ensures at most one active execution in that scope |
+| Last start timestamp | Enforces rate limiting |
+| Last successfully applied snapshot | Enables skipping unchanged effective configuration |
+| Next retry timestamp and error budget | Prevents rapid retry storms |
 
-Số thứ tự nội bộ chỉ phục vụ đồng bộ bộ điều phối. Nó không phải `metadata.generation` hay `resourceVersion` của Kubernetes.
+The internal sequence number serves orchestrator synchronization only. It is not Kubernetes' `metadata.generation` or `resourceVersion`.
 
-Chỉ nhận các khóa nằm trong phạm vi cho phép và dọn trạng thái đã hết sử dụng. Không tạo hàng đợi không giới hạn theo mọi tên do một request gửi đến.
+Accept only keys within the allowed scope and evict expired state. Never create unbounded queues keyed by arbitrary names supplied by incoming requests.
 
-## 7. Debounce phải giữ được thay đổi cuối cùng
+## 7. Debounce must preserve the final change
 
-### 7.1. Tham số minh họa
+### 7.1. Illustrative parameters
 
-Giả sử bộ điều phối tự xây dùng:
+Suppose a custom orchestrator uses:
 
 ```yaml
-# Chỉ là cấu hình thiết kế minh họa của bộ điều phối tự xây.
+# Illustrative design configuration of a custom orchestrator only.
 quietPeriod: 1500ms
 maxCoalesceWait: 10s
 minIntervalBetweenStarts: 5s
 maxConcurrentPerKey: 1
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `quietPeriod`: muốn chờ nguồn yên đủ lâu trước khi bắt đầu.
-- `maxCoalesceWait`: giới hạn thời gian bị đẩy lùi chỉ vì tiếp tục gom tín hiệu.
-- `minIntervalBetweenStarts`: khoảng tối thiểu giữa hai lần bắt đầu xử lý cùng khóa.
-- `maxConcurrentPerKey`: chỉ một lượt chạy tại một thời điểm.
+- `quietPeriod`: how long to wait for the source to stay quiet before starting.
+- `maxCoalesceWait`: cap on how long execution can be pushed back purely by coalescing incoming signals.
+- `minIntervalBetweenStarts`: minimum interval between two processing starts for the same key.
+- `maxConcurrentPerKey`: at most one execution running at a time.
 
-Một thời điểm đủ điều kiện xử lý có thể được tính như sau:
+An eligible execution timestamp can be computed as:
 
 ```text
 coalesceDue = min(lastSignalAt + quietPeriod,
@@ -214,251 +214,251 @@ eligibleAt = max(coalesceDue,
                  retryNotBefore)
 ```
 
-`maxCoalesceWait` chỉ chặn việc trì hoãn vô hạn do debounce. Nó không phải thời hạn hoàn tất khi lượt trước còn chạy, nguồn chưa sẵn sàng, retry đang backoff hoặc bộ giới hạn tần suất chưa cho phép.
+`maxCoalesceWait` only prevents unbounded starvation from trailing debounce. It is not a completion deadline when a prior pass is still running, the source is not ready, retries are backing off, or rate limits disallow starting.
 
-Dùng đồng hồ đơn điệu để tính khoảng thời gian trong một tiến trình, tránh sai lệch khi đồng hồ hệ thống được điều chỉnh.
+Use a monotonic clock to measure intervals within a process, avoiding skew if the system wall clock adjusts.
 
-### 7.2. Timeline minh họa
+### 7.2. Illustrative timeline
 
-Giả định scheduler chạy kịp, nguồn có thể đọc và chưa có ràng buộc từ lượt trước:
+Assuming the scheduler fires on time, sources are readable, and no prior constraints remain:
 
-| Thời điểm | Sự kiện | Trạng thái mong đợi |
+| Time | Event | Expected state |
 |---|---|---|
-| 0,0 s | B tới | Đánh dấu còn chờ |
-| 0,4 s | C tới | Dời thời điểm xử lý theo debounce |
-| 0,9 s | D tới | Dự kiến bắt đầu ở 2,4 s |
-| 2,4 s | Bắt đầu lượt 1 | Đọc trạng thái nguồn hiện tại |
-| 2,7 s | E tới khi lượt 1 đang chạy | Giữ dấu hiệu còn chờ; không chạy chồng |
-| 3,2 s | Lượt 1 kết thúc | Còn việc cần kiểm tra lại |
-| 7,4 s trở đi | Lượt 2 đủ khoảng cách giữa hai lần bắt đầu | Đọc lại nguồn, áp dụng E nếu khác bản đang dùng |
+| 0.0 s | B arrives | Mark pending |
+| 0.4 s | C arrives | Push back processing time via debounce |
+| 0.9 s | D arrives | Scheduled to start at 2.4 s |
+| 2.4 s | Pass 1 starts | Read current source state |
+| 2.7 s | E arrives while Pass 1 is running | Keep pending flag set; do not overlap |
+| 3.2 s | Pass 1 ends | Work still remains to re-check |
+| 7.4 s onward | Pass 2 meets min start interval | Re-read source, apply E if different from active version |
 
-Nếu lượt 1 đã đọc được E và áp dụng E thành công, lượt 2 có thể kết thúc ở bước so sánh mà không cần thực hiện refresh nặng. Việc có thêm một lượt đối chiếu không đồng nghĩa phải có thêm một lần tạo lại bean.
+If Pass 1 already read and applied E successfully, Pass 2 can exit at the comparison step without executing a heavy refresh. Running an extra reconciliation check does not imply recreating beans an extra time.
 
-### 7.3. Không được bỏ tín hiệu chỉ vì đang chạy
+### 7.3. Never drop a signal merely because a run is active
 
-Một cách làm sai:
-
-```text
-nếu đang refresh:
-    bỏ qua sự kiện mới
-```
-
-Giả sử lượt đang chạy đã đọc D, sau đó E được công bố. Bỏ sự kiện E có thể khiến ứng dụng giữ D cho đến khi có một thay đổi khác tình cờ đánh thức nó.
-
-Cách phù hợp là ghi nhận `pending` hoặc tăng số thứ tự tín hiệu, rồi bảo đảm có lượt đối chiếu tiếp theo sau khi lượt hiện tại kết thúc.
-
-## 8. Thuật toán điều phối tuần tự
-
-Mã giả sau diễn tả nguyên tắc đồng bộ, không phải một lớp Spring có thể sao chép để sử dụng ngay:
+An incorrect pattern:
 
 ```text
-Khi nhận tín hiệu cho một khóa:
-    trong vùng đồng bộ ngắn:
-        tăng signalSequence
-        đánh dấu pending
-        ghi nhận thời điểm đầu/cuối của đợt chờ
-        nếu chưa có lượt chạy:
-            đặt lại duy nhất một lịch đánh thức theo chính sách
-
-Khi lịch đánh thức có hiệu lực:
-    trong vùng đồng bộ ngắn:
-        bỏ qua callback đã lỗi thời
-        nếu đang chạy hoặc không còn pending:
-            kết thúc callback
-        nếu chưa tới eligibleAt:
-            đặt lịch lại
-            kết thúc callback
-        đánh dấu running
-        tiêu thụ đợt pending hiện tại
-        lưu sequenceAtStart
-        ghi nhận lastStartAt
-
-    ngoài vùng đồng bộ:
-        đọc lại bộ nguồn mong muốn
-        kiểm tra đầy đủ, parse và validate
-        tính định danh cấu hình hiệu lực
-        nếu bằng bản áp dụng thành công hiện tại:
-            ghi nhận no-op
-        nếu khác:
-            áp dụng theo cơ chế đã tích hợp
-            xác minh kết quả
-            chỉ ghi nhận applied khi đủ điều kiện thành công
-        phân loại lỗi nếu có
-
-    trong finally và vùng đồng bộ ngắn:
-        xóa trạng thái running
-        giữ mọi pending được tạo trong lúc lượt chạy
-        nếu sequence hiện tại khác sequenceAtStart:
-            bảo đảm còn một lượt đối chiếu
-        nếu lỗi có thể retry:
-            giữ công việc và đặt retryNotBefore
-        nếu còn công việc:
-            đặt duy nhất một lịch tiếp theo
+if refresh is in progress:
+    drop the new event
 ```
 
-Những yêu cầu triển khai quan trọng:
+Suppose the running pass already read D, and then E is published. Dropping event E can leave the application stuck on D until some unrelated future edit happens to wake it up.
 
-- Không giữ khóa đồng bộ khi gọi API, đọc file, gọi HTTP refresh hoặc chờ kiểm tra sức khỏe.
-- Hủy timer cũ chưa chắc ngăn callback đã bắt đầu; dùng mã thế hệ timer hoặc kiểm tra hạn hiện tại dưới cùng cơ chế đồng bộ.
-- Sự kiện đến sau bước kiểm tra cuối phải vẫn nhìn thấy trạng thái và có thể đặt lịch mới.
-- Mỗi khóa chỉ cần trạng thái “còn việc cần kiểm tra”, không cần giữ mọi sự kiện trung gian trong một hàng dài.
-- Có timeout cho các thao tác bên ngoài; không để một lượt bị treo giữ khóa công việc mãi.
-- Nếu timeout không thực sự dừng tác vụ, không khởi động lượt áp dụng khác chạy chồng lên tác vụ vẫn còn hoạt động.
+The right pattern is recording `pending` or incrementing the signal sequence, then guaranteeing a follow-up reconciliation pass after the current pass finishes.
 
-Tại thời điểm khởi động bộ điều phối và sau khi phục hồi kết nối, nên đối chiếu nguồn hiện tại thay vì chỉ chờ một sự kiện mới. Kubernetes mô tả cơ chế list/watch và cách phục hồi khi lịch sử watch không còn trong [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+## 8. Sequential orchestration algorithm
 
-## 9. Bỏ qua cấu hình không đổi bằng dữ liệu hiệu lực
+The pseudocode below expresses synchronization principles, not a copy-paste Spring class ready for production:
 
-### 9.1. Đừng dùng mọi thay đổi metadata làm lý do refresh
+```text
+When receiving a signal for a key:
+    inside a short synchronized block:
+        increment signalSequence
+        mark pending
+        record first/last timestamps of the waiting batch
+        if no run is currently active:
+            reschedule a single wakeup timer per policy
 
-`resourceVersion` thay đổi cho biết phiên bản tài nguyên đã thay đổi; nó không phải kết luận rằng timeout hiệu lực của ứng dụng đã khác.
+When the wakeup timer fires:
+    inside a short synchronized block:
+        ignore stale callbacks
+        if already running or no longer pending:
+            exit callback
+        if eligibleAt has not been reached:
+            reschedule
+            exit callback
+        mark running
+        consume current pending batch
+        save sequenceAtStart
+        record lastStartAt
 
-Một định danh cấu hình hiệu lực nên xét:
+    outside the synchronized block:
+        re-read desired source set
+        check completeness, parse, and validate
+        compute effective configuration identifier
+        if equal to currently succeeded applied version:
+            record no-op
+        else:
+            apply via integrated mechanism
+            verify result
+            mark applied only when success criteria hold
+        classify errors if any
 
-- Các key ứng dụng thực sự dùng, bao gồm việc key bị xóa.
-- Cách parse và chuẩn hóa kiểu dữ liệu.
-- Thứ tự nguồn và độ ưu tiên ghi đè.
-- Profile đang hoạt động và phiên bản schema cấu hình.
-- Phiên bản bí mật hoặc tín hiệu thay đổi bí mật theo cách bảo vệ được dữ liệu.
+    in finally and a short synchronized block:
+        clear running state
+        preserve any pending signal created while running
+        if current sequence differs from sequenceAtStart:
+            ensure another reconciliation pass runs
+        if error is retryable:
+            keep work pending and set retryNotBefore
+        if work remains:
+            schedule a single next wakeup
+```
 
-Ví dụ `2500ms` và `2.5s` có thể được coi là tương đương nếu bộ parse của ứng dụng chuẩn hóa chúng thành cùng một Duration. Ngược lại, đảo thứ tự ưu tiên của hai nguồn có thể làm giá trị hiệu lực khác dù tập key trông giống nhau.
+Key implementation requirements:
 
-Không lấy hash trực tiếp của toàn bộ YAML gồm annotation thời gian rồi coi đó là cấu hình nghiệp vụ. Cũng không bỏ qua một trường có ảnh hưởng chỉ vì trường đó nằm ngoài danh sách key đã được viết thiếu.
+- Never hold the synchronization lock while calling APIs, reading files, calling HTTP refresh, or waiting for health checks.
+- Canceling an old timer does not necessarily stop a callback that has already started; use a timer generation token or re-check the active deadline under the same lock.
+- Events arriving after the final check must still see accurate state and schedule a fresh wakeup.
+- Each key only needs a “work remains to check” state; there is no need to buffer every intermediate event in a growing queue.
+- Enforce timeouts on external operations so a hung pass cannot hold the key's running slot forever.
+- If a timeout does not actually abort the underlying task, do not launch another apply pass overlapping with the still-running task.
 
-### 9.2. So với bản đang áp dụng, không so với toàn bộ lịch sử đã từng thấy
+At orchestrator startup and after connection recovery, reconcile current sources rather than just waiting for a brand-new event. Kubernetes describes list/watch mechanics and recovering from expired watch history in [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
-Với chuỗi `A -> B -> A`, lần A cuối có thể chính là một rollback hợp lệ. Nếu chỉ ghi “A đã từng được xử lý” rồi loại bỏ, ứng dụng sẽ tiếp tục giữ B.
+## 9. Skipping unchanged configuration using effective data
 
-Điều kiện bỏ qua thường là:
+### 9.1. Do not treat every metadata change as a reason to refresh
+
+A changing `resourceVersion` indicates the resource revision changed; it does not mean the application's effective timeout changed.
+
+An effective configuration identifier should consider:
+
+- Keys actually used by the application, including deleted keys.
+- Parsing and type normalization.
+- Source order and override precedence.
+- Active profiles and configuration schema version.
+- Secret version or Secret change signal handled in a data-protecting manner.
+
+For example, `2500ms` and `2.5s` can be considered equivalent if the application parser normalizes both to the same `Duration`. Conversely, swapping the precedence of two sources can change the effective value even if the key sets look identical.
+
+Do not hash raw YAML including timestamp annotations and treat that as business configuration. Nor should you omit an influential field merely because it was left off an incomplete key list.
+
+### 9.2. Compare against the active applied version, not against all history ever seen
+
+In an `A -> B -> A` sequence, the final `A` may be a valid rollback. If you merely record “`A` was already processed once” and drop it, the application stays stuck on `B`.
+
+The skip condition is typically:
 
 ```text
 candidateFingerprint == lastSuccessfullyAppliedFingerprint
 ```
 
-không phải:
+not:
 
 ```text
-candidateFingerprint nằm trong tập mọi fingerprint từng xuất hiện
+candidateFingerprint is in the set of all fingerprints ever seen
 ```
 
-Nếu hệ thống ngoài đã thu hồi credential hoặc đổi hợp đồng, dữ liệu giống nhau cũng chưa chắc bảo đảm hành vi giống nhau. Tiêu chí xác minh phải phản ánh loại cấu hình đang quản lý.
+If an external system revoked a credential or changed its contract, identical data does not guarantee identical behavior. Verification criteria must reflect the kind of configuration being managed.
 
-### 9.3. Không so phiên bản của hai nguồn để suy ra một release
+### 9.3. Do not compare versions across two sources to infer a release
 
-Không so `resourceVersion` của ConfigMap với Secret để kết luận hai nguồn thuộc cùng bộ cấu hình hoặc nguồn nào là “release mới hơn”. Dùng định danh release và quan hệ phiên bản được thiết kế rõ ràng.
+Do not compare the `resourceVersion` of a ConfigMap against a Secret to infer they belong to the same configuration bundle or which one is the “newer release.” Use explicitly designed release identifiers and version relationships.
 
-Không giả định `metadata.generation` luôn tăng theo mọi thay đổi dữ liệu ConfigMap/Secret. Nếu cần số phiên bản nghiệp vụ, hãy định nghĩa và kiểm soát nó trong quy trình công bố.
+Do not assume `metadata.generation` always increments on every ConfigMap/Secret data change. If you need a business version number, define and control it in the publishing workflow.
 
-Không đưa nội dung Secret hoặc hash dễ dò của mật khẩu vào log hay nhãn metric. Dùng định danh phiên bản không nhạy cảm được phép công bố.
+Never place Secret contents or low-entropy password hashes into logs or metric labels. Use publishable non-sensitive version identifiers.
 
-## 10. Chờ dữ liệu sẵn sàng mà không nhầm với debounce
+## 10. Waiting for data readiness without confusing it with debounce
 
-Với nguồn mount volume, sự kiện ở API có thể tới trước lúc file trong Pod đổi. Vì vậy, sau thời gian debounce, bộ đọc vẫn có thể nhìn thấy bản cũ.
+With volume-mounted sources, API events can arrive before the Pod's file updates. Thus, even after the debounce window, the reader may still see the old version.
 
-Cần phân biệt:
+Distinguish:
 
-| Câu hỏi | Cơ chế xử lý |
+| Question | Handling mechanism |
 |---|---|
-| Nguồn còn đang thay đổi dồn dập không? | Debounce và giới hạn chờ gom |
-| Có đang thực thi quá thường xuyên không? | Giới hạn tần suất |
-| File hoặc bộ nguồn đã tới bản cần dùng chưa? | Kiểm tra phiên bản và retry có giới hạn |
-| Bean/tài nguyên đã dùng bản mới chưa? | Áp dụng và xác minh hành vi |
+| Is the source still changing rapidly? | Debounce and max coalesce wait |
+| Are executions happening too often? | Rate limiting |
+| Has the file or source set reached the target version? | Version check and bounded retries |
+| Have beans/resources adopted the new version? | Apply and verify behavior |
 
-Kubernetes cập nhật ConfigMap mount theo cơ chế có độ trễ; env trong tiến trình đang chạy và mount `subPath` có các giới hạn khác. Xem [cơ chế cập nhật ConfigMap mount](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
+Kubernetes updates mounted ConfigMaps with propagation delay; environment variables in running processes and `subPath` mounts have separate limitations. See [mounted ConfigMap update behavior](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
 
-Đối với một bộ nhiều nguồn, có thể công bố một bản kê khai không nhạy cảm mô tả các phiên bản cần có. Bộ điều phối chỉ áp dụng khi đọc được tổ hợp đầy đủ theo hợp đồng đó.
+For a multi-source bundle, you can publish a non-sensitive manifest describing required versions. The orchestrator applies only once it reads a complete combination matching that contract.
 
-Một nhãn release đơn lẻ xuất hiện trước các nguồn còn lại không phải bằng chứng bộ dữ liệu đã đầy đủ. Với Secret, kiểm tra qua định danh phiên bản hoặc phép thử được bảo vệ, không xuất giá trị để đối chiếu.
+A single release label appearing ahead of the remaining sources is not proof that the full dataset is present. For Secrets, verify via version identifiers or protected tests rather than printing values to compare.
 
-Nếu cơ chế đọc không thể cung cấp snapshot đủ nhất quán hoặc đối tượng không hỗ trợ đổi an toàn lúc chạy, dùng rollout với nguồn có phiên bản rõ ràng thường dễ kiểm soát hơn.
+If the read mechanism cannot provide a sufficiently consistent snapshot or objects do not support safe runtime swapping, a rollout with explicitly versioned sources is usually easier to control.
 
-## 11. Lỗi, retry và cấu hình không hợp lệ
+## 11. Errors, retries, and invalid configuration
 
-| Loại kết quả | Hướng xử lý |
+| Outcome type | Handling approach |
 |---|---|
-| Dữ liệu giống bản đang dùng | Kết thúc no-op, không refresh nặng |
-| Parse hoặc validate thất bại | Ghi nhận bản bị từ chối; chờ dữ liệu mới hoặc quy trình sửa |
-| Mất kết nối tạm thời | Retry có backoff, jitter và ngân sách |
-| File chưa tới phiên bản mong muốn | Đối chiếu lại sau khoảng chờ có giới hạn |
-| Chưa đủ bộ ConfigMap/Secret | Giữ trạng thái chờ, báo độ trễ nếu vượt ngưỡng |
-| Refresh đã chạy nhưng xác minh thất bại | Đánh giá trạng thái áp dụng một phần; không ghi nhận thành công |
-| Lỗi quyền truy cập | Sửa danh tính/RBAC hoặc cấu hình đích, tránh retry liên tục |
+| Data matches active version | End as no-op; avoid heavy refresh |
+| Parse or validation failure | Record rejected candidate; wait for new data or corrective workflow |
+| Transient connectivity loss | Retry with backoff, jitter, and a budget |
+| File has not reached target version | Reconcile again after bounded wait |
+| Incomplete ConfigMap/Secret bundle | Stay pending; alert if threshold exceeded |
+| Refresh ran yet verification failed | Assess partial apply state; do not mark success |
+| Permission error | Fix identity/RBAC or target configuration; avoid tight retries |
 
-Một chính sách retry minh họa có thể tăng khoảng đợi từ `1s`, `2s`, `4s` đến một trần, có thêm độ lệch ngẫu nhiên và một ngân sách thời gian. Đây là ví dụ thiết kế, cần điều chỉnh theo yêu cầu hội tụ và chi phí thực tế.
+An illustrative retry policy might back off from `1s`, `2s`, `4s` up to a ceiling, with jitter and a time budget. This is a design example to tune against your convergence requirements and real overhead.
 
-Các nguyên tắc:
+Principles:
 
-- Không reset toàn bộ backoff chỉ vì một thông báo trùng tới.
-- Khi có bản mới, đọc lại trạng thái mong muốn; tránh hàng đợi retry chứa nhiều payload cũ.
-- Bản sai cú pháp xác định không nên bị parse và refresh lại dồn dập khi dữ liệu vẫn y nguyên.
-- Hết ngân sách phải có trạng thái cần chú ý và đường phục hồi: bản mới, thao tác điều hòa được phép hoặc chu kỳ đối chiếu có kiểm soát.
-- Dừng retry không có nghĩa coi bản cũ là bản mong muốn đã áp dụng.
+- Do not reset the entire backoff just because a duplicate notification arrives.
+- When a new version arrives, re-read desired state; avoid retry queues holding stale payloads.
+- Deterministically malformed syntax should not be repeatedly parsed and refreshed in a tight loop while data remains unchanged.
+- Exhausting the retry budget must enter an attention-needed state with a recovery path: a newer version, allowed reconciliation action, or controlled recheck cycle.
+- Stopping retries does not mean treating the old version as the newly desired applied version.
 
-Với Spring context refresh, không mặc định “lỗi thì mọi thứ tự quay về bản cũ”. Một số binding hoặc tài nguyên có thể đã đổi trước khi bước khác thất bại. Nếu cần công bố snapshot nguyên tử, phải xây cơ chế phù hợp cho nhóm cấu hình đó; một lời gọi refresh tổng quát không tự tạo giao dịch rollback.
+With Spring context refresh, never assume “on error everything automatically reverts to the old version.” Some bindings or resources may have already changed before another step failed. If atomic snapshot publication is required, build a dedicated mechanism for that configuration group; a generic refresh call does not create a rollback transaction.
 
-## 12. Nhiều replica: gom sự kiện nhưng vẫn cập nhật mọi instance cần thiết
+## 12. Multiple replicas: coalesce events while updating every required instance
 
-Giả sử sáu Pod cùng phục vụ `orders`. Một lần gom thay đổi ở tầng điều phối có thể tạo **một đợt phân phối**, nhưng vẫn có sáu instance cần được đối chiếu hoặc refresh.
+Suppose six Pods serve `orders`. Coalescing changes at the orchestration layer can produce **one distribution pass**, yet six instances still need reconciliation or refreshing.
 
-Không đặt một distributed lock bao quanh thao tác refresh rồi cho chỉ một Pod thắng khóa là xong. Khi đó năm Pod còn lại có thể giữ cấu hình cũ.
+Do not wrap the refresh operation in a distributed lock so that only one Pod wins the lock and finishes. The remaining five Pods would stay on the old configuration.
 
-Phân biệt hai phạm vi:
+Distinguish two scopes:
 
-- **Phối hợp watcher:** tránh nhiều bộ phát cùng tạo một đợt thông báo trùng.
-- **Thực thi trên instance:** bảo đảm từng Pod cần thiết hội tụ và không chạy chồng refresh trong chính Pod đó.
+- **Watcher coordination:** prevent multiple emitters from producing duplicate notification waves.
+- **Per-instance execution:** ensure each required Pod converges without overlapping refreshes inside that Pod.
 
-Tính năng HA/leader election của watcher phụ thuộc phiên bản và cấu hình triển khai; không suy rằng chỉ tăng replica là tự có đúng một bộ phát. Đối chiếu tài liệu tương ứng với release train đang dùng.
+Watcher HA/leader-election behavior depends on version and deployment configuration; do not assume scaling replicas automatically yields a single emitter. Check documentation for your exact release train.
 
-Một bảng theo dõi phù hợp:
+An appropriate tracking table:
 
-| Instance | Desired | Applied | Trạng thái |
+| Instance | Desired | Applied | Status |
 |---|---|---|---|
-| orders-a | runtime-r7 | runtime-r7 | Đã xác minh |
-| orders-b | runtime-r7 | runtime-r7 | Đã xác minh |
-| orders-c | runtime-r7 | runtime-r6 | Chờ retry |
-| orders-d mới tạo | runtime-r7 | Đang khởi động | Đọc nguồn lúc khởi động |
+| orders-a | runtime-r7 | runtime-r7 | Verified |
+| orders-b | runtime-r7 | runtime-r7 | Verified |
+| orders-c | runtime-r7 | runtime-r6 | Pending retry |
+| orders-d newly created | runtime-r7 | Starting up | Reading source at startup |
 
-Không retry lại mọi Pod đã thành công chỉ vì một Pod chưa hội tụ. Nếu cần chia đợt hoặc thêm jitter để giảm tải backend, phải giữ khả năng kiểm tra từng instance và một mục tiêu hội tụ rõ ràng.
+Do not retry all already-succeeded Pods merely because one Pod has not converged. If batching or adding jitter to reduce backend load, preserve per-instance inspectability and a clear convergence target.
 
-Spring Cloud LoadBalancer chọn đích cho một lời gọi; nó không tự bảo đảm một request gửi qua Service đã đến tất cả replica. Configuration Watcher có cơ chế phát hiện instance phục vụ việc nhắm đích, nhưng kết quả áp dụng vẫn cần được quan sát.
+Spring Cloud LoadBalancer chooses a destination for a single call; it does not guarantee a request sent via a Service reaches every replica. Configuration Watcher has instance-discovery mechanisms for targeting, yet adoption results still need observation.
 
-Nếu đang đồng thời dùng HTTP watcher, Bus và pipeline gọi refresh, cần chỉ rõ đường nào chịu trách nhiệm phát. Việc thêm một lớp gom cục bộ không tự vô hiệu hóa các đường đi vòng qua lớp đó.
+If using an HTTP watcher, Bus, and a refresh-calling pipeline simultaneously, clarify which path owns emission. Adding a local coalescing layer does not automatically disable paths that bypass it.
 
-## 13. Điểm tích hợp phải thực sự nằm trên đường refresh
+## 13. The integration point must actually sit on the refresh path
 
-Có hai vị trí thường được chọn cho bộ điều phối tự xây:
+There are two common placements for a custom orchestrator:
 
-| Vị trí | Lợi ích | Việc phải làm rõ |
+| Placement | Benefit | What must be clarified |
 |---|---|---|
-| Trước khi phân phối thông báo | Gom thay đổi theo ứng dụng, giảm số đợt fan-out | Theo dõi từng instance và phục hồi khi gửi thất bại |
-| Tại ứng dụng nhận tín hiệu | Tuần tự hóa thực thi trong từng instance | Mọi đường kích hoạt cần đi qua điểm nhận được tích hợp |
+| Before notification fan-out | Coalesces changes per application, reducing fan-out waves | Per-instance tracking and recovery on delivery failures |
+| At the signal-receiving application | Serializes execution within each instance | Every trigger path must route through the integrated receiver |
 
-Chỉ thêm một bean “debounce” vào ứng dụng không khiến request đang gửi thẳng tới `/actuator/refresh` tự đi qua bean đó. Phải có điểm tích hợp được thiết kế: bộ gửi thay thế, adapter hoặc điểm nhận tùy chỉnh phù hợp với đường thông báo đang sử dụng.
+Merely adding a “debounce” bean to an application does not make requests sent straight to `/actuator/refresh` pass through that bean. There must be a designed integration point: a replacement sender, adapter, or custom receiver matching the notification path in use.
 
-Tương tự, một bộ lọc HTTP chỉ chặn các request quá gần nhau rồi trả thành công có thể làm mất thay đổi cuối. Nếu không nhận xử lý ngay, điểm nhận vẫn phải lưu công việc còn chờ hoặc thông báo rõ để bên gửi có thể phục hồi.
+Likewise, an HTTP filter that simply rejects rapid consecutive requests while returning 200 OK can drop the final change. If not executing immediately, the receiver must either persist pending work or report clearly so the sender can recover.
 
-Không dùng trường hợp HTTP timeout làm bằng chứng chắc chắn rằng server chưa refresh. Kiểm tra định danh đã áp dụng trước khi gửi lại thao tác có chi phí lớn.
+Do not treat an HTTP timeout as definitive proof that the server did not refresh. Check the applied identifier before resending an expensive operation.
 
-Endpoint quản trị phải được bảo vệ và giới hạn trong phạm vi gọi cần thiết. RBAC của watcher cũng phải phù hợp với nguồn theo dõi; mở rộng quyền không phải cách sửa lỗi debounce hay cập nhật chồng nhau.
+Management endpoints must be protected and restricted to authorized callers. Watcher RBAC must also match watched sources; widening permissions is not a fix for debounce bugs or overlapping updates.
 
-## 14. Thực hành tạo một đợt thay đổi liên tiếp
+## 14. Hands-on exercise: creating a rapid change burst
 
-### 14.1. Điều kiện
+### 14.1. Prerequisites
 
-Thực hành trong namespace lab `shop` với dữ liệu không nhạy cảm:
+Practice in lab namespace `shop` with non-sensitive data:
 
-- Ứng dụng `orders` đang hoạt động và thực sự dùng các thuộc tính timeout/số lần thử lại.
-- Nguồn `orders-runtime` đã được cấu hình cho ứng dụng; tên ứng dụng và nguồn thông báo được ánh xạ đúng.
-- Có log hoặc endpoint nội bộ được bảo vệ cho biết release đang áp dụng và kết quả refresh.
-- Muốn kiểm chứng thuật toán gom ở trên thì bộ điều phối phải đã được tích hợp trên đúng đường xử lý.
+- Application `orders` is running and genuinely uses the timeout/max-attempts properties.
+- Source `orders-runtime` is configured for the app; app name and notification source map properly.
+- Logs or a protected internal endpoint report the applied release and refresh outcome.
+- To verify the coalescing algorithm above, the orchestrator must already be wired into the actual processing path.
 
-Nếu chỉ dùng watcher nguyên bản, bài thực hành vẫn giúp đo hành vi thực tế, nhưng không được kỳ vọng tự có debounce hoặc tự có đúng một lần refresh.
+If using the stock watcher without customization, the exercise still helps measure real behavior, though you must not expect built-in debouncing or strictly single execution.
 
-Cách import và chọn nguồn API cần đối chiếu [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html) và [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html). Đây là bước cấu hình của ứng dụng, không được tự suy từ label của watcher.
+Verify API import and source selection against [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html) and [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html). This is an application configuration step, not inferred from watcher labels.
 
-### 14.2. Công bố ba bản gần nhau bằng PowerShell
+### 14.2. Publishing three rapid versions with PowerShell
 
-Đoạn lệnh dưới đây giữ label và annotation chọn nguồn trong mỗi manifest. Nó không ghi file trung gian:
+The script below preserves source-selection labels and annotations in every manifest without writing intermediate files:
 
 ```powershell
 $changes = @(
@@ -485,17 +485,17 @@ data:
 "@
     $manifest | kubectl apply -f -
     if ($LASTEXITCODE -ne 0) {
-        throw 'Khong cong bo duoc ban cau hinh lab.'
+        throw 'Failed to publish lab configuration version.'
     }
     Start-Sleep -Milliseconds 300
 }
 ```
 
-Khoảng 300 ms là khoảng nghỉ giữa các lệnh; thời điểm thực tế còn phụ thuộc thời gian gọi API. Muốn đối chiếu timeline, ghi nhận thời gian API chấp nhận từng bản thay vì giả định các sự kiện cách nhau chính xác 300 ms.
+300 ms is the pause between commands; actual timing also depends on API call duration. To align timelines, record when the API accepted each version rather than assuming events are spaced exactly 300 ms apart.
 
-### 14.3. Quan sát kết quả
+### 14.3. Observing outcomes
 
-Có thể đọc nguồn và log được phép công bố:
+Inspect the source and permitted logs:
 
 ```bash
 kubectl get configmap orders-runtime -n shop
@@ -503,40 +503,40 @@ kubectl get pods -n shop -l app.kubernetes.io/name=orders
 kubectl logs -n shop -l app.kubernetes.io/name=orders --prefix=true --tail=100
 ```
 
-Selector trong lệnh phải khớp label Pod thực tế. Nếu nhiều replica hoặc giới hạn log làm thiếu dữ liệu, chọn từng Pod để kiểm tra.
+Selectors in commands must match actual Pod labels. If many replicas or log limits truncate output, inspect individual Pods.
 
-Với bộ điều phối đã tích hợp, kiểm tra:
+With an integrated orchestrator, verify:
 
-- Sau khi nguồn ổn định và hết các khoảng chờ, mỗi instance cần thiết hội tụ về `runtime-r10`.
-- Trong một instance không có hai lượt áp dụng đang chạy chồng.
-- Các bản trung gian có thể được gom; không bắt buộc luôn có đúng một lần áp dụng nếu nguồn chưa sẵn sàng hoặc đã bắt đầu xử lý trước đó.
-- Thêm một thay đổi trong lúc refresh vẫn dẫn tới lượt đối chiếu tiếp theo.
-- Một thông báo lặp với dữ liệu hiệu lực không đổi có thể trở thành no-op.
-- Chuỗi A, B, A vẫn áp dụng được lần A cuối.
-- Cấu hình sai bị từ chối rõ ràng và bản hợp lệ tiếp theo vẫn phục hồi được.
+- After sources stabilize and wait intervals elapse, every required instance converges on `runtime-r10`.
+- Inside any single instance, no two apply passes run overlappingly.
+- Intermediate versions may be coalesced; strictly one apply is not guaranteed if sources were not ready or an earlier pass had already started.
+- An edit arriving mid-refresh still triggers a follow-up reconciliation pass.
+- A duplicate notification with unchanged effective data becomes a no-op.
+- An A, B, A sequence still applies the final A.
+- Invalid configuration is clearly rejected and a subsequent valid version still recovers.
 
-Đừng dùng số sự kiện giảm làm tiêu chí duy nhất. Một hệ thống không refresh lần nào vì đã làm mất tín hiệu cũng có số thực thi thấp, nhưng không đạt mục tiêu.
+Never use reduced event counts as the sole metric. A system that refreshes zero times because it dropped signals also has low execution counts, yet fails the goal.
 
-## 15. Đo lường để điều chỉnh chính sách
+## 15. Measuring to tune policy
 
-Các tên metric dưới đây là gợi ý cho bộ điều phối tự xây, không phải danh sách metric mặc định của Spring:
+The metric names below are suggestions for a custom orchestrator, not Spring's default metric list:
 
-| Metric minh họa | Câu hỏi được trả lời |
+| Illustrative metric | Question answered |
 |---|---|
-| `config_signals_total` | Có bao nhiêu tín hiệu đầu vào? |
-| `config_reconcile_total` | Có bao nhiêu lượt đọc và đối chiếu? |
-| `config_apply_total` theo kết quả | Bao nhiêu lần áp dụng thành công/thất bại? |
-| `config_noop_total` | Bao nhiêu lượt không cần áp dụng? |
-| `config_pending` | Còn công việc chờ không? |
-| `config_apply_inflight` | Có chạy chồng trong cùng phạm vi không? |
-| `config_pending_age_seconds` | Công việc cũ nhất đang chờ bao lâu? |
-| `config_apply_duration_seconds` | Chi phí áp dụng thực tế là bao nhiêu? |
+| `config_signals_total` | How many incoming signals arrived? |
+| `config_reconcile_total` | How many read and comparison passes ran? |
+| `config_apply_total` by outcome | How many apply attempts succeeded/failed? |
+| `config_noop_total` | How many passes needed no apply? |
+| `config_pending` | Is pending work still waiting? |
+| `config_apply_inflight` | Is there overlapping execution in the same scope? |
+| `config_pending_age_seconds` | How long has the oldest pending work been waiting? |
+| `config_apply_duration_seconds` | What is the actual cost of applying? |
 
-Đối chiếu số lượt đọc, số lần refresh và độ trễ hội tụ. Nhiều lượt đối chiếu nhẹ nhưng ít lần refresh nặng có thể là kết quả phù hợp.
+Compare read counts, refresh counts, and convergence latency. Many cheap reconciliation checks paired with few heavy refreshes can be a desirable result.
 
-Không đưa mỗi release ID hoặc fingerprint vào label metric vì số lượng giá trị có thể tăng mãi. Giữ label theo các chiều có giới hạn; ghi định danh chi tiết ở log hoặc trạng thái nội bộ được bảo vệ.
+Never put every release ID or fingerprint into metric labels because cardinality grows unboundedly. Keep labels on bounded dimensions; record detailed identifiers in logs or protected internal state.
 
-Log hữu ích có thể nêu:
+Useful logs can state:
 
 ```text
 app=orders instance=orders-a
@@ -544,20 +544,20 @@ desired=runtime-r10 applied=runtime-r9
 result=pending reason=minimum-interval
 ```
 
-Không ghi nội dung Secret. Thiết lập cảnh báo khi công việc chờ quá lâu, lỗi lặp lại, nhiều instance chưa hội tụ hoặc tốc độ refresh tăng bất thường.
+Never log Secret contents. Set alerts when pending work stalls too long, errors repeat, multiple instances fail to converge, or refresh rate spikes abnormally.
 
-## 16. Điều kiện để chính sách gom thay đổi vận hành đúng
+## 16. Conditions for a coalescing policy to operate properly
 
-Một chính sách hoàn chỉnh cần thỏa mãn:
+A complete policy must satisfy:
 
-- Sự kiện chỉ đánh thức việc đối chiếu, không ép phải áp dụng mọi bản trung gian.
-- Có giới hạn tần suất và thời gian gom phù hợp với yêu cầu hội tụ.
-- Có tối đa một lượt áp dụng đang chạy trong cùng phạm vi.
-- Tín hiệu đến khi đang chạy được giữ lại.
-- So sánh với cấu hình áp dụng thành công hiện tại, hỗ trợ cả rollback.
-- Retry có giới hạn, phân loại lỗi và đường phục hồi.
-- Mọi instance cần thiết đều được kiểm tra, kể cả instance mới.
-- Điểm điều phối thực sự nằm trên các đường kích hoạt refresh.
-- Có bằng chứng ứng dụng đã dùng cấu hình mới, thay vì chỉ đếm HTTP thành công.
+- Events only wake reconciliation rather than forcing every intermediate version to apply.
+- Rate limits and coalescing windows match convergence requirements.
+- At most one apply pass runs at a time within the same scope.
+- Signals arriving during execution are retained.
+- Comparison runs against the currently succeeded applied configuration, supporting rollbacks.
+- Retries are bounded, with error classification and recovery paths.
+- Every required instance is checked, including newly created instances.
+- The orchestration point genuinely sits on the refresh trigger paths.
+- Evidence confirms the application adopted the new configuration, rather than merely counting successful HTTP calls.
 
-Khi các điều kiện này không thể bảo đảm cho một loại cấu hình, chọn rollout có kiểm soát với nguồn được định danh rõ ràng. Giảm refresh quá mức chỉ có ý nghĩa khi ứng dụng vẫn áp dụng được bản cấu hình mong muốn một cách quan sát và kiểm chứng được.
+When these conditions cannot be guaranteed for a configuration category, choose a controlled rollout with explicitly identified sources. Reducing excessive refreshes only makes sense when the application still adopts the desired configuration observably and verifiably.

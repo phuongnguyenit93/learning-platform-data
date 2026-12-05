@@ -1,61 +1,61 @@
-# Kế thừa danh tính từ kết nối HTTP
+# Inheriting Identity from the HTTP Connection
 
-## 1. Bài toán: user đã đăng nhập HTTP thì WebSocket biết họ là ai bằng cách nào?
+## 1. The Problem: Once a User Logs In Over HTTP, How Does WebSocket Know Who They Are?
 
-Trong một hệ thống theo dõi đơn hàng, Alice đăng nhập qua HTTPS. Trình duyệt có session cookie do server phát. Sau đó frontend mở một kết nối realtime:
+In an order-tracking system, Alice logs in over HTTPS. The browser receives a server-issued session cookie. Then the frontend opens a realtime connection:
 
 ~~~javascript
 const socket = new WebSocket("wss://api.example.com/ws");
 ~~~
 
-Alice không gửi username trong câu lệnh trên, nhưng server có thể biết socket thuộc về Alice. Cơ chế phổ biến của Spring là:
+Alice does not send her username in the statement above, yet the server can know the socket belongs to Alice. Spring's common mechanism is:
 
-1. Browser gửi session cookie phù hợp vào **HTTP WebSocket handshake**.
-2. Spring Security xử lý request HTTP, xác thực session và tạo một `Authentication`/`Principal`.
-3. Spring WebSocket lấy principal của HTTP request đã xác thực và gắn với **WebSocket session**.
-4. Khi dùng Spring STOMP Messaging, principal này được truyền vào **inbound message context**.
-5. Ứng dụng có thể nhận `Principal` trong phương thức `@MessageMapping` và dùng nó kiểm tra quyền trên dữ liệu.
+1. The browser sends the qualifying session cookie on the **HTTP WebSocket handshake**.
+2. Spring Security processes the HTTP request, authenticates the session, and creates an `Authentication`/`Principal`.
+3. Spring WebSocket takes the principal from the authenticated HTTP request and binds it to the **WebSocket session**.
+4. When using Spring STOMP Messaging, this principal is propagated into the **inbound message context**.
+5. The application can receive `Principal` in `@MessageMapping` methods and use it to check data permissions.
 
-Nhưng kế thừa danh tính **không** có nghĩa kết nối được phép làm tất cả:
+However, inheriting identity **does not** mean the connection is allowed to do everything:
 
-- HTTP 101 chỉ cho thấy WebSocket transport được thiết lập.
-- STOMP `CONNECT` còn có kiểm tra riêng, trong đó Spring Security Messaging có thể yêu cầu CSRF token.
-- STOMP `SEND` và `SUBSCRIBE` phải có message authorization theo type/destination.
-- Việc sửa một đơn hàng phải được kiểm tra theo principal, object ID và tenant ở backend.
-- Một WebSocket đã mở từ trước không mặc nhiên cập nhật principal/quyền ngay khi user logout hoặc role thay đổi.
+- HTTP 101 only indicates the WebSocket transport was established.
+- STOMP `CONNECT` still has its own checks, where Spring Security Messaging may require a CSRF token.
+- STOMP `SEND` and `SUBSCRIBE` must have message authorization by type/destination.
+- Modifying an order must still be checked by principal, object ID, and tenant on the backend.
+- A previously opened WebSocket does not automatically update its principal/permissions immediately when a user logs out or a role changes.
 
-Đây là bài thuộc chương **WebSocket và STOMP** của `SPRING_SECURITY_HTTP_PROTECTION`. Trong phạm vi mô-đun bảo vệ HTTP và trình duyệt, bài liên hệ authentication, CSRF, CORS và kiểm tra Origin, session protection, HTTP security headers, CSP, HSTS/TLS và HTTP firewall. Ví dụ chính dùng **Spring Security Servlet + STOMP**, đồng thời đối chiếu **WebFlux native WebSocket**.
+This lesson belongs to the **WebSocket and STOMP** chapter of `SPRING_SECURITY_HTTP_PROTECTION`. Within this module protecting HTTP and browsers, the lesson connects authentication, CSRF, CORS and Origin validation, session protection, HTTP security headers, CSP, HSTS/TLS, and HTTP firewall. The main examples use **Spring Security Servlet + STOMP**, while contrasting **WebFlux native WebSocket**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả luồng `HttpServletRequest.getUserPrincipal()` → WebSocket session → STOMP messages → `@MessageMapping Principal`.
-2. Hiểu điều kiện để Spring kế thừa authentication tại HTTP handshake, kể cả session cookie và proxy.
-3. Phân biệt danh tính được **kế thừa từ HTTP** với việc **xác thực token trong STOMP CONNECT**.
-4. Giải thích vì sao `login`, `passcode` hoặc `userId` do client khai trong frame không tự trở thành Spring Security principal.
-5. Dùng `Principal` và `SimpMessagingTemplate.convertAndSendToUser(...)` để gửi thông báo đúng người.
-6. Tách HTTP handshake authentication, CSRF CONNECT, message authorization và object-level authorization.
-7. Kiểm tra logout, role revocation, expiry, reconnect và an toàn của các phiên WebSocket dài hạn.
-8. Áp dụng tương tự trên Reactive bằng `WebSocketSession.getHandshakeInfo().getPrincipal()`, không đồng nhất WebFlux native với STOMP broker Servlet.
-9. Thiết kế kiểm thử positive/negative cho identity inheritance, forged user headers và quyền truy cập dữ liệu.
+1. Describe the flow `HttpServletRequest.getUserPrincipal()` → WebSocket session → STOMP messages → `@MessageMapping Principal`.
+2. Understand the prerequisites for Spring to inherit authentication at the HTTP handshake, including session cookies and proxies.
+3. Distinguish identity **inherited from HTTP** from **token authentication inside STOMP CONNECT**.
+4. Explain why client-declared `login`, `passcode`, or `userId` in a frame does not automatically become a Spring Security principal.
+5. Use `Principal` and `SimpMessagingTemplate.convertAndSendToUser(...)` to send notifications to the right person.
+6. Separate HTTP handshake authentication, CSRF CONNECT, message authorization, and object-level authorization.
+7. Test logout, role revocation, expiry, reconnect, and safety of long-lived WebSocket sessions.
+8. Apply the equivalent in Reactive using `WebSocketSession.getHandshakeInfo().getPrincipal()`, without equating native WebFlux with a Servlet STOMP broker.
+9. Design positive/negative tests for identity inheritance, forged user headers, and data access permissions.
 
-Tên miền `example.com` trong tài liệu là minh họa, không phải endpoint có sẵn.
+The `example.com` domain names in this document are illustrative, not live endpoints.
 
-## 2. Bốn khái niệm cần phân biệt
+## 2. Four Concepts to Distinguish
 
-| Khái niệm | Vai trò | Có được kế thừa tự động không? |
+| Concept | Role | Automatically Inherited? |
 | --- | --- | --- |
-| **HTTP authentication** | Xác minh danh tính trên request bắt tay, thông qua session cookie, HTTP credentials hoặc cơ chế khác đã cấu hình | Là nguồn chính của principal trong mô hình mặc định |
-| **WebSocket session principal** | Danh tính gắn với WebSocket connection sau handshake | Spring WebSocket thường lấy từ authenticated HTTP request |
-| **STOMP message principal** | Danh tính mà Spring Messaging nhìn thấy khi xử lý inbound frames | Thường gắn với principal của WebSocket session, trừ khi có cơ chế CONNECT authentication tùy biến |
-| **Authorization** | Kiểm tra user được SEND/SUBSCRIBE và truy cập object nào | **Không được cấp tất cả chỉ vì principal tồn tại** |
+| **HTTP authentication** | Verifies identity on the handshake request via session cookie, HTTP credentials, or another configured mechanism | Main source of principal in the default model |
+| **WebSocket session principal** | Identity attached to the WebSocket connection after handshake | Spring WebSocket usually copies it from the authenticated HTTP request |
+| **STOMP message principal** | Identity Spring Messaging sees when handling inbound frames | Usually bound to the WebSocket session principal unless custom CONNECT authentication exists |
+| **Authorization** | Checks which destinations and objects a user may SEND/SUBSCRIBE and access | **Never granted automatically just because a principal exists** |
 
-**Authentication** trả lời “đây là ai?”. **Authorization** trả lời “người đó được làm gì?”. Principal được truyền từ HTTP giúp tránh phải tin user ID trong từng message, nhưng quyền vẫn phải được kiểm tra đúng tầng.
+**Authentication** answers “who is this?”. **Authorization** answers “what are they allowed to do?”. Propagating the principal from HTTP avoids trusting a user ID in every message, yet permissions still must be checked at the right layers.
 
-### 2.1. Danh tính là server-side, không phải một header tự khai
+### 2.1. Identity Is Server-Side, Not a Self-Declared Header
 
-Một STOMP client có thể gửi:
+A STOMP client can send:
 
 ~~~text
 CONNECT
@@ -67,19 +67,19 @@ passcode:secret
 ^@
 ~~~
 
-Với cấu hình Spring WebSocket Message Broker mặc định, `login` và `passcode` **không tự xác thực user của ứng dụng**. Các trường này có thể liên quan tới giao thức hoặc cấu hình broker relay, nhưng không được coi là bằng chứng caller có role ADMIN. Spring cần một authentication thực sự đã được xác minh.
+With the default Spring WebSocket Message Broker configuration, `login` and `passcode` **do not automatically authenticate an application user**. Those fields may relate to the protocol or broker relay configuration, but they must not be treated as proof that the caller has role ADMIN. Spring requires real verified authentication.
 
-Tương tự, client gửi JSON:
+Similarly, a client sending JSON:
 
 ~~~json
 {"username":"bob","orderId":2002}
 ~~~
 
-không làm connection chuyển principal từ Alice sang Bob. Username trong payload là **dữ liệu không tin cậy**.
+does not switch the connection's principal from Alice to Bob. A username in the payload is **untrusted data**.
 
-## 3. Luồng kế thừa danh tính qua HTTP handshake
+## 3. Identity Inheritance Flow Through the HTTP Handshake
 
-Khi frontend mở WebSocket, browser tạo HTTP handshake (ví dụ HTTP/1.1):
+When the frontend opens a WebSocket, the browser constructs an HTTP handshake (for example HTTP/1.1):
 
 ~~~http
 GET /ws HTTP/1.1
@@ -92,47 +92,47 @@ Origin: https://app.example.com
 Cookie: SESSION=<alice-session-if-browser-allows>
 ~~~
 
-Luồng logic của Spring có thể hình dung như sau:
+Spring's logical flow can be visualized as follows:
 
 ~~~mermaid
 sequenceDiagram
-    participant UI as Browser ở app.example.com
+    participant UI as Browser at app.example.com
     participant SEC as Spring Security HTTP
     participant HS as WebSocket Handshake
     participant MSG as Spring Messaging / STOMP
     participant APP as @MessageMapping / Service
     UI->>SEC: GET /ws + Upgrade + Origin + Cookie
-    SEC->>SEC: Đọc session và xác thực Alice
-    SEC->>HS: Request đã có Principal Alice
-    HS->>HS: Kiểm tra Origin + tạo WebSocket session
+    SEC->>SEC: Read session and authenticate Alice
+    SEC->>HS: Request now has Principal Alice
+    HS->>HS: Check Origin + create WebSocket session
     HS-->>UI: 101 Switching Protocols
     UI->>MSG: STOMP CONNECT + CSRF native header
-    MSG->>MSG: Nhận principal Alice và kiểm tra CONNECT
-    MSG-->>UI: CONNECTED nếu hợp lệ
+    MSG->>MSG: Receive principal Alice and validate CONNECT
+    MSG-->>UI: CONNECTED if valid
     UI->>MSG: SEND /app/orders.lookup, orderId=1001
-    MSG->>MSG: Kiểm tra quyền message theo destination
+    MSG->>MSG: Check message permission by destination
     MSG->>APP: Principal Alice + payload
-    APP->>APP: Kiểm tra Alice có quyền với order 1001
-    APP-->>UI: Gửi kết quả tới user destination của Alice
+    APP->>APP: Check Alice has permission for order 1001
+    APP-->>UI: Send result to Alice's user destination
 ~~~
 
-### 3.1. Từng chặng có trách nhiệm khác nhau
+### 3.1. Each Stage Has a Distinct Responsibility
 
-**Chặng A — HTTP request:** request `GET /ws` đi qua các HTTP filters của Spring Security. Nếu ứng dụng dùng session và cookie hợp lệ, Spring Security có thể xác thực user bằng session có sẵn. Nếu dùng bearer HTTP authentication, cơ chế xác thực token cũng phải chạy ở handshake.
+**Stage A — HTTP request:** the `GET /ws` request passes through Spring Security's HTTP filters. If the app uses sessions and a valid cookie, Spring Security can authenticate the user via the existing session. If using HTTP bearer authentication, token verification must also run at the handshake.
 
-**Chặng B — WebSocket handshake:** Spring WebSocket xử lý upgrade. `DefaultHandshakeHandler` thường sử dụng `Principal` có sẵn của request, thay vì lấy một username tự khai trong STOMP frame. Origin validation của endpoint cũng phải được áp dụng.
+**Stage B — WebSocket handshake:** Spring WebSocket handles the upgrade. `DefaultHandshakeHandler` typically uses the `Principal` already present on the request, rather than taking a self-declared username from a STOMP frame. Endpoint Origin validation must also be enforced.
 
-**Chặng C — WebSocket session:** principal gắn với session WebSocket. WebSocket có thể sống qua nhiều message mà không tái thực hiện HTTP authentication cho từng frame.
+**Stage C — WebSocket session:** the principal is bound to the WebSocket session. The WebSocket can remain alive across many messages without re-running HTTP authentication per frame.
 
-**Chặng D — STOMP CONNECT:** Spring Messaging chuyển frame thành message inbound. Với Spring Security WebSocket Messaging, CONNECT còn chịu cơ chế CSRF và authorization phù hợp; việc HTTP 101 thành công không đủ để kết luận CONNECT được phép.
+**Stage D — STOMP CONNECT:** Spring Messaging converts frames into inbound messages. With Spring Security WebSocket Messaging, CONNECT is also subject to CSRF and appropriate authorization; HTTP 101 succeeding is not enough to conclude CONNECT is allowed.
 
-**Chặng E — SEND/SUBSCRIBE:** message được kiểm tra quyền theo destination/type. Controller/service nhận principal server-side và tự thực hiện object/tenant authorization.
+**Stage E — SEND/SUBSCRIBE:** messages are checked for permissions by destination/type. Controllers/services receive the server-side principal and enforce object/tenant authorization themselves.
 
-**Chặng F — phát dữ liệu:** application/broker phải gửi message tới đúng session/user/subscription, không vô tình phát dữ liệu cá nhân lên topic mà user khác có thể subscribe.
+**Stage F — broadcasting data:** the application/broker must send messages to the right session/user/subscription, never accidentally broadcasting private data to a topic other users can subscribe to.
 
-### 3.2. HTTP 101 không chứng minh STOMP đã authenticated
+### 3.2. HTTP 101 Does Not Prove STOMP Is Authenticated
 
-Một response:
+A response:
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -141,33 +141,33 @@ Connection: Upgrade
 Sec-WebSocket-Accept: <server-generated-value>
 ~~~
 
-chỉ kết thúc bước nâng cấp giao thức WebSocket. Sau đó client còn phải nói STOMP đúng cách, chẳng hạn gửi `CONNECT`; nếu CSRF token hoặc quyền không hợp lệ, server có thể phản hồi STOMP `ERROR` hoặc đóng kết nối.
+only completes the WebSocket protocol upgrade step. Afterward, the client still has to speak STOMP properly, such as sending `CONNECT`; if the CSRF token or permissions are invalid, the server may reply with STOMP `ERROR` or close the connection.
 
-**Phân biệt ba kết quả:** “socket mở”, “STOMP CONNECTED” và “lệnh nghiệp vụ được xử lý thành công” là ba mốc khác nhau.
+**Distinguish three outcomes:** “socket opened,” “STOMP CONNECTED,” and “business command processed successfully” are three separate milestones.
 
-## 4. Cookie và authentication trong HTTP handshake
+## 4. Cookies and Authentication in the HTTP Handshake
 
-### 4.1. Một session cookie có thể đủ để nhận diện user
+### 4.1. A Session Cookie Can Suffice to Identify the User
 
-Sau khi đăng nhập thành công, server có thể phát:
+After a successful login, the server may issue:
 
 ~~~http
 Set-Cookie: SESSION=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Khi browser kết nối `wss://api.example.com/ws`, cookie được gửi **nếu** phù hợp với Domain/Path, `Secure`, `SameSite` và các hạn chế riêng tư của browser.
+When the browser connects to `wss://api.example.com/ws`, the cookie is sent **if** it satisfies Domain/Path, `Secure`, `SameSite`, and browser privacy restrictions.
 
-- `HttpOnly` ngăn script lấy cookie qua `document.cookie`; nó **không ngăn** browser gửi cookie.
-- `Secure` hỗ trợ giới hạn cookie vào kết nối bảo mật phù hợp.
-- `SameSite=Lax` thường không ngăn request **same-site** phù hợp giữa hai subdomain HTTPS thuộc `example.com`.
-- Nếu frontend và API nằm ở **cross-site** khác nhau, browser có thể chặn third-party cookies hoặc yêu cầu thuộc tính cookie phù hợp.
-- `Origin` của handshake mô tả trang khởi tạo script, **không phải** một user ID.
+- `HttpOnly` prevents scripts from reading the cookie via `document.cookie`; it **does not prevent** the browser from sending the cookie.
+- `Secure` helps restrict the cookie to appropriately encrypted connections.
+- `SameSite=Lax` generally does not block qualifying **same-site** requests between two HTTPS subdomains under `example.com`.
+- If the frontend and API are **cross-site**, the browser may block third-party cookies or require appropriate cookie attributes.
+- Handshake `Origin` describes the script-initiating page, **not** a user ID.
 
-Một cookie có thể được browser gửi mà frontend JavaScript **không đọc được**. Đây là hành vi mong muốn với session cookie `HttpOnly`.
+A cookie can be sent by the browser while frontend JavaScript **cannot read it**. This is the intended behavior for `HttpOnly` session cookies.
 
-### 4.2. Browser WebSocket constructor không có credentials option như Fetch
+### 4.2. Browser WebSocket Constructor Has No Credentials Option Like Fetch
 
-Với HTTP Fetch cross-origin:
+With cross-origin HTTP Fetch:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/me", {
@@ -175,10 +175,10 @@ const response = await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-Nhưng WebSocket constructor **không** nhận một object `credentials` hoặc `headers` tùy ý:
+Yet the WebSocket constructor **does not** accept a `credentials` or arbitrary `headers` object:
 
 ~~~javascript
-// Không phải API WebSocket chuẩn trong browser:
+// NOT standard WebSocket API in browsers:
 new WebSocket("wss://api.example.com/ws", {
   credentials: "include",
   headers: {
@@ -187,34 +187,34 @@ new WebSocket("wss://api.example.com/ws", {
 });
 ~~~
 
-Browser quản lý cookie handshake theo policy của nó. Nếu không nhận được principal, đừng “sửa” bằng một WebSocket option không tồn tại; hãy kiểm tra cookie, HTTP auth, TLS, proxy và SecurityFilterChain.
+The browser manages handshake cookies per its own policy. If no principal is received, do not try to "fix" it with a nonexistent WebSocket option; inspect cookies, HTTP auth, TLS, proxy, and SecurityFilterChain.
 
-### 4.3. Same-origin khác same-site
+### 4.3. Same-Origin Differs from Same-Site
 
-Trang `https://app.example.com` và API `https://api.example.com`:
+Frontend `https://app.example.com` and API `https://api.example.com`:
 
-- **Khác origin** vì host khác.
-- Thường **same-site** vì cùng scheme HTTPS và registrable domain.
-- Có thể chia sẻ browser-managed credentials theo cookie policy, nhưng **không** mặc nhiên cùng mức độ tin cậy.
+- **Cross-origin** because the hosts differ.
+- Usually **same-site** because they share the HTTPS scheme and registrable domain.
+- May share browser-managed credentials per cookie policy, yet **do not** automatically share the same trust level.
 
-Một trang không tin cậy tại `https://usercontent.example.com` cũng có thể cùng site. Vì vậy `SameSite=Lax` không thay thế **Origin allowlist ở WebSocket handshake**, CSRF CONNECT và object authorization.
+An untrusted page at `https://usercontent.example.com` can also be same-site. Therefore `SameSite=Lax` does not replace **WebSocket handshake Origin allowlist**, CSRF CONNECT, and object authorization.
 
-### 4.4. Không đưa session ID vào URL để tránh cấu hình cookie
+### 4.4. Do Not Put Session IDs in the URL to Bypass Cookie Config
 
-Phản ví dụ:
+Anti-example:
 
 ~~~javascript
-// Không khuyến nghị:
+// Not recommended:
 new WebSocket(
   "wss://api.example.com/ws?sessionId=<sensitive-session-id>"
 );
 ~~~
 
-Token hoặc session ID trong query string dễ bị log ở reverse proxy, access logs, monitoring và hệ thống tracing. Nếu hệ thống sử dụng ticket ngắn hạn cho WebSocket, phải thiết kế phát hành, TTL, dùng một lần, binding và redaction logs rất chặt, không thay bằng session ID dài hạn.
+Tokens or session IDs in query strings easily get logged in reverse proxies, access logs, monitoring, and tracing systems. If the system uses short-lived tickets for WebSocket, design issuance, TTL, single-use, binding, and log redaction strictly, rather than substituting a long-lived session ID.
 
-## 5. Spring Security Servlet: yêu cầu authentication tại handshake
+## 5. Spring Security Servlet: Requiring Authentication at Handshake
 
-Giả sử ứng dụng dùng Spring MVC, Spring Security và session-based login. Một `SecurityFilterChain` đơn giản:
+Suppose the app uses Spring MVC, Spring Security, and session-based login. A simple `SecurityFilterChain`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -241,32 +241,32 @@ class HttpHandshakeSecurityConfiguration {
 }
 ~~~
 
-### 5.1. Những gì rule này bảo đảm
+### 5.1. What This Rule Guarantees
 
-- HTTP handshake tới `/ws` yêu cầu user được Spring Security xác thực.
-- Nếu bật SockJS, matcher `/ws/**` giúp bao phủ những HTTP transport paths nằm dưới endpoint.
-- API lấy CSRF token `/api/csrf` trong ví dụ cũng yêu cầu authenticated user.
-- `formLogin` là một mô hình đăng nhập dựa trên phiên; một ứng dụng thật còn cần user store, login UI và cấu hình HTTP CORS cho REST endpoints khác origin.
+- The HTTP handshake to `/ws` requires the user to be authenticated by Spring Security.
+- If SockJS is enabled, the `/ws/**` matcher helps cover HTTP transport paths underneath the endpoint.
+- The CSRF token API `/api/csrf` in the example also requires an authenticated user.
+- `formLogin` is a session-based login model; a real application also needs a user store, login UI, and HTTP CORS configuration for cross-origin REST endpoints.
 
-### 5.2. Những gì rule này không bảo đảm
+### 5.2. What This Rule Does Not Guarantee
 
-- `authenticated()` không tạo WebSocket origin allowlist.
-- HTTP authorization không quyết định user được `SEND` hoặc `SUBSCRIBE` tới destination nào.
-- Nó không làm CSRF token tự xuất hiện trong STOMP CONNECT.
-- Nó không ngăn user hợp lệ truy vấn order của người khác.
-- Nó không bảo đảm socket bị đóng tức thì khi user logout trên một HTTP request khác.
+- `authenticated()` does not create a WebSocket Origin allowlist.
+- HTTP authorization does not determine which destinations a user can `SEND` or `SUBSCRIBE` to.
+- It does not automatically put a CSRF token into STOMP CONNECT.
+- It does not stop a valid user from querying someone else's order.
+- It does not guarantee the socket closes immediately when the user logs out on another HTTP request.
 
-**HTTP authentication là bước đầu để có principal, không phải hệ thống phân quyền realtime hoàn chỉnh.**
+**HTTP authentication is the first step to obtain a principal, not a complete realtime authorization system.**
 
-### 5.3. Khi handshake không đi qua đúng SecurityFilterChain
+### 5.3. When the Handshake Misses the Intended SecurityFilterChain
 
-Nếu có nhiều `SecurityFilterChain` dùng `securityMatcher`, cấu hình `@Order`, hoặc một gateway trả response trước Spring Security, request `GET /ws` có thể đi qua một policy khác dự kiến.
+If there are multiple `SecurityFilterChain` beans using `securityMatcher`, `@Order` configuration, or a gateway responding before Spring Security, `GET /ws` may traverse a different policy than expected.
 
-Hãy kiểm tra HTTP method/path **thực tế** của handshake và SockJS fallback; không chỉ xem tên endpoint trong code. Một cấu hình sai có thể tạo HTTP 101 từ một connection anonymous, dẫn đến `Principal` trong STOMP bị null.
+Verify the **actual** HTTP method/path of the handshake and SockJS fallbacks, not just the endpoint name in code. A misconfiguration can yield HTTP 101 on an anonymous connection, resulting in a null `Principal` inside STOMP.
 
-## 6. Spring STOMP endpoint: giữ principal gắn với WebSocket session
+## 6. Spring STOMP Endpoint: Keeping the Principal Bound to the WebSocket Session
 
-Đăng ký endpoint dùng STOMP broker:
+Registering an endpoint with the STOMP broker:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -295,45 +295,45 @@ class RealtimeWebSocketConfiguration
 }
 ~~~
 
-### 6.1. DefaultHandshakeHandler sử dụng principal từ request
+### 6.1. DefaultHandshakeHandler Uses the Principal from the Request
 
-Trong mô hình mặc định, Spring WebSocket xác định user của WebSocket session từ `Principal` đã gắn với HTTP request. Vì vậy khi Spring Security xác thực Alice tại HTTP handshake, WebSocket session thường mang principal Alice.
+In the default model, Spring WebSocket determines the WebSocket session's user from the `Principal` already attached to the HTTP request. Thus when Spring Security authenticates Alice during the HTTP handshake, the WebSocket session normally carries principal Alice.
 
-Không cần gửi lại một trường `username:alice` trong mỗi frame để “truyền danh tính”. Làm vậy còn nguy hiểm nếu server tin dữ liệu do client tự khai.
+There is no need to re-send a `username:alice` field in every frame to “pass identity.” Doing so is also dangerous if the server trusts client-declared data.
 
-Nếu cần tùy biến handshake, hãy phân biệt:
+If handshake customization is needed, distinguish:
 
-- **HandshakeInterceptor**: thường dùng để kiểm tra/đưa thêm attributes vào handshake; attributes không tự biến thành authenticated principal.
-- **DefaultHandshakeHandler#determineUser(...)**: có thể được tùy biến để xác định principal, nhưng nên giữ nguồn danh tính được xác thực, không tin raw headers/query parameters.
-- **ChannelInterceptor** trên STOMP inbound: có thể được dùng cho authentication tại CONNECT theo kiến trúc riêng.
+- **HandshakeInterceptor**: typically used to inspect/add attributes to the handshake; attributes do not automatically become an authenticated principal.
+- **DefaultHandshakeHandler#determineUser(...)**: can be customized to determine the principal, but should keep an authenticated identity source rather than trusting raw headers/query parameters.
+- **ChannelInterceptor** on STOMP inbound: can be used for authentication at CONNECT under a dedicated architecture.
 
-**Không tùy tiện override principal từ request đã xác thực** khi không có lý do và kiểm chứng rõ ràng.
+**Never arbitrarily override the principal from an authenticated request** without clear rationale and verification.
 
-### 6.2. Có được coi Origin là principal không?
+### 6.2. Can Origin Be Treated as a Principal?
 
-Không. `Origin: https://app.example.com` là nguồn trang chạy script trong browser. Một non-browser WebSocket client có thể giả Origin. Vì vậy Origin allowlist giúp chống CSWSH nhưng không chứng minh user nào đã đăng nhập, có quyền quản trị hay có quyền đọc tài nguyên.
+No. `Origin: https://app.example.com` is the source page running scripts in a browser. A non-browser WebSocket client can spoof Origin. Hence an Origin allowlist helps prevent CSWSH, yet does not prove which user logged in, whether they hold admin privileges, or whether they can read a resource.
 
-### 6.3. Không tự cho phép mọi origin để “sửa lỗi identity null”
+### 6.3. Do Not Open All Origins to “Fix Null Identity”
 
-Nếu browser không gửi session cookie, việc thay:
+If the browser is not sending the session cookie, replacing:
 
 ~~~java
 .setAllowedOrigins("https://app.example.com")
 ~~~
 
-bằng:
+with:
 
 ~~~java
 .setAllowedOrigins("*")
 ~~~
 
-không làm principal tự xuất hiện. Nó còn tăng bề mặt tấn công CSWSH. Cần kiểm tra session, cookie và authentication path riêng.
+does not make a principal appear. It also increases the CSWSH attack surface. Investigate sessions, cookies, and the authentication path separately.
 
-## 7. Principal đi vào STOMP message controller như thế nào?
+## 7. How Does the Principal Enter the STOMP Message Controller?
 
-Sau handshake, Spring Messaging xử lý các inbound STOMP frames qua client inbound channel. Nếu WebSocket session có principal, messaging context cho phép handler lấy user đã được xác thực.
+After the handshake, Spring Messaging processes inbound STOMP frames through the client inbound channel. If the WebSocket session has a principal, the messaging context lets handlers receive the authenticated user.
 
-Ví dụ client gửi:
+Example client send:
 
 ~~~text
 SEND
@@ -344,7 +344,7 @@ content-type:application/json
 ^@
 ~~~
 
-Server nhận `Principal` như một tham số của `@MessageMapping`:
+The server receives `Principal` as a parameter in `@MessageMapping`:
 
 ~~~java
 import java.security.Principal;
@@ -358,7 +358,7 @@ record OrderLookup(long orderId) {}
 record OrderView(long orderId, String state) {}
 
 interface OrderService {
-    // Implementation xác minh principal được xem order này.
+    // Implementation verifies the principal can view this order.
     OrderView findVisibleOrder(String username, long orderId);
 }
 
@@ -378,10 +378,10 @@ class OrderRealtimeController {
 
     @MessageMapping("/orders.lookup")
     void lookup(@Payload OrderLookup request, Principal principal) {
-        // Principal lấy từ ngữ cảnh WebSocket/STOMP đã xác thực.
+        // Principal comes from the authenticated WebSocket/STOMP context.
         String username = principal.getName();
 
-        // Tầng service phải kiểm tra quyền theo orderId/tenant.
+        // The service layer must check permission by orderId/tenant.
         OrderView order = orders.findVisibleOrder(
             username, request.orderId()
         );
@@ -395,34 +395,34 @@ class OrderRealtimeController {
 }
 ~~~
 
-### 7.1. Điều gì không được tin?
+### 7.1. What Must Not Be Trusted?
 
-Không dùng:
+Do not use:
 
 ~~~java
-// Phản ví dụ: client có thể tự khai username bất kỳ.
+// Anti-example: the client can declare any username.
 @MessageMapping("/orders.lookup")
 void lookup(OrderLookupWithUser request) {
-    String username = request.username(); // Không đáng tin.
+    String username = request.username(); // Untrusted.
 }
 ~~~
 
-Client có thể thay payload, JSON fields hoặc native STOMP headers. **Principal** phải đến từ HTTP authentication hoặc token được kiểm chứng tại CONNECT; service dùng principal đó để kiểm tra quyền trên dữ liệu thật.
+The client can alter payloads, JSON fields, or native STOMP headers. **Principal** must come from HTTP authentication or a token verified at CONNECT; the service uses that principal to check permissions on real data.
 
-### 7.2. Role USER không giải quyết object ownership
+### 7.2. Role USER Does Not Solve Object Ownership
 
-Một Alice hợp lệ có thể cố gửi:
+A legitimate Alice might try sending:
 
 ~~~json
 {"orderId":2002}
 ~~~
 
-trong khi order 2002 thuộc Bob. Dù Alice có role `USER` và được phép SEND tới `/app/orders.lookup`, service vẫn phải từ chối đọc dữ liệu Bob.
+while order 2002 belongs to Bob. Even though Alice has role `USER` and is allowed to SEND to `/app/orders.lookup`, the service must refuse to read Bob's data.
 
-Ví dụ điều kiện nghiệp vụ:
+Example business condition:
 
 ~~~java
-// Pseudocode phần implementation của OrderService:
+// Pseudocode for OrderService implementation:
 Order order = repository.findById(orderId)
     .orElseThrow(NotFoundException::new);
 
@@ -433,11 +433,11 @@ if (!order.ownerUsername().equals(username)) {
 return new OrderView(order.id(), order.state());
 ~~~
 
-Đây là **object-level authorization (BOLA/IDOR prevention)**, không phải trách nhiệm của Origin allowlist hay CSRF token.
+This is **object-level authorization (BOLA/IDOR prevention)**, not the responsibility of the Origin allowlist or CSRF token.
 
-### 7.3. User destinations và convertAndSendToUser
+### 7.3. User Destinations and convertAndSendToUser
 
-Client của Alice có thể subscribe:
+Alice's client can subscribe:
 
 ~~~text
 SUBSCRIBE
@@ -447,7 +447,7 @@ destination:/user/queue/order-results
 ^@
 ~~~
 
-Server dùng:
+The server uses:
 
 ~~~java
 messaging.convertAndSendToUser(
@@ -457,21 +457,21 @@ messaging.convertAndSendToUser(
 );
 ~~~
 
-Spring sử dụng user destination mechanism để giải quyết routing theo principal/session. `SimpUserRegistry` có thể cung cấp thông tin về users và sessions được biết tới trong messaging infrastructure.
+Spring uses the user destination mechanism to resolve routing by principal/session. `SimpUserRegistry` can provide information on users and sessions known to the messaging infrastructure.
 
-Tuy nhiên:
+However:
 
-- User destinations không tự sửa một service trả dữ liệu trái quyền.
-- Đừng phát dữ liệu user riêng vào `/topic/public`.
-- Với nhiều WebSocket connections cùng username, user destination có thể liên quan đến nhiều sessions; cần hiểu semantics phát message của ứng dụng.
-- Với nhiều server instances/external broker, cần cấu hình routing/user registry phù hợp và kiểm thử cluster, không chỉ kiểm thử single-node.
-- Khi gửi dữ liệu riêng, nên xác định rõ gửi **toàn bộ connections của user** hay chỉ một session cụ thể.
+- User destinations do not automatically fix a service returning unauthorized data.
+- Never broadcast private user data onto `/topic/public`.
+- With multiple WebSocket connections sharing the same username, a user destination can involve multiple sessions; understand your application's delivery semantics.
+- With multiple server instances/external brokers, configure appropriate routing/user registries and test in a cluster, not just single-node.
+- When sending private data, clarify whether to send to **all connections of the user** or only a specific session.
 
-## 8. Phân quyền inbound messages bằng Spring Security Messaging
+## 8. Authorizing Inbound Messages with Spring Security Messaging
 
-Principal đã có là điều kiện cần, nhưng vẫn phải quyết định các STOMP destinations nào được phép sử dụng.
+Having a principal is a necessary condition, yet you still must decide which STOMP destinations are allowed.
 
-Ví dụ cấu hình deny-by-default:
+Deny-by-default configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -509,46 +509,46 @@ class StompAuthorizationConfiguration {
 }
 ~~~
 
-### 8.1. Đọc các matcher theo thứ tự
+### 8.1. Reading Matchers in Order
 
-- `nullDestMatcher().authenticated()` yêu cầu principal cho những messages không có destination, ví dụ CONNECT khi đã được xác thực ở handshake.
-- `simpSubscribeDestMatchers("/app/**").denyAll()` chặn client SUBSCRIBE application destinations.
-- `simpSubscribeDestMatchers("/user/queue/order-results")` chỉ cho authenticated subscriptions vào user destination phù hợp.
-- `simpDestMatchers("/app/orders.lookup").hasRole("USER")` chỉ cho SEND tới application command khi role phù hợp.
-- `simpTypeMatchers(MESSAGE, SUBSCRIBE).denyAll()` chặn các client MESSAGE/SUBSCRIBE còn lại.
-- `anyMessage().denyAll()` tránh việc vô tình cho qua các loại message chưa được xét.
+- `nullDestMatcher().authenticated()` requires a principal for messages without a destination, such as CONNECT once authenticated at handshake.
+- `simpSubscribeDestMatchers("/app/**").denyAll()` prevents clients from subscribing to application destinations.
+- `simpSubscribeDestMatchers("/user/queue/order-results")` allows only authenticated subscriptions to the appropriate user destination.
+- `simpDestMatchers("/app/orders.lookup").hasRole("USER")` allows SEND to the application command only with the matching role.
+- `simpTypeMatchers(MESSAGE, SUBSCRIBE).denyAll()` blocks all remaining client MESSAGE/SUBSCRIBE frames.
+- `anyMessage().denyAll()` avoids accidentally letting unexamined message types pass.
 
-**Điểm bảo mật:** không cho client `SEND` thẳng tới broker destination như `/topic/**` nếu message đó phải được handler/service kiểm tra. Cũng không mở toàn bộ `/topic/orders/**` cho mọi authenticated user khi từng topic mang dữ liệu riêng theo order/tenant.
+**Security point:** do not let clients `SEND` directly to broker destinations like `/topic/**` if those messages should be validated by a handler/service. Also do not open all of `/topic/orders/**` to every authenticated user when each topic carries private order/tenant data.
 
-### 8.2. Inbound channel security không tự bảo vệ mọi outbound message
+### 8.2. Inbound Channel Security Does Not Automatically Protect All Outbound Messages
 
-Spring Security Messaging bảo vệ messages **đi vào từ client**. Nếu application tự gửi dữ liệu cá nhân lên một public topic, một rule chặn SEND của client chưa giải quyết việc dữ liệu bị phát nhầm.
+Spring Security Messaging protects messages **coming in from clients**. If the application itself sends personal data onto a public topic, a rule blocking client SENDs does not prevent the mis-broadcast.
 
-Do đó:
+Therefore:
 
-1. Kiểm tra quyền khi SUBSCRIBE vào private destinations.
-2. Kiểm tra quyền và dữ liệu trong `@MessageMapping`/service.
-3. Kiểm soát routing khi server phát message.
-4. Xử lý quyền thay đổi sau khi subscription đã được tạo.
+1. Check permissions when SUBSCRIBING to private destinations.
+2. Check permissions and data inside `@MessageMapping`/service.
+3. Control routing when the server broadcasts messages.
+4. Handle permission changes after a subscription has been created.
 
-### 8.3. SecurityContext ở message handling
+### 8.3. SecurityContext in Message Handling
 
-Trong Spring Security Messaging, principal của inbound message có thể được kết nối với security context phục vụ authorization trên message thread. Nhưng không nên giả định `SecurityContextHolder` của **HTTP request thread** vẫn còn nguyên trong một công việc bất đồng bộ tùy ý.
+In Spring Security Messaging, the inbound message's principal can be wired to the security context for authorization on the message thread. However, do not assume the `SecurityContextHolder` from the **HTTP request thread** remains intact inside arbitrary asynchronous work.
 
-Ưu tiên:
+Prefer:
 
-- Nhận `Principal` hoặc `Authentication` hợp lệ trong handler khi framework hỗ trợ.
-- Truyền danh tính/authorization context một cách tường minh xuống service.
-- Với `@Async`, executor hoặc Reactor, dùng chiến lược truyền security context phù hợp stack, tránh các ThreadLocal cũ hoặc bị tái sử dụng sai.
-- Không tạo một singleton lưu “current username” dùng chung cho mọi WebSocket sessions.
+- Accepting valid `Principal` or `Authentication` in handlers where supported by the framework.
+- Explicitly passing identity/authorization context down to services.
+- For `@Async`, executors, or Reactor, using stack-appropriate security context propagation strategies, avoiding stale or misused ThreadLocals.
+- Never creating a singleton storing a "current username" shared across WebSocket sessions.
 
-## 9. CSRF tại STOMP CONNECT và tính liên tục của session
+## 9. CSRF on STOMP CONNECT and Session Continuity
 
-Trong mô hình Spring Security WebSocket Messaging với `@EnableWebSocketSecurity`, inbound **STOMP CONNECT** cần CSRF token hợp lệ theo cơ chế bảo vệ mặc định tương ứng. Điều này giúp chống một site không tin cậy mở messaging session sử dụng credentials mà browser tự gửi.
+In the Spring Security WebSocket Messaging model with `@EnableWebSocketSecurity`, inbound **STOMP CONNECT** requires a valid CSRF token under the corresponding default protection mechanism. This helps prevent an untrusted site from opening a messaging session using browser-attached credentials.
 
-### 9.1. Hai bước khác nhau
+### 9.1. Two Separate Steps
 
-**Bước 1 — HTTP handshake:**
+**Step 1 — HTTP handshake:**
 
 ~~~http
 GET /ws HTTP/1.1
@@ -559,9 +559,9 @@ Upgrade: websocket
 Connection: Upgrade
 ~~~
 
-Spring Security nhận diện Alice dựa vào cookie/session.
+Spring Security identifies Alice from the cookie/session.
 
-**Bước 2 — STOMP CONNECT:**
+**Step 2 — STOMP CONNECT:**
 
 ~~~text
 CONNECT
@@ -572,11 +572,11 @@ X-CSRF-TOKEN:<valid-token>
 ^@
 ~~~
 
-Token trong CONNECT là **STOMP native header** nằm bên trong WebSocket frame, không phải HTTP request header của handshake. Việc có principal Alice ở handshake không có nghĩa CONNECT không cần CSRF.
+The token in CONNECT is a **STOMP native header** inside a WebSocket frame, not an HTTP request header of the handshake. Having principal Alice at the handshake does not mean CONNECT skips CSRF.
 
-### 9.2. Cấp token qua một HTTP endpoint được bảo vệ
+### 9.2. Issuing the Token via a Protected HTTP Endpoint
 
-Ví dụ một ứng dụng tự tạo endpoint lấy CSRF token để SPA dùng:
+Example application-defined endpoint issuing a CSRF token for an SPA:
 
 ~~~java
 import java.util.Map;
@@ -605,17 +605,17 @@ class CsrfTokenController {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- `/api/csrf` **không tự tồn tại** chỉ vì bật WebSocket; ví dụ phải được triển khai trong ứng dụng.
-- Nếu frontend khác origin, HTTP API cấp token cần có **CORS allowlist độc lập** chỉ cho frontend tin cậy; cấu hình WebSocket `setAllowedOrigins(...)` không tự cấp CORS cho GET này.
-- Token phải lấy từ **đúng session/ngữ cảnh** sẽ dùng cho WebSocket.
-- Spring Security có thể dùng deferred hoặc masked CSRF tokens. Cách phát/đọc token phải phù hợp `CsrfTokenRepository` và `CsrfTokenRequestHandler` thực tế.
-- Không ghi CSRF token/session ID vào logs hoặc để CDN cache dùng chung.
+- `/api/csrf` **does not exist automatically** just because WebSocket is enabled; examples must be implemented in the app.
+- If the frontend is cross-origin, the token-issuing HTTP API needs an **independent CORS allowlist** solely for trusted frontends; WebSocket `setAllowedOrigins(...)` does not grant CORS to this GET.
+- The token must come from the **exact session/context** that will be used for WebSocket.
+- Spring Security may use deferred or masked CSRF tokens. Token issuance/reading must fit the actual `CsrfTokenRepository` and `CsrfTokenRequestHandler`.
+- Never write CSRF tokens/session IDs to logs or let shared CDN caches store them.
 
-### 9.3. Client STOMP gửi token đúng chỗ
+### 9.3. STOMP Client Sending the Token in the Right Place
 
-Ví dụ frontend dùng `@stomp/stompjs`:
+Frontend example using `@stomp/stompjs`:
 
 ~~~javascript
 import { Client } from "@stomp/stompjs";
@@ -627,7 +627,7 @@ async function connectRealtime() {
   );
 
   if (!res.ok) {
-    throw new Error("Không nhận được CSRF token");
+    throw new Error("Failed to obtain CSRF token");
   }
 
   const { headerName, token } = await res.json();
@@ -661,58 +661,58 @@ async function connectRealtime() {
 }
 ~~~
 
-**`connectHeaders` không thêm HTTP headers vào WebSocket handshake.** Nó tạo các native STOMP headers trong CONNECT frame. Browser vẫn tự xử lý Cookie trên handshake.
+**`connectHeaders` does not add HTTP headers to the WebSocket handshake.** It creates native STOMP headers inside the CONNECT frame. The browser still handles Cookies on the handshake itself.
 
-Trong ứng dụng thật còn phải xử lý reconnect sau token rotation, logout/session expiry và lỗi nhận CSRF token, không tái sử dụng token cũ vô hạn.
+In a real app you must also handle reconnecting after token rotation, logout/session expiry, and CSRF token fetch errors, rather than reusing old tokens indefinitely.
 
-### 9.4. Không tắt toàn bộ CSRF để “làm WebSocket chạy”
+### 9.4. Do Not Disable All CSRF to “Make WebSocket Work”
 
-Nếu handshake 101 nhưng CONNECT bị từ chối, hãy kiểm tra token, principal, repository và thứ tự interceptors. Việc tắt HTTP CSRF cho mọi POST/PUT không phải cách đúng để sửa STOMP CONNECT.
+If the handshake returns 101 yet CONNECT is rejected, check the token, principal, repository, and interceptor ordering. Turning off HTTP CSRF for every POST/PUT is the wrong way to fix STOMP CONNECT.
 
-Nếu ứng dụng dùng **SockJS XHR fallback**, một số transport dùng HTTP POST và có thể cần chính sách HTTP CSRF transport riêng. Nếu phải tạo exception, chỉ giới hạn đúng transport paths và **giữ bảo vệ STOMP CONNECT cùng các API nghiệp vụ**.
+If the app uses **SockJS XHR fallback**, some transports use HTTP POST and may need a separate transport HTTP CSRF policy. If an exception must be made, scope it strictly to the exact transport paths and **keep STOMP CONNECT protection and business APIs intact**.
 
-## 10. Khi không có principal ở HTTP handshake
+## 10. When There Is No Principal at the HTTP Handshake
 
-Không phải mọi hệ thống đều dùng session login. Nhiều SPA chỉ có bearer token trong bộ nhớ JavaScript, không có session cookie.
+Not every system uses session login. Many SPAs hold only a bearer token in JavaScript memory with no session cookie.
 
-Browser không cho JavaScript tùy ý thêm HTTP `Authorization` header trong WebSocket constructor:
+Browsers do not let JavaScript arbitrarily add an HTTP `Authorization` header in the WebSocket constructor:
 
 ~~~javascript
-// Không phải API WebSocket browser chuẩn:
+// NOT standard browser WebSocket API:
 new WebSocket("wss://api.example.com/ws", {
   headers: { Authorization: "Bearer <token>" }
 });
 ~~~
 
-Nếu token chỉ được gửi qua STOMP `CONNECT` thì HTTP handshake **chưa có credential để xác thực**.
+If the token is sent only inside STOMP `CONNECT`, then the HTTP handshake **does not yet have credentials to authenticate**.
 
-### 10.1. Hai mô hình cần chọn rõ
+### 10.1. Two Models to Choose Explicitly
 
-| Mô hình | Danh tính đến từ đâu? | Điểm cần kiểm soát |
+| Model | Where Does Identity Come From? | Points to Control |
 | --- | --- | --- |
-| **Kế thừa HTTP** | Spring Security xác thực session/token ngay tại handshake | HTTP `/ws` yêu cầu authenticated; principal tự được dùng trong messaging |
-| **Xác thực tại STOMP CONNECT** | Client gửi bearer token trong native CONNECT header; interceptor kiểm chứng và gắn principal | HTTP handshake policy có thể phải cho qua một phạm vi hẹp trước auth; CONNECT phải bị từ chối nếu token không hợp lệ, trước khi xử lý SEND/SUBSCRIBE |
-| **Vé kết nối riêng** | Server cấp short-lived/one-time ticket theo luồng đã xác thực | TTL, binding, log redaction, replay prevention, verification trước cấp quyền realtime |
+| **HTTP Inheritance** | Spring Security authenticates session/token right at the handshake | HTTP `/ws` requires authenticated; principal is automatically used in messaging |
+| **Authenticate at STOMP CONNECT** | Client sends bearer token in native CONNECT header; interceptor verifies and sets principal | HTTP handshake policy may have to allow a narrow scope pre-auth; CONNECT must reject invalid tokens before processing SEND/SUBSCRIBE |
+| **Dedicated Connection Ticket** | Server issues short-lived/one-time ticket over an authenticated flow | TTL, binding, log redaction, replay prevention, verification before granting realtime access |
 
-**Không được trộn vô thức:** nếu HTTP `SecurityFilterChain` yêu cầu `/ws` authenticated mà client chỉ gửi token ở STOMP CONNECT, connection sẽ bị chặn **trước khi token đến**. Ngược lại, nếu mở anonymous handshake để chờ CONNECT, phải đảm bảo không có message/subscription nhạy cảm nào được chấp nhận trước khi token được xác minh.
+**Do not mix them blindly:** if HTTP `SecurityFilterChain` requires `/ws` to be authenticated while clients only send tokens in STOMP CONNECT, connections will be blocked **before the token arrives**. Conversely, if allowing an anonymous handshake to wait for CONNECT, ensure no sensitive messages/subscriptions are accepted before token verification.
 
-### 10.2. Một ChannelInterceptor xác thực CONNECT cần làm gì?
+### 10.2. What Must a CONNECT-Authenticating ChannelInterceptor Do?
 
-Nếu ứng dụng thật sự chọn bearer-token CONNECT, interceptor phải:
+If an app genuinely chooses bearer-token CONNECT, the interceptor must:
 
-1. Chỉ xử lý inbound `CONNECT` đúng message type.
-2. Trích xuất native header chứa token mà không log token.
-3. Xác minh chữ ký hoặc kiểm tra token tại trusted issuer/introspection, audience, expiry, revocation và scopes.
-4. Tạo một `Authentication` hợp lệ từ kết quả xác minh.
-5. Gắn principal bằng cơ chế tương thích messaging, ví dụ `StompHeaderAccessor#setUser(authentication)`.
-6. Đăng ký interceptor **trước** Spring Security message authorization và CONNECT processing liên quan.
-7. Chặn CONNECT thiếu/sai token bằng lỗi phù hợp.
-8. Xác định rõ cách hết hạn/thu hồi token trên connection lâu dài.
+1. Handle only inbound `CONNECT` matching the right message type.
+2. Extract the native header containing the token without logging the token.
+3. Verify the signature or validate the token against a trusted issuer/introspection, checking audience, expiry, revocation, and scopes.
+4. Build a valid `Authentication` from the verification result.
+5. Attach the principal via a messaging-compatible mechanism, e.g., `StompHeaderAccessor#setUser(authentication)`.
+6. Register the interceptor **before** Spring Security message authorization and related CONNECT processing.
+7. Reject CONNECT with missing/invalid tokens using appropriate errors.
+8. Clearly define how token expiration/revocation is handled on long-lived connections.
 
-Pseudo-code mô tả phần lõi, **không phải bản triển khai để copy vào production**:
+Pseudocode illustrating the core part, **not an implementation to copy into production**:
 
 ~~~java
-// PSEUDOCODE: tokenVerifier cần do ứng dụng triển khai an toàn.
+// PSEUDOCODE: tokenVerifier must be securely implemented by the app.
 Message<?> preSend(Message<?> message, MessageChannel channel) {
     StompHeaderAccessor accessor =
         MessageHeaderAccessor.getAccessor(
@@ -733,55 +733,55 @@ Message<?> preSend(Message<?> message, MessageChannel channel) {
 }
 ~~~
 
-Để biến thành Java chạy được, cần import các lớp Messaging/Security, triển khai `tokenVerifier`, xác định error handling và đăng ký `ChannelInterceptor` thông qua `configureClientInboundChannel` của `WebSocketMessageBrokerConfigurer` với thứ tự phù hợp. Không chấp nhận `login:admin`, `userId` hoặc raw token mà chưa xác minh.
+To make this runnable Java, import the Messaging/Security classes, implement `tokenVerifier`, define error handling, and register the `ChannelInterceptor` via `WebSocketMessageBrokerConfigurer#configureClientInboundChannel` with the proper order. Never accept `login:admin`, `userId`, or raw tokens without verification.
 
-### 10.3. Sự kế thừa HTTP không “thất bại” nếu kiến trúc cố ý xác thực ở CONNECT
+### 10.3. HTTP Inheritance Does Not “Fail” When Architecture Intentionally Authenticates at CONNECT
 
-Ở mô hình token-only, việc handshake không mang principal là **một quyết định kiến trúc**, không phải bằng chứng Spring WebSocket bị lỗi. Điều quan trọng là:
+In a token-only model, the handshake carrying no principal is **an architectural decision**, not proof that Spring WebSocket is broken. What matters is:
 
-- Message layer bắt buộc xác thực trước khi cấp quyền.
-- Kết nối chưa authenticated không được đọc/gửi dữ liệu.
-- Spring Security Messaging phải nhìn thấy `Authentication` đã được kiểm tra.
-- Non-browser client giả Origin không thể vượt qua bước xác thực.
+- The message layer enforces authentication before granting permissions.
+- Unauthenticated connections cannot read/send data.
+- Spring Security Messaging sees the verified `Authentication`.
+- Non-browser clients spoofing Origin cannot bypass authentication.
 
-## 11. Logout, đổi role và session WebSocket dài hạn
+## 11. Logout, Role Changes, and Long-Lived WebSocket Sessions
 
-Đây là phần rất dễ bị hiểu sai khi nói “kế thừa danh tính”.
+This is an area frequently misunderstood when talking about “inheriting identity.”
 
-### 11.1. Principal được gắn lúc thiết lập kết nối
+### 11.1. The Principal Is Attached at Connection Establishment
 
-Giả sử Alice mở WebSocket lúc 09:00. Đến 10:00, admin thu hồi role của Alice hoặc Alice logout HTTP. WebSocket có thể vẫn đang mở và mang principal ban đầu.
+Suppose Alice opens a WebSocket at 09:00. At 10:00, an admin revokes Alice's role or Alice logs out over HTTP. The WebSocket may still be open carrying the initial principal.
 
-Không được mặc định rằng mọi thay đổi ở HTTP session sẽ:
+You must not assume every change to the HTTP session will:
 
-- Tự đóng WebSocket tức thì.
-- Tự cập nhật authorities trong principal đang gắn với connection.
-- Tự thu hồi mọi subscription đã tạo.
-- Tự kiểm tra lại quyền trước mỗi outbound MESSAGE.
+- Close the WebSocket immediately.
+- Automatically update authorities inside the principal attached to the connection.
+- Automatically revoke all created subscriptions.
+- Automatically re-check permissions before every outbound MESSAGE.
 
-### 11.2. Cần chiến lược thu hồi
+### 11.2. A Revocation Strategy Is Needed
 
-Tùy mức độ nhạy cảm, hệ thống có thể:
+Depending on sensitivity, the system can:
 
-1. Khi logout/session invalidation, chủ động đóng WebSocket sessions tương ứng nếu infrastructure hỗ trợ.
-2. Khi quyền phòng/tenant thay đổi, hủy subscription hoặc từ chối những message mới.
-3. Kiểm tra authorization với **quyền hiện tại** ở service trước mỗi hành động nghiệp vụ quan trọng.
-4. Kiểm tra quyền ngay trước khi server phát dữ liệu nhạy cảm, không chỉ lúc SUBSCRIBE.
-5. Giới hạn tuổi connection, thời gian không hoạt động và token TTL.
-6. Buộc reconnect/reauthenticate khi phiên hoặc token hết hiệu lực.
-7. Xử lý multiple sessions của cùng username và cluster node phù hợp.
+1. Upon logout/session invalidation, proactively close corresponding WebSocket sessions if the infrastructure supports it.
+2. When room/tenant permissions change, cancel subscriptions or reject new messages.
+3. Check authorization against **current permissions** in the service before every critical business action.
+4. Check permissions right before the server broadcasts sensitive data, not just at SUBSCRIBE time.
+5. Limit connection age, idle duration, and token TTL.
+6. Force reconnect/reauthentication when the session or token expires.
+7. Handle multiple sessions of the same username and cluster nodes properly.
 
-Spring Session có các khả năng tích hợp với WebSocket trong một số cấu hình, nhưng không nên tuyên bố mọi ứng dụng Spring Security tự đóng socket khi session HTTP hết hạn. Phải cấu hình và test theo kiến trúc thật.
+Spring Session has WebSocket integration capabilities in certain configurations, yet one should not claim every Spring Security app automatically closes sockets when HTTP sessions expire. Configure and test against your real architecture.
 
-### 11.3. Login lại không tự đổi principal của connection cũ
+### 11.3. Re-Logging In Does Not Automatically Change an Old Connection's Principal
 
-Nếu browser kết nối WebSocket khi chưa login (trong hệ thống có cho anonymous handshake), rồi user login qua HTTP ở một tab khác, connection cũ **không tự biến thành kết nối authenticated**. Tùy mô hình, cần đóng và mở kết nối mới hoặc một giao thức reauthentication được thiết kế rõ ràng.
+If a browser connects via WebSocket before logging in (in a system allowing anonymous handshakes), and the user later logs in via HTTP in another tab, the old connection **does not automatically turn into an authenticated connection**. Depending on the model, close and open a new connection or implement an explicitly designed reauthentication protocol.
 
-Cũng không nên tái sử dụng một `SecurityContext` cũ trong background executor sau khi quyền đã bị thu hồi.
+Likewise, never reuse a stale `SecurityContext` in a background executor after permissions have been revoked.
 
-## 12. SockJS fallback: nhiều HTTP requests nhưng cùng mục tiêu identity
+## 12. SockJS Fallback: Multiple HTTP Requests, Same Identity Goal
 
-Khi bật:
+When enabled:
 
 ~~~java
 registry.addEndpoint("/ws")
@@ -789,7 +789,7 @@ registry.addEndpoint("/ws")
     .withSockJS();
 ~~~
 
-SockJS có thể dùng WebSocket hoặc HTTP fallback như XHR streaming/polling. Các đường dẫn có thể gồm:
+SockJS can use WebSocket or HTTP fallbacks like XHR streaming/polling. Paths may include:
 
 ~~~text
 GET  /ws/info
@@ -799,34 +799,34 @@ GET  /ws/<server-id>/<session-id>/xhr_streaming
 ...
 ~~~
 
-Điểm khác native WebSocket: fallback có thể gồm **nhiều HTTP requests**, nên cookies, CORS, CSRF HTTP và authentication của từng transport request có thể ảnh hưởng.
+Difference from native WebSocket: fallbacks can involve **multiple HTTP requests**, so cookies, CORS, HTTP CSRF, and authentication of each transport request can affect behavior.
 
-### 12.1. Những nguy cơ đối với identity continuity
+### 12.1. Risks to Identity Continuity
 
-- Cookie không được browser gửi trên XHR fallback dù native WebSocket vẫn hoạt động.
-- Một gateway yêu cầu auth trên `/ws/info` hoặc POST transport theo cách khác `/ws`.
-- Load balancer điều phối request của cùng SockJS session tới nhiều nodes không chia sẻ trạng thái phù hợp.
-- Một custom HTTP filter tạo principal khác nhau giữa các transport paths.
-- Logout/session invalidation xảy ra khi transport đang hoạt động.
-- HTTP CORS processor ở gateway chặn preflight của SockJS trước khi Spring nhận request.
+- Cookies are not sent by the browser on XHR fallback even while native WebSocket works.
+- A gateway enforces auth on `/ws/info` or POST transports differently from `/ws`.
+- A load balancer routes requests of the same SockJS session to multiple nodes that do not share state properly.
+- A custom HTTP filter creates different principals across transport paths.
+- Logout/session invalidation happens while a transport is active.
+- A gateway HTTP CORS processor blocks SockJS preflight before Spring receives the request.
 
-Vì vậy phải test cả **transport path thực tế** và principal trong message handler, không chỉ HTTP 101 trên native WebSocket.
+Therefore test both the **actual transport paths** and the principal inside message handlers, not just HTTP 101 on native WebSocket.
 
-### 12.2. CORS/XHR không phải authentication
+### 12.2. CORS/XHR Is Not Authentication
 
-SockJS HTTP fallback có thể cần `Access-Control-Allow-Origin` và `Access-Control-Allow-Credentials` hợp lệ để browser sử dụng XHR. Nhưng việc ACAO đúng **không chứng minh** request có authenticated principal. Cookie policy, HTTP Security và message authorization vẫn là các lớp độc lập.
+SockJS HTTP fallbacks may need valid `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials` for browsers to use XHR. Yet having valid ACAO **does not prove** the request carries an authenticated principal. Cookie policy, HTTP Security, and message authorization remain independent layers.
 
-### 12.3. Nếu cần ngoại lệ HTTP CSRF cho SockJS
+### 12.3. If HTTP CSRF Exceptions Are Needed for SockJS
 
-Một số SockJS HTTP transports dùng POST. Nếu Spring Security CSRF HTTP bảo vệ POST đó và gây xung đột, phải chỉ tạo ngoại lệ cho **đúng SockJS transport URLs** khi được chứng minh cần thiết. Không tắt toàn bộ HTTP CSRF chỉ để client kết nối được. STOMP CONNECT vẫn cần CSRF tương ứng và mọi message vẫn cần authorization.
+Some SockJS HTTP transports use POST. If Spring Security HTTP CSRF protects that POST and conflicts, create an exception strictly for **the exact SockJS transport URLs** only when proven necessary. Do not disable all HTTP CSRF just to let clients connect. STOMP CONNECT still needs corresponding CSRF and every message still needs authorization.
 
-## 13. WebFlux native WebSocket: principal từ Reactive handshake
+## 13. WebFlux Native WebSocket: Principal from Reactive Handshake
 
-Spring WebFlux có `WebSocketHandler`, `WebSocketSession` và `HandshakeInfo`. Đây là mô hình **native WebSocket**; nó không mặc định sử dụng STOMP broker, `@EnableWebSocketMessageBroker` và `@EnableWebSocketSecurity` như ví dụ Servlet.
+Spring WebFlux has `WebSocketHandler`, `WebSocketSession`, and `HandshakeInfo`. This is a **native WebSocket** model; it does not by default use a STOMP broker, `@EnableWebSocketMessageBroker`, and `@EnableWebSocketSecurity` like the Servlet examples.
 
-### 13.1. ServerHttpSecurity bảo vệ HTTP handshake
+### 13.1. ServerHttpSecurity Protects the HTTP Handshake
 
-Ví dụ yêu cầu authentication cho route:
+Example requiring authentication for the route:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -848,9 +848,9 @@ class ReactiveHandshakeSecurityConfiguration {
 }
 ~~~
 
-Ứng dụng phải cấu hình authentication mechanism phù hợp (ví dụ session login) và handler mapping/adapter cho `/ws`. Rule trên **không tự xác minh origin** hoặc message-level permissions.
+The app must configure an appropriate authentication mechanism (e.g., session login) and handler mapping/adapter for `/ws`. The rule above **does not automatically verify origin** or message-level permissions.
 
-### 13.2. Nhận principal trong WebSocketHandler
+### 13.2. Receiving the Principal in WebSocketHandler
 
 ~~~java
 import java.security.Principal;
@@ -860,7 +860,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.reactive.socket.WebSocketHandler;
 
 interface ReactiveOrderCommands {
-    // Parse, validate và kiểm tra quyền theo principal/object.
+    // Parse, validate, and check permissions by principal/object.
     Mono<Void> validateAuthorizeAndHandle(
         Principal principal,
         String messageText
@@ -886,71 +886,71 @@ class AuthorizedReactiveWebSocketHandler {
 }
 ~~~
 
-`session.getHandshakeInfo().getPrincipal()` trả về principal của handshake trong mô hình WebFlux phù hợp. Không dùng một `ThreadLocal` Servlet để suy ra danh tính trong Reactive pipeline.
+`session.getHandshakeInfo().getPrincipal()` returns the handshake principal in the appropriate WebFlux model. Never use a Servlet `ThreadLocal` to infer identity inside a Reactive pipeline.
 
-Đây là **khung minh họa** chưa gồm `HandlerMapping`, `WebSocketHandlerAdapter`, response `session.send(...)`, backpressure và giới hạn payload. `ReactiveOrderCommands` phải kiểm tra quyền từng message, không chỉ dựa vào authenticated principal.
+This is an **illustrative skeleton** missing `HandlerMapping`, `WebSocketHandlerAdapter`, `session.send(...)` responses, backpressure, and payload limits. `ReactiveOrderCommands` must check permissions on every message, not rely solely on an authenticated principal.
 
-### 13.3. Origin validation vẫn là cơ chế độc lập
+### 13.3. Origin Validation Remains an Independent Mechanism
 
-Một WebFlux endpoint native nên kiểm tra Origin handshake qua cơ chế phù hợp của stack, ví dụ một WebFilter cho route riêng, và thực thi HTTP authentication.
+A native WebFlux endpoint should validate the handshake Origin through a stack-appropriate mechanism, such as a route-specific WebFilter, alongside enforcing HTTP authentication.
 
 ~~~java
-// Policy minh họa, không phải authentication:
+// Illustrative policy, not authentication:
 boolean acceptedOrigin =
     "https://app.example.com".equals(origin);
 ~~~
 
-Nếu có user-controlled subdomain hoặc client không phải browser, hãy thiết kế trust boundary thích hợp; đừng phản chiếu Origin tùy ý, và đừng coi Origin hợp lệ đồng nghĩa principal tồn tại.
+If there are user-controlled subdomains or non-browser clients, design appropriate trust boundaries; never reflect Origin arbitrarily, and never treat a valid Origin as meaning a principal exists.
 
-### 13.4. Reactive security context không phải Servlet ThreadLocal
+### 13.4. Reactive Security Context Is Not Servlet ThreadLocal
 
-Với Reactor, security context được truyền qua reactive context theo cơ chế Spring Security Reactive, không nên dựa vào `SecurityContextHolder` của thread HTTP Servlet. Khi thiết kế handler, nhận principal qua `HandshakeInfo` và truyền vào service là một cách trực quan, giúp tránh nhầm principal giữa requests và threads.
+With Reactor, the security context travels through the reactive context via Spring Security Reactive mechanisms, rather than relying on the HTTP Servlet thread's `SecurityContextHolder`. When designing handlers, retrieving the principal from `HandshakeInfo` and passing it into services is straightforward and avoids mixing up principals across requests and threads.
 
-## 14. Ma trận kiểm thử việc kế thừa danh tính
+## 14. Test Matrix for Identity Inheritance
 
-Một bộ test tốt cần chứng minh **đúng principal xuất hiện** và **principal không bị client thay thế**, đồng thời kiểm tra authorization độc lập.
+A solid test suite needs to prove **the right principal appears** and **the principal cannot be replaced by the client**, while independently verifying authorization.
 
-| Mã | Tình huống | Kỳ vọng |
+| Code | Scenario | Expectation |
 | --- | --- | --- |
-| H1 | User Alice đăng nhập HTTP, handshake cùng cookie hợp lệ | Socket được mở; principal của connection là Alice |
-| H2 | Anonymous handshake khi `/ws` yêu cầu auth | Bị từ chối HTTP (401/redirect tùy entry point) |
-| H3 | Cookie hết hạn/không hợp lệ | Không có authenticated principal; handshake bị từ chối nếu yêu cầu |
-| H4 | Origin lạ, cookie Alice hợp lệ | Bị WebSocket Origin policy từ chối |
-| H5 | Origin app nhưng non-browser client không có auth | Không được dùng Origin để bypass HTTP authentication |
-| C1 | Handshake Alice, CONNECT có CSRF đúng | CONNECTED theo policy |
-| C2 | Handshake Alice, CONNECT thiếu/sai CSRF token | CONNECT bị từ chối khi protection bật |
-| M1 | Alice gửi SEND hợp lệ tới `/app/orders.lookup` | `@MessageMapping Principal#getName()` là Alice |
-| M2 | Alice gửi `username:bob` trong payload/STOMP header | Principal vẫn là Alice, không được xem order của Bob |
-| M3 | Alice SEND tới broker `/topic/**` trực tiếp | Bị inbound message authorization từ chối |
-| M4 | Alice SUBSCRIBE private destination của Bob | Bị subscription/object ACL từ chối |
-| M5 | Alice hỏi order 2002 của Bob dù role USER | Bị service ownership check từ chối |
-| L1 | Alice logout HTTP, connection cũ còn mở | Thu hồi/đóng hoặc revalidate quyền theo chính sách, không phát dữ liệu trái quyền |
-| L2 | Role của Alice bị thu hồi | Quyền mới có hiệu lực với hành động/phát dữ liệu nhạy cảm |
-| L3 | Login mới ở tab khác khi socket cũ anonymous | Socket cũ không tự kế thừa principal mới |
-| S1 | SockJS XHR fallback với session hợp lệ | Messaging principal đúng như HTTP identity; CORS/CSRF HTTP xử lý đúng |
-| R1 | WebFlux WebSocket authenticated | `HandshakeInfo#getPrincipal()` cung cấp principal phù hợp |
-| R2 | WebFlux message chứa userId giả | Handler/service vẫn dùng principal server-side |
+| H1 | User Alice logs in via HTTP, handshake with valid cookie | Socket opens; connection principal is Alice |
+| H2 | Anonymous handshake when `/ws` requires auth | Rejected via HTTP (401/redirect depending on entry point) |
+| H3 | Expired/invalid cookie | No authenticated principal; handshake rejected if required |
+| H4 | Unfamiliar Origin, valid Alice cookie | Rejected by WebSocket Origin policy |
+| H5 | App Origin yet non-browser client has no auth | Cannot use Origin to bypass HTTP authentication |
+| C1 | Alice handshake, CONNECT has right CSRF | CONNECTED per policy |
+| C2 | Alice handshake, CONNECT missing/wrong CSRF token | CONNECT rejected when protection enabled |
+| M1 | Alice sends valid SEND to `/app/orders.lookup` | `@MessageMapping Principal#getName()` is Alice |
+| M2 | Alice sends `username:bob` in payload/STOMP header | Principal remains Alice, cannot read Bob's order |
+| M3 | Alice SENDs directly to broker `/topic/**` | Rejected by inbound message authorization |
+| M4 | Alice SUBSCRIBEs to Bob's private destination | Rejected by subscription/object ACL |
+| M5 | Alice asks for Bob's order 2002 despite role USER | Rejected by service ownership check |
+| L1 | Alice logs out over HTTP while old connection stays open | Revoked/closed or revalidated per policy, no unauthorized data broadcast |
+| L2 | Alice's role is revoked | New permissions take effect for sensitive actions/data broadcasts |
+| L3 | New login in another tab while old socket is anonymous | Old socket does not automatically inherit new principal |
+| S1 | SockJS XHR fallback with valid session | Messaging principal matches HTTP identity; CORS/HTTP CSRF handled properly |
+| R1 | Authenticated WebFlux WebSocket | `HandshakeInfo#getPrincipal()` provides matching principal |
+| R2 | WebFlux message contains spoofed userId | Handler/service still uses server-side principal |
 
-### 14.1. Test cần kiểm tra dữ liệu, không chỉ status
+### 14.1. Tests Must Verify Data, Not Just Status
 
-Một test SEND tới order của Bob cần khẳng định:
+A test sending to Bob's order needs to assert:
 
-1. Server không trả private order data cho Alice.
-2. Không có thông điệp được phát nhầm đến topic/session của Alice.
-3. Không có side effect làm sửa dữ liệu Bob.
-4. Audit/log nhận diện đúng principal Alice và request bị từ chối.
+1. The server does not return private order data to Alice.
+2. No messages are mistakenly broadcast to Alice's topic/session.
+3. No side effects modify Bob's data.
+4. Audit/logs correctly identify principal Alice and the rejected request.
 
-Chỉ nhận STOMP `ERROR` nhưng vẫn đã phát dữ liệu ra broker là một thất bại bảo mật.
+Receiving only STOMP `ERROR` while data was still broadcast to the broker is a security failure.
 
-## 15. Kiểm thử tích hợp Servlet: handshake và STOMP frames
+## 15. Servlet Integration Testing: Handshake and STOMP Frames
 
-### 15.1. MockMvc không thay thế WebSocketStompClient
+### 15.1. MockMvc Does Not Replace WebSocketStompClient
 
-`MockMvc` có thể giúp test HTTP login, HTTP SecurityFilterChain và endpoint cấp CSRF token. Nhưng nó không mô phỏng đầy đủ WebSocket handshake upgrade cùng STOMP CONNECT/SEND/SUBSCRIBE.
+`MockMvc` can help test HTTP login, HTTP SecurityFilterChain, and CSRF token endpoints. Yet it does not fully simulate a WebSocket handshake upgrade with STOMP CONNECT/SEND/SUBSCRIBE.
 
-Để kiểm thử kế thừa identity end-to-end, dùng ứng dụng chạy trên test port với client như `WebSocketStompClient` + `StandardWebSocketClient`, truyền session cookie trong handshake và CSRF token trong STOMP CONNECT.
+To test identity inheritance end-to-end, run the app on a test port with a client like `WebSocketStompClient` + `StandardWebSocketClient`, passing the session cookie in the handshake and the CSRF token in STOMP CONNECT.
 
-Ví dụ phần khởi tạo request test minh họa:
+Illustrative test request setup example:
 
 ~~~java
 import org.springframework.http.HttpHeaders;
@@ -959,8 +959,8 @@ import org.springframework.web.socket.messaging.WebSocketStompClient;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.messaging.simp.stomp.StompHeaders;
 
-// Pseudocode minh họa dữ liệu đầu vào test:
-// sessionCookie và csrfToken phải được cấp từ cùng phiên test.
+// Pseudocode illustrating test input data:
+// sessionCookie and csrfToken must be issued from the same test session.
 WebSocketStompClient client = new WebSocketStompClient(
     new StandardWebSocketClient()
 );
@@ -973,82 +973,82 @@ StompHeaders connectHeaders = new StompHeaders();
 connectHeaders.add("X-CSRF-TOKEN", csrfToken);
 
 // connectAsync(uri, handshakeHeaders, connectHeaders, handler)
-// rồi chờ CONNECTED/ERROR, xác minh Principal trong @MessageMapping.
+// then await CONNECTED/ERROR, verify Principal in @MessageMapping.
 ~~~
 
-Đoạn code trên là **skeleton tích hợp**, không phải một test có thể chạy ngay: cần tạo server thật, handler STOMP, session/token hợp lệ, timeout và assertions. Khi test trên nhiều framework versions, phương thức connect/cấu hình client có thể khác.
+The snippet above is an **integration skeleton**, not an immediately runnable test: you need a real server, STOMP handlers, valid sessions/tokens, timeouts, and assertions. Across framework versions, connect methods/client configuration may vary.
 
-### 15.2. Trình tự test có ý nghĩa
+### 15.2. Meaningful Test Sequence
 
 ~~~text
-Given: user alice đăng nhập ở HTTP, có session cookie và CSRF token.
+Given: user alice is logged in over HTTP, has session cookie and CSRF token.
 When:
-  1) Mở WebSocket với Origin app và Cookie phiên Alice.
-  2) STOMP CONNECT với CSRF token tương ứng.
-  3) Client SEND tới /app/orders.lookup với orderId của Alice.
+  1) Open WebSocket with app Origin and Alice's session Cookie.
+  2) STOMP CONNECT with matching CSRF token.
+  3) Client SEND to /app/orders.lookup with Alice's orderId.
 Then:
-  - HTTP handshake thành công.
+  - HTTP handshake succeeds.
   - STOMP CONNECTED.
-  - Handler nhìn thấy Principal alice.
-  - Result được route đúng tới user destination Alice.
+  - Handler sees Principal alice.
+  - Result is routed properly to Alice's user destination.
 
 Negative:
-  4) Cùng handshake Alice nhưng client khai username=bob.
-     -> Principal không đổi; không đọc được data Bob.
-  5) Handshake không Cookie.
-     -> Bị HTTP authentication chặn.
-  6) Cookie hợp lệ nhưng Origin bị từ chối.
-     -> Bị handshake origin policy chặn.
-  7) CONNECT sai CSRF.
-     -> Không CONNECTED.
-  8) SUBSCRIBE/SEND trái destination/role.
-     -> Bị message authorization chặn.
+  4) Same Alice handshake yet client claims username=bob.
+     -> Principal unchanged; Bob's data unreadable.
+  5) Handshake without Cookie.
+     -> Blocked by HTTP authentication.
+  6) Valid Cookie yet disallowed Origin.
+     -> Blocked by handshake origin policy.
+  7) CONNECT with wrong CSRF.
+     -> Not CONNECTED.
+  8) SUBSCRIBE/SEND to unauthorized destination/role.
+     -> Blocked by message authorization.
 ~~~
 
-Quan trọng: test Origin negative **với phiên hợp lệ** nếu cần chứng minh Origin validator thật sự hoạt động. Một 401 vì không có cookie chưa chứng minh origin không được phép.
+Important: test negative Origin **with a valid session** if you need to prove the Origin validator genuinely works. A 401 due to a missing cookie does not prove the origin was disallowed.
 
-### 15.3. Xác minh principal không bị giả mạo
+### 15.3. Verifying the Principal Is Not Spoofed
 
-Trong môi trường test, một handler có thể xuất username từ principal của message để so với HTTP user đã login. Tránh xuất principal đầy đủ hoặc dữ liệu nhạy cảm ra public topic; chỉ dùng test destination riêng, hoặc assertions bên trong integration test.
+In a test environment, a handler can emit the username from the message principal to compare against the logged-in HTTP user. Avoid broadcasting full principals or sensitive data onto public topics; use private test destinations or assertions inside the integration test only.
 
-Kiểm tra rằng `SimpMessagingTemplate` không gửi dữ liệu Bob khi Alice cố thay userId trong frame, và không tin STOMP `login`/`passcode` làm role ứng dụng.
+Verify that `SimpMessagingTemplate` never sends Bob's data when Alice tries altering userId in the frame, and never trusts STOMP `login`/`passcode` as an application role.
 
-## 16. Kiểm thử bằng browser và DevTools
+## 16. Testing with Browser and DevTools
 
-### 16.1. Chuẩn bị đúng nguồn của cookie và CSRF token
+### 16.1. Preparing the Right Source for Cookies and CSRF Tokens
 
-Ở frontend `https://app.example.com`, login API bằng cơ chế session hợp lệ, sau đó lấy CSRF token từ endpoint HTTP tin cậy và kết nối STOMP như mục 9.3.
+On frontend `https://app.example.com`, log into the API via a valid session mechanism, then fetch the CSRF token from the trusted HTTP endpoint and connect STOMP as in section 9.3.
 
-Với browser Developer Tools:
+With browser Developer Tools:
 
-1. Mở tab **Network**, tìm `/api/csrf` và request WebSocket `/ws`.
-2. Xác minh HTTP API cấp token chỉ cho Origin tin cậy (CORS riêng).
-3. Xác minh request handshake có `Origin: https://app.example.com`.
-4. Kiểm tra Cookie có được đính kèm không; nếu vắng, xem SameSite/Secure/Domain/Path và privacy restrictions.
-5. Xem response handshake là `101` hay 401/403.
-6. Sau 101, xem STOMP `CONNECT` và `CONNECTED`/`ERROR` trong tab Frames/Messages.
-7. Kiểm tra native STOMP CSRF header có đúng không (tránh lưu token vào log chia sẻ).
-8. Gửi thử SEND/SUBSCRIBE đúng và sai quyền, quan sát kết quả.
-9. Đăng xuất rồi thử lại connection mới và connection cũ theo chính sách thu hồi.
+1. Open the **Network** tab, locate `/api/csrf` and the `/ws` WebSocket request.
+2. Verify the token-issuing HTTP API allows only trusted Origins (separate CORS).
+3. Verify the handshake request includes `Origin: https://app.example.com`.
+4. Check whether Cookie is attached; if absent, inspect SameSite/Secure/Domain/Path and privacy restrictions.
+5. Check whether the handshake response is `101` or 401/403.
+6. After 101, inspect STOMP `CONNECT` and `CONNECTED`/`ERROR` in the Frames/Messages tab.
+7. Verify the native STOMP CSRF header is right (avoid saving tokens in shared logs).
+8. Try authorized and unauthorized SEND/SUBSCRIBE calls and observe outcomes.
+9. Log out, then retry both a new connection and the old connection per revocation policy.
 
-### 16.2. Dùng hai tài khoản thử nghiệm
+### 16.2. Using Two Test Accounts
 
-Tạo Alice và Bob với order riêng:
+Create Alice and Bob with separate orders:
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Login Alice, socket Alice, gửi order của Alice | Thành công khi đủ role và token |
-| Login Bob, socket Bob, gửi order của Bob | Thành công |
-| Socket Alice, payload tự khai Bob | Server vẫn nhận principal Alice |
-| Socket Alice, request order của Bob | Từ chối |
-| Socket Bob, SUBSCRIBE destination riêng của Alice | Từ chối hoặc không nhận data |
-| Logout Alice, giữ socket cũ | Thu hồi/đóng/revalidate theo policy; không tiếp tục phát data riêng trái quyền |
+| Login Alice, Alice socket, send Alice's order | Succeeds with valid role and token |
+| Login Bob, Bob socket, send Bob's order | Succeeds |
+| Alice socket, payload self-declaring Bob | Server still receives principal Alice |
+| Alice socket, request Bob's order | Rejected |
+| Bob socket, SUBSCRIBE Alice's private destination | Rejected or receives no data |
+| Logout Alice, keep old socket | Revoked/closed/revalidated per policy; stops broadcasting private data without permission |
 
-Không dùng session/dữ liệu thật của người dùng sản xuất hoặc copy cookie/token vào báo cáo công khai.
+Never use real production user sessions/data or copy cookies/tokens into public reports.
 
-### 16.3. Curl và non-browser clients
+### 16.3. Curl and Non-Browser Clients
 
-Một HTTP client có thể tự đặt `Origin` trong WebSocket handshake, nên không dùng Origin làm identity. Ví dụ quan sát một phần HTTP handshake:
+An HTTP client can set `Origin` arbitrarily in a WebSocket handshake, so never use Origin as identity. Example inspecting part of an HTTP handshake:
 
 ~~~bash
 curl -i --http1.1 "https://api.example.com/ws" \
@@ -1059,138 +1059,138 @@ curl -i --http1.1 "https://api.example.com/ws" \
   -H "Origin: https://app.example.com"
 ~~~
 
-Lệnh này **không** thực hiện STOMP CONNECT và cũng không có session cookie. Nếu HTTP Security trả 401/redirect, đó là kết quả authentication, không phải phép thử STOMP. Dùng client WebSocket/STOMP hoàn chỉnh để xác minh việc principal được kế thừa.
+This command **does not** perform STOMP CONNECT and carries no session cookie. If HTTP Security returns 401/redirect, that is an authentication outcome, not a STOMP test. Use a full WebSocket/STOMP client to verify principal inheritance.
 
-## 17. Chẩn đoán sự cố principal và quyền
+## 17. Troubleshooting Principal and Permission Issues
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| Handshake HTTP 401/302 khi frontend đã login | Cookie không được gửi, session store khác, auth chain sai | DevTools Cookie, session, SecurityFilterChain |
-| Handshake 101 nhưng `Principal` null | HTTP handshake anonymous, custom handler làm mất identity, xác thực token chỉ ở CONNECT | Xem HTTP user principal và handshake handler |
-| Browser gửi cookie nhưng server vẫn anonymous | Session không hợp lệ, cookie sai host/path, proxy/backend dùng session store khác | Tracing phiên theo cách không lộ ID, Spring Session/config |
-| Handshake 403 khi Origin app | Origin allowlist thiếu app hoặc proxy sửa Origin | Kiểm tra WebSocket endpoint policy và Origin thực |
-| STOMP CONNECT bị từ chối dù HTTP 101 | CSRF CONNECT thiếu/sai, principal không hợp lệ, interceptor thứ tự sai | Xem native CONNECT headers, security logs |
-| STOMP `login:admin` không cấp role | Đây không phải Spring Security authentication mặc định | Dùng HTTP principal hoặc CONNECT auth interceptor xác thực thật |
-| Cookie SameSite làm app cross-site không vào | Browser cookie policy hạn chế | Kiểm tra SameSite/Secure/third-party restrictions |
-| `@MessageMapping Principal` đúng nhưng lấy được order user khác | Thiếu object-level ACL | Kiểm tra service với principal và orderId |
-| Inbound SEND tới `/topic/private` được broker phát | MESSAGE rule quá rộng | Deny broker destinations cho client |
-| User destination gửi nhầm session/user | Routing theo username/session hoặc cluster config sai | Kiểm tra SimpUserRegistry, destinations và server nodes |
-| Logout nhưng socket còn hoạt động | Session WebSocket dài hạn chưa bị thu hồi | Đóng/revalidate connection/subscriptions |
-| Role bị thu hồi nhưng old socket vẫn dùng role cũ | Principal/authorities gắn từ handshake chưa được làm mới | Kiểm tra quyền hiện tại ở service, reconnect/close |
-| Async handler báo sai principal | SecurityContext ThreadLocal không được truyền đúng | Dùng Principal rõ ràng, cấu hình executor context an toàn |
-| SockJS native tốt, XHR fallback lỗi 401/403 | Nhiều HTTP requests, CORS/CSRF/session path khác | Kiểm tra /ws/info, xhr transport, proxy và CSRF policy |
-| Backend A xác thực được, backend B không | Session không chia sẻ hoặc affinity không phù hợp | Spring Session/shared store, LB routing |
-| WebFlux `HandshakeInfo.getPrincipal()` rỗng | Handshake chưa có auth hoặc security filter không chạy | Kiểm tra ServerHttpSecurity và principal |
-| WebFlux sau `@Async` hoặc subscribe khác thread mất auth | Reactor Context bị xử lý sai | Truyền principal/context an toàn theo pipeline |
-| Một HTTP request login thành công nhưng socket cũ vẫn anonymous | WebSocket không tự nâng danh tính sau login | Reconnect hoặc giao thức reauthentication riêng |
-| CORS REST đúng nhưng WebSocket origin lạ kết nối | REST CORS không kiểm soát native WebSocket | Origin validation tại handshake |
-| Browser CSP chặn socket trước HTTP | `connect-src` thiếu `wss://` endpoint | Điều chỉnh CSP hẹp, giữ server security |
+| HTTP handshake 401/302 when frontend is logged in | Cookie not sent, different session store, wrong auth chain | DevTools Cookie, session, SecurityFilterChain |
+| Handshake 101 yet `Principal` is null | Anonymous HTTP handshake, custom handler drops identity, token auth only at CONNECT | Inspect HTTP user principal and handshake handler |
+| Browser sends cookie yet server remains anonymous | Invalid session, wrong cookie host/path, proxy/backend using different session store | Trace session without exposing IDs, Spring Session/config |
+| Handshake 403 on app Origin | Origin allowlist missing app or proxy rewrites Origin | Check WebSocket endpoint policy and actual Origin |
+| STOMP CONNECT rejected despite HTTP 101 | Missing/wrong CSRF CONNECT, invalid principal, wrong interceptor order | Inspect native CONNECT headers, security logs |
+| STOMP `login:admin` does not grant role | Not default Spring Security authentication | Use HTTP principal or CONNECT auth interceptor with real verification |
+| SameSite cookie blocks cross-site app | Browser cookie policy restriction | Check SameSite/Secure/third-party restrictions |
+| `@MessageMapping Principal` is right yet retrieves another user's order | Missing object-level ACL | Check service with principal and orderId |
+| Inbound SEND to `/topic/private` broadcast by broker | Overly broad MESSAGE rule | Deny broker destinations for clients |
+| User destination delivers to wrong session/user | Wrong username/session routing or cluster config | Check SimpUserRegistry, destinations, and server nodes |
+| Logged out yet socket still active | Long-lived WebSocket session not revoked | Close/revalidate connection/subscriptions |
+| Role revoked yet old socket still uses old role | Principal/authorities bound at handshake not refreshed | Check current permissions in service, reconnect/close |
+| Async handler reports wrong principal | SecurityContext ThreadLocal not propagated properly | Pass explicit Principal, configure safe executor context |
+| SockJS native fine, XHR fallback fails 401/403 | Multiple HTTP requests, different CORS/CSRF/session paths | Check /ws/info, xhr transport, proxy, and CSRF policy |
+| Backend A authenticates, Backend B does not | Session not shared or improper sticky affinity | Spring Session/shared store, LB routing |
+| WebFlux `HandshakeInfo.getPrincipal()` empty | Handshake unauthenticated or security filter didn't run | Check ServerHttpSecurity and principal |
+| WebFlux loses auth after `@Async` or thread switch | Reactor Context mishandled | Propagate principal/context safely down the pipeline |
+| Another HTTP login succeeds yet old socket stays anonymous | WebSocket does not auto-upgrade identity after login | Reconnect or dedicated reauthentication protocol |
+| REST CORS right yet WebSocket from unfamiliar origin connects | REST CORS does not govern native WebSocket | Origin validation at handshake |
+| Browser CSP blocks socket before HTTP | `connect-src` missing `wss://` endpoint | Narrowly adjust CSP, keep server security |
 
-### 17.1. Chẩn đoán theo từng mốc
+### 17.1. Troubleshooting by Milestone
 
 ~~~text
-Mốc 1: Không có 101
-  -> TLS/CSP/Origin/proxy/HTTP auth và Cookie.
+Milestone 1: No 101
+  -> TLS/CSP/Origin/proxy/HTTP auth and Cookie.
 
-Mốc 2: Có 101, không CONNECTED
-  -> Principal, CSRF native STOMP CONNECT, interceptor order.
+Milestone 2: Got 101, no CONNECTED
+  -> Principal, native STOMP CONNECT CSRF, interceptor order.
 
-Mốc 3: CONNECTED, SEND/SUBSCRIBE bị chặn
+Milestone 3: CONNECTED, SEND/SUBSCRIBE blocked
   -> Role/message destination authorization.
 
-Mốc 4: SEND/SUBSCRIBE được phép nhưng sai dữ liệu
+Milestone 4: SEND/SUBSCRIBE allowed yet wrong data
   -> Object/tenant ACL, user destinations, broker routing.
 
-Mốc 5: Sau logout/thu hồi quyền vẫn nhận dữ liệu
-  -> Connection lifecycle và revalidation/revocation.
+Milestone 5: After logout/revocation still receiving data
+  -> Connection lifecycle and revalidation/revocation.
 ~~~
 
-Không sửa lỗi ở một tầng bằng cách mở wildcard hoặc tắt CSRF/authorization ở tầng khác.
+Never fix an error at one layer by opening wildcards or disabling CSRF/authorization at another layer.
 
-## 18. Checklist production
+## 18. Production Checklist
 
-- [ ] HTTP `/ws` và các paths SockJS cần thiết đi qua đúng Spring Security HTTP chains.
-- [ ] Mô hình authentication đã được quyết định rõ: **HTTP handshake principal** hay **STOMP CONNECT token**.
-- [ ] Với mô hình HTTP inheritance, Cookie/token có thể được xác thực trong handshake.
-- [ ] `DefaultHandshakeHandler`/WebSocket session giữ principal từ authenticated HTTP request; không lấy raw username từ client.
-- [ ] Origin allowlist WebSocket/SockJS chỉ cho những frontend tin cậy; không đồng nhất với REST CORS.
-- [ ] Cookie có `Secure`, `HttpOnly`, `SameSite`, Domain/Path đúng mô hình, không lộ session trong URL/log.
-- [ ] CSRF native STOMP CONNECT được kiểm tra theo Spring Security Messaging và session phù hợp.
-- [ ] Nếu tự xác thực token tại CONNECT, interceptor được đăng ký đúng thứ tự và không tin raw token trước kiểm chứng.
-- [ ] Inbound SEND/SUBSCRIBE được phân quyền deny by default, không cho client publish trực tiếp protected broker destinations.
-- [ ] `@MessageMapping` nhận server-side `Principal` và không tin userId/role trong payload.
-- [ ] Service kiểm tra object/tenant ACL trước khi trả hoặc phát dữ liệu.
-- [ ] `convertAndSendToUser` và user destinations được kiểm tra với nhiều WebSocket sessions/nodes.
-- [ ] Logout, session expiry, token expiry, role revocation có cơ chế đóng/revalidate connection/subscription.
-- [ ] Các tác vụ async/Reactive không phụ thuộc ThreadLocal request đã kết thúc; principal được truyền an toàn.
-- [ ] SockJS fallback được kiểm thử riêng cho cookies, CORS, HTTP CSRF và affinity/session.
-- [ ] CSP `connect-src`, TLS/WSS, HSTS, HTTP firewall và security headers được kiểm tra độc lập.
-- [ ] Có giới hạn message size, send rate, subscriptions, idle time, heartbeat và connection count.
-- [ ] Có kiểm thử end-to-end với Alice/Bob để chứng minh không có BOLA/IDOR hay rò rỉ message.
-- [ ] Logs không chứa session ID, CSRF token, bearer token hoặc dữ liệu cá nhân không cần thiết.
+- [ ] HTTP `/ws` and required SockJS paths traverse the right Spring Security HTTP chains.
+- [ ] Authentication model is explicitly chosen: **HTTP handshake principal** or **STOMP CONNECT token**.
+- [ ] Under HTTP inheritance, Cookies/tokens can be authenticated during the handshake.
+- [ ] `DefaultHandshakeHandler`/WebSocket session retains the principal from the authenticated HTTP request; never takes raw usernames from clients.
+- [ ] WebSocket/SockJS Origin allowlist includes only trusted frontends; not conflated with REST CORS.
+- [ ] Cookies have model-appropriate `Secure`, `HttpOnly`, `SameSite`, Domain/Path, without exposing sessions in URLs/logs.
+- [ ] Native STOMP CONNECT CSRF is enforced per Spring Security Messaging and the matching session.
+- [ ] If verifying tokens at CONNECT, interceptors are registered in proper order and raw tokens are never trusted unverified.
+- [ ] Inbound SEND/SUBSCRIBE are deny by default, disallowing clients from publishing directly to protected broker destinations.
+- [ ] `@MessageMapping` accepts server-side `Principal` and never trusts payload userId/role.
+- [ ] Services enforce object/tenant ACLs before returning or broadcasting data.
+- [ ] `convertAndSendToUser` and user destinations are tested across multiple WebSocket sessions/nodes.
+- [ ] Logout, session expiry, token expiry, and role revocation have connection/subscription closure or revalidation mechanisms.
+- [ ] Async/Reactive tasks do not rely on an ended request's ThreadLocal; principals are propagated safely.
+- [ ] SockJS fallbacks are tested separately for cookies, CORS, HTTP CSRF, and affinity/sessions.
+- [ ] CSP `connect-src`, TLS/WSS, HSTS, HTTP firewall, and security headers are independently verified.
+- [ ] Limits set on message size, send rate, subscriptions, idle time, heartbeat, and connection count.
+- [ ] End-to-end tests with Alice/Bob prove no BOLA/IDOR or message leaks exist.
+- [ ] Logs exclude session IDs, CSRF tokens, bearer tokens, and unnecessary personal data.
 
-## 19. Câu hỏi vận dụng và đáp án
+## 19. Applied Questions and Answers
 
-**Tình huống 1 — Alice đăng nhập HTTP.** Khi Alice mở `wss://api.example.com/ws` và browser gửi cookie phiên, Spring lấy user cho WebSocket từ đâu?
+**Scenario 1 — Alice Logs In Over HTTP.** When Alice opens `wss://api.example.com/ws` and the browser sends the session cookie, where does Spring get the WebSocket user from?
 
-**Đáp án:** Spring Security xác thực HTTP handshake thành principal Alice. Spring WebSocket thường dùng principal của HTTP request để gắn cho WebSocket session; Spring Messaging có thể đưa principal đó vào STOMP handler.
+**Answer:** Spring Security authenticates the HTTP handshake into principal Alice. Spring WebSocket typically attaches the HTTP request's principal to the WebSocket session; Spring Messaging then supplies that principal to STOMP handlers.
 
-**Tình huống 2 — HTTP 101.** Browser nhận `101 Switching Protocols`. Có chắc STOMP CONNECT và SEND được phép chưa?
+**Scenario 2 — HTTP 101.** The browser receives `101 Switching Protocols`. Are STOMP CONNECT and SEND guaranteed to be allowed?
 
-**Đáp án:** Chưa. 101 chỉ xác nhận transport; CONNECT còn có CSRF/security, SEND/SUBSCRIBE có authorization riêng.
+**Answer:** Not yet. 101 only confirms transport; CONNECT still has CSRF/security, and SEND/SUBSCRIBE have separate authorization.
 
-**Tình huống 3 — Client khai user Bob.** Alice đã login HTTP nhưng gửi frame chứa `username:bob`. `@MessageMapping` nên dùng giá trị nào?
+**Scenario 3 — Client Claims User Bob.** Alice logged in over HTTP yet sends a frame containing `username:bob`. Which value should `@MessageMapping` use?
 
-**Đáp án:** Dùng server-side `Principal` đã xác thực là Alice; không tin giá trị Bob từ client.
+**Answer:** Use the server-side authenticated `Principal` Alice; never trust the client-supplied Bob value.
 
-**Tình huống 4 — Role USER nhưng đọc order Bob.** Alice có role USER, CSRF CONNECT đúng, SEND tới endpoint được phép, và yêu cầu order 2002 của Bob. Điều gì phải chặn?
+**Scenario 4 — Role USER Yet Reading Bob's Order.** Alice has role USER, valid CSRF CONNECT, SENDs to an allowed endpoint, and requests Bob's order 2002. What must block it?
 
-**Đáp án:** Service/business object-level authorization phải kiểm tra Alice không sở hữu/không có quyền order 2002 và từ chối trả dữ liệu.
+**Answer:** Service/business object-level authorization must verify Alice does not own/have access to order 2002 and refuse to return data.
 
-**Tình huống 5 — Bearer chỉ ở CONNECT.** HTTP `/ws` yêu cầu authenticated nhưng browser không thể thêm arbitrary Authorization header, nên handshake 401. Có phải framework lỗi?
+**Scenario 5 — Bearer Only in CONNECT.** HTTP `/ws` requires authentication, yet the browser cannot add an arbitrary Authorization header, causing a 401 handshake. Is this a framework bug?
 
-**Đáp án:** Không. Mô hình xác thực chưa nhất quán. Có thể dùng HTTP session hoặc thiết kế handshake giới hạn kết hợp CONNECT authentication interceptor kiểm chứng token thật trước message authorization.
+**Answer:** No. The authentication model is inconsistent. Either use HTTP sessions or design a scoped handshake combined with a CONNECT authentication interceptor verifying real tokens before message authorization.
 
-**Tình huống 6 — Login header.** STOMP client gửi `login:admin`, `passcode:123`. Có trở thành Spring Security ADMIN không?
+**Scenario 6 — Login Header.** A STOMP client sends `login:admin`, `passcode:123`. Does it become Spring Security ADMIN?
 
-**Đáp án:** Không mặc định. Client-declared STOMP headers không phải principal ứng dụng; server phải xác minh authentication riêng.
+**Answer:** Not by default. Client-declared STOMP headers are not an application principal; the server must verify authentication separately.
 
-**Tình huống 7 — CSRF CONNECT.** Handshake với session Alice thành công nhưng STOMP CONNECT thiếu `X-CSRF-TOKEN` bị từ chối. Có nên tắt HTTP CSRF toàn ứng dụng?
+**Scenario 7 — CSRF CONNECT.** Handshake with Alice's session succeeds yet STOMP CONNECT missing `X-CSRF-TOKEN` is rejected. Should HTTP CSRF be disabled across the whole app?
 
-**Đáp án:** Không. CONNECT có lớp CSRF riêng. Cần lấy token phù hợp và gửi ở native STOMP CONNECT header; không nới HTTP POST protections một cách tổng quát.
+**Answer:** No. CONNECT has its own CSRF layer. Fetch the appropriate token and send it in the native STOMP CONNECT header; do not broadly weaken HTTP POST protections.
 
-**Tình huống 8 — Logout.** Alice logout HTTP nhưng WebSocket vẫn mở và tiếp tục nhận thông báo. Origin allowlist có sửa được không?
+**Scenario 8 — Logout.** Alice logs out via HTTP yet her WebSocket stays open and keeps receiving notifications. Can the Origin allowlist fix this?
 
-**Đáp án:** Không. Phải thiết kế đóng/revalidate connection, hủy subscription và kiểm tra quyền lúc phát. Origin không quản lý session lifetime.
+**Answer:** No. You must design connection closing/revalidation, subscription cancellation, and broadcast-time permission checks. Origin does not manage session lifetime.
 
-**Tình huống 9 — User destination.** Server dùng `convertAndSendToUser("alice", "/queue/order-results", ...)`. Có tự đảm bảo payload đúng order của Alice không?
+**Scenario 9 — User Destination.** The server calls `convertAndSendToUser("alice", "/queue/order-results", ...)`. Does that automatically guarantee the payload belongs to Alice's order?
 
-**Đáp án:** Không. Nó giúp routing theo username/session; service vẫn phải kiểm tra quyền đối với order trước khi gửi.
+**Answer:** No. It routes by username/session; the service still must check order permissions before sending.
 
-**Tình huống 10 — Same-site.** Frontend app và API khác subdomain nhưng cùng site. Cookie `SameSite=Lax` có nghĩa mọi subdomain đều được tin cậy không?
+**Scenario 10 — Same-Site.** Frontend app and API are on different subdomains yet same-site. Does a `SameSite=Lax` cookie mean every subdomain is trusted?
 
-**Đáp án:** Không. Same-site không đồng nghĩa same-origin hoặc cùng quyền. Vẫn cần WebSocket Origin allowlist, CSRF CONNECT và authorization.
+**Answer:** No. Same-site does not mean same-origin or equal privileges. WebSocket Origin allowlist, CSRF CONNECT, and authorization are still required.
 
-**Tình huống 11 — Async worker.** Một `@MessageMapping` khởi tạo công việc ở executor khác rồi đọc `SecurityContextHolder`, nhưng không thấy Alice. Có nên lấy username từ payload thay không?
+**Scenario 11 — Async Worker.** A `@MessageMapping` dispatches work on another executor and reads `SecurityContextHolder`, finding no Alice. Should it take the username from the payload instead?
 
-**Đáp án:** Không. Cần truyền principal/security context an toàn theo cơ chế executor/Reactive phù hợp, không tin user ID do client gửi.
+**Answer:** No. Propagate principal/security context safely using the appropriate executor/Reactive mechanism, never trusting a client-sent user ID.
 
-**Tình huống 12 — SockJS XHR.** Native WebSocket có principal Alice, nhưng SockJS XHR fallback không authenticated. Kiểm tra gì?
+**Scenario 12 — SockJS XHR.** Native WebSocket has principal Alice, yet SockJS XHR fallback is unauthenticated. What should be checked?
 
-**Đáp án:** Kiểm tra cookies trên từng HTTP transport request, SameSite/CORS, SecurityFilterChain path, CSRF HTTP, session store và load balancer affinity.
+**Answer:** Check cookies on each HTTP transport request, SameSite/CORS, SecurityFilterChain paths, HTTP CSRF, session store, and load balancer affinity.
 
-**Tình huống 13 — WebFlux.** Handler WebFlux nhận một WebSocket connection qua HTTP authentication. Lấy principal bằng cách nào?
+**Scenario 13 — WebFlux.** A WebFlux handler receives a WebSocket connection via HTTP authentication. How do you retrieve the principal?
 
-**Đáp án:** Dùng `WebSocketSession.getHandshakeInfo().getPrincipal()` và truyền principal vào handler/service để authorize từng message, không dựa vào Servlet ThreadLocal.
+**Answer:** Use `WebSocketSession.getHandshakeInfo().getPrincipal()` and pass the principal to the handler/service to authorize each message, without relying on Servlet ThreadLocals.
 
-**Tình huống 14 — Principal bị đổi khi có CONNECT.** Một custom ChannelInterceptor gọi `setUser(...)` bằng raw username chưa được xác minh. Rủi ro?
+**Scenario 14 — Principal Altered on CONNECT.** A custom ChannelInterceptor calls `setUser(...)` with an unverified raw username. What is the risk?
 
-**Đáp án:** Kẻ tấn công có thể giả mạo danh tính; chỉ gắn `Authentication` sau khi xác minh token/credential thực và đăng ký interceptor đúng thứ tự với message security.
+**Answer:** An attacker can spoof identity; only set `Authentication` after verifying real tokens/credentials and register the interceptor in the right order relative to message security.
 
-**Tình huống 15 — Role bị thu hồi.** Khi role ADMIN của một người bị gỡ, một WebSocket đã mở trước đó vẫn có principal chứa authorities cũ. Phải làm gì?
+**Scenario 15 — Role Revoked.** When someone's ADMIN role is removed, an earlier open WebSocket still holds a principal with the old authorities. What must be done?
 
-**Đáp án:** Thiết kế thu hồi/đóng/reconnect connection và kiểm tra quyền hiện thời ở các tác vụ nhạy cảm cũng như lúc phát dữ liệu; không cho rằng authorities cũ được cập nhật tự động.
+**Answer:** Design connection revocation/closing/reconnection and check current permissions on sensitive operations as well as when broadcasting data; never assume old authorities refresh automatically.
 
 ---
 
-**Ghi nhớ:** **Spring WebSocket thường kế thừa `Principal` đã được Spring Security xác thực tại HTTP handshake**, sau đó Spring Messaging dùng danh tính đó cho STOMP handlers. Kế thừa principal **không phải** kế thừa mọi quyền, không tự xác thực native headers do client gửi, và không tự cập nhật connection cũ khi session/role thay đổi. Hãy bảo vệ **HTTP handshake, Origin, CSRF tại STOMP CONNECT, SEND/SUBSCRIBE, object-level ACL và vòng đời kết nối**; với WebFlux native, lấy principal từ `HandshakeInfo` rồi kiểm tra quyền từng message.
+**Remember:** **Spring WebSocket typically inherits the `Principal` authenticated by Spring Security at the HTTP handshake**, after which Spring Messaging supplies that identity to STOMP handlers. Inheriting a principal **does not** mean inheriting all permissions, does not automatically validate client-sent native headers, and does not automatically update old connections when sessions/roles change. Protect **HTTP handshake, Origin, CSRF at STOMP CONNECT, SEND/SUBSCRIBE, object-level ACLs, and connection lifecycle**; in WebFlux native, retrieve the principal from `HandshakeInfo` and authorize each message.

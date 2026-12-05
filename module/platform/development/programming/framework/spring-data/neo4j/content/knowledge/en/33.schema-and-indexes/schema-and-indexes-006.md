@@ -1,19 +1,19 @@
-# Chỉ mục tổng hợp và thứ tự property trong điều kiện
+# Composite Indexes and Property Order in Predicates
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích composite range index và tình huống nên sử dụng trong Neo4j.
-- Tạo chỉ mục tổng hợp cho node hoặc relationship bằng Cypher.
-- Phân biệt thứ tự property khai báo trong index với thứ tự các điều kiện `AND` trong `WHERE`.
-- Chọn thứ tự property phù hợp với các phép so sánh bằng, `IN`, range và prefix.
-- Nhận biết vì sao một composite index không được sử dụng khi truy vấn thiếu predicate trên một property đã lập chỉ mục.
-- Kiểm tra query plan bằng `EXPLAIN`, `PROFILE` và quản lý index trong quy trình triển khai Spring Data Neo4j (SDN).
+- Explain composite range indexes and when to use them in Neo4j.
+- Create composite indexes for nodes or relationships using Cypher.
+- Distinguish the property order declared in an index from the order of `AND` predicates in `WHERE`.
+- Choose property order appropriate for equality, `IN`, range, and prefix predicates.
+- Recognize why a composite index is not used when a query lacks a predicate on one of the indexed properties.
+- Inspect query plans with `EXPLAIN` and `PROFILE`, and manage indexes in a Spring Data Neo4j (SDN) deployment workflow.
 
-## 1. Vì sao cần chỉ mục tổng hợp?
+## 1. Why Do We Need Composite Indexes?
 
-Một ứng dụng Spring Data Neo4j có thể thường xuyên tìm node theo nhiều điều kiện cùng lúc. Ví dụ, trang quản trị người dùng cần tìm những người thuộc một tenant, có trạng thái hoạt động và được tạo sau một thời điểm nhất định:
+A Spring Data Neo4j application often looks up nodes using multiple conditions at once. For instance, a user administration page might need to find people belonging to a tenant, having an active status, and created after a certain timestamp:
 
 ```cypher
 MATCH (p:Person)
@@ -23,9 +23,9 @@ WHERE p.tenantId = $tenantId
 RETURN p
 ```
 
-Nếu chỉ có index riêng trên `tenantId`, Neo4j có thể dùng index đó để tìm một tập ứng viên rồi kiểm tra tiếp `status` và `createdAt`. Nếu workload thường xuyên lọc đồng thời cả ba property, một composite index có thể giúp Neo4j giải quyết nhiều predicate ngay tại bước truy xuất index.
+If there is only an individual index on `tenantId`, Neo4j can use that index to find a candidate set and then evaluate `status` and `createdAt`. If the workload frequently filters all three properties together, a composite index lets Neo4j resolve multiple predicates directly during the index lookup step.
 
-Composite index là range index được tạo trên nhiều property của cùng một label node hoặc relationship type. Ví dụ:
+A composite index is a range index created on multiple properties of the same node label or relationship type. For example:
 
 ```cypher
 CREATE INDEX person_tenant_status_created_idx
@@ -33,13 +33,13 @@ FOR (p:Person)
 ON (p.tenantId, p.status, p.createdAt)
 ```
 
-Index này lưu tổ hợp giá trị theo thứ tự `tenantId`, `status`, `createdAt`. Thứ tự đó ảnh hưởng đến cách query planner sử dụng index để giải quyết các predicate. Hai index chứa cùng tập property nhưng khai báo theo thứ tự khác nhau có thể tạo ra query plan khác nhau.
+This index stores combinations of values in the order `tenantId`, `status`, `createdAt`. That order affects how the query planner uses the index to resolve predicates. Two indexes containing the same set of properties declared in different orders can yield different query plans.
 
-Composite index phù hợp khi ứng dụng có một nhóm truy vấn thường xuyên lọc theo cùng tổ hợp property. Nó không phải lựa chọn mặc định cho mọi entity hoặc mọi tổ hợp điều kiện.
+A composite index fits when an application has a set of queries that frequently filter on the same property combination. It is not the default choice for every entity or every possible condition combination.
 
-## 2. Tạo composite range index cho node và relationship
+## 2. Creating Composite Range Indexes for Nodes and Relationships
 
-Trong Neo4j hiện đại, composite index được tạo bằng Cypher. Nếu không ghi rõ loại index trong lệnh `CREATE INDEX`, Neo4j tạo range index:
+In modern Neo4j, composite indexes are created with Cypher. If no index type is specified in `CREATE INDEX`, Neo4j creates a range index:
 
 ```cypher
 CREATE INDEX person_tenant_status_created_idx
@@ -48,9 +48,9 @@ FOR (p:Person)
 ON (p.tenantId, p.status, p.createdAt)
 ```
 
-Chỉ mục được áp dụng cho node có label `Person` và chứa đủ cả ba property `tenantId`, `status`, `createdAt`. Node thiếu bất kỳ property nào trong ba property này sẽ không có entry trong composite index.
+The index applies to nodes carrying the `Person` label that contain all three properties: `tenantId`, `status`, and `createdAt`. A node missing any of these three properties will not have an entry in the composite index.
 
-Có thể tạo composite index cho property trên relationship:
+You can create a composite index for properties on a relationship:
 
 ```cypher
 CREATE INDEX membership_tenant_status_since_idx
@@ -59,21 +59,21 @@ FOR ()-[r:MEMBER_OF]-()
 ON (r.tenantId, r.status, r.since)
 ```
 
-Chỉ relationship có type `MEMBER_OF` và có đủ các property đã khai báo mới được đưa vào index.
+Only relationships of type `MEMBER_OF` that possess all declared properties are included in the index.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Composite index hiện tại là composite **range index**.
-- Text index và point index là các loại index đơn property; không tạo composite text hoặc composite point index theo cú pháp trên.
-- Tên index phải duy nhất trong phạm vi index và constraint.
-- Có thể dùng `IF NOT EXISTS` để tránh lỗi khi index cùng tên hoặc cùng schema đã tồn tại.
-- Index mới tạo có thể ở trạng thái `POPULATING`; query planner chỉ sử dụng được khi index ở trạng thái `ONLINE`.
+- Current composite indexes are composite **range indexes**.
+- Text indexes and point indexes are single-property index types; you cannot create a composite text or composite point index using the syntax above.
+- Index names must be unique across all indexes and constraints.
+- You can use `IF NOT EXISTS` to avoid errors when an index with the same name or schema already exists.
+- A newly created index may start in the `POPULATING` state; the query planner can only use it once its state is `ONLINE`.
 
-## 3. Thứ tự property trong index khác thứ tự predicate trong WHERE
+## 3. Property Order in an Index vs. Predicate Order in WHERE
 
-Đây là điểm quan trọng nhất của bài học.
+This is the most important point of this lesson.
 
-Khi tạo index:
+When creating an index:
 
 ```cypher
 CREATE INDEX person_lookup_idx
@@ -81,13 +81,13 @@ FOR (p:Person)
 ON (p.tenantId, p.status, p.createdAt)
 ```
 
-thứ tự key của index là:
+the key order of the index is:
 
 1. `tenantId`
 2. `status`
 3. `createdAt`
 
-Nhưng thứ tự các biểu thức trong `WHERE` không phải cách điều khiển thứ tự truy cập index. Hai câu sau diễn đạt cùng tập điều kiện:
+However, the order of expressions in `WHERE` is not how index access order is controlled. These two queries express the exact same set of conditions:
 
 ```cypher
 MATCH (p:Person)
@@ -105,15 +105,15 @@ WHERE p.createdAt >= $from
 RETURN p
 ```
 
-Việc đổi vị trí các predicate `AND` trong câu lệnh không thay đổi thứ tự property đã được định nghĩa trong index. Cypher planner phân tích các điều kiện và quyết định cách dùng index dựa trên schema, loại predicate, thống kê và chi phí ước lượng.
+Reordering `AND` predicates in the query statement does not change the property order defined in the index. The Cypher planner analyzes the conditions and decides how to use indexes based on schema, predicate types, statistics, and estimated cost.
 
-Vì vậy, khi muốn cải thiện cách composite index giải quyết điều kiện, cần xem lại thứ tự property trong lệnh tạo index và hình dạng predicate. Chỉ đổi thứ tự viết các biểu thức trong `WHERE` không thay thế được việc thiết kế lại index.
+Therefore, when you want to improve how a composite index resolves conditions, review the property order in the index creation statement and the shape of the predicates. Merely reordering expressions in `WHERE` cannot replace redesigning the index.
 
-## 4. Quy tắc sử dụng predicate với composite index
+## 4. Rules for Using Predicates with Composite Indexes
 
-Composite range index hỗ trợ các nhóm predicate như:
+Composite range indexes support predicate groups such as:
 
-| Loại predicate | Ví dụ |
+| Predicate type | Example |
 | --- | --- |
 | Equality | `p.status = $status` |
 | List membership | `p.status IN $statuses` |
@@ -121,23 +121,23 @@ Composite range index hỗ trợ các nhóm predicate như:
 | Range | `p.createdAt >= $from` |
 | Prefix | `p.name STARTS WITH $prefix` |
 
-Tuy nhiên, khả năng giải quyết predicate phụ thuộc vào thứ tự property trong index.
+However, predicate resolution capability depends on the property order in the index.
 
-Các quy tắc chính:
+Core rules:
 
-1. Nếu truy vấn có equality hoặc list membership, các predicate này cần tương ứng với những property đứng đầu trong thứ tự index.
-2. Một truy vấn dùng composite index có thể có tối đa một predicate range hoặc prefix được giải quyết theo kiểu range/prefix seek.
-3. Có thể có nhiều predicate existence.
-4. Các predicate nằm sau predicate range, prefix hoặc existence sẽ được planner xử lý như existence check; điều kiện so sánh cụ thể có thể được áp dụng thêm bằng `Filter`.
-5. Suffix và substring search như `ENDS WITH`, `CONTAINS` không được giải quyết hiệu quả như equality seek trong composite range index. Với tìm kiếm chuỗi dạng này, text index đơn property có thể phù hợp hơn.
+1. If a query has equality or list membership predicates, those predicates should correspond to the leading properties in the index order.
+2. A query using a composite index can have at most one range or prefix predicate resolved as a range/prefix seek.
+3. Multiple existence predicates are allowed.
+4. Predicates appearing after a range, prefix, or existence predicate are handled by the planner as existence checks; the specific comparison condition may still be applied afterward via a `Filter`.
+5. Suffix and substring searches such as `ENDS WITH` and `CONTAINS` are not resolved as efficiently as equality seeks in a composite range index. For string searches like these, a single-property text index may be more suitable.
 
-Composite index chỉ được sử dụng khi truy vấn lọc trên **tất cả property được khai báo trong index**. Nếu query chỉ lọc một phần các property, index tổng hợp đó không đáp ứng truy vấn; hãy cân nhắc index riêng hoặc một composite index khác đúng với workload.
+A composite index is only used when the query filters on **all properties declared in the index**. If a query filters only a subset of the properties, that composite index does not match the query; consider an individual index or another composite index aligned with the workload.
 
-## 5. Đặt equality trước range
+## 5. Placing Equality Before Range
 
-Một quy tắc thiết kế hữu ích là đưa các property thường được lọc bằng equality hoặc `IN` lên trước, sau đó đặt property có range hoặc prefix ở phía sau.
+A useful design rule is to place properties frequently filtered with equality or `IN` first, and place properties with range or prefix predicates afterward.
 
-Ví dụ index:
+Example index:
 
 ```cypher
 CREATE INDEX person_tenant_status_created_idx
@@ -155,17 +155,17 @@ WHERE p.tenantId = $tenantId
 RETURN p
 ```
 
-Cấu trúc predicate tương ứng:
+Corresponding predicate structure:
 
-| Property | Predicate | Vai trò trong index |
+| Property | Predicate | Role in index |
 | --- | --- | --- |
-| `tenantId` | Equality | Điều kiện equality đầu tiên |
-| `status` | Equality | Điều kiện equality tiếp theo |
-| `createdAt` | Range | Điều kiện range sau các equality |
+| `tenantId` | Equality | First equality condition |
+| `status` | Equality | Next equality condition |
+| `createdAt` | Range | Range condition after equalities |
 
-Cách tổ chức này cho phép index sử dụng hai equality predicate trước khi áp dụng range trên `createdAt`.
+This organization lets the index use both equality predicates before applying the range on `createdAt`.
 
-Nếu tạo index theo thứ tự:
+If the index is created in this order instead:
 
 ```cypher
 CREATE INDEX person_created_tenant_status_idx
@@ -173,13 +173,13 @@ FOR (p:Person)
 ON (p.createdAt, p.tenantId, p.status)
 ```
 
-thì predicate range trên `createdAt` xuất hiện trước các equality predicate. Những predicate phía sau range có thể chỉ được xử lý như existence check và filter. Index vẫn có thể tham gia truy vấn, nhưng không giải quyết các equality phía sau hiệu quả như thứ tự equality trước range.
+then the range predicate on `createdAt` appears before the equality predicates. Predicates following the range may only be handled as existence checks and filters. The index may still participate in the query, yet it will not resolve the trailing equalities as efficiently as putting equality before range.
 
-Không có quy tắc rằng mọi index đều phải đặt thời gian cuối cùng. Hãy dựa trên các truy vấn thực tế và loại predicate thường dùng. Nếu truy vấn thường xuyên tìm theo tenant, trạng thái rồi khoảng thời gian, thứ tự `tenantId, status, createdAt` là một ứng viên hợp lý.
+There is no rule saying every index must put timestamps last. Base the decision on real queries and commonly used predicate types. If queries frequently search by tenant, status, and then time range, the order `tenantId, status, createdAt` is a sensible candidate.
 
-## 6. Ví dụ property order ảnh hưởng đến prefix search
+## 6. Example: How Property Order Affects Prefix Search
 
-Giả sử giao diện tìm người theo tenant, tên bắt đầu bằng một prefix và trạng thái:
+Suppose a UI searches for people by tenant, a name starting with a prefix, and status:
 
 ```cypher
 MATCH (p:Person)
@@ -189,7 +189,7 @@ WHERE p.tenantId = $tenantId
 RETURN p
 ```
 
-Index thứ nhất:
+First index:
 
 ```cypher
 CREATE INDEX person_tenant_name_status_idx
@@ -197,13 +197,13 @@ FOR (p:Person)
 ON (p.tenantId, p.name, p.status)
 ```
 
-Với thứ tự này:
+With this order:
 
-- `tenantId` được giải quyết bằng equality.
-- `name` được giải quyết bằng prefix search.
-- `status` nằm sau prefix nên được xử lý như existence check và điều kiện so sánh được áp dụng bằng filter.
+- `tenantId` is resolved via equality.
+- `name` is resolved via prefix search.
+- `status` sits after the prefix, so it is handled as an existence check and the equality condition is applied via a filter.
 
-Nếu workload thường xuyên lọc tenant và status bằng equality trước khi prefix tên, có thể cân nhắc thứ tự:
+If the workload frequently filters tenant and status with equality before the name prefix, consider this order:
 
 ```cypher
 CREATE INDEX person_tenant_status_name_idx
@@ -211,19 +211,19 @@ FOR (p:Person)
 ON (p.tenantId, p.status, p.name)
 ```
 
-Lúc này:
+Now:
 
-- `tenantId` là equality đầu tiên.
-- `status` là equality tiếp theo.
-- `name` là prefix search ở cuối.
+- `tenantId` is the first equality.
+- `status` is the next equality.
+- `name` is the prefix search at the end.
 
-Index thứ hai phù hợp hơn với hình dạng predicate này vì các equality được giải quyết trước prefix search.
+The second index fits this predicate shape better because equalities are resolved prior to the prefix search.
 
-Hai index chứa cùng ba property nhưng thứ tự khác nhau. Không nên tạo cả hai theo thói quen; hãy kiểm tra workload và query plan để xác định có cần duy trì cả hai hay không.
+These two indexes contain the same three properties in different orders. Do not create both out of habit; inspect the workload and query plans to determine whether maintaining both is necessary.
 
-## 7. Composite index cần predicate trên tất cả property
+## 7. Composite Indexes Require Predicates on All Properties
 
-Giả sử có index:
+Suppose you have this index:
 
 ```cypher
 CREATE INDEX person_tenant_status_created_idx
@@ -231,7 +231,7 @@ FOR (p:Person)
 ON (p.tenantId, p.status, p.createdAt)
 ```
 
-Query có đủ ba predicate:
+A query with all three predicates:
 
 ```cypher
 MATCH (p:Person)
@@ -241,9 +241,9 @@ WHERE p.tenantId = $tenantId
 RETURN p
 ```
 
-Query này có thể sử dụng composite index.
+This query can use the composite index.
 
-Nhưng query chỉ có:
+However, a query with only:
 
 ```cypher
 MATCH (p:Person)
@@ -252,9 +252,9 @@ WHERE p.tenantId = $tenantId
 RETURN p
 ```
 
-không có predicate trên `createdAt`, nên composite index ba property không thể được sử dụng theo quy tắc composite index hiện tại.
+has no predicate on `createdAt`, so the three-property composite index cannot be used under current composite index rules.
 
-Nếu hai query đều là workload quan trọng, có thể cần một index khác:
+If both queries are important workloads, you may need another index:
 
 ```cypher
 CREATE INDEX person_tenant_status_idx
@@ -262,22 +262,22 @@ FOR (p:Person)
 ON (p.tenantId, p.status)
 ```
 
-Khi thiết kế, hãy lập danh sách các mẫu truy vấn chính:
+When designing, list your primary query patterns:
 
-| Mẫu truy vấn | Index có thể phù hợp |
+| Query pattern | Potentially suitable index |
 | --- | --- |
-| Tenant + status + khoảng thời gian | `(tenantId, status, createdAt)` |
+| Tenant + status + time range | `(tenantId, status, createdAt)` |
 | Tenant + status | `(tenantId, status)` |
-| Chỉ tìm theo email | `(email)` hoặc unique constraint nếu email phải duy nhất |
-| Tenant + prefix tên + status equality | Cân nhắc `(tenantId, status, name)` |
+| Lookup by email only | `(email)` or unique constraint if email must be unique |
+| Tenant + name prefix + status equality | Consider `(tenantId, status, name)` |
 
-Không cần tạo index cho mọi tổ hợp có thể xuất hiện. Chọn các mẫu truy vấn có tần suất và chi phí đủ lớn để biện minh cho dung lượng index và chi phí cập nhật.
+You do not need to create an index for every possible combination. Pick query patterns whose frequency and cost justify the index storage and update overhead.
 
-## 8. Áp dụng composite index trong Spring Data Neo4j
+## 8. Applying Composite Indexes in Spring Data Neo4j
 
-SDN không cần chỉ định index trong repository method. Khi repository sinh Cypher từ derived query hoặc khi ứng dụng viết custom Cypher bằng `@Query`, Neo4j query planner tự chọn index phù hợp.
+SDN does not require specifying indexes on repository methods. When a repository generates Cypher from derived queries or when the application writes custom Cypher with `@Query`, the Neo4j query planner chooses appropriate indexes automatically.
 
-Giả sử entity `Person` đã được ánh xạ bằng `@Node("Person")`, có các property `tenantId`, `status`, `createdAt` và ID kiểu `String`. Repository có thể khai báo custom query như sau:
+Suppose the `Person` entity is mapped with `@Node("Person")`, having `tenantId`, `status`, `createdAt` properties and a `String` ID. The repository can declare a custom query like this:
 
 ```java
 import java.time.ZonedDateTime;
@@ -306,7 +306,7 @@ public interface PersonRepository
 }
 ```
 
-Index tương ứng có thể được tạo bằng migration:
+The corresponding index can be created via a migration:
 
 ```cypher
 CREATE INDEX person_tenant_status_created_idx
@@ -315,15 +315,15 @@ FOR (p:Person)
 ON (p.tenantId, p.status, p.createdAt)
 ```
 
-Repository chỉ mô tả truy vấn nghiệp vụ. Index là schema object do Neo4j quản lý; query planner tự quyết định có sử dụng index hay không. Không thêm hint hoặc giả định rằng chỉ cần tồn tại index là mọi truy vấn đều dùng nó.
+The repository merely expresses the business query. The index is a schema object managed by Neo4j; the query planner decides whether to use it. Do not add hints or assume that simply having an index guarantees every query will use it.
 
-### 8.1. Quản lý index bằng migration
+### 8.1. Managing Indexes with Migrations
 
-Các annotation `@Index` và `@CompositeIndex` thuộc mô hình Neo4j-OGM cũ đã bị loại bỏ khỏi Spring Data Neo4j hiện đại. Không nên dùng lại các ví dụ cũ đó trong SDN hiện nay.
+`@Index` and `@CompositeIndex` from the older Neo4j-OGM model were removed from modern Spring Data Neo4j. Do not reuse those legacy examples in modern SDN.
 
-SDN khuyến nghị quản lý schema bằng migration có kiểm soát, ví dụ Neo4j Migrations. Migration lưu lịch sử thay đổi schema và cho phép triển khai index nhất quán giữa môi trường phát triển, kiểm thử và production.
+SDN recommends managing schemas via controlled migrations, such as Neo4j Migrations. Migrations record schema change history and enable consistent index deployment across development, testing, and production environments.
 
-Ví dụ nội dung một migration Cypher:
+Example content of a Cypher migration:
 
 ```cypher
 CREATE INDEX person_tenant_status_created_idx
@@ -332,13 +332,13 @@ FOR (p:Person)
 ON (p.tenantId, p.status, p.createdAt)
 ```
 
-Không nên để mỗi lần ứng dụng khởi động tùy ý tạo hoặc xóa index theo entity scan. Index là thành phần schema cần được version hóa và triển khai theo kế hoạch.
+Do not let every application startup arbitrarily create or drop indexes via entity scanning. Indexes are schema components that should be versioned and deployed according to plan.
 
-## 9. Composite uniqueness constraint khác composite index
+## 9. Composite Uniqueness Constraints vs. Composite Indexes
 
-Composite range index phục vụ truy vấn. Nó không tự đảm bảo tổ hợp property là duy nhất.
+A composite range index serves queries. It does not guarantee that a combination of properties is unique.
 
-Nếu nghiệp vụ yêu cầu mỗi tenant không được có hai người cùng email, hãy tạo composite uniqueness constraint:
+If business rules forbid two people in the same tenant from sharing an email, create a composite uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT person_tenant_email_unique
@@ -347,51 +347,51 @@ FOR (p:Person)
 REQUIRE (p.tenantId, p.email) IS UNIQUE
 ```
 
-Constraint này đảm bảo không có hai node `Person` có cùng tổ hợp `tenantId` và `email`. Neo4j tạo index hỗ trợ constraint; không cần tạo một composite range index trùng schema chỉ để tìm kiếm cùng tổ hợp đó.
+This constraint ensures no two `Person` nodes share the same combination of `tenantId` and `email`. Neo4j creates a backing index for the constraint; there is no need to create a schema-duplicate composite range index just to query that same combination.
 
-Phân biệt:
+Distinguish them:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| Composite range index | Tăng tốc truy vấn theo nhiều property |
-| Composite uniqueness constraint | Đảm bảo tổ hợp property không bị trùng |
-| `@Id` trong entity SDN | Xác định định danh entity theo mapping |
-| `@Version` | Hỗ trợ optimistic locking, không phải index |
+| Composite range index | Accelerates queries across multiple properties |
+| Composite uniqueness constraint | Ensures a combination of properties is not duplicated |
+| `@Id` in SDN entity | Defines entity identity for object mapping |
+| `@Version` | Supports optimistic locking, not an index |
 
-Không dùng index như cơ chế bảo đảm tính duy nhất. Nếu tính duy nhất là yêu cầu dữ liệu, hãy khai báo constraint.
+Do not use an index as a mechanism to guarantee uniqueness. If uniqueness is a data requirement, declare a constraint.
 
-## 10. Kiểm tra index đã được tạo và sẵn sàng
+## 10. Checking That Indexes Are Created and Ready
 
-Sau khi migration chạy, kiểm tra index:
+After a migration runs, inspect the indexes:
 
 ```cypher
 SHOW INDEXES
 ```
 
-Các thông tin quan trọng gồm:
+Important columns include:
 
-- `name`: tên index.
-- `type`: loại index, ví dụ `RANGE`.
-- `entityType`: index áp dụng cho node hay relationship.
-- `labelsOrTypes`: label hoặc relationship type.
-- `properties`: danh sách property theo đúng thứ tự khai báo.
-- `state`: trạng thái hiện tại của index.
+- `name`: index name.
+- `type`: index type, such as `RANGE`.
+- `entityType`: whether the index applies to nodes or relationships.
+- `labelsOrTypes`: label or relationship type.
+- `properties`: property list in declared order.
+- `state`: current state of the index.
 
-Index mới có thể ở trạng thái `POPULATING`. Trong lúc đó query planner chưa thể sử dụng index. Chờ trạng thái chuyển sang `ONLINE` trước khi đánh giá hiệu quả truy vấn.
+A new index may be in the `POPULATING` state. During that time, the query planner cannot use the index yet. Wait until the state transitions to `ONLINE` before evaluating query performance.
 
-Có thể lọc index theo loại:
+You can filter indexes by type:
 
 ```cypher
 SHOW RANGE INDEXES
 ```
 
-Nếu index không xuất hiện, hãy kiểm tra migration đã chạy trên đúng database và đúng môi trường hay chưa. Nếu index ở trạng thái lỗi, cần xem thông tin lỗi trong kết quả quản trị index và xử lý nguyên nhân trước khi đánh giá query plan.
+If the index does not appear, check whether the migration ran against the right database and environment. If the index is in a failed state, inspect the failure details in the index status output and fix the root cause before evaluating query plans.
 
-## 11. Dùng EXPLAIN và PROFILE để kiểm chứng
+## 11. Using EXPLAIN and PROFILE to Verify
 
-Không thể kết luận index được dùng chỉ vì nó tồn tại. Hãy xem query plan.
+You cannot conclude an index is used merely because it exists. Inspect the query plan.
 
-`EXPLAIN` yêu cầu Neo4j lập kế hoạch nhưng không thực thi truy vấn:
+`EXPLAIN` asks Neo4j to plan the query without executing it:
 
 ```cypher
 EXPLAIN
@@ -402,7 +402,7 @@ WHERE p.tenantId = $tenantId
 RETURN p
 ```
 
-`PROFILE` thực thi truy vấn và thu thập số liệu thực tế:
+`PROFILE` executes the query and collects actual metrics:
 
 ```cypher
 PROFILE
@@ -413,24 +413,24 @@ WHERE p.tenantId = $tenantId
 RETURN p
 ```
 
-Trong execution plan, chú ý:
+In the execution plan, pay attention to:
 
-- `NodeIndexSeek`: planner truy xuất node bằng index.
-- `NodeIndexScan`: planner quét các entry của index.
-- `Filter`: điều kiện được kiểm tra sau bước truy xuất trước đó.
-- `Rows`: số dòng đi qua từng operator.
-- `DB Hits`: số lần truy cập dữ liệu của operator.
-- `Estimated Rows`: số dòng planner dự đoán.
+- `NodeIndexSeek`: the planner retrieves nodes via an index.
+- `NodeIndexScan`: the planner scans entries of an index.
+- `Filter`: conditions checked after a prior retrieval step.
+- `Rows`: actual rows passing through each operator.
+- `DB Hits`: number of storage engine accesses by the operator.
+- `Estimated Rows`: row count predicted by the planner.
 
-Với composite index, phần mô tả của `NodeIndexSeek` cho biết property nào được dùng làm equality, range, prefix hoặc existence predicate. Nếu một điều kiện xuất hiện ở `Filter`, điều đó có thể cho thấy index chỉ giải quyết một phần điều kiện và phần còn lại được kiểm tra sau.
+For composite indexes, the details of `NodeIndexSeek` indicate which properties were used as equality, range, prefix, or existence predicates. If a condition shows up in `Filter`, it may indicate that the index only resolved part of the conditions and the rest are checked afterward.
 
-Khi dùng `PROFILE`, hãy lưu ý câu lệnh thực sự chạy. Chỉ dùng ví dụ đọc dữ liệu trong môi trường có thể thực thi an toàn; không PROFILE một truy vấn ghi hoặc xóa ngoài ý muốn.
+When using `PROFILE`, remember that the statement actually executes. Only use read-only examples in safe environments; never `PROFILE` an unintended write or delete query.
 
-## 12. Những lưu ý về null và dữ liệu thiếu property
+## 12. Notes on Nulls and Nodes Missing Properties
 
-Neo4j index không lưu giá trị `null`. Với composite index, node hoặc relationship phải có đủ tất cả property đã khai báo mới được đưa vào index.
+Neo4j indexes do not store `null` values. With a composite index, a node or relationship must have all declared properties to be indexed.
 
-Ví dụ index:
+Example index:
 
 ```cypher
 CREATE INDEX person_tenant_status_created_idx
@@ -438,91 +438,91 @@ FOR (p:Person)
 ON (p.tenantId, p.status, p.createdAt)
 ```
 
-Node có `tenantId` và `status` nhưng chưa có `createdAt` sẽ không có entry trong index này.
+A node with `tenantId` and `status` but without `createdAt` will have no entry in this index.
 
-Điều này có ảnh hưởng đến cả truy vấn và dữ liệu:
+This affects both queries and data:
 
-- Nếu truy vấn yêu cầu `p.createdAt >= $from`, node không có `createdAt` vốn không thỏa điều kiện range.
-- Nếu nghiệp vụ kỳ vọng mọi Person đều có `createdAt`, cần bảo đảm dữ liệu được ghi đầy đủ.
-- Nếu property chỉ có ở một phần node, composite index có thể không phù hợp với query cần bao phủ các node thiếu property đó.
-- Predicate `IS NOT NULL` có thể giúp planner chứng minh rằng property có tồn tại, nhưng không thay thế việc thiết kế dữ liệu đúng.
+- If a query requires `p.createdAt >= $from`, nodes lacking `createdAt` do not satisfy the range condition anyway.
+- If the business expects every `Person` to have `createdAt`, ensure data is written completely.
+- If a property is only present on a subset of nodes, a composite index may not fit queries that must cover nodes missing that property.
+- An `IS NOT NULL` predicate can help the planner prove a property exists, but does not replace proper data design.
 
-Không nên thêm property giả chỉ để ép index hoạt động nếu điều đó làm sai ý nghĩa domain. Hãy quyết định rõ property nào bắt buộc và property nào tùy chọn.
+Do not add dummy properties just to force index usage if doing so distorts domain semantics. Clearly decide which properties are mandatory and which are optional.
 
-## 13. Chọn thứ tự property theo workload
+## 13. Choosing Property Order by Workload
 
-Một quy trình thực tế để thiết kế composite index:
+A practical workflow for designing composite indexes:
 
-1. Thu thập các truy vấn thường xuyên và có chi phí đáng kể.
-2. Ghi lại label hoặc relationship type và toàn bộ property được dùng để lọc.
-3. Phân loại từng predicate: equality, `IN`, range, prefix, existence, suffix hoặc substring.
-4. Đưa các equality/`IN` phù hợp lên đầu index.
-5. Đặt predicate range hoặc prefix ở vị trí tiếp theo; tránh kỳ vọng các predicate sau đó vẫn được giải quyết như equality.
-6. Xác nhận truy vấn có predicate trên tất cả property của composite index.
-7. Tạo index bằng migration.
-8. Chờ index ở trạng thái `ONLINE`.
-9. Chạy `EXPLAIN` và `PROFILE` với dữ liệu đại diện.
-10. So sánh số dòng, DB Hits, operator và thời gian trước/sau khi tạo index.
+1. Collect frequent and costly queries.
+2. Record the label or relationship type and all properties used for filtering.
+3. Classify each predicate: equality, `IN`, range, prefix, existence, suffix, or substring.
+4. Put eligible equality/`IN` predicates at the beginning of the index.
+5. Place a range or prefix predicate next; avoid expecting predicates after it to still be resolved as equalities.
+6. Verify that queries contain predicates on all properties of the composite index.
+7. Create the index via migration.
+8. Wait until the index reaches the `ONLINE` state.
+9. Run `EXPLAIN` and `PROFILE` with representative data.
+10. Compare row counts, DB Hits, operators, and latency before and after creating the index.
 
-Độ chọn lọc của property cũng quan trọng. Một equality predicate trên property có ít giá trị phân biệt có thể loại ít node hơn một predicate có độ chọn lọc cao. Hãy kiểm tra query plan trên dữ liệu gần với production thay vì chọn thứ tự chỉ dựa vào tên property.
+Property selectivity also matters. An equality predicate on a low-cardinality property may eliminate fewer nodes than a highly selective predicate. Test query plans on production-like data rather than choosing property order based solely on property names.
 
-## 14. Tránh over-indexing
+## 14. Avoiding Over-Indexing
 
-Mỗi index bổ sung dung lượng lưu trữ và chi phí duy trì khi dữ liệu được tạo, sửa hoặc xóa. Tạo index cho mọi tổ hợp property có thể làm chậm write workload và tăng thời gian migration.
+Every index adds storage footprint and maintenance cost whenever data is created, updated, or deleted. Creating indexes for every property combination can slow down write workloads and lengthen migration times.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Ưu tiên index phục vụ truy vấn có tần suất cao hoặc chi phí lớn.
-- Tránh tạo composite index chỉ vì entity có nhiều field.
-- Không tạo index trùng schema với index-backed constraint.
-- Xem lại các index ít được đọc hoặc không còn query nào sử dụng.
-- Kiểm tra chi phí cập nhật index khi workload ghi lớn.
-- Dùng `SHOW INDEXES` và các số liệu theo dõi để phát hiện index dư thừa.
-- Đánh giá lại index khi query pattern hoặc mô hình dữ liệu thay đổi.
+- Prioritize indexes serving high-frequency or high-cost queries.
+- Avoid creating composite indexes just because an entity has many fields.
+- Do not create indexes duplicating the schema of an index-backed constraint.
+- Review indexes that are rarely read or no longer used by any query.
+- Monitor index maintenance overhead during heavy write workloads.
+- Use `SHOW INDEXES` and monitoring metrics to spot redundant indexes.
+- Re-evaluate indexes when query patterns or the data model change.
 
-Index tốt là index phục vụ workload cụ thể với chi phí hợp lý, không phải index có nhiều property nhất.
+A good index serves a specific workload at a reasonable cost, not the index with the most properties.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to fix |
 | --- | --- | --- |
-| Đổi thứ tự predicate trong `WHERE` nhưng query plan không đổi | Thứ tự biểu thức `AND` không điều khiển thứ tự key trong index | Xem lại thứ tự property khi tạo index |
-| Tạo index ba property nhưng query chỉ lọc hai property | Composite index yêu cầu predicate trên tất cả property đã index | Tạo index phù hợp với query pattern hai property |
-| Đặt range trước equality trong index | Predicate phía sau range có thể thành existence + filter | Ưu tiên equality/`IN` trước range hoặc prefix |
-| Đặt prefix trước equality | Các predicate sau prefix có thể chỉ được kiểm tra bằng filter | Cân nhắc đặt equality trước prefix |
-| Tạo hai index cùng property nhưng khác thứ tự mà không đo đạc | Tăng chi phí lưu trữ và ghi | Chỉ giữ index phục vụ workload đã xác minh |
-| Node thiếu một property của index | Node không được đưa vào composite index | Kiểm tra tính đầy đủ của dữ liệu |
-| Nghĩ composite index đảm bảo uniqueness | Index chỉ phục vụ truy vấn | Dùng composite uniqueness constraint |
-| Dùng annotation `@CompositeIndex` cũ của Neo4j-OGM | Annotation đã bị loại bỏ khỏi SDN hiện đại | Quản lý index bằng Cypher migration |
-| Index vừa tạo nhưng chưa dùng được | Index vẫn ở trạng thái `POPULATING` | Chờ trạng thái `ONLINE` |
-| Chỉ nhìn thấy index nên kết luận query nhanh | Planner có thể chọn plan khác hoặc dùng filter sau index | Kiểm tra `EXPLAIN` và `PROFILE` |
-| Tạo index cho mọi tổ hợp property | Over-indexing làm tăng chi phí ghi và lưu trữ | Ưu tiên query workload quan trọng |
+| Reordering predicates in `WHERE` and expecting the query plan to change | Order of `AND` expressions does not control index key order | Review property order when creating the index |
+| Creating a three-property index when the query only filters two | Composite indexes require predicates on all indexed properties | Create an index matching the two-property query pattern |
+| Placing range before equality in the index | Predicates after range may degrade to existence + filter | Put equality/`IN` ahead of range or prefix |
+| Placing prefix before equality | Predicates after prefix may only be checked via filter | Consider placing equality before prefix |
+| Creating two indexes with the same properties in different orders without measuring | Increases storage and write cost | Keep only indexes serving verified workloads |
+| Nodes missing one property of the index | Those nodes are excluded from the composite index | Check data completeness |
+| Assuming a composite index enforces uniqueness | Indexes only serve queries | Use a composite uniqueness constraint |
+| Using the legacy `@CompositeIndex` annotation from Neo4j-OGM | Annotation was removed from modern SDN | Manage indexes via Cypher migrations |
+| Newly created index is not used yet | Index is still in the `POPULATING` state | Wait for the `ONLINE` state |
+| Seeing an index and concluding the query is fast | Planner might choose another plan or apply filters after the index | Check `EXPLAIN` and `PROFILE` |
+| Creating indexes for every property combination | Over-indexing raises write and storage costs | Prioritize critical query workloads |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Composite range index khác single-property range index ở điểm nào?
-2. Vì sao thứ tự property trong lệnh tạo index ảnh hưởng đến query plan?
-3. Đổi thứ tự các predicate `AND` trong `WHERE` có thay đổi thứ tự key của index không?
-4. Vì sao equality và `IN` thường nên đứng trước range hoặc prefix?
-5. Một composite index có thể giải quyết bao nhiêu predicate range hoặc prefix?
-6. Điều gì xảy ra với predicate nằm sau range hoặc prefix?
-7. Vì sao query cần predicate trên tất cả property của composite index?
-8. Node thiếu một property trong index có được đưa vào index không?
-9. Khi nào nên dùng composite uniqueness constraint thay cho composite index?
-10. SDN hiện đại quản lý composite index bằng annotation hay migration?
-11. `EXPLAIN` và `PROFILE` khác nhau như thế nào?
-12. Làm thế nào nhận biết query plan đang dùng `NodeIndexSeek` và có điều kiện còn lại bị `Filter` xử lý?
-13. Vì sao không nên tạo quá nhiều composite index?
+1. How does a composite range index differ from a single-property range index?
+2. Why does property order in the index creation statement affect the query plan?
+3. Does reordering `AND` predicates in `WHERE` change the index's key order?
+4. Why should equality and `IN` usually precede range or prefix?
+5. How many range or prefix predicates can a composite index resolve as range/prefix seeks?
+6. What happens to predicates placed after a range or prefix predicate?
+7. Why does a query need predicates on all properties of a composite index?
+8. Are nodes missing one property of the index included in the index?
+9. When should you use a composite uniqueness constraint instead of a composite index?
+10. Does modern SDN manage composite indexes via annotations or migrations?
+11. How do `EXPLAIN` and `PROFILE` differ?
+12. How can you tell whether a query plan uses `NodeIndexSeek` and leaves remaining conditions to a `Filter`?
+13. Why should you avoid creating too many composite indexes?
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual – The impact of indexes on query performance](https://neo4j.com/docs/cypher-manual/current/indexes/performance-indexes/using-indexes/)
 - [Neo4j Cypher Manual – Create indexes](https://neo4j.com/docs/cypher-manual/current/indexes/performance-indexes/create-indexes/)
 - [Neo4j Operations Manual – Index configuration](https://neo4j.com/docs/operations-manual/current/performance/index-configuration/)
 - [Spring Data Neo4j – Migration off Neo4j-OGM schema annotations](https://docs.spring.io/spring-data/data-neo4j/docs/7.1.x/reference/html/)
 
-## Kết luận
+## Conclusion
 
-Composite index là range index trên nhiều property của cùng node label hoặc relationship type. Nó hữu ích khi các truy vấn thường xuyên lọc theo cùng một tổ hợp property. Thứ tự property được khai báo trong index ảnh hưởng trực tiếp đến cách Neo4j planner giải quyết predicate; thứ tự viết các biểu thức `AND` trong `WHERE` không thay đổi thứ tự key của index.
+A composite index is a range index over multiple properties of the same node label or relationship type. It is helpful when queries frequently filter on the same combination of properties. The property order declared in the index directly affects how the Neo4j planner resolves predicates; the order of `AND` expressions in `WHERE` does not change the index key order.
 
-Khi thiết kế, hãy đặt equality hoặc `IN` ở các key đầu, sau đó cân nhắc range hoặc prefix. Composite index cần predicate trên tất cả property đã khai báo; node hoặc relationship thiếu một property sẽ không có entry trong index. Dùng `EXPLAIN` và `PROFILE` để xác nhận query plan, quản lý schema bằng migration trong ứng dụng SDN hiện đại và chỉ giữ các index phục vụ workload đã đo đạc.
+When designing, place equality or `IN` predicates at the leading keys, then consider range or prefix predicates. A composite index requires predicates on all declared properties; nodes or relationships missing a property will have no entry in the index. Use `EXPLAIN` and `PROFILE` to verify query plans, manage schemas via migrations in modern SDN applications, and keep only indexes that serve measured workloads.

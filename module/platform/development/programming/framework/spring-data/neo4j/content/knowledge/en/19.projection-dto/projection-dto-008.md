@@ -1,21 +1,21 @@
-# Lưu theo projection bằng Neo4jTemplate.saveAs
+# Saving by Projection with Neo4jTemplate.saveAs
 
-Bài học này thuộc chương **Projection và DTO** của module **SPRING_DATA_NEO4J**. Một entity trong ứng dụng có thể chứa nhiều property và relationship, nhưng mỗi thao tác cập nhật chỉ cần thay đổi một phần graph. Nếu gọi `save()` thông thường với toàn bộ entity, Spring Data Neo4j sẽ xử lý các property và quan hệ được ánh xạ trên entity đó. `Neo4jTemplate.saveAs()` cho phép giới hạn phần graph được ghi bằng một projection.
+This lesson belongs to the **Projection and DTO** chapter of the **SPRING_DATA_NEO4J** module. An entity in an application may contain many properties and relationships, while each update operation only needs to modify part of the graph. If you call a regular `save()` with the entire entity, Spring Data Neo4j processes all mapped properties and relationships on that entity. `Neo4jTemplate.saveAs()` lets you restrict the portion of the graph written using a projection.
 
-Projection trong trường hợp này đóng vai trò **bản thiết kế phạm vi ghi**. Nó chỉ ra những property và relationship nào được đưa vào thao tác save. Điều này hữu ích khi một use case chỉ cập nhật thông tin liên hệ, một use case khác cập nhật địa chỉ, hoặc khi muốn kiểm soát phần graph được persistence xử lý. Tuy nhiên, projection không tự tải dữ liệu còn thiếu và không thay thế việc quản lý transaction, kiểm tra quyền hay xác thực dữ liệu đầu vào.
+In this case, the projection acts as a **write scope blueprint**. It specifies which properties and relationships are included in the save operation. This is useful when one use case updates only contact details, another use case updates the address, or when you want to control which part of the graph persistence touches. However, a projection does not automatically load missing data and does not replace transaction management, authorization checks, or input data validation.
 
-## 1. save() và saveAs() khác nhau thế nào?
+## 1. How do save() and saveAs() differ?
 
-`Neo4jTemplate.save(entity)` lưu entity cùng các entity liên quan được mô tả trong graph mapping. `Neo4jTemplate.saveAs(entity, Projection.class)` lưu entity nhưng chỉ xét các property và relationship được khai báo trong projection.
+`Neo4jTemplate.save(entity)` saves the entity together with related entities described in the graph mapping. `Neo4jTemplate.saveAs(entity, Projection.class)` saves the entity while considering only the properties and relationships declared in the projection.
 
-| API | Phạm vi ghi | Kiểu kết quả |
+| API | Write scope | Return type |
 |---|---|---|
-| `save(entity)` | Entity và graph quan hệ theo mapping đầy đủ | Entity đã lưu |
-| `saveAs(entity, Projection.class)` | Property và relationship có trong projection | Projection đã lưu |
-| `saveAs(entity, includeProperty)` | Property được predicate chọn | Entity đã lưu theo kiểu domain |
-| `saveAllAs(entities, Projection.class)` | Projection áp dụng cho từng entity trong collection | Danh sách projection đã lưu |
+| `save(entity)` | Entity and relationship graph per full mapping | Saved entity |
+| `saveAs(entity, Projection.class)` | Properties and relationships included in the projection | Saved projection |
+| `saveAs(entity, includeProperty)` | Properties selected by the predicate | Saved entity as the domain type |
+| `saveAllAs(entities, Projection.class)` | Projection applied to each entity in the collection | List of saved projections |
 
-API `saveAs` có hai overload chính:
+The `saveAs` API has two primary overloads:
 
 ```java
 <T, R> R saveAs(T instance, Class<R> resultType);
@@ -26,11 +26,11 @@ API `saveAs` có hai overload chính:
 );
 ```
 
-Overload thứ nhất dùng một kiểu projection tĩnh. Overload thứ hai dùng predicate để chọn property động theo từng đường dẫn. Cả hai đều điều khiển phạm vi graph được ghi.
+The first overload uses a static projection type. The second overload uses a predicate to dynamically select properties by path. Both control the scope of the graph to write.
 
-## 2. Entity ví dụ
+## 2. Example entities
 
-Giả sử ứng dụng quản lý khách hàng. Entity `Customer` có thông tin liên hệ, ghi chú nội bộ và quan hệ tới địa chỉ:
+Suppose an application manages customers. The `Customer` entity has contact details, an internal note, and a relationship to an address:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -56,7 +56,7 @@ public class Customer {
 }
 ```
 
-Node `Address`:
+`Address` node:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -78,11 +78,11 @@ public class Address {
 }
 ```
 
-Một entity có thể chứa nhiều dữ liệu hơn phạm vi cần cập nhật. Ví dụ, use case chỉnh email chỉ cần `name` và `email`; nó không cần thay đổi `internalNote`, địa chỉ hoặc relationship `LIVES_AT`.
+An entity may hold more data than the scope needing updates. For example, an email update use case only needs `name` and `email`; it does not need to modify `internalNote`, the address, or the `LIVES_AT` relationship.
 
-## 3. Khai báo projection làm write blueprint
+## 3. Declaring a projection as a write blueprint
 
-Tạo interface projection chỉ gồm các property cần lưu:
+Create an interface projection containing only the properties to save:
 
 ```java
 public interface CustomerContactProjection {
@@ -93,13 +93,13 @@ public interface CustomerContactProjection {
 }
 ```
 
-Các accessor của interface cần tương ứng với property của domain entity. Trong ví dụ này, `getName()` ánh xạ tới `Customer.name` và `getEmail()` ánh xạ tới `Customer.email`.
+Interface accessors must correspond to properties of the domain entity. In this example, `getName()` maps to `Customer.name` and `getEmail()` maps to `Customer.email`.
 
-Projection không phải entity mới và không tạo label Neo4j riêng. Nó chỉ mô tả phần dữ liệu mà thao tác persistence sẽ xét. Các annotation mapping trên domain type như `@Property` hoặc `@Relationship` vẫn cung cấp metadata để SDN ánh xạ đúng property trong graph.
+A projection is not a new entity and does not create a separate Neo4j label. It only describes the subset of data that the persistence operation will consider. Mapping annotations on the domain type such as `@Property` or `@Relationship` still provide the metadata for SDN to map properties accurately in the graph.
 
-## 4. Lưu entity theo projection bằng saveAs
+## 4. Saving an entity by projection with saveAs
 
-Inject `Neo4jTemplate` và truyền domain object cùng kiểu projection. Trong cấu hình Spring Data Neo4j, `Neo4jTemplate` là implementation của `Neo4jOperations`; service có thể inject `Neo4jTemplate` trực tiếp như ví dụ hoặc phụ thuộc abstraction `Neo4jOperations` nếu muốn giảm phụ thuộc vào implementation:
+Inject `Neo4jTemplate` and pass the domain object along with the projection type. In Spring Data Neo4j configuration, `Neo4jTemplate` implements `Neo4jOperations`; the service can inject `Neo4jTemplate` directly as shown or depend on the `Neo4jOperations` abstraction to reduce coupling to the implementation:
 
 ```java
 import com.example.graph.domain.Customer;
@@ -125,9 +125,9 @@ public class CustomerService {
 }
 ```
 
-Khi gọi `saveContact(customer)`, SDN chỉ xét `name` và `email` theo projection `CustomerContactProjection`. Các property khác như `internalNote` và relationship `address` nằm ngoài projection nên không thuộc phạm vi cập nhật của lần gọi này.
+When `saveContact(customer)` is called, SDN only considers `name` and `email` per `CustomerContactProjection`. Other properties such as `internalNote` and the `address` relationship fall outside the projection and are not part of the update scope for this call.
 
-Giả sử database đang có:
+Suppose the database currently contains:
 
 ```text
 (:Customer {
@@ -135,14 +135,14 @@ Giả sử database đang có:
     name: 'Lan',
     email: 'old@example.com',
     internalNote: 'VIP customer'
-})-[:LIVES_AT]->(:Address {city: 'Đà Nẵng'})
+})-[:LIVES_AT]->(:Address {city: 'Da Nang'})
 ```
 
-Ứng dụng sửa `customer.email` thành `lan@example.com` rồi gọi `saveAs`. Thao tác chỉ cập nhật các property trong projection. `internalNote` và relationship `LIVES_AT` không bị đưa vào phạm vi ghi của projection này.
+The application updates `customer.email` to `lan@example.com` and calls `saveAs`. The operation updates only the properties in the projection. `internalNote` and the `LIVES_AT` relationship are not included in this projection's write scope.
 
-## 5. Giá trị trả về là projection
+## 5. The return value is the projection
 
-Khác với `save(entity)`, overload `saveAs(entity, Projection.class)` trả về kiểu projection `R`, không trả về nguyên kiểu domain `T`.
+Unlike `save(entity)`, the `saveAs(entity, Projection.class)` overload returns the projection type `R`, not the original domain type `T`.
 
 ```java
 CustomerContactProjection saved = neo4jTemplate.saveAs(
@@ -154,13 +154,13 @@ String savedName = saved.getName();
 String savedEmail = saved.getEmail();
 ```
 
-Giá trị trả về phù hợp để dùng trong luồng cần đúng phần dữ liệu đã chọn. Không nên xem nó là một `Customer` đầy đủ. Projection có thể không chứa ID, ghi chú hoặc quan hệ địa chỉ nếu các trường đó không được khai báo.
+The return value is suitable for flows that need only the selected subset of data. Do not treat it as a complete `Customer`. The projection may omit the ID, notes, or address relationship if those fields were not declared.
 
-Nếu cần tiếp tục xử lý toàn bộ aggregate, hãy tải lại entity đầy đủ bằng repository hoặc `Neo4jTemplate.findById(...)`. Tài liệu API cảnh báo instance được trả về từ thao tác save theo projection có thể chưa hydrate đầy đủ; tái sử dụng instance đó trong một thao tác save thông thường có thể gây mất dữ liệu.
+If you need to continue processing the full aggregate, reload the full entity via the repository or `Neo4jTemplate.findById(...)`. The API documentation warns that an instance returned from a projection save operation may not be fully hydrated; reusing that instance in a subsequent regular save operation can cause data loss.
 
-## 6. Lưu cả relationship khi projection khai báo association
+## 6. Saving relationships when the projection declares an association
 
-Projection có thể bao gồm relationship và projection lồng nhau cho node liên quan. Ví dụ, một use case cần cập nhật tên khách hàng và thành phố của địa chỉ:
+A projection can include relationships and nested projections for related nodes. For example, a use case needs to update the customer's name and the address city:
 
 ```java
 public interface CustomerAddressProjection {
@@ -175,7 +175,7 @@ public interface CustomerAddressProjection {
 }
 ```
 
-Lưu bằng projection:
+Save with the projection:
 
 ```java
 CustomerAddressProjection saved = neo4jTemplate.saveAs(
@@ -184,13 +184,13 @@ CustomerAddressProjection saved = neo4jTemplate.saveAs(
 );
 ```
 
-Projection trên bao gồm property `name`, association `address` và property `city` của node địa chỉ. Vì association `address` được khai báo, nó thuộc phạm vi graph mà thao tác save xét. Các property `street` và `postalCode` của địa chỉ không nằm trong projection lồng nhau.
+This projection includes the `name` property, the `address` association, and the `city` property of the address node. Because the `address` association is declared, it falls within the graph scope considered by the save operation. The `street` and `postalCode` properties of the address are not in the nested projection.
 
-Khi muốn cập nhật property của node liên quan, phải đưa chính association vào projection. Chỉ khai báo các trường scalar của root không khiến SDN tự cập nhật các node liên quan. Với relationship có thuộc tính riêng, lớp `@RelationshipProperties` cũng được xem là một entity trong projection nhiều cấp; hãy mô tả cả property trên relationship và projection của `@TargetNode` khi use case cần ghi chúng.
+When you want to update properties of a related node, you must include the association itself in the projection. Declaring only root scalar fields does not cause SDN to update related nodes automatically. For relationships with their own properties, the `@RelationshipProperties` class is also treated as an entity in multi-level projections; describe both the properties on the relationship and the projection of `@TargetNode` when the use case needs to persist them.
 
-## 7. Cẩn thận khi projection bao gồm collection relationship
+## 7. Be careful when a projection includes a relationship collection
 
-Giả sử `Customer` có nhiều địa chỉ giao hàng:
+Suppose `Customer` has multiple delivery addresses:
 
 ```java
 import java.util.List;
@@ -201,7 +201,7 @@ import org.springframework.data.neo4j.core.schema.Relationship;
 private List<Address> deliveryAddresses;
 ```
 
-Projection có thể khai báo:
+The projection can declare:
 
 ```java
 public interface CustomerDeliveryProjection {
@@ -216,17 +216,17 @@ public interface CustomerDeliveryProjection {
 }
 ```
 
-Khi `deliveryAddresses` nằm trong projection, collection relationship thuộc phạm vi ghi. Nếu entity đầu vào chỉ chứa một phần địa chỉ do trước đó được tải bằng truy vấn lọc hoặc phân trang, thao tác save theo projection có thể làm mất các relationship không có trong collection đó.
+When `deliveryAddresses` is in the projection, the relationship collection belongs to the write scope. If the input entity holds only a subset of addresses because it was previously loaded via a filtered or paginated query, a projection save operation can lose relationships missing from that collection.
 
-Ví dụ, database có ba địa chỉ A, B và C. Ứng dụng chỉ tải A và B, sau đó truyền entity vào `saveAs` với projection có `deliveryAddresses`. SDN chỉ nhận được hai phần tử từ object. Nếu projection được dùng để ghi toàn bộ association, relationship tới C có thể bị loại bỏ theo trạng thái collection được gửi vào.
+For example, the database has three addresses A, B, and C. The application loads only A and B, then passes the entity to `saveAs` with a projection containing `deliveryAddresses`. SDN receives only two elements from the object. If the projection is used to persist the entire association, the relationship to C may be removed according to the submitted collection state.
 
-Để tránh xóa dữ liệu ngoài ý muốn, hãy tải ít nhất toàn bộ dữ liệu thuộc association sẽ được ghi. Nếu chỉ muốn cập nhật một địa chỉ, hãy dùng một thao tác nhắm đúng node/relationship đó hoặc dùng một projection chỉ chứa những phần cần ghi mà không đưa collection chưa đầy đủ vào phạm vi save.
+To avoid unintended data deletion, load at least all data belonging to the association being written. If you only want to update a single address, use an operation targeting that specific node/relationship or use a projection containing only the parts to write without pulling an incomplete collection into the save scope.
 
-## 8. Dùng predicate để chọn property động
+## 8. Using predicates to dynamically select properties
 
-Nếu phạm vi ghi thay đổi theo điều kiện runtime, có thể dùng overload `saveAs` nhận `BiPredicate<PropertyPath, Neo4jPersistentProperty>`.
+If the write scope changes based on runtime conditions, you can use the `saveAs` overload accepting `BiPredicate<PropertyPath, Neo4jPersistentProperty>`.
 
-Ví dụ chọn hai property cấp root:
+Example selecting two root-level properties:
 
 ```java
 import java.util.Set;
@@ -242,15 +242,15 @@ Customer saved = neo4jTemplate.saveAs(
 );
 ```
 
-Predicate nhận đường dẫn property và metadata của property. `path.toDotPath()` cho phép phân biệt đường dẫn lồng nhau, ví dụ `address.city`, thay vì chỉ so sánh tên field cuối cùng. Ví dụ trên chỉ chọn `name` và `email` ở root.
+The predicate receives the property path and property metadata. `path.toDotPath()` lets you distinguish nested paths, such as `address.city`, rather than only comparing the trailing field name. The example above selects only `name` and `email` at the root.
 
-Nếu muốn cập nhật `address.city`, phải đưa association `address` vào phạm vi ghi và chọn property lồng nhau theo đường dẫn phù hợp. Tài liệu API nhấn mạnh rằng muốn ghi property của association, predicate phải bao gồm cả property association đó. Không chỉ chọn `address.city` mà bỏ `address` khỏi phạm vi.
+If you want to update `address.city`, you must include the `address` association in the write scope and select the nested property by its corresponding path. The API documentation emphasizes that to write properties of an association, the predicate must also include that association property. Do not select only `address.city` while excluding `address` from scope.
 
-Predicate là một cách tạo dynamic projection. Hãy giữ quy tắc chọn property rõ ràng, có kiểm thử cho từng đường dẫn và tránh viết điều kiện quá rộng như “mọi property không null” nếu không muốn cập nhật toàn bộ graph.
+Predicates are a way to build dynamic projections. Keep property selection rules explicit, test each path, and avoid writing overly broad conditions like "all non-null properties" unless you intend to update the entire graph.
 
-## 9. Lưu nhiều entity theo cùng projection
+## 9. Saving multiple entities with the same projection
 
-Khi nhiều entity cần cùng một write mask, dùng `saveAllAs`:
+When multiple entities need the same write mask, use `saveAllAs`:
 
 ```java
 import java.util.List;
@@ -264,7 +264,7 @@ List<CustomerContactProjection> savedCustomers =
     );
 ```
 
-API collection có hai dạng tương tự:
+The collection API has two similar forms:
 
 ```java
 List<R> saveAllAs(Iterable<T> instances, Class<R> resultType);
@@ -275,23 +275,23 @@ List<T> saveAllAs(
 );
 ```
 
-`saveAllAs` áp dụng cùng projection hoặc predicate cho từng entity. Nó không tự bảo đảm một câu Cypher, một network round trip hoặc một transaction có kích thước phù hợp. Cần đánh giá riêng batching và transaction theo khối lượng graph cần lưu.
+`saveAllAs` applies the same projection or predicate to each entity. It does not by itself guarantee a single Cypher statement, a single network round trip, or an appropriately sized transaction. Evaluate batching and transaction sizing separately based on the graph volume being saved.
 
-## 10. Phân biệt projection dùng để đọc và projection dùng để ghi
+## 10. Distinguishing read projections from write projections
 
-Một projection có thể được sử dụng khi đọc để giới hạn dữ liệu truyền về ứng dụng, và cũng có thể dùng làm blueprint cho persistence. Nhưng hai use case có mục tiêu khác nhau:
+A projection can be used during reads to limit data returned to the application, and can also serve as a persistence blueprint. However, the two use cases have different goals:
 
-| Khía cạnh | Projection đọc | Projection ghi qua saveAs |
+| Aspect | Read projection | Write projection via saveAs |
 |---|---|---|
-| Mục tiêu | Chỉ tải dữ liệu cần hiển thị/xử lý | Chỉ ghi property và relationship được chọn |
-| Đầu vào | Query và kiểu projection | Domain object và kiểu projection/predicate |
-| Kết quả | DTO hoặc interface projection | Projection đã lưu hoặc entity theo overload |
-| Rủi ro chính | Thiếu dữ liệu nếu dùng projection như aggregate đầy đủ | Ghi thiếu hoặc xóa association nếu dữ liệu đầu vào không đầy đủ |
-| Phạm vi | Đọc | Persistence |
+| Goal | Load only data needed for display/processing | Write only selected properties and relationships |
+| Input | Query and projection type | Domain object and projection type/predicate |
+| Output | DTO or interface projection | Saved projection or entity depending on overload |
+| Main risk | Missing data if the projection is treated as a full aggregate | Incomplete writes or deleted associations if input data is incomplete |
+| Scope | Read | Persistence |
 
-Một interface projection thường là proxy đọc dữ liệu và không thể sửa trực tiếp như DTO mutable. Nếu cần thay đổi dữ liệu từ interface projection, hãy sao chép các giá trị cần thiết sang domain entity hoặc DTO có thể chỉnh sửa, áp dụng logic nghiệp vụ, rồi gọi `saveAs` với projection ghi phù hợp.
+An interface projection is typically a read proxy and cannot be modified directly like a mutable DTO. If you need to modify data obtained from an interface projection, copy the needed values into a domain entity or mutable DTO, apply business logic, and then call `saveAs` with the appropriate write projection.
 
-Ví dụ domain entity có thể cung cấp phương thức nhận dữ liệu đầu vào:
+For example, the domain entity can provide a method accepting input data:
 
 ```java
 public void updateContact(String name, String email) {
@@ -300,7 +300,7 @@ public void updateContact(String name, String email) {
 }
 ```
 
-Service tải entity, cập nhật qua method domain rồi lưu theo projection:
+The service loads the entity, updates it through the domain method, and saves by projection:
 
 ```java
 Customer customer = customerRepository.findById(customerId)
@@ -314,56 +314,56 @@ CustomerContactProjection saved = neo4jTemplate.saveAs(
 );
 ```
 
-## 11. Projection không phải cơ chế phân quyền
+## 11. Projections are not an authorization mechanism
 
-Projection giới hạn property và relationship mà một thao tác persistence xử lý. Nó không thay thế xác thực, phân quyền hoặc kiểm tra quyền sở hữu dữ liệu.
+A projection limits the properties and relationships processed by a persistence operation. It does not replace authentication, authorization, or data ownership checks.
 
-Ví dụ, việc một projection không chứa `internalNote` không có nghĩa mọi người dùng đều được phép cập nhật `name` hoặc `email`. Service vẫn cần xác minh người dùng có quyền thay đổi customer tương ứng, kiểm tra dữ liệu đầu vào và áp dụng quy tắc nghiệp vụ trước khi gọi `saveAs`.
+For instance, omitting `internalNote` from a projection does not mean every user is allowed to update `name` or `email`. The service must still verify that the user has permission to modify the target customer, validate input data, and enforce business rules before calling `saveAs`.
 
-Không nhận tên projection tùy ý từ client rồi dùng reflection để chọn kiểu ghi. Hãy để server xác định projection theo use case và quyền đã được kiểm tra.
+Do not accept arbitrary projection names from the client and use reflection to select a write type. Let the server determine the projection according to the use case and verified permissions.
 
-## 12. Những lỗi thường gặp
+## 12. Common errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Property không được cập nhật | Field không có trong projection | Thêm accessor tương ứng vào projection ghi |
-| Association không được lưu | Projection không khai báo association | Thêm association property và projection lồng nhau |
-| Mất relationship ngoài ý muốn | Collection được ghi chỉ chứa một phần dữ liệu | Tải đầy đủ association trước khi lưu hoặc loại association khỏi projection |
-| Dùng sai kiểu kết quả | Nghĩ `saveAs(entity, Projection.class)` trả về entity gốc | Nhận giá trị bằng kiểu projection `R` |
-| Lưu lại object trả về và mất dữ liệu | Projection trả về chưa hydrate đầy đủ | Tải lại entity đầy đủ trước thao tác save tiếp theo |
-| Predicate chọn nhầm field lồng nhau | Chỉ so sánh tên property cuối | Dùng đường dẫn đầy đủ như `path.toDotPath()` |
-| Cập nhật node liên quan không thành công | Predicate chọn field con nhưng bỏ association cha | Bao gồm cả association trong predicate |
-| Dùng projection như phân quyền | Nhầm write mask với access control | Kiểm tra quyền và validate command ở service |
+| Property is not updated | Field is absent from the projection | Add the corresponding accessor to the write projection |
+| Association is not persisted | Projection does not declare the association | Add the association property and nested projection |
+| Unintended relationship loss | Written collection contains only partial data | Load the full association before saving or exclude the association from the projection |
+| Wrong result type used | Expecting `saveAs(entity, Projection.class)` to return the original entity | Capture the return value as projection type `R` |
+| Resaving returned object loses data | Returned projection is not fully hydrated | Reload the full entity before the next save operation |
+| Predicate selects wrong nested field | Comparing only the trailing property name | Use full paths such as `path.toDotPath()` |
+| Updating related node fails | Predicate selects child field while omitting parent association | Include the association in the predicate as well |
+| Using projection as authorization | Confusing write mask with access control | Check permissions and validate commands in the service |
 
-## 13. Kiểm thử saveAs
+## 13. Testing saveAs
 
-Nên dùng Neo4j Test Harness hoặc Testcontainers để kiểm tra kết quả thật trong graph. Một bộ test nên xác nhận:
+Use Neo4j Test Harness or Testcontainers to verify real outcomes in the graph. A test suite should verify:
 
-1. `saveAs` với projection scalar chỉ cập nhật các field đã khai báo.
-2. Property không nằm trong projection giữ nguyên giá trị hiện tại.
-3. Projection có association cập nhật đúng node và relationship liên quan.
-4. Projection lồng nhau chỉ ghi các property được khai báo ở từng cấp.
-5. Predicate động chọn đúng property path và association cha.
-6. `saveAllAs` áp dụng cùng write mask cho nhiều entity.
-7. Collection association đầy đủ được ghi đúng; collection lọc không bị dùng nhầm như trạng thái đầy đủ.
-8. Instance trả về từ `saveAs` không được tái sử dụng như aggregate đã hydrate đầy đủ nếu projection không chứa toàn bộ graph cần thiết.
+1. `saveAs` with a scalar projection updates only the declared fields.
+2. Properties outside the projection retain their existing values.
+3. A projection with an association updates the related node and relationship properly.
+4. Nested projections write only the properties declared at each level.
+5. Dynamic predicates select the intended property paths and parent associations.
+6. `saveAllAs` applies the same write mask across multiple entities.
+7. Full association collections are persisted properly; filtered collections are not mistakenly treated as complete state.
+8. Instances returned from `saveAs` are not reused as fully hydrated aggregates if the projection does not contain the entire needed graph.
 
-Sau thao tác ghi, có thể đọc lại bằng một query đầy đủ hoặc kiểm tra bằng Cypher để xác nhận property và relationship ngoài projection vẫn còn. Kiểm thử không chỉ xác nhận projection trả đúng giá trị mà còn phải xác nhận phần graph không thuộc phạm vi ghi không bị thay đổi.
+After a write operation, read back with a full query or inspect via Cypher to confirm properties and relationships outside the projection remain intact. Tests should verify not only that the projection returns expected values, but also that portions of the graph outside the write scope remain unchanged.
 
-## 14. Nguyên tắc lựa chọn
+## 14. Selection principles
 
-- Dùng `saveAs(entity, Projection.class)` khi một use case có phạm vi ghi tĩnh, rõ ràng.
-- Dùng `saveAs(entity, predicate)` khi cần chọn property theo điều kiện runtime.
-- Dùng `saveAllAs` khi nhiều entity có chung write mask.
-- Khai báo association trong projection nếu muốn cập nhật node/relationship liên quan.
-- Khi association là collection, tải đầy đủ các phần tử thuộc phạm vi sẽ ghi để tránh xóa relationship ngoài ý muốn.
-- Xem giá trị trả về là projection hoặc entity theo overload, không mặc định nó là aggregate đã hydrate đầy đủ.
-- Tải lại entity trước lần save tiếp theo nếu cần làm việc với toàn bộ graph.
-- Duy trì validation, authorization và transaction ở tầng service theo yêu cầu nghiệp vụ.
+- Use `saveAs(entity, Projection.class)` when a use case has a static, well-defined write scope.
+- Use `saveAs(entity, predicate)` when properties must be selected by runtime conditions.
+- Use `saveAllAs` when multiple entities share a write mask.
+- Declare associations in the projection if you want to update related nodes/relationships.
+- When an association is a collection, load all elements within the write scope to avoid unintentional relationship deletion.
+- Treat the return value as a projection or entity per overload, not implicitly as a fully hydrated aggregate.
+- Reload the entity before subsequent saves if working with the entire graph is needed.
+- Maintain validation, authorization, and transactions in the service layer per business requirements.
 
-`Neo4jTemplate.saveAs()` cho phép giới hạn phần graph được ghi theo một projection tĩnh hoặc predicate động. Khi xác định đúng property và association cần cập nhật, ứng dụng có thể thực hiện các thao tác ghi có phạm vi rõ ràng. Điều quan trọng là phải hiểu projection đang bao gồm những gì, dữ liệu association đã được tải đầy đủ hay chưa và kiểu kết quả trả về có đủ dữ liệu cho bước xử lý tiếp theo hay không.
+`Neo4jTemplate.saveAs()` lets you restrict the written portion of the graph according to a static projection or dynamic predicate. By specifying the exact properties and associations to update, applications can perform write operations with clear boundaries. The key is understanding what the projection includes, whether association data has been completely loaded, and whether the returned result type has enough data for subsequent processing steps.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2.0 – Projections and persistence of projections](https://docs.spring.io/spring-data/neo4j/reference/8.2/projections/sdn-projections.html)
 - [Spring Data Neo4j 8.2.0 – Neo4jTemplate API](https://docs.spring.io/spring-data/neo4j/reference/8.2/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)

@@ -1,102 +1,102 @@
-# Chọn kind, minikube hoặc môi trường Kubernetes tương đương
+# Choosing kind, minikube, or an Equivalent Kubernetes Environment
 
-## 1. Mục tiêu của việc chọn môi trường
+## 1. Purpose of Choosing an Environment
 
-Trong chương **Phát triển cục bộ** của module **SPRING_CLOUD_KUBERNETES**, môi trường Kubernetes là nơi kiểm chứng cách ứng dụng Spring sử dụng Service, ConfigMap, Secret và danh tính ServiceAccount. Một ứng dụng chạy được bằng IDE chưa chứng minh rằng nó đọc được Kubernetes API, tìm đúng instance hoặc nhận cấu hình trong Pod.
+In the **Local Development** chapter of the **SPRING_CLOUD_KUBERNETES** module, the Kubernetes environment is where you verify how a Spring application uses Services, ConfigMaps, Secrets, and ServiceAccount identities. An application that runs from your IDE does not prove that it can read the Kubernetes API, discover the right instances, or receive configuration inside a Pod.
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-- Chọn được kind, minikube hoặc một môi trường tương đương dựa trên mục tiêu kiểm thử.
-- Tạo cụm riêng, xác nhận context và đưa image ứng dụng vào đúng cụm.
-- Triển khai một ứng dụng Spring, truy cập từ máy phát triển và từ bên trong cụm.
-- Phân biệt kiểm thử nền tảng Kubernetes với kiểm thử các tính năng Spring Cloud Kubernetes.
-- Biết bằng chứng nào còn thiếu trước khi kết luận DiscoveryClient, cấu hình hoặc cơ chế refresh hoạt động.
+- Choose kind, minikube, or an equivalent environment based on your testing goals.
+- Create an isolated cluster, confirm the context, and load the application image into the right cluster.
+- Deploy a Spring application and access it from both the development machine and inside the cluster.
+- Distinguish Kubernetes platform testing from testing Spring Cloud Kubernetes features.
+- Know what evidence is still missing before concluding that DiscoveryClient, configuration, or refresh mechanisms work.
 
-Nếu bắt đầu học và đã có Docker chạy Linux containers, **kind là lựa chọn mặc định hợp lý cho bài thực hành này**. Chọn **minikube** khi cần quy trình quản lý cụm qua profile, lựa chọn driver hoặc các tiện ích hỗ trợ thao tác cục bộ. Một cụm khác vẫn phù hợp nếu vượt qua các kiểm tra chức năng ở cuối bài; tên công cụ không phải tiêu chí quyết định duy nhất.
+If you are just starting out and already have Docker running Linux containers, **kind is a sensible default choice for this lab**. Choose **minikube** when you need profile-based cluster management, driver selection, or local convenience utilities. Another cluster is still suitable if it passes the functional checks at the end of this lesson; the tool name is not the sole deciding criterion.
 
-Đây là khuyến nghị cho tình huống học tập cụ thể. Máy ít tài nguyên, chính sách công ty, kiến trúc CPU và nhu cầu kiểm thử mạng có thể dẫn đến lựa chọn khác.
+This is a recommendation for a specific learning scenario. Limited machine resources, company policies, CPU architecture, and networking test needs may lead to a different choice.
 
-## 2. Hiểu đúng những thành phần đang lựa chọn
+## 2. Understanding the Components You Are Choosing
 
-### 2.1. Công cụ tạo cụm không phải thư viện Spring
+### 2.1. Cluster Provisioning Tools Are Not Spring Libraries
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Examples |
 | --- | --- | --- |
-| Công cụ tạo và quản lý cụm | Tạo node, control plane và cấu hình truy cập | kind, minikube |
-| Nền tảng chạy node cục bộ | Cung cấp container hoặc máy ảo cho node | Docker, driver máy ảo của minikube |
-| Container runtime trong node | Chạy container của Pod | containerd hoặc runtime được cấu hình |
-| Kubernetes | Điều phối Pod, Service, cấu hình và phân quyền API | Deployment, ServiceAccount, Role |
-| Spring Cloud Kubernetes | Tích hợp ứng dụng Spring với tài nguyên Kubernetes | DiscoveryClient, PropertySource, LoadBalancer, Configuration Watcher |
-| kubectl | Gửi yêu cầu quản trị tới API server | apply, logs, describe, auth can-i |
+| Cluster provisioning and management tool | Creates nodes, control plane, and access configuration | kind, minikube |
+| Local node runtime platform | Provides containers or VMs for nodes | Docker, minikube VM drivers |
+| Container runtime inside a node | Runs Pod containers | containerd or configured runtime |
+| Kubernetes | Orchestrates Pods, Services, configuration, and API authorization | Deployment, ServiceAccount, Role |
+| Spring Cloud Kubernetes | Integrates Spring applications with Kubernetes resources | DiscoveryClient, PropertySource, LoadBalancer, Configuration Watcher |
+| kubectl | Sends administrative requests to the API server | apply, logs, describe, auth can-i |
 
-Ví dụ, minikube dùng Docker driver không có nghĩa mọi image build bằng Docker trên máy phát triển đã xuất hiện trong kho image của node. Tương tự, kind dùng container làm node không biến mỗi Pod thành một container có thể quản lý trực tiếp bằng Docker trên host.
+For example, minikube using the Docker driver does not mean every image built with Docker on your development machine automatically appears in the node's image store. Similarly, kind using containers as nodes does not turn every Pod into a container that can be managed directly by Docker on the host.
 
-Tài liệu [kiến trúc sử dụng kind](https://kind.sigs.k8s.io/docs/user/quick-start/) và [các driver của minikube](https://minikube.sigs.k8s.io/docs/drivers/) mô tả hai cách tổ chức môi trường này.
+The [kind quick start documentation](https://kind.sigs.k8s.io/docs/user/quick-start/) and [minikube drivers documentation](https://minikube.sigs.k8s.io/docs/drivers/) describe these two ways of structuring the environment.
 
-### 2.2. Hai vị trí chạy ứng dụng tạo ra hai bài toán khác nhau
+### 2.2. Two Execution Locations Create Two Different Problems
 
 ~~~mermaid
 flowchart LR
-    IDE["Ứng dụng Spring trong IDE"] -->|"kubectl / kubeconfig"| API["Kubernetes API server"]
-    IDE -->|"localhost:18080 qua port-forward"| PF["Một Pod được chọn"]
-    subgraph Cluster["Cụm Kubernetes"]
+    IDE["Spring app in IDE"] -->|"kubectl / kubeconfig"| API["Kubernetes API server"]
+    IDE -->|"localhost:18080 via port-forward"| PF["Selected Pod"]
+    subgraph Cluster["Kubernetes Cluster"]
         API
         PF
-        APP["Ứng dụng Spring trong Pod"] -->|"ServiceAccount và RBAC"| API
-        APP -->|"DNS Service và mạng nội bộ"| SVC["Service của ứng dụng khác"]
+        APP["Spring app in Pod"] -->|"ServiceAccount and RBAC"| API
+        APP -->|"Service DNS and internal network"| SVC["Another app's Service"]
     end
 ~~~
 
-Trong sơ đồ, ứng dụng chạy trong IDE chỉ gọi API khi bạn chủ động cấu hình Kubernetes client; kubectl là một client khác cũng sử dụng kubeconfig. Chúng không tự chia sẻ danh tính với ứng dụng trong Pod.
+In the diagram, an application running in the IDE only calls the API if you explicitly configure a Kubernetes client; `kubectl` is another client that also uses `kubeconfig`. They do not automatically share an identity with the application inside a Pod.
 
-**Chạy trong IDE** thuận tiện cho debug và vòng lặp sửa mã. Bạn phải tự giải quyết quyền truy cập API và đường mạng tới dịch vụ đích.
+**Running in the IDE** is convenient for debugging and fast code-edit loops. You must handle API access permissions and network routing to target services yourself.
 
-**Chạy trong Pod** phù hợp để kiểm chứng namespace, ServiceAccount, RBAC, DNS nội bộ, probe và đường gọi giữa các dịch vụ. Đây là chế độ chuẩn của bài thực hành.
+**Running in a Pod** is suitable for verifying namespaces, ServiceAccounts, RBAC, internal DNS, probes, and service-to-service call paths. This is the standard mode for this lab.
 
-Một lỗi thường gặp là DiscoveryClient chạy trên laptop trả về địa chỉ Pod rồi ứng dụng gọi địa chỉ đó thất bại. Truy vấn API thành công chỉ chứng minh đường tới API server; nó chưa chứng minh laptop có route tới Pod CIDR. Đổi công cụ tạo cụm có thể không giải quyết được nguyên nhân này.
+A common mistake is when DiscoveryClient running on a laptop returns Pod IP addresses and then the application fails to call those addresses. A successful API query only proves reachability to the API server; it does not prove that the laptop has a route to the Pod CIDR. Switching cluster tools may not solve this root cause.
 
-## 3. So sánh theo công việc cần hoàn thành
+## 3. Comparing by the Work You Need to Complete
 
-| Tiêu chí | kind | minikube | Môi trường tương đương |
+| Criterion | kind | minikube | Equivalent environment |
 | --- | --- | --- | --- |
-| Tình huống phù hợp | Cụm dùng cho lab, tạo lại thường xuyên, kịch bản CI | Học tương tác, quản lý profile, cần driver và tiện ích cục bộ | Tận dụng cụm đã có hoặc cần gần môi trường của nhóm |
-| Cách chạy node | Container trên nền tảng container được hỗ trợ | Container hoặc VM tùy driver | Phụ thuộc sản phẩm và cấu hình |
-| Đưa image vào cụm | Load image vào cụm có tên hoặc dùng registry | image load, image build hoặc registry | Xác nhận rõ registry và image store của node |
-| Truy cập HTTP từ host | Bắt đầu bằng port-forward; ánh xạ cổng khi cần | Bắt đầu bằng port-forward; có service URL hoặc tunnel theo nhu cầu | Xác minh cơ chế được cung cấp |
-| Multi-node | Khai báo các node trong cấu hình | Có thể tạo nhiều node | Kiểm tra hỗ trợ thực tế |
-| Khả năng tái tạo | Tốt khi lưu cấu hình và khóa phiên bản | Tốt khi ghi rõ profile, driver và phiên bản | Phải ghi lại cấu hình nền tảng |
-| Điểm cần lưu ý | Image trên host và trong node là hai nơi; LoadBalancer cần thành phần phù hợp | Hành vi mạng thay đổi theo driver và hệ điều hành | Tiện ích cài sẵn có thể che khuất phụ thuộc của bài lab |
+| Best-fit scenario | Lab clusters, frequent recreation, CI scripts | Interactive learning, profile management, need for drivers and local utilities | Reusing an existing cluster or staying close to the team's environment |
+| How nodes run | Containers on a supported container platform | Containers or VMs depending on driver | Depends on product and configuration |
+| Getting images into the cluster | Load images into a named cluster or use a registry | image load, image build, or registry | Confirm the registry and node image store explicitly |
+| HTTP access from host | Start with port-forward; map ports when needed | Start with port-forward; service URL or tunnel available when needed | Verify the provided mechanism |
+| Multi-node | Declare nodes in the cluster config | Can create multiple nodes | Check actual support |
+| Reproducibility | Good when saving config and pinning versions | Good when recording profile, driver, and versions | Must document platform configuration |
+| Caveats | Host images and node images live in two places; LoadBalancer requires an appropriate provider | Network behavior varies by driver and OS | Preinstalled add-ons can mask lab dependencies |
 
-Các lựa chọn thường gặp khác gồm Kubernetes tích hợp trong Docker Desktop hoặc Rancher Desktop, k3d và một namespace riêng trên cụm phát triển từ xa. Hãy kiểm tra các khả năng trên bản đang dùng thay vì suy rằng mọi sản phẩm đều có hành vi giống nhau.
+Other common options include Kubernetes built into Docker Desktop or Rancher Desktop, k3d, and a dedicated namespace on a remote development cluster. Verify capabilities on the version you are using instead of assuming every product behaves identically.
 
-Đối với cụm dùng chung, bạn có thể chỉ được thao tác trong một namespace và không được tạo Role hoặc dùng impersonation. Hãy ghi rõ giới hạn này khi đánh giá môi trường; một quyền quản trị đã được cấp sẵn trên laptop không thay thế được yêu cầu vận hành của nhóm.
+For shared clusters, you may only be allowed to operate within a single namespace and may not be permitted to create Roles or use impersonation. Document these limits clearly when evaluating an environment; administrative privileges granted on a personal laptop do not replace a team's operational requirements.
 
-### 3.1. Cây quyết định thực dụng
+### 3.1. A Practical Decision Tree
 
-1. **Cần tạo lại cụm bằng kịch bản, dùng cùng cấu hình trên máy cá nhân và CI?** Bắt đầu với kind.
-2. **Cần lựa chọn driver, profile và tiện ích hỗ trợ học Kubernetes?** Bắt đầu với minikube.
-3. **Đã có một cụm cục bộ đáp ứng toàn bộ tiêu chí kiểm chứng?** Dùng cụm đó để tránh duy trì thêm control plane.
-4. **Cần kiểm chứng một hành vi riêng của môi trường triển khai?** Dùng môi trường có thành phần tương ứng, có thể là namespace phát triển từ xa.
-5. **Chỉ đang sửa logic nghiệp vụ?** Chạy kiểm thử hoặc ứng dụng trong IDE trước; đưa vào cụm khi thay đổi liên quan đến tích hợp Kubernetes.
+1. **Need scripted cluster recreation using the same configuration on personal machines and in CI?** Start with kind.
+2. **Need driver selection, profiles, and utilities for learning Kubernetes?** Start with minikube.
+3. **Already have a local cluster that satisfies all verification criteria?** Use that cluster to avoid maintaining an extra control plane.
+4. **Need to verify behavior specific to a deployment environment?** Use an environment with the matching components, such as a remote development namespace.
+5. **Only editing business logic?** Run tests or the application in the IDE first; deploy to the cluster when changes involve Kubernetes integration.
 
-Không bật cả kind và minikube chỉ để “so sánh cho đủ”. Chọn một nhánh, chạy cùng bài lab và ghi lại lý do lựa chọn.
+Do not spin up both kind and minikube just to "compare everything." Pick one branch, run the same lab, and record why you chose it.
 
-## 4. Chuẩn bị trước khi tạo cụm
+## 4. Preparation Before Creating the Cluster
 
-### 4.1. Công cụ và tài nguyên
+### 4.1. Tools and Resources
 
-Bài thực hành sử dụng:
+This lab uses:
 
-- kubectl, Docker CLI và Docker engine chạy Linux containers.
-- kind **hoặc** minikube; nhánh minikube bên dưới dùng Docker driver.
-- JDK 21 để build ứng dụng mẫu.
-- Maven Wrapper của dự án Spring Boot.
-- Quyền tải dependency và image, hoặc các bản cache tương ứng.
-- Một thư mục lab riêng để lưu những tệp ví dụ trong bài.
+- `kubectl`, Docker CLI, and a Docker engine running Linux containers.
+- kind **or** minikube; the minikube branch below uses the Docker driver.
+- JDK 21 to build the sample application.
+- The Spring Boot project's Maven Wrapper.
+- Access to download dependencies and images, or corresponding local caches.
+- A dedicated lab directory to store the example files in this lesson.
 
-Ví dụ khởi đầu có thể dành khoảng 4 CPU và 6–8 GiB RAM cho nền tảng container/VM nếu máy cho phép. Đây là ngân sách thử nghiệm, không phải cấu hình tối thiểu chung. IDE, JVM, số replica và các thành phần bổ sung cùng tiêu thụ tài nguyên; hãy quan sát mức dùng thực tế.
+As a starting point, you can allocate around 4 CPUs and 6–8 GiB of RAM to the container/VM platform if your machine allows. This is a trial budget, not a universal minimum configuration. Your IDE, JVM, replica count, and add-on components all share resources; observe actual usage.
 
-Kiểm tra từ terminal:
+Check from your terminal:
 
 ~~~powershell
 docker version
@@ -104,49 +104,49 @@ kubectl version --client
 java -version
 ~~~
 
-Chạy thêm đúng công cụ đã chọn:
+Also run the command for your chosen tool:
 
 ~~~powershell
 kind version
 ~~~
 
-Hoặc:
+Or:
 
 ~~~powershell
 minikube version
 ~~~
 
-Nếu Docker CLI hiện thông tin client nhưng báo không kết nối được daemon, hãy xử lý nền tảng container trước. Tạo cụm Kubernetes lúc này thường chỉ tạo thêm lỗi thứ cấp.
+If the Docker CLI displays client info but reports it cannot connect to the daemon, resolve the container platform issue first. Creating a Kubernetes cluster at this point usually only produces secondary errors.
 
-### 4.2. Ghi lại những gì cần tái tạo
+### 4.2. Recording What Is Needed for Reproducibility
 
-Trước khi chia sẻ bài lab cho người khác, ghi lại:
+Before sharing the lab with someone else, record:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| Hệ điều hành, kiến trúc amd64/arm64 | Phát hiện image hoặc công cụ không phù hợp kiến trúc |
-| Phiên bản kind/minikube và driver | Tái hiện quá trình tạo node |
-| Phiên bản Kubernetes và node image | Tái hiện API, mặc định và lỗi tương thích |
-| Phiên bản Spring Boot và Spring Cloud BOM nếu có | Tránh ghép các dependency không tương thích |
-| Cluster context và namespace | Giảm nhầm đích của kubectl |
-| Tag hoặc digest image ứng dụng | Biết chính xác mã nào đang được chạy |
-| Thành phần mạng được cài thêm | Biết điều kiện để Service, Ingress hoặc NetworkPolicy hoạt động |
+| Operating system, amd64/arm64 architecture | Catch architecture-mismatched images or tools |
+| kind/minikube and driver version | Reproduce node creation |
+| Kubernetes version and node image | Reproduce APIs, defaults, and compatibility issues |
+| Spring Boot version and Spring Cloud BOM if used | Avoid combining incompatible dependencies |
+| Cluster context and namespace | Reduce targeting mistakes with kubectl |
+| Application image tag or digest | Know exactly which code is running |
+| Installed networking components | Know prerequisites for Services, Ingress, or NetworkPolicy to work |
 
-Các lệnh tạo cụm bên dưới dùng mặc định của công cụ để bắt đầu nhanh. Khi đưa vào kịch bản tái lập, chọn phiên bản Kubernetes được công cụ hỗ trợ và khóa cấu hình đó. Với kind, chọn node image từ release tương ứng, ưu tiên ghi cả digest; với minikube, ghi rõ giá trị `--kubernetes-version` đã kiểm chứng.
+The cluster creation commands below use tool defaults to get started quickly. When putting them into reproducible scripts, pick a Kubernetes version supported by the tool and pin that configuration. For kind, choose a node image from the corresponding release, preferably recording its digest as well; for minikube, record the verified `--kubernetes-version` value.
 
-Không thay toàn bộ dependency Spring chỉ vì đổi từ kind sang minikube. Nếu thêm Spring Cloud Kubernetes, đối chiếu Spring Boot với release train ở [trang Spring Cloud](https://spring.io/projects/spring-cloud/), rồi để BOM quản lý các phiên bản liên quan.
+Do not swap all Spring dependencies just because you switched from kind to minikube. When adding Spring Cloud Kubernetes, match Spring Boot with the release train on the [Spring Cloud project page](https://spring.io/projects/spring-cloud/), and let the BOM manage related versions.
 
-### 4.3. Lưu ý cho Windows và WSL
+### 4.3. Notes for Windows and WSL
 
-Bạn có thể chạy bài lab từ PowerShell trên Windows hoặc từ một shell trong WSL, nhưng cần thống nhất nơi đặt Docker CLI, kubeconfig và mã nguồn. Một kubeconfig dùng được trong PowerShell không tự chứng minh rằng đường dẫn chứng chỉ hoặc địa chỉ API server cũng dùng được trong WSL.
+You can run this lab from PowerShell on Windows or from a shell inside WSL, but keep the locations of your Docker CLI, `kubeconfig`, and source code consistent. A `kubeconfig` that works in PowerShell does not automatically guarantee that its certificate paths or API server address will also work inside WSL.
 
-Các lệnh kubectl trong bài được viết trên một dòng để dễ dùng ở nhiều shell. Các biến `$KubeContext` và `$LabNamespace` là cú pháp PowerShell; nếu dùng Bash, đặt chúng theo phần hướng dẫn tương ứng.
+The `kubectl` commands in this lesson are written on single lines for easy use across shells. The `$KubeContext` and `$LabNamespace` variables use PowerShell syntax; if you use Bash, set them according to the corresponding instructions.
 
-## 5. Tạo cụm: chọn đúng một nhánh
+## 5. Creating the Cluster: Choose One Branch
 
-### 5.1. Nhánh A — kind
+### 5.1. Branch A — kind
 
-Trong thư mục lab, tạo `kind-local.yaml`:
+In your lab directory, create `kind-local.yaml`:
 
 ~~~yaml
 kind: Cluster
@@ -155,7 +155,7 @@ nodes:
   - role: control-plane
 ~~~
 
-Tạo cụm riêng:
+Create an isolated cluster:
 
 ~~~powershell
 kind create cluster --name sck-local --config kind-local.yaml --wait 120s
@@ -163,7 +163,7 @@ kubectl --context kind-sck-local cluster-info
 kubectl --context kind-sck-local get nodes -o wide
 ~~~
 
-Một node đủ cho bước kiểm chứng đầu tiên. Khi cần kiểm thử scheduling giữa các node, có thể tạo lại cụm bằng cấu hình thêm worker:
+A single node is enough for the first verification step. When you need to test scheduling across nodes, you can recreate the cluster with a configuration that adds a worker:
 
 ~~~yaml
 kind: Cluster
@@ -173,11 +173,11 @@ nodes:
   - role: worker
 ~~~
 
-Nhiều node cùng chạy trên một laptop không mô phỏng được độc lập phần cứng hay vùng sẵn sàng của hệ thống thật. Nó vẫn hữu ích để làm rõ image có trên node nào và Pod được schedule ở đâu.
+Multiple nodes running on the same laptop do not simulate independent hardware failure or availability zones in a real system. They are still useful for clarifying which node holds an image and where a Pod is scheduled.
 
-### 5.2. Nhánh B — minikube
+### 5.2. Branch B — minikube
 
-Tạo profile riêng bằng Docker driver:
+Create a dedicated profile using the Docker driver:
 
 ~~~powershell
 minikube start -p sck-local --driver=docker --cpus=4 --memory=6144
@@ -186,36 +186,36 @@ kubectl --context sck-local cluster-info
 kubectl --context sck-local get nodes -o wide
 ~~~
 
-Giá trị bộ nhớ ở đây tính theo MiB. Điều chỉnh theo ngân sách máy và giới hạn mà Docker Desktop hoặc VM được cấp.
+The memory value here is in MiB. Adjust it according to your machine's budget and the limits allocated to Docker Desktop or the VM.
 
-Nếu chọn driver khác, xác minh driver đó được hỗ trợ trên hệ điều hành hiện tại và ghi lại quyết định. Không dùng kết quả mạng của một driver để suy ra kết quả của driver khác.
+If you choose a different driver, verify that it is supported on your current operating system and document the decision. Do not use networking results from one driver to infer behavior on another driver.
 
-### 5.3. Chốt context cho mọi thao tác phía sau
+### 5.3. Pinning the Context for All Subsequent Operations
 
-Nếu chọn kind, đặt:
+If you chose kind, set:
 
 ~~~powershell
 $KubeContext = 'kind-sck-local'
 $LabNamespace = 'sck-lab'
 ~~~
 
-Nếu chọn minikube, đặt:
+If you chose minikube, set:
 
 ~~~powershell
 $KubeContext = 'sck-local'
 $LabNamespace = 'sck-lab'
 ~~~
 
-Với Bash, dùng một trong hai context:
+For Bash, use one of the two contexts:
 
 ~~~bash
 KubeContext=kind-sck-local
 LabNamespace=sck-lab
 ~~~
 
-Với minikube trong Bash, thay dòng đầu bằng `KubeContext=sck-local`.
+For minikube in Bash, replace the first line with `KubeContext=sck-local`.
 
-Kiểm tra trước khi apply:
+Verify before applying:
 
 ~~~powershell
 kubectl config get-contexts
@@ -223,17 +223,17 @@ kubectl --context $KubeContext get nodes
 kubectl --context $KubeContext -n kube-system get pods
 ~~~
 
-Tiếp tục khi node đã `Ready` và các thành phần hệ thống đã ổn định. Bài lab truyền context trực tiếp vào từng lệnh kubectl thay vì phụ thuộc context đang được chọn toàn cục. Nếu mở terminal mới, đặt lại hai biến trước khi chạy tiếp.
+Proceed once the node is `Ready` and system components are stable. This lab passes the context directly into each `kubectl` command rather than relying on the globally selected context. If you open a new terminal, set the two variables again before continuing.
 
-## 6. Chuẩn bị ứng dụng Spring tối thiểu
+## 6. Preparing a Minimal Spring Application
 
-Mục đích của ứng dụng đầu tiên là kiểm chứng đường build → image → Pod → Service. Nó chưa cần DiscoveryClient hoặc quyền đọc Kubernetes API. Khi nền tảng này hoạt động, bạn mới có cơ sở chẩn đoán phần tích hợp Spring Cloud Kubernetes.
+The purpose of the first application is to verify the build → image → Pod → Service path. It does not need `DiscoveryClient` or permissions to read the Kubernetes API yet. Once this foundation works, you have a baseline for diagnosing Spring Cloud Kubernetes integration.
 
-### 6.1. Tạo dự án và endpoint quan sát
+### 6.1. Creating the Project and Observation Endpoint
 
-Tạo dự án Maven tại [Spring Initializr](https://start.spring.io/) với Java 21, một bản Spring Boot ổn định được công cụ hỗ trợ, package `com.example.sckdemo`, artifact `sck-demo` và hai dependency **Spring Web**, **Spring Boot Actuator**. Giải nén vào thư mục `sck-demo`.
+Create a Maven project at [Spring Initializr](https://start.spring.io/) with Java 21, a stable Spring Boot version supported by the tool, package `com.example.sckdemo`, artifact `sck-demo`, and two dependencies: **Spring Web** and **Spring Boot Actuator**. Extract it into a `sck-demo` directory.
 
-Trong tệp main class được tạo, dùng nội dung:
+In the generated main class file, use this content:
 
 ~~~java
 package com.example.sckdemo;
@@ -265,7 +265,7 @@ public class SckDemoApplication {
         @GetMapping("/hello")
         Map<String, String> hello() {
             return Map.of(
-                "message", environment.getProperty("demo.message", "Xin chào từ local"),
+                "message", environment.getProperty("demo.message", "Hello from local"),
                 "pod", environment.getProperty("HOSTNAME", "ide"),
                 "namespace", environment.getProperty("POD_NAMESPACE", "local"),
                 "secretConfigured",
@@ -276,9 +276,9 @@ public class SckDemoApplication {
 }
 ~~~
 
-Endpoint chỉ cho biết cấu hình nhạy cảm có tồn tại hay không; nó không trả về giá trị Secret.
+The endpoint only reports whether sensitive configuration exists; it does not return the Secret value.
 
-Tạo `src/main/resources/application.properties`:
+Create `src/main/resources/application.properties`:
 
 ~~~properties
 spring.application.name=sck-demo
@@ -287,29 +287,29 @@ management.endpoints.web.exposure.include=health,info
 management.endpoint.health.probes.enabled=true
 ~~~
 
-Actuator cung cấp các nhóm health phù hợp cho Kubernetes tại `/actuator/health/liveness` và `/actuator/health/readiness`. Trong ví dụ, HTTP nghiệp vụ và Actuator cùng dùng cổng 8080. Xem [cấu hình endpoint và health của Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+Actuator exposes health groups suited for Kubernetes at `/actuator/health/liveness` and `/actuator/health/readiness`. In this example, business HTTP traffic and Actuator share port 8080. See [Spring Boot endpoints and health configuration](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-### 6.2. Build image có định danh rõ ràng
+### 6.2. Building an Explicitly Identified Image
 
-Trong phần `<build>` hiện có của `pom.xml`, thêm:
+In the existing `<build>` section of `pom.xml`, add:
 
 ~~~xml
 <finalName>sck-demo</finalName>
 ~~~
 
-Giữ Spring Boot Maven Plugin do Initializr sinh ra. Chạy từ thư mục gốc của ứng dụng trên PowerShell:
+Keep the Spring Boot Maven Plugin generated by Initializr. Run from the application root directory in PowerShell:
 
 ~~~powershell
 ./mvnw.cmd package
 ~~~
 
-Nếu dùng Bash:
+If using Bash:
 
 ~~~bash
 ./mvnw package
 ~~~
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -326,35 +326,35 @@ Build:
 docker build -t sck-demo:dev-001 .
 ~~~
 
-Dùng tag mới khi mã thay đổi, chẳng hạn `dev-002`. Trong lab, tên này giúp nhận biết vòng build; trong nhóm, có thể dùng mã commit hoặc digest. Nếu cần tái tạo chính xác cả lớp nền, khóa digest của base image trong Dockerfile.
+Use a new tag whenever code changes, such as `dev-002`. In the lab, this naming helps identify each build iteration; in a team setting, you can use commit SHAs or digests. If you need to reproduce the base layer identically as well, pin the base image digest in the `Dockerfile`.
 
-## 7. Đưa image vào đúng node
+## 7. Loading the Image onto the Right Node
 
-Chạy đúng một lệnh tương ứng với cụm đã tạo.
+Run only the command matching the cluster you created.
 
-Với kind:
+For kind:
 
 ~~~powershell
 kind load docker-image sck-demo:dev-001 --name sck-local
 ~~~
 
-Với minikube:
+For minikube:
 
 ~~~powershell
 minikube image load sck-demo:dev-001 -p sck-local
 ~~~
 
-Đối với cụm từ xa, load image của laptop không phải cơ chế phân phối image tới node từ xa. Bạn cần push lên registry mà node truy cập được, rồi dùng địa chỉ registry trong manifest và cấu hình quyền pull nếu cần.
+For remote clusters, loading an image from your laptop is not a distribution mechanism to remote nodes. You must push to a registry accessible by the nodes, use that registry address in the manifest, and configure pull credentials if needed.
 
-Quy trình load được hướng dẫn tại [kind: loading an image](https://kind.sigs.k8s.io/docs/user/quick-start/) và [minikube: pushing images](https://minikube.sigs.k8s.io/docs/handbook/pushing/).
+The loading workflow is documented at [kind: loading an image](https://kind.sigs.k8s.io/docs/user/quick-start/) and [minikube: pushing images](https://minikube.sigs.k8s.io/docs/handbook/pushing/).
 
-Trong manifest tiếp theo, `imagePullPolicy: Never` được dùng có chủ đích: lab phải sử dụng đúng image đã load. Nếu thiếu image, lỗi sẽ xuất hiện thay vì âm thầm pull một image khác. Khi chuyển sang registry, thay bằng chính sách pull phù hợp với quy trình phát hành.
+In the manifest below, `imagePullPolicy: Never` is intentional: the lab must use the exact image you loaded. If the image is missing, an error appears instead of silently pulling a different image. When moving to a registry, switch to a pull policy suited to your release workflow.
 
-Không dùng `latest` cho vòng lặp này. Build lại cùng tag, load lại và restart Pod vẫn dễ để lại sự mơ hồ về phiên bản đang chạy; đổi tag làm quá trình quan sát rõ hơn.
+Do not use `latest` for this iteration loop. Rebuilding with the same tag, reloading, and restarting a Pod can easily leave ambiguity about which version is actually running; changing tags makes observation much clearer.
 
-## 8. Triển khai cùng một manifest trên hai môi trường
+## 8. Deploying the Same Manifest Across Both Environments
 
-Tạo `k8s-local.yaml` trong thư mục lab:
+Create `k8s-local.yaml` in the lab directory:
 
 ~~~yaml
 apiVersion: v1
@@ -375,7 +375,7 @@ metadata:
   name: sck-demo
   namespace: sck-lab
 data:
-  DEMO_MESSAGE: "Xin chào từ ConfigMap"
+  DEMO_MESSAGE: "Hello from ConfigMap"
 ---
 apiVersion: v1
 kind: Secret
@@ -462,13 +462,13 @@ spec:
       targetPort: http
 ~~~
 
-Ở đây, `DEMO_MESSAGE` ánh xạ thành `demo.message` và `DEMO_APIKEY` ánh xạ thành `demo.api-key` trong môi trường Spring. Giá trị `local-demo-only` là dữ liệu giả phục vụ lab.
+Here, `DEMO_MESSAGE` maps to `demo.message` and `DEMO_APIKEY` maps to `demo.api-key` in the Spring environment. The value `local-demo-only` is dummy data for lab purposes.
 
-Ứng dụng nhận cấu hình từ biến môi trường do Kubernetes thiết lập khi tạo container. **Đây chưa phải ConfigMap PropertySource của Spring Cloud Kubernetes.** Ứng dụng không gọi API để đọc ConfigMap hoặc Secret, nên chưa cần Role cho các tài nguyên đó.
+The application receives configuration from environment variables set by Kubernetes when creating the container. **This is not yet a Spring Cloud Kubernetes ConfigMap PropertySource.** The application does not call the API to read ConfigMaps or Secrets, so no Role is needed for those resources yet.
 
-Tài liệu [ConfigMap của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/) phân biệt các cách sử dụng qua environment, volume và API; mỗi cách có vòng đời cập nhật khác nhau.
+The [Kubernetes ConfigMap documentation](https://kubernetes.io/docs/concepts/configuration/configmap/) distinguishes usage via environment variables, volumes, and the API; each approach has a different update lifecycle.
 
-Áp dụng và chờ rollout:
+Apply and wait for rollout:
 
 ~~~powershell
 kubectl --context $KubeContext apply -f k8s-local.yaml
@@ -478,104 +478,104 @@ kubectl --context $KubeContext -n $LabNamespace get service sck-demo
 kubectl --context $KubeContext -n $LabNamespace get endpointslices -l kubernetes.io/service-name=sck-demo
 ~~~
 
-Kết quả mong đợi: có Pod `Running` và `1/1 Ready`, Service có cổng 80 và EndpointSlice có backend phù hợp. Giá trị IP, tên Pod và tên node thay đổi giữa các lần tạo cụm.
+Expected result: there is a `Running` and `1/1 Ready` Pod, a Service on port 80, and an EndpointSlice with a matching backend. IP addresses, Pod names, and node names vary between cluster creations.
 
-**Startup probe** cho JVM thời gian khởi động; **readiness probe** quyết định Pod có sẵn sàng nhận traffic qua Service hay không; **liveness probe** hỗ trợ phát hiện container cần khởi động lại. Không kết luận Pod phục vụ được chỉ từ trạng thái `Running`. Xem [ngữ nghĩa các probe của Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+The **startup probe** gives the JVM time to start up; the **readiness probe** determines whether the Pod is ready to receive traffic through the Service; the **liveness probe** helps detect when a container needs to be restarted. Do not conclude a Pod can serve traffic solely from the `Running` status. See [Kubernetes probe semantics](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-## 9. Kiểm tra hai đường truy cập riêng biệt
+## 9. Verifying Two Separate Access Paths
 
-### 9.1. Từ máy phát triển: port-forward
+### 9.1. From the Development Machine: port-forward
 
-Trong một terminal giữ mở:
+Keep one terminal open running:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace port-forward service/sck-demo 18080:80 --address 127.0.0.1
 ~~~
 
-Trong terminal khác, gọi bằng trình duyệt hoặc PowerShell:
+In another terminal, call it with a browser or PowerShell:
 
 ~~~powershell
 Invoke-RestMethod http://127.0.0.1:18080/hello
 Invoke-RestMethod http://127.0.0.1:18080/actuator/health/readiness
 ~~~
 
-Có thể dùng `curl` trên Bash hoặc `curl.exe` nếu đã cài trên Windows:
+You can use `curl` in Bash or `curl.exe` if installed on Windows:
 
 ~~~bash
 curl http://127.0.0.1:18080/hello
 ~~~
 
-Phản hồi nghiệp vụ có dạng:
+The business response looks like:
 
 ~~~json
 {
-  "message": "Xin chào từ ConfigMap",
+  "message": "Hello from ConfigMap",
   "pod": "sck-demo-<pod-suffix>",
   "namespace": "sck-lab",
   "secretConfigured": "true"
 }
 ~~~
 
-Port-forward tới Service chọn một Pod phù hợp để chuyển tiếp; nó không phải phép thử cơ chế phân phối traffic qua ClusterIP. Khi Pod được chọn bị thay thế, có thể cần chạy lại lệnh. Xem [hướng dẫn port-forward của Kubernetes](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/).
+Port-forwarding to a Service selects one matching Pod to forward traffic to; it does not test traffic distribution across `ClusterIP`. When the selected Pod is replaced, you may need to run the command again. See [Kubernetes port-forward guide](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/).
 
-Vì vậy, gọi thành công `localhost:18080` chưa xác nhận DNS nội bộ, Ingress hoặc DiscoveryClient hoạt động.
+Therefore, a successful call to `localhost:18080` does not yet confirm that internal DNS, Ingress, or `DiscoveryClient` works.
 
-### 9.2. Từ trong cụm: DNS Service
+### 9.2. From Inside the Cluster: Service DNS
 
-Tạo một Pod tạm dùng curl:
+Create a temporary Pod running curl:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace run sck-curl --rm -i --restart=Never --image=curlimages/curl:8.12.1 -- http://sck-demo.sck-lab.svc/hello
 ~~~
 
-Lệnh này cần node pull được image kiểm tra. Nếu đang làm lab offline, chuẩn bị trước image và chính sách pull tương ứng. Nếu Pod tạm không khởi động, xem Events của nó trước khi kết luận Service lỗi.
+This command requires the node to be able to pull the test image. If you are running an offline lab, prepare the image and matching pull policy beforehand. If the temporary Pod fails to start, inspect its Events before concluding the Service is broken.
 
-Đường này kiểm chứng tên Service, cổng Service và đường mạng từ một Pod tới backend. Tên `sck-demo` dùng trong cùng namespace; `sck-demo.sck-lab.svc` nêu rõ namespace và dựa vào cấu hình tìm kiếm DNS trong Pod. Không giả định mọi cụm có cluster domain là `cluster.local`. Tham khảo [DNS cho Service và Pod](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+This path verifies the Service name, Service port, and network path from a Pod to the backend. The short name `sck-demo` works within the same namespace; `sck-demo.sck-lab.svc` specifies the namespace explicitly and relies on the Pod's DNS search configuration. Do not assume every cluster uses `cluster.local` as its cluster domain. Refer to [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-### 9.3. Khi nào cần NodePort, Ingress hoặc LoadBalancer?
+### 9.3. When Do You Need NodePort, Ingress, or LoadBalancer?
 
-| Nhu cầu | Cơ chế nên kiểm chứng |
+| Need | Mechanism to verify |
 | --- | --- |
-| Xem một endpoint từ laptop | Port-forward |
-| Dịch vụ trong cụm gọi nhau | ClusterIP và DNS Service |
-| Truy cập qua hostname, định tuyến HTTP hoặc TLS | Ingress controller/Gateway tương ứng với thiết kế |
-| Kiểm thử Service type LoadBalancer | Bộ cung cấp LoadBalancer hoạt động trên môi trường đã chọn |
+| Inspect an endpoint from a laptop | Port-forward |
+| Services inside the cluster calling each other | ClusterIP and Service DNS |
+| Access via hostname, HTTP routing, or TLS | Ingress controller/Gateway matching the design |
+| Testing Service type LoadBalancer | A working LoadBalancer provider on the chosen environment |
 
-Với kind, nếu cần NodePort từ host, có thể tạo cụm với `extraPortMappings` và dùng giá trị `containerPort` khớp `nodePort` của Service. Đây là cấu hình node cần chuẩn bị khi tạo cụm, không phải thuộc tính của ứng dụng. Xem [cấu hình cổng của kind](https://kind.sigs.k8s.io/docs/user/configuration/).
+With kind, if you need NodePort from the host, you can create the cluster with `extraPortMappings` and use a `containerPort` value matching the Service's `nodePort`. This is a node configuration prepared at cluster creation time, not an application property. See [kind port configuration](https://kind.sigs.k8s.io/docs/user/configuration/).
 
-Với minikube, `minikube service <tên-service> --url -p sck-local -n sck-lab` hỗ trợ truy cập Service phù hợp, còn `minikube tunnel -p sck-local` phục vụ trường hợp LoadBalancer. Khả năng truy cập trực tiếp IP node và việc phải giữ tiến trình tunnel chạy phụ thuộc driver/hệ điều hành; xem [minikube: accessing apps](https://minikube.sigs.k8s.io/docs/handbook/accessing/).
+With minikube, `minikube service <service-name> --url -p sck-local -n sck-lab` helps access matching Services, while `minikube tunnel -p sck-local` serves LoadBalancer cases. Direct reachability to node IPs and the need to keep the tunnel process running depend on the driver and OS; see [minikube: accessing apps](https://minikube.sigs.k8s.io/docs/handbook/accessing/).
 
-Với kind, có thể bổ sung Cloud Provider KIND khi thực sự cần hành vi Service type LoadBalancer; xem [hướng dẫn LoadBalancer của kind](https://kind.sigs.k8s.io/docs/user/loadbalancer/).
+With kind, you can add Cloud Provider KIND when you actually need Service type LoadBalancer behavior; see [kind LoadBalancer guide](https://kind.sigs.k8s.io/docs/user/loadbalancer/).
 
-**Spring Cloud LoadBalancer** là thành phần trong ứng dụng Spring; **Service type LoadBalancer** là loại tài nguyên Kubernetes. Chọn minikube để có tunnel không tự cấu hình Spring Cloud LoadBalancer, và thêm thư viện Spring cũng không tạo bộ cân bằng tải bên ngoài cụm.
+**Spring Cloud LoadBalancer** is a component inside the Spring application; **Service type LoadBalancer** is a Kubernetes resource type. Choosing minikube to get a tunnel does not configure Spring Cloud LoadBalancer, and adding the Spring library does not provision an external load balancer outside the cluster.
 
-## 10. Từ nền tảng hoạt động đến tích hợp Spring Cloud Kubernetes
+## 10. From a Working Foundation to Spring Cloud Kubernetes Integration
 
-### 10.1. Bật tính năng theo bằng chứng cần thu thập
+### 10.1. Enabling Features Based on Evidence Needed
 
-| Mục tiêu ứng dụng | Khởi đầu phù hợp | Khi nào cần thêm Spring Cloud Kubernetes |
+| Application goal | Appropriate starting point | When to add Spring Cloud Kubernetes |
 | --- | --- | --- |
-| Gọi một dịch vụ qua tên ổn định | Kubernetes Service và DNS | Cần API DiscoveryClient, thông tin instance hoặc tích hợp client cụ thể |
-| Nhận cấu hình lúc khởi động | Environment hoặc tệp được mount | Cần PropertySource lấy ConfigMap/Secret qua Kubernetes client |
-| Phân phối lời gọi ở phía client | Làm rõ Service đã đảm nhiệm phần nào | Cần chiến lược chọn instance trong ứng dụng qua Spring Cloud LoadBalancer |
-| Áp dụng thay đổi cấu hình | Restart/rollout có kiểm soát | Cần refresh phù hợp và triển khai Configuration Watcher |
-| Kiểm tra khả năng phục vụ của Pod | Actuator cùng Kubernetes probes | Chỉ thêm thành phần khác khi có nhu cầu quan sát cụ thể |
+| Call a service via a stable name | Kubernetes Service and DNS | Need the `DiscoveryClient` API, instance metadata, or specific client integration |
+| Receive configuration at startup | Environment variables or mounted files | Need `PropertySource` fetching ConfigMaps/Secrets via the Kubernetes client |
+| Client-side call distribution | Clarify what the Service already handles | Need client-side instance selection strategies via Spring Cloud LoadBalancer |
+| Apply configuration changes | Controlled restart/rollout | Need appropriate refresh behavior and a Configuration Watcher deployment |
+| Check Pod serving health | Actuator with Kubernetes probes | Add other components only for specific observability needs |
 
-Sử dụng tên Service là một cách discovery tự nhiên của Kubernetes; không bắt buộc thêm DiscoveryClient chỉ để gọi một URL nội bộ. Tài liệu [Kubernetes native service discovery của Spring](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-kubernetes-native.html) mô tả cách gọi qua tên dịch vụ.
+Using Service names is Kubernetes' native discovery mechanism; adding `DiscoveryClient` is not mandatory just to call an internal URL. The [Spring Kubernetes native service discovery documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-kubernetes-native.html) describes calling services by service name.
 
-### 10.2. Kiểm chứng RBAC cho một ứng dụng có DiscoveryClient
+### 10.2. Verifying RBAC for an Application Using DiscoveryClient
 
-Khi bài thực hành tiếp theo thực sự dùng DiscoveryClient, chọn một implementation Kubernetes client và BOM tương thích. Không ghép tùy tiện starter Fabric8 với starter Kubernetes Java Client.
+When a subsequent lab actually uses `DiscoveryClient`, choose one Kubernetes client implementation and a compatible BOM. Do not arbitrarily mix Fabric8 starters with Kubernetes Java Client starters.
 
-Ví dụ dưới đây là **cấu hình môi trường cho nhánh DiscoveryClient dùng EndpointSlice**, không phải thao tác bắt buộc của ứng dụng tối thiểu ở trên. Nó giả định ứng dụng đã được bổ sung starter DiscoveryClient phù hợp, cấu hình chỉ khám phá namespace `sck-lab` và bật:
+The example below is an **environment configuration for the DiscoveryClient branch using EndpointSlices**, not a required step for the minimal application above. It assumes the application has been given the appropriate `DiscoveryClient` starter, is configured to discover only the `sck-lab` namespace, and enables:
 
 ~~~properties
 spring.cloud.kubernetes.discovery.use-endpoint-slices=true
 ~~~
 
-Tùy chọn EndpointSlice và yêu cầu quyền tương ứng được mô tả trong [DiscoveryClient của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html). Xác nhận chúng tồn tại ở phiên bản bạn sử dụng.
+EndpointSlice options and corresponding permission requirements are described in [Spring Cloud Kubernetes DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html). Confirm they exist in the version you are using.
 
-Tạo `discovery-rbac.yaml`:
+Create `discovery-rbac.yaml`:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -606,17 +606,17 @@ roleRef:
   name: sck-discovery-reader
 ~~~
 
-Chỉ áp dụng khi làm nhánh này:
+Apply only when working on this branch:
 
 ~~~powershell
 kubectl --context $KubeContext apply -f discovery-rbac.yaml
 ~~~
 
-Đồng thời sửa `spec.template.spec.automountServiceAccountToken` của Deployment thành `true` và apply lại manifest ứng dụng. Giá trị tường minh trên Pod template cho phép Pod mới nhận token dù ServiceAccount ban đầu đặt mặc định `false`. Xác nhận Pod mới vẫn dùng `serviceAccountName: sck-demo`.
+Also change `spec.template.spec.automountServiceAccountToken` in the Deployment to `true` and reapply the application manifest. An explicit value on the Pod template allows new Pods to receive a token even though the ServiceAccount initially defaulted to `false`. Confirm the new Pod still uses `serviceAccountName: sck-demo`.
 
-Nếu implementation dùng API `Endpoints` thay vì EndpointSlice, Role phải có quyền trên `endpoints` trong API group rỗng. Chọn quyền theo client và cấu hình thực tế, không thêm tất cả tài nguyên chỉ để hết lỗi. Hướng dẫn [ServiceAccount và quyền của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html) giúp xác định các nhóm tài nguyên cần xem xét.
+If the implementation uses the `Endpoints` API instead of EndpointSlices, the Role must grant permissions on `endpoints` in the empty API group. Select permissions according to the actual client and configuration rather than adding all resources just to make errors go away. The [Spring Cloud Kubernetes ServiceAccount and permissions guide](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html) helps identify which resource groups to review.
 
-Có thể kiểm tra quyền bằng danh tính ServiceAccount:
+You can test permissions using the ServiceAccount identity:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace auth can-i list services --as=system:serviceaccount:sck-lab:sck-demo
@@ -624,84 +624,84 @@ kubectl --context $KubeContext -n $LabNamespace auth can-i watch endpointslices.
 kubectl --context $KubeContext -n $LabNamespace auth can-i get secrets --as=system:serviceaccount:sck-lab:sck-demo
 ~~~
 
-Với Role minh họa, kỳ vọng hai kiểm tra đầu là `yes` và kiểm tra Secret là `no`, nếu không có binding khác cấp quyền bổ sung. Người chạy lệnh cần có quyền impersonate danh tính đó. Nếu bị từ chối impersonation, hãy kiểm tra qua cơ chế được quản trị viên cho phép; không diễn giải lỗi ấy thành kết luận về quyền của Pod. Xem [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+With the illustrative Role, expect the first two checks to return `yes` and the Secret check to return `no`, assuming no other binding grants extra permissions. The person running the command needs permission to impersonate that identity. If impersonation is denied, check using a mechanism permitted by your administrator; do not interpret that error as a conclusion about the Pod's own permissions. See [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Sau cùng, quan sát kết quả truy vấn DiscoveryClient từ **chính ứng dụng trong Pod** và thử gọi backend được phát hiện. Kết quả `can-i` chỉ kiểm tra quyết định phân quyền, chưa chứng minh token, namespace và kết nối runtime đều đúng.
+Finally, observe the `DiscoveryClient` query results from **inside the Pod itself** and test calling the discovered backend. A `can-i` result only verifies the authorization decision; it does not prove the token, namespace, and runtime connectivity are all correct.
 
-### 10.3. Đọc ConfigMap/Secret qua API là một nhánh riêng
+### 10.3. Reading ConfigMaps/Secrets via the API Is a Separate Branch
 
-Khi chọn ConfigMap PropertySource, cần xác định tên nguồn, namespace, chế độ đọc và những verb mà phiên bản client sử dụng. Cấp quyền đúng cho ServiceAccount thay vì trông cậy quyền của kubectl trên laptop.
+When choosing ConfigMap `PropertySource`, you need to determine the source name, namespace, reading mode, and the verbs used by that client version. Grant the appropriate permissions to the ServiceAccount instead of relying on your laptop's `kubectl` credentials.
 
-ConfigMap trong lab hiện chứa khóa biến môi trường `DEMO_MESSAGE`. Khi chuyển sang đọc bằng PropertySource, hãy thiết kế lại nguồn theo cú pháp của cơ chế đó, chẳng hạn khóa thuộc tính `demo.message` hoặc nội dung `application.yaml`. Không mặc định rằng mọi cơ chế xử lý cùng tên khóa theo cùng cách.
+The ConfigMap in this lab currently holds the environment variable key `DEMO_MESSAGE`. When switching to reading via `PropertySource`, redesign the source to match that mechanism's syntax, such as the property key `demo.message` or `application.yaml` content. Do not assume all mechanisms process the same key name identically.
 
-Tên ConfigMap có thể gắn với `spring.application.name` hoặc cấu hình nguồn tường minh. Tham khảo [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) của đúng phiên bản.
+The ConfigMap name can be tied to `spring.application.name` or configured explicitly as a source. Refer to the [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) documentation for your exact version.
 
-Việc Kubernetes đưa Secret vào container không yêu cầu cấp quyền đọc Secret qua API cho ứng dụng. Nếu chọn API, hãy đánh giá riêng phạm vi quyền và tuyệt đối không in giá trị Secret khi kiểm chứng.
+Having Kubernetes inject a Secret into a container does not require granting the application API read permissions on Secrets. If you choose the API route, evaluate the permission scope separately and never print Secret values during verification.
 
-## 11. Thử thay đổi cấu hình mà không nhầm với refresh
+## 11. Testing Configuration Changes Without Confusing Them with Refresh
 
-Đầu tiên quay lại nhánh ứng dụng tối thiểu dùng `envFrom`. Sửa `DEMO_MESSAGE` trong `k8s-local.yaml` thành:
+First, return to the minimal application branch using `envFrom`. Update `DEMO_MESSAGE` in `k8s-local.yaml` to:
 
 ~~~yaml
-DEMO_MESSAGE: "Cấu hình phiên bản hai"
+DEMO_MESSAGE: "Configuration version two"
 ~~~
 
-Áp dụng:
+Apply:
 
 ~~~powershell
 kubectl --context $KubeContext apply -f k8s-local.yaml
 ~~~
 
-Gọi lại `/hello`. Pod đang chạy vẫn giữ giá trị môi trường lúc container được tạo; thay đổi ConfigMap không tự thay environment của tiến trình hiện tại.
+Call `/hello` again. The running Pod still keeps the environment value from when the container was created; changing the ConfigMap does not automatically mutate the existing process's environment.
 
-Tạo đợt rollout mới:
+Trigger a new rollout:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace rollout restart deployment/sck-demo
 kubectl --context $KubeContext -n $LabNamespace rollout status deployment/sck-demo --timeout=180s
 ~~~
 
-Nếu port-forward cũ mất kết nối, mở lại rồi gọi `/hello`. Kỳ vọng message mới xuất hiện và tên Pod đã thay đổi.
+If the old `port-forward` disconnected, reopen it and call `/hello`. Expect the new message to appear and the Pod name to have changed.
 
-Thử nghiệm này kiểm chứng cấu hình mới được nhận khi khởi động container. Nó không chứng minh hot refresh.
+This test verifies that new configuration is picked up on container startup. It does not prove hot refresh.
 
-Nếu mục tiêu là Configuration Watcher, cần kiểm tra riêng:
+If your goal is Configuration Watcher, verify separately that:
 
-- Watcher quan sát đúng namespace và đúng nguồn cấu hình được chọn.
-- Danh tính của watcher có quyền cần thiết.
-- Watcher truy cập được các instance ứng dụng cần refresh.
-- Cơ chế refresh và bean được thiết kế để nhận lại cấu hình.
-- Thay đổi đã tới nguồn mà ứng dụng thực sự đọc, thay vì bị một nguồn có độ ưu tiên cao hơn che mất.
+- The watcher observes the right namespace and the right chosen configuration source.
+- The watcher's identity has the required permissions.
+- The watcher can reach the application instances that need refreshing.
+- The refresh mechanism and beans are designed to reload configuration.
+- The change reached the source the application actually reads from, rather than being shadowed by a higher-priority source.
 
-Configuration Watcher là thành phần triển khai riêng; thay đổi tệp mount không tự buộc Spring cập nhật mọi bean. Với nhánh HTTP, watcher gọi endpoint refresh của các instance phù hợp. Việc refresh không thể thay một biến môi trường đã được container thiết lập lúc tạo. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher is a separately deployed component; changing mounted files does not automatically force Spring to update every bean. In the HTTP branch, the watcher calls the refresh endpoint on matching instances. Refreshing cannot alter an environment variable already set on the container at creation time. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Không mở công khai endpoint quản trị chỉ để làm thử nghiệm refresh. Trong môi trường nhóm, áp dụng cơ chế xác thực và đường truy cập quản trị phù hợp với thiết kế.
+Do not expose management endpoints publicly just to run a refresh experiment. In team environments, apply authentication and management access paths matching your design.
 
-## 12. Vòng lặp sửa mã và kiểm tra sức khỏe
+## 12. Code-Edit Loop and Health Inspection
 
-### 12.1. Sửa mã, tạo image mới, đổi Deployment
+### 12.1. Editing Code, Building a New Image, Updating the Deployment
 
-Sau khi sửa Java và build lại JAR, tạo image mới:
+After editing the Java code and rebuilding the JAR, build a new image:
 
 ~~~powershell
 docker build -t sck-demo:dev-002 .
 ~~~
 
-Load theo công cụ đã chọn:
+Load it according to your chosen tool:
 
 ~~~powershell
 kind load docker-image sck-demo:dev-002 --name sck-local
 ~~~
 
-Hoặc:
+Or:
 
 ~~~powershell
 minikube image load sck-demo:dev-002 -p sck-local
 ~~~
 
-Đổi `image` trong `k8s-local.yaml` thành `sck-demo:dev-002`, apply lại rồi chờ rollout. Đổi cả manifest giúp lần apply sau giữ đúng image, thay vì chỉ sửa trạng thái sống trên cụm.
+Change `image` in `k8s-local.yaml` to `sck-demo:dev-002`, reapply, and wait for the rollout. Updating the manifest as well ensures future applies keep the right image instead of only patching live cluster state.
 
-Quan sát:
+Inspect:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace get deployment sck-demo -o wide
@@ -709,9 +709,9 @@ kubectl --context $KubeContext -n $LabNamespace get pods -l app=sck-demo -o wide
 kubectl --context $KubeContext -n $LabNamespace get pods -l app=sck-demo -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[0].image}{" "}{.status.containerStatuses[0].imageID}{"\n"}{end}'
 ~~~
 
-Tag cho biết cấu hình mong muốn; `imageID` giúp xác định image đã được runtime sử dụng. Với cụm nhiều node, lỗi xuất hiện ngắt quãng sau rollout có thể do image chưa có trên node nhận Pod.
+The tag shows the desired configuration; `imageID` helps identify the image actually used by the runtime. In a multi-node cluster, intermittent failures after a rollout can occur if the image is missing on the node that received the Pod.
 
-### 12.2. Đọc bằng chứng theo lớp
+### 12.2. Reading Evidence Layer by Layer
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace get pods -l app=sck-demo
@@ -720,94 +720,94 @@ kubectl --context $KubeContext -n $LabNamespace logs deployment/sck-demo --tail=
 kubectl --context $KubeContext -n $LabNamespace get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Nếu container đã restart, lấy tên Pod từ `get pods` và đọc log lần chạy trước bằng `kubectl logs <tên-pod> --previous` cùng context và namespace tương ứng.
+If a container has restarted, get the Pod name from `get pods` and read the previous run's logs with `kubectl logs <pod-name> --previous` using the matching context and namespace.
 
-| Triệu chứng | Câu hỏi cần trả lời trước | Bằng chứng nên xem |
+| Symptom | Question to answer first | Evidence to inspect |
 | --- | --- | --- |
-| Pod `Pending` | Node còn tài nguyên để schedule không? | Events, requests và trạng thái node |
-| `ErrImageNeverPull` | Đã load đúng image/tag vào đúng cụm chưa? | Tên cụm, image trong manifest, node nhận Pod |
-| `ImagePullBackOff` | Node có truy cập registry và xác thực đúng không? | Events của Pod, địa chỉ image, quyền pull |
-| `CrashLoopBackOff` | JVM thoát do lỗi gì? | Logs hiện tại và previous, exit code |
-| `OOMKilled` | Bộ nhớ container có đủ không? | Last State, giới hạn memory và nhu cầu JVM |
-| `Running` nhưng chưa `Ready` | Probe sai URL/cổng hay ứng dụng chưa sẵn sàng? | Describe, log và phản hồi health |
-| API trả `403 Forbidden` | Ứng dụng dùng danh tính và verb nào? | ServiceAccount, RoleBinding, namespace và auth can-i |
-| IDE không gọi được Pod IP | Host có route đến mạng Pod không? | Vị trí caller và đường mạng thực tế |
-| DNS Service không phân giải | Lệnh được chạy từ đâu và namespace nào? | Pod thử, CoreDNS và tên Service |
-| Gọi qua Service thất bại | Selector, cổng và backend đã đúng chưa? | Service, EndpointSlice và readiness |
+| Pod `Pending` | Does a node have enough resources to schedule? | Events, requests, and node status |
+| `ErrImageNeverPull` | Was the right image/tag loaded into the right cluster? | Cluster name, image in manifest, assigned node |
+| `ImagePullBackOff` | Can the node reach the registry with valid auth? | Pod events, image reference, pull credentials |
+| `CrashLoopBackOff` | What error caused the JVM to exit? | Current and previous logs, exit code |
+| `OOMKilled` | Is container memory sufficient? | Last State, memory limits, and JVM footprint |
+| `Running` but not `Ready` | Wrong probe URL/port or app not ready yet? | Describe, logs, and health response |
+| API returns `403 Forbidden` | Which identity and verb is the app using? | ServiceAccount, RoleBinding, namespace, and `auth can-i` |
+| IDE cannot reach Pod IP | Does the host have a route to the Pod network? | Caller location and actual network path |
+| Service DNS does not resolve | Where was the command run from and in which namespace? | Test Pod, CoreDNS, and Service name |
+| Call via Service fails | Are selector, port, and backend correct? | Service, EndpointSlice, and readiness |
 
-Nếu cần đo CPU/memory bằng `kubectl top`, trước hết xác nhận cụm có metrics API hoạt động. Việc thiếu metrics-server không đồng nghĩa ứng dụng hoặc cụm bị hỏng.
+If you need to measure CPU/memory with `kubectl top`, first confirm the cluster has a working metrics API. Missing `metrics-server` does not mean the application or cluster is broken.
 
-## 13. Thế nào là một môi trường “tương đương”?
+## 13. What Makes an Environment "Equivalent"?
 
-Một môi trường tương đương cho bài này phải cung cấp được các hành vi cần kiểm chứng, không chỉ có một API server trả lời lệnh `get nodes`.
+An equivalent environment for this lesson must provide the behaviors you need to verify, not just an API server that responds to `get nodes`.
 
-| Phạm vi | Bằng chứng tối thiểu |
+| Scope | Minimum evidence |
 | --- | --- |
-| Quản lý workload | Deployment rollout được và Pod chạy đúng image |
-| Discovery tự nhiên của Kubernetes | Pod gọi được backend qua DNS Service |
-| Tích hợp client qua API nếu sử dụng | Client dùng đúng ServiceAccount, quyền và namespace |
-| Cấu hình | Xác định được nguồn, giá trị đang hiệu lực và cách cập nhật |
-| Sức khỏe | Phân biệt được startup, readiness và liveness |
-| Mạng host → cụm | Có đường truy cập phục vụ debug, được mô tả rõ |
-| Tái tạo | Có thể dựng lại với phiên bản và cấu hình đã ghi nhận |
+| Workload management | Deployment rolls out and Pod runs the expected image |
+| Kubernetes native discovery | Pod can call a backend via Service DNS |
+| API client integration if used | Client uses the right ServiceAccount, permissions, and namespace |
+| Configuration | Source, effective values, and update mechanism are identifiable |
+| Health | Startup, readiness, and liveness are distinguishable |
+| Host → cluster networking | A clearly documented access path exists for debugging |
+| Reproducibility | Can be rebuilt with documented versions and configuration |
 
-Các giới hạn phải được kiểm thử ở môi trường phù hợp hơn:
+Limits that must be tested in a more representative environment:
 
-- Cụm nhiều node trên cùng laptop không đại diện cho lỗi mạng hay mất máy vật lý độc lập.
-- Khả năng tạo đối tượng NetworkPolicy không chứng minh CNI đang thực thi chính sách đó.
-- Ingress controller, Gateway, CSI, cloud identity hoặc load balancer của nhà cung cấp có thể khác hẳn môi trường cục bộ.
-- Chạy bằng quyền quản trị trên cụm cá nhân không chứng minh ứng dụng hoạt động với quyền tối thiểu ở cụm nhóm.
-- Kiểm thử một replica không xác nhận refresh, discovery hoặc phân phối lời gọi trên tất cả replica.
+- A multi-node cluster on one laptop does not represent real network partitions or independent physical host failures.
+- Being able to create a `NetworkPolicy` object does not prove the CNI enforces that policy.
+- Cloud provider Ingress controllers, Gateways, CSI drivers, cloud identities, or load balancers can behave very differently from local environments.
+- Running with admin privileges on a personal cluster does not prove the application works with least-privilege permissions on a team cluster.
+- Testing a single replica does not confirm refresh, discovery, or load distribution across all replicas.
 
-Ví dụ, nếu yêu cầu chỉ là đọc ConfigMap trong namespace và gọi Service nội bộ, kind và minikube đều có thể đáp ứng sau khi cấu hình đúng. Nếu lỗi liên quan chính sách mạng của cụm triển khai, hãy chọn môi trường có thành phần thực thi tương ứng và kiểm tra bằng traffic được phép/bị chặn.
+For example, if the requirement is simply reading a ConfigMap in the namespace and calling an internal Service, both kind and minikube can satisfy it once properly configured. If an issue involves the deployment cluster's network policies, choose an environment with the matching enforcement component and test both allowed and blocked traffic.
 
-## 14. Bài tập quyết định và tiêu chí hoàn thành
+## 14. Decision Exercise and Completion Criteria
 
-### 14.1. Ba tình huống để tự chọn
+### 14.1. Three Scenarios to Choose From
 
-**Tình huống A — Laptop có Docker, cần lab có thể tạo lại trên CI.** Chọn kind, lưu cấu hình cụm, ghi node image và dùng tag image riêng cho từng build. Bắt đầu một node; chỉ thêm node khi tình huống kiểm thử cần.
+**Scenario A — Laptop with Docker, needing a lab reproducible in CI.** Choose kind, save the cluster configuration, pin the node image, and use a distinct image tag for each build. Start with one node; add nodes only when a test scenario requires them.
 
-**Tình huống B — Muốn học Kubernetes bằng thao tác tương tác và cần lựa chọn driver.** Chọn minikube, ghi profile cùng driver, dùng image load cho vòng lặp đầu và bổ sung service URL/tunnel khi bài toán mạng yêu cầu.
+**Scenario B — Want to learn Kubernetes interactively and need driver selection.** Choose minikube, record the profile and driver, use `image load` for the initial loop, and add service URL/tunnel when networking tasks require it.
 
-**Tình huống C — Máy ít tài nguyên, nhóm đã có cụm phát triển.** Dùng namespace riêng trên cụm đó nếu có quyền và registry phù hợp. Tách rõ kubeconfig của người phát triển với ServiceAccount của workload; không giả định có thể dùng kind load cho cụm từ xa.
+**Scenario C — Machine with limited resources, team already has a development cluster.** Use a dedicated namespace on that cluster if you have appropriate permissions and a registry. Keep the developer's `kubeconfig` distinct from the workload's `ServiceAccount`; do not assume `kind load` works for a remote cluster.
 
-Với mỗi lựa chọn, hãy viết được bốn câu: cần kiểm chứng điều gì, công cụ đáp ứng bằng cách nào, giới hạn nào còn lại và bằng chứng nào sẽ thu thập.
+For whichever option you choose, write down four sentences: what needs to be verified, how the tool satisfies it, what limitations remain, and what evidence you will collect.
 
-### 14.2. Danh sách hoàn thành bài thực hành
+### 14.2. Lab Completion Checklist
 
-- [ ] Chọn một môi trường và ghi lý do cùng giới hạn.
-- [ ] Xác nhận context, namespace, phiên bản Kubernetes và kiến trúc node.
-- [ ] Build image có tag rõ ràng và đưa image vào đúng cụm.
-- [ ] Deployment chạy được, Pod sẵn sàng và EndpointSlice có backend.
-- [ ] Gọi `/hello` qua port-forward từ host.
-- [ ] Gọi `/hello` qua DNS Service từ một Pod trong cụm.
-- [ ] Thay ConfigMap, quan sát environment cũ rồi rollout để nhận giá trị mới.
-- [ ] Không trả hoặc ghi log giá trị Secret.
-- [ ] Phân biệt được các kết quả trên với bằng chứng cần có cho DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher.
-- [ ] Ghi được cách tái tạo và dọn đúng tài nguyên của lab.
+- [ ] Choose an environment and document the reason along with its limitations.
+- [ ] Confirm context, namespace, Kubernetes version, and node architecture.
+- [ ] Build an explicitly tagged image and load it into the right cluster.
+- [ ] Deployment runs, Pod is Ready, and EndpointSlice has a backend.
+- [ ] Call `/hello` via `port-forward` from the host.
+- [ ] Call `/hello` via Service DNS from a Pod inside the cluster.
+- [ ] Update the ConfigMap, observe the stale environment, then roll out to receive the new value.
+- [ ] Never return or log Secret values.
+- [ ] Distinguish the results above from the evidence required for `DiscoveryClient`, Spring Cloud LoadBalancer, and Configuration Watcher.
+- [ ] Document how to reproduce and properly clean up lab resources.
 
-Đạt danh sách này chứng minh môi trường sẵn sàng cho những bài tích hợp tiếp theo. Muốn kết luận một tính năng Spring Cloud Kubernetes đã hoạt động, cần có phép thử riêng cho tính năng đó.
+Completing this checklist proves the environment is ready for the integration lessons that follow. To conclude that a Spring Cloud Kubernetes feature works, you need a dedicated test for that feature.
 
-## 15. Dọn môi trường đúng phạm vi
+## 15. Cleaning Up Within the Right Scope
 
-Đóng tiến trình port-forward bằng `Ctrl+C`.
+Close the `port-forward` process with `Ctrl+C`.
 
-Nếu chỉ muốn xóa tài nguyên của bài và giữ cụm:
+If you only want to delete the lesson's resources and keep the cluster:
 
 ~~~powershell
 kubectl --context $KubeContext delete namespace sck-lab
 ~~~
 
-Nếu đã xong hoàn toàn, xóa đúng cụm được tạo trong bài, chọn đúng một lệnh:
+When completely finished, delete only the cluster created in this lesson, choosing the matching command:
 
 ~~~powershell
 kind delete cluster --name sck-local
 ~~~
 
-Hoặc:
+Or:
 
 ~~~powershell
 minikube delete -p sck-local
 ~~~
 
-Lệnh xóa cụm sẽ xóa workload và dữ liệu nằm trong cụm lab đó. Đối với cụm của nhóm, chỉ dọn tài nguyên thuộc namespace được giao theo quy trình của nhóm; không thực hiện lệnh quản lý cụm cục bộ như một bước dọn cụm dùng chung.
+The cluster deletion command removes workloads and data inside that lab cluster. For a team cluster, only clean up resources belonging to your assigned namespace according to your team's process; never run local cluster deletion commands as a cleanup step on a shared cluster.

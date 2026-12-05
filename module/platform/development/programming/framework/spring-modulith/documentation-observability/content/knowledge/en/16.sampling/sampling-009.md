@@ -1,50 +1,50 @@
-# Chi phí lưu trữ theo tỷ lệ sampling
+# Storage Cost by Sampling Rate
 
-## 1. Vì sao sampling ảnh hưởng đến chi phí lưu trữ trace?
+## 1. Why Does Sampling Affect Trace Storage Cost?
 
-Trong ứng dụng Spring Boot sử dụng **Micrometer Tracing** và **Spring Modulith**, một yêu cầu có thể tạo nhiều span khi đi qua controller, service, database và các application module như `orders`, `inventory`, `notifications`. Những span này được xuất tới trace backend để nhóm phát triển điều tra độ trễ, lỗi và tương tác giữa các module.
+In a Spring Boot application using **Micrometer Tracing** and **Spring Modulith**, a single request can create many spans as it passes through controllers, services, databases, and application modules such as `orders`, `inventory`, and `notifications`. These spans are exported to a trace backend so development teams can investigate latency, errors, and interactions across modules.
 
-Nếu lưu toàn bộ trace của mọi yêu cầu, hệ thống quan sát có thể phải tiếp nhận và giữ một lượng dữ liệu lớn. **Sampling** là cách chọn một phần trace đại diện để ghi nhận và xuất, qua đó kiểm soát lưu lượng telemetry, dung lượng lưu trữ và chi phí backend.
+If every trace for every request is stored, the observability system may have to ingest and retain a massive volume of data. **Sampling** is the practice of selecting a representative subset of traces to record and export, thereby controlling telemetry traffic, storage volume, and backend cost.
 
-Trong phạm vi `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, sampling cần được xem cùng module graph, Actuator, event metrics, tracing và context propagation. Mục tiêu là giảm chi phí trace mà vẫn giữ đủ thông tin để hiểu hành vi runtime của các application module.
+Within the scope of `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, sampling must be considered alongside the module graph, Actuator, event metrics, tracing, and context propagation. The goal is reducing trace costs while retaining enough information to understand the runtime behavior of application modules.
 
-Bài này tập trung vào câu hỏi: **nếu thay đổi tỷ lệ sampling từ 100% xuống 10%, 5% hoặc 1%, số trace, số span, dung lượng lưu trữ và chi phí theo retention thay đổi ra sao?** Ta sẽ xây dựng mô hình ước lượng, tính ví dụ, phân biệt head-based với tail-based sampling và chọn tỷ lệ phù hợp với nhu cầu điều tra.
+This lesson focuses on the question: **if you change the sampling rate from 100% down to 10%, 5%, or 1%, how do trace counts, span counts, storage volume, and retention-adjusted costs change?** We will build an estimation model, work through calculations, distinguish head-based from tail-based sampling, and pick rates aligned with investigative needs.
 
-## 2. Sampling là gì và tỷ lệ sampling biểu thị điều gì?
+## 2. What is Sampling and What Does a Sampling Rate Represent?
 
-**Sampling** là quá trình quyết định trace nào được ghi nhận và xuất tới hệ thống nhận telemetry. Với trace sampling theo xác suất, một tỷ lệ `p` trong khoảng từ `0.0` đến `1.0` biểu thị xác suất một trace được chọn.
+**Sampling** is the process of deciding which traces are recorded and exported to the telemetry ingestion system. With probabilistic trace sampling, a ratio `p` between `0.0` and `1.0` represents the probability that a trace is selected.
 
-| Tỷ lệ `p` | Phần trăm trace được chọn kỳ vọng | Ý nghĩa |
+| Ratio `p` | Expected percentage of selected traces | Meaning |
 | ---: | ---: | --- |
-| `1.0` | 100% | Ghi nhận mọi trace đủ điều kiện |
-| `0.5` | 50% | Chọn khoảng một nửa trace |
-| `0.1` | 10% | Chọn khoảng một phần mười trace |
-| `0.05` | 5% | Chọn khoảng một phần hai mươi trace |
-| `0.01` | 1% | Chọn khoảng một phần trăm trace |
-| `0.001` | 0,1% | Chọn khoảng một phần nghìn trace |
-| `0.0` | 0% | Không xuất trace theo sampler này |
+| `1.0` | 100% | Record every eligible trace |
+| `0.5` | 50% | Select roughly half of traces |
+| `0.1` | 10% | Select roughly one in ten traces |
+| `0.05` | 5% | Select roughly one in twenty traces |
+| `0.01` | 1% | Select roughly one in a hundred traces |
+| `0.001` | 0.1% | Select roughly one in a thousand traces |
+| `0.0` | 0% | Export no traces via this sampler |
 
-Nếu có (R) trace đủ điều kiện trong một khoảng thời gian, số trace được giữ **kỳ vọng** là:
+If there are (R) eligible traces over a given period, the **expected** number of retained traces is:
 
 \[
 R_{sampled} = R \times p
 \]
 
-Ví dụ, với 500.000 trace/ngày và tỷ lệ sampling 10%, số trace được chọn kỳ vọng là 50.000 trace/ngày.
+For example, with 500,000 traces/day and a 10% sampling rate, the expected number of selected traces is 50,000 traces/day.
 
-Đây là giá trị kỳ vọng, không phải cam kết số đếm chính xác mỗi ngày. Sampler xác suất có thể giữ nhiều hơn hoặc ít hơn trong một cửa sổ ngắn; tỷ lệ quan sát được sẽ ổn định hơn khi số lượng trace lớn. Với sampler dựa trên trace ID, quyết định có thể mang tính xác định theo trace ID thay vì tung đồng xu độc lập ở mỗi span.
+This is an expected value, not an exact daily count guarantee. A probabilistic sampler may retain more or fewer traces in a short window; the observed ratio stabilizes as trace volume increases. With a trace-ID-based sampler, decisions can be deterministic per trace ID rather than flipping an independent coin on every span.
 
-### 2.1. Tỷ lệ sampling thường áp dụng cho trace, không phải từng span riêng lẻ
+### 2.1. Sampling Rates Typically Apply to Traces, Not Individual Spans
 
-Một trace có thể chứa 5 span hoặc 80 span. Với **head-based sampling kết hợp parent-based sampling**, quyết định ở root trace được truyền cho các span con để giữ tính nhất quán. Khi trace được chọn, các span con theo quyết định parent; khi trace bị loại, các span con thường cũng không được xuất.
+A trace may contain 5 spans or 80 spans. With **head-based sampling combined with parent-based sampling**, the decision at the root trace is propagated to child spans to preserve consistency. When a trace is selected, child spans follow the parent decision; when a trace is dropped, child spans are normally not exported either.
 
-Vì vậy, nói “sampling 10%” thường có nghĩa **chọn khoảng 10% trace**, không phải chọn ngẫu nhiên 10% span trong mọi trace. Nếu lấy mẫu độc lập từng span, trace có thể bị thiếu các đoạn quan trọng và khó đọc quan hệ cha-con.
+Therefore, saying "10% sampling" usually means **selecting roughly 10% of traces**, not randomly picking 10% of spans within every trace. Sampling spans independently can strip key segments from traces and obscure parent-child relationships.
 
-## 3. Sampling trong Spring Boot và Micrometer Tracing
+## 3. Sampling in Spring Boot and Micrometer Tracing
 
-Spring Boot cung cấp thuộc tính `management.tracing.sampling.probability` để cấu hình tỷ lệ sampling. Tài liệu Spring Boot hiện hành nêu mặc định lấy mẫu 10% request nhằm tránh làm trace backend quá tải.
+Spring Boot provides the `management.tracing.sampling.probability` property to configure the sampling rate. Current Spring Boot documentation states a default of sampling 10% of requests to avoid overloading the trace backend.
 
-Ví dụ cấu hình 10%:
+10% configuration example:
 
 ```yaml
 management:
@@ -53,7 +53,7 @@ management:
       probability: 0.1
 ```
 
-Trong môi trường phát triển, có thể tăng lên 100% để dễ kiểm tra:
+In development environments, you can raise it to 100% for easier inspection:
 
 ```yaml
 management:
@@ -62,158 +62,158 @@ management:
       probability: 1.0
 ```
 
-Không nên mặc định giữ 100% trong production tải lớn nếu chưa ước lượng lưu lượng, dung lượng và ngân sách backend. Sampling 100% hữu ích khi debug một môi trường nhỏ hoặc chạy kiểm thử có giới hạn.
+Do not default to keeping 100% in high-load production without estimating traffic, storage capacity, and backend budget. 100% sampling is useful when debugging a small environment or running bounded tests.
 
-Khi dùng OpenTelemetry trong Spring Boot, có thể chọn sampler qua `management.opentelemetry.tracing.sampler`. Các lựa chọn được tài liệu Spring Boot mô tả gồm:
+When using OpenTelemetry in Spring Boot, you can select the sampler via `management.opentelemetry.tracing.sampler`. Options described in Spring Boot documentation include:
 
-| Sampler | Hành vi |
+| Sampler | Behavior |
 | --- | --- |
-| `always-on` | Chọn mọi trace |
-| `always-off` | Loại mọi trace |
-| `trace-id-ratio` | Chọn một tỷ lệ trace theo `management.tracing.sampling.probability` |
-| `parent-based-always-on` | Theo quyết định parent; nếu không có parent thì chọn trace |
-| `parent-based-always-off` | Theo quyết định parent; nếu không có parent thì loại trace |
-| `parent-based-trace-id-ratio` | Theo parent; với root trace thì chọn theo tỷ lệ trace ID |
+| `always-on` | Select every trace |
+| `always-off` | Drop every trace |
+| `trace-id-ratio` | Select a fraction of traces per `management.tracing.sampling.probability` |
+| `parent-based-always-on` | Follow parent decision; if no parent, select trace |
+| `parent-based-always-off` | Follow parent decision; if no parent, drop trace |
+| `parent-based-trace-id-ratio` | Follow parent; for root traces, select by trace ID ratio |
 
-Sampler mặc định cụ thể có thể thay đổi theo phiên bản Spring Boot và cấu hình. Hãy xác nhận phiên bản ứng dụng trước khi dựa vào một giá trị mặc định. Với distributed tracing, parent-based sampler giúp các service/module theo cùng quyết định của trace cha thay vì tự chọn tỷ lệ độc lập.
+The exact default sampler can vary by Spring Boot version and configuration. Confirm your application version before relying on an implicit default. With distributed tracing, a parent-based sampler ensures services/modules follow the parent trace's decision rather than choosing independent rates.
 
-### 3.1. Sampling không đồng nghĩa với context propagation
+### 3.1. Sampling is Not Context Propagation
 
-Sampling quyết định **có ghi và xuất dữ liệu span hay không**. Context propagation mang `traceId`, span context và các thông tin liên quan qua HTTP, executor hoặc message để những thành phần tiếp theo có thể tiếp tục hoặc liên kết trace.
+Sampling decides **whether to record and export span data**. Context propagation carries `traceId`, span context, and related metadata across HTTP, executors, or messages so subsequent components can continue or link the trace.
 
-Một trace không được sample vẫn có thể mang context propagation để hệ thống downstream biết quyết định của parent. Ngược lại, truyền được trace ID không bảo đảm span đã được ghi hoặc gửi tới backend.
+An unsampled trace can still carry context propagation so downstream systems know the parent's decision. Conversely, propagating a trace ID does not guarantee spans were recorded or sent to the backend.
 
-## 4. Từ số trace đến số span
+## 4. From Trace Count to Span Count
 
-Backend thường tính dung lượng theo dữ liệu span được ingest/lưu, không chỉ theo số trace. Gọi:
+Backends typically meter capacity by ingested/stored span data rather than trace count alone. Let:
 
-- (R): số trace đầu vào trong một ngày.
-- (p): tỷ lệ trace được sampling.
-- (S): số span trung bình trong một trace.
-- (B): dung lượng lưu trữ trung bình của một span theo mô hình đang ước lượng.
+- (R): incoming trace count per day.
+- (p): trace sampling rate.
+- (S): average number of spans per trace.
+- (B): average storage size of one span in the estimation model.
 
-Số trace được giữ kỳ vọng:
+Expected number of retained traces:
 
 \[
 R_{sampled} = R \times p
 \]
 
-Số span được giữ kỳ vọng, nếu quyết định lấy mẫu trace không phụ thuộc vào kích thước trace:
+Expected number of retained spans, assuming trace sampling decisions are independent of trace size:
 
 \[
 N_{spans} = R \times p \times S
 \]
 
-Dung lượng dữ liệu span cơ sở mỗi ngày:
+Baseline daily span data volume:
 
 \[
 D_{day} = R \times p \times S \times B
 \]
 
-Nếu retention là (T) ngày và giả định lưu lượng tương đối ổn định:
+With a retention period of (T) days and assuming relatively steady traffic:
 
 \[
 D_{retained} = R \times p \times S \times B \times T
 \]
 
-Đây là mô hình ước lượng. Dung lượng backend thực tế còn chịu ảnh hưởng của serialization, compression, index, metadata resource, replication, retention policy, kích thước attributes/events/links, số service và cách backend tính phí. Nên dùng kích thước span lưu trữ đo được từ hệ thống của mình thay vì coi một con số byte cố định là chuẩn chung.
+This is an estimation model. Actual backend footprint is also influenced by serialization, compression, indexing, resource metadata, replication, retention policies, sizes of attributes/events/links, service count, and vendor billing models. Use stored span sizes measured from your own system rather than treating a fixed byte figure as universal.
 
-### 4.1. Phân biệt dung lượng gửi đi và dung lượng lưu trữ
+### 4.1. Distinguishing Outbound Ingest Volume from Stored Volume
 
-Có ít nhất hai đại lượng khác nhau:
+There are at least two distinct quantities:
 
-| Đại lượng | Ý nghĩa | Dùng để ước lượng |
+| Quantity | Meaning | Used to estimate |
 | --- | --- | --- |
-| **Ingest bytes** | Số byte telemetry truyền tới Collector/backend; phụ thuộc OTLP encoding và compression | Network, ingest quota, chi phí theo GB nhận vào |
-| **Stored bytes** | Số byte backend giữ sau xử lý, nén và lập chỉ mục | Dung lượng retention và chi phí lưu trữ |
+| **Ingest bytes** | Telemetry bytes transmitted to Collector/backend; depends on OTLP encoding and compression | Network, ingest quotas, per-GB ingestion pricing |
+| **Stored bytes** | Bytes retained by backend after processing, compression, and indexing | Retention capacity and storage cost |
 
-Không nên dùng kích thước payload OTLP làm dung lượng đĩa mà không có hệ số chuyển đổi đo được. Backend có thể nén dữ liệu nhưng đồng thời cần index, bloom filter, metadata hoặc replication. Khi tính chi phí, nên có hai mô hình riêng: **ingest cost** và **retained storage cost**.
+Do not use raw OTLP payload size as disk usage without a measured conversion factor. A backend may compress data while simultaneously requiring indexes, bloom filters, metadata, or replicas. When budgeting, maintain two separate models: **ingest cost** and **retained storage cost**.
 
-## 5. Ví dụ tính chi phí lưu trữ theo sampling
+## 5. Example Storage Cost Calculation by Sampling Rate
 
-Giả sử một ứng dụng modular monolith có:
+Suppose a modular monolith application has:
 
-| Tham số | Giá trị giả định |
+| Parameter | Assumed value |
 | --- | ---: |
-| Trace đủ điều kiện mỗi ngày (`R`) | 2.000.000 |
-| Span trung bình mỗi trace (`S`) | 18 |
-| Dung lượng lưu trữ trung bình mỗi span (`B`) | 1,2 KB |
-| Retention (`T`) | 14 ngày |
-| Sampling (`p`) | Thay đổi theo từng kịch bản |
+| Eligible traces per day (`R`) | 2,000,000 |
+| Average spans per trace (`S`) | 18 |
+| Average storage per span (`B`) | 1.2 KB |
+| Retention (`T`) | 14 days |
+| Sampling (`p`) | Varies per scenario |
 
-Trong ví dụ, 1,2 KB là **giả định dung lượng backend lưu trên mỗi span sau xử lý cơ bản**, chưa bao gồm phần index/replication. Đây không phải kích thước cố định của OpenTelemetry span.
+In this example, 1.2 KB is an **assumed per-span backend storage footprint after basic processing**, excluding indexing/replication overhead. It is not a fixed OpenTelemetry span size.
 
-### 5.1. Sampling 100%
+### 5.1. 100% Sampling
 
 \[
-R_{sampled} = 2.000.000 \times 1,0 = 2.000.000
+R_{sampled} = 2,000,000 \times 1.0 = 2,000,000
 \]
 
 \[
-N_{spans} = 2.000.000 \times 18 = 36.000.000
+N_{spans} = 2,000,000 \times 18 = 36,000,000
 \]
 
-Dung lượng cơ sở mỗi ngày:
+Baseline daily volume:
 
 \[
-D_{day} = 36.000.000 \times 1,2\ KB = 43,2\ GB
+D_{day} = 36,000,000 \times 1.2\ KB = 43.2\ GB
 \]
 
-Trong 14 ngày:
+Over 14 days:
 
 \[
-D_{14d} = 43,2 \times 14 = 604,8\ GB
+D_{14d} = 43.2 \times 14 = 604.8\ GB
 \]
 
-### 5.2. Sampling 10%
+### 5.2. 10% Sampling
 
 \[
-R_{sampled} = 2.000.000 \times 0,1 = 200.000
-\]
-
-\[
-N_{spans} = 200.000 \times 18 = 3.600.000
+R_{sampled} = 2,000,000 \times 0.1 = 200,000
 \]
 
 \[
-D_{day} = 3.600.000 \times 1,2\ KB = 4,32\ GB
+N_{spans} = 200,000 \times 18 = 3,600,000
 \]
 
 \[
-D_{14d} = 4,32 \times 14 = 60,48\ GB
+D_{day} = 3,600,000 \times 1.2\ KB = 4.32\ GB
 \]
 
-### 5.3. So sánh nhiều tỷ lệ
+\[
+D_{14d} = 4.32 \times 14 = 60.48\ GB
+\]
 
-| Sampling | Trace/ngày kỳ vọng | Span/ngày kỳ vọng | Dung lượng cơ sở/ngày | Dung lượng cơ sở/14 ngày |
+### 5.3. Comparing Multiple Rates
+
+| Sampling | Expected traces/day | Expected spans/day | Baseline volume/day | Baseline volume/14 days |
 | ---: | ---: | ---: | ---: | ---: |
-| 100% | 2.000.000 | 36.000.000 | 43,2 GB | 604,8 GB |
-| 50% | 1.000.000 | 18.000.000 | 21,6 GB | 302,4 GB |
-| 10% | 200.000 | 3.600.000 | 4,32 GB | 60,48 GB |
-| 5% | 100.000 | 1.800.000 | 2,16 GB | 30,24 GB |
-| 1% | 20.000 | 360.000 | 0,432 GB | 6,048 GB |
+| 100% | 2,000,000 | 36,000,000 | 43.2 GB | 604.8 GB |
+| 50% | 1,000,000 | 18,000,000 | 21.6 GB | 302.4 GB |
+| 10% | 200,000 | 3,600,000 | 4.32 GB | 60.48 GB |
+| 5% | 100,000 | 1,800,000 | 2.16 GB | 30.24 GB |
+| 1% | 20,000 | 360,000 | 0.432 GB | 6.048 GB |
 
-Với các giả định giữ nguyên, sampling 10% làm dung lượng span cơ sở kỳ vọng còn khoảng một phần mười so với 100%. Sampling 1% còn khoảng một phần trăm. **Mức giảm thực tế chỉ gần tuyến tính khi cách lấy mẫu không ưu tiên một nhóm trace có kích thước khác biệt đáng kể và số span trung bình không đổi theo nhóm được giữ.**
+Holding assumptions constant, 10% sampling reduces expected baseline span volume to roughly one-tenth of 100%. 1% sampling reduces it to roughly one-hundredth. **Actual reduction is nearly linear only when the sampling strategy does not favor trace groups with significantly different sizes and average spans per trace remain unchanged among kept groups.**
 
-### 5.4. Thêm hệ số index và replication
+### 5.4. Adding an Index and Replication Factor
 
-Giả sử backend có hệ số tổng hợp (K=1,5) cho index/metadata/replication trong mô hình chi phí nội bộ. Khi đó:
+Suppose a backend has a combined factor (K=1.5) for indexing/metadata/replication in an internal cost model. Then:
 
 \[
 D_{backend} = D_{retained} \times K
 \]
 
-| Sampling | Cơ sở 14 ngày | Sau hệ số minh họa `K=1,5` |
+| Sampling | 14-day baseline | With illustrative factor `K=1.5` |
 | ---: | ---: | ---: |
-| 100% | 604,8 GB | 907,2 GB |
-| 10% | 60,48 GB | 90,72 GB |
-| 1% | 6,048 GB | 9,072 GB |
+| 100% | 604.8 GB | 907.2 GB |
+| 10% | 60.48 GB | 90.72 GB |
+| 1% | 6.048 GB | 9.072 GB |
 
-Hệ số 1,5 chỉ dùng để minh họa. Không có một hệ số index/replication áp dụng cho mọi backend. Hãy lấy số liệu từ hệ thống lưu trữ hoặc bảng giá dịch vụ thực tế; một số nền tảng tính phí theo ingest, một số theo retained data, số khác tính cả query, replica và mức truy cập.
+The factor 1.5 is purely illustrative. No single index/replication multiplier applies to every backend. Pull figures from your storage engine or real service pricing sheet; some platforms bill by ingest, others by retained data, and others bill for queries, replicas, and access tiers as well.
 
-### 5.5. Chuyển dung lượng thành chi phí ước tính
+### 5.5. Converting Storage Volume into Estimated Cost
 
-Nếu backend tính riêng ingest và dung lượng giữ lại, có thể ước lượng:
+If the backend bills separately for ingest and retained storage, you can estimate:
 
 \[
 C_{ingest/month} = D_{ingest/day} \times M \times P_{ingest}
@@ -223,107 +223,107 @@ C_{ingest/month} = D_{ingest/day} \times M \times P_{ingest}
 C_{storage/month} \approx D_{stored/day} \times T \times P_{storage}
 \]
 
-Trong đó:
+Where:
 
-- `M`: số ngày tính phí trong tháng.
-- `T`: retention tính theo ngày.
-- `P_ingest`: giá trên mỗi GB ingest.
-- `P_storage`: giá trên mỗi GB-tháng lưu trữ.
-- `D_ingest/day`: ingest bytes/ngày đổi sang GB.
-- `D_stored/day`: stored bytes/ngày đã tính hệ số backend phù hợp.
+- `M`: billable days in the month.
+- `T`: retention in days.
+- `P_ingest`: price per ingested GB.
+- `P_storage`: price per GB-month of storage.
+- `D_ingest/day`: daily ingest bytes converted to GB.
+- `D_stored/day`: daily stored bytes adjusted by the appropriate backend factor.
 
-Ví dụ nếu retained storage ổn định ở 90,72 GB với retention 14 ngày theo phép tính ở trên, đó là ước lượng dung lượng đang được giữ trong một cửa sổ 14 ngày sau khi hệ thống đạt trạng thái ổn định. Không nhân thêm số ngày trong tháng vào retained GB nếu đơn giá đã là GB-tháng; phần thời gian đã nằm trong đơn vị tính giá. Cách tính hóa đơn thực tế còn tùy backend, replica, tier, index và cách đo trung bình trong kỳ.
+For example, if steady-state retained storage sits at 90.72 GB with 14-day retention per the calculation above, that represents the volume held in a rolling 14-day window once steady state is reached. Do not multiply retained GB again by the days in the month if the unit price is already GB-month; time is already built into the pricing unit. Actual invoicing also depends on backend architecture, replicas, tiers, indexes, and monthly averaging rules.
 
-## 6. Những yếu tố khiến chi phí thực tế khác phép tính đơn giản
+## 6. Factors That Make Real Costs Differ from Simple Math
 
-| Yếu tố | Ảnh hưởng | Cách đo hoặc xử lý |
+| Factor | Impact | How to measure or manage |
 | --- | --- | --- |
-| Kích thước trace không đồng đều | Trace có nhiều module, SQL hoặc events có thể lớn hơn nhiều trace đơn giản | Đo P50/P95 spans và bytes mỗi trace |
-| Số span trung bình thay đổi | Thêm instrumentation hoặc module entry spans làm trace dài hơn | Theo dõi spans/trace theo version |
-| Attributes/events/links | Payload span lớn hơn, có thể tăng index | Giới hạn attributes, tránh payload lớn và dữ liệu động |
-| Resource metadata | `service.name`, version, pod, region… tăng phần dữ liệu chung | Chuẩn hóa resource attributes |
-| Compression | Giảm byte truyền/lưu nhưng tùy dữ liệu và backend | Đo ingest bytes và stored bytes riêng |
-| Index/replication | Có thể làm dung lượng backend lớn hơn payload | Dùng số liệu lưu trữ thực tế và hệ số backend |
-| Retention | Thời gian giữ dài làm dữ liệu tích lũy lớn hơn | Tính theo rolling retention và chính sách xóa |
-| Sampling không đồng đều | Trace được giữ có thể dài hơn hoặc ngắn hơn trung bình | Tính theo từng nhóm policy/endpoint |
-| Tail sampling buffer | Collector phải giữ span chờ quyết định | Đo memory, trace cache và thời gian chờ |
-| Retry/duplicate export | Có thể tăng traffic hoặc dữ liệu lặp nếu pipeline cấu hình sai | Theo dõi retry, duplicate và exporter errors |
+| Non-uniform trace sizes | Traces with many modules, SQL calls, or events can dwarf simple traces | Measure P50/P95 spans and bytes per trace |
+| Shifting average span count | Adding instrumentation or module entry spans lengthens traces | Track spans/trace across releases |
+| Attributes/events/links | Larger span payloads and potentially larger indexes | Bound attributes; avoid large payloads and dynamic data |
+| Resource metadata | `service.name`, version, pod, region... enlarge shared overhead | Standardize resource attributes |
+| Compression | Shrinks wire/storage bytes depending on data and backend | Measure ingest bytes and stored bytes separately |
+| Indexing/replication | Can make backend footprint larger than raw payload | Use actual storage metrics and backend multipliers |
+| Retention | Longer retention accumulates larger total volume | Model rolling retention and deletion policies |
+| Non-uniform sampling | Retained traces may be longer or shorter than overall average | Calculate separately per policy/endpoint group |
+| Tail sampling buffers | Collector must buffer spans awaiting decisions | Measure memory, trace cache, and wait times |
+| Retries/duplicate exports | Can inflate traffic or duplicate records if pipeline is misconfigured | Monitor retries, duplicates, and exporter errors |
 
-Đặc biệt, nếu trace lỗi hoặc chậm được giữ 100% còn trace bình thường chỉ giữ 1%, nhóm được giữ có thể có kích thước trung bình lớn hơn nhiều. Khi đó không thể lấy tỷ lệ sampling chung nhân thẳng với dung lượng baseline để ra con số chính xác; cần tính riêng theo **nhóm policy**.
+Specifically, if error or slow traces are kept at 100% while normal traces are kept at 1%, the retained set may have a much larger average size. In that case, you cannot multiply a blanket sampling rate by baseline size for an accurate figure; calculate separately per **policy group**.
 
-## 7. Head-based sampling
+## 7. Head-Based Sampling
 
-**Head-based sampling** quyết định lấy mẫu sớm, thường khi root span bắt đầu. Quyết định được truyền cho các span/service downstream qua trace context.
+**Head-based sampling** decides early, typically when the root span begins. The decision is propagated to downstream spans/services via trace context.
 
 ```mermaid
 flowchart TD
-    A[Request bắt đầu] --> B[Sampler quyết định ở root]
-    B -->|Sampled| C[Record và export các span theo parent decision]
-    B -->|Not sampled| D[Không export trace theo quyết định]
+    A[Request starts] --> B[Sampler decides at root]
+    B -->|Sampled| C[Record and export spans per parent decision]
+    B -->|Not sampled| D[Do not export trace per decision]
     C --> E[Trace backend]
-    D --> F[Không phát sinh dữ liệu trace ở backend]
+    D --> F[No trace data stored in backend]
 ```
 
-Ưu điểm:
+Advantages:
 
-- Quyết định sớm, chi phí tính toán thấp.
-- Có thể giảm dữ liệu ngay từ ứng dụng, trước khi gửi qua mạng.
-- Dễ áp dụng ở nhiều service nếu parent-based decision được tôn trọng.
-- Dễ ước lượng dung lượng khi tỷ lệ và kích thước trace tương đối ổn định.
+- Early decision, low computational overhead.
+- Reduces data right at the application before crossing the network.
+- Easy to roll out across multiple services when parent-based decisions are respected.
+- Easy to estimate storage when rates and trace sizes are relatively stable.
 
-Hạn chế:
+Limitations:
 
-- Tại thời điểm bắt đầu trace, sampler chưa biết request cuối cùng có lỗi hay chậm không.
-- Nếu một trace bình thường được loại ở đầu, lỗi phát sinh ở span phía sau không thể được giữ lại ở backend chỉ bằng cách thêm tail policy sau đó.
-- Tỷ lệ thấp có thể bỏ qua một lỗi hiếm hoặc một đường đi module ít được gọi.
+- At trace start, the sampler does not know whether the request will end in error or slowness.
+- If a seemingly normal trace is dropped at the head, errors occurring in later spans cannot be saved in the backend merely by adding a tail policy downstream.
+- Low rates can skip rare failures or infrequently invoked module paths.
 
-### 7.1. Parent-based sampling giữ trace nhất quán
+### 7.1. Parent-Based Sampling Keeps Traces Consistent
 
-Trong distributed tracing, nên tránh để mỗi service tự quyết định sampling độc lập cho span con. Với parent-based sampler:
+In distributed tracing, avoid letting each service independently decide sampling for child spans. With a parent-based sampler:
 
-- Root span áp dụng sampler gốc, ví dụ trace ID ratio 10%.
-- Nếu parent đã được sample, child span tiếp tục được sample.
-- Nếu parent không được sample, child thường tuân theo quyết định không sample.
+- The root span applies the root sampler, e.g., 10% trace ID ratio.
+- If the parent was sampled, child spans continue being sampled.
+- If the parent was not sampled, child spans normally follow the unsampled decision.
 
-Nhờ đó, trace ít bị chia thành những đoạn rời rạc chỉ vì các service dùng tỷ lệ khác nhau. Trong modular monolith, cùng một quyết định trace có thể bao phủ module `orders`, `inventory` và `notifications`; nếu các thao tác được instrument và context còn được truyền đúng.
+This keeps traces from fragmenting merely because services use different rates. In a modular monolith, one trace decision can cover `orders`, `inventory`, and `notifications`, provided operations are instrumented and context propagates properly.
 
-## 8. Tail-based sampling
+## 8. Tail-Based Sampling
 
-**Tail-based sampling** trì hoãn quyết định tới khi Collector đã nhận được phần lớn hoặc toàn bộ span của trace. Nhờ nhìn thấy kết quả cuối cùng, policy có thể giữ trace lỗi, trace chậm hoặc trace chứa một thuộc tính cụ thể.
+**Tail-based sampling** delays the decision until the Collector receives most or all spans of a trace. By seeing the final outcome, policies can retain error traces, slow traces, or traces carrying specific attributes.
 
-Ví dụ policy:
+Example policies:
 
-| Nhóm trace | Quyết định minh họa | Lý do |
+| Trace group | Illustrative decision | Rationale |
 | --- | ---: | --- |
-| Có span status `ERROR` | Giữ 100% | Phục vụ điều tra lỗi |
-| Tổng thời gian vượt 2 giây | Giữ 100% | Điều tra latency cao |
-| Request checkout bình thường | Giữ 20% | Luồng nghiệp vụ quan trọng |
-| Request health check | Giữ 0% hoặc tỷ lệ rất thấp | Ít giá trị chẩn đoán |
-| Các trace bình thường khác | Giữ 2% | Có mẫu đại diện với chi phí thấp |
+| Contains span status `ERROR` | Keep 100% | Support error investigation |
+| Total duration exceeds 2 seconds | Keep 100% | Investigate high latency |
+| Normal checkout requests | Keep 20% | Critical business flow |
+| Health check requests | Keep 0% or very low rate | Low diagnostic value |
+| Other normal traces | Keep 2% | Maintain representative baseline at low cost |
 
-Các tỷ lệ trên chỉ là ví dụ chính sách, không phải mặc định của OpenTelemetry hay Spring Boot.
+These ratios are policy examples only, not OpenTelemetry or Spring Boot defaults.
 
-### 8.1. Chi phí bổ sung của tail sampling
+### 8.1. Additional Costs of Tail Sampling
 
-Tail sampling có khả năng chọn trace dựa trên kết quả cuối cùng, nhưng cần giữ các span trong bộ nhớ hoặc storage tạm trước khi ra quyết định. Điều này tạo thêm:
+Tail sampling can select traces based on final outcomes, yet requires holding spans in memory or temporary storage before deciding. This adds:
 
-- Bộ nhớ cho trace đang chờ đủ span hoặc hết thời gian `decision_wait`.
-- CPU để gom, đánh giá policy và duy trì cache.
-- Độ trễ trước khi trace được xuất.
-- Rủi ro trace thiếu span nếu span đến muộn hoặc Collector quyết định trước khi nhận đủ.
-- Chi phí mạng/ingest từ ứng dụng tới Collector vì các span ứng viên vẫn phải được chuyển tới tầng tail sampler.
+- Memory for traces waiting for remaining spans or `decision_wait` expiration.
+- CPU to assemble traces, evaluate policies, and maintain caches.
+- Latency before traces are exported.
+- Risk of incomplete traces if spans arrive late or the Collector decides early.
+- Network/ingest cost from applications to the Collector because candidate spans still must travel to the tail-sampling tier.
 
-Do đó, tail sampling có thể giảm **dữ liệu cuối cùng lưu ở backend**, nhưng không nhất thiết giảm lượng telemetry gửi từ ứng dụng tới Collector. Nếu head sampling ở SDK đã loại 90% trace trước đó, tail sampler không thể khôi phục những trace không được gửi.
+Thus, tail sampling can shrink **final data stored in the backend**, without necessarily shrinking telemetry sent from applications to the Collector. If SDK head sampling already dropped 90% of traces earlier, the tail sampler cannot recover traces that were never sent.
 
-### 8.2. Tất cả span của một trace phải đến đúng tail-sampling Collector
+### 8.2. Every Span of a Trace Must Reach the Same Tail-Sampling Collector
 
-Tail sampler cần nhìn thấy đủ span của cùng trace để đưa ra quyết định chính xác. Nếu load balancer phân tán các span của một trace tới nhiều Collector độc lập, mỗi Collector chỉ thấy một phần và có thể quyết định khác nhau.
+The tail sampler needs to see complete spans of the same trace to decide accurately. If a load balancer scatters spans of one trace across independent Collectors, each Collector sees only a fragment and can decide differently.
 
-Khi scale tail-sampling Collector theo chiều ngang, cần định tuyến theo `traceID` để các span cùng trace tới cùng một Collector. Mô hình phổ biến là một tầng Collector nhận OTLP và load-balance theo trace ID sang tầng Collector có tail-sampling processor.
+When scaling tail-sampling Collectors horizontally, route by `traceID` so spans sharing a trace reach the same Collector. A common pattern places a Collector gateway tier receiving OTLP and load-balancing by trace ID to a tier of Collectors running the tail-sampling processor.
 
-## 9. Kết hợp head và tail sampling
+## 9. Combining Head and Tail Sampling
 
-Một kiến trúc có thể dùng cả hai tầng, nhưng cần hiểu giới hạn:
+An architecture can combine both tiers, provided limitations are understood:
 
 ```mermaid
 flowchart LR
@@ -331,90 +331,90 @@ flowchart LR
     B -->|Candidate spans| C[Collector]
     C --> D[Tail sampling policy]
     D -->|Keep| E[Trace backend]
-    D -->|Drop| F[Không lưu trace cuối cùng]
+    D -->|Drop| F[Trace not stored]
 ```
 
-Nếu SDK head sampler chỉ gửi 10% trace, tail sampler chỉ có thể lựa chọn trong 10% đó. Muốn giữ mọi trace lỗi bằng tail sampling, cần đảm bảo các span ứng viên có thể tới Collector; thường là cấu hình SDK không loại sớm những trace cần xét hoặc dùng một chiến lược hybrid phù hợp. Điều này làm tăng chi phí mạng và buffer tại Collector.
+If the SDK head sampler sends only 10% of traces, the tail sampler can only choose within that 10%. To retain all error traces via tail sampling, ensure candidate spans reach the Collector—usually by configuring the SDK not to prematurely drop traces needing evaluation or choosing an intentional hybrid strategy. This increases network traffic and Collector buffer requirements.
 
-Không nên bật head sampling thấp rồi kỳ vọng tail sampler sẽ “cứu” được mọi trace lỗi đã bị loại từ SDK. Cần xác định rõ:
+Do not turn on low head sampling and expect the tail sampler to "rescue" error traces already dropped at the SDK. Clearly define:
 
-1. Quyết định nào được đưa ra ở SDK?
-2. Những span nào được gửi tới Collector?
-3. Collector chờ bao lâu để gom đủ trace?
-4. Policy nào giữ hoặc loại trace?
-5. Backend nhận những trace nào và với retention bao lâu?
+1. Which decision is made at the SDK?
+2. Which spans are sent to the Collector?
+3. How long does the Collector wait to assemble a trace?
+4. Which policies keep or drop traces?
+5. Which traces reach the backend and for what retention period?
 
-## 10. Tính chi phí theo từng nhóm sampling policy
+## 10. Calculating Cost by Sampling Policy Group
 
-Khi giữ trace theo nhóm, không dùng một tỷ lệ `p` chung nếu các nhóm có kích thước khác nhau. Gọi nhóm `i` có:
+When retaining traces by group, do not use a single blanket rate `p` if groups differ in size. Let group `i` have:
 
-- `R_i`: số trace/ngày của nhóm.
-- `p_i`: tỷ lệ giữ trace của nhóm.
-- `S_i`: số span trung bình trong một trace của nhóm.
-- `B_i`: dung lượng trung bình mỗi span của nhóm.
+- `R_i`: daily traces in group.
+- `p_i`: retention rate for group.
+- `S_i`: average spans per trace in group.
+- `B_i`: average storage bytes per span in group.
 
-Dung lượng cơ sở mỗi ngày:
+Baseline daily volume:
 
 \[
 D_{day} = \sum_i R_i \times p_i \times S_i \times B_i
 \]
 
-Ví dụ:
+Example:
 
-| Nhóm | Trace/ngày | Sampling | Span/trace trung bình | Byte/span | Dung lượng/ngày |
+| Group | Traces/day | Sampling | Avg spans/trace | Bytes/span | Volume/day |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Trace bình thường | 1.900.000 | 2% | 12 | 1,0 KB | 0,456 GB |
-| Trace lỗi | 50.000 | 100% | 30 | 1,5 KB | 2,25 GB |
-| Trace chậm | 50.000 | 100% | 40 | 1,5 KB | 3,0 GB |
-| **Tổng** | **2.000.000** | — | — | — | **5,706 GB/ngày** |
+| Normal traces | 1,900,000 | 2% | 12 | 1.0 KB | 0.456 GB |
+| Error traces | 50,000 | 100% | 30 | 1.5 KB | 2.25 GB |
+| Slow traces | 50,000 | 100% | 40 | 1.5 KB | 3.0 GB |
+| **Total** | **2,000,000** | — | — | — | **5.706 GB/day** |
 
-Ví dụ giả định các nhóm không chồng lấp. Trong thực tế, một trace có thể vừa lỗi vừa chậm; cần định nghĩa policy và cách tránh đếm trùng. Ví dụ này cho thấy dù trace lỗi/chậm chỉ chiếm 5% traffic, giữ 100% nhóm đó vẫn có thể chiếm phần lớn dung lượng vì trace dài hơn và span lớn hơn.
+The example assumes non-overlapping groups. In reality, a trace can be both errored and slow; define policies carefully and avoid double-counting. This example illustrates that even though error/slow traces are only 5% of traffic, keeping 100% of them can dominate storage because those traces are longer and carry larger spans.
 
-## 11. Sampling ảnh hưởng đến loại dữ liệu nào?
+## 11. Which Data Types Does Sampling Affect?
 
-Sampling trace không tự động giảm mọi dữ liệu observability:
+Trace sampling does not automatically reduce every observability signal:
 
-| Loại dữ liệu | Có giảm theo trace sampling không? | Ghi chú |
+| Data type | Reduced by trace sampling? | Notes |
 | --- | --- | --- |
-| Span/traces được xuất | Có | Đây là dữ liệu sampling trực tiếp kiểm soát |
-| Metrics Micrometer thông thường | Thường không | Counter, timer vẫn được ghi theo instrumentation riêng |
-| Spring Modulith event metrics | Không tự giảm | `module.events.published` là metric riêng, không phải trace span |
-| Application logs | Không tự giảm | Có thể có log sampling riêng, nhưng không suy ra từ trace sampling |
-| Span-derived metrics | Có thể | Nếu metrics được tạo từ các span đã sample, số liệu có thể bị bias hoặc cần điều chỉnh |
-| Collector internal metrics | Không | Là metrics theo dõi chính Collector |
+| Exported spans/traces | Yes | This is the data sampling directly controls |
+| Standard Micrometer metrics | Usually not | Counters and timers continue recording via separate instrumentation |
+| Spring Modulith event metrics | Not automatically reduced | `module.events.published` is a separate metric, not a trace span |
+| Application logs | Not automatically reduced | Log sampling may exist independently, not derived from trace sampling |
+| Span-derived metrics | Possibly | If metrics are generated from sampled spans, figures may be biased or need adjustment |
+| Collector internal metrics | No | Metrics monitoring the Collector itself |
 
-Ví dụ `module.events.published` có thể tiếp tục đếm các event được publish ngay cả khi trace tương ứng không được sample. Vì vậy, không dùng tỷ lệ trace sample để nhân giảm event metrics hoặc business counters.
+For example, `module.events.published` can keep counting published events even when corresponding traces are unsampled. Therefore, never scale down event metrics or business counters by the trace sampling rate.
 
-Trong Spring Modulith, module entry spans có thể mang các thuộc tính như `module.identifier`, `module.name`, `module.method` và `module.invocation-type`. Khi một trace bị loại bởi head sampler, các span đó không xuất hiện trong trace backend để điều tra request tương ứng; **module graph, kiểm tra `ApplicationModules.verify()` và metadata cấu trúc qua Actuator vẫn là nguồn riêng để xem kiến trúc module**. Sampling không làm module biến mất khỏi mô hình ứng dụng.
+In Spring Modulith, module entry spans can carry attributes such as `module.identifier`, `module.name`, `module.method`, and `module.invocation-type`. When a trace is dropped by the head sampler, those spans will not appear in the trace backend for that request; **the module graph, `ApplicationModules.verify()` checks, and Actuator structural metadata remain separate sources for viewing module architecture**. Sampling does not make modules disappear from the application model.
 
-Nếu backend tạo metrics từ spans đã sample, cần hiểu liệu pipeline có hỗ trợ **adjusted counts** hoặc cơ chế span-to-metrics phù hợp không. Một trace sample không phải là toàn bộ dữ liệu giao dịch và không nên dùng thay thế số liệu kiểm toán nghiệp vụ.
+If a backend derives metrics from sampled spans, understand whether the pipeline supports **adjusted counts** or proper span-to-metrics handling. Sampled traces are not complete transaction ledgers and must never replace business audit figures.
 
-## 12. Chọn tỷ lệ sampling theo nhu cầu vận hành
+## 12. Choosing a Sampling Rate for Operational Needs
 
-Không có một tỷ lệ tối ưu cho mọi service. Hãy cân nhắc:
+No single rate is optimal for every service. Consider:
 
-| Tiêu chí | Câu hỏi cần trả lời | Hướng lựa chọn |
+| Criterion | Question to answer | Selection direction |
 | --- | --- | --- |
-| Traffic | Bao nhiêu trace mỗi giây/ngày? | Traffic cao có thể cần tỷ lệ thấp hơn |
-| Độ phức tạp trace | Trung bình/P95 có bao nhiêu span? | Trace dài cần nhiều dung lượng hơn |
-| Mức độ quan trọng nghiệp vụ | Checkout/payment có cần độ phủ cao hơn health check? | Có thể phân policy theo service/route/criticality |
-| Tần suất lỗi | Lỗi hiếm có cần giữ toàn bộ để điều tra? | Cân nhắc tail sampling hoặc dedicated error telemetry |
-| SLO và latency | Có cần giữ trace chậm để tìm nguyên nhân? | Tail sampling có thể chọn theo latency |
-| Retention | Cần truy vấn lịch sử bao lâu? | Retention dài làm chi phí tích lũy tăng |
-| Ngân sách | Backend tính phí theo ingest, storage hay cả hai? | Tính từng thành phần riêng |
-| Quy định dữ liệu | Có yêu cầu giữ/không được giữ một số telemetry? | Tuân thủ retention và policy dữ liệu |
+| Traffic | How many traces per second/day? | Higher traffic often calls for lower rates |
+| Trace complexity | What is the average/P95 span count? | Longer traces consume more storage |
+| Business criticality | Do checkout/payment need higher coverage than health checks? | Consider differentiated policies by service/route/criticality |
+| Error frequency | Must rare errors always be kept for investigation? | Consider tail sampling or dedicated error telemetry |
+| SLO and latency | Need slow traces kept for root-cause analysis? | Tail sampling can select by latency |
+| Retention | How long must history remain queryable? | Longer retention compounds cumulative storage |
+| Budget | Does the backend bill by ingest, storage, or both? | Model each component separately |
+| Data regulations | Are there mandates to retain or avoid retaining certain telemetry? | Comply with retention and data policies |
 
-Một chiến lược thực tế thường kết hợp:
+A practical strategy often combines:
 
-- Sampling đại diện cho trace bình thường.
-- Giữ tỷ lệ cao hơn cho luồng nghiệp vụ quan trọng.
-- Tail sampling cho lỗi hoặc latency cao khi hạ tầng cho phép.
-- Exclude hoặc giảm sampling cho health check, readiness và traffic không có giá trị điều tra.
-- Giữ metrics và event counters để theo dõi xu hướng tổng hợp độc lập với trace sampling.
+- Representative sampling for normal traces.
+- Higher coverage for critical business flows.
+- Tail sampling for errors or high latency where infrastructure supports it.
+- Excluding or minimizing sampling on health checks, readiness probes, and low-diagnostic traffic.
+- Keeping metrics and event counters to monitor aggregate trends independently of trace sampling.
 
-## 13. Ví dụ cấu hình và kiểm tra trong Spring Boot
+## 13. Configuration Example and Verification in Spring Boot
 
-Ví dụ cấu hình 5% cho một môi trường có traffic lớn:
+Example 5% configuration for a high-traffic environment:
 
 ```yaml
 management:
@@ -423,7 +423,7 @@ management:
       probability: 0.05
 ```
 
-Với OpenTelemetry sampler trong Spring Boot, có thể chỉ rõ parent-based trace ID ratio sampler theo thuộc tính của phiên bản hỗ trợ:
+With OpenTelemetry samplers in Spring Boot, you can explicitly specify the parent-based trace ID ratio sampler using the property for supported versions:
 
 ```yaml
 management:
@@ -435,82 +435,82 @@ management:
       probability: 0.05
 ```
 
-Hãy kiểm tra danh sách sampler và tên property trong tài liệu đúng phiên bản Spring Boot. Không phải mọi Micrometer Tracing bridge đều cung cấp cùng bộ tùy chọn sampler.
+Verify the sampler list and property names in documentation for your exact Spring Boot release. Not every Micrometer Tracing bridge exposes the same sampler options.
 
-Quy trình đo:
+Measurement workflow:
 
-1. Ghi baseline traffic: request/trace mỗi ngày, tỷ lệ lỗi, số span/trace và kích thước trace.
-2. Ghi tỷ lệ sampling đang cấu hình và xác nhận sampler thực tế được sử dụng.
-3. Thu thập số trace/span backend ingest trong một cửa sổ đủ dài.
-4. So sánh tỷ lệ trace giữ thực tế với tỷ lệ cấu hình; điều chỉnh theo trace đến từ upstream đã có parent decision.
-5. Đo ingest bytes/ngày, stored bytes/ngày, active traces, retention và chi phí backend.
-6. Thay đổi tỷ lệ theo từng bước, theo dõi chất lượng điều tra lỗi và trace bị thiếu.
-7. Kiểm tra module entry spans có cùng sampling decision và context propagation qua các module/service.
+1. Record baseline traffic: requests/traces per day, error rate, spans/trace, and trace size.
+2. Record configured sampling rate and confirm the actual sampler in use.
+3. Collect backend ingested trace/span counts over a sufficiently long window.
+4. Compare actual retained trace ratio against configured rate; account for upstream traces carrying parent decisions.
+5. Measure ingest bytes/day, stored bytes/day, active traces, retention, and backend cost.
+6. Adjust rates incrementally while monitoring debugging quality and missing traces.
+7. Verify module entry spans share consistent sampling decisions and context propagation across modules/services.
 
-Không kết luận sampling hoạt động chỉ dựa trên một vài trace nhìn thấy trong UI. Sampling xác suất cần cửa sổ đo đủ lớn và phải xét traffic thực tế, parent sampling decision, retry/export errors và các filter ở Collector/backend.
+Do not conclude sampling works based solely on seeing a few traces in the UI. Probabilistic sampling requires a sufficiently wide measurement window and must account for real traffic, parent sampling decisions, retry/export errors, and Collector/backend filters.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ sampling 10% nghĩa là 10% span trong mỗi trace | Trace có thể bị cắt rời và sai quan hệ nhân quả | Dùng trace-level, parent-based decision phù hợp |
-| Nhân dung lượng 100% với `p` mà không đo span/trace | Ước lượng sai khi nhóm trace được giữ có kích thước khác biệt | Tính theo nhóm policy và đo bytes thực tế |
-| Dùng head sampling thấp rồi mong tail sampler giữ mọi lỗi | Trace đã bị loại ở SDK không tới Collector | Đưa đủ candidate spans tới tail sampler hoặc dùng hybrid đúng thiết kế |
-| Cho rằng sampling giảm cả metrics và logs | Mất khả năng đọc xu hướng tổng hợp hoặc log | Quản lý sampling riêng cho từng loại tín hiệu |
-| Tăng retention mà không tính lại dung lượng | Storage tăng theo số ngày giữ | Đưa retention vào mô hình chi phí |
-| Scale tail sampler bằng round-robin | Span cùng trace có thể tới các Collector khác nhau | Route theo trace ID tới cùng tail-sampling instance |
-| Chỉ nhìn ingest GB, bỏ qua index/replica | Ước lượng storage thấp hơn thực tế | Đo retained storage và hệ số backend |
-| Giảm sampling mà không theo dõi lỗi hiếm | Có thể mất trace cần thiết để điều tra | Giữ error/slow traces bằng policy phù hợp hoặc bổ sung telemetry khác |
-| Dùng trace count làm số giao dịch chính xác | Trace sampling không phải nguồn kiểm toán | Dùng business metrics/database cho số liệu nghiệp vụ |
+| Thinking 10% sampling means 10% of spans per trace | Traces get fragmented and causal links break | Use trace-level, parent-based decisions appropriately |
+| Multiplying 100% volume by `p` without checking spans/trace | Estimates miss when kept trace groups have different sizes | Calculate per policy group and measure actual bytes |
+| Using low head sampling while expecting tail sampler to keep all errors | Traces dropped at SDK never reach Collector | Send full candidate spans to tail sampler or design hybrid intentionally |
+| Assuming sampling reduces metrics and logs too | Lose aggregate trend visibility or logs | Manage sampling separately per signal type |
+| Extending retention without recalculating capacity | Storage grows linearly with retained days | Include retention in the cost model |
+| Scaling tail samplers with round-robin | Spans of the same trace land on different Collectors | Route by trace ID to the same tail-sampling instance |
+| Looking only at ingest GB and ignoring indexes/replicas | Underestimates actual storage | Measure retained storage and backend multipliers |
+| Lowering sampling without tracking rare errors | Critical investigative traces disappear | Retain error/slow traces with policies or add complementary telemetry |
+| Using trace counts as exact transaction counts | Trace sampling is not an audit source | Use business metrics/databases for business counts |
 
-## 15. Bài thực hành: tính storage budget cho ứng dụng modular monolith
+## 15. Hands-On Exercise: Calculating a Storage Budget for a Modular Monolith
 
-**Bối cảnh:** `shop-app` có các module `orders`, `inventory`, `payments`, `notifications`. Hệ thống nhận 1.200.000 trace/ngày, trung bình 22 span/trace. Backend ước lượng 1,4 KB lưu trữ/span và giữ 30 ngày.
+**Context:** `shop-app` has `orders`, `inventory`, `payments`, and `notifications` modules. The system receives 1,200,000 traces/day, averaging 22 spans/trace. The backend estimates 1.4 KB stored/span with 30-day retention.
 
-### 15.1. Tính theo tỷ lệ sampling đồng nhất
+### 15.1. Uniform Sampling Rate Calculation
 
-| Sampling | Trace/ngày | Span/ngày | Storage cơ sở/ngày | Storage cơ sở/30 ngày |
+| Sampling | Traces/day | Spans/day | Baseline storage/day | Baseline storage/30 days |
 | ---: | ---: | ---: | ---: | ---: |
-| 100% | 1.200.000 | 26.400.000 | 36,96 GB | 1.108,8 GB |
-| 10% | 120.000 | 2.640.000 | 3,696 GB | 110,88 GB |
-| 5% | 60.000 | 1.320.000 | 1,848 GB | 55,44 GB |
-| 1% | 12.000 | 264.000 | 0,3696 GB | 11,088 GB |
+| 100% | 1,200,000 | 26,400,000 | 36.96 GB | 1,108.8 GB |
+| 10% | 120,000 | 2,640,000 | 3.696 GB | 110.88 GB |
+| 5% | 60,000 | 1,320,000 | 1.848 GB | 55.44 GB |
+| 1% | 12,000 | 264,000 | 0.3696 GB | 11.088 GB |
 
-Các giá trị dùng KB/GB thập phân và chưa gồm index/replication. Hãy tự chọn hệ số backend đã đo được để tính retained storage gần thực tế.
+Values use decimal KB/GB and exclude indexing/replication. Apply a measured backend multiplier to estimate realistic retained storage.
 
-### 15.2. Đề xuất policy theo độ quan trọng
+### 15.2. Proposing a Policy by Criticality
 
-Giả sử 1.140.000 trace bình thường/ngày được sample 2%, 40.000 trace thanh toán được sample 20%, 20.000 trace lỗi được giữ 100%. Hãy tính:
+Suppose 1,140,000 normal traces/day are sampled at 2%, 40,000 payment traces at 20%, and 20,000 error traces at 100%. Calculate:
 
-1. Số trace được giữ kỳ vọng trong ngày.
-2. Nếu trace bình thường trung bình 14 span, payment 30 span, error 35 span, tổng số span kỳ vọng là bao nhiêu?
-3. Nếu dung lượng lưu trữ/span tương ứng lần lượt là 1,0 KB, 1,4 KB và 1,6 KB, dung lượng cơ sở/ngày là bao nhiêu?
-4. Với retention 30 ngày, storage cơ sở là bao nhiêu trước khi tính index/replication?
-5. Những giả định nào cần kiểm tra nếu một trace có thể vừa thuộc payment vừa có lỗi?
+1. Expected retained traces per day.
+2. If normal traces average 14 spans, payment traces 30 spans, and error traces 35 spans, what is the expected total span count?
+3. If storage per span is 1.0 KB, 1.4 KB, and 1.6 KB respectively, what is the baseline daily volume?
+4. With 30-day retention, what is the baseline storage before indexing/replication?
+5. Which assumptions must be checked if a trace can be both a payment trace and an error trace?
 
-### 15.3. Tiêu chí hoàn thành
+### 15.3. Completion Criteria
 
-- Phân biệt được tỷ lệ sampling theo trace và số span được giữ.
-- Tính được số trace/span kỳ vọng theo tỷ lệ sampling.
-- Ước lượng storage theo ngày và retention, có nêu giả định về bytes/span.
-- Phân biệt ingest bytes với stored bytes và biết cần đo hệ số backend.
-- Giải thích được giới hạn head sampling và lợi ích/chi phí của tail sampling.
-- Nêu được vì sao metrics/event counters không tự giảm theo trace sampling.
-- Đề xuất được policy phù hợp cho trace bình thường, trace lỗi và trace chậm.
+- Distinguish trace-level sampling rates from retained span counts.
+- Calculate expected traces/spans from sampling rates.
+- Estimate daily and retention-window storage while stating bytes/span assumptions.
+- Distinguish ingest bytes from stored bytes and know to measure backend multipliers.
+- Explain head-sampling limitations and tail-sampling benefits/costs.
+- State why metrics/event counters do not automatically shrink with trace sampling.
+- Propose suitable policies for normal, error, and slow traces.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Sampling làm giảm số trace được ghi nhận và xuất, qua đó có thể giảm lượng span ingest và dung lượng trace backend.** Với head-based trace sampling đồng nhất, số trace và số span được giữ kỳ vọng thường tỷ lệ gần tuyến tính với `p`; dung lượng retention còn phụ thuộc số span mỗi trace, bytes/span, retention, index, compression và replication.
+**Sampling reduces the number of recorded and exported traces, thereby reducing span ingest and trace backend storage.** Under uniform head-based trace sampling, expected retained traces and spans scale roughly linearly with `p`; retained storage also depends on spans per trace, bytes/span, retention, indexing, compression, and replication.
 
-Spring Boot cấu hình xác suất qua `management.tracing.sampling.probability`; parent-based sampler giúp các span con theo quyết định trace cha. Head sampling rẻ và quyết định sớm nhưng không thể biết trước trace có lỗi/chậm. Tail sampling có thể giữ trace dựa trên kết quả cuối, nhưng cần buffer span tại Collector, thêm bộ nhớ/độ trễ và route mọi span của một trace tới cùng sampler.
+Spring Boot configures probability via `management.tracing.sampling.probability`; parent-based samplers ensure child spans follow the parent trace's decision. Head sampling is cheap and early, yet cannot foresee late errors or slowness. Tail sampling can retain traces based on final outcomes, yet requires Collector span buffering, added memory/latency, and routing all spans of a trace to the same sampler.
 
-Đừng dùng một phép nhân đơn giản nếu policy giữ các nhóm trace có kích thước khác nhau. Hãy tính theo từng nhóm, đo ingest và stored bytes riêng, đưa retention vào mô hình, theo dõi chất lượng điều tra và giữ metrics/event counters độc lập. Với Spring Modulith, mục tiêu không chỉ là giảm dung lượng mà còn giữ đủ module entry spans để hiểu tương tác giữa `orders`, `inventory`, `payments` và `notifications` khi có sự cố.
+Never rely on a single multiplication when policies retain trace groups of differing sizes. Calculate per group, model ingest and stored bytes separately, include retention, monitor investigation quality, and keep metrics/event counters independent. In Spring Modulith, the goal is not merely shrinking storage, but keeping enough module entry spans to understand interactions across `orders`, `inventory`, `payments`, and `notifications` when incidents happen.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tỷ lệ sampling mặc định, `management.tracing.sampling.probability` và các sampler OpenTelemetry.
-- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): lý do sampling, head/tail sampling, lợi ích và trade-off.
-- [OpenTelemetry — Tracing SDK](https://opentelemetry.io/docs/specs/otel/trace/sdk/): sampler, quyết định recording/sampled và parent-based sampling.
-- [OpenTelemetry — Trace Data Model](https://opentelemetry.io/docs/specs/otel/trace/data-model/): span, trace và dữ liệu được xuất.
-- [OpenTelemetry Collector — Gateway deployment pattern](https://opentelemetry.io/docs/collector/deploy/gateway/): định tuyến trace ID tới Collector xử lý tail sampling.
-- [OpenTelemetry Collector — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor): cấu hình processor và các policy ở Collector.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): default sampling rate, `management.tracing.sampling.probability`, and OpenTelemetry samplers.
+- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): rationale for sampling, head/tail sampling, benefits, and trade-offs.
+- [OpenTelemetry — Tracing SDK](https://opentelemetry.io/docs/specs/otel/trace/sdk/): samplers, recording/sampled decisions, and parent-based sampling.
+- [OpenTelemetry — Trace Data Model](https://opentelemetry.io/docs/specs/otel/trace/data-model/): spans, traces, and exported telemetry.
+- [OpenTelemetry Collector — Gateway deployment pattern](https://opentelemetry.io/docs/collector/deploy/gateway/): routing trace IDs to tail-sampling Collectors.
+- [OpenTelemetry Collector — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor): processor configuration and Collector policies.

@@ -1,59 +1,59 @@
-# Priority giữa nhiều Job
+# Priority Across Multiple Jobs
 
-## 1. Bài toán: nhiều Job cùng muốn sử dụng một hệ thống hữu hạn
+## 1. The Problem: Multiple Jobs Competing for a Finite System
 
-Trong chương **Scheduling** của module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta nghiên cứu cách mở rộng Spring Batch cho dữ liệu lớn bằng *multi-threaded step*, *parallel steps*, *partitioning* và các kiến trúc xử lý phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và chọn cách vận hành phù hợp tài nguyên thực tế.
+In the **Scheduling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we study how to scale Spring Batch for high-volume data using *multi-threaded steps*, *parallel steps*, *partitioning*, and distributed processing architectures, while measuring bottlenecks, ensuring thread safety, handling retry/restart, and choosing operations aligned with real resources.
 
-Một hệ thống có thể có hàng chục `Job` khác nhau: tổng kết giao dịch trong ngày, phát hành báo cáo thanh toán, đồng bộ dữ liệu khách hàng, tính lại lịch sử và chạy backfill. Các Job này không có độ khẩn cấp giống nhau, nhưng thường cùng tranh **CPU, memory, database connections, I/O, broker slots và quota API**.
+A system may host dozens of different `Job`s: daily transaction settlement, payment report publishing, customer data sync, historical recomputation, and backfills. These jobs do not share the same urgency, yet they routinely compete for **CPU, memory, database connections, I/O, broker slots, and API quotas**.
 
-Giả sử lúc 01:00 có ba yêu cầu:
+Suppose three requests arrive at 01:00:
 
-| Job | Nhu cầu nghiệp vụ | Thời gian dự kiến | Tài nguyên dùng chung |
+| Job | Business Need | Estimated Duration | Shared Resources |
 | --- | --- | --- | --- |
-| `settlementCloseJob` | Phải xong trước 02:00 để chốt sổ | 12 phút | DB write, API đối soát |
-| `customerSyncJob` | Cần trước 08:00 | 25 phút | DB read, network |
-| `historyBackfillJob` | Không có deadline trong đêm | 4 giờ | DB/CPU rất lớn |
+| `settlementCloseJob` | Must finish before 02:00 to close books | 12 minutes | DB writes, reconciliation API |
+| `customerSyncJob` | Needed before 08:00 | 25 minutes | DB reads, network |
+| `historyBackfillJob` | No overnight deadline | 4 hours | Very heavy DB/CPU |
 
-Nếu scheduler chọn Job theo thứ tự nhận yêu cầu, `historyBackfillJob` có thể chiếm hết worker slots khiến chốt sổ phải đợi hàng giờ. Nếu đơn giản ưu tiên tuyệt đối `settlementCloseJob`, các backfill có thể bị bỏ đói mãi (*starvation*). Nếu khởi động cả ba không có giới hạn, database lại có thể quá tải và cả ba đều trễ.
+If the scheduler picks jobs strictly in arrival order, `historyBackfillJob` can occupy all worker slots and delay book closing by hours. If it blindly gives absolute priority to `settlementCloseJob`, backfills can suffer permanent *starvation*. If it launches all three unconstrained, the database can overload and all three miss their targets.
 
-**Priority giữa nhiều Job** là chính sách quyết định **Job nào được cấp tài nguyên để khởi chạy trước, bao nhiêu Job được chạy đồng thời, và phải bảo vệ tính đúng đắn của một Job đang thực thi ra sao khi mức ưu tiên thay đổi**.
+**Priority across multiple jobs** is the policy deciding **which job receives resources to launch first, how many jobs run concurrently, and how an already-running job's correctness is protected when priorities shift**.
 
-> **Ý chính:** Spring Batch quản lý vòng đời và checkpoint của `JobExecution`; nó **không tự trở thành một scheduler toàn hệ thống có hàng đợi ưu tiên, fairness, quota và preemption** chỉ vì các Job được khai báo trong cùng ứng dụng. Chính sách admission/priority phải được thiết kế tại tầng scheduler/orchestrator hoặc một bộ điều phối có trạng thái bền vững.
+> **Core idea:** Spring Batch manages `JobExecution` lifecycles and checkpoints; it **does not automatically become a system-wide scheduler with priority queues, fairness, quotas, and preemption** simply because jobs are declared in the same application. Admission and priority policies must be built at the scheduler/orchestrator layer or in a stateful durable coordinator.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Job`, `JobInstance`, `JobExecution`, lịch trigger và **yêu cầu khởi chạy (launch request)**.
-2. Hiểu sự khác nhau giữa *priority để vào hàng đợi*, *priority khi dispatch*, *OS thread priority* và *tài nguyên khi Job đang chạy*.
-3. Thiết kế chính sách ưu tiên theo SLA, deadline, mức rủi ro, tenant và nhu cầu tài nguyên.
-4. Kết hợp ưu tiên với concurrency cap, fairness, aging, backpressure và quota theo resource pool.
-5. Xây dựng **durable priority queue** với PostgreSQL, claim nguyên tử và chống hai scheduler cùng nhận một yêu cầu.
-6. Liên kết request với `JobLauncher`, identifying `JobParameters` và `JobRepository` trong Spring Batch 5.x.
-7. Xử lý crash giữa claim, launch, ghi nhận `JobExecutionId` và hoàn thành mà không tạo JobInstance trùng.
-8. Hiểu vì sao đổi ưu tiên không tự dừng hoặc di chuyển Job đã chạy; preemption cần protocol an toàn.
-9. Kiểm thử starvation, priority inversion, deadline miss, quota saturation và distributed failover.
-10. Đo queue wait, scheduling lag, useful throughput, resource contention và độ trễ phục hồi.
+1. Distinguish `Job`, `JobInstance`, `JobExecution`, schedule triggers, and **launch requests**.
+2. Understand the differences among *queue-entry priority*, *dispatch priority*, *OS thread priority*, and *in-flight job resources*.
+3. Design priority policies incorporating SLAs, deadlines, risk levels, tenants, and resource footprints.
+4. Combine priority with concurrency caps, fairness, aging, backpressure, and per-pool resource quotas.
+5. Build a **durable priority queue** with PostgreSQL, atomic claims, and protection against two schedulers claiming the same request.
+6. Connect requests with `JobLauncher`, identifying `JobParameters`, and `JobRepository` in Spring Batch 5.x.
+7. Handle crashes between claim, launch, recording `JobExecutionId`, and completion without spawning duplicate `JobInstance`s.
+8. Understand why changing priority does not automatically pause or migrate a running job; preemption requires a safe protocol.
+9. Test starvation, priority inversion, deadline misses, quota saturation, and distributed failover.
+10. Measure queue wait, scheduling lag, useful throughput, resource contention, and recovery latency.
 
-## 2. Phân biệt các khái niệm trước khi thiết kế
+## 2. Distinguish Concepts Before Designing
 
-| Khái niệm | Định nghĩa | Ví dụ | Điểm cần nhớ |
+| Concept | Definition | Example | Key Reminder |
 | --- | --- | --- | --- |
-| **Job definition** | Đồ thị step + cấu hình Spring Batch | `settlementCloseJob` | Một định nghĩa có thể có nhiều instances |
-| **JobInstance** | Công việc logic: tên Job + identifying `JobParameters` | Chốt sổ ngày 2026-11-26 | Không phải mỗi lần scheduler thử chạy |
-| **JobExecution** | Một lần thực thi của JobInstance | Lần chạy đầu thất bại, lần restart thành công | Có execution ID/status riêng |
-| **Launch request** | Ý định yêu cầu một JobInstance được chạy | “Đóng sổ ngày X, mức ưu tiên 90” | Cần durable ID/claim/status của scheduler |
-| **Trigger** | Thời điểm hoặc sự kiện làm request đủ điều kiện | Cron 01:00, file input sẵn sàng | Không đồng nghĩa tài nguyên đã sẵn |
-| **Admission** | Quyết định cấp một execution slot | Cho phép tối đa hai Job nặng | Có thể trì hoãn request ưu tiên thấp |
-| **Dispatch** | Chọn Job đủ điều kiện để bắt đầu | Priority 90 trước priority 30 | Không quyết định thứ tự các step hoàn tất |
-| **Preemption** | Thu hồi tài nguyên của Job đang chạy | Tạm dừng backfill để chốt sổ | Không phải thao tác miễn phí/an toàn tự động |
-| **Backpressure** | Làm nguồn phát giảm khi không đủ capacity | Không launch backfill mới | Khác xóa message hoặc bỏ dữ liệu |
+| **Job definition** | Step graph + Spring Batch configuration | `settlementCloseJob` | One definition can have many instances |
+| **`JobInstance`** | Logical unit of work: job name + identifying `JobParameters` | Close books for 2026-11-26 | Not per scheduler launch attempt |
+| **`JobExecution`** | Single execution attempt of a `JobInstance` | First run failed, restart succeeded | Has its own execution ID and status |
+| **Launch request** | Intent asking for a `JobInstance` to run | "Close books day X, priority 90" | Needs scheduler durable ID, claim, and status |
+| **Trigger** | Time or event making a request eligible | Cron 01:00, input file ready | Does not mean resources are available |
+| **Admission** | Decision to grant an execution slot | Allow at most two heavy jobs | May defer low-priority requests |
+| **Dispatch** | Picking which eligible job starts next | Priority 90 before priority 30 | Does not enforce step completion order |
+| **Preemption** | Reclaiming resources from a running job | Pause backfill for book closing | Never an automatic free/safe operation |
+| **Backpressure** | Slowing intake when capacity is exhausted | Stop launching new backfills | Different from dropping messages or skipping data |
 
-### 2.1. Job priority không phải Java thread priority
+### 2.1. Job Priority Is Not Java Thread Priority
 
-Gọi `Thread.setPriority(10)` không làm hệ thống có **scheduler SLA-aware**: JVM/OS có thể diễn giải thread priority khác nhau; database và network vẫn là tài nguyên chung. Một batch Job có thể chứa hàng chục step workers hoặc remote processes, nên “thread của Job” cũng không đại diện toàn bộ tài nguyên của Job.
+Calling `Thread.setPriority(10)` does not make a system an **SLA-aware scheduler**: JVMs and OSes interpret thread priorities differently, and databases/networks remain shared bottlenecks. A batch job can span dozens of step workers or remote processes, so "the job's thread" does not represent the job's total resource footprint either.
 
-### 2.2. Thứ tự launch khác thứ tự finish
+### 2.2. Launch Order Differs from Finish Order
 
 ```mermaid
 sequenceDiagram
@@ -62,35 +62,35 @@ sequenceDiagram
     participant B as Sync Job
     S->>A: Launch priority 90
     S->>B: Launch priority 40
-    Note over A: 12 phút, có nhiều partition
-    Note over B: 3 phút, dữ liệu ít
-    B-->>S: COMPLETED trước
-    A-->>S: COMPLETED sau
+    Note over A: 12 minutes, many partitions
+    Note over B: 3 minutes, small dataset
+    B-->>S: COMPLETED first
+    A-->>S: COMPLETED later
 ```
 
-Nếu yêu cầu “Job A **phải hoàn tất trước** Job B” là ràng buộc nghiệp vụ, hãy biểu diễn **dependency/flow gate**, không chỉ dùng điểm priority. Priority chủ yếu điều chỉnh **cơ hội được bắt đầu**, không ép thứ tự hoàn tất khi cả hai được chạy đồng thời.
+If "Job A **must finish before** Job B" is a business requirement, model a **dependency/flow gate** rather than relying on priority scores. Priority primarily adjusts **chance to start**, not completion order once both run concurrently.
 
-### 2.3. Priority khác độ khẩn cấp dựa trên deadline
+### 2.3. Priority Differs from Deadline-Driven Urgency
 
-Job được gắn `priority=100` nhưng deadline còn bảy ngày có thể ít khẩn cấp hơn Job `priority=70` phải xong sau 15 phút. Cần tách:
+A job tagged `priority=100` with a deadline seven days away may be less urgent than a `priority=70` job due in 15 minutes. Separate:
 
 - **Business class:** critical, standard, backfill.
-- **Deadline:** thời điểm hoàn tất mục tiêu.
-- **Work size / estimated remaining duration:** mức độ có thể đáp ứng deadline.
-- **Resource demand:** CPU, DB connections, API quota, memory.
-- **Waiting time:** hạn chế starvation.
+- **Deadline:** target completion timestamp.
+- **Work size / estimated remaining duration:** feasibility of meeting the deadline.
+- **Resource demand:** CPU, DB connections, API quotas, memory.
+- **Waiting time:** preventing starvation.
 
-Một policy có thể dùng priority class làm **ranh giới bắt buộc**, sau đó deadline/aging/fairness để chọn trong class; hoặc chấm điểm tổng hợp có cap. Không có một công thức duy nhất đúng cho mọi doanh nghiệp.
+A policy may treat priority class as **a strict tier**, using deadline/aging/fairness inside each class—or use a capped composite score. No single formula fits every enterprise.
 
-## 3. Các tầng scheduling trong kiến trúc Spring Batch
+## 3. Scheduling Layers in a Spring Batch Architecture
 
 ```mermaid
 flowchart TD
     SOURCE["Cron / event / manual API"] --> INBOX[("Durable launch requests")]
     INBOX --> POLICY["Priority + fairness + deadlines"]
-    POLICY --> ADMIT{"Có slot và quota?"}
-    ADMIT -->|"Chưa"| INBOX
-    ADMIT -->|"Có"| LAUNCH["JobLauncher"]
+    POLICY --> ADMIT{"Slots and quotas available?"}
+    ADMIT -->|"No"| INBOX
+    ADMIT -->|"Yes"| LAUNCH["JobLauncher"]
     LAUNCH --> REPO[("JobRepository")]
     LAUNCH --> JOBS["JobExecution A / B / C"]
     JOBS --> STEPS["Steps / partitions / chunks"]
@@ -99,23 +99,23 @@ flowchart TD
     METRICS --> POLICY
 ```
 
-| Tầng | Câu hỏi nó trả lời | Không nên nhầm |
+| Layer | Question It Answers | Do Not Confuse With |
 | --- | --- | --- |
-| Cron / external trigger | Khi nào yêu cầu chạy được tạo? | Không quyết định ngay lập tức có slot |
-| Durable request queue | Yêu cầu nào đang chờ? | Không phải `BATCH_JOB_EXECUTION` |
-| Priority policy | Chọn request nào trước trong tập *eligible*? | Không thay vòng đời JobRepository |
-| Admission/resource cap | Có đủ quota để khởi chạy? | Không tự đảm bảo các steps không vượt DB quota |
-| JobLauncher/JobRepository | Tạo/restart JobExecution theo JobInstance | Không phải distributed priority scheduler mặc định |
-| Step/partition workers | Chạy dữ liệu và checkpoint | `gridSize` không phải global Job priority |
-| Completion/recovery | Job đã thực thi thế nào? | Một reply trễ không chứng minh Job vẫn chạy hoặc đã thất bại |
+| Cron / external trigger | When is a run request created? | Does not guarantee an immediate execution slot |
+| Durable request queue | Which requests are waiting? | Not `BATCH_JOB_EXECUTION` |
+| Priority policy | Which *eligible* request goes next? | Does not replace `JobRepository` lifecycles |
+| Admission/resource cap | Does enough quota exist to launch? | Does not prevent steps from exceeding DB quotas |
+| `JobLauncher`/`JobRepository` | Creates/restarts `JobExecution` per `JobInstance` | Not a built-in distributed priority scheduler |
+| Step/partition workers | Process data and checkpoints | `gridSize` is not global job priority |
+| Completion/recovery | How did the job finish? | A late reply does not prove the job is still running or failed |
 
-### 3.1. Cái gì có sẵn trong Spring Batch?
+### 3.1. What Comes Built Into Spring Batch?
 
-Spring Batch cung cấp `JobLauncher` để khởi chạy Job, `JobRepository` để lưu metadata, `JobExplorer` để đọc lịch sử/trạng thái, `JobOperator` cho thao tác vận hành và mô hình `JobInstance/JobExecution/StepExecution` cho restart. Spring Framework có `@Scheduled`; tích hợp bên ngoài có thể dùng Quartz hoặc scheduler/orchestrator khác.
+Spring Batch provides `JobLauncher` to run jobs, `JobRepository` to persist metadata, `JobExplorer` to read history/status, `JobOperator` for operational control, and the `JobInstance`/`JobExecution`/`StepExecution` model for restarts. Spring Framework provides `@Scheduled`; external integrations can use Quartz or another scheduler/orchestrator.
 
-**Nhưng:** `@Scheduled(cron=...)` chỉ quyết định **khi nào method được gọi**. Nó không tự tạo durable priority queue, không áp tenant fairness và không biết API quota của mọi worker trong cluster. Quartz có khái niệm trigger priority, nhưng việc chọn trigger/worker theo lịch **không tự bảo đảm** CPU/DB scheduling của những Job Spring Batch đã chạy.
+**However:** `@Scheduled(cron=...)` only dictates **when a method is called**. It does not create a durable priority queue, enforce tenant fairness, or know API quotas across all cluster workers. Quartz supports trigger priority, yet picking triggers on a schedule **does not govern** CPU/DB scheduling of already-running Spring Batch jobs.
 
-### 3.2. Vì sao không gọi `JobLauncher.run(...)` trực tiếp trong mọi callback?
+### 3.2. Why Not Call `JobLauncher.run(...)` Directly in Every Callback?
 
 ```java
 @Scheduled(cron = "0 0 1 * * *")
@@ -126,46 +126,46 @@ void launchEverythingNow() {
 }
 ```
 
-Đây chỉ là **mã mô phỏng vấn đề**, chưa phải snippet cấu hình có đủ imports, xử lý exceptions và params. Với `JobLauncher` chạy đồng bộ, Job đầu có thể chặn hai Job sau. Với launcher bất đồng bộ, cả ba có thể cùng bắt đầu và tranh tài nguyên. Trong cả hai trường hợp, **thứ tự dòng code không tạo một scheduler priority + resource-aware**.
+This is **problem-illustration code only**, not a complete configuration snippet with imports, exception handling, and parameters. With a synchronous `JobLauncher`, the first job blocks the other two. With an asynchronous launcher, all three start immediately and contend for resources. In neither case does **line order in code create a priority- and resource-aware scheduler**.
 
-Thay vì tạo execution rồi để nó bị treo trong executor queue vô hạn, nên có **admission gate trước launch** và một nơi lưu yêu cầu bền vững.
+Instead of spawning executions and leaving them stuck in an unbounded executor queue, place an **admission gate before launch** backed by durable request storage.
 
-## 4. Chọn chính sách ưu tiên có thể giải thích và đo được
+## 4. Choosing an Explainable, Measurable Priority Policy
 
-Một chính sách có thể bắt đầu bằng ba nhóm:
+A policy can start with three classes:
 
-| Class | Priority cơ bản | SLA | Chính sách |
+| Class | Base Priority | SLA | Policy |
 | --- | ---: | --- | --- |
-| Critical | 90 | Chốt sổ hoặc nghĩa vụ cần đúng hạn | Có reserved capacity, deadline alert |
-| Standard | 50 | Dữ liệu định kỳ trong ngày | Được xử lý khi có quota và fairness |
-| Backfill | 10 | Không khẩn cấp | Dùng spare capacity, không lấn critical |
+| Critical | 90 | Book closing or hard-deadline obligations | Reserved capacity, deadline alerts |
+| Standard | 50 | Regular intra-day data | Processed under quotas and fairness |
+| Backfill | 10 | Non-urgent | Uses spare capacity without displacing critical jobs |
 
-Giá trị 90/50/10 chỉ là **ví dụ**. Lưu class, owner/tenant, lý do và deadline để operator hiểu vì sao một Job được chạy trước; không để client bất kỳ tự đặt `priority=999999` để vượt quota.
+Values 90/50/10 are **examples** only. Persist class, owner/tenant, reason, and deadline so operators understand why one job ran ahead of another; never let arbitrary clients supply `priority=999999` to bypass quotas.
 
-### 4.1. Các đầu vào policy
+### 4.1. Policy Inputs
 
-- **Eligibility:** `notBefore <= now`, input ready, dependencies đã hoàn thành, đúng business window.
-- **Business importance:** settlement trước analytics/backfill.
-- **Deadline/slack:** thời gian còn lại trừ estimated run time.
-- **Age:** đã đợi bao lâu, tránh Job ưu tiên thấp không bao giờ có lượt.
-- **Tenant/project quota:** một bên không chiếm hết worker slots.
-- **Resource footprint:** Job DB-heavy không thể chia sẻ vô hạn với Job DB-heavy khác.
-- **Retries/history:** Job thất bại liên tục không được tự ngồi đầu queue với retry tức thì.
-- **Operational overrides:** hold/release/manual priority change có audit.
+- **Eligibility:** `notBefore <= now`, inputs ready, dependencies complete, inside business window.
+- **Business importance:** settlement ahead of analytics/backfills.
+- **Deadline/slack:** remaining time minus estimated runtime.
+- **Age:** how long it waited, preventing indefinite starvation of low-priority jobs.
+- **Tenant/project quotas:** stopping one tenant from monopolizing worker slots.
+- **Resource footprint:** one DB-heavy job cannot share unlimited capacity with another DB-heavy job.
+- **Retries/history:** repeatedly failing jobs must not jump straight back to the head of the queue with instant retries.
+- **Operational overrides:** audited hold/release/manual priority adjustments.
 
-### 4.2. Priority không nên là một con số duy nhất không có ràng buộc
+### 4.2. Priority Should Not Be a Single Unconstrained Number
 
-Hai Job cùng `priority=90` nhưng một cần 2 DB connections, một cần 40 connections: scheduler có thể **chạy Job nhỏ hợp lệ** trong khi Job lớn chờ tài nguyên. Đó là *backfilling* hay *resource-aware admission*, không nhất thiết vi phạm priority, **nếu policy được công bố trước**.
+Two jobs both have `priority=90`, yet one needs 2 DB connections and the other needs 40: the scheduler can **admit the eligible small job** while the large job waits for capacity. That is *backfilling* or *resource-aware admission*, not a priority violation, **provided the policy is stated upfront**.
 
-Ngược lại, nếu ưu tiên cao phải luôn được phục vụ trước trong cùng tài nguyên, bỏ qua Job nhỏ ưu tiên thấp dù đang có tài nguyên nhàn rỗi có thể là một đánh đổi có chủ đích.
+Conversely, if strict high-priority ordering must always hold for a shared resource, leaving resources idle rather than admitting a smaller low-priority job is an intentional trade-off.
 
-## 5. Starvation, aging và fairness
+## 5. Starvation, Aging, and Fairness
 
-**Starvation:** nhiều Job critical xuất hiện liên tục khiến backfill không bao giờ được dispatch. Một hàng đợi priority tuyệt đối `ORDER BY priority DESC` rất dễ gặp vấn đề này.
+**Starvation:** continuous arrivals of critical jobs prevent backfills from ever being dispatched. A strict `ORDER BY priority DESC` queue easily triggers this.
 
-### 5.1. Aging: tăng dần điểm cho request đợi lâu
+### 5.1. Aging: Gradually Boosting Score for Waiting Requests
 
-Ví dụ một heuristic:
+One heuristic formula:
 
 \[
 P_{\text{effective}}
@@ -173,54 +173,54 @@ P_{\text{effective}}
 \min\left(B_{\text{age}},\left\lfloor\frac{t_{\text{wait}}}{\tau}\right\rfloor\right)\right).
 \]
 
-Ở đây:
+Where:
 
-- `P_base` là priority được cấp lúc tạo request.
-- `t_wait` là thời gian chờ tính từ lúc request eligible.
-- `τ` là chu kỳ tăng một điểm, ví dụ 5 phút.
-- `B_age` giới hạn điểm được cộng, tránh một request cũ tăng vô hạn.
-- `P_max` là trần điểm tổng.
+- `P_base` is the priority assigned when creating the request.
+- `t_wait` is elapsed wait time since the request became eligible.
+- `τ` is the interval per +1 point, e.g., 5 minutes.
+- `B_age` caps the aging bonus so an old request cannot grow unboundedly.
+- `P_max` is the total priority ceiling.
 
-Giả sử backfill có base 10, cứ 5 phút tăng một điểm và tối đa cộng 20: sau 100 phút nó đạt effective priority 30. Nếu critical luôn có priority 90, **aging bị cap kiểu này không bảo đảm backfill được chạy**; để chống starvation thực sự, cần **reserved low-priority share, fair queue hoặc explicit maximum wait policy**.
+Suppose backfill starts at base 10, gains 1 point every 5 minutes, and caps bonus at +20: after 100 minutes it reaches effective priority 30. If critical jobs always arrive at priority 90, **capped aging alone never lets backfill beat critical**; preventing starvation genuinely requires **reserved low-priority capacity, fair queueing, or an explicit maximum-wait policy**.
 
-### 5.2. Fairness khác strict priority
+### 5.2. Fairness vs. Strict Priority
 
-| Chính sách | Ưu điểm | Rủi ro |
+| Policy | Benefit | Risk |
 | --- | --- | --- |
-| Strict priority | Critical gần như luôn nhận slot trước | Starvation của backfill |
-| Priority + aging | Request lâu chờ được nâng điểm | Phải chọn cap và reset age đúng |
-| Weighted fair scheduling | Mỗi class/tenant có tỷ trọng tài nguyên | Critical không luôn đi trước tuyệt đối |
-| Reserved slots | Đảm bảo critical có capacity tối thiểu | Có thể lãng phí slot nếu không cho mượn |
-| Earliest deadline first | Phù hợp khi duration estimate đáng tin | Job lớn có thể trễ; SLA không tự được bảo đảm |
-| Hybrid priority + quota | Cân bằng deadline và fairness | Policy/giám sát phức tạp hơn |
+| Strict priority | Critical almost always gets slots first | Starvation of backfills |
+| Priority + aging | Long-waiting requests gain score | Must tune cap and age resets carefully |
+| Weighted fair scheduling | Every class/tenant gets proportional share | Critical does not strictly preempt everything |
+| Reserved slots | Guarantees minimum critical capacity | Slots can sit idle if borrowing is disallowed |
+| Earliest deadline first | Fits well when duration estimates are reliable | Large jobs can slip; SLAs not automatically met |
+| Hybrid priority + quota | Balances deadlines and fairness | More complex policy and monitoring |
 
-### 5.3. Priority inversion
+### 5.3. Priority Inversion
 
-Một backfill được launch khi hệ thống rảnh, bắt đầu giữ gần hết DB connections. Sau đó settlement critical đến nhưng phải chờ DB pool, dù scheduler đã cấp “slot cao nhất” cho settlement. Đây là **priority inversion ở tài nguyên thực tế**, không phải lỗi sắp xếp queue.
+A backfill launches during an idle period and consumes nearly all DB connections. Later a critical settlement arrives and stalls waiting on the DB pool, even though the scheduler gave settlement the "highest slot". This is **priority inversion on real resources**, not a queue sorting bug.
 
-Giải pháp có thể gồm:
+Mitigations include:
 
-- Quota riêng cho pool/operation quan trọng.
-- Giới hạn chunk/write concurrency của backfill.
-- Dedicated API/DB connection pools có sizing và fairness.
-- Admission không cho bắt đầu Job nặng nếu làm mất headroom critical.
-- Nếu cần preemption, dùng **controlled stop tại boundary**, không kill tùy tiện transaction.
+- Dedicated quotas for critical pools/operations.
+- Capping backfill chunk/write concurrency.
+- Dedicated API/DB connection pools with explicit sizing and fairness.
+- Blocking admission of heavy jobs when doing so erodes critical headroom.
+- When preemption is unavoidable, using **controlled boundary stops** rather than killing transactions arbitrarily.
 
-## 6. Priority không thể thay capacity planning
+## 6. Priority Cannot Replace Capacity Planning
 
-Giả sử có 8 worker slots. Một Job dùng 8 partitions đang hoạt động, mỗi partition gọi API và ghi DB. Scheduler ưu tiên cao mới đến có thể chỉ còn **0 effective capacity**.
+Suppose there are 8 worker slots. One active job uses 8 partitions, each calling an API and writing to the DB. A newly arrived high-priority scheduler launch may face **0 effective capacity**.
 
-Phải phân biệt:
+Distinguish five limits:
 
-1. **Slot cho JobExecution:** Job được phép active.
-2. **Slot cho worker StepExecution:** số partitions/chunks thực thi cùng lúc.
-3. **HTTP in-flight limit:** calls đang đợi API.
-4. **DB concurrency/connection budget:** active transactions và lock contention.
-5. **Broker outstanding:** remote work chưa resolve.
+1. **`JobExecution` slots:** how many jobs may be active.
+2. **Worker `StepExecution` slots:** concurrent partitions/chunks executing.
+3. **HTTP in-flight limit:** concurrent outbound API calls.
+4. **DB concurrency/connection budget:** active transactions and lock contention.
+5. **Broker outstanding work:** unresolved remote work.
 
-Một Job priority cao dùng một slot nhưng có 100 remote partitions có thể tiêu thụ nhiều hơn mười Job nhỏ. Vì thế ngân sách phải tính theo **tài nguyên thực** chứ không chỉ số Job đang chạy.
+One high-priority job occupying one job slot while spawning 100 remote partitions can consume more resources than ten small jobs. Budget against **real resource units**, not just active job counts.
 
-### 6.1. Quota minh họa
+### 6.1. Illustrative Quotas
 
 ```text
 Cluster:
@@ -236,15 +236,15 @@ Reserved:
   backfill              = opportunistic; cap 4 slots
 ```
 
-Các con số phải được đo và tune. **Concurrent JobExecutions không tương đương concurrent StepExecutions**; còn HTTP RPS không tương đương in-flight. Nếu quản lý bằng nhiều JVM, local semaphore mỗi JVM chưa bảo đảm global quota.
+Values must be measured and tuned. **Concurrent `JobExecution`s do not equal concurrent `StepExecution`s**; HTTP RPS does not equal in-flight calls. Across multiple JVMs, per-JVM local semaphores do not enforce a global cluster quota.
 
-### 6.2. Ưu tiên ở tầng admission có giới hạn của nó
+### 6.2. Admission-Layer Priority Has Limits
 
-Một controller có thể không launch backfill mới nhưng những backfill **đã chạy** vẫn tiếp tục. Priority không tự thay đổi `gridSize`, số threads của remote workers hay tốc độ HTTP calls. Muốn ưu tiên áp dụng lên công việc đang thực thi, cần **resource-aware runtime control**: per-job/tenant rate limit, adaptive concurrency, cooperative pause hoặc controlled stop/restart theo lifecycle.
+A controller can stop launching new backfills, yet **already-running** backfills keep running. Priority does not automatically alter `gridSize`, remote worker thread counts, or HTTP call rates. Applying priority to running work requires **resource-aware runtime control**: per-job/tenant rate limits, adaptive concurrency, cooperative pauses, or controlled lifecycle stop/restart.
 
-## 7. Kiến trúc đề xuất: durable priority queue trước JobLauncher
+## 7. Recommended Architecture: Durable Priority Queue Before `JobLauncher`
 
-Thay vì để mỗi Cron/API callback tự gọi `JobLauncher`, tạo một lớp **launch-request inbox** bền vững:
+Instead of having every Cron/API callback invoke `JobLauncher` directly, introduce a durable **launch-request inbox**:
 
 ```mermaid
 flowchart LR
@@ -252,8 +252,8 @@ flowchart LR
     API --> Q[("PostgreSQL launch queue")]
     Q --> CLAIM["Priority dispatcher<br/>atomic claim"]
     CLAIM --> SLOT{"Admission slots<br/>+ resource quotas"}
-    SLOT -->|"Chưa đủ"| Q
-    SLOT -->|"Đủ"| JL["Synchronous JobLauncher<br/>trên bounded executor"]
+    SLOT -->|"Insufficient"| Q
+    SLOT -->|"Sufficient"| JL["Synchronous JobLauncher<br/>on bounded executor"]
     JL --> JR[("JobRepository")]
     JL --> WORK["Steps / partition workers"]
     WORK --> SINK[("Business DB / broker / API")]
@@ -261,28 +261,28 @@ flowchart LR
     AUDIT --> Q
 ```
 
-Các thành phần:
+Components:
 
-1. **Producer:** chỉ tạo yêu cầu khi điều kiện đầu vào sẵn sàng và ghi vào inbox theo một logical business key.
-2. **Queue:** lưu priority, eligibility, tenant, snapshot, deadline, trạng thái và thông tin claim. Không dựa vào RAM của một instance.
-3. **Dispatcher:** chọn request **đủ điều kiện** theo policy; nhiều instances dùng atomic claim để không nhận cùng row.
-4. **Admission controller:** kiểm tra số Job active và quota tài nguyên trước khi launch.
-5. **JobLauncher:** gọi Spring Batch bằng identifying parameters ổn định.
-6. **JobRepository:** quản lý JobInstance/JobExecution/StepExecution; **không bị thay thế** bằng queue.
-7. **Reconciler:** nối metadata batch với queue, giải quyết những tình huống outcome chưa rõ sau crash.
-8. **Operations:** cho phép hold, reprioritize, quan sát latency/deadline và retry có kiểm soát.
+1. **Producer:** emits a request only when input preconditions pass, writing to the inbox under a logical business key.
+2. **Queue:** stores priority, eligibility, tenant, snapshot, deadline, state, and claim metadata—never relying on single-instance RAM.
+3. **Dispatcher:** selects **eligible** requests per policy; multiple instances use atomic claims so two never grab the same row.
+4. **Admission controller:** verifies active job counts and resource quotas before launching.
+5. **`JobLauncher`:** invokes Spring Batch with stable identifying parameters.
+6. **`JobRepository`:** manages `JobInstance`/`JobExecution`/`StepExecution`; **not replaced** by the queue.
+7. **Reconciler:** bridges Batch metadata and the queue, resolving ambiguous crash outcomes.
+8. **Operations:** supports holds, reprioritization, latency/deadline visibility, and controlled retries.
 
-### 7.1. Vì sao cần cả queue và JobRepository?
+### 7.1. Why Both a Queue and `JobRepository` Are Needed
 
-`JobRepository` biết execution đã được tạo và trạng thái nào, nhưng không tự cung cấp một **hàng đợi yêu cầu Job chưa được phép chạy**, weighted fair scheduler hoặc reservation theo tenant. Queue lưu *ý định* và quyền dispatch; JobRepository lưu *thực thi*.
+`JobRepository` knows which executions were created and their statuses, but does not provide a **queue of pending jobs not yet permitted to run**, weighted fair scheduling, or per-tenant reservations. The queue stores *intent* and dispatch ownership; `JobRepository` stores *executions*.
 
-Không cho scheduler “đặt JobExecution ở trạng thái `QUEUED`” bằng cách tự thêm trạng thái vào bảng `BATCH_JOB_EXECUTION` hoặc sửa `VERSION`. Đây là metadata có lifecycle riêng. Sử dụng bảng ứng dụng `batch_launch_request` để mô hình queue.
+Never try to put a `JobExecution` into a `QUEUED` state by hacking `BATCH_JOB_EXECUTION` statuses or `VERSION`. Those tables belong to Spring Batch's lifecycle. Model the queue in an application table like `batch_launch_request`.
 
-### 7.2. Vòng đời của launch request
+### 7.2. Launch Request Lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> READY: enqueue idempotent
+    [*] --> READY: idempotent enqueue
     READY --> CLAIMED: atomic claim
     READY --> HELD: operator/input not ready
     HELD --> READY: approved release
@@ -299,13 +299,13 @@ stateDiagram-v2
     REVIEW --> READY: confirmed safe to launch
 ```
 
-`READY`, `CLAIMED`, `REVIEW` là các **trạng thái của queue ứng dụng**, không phải enum `BatchStatus` của Spring Batch. `RUNNING` có nghĩa queue đã liên kết được execution tương ứng; khi metadata chưa cập nhật do crash, cần `REVIEW`.
+`READY`, `CLAIMED`, and `REVIEW` are **application queue states**, not Spring Batch `BatchStatus` enum values. `RUNNING` means the queue linked the corresponding execution; when metadata lags after a crash, transition to `REVIEW`.
 
-**Không đặt `claim_until < now` rồi auto chuyển mọi `CLAIMED/RUNNING` về `READY`**. Job có thể vẫn đang chạy trong JVM khác hoặc đã hoàn thành business effect nhưng queue chưa nhận kết quả. Claim hết hạn là tín hiệu **cần reconciliation**, không phải chứng minh có quyền chạy lại.
+**Never run `claim_until < now` and blindly reset `CLAIMED/RUNNING` back to `READY`.** The job may still be running in another JVM or may have finished business effects before reporting back. An expired claim is a signal **to reconcile**, not permission to re-run.
 
-## 8. PostgreSQL schema cho durable launch requests
+## 8. PostgreSQL Schema for Durable Launch Requests
 
-Ví dụ PostgreSQL 15+ (schema **của ứng dụng**, không phải `BATCH_*`):
+PostgreSQL 15+ example (**application schema**, not `BATCH_*`):
 
 ```sql
 CREATE TABLE batch_launch_request (
@@ -353,9 +353,9 @@ CREATE INDEX idx_launch_claimed
     WHERE state IN ('CLAIMED', 'RUNNING', 'REVIEW');
 ```
 
-Các giá trị `estimated_seconds` và `deadline_at` là metadata điều phối, không thay đổi input snapshot hoặc JobInstance. `input_fingerprint` nhằm phát hiện hai yêu cầu cùng logical identity nhưng mang dữ liệu khác. Hạn chế `last_error_summary` chứa PII/secrets; lưu stack trace đầy đủ trong hệ thống log được phân quyền.
+`estimated_seconds` and `deadline_at` are orchestration metadata and do not alter input snapshots or `JobInstance` identity. `input_fingerprint` detects two requests claiming the same logical identity with differing payloads. Keep PII/secrets out of `last_error_summary`; store full stack traces in access-controlled log stores.
 
-### 8.1. Chống enqueue trùng
+### 8.1. Preventing Duplicate Enqueues
 
 ```sql
 INSERT INTO batch_launch_request (
@@ -375,23 +375,23 @@ ON CONFLICT (
 DO NOTHING;
 ```
 
-Nếu `DO NOTHING` trả 0 rows affected, ứng dụng **phải đọc row đã tồn tại và kiểm tra `input_fingerprint`, job type/params và quyền request**. Cùng key nhưng nội dung khác phải được đánh dấu **conflict**, không trả “đã enqueue thành công” im lặng. Một logical request có thể đến hai lần do Cron overlap hoặc API retry; dedup ở queue bảo vệ việc tạo **nhiều dispatch requests cho cùng một công việc logic**.
+If `DO NOTHING` affects 0 rows, the application **must read the existing row and verify `input_fingerprint`, job type/params, and request permissions**. Matching keys with differing payloads must raise a **conflict**, never silently return "enqueued successfully". One logical request can arrive twice due to Cron overlap or API retries; queue deduplication prevents creating **multiple dispatch requests for the same logical work**.
 
-**Nhưng:** dedup queue vẫn chưa thay thế unique business effect key tại `ItemWriter`. Nếu crash sau DB commit trước queue/completion update, Job có thể replay một phần công việc khi restart.
+**However:** queue deduplication does not replace unique business effect keys at `ItemWriter`. A crash after DB commit before queue completion update can still replay partial work on restart.
 
-### 8.2. Có nên đặt priority vào identifying JobParameters?
+### 8.2. Should Priority Be an Identifying `JobParameter`?
 
-Thường **không nên**: cùng báo cáo ngày X được nâng priority từ 50 lên 90 vẫn phải là cùng `JobInstance`. Nếu priority là identifying parameter, mỗi lần reprioritize có thể tạo JobInstance mới và replay input.
+Generally **no**: a report for day X boosted from priority 50 to 90 must still belong to the same `JobInstance`. Making priority identifying would spawn a brand-new `JobInstance` and replay inputs whenever someone reprioritizes.
 
-Những identifying parameters phải đại diện cho *đơn vị công việc logic*: tenant, business date/key, immutable snapshot/version, operation type khi cần. Những tham số scheduling như priority, queue wait và dispatcher ID nên **non-identifying** hoặc chỉ nằm trong queue metadata.
+Identifying parameters must represent *the logical unit of work*: tenant, business date/key, immutable snapshot/version, and operation type where applicable. Scheduling attributes like priority, queue wait, and dispatcher ID should be **non-identifying** or live solely in queue metadata.
 
-## 9. PostgreSQL atomic claim: nhiều scheduler không chọn cùng request
+## 9. PostgreSQL Atomic Claim: Preventing Multiple Schedulers from Picking the Same Request
 
-Trong một cluster có 2–3 scheduler instances, đoạn code `SELECT top request` rồi `UPDATE state` riêng biệt có thể gây race: cả hai scheduler đều đọc cùng request trước khi kịp cập nhật.
+In a cluster of 2–3 scheduler instances, a separate `SELECT top request` followed by `UPDATE state` suffers a race: both schedulers read the same row before either updates it.
 
-### 9.1. Dùng một statement có `FOR UPDATE SKIP LOCKED`
+### 9.1. Single Statement Using `FOR UPDATE SKIP LOCKED`
 
-Ví dụ claim một request, có aging cap:
+Example claiming one request with capped aging:
 
 ```sql
 WITH selected AS (
@@ -435,21 +435,21 @@ RETURNING
     q.priority, q.claim_token, q.input_fingerprint;
 ```
 
-`FOR UPDATE SKIP LOCKED` giúp các scheduler transactions cạnh tranh **bỏ qua row đang bị khóa**. Nó hữu ích cho queue workers nhưng có những giới hạn:
+`FOR UPDATE SKIP LOCKED` lets competing scheduler transactions **skip rows currently locked by another transaction**. It is great for queue workers, with important caveats:
 
-- **Không cam kết strict priority tuyệt đối trên mọi transaction:** một row ưu tiên cao đang bị khóa có thể bị bỏ qua để claim row ưu tiên thấp hơn.
-- `ORDER BY` tính aging theo thời gian; index `(priority, requested_at)` không bảo đảm luôn loại bỏ sort; cần đo `EXPLAIN` và queue size.
-- Claim transaction phải **ngắn**, commit trước khi gọi `JobLauncher.run(...)`; không giữ row lock suốt thời gian Job chạy.
-- `claimToken` phải là giá trị duy nhất cho lần claim. Mọi completion/release update phải kiểm tra token, tránh dispatcher cũ ghi đè quyền mới.
-- `claim_until` chỉ giới hạn quyền claim/recovery workflow, không tự xác định Job đã kết thúc hay owner cũ đã chết.
+- **Does not guarantee absolute strict priority across every concurrent transaction:** a locked high-priority row may be skipped while another transaction claims a lower-priority row.
+- `ORDER BY` computes aging dynamically; index `(priority, requested_at)` may not eliminate sorting—measure with `EXPLAIN` at realistic queue depths.
+- The claim transaction must be **short**, committing before `JobLauncher.run(...)`; never hold row locks across job runtime.
+- `claimToken` must be unique per claim. Every completion/release update must check the token so a stale dispatcher cannot overwrite a newer owner.
+- `claim_until` only bounds claim ownership/recovery workflows; it never proves the job finished or the old owner died.
 
-### 9.2. Thời gian bắt đầu eligible quan trọng với aging
+### 9.2. Eligibility Start Time Matters for Aging
 
-Ở SQL trên, `requested_at` tính thời gian chờ kể từ lúc enqueue. Nếu request được enqueue trước nhưng `available_at` ở ngày mai, aging có thể khiến nó ngay khi eligible đã có điểm cộng rất lớn. Nếu policy yêu cầu aging **chỉ từ lúc eligible**, thêm `eligible_since` hoặc dùng `GREATEST(requested_at, available_at)` để tính tuổi. Đây là lựa chọn nghiệp vụ cần ghi vào policy.
+In the SQL above, `requested_at` counts wait time from enqueue. If a request is enqueued today with `available_at` tomorrow, aging could give it maximum bonus the instant it becomes eligible. If policy requires aging **only once eligible**, add `eligible_since` or compute age from `GREATEST(requested_at, available_at)`. Document this choice explicitly in policy.
 
-### 9.3. Claim chưa phải launch thành công
+### 9.3. A Claim Is Not a Successful Launch
 
-Trình tự thực tế có ít nhất bốn ranh giới:
+The actual sequence spans at least four boundaries:
 
 ```text
 T1: PostgreSQL claim committed
@@ -458,17 +458,17 @@ T3: JobRepository created/identified JobExecution
 T4: queue row linked to JobExecutionId and final state
 ```
 
-Crash có thể xảy ra ở mọi khoảng. **Không có một transaction JDBC duy nhất tự bao trùm toàn bộ T1–T4 và toàn bộ thời gian Job chạy.** Một request trạng thái `CLAIMED` nhưng hết hạn phải được reconciler kiểm tra `JobRepository`/identifying params trước khi cho phép dispatch lại.
+Crashes can occur in any gap. **No single JDBC transaction wraps T1–T4 plus the entire multi-hour job run.** Any expired `CLAIMED` request must be checked by the reconciler against `JobRepository` and identifying params before allowing re-dispatch.
 
-## 10. State transitions và fencing theo claim token
+## 10. State Transitions and Fencing by Claim Token
 
-Giả sử scheduler A claim request với token `T1`, sau đó bị mất mạng. Scheduler B chỉ được phục hồi request sau một reconciliation hợp lệ và dùng token `T2`. Nếu A quay trở lại, nó **không được ghi kết quả của T1 đè lên T2**.
+Suppose Scheduler A claims a request with token `T1`, then loses network connectivity. Scheduler B recovers the request only after valid reconciliation and takes token `T2`. If A comes back online, it **must never overwrite T2's state with T1's outcome**.
 
-### 10.1. Cập nhật có điều kiện
+### 10.1. Conditional Update
 
 ```sql
--- Cập nhật kết quả sau khi một launch đã có
--- JobExecution terminal được xác minh.
+-- Update outcome after a launch produced
+-- a verified terminal JobExecution.
 UPDATE batch_launch_request
 SET state = :newState,
     last_execution_id = :jobExecutionId,
@@ -481,45 +481,45 @@ WHERE request_id = :requestId
   AND state IN ('CLAIMED', 'RUNNING');
 ```
 
-Assert affected row count = 1. Nếu bằng 0, có thể request đã đổi owner/state; **không retry UPDATE không điều kiện** hoặc kết luận Job chưa hoàn thành. Reconciler phải đọc lại row và giải thích xung đột.
+Assert affected row count equals 1. If 0, ownership or state changed; **never retry the `UPDATE` unconditionally** or assume the job did not complete. The reconciler must re-read the row and resolve the conflict.
 
-### 10.2. Khi claim expires
+### 10.2. When a Claim Expires
 
-Không sử dụng query kiểu:
+Never execute a query like:
 
 ```sql
--- SAI nếu dùng tự động mà không đối soát:
+-- WRONG if run automatically without reconciliation:
 UPDATE batch_launch_request
 SET state = 'READY'
 WHERE claim_until < CURRENT_TIMESTAMP;
 ```
 
-Nó có thể đưa một Job **đang xử lý remote partitions** trở lại queue và tạo một execution cạnh tranh. Thay vào đó:
+That could put a job **still running remote partitions** back into the queue and trigger a competing execution. Instead:
 
-1. Chuyển/đánh dấu `REVIEW` có claim generation/audit.
-2. Tra `JobExplorer`/`JobRepository` theo đúng job name + identifying params, bao gồm JobExecution đang `STARTED`, `STOPPING` hoặc `UNKNOWN`.
-3. Kiểm tra liveness/lease của worker và broker pending replies nếu xử lý remote.
-4. Nếu execution đã `COMPLETED`, hoàn tất queue row; không relaunch.
-5. Nếu `FAILED`/`STOPPED`, áp restart policy và deadline.
-6. Nếu **không tìm thấy execution**, vẫn phải đánh giá cửa sổ crash trong launch. Chỉ release claim khi xác nhận an toàn, có protocol owner token/generation.
-7. Nếu không thể kết luận, giữ `REVIEW` và alert, đừng chọn “retry mù”.
+1. Transition/flag to `REVIEW` with claim generation and audit trail.
+2. Query `JobExplorer`/`JobRepository` by exact job name + identifying params, checking `STARTED`, `STOPPING`, and `UNKNOWN` executions.
+3. Inspect worker liveness/leases and pending broker replies for remote setups.
+4. If already `COMPLETED`, finalize the queue row; never relaunch.
+5. If `FAILED`/`STOPPED`, apply restart policies and deadlines.
+6. If **no execution exists**, still evaluate the launch crash window. Release the claim only when confirmed safe using owner token/generation guards.
+7. If inconclusive, keep in `REVIEW` and alert—never "blindly retry".
 
-### 10.3. Queue token không thay thế business fencing
+### 10.3. Queue Tokens Do Not Replace Business Fencing
 
-CAS theo `claim_token` bảo vệ **metadata hàng đợi**, không tự ngăn một worker cũ ghi vào DB hoặc HTTP API. Với remote failover, cần worker ownership/fencing tại ranh giới side effect (hoặc idempotency key và giao thức chống concurrent non-idempotent operations).
+CAS on `claim_token` protects **queue metadata**, not an old worker writing to a DB or HTTP API. For remote failover, enforce worker ownership/fencing at the side-effect boundary (or idempotency keys and protocols blocking concurrent non-idempotent writes).
 
-## 11. Java 17 + Spring Batch 5.x: dispatcher với bounded execution slots
+## 11. Java 17 + Spring Batch 5.x: Dispatcher with Bounded Execution Slots
 
-Mục này xây dựng một mẫu **scheduler service tối giản**, có các giới hạn được công khai để không bị nhầm thành distributed scheduler production hoàn chỉnh:
+This section builds a **minimal scheduler service pattern** with explicit limitations so it is not mistaken for a complete production distributed scheduler:
 
-- Một JVM có tối đa bốn `JobExecution` được chạy đồng thời bởi executor riêng.
-- Queue claim được thực hiện atomically bằng SQL như mục 9.
-- `JobLauncher` chạy **đồng bộ** trong từng executor worker để permit được giữ đến khi Job kết thúc.
-- Identifying `JobParameters` ổn định; priority là **non-identifying**.
-- Nếu launch outcome không rõ, chuyển sang **REVIEW**, không tự tạo JobInstance mới.
-- Global resource quota/fairness/cluster admission cần một lớp điều phối bổ sung ở mục 13–14.
+- At most four concurrent `JobExecution`s per JVM via a dedicated executor.
+- Atomic queue claims via SQL as in Section 9.
+- `JobLauncher` runs **synchronously** inside each executor worker so the permit remains held until the job ends.
+- Identifying `JobParameters` stay stable; priority is **non-identifying**.
+- Ambiguous launch outcomes move to **`REVIEW`** instead of creating a new `JobInstance`.
+- Global resource quotas, fairness, and cluster admission require the coordination layer in Sections 13–14.
 
-### 11.1. Contract request
+### 11.1. Request Contract
 
 ```java
 import java.util.UUID;
@@ -535,9 +535,9 @@ public record LaunchRequest(
 ) {}
 ```
 
-`requestId` là identity của **request queue**. Nó không nhất thiết phải là identifying JobParameter, vì nghiệp vụ có thể gửi lại một yêu cầu cùng business key nhưng producer mang request ID khác; dedup queue phải gom đúng logical work.
+`requestId` is the identity of **the queue request**. It does not need to be an identifying `JobParameter`, because a producer might resubmit the same business key with a different request ID; queue deduplication merges them into one logical work item.
 
-### 11.2. Interface truy cập queue
+### 11.2. Queue Store Interface
 
 ```java
 import java.util.Optional;
@@ -548,8 +548,8 @@ public interface PriorityLaunchStore {
     Optional<LaunchRequest> claimNext(
         String schedulerId, UUID claimToken);
 
-    // Chỉ release nếu chưa có JobExecution nào được tạo
-    // và claim token vẫn thuộc owner hiện tại.
+    // Release only if no JobExecution was created
+    // and the claim token still belongs to the current owner.
     void releaseUnstartedClaim(LaunchRequest request);
 
     // Called after a synchronous JobLauncher returned.
@@ -558,17 +558,17 @@ public interface PriorityLaunchStore {
         long jobExecutionId,
         BatchStatus batchStatus);
 
-    // Không automatically retry khi không rõ có launch hay chưa.
+    // Never automatically retry when launch outcome is uncertain.
     void markForReconciliation(
         LaunchRequest request, String explanation);
 }
 ```
 
-Trong implementation thực, mọi transition cần `WHERE request_id=? AND claim_token=?`, assert affected-row count, lưu audit và retry *database transaction* có giới hạn khi deadlock. Không bao `JobLauncher.run()` trong transaction giữ row lock của queue.
+In a real implementation, every transition requires `WHERE request_id=? AND claim_token=?`, asserts affected-row count, logs an audit entry, and applies bounded *DB transaction* retries on deadlocks. Never wrap `JobLauncher.run()` inside a transaction holding the queue row lock.
 
-### 11.3. Synchronous JobLauncher có cấu hình tường minh
+### 11.3. Explicitly Configured Synchronous `JobLauncher`
 
-Ví dụ Spring Batch 5.x:
+Spring Batch 5.x example:
 
 ```java
 import org.springframework.batch.core.launch.JobLauncher;
@@ -588,9 +588,9 @@ JobLauncher priorityJobLauncher(JobRepository repository)
 }
 ```
 
-**Vì sao quan trọng?** `JobLauncher.run(...)` có thể thực hiện đồng bộ hoặc trả về sớm theo cấu hình `TaskExecutor`. Nếu dùng launcher bất đồng bộ nhưng trả permit ngay sau `run()`, một scheduler nghĩ “Job đã xong” trong khi nó vẫn chạy, khiến active executions vượt giới hạn. Mẫu dùng `SyncTaskExecutor` để `run()` chỉ trở về sau khi job flow hoàn tất trong thread executor của **dispatcher**.
+**Why does this matter?** `JobLauncher.run(...)` may run synchronously or return early depending on its `TaskExecutor`. With an async launcher, releasing the permit right after `run()` tricks the scheduler into thinking "the job finished" while it is still running, overflowing active execution limits. Using `SyncTaskExecutor` ensures `run()` returns only once the job flow completes on **the dispatcher's** worker thread.
 
-### 11.4. Bounded executor và semaphore
+### 11.4. Bounded Executor and Semaphore
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -610,11 +610,11 @@ Semaphore activeLaunchSlots() {
 }
 ```
 
-Fixed thread pool ở trên có **unbounded internal queue** của executor, nhưng dispatcher sắp được viết chỉ submit sau khi đã giữ một trong bốn semaphore slots. Vì vậy số tasks mà **dispatcher này** tạo đang running + queued không thể vượt bốn. Đây không phải bảo vệ nếu **một caller khác** submit trực tiếp vào executor, và `Semaphore(4)` chỉ local cho JVM.
+Although `newFixedThreadPool` uses an **unbounded internal queue**, the dispatcher below submits tasks only after acquiring one of the four semaphore permits. Therefore, running + queued tasks submitted by **this dispatcher** cannot exceed four. This does not stop **another caller** from submitting directly to the executor, and `Semaphore(4)` is JVM-local.
 
-Nếu cần hard reject ở executor, dùng `ThreadPoolExecutor` với bounded queue/`AbortPolicy`, xử lý `RejectedExecutionException` và khôi phục claim bằng CAS; không để request bị rơi hoặc bị claim mãi.
+If hard executor rejection is needed, configure a `ThreadPoolExecutor` with a bounded queue and `AbortPolicy`, catch `RejectedExecutionException`, and release claims via CAS so requests are never dropped or left permanently claimed.
 
-### 11.5. Whitelist Job và parameters
+### 11.5. Job Whitelist and Parameters
 
 ```java
 import java.util.Map;
@@ -653,11 +653,11 @@ final class PriorityJobCatalog {
 }
 ```
 
-Ở đây `tenantId`, `businessKey` và `snapshotVersion` là **identifying**; `requestId` và `launchPriority` là **non-identifying**. Nếu cùng Job cần tham số định danh khác (business date, report type, operation version...), thêm theo đúng business contract. **Không thêm random `run.id` hoặc timestamp identifying chỉ để bypass “already running”**.
+Here `tenantId`, `businessKey`, and `snapshotVersion` are **identifying**; `requestId` and `launchPriority` are **non-identifying**. If a job requires other identifying fields (business date, report type, operation version, etc.), add them per business contract. **Never add a random `run.id` or identifying timestamp just to bypass "already running" checks.**
 
-`Map<String, Job>` trong ví dụ được cấu hình từ các Job beans đã được phép chạy; không nhận class name tùy ý từ request, không reflection/load arbitrary user-supplied Job.
+`Map<String, Job>` is populated from allowed Spring `Job` beans; never accept arbitrary Java class names from requests or dynamically load user-supplied classes.
 
-### 11.6. Dispatcher giữ slot đến khi Job kết thúc
+### 11.6. Dispatcher Holding the Slot Until Job Completion
 
 ```java
 import java.util.Optional;
@@ -697,8 +697,8 @@ public final class PriorityJobDispatcher {
 
     @Scheduled(fixedDelay = 1000)
     public void poll() {
-        // Mỗi lần tick tối đa 4 request. Không chặn scheduler
-        // thread để đợi slot khi toàn bộ Job đang chạy.
+        // Up to 4 requests per tick. Never block the scheduler
+        // thread waiting for a slot while jobs are running.
         for (int i = 0; i < 4; i++) {
             if (!slots.tryAcquire()) {
                 return;
@@ -727,7 +727,7 @@ public final class PriorityJobDispatcher {
                     }
                 });
             } catch (RejectedExecutionException rejected) {
-                // Chỉ release claim nếu chưa khởi chạy.
+                // Release claim only if never launched.
                 try {
                     store.releaseUnstartedClaim(request);
                 } finally {
@@ -744,12 +744,12 @@ public final class PriorityJobDispatcher {
             JobExecution execution = launcher.run(
                 job, jobs.parameters(request));
 
-            // Synchronous launcher đã hoàn tất job.
+            // Synchronous launcher has finished the job.
             store.recordTerminalExecution(
                 request, execution.getId(), execution.getStatus());
         } catch (Exception launchOrMetadataFailure) {
-            // Outcome có thể chưa rõ (đặc biệt nếu DB/network lỗi
-            // trong khoảng tạo execution). Không auto-requeue mù.
+            // Outcome may be uncertain (especially if DB/network failed
+            // around execution creation). Never blindly auto-requeue.
             store.markForReconciliation(
                 request,
                 launchOrMetadataFailure.getClass().getSimpleName());
@@ -758,26 +758,26 @@ public final class PriorityJobDispatcher {
 }
 ```
 
-**Phải bật `@EnableScheduling`** trong Spring configuration để `@Scheduled` chạy. `PriorityJobCatalog` và `PriorityLaunchStore` cũng cần beans/implementation được đăng ký. Đoạn code mô tả orchestration ở cấp ứng dụng, chưa bao gồm global admission, structured logging, retry của queue writes, leader failover hoặc shutdown drain.
+**`@EnableScheduling` must be enabled** in Spring configuration for `@Scheduled` to fire. `PriorityJobCatalog` and `PriorityLaunchStore` beans/implementations must also be registered. This code illustrates application-level orchestration and omits global admission, structured logging, queue write retries, leader failover, and shutdown draining.
 
-Những giới hạn thực tế cần hiểu:
+Practical limitations to understand:
 
-- Khi `store.recordTerminalExecution` bị lỗi, Job có thể đã **COMPLETED** nhưng queue vẫn `CLAIMED/REVIEW`. Reconciler phải tra metadata thật; đừng launch lần nữa.
-- Khi `launcher.run` ném `JobExecutionAlreadyRunningException` hoặc `JobInstanceAlreadyCompleteException`, đó **không** có nghĩa cứ đổi `run.id` rồi chạy lại; cần xác minh JobInstance.
-- Nếu `launchWorkerExecutor` bị stop, `RejectedExecutionException` trước submit phải **release claim có CAS** hoặc đưa row vào REVIEW. Nếu `releaseUnstartedClaim` lỗi, người vận hành cần thấy claim mồ côi và reconciler.
-- Controller giữ semaphore trong suốt `launcher.run` **chỉ nhờ launcher đồng bộ**. Nếu team thay thành async launcher, phải đổi logic tracking theo `JobExecution` lifecycle, không release slot ngay.
-- `BatchStatus.FAILED/STOPPED/UNKNOWN` không được tự động map thành `READY`. Store nên lưu trạng thái terminal và policy retry riêng, hoặc REVIEW nếu outcome còn mơ hồ.
-- Một poller instance không tự bảo đảm Job concurrency của **cả cluster**; nếu chạy ba instances, mỗi instance có bốn slots, có thể có đến 12 Jobs được nhận nếu không có global capacity guard.
+- If `store.recordTerminalExecution` fails, the job may already be `COMPLETED` while the queue still shows `CLAIMED`/`REVIEW`. The reconciler must check real metadata instead of relaunching.
+- If `launcher.run` throws `JobExecutionAlreadyRunningException` or `JobInstanceAlreadyCompleteException`, **never** change `run.id` to rerun; inspect the `JobInstance`.
+- If `launchWorkerExecutor` is shutting down, `RejectedExecutionException` before submission must **release the claim via CAS** or move the row to `REVIEW`. If `releaseUnstartedClaim` fails, operators need visibility into orphaned claims and the reconciler.
+- Holding the semaphore throughout `launcher.run` **works only because the launcher is synchronous**. Switching to an async launcher requires tracking `JobExecution` lifecycle instead of releasing slots immediately.
+- `BatchStatus.FAILED`/`STOPPED`/`UNKNOWN` must not automatically map back to `READY`. Store terminal statuses and apply separate retry policies—or `REVIEW` if ambiguous.
+- A single poller instance does not cap **cluster-wide** job concurrency; three instances with four slots each can accept up to 12 jobs without a global capacity guard.
 
-### 11.7. Vì sao không gọi dispatcher đồng bộ trên scheduler thread?
+### 11.7. Why Not Run Synchronous Launches on the `@Scheduled` Thread?
 
-Nếu `@Scheduled` thread gọi thẳng `JobLauncher.run(...)` đồng bộ cho một Job chạy bốn giờ, những lần polling khác có thể bị trì hoãn. Mẫu ở trên dùng executor riêng để **scheduler tick ngắn** và semaphore giới hạn số Job active. Cũng không nên tạo một thread Java mới không giới hạn cho mỗi trigger.
+If the `@Scheduled` thread calls `JobLauncher.run(...)` synchronously on a 4-hour job, all other polling ticks stall. The pattern above uses a separate worker executor to keep **scheduler ticks short** and a semaphore to bound active jobs. Equally, avoid spawning unbounded Java threads per trigger.
 
-## 12. Implementation store: claim, release, completion đều cần CAS
+## 12. Store Implementation: Claim, Release, and Completion All Require CAS
 
-Để nối ví dụ Java với PostgreSQL, store có thể dùng `NamedParameterJdbcTemplate`. Chỉ cần một statement `UPDATE ... FROM selected ... RETURNING` như mục 9 để claim; tiếp theo map row kết quả thành `LaunchRequest`.
+To connect Java to PostgreSQL, the store can use `NamedParameterJdbcTemplate`. One `UPDATE ... FROM selected ... RETURNING` statement as in Section 9 claims a row, then maps it to `LaunchRequest`.
 
-### 12.1. Claim sample trong Spring JDBC
+### 12.1. Spring JDBC Claim Sample
 
 ```java
 import java.util.List;
@@ -924,11 +924,11 @@ final class JdbcPriorityLaunchStore implements PriorityLaunchStore {
 }
 ```
 
-Lớp này minh họa **claim và những CAS transitions chính** của interface. Nó chưa phải một implementation production hoàn chỉnh vì chưa có **reconciler, audit trail, transaction retry policy, global quota, polling metrics, Spring `@Bean` wiring, permission checks và startup recovery**. Với `STOPPED`, mẫu map queue thành `FAILED` để policy riêng quyết định restart; đây là **queue state**, không thay đổi `BatchStatus.STOPPED` trong repository. Cần áp business quality gate trước khi coi queue `COMPLETED` là đủ điều kiện publish.
+This class illustrates **claims and core CAS transitions** of the interface. It is not a full production implementation because it omits **the reconciler, audit trail, transaction retry policy, global quotas, polling metrics, Spring `@Bean` wiring, permission checks, and startup recovery**. For `STOPPED`, the sample maps queue state to `FAILED` so a separate policy decides restarts; that is **queue state** and does not alter `BatchStatus.STOPPED` in the repository. Always run a business quality gate before treating queue `COMPLETED` as ready to publish.
 
-**Khác biệt có chủ đích:** Query claim này dùng **strict base priority** đơn giản để dễ đọc; mục 9 có SQL aging đầy đủ. Chọn **một policy duy nhất** cho production, không để một scheduler dùng aging còn scheduler khác dùng base priority.
+**Intentional difference:** This claim query uses simple **strict base priority** for readability; Section 9 gives the full aging SQL. Pick **one single policy** in production rather than letting one scheduler use aging while another uses base priority.
 
-### 12.2. Release claim an toàn
+### 12.2. Releasing Claims Safely
 
 ```sql
 UPDATE batch_launch_request
@@ -942,9 +942,9 @@ WHERE request_id = :requestId
   AND claim_token = :claimToken;
 ```
 
-Chỉ gọi khi **chắc chắn `JobLauncher.run` chưa được gọi** (ví dụ executor reject trước submit). Nếu job đã bắt đầu, release về READY có thể gây duplicate dispatch. Kiểm tra affected row count và có audit.
+Call only when **certain `JobLauncher.run` was never invoked** (e.g., executor rejected before submission). If the job already started, resetting to `READY` can trigger duplicate dispatches. Check affected row count and audit.
 
-### 12.3. Hoàn tất queue theo trạng thái của JobExecution
+### 12.3. Completing the Queue Row Based on `JobExecution` Status
 
 ```sql
 UPDATE batch_launch_request
@@ -959,20 +959,20 @@ WHERE request_id = :requestId
   AND claim_token = :claimToken;
 ```
 
-`terminalQueueState` có thể là `COMPLETED` hoặc `FAILED` sau khi mapping rõ `BatchStatus`. `BatchStatus.COMPLETED` tương ứng Job đã hoàn tất ở tầng Batch; **business quality gate có thể vẫn chưa cho publish**, nên không dùng trạng thái queue này để ngầm bypass reconciliation. `BatchStatus.UNKNOWN` hay metadata bất nhất phải xử lý `REVIEW`.
+`terminalQueueState` can be `COMPLETED` or `FAILED` after explicitly mapping `BatchStatus`. `BatchStatus.COMPLETED` means the job completed at the Batch layer; **the business quality gate may still block publication**, so never use queue `COMPLETED` to skip reconciliation. `BatchStatus.UNKNOWN` or inconsistent metadata must route to `REVIEW`.
 
-### 12.4. Quan hệ queue/repository không thể xem là một transaction dài
+### 12.4. Queue/Repository Coordination Cannot Be One Long Transaction
 
-Khi `JobLauncher` sử dụng `JobRepository` JDBC và queue dùng cùng DB, **không nên giữ một transaction queue mở trong toàn thời gian job**. Job có nhiều step/chunk transactions và có thể chạy hàng giờ; giữ row lock vài giờ là gây bottleneck. Thay vào đó dùng:
+When `JobLauncher` uses JDBC `JobRepository` and the queue shares the same DB, **never hold a queue transaction open for the entire job duration**. A job runs many step/chunk transactions and can last hours; holding a row lock for hours creates severe bottlenecks. Instead use:
 
-- Transaction ngắn cho claim.
-- JobRepository transactions theo framework.
-- Token-scoped terminal update sau khi Job kết thúc.
-- Reconciler để lấp khoảng trống giữa hai trạng thái.
+- A short transaction to claim.
+- Framework-managed `JobRepository` transactions.
+- A token-scoped terminal update once the job ends.
+- A reconciler to bridge gaps between the two states.
 
-## 13. Multi-resource admission: chọn Job theo tài nguyên thật
+## 13. Multi-Resource Admission: Selecting Jobs by Real Resources
 
-Một scheduler chỉ giới hạn bốn Job đồng thời sẽ không bảo đảm database an toàn nếu một Job dùng 32 remote partitions, còn một Job chỉ dùng 1 step. Nên phân loại **resource pools** và mức tiêu thụ dự kiến/giới hạn:
+A scheduler capping concurrent jobs at four will not protect the database if one job spawns 32 remote partitions while another runs one step. Define **resource pools** and expected/hard consumption limits:
 
 ```text
 Capacity pool:
@@ -987,37 +987,37 @@ Requested resources:
   historyBackfillJob:    job=1, DB=8, API=0, CPU=8
 ```
 
-Nếu settlement và backfill cùng hoạt động, DB budget đã tiêu thụ tối đa 12 permits; một `customerSyncJob` khác cần 2 DB permits không nên được launch ngay nếu quota là hard cap. Đó là **resource-aware admission**, không phụ thuộc duy nhất vào `priority DESC`.
+If settlement and backfill are active, the DB budget has already allocated 12 permits; another `customerSyncJob` needing 2 DB permits should not launch immediately under a hard cap. That is **resource-aware admission**, rather than relying blindly on `priority DESC`.
 
-### 13.1. Soft estimate và hard bound
+### 13.1. Soft Estimates vs. Hard Bounds
 
-| Giá trị | Vai trò | Bảo đảm? |
+| Value | Role | Enforced? |
 | --- | --- | --- |
-| `estimatedSeconds` | Dự báo deadline/slack | Không bảo đảm thời gian thật |
-| `estimatedDbConnections` | Giúp chọn Job vừa quota | Nếu không có gate trong workers, chỉ là dự báo |
-| `maxActivePartitions` | Trần hoạt động của Job | Cần enforcement tại `PartitionHandler`/worker pool |
-| `globalHttpRate` | Quota toàn cluster | Phải có rate limiter chung |
-| `activeJobSlots` | Số Job đang chạy | Không đo trực tiếp CPU/DB load |
-| `reservedCriticalSlots` | Bảo lưu capacity | Cần policy borrowing/preemption rõ |
+| `estimatedSeconds` | Predicts deadline/slack | Does not guarantee real duration |
+| `estimatedDbConnections` | Helps pick jobs fitting quotas | Mere estimate unless workers enforce caps |
+| `maxActivePartitions` | Ceiling on job parallelism | Must be enforced at `PartitionHandler`/worker pool |
+| `globalHttpRate` | Cluster-wide quota | Requires a shared rate limiter |
+| `activeJobSlots` | Active job count | Does not directly measure CPU/DB load |
+| `reservedCriticalSlots` | Capacity reservation | Requires explicit borrowing/preemption policy |
 
-**Không tự coi estimated resource units như quota cứng.** Nếu `historyBackfillJob` khai báo DB=8 nhưng thực tế worker tự tạo 40 connections, scheduler vẫn có thể làm DB cạn. Enforcement phải đặt ở thread/partition pools, JDBC pool, API gateway hoặc distributed permit store.
+**Never treat estimated resource units as hard quotas.** If `historyBackfillJob` declares DB=8 while workers actually open 40 connections, the scheduler will still exhaust the DB. Enforce caps in thread/partition pools, JDBC pools, API gateways, or a distributed permit store.
 
-### 13.2. Job priority có thể kết hợp multi-dimensional fit
+### 13.2. Combining Job Priority with Multi-Dimensional Fit
 
-Ví dụ sắp hàng:
+Ordering steps:
 
-1. Lấy các requests `READY`, đủ thời điểm, dependency và input snapshot.
-2. Tính priority hiệu lực, aging và deadline risk.
-3. Kiểm tra tenant/class quota, active reservations và **từng loại tài nguyên**.
-4. Nếu candidate đầu không “fit”, có thể scan một số candidate khác mà vẫn giữ fairness: đừng bỏ qua Job lớn hàng nghìn lần mà không ghi nhận.
-5. Claim/admit với một transaction/lease reservation có nghĩa, rồi launch.
-6. Khi hoàn tất hoặc cancel an toàn, release reservations có CAS/token.
+1. Gather `READY` requests meeting time, dependency, and input snapshot preconditions.
+2. Compute effective priority, aging, and deadline risk.
+3. Check tenant/class quotas, active reservations, and **each resource dimension**.
+4. If the top candidate does not "fit", scan a bounded number of subsequent candidates while preserving fairness—never let a large job be skipped thousands of times unrecorded.
+5. Claim/admit with a transactional/leased resource reservation, then launch.
+6. On completion or safe cancellation, release reservations using CAS/tokens.
 
-**Tranh chấp quan trọng:** Nếu scheduler A kiểm tra “còn 4 DB permits” cùng lúc scheduler B cũng thấy “còn 4” rồi cả hai cùng launch Job cần 4 permits, hệ thống đã **overbook**. Quota/reservation phải cập nhật nguyên tử tại nơi nhiều schedulers chia sẻ; local semaphore không đủ.
+**Critical race:** If Scheduler A checks "4 DB permits left" while Scheduler B simultaneously sees "4 left" and both launch 4-permit jobs, the system **overbooks**. Quotas and reservations must update atomically in a shared store; local semaphores are insufficient.
 
-### 13.3. Reservation record là nguồn sự thật riêng
+### 13.3. Reservation Records as a Dedicated Source of Truth
 
-Một bảng `resource_reservation` có thể lưu:
+A `resource_reservation` table can track:
 
 ```text
 reservationId
@@ -1029,23 +1029,23 @@ leaseUntil
 state (RESERVED, ACTIVE, RELEASED, REVIEW)
 ```
 
-Khi controller cho phép borrowing hoặc điều chỉnh quota, reservation cần có **generation và audit**. Nếu owner chết, chỉ reclaim sau khi xác minh resource work cũ không tiếp tục dùng permit trái hợp đồng. Với process external, lease expiry chưa chứng minh worker đã dừng; muốn hard protection có thể cần fencing tại sink.
+When controllers support borrowing or quota adjustments, reservations need **generations and audits**. If an owner crashes, reclaim permits only after confirming old resource work is no longer consuming capacity improperly. For external processes, lease expiration does not prove a worker stopped; hard protection may require fencing at the sink.
 
-## 14. Ưu tiên có áp dụng cho Job đã chạy không?
+## 14. Does Priority Apply to Already-Running Jobs?
 
-Giả sử backfill priority 10 đã chạy được 50% và đang sử dụng 8 DB-heavy worker permits. Một settlement priority 90 vừa đến. Có ba lựa chọn chiến lược:
+Suppose a priority-10 backfill is 50% complete and holding 8 DB-heavy worker permits. A priority-90 settlement arrives. Three strategic choices exist:
 
-### 14.1. Non-preemptive scheduling
+### 14.1. Non-Preemptive Scheduling
 
-**Không dừng backfill đang chạy.** Chỉ ngừng khởi chạy các backfill mới, đợi slot/tài nguyên được giải phóng. Đây là lựa chọn **đơn giản và an toàn restart nhất**, phù hợp nếu Job duration ngắn hoặc có reserved headroom.
+**Do not stop the running backfill.** Simply stop launching new backfills and wait for slots/resources to free up. This is the **simplest and safest choice for restarts**, well suited when jobs are short or critical headroom is reserved.
 
-Đánh đổi: settlement có thể chờ một partition rất dài nếu backfill đã chiếm hết tài nguyên. Cần capacity planning và alert theo SLA.
+Trade-off: settlement may wait behind a very long partition if backfills consumed all capacity. Requires capacity planning and SLA alerting.
 
-### 14.2. Cooperative throttling
+### 14.2. Cooperative Throttling
 
-Để backfill tiếp tục nhưng giảm **HTTP permits, DB writer concurrency hoặc số partitions được admission mới**, nhường headroom cho settlement.
+Let the backfill continue while lowering its **HTTP permits, DB writer concurrency, or new partition admissions**, freeing headroom for settlement.
 
-Ví dụ:
+Example:
 
 ```text
 Before settlement request:
@@ -1053,36 +1053,36 @@ Before settlement request:
     settlement DB cap      = 0
 
 After settlement becomes eligible:
-    backfill admission cap = 4 (drain, không kill chunk)
+    backfill admission cap = 4 (drain, do not kill chunks)
     settlement reserved    = 4
 ```
 
-Điều này chỉ hoạt động nếu workers/manager thật sự hỗ trợ dynamic admission. Thay `gridSize` của một JobInstance đang chạy **không phải** cách có sẵn để “di chuyển” partitions hoặc giảm concurrency an toàn; cần limiter/partition dispatch control phù hợp architecture.
+This only works if workers and managers actually support dynamic admission. Changing `gridSize` on an active `JobInstance` is **not** a built-in way to migrate partitions or safely shrink concurrency; build architecture-appropriate limiters and partition-dispatch controls.
 
-### 14.3. Controlled stop và restart
+### 14.3. Controlled Stop and Restart
 
-Trong tình huống buộc phải thu hồi tài nguyên nhanh, operator có thể yêu cầu stop một execution (chẳng hạn qua `JobOperator.stop(jobExecutionId)`) **nếu policy và version hỗ trợ**. Khi đó:
+When resources must be reclaimed quickly, operators can request stopping an execution (e.g., via `JobOperator.stop(jobExecutionId)`) **if policy and version support it**. Note:
 
-- Đây thường là **stop hợp tác**, không tức thời. Một chunk đang block HTTP hoặc worker remote bị mất mạng có thể chưa phản hồi.
-- Chỉ khi execution/worker state đã rõ, mới cho scheduler nhường slot.
-- Khi restart, dùng **cùng JobInstance** và identifying params, kiểm tra checkpoint/input snapshot.
-- Đảm bảo reader/writer có `ItemStream`/idempotency phù hợp.
-- Không đánh dấu `BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` là `STOPPED` bằng SQL tùy tiện để giải phóng slot trên dashboard.
-- Nếu đã publish side effect ngoài DB, cần idempotency/outbox trước khi replay.
+- Stopping is normally **cooperative**, not instant. A chunk blocked on HTTP or a disconnected remote worker may not respond right away.
+- Reassign the slot only once execution/worker state is clear.
+- When restarting, reuse **the same `JobInstance`** and identifying params, verifying checkpoints and input snapshots.
+- Ensure readers/writers provide proper `ItemStream`/idempotency semantics.
+- Never update `BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` to `STOPPED` with ad-hoc SQL just to clear a slot on a dashboard.
+- If non-DB side effects already occurred, enforce idempotency/outbox reconciliation before replaying.
 
-### 14.4. Hard preemption là giải pháp rủi ro cao
+### 14.4. Hard Preemption Is High-Risk
 
-Kill JVM/Kubernetes pod không cam kết:
+Killing a JVM or Kubernetes pod does not guarantee:
 
-- Chunk transaction đã rollback hết chưa?
-- Remote worker đã ngừng ghi business DB chưa?
-- Message đã ACK hay chưa?
-- `JobRepository` có còn `STARTED` sau mất process không?
-- Output file đã được publish/đóng đúng cách chưa?
+- Chunk transactions rolled back cleanly.
+- Remote workers stopped writing to the business DB.
+- Messages were ACKed or unACKed consistently.
+- `JobRepository` did not remain stuck in `STARTED` after process loss.
+- Output files were closed or published cleanly.
 
-Nếu không có fencing và recovery protocol đã kiểm chứng, **không coi kill process là phương thức scheduling ưu tiên mặc định**.
+Without proven fencing and recovery protocols, **never treat killing processes as the default priority scheduling mechanism**.
 
-### 14.5. Priority inversion khi có Step/partition parallelism
+### 14.5. Priority Inversion Under Step/Partition Parallelism
 
 ```mermaid
 sequenceDiagram
@@ -1090,21 +1090,21 @@ sequenceDiagram
     participant B as Backfill workers
     participant D as Shared database
     participant C as Critical settlement
-    S->>B: Launch backfill lúc rảnh
+    S->>B: Launch backfill during idle window
     B->>D: 12 DB-heavy partitions
-    S->>C: Critical request đến
-    C->>D: Chờ connection/lock
-    Note over C,D: Priority cao nhưng tài nguyên bị chiếm
-    S->>B: Giảm admission, drain và reserve
-    B-->>D: Chunk cũ commit / release resources
-    D-->>C: Settlement có capacity
+    S->>C: Critical request arrives
+    C->>D: Waits for connection/lock
+    Note over C,D: High priority, yet resources are occupied
+    S->>B: Lower admission, drain and reserve
+    B-->>D: Active chunks commit / release resources
+    D-->>C: Settlement gains capacity
 ```
 
-Sơ đồ chỉ minh họa điều phối tài nguyên. Trong triển khai thật, việc giảm `backfill admission` phải được thực thi tại worker/manager/gateway; scheduler queue không tự kiểm soát các JDBC connections đã được cấp.
+This diagram illustrates resource coordination. In real deployments, lowering `backfill admission` must be enforced inside workers, managers, or gateways; the scheduler queue cannot reach into already-issued JDBC connections.
 
-## 15. Dependency scheduling: priority không thay thứ tự nghiệp vụ
+## 15. Dependency Scheduling: Priority Never Overrides Business Order
 
-Một pipeline có thể có các Job:
+A pipeline may chain jobs:
 
 ```text
 ingestPaymentsJob
@@ -1119,45 +1119,45 @@ settlementCloseJob
 publishSettlementJob
 ```
 
-Nếu `publishSettlementJob` priority 100 nhưng `settlementCloseJob` chưa COMPLETED, **không được launch publish**. Priority chỉ dùng trong tập yêu cầu **eligible** đã thỏa dependency.
+If `publishSettlementJob` has priority 100 while `settlementCloseJob` is not `COMPLETED`, **never launch publish**. Priority operates strictly within **eligible** requests whose dependencies are met.
 
-### 15.1. Dùng dependency gate bền vững
+### 15.1. Using a Durable Dependency Gate
 
-Một yêu cầu chỉ eligible khi:
+A request is eligible only when:
 
-1. Dữ liệu input snapshot/manifest đã sealed và xác minh.
-2. Các JobInstances upstream đúng business date/version đã đạt trạng thái yêu cầu.
-3. Business quality gates đạt, không chỉ dựa vào Job status nếu có skip/quarantine.
-4. Không còn một execution cùng logical identity đang active.
-5. Không bị operator hold, cancellation hoặc compliance restriction.
+1. Input snapshots/manifests are sealed and verified.
+2. Upstream `JobInstance`s for the matching business date/version reached the required status.
+3. Business quality gates passed—not merely `BatchStatus.COMPLETED` if skips or quarantines occurred.
+4. No execution with the same logical identity is currently active.
+5. No operator hold, cancellation, or compliance block is active.
 
-Nếu chỉ quan sát một flag `upstreamJobCompleted=true` trong RAM, scheduler crash có thể làm mất dependency state. Nên lưu event/manifest state bền vững và có reconciler.
+Tracking `upstreamJobCompleted=true` only in RAM loses dependency state on scheduler crashes. Persist event/manifest states durably and run a reconciler.
 
-### 15.2. Dependency có thể khác cùng một Job flow
+### 15.2. Dependencies vs. Multi-Step Jobs
 
-Với một pipeline đơn giản, nhiều bước có ranh giới restart giống nhau có thể ghép thành **một Spring Batch Job** có các `Step` tuần tự, `split` hoặc conditional transitions.
+For a simple pipeline where stages share restart boundaries, steps can live inside **one Spring Batch `Job`** using sequential `Step`s, `split`s, or conditional transitions.
 
-Tách thành **nhiều Job** khi có lý do: cadence khác, ownership, SLA, dữ liệu trung gian sealed, có thể rerun riêng, hoặc scale resource pools khác. Khi tách, cần **durable dependency orchestration**.
+Split into **multiple `Job`s** when cadence, ownership, SLAs, sealed intermediate outputs, independent reruns, or separate resource pools justify it. When splitting, use **durable dependency orchestration**.
 
-### 15.3. Kết hợp deadline với critical path
+### 15.3. Combining Deadlines with the Critical Path
 
-Một Job priority 90 có deadline 02:00 nhưng phụ thuộc một Job khác dự kiến còn 45 phút, hiện là 01:30. Chỉ tăng priority cho Job cuối **không thể làm dependency hoàn thành ngay**. Scheduler cần ước lượng **critical path**, phát cảnh báo sớm và ưu tiên cả các upstream jobs/capacity đúng dependency chain.
+A priority-90 job has a 02:00 deadline, depends on an upstream job estimated at 45 minutes remaining, and it is already 01:30. Boosting only the final job's priority **cannot make upstream finish instantly**. The scheduler must evaluate **the critical path**, emit early alerts, and prioritize upstream jobs/capacity along the dependency chain.
 
-Không tự chuyển `deadline_at` thành một hứa hẹn chắc chắn: estimate có sai số lớn khi partition skew, I/O, backpressure và downstream outage.
+Never treat `deadline_at` as a certainty: estimates fluctuate with partition skew, I/O variance, backpressure, and downstream outages.
 
-## 16. Nhiều loại lịch trigger: Cron, event và manual
+## 16. Multiple Trigger Sources: Cron, Events, and Manual Runs
 
-| Trigger | Cách tạo request | Rủi ro |
+| Trigger | How Request Is Created | Risk |
 | --- | --- | --- |
-| Cron cố định | 01:00 mỗi ngày | Overlap khi kỳ trước chạy lâu |
-| File/object arrival | Khi manifest input hoàn tất | Partial upload/repeated event |
-| API/manual | Người vận hành yêu cầu chạy | Nhấn nút nhiều lần hoặc quyền ưu tiên |
-| Upstream completion | Job A hoàn tất và quality gate đạt | Duplicate completion events |
-| Scheduler recovery | Reconcile những request chưa chắc kết quả | Retry sai cùng JobInstance |
+| Fixed Cron | 01:00 daily | Overlap if prior period runs long |
+| File/object arrival | When input manifest finalizes | Partial uploads / duplicate events |
+| API/manual | Operator requests execution | Double-clicks or priority abuse |
+| Upstream completion | Job A finishes and quality gate passes | Duplicate completion events |
+| Scheduler recovery | Reconciles requests with unclear outcomes | Wrong retry on same `JobInstance` |
 
-### 16.1. Cron chỉ là nguồn phát ý định
+### 16.1. Cron Only Emits Intent
 
-Ví dụ với Spring scheduling:
+Example using Spring scheduling:
 
 ```java
 import java.time.LocalDate;
@@ -1186,222 +1186,222 @@ final class SettlementRequestProducer {
     }
 
     private LocalDate businessCalendarDate() {
-        // Phải được xác định theo business calendar/closing window
-        // của ứng dụng, không lấy LocalDate.now() một cách mù.
+        // Must be resolved from the application's business calendar/closing window,
+        // never blindly calling LocalDate.now().
         throw new UnsupportedOperationException(
             "Inject business calendar service");
     }
 }
 ```
 
-`LaunchRequestService` là interface/service do ứng dụng triển khai với unique key, input validation và enqueue transaction của mục 8. Hàm `businessCalendarDate()` được cố ý để như một **điểm tích hợp chưa có implementation**, vì nhiều doanh nghiệp chốt sổ cho **ngày trước đó**, ngày làm việc cuối cùng hoặc theo timezone/cutoff phức tạp. Đừng copy snippet này và coi nó đã xác định đúng business date.
+`LaunchRequestService` is an application service implementing the unique key, input validation, and enqueue transaction from Section 8. `businessCalendarDate()` is intentionally left as an **unimplemented integration point**, because businesses close for **yesterday**, previous business days, or complex timezone/cutoff rules. Do not copy this snippet assuming it already resolves your business date.
 
-Nếu có nhiều scheduler instances cùng chạy `@Scheduled`, cả hai có thể enqueue; **database unique constraint + payload check** phải bảo vệ. Không cố giả định `@Scheduled` tự là distributed leader election.
+If multiple scheduler instances run `@Scheduled`, all may enqueue; **database unique constraints + payload checks** must guard against duplicates. Never assume `@Scheduled` acts as distributed leader election.
 
-### 16.2. Không thêm identifying `run.id` ngẫu nhiên để tránh overlap
+### 16.2. Never Add Random Identifying `run.id` to Dodge Overlap
 
-Nếu ngày 2026-11-26 đã `COMPLETED`, Cron trùng lặp sau đó **không nên** tự tạo một instance mới chỉ vì `run.id=timestamp`. Nếu cần rerun có chủ đích do dữ liệu sửa, tạo **snapshotVersion/operationVersion mới** hoặc một correction Job rõ business semantics. Queue unique key và `JobRepository` phải nhất quán với điều đó.
+If `2026-11-26` already `COMPLETED`, a duplicate Cron tick **must not** create a new instance via `run.id=timestamp`. If a deliberate rerun is needed after data fixes, issue a **new `snapshotVersion`/`operationVersion`** or an explicit correction `Job` with clear business semantics. Queue unique keys and `JobRepository` must stay consistent with that model.
 
-### 16.3. Hold, deadline và time window
+### 16.3. Holds, Deadlines, and Time Windows
 
-Nếu settlement chỉ được chạy sau `inputReadyAt=01:15`, request có thể được tạo lúc 01:00 nhưng đặt `available_at=01:15` và dependency gate. Khi hết hạn SLA, hệ thống không được âm thầm xóa request; cần đánh dấu **deadline miss**, báo operator và có policy chạy tiếp/quarantine tùy nghiệp vụ.
+If settlement may only run after `inputReadyAt=01:15`, the request can be created at 01:00 with `available_at=01:15` and a dependency gate. Once the SLA expires, never silently delete the request; mark **deadline missed**, alert operators, and apply a continue-late or quarantine policy per business rules.
 
-## 17. Retry, restart và retry budget của scheduler
+## 17. Retries, Restarts, and Scheduler Retry Budgets
 
-Một Job có thể thất bại vì dữ liệu, DB deadlock, HTTP 503, broker timeout, process crash hoặc deploy. Tầng scheduler không nên coi mọi failure đều có thể sửa bằng `retry now`.
+Jobs fail due to bad data, DB deadlocks, HTTP 503s, broker timeouts, process crashes, or deployments. The scheduler must not treat every failure as "retry immediately".
 
-### 17.1. Ba loại retry không đồng nghĩa
+### 17.1. Three Distinct Types of Retry
 
-| Retry | Đơn vị | Ai quản lý | Điều cần giữ ổn định |
+| Retry | Unit | Managed By | What Must Stay Stable |
 | --- | --- | --- | --- |
-| **Item/chunk retry** | Read/process/write trong một step | Spring Batch fault tolerance | Business item key, transaction boundary |
-| **Broker redelivery** | Message/ChunkRequest/StepExecutionRequest | Broker/consumer protocol | Correlation, ACK và business effect identity |
-| **Scheduler Job retry/restart** | Toàn JobInstance/JobExecution | Orchestrator + JobLauncher/Operator | Identifying params, snapshot, recovery state |
+| **Item/chunk retry** | Read/process/write in one step | Spring Batch fault tolerance | Business item key, transaction boundary |
+| **Broker redelivery** | Message/`ChunkRequest`/`StepExecutionRequest` | Broker/consumer protocol | Correlation, ACK, business effect identity |
+| **Scheduler job retry/restart** | Whole `JobInstance`/`JobExecution` | Orchestrator + `JobLauncher`/`JobOperator` | Identifying params, snapshot, recovery state |
 
-Nếu HTTP client tự retry 3 lần, Spring Batch thử lại thêm 3 lần và scheduler restart Job thêm 4 lần, physical HTTP calls có thể bị khuếch đại rất lớn, chưa tính broker redelivery. Với remote chunking, replay một chunk có thể chứa hàng trăm item.
+If an HTTP client retries 3 times, Spring Batch retries 3 times, and the scheduler restarts the job 4 times, physical HTTP calls amplify dramatically—before even counting broker redeliveries. With remote chunking, replaying one chunk can resend hundreds of items.
 
-**Đặt retry budget xuyên tầng**: số attempts, elapsed time, backoff có jitter, quota API, retry per resource và thứ tự escalation. Với lỗi validation vĩnh viễn, giữ queue `FAILED/HELD` để sửa input, không tự launch lại 100 lần.
+**Set cross-layer retry budgets**: max attempts, elapsed time, jittered backoff, API quotas, per-resource retries, and escalation order. For permanent validation errors, keep the queue in `FAILED`/`HELD` for input repair instead of auto-launching 100 times.
 
-### 17.2. Bảng quyết định restart
+### 17.2. Restart Decision Table
 
-| Trạng thái thực tế | Quyết định điều phối |
+| Actual State | Orchestration Decision |
 | --- | --- |
-| JobInstance chưa từng có execution | Có thể launch nếu request READY và đủ quota |
-| Execution `COMPLETED` | Đánh dấu queue hoàn tất; không restart cùng identifying params |
-| Execution `FAILED` | Kiểm tra restartable, input snapshot, backoff, retry budget |
-| Execution `STOPPED` | Có thể restart theo lifecycle/policy sau khi stop xác nhận |
-| Execution `STARTED/STARTING/STOPPING` | Không launch cạnh tranh; xác minh liveness và repository |
-| Execution `UNKNOWN` | Quarantine/REVIEW; không tự kết luận đã rollback |
-| Repository metadata không đọc được | Không đoán status; tạm dừng launch/reconcile |
-| Queue `CLAIMED` nhưng không thấy execution | Kiểm tra cửa sổ crash T1–T3 và owner token trước khi release |
-| Job `COMPLETED` nhưng business publish chưa đạt | Chạy/điều tra publish quality gate, không tự replay toàn Job |
+| `JobInstance` has no execution yet | Launch if request is `READY` and quota allows |
+| Execution `COMPLETED` | Mark queue complete; do not restart same identifying params |
+| Execution `FAILED` | Check restartability, input snapshot, backoff, retry budget |
+| Execution `STOPPED` | Restartable per lifecycle/policy after confirmed stop |
+| Execution `STARTED`/`STARTING`/`STOPPING` | Never launch a rival run; verify liveness and repository |
+| Execution `UNKNOWN` | Quarantine/`REVIEW`; never assume it rolled back |
+| Repository metadata unreadable | Do not guess status; pause launches and reconcile |
+| Queue `CLAIMED` with no visible execution | Inspect T1–T3 crash window and owner token before releasing |
+| Job `COMPLETED` but business publish failed | Investigate/retry publish quality gate; do not replay whole job |
 
-### 17.3. Scheduler retry backoff riêng
+### 17.3. Scheduler-Specific Retry Backoff
 
-Ví dụ:
+Example:
 
 ```text
 Job: customerSyncJob
-max scheduler retries: 3 restarts sau initial failure
-retry delay: 5m, 15m, 45m có jitter
+max scheduler retries: 3 restarts after initial failure
+retry delay: 5m, 15m, 45m with jitter
 deadline: 08:00 local business time
 retryable causes: downstream transient outage
 not retryable: invalid schema, permission, business conflict
 action on exhaustion: FAILED + alert + operator review
 ```
 
-Một `retry_wait` không nên chiếm JobExecution slot trong khi ngủ. Lưu `available_at` cho lần retry sau và giải phóng **admission slot** sau khi execution terminal đã được xác minh. Nếu Job vẫn active nhưng scheduler chỉ mất reply, **không được release/requeue mù**.
+A `retry_wait` period must not occupy a `JobExecution` slot while sleeping. Persist `available_at` for the next retry and release **the admission slot** once terminal execution state is verified. If the job is still running and the scheduler merely lost the reply, **never release or requeue blindly**.
 
-### 17.4. Retry cùng JobInstance
+### 17.4. Retrying the Same `JobInstance`
 
-`JobInstance` = tên Job + **identifying JobParameters**. Khi restart legitimate, vẫn dùng tenant/businessKey/snapshotVersion xác định cùng một logical job. Tránh:
+`JobInstance` = job name + **identifying `JobParameters`**. On legitimate restarts, keep the tenant/`businessKey`/`snapshotVersion` identifying that logical job. Avoid:
 
 ```java
 new JobParametersBuilder()
-    .addLong("run.id", System.currentTimeMillis()) // identifying mặc định
+    .addLong("run.id", System.currentTimeMillis()) // identifying by default
     .toJobParameters();
 ```
 
-Nếu dùng snippet này để “restart” một Job thất bại, thực tế nó thường tạo **JobInstance mới**, có thể đọc/ghi lại toàn bộ input. Khi cần một business rerun mới, phải biểu diễn rõ **snapshot hoặc operation version mới**, idempotency/outbox và audit.
+Using this snippet to "restart" a failed job creates **a new `JobInstance`**, potentially re-reading and re-writing all inputs. For a fresh business rerun, model an explicit **new snapshot or operation version**, idempotency/outbox, and audit trail.
 
-### 17.5. Không sửa Spring Batch metadata để ép Job chạy
+### 17.5. Never Edit Spring Batch Metadata to Force Launches
 
-Không chạy:
+Never run:
 
 ```sql
--- ANTI-PATTERN: không sửa bảng Batch metadata để bypass lifecycle
+-- ANTI-PATTERN: never edit Batch metadata tables to bypass lifecycle
 UPDATE BATCH_JOB_EXECUTION
 SET STATUS = 'FAILED'
 WHERE STATUS = 'STARTED';
 ```
 
-Sau một process crash, metadata có thể còn `STARTED` dù JVM đã chết. Cần **recovery procedure an toàn được kiểm chứng**: xác minh owner/process/remote workers, trạng thái transaction/output và dùng API/vòng đời phù hợp phiên bản thay vì sửa `STATUS` hoặc `VERSION` tùy tiện.
+After a process crash, metadata may remain `STARTED` though the JVM died. Follow a **verified safe recovery procedure**: check owners, processes, remote workers, transaction/output states, and use version-appropriate APIs/lifecycle steps instead of arbitrarily mutating `STATUS` or `VERSION`.
 
-## 18. Scheduling khi Job dùng remote partitioning hoặc remote chunking
+## 18. Scheduling Jobs Using Remote Partitioning or Remote Chunking
 
-Ưu tiên Job ở queue không tự giải quyết được scheduler resource contention của các **worker processes**.
+Queue-level job priority alone does not resolve resource contention inside **worker processes**.
 
-### 18.1. Remote partitioning
+### 18.1. Remote Partitioning
 
-Manager `PartitionStep` phát `StepExecutionRequest` để nhiều remote workers thực thi từng partition. Khi Job ưu tiên thấp đã launch với 100 partitions:
+A manager `PartitionStep` dispatches `StepExecutionRequest`s for remote workers to run partitions. When a low-priority job launches 100 partitions:
 
-- Broker có thể tồn tại hàng trăm requests `READY`.
-- Một Job critical mới launch có thể phải chờ worker pool hoàn thành các partitions dài.
-- `JobRepository` được dùng để theo dõi worker `StepExecution` và restart.
-- Priority của queue Job **không tự đặt broker priority cho `StepExecutionRequest`**, cũng không thu hồi worker cũ.
+- Hundreds of `READY` partition requests may sit on the broker.
+- A newly launched critical job may wait behind long partitions in the shared worker pool.
+- `JobRepository` tracks worker `StepExecution`s and restarts.
+- Queue job priority **does not set broker priority on `StepExecutionRequest`s** or preempt active workers.
 
-Để áp resource fairness, cân nhắc:
+To enforce resource fairness, consider:
 
-1. Worker pools/channels riêng theo service class nếu cost hợp lý.
-2. Weighted admission/queue caps cho partitions của mỗi Job.
-3. Bounded `TaskExecutorPartitionHandler` hoặc remote handler capacity theo pool.
-4. Reserved worker slots cho critical, backfill dùng spare capacity.
-5. Fencing/claim của partition nếu có nguy cơ owner A và B cùng chạy sau timeout.
+1. Dedicated worker pools/channels per service class if cost-justified.
+2. Weighted admission/queue caps on partitions per job.
+3. Bounded `TaskExecutorPartitionHandler` or pool-aware remote handler capacity.
+4. Reserved worker slots for critical classes, letting backfills use spare slots.
+5. Partition fencing/claims if Owner A and B could overlap after timeouts.
 
-### 18.2. Remote chunking
+### 18.2. Remote Chunking
 
-Manager giữ reader và gửi `ChunkRequest` qua middleware; workers xử lý và gửi `ChunkResponse`. Nếu manager của một backfill publish quá nhiều chunks:
+The manager holds the reader and sends `ChunkRequest`s over middleware; workers process and return `ChunkResponse`s. If a backfill manager floods the broker with chunks:
 
 ```text
 Backfill manager publishes 10,000 chunks
 Broker queue has 9,500 pending
 Settlement job arrives, priority 90
 Settlement chunks share the same worker queue
-=> có thể đợi hàng nghìn chunks cũ
+=> may wait behind thousands of old chunks
 ```
 
-Đây là **head-of-line blocking**. Chỉ ưu tiên launch settlement không đủ. Cần:
+This is **head-of-line blocking**. Prioritizing settlement's launch alone is not enough. You need:
 
-- Giới hạn số **outstanding chunks** của mỗi Job.
-- Bounded broker prefetch/consumer concurrency.
-- Per-class queue hoặc fair worker dispatcher theo business SLA.
-- Không làm manager đọc/gửi vô hạn trước khi workers có capacity.
-- Giữ correlation/ACK/reply protocol và idempotency trên mỗi effect.
+- Caps on **outstanding chunks** per job.
+- Bounded broker prefetch and consumer concurrency.
+- Per-class queues or fair worker dispatchers aligned with business SLAs.
+- Preventing managers from reading/sending infinitely ahead of worker capacity.
+- Preserving correlation/ACK/reply protocols and per-effect idempotency.
 
-### 18.3. Broker message priority có đủ không?
+### 18.3. Is Broker Message Priority Enough?
 
-Một số broker/middleware có message priority hoặc routing khác nhau, nhưng:
+Some brokers support message priority or separate routing, yet:
 
-- Priority tại queue **không preempt** message đã được consumer prefetch hoặc đang xử lý.
-- Nhiều consumer có thể commit/reply không theo thứ tự dispatch.
-- Broker priority không tự biết dependency, tenant quota, JobInstance, checkpoint hay SLA.
-- Khi retry/redelivery, message properties có thể thay đổi theo adapter/policy.
-- Nếu broker implementation/queue không hỗ trợ priority semantics mà code ngầm giả định có, test có thể thất bại hoặc starvation kéo dài.
+- Queue priority **cannot preempt** messages already prefetched or executing on consumers.
+- Multiple consumers can commit and reply out of dispatch order.
+- Broker priority knows nothing about dependencies, tenant quotas, `JobInstance`s, checkpoints, or SLAs.
+- Retries and redeliveries can alter message properties depending on adapters/policies.
+- If a broker queue lacks true priority support while code assumes it does, tests fail or starvation persists.
 
-Vì vậy xem broker priority là **công cụ bổ trợ**; giữ scheduler-level resource budget và end-to-end business guarantees.
+Treat broker priority as **an auxiliary optimization**; enforce scheduler-level resource budgets and end-to-end business guarantees.
 
-### 18.4. Quản lý worker sống sót sau manager crash
+### 18.4. Managing Surviving Workers After a Manager Crash
 
-Manager JVM có thể crash trong khi remote workers vẫn đang commit. Khi scheduler nhìn thấy manager chưa trả completion:
+The manager JVM may crash while remote workers are still committing. When the scheduler sees the manager never reported completion:
 
-1. Không kết luận worker đã dừng.
-2. Tra `JobRepository` và worker process/lease/correlation.
-3. Ngăn JobInstance mới do scheduler retry không đúng identity.
-4. Nếu cần assign owner mới, có fencing/idempotency và stop/recovery hợp lệ.
-5. Không đếm reply đến muộn là hai completions.
-6. Chỉ giải phóng quota khi ownership/active work đủ chắc chắn.
+1. Never assume workers stopped.
+2. Inspect `JobRepository` and worker processes, leases, and correlations.
+3. Prevent new `JobInstance`s from misconfigured scheduler retries.
+4. Before assigning a new owner, enforce fencing, idempotency, and proper stop/recovery.
+5. Do not count late replies as double completions.
+6. Release quotas only once ownership and active work are confirmed clear.
 
-**Một “Job slot đã giải phóng” trong queue không nhất thiết đồng nghĩa downstream không còn traffic**. Khi remote worker hoạt động độc lập, quota phải tính cả active remote work và lease/fencing state.
+**A "freed job slot" in the queue does not mean downstream traffic stopped.** When remote workers run independently, quotas must account for active remote work and lease/fencing state.
 
-## 19. Chọn công cụ điều phối phù hợp: tự viết hay dùng scheduler?
+## 19. Choosing the Right Orchestrator: Custom vs. Off-the-Shelf Scheduler
 
-| Mô hình | Phù hợp khi | Điều vẫn phải tự định nghĩa |
+| Model | Good When | What You Still Must Define |
 | --- | --- | --- |
-| Spring `@Scheduled` + JobLauncher | Ít Job, lịch đơn giản, một JVM | Idempotency/overlap, priority, resource budget |
-| Durable queue + dispatcher của ứng dụng | Có business priority/fairness và control tinh chỉnh | HA, reconciliation, metrics, ownership |
-| Quartz Scheduler | Cron, trigger persistence, misfire policy, clustered scheduling | Job-level business quota, Spring Batch lifecycle, preemption |
-| Kubernetes CronJob / external workflow | Container hóa, lịch và giới hạn process | Business JobInstance identity, restart, Job priority/fairness |
-| Airflow/Argo/enterprise orchestrator | Nhiều dependencies/pipelines/các team | Resource-level enforcement, idempotent effect, compatibility |
-| Central capacity/admission gateway | Nhiều JVM/JOBs chia downstream quota | Ownership, failure mode, rate vs concurrency |
+| Spring `@Scheduled` + `JobLauncher` | Few jobs, simple schedules, single JVM | Idempotency/overlap, priority, resource budgets |
+| Custom durable queue + dispatcher | Custom business priority/fairness and fine-grained control | HA, reconciliation, metrics, ownership |
+| Quartz Scheduler | Cron, persistent triggers, misfire policies, clustering | Job-level business quotas, Batch lifecycle, preemption |
+| Kubernetes CronJob / external workflow | Containerized execution, process schedules/limits | Business `JobInstance` identity, restarts, priority/fairness |
+| Airflow/Argo/enterprise orchestrator | Complex DAGs across teams/pipelines | Resource enforcement, idempotent effects, version compatibility |
+| Central capacity/admission gateway | Multiple JVMs/jobs sharing downstream quotas | Ownership, failure modes, rate vs. concurrency |
 
-**Không trộn thuật ngữ:** Quartz *trigger priority* có thể ảnh hưởng trigger nào được scheduler chọn trước khi thread pool giới hạn, nhưng không tự biến mọi Spring Batch partitions thành preemptive workloads. Kubernetes Pod priority/preemption cũng không thay Spring Batch checkpoint hoặc bảo đảm database side effects đúng khi pod bị evict.
+**Do not conflate terms:** Quartz *trigger priority* influences which trigger fires first when thread pools are tight, but does not turn Spring Batch partitions into preemptible workloads. Kubernetes Pod priority/preemption neither replaces Spring Batch checkpoints nor guarantees DB side-effect correctness upon pod eviction.
 
-### 19.1. Khi nào không cần một priority scheduler phức tạp?
+### 19.1. When Is a Complex Priority Scheduler Unnecessary?
 
-Nếu chỉ có hai Jobs độc lập, mỗi Job chạy ít phút, DB/API luôn còn headroom và business chấp nhận chờ, một `@Scheduled` được bảo vệ overlap và monitoring có thể đủ. Một distributed queue/leader election/lease/reconciliation có chi phí phát triển đáng kể.
+With two independent jobs each taking a few minutes, ample DB/API headroom, and tolerance for waiting, `@Scheduled` with overlap guards and monitoring may suffice. Building a distributed queue, leader election, leases, and reconciliation carries significant engineering cost.
 
-Chỉ nâng cấp khi **có bằng chứng**: nhiều jobs cùng đụng nhau, SLA miss, starvation, resource contention, yêu cầu audit/tenant fairness hoặc cần failover giữa scheduler instances.
+Upgrade only when **evidence demands it**: job collisions, SLA misses, starvation, resource contention, tenant fairness/audit requirements, or multi-scheduler failover.
 
-### 19.2. Đừng để hai orchestration layers cùng “làm chủ”
+### 19.2. Never Let Two Orchestration Layers Both "Own" Launches
 
-Nếu Airflow, Quartz và custom dispatcher cùng tự restart một JobInstance khi timeout, có thể có:
+If Airflow, Quartz, and a custom dispatcher all try restarting a `JobInstance` on timeouts, you get:
 
-- Hai launch attempts cùng identifying params, một bị repository từ chối.
-- Một orchestrator đổi `run.id` để bypass, tạo duplicate JobInstance.
-- Một bên coi Job FAILED, bên kia coi RUNNING.
-- Một bên stop Job, bên kia lập tức launch lại.
+- Two launch attempts with identical identifying params, one rejected by the repository.
+- One orchestrator mutating `run.id` to bypass rejection, creating a duplicate `JobInstance`.
+- One layer believing the job `FAILED` while another sees `RUNNING`.
+- One stopping the job while the other immediately relaunches it.
 
-Thiết kế rõ **một source of truth cho yêu cầu và quyền quyết định launch/restart**, còn các lớp khác gửi signal hoặc truy vấn trạng thái. Ranh giới trách nhiệm nên được ghi thành runbook.
+Design **a single source of truth for launch/restart requests and ownership**, letting other layers emit signals or query status. Document ownership boundaries in runbooks.
 
-## 20. Monitoring: ưu tiên có thực sự cải thiện SLA?
+## 20. Monitoring: Did Priority Actually Improve SLAs?
 
-Đặt điểm priority không đủ; phải quan sát scheduler **đã thay đổi thời gian chờ và kết quả cuối** như thế nào.
+Assigning priority scores is not enough; verify how the scheduler **changed wait times and final outcomes**.
 
-### 20.1. Các metric cốt lõi
+### 20.1. Core Metrics
 
-| Metric | Đơn vị/phân nhóm | Ý nghĩa |
+| Metric | Units / Labels | Meaning |
 | --- | --- | --- |
-| `launch_requests_total` | jobClass/tenantTier/result | Số yêu cầu enqueue, duplicate, invalid |
-| `launch_queue_depth` | class/state | Bao nhiêu requests đang chờ |
-| `launch_queue_age_seconds` | P50/P95/P99 | Job đợi quá lâu không |
-| `launch_dispatch_delay_seconds` | requested → claim/launch | SLA khởi chạy |
-| `launch_attempts_total` | jobClass/reason | Retry/dispatcher attempts |
-| `active_job_executions` | jobClass/tenantTier | Bao nhiêu Job active |
-| `active_worker_partitions` | Job pool | Active partitions thực tế |
-| `resource_permits_used` | DB/API/CPU pool | Headroom có đủ cho critical? |
-| `priority_inversion_seconds` | resource/class | Critical bị block do low-priority work |
-| `starvation_alerts_total` | class | Bao nhiêu request vượt max-wait |
-| `deadline_miss_total` | jobClass | Missed SLA |
-| `job_duration_seconds` | P50/P95/P99 | Runtime thực tế theo Job |
-| `job_queue_reconciliation_total` | outcome | Số queue rows cần đối soát sau crash |
-| `job_restart_attempts_total` | job/reason | Retry có bão không |
-| `broker_oldest_message_age` | worker pool | Priority launch có bị broker backlog che mất? |
+| `launch_requests_total` | `jobClass`/`tenantTier`/`result` | Enqueued, duplicate, and invalid requests |
+| `launch_queue_depth` | `class`/`state` | How many requests are waiting |
+| `launch_queue_age_seconds` | P50/P95/P99 | Are jobs waiting too long? |
+| `launch_dispatch_delay_seconds` | requested → claim/launch | Launch SLA |
+| `launch_attempts_total` | `jobClass`/`reason` | Retry/dispatcher attempts |
+| `active_job_executions` | `jobClass`/`tenantTier` | Active jobs |
+| `active_worker_partitions` | Job pool | Actual active partitions |
+| `resource_permits_used` | DB/API/CPU pool | Is headroom preserved for critical? |
+| `priority_inversion_seconds` | resource/class | Critical blocked by low-priority work |
+| `starvation_alerts_total` | `class` | Requests exceeding max-wait |
+| `deadline_miss_total` | `jobClass` | Missed SLAs |
+| `job_duration_seconds` | P50/P95/P99 | Real per-job runtime |
+| `job_queue_reconciliation_total` | `outcome` | Queue rows reconciled after crashes |
+| `job_restart_attempts_total` | `job`/`reason` | Detecting retry storms |
+| `broker_oldest_message_age` | worker pool | Is priority launch masked by broker backlog? |
 | `db_pool_pending_connections` | pool | DB bottleneck |
-| `useful_business_effects_total` | operation | Công việc thật đã commit, không đếm redeliver |
+| `useful_business_effects_total` | operation | Genuine committed work, excluding redeliveries |
 
-**Chú ý:** `jobClass` và `tenantTier` nên là nhóm có cardinality hữu hạn; không dùng `requestId`, `JobExecutionId` hay `businessKey` làm Prometheus labels. ID chi tiết phù hợp với structured logs/traces/audit table hơn.
+**Note:** `jobClass` and `tenantTier` are bounded-cardinality labels; never put `requestId`, `JobExecutionId`, or `businessKey` into Prometheus labels. Put granular IDs into structured logs, traces, or audit tables.
 
-### 20.2. Queue wait khác Job execution duration
+### 20.2. Queue Wait Differs from Job Execution Duration
 
 ```text
 requested_at = 01:00
@@ -1410,21 +1410,21 @@ claimed_at   = 01:17
 started_at   = 01:18
 completed_at = 01:32
 
-Time since request:      32 phút
-Eligible queue wait:      2 phút
-Claim-to-start lag:       1 phút
-Job execution duration:  14 phút
+Time since request:      32 minutes
+Eligible queue wait:      2 minutes
+Claim-to-start lag:       1 minute
+Job execution duration:  14 minutes
 ```
 
-Không nên nói “scheduler làm Job chậm 32 phút” khi 15 phút đầu đang đợi input nghiệp vụ. Dashboard cần phân biệt:
+Do not blame the scheduler for "delaying the job 32 minutes" when the first 15 minutes were spent waiting on business inputs. Dashboards must separate:
 
-- **Not-ready time** trước `available_at` hoặc dependency gate.
-- **Eligible queue wait** do scheduler/admission.
-- **Dispatch lag** từ claim tới JobExecution thật.
-- **Execution time** gồm steps/partition work.
-- **Publish/reconciliation time** nếu SLA tính tới dữ liệu được công bố.
+- **Not-ready time** before `available_at` or dependency gates.
+- **Eligible queue wait** caused by scheduling/admission.
+- **Dispatch lag** from claim to actual `JobExecution`.
+- **Execution time** spanning steps and partitions.
+- **Publish/reconciliation time** when SLAs measure data availability.
 
-### 20.3. SQL quan sát queue backlog
+### 20.3. SQL to Inspect Queue Backlog
 
 ```sql
 SELECT
@@ -1444,9 +1444,9 @@ GROUP BY state, priority_class
 ORDER BY state, priority_class;
 ```
 
-Đây là bảng queue do ứng dụng tạo ở mục 8. `oldest_age_seconds` đo tuổi từ enqueue, **không nhất thiết** là thời gian đã eligible; khi có available_at trong tương lai nên tính thêm eligible age riêng.
+This queries the application queue table from Section 8. `oldest_age_seconds` measures age since enqueue, **not necessarily** eligible wait time; when `available_at` is in the future, compute eligible age separately.
 
-### 20.4. Top eligible requests theo priority
+### 20.4. Top Eligible Requests by Priority
 
 ```sql
 SELECT
@@ -1470,9 +1470,9 @@ ORDER BY
 LIMIT 50;
 ```
 
-Query này dùng **base priority**. Nếu scheduler production dùng aging/weighted fair share, dashboard nên hiển thị **cùng effective policy** thay vì một thứ tự SQL không khớp với dispatcher thực.
+This query uses **base priority**. If production uses aging or weighted fair share, dashboards should display **the exact effective policy** rather than an SQL order that diverges from the real dispatcher.
 
-### 20.5. Tìm claim cần đối soát
+### 20.5. Finding Claims Needing Reconciliation
 
 ```sql
 SELECT
@@ -1493,9 +1493,9 @@ WHERE state IN ('CLAIMED', 'RUNNING', 'REVIEW')
 ORDER BY claim_until ASC NULLS LAST;
 ```
 
-Kết quả query chỉ là **danh sách nghi vấn**. Không tự động `UPDATE state='READY'` cho tất cả vì remote JobExecution có thể vẫn đang hoạt động.
+This query returns a **suspect list**. Never blindly run `UPDATE state='READY'` across all results because remote `JobExecution`s may still be active.
 
-### 20.6. Đối chiếu JobRepository
+### 20.6. Cross-Checking `JobRepository`
 
 ```sql
 SELECT
@@ -1518,11 +1518,11 @@ WHERE ji.JOB_NAME IN (
 ORDER BY je.CREATE_TIME DESC;
 ```
 
-Để map **chính xác một launch request** sang JobInstance, cần sử dụng API `JobExplorer`/repository và tập **identifying JobParameters** phù hợp; chỉ join theo `JOB_NAME` là chưa đủ vì có nhiều business dates/snapshots.
+To map **one exact launch request** to its `JobInstance`, use `JobExplorer`/repository APIs with identifying `JobParameters`; joining solely on `JOB_NAME` mixes multiple business dates and snapshots.
 
-**Lưu ý:** `BATCH_JOB_EXECUTION` không phải một bảng queue priority chuẩn. Nó không có các cột `priority`, `claimToken` hoặc resource quota của ứng dụng. Không đưa business scheduling policy bằng cách tự thêm/sửa cột `BATCH_*` mà không tuân thủ framework.
+**Note:** `BATCH_JOB_EXECUTION` is not a general priority queue table. It has no `priority`, `claimToken`, or application resource-quota columns. Never shoehorn business scheduling into `BATCH_*` tables by adding or altering columns outside framework conventions.
 
-### 20.7. Query StepExecution để đo chi phí partitioning
+### 20.7. Querying `StepExecution` to Measure Partitioning Cost
 
 ```sql
 SELECT
@@ -1542,15 +1542,15 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Manager `StepExecution` trong partitioning có thể tổng hợp counters workers; không cộng manager và workers một lần nữa để suy số item duy nhất. Job priority cao nhưng worker `ROLLBACK_COUNT` tăng vì database contention có thể cho thấy scheduler đã **over-admit** thay vì giúp SLA.
+The manager `StepExecution` in partitioning can aggregate worker counters; do not sum manager and workers together to infer unique items. High-priority jobs with rising worker `ROLLBACK_COUNT` due to DB contention indicate the scheduler **over-admitted** rather than helping the SLA.
 
-## 21. Kiểm thử quy tắc priority trước khi nối JobLauncher
+## 21. Testing Priority Rules Before Wiring `JobLauncher`
 
-Phần **policy thuần** nên test độc lập với broker, JobRepository và database. Mục tiêu là có thứ tự ổn định, giải thích được và không thay đổi khi scheduler instances khác ngôn ngữ/JVM.
+Test the **pure policy** independently of brokers, `JobRepository`, and databases. The goal is deterministic, explainable ordering that never varies across scheduler JVMs or locales.
 
-### 21.1. Java 17: comparator deterministic
+### 21.1. Java 17: Deterministic Comparator
 
-Một model tối giản dành cho test policy:
+A minimal model for policy tests:
 
 ```java
 import java.time.Instant;
@@ -1575,9 +1575,9 @@ final class LaunchOrder {
 }
 ```
 
-Comparator này mô phỏng `priority DESC, deadline_at ASC NULLS LAST, requested_at ASC, request_id ASC` của SQL ở mục 12. Nó không áp dụng aging và quota; nếu áp dụng aging, cần truyền **thời điểm quyết định cố định `now`** vào hàm tính effective priority để test deterministic, không gọi `Instant.now()` riêng cho từng candidate.
+This comparator mirrors `priority DESC, deadline_at ASC NULLS LAST, requested_at ASC, request_id ASC` from Section 12's SQL. It omits aging and quotas; with aging, pass **a fixed decision timestamp `now`** into the effective-priority calculation so tests stay deterministic rather than calling `Instant.now()` per candidate.
 
-### 21.2. JUnit 5: higher priority và tie-breakers
+### 21.2. JUnit 5: Higher Priority and Tie-Breakers
 
 ```java
 import java.time.Instant;
@@ -1624,21 +1624,21 @@ class LaunchOrderTest {
 }
 ```
 
-Test `priorityWins...` chỉ chứng minh **policy ordering**, không chứng minh scheduler thật không overbook hoặc Spring Batch đã hoàn thành trước deadline.
+`priorityWins...` only proves **policy ordering**; it does not prove the real scheduler avoids overbooking or that Spring Batch finishes before deadlines.
 
-### 21.3. Test aging
+### 21.3. Testing Aging
 
-Tạo 100 requests: 5 critical, 50 standard, 45 backfill; cho critical đến liên tục trong hàng giờ. Kiểm tra:
+Seed 100 requests: 5 critical, 50 standard, 45 backfill, with continuous critical arrivals over hours. Verify:
 
-- Effective priority có bounded cap đúng thiết kế.
-- Backfill có nhận được lượt trong `maxWait` mong muốn không.
-- Nếu aging cap không cho backfill vượt critical, test phải xác nhận **reserved share/fairness policy** chứ không giả định aging tự chống starvation.
-- Priority override được audit và không thay identifying JobParameters.
-- Comparator ổn định khi hai requests có cùng priority, deadline và requestedAt nhờ UUID tie-breaker.
+- Effective priority obeys its designed cap.
+- Backfills get scheduled within the expected `maxWait`.
+- If the aging cap prevents backfills from overtaking critical jobs, tests verify **reserved share / fairness policies** rather than assuming aging prevents starvation by itself.
+- Priority overrides are audited and never change identifying `JobParameters`.
+- The comparator remains deterministic via the UUID tie-breaker when priority, deadline, and `requestedAt` tie.
 
-### 21.4. Test resource-fit
+### 21.4. Testing Resource Fit
 
-Giả sử DB pool có 12 units, active backfill dùng 8. Một settlement cần 4 units, một standard cần 6:
+Suppose the DB pool has 12 units and active backfill holds 8. Settlement needs 4 units and standard needs 6:
 
 ```text
 available = 4 DB permits
@@ -1646,46 +1646,46 @@ settlement priority=90 requires=4 -> ADMIT
 standard   priority=50 requires=6 -> WAIT
 ```
 
-Nếu settlement đã chiếm 4 units, standard không được vượt quota vì có queue age cao. Khi Job hoàn tất, reservation release phải theo token/generation và được một reconciler phục hồi nếu controller crash.
+Once settlement takes 4 units, standard cannot exceed quota due to queue age. When the job completes, reservations release by token/generation and recover via reconciler on controller crashes.
 
-Một **concurrent resource test** phải để hai schedulers cùng kiểm tra/quyết định trên đúng shared quota store để bắt overbooking; test một thread không chứng minh atomicity.
+A **concurrent resource test** must pit two schedulers against the shared quota store simultaneously to catch overbooking; single-threaded tests never prove atomicity.
 
-## 22. Fault-injection: kiểm thử scheduler trong hệ thống phân tán
+## 22. Fault Injection: Testing the Scheduler in a Distributed System
 
-Chính sách priority có thể đúng trong unit test nhưng vẫn sai khi **process crash, network partition, broker redelivery, lock contention hoặc multiple JVM schedulers**.
+A priority policy can pass unit tests and still fail under **process crashes, network partitions, broker redeliveries, lock contention, or multi-JVM schedulers**.
 
-### 22.1. Ma trận tối thiểu
+### 22.1. Minimum Matrix
 
-| Test | Cách tạo tình huống | Invariant cần bảo đảm |
+| Test | Scenario Setup | Invariant to Enforce |
 | --- | --- | --- |
-| S01 | Ba Job eligible cùng lúc, priority khác nhau | Dispatcher chọn theo policy đã công bố |
-| S02 | Hai Job cùng priority, deadline khác nhau | Tie-breaker deterministic |
-| S03 | Job backfill chờ liên tục khi critical đến mãi | Fairness/max-wait policy hoạt động |
-| S04 | Hai schedulers claim cùng row | Chỉ một token/owner thắng claim |
-| S05 | Dispatcher crash **sau claim, trước launch** | Không mất request; reconcile rồi release an toàn |
-| S06 | Crash **sau JobExecution tạo, trước queue update** | Tìm execution theo identifying params, không launch trùng |
-| S07 | Job đã COMMITTED/COMPLETED, completion event mất | Reconcile queue từ repository, không phát lại toàn Job |
-| S08 | Executor reject sau claim | Token-scoped release hoặc REVIEW, không kẹt vĩnh viễn |
-| S09 | Job execution bị stop do operator | Stop được xác minh, restart đúng JobInstance |
-| S10 | Backfill chiếm mọi DB permits, critical đến | Reservation/headroom hoặc controlled throttling |
-| S11 | Cùng Job được enqueue bởi hai Cron instances | Unique queue key + fingerprint guard |
-| S12 | Retry request cùng key nhưng payload khác | Conflict, không cho overwriting âm thầm |
-| S13 | Low-priority Job chạy 4 giờ | Priority cao không auto-kill remote worker tùy tiện |
-| S14 | Job không đủ resource units, Job nhỏ phía sau đủ | Policy backfilling/fairness được áp dụng đúng |
-| S15 | Global reservation coordinator mất mạng | Fallback rõ, không overbook quota |
-| S16 | Worker A hết lease nhưng vẫn ghi DB | Fencing/side-effect guard từ chối stale owner |
-| S17 | Remote chunk reply trễ/đảo thứ tự | Manager dùng correlation, không coi thứ tự reply là priority completion |
-| S18 | Cron trigger trễ do process downtime | Misfire/recovery không tạo backlog “launch storm” |
-| S19 | Business deadline đã qua khi queue còn READY | Missed deadline được báo, không mất request |
-| S20 | Job dependency chưa complete nhưng priority 100 | Dependency gate ngăn launch |
-| S21 | Two Jobs cùng identifying params từ đường khác nhau | Repository/queue policy không sinh hai execution cạnh tranh |
-| S22 | Worker crash sau business commit trước broker ACK | Item idempotency chống double business effect |
-| S23 | Hàng nghìn requests READY, aging ORDER BY | Queue claim latency/index/sort đạt SLO |
-| S24 | Scheduler đổi từ strict priority sang weighted fairness | Policy version/audit bảo đảm rollback và giải thích |
+| S01 | Three eligible jobs with differing priorities | Dispatcher selects per documented policy |
+| S02 | Two jobs tie on priority, differ on deadline | Deterministic tie-breaker |
+| S03 | Backfill waits continuously under steady critical load | Fairness / max-wait policy engages |
+| S04 | Two schedulers claim the same row | Only one token/owner wins claim |
+| S05 | Dispatcher crashes **after claim, before launch** | Request not lost; reconciled then safely released |
+| S06 | Crash **after `JobExecution` created, before queue update** | Finds execution by identifying params; no duplicate launch |
+| S07 | Job `COMMITTED`/`COMPLETED`, completion event lost | Queue reconciles from repository; no full-job replay |
+| S08 | Executor rejects after claim | Token-scoped release or `REVIEW`, never stuck forever |
+| S09 | Job execution stopped by operator | Stop verified; restarts same `JobInstance` |
+| S10 | Backfill holds all DB permits when critical arrives | Reservation/headroom or controlled throttling |
+| S11 | Same job enqueued by two Cron instances | Unique queue key + fingerprint guard |
+| S12 | Retry request with same key, different payload | Conflict raised; no silent overwrite |
+| S13 | Low-priority job runs 4 hours | High priority does not arbitrarily kill remote workers |
+| S14 | Top job lacks resource units, smaller queued job fits | Backfilling/fairness policy applied accurately |
+| S15 | Global reservation coordinator loses network | Safe fallback; zero quota overbooking |
+| S16 | Worker A's lease expires while still writing DB | Fencing / side-effect guard rejects stale owner |
+| S17 | Remote chunk replies arrive late/out of order | Manager uses correlation; reply order ≠ priority completion |
+| S18 | Cron triggers delayed by downtime | Misfire/recovery avoids startup "launch storm" |
+| S19 | Business deadline passes while queue is still `READY` | Deadline miss reported; request not dropped |
+| S20 | Job dependency incomplete despite priority 100 | Dependency gate blocks launch |
+| S21 | Two jobs with identical identifying params from different paths | Repository/queue prevents competing executions |
+| S22 | Worker crashes after business commit, before broker ACK | Item idempotency prevents duplicate business effects |
+| S23 | Thousands of `READY` rows with aging `ORDER BY` | Queue claim latency/index/sort meets SLO |
+| S24 | Policy switched from strict priority to weighted fairness | Policy version/audit guarantees rollback and explainability |
 
-### 22.2. S04: thử atomic claim với PostgreSQL thật
+### 22.2. S04: Testing Atomic Claims on Real PostgreSQL
 
-Không mô phỏng `SKIP LOCKED` bằng H2/in-memory rồi coi như đã bảo đảm concurrency của PostgreSQL production. Dùng test database PostgreSQL và hai transaction thực:
+Do not mock `SKIP LOCKED` with H2/in-memory DBs and assume production PostgreSQL concurrency is safe. Use a real PostgreSQL test database and two concurrent transactions:
 
 ```text
 Given:
@@ -1693,14 +1693,14 @@ Given:
 
 Scheduler A:
   BEGIN
-  claim SQL với owner=A token=T1
-  giữ transaction ở test barrier trước COMMIT
+  claim SQL with owner=A token=T1
+  hold transaction at test barrier before COMMIT
 
 Scheduler B:
   BEGIN
-  chạy claim SQL với owner=B token=T2
-  FOR UPDATE SKIP LOCKED bỏ qua row R
-  nhận empty result hoặc claim row khác
+  run claim SQL with owner=B token=T2
+  FOR UPDATE SKIP LOCKED skips row R
+  receives empty result or claims another row
   COMMIT
 
 Scheduler A:
@@ -1712,9 +1712,9 @@ Assert:
   exactly one claim for R
 ```
 
-Sau đó thử kịch bản ngược thứ tự hai transactions. Nếu B nhận row khác có priority thấp hơn, đó có thể là semantics hợp lệ của `SKIP LOCKED`; **không khẳng định strict highest priority được giữ bất kể row lock**.
+Then repeat with reversed commit order. If B picks up a lower-priority row, that is valid `SKIP LOCKED` semantics; **never claim strict highest priority holds across locked rows**.
 
-### 22.3. S05/S06: ranh giới khó nhất là claim và launch
+### 22.3. S05/S06: Hardest Boundaries Are Claim and Launch
 
 ```mermaid
 sequenceDiagram
@@ -1733,13 +1733,13 @@ sequenceDiagram
     Note over D,Q: Crash window C: before queue result write
 ```
 
-**Test A:** kill dispatcher ngay sau claim. Reconciler chỉ cho enqueue lại khi xác minh chưa có execution, token owner đã mất quyền và resource reservations được giải phóng đúng.
+**Test A:** kill dispatcher right after claim. Reconciler re-enqueues only after confirming zero execution exists, old token lost authority, and reservations released cleanly.
 
-**Test B:** kill dispatcher sau khi JobRepository đã tạo execution, trước khi queue lưu `lastExecutionId`. Khi hồi phục, reconciler tra JobInstance từ **identifying params**, không tự tạo JobInstance mới bằng `run.id`.
+**Test B:** kill dispatcher after `JobRepository` created the execution, before the queue saved `lastExecutionId`. On recovery, reconciler finds `JobInstance` via **identifying params** without minting a new `JobInstance` via `run.id`.
 
-**Test C:** Job hoàn thành nhưng queue vẫn `CLAIMED`. Reconciler đánh dấu queue completed nếu repository và quality gate phù hợp; không launch lại “vì chưa nhận completion”.
+**Test C:** job finishes while queue stays `CLAIMED`. Reconciler marks queue completed once repository and quality gates pass—never relaunching "because completion wasn't received".
 
-### 22.4. Test Job restart sau một step thất bại
+### 22.4. Testing Job Restart After Step Failure
 
 ```text
 JobInstance: settlementCloseJob
@@ -1757,11 +1757,11 @@ Expected:
   no new identifying random run.id
 ```
 
-Test còn phải bảo đảm `StepExecution` metadata, remote worker ownership và output hợp lệ sau restart. Nếu `Execution 101` vẫn ở `STARTED` sau kill, không ép restart bằng sửa SQL metadata không kiểm soát.
+Tests must also verify `StepExecution` metadata, remote worker ownership, and valid outputs after restart. If `Execution 101` stays `STARTED` after a kill, never force restart via uncontrolled SQL metadata edits.
 
-### 22.5. Test scheduler load/priority inversion
+### 22.5. Testing Scheduler Load / Priority Inversion
 
-Đầu vào giả lập:
+Simulated inputs:
 
 ```text
 01:00: 100 backfill requests priority=10
@@ -1779,198 +1779,198 @@ Settlement:
   each job needs 4 DB permits, deadline 01:20
 ```
 
-Nếu ba backfill đã chiếm 12 DB permits khi settlement đến, dù settlement có thể được chọn đầu queue, nó **không thể lập tức sử dụng DB**. Test cần chứng minh reserved headroom hoặc cooperative throttling/stop đã được thiết kế sao cho SLA có cơ hội đạt. Nếu workload không thể preempt và không có headroom, báo **SLA at risk** thay vì hứa priority 90 luôn giải quyết được.
+If three backfills already hold all 12 DB permits when settlement arrives, even if settlement tops the queue, it **cannot immediately access the DB**. Tests must prove reserved headroom or cooperative throttling/stopping gives SLAs a viable chance. If workloads are non-preemptible and lack headroom, report **SLA at risk** instead of promising priority 90 always saves the day.
 
-### 22.6. Test starvation bằng luồng critical vô hạn
+### 22.6. Testing Starvation Under Endless Critical Load
 
-Chạy simulation với incoming critical rate cao hơn available capacity trong thời gian dài. Strict priority thuần sẽ có thể khiến backfill **không bao giờ được dispatch**. Nếu sản phẩm yêu cầu `backfill starts within 12 hours`, phải test **weighted fair/reserved capacity**, không chỉ aging score thấp hơn mọi critical request.
+Run a simulation where critical arrival rate exceeds available capacity for hours. Pure strict priority may prevent backfills from **ever being dispatched**. If the product guarantees `backfill starts within 12 hours`, test **weighted fair or reserved capacity**—not merely an aging cap sitting below every critical score.
 
-### 22.7. Test với broker và remote JVM thật
+### 22.7. Testing with a Real Broker and Remote JVMs
 
-Một Job critical đang remote partitioning hoặc remote chunking:
+A critical job uses remote partitioning or remote chunking:
 
-- Worker A commit trước nhưng reply mất.
-- Broker redeliver request, worker B nhận.
-- Manager timeout và scheduler nghĩ critical Job đã thất bại.
-- Nếu scheduler launch Job mới vô điều kiện, có thể tranh chấp owner/checkpoint.
+- Worker A commits first, yet its reply drops.
+- Broker redelivers the request to Worker B.
+- Manager times out and the scheduler thinks the critical job failed.
+- If the scheduler launches a new job unconditionally, owner/checkpoint conflicts occur.
 
-Kết quả chấp nhận: không tạo duplicate business effect, không có hai owners không được fencing, queue/repository được reconciled, status cuối được ghi đúng. Test phải quan sát **broker redelivery thực**, không chỉ mock hai lần gọi handler.
+Acceptance criteria: zero duplicate business effects, zero unfenced dual owners, queue/repository reconciled, accurate final status. Tests must exercise **real broker redelivery**, not just mocking a handler called twice.
 
-## 23. Runbook vận hành ưu tiên nhiều Job
+## 23. Operations Runbook for Multi-Job Priority
 
-### 23.1. Khi một Job critical sắp miss deadline
+### 23.1. When a Critical Job Risks Missing Its Deadline
 
-1. Xác định **critical path** của Job: dependency chưa ready, queue admission, worker execution, API/DB latency hay publish.
-2. Kiểm tra `deadline_at`, eligible queue wait, expected remaining runtime và dữ liệu snapshot đã sẵn sàng chưa.
-3. Xem resource reservations: low-priority work đang giữ DB/HTTP slots nào?
-4. Nếu có reserved capacity, xác minh nó thực sự được enforce tại worker/partition/gateway.
-5. Nếu cần thay đổi priority, dùng API/operator override có audit; **không đổi identifying JobParameters**.
-6. Tránh launch critical Job thứ hai “để chắc ăn” cùng business key.
+1. Identify the job's **critical path**: unready dependency, queue admission, worker execution, API/DB latency, or publishing.
+2. Check `deadline_at`, eligible queue wait, estimated remaining runtime, and whether input snapshots are ready.
+3. Inspect resource reservations: which DB/HTTP slots are held by low-priority work?
+4. If reserved capacity exists, confirm it is genuinely enforced at workers/partitions/gateways.
+5. If priority must change, use an audited API/operator override; **never alter identifying `JobParameters`**.
+6. Avoid launching a second critical job "just to be safe" for the same business key.
 
-### 23.2. Khi muốn nhường tài nguyên của backfill
+### 23.2. When Reclaiming Resources from a Backfill
 
-7. Dừng nhận **backfill mới** vào queue dispatch.
-8. Giảm admission/concurrency của backfill theo protocol, để chunks đang chạy hoàn tất.
-9. Nếu buộc stop execution, dùng `JobOperator`/lifecycle hợp lệ, đợi trạng thái và xác minh remote workers.
-10. Không kill worker tùy tiện khi không biết business effects đã commit chưa.
-11. Không giải phóng resource reservation trước khi quota thực được thu hồi; cần fencing/timeout/reconciliation.
+7. Stop dispatching **new backfills** from the queue.
+8. Lower backfill admission/concurrency per protocol, letting in-flight chunks finish.
+9. If an execution must stop, use `JobOperator`/valid lifecycle controls, poll status, and verify remote workers.
+10. Never arbitrarily kill workers without knowing whether business effects committed.
+11. Never free resource reservations before real quotas are reclaimed; enforce fencing, timeouts, and reconciliation.
 
-### 23.3. Khi scheduler crash/restart
+### 23.3. When a Scheduler Crashes or Restarts
 
-12. Tạm khóa automatic redispatch của các rows `CLAIMED/RUNNING/REVIEW` chưa rõ trạng thái.
-13. Đọc `JobExplorer`, `JobRepository` và identifying params để tìm executions thực.
-14. Đối chiếu process liveness, broker pending replies và remote ownership.
-15. Với Job đã `COMPLETED`, cập nhật queue theo token/epoch và quality gate.
-16. Với Job `FAILED/STOPPED`, áp retry budget và backoff, dùng cùng JobInstance.
-17. Với outcome `UNKNOWN`, giữ REVIEW, không tạo một JobInstance mới.
-18. Mở lại dispatch dần từng resource class, theo dõi queue age và DB/API saturation.
+12. Pause automatic redispatch on ambiguous `CLAIMED`/`RUNNING`/`REVIEW` rows.
+13. Query `JobExplorer`, `JobRepository`, and identifying params to locate real executions.
+14. Cross-check process liveness, pending broker replies, and remote ownership.
+15. For `COMPLETED` jobs, update the queue via token/epoch after quality gates.
+16. For `FAILED`/`STOPPED` jobs, apply retry budgets and backoff on the same `JobInstance`.
+17. For `UNKNOWN` outcomes, keep in `REVIEW` without spawning a new `JobInstance`.
+18. Reopen dispatch gradually per resource class, monitoring queue age and DB/API saturation.
 
-### 23.4. Khi Job ưu tiên thấp bị starvation
+### 23.4. When Low-Priority Jobs Experience Starvation
 
-19. Kiểm tra class quotas và aging cap có thực sự cho low-priority job một phần capacity không.
-20. Xem các requests priority cao có bị enqueue trùng hoặc retry storm tạo tải ảo không.
-21. Cân nhắc reserved minimum share, weighted fair queue hoặc off-peak backfill windows.
-22. Không “sửa” starvation bằng cách cho backfill bỏ qua dependency hoặc vượt global quota.
+19. Check whether class quotas and aging caps genuinely allocate capacity to low-priority work.
+20. Inspect whether high-priority requests are being duplicated or hitting retry storms, creating phantom load.
+21. Consider reserved minimum shares, weighted fair queues, or off-peak backfill windows.
+22. Never "fix" starvation by letting backfills bypass dependencies or exceed global quotas.
 
-### 23.5. Khi số Job active tăng nhưng throughput giảm
+### 23.5. When Active Jobs Rise Yet Throughput Drops
 
-23. Đối chiếu Job slots với actual worker partitions, DB pool waits, transaction duration và HTTP 429/503.
-24. Hạ admission hoặc concurrency ở resource pool đang bão hòa, không vội tăng thread pool.
-25. Kiểm tra Job priority cao đang mở quá nhiều partitions làm Job khác bị starve.
-26. Đo **useful committed records/s**, không chỉ số Job launched hay số messages delivered.
-27. Ghi lại rule version/override, so baseline trước/sau để giải thích quyết định.
+23. Cross-check job slots against active worker partitions, DB pool waits, transaction durations, and HTTP 429/503s.
+24. Reduce admission or concurrency on saturated resource pools instead of raising thread pools.
+25. Check whether a high-priority job opened too many partitions and starved peers.
+26. Measure **useful committed records/s**, not launched job counts or delivered message counts.
+27. Record rule versions/overrides and compare before/after baselines to justify decisions.
 
-**Mục tiêu runbook:** Khôi phục SLA **mà không tạo duplicate JobInstance, không mất dữ liệu, không sửa Batch metadata trái lifecycle và không gây retry storm**.
+**Runbook objective:** Restore SLAs **without creating duplicate `JobInstance`s, losing data, violating Batch metadata lifecycles, or triggering retry storms**.
 
-## 24. Những ngộ nhận và lỗi triển khai phổ biến
+## 24. Common Misconceptions and Implementation Bugs
 
-| Ngộ nhận | Vì sao sai | Cách thiết kế đúng |
+| Misconception | Why It Is Wrong | Proper Design |
 | --- | --- | --- |
-| “Spring Batch tự ưu tiên Job có `priority=100`.” | Không có global priority scheduler mặc định | Tách durable queue/admission policy |
-| “Cron 01:00 nghĩa Job phải bắt đầu đúng 01:00.” | Trigger không đồng nghĩa có tài nguyên | Đo eligible wait, quota và deadline |
-| “`@Scheduled` chỉ chạy trên một node.” | Nhiều JVM có thể cùng trigger | Enqueue idempotent, distributed claim |
-| “`JobLauncher.run` luôn đồng bộ.” | Launcher có thể dùng async executor | Cấu hình launcher và tracking rõ |
-| “Trả semaphore slot ngay sau `run` là an toàn.” | Async launcher có thể còn running | Giữ tới terminal execution hoặc sync launcher |
-| “`JobRepository` là durable priority queue.” | Nó lưu execution lifecycle, không lưu requested priority | Bảng queue ứng dụng và reconciler |
-| “`JobExecutionId` là business identity.” | Restart tạo execution ID mới | Tên Job + identifying params |
-| “Đổi priority phải thêm identifying parameter.” | Có thể tạo JobInstance khác | Priority non-identifying/queue-only |
-| “`run.id=now()` là cách restart Job FAILED.” | Tạo JobInstance mới, nguy cơ replay trùng | Restart cùng identifying params |
-| “Job ưu tiên cao chắc chắn hoàn tất trước.” | Launch order khác finish order | Dependencies và SLA-aware capacity |
-| “Tăng `gridSize` sẽ giúp critical Job chen lên.” | Grid hint/partition plan không phải global priority | Worker admission/resource reservations |
-| “Job count = 4 bảo đảm DB an toàn.” | Một Job có thể mở hàng chục partitions | Multi-resource quota enforcement |
-| “Local semaphore 4 nghĩa cả cluster có 4 Jobs.” | Nhiều schedulers cộng dồn | Global reservations/leases |
-| “Query SELECT rồi UPDATE là claim an toàn.” | Hai schedulers có thể đọc cùng row | Atomic claim CAS/`SKIP LOCKED` |
-| “`SKIP LOCKED` luôn giữ strict highest priority.” | Row ưu tiên cao đang lock có thể bị skip | Document queue semantics và test |
-| “Claim TTL hết nghĩa Job đã chết.” | Remote worker/execution có thể vẫn active | REVIEW + JobRepository reconciliation |
-| “Priority tăng có thể preempt chunk bất kỳ.” | Force cancel có thể phá transaction | Cooperative stop/drain/fencing |
-| “ACK mất nghĩa worker chưa commit.” | Commit và ACK có ranh giới khác | Business idempotency + correlation |
-| “Aging cap nhỏ luôn chống starvation.” | Critical cao vẫn có thể chiếm mọi slot | Fair share/reserved capacity/max-wait |
-| “Deadline gần là chắc chắn sẽ kịp.” | Duration estimate, dependencies và downstream thay đổi | Slack/critical-path alerts |
-| “Broker priority đã xử lý end-to-end SLA.” | Prefetch, redelivery và worker state khác | Queue + worker + resource scheduling |
-| “Job `COMPLETED` nghĩa output đầy đủ và đã publish.” | Có thể filter/skip/publish riêng | Reconciliation/quality gate |
-| “Trên CI chỉ cần test comparator priority.” | Không test PostgreSQL race/crash/recovery | Integration + fault-injection |
-| “Sửa `BATCH_JOB_EXECUTION.STATUS` để mở slot.” | Phá lifecycle/optimistic locking | Recovery theo API/protocol được hỗ trợ |
-| “Mọi Job lỗi nên restart ngay.” | Retry storm/poison input/quota | Error taxonomy, backoff, max attempts |
+| "Spring Batch auto-prioritizes `priority=100` jobs." | No built-in global priority scheduler | Separate durable queue and admission policy |
+| "Cron 01:00 means the job must start at 01:00." | Trigger ≠ available resources | Track eligible wait, quotas, and deadlines |
+| "`@Scheduled` only runs on one node." | Multiple JVMs all trigger | Idempotent enqueue + distributed claim |
+| "`JobLauncher.run` is always synchronous." | Launcher may use an async executor | Explicit launcher config and status tracking |
+| "Releasing the semaphore right after `run` is safe." | Async launcher may still be running | Hold until terminal execution or use sync launcher |
+| "`JobRepository` is a durable priority queue." | Persists execution lifecycles, not requested priority | Application queue table + reconciler |
+| "`JobExecutionId` is business identity." | Restarts generate new execution IDs | Job name + identifying params |
+| "Changing priority requires a new identifying param." | Creates a distinct `JobInstance` | Keep priority non-identifying / queue-only |
+| "`run.id=now()` restarts `FAILED` jobs." | Creates a new `JobInstance`, risking duplicate replays | Restart with identical identifying params |
+| "Higher-priority jobs always finish first." | Launch order ≠ finish order | Dependencies + SLA-aware capacity |
+| "Increasing `gridSize` lets critical jobs cut in line." | Partition hint is not global job priority | Worker admission and resource reservations |
+| "Job count = 4 keeps the DB safe." | One job can open dozens of partitions | Multi-resource quota enforcement |
+| "Local `Semaphore(4)` means 4 cluster-wide jobs." | Multiple schedulers add up | Global reservations and leases |
+| "`SELECT` then `UPDATE` is a safe claim." | Two schedulers can read the same row | Atomic CAS / `SKIP LOCKED` claim |
+| "`SKIP LOCKED` always preserves strict highest priority." | Locked high-priority rows get skipped | Document queue semantics and test |
+| "Expired claim TTL proves the job died." | Remote workers/executions may still run | `REVIEW` + `JobRepository` reconciliation |
+| "Higher priority can preempt any chunk." | Forced cancel can corrupt transactions | Cooperative stop, drain, fencing |
+| "Lost ACK means the worker didn't commit." | Commit and ACK sit on different boundaries | Business idempotency + correlation |
+| "A small aging cap always prevents starvation." | High critical load can still take every slot | Fair shares, reserved capacity, max-wait |
+| "Tight deadline guarantees on-time finish." | Duration estimates, dependencies, and downstream vary | Slack and critical-path alerts |
+| "Broker priority solves end-to-end SLAs." | Prefetch, redelivery, and worker states differ | Queue + worker + resource scheduling |
+| "`COMPLETED` means complete, published output." | Filters, skips, or separate publish steps exist | Reconciliation / quality gates |
+| "CI only needs priority comparator tests." | Misses PostgreSQL races, crashes, and recovery | Integration + fault-injection tests |
+| "Edit `BATCH_JOB_EXECUTION.STATUS` to free a slot." | Breaks lifecycles and optimistic locking | Supported API/protocol recovery |
+| "Every failed job should restart immediately." | Retry storms, poison inputs, quota exhaustion | Error taxonomy, backoff, max attempts |
 
-## 25. Bài thực hành tổng hợp: scheduling ưu tiên cho 5 Job
+## 25. Capstone Lab: Priority Scheduling for 5 Jobs
 
-**Bối cảnh:** Một nền tảng xử lý dữ liệu lớn có năm Spring Batch Jobs:
+**Context:** A large data platform runs five Spring Batch jobs:
 
-| Job | Priority | SLA | Parallelism tối đa | Resource class |
+| Job | Priority | SLA | Max Parallelism | Resource Class |
 | --- | ---: | --- | --- | --- |
-| `settlementCloseJob` | 95 | Phải publish trước 02:00 | 4 partitions | DB+API |
-| `fraudScreeningJob` | 85 | Hoàn thành trong 45 phút | 8 partitions | API-heavy |
-| `customerSyncJob` | 55 | Xong trước 08:00 | 6 partitions | DB+network |
-| `analyticsSnapshotJob` | 35 | Hoàn thành trong ngày | 8 partitions | DB+CPU |
+| `settlementCloseJob` | 95 | Publish before 02:00 | 4 partitions | DB+API |
+| `fraudScreeningJob` | 85 | Finish within 45 min | 8 partitions | API-heavy |
+| `customerSyncJob` | 55 | Finish before 08:00 | 6 partitions | DB+network |
+| `analyticsSnapshotJob` | 35 | Finish within the day | 8 partitions | DB+CPU |
 | `historyBackfillJob` | 10 | Best effort | 16 partitions | DB+CPU |
 
-Tổng capacity: 4 active Job slots, 12 DB-heavy worker permits, 20 API in-flight requests và 200 API requests/s. Có hai scheduler JVM chạy cùng lúc để bảo đảm HA; remote workers có thể sống sót khi manager crash.
+Total capacity: 4 active job slots, 12 DB-heavy worker permits, 20 in-flight API requests, and 200 API requests/s. Two scheduler JVMs run concurrently for HA; remote workers can outlive manager crashes.
 
-### Phần A — Định nghĩa identity, priority và SLA
+### Part A — Define Identity, Priority, and SLAs
 
-1. Định nghĩa identifying `JobParameters` cho từng Job: tenant, business date/key, immutable snapshot/operation version.
-2. Định nghĩa trường nào là **queue-only hoặc non-identifying**: priority, createdAt, deadline, schedulerId, requestId.
-3. Tạo policy class critical/standard/backfill và giới hạn ai được quyền tăng priority.
-4. Ghi rõ `available_at` khác `deadline_at` và điều kiện input/dependency eligible.
-5. Quy định max-wait/fairness cho backfill; giải thích vì sao chỉ aging cap 20 điểm chưa đủ nếu critical luôn 95.
-6. Tính resource reservation dự kiến cho cả năm Jobs; ghi rõ hard cap nào được enforcement tại worker/API.
+1. Define identifying `JobParameters` per job: tenant, business date/key, immutable snapshot/operation version.
+2. Define **queue-only or non-identifying** fields: priority, `createdAt`, deadline, `schedulerId`, `requestId`.
+3. Create critical/standard/backfill classes and restrict who may raise priorities.
+4. Distinguish `available_at` from `deadline_at` along with input/dependency eligibility.
+5. Define max-wait/fairness for backfills; explain why a 20-point aging cap alone is insufficient when critical stays at 95.
+6. Calculate expected resource reservations across all five jobs; specify which hard caps are enforced at workers/APIs.
 
-### Phần B — Durable queue và dispatcher
+### Part B — Durable Queue and Dispatcher
 
-7. Tạo bảng `batch_launch_request` cùng unique constraint như mục 8.
-8. Viết API enqueue idempotent: gọi hai lần cùng logical business key chỉ sinh một request.
-9. Thử cùng key nhưng `input_fingerprint` khác; request phải bị báo conflict.
-10. Viết claim bằng `FOR UPDATE SKIP LOCKED` và token CAS; dùng PostgreSQL thật để test cạnh tranh.
-11. Cấu hình `JobLauncher` đồng bộ trên executor riêng, tối đa 4 active Jobs trong một JVM test.
-12. Thêm global admission/lease registry cho 2 JVM nếu muốn hard cluster cap là 4, không dùng hai local semaphores độc lập rồi tuyên bố tổng là 4.
-13. Mapping Job từ whitelist; không cho API chọn bất kỳ class Java nào.
-14. Tạo execution bằng identifying params ổn định và ghi metadata về queue sau khi hoàn tất.
+7. Create `batch_launch_request` with the unique constraint from Section 8.
+8. Implement an idempotent enqueue API: two calls with the same logical business key create only one request.
+9. Test the same key with a different `input_fingerprint`; verify a conflict error is raised.
+10. Implement claims using `FOR UPDATE SKIP LOCKED` and token CAS; test contention on real PostgreSQL.
+11. Configure a synchronous `JobLauncher` on a dedicated executor capped at 4 active jobs in a single-JVM test.
+12. Add a global admission/lease registry across 2 JVMs for a hard cluster cap of 4—never use two independent local semaphores and claim the global cap is 4.
+13. Resolve jobs from a whitelist; never let API callers supply arbitrary Java class names.
+14. Create executions with stable identifying params and record terminal metadata back to the queue.
 
-### Phần C — Dependency, fairness, resource fit
+### Part C — Dependencies, Fairness, and Resource Fit
 
-15. Thêm dependency `analyticsSnapshotJob` chỉ chạy sau khi `customerSyncJob` có snapshot hợp lệ.
-16. Enqueue settlement priority 95 khi backfill đang dùng 8 DB permits; kiểm tra headroom/throttling policy.
-17. Enqueue 100 backfill và critical liên tục; đo max queue wait và fairness.
-18. Đo tình huống resource fit: Job lớn priority 50 không đủ DB permits, Job nhỏ priority 35 có thể chạy nếu policy cho backfilling.
-19. Thêm deadline/slack alert khi Job ước tính hoàn tất sau deadline; không nhầm alert với tự động pass SLA.
-20. Giảm nguồn phát remote chunks nếu queue broker dài; không chỉ tăng priority khi backlog đã tích tụ.
+15. Add a dependency so `analyticsSnapshotJob` starts only after `customerSyncJob` produces a valid snapshot.
+16. Enqueue priority-95 settlement while backfill holds 8 DB permits; test headroom/throttling policies.
+17. Enqueue 100 backfills alongside continuous critical arrivals; measure max queue wait and fairness.
+18. Test resource fit: a priority-50 large job cannot fit DB permits while a smaller priority-35 job runs if backfilling is allowed.
+19. Add deadline/slack alerts when projected finish passes deadline; never confuse alerts with passing SLAs.
+20. Throttle remote-chunk producers when broker queues back up instead of just bumping priority once backlogs grow.
 
-### Phần D — Fault-injection và recovery
+### Part D — Fault Injection and Recovery
 
-21. Chạy 2 scheduler JVM claim cùng một row; assert chỉ một claim token thắng.
-22. Kill scheduler sau claim trước `JobLauncher.run`, cho reconciler xác minh và release an toàn.
-23. Kill scheduler sau repository tạo execution trước queue update; tìm JobInstance theo identifying params.
-24. Làm Job FAILED sau ba chunks đã commit; restart cùng JobInstance, đối soát business rows không thiếu/trùng.
-25. Làm manager mất reply trong khi remote worker còn chạy; không tự launch duplicate work.
-26. Thử operator stop backfill hợp tác khi critical đến; kiểm tra DB transaction, checkpoint, worker liveness.
-27. Cố tình fail update terminal queue sau Job `COMPLETED`; reconciler phải cập nhật queue, không chạy lại Job.
-28. Tạo outage API 503 trong 20 phút; thử retry budget, deadline alert, circuit breaker và backpressure.
-29. Simulate network partition giữa scheduler và quota coordinator, kiểm tra global hard cap/fallback.
-30. Tạo Cron duplicate và trigger bị trễ sau outage; chứng minh dedup, misfire policy và không có startup launch storm.
+21. Have 2 scheduler JVMs claim the same row; assert only one claim token wins.
+22. Kill the scheduler after claim before `JobLauncher.run`; let the reconciler verify and safely release.
+23. Kill the scheduler after repository execution creation before queue update; locate the `JobInstance` by identifying params.
+24. Fail a job after three committed chunks; restart the same `JobInstance` and verify business rows have zero missing or duplicate records.
+25. Drop manager replies while remote workers still run; ensure no duplicate work launches.
+26. Test cooperative operator stop of a backfill when a critical job arrives; inspect DB transactions, checkpoints, and worker liveness.
+27. Fail the terminal queue update after job `COMPLETED`; reconciler must update the queue without re-running the job.
+28. Inject a 20-minute 503 API outage; test retry budgets, deadline alerts, circuit breakers, and backpressure.
+29. Simulate a network partition between scheduler and quota coordinator; verify global hard caps and fallbacks.
+30. Inject duplicate Cron ticks and delayed triggers after an outage; verify deduplication, misfire policy, and zero startup launch storms.
 
-### Phần E — Báo cáo vận hành
+### Part E — Operations Reporting
 
-31. Vẽ timeline `requested → eligible → claim → start → end → publish` cho từng Job.
-32. Trên cùng dashboard, đặt `queue age`, `active jobs`, `worker partitions`, `DB pending`, `HTTP 429/503`, `useful commits/s` và deadline misses.
-33. So sánh strict priority, priority+aging và weighted fair scheduling dưới cùng workload.
-34. Ghi nguyên nhân từng Job bị trì hoãn: dependency, unavailable input, quota, priority, hold hay recovery.
-35. Viết runbook failover scheduler, unknown outcome, critical SLA miss và low-priority starvation.
-36. Kết luận policy phù hợp dựa trên **SLA, fairness, resource saturation và business correctness**, không chỉ số Job được launch.
+31. Plot `requested → eligible → claim → start → end → publish` timelines per job.
+32. On one dashboard, display `queue age`, `active jobs`, `worker partitions`, `DB pending`, `HTTP 429/503`, `useful commits/s`, and deadline misses.
+33. Compare strict priority, priority+aging, and weighted fair scheduling under identical workloads.
+34. Categorize why each delayed job waited: dependency, missing input, quota, priority, hold, or recovery.
+35. Write runbooks for scheduler failover, unknown outcomes, critical SLA misses, and low-priority starvation.
+36. Select the right policy based on **SLAs, fairness, resource saturation, and business correctness**, not merely launched job count.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `JobDefinition`, `JobInstance`, `JobExecution` và `LaunchRequest` khác nhau ra sao?
-2. Tại sao `@Scheduled` không tương đương durable priority scheduler?
-3. Priority có bảo đảm Job ưu tiên cao hoàn thành trước Job ưu tiên thấp không?
-4. Khi Job A phụ thuộc Job B, priority cao của A có thể bỏ qua dependency không?
-5. Vì sao nên đặt priority trong queue hoặc non-identifying parameter?
-6. Thêm random `run.id` khi restart có nguy cơ gì?
-7. Strict priority và weighted fairness đánh đổi điều gì?
-8. Tại sao aging có trần không tự bảo đảm hết starvation?
-9. Priority inversion ở DB connections là gì?
-10. Khi nào cần multi-resource admission thay vì chỉ max active jobs?
-11. Vì sao local `Semaphore(4)` trên ba JVM không tạo global cap 4?
-12. `FOR UPDATE SKIP LOCKED` bảo vệ điều gì và không bảo đảm strict priority trong hoàn cảnh nào?
-13. Vì sao phải commit claim transaction trước `JobLauncher.run`?
-14. Tại sao cần claim token trong completion update?
-15. Claim TTL hết hạn có chứng minh Job đã chết không?
-16. Khi crash sau repository tạo execution trước queue update, reconciler phải làm gì?
-17. Tại sao phải biết launcher chạy sync hay async khi giữ execution permit?
-18. Nếu worker remote còn sống sau manager crash, auto-reassign có an toàn không?
-19. Queue `COMPLETED` và Job `COMPLETED` có tự chứng minh business output đúng không?
-20. Trong remote chunking, broker FIFO/prefetch có thể che lấp priority Job thế nào?
-21. Preemption khác cooperative throttling ở điểm nào?
-22. Vì sao `JobOperator.stop` không phải lệnh kill JVM tức thời?
-23. `STOPPED`, `FAILED` và `UNKNOWN` có cùng chính sách retry không?
-24. Vì sao không chỉnh trực tiếp `BATCH_JOB_EXECUTION.STATUS` cho Job bị crash?
-25. Eligible wait khác tổng tuổi của request như thế nào?
-26. Muốn so sánh priority policies công bằng cần giữ những điều kiện workload nào cố định?
-27. Những signals nào chứng minh Job đã được ưu tiên **trên resource thật**, không chỉ trong queue?
-28. Khi deadline đã quá, có nên tự xóa request chưa chạy không?
-29. Vì sao retry tầng scheduler có thể khuếch đại retry ở chunk/broker?
-30. Khi nào nên chọn Quartz/external orchestrator thay vì tự xây durable queue?
+1. How do `JobDefinition`, `JobInstance`, `JobExecution`, and `LaunchRequest` differ?
+2. Why is `@Scheduled` not equivalent to a durable priority scheduler?
+3. Does priority guarantee a higher-priority job finishes before a lower-priority job?
+4. When Job A depends on Job B, can A's high priority bypass the dependency?
+5. Why should priority live in queue metadata or as a non-identifying parameter?
+6. What risk does adding a random `run.id` on restart introduce?
+7. What do strict priority and weighted fairness trade off?
+8. Why does capped aging not automatically eliminate starvation?
+9. What is priority inversion on DB connections?
+10. When do you need multi-resource admission instead of only capping active job count?
+11. Why do local `Semaphore(4)` guards across three JVMs not enforce a global cap of 4?
+12. What does `FOR UPDATE SKIP LOCKED` protect, and when does it not preserve strict priority?
+13. Why must the claim transaction commit before calling `JobLauncher.run`?
+14. Why require a claim token in completion updates?
+15. Does an expired claim TTL prove the job is dead?
+16. After a crash between repository execution creation and queue update, what must the reconciler do?
+17. Why must you know whether the launcher is sync or async when holding an execution permit?
+18. If remote workers survive a manager crash, is auto-reassigning safe?
+19. Do queue `COMPLETED` and job `COMPLETED` automatically prove business output is valid?
+20. In remote chunking, how can broker FIFO/prefetch mask job priority?
+21. How does preemption differ from cooperative throttling?
+22. Why is `JobOperator.stop` not an instant JVM kill?
+23. Do `STOPPED`, `FAILED`, and `UNKNOWN` share the same retry policy?
+24. Why should you never edit `BATCH_JOB_EXECUTION.STATUS` directly for a crashed job?
+25. How does eligible wait differ from total request age?
+26. Which workload conditions must remain fixed to compare priority policies fairly?
+27. Which signals prove a job received priority **on real resources**, not just in the queue?
+28. When a deadline passes, should unrun requests be automatically deleted?
+29. Why can scheduler-layer retries amplify chunk/broker retries?
+30. When should you choose Quartz or an external orchestrator instead of building a custom durable queue?
 
-## 26. Tài liệu tham khảo
+## 26. References
 
 - [Spring Batch 5.2 — Job](https://docs.spring.io/spring-batch/reference/5.2/job.html).
 - [Spring Batch 5.2 — Configuring JobLauncher](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-launcher.html).
@@ -1988,11 +1988,4 @@ Tổng capacity: 4 active Job slots, 12 DB-heavy worker permits, 20 API in-fligh
 - [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html).
 - [Micrometer — Metrics Concepts](https://docs.micrometer.io/micrometer/reference/).
 
-**Ghi nhớ:** Priority giữa nhiều Spring Batch Job không chỉ là sắp xếp một danh sách theo số lớn nhất. Hãy phân biệt **yêu cầu khởi chạy**, **JobInstance**, **JobExecution** và **tài nguyên thực sự**; dùng durable queue + atomic claim cho nhiều scheduler, giữ identifying parameters ổn định, phối hợp priority với dependency, deadline, fairness và resource reservations. Job đang chạy **không bị preempt an toàn chỉ vì một Job khẩn cấp xuất hiện**: cần reserved headroom, cooperative throttling hoặc stop/restart có kiểm soát. Khi scheduler crash, đối soát queue với `JobRepository` và remote workers trước khi dispatch lại. Kết quả đúng là **SLA khả thi, không starvation không kiểm soát, không vượt quota, và business effects đầy đủ/không trùng** — không phải chỉ có Job priority cao được launch sớm.
-
-
-
-
-
-
-
+**Key Takeaway:** Priority across multiple Spring Batch jobs is far more than sorting a list by the biggest number. Separate **launch requests**, **`JobInstance`**, **`JobExecution`**, and **real resources**; use a durable queue + atomic claims across multiple schedulers, keep identifying parameters stable, and combine priority with dependencies, deadlines, fairness, and resource reservations. Running jobs **cannot be safely preempted simply because an urgent job arrives**: use reserved headroom, cooperative throttling, or controlled stop/restart. On scheduler crashes, reconcile the queue against `JobRepository` and remote workers before re-dispatching. The right outcome is **achievable SLAs, zero uncontrolled starvation, respected quotas, and complete, duplicate-free business effects**—not merely launching high-priority jobs earlier.

@@ -1,60 +1,60 @@
-# Thứ tự ổn định, khóa phân biệt và chiều duyệt
+# Stable Ordering, Tie-Breaker Keys, and Traversal Direction
 
-Scrolling không chỉ là lấy thêm một nhóm bản ghi. Mỗi lần tiếp tục cần trả lời chính xác: đi từ mốc nào, theo chiều nào và dựa trên thứ tự nào? Nếu nhiều bản ghi có cùng giá trị sắp xếp nhưng cursor chỉ giữ giá trị đó, ứng dụng có thể bỏ qua cả phần còn lại của nhóm hoặc đọc lại bản ghi đã xử lý.
+Scrolling is not merely about fetching another group of records. Each continuation must answer accurately: from which marker, in which direction, and based on which ordering? If multiple records share the same sort value while the cursor holds only that value, the application can skip the rest of the group or re-read already-processed records.
 
-Trong chương **Scrolling** của **SPRING_DATA_COMMONS**, bài này tập trung vào bộ khóa đủ phân định kết quả, phép so sánh keyset và sự khác nhau giữa chiều sort với chiều duyệt. Những abstraction như `Sort`, `ScrollPosition` và `Window` là nền tảng chung; khả năng thực thi từng loại scrolling vẫn thuộc module và store cụ thể.
+In the **Scrolling** chapter of **SPRING_DATA_COMMONS**, this lesson focuses on keysets that sufficiently disambiguate results, keyset comparison operations, and the difference between sort direction and traversal direction. Abstractions such as `Sort`, `ScrollPosition`, and `Window` form the shared foundation; execution support for each type of scrolling still belongs to the specific module and store.
 
-## 1. Ba khái niệm phải tách riêng
+## 1. Three concepts that must be kept separate
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| Thứ tự hiển thị hoặc thứ tự chuẩn | Toàn bộ kết quả được xếp như thế nào? | `createdAt DESC, id DESC` |
-| Khóa phân biệt | Làm sao phân định hai kết quả bằng nhau ở các khóa trước? | `id` duy nhất làm khóa cuối |
-| Chiều duyệt | Tìm phần sau hay phần trước một mốc trong thứ tự chuẩn? | Đi tiếp từ cuối cửa sổ, hoặc đi lùi từ đầu cửa sổ |
+| Display order or canonical order | How is the entire result arranged? | `createdAt DESC, id DESC` |
+| Tie-breaker key | How do you distinguish two results equal on preceding keys? | Unique `id` as the final key |
+| Traversal direction | Are we looking after or before a marker in canonical order? | Move forward from the end of a window, or move backward from the start of a window |
 
-`DESC` không có nghĩa “duyệt lùi”. Với danh sách mới nhất trước, đi tiếp từ đầu đến cuối thường làm các timestamp và id giảm dần.
+`DESC` does not mean "traverse backward". For a newest-first list, moving forward from beginning to end usually causes timestamps and ids to decrease.
 
-Tương tự, duyệt lùi không nhất thiết có nghĩa thay đổi thứ tự mà giao diện công bố. Một ứng dụng có thể luôn hiển thị mới nhất trước, dù request đang tìm cửa sổ trước hay sau cửa sổ hiện tại.
+Similarly, traversing backward does not necessarily mean changing the order the UI publishes. An application may always display newest first, whether the request is fetching the window before or after the current window.
 
-Trong bài, **thứ tự chuẩn** là thứ tự mà hợp đồng ứng dụng muốn trả cho caller. Các bước đảo sort khi lấy dữ liệu ngược là một chi tiết thuật toán cần được adapter/module xử lý đúng.
+In this lesson, **canonical order** is the order the application contract intends to return to the caller. Steps that invert the sort when fetching data in reverse are an algorithmic detail that the adapter/module must handle properly.
 
-## 2. Vì sao một khóa thời gian thường chưa đủ?
+## 2. Why is a single timestamp key usually insufficient?
 
-Giả sử hai thuộc tính của đơn hàng là:
+Suppose two properties of an order are:
 
 ```text
-createdAt: thời điểm tạo
-id: định danh duy nhất
+createdAt: creation timestamp
+id: unique identifier
 ```
 
-Nhiều đơn có thể cùng `createdAt` vì:
+Many orders can share the same `createdAt` because:
 
-- Được tạo trong cùng một khoảng thời gian rất ngắn.
-- Được gán cùng timestamp trong một thao tác nghiệp vụ.
-- Store lưu thời gian với độ chính xác thấp hơn object Java ban đầu.
-- Dữ liệu được nhập hoặc đồng bộ theo một mốc chung.
+- They were created within a very short interval.
+- They were assigned the same timestamp in a single business operation.
+- The store persists timestamps with lower precision than the original Java object.
+- Data was imported or synchronized under a shared timestamp.
 
-Sort chỉ theo `createdAt DESC` xếp được các nhóm thời gian, nhưng chưa phân định thứ tự bên trong từng nhóm.
+Sorting solely by `createdAt DESC` orders the timestamp groups, yet does not establish an order within each group.
 
-Nếu cursor chỉ chứa timestamp cuối rồi query tiếp bằng `createdAt < lastCreatedAt`, mọi bản ghi còn lại cùng timestamp có thể bị bỏ qua. Đổi thành `<=` lại có thể lấy lại các bản ghi đã đọc.
+If the cursor only holds the last timestamp and the next query runs with `createdAt < lastCreatedAt`, all remaining records with the same timestamp can be skipped. Changing to `<=` can re-fetch already-read records.
 
-Một bộ khóa như:
+A keyset such as:
 
 ```text
 createdAt DESC, id DESC
 ```
 
-giải quyết sự mơ hồ đó nếu id không null, duy nhất trong đơn vị kết quả và được store sắp xếp phù hợp.
+resolves that ambiguity if id is non-null, unique within the result unit, and ordered appropriately by the store.
 
-Khóa id không thay thế ý nghĩa nghiệp vụ của thời gian. Nó chỉ phân định những bản ghi mà thời gian chưa phân định được. Id lớn hơn cũng không tự chứng minh bản ghi đã được commit muộn hơn theo mọi cơ chế cấp id.
+The id key does not replace the business meaning of time. It only disambiguates records that the timestamp alone cannot separate. A larger id also does not automatically prove a record was committed later under every id-generation mechanism.
 
-## 3. Tập dữ liệu xuyên suốt
+## 3. Running dataset throughout the lesson
 
-Giả sử domain `PurchaseOrder` có `id: Long`, `tenantId: String`, `status: OrderStatus`, `createdAt: Instant`. Các giá trị khóa ở dữ liệu đã lưu đều không null; predicate chọn đúng một tenant và trạng thái `PAID`.
+Suppose the `PurchaseOrder` domain type has `id: Long`, `tenantId: String`, `status: OrderStatus`, `createdAt: Instant`. All key values in the persisted data are non-null; the predicate selects a single tenant and status `PAID`.
 
-Thứ tự chuẩn là `createdAt DESC, id DESC`:
+Canonical order is `createdAt DESC, id DESC`:
 
-| Vị trí theo thứ tự chuẩn | id | createdAt |
+| Position in canonical order | id | createdAt |
 | --- | --- | --- |
 | `0` | `108` | `2026-11-25T10:05:00Z` |
 | `1` | `107` | `2026-11-25T10:05:00Z` |
@@ -65,40 +65,40 @@ Thứ tự chuẩn là `createdAt DESC, id DESC`:
 | `6` | `102` | `2026-11-25T09:50:00Z` |
 | `7` | `101` | `2026-11-25T09:50:00Z` |
 
-Với kích thước cửa sổ bằng `3`, trên dữ liệu không đổi:
+With a window size of `3`, on immutable data:
 
 ```text
-Cửa sổ 1: 108, 107, 106
-Cửa sổ 2: 105, 104, 103
-Cửa sổ 3: 102, 101
+Window 1: 108, 107, 106
+Window 2: 105, 104, 103
+Window 3: 102, 101
 ```
 
-Nhóm thời gian `10:00` đi qua ranh giới cửa sổ. Đây là một fixture quan trọng vì nó làm lộ lỗi cursor chỉ giữ timestamp.
+The `10:00` timestamp group crosses a window boundary. This is an important fixture because it exposes a cursor bug that only stores the timestamp.
 
-## 4. So sánh keyset là so sánh theo thứ tự từ điển
+## 4. Keyset comparison is lexicographical comparison
 
-Với bộ khóa `(createdAt, id)`, trước hết so `createdAt`; chỉ khi bằng nhau mới so id. Không dùng một điều kiện yêu cầu cả hai thuộc tính cùng nhỏ hơn như một phép thay thế.
+With the keyset `(createdAt, id)`, compare `createdAt` first; only on equality do you compare id. Do not use a condition requiring both properties to be simultaneously smaller as a substitute.
 
-### 4.1. Duyệt tiến với hai khóa giảm dần
+### 4.1. Forward traversal with two descending keys
 
-Sau cửa sổ đầu, mốc cuối là:
+After the first window, the last marker is:
 
 ```text
 lastCreatedAt = 2026-11-25T10:00:00Z
 lastId        = 106
 ```
 
-Với `createdAt DESC, id DESC`, điều kiện chọn phần sau mốc về mặt logic là:
+With `createdAt DESC, id DESC`, the logical condition selecting items after the marker is:
 
 ```text
 createdAt < lastCreatedAt
 OR (createdAt = lastCreatedAt AND id < lastId)
 ```
 
-Kết hợp đầy đủ với phạm vi:
+Combined completely with the scope:
 
 ```text
-tenantId = tenant đang xét
+tenantId = target tenant
 AND status = PAID
 AND (
     createdAt < lastCreatedAt
@@ -106,79 +106,79 @@ AND (
 )
 ```
 
-Query tiếp tục dùng thứ tự chuẩn và lấy tối đa ba kết quả, nên nhận `105, 104, 103`.
+The next query uses canonical order and takes at most three results, thus receiving `105, 104, 103`.
 
-Đây là mô hình logic, không phải một đoạn cú pháp phải chép nguyên vào mọi ngôn ngữ query. Module có hỗ trợ keyset sẽ chuyển vị trí và sort thành điều kiện phù hợp với store.
+This is a logical model, not a syntax snippet to copy verbatim into every query language. A module supporting keyset will translate the position and sort into a condition appropriate for the store.
 
-### 4.2. Các công thức dễ sai
+### 4.2. Common wrong formulas
 
-Chỉ dùng:
+Using only:
 
 ```text
 createdAt < lastCreatedAt
 ```
 
-sẽ bỏ `105` và `104` vì chúng có cùng thời gian với mốc `106`.
+skips `105` and `104` because they have the same timestamp as marker `106`.
 
-Dùng:
+Using:
 
 ```text
 createdAt <= lastCreatedAt
 ```
 
-có thể lấy lại `106` và những bản ghi cùng nhóm đã đọc.
+can re-fetch `106` and already-read records from the same group.
 
-Dùng:
+Using:
 
 ```text
 createdAt < lastCreatedAt AND id < lastId
 ```
 
-lại thêm một ràng buộc không đúng cho các nhóm thời gian khác. Một bản ghi cũ hơn vẫn thuộc phần sau dù id của nó không nhỏ hơn mốc, nếu cơ chế id và dữ liệu cho phép trường hợp đó.
+adds an invalid constraint for other timestamp groups. An older record still belongs after the marker even if its id is not smaller than the marker, should the id scheme and data allow that case.
 
-## 5. Chiều của từng Order quyết định dấu so sánh
+## 5. Each Order's direction determines the comparison operator
 
-Với một khóa đơn giản:
+For a single key:
 
-| Hướng sort chuẩn | Phần sau mốc khi duyệt tiến | Phần trước mốc khi duyệt lùi |
+| Canonical sort direction | After marker when moving forward | Before marker when moving backward |
 | --- | --- | --- |
-| `ASC` | Giá trị lớn hơn mốc | Giá trị nhỏ hơn mốc |
-| `DESC` | Giá trị nhỏ hơn mốc | Giá trị lớn hơn mốc |
+| `ASC` | Values greater than marker | Values less than marker |
+| `DESC` | Values less than marker | Values greater than marker |
 
-Với hai khóa `a`, `b`, điều kiện **phần sau mốc** là:
+For two keys `a`, `b`, the **after marker** condition is:
 
-| Sort chuẩn | Điều kiện logic |
+| Canonical sort | Logical condition |
 | --- | --- |
 | `a ASC, b ASC` | `a > A OR (a = A AND b > B)` |
 | `a DESC, b DESC` | `a < A OR (a = A AND b < B)` |
 | `a DESC, b ASC` | `a < A OR (a = A AND b > B)` |
 | `a ASC, b DESC` | `a > A OR (a = A AND b < B)` |
 
-Không thể nhìn khóa đầu là DESC rồi đảo mọi phép so sánh theo cùng một hướng nếu các khóa sau có hướng khác.
+You cannot look at the first key being DESC and flip all comparison operators in the same direction if subsequent keys have a different direction.
 
-Ví dụ `createdAt DESC, id ASC` vẫn có thể là một thứ tự đầy đủ, nhưng điều kiện tiếp tục trong nhóm cùng thời gian phải là `id > lastId`. Nó khác với ví dụ chính của bài.
+For example, `createdAt DESC, id ASC` can still be a total ordering, yet the continuation condition within the same-timestamp group must be `id > lastId`. That differs from this lesson's primary example.
 
-Khi có thêm nhiều khóa, nguyên tắc được mở rộng theo các nhánh: khóa trước bằng nhau rồi mới xét khóa tiếp theo. Cần dùng cơ chế keyset của module hoặc một implementation được kiểm chứng, thay vì ghép dấu tùy ý theo trực giác.
+When adding more keys, the rule extends across branches: preceding keys must be equal before considering the next key. Use the module's keyset mechanism or a verified implementation rather than piecing operators together by intuition.
 
-## 6. Mốc tiếp tục là loại trừ, không phải một phần tử cần đọc lại
+## 6. Continuation marker is exclusive, not an element to re-read
 
-Sau khi trả `108, 107, 106`, mốc cuối `106` đại diện phần đã đọc. Lần tiếp theo phải tìm sau nó, không đưa nó vào nội dung lần nữa trên dữ liệu không đổi.
+After returning `108, 107, 106`, the last marker `106` represents what was already read. The next pass must look after it, without including it in the content again on unchanged data.
 
-Dùng phép so sánh nghiêm ngặt theo bộ khóa giúp thể hiện điều đó. Khái niệm loại trừ mốc cũng ảnh hưởng cách chọn `ScrollPosition`: vị trí của phần tử đã đọc khác với trạng thái bắt đầu chưa đọc phần tử nào.
+Using strict comparisons over the keyset expresses that. The exclusive-marker concept also affects how `ScrollPosition` is chosen: the position of an already-read element differs from the initial state before reading any element.
 
-Với keyset, vị trí ban đầu có thể được tạo bằng:
+With keyset, the initial position can be created via:
 
 ```java
 ScrollPosition initial = ScrollPosition.keyset();
 ```
 
-Nó chưa chứa một bộ giá trị của một entity cuối nào. Không tự dùng timestamp hiện tại hoặc id `0` để giả làm vị trí ban đầu nếu hợp đồng không định nghĩa điều kiện đó.
+It does not yet hold the value set of any last entity. Do not use the current timestamp or id `0` yourself to fake an initial position unless the contract defines that condition.
 
-Mốc nên được lấy từ dữ liệu đã trả về sau mapping/độ chính xác của store, không phải dựng lại bằng một thời điểm mới hoặc một phép làm tròn khác.
+The marker should come from data returned after the store's mapping/precision rules, rather than being reconstructed with a fresh timestamp or a different rounding rule.
 
-## 7. Ví dụ duyệt tiến bằng Window
+## 7. Forward traversal example with Window
 
-Ví dụ dùng **Spring Data JPA** với bộ phiên bản, derived query và mapping đã xác nhận hỗ trợ keyset scrolling. `OrderStatus` là enum nghiệp vụ; phần cấu hình persistence và entity đầy đủ được lược bỏ.
+The example uses **Spring Data JPA** with a version set, derived query, and mapping confirmed to support keyset scrolling. `OrderStatus` is a business enum; full persistence configuration and entity details are omitted.
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -195,7 +195,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Vòng duyệt minh họa:
+Illustrative traversal loop:
 
 ```java
 ScrollPosition position = ScrollPosition.keyset();
@@ -223,301 +223,301 @@ while (true) {
 }
 ```
 
-`process(...)` là bước nghiệp vụ minh họa. Vị trí tiếp tục được lấy tại phần tử cuối thật sự trả về và xử lý, không phải từ một giá trị tự đoán theo id.
+`process(...)` is an illustrative business step. The continuation position is taken at the last element actually returned and processed, not from a value guessed by id.
 
-Cần kiểm tra window rỗng trước khi lấy chỉ số `size() - 1`. Không tạo lại `ScrollPosition.keyset()` trong mỗi vòng, vì như vậy có thể đọc lặp phần đầu.
+Check for an empty window before taking index `size() - 1`. Do not recreate `ScrollPosition.keyset()` inside every iteration, as that would re-read from the start.
 
-Ví dụ này thể hiện đường duyệt tiến. Không suy từ việc module chấp nhận chữ ký đó rằng mọi loại query khai báo, mọi store hoặc mọi chiều duyệt đều có cùng mức hỗ trợ.
+This example demonstrates the forward traversal path. Do not infer from a module accepting that signature that every query declaration style, every store, or every traversal direction has the same level of support.
 
-## 8. Duyệt lùi cần mốc đầu của cửa sổ hiện tại
+## 8. Backward traversal requires the first marker of the current window
 
-Với thứ tự chuẩn:
+With canonical order:
 
 ```text
 108, 107, 106 | 105, 104, 103 | 102, 101
 ```
 
-Nếu đang ở cửa sổ `105, 104, 103`:
+If currently on window `105, 104, 103`:
 
-- Đi tiếp dùng mốc cuối `103` để tìm phần sau.
-- Đi lùi dùng mốc đầu `105` để tìm phần trước.
+- Moving forward uses the last marker `103` to find what comes after.
+- Moving backward uses the first marker `105` to find what comes before.
 
-Lấy mốc cuối rồi chỉ đổi một cờ chiều có thể chọn sai miền hoặc lấy lại một phần cửa sổ hiện tại. Mốc và chiều phải được quyết định cùng nhau.
+Taking the last marker and only flipping a direction flag can select the wrong region or re-fetch part of the current window. Marker and direction must be decided together.
 
-Với sort `createdAt DESC, id DESC`, phần trước mốc `(anchorCreatedAt, anchorId)` có điều kiện logic:
+With sort `createdAt DESC, id DESC`, the region before marker `(anchorCreatedAt, anchorId)` has the logical condition:
 
 ```text
 createdAt > anchorCreatedAt
 OR (createdAt = anchorCreatedAt AND id > anchorId)
 ```
 
-Đó mới là **miền bản ghi trước mốc**. Để lấy cửa sổ liền kề gần nhất trong miền đó, còn phải chọn hướng lấy dữ liệu đúng.
+That only defines **the region of records before the marker**. To fetch the nearest adjacent window in that region, you also need to pick the right data-fetching direction.
 
-## 9. Tìm cửa sổ trước gần nhất không phải lấy đầu của toàn miền trước
+## 9. Finding the nearest preceding window is not taking the head of the entire prior region
 
-Giả sử đang ở cửa sổ cuối `102, 101`, muốn đi lùi một cửa sổ. Mốc đầu là `102`, thời điểm `09:50`.
+Suppose you are at the last window `102, 101` and want to move backward one window. The first marker is `102`, timestamp `09:50`.
 
-Miền trước mốc theo thứ tự chuẩn gồm:
+The region before the marker in canonical order consists of:
 
 ```text
 108, 107, 106, 105, 104, 103
 ```
 
-Nếu chọn ba phần tử đầu miền này theo sort DESC hiện tại, kết quả là `108, 107, 106`: ứng dụng nhảy về cửa sổ đầu, bỏ qua cửa sổ liền kề.
+If you take the first three elements of this region in the current DESC sort, the result is `108, 107, 106`: the application jumps back to the very first window, skipping the adjacent window.
 
-Một thuật toán lấy ngược thường làm:
+A reverse-fetching algorithm typically does:
 
-1. Chọn các bản ghi nằm trước mốc.
-2. Đảo hướng từng khóa để lấy những bản ghi gần mốc trước.
-3. Giới hạn số lượng cần lấy.
-4. Chuẩn hóa nội dung về thứ tự mà hợp đồng hiển thị đã công bố.
+1. Select records lying before the marker.
+2. Invert each key's direction to retrieve records closest to the marker first.
+3. Limit the number of items to fetch.
+4. Normalize the content back to the order published by the display contract.
 
-Trong ví dụ, query theo hướng lấy ngược `createdAt ASC, id ASC` nhận gần mốc nhất:
+In the example, querying in the reversed fetching direction `createdAt ASC, id ASC` receives the nearest items to the marker:
 
 ```text
 103, 104, 105
 ```
 
-Đưa nội dung đó về thứ tự chuẩn mới nhất trước cho:
+Putting that content back into newest-first canonical order yields:
 
 ```text
 105, 104, 103
 ```
 
-Đây là cửa sổ liền kề cần tìm.
+This is the adjacent window being sought.
 
-### Tách thuật toán minh họa khỏi hành vi module
+### Separating the illustrative algorithm from module behavior
 
-Một module có hỗ trợ backward keyset có thể đã đảo điều kiện, sort và chuẩn hóa nội dung trong implementation. Không áp dụng thêm một lần `reverse` chỉ vì đã đọc thuật toán trên.
+A module supporting backward keyset may already invert conditions, sorts, and normalize content inside its implementation. Do not apply another `reverse` merely because you read the algorithm above.
 
-Cần xác nhận API và thứ tự đầu ra của module/phiên bản đang dùng. Nếu ứng dụng tự viết adapter, adapter phải công bố rõ nội dung trả về luôn theo thứ tự chuẩn hay theo hướng đang lấy dữ liệu.
+Verify the API and output ordering of the module/version in use. If the application writes a custom adapter, the adapter must explicitly document whether returned content is always in canonical order or in the data-fetching direction.
 
-Duyệt lùi là một khả năng cần kiểm chứng riêng; có `Window` và `ScrollPosition` không tự chứng minh mọi backend hoặc nguồn query hỗ trợ hai chiều.
+Backward traversal is a capability that must be verified separately; having `Window` and `ScrollPosition` does not prove every backend or query source supports both directions.
 
-## 10. Phần tử dư để xác định tiếp tục không phải mốc đã trả
+## 10. Extra lookahead element for continuation check is not a returned marker
 
-Một implementation có thể lấy `N + 1` kết quả để biết còn phần tiếp theo, rồi chỉ công bố N phần tử nội dung.
+An implementation may fetch `N + 1` results to know whether more chunks follow, then publish only N content elements.
 
-Nếu lấy bốn entity cho cửa sổ size ba, phần tử dư chưa được trả cho caller. Dùng nó làm mốc tiếp tục có thể khiến lần sau bỏ qua chính entity chưa đọc đó.
+If four entities are fetched for a window of size three, the extra element has not been returned to the caller. Using it as the continuation marker can cause the next call to skip that unread entity itself.
 
-Mốc tiếp tục cần ứng với biên của **nội dung đã công bố**, theo chiều và thứ tự hợp đồng tương ứng.
+The continuation marker must correspond to the boundary of **published content**, according to the corresponding contract direction and order.
 
-Với một adapter tự triển khai lấy ngược, thứ tự các bước cũng quan trọng:
-
-```text
-Lấy N + 1 phần tử gần mốc theo hướng query ngược
-        |
-        v
-Xác định còn dữ liệu phía đó hay không
-        |
-        v
-Giữ N phần tử gần mốc để làm nội dung
-        |
-        v
-Đưa N phần tử về thứ tự hiển thị chuẩn
-```
-
-Đảo toàn bộ N + 1 rồi cắt sai phía có thể chọn một tập khác với cửa sổ liền kề mong muốn.
-
-Cờ `hasNext` của một cửa sổ cần được hiểu trong ngữ cảnh traversal mà module đang thực hiện. Khi ánh xạ thành nút “Tiếp” và “Trước” theo thứ tự chuẩn, không sao chép cờ hoặc token mà bỏ qua chiều hiện tại.
-
-## 11. Khóa phân biệt phải đúng phạm vi và đơn vị kết quả
-
-### 11.1. Duy nhất cục bộ chưa chắc đủ cho toàn truy vấn
-
-Một `localNumber` chỉ duy nhất trong từng tenant có thể phân định tốt khi query cố định một tenant. Nếu truy vấn nhiều tenant, cần thêm tenant hoặc một khóa toàn cục phù hợp.
-
-Nếu dùng composite id, bộ khóa hữu hiệu phải có đủ những thành phần để phân định kết quả theo mapping. Đừng chỉ chọn một thành phần thuận tiện rồi coi cả id đã được đại diện.
-
-### 11.2. Entity id có thể lặp trên kết quả join
-
-Nếu query trả từng dòng chi tiết của đơn, nhiều dòng có cùng `order.id`. Thêm order id vào cuối chưa phân định được các dòng đó.
-
-Cần xác định đơn vị scrolling:
-
-- Mỗi kết quả là một đơn: query và việc loại trùng phải đúng theo entity gốc.
-- Mỗi kết quả là một dòng chi tiết: cần khóa của dòng hoặc bộ khóa tương đương.
-- Mỗi kết quả là một nhóm tổng hợp: cần khóa phân định các nhóm.
-
-Distinct, grouping và projection ảnh hưởng đơn vị kết quả. Không dùng một công thức cursor của entity gốc cho một tập dòng khác mà chưa kiểm tra.
-
-### 11.3. Khóa tự bổ sung cũng phải được hiểu
-
-Một số implementation có thể bổ sung khóa định danh để hoàn thiện sort cho keyset. Dù vậy, người thiết kế cần biết bộ khóa **hiệu lực** gồm những gì để hiểu vị trí và projection.
-
-Không dựa vào một giả định chung rằng mọi module đều tự thêm id, hoặc tự serialize một cursor chỉ giữ timestamp trong khi implementation thực tế dùng nhiều thuộc tính.
-
-## 12. Projection, null và quy tắc so sánh
-
-### 12.1. Projection cần đủ khóa trích xuất vị trí
-
-Nếu sort theo `createdAt` và `id`, projection trực tiếp phải cung cấp những thuộc tính cần để module trích xuất keyset. Một kết quả chỉ có tên khách hàng không tự đủ thông tin cho mốc đó.
-
-Ứng dụng không nhất thiết phải hiển thị mọi khóa trên màn hình, nhưng tầng tạo cursor phải có cách hợp lệ để lấy và giữ chúng.
-
-Chuyển nội dung từ một Window đã hợp lệ sang DTO bằng cơ chế map container khác với việc ngay từ đầu query một projection thiếu khóa. Cần giữ metadata vị trí thay vì dựng lại cursor bằng thông tin đã bị lược bỏ.
-
-### 12.2. Null cần được xử lý theo khả năng cơ chế keyset
-
-Các công thức trong bài giả định khóa không null. Với SQL, so sánh thông thường và phép bằng với null không có cùng ngữ nghĩa như giá trị thông thường.
-
-Spring Data JPA keyset có yêu cầu non-null đối với các thuộc tính sort cần dùng. Không coi gợi ý null ordering trong `Sort` là một cách tự động loại bỏ giới hạn đó.
-
-Store khác có thể có semantics riêng cho null hoặc trường bị thiếu. Muốn hỗ trợ các trường hợp này, cần cơ chế được module hỗ trợ và kiểm chứng, không chỉ thêm một dấu OR chưa rõ ý nghĩa.
-
-### 12.3. Giá trị token phải giữ đúng kiểu và độ chính xác
-
-Mốc được đọc là một `Instant` theo độ chính xác lưu trữ thì cần được khôi phục tương ứng. Làm tròn sang giây trong token có thể làm rơi vị trí vào một nhóm khác.
-
-Id số cũng không được so sánh như chuỗi chỉ vì nó được truyền qua JSON. Thứ tự từ điển của chuỗi `"100"` và `"99"` khác với thứ tự số.
-
-Với chuỗi, collation hoặc so sánh không phân biệt hoa thường có thể coi những giá trị source khác nhau là bằng nhau. Khóa cuối cần thực sự phân định theo quy tắc comparator của store, không chỉ theo cách Java in giá trị.
-
-## 13. Một token tiếp tục gắn với toàn bộ ngữ cảnh traversal
-
-Ở mức thiết kế, vị trí tiếp tục cần được hiểu cùng những thông tin sau:
-
-| Thành phần | Vai trò |
-| --- | --- |
-| Bộ giá trị khóa tại biên | Xác định mốc tiếp tục |
-| Thứ tự và hướng từng khóa | Xác định phép so sánh |
-| Chiều duyệt | Chọn phần trước hay sau mốc |
-| Bộ lọc và phạm vi tenant | Giữ cùng tập dữ liệu logic |
-| Phiên bản hợp đồng nếu có | Giải thích token sau khi ứng dụng đổi quy tắc |
-
-Không nhất thiết nhúng tất cả thông tin thành văn bản công khai trong token; ứng dụng có thể quản lý một phần ở ngữ cảnh khác. Điều quan trọng là không chấp nhận một token như thể nó độc lập với query đã tạo ra nó.
-
-Ví dụ request đổi từ sort mới nhất sang tổng tiền cao nhất cần bắt đầu một lượt duyệt mới. Đổi tenant hoặc trạng thái cũng không nên tiếp tục từ một mốc cũ bằng cách giữ nguyên token.
-
-`ScrollPosition` là abstraction nội bộ của Commons, không tự định nghĩa định dạng cursor API ổn định cho mọi ứng dụng. Một cursor của backend khác cũng không tự chuyển được sang keyset của repository chỉ bằng một phép cast.
-
-Về mặt keyset, mốc là bộ giá trị so sánh. Nếu entity gốc bị xóa, bộ giá trị đã lưu vẫn có thể đủ để mô tả ranh giới logic; khả năng tiếp tục thực tế còn phụ thuộc adapter có cần tra lại entity hay không. Token chỉ giữ id rồi phụ thuộc lookup có thể có hành vi khác với token giữ đủ khóa.
-
-## 14. Thứ tự ổn định không bảo đảm lịch sử bất biến
-
-Bộ khóa đầy đủ giúp xác định thứ tự trên cùng dữ liệu. Nó không tự giữ nguyên tập kết quả giữa các request.
-
-Ví dụ khi đang đi tiếp:
-
-- Một entity mới đứng trước mốc có thể không xuất hiện trong phần tiếp theo.
-- Một entity chưa đọc đổi khóa để chuyển lên trước mốc có thể bị bỏ qua trong lượt duyệt đó.
-- Một entity đã đọc đổi khóa để chuyển xuống sau mốc có thể lại thuộc phần được chọn về sau.
-- Thay đổi trạng thái làm entity ra/vào predicate dù các khóa sort giữ nguyên.
-
-Do đó, đi lùi rồi đi tiến không tự đảm bảo trả lại đúng nội dung từng thấy trước đó khi dữ liệu đã thay đổi. Nếu sản phẩm cần lịch sử cửa sổ chính xác, có thể cần giữ nội dung, snapshot hoặc một cơ chế phiên bản phù hợp.
-
-Hạ tầng auditing có thể ghi thời gian tạo/cập nhật, nhưng không tự làm chúng duy nhất, bất biến theo mọi nghiệp vụ hoặc trở thành snapshot của toàn truy vấn.
-
-Đối với tác vụ xử lý, còn cần checkpoint và chính sách chạy lại thích hợp. Chỉ lưu cursor không chứng minh mỗi tác dụng nghiệp vụ đã được commit đúng một lần.
-
-## 15. Store quyết định cách thực hiện và chi phí
-
-Một bộ khóa logic đúng vẫn cần query và hạ tầng có khả năng thực thi:
-
-| Khía cạnh | Điều cần xác nhận |
-| --- | --- |
-| Loại scrolling | Offset hay keyset thực sự được dùng |
-| Nguồn query | Derived query, query chuỗi, native query hoặc API riêng có hỗ trợ hay không |
-| Chiều | Forward, backward và cách chuẩn hóa thứ tự đầu ra |
-| Mapping | Có đủ khóa, đúng kiểu và non-null theo yêu cầu |
-| Chỉ mục | Predicate và sort có thể được hỗ trợ hiệu quả không |
-| Tài nguyên | Kích thước cửa sổ, materialization và transaction |
-
-Không suy rằng query có keyset luôn rẻ. Store vẫn có thể phải xử lý filter, sort hoặc join tốn kém nếu query shape và chỉ mục không phù hợp.
-
-Ngược lại, việc dùng `Window` với offset không tự có cùng lợi ích truy cập như keyset. Commons mô tả hợp đồng kết quả và vị trí, còn thuật toán thực tế phải được xác nhận ở module.
-
-Ví dụ JPA trong bài không tự áp dụng nguyên vẹn sang MongoDB, JDBC, R2DBC hoặc một hệ tìm kiếm. Các API reactive/coroutine cũng cần kiểm tra hình dạng kết quả và vòng đời tiêu thụ theo module; không chỉ đổi wrapper Java.
-
-## 16. Kiểm thử thứ tự, khóa và hai chiều
-
-### 16.1. Dữ liệu phải tạo tie qua ranh giới cửa sổ
-
-Dùng tập ở phần 3 với size ba giúp xác nhận:
+For a custom reverse-fetching adapter, the order of steps also matters:
 
 ```text
-Tiến: 108,107,106 -> 105,104,103 -> 102,101
-Lùi từ cửa sổ cuối: 102,101 -> 105,104,103
+Fetch N + 1 elements near the marker in the reversed query direction
+        |
+        v
+Determine whether more data exists in that direction
+        |
+        v
+Keep N elements near the marker as the content
+        |
+        v
+Normalize the N elements back to canonical display order
 ```
 
-Không chỉ tạo timestamp khác nhau; nếu không có tie, cursor thiếu id vẫn có thể vượt qua toàn bộ test.
+Reversing all N + 1 and trimming from the wrong side can pick a different set than the desired adjacent window.
 
-### 16.2. Kiểm tra sequence, không chỉ tập hợp
+A window's `hasNext` flag must be understood within the traversal context the module is currently performing. When mapping to "Next" and "Previous" buttons in canonical order, do not copy flags or tokens while ignoring the current direction.
 
-Cần assert thứ tự nội dung của từng window và chuỗi ghép trên dữ liệu không đổi. Một phép so sánh Set bỏ qua đúng thông tin bài toán cần chứng minh.
+## 11. Tie-breaker keys must match the scope and result unit
 
-Nếu id do store cấp, expected result phải dùng định danh thật của fixture. Không ép id của ví dụ lý thuyết thành một giả định về thuật toán sinh id của backend.
+### 11.1. Local uniqueness may not suffice for the whole query
 
-### 16.3. Các trường hợp biên quan trọng
+A `localNumber` that is unique only within each tenant can disambiguate well when the query fixes a single tenant. If querying across multiple tenants, you need to include tenant or an appropriate global key.
 
-| Trường hợp | Điều cần chứng minh |
+If using a composite id, the effective keyset must have enough components to disambiguate results per the mapping. Do not pick just one convenient component and assume the whole id is represented.
+
+### 11.2. Entity id can repeat across joined results
+
+If a query returns individual order line items, multiple rows share the same `order.id`. Appending order id at the end does not disambiguate those rows.
+
+You must identify the scrolling unit:
+
+- Each result is one order: query and deduplication must align with the root entity.
+- Each result is one line item: you need the line item's key or an equivalent keyset.
+- Each result is an aggregate group: you need keys disambiguating the groups.
+
+Distinct, grouping, and projections affect the result unit. Do not apply a root-entity cursor formula to a different row set without checking.
+
+### 11.3. Auto-appended keys must still be understood
+
+Some implementations may append identifier keys to complete a sort for keyset. Even so, the designer needs to know what the **effective** keyset contains in order to understand positions and projections.
+
+Do not rely on a blanket assumption that every module automatically adds id, or serialize a cursor keeping only timestamp while the actual implementation uses multiple properties.
+
+## 12. Projections, nulls, and comparison rules
+
+### 12.1. Projections must have enough keys to extract positions
+
+If sorting by `createdAt` and `id`, a direct projection must supply the properties needed for the module to extract the keyset. A result containing only customer name does not provide enough information for that marker.
+
+The application does not necessarily have to display every key on screen, yet the cursor-building layer must have a valid way to obtain and retain them.
+
+Transforming content from an already-valid Window to a DTO via a container map operation differs from querying a projection missing keys from the start. Preserve position metadata instead of trying to rebuild a cursor from stripped-out information.
+
+### 12.2. Nulls must be handled per keyset mechanism capabilities
+
+The formulas in this lesson assume non-null keys. In SQL, ordinary comparisons and equality against null do not share the same semantics as ordinary values.
+
+Spring Data JPA keyset requires non-null on the sort properties being used. Do not treat null ordering hints in `Sort` as a way that automatically removes that limitation.
+
+Other stores may have their own semantics for null or missing fields. To support those cases, you need a mechanism supported and verified by the module, not just adding an unclear OR clause.
+
+### 12.3. Token values must preserve exact types and precision
+
+A marker read as an `Instant` at storage precision must be restored accordingly. Rounding to seconds in a token can drop the position into a different group.
+
+Numeric ids must also not be compared as strings simply because they are passed over JSON. Lexicographical order of strings `"100"` and `"99"` differs from numeric order.
+
+For strings, collation or case-insensitive comparisons may treat different source values as equal. The final key must genuinely disambiguate under the store's comparator rules, not merely how Java prints values.
+
+## 13. A continuation token is bound to the entire traversal context
+
+At the design level, a continuation position must be understood alongside the following information:
+
+| Component | Role |
 | --- | --- |
-| Vị trí ban đầu | Không bỏ phần tử đầu, không dùng một mốc giả |
-| Tiếp tục từ cuối window | Không lặp mốc và không bỏ phần còn lại của nhóm tie |
-| Window rỗng | Không gọi `positionAt(-1)` |
-| Cửa sổ cuối ngắn | Dừng đúng sau phần tử cuối |
-| Tổng vừa đủ một bội của size | Không suy còn dữ liệu chỉ vì nội dung đủ size |
-| Sort hỗn hợp ASC/DESC | Mỗi khóa dùng đúng dấu khi tiếp tục |
-| Lùi từ cửa sổ thứ ba | Nhận cửa sổ liền kề, không nhảy về phần đầu của toàn miền trước |
-| Projection | Có đủ khóa để tạo vị trí |
-| Token khác filter hoặc sort | Được xử lý theo chính sách khởi đầu/kiểm tra hợp đồng |
-| Dữ liệu thay đổi | Hành vi phù hợp mức nhất quán đã công bố |
+| Boundary key value set | Defines the continuation marker |
+| Order and direction of each key | Defines comparison operators |
+| Traversal direction | Selects before or after the marker |
+| Filter and tenant scope | Keeps the same logical dataset |
+| Contract version if any | Interprets tokens after the application changes rules |
 
-Nếu kiểm tra N + 1, cần xác nhận phần tử dư không bị dùng làm biên đã xử lý. Nếu module đã chuẩn hóa nội dung backward, kiểm tra adapter không đảo lần nữa.
+You do not necessarily have to embed all information as plaintext inside the token; the application may manage part of it in other context. What matters is never accepting a token as if it were independent of the query that produced it.
 
-Kiểm tra repository thật chứng minh query/mapping/position được module giải quyết. Mock có thể phục vụ kiểm tra chính sách API nhưng không chứng minh store thực hiện đúng keyset hoặc hỗ trợ backward.
+For example, a request switching from newest sort to highest total amount must start a new traversal pass. Changing tenant or status should also not continue from an old marker by keeping the same token.
 
-## 17. Lỗi thường gặp và hướng chỉnh
+`ScrollPosition` is an internal Commons abstraction and does not define a stable API cursor format for every application. A cursor from another backend cannot be turned into a repository keyset simply by a cast either.
 
-| Biểu hiện | Nguyên nhân có thể có | Hướng điều chỉnh |
+In keyset terms, a marker is a set of comparison values. If the original entity is deleted, the stored value set can still suffice to describe the logical boundary; actual continuation capability still depends on whether the adapter needs to look up the entity again. A token holding only id and relying on a lookup can behave differently from a token holding the full keyset.
+
+## 14. Stable ordering does not guarantee an immutable history
+
+A complete keyset determines ordering on the same data. It does not freeze the result set across requests.
+
+For example, while moving forward:
+
+- A new entity placed before the marker will not appear in the continuation.
+- An unread entity whose sort key changes to move before the marker may be skipped in that pass.
+- An already-read entity whose sort key changes to move after the marker may belong to a later fetched chunk.
+- Status changes move an entity into or out of the predicate even if sort keys remain unchanged.
+
+Therefore, moving backward and then forward does not automatically guarantee returning the exact content seen earlier when data has changed. If the product requires exact window history, it may need to retain content, snapshots, or an appropriate versioning mechanism.
+
+Auditing infrastructure can record creation/update timestamps, yet does not automatically make them unique, immutable under all business operations, or a snapshot of the entire query.
+
+For processing tasks, appropriate checkpoints and rerun policies are also needed. Saving a cursor alone does not prove every business side effect was committed exactly once.
+
+## 15. The store determines implementation and cost
+
+A logically sound keyset still needs a query and infrastructure capable of executing it:
+
+| Aspect | What to confirm |
+| --- | --- |
+| Scrolling type | Whether offset or keyset is actually used |
+| Query source | Whether derived queries, string queries, native queries, or custom APIs support it |
+| Direction | Forward, backward, and how output order is normalized |
+| Mapping | Whether all keys exist, have the right types, and are non-null as required |
+| Indexes | Whether predicate and sort can be served efficiently |
+| Resources | Window size, materialization, and transactions |
+
+Do not assume a query with keyset is always cheap. The store may still have to process costly filters, sorts, or joins if query shape and indexes do not align.
+
+Conversely, using `Window` with offset does not automatically share the same access benefits as keyset. Commons describes the result and position contract, while the actual algorithm must be verified in the module.
+
+The JPA examples in this lesson do not apply verbatim to MongoDB, JDBC, R2DBC, or a search engine. Reactive/coroutine APIs also require checking result shape and consumption lifecycle per module, not just swapping Java wrappers.
+
+## 16. Testing ordering, keys, and bidirectional traversal
+
+### 16.1. Data must create ties across window boundaries
+
+Using the dataset in section 3 with size three helps verify:
+
+```text
+Forward: 108,107,106 -> 105,104,103 -> 102,101
+Backward from last window: 102,101 -> 105,104,103
+```
+
+Do not generate only distinct timestamps; without ties, a cursor missing id could still pass every test.
+
+### 16.2. Assert sequences, not just sets
+
+Assert the ordered content of each window and the concatenated sequence on unchanged data. A Set comparison discards the exact information the test needs to prove.
+
+If ids are generated by the store, expected results must use the fixture's real identifiers. Do not force theoretical example ids into an assumption about the backend's id generation algorithm.
+
+### 16.3. Important edge cases
+
+| Case | What to prove |
+| --- | --- |
+| Initial position | Does not drop the first element, does not use a fake marker |
+| Continuing from end of window | Does not duplicate marker and does not drop the rest of a tie group |
+| Empty Window | Does not call `positionAt(-1)` |
+| Short final window | Stops cleanly after the last element |
+| Total is an exact multiple of size | Does not infer more data merely because content fills size |
+| Mixed ASC/DESC sort | Each key uses the right operator when continuing |
+| Stepping back from third window | Receives adjacent window, does not jump to start of whole prior region |
+| Projection | Has enough keys to build position |
+| Token with different filter or sort | Handled per initialization/contract-validation policy |
+| Mutating data | Behavior matches the documented consistency level |
+
+If testing N + 1, verify the extra element is not used as the processed boundary. If the module already normalizes backward content, check that the adapter does not reverse it again.
+
+Testing a real repository proves query/mapping/position are resolved by the module. Mocks can serve API policy tests, yet do not prove the store executes keyset properly or supports backward traversal.
+
+## 17. Common mistakes and fixes
+
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Bỏ các đơn cùng timestamp với mốc cuối | Cursor hoặc predicate chỉ có thời gian | Dùng đủ bộ khóa phân định |
-| Lặp entity ở đầu cửa sổ tiếp theo | Dùng điều kiện bao gồm mốc đã đọc | Giữ ngữ nghĩa exclusive phù hợp |
-| Mixed sort cho kết quả sai | Đảo tất cả dấu theo một hướng duy nhất | Xây so sánh theo hướng từng Order |
-| Duyệt lùi bị lặp một phần cửa sổ hiện tại | Dùng mốc cuối thay vì mốc đầu phù hợp | Chọn anchor cùng chiều duyệt |
-| Duyệt lùi nhảy về cửa sổ đầu | Chọn đầu của toàn miền trước theo sort chuẩn | Lấy phần gần mốc bằng thuật toán ngược đúng |
-| Backward trả nội dung đảo không mong muốn | Adapter đảo thêm sau khi module đã chuẩn hóa | Xác nhận hợp đồng thứ tự đầu ra |
-| Bỏ một entity chưa hiển thị | Dùng phần tử dư N + 1 làm cursor | Lấy mốc từ nội dung đã công bố |
-| Không tạo được keyset | Thiếu khóa, null hoặc mapping không phù hợp | Đối chiếu projection và điều kiện module |
-| Token đúng định dạng nhưng sai kết quả | Đổi filter, tenant, sort hoặc kiểu khóa | Giữ và kiểm tra ngữ cảnh traversal |
+| Drops orders sharing the last marker's timestamp | Cursor or predicate has only timestamp | Use complete tie-breaking keyset |
+| Repeats entity at start of next window | Condition includes already-read marker | Keep appropriate exclusive semantics |
+| Mixed sort gives wrong results | Flips all operators in a single direction | Build comparisons per each Order's direction |
+| Backward traversal repeats part of current window | Uses last marker instead of appropriate first marker | Pick anchor aligned with traversal direction |
+| Backward traversal jumps to first window | Selects head of entire prior region in canonical sort | Fetch near marker with proper reverse algorithm |
+| Backward returns unexpectedly reversed content | Adapter reverses again after module already normalized | Confirm output ordering contract |
+| Skips an unshown entity | Uses N + 1 lookahead element as cursor | Take marker from published content |
+| Cannot create keyset | Missing key, null, or unsuitable mapping | Check projection and module requirements |
+| Well-formed token produces wrong results | Changed filter, tenant, sort, or key type | Retain and validate traversal context |
 
-## 18. Bài tập phân tích
+## 18. Analysis exercises
 
-### Bài 1: Cursor chỉ có timestamp
+### Exercise 1: Timestamp-only cursor
 
-Window đầu là `108, 107, 106`, mốc thời gian cuối là `10:00`. Query sau dùng `createdAt < 10:00`.
+The first window has ids 108, 107, 106, with last timestamp `10:00`. The next query uses `createdAt < 10:00`.
 
-**Phân tích:** `105` và `104` cùng thời điểm bị bỏ. Cần bộ khóa `(createdAt, id)` và nhánh so sánh id khi thời gian bằng nhau.
+**Analysis:** `105` and `104` at the same timestamp are dropped. You need keyset `(createdAt, id)` and an id comparison branch when timestamps are equal.
 
-### Bài 2: Forward trong thứ tự giảm dần
+### Exercise 2: Forward in descending order
 
-Danh sách mới nhất trước dùng `createdAt DESC, id DESC`. Duyệt tiến cần tăng hay giảm giá trị khóa?
+A newest-first list uses `createdAt DESC, id DESC`. Should forward traversal increase or decrease key values?
 
-**Phân tích:** phần sau mốc có thời gian nhỏ hơn, hoặc cùng thời gian và id nhỏ hơn. Forward là chiều đi trong thứ tự chuẩn, không phải tăng giá trị số.
+**Analysis:** Items after the marker have smaller timestamps, or the same timestamp and smaller ids. Forward is the direction along canonical order, not increasing numeric values.
 
-### Bài 3: Mixed sort
+### Exercise 3: Mixed sort
 
-Sort đổi thành `createdAt DESC, id ASC`.
+The sort changes to `createdAt DESC, id ASC`.
 
-**Gợi ý:** điều kiện tiến là `createdAt < T OR (createdAt = T AND id > I)`. Không dùng lại nhánh `id < I` của ví dụ hai khóa giảm dần.
+**Hint:** The forward condition is `createdAt < T OR (createdAt = T AND id > I)`. Do not reuse the `id < I` branch from the two-descending-keys example.
 
-### Bài 4: Cửa sổ trước gần nhất
+### Exercise 4: Nearest preceding window
 
-Đang ở `102, 101`, phần trước mốc có sáu entity. Nếu sort DESC rồi lấy ba phần tử đầu, có nhận được cửa sổ liền kề không?
+Currently at `102, 101`, the region before the marker has six entities. If you sort DESC and take the first three elements, do you get the adjacent window?
 
-**Phân tích:** không; sẽ nhận `108, 107, 106`. Cần lấy gần mốc theo chiều ngược rồi chuẩn hóa thứ tự để nhận `105, 104, 103`, hoặc dùng cơ chế backward đã được module hỗ trợ và kiểm chứng.
+**Analysis:** No; you will get `108, 107, 106`. You must fetch near the marker in reverse direction and normalize the order to get `105, 104, 103`, or use a backward mechanism supported and verified by the module.
 
-### Bài 5: Đi lùi có trả đúng lịch sử không?
+### Exercise 5: Does going backward restore exact history?
 
-Một entity đổi thời điểm sort sau khi caller đi tới cửa sổ tiếp theo rồi quay lại.
+An entity changes its sort timestamp after the caller advances to the next window and then goes back.
 
-**Phân tích:** cursor và thứ tự đầy đủ không tự giữ lịch sử cũ. Nếu sản phẩm cần quay lại đúng nội dung đã thấy, cần thêm một cơ chế phù hợp thay vì hứa snapshot từ keyset đơn thuần.
+**Analysis:** Cursors and full ordering do not retain old history on their own. If the product requires returning to exact previously seen content, add an appropriate mechanism rather than promising snapshots from keyset alone.
 
-## 19. Các điểm cần nhớ
+## 19. Key takeaways
 
-- Scrolling cần một thứ tự đầy đủ, mốc đủ khóa và chiều duyệt rõ ràng; timestamp riêng lẻ thường không đủ.
-- ASC/DESC là hướng của từng khóa, còn forward/backward là quan hệ trước/sau mốc trong thứ tự chuẩn.
-- Duyệt tiến thường dùng biên cuối, duyệt lùi dùng biên đầu; chọn miền trước còn cần lấy đúng phần gần mốc.
-- Cursor phải dựa trên nội dung đã trả, giữ kiểu và độ chính xác, không dùng phần tử dư để bỏ qua dữ liệu chưa đọc.
-- Projection, null, collation, đơn vị kết quả và khả năng module quyết định bộ khóa có dùng được hay không.
-- Thứ tự ổn định và keyset không tự tạo snapshot; sự thay đổi dữ liệu và chính sách tiếp tục phải được thiết kế riêng.
+- Scrolling requires a complete ordering, a marker with sufficient keys, and a clear traversal direction; a timestamp alone is usually not enough.
+- ASC/DESC is the direction of each key, whereas forward/backward is the before/after relation relative to a marker in canonical order.
+- Forward traversal usually uses the last boundary, backward traversal uses the first boundary; selecting the prior region also requires fetching the part closest to the marker.
+- Cursors must be based on returned content, preserving types and precision, without using lookahead elements to skip unread data.
+- Projections, nulls, collation, result unit, and module capabilities determine whether a keyset is usable.
+- Stable ordering and keyset do not create a snapshot on their own; data mutations and continuation policies must be designed separately.

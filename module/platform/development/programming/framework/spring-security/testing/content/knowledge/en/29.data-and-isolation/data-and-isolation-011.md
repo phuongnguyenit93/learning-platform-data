@@ -1,80 +1,80 @@
-# Lựa chọn reset dữ liệu hoặc tạo context mới theo ranh giới cần cô lập
+# Choosing Between Data Reset and Creating a Fresh Context Based on the Isolation Boundary
 
-Trong chương **Dữ liệu và cô lập** của module **SPRING_SECURITY_TESTING**, chúng ta kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Khi dùng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` hoặc JWT/OAuth2/OIDC giả lập để kiểm tra yêu cầu được phép hay bị từ chối, một bài test chỉ đáng tin nếu kết quả **không phụ thuộc vào test chạy trước đó**.
+In the **Data and Isolation** chapter of the **SPRING_SECURITY_TESTING** module, we verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. When using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, or mock JWT/OAuth2/OIDC to verify allowed or denied requests, a test is trustworthy only if its outcome **does not depend on whichever test ran before it**.
 
-Một lỗi điển hình: test A tạo báo cáo cho tenant A, test B gửi request với danh tính tenant B và mong `403` hoặc `404`; nhưng test B chỉ PASS khi chạy một mình vì dữ liệu tenant A đã bị test trước ghi đè. Một lỗi khác: test thay đổi cấu hình bảo mật trong một singleton/cache rồi test tiếp theo nhận role, principal hoặc kết quả authorization cũ. Cả hai đều là **rò rỉ trạng thái**, nhưng không thể xử lý giống nhau.
+A classic bug: test A creates a report for tenant A, test B sends a request with tenant B's identity expecting `403` or `404`; yet test B passes only when run alone because tenant A's data was overwritten by an earlier test. Another bug: a test alters security configuration inside a singleton/cache and the next test sees stale roles, principals, or authorization outcomes. Both are **state leaks**, yet they cannot be solved the same way.
 
-Quy tắc trọng tâm của bài học là **cô lập đúng lớp sở hữu trạng thái**. Nếu vấn đề chỉ là dữ liệu database, hãy rollback hoặc dọn dữ liệu; nếu vấn đề là session, hãy tạo session/request độc lập; nếu vấn đề nằm trong bean hoặc cấu hình của `ApplicationContext` dùng chung, hãy reset thành phần liên quan hoặc tạo context mới một cách có chủ đích. `@DirtiesContext` là công cụ hữu ích nhưng không nên là phản xạ mặc định cho mọi test thất bại.
+The core rule of this lesson is to **isolate at the exact layer that owns the state**. If the issue is purely database data, roll back or clean up the data; if the issue is session state, create independent sessions/requests; if the issue lies in a bean or configuration of a shared `ApplicationContext`, reset the relevant component or intentionally create a fresh context. `@DirtiesContext` is a useful tool, yet should not be the knee-jerk reaction to every failing test.
 
-## 1. Bốn ranh giới trạng thái dễ bị nhầm lẫn
+## 1. Four Commonly Confused State Boundaries
 
 ```mermaid
 flowchart TD
-    A["Test bảo mật HTTP"] --> B["Request / Authentication / Session"]
-    A --> C["Dữ liệu database / transaction"]
+    A["HTTP security test"] --> B["Request / Authentication / Session"]
+    A --> C["Database data / transaction"]
     A --> D["Spring ApplicationContext / singleton / cache"]
-    A --> E["Dịch vụ ngoài / queue / file / token store"]
-    B --> F["Request mới hoặc session mới; dọn SecurityContext"]
-    C --> G["Rollback hoặc reset/seed dữ liệu"]
-    D --> H["Reset state bean hoặc @DirtiesContext"]
-    E --> I["Test double và cleanup tài nguyên riêng"]
+    A --> E["External service / queue / file / token store"]
+    B --> F["Fresh request or session; clear SecurityContext"]
+    C --> G["Rollback or reset/seed data"]
+    D --> H["Reset bean state or @DirtiesContext"]
+    E --> I["Test doubles and dedicated resource cleanup"]
 ```
 
-| Ranh giới | Ví dụ trạng thái thay đổi | Cách cô lập thường phù hợp | Khi nào không đủ? |
+| Boundary | Example Mutated State | Typical Suitable Isolation | When Is It Insufficient? |
 | --- | --- | --- | --- |
-| **Request / danh tính** | Header Bearer, `SecurityContext`, CSRF, session cookie, `MockHttpSession` | Dựng request mới, dùng `mockUser()`/`jwt()` riêng từng test; không tái sử dụng session tùy tiện | Khi ứng dụng lưu phiên hoặc token ngoài request |
-| **Transaction / database** | Hàng dữ liệu báo cáo, owner ID, tenant ID, bảng phân quyền | `@Transactional` rollback, `@Sql` seed/cleanup, repository cleanup có kiểm soát | Khi dữ liệu được commit ở transaction khác hoặc server thread khác |
-| **Spring context** | Singleton mutable, bean cache, property động, filter chain được thay đổi | Reset bean/cache hoặc `@DirtiesContext` nếu thực sự phải hủy context | Context mới không tự xóa database ngoài, queue hay file |
-| **Hệ thống ngoài** | Mock HTTP server, Redis, message broker, object storage, OAuth2 test server | Reset fixture/namespace riêng; dọn side effect tại hệ thống tương ứng | Spring rollback chỉ áp dụng cho tài nguyên tham gia transaction đó |
+| **Request / identity** | Bearer header, `SecurityContext`, CSRF, session cookie, `MockHttpSession` | Build a fresh request, use per-test `mockUser()`/`jwt()`; never reuse sessions arbitrarily | When the app persists sessions or tokens outside the request |
+| **Transaction / database** | Report rows, owner ID, tenant ID, permission tables | `@Transactional` rollback, `@Sql` seed/cleanup, controlled repository cleanup | When data commits in another transaction or another server thread |
+| **Spring context** | Mutable singletons, bean caches, dynamic properties, mutated filter chain | Reset bean/cache or `@DirtiesContext` if context destruction is truly required | A fresh context does not automatically wipe an external database, queue, or file |
+| **External system** | Mock HTTP server, Redis, message broker, object storage, OAuth2 test server | Dedicated fixture/namespace reset; clean side effects in that system | Spring rollback applies only to resources enlisted in that transaction |
 
-**Tư duy lựa chọn:** không hỏi ngay “có nên thêm `@DirtiesContext` không?”, mà hỏi “trạng thái nào làm test B biết việc test A vừa chạy?”. Câu trả lời quyết định giải pháp.
+**Selection mindset:** do not immediately ask "should I add `@DirtiesContext`?"; instead ask "which state let test B know test A just ran?". The answer determines the fix.
 
-## 2. Spring Test cache ApplicationContext để làm gì?
+## 2. Why Does Spring Test Cache the `ApplicationContext`?
 
-Spring Test thường **cache và tái sử dụng `ApplicationContext`** giữa các test có cùng bộ khóa cấu hình. Điều này tiết kiệm thời gian khởi động context, tạo datasource, chạy auto-configuration và xây dựng `SecurityFilterChain`.
+Spring Test commonly **caches and reuses the `ApplicationContext`** across tests sharing the same configuration cache key. This saves time booting the context, creating datasources, running auto-configuration, and building `SecurityFilterChain`.
 
-Ví dụ hai test class cùng `@SpringBootTest`, cùng profile và cùng cấu hình có thể nhận một context được cache. Điều này là bình thường và thường đáng giữ. Mỗi request của `MockMvc` có thể độc lập mà các bean trong context vẫn là **cùng instance singleton**.
+For instance, two test classes with the same `@SpringBootTest`, profiles, and configuration can share one cached context. That is normal and usually worth keeping. Each `MockMvc` request can remain independent while beans inside the context remain **the same singleton instances**.
 
-Những thành phần có thể tạo khóa cache khác nhau gồm cấu hình class, active profiles, property sources, context customizers và một số cấu hình test khác. Đổi `@ActiveProfiles("test")` sang một profile khác có thể dẫn tới context riêng theo khóa, nhưng **không có nghĩa database thật hoặc token store cũng tự tách biệt**.
+Elements that produce distinct cache keys include configuration classes, active profiles, property sources, context customizers, and certain other test settings. Switching `@ActiveProfiles("test")` to another profile can yield a separate context by cache key, yet **does not mean the real database or token store is automatically separated**.
 
 ```text
 Test class A --------\
-                      > ApplicationContext #1 --- Singleton/cache chung
+                      > ApplicationContext #1 --- Shared singletons/caches
 Test class B --------/
 
-Test class C (config khác) --> ApplicationContext #2
+Test class C (different config) --> ApplicationContext #2
 
-Database ngoài / Redis / broker:
-    Có thể vẫn dùng chung cho cả #1 và #2!
+External database / Redis / broker:
+    May still be shared across both #1 and #2!
 ```
 
-Nếu test thay nội dung một bảng, không cần nạp lại toàn bộ Spring context. Nếu test thay hẳn trạng thái của bean không thể reset hoặc cơ chế security bị tái cấu hình bằng cách mutate object được chia sẻ, context mới có thể phù hợp — nhưng phải hiểu chi phí.
+If a test modifies a table's contents, there is no need to reload the entire Spring context. If a test alters a bean's non-resettable state or mutates shared security configuration objects, a fresh context may fit—provided you understand the cost.
 
-## 3. Cây quyết định: rollback, reset dữ liệu hay context mới?
+## 3. Decision Tree: Rollback, Data Reset, or Fresh Context?
 
 ```mermaid
 flowchart TD
-    A{"Test rò trạng thái gì?"} -->|Chỉ dữ liệu trong transaction test| B["Dùng @Transactional rollback"]
-    A -->|DB commit ngoài transaction test| C["Seed/cleanup với @Sql hoặc fixture riêng"]
-    A -->|Session / SecurityContext| D["Tạo request/session mới; dọn context"]
-    A -->|Mutable singleton / cache| E{"Reset được an toàn?"}
-    E -->|Có| F["reset/clear bean ở BeforeEach hoặc AfterEach"]
-    E -->|Không| G["@DirtiesContext và dựng lại context"]
-    A -->|Dịch vụ ngoài| H["Reset ở test server / namespace / broker"]
-    C --> I["Không mặc định @DirtiesContext"]
-    G --> J["Không mặc định xóa được DB ngoài"]
+    A{"What state is leaking?"} -->|Only data inside test transaction| B["Use @Transactional rollback"]
+    A -->|DB commits outside test transaction| C["Seed/cleanup via @Sql or dedicated fixtures"]
+    A -->|Session / SecurityContext| D["Create fresh request/session; clear context"]
+    A -->|Mutable singleton / cache| E{"Can it be safely reset?"}
+    E -->|Yes| F["reset/clear bean in BeforeEach or AfterEach"]
+    E -->|No| G["@DirtiesContext and rebuild context"]
+    A -->|External service| H["Reset in test server / namespace / broker"]
+    C --> I["Do not default to @DirtiesContext"]
+    G --> J["Do not assume external DB is wiped"]
 ```
 
-Hai tiêu chí giúp chọn phương án:
+Two criteria guide the choice:
 
-1. **Độ rộng thay đổi:** dữ liệu chỉ thuộc một test, hay có tác động đến toàn bộ bean/chain/khóa cấu hình?
-2. **Phạm vi transaction thực tế:** code chạy trên cùng thread/transaction do Spring Test mở, hay ở servlet server thật, async executor, `REQUIRES_NEW` hoặc một nguồn dữ liệu khác?
+1. **Blast radius of change:** is the data confined to a single test, or does it affect whole beans, filter chains, or config keys?
+2. **Actual transaction scope:** does code run on the same thread/transaction opened by Spring Test, or on a real servlet server, async executor, `REQUIRES_NEW`, or another data source?
 
-Test về **phân quyền theo dữ liệu** thường cần seed chính xác rồi cleanup database. Test về **biến đổi cấu hình security** hoặc bean singleton không thể hoàn nguyên mới thường cân nhắc context mới.
+Tests for **data-driven authorization** normally need precise seeding and database cleanup. Tests **mutating security configuration** or non-reversible singleton beans typically warrant a fresh context.
 
-## 4. Dùng rollback khi mọi thao tác thật sự cùng transaction
+## 4. Use Rollback When All Operations Truly Share One Transaction
 
-Với test repository/service trực tiếp, Spring Test hỗ trợ transaction dành cho test. Nếu được quản lý bằng một `PlatformTransactionManager` và không commit thủ công, transaction test có thể được rollback sau mỗi method:
+For direct repository/service tests, Spring Test supports test-managed transactions. When managed by a `PlatformTransactionManager` and not manually committed, the test transaction rolls back after each method:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -90,11 +90,11 @@ class ReportRepositoryIsolationTest {
     ReportRepository reports;
 
     @Test
-    void truyVanChiTraVeDuLieuCuaTenantDuocChon() {
+    void queryReturnsOnlyDataForSelectedTenant() {
         ReportRecord a = reports.saveAndFlush(
-                new ReportRecord("tenant-a", "alice", "Báo cáo A"));
+                new ReportRecord("tenant-a", "alice", "Report A"));
         ReportRecord b = reports.saveAndFlush(
-                new ReportRecord("tenant-b", "bob", "Báo cáo B"));
+                new ReportRecord("tenant-b", "bob", "Report B"));
 
         assertThat(reports.findByIdAndTenantId(
                 a.getId(), "tenant-a")).isPresent();
@@ -104,23 +104,23 @@ class ReportRepositoryIsolationTest {
 }
 ```
 
-Ví dụ giả định `ReportRecord` là entity JPA và `ReportRepository` có method `findByIdAndTenantId(Long id, String tenantId)`. `@DataJpaTest` mặc định tạo test có transaction và rollback theo cấu hình thường dùng, nên dữ liệu thêm trong test không tồn tại sau khi transaction test kết thúc.
+This example assumes `ReportRecord` is a JPA entity and `ReportRepository` defines `findByIdAndTenantId(Long id, String tenantId)`. `@DataJpaTest` defaults to transactional tests with rollback in typical configurations, so rows inserted in the test vanish once the test transaction ends.
 
-### Điều rollback không bảo đảm
+### What Rollback Does Not Guarantee
 
-- Code mở transaction mới bằng `REQUIRES_NEW` có thể commit độc lập, nằm ngoài rollback của transaction test.
-- Code gọi dịch vụ ngoài hoặc ghi queue/file không thuộc transaction JPA sẽ không tự rollback.
-- Khi test gửi HTTP qua `@SpringBootTest(webEnvironment = RANDOM_PORT)`, server chạy ở thread khác; transaction test của client **không** bao trùm transaction request server.
-- Tác vụ `@Async`, `CompletableFuture` hay worker tự quản lý có thể chạy ngoài transaction test.
-- Một số test ghi dữ liệu ở lifecycle method trước thời điểm transaction test được mở; phải kiểm tra quy tắc callback của Spring Test.
+- Code opening a new transaction via `REQUIRES_NEW` commits independently, outside the test transaction's rollback.
+- Code calling external services or writing to queues/files outside the JPA transaction does not roll back automatically.
+- When tests send HTTP via `@SpringBootTest(webEnvironment = RANDOM_PORT)`, the server runs on another thread; the client test transaction does **not** wrap the server request transaction.
+- `@Async` tasks, `CompletableFuture`, or self-managed workers can execute outside the test transaction.
+- Some tests write data in lifecycle callbacks running before the test transaction opens; verify Spring Test callback rules.
 
-Không nên chỉ thêm `@Transactional` vào class rồi tuyên bố mọi side effect đã được cô lập. Hãy xác định chính xác transaction nào chứa việc ghi.
+Never just slap `@Transactional` onto a class and declare all side effects isolated. Identify the exact transaction containing each write.
 
-## 5. Khi kiểm thử HTTP thay đổi database: seed và cleanup rõ ràng
+## 5. When HTTP Tests Modify the Database: Explicit Seeding and Cleanup
 
-Với bài test `MockMvc` có request tạo/sửa dữ liệu, cách dễ kiểm chứng là **chuẩn bị tập dữ liệu cố định và dọn lại trước/sau mỗi method**. Có thể dùng `@Sql` với `statements` ngay trong test mà không cần tạo file SQL phụ.
+For `MockMvc` tests making data-mutating requests, a straightforward approach is **seeding a fixed dataset and cleaning before/after each method**. You can use `@Sql` with inline `statements` right inside the test without creating extra SQL files.
 
-Ví dụ giả định bảng `report_record(id, tenant_id, owner_id, title)` và endpoint `GET /api/tenants/{tenantId}/reports/{id}` đã áp dụng kiểm tra role/scope và ràng buộc dữ liệu theo tenant:
+The example assumes a `report_record(id, tenant_id, owner_id, title)` table and a `GET /api/tenants/{tenantId}/reports/{id}` endpoint enforcing role/scope checks and tenant-scoped data constraints:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -164,7 +164,7 @@ class ReportTenantIsolationHttpTest {
     MockMvc mockMvc;
 
     @Test
-    void tenantA_xemBaoCaoCuaMinh() throws Exception {
+    void tenantA_readsOwnReport() throws Exception {
         mockMvc.perform(get("/api/tenants/tenant-a/reports/91001")
                 .with(jwt().jwt(token -> token
                     .subject("alice")
@@ -175,7 +175,7 @@ class ReportTenantIsolationHttpTest {
     }
 
     @Test
-    void tenantA_khongDuocDocDuLieuTenantB() throws Exception {
+    void tenantA_cannotReadTenantBData() throws Exception {
         mockMvc.perform(get("/api/tenants/tenant-b/reports/91002")
                 .with(jwt().jwt(token -> token
                     .subject("alice")
@@ -187,15 +187,15 @@ class ReportTenantIsolationHttpTest {
 }
 ```
 
-**Tiền đề:** endpoint đang áp dụng đúng quy tắc ví dụ — token có `SCOPE_reports.read`, nhưng chỉ được yêu cầu dữ liệu của `tenant_id` tương ứng. Nếu API cố tình dùng `404` để che giấu tài nguyên của tenant khác, thay assertion `403` bằng `404` theo hợp đồng ứng dụng; **không được** trả dữ liệu tenant B. Test trên giả lập JWT authentication bằng `jwt()` để tập trung vào role/claim và database; nó không xác minh chữ ký hoặc tính hợp lệ của Bearer token thật.
+**Premise:** the endpoint enforces the example's rule—the token holds `SCOPE_reports.read`, yet may only request data matching its `tenant_id`. If the API intentionally returns `404` to conceal another tenant's resources, change the `403` assertion to `404` per the app contract; it must **never** return tenant B's data. This test mocks JWT authentication via `jwt()` to focus on roles/claims and the database; it does not verify signatures or real Bearer token validity.
 
-Đoạn `@Sql` dùng `ISOLATED` để fixture được ghi vào một transaction riêng, có thể quan sát ngoài transaction test nếu ứng dụng xử lý request ở transaction khác. Cần có datasource và transaction manager tương thích. Nếu hệ thống có nhiều datasource, phải chỉ rõ transaction manager/dataSource phù hợp; nếu fixture phụ thuộc foreign key, dọn theo đúng thứ tự.
+The `@Sql` snippet uses `ISOLATED` so fixtures are committed in a dedicated transaction, visible outside a test transaction if the app handles requests in another transaction. It requires a compatible datasource and transaction manager. If multiple datasources exist, specify the matching transaction manager/dataSource; if foreign keys apply, delete in dependency order.
 
-Đây là ví dụ cho bảng/tài nguyên được mô tả. **Không lấy hai ID cố định dùng chung cho nhiều test chạy song song** hoặc áp dụng `DELETE` lên toàn bộ bảng production. Trong bộ test chạy song song, nên dùng ID/namespace riêng cho mỗi test, fixture builder và database/schema cô lập, hoặc sắp xếp việc chạy tuần tự khi thật sự dùng chung tài nguyên.
+This illustrates the described table/resource. **Never reuse two fixed IDs across multiple tests running in parallel** or run `DELETE` against a production table. In parallel suites, use per-test IDs/namespaces, fixture builders, and isolated databases/schemas, or run resource-sharing tests sequentially.
 
-## 6. Vì sao `@DirtiesContext` không thay thế cleanup database?
+## 6. Why Doesn't `@DirtiesContext` Replace Database Cleanup?
 
-`@DirtiesContext` thông báo Spring Test rằng `ApplicationContext` đã “bẩn”, cần bị loại khỏi cache và đóng để test sau không dùng lại context đó. Ví dụ:
+`@DirtiesContext` tells Spring Test that the `ApplicationContext` is "dirty" and must be evicted from the cache and closed so subsequent tests do not reuse it. Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -207,28 +207,28 @@ class SecurityConfigurationMutationTest {
 
     @Test
     @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
-    void thayDoiBeanKhongTheResetAnToan() {
-        // Test tác động vào bean shared mà không có cách hoàn nguyên chắc chắn.
+    void mutatesBeanThatCannotBeSafelyReset() {
+        // Test modifies a shared bean without a reliable way to revert it.
     }
 }
 ```
 
-Các mode thường gặp:
+Common modes:
 
-| Cách dùng | Hiệu lực | Phù hợp khi |
+| Usage | Effect | Appropriate When |
 | --- | --- | --- |
-| `@DirtiesContext(methodMode = AFTER_METHOD)` | Evict/đóng context sau một method | Một method làm bẩn bean cấu hình không thể reset |
-| `@DirtiesContext(classMode = AFTER_CLASS)` | Evict/đóng context sau cả class | Nhiều method cùng làm bẩn context; chấp nhận hủy context khi kết thúc class |
-| `@DirtiesContext(classMode = BEFORE_EACH_TEST_METHOD)` | Tạo context mới trước từng method theo lifecycle Spring Test | Cần state bean/cấu hình thực sự mới cho mỗi test; chi phí cao |
-| Không dùng `@DirtiesContext` | Tiếp tục hưởng cache context | State có thể được reset độc lập và test vẫn đúng |
+| `@DirtiesContext(methodMode = AFTER_METHOD)` | Evict/close context after one method | One method dirties a config bean that cannot be reset |
+| `@DirtiesContext(classMode = AFTER_CLASS)` | Evict/close context after the whole class | Multiple methods dirty the context; discarding after the class is acceptable |
+| `@DirtiesContext(classMode = BEFORE_EACH_TEST_METHOD)` | Create a fresh context before each method per Spring Test lifecycle | Truly fresh bean/config state needed per test; high cost |
+| Omit `@DirtiesContext` | Continue benefiting from context caching | State can be reset independently and tests stay reliable |
 
-**Không có bảo đảm rằng đóng context sẽ xóa dữ liệu của database ngoài.** Nếu hai context cùng kết nối một PostgreSQL instance, các hàng đã commit vẫn còn sau khi context thứ nhất bị đóng. Điều này cũng đúng với Redis, Kafka, thư mục file, message queue và các hệ thống ngoài khác.
+**There is no guarantee that closing the context deletes data in an external database.** If two contexts connect to the same PostgreSQL instance, committed rows persist after the first context closes. The same holds for Redis, Kafka, file directories, message queues, and other external systems.
 
-Ngược lại, `@DirtiesContext` có thể khiến hàng loạt test phải khởi động lại Spring context, làm chậm CI mà không giải quyết rò dữ liệu gốc. Chỉ dùng nó khi **vấn đề thật sự nằm ở trạng thái context hoặc khi test bắt buộc cần một context không bị mutate**.
+Conversely, `@DirtiesContext` can force dozens of tests to restart the Spring context, slowing CI without fixing the underlying data leak. Use it only when **the problem genuinely resides in context state or a test strictly requires an unmutated context**.
 
-## 7. Reset singleton/cache thay vì tải lại toàn bộ context
+## 7. Resetting Singletons/Caches Instead of Reloading the Entire Context
 
-Nếu bean có state có thể xóa an toàn, reset state là lựa chọn nhanh hơn context mới. Ví dụ một cache quyền in-memory dành cho test:
+If a stateful bean can be safely cleared, resetting state is much faster than rebuilding the context. Example in-memory permission cache for testing:
 
 ```java
 import java.util.Map;
@@ -255,7 +255,7 @@ final class TestableAuthorizationCache {
 }
 ```
 
-Test có thể reset trước và sau để tránh trường hợp test trước thất bại khiến cleanup bị bỏ qua:
+Tests can reset both before and after in case a failing earlier test skipped teardown:
 
 ```java
 import org.junit.jupiter.api.AfterEach;
@@ -281,20 +281,20 @@ class CachePermissionTest {
 }
 ```
 
-Việc reset này phù hợp khi **không có request bất đồng bộ còn đang sử dụng cache** và test không chạy song song trên cùng instance với dữ liệu test khác. Nếu có parallel execution, cần cô lập cache theo key/namespace riêng hoặc khóa tài nguyên thích hợp. `clear()` trên singleton dùng chung trong một test đang chạy có thể phá kết quả test khác; không phải mọi phép dọn state đều an toàn nếu concurrent.
+Resetting like this works when **no asynchronous requests are still reading the cache** and tests are not running in parallel against the same instance with other test data. Under parallel execution, partition the cache by key/namespace or use proper resource locks. Calling `clear()` on a shared singleton while another test runs can break the other test; not all state-clearing operations are concurrency-safe.
 
-Với cache Caffeine/Redis, session store hoặc application-level cache khác, dùng API invalidation tương ứng thay vì viết lại bean bằng reflection. Không tự xóa toàn bộ Redis/database dùng chung của môi trường khác.
+For Caffeine/Redis caches, session stores, or other app-level caches, use the matching invalidation API rather than mutating beans via reflection. Never wipe an entire Redis/database shared with another environment.
 
-## 8. SecurityContext, principal và session phải được cô lập theo request
+## 8. `SecurityContext`, Principals, and Sessions Must Be Isolated per Request
 
-Các bài test bảo mật HTTP thường rò trạng thái khi chia sẻ `MockHttpSession` hoặc vô tình dùng một `WebTestClient` mang cookie/session từ ca trước. Phân biệt rõ:
+HTTP security tests commonly leak state when sharing a `MockHttpSession` or accidentally reusing a `WebTestClient` carrying cookies/sessions from an earlier case. Distinguish clearly:
 
-- `SecurityContextHolder` dùng context gắn với thread/request Servlet. Spring Security Test thường thiết lập và dọn mock context theo lifecycle, nhưng code test tự ghi context thủ công vẫn phải dọn đúng cách.
-- `MockHttpSession` là một đối tượng có thể được tái sử dụng có chủ đích giữa nhiều lần `MockMvc.perform(...)`, ví dụ khi kiểm tra login + logout; không nên dùng lại trong những ca cần độc lập.
-- `@WithMockUser` và `SecurityMockMvcRequestPostProcessors.user()/jwt()` tạo authentication giả giúp test rule; mỗi case nên khai báo principal và authorities cần thiết một cách minh bạch.
-- `csrf()` cung cấp CSRF test fixture cho request cần token. CSRF session state nếu được lưu trong session cũng cần cô lập khi test có nhiều phiên.
+- `SecurityContextHolder` uses a context bound to the Servlet thread/request. Spring Security Test normally sets up and clears mock contexts per lifecycle, yet test code setting context manually must clean it up properly.
+- `MockHttpSession` is an object meant to be reused deliberately across multiple `MockMvc.perform(...)` calls—for example testing login + logout; never reuse it across unrelated cases.
+- `@WithMockUser` and `SecurityMockMvcRequestPostProcessors.user()/jwt()` build mock authentications for testing rules; each case should declare its needed principal and authorities transparently.
+- `csrf()` supplies a CSRF test fixture for token-requiring requests. Session-bound CSRF state must likewise be isolated across multi-session tests.
 
-Ví dụ hai request độc lập:
+Example two independent requests:
 
 ```java
 mockMvc.perform(get("/api/admin")
@@ -305,9 +305,9 @@ mockMvc.perform(get("/api/admin"))
     .andExpect(status().isUnauthorized());
 ```
 
-Kết quả thứ hai giả định security chain yêu cầu đăng nhập và entry point trả `401` (ví dụ HTTP Basic hoặc Bearer). Với form login, response có thể là redirect. **Đừng** sử dụng lại `MockHttpSession` của người `admin` cho request thứ hai nếu mục tiêu là test anonymous.
+The second outcome assumes the security chain requires authentication and the entry point returns `401` (such as HTTP Basic or Bearer). With form login, the response may be a redirect. **Never** reuse the `admin` user's `MockHttpSession` on the second request when the goal is testing anonymous access.
 
-Nếu một unit test tự đụng `SecurityContextHolder` (không thông qua test listener), cần dọn trong `@AfterEach`:
+If a unit test touches `SecurityContextHolder` directly (bypassing the test listener), clean up in `@AfterEach`:
 
 ```java
 import org.junit.jupiter.api.AfterEach;
@@ -321,13 +321,13 @@ void clearAuthentication() {
 }
 ```
 
-Đây là biện pháp dọn cho **test tự quản lý context thủ công**; không phải lời khuyên đặt hai lệnh này vào mọi test Spring Security mà chưa xem lifecycle hiện có. Không dùng chiến lược global security context để “giữ” identity từ test này sang test khác.
+This is a cleanup measure for **tests managing context manually**; it is not advice to drop these two calls into every Spring Security test without checking the active lifecycle. Never use a global security context strategy to "carry" identity from one test to another.
 
-## 9. Ví dụ xác minh không rò danh tính hoặc dữ liệu giữa các ca
+## 9. Example Verifying Neither Identity Nor Data Leaks Across Cases
 
-Một test về bảo mật và cô lập nên kiểm tra **cả phản hồi** và **trạng thái dữ liệu**, không chỉ mã HTTP.
+A security and isolation test should assert **both the response** and **data state**, not merely HTTP status codes.
 
-Ví dụ một endpoint tạo báo cáo của tenant B bị từ chối nếu caller thuộc tenant A:
+Example where a tenant-B report creation endpoint rejects a caller from tenant A:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -338,8 +338,8 @@ import static org.springframework.security.test.web.servlet.request
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Giả định trong test đã seed tenant-a/tenant-b, và endpoint
-// POST /api/tenants/{tenantId}/reports từ chối caller sai tenant.
+// Assumes the test seeded tenant-a/tenant-b, and endpoint
+// POST /api/tenants/{tenantId}/reports rejects wrong-tenant callers.
 long before = countReportsOfTenant("tenant-b");
 
 mockMvc.perform(post("/api/tenants/tenant-b/reports")
@@ -355,31 +355,31 @@ long after = countReportsOfTenant("tenant-b");
 assertEquals(before, after);
 ```
 
-`countReportsOfTenant(...)` là helper test do ứng dụng triển khai (ví dụ dùng `JdbcTemplate` đếm theo tenant). Code là đoạn test minh họa gắn vào một test context phù hợp; phải cấp đủ scope/role khác để yêu cầu không bị từ chối vì một lý do độc lập với tenant. Dùng `csrf()` giúp tránh nhầm `403` do thiếu CSRF với `403` do chính sách tenant khi CSRF được bật.
+`countReportsOfTenant(...)` is a test helper implemented by the app (e.g., counting by tenant with `JdbcTemplate`). This snippet is illustrative and fits inside a suitable test context; grant any other required scopes/roles so the request is not denied for an unrelated reason. Passing `csrf()` avoids confusing a `403` from missing CSRF with a `403` from tenant policy when CSRF is enabled.
 
-Một bài test có thể trả `403` nhưng vẫn đã ghi dữ liệu trước khi kiểm tra quyền — đây là lỗi nghiêm trọng. Assertion rằng số lượng bản ghi và nội dung dữ liệu không đổi giúp phát hiện side effect trái phép. Với nghiệp vụ cần audit event hay message, cần xác minh cả các side effect ngoài database.
+An endpoint can return `403` yet still have written data before checking permissions—a critical bug. Asserting that row counts and contents stay unchanged catches unauthorized side effects. For workflows emitting audit events or messages, verify non-DB side effects as well.
 
-## 10. Cách chọn giữa context test chung và cấu hình khác biệt
+## 10. Choosing Between Shared Test Contexts and Distinct Configurations
 
-Nếu hai test cần **cấu hình security thật sự khác nhau**, chẳng hạn một test chạy policy JWT stateless và test khác chạy form login/session, hãy cấu hình chúng một cách tường minh bằng test configuration hoặc profile/property khác. Spring Test sẽ xác định context cần dùng dựa trên cấu hình:
+When two tests genuinely need **different security configurations**—such as one running a stateless JWT policy and another running form login/sessions—configure them explicitly using separate test configurations, profiles, or properties. Spring Test resolves contexts by configuration:
 
 ```java
 @SpringBootTest
 @ActiveProfiles("jwt-test")
 class JwtResourceServerIT {
-    // Test filter chain dành cho JWT.
+    // Tests filter chain for JWT.
 }
 
 @SpringBootTest
 @ActiveProfiles("session-test")
 class SessionLoginIT {
-    // Test filter chain dành cho form login/session.
+    // Tests filter chain for form login/session.
 }
 ```
 
-Ví dụ chỉ minh họa cách tách cấu hình; cần tồn tại cấu hình profile tương ứng và không kích hoạt đồng thời các chain xung đột. Test này có thể tạo hai context cache keys khác nhau, nhưng **chưa chắc** tạo hai database độc lập. Đừng dùng `@DirtiesContext` để mô phỏng “đổi profile” trong cùng một context đang chạy; các bean và chain bảo mật thường đã được dựng khi khởi tạo.
+This example only shows configuration separation; matching profiles must exist and conflicting chains must not be active together. This produces two distinct context cache keys, yet **does not automatically create two independent databases**. Never use `@DirtiesContext` to simulate "switching profiles" inside one running context; beans and security chains are normally built at startup.
 
-Nếu mục tiêu chỉ là **thay user/authority** cho từng request, không cần context mới:
+When the goal is merely **switching users/authorities** per request, no fresh context is needed:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -391,11 +391,11 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isForbidden());
 ```
 
-Việc tạo một `ApplicationContext` mới chỉ để thay `alice` thành `bob` sẽ làm test tốn thời gian nhưng không thêm giá trị kiểm chứng.
+Spinning up a new `ApplicationContext` just to switch from `alice` to `bob` wastes time without adding verification value.
 
-## 11. Với Reactive và server HTTP thật, transaction khác ranh giới
+## 11. With Reactive and Real HTTP Servers, Transaction Boundaries Differ
 
-Trong WebFlux, `ReactiveSecurityContextHolder` dùng **Reactor Context**, không dùng thread-local theo cùng cách với Servlet. Để test rule, ta có thể tạo client biến thể cho từng request:
+In WebFlux, `ReactiveSecurityContextHolder` uses **Reactor Context**, not thread-local storage as in Servlet. To test rules, derive per-request client variants:
 
 ```java
 WebTestClient viewer = webTestClient.mutateWith(
@@ -411,21 +411,21 @@ analyst.get().uri("/api/reports")
         .exchange().expectStatus().isOk();
 ```
 
-Giả định `webTestClient` được gắn với `SecurityWebFilterChain` và endpoint yêu cầu `ROLE_ANALYST`. Mỗi client biến thể dùng cho một nhóm request có cùng principal; không lưu một client đã mutate quyền admin vào biến dùng chung rồi tiếp tục gọi đó là “anonymous test”.
+This assumes `webTestClient` is bound to `SecurityWebFilterChain` and the endpoint requires `ROLE_ANALYST`. Each mutated client serves a group of requests with that principal; never store a client mutated with admin privileges in a shared variable and later treat it as an "anonymous test".
 
-Với `@SpringBootTest(webEnvironment = RANDOM_PORT)` và `WebTestClient.bindToServer()`, HTTP request đi qua server thật. Transaction test ở client không tự bao trùm database writes của server. Tương tự, thao tác reactive qua `R2dbcTransactionManager` có thể cần reactive transaction riêng, không thể mặc định áp dụng rollback do một test dùng JPA `@Transactional`.
+With `@SpringBootTest(webEnvironment = RANDOM_PORT)` and `WebTestClient.bindToServer()`, HTTP requests hit a real server. Client-side test transactions do not wrap server database writes. Likewise, reactive work through `R2dbcTransactionManager` may need its own reactive transaction rather than inheriting rollback from a JPA `@Transactional` test.
 
-Khi cần test DB state của luồng HTTP Reactive/Servlet chạy server thật, hãy chuẩn bị fixture đã commit, dùng cleanup độc lập và assert không có dữ liệu rò sau mỗi test. Nếu dùng Testcontainers, container có thể được tạo cho cả suite hoặc test class; mỗi test vẫn cần dữ liệu riêng hoặc cleanup theo ranh giới đã định. **Mỗi container mới không tự chứng minh isolation đúng nếu test còn chia sẻ Redis, event broker hoặc filesystem khác.**
+When testing DB state across real Reactive/Servlet HTTP servers, prepare committed fixtures, use independent cleanup, and assert zero leaked data after each test. With Testcontainers, a container may be scoped per suite or per test class; each test still needs isolated data or bounded cleanup. **A new container does not guarantee isolation if tests still share Redis, an event broker, or a filesystem.**
 
-## 12. Test chạy song song: cô lập theo namespace thay vì “xóa sạch”
+## 12. Parallel Tests: Isolate by Namespace Instead of "Wiping Everything"
 
-Một phương án cleanup thường thấy là:
+A common cleanup statement looks like:
 
 ```sql
 DELETE FROM report_record;
 ```
 
-Trong môi trường có test chạy song song hoặc nhiều worker, lệnh này có thể xóa fixture đang được test khác sử dụng. Một chiến lược an toàn hơn là tạo data **có ownership rõ ràng**:
+In parallel environments or with multiple workers, this statement can erase fixtures currently used by another test. A safer strategy creates data **with explicit ownership**:
 
 ```text
 testRunId = "run-7f2c"
@@ -433,59 +433,59 @@ reportId = "run-7f2c-report-1"
 tenantId = "run-7f2c-tenant-a"
 ```
 
-Sau test, cleanup theo `testRunId`/tenant ID/ID fixture do test sở hữu thay vì xóa tất cả. Nếu schema không hỗ trợ namespace, cân nhắc database/schema riêng hoặc không chạy song song các test dùng chung bảng. Với mock HTTP server, Redis hoặc broker cũng nên dùng key, topic, queue hoặc prefix riêng cho từng test khi có thể.
+After the test, clean up by `testRunId`/tenant ID/test-owned fixture IDs instead of deleting everything. If the schema does not support namespacing, consider separate databases/schemas or running table-sharing tests sequentially. For mock HTTP servers, Redis, or brokers, use per-test keys, topics, queues, or prefixes whenever possible.
 
-Ngoài ra, những test đổi cấu hình system property/global clock/static singleton hoặc chiến lược `SecurityContextHolder` không thể “cô lập” chỉ bằng transaction. Hãy phục hồi global state trong `finally`/`@AfterEach`, hoặc tránh chia sẻ tài nguyên/không chạy song song trong phạm vi đó. `@DirtiesContext` chỉ đóng Spring context, không tự reset mọi biến static/global của JVM.
+Furthermore, tests modifying system properties, global clocks, static singletons, or `SecurityContextHolder` strategies cannot be "isolated" by transactions alone. Restore global state in `finally`/`@AfterEach`, or avoid sharing/parallelizing within that scope. `@DirtiesContext` only closes the Spring context and does not automatically reset JVM static/global variables.
 
-## 13. Ma trận lựa chọn theo tình huống
+## 13. Scenario-Based Selection Matrix
 
-| Hiện tượng hoặc mục tiêu | Ưu tiên | Tránh dùng sai |
+| Symptom or Goal | Preferred Approach | Misuse to Avoid |
 | --- | --- | --- |
-| Unit test repository tạo vài entity | `@DataJpaTest` / rollback | `@DirtiesContext` chỉ để xóa rows |
-| MockMvc đồng bộ, service join transaction test | `@Transactional` rollback nếu đã xác nhận cùng transaction | Giả định không có transaction mới/async |
-| MockMvc hoặc server thật commit dữ liệu ngoài test transaction | `@Sql` seed/cleanup hoặc fixture builder + cleanup | Chỉ gắn `@Transactional` lên test |
-| Test tenant A/B phải độc lập | Seed data theo tenant/test ID, kiểm tra response và DB invariants | Dùng chung record ID hoặc token/session cũ |
-| Test đã đăng nhập/anonymous ở hai request | Request và session độc lập; mock identity từng request | Tạo context mới cho từng principal |
-| Mutable singleton cache có API clear | `@BeforeEach`/`@AfterEach` clear | Khởi động lại toàn context mỗi lần |
-| Bean/cấu hình singleton bị mutate không thể hoàn nguyên | `@DirtiesContext` theo method/class | Cố reset DB để sửa bean |
-| Cần profile, property hoặc filter chain khác thật sự | Context config riêng; Spring Test cache theo khóa | Đổi cấu hình runtime sau khi chain đã dựng |
-| Redis/broker/mock server chứa state | Cleanup tại hệ thống ngoài hoặc namespace riêng | Cho rằng Spring rollback/context mới xóa external state |
-| Test chạy song song, cùng database | Fixture/namespace riêng hoặc điều phối serial | `DELETE FROM all_tables` sau mỗi test |
+| Repository unit test creating a few entities | `@DataJpaTest` / rollback | `@DirtiesContext` just to delete rows |
+| Synchronous MockMvc, service joins test transaction | `@Transactional` rollback once same transaction confirmed | Assuming no new/async transactions exist |
+| MockMvc or real server commits data outside test transaction | `@Sql` seed/cleanup or fixture builder + cleanup | Relying solely on `@Transactional` on the test |
+| Tenant A/B tests must be independent | Seed data by tenant/test ID; check responses and DB invariants | Reusing shared record IDs or old tokens/sessions |
+| Authenticated vs. anonymous across two requests | Independent requests and sessions; per-request mock identity | Creating a new context for every principal |
+| Mutable singleton cache with a clear API | `@BeforeEach`/`@AfterEach` clear | Restarting the whole context every time |
+| Singleton bean/config mutated irreversibly | `@DirtiesContext` per method/class | Trying to reset the DB to fix a bean |
+| Genuinely different profiles, properties, or filter chains needed | Separate context config; Spring Test caches by key | Mutating runtime config after the chain is built |
+| Redis/broker/mock server holds state | Clean up in external system or use dedicated namespaces | Assuming Spring rollback/fresh context clears external state |
+| Parallel tests sharing one database | Dedicated fixtures/namespaces or serial coordination | `DELETE FROM all_tables` after every test |
 
-## 14. Lỗi thường gặp trong kiểm thử Spring Security
+## 14. Common Mistakes in Spring Security Testing
 
-**Thêm `@DirtiesContext` vì một test `403` thất thường.** Lỗi có thể đến từ record phân quyền còn sót trong database, session bị dùng lại hoặc mock chưa reset. Hãy xác định trạng thái gây sai trước khi hủy context.
+**Adding `@DirtiesContext` because a `403` test flakes.** The bug may stem from leftover authorization rows in the database, reused sessions, or unreset mocks. Pinpoint the leaking state before discarding the context.
 
-**Cho rằng `@Transactional` rollback mọi HTTP request.** Với server có cổng thật hoặc tác vụ chạy transaction/thread khác, dữ liệu có thể đã commit. Phải kiểm tra transaction boundary thực.
+**Assuming `@Transactional` rolls back every HTTP request.** With real-port servers or tasks running in another transaction/thread, data may have committed. Always verify the real transaction boundary.
 
-**Reset database nhưng không reset cache quyền.** Row thay đổi nhưng cache `user → authorities` hoặc quyết định `permission` vẫn cũ. Phải dọn cả thành phần sở hữu state.
+**Resetting the database without resetting the permission cache.** Rows change while the `user → authorities` cache or `permission` decisions stay stale. Clean every component holding state.
 
-**Tạo context mới nhưng giữ Redis hoặc bảng dữ liệu cũ.** Context mới kết nối cùng resource ngoài nên lỗi rò vẫn tồn tại.
+**Creating a new context while keeping the old Redis or database tables.** The new context connects to the same external resource, so the leak persists.
 
-**Dùng chung `MockHttpSession` cho các ca không liên quan.** Một principal đăng nhập từ request trước có thể khiến test anonymous trả `200`. Chỉ chia sẻ session khi mục tiêu là kiểm tra chính lifecycle session.
+**Sharing `MockHttpSession` across unrelated cases.** A logged-in principal from a prior request can make an anonymous test return `200`. Share a session only when testing session lifecycle itself.
 
-**Dùng `jwt()` rồi nghĩ đang kiểm tra dữ liệu identity provider thật.** `jwt()` và `opaqueToken()` giả lập authentication cho request. Chúng giúp test authorization/tenant mapping, nhưng không chứng minh decoder/introspection hoặc dữ liệu từ IdP.
+**Using `jwt()` and thinking real identity provider data is being tested.** `jwt()` and `opaqueToken()` mock authentication on the request. They help test authorization/tenant mapping, not decoders/introspection or real IdP data.
 
-**Chỉ assert status, không assert side effect.** Một request `403` có thể vẫn để lại hàng dữ liệu, event hoặc thay đổi trạng thái nếu ứng dụng xử lý quyền quá muộn. Kiểm tra cả database và phụ thuộc ngoài khi tác vụ ghi.
+**Asserting only status without asserting side effects.** A `403` request may still have written rows, emitted events, or mutated state if authorization runs too late. Check both the database and external dependencies on write paths.
 
-**Cleanup toàn bộ bảng khi chạy song song.** Có thể xóa fixture của test khác và gây flakiness. Cô lập theo ID/namespace hoặc điều phối việc chạy.
+**Wiping entire tables during parallel runs.** That can delete another test's fixtures and introduce flakiness. Isolate by ID/namespace or coordinate execution.
 
-**Dùng test context chung nhưng thay singleton không khôi phục.** Spring cache giúp tăng tốc, nhưng mutable singleton có thể gây phụ thuộc thứ tự test. Reset bean hoặc đánh dấu context bẩn khi cần thiết.
+**Using a shared test context yet mutating singletons without restoring them.** Spring caching speeds things up, yet mutable singletons cause test-order dependencies. Reset beans or mark the context dirty when required.
 
-**Mặc định WebFlux có cùng transaction và SecurityContext như Servlet.** Reactor context và reactive transaction có cách lan truyền khác. Phải kiểm chứng với đúng WebTestClient/R2DBC stack đang dùng.
+**Assuming WebFlux shares the same transaction and `SecurityContext` mechanics as Servlet.** Reactor context and reactive transactions propagate differently. Verify against the exact WebTestClient/R2DBC stack in use.
 
-## 15. Checklist trước khi chốt phương án cô lập
+## 15. Checklist Before Finalizing Your Isolation Strategy
 
-- Xác định trạng thái cần cô lập thuộc **request/session, DB transaction, Spring context hay hệ thống ngoài**.
-- Dùng rollback khi chắc chắn các thay đổi tham gia transaction test; xác nhận các nhánh `REQUIRES_NEW`, async và real server.
-- Với HTTP integration test ghi dữ liệu, có fixture/cleanup rõ và không xóa dữ liệu test khác.
-- Không dùng `@DirtiesContext` để chữa rò DB; chỉ dùng khi context thật sự đã bẩn hoặc cấu hình cần context riêng.
-- Kiểm tra singleton, cache, static field, token store hoặc session có cần reset độc lập.
-- Test được phép/bị từ chối sử dụng **authentication riêng cho từng request**, và session chỉ được chia sẻ có chủ đích.
-- Có test dữ liệu theo tenant/owner và kiểm tra không có side effect sau yêu cầu trái quyền.
-- Nếu có nhiều profile/filter chains, tạo context theo cấu hình đúng thay vì mutate chain runtime.
-- Với WebFlux/real HTTP server, xác nhận database writes của server không nằm ngoài chiến lược cleanup.
-- Nếu chạy song song, dùng dữ liệu sở hữu riêng hoặc cơ chế điều phối để cleanup không ảnh hưởng test khác.
-- Các test qua `MockMvc`, `WebTestClient`, `@WithMockUser`, JWT/OAuth2/OIDC giả lập đều có phạm vi kiểm chứng được diễn đạt chính xác.
+- Identify whether the state to isolate belongs to **request/session, DB transaction, Spring context, or external systems**.
+- Use rollback only when writes certainly join the test transaction; verify `REQUIRES_NEW`, async, and real-server branches.
+- For write-performing HTTP integration tests, use explicit fixtures/cleanup that never delete other tests' data.
+- Never use `@DirtiesContext` to paper over DB leaks; use it only when the context itself is dirty or config needs a separate context.
+- Check whether singletons, caches, static fields, token stores, or sessions require independent resets.
+- Allowed/denied tests use **per-request authentication**, and sessions are shared only intentionally.
+- Include tenant/owner data tests and verify zero side effects after unauthorized requests.
+- When multiple profiles/filter chains exist, build distinct configured contexts instead of mutating chains at runtime.
+- For WebFlux / real HTTP servers, ensure server DB writes are covered by your cleanup strategy.
+- When running in parallel, use test-owned data or coordination so cleanup never affects other tests.
+- Tests using `MockMvc`, `WebTestClient`, `@WithMockUser`, or mock JWT/OAuth2/OIDC state their verification scope accurately.
 
-**Kết luận:** **reset dữ liệu** và **tạo ApplicationContext mới** không phải hai cách có thể hoán đổi tùy ý. Reset hoặc rollback giải quyết dữ liệu thuộc giao dịch/tài nguyên được dọn; context mới giải quyết bean và cấu hình trong Spring Test cache. Khi xác định đúng ranh giới sở hữu state và bổ sung assertion cho cả quyền truy cập lẫn side effect, bộ kiểm thử Spring Security sẽ ổn định hơn, chạy nhanh hơn và phát hiện được lỗi rò dữ liệu hoặc danh tính giữa các ca thử.
+**Conclusion:** **resetting data** and **creating a fresh `ApplicationContext`** are not interchangeable tricks. Reset or rollback addresses transactional data and cleaned resources; a fresh context addresses beans and configuration inside Spring Test's cache. By identifying the exact state boundary and asserting both access decisions and side effects, your Spring Security test suite becomes more stable, runs faster, and catches cross-case data and identity leaks.

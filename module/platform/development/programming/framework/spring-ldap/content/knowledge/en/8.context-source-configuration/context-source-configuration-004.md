@@ -1,38 +1,38 @@
-# Default context factory và class path cần thiết
+# Default Context Factory and Required Classpath
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **initial context factory** của JNDI là gì và vì sao LDAP provider mặc định trong các bản JDK OpenJDK/Oracle JDK phổ biến có tên `com.sun.jndi.ldap.LdapCtxFactory`.
-- Phân biệt **LDAP provider có sẵn trong JDK**, **Spring LDAP core**, **Spring Data LDAP** và **Spring Security LDAP**, từ đó xác định đúng dependency cho từng lớp chức năng.
-- Cấu hình `LdapContextSource` và `LdapTemplate` trong Spring thuần hoặc dùng Spring Boot LDAP auto-configuration mà không đăng ký chồng chéo.
-- Phân biệt **classpath**, **module path (JPMS)** và runtime image do `jlink` tạo; chẩn đoán lỗi thiếu `java.naming` hoặc thiếu JAR Spring.
-- Nhận diện vì sao lỗi `ClassNotFoundException`, bind thất bại, sai base DN, timeout và TLS handshake failure cần các cách khắc phục khác nhau.
-- Vận dụng cách cấu hình an toàn về URL, tài khoản bind, secret, chứng chỉ và quyền truy cập.
+- Explain what a JNDI **initial context factory** is and why the default LDAP provider in common OpenJDK/Oracle JDK distributions is named `com.sun.jndi.ldap.LdapCtxFactory`.
+- Distinguish between the **built-in JDK LDAP provider**, **Spring LDAP core**, **Spring Data LDAP**, and **Spring Security LDAP**, and identify the right dependency for each functional layer.
+- Configure `LdapContextSource` and `LdapTemplate` in plain Spring or using Spring Boot LDAP auto-configuration without conflicting registrations.
+- Distinguish **classpath**, **module path (JPMS)**, and runtime images built with `jlink`; diagnose missing `java.naming` or missing Spring JAR errors.
+- Recognize why `ClassNotFoundException`, bind failures, wrong base DNs, timeouts, and TLS handshake failures require different fixes.
+- Apply secure configuration practices for URLs, bind accounts, secrets, certificates, and access permissions.
 
-Bài thuộc chương **Cấu hình ContextSource** của module **SPRING_LDAP**. Khi học `ContextSource`, `LdapTemplate`, `LdapClient`, ODM, xác thực, TLS và pooling, bạn cần hiểu chính xác thành phần nào thực sự mở kết nối LDAP: Spring LDAP cung cấp API và quản lý context, còn **LDAP JNDI provider** chịu trách nhiệm triển khai giao thức.
+This lesson belongs to the **ContextSource Configuration** chapter of the **SPRING_LDAP** module. As you learn `ContextSource`, `LdapTemplate`, `LdapClient`, ODM, authentication, TLS, and pooling, you need to understand precisely which component actually opens the LDAP connection: Spring LDAP provides the API and context management, while the **LDAP JNDI provider** is responsible for implementing the protocol.
 
-## 1. Hai đối tượng “factory” nhưng hai vai trò
+## 1. Two “factory” objects, two distinct roles
 
-Trong ứng dụng Spring LDAP có hai lớp rất dễ bị gọi nhầm là một:
+In a Spring LDAP application, two classes are very often confused as one:
 
-| Khái niệm | API / class | Vị trí | Vai trò |
+| Concept | API / class | Location | Role |
 | --- | --- | --- | --- |
-| **Initial context factory** của JNDI | `javax.naming.spi.InitialContextFactory`; implementation thường dùng `com.sun.jndi.ldap.LdapCtxFactory` | LDAP provider trong module `java.naming` của JDK | Tạo initial naming/directory context dựa trên môi trường JNDI |
-| **Context source** của Spring LDAP | `org.springframework.ldap.core.ContextSource`, `org.springframework.ldap.core.support.LdapContextSource` | Thư viện `spring-ldap-core` | Cung cấp context cho các thao tác LDAP, tổ chức cấu hình kết nối và credentials |
-| **Template** thao tác LDAP | `org.springframework.ldap.core.LdapTemplate` | `spring-ldap-core` | Gọi search, lookup, bind, modify, unbind và ánh xạ kết quả |
-| **LDAP repository** | `LdapRepository`, `@EnableLdapRepositories` | `spring-data-ldap` | Truy cập entry như entity/repository |
-| **LDAP authentication** | Các thành phần LDAP của Spring Security | `spring-security-ldap` | Tích hợp đăng nhập và quyền với Spring Security |
+| JNDI **initial context factory** | `javax.naming.spi.InitialContextFactory`; common implementation `com.sun.jndi.ldap.LdapCtxFactory` | LDAP provider in the JDK's `java.naming` module | Creates the initial naming/directory context based on the JNDI environment |
+| Spring LDAP **context source** | `org.springframework.ldap.core.ContextSource`, `org.springframework.ldap.core.support.LdapContextSource` | `spring-ldap-core` library | Provides contexts for LDAP operations; organizes connection config and credentials |
+| LDAP operations **template** | `org.springframework.ldap.core.LdapTemplate` | `spring-ldap-core` | Invokes search, lookup, bind, modify, unbind, and maps results |
+| **LDAP repository** | `LdapRepository`, `@EnableLdapRepositories` | `spring-data-ldap` | Accesses entries like entities/repositories |
+| **LDAP authentication** | Spring Security's LDAP components | `spring-security-ldap` | Integrates login and authorities with Spring Security |
 
-**Phân biệt quan trọng:** `LdapCtxFactory` thuộc hạ tầng JNDI, còn `LdapContextSource` là implementation của **Spring LDAP**. Cả hai có thể cùng tham gia **một thao tác kết nối**, nhưng không phải cùng một class hoặc cùng dependency.
+**Key distinction:** `LdapCtxFactory` belongs to the JNDI infrastructure, whereas `LdapContextSource` is a **Spring LDAP** implementation. Both may participate in **the same connection operation**, but they are not the same class or the same dependency.
 
-### Luồng tạo context
+### Context creation flow
 
 ~~~mermaid
 flowchart TB
-    App["Ứng dụng Spring"]
-    Template["LdapTemplate / LdapClient<br/>Hoặc LDAP repository"]
+    App["Spring Application"]
+    Template["LdapTemplate / LdapClient<br/>Or LDAP repository"]
     ContextSource["Spring LDAP<br/>LdapContextSource"]
     Env["JNDI environment<br/>provider URL · bind DN · credentials"]
     Factory["JNDI LDAP InitialContextFactory<br/>com.sun.jndi.ldap.LdapCtxFactory"]
@@ -42,11 +42,11 @@ flowchart TB
     Sec["Spring Security LDAP"] --> ContextSource
 ~~~
 
-Ứng dụng thường **không phải tự tạo `InitialDirContext`** trong từng service khi đã dùng `LdapTemplate`. `ContextSource` đảm nhiệm việc khởi tạo context theo cấu hình, còn `LdapTemplate` quản lý cách gọi và giải phóng tài nguyên tương ứng.
+An application typically **does not have to create `InitialDirContext` itself** in every service when using `LdapTemplate`. `ContextSource` handles context initialization per configuration, and `LdapTemplate` manages invocation and releasing the corresponding resources.
 
-## 2. Default context factory thực chất là gì?
+## 2. What is the default context factory actually?
 
-JNDI là Java Naming and Directory Interface. Một lời gọi khởi tạo context có thể sử dụng môi trường `Hashtable` chứa cấu hình:
+JNDI stands for Java Naming and Directory Interface. A context initialization call can pass a `Hashtable` environment containing configuration:
 
 ~~~java
 import javax.naming.Context;
@@ -76,58 +76,58 @@ env.put(
 
 DirContext ctx = new InitialDirContext(env);
 try {
-    // Thực hiện các thao tác LDAP phù hợp.
+    // Perform appropriate LDAP operations.
 } finally {
     ctx.close();
 }
 ~~~
 
-Ý nghĩa của cấu hình:
+Meaning of the configuration:
 
-- `Context.INITIAL_CONTEXT_FACTORY` định danh class factory cho initial context; giá trị quen thuộc của LDAP provider trên các JDK nói trên là `com.sun.jndi.ldap.LdapCtxFactory`.
-- `Context.PROVIDER_URL` cung cấp URI server; `ldap://` và `ldaps://` dẫn đến lựa chọn cơ chế bảo vệ kết nối khác nhau.
-- `Context.SECURITY_PRINCIPAL` và `Context.SECURITY_CREDENTIALS` mô tả danh tính/tài khoản dùng để bind khi truy cập directory.
-- `Context.SECURITY_AUTHENTICATION = "simple"` yêu cầu cơ chế xác thực đơn giản của JNDI; truyền mật khẩu như ví dụ chỉ nên thực hiện trên kết nối đã được bảo vệ và xác minh chứng chỉ.
+- `Context.INITIAL_CONTEXT_FACTORY` identifies the factory class for the initial context; the familiar value for the LDAP provider on the JDKs mentioned is `com.sun.jndi.ldap.LdapCtxFactory`.
+- `Context.PROVIDER_URL` supplies the server URI; `ldap://` and `ldaps://` lead to different connection protection choices.
+- `Context.SECURITY_PRINCIPAL` and `Context.SECURITY_CREDENTIALS` describe the identity/account used to bind when accessing the directory.
+- `Context.SECURITY_AUTHENTICATION = "simple"` requests JNDI's simple authentication mechanism; sending a password as in the example should only be done over a protected connection with certificate verification.
 
-**Điểm cần nói chính xác về chữ “default”:** `com.sun.jndi.ldap.LdapCtxFactory` thường được gọi là *default context factory* khi nói về cấu hình Spring LDAP dùng provider JNDI mặc định trên JDK phổ biến. Trong **JNDI thuần**, đừng giả định rằng bỏ `Context.INITIAL_CONTEXT_FACTORY` thì mọi môi trường Java sẽ tự chọn LDAP. Initial context factory có thể được lấy từ nhiều nguồn cấu hình hoặc service/provider discovery tùy môi trường; ví dụ JNDI trên nên đặt **tường minh** để tránh nhập nhằng.
+**An important clarification about the word “default”:** `com.sun.jndi.ldap.LdapCtxFactory` is often called the *default context factory* when referring to Spring LDAP using the default JNDI provider on common JDKs. In **raw JNDI**, do not assume that omitting `Context.INITIAL_CONTEXT_FACTORY` will make every Java environment automatically select LDAP. The initial context factory can be resolved from multiple configuration sources or service/provider discovery depending on the environment; the raw JNDI example above sets it **explicitly** to avoid ambiguity.
 
-### 2.1. Tại sao tên bắt đầu bằng `com.sun`?
+### 2.1. Why does the name start with `com.sun`?
 
-Tên `com.sun.jndi.ldap.LdapCtxFactory` là tên implementation của LDAP JNDI provider quen thuộc trên Oracle/OpenJDK. Việc package bắt đầu bằng `com.sun` **không đồng nghĩa** bạn cần tải một thư viện “Sun LDAP” riêng từ Maven.
+The name `com.sun.jndi.ldap.LdapCtxFactory` is the familiar implementation name of the LDAP JNDI provider on Oracle/OpenJDK. The package starting with `com.sun` **does not mean** you need to download a separate “Sun LDAP” library from Maven.
 
-Trong một **JDK đầy đủ có module `java.naming`**, provider LDAP này thường đi kèm runtime. Đây là lớp implementation do JDK cung cấp, vì vậy cần xét khả năng tương thích của JDK/runtime đang dùng thay vì coi nó là public API ổn định để ứng dụng thao tác trực tiếp.
+In a **full JDK containing the `java.naming` module**, this LDAP provider normally ships with the runtime. It is a JDK-provided implementation class, so you should consider compatibility of the JDK/runtime in use rather than treating it as a stable public API for direct application calls.
 
-Ứng dụng nên phụ thuộc vào các interface chuẩn `javax.naming.*` và lớp `ContextSource` của Spring LDAP; không nên import và khởi tạo trực tiếp implementation `com.sun.jndi.ldap.LdapCtxFactory` trong mã nghiệp vụ.
+Applications should depend on the standard `javax.naming.*` interfaces and Spring LDAP's `ContextSource` class; do not import and instantiate the `com.sun.jndi.ldap.LdapCtxFactory` implementation directly in business code.
 
-### 2.2. `InitialContextFactory` khác `ObjectFactory`
+### 2.2. `InitialContextFactory` vs. `ObjectFactory`
 
-Các interface JNDI có tên gần giống nhau nhưng phục vụ mục đích khác:
+Similarly named JNDI interfaces serve different purposes:
 
-- `InitialContextFactory`: tạo initial context cho việc tiếp cận naming/directory provider.
-- `javax.naming.spi.ObjectFactory`: có thể tạo một Java object từ một object/reference mà JNDI cung cấp.
-- `javax.naming.spi.DirObjectFactory`: dạng factory dành cho directory, có overload nhận `Attributes`.
+- `InitialContextFactory`: creates the initial context for accessing a naming/directory provider.
+- `javax.naming.spi.ObjectFactory`: can construct a Java object from an object/reference supplied by JNDI.
+- `javax.naming.spi.DirObjectFactory`: a directory-specific factory variant with an overload accepting `Attributes`.
 
-Đăng ký `Context.OBJECT_FACTORIES` **không thể thay thế** cấu hình `Context.INITIAL_CONTEXT_FACTORY` khi muốn kết nối LDAP. Ngược lại, chọn LDAP context factory không khiến mọi entry LDAP tự trở thành Java entity. Spring LDAP thường ánh xạ entry bằng `AttributesMapper`, `ContextMapper` hoặc ODM.
+Registering `Context.OBJECT_FACTORIES` **cannot replace** configuring `Context.INITIAL_CONTEXT_FACTORY` when connecting to LDAP. Conversely, choosing an LDAP context factory does not turn every LDAP entry into a Java entity automatically. Spring LDAP typically maps entries via `AttributesMapper`, `ContextMapper`, or ODM.
 
-## 3. Spring LDAP dùng LDAP JNDI provider như thế nào?
+## 3. How does Spring LDAP use the LDAP JNDI provider?
 
-`LdapContextSource` là implementation `ContextSource` của Spring LDAP, dựa trên JNDI. Nó xây môi trường truy cập directory và cung cấp context cho template/LDAP service.
+`LdapContextSource` is Spring LDAP's JNDI-based `ContextSource` implementation. It builds the directory access environment and provides contexts to templates/LDAP services.
 
-Các khái niệm đáng nhớ:
+Key concepts to remember:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `ContextSource` | Hợp đồng để lấy context phù hợp cho thao tác LDAP |
-| `LdapContextSource` | Implementation của Spring LDAP sử dụng JNDI |
-| `LdapTemplate` | Tiện ích thực thi thao tác LDAP qua `ContextSource` |
-| `base` | Base DN được sử dụng làm ngữ cảnh cho DN/search base tương đối |
-| `url` / `urls` | Địa chỉ của LDAP server hoặc các server theo cấu hình hỗ trợ |
-| `userDn` / `password` | Tài khoản bind được dùng cho các thao tác dưới danh tính dịch vụ |
-| `context factory` | Implementation `InitialContextFactory` mà JNDI dùng để tạo context |
+| `ContextSource` | Contract for obtaining a suitable context for LDAP operations |
+| `LdapContextSource` | Spring LDAP implementation backed by JNDI |
+| `LdapTemplate` | Utility executing LDAP operations via `ContextSource` |
+| `base` | Base DN used as the context for relative DNs/search bases |
+| `url` / `urls` | Address of the LDAP server or servers as supported by configuration |
+| `userDn` / `password` | Bind account used for operations under the service identity |
+| `context factory` | `InitialContextFactory` implementation that JNDI uses to create contexts |
 
-Khi dùng `LdapContextSource` thông thường, Spring LDAP đã biết provider JNDI mặc định cho LDAP trong môi trường JDK được hỗ trợ; **bạn thường chỉ cần URL, base DN và thông tin bind**. Không cần viết lại tên `LdapCtxFactory` trong mỗi lời gọi `search`.
+When using `LdapContextSource` normally, Spring LDAP already knows the default JNDI provider for LDAP in supported JDK environments; **you typically only need the URL, base DN, and bind credentials**. There is no need to repeat `LdapCtxFactory` on every `search` call.
 
-Đừng nhầm các giá trị sau:
+Do not confuse these values:
 
 ~~~text
 LDAP host URL:
@@ -143,18 +143,18 @@ Relative search base:
     ou=people
 ~~~
 
-Ở cấu hình này, tìm với relative search base `ou=people` nghĩa là tìm dưới `ou=people,dc=example,dc=org` (theo ngữ nghĩa API áp dụng). Nếu đưa lại full DN vào tham số yêu cầu DN tương đối, bạn có thể nhân đôi base hoặc nhắm sai entry. Đây là lỗi DN, **không phải lỗi context factory**.
+With this configuration, searching with relative search base `ou=people` means searching under `ou=people,dc=example,dc=org` (per the applicable API semantics). Passing a full DN again into a parameter expecting a relative DN can duplicate the base or target the wrong entry. That is a DN error, **not a context factory error**.
 
-## 4. Classpath: muốn dùng Spring LDAP cần dependency nào?
+## 4. Classpath: which dependencies are needed to use Spring LDAP?
 
-Trên JVM thông thường, có **hai nguồn class** cần phân biệt:
+On a standard JVM, **two class sources** must be distinguished:
 
-1. **JDK** cung cấp JNDI API và provider LDAP trong module `java.naming`.
-2. **Dependencies của ứng dụng** cung cấp các lớp Spring LDAP và các Spring Framework dependency liên quan.
+1. **The JDK** provides the JNDI API and LDAP provider in the `java.naming` module.
+2. **Application dependencies** provide Spring LDAP classes and related Spring Framework dependencies.
 
-### 4.1. JNDI và LDAP provider từ JDK
+### 4.1. JNDI and the LDAP provider from the JDK
 
-Các class như:
+Classes such as:
 
 ~~~java
 javax.naming.Context
@@ -164,11 +164,11 @@ javax.naming.ldap.LdapName
 javax.naming.spi.InitialContextFactory
 ~~~
 
-thuộc Java SE, module **`java.naming`**. Với JDK có module đó, bạn thường không cần dependency Maven/Gradle riêng cho JNDI API.
+belong to Java SE, in the **`java.naming`** module. With a JDK that includes that module, you normally do not need a separate Maven/Gradle dependency for the JNDI API.
 
-Trong một JDK OpenJDK/Oracle JDK phổ biến, class `com.sun.jndi.ldap.LdapCtxFactory` cũng được cung cấp bởi implementation trong `java.naming`. Việc có module này trên runtime ảnh hưởng khả năng tạo context LDAP.
+In common OpenJDK/Oracle JDK distributions, `com.sun.jndi.ldap.LdapCtxFactory` is also provided by the implementation inside `java.naming`. Having this module present in the runtime affects the ability to create LDAP contexts.
 
-**Với Java 9+ và JPMS:** nếu viết ứng dụng dưới dạng *named module* với `module-info.java` và dùng API JNDI trực tiếp, cần khai báo:
+**With Java 9+ and JPMS:** if writing the application as a *named module* with `module-info.java` and using JNDI APIs directly, you must declare:
 
 ~~~java
 module example.ldap.client {
@@ -176,13 +176,13 @@ module example.ldap.client {
 }
 ~~~
 
-Trong dự án dùng Spring trên **module path**, còn cần xử lý các module tương ứng của Spring theo phiên bản thư viện và cách đóng gói. Không nên tự đoán tên `requires` của các thư viện Spring khi chưa xem module descriptor hoặc automatic module name thực tế của artifact.
+In a project using Spring on the **module path**, you also need to handle the corresponding Spring modules depending on the library version and packaging. Do not guess `requires` names for Spring libraries without checking the actual module descriptors or automatic module names of the artifacts.
 
-Đối với ứng dụng Spring Boot triển khai theo **classpath** thông thường, bạn không nhất thiết có `module-info.java`; điều quan trọng là runtime có các module Java cần thiết và JAR Spring được đóng gói đúng.
+For a Spring Boot application deployed on the standard **classpath**, you do not necessarily have a `module-info.java`; what matters is that the runtime contains the required Java modules and the Spring JARs are packaged properly.
 
 ### 4.2. Spring LDAP core
 
-Để dùng `LdapContextSource`, `LdapTemplate` và đa số API Spring LDAP core, thêm dependency:
+To use `LdapContextSource`, `LdapTemplate`, and most core Spring LDAP APIs, add the dependency:
 
 ~~~gradle
 dependencies {
@@ -190,9 +190,9 @@ dependencies {
 }
 ~~~
 
-Ví dụ này giả định ứng dụng có **dependency management** (chẳng hạn Spring Boot BOM hoặc một version catalog) cung cấp phiên bản tương thích. Nếu không có cơ chế quản lý phiên bản, cần chỉ định phiên bản phù hợp với Spring Framework/JDK đang dùng.
+This example assumes the application has **dependency management** (such as the Spring Boot BOM or a version catalog) providing compatible versions. Without version management, specify a version compatible with the Spring Framework/JDK in use.
 
-Với Maven trong dự án đã quản lý dependency versions:
+With Maven in a project that already manages dependency versions:
 
 ~~~xml
 <dependency>
@@ -201,11 +201,11 @@ Với Maven trong dự án đã quản lý dependency versions:
 </dependency>
 ~~~
 
-Một ứng dụng **chỉ** dùng `LdapTemplate` để tìm kiếm/modify LDAP không bắt buộc phải có Spring Data LDAP repository hoặc Spring Security LDAP.
+An application that **only** uses `LdapTemplate` for LDAP search/modify does not require Spring Data LDAP repositories or Spring Security LDAP.
 
 ### 4.3. Spring Boot starter
 
-Nếu dùng Spring Boot và muốn cấu hình LDAP thông qua application properties cùng hạ tầng Spring Data LDAP, starter thường dùng là:
+If using Spring Boot and you want to configure LDAP via application properties along with Spring Data LDAP infrastructure, the commonly used starter is:
 
 ~~~gradle
 dependencies {
@@ -213,23 +213,23 @@ dependencies {
 }
 ~~~
 
-Starter mang vào Spring LDAP cùng các thành phần Spring Data LDAP liên quan thông qua dependency graph do Spring Boot quản lý. Khi chỉ cần Spring LDAP core, có thể dùng dependency core trực tiếp và dựa trên các điều kiện auto-configuration phù hợp của phiên bản Boot đang dùng.
+The starter brings in Spring LDAP along with related Spring Data LDAP components through the dependency graph managed by Spring Boot. When only Spring LDAP core is needed, you can use the core dependency directly and rely on the appropriate auto-configuration conditions of your Boot version.
 
-**Không thêm đồng thời mọi starter chỉ vì thấy có chữ “LDAP”.** Hãy phân loại:
+**Do not add every starter simultaneously just because it has “LDAP” in the name.** Categorize your needs:
 
-| Nhu cầu | Dependency chính | Có cần thêm lớp khác? |
+| Need | Primary dependency | Are other layers needed? |
 | --- | --- | --- |
-| JNDI thuần | `java.naming` của JDK | Không cần Spring nếu không dùng API Spring |
-| `LdapContextSource`, `LdapTemplate`, `LdapClient` | `spring-ldap-core` | Spring Framework dependencies phù hợp do build tool quản lý |
-| Repository + ODM | `spring-data-ldap` hoặc starter data LDAP của Boot | Sử dụng hạ tầng Spring LDAP |
-| Xác thực qua Spring Security LDAP | `spring-security-ldap` | Spring Security và cấu hình authentication/authorization |
-| Spring Boot auto-configuration | Spring Boot + dependency LDAP trên classpath | Auto-config phụ thuộc điều kiện và phiên bản Boot |
+| Raw JNDI | JDK `java.naming` | No Spring needed if not using Spring APIs |
+| `LdapContextSource`, `LdapTemplate`, `LdapClient` | `spring-ldap-core` | Compatible Spring Framework dependencies managed by build tool |
+| Repository + ODM | `spring-data-ldap` or Boot data LDAP starter | Uses Spring LDAP infrastructure |
+| Authentication via Spring Security LDAP | `spring-security-ldap` | Spring Security and authentication/authorization config |
+| Spring Boot auto-configuration | Spring Boot + LDAP dependency on classpath | Auto-config depends on conditions and Boot version |
 
-Spring Data LDAP và Spring Security LDAP thực hiện các mục đích khác nhau: repository quản lý truy cập entry/entity; Security dùng LDAP cho xác thực/quyền. Chúng không được dùng để thay thế class JNDI `LdapCtxFactory`.
+Spring Data LDAP and Spring Security LDAP serve different purposes: repositories manage entry/entity access; Security uses LDAP for authentication/authorities. Neither replaces the JNDI class `LdapCtxFactory`.
 
-### 4.4. Không nhầm `javax.naming` với `jakarta.naming`
+### 4.4. Do not confuse `javax.naming` with `jakarta.naming`
 
-Dù Spring Framework 6/Spring Boot 3 chuyển nhiều API Jakarta EE (như Servlet và Validation), **JNDI trong Java SE vẫn dùng `javax.naming`**. Các ví dụ chính xác vẫn là:
+Even though Spring Framework 6/Spring Boot 3 migrated many Jakarta EE APIs (such as Servlet and Validation), **JNDI in Java SE still uses `javax.naming`**. The correct imports remain:
 
 ~~~java
 import javax.naming.Name;
@@ -237,11 +237,11 @@ import javax.naming.directory.Attributes;
 import javax.naming.directory.DirContext;
 ~~~
 
-Đừng đổi những import này thành `jakarta.naming.*` chỉ vì ứng dụng dùng Spring Boot phiên bản mới.
+Do not change these imports to `jakarta.naming.*` just because the application uses a newer Spring Boot version.
 
-## 5. Cấu hình Spring Boot bằng application.yml
+## 5. Configuring Spring Boot with application.yml
 
-Với Spring Boot có LDAP support và dependencies phù hợp, cấu hình có thể là:
+With Spring Boot having LDAP support and appropriate dependencies, configuration can look like:
 
 ~~~yaml
 spring:
@@ -250,12 +250,12 @@ spring:
       - ldaps://ldap.example.org:636
     base: dc=example,dc=org
     username: uid=reader,ou=services,dc=example,dc=org
-    # password: lấy từ biến môi trường / secret manager
+    # password: read from environment variable / secret manager
 ~~~
 
-Có thể cung cấp `spring.ldap.password` qua cơ chế externalized configuration của Spring Boot, chẳng hạn environment variable **`SPRING_LDAP_PASSWORD`**, thay vì ghi mật khẩu rõ trong file.
+`spring.ldap.password` can be supplied via Spring Boot's externalized configuration mechanism, such as the **`SPRING_LDAP_PASSWORD`** environment variable, instead of writing plaintext passwords in the file.
 
-Trong điều kiện auto-configuration phù hợp, Spring Boot có thể tạo bean `LdapContextSource`/`ContextSource` và `LdapTemplate` để ứng dụng inject:
+When auto-configuration conditions are met, Spring Boot can create `LdapContextSource`/`ContextSource` and `LdapTemplate` beans for the application to inject:
 
 ~~~java
 import org.springframework.ldap.core.AttributesMapper;
@@ -280,9 +280,9 @@ public class DirectoryOuService {
 }
 ~~~
 
-**Giới hạn của ví dụ:** `lookup(...)` đọc entry đã biết DN và ánh xạ thuộc tính `ou`; ví dụ giả định entry tồn tại và tài khoản bind được đọc `ou`. Ứng dụng thực phải xử lý thuộc tính thiếu, `NameNotFoundException`/ngoại lệ của Spring LDAP và quyền truy cập. Service trên minh họa inject bean và đọc dữ liệu, không phải health check toàn diện.
+**Limitations of the example:** `lookup(...)` reads an entry with a known DN and maps the `ou` attribute; the example assumes the entry exists and the bind account can read `ou`. Real applications must handle missing attributes, `NameNotFoundException`/Spring LDAP exceptions, and access permissions. This service demonstrates bean injection and data reading, not a comprehensive health check.
 
-Đối với một thao tác đọc thuộc tính cụ thể, viết rõ:
+For an explicit attribute lookup operation:
 
 ~~~java
 import java.util.List;
@@ -304,17 +304,17 @@ public List<String> findNamesByUid(
 }
 ~~~
 
-Ví dụ giả định entry trả về có `cn`, filter được escape bằng `EqualsFilter`, quyền bind đủ để tìm kiếm, và relative base đúng. Khi code production cần xử lý attribute thiếu, giới hạn tìm kiếm và trường hợp nhiều entry khớp.
+The example assumes returned entries have `cn`, the filter is escaped via `EqualsFilter`, bind permissions suffice for searching, and the relative base is correct. Production code must handle missing attributes, search limits, and multiple matching entries.
 
-### 5.1. Khi nào Boot không tự cấu hình được?
+### 5.1. When does Boot fail to auto-configure?
 
-Auto-configuration là **có điều kiện**, không phải lời hứa “có YAML là đủ”. Nếu bạn chỉ khai báo `spring.ldap.*` nhưng **không có thư viện LDAP cần thiết trên classpath**, Boot không thể tạo bean sử dụng class mà ứng dụng chưa có.
+Auto-configuration is **conditional**, not a guarantee that “having YAML is enough”. If you only declare `spring.ldap.*` without **having the required LDAP library on the classpath**, Boot cannot instantiate beans for classes the application lacks.
 
-Tùy phiên bản và cấu hình, việc đã tự tạo `ContextSource` hoặc `LdapTemplate` bean cũng có thể khiến auto-configuration tương ứng **back off** để tránh tạo bean trùng. Khi xảy ra lỗi thiếu bean, hãy kiểm tra dependency, điều kiện auto-config và những bean đã tự khai báo.
+Depending on the version and configuration, manually declaring a `ContextSource` or `LdapTemplate` bean may also cause the corresponding auto-configuration to **back off** to avoid duplicate beans. When facing a missing bean error, inspect dependencies, auto-configuration conditions, and manually declared beans.
 
-## 6. Cấu hình thủ công trong Spring Framework
+## 6. Manual configuration in Spring Framework
 
-Nếu không dùng Spring Boot auto-configuration, có thể khai báo bean `LdapContextSource`:
+If not using Spring Boot auto-configuration, you can declare the `LdapContextSource` bean manually:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -335,7 +335,7 @@ public class DirectoryLdapConfiguration {
             "uid=reader,ou=services,dc=example,dc=org"
         );
 
-        // Ví dụ dùng biến môi trường; production nên dùng secret manager.
+        // Example using an environment variable; production should use a secret manager.
         source.setPassword(System.getenv("LDAP_BIND_PASSWORD"));
 
         return source;
@@ -348,48 +348,48 @@ public class DirectoryLdapConfiguration {
 }
 ~~~
 
-Khi Spring quản lý lifecycle, bean `LdapContextSource` có thể được khởi tạo/kiểm tra cấu hình theo các interface khởi tạo của nó. Nếu tạo `LdapContextSource` **ngoài** Spring container, cần tuân thủ hợp đồng khởi tạo của phiên bản thư viện (ví dụ `afterPropertiesSet()`) trước khi gọi context.
+When Spring manages the lifecycle, the `LdapContextSource` bean can be initialized/validated according to its initialization interfaces. If creating `LdapContextSource` **outside** the Spring container, follow the library version's initialization contract (e.g., `afterPropertiesSet()`) before requesting a context.
 
-Không nên vừa khai báo cấu hình thủ công này, vừa phụ thuộc mặc định vào các bean Boot auto-config mà không xác định rõ nguồn cấu hình. Bạn cần biết bean nào đang được inject và credentials/base URL nào đang có hiệu lực.
+Avoid both declaring this manual configuration and relying implicitly on Boot auto-configured beans without clearly knowing the configuration source. You must know which bean is injected and which credentials/base URL are in effect.
 
-### 6.1. Có cần tự set context factory không?
+### 6.1. Do you need to set the context factory manually?
 
-Với provider JNDI mặc định của JDK và `LdapContextSource`, thường **không cần** cấu hình lại context factory. Hãy để Spring LDAP sử dụng cách khởi tạo mặc định đã thiết kế cho LDAP.
+With the JDK's default JNDI provider and `LdapContextSource`, you generally **do not need** to reconfigure the context factory. Let Spring LDAP use its default initialization designed for LDAP.
 
-Chỉ tùy biến lựa chọn initial context factory khi đã có yêu cầu kỹ thuật rõ ràng: provider LDAP đặc biệt, Java runtime tùy biến hoặc môi trường JNDI do ứng dụng quản lý. Nếu phải làm vậy, cần xác minh setter/thuộc tính môi trường được hỗ trợ bởi **phiên bản Spring LDAP thực tế**, lớp factory có trên classpath/module path và hành vi của provider không bị thay đổi ngoài ý muốn.
+Only customize the initial context factory when there is an explicit technical requirement: a specialized LDAP provider, a custom Java runtime, or an application-managed JNDI environment. If you must do so, verify that the setter/environment property is supported by the **actual Spring LDAP version**, the factory class is on the classpath/module path, and provider behavior is not altered unexpectedly.
 
-### 6.2. LdapContextSource và LdapTemplate không tự làm TLS an toàn
+### 6.2. LdapContextSource and LdapTemplate do not make TLS secure automatically
 
-Sử dụng URL:
+Using the URL:
 
 ~~~text
 ldaps://ldap.example.org:636
 ~~~
 
-không miễn trách nhiệm xác minh certificate chain, hostname và truststore. Đối với StartTLS, yêu cầu nâng cấp kết nối, lifecycle và khả năng pooling có những đặc thù riêng; không thể chỉ đổi URL và tự động coi mọi kết nối đã được bảo vệ đúng cách.
+does not exempt you from verifying the certificate chain, hostname, and truststore. For StartTLS, connection upgrade requirements, lifecycle, and pooling capabilities have specific nuances; you cannot simply change a URL and assume every connection is properly protected.
 
-Không dùng mẹo “trust all certificates” để giải quyết sự cố `SSLHandshakeException` trong production. Việc xác thực TLS phải dựa trên truststore/chứng chỉ hợp lệ và chính sách bảo mật tổ chức.
+Never use a “trust all certificates” workaround to resolve `SSLHandshakeException` in production. TLS verification must rely on a valid truststore/certificates and organizational security policy.
 
-## 7. Classpath, module path và runtime image
+## 7. Classpath, module path, and runtime image
 
-### 7.1. Classpath là nơi tìm thư viện ứng dụng
+### 7.1. Classpath is where application libraries are located
 
-Trong ứng dụng Java truyền thống, JVM tìm class của ứng dụng và các dependencies trong **classpath**. Ví dụ `LdapContextSource` đến từ artifact `spring-ldap-core`; nếu thiếu artifact hoặc đóng gói lỗi, JVM sẽ không load được class này.
+In a traditional Java application, the JVM looks for application classes and dependencies on the **classpath**. For instance, `LdapContextSource` comes from the `spring-ldap-core` artifact; if the artifact is missing or packaged incorrectly, the JVM cannot load the class.
 
-Thông điệp điển hình:
+Typical message:
 
 ~~~text
 java.lang.NoClassDefFoundError:
   org/springframework/ldap/core/support/LdapContextSource
 ~~~
 
-Khả năng cao là dependency `spring-ldap-core` bị thiếu, không được đóng gói hoặc có xung đột phiên bản/classloader. Cần kiểm tra dependency tree và artifact triển khai thực tế.
+Most likely the `spring-ldap-core` dependency is missing, not packaged, or has a version/classloader conflict. Inspect the dependency tree and the actual deployed artifact.
 
-### 7.2. `java.naming` đến từ JDK, không phải từ Maven Central
+### 7.2. `java.naming` comes from the JDK, not Maven Central
 
-Trong Java 9+ khi dùng **module path** hoặc **custom runtime image** (ví dụ tạo bằng `jlink`), module `java.naming` có thể không nằm trong tập module được đóng gói. Khi đó ứng dụng JNDI có thể gặp lỗi tải class chuẩn `javax.naming.*` hoặc provider.
+In Java 9+ when using the **module path** or a **custom runtime image** (such as one created with `jlink`), the `java.naming` module might not be included in the packaged module set. A JNDI application may then fail to load standard `javax.naming.*` classes or the provider.
 
-Một số lệnh chẩn đoán hữu ích:
+Helpful diagnostic commands:
 
 ~~~bash
 java --version
@@ -397,127 +397,127 @@ java --list-modules
 java --describe-module java.naming
 ~~~
 
-Trên runtime hỗ trợ các lệnh này, bạn cần thấy module `java.naming` tồn tại. Với custom runtime image, hãy xem cấu hình `jlink` hoặc launcher đã chọn đủ module cần thiết chưa. Thư viện Spring LDAP trong classpath **không thể tự bổ sung** module JDK đã bị loại bỏ khỏi runtime image.
+On a runtime supporting these commands, you should see the `java.naming` module present. With a custom runtime image, check whether the `jlink` configuration or launcher included all necessary modules. Having Spring LDAP libraries on the classpath **cannot supply** a JDK module that was stripped from the runtime image.
 
-Ví dụ mô tả ý tưởng khi thiết kế một runtime image:
+Conceptual outline when designing a runtime image:
 
 ~~~text
-Ứng dụng cần JNDI/LDAP
-    -> java.naming phải có trong tập runtime modules
-    -> thư viện spring-ldap-core và các dependency đi cùng được đóng gói
-    -> URL / TLS / bind DN / password mới có thể được kiểm tra ở thời gian chạy
+Application needs JNDI/LDAP
+    -> java.naming must be present in the runtime modules set
+    -> spring-ldap-core library and accompanying dependencies are packaged
+    -> URL / TLS / bind DN / password can then be verified at runtime
 ~~~
 
-Không nên tự sao chép các class `com.sun.jndi.ldap.*` ra một JAR khác để chữa lỗi runtime. Hãy sửa runtime image hoặc dùng một JDK có LDAP JNDI provider phù hợp.
+Do not copy `com.sun.jndi.ldap.*` classes into a separate JAR to patch a runtime error. Fix the runtime image or use a JDK that includes an appropriate LDAP JNDI provider.
 
-### 7.3. Đóng gói Spring Boot executable JAR
+### 7.3. Packaging a Spring Boot executable JAR
 
-Một executable JAR Spring Boot thông thường đặt thư viện phụ thuộc trong cấu trúc đóng gói mà Spring Boot launcher có thể tải được. Nếu build chạy được trong IDE nhưng bản triển khai lỗi `ClassNotFoundException`, cần kiểm tra:
+A standard Spring Boot executable JAR places dependencies in a packaging layout loadable by the Spring Boot launcher. If a build runs in the IDE but the deployed artifact throws `ClassNotFoundException`, check:
 
-- Artifact triển khai có phải **executable/fat JAR** đúng loại không?
-- `spring-ldap-core` có bị đánh dấu sai scope, chẳng hạn **`compileOnly`** hoặc `provided`, khiến runtime không có dependency không?
-- Có xung đột phiên bản Spring LDAP/Spring Framework do tự ép version không?
-- Ứng dụng có chạy bằng **JRE/JDK khác** với lúc development không?
-- Container image hoặc `jlink` image có loại bỏ `java.naming` không?
+- Is the deployed artifact the proper **executable/fat JAR**?
+- Was `spring-ldap-core` marked with the wrong scope, such as **`compileOnly`** or `provided`, leaving it absent at runtime?
+- Are there Spring LDAP/Spring Framework version conflicts from manually overriding versions?
+- Is the application running on a **different JRE/JDK** than during development?
+- Did a container image or `jlink` image strip out `java.naming`?
 
-Không nên khắc phục những lỗi trên bằng cách viết thêm `Context.INITIAL_CONTEXT_FACTORY` nếu JNDI provider class thực sự vắng mặt.
+Do not try to fix those issues by setting `Context.INITIAL_CONTEXT_FACTORY` if the JNDI provider class is actually absent.
 
-## 8. Khác biệt giữa lỗi factory, kết nối và xác thực
+## 8. Differences among factory, connection, and authentication errors
 
-Bảng chẩn đoán nhanh:
+Quick diagnostic table:
 
-| Lỗi / triệu chứng | Nhóm nguyên nhân có thể | Bước xác minh phù hợp |
+| Error / symptom | Possible cause category | Appropriate verification step |
 | --- | --- | --- |
-| `ClassNotFoundException: com.sun.jndi.ldap.LdapCtxFactory` hoặc factory không tải được | Runtime thiếu LDAP provider/`java.naming`, class loader sai, custom JDK | Kiểm tra JDK/runtime image, `java.naming`, provider và cấu hình factory |
-| `NoClassDefFoundError: org/springframework/ldap/...` | Thiếu/mismatch `spring-ldap-core` ở runtime | Dependency tree, JAR được đóng gói, phiên bản |
-| `ClassNotFoundException: javax.naming.Context` | Runtime không có phần API JNDI cần thiết | Kiểm tra `java.naming` và module resolution |
-| `CommunicationException` / không kết nối được | Host/port, DNS, firewall, server down hoặc timeout | Kiểm tra địa chỉ, mạng, port và thời gian |
-| `SSLHandshakeException` | Chứng chỉ, hostname, truststore hoặc TLS negotiation | Kiểm tra TLS theo chính sách bảo mật, không tắt xác minh chứng chỉ |
-| `AuthenticationException` hoặc lỗi bind | Sai bind DN/password, account policy, cơ chế xác thực | Kiểm tra credentials qua kênh an toàn và cấu hình server |
-| `NameNotFoundException` | Base DN hoặc relative DN sai, entry không tồn tại hoặc chính sách hiển thị | Kiểm tra DN, cấu trúc cây và quyền |
-| `PartialResultException` | Có thể liên quan đến referrals hoặc đặc tính provider | Xác định hướng referral, server trả về gì và cấu hình provider |
-| Không có `LdapTemplate` bean | Điều kiện auto-config không thỏa hoặc bean chưa được khai báo | Kiểm tra dependencies, bean configuration và auto-config |
-| Search trả rỗng dù bind thành công | Sai base/scope/filter/schema/ACL | Kiểm tra từng thành phần của search request |
+| `ClassNotFoundException: com.sun.jndi.ldap.LdapCtxFactory` or factory cannot load | Runtime missing LDAP provider/`java.naming`, wrong classloader, custom JDK | Check JDK/runtime image, `java.naming`, provider, and factory configuration |
+| `NoClassDefFoundError: org/springframework/ldap/...` | Missing/mismatched `spring-ldap-core` at runtime | Dependency tree, packaged JARs, versions |
+| `ClassNotFoundException: javax.naming.Context` | Runtime lacks required JNDI API | Check `java.naming` and module resolution |
+| `CommunicationException` / unable to connect | Host/port, DNS, firewall, server down, or timeout | Check address, network, port, and timeouts |
+| `SSLHandshakeException` | Certificate, hostname, truststore, or TLS negotiation | Check TLS per security policy; do not disable certificate verification |
+| `AuthenticationException` or bind failure | Wrong bind DN/password, account policy, auth mechanism | Verify credentials via secure channel and server config |
+| `NameNotFoundException` | Wrong base DN or relative DN, entry missing, or visibility policy | Check DN, tree structure, and permissions |
+| `PartialResultException` | May relate to referrals or provider behavior | Determine referral handling, server response, and provider settings |
+| No `LdapTemplate` bean | Auto-config conditions unmet or bean not declared | Check dependencies, bean config, and auto-config |
+| Search returns empty even though bind succeeded | Wrong base/scope/filter/schema/ACL | Check every part of the search request |
 
-**Không phải mọi lỗi gọi LDAP đều là “thiếu context factory”.** Nếu runtime đã tạo được JNDI context nhưng bind thất bại, việc bổ sung JAR provider hoặc đổi factory thường không giúp gì. Phải xác định đúng lớp gây lỗi.
+**Not every LDAP call failure is a “missing context factory”.** If the runtime already created a JNDI context and the bind failed, adding provider JARs or changing the factory will not help. You must pinpoint the exact layer causing the error.
 
-### 8.1. Đọc nguyên nhân gốc của exception
+### 8.1. Reading the root cause of an exception
 
-Spring LDAP chuyển nhiều exception JNDI thành exception thuộc hệ thống Spring LDAP. Khi chẩn đoán, nên xem **cause chain** để biết lỗi đến từ:
+Spring LDAP translates many JNDI exceptions into Spring LDAP's exception hierarchy. When diagnosing, inspect the **cause chain** to see whether the error originated during:
 
-1. Tải class/provider (classpath/module/runtime).
-2. Tạo kết nối TCP hoặc TLS.
-3. Bind bằng tài khoản dịch vụ.
-4. Tìm kiếm theo DN/filter/scope.
-5. Map thuộc tính thành object.
-6. Đóng/thu hồi context hoặc giới hạn tìm kiếm.
+1. Loading classes/providers (classpath/module/runtime).
+2. Establishing TCP or TLS connections.
+3. Binding with the service account.
+4. Searching by DN/filter/scope.
+5. Mapping attributes into objects.
+6. Closing/releasing contexts or hitting search limits.
 
-Trong log, không ghi mật khẩu và hạn chế hiển thị DN/thuộc tính nhạy cảm. Kết quả lỗi chi tiết có thể được ghi ở kênh vận hành có kiểm soát; thông báo trả cho người dùng cuối nên tuân thủ chính sách bảo mật và trải nghiệm của ứng dụng.
+In logs, never record passwords and restrict printing sensitive DNs/attributes. Detailed error records can go to controlled operational channels; messages returned to end users should follow the application's security and UX policies.
 
-## 9. Tác động đến pooling và xác thực người dùng
+## 9. Impact on pooling and user authentication
 
-### 9.1. Tài khoản dịch vụ và tài khoản người dùng khác nhau
+### 9.1. Service accounts and user accounts are different
 
-`LdapContextSource` thường được cấu hình với **service bind DN** để đọc directory. Trong một luồng Spring Security LDAP bind authentication, việc kiểm tra mật khẩu có thể cần một context sử dụng **DN và mật khẩu của người đăng nhập**.
+`LdapContextSource` is typically configured with a **service bind DN** to read the directory. In a Spring Security LDAP bind authentication flow, checking a password may require a context using the **logging-in user's DN and password**.
 
-Không vì dùng chung `ContextSource` mà giả định mọi context sẽ có cùng danh tính:
+Do not assume that sharing a `ContextSource` means every context has the same identity:
 
 ~~~text
-Tìm hồ sơ:
-  ContextSource -> service bind -> đọc uid/cn/mail
+Looking up profiles:
+  ContextSource -> service bind -> read uid/cn/mail
 
-Đăng nhập:
-  Spring Security LDAP -> tìm DN -> bind bằng credential của người dùng
-  -> Authentication / authorities theo cấu hình
+Logging in:
+  Spring Security LDAP -> find DN -> bind with user's credentials
+  -> Authentication / authorities per configuration
 ~~~
 
-Spring LDAP core cung cấp khả năng thao tác với context, nhưng Spring Security LDAP đảm nhiệm tích hợp authentication và authorization cho ứng dụng. Không lấy sự tồn tại của entry làm bằng chứng người dùng đã đăng nhập.
+Spring LDAP core provides context operations, while Spring Security LDAP handles integrating authentication and authorization for the application. Do not treat the existence of an entry as proof that the user has logged in.
 
-### 9.2. Pooling không thay đổi classpath
+### 9.2. Pooling does not change the classpath
 
-Connection pooling liên quan đến tái sử dụng context/kết nối để giảm chi phí mở kết nối. Nó không giải quyết lỗi thiếu `java.naming` hoặc thiếu `spring-ldap-core`.
+Connection pooling deals with reusing contexts/connections to reduce connection-opening overhead. It does not solve missing `java.naming` or missing `spring-ldap-core` errors.
 
-Khi pooling, cần phân biệt context của tài khoản dịch vụ với những lần bind theo danh tính người dùng, cũng như tác động của StartTLS, timeout và server-side connection limits. Chỉ bật pooling khi biết rõ cơ chế và chính sách bảo mật của provider/thư viện đang dùng.
+When pooling, distinguish service account contexts from binds under user identities, as well as the effects of StartTLS, timeouts, and server-side connection limits. Only enable pooling when you understand the exact mechanism and security policy of the provider/library in use.
 
-### 9.3. Giới hạn quyền của service bind
+### 9.3. Restricting service bind permissions
 
-Tài khoản `uid=reader,...` trong ví dụ nên chỉ có quyền cần thiết để đọc dữ liệu theo nghiệp vụ. Nếu cần thao tác modify entry hoặc quản lý group, hãy sử dụng chính sách ACL và quyền ghi phù hợp, tránh dùng một tài khoản toàn quyền cho mọi request.
+The `uid=reader,...` account in the example should only have the permissions needed to read data for business logic. If modifying entries or managing groups is required, use appropriate ACL policies and write permissions rather than using a full-privilege account for every request.
 
-Khi bị từ chối thao tác, cần kiểm tra **ACL và DN của context đang thực hiện**; đổi context factory không khiến server tự cho phép quyền ghi.
+When an operation is denied, check **ACLs and the DN of the executing context**; changing the context factory will not make the server grant write access.
 
-## 10. Bài thực hành: phân biệt lỗi dependency và lỗi LDAP
+## 10. Hands-on exercise: distinguishing dependency errors from LDAP errors
 
-### 10.1. Môi trường chuẩn bị
+### 10.1. Preparing the environment
 
-Dùng ứng dụng Java/Spring Boot có dependency `spring-ldap-core` hoặc starter LDAP tương ứng, cùng một LDAP server test qua LDAPS/StartTLS với chứng chỉ hợp lệ. Chuẩn bị base `dc=example,dc=org`, một OU `ou=people` và một tài khoản bind chỉ có quyền đọc.
+Use a Java/Spring Boot application with the `spring-ldap-core` dependency or corresponding LDAP starter, plus a test LDAP server over LDAPS/StartTLS with a valid certificate. Prepare base `dc=example,dc=org`, an OU `ou=people`, and a bind account with read-only permissions.
 
-Đầu tiên kiểm tra runtime:
+First inspect the runtime:
 
 ~~~bash
 java --version
 java --list-modules
 ~~~
 
-Với Java 9+ và runtime chuẩn, bạn cần xác minh `java.naming` xuất hiện. Tiếp theo xác minh Gradle/Maven dependency thực sự bao gồm `spring-ldap-core` và ứng dụng đã tải các class cần thiết.
+With Java 9+ and a standard runtime, verify `java.naming` appears. Next verify Gradle/Maven dependencies actually include `spring-ldap-core` and the application loads the needed classes.
 
-### 10.2. Các trường hợp cần kiểm thử
+### 10.2. Test cases to run
 
-| Tình huống | Thao tác | Kết luận cần rút ra |
+| Scenario | Action | Conclusion to draw |
 | --- | --- | --- |
-| Thiếu `spring-ldap-core` | Loại dependency ở môi trường thử nghiệm | Spring class không được tải; lỗi không phải do LDAP server |
-| Thiếu `java.naming` trong runtime tùy biến | Chạy image đã loại bỏ module | JNDI API/provider không sẵn có; sửa runtime image |
-| Provider URL sai host | Cấu hình URL không truy cập được | Lỗi kết nối hoặc DNS, không phải lỗi thiếu class |
-| Port LDAPS sai | Trỏ `ldaps://` tới endpoint không hỗ trợ TLS tương ứng | TLS/connection failure |
-| Bind DN sai | Giữ URL đúng, đổi bind principal | Lỗi xác thực hoặc tra cứu danh tính |
-| Password sai | Giữ bind DN đúng, đổi password thử nghiệm | Server từ chối bind |
-| Base DN sai | Giữ URL/credentials đúng, đổi base | Search/lookup lỗi hoặc trả rỗng theo cấu hình |
-| Base và scope đúng | Tìm một entry test bằng `EqualsFilter` | Xác thực end-to-end cấu hình Spring LDAP |
-| Thiếu truststore | Không tin cậy server certificate | TLS handshake failure; khắc phục chain/truststore |
-| Pooling cấu hình sai | Dùng nhiều danh tính kết nối | Xác minh không có context sai credentials được tái sử dụng |
+| Missing `spring-ldap-core` | Remove dependency in a test environment | Spring classes fail to load; error is not from the LDAP server |
+| Missing `java.naming` in custom runtime | Run an image stripped of the module | JNDI API/provider unavailable; fix the runtime image |
+| Provider URL with wrong host | Configure an unreachable URL | Connection or DNS error, not a missing class error |
+| Wrong LDAPS port | Point `ldaps://` to an endpoint not supporting corresponding TLS | TLS/connection failure |
+| Wrong bind DN | Keep URL right, change bind principal | Authentication or identity lookup error |
+| Wrong password | Keep bind DN right, change test password | Server rejects bind |
+| Wrong base DN | Keep URL/credentials right, change base | Search/lookup errors or returns empty per config |
+| Right base and scope | Search a test entry with `EqualsFilter` | End-to-end validation of Spring LDAP config |
+| Missing truststore | Do not trust server certificate | TLS handshake failure; fix chain/truststore |
+| Misconfigured pooling | Use multiple connection identities | Verify no context with wrong credentials is reused |
 
-### 10.3. Kiểm tra trên một LDAP test server thực
+### 10.3. Testing against a real LDAP test server
 
-Ví dụ truy vấn với `LdapTemplate`:
+Example query with `LdapTemplate`:
 
 ~~~java
 import org.springframework.ldap.core.LdapTemplate;
@@ -534,59 +534,59 @@ long matches = ldapTemplate.search(
 System.out.println("Matches: " + matches);
 ~~~
 
-Đây là một **smoke test chức năng** đơn giản, không phải kiểm thử tải hoặc toàn bộ bảo mật. Một kết quả thành công xác nhận một đường đi từ cấu hình Spring LDAP qua provider JNDI, TLS, bind, search và mapping cho dữ liệu thử nghiệm. Nó không chứng minh server không có lỗi khác, schema toàn diện đúng hoặc ACL ghi đã được thiết kế tốt.
+This is a simple **functional smoke test**, not a load or full security test. A successful result confirms one path from Spring LDAP configuration through the JNDI provider, TLS, bind, search, and mapping for test data. It does not prove the server has no other issues, that the full schema is valid, or that write ACLs are well designed.
 
-### 10.4. Khắc phục khi ứng dụng chạy trong container
+### 10.4. Troubleshooting when running in a container
 
-Nếu ứng dụng chạy trong container hoặc cloud runtime:
+If the application runs in a container or cloud runtime:
 
-- Kiểm tra image sử dụng JDK/JRE nào, có `java.naming` hay không.
-- Kiểm tra truststore có chứa CA cấp chứng chỉ cho LDAP server và hostname khớp certificate.
-- Kiểm tra DNS, firewall, egress policy, port 389/636 hoặc port do hệ thống quy định.
-- Kiểm tra secrets có thật sự được inject khi process khởi động; không in credentials ra console.
-- Kiểm tra deployment artifact chứa dependencies cần thiết và không khác với bản đã chạy qua integration test.
-- Khi dùng nhiều LDAP URL, xác định thứ tự thử kết nối, chính sách failover và behavior của provider đang sử dụng.
+- Check which JDK/JRE the image uses and whether `java.naming` is present.
+- Check that the truststore contains the CA issuing the LDAP server's certificate and that the hostname matches the certificate.
+- Check DNS, firewall, egress policies, and ports 389/636 or system-assigned ports.
+- Check that secrets are actually injected when the process starts; do not print credentials to the console.
+- Check that the deployment artifact contains required dependencies and matches what passed integration tests.
+- When using multiple LDAP URLs, verify connection attempt order, failover policy, and provider behavior.
 
-Không sử dụng kết quả chạy thành công trên máy phát triển như bằng chứng container production sẽ có cùng JDK modules và truststore.
+Do not treat a successful local run on a developer machine as proof that the production container will have the same JDK modules and truststore.
 
-## 11. Những hiểu nhầm thường gặp
+## 11. Common misconceptions
 
-| Hiểu nhầm | Sự thật |
+| Misconception | Reality |
 | --- | --- |
-| “Có `spring-ldap-core` thì tự có `LdapCtxFactory`” | `LdapCtxFactory` thường do JDK LDAP provider trong `java.naming` cung cấp |
-| “Có JDK nên không cần `spring-ldap-core`” | JNDI API có sẵn; `LdapContextSource`/`LdapTemplate` vẫn cần Spring LDAP |
-| “Muốn dùng LDAP phải tải riêng `com.sun.jndi.ldap` từ Maven” | Không phải nhu cầu bình thường trên JDK hỗ trợ LDAP provider |
-| “Không khai báo factory trong YAML nên không có provider” | Spring LDAP thường dùng default provider; kiểm tra cấu hình/context thực tế |
-| “JNDI thuần luôn tự chọn LDAP khi không có factory” | Không nên giả định vậy; đặt factory tường minh hoặc kiểm tra môi trường đã cung cấp |
-| “Lỗi login nghĩa là thiếu JAR LDAP” | Có thể đã kết nối được nhưng bind credential bị từ chối |
-| “Dùng Spring Boot 3 phải đổi `javax.naming` thành `jakarta.naming`” | Java SE JNDI vẫn ở `javax.naming` |
-| “Count limit, pooling và LDAPS là nhiệm vụ của context factory” | Chúng thuộc các lớp vận hành/LDAP khác nhau; factory chỉ là một phần của khởi tạo context |
-| “ObjectFactory JNDI cũng chính là initial context factory” | Đây là hai SPI khác nhau |
-| “Dùng `ldap://` cũng an toàn vì mật khẩu nằm trong secret manager” | Secret manager bảo vệ khi lưu/cấp secret, không tự mã hóa truyền qua mạng |
+| “Having `spring-ldap-core` automatically includes `LdapCtxFactory`” | `LdapCtxFactory` is usually provided by the JDK's LDAP provider inside `java.naming` |
+| “Having the JDK means `spring-ldap-core` isn't needed” | The JNDI API is built-in; `LdapContextSource`/`LdapTemplate` still require Spring LDAP |
+| “To use LDAP you must download `com.sun.jndi.ldap` separately from Maven” | Not a normal requirement on a JDK supporting the LDAP provider |
+| “Not declaring a factory in YAML means there is no provider” | Spring LDAP typically uses the default provider; check actual configuration/context |
+| “Raw JNDI always picks LDAP automatically when no factory is set” | Never assume that; set the factory explicitly or verify what the environment supplies |
+| “Login failure means a missing LDAP JAR” | You may have connected fine, while bind credentials were rejected |
+| “Spring Boot 3 requires changing `javax.naming` to `jakarta.naming`” | Java SE JNDI remains under `javax.naming` |
+| “Count limit, pooling, and LDAPS are the context factory's job” | They belong to different operational/LDAP layers; the factory is only part of context creation |
+| “A JNDI ObjectFactory is the same as an initial context factory” | These are two different SPIs |
+| “Using `ldap://` is safe because the password lives in a secret manager” | A secret manager protects storage/delivery of secrets, not encryption over the network |
 
-## 12. Checklist trước khi triển khai
+## 12. Pre-deployment checklist
 
-- [ ] Ứng dụng chạy với JDK/runtime có `java.naming` và LDAP provider phù hợp.
-- [ ] Dependencies có `spring-ldap-core` nếu dùng `LdapContextSource`/`LdapTemplate`.
-- [ ] Chỉ thêm Spring Data LDAP repository hoặc Spring Security LDAP khi bài toán cần.
-- [ ] Không trộn lẫn việc Boot auto-config và bean cấu hình tay mà không kiểm soát.
-- [ ] URL, port và scheme `ldap://`/`ldaps://` phù hợp với server.
-- [ ] Base DN và service bind DN được xác định chính xác, phân biệt full DN và relative DN.
-- [ ] Credentials được cấp từ nguồn bảo mật, không đưa vào Git/log.
-- [ ] LDAPS/StartTLS sử dụng chứng chỉ hợp lệ và truststore chính xác.
-- [ ] Kiểm tra lỗi tải class riêng với lỗi mạng/TLS/bind/schema/search.
-- [ ] Có integration test sử dụng LDAP test server với filter, DN và ACL thực tế.
-- [ ] Với container/jlink runtime, kiểm tra modules và JAR thực tế trong artifact.
-- [ ] Pooling và kết nối theo danh tính người dùng được cấu hình/kiểm thử phù hợp.
-- [ ] Theo dõi timeout và kết quả tìm kiếm, không che mọi exception thành “không có dữ liệu”.
+- [ ] Application runs on a JDK/runtime with `java.naming` and an appropriate LDAP provider.
+- [ ] Dependencies include `spring-ldap-core` if using `LdapContextSource`/`LdapTemplate`.
+- [ ] Only add Spring Data LDAP repositories or Spring Security LDAP when the problem requires them.
+- [ ] Do not mix Boot auto-configuration and manually configured beans without explicit control.
+- [ ] URL, port, and `ldap://`/`ldaps://` scheme match the server.
+- [ ] Base DN and service bind DN are accurately determined, distinguishing full DN from relative DN.
+- [ ] Credentials are supplied from a secure source and never committed to Git/logs.
+- [ ] LDAPS/StartTLS uses valid certificates and the correct truststore.
+- [ ] Test class-loading errors separately from network/TLS/bind/schema/search errors.
+- [ ] Have integration tests using an LDAP test server with realistic filters, DNs, and ACLs.
+- [ ] For container/`jlink` runtimes, verify actual modules and JARs in the artifact.
+- [ ] Pooling and per-user-identity connections are appropriately configured and tested.
+- [ ] Monitor timeouts and search results; never mask all exceptions as “no data”.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-**“Default context factory” là phần JNDI LDAP provider mà Spring LDAP có thể sử dụng ở tầng thấp; “classpath cần thiết” gồm phần Java SE `java.naming` trong runtime và các thư viện Spring LDAP đúng phiên bản trong ứng dụng.** Trong một JDK hỗ trợ LDAP provider, bạn thường không cần tìm thêm JAR cho `com.sun.jndi.ldap.LdapCtxFactory`; bạn vẫn phải có dependency `spring-ldap-core` để gọi `LdapContextSource` hoặc `LdapTemplate`.
+**“Default context factory” refers to the low-level JNDI LDAP provider that Spring LDAP can use; the “required classpath” consists of Java SE's `java.naming` in the runtime plus the properly versioned Spring LDAP libraries in the application.** On a JDK supporting the LDAP provider, you typically do not need to hunt for an extra JAR for `com.sun.jndi.ldap.LdapCtxFactory`; you still must have the `spring-ldap-core` dependency to use `LdapContextSource` or `LdapTemplate`.
 
-Khi có lỗi, hãy xác định nó ở **giai đoạn tải class, khởi tạo context, mở kết nối, TLS, bind, search hay mapping**. Cấu hình factory không thay thế cấu hình base DN, quyền, chứng chỉ, timeout hoặc matching rule của LDAP server.
+When an error occurs, identify whether it happened during **class loading, context initialization, connection opening, TLS, bind, search, or mapping**. Factory configuration does not replace configuring base DNs, permissions, certificates, timeouts, or LDAP server matching rules.
 
-### Tài liệu tham khảo
+### References
 
 - [Java SE — InitialContextFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/spi/InitialContextFactory.html)
 - [Java SE — Context (environment properties)](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/Context.html)

@@ -1,14 +1,14 @@
-# Kiểm tra phụ thuộc module trong test
+# Testing Module Dependencies in Tests
 
-Một modular monolith cần kiểm tra dependency giữa các Application Module như một phần của test suite. Nếu chỉ kiểm thử kết quả nghiệp vụ của từng service, code vẫn có thể dần hình thành chu trình module, import type nội bộ của module khác hoặc thêm dependency ngoài danh sách đã cho phép.
+A modular monolith needs to verify dependencies between Application Modules as part of its test suite. If you only test the business outcomes of individual services, the codebase can gradually develop module cycles, import internal types from other modules, or introduce dependencies outside the allowed list.
 
-Spring Modulith cung cấp mô hình **ApplicationModules** và phương thức **verify()** để kiểm tra các ranh giới đó. Có thể gọi verification trực tiếp trong JUnit mà không cần khởi động Spring ApplicationContext. Khi cần kiểm tra bean wiring và hành vi tích hợp của riêng một module, dùng thêm **@ApplicationModuleTest** để bootstrap module trong phạm vi giới hạn.
+Spring Modulith provides the **ApplicationModules** model and the **verify()** method to enforce those boundaries. Verification can be invoked directly in JUnit without starting a Spring ApplicationContext. When you need to verify bean wiring and integration behavior for a single module, add **@ApplicationModuleTest** to bootstrap the module within a restricted scope.
 
-Bài học này tập trung vào cách viết test cho dependency graph: kiểm tra toàn bộ mô hình, kiểm tra một dependency cụ thể, đọc vi phạm, phân biệt structural test với integration test và đưa các kiểm tra vào CI.
+This lesson focuses on writing tests for the dependency graph: verifying the entire model, asserting a specific dependency, reading violations, distinguishing structural tests from integration tests, and integrating checks into CI.
 
-## 1. Vì sao cần test dependency giữa các module?
+## 1. Why test dependencies between modules?
 
-Giả sử ứng dụng có các module:
+Suppose the application has these modules:
 
 ~~~text
 com.acme.shop
@@ -18,41 +18,41 @@ com.acme.shop
 └── shipping
 ~~~
 
-Mỗi module sở hữu một phần nghiệp vụ và chỉ công bố API package mặc định hoặc Named Interface được thiết kế để module khác sử dụng.
+Each module owns a slice of business logic and exposes only its default API package or Named Interfaces designed for other modules to use.
 
-Trong quá trình phát triển, một thay đổi tưởng như nhỏ có thể làm sai kiến trúc:
+During development, a seemingly minor change can break the architecture:
 
-- Developer import repository hoặc entity trong package internal của module khác.
-- Một module bắt đầu phụ thuộc vào module thứ ba mà allowlist chưa cho phép.
-- Hai module gọi API của nhau, tạo chu trình dependency.
-- Một Named Interface bị đổi tên hoặc bỏ metadata nhưng consumer vẫn tiếp tục tham chiếu.
-- Một refactor package vô tình làm thay đổi module detection.
+- A developer imports a repository or entity from another module's internal package.
+- A module starts depending on a third module not yet permitted by the allowlist.
+- Two modules call each other's APIs, creating a dependency cycle.
+- A Named Interface is renamed or loses metadata while consumers still reference it.
+- A package refactor accidentally alters module detection.
 
-Unit test có thể vẫn PASS vì phương thức được gọi trả về kết quả mong đợi. Structural test kiểm tra các quan hệ type và module để phát hiện những thay đổi đó.
+Unit tests may still pass because the called method returns the expected value. Structural tests inspect type and module relationships to catch these changes.
 
-## 2. ApplicationModules.verify() kiểm tra những gì?
+## 2. What does `ApplicationModules.verify()` check?
 
-Spring Modulith kiểm tra ba nhóm quy tắc cốt lõi:
+Spring Modulith checks three core groups of rules:
 
-| Quy tắc | Ý nghĩa |
+| Rule | Meaning |
 |---|---|
-| Dependency graph không có chu trình | Các Application Module tạo thành directed acyclic graph (DAG) |
-| Truy cập qua API được công bố | Module không tham chiếu type trong package nội bộ của module khác; Open Module có quy tắc riêng |
-| allowedDependencies | Nếu consumer khai báo allowlist, dependency thực tế phải nằm trong danh sách module hoặc Named Interface được phép |
+| Acyclic dependency graph | Application Modules form a directed acyclic graph (DAG) |
+| Access through exposed APIs | Modules do not reference types in another module's internal packages; Open Modules have separate rules |
+| `allowedDependencies` | If a consumer declares an allowlist, actual dependencies must appear in the permitted modules or Named Interfaces |
 
-Nếu tích hợp jMolecules ArchUnit có trên classpath, các quy tắc DDD và kiến trúc bổ sung tương ứng cũng có thể được thực hiện.
+If jMolecules ArchUnit integration is on the classpath, corresponding additional DDD and architectural rules can also be enforced.
 
-Verification phân tích cấu trúc type và dependency trong application model. Nó không khởi động Spring, không thực thi HTTP request, không kiểm tra transaction và không chứng minh một use case trả về dữ liệu đúng. Các hành vi đó cần unit test hoặc integration test phù hợp.
+Verification analyzes type and dependency structure in the application model. It does not start Spring, execute HTTP requests, check transactions, or prove that a use case returns the right data. Those behaviors require appropriate unit or integration tests.
 
-## 3. Viết architecture test bằng JUnit
+## 3. Writing an architecture test with JUnit
 
-Tạo một test class ở test source set, ví dụ:
+Create a test class in the test source set, for example:
 
 ~~~text
 src/test/java/com/acme/shop/ApplicationModuleStructureTests.java
 ~~~
 
-Nội dung:
+Contents:
 
 ~~~java
 package com.acme.shop;
@@ -69,13 +69,13 @@ class ApplicationModuleStructureTests {
 }
 ~~~
 
-Khi JUnit chạy test, Spring Modulith phát hiện các module từ class ứng dụng rồi kiểm tra dependency graph. Nếu có chu trình, truy cập package nội bộ hoặc dependency ngoài allowlist, **verify()** ném exception và test thất bại.
+When JUnit runs the test, Spring Modulith discovers modules from the application class and verifies the dependency graph. If there is a cycle, internal package access, or a dependency outside the allowlist, **verify()** throws an exception and the test fails.
 
-Đây là một test kiến trúc tập trung cho toàn application model. Không cần gắn **@SpringBootTest** hoặc **@ApplicationModuleTest** vì mục tiêu ở đây là kiểm tra cấu trúc module, không phải tạo Spring ApplicationContext.
+This is a focused architecture test for the entire application model. There is no need for **@SpringBootTest** or **@ApplicationModuleTest** because the goal here is to inspect module structure, not create a Spring ApplicationContext.
 
-## 4. Ví dụ cấu trúc dependency được kiểm tra
+## 4. Example of a verified dependency structure
 
-Giả sử module **orders** cần dùng hai API công khai:
+Suppose the **orders** module needs two public APIs:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -95,7 +95,7 @@ public interface PaymentAuthorization {
 }
 ~~~
 
-Module orders khai báo dependency được phép tại package gốc:
+The `orders` module declares allowed dependencies on its root package:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -104,7 +104,7 @@ Module orders khai báo dependency được phép tại package gốc:
 package com.acme.shop.orders;
 ~~~
 
-Một service trong orders có thể sử dụng các hợp đồng đó:
+A service in `orders` can use those contracts:
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -126,15 +126,15 @@ class OrderPlacementService {
 }
 ~~~
 
-Khi chạy **ApplicationModules.of(ShopApplication.class).verify()**, Spring Modulith kiểm tra dependency thực tế từ orders tới inventory và payments có tuân thủ các API boundary và allowlist hay không.
+When **ApplicationModules.of(ShopApplication.class).verify()** runs, Spring Modulith checks whether actual dependencies from `orders` to `inventory` and `payments` adhere to the API boundaries and allowlist.
 
-Nếu service bắt đầu import một type trong **com.acme.shop.inventory.internal**, test sẽ phát hiện truy cập type chưa được expose. Nếu orders phụ thuộc thêm shipping mà không có trong allowlist, test cũng thất bại.
+If the service starts importing a type in **com.acme.shop.inventory.internal**, the test detects access to an unexposed type. If `orders` also depends on `shipping` without listing it in the allowlist, the test fails as well.
 
-## 5. Kiểm tra một dependency cụ thể bằng ApplicationModule
+## 5. Checking a specific dependency with `ApplicationModule`
 
-Ngoài việc gọi verify(), có thể đọc mô hình để kiểm tra một module có dependency trực tiếp như dự kiến hay không.
+Beyond calling `verify()`, you can query the model to verify that a module has an expected direct dependency.
 
-Ví dụ, test xác nhận orders phụ thuộc trực tiếp cả inventory và payments:
+For example, a test asserting that `orders` directly depends on both `inventory` and `payments`:
 
 ~~~java
 package com.acme.shop;
@@ -162,19 +162,19 @@ class ApplicationModuleDependencyTests {
 }
 ~~~
 
-Các API được dùng:
+APIs used:
 
-- **getModuleByName("orders")** lấy module theo logical identifier và trả về Optional.
-- **getDirectDependencies(modules)** lấy dependency trực tiếp của module đó.
-- **containsModuleNamed("inventory")** kiểm tra dependency collection có module mang tên đó hay không.
+- **getModuleByName("orders")** looks up a module by logical identifier and returns an `Optional`.
+- **getDirectDependencies(modules)** retrieves that module's direct dependencies.
+- **containsModuleNamed("inventory")** checks whether the dependency collection contains a module with that name.
 
-Test này mô tả một kỳ vọng cụ thể của kiến trúc. Nếu sau này dependency trực tiếp tới payments bị loại bỏ khỏi orders, assertion sẽ thất bại và yêu cầu đội ngũ xem xét lại quyết định.
+This test captures a specific architectural expectation. If the direct dependency on `payments` is later removed from `orders`, the assertion fails and prompts the team to review the decision.
 
-Lưu ý rằng dependency trực tiếp khác dependency bắc cầu. Nếu orders phụ thuộc inventory và inventory phụ thuộc catalog, catalog là dependency bắc cầu của orders. Khi muốn kiểm tra toàn bộ dependency tree, dùng **getAllDependencies(modules)** thay cho **getDirectDependencies(modules)**.
+Note that direct dependencies differ from transitive dependencies. If `orders` depends on `inventory` and `inventory` depends on `catalog`, `catalog` is a transitive dependency of `orders`. When you want to check the entire dependency tree, use **getAllDependencies(modules)** instead of **getDirectDependencies(modules)**.
 
-## 6. Kiểm tra danh sách vi phạm khi test thất bại
+## 6. Inspecting the violation list when a test fails
 
-Thông thường, architecture test chỉ cần **verify()**. Khi cần chẩn đoán nhiều lỗi cùng lúc, dùng **detectViolations()** để nhận đối tượng Violations:
+Usually, an architecture test only needs **verify()**. When diagnosing multiple issues at once, use **detectViolations()** to obtain a `Violations` object:
 
 ~~~java
 package com.acme.shop;
@@ -194,34 +194,34 @@ class ModuleDependencyDiagnostics {
 }
 ~~~
 
-Các thông báo thường giúp xác định:
+Messages typically identify:
 
-- Module consumer đang tạo dependency.
-- Module provider được tham chiếu.
-- Type hoặc package gây vi phạm.
-- Dependency có nằm ngoài allowlist hay không.
-- Chu trình module nào đang tồn tại.
+- The consumer module creating the dependency.
+- The provider module being referenced.
+- The type or package causing the violation.
+- Whether the dependency is outside the allowlist.
+- Which module cycle exists.
 
-**detectViolations()** thu thập kết quả để xử lý tiếp. Trong test bảo vệ kiến trúc, hãy để test thất bại khi còn vi phạm, ví dụ gọi **verify()** hoặc **throwIfPresent()** trên kết quả sau khi đã phân tích.
+**detectViolations()** collects results for further inspection. In tests guarding architecture, ensure the test fails when violations remain—for example by calling **verify()** or **throwIfPresent()** on the result after inspecting it.
 
-Không nên chỉ in lỗi rồi để test PASS. Khi vi phạm là ngoài dự kiến, build phải thất bại để lỗi không bị bỏ qua.
+Do not merely print errors and let the test pass. When a violation is unintended, the build must fail so errors are not overlooked.
 
-## 7. Phân biệt structural test và @ApplicationModuleTest
+## 7. Distinguishing structural tests from `@ApplicationModuleTest`
 
-Hai loại test thường được dùng cùng nhau nhưng trả lời hai câu hỏi khác nhau:
+These two test types are commonly used together but answer two different questions:
 
-| Loại test | Câu hỏi được trả lời | Có khởi động Spring context? |
+| Test type | Question answered | Starts Spring context? |
 |---|---|---|
-| **ApplicationModules.verify()** trong JUnit | Dependency graph và module boundary có hợp lệ không? | Không |
-| **@ApplicationModuleTest** | Các bean và use case trong một module có tích hợp đúng khi bootstrap module không? | Có, nhưng chỉ trong phạm vi module được chọn |
+| **ApplicationModules.verify()** in JUnit | Are the dependency graph and module boundaries valid? | No |
+| **@ApplicationModuleTest** | Do beans and use cases within a module integrate properly when bootstrapping the module? | Yes, within the selected module scope only |
 
-Structural test phát hiện dependency sai ở mức kiến trúc. Module integration test phát hiện vấn đề như bean thiếu, constructor injection không thỏa mãn, cấu hình hoặc persistence không hoạt động trong module.
+Structural tests catch invalid dependencies at the architectural level. Module integration tests catch issues such as missing beans, unsatisfied constructor injection, or broken configuration or persistence inside a module.
 
-**@ApplicationModuleTest** mặc định cũng tự động kiểm tra module structure khi bootstrap. Thuộc tính **verifyAutomatically** mặc định là true. Dù vậy, một architecture test tập trung vẫn hữu ích vì nó bảo vệ toàn bộ application model độc lập với việc có chạy integration test của từng module hay không.
+By default, **@ApplicationModuleTest** also automatically verifies module structure on bootstrap. The **verifyAutomatically** attribute defaults to `true`. Even so, a dedicated architecture test remains valuable because it protects the entire application model independently of whether individual module integration tests run.
 
-## 8. Thiết lập module integration test
+## 8. Setting up module integration tests
 
-Để dùng **@ApplicationModuleTest**, thêm Spring Modulith test starter trong test scope:
+To use **@ApplicationModuleTest**, add the Spring Modulith test starter in the test scope:
 
 ~~~xml
 <dependency>
@@ -231,7 +231,7 @@ Structural test phát hiện dependency sai ở mức kiến trúc. Module integ
 </dependency>
 ~~~
 
-Đặt test class trong package của module hoặc một subpackage của module:
+Place the test class in the module's package or a sub-package of the module:
 
 ~~~java
 package com.acme.shop.orders;
@@ -244,24 +244,24 @@ class OrderModuleIntegrationTests {
 
     @Test
     void startsOrdersModuleInIsolation() {
-        // Kiểm tra bean và hành vi tích hợp của module orders.
+        // Test beans and integration behavior of the orders module.
     }
 }
 ~~~
 
-Spring Modulith giới hạn component scanning, auto-configuration và entity scanning theo module đang được kiểm tra. Mặc định, test bootstrap module hiện tại ở chế độ **STANDALONE**.
+Spring Modulith limits component scanning, auto-configuration, and entity scanning to the module under test. By default, the test bootstraps the current module in **STANDALONE** mode.
 
-## 9. Chọn bootstrap mode theo dependency cần thiết
+## 9. Choosing a bootstrap mode by required dependencies
 
-**@ApplicationModuleTest** hỗ trợ ba chế độ:
+**@ApplicationModuleTest** supports three modes:
 
-| Mode | Phạm vi bootstrap |
+| Mode | Bootstrap scope |
 |---|---|
-| **STANDALONE** | Chỉ module hiện tại |
-| **DIRECT_DEPENDENCIES** | Module hiện tại và các module mà nó phụ thuộc trực tiếp |
-| **ALL_DEPENDENCIES** | Module hiện tại cùng toàn bộ cây dependency bắc cầu |
+| **STANDALONE** | Only the current module |
+| **DIRECT_DEPENDENCIES** | The current module and modules it directly depends on |
+| **ALL_DEPENDENCIES** | The current module along with the entire transitive dependency tree |
 
-Ví dụ, nếu test orders cần khởi tạo các module mà orders phụ thuộc trực tiếp:
+For example, if an `orders` test needs to start modules that `orders` directly depends on:
 
 ~~~java
 package com.acme.shop.orders;
@@ -275,13 +275,13 @@ class OrderModuleIntegrationTests {
 }
 ~~~
 
-Hãy bắt đầu bằng STANDALONE để kiểm tra module có thể chạy độc lập với các collaborator bên ngoài được thay thế phù hợp. Chỉ mở rộng sang DIRECT_DEPENDENCIES hoặc ALL_DEPENDENCIES khi kịch bản thực sự cần các module đó.
+Start with `STANDALONE` to confirm the module can run on its own with external collaborators replaced appropriately. Only expand to `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` when the scenario genuinely requires those modules.
 
-Nếu một module phụ thuộc quá nhiều bean của module khác, việc mở rộng bootstrap có thể che đi coupling. Hãy xem xét mock collaborator qua API được công bố hoặc chuyển giao tiếp phù hợp sang application event.
+If a module depends on too many beans from other modules, expanding the bootstrap can hide coupling. Consider mocking collaborators through exposed APIs or moving appropriate interactions to application events.
 
-## 10. Mock dependency bên ngoài module
+## 10. Mocking dependencies outside the module
 
-Trong standalone module test, một bean của orders có thể inject API của inventory. Nếu inventory không được bootstrap, Spring context không thể tìm thấy implementation thật. Có thể thay bean đó bằng mock:
+In a standalone module test, a bean in `orders` might inject an API from `inventory`. If `inventory` is not bootstrapped, the Spring context cannot find a real implementation. You can replace that bean with a mock:
 
 ~~~java
 package com.acme.shop.orders;
@@ -299,18 +299,18 @@ class OrderModuleIntegrationTests {
 
     @Test
     void usesInventoryContractWhenPlacingOrder() {
-        // Thiết lập hành vi mock và gọi use case của orders.
+        // Stub mock behavior and invoke the orders use case.
     }
 }
 ~~~
 
-Mock qua contract công khai giúp test chỉ phụ thuộc vào hành vi mà orders cần. Nó không thay thế architecture verification: dependency vào inventory vẫn phải được công bố và được phép trong module model.
+Mocking via a public contract ensures the test depends only on the behavior `orders` needs. It does not replace architecture verification: the dependency on `inventory` must still be declared and permitted in the module model.
 
-Nếu phải mock nhiều bean từ một module khác, hãy xem xét lại số lượng collaborator và ranh giới API. Có thể orders đang biết quá nhiều về implementation của inventory.
+If you have to mock many beans from another module, reconsider the number of collaborators and API boundaries. `orders` may know too much about `inventory`'s implementation.
 
-## 11. Đưa module dependency test vào CI
+## 11. Integrating module dependency tests into CI
 
-Một pipeline nên chạy architecture test cùng các unit test khác ở mỗi thay đổi:
+A pipeline should run architecture tests alongside other unit tests on every change:
 
 ~~~text
 Developer change
@@ -332,44 +332,44 @@ Run module integration tests
 Build can proceed
 ~~~
 
-Architecture test thường nhanh hơn việc khởi động nhiều Spring context vì nó phân tích mô hình dependency. Đặt nó trong một test class ổn định để CI luôn chạy, kể cả khi một số module integration test được chọn lọc theo phạm vi thay đổi.
+Architecture tests are usually faster than starting multiple Spring contexts because they analyze the dependency model. Keep them in a stable test class so CI always runs them, even when some module integration tests are selectively filtered by change scope.
 
-Không nên phụ thuộc vào việc developer nhớ chạy một lệnh thủ công. Khi dependency rule thay đổi, pipeline phải thực thi test để phát hiện vi phạm trước khi merge.
+Do not rely on developers remembering to run a command manually. Whenever dependency rules change, the pipeline must run the tests to detect violations before merging.
 
-## 12. Những lỗi thường gặp khi kiểm tra dependency
+## 12. Common pitfalls when testing dependencies
 
-**Chỉ test kết quả nghiệp vụ.** Unit test PASS không chứng minh module dependency hợp lệ. Thêm structural test dùng **ApplicationModules.verify()**.
+**Testing only business outcomes.** Passing unit tests do not prove module dependencies are valid. Add a structural test using **ApplicationModules.verify()**.
 
-**Nhầm module integration test với architecture test.** **@ApplicationModuleTest** kiểm tra bootstrap và hành vi của module; dùng một architecture test riêng để kiểm tra toàn application model.
+**Confusing module integration tests with architecture tests.** **@ApplicationModuleTest** verifies module bootstrap and behavior; use a separate architecture test to verify the entire application model.
 
-**Chỉ kiểm tra dependency trực tiếp.** Nếu quy tắc cần áp dụng cho cả cây dependency, dùng API dependency bắc cầu hoặc gọi verify() cho toàn bộ mô hình.
+**Checking only direct dependencies.** If a rule must apply across the dependency tree, use transitive dependency APIs or call `verify()` on the whole model.
 
-**Dùng ALL_DEPENDENCIES cho mọi test.** Bootstrap quá rộng làm test khó cô lập và có thể che coupling. Chọn mode nhỏ nhất đáp ứng kịch bản.
+**Using `ALL_DEPENDENCIES` for every test.** Overly broad bootstraps make tests harder to isolate and can mask coupling. Pick the smallest mode that satisfies the scenario.
 
-**Mock bean nội bộ của module khác.** Consumer nên mock contract công khai mà nó phụ thuộc. Truy cập implementation nội bộ là dấu hiệu sai boundary.
+**Mocking internal beans of another module.** A consumer should mock the public contract it depends on. Accessing internal implementations signals a boundary violation.
 
-**Bỏ qua violations để build PASS.** Chỉ lọc ngoại lệ có chủ đích, có lý do kiến trúc rõ và được review. Không bỏ qua một access violation hoặc cycle chỉ vì nó làm test đỏ.
+**Ignoring violations to keep builds green.** Filter exceptions only intentionally, with clear architectural justification and review. Never suppress an access violation or cycle merely because it makes a test fail.
 
-**Dùng chung ApplicationModules instance cho nhiều lần verify với options khác nhau.** **verify()** chỉ thực thi verification nếu chưa chạy trên instance đó. Khi cần đánh giá lại với cấu hình khác, tạo instance mới hoặc dùng **detectViolations(options)** để thực thi lại.
+**Reusing an `ApplicationModules` instance for multiple `verify` calls with different options.** **verify()** executes verification only if it has not already run on that instance. When re-evaluating with different settings, create a new instance or use **detectViolations(options)** to run again.
 
-## 13. Quy trình xây dựng bộ test dependency
+## 13. Workflow for building a dependency test suite
 
-1. Xác định class ứng dụng dùng làm điểm bắt đầu application model.
-2. Tạo một JUnit test gọi **ApplicationModules.of(ShopApplication.class).verify()**.
-3. Chạy test và sửa các cycle, internal access hoặc disallowed dependency được phát hiện.
-4. Với dependency quan trọng, dùng **getModuleByName()** và **getDirectDependencies()** để viết assertion thể hiện quan hệ mong muốn.
-5. Dùng **detectViolations()** khi cần đọc và phân loại nhiều lỗi.
-6. Tạo **@ApplicationModuleTest** trong từng module để kiểm tra Spring bean wiring và hành vi tích hợp.
-7. Chọn bootstrap mode nhỏ nhất; mock collaborator liên module qua API được công bố khi phù hợp.
-8. Đưa architecture test và module integration test cần thiết vào CI.
+1. Identify the application class serving as the entry point for the application model.
+2. Create a JUnit test calling **ApplicationModules.of(ShopApplication.class).verify()**.
+3. Run the test and fix any detected cycles, internal accesses, or disallowed dependencies.
+4. For critical dependencies, use **getModuleByName()** and **getDirectDependencies()** to write assertions expressing expected relationships.
+5. Use **detectViolations()** when you need to inspect and categorize multiple errors.
+6. Create **@ApplicationModuleTest** classes in each module to verify Spring bean wiring and integration behavior.
+7. Pick the smallest bootstrap mode; mock cross-module collaborators through exposed APIs where appropriate.
+8. Add architecture tests and necessary module integration tests to CI.
 
-Một bộ test tốt vừa bảo vệ dependency graph, vừa kiểm tra hành vi của module trong phạm vi rõ ràng. **ApplicationModules.verify()** giữ cho module graph tuân thủ ranh giới; **@ApplicationModuleTest** xác nhận module có thể được bootstrap và thực hiện công việc của nó. Kết hợp đúng hai lớp giúp modular monolith tiếp tục phát triển mà không làm dependency giữa các module trở nên khó kiểm soát.
+A solid test suite both protects the dependency graph and verifies module behavior within clear boundaries. **ApplicationModules.verify()** keeps the module graph compliant with boundaries; **@ApplicationModuleTest** confirms a module can bootstrap and perform its job. Combining both layers lets a modular monolith keep evolving without cross-module dependencies becoming hard to control.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): các quy tắc dependency, **verify()**, **detectViolations()** và **VerificationOptions**.
-- [Spring Modulith Javadoc — ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html): tạo application model, **getModuleByName()**, **verify()** và **detectViolations()**.
-- [Spring Modulith Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): **getDirectDependencies()** và **getAllDependencies()**.
-- [Spring Modulith Javadoc — ApplicationModuleDependencies](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependencies.html): **containsModuleNamed()**, **uniqueModules()** và **withType()**.
-- [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): **@ApplicationModuleTest**, bootstrap modes và mock dependency liên module.
-- [Spring Modulith Javadoc — ApplicationModuleTest](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html): cấu hình bootstrap và **verifyAutomatically**.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): dependency rules, **verify()**, **detectViolations()**, and **VerificationOptions**.
+- [Spring Modulith Javadoc — ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html): creating the application model, **getModuleByName()**, **verify()**, and **detectViolations()**.
+- [Spring Modulith Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): **getDirectDependencies()** and **getAllDependencies()**.
+- [Spring Modulith Javadoc — ApplicationModuleDependencies](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependencies.html): **containsModuleNamed()**, **uniqueModules()**, and **withType()**.
+- [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): **@ApplicationModuleTest**, bootstrap modes, and mocking cross-module dependencies.
+- [Spring Modulith Javadoc — ApplicationModuleTest](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html): bootstrap configuration and **verifyAutomatically**.

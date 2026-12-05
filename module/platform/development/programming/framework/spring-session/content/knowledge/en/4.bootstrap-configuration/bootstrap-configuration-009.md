@@ -1,22 +1,22 @@
-# SessionRepositoryCustomizer và tùy chỉnh repository được tạo sẵn
+# `SessionRepositoryCustomizer` and Customizing Pre-Configured Repositories
 
-Trong ứng dụng Spring Session, repository thường được tạo bởi cấu hình Spring Session hoặc cơ chế auto-configuration của Spring Boot. Repository đó đã biết cách kết nối với Redis hay JDBC, quản lý dữ liệu phiên và tham gia vào vòng đời HTTP request. Khi cần thay đổi một số hành vi của repository mà vẫn muốn giữ triển khai có sẵn, ta có thể dùng `SessionRepositoryCustomizer`.
+In a Spring Session application, the repository is usually created by Spring Session configuration or Spring Boot auto-configuration. That repository already knows how to connect to Redis or JDBC, manage session data, and participate in the HTTP request lifecycle. When you need to adjust specific repository behaviors while keeping the existing implementation, you can use `SessionRepositoryCustomizer`.
 
-`SessionRepositoryCustomizer` là một hook cấu hình của Spring Session. Nó nhận đối tượng `SessionRepository` đã được cấu hình và cho phép điều chỉnh các thuộc tính trước khi repository hoàn tất khởi tạo. Ví dụ, ứng dụng có thể đổi tên bảng JDBC, tùy chỉnh câu SQL theo hệ quản trị cơ sở dữ liệu, thay cách ánh xạ dữ liệu phiên từ Redis hoặc điều chỉnh chính sách ghi dữ liệu.
+`SessionRepositoryCustomizer` is a Spring Session configuration hook. It receives the configured `SessionRepository` instance and lets you adjust its properties before repository initialization completes. For instance, an application can change the JDBC table name, customize SQL statements for a specific database management system, alter how Redis session data is mapped, or tune the data write policy.
 
-Điểm quan trọng là customizer tác động lên một repository cụ thể đã được cấu hình. Nó không tự tạo kho dữ liệu, không thay thế repository bằng một loại khác và không chạy ở mỗi HTTP request. Hiểu rõ vòng đời này giúp tránh tạo cấu hình trùng lặp hoặc sửa nhầm tầng khi vận hành Spring Session trên nhiều instance.
+Importantly, a customizer acts on a specific repository that has already been configured. It does not create the data store itself, does not replace the repository with a different type, and does not execute on every HTTP request. Understanding this lifecycle prevents duplicate configurations or modifying the wrong layer when operating Spring Session across multiple instances.
 
-## 1. Vai trò của `SessionRepositoryCustomizer`
+## 1. Role of `SessionRepositoryCustomizer`
 
-### 1.1. Hợp đồng và package
+### 1.1. Contract and Package
 
-Interface nằm trong package:
+The interface resides in the package:
 
 ```java
 org.springframework.session.config.SessionRepositoryCustomizer
 ```
 
-Đây là functional interface có tham số generic đại diện cho loại repository cần tùy chỉnh. Dạng rút gọn của hợp đồng:
+It is a functional interface with a generic parameter representing the repository type to customize. Condensed contract:
 
 ```java
 @FunctionalInterface
@@ -27,64 +27,64 @@ public interface SessionRepositoryCustomizer<T extends SessionRepository> {
 }
 ```
 
-Interface này có từ Spring Session 2.2.0. Vì chỉ có một phương thức `customize`, ta có thể triển khai bằng một lớp riêng hoặc dùng lambda khi khai báo bean.
+This interface has been available since Spring Session 2.2.0. Because it has only one method, `customize`, you can implement it via a dedicated class or use a lambda when declaring the bean.
 
-Tham số generic rất quan trọng. Ví dụ `SessionRepositoryCustomizer<JdbcIndexedSessionRepository>` chỉ rõ customizer dành cho repository JDBC; `SessionRepositoryCustomizer<RedisIndexedSessionRepository>` dành cho repository Redis dạng indexed. Spring Session có thể tìm customizer tương ứng với loại repository mà cấu hình đang tạo.
+The generic parameter matters. For example, `SessionRepositoryCustomizer<JdbcIndexedSessionRepository>` explicitly targets the JDBC repository; `SessionRepositoryCustomizer<RedisIndexedSessionRepository>` targets the indexed Redis repository. Spring Session matches customizers against the repository type created by the configuration.
 
-### 1.2. Hook được gọi ở giai đoạn nào?
+### 1.2. At Which Stage Is the Hook Invoked?
 
-Luồng cấu hình có thể hình dung như sau:
+The configuration flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Khởi động ApplicationContext] --> B[Đọc cấu hình và chọn loại repository]
-    B --> C[Tạo repository Redis hoặc JDBC]
-    C --> D[Tìm SessionRepositoryCustomizer phù hợp]
-    D --> E[Gọi customize(repository)]
-    E --> F[Hoàn tất khởi tạo repository]
-    F --> G[SessionRepositoryFilter phục vụ HTTP request]
+    A[Start ApplicationContext] --> B[Read config and select repository type]
+    B --> C[Create Redis or JDBC repository]
+    C --> D[Find matching SessionRepositoryCustomizer]
+    D --> E[Invoke customize(repository)]
+    E --> F[Complete repository initialization]
+    F --> G[SessionRepositoryFilter serves HTTP requests]
 ```
 
-Customizer được thiết kế để điều chỉnh repository trước khi nó được khởi tạo hoàn chỉnh. Vì vậy, đây là nơi phù hợp để đặt các tùy chọn cần được áp dụng một lần khi ứng dụng khởi động. Nó không phải interceptor cho request và không nên chứa logic nghiệp vụ theo từng người dùng.
+The customizer is designed to adjust the repository before initialization finishes. Therefore, it is the right place for options applied once at application startup. It is not a request interceptor and should not contain per-user business logic.
 
-Ví dụ, nếu repository JDBC đã được cấu hình để dùng `JdbcIndexedSessionRepository`, customizer có thể gọi `setTableName(...)` trên chính đối tượng đó. Cấu hình Spring Session vẫn chịu trách nhiệm tạo repository, gắn nó với `SessionRepositoryFilter` và quản lý vòng đời bean.
+For example, if the JDBC repository is configured to use `JdbcIndexedSessionRepository`, the customizer can call `setTableName(...)` on that exact instance. Spring Session configuration remains responsible for creating the repository, binding it to `SessionRepositoryFilter`, and managing the bean lifecycle.
 
-### 1.3. Khi nào nên dùng?
+### 1.3. When Should You Use It?
 
-Hãy cân nhắc `SessionRepositoryCustomizer` khi:
+Consider `SessionRepositoryCustomizer` when:
 
-- Cấu hình mặc định đã chọn đúng loại repository, nhưng cần thay một thuộc tính mà repository công khai setter.
-- Cần điều chỉnh câu SQL của JDBC theo cú pháp hoặc hành vi đặc thù của hệ quản trị cơ sở dữ liệu.
-- Cần thay cách repository Redis ánh xạ dữ liệu đã đọc từ Redis thành đối tượng phiên.
-- Cần điều chỉnh `FlushMode`, `SaveMode`, thời hạn mặc định hoặc namespace trực tiếp trên repository.
-- Muốn giữ cơ chế tạo repository có sẵn và giới hạn phần cấu hình riêng trong một bean nhỏ, dễ kiểm thử.
+- The default configuration has already selected the right repository type, but you need to modify a property exposed via a repository setter.
+- You need to adjust JDBC SQL statements for syntax or behavior specific to a database management system.
+- You need to customize how the Redis repository maps raw Redis data into a session object.
+- You need to configure `FlushMode`, `SaveMode`, default timeout, or namespace directly on the repository.
+- You want to retain the built-in repository creation mechanism and isolate custom tweaks inside a small, testable bean.
 
-Nếu chỉ cần đặt một giá trị đã có thuộc tính cấu hình hoặc thuộc tính annotation, nên ưu tiên cách cấu hình tiêu chuẩn. Customizer hữu ích khi cần cấu hình bằng mã hoặc khi tùy chọn không được biểu diễn thuận tiện bằng property.
+If you only need to set a value already exposed via a configuration property or annotation attribute, prefer standard configuration. Customizers are useful when programmatic configuration is needed or when an option is not conveniently expressed as a property.
 
-## 2. Phân biệt các tầng cấu hình
+## 2. Distinguish Configuration Layers
 
-Spring Session có nhiều điểm mở rộng. Chọn đúng điểm mở rộng sẽ làm cấu hình dễ hiểu và tránh việc một bean đảm nhiệm quá nhiều trách nhiệm.
+Spring Session provides multiple extension points. Choosing the right extension point keeps configuration clear and prevents one bean from taking on too many responsibilities.
 
-| Nhu cầu | Cơ chế thường phù hợp |
+| Need | Typically Appropriate Mechanism |
 |---|---|
-| Đặt thời hạn session trong cấu hình ứng dụng | `spring.session.timeout`, `SessionTimeout` bean trong phiên bản Spring Boot hỗ trợ, hoặc thuộc tính timeout của annotation tương ứng |
-| Đổi tên bảng JDBC | `tableName` của `@EnableJdbcHttpSession` hoặc `SessionRepositoryCustomizer<JdbcIndexedSessionRepository>` |
-| Đổi câu SQL của JDBC | Các setter `set*Query` trên `JdbcIndexedSessionRepository`, thường được gọi từ customizer |
-| Đổi namespace Redis | Property của Spring Boot, thuộc tính `redisNamespace` của annotation hoặc setter repository phù hợp |
-| Đổi serializer Redis | Bean `RedisSerializer<Object>` có tên `springSessionDefaultRedisSerializer` theo quy ước Spring Session |
-| Đổi cookie hoặc cách truyền session ID | `CookieSerializer` hoặc `HttpSessionIdResolver` |
-| Thay hẳn cách lưu trữ và triển khai repository | Tự cấu hình hoặc triển khai `SessionRepository` theo yêu cầu |
-| Tùy chỉnh repository WebFlux | `ReactiveSessionRepositoryCustomizer` tương ứng, không dùng customizer Servlet |
+| Set session timeout in application config | `spring.session.timeout`, a `SessionTimeout` bean in supported Spring Boot versions, or the corresponding annotation's timeout attribute |
+| Rename JDBC tables | `tableName` on `@EnableJdbcHttpSession` or `SessionRepositoryCustomizer<JdbcIndexedSessionRepository>` |
+| Customize JDBC SQL queries | `set*Query` setters on `JdbcIndexedSessionRepository`, typically called from a customizer |
+| Change Redis namespace | Spring Boot property, annotation `redisNamespace` attribute, or appropriate repository setter |
+| Change Redis serializer | A `RedisSerializer<Object>` bean named `springSessionDefaultRedisSerializer` per Spring Session convention |
+| Customize cookies or session ID resolution | `CookieSerializer` or `HttpSessionIdResolver` |
+| Replace storage mechanism and repository implementation entirely | Configure or implement a custom `SessionRepository` as required |
+| Customize WebFlux repository | Corresponding `ReactiveSessionRepositoryCustomizer`, not the Servlet customizer |
 
-`SessionRepositoryCustomizer` tác động vào repository. Nó không phải cách tổng quát để cấu hình mọi thành phần Spring Session. Chẳng hạn, thay cookie serializer là việc của lớp xử lý cookie; thay bộ tuần tự hóa thuộc tính Redis là việc của serializer; còn chọn kho Redis hay JDBC là quyết định ở bước cấu hình repository.
+`SessionRepositoryCustomizer` acts on the repository. It is not a universal tool for configuring every Spring Session component. For example, changing the cookie serializer belongs to the cookie-handling layer; changing Redis attribute serialization belongs to the serializer; choosing Redis vs. JDBC is decided at the repository configuration step.
 
-## 3. Tùy chỉnh repository JDBC
+## 3. Customizing the JDBC Repository
 
-### 3.1. Đổi tên bảng bằng customizer
+### 3.1. Renaming Tables with a Customizer
 
-Spring Session JDBC sử dụng `JdbcIndexedSessionRepository`. Mặc định, dữ liệu phiên được lưu trong các bảng `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`. Nếu hệ thống cần tiền tố riêng hoặc quy ước tên bảng khác, có thể dùng thuộc tính `tableName` của `@EnableJdbcHttpSession`.
+Spring Session JDBC uses `JdbcIndexedSessionRepository`. By default, session data is stored in the `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES` tables. If the system requires a custom prefix or different naming convention, you can use the `tableName` attribute of `@EnableJdbcHttpSession`.
 
-Ví dụ dùng customizer:
+Example using a customizer:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -105,9 +105,9 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Khi repository được tạo, customizer đặt tên bảng chính thành `APP_HTTP_SESSION`. Bảng thuộc tính tương ứng được đặt tên theo quy ước hậu tố `_ATTRIBUTES`, vì vậy schema phải có bảng `APP_HTTP_SESSION_ATTRIBUTES` cùng các khóa và kiểu cột phù hợp.
+When the repository is created, the customizer sets the primary table name to `APP_HTTP_SESSION`. The corresponding attributes table follows the `_ATTRIBUTES` suffix convention, so the schema must include `APP_HTTP_SESSION_ATTRIBUTES` with matching keys and column types.
 
-Nếu chỉ cần đổi tên bảng, cách khai báo trực tiếp sau thường ngắn gọn hơn:
+If you only need to rename the table, the following direct declaration is usually more concise:
 
 ```java
 @Configuration
@@ -116,13 +116,13 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Hai cách trên minh họa hai điểm cấu hình khác nhau. Không cần khai báo cả hai cùng đặt một giá trị. Hãy chọn annotation khi tùy chọn đã được hỗ trợ trực tiếp; chọn customizer khi cần thực hiện thêm logic hoặc kết hợp nhiều setter trên repository.
+The two approaches illustrate two different configuration points. Do not declare both setting the same value. Choose the annotation when the option is directly supported; choose a customizer when additional logic is needed or when combining multiple repository setters.
 
-### 3.2. Tùy chỉnh câu SQL theo hệ quản trị cơ sở dữ liệu
+### 3.2. Customizing SQL Queries per Database Vendor
 
-Một lý do thực tế để dùng customizer là điều chỉnh câu SQL. Các hệ quản trị cơ sở dữ liệu có cú pháp khác nhau cho thao tác upsert, xử lý xung đột khóa duy nhất hoặc chuyển đổi kiểu dữ liệu. `JdbcIndexedSessionRepository` cung cấp các setter `set*Query` cho những câu SQL mà repository sử dụng.
+A practical reason to use a customizer is tailoring SQL statements. Database management systems vary in syntax for upserts, unique-key conflict handling, or type casting. `JdbcIndexedSessionRepository` provides `set*Query` setters for the SQL statements used by the repository.
 
-Ví dụ sau minh họa cách đăng ký customizer cho một cấu hình PostgreSQL. Câu lệnh `ON CONFLICT` là cú pháp riêng của PostgreSQL; không sao chép nguyên văn sang MySQL, SQL Server, Oracle hoặc DB2.
+The following example demonstrates registering a customizer for a PostgreSQL configuration. The `ON CONFLICT` clause is PostgreSQL-specific syntax; do not copy it verbatim to MySQL, SQL Server, Oracle, or DB2.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -150,39 +150,39 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Placeholder `%TABLE_NAME%` được Spring Session thay bằng tên bảng đã cấu hình cho repository. Câu truy vấn phải giữ đúng thứ tự tham số, tên cột và ngữ nghĩa mà repository mong đợi. Một câu SQL hợp lệ về cú pháp nhưng không đúng ngữ nghĩa có thể làm mất cập nhật thuộc tính hoặc khiến request đồng thời phát sinh lỗi.
+The `%TABLE_NAME%` placeholder is replaced by Spring Session with the table name configured on the repository. The query must preserve the exact parameter order, column names, and semantics expected by the repository. A syntactically valid SQL statement with incorrect semantics can cause lost attribute updates or errors under concurrent requests.
 
-Khi tùy chỉnh nhiều câu lệnh, hãy xem toàn bộ nhóm thao tác liên quan như tạo thuộc tính, cập nhật thuộc tính, xóa thuộc tính và cập nhật phiên. Chỉ thay câu lệnh cần thiết, giữ các câu còn lại theo mặc định và kiểm thử tình huống đồng thời. Spring Session JDBC cũng cung cấp một số customizer theo nhà cung cấp cơ sở dữ liệu để áp dụng truy vấn tối ưu cho các RDBMS phổ biến; nên kiểm tra phiên bản thư viện đang dùng trước khi tự viết lại những câu truy vấn đã có sẵn.
+When customizing multiple queries, review the entire related group of operations such as creating attributes, updating attributes, deleting attributes, and updating the session. Override only the necessary statements, leave the rest at defaults, and test concurrency scenarios. Spring Session JDBC also ships vendor-specific customizers that apply optimized queries for common RDBMS engines; check your library version before rewriting built-in queries yourself.
 
-### 3.3. Những phần JDBC không nên nhét vào customizer
+### 3.3. JDBC Concerns That Should Not Go into a Customizer
 
-Không phải mọi tùy chỉnh JDBC đều thuộc `SessionRepositoryCustomizer`:
+Not every JDBC customization belongs in `SessionRepositoryCustomizer`:
 
-- Chọn `DataSource` dùng cho session có thể cần qualifier `@SpringSessionDataSource` khi ứng dụng có nhiều `DataSource`.
-- Tùy chỉnh chuyển đổi/tuần tự hóa thuộc tính có thể cần `ConversionService` bean với tên `springSessionConversionService`.
-- Xử lý BLOB có thể cần `LobHandler` bean với tên `springSessionLobHandler`.
-- Tạo bảng và chỉ mục cần schema SQL đúng với nhà cung cấp cơ sở dữ liệu.
+- Selecting the `DataSource` for sessions may require the `@SpringSessionDataSource` qualifier when the application defines multiple `DataSource` beans.
+- Customizing attribute conversion/serialization may require a `ConversionService` bean named `springSessionConversionService`.
+- Handling BLOBs may require a `LobHandler` bean named `springSessionLobHandler`.
+- Creating tables and indexes requires the SQL schema matching your database vendor.
 
-Customizer có thể gọi các setter công khai của repository, nhưng không thay thế những cơ chế cấu hình chuyên biệt nêu trên.
+A customizer can invoke public setters on the repository, but does not replace those dedicated configuration mechanisms.
 
-## 4. Tùy chỉnh repository Redis
+## 4. Customizing the Redis Repository
 
-### 4.1. Chọn đúng kiểu repository
+### 4.1. Choose the Right Repository Type
 
-Spring Session Redis có các triển khai khác nhau. `RedisSessionRepository` là lựa chọn cơ bản; `RedisIndexedSessionRepository` bổ sung khả năng lập chỉ mục và truy vấn session theo thông tin như principal. Kiểu repository được chọn ảnh hưởng đến generic type của customizer.
+Spring Session Redis offers different implementations. `RedisSessionRepository` is the baseline choice; `RedisIndexedSessionRepository` adds indexing and querying sessions by fields such as principal. The chosen repository type determines the generic type of the customizer.
 
-Ví dụ:
+Example:
 
-| Cấu hình repository | Kiểu customizer tương ứng |
+| Repository Configuration | Corresponding Customizer Type |
 |---|---|
 | `@EnableRedisHttpSession` | `SessionRepositoryCustomizer<RedisSessionRepository>` |
 | `@EnableRedisIndexedHttpSession` | `SessionRepositoryCustomizer<RedisIndexedSessionRepository>` |
 
-Nếu cấu hình đang tạo `RedisSessionRepository` nhưng bean được khai báo cho `RedisIndexedSessionRepository`, customizer không khớp với kiểu đích và sẽ không được áp dụng như mong đợi. Hãy xác định repository thực tế trước khi viết generic type.
+If the configuration creates `RedisSessionRepository` while the bean is declared for `RedisIndexedSessionRepository`, the customizer does not match the target type and will not be applied as expected. Identify the actual repository type before writing the generic type.
 
-### 4.2. Điều chỉnh timeout, flush và save mode
+### 4.2. Tuning Timeout, Flush Mode, and Save Mode
 
-Ví dụ dùng repository indexed:
+Example using the indexed repository:
 
 ```java
 import java.time.Duration;
@@ -212,26 +212,26 @@ public class RedisSessionConfiguration {
 }
 ```
 
-Ví dụ đặt timeout mặc định 25 phút cho session mới, tách khóa Redis bằng namespace `portal:session`, chỉ ghi khi repository lưu session và chỉ lưu những thuộc tính đã được đặt hoặc thay đổi.
+This example sets a default 25-minute timeout for new sessions, isolates Redis keys under the `portal:session` namespace, flushes changes only when the repository saves the session, and saves only attributes that were set or modified.
 
-Hai chế độ `FlushMode` và `SaveMode` điều khiển hai khía cạnh khác nhau:
+`FlushMode` and `SaveMode` govern two separate aspects:
 
-| Chế độ | Các giá trị | Ý nghĩa |
+| Mode | Values | Meaning |
 |---|---|---|
-| `FlushMode` | `ON_SAVE`, `IMMEDIATE` | Quyết định thời điểm ghi thay đổi xuống kho lưu trữ. `ON_SAVE` ghi khi `save` được gọi; `IMMEDIATE` ghi sớm nhất có thể. |
-| `SaveMode` | `ON_SET_ATTRIBUTE`, `ON_GET_ATTRIBUTE`, `ALWAYS` | Quyết định tập thuộc tính cần lưu. `ON_SET_ATTRIBUTE` lưu thuộc tính được thay đổi; `ON_GET_ATTRIBUTE` còn tính cả thuộc tính đã đọc; `ALWAYS` lưu tất cả thuộc tính. |
+| `FlushMode` | `ON_SAVE`, `IMMEDIATE` | Determines when changes are written to the store. `ON_SAVE` writes when `save` is called; `IMMEDIATE` writes as soon as possible. |
+| `SaveMode` | `ON_SET_ATTRIBUTE`, `ON_GET_ATTRIBUTE`, `ALWAYS` | Determines which attributes are saved. `ON_SET_ATTRIBUTE` saves modified attributes; `ON_GET_ATTRIBUTE` also includes read attributes; `ALWAYS` saves all attributes. |
 
-Trong môi trường có nhiều request đồng thời trên cùng session, `ON_SET_ATTRIBUTE` thường giảm nguy cơ một request ghi đè những thuộc tính mà nó không thay đổi. `ALWAYS` có thể ghi lại toàn bộ thuộc tính và tăng nguy cơ ghi đè thay đổi của request khác. Tuy nhiên, SaveMode không biến thao tác cập nhật session thành transaction nghiệp vụ; dữ liệu quan trọng vẫn cần thiết kế đồng bộ phù hợp.
+In environments with multiple concurrent requests on the same session, `ON_SET_ATTRIBUTE` generally reduces the risk of one request overwriting attributes it did not modify. `ALWAYS` rewrites all attributes and increases the chance of overwriting another request's changes. However, `SaveMode` does not turn session updates into business transactions; critical data still requires proper synchronization design.
 
-`IMMEDIATE` có thể làm thay đổi được ghi xuống Redis ngay khi thao tác xảy ra, nhưng cũng có thể tăng số lần truy cập Redis và khiến trạng thái trung gian xuất hiện sớm hơn. `ON_SAVE` gom việc ghi theo điểm lưu của repository, thường phù hợp với vòng đời HTTP session. Chọn chế độ dựa trên yêu cầu về độ trễ, số lần ghi, khả năng nhìn thấy cập nhật và tải đồng thời.
+`IMMEDIATE` can write changes to Redis right as operations occur, but can also increase Redis round trips and expose intermediate state earlier. `ON_SAVE` batches writes to the repository's save point, which typically aligns well with the HTTP session lifecycle. Choose modes based on latency, write volume, update visibility, and concurrent load requirements.
 
-### 4.3. Thay mapper đọc dữ liệu Redis
+### 4.3. Replacing the Mapper That Reads Redis Data
 
-Một trường hợp nâng cao là tùy chỉnh cách chuyển dữ liệu Redis thành đối tượng session. Repository Redis đọc dữ liệu từ Redis dưới dạng map rồi dùng mapper để tạo `MapSession`. Nếu dữ liệu không đầy đủ hoặc không tương thích, mapper mặc định có thể ném lỗi.
+An advanced case is customizing how Redis data is converted into a session object. The Redis repository reads data from Redis as a map and then uses a mapper to construct a `MapSession`. If data is incomplete or incompatible, the default mapper may throw an exception.
 
-Tài liệu Spring Session minh họa customizer có thể đặt một `RedisSessionMapper` tùy chỉnh. Mapper có thể ủy quyền cho mapper mặc định; nếu phát hiện dữ liệu phiên hỏng theo trường hợp đã xác định, ứng dụng có thể xóa bản ghi không còn sử dụng được và trả về kết quả không có session. Đây là cách xử lý lỗi dữ liệu cụ thể, không phải lý do để bỏ qua mọi exception khi đọc Redis.
+Spring Session documentation illustrates using a customizer to set a custom `RedisSessionMapper`. The mapper can delegate to the default mapper; if corrupted session data is detected for a known scenario, the application can delete the unusable record and return no session. This is a targeted data-error handling strategy, not a reason to swallow every exception when reading Redis.
 
-Ví dụ hoàn chỉnh cho repository Redis cơ bản:
+Complete example for the basic Redis repository:
 
 ```java
 import java.util.Map;
@@ -277,52 +277,52 @@ public class RedisSessionConfiguration {
 }
 ```
 
-Mapper ủy quyền việc đọc dữ liệu cho `RedisSessionMapper` mặc định. Nếu mapper mặc định ném `IllegalStateException` do dữ liệu phiên thiếu trường bắt buộc, ví dụ `creationTime`, custom mapper xóa phiên đó và trả về `null`. Đây là chính sách mẫu cho dữ liệu phiên hỏng đã xác định; nếu xóa session khi deserialize lỗi, hãy ghi nhận số liệu và log an toàn để điều tra nguyên nhân. Không bắt mọi exception rồi trả về `null`, vì lỗi kết nối Redis hoặc lỗi hạ tầng không có nghĩa dữ liệu phiên đơn giản là không tồn tại. Với `RedisIndexedSessionRepository`, cách xóa cần được thiết kế khác để tránh gọi ngược mapper trong quá trình `deleteById`.
+The mapper delegates reading data to the default `RedisSessionMapper`. If the default mapper throws `IllegalStateException` because session data is missing a required field such as `creationTime`, the custom mapper deletes that session and returns `null`. This is a sample policy for known corrupt session data; if deleting sessions on deserialization errors, record metrics and log safely to investigate root causes. Do not catch all exceptions and return `null`, as Redis connection errors or infrastructure failures do not mean the session simply does not exist. With `RedisIndexedSessionRepository`, deletion must be designed differently to avoid re-invoking the mapper during `deleteById`.
 
-## 5. Kết hợp customizer với Spring Boot
+## 5. Combining Customizers with Spring Boot
 
-Spring Boot cung cấp auto-configuration cho Spring Session khi ứng dụng thêm starter tương ứng, ví dụ starter session data Redis hoặc session JDBC. Trong ứng dụng Servlet, Boot có thể cấu hình repository và filter mà không cần khai báo `@Enable*HttpSession` thủ công.
+Spring Boot provides auto-configuration for Spring Session when the application adds the appropriate starter, such as the session data Redis or session JDBC starter. In Servlet applications, Boot can configure the repository and filter without manually declaring `@Enable*HttpSession`.
 
-Khi cần can thiệp sâu vào repository, có thể dùng extension point mà cấu hình Spring Session đang sử dụng cung cấp. Trước khi thêm customizer, hãy kiểm tra:
+When deeper repository intervention is needed, you can use the extension point provided by the active Spring Session configuration. Before adding a customizer, verify:
 
-1. Starter và dependency nào đang có mặt.
-2. Repository thực tế được chọn là `RedisSessionRepository`, `RedisIndexedSessionRepository` hay `JdbcIndexedSessionRepository`.
-3. Phiên bản Spring Boot và Spring Session đang dùng có hỗ trợ setter được gọi trong customizer hay không.
-4. Auto-configuration còn hoạt động hay đã nhường chỗ cho cấu hình thủ công.
+1. Which starters and dependencies are present.
+2. Whether the actual selected repository is `RedisSessionRepository`, `RedisIndexedSessionRepository`, or `JdbcIndexedSessionRepository`.
+3. Whether the running Spring Boot and Spring Session versions support the setters invoked inside the customizer.
+4. Whether auto-configuration is still active or has given way to manual configuration.
 
-Nếu khai báo `@EnableJdbcHttpSession`, `@EnableRedisHttpSession` hoặc annotation tương ứng, cấu hình Spring Session thủ công sẽ làm Spring Boot auto-configuration lùi lại theo cơ chế back-off. Tránh trộn nhiều cơ chế kích hoạt repository nếu không hiểu rõ bean nào đang được tạo. Với Boot, ưu tiên starter và property cho cấu hình thông thường; dùng customizer khi thật sự cần tùy chỉnh đối tượng repository đã được tạo.
+If you declare `@EnableJdbcHttpSession`, `@EnableRedisHttpSession`, or a corresponding annotation, manual Spring Session configuration causes Spring Boot auto-configuration to back off. Avoid mixing multiple repository activation mechanisms without clearly understanding which beans are created. With Boot, prefer starters and properties for standard settings; use a customizer when you genuinely need to tweak the created repository object.
 
-Một số cấu hình phiên bản mới của Spring Boot cung cấp `SessionTimeout` bean để đặt timeout theo cách chương trình. Nếu chỉ cần timeout, hãy cân nhắc cơ chế được tài liệu đúng phiên bản Boot khuyến nghị trước khi dùng customizer để gọi setter trực tiếp.
+Some newer Spring Boot configurations provide a `SessionTimeout` bean to configure timeout programmatically. If you only need to set the timeout, consider the mechanism recommended by your exact Boot version's documentation before calling setters directly via a customizer.
 
-## 6. Điều kiện để customizer được áp dụng
+## 6. Conditions for a Customizer to Be Applied
 
-### 6.1. Khai báo customizer thành bean
+### 6.1. Declare the Customizer as a Bean
 
-Customizer phải được Spring quản lý trong `ApplicationContext`, thường thông qua `@Bean` trong một lớp `@Configuration` hoặc một component được scan. Tạo một object customizer bằng `new` trong một dịch vụ không khiến cấu hình Spring Session tự động phát hiện object đó.
+The customizer must be Spring-managed in the `ApplicationContext`, typically via `@Bean` inside a `@Configuration` class or a component-scanned class. Instantiating a customizer object with `new` inside a service does not allow Spring Session configuration to discover it automatically.
 
-### 6.2. Generic type phải khớp repository thực tế
+### 6.2. The Generic Type Must Match the Actual Repository
 
-Generic type thể hiện loại repository đích. Ví dụ, nếu chọn JDBC thì dùng `JdbcIndexedSessionRepository`; nếu chọn Redis indexed thì dùng `RedisIndexedSessionRepository`. Không dùng raw type chung chung chỉ để né khai báo kiểu, vì điều đó làm cấu hình khó kiểm tra và có thể không được cấu hình repository nhận như mong muốn.
+The generic type identifies the target repository class. For example, if using JDBC, use `JdbcIndexedSessionRepository`; if using indexed Redis, use `RedisIndexedSessionRepository`. Do not use a raw type just to avoid specifying the type parameter, as that makes configuration harder to verify and may prevent the repository configuration from picking it up as intended.
 
-### 6.3. Phải có cấu hình tạo repository tương ứng
+### 6.3. A Corresponding Repository Configuration Must Exist
 
-Customizer không tự kích hoạt Spring Session. Cần có starter/auto-configuration phù hợp hoặc cấu hình `@Enable*HttpSession` tạo repository. Nếu không có repository đích, phương thức `customize` không có đối tượng để tác động.
+A customizer does not activate Spring Session by itself. You need the appropriate starter/auto-configuration or `@Enable*HttpSession` configuration creating the repository. Without a target repository, the `customize` method has no object to act upon.
 
-### 6.4. Không sửa repository sau khi request bắt đầu
+### 6.4. Do Not Mutate the Repository After Requests Start
 
-Customizer được gọi ở giai đoạn cấu hình. Không lưu repository vào biến static rồi sửa tùy ý trong controller. Thay đổi runtime có thể gây sai khác giữa request, tạo race condition hoặc làm cấu hình không nhất quán giữa các instance.
+The customizer runs during the configuration phase. Do not store the repository in a static field and mutate it arbitrarily inside controllers. Runtime mutations can cause inconsistencies across requests, race conditions, or configuration drift between instances.
 
-### 6.5. Tránh side effect không cần thiết
+### 6.5. Avoid Unnecessary Side Effects
 
-Customizer nên thực hiện các phép gán cấu hình rõ ràng. Không nên dùng callback này để chạy migration, tạo schema, gửi thông báo, gọi dịch vụ bên ngoài hoặc thực hiện tác vụ có thể lặp lại và gây side effect. Schema, kết nối, secret và hạ tầng nên được quản lý bằng các cơ chế cấu hình và triển khai chuyên trách.
+A customizer should perform clear configuration assignments. Do not use this callback to run migrations, create schemas, send notifications, call external services, or execute repeatable tasks with side effects. Schemas, connections, secrets, and infrastructure should be managed by dedicated configuration and deployment mechanisms.
 
-## 7. Kiểm thử customizer
+## 7. Testing Customizers
 
-Một customizer có thể biên dịch thành công nhưng không được áp dụng vì generic type không khớp hoặc cấu hình repository khác với dự kiến. Do đó, kiểm thử cần xác minh cả callback lẫn repository thật trong context.
+A customizer can compile cleanly yet fail to apply because the generic type does not match or the repository configuration differs from expectations. Therefore, tests should verify both the callback and the real repository inside the context.
 
-### 7.1. Kiểm tra bean trong ApplicationContext
+### 7.1. Inspecting the Bean in `ApplicationContext`
 
-Với JDBC, có thể viết kiểm thử context để lấy repository và xác minh tên bảng sau khi context khởi động:
+For JDBC, you can write a context test to retrieve the repository and verify the table name after context startup:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -355,50 +355,50 @@ class JdbcSessionRepositoryConfigurationTest {
 }
 ```
 
-Ví dụ giả định context kiểm thử đã tạo schema gồm `APP_HTTP_SESSION` và `APP_HTTP_SESSION_ATTRIBUTES`, đồng thời chỉ có một session trong bảng khi assertion chạy. Một số thuộc tính repository không có getter công khai tương ứng. Trong trường hợp đó, nên kiểm tra hành vi thông qua repository hoặc tích hợp JDBC test thay vì dùng reflection để đọc field nội bộ.
+The example assumes the test context created the schema containing `APP_HTTP_SESSION` and `APP_HTTP_SESSION_ATTRIBUTES`, and only one session exists in the table when the assertion runs. Some repository properties do not expose public getters. In those cases, test behavior through the repository or JDBC integration tests rather than using reflection to read internal fields.
 
-### 7.2. Kiểm thử tích hợp với kho dữ liệu
+### 7.2. Integration Testing Against the Data Store
 
-Với JDBC, cần xác minh schema đúng, bảng phiên và bảng thuộc tính đúng tên, câu SQL tùy chỉnh hoạt động với dialect thực tế, và hai request đồng thời không gây lỗi trùng khóa hoặc mất cập nhật ngoài dự kiến.
+For JDBC, verify that the schema is valid, both the session table and attributes table use the expected names, custom SQL works on the real database dialect, and two concurrent requests do not trigger duplicate-key errors or unexpected lost updates.
 
-Với Redis, cần xác minh namespace tạo đúng tiền tố khóa, session mới nhận timeout mong muốn, serializer có thể đọc lại thuộc tính, mapper xử lý dữ liệu lỗi theo chính sách và repository có hành vi flush/save như cấu hình.
+For Redis, verify that the namespace produces the expected key prefix, new sessions receive the expected timeout, the serializer can read attributes back, the mapper handles corrupt data per policy, and the repository exhibits the configured flush/save behavior.
 
-### 7.3. Kiểm thử khởi động và nhiều instance
+### 7.3. Testing Startup and Multiple Instances
 
-Trong môi trường nhiều instance, mỗi instance cần dùng cùng loại repository và cùng cấu hình tương thích. Hãy kiểm thử tạo session ở instance A rồi đọc ở instance B, cập nhật thuộc tính từ hai request gần đồng thời, hết hạn, đăng xuất và tình huống kho dữ liệu tạm thời không khả dụng. Nếu một instance áp dụng customizer còn instance khác không áp dụng, dữ liệu phiên có thể được diễn giải khác nhau hoặc một instance không thể đọc dữ liệu do instance kia ghi.
+In a multi-instance environment, every instance must use the same repository type and compatible configuration. Test creating a session on instance A and reading it on instance B, updating attributes from two nearly concurrent requests, expiration, logout, and temporary data store unavailability. If one instance applies a customizer while another does not, session data may be interpreted differently or one instance may fail to read data written by another.
 
-## 8. Lỗi cấu hình thường gặp
+## 8. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Customizer không chạy | Không có bean trong context hoặc không có repository được cấu hình | Kiểm tra component scan, cấu hình `@Enable*HttpSession` hoặc starter auto-configuration |
-| Customizer không tác động repository đang dùng | Generic type chỉ tới repository khác loại | Kiểm tra loại repository thực tế và sửa generic type cho khớp |
-| JDBC báo không tìm thấy bảng | Đổi `tableName` nhưng schema không có bảng chính và bảng `_ATTRIBUTES` tương ứng | Cập nhật schema và index theo đúng database vendor |
-| SQL lỗi khi chạy | Câu query tùy chỉnh dùng cú pháp không đúng dialect hoặc sai placeholder/thứ tự tham số | Dùng query phù hợp DB, giữ `%TABLE_NAME%` và kiểm thử trên DB thật |
-| Redis đọc session lỗi sau khi đổi serializer/mapper | Dữ liệu cũ được ghi bằng định dạng khác hoặc mapper giả định sai cấu trúc | Lập kế hoạch tương thích dữ liệu, kiểm thử nâng cấp và chỉ xử lý lỗi đã xác định |
-| Cấu hình có tác dụng khác dự kiến | Property, annotation và customizer cùng thay một thuộc tính | Chọn một nguồn cấu hình chính và xác minh giá trị hiệu lực khi khởi động |
-| Một instance hoạt động, instance khác lỗi | Các instance dùng khác version, generic target, namespace, serializer hoặc SQL | Đồng bộ cấu hình và kiểm thử rolling deployment |
+| Customizer does not run | Not declared as a bean in the context or no repository configured | Check component scan, `@Enable*HttpSession` config, or starter auto-configuration |
+| Customizer does not affect active repository | Generic type targets a different repository class | Check the actual repository type and fix the generic type to match |
+| JDBC reports missing table | Changed `tableName` without matching primary and `_ATTRIBUTES` tables in schema | Update schema and indexes for the exact database vendor |
+| SQL error at runtime | Custom query uses wrong dialect syntax or wrong placeholder/parameter order | Use DB-compatible SQL, keep `%TABLE_NAME%`, and test against a real DB |
+| Redis session read errors after changing serializer/mapper | Legacy data written in a different format or mapper assumes the wrong structure | Plan data compatibility, test upgrades, and handle only known error cases |
+| Configuration behaves unexpectedly | Property, annotation, and customizer modify the same property | Choose one authoritative configuration source and verify effective values at startup |
+| One instance works, another fails | Instances differ in version, generic target, namespace, serializer, or SQL | Synchronize configuration and test rolling deployments |
 
-Không nên khắc phục lỗi bằng cách bắt mọi exception rồi bỏ qua. Lỗi đọc repository có thể biểu thị Redis/JDBC không sẵn sàng; trong luồng xác thực, xử lý sai có thể dẫn tới việc ứng dụng ra quyết định dựa trên trạng thái phiên không đáng tin cậy.
+Do not work around issues by catching all exceptions and ignoring them. Repository read failures may indicate Redis/JDBC unavailability; in authentication flows, mishandling errors can lead the application to make decisions based on untrusted session state.
 
-## 9. Quy trình áp dụng trong dự án
+## 9. Project Adoption Workflow
 
-Khi cần tùy chỉnh repository đã được Spring Session tạo, thực hiện theo trình tự:
+When you need to customize a Spring Session-created repository, follow this sequence:
 
-1. Xác định yêu cầu cụ thể: đổi tên bảng, thay SQL, điều chỉnh TTL, flush/save mode hay mapper.
-2. Xác định repository thực tế và phiên bản Spring Boot/Spring Session đang chạy.
-3. Kiểm tra xem property hoặc annotation đã hỗ trợ tùy chọn đó chưa.
-4. Nếu cần tùy chỉnh đối tượng repository, khai báo một bean `SessionRepositoryCustomizer` với generic type đúng.
-5. Chỉ gọi các setter công khai và giữ thay đổi trong phạm vi cần thiết.
-6. Kiểm thử ApplicationContext để chắc chắn customizer đã được áp dụng.
-7. Kiểm thử tích hợp với Redis/JDBC, bao gồm TTL, cập nhật đồng thời, dữ liệu phiên cũ và lỗi kho lưu trữ.
-8. Đảm bảo tất cả instance triển khai cùng cấu hình trước khi phát hành.
+1. Identify the exact requirement: renaming tables, replacing SQL, tuning TTL, flush/save mode, or mapper.
+2. Identify the actual repository type and the running Spring Boot/Spring Session versions.
+3. Check whether a property or annotation already supports that option.
+4. If the repository object itself needs customization, declare a `SessionRepositoryCustomizer` bean with the exact generic type.
+5. Call only public setters and keep changes minimal in scope.
+6. Write an `ApplicationContext` test to ensure the customizer is applied.
+7. Run integration tests against Redis/JDBC covering TTL, concurrent updates, legacy session data, and store failures.
+8. Ensure all instances deploy the exact same configuration before release.
 
-`SessionRepositoryCustomizer` giúp tinh chỉnh repository có sẵn ở thời điểm cấu hình. Dùng đúng hook sẽ giữ được lợi ích của triển khai Redis/JDBC do Spring Session quản lý, đồng thời cho phép ứng dụng thích ứng với schema, truy vấn và chính sách lưu trữ riêng. Khi nhu cầu là thay toàn bộ cơ chế lưu trữ, hãy thiết kế repository riêng; khi chỉ cần đổi thuộc tính cấu hình phổ biến, hãy dùng property hoặc annotation tương ứng.
+`SessionRepositoryCustomizer` lets you fine-tune pre-configured repositories at configuration time. Using the hook properly preserves the benefits of Spring Session's managed Redis/JDBC implementations while letting the application adapt to custom schemas, queries, and persistence policies. When the requirement is to replace the entire storage mechanism, design a custom repository; when only standard settings need adjustment, use the corresponding property or annotation.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session API — SessionRepositoryCustomizer](https://docs.spring.io/spring-session/docs/current/api/org/springframework/session/config/SessionRepositoryCustomizer.html)
-- [Spring Session JDBC — tùy chỉnh table name và SQL query](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
-- [Spring Session Redis — tùy chỉnh repository và session mapper](https://docs.spring.io/spring-session/reference/configuration/redis.html)
+- [Spring Session JDBC — customizing table names and SQL queries](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
+- [Spring Session Redis — customizing repository and session mapper](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Boot — Spring Session auto-configuration](https://docs.spring.io/spring-boot/reference/web/spring-session.html)

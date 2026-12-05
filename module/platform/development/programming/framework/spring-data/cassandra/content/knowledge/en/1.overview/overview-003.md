@@ -1,30 +1,30 @@
-# Cơ sở dữ liệu cột rộng và cách nhìn dữ liệu qua bảng CQL
+# Wide-Column Databases and Looking at Data Through CQL Tables
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao Apache Cassandra được xếp vào nhóm **cơ sở dữ liệu cột rộng (wide-column database)**, và vì sao bảng CQL không hoạt động giống hệt bảng trong cơ sở dữ liệu quan hệ.
-- Phân biệt **keyspace**, **table**, **partition**, **partition key**, **clustering column** và các cột dữ liệu thông thường.
-- Đọc một câu lệnh `CREATE TABLE` để xác định dữ liệu nào được đặt cùng partition, hàng nào là duy nhất và thứ tự sắp xếp trong partition.
-- Nhận biết truy vấn phù hợp với khóa chính, truy vấn dễ gây quét dữ liệu, và lý do cần thiết kế bảng theo cách ứng dụng đọc dữ liệu.
-- Kết nối mô hình lưu trữ của Cassandra với những lựa chọn khi sử dụng Spring Data Cassandra: entity mapping, repository, `CassandraTemplate` và câu lệnh CQL.
+- Explain why Apache Cassandra is classified as a **wide-column database**, and why CQL tables do not behave identically to tables in relational databases.
+- Distinguish between **keyspace**, **table**, **partition**, **partition key**, **clustering column**, and regular data columns.
+- Read a `CREATE TABLE` statement to determine which data is placed in the same partition, which rows are unique, and the sort order inside a partition.
+- Recognize queries that align with the primary key versus queries prone to expensive scans, and understand why tables must be designed around how the application reads data.
+- Connect Cassandra's storage model to choices made when using Spring Data Cassandra: entity mapping, repositories, `CassandraTemplate`, and CQL statements.
 
-## 1. Cassandra là cơ sở dữ liệu cột rộng theo nghĩa nào?
+## 1. In What Sense Is Cassandra a Wide-Column Database?
 
-Apache Cassandra là cơ sở dữ liệu phân tán, thiết kế để lưu và truy cập dữ liệu trên nhiều node, có khả năng nhân bản dữ liệu và mở rộng theo chiều ngang. Cassandra thường được gọi là **wide-column store** hoặc **column-family database**.
+Apache Cassandra is a distributed database designed to store and access data across multiple nodes, supporting data replication and horizontal scaling. Cassandra is commonly referred to as a **wide-column store** or **column-family database**.
 
-Chữ *cột rộng* dễ gây hiểu nhầm. Nó **không có nghĩa** mỗi bảng Cassandra bắt buộc phải định nghĩa hàng nghìn cột như một bảng SQL rất rộng. Cách hiểu hữu ích hơn khi học Cassandra là:
+The term *wide-column* is easily misunderstood. It **does not mean** every Cassandra table has to define thousands of columns like an ultra-wide SQL table. A more useful way to think about Cassandra when learning it is:
 
-1. Dữ liệu của một bảng được chia thành nhiều **partition** dựa trên partition key.
-2. Bên trong một partition có thể tồn tại **nhiều hàng CQL**, được xác định và sắp thứ tự bằng clustering column.
-3. Mỗi hàng lưu các giá trị ở những cột được định nghĩa trong schema; các cột dữ liệu không nhất thiết phải có giá trị ở mọi hàng.
+1. A table's data is divided into multiple **partitions** based on the partition key.
+2. Within a partition, **multiple CQL rows** can exist, identified and ordered by clustering columns.
+3. Each row stores values for the columns defined in the schema; data columns do not have to be populated in every row.
 
-Vì vậy, một partition có thể chứa nhiều hàng theo thời gian hoặc theo một chiều sắp xếp khác. Đây là nguồn gốc thực tế của khái niệm *wide row/partition*: một khóa phân vùng có thể gắn với rất nhiều bản ghi liên quan. Tuy nhiên, **partition không nên tăng vô hạn**; partition quá lớn gây áp lực cho đọc, ghi, bộ nhớ và compaction.
+Consequently, a partition can contain many rows over time or along another ordering dimension. This is the practical origin of the *wide row/partition* concept: a single partition key can hold many related records. However, **partitions must not grow unbounded**; oversized partitions put pressure on reads, writes, memory, and compaction.
 
-Cassandra có cú pháp **Cassandra Query Language (CQL)** giống SQL ở các câu lệnh như `CREATE TABLE`, `INSERT` và `SELECT`. Sự giống nhau chủ yếu nằm ở **cách viết**, còn cách đặt dữ liệu và khả năng truy vấn dựa vào partition key, clustering columns và cấu trúc phân tán.
+Cassandra uses **Cassandra Query Language (CQL)**, whose syntax resembles SQL in statements like `CREATE TABLE`, `INSERT`, and `SELECT`. The similarity lies mainly in **syntax**, whereas data placement and queryability depend on partition keys, clustering columns, and distributed architecture.
 
-### Nhìn từ bảng CQL xuống dữ liệu vật lý
+### Looking from a CQL Table Down to Physical Data
 
 ```text
 Keyspace: learning_demo
@@ -39,57 +39,57 @@ Keyspace: learning_demo
         └── Row (...)
 ```
 
-Đây là **sơ đồ logic**, không phải sơ đồ ánh xạ một partition vào đúng một máy. Cassandra tính token từ partition key để xác định vị trí dữ liệu trong cụm; các bản sao (*replica*) của partition có thể được đặt trên nhiều node tùy chiến lược replication. Trong mỗi partition, Cassandra tổ chức các hàng theo clustering columns.
+This is a **logical diagram**, not a mapping of one partition onto exactly one machine. Cassandra hashes the partition key into a token to determine data placement in the cluster; *replicas* of a partition can live on multiple nodes depending on the replication strategy. Inside each partition, Cassandra organizes rows by clustering columns.
 
-So với bảng quan hệ, câu hỏi đầu tiên thường là “các thực thể liên quan thế nào?”. Với Cassandra, câu hỏi thiết kế thường bắt đầu từ “ứng dụng cần đọc những bản ghi nào cùng nhau, theo khóa nào và theo thứ tự nào?”.
+Compared to relational tables, where the first question is often "how are entities related?", in Cassandra the design question usually starts with "which records does the application need to read together, by what key, and in what order?".
 
-## 2. Những thành phần cần nhận ra trong bảng CQL
+## 2. Components to Recognize in a CQL Table
 
-| Thành phần | Ý nghĩa | Điều cần nhớ khi thiết kế |
+| Component | Meaning | Design Takeaway |
 | --- | --- | --- |
-| **Keyspace** | Không gian tên chứa các bảng và cấu hình replication. | Tương tự một cấp tổ chức schema, nhưng còn liên quan trực tiếp đến nhân bản dữ liệu. |
-| **Table** | Định nghĩa cột, kiểu dữ liệu, khóa chính và tùy chọn lưu trữ/truy vấn. | Một bảng thường phục vụ một mẫu truy vấn hoặc nhóm truy vấn gần nhau. |
-| **Partition** | Nhóm các hàng có cùng giá trị partition key. | Đơn vị quan trọng để định tuyến và truy cập dữ liệu. |
-| **Partition key** | Một hoặc nhiều cột dùng để phân bố dữ liệu giữa các node. | Chọn để truy vấn định vị partition và tránh phân bố lệch. |
-| **Clustering column** | Cột thuộc khóa chính, xác định hàng và thứ tự bên trong partition. | Phù hợp với truy vấn theo thời gian, khoảng giá trị hoặc thứ tự. |
-| **Regular column** | Cột chứa dữ liệu nghiệp vụ, không thuộc khóa chính. | Không tự động trở thành cột lọc hiệu quả. |
-| **Static column** | Cột có một giá trị dùng chung cho các hàng trong một partition. | Hữu ích cho thuộc tính cấp partition; cần bảng có clustering column. |
+| **Keyspace** | Namespace containing tables and replication configuration. | Analogous to a schema grouping, but also directly tied to data replication. |
+| **Table** | Defines columns, data types, primary key, and storage/query options. | One table typically serves a single query pattern or closely related patterns. |
+| **Partition** | Group of rows sharing the same partition key value. | Primary unit for routing and accessing data. |
+| **Partition key** | One or more columns used to distribute data across nodes. | Choose so queries pinpoint a partition and avoid skewed distribution. |
+| **Clustering column** | Primary-key column identifying rows and ordering them inside a partition. | Suitable for time-based, range, or ordered queries. |
+| **Regular column** | Column holding business data, outside the primary key. | Does not automatically serve as an efficient filter column. |
+| **Static column** | Column with a single value shared across all rows in a partition. | Useful for partition-level attributes; requires a table with clustering columns. |
 
-### Đọc đúng cú pháp `PRIMARY KEY`
+### Reading `PRIMARY KEY` Syntax Correctly
 
-Cặp ngoặc trong khóa chính làm thay đổi cách Cassandra phân vùng dữ liệu:
+Parentheses in the primary key change how Cassandra partitions data:
 
 ```sql
--- id là partition key; không có clustering column
+-- id is the partition key; no clustering column
 PRIMARY KEY (id)
 
--- customer_id là partition key; order_id là clustering column
+-- customer_id is the partition key; order_id is the clustering column
 PRIMARY KEY (customer_id, order_id)
 
--- (customer_id, order_day) cùng tạo thành partition key;
--- order_id là clustering column
+-- (customer_id, order_day) together form the partition key;
+-- order_id is the clustering column
 PRIMARY KEY ((customer_id, order_day), order_id)
 ```
 
-Ở ví dụ thứ ba, Cassandra tính khóa phân vùng từ **cả** `customer_id` và `order_day`. Không thể coi `customer_id` riêng lẻ là một partition key hoàn chỉnh. Toàn bộ thành phần của khóa chính xác định duy nhất một hàng CQL; hai lần ghi cùng khóa chính sẽ tác động lên cùng hàng.
+In the third example, Cassandra computes the partition key from **both** `customer_id` and `order_day`. You cannot treat `customer_id` alone as a complete partition key. All components of the primary key together uniquely identify a CQL row; two writes with the same primary key affect the same row.
 
-Một điểm quan trọng: clustering column **không quyết định node chứa partition**. Nó quyết định định danh và trật tự các hàng **sau khi** partition đã được xác định.
+An important point: clustering columns **do not determine which node holds the partition**. They determine row identity and ordering **after** the partition has been located.
 
-## 3. Ví dụ từ nhu cầu truy vấn: lịch sử truy cập theo người dùng và ngày
+## 3. Example from a Query Need: Page View History by User and Day
 
-Giả sử hệ thống cần hiển thị **20 lượt xem trang mới nhất của một người dùng trong một ngày**. Ứng dụng đã biết `user_id` và ngày muốn xem, đồng thời muốn dữ liệu mới nhất xuất hiện trước.
+Suppose the system needs to display the **20 most recent page views of a user on a given day**. The application knows `user_id` and the target date, and wants the newest entries first.
 
-Mẫu truy vấn này dẫn đến thiết kế:
+This query pattern leads to the design:
 
-- **Partition key**: `(user_id, view_day)` để gom lượt xem theo người dùng và ngày.
-- **Clustering columns**: `viewed_at` và `view_id` để sắp xếp theo thời gian, đồng thời phân biệt hai lượt xem có cùng thời điểm.
-- **Regular columns**: `page_url` và `device` là thông tin trả về.
+- **Partition key**: `(user_id, view_day)` to group page views by user and day.
+- **Clustering columns**: `viewed_at` and `view_id` to sort chronologically while distinguishing two page views with the same timestamp.
+- **Regular columns**: `page_url` and `device` as the returned payload.
 
-### 3.1. Tạo keyspace và bảng
+### 3.1. Creating the Keyspace and Table
 
 ```sql
--- Ví dụ cho môi trường thử nghiệm một node; không áp dụng cấu hình
--- replication này như một mặc định cho production.
+-- Example for a single-node test environment; do not apply this
+-- replication configuration as a production default.
 CREATE KEYSPACE IF NOT EXISTS learning_demo
 WITH replication = {
   'class': 'SimpleStrategy',
@@ -109,9 +109,9 @@ CREATE TABLE IF NOT EXISTS page_views_by_user_day (
 ) WITH CLUSTERING ORDER BY (viewed_at DESC, view_id DESC);
 ```
 
-Trong môi trường nhiều datacenter, cần cấu hình replication phù hợp (thường là `NetworkTopologyStrategy`), chọn số bản sao theo yêu cầu khả dụng và tính nhất quán.
+In multi-datacenter environments, configure replication appropriately (typically `NetworkTopologyStrategy`), choosing the replica count based on availability and consistency requirements.
 
-### 3.2. Ghi các hàng vào cùng một partition
+### 3.2. Writing Rows to the Same Partition
 
 ```sql
 INSERT INTO page_views_by_user_day
@@ -131,11 +131,11 @@ VALUES
    '/courses/spring-data-cassandra', 'mobile');
 ```
 
-Hai hàng có **cùng partition key** là `(user_id, view_day)` nhưng có clustering key khác nhau. Chúng nằm trong cùng partition logic. Vì bảng khai báo `viewed_at DESC`, hàng lúc 10:05 đứng trước hàng lúc 08:30 khi đọc theo thứ tự mặc định trong partition.
+Both rows have the **same partition key** `(user_id, view_day)` but different clustering keys. They live in the same logical partition. Because the table declares `viewed_at DESC`, the 10:05 row appears before the 08:30 row when read in the partition's default order.
 
-`view_day` là một *time bucket* (nhóm theo ngày). Nếu một người dùng tạo quá nhiều lượt xem trong một ngày, có thể cân nhắc bucket theo giờ hoặc bổ sung phân đoạn phù hợp. Đổi bucket sẽ ảnh hưởng cách truy vấn và cách ghép kết quả; không có kích cỡ bucket tối ưu cho mọi hệ thống.
+`view_day` is a *time bucket* (grouping by day). If a user generates too many views in a single day, consider hourly bucketing or adding an appropriate shard segment. Changing the bucket affects how queries are written and how results are stitched together; there is no single optimal bucket size for every system.
 
-### 3.3. Đọc đúng partition
+### 3.3. Reading the Right Partition
 
 ```sql
 SELECT viewed_at, view_id, page_url, device
@@ -145,9 +145,9 @@ WHERE user_id = 11111111-1111-4111-8111-111111111111
 LIMIT 20;
 ```
 
-Truy vấn xác định **đủ hai thành phần partition key**, rồi đọc tối đa 20 hàng trong partition theo thứ tự clustering mặc định. Nó khớp với nhu cầu “20 lượt xem mới nhất của U1 trong ngày 25/11”.
+The query specifies **both partition key components**, then reads up to 20 rows in the partition in the default clustering order. It directly matches the requirement "the 20 newest views of U1 on Nov 25".
 
-Nếu muốn lọc theo khoảng thời gian trong ngày, có thể thêm điều kiện trên clustering column đầu tiên:
+To filter by a time range within the day, you can add a condition on the first clustering column:
 
 ```sql
 SELECT viewed_at, view_id, page_url
@@ -158,128 +158,128 @@ WHERE user_id = 11111111-1111-4111-8111-111111111111
 LIMIT 20;
 ```
 
-Các giá trị ngày và thời gian ở ví dụ dùng mốc UTC. Khi tạo `view_day` trong ứng dụng, hãy quy định rõ bucket tính theo UTC hay múi giờ nghiệp vụ; nếu quy ước không nhất quán, dữ liệu có thể rơi vào ngày khác với kỳ vọng khi đọc.
+Date and time values in the example use UTC. When computing `view_day` in the application, explicitly standardize whether buckets use UTC or a business time zone; inconsistent conventions can cause data to land in a different day than expected when reading.
 
-### 3.4. Hàng CQL khác partition như thế nào?
+### 3.4. How Does a CQL Row Differ from a Partition?
 
-Xét hai khóa:
+Consider two keys:
 
 ```text
 Partition key: (U1, 2026-11-25)
-  Clustering key: (2026-11-25T10:05:00Z, V2) -> một hàng CQL
-  Clustering key: (2026-11-25T08:30:00Z, V1) -> một hàng CQL
+  Clustering key: (2026-11-25T10:05:00Z, V2) -> one CQL row
+  Clustering key: (2026-11-25T08:30:00Z, V1) -> one CQL row
 ```
 
-Nếu ghi thêm một lượt xem có `view_id` mới, Cassandra thêm một hàng logic vào cùng partition. Nếu ghi lại với **toàn bộ khóa chính giống hệt**, đây là thao tác kiểu *upsert*: các giá trị cột được ghi trong lệnh được cập nhật theo cơ chế ghi của Cassandra. Khóa chính không hoạt động như số thứ tự tự tăng của cơ sở dữ liệu quan hệ.
+Writing another view with a new `view_id` causes Cassandra to add a logical row to the same partition. Writing again with the **exact same full primary key** performs an *upsert*: the column values in the statement update the existing row according to Cassandra's write semantics. Primary keys do not behave like auto-increment sequence IDs in a relational database.
 
-## 4. Vì sao không thể truy vấn bảng CQL như bảng SQL bất kỳ?
+## 4. Why Can't You Query a CQL Table Like Any SQL Table?
 
-Ở nhiều cơ sở dữ liệu quan hệ, bạn có thể viết `WHERE` theo nhiều cột rồi dựa vào bộ tối ưu truy vấn và các index để lựa chọn kế hoạch thực thi. Trong Cassandra, cách đọc hiệu quả thường cần **xác định partition trước**, sau đó tận dụng clustering columns để tìm hàng bên trong partition.
+In many relational databases, you can write `WHERE` clauses over many columns and rely on a query optimizer and indexes to pick an execution plan. In Cassandra, efficient reads generally require **identifying the partition first**, then leveraging clustering columns to locate rows inside that partition.
 
-Với bảng ví dụ, các trường hợp có ý nghĩa khác nhau:
+For our example table, different query cases have different implications:
 
-| Nhu cầu truy vấn | Đánh giá | Lý do |
+| Query Need | Assessment | Reason |
 | --- | --- | --- |
-| Lấy lượt xem của một `user_id` trong một `view_day` | **Phù hợp** | Có đủ partition key. |
-| Lọc tiếp theo `viewed_at` trong partition đó | **Phù hợp** | `viewed_at` là clustering column đầu tiên. |
-| Chỉ tìm theo `user_id`, không biết `view_day` | **Không phù hợp với khóa hiện tại** | Partition key gồm cả `user_id` và `view_day`. |
-| Tìm tất cả lượt xem có `device = 'mobile'` | **Không được hỗ trợ hiệu quả bằng khóa hiện tại** | `device` là regular column, không định vị được partition. |
-| Lấy 20 lượt xem mới nhất của **mọi** người dùng | **Cần mô hình truy vấn khác** | Clustering order chỉ sắp xếp **trong từng partition**, không tạo thứ tự thời gian toàn cục. |
+| Fetch views for one `user_id` on one `view_day` | **Good fit** | Full partition key is provided. |
+| Filter further by `viewed_at` within that partition | **Good fit** | `viewed_at` is the first clustering column. |
+| Search by `user_id` alone without knowing `view_day` | **Not suitable for current key** | Partition key includes both `user_id` and `view_day`. |
+| Find all views where `device = 'mobile'` | **Not efficiently supported by current key** | `device` is a regular column and cannot locate a partition. |
+| Get the 20 newest views across **all** users | **Needs a different query model** | Clustering order only sorts **within each partition**, not globally by time. |
 
-Tùy loại bảng và phiên bản Cassandra, một số truy vấn ngoài khóa có thể dùng index hay `ALLOW FILTERING`. Tuy nhiên, `ALLOW FILTERING` không biến một thiết kế lệch nhu cầu truy vấn thành truy vấn rẻ; nó có thể khiến hệ thống phải đọc và lọc lượng dữ liệu lớn. Không nên thêm `ALLOW FILTERING` chỉ để một truy vấn chạy được.
+Depending on the table and Cassandra version, some non-key queries can use indexes or `ALLOW FILTERING`. However, `ALLOW FILTERING` does not turn a mismatched table design into a cheap query; it can force the system to read and filter huge volumes of data. Do not add `ALLOW FILTERING` merely to make a query run.
 
-**`LIMIT 20` cũng không bảo đảm truy vấn rẻ** nếu hệ thống vẫn phải quét qua nhiều partition hoặc bỏ qua nhiều hàng để tìm đủ kết quả. Truy vấn hiệu quả bắt đầu từ mô hình khóa, không bắt đầu từ `LIMIT`.
+**`LIMIT 20` also does not guarantee a cheap query** if the system still has to scan across many partitions or skip many rows to collect enough results. Efficient queries start from the key model, not from `LIMIT`.
 
-### Nếu có thêm màn hình “lượt xem theo URL”?
+### What If You Need a "Views by URL" Screen?
 
-Ứng dụng có thể cần một bảng khác, chẳng hạn `page_views_by_url_day`, với partition key bắt đầu từ URL (hoặc mã trang) và ngày, rồi clustering theo thời điểm xem. Cùng một lượt xem sẽ được ghi vào nhiều bảng để phục vụ các cách đọc khác nhau. Cách **phi chuẩn hóa theo truy vấn** này là một lựa chọn thiết kế phổ biến của Cassandra.
+The application may need another table, such as `page_views_by_url_day`, with a partition key starting with the URL (or page ID) and date, then clustered by view timestamp. The same page view is written to multiple tables to serve different read paths. This **query-driven denormalization** is a standard Cassandra design technique.
 
-Đổi lại, ứng dụng phải quản lý ghi vào nhiều bảng và xử lý khả năng dữ liệu chưa đồng nhất tức thời giữa các cách nhìn. Cassandra không cung cấp `JOIN` và ràng buộc khóa ngoại kiểu cơ sở dữ liệu quan hệ để tự động thực hiện việc đó.
+In return, the application must manage writes across multiple tables and handle temporary divergence between views. Cassandra does not provide `JOIN`s or relational foreign-key constraints to automate this.
 
-## 5. Những đặc điểm của dữ liệu cột rộng cần lưu ý
+## 5. Wide-Column Data Characteristics to Keep in Mind
 
-### Partition key: phân bố và định tuyến dữ liệu
+### Partition Key: Data Distribution and Routing
 
-Giá trị partition key được băm thành token; Cassandra dựa trên token cùng topology/replication để tìm các replica chịu trách nhiệm. Vì vậy, partition key vừa ảnh hưởng **khả năng truy vấn**, vừa ảnh hưởng **phân bố tải**.
+Partition key values are hashed into tokens; Cassandra uses tokens together with cluster topology/replication to locate responsible replicas. Thus, the partition key affects both **queryability** and **load distribution**.
 
-- Khóa có quá ít giá trị khác nhau, chẳng hạn `status = 'ACTIVE'`, dễ tạo các partition lớn hoặc tập trung tải.
-- Khóa quá chi tiết có thể tạo rất nhiều partition nhỏ, tăng overhead quản lý và làm truy vấn cần đọc nhiều partition.
-- Khóa chứa cả `user_id` và `view_day` thường phân tán tốt hơn khóa chỉ có một hằng số chung, nhưng mức độ phù hợp còn tùy lượng dữ liệu và truy vấn thực tế.
+- A key with too few distinct values, such as `status = 'ACTIVE'`, easily creates large partitions or concentrated load.
+- An overly granular key can create a huge number of tiny partitions, increasing management overhead and forcing queries to touch many partitions.
+- A key containing both `user_id` and `view_day` usually spreads load better than a single shared constant, though suitability still depends on actual data volume and query patterns.
 
-Một partition nóng (*hot partition*) có thể xuất hiện khi nhiều request cùng truy cập một khóa, ngay cả khi toàn cụm còn tài nguyên rảnh.
+A *hot partition* can occur when many requests target the same key, even when the rest of the cluster has idle capacity.
 
-### Clustering columns: thứ tự cục bộ trong partition
+### Clustering Columns: Local Ordering Inside a Partition
 
-`WITH CLUSTERING ORDER BY (viewed_at DESC, view_id DESC)` đặt thứ tự mặc định của các hàng trong từng partition. Đây không phải `ORDER BY` toàn bảng. CQL có các quy tắc giới hạn lọc và sắp xếp theo clustering columns; không nên giả định có thể đảo thứ tự và lọc tùy ý như trong SQL.
+`WITH CLUSTERING ORDER BY (viewed_at DESC, view_id DESC)` sets the default row order within each partition. It is not a table-wide `ORDER BY`. CQL imposes rules restricting filtering and sorting on clustering columns; do not assume you can reverse order and filter arbitrarily as in SQL.
 
-Trong ví dụ, `view_id` là clustering column cuối nhằm giữ các lượt xem có cùng timestamp thành những hàng khác nhau. Nếu chỉ dùng `(user_id, view_day, viewed_at)` làm khóa chính, hai lượt xem ở cùng thời điểm ghi có thể cùng khóa và ghi đè dữ liệu trên cùng hàng.
+In the example, `view_id` serves as the final clustering column to keep views with the same timestamp as separate rows. If only `(user_id, view_day, viewed_at)` were used as the primary key, two views occurring at the exact same timestamp would share the key and overwrite each other on the same row.
 
-### Cột thường, cột static và dữ liệu thưa
+### Regular Columns, Static Columns, and Sparse Data
 
-Một regular column như `page_url` không tham gia khóa chính; một số hàng có thể thiếu giá trị cho cột đó. Cassandra vẫn có schema CQL, nên “dữ liệu thưa” **không có nghĩa** mỗi hàng được tự do đặt tên cột tùy ý mà không khai báo.
+A regular column like `page_url` is not part of the primary key; some rows may omit a value for it. Cassandra still enforces a CQL schema, so "sparse data" **does not mean** each row can invent arbitrary undeclared column names.
 
-Nếu một partition có thuộc tính chung, ví dụ `user_display_name text STATIC`, giá trị đó được chia sẻ ở cấp partition thay vì nhân bản ở mỗi hàng CQL. Cột `STATIC` chỉ phù hợp với dữ liệu thật sự chung cho partition và một bảng có clustering column.
+If a partition has a shared attribute, such as `user_display_name text STATIC`, that value is shared at the partition level instead of being duplicated on every CQL row. `STATIC` columns are only appropriate for data genuinely shared across the partition and require a table with clustering columns.
 
-### Ghi, xóa và vòng đời dữ liệu
+### Writes, Deletes, and Data Lifecycle
 
-Cassandra sử dụng cơ chế ghi tối ưu cho lưu trữ phân tán. Các lệnh `INSERT` và `UPDATE` đều có tính chất *upsert* ở mức khóa chính; thiết kế nghiệp vụ không nên mặc định “`INSERT` trùng khóa sẽ báo lỗi” như ở nhiều bảng quan hệ.
+Cassandra uses a write path optimized for distributed storage. Both `INSERT` and `UPDATE` behave as *upserts* at the primary-key level; business logic should not assume "duplicate-key `INSERT` throws an error" as in many relational tables.
 
-Xóa dữ liệu hoặc làm hết hạn dữ liệu qua TTL tạo ra **tombstone** để các replica có thể phối hợp nhận biết dữ liệu đã bị xóa. Nhiều tombstone và partition quá lớn có thể làm đọc chậm. Khi chọn bucket hoặc TTL cho dữ liệu sự kiện, cần cân nhắc cả khối lượng dữ liệu lẫn cách hệ thống đọc chúng.
+Deleting data or expiring it via TTL creates **tombstones** so replicas can coordinate recognizing deleted data. High tombstone counts and oversized partitions can slow down reads. When choosing buckets or TTLs for event data, weigh both data volume and read patterns.
 
-### Replication và consistency không thay đổi quy tắc khóa
+### Replication and Consistency Do Not Change Key Rules
 
-Cassandra có thể lưu nhiều replica của cùng partition. Mức nhất quán đọc/ghi, ví dụ `LOCAL_QUORUM` khi cấu hình phù hợp, quyết định số replica cần phản hồi cho một thao tác. Điều đó **không** khiến CQL có thể tự động `JOIN` hoặc lọc tùy ý bằng regular column. Replication/consistency giải quyết những vấn đề khác với thiết kế truy vấn.
+Cassandra can store multiple replicas of the same partition. Read/write consistency levels, such as `LOCAL_QUORUM` when configured appropriately, govern how many replicas must respond for an operation. They **do not** allow CQL to automatically `JOIN` or arbitrarily filter on regular columns. Replication and consistency solve different problems from query modeling.
 
-## 6. Liên hệ với Spring Data Cassandra
+## 6. Connection to Spring Data Cassandra
 
-Spring Data Cassandra hỗ trợ ánh xạ một hàng CQL thành đối tượng Java và cung cấp nhiều cách thao tác dữ liệu:
+Spring Data Cassandra helps map CQL rows into Java objects and offers multiple ways to work with data:
 
-| Thành phần trong Spring Data Cassandra | Quan hệ với mô hình CQL |
+| Spring Data Cassandra Component | Relationship to the CQL Model |
 | --- | --- |
-| Entity mapping, ví dụ `@Table`, `@PrimaryKey`, `@PrimaryKeyColumn` | Mô tả bảng và khóa chính, bao gồm partition key/clustering column. |
-| Repository | Thuận tiện cho các thao tác với entity và những truy vấn có thể diễn đạt bằng repository. |
-| `CassandraTemplate` | Thực hiện các thao tác CQL/ánh xạ với quyền kiểm soát rõ hơn. |
-| Truy vấn CQL | Thể hiện trực tiếp cách chọn partition, lọc theo clustering columns và đọc dữ liệu. |
+| Entity mapping, e.g., `@Table`, `@PrimaryKey`, `@PrimaryKeyColumn` | Describes the table and primary key, including partition key and clustering columns. |
+| Repository | Convenient for entity operations and queries expressible via repositories. |
+| `CassandraTemplate` | Executes CQL/mapping operations with more explicit control. |
+| CQL queries | Directly express partition selection, clustering-column filtering, and reads. |
 
-Ví dụ, một repository có phương thức đọc lượt xem theo `userId` và `viewDay` vẫn phải tuân thủ **khóa chính của bảng Cassandra**. Việc dùng annotation hoặc tên phương thức repository không làm biến mất quy tắc định tuyến dữ liệu. Khi thiết kế Java entity, hãy xác định khóa CQL trước rồi ánh xạ đúng thành phần partition và clustering; thiếu một cột trong khóa hoặc gán sai loại khóa có thể dẫn đến truy vấn không hợp lệ hoặc dữ liệu ghi sai chỗ mong đợi.
+For instance, a repository with a method reading views by `userId` and `viewDay` must still adhere to **the Cassandra table's primary key**. Using annotations or derived repository method names does not eliminate data-routing rules. When designing Java entities, define the CQL keys first and map partition and clustering parts accurately; missing a key column or assigning the wrong key type can lead to invalid queries or data written to unexpected places.
 
-Cũng không nên hiểu repository tương đương ORM quan hệ đầy đủ. Cassandra không cung cấp mô hình `JOIN`, khóa ngoại và truy vấn ad hoc như một RDBMS; Spring Data Cassandra tuân theo những giới hạn và thế mạnh của Cassandra.
+Nor should repositories be treated as a full relational ORM. Cassandra does not provide `JOIN`s, foreign keys, or ad-hoc querying like an RDBMS; Spring Data Cassandra follows Cassandra's constraints and strengths.
 
-## 7. Thiết kế bảng theo truy vấn: quy trình thực hành
+## 7. Query-Driven Table Design: Practical Workflow
 
-Khi nhận một yêu cầu dữ liệu, hãy làm theo thứ tự sau:
+When given a data requirement, follow this sequence:
 
-1. **Viết câu truy vấn bằng lời.** Ví dụ: “Lấy 20 sự kiện mới nhất của người dùng X trong ngày D”.
-2. **Xác định những giá trị luôn có trong request.** Ở đây là `user_id` và `view_day`; chúng là ứng viên tự nhiên cho partition key.
-3. **Xác định thứ tự và điều kiện phạm vi.** Ở đây là thời gian giảm dần; chọn `viewed_at` làm clustering column đầu tiên.
-4. **Đảm bảo mỗi hàng có khóa riêng.** Bổ sung `view_id` để phân biệt các sự kiện trùng timestamp.
-5. **Ước lượng partition lớn đến mức nào.** Đánh giá sự kiện/ngày, kích thước từng hàng và tần suất truy cập. Điều chỉnh bucket nếu cần.
-6. **Viết thử các CQL `SELECT` quan trọng.** Kiểm tra chúng có đủ partition key và có dùng clustering columns theo cách Cassandra hỗ trợ hay không.
-7. **Xem xét yêu cầu đọc khác.** Nếu màn hình khác cần tìm sự kiện theo trang, hãy cân nhắc bảng chuyên biệt, quy trình ghi đồng bộ và chi phí nhân bản dữ liệu.
-8. **Đo đạc với dữ liệu đại diện.** Theo dõi phân bố partition, độ trễ, paging, tombstone, thông lượng đọc/ghi; không đánh giá hiệu năng chỉ bằng tập dữ liệu nhỏ.
+1. **Write the query out in words.** Example: "Fetch the 20 newest events for user X on day D."
+2. **Identify values always present in the request.** Here, `user_id` and `view_day`; these are natural partition key candidates.
+3. **Determine ordering and range conditions.** Here, descending time; choose `viewed_at` as the first clustering column.
+4. **Ensure every row has a unique key.** Add `view_id` to distinguish events with identical timestamps.
+5. **Estimate how large a partition can grow.** Evaluate events/day, row size, and access frequency. Adjust bucketing if needed.
+6. **Draft the critical CQL `SELECT` statements.** Check that they include the full partition key and use clustering columns in ways Cassandra supports.
+7. **Review other read requirements.** If another screen needs to find events by page, consider a dedicated table, synchronized writes, and data duplication cost.
+8. **Measure with representative data.** Track partition distribution, latency, paging, tombstones, and read/write throughput; never evaluate performance solely on tiny datasets.
 
-Đối với kết quả nhiều hàng, Cassandra và driver hỗ trợ **paging** để lấy dữ liệu theo từng trang. Đây là cách đọc tuần tự bằng trạng thái phân trang, không phải cơ chế `OFFSET` kiểu SQL. Trên một màn hình sự kiện, việc đọc từng trang theo partition và trật tự clustering thường phù hợp hơn việc tải toàn bộ lịch sử vào bộ nhớ.
+For multi-row results, Cassandra and the driver support **paging** to fetch data page by page. This is sequential reading using paging state, not a SQL-style `OFFSET` mechanism. On an event screen, paging through a partition in clustering order is generally preferable to loading an entire history into memory.
 
-## 8. Tự kiểm tra cách hiểu
+## 8. Self-Check
 
-**Câu 1.** Với `PRIMARY KEY ((tenant_id, month), event_time, event_id)`, những cột nào quyết định partition?
+**Question 1.** With `PRIMARY KEY ((tenant_id, month), event_time, event_id)`, which columns determine the partition?
 
-**Trả lời:** Cặp `(tenant_id, month)`; `event_time` và `event_id` là clustering columns. Chỉ `tenant_id` không đủ để xác định một partition cụ thể.
+**Answer:** The pair `(tenant_id, month)`; `event_time` and `event_id` are clustering columns. `tenant_id` alone is not enough to identify a specific partition.
 
-**Câu 2.** Hai sự kiện có cùng `tenant_id`, `month` và `event_time`, nhưng khác `event_id`, có phải cùng hàng CQL không?
+**Question 2.** Are two events with the same `tenant_id`, `month`, and `event_time`, but different `event_id`, the same CQL row?
 
-**Trả lời:** Không. Hai sự kiện ở cùng partition nhưng là hai hàng khác nhau vì toàn bộ clustering key khác nhau.
+**Answer:** No. Both events live in the same partition, but they are two distinct rows because the full clustering key differs.
 
-**Câu 3.** Nếu cần lọc mọi lượt xem có `device = 'mobile'` trên toàn hệ thống, chỉ thêm `WHERE device = 'mobile'` vào bảng mẫu có đủ tốt không?
+**Question 3.** If you need to filter all views with `device = 'mobile'` across the entire system, is simply adding `WHERE device = 'mobile'` to the sample table good enough?
 
-**Trả lời:** Không. Cột `device` không giúp định vị partition. Cần làm rõ cách người dùng yêu cầu truy vấn, rồi cân nhắc bảng/index thích hợp và kiểm chứng chi phí đọc thực tế.
+**Answer:** No. The `device` column does not locate a partition. Clarify how users require the query, then evaluate an appropriate table/index and verify actual read cost.
 
-**Câu 4.** `CLUSTERING ORDER BY (viewed_at DESC)` có bảo đảm lấy được 20 sự kiện mới nhất trên **toàn cụm** không?
+**Question 4.** Does `CLUSTERING ORDER BY (viewed_at DESC)` guarantee returning the 20 newest events **cluster-wide**?
 
-**Trả lời:** Không. Thứ tự clustering chỉ áp dụng **bên trong một partition**, nên muốn đọc dữ liệu toàn cụm theo thời gian phải thiết kế một mô hình truy cập khác.
+**Answer:** No. Clustering order only applies **within a single partition**, so reading cluster-wide data ordered by time requires designing a different access model.
 
-## Kết luận
+## Conclusion
 
-Khi nhìn một bảng CQL, hãy hình dung theo trật tự **table → partition key → partition → clustering rows → regular columns**. Bảng trông giống bảng SQL, nhưng phần quan trọng nhất là **dữ liệu được gom và định tuyến theo partition key, rồi sắp xếp trong partition bằng clustering columns**.
+When inspecting a CQL table, picture the hierarchy **table → partition key → partition → clustering rows → regular columns**. A table looks like a SQL table, but what matters most is that **data is grouped and routed by the partition key, then ordered inside the partition by clustering columns**.
 
-Hiểu mô hình wide-column giúp bạn chọn khóa chính, giới hạn kích thước partition và xây dựng truy vấn CQL phù hợp trước khi ánh xạ entity hoặc viết repository trong Spring Data Cassandra. Đây là nền tảng để thiết kế hệ thống phân tán có khả năng dự đoán hiệu năng và mở rộng theo nhu cầu thực tế.
+Understanding the wide-column model helps you choose primary keys, bound partition sizes, and craft appropriate CQL queries before mapping entities or writing repositories in Spring Data Cassandra. This is the foundation for building distributed systems with predictable performance that scale with real-world demand.

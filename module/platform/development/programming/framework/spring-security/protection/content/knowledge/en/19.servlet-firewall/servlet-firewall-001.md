@@ -1,70 +1,70 @@
-# HttpFirewall và vị trí trước khi chọn security chain
+# HttpFirewall and Its Position Before Security Chain Selection
 
-## 1. Vì sao Spring Security cần một firewall ngay trước bước chọn filter chain?
+## 1. Why does Spring Security need a firewall right before the filter chain selection step?
 
-Trong chương **Firewall trên Servlet** của module **SPRING_SECURITY_HTTP_PROTECTION**, mục tiêu không chỉ là cấu hình một lớp kiểm tra URL. Spring Security phải bảo đảm rằng **cách ứng dụng quyết định bảo vệ request** phù hợp với **cách HTTP server và ứng dụng diễn giải request ấy**. Đây là nền tảng cho các lớp phòng vệ HTTP khác của module: CSRF, CORS, security headers, CSP, HSTS và bảo vệ session.
+In the **Servlet Firewall** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, the goal is not merely configuring a URL check layer. Spring Security must ensure that **how the application decides to protect a request** matches **how the HTTP server and the application interpret that request**. This is the foundation for the other HTTP defense layers of the module: CSRF, CORS, security headers, CSP, HSTS, and session protection.
 
-Hãy hình dung ứng dụng có hai luật:
+Imagine an application with two rules:
 
-- URL `/admin/**` phải được xác thực và chỉ nhân viên quản trị mới được truy cập.
-- URL `/public/**` cho phép người dùng chưa đăng nhập.
+- The URL `/admin/**` must be authenticated and accessible only to administrators.
+- The URL `/public/**` allows unauthenticated users.
 
-Một request có đường dẫn bị biểu diễn mơ hồ có thể bị các tầng khác nhau **diễn giải khác nhau**. Nếu một security matcher xem request như đường dẫn công khai nhưng servlet container hoặc framework cuối cùng định tuyến nó tới tài nguyên quản trị, hệ thống có nguy cơ **áp nhầm chính sách bảo vệ**.
+A request with an ambiguously represented path can be **interpreted differently** by different layers. If a security matcher treats the request as a public path while the servlet container or framework ultimately routes it to an administrative resource, the system risks **applying the wrong protection policy**.
 
-`HttpFirewall` tồn tại để thu hẹp loại sai khác này. Nó nằm trong quá trình xử lý của **`FilterChainProxy`**, ở vị trí **trước khi chọn `SecurityFilterChain`**. Với triển khai nghiêm ngặt mặc định trong nhiều phiên bản Spring Security hiện đại, nó từ chối những request không đạt quy tắc kiểm tra đường dẫn, phương thức và một số phần khác của HTTP request.
+`HttpFirewall` exists to narrow this kind of discrepancy. It sits within the processing of **`FilterChainProxy`**, positioned **before selecting a `SecurityFilterChain`**. With the default strict implementation in many modern Spring Security versions, it rejects requests that fail validation rules for paths, methods, and certain other parts of the HTTP request.
 
-Đây là khác biệt quan trọng:
+This is an important distinction:
 
-> **HTTP firewall không phải chỉ là một filter nữa chạy ở cuối security chain.** Nó là bước kiểm tra/bọc request mà `FilterChainProxy` dùng trước khi quyết định chain nào chịu trách nhiệm bảo vệ request đó.
+> **The HTTP firewall is not just another filter running at the end of the security chain.** It is the request inspection/wrapping step that `FilterChainProxy` uses before deciding which chain is responsible for protecting that request.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Vẽ đúng vị trí của `HttpFirewall` trong luồng Servlet: container → `DelegatingFilterProxy` → `FilterChainProxy` → firewall → chọn chain → security filters.
-2. Giải thích vì sao URL phải được chuẩn hóa/kiểm tra tính hợp lệ **trước** khi `RequestMatcher` quyết định chain.
-3. Phân biệt `StrictHttpFirewall`, `DefaultHttpFirewall`, `FirewalledRequest` và `RequestRejectedException`.
-4. Phân tích các trường hợp đường dẫn có dấu chấm phẩy, dấu gạch chéo được mã hóa, dấu gạch chéo ngược, đoạn `..` và HTTP method không cho phép.
-5. Cấu hình firewall có chủ đích mà không mở rộng bề mặt tấn công chỉ để một URL bất thường hoạt động.
-6. Kiểm thử bằng mock ở đơn vị firewall, MockMvc ở tích hợp Servlet và HTTP client qua container/proxy.
-7. Phân biệt vai trò firewall với authentication, authorization, CSRF, CORS, security headers, HSTS và phòng vệ trên Reactive/WebFlux.
+1. Draw the exact position of `HttpFirewall` in the Servlet flow: container → `DelegatingFilterProxy` → `FilterChainProxy` → firewall → chain selection → security filters.
+2. Explain why a URL must be normalized/validated **before** `RequestMatcher` decides the chain.
+3. Distinguish between `StrictHttpFirewall`, `DefaultHttpFirewall`, `FirewalledRequest`, and `RequestRejectedException`.
+4. Analyze path cases involving semicolons, encoded slashes, backslashes, `..` segments, and disallowed HTTP methods.
+5. Configure the firewall intentionally without expanding the attack surface just to make an unusual URL work.
+6. Test with mocks at the firewall unit level, MockMvc at Servlet integration, and HTTP clients through a container/proxy.
+7. Distinguish the firewall's role from authentication, authorization, CSRF, CORS, security headers, HSTS, and Reactive/WebFlux defenses.
 
-## 2. Vị trí chính xác: `FilterChainProxy` gọi firewall trước khi xét matcher
+## 2. Exact Position: `FilterChainProxy` calls the firewall before evaluating matchers
 
-Một ứng dụng Servlet có Spring Security thường nhận request theo đường:
+A Servlet application with Spring Security typically receives a request along this path:
 
 ```mermaid
 flowchart TD
-    A[HTTP client / browser] --> B[Reverse proxy hoặc CDN nếu có]
+    A[HTTP client / browser] --> B[Reverse proxy or CDN if present]
     B --> C[Servlet container: Tomcat, Jetty...]
     C --> D[DelegatingFilterProxy]
     D --> E[FilterChainProxy]
-    E --> F[HttpFirewall kiểm tra và bọc request]
-    F --> G{Request hợp lệ?}
-    G -->|Không| X[RequestRejectedException / xử lý từ chối]
-    G -->|Có| H[Chọn SecurityFilterChain bằng RequestMatcher]
+    E --> F[HttpFirewall inspects and wraps request]
+    F --> G{Request valid?}
+    G -->|No| X[RequestRejectedException / rejection handling]
+    G -->|Yes| H[Select SecurityFilterChain via RequestMatcher]
     H --> I[Security filters: auth, CSRF, headers, authorization...]
     I --> J[DispatcherServlet / controller]
     J --> K[HTTP response]
-    X --> L[Response lỗi tùy handler và tầng xử lý]
+    X --> L[Error response depending on handler and processing layer]
 ```
 
-**Thứ tự cốt lõi:** `HttpFirewall` kiểm tra và tạo request wrapper, sau đó `FilterChainProxy` sử dụng request đã được kiểm tra/bọc để tìm `SecurityFilterChain` phù hợp. **Một URL bị firewall từ chối có thể chưa bao giờ được xét bởi matcher của các chain**.
+**Core ordering:** `HttpFirewall` inspects and creates a request wrapper, then `FilterChainProxy` uses the inspected/wrapped request to find the matching `SecurityFilterChain`. **A URL rejected by the firewall may never even be evaluated by the chains' matchers**.
 
-### 2.1. Phân biệt ba thành phần dễ nhầm lẫn
+### 2.1. Distinguishing three easily confused components
 
-| Thành phần | Chức năng chính | Nó chạy khi nào? |
+| Component | Primary responsibility | When does it run? |
 | --- | --- | --- |
-| `DelegatingFilterProxy` | Cầu nối từ Servlet filter registration của container tới một bean Filter trong Spring context. | Khi request đi vào filter mapping tương ứng. |
-| `FilterChainProxy` | Quản lý nhiều `SecurityFilterChain`, phối hợp HTTP firewall và chọn các security filters sẽ chạy. | Sau khi request đã đi qua cầu nối Servlet/Spring. |
-| `HttpFirewall` | Kiểm tra/bọc request và response cho việc xử lý an toàn, có thể từ chối request bất thường. | **Trước khi chọn security chain** trong `FilterChainProxy`. |
+| `DelegatingFilterProxy` | Bridge from the container's Servlet filter registration to a Filter bean in the Spring context. | When the request enters the corresponding filter mapping. |
+| `FilterChainProxy` | Manages multiple `SecurityFilterChain` instances, coordinates the HTTP firewall, and selects which security filters will run. | After the request has passed through the Servlet/Spring bridge. |
+| `HttpFirewall` | Inspects/wraps the request and response for safe handling, and can reject abnormal requests. | **Before selecting the security chain** inside `FilterChainProxy`. |
 
-Chú ý: `HttpFirewall` không giống **WAF** tại edge. Một Web Application Firewall thường hoạt động ở reverse proxy/gateway với rule theo lưu lượng, chữ ký hoặc chính sách mạng. `HttpFirewall` của Spring Security có mục tiêu hẹp và thiết thực hơn: giảm sự mơ hồ của Servlet request đối với cơ chế security matching và từ chối những đặc điểm HTTP request bị coi là nguy hiểm.
+Note: `HttpFirewall` is not the same as a **WAF** at the edge. A Web Application Firewall typically operates at a reverse proxy/gateway with traffic, signature, or network policy rules. Spring Security's `HttpFirewall` has a narrower, practical goal: reducing Servlet request ambiguity for the security matching mechanism and rejecting HTTP request characteristics deemed dangerous.
 
-### 2.2. Lược đồ gọi ở mức khái niệm
+### 2.2. Conceptual call outline
 
 ```java
-// PSEUDOCODE minh họa luồng của FilterChainProxy, không phải mã nguồn gốc.
+// PSEUDOCODE illustrating the FilterChainProxy flow, not original source code.
 void process(HttpServletRequest request, HttpServletResponse response) {
     FirewalledRequest safeRequest = firewall.getFirewalledRequest(request);
     HttpServletResponse safeResponse = firewall.getFirewalledResponse(response);
@@ -72,56 +72,56 @@ void process(HttpServletRequest request, HttpServletResponse response) {
     List<Filter> filters = selectMatchingSecurityChain(safeRequest);
 
     runSelectedFilters(filters, safeRequest, safeResponse);
-    // Sau khi rời chuỗi security, có bước khôi phục view đường dẫn phù hợp.
+    // After leaving the security chain, there is a step to restore the appropriate path view.
 }
 ```
 
-Các bước thực tế gồm xử lý exception, filter-chain decoration, request wrapper, reset và chuyển tiếp Servlet chain; chi tiết thay đổi theo phiên bản. Điều phải nhớ từ pseudocode là **firewall đứng trước `selectMatchingSecurityChain(...)`**.
+The actual steps include exception handling, filter-chain decoration, request wrappers, reset, and Servlet chain forwarding; details vary by version. What you must remember from the pseudocode is that **the firewall stands before `selectMatchingSecurityChain(...)`**.
 
-## 3. Vì sao chọn security chain trước firewall là rủi ro?
+## 3. Why is selecting the security chain before the firewall risky?
 
-Các Servlet container, proxy và framework không phải lúc nào cũng trả cùng cách biểu diễn đường dẫn. Một URL có thể chứa:
+Servlet containers, proxies, and frameworks do not always return the same path representation. A URL can contain:
 
-- `;` và nội dung path parameter/matrix parameter.
-- Ký tự phân cách hoặc dấu chấm được URL-encode, chẳng hạn `%2F` hoặc `%2e`.
-- Dấu gạch chéo kép `//`, slash và backslash đan xen.
-- Đoạn `.`, `..` hoặc biến thể đường dẫn chưa chuẩn hóa.
-- Ký tự điều khiển hoặc ký tự không hợp lệ trong URL.
+- `;` and path parameter/matrix parameter content.
+- URL-encoded separator or dot characters, such as `%2F` or `%2e`.
+- Double slashes `//`, or mixed slashes and backslashes.
+- `.`, `..` segments, or unnormalized path variants.
+- Control characters or invalid characters in the URL.
 
-Các chuỗi này có thể gây khác biệt giữa **path được security matcher nhìn thấy** và **path mà container, servlet mapping hoặc handler diễn giải**. Mục tiêu là không để request có nhiều cách hiểu vượt qua bước chọn rule bảo vệ.
+These sequences can cause differences between **the path seen by the security matcher** and **the path interpreted by the container, servlet mapping, or handler**. The goal is to prevent requests with multiple interpretations from bypassing the protection rule selection step.
 
-### 3.1. Ví dụ mô hình: đường dẫn mơ hồ và rule `/admin/**`
+### 3.1. Model example: ambiguous path and `/admin/**` rule
 
-Giả sử team định nghĩa:
+Suppose the team defines:
 
 ```text
-/admin/**  -> yêu cầu đăng nhập và role ADMIN
-/public/** -> có thể truy cập công khai
+/admin/**  -> requires login and ADMIN role
+/public/** -> publicly accessible
 ```
 
-Nếu security matcher nhìn một biểu diễn đường dẫn còn servlet container sau đó ánh xạ request thành biểu diễn khác, quyết định “route nào là /admin” có thể không thống nhất.
+If the security matcher sees one path representation while the servlet container later maps the request to a different representation, the decision of "which route is /admin" can be inconsistent.
 
-`HttpFirewall` giúp ngăn/giảm điều này bằng cách **kiểm tra request trước khi các matcher chạy**, sử dụng một wrapper có cách nhìn nhất quán hơn cho bước lựa chọn security chain.
+`HttpFirewall` helps prevent/reduce this by **inspecting the request before matchers run**, using a wrapper that provides a more consistent view for the security chain selection step.
 
-**Không nên suy rằng mọi URL có mã hóa đều là tấn công.** URL encoding là thành phần bình thường của HTTP. Vấn đề là **những cách biểu diễn không an toàn hoặc không phù hợp với chính sách strict của framework**. Mục tiêu kiểm thử là phát hiện sự mơ hồ, không phải cấm mọi URL có ký tự `%`.
+**Do not assume every URL containing encoding is an attack.** URL encoding is a normal part of HTTP. The issue is **unsafe representations or those incompatible with the framework's strict policy**. The testing goal is to detect ambiguity, not to ban every URL containing a `%` character.
 
-### 3.2. Mẫu đường dẫn cần nhận diện
+### 3.2. Path patterns to recognize
 
-| Ví dụ minh họa | Vấn đề kiến trúc có thể phát sinh | Hướng xử lý |
+| Illustrative example | Potential architectural issue | Handling approach |
 | --- | --- | --- |
-| `/admin/report` | Đường dẫn bình thường, dễ xác định matcher. | Kỳ vọng firewall cho qua nếu các phần request khác hợp lệ. |
-| `/admin;mode=edit/report` | Dấu chấm phẩy có thể đại diện path parameter; container/framework có thể phân tích khác nhau. | Kiểm tra chính sách semicolon của firewall; chỉ nới nếu có lý do thật. |
-| `/admin//report` | Separator lặp có thể được chuẩn hóa khác nhau. | Không dựa vào hai cách hiểu path để phân quyền. |
-| `/admin/%2Freport` | Encoded slash có thể bị giải mã ở proxy/container tại thời điểm khác. | Ưu tiên URL chuẩn; tránh cho phép slash mã hóa mà không có phân tích tương thích. |
-| `/public/../admin/report` | Dot segment có thể dẫn đến diễn giải khác giữa các tầng. | Không giả định đây là route public; để các lớp kiểm tra xử lý theo chính sách. |
-| `/admin\report` | Backslash có thể bị một số hạ tầng xem là separator. | Không mở cho phép backslash trừ khi có thiết kế và kiểm thử đặc biệt. |
-| Method `TRACE` | Method này thường không cần thiết cho API web. | Chỉ cho phép methods ứng dụng thật sự sử dụng. |
+| `/admin/report` | Normal path, easy to determine matcher. | Expect the firewall to allow it if other parts of the request are valid. |
+| `/admin;mode=edit/report` | Semicolon can represent a path parameter; container/framework may parse it differently. | Check the firewall's semicolon policy; only relax it with a real reason. |
+| `/admin//report` | Repeated separators can be normalized differently. | Do not rely on two interpretations of a path for authorization. |
+| `/admin/%2Freport` | Encoded slash may be decoded at the proxy/container at different times. | Prefer canonical URLs; avoid allowing encoded slashes without compatibility analysis. |
+| `/public/../admin/report` | Dot segment can lead to different interpretations across layers. | Do not assume this is a public route; let the inspection layers handle it per policy. |
+| `/admin\report` | Backslash may be treated as a separator by some infrastructure. | Do not allow backslashes unless there is dedicated design and testing. |
+| `TRACE` method | This method is usually unnecessary for web APIs. | Only allow methods the application actually uses. |
 
-Bảng là **tình huống để kiểm tra**, không phải khẳng định một URL luôn bị cùng một thành phần từ chối trên mọi container và phiên bản Spring Security. Một số request đã bị HTTP server/proxy từ chối trước khi tới firewall; một số có thể được container giải mã hoặc chuẩn hóa trước khi Java nhìn thấy chúng.
+The table presents **scenarios to test**, not a guarantee that a URL is always rejected by the same component across every container and Spring Security version. Some requests are already rejected by the HTTP server/proxy before reaching the firewall; some may be decoded or normalized by the container before Java sees them.
 
-## 4. Giao diện `HttpFirewall` và vòng đời `FirewalledRequest`
+## 4. The `HttpFirewall` interface and the `FirewalledRequest` lifecycle
 
-API Servlet của Spring Security định nghĩa hợp đồng `HttpFirewall` có các thao tác chính:
+Spring Security's Servlet API defines the `HttpFirewall` contract with the following main operations:
 
 ```java
 package org.springframework.security.web.firewall;
@@ -135,26 +135,26 @@ public interface HttpFirewall {
 }
 ```
 
-Đây là **chữ ký để học** theo hệ Jakarta Servlet của Spring Security 6.x. Ở Spring Security 5.x, các package Servlet thường là `javax.servlet.*`. Khi gọi `getFirewalledRequest`, implementation có thể:
+This is a **signature for learning** based on Jakarta Servlet in Spring Security 6.x. In Spring Security 5.x, Servlet packages are typically `javax.servlet.*`. When `getFirewalledRequest` is called, an implementation can:
 
-1. Kiểm tra những tính chất của request mà firewall quản lý.
-2. Ném `RequestRejectedException` nếu request không được phép.
-3. Trả về `FirewalledRequest` wrapper để bước chọn chain và xử lý tiếp theo dùng.
+1. Inspect the request properties governed by the firewall.
+2. Throw `RequestRejectedException` if the request is not allowed.
+3. Return a `FirewalledRequest` wrapper for chain selection and subsequent processing.
 
-`FirewalledRequest` là wrapper cho Servlet request có khả năng phục hồi/`reset()` các phần cần thiết khi rời phạm vi security matching. Nó không phải bản sao độc lập của toàn bộ HTTP request.
+`FirewalledRequest` is a wrapper for a Servlet request capable of restoring/`reset()`ting necessary parts when leaving the security matching scope. It is not an independent copy of the entire HTTP request.
 
-### 4.1. Tại sao có bước reset?
+### 4.1. Why is there a reset step?
 
-Một số hành vi firewall phục vụ riêng cho việc **matching** chứ không nhằm âm thầm thay URL mà controller phải nhận. Trong các triển khai có điều chỉnh view path cho matching, quá trình rời security chain có thể **khôi phục cách nhìn đường dẫn gốc**.
+Some firewall behaviors exist specifically for **matching** rather than silently altering the URL the controller should receive. In implementations that adjust the path view for matching, leaving the security chain can **restore the original path view**.
 
-Điều này nhấn mạnh ranh giới trách nhiệm:
+This underscores the boundary of responsibility:
 
-- **Security matching:** phải sử dụng representation đủ an toàn và nhất quán cho việc chọn `SecurityFilterChain`.
-- **Ứng dụng xử lý resource:** nên xử lý một request đã vượt qua kiểm tra đầu vào, theo semantics Servlet/container đã xác định.
+- **Security matching:** must use a sufficiently safe and consistent representation for selecting `SecurityFilterChain`.
+- **Application resource handling:** should process a request that has passed input validation, according to defined Servlet/container semantics.
 
-Không dựa vào việc firewall “tự sửa sạch mọi URL không chuẩn” rồi bỏ qua chuẩn hóa đầu vào ở router, validation và storage. `StrictHttpFirewall` thường thiên về **từ chối** request không đạt quy tắc, không phải biến mọi URL bất thường thành một URL hợp lệ.
+Do not rely on the firewall "automatically cleaning up every non-standard URL" and skip input normalization in routing, validation, and storage. `StrictHttpFirewall` generally favors **rejecting** requests that fail rules, rather than turning every abnormal URL into a valid one.
 
-### 4.2. RequestRejectedException xảy ra ở vị trí nào?
+### 4.2. Where does RequestRejectedException occur?
 
 ```mermaid
 sequenceDiagram
@@ -166,95 +166,95 @@ sequenceDiagram
     participant H as Handler
     C->>P: HTTP request
     P->>W: getFirewalledRequest(request)
-    alt Request bị từ chối
+    alt Request rejected
         W--xP: RequestRejectedException
-        Note over P,M: Chưa chọn security chain
-        P-->>C: Kết quả phụ thuộc RequestRejectedHandler / container
-    else Request hợp lệ
+        Note over P,M: Security chain not selected yet
+        P-->>C: Result depends on RequestRejectedHandler / container
+    else Request valid
         W-->>P: FirewalledRequest
-        P->>M: Tìm chain khớp request đã kiểm tra
+        P->>M: Find chain matching inspected request
         M-->>P: Selected filters
-        P->>F: Thực thi security filters
-        F->>H: Đưa tới handler nếu được phép
+        P->>F: Execute security filters
+        F->>H: Forward to handler if permitted
         H-->>C: Response
     end
 ```
 
-Khi request bị từ chối tại firewall, đừng giả định `ExceptionTranslationFilter`, authentication entry point hoặc `HeaderWriterFilter` đã chạy. Do đó **không bảo đảm response từ chối sớm có đầy đủ security headers giống response 200**.
+When a request is rejected at the firewall, do not assume `ExceptionTranslationFilter`, the authentication entry point, or `HeaderWriterFilter` has run. Therefore, **there is no guarantee that an early rejection response has the same complete security headers as a 200 response**.
 
-## 5. `StrictHttpFirewall`: lớp phòng vệ mặc định quan trọng
+## 5. `StrictHttpFirewall`: an important default defense layer
 
-`StrictHttpFirewall` là implementation bảo thủ, được dùng theo mặc định trong nhiều phiên bản Spring Security hiện đại. Nó từ chối các request không đáp ứng các quy tắc cho phép về path, method và một số thành phần của request.
+`StrictHttpFirewall` is a conservative implementation used by default in many modern Spring Security versions. It rejects requests that do not satisfy allowed rules for paths, methods, and certain request components.
 
-Một số nhóm kiểm tra cần hiểu:
+Several inspection groups to understand:
 
-| Nhóm | Rủi ro được giảm thiểu | Điều phải đánh giá |
+| Group | Risk mitigated | What must be evaluated |
 | --- | --- | --- |
-| Path không được chuẩn hóa | Security matcher và container bất đồng về URL. | Dot segments, slash lặp, encoded separators. |
-| Dấu chấm phẩy trong URL | Path parameters/matrix variables có thể làm lệch security matching. | Có thật sự cần semicolon trong routing không? |
-| Encoded slash/backslash và một số dạng encoding | Khác biệt giải mã giữa proxy, server và framework. | Không nới chỉ để một endpoint có URL bất thường hoạt động. |
-| Ký tự điều khiển/không hợp lệ | HTTP parsing, log và matching bất nhất. | Kiểm thử theo đúng version/container. |
-| HTTP method | Chặn method không nằm trong danh sách cho phép. | Ứng dụng có cần `PATCH`, `OPTIONS` hay method tùy biến không? |
-| Header/parameter không hợp lệ | Một số giá trị/tên có thể gây hành vi không an toàn. | Không biến allowlist thành “chấp nhận mọi thứ”. |
+| Unnormalized paths | Security matcher and container disagree on the URL. | Dot segments, repeated slashes, encoded separators. |
+| Semicolons in URLs | Path parameters/matrix variables can skew security matching. | Are semicolons genuinely needed in routing? |
+| Encoded slash/backslash and certain encodings | Decoding differences between proxy, server, and framework. | Do not relax just to make an endpoint with an unusual URL work. |
+| Control/invalid characters | Inconsistent HTTP parsing, logging, and matching. | Test against the exact version/container. |
+| HTTP method | Blocks methods not on the allowlist. | Does the application need `PATCH`, `OPTIONS`, or custom methods? |
+| Invalid headers/parameters | Certain values/names can cause unsafe behavior. | Do not turn an allowlist into "accept everything". |
 
-Danh sách chính xác và các setter được hỗ trợ **phụ thuộc phiên bản**. Khi cần xác định liệu một chuỗi cụ thể bị chặn, xem `StrictHttpFirewall` Javadoc và release notes đúng `spring-security-web` đang dùng, rồi kiểm thử qua đúng Servlet container/ingress của ứng dụng.
+The exact list and supported setters **depend on the version**. When you need to determine whether a specific string is blocked, consult the `StrictHttpFirewall` Javadoc and release notes for the exact `spring-security-web` version in use, then test through the application's actual Servlet container/ingress.
 
-### 5.1. Chính sách HTTP method
+### 5.1. HTTP method policy
 
-Trong nhiều bản Spring Security 6.x, `StrictHttpFirewall` mặc định cho phép những method HTTP thông dụng như `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`. Các method bất thường hoặc không được phê duyệt có thể bị từ chối trước khi vào chain.
+In many Spring Security 6.x releases, `StrictHttpFirewall` by default allows common HTTP methods such as `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`. Unusual or unapproved methods can be rejected before entering the chain.
 
-HTTP method kiểm tra tại firewall **không thay thế authorization**. Ví dụ dù firewall cho phép `DELETE`, endpoint `DELETE /accounts/123` vẫn phải kiểm tra quyền, CSRF tùy kiểu xác thực và validate dữ liệu.
+HTTP method checking at the firewall **does not replace authorization**. For example, even if the firewall allows `DELETE`, the `DELETE /accounts/123` endpoint must still enforce permissions, CSRF depending on the authentication type, and data validation.
 
-### 5.2. Semicolon: tại sao là một quyết định kiến trúc?
+### 5.2. Semicolons: why is it an architectural decision?
 
-Dấu `;` trong đường dẫn có thể được dùng cho **matrix variables** hoặc path parameters, nhưng cũng là nguồn mơ hồ nếu proxy, servlet container và matcher xử lý khác nhau.
+The `;` character in a path can be used for **matrix variables** or path parameters, but it is also a source of ambiguity if proxies, servlet containers, and matchers handle it differently.
 
-Spring Security có tùy chọn liên quan đến việc chấp nhận semicolon trên `StrictHttpFirewall`. **Không bật `setAllowSemicolon(true)` chỉ vì gặp lỗi 400 trên một URL có dấu chấm phẩy.** Trước tiên:
+Spring Security has an option related to accepting semicolons on `StrictHttpFirewall`. **Do not enable `setAllowSemicolon(true)` just because you hit a 400 error on a URL containing a semicolon.** First:
 
-1. Xác định tính năng có thực sự cần matrix variables không.
-2. Tìm hiểu container, framework và reverse proxy xử lý semicolon thế nào.
-3. Kiểm tra security chain matcher và authorization sau khi xử lý path.
-4. Đánh giá khả năng phân tách path parameter làm thay đổi route mong muốn.
-5. Viết test cho cả URL bình thường lẫn những biểu diễn mơ hồ.
-6. Chỉ nới trong phạm vi được phê duyệt, với phiên bản framework cụ thể.
+1. Determine whether the feature truly needs matrix variables.
+2. Understand how the container, framework, and reverse proxy handle semicolons.
+3. Verify the security chain matcher and authorization after path processing.
+4. Evaluate whether path parameter splitting can alter the intended route.
+5. Write tests for both normal URLs and ambiguous representations.
+6. Only relax within an approved scope, for the specific framework version.
 
-Nếu không có nhu cầu thật, **giữ quy tắc nghiêm ngặt** thường an toàn và dễ vận hành hơn.
+If there is no genuine need, **keeping strict rules** is usually safer and easier to operate.
 
-### 5.3. Encoded slash không phải giải pháp định tuyến mặc định
+### 5.3. Encoded slash is not a default routing solution
 
-Một số API muốn truyền một chuỗi chứa dấu `/` bên trong path variable nên thử gửi `%2F`. Nhưng encoded slash qua proxy/container có thể bị **giữ nguyên, giải mã, từ chối hoặc chuẩn hóa** tùy cấu hình.
+Some APIs want to pass a string containing `/` inside a path variable and try sending `%2F`. However, an encoded slash passing through a proxy/container may be **preserved, decoded, rejected, or normalized** depending on configuration.
 
-Thay vì vội cho phép encoded slash ở firewall, cân nhắc thiết kế API rõ hơn: đặt nội dung phức tạp ở request body/query parameter được validate, hoặc dùng một ID không chứa separator trong path. Một thay đổi tại firewall không thể bảo đảm mọi proxy/container trong đường truyền diễn giải `%2F` nhất quán.
+Instead of rushing to allow encoded slashes at the firewall, consider a cleaner API design: place complex content in a validated request body/query parameter, or use an ID without separators in the path. A change at the firewall cannot guarantee that every proxy/container along the path interprets `%2F` consistently.
 
-## 6. `DefaultHttpFirewall` khác `StrictHttpFirewall` như thế nào?
+## 6. How does `DefaultHttpFirewall` differ from `StrictHttpFirewall`?
 
-Spring Security có cả `DefaultHttpFirewall` và `StrictHttpFirewall`. Hai tên không nên được hiểu là “default thì mới, strict thì tùy chọn”: **việc implementation nào được dùng mặc định phụ thuộc phiên bản và cấu hình**, và nhiều phiên bản hiện đại dùng `StrictHttpFirewall`.
+Spring Security includes both `DefaultHttpFirewall` and `StrictHttpFirewall`. The two names should not be read as "default is modern, strict is optional": **which implementation is used by default depends on the version and configuration**, and many modern versions use `StrictHttpFirewall`.
 
-| Tiêu chí | `StrictHttpFirewall` | `DefaultHttpFirewall` |
+| Criterion | `StrictHttpFirewall` | `DefaultHttpFirewall` |
 | --- | --- | --- |
-| Triết lý | Từ chối nhiều biểu diễn request bị coi là không an toàn hoặc không chuẩn. | Có các hành vi lịch sử/chuẩn hóa path phục vụ security matching. |
-| Xử lý URL mơ hồ | Thường ưu tiên reject hơn là chấp nhận và biến đổi. | Có thể xử lý theo cách khác, cần đọc Javadoc đúng phiên bản. |
-| Khả năng tương thích | Một URL “từng hoạt động” có thể bị chặn khi nâng version. | Không mặc định an toàn hơn chỉ vì tên “Default”. |
-| Khuyến nghị | Giữ strict trừ khi có yêu cầu kỹ thuật đã đánh giá. | Không chuyển sang implementation khác chỉ để né rejection. |
+| Philosophy | Rejects many request representations considered unsafe or non-standard. | Has historical/path-normalization behaviors for security matching. |
+| Ambiguous URL handling | Generally prefers rejection over accepting and transforming. | May handle differently; check the Javadoc for the exact version. |
+| Compatibility | A URL that "used to work" may be blocked on version upgrade. | Not inherently safer just because of the name "Default". |
+| Recommendation | Keep strict unless there is an evaluated technical requirement. | Do not switch implementations just to bypass rejections. |
 
-Đổi firewall có thể làm thay đổi **ranh giới trust và lựa chọn chain**. Phải đánh giá theo bảo mật ứng dụng, không chỉ theo việc một URL có trả `200` trở lại hay không.
+Switching firewalls can change **trust boundaries and chain selection**. It must be evaluated from an application security perspective, not solely by whether a URL returns `200` again.
 
-### 6.1. HttpFirewall không thay các lớp bảo vệ khác
+### 6.1. HttpFirewall does not replace other protection layers
 
-- **Authentication:** xác nhận ai đang gửi request.
-- **Authorization:** xác nhận người đó được làm gì với resource.
-- **CSRF:** bảo vệ các thao tác có thể thay đổi trạng thái khi dùng một số cơ chế xác thực tự động như cookie session.
-- **CORS:** hướng dẫn browser cho phép JavaScript từ origin khác đọc response trong điều kiện nào.
-- **Security headers/CSP/HSTS:** điều khiển những hành vi trình duyệt và HTTPS tương ứng.
-- **HttpFirewall:** kiểm tra/bọc request trước security chain matching để giảm mơ hồ và loại bỏ request không đạt quy tắc.
+- **Authentication:** verifies who is sending the request.
+- **Authorization:** verifies what that actor is allowed to do with a resource.
+- **CSRF:** protects state-changing operations when using automatic authentication mechanisms like cookie sessions.
+- **CORS:** instructs the browser on the conditions under which JavaScript from another origin may read a response.
+- **Security headers/CSP/HSTS:** control corresponding browser and HTTPS behaviors.
+- **HttpFirewall:** inspects/wraps requests before security chain matching to reduce ambiguity and eliminate requests failing rules.
 
-Một request qua firewall thành công **không chứng minh** nó đã được xác thực hay được phép truy cập. Ngược lại, request bị firewall từ chối có thể chưa đến bước CSRF/authorization.
+A request passing the firewall successfully **does not prove** it is authenticated or authorized. Conversely, a request rejected by the firewall may not have reached the CSRF/authorization step yet.
 
-## 7. Cấu hình firewall trong Servlet một cách có kiểm soát
+## 7. Configuring the firewall in Servlet in a controlled manner
 
-Trong nhiều ứng dụng, không cần tạo bean firewall thủ công: Spring Security đã cấu hình firewall mặc định. Khi có yêu cầu thật sự phải thay danh sách method hoặc tinh chỉnh behavior, hãy đăng ký tại **mức `WebSecurity`/`FilterChainProxy`**, không đặt một filter phía sau `AuthorizationFilter` rồi gọi đó là “HTTP firewall trước chain”.
+In many applications, there is no need to manually create a firewall bean: Spring Security already configures a default firewall. When there is a genuine requirement to change the method list or refine behavior, register it at the **`WebSecurity`/`FilterChainProxy` level**, rather than placing a filter after `AuthorizationFilter` and calling it a "pre-chain HTTP firewall".
 
-Ví dụ minh họa một chính sách method được xác định rõ:
+Illustrative example of a clearly defined method policy:
 
 ```java
 import java.util.List;
@@ -272,50 +272,50 @@ class ServletFirewallPolicyConfig {
         return web -> {
             StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-            // Chỉ minh họa: xác định methods ứng dụng đã phê duyệt.
+            // Illustrative only: specify methods approved by the application.
             firewall.setAllowedHttpMethods(List.of(
                 "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"
             ));
 
-            // Giữ các quy tắc strict khác; không bật allowSemicolon/encodedSlash.
+            // Keep other strict rules; do not enable allowSemicolon/encodedSlash.
             web.httpFirewall(firewall);
         };
     }
 }
 ```
 
-Ví dụ trên khai báo lại nhóm method thông dụng trong nhiều phiên bản; **không cần thêm nó nếu mặc định của dự án đã phù hợp**. Khi áp vào production, phải tính đến health checks, CORS preflight `OPTIONS`, các client hợp lệ và cơ chế khác như reverse proxy.
+The example above re-declares the common method group used in many versions; **do not add it if the project's default is already appropriate**. When applying to production, you must account for health checks, CORS preflight `OPTIONS`, legitimate clients, and other mechanisms such as reverse proxies.
 
-Đừng cho phép một method mới chỉ để đáp ứng một client bất thường nếu backend chưa có thiết kế endpoint, authorization và logging tương ứng.
+Do not allow a new method just to satisfy an unusual client if the backend lacks the corresponding endpoint design, authorization, and logging.
 
-### 7.1. Vì sao không cấu hình bằng `HttpSecurity.addFilterBefore(...)`?
+### 7.1. Why not configure using `HttpSecurity.addFilterBefore(...)`?
 
-`HttpSecurity.addFilterBefore(...)` chèn một security filter vào **chain đã được chọn**. Nhưng `HttpFirewall` được dùng **trước bước chọn chain**. Vì vậy một filter tùy biến đặt trong chain không có cùng vị trí và không thể thay thế chức năng kiểm tra trước-matcher của `HttpFirewall`.
+`HttpSecurity.addFilterBefore(...)` inserts a security filter into **an already selected chain**. However, `HttpFirewall` is used **before the chain selection step**. Therefore, a custom filter placed inside a chain does not occupy the same position and cannot replace the pre-matcher inspection function of `HttpFirewall`.
 
-Nếu cần một lớp kiểm tra HTTP ở **Servlet container hoặc edge trước cả `DelegatingFilterProxy`**, đó là trách nhiệm của container/ingress/WAF và cần được triển khai riêng; nó không làm mất nhu cầu lựa chọn chain an toàn trong Spring Security.
+If an HTTP inspection layer is needed at the **Servlet container or edge before `DelegatingFilterProxy`**, that is the responsibility of the container/ingress/WAF and must be implemented separately; it does not eliminate the need for safe chain selection in Spring Security.
 
-### 7.2. Cảnh báo về nới lỏng firewall
+### 7.2. Warning about relaxing the firewall
 
-Một ví dụ không nên đưa vào production nếu thiếu đánh giá:
+An example that should not be shipped to production without evaluation:
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// ANTI-PATTERN nếu chỉ dùng để né lỗi URL bị từ chối:
+// ANTI-PATTERN if used solely to bypass rejected URL errors:
 // firewall.setAllowSemicolon(true);
 // firewall.setAllowUrlEncodedSlash(true);
 // firewall.setUnsafeAllowAnyHttpMethod(true);
 ```
 
-Các setter trên đại diện cho những thay đổi có thể mở rộng tập request được chấp nhận. Không sử dụng tùy chọn “unsafe” như giải pháp cấu hình mặc định. Nếu một tính năng không hoạt động, ưu tiên **thiết kế URL chuẩn, sửa proxy path rewriting, hoặc cấu hình matcher đúng**, sau đó mới cân nhắc ngoại lệ với security review.
+The setters above represent changes that can widen the set of accepted requests. Do not use "unsafe" options as a default configuration workaround. If a feature does not work, prioritize **canonical URL design, fixing proxy path rewriting, or proper matcher configuration**, and only then consider exceptions with a security review.
 
-### 7.3. Có cần cấu hình firewall khác nhau cho mỗi security chain?
+### 7.3. Should a different firewall be configured for each security chain?
 
-`HttpFirewall` được `FilterChainProxy` sử dụng trước khi chọn chain, vì vậy nó mang tính **tiền xử lý chung cho quá trình lựa chọn chain**. Không giả định có thể thêm một `HttpFirewall` độc lập vào mỗi `SecurityFilterChain` rồi cho phép cùng URL mơ hồ được diễn giải theo hai cách. Nếu cần yêu cầu khác nhau theo nhóm endpoint, hãy thiết kế lại interface/routing, dùng matcher và authorization ở những bước thích hợp, hoặc phân tách ứng dụng/tầng HTTP với ranh giới rõ ràng.
+`HttpFirewall` is used by `FilterChainProxy` before selecting a chain, so it acts as **shared preprocessing for chain selection**. Do not assume you can attach an independent `HttpFirewall` to each `SecurityFilterChain` and allow the same ambiguous URL to be interpreted in two different ways. If different requirements are needed per endpoint group, redesign the interface/routing, use matchers and authorization at the appropriate steps, or separate applications/HTTP layers with clear boundaries.
 
-## 8. Nhiều security chains: firewall đứng trước cả chain API và chain Web
+## 8. Multiple security chains: the firewall stands before both API and Web chains
 
-Giả sử ứng dụng có hai chain với thứ tự rõ ràng:
+Suppose the application has two chains with an explicit order:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -359,70 +359,70 @@ class TwoChainSecurityConfig {
 }
 ```
 
-`X-Lab-Chain` chỉ là **header quan sát cho bài học**, không phải security header chuẩn và nên bỏ sau khi debug. Các phần authentication, CSRF, CORS, session trong ứng dụng thực phải được giữ theo thiết kế.
+`X-Lab-Chain` is only an **observability header for the lesson**, not a standard security header, and should be removed after debugging. Authentication, CSRF, CORS, and session parts in a real application must be maintained according to design.
 
-Một request có thể đi theo các hướng:
+A request can take the following paths:
 
-| Request minh họa | Trước tiên | Sau đó nếu được chấp nhận |
+| Illustrative request | First | Next if accepted |
 | --- | --- | --- |
-| `GET /api/health` hợp lệ | `HttpFirewall` kiểm tra | Matcher chọn chain API; có thể nhận `X-Lab-Chain: api`. |
-| `GET /public/info` hợp lệ | `HttpFirewall` kiểm tra | Matcher API không khớp; chain Web có thể được chọn. |
-| URL không được firewall chấp nhận | Firewall từ chối | **Không chọn** chain API hay Web. |
-| `GET /api/admin` hợp lệ, chưa xác thực | Firewall chấp nhận | Chain API yêu cầu xác thực; có thể nhận `401`. |
+| Valid `GET /api/health` | `HttpFirewall` inspects | Matcher selects API chain; may receive `X-Lab-Chain: api`. |
+| Valid `GET /public/info` | `HttpFirewall` inspects | API matcher does not match; Web chain may be selected. |
+| URL not accepted by firewall | Firewall rejects | **Neither** API nor Web chain is selected. |
+| Valid `GET /api/admin`, unauthenticated | Firewall accepts | API chain requires authentication; may receive `401`. |
 
-**Thông điệp:** chain order quan trọng, nhưng firewall **không chờ đến khi một chain khớp** mới kiểm tra request. Nếu một request bị từ chối ở firewall, việc đổi `@Order` hoặc thêm `permitAll` trong chain sẽ không tự sửa được rejection.
+**Takeaway:** chain order matters, but the firewall **does not wait until a chain matches** to inspect the request. If a request is rejected at the firewall, changing `@Order` or adding `permitAll` inside a chain will not fix the rejection.
 
-### 8.1. `permitAll` và `web.ignoring` có khác biệt nào?
+### 8.1. What is the difference between `permitAll` and `web.ignoring`?
 
-`permitAll` vẫn cho request đi qua security chain và các security filters phù hợp, rồi cho phép truy cập ở bước authorization.
+`permitAll` still lets the request pass through the security chain and appropriate security filters, and then permits access at the authorization step.
 
-Một cấu hình **bỏ qua security filters** như `web.ignoring()` (ở những phiên bản hỗ trợ) có thể khiến request không được bảo vệ bởi CSRF, authentication, security headers và authorization của chain đó. Tuy nhiên, **không được suy rằng `web.ignoring()` luôn bỏ qua cả bước `HttpFirewall`**: khi request vẫn đi qua `FilterChainProxy`, firewall được áp trước khi chọn filter list. Nếu Servlet filter mapping hoặc hạ tầng **bỏ qua hoàn toàn `DelegatingFilterProxy`**, thì lại là đường đi khác.
+A configuration that **ignores security filters** like `web.ignoring()` (in supported versions) can leave the request unprotected by that chain's CSRF, authentication, security headers, and authorization. However, **do not assume `web.ignoring()` always bypasses the `HttpFirewall` step as well**: when the request still passes through `FilterChainProxy`, the firewall is applied before selecting the filter list. If the Servlet filter mapping or infrastructure **bypasses `DelegatingFilterProxy` completely**, that is a different path altogether.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish between:
 
-1. Request đi qua `FilterChainProxy` nhưng chọn chain không có các security filters thông thường.
-2. Request hoàn toàn không đi qua Spring Security Servlet filter registration.
+1. A request passing through `FilterChainProxy` but selecting a chain without the usual security filters.
+2. A request not going through the Spring Security Servlet filter registration at all.
 
-Hai trường hợp này không có cùng hệ quả đối với firewall.
+These two cases do not have the same consequences for the firewall.
 
-## 9. Request bị từ chối: trạng thái HTTP và handler phụ thuộc cấu hình
+## 9. Rejected requests: HTTP status and handler depend on configuration
 
-Khi `HttpFirewall` không chấp nhận request, nó có thể ném `RequestRejectedException`. **Exception này xảy ra trước khi các security filters trong selected chain chạy.**
+When `HttpFirewall` does not accept a request, it can throw `RequestRejectedException`. **This exception occurs before the security filters in the selected chain run.**
 
-Điều gì xảy ra tiếp?
+What happens next?
 
-- Tùy phiên bản và cấu hình, `FilterChainProxy` có thể chuyển exception tới cơ chế `RequestRejectedHandler`.
-- Một handler có thể trả HTTP status như `400 Bad Request`.
-- Một cấu hình khác có thể ném exception tiếp, để container hoặc lớp error handling xử lý.
-- Reverse proxy hoặc Servlet container có thể từ chối request **sớm hơn** và phát response hoàn toàn khác.
+- Depending on the version and configuration, `FilterChainProxy` may pass the exception to a `RequestRejectedHandler` mechanism.
+- One handler may return an HTTP status such as `400 Bad Request`.
+- Another configuration may rethrow the exception, leaving it to the container or error-handling layer.
+- A reverse proxy or Servlet container may reject the request **earlier** and emit a completely different response.
 
-**Không khẳng định mọi `RequestRejectedException` trên mọi Spring Security version đều trả đúng một status**. Kiểm tra hành vi ứng dụng thực; thông thường test có thể cần assert exception hoặc response lỗi tùy handler được cấu hình.
+**Do not claim that every `RequestRejectedException` across all Spring Security versions returns the exact same status**. Check actual application behavior; tests may typically need to assert the exception or error response depending on the configured handler.
 
-### 9.1. Vì sao response bị firewall từ chối có thể thiếu security headers?
+### 9.1. Why might a firewall-rejected response lack security headers?
 
-Các writer như `HeaderWriterFilter` chạy bên trong security chain đã chọn. Nhưng `RequestRejectedException` có thể xuất hiện **trước khi chain được chọn**, nên response lỗi có thể không có `X-Frame-Options`, CSP hoặc caching headers do những writer đó tạo.
+Writers like `HeaderWriterFilter` run inside the selected security chain. However, `RequestRejectedException` can occur **before a chain is selected**, so the error response may not include `X-Frame-Options`, CSP, or caching headers produced by those writers.
 
-Đó không phải bằng chứng đơn giản rằng `HeaderWriterFilter` “bị hỏng”. Nó phản ánh vị trí của firewall. Nếu kiến trúc yêu cầu một bộ header an toàn cho **mọi response public**, kể cả lỗi do gateway/container tạo, hãy thiết kế baseline header ở các tầng có thể phát response lỗi và kiểm thử thực tế.
+That is not simply proof that `HeaderWriterFilter` is "broken". It reflects the firewall's position. If the architecture requires a baseline set of security headers on **every public response**, including errors generated by the gateway/container, design baseline headers at the layers capable of emitting those error responses and test them in practice.
 
-### 9.2. Phân biệt lỗi firewall với `401`, `403` và `404`
+### 9.2. Distinguishing firewall errors from `401`, `403`, and `404`
 
-| Kết quả quan sát | Thành phần có thể chịu trách nhiệm | Ý nghĩa cần kiểm tra |
+| Observed result | Potentially responsible component | Meaning to verify |
 | --- | --- | --- |
-| `RequestRejectedException` | Spring Security `HttpFirewall` | Request không qua kiểm tra đầu vào của firewall. |
-| `400` do container | Servlet container/HTTP parser | Có thể request chưa vào Spring Security. |
-| `401` | Authentication entry point | Request được xử lý bởi cơ chế xác thực; không đồng nghĩa firewall đã từ chối. |
-| `403` do CSRF | `CsrfFilter` | CSRF token thiếu hoặc không hợp lệ; không phải URL normalization. |
-| `403` do thiếu quyền | Authorization filter/handler | Người dùng không được truy cập resource. |
-| `404` | MVC handler mapping / container / gateway | Không tìm thấy resource; có thể qua security chain hợp lệ. |
-| `502/503` | Proxy/ingress/CDN | Upstream không sẵn sàng; backend firewall có thể chưa chạy. |
+| `RequestRejectedException` | Spring Security `HttpFirewall` | Request failed firewall input inspection. |
+| `400` from container | Servlet container/HTTP parser | Request may not have reached Spring Security. |
+| `401` | Authentication entry point | Request was handled by authentication mechanism; does not mean firewall rejected it. |
+| `403` due to CSRF | `CsrfFilter` | CSRF token missing or invalid; not URL normalization. |
+| `403` due to missing permissions | Authorization filter/handler | User is not permitted to access the resource. |
+| `404` | MVC handler mapping / container / gateway | Resource not found; may have passed a valid security chain. |
+| `502/503` | Proxy/ingress/CDN | Upstream unavailable; backend firewall may not have run. |
 
-Một request bị firewall từ chối không thể được “sửa” bằng cách `permitAll` một route. Ngược lại, một `403` do CSRF không nên bị “sửa” bằng cách nới `StrictHttpFirewall`.
+A request rejected by the firewall cannot be "fixed" by applying `permitAll` to a route. Conversely, a CSRF `403` should not be "fixed" by relaxing `StrictHttpFirewall`.
 
-## 10. Unit test `StrictHttpFirewall` bằng Spring Mock Servlet
+## 10. Unit testing `StrictHttpFirewall` with Spring Mock Servlet
 
-Unit test phù hợp nhất để chứng minh trực tiếp **firewall chấp nhận hay từ chối input đã dựng**. Nó không cần khởi động toàn bộ Spring Boot.
+Unit tests are best suited to directly prove **whether the firewall accepts or rejects constructed input**. They do not require starting all of Spring Boot.
 
-### 10.1. Request bình thường được chấp nhận
+### 10.1. Normal request is accepted
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -446,22 +446,22 @@ class StrictHttpFirewallUnitTest {
 
         assertEquals("/reports/list", protectedRequest.getServletPath());
 
-        // Khi dùng wrapper trực tiếp trong unit test, khôi phục theo hợp đồng.
+        // When using the wrapper directly in unit tests, restore per contract.
         protectedRequest.reset();
     }
 }
 ```
 
-`MockHttpServletRequest` thuộc `spring-test`. Test trên kiểm tra một request object bình thường được chấp nhận; nó **không** chứng minh Servlet container/proxy gửi chính xác cùng một request object cho URL public.
+`MockHttpServletRequest` belongs to `spring-test`. The test above checks that a normal request object is accepted; it **does not** prove that the Servlet container/proxy sends the exact same request object for a public URL.
 
-### 10.2. Đường dẫn chứa semicolon bị từ chối theo strict policy
+### 10.2. Path containing a semicolon is rejected under strict policy
 
 ```java
 import org.springframework.security.web.firewall.RequestRejectedException;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-// Thêm vào class StrictHttpFirewallUnitTest ở trên:
+// Add to StrictHttpFirewallUnitTest class above:
 @Test
 void rejectsSemicolonInPathByDefault() {
     var request = new MockHttpServletRequest("GET", "/reports;v=1/list");
@@ -472,9 +472,9 @@ void rejectsSemicolonInPathByDefault() {
 }
 ```
 
-Kỳ vọng này phù hợp với các bản `StrictHttpFirewall` từ chối semicolon theo mặc định. Nếu dependency/project đã tùy biến cho phép semicolon, cần kiểm thử chính sách đã duyệt thay vì ép đổi code để test mặc định pass.
+This expectation aligns with `StrictHttpFirewall` versions that reject semicolons by default. If a dependency/project has been customized to allow semicolons, test the approved policy rather than forcing code changes just to pass a default test.
 
-### 10.3. HTTP method ngoài allowlist
+### 10.3. HTTP method outside the allowlist
 
 ```java
 @Test
@@ -487,17 +487,17 @@ void rejectsUnexpectedHttpMethod() {
 }
 ```
 
-Test cho thấy method filtering tại firewall không phải authorization. Không cần tạo `@PostMapping` hay `@DeleteMapping` để test method bị từ chối, vì request đã bị chặn trước handler mapping.
+This test shows that method filtering at the firewall is not authorization. There is no need to create `@PostMapping` or `@DeleteMapping` to test a rejected method, because the request is blocked before handler mapping.
 
-### 10.4. Test từ chối và chấp nhận không chứng minh response status
+### 10.4. Rejection and acceptance tests do not prove response status
 
-`assertThrows(RequestRejectedException.class, ...)` chỉ kiểm tra **contract của firewall implementation**. Nó không kiểm tra HTTP `400` do `RequestRejectedHandler` hoặc container phát. Nếu ứng dụng đã tùy biến handler, cần integration test ở tầng `FilterChainProxy` hoặc Servlet container để xem kết quả status thực sự.
+`assertThrows(RequestRejectedException.class, ...)` only tests the **contract of the firewall implementation**. It does not test the HTTP `400` emitted by `RequestRejectedHandler` or the container. If the application customizes the handler, an integration test at the `FilterChainProxy` or Servlet container layer is needed to observe the actual status result.
 
-Tương tự, test trực tiếp firewall không kiểm tra chain API hay WEB nào sẽ được chọn sau khi request được chấp nhận.
+Similarly, testing the firewall directly does not verify which API or WEB chain will be selected after the request is accepted.
 
-## 11. Integration test Servlet: kết hợp firewall và security chain
+## 11. Servlet integration testing: combining the firewall and security chains
 
-Ví dụ ứng dụng có hai chain ở mục 8 và một controller thử nghiệm:
+Suppose the application has the two chains from section 8 and a test controller:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -518,7 +518,7 @@ class FirewallDemoController {
 }
 ```
 
-Khi dùng `@SpringBootTest` và `@AutoConfigureMockMvc`:
+When using `@SpringBootTest` and `@AutoConfigureMockMvc`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -557,34 +557,34 @@ class ServletFirewallChainIntegrationTest {
 }
 ```
 
-Test này chứng minh **những request hợp lệ** được lựa chọn vào hai chain theo thiết kế trong test context. Một header marker là bằng chứng quan sát tiện lợi nhưng không thay yêu cầu kiểm thử authorization thật.
+This test proves that **valid requests** are routed into the two chains as designed within the test context. A marker header is convenient observational evidence, but it does not replace real authorization testing.
 
-### 11.1. Vì sao không hardcode `400` cho mọi request bị firewall từ chối?
+### 11.1. Why not hardcode `400` for every firewall-rejected request?
 
-Phần xử lý `RequestRejectedException` trong MockMvc có thể khác với container thật và khác giữa các cấu hình `RequestRejectedHandler`. Một test như:
+`RequestRejectedException` handling in MockMvc can differ from a real container and across `RequestRejectedHandler` configurations. A test like:
 
 ```java
-// Minh họa ý tưởng; KHÔNG khẳng định luôn trả 400 trên mọi cấu hình.
+// Illustrates the idea; DO NOT assert it always returns 400 on every configuration.
 // mvc.perform(get("/reports;v=1/list"))
 //     .andExpect(status().isBadRequest());
 ```
 
-có thể fail nếu exception được ném ra và chưa được chuyển thành response trong test context. Trước tiên kiểm tra **cơ chế handler thực sự được cài**, sau đó viết assertion cho status/error body theo hợp đồng API đã chọn.
+may fail if the exception is thrown and has not been converted into a response in the test context. First check **which handler mechanism is actually installed**, then write assertions for the status/error body according to the chosen API contract.
 
-Nếu cần kiểm tra **rule firewall**, unit test `assertThrows(RequestRejectedException>` ở mục 10 thường rõ nghĩa hơn. Nếu cần kiểm tra **client nhận gì**, chạy integration test với HTTP server thật rồi đo status/headers.
+If you need to test **firewall rules**, the `assertThrows(RequestRejectedException>` unit test in section 10 is usually clearer. If you need to test **what the client receives**, run an integration test against a real HTTP server and measure status/headers.
 
-### 11.2. Request sau normalization có chọn đúng chain không?
+### 11.2. Does a request after normalization select the right chain?
 
-Nếu ứng dụng chấp nhận các URL path parameter hoặc có reverse proxy rewrite, cần bổ sung test matcher trên những đường dẫn thực được chấp nhận. Một request path bị từ chối trước-matcher là kết quả khác hẳn một request chấp nhận nhưng bị matcher đưa sai chain.
+If the application accepts URL path parameters or uses reverse proxy rewriting, add matcher tests on the actually accepted paths. A request path rejected pre-matcher is a very different outcome from a request accepted and routed to the wrong chain by a matcher.
 
-Không tự ý bật `setAllowSemicolon(true)` rồi chỉ kiểm tra `200 OK`. Test cần xác nhận route được **đúng chain bảo vệ**, authorization đúng, CSRF/CORS không bị bypass và đường dẫn do controller nhận không tạo side effect trái dự kiến.
+Do not arbitrarily enable `setAllowSemicolon(true)` and only check `200 OK`. Tests must confirm that the route gets **the right protection chain**, authorization is accurate, CSRF/CORS are not bypassed, and the path received by the controller does not cause unintended side effects.
 
-## 12. Trên đường truyền: reverse proxy và Servlet container có thể từ chối trước firewall
+## 12. Along the wire: reverse proxy and Servlet container can reject before the firewall
 
-Một request từ browser thường đi qua:
+A request from a browser typically travels through:
 
 ```text
-Browser -- HTTPS --> Gateway / CDN -- HTTP hoặc HTTPS nội bộ --> Servlet container
+Browser -- HTTPS --> Gateway / CDN -- HTTP or internal HTTPS --> Servlet container
                                                       |
                                                       v
                                       Spring Security FilterChainProxy
@@ -593,197 +593,197 @@ Browser -- HTTPS --> Gateway / CDN -- HTTP hoặc HTTPS nội bộ --> Servlet c
                                                  HttpFirewall
 ```
 
-Điều này có hệ quả:
+This has several consequences:
 
-- Proxy có thể **decode hoặc normalize path**, khiến URL mà `HttpFirewall` thấy khác public URL.
-- Proxy có thể từ chối request trước khi forwarding; Java không hề nhận request.
-- Container có thể chặn HTTP request không hợp lệ ở parser/connector.
-- Container có thể giới hạn encoded slash, header size, request-line, URI syntax.
-- Spring Security chỉ kiểm tra phần request **sau khi request thực sự đến `FilterChainProxy`**.
+- A proxy can **decode or normalize the path**, making the URL `HttpFirewall` sees differ from the public URL.
+- A proxy can reject the request before forwarding; Java never receives the request.
+- The container can block invalid HTTP requests at the parser/connector level.
+- The container can restrict encoded slashes, header size, request-line, and URI syntax.
+- Spring Security only inspects the request **after it actually reaches `FilterChainProxy`**.
 
-### 12.1. So sánh HTTP client với test mock
+### 12.1. Comparing HTTP clients with mock tests
 
 ```bash
-# Ví dụ trên môi trường kiểm thử; đổi domain thành host thuộc quyền kiểm thử.
+# Example in a test environment; change domain to a host you are authorized to test.
 curl -sS -D - -o /dev/null https://app.example.test/api/health
 
-# Với backend trực tiếp, chỉ khi được phép.
+# Direct to backend, only when permitted.
 curl -sS -D - -o /dev/null http://127.0.0.1:8080/api/health
 ```
 
-Trên Windows PowerShell, dùng `curl.exe` và `-o NUL` thay `/dev/null`. Các lệnh này kiểm tra response **quan sát được**, không bảo đảm cùng một request raw URL được cả proxy và backend tiếp nhận. Muốn phân tích một URL bị từ chối, phải xác nhận path, method, host, redirect và request thực sự được forwarding.
+On Windows PowerShell, use `curl.exe` and `-o NUL` instead of `/dev/null`. These commands inspect the **observed** response, without guaranteeing that the exact same raw request URL is received by both proxy and backend. To analyze a rejected URL, verify the path, method, host, redirects, and the request actually forwarded.
 
-**Không thử các request bất thường trên production khi chưa có quyền và kế hoạch kiểm thử.** Tình huống matrix parameter, encoded slash hoặc malformed URL nên kiểm tra ở môi trường staging cho phép, tránh tạo log/alert không cần thiết hoặc ảnh hưởng lưu lượng.
+**Do not test abnormal requests on production without authorization and a test plan.** Scenarios with matrix parameters, encoded slashes, or malformed URLs should be tested in an authorized staging environment to avoid unnecessary logs/alerts or traffic impact.
 
-### 12.2. Phân biệt `400` đến từ đâu
+### 12.2. Distinguishing where `400` comes from
 
-| Quan sát | Điều nên kiểm chứng |
+| Observation | What to verify |
 | --- | --- |
-| Có log `RequestRejectedException` từ Spring Security | `HttpFirewall` có khả năng đã từ chối; xác định version/policy. |
-| Container trả `400` nhưng không có request log ở application | HTTP parser/connector có thể từ chối trước filter registration. |
-| Public HTTPS trả `400`, backend direct nhận URL hợp lệ | Gateway có thể áp validation/rewriting khác. |
-| Public trả `404`, backend trả `200` | Proxy path rewrite/routing có thể khác, không mặc định là firewall. |
-| Backend báo `401` sau khi firewall cho qua | Authentication entry point được gọi, không phải firewall rejection. |
-| Browser báo CORS error | Có thể preflight/auth/CORS, không nhất thiết firewall. |
+| `RequestRejectedException` log present from Spring Security | `HttpFirewall` likely rejected it; identify version/policy. |
+| Container returns `400` with no application request log | HTTP parser/connector may have rejected it before filter registration. |
+| Public HTTPS returns `400`, direct backend accepts valid URL | Gateway may apply different validation/rewriting. |
+| Public returns `404`, backend returns `200` | Proxy path rewrite/routing may differ; do not assume firewall by default. |
+| Backend reports `401` after firewall allows it through | Authentication entry point was invoked, not a firewall rejection. |
+| Browser reports CORS error | Could be preflight/auth/CORS, not necessarily the firewall. |
 
-Nếu cần correlation, dùng request ID và logging an toàn ở những tầng được phép. Tránh log nguyên vẹn cookie, `Authorization`, CSRF token và dữ liệu request chứa thông tin cá nhân.
+When correlation is needed, use a request ID and safe logging across authorized layers. Avoid logging raw cookies, `Authorization`, CSRF tokens, and request data containing personal information.
 
-## 13. Firewall và response security headers: hai mốc khác nhau
+## 13. Firewall and response security headers: two different checkpoints
 
-`HttpFirewall` được gọi **trước khi chọn chain**; `HeaderWriterFilter` của Servlet là một **security filter trong chain đã chọn**. Đó là lý do một response bị từ chối sớm có thể thiếu một số security headers mà response 200 thường có.
+`HttpFirewall` is called **before chain selection**; Servlet `HeaderWriterFilter` is a **security filter inside the selected chain**. That is why an early-rejected response may lack certain security headers that a 200 response normally has.
 
 ```mermaid
 flowchart TD
-    A[Request đến FilterChainProxy] --> B{HttpFirewall chấp nhận?}
-    B -->|Không| C[Đường RequestRejectedException / error]
-    B -->|Có| D[Chọn SecurityFilterChain]
-    D --> E[HeaderWriterFilter và các filter khác nếu được cấu hình]
-    E --> F[Response có security headers theo policy]
-    C --> G[Response lỗi không nhất thiết qua HeaderWriterFilter]
+    A[Request arrives at FilterChainProxy] --> B{HttpFirewall accepts?}
+    B -->|No| C[RequestRejectedException / error path]
+    B -->|Yes| D[Select SecurityFilterChain]
+    D --> E[HeaderWriterFilter and other filters if configured]
+    E --> F[Response has security headers per policy]
+    C --> G[Error response does not necessarily pass through HeaderWriterFilter]
 ```
 
-Với Spring Security 6.x, header bảo mật thường bao gồm `X-Content-Type-Options: nosniff`, cache headers và `X-Frame-Options` theo config mặc định; HSTS có điều kiện HTTPS. CSP thường phải được ứng dụng cấu hình riêng vì policy nguồn script/style/API không thể đoán tự động.
+With Spring Security 6.x, security headers typically include `X-Content-Type-Options: nosniff`, cache headers, and `X-Frame-Options` per default config; HSTS is conditional on HTTPS. CSP usually must be configured explicitly by the application because script/style/API source policies cannot be guessed automatically.
 
-**Đừng hiểu sai:** thiếu CSP/HSTS trên một request bị firewall từ chối không có nghĩa firewall cho request độc hại đi qua. Ngược lại, response có security headers đẹp không chứng minh firewall đã kiểm tra đúng URI, cũng không chứng minh authorization/CSRF hoạt động.
+**Do not misinterpret:** missing CSP/HSTS on a firewall-rejected request does not mean the firewall let a malicious request through. Conversely, a response with clean security headers does not prove the firewall checked the URI properly, nor does it prove authorization/CSRF are working.
 
-Nếu yêu cầu nghiệp vụ đòi baseline security headers trên **mọi response public**, gồm cả lỗi `400`/`502` do server/gateway tạo, phải thiết kế chính sách ở tầng có khả năng phát các response ấy — đồng thời tránh CSP/HSTS/XFO mâu thuẫn giữa backend và proxy.
+If business requirements demand baseline security headers on **every public response**, including `400`/`502` errors generated by the server/gateway, configure the policy at the layer capable of emitting those responses — while avoiding conflicting CSP/HSTS/XFO between the backend and proxy.
 
-## 14. So sánh với Reactive/WebFlux để không dùng nhầm API
+## 14. Comparing with Reactive/WebFlux to avoid using the wrong API
 
-Dịch vụ **SPRING_SECURITY_HTTP_PROTECTION** bao gồm cả Servlet lẫn Reactive, nhưng **`HttpFirewall` trong bài này là API của Spring Security Servlet**. Không nên mang `HttpFirewall` hoặc `FirewalledRequest` áp nguyên xi sang WebFlux.
+The **SPRING_SECURITY_HTTP_PROTECTION** service covers both Servlet and Reactive, but **`HttpFirewall` in this lesson is a Spring Security Servlet API**. Do not carry `HttpFirewall` or `FirewalledRequest` verbatim into WebFlux.
 
-| Chủ đề | Servlet | Reactive/WebFlux |
+| Topic | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
 | Request abstraction | `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` |
-| Bộ phối hợp security chain | `FilterChainProxy` | `WebFilterChainProxy` |
-| Firewall được bàn ở bài này | `HttpFirewall` / `StrictHttpFirewall` | Không phải cùng Servlet `HttpFirewall` API |
+| Security chain coordinator | `FilterChainProxy` | `WebFilterChainProxy` |
+| Firewall discussed in this lesson | `HttpFirewall` / `StrictHttpFirewall` | Not the same Servlet `HttpFirewall` API |
 | Chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Matcher | `RequestMatcher` | `ServerWebExchangeMatcher` |
 | Header writer | `HeaderWriter` / `HeaderWriterFilter` | `ServerHttpHeadersWriter` / `HttpHeaderWriterWebFilter` |
 | HTTP request handling | Servlet container, filters, MVC | Reactive HTTP server, WebFilters, WebFlux handlers |
 
-WebFlux vẫn cần đánh giá **URI decoding, path matching, request validation, proxy rewriting và authorization**. Tuy nhiên không tự giả định có một `StrictHttpFirewall` reactive với cùng setter/default behavior. Các lớp bảo vệ URL và request phải được nghiên cứu theo API của Reactive server, Spring WebFlux và Spring Security phiên bản đang dùng.
+WebFlux still requires evaluating **URI decoding, path matching, request validation, proxy rewriting, and authorization**. However, do not assume there is a reactive `StrictHttpFirewall` with the same setters/default behavior. URL and request protection layers must be studied according to the APIs of the Reactive server, Spring WebFlux, and the Spring Security version in use.
 
-### 14.1. Vì sao API khác nhau quan trọng?
+### 14.1. Why do the API differences matter?
 
-Servlet filter chain xử lý `HttpServletRequest` đồng bộ theo mô hình Servlet (dù có async dispatch), trong khi WebFlux dùng pipeline reactive. Một wrapper `FirewalledRequest` có thể thay cách matcher thấy servlet path; `ServerWebExchange` có cơ chế path/attribute riêng. Sao chép unit test `MockHttpServletRequest` sang `WebTestClient` không kiểm tra cùng điều kiện.
+The Servlet filter chain processes `HttpServletRequest` synchronously under the Servlet model (even with async dispatch), whereas WebFlux uses a reactive pipeline. A `FirewalledRequest` wrapper can change how a matcher sees the servlet path; `ServerWebExchange` has its own path/attribute mechanisms. Copying a `MockHttpServletRequest` unit test to `WebTestClient` does not test the same conditions.
 
-Trong cả hai stack, cần bảo đảm:
+In both stacks, ensure that:
 
-1. Request được phân loại path nhất quán với router và security matcher.
-2. Authorization không dựa vào dữ liệu request chưa được chuẩn hóa/kiểm chứng.
-3. CSRF và CORS được xử lý theo cơ chế riêng.
-4. Security headers được phát ở response phù hợp.
-5. Proxy/HTTP server không tạo ra những diễn giải khác biệt ngoài dự tính.
+1. Requests have path classification consistent with the router and security matchers.
+2. Authorization does not rely on unnormalized/unvalidated request data.
+3. CSRF and CORS are handled via their dedicated mechanisms.
+4. Security headers are emitted on appropriate responses.
+5. Proxies/HTTP servers do not introduce unintended divergent interpretations.
 
-## 15. Chẩn đoán xung đột khi triển khai
+## 15. Troubleshooting conflicts during deployment
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra và giải quyết |
+| Symptom | Possible cause | Investigation and resolution |
 | --- | --- | --- |
-| `GET /admin` bình thường hoạt động, URL có `;` bị từ chối | `StrictHttpFirewall` chặn semicolon; container cũng có thể áp rule. | Xác nhận tầng từ chối, giải thích nhu cầu matrix variables trước khi cân nhắc nới. |
-| Một URL có `%2F` chạy local nhưng bị chặn ở staging | Proxy, container hoặc firewall khác chính sách encoded slash. | So HTTP request qua từng hop; ưu tiên thiết kế URL không phụ thuộc encoded separator. |
-| `RequestRejectedException` xuất hiện trước log authentication | Firewall chạy trước bước chọn chain. | Không điều tra nhầm `AuthenticationEntryPoint` hoặc `AccessDeniedHandler`. |
-| Thêm `permitAll` nhưng request vẫn bị từ chối | Rejection xảy ra trước authorization. | Kiểm tra input/path/method và firewall policy, không nới auth rule. |
-| MockMvc trả exception nhưng production trả `400` | Khác error handler/Servlet container. | Test riêng contract firewall và HTTP response cuối. |
-| Response `400` thiếu `nosniff` hoặc CSP | Error có thể được tạo trước `HeaderWriterFilter` hoặc tại proxy. | Tìm tầng tạo response; cấu hình baseline lỗi ở tầng phù hợp nếu cần. |
-| `POST` bị `403` còn URL bình thường | CSRF token thiếu hoặc không đủ quyền. | Kiểm tra `CsrfFilter`/authorization; không nới firewall. |
-| Browser báo CORS error với preflight `OPTIONS` | CORS config hoặc preflight auth sai; cũng có thể method bị firewall chặn nếu tùy biến. | Test `OPTIONS`, Origin, request headers, credentials và method allowlist. |
-| API không nhận header marker của chain WEB | Request thuộc chain API. | Kiểm tra matcher/`@Order`, không giả định writers tự gộp giữa các chain. |
-| Log Java không có request nhưng client nhận `502` | Gateway/upstream lỗi trước backend. | Kiểm tra ingress/CDN và health, không quy lỗi cho firewall Servlet. |
-| HSTS thiếu trên backend HTTP | Backend không nhận diện secure request. | Kiểm tra HTTPS public và trusted forwarding; HSTS khác firewall. |
-| URL được proxy rewrite trước khi vào backend | Matcher nhìn path backend khác public path. | Test route và rule bảo vệ theo URL thực backend nhận. |
-| Đã nới encoded slash, vẫn nhận 400 | Servlet container/proxy từ chối sớm hơn. | Không tiếp tục nới mọi lớp bừa bãi; xem thiết kế URI và connector. |
-| Test success pass nhưng endpoint nhạy cảm vẫn truy cập trái quyền | Firewall chỉ kiểm tra request shape. | Viết test authorization/IDOR, session và CSRF riêng. |
-| Static asset bypass security chain | Asset được server/CDN phục vụ không qua backend. | Quản trị security headers và cache ở tầng phát asset. |
+| Normal `GET /admin` works, URL with `;` is rejected | `StrictHttpFirewall` blocks semicolons; container may also enforce rules. | Identify the rejecting layer; justify matrix variables before considering relaxation. |
+| URL with `%2F` works locally but is blocked in staging | Proxy, container, or firewall has a different encoded slash policy. | Compare HTTP requests across each hop; prefer URL designs without encoded separators. |
+| `RequestRejectedException` appears before authentication logs | Firewall runs before chain selection. | Do not misinvestigate `AuthenticationEntryPoint` or `AccessDeniedHandler`. |
+| Added `permitAll` but request is still rejected | Rejection occurs before authorization. | Check input/path/method and firewall policy; do not relax auth rules. |
+| MockMvc throws exception while production returns `400` | Different error handler/Servlet container. | Test the firewall contract and final HTTP response separately. |
+| `400` response lacks `nosniff` or CSP | Error may be generated before `HeaderWriterFilter` or at proxy. | Find the response-emitting layer; configure error baseline there if needed. |
+| `POST` gets `403` even with normal URL | Missing CSRF token or insufficient permissions. | Check `CsrfFilter`/authorization; do not relax the firewall. |
+| Browser reports CORS error on `OPTIONS` preflight | Incorrect CORS config or preflight auth; method could also be blocked if firewall customized. | Test `OPTIONS`, Origin, request headers, credentials, and method allowlist. |
+| API does not receive WEB chain marker header | Request belongs to API chain. | Check matcher/`@Order`; do not assume writers merge across chains. |
+| Java logs show no request while client receives `502` | Gateway/upstream failure before backend. | Check ingress/CDN and health; do not blame Servlet firewall. |
+| HSTS missing on HTTP backend | Backend does not recognize a secure request. | Check public HTTPS and trusted forwarding; HSTS is distinct from firewall. |
+| URL is rewritten by proxy before reaching backend | Matcher sees a different backend path than the public path. | Test routes and protection rules against the actual URL received by backend. |
+| Allowed encoded slash, still getting 400 | Servlet container/proxy rejects earlier. | Stop blindly relaxing every layer; review URI design and connector settings. |
+| Success tests pass but sensitive endpoint still accessed unauthorized | Firewall only checks request shape. | Write dedicated authorization/IDOR, session, and CSRF tests. |
+| Static assets bypass security chain | Assets served by server/CDN without hitting backend. | Manage security headers and caching at the asset-serving layer. |
 
-### Quy trình điều tra bảy bước
+### Seven-step investigation process
 
-1. **Xác nhận request cụ thể:** URL, method, query, status, scheme, host, authentication context và thời điểm.
-2. **Phân biệt tầng tạo response:** CDN/gateway, container hay Spring Security backend.
-3. **Tìm dấu hiệu firewall:** có `RequestRejectedException` không, hoặc parser đã từ chối trước khi vào Java?
-4. **Xác định firewall policy và version:** `StrictHttpFirewall` mặc định hay có custom `HttpFirewall`/`WebSecurityCustomizer`?
-5. **Xác định chain và matcher:** nếu request đã được chấp nhận, chain nào được chọn, các rule authorization ra sao?
-6. **Kiểm tra các bảo vệ tiếp theo:** CSRF, CORS, authentication, security headers, session/cookie và caching có đúng không?
-7. **Sửa hẹp nhất và test regression:** giữ request URI chuẩn, không nới toàn bộ strict rules để né một lỗi chức năng.
+1. **Confirm the specific request:** URL, method, query, status, scheme, host, authentication context, and timestamp.
+2. **Identify the layer emitting the response:** CDN/gateway, container, or Spring Security backend.
+3. **Look for firewall evidence:** is there a `RequestRejectedException`, or did a parser reject before entering Java?
+4. **Identify the firewall policy and version:** default `StrictHttpFirewall` or custom `HttpFirewall`/`WebSecurityCustomizer`?
+5. **Identify chain and matcher:** if the request was accepted, which chain was selected and what are the authorization rules?
+6. **Verify downstream protections:** are CSRF, CORS, authentication, security headers, session/cookie, and caching accurate?
+7. **Apply the narrowest fix and add regression tests:** keep request URIs standard; do not relax all strict rules to bypass a functional error.
 
-## 16. Tình huống thực hành có đáp án định hướng
+## 16. Practice scenarios with guided answers
 
-### Tình huống A — Cho phép URL bất thường bằng `permitAll`?
+### Scenario A — Allowing an unusual URL with `permitAll`?
 
-Nhóm phát triển nhận lỗi `RequestRejectedException` cho `/reports;v=1/list` và thêm `requestMatchers("/reports/**").permitAll()`.
+The development team hits a `RequestRejectedException` for `/reports;v=1/list` and adds `requestMatchers("/reports/**").permitAll()`.
 
-**Định hướng:** `permitAll` chạy ở bước authorization sau khi chain đã được chọn. Nếu firewall từ chối trước đó, thay đổi này không giải quyết nguyên nhân. Cần đánh giá có thực sự cần matrix variables hay không và cách container/matcher xử lý `;`.
+**Guidance:** `permitAll` runs during authorization after a chain has been selected. If the firewall rejects earlier, this change does not address the root cause. Evaluate whether matrix variables are genuinely needed and how the container/matcher handles `;`.
 
-### Tình huống B — Matcher API bị chọn sai?
+### Scenario B — API matcher selected incorrectly?
 
-Một request `GET /api/health` nhận `X-Lab-Chain: api` còn `GET /public/info` nhận `X-Lab-Chain: web`. Một URL chứa encoded slash bị từ chối trước cả hai.
+A `GET /api/health` request receives `X-Lab-Chain: api` while `GET /public/info` receives `X-Lab-Chain: web`. A URL containing an encoded slash is rejected before both.
 
-**Định hướng:** marker chứng minh chain nào được chọn cho request hợp lệ. URL bị firewall từ chối chưa chọn chain; không quy lỗi cho `@Order` nếu không có bằng chứng.
+**Guidance:** the marker proves which chain is selected for valid requests. A firewall-rejected URL has not selected any chain; do not blame `@Order` without evidence.
 
-### Tình huống C — Encoded slash trong path variable
+### Scenario C — Encoded slash in path variable
 
-Một API truyền ID có ký tự `/` bằng `%2F`. Staging trả `400` nhưng dev localhost hoạt động.
+An API passes an ID containing `/` via `%2F`. Staging returns `400` while dev localhost works.
 
-**Định hướng:** kiểm tra path decoding ở reverse proxy, Servlet container và firewall. Ưu tiên định dạng ID không cần separator trong path hoặc chuyển nội dung có cấu trúc vào body/query được validate. Không nới cả proxy và firewall mà không có đánh giá bảo mật.
+**Guidance:** inspect path decoding at the reverse proxy, Servlet container, and firewall. Prefer an ID format that does not need separators in the path or move structured content into a validated body/query. Do not relax both proxy and firewall without a security review.
 
-### Tình huống D — POST thiếu CSRF token
+### Scenario D — POST missing CSRF token
 
-`POST /settings` dùng cookie session trả `403`. Request path hợp lệ, firewall không báo lỗi.
+`POST /settings` using a cookie session returns `403`. The request path is valid and the firewall reports no errors.
 
-**Định hướng:** CSRF/authorization là cơ chế độc lập. Kiểm tra CSRF token và session, đừng thay `StrictHttpFirewall` để sửa `403`.
+**Guidance:** CSRF/authorization are independent mechanisms. Inspect the CSRF token and session; do not modify `StrictHttpFirewall` to fix a `403`.
 
-### Tình huống E — Method TRACE
+### Scenario E — TRACE method
 
-Client gửi method `TRACE` tới API và bị từ chối. Team muốn bật tất cả HTTP methods bằng tùy chọn unsafe.
+A client sends a `TRACE` method to the API and gets rejected. The team wants to enable all HTTP methods using the unsafe option.
 
-**Định hướng:** chỉ chấp nhận methods cần cho nghiệp vụ; một method lạ không tự có quyền truy cập endpoint. Không mở toàn bộ allowlist để làm công cụ kiểm thử cũ chạy.
+**Guidance:** accept only methods required by the business logic; an unfamiliar method does not inherently have access rights to endpoints. Do not open the entire allowlist just to make an old testing tool run.
 
-### Tình huống F — `400` thiếu CSP
+### Scenario F — `400` missing CSP
 
-Một request malformed bị container trả `400` không có `Content-Security-Policy`. `GET /health` hợp lệ qua Spring Security có CSP.
+A malformed request receives a `400` from the container without `Content-Security-Policy`. A valid `GET /health` through Spring Security has CSP.
 
-**Định hướng:** container có thể từ chối trước `DelegatingFilterProxy`. Nếu baseline security headers cần trên lỗi public, cấu hình ở tầng tạo response và kiểm thử không gây xung đột CSP tại gateway.
+**Guidance:** the container may reject before `DelegatingFilterProxy`. If baseline security headers are required on public errors, configure them at the response-emitting layer and test that they do not conflict with CSP at the gateway.
 
-### Tình huống G — Static assets và `web.ignoring`
+### Scenario G — Static assets and `web.ignoring`
 
-Một asset được bỏ security filters nhưng vẫn đi qua servlet filter registration; một asset khác do CDN phát trực tiếp.
+One asset skips security filters while still passing through the servlet filter registration; another asset is served directly by a CDN.
 
-**Định hướng:** hai đường đi khác nhau. `web.ignoring` không nên được đồng nhất với việc bypass hoàn toàn `FilterChainProxy`; asset CDN không nhận headers từ Java backend nếu backend không được gọi.
+**Guidance:** these are two different paths. `web.ignoring` should not be equated with completely bypassing `FilterChainProxy`; CDN assets do not receive headers from the Java backend if the backend is not called.
 
-### Tình huống H — WebFlux có StrictHttpFirewall không?
+### Scenario H — Does WebFlux have StrictHttpFirewall?
 
-Người học viết `@Bean StrictHttpFirewall` trong ứng dụng WebFlux rồi mong `ServerWebExchangeMatcher` sử dụng nó.
+A learner writes `@Bean StrictHttpFirewall` in a WebFlux application and expects `ServerWebExchangeMatcher` to use it.
 
-**Định hướng:** đó là API Servlet; Reactive có pipeline và abstractions riêng. Kiểm tra URI/path policy ở WebFlux/Reactive server và viết test phù hợp với WebTestClient.
+**Guidance:** that is a Servlet API; Reactive has its own pipeline and abstractions. Check URI/path policies in WebFlux/Reactive server and write appropriate tests with WebTestClient.
 
-### Tình huống I — 403 authorization và 400 firewall
+### Scenario I — 403 authorization vs. 400 firewall
 
-`GET /admin` khi chưa đủ quyền trả `403`; `GET /admin;test=1` bị `RequestRejectedException` trước authentication.
+`GET /admin` when under-privileged returns `403`; `GET /admin;test=1` throws `RequestRejectedException` before authentication.
 
-**Định hướng:** trường hợp thứ nhất đã qua request validation và bị chặn ở quyền; trường hợp thứ hai là request không đạt điều kiện đầu vào. Không xem cả hai là cùng một “lỗi bảo mật 403”.
+**Guidance:** the first case passed request validation and was blocked on permissions; the second case failed input validation conditions. Do not treat both as the same "403 security error".
 
-### Tình huống J — Response khác qua gateway
+### Scenario J — Different response through gateway
 
-Backend trực tiếp trả `200` cho `/api/health`, nhưng public gateway trả `404` vì rewrite path sai.
+Direct backend returns `200` for `/api/health`, while the public gateway returns `404` due to wrong path rewriting.
 
-**Định hướng:** không tự suy HttpFirewall đã từ chối. So public URL, upstream target và path mà backend nhận; nếu request chưa tới backend, sửa routing gateway trước.
+**Guidance:** do not assume HttpFirewall rejected it. Compare the public URL, upstream target, and path received by the backend; if the request never reached the backend, fix gateway routing first.
 
-## 17. Checklist production và nguyên tắc an toàn
+## 17. Production checklist and safety principles
 
-1. **Hiểu vị trí:** Servlet `HttpFirewall` được `FilterChainProxy` áp **trước khi chọn `SecurityFilterChain`**.
-2. **Giữ strict theo mặc định:** chỉ nới rule khi có yêu cầu rõ ràng, đánh giá rủi ro và regression tests.
-3. **Không chữa rejection bằng `permitAll`:** authorization nằm sau bước request validation.
-4. **Không nhầm status:** `RequestRejectedException`, `400` container, `401` auth và `403` CSRF/authorization có nguồn khác nhau.
-5. **Kiểm tra proxy/container:** decoded path và URL normalization có thể khác trước khi request tới Java.
-6. **Dùng API đúng chỗ:** custom `HttpFirewall` ở cấu hình `WebSecurity`, không phải một security filter thêm sau bước chọn chain.
-7. **Kiểm thử cả hợp lệ và bất thường:** unit test firewall; integration test chain; đo HTTP response qua staging/public.
-8. **Giữ các lớp bảo vệ khác:** CSRF, CORS, security headers/CSP, HSTS, session/cookie, HTTP firewall và authorization đều có trách nhiệm riêng.
-9. **Không giả định mọi lỗi có security headers giống `200`:** rejection trước chain hoặc lỗi ở gateway cần chính sách tầng tương ứng.
-10. **Phân biệt Servlet với Reactive:** không áp `StrictHttpFirewall` Servlet trực tiếp lên WebFlux.
-11. **Hạn chế thông tin log:** tránh ghi raw token, cookie, header Authorization hoặc URI chứa bí mật.
-12. **Sau mọi thay đổi firewall, kiểm tra chain selection và authorization:** đích cuối không chỉ là request trả `200` mà là đúng request đi qua đúng bảo vệ.
+1. **Understand the position:** Servlet `HttpFirewall` is applied by `FilterChainProxy` **before selecting `SecurityFilterChain`**.
+2. **Keep strict by default:** relax rules only with clear requirements, risk assessment, and regression tests.
+3. **Do not cure rejections with `permitAll`:** authorization sits after the request validation step.
+4. **Do not confuse statuses:** `RequestRejectedException`, container `400`, auth `401`, and CSRF/authorization `403` have different sources.
+5. **Check proxy/container:** decoded paths and URL normalization may differ before the request reaches Java.
+6. **Use APIs in the right place:** customize `HttpFirewall` in `WebSecurity` configuration, not as a security filter added after chain selection.
+7. **Test both valid and abnormal inputs:** unit test firewall; integration test chains; measure HTTP responses through staging/public.
+8. **Maintain other defense layers:** CSRF, CORS, security headers/CSP, HSTS, session/cookie, HTTP firewall, and authorization each have distinct responsibilities.
+9. **Do not assume all errors have `200`-like security headers:** pre-chain rejections or gateway errors need appropriate layer policies.
+10. **Distinguish Servlet from Reactive:** do not apply Servlet `StrictHttpFirewall` directly to WebFlux.
+11. **Limit sensitive log data:** avoid logging raw tokens, cookies, Authorization headers, or URIs containing secrets.
+12. **After any firewall change, verify chain selection and authorization:** the ultimate goal is not merely returning `200`, but ensuring the right request traverses the right protections.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet Architecture / FilterChainProxy](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
 - [Spring Security Reference — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
@@ -795,4 +795,3 @@ Backend trực tiếp trả `200` cho `/api/health`, nhưng public gateway trả
 - [Spring Security Reference — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)
 - [Spring Security Reference — Reactive Security Architecture](https://docs.spring.io/spring-security/reference/reactive/architecture.html)
 - [Jakarta Servlet specification](https://jakarta.ee/specifications/servlet/)
-

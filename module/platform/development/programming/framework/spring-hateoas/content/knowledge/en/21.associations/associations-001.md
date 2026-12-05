@@ -1,24 +1,24 @@
-# Quan hệ giữa tài nguyên
+# Resource Relationships
 
-Một REST API hiếm khi chỉ có các tài nguyên đứng riêng lẻ. Đơn hàng thuộc về một khách hàng, đơn hàng chứa các dòng hàng, mỗi dòng hàng tham chiếu đến một sản phẩm; khách hàng có thể có nhiều địa chỉ hoặc tham gia nhiều nhóm. Những mối quan hệ này tạo thành đồ thị tài nguyên mà client khám phá thông qua hypermedia.
+A REST API rarely consists only of isolated resources. Orders belong to a customer, an order contains order items, each order item references a product, and a customer may have multiple addresses or belong to multiple groups. These relationships form a resource graph that clients discover through hypermedia.
 
-Khi thiết kế Spring HATEOAS, cần quyết định quan hệ nào được công bố bằng liên kết, quan hệ nào nên được nhúng trong representation và quan hệ nào cần trở thành một tài nguyên độc lập. Quyết định đó ảnh hưởng đến cách client điều hướng, số request, quyền truy cập và khả năng tiến hóa hợp đồng API.
+When designing with Spring HATEOAS, you need to decide which relationships are exposed as links, which should be embedded in the representation, and which should become standalone resources. That decision affects how clients navigate, request counts, access control, and how the API contract evolves.
 
-Bài học này trình bày cách mô hình hóa quan hệ giữa các resource, phân biệt quan hệ nghiệp vụ với quan hệ trong cơ sở dữ liệu, cách tạo link bằng Spring HATEOAS, cách dùng embedded representation và cách thiết kế tài nguyên liên kết khi bản thân quan hệ có dữ liệu hoặc vòng đời riêng.
+This lesson explains how to model relationships between resources, distinguish business relationships from database relationships, create links with Spring HATEOAS, use embedded representations, and design association resources when a relationship itself has its own data or lifecycle.
 
-## 1. Quan hệ giữa tài nguyên trong REST
+## 1. Resource Relationships in REST
 
-Resource đại diện cho một khái niệm mà API công bố qua URI. Quan hệ giữa các resource cho biết một tài nguyên có liên quan đến tài nguyên nào và client có thể điều hướng giữa chúng ra sao.
+A resource represents a concept that an API exposes via a URI. Relationships between resources indicate which resources a given resource relates to and how clients can navigate between them.
 
-Ví dụ trong hệ thống bán hàng:
+For example, in a sales system:
 
-- Một Customer có thể có nhiều Order.
-- Mỗi Order thuộc về một Customer.
-- Một Order có nhiều OrderItem.
-- Mỗi OrderItem tham chiếu đến một Product.
-- Một Product có thể xuất hiện trong nhiều OrderItem.
+- A Customer can have many Orders.
+- Each Order belongs to a Customer.
+- An Order has many OrderItems.
+- Each OrderItem references a Product.
+- A Product can appear in many OrderItems.
 
-Có thể hình dung đồ thị tài nguyên:
+You can visualize the resource graph:
 
 ~~~mermaid
 flowchart TD
@@ -31,52 +31,52 @@ flowchart TD
     I -->|"product"| P
 ~~~
 
-Đồ thị này mô tả cách client đi từ một resource sang resource khác. Nó không yêu cầu mỗi quan hệ phải tương ứng với một foreign key hoặc một bảng join. API có thể biểu diễn một quan hệ bằng link, bằng dữ liệu nhúng hoặc bằng một resource trung gian tùy ý nghĩa nghiệp vụ.
+This graph describes how a client moves from one resource to another. It does not require every relationship to correspond to a foreign key or a join table. An API can represent a relationship with a link, embedded data, or an intermediate resource depending on its business meaning.
 
-## 2. Phân biệt quan hệ domain, persistence và resource
+## 2. Distinguishing Domain, Persistence, and Resource Relationships
 
-Ba loại quan hệ thường liên quan nhưng phục vụ các mục tiêu khác nhau:
+Three kinds of relationships are often related, yet serve different goals:
 
-| Loại quan hệ | Mục đích | Ví dụ |
+| Relationship type | Purpose | Example |
 | --- | --- | --- |
-| Domain association | Thể hiện nghiệp vụ và quyền sở hữu | Order thuộc Customer |
-| Persistence association | Xác định cách dữ liệu được lưu và truy vấn | Cột customer_id trong bảng orders |
-| Resource relationship | Cho client khám phá và tương tác qua HTTP | Link customer trong representation của Order |
+| Domain association | Expresses business rules and ownership | Order belongs to Customer |
+| Persistence association | Defines how data is stored and queried | Column customer_id in the orders table |
+| Resource relationship | Lets clients discover and interact over HTTP | Link customer in the Order representation |
 
-Domain model có thể dùng aggregate, entity và value object để bảo vệ quy tắc nghiệp vụ. Persistence model có thể dùng quan hệ JPA như @ManyToOne hoặc @OneToMany. Resource model lại cần trả lời client cần khám phá điều gì và tài nguyên nào có URI riêng.
+The domain model can use aggregates, entities, and value objects to protect business rules. The persistence model can use JPA relationships such as @ManyToOne or @OneToMany. The resource model, meanwhile, needs to answer what clients need to discover and which resources have their own URI.
 
-Không nên sao chép nguyên cấu trúc JPA thành hợp đồng API. Ví dụ, entity Order có thể có trường customer và một proxy lazy của Hibernate. API không nên vô tình tuần tự hóa toàn bộ object graph đó. Thay vào đó, DTO chọn dữ liệu công khai và assembler tạo các link cần thiết.
+You should not copy the JPA structure verbatim into the API contract. For instance, an Order entity might have a customer field and a Hibernate lazy proxy. The API must not accidentally serialize that entire object graph. Instead, a DTO selects the public data and an assembler creates the necessary links.
 
-Một domain association cũng không bắt buộc phải được công bố thành một resource độc lập. Dòng hàng OrderItem có thể chỉ được quản lý qua Order, trong khi Product là tài nguyên độc lập có URI riêng. Hãy chọn resource boundary theo vòng đời, ý nghĩa và nhu cầu client.
+A domain association also does not have to be exposed as a standalone resource. An OrderItem line item might only be managed through Order, whereas Product is an independent resource with its own URI. Choose resource boundaries based on lifecycle, semantics, and client needs.
 
-## 3. Xác định loại và chiều của quan hệ
+## 3. Determining Relationship Type and Direction
 
-Trước khi tạo link, hãy xác định cardinality và ý nghĩa của quan hệ:
+Before creating links, determine the cardinality and meaning of the relationship:
 
-| Cardinality | Ý nghĩa | Ví dụ |
+| Cardinality | Meaning | Example |
 | --- | --- | --- |
-| One-to-one | Một resource liên quan đến tối đa một resource khác | Customer có một hồ sơ cá nhân |
-| One-to-many | Một resource liên quan đến nhiều resource khác | Customer có nhiều Order |
-| Many-to-one | Nhiều resource cùng tham chiếu một resource | Nhiều Order thuộc một Customer |
-| Many-to-many | Nhiều resource ở hai phía có thể liên quan lẫn nhau | Product thuộc nhiều Category |
+| One-to-one | One resource relates to at most one other resource | Customer has one personal profile |
+| One-to-many | One resource relates to many other resources | Customer has many Orders |
+| Many-to-one | Many resources reference the same resource | Many Orders belong to one Customer |
+| Many-to-many | Many resources on both sides can relate to each other | Product belongs to many Categories |
 
-Quan hệ có thể được công bố theo một chiều hoặc hai chiều. Order có link customer không có nghĩa representation của Customer bắt buộc phải nhúng toàn bộ Order. Nếu client cần đi ngược từ Customer sang Order, Customer có thể công bố một link orders riêng.
+Relationships can be exposed unidirectionally or bidirectionally. An Order having a customer link does not mean the Customer representation must embed all Orders. If clients need to traverse from Customer back to Order, Customer can expose a separate orders link.
 
-Chiều của link nên phản ánh nhu cầu điều hướng. Không cần tạo mọi liên kết hai chiều chỉ vì domain model có thể truy cập cả hai phía. Mỗi link thêm vào đều trở thành một phần của hợp đồng mà client có thể phụ thuộc.
+Link direction should reflect navigation needs. There is no need to create every bidirectional link just because the domain model can access both sides. Every link you add becomes part of the contract that clients may depend on.
 
-## 4. Chọn giữa link, embedded representation và resource trung gian
+## 4. Choosing Between Links, Embedded Representations, and Association Resources
 
-Có ba cách phổ biến để công bố một quan hệ:
+There are three common ways to expose a relationship:
 
-| Cách biểu diễn | Nội dung | Phù hợp khi |
+| Representation style | Contents | Best suited when |
 | --- | --- | --- |
-| Link đến resource liên quan | Representation chứa href và relation | Resource có vòng đời độc lập, dữ liệu lớn hoặc được truy cập riêng |
-| Embedded representation | Representation cha chứa một phần dữ liệu của resource liên quan | Client thường cần một projection nhỏ cùng lúc với resource cha |
-| Association resource | Quan hệ có URI, dữ liệu hoặc vòng đời riêng | Bản thân mối quan hệ có thuộc tính, trạng thái hoặc thao tác riêng |
+| Link to related resource | Representation contains href and relation | The resource has an independent lifecycle, large data, or is accessed separately |
+| Embedded representation | Parent representation contains part of the related resource's data | Clients frequently need a small projection alongside the parent resource |
+| Association resource | The relationship has its own URI, data, or lifecycle | The relationship itself has attributes, state, or dedicated operations |
 
-### Dùng link khi resource độc lập
+### Use a link when the resource is independent
 
-Order có thể công bố link đến Customer:
+Order can expose a link to Customer:
 
 ~~~json
 {
@@ -93,11 +93,11 @@ Order có thể công bố link đến Customer:
 }
 ~~~
 
-Client có thể theo link customer để lấy representation mới nhất của khách hàng. Cách này giữ Customer độc lập với Order và không buộc response đơn hàng phải mang toàn bộ thông tin khách hàng.
+The client can follow the customer link to fetch the latest customer representation. This keeps Customer independent from Order and avoids forcing every order response to carry all customer information.
 
-### Nhúng projection khi client cần dữ liệu tóm tắt
+### Embed a projection when clients need summary data
 
-Nếu màn hình đơn hàng luôn cần tên khách hàng, representation có thể nhúng một projection nhỏ:
+If the order screen always needs the customer's name, the representation can embed a small projection:
 
 ~~~json
 {
@@ -117,9 +117,9 @@ Nếu màn hình đơn hàng luôn cần tên khách hàng, representation có t
 }
 ~~~
 
-Projection chỉ là phần dữ liệu được chọn để hiển thị nhanh. Nó không biến Customer thành một phần của aggregate Order và cũng không nhất thiết là representation đầy đủ của Customer. Link customer vẫn cho phép client lấy tài nguyên chính.
+A projection is only the slice of data selected for quick display. It does not turn Customer into part of the Order aggregate, nor is it necessarily the full Customer representation. The customer link still lets clients retrieve the primary resource.
 
-Nếu muốn công bố một embedded resource theo HAL, dùng vùng _embedded và một relation rõ ràng. Ví dụ:
+If you want to expose an embedded resource in HAL, use the _embedded section and a clear relation. For example:
 
 ~~~json
 {
@@ -147,34 +147,34 @@ Nếu muốn công bố một embedded resource theo HAL, dùng vùng _embedded 
 }
 ~~~
 
-Một thuộc tính JSON thông thường như customerSummary và một embedded resource trong _embedded không phải cùng một cấu trúc HAL. Chọn dạng phù hợp với media type và hợp đồng mà client cần. Nếu dùng HAL, kiểm thử tên relation trong _embedded và link self của resource nhúng.
+A regular JSON property such as customerSummary and an embedded resource inside _embedded are not the same HAL structure. Choose the form that matches the media type and contract your clients need. If using HAL, test the relation name inside _embedded and the self link of the embedded resource.
 
-### Dùng association resource khi quan hệ có ý nghĩa riêng
+### Use an association resource when the relationship has its own meaning
 
-Nếu quan hệ giữa hai tài nguyên có các thuộc tính như vai trò, thời điểm tham gia hoặc trạng thái, hãy cân nhắc mô hình hóa quan hệ thành resource độc lập. Ví dụ Membership nối User với Group và có các trường role, joinedAt, status.
+If the relationship between two resources has attributes such as role, join time, or status, consider modeling the relationship as a standalone resource. For example, Membership connects User and Group and has fields role, joinedAt, status.
 
-## 5. Link relation mô tả ý nghĩa của quan hệ
+## 5. Link Relations Describe Relationship Semantics
 
-Trong Spring HATEOAS, link gồm một URI và một relation. URI xác định đích điều hướng; relation mô tả ý nghĩa của link trong ngữ cảnh representation.
+In Spring HATEOAS, a link consists of a URI and a relation. The URI identifies the navigation target; the relation describes what the link means in the context of the representation.
 
-Một số relation thường gặp:
+Some common relations:
 
-| Relation | Ý nghĩa trong ví dụ |
+| Relation | Meaning in the example |
 | --- | --- |
-| self | Chính resource hiện tại |
-| customer | Khách hàng sở hữu đơn hàng |
-| orders | Tập hợp đơn hàng liên quan |
-| items | Các dòng hàng thuộc đơn hàng |
-| product | Sản phẩm được dòng hàng tham chiếu |
-| payment | Thông tin hoặc resource thanh toán |
+| self | The current resource itself |
+| customer | The customer who owns the order |
+| orders | The collection of related orders |
+| items | The line items belonging to the order |
+| product | The product referenced by the line item |
+| payment | Payment information or payment resource |
 
-Relation nên có tên nhất quán và phản ánh ngữ nghĩa mà client cần hiểu. Không nên dùng tên lớp Java, tên bảng hoặc tên repository làm relation. Nếu relation là một quan hệ mở rộng riêng của API, hãy chọn tên ổn định và cân nhắc URI relation khi cần tránh xung đột.
+Relations should have consistent names and reflect the semantics clients need to understand. Do not use Java class names, table names, or repository names as relations. If a relation is a custom API extension, pick a stable name and consider a URI relation when you need to avoid collisions.
 
-Client nên tìm link theo relation rồi theo href. Client không nên tự ghép /api/customers/ với một customerId lấy từ payload nếu server đã cung cấp link customer. Cách điều hướng theo relation giảm sự phụ thuộc vào cấu trúc URI nội bộ.
+Clients should look up links by relation and then follow href. Clients should not manually concatenate /api/customers/ with a customerId from the payload when the server already provides a customer link. Navigating by relation reduces coupling to internal URI structures.
 
-## 6. Tạo link quan hệ bằng Spring HATEOAS
+## 6. Creating Relationship Links with Spring HATEOAS
 
-Giả sử Order có mã đơn và mã khách hàng. DTO công khai:
+Suppose Order has an order ID and a customer ID. Public DTO:
 
 ~~~java
 import java.math.BigDecimal;
@@ -187,7 +187,7 @@ public record OrderDto(
 }
 ~~~
 
-Domain model dùng trong ví dụ:
+Domain model used in the example:
 
 ~~~java
 public enum OrderStatus {
@@ -209,7 +209,7 @@ public record Order(
 }
 ~~~
 
-Trong dự án Java, mỗi kiểu public được đặt trong file nguồn riêng. Service có thể cung cấp các thao tác được controller sử dụng:
+In a Java project, each public type is placed in its own source file. A service can provide the operations used by the controller:
 
 ~~~java
 import java.util.List;
@@ -220,7 +220,7 @@ public interface OrderService {
 }
 ~~~
 
-Assembler tạo representation và các link:
+The assembler creates the representation and links:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -257,21 +257,21 @@ public class OrderModelAssembler
 }
 ~~~
 
-Ví dụ giả định domain Order có id(), customerId(), status() và total(). OrderController có các phương thức one và items; CustomerController có phương thức one. Các service và controller được khai báo trong ứng dụng.
+The example assumes domain Order has id(), customerId(), status(), and total(). OrderController has methods one and items; CustomerController has method one. The services and controllers are declared in the application.
 
-Assembler thêm ba quan hệ:
+The assembler adds three relations:
 
-- self dẫn đến chính đơn hàng.
-- customer dẫn đến khách hàng liên quan.
-- items dẫn đến collection dòng hàng của đơn hàng.
+- self pointing to the order itself.
+- customer pointing to the related customer.
+- items pointing to the order's line-item collection.
 
-Assembler không cần đưa customerId vào JSON chỉ để client tự ghép URI. Nếu hợp đồng API cần mã khách hàng như dữ liệu nghiệp vụ, có thể công bố trường đó; việc điều hướng vẫn nên dùng link customer.
+The assembler does not need to put customerId into JSON solely so clients can build URIs themselves. If the API contract requires the customer ID as business data, you can expose that field; navigation should still use the customer link.
 
-OrderController cần công bố các phương thức tương ứng với mapping mà assembler tham chiếu, chẳng hạn one(Long id) cho chi tiết và items(Long orderId) cho collection dòng hàng. CustomerController cần có phương thức one(Long id). Các phương thức này có thể trả representation tương ứng; link builder chỉ dùng chữ ký và mapping để tạo URI.
+OrderController needs to expose methods matching the mappings referenced by the assembler, such as one(Long id) for the detail endpoint and items(Long orderId) for the line-item collection. CustomerController needs a one(Long id) method. These methods can return their corresponding representations; the link builder only uses their signatures and mappings to generate URIs.
 
-## 7. Biểu diễn quan hệ one-to-many
+## 7. Representing One-to-Many Relationships
 
-Một khách hàng có thể có nhiều đơn hàng. Customer resource có thể công bố link đến collection:
+A customer can have many orders. The Customer resource can expose a link to the collection:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -300,7 +300,7 @@ public class CustomerModelAssembler {
 }
 ~~~
 
-Controller collection con:
+Sub-collection controller:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -345,13 +345,13 @@ public class CustomerOrderController {
 }
 ~~~
 
-OrderModelAssembler được tái sử dụng để tạo từng đơn hàng trong collection con. Controller bổ sung link self của collection hiện tại và link customer quay về resource cha. Nhờ tách hai phạm vi, assembler của một Order không cần biết đơn hàng đang xuất hiện trong collection toàn cục hay collection của khách hàng.
+OrderModelAssembler is reused to build each order in the sub-collection. The controller adds the self link of the current collection and a customer link back to the parent resource. By separating these two scopes, an individual Order's assembler does not need to know whether the order appears in a global collection or a customer's collection.
 
-Nếu collection có thể lớn, endpoint nên hỗ trợ phân trang. Client theo link next hoặc prev được server trả về thay vì tự tạo URL cho trang tiếp theo.
+If the collection can grow large, the endpoint should support pagination. Clients follow the next or prev links returned by the server instead of constructing URLs for the next page themselves.
 
-## 8. Biểu diễn quan hệ one-to-one
+## 8. Representing One-to-One Relationships
 
-Một Customer có thể có một Profile hoặc một địa chỉ mặc định. Có thể công bố link profile:
+A Customer can have a Profile or a default address. You can expose a profile link:
 
 ~~~java
 EntityModel<CustomerDto> model = EntityModel.of(
@@ -363,13 +363,13 @@ EntityModel<CustomerDto> model = EntityModel.of(
 );
 ~~~
 
-Nếu profile có URI và vòng đời độc lập, link riêng là lựa chọn rõ ràng. Nếu client chỉ cần một vài trường như ngôn ngữ hoặc ảnh đại diện trong trang khách hàng, representation có thể nhúng một profile summary.
+If the profile has its own URI and independent lifecycle, a separate link is a clear choice. If clients only need a few fields such as language or avatar on the customer page, the representation can embed a profile summary.
 
-Quan hệ one-to-one trong domain không bắt buộc phải dùng URI riêng. Nếu đối tượng kia chỉ là một phần không thể tách rời của resource cha và không có nhu cầu truy cập độc lập, nhúng các trường phù hợp có thể đơn giản hơn.
+A one-to-one relationship in the domain does not have to use a separate URI. If the other object is an inseparable part of the parent resource and has no need for independent access, embedding the appropriate fields can be simpler.
 
-## 9. Biểu diễn quan hệ many-to-many
+## 9. Representing Many-to-Many Relationships
 
-Giả sử Product có thể thuộc nhiều Category và một Category có nhiều Product. Có thể công bố link categories từ Product và link products từ Category:
+Suppose a Product can belong to many Categories and a Category can have many Products. You can expose a categories link from Product and a products link from Category:
 
 ~~~java
 EntityModel<ProductDto> productModel = EntityModel.of(
@@ -391,20 +391,20 @@ EntityModel<CategoryDto> categoryModel = EntityModel.of(
 );
 ~~~
 
-Hai link tạo điều hướng hai chiều qua các collection. Tuy nhiên, không cần nhúng toàn bộ Product trong Category và toàn bộ Category trong Product. Nếu làm vậy, representation có thể lặp dữ liệu hoặc tạo đồ thị tuần tự hóa sâu và khó kiểm soát.
+Both links provide bidirectional navigation across the collections. However, there is no need to embed all Products inside Category and all Categories inside Product. Doing so could cause representations to duplicate data or create deep, hard-to-control serialization graphs.
 
-Với collection lớn, cung cấp endpoint riêng có lọc và phân trang. Link quan hệ cho phép client khám phá collection khi cần.
+For large collections, provide separate endpoints with filtering and pagination. Relationship links allow clients to discover the collection when needed.
 
-## 10. Khi nào quan hệ nên trở thành association resource?
+## 10. When Should a Relationship Become an Association Resource?
 
-Một số quan hệ có thuộc tính và vòng đời riêng. Ví dụ, quan hệ User tham gia Group có thể chứa:
+Some relationships have their own attributes and lifecycle. For example, a User joining a Group can include:
 
-- role: vai trò của user trong group.
-- joinedAt: thời điểm tham gia.
-- status: trạng thái thành viên.
-- invitedBy: người gửi lời mời.
+- role: the user's role in the group.
+- joinedAt: the time of joining.
+- status: membership status.
+- invitedBy: the person who sent the invitation.
 
-Khi đó, quan hệ Membership có ý nghĩa độc lập và có thể được mô hình hóa thành resource:
+In this case, the Membership relationship has independent meaning and can be modeled as a resource:
 
 ~~~text
 /api/groups/5/memberships/18
@@ -432,11 +432,11 @@ Representation:
 }
 ~~~
 
-Membership không chỉ là một link giữa Group và User. Nó có mã định danh, trạng thái và hành vi riêng như thay đổi role hoặc hủy tư cách thành viên. Resource trung gian giúp client thao tác đúng vào quan hệ mà không phải sửa trực tiếp một danh sách ID trong Group.
+Membership is not just a link between Group and User. It has an identifier, state, and its own behaviors such as changing roles or revoking membership. An intermediate resource lets clients act directly on the relationship without directly editing a list of IDs inside Group.
 
-Các thao tác có thể được mô hình hóa qua URI của Membership, chẳng hạn tạo membership trong collection của group, cập nhật role hoặc hủy membership. Nếu cần mô tả phương thức HTTP và dữ liệu đầu vào mà client được phép gửi, có thể bổ sung affordance tương ứng; một link đơn thuần chủ yếu công bố đích điều hướng.
+Operations can be modeled through Membership's URI, such as creating a membership in the group's collection, updating a role, or canceling a membership. If you need to describe the HTTP methods and input fields clients are allowed to send, you can add corresponding affordances; a plain link mainly advertises a navigation target.
 
-Một controller có thể công bố:
+A controller can expose:
 
 ~~~java
 @GetMapping(
@@ -453,29 +453,29 @@ public EntityModel<MembershipDto> membership(
 }
 ~~~
 
-Hãy tạo association resource khi mối quan hệ có dữ liệu, quyền, trạng thái hoặc vòng đời đáng kể. Nếu quan hệ chỉ là một tham chiếu đơn giản và không có thao tác riêng, một link thường đủ.
+Create an association resource when the relationship has significant data, permissions, state, or lifecycle. If the relationship is just a simple reference with no dedicated operations, a link is usually enough.
 
-## 11. Quan hệ sở hữu và aggregate boundary
+## 11. Ownership Relationships and Aggregate Boundaries
 
-Một quan hệ trong API không thay đổi quyền sở hữu dữ liệu của domain. Ví dụ, Order tham chiếu Customer nhưng không sở hữu vòng đời của Customer. Xóa hoặc cập nhật đơn hàng không nên vô tình xóa khách hàng.
+A relationship in the API does not change domain data ownership. For instance, Order references Customer but does not own Customer's lifecycle. Deleting or updating an order should not accidentally delete the customer.
 
-Tương tự, OrderItem có thể thuộc aggregate Order. Client có thể đọc dòng hàng qua endpoint con /api/orders/{orderId}/items/{itemId}, nhưng việc thay đổi số lượng vẫn cần đi qua Order aggregate nếu quy tắc nghiệp vụ yêu cầu tính lại tổng tiền, kiểm tra trạng thái hoặc giới hạn số lượng.
+Similarly, OrderItem may belong to the Order aggregate. Clients can read line items through the sub-endpoint /api/orders/{orderId}/items/{itemId}, yet changing quantities still needs to go through the Order aggregate if business rules require recalculating totals, checking status, or enforcing quantity limits.
 
-Một số câu hỏi giúp xác định ranh giới:
+A few questions help determine boundaries:
 
-1. Tài nguyên liên quan có danh tính và vòng đời độc lập không?
-2. Client có cần truy cập hoặc thay đổi nó độc lập không?
-3. Thay đổi quan hệ có quy tắc nghiệp vụ riêng không?
-4. Có cần ghi nhận metadata của quan hệ không?
-5. Quan hệ có thể thay đổi mà không thay đổi resource cha không?
+1. Does the related resource have an independent identity and lifecycle?
+2. Do clients need to access or modify it independently?
+3. Do relationship changes have their own business rules?
+4. Do you need to record metadata about the relationship?
+5. Can the relationship change without modifying the parent resource?
 
-Aggregate boundary xác định phạm vi nhất quán của nghiệp vụ; resource relationship xác định cách client điều hướng. Hai ranh giới có thể liên quan nhưng không cần trùng nhau.
+Aggregate boundaries define the scope of business consistency; resource relationships define how clients navigate. The two boundaries can be related without having to be identical.
 
-## 12. Tránh nhúng vòng lặp và representation quá lớn
+## 12. Avoiding Circular Embedding and Oversized Representations
 
-Một lỗi phổ biến là nhúng Customer đầy đủ trong Order, trong khi Customer lại nhúng toàn bộ Orders. Khi tuần tự hóa, đồ thị có thể quay lại resource ban đầu, lặp dữ liệu hoặc tạo response rất lớn.
+A common mistake is embedding the full Customer inside Order while Customer embeds all Orders. During serialization, the graph can loop back to the starting resource, duplicate data, or produce very large responses.
 
-Ví dụ không nên thiết kế mặc định:
+An example not to design by default:
 
 ~~~text
 Order
@@ -485,42 +485,42 @@ Order
                     └── ...
 ~~~
 
-Hãy giới hạn mức embedded:
+Limit embedded depth:
 
-- Order có thể nhúng CustomerSummary.
-- Customer công bố link orders.
-- Mỗi Order trong collection có link customer.
-- Client theo link khi cần dữ liệu chi tiết.
+- Order can embed CustomerSummary.
+- Customer exposes an orders link.
+- Each Order in the collection has a customer link.
+- Clients follow the link when they need detailed data.
 
-Cách này tránh vòng lặp và giữ mỗi resource có một URI rõ ràng. Embedded representation nên là projection có chủ đích, không phải toàn bộ object graph của ORM.
+This avoids cycles and keeps every resource with a clear URI. Embedded representations should be intentional projections, not the entire ORM object graph.
 
-## 13. Quyền truy cập và tính nhất quán của quan hệ
+## 13. Access Control and Relationship Consistency
 
-Không phải client nào cũng được xem mọi resource liên quan. Ví dụ, người dùng có thể xem đơn hàng nhưng không được xem thông tin thanh toán hoặc địa chỉ giao hàng.
+Not every client is allowed to view every related resource. For example, a user may be able to view an order but not view payment details or the shipping address.
 
-API có thể không công bố link đến resource mà người dùng hiện tại không được phép truy cập. Tuy nhiên, việc ẩn link không phải là biện pháp bảo mật duy nhất. Nếu client lưu URI từ trước hoặc tự biết URI, endpoint đích vẫn phải xác thực và phân quyền khi nhận request.
+The API can omit links to resources that the current user is not permitted to access. However, hiding links is not the sole security measure. If a client saved a URI earlier or knows the URI, the target endpoint must still authenticate and authorize incoming requests.
 
-Quan hệ cũng có thể thay đổi theo thời gian. Một Order có thể được gán lại cho Customer khác hoặc Membership có thể bị thu hồi. Link trong representation phản ánh trạng thái tại thời điểm tạo response; server phải kiểm tra lại quyền sở hữu và trạng thái trong thao tác tiếp theo.
+Relationships can also change over time. An Order may be reassigned to another Customer or a Membership may be revoked. Links in a representation reflect state at the time the response is built; the server must re-verify ownership and state on subsequent operations.
 
-Khi tạo link từ dữ liệu quan hệ, hãy bảo đảm service đã xác minh resource cha và resource con thuộc đúng phạm vi. Ví dụ, endpoint /api/orders/42/items/3 phải xác nhận dòng hàng số 3 thực sự thuộc đơn hàng số 42.
+When generating links from relationship data, ensure the service has verified that parent and child resources belong to the proper scope. For example, the endpoint /api/orders/42/items/3 must confirm that item 3 actually belongs to order 42.
 
-## 14. Tiến hóa quan hệ trong hợp đồng API
+## 14. Evolving Relationships in the API Contract
 
-Tên relation và cấu trúc embedded là một phần của hợp đồng API. Một số nguyên tắc:
+Relation names and embedded structures are part of the API contract. Some principles:
 
-- Giữ relation ổn định khi chỉ thay đổi entity hoặc schema lưu trữ.
-- Có thể bổ sung link mới để client mới khám phá thêm chức năng; client cũ nên bỏ qua relation chưa biết.
-- Đổi ý nghĩa hoặc xóa relation đang được sử dụng cần được xem là thay đổi hợp đồng.
-- Không thay link customer bằng một trường customerId mà không đánh giá client đang phụ thuộc vào link.
-- Nếu cần nhiều dạng representation, xác định rõ media type, profile hoặc versioning strategy.
+- Keep relations stable when only storage entities or schemas change.
+- You can add new links so newer clients can discover additional capabilities; older clients should ignore unknown relations.
+- Changing the meaning of or removing an actively used relation must be treated as a breaking contract change.
+- Do not replace a customer link with a customerId field without evaluating clients that depend on the link.
+- If multiple representation formats are needed, clearly define the media type, profile, or versioning strategy.
 
-Hypermedia giúp giảm sự phụ thuộc vào URI cụ thể, nhưng client vẫn dựa vào ngữ nghĩa relation và cấu trúc representation. Vì vậy, cần quản lý tên relation và embedded relation có chủ đích.
+Hypermedia reduces coupling to concrete URIs, yet clients still rely on relation semantics and representation structure. Therefore, manage relation names and embedded relations deliberately.
 
-## 15. Kiểm thử quan hệ giữa tài nguyên
+## 15. Testing Resource Relationships
 
-Kiểm thử nên xác nhận link trỏ đúng resource, relation đúng ý nghĩa và collection con không làm mất liên kết của từng phần tử.
+Tests should verify that links point to the right resources, relations carry the right meaning, and sub-collections preserve each item's links.
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
 ~~~java
 import static org.mockito.Mockito.when;
@@ -577,42 +577,42 @@ class OrderAssociationTest {
 }
 ~~~
 
-Đây là ví dụ minh họa. Các kiểu Order, OrderDto, OrderService, controller và assembler cần được khai báo trong package của ứng dụng. @Import đăng ký assembler trong test slice; service được mock để kiểm soát dữ liệu.
+This is an illustrative example. The types Order, OrderDto, OrderService, controllers, and assembler must be declared in the application's packages. @Import registers the assembler in the test slice; the service is mocked to control the data.
 
-Nên kiểm thử thêm:
+You should also test:
 
-- Customer có link orders đến collection đúng khách hàng.
-- Order item có link product đến sản phẩm được tham chiếu.
-- Collection con có link self và link quay về resource cha.
-- Resource liên quan không tồn tại trả status phù hợp.
-- Item không thuộc resource cha không được trả về.
-- Quan hệ bị thu hồi hoặc thay đổi quyền không còn được công bố trong representation mới.
-- Collection rỗng vẫn có cấu trúc hypermedia hợp lệ.
+- Customer has an orders link pointing to the right customer's collection.
+- Order item has a product link pointing to the referenced product.
+- Sub-collection has a self link and a link back to the parent resource.
+- A nonexistent related resource returns the appropriate status.
+- Items not belonging to the parent resource are not returned.
+- A revoked relationship or changed permission is no longer exposed in new representations.
+- An empty collection still has a valid hypermedia structure.
 
-Không nên khóa toàn bộ hostname và cổng trong test nếu môi trường khác nhau. Ưu tiên xác nhận relation và phần path cần thiết để chứng minh đích điều hướng đúng.
+Do not hardcode full hostnames and ports in tests if environments differ. Prefer verifying the relation and the required path suffix to prove the navigation target is correct.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-**Sao chép nguyên quan hệ ORM ra JSON.** Điều này có thể làm lộ trường persistence, tạo vòng lặp hoặc tải dữ liệu không cần thiết. Dùng DTO và assembler để chọn representation công khai.
+**Copying ORM relationships directly to JSON.** This can leak persistence fields, create cycles, or load unnecessary data. Use DTOs and assemblers to choose the public representation.
 
-**Nhúng toàn bộ resource liên quan.** Response dễ lớn và lặp dữ liệu. Dùng link đến resource độc lập; chỉ nhúng projection nhỏ khi client có nhu cầu rõ ràng.
+**Embedding entire related resources.** Responses easily become large and duplicate data. Use links to independent resources; only embed small projections when clients have a clear need.
 
-**Dùng ID để client tự ghép URI.** Client phụ thuộc vào cấu trúc path và có thể tạo link sai khi API đổi mapping. Công bố link relation và href.
+**Using IDs so clients build URIs themselves.** Clients become coupled to path structures and can construct invalid links when the API changes mappings. Expose link relations and hrefs.
 
-**Tạo mọi quan hệ hai chiều.** Nhiều link không có ích làm hợp đồng phức tạp. Chỉ công bố chiều điều hướng mà client cần.
+**Making every relationship bidirectional.** Unused links complicate the contract. Only expose the navigation directions that clients need.
 
-**Không tạo association resource khi quan hệ có trạng thái riêng.** Nếu membership có role, status và vòng đời, chỉ dùng link giữa User và Group sẽ không đủ để mô tả các thao tác trên quan hệ.
+**Failing to create an association resource when a relationship has its own state.** If a membership has a role, status, and lifecycle, simply linking User and Group will not suffice to describe operations on the relationship.
 
-**Nhầm link với quyền truy cập.** Link chỉ là thông tin điều hướng. Endpoint đích vẫn phải xác thực và phân quyền.
+**Confusing links with access permissions.** A link is only navigation information. Target endpoints must still enforce authentication and authorization.
 
-**Bỏ qua aggregate boundary.** Endpoint cập nhật resource con có thể làm hỏng invariant nếu thay đổi trực tiếp mà không đi qua aggregate root. Service phải bảo vệ quy tắc nghiệp vụ.
+**Ignoring aggregate boundaries.** Child-resource update endpoints can break invariants if they mutate state directly without going through the aggregate root. Services must protect business rules.
 
-**Tạo embedded graph có vòng lặp.** Nhúng resource cha-con qua lại có thể gây lặp hoặc response quá lớn. Giới hạn embedded và dùng link để điều hướng.
+**Creating cyclic embedded graphs.** Embedding parent-child resources back and forth can cause recursion or oversized responses. Limit embedding and use links for navigation.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Quan hệ giữa resource tạo thành đồ thị hypermedia mà client có thể khám phá bằng link relation. Hãy phân biệt domain association, persistence association và resource relationship; chúng có liên quan nhưng không bắt buộc có cùng cấu trúc.
+Resource relationships form a hypermedia graph that clients can discover using link relations. Distinguish between domain associations, persistence associations, and resource relationships; they are related, yet do not need to share the same structure.
 
-Dùng link khi resource liên quan có vòng đời độc lập hoặc cần truy cập riêng. Dùng embedded projection khi client cần một phần dữ liệu nhỏ cùng resource cha. Tạo association resource khi bản thân quan hệ có thuộc tính, trạng thái, danh tính hoặc thao tác riêng. Với Spring HATEOAS, assembler tạo EntityModel và thêm link bằng linkTo(methodOn(...)); controller hoặc collection assembler bổ sung link theo ngữ cảnh collection.
+Use links when related resources have independent lifecycles or need separate access. Use embedded projections when clients need a small slice of data alongside the parent resource. Create an association resource when the relationship itself has attributes, state, identity, or dedicated operations. With Spring HATEOAS, assemblers build EntityModel instances and add links with linkTo(methodOn(...)); controllers or collection assemblers add links for collection context.
 
-Giữ relation ổn định, tránh nhúng toàn bộ object graph, xác minh quyền và aggregate boundary ở service, đồng thời kiểm thử link ở cả resource cha, resource con và collection. Hypermedia giúp client điều hướng theo ý nghĩa của quan hệ thay vì phải tự suy đoán cấu trúc URI.
+Keep relations stable, avoid embedding entire object graphs, enforce permissions and aggregate boundaries in services, and test links across parent resources, child resources, and collections. Hypermedia lets clients navigate by relationship semantics rather than guessing URI structures.

@@ -1,46 +1,46 @@
-# Truyền filter an toàn
+# Passing Filters Safely
 
-## Mục tiêu
+## Objectives
 
-API tìm kiếm thường nhận các điều kiện lọc từ query string, ví dụ trạng thái đơn hàng, tên khách hàng hoặc khoảng tổng tiền. Những giá trị này đến từ client nên phải được xem là dữ liệu không đáng tin cậy. Nếu ghép trực tiếp chúng vào JPQL, SQL, tên thuộc tính hoặc biểu thức sắp xếp, ứng dụng có thể gặp injection, truy vấn ngoài dự kiến hoặc lộ dữ liệu không thuộc phạm vi người dùng.
+Search APIs typically receive filter conditions from the query string, such as order status, customer name, or total amount range. Because these values come from clients, they must be treated as untrusted input. Concatenating them directly into JPQL, SQL, property names, or sort expressions exposes the application to injection, unintended queries, or leaking out-of-scope data.
 
-Trong Spring HATEOAS, filter còn liên quan tới phân trang và điều hướng: các link next, prev và self cần giữ đúng điều kiện tìm kiếm để client tiếp tục duyệt cùng một tập kết quả.
+In Spring HATEOAS, filters also interact with pagination and navigation: `next`, `prev`, and `self` links must preserve the active search criteria so clients keep browsing the same result set.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế filter DTO có kiểu dữ liệu và validation rõ ràng.
-- Phân biệt giá trị filter với tên field, operator và sort property.
-- Dùng Spring Data JPA Specification và Criteria API để tạo điều kiện có tham số.
-- Allowlist các field, operator và thuộc tính sort mà API cho phép.
-- Xử lý ký tự wildcard trong tìm kiếm LIKE.
-- Kết hợp filter với Pageable, PagedResourcesAssembler và HAL links.
-- Kiểm thử filter hợp lệ, filter không hợp lệ và các đầu vào có dấu hiệu injection.
+- Design a filter DTO with explicit types and validation.
+- Distinguish filter values from field names, operators, and sort properties.
+- Use Spring Data JPA `Specification` and the Criteria API to build parameterized predicates.
+- Allowlist the fields, operators, and sort properties permitted by the API.
+- Handle wildcard characters in `LIKE` searches.
+- Combine filters with `Pageable`, `PagedResourcesAssembler`, and HAL links.
+- Test valid filters, invalid filters, and injection-like inputs.
 
-## Vì sao phải truyền filter an toàn?
+## Why Must Filters Be Passed Safely?
 
-Giả sử client gọi:
+Suppose a client sends:
 
 ~~~http
 GET /api/orders?status=PAID&customerName=An&minTotal=100000
 Accept: application/hal+json
 ~~~
 
-Server cần tìm các đơn hàng đã thanh toán, có tên khách hàng chứa “An” và tổng tiền từ 100.000 trở lên. Các giá trị PAID, An và 100000 là dữ liệu đầu vào. Chúng không được phép quyết định tùy ý cấu trúc câu truy vấn.
+The server needs to find paid orders whose customer name contains "An" and whose total is at least 100,000. The values `PAID`, `An`, and `100000` are data inputs. They must never arbitrarily dictate query structure.
 
-Có hai loại đầu vào cần phân biệt:
+Distinguish between two kinds of input:
 
-| Loại đầu vào | Ví dụ | Cách kiểm soát |
+| Input kind | Example | How to control |
 |---|---|---|
-| Giá trị dữ liệu | PAID, An, 100000 | Bind parameter, kiểm tra kiểu, độ dài và miền giá trị. |
-| Cấu trúc truy vấn | status, totalAmount, contains, desc | Chọn từ allowlist do server định nghĩa. |
+| Data values | PAID, An, 100000 | Bind parameters, validate type, length, and value range. |
+| Query structure | status, totalAmount, contains, desc | Select from a server-defined allowlist. |
 
-Prepared statement hoặc Criteria API bảo vệ giá trị dữ liệu khỏi bị diễn giải thành cú pháp SQL. Chúng không tự biến một tên thuộc tính hoặc toán tử tùy ý thành hợp lệ. Vì vậy, filter an toàn cần cả hai lớp: bind giá trị và giới hạn cấu trúc truy vấn.
+Prepared statements or the Criteria API protect data values from being interpreted as SQL syntax. They do not automatically make an arbitrary property name or operator valid. Safe filtering therefore requires both layers: binding values and restricting query structure.
 
-Không nhận nguyên chuỗi where, tên cột SQL, JPQL fragment hoặc biểu thức Sort do client gửi rồi nối vào câu truy vấn. Hợp đồng API nên công bố một tập filter có ý nghĩa nghiệp vụ, không công bố ngôn ngữ truy vấn nội bộ của database.
+Never accept raw `where` clauses, SQL column names, JPQL fragments, or `Sort` expressions from clients and concatenate them into queries. The API contract should expose business-level filters, not the database's internal query language.
 
-## Dùng filter DTO có kiểu
+## Using a Typed Filter DTO
 
-Với một endpoint tìm kiếm đơn hàng, hãy định nghĩa các filter được hỗ trợ bằng một request model riêng:
+For an order search endpoint, define supported filters in a dedicated request model:
 
 ~~~java
 import java.math.BigDecimal;
@@ -55,7 +55,7 @@ public record OrderFilter(
         @DecimalMin("0.00") BigDecimal minTotal,
         @DecimalMin("0.00") BigDecimal maxTotal) {
 
-    @AssertTrue(message = "minTotal phải nhỏ hơn hoặc bằng maxTotal")
+    @AssertTrue(message = "minTotal must be less than or equal to maxTotal")
     public boolean isTotalRangeValid() {
         return minTotal == null
                 || maxTotal == null
@@ -64,14 +64,14 @@ public record OrderFilter(
 }
 ~~~
 
-Các trường có ý nghĩa rõ ràng:
+Each field has a clear purpose:
 
-- status là enum, nên client chỉ có thể truyền một trạng thái được khai báo.
-- customerName có giới hạn độ dài để tránh chuỗi tìm kiếm quá lớn.
-- minTotal và maxTotal là BigDecimal, phù hợp với giá trị tiền tệ.
-- isTotalRangeValid() kiểm tra quan hệ giữa hai giá trị, không chỉ kiểm tra từng trường độc lập.
+- `status` is an enum, so clients can only pass declared statuses.
+- `customerName` has a length limit to prevent oversized search strings.
+- `minTotal` and `maxTotal` are `BigDecimal`, suitable for monetary amounts.
+- `isTotalRangeValid()` validates the relationship between the two bounds rather than checking each field in isolation.
 
-Controller nhận filter qua @ModelAttribute:
+The controller receives the filter via `@ModelAttribute`:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -103,13 +103,13 @@ class OrderController {
 }
 ~~~
 
-Spring MVC bind query parameters vào các property của filter DTO và Pageable. Khi dùng @Valid, dữ liệu không hợp lệ được đưa vào luồng xử lý lỗi binding/validation của Spring MVC; API nên chuẩn hóa các lỗi này thành response 400 có thông báo phù hợp.
+Spring MVC binds query parameters into the properties of the filter DTO and `Pageable`. With `@Valid`, invalid input enters Spring MVC's binding/validation error flow; the API should normalize these errors into `400` responses with clear messages.
 
-Filter DTO giới hạn bề mặt đầu vào. Client chỉ có thể gửi những điều kiện mà model công bố, còn server quyết định mỗi điều kiện được chuyển thành predicate như thế nào. Không dùng entity JPA làm filter object vì entity có thể chứa nhiều property nội bộ không thuộc hợp đồng tìm kiếm.
+A filter DTO bounds the input surface. Clients can only send conditions advertised by the model, while the server controls how each condition becomes a predicate. Never use a JPA entity as a filter object because entities can contain internal properties that do not belong to the search contract.
 
-## Tạo predicate an toàn bằng Specification
+## Building Safe Predicates with Specification
 
-Spring Data JPA cung cấp Specification<T> để xây điều kiện truy vấn bằng Criteria API. Các giá trị filter được truyền vào các hàm của CriteriaBuilder, thay vì nối chuỗi SQL:
+Spring Data JPA provides `Specification<T>` to construct query conditions using the Criteria API. Filter values are passed into `CriteriaBuilder` methods instead of being concatenated into SQL strings:
 
 ~~~java
 import java.math.BigDecimal;
@@ -168,9 +168,9 @@ final class OrderSpecifications {
 }
 ~~~
 
-Mỗi specification chỉ tạo một predicate. Khi tên khách hàng không được cung cấp, predicate cb.conjunction() tương đương điều kiện đúng và không lọc theo tên. Khi có tên, giá trị được chuyển thành pattern và truyền vào CriteriaBuilder.like(...) cùng ký tự escape.
+Each specification builds a single predicate. When `customerName` is absent, `cb.conjunction()` evaluates to an always-true predicate and does not filter by name. When present, the value is turned into a pattern and passed to `CriteriaBuilder.like(...)` along with an escape character.
 
-Service kết hợp các điều kiện:
+The service combines the conditions:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -206,7 +206,7 @@ class OrderService {
 }
 ~~~
 
-Repository cần hỗ trợ JpaSpecificationExecutor:
+The repository must support `JpaSpecificationExecutor`:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -218,28 +218,28 @@ interface OrderRepository
 }
 ~~~
 
-Specification sử dụng Criteria API để tạo truy vấn có tham số. Giá trị như tên khách hàng hoặc số tiền được xử lý như dữ liệu, không trở thành cú pháp truy vấn. Tên property trong ví dụ (status, customerName, totalAmount) là chuỗi do server viết cố định trong code; tuyệt đối không thay chúng bằng tên field nhận trực tiếp từ request.
+`Specification` uses the Criteria API to produce parameterized queries. Values such as customer name or amount are treated as data, never as query syntax. The property names in the example (`status`, `customerName`, `totalAmount`) are server-hardcoded constants; never replace them with raw field names received directly from requests.
 
-## Xử lý wildcard trong LIKE
+## Handling Wildcards in LIKE
 
-Bind parameter ngăn chuỗi tìm kiếm trở thành SQL syntax, nhưng ký tự % và _ vẫn có ý nghĩa wildcard trong biểu thức LIKE:
+Parameter binding prevents search strings from becoming SQL syntax, yet `%` and `_` still act as wildcards inside `LIKE` expressions:
 
-- % khớp với không hoặc nhiều ký tự.
-- _ khớp với đúng một ký tự.
+- `%` matches zero or more characters.
+- `_` matches a single character.
 
-Nếu người dùng tìm tên An_, có thể họ muốn tìm đúng chuỗi chứa dấu gạch dưới, không phải dùng _ như wildcard. Hàm escapeLike(...) ở ví dụ trước escape các ký tự backslash, % và _, sau đó CriteriaBuilder nhận ký tự escape backslash.
+If a user searches for `An_`, they likely want the literal string containing an underscore rather than using `_` as a wildcard. `escapeLike(...)` in the previous example escapes backslash, `%`, and `_`, and then `CriteriaBuilder` receives the backslash escape character.
 
-Nếu sản phẩm chủ ý cung cấp wildcard search, hãy công bố rõ cú pháp và giới hạn độ phức tạp. Không vô tình để ký tự wildcard mở rộng phạm vi tìm kiếm, làm truy vấn tốn kém hoặc khiến kết quả khác điều người dùng mong đợi.
+If your product intentionally offers wildcard search, document the syntax clearly and bound query complexity. Do not accidentally let wildcard characters widen search scope, trigger expensive scans, or return unexpected matches.
 
-## Allowlist field và operator
+## Allowlisting Fields and Operators
 
-Một API filter tổng quát đôi khi nhận dạng:
+A generic filter API sometimes accepts a form such as:
 
 ~~~http
 GET /api/orders?field=totalAmount&operator=gte&value=100000
 ~~~
 
-Thiết kế này linh hoạt hơn DTO cố định, nhưng field và operator là dữ liệu cấu trúc truy vấn. Không truyền trực tiếp chúng vào root.get(field), JpaSort.unsafe(...), JPQL hoặc SQL. Hãy chuyển chúng qua allowlist:
+This design is more flexible than a fixed DTO, but `field` and `operator` represent query structure. Never pass them straight into `root.get(field)`, `JpaSort.unsafe(...)`, JPQL, or SQL. Map them through an allowlist:
 
 ~~~java
 enum OrderFilterField {
@@ -257,32 +257,32 @@ enum FilterOperator {
 }
 ~~~
 
-Tiếp theo, định nghĩa các cặp field/operator được hỗ trợ. Ví dụ:
+Next, define supported field/operator pairs. Example:
 
-| Field | Operator được phép | Kiểu value |
+| Field | Allowed operators | Value type |
 |---|---|---|
 | STATUS | EQ | OrderStatus |
-| CREATED_AT | GTE, LTE | LocalDate hoặc Instant theo hợp đồng |
+| CREATED_AT | GTE, LTE | LocalDate or Instant per contract |
 | TOTAL_AMOUNT | EQ, GTE, LTE | BigDecimal |
-| CUSTOMER_NAME | CONTAINS | Chuỗi có giới hạn độ dài |
+| CUSTOMER_NAME | CONTAINS | Length-bounded string |
 
-Server phải kiểm tra cả field, operator và kiểu value. Không phải operator nào cũng có nghĩa với mọi field; ví dụ CONTAINS không phù hợp với số tiền, còn GTE không phù hợp với trạng thái enum.
+The server must validate the field, the operator, and the value type. Not every operator makes sense on every field; for example, `CONTAINS` does not fit monetary amounts, and `GTE` does not fit status enums.
 
-Nếu field hoặc operator không nằm trong allowlist, trả 400 Bad Request với lỗi đầu vào rõ ràng. Không âm thầm bỏ qua filter sai vì client có thể tưởng rằng điều kiện đã được áp dụng và nhận kết quả rộng hơn dự kiến.
+If a field or operator is outside the allowlist, return `400 Bad Request` with a clear input error. Do not silently ignore invalid filters, as clients may assume the condition was applied and receive a broader result set than expected.
 
-Với phần lớn API nghiệp vụ, một filter DTO có kiểu như OrderFilter dễ kiểm tra và tài liệu hóa hơn một query language tự thiết kế. Chỉ xây filter tổng quát khi sản phẩm thực sự cần khả năng kết hợp điều kiện linh hoạt.
+For most business APIs, a typed filter DTO like `OrderFilter` is easier to validate and document than a custom query language. Build a generic filter only when the product genuinely needs flexible condition composition.
 
-## Truyền sort an toàn cùng Pageable
+## Passing Sort Safely with Pageable
 
-Sort cũng là dữ liệu do client cung cấp. Ví dụ:
+Sorting is also client-supplied input. Example:
 
 ~~~http
 GET /api/orders?sort=createdAt,desc
 ~~~
 
-Không cho phép client sắp xếp theo mọi property của entity. Một số property có thể nhạy cảm, không có index, gây join tốn kém hoặc không thuộc hợp đồng công khai.
+Do not let clients sort by arbitrary entity properties. Some properties may be sensitive, unindexed, cause expensive joins, or sit outside the public contract.
 
-Hãy kiểm tra từng sort property bằng allowlist trước khi đưa Pageable xuống repository:
+Validate each sort property against an allowlist before passing `Pageable` to the repository:
 
 ~~~java
 import java.util.Set;
@@ -305,29 +305,29 @@ final class OrderSortPolicy {
             if (!ALLOWED_PROPERTIES.contains(order.getProperty())) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "Thuộc tính sort không được hỗ trợ");
+                        "Unsupported sort property");
             }
         }
     }
 }
 ~~~
 
-Service gọi OrderSortPolicy.validate(pageable) trước khi truy vấn. Sort.Direction được Spring phân giải thành ASC hoặc DESC; property vẫn cần allowlist. Nếu API muốn tên sort thân thiện hơn tên property persistence, dùng map từ alias công khai sang property cố định ở server.
+The service calls `OrderSortPolicy.validate(pageable)` before executing the query. `Sort.Direction` is resolved by Spring to `ASC` or `DESC`; properties still require an allowlist. If the API wants friendlier sort names than persistence property names, map public aliases to fixed server-side properties.
 
-Tránh JpaSort.unsafe(...) với dữ liệu request. API này cho phép biểu thức sort không được kiểm tra theo cách thông thường; chỉ dùng biểu thức cố định do server kiểm soát khi thực sự cần.
+Avoid `JpaSort.unsafe(...)` with request input. That API permits sort expressions that bypass normal checks; only use it for fixed server-controlled expressions when truly necessary.
 
-Ngoài sort allowlist, hãy giới hạn page size ở resolver:
+In addition to a sort allowlist, cap page size on the resolver:
 
 ~~~properties
 spring.data.web.pageable.default-page-size=20
 spring.data.web.pageable.max-page-size=100
 ~~~
 
-Filter có giới hạn độ dài, sort có allowlist và page size có max giúp giới hạn chi phí của một request tìm kiếm.
+Length-bounded filters, a sort allowlist, and a maximum page size bound the cost of any search request.
 
-## Kết hợp filter với PagedResourcesAssembler
+## Combining Filters with PagedResourcesAssembler
 
-Controller có thể nhận filter và Pageable cùng lúc. Service tạo Page<Order> từ predicate đã kiểm tra; PagedResourcesAssembler chuyển kết quả thành PagedModel:
+The controller can accept both the filter and `Pageable`. The service produces a `Page<Order>` from validated predicates, and `PagedResourcesAssembler` converts the result into a `PagedModel`:
 
 ~~~java
 @GetMapping("/api/orders")
@@ -341,22 +341,22 @@ PagedModel<EntityModel<OrderResponse>> search(
 }
 ~~~
 
-Response HAL chứa các item đã được assembler chuyển đổi, page metadata và các links điều hướng. Ví dụ request:
+The HAL response contains assembled items, page metadata, and navigation links. Request example:
 
 ~~~http
 GET /api/orders?status=PAID&customerName=An&minTotal=100000&page=0&size=20&sort=createdAt,desc
 Accept: application/hal+json
 ~~~
 
-Các links self, next, prev và last cần giữ các filter hiện tại cùng size và sort. PagedResourcesAssembler tạo links dựa trên request hiện tại và Pageable; hãy kiểm thử href thực tế để xác nhận các query parameters nghiệp vụ được giữ lại trong cấu hình ứng dụng.
+`self`, `next`, `prev`, and `last` links must preserve active filters alongside `size` and `sort`. `PagedResourcesAssembler` builds links from the current request and `Pageable`; test actual hrefs to confirm business query parameters are retained under your application's configuration.
 
-Khi tự tạo link tìm kiếm hoặc link template, dùng URI builder và truyền từng query parameter đã được xác thực. Không nối chuỗi query bằng tay vì dấu cách, dấu &, dấu % hoặc ký tự Unicode có thể bị diễn giải sai khi tạo URI.
+When building search links or link templates manually, use a URI builder and pass each validated query parameter individually. Never concatenate query strings by hand, as spaces, `&`, `%`, or Unicode characters can be misinterpreted during URI construction.
 
-Client nên theo href trong relation next thay vì tự tăng page và ghép lại toàn bộ filter. Server là nơi quyết định cách duy trì các tham số tìm kiếm trong links hypermedia.
+Clients should follow the `href` in the `next` relation instead of incrementing `page` and reassembling every filter themselves. The server controls how search parameters are preserved across hypermedia links.
 
-## Filter không thay thế authorization
+## Filters Do Not Replace Authorization
 
-Filter quyết định tập kết quả theo điều kiện tìm kiếm, nhưng không phải ranh giới bảo mật. Ví dụ, người dùng có thể gửi customerId của khách hàng khác hoặc bỏ hẳn filter tenant. Server phải giới hạn truy vấn theo danh tính và quyền của request:
+Filters determine the result set based on search criteria, not security boundaries. For instance, a user could send another customer's `customerId` or omit a `tenant` filter altogether. The server must constrain queries based on the caller's identity and permissions:
 
 ~~~java
 Specification<Order> specification =
@@ -367,13 +367,13 @@ Specification<Order> specification =
                         cb.equal(root.get("tenantId"), currentTenantId));
 ~~~
 
-currentTenantId phải được lấy từ security context hoặc thành phần đáng tin cậy phía server, không lấy nguyên giá trị tenant do client gửi. Nếu người dùng không có quyền truy cập một đơn hàng, không được để một filter khác làm lộ đơn hàng đó.
+`currentTenantId` must be obtained from the security context or a trusted server-side component, never taken directly from a client-supplied tenant parameter. If a user is not allowed to access an order, no combination of other filters may expose that order.
 
-Chỉ đưa vào DTO những filter được phép công khai. Không cho client lọc theo các trường như internalNote, passwordHash, accessToken hoặc thông tin nội bộ khác. Thông báo lỗi cũng không nên tiết lộ tên bảng, cột, câu SQL hay stack trace.
+Include only publicly allowed filters in the DTO. Never let clients filter on fields like `internalNote`, `passwordHash`, `accessToken`, or other internal attributes. Error messages must also never disclose table names, column names, SQL statements, or stack traces.
 
-## Kiểm thử filter an toàn
+## Testing Safe Filtering
 
-MockMvc có thể kiểm tra request hợp lệ được áp dụng đúng và response vẫn chứa links phân trang:
+MockMvc can verify that valid requests are applied properly and that responses retain pagination links:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -395,43 +395,43 @@ mockMvc.perform(get("/api/orders")
         .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Các trường hợp cần có:
+Cases to cover:
 
-- Status không thuộc enum hoặc số tiền không parse được trả 400.
-- minTotal lớn hơn maxTotal bị từ chối.
-- Chuỗi tìm kiếm dài hơn giới hạn bị từ chối.
-- Sort property không nằm trong allowlist trả 400.
-- Field/operator không được hỗ trợ trong filter tổng quát trả 400.
-- Giá trị giống chuỗi SQL injection được xem như dữ liệu literal và không làm thay đổi cấu trúc truy vấn.
-- %, _ và ký tự escape trong tìm kiếm được xử lý đúng với quy tắc LIKE đã công bố.
-- Filter theo tenant không thể đọc dữ liệu của tenant khác.
-- Link next giữ filter, sort và size; chỉ page thay đổi.
-- Page size vượt giới hạn được xử lý theo chính sách resolver.
+- Non-enum status or unparseable monetary amount returns 400.
+- `minTotal` greater than `maxTotal` is rejected.
+- Search strings exceeding the length limit are rejected.
+- Sort properties outside the allowlist return 400.
+- Unsupported fields or operators in generic filters return 400.
+- SQL-injection-like values are treated as literal data and do not alter query structure.
+- `%`, `_`, and escape characters in searches follow documented `LIKE` rules.
+- Tenant-scoped filters cannot read another tenant's data.
+- `next` links preserve filters, sort, and size; only `page` changes.
+- Page sizes exceeding the limit follow the resolver policy.
 
-Đối với kiểm thử injection, đừng chỉ khẳng định request trả 200. Hãy xác minh kết quả chỉ chứa những bản ghi khớp literal, không có dữ liệu ngoài phạm vi và không làm thay đổi cấu trúc truy vấn. Có thể dùng integration test với database test để kiểm tra predicate thực tế.
+For injection tests, do not assert only HTTP 200. Verify that results include only literal matches, contain no out-of-scope data, and leave query structure unchanged. Use integration tests against a test database to verify the actual predicates.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-- **Nối chuỗi filter vào SQL/JPQL:** dùng bind parameter hoặc Criteria API; không ghép giá trị client vào query string.
-- **Cho client gửi tên cột tùy ý:** allowlist field và ánh xạ alias sang property cố định.
-- **Cho client gửi operator tùy ý:** kiểm tra cặp field/operator và kiểu value được phép.
-- **Dùng sort property trực tiếp mà không kiểm tra:** giới hạn sort bằng allowlist; tránh JpaSort.unsafe với input client.
-- **Quên wildcard LIKE:** %, _ vẫn có ngữ nghĩa wildcard dù value đã được bind. Escape nếu API tìm kiếm literal.
-- **Không giới hạn kích thước filter:** giới hạn độ dài chuỗi, số lượng điều kiện, khoảng thời gian và page size.
-- **Bỏ qua lỗi filter không hợp lệ:** trả 400 thay vì âm thầm bỏ điều kiện và trả tập dữ liệu rộng hơn.
-- **Coi filter là authorization:** luôn thêm điều kiện tenant/quyền từ ngữ cảnh server đáng tin cậy.
-- **Làm mất filter trong page links:** kiểm thử href next và prev với các query parameters thực tế.
-- **Tự nối URL:** dùng URI builder để encode query values chính xác.
+- **Concatenating filters into SQL/JPQL:** use parameter binding or the Criteria API; never interpolate client values into query strings.
+- **Letting clients send arbitrary column names:** allowlist fields and map aliases to fixed properties.
+- **Letting clients send arbitrary operators:** validate allowed field/operator pairs and value types.
+- **Using sort properties without validation:** restrict sorting with an allowlist; avoid `JpaSort.unsafe` with client input.
+- **Forgetting LIKE wildcards:** `%` and `_` remain wildcards even when values are bound. Escape them if the API performs literal matching.
+- **Not bounding filter size:** limit string length, condition count, date range span, and page size.
+- **Ignoring invalid filters:** return 400 instead of silently dropping conditions and returning a wider dataset.
+- **Treating filters as authorization:** always add tenant/permission predicates from a trusted server-side context.
+- **Dropping filters in page links:** test `next` and `prev` hrefs with realistic query parameters.
+- **Concatenating URLs manually:** use URI builders to encode query values properly.
 
-## Quy trình truyền filter an toàn
+## Workflow for Passing Filters Safely
 
-1. Xác định những điều kiện tìm kiếm thực sự thuộc hợp đồng API.
-2. Tạo filter DTO có kiểu, giới hạn độ dài và validation liên trường.
-3. Bind giá trị bằng repository parameters hoặc Criteria API; không nối chuỗi SQL/JPQL.
-4. Allowlist field, operator và sort property; từ chối cấu trúc truy vấn không hỗ trợ.
-5. Escape wildcard LIKE nếu tìm kiếm cần khớp literal.
-6. Áp dụng tenant scope và authorization từ security context phía server.
-7. Kết hợp filter với Pageable và PagedResourcesAssembler để tạo PagedModel.
-8. Kiểm thử input không hợp lệ, injection-like values, tenant boundary và filter preservation trong HAL links.
+1. Identify the search criteria that genuinely belong to the API contract.
+2. Create a typed filter DTO with length bounds and cross-field validation.
+3. Bind values via repository parameters or the Criteria API; never concatenate SQL/JPQL strings.
+4. Allowlist fields, operators, and sort properties; reject unsupported query structures.
+5. Escape `LIKE` wildcards when searches must match literals.
+6. Apply tenant scope and authorization from the server-side security context.
+7. Combine filters with `Pageable` and `PagedResourcesAssembler` to build `PagedModel`.
+8. Test invalid inputs, injection-like values, tenant boundaries, and filter preservation in HAL links.
 
-Truyền filter an toàn nghĩa là client được chọn giá trị trong phạm vi hợp đồng mà server công bố, còn server giữ quyền kiểm soát cấu trúc truy vấn và phạm vi dữ liệu. Khi filter DTO, Criteria API, allowlist và HAL pagination links được thiết kế nhất quán, API vừa dễ khám phá vừa hạn chế injection, truy vấn tốn kém và rò rỉ dữ liệu.
+Passing filters safely means clients choose values within the contract advertised by the server, while the server retains control over query structure and data scope. When filter DTOs, the Criteria API, allowlists, and HAL pagination links are designed consistently, the API remains discoverable while mitigating injection, expensive queries, and data leaks.

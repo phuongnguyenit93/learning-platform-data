@@ -1,14 +1,14 @@
-# API root resource trong Spring HATEOAS
+# API Root Resource in Spring HATEOAS
 
-API root resource là điểm vào ban đầu của một Web API. Client gửi request đến URI gốc đã được cấu hình hoặc được cung cấp khi tích hợp, nhận một representation chứa các liên kết tới collection và khả năng mà API công bố, rồi tiếp tục điều hướng bằng những link đó. Với Spring HATEOAS, API root thường được biểu diễn bằng một model chỉ chứa links, được tạo từ mapping của các controller và serialize thành HAL JSON.
+An API root resource is the initial entry point of a Web API. A client sends a request to a configured root URI—or one provided during integration—receives a representation containing links to the collections and capabilities the API advertises, and continues navigating via those links. In Spring HATEOAS, an API root is typically represented as a model containing only links, built from controller mappings and serialized as HAL JSON.
 
-Ví dụ, client bắt đầu tại `https://api.example.com/api`. Response root công bố link tới orders, customers, search và profile. Client có thể khám phá tài nguyên cần dùng mà không phải tự ghép các đường dẫn `/api/orders` hoặc `/api/customers`.
+For example, the client starts at `https://api.example.com/api`. The root response advertises links to orders, customers, search, and profile. The client can discover the resources it needs without manually constructing `/api/orders` or `/api/customers` paths.
 
-## 1. API root resource là gì?
+## 1. What Is an API Root Resource?
 
-API root resource là một resource HTTP đại diện cho điểm vào của một API hoặc một phiên bản API. Nó thường không chứa toàn bộ dữ liệu nghiệp vụ. Representation của nó chủ yếu công bố các link dẫn tới những resource khác.
+An API root resource is an HTTP resource representing the entry point of an API or an API version. It normally does not contain full domain data. Its representation primarily advertises links leading to other resources.
 
-Ví dụ HAL JSON tối giản:
+Minimal HAL JSON example:
 
 ~~~json
 {
@@ -26,27 +26,27 @@ Ví dụ HAL JSON tối giản:
 }
 ~~~
 
-Trong ví dụ, `/api` là URI của root resource. Hai link còn lại dẫn tới collection resource. Client có thể bắt đầu từ root rồi chọn link theo relation phù hợp với tác vụ.
+In this example, `/api` is the URI of the root resource. The other two links point to collection resources. The client can start from the root and select a link by the relation matching its task.
 
-API root có ba vai trò chính:
+An API root has three primary roles:
 
-- Cung cấp một điểm bắt đầu ổn định cho client.
-- Công bố những khả năng và tài nguyên mà server muốn client khám phá.
-- Giảm sự phụ thuộc của client vào cấu trúc URL nội bộ của server.
+- Provide a stable starting point for clients.
+- Advertise the capabilities and resources the server wants clients to discover.
+- Reduce client coupling to the server's internal URL structure.
 
-API root không phải trang HTML index và cũng không nhất thiết là endpoint trả về danh sách mọi bản ghi. Nó là một representation hypermedia có thể được máy khách đọc và điều hướng.
+The API root is not an HTML index page, nor is it necessarily an endpoint returning a list of every record. It is a hypermedia representation that clients can read and navigate programmatically.
 
-## 2. Phân biệt API root, collection resource và item resource
+## 2. Distinguishing API Root, Collection Resource, and Item Resource
 
-Ba loại resource thường xuất hiện trong một API:
+Three kinds of resources commonly appear in an API:
 
-| Resource | Ví dụ URI | Vai trò |
+| Resource | Example URI | Role |
 |---|---|---|
-| API root | `/api` | Điểm bắt đầu và công bố các khả năng cấp cao |
-| Collection | `/api/orders` | Truy cập, tìm kiếm hoặc duyệt tập đơn hàng |
-| Item | `/api/orders/42` | Truy cập một đơn hàng cụ thể |
+| API root | `/api` | Starting point that advertises top-level capabilities |
+| Collection | `/api/orders` | Access, search, or browse the set of orders |
+| Item | `/api/orders/42` | Access a specific order |
 
-Một luồng điều hướng điển hình:
+A typical navigation flow:
 
 ~~~text
 GET /api
@@ -55,60 +55,60 @@ GET /api
    v
 GET /api/orders
    |
-   | rel="self" của một phần tử
+   | item's rel="self"
    v
 GET /api/orders/42
 ~~~
 
-Mỗi resource có contract và link phù hợp với phạm vi của nó. API root có thể dẫn tới collection; collection có thể dẫn tới item, search và các trang tiếp theo; item có thể dẫn tới customer, payment hoặc các thao tác khả dụng.
+Each resource has a contract and links suited to its scope. The API root can point to collections; collections can point to items, search, and subsequent pages; items can point to customers, payments, or available actions.
 
-Không nên đưa toàn bộ đơn hàng vào API root. Cách đó làm response root tăng theo dữ liệu và biến entry point thành một collection lớn khó phân trang, cache và tiến hóa.
+Avoid placing all orders directly in the API root. Doing so causes the root response to grow with the data and turns the entry point into a large collection that is hard to paginate, cache, and evolve.
 
-## 3. API root có bắt buộc trong REST không?
+## 3. Is an API Root Mandatory in REST?
 
-REST yêu cầu client có một điểm bắt đầu được biết trước, nhưng không bắt buộc mọi API phải dùng một endpoint cụ thể tên là `/` hoặc `/api`. Điểm bắt đầu có thể được cung cấp qua cấu hình, tài liệu tích hợp, DNS, một trang đăng ký dịch vụ hoặc một cơ chế bootstrap khác.
+REST requires clients to have a known starting point, but it does not mandate that every API use a specific endpoint named `/` or `/api`. The starting point can be provided through configuration, integration docs, DNS, a service registry, or another bootstrapping mechanism.
 
-Trong API dùng hypermedia, một API root resource là cách thực tế để cung cấp điểm vào và công bố các quan hệ tiếp theo. Nó giúp client giảm việc hard-code URI của từng endpoint.
+In a hypermedia-driven API, an API root resource is a practical way to provide an entry point and advertise downstream relationships. It helps clients avoid hardcoding individual endpoint URIs.
 
-Một API nhỏ chỉ phục vụ một thao tác có thể không cần root resource riêng. Khi API có nhiều collection, search endpoint, profile hoặc nhiều phiên bản, root resource thường hữu ích hơn.
+A small API serving a single operation may not need a dedicated root resource. When an API has multiple collections, search endpoints, profiles, or versions, a root resource is usually more beneficial.
 
-Điều quan trọng là client biết URI entry point từ một nguồn đáng tin cậy. Sau request đầu tiên, các URI còn lại nên được khám phá từ representation và link relation.
+What matters is that clients obtain the entry point URI from a trusted source. After the first request, remaining URIs should be discovered from representations and link relations.
 
-## 4. Thiết kế nội dung của API root
+## 4. Designing the Content of an API Root
 
-Root resource nên công bố các link có ý nghĩa đối với client. Một số loại link thường gặp:
+The root resource should advertise links that are meaningful to clients. Common link types include:
 
-| Link relation | Mục đích |
+| Link relation | Purpose |
 |---|---|
-| `self` | URI của API root hiện tại |
-| Relation collection | Dẫn tới collection như orders hoặc customers |
-| `search` | Dẫn tới điểm tìm kiếm hoặc URI template tìm kiếm |
-| `profile` | Dẫn tới tài liệu mô tả semantics của representation |
-| `describedby` | Dẫn tới tài liệu mô tả API hoặc contract |
-| Relation phiên bản | Dẫn tới root của phiên bản API khác nếu có |
+| `self` | URI of the current API root |
+| Collection relation | Points to collections such as orders or customers |
+| `search` | Points to a search endpoint or search URI template |
+| `profile` | Points to documentation describing representation semantics |
+| `describedby` | Points to API or contract documentation |
+| Version relation | Points to the root of another API version, if any |
 
-Không cần công bố mọi endpoint nội bộ. Hãy công bố các khả năng mà client được phép sử dụng và cần biết để hoàn thành workflow.
+There is no need to expose every internal endpoint. Advertise the capabilities clients are allowed to use and need to know to complete their workflows.
 
-Root resource có thể thay đổi link tùy theo principal, tenant hoặc trạng thái hệ thống. Ví dụ người dùng không có quyền quản lý đơn hàng có thể không nhận link tới chức năng quản trị. Dù vậy, việc ẩn link không thay thế authorization ở endpoint đích.
+The root resource can vary links depending on the principal, tenant, or system state. For instance, a user without order-management permissions may not receive links to administrative functions. Even so, hiding a link does not replace authorization at the target endpoint.
 
-## 5. Chọn link relation cho collection
+## 5. Choosing Link Relations for Collections
 
-Link relation mô tả ý nghĩa của mối quan hệ giữa resource hiện tại và resource đích. Không nên dùng tên relation tùy tiện mà không có quy ước.
+A link relation describes the meaning of the relationship between the current resource and the target resource. Avoid picking arbitrary relation names without a convention.
 
-Với relation đã đăng ký trong IANA, dùng tên relation chuẩn. Với relation mở rộng của ứng dụng, có thể dùng URI relation ổn định, ví dụ:
+For relations registered with IANA, use standard relation names. For application extension relations, you can use stable URI relations, for example:
 
 ~~~text
 https://api.example.com/rels/orders
 https://api.example.com/rels/customers
 ~~~
 
-URI relation giúp tránh xung đột tên với relation chuẩn hoặc relation do thư viện khác định nghĩa. Tài liệu API nên giải thích ý nghĩa và cách client sử dụng từng relation mở rộng.
+URI relations prevent naming collisions with standard relations or relations defined by other libraries. API documentation should explain the meaning and how clients use each extension relation.
 
-Trong ví dụ dưới đây, relation orders và customers được biểu diễn bằng URI relation mở rộng. Nếu hệ thống dùng CURIE để rút gọn relation, cần công bố CURIE mapping trong representation theo định dạng hypermedia đang dùng.
+In the examples below, the orders and customers relations are represented as extension URI relations. If your system uses CURIEs to shorten relations, publish the CURIE mapping in the representation according to the hypermedia format in use.
 
-## 6. Tạo model dành cho API root
+## 6. Creating a Model for the API Root
 
-API root thường không cần payload domain. Có thể tạo một model nhỏ kế thừa `RepresentationModel` để chứa các link.
+An API root typically does not need a domain payload. You can create a small model extending `RepresentationModel` to hold links.
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -117,13 +117,13 @@ public class ApiRootModel extends RepresentationModel<ApiRootModel> {
 }
 ~~~
 
-Model không có field nghiệp vụ. Các link được thêm tại controller hoặc một thành phần chuyên trách xây dựng root links.
+The model has no business fields. Links are added in the controller or a dedicated component responsible for assembling root links.
 
-Cách này giữ rõ ý nghĩa: API root là một representation model có hypermedia controls. Nếu cần thêm metadata như tên API hoặc phiên bản hiển thị, có thể mở rộng model, nhưng không nên đưa thông tin cấu hình nội bộ hoặc secret vào response.
+This keeps the intent clear: the API root is a representation model carrying hypermedia controls. If you need metadata such as the API name or display version, you can extend the model, but avoid exposing internal configuration details or secrets in the response.
 
-## 7. Tạo API root controller bằng Spring MVC
+## 7. Creating an API Root Controller with Spring MVC
 
-Spring MVC controller có thể trả về `ApiRootModel`. Dùng `WebMvcLinkBuilder` và `methodOn` để lấy URI từ mapping của các controller đích.
+A Spring MVC controller can return `ApiRootModel`. Use `WebMvcLinkBuilder` and `methodOn` to derive URIs from the mappings of target controllers.
 
 ~~~java
 import org.springframework.hateoas.LinkRelation;
@@ -167,29 +167,29 @@ class ApiRootController {
 }
 ~~~
 
-Giả sử `OrderController` và `CustomerController` có method `all()` ánh xạ tới collection tương ứng. Các controller này được Spring MVC quản lý độc lập; root controller chỉ tham chiếu method mapping để tạo link.
+Assume `OrderController` and `CustomerController` have `all()` methods mapped to their respective collections. These controllers are managed independently by Spring MVC; the root controller only references their method mappings to generate links.
 
-Những điểm cần chú ý:
+Key points to note:
 
-- `@RequestMapping("/api")` đặt root resource tại `/api`.
-- `@GetMapping` xử lý GET tới root path.
-- `produces` công bố HAL JSON cho endpoint.
-- `linkTo(methodOn(...))` tạo URI dựa trên controller mapping.
-- `withSelfRel()` tạo link `self`.
-- `LinkRelation.of(...)` tạo relation mở rộng có URI.
+- `@RequestMapping("/api")` places the root resource at `/api`.
+- `@GetMapping` handles GET requests to the root path.
+- `produces` advertises HAL JSON for the endpoint.
+- `linkTo(methodOn(...))` generates URIs based on controller mappings.
+- `withSelfRel()` creates the `self` link.
+- `LinkRelation.of(...)` creates an extension relation with a URI.
 
-Trong dự án thực tế, đặt các relation URI trong hằng số hoặc một lớp định nghĩa relation dùng chung để tránh gõ lặp và sai khác giữa các assembler.
+In a real project, place relation URIs in constants or a shared relation definition class to avoid duplication and drift across assemblers.
 
-## 8. Representation HAL của API root
+## 8. HAL Representation of the API Root
 
-Khi client gửi:
+When a client sends:
 
 ~~~http
 GET /api HTTP/1.1
 Accept: application/hal+json
 ~~~
 
-Spring HATEOAS có thể serialize model thành HAL JSON:
+Spring HATEOAS can serialize the model into HAL JSON:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -212,13 +212,13 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Root response không cần `_embedded` nếu mục đích của nó chỉ là công bố link. Client có thể theo link orders hoặc customers để lấy collection representation.
+The root response does not need `_embedded` if its sole purpose is to advertise links. Clients can follow the orders or customers link to fetch the collection representation.
 
-Nếu API hỗ trợ nhiều media type, root endpoint cần khai báo và cấu hình media type phù hợp. Đừng trả body HAL nhưng công bố `Content-Type: application/json` nếu contract yêu cầu client hiểu HAL.
+If the API supports multiple media types, the root endpoint must declare and configure the appropriate media types. Do not return a HAL body while advertising `Content-Type: application/json` if the contract expects clients to understand HAL.
 
-## 9. Thêm search link và URI template
+## 9. Adding a Search Link and URI Template
 
-Root resource có thể công bố khả năng tìm kiếm collection. Với Spring HATEOAS, relation `search` có thể gắn vào một URI template liệt kê query variables.
+The root resource can advertise collection search capabilities. In Spring HATEOAS, the `search` relation can be attached to a URI template listing query variables.
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -235,7 +235,7 @@ Link searchLink = Link.of(
 model.add(searchLink);
 ~~~
 
-Trong HAL, link có thể được serialize như sau:
+In HAL, the link can be serialized as follows:
 
 ~~~json
 {
@@ -248,9 +248,9 @@ Trong HAL, link có thể được serialize như sau:
 }
 ~~~
 
-Client đọc danh sách biến từ template và cung cấp những điều kiện cần thiết. Nó không phải tự đoán tên query parameter hoặc ghép URL.
+Clients read the list of variables from the template and supply the needed criteria. They do not have to guess query parameter names or concatenate URLs manually.
 
-Trong ứng dụng thực tế, nên tạo URI template từ mapping controller thay vì lặp lại `/api/orders`:
+In a real application, build the URI template from the controller mapping instead of repeating `/api/orders`:
 
 ~~~java
 import java.net.URI;
@@ -273,11 +273,11 @@ UriTemplate template = UriTemplate.of(
 model.add(Link.of(template, IanaLinkRelations.SEARCH));
 ~~~
 
-Ví dụ giả định method `all()` trỏ tới collection `/api/orders`. Nếu collection mapping thay đổi, phần base URI được tạo lại từ controller mapping. Danh sách biến template vẫn phải đồng bộ với contract của search endpoint.
+This example assumes the `all()` method points to the `/api/orders` collection. If the collection mapping changes, the base URI is regenerated from the controller mapping. The template variable list must still stay in sync with the search endpoint contract.
 
-## 10. Thêm link profile và tài liệu
+## 10. Adding Profile and Documentation Links
 
-API root có thể dẫn tới tài liệu giải thích semantics của representation. Relation `profile` thường trỏ tới tài liệu profile; `describedby` có thể trỏ tới tài liệu mô tả contract hoặc API.
+The API root can point to documentation explaining representation semantics. The `profile` relation typically points to a profile document; `describedby` can point to API or contract documentation.
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -293,22 +293,22 @@ model.add(
 );
 ~~~
 
-Hai URI trên chỉ là ví dụ về địa chỉ tài liệu công khai. Trong ứng dụng thật, hãy dùng URI do tổ chức kiểm soát và duy trì ổn định.
+The two URIs above are only examples of public documentation addresses. In a real application, use URIs controlled by your organization and kept stable.
 
-Profile mô tả ý nghĩa hoặc ràng buộc bổ sung của representation. Tài liệu API có thể giải thích cách gọi endpoint, query parameter, lỗi và các relation mở rộng. Chúng bổ sung cho hypermedia link, không thay thế khả năng điều hướng.
+A profile describes additional semantics or constraints of a representation. API documentation can explain how to call endpoints, query parameters, errors, and extension relations. They complement hypermedia links rather than replacing navigation.
 
-## 11. Client điều hướng từ API root như thế nào?
+## 11. How Clients Navigate from the API Root
 
-Một hypermedia client có thể thực hiện quy trình:
+A hypermedia client can follow this flow:
 
-1. Nhận URI entry point từ cấu hình hoặc thông tin tích hợp.
-2. Gửi GET tới URI đó với `Accept` phù hợp.
-3. Đọc `_links` trong root representation.
-4. Tìm relation tương ứng với tác vụ, ví dụ relation orders.
-5. Theo `href` của link để truy cập collection.
-6. Từ collection, tiếp tục theo `self`, `next`, `search` hoặc link tới item.
+1. Obtain the entry point URI from configuration or integration metadata.
+2. Send a GET request to that URI with an appropriate `Accept` header.
+3. Read `_links` in the root representation.
+4. Look up the relation corresponding to the task, such as the orders relation.
+5. Follow the link's `href` to access the collection.
+6. From the collection, continue following `self`, `next`, `search`, or item links.
 
-Ví dụ logic client ở mức khái niệm:
+Conceptual client logic example:
 
 ~~~text
 entryUri = configuredApiEntryPoint
@@ -322,22 +322,22 @@ if nextLink exists:
     nextPage = GET(nextLink.href, Accept: application/hal+json)
 ~~~
 
-Client không cần biết collection được đặt tại `/api/orders` hay `/v2/sales`. Server có thể thay đổi route mà không làm hỏng client tuân thủ hypermedia, miễn là relation và semantics được duy trì.
+The client does not need to know whether the collection lives at `/api/orders` or `/v2/sales`. The server can change routes without breaking hypermedia-compliant clients, provided relations and semantics are preserved.
 
-Client nên bỏ qua relation không hiểu thay vì thất bại khi root bổ sung link mới. Điều này giúp API có thể mở rộng mà không buộc mọi client cập nhật đồng thời.
+Clients should ignore unrecognized relations rather than failing when the root adds new links. This lets the API evolve without forcing all clients to update simultaneously.
 
-## 12. Root resource và API versioning
+## 12. Root Resources and API Versioning
 
-Có thể tổ chức root resource riêng cho từng phiên bản:
+You can organize separate root resources per version:
 
 ~~~text
 /api/v1
 /api/v2
 ~~~
 
-Mỗi root công bố các collection và khả năng thuộc phiên bản đó. Một root cấp cao hơn cũng có thể công bố link tới các phiên bản được hỗ trợ.
+Each root advertises the collections and capabilities belonging to that version. A higher-level root can also advertise links to supported versions.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -355,85 +355,85 @@ Ví dụ:
 }
 ~~~
 
-`v1` và `v2` trong ví dụ là relation do API định nghĩa; cần mô tả trong tài liệu hoặc dùng URI relation mở rộng nếu muốn tránh tên ngắn không chuẩn.
+`v1` and `v2` in the example are API-defined relations; document them or use extension URI relations if you want to avoid non-standard short names.
 
-Khi thêm endpoint mới tương thích ngược, có thể thêm link relation mới vào root. Khi thay đổi semantics không tương thích, hãy cân nhắc một phiên bản root riêng thay vì âm thầm thay đổi ý nghĩa của relation cũ.
+When adding backward-compatible endpoints, you can add new link relations to the root. When making incompatible semantic changes, consider a separate root version instead of silently altering the meaning of an existing relation.
 
-Không nên dùng API root làm nơi công bố mọi chi tiết version nội bộ. Chỉ công bố phiên bản mà client có thể thực sự sử dụng.
+Avoid using the API root to expose every internal version detail. Only advertise versions that clients can actually use.
 
-## 13. Giữ link đúng khi chạy sau reverse proxy
+## 13. Keeping Links Accurate Behind a Reverse Proxy
 
-Trong môi trường production, ứng dụng có thể chạy sau gateway hoặc reverse proxy. Client truy cập:
+In production, the application may run behind a gateway or reverse proxy. Clients access:
 
 ~~~text
 https://api.example.com/platform/api
 ~~~
 
-nhưng ứng dụng phía sau proxy chỉ thấy:
+but the application behind the proxy only sees:
 
 ~~~text
 http://service-internal:8080/api
 ~~~
 
-Nếu forwarded headers không được xử lý, link được tạo từ request có thể chứa host, scheme hoặc prefix nội bộ. Client nhận link không thể truy cập từ bên ngoài.
+If forwarded headers are not processed, links generated from the request may contain the internal host, scheme, or prefix. Clients receive links that cannot be reached externally.
 
-Với Spring Boot servlet application, có thể cấu hình:
+For a Spring Boot servlet application, you can configure:
 
 ~~~properties
 server.forward-headers-strategy=framework
 ~~~
 
-Cấu hình này cho phép framework xử lý forwarded headers khi triển khai phù hợp. Reverse proxy phải gửi đúng `Forwarded` hoặc `X-Forwarded-*` headers và chỉ tin các header đến từ proxy được tin cậy. Proxy biên cần loại bỏ forwarded headers do client bên ngoài tự gửi trước khi thêm giá trị chính xác.
+This configuration lets the framework process forwarded headers when appropriately deployed. The reverse proxy must send accurate `Forwarded` or `X-Forwarded-*` headers, and only headers from trusted proxies should be trusted. Edge proxies must strip client-supplied forwarded headers before adding authoritative values.
 
-Sau khi cấu hình, kiểm thử API root qua đúng hostname và prefix bên ngoài. Đừng chỉ kiểm thử bằng localhost vì môi trường đó có thể không phản ánh URI mà client production nhìn thấy.
+After configuring, test the API root through the exact external hostname and prefix. Do not test only against localhost, because that environment may not reflect the URIs production clients observe.
 
-## 14. Root links và bảo mật
+## 14. Root Links and Security
 
-API root có thể được cá nhân hóa theo quyền truy cập hoặc trạng thái của người gọi.
+An API root can be tailored according to the caller's permissions or state.
 
-Ví dụ:
+For example:
 
-- Người mua có link tới collection đơn hàng của chính họ.
-- Nhân viên hỗ trợ có link tra cứu đơn hàng.
-- Quản trị viên có link tới chức năng quản trị.
-- Người chưa đăng nhập chỉ thấy link đăng nhập hoặc tài liệu công khai.
+- Buyers receive a link to their own orders collection.
+- Support staff receive an order lookup link.
+- Administrators receive a link to management functions.
+- Unauthenticated users see only a login link or public documentation links.
 
-Việc công bố link nên dựa trên quyền và capability thực tế. Tuy nhiên, không được xem việc ẩn link là cơ chế bảo mật duy nhất. Endpoint đích vẫn phải xác thực và kiểm tra quyền trên từng request.
+Advertising links should be based on actual permissions and capabilities. However, hiding links must never be treated as the sole security mechanism. Target endpoints must still authenticate and authorize every request.
 
-Không đưa thông tin bí mật, token hoặc dữ liệu nhạy cảm vào link. Query string có thể xuất hiện trong log và history.
+Do not place secrets, tokens, or sensitive data in links. Query strings can appear in logs and history.
 
-Nếu root response phụ thuộc người dùng, tenant hoặc quyền truy cập, cần thiết kế cache phù hợp. Tránh để cache dùng chung trả root links của người dùng này cho người dùng khác. Có thể dùng cache private hoặc policy không cache tùy mức độ nhạy cảm của response.
+If the root response depends on the user, tenant, or access rights, design caching accordingly. Avoid letting a shared cache serve one user's root links to another user. Use private caching or a no-cache policy depending on the sensitivity of the response.
 
-## 15. Caching API root
+## 15. Caching the API Root
 
-API root thường thay đổi ít hơn dữ liệu nghiệp vụ, vì vậy có thể cache trong một khoảng thời gian phù hợp. Tuy nhiên, chính sách cache phải xét tới:
+The API root usually changes less often than business data, so it can be cached for an appropriate duration. However, the caching policy must consider:
 
-- Link có thay đổi theo phiên bản hoặc rollout không.
-- Link có phụ thuộc authentication hoặc tenant không.
-- Response có khác nhau theo `Accept` hay không.
-- Gateway/CDN có phân biệt các biến thể response không.
+- Whether links change across versions or rollouts.
+- Whether links depend on authentication or tenant.
+- Whether the response varies by `Accept`.
+- Whether the gateway/CDN distinguishes response variants.
 
-Nếu response phụ thuộc media type, `Vary: Accept` có thể cần thiết để cache phân biệt representation HAL với các representation khác. Nếu root phụ thuộc người dùng, dùng cache policy riêng tư hoặc không cache ở shared cache.
+If the response depends on the media type, `Vary: Accept` may be necessary so caches distinguish HAL representations from other representations. If the root depends on the user, use a private cache policy or avoid caching in shared caches.
 
-Không đặt thời gian cache quá dài nếu root là nơi công bố các capability thay đổi theo feature flag hoặc trạng thái triển khai. Một client dùng root cũ có thể tiếp tục thấy link tới chức năng đã bị gỡ.
+Do not set overly long cache lifetimes if the root advertises capabilities controlled by feature flags or deployment state. A client using a stale root may keep seeing links to removed features.
 
-## 16. Xử lý root resource và lỗi HTTP
+## 16. Handling the Root Resource and HTTP Errors
 
-Root endpoint cần có hành vi rõ ràng khi client truy cập sai URI, không gửi media type được hỗ trợ hoặc chưa xác thực.
+The root endpoint should behave predictably when clients hit a wrong URI, omit a supported media type, or are unauthenticated.
 
-| Tình huống | Status thường gặp | Ý nghĩa |
+| Situation | Common status | Meaning |
 |---|---|---|
-| Root tồn tại và representation được tạo | `200 OK` | Client nhận được entry point |
-| Client gửi `Accept` không được hỗ trợ | `406 Not Acceptable` | Server không tạo được representation phù hợp |
-| Client chưa xác thực và root yêu cầu đăng nhập | `401 Unauthorized` | Cần cung cấp thông tin xác thực |
-| Client đã xác thực nhưng không được phép xem root | `403 Forbidden` | Không đủ quyền |
-| URI root không tồn tại | `404 Not Found` | Entry point không được triển khai tại URI đó |
+| Root exists and representation is built | `200 OK` | Client receives the entry point |
+| Client sends unsupported `Accept` | `406 Not Acceptable` | Server cannot produce a matching representation |
+| Client is unauthenticated and root requires login | `401 Unauthorized` | Authentication credentials are required |
+| Client is authenticated but not permitted to view root | `403 Forbidden` | Insufficient permissions |
+| Root URI does not exist | `404 Not Found` | Entry point is not deployed at that URI |
 
-Nếu root được thiết kế công khai, có thể cho phép truy cập root mà không cần đăng nhập nhưng chỉ công bố các link công khai. Endpoint riêng tư vẫn thực hiện authorization độc lập.
+If the root is designed to be public, you can allow unauthenticated access to the root while advertising only public links. Private endpoints still enforce authorization independently.
 
-## 17. Kiểm thử API root bằng MockMvc
+## 17. Testing the API Root with MockMvc
 
-Kiểm thử root cần xác nhận status, media type, self link và các relation quan trọng.
+Root tests should verify status, media type, self link, and key relations.
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -453,7 +453,7 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.search.templated").value(true));
 ~~~
 
-Có thể kiểm tra relation mở rộng bằng JSONPath bracket notation:
+You can check extension relations using JSONPath bracket notation:
 
 ~~~java
 mockMvc.perform(
@@ -466,52 +466,52 @@ mockMvc.perform(
     ).exists());
 ~~~
 
-Các trường hợp nên có:
+Cases to include:
 
-- Root trả `200 OK` và đúng `Content-Type`.
-- `self` trỏ tới URI root có thể truy cập từ góc nhìn client.
-- Link tới collection tồn tại và theo đúng relation contract.
-- Search URI template được đánh dấu `templated: true`.
-- Root không vô tình trả dữ liệu nghiệp vụ lớn.
-- Các link theo quyền người dùng được công bố đúng.
-- Forwarded headers tạo host, scheme và prefix đúng sau proxy.
-- Cache headers phù hợp với response công khai hoặc cá nhân hóa.
+- Root returns `200 OK` and the right `Content-Type`.
+- `self` points to a root URI accessible from the client's perspective.
+- Collection links exist and match the relation contract.
+- Search URI templates are marked `templated: true`.
+- The root does not accidentally return large business payloads.
+- User-permission-specific links are advertised properly.
+- Forwarded headers produce the right host, scheme, and prefix behind a proxy.
+- Cache headers match public vs. personalized responses.
 
-Ngoài MockMvc, nên có kiểm thử tích hợp qua reverse proxy hoặc gateway trong môi trường gần production để xác minh các URI được sinh ra.
+Beyond MockMvc, add integration tests through a reverse proxy or gateway in a production-like environment to verify generated URIs.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Client phải hard-code mọi endpoint | Route thay đổi làm client hỏng | Bắt đầu từ API root và theo relation |
-| API root trả toàn bộ collection | Response lớn và khó phân trang | Chỉ công bố link tới collection |
-| Dùng `self` cho link collection | Client khó phân biệt root với collection | Dùng relation riêng có semantics rõ |
-| Relation mở rộng không được tài liệu hóa | Client không biết link có ý nghĩa gì | Dùng URI relation ổn định và mô tả contract |
-| Hard-code URL trong controller | Mapping đổi nhưng root link không đổi | Dùng `WebMvcLinkBuilder` và `methodOn` |
-| Root không công bố search template | Client phải đoán filter parameter | Thêm link `search` với URI template |
-| Link chứa host nội bộ sau proxy | Client không thể truy cập URI | Cấu hình forwarded headers và kiểm thử bên ngoài |
-| Ẩn link rồi bỏ authorization endpoint | Người dùng có thể gọi trực tiếp endpoint | Luôn kiểm tra quyền ở endpoint đích |
-| Cache chung response cá nhân hóa | Người dùng nhận link của principal khác | Dùng cache private hoặc policy phù hợp |
-| Root đổi semantics relation cũ | Client hiện tại hiểu sai capability | Giữ relation ổn định hoặc tạo version root mới |
+| Making clients hardcode every endpoint | Route changes break clients | Start from the API root and follow relations |
+| API root returns the entire collection | Large response and hard to paginate | Advertise only a link to the collection |
+| Using `self` for a collection link | Clients struggle to distinguish root from collection | Use dedicated relations with clear semantics |
+| Undocumented extension relations | Clients do not know what a link means | Use stable URI relations and document the contract |
+| Hardcoding URLs in the controller | Mapping changes without updating root links | Use `WebMvcLinkBuilder` and `methodOn` |
+| Root does not advertise a search template | Clients must guess filter parameters | Add a `search` link with a URI template |
+| Links contain internal host behind proxy | Clients cannot reach the URI | Configure forwarded headers and test externally |
+| Hiding links and skipping endpoint authorization | Users can call the endpoint directly | Always check permissions at the target endpoint |
+| Shared-caching personalized responses | Users receive another principal's links | Use private caching or an appropriate policy |
+| Root changes semantics of an old relation | Existing clients misinterpret capability | Keep relations stable or create a new root version |
 
-## 19. Quy trình xây dựng API root resource
+## 19. Workflow for Building an API Root Resource
 
-Khi triển khai API root với Spring HATEOAS, hãy thực hiện theo trình tự:
+When implementing an API root with Spring HATEOAS, follow this sequence:
 
-1. Chọn URI entry point ổn định cho API hoặc từng phiên bản.
-2. Xác định các collection và capability mà client cần khám phá.
-3. Chọn IANA relation đã đăng ký hoặc URI relation mở rộng cho từng link.
-4. Tạo root representation model kế thừa `RepresentationModel`.
-5. Tạo link từ controller mapping bằng `WebMvcLinkBuilder` và `methodOn`.
-6. Thêm search URI template, profile hoặc link tài liệu khi phù hợp.
-7. Trả root representation theo media type hypermedia như HAL JSON.
-8. Bảo đảm client có thể theo link từ root tới collection và item.
-9. Xử lý quyền truy cập, cache và forwarded headers theo môi trường triển khai.
-10. Kiểm thử relation, href, media type và hành vi sau reverse proxy.
+1. Choose a stable entry point URI for the API or each version.
+2. Identify the collections and capabilities clients need to discover.
+3. Choose registered IANA relations or extension URI relations for each link.
+4. Create a root representation model extending `RepresentationModel`.
+5. Build links from controller mappings using `WebMvcLinkBuilder` and `methodOn`.
+6. Add a search URI template, profile, or documentation links where appropriate.
+7. Return the root representation using a hypermedia media type such as HAL JSON.
+8. Ensure clients can follow links from the root to collections and items.
+9. Handle access control, caching, and forwarded headers according to the deployment environment.
+10. Test relations, hrefs, media types, and behavior behind a reverse proxy.
 
-API root resource tạo một điểm bắt đầu rõ ràng cho hypermedia API. Spring HATEOAS giúp biểu diễn root bằng `RepresentationModel`, tạo link từ controller mapping và công bố các relation để client khám phá collection, search và profile. Khi client điều hướng dựa trên những link này, server có thể thay đổi cấu trúc URI nội bộ mà vẫn duy trì contract hypermedia ổn định.
+An API root resource establishes a clear starting point for a hypermedia API. Spring HATEOAS helps represent the root with `RepresentationModel`, build links from controller mappings, and advertise relations so clients can discover collections, search, and profiles. When clients navigate using these links, the server can change internal URI structures while maintaining a stable hypermedia contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference — Building links in Spring MVC](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.mvc.link-builder)
 - [Spring HATEOAS Reference — Representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)

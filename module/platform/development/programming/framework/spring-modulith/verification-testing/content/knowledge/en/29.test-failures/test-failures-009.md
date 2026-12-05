@@ -1,35 +1,35 @@
-# Timeout do listener không được tạo
+# Timeouts Caused by Uncreated Listeners
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Test failure** thuộc học phần **Spring Modulith Verification & Testing**, một bài kiểm thử `Scenario` có thể chờ mãi event kết quả dù event nguồn đã được publish. Một nguyên nhân thường bị bỏ qua là **listener không được tạo thành Spring bean trong `ApplicationContext` của bài test**. Không có listener nào đăng ký xử lý event, nên không có consumer để tạo ra kết quả mong đợi.
+In the **Test failure** chapter of the **Spring Modulith Verification & Testing** module, a `Scenario` test can wait indefinitely for an outcome event even though the source event was published. An often overlooked cause is that **the listener was not instantiated as a Spring bean in the test's `ApplicationContext`**. With no listener registered to handle the event, there is no consumer to produce the expected outcome.
 
-Bài học này tập trung vào **lỗi thiếu listener trong context**, đồng thời phân biệt nó với trường hợp listener **có tồn tại nhưng không được gọi** hoặc **được gọi nhưng thất bại**. Đây là những tình huống có triệu chứng timeout tương tự nhưng cách sửa khác nhau.
+This lesson focuses on **missing-listener-in-context errors**, while distinguishing them from cases where the listener **exists yet is not invoked** or **is invoked yet fails**. These situations share similar timeout symptoms yet require different fixes.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một lời gọi `ApplicationEventPublisher.publishEvent(…)` thành công **không chứng minh** có listener nhận event.
-- Kiểm tra bean listener bằng `ApplicationContext.getBeanNamesForType(…)` và phân loại **không đăng ký**, **khởi tạo thất bại**, **đã đăng ký nhưng không được kích hoạt**.
-- Hiểu phạm vi `@ApplicationModuleTest` `STANDALONE`, `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES`, nhất là chiều phụ thuộc từ module **consumer** sang module **producer**.
-- Chẩn đoán `@Component`/`@Service` bị thiếu, `@Profile`, `@ConditionalOnProperty`, component scanning, `@Import` và test configuration.
-- Viết test trong module consumer bằng `Scenario`, `PublishedEvents`, event kết quả và khóa tương quan để bảo vệ hợp đồng listener.
-- Phân biệt việc listener không được tạo với `@TransactionalEventListener(AFTER_COMMIT)` chưa được kích hoạt do transaction chưa commit hoặc với `@Async` ném lỗi trong worker thread.
-- Không mở rộng toàn bộ Spring context, thêm mock hoặc tăng timeout chỉ nhằm làm test tạm thời xanh.
-- Giữ `ApplicationModules.verify()` và integration tests trong quality gate CI để ngăn hồi quy cả kiến trúc lẫn hành vi.
+- Explain why a successful `ApplicationEventPublisher.publishEvent(…)` call **does not prove** a listener received the event.
+- Inspect listener beans using `ApplicationContext.getBeanNamesForType(…)` and classify **unregistered**, **instantiation failed**, and **registered yet untriggered**.
+- Understand `@ApplicationModuleTest` scopes (`STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES`), especially the dependency direction from **consumer** module to **producer** module.
+- Diagnose missing `@Component`/`@Service`, `@Profile`, `@ConditionalOnProperty`, component scanning, `@Import`, and test configuration issues.
+- Write tests in the consumer module using `Scenario`, `PublishedEvents`, outcome events, and correlation keys to safeguard listener contracts.
+- Distinguish an uncreated listener from an `@TransactionalEventListener(AFTER_COMMIT)` awaiting an uncommitted transaction or an `@Async` listener throwing on a worker thread.
+- Avoid expanding the entire Spring context, adding mocks, or raising timeouts solely to turn tests temporarily green.
+- Keep `ApplicationModules.verify()` and integration tests in CI quality gates to prevent both architectural and behavioral regressions.
 
-## 1. Triệu chứng: event nguồn có nhưng không có kết quả
+## 1. Symptom: Source Event Exists Yet No Outcome Appears
 
-Giả sử module `orders` publish `OrderPlaced`, còn module `notifications` có listener chuẩn bị thông báo và publish `NotificationPrepared`.
+Suppose the `orders` module publishes `OrderPlaced`, while the `notifications` module has a listener that prepares a notification and emits `NotificationPrepared`.
 
 ```text
 orders.OrderService
   └── publish OrderPlaced
          └── notifications.internal.OrderNotificationListener
-                ├── lưu NotificationDraft
+                ├── save NotificationDraft
                 └── publish NotificationPrepared
 ```
 
-Test mong đợi:
+The test expects:
 
 ```java
 scenario.stimulate(() ->
@@ -41,147 +41,147 @@ scenario.stimulate(() ->
                 assertThat(result.customerId()).isEqualTo(customerId));
 ```
 
-Đây là **phần thân test minh họa**, giả định các ID, bean `publisher`, `scenario` và import đã tồn tại. Nếu listener không có trong `ApplicationContext`, câu lệnh publish có thể vẫn hoàn tất, nhưng `NotificationPrepared` không được tạo và bước chờ kết thúc bằng timeout.
+This is an **illustrative test body**, assuming IDs, the `publisher` bean, `scenario`, and imports exist. If the listener is absent from `ApplicationContext`, the publish statement still completes, yet `NotificationPrepared` is never created and the wait step ends in a timeout.
 
-**Vấn đề:** `ApplicationEventPublisher` không bắt buộc phải có listener. Một event hoàn toàn có thể được phát vào context mà không bean nào đăng ký tiêu thụ nó.
+**The issue:** `ApplicationEventPublisher` does not require any listener to exist. An event can be published cleanly into the context with zero beans registered to consume it.
 
-### 1.1. Bốn mốc phải được tách riêng
+### 1.1. Four Milestones That Must Be Separated
 
-| Mốc | Câu hỏi | Bằng chứng có thể thu thập |
+| Milestone | Question | Evidence you can collect |
 | --- | --- | --- |
-| **Publish** | `OrderPlaced` đã được phát chưa? | `PublishedEvents` theo `orderId` |
-| **Registration** | Listener có là bean trong test context không? | `getBeanNamesForType(OrderNotificationListener.class)` |
-| **Invocation** | Callback thực sự được gọi chưa? | Log/spy với cùng `orderId`, dấu vết listener |
-| **Outcome** | Listener hoàn thành và tạo kết quả chưa? | `Scenario` chờ `NotificationPrepared` hoặc state sau commit |
+| **Publish** | Was `OrderPlaced` emitted? | `PublishedEvents` by `orderId` |
+| **Registration** | Is the listener a bean in the test context? | `getBeanNamesForType(OrderNotificationListener.class)` |
+| **Invocation** | Was the callback actually invoked? | Log/spy with the same `orderId`, listener trace |
+| **Outcome** | Did the listener complete and produce the outcome? | `Scenario` waiting for `NotificationPrepared` or post-commit state |
 
-Không có **registration** thì không thể dựa vào listener ấy để tạo **outcome**. Nhưng có registration cũng **chưa đủ**: một callback `AFTER_COMMIT` còn phải chờ commit; một `@Async` callback có thể lỗi; predicate trong test có thể so sai ID.
+Without **registration**, you cannot rely on that listener to produce an **outcome**. Yet having registration is **not enough either**: an `AFTER_COMMIT` callback still waits for commit; an `@Async` callback can error out; a test predicate may compare the wrong ID.
 
-### 1.2. Timeout không tự chỉ ra nguyên nhân
+### 1.2. A Timeout Does Not Diagnose Itself
 
 ```mermaid
 flowchart TD
-    A["Scenario chờ NotificationPrepared"] --> B{"OrderPlaced được publish?"}
-    B -->|"Không"| C["Kiểm tra publisher/nhánh nghiệp vụ"]
-    B -->|"Có"| D{"Listener bean tồn tại trong context?"}
-    D -->|"Không"| E["Kiểm tra module scope, scan, profile, condition"]
-    D -->|"Có"| F{"Callback nhận event?"}
-    F -->|"Không"| G["Kiểm tra event type, transaction phase, registration"]
-    F -->|"Có"| H{"Callback hoàn thành?"}
-    H -->|"Không"| I["Kiểm tra async exception, DB, timeout"]
-    H -->|"Có"| J{"Outcome đúng type và orderId?"}
-    J -->|"Không"| K["Kiểm tra publish kết quả, predicate, contract"]
-    J -->|"Có"| L["Scenario quan sát và xác minh kết quả"]
+    A["Scenario waits for NotificationPrepared"] --> B{"OrderPlaced published?"}
+    B -->|"No"| C["Check publisher/business branch"]
+    B -->|"Yes"| D{"Listener bean exists in context?"}
+    D -->|"No"| E["Check module scope, scan, profile, condition"]
+    D -->|"Yes"| F{"Callback receives event?"}
+    F -->|"No"| G["Check event type, transaction phase, registration"]
+    F -->|"Yes"| H{"Callback completes?"}
+    H -->|"No"| I["Check async exception, DB, timeout"]
+    H -->|"Yes"| J{"Outcome matches type and orderId?"}
+    J -->|"No"| K["Check outcome publish, predicate, contract"]
+    J -->|"Yes"| L["Scenario observes and verifies outcome"]
 ```
 
-Cây quyết định này giúp xác định **mắt xích đầu tiên thiếu bằng chứng**, thay vì sửa ngẫu nhiên nhiều annotation hoặc kéo dài thời gian chờ.
+This decision tree pinpoints the **first link missing evidence**, rather than tweaking random annotations or extending wait limits.
 
-## 2. “Listener không được tạo” chính xác là gì?
+## 2. What Does “Listener Not Created” Mean Precisely?
 
-Trong Spring, để một method xử lý event hoạt động, **class chứa method** thường phải được tạo thành **Spring bean**. Sau đó cơ chế xử lý event của framework nhận diện các method có `@EventListener`, `@TransactionalEventListener` hoặc annotation kết hợp như `@ApplicationModuleListener`.
+In Spring, for an event-handling method to work, **the class containing the method** must generally be instantiated as a **Spring bean**. Then the framework's event infrastructure detects methods annotated with `@EventListener`, `@TransactionalEventListener`, or composed annotations like `@ApplicationModuleListener`.
 
-Có ba tình trạng khác nhau:
+There are three distinct states:
 
-**Tình trạng A — Không có bean definition:**
+**State A — No bean definition:**
 
-- Class listener không được scan/import trong test context.
-- Một annotation `@Profile` hoặc `@Conditional…` loại bean ra trước khi đăng ký.
-- `@ApplicationModuleTest` chỉ bootstrap module producer, trong khi listener ở module consumer khác.
-- Bean không được tạo theo một `@Bean` factory method nào và class cũng không là component.
+- The listener class was not scanned/imported in the test context.
+- A `@Profile` or `@Conditional…` annotation excluded the bean before registration.
+- `@ApplicationModuleTest` bootstrapped only the producer module, while the listener lives in a different consumer module.
+- The bean is not created by any `@Bean` factory method and the class is not a component.
 
-**Tình trạng B — Bean definition có, khởi tạo thất bại:**
+**State B — Bean definition exists, instantiation fails:**
 
-- Constructor cần repository nhưng thiếu DataSource.
-- Property bắt buộc không được resolve.
-- Dependency khác thiếu hoặc có nhiều ứng viên.
-- Constructor/`@PostConstruct` ném exception.
+- The constructor needs a repository yet DataSource is missing.
+- A required property cannot be resolved.
+- Another dependency is missing or has multiple candidates.
+- The constructor/`@PostConstruct` throws an exception.
 
-Trường hợp B thường khiến **`Failed to load ApplicationContext`** xuất hiện ngay từ bootstrap. Nếu test method còn chưa chạy, không nên gọi đây là lỗi `Scenario` timeout.
+Case B typically causes **`Failed to load ApplicationContext`** right at bootstrap. Since the test method has not even started, this should not be called a `Scenario` timeout error.
 
-**Tình trạng C — Bean có và context khởi động được nhưng callback không chạy hoặc không hoàn tất:**
+**State C — Bean exists and context starts, yet callback never runs or never completes:**
 
-- Method nhận sai event type.
-- `@TransactionalEventListener(AFTER_COMMIT)` đợi transaction chưa commit hoặc publish ngoài transaction với `fallbackExecution = false`.
-- Listener `@Async` chạy trên worker thread và ném lỗi.
-- Listener có điều kiện lọc event hoặc bỏ qua nhánh nghiệp vụ.
-- Event kết quả được publish nhưng `matching(…)` sai.
+- The method accepts the wrong event type.
+- `@TransactionalEventListener(AFTER_COMMIT)` waits for an uncommitted transaction or was published outside a transaction with `fallbackExecution = false`.
+- An `@Async` listener runs on a worker thread and throws an error.
+- The listener has a filter condition or skips a business branch.
+- The outcome event was published yet `matching(…)` is wrong.
 
-Tình trạng C **không được sửa** bằng việc tạo thêm một bean listener khác nếu bean thật đã có.
+State C **must not be fixed** by creating an extra listener bean if the real bean already exists.
 
-| Dấu hiệu | Phân loại | Hướng điều tra ưu tiên |
+| Symptom | Classification | Priority investigation path |
 | --- | --- | --- |
-| Context chạy, `getBeanNamesForType` trả mảng rỗng | Listener không có trong context | Module scope, scan, profile, condition |
-| `Failed to load ApplicationContext` + `UnsatisfiedDependencyException` | Bean được yêu cầu nhưng không khởi tạo được | Đọc `Caused by`, dependency/DB |
-| Context chạy, listener bean có, callback không vào | Dispatch/transaction | Event type, phase, event condition |
-| Callback vào rồi exception | Runtime failure | Lỗi worker, repository, gateway, logging |
-| Callback phát result nhưng test vẫn chờ | Observation/predicate | Type, correlation key, thời điểm đăng ký chờ |
+| Context runs, `getBeanNamesForType` returns empty array | Listener absent from context | Module scope, scan, profile, condition |
+| `Failed to load ApplicationContext` + `UnsatisfiedDependencyException` | Bean requested yet could not initialize | Read `Caused by`, dependencies/DB |
+| Context runs, listener bean exists, callback not entered | Dispatch/transaction | Event type, phase, event condition |
+| Callback entered then threw exception | Runtime failure | Worker, repository, gateway, logging errors |
+| Callback emits result yet test keeps waiting | Observation/predicate | Type, correlation key, wait registration timing |
 
-## 3. Spring Modulith: producer và consumer có chiều phụ thuộc ngược nhau
+## 3. Spring Modulith: Producer and Consumer Have Opposite Dependency Directions
 
-Đây là nguyên nhân trọng tâm của bài.
+This is the central cause in this lesson.
 
-Giả sử `notifications` lắng nghe event `orders.OrderPlaced`. Để khai báo method handler, mã của `notifications` phải **import** public event type của `orders`:
+Suppose `notifications` listens to `orders.OrderPlaced`. To declare the handler method, code in `notifications` must **import** `orders`'s public event type:
 
 ```java
 import com.example.shop.orders.OrderPlaced;
 ```
 
-Vì vậy dependency tĩnh trong source thường là:
+Therefore, the static source dependency is typically:
 
 ```text
-notifications ──(import OrderPlaced)──> orders
+notifications ──(imports OrderPlaced)──> orders
 ```
 
-Không phải:
+Not:
 
 ```text
 orders ──(compile-time dependency)──> notifications
 ```
 
-Đây là điểm rất dễ nhầm khi test ở **module producer `orders`** rồi kỳ vọng listener của **consumer `notifications`** tự xuất hiện.
+This is a very easy mistake when testing in the **producer module `orders`** and expecting the **consumer `notifications`** listener to show up automatically.
 
-### 3.1. Bootstrap mode tác động thế nào?
+### 3.1. How Does Bootstrap Mode Affect This?
 
-| Test đặt tại | Bootstrap mode | Module thường được khởi động | Listener `notifications` có được bảo đảm không? |
+| Test located in | Bootstrap mode | Modules normally started | Is `notifications` listener guaranteed? |
 | --- | --- | --- | --- |
-| `orders` | `STANDALONE` | `orders` | **Không** |
-| `orders` | `DIRECT_DEPENDENCIES` | `orders` và những module **orders phụ thuộc trực tiếp** | **Không**, chỉ vì `notifications` phụ thuộc `orders` |
-| `orders` | `ALL_DEPENDENCIES` | `orders` và những dependency trực tiếp/bắc cầu | **Không**, không có nghĩa tải mọi module phụ thuộc ngược |
-| `notifications` | `STANDALONE` | `notifications` | **Có thể có**, nếu listener là bean hợp lệ và các điều kiện đăng ký thỏa |
-| `notifications` | `DIRECT_DEPENDENCIES` | `notifications` và dependency trực tiếp như `orders` | **Có thể có**, nhưng thêm bean của producer |
-| Integration toàn tuyến | Phạm vi chứa cả `orders` và `notifications` | Cả publisher và consumer | Cần kiểm tra bean thực tế sau bootstrap |
+| `orders` | `STANDALONE` | `orders` | **No** |
+| `orders` | `DIRECT_DEPENDENCIES` | `orders` and modules **`orders` directly depends on** | **No**, solely because `notifications` depends on `orders` |
+| `orders` | `ALL_DEPENDENCIES` | `orders` and direct/transitive dependencies | **No**, does not load reverse-dependent modules |
+| `notifications` | `STANDALONE` | `notifications` | **Possibly**, if listener is a valid bean and registration conditions hold |
+| `notifications` | `DIRECT_DEPENDENCIES` | `notifications` and direct dependencies such as `orders` | **Possibly**, plus producer beans |
+| End-to-end integration | Scope containing both `orders` and `notifications` | Both publisher and consumer | Inspect actual beans post-bootstrap |
 
-`@ApplicationModuleTest` không có nhiệm vụ tự tải mọi consumer theo runtime subscription. Nó bootstrap **module đang được test**, tùy chọn thêm **các module mà module đó phụ thuộc**.
+`@ApplicationModuleTest` is not responsible for auto-loading every consumer based on runtime subscriptions. It bootstraps **the module under test**, optionally adding **modules that this module depends on**.
 
-### 3.2. Sơ đồ phân biệt dependency và event flow
+### 3.2. Diagram Distinguishing Dependencies from Event Flow
 
 ```mermaid
 flowchart LR
-    subgraph Code["Quan hệ mã nguồn"]
+    subgraph Code["Source code relationship"]
        N["notifications"] -->|"imports public OrderPlaced"| O["orders"]
     end
-    subgraph Runtime["Luồng runtime"]
+    subgraph Runtime["Runtime flow"]
        OP["orders publisher"] -->|"OrderPlaced"| NL["notifications listener"]
        NL -->|"NotificationPrepared"| OUT["Outcome"]
     end
 ```
 
-Hướng **event flow** không nhất thiết là hướng **compile-time dependency**. Do đó, việc dùng `DIRECT_DEPENDENCIES` trên module `orders` để tải `notifications` có thể không có tác dụng.
+The direction of **event flow** is not necessarily the direction of **compile-time dependencies**. Consequently, using `DIRECT_DEPENDENCIES` on `orders` to pull in `notifications` may have no effect.
 
-### 3.3. Nên đặt test ở module nào?
+### 3.3. Which Module Should Hold the Test?
 
-Nếu muốn kiểm tra `orders` đã publish `OrderPlaced`, đặt `@ApplicationModuleTest` trong `orders` và dùng `PublishedEvents`.
+If you want to verify `orders` publishes `OrderPlaced`, place `@ApplicationModuleTest` in `orders` and use `PublishedEvents`.
 
-Nếu muốn kiểm tra `notifications` xử lý `OrderPlaced` và tạo `NotificationPrepared`, đặt `@ApplicationModuleTest` trong `notifications`, kích hoạt public event như stimulus.
+If you want to verify `notifications` handles `OrderPlaced` and produces `NotificationPrepared`, place `@ApplicationModuleTest` in `notifications` and fire the public event as stimulus.
 
-Nếu cần chứng minh **toàn tuyến** từ `OrderService.place(…)` đến một notification persisted qua các module, viết integration test bootstrap đủ module và hạ tầng.
+If you need to prove **end-to-end** execution from `OrderService.place(…)` to a persisted notification across modules, write an integration test bootstrapping the needed modules and infrastructure.
 
-Một bài test có mục tiêu rõ sẽ phát hiện lỗi rõ hơn một bài test quá rộng, nơi timeout có thể đến từ nhiều module hoặc nhiều subsystem.
+A focused test surfaces bugs more clearly than an overly broad test where a timeout could originate from multiple modules or subsystems.
 
-## 4. Ví dụ hoàn chỉnh: event orders, listener notifications
+## 4. Complete Example: orders Event, notifications Listener
 
-Ví dụ dùng Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter và AssertJ. Để tập trung vào lỗi listener không có trong context, outcome được ghi trong **in-memory store**; phần sau sẽ bàn đến transaction/database.
+The example uses Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter, and AssertJ. To focus on missing-listener context issues, the outcome is saved in an **in-memory store**; later sections cover transactions/databases.
 
-### 4.1. Cấu trúc project
+### 4.1. Project Structure
 
 ```text
 src/main/java/com/example/shop/
@@ -205,9 +205,9 @@ src/test/java/com/example/shop/
     └── NotificationListenerScenarioTests.java
 ```
 
-Ở cách tổ chức này, các package `orders` và `notifications` là application module mặc định theo cấu trúc một cấp dưới package ứng dụng gốc. `notifications.internal` chỉ chứa implementation listener và không phải API public của module notifications.
+In this layout, packages `orders` and `notifications` are default application modules one level below the root application package. `notifications.internal` holds only the listener implementation and is not part of the notifications module's public API.
 
-Ví dụ dependency Maven dành cho test, với version được quản lý qua BOM tương thích:
+Example Maven test dependency, with versions managed via a compatible BOM:
 
 ```xml
 <dependency>
@@ -217,7 +217,7 @@ Ví dụ dependency Maven dành cho test, với version được quản lý qua 
 </dependency>
 ```
 
-Lớp ứng dụng:
+Application class:
 
 ```java
 package com.example.shop;
@@ -234,9 +234,9 @@ public class ShopApplication {
 }
 ```
 
-### 4.2. Public event và publisher của orders
+### 4.2. Public Event and Publisher of orders
 
-Tệp `src/main/java/com/example/shop/orders/OrderPlaced.java`:
+File `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
 ```java
 package com.example.shop.orders;
@@ -249,7 +249,7 @@ public record OrderPlaced(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/orders/OrderService.java`:
+File `src/main/java/com/example/shop/orders/OrderService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -277,11 +277,11 @@ public class OrderService {
 }
 ```
 
-`OrderService` **không import `notifications`**. Module `orders` chỉ chịu trách nhiệm phát event có hợp đồng public rõ ràng.
+`OrderService` **does not import `notifications`**. The `orders` module is solely responsible for emitting an event with a clear public contract.
 
-### 4.3. Event kết quả và store của notifications
+### 4.3. Outcome Event and Store of notifications
 
-Tệp `src/main/java/com/example/shop/notifications/NotificationPrepared.java`:
+File `src/main/java/com/example/shop/notifications/NotificationPrepared.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -295,7 +295,7 @@ public record NotificationPrepared(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/notifications/NotificationDraft.java`:
+File `src/main/java/com/example/shop/notifications/NotificationDraft.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -309,7 +309,7 @@ public record NotificationDraft(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/notifications/NotificationStore.java`:
+File `src/main/java/com/example/shop/notifications/NotificationStore.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -340,11 +340,11 @@ public class NotificationStore {
 }
 ```
 
-Store này là **mô hình trong bộ nhớ**, không thực hiện JPA transaction và không chứng minh tính bền vững sau restart. Việc `putIfAbsent` hạn chế duplicate trong một JVM, nhưng production cần xem xét unique constraint, nhiều instance và cơ chế retry nếu có.
+This store is an **in-memory model**, performs no JPA transactions, and does not prove durability across restarts. Using `putIfAbsent` reduces duplicates within a single JVM, though production must consider unique constraints, multiple instances, and retry strategies if applicable.
 
-### 4.4. Listener có @Component, @EventListener và @Async
+### 4.4. Listener with @Component, @EventListener, and @Async
 
-Tệp `src/main/java/com/example/shop/notifications/internal/OrderNotificationListener.java`:
+File `src/main/java/com/example/shop/notifications/internal/OrderNotificationListener.java`:
 
 ```java
 package com.example.shop.notifications.internal;
@@ -389,11 +389,11 @@ public class OrderNotificationListener {
 }
 ```
 
-`@Component` làm class trở thành ứng viên bean khi package thuộc vùng bootstrap/component scan. `@EventListener` đăng ký method lắng nghe `OrderPlaced`. `@Async` điều phối callback bất đồng bộ khi cơ chế asynchronous execution được kích hoạt.
+`@Component` makes the class a bean candidate when its package falls inside the bootstrap/component scan area. `@EventListener` registers the method to listen for `OrderPlaced`. `@Async` dispatches the callback asynchronously when async execution is enabled.
 
-Lưu ý **`@Async` không tự tạo bean**. Nếu class không được đăng ký, bật executor nhanh hơn cũng không giúp. Ngược lại, một listener có bean nhưng thiếu `@EnableAsync` có thể chạy đồng bộ thay vì bất đồng bộ; nó không đương nhiên biến mất khỏi context.
+Note **`@Async` does not create a bean by itself**. If the class is unregistered, configuring a faster executor will not help. Conversely, a registered listener bean without `@EnableAsync` can execute synchronously rather than asynchronously; it does not automatically vanish from the context.
 
-Tệp `src/main/java/com/example/shop/notifications/NotificationAsyncConfiguration.java`:
+File `src/main/java/com/example/shop/notifications/NotificationAsyncConfiguration.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -407,11 +407,11 @@ class NotificationAsyncConfiguration {
 }
 ```
 
-Trong ứng dụng thật, nên có cấu hình executor/uncaught-exception handler và theo dõi latency. Ở ví dụ này, `NotificationPrepared` được phát **sau khi store demo đã ghi draft**, nhưng chưa chứng minh email đã được gửi hoặc database đã commit.
+In a real application, configure an executor/uncaught-exception handler and monitor latency. In this example, `NotificationPrepared` is emitted **after the demo store writes the draft**, without proving an email was sent or a database committed.
 
-## 5. Test publisher đúng phạm vi: chỉ xác nhận OrderPlaced
+## 5. Properly Scoped Publisher Test: Confirm Only OrderPlaced
 
-Tệp `src/test/java/com/example/shop/orders/OrderPublisherModuleTests.java`:
+File `src/test/java/com/example/shop/orders/OrderPublisherModuleTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -447,13 +447,13 @@ class OrderPublisherModuleTests {
 }
 ```
 
-Test có mục tiêu rõ: chứng minh `OrderService` publish đúng một `OrderPlaced` cho đơn đang kiểm tra. Nó **không khẳng định** `OrderNotificationListener` tồn tại trong test context và cũng không cố chờ `NotificationPrepared`.
+The test has a focused goal: proving `OrderService` publishes exactly one `OrderPlaced` for the order under test. It **makes no claim** that `OrderNotificationListener` exists in the test context and does not try to wait for `NotificationPrepared`.
 
-Nếu sửa test này để chờ event thuộc module `notifications` trong `STANDALONE`, việc timeout là điều có thể dự đoán, vì listener của module consumer không được bootstrap. Đó là **lỗi thiết kế phạm vi test** chứ chưa phải lỗi logic của listener.
+If you modify this test to wait for an event from `notifications` under `STANDALONE`, timing out is predictable because the consumer module's listener is not bootstrapped. That is a **test scope design flaw**, not a listener logic bug.
 
-## 6. Test consumer đúng phạm vi: xác nhận bean rồi chờ kết quả
+## 6. Properly Scoped Consumer Test: Assert Bean Then Wait for Outcome
 
-Tệp `src/test/java/com/example/shop/notifications/NotificationListenerScenarioTests.java`:
+File `src/test/java/com/example/shop/notifications/NotificationListenerScenarioTests.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -499,8 +499,8 @@ class NotificationListenerScenarioTests {
         UUID orderId = UUID.randomUUID();
         UUID customerId = UUID.randomUUID();
 
-        // Nếu test context không có listener, fail sớm
-        // thay vì chỉ thấy timeout mơ hồ.
+        // If the test context lacks the listener, fail fast
+        // instead of seeing an ambiguous timeout.
         assertThat(context.getBeanNamesForType(
                 OrderNotificationListener.class))
                 .hasSize(1);
@@ -536,33 +536,33 @@ class NotificationListenerScenarioTests {
 }
 ```
 
-### 6.1. Vì sao test này giúp chẩn đoán nhanh hơn?
+### 6.1. Why Does This Test Diagnose Faster?
 
-Nếu không có listener, assertion `getBeanNamesForType(…)` fail **ngay tại chỗ**, với thông báo về bean trong context. Người phát triển không cần đợi `Scenario` timeout rồi đoán transaction hoặc executor.
+If the listener is absent, the `getBeanNamesForType(…)` assertion fails **immediately**, reporting on beans in the context. Developers do not have to wait for `Scenario` to time out and guess about transactions or executors.
 
-Khi bean có mặt, `Scenario` mới kiểm chứng luồng:
+Once the bean is present, `Scenario` verifies the flow:
 
-1. Publish public event `OrderPlaced` với `orderId` riêng.
-2. Chờ **event kết quả** `NotificationPrepared` chứ không nhầm với event nguồn.
-3. Lọc `orderId` để không nhận nhầm kết quả của giao dịch khác.
-4. Assert payload event kết quả.
-5. Assert `PublishedEvents` có event nguồn.
-6. Kiểm tra `NotificationDraft` đã được lưu trong store demo.
+1. Publish the public `OrderPlaced` event with a unique `orderId`.
+2. Wait for the **outcome event** `NotificationPrepared` rather than confusing it with the source event.
+3. Filter by `orderId` so results from other transactions are ignored.
+4. Assert the outcome event payload.
+5. Assert `PublishedEvents` contains the source event.
+6. Verify `NotificationDraft` was saved in the demo store.
 
-Phép `getBeanNamesForType` là **một bằng chứng về registration**, không chứng minh method `on(…)` đã được gọi. Chính `Scenario` và store assertion mới kiểm chứng hành vi.
+`getBeanNamesForType` is **evidence of registration**, not proof that `on(…)` was invoked. `Scenario` and store assertions verify actual behavior.
 
-### 6.2. Những giới hạn của test trong bộ nhớ
+### 6.2. Limitations of In-Memory Testing
 
-- `ConcurrentHashMap` chỉ bảo đảm thao tác thread-safe trong **cùng process**, không thay database.
-- `saveIfAbsent` khiến việc gửi lại `OrderPlaced` cùng ID có thể không tạo `NotificationPrepared` lần thứ hai; test duplicate phải thiết kế outcome riêng thay vì đợi event thứ hai một cách vô điều kiện.
-- `finally` dọn state theo `orderId`, nhưng listener async vẫn có thể chạy **sau khi test timeout**. Nếu có khả năng đó, phải quản lý lifecycle worker/test data tốt hơn để không rò dữ liệu sang test sau.
-- Kết quả `NotificationPrepared` trong ví dụ không chứng minh transaction commit, email delivery hoặc broker acknowledgement.
+- `ConcurrentHashMap` only provides thread-safe operations within the **same process**, not a database replacement.
+- `saveIfAbsent` means re-sending `OrderPlaced` with the same ID may not produce a second `NotificationPrepared`; duplicate tests must design dedicated outcomes instead of unconditionally waiting for a second event.
+- `finally` cleans up state by `orderId`, yet an async listener can still run **after a test timeout**. When that is possible, manage worker/test data lifecycles cleanly to prevent data leaking into later tests.
+- `NotificationPrepared` in this example does not prove transaction commit, email delivery, or broker acknowledgement.
 
-## 7. Xác minh listener có trong context như thế nào?
+## 7. How to Verify Whether the Listener Is in the Context
 
-Có ba phép quan sát hữu ích, tùy bạn muốn biết gì.
+Three useful checks exist, depending on what you want to know.
 
-### 7.1. Bean candidate theo type
+### 7.1. Bean Candidates by Type
 
 ```java
 String[] names = context.getBeanNamesForType(
@@ -571,37 +571,37 @@ String[] names = context.getBeanNamesForType(
 assertThat(names).hasSize(1);
 ```
 
-Đây là cách rõ ràng khi listener là component bean có type đã biết. Một số ứng dụng dùng proxy, factory bean hoặc interface-based proxy có thể làm cách tra theo **concrete class** không phản ánh hết các bean mong muốn; khi đó xem tên bean, interface, annotation metadata hoặc loại bean thực tế. Không biến một assertion cụ thể thành giả định tuyệt đối cho mọi proxy strategy.
+This is clear when the listener is a component bean of a known type. Some applications using proxies, factory beans, or interface-based proxies may cause lookups by **concrete class** to miss expected beans; in that case inspect bean names, interfaces, annotation metadata, or actual bean types. Do not turn one specific assertion into an absolute assumption across every proxy strategy.
 
-### 7.2. Tìm theo bean name
+### 7.2. Looking Up by Bean Name
 
-Với mặc định đặt tên bean của component `OrderNotificationListener`, Spring thường suy ra tên dạng `orderNotificationListener`. Có thể hỏi:
+Under Spring's default bean naming for `OrderNotificationListener`, Spring normally derives `orderNotificationListener`. You can ask:
 
 ```java
 assertThat(context.containsBean("orderNotificationListener"))
         .isTrue();
 ```
 
-**Nhược điểm:** Bean name có thể được đặt tường minh, thay đổi do `BeanNameGenerator` hoặc khai báo bằng `@Bean`. Vì vậy, nếu mục tiêu là phụ thuộc theo type, việc tìm bằng **type** thường thể hiện ý định tốt hơn.
+**Drawback:** Bean names can be explicitly overridden, altered by a `BeanNameGenerator`, or declared via `@Bean`. Hence, when the dependency contract is by type, looking up by **type** expresses intent better.
 
-### 7.3. Không lạm dụng @Autowired(required = false)
+### 7.3. Do Not Abuse @Autowired(required = false)
 
-Ví dụ:
+For example:
 
 ```java
 @Autowired(required = false)
 OrderNotificationListener listener;
 ```
 
-Nếu không có bean, field có thể `null` mà test vẫn bootstrap. Nó hữu ích cho **chẩn đoán có kiểm soát**, nhưng trong một bài test đòi listener phải tồn tại, nên có assertion rõ ràng ngay sau đó. Không để test im lặng bỏ qua khi listener bị thiếu.
+If no bean exists, the field stays `null` while the test still bootstraps. This helps during **controlled diagnosis**, yet in a test requiring the listener to exist, assert it explicitly right away. Never let a test silently skip when a listener is missing.
 
-Ngược lại, `@Autowired OrderNotificationListener listener` với dependency **bắt buộc** sẽ khiến context/test injection báo lỗi sớm nếu bean không có. Đó là lựa chọn tốt khi yêu cầu registration là điều kiện tiên quyết, nhưng cần hiểu kết quả sẽ là lỗi inject thay vì một `Scenario` timeout.
+Conversely, `@Autowired OrderNotificationListener listener` as a **required** dependency causes context/test injection to fail fast if the bean is absent. That is a sound choice when registration is a prerequisite, provided you understand the result will be an injection failure rather than a `Scenario` timeout.
 
-## 8. Nguyên nhân 1: class không được đăng ký làm component
+## 8. Cause 1: Class Not Registered as a Component
 
-Một class có method `@EventListener` không đủ nếu Spring không quản lý instance chứa method ấy.
+A class containing an `@EventListener` method is insufficient if Spring does not manage an instance of that class.
 
-**Sai:**
+**Wrong:**
 
 ```java
 public class OrderNotificationListener {
@@ -613,9 +613,9 @@ public class OrderNotificationListener {
 }
 ```
 
-Nếu class không được đăng ký qua `@Component`, `@Bean`, `@Import` hay một cơ chế khác, method `on(…)` không tự trở thành listener toàn cục.
+Without registering the class via `@Component`, `@Bean`, `@Import`, or another mechanism, `on(…)` does not automatically become a global listener.
 
-**Đúng với component scanning:**
+**Right with component scanning:**
 
 ```java
 @Component
@@ -628,11 +628,11 @@ public class OrderNotificationListener {
 }
 ```
 
-Các đoạn trên là mẫu tối giản, cần đặt trong class source đầy đủ với import tương ứng. `@Component` chỉ có tác dụng khi **package chứa class thực sự nằm trong vùng được scan/bootstrap**.
+The snippets above are minimal templates and belong in full source classes with appropriate imports. `@Component` only works when **the package containing the class actually lies inside the scanned/bootstrapped area**.
 
-### 8.1. Dùng @Bean thay @Component được không?
+### 8.1. Can @Bean Be Used Instead of @Component?
 
-Được, nếu muốn tạo listener qua cấu hình:
+Yes, if you prefer creating the listener via configuration:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -647,15 +647,15 @@ class NotificationConfiguration {
 }
 ```
 
-Đây là **phương án thay thế** việc đặt `@Component` lên class; không nên đăng ký **cả hai** nếu điều đó tạo hai instance lắng nghe cùng một event và side effect trùng.
+This is an **alternative** to annotating the class with `@Component`; do not register **both** if doing so creates two instances listening to the same event and producing duplicate side effects.
 
-Điều kiện tương tự vẫn áp dụng: `NotificationConfiguration` phải được nạp vào context. Một `@Bean` method nằm trong configuration **không được bootstrap** thì không tạo ra listener.
+The same prerequisite applies: `NotificationConfiguration` must be loaded into the context. A `@Bean` method inside a configuration that is **never bootstrapped** creates no listener.
 
-## 9. Nguyên nhân 2: component scanning và package placement
+## 9. Cause 2: Component Scanning and Package Placement
 
-Spring Boot thường tìm `@SpringBootApplication` ở package gốc và scan các package con theo cấu hình ứng dụng. Spring Modulith `@ApplicationModuleTest` lại áp dụng **phạm vi module test** để tránh khởi động cả hệ thống.
+Spring Boot normally finds `@SpringBootApplication` in the root package and scans subpackages per application configuration. Spring Modulith's `@ApplicationModuleTest` applies a **module test scope** to avoid booting the whole system.
 
-Giả sử listener đặt nhầm:
+Suppose a listener is placed elsewhere:
 
 ```text
 com.example.shop.orders.OrderService
@@ -666,35 +666,35 @@ com.example.shop.orders.OrderPublisherModuleTests
   @ApplicationModuleTest
 ```
 
-Mặc dù `@Component` nằm trên listener, module test `orders` ở `STANDALONE` không được kỳ vọng tạo bean ở `notifications.internal`.
+Even with `@Component` on the listener, an `orders` module test in `STANDALONE` mode is not expected to instantiate beans in `notifications.internal`.
 
-**Không sửa mặc định bằng:**
+**Do not fix by defaulting to:**
 
 ```java
 @ComponentScan("com.example.shop")
 ```
 
-trong mọi bài module test. Scan quá rộng có thể:
+in every module test. Scanning too broadly can:
 
-- Kéo thêm database, gateway, event listeners và configuration không liên quan.
-- Tăng thời gian khởi động.
-- Gây trùng bean name hoặc thiếu infrastructure ở các module khác.
-- Che việc một test đã được đặt ở sai module.
-- Làm yếu lợi ích của `@ApplicationModuleTest` trong việc kiểm tra ranh giới.
+- Pull in unrelated databases, gateways, event listeners, and configurations.
+- Increase startup time.
+- Cause duplicate bean names or missing infrastructure in other modules.
+- Mask the fact that a test was placed in the wrong module.
+- Weaken `@ApplicationModuleTest`'s value in verifying boundaries.
 
-**Cách sửa đúng mục tiêu:** đặt test contract listener tại `notifications`; nếu cần test end-to-end, tạo integration test với phạm vi bootstrap **thật sự chứa cả hai module**.
+**Targeted fix:** place the listener contract test in `notifications`; if an end-to-end test is needed, create an integration test whose bootstrap scope **genuinely includes both modules**.
 
-### 9.1. Kiểm tra test package và module discovery
+### 9.1. Inspect Test Package and Module Discovery
 
-`@ApplicationModuleTest` xác định module được test dựa trên package của test class và mô hình module của ứng dụng. Nếu test vô tình đặt trong package `com.example.shop.orders` khi mục tiêu là listener của `notifications`, nó bootstrap **sai module**.
+`@ApplicationModuleTest` determines the module under test from the test class's package and the application's module model. If a test accidentally sits in `com.example.shop.orders` when targeting a listener in `notifications`, it bootstraps **the wrong module**.
 
-Với project có cấu hình module detection tùy chỉnh hoặc named interfaces, cần hiểu module ownership của từng package thay vì suy từ tên thư mục trong IDE.
+In projects with custom module detection or named interfaces, understand each package's module ownership rather than guessing from folder names in an IDE.
 
-Một lỗi Java package, ví dụ khai báo `package com.example.shop.orders;` bên trong file đặt tại đường dẫn test `notifications`, có thể làm test được gắn với module khác so với ý định. Hãy kiểm tra **package statement**, không chỉ vị trí file trên đĩa.
+A Java package mistake—for example declaring `package com.example.shop.orders;` inside a file located in the `notifications` test directory—assigns the test to a different module than intended. Always inspect the **`package` statement**, not only the file's path on disk.
 
-## 10. Nguyên nhân 3: bean bị loại bởi @Profile
+## 10. Cause 3: Bean Excluded by @Profile
 
-Giả sử listener chỉ được tạo khi profile `prod` hoạt động:
+Suppose the listener is only created when the `prod` profile is active:
 
 ```java
 @Profile("prod")
@@ -708,11 +708,11 @@ public class OrderNotificationListener {
 }
 ```
 
-Khi test dùng `@ActiveProfiles("test")`, bean production này **không được đăng ký**. `ApplicationContext` vẫn có thể khởi động, publisher vẫn publish event, nhưng `Scenario` chờ kết quả timeout.
+When the test uses `@ActiveProfiles("test")`, this production bean **is not registered**. `ApplicationContext` can still boot and the publisher still emits the event, yet `Scenario` waiting for the outcome times out.
 
-### 10.1. Phải kiểm tra active profiles thật
+### 10.1. Verify Actual Active Profiles
 
-Trong một test chẩn đoán:
+In a diagnostic test:
 
 ```java
 @Autowired
@@ -725,35 +725,35 @@ void printsActiveProfiles() {
 }
 ```
 
-Đoạn này giả định test **đã có profile test** và `Environment` được import từ `org.springframework.core.env.Environment`. Nó là một assertion về cấu hình test, không phải cách trực tiếp khiến listener được tạo.
+This snippet assumes the test **already activates the `test` profile** and `Environment` is imported from `org.springframework.core.env.Environment`. It asserts test configuration rather than directly causing the listener to be created.
 
-Những câu hỏi cần hỏi:
+Questions to ask:
 
-1. Listener thật có cần chạy trong profile `test` không?
-2. Có cần test integration với configuration giống production không?
-3. Một test double ở boundary ngoài module có phù hợp hơn không?
-4. Bật profile `prod` trong test có vô tình kết nối email gateway, DB hoặc credential thật không?
+1. Should the real listener run under the `test` profile?
+2. Is an integration test with production-like configuration needed?
+3. Is a test double at an external module boundary more suitable?
+4. Would enabling the `prod` profile in tests accidentally hit real email gateways, DBs, or credentials?
 
-Không bật profile production **chỉ** để listener xuất hiện nếu bài test không được phép tác động hạ tầng thật.
+Never enable a production profile **solely** to make a listener appear if the test must not touch real infrastructure.
 
-### 10.2. Một thiết kế thay thế: tách core listener khỏi gateway
+### 10.2. Alternative Design: Separate Core Listener from Gateway
 
-Nếu listener là logic quan trọng cần test ở mọi môi trường nhưng adapter email thật chỉ tồn tại ở production, có thể đặt listener trong module `notifications` không bị `@Profile("prod")`, inject một public gateway interface, rồi cung cấp gateway giả trong test.
+If the listener contains core logic needed across all environments while the real email adapter only exists in production, keep the listener in `notifications` without `@Profile("prod")`, inject a public gateway interface, and supply a fake gateway in tests.
 
-Ví dụ:
+For example:
 
 ```text
-notifications.internal.OrderNotificationListener [luôn thuộc module]
+notifications.internal.OrderNotificationListener [always in module]
     └── NotificationGateway interface
            ├── production SMTP adapter (@Profile("prod"))
            └── test fake adapter (@TestConfiguration)
 ```
 
-Điều này cho phép kiểm tra **code listener thật** mà không gửi email thật. Không nên mock chính listener khi mục tiêu bài test là chứng minh listener đăng ký và chạy.
+This lets you test **real listener code** without sending real emails. Do not mock the listener itself when the test's objective is proving the listener registers and executes.
 
-## 11. Nguyên nhân 4: @ConditionalOnProperty không thỏa
+## 11. Cause 4: @ConditionalOnProperty Not Satisfied
 
-Một listener có thể được điều khiển bằng tính năng bật/tắt:
+A listener may be gated behind a feature flag:
 
 ```java
 @Component
@@ -770,42 +770,42 @@ public class OrderNotificationListener {
 }
 ```
 
-Nếu test không cung cấp `notifications.listener-enabled=true`, điều kiện có thể **không match** và Spring bỏ qua bean definition. Không có exception khởi tạo vì việc bỏ qua này là **hành vi có chủ đích của cấu hình**.
+If the test does not supply `notifications.listener-enabled=true`, the condition **does not match** and Spring skips the bean definition. No initialization exception occurs because skipping is **intentional configuration behavior**.
 
-Để bật listener trong một bài test có chủ đích, có thể cấu hình:
+To enable the listener in a targeted test, configure:
 
 ```java
 @ApplicationModuleTest
 @TestPropertySource(
         properties = "notifications.listener-enabled=true")
 class NotificationListenerEnabledTests {
-    // Test listener được tạo và xử lý OrderPlaced.
+    // Test that the listener is created and handles OrderPlaced.
 }
 ```
 
-Đoạn trên là class minh họa; cần import `org.springframework.test.context.TestPropertySource`. Nếu condition theo một property khác, phải sử dụng **đúng tên property được khai báo**.
+This is an illustrative class; import `org.springframework.test.context.TestPropertySource`. If the condition checks a different property, use the **exact declared property name**.
 
-### 11.1. Đừng đoán condition chỉ qua tên bean
+### 11.1. Do Not Guess Conditions from Bean Names Alone
 
-Khi có nhiều auto-configuration và `@Conditional…`, có thể bật báo cáo điều kiện (*condition evaluation report*) trong môi trường debug phù hợp để xem **vì sao một bean/config không được kích hoạt**.
+When multiple auto-configurations and `@Conditional…` annotations exist, enable the *condition evaluation report* in an appropriate debug run to see **why a bean/config was not activated**.
 
-Phân biệt:
+Distinguish:
 
-- `@ConditionalOnProperty` không match → bean **cố ý không đăng ký**.
-- Bean đã đăng ký nhưng constructor cần dependency thiếu → context thường **fail khi khởi tạo**.
-- Listener đã đăng ký nhưng `@EventListener` không nhận event đúng type → **lỗi invocation**, không phải condition.
+- `@ConditionalOnProperty` did not match → bean **intentionally not registered**.
+- Bean registered yet constructor dependency missing → context typically **fails on startup**.
+- Listener registered yet `@EventListener` does not accept the event type → **invocation error**, not a condition issue.
 
-Chỉ bật báo cáo debug theo nhu cầu; không cần giữ log auto-configuration quá dài trong mọi lần chạy CI.
+Only turn on debug reports when diagnosing; avoid keeping verbose auto-configuration logs enabled across every CI run.
 
-### 11.2. @ConditionalOnBean hoặc @ConditionalOnClass
+### 11.2. @ConditionalOnBean or @ConditionalOnClass
 
-Một listener/configuration còn có thể phụ thuộc điều kiện có bean/class khác. Khi `@ApplicationModuleTest` bootstrap hẹp, điều kiện `@ConditionalOnBean(SomeGateway.class)` có thể không match vì bean `SomeGateway` không nằm trong context.
+A listener/configuration can also depend conditionally on another bean or class. With `@ApplicationModuleTest`'s narrow bootstrap, `@ConditionalOnBean(SomeGateway.class)` might not match because `SomeGateway` is absent from the context.
 
-Lúc đó việc thêm `@Component` trực tiếp hoặc mở scan toàn app chưa chắc đúng. Cần xác định **condition thuộc production contract hay chỉ là biến thể integration test**, rồi cấu hình scope/test double phù hợp.
+In that case, adding `@Component` directly or opening app-wide scanning may be wrong. Clarify whether **the condition belongs to the production contract or is an integration test variant**, then configure scope/test doubles accordingly.
 
-## 12. Nguyên nhân 5: @Import hoặc @TestConfiguration không được nạp
+## 12. Cause 5: @Import or @TestConfiguration Not Loaded
 
-Không phải listener nào cũng được scan tự động. Một số được đăng ký qua:
+Not every listener is auto-scanned. Some are registered via:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -820,25 +820,25 @@ class NotificationListenerConfiguration {
 }
 ```
 
-Nếu `NotificationListenerConfiguration` không nằm trong bootstrap scope hoặc không được import, bean `listener` sẽ không tồn tại.
+If `NotificationListenerConfiguration` lies outside the bootstrap scope or is not imported, the `listener` bean will not exist.
 
-Trong một test phù hợp, có thể dùng:
+In an appropriate test, you can use:
 
 ```java
 @ApplicationModuleTest
 @Import(NotificationListenerConfiguration.class)
 class NotificationConfigurationTests {
-    // Đánh giá integration với listener được tạo bởi configuration này.
+    // Evaluate integration with the listener created by this configuration.
 }
 ```
 
-**Cẩn thận:** Chỉ `@Import` một configuration test-specific khi nó phản ánh **mục tiêu kiểm thử**. Nếu production kỳ vọng listener tự được scan, việc phải import thủ công vào test có thể **che lỗi đăng ký production**. Một integration test bootstrap tương tự production cần bảo đảm bean được tạo qua đường wiring thật.
+**Caution:** Only `@Import` a test-specific configuration when it reflects **the test objective**. If production expects the listener to be scanned automatically, manually importing it in tests can **mask a production registration bug**. An integration test mimicking production bootstrap should verify the bean is created via real wiring.
 
-Nếu listener đã có `@Component`, thêm `@Bean` cùng loại có thể tạo **hai listener** hoặc `BeanDefinitionOverrideException`. Hãy chọn **một cơ chế đăng ký** rõ ràng trong mỗi context.
+If the listener already carries `@Component`, adding a `@Bean` of the same type can create **two listeners** or `BeanDefinitionOverrideException`. Pick **one explicit registration path** per context.
 
-## 13. Bean không tạo được khác với listener không được đăng ký
+## 13. Bean Instantiation Failure Differs from Unregistered Listener
 
-Giả sử listener có constructor:
+Suppose the listener has a constructor:
 
 ```java
 public OrderNotificationListener(
@@ -849,7 +849,7 @@ public OrderNotificationListener(
 }
 ```
 
-Nếu `EmailGateway` không có bean candidate, Spring có thể báo:
+If `EmailGateway` has no bean candidate, Spring may report:
 
 ```text
 java.lang.IllegalStateException:
@@ -861,30 +861,30 @@ Caused by: NoSuchBeanDefinitionException:
   'com.example.shop.notifications.EmailGateway' available
 ```
 
-Đây là **stack trace rút gọn minh họa**, không phải output đã chạy. Khác với trường hợp listener hoàn toàn bị scan/condition loại, lần này Spring **đang cố tạo listener** nhưng thiếu dependency.
+This is an **illustrative abbreviated stack trace**, not executed output. Unlike a listener completely excluded by scanning/conditions, here Spring **tried to create the listener** yet lacked a dependency.
 
-Nếu context không khởi động, code `Scenario` trong `@Test` chưa thực thi; hãy sửa bootstrap:
+If the context fails to boot, the `Scenario` code inside `@Test` never ran; fix bootstrap:
 
-- Kiểm tra `EmailGateway` thuộc module nào.
-- Có public interface để cung cấp test double không?
-- Có cần `DIRECT_DEPENDENCIES` hoặc integration context chứa gateway thật không?
-- Có thiếu bean vì `@Profile` hoặc config không match?
-- Nếu lỗi là DataSource/JPA/driver, có phải mục tiêu test đang cần database không?
+- Check which module owns `EmailGateway`.
+- Is there a public interface to supply a test double?
+- Are `DIRECT_DEPENDENCIES` or an integration context with the real gateway needed?
+- Is the bean missing due to `@Profile` or mismatched config?
+- If the error involves DataSource/JPA/driver, does the test goal require a database?
 
-**Không khắc phục `NoSuchBeanDefinitionException` bằng cách tăng thời gian chờ `Scenario`**.
+**Never address `NoSuchBeanDefinitionException` by increasing the `Scenario` wait time**.
 
-### 13.1. Dấu hiệu nhận biết trong một phút
+### 13.1. One-Minute Symptom Guide
 
-| Log đầu tiên | Lỗi ở đâu? | Ví dụ hành động |
+| First log signal | Where is the failure? | Example action |
 | --- | --- | --- |
-| `Failed to load ApplicationContext` | Bootstrap | Đọc `Caused by`, sửa dependency/config |
-| `Scenario` timeout, context khởi động thành công | Runtime/observation | Kiểm tra listener bean registration và các mốc event |
-| `ApplicationModules.verify()` báo vi phạm | Kiến trúc | Sửa public API, named interface, cycle |
-| `AssertionError` từ `hasSize(1)` sau khi publish | Event assertion | Kiểm tra publisher, matching, duplicate |
+| `Failed to load ApplicationContext` | Bootstrap | Read `Caused by`, fix dependency/config |
+| `Scenario` timeout, context started cleanly | Runtime/observation | Check listener bean registration and event milestones |
+| `ApplicationModules.verify()` reports violation | Architecture | Fix public API, named interfaces, cycles |
+| `AssertionError` from `hasSize(1)` after publish | Event assertion | Check publisher, matching, duplicates |
 
-## 14. Listener tồn tại nhưng không chạy: AFTER_COMMIT
+## 14. Listener Exists Yet Never Runs: AFTER_COMMIT
 
-Một nguyên nhân timeout **khác** là listener có bean nhưng chờ transaction:
+Another timeout cause occurs when the listener bean exists yet waits on a transaction:
 
 ```java
 @Component
@@ -893,46 +893,46 @@ public class TransactionalNotificationListener {
     @TransactionalEventListener(
             phase = TransactionPhase.AFTER_COMMIT)
     public void on(OrderPlaced event) {
-        // Xử lý sau khi transaction nguồn commit.
+        // Process after the source transaction commits.
     }
 }
 ```
 
-Đoạn minh họa cần các import:
+The illustration needs these imports:
 
 ```java
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 ```
 
-Với `fallbackExecution = false` mặc định:
+With default `fallbackExecution = false`:
 
-- Publish trong transaction **chưa commit** → callback chưa chạy.
-- Transaction **rollback** → callback `AFTER_COMMIT` không chạy.
-- Publish **ngoài transaction** → callback hậu commit không chạy.
-- Transaction **commit thành công** → callback được kích hoạt sau commit.
+- Published in an **uncommitted** transaction → callback has not run.
+- Transaction **rolls back** → `AFTER_COMMIT` callback does not run.
+- Published **outside a transaction** → post-commit callback does not run.
+- Transaction **commits cleanly** → callback triggers after commit.
 
-Trong các trường hợp đầu, `getBeanNamesForType(TransactionalNotificationListener.class)` vẫn có thể trả về bean. Vì vậy, **đừng kết luận thiếu listener chỉ từ việc callback không xuất hiện**.
+In the first three cases, `getBeanNamesForType(TransactionalNotificationListener.class)` still returns the bean. Therefore, **never conclude a listener is missing solely because the callback did not fire**.
 
-### 14.1. Test @Transactional giữ transaction mở
+### 14.1. @Transactional Test Holding the Transaction Open
 
 ```java
 @Test
 @Transactional
 void incorrectAfterCommitTest(Scenario scenario) {
-    // Publish event trong test-managed transaction,
-    // rồi chờ listener AFTER_COMMIT ngay trong method.
-    // Commit chưa xảy ra, có thể timeout.
+    // Publish event in test-managed transaction,
+    // then wait for AFTER_COMMIT listener inside the same method.
+    // Commit has not occurred, likely timing out.
 }
 ```
 
-Spring Test thường rollback test-managed transaction khi method kết thúc. Nếu `Scenario` chờ callback `AFTER_COMMIT` **trước khi method kết thúc**, callback không thể chạy cho đến commit, nhưng commit lại chưa xảy ra.
+Spring Test usually rolls back test-managed transactions when the method exits. If `Scenario` waits for an `AFTER_COMMIT` callback **before the method exits**, the callback cannot run until commit, yet commit has not occurred.
 
-`@Commit` áp dụng ở cuối test-managed transaction không tự giải quyết việc chờ **trong method**. Cần một ranh giới commit thực sự trước bước chờ.
+`@Commit` applies at the end of the test-managed transaction and does not solve waiting **inside the method**. You need an actual commit boundary prior to the wait step.
 
-### 14.2. TransactionTemplate tạo commit có kiểm soát
+### 14.2. TransactionTemplate Creating Controlled Commits
 
-Một ví dụ phần thân integration test:
+Example integration test body:
 
 ```java
 TransactionTemplate tx =
@@ -948,29 +948,29 @@ scenario.stimulate(() ->
                 assertThat(e.customerId()).isEqualTo(customerId));
 ```
 
-Các biến `transactionManager`, `publisher`, `scenario` và IDs cần được cấp trong test. `TransactionTemplate` phải dùng transaction manager phù hợp với dữ liệu nguồn, và test **không được có transaction bao ngoài chưa kết thúc** nếu propagation mặc định `REQUIRED` chỉ tham gia transaction đó.
+`transactionManager`, `publisher`, `scenario`, and IDs must be provided in the test. `TransactionTemplate` must use the transaction manager matching the source data, and the test **must not have an unfinished outer transaction** if default `REQUIRED` propagation merely joins that transaction.
 
-Không bật `fallbackExecution = true` chỉ để test pass nếu hợp đồng nghiệp vụ yêu cầu **xử lý sau commit thật**.
+Do not enable `fallbackExecution = true` just to pass tests if business contracts require **true post-commit processing**.
 
 ### 14.3. @ApplicationModuleListener
 
-Với `@ApplicationModuleListener` của Spring Modulith, cần xác minh semantics bất đồng bộ/transaction của phiên bản được dùng. Không giả định rằng annotation này tương đương listener `@EventListener` đồng bộ về điều kiện kích hoạt hoặc thời điểm hoàn thành.
+With Spring Modulith's `@ApplicationModuleListener`, verify the async/transactional semantics of your version. Do not assume this annotation matches synchronous `@EventListener` in trigger conditions or completion timing.
 
-Trong mọi trường hợp, hãy xác minh **bean có trong context trước**, rồi mới phân tích transaction commit, scheduling và trạng thái publication.
+In every case, verify **the bean exists in the context first**, before analyzing transaction commits, scheduling, and publication state.
 
-## 15. Listener tồn tại nhưng không hoàn tất: @Async
+## 15. Listener Exists Yet Never Finishes: @Async
 
-Trong ví dụ chính, listener được đánh dấu:
+In our main example, the listener is annotated with:
 
 ```java
 @Async
 @EventListener
 public void on(OrderPlaced event) {
-    // Listener chạy trên executor khi async được bật.
+    // Listener runs on executor when async is enabled.
 }
 ```
 
-Nếu listener ném exception trong worker thread:
+If the listener throws an exception on the worker thread:
 
 ```java
 @Async
@@ -984,28 +984,28 @@ public void on(OrderPlaced event) {
 }
 ```
 
-Đoạn sau là minh họa class có dependencies `templates` và `publisher`; không phải source file tự chứa. Nếu `required(…)` thất bại, event nguồn vẫn có thể publish thành công, listener bean vẫn có mặt, nhưng không có outcome.
+The second snippet illustrates a class with `templates` and `publisher` dependencies; it is not a self-contained source file. If `required(…)` fails, the source event may still publish cleanly and the listener bean exists, yet no outcome arrives.
 
-### 15.1. Vì sao không bắt được lỗi tại publisher?
+### 15.1. Why Aren't Errors Caught at the Publisher?
 
-`void @Async` listener được thực thi trên thread khác. Exception không nhất thiết truyền ngược về lời gọi:
+A `void @Async` listener executes on another thread. Exceptions do not necessarily propagate back to the caller:
 
 ```java
 publisher.publishEvent(new OrderPlaced(orderId, customerId));
 ```
 
-Vì vậy, đừng suy `publishEvent` trả về bình thường nghĩa listener đã xử lý xong. Cần kiểm tra:
+Hence, do not infer from `publishEvent` returning normally that the listener finished. Inspect:
 
-- Log/trace theo `orderId`.
-- Async executor và uncaught exception handler.
-- Trạng thái side effect hoặc event outcome.
-- Event Publication Registry nếu ứng dụng đã cấu hình và cơ chế listener tương ứng được theo dõi.
+- Logs/traces by `orderId`.
+- Async executor and uncaught exception handler.
+- Side effect state or outcome events.
+- Event Publication Registry if configured and the listener mechanism is tracked.
 
-Nếu không bật `@EnableAsync` trong context, `@Async` có thể không được áp dụng và callback chạy đồng bộ; đó **không tự chứng minh thiếu bean**. Hãy quan sát registration, execution thread và outcome thực tế.
+If `@EnableAsync` is omitted from the context, `@Async` may not apply and the callback runs synchronously; that **does not prove a missing bean**. Observe registration, execution thread, and actual outcomes.
 
-### 15.2. Chờ kết quả đúng cách
+### 15.2. Waiting for Outcomes Properly
 
-Không sử dụng:
+Do not use:
 
 ```java
 publisher.publishEvent(new OrderPlaced(orderId, customerId));
@@ -1013,48 +1013,48 @@ Thread.sleep(300);
 assertThat(store.findByOrderId(orderId)).isPresent();
 ```
 
-Khoảng ngủ cố định khiến test chậm không cần thiết trên máy nhanh và flaky trên CI chậm. Hãy dùng `Scenario` hoặc một điều kiện chờ hữu hạn như Awaitility khi contract chỉ có repository state.
+Fixed sleeps slow down fast machines needlessly and turn flaky on slow CI runners. Use `Scenario` or a bounded wait condition like Awaitility when the contract only exposes repository state.
 
-Đồng thời, timeout chờ **không sửa được** lỗi listener vắng mặt hoặc exception worker; nó chỉ ngăn bài test treo vô hạn.
+At the same time, wait timeouts **cannot fix** an absent listener or worker exception; they only stop the test from hanging forever.
 
-## 16. Event type và matching predicate cũng có thể gây timeout
+## 16. Event Types and Matching Predicates Can Also Cause Timeouts
 
-Giả sử listener thật nhận `OrderPlaced` và phát `NotificationPrepared`. Bài test có thể vẫn timeout do **quan sát sai**.
+Suppose the real listener receives `OrderPlaced` and emits `NotificationPrepared`. The test can still time out due to **wrong observation**.
 
-### 16.1. Chờ sai loại event
+### 16.1. Waiting for the Wrong Event Type
 
 ```java
-// Listener phát NotificationPrepared.
+// Listener emits NotificationPrepared.
 publisher.publishEvent(
         new NotificationPrepared(orderId, customerId, "ORDER_PLACED"));
 
-// Test lại đợi NotificationSent.
+// Test waits for NotificationSent.
 .andWaitForEventOfType(NotificationSent.class)
 ```
 
-Hai đoạn trên chỉ dùng để so sánh hai vị trí code riêng. Nếu contract hiện tại là “đã chuẩn bị thông báo”, việc sửa listener để phát `NotificationSent` chỉ nhằm làm test pass có thể tạo sai lệch nghiệp vụ.
+These two snippets are only for comparing two separate places in code. If the current contract is "notification prepared", editing the listener to emit `NotificationSent` just to pass tests creates business drift.
 
-### 16.2. So nhầm ID
+### 16.2. Comparing the Wrong ID
 
-**Sai:**
+**Wrong:**
 
 ```java
 .matching(event -> customerId.equals(event.orderId()))
 ```
 
-**Đúng:**
+**Right:**
 
 ```java
 .matching(event -> orderId.equals(event.orderId()))
 ```
 
-Predicate quá hẹp hoặc so nhầm field khiến event thực sự có mặt nhưng `Scenario` không nhận nó là kết quả cần chờ. Predicate quá rộng lại có thể nhận nhầm outcome của giao dịch khác.
+An overly narrow predicate or comparing the wrong field causes `Scenario` to miss the published event. Conversely, an overly broad predicate can accidentally accept another transaction's outcome.
 
-Khóa tương quan nên ổn định từ source event tới result event và được tạo riêng cho từng bài test.
+Correlation keys should remain stable from source event to result event and be uniquely generated per test.
 
-### 16.3. Listener có condition loại event
+### 16.3. Listener Has an Event Filtering Condition
 
-`@EventListener` có thể có điều kiện, hoặc code listener có lệnh `return` sớm:
+`@EventListener` can specify a condition, or listener code can `return` early:
 
 ```java
 @EventListener
@@ -1066,19 +1066,19 @@ public void on(OrderPlaced event) {
 }
 ```
 
-Listener có bean và method có thể đã được gọi, nhưng event bị bỏ qua **theo nghiệp vụ**. Khi đó test cần chọn input đáp ứng điều kiện hoặc assert kết quả “không xử lý” nếu đó là hợp đồng, thay vì gọi là lỗi listener không được tạo.
+The listener bean exists and the method may have been called, yet the event was skipped **by business rules**. In that case, choose test inputs satisfying the condition or assert "not processed" if that is the contract, rather than calling it an uncreated-listener bug.
 
-## 17. Nếu listener chỉ thay đổi state mà không phát event?
+## 17. What If the Listener Only Mutates State Without Publishing an Event?
 
-Một số listener chỉ lưu entity hoặc cập nhật trạng thái `READY`, không hề publish `NotificationPrepared`. Khi đó:
+Some listeners simply save an entity or update `READY` state without publishing `NotificationPrepared`. Then:
 
 ```java
 .andWaitForEventOfType(NotificationPrepared.class)
 ```
 
-sẽ chờ một event **không thuộc contract**, dù listener xử lý thành công.
+waits for an event **not in the contract**, even when the listener succeeds.
 
-Cần thay bằng chờ trạng thái:
+Replace it with state waiting:
 
 ```java
 scenario.stimulate(() ->
@@ -1094,50 +1094,50 @@ scenario.stimulate(() ->
                         .isEqualTo(customerId));
 ```
 
-Đây là đoạn integration test minh họa, giả định repository trả entity có `getStatus()`/`getCustomerId()` và có enum `NotificationStatus` phù hợp. Trong thực tế, phải kiểm chứng:
+This is an illustrative integration test snippet, assuming the repository returns an entity with `getStatus()`/`getCustomerId()` and a matching `NotificationStatus` enum exists. In practice, verify:
 
-- Repository đang đọc đúng `orderId`.
-- Listener đã thực sự commit state.
-- Supplier đọc **giá trị mới** mỗi lần, không giữ snapshot trước stimulus.
-- Persistence context/caching không khiến query trả state cũ.
-- Nếu listener `AFTER_COMMIT`, transaction nguồn đã commit.
+- The repository queries the exact `orderId`.
+- The listener actually committed the state.
+- The supplier reads **fresh values** each time rather than capturing a pre-stimulus snapshot.
+- Persistence context/caching does not return stale state.
+- If the listener is `AFTER_COMMIT`, the source transaction committed.
 
-Không tự thêm event nhân tạo vào production chỉ vì muốn dùng `andWaitForEventOfType`. Hãy chờ mốc **nghiệp vụ thực sự tồn tại**.
+Do not invent artificial production events just to use `andWaitForEventOfType`. Wait on milestones **that genuinely exist in business logic**.
 
-## 18. Event Publication Registry có thay thế kiểm tra bean không?
+## 18. Does the Event Publication Registry Replace Checking Beans?
 
-Spring Modulith có cơ chế Event Publication Registry để theo dõi publication tới các listener target phù hợp khi được cấu hình. Nó có thể hữu ích trong chẩn đoán event processing, nhưng cần hiểu giới hạn:
+Spring Modulith provides the Event Publication Registry to track publications to eligible listener targets when configured. It can help diagnose event processing, yet remember its limits:
 
-| Quan sát | Điều có thể suy ra | Điều không được tự suy ra |
+| Observation | What you can infer | What you must not infer automatically |
 | --- | --- | --- |
-| `PublishedEvents` có `OrderPlaced` | Source event đã được publish trong phạm vi test | Listener có tồn tại |
-| `getBeanNamesForType` tìm thấy listener | Bean listener có trong context | Callback đã chạy |
-| Registry có publication đang chờ cho target | Cơ chế theo dõi ghi nhận công việc chưa hoàn tất theo semantics của registry | Listener đã xử lý thành công |
-| Registry hoàn tất publication | Cơ chế ghi nhận completion của listener target | Email đã đến người nhận hoặc mọi DB đã commit |
-| `Scenario` thấy `NotificationPrepared` | Outcome được publish và quan sát đúng điều kiện | Mọi external side effect hoàn tất |
-| Repository có draft sau commit | State dữ liệu tồn tại theo transaction đã quan sát | Không có duplicate/redelivery về sau |
+| `PublishedEvents` contains `OrderPlaced` | Source event was published in test scope | Listener exists |
+| `getBeanNamesForType` finds listener | Listener bean exists in context | Callback ran |
+| Registry shows pending publication for target | Tracking mechanism recorded incomplete work per registry semantics | Listener succeeded |
+| Registry marks publication complete | Mechanism recorded completion of listener target | Email reached user or all DBs committed |
+| `Scenario` observes `NotificationPrepared` | Outcome was published and observed matching condition | All external side effects completed |
+| Repository holds draft post-commit | Data state exists in observed transaction | No future duplicates/redeliveries |
 
-Nếu listener **không được đăng ký**, cơ chế registry cũng có thể **không có target publication tương ứng**; việc “không thấy bản ghi” không phải bằng chứng duy nhất đủ mạnh để kết luận nguyên nhân. Hãy kiểm tra bean registration và loại listener trước.
+If a listener is **unregistered**, the registry may likewise have **no corresponding publication target**; "seeing no record" alone is not conclusive proof of the root cause. Check bean registration and listener type first.
 
-Không dùng số lượng publication trong registry để suy số lần publish event nguồn: một event có thể đi tới nhiều listener target.
+Do not infer source publish count from registry publication count: one event can target multiple listeners.
 
-## 19. Quy trình debug lỗi listener không được tạo
+## 19. Workflow for Debugging Uncreated Listener Failures
 
-### Bước 1 — Xác định chính xác outcome cần chờ
+### Step 1 — Identify the Exact Outcome Being Waited On
 
-Ghi event kết quả hoặc state được `Scenario` chờ, correlation ID và nguồn stimulus. Tránh chỉ báo “event không đến”.
+Record the outcome event or state waited on by `Scenario`, the correlation ID, and the stimulus source. Avoid simply reporting "event didn't arrive".
 
-### Bước 2 — Chứng minh event nguồn đã publish
+### Step 2 — Prove the Source Event Published
 
-Dùng `PublishedEvents` trong publisher test để assert `OrderPlaced` theo `orderId`. Nếu nguồn không được publish, chưa cần điều tra bean listener.
+Use `PublishedEvents` in a publisher test to assert `OrderPlaced` by `orderId`. If the source never published, there is no reason to investigate listener beans yet.
 
-### Bước 3 — Xác định module chứa test và listener
+### Step 3 — Identify Modules Holding the Test and the Listener
 
-Đọc package của test class, `@ApplicationModuleTest` bootstrap mode và package của listener. Đặc biệt phân biệt **producer → consumer theo runtime** với **consumer → producer theo static dependency**.
+Check the test class package, `@ApplicationModuleTest` bootstrap mode, and listener package. Especially distinguish **runtime producer → consumer** from **static dependency consumer → producer**.
 
-### Bước 4 — Assert bean registration
+### Step 4 — Assert Bean Registration
 
-Trong consumer test:
+In the consumer test:
 
 ```java
 assertThat(context.getBeanNamesForType(
@@ -1145,37 +1145,37 @@ assertThat(context.getBeanNamesForType(
         .hasSize(1);
 ```
 
-Nếu rỗng, xem component scan, package/module scope, `@Profile`, `@Conditional`, configuration và `@Import`. Nếu có nhiều listener cùng loại, kiểm tra có bị tạo trùng và gây duplicate handling hay không.
+If empty, inspect component scans, package/module scope, `@Profile`, `@Conditional`, configuration, and `@Import`. If multiple listeners of the same type exist, check for duplicate registration causing duplicate handling.
 
-### Bước 5 — Nếu bootstrap fail, đọc Caused by
+### Step 5 — If Bootstrap Fails, Read Caused by
 
-Một `UnsatisfiedDependencyException` hoặc `BeanCreationException` nghĩa là test có thể chưa tới `Scenario`. Chẩn đoán constructor, property, DataSource/JPA và test double theo đúng loại lỗi.
+An `UnsatisfiedDependencyException` or `BeanCreationException` means the test never reached `Scenario`. Diagnose constructors, properties, DataSource/JPA, and test doubles per the specific error.
 
-### Bước 6 — Nếu bean tồn tại, xem invocation
+### Step 6 — If the Bean Exists, Inspect Invocation
 
-Kiểm tra `@EventListener` method signature, event type, điều kiện xử lý và đặc biệt `@TransactionalEventListener(AFTER_COMMIT)`. Nếu dùng async, tìm exception trong worker.
+Check the `@EventListener` method signature, event type, filter conditions, and especially `@TransactionalEventListener(AFTER_COMMIT)`. If async, search for exceptions in workers.
 
-### Bước 7 — Kiểm tra outcome và thời gian
+### Step 7 — Inspect Outcome and Timing
 
-Xác định result event có được publish không; `matching` có dùng đúng `orderId` không; event tới trước/sau điểm chờ không; listener chỉ ghi DB hay có kết quả event; timeout có phù hợp với độ trễ hợp đồng không.
+Determine whether the outcome event was published, whether `matching` uses the right `orderId`, whether the event arrived before/after the wait window, whether the listener only writes DB state, and whether the timeout fits contract latency.
 
-### Bước 8 — Rerun đúng bài test rồi mở rộng quality gate
+### Step 8 — Re-run the Exact Test Then Expand Quality Gates
 
-Lệnh tham khảo khi được phép chạy trong dự án:
+Reference commands when execution is permitted in the project:
 
 ```bash
 ./mvnw -Dtest=NotificationListenerScenarioTests test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew test --tests "com.example.shop.notifications.NotificationListenerScenarioTests" --stacktrace
 ```
 
-Các lệnh này **chưa được thực thi trong bài học**; đây là hướng dẫn cho môi trường thực hành. Sau khi sửa, chạy thêm architecture verification và các integration tests liên quan nếu có thay đổi module scope, transaction hoặc persistence.
+These commands **were not executed in this lesson**; they are guidance for a hands-on environment. After fixing, also run architecture verification and related integration tests if module scope, transactions, or persistence changed.
 
-### 19.1. Mẫu ghi chú chẩn đoán
+### 19.1. Diagnostic Note Template
 
 ```text
 Failure: Scenario timed out waiting for NotificationPrepared
@@ -1197,32 +1197,32 @@ Fix: <minimal targeted change>
 Validation: <actual rerun results, if executed>
 ```
 
-Thông tin `unknown` phải được giữ là **chưa xác minh**, không điền thành `no` chỉ vì `Scenario` timeout. Điều này giúp phân biệt nguyên nhân gốc với giả thuyết.
+Keep `unknown` as **unverified** rather than writing `no` simply because `Scenario` timed out. This separates confirmed root causes from hypotheses.
 
-## 20. Anti-pattern khiến lỗi bị che giấu
+## 20. Anti-Patterns That Hide the Failure
 
-| Anti-pattern | Vấn đề | Cách thay |
+| Anti-pattern | Problem | Replacement |
 | --- | --- | --- |
-| Tăng timeout từ 5 lên 60 giây khi không có listener | Đợi lâu hơn mà không tạo bean | Assert registration rồi sửa scope |
-| `Thread.sleep(1000)` sau khi publish | Flaky trên CI, không có điều kiện hoàn thành | Dùng `Scenario`/state condition |
-| Bật `DIRECT_DEPENDENCIES` ở producer để tải mọi consumer | Nhầm chiều dependency | Đặt test ở consumer hoặc integration context |
-| Thêm `@ComponentScan` toàn ứng dụng | Mất isolation, kéo hạ tầng không liên quan | Giữ bootstrap đúng module |
-| Mock chính listener rồi assert mock được gọi | Không kiểm chứng code listener thật | Mock gateway ngoài, giữ listener thật |
-| Bật `prod` profile trong test vô điều kiện | Có thể chạm email gateway/DB thật | Cấu hình test an toàn, đúng hợp đồng |
-| Bỏ `@ConditionalOnProperty` để test xanh | Thay production feature toggle | Cấp property test đúng, giữ logic |
-| Định nghĩa cả `@Component` và `@Bean` cho cùng listener | Có thể trùng handler/bean | Chọn một đường registration |
-| Coi `NoSuchBeanDefinitionException` là Scenario timeout | Context chưa tạo được | Đọc `Caused by` và sửa bootstrap |
-| Coi `PublishedEvents` là bằng chứng listener hoàn thành | Chỉ biết event nguồn được publish | Chờ outcome/state |
-| Coi mọi timeout là AFTER_COMMIT chưa commit | Có thể đơn giản là listener không có | Kiểm tra bean trước transaction |
-| Tắt `ApplicationModules.verify()` để test runtime xanh | Mất kiểm tra kiến trúc | Duy trì architecture gate riêng |
+| Raising timeout from 5 to 60 seconds when listener is missing | Waits longer without creating a bean | Assert registration then fix scope |
+| `Thread.sleep(1000)` after publish | Flaky in CI, no completion condition | Use `Scenario`/state conditions |
+| Enabling `DIRECT_DEPENDENCIES` on producer to load consumers | Wrong dependency direction | Place test in consumer or integration context |
+| Adding app-wide `@ComponentScan` | Breaks isolation, pulls unrelated infra | Keep bootstrap scoped to module |
+| Mocking the listener itself and asserting mock invocation | Does not verify real listener code | Mock external gateways, keep real listener |
+| Enabling `prod` profile unconditionally in tests | May touch real email gateways/DBs | Configure safe, contract-aligned test config |
+| Removing `@ConditionalOnProperty` to turn tests green | Alters production feature toggles | Supply test property, preserve logic |
+| Defining both `@Component` and `@Bean` for the same listener | May create duplicate handlers/beans | Pick one registration path |
+| Treating `NoSuchBeanDefinitionException` as a Scenario timeout | Context never initialized | Read `Caused by` and fix bootstrap |
+| Treating `PublishedEvents` as proof the listener finished | Only proves source event published | Wait for outcome/state |
+| Treating every timeout as uncommitted AFTER_COMMIT | May simply be a missing listener | Check bean presence before transactions |
+| Disabling `ApplicationModules.verify()` so runtime tests pass | Loses architectural verification | Maintain independent architecture gate |
 
-## 21. Kiểm chứng kiến trúc và quality gate CI
+## 21. Architecture Verification and CI Quality Gates
 
-Học phần **SPRING_MODULITH_VERIFICATION_TESTING** rèn kỹ năng **kiểm chứng ranh giới ứng dụng**, **kiểm thử event/database/integration** và **đưa các kiểm tra vào CI**. Listener registration là một phần runtime; nó không thay thế quy tắc phụ thuộc module.
+The **SPRING_MODULITH_VERIFICATION_TESTING** module builds skills in **verifying application boundaries**, **testing events/databases/integration**, and **enforcing checks in CI**. Listener registration is a runtime concern; it does not replace module dependency rules.
 
-### 21.1. Architecture verification
+### 21.1. Architecture Verification
 
-Tệp `src/test/java/com/example/shop/ArchitectureVerificationTests.java`:
+File `src/test/java/com/example/shop/ArchitectureVerificationTests.java`:
 
 ```java
 package com.example.shop;
@@ -1239,104 +1239,104 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ApplicationModules.verify()` kiểm tra các quy tắc cấu trúc mà Spring Modulith hỗ trợ, chẳng hạn dependency không hợp lệ tới implementation detail của module khác, chu trình và giới hạn `allowedDependencies`.
+`ApplicationModules.verify()` enforces structural rules supported by Spring Modulith, such as illegal dependencies on internal implementation details of other modules, cycles, and `allowedDependencies` constraints.
 
-Trong ví dụ, `notifications.internal.OrderNotificationListener` import **public event** `orders.OrderPlaced`. Đây là một dependency tĩnh từ `notifications` tới `orders`. Kiểm chứng kiến trúc giúp bảo đảm nó hợp lệ và không tạo cycle.
+In our example, `notifications.internal.OrderNotificationListener` imports the **public event** `orders.OrderPlaced`. This creates a static dependency from `notifications` to `orders`. Architecture verification ensures it is valid and cycle-free.
 
-**Quan trọng:** Architecture test có thể pass nhưng listener không được tạo do `@Profile` trong test. Ngược lại, listener có bean và xử lý event thành công nhưng module dependency vẫn có thể sai. Hai gate bảo vệ hai loại hợp đồng khác nhau.
+**Important:** An architecture test can pass while a listener is omitted in tests due to `@Profile`. Conversely, a listener bean can exist and process events cleanly while a module dependency violates architecture. The two gates guard two different contracts.
 
-### 21.2. Phân tầng quality gate
+### 21.2. Layered Quality Gates
 
-| Gate | Nội dung | Lỗi được phát hiện |
+| Gate | Contents | Failures detected |
 | --- | --- | --- |
-| **Architecture** | `ApplicationModules.of(…).verify()` | Truy cập internal API, cycle, allowed dependency sai |
-| **Publisher module** | `@ApplicationModuleTest` + `PublishedEvents` | Event nguồn thiếu/sai/trùng |
-| **Listener registration** | Context introspection trong consumer test | Listener không được scan/import, profile/condition sai |
-| **Consumer behavior** | `Scenario` chờ event kết quả hoặc state | Callback không xử lý, sai payload/predicate |
-| **Transactional integration** | Commit/rollback, `AFTER_COMMIT`, executor | Callback chưa được kích hoạt hoặc ghi sai transaction |
-| **Database integration** | JPA/repository/migration/unique constraint | Side effect không bền vững hoặc dữ liệu trùng |
-| **End-to-end** | Publisher + consumer + hạ tầng ngoài khi cần | Flow xuyên module không đạt contract |
+| **Architecture** | `ApplicationModules.of(…).verify()` | Internal API access, cycles, invalid allowed dependencies |
+| **Publisher module** | `@ApplicationModuleTest` + `PublishedEvents` | Missing/wrong/duplicate source events |
+| **Listener registration** | Context introspection in consumer test | Listener not scanned/imported, wrong profile/condition |
+| **Consumer behavior** | `Scenario` waiting for outcome event or state | Callback fails to process, wrong payload/predicate |
+| **Transactional integration** | Commit/rollback, `AFTER_COMMIT`, executor | Callback untriggered or writing in wrong transaction |
+| **Database integration** | JPA/repositories/migrations/unique constraints | Non-durable side effects or duplicate data |
+| **End-to-end** | Publisher + consumer + external infra when needed | Cross-module flow fails contract |
 
-### 21.3. Quy tắc CI ổn định
+### 21.3. Principles for Stable CI
 
-1. Dùng **một test publisher nhỏ** xác minh event nguồn, tránh phụ thuộc listener ngoài module.
-2. Dùng **consumer module test** có assertion listener registration rõ ràng và outcome theo ID.
-3. Cung cấp profile và conditional properties test theo thiết kế, không vô tình bật hạ tầng production.
-4. Khi listener dùng transaction/DB, tạo commit thật và kiểm tra persistence sau commit.
-5. Cô lập test data bằng `orderId` riêng; dọn state đúng thời điểm.
-6. Giữ timeout hữu hạn; không dùng `sleep` để che lỗi wiring.
-7. Lưu stack trace và logs theo correlation ID để phân biệt “missing bean” với “listener exception”.
-8. Chạy `ApplicationModules.verify()` trước các integration tests nặng khi có thể, để phát hiện coupling sai sớm.
+1. Use a **small publisher test** to verify source events without depending on external module listeners.
+2. Use a **consumer module test** with explicit listener registration assertions and ID-correlated outcomes.
+3. Supply test profiles and conditional properties purposefully without accidentally activating production infrastructure.
+4. When listeners use transactions/DBs, create real commits and verify post-commit persistence.
+5. Isolate test data with unique `orderId`s; clean up state at the right time.
+6. Keep timeouts finite; never use `sleep` to mask wiring errors.
+7. Retain stack traces and logs by correlation ID to distinguish "missing bean" from "listener exception".
+8. Run `ApplicationModules.verify()` before heavy integration tests where possible to catch bad coupling early.
 
-## 22. Bài thực hành
+## 22. Practice Exercises
 
-Sử dụng các lớp `OrderService`, `OrderPlaced`, `OrderNotificationListener` và `NotificationListenerScenarioTests`:
+Using `OrderService`, `OrderPlaced`, `OrderNotificationListener`, and `NotificationListenerScenarioTests`:
 
-1. **Happy path:** xác nhận listener bean có trong consumer context; publish `OrderPlaced`, chờ `NotificationPrepared` đúng `orderId` và assert `NotificationDraft`.
-2. **Bỏ @Component:** tạm bỏ annotation `@Component` trên listener, chạy consumer test và giải thích vì sao `getBeanNamesForType(…)` trở thành rỗng.
-3. **Sai package test:** chuyển test chờ listener sang module `orders` `STANDALONE`, quan sát listener consumer không được bootstrap; sau đó đưa test về `notifications`.
-4. **Thử DIRECT_DEPENDENCIES:** dùng mode đó tại test producer; vẽ chiều dependency `notifications → orders` và giải thích vì sao không bảo đảm tải listener notifications.
-5. **Thử @Profile:** đặt `@Profile("prod")` cho listener, chạy test với `@ActiveProfiles("test")`; phân biệt bean bị loại do profile với thiếu annotation.
-6. **Thử @ConditionalOnProperty:** thêm điều kiện `notifications.listener-enabled=true`, chạy không có property rồi thêm `@TestPropertySource`; xem lúc nào bean xuất hiện.
-7. **Đăng ký qua @Bean:** thay `@Component` bằng một `@Bean` trong configuration được bootstrap. Tránh giữ cả hai đường đăng ký.
-8. **Sai dependency constructor:** thêm `EmailGateway` không có bean vào listener; xác định lỗi chuyển từ timeout sang `Failed to load ApplicationContext` nếu listener được đăng ký.
-9. **Sai event type:** cho method nhận một event khác `OrderPlaced`; kiểm tra bean vẫn tồn tại nhưng callback không được kích hoạt.
-10. **Sai matching:** cho test so `customerId` với `orderId`; tìm vì sao `Scenario` timeout dù outcome đã publish.
-11. **AFTER_COMMIT:** đổi listener sang `@TransactionalEventListener`, publish ngoài transaction rồi trong transaction được commit; phân biệt registration với phase.
-12. **Async failure:** ném exception trong listener trước khi publish `NotificationPrepared`; quan sát log worker và giải thích vì sao publisher vẫn có thể trả về bình thường.
-13. **DB outcome:** thay store demo bằng JPA repository, kiểm chứng record thực sự commit trước khi kết luận notification đã chuẩn bị.
-14. **Architecture gate:** chạy `ApplicationModules.of(ShopApplication.class).verify()` và xác nhận listener import public event API thay vì một kiểu internal của orders.
-15. **CI checklist:** lập báo cáo gồm context/module, bean presence, source publish, callback invocation, result event/state và dữ liệu sau commit.
+1. **Happy path:** confirm the listener bean exists in the consumer context; publish `OrderPlaced`, wait for `NotificationPrepared` matching `orderId`, and assert `NotificationDraft`.
+2. **Remove @Component:** temporarily remove `@Component` on the listener, run the consumer test, and explain why `getBeanNamesForType(…)` becomes empty.
+3. **Wrong test package:** move the listener-waiting test to the `orders` module in `STANDALONE` mode, observe the consumer listener is not bootstrapped; then move the test back to `notifications`.
+4. **Try DIRECT_DEPENDENCIES:** use that mode in the producer test; draw the `notifications → orders` dependency direction and explain why it does not guarantee loading the notifications listener.
+5. **Try @Profile:** put `@Profile("prod")` on the listener, run with `@ActiveProfiles("test")`; distinguish a profile-excluded bean from a missing annotation.
+6. **Try @ConditionalOnProperty:** add `notifications.listener-enabled=true`, run without the property then add `@TestPropertySource`; observe when the bean appears.
+7. **Register via @Bean:** replace `@Component` with a `@Bean` inside a bootstrapped configuration. Avoid keeping both registration paths.
+8. **Broken constructor dependency:** add an `EmailGateway` without a bean to the listener; note the failure shifts from timeout to `Failed to load ApplicationContext` once the listener is registered.
+9. **Wrong event type:** make the method accept an event other than `OrderPlaced`; verify the bean still exists while the callback never fires.
+10. **Wrong matching:** make the test compare `customerId` with `orderId`; observe why `Scenario` times out even though the outcome was published.
+11. **AFTER_COMMIT:** change the listener to `@TransactionalEventListener`, publish outside a transaction then inside a committed transaction; distinguish registration from phase.
+12. **Async failure:** throw an exception inside the listener before publishing `NotificationPrepared`; inspect worker logs and explain why the publisher still returns normally.
+13. **DB outcome:** replace the demo store with a JPA repository, verifying the record actually commits before concluding the notification was prepared.
+14. **Architecture gate:** run `ApplicationModules.of(ShopApplication.class).verify()` and confirm the listener imports the public event API instead of an internal orders type.
+15. **CI checklist:** create a report covering context/module, bean presence, source publish, callback invocation, outcome event/state, and post-commit data.
 
-**Tiêu chí hoàn thành:** người học chứng minh được một listener có **tồn tại hay không** trong test context, không nhầm mất bean với thiếu commit hoặc callback lỗi, đặt test ở đúng module và dùng outcome có correlation ID thay cho tăng timeout.
+**Completion criteria:** the learner can prove whether a listener **exists or not** in the test context, does not confuse missing beans with missing commits or failing callbacks, places tests in the right module, and uses correlation-ID-matched outcomes instead of raising timeouts.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**Câu 1.** Vì sao `publishEvent(…)` có thể thành công dù không có listener?
+**Question 1.** Why can `publishEvent(…)` succeed even with zero listeners?
 
-**Trả lời:** Spring application event publisher không bắt buộc phải có subscriber. Nó có thể dispatch event trong context nhưng không bean nào đăng ký xử lý; vì thế không có outcome được tạo bởi listener vắng mặt.
+**Answer:** Spring's application event publisher does not require subscribers. It dispatches the event into the context with no bean registered to handle it; hence no outcome is produced by the absent listener.
 
-**Câu 2.** `@ApplicationModuleTest` ở module `orders` có tự load `notifications` khi notifications import `orders.OrderPlaced` không?
+**Question 2.** Does an `@ApplicationModuleTest` in `orders` automatically load `notifications` when notifications imports `orders.OrderPlaced`?
 
-**Trả lời:** Không. `notifications` phụ thuộc `orders` ở cấp mã nguồn, nhưng `orders` không vì vậy phụ thuộc ngược `notifications`. Bootstrap theo dependency của module đang test không mặc định tải mọi dependent/consumer.
+**Answer:** No. `notifications` depends on `orders` in source code, yet `orders` does not depend back on `notifications`. Bootstrapping dependencies of the module under test does not auto-load reverse dependents/consumers.
 
-**Câu 3.** Dùng `getBeanNamesForType(OrderNotificationListener.class)` có thể kết luận listener đã xử lý event chưa?
+**Question 3.** Can `getBeanNamesForType(OrderNotificationListener.class)` prove the listener processed the event?
 
-**Trả lời:** Không. Nó kiểm tra bean registration/availability theo type trong context, không xác minh invocation hay completion. Cần thêm `Scenario` hoặc state assertion.
+**Answer:** No. It checks bean registration/availability by type in the context, not invocation or completion. `Scenario` or state assertions are still required.
 
-**Câu 4.** `@EventListener` trên method của một object được tạo bằng `new` bên ngoài Spring có tự đăng ký listener không?
+**Question 4.** Does `@EventListener` on a method of an object instantiated with `new` outside Spring automatically register a listener?
 
-**Trả lời:** Không. Object cần được quản lý qua Spring bean registration phù hợp để framework nhận diện method listener.
+**Answer:** No. The object must be managed through proper Spring bean registration for the framework to detect listener methods.
 
-**Câu 5.** Listener có `@Component` nhưng dùng `@Profile("prod")`. Test profile `test` có chắc thấy bean không?
+**Question 5.** A listener has `@Component` and `@Profile("prod")`. Will a test using profile `test` see the bean?
 
-**Trả lời:** Không. Profile có thể loại bean khỏi context. Phải thiết kế profile/test configuration theo mục tiêu, không bật production profile thiếu kiểm soát.
+**Answer:** No. Profiles can exclude beans from the context. Configure test profiles/configurations intentionally rather than enabling production profiles unchecked.
 
-**Câu 6.** Listener được đăng ký nhưng constructor cần một `EmailGateway` không có bean. Có còn là `Scenario` timeout không?
+**Question 6.** The listener is registered yet its constructor needs an `EmailGateway` with no bean. Is this still a `Scenario` timeout?
 
-**Trả lời:** Thường không: Spring có thể fail ngay khi load `ApplicationContext` với `UnsatisfiedDependencyException`/`NoSuchBeanDefinitionException`. Test method chưa chạy.
+**Answer:** Usually not: Spring fails right while loading `ApplicationContext` with `UnsatisfiedDependencyException`/`NoSuchBeanDefinitionException`. The test method never runs.
 
-**Câu 7.** `@TransactionalEventListener(AFTER_COMMIT)` có bean trong context nhưng không nhận event publish ngoài transaction. Vì sao?
+**Question 7.** An `@TransactionalEventListener(AFTER_COMMIT)` bean exists in the context yet does not receive events published outside a transaction. Why?
 
-**Trả lời:** Listener transaction-bound cần pha transaction phù hợp; với `fallbackExecution = false` mặc định, publish ngoài transaction không kích hoạt callback hậu commit.
+**Answer:** Transaction-bound listeners require an appropriate transaction phase; with default `fallbackExecution = false`, publishing outside a transaction does not trigger post-commit callbacks.
 
-**Câu 8.** Bỏ `@EnableAsync` có đồng nghĩa listener bị Spring xóa khỏi context không?
+**Question 8.** Does omitting `@EnableAsync` remove the listener bean from Spring's context?
 
-**Trả lời:** Không. Bean vẫn có thể tồn tại; `@Async` không được áp dụng như mong đợi và listener có thể thực thi đồng bộ. Cần phân biệt **registration** với **execution mode**.
+**Answer:** No. The bean can still exist; `@Async` simply does not take effect as expected and the listener may run synchronously. Distinguish **registration** from **execution mode**.
 
-**Câu 9.** `PublishedEvents` có `OrderPlaced` nhưng `Scenario` không thấy `NotificationPrepared`. Bước đầu nên kiểm tra gì?
+**Question 9.** `PublishedEvents` contains `OrderPlaced`, yet `Scenario` does not see `NotificationPrepared`. What should you check first?
 
-**Trả lời:** Kiểm tra `OrderNotificationListener` có mặt trong test context không, rồi mới tới type/transaction/async/exception/matching. Không kết luận ngay transaction chưa commit.
+**Answer:** Check whether `OrderNotificationListener` is present in the test context, before moving on to type/transaction/async/exception/matching. Do not jump immediately to assuming an uncommitted transaction.
 
-**Câu 10.** Vì sao `ApplicationModules.verify()` vẫn cần thiết khi consumer Scenario đã pass?
+**Question 10.** Why is `ApplicationModules.verify()` still necessary when consumer `Scenario` tests already pass?
 
-**Trả lời:** Scenario kiểm chứng hành vi event trong một context; verification bảo vệ API boundary và dependency graph. Một listener có thể chạy được dù module import implementation detail sai kiến trúc.
+**Answer:** Scenario verifies event behavior within a context; verification protects API boundaries and the dependency graph. A listener can run even when a module imports an architecturally invalid internal detail.
 
-## Kết luận
+## Conclusion
 
-**Timeout do listener không được tạo** không nên được xử lý bằng cách tăng thời gian chờ. Hãy bắt đầu từ **event nguồn**, xác định **module và bootstrap mode của test**, rồi kiểm tra **bean listener có tồn tại trong `ApplicationContext` hay không**. Với Spring Modulith, consumer `notifications` thường phụ thuộc public event của producer `orders`, nên `@ApplicationModuleTest` ở producer không tự bootstrap consumer theo `DIRECT_DEPENDENCIES`. Khi listener vắng mặt, xem `@Component`/`@Bean`, package, `@Profile` và `@Conditional`; nếu listener có mặt, chuyển sang kiểm tra event type, `AFTER_COMMIT`, `@Async`, lỗi worker và predicate. Sau khi runtime đúng, giữ `ApplicationModules.verify()`, `PublishedEvents`, `Scenario` và database/integration gates trong CI để bảo vệ cả ranh giới kiến trúc lẫn hành vi xử lý sự kiện.
+**Timeouts caused by uncreated listeners** should not be handled by increasing wait times. Start from the **source event**, confirm the **test's module and bootstrap mode**, then verify **whether the listener bean exists in `ApplicationContext`**. With Spring Modulith, consumer `notifications` typically depends on producer `orders`'s public event, so an `@ApplicationModuleTest` on the producer does not bootstrap the consumer via `DIRECT_DEPENDENCIES`. When the listener is absent, check `@Component`/`@Bean`, packages, `@Profile`, and `@Conditional`; if the listener exists, inspect event types, `AFTER_COMMIT`, `@Async`, worker exceptions, and predicates. Once runtime behavior is right, keep `ApplicationModules.verify()`, `PublishedEvents`, `Scenario`, and database/integration gates in CI to safeguard both architectural boundaries and event-handling behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

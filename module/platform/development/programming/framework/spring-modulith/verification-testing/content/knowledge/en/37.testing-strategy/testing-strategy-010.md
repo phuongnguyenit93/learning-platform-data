@@ -1,65 +1,65 @@
-# Xác định timeout, retry và mức observability trong kiểm thử Spring Modulith
+# Determining Timeouts, Retries, and Observability Levels in Spring Modulith Testing
 
-## 1. Chốt ba hợp đồng trước khi viết test
+## 1. Lock Down Three Contracts Before Writing Tests
 
-Trong một luồng event-driven, **timeout**, **retry** và **observability** phải được thiết kế cùng nhau. Nếu chỉ đặt `andWaitAtMost(Duration.ofSeconds(30))` để “cho CI đủ thời gian”, test có thể xanh dù listener đã thử lại không kiểm soát, ghi dữ liệu trùng hoặc hoàn tất nhờ event tồn dư. Ngược lại, timeout quá nhỏ khiến một luồng đúng nghiệp vụ thất bại vì connection pool hoặc worker startup trên CI.
+In an event-driven flow, **timeouts**, **retries**, and **observability** must be designed together. If you merely slap `andWaitAtMost(Duration.ofSeconds(30))` to "give CI enough time," a test may pass even though the listener retried uncontrollably, wrote duplicate rows, or passed from a leftover event. Conversely, too small a timeout makes a valid business flow fail due to connection pool warmup or worker startup on CI.
 
-Xét module `payments` phát `PaymentCaptured`, module `orders` ghi nhận thanh toán và có thể phát tiếp `OrderPaid`. Một phép kiểm đáng tin phải trả lời **ba câu khác nhau**:
+Consider the `payments` module emitting `PaymentCaptured` while `orders` records payment and may emit `OrderPaid`. A trustworthy check must answer **three distinct questions**:
 
-1. **Timeout:** hoạt động nào phải hoàn tất trước mốc nào? Mốc đó là timeout kết nối, một lần gọi remote, cả chiến lược retry, transaction commit, consumer processing, hay tổng thời gian bài test?
-2. **Retry:** lỗi nào được thử lại, ai sở hữu việc thử lại, tối đa bao nhiêu lần, dùng lại logical ID nào, và điều kiện nào được coi là đã xử lý xong?
-3. **Observability:** test hoặc người vận hành nhìn thấy những tín hiệu nào để phân biệt *chưa nhận event*, *đang retry*, *DB đã commit*, *registry còn incomplete* và *broker chưa ack*?
+1. **Timeout:** which operation must finish before which deadline? Is that deadline a connection timeout, a single remote call, the entire retry strategy, transaction commit, consumer processing, or total test runtime?
+2. **Retry:** which errors are retried, who owns retrying, what is the maximum attempt count, which logical ID is reused, and what condition counts as finished?
+3. **Observability:** what signals do tests or operators observe to distinguish *event not yet received*, *retrying*, *DB committed*, *registry still incomplete*, and *broker not yet acked*?
 
-Bài nằm trong chương **Chọn chiến lược** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`, nơi ta kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và quy tắc phụ thuộc module; dùng `@ApplicationModuleTest` để thử event, database và tích hợp, rồi đưa các phép kiểm phù hợp vào **CI quality gate** chống phụ thuộc sai/hồi quy.
+This lesson belongs to the **Choosing a Testing Strategy** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` track, where we verify architectural boundaries with `ApplicationModules` and module dependency rules; use `@ApplicationModuleTest` for events, databases, and integration; and place appropriate checks into **CI quality gates** against bad dependencies and regressions.
 
-### 1.1. Định nghĩa hợp đồng có thể kiểm chứng
+### 1.1. Defining testable contracts
 
-| Yêu cầu cụ thể | Giá trị ví dụ, không phải chuẩn chung | Bằng chứng test phải thu |
+| Concrete requirement | Illustrative value, not a universal standard | Evidence the test must collect |
 | --- | --- | --- |
-| Một lần gọi gateway không được treo vô hạn | Deadline 700 ms/attempt | Client thật cấu hình và tuân thủ deadline, hoặc fake clock/scheduler cho policy test |
-| Retry khi lỗi transient | Tối đa 3 attempts, backoff hai lần 150 ms | Attempt count, cùng idempotency key, kết quả terminal |
-| Không retry lỗi nghiệp vụ vĩnh viễn | Declined / malformed request | Đúng một attempt, không thay business state thành PAID |
-| Order chuyển trạng thái | Chờ tối đa 6 s trong môi trường test minh họa | Public query theo đúng `orderId/eventId` sau commit |
-| Lỗi chưa được xử lý | Không được báo PASS chỉ vì đã publish | Terminal failure / incomplete publication / DLQ tùy hợp đồng |
-| Chẩn đoán lỗi | Event ID, order ID, listener, attempt, outcome | Logs/traces có correlation; counters/timers không lộ ID nhạy cảm |
+| A single gateway call must not hang forever | 700 ms/attempt deadline | Real client configured and enforcing deadline, or fake clock/scheduler for policy tests |
+| Retry on transient failures | Max 3 attempts, two 150 ms backoffs | Attempt count, identical idempotency key, terminal outcome |
+| Never retry permanent business failures | Declined / malformed request | Exactly one attempt; business state does not turn `PAID` |
+| Order transitions state | Wait up to 6 s in the illustrative test env | Public query by exact `orderId/eventId` post-commit |
+| Unprocessed errors | Must not report PASS merely because published | Terminal failure / incomplete publication / DLQ per contract |
+| Failure diagnostics | Event ID, order ID, listener, attempt, outcome | Correlated logs/traces; counters/timers without leaking sensitive IDs |
 
-Các con số dùng xuyên suốt bài là **ví dụ thiết kế budget**, không phải lời khuyên đặt mọi hệ thống là 700 ms hoặc 6 s.
+Numbers used throughout this lesson are **illustrative budget examples**, not recommendations to set every system to 700 ms or 6 s.
 
-**Quy tắc ra quyết định:** mỗi timeout phải gắn với một boundary và mỗi retry phải có owner. Observability phải cho biết *boundary nào* đã hết hạn và *attempt nào* đã hoàn tất; nếu không, tăng timeout chỉ làm lỗi khó thấy hơn.
+**Decision rule:** every timeout must bind to a boundary and every retry must have an owner. Observability must reveal *which boundary* expired and *which attempt* completed; otherwise raising timeouts only hides bugs deeper.
 
-## 2. Tách timeout thành nhiều tầng và tính budget có căn cứ
+## 2. Splitting Timeouts Across Layers and Calculating Sound Budgets
 
-Một bài test có thể đi qua: Spring command → remote adapter → transaction → Spring event listener → database/registry → eventual-state assertion. Mỗi bước có deadline và hậu quả khác nhau.
+A single test may traverse: Spring command → remote adapter → transaction → Spring event listener → database/registry → eventual-state assertion. Each step has a distinct deadline and consequence.
 
-| Tầng | Timeout/budget thuộc về ai? | Khi hết hạn cần làm gì? |
+| Tier | Whose timeout/budget is it? | What to do upon expiration? |
 | --- | --- | --- |
-| **Connect timeout** | HTTP client, JDBC driver, broker client | Báo lỗi kết nối; không kết luận business request bị từ chối |
-| **Request/response timeout** | External adapter | Phân biệt server từ chối với **outcome chưa biết** khi client không nhận response |
-| **Một attempt** | Caller/gateway policy | Dừng attempt có giới hạn, thu kết quả/error type |
-| **Tổng retry** | Policy owner | Không thử vô hạn; trả terminal outcome/reconcile |
-| **DB lock/statement/transaction** | Persistence adapter và database | Hiểu rollback/commit và deadlock; kiểm tra state thực |
-| **Listener/consumer completion** | Module nhận event | Đánh dấu trạng thái sau commit; ack/registry completion có thể là mốc khác |
-| **Test await** | JUnit/`Scenario`/Awaitility | Timeout với last observed state, event IDs và attempt count |
-| **CI job** | Pipeline và runner | Fail job/report nếu vượt, thu diagnostics; không coi aborted test là PASS |
+| **Connect timeout** | HTTP client, JDBC driver, broker client | Report connection failure; do not conclude the business request was declined |
+| **Request/response timeout** | External adapter | Distinguish server rejection from **unknown outcome** when client receives no response |
+| **Single attempt** | Caller/gateway policy | Stop attempt within limit; capture outcome/error type |
+| **Total retries** | Policy owner | Never retry infinitely; return terminal outcome / reconcile |
+| **DB lock/statement/transaction** | Persistence adapter and database | Understand rollback/commit and deadlocks; inspect real state |
+| **Listener/consumer completion** | Receiving module | Mark post-commit state; ack/registry completion may be a separate milestone |
+| **Test await** | JUnit/`Scenario`/Awaitility | Time out with last observed state, event IDs, and attempt count |
+| **CI job** | Pipeline and runner | Fail job/report on overrun, collect diagnostics; never treat aborted tests as PASS |
 
-### 2.1. Một phép tính budget đơn giản
+### 2.1. A simple budget calculation
 
-Giả sử gateway policy cho **tối đa 3 attempts**, mỗi attempt có upper bound 700 ms; giữa attempts có hai lần backoff 150 ms:
+Suppose the gateway policy allows **up to 3 attempts**, each bounded at 700 ms, with two 150 ms backoffs between attempts:
 
 ```text
-Worst-case gateway budget (minh họa):
-  3 x 700 ms + 2 x 150 ms = 2 400 ms
+Worst-case gateway budget (illustrative):
+  3 x 700 ms + 2 x 150 ms = 2,400 ms
 
-Commit DB và publication bookkeeping:  <= 600 ms
-Dispatch, scheduling và khoảng trống CI: <= 400 ms
+DB commit and publication bookkeeping:    <= 600 ms
+Dispatch, scheduling, and CI headroom:    <= 400 ms
 
-Tổng trước khi observer thấy state: khoảng 3 400 ms
+Total before observer sees state: ~3,400 ms
 
-Test await 6 000 ms:
-  có khoảng dự phòng, nhưng vẫn phát hiện kẹt vô hạn.
+Test await 6,000 ms:
+  leaves headroom while still catching infinite hangs.
 ```
 
-Biểu thức thiết kế:
+Design expression:
 
 \[
 T_{\text{test-await}} >
@@ -70,19 +70,19 @@ T_{\text{test-await}} >
 + T_{\text{poll-margin}}
 \]
 
-Đây là **budget bảo thủ**, không phải chứng minh latency luôn nhỏ hơn tổng trên. Thời gian chờ kết nối pool, thread queue, broker rebalance hoặc resource contention cần được tính nếu có trong đường thực thi. Nếu caller retry và consumer/registry cũng retry **không phối hợp**, số lần thực tế có thể lớn hơn `N` nhiều lần.
+This is a **conservative budget**, not proof that latency is always below the sum above. Pool wait times, thread queues, broker rebalances, or resource contention must be included if present on the execution path. If the caller retries and the consumer/registry also retries **uncoordinated**, actual attempt counts can multiply well beyond `N`.
 
-### 2.2. Tránh đặt timeout theo kiểu “cái nào cũng 5 giây”
+### 2.2. Avoid setting every timeout to "5 seconds across the board"
 
-- Một remote call hết hạn không đồng nghĩa toàn transaction đã rollback sạch.
-- `Scenario.andWaitAtMost(...)` giới hạn **thời gian test chờ**, không cấu hình timeout HTTP/DB/broker trong ứng dụng.
-- Một test kết thúc sau khi state = `PAID` chưa chắc broker producer đã được ack hoặc registry publication đã marked completed.
-- CI job timeout phải lớn hơn thời lượng hợp lý của suite, nhưng không thay thế timeout ở từng thao tác.
-- Timeout phải được ghi cùng **boundary name, attempt index và last observed state**, không chỉ “timeout after 6s”.
+- An expired remote call does not mean the whole transaction rolled back cleanly.
+- `Scenario.andWaitAtMost(...)` bounds **how long the test waits**, not HTTP/DB/broker timeouts inside the application.
+- A test finishing when `state = PAID` does not guarantee the broker producer got acked or the registry publication was marked completed.
+- CI job timeouts must exceed reasonable suite duration, without replacing per-operation timeouts.
+- Timeouts must be reported with **boundary name, attempt index, and last observed state**, not just "timeout after 6s."
 
-### 2.3. Đồng hồ timeout khác đồng hồ nghiệp vụ
+### 2.3. Timeout clocks differ from business clocks
 
-Dùng `Clock.fixed(...)` để kiểm thử deadline của domain (ví dụ payment hết hạn ở `Instant` nào). Với elapsed-time budget, dùng cơ chế monotonic phù hợp của thư viện chờ hoặc `System.nanoTime()`; không tự tạo polling timeout dựa trên business clock đóng băng.
+Use `Clock.fixed(...)` to test domain deadlines (e.g., which `Instant` a payment expires at). For elapsed-time budgets, use the waiting library's monotonic mechanism or `System.nanoTime()`; never build polling timeouts on a frozen business clock.
 
 ```java
 long startedAtNanos = System.nanoTime();
@@ -91,58 +91,58 @@ try {
     performOperation();
 } finally {
     long elapsedNanos = System.nanoTime() - startedAtNanos;
-    // Đưa elapsed vào metrics/logging có đơn vị rõ ràng.
+    // Record elapsed into metrics/logging with explicit units.
 }
 ```
 
-`System.nanoTime()` thích hợp để đo khoảng thời gian trong JVM; không dùng giá trị tuyệt đối của nó làm timestamp hay correlation ID.
+`System.nanoTime()` is suited for measuring elapsed durations inside the JVM; never use its absolute value as a wall-clock timestamp or correlation ID.
 
-## 3. Quy định owner của retry, loại lỗi và idempotency
+## 3. Assigning Retry Owners, Error Types, and Idempotency
 
-**Retry là trách nhiệm nghiệp vụ/hạ tầng có trạng thái**, không phải cứ exception là gọi lại. Retry nằm ở nhiều nơi: HTTP client, service use case, Spring listener, Event Publication Registry, Kafka/RabbitMQ consumer, retry topic/DLQ và đôi khi cả CI test plugin.
+**Retrying is a stateful business/infrastructure responsibility**, not "catch any exception and call again." Retries appear in many layers: HTTP clients, use-case services, Spring listeners, the Event Publication Registry, Kafka/RabbitMQ consumers, retry topics/DLQs, and sometimes CI test plugins.
 
-### 3.1. Phân loại lỗi trước
+### 3.1. Classify errors first
 
-| Tình huống | Có thể retry? | Điều kiện bắt buộc |
+| Scenario | Retryable? | Mandatory conditions |
 | --- | --- | --- |
-| Kết nối bị từ chối **trước khi request được gửi** | Thường có, nếu dependency chỉ tạm unavailable | Backoff hữu hạn, không retry storm |
-| HTTP 429/503 với contract hỗ trợ retry | Có điều kiện | Budget, `Retry-After` nếu có, idempotency |
-| Gateway trả “card declined” | **Không** tự động retry | Đây là terminal business outcome |
-| Payload invalid, schema mismatch | **Không** tự động retry y hệt | Sửa request/contract trước |
-| Read timeout sau khi remote có thể đã xử lý | **Outcome unknown**, không mặc định retry | Query status/reconcile hoặc idempotency key được PSP đảm bảo |
-| DB deadlock/serialization conflict | Có điều kiện | Retry **toàn transaction** an toàn, không lặp external charge |
-| Listener ném lỗi tạm thời | Có nếu listener retry policy cho phép | Idempotent business effect và retry ownership rõ |
-| Registry incomplete publication | Có thể resubmit theo cấu hình | Không coi resubmit là exactly-once processing |
+| Connection refused **before request is sent** | Usually yes, if dependency is briefly unavailable | Bounded backoff, no retry storm |
+| HTTP 429/503 with retry-supporting contract | Conditional | Budget, `Retry-After` if present, idempotency |
+| Gateway returns "card declined" | **Never** auto-retry | Terminal business outcome |
+| Invalid payload, schema mismatch | **Never** auto-retry verbatim | Fix request/contract first |
+| Read timeout after remote may have processed | **Unknown outcome**, do not blindly retry | Query status/reconcile or PSP-enforced idempotency key |
+| DB deadlock/serialization conflict | Conditional | Retrying the **whole transaction** safely without repeating external charges |
+| Listener throws transient error | Yes if listener retry policy permits | Idempotent business effects and clear retry ownership |
+| Registry incomplete publication | Resubmittable per configuration | Do not mistake resubmission for exactly-once processing |
 
-Đừng đổi tất cả lỗi thành một `TransientException`. Đặc biệt, **timeout của response sau một lần charge** có thể là *unknown outcome*, không đồng nghĩa PSP chưa nhận tiền.
+Never collapse all errors into one `TransientException`. In particular, **a response timeout after a charge call** can be an *unknown outcome*, not proof the PSP did not charge.
 
-### 3.2. Một nơi chịu trách nhiệm retry tại một boundary
+### 3.2. One retry owner per boundary
 
-Ví dụ nếu HTTP adapter đã retry 3 lần và service cũng retry call adapter 3 lần, một request nghiệp vụ có thể sinh **tới 9 HTTP attempts** (chưa kể broker redelivery). Test unit của service khó nhìn được sự nhân lên này nếu mock ở adapter.
+For example, if an HTTP adapter retries 3 times and the service also retries calling the adapter 3 times, a single business request can emit **up to 9 HTTP attempts** (plus broker redeliveries). Service unit tests that mock the adapter easily miss this multiplication.
 
-Chọn owner rõ: adapter xử lý transient HTTP theo policy, domain/service quyết định unknown outcome hoặc reconcile; listener/registry đảm bảo redelivery idempotent khi event đã publish. Cần ghi tổng budget xuyên các tầng thay vì chỉ số attempt ở một class.
+Pick clear owners: the adapter handles transient HTTP errors per policy, the domain/service decides unknown outcomes or reconciliation, and the listener/registry guarantees idempotent redelivery once events are published. Document total cross-layer budgets rather than attempt counts in a single class.
 
-### 3.3. Identity phải ổn định khi retry cùng logical request
+### 3.3. Identity must remain stable when retrying the same logical request
 
 ```text
 Logical payment: order O-7, idempotency key K-7
 
 Attempt 1: send K-7 -> transient failure
 Attempt 2: send K-7 -> success
-Attempt 3: không cần gửi
+Attempt 3: no need to send
 
-Sai: Attempt 2 tự tạo key K-8; PSP có thể coi là charge mới.
+Wrong: Attempt 2 generates a fresh key K-8; PSP may treat it as a new charge.
 ```
 
-Tương tự, cùng một event được replay phải giữ **logical event ID** hoặc idempotency key của nghiệp vụ. Publication record ID trong Event Publication Registry là khái niệm khác; một event có thể có nhiều publication theo listener target.
+Likewise, replaying the same event must preserve the business **logical event ID** or idempotency key. Publication record IDs in the Event Publication Registry are a separate concept; one event can have multiple publications across listener targets.
 
-## 4. Ví dụ Java/JUnit: kiểm chứng retry policy mà không ngủ thật
+## 4. Java/JUnit Example: Verifying Retry Policy Without Real Sleeps
 
-Để test riêng **quyết định retry**, hãy cô lập network bằng một `RemoteCaptureGateway` port. Demo bên dưới dùng `RetryDelay` để test đếm backoff mà không thật sự `Thread.sleep(...)`. Đây là **mô hình chính sách tối giản** để học, không phải lời khuyên viết lại một thư viện retry production; hệ thống thật có thể dùng Spring Retry, Resilience4j hoặc cơ chế broker/registry.
+To test **retry decisions** in isolation, abstract the network behind a `RemoteCaptureGateway` port. The demo below uses `RetryDelay` so tests assert backoffs without calling real `Thread.sleep(...)`. This is a **minimal educational policy model**, not advice to rewrite a production retry library; real systems may use Spring Retry, Resilience4j, or broker/registry mechanisms.
 
-### 4.1. Các kiểu Java của chính sách minh họa
+### 4.1. Illustrative policy Java types
 
-Mọi kiểu dưới đây có thể đặt trong cùng package test/demo dưới dạng package-private; dự án thực tế nên tách theo module ownership.
+All types below can sit in the same test/demo package as package-private types; real projects should split them by module ownership.
 
 ```java
 import java.math.BigDecimal;
@@ -203,7 +203,7 @@ final class RetryingCaptureGateway {
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
-                // Cùng logical key trong mọi attempt.
+                // Same logical key across every attempt.
                 return remote.capture(orderId, amount, key);
             } catch (TemporaryGatewayUnavailable failure) {
                 if (attempt == maxAttempts) {
@@ -217,9 +217,9 @@ final class RetryingCaptureGateway {
 }
 ```
 
-`PaymentDeclined` và mọi lỗi ngoài `TemporaryGatewayUnavailable` **không bị catch** nên không retry. `maxAttempts` tính **cả lần thử đầu**, không phải “số lần thử lại”. Code cố ý không xử lý timeout có **unknown outcome**: những lỗi đó cần contract riêng với PSP và reconciliation, không được tùy tiện biến thành `TemporaryGatewayUnavailable`.
+`PaymentDeclined` and any error other than `TemporaryGatewayUnavailable` are **not caught**, so they are never retried. `maxAttempts` counts **including the initial attempt**, not "retry count." The code intentionally omits timeouts with **unknown outcomes**: those need dedicated PSP contracts and reconciliation rather than being blindly turned into `TemporaryGatewayUnavailable`.
 
-### 4.2. JUnit + Mockito: transient, permanent và exhausted budget
+### 4.2. JUnit + Mockito: transient, permanent, and exhausted budget
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -306,21 +306,21 @@ class RetryingCaptureGatewayTests {
 }
 ```
 
-**Bằng chứng sau PASS:** policy retry đúng class lỗi, đúng số attempts, dùng **cùng key** và không tạo backoff sau attempt cuối. Test deterministic vì `RetryDelay` là mock, không phụ thuộc tốc độ CI.
+**Evidence upon PASS:** the policy retries the right error class, the right number of attempts, with **the same key**, and adds no backoff after the final attempt. The test is deterministic because `RetryDelay` is mocked, independent of CI runner speed.
 
-**Chưa chứng minh:** HTTP client thực tôn trọng connect/read deadline, PSP thực hỗ trợ idempotency, DB commit, hay broker retry. Các hợp đồng đó cần adapter/transport integration tests riêng.
+**Not yet proven:** that the real HTTP client respects connect/read deadlines, the real PSP enforces idempotency, DB commits succeed, or brokers retry properly. Those contracts require separate adapter/transport integration tests.
 
-### 4.3. Đừng test backoff bằng cách đo millisecond của thread
+### 4.3. Do not test backoffs by measuring thread milliseconds
 
-Nếu policy có jitter, kiểm tra **công thức/bounds** bằng seed hoặc nguồn random local, không assert `Thread.sleep(150)` mất **đúng** 150 ms. Timer/scheduler của CI có jitter và contention. Khi dùng thư viện retry production, test config/policy thông qua adapter API tương ứng, không dựa vào implementation details không thuộc hợp đồng.
+If a policy uses jitter, verify **formulas/bounds** using a seeded or local random source rather than asserting `Thread.sleep(150)` took **exactly** 150 ms. CI timers and schedulers exhibit jitter and contention. When using a production retry library, test configuration/policy through its adapter API rather than relying on non-contract implementation details.
 
-## 5. `@ApplicationModuleTest`: chờ một event/state đúng ID với timeout hữu hạn
+## 5. `@ApplicationModuleTest`: Waiting for an ID-Matched Event/State with Bounded Timeouts
 
-Ở tầng Spring Modulith, timeout quan trọng nhất thường là **thời gian chờ state sau event bất đồng bộ**. Test phải giữ listener và query adapter thật; nếu mock chúng, `Scenario` chỉ xác minh dữ liệu do mock tự dựng.
+At the Spring Modulith tier, the most important timeout is typically **how long to wait for state after an async event**. Tests must keep real listeners and query adapters; if mocked, `Scenario` merely verifies mock-fabricated data.
 
-Ví dụ module `orders` tiêu thụ contract công khai `payments.events.PaymentCaptured`.
+Example where `orders` consumes the public contract `payments.events.PaymentCaptured`.
 
-### 5.1. Event/read model là API ứng dụng, không phải type của Modulith
+### 5.1. Events/read models are application APIs, not Modulith types
 
 ```java
 // File: com/example/shop/payments/events/PaymentCaptured.java
@@ -377,7 +377,7 @@ public interface OrderQueries {
 ```
 
 ```java
-// Test-support interface của module orders.
+// Test-support interface for the orders module.
 package com.example.shop.orders;
 
 import java.math.BigDecimal;
@@ -388,9 +388,9 @@ interface OrderFixture {
 }
 ```
 
-Các kiểu này đòi implementation ứng dụng/test infrastructure, schema và listener phù hợp. `awaitingPaymentAndCommit(...)` phải tạo dữ liệu **đã commit**, không chỉ `saveAndFlush(...)` trong transaction chưa kết thúc.
+These types require matching application/test infrastructure implementations, schemas, and listeners. `awaitingPaymentAndCommit(...)` must produce **committed** data, not merely `saveAndFlush(...)` inside an open transaction.
 
-### 5.2. Test module có assertion chống PASS giả
+### 5.2. Module test with anti-false-PASS assertions
 
 ```java
 package com.example.shop.orders;
@@ -450,36 +450,36 @@ class PaymentEventCompletionTests {
 }
 ```
 
-Ở đây `andWaitAtMost(6s)` là **budget của assertion**, không phải cấu hình retry/timeout của listener. Predicate chỉ đọc public state bằng `orderId` và so `eventId`/idempotency key; nó không pass nhờ một order `PAID` từ test khác.
+Here `andWaitAtMost(6s)` is **the assertion's budget**, not the listener's retry/timeout config. The predicate reads public state by `orderId` and matches `eventId`/idempotency key; it cannot pass from a `PAID` order left by another test.
 
-**Giới hạn phải nêu rõ:**
+**Limitations to state explicitly:**
 
-- `Scenario.publish(...)` phát **Spring application event**, không tự gửi Kafka/RabbitMQ.
-- Nếu listener là `@TransactionalEventListener(phase = AFTER_COMMIT)`, đường publisher cần transaction **thực sự commit**; nếu test-managed transaction rollback hoặc publish không có transaction phù hợp, listener có thể không chạy. Cần dùng một command/fixture publisher đã commit đúng hợp đồng hoặc cấu hình listener tương ứng.
-- `OrderQueries` phải đọc state committed mới; nếu nó dùng JPA persistence context giữ entity cũ, retry polling có thể nhìn snapshot stale.
-- Đạt `PAID` không chứng minh audit/outbox/broker ack hay Event Publication Registry completion đã xong; những điều đó cần oracle khác.
+- `Scenario.publish(...)` emits a **Spring application event**, not automatically Kafka/RabbitMQ.
+- If the listener is `@TransactionalEventListener(phase = AFTER_COMMIT)`, the publisher path needs a **genuinely committing** transaction; if a test-managed transaction rolls back or publishes without a matching transaction, the listener may not run. Use a committing command/fixture publisher per contract or configure the listener accordingly.
+- `OrderQueries` must read fresh committed state; if its JPA persistence context holds a stale entity, retry polling sees a stale snapshot.
+- Reaching `PAID` does not prove audit/outbox/broker ack or Event Publication Registry completion finished; those require separate oracles.
 
-### 5.3. Đừng dùng timeout làm tiêu chí nghiệp vụ duy nhất
+### 5.3. Never treat timeout as the sole business criterion
 
-Khi test timeout, nên biết **lần đọc cuối là gì**, event ID nào đang pending và listener có bắt đầu chưa. Timeout không tự phân loại nguyên nhân giữa:
+When a test times out, you should know **what the last read saw**, which event ID is pending, and whether the listener started. A timeout alone does not distinguish among:
 
-1. Event chưa được dispatch.
-2. Transaction publish chưa commit.
-3. Listener lỗi/retry.
-4. Listener commit rồi, nhưng reader giữ snapshot cũ.
-5. Listener hoàn tất state chính nhưng side effect hậu kỳ chưa xong.
-6. DB connection pool/lock hoặc thread pool backlog.
+1. Event never dispatched.
+2. Publishing transaction never committed.
+3. Listener failing/retrying.
+4. Listener committed, yet reader holds a stale snapshot.
+5. Listener finished primary state, yet downstream side effects haven't finished.
+6. DB connection pool/lock contention or thread pool backlog.
 
-Observability ở mục 7 giúp phân biệt các tình huống đó; không giải quyết bằng cách tăng 6 s thành 60 s một cách mù mờ.
+Observability in section 7 distinguishes those cases; do not blindly raise 6 s to 60 s.
 
-## 6. Kiểm thử replay/retry của consumer: chờ **attempt thứ hai**, không chờ state cũ
+## 6. Testing Consumer Replay/Retry: Wait for the **Second Attempt**, Not Old State
 
-Đối với event-driven application, delivery thường phải được thiết kế **chịu được redelivery**. Bài test nên thử ít nhất hai câu:
+For event-driven applications, delivery must generally be **tolerant of redelivery**. Tests should check at least two questions:
 
-- Lỗi transient có thể được xử lý lại đúng policy mà không bỏ mất event?
-- Khi cùng logical event được xử lý **lần hai**, có tránh được receipt/inventory/ledger side effect trùng?
+- Are transient errors retried per policy without dropping events?
+- When the same logical event is processed **a second time**, are duplicate receipt/inventory/ledger side effects prevented?
 
-### 6.1. Vì sao kiểm tra `PAID` hai lần là sai?
+### 6.1. Why checking `PAID` twice is wrong
 
 ```java
 publisher.publishEvent(event);
@@ -489,16 +489,16 @@ await().until(() -> queries.paymentOf(orderId)
 
 publisher.publishEvent(event);
 
-// Sai: state PAID đã có từ attempt 1, nên có thể PASS ngay
-// trước khi attempt 2 được consumer xử lý.
+// Wrong: PAID already exists from attempt 1, so this can PASS immediately
+// before attempt 2 is ever processed by the consumer.
 await().until(() -> queries.paymentOf(orderId)
         .filter(view -> "PAID".equals(view.status()))
         .isPresent());
 ```
 
-Một test idempotency phải chờ **tín hiệu attempt 2 đã hoàn tất**, rồi mới assert count của side effect.
+An idempotency test must wait for **the signal that attempt 2 completed**, and only then assert side-effect counts.
 
-### 6.2. Khung JUnit với test probe và publisher commit thật
+### 6.2. JUnit skeleton with a test probe and real committing publisher
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -511,7 +511,7 @@ import org.junit.jupiter.api.Test;
 
 class PaymentRedeliveryIT {
 
-    // Các kiểu do test/application tự triển khai:
+    // Types implemented by test/application:
     CommittedPaymentEventPublisher publisher;
     AttemptCompletionProbe attempts;
     PaymentReceiptQueries receipts;
@@ -526,7 +526,7 @@ class PaymentRedeliveryIT {
         PaymentCaptured event =
                 new PaymentCaptured(eventId, orderId, key, amount);
 
-        // Dùng API test/app publish trong transaction đã commit.
+        // Use test/app API publishing inside a committed transaction.
         publisher.publishAndCommit(event);
 
         await().atMost(Duration.ofSeconds(6))
@@ -534,7 +534,7 @@ class PaymentRedeliveryIT {
                         assertThat(attempts.completed(eventId))
                                 .isGreaterThanOrEqualTo(1));
 
-        publisher.publishAndCommit(event); // Giữ cùng logical event ID.
+        publisher.publishAndCommit(event); // Keep the same logical event ID.
 
         await().atMost(Duration.ofSeconds(6))
                 .untilAsserted(() ->
@@ -547,52 +547,52 @@ class PaymentRedeliveryIT {
 }
 ```
 
-Đây là **khung integration test**, không phải mã có thể copy vào project bất kỳ rồi chạy: `CommittedPaymentEventPublisher`, `AttemptCompletionProbe`, `PaymentReceiptQueries`, `fixture`, `amount` và `PaymentCaptured` phải được triển khai/import theo ứng dụng. Probe cần ghi **completed attempt sau mốc terminal thích hợp**, không chỉ “listener method vừa được gọi”. Nếu mốc probe được ghi trước commit thì count 2 không đủ chứng minh side effect đã bền; lúc đó vẫn phải đọc committed state sau completion.
+This is an **integration test skeleton**, not drop-in code runnable in any project: `CommittedPaymentEventPublisher`, `AttemptCompletionProbe`, `PaymentReceiptQueries`, `fixture`, `amount`, and `PaymentCaptured` must be implemented/imported per application. The probe must record **completed attempts after the right terminal milestone**, not merely "listener method entered." If the probe records before commit, count 2 does not prove side effects persisted; still query committed state after completion.
 
-### 6.3. Test riêng failure → recovery qua Event Publication Registry
+### 6.3. Testing failure → recovery separately via Event Publication Registry
 
-Spring Modulith Event Publication Registry có thể lưu trạng thái publication hướng tới listener target và hỗ trợ xử lý lại incomplete publications **theo provider và cấu hình**. Không mặc định rằng framework tự thực hiện ba lần retry với cùng delay như ở mục 4.
+Spring Modulith's Event Publication Registry tracks publication state per listener target and supports reprocessing incomplete publications **depending on provider and configuration**. Never assume the framework automatically executes three retries with the same delay as section 4.
 
-Kịch bản kiểm chứng đúng:
+Proper verification scenario:
 
-1. Dùng database/registry storage **cô lập** với các test khác.
-2. Tạo event `E1` và listener target có lỗi transient chủ đích; publish trong transaction đúng.
-3. Xác nhận application behavior chưa hoàn tất, publication `E1 + target` được ghi nhận là incomplete theo API/provider phù hợp.
-4. Kích hoạt/đợi cơ chế resubmission **thật sự được cấu hình trong ứng dụng**; không bịa tên API retry.
-5. Chờ attempt/recovery terminal và trạng thái nghiệp vụ của đúng E1.
-6. Assert không có side effect trùng; phân biệt completed row được giữ hay xóa theo retention/provider.
-7. Dừng retry worker/test-owned resources an toàn rồi cleanup đúng registry namespace.
+1. Use database/registry storage **isolated** from other tests.
+2. Create event `E1` and a listener target with an intentional transient fault; publish in a valid transaction.
+3. Confirm application behavior has not finished and publication `E1 + target` is recorded as incomplete via the appropriate provider/API.
+4. Trigger/await the resubmission mechanism **actually configured in the application**; never invent retry API names.
+5. Await terminal recovery/attempt and the business state for that exact `E1`.
+6. Assert zero duplicate side effects; distinguish whether completed rows are retained or deleted per provider retention settings.
+7. Safely stop retry workers / test-owned resources, then clean up the test's registry namespace.
 
-**Không xóa toàn bộ publication registry trong `@AfterEach`** nếu worker của test khác còn chạy. Một logical event có thể có nhiều publication theo listener target; không đồng nhất `eventId` với primary key của publication row.
+**Never wipe the whole publication registry in `@AfterEach`** while workers from other tests may still be running. One logical event can spawn multiple publications across listener targets; never equate `eventId` with the publication row's primary key.
 
-## 7. Xác định mức observability: mỗi trạng thái phải có tín hiệu riêng
+## 7. Determining Observability Levels: Every State Needs Its Own Signal
 
-Observability tốt không đồng nghĩa ghi log mọi lần poll. Mục tiêu là **phân biệt các trạng thái mà test nhìn thấy giống nhau**.
+Good observability does not mean logging every poll iteration. The goal is **distinguishing states that otherwise look identical to the test**.
 
-### 7.1. Bảng tín hiệu tối thiểu của luồng
+### 7.1. Minimal flow signal table
 
-| Mốc | Log có cấu trúc | Metrics có ích | Trace/span | Oracle test nào xác minh? |
+| Milestone | Structured log | Useful metrics | Trace/span | Which test oracle verifies it? |
 | --- | --- | --- | --- | --- |
-| Command được nhận | `orderId`, `correlationId` | Requests by result | Command span | Public API outcome |
+| Command received | `orderId`, `correlationId` | Requests by result | Command span | Public API outcome |
 | Event published | `eventId`, event type, module | Events published count | Producer span/link | `PublishedEvents` |
-| Registry publication created | Event ID, target ID, publication status | Incomplete count theo target | Registry span (nếu instrument) | Provider-aware registry query |
+| Registry publication created | Event ID, target ID, publication status | Incomplete count per target | Registry span (if instrumented) | Provider-aware registry query |
 | Listener attempt started | `eventId`, listener, attempt no. | Attempts counter | Consumer span | Attempt probe |
 | Transient failure/backoff | Error class, attempt, next eligible time | Retry counter, backoff histogram | Error status | Retry policy / recovery test |
-| DB transaction committed | `orderId`, event ID, state | Commit latency | DB span | Public query fresh committed state |
+| DB transaction committed | `orderId`, event ID, state | Commit latency | DB span | Public query for fresh committed state |
 | Broker ack/offset commit | Topic/queue, consumer group, event ID | Ack/retry/DLQ metrics | Transport span | Broker integration test |
 | Terminal outcome | Completed/exhausted/dead-letter/reconcile | Outcomes counter, latency histogram | Final span status | State + completion/registry oracle |
 
-Không phải mọi hệ thống có sẵn toàn bộ span/metric trong bảng. **Mức observability cần chọn theo rủi ro**: với unit policy chỉ cần input/attempt count; với after-commit module test cần event/state/attempt; với broker recovery cần ack/offset/DLQ và durable registry.
+Not every system already has every span/metric in the table. **Choose observability depth by risk:** policy unit tests need only inputs/attempt counts; after-commit module tests need event/state/attempt signals; broker recovery needs ack/offset/DLQ and durable registry visibility.
 
-### 7.2. Correlation phải đi xuyên các boundary
+### 7.2. Correlation must cross every boundary
 
-Ba ID không nên bị trộn:
+Three IDs must never be conflated:
 
-- **Aggregate ID** (`orderId`): business entity bị ảnh hưởng.
-- **Logical event/request ID** (`eventId` hoặc `idempotencyKey`): dùng để nhận biết retry/redelivery cùng công việc.
-- **Trace/span ID**: dùng liên kết hoạt động quan sát; có thể thay qua mỗi delivery/process và không phải business uniqueness key.
+- **Aggregate ID** (`orderId`): the affected business entity.
+- **Logical event/request ID** (`eventId` or `idempotencyKey`): identifies retries/redeliveries of the same logical work.
+- **Trace/span ID**: links observability activities; may vary across deliveries/processes and is not a business uniqueness key.
 
-Một record log ví dụ:
+An example log record:
 
 ```json
 {
@@ -608,21 +608,21 @@ Một record log ví dụ:
 }
 ```
 
-Đây là **payload log minh họa**, không phải log thu được. Trong ứng dụng thực, dùng structured logging/MDC hoặc context propagation tương ứng; nhớ clear `ThreadLocal/MDC` trong `finally` trên executor worker để không rò correlation của test A sang B.
+This is an **illustrative log payload**, not captured output. In real applications, use structured logging/MDC or equivalent context propagation; remember to clear `ThreadLocal/MDC` inside `finally` on executor workers so correlation never leaks from test A to B.
 
-### 7.3. Metrics không được gắn `eventId` làm label
+### 7.3. Metrics must never use `eventId` as a label
 
-Một counter/histogram được gắn label `eventId`, `orderId` hoặc `transactionId` sẽ có cardinality rất cao, tăng memory/storage cost và khó vận hành. Hãy dùng nhãn có tập giá trị nhỏ:
+A counter/histogram tagged with `eventId`, `orderId`, or `transactionId` suffers unbounded cardinality, inflating memory/storage costs and breaking operations. Use low-cardinality labels instead:
 
 - `module=orders`, `listener=payment-captured`.
 - `outcome=completed|retryable|permanent|exhausted`.
 - `dependency=payment-gateway|postgres|broker`.
 
-Giữ ID cụ thể trong **logs/traces** có kiểm soát quyền truy cập, không đặt vào metric labels; không ghi payload nhạy cảm hoặc thông tin thanh toán thật.
+Keep specific IDs inside access-controlled **logs/traces**, never in metric labels; never log sensitive payloads or real payment credentials.
 
-### 7.4. JUnit kiểm chứng instrumented metrics một cách độc lập
+### 7.4. JUnit verifying instrumented metrics independently
 
-Ví dụ một metrics adapter nhỏ với Micrometer:
+Example of a small metrics wrapper with Micrometer:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -680,23 +680,23 @@ class ListenerAttemptMetricsTests {
 }
 ```
 
-Test này kiểm tra **metrics wrapper**, không tự chứng minh listener thật gọi wrapper hoặc trace context truyền qua broker. Đối với integration test, instrument listener thật và dùng test registry/probe có scope riêng; tránh assert global counters trong Spring singleton đã được test khác sử dụng.
+This test checks **the metrics wrapper**, without proving the real listener invokes the wrapper or trace context propagates over a broker. For integration tests, instrument the real listener using an isolated test registry/probe; avoid asserting global counters on a Spring singleton shared by other tests.
 
-## 8. Kiểm thử đường thất bại: timeout và negative assertions phải có terminal signal
+## 8. Testing Failure Paths: Timeouts and Negative Assertions Need Terminal Signals
 
-Một test failure-path không nên viết:
+A failure-path test should never be written like:
 
 ```java
 publisher.publishEvent(event);
 assertThat(queries.paymentOf(orderId)).isEmpty();
-// Sai: listener có thể chưa chạy hoặc chưa commit.
+// Wrong: listener may simply not have run or committed yet.
 ```
 
-Nếu muốn khẳng định “không có side effect sau lỗi vĩnh viễn”, trước tiên phải chờ **trạng thái terminal** của attempt đó: ví dụ `REJECTED`, completed failure event, DLQ entry hoặc completion probe thuộc đúng event ID. Chỉ khi đó mới assert không có receipt trùng/không có trạng thái `PAID`.
+To assert "no side effect after a permanent failure," first await **the terminal state** of that attempt: e.g., `REJECTED`, a completed failure event, a DLQ entry, or a completion probe matching that event ID. Only then assert zero duplicate receipts / no `PAID` state.
 
-### 8.1. Test cơ chế timeout độc lập với nghiệp vụ
+### 8.1. Testing timeout mechanics independently of domain logic
 
-JUnit và Awaitility hỗ trợ kiểm tra thời hạn theo các semantics khác nhau. Ví dụ một test **cố ý kích hoạt timeout của phép chờ** mà không phải làm một test trong suite luôn FAIL:
+JUnit and Awaitility support testing deadlines with different semantics. Example of a test **deliberately triggering a wait timeout** without keeping a permanently failing test in the suite:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -724,51 +724,51 @@ class BoundedWaitContractTests {
 }
 ```
 
-**Bằng chứng:** test harness dùng bounded wait và có failure type nhận diện được. Nó **không** chứng minh listener nghiệp vụ xử lý timeout chính xác. Muốn kiểm tra listener, đưa vào test fault injection/timeout có event ID riêng và chờ terminal outcome của listener/registry như phần dưới.
+**Evidence:** the test harness uses bounded waiting and produces an identifiable failure type. It **does not** prove the business listener handles timeouts properly. To test the listener, run a fault-injection/timeout test with its own event ID and await the listener/registry terminal outcome as shown below.
 
-### 8.2. `assertTimeout` và `assertTimeoutPreemptively` khác nhau
+### 8.2. `assertTimeout` and `assertTimeoutPreemptively` differ
 
-- `assertTimeout(...)` của JUnit **không cắt ngang** executable khi hết hạn; nó kiểm tra elapsed duration sau khi executable hoàn tất.
-- `assertTimeoutPreemptively(...)` chạy executable trong **thread khác** để cắt chờ theo timeout. Trong Spring integration tests có **test-managed transaction gắn thread**, đường này có thể chạy bên ngoài transaction test và commit dữ liệu ngoài ý muốn.
-- Với test event/DB, ưu tiên một bounded waiting API như `Scenario.andWaitAtMost(...)` hoặc Awaitility, kèm app timeouts thật và cleanup có ownership, thay vì dựa vào preemptive timeout để “ngắt” toàn test.
+- JUnit's `assertTimeout(...)` **does not interrupt** the executable on expiration; it checks elapsed duration after the executable finishes.
+- `assertTimeoutPreemptively(...)` runs the executable on **a different thread** to abort at the timeout. In Spring integration tests using **thread-bound test-managed transactions**, that thread may execute outside the test transaction and commit unwanted data.
+- For event/DB tests, prefer bounded waiting APIs like `Scenario.andWaitAtMost(...)` or Awaitility paired with real app timeouts and owned cleanup, rather than relying on preemptive timeouts to "kill" an entire test.
 
-Một timeout ở mức test **không tự rollback** remote charge, broker message đã gửi, listener transaction đã commit hoặc registry publication đã ghi bền.
+A test-level timeout **does not automatically roll back** remote charges, sent broker messages, committed listener transactions, or persisted registry publications.
 
-### 8.3. Sau timeout phải xem xét worker vẫn sống
+### 8.3. After a timeout, account for still-running workers
 
-Khi `Scenario` hoặc Awaitility hết hạn, listener async có thể vẫn đang chạy. Nếu teardown ngay lập tức `TRUNCATE` bảng hoặc purge queue chung, test sau có thể nhận data race từ worker cũ. Một failure-path harness tốt cần:
+When `Scenario` or Awaitility expires, an async listener may still be executing. If teardown immediately runs `TRUNCATE` on shared tables or purges shared queues, subsequent tests suffer data races from the lingering worker. A solid failure-path harness must:
 
-1. Ghi correlation/event ID, attempt count, last observed state.
-2. Dừng stimulus mới/test-owned observer đúng lifecycle.
-3. Chờ quiescence có giới hạn nếu có API completion.
-4. Nếu không thể xác nhận worker đã dừng, **cách ly test namespace/container**, báo cleanup failure và không xóa bừa resource shared.
-5. Chỉ cleanup DB/registry/broker theo ownership sau mốc an toàn.
+1. Log correlation/event ID, attempt count, and last observed state.
+2. Stop new stimuli / test-owned observers per lifecycle.
+3. Wait for bounded quiescence if completion APIs exist.
+4. If worker termination cannot be confirmed, **isolate the test namespace/container**, report cleanup failure, and never wipe shared resources blindly.
+5. Clean up owned DB/registry/broker resources only after a safe checkpoint.
 
-## 9. Chọn bằng chứng tích hợp và quality gate CI cho timeout/retry
+## 9. Selecting Integration Evidence and CI Quality Gates for Timeouts/Retries
 
-Một policy test Mockito như mục 4 đủ cho logic quyết định retry, **không đủ cho transport/transaction semantics**. Hãy chọn test bổ sung đúng nơi rủi ro xuất hiện.
+A Mockito policy test as in section 4 suffices for retry decision logic, yet **is insufficient for transport/transaction semantics**. Add complementary tests wherever real risk lies.
 
-| Mục tiêu | Loại test nên dùng | Oracle | Có cần dependency thật? |
+| Goal | Test type to use | Oracle | Needs real dependencies? |
 | --- | --- | --- | --- |
-| Max attempts, lỗi retryable/permanent, key giữ nguyên | Unit policy test | Mockito call count + terminal exception | Không |
-| HTTP connect/read deadlines, status 429/503, header idempotency | Adapter contract test với stub server | Request/response mapping, deadline config | HTTP client thật; stub server thường đủ |
-| Event application listener cập nhật order | `@ApplicationModuleTest` + `Scenario` | Public state đúng event ID sau commit | Spring context và storage theo SUT; không nhất thiết broker |
-| Database lock/deadlock/statement timeout | PostgreSQL integration | Kết quả transaction, unique/invariant | DB engine thật khi semantics quan trọng |
-| Registry incomplete → resubmission → completion | Spring Modulith integration có provider thật | Publication theo event/target + business state | Registry storage/provider thật |
-| RabbitMQ ack/requeue/DLQ | Broker integration | Queue + ack/terminal state đúng correlation | RabbitMQ container nếu cần transport thật |
-| Kafka consumer group/offset/retry topic | Broker integration | Group/offset, payload, DLQ/retry | Kafka container nếu cần semantics broker |
-| Trace/span context xuyên executor/broker | Instrumented integration | Context propagation, span relationship | Có thể cần real executor/broker path |
-| Kiểm chứng module graph | `ApplicationModules.of(...).verify()` | Rules/cycles/named interfaces | Không cần Docker |
+| Max attempts, retryable/permanent errors, unchanged key | Unit policy test | Mockito call counts + terminal exception | No |
+| HTTP connect/read deadlines, 429/503 statuses, idempotency headers | Adapter contract test with stub server | Request/response mapping, deadline config | Real HTTP client; stub server usually suffices |
+| Application event listener updates order | `@ApplicationModuleTest` + `Scenario` | Public state for exact event ID post-commit | Spring context and SUT storage; not necessarily a broker |
+| Database locks/deadlocks/statement timeouts | PostgreSQL integration | Transaction outcome, uniqueness/invariants | Real DB engine when semantics matter |
+| Registry incomplete → resubmission → completion | Spring Modulith integration with real provider | Publication per event/target + business state | Real registry storage/provider |
+| RabbitMQ ack/requeue/DLQ | Broker integration | Queue + ack/terminal state with correlation | RabbitMQ container if real transport needed |
+| Kafka consumer groups/offsets/retry topics | Broker integration | Group/offset, payload, DLQ/retry | Kafka container if broker semantics needed |
+| Trace/span context across executors/brokers | Instrumented integration | Context propagation, span relationships | May need real executor/broker paths |
+| Verifying module graph | `ApplicationModules.of(...).verify()` | Rules/cycles/named interfaces | No Docker needed |
 
-### 9.1. Không nhầm Spring event với broker delivery
+### 9.1. Do not confuse Spring events with broker delivery
 
-`Scenario.publish(...)` và `PublishedEvents` của Spring Modulith là các công cụ kiểm chứng **Spring application events** trong test context. Chúng không tự chứng minh Kafka topic/partition/offset hay RabbitMQ queue/ack. Nếu production luồng có outbox/broker bridge, cần test adapter/broker integration cho đoạn đó.
+Spring Modulith's `Scenario.publish(...)` and `PublishedEvents` verify **Spring application events** inside the test context. They do not prove Kafka topics/partitions/offsets or RabbitMQ queues/acks. If the production flow uses an outbox/broker bridge, write adapter/broker integration tests for that segment.
 
-Với registry, một event có thể có nhiều publications đến các target; test nên quan sát đúng **event ID + target** và trạng thái dựa trên provider/retention được cấu hình. Không dựa vào global `countIncomplete()` nếu database còn chứa publication của test khác.
+For the registry, one event can spawn multiple publications across targets; tests should observe **event ID + target** and states based on configured provider/retention. Never rely on a global `countIncomplete()` when the database holds publications from other tests.
 
-### 9.2. Architecture verification vẫn là một gate độc lập
+### 9.2. Architecture verification remains an independent gate
 
-Một bản sửa timeout có thể vô tình khiến `orders` import `payments.internal.PaymentRepository` để query trạng thái, phá boundary mặc dù integration test xanh. Công bố event contract qua named interface và xác minh graph:
+A timeout fix might accidentally make `orders` import `payments.internal.PaymentRepository` to poll status, breaking boundaries even while integration tests stay green. Expose event contracts via named interfaces and verify the graph:
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -796,22 +796,22 @@ class ModuleBoundaryTests {
 }
 ```
 
-`ShopApplication` là application class minh họa. `ApplicationModules.verify()` bảo vệ dependency rules, **không** xác minh retry timings hoặc listener commit.
+`ShopApplication` is the illustrative application class. `ApplicationModules.verify()` protects dependency rules; it **does not** verify retry timings or listener commits.
 
-### 9.3. Quy trình CI đề xuất
+### 9.3. Recommended CI pipeline
 
-1. **Architecture + policy unit tests:** nhanh, không Docker; bắt nhầm error classification/max attempts.
-2. **Module event tests:** dùng `@ApplicationModuleTest`, bounded wait và event-specific state assertions.
-3. **Adapter contract tests:** HTTP timeouts/idempotency headers/status mapping với stub server.
-4. **Persistence/registry tests:** DB thật khi transaction/constraint/recovery là trọng tâm.
-5. **Broker retry tests:** Kafka/RabbitMQ transport, ack/requeue/DLQ chỉ ở nhóm cần.
+1. **Architecture + policy unit tests:** fast, Docker-free; catch bad error classification / max attempts.
+2. **Module event tests:** `@ApplicationModuleTest`, bounded waits, and event-specific state assertions.
+3. **Adapter contract tests:** HTTP timeouts, idempotency headers, and status mapping against stub servers.
+4. **Persistence/registry tests:** real DB when transactions, constraints, or recovery are central.
+5. **Broker retry tests:** Kafka/RabbitMQ transport, acks/requeues/DLQs only where needed.
 6. **Failure injection:** transient→success, permanent→no retry, exhausted→terminal, redelivery→idempotent.
-7. **Observability gate:** mỗi failure có mã lỗi, correlation và attempt/terminal signal; metrics labels kiểm soát cardinality.
-8. **Isolation gate:** rerun và parallel ở nhóm đủ scope; timeout không để worker/registry/queue cũ nhiễm test khác.
-9. **Không nuốt flaky:** test retry ở CI chỉ để điều tra, không thay thế root-cause fix.
-10. **Khi dependency thiếu:** báo integration NOT_RUN/FAILED rõ; không biến “Docker không có” thành bằng chứng test PASS.
+7. **Observability gate:** every failure carries error code, correlation, and attempt/terminal signals; metric labels control cardinality.
+8. **Isolation gate:** reruns and parallel checks on well-scoped subsets; timeouts never let stale workers/registries/queues pollute other tests.
+9. **Never swallow flakiness:** CI test retries are for diagnosis only, never replacing root-cause fixes.
+10. **When dependencies are missing:** report integration `NOT_RUN`/`FAILED` explicitly; never turn "Docker unavailable" into test PASS evidence.
 
-### 9.4. Report khi test timeout phải có thông tin hành động được
+### 9.4. Timeout reports must contain actionable information
 
 ```text
 test: PaymentEventCompletionTests.commitsOnlyTheExpectedEvent...
@@ -830,76 +830,76 @@ cleanupQuiescent: NOT_CONFIRMED
 classification: listener/retry path needs investigation
 ```
 
-Đây là **mẫu output**, không phải dữ liệu thật. Nếu thiếu một tín hiệu, ghi **UNKNOWN**, không suy đoán “listener fail” chỉ vì timeout. Không log token, secrets hoặc payload thanh toán thật.
+This is an **illustrative output template**, not real run data. If a signal is missing, record **UNKNOWN** rather than guessing "listener failed" from the timeout alone. Never log tokens, secrets, or real payment payloads.
 
-## 10. Checklist review, bài tập kiểm chứng và tài liệu
+## 10. Review Checklist, Verification Exercises, and References
 
-### 10.1. Checklist timeout, retry và observability
+### 10.1. Timeout, retry, and observability checklist
 
-- [ ] Mỗi timeout có **owner/boundary** rõ: connect, request, attempt, retry, listener, test await, CI?
-- [ ] Test await budget được suy từ các attempt/backoff/commit/dispatch hợp lý, không chọn ngẫu nhiên?
-- [ ] Timeout application được cấu hình riêng, không nhầm `andWaitAtMost` với HTTP/DB timeout?
-- [ ] Có phân biệt **permanent failure**, **retryable transient** và **unknown outcome**?
-- [ ] Max attempts tính cả lần đầu và có terminal behavior khi exhausted?
-- [ ] Backoff/jitter có giới hạn; không nhân retry qua nhiều tầng không kiểm soát?
-- [ ] Retry cùng logical request giữ nguyên idempotency key/event ID?
-- [ ] Sau redelivery lần 2, test chờ **attempt 2 completed** rồi mới assert không double side effect?
-- [ ] `Scenario` lọc đúng `orderId`, `eventId`, transaction key và business amount?
-- [ ] Fixture/publisher commit thật khi listener cần `AFTER_COMMIT`?
-- [ ] Reader lấy fresh committed state, không assert trên JPA entity cached?
-- [ ] Không coi `PublishedEvents` là bằng chứng consumer đã commit hoặc broker đã ack?
-- [ ] Registry failure/recovery được kiểm tra theo provider, event ID và listener target?
-- [ ] Logs có correlation IDs/attempt/outcome nhưng không lộ secrets?
-- [ ] Metrics tags có cardinality thấp; không dùng event/order IDs làm labels?
-- [ ] Worker async/quiescence và cleanup được xử lý an toàn khi timeout?
-- [ ] Có adapter/broker/Testcontainers test riêng nếu cần chứng minh giao thức thật?
-- [ ] CI phân biệt FAIL, UNKNOWN và NOT_RUN, không che flaky bằng retries?
-- [ ] `ApplicationModules.verify()` vẫn chặn phụ thuộc sai giữa module?
+- [ ] Does every timeout have a clear **owner/boundary**: connect, request, attempt, retry, listener, test await, CI?
+- [ ] Is the test await budget derived from reasonable attempt/backoff/commit/dispatch timings rather than picked arbitrarily?
+- [ ] Are application timeouts configured separately without confusing `andWaitAtMost` for HTTP/DB timeouts?
+- [ ] Are **permanent failures**, **retryable transients**, and **unknown outcomes** clearly distinguished?
+- [ ] Does max attempts include the first attempt, with defined terminal behavior on exhaustion?
+- [ ] Are backoff/jitter bounded, without uncontrolled multi-layer retry multiplication?
+- [ ] Do retries of the same logical request preserve the idempotency key / event ID?
+- [ ] After a second redelivery, does the test await **attempt 2 completed** before asserting zero duplicate side effects?
+- [ ] Does `Scenario` filter by exact `orderId`, `eventId`, transaction key, and business amount?
+- [ ] Do fixtures/publishers commit for real when listeners require `AFTER_COMMIT`?
+- [ ] Do readers fetch fresh committed state instead of asserting on cached JPA entities?
+- [ ] Do tests avoid treating `PublishedEvents` as proof of consumer commit or broker ack?
+- [ ] Are registry failures/recoveries tested per provider, event ID, and listener target?
+- [ ] Do logs include correlation IDs/attempt/outcome without leaking secrets?
+- [ ] Do metric tags maintain low cardinality without using event/order IDs as labels?
+- [ ] Are async worker quiescence and cleanup handled safely upon timeout?
+- [ ] Are dedicated adapter/broker/Testcontainers tests present when real protocol behavior must be proven?
+- [ ] Does CI distinguish `FAIL`, `UNKNOWN`, and `NOT_RUN`, without masking flakiness behind retries?
+- [ ] Does `ApplicationModules.verify()` still block unauthorized cross-module dependencies?
 
-### 10.2. Bài tập A–I
+### 10.2. Exercises A–I
 
-**Bài A — lập budget:** với 3 attempts × 700 ms, 2 backoffs × 150 ms, 600 ms DB và 400 ms scheduling, tính upper estimate. Giải thích vì sao chờ 6 s trong test có dự phòng nhưng không phải SLA production.
+**Exercise A — Budget calculation:** with 3 attempts × 700 ms, 2 backoffs × 150 ms, 600 ms DB, and 400 ms scheduling, compute the upper estimate. Explain why waiting 6 s in tests provides headroom yet is not a production SLA.
 
-**Bài B — transient policy:** chạy `RetryingCaptureGatewayTests`, thay transient đầu tiên bằng permanent `PaymentDeclined`. Xác minh không có backoff và đúng một attempt.
+**Exercise B — Transient policy:** run `RetryingCaptureGatewayTests`, swap the first transient failure for permanent `PaymentDeclined`. Verify zero backoffs and exactly one attempt.
 
-**Bài C — exhausted attempts:** để remote luôn ném `TemporaryGatewayUnavailable`. Test phải nhận terminal exception sau 3 attempts, chỉ có 2 lần backoff.
+**Exercise C — Exhausted attempts:** make remote always throw `TemporaryGatewayUnavailable`. The test must receive the terminal exception after 3 attempts with exactly 2 backoffs.
 
-**Bài D — unknown payment outcome:** mô phỏng response timeout sau khi request có thể đến PSP. Thảo luận vì sao retry với một key mới có thể double charge và khi nào cần reconcile thay vì retry.
+**Exercise D — Unknown payment outcome:** simulate a response timeout after the request may have reached the PSP. Discuss why retrying with a fresh key risks double charging and when reconciliation is required instead of retrying.
 
-**Bài E — module state:** triển khai `PaymentEventCompletionTests`, cố tình đổi `processedEventId` trong listener sang ID khác. Predicate phải timeout, không pass vì chỉ thấy `PAID`.
+**Exercise E — Module state:** implement `PaymentEventCompletionTests`, intentionally change `processedEventId` in the listener to another ID. The predicate must time out rather than passing merely on `PAID`.
 
-**Bài F — after-commit:** viết listener `@TransactionalEventListener(AFTER_COMMIT)`, thử publish trong transaction rollback, rồi publish qua một command commit thật. So sánh tín hiệu completed attempts và state query.
+**Exercise F — After-commit:** write an `@TransactionalEventListener(AFTER_COMMIT)` listener, publish inside a rolled-back transaction, then publish via a real committing command. Compare completed-attempt signals and state queries.
 
-**Bài G — redelivery idempotency:** gửi cùng logical event hai lần, dùng attempt-completion probe để chắc lần hai đã kết thúc. Assertion receipt count phải bằng 1, không chấp nhận “order đã PAID từ lần đầu” làm bằng chứng.
+**Exercise G — Redelivery idempotency:** send the same logical event twice, using an attempt-completion probe to ensure the second attempt finished. Assert receipt count equals 1 without accepting "order already `PAID` from first run" as proof.
 
-**Bài H — registry/broker:** gây incomplete publication trong registry storage test riêng, kích hoạt resubmission theo cấu hình. Nếu có Kafka/RabbitMQ, chạy một phép kiểm transport ack/DLQ **riêng**; không suy từ Spring event test.
+**Exercise H — Registry/broker:** cause an incomplete publication in isolated registry storage tests and trigger resubmission per configuration. With Kafka/RabbitMQ, run a **separate** transport ack/DLQ check rather than inferring from Spring event tests.
 
-**Bài I — observability + CI:** thêm metric attempt outcome với labels giới hạn, structured logs theo event ID và report timeout chứa last observed state. Thử dừng listener: test phải FAIL có chẩn đoán, không chỉ báo “timeout after 6 s”. Giữ architecture test chạy độc lập Docker.
+**Exercise I — Observability + CI:** add low-cardinality attempt outcome metrics, structured logs keyed by event ID, and a timeout report showing last observed state. Disable the listener: the test must FAIL diagnostically rather than just printing "timeout after 6 s." Keep the architecture test running without Docker.
 
-### 10.3. Tự kiểm tra nhanh
+### 10.3. Quick self-check
 
-1. **Một test `Scenario` chờ 6 s có bảo đảm HTTP client tự timeout sau 6 s?** Không. Hai budget ở boundary khác nhau.
-2. **Gateway trả permanent decline có nên retry vì CI đôi khi chậm?** Không. Retry dựa vào error contract, không dựa vào việc test đỏ.
-3. **Response timeout sau charge có chứng minh PSP chưa thu tiền?** Không. Đây có thể là unknown outcome cần idempotency/reconciliation.
-4. **Order đã `PAID` có chứng minh redelivery attempt thứ hai hoàn tất?** Không; phải chờ completion signal của attempt 2.
-5. **Một `PublishedEvents` PASS có chứng minh registry complete hoặc Kafka ack?** Không, mỗi thứ là một oracle khác nhau.
-6. **Tại sao không dùng `eventId` làm metric label?** Vì cardinality rất lớn và gây chi phí vận hành; giữ ID trong logs/traces.
-7. **Có nên dùng `assertTimeoutPreemptively` cho Spring test-managed transaction?** Cần rất thận trọng: executable chạy thread khác, transaction context có thể không theo sang.
-8. **Cần gì để nói “timeout là lỗi listener”?** Bằng chứng listener started/attempt outcome và transaction/reader status, không chỉ một timeout của polling.
+1. **Does a `Scenario` waiting 6 s guarantee the HTTP client times out after 6 s?** No. The two budgets live at different boundaries.
+2. **Should a gateway returning permanent decline be retried because CI is sometimes slow?** No. Retries follow the error contract, not red tests.
+3. **Does a response timeout after charging prove the PSP didn't charge?** No. That may be an unknown outcome requiring idempotency/reconciliation.
+4. **Does an order being `PAID` prove a second redelivery attempt finished?** No; await the completion signal of attempt 2.
+5. **Does a passing `PublishedEvents` check prove registry completion or Kafka ack?** No; each is a separate oracle.
+6. **Why not use `eventId` as a metric label?** Because high cardinality causes severe operational/storage cost; keep IDs in logs/traces.
+7. **Should `assertTimeoutPreemptively` be used with Spring test-managed transactions?** Use extreme caution: the executable runs on another thread, so the transaction context may not propagate.
+8. **What is needed to claim "the timeout is a listener bug"?** Evidence of listener start/attempt outcomes plus transaction/reader status, not merely a polling timeout.
 
-### 10.4. Tài liệu tham khảo
+### 10.4. References
 
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, `PublishedEvents`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): Event Publication Registry, listener và resubmission.
-- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và dependency rules.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và `AFTER_COMMIT`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): Event Publication Registry, listeners, and resubmission.
+- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and dependency rules.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and `AFTER_COMMIT`.
 - [Spring Framework — Test-managed Transactions](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): thread-bound test transactions.
-- [JUnit 5 User Guide — Assertions](https://junit.org/junit5/docs/current/user-guide/#writing-tests-assertions): `assertTimeout` và `assertTimeoutPreemptively`.
+- [JUnit 5 User Guide — Assertions](https://junit.org/junit5/docs/current/user-guide/#writing-tests-assertions): `assertTimeout` and `assertTimeoutPreemptively`.
 - [Awaitility — Usage](https://github.com/awaitility/awaitility/wiki/Usage): bounded asynchronous assertions.
-- [Mockito — JUnit Jupiter](https://javadoc.io/doc/org.mockito/mockito-junit-jupiter/latest/index.html): stubbing và verification.
-- [Micrometer — Documentation](https://docs.micrometer.io/micrometer/reference/): counters, timers, tags và instrumentation.
-- [Micrometer Observation — Documentation](https://docs.micrometer.io/micrometer/reference/observation.html): observation, spans và context.
+- [Mockito — JUnit Jupiter](https://javadoc.io/doc/org.mockito/mockito-junit-jupiter/latest/index.html): stubbing and verification.
+- [Micrometer — Documentation](https://docs.micrometer.io/micrometer/reference/): counters, timers, tags, and instrumentation.
+- [Micrometer Observation — Documentation](https://docs.micrometer.io/micrometer/reference/observation.html): observations, spans, and context.
 - [Testcontainers for Java](https://java.testcontainers.org/): database/broker integration tests.
 - [Java SE — System.nanoTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()): elapsed-time measurement.
 
-**Chốt chiến lược:** timeout chỉ có giá trị khi biết **đang chờ boundary nào**; retry chỉ an toàn khi biết **loại lỗi, owner và idempotency**; observability chỉ đủ khi có thể nối **event → attempt → commit/ack → terminal outcome**. Unit policy tests giúp xác định quyết định retry, module tests kiểm chứng eventual state, và integration tests chứng minh những transaction/transport semantics mà mock không thể thay thế.
+**Strategy takeaway:** timeouts only have value when you know **which boundary is being awaited**; retries are only safe when you know **error types, ownership, and idempotency**; observability only suffices when you can link **event → attempt → commit/ack → terminal outcome**. Unit policy tests verify retry decisions, module tests verify eventual state, and integration tests prove the transaction/transport semantics that mocks cannot replace.

@@ -1,17 +1,17 @@
-# Point, hệ tọa độ và dữ liệu không gian
+# Point, Coordinate Systems, and Spatial Data
 
-Neo4j hỗ trợ kiểu dữ liệu `POINT` để lưu vị trí và tọa độ trực tiếp trên node hoặc relationship. Kiểu dữ liệu này cho phép ứng dụng biểu diễn địa điểm, thiết bị, kho hàng, tuyến giao nhận hoặc các đối tượng có vị trí trong không gian. Cypher cung cấp hàm tạo point, tính khoảng cách và kiểm tra một điểm nằm trong vùng giới hạn.
+Neo4j supports the `POINT` data type to store locations and coordinates directly on nodes or relationships. This data type allows applications to represent places, devices, warehouses, delivery routes, or objects positioned in space. Cypher provides functions to create points, compute distances, and check whether a point falls within a bounding area.
 
-Khi dùng Spring Data Neo4j (SDN), ứng dụng có thể ghi và truy vấn dữ liệu không gian bằng Cypher trong repository hoặc `Neo4jClient`. Để kết quả chính xác, cần chọn đúng hệ tọa độ, hiểu thứ tự longitude/latitude và bảo đảm các điểm được so sánh thuộc cùng hệ tọa độ.
+When using Spring Data Neo4j (SDN), an application can write and query spatial data using Cypher in repositories or `Neo4jClient`. For accurate results, you must choose the right coordinate system, understand longitude/latitude order, and ensure points being compared belong to the same coordinate system.
 
-## 1. Point là kiểu dữ liệu không gian
+## 1. Point as a Spatial Data Type
 
-Một point chứa tọa độ trong một hệ tọa độ tham chiếu (Coordinate Reference System, CRS). Neo4j hỗ trợ các hệ tọa độ Cartesian và WGS-84, ở dạng hai chiều hoặc ba chiều.
+A point holds coordinates within a Coordinate Reference System (CRS). Neo4j supports Cartesian and WGS-84 coordinate systems, in two-dimensional or three-dimensional form.
 
-- **Cartesian:** biểu diễn tọa độ phẳng như `x`, `y` và có thể có `z`. Thường dùng cho sơ đồ mặt bằng, bản đồ nội bộ, lưới tọa độ hoặc mô hình không gian cục bộ.
-- **WGS-84:** biểu diễn vị trí địa lý bằng `longitude` và `latitude`; dạng ba chiều có thêm `height`. Thường dùng cho GPS, bản đồ và dịch vụ vị trí trên Trái Đất.
+- **Cartesian:** represents planar coordinates such as `x`, `y`, and optionally `z`. Commonly used for floor plans, indoor maps, coordinate grids, or local spatial models.
+- **WGS-84:** represents geographic positions using `longitude` and `latitude`; the three-dimensional form adds `height`. Commonly used for GPS, maps, and location services on Earth.
 
-Ví dụ tạo một node địa điểm với tọa độ địa lý:
+Example creating a place node with geographic coordinates:
 
 ```cypher
 CREATE (p:Place {
@@ -22,22 +22,22 @@ CREATE (p:Place {
 RETURN p;
 ```
 
-Property `location` là một giá trị point. Nó không phải một map chứa hai property độc lập; Cypher và Neo4j Driver nhận diện nó như dữ liệu không gian, nhờ đó có thể sử dụng các hàm không gian và point index.
+The `location` property is a point value. It is not a map containing two separate properties; Cypher and the Neo4j Driver recognize it as spatial data, enabling spatial functions and point indexes.
 
-Point cũng có thể được lưu trên relationship nếu vị trí thuộc về chính liên kết, chẳng hạn vị trí một lần ghi nhận thiết bị trên một tuyến đường. Hãy đặt point ở node hay relationship theo ý nghĩa của dữ liệu trong miền nghiệp vụ.
+A point can also be stored on a relationship if the location belongs to the link itself, such as the location of a device reading along a route. Place the point on a node or relationship according to the data's meaning in the business domain.
 
-## 2. Cartesian và WGS-84
+## 2. Cartesian and WGS-84
 
-Neo4j nhận diện point thông qua CRS và SRID (Spatial Reference Identifier). Những hệ tọa độ thường gặp:
+Neo4j identifies points through CRS and SRID (Spatial Reference Identifier). Common coordinate systems:
 
-| Hệ tọa độ | Số chiều | SRID | Thành phần |
+| Coordinate System | Dimensions | SRID | Components |
 |---|---:|---:|---|
 | Cartesian 2D | 2 | `7203` | `x`, `y` |
 | Cartesian 3D | 3 | `9157` | `x`, `y`, `z` |
 | WGS-84 2D | 2 | `4326` | `longitude`, `latitude` |
 | WGS-84 3D | 3 | `4979` | `longitude`, `latitude`, `height` |
 
-Với tọa độ địa lý WGS-84, thứ tự trường cần được ghi nhớ là **longitude trước, latitude sau**. Longitude thường nằm trong khoảng từ -180 đến 180 độ; latitude nằm trong khoảng từ -90 đến 90 độ.
+For WGS-84 geographic coordinates, remember the field order: **longitude first, latitude second**. Longitude typically ranges from -180 to 180 degrees; latitude ranges from -90 to 90 degrees.
 
 ```cypher
 // WGS-84 2D
@@ -49,17 +49,17 @@ RETURN point({x: 12.5, y: 8.25}) AS position;
 // Cartesian 3D
 RETURN point({x: 12.5, y: 8.25, z: 3.0}) AS position3d;
 
-// WGS-84 3D, height tính bằng mét
+// WGS-84 3D, height in meters
 RETURN point({longitude: 105.8412, latitude: 21.0245, height: 12.0}) AS gps;
 ```
 
-Neo4j có thể suy ra CRS từ các trường được cung cấp. Có thể truyền `crs` hoặc `srid` một cách tường minh khi cần kiểm soát hệ tọa độ. Không trộn `x/y` với `longitude/latitude` trong cùng một point.
+Neo4j can infer the CRS from the supplied fields. You can pass `crs` or `srid` explicitly when coordinate system control is needed. Do not mix `x/y` with `longitude/latitude` in the same point.
 
-Cartesian dùng đơn vị do ứng dụng quy ước, chẳng hạn mét trên sơ đồ nhà xưởng. WGS-84 dùng tọa độ góc; khoảng cách địa lý được tính theo mét. Đối với dữ liệu GPS, không được coi longitude và latitude là hai trục Cartesian rồi tự tính khoảng cách Euclid theo độ.
+Cartesian uses application-defined units, such as meters on a warehouse floor plan. WGS-84 uses angular coordinates; geographic distance is calculated in meters. For GPS data, do not treat longitude and latitude as two Cartesian axes and compute Euclidean distance in degrees.
 
-## 3. Đọc thông tin từ một point
+## 3. Reading Information from a Point
 
-Cypher cung cấp hàm `point()` để tạo point và có thể truy cập các thành phần tọa độ từ point đã lưu:
+Cypher provides the `point()` function to create points and allows accessing coordinate components from a stored point:
 
 ```cypher
 MATCH (p:Place {placeId: 'PL-001'})
@@ -69,9 +69,9 @@ RETURN p.location AS location,
        point.srid(p.location) AS srid;
 ```
 
-`point.srid()` trả về SRID của point. Việc kiểm tra SRID hữu ích khi dữ liệu đến từ nhiều nguồn hoặc khi một ứng dụng lưu cả vị trí địa lý lẫn tọa độ mặt bằng.
+`point.srid()` returns the SRID of the point. Checking the SRID is useful when data arrives from multiple sources or when an application stores both geographic locations and floor-plan coordinates.
 
-Có thể kiểm tra point có tồn tại trước khi truy cập thành phần tọa độ:
+You can check whether a point exists before accessing coordinate components:
 
 ```cypher
 MATCH (p:Place)
@@ -79,13 +79,13 @@ WHERE p.location IS NOT NULL
 RETURN p.placeId, p.location.latitude, p.location.longitude;
 ```
 
-Nếu một node chưa có property `location`, điều kiện `IS NOT NULL` giúp loại node đó khỏi kết quả. Khi nhận dữ liệu từ thiết bị hoặc API bên ngoài, nên xác thực giá trị tọa độ và CRS trước khi ghi vào graph.
+If a node lacks the `location` property, the `IS NOT NULL` condition excludes that node from results. When receiving data from devices or external APIs, validate coordinate values and CRS before writing to the graph.
 
-## 4. Tính khoảng cách giữa hai điểm
+## 4. Calculating Distance Between Two Points
 
-Hàm `point.distance(point1, point2)` tính khoảng cách giữa hai point tương thích về CRS và số chiều.
+The `point.distance(point1, point2)` function computes the distance between two points compatible in CRS and dimensions.
 
-Với WGS-84, kết quả khoảng cách là mét. Với Cartesian, kết quả theo đơn vị tọa độ mà ứng dụng sử dụng.
+For WGS-84, the resulting distance is in meters. For Cartesian, the result is in the coordinate unit used by the application.
 
 ```cypher
 WITH point({longitude: 105.8412, latitude: 21.0245}) AS station,
@@ -93,11 +93,11 @@ WITH point({longitude: 105.8412, latitude: 21.0245}) AS station,
 RETURN point.distance(station, warehouse) AS distanceMeters;
 ```
 
-Khi làm việc với GPS, cần bảo đảm cả hai point đều được tạo theo WGS-84. Nếu một điểm là Cartesian còn điểm kia là WGS-84, phép đo không thể được diễn giải như khoảng cách địa lý hợp lệ. Hãy chuẩn hóa dữ liệu về cùng CRS trước khi so sánh.
+When working with GPS, ensure both points are created in WGS-84. If one point is Cartesian and the other is WGS-84, the measurement cannot be interpreted as a valid geographic distance. Normalize data to the same CRS before comparing.
 
-### Tìm địa điểm gần một tọa độ
+### Finding Places Near a Coordinate
 
-Một use case phổ biến là tìm các địa điểm trong bán kính nhất định quanh vị trí người dùng:
+A common use case is finding places within a certain radius around a user's location:
 
 ```cypher
 WITH point({longitude: $longitude, latitude: $latitude}) AS origin
@@ -111,15 +111,15 @@ RETURN p.placeId AS placeId,
 ORDER BY distanceMeters;
 ```
 
-Truy vấn nhận longitude, latitude và bán kính từ tham số. Điều kiện `distanceMeters <= $radiusMeters` giữ các địa điểm nằm trong bán kính, còn `ORDER BY` sắp xếp địa điểm gần nhất lên trước.
+The query receives longitude, latitude, and radius via parameters. The condition `distanceMeters <= $radiusMeters` retains places within the radius, while `ORDER BY` sorts the closest places first.
 
-Không nối trực tiếp dữ liệu đầu vào vào chuỗi Cypher. Dùng tham số giúp truy vấn an toàn hơn, dễ tái sử dụng và cho phép driver gửi kiểu dữ liệu phù hợp.
+Do not concatenate input data directly into Cypher strings. Using parameters makes queries safer, reusable, and lets the driver send proper data types.
 
-## 5. Tìm point trong một vùng giới hạn
+## 5. Finding Points Within a Bounding Area
 
-Nếu use case cần tìm điểm nằm trong hình chữ nhật bao quanh, có thể sử dụng `point.withinBBox(point, lowerLeft, upperRight)`. Hai điểm biên xác định góc dưới bên trái và góc trên bên phải của bounding box; các point phải cùng CRS.
+If the use case requires finding points inside a bounding rectangle, you can use `point.withinBBox(point, lowerLeft, upperRight)`. The two boundary points define the lower-left and upper-right corners of the bounding box; all points must share the same CRS.
 
-Ví dụ với WGS-84:
+Example with WGS-84:
 
 ```cypher
 WITH point({longitude: 105.80, latitude: 20.99}) AS lowerLeft,
@@ -130,13 +130,13 @@ WHERE p.location IS NOT NULL
 RETURN p.placeId, p.name, p.location;
 ```
 
-Bounding box hữu ích khi lọc sơ bộ địa điểm trong một khu vực bản đồ. Nó biểu diễn vùng hình chữ nhật theo CRS; nó không đồng nghĩa với bán kính tròn. Nếu nghiệp vụ yêu cầu bán kính quanh tâm, dùng `point.distance()`.
+A bounding box is useful for preliminary filtering of places within a map viewport. It represents a rectangular region in the CRS; it is not equivalent to a circular radius. If business logic requires a radius around a center, use `point.distance()`.
 
-Với vùng địa lý cắt qua kinh tuyến 180 độ, cần xử lý riêng việc xác định hai góc bounding box để không vô tình tạo vùng lớn ngược với ý định. Với dữ liệu Cartesian, bounding box tuân theo trục `x/y` của hệ tọa độ đó.
+For geographic regions crossing the 180-degree meridian, handle defining the two bounding-box corners separately so you do not accidentally create an inverted huge area. For Cartesian data, the bounding box follows the `x/y` axes of that coordinate system.
 
-## 6. Lưu và cập nhật point bằng Spring Data Neo4j
+## 6. Saving and Updating Points with Spring Data Neo4j
 
-SDN hỗ trợ thực hiện Cypher tùy chỉnh qua `@Query`. Khi muốn ghi tọa độ, có thể truyền các thành phần tọa độ thành tham số rồi tạo point trong Cypher:
+SDN supports executing custom Cypher via `@Query`. When writing coordinates, you can pass coordinate components as parameters and construct the point in Cypher:
 
 ```java
 public interface NearbyPlaceView {
@@ -186,9 +186,9 @@ public interface PlaceRepository extends Neo4jRepository<Place, String> {
 }
 ```
 
-Ví dụ này cho thấy cách ghi một point WGS-84 mà không cần tự ghép chuỗi tọa độ, đồng thời trả về projection `NearbyPlaceView` cho truy vấn tìm địa điểm trong bán kính. Trong ứng dụng thực tế, hãy xác thực longitude và latitude ở tầng đầu vào, xử lý trường hợp `placeId` không tồn tại và chọn kiểu kết quả repository phù hợp với phiên bản SDN.
+This example shows how to write a WGS-84 point without manually concatenating coordinate strings, while returning a `NearbyPlaceView` projection for the radius search query. In real applications, validate longitude and latitude at the input layer, handle the case where `placeId` does not exist, and choose repository return types suitable for your SDN version.
 
-Khi cần đọc point nguyên bản, có thể dùng Neo4j Java Driver thông qua `Neo4jClient`. Driver cung cấp kiểu `org.neo4j.driver.types.Point`; `Value.asPoint()` lấy giá trị point từ record:
+When you need to read native points directly, you can use the Neo4j Java Driver through `Neo4jClient`. The Driver provides `org.neo4j.driver.types.Point`; `Value.asPoint()` extracts the point value from a record:
 
 ```java
 import java.util.Optional;
@@ -219,20 +219,20 @@ public class PlaceLocationReader {
 }
 ```
 
-Đoạn code minh họa việc đọc point native từ Driver. Nếu `location` có thể chưa tồn tại, cần xử lý giá trị null trước khi gọi `asPoint()` hoặc dùng projection trả về tọa độ nullable. Với entity mapping trực tiếp, hãy kiểm tra kiểu point được hỗ trợ bởi phiên bản SDN và Neo4j Java Driver của dự án; có thể dùng converter khi mô hình miền cần một kiểu tọa độ riêng.
+This snippet illustrates reading a native point from the Driver. If `location` may not exist yet, handle null before calling `asPoint()` or use a projection returning nullable coordinates. For direct entity mapping, check the point types supported by your project's SDN and Neo4j Java Driver versions; converters can be used when the domain model needs a custom coordinate type.
 
-## 7. Tạo point index và tối ưu truy vấn
+## 7. Creating Point Indexes and Optimizing Queries
 
-Khi số lượng địa điểm lớn, point index có thể hỗ trợ các truy vấn không gian phù hợp. Ví dụ tạo point index cho property `location` của node `Place`:
+When the number of places is large, a point index can accelerate supported spatial queries. For example, creating a point index on the `location` property of `Place` nodes:
 
 ```cypher
 CREATE POINT INDEX place_location IF NOT EXISTS
 FOR (p:Place) ON (p.location);
 ```
 
-Point index được thiết kế cho dữ liệu point và các predicate không gian được Neo4j hỗ trợ, chẳng hạn truy vấn theo khoảng cách hoặc bounding box. Việc tạo index không đảm bảo mọi truy vấn có `point.distance()` đều sử dụng index; planner còn phụ thuộc dạng predicate, phiên bản Neo4j, thống kê và độ chọn lọc dữ liệu.
+Point indexes are designed for point data and spatial predicates supported by Neo4j, such as distance or bounding box queries. Creating an index does not guarantee every query with `point.distance()` uses it; the planner also depends on predicate form, Neo4j version, statistics, and data selectivity.
 
-Kiểm tra kế hoạch bằng `EXPLAIN` trước khi chạy và `PROFILE` khi cần số liệu thực tế:
+Check the plan with `EXPLAIN` before running and `PROFILE` when actual metrics are needed:
 
 ```cypher
 EXPLAIN
@@ -242,31 +242,31 @@ WHERE point.distance(p.location, origin) <= 2000
 RETURN p.placeId, p.name;
 ```
 
-Khi đọc kế hoạch, xem operator được dùng để tìm node và lọc point. Nếu truy vấn vẫn quét nhiều node, kiểm tra index đã online chưa, property có đúng kiểu point không, predicate có tương thích với point index không và truy vấn có điều kiện chọn lọc phù hợp hay không.
+When reading the plan, inspect the operators used to find nodes and filter points. If the query still scans many nodes, check whether the index is online, whether the property has the correct point type, whether the predicate is compatible with the point index, and whether the query has sufficiently selective conditions.
 
-Một số nguyên tắc tối ưu:
+Some optimization principles:
 
-1. Dùng point index cho property point được truy vấn không gian thường xuyên.
-2. Giữ cùng CRS và số chiều cho các point trong cùng use case.
-3. Giới hạn label và các điều kiện nghiệp vụ cần thiết trong pattern.
-4. Chỉ trả về property cần dùng, tránh truyền cả node hoặc đường đi lớn nếu không cần.
-5. Đo bằng `PROFILE` với phân bố dữ liệu và số lượng node gần với production.
+1. Use a point index for point properties frequently queried spatially.
+2. Keep the same CRS and dimensions for points within the same use case.
+3. Restrict labels and necessary business conditions in the pattern.
+4. Return only needed properties; avoid transferring whole nodes or large paths unnecessarily.
+5. Measure with `PROFILE` using data distributions and node counts close to production.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Đảo longitude và latitude | Vị trí bị đặt sai, đôi khi vẫn nằm trong miền giá trị hợp lệ nên khó phát hiện | Dùng thứ tự longitude trước, latitude sau cho WGS-84 |
-| Dùng point Cartesian để tính khoảng cách GPS | Kết quả không biểu diễn khoảng cách địa lý | Dùng WGS-84 cho tọa độ địa lý |
-| So sánh point khác CRS hoặc số chiều | Không thể tạo phép đo khoảng cách có ý nghĩa | Chuẩn hóa CRS và chiều trước khi tính |
-| Coi longitude/latitude là mét | Bán kính tìm kiếm sai quy mô | Dùng `point.distance()` cho WGS-84, kết quả tính bằng mét |
-| Dùng bounding box khi nghiệp vụ yêu cầu bán kính | Có thể lấy thêm điểm ở các góc của hình chữ nhật | Kết hợp `point.distance()` để lọc theo bán kính |
-| Không kiểm tra tọa độ đầu vào | Lưu vị trí sai hoặc dữ liệu không hợp lệ | Kiểm tra miền longitude/latitude và nguồn CRS |
-| Nghĩ rằng point index tự động tối ưu mọi truy vấn | Truy vấn vẫn có thể quét nhiều node | Dùng `EXPLAIN`/`PROFILE` xác minh planner |
+| Swapping longitude and latitude | Location is placed incorrectly, sometimes still inside valid bounds and hard to notice | Use longitude first, latitude second for WGS-84 |
+| Using Cartesian points for GPS distances | Result does not represent geographic distance | Use WGS-84 for geographic coordinates |
+| Comparing points with different CRS or dimensions | Cannot produce a meaningful distance measurement | Standardize CRS and dimensions before computing |
+| Treating longitude/latitude as meters | Search radius is off by scale | Use `point.distance()` for WGS-84, which returns meters |
+| Using bounding box when business rules require radius | May include extra points in rectangle corners | Combine with `point.distance()` to filter by radius |
+| Not validating input coordinates | Stores wrong locations or invalid data | Validate longitude/latitude ranges and CRS source |
+| Assuming a point index automatically optimizes every query | Queries may still scan many nodes | Use `EXPLAIN`/`PROFILE` to verify the planner |
 
-## 9. Bài tập thực hành
+## 9. Hands-On Exercise
 
-Tạo một số địa điểm với point WGS-84:
+Create several places with WGS-84 points:
 
 ```cypher
 CREATE
@@ -278,17 +278,17 @@ CREATE
            location: point({longitude: 105.8000, latitude: 21.0100})});
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Truy vấn `longitude`, `latitude` và SRID của từng địa điểm.
-2. Tính khoảng cách từ `Station A` đến các địa điểm còn lại bằng `point.distance()`.
-3. Tìm địa điểm trong bán kính 2.000 mét quanh `Station A` và sắp xếp theo khoảng cách.
-4. Tìm địa điểm trong một bounding box quanh khu vực đang khảo sát bằng `point.withinBBox()`.
-5. Tạo point index trên `Place.location`, chạy `EXPLAIN` và so sánh kế hoạch truy vấn trước và sau khi tạo index.
-6. Viết repository method trong SDN nhận longitude, latitude và bán kính làm tham số, trả về projection gồm mã địa điểm, tên và khoảng cách.
+1. Query `longitude`, `latitude`, and SRID of each place.
+2. Calculate distances from `Station A` to the other places using `point.distance()`.
+3. Find places within a 2,000-meter radius around `Station A` and sort by distance.
+4. Find places within a bounding box around the surveyed area using `point.withinBBox()`.
+5. Create a point index on `Place.location`, run `EXPLAIN`, and compare the query plan before and after creating the index.
+6. Write an SDN repository method taking longitude, latitude, and radius as parameters, returning a projection with place ID, name, and distance.
 
-Khi hoàn thành, cần giải thích được vì sao point WGS-84 dùng longitude/latitude, vì sao khoảng cách địa lý được trả về theo mét, và vì sao point index cần được kiểm chứng bằng kế hoạch thực thi thay vì chỉ dựa vào việc index đã được tạo.
+Upon completion, you should be able to explain why WGS-84 points use longitude/latitude, why geographic distance is returned in meters, and why a point index must be verified with execution plans rather than relying solely on the fact that the index was created.
 
-## Kết luận
+## Conclusion
 
-Neo4j `POINT` lưu tọa độ có CRS rõ ràng và hỗ trợ truy vấn không gian ngay trong Cypher. WGS-84 phù hợp với dữ liệu địa lý, còn Cartesian phù hợp với hệ tọa độ phẳng do ứng dụng quy ước. `point.distance()` phục vụ tìm kiếm theo bán kính, `point.withinBBox()` lọc theo vùng chữ nhật và point index hỗ trợ tăng tốc các predicate không gian phù hợp. Trong Spring Data Neo4j, có thể ghi point qua `@Query`, đọc point native qua `Neo4jClient` hoặc ánh xạ bằng converter phù hợp. Luôn xác thực tọa độ, thống nhất CRS và đo hiệu năng bằng `EXPLAIN`/`PROFILE`.
+Neo4j `POINT` stores coordinates with an explicit CRS and supports spatial queries directly in Cypher. WGS-84 fits geographic data, while Cartesian fits application-defined planar coordinate systems. `point.distance()` serves radius searches, `point.withinBBox()` filters by rectangular regions, and point indexes accelerate compatible spatial predicates. In Spring Data Neo4j, points can be written via `@Query`, read natively via `Neo4jClient`, or mapped using appropriate converters. Always validate coordinates, keep CRS consistent, and measure performance with `EXPLAIN`/`PROFILE`.

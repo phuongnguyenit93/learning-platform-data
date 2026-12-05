@@ -1,70 +1,70 @@
-# Giả lập Kubernetes API phù hợp với loại client
+# Mocking the Kubernetes API Appropriately for the Client Type
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Kiểm thử tự động** của module **SPRING_CLOUD_KUBERNETES**, một API giả lập hữu ích phải đứng đúng ranh giới mà ứng dụng thực sự gọi. Ứng dụng dùng Fabric8, Kubernetes Java Client hoặc HTTP DiscoveryClient có thể cùng làm việc với khái niệm “dịch vụ”, nhưng chúng không dùng cùng kiểu Java, cơ chế khởi tạo hay giao thức ở mọi tầng.
+In the **Automated Testing** chapter of the **SPRING_CLOUD_KUBERNETES** module, a useful mock API must sit at the exact boundary the application actually calls. Applications using Fabric8, the Kubernetes Java Client, or HTTP DiscoveryClient may all deal with the concept of “services”, yet they do not share the same Java types, initialization mechanisms, or protocols across every layer.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Nhận diện client đang được dùng và chọn cách giả lập phù hợp.
-- Viết kiểm thử qua HTTP cho một adapter đọc ConfigMap.
-- Phân biệt đối tượng không tồn tại, thiếu quyền và dữ liệu cấu hình không hợp lệ.
-- Chuẩn bị fixture cho discovery, ConfigMap, Secret và LIST/WATCH.
-- Tổ chức vòng đời mock server khi kiểm thử Spring, tránh phụ thuộc kubeconfig của máy.
-- Xác định phần nào vẫn cần kiểm thử với Kubernetes thật.
+- Identify which client is in use and pick an appropriate mocking strategy.
+- Write HTTP-level tests for a ConfigMap-reading adapter.
+- Distinguish non-existent objects, missing permissions, and invalid configuration data.
+- Prepare fixtures for discovery, ConfigMap, Secret, and LIST/WATCH.
+- Manage mock server lifecycles when testing Spring while avoiding dependence on the host's kubeconfig.
+- Identify which parts still require testing against real Kubernetes.
 
-Các ví dụ mã là tài liệu thực hành. Chúng không biểu thị rằng test đã được chạy trong repository hoặc cluster hiện tại.
+The code examples are hands-on reference material. They do not imply that tests have already been executed in the current repository or cluster.
 
-## 1. Chọn ranh giới kiểm thử trước khi chọn công cụ
+## 1. Choose the Test Boundary Before Choosing the Tool
 
-Giả sử ứng dụng `orders-api` có ba nhu cầu: đọc cấu hình, tìm `inventory-api` và chọn một instance để gọi. Có thể kiểm thử ở các ranh giới khác nhau:
+Suppose the `orders-api` application has three needs: reading configuration, finding `inventory-api`, and picking an instance to call. You can test at different boundaries:
 
-| Mục tiêu | Thành phần thật trong test | Thành phần giả lập |
+| Goal | Real Components in Test | Mocked Components |
 | --- | --- | --- |
-| Logic nghiệp vụ khi không có inventory | Service nghiệp vụ | Một abstraction do ứng dụng định nghĩa hoặc `DiscoveryClient` |
-| Request Kubernetes và giải mã phản hồi | Adapter cùng Kubernetes client thật | Kubernetes API qua HTTP |
-| Auto-configuration Spring | Context Spring và starter đang dùng | API đúng với provider |
-| HTTP DiscoveryClient | HTTP client của Spring Cloud Kubernetes | Discovery Server |
-| Quyền RBAC, admission, controller | Ứng dụng, client và cluster thử nghiệm | Chỉ những hệ thống ngoài phạm vi |
+| Business logic when inventory is unavailable | Business service | An application-defined abstraction or `DiscoveryClient` |
+| Kubernetes requests and response decoding | Adapter with the real Kubernetes client | Kubernetes API over HTTP |
+| Spring auto-configuration | Spring context and active starter | API matching the provider |
+| HTTP DiscoveryClient | Spring Cloud Kubernetes HTTP client | Discovery Server |
+| RBAC permissions, admission, controllers | Application, client, and test cluster | Only systems outside scope |
 
-Nếu mock trực tiếp `DiscoveryClient.getInstances(...)`, bạn có thể kiểm tra nhánh nghiệp vụ khi không tìm thấy instance. Test đó không xác nhận namespace, đường dẫn Kubernetes API hay việc giải mã Service/EndpointSlice.
+If you mock `DiscoveryClient.getInstances(...)` directly, you can verify the business branch when no instances are found. That test does not confirm the namespace, Kubernetes API path, or Service/EndpointSlice decoding.
 
-Nếu dùng Kubernetes client thật trỏ đến server HTTP giả lập, bạn kiểm tra thêm request và serialization/deserialization. Tuy nhiên, server giả lập không tự trở thành một control plane Kubernetes đầy đủ.
+If you point the real Kubernetes client at a simulated HTTP server, you additionally verify requests and serialization/deserialization. However, a mock server does not turn into a full Kubernetes control plane.
 
-Hãy viết câu mô tả trước mỗi test, chẳng hạn: “Adapter trả về phiên bản cấu hình từ ConfigMap trong namespace đã truyền, nhưng không biến lỗi 403 thành kết quả không tìm thấy.” Câu này quyết định fixture và assertion cần thiết.
+Write a statement before each test, such as: “The adapter returns the configuration version from the ConfigMap in the passed namespace, without turning a 403 error into a not-found result.” That statement determines the required fixtures and assertions.
 
-## 2. Nhận diện đúng họ client
+## 2. Identify the Right Client Family
 
-Spring Cloud Kubernetes có các implementation discovery dựa trên Fabric8, Kubernetes Java Client và HTTP DiscoveryClient. HTTP DiscoveryClient được thiết kế để gọi Spring Cloud Kubernetes Discovery Server. Xem [các loại DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Spring Cloud Kubernetes has discovery implementations based on Fabric8, the Kubernetes Java Client, and HTTP DiscoveryClient. HTTP DiscoveryClient is designed to call Spring Cloud Kubernetes Discovery Server. See [DiscoveryClient types](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-| Dấu hiệu trong dependency hoặc kiểu Java | Đích HTTP trực tiếp | Cách giả lập phù hợp |
+| Signs in Dependencies or Java Types | Direct HTTP Target | Suitable Mocking Approach |
 | --- | --- | --- |
-| `spring-cloud-starter-kubernetes-fabric8...`, `io.fabric8.kubernetes.client.KubernetesClient` | Kubernetes API | Fabric8 Kubernetes Mock Server hoặc server HTTP có contract tương thích |
-| `spring-cloud-starter-kubernetes-client...`, `io.kubernetes.client.openapi.ApiClient` | Kubernetes API | MockWebServer/WireMock hoặc mock API đã kiểm tra tương thích |
-| `spring-cloud-starter-kubernetes-discoveryclient` | Spring Cloud Kubernetes Discovery Server | Stub API của Discovery Server |
-| Chỉ sử dụng DNS Service | DNS và đường mạng Service | Kiểm thử ở tầng mạng phù hợp; có thể không cần mock Kubernetes API |
+| `spring-cloud-starter-kubernetes-fabric8...`, `io.fabric8.kubernetes.client.KubernetesClient` | Kubernetes API | Fabric8 Kubernetes Mock Server or HTTP server with compatible contract |
+| `spring-cloud-starter-kubernetes-client...`, `io.kubernetes.client.openapi.ApiClient` | Kubernetes API | MockWebServer/WireMock or compatibility-verified mock API |
+| `spring-cloud-starter-kubernetes-discoveryclient` | Spring Cloud Kubernetes Discovery Server | Discovery Server API stub |
+| Uses Service DNS only | DNS and Service network path | Test at the appropriate network layer; Kubernetes API mock may be unnecessary |
 
-Hai kiểu `io.fabric8.kubernetes.api.model.ConfigMap` và `io.kubernetes.client.openapi.models.V1ConfigMap` không thay thế trực tiếp cho nhau. Annotation khởi tạo client Fabric8 cũng không tự tạo `ApiClient` của Kubernetes Java Client.
+The two types `io.fabric8.kubernetes.api.model.ConfigMap` and `io.kubernetes.client.openapi.models.V1ConfigMap` are not directly interchangeable. A Fabric8 client initialization annotation also does not automatically create an `ApiClient` for the Kubernetes Java Client.
 
-Server Fabric8 trả về HTTP nên về nguyên tắc client khác có thể gọi nó. Khả năng đó phải được kiểm tra theo endpoint và giao thức cần dùng; không nên suy ra toàn bộ tính năng đều tương thích chỉ vì một lệnh GET thành công.
+The Fabric8 server speaks HTTP, so in principle another client could call it. That capability must be verified per endpoint and protocol needed; do not infer full compatibility just because one GET request succeeds.
 
-Không thêm cả hai họ starter vào cùng ứng dụng chỉ để dùng tiện ích mock của một họ. Điều đó có thể thay đổi classpath và auto-configuration mà test đang muốn xác minh.
+Do not add both starter families to the same application solely to use one family's mock utilities. Doing so can alter the classpath and auto-configuration that the test is trying to verify.
 
-## 3. Chuẩn bị dependency và phiên bản
+## 3. Preparing Dependencies and Versions
 
-Các ví dụ bên dưới dùng Java 17 trở lên và JUnit Jupiter đã được cấu hình trong dự án kiểm thử. Hai nhánh client là **hai lựa chọn**, có thể thực hành trong hai module thử nghiệm riêng.
+The examples below use Java 17 or higher and JUnit Jupiter configured in the test project. The two client branches are **two separate options** that can be practiced in separate test modules.
 
-Mốc API tham chiếu:
+Reference API baselines:
 
-| Nhánh ví dụ | Mốc để đọc mã và đối chiếu chữ ký |
+| Example Branch | Baseline for Reading Code and Checking Signatures |
 | --- | --- |
 | Fabric8 | Kubernetes Client/Mock Server `7.4.0` |
-| Kubernetes Java Client | `client-java` `22.0.0`, kiểu request builder kết thúc bằng `execute()` |
-| HTTP mock cho nhánh Java Client | MockWebServer `4.12.0`, package `okhttp3.mockwebserver` |
+| Kubernetes Java Client | `client-java` `22.0.0`, request-builder style ending with `execute()` |
+| HTTP mock for Java Client branch | MockWebServer `4.12.0`, package `okhttp3.mockwebserver` |
 
-Đây là các mốc minh họa, không phải yêu cầu nâng hoặc hạ dependency của ứng dụng Spring. Trong dự án thật, giữ phiên bản client và test library tương thích với BOM/release train đang sử dụng. Khi dùng MockWebServer đời khác, kiểm tra cả tọa độ Maven lẫn package import.
+These are illustrative baselines, not requirements to upgrade or downgrade a Spring application's dependencies. In a real project, keep client and test library versions compatible with your active BOM/release train. When using a different MockWebServer generation, check both Maven coordinates and import packages.
 
-Với Fabric8, dependency kiểm thử cần tương ứng phiên bản client:
+For Fabric8, the test dependency must match the client version:
 
 ```xml
 <dependency>
@@ -75,9 +75,9 @@ Với Fabric8, dependency kiểm thử cần tương ứng phiên bản client:
 </dependency>
 ```
 
-Ví dụ giả định `io.fabric8:kubernetes-client` cùng phiên bản đã có trên classpath, cùng implementation HTTP mà client yêu cầu.
+The example assumes matching `io.fabric8:kubernetes-client` is already on the classpath along with the HTTP implementation required by the client.
 
-Với nhánh Kubernetes Java Client độc lập:
+For the standalone Kubernetes Java Client branch:
 
 ```xml
 <dependency>
@@ -93,24 +93,24 @@ Với nhánh Kubernetes Java Client độc lập:
 </dependency>
 ```
 
-Không ghép các con số trên vào một ứng dụng đang có dependency management khác rồi xem lỗi liên kết thư viện là lỗi Kubernetes. Hãy kiểm tra dependency tree và chữ ký API trước.
+Do not mix those exact numbers into an application with different dependency management and then mistake library linkage errors for Kubernetes errors. Inspect the dependency tree and API signatures first.
 
-## 4. Xác định hợp đồng chung cho ví dụ đọc ConfigMap
+## 4. Defining a Shared Contract for the ConfigMap Reader Example
 
-Ta cần đọc key `demo.config-version` từ ConfigMap `orders-api` trong namespace `test`. Đây là quy ước do ứng dụng ví dụ đặt ra.
+We need to read the key `demo.config-version` from ConfigMap `orders-api` in namespace `test`. This is a convention defined by the sample application.
 
-Hợp đồng mong muốn:
+Desired contract:
 
-| Phản hồi | Kết quả của adapter |
+| Response | Adapter Outcome |
 | --- | --- |
-| 200, có key không rỗng | `Optional.of(value)` |
-| 404 cho ConfigMap được yêu cầu | `Optional.empty()` |
-| 200, thiếu key hoặc key chỉ chứa khoảng trắng | `IllegalStateException` |
-| 401/403 hoặc lỗi HTTP khác | Báo lỗi client, giữ thông tin nguyên nhân |
+| 200, with non-empty key | `Optional.of(value)` |
+| 404 for the requested ConfigMap | `Optional.empty()` |
+| 200, missing key or whitespace-only key | `IllegalStateException` |
+| 401/403 or other HTTP error | Propagates client error, preserving cause details |
 
-Không quy mọi lỗi thành “không tìm thấy”. Nếu 403 bị biến thành Optional rỗng, tầng nghiệp vụ có thể âm thầm dùng cấu hình mặc định và che mất lỗi phân quyền.
+Do not collapse every error into “not found”. If 403 turns into an empty Optional, the business layer might silently fall back to default configuration and hide an authorization failure.
 
-Fixture phản hồi HTTP thành công:
+Successful HTTP response fixture:
 
 ```json
 {
@@ -127,13 +127,13 @@ Fixture phản hồi HTTP thành công:
 }
 ```
 
-Đây là fixture cho **adapter đọc một key**, chưa phải bài kiểm thử PropertySource của Spring. Kiểm thử `application.yaml` trong ConfigMap, profile và property precedence cần được thực hiện ở tầng tích hợp Spring.
+This is a fixture for **a single-key reader adapter**, not a Spring PropertySource test. Testing `application.yaml` inside a ConfigMap, profiles, and property precedence must be performed at the Spring integration layer.
 
-## 5. Nhánh Fabric8: dùng client thật với Kubernetes Mock Server
+## 5. Fabric8 Branch: Using the Real Client with Kubernetes Mock Server
 
-### 5.1. Adapter cần kiểm thử
+### 5.1. Adapter Under Test
 
-Ví dụ lớp `Fabric8ConfigVersionReader`:
+Example `Fabric8ConfigVersionReader` class:
 
 ```java
 package example.k8stest;
@@ -172,11 +172,11 @@ public final class Fabric8ConfigVersionReader {
 }
 ```
 
-Ở đường đọc này, Fabric8 có thể biểu diễn tài nguyên 404 bằng `null`. Các lỗi như 403 vẫn đi ra bằng exception; adapter không bắt chung rồi trả về Optional rỗng.
+On this read path, Fabric8 can represent a 404 resource as `null`. Errors such as 403 still propagate as exceptions; the adapter does not catch them broadly and return an empty Optional.
 
-### 5.2. Expectations mode cho phản hồi cụ thể
+### 5.2. Expectations Mode for Specific Responses
 
-Fabric8 có expectations mode và CRUD mode. Expectations phù hợp với việc cố định đường dẫn, mã HTTP và phản hồi; CRUD giữ trạng thái tài nguyên trong bộ nhớ. Xem [Mocking Kubernetes trong Fabric8 7.4.0](https://github.com/fabric8io/kubernetes-client/blob/v7.4.0/README.md#mocking-kubernetes).
+Fabric8 offers expectations mode and CRUD mode. Expectations suit pinning paths, HTTP codes, and responses; CRUD maintains resource state in memory. See [Mocking Kubernetes in Fabric8 7.4.0](https://github.com/fabric8io/kubernetes-client/blob/v7.4.0/README.md#mocking-kubernetes).
 
 ```java
 package example.k8stest;
@@ -256,15 +256,15 @@ class Fabric8ConfigVersionReaderTest {
 }
 ```
 
-Annotation đưa client/server vào các field tương ứng và quản lý vòng đời của chúng. Ví dụ chọn HTTP rõ ràng bằng `https = false` để tập trung vào contract đọc dữ liệu; test TLS cần cấu hình và assertion riêng. Xem [annotation của phiên bản tham chiếu](https://github.com/fabric8io/kubernetes-client/blob/v7.4.0/junit/kubernetes-server-mock/src/main/java/io/fabric8/kubernetes/client/server/mock/EnableKubernetesMockClient.java).
+The annotation injects client/server instances into the matching fields and manages their lifecycle. The example explicitly chooses HTTP via `https = false` to focus on the data-reading contract; TLS tests need dedicated configuration and assertions. See [reference version annotation](https://github.com/fabric8io/kubernetes-client/blob/v7.4.0/junit/kubernetes-server-mock/src/main/java/io/fabric8/kubernetes/client/server/mock/EnableKubernetesMockClient.java).
 
-Test 200 đồng thời phát hiện đường dẫn hoặc namespace sai vì phản hồi thành công chỉ gắn với request đã khai báo. Riêng test 404 cần đặc biệt kiểm tra request thực tế: một request không khớp expectation cũng có thể nhận 404 từ mock. Khi mở rộng bộ test, dùng request log/verification của đúng phiên bản mock để phân biệt hai nguồn 404 này.
+The 200 test also catches wrong paths or namespaces because the success response is bound only to the declared request. The 404 test in particular needs actual request verification: a request that misses an expectation can also receive a 404 from the mock. When expanding the test suite, use request logging/verification from your exact mock version to tell these two 404 sources apart.
 
-Thêm test 200 thiếu key để kiểm tra chính sách dữ liệu của adapter. Không chỉ kiểm tra trường hợp client nhận được một đối tượng bất kỳ.
+Add a 200 missing-key test to verify the adapter's data policy. Do not only check that the client received some object.
 
-### 5.3. CRUD mode khi cần trạng thái và cô lập namespace
+### 5.3. CRUD Mode When State and Namespace Isolation Are Needed
 
-Khi mục tiêu là đọc dữ liệu đã tạo, không cần viết expectation cho mọi GET. Ví dụ sau kiểm tra việc cùng tên tài nguyên ở hai namespace không bị lẫn:
+When the goal is reading created data, you do not need expectations for every GET. The following example checks that resources with the same name in two namespaces do not collide:
 
 ```java
 package example.k8stest;
@@ -308,13 +308,13 @@ class Fabric8NamespaceIsolationTest {
 }
 ```
 
-CRUD mode giúp giảm thiết lập fixture, nhưng mức xử lý namespace, validation và controller không tương đương cluster thật. Test trên chứng minh adapter chọn namespace trong phạm vi mock, chưa chứng minh Namespace hoặc RoleBinding đã được triển khai đúng.
+CRUD mode reduces fixture setup, yet its handling of namespaces, validation, and controllers is not equivalent to a real cluster. The test above proves the adapter picks the namespace within mock scope; it does not prove Namespaces or RoleBindings are deployed properly.
 
-Tách expectations mode và CRUD mode thành các lớp có mục đích rõ ràng. Trộn stateful dispatcher với expectation đặc biệt mà không hiểu thứ tự ưu tiên dễ tạo test khó giải thích.
+Separate expectations mode and CRUD mode into classes with clear purposes. Mixing a stateful dispatcher with ad-hoc expectations without understanding precedence easily creates hard-to-explain tests.
 
-## 6. Nhánh Kubernetes Java Client: cấu hình ApiClient về HTTP mock
+## 6. Kubernetes Java Client Branch: Pointing ApiClient to an HTTP Mock
 
-### 6.1. Adapter dùng kiểu dữ liệu của Kubernetes Java Client
+### 6.1. Adapter Using Kubernetes Java Client Types
 
 ```java
 package example.k8stest;
@@ -362,13 +362,13 @@ public final class OfficialConfigVersionReader {
 }
 ```
 
-Chữ ký trong ví dụ thuộc kiểu request builder của phiên bản tham chiếu; client đời khác có thể dùng chữ ký khác. Đối chiếu [CoreV1Api 22.0.0](https://github.com/kubernetes-client/java/blob/v22.0.0/kubernetes/src/main/java/io/kubernetes/client/openapi/apis/CoreV1Api.java).
+The signature in the example uses the request-builder style of the reference version; other client generations may have different signatures. Cross-check [CoreV1Api 22.0.0](https://github.com/kubernetes-client/java/blob/v22.0.0/kubernetes/src/main/java/io/kubernetes/client/openapi/apis/CoreV1Api.java).
 
-Ở nhánh này, adapter xử lý `ApiException` mã 404 một cách tường minh. Hợp đồng bên ngoài giống nhánh Fabric8 dù cách client biểu diễn phản hồi khác nhau.
+In this branch, the adapter handles `ApiException` with code 404 explicitly. The external contract matches the Fabric8 branch even though the clients represent responses differently.
 
-### 6.2. Test kiểm tra cả dữ liệu và request
+### 6.2. Tests Verifying Both Data and Requests
 
-Ví dụ dưới đây chỉ có một lời gọi đồng bộ trong mỗi test, nên có thể dùng hàng đợi phản hồi. Mỗi test có server riêng, cổng ngẫu nhiên và timeout hữu hạn.
+The example below makes only one synchronous call per test, so a response queue works. Each test gets its own server, random port, and finite timeouts.
 
 ```java
 package example.k8stest;
@@ -494,40 +494,40 @@ class OfficialConfigVersionReaderTest {
 }
 ```
 
-`new ApiClient()` ở đây được cấu hình trực tiếp về mock, thay vì gọi một hàm tự tìm kubeconfig hoặc thông tin in-cluster. Việc đặt base path và timeout dựa trên [API của ApiClient](https://github.com/kubernetes-client/java/blob/v22.0.0/kubernetes/src/main/java/io/kubernetes/client/openapi/ApiClient.java).
+`new ApiClient()` here is configured directly against the mock instead of calling a helper that auto-discovers kubeconfig or in-cluster info. Setting the base path and timeouts follows the [ApiClient API](https://github.com/kubernetes-client/java/blob/v22.0.0/kubernetes/src/main/java/io/kubernetes/client/openapi/ApiClient.java).
 
-Đóng executor/connection pool chỉ phù hợp vì test sở hữu client riêng. Nếu ứng dụng dùng HTTP client chia sẻ, chủ sở hữu tài nguyên đó phải quản lý vòng đời; không đóng nó từ một test khác đang chạy song song.
+Shutting down the executor/connection pool is appropriate only because the test owns its own client. If the application uses a shared HTTP client, that resource's owner must manage its lifecycle; do not shut it down from another test running in parallel.
 
-MockWebServer hỗ trợ lập trình phản hồi và đọc lại request; xem [tài liệu phiên bản 4.12.0](https://github.com/square/okhttp/blob/parent-4.12.0/mockwebserver/README.md). Không dùng `takeRequest()` không timeout trong test có thể thiếu request, vì nó có thể chờ vô hạn.
+MockWebServer supports scripted responses and request inspection; see [version 4.12.0 documentation](https://github.com/square/okhttp/blob/parent-4.12.0/mockwebserver/README.md). Never call `takeRequest()` without a timeout in a test where the request might not arrive, as it can hang indefinitely.
 
-### 6.3. Khi nào chuyển từ queue sang Dispatcher?
+### 6.3. When to Switch from a Queue to a Dispatcher?
 
-Nếu context Spring khởi tạo nhiều lister, gọi health check hoặc mở watch, thứ tự request có thể thay đổi. Một hàng đợi “phản hồi đầu tiên dành cho ConfigMap, phản hồi thứ hai dành cho Service” trở nên mong manh.
+If a Spring context starts multiple listers, runs health checks, or opens watches, request ordering can shift. A queue expecting “first response is for ConfigMap, second response is for Service” becomes brittle.
 
-Khi đó, dùng Dispatcher dựa trên:
+In that case, use a `Dispatcher` routed by:
 
 - HTTP method.
-- Đường dẫn đã phân tích.
+- Parsed path.
 - Namespace.
-- Query parameter có ý nghĩa như `labelSelector`, `watch` hoặc `resourceVersion`.
+- Meaningful query parameters such as `labelSelector`, `watch`, or `resourceVersion`.
 
-Không so sánh cứng toàn bộ chuỗi query nếu thứ tự tham số không thuộc contract cần kiểm thử. Request ngoài danh sách phải nhận phản hồi thất bại rõ ràng và xuất hiện trong chẩn đoán; không trả 200 cho mọi đường dẫn.
+Do not hardcode exact full query-string comparisons if parameter ordering is not part of the contract under test. Unrecognized requests should receive an explicit failure response and appear in diagnostics; do not return 200 for every path.
 
-Nếu test có background request hợp lệ, thay assertion “chỉ có đúng một request” bằng kiểm tra request mục tiêu và các bất biến phù hợp. Đừng sao chép assertion của test adapter đồng bộ sang toàn bộ context Spring.
+If the test has legitimate background requests, replace a “strictly one request” assertion with assertions on the target request and appropriate invariants. Do not copy a synchronous adapter test's request-count assertions directly onto a full Spring context test.
 
-## 7. Fixture phải khớp tài nguyên và thao tác
+## 7. Fixtures Must Match the Resource and Operation
 
-### 7.1. GET một đối tượng khác với LIST
+### 7.1. GET on a Single Object Differs from LIST
 
-| Thao tác | Đường dẫn điển hình | Kiểu phản hồi |
+| Operation | Typical Path | Response Type |
 | --- | --- | --- |
-| Đọc ConfigMap | `/api/v1/namespaces/test/configmaps/orders-api` | `ConfigMap` |
-| Liệt kê ConfigMap | `/api/v1/namespaces/test/configmaps` | `ConfigMapList` |
-| Liệt kê Service | `/api/v1/namespaces/test/services` | `ServiceList` |
-| Liệt kê Endpoints | `/api/v1/namespaces/test/endpoints` | `EndpointsList` |
-| Liệt kê EndpointSlice | `/apis/discovery.k8s.io/v1/namespaces/test/endpointslices` | `EndpointSliceList` |
+| Read ConfigMap | `/api/v1/namespaces/test/configmaps/orders-api` | `ConfigMap` |
+| List ConfigMaps | `/api/v1/namespaces/test/configmaps` | `ConfigMapList` |
+| List Services | `/api/v1/namespaces/test/services` | `ServiceList` |
+| List Endpoints | `/api/v1/namespaces/test/endpoints` | `EndpointsList` |
+| List EndpointSlices | `/apis/discovery.k8s.io/v1/namespaces/test/endpointslices` | `EndpointSliceList` |
 
-Không trả một ConfigMap đơn lẻ cho request LIST. Fixture rỗng cho LIST vẫn cần cấu trúc danh sách phù hợp, ví dụ:
+Do not return a single ConfigMap for a LIST request. An empty LIST fixture still needs the proper list wrapper structure, for example:
 
 ```json
 {
@@ -538,28 +538,28 @@ Không trả một ConfigMap đơn lẻ cho request LIST. Fixture rỗng cho LIS
 }
 ```
 
-Một số đường khởi tạo client còn gọi `/version`, `/api`, `/apis` hoặc API discovery của group. Hãy xem request thực tế của client/release đang dùng rồi bổ sung fixture. Không khẳng định mọi client luôn có cùng chuỗi khởi tạo.
+Some client initialization paths also call `/version`, `/api`, `/apis`, or API group discovery endpoints. Inspect actual requests made by the active client/release and add fixtures accordingly. Do not assert that every client always follows the same startup sequence.
 
-### 7.2. Dữ liệu discovery cần có quan hệ hợp lệ
+### 7.2. Discovery Data Needs Valid Relationships
 
-Khi kiểm thử tích hợp DiscoveryClient, tạo fixture theo quan hệ nghiệp vụ:
+When integration-testing DiscoveryClient, craft fixtures with realistic domain relationships:
 
-- Service `inventory-api` nằm trong namespace mục tiêu.
-- Cổng có tên/protocol đúng, nhất là khi Service có nhiều cổng.
-- Endpoints hoặc EndpointSlice có địa chỉ và cổng phù hợp.
-- Trạng thái ready/not-ready phản ánh kịch bản kiểm thử.
-- Pod/metadata được cung cấp nếu implementation cần đọc thêm.
-- Tài nguyên ở namespace khác hoặc không khớp label phải bị loại đúng thiết kế.
+- Service `inventory-api` resides in the target namespace.
+- Ports have the right name/protocol, especially when the Service exposes multiple ports.
+- Endpoints or EndpointSlices contain matching addresses and ports.
+- Ready/not-ready states reflect the test scenario.
+- Pod/metadata objects are supplied if the implementation reads them additionally.
+- Resources in other namespaces or with non-matching labels are filtered out as designed.
 
-Tạo một Service trong mock không bảo đảm có controller tự sinh Endpoints hoặc EndpointSlice. Bạn phải cấp fixture phụ thuộc hoặc dùng môi trường có controller thật.
+Creating a Service in a mock does not make a controller automatically generate Endpoints or EndpointSlices. You must provide the dependent fixtures or use an environment with real controllers.
 
-Một test discovery có ý nghĩa nên xác nhận instance được trả về có đúng host, port, service ID và namespace. Chỉ kiểm tra “danh sách không rỗng” có thể bỏ lọt việc trả nhầm dịch vụ.
+A meaningful discovery test should verify that returned instances have the expected host, port, service ID, and namespace. Checking only “list is not empty” can miss returning the wrong service.
 
-### 7.3. Secret cần được giả lập ở dạng API trả về
+### 7.3. Secrets Must Be Mocked in API Response Shape
 
-Fixture Secret chỉ sử dụng dữ liệu tổng hợp. Phản hồi đọc Secret sử dụng `data` với giá trị mã hóa base64; đừng giả định API sẽ trả lại trường đầu vào `stringData`.
+Secret fixtures must use synthetic data only. Secret read responses use `data` with base64-encoded values; do not assume the API returns the input field `stringData`.
 
-Ví dụ một giá trị thử nghiệm không phải bí mật thật:
+Example of a test value that is not a real secret:
 
 ```json
 {
@@ -571,32 +571,32 @@ Ví dụ một giá trị thử nghiệm không phải bí mật thật:
 }
 ```
 
-Kiểm tra kiểu dữ liệu Java của model trong client đã chọn trước khi giải mã. Không mặc định mọi thư viện trả cùng kiểu và không giải mã base64 hai lần. Với Fabric8, có thể đối chiếu [model Secret của phiên bản tham chiếu](https://github.com/fabric8io/kubernetes-client/blob/v7.4.0/kubernetes-model-generator/kubernetes-model-core/src/generated/java/io/fabric8/kubernetes/api/model/Secret.java).
+Check the Java data type of the model in the chosen client before decoding. Do not assume every library returns the same type, and do not base64-decode twice. For Fabric8, cross-check the [reference version Secret model](https://github.com/fabric8io/kubernetes-client/blob/v7.4.0/kubernetes-model-generator/kubernetes-model-core/src/generated/java/io/fabric8/kubernetes/api/model/Secret.java).
 
-Khi test thất bại, chẩn đoán nên nêu tên key hoặc loại lỗi; không cần in toàn bộ giá trị Secret.
+When a test fails, diagnostics should mention the key name or error category; there is no need to print the entire Secret value.
 
-## 8. Khởi tạo mock đúng thời điểm trong kiểm thử Spring
+## 8. Initializing the Mock at the Right Time in Spring Tests
 
-Đường đi thường gặp:
+A typical lifecycle:
 
 ```text
-Khởi động mock server
-  -> đăng ký fixture cho giai đoạn khởi tạo
-  -> cung cấp URL/namespace cho đúng provider
-  -> tạo hoặc khởi động Spring context
-  -> chờ cache/informer sẵn sàng nếu có
-  -> gọi hành vi cần kiểm thử
-  -> xác minh kết quả và request
-  -> dừng tác vụ nền, context/client và mock server
+Start mock server
+  -> register fixtures for the startup phase
+  -> provide URL/namespace to the right provider
+  -> create or start the Spring context
+  -> wait for cache/informers to become ready if applicable
+  -> invoke the behavior under test
+  -> verify results and recorded requests
+  -> stop background tasks, context/clients, and mock server
 ```
 
-### 8.1. Client bean thông thường
+### 8.1. Regular Client Beans
 
-Với bean được tạo trong context chính, có thể dùng cấu hình kiểm thử đưa đúng `KubernetesClient` hoặc `ApiClient` vào bean cần dùng. Nếu chỉ đánh dấu bean test là `@Primary`, vẫn phải kiểm tra các consumer có lấy đúng bean đó hay không; không suy ra một bean cấp thấp sẽ thay mọi client nội bộ của starter.
+For beans created in the main context, a test configuration can inject the right `KubernetesClient` or `ApiClient` into the target bean. If you merely mark a test bean `@Primary`, you still have to verify that consumers pick up that bean; do not assume one low-level bean replaces every internal starter client.
 
-Spring hỗ trợ `@DynamicPropertySource` để cung cấp giá trị động từ tài nguyên bên ngoài. Method phải là static và nhận một `DynamicPropertyRegistry`. Xem [dynamic property sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
+Spring supports `@DynamicPropertySource` to supply dynamic values from external resources. The method must be static and accept a `DynamicPropertyRegistry`. See [dynamic property sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
 
-Ví dụ ý tưởng cho thuộc tính **do test tự định nghĩa**:
+Conceptual example for a **test-defined property**:
 
 ```java
 @DynamicPropertySource
@@ -606,154 +606,154 @@ static void apiProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Ví dụ giả định `mockServer` đã được khởi động và còn sống khi context dùng supplier. Thuộc tính `test.kubernetes-api-url` không phải thuộc tính tự động của Spring Cloud Kubernetes. Bean test phải đọc nó rồi đặt vào `ApiClient.setBasePath(...)` hoặc cấu hình URL của Fabric8, tùy client.
+The example assumes `mockServer` is already started and alive when the context evaluates the supplier. The `test.kubernetes-api-url` property is not a built-in Spring Cloud Kubernetes auto-configuration property. A test bean must read it and configure `ApiClient.setBasePath(...)` or Fabric8's URL, depending on the client.
 
-### 8.2. Config Data hoặc bootstrap là ranh giới sớm hơn
+### 8.2. Config Data or Bootstrap Is an Earlier Boundary
 
-Nếu đang kiểm thử việc nạp ConfigMap bằng `spring.config.import: "kubernetes:"`, request có thể xuất hiện trong giai đoạn chuẩn bị Environment, trước khi bean test thông thường được tạo. Đăng ký mock client trong `@BeforeEach` có thể quá muộn.
+If you are testing ConfigMap loading via `spring.config.import: "kubernetes:"`, requests may occur while preparing the `Environment`, before regular test beans are created. Registering a mock client in `@BeforeEach` may be too late.
 
-Cần bảo đảm server, fixture và cấu hình provider đã có trước thời điểm loader khởi tạo client. Không giả định `@Primary` trong context chính hoặc mọi cơ chế dynamic property đều can thiệp được vào mọi bootstrap path; xác minh bằng request ghi nhận tại mock.
+Ensure the server, fixtures, and provider configuration exist before the loader initializes its client. Do not assume `@Primary` in the main context or every dynamic property hook intercepts every bootstrap path; verify with requests recorded at the mock.
 
-Chọn Config Data hoặc cơ chế bootstrap phù hợp release, không bật lẫn hai cách để chữa lỗi test. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+Choose Config Data or bootstrap matching your release rather than mixing both to work around test failures. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Một test PropertySource nên đặt giá trị khác nhau ở cấu hình mặc định và ConfigMap, sau đó kiểm tra giá trị hiệu lực. Nếu cả hai đều là `cfg-02`, test có thể đỗ dù loader chưa gọi API. Khi muốn kiểm tra lỗi tải cấu hình, cấu hình fail-fast/optional phải phản ánh chính sách thật.
+A PropertySource test should set different values in default configuration vs. the ConfigMap, then assert the effective value. If both use `cfg-02`, the test can pass even if the loader never called the API. When testing configuration-loading failures, fail-fast/optional settings must reflect real policy.
 
-### 8.3. Context cache và chạy song song
+### 8.3. Context Caching and Parallel Execution
 
-Spring có thể tái sử dụng context giữa các test. Nếu server của lớp trước đã dừng nhưng context còn giữ URL cũ, test sau có thể lỗi ngẫu nhiên.
+Spring may reuse contexts across tests. If the previous test class's server stopped while the cached context still holds the old URL, subsequent tests can fail intermittently.
 
-Thiết kế vòng đời server đi cùng vòng đời context. Dùng context riêng hoặc làm bẩn context khi endpoint/fixture thay đổi theo cách không tương thích cache. Mỗi test chạy song song cần namespace/tên tài nguyên hoặc server riêng; không chia sẻ một queue phản hồi có trạng thái ngoài ý muốn.
+Align server lifecycles with context lifecycles. Use isolated contexts or dirty the context when endpoints/fixtures change in cache-incompatible ways. Parallel tests need separate namespaces/resource names or separate servers; do not share a stateful response queue unintentionally.
 
-## 9. LIST/WATCH cần kịch bản thay đổi, không chỉ một phản hồi GET
+## 9. LIST/WATCH Needs Change Scenarios, Not Just a Single GET Response
 
-Informer thường tải danh sách rồi theo dõi thay đổi. Fixture phải mô tả cả dữ liệu ban đầu và diễn biến tiếp theo. Với watch JSON qua HTTP, mỗi event là một JSON object trong luồng; không tự đổi thành SSE.
+Informers typically perform a list and then watch for changes. Fixtures must describe both initial state and subsequent events. With JSON watch over HTTP, each event is a JSON object on the stream; do not switch it to SSE arbitrarily.
 
-Ví dụ chuỗi event cho một ConfigMap:
+Example event stream for a ConfigMap:
 
 ```json
 {"type":"ADDED","object":{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"orders-api","namespace":"test","resourceVersion":"13"},"data":{"demo.config-version":"cfg-01"}}}
 {"type":"MODIFIED","object":{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"orders-api","namespace":"test","resourceVersion":"14"},"data":{"demo.config-version":"cfg-02"}}}
 ```
 
-Kịch bản cần nêu rõ LIST trước đó trả resourceVersion nào, request watch dùng query gì và lúc nào luồng đóng. Xử lý tài nguyên quá cũ có thể cần relist khi gặp `410 Gone`. Đối chiếu [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
+The scenario must specify which `resourceVersion` the preceding LIST returned, which query parameters the watch request uses, and when the stream closes. Stale resource handling may trigger a relist upon `410 Gone`. Cross-check [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
 
-Đừng chỉ assert mock đã gửi event. Kiểm tra kết quả mà consumer quan sát sau sự kiện, chẳng hạn discovery loại bỏ một endpoint hoặc bean đọc cấu hình nhận phiên bản mới theo cơ chế hỗ trợ.
+Do not only assert that the mock emitted an event. Assert the state observed by the consumer afterward, such as discovery removing an endpoint or a configuration bean receiving the new version via the supported refresh mechanism.
 
-Với trạng thái bất đồng bộ, chờ theo điều kiện có thời hạn; không dùng `Thread.sleep(...)` cố định để giả định cache đã cập nhật. Khi dừng test, đóng watch/informer trước server để tránh vòng reconnect không mong muốn.
+For asynchronous state, wait conditionally with a deadline; do not use fixed `Thread.sleep(...)` calls assuming caches have updated. When tearing down tests, close watches/informers before stopping the server to prevent unwanted reconnect loops.
 
-## 10. HTTP DiscoveryClient cần mock Discovery Server
+## 10. HTTP DiscoveryClient Needs a Mock Discovery Server
 
-Nếu ứng dụng dùng HTTP DiscoveryClient, caller trực tiếp nói chuyện với Discovery Server. Stub Kubernetes `/api/v1/...` tại URL của Discovery Server sẽ sai contract.
+If the application uses HTTP DiscoveryClient, the caller speaks directly to Discovery Server. Stubbing Kubernetes `/api/v1/...` at the Discovery Server URL violates the contract.
 
-Discovery Server có các endpoint như `/apps` và `/apps/{name}`. Payload là thông tin dịch vụ/instance theo contract của server, không phải nguyên một `ServiceList` của Kubernetes. Xem [Discovery Server endpoints](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html).
+Discovery Server exposes endpoints such as `/apps` and `/apps/{name}`. Payloads follow the server's service/instance contract rather than raw Kubernetes `ServiceList` objects. See [Discovery Server endpoints](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html).
 
-Tách mục tiêu kiểm thử:
+Separate test goals:
 
-| Mục tiêu | Cách tổ chức |
+| Goal | Organization |
 | --- | --- |
-| Caller giải mã danh sách instance | Mock HTTP Discovery Server |
-| Discovery Server chuyển tài nguyên Kubernetes thành instance | Chạy implementation server với mock Kubernetes API phù hợp |
-| Caller và server tương thích release | Kiểm thử hợp đồng hoặc chạy cả hai với version được khóa |
-| Discovery dùng ServiceAccount đúng quyền | Kiểm thử server trên cluster thử nghiệm |
+| Caller decodes instance list | Mock HTTP Discovery Server |
+| Discovery Server converts Kubernetes resources into instances | Run server implementation against an appropriate mock Kubernetes API |
+| Caller and server release compatibility | Contract testing or running both with pinned versions |
+| Discovery uses a ServiceAccount with right permissions | Test server on a test cluster |
 
-Khi caller nhận 403 từ Discovery Server, đó không tự động là lỗi RBAC Kubernetes của caller. Có thể đó là phân quyền HTTP ở tầng server. Muốn chẩn đoán RBAC, cần theo dõi request từ Discovery Server đến Kubernetes API.
+When the caller receives 403 from Discovery Server, that is not automatically a caller Kubernetes RBAC error. It may be HTTP authorization at the server tier. To diagnose RBAC, inspect requests from Discovery Server to the Kubernetes API.
 
-## 11. Mở rộng tới LoadBalancer và Configuration Watcher
+## 11. Extending to LoadBalancer and Configuration Watcher
 
 ### 11.1. Spring Cloud LoadBalancer
 
-Nếu chỉ kiểm tra thuật toán chọn instance hoặc xử lý danh sách rỗng, giả lập abstraction cung cấp instance có thể đủ. Nếu kiểm tra nguồn instance từ Kubernetes, giữ DiscoveryClient thật và cấp fixture API phù hợp.
+If testing only instance selection algorithms or empty-list handling, mocking the instance-supplying abstraction may suffice. If testing instance sourcing from Kubernetes, keep the real DiscoveryClient and provide matching API fixtures.
 
-Một kiểm thử chọn đích cần quan sát host/port hoặc server nghiệp vụ nhận request. Không gọi địa chỉ Pod tổng hợp trong fixture rồi kỳ vọng nó có server thật phía sau. Đặt backend HTTP thử nghiệm riêng khi mục tiêu bao gồm lời gọi mạng.
+A target-selection test needs to observe the chosen host/port or a business server receiving requests. Do not call synthetic Pod IPs from a fixture expecting a real server behind them. Spin up a dedicated test HTTP backend when the goal includes network calls.
 
-Đừng yêu cầu mọi implementation chọn luân phiên tuyệt đối nếu đó không phải contract được cấu hình. Kiểm tra điều quan trọng với ứng dụng: chỉ chọn instance hợp lệ, dùng đúng cổng và xử lý lỗi theo chính sách.
+Do not demand strict round-robin selection from every implementation unless that is a configured contract. Assert what matters to the application: selecting only valid instances, using the right port, and handling errors per policy.
 
 ### 11.2. Configuration Watcher
 
-Có thể kiểm thử một phần chuỗi bằng mock: sự kiện ConfigMap/Secret được nhận diện, tìm đúng ứng dụng đích và phát yêu cầu refresh đúng đường dẫn. Backend nhận refresh là một server HTTP khác với Kubernetes API mock.
+Part of the chain can be tested with mocks: ConfigMap/Secret events are recognized, mapped to the target application, and trigger refresh requests at the expected path. The backend receiving refresh is a separate HTTP server from the Kubernetes API mock.
 
-Test cần phân biệt:
+Tests must distinguish:
 
-- Mock API phát sự kiện.
-- Watcher xử lý sự kiện và gửi thông báo.
-- Instance Spring nhận thông báo.
-- Giá trị cấu hình thực sự thay đổi trong bean phục vụ yêu cầu.
+- Mock API emits an event.
+- Watcher processes the event and sends a notification.
+- Spring instance receives the notification.
+- Configuration values actually change in request-serving beans.
 
-Một assertion “đã gửi POST refresh” chỉ chứng minh một mắt xích. Mount file trong Pod, đồng bộ kubelet và hành vi refresh đầy đủ cần các test có phạm vi tương ứng.
+Asserting “a refresh POST was sent” proves only one link in the chain. Pod file mounts, kubelet sync, and end-to-end refresh behavior require appropriately scoped tests.
 
-Nếu kiến trúc chỉ dùng rollout để cập nhật cấu hình và không triển khai Watcher, không cần thêm mock Watcher vào mọi bộ test.
+If your architecture updates configuration solely via rollouts and does not deploy Watcher, do not add Watcher mocks to every test suite.
 
-## 12. Thiết kế lỗi và retry để test có ý nghĩa
+## 12. Designing Failures and Retries for Meaningful Tests
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to Verify |
 | --- | --- |
-| 200 với danh sách rỗng | Phân biệt không có instance với lỗi truy cập API |
-| 404 tài nguyên yêu cầu | Chính sách thiếu nguồn cấu hình có đúng không |
-| 401/403 | Lỗi được giữ nguyên hoặc chuyển thành lỗi miền rõ ràng |
-| 429/5xx | Retry có giới hạn, hành vi sau khi hết retry |
-| JSON sai hoặc thiếu key bắt buộc | Không âm thầm coi là dữ liệu hợp lệ |
-| Phản hồi chậm/ngắt kết nối | Timeout hữu hạn và lỗi không bị treo |
-| Request sai namespace | Mock không trả nhầm fixture thành công |
-| Watch đóng hoặc lỗi | Đóng tài nguyên, khôi phục theo chính sách cần kiểm thử |
+| 200 with empty list | Distinguish zero instances from API access errors |
+| 404 for required resource | Verify missing-config-source policy is right |
+| 401/403 | Error is preserved or mapped to a clear domain error |
+| 429/5xx | Bounded retries, and behavior after retries exhaust |
+| Malformed JSON or missing required key | Not silently treated as valid data |
+| Slow response / dropped connection | Finite timeout and error without hanging |
+| Request to wrong namespace | Mock does not accidentally return a success fixture |
+| Closed or failing watch | Clean resource closure and recovery per tested policy |
 
-Client có thể có retry mặc định. Nếu expectation cho 500 chỉ dùng `once()`, lần retry sau có thể nhận 404 do không còn phản hồi khớp, làm bạn chẩn đoán sai. Fabric8 mô tả vấn đề này trong [FAQ về test phản hồi lỗi](https://github.com/fabric8io/kubernetes-client/blob/main/doc/FAQ.md#why-are-my-tests-for-failure-scenarios-4xx5xx-running-slow).
+Clients may have default retries. If an expectation for 500 uses `once()`, the retry attempt might hit a 404 because no matching response remains, misleading your diagnosis. Fabric8 documents this in its [FAQ on failure scenario tests](https://github.com/fabric8io/kubernetes-client/blob/main/doc/FAQ.md#why-are-my-tests-for-failure-scenarios-4xx5xx-running-slow).
 
-Tách hai mục tiêu:
+Separate the two goals:
 
-- Test ánh xạ lỗi: cấu hình retry phù hợp để nhìn rõ mã lỗi cần kiểm tra.
-- Test retry: cấp đủ chuỗi phản hồi và xác minh số lần/thời hạn theo chính sách đã chọn.
+- Error-mapping tests: configure retries appropriately so the target error code is clearly observed.
+- Retry tests: supply the full sequence of responses and assert attempt counts/deadlines per the chosen policy.
 
-Không sửa retry toàn cục bằng system property mà quên khôi phục, khiến các lớp test khác phụ thuộc thứ tự chạy. Nếu cần thay đổi cấu hình JVM dùng chung, phải cô lập vòng đời hoặc tiến trình.
+Do not alter global retry settings via system properties and forget to restore them, making other test classes order-dependent. When shared JVM configuration must change, isolate the lifecycle or process.
 
-## 13. Những điều mock không chứng minh được
+## 13. What Mocks Cannot Prove
 
-Test mock HTTP giúp tìm lỗi request và xử lý phản hồi sớm. Nó không đủ để kết luận các hành vi sau đúng trên hệ thống triển khai:
+HTTP mock tests catch request and response-handling bugs early. They cannot conclude that the following work properly on a deployed system:
 
-- Role/RoleBinding thực sự cho phép ServiceAccount đọc tài nguyên.
-- Admission, schema validation và field ownership của API server.
-- Controller tạo EndpointSlice theo Service selector.
-- Kubelet chiếu ConfigMap/Secret, bao gồm độ trễ cập nhật.
-- DNS Service, NetworkPolicy và kết nối Pod.
-- Tương thích đầy đủ với phiên bản Kubernetes mục tiêu.
+- Roles/RoleBindings actually permit the ServiceAccount to read resources.
+- API server admission, schema validation, and field ownership.
+- Controllers creating EndpointSlices from Service selectors.
+- Kubelet projecting ConfigMaps/Secrets, including update propagation delay.
+- Service DNS, NetworkPolicies, and Pod connectivity.
+- Full compatibility with the target Kubernetes version.
 
-Trả 403 từ mock chỉ chứng minh cách ứng dụng phản ứng với 403. Nó không kiểm tra rule RBAC có đúng API group, namespace hay verb.
+Returning 403 from a mock only proves how the application reacts to 403. It does not check whether RBAC rules specify the right API group, namespace, or verbs.
 
-Chọn cấp môi trường theo mục tiêu: mock cho feedback nhanh; API server thật cho semantics API cần thiết; cluster thử nghiệm cho controller, mạng và Pod. Một môi trường chỉ có API server/etcd vẫn không tự có đầy đủ kubelet, DNS hoặc mọi controller.
+Pick the environment tier by goal: mocks for fast feedback; a real API server for required API semantics; a test cluster for controllers, networking, and Pods. An environment with only an API server/etcd still lacks kubelet, DNS, and full controllers.
 
-## 14. Chẩn đoán test đang thất bại
+## 14. Diagnosing a Failing Test
 
-Khi một test mock không đỗ, kiểm tra theo thứ tự:
+When a mock test fails, check in order:
 
-1. **Đúng client chưa?** So sánh dependency, kiểu bean và provider được khởi tạo.
-2. **Đúng URL chưa?** Request phải đến loopback/port của mock, không phải kubeconfig máy.
-3. **Đúng thời điểm chưa?** Server và fixture có trước bootstrap/Config Data không?
-4. **Đúng endpoint chưa?** Phân biệt GET/LIST/WATCH, core API và API group.
-5. **Đúng request chưa?** Namespace, selector, query và header có phù hợp?
-6. **Đúng body chưa?** Object/List/Status, kind, metadata và data có đúng cấu trúc?
-7. **Có request nền hoặc retry không?** Chúng có tiêu thụ queue phản hồi không?
-8. **Đúng assertion chưa?** Đang kiểm tra hành vi ứng dụng hay chỉ kiểm tra fixture?
-9. **Đã đóng tài nguyên chưa?** Client, watch, executor và context còn giữ trạng thái không?
+1. **Right client?** Compare dependencies, bean types, and initialized providers.
+2. **Right URL?** Requests must hit the mock's loopback/port, not the machine's kubeconfig.
+3. **Right timing?** Were the server and fixtures ready before bootstrap/Config Data?
+4. **Right endpoint?** Distinguish GET/LIST/WATCH, core API, and API groups.
+5. **Right request?** Are namespace, selectors, query parameters, and headers accurate?
+6. **Right body?** Do Object/List/Status, `kind`, `metadata`, and `data` match expected structure?
+7. **Background requests or retries?** Are they consuming queued responses?
+8. **Right assertions?** Are you testing application behavior or merely testing the fixture?
+9. **Resources closed?** Do clients, watches, executors, or contexts retain stale state?
 
-Giữ request log vừa đủ để xác định lỗi. Không biến một expectation quá rộng thành cách làm test đỗ nếu nó che mất namespace hoặc đường dẫn sai.
+Keep enough request logging to pinpoint failures. Never widen an expectation just to make a test pass if doing so hides a wrong namespace or path.
 
-## 15. Bài tập và tiêu chí hoàn thành
+## 15. Exercises and Completion Criteria
 
-Thực hành với **một** họ client mà ứng dụng của bạn sử dụng:
+Practice with **one** client family that your application uses:
 
-1. Chạy ba kịch bản 200, 404 và 403 cho adapter đọc ConfigMap; xác minh request đi đúng namespace.
-2. Thêm kịch bản 200 thiếu `demo.config-version` và chứng minh nó không bị hiểu là tài nguyên không tồn tại.
-3. Tạo cùng tên ConfigMap ở hai namespace với giá trị khác nhau; kiểm tra tính cô lập.
-4. Với discovery, tạo Service có hai cổng và fixture endpoint tương ứng; xác minh host/port được chọn theo cấu hình.
-5. Nếu dùng informer, dựng LIST ban đầu rồi MODIFIED event; chờ theo điều kiện và kiểm tra kết quả consumer.
-6. Viết rõ một test cần cluster thật, chẳng hạn xác minh RoleBinding hoặc Service selector sinh EndpointSlice.
+1. Run the 200, 404, and 403 scenarios for the ConfigMap-reading adapter; verify requests target the right namespace.
+2. Add a 200 scenario missing `demo.config-version` and prove it is not interpreted as a non-existent resource.
+3. Create identically named ConfigMaps in two namespaces with distinct values; test isolation.
+4. For discovery, create a multi-port Service and matching endpoint fixtures; verify host/port selection matches configuration.
+5. If using informers, stage an initial LIST followed by a MODIFIED event; wait conditionally and assert the consumer result.
+6. Write down one test requiring a real cluster, such as verifying a RoleBinding or a Service selector generating EndpointSlices.
 
-Một bộ test đạt mục tiêu bài học khi:
+A test suite meets this lesson's goals when:
 
-- Client thật đúng với provider của ứng dụng; dependency test không vô tình thay kiến trúc.
-- Endpoint, namespace và fixture được khai báo rõ, không phụ thuộc cluster cá nhân.
-- Có assertion cho dữ liệu thành công, dữ liệu thiếu và lỗi quyền.
-- Timeout, retry, request nền và vòng đời tài nguyên được kiểm soát.
-- Kết quả test cho biết nó chứng minh điều gì và phần nào chưa được bao phủ.
-- Test tích hợp Spring, LoadBalancer hoặc Watcher chỉ được thêm khi tính năng đó thực sự được sử dụng.
+- The real client matches the application's provider; test dependencies do not accidentally alter architecture.
+- Endpoints, namespaces, and fixtures are declared explicitly without relying on a personal cluster.
+- Assertions cover valid data, missing data, and permission errors.
+- Timeouts, retries, background requests, and resource lifecycles are controlled.
+- Test results state clearly what they prove and what remains uncovered.
+- Spring, LoadBalancer, or Watcher integration tests are added only when those features are actually used.
 
-Khi review một test, hãy thử đổi namespace, đường dẫn hoặc mã 403 trong fixture. Nếu test vẫn đỗ mà lẽ ra phải phát hiện thay đổi, ranh giới hoặc assertion của nó cần được làm rõ.
+When reviewing a test, try changing the namespace, path, or 403 status in the fixture. If the test still passes when it ought to catch the change, its boundary or assertions need sharpening.

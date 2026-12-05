@@ -1,89 +1,89 @@
-# Xử lý ConfigMap thiếu, rỗng hoặc có nội dung sai cú pháp
+# Handling Missing, Empty, or Malformed ConfigMaps
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **ConfigMap** của module **SPRING_CLOUD_KUBERNETES**, một ứng dụng Spring chỉ có thể phục vụ đúng khi nhận được cấu hình đầy đủ và hợp lệ. ConfigMap tồn tại trong Kubernetes chưa đủ để bảo đảm điều đó: nguồn có thể không chứa dữ liệu, chứa chuỗi YAML hỏng hoặc cung cấp giá trị không chuyển được sang kiểu mà ứng dụng cần.
+In the **ConfigMap** chapter of the **SPRING_CLOUD_KUBERNETES** module, a Spring application can only serve correctly when it receives complete and valid configuration. The mere existence of a ConfigMap in Kubernetes is not enough to guarantee that: the source might hold no data, contain a broken YAML string, or supply values that cannot be converted to the types the application needs.
 
-Bài này trình bày cách phân loại lỗi, thiết lập chính sách dừng phù hợp và khôi phục cấu hình bằng một phép thử có kiểm soát. Bạn sẽ phân biệt:
+This lesson shows how to classify errors, configure an appropriate failure policy, and recover configuration through a controlled test sequence. You will distinguish:
 
-- Không có ConfigMap ở tên và namespace đang tra cứu.
-- ConfigMap tồn tại nhưng không có dữ liệu hữu ích.
-- Manifest Kubernetes hợp lệ nhưng nội dung cấu hình lồng bên trong sai cú pháp.
-- Nội dung parse được nhưng thiếu khóa, sai kiểu hoặc vi phạm ràng buộc nghiệp vụ.
+- No ConfigMap exists at the target name and namespace being queried.
+- The ConfigMap exists, yet holds no useful data.
+- The Kubernetes manifest is valid, yet the nested configuration content inside has syntax errors.
+- The content parses cleanly, yet has missing keys, wrong types, or business constraint violations.
 
-Ví dụ chính dùng ConfigMap qua Kubernetes API khi khởi động. Secret, DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher không cần bật để xử lý các lỗi này. Khi triển khai, chỉ chọn thêm tính năng Spring Cloud Kubernetes đáp ứng nhu cầu thực tế của ứng dụng.
+The primary example uses ConfigMaps via the Kubernetes API at startup. Secrets, DiscoveryClient, Spring Cloud LoadBalancer, and Configuration Watcher do not need to be enabled to handle these errors. In production deployments, enable only the Spring Cloud Kubernetes features that serve your application's actual needs.
 
-## 1. Xác định lỗi nằm ở tầng nào
+## 1. Identify which layer the error belongs to
 
 ~~~mermaid
 flowchart TD
-    A[Manifest ConfigMap] --> B{Kubernetes chấp nhận tài nguyên?}
-    B -->|Không| C[Sửa YAML ngoài hoặc schema tài nguyên]
-    B -->|Có| D{Ứng dụng tìm và đọc được nguồn?}
-    D -->|Không| E[Kiểm tra tên, namespace, RBAC và đường mạng]
-    D -->|Có| F{Có dữ liệu cấu hình được nhận diện?}
-    F -->|Không| G[Kiểm tra data, tên key và nguồn bổ sung]
-    F -->|Có| H{Parse nội dung thành công?}
-    H -->|Không| I[Sửa cú pháp nội dung YAML hoặc properties]
-    H -->|Có| J{Bind và validation thành công?}
-    J -->|Không| K[Sửa khóa, kiểu hoặc ràng buộc giá trị]
-    J -->|Có| L[Xác nhận cấu hình có hiệu lực và ứng dụng sẵn sàng]
+    A[ConfigMap Manifest] --> B{Does Kubernetes accept the resource?}
+    B -->|No| C[Fix outer YAML or resource schema]
+    B -->|Yes| D{Can app find and read the source?}
+    D -->|No| E[Check name, namespace, RBAC, and network path]
+    D -->|Yes| F{Is recognizable configuration data present?}
+    F -->|No| G[Check data, key names, and additional sources]
+    F -->|Yes| H{Does content parse successfully?}
+    H -->|No| I[Fix YAML or properties content syntax]
+    H -->|Yes| J{Do binding and validation succeed?}
+    J -->|No| K[Fix key, type, or value constraints]
+    J -->|Yes| L[Confirm effective configuration and application readiness]
 ~~~
 
-Mỗi tầng cần bằng chứng riêng. Một thông báo lỗi ở cuối quá trình thường bọc nhiều nguyên nhân; hãy đọc chuỗi `Caused by` và tìm lỗi gốc thay vì chỉ nhìn tên exception ngoài cùng.
+Each layer requires its own evidence. An error message at the end of startup often wraps multiple causes; read the `Caused by` chain and find the root error rather than looking only at the outermost exception name.
 
-| Trường hợp | Kubernetes có thể chấp nhận không? | Nơi thường phát hiện vấn đề |
+| Case | Can Kubernetes accept it? | Where the issue is typically detected |
 | --- | --- | --- |
-| YAML manifest ngoài bị hỏng | Không | Công cụ đọc manifest |
-| Kiểu giá trị `data` không phù hợp schema | Không | Kiểm tra hoặc xử lý tài nguyên Kubernetes |
-| Nguồn đúng tên không tồn tại | Không có đối tượng tương ứng | Kubelet hoặc bộ nạp API, tùy đường tích hợp |
-| `data: {}` | Có | Bộ nạp trả dữ liệu rỗng hoặc bước kiểm tra cấu hình ứng dụng |
-| `application.yaml` là chuỗi rỗng | Có | Bước parse hoặc kiểm tra dữ liệu hữu ích sau parse |
-| YAML lồng sai cú pháp | Có thể có | Parser cấu hình trong ứng dụng |
-| `page-size: "abc"` | Có | Binding sang kiểu số |
-| `page-size: 0` với yêu cầu tối thiểu là 1 | Có | Validation nghiệp vụ |
+| Outer manifest YAML is malformed | No | Manifest parsing tool |
+| `data` value type violates schema | No | Kubernetes resource validation or admission |
+| Source with target name does not exist | No corresponding object | Kubelet or API loader, depending on integration path |
+| `data: {}` | Yes | Loader returns empty data or app config validation step |
+| `application.yaml` is an empty string | Yes | Parse step or post-parse check for useful data |
+| Nested YAML has syntax errors | Possibly yes | Configuration parser inside the application |
+| `page-size: "abc"` | Yes | Binding to numeric type |
+| `page-size: 0` with minimum required 1 | Yes | Business validation |
 
-Kubernetes cho phép cả `data` và `binaryData` là trường tùy chọn. Việc tạo được một ConfigMap không mang ý nghĩa rằng ứng dụng đã nhận được các khóa bắt buộc. Xem [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Kubernetes treats both `data` and `binaryData` as optional fields. Successfully creating a ConfigMap does not mean the application received its required keys. See [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-## 2. Phân biệt ConfigMap thiếu với không được phép đọc
+## 2. Distinguish a missing ConfigMap from permission denied
 
-Trước khi sửa nội dung, xác nhận đúng tên và namespace:
+Before editing content, confirm the exact name and namespace:
 
 ~~~powershell
 kubectl -n cm-recovery-lab get configmap catalog-runtime
 kubectl -n cm-recovery-lab get configmap catalog-runtime -o yaml
 ~~~
 
-Ba kết quả có ý nghĩa khác nhau:
+Three outcomes have different meanings:
 
-- **NotFound:** không có đối tượng ở tên và namespace được hỏi dưới đường truy vấn đó.
-- **Forbidden:** danh tính đang gọi không có quyền thực hiện thao tác; không thể từ đó kết luận nguồn không tồn tại.
-- **Có đối tượng:** tiếp tục kiểm tra key trong `data` và nội dung thực tế.
+- **NotFound:** no object exists at the queried name and namespace under that query path.
+- **Forbidden:** the calling identity lacks permission to perform the operation; you cannot conclude from this that the source does not exist.
+- **Object found:** proceed to inspect keys in `data` and actual contents.
 
-Lệnh của người vận hành sử dụng danh tính từ kubeconfig, còn ứng dụng trong Pod thường dùng ServiceAccount. Người vận hành đọc được ConfigMap chưa chứng minh ứng dụng đọc được.
+Operator commands use the identity from kubeconfig, whereas the application inside the Pod typically uses a ServiceAccount. An operator being able to read a ConfigMap does not prove the application can read it.
 
-Với tài khoản được phép impersonation, có thể kiểm tra quyền tương ứng:
+With an account allowed to impersonate, you can verify corresponding permissions:
 
 ~~~powershell
 kubectl auth can-i get configmaps -n cm-recovery-lab --as=system:serviceaccount:cm-recovery-lab:configmap-reader
 kubectl auth can-i list configmaps -n cm-recovery-lab --as=system:serviceaccount:cm-recovery-lab:configmap-reader
 ~~~
 
-Chỉ xét kết quả khi chính tài khoản chạy lệnh có quyền impersonation. Đối chiếu thêm tài nguyên và động từ bị từ chối trong log ứng dụng.
+Rely on the output only when the account running the command has impersonation permissions. Also cross-check the exact resource and verb denied in application logs.
 
-Đường nạp cũng quyết định lỗi xuất hiện ở đâu:
+The loading path also determines where errors surface:
 
-| Đường cung cấp ConfigMap | Nguồn bắt buộc bị thiếu có thể biểu hiện thế nào? |
+| ConfigMap provisioning path | How a missing mandatory source may manifest |
 | --- | --- |
-| Tham chiếu volume hoặc environment trong PodSpec | Kubelet có thể chưa khởi động được container |
-| Spring Cloud Kubernetes đọc API | Container chạy Java nhưng quá trình tìm nguồn hoặc khởi tạo Spring gặp vấn đề |
-| Spring Boot import file đã mount | Phải xét cả bước mount và bước đọc location của Config Data |
+| Volume or environment reference in PodSpec | Kubelet may fail to start the container |
+| Spring Cloud Kubernetes reading via API | Container runs Java, yet source lookup or Spring initialization fails |
+| Spring Boot importing a mounted file | Check both the mount step and Config Data location reading |
 
-Nếu tham chiếu Pod không đánh dấu optional và nguồn hoặc key bắt buộc không tồn tại, Pod có thể không khởi động được. Đọc Events để phân biệt lỗi mount hoặc thiết lập environment với lỗi trong Spring. Quy tắc này nằm tại [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/).
+If a Pod reference is not marked optional and a mandatory source or key does not exist, the Pod may fail to start. Read Events to separate mount or environment setup failures from errors inside Spring. This rule is documented in [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/).
 
-## 3. Ba dạng “rỗng” không giống nhau
+## 3. Three kinds of "empty" are not the same
 
-### 3.1. ConfigMap không có entry trong data
+### 3.1. ConfigMap with no entries in data
 
 ~~~yaml
 apiVersion: v1
@@ -94,18 +94,18 @@ metadata:
 data: {}
 ~~~
 
-Tài nguyên tồn tại nhưng không cung cấp property nghiệp vụ nào. Kiểm tra đúng đối tượng hiện đang lưu trên API; một thao tác cập nhật không xóa được các key cũ có thể làm bạn tưởng đã thử dữ liệu rỗng nhưng thực tế chưa rỗng.
+The resource exists, yet provides no business properties. Inspect the actual object currently stored on the API; an update operation that failed to remove old keys can make you think you tested empty data when it is not actually empty.
 
-### 3.2. Có entry đại diện file nhưng nội dung file rỗng
+### 3.2. File entry present, yet file content is empty
 
 ~~~yaml
 data:
   application.yaml: ""
 ~~~
 
-Ở đây có một key nhưng không có cấu hình hữu ích bên trong. File chỉ có khoảng trắng hoặc comment cũng chưa chắc tạo ra các property ứng dụng cần. Chi tiết xử lý có thể khác theo parser và phiên bản; tiêu chí cuối cùng vẫn là những khóa bắt buộc có giá trị hợp lệ hay không.
+Here a key exists, yet contains no useful configuration inside. A file containing only whitespace or comments also will not produce the properties the application needs. Processing details can differ by parser and version; the ultimate criterion remains whether required keys hold valid values.
 
-### 3.3. Có key nghiệp vụ nhưng giá trị rỗng
+### 3.3. Business key present, yet value is empty
 
 ~~~yaml
 data:
@@ -114,13 +114,13 @@ data:
   catalog.config-revision: "lab-r1"
 ~~~
 
-`catalog.title` đã tồn tại, nhưng chuỗi rỗng có thể không hợp lệ với nghiệp vụ. Chuỗi chỉ chứa dấu cách cũng cần được kiểm tra nếu yêu cầu là một tiêu đề có nội dung.
+`catalog.title` exists, yet an empty string may be invalid for business logic. A whitespace-only string must also be checked if a non-blank title is required.
 
-Kiểm tra “có key” không thay thế kiểm tra “giá trị được chấp nhận”. Tương tự, một giá trị mặc định cho property vắng mặt không tự giải quyết trường hợp property đã có nhưng chứa chuỗi rỗng.
+Checking "key exists" does not replace checking "value is acceptable." Likewise, a default value for a missing property does not automatically solve the case where the property is present but holds an empty string.
 
-## 4. Hai lớp YAML và giới hạn của dry-run
+## 4. Two YAML layers and the limits of dry-run
 
-Ví dụ sau có manifest ngoài hợp lệ, nhưng chuỗi nằm trong `application.yaml` bị thiếu dấu đóng của danh sách:
+The following example has a valid outer manifest, yet the string inside `application.yaml` is missing the closing bracket of a list:
 
 ~~~yaml
 apiVersion: v1
@@ -136,33 +136,33 @@ data:
       config-revision: "lab-bad-yaml"
 ~~~
 
-Kubernetes xem phần sau `|-` là một chuỗi. Nó không biết rằng ứng dụng dự định parse chuỗi này như YAML cấu hình Spring. Vì vậy, tài nguyên có thể được chấp nhận nhưng ứng dụng thất bại khi parse nội dung.
+Kubernetes treats everything after `|-` as a string. It does not know that the application intends to parse that string as Spring YAML configuration. Thus, the resource may be accepted while the application fails when parsing the content.
 
-Nếu manifest được lưu trong file `catalog-runtime.yaml` của môi trường thực hành:
+If the manifest is saved in `catalog-runtime.yaml` in the practice environment:
 
 ~~~powershell
 kubectl apply --dry-run=server -f catalog-runtime.yaml
 ~~~
 
-Lệnh này kiểm tra khả năng xử lý tài nguyên của API theo cơ chế dry-run; nó không thay thế việc parse nội dung lồng bằng đúng thư viện của ứng dụng. Admission tùy chỉnh có thể có kiểm tra riêng, nhưng không nên giả định schema ConfigMap tiêu chuẩn xác thực YAML cấu hình bên trong.
+This command validates the API's resource processing via dry-run; it does not substitute for parsing nested content with the application's actual library. Custom admission controllers may add their own checks, but you should not assume the standard ConfigMap schema validates inner configuration YAML.
 
-Một số lỗi dễ nhầm:
+Some easily confused mistakes:
 
-- Thụt lề sai có thể tạo YAML vẫn hợp lệ nhưng biến khóa thành một đường property khác.
-- Tên sai như `catalog.page-szie` là một property khác, không nhất thiết là lỗi cú pháp.
-- Chuỗi `"abc"` là YAML hợp lệ; lỗi xảy ra khi bind sang số.
-- Cú pháp `.properties` khác YAML; một dòng không có dấu `=` chưa chắc là lỗi parser.
-- Đổi tên key file không bảo đảm nội dung bị bỏ qua. Trong nhánh minh họa, một entry duy nhất kết thúc bằng `.yaml`, `.yml` hoặc `.properties` có thể được xử lý như file cấu hình ngay cả khi không mang tên `application`.
+- Wrong indentation can produce valid YAML that turns a key into a different property path.
+- A typo like `catalog.page-szie` is simply another property, not necessarily a syntax error.
+- The string `"abc"` is valid YAML; the error occurs when binding to a number.
+- `.properties` syntax differs from YAML; a line without `=` is not necessarily a parser error.
+- Renaming the file key does not guarantee the content is ignored. In the illustrative branch, a single entry ending in `.yaml`, `.yml`, or `.properties` can be processed as a configuration file even without being named `application`.
 
-Cách nhận diện và xử lý entry được thể hiện trong [SourceDataEntriesProcessor — mã nguồn tag v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SourceDataEntriesProcessor.java).
+Entry recognition and processing logic is shown in [SourceDataEntriesProcessor — source tag v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SourceDataEntriesProcessor.java).
 
-## 5. Thiết lập một ứng dụng có chính sách rõ ràng
+## 5. Configuring an application with an explicit policy
 
-### 5.1. Phạm vi phiên bản và dependency
+### 5.1. Version scope and dependencies
 
-Ví dụ dùng Java 17 trở lên, Spring Boot phù hợp với BOM Spring Cloud của dự án và **Spring Cloud Kubernetes 3.3.x với Fabric8**. Với phiên bản hoặc implementation khác, đối chiếu hành vi nguồn vắng mặt và xử lý exception của đúng phiên bản đang triển khai.
+The example uses Java 17 or higher, Spring Boot matching the project's Spring Cloud BOM, and **Spring Cloud Kubernetes 3.3.x with Fabric8**. With other versions or implementations, verify missing-source behavior and exception handling for the exact version deployed.
 
-Các dependency cho ứng dụng web thực hành:
+Dependencies for the practice web application:
 
 ~~~xml
 <dependency>
@@ -179,9 +179,9 @@ Các dependency cho ứng dụng web thực hành:
 </dependency>
 ~~~
 
-Ứng dụng dùng Config Data import, không bật đồng thời legacy bootstrap cho cùng chức năng. Dùng dependency management tương thích thay vì tự ghép các phiên bản riêng lẻ.
+The application uses Config Data import and does not simultaneously enable legacy bootstrap for the same feature. Use compatible dependency management instead of mixing individual versions manually.
 
-### 5.2. Chính sách local trước khi đọc nguồn
+### 5.2. Local policy before reading sources
 
 ~~~yaml
 spring:
@@ -211,13 +211,13 @@ logging:
     org.springframework.cloud.kubernetes: DEBUG
 ~~~
 
-Giữ cấu hình tìm nguồn và chính sách lỗi ở nơi có thể đọc trước ConfigMap. Tắt retry trong lượt thử để lỗi nội dung được quan sát rõ; lặp lại thao tác đọc cùng dữ liệu hỏng không tự sửa cú pháp.
+Keep source lookup configuration and failure policy where they can be read before the ConfigMap. Disable retry during the test run so content errors are clearly observed; retrying reads on the same corrupted data does not fix syntax on its own.
 
-`fail-fast: true` giúp lỗi đọc hoặc xử lý nguồn được đưa ra trong quá trình khởi động theo cơ chế của bộ nạp. Tài liệu mô tả thuộc tính này tại [ConfigMap PropertySource — 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+`fail-fast: true` causes source reading or processing errors to surface during startup per the loader's mechanism. The documentation describes this property at [ConfigMap PropertySource — 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Tuy nhiên, **fail-fast không phải kiểm tra đầy đủ tính tồn tại và nội dung nghiệp vụ**. Trong nhánh minh họa có đường trả về dữ liệu rỗng khi không tìm thấy nguồn; không phải mọi trường hợp thiếu ConfigMap đều biến thành exception đọc. Xem [NamedSourceData — tag v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/NamedSourceData.java).
+However, **fail-fast is not a complete check of existence and business content**. In the illustrative branch, there is a code path that returns empty data when a source is not found; not every missing ConfigMap case turns into a read exception. See [NamedSourceData — tag v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/NamedSourceData.java).
 
-### 5.3. Nguồn hợp lệ làm mốc
+### 5.3. Valid baseline source
 
 ~~~yaml
 apiVersion: v1
@@ -233,11 +233,11 @@ data:
       config-revision: "lab-r1"
 ~~~
 
-Trong ví dụ này, `page-size: 25` nằm **bên trong chuỗi YAML** nên có thể mang kiểu số khi parse. Nếu đặt trực tiếp `catalog.page-size` dưới `data`, hãy dùng giá trị chuỗi như `"25"` theo schema của ConfigMap.
+In this example, `page-size: 25` sits **inside the YAML string**, so it can carry a numeric type when parsed. If placing `catalog.page-size` directly under `data`, use a string value like `"25"` per the ConfigMap schema.
 
-## 6. Chặn dữ liệu thiếu, rỗng, sai kiểu và sai phạm vi
+## 6. Blocking missing, blank, wrong-type, and out-of-range data
 
-Khai báo một kiểu cấu hình có validation:
+Declare a validated configuration type:
 
 ~~~java
 package example.configrecovery;
@@ -258,7 +258,7 @@ public record CatalogProperties(
 }
 ~~~
 
-Đăng ký kiểu cấu hình trong lớp khởi động:
+Register the configuration type in the startup class:
 
 ~~~java
 package example.configrecovery;
@@ -291,51 +291,51 @@ public class ConfigRecoveryApplication {
 }
 ~~~
 
-Các ràng buộc giải quyết từng tình huống:
+Constraints address each scenario:
 
-| Dữ liệu | Kết quả cần có |
+| Data | Expected outcome |
 | --- | --- |
-| Không có `catalog.page-size` | `@NotNull` ngăn thiếu giá trị bắt buộc |
-| `catalog.title` rỗng hoặc toàn khoảng trắng | `@NotBlank` ngăn giá trị không có nội dung |
-| `page-size: "abc"` | Binding sang `Integer` thất bại trước khi đánh giá phạm vi |
-| `page-size: 0` hoặc `201` | Validation phạm vi thất bại |
-| Giá trị đủ và hợp lệ | Bean được tạo; có thể in dấu mốc sau binding |
+| Missing `catalog.page-size` | `@NotNull` blocks missing mandatory value |
+| `catalog.title` empty or whitespace-only | `@NotBlank` blocks contentless value |
+| `page-size: "abc"` | Binding to `Integer` fails before range evaluation |
+| `page-size: 0` or `201` | Range validation fails |
+| All values present and valid | Bean is created; post-binding marker can be logged |
 
-Dùng `Integer` trong ví dụ giúp biểu diễn rõ trường hợp chưa có giá trị bằng `null`. Nếu chỉ dùng `@Min` mà thiếu `@NotNull` trên một trường số dạng wrapper, giá trị null không bị ràng buộc đó chặn.
+Using `Integer` in the example cleanly represents an absent value as `null`. If you use only `@Min` without `@NotNull` on a wrapper numeric field, a `null` value is not blocked by that constraint.
 
-Spring Boot hỗ trợ validation của `@ConfigurationProperties` khi kiểu cấu hình được đăng ký và có `@Validated` cùng validation implementation phù hợp. Xem [Externalized Configuration — ConfigurationProperties Validation](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+Spring Boot supports `@ConfigurationProperties` validation when the configuration type is registered and annotated with `@Validated` alongside a suitable validation implementation. See [Externalized Configuration — ConfigurationProperties Validation](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Dấu mốc thành công mong đợi:
+Expected success marker:
 
 ~~~text
 CONFIG_BOUND revision=lab-r1 title=Catalog lab pageSize=25
 ~~~
 
-Dấu mốc này cho biết bean đã được bind và kiểm tra theo các ràng buộc trên. Tiếp tục xác nhận ứng dụng khởi động hoàn tất và readiness của Pod mới; một dòng log không đại diện toàn bộ sức khỏe ứng dụng.
+This marker shows the bean was bound and checked against the constraints above. Continue confirming the application finishes starting up and the new Pod reaches readiness; a single log line does not represent overall application health.
 
-## 7. Tránh để fallback che mất phép thử
+## 7. Avoid letting fallbacks mask the test
 
-Validation áp dụng lên cấu hình **sau khi các nguồn có hiệu lực được hợp nhất**. Nếu cùng khóa có sẵn trong biến môi trường, tham số khởi động hoặc nguồn khác, một ConfigMap thiếu dữ liệu vẫn có thể để lại giá trị hợp lệ.
+Validation applies to configuration **after effective sources are merged**. If the same keys exist in environment variables, startup arguments, or other sources, a ConfigMap missing data can still leave valid values behind.
 
-Trước khi thử lỗi, bảo đảm không có các override như `CATALOG_TITLE`, `CATALOG_PAGESIZE` và `CATALOG_CONFIGREVISION`, cũng không có giá trị mặc định cho ba khóa này trong file local của lượt thử.
+Before testing failures, make sure there are no overrides like `CATALOG_TITLE`, `CATALOG_PAGESIZE`, and `CATALOG_CONFIGREVISION`, and no default values for these three keys in the test run's local file.
 
-Phân biệt hai chính sách:
+Distinguish two policies:
 
-| Tính chất cấu hình | Cách xử lý phù hợp |
+| Configuration nature | Appropriate handling |
 | --- | --- |
-| Giá trị bắt buộc để vận hành đúng | Yêu cầu giá trị hợp lệ và dừng khởi động khi không đạt |
-| Giá trị tùy chọn, có mặc định đã được chấp nhận | Khai báo mặc định rõ ràng và kiểm chứng khi nguồn thiếu |
-| Giá trị có fallback theo môi trường | Ghi nhận môi trường, nguồn thay thế và giới hạn sử dụng |
+| Value required for correct operation | Require valid value and fail startup when unmet |
+| Optional value with accepted default | Declare default explicitly and verify when source is absent |
+| Value with environment-based fallback | Record environment, replacement source, and usage bounds |
 
-`optional:` của Config Data hoặc `optional: true` trên tham chiếu Kubernetes chỉ tác động theo đường nạp tương ứng. Chúng không sửa YAML hỏng và không tự cung cấp giá trị nghiệp vụ. Cũng không coi bỏ `optional:` khỏi `kubernetes:` là kiểm tra đủ mọi khóa bắt buộc.
+Config Data `optional:` or `optional: true` on a Kubernetes reference only affects its respective loading path. It does not fix broken YAML and does not supply business values on its own. Also do not treat omitting `optional:` from `kubernetes:` as a complete check for every mandatory key.
 
-Nếu đã tắt fail-fast và bộ nạp bỏ qua lỗi parse, các giá trị local có thể khiến ứng dụng vẫn chạy. Chỉ lựa chọn cách đó khi fallback là chủ ý, có thể quan sát và đáp ứng yêu cầu nghiệp vụ; không dùng nó làm cách che một bản cấu hình bị lỗi.
+If fail-fast is disabled and the loader ignores parse errors, local values may allow the application to keep running. Choose that path only when fallback is intentional, observable, and satisfies business requirements; do not use it as a way to hide a broken configuration.
 
-## 8. Chuẩn bị môi trường lab để kiểm chứng
+## 8. Preparing the lab environment for verification
 
-Giả sử namespace `cm-recovery-lab` đã được tạo, có Deployment `configmap-recovery-demo` một replica, nhãn Pod `app=configmap-recovery-demo`, image chứa mã và cấu hình ở trên. Deployment dùng ServiceAccount `configmap-reader`, được xác thực tới API.
+Assume the `cm-recovery-lab` namespace is already created, with a single-replica `configmap-recovery-demo` Deployment, Pod label `app=configmap-recovery-demo`, and an image containing the code and configuration above. The Deployment uses the `configmap-reader` ServiceAccount, authenticated to the API.
 
-RBAC cho đường nạp trong ví dụ:
+RBAC for the loading path in this example:
 
 ~~~yaml
 apiVersion: v1
@@ -369,13 +369,13 @@ roleRef:
   name: configmap-reader
 ~~~
 
-Với implementation hoặc cách đọc khác, đối chiếu quyền API thực tế. Không cần cấp quyền Secret hoặc quyền quản trị cluster để sửa lỗi nội dung ConfigMap này.
+With another implementation or reading mode, verify the actual API permissions. There is no need to grant Secret permissions or cluster-admin permissions to troubleshoot these ConfigMap content errors.
 
-Bắt đầu bằng ConfigMap hợp lệ và xác nhận lượt khởi động thành công. Không bật Configuration Watcher hoặc reload trong chuỗi thử; mỗi mẫu dữ liệu được kiểm tra bằng một Pod mới để tránh nhầm trạng thái cũ.
+Start with a valid ConfigMap and confirm a successful startup. Do not enable Configuration Watcher or reload during the test sequence; each data sample is tested with a fresh Pod to avoid confusing old state.
 
-### 8.1. Thay toàn bộ data, tránh giữ sót key
+### 8.1. Replace all data to avoid leftover keys
 
-Các lệnh dưới đây dành cho **PowerShell 7** trong môi trường lab. Hàm dùng JSON Patch để đặt toàn bộ trường `data` của đúng ConfigMap thử nghiệm, kể cả khi trường đó chưa có:
+The commands below are for **PowerShell 7** in the lab environment. The function uses JSON Patch to set the entire `data` field of the test ConfigMap, even if that field does not yet exist:
 
 ~~~powershell
 function Set-LabConfigData {
@@ -392,7 +392,7 @@ function Set-LabConfigData {
 
     kubectl -n cm-recovery-lab patch configmap catalog-runtime --type=json --patch $patchJson
     if ($LASTEXITCODE -ne 0) {
-        throw 'Không cập nhật được ConfigMap lab.'
+        throw 'Cannot update lab ConfigMap.'
     }
 }
 
@@ -404,11 +404,11 @@ catalog:
 '@
 ~~~
 
-ConfigMap phải tồn tại trước khi gọi hàm. Trong JSON Patch, thao tác `add` tại một member của object sẽ thay giá trị member đó nếu đã tồn tại. Vì vậy, ở đây nó thay toàn bộ map `data`, thay vì hợp nhất từng key với dữ liệu cũ.
+The ConfigMap must exist before calling the function. In JSON Patch, an `add` operation on an object member replaces that member's value if it already exists. Thus, here it replaces the entire `data` map rather than merging key by key with old data.
 
-Đừng dùng merge patch `{"data":{}}` rồi mặc định các entry cũ đã bị xóa: hợp nhất một object rỗng có thể giữ nguyên nội dung cũ. Sau mọi thay đổi, đọc lại tài nguyên. Sự khác nhau giữa các kiểu patch được trình bày tại [Update API Objects in Place Using kubectl patch](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/update-api-object-kubectl-patch/).
+Do not use a merge patch `{"data":{}}` and assume old entries were deleted: merging an empty object can leave old contents intact. After every change, read back the resource. Differences between patch types are covered in [Update API Objects in Place Using kubectl patch](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/update-api-object-kubectl-patch/).
 
-### 8.2. Quy trình quan sát sau mỗi thay đổi
+### 8.2. Observation workflow after each change
 
 ~~~powershell
 kubectl -n cm-recovery-lab get configmap catalog-runtime -o yaml
@@ -416,73 +416,73 @@ kubectl -n cm-recovery-lab rollout restart deployment/configmap-recovery-demo
 kubectl -n cm-recovery-lab get pods -l app=configmap-recovery-demo -o custom-columns='NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount'
 ~~~
 
-Chờ Pod mới được tạo và lấy đúng tên Pod trong kết quả. Thay `TEN_POD` trong các lệnh đọc bằng tên thực tế:
+Wait for the new Pod to be created and grab its exact Pod name from the output. Replace `POD_NAME` in the inspection commands with the actual name:
 
 ~~~powershell
-kubectl -n cm-recovery-lab logs TEN_POD --timestamps --tail=300
-kubectl -n cm-recovery-lab describe pod TEN_POD
+kubectl -n cm-recovery-lab logs POD_NAME --timestamps --tail=300
+kubectl -n cm-recovery-lab describe pod POD_NAME
 ~~~
 
-Nếu container đã khởi động lại và lần chạy trước còn log:
+If the container restarted and logs from the previous run are available:
 
 ~~~powershell
-kubectl -n cm-recovery-lab logs TEN_POD --previous --timestamps --tail=300
+kubectl -n cm-recovery-lab logs POD_NAME --previous --timestamps --tail=300
 ~~~
 
-Với nhiều container, chỉ rõ container ứng dụng bằng `-c`. Ghi Pod UID, thời gian và restart count để không trộn nhiều lần khởi động.
+With multiple containers, specify the application container with `-c`. Record the Pod UID, timestamp, and restart count so multiple startups are not mixed up.
 
-`rollout status` có thể chờ lâu hoặc báo lỗi khi bản cấu hình thử cố ý không hợp lệ. Hãy thu thập log của Pod mới thay vì đợi một rollout lỗi trở thành thành công. Pod cũ còn Ready trong rolling update không chứng minh Pod mới đã chấp nhận cấu hình.
+`rollout status` can wait a long time or report failure when a test configuration is intentionally invalid. Collect logs from the new Pod rather than waiting for a failing rollout to succeed. An old Pod remaining Ready during a rolling update does not prove the new Pod accepted the configuration.
 
-## 9. Các lượt thử và cách khôi phục
+## 9. Test runs and recovery steps
 
-### Lượt A — Mốc hợp lệ
+### Run A — Valid baseline
 
 ~~~powershell
 Set-LabConfigData -ConfigData @{ 'application.yaml' = $goodYaml }
 ~~~
 
-Thực hiện quy trình khởi động và quan sát ở trên. Kỳ vọng `CONFIG_BOUND revision=lab-r1`, title và pageSize đúng, ứng dụng khởi động hoàn tất.
+Follow the startup and observation workflow above. Expect `CONFIG_BOUND revision=lab-r1`, right title and pageSize, and the application completing startup.
 
-### Lượt B — Tên nguồn không tồn tại
+### Run B — Nonexistent source name
 
-Giữ ConfigMap chuẩn để còn phục hồi, nhưng cho ứng dụng tra cứu một tên không tồn tại trong namespace lab:
+Keep the valid ConfigMap intact for recovery, while having the application look up a nonexistent name in the lab namespace:
 
 ~~~powershell
 kubectl -n cm-recovery-lab get configmap catalog-runtime-missing
 kubectl -n cm-recovery-lab set env deployment/configmap-recovery-demo SPRING_CLOUD_KUBERNETES_CONFIG_NAME=catalog-runtime-missing
 ~~~
 
-Lệnh đầu cần xác nhận NotFound; nếu tài nguyên đã tồn tại, chưa tạo được đúng tình huống thử. Lệnh `set env` thay đổi Pod template và tạo lượt triển khai mới, không cần restart thêm chỉ để áp dụng override này.
+The first command should confirm NotFound; if the resource already exists, the test condition is not set up properly. `set env` modifies the Pod template and triggers a new rollout, so no extra restart is needed solely to apply this override.
 
-Kỳ vọng ứng dụng không khởi động thành công với các giá trị bắt buộc thiếu. Tùy implementation, lỗi có thể đến từ bộ nạp hoặc từ binding/validation sau một nguồn rỗng. Không bắt buộc mọi phiên bản phải đưa ra cùng một thông báo NotFound trong log Java.
+Expect the application to fail startup due to missing mandatory values. Depending on implementation, the error may come from the loader or from binding/validation after an empty source. Not every version is required to emit the exact same NotFound message in Java logs.
 
-Khôi phục tên cấu hình đóng gói:
+Restore the packaged configuration name:
 
 ~~~powershell
 kubectl -n cm-recovery-lab set env deployment/configmap-recovery-demo SPRING_CLOUD_KUBERNETES_CONFIG_NAME-
 ~~~
 
-Xác nhận lượt triển khai phục hồi trước khi chuyển sang mẫu dữ liệu tiếp theo.
+Verify the recovery rollout before moving to the next data sample.
 
-### Lượt C — ConfigMap có data rỗng
+### Run C — ConfigMap with empty data
 
 ~~~powershell
 Set-LabConfigData -ConfigData @{}
 ~~~
 
-Đọc lại tài nguyên rồi tạo Pod mới. Tài nguyên vẫn tồn tại, nhưng các khóa `catalog.*` không được cấp từ nguồn này. Với fallback đã được loại khỏi phép thử, ứng dụng phải không vượt qua kiểm tra cấu hình bắt buộc.
+Read back the resource and create a new Pod. The resource still exists, yet `catalog.*` keys are not provided by this source. With fallbacks removed from the test, the application must fail mandatory configuration checks.
 
-Kubernetes có thể không hiển thị lại trường data khi map rỗng; điều cần xác nhận là không còn entry cũ. Đừng chỉ đếm việc tài nguyên có hay không.
+Kubernetes may omit displaying the `data` field when the map is empty; what to confirm is that no old entries remain. Do not merely check whether the resource exists.
 
-### Lượt D — File cấu hình rỗng
+### Run D — Empty configuration file
 
 ~~~powershell
 Set-LabConfigData -ConfigData @{ 'application.yaml' = '' }
 ~~~
 
-Quan sát lần nạp mới. Phân biệt parser từ chối nội dung trong phiên bản đang chạy với parser trả tập property rỗng. Trong cả hai trường hợp, phép thử không được coi là thành công nếu thiếu các giá trị bắt buộc.
+Observe the fresh load. Distinguish a parser rejecting the content in your running version from a parser returning an empty property set. In either case, the test must not be considered successful when mandatory values are missing.
 
-### Lượt E — YAML bên trong sai cú pháp
+### Run E — Malformed inner YAML syntax
 
 ~~~powershell
 $badYaml = @'
@@ -495,11 +495,11 @@ catalog:
 Set-LabConfigData -ConfigData @{ 'application.yaml' = $badYaml }
 ~~~
 
-API vẫn có thể chấp nhận thao tác patch vì giá trị là một chuỗi. Khi Pod mới nạp nguồn, kỳ vọng lỗi parser được đưa ra theo chính sách fail-fast. Không có dấu mốc thành công của bean cấu hình.
+The API can still accept the patch operation because the value is a string. When the new Pod loads the source, expect a parser error to be thrown under the fail-fast policy. No configuration bean success marker appears.
 
-Nếu thông báo có số dòng hoặc cột, xác định nó đang chỉ vào chuỗi YAML lồng hay manifest ngoài. Dòng đầu của payload không nhất thiết có cùng số dòng với manifest tài nguyên.
+If the error message includes line or column numbers, determine whether it points to the nested YAML string or the outer manifest. The first line of the payload does not necessarily share the same line number as the resource manifest.
 
-### Lượt F — Chuỗi rỗng trong khóa bắt buộc
+### Run F — Blank string in a required key
 
 ~~~powershell
 $blankTitleYaml = @'
@@ -512,11 +512,11 @@ catalog:
 Set-LabConfigData -ConfigData @{ 'application.yaml' = $blankTitleYaml }
 ~~~
 
-YAML hợp lệ và giá trị có thể bind sang String, nhưng `@NotBlank` phải chặn tiêu đề chỉ có khoảng trắng. Đây là lỗi validation, không phải lỗi cú pháp YAML.
+The YAML is valid and the value can bind to String, yet `@NotBlank` must block a whitespace-only title. This is a validation error, not a YAML syntax error.
 
-### Lượt G — Sai kiểu hoặc sai phạm vi
+### Run G — Wrong type or out-of-range value
 
-Ví dụ không bind được sang số:
+Example that cannot bind to a number:
 
 ~~~powershell
 $wrongTypeYaml = @'
@@ -529,11 +529,11 @@ catalog:
 Set-LabConfigData -ConfigData @{ 'application.yaml' = $wrongTypeYaml }
 ~~~
 
-Kỳ vọng lỗi chuyển kiểu khi tạo `CatalogProperties`. Để thử validation phạm vi riêng, thay giá trị page-size bằng `0` trong một payload YAML hợp lệ và dùng revision khác. Lúc này parser và chuyển kiểu có thể thành công, nhưng giá trị không thỏa `@Min(1)`.
+Expect a type conversion error when constructing `CatalogProperties`. To test range validation separately, replace the `page-size` value with `0` inside a valid YAML payload and use a different revision. Here parsing and conversion can succeed, yet the value violates `@Min(1)`.
 
-Muốn kiểm chứng thiếu key riêng, tạo payload vẫn có title và revision nhưng bỏ page-size. Kỳ vọng `@NotNull` chặn giá trị thiếu; đừng đổi đồng thời nhiều yếu tố nếu muốn xác định chính xác nguyên nhân.
+To test a missing key independently, create a payload keeping title and revision while omitting `page-size`. Expect `@NotNull` to block the missing value; do not change multiple factors simultaneously if you want to pinpoint the exact cause.
 
-### Lượt H — Phục hồi bản hợp lệ
+### Run H — Recovering the valid baseline
 
 ~~~powershell
 kubectl -n cm-recovery-lab set env deployment/configmap-recovery-demo SPRING_CLOUD_KUBERNETES_CONFIG_NAME-
@@ -543,54 +543,54 @@ kubectl -n cm-recovery-lab rollout restart deployment/configmap-recovery-demo
 kubectl -n cm-recovery-lab rollout status deployment/configmap-recovery-demo
 ~~~
 
-Kiểm tra Pod mới và log đúng revision `lab-r1`. Các kết quả trên là **kỳ vọng của phép thử**, không phải số liệu đã thực thi sẵn trong cluster.
+Check the new Pod and logs showing revision `lab-r1`. The outcomes above are **expected test outcomes**, not measurements pre-executed inside a cluster.
 
-## 10. Đọc kết quả và khắc phục đúng nguyên nhân
+## 10. Reading results and fixing the right root cause
 
-| Quan sát | Ý nghĩa cần kiểm tra | Cách khắc phục |
+| Observation | Meaning to check | Remediation |
 | --- | --- | --- |
-| Không có log Java, Events báo thiếu ConfigMap hoặc key | Container có thể chưa chạy được vì tham chiếu Pod bắt buộc | Tạo nguồn/key đúng hoặc sửa tham chiếu; xem tính optional có phù hợp không |
-| Log có Forbidden | Lỗi quyền hoặc danh tính | Sửa ServiceAccount/RoleBinding và đúng động từ API |
-| Có nguồn nhưng thiếu property | Data rỗng, sai key, profile, prefix hoặc nguồn không được xử lý như dự kiến | Đọc lại payload, đối chiếu cấu hình chọn nguồn và tên property |
-| Lỗi scanner/parser YAML | Nội dung được chọn không parse được | Sửa payload bằng đúng cú pháp; giữ fail-fast cho dữ liệu bắt buộc |
-| Conversion hoặc binding error | Giá trị không phù hợp kiểu đích | Sửa kiểu dữ liệu hoặc model cấu hình theo hợp đồng đã định |
-| Constraint violation | Dữ liệu bind được nhưng vi phạm ràng buộc | Sửa giá trị trong giới hạn nghiệp vụ |
-| Vẫn thấy giá trị cũ sau khi sửa | Tiến trình chưa nạp lại hoặc đang đọc nguồn khác | Đối chiếu Pod mới, revision, override và đường cập nhật cấu hình |
-| Deployment vẫn phục vụ dù Pod mới lỗi | Replica cũ có thể còn hoạt động | Kiểm tra từng Pod, ReplicaSet và revision, không chỉ tình trạng phục vụ chung |
+| No Java logs; Events report missing ConfigMap or key | Container may be blocked from starting by mandatory Pod reference | Create the right source/key or fix the reference; evaluate whether optionality fits |
+| Logs show Forbidden | Permission or identity error | Fix ServiceAccount/RoleBinding and exact API verbs |
+| Source exists, yet properties are missing | Empty data, wrong key, profile, prefix, or source not processed as expected | Re-read payload, verify source selection config and property names |
+| YAML scanner/parser error | Selected content cannot be parsed | Fix payload with valid syntax; keep fail-fast for mandatory data |
+| Conversion or binding error | Value does not match target type | Fix data type or configuration model per defined contract |
+| Constraint violation | Data binds, yet violates constraints | Fix value within business limits |
+| Still seeing old values after editing | Process has not reloaded or is reading another source | Check new Pod, revision, overrides, and config update path |
+| Deployment still serves despite new Pod failing | Old replica may still be running | Inspect individual Pods, ReplicaSets, and revisions, not just overall service status |
 
-Đối với lỗi cố định như YAML hỏng hoặc sai property, cần sửa nguồn hay khôi phục bản cấu hình đã biết hợp lệ. Retry và restart chỉ tạo thêm lượt đọc nếu dữ liệu vẫn chưa được sửa.
+For deterministic errors like broken YAML or wrong property names, fix the source or restore a known-good configuration. Retries and restarts only repeat failing reads if the underlying data remains broken.
 
-Với lỗi kết nối API tạm thời, retry hữu hạn có thể phù hợp, nhưng đó là chính sách khác với việc chấp nhận cấu hình rỗng. Giữ kiểm tra giá trị bắt buộc ngay cả khi đã bật retry.
+For transient API connection errors, bounded retries may be appropriate, but that is a separate policy from accepting empty configuration. Keep mandatory-value checks enabled even when retries are enabled.
 
-Nếu dùng ConfigMap bất biến (`immutable: true`), không dùng quy trình patch data của lab này. Tạo một nguồn phiên bản mới và cập nhật tham chiếu theo quy trình triển khai phù hợp thay vì cố sửa dữ liệu bị khóa.
+If using immutable ConfigMaps (`immutable: true`), do not use the data-patching workflow from this lab. Create a new versioned resource and update references through the appropriate deployment workflow instead of trying to mutate locked data.
 
-## 11. Sau khi sửa nguồn, xác nhận mọi bản sao dùng đúng cấu hình
+## 11. After fixing the source, confirm all replicas use the right configuration
 
-Cập nhật thành công đối tượng ConfigMap chưa đồng nghĩa mọi tiến trình Spring đã dùng dữ liệu mới. Lượt thử nạp qua API lúc khởi động cần Pod mới hoặc cơ chế refresh được thiết kế rõ ràng.
+Successfully updating the ConfigMap object does not mean all Spring processes are already using the new data. This startup API-loading exercise requires fresh Pods or an explicitly designed refresh mechanism.
 
-Nếu dùng volume, dữ liệu projected có thể cập nhật sau một khoảng thời gian, nhưng Spring không tự bind lại mọi bean chỉ vì file đã đổi. Nếu dùng environment của container, giá trị đang có cũng không tự thay đổi theo ConfigMap. Những giới hạn của đường cấp dữ liệu cần được xét trước khi kết luận sửa lỗi chưa có tác dụng.
+If using volumes, projected data may update after some delay, yet Spring does not automatically rebind every bean just because a file changed. If using container environment variables, existing values also do not automatically update when the ConfigMap changes. Account for these limits of each provisioning path before concluding a fix had no effect.
 
-Configuration Watcher có thể tham gia một quy trình thông báo và refresh khi ứng dụng đã được cấu hình phù hợp. Nó không thay thế parser, validation hay việc khởi tạo một context chưa từng thành công. Không mở rộng quyền hoặc bật thêm chức năng chỉ để che lỗi cấu hình ban đầu.
+Configuration Watcher can participate in a notification and refresh workflow once the application is configured appropriately. It does not replace parsers, validation, or starting a context that never succeeded. Do not widen permissions or enable extra features just to mask an initial configuration error.
 
-Khi xác nhận phục hồi, ghi nhận cho từng bản sao:
+When confirming recovery, record for each replica:
 
-- Pod name và UID, image/phiên bản ứng dụng, thời điểm khởi động.
-- Nguồn cấu hình được chọn cùng namespace và revision có hiệu lực.
-- Các giá trị kiểm chứng không nhạy cảm đã bind thành công.
-- Trạng thái Ready theo kiểm tra sức khỏe của ứng dụng.
-- Việc không còn các override tạm hoặc payload lỗi từ lượt thử.
+- Pod name and UID, application image/version, startup timestamp.
+- Selected configuration source along with namespace and effective revision.
+- Non-sensitive verification values bound successfully.
+- Ready status from the application's health checks.
+- Absence of temporary overrides or broken test payloads from earlier runs.
 
-Revision trong payload là dấu hiệu hỗ trợ quan sát, không tự chứng minh nguồn gốc nếu cùng property có thể bị override. Kết hợp nó với đối chiếu cấu hình triển khai và nguồn dữ liệu thực tế.
+A revision inside the payload is an observation aid, not proof of origin on its own if the same property can be overridden. Combine it with reviewing deployment config and actual source data.
 
-## 12. Tiêu chí hoàn tất
+## 12. Completion criteria
 
-Bạn đã xử lý được chủ đề khi có thể chứng minh:
+You have mastered this topic when you can demonstrate:
 
-1. Xác định rõ nguồn thiếu, không được phép đọc, data rỗng và giá trị rỗng là các tình huống khác nhau.
-2. Phân biệt manifest Kubernetes hợp lệ với nội dung cấu hình bên trong parse được.
-3. Chặn thiếu khóa, chuỗi trắng, sai kiểu và giá trị ngoài phạm vi ở tầng phù hợp.
-4. Giải thích vì sao fail-fast và optional không thay thế validation nghiệp vụ.
-5. Đọc đúng log và Events của lần chạy bị lỗi, tránh nhầm với Pod cũ hoặc lần restart khác.
-6. Khôi phục được nguồn hợp lệ và xác nhận cấu hình có hiệu lực trên các bản sao cần phục vụ.
+1. Clearly distinguishing missing source, permission denied, empty data, and empty values as separate situations.
+2. Separating a valid Kubernetes manifest from parseable inner configuration content.
+3. Catching missing keys, blank strings, wrong types, and out-of-range values at the appropriate layer.
+4. Explaining why fail-fast and optionality do not replace business validation.
+5. Reading the exact logs and Events of a failing run without confusing them with an old Pod or another restart.
+6. Restoring a valid source and confirming effective configuration on the serving replicas.
 
-Một quy trình tốt kết thúc bằng bằng chứng rằng ứng dụng đang sử dụng cấu hình đúng và đủ, chứ không chỉ bằng việc ConfigMap đã được lưu thành công trên Kubernetes.
+A sound workflow ends with proof that the application is running with accurate and complete configuration, not merely that the ConfigMap was saved in Kubernetes.

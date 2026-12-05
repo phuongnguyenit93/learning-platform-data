@@ -1,21 +1,21 @@
-# Cách ly tenant bằng thiết kế định danh, kho và kiểm tra quyền
+# Tenant Isolation Through Identity, Storage, and Authorization Design
 
-Spring Session cho phép nhiều instance ứng dụng dùng chung một kho session như Redis hoặc JDBC. Khả năng chia sẻ này giúp scale ngang và có thể hỗ trợ một số kiến trúc nhiều ứng dụng. Tuy nhiên, khi hệ thống phục vụ nhiều tenant, việc dùng chung kho dữ liệu không có nghĩa là các tenant được phép dùng chung trạng thái phiên. Mỗi session phải gắn với đúng danh tính và tenant; mọi request phải được kiểm tra quyền trong phạm vi tenant đó.
+Spring Session allows multiple application instances to share a session store such as Redis or JDBC. This sharing capability enables horizontal scaling and can support certain multi-application architectures. However, when a system serves multiple tenants, sharing a datastore does not mean tenants are permitted to share session state. Each session must be bound to the exact identity and tenant; every request must enforce authorization within that tenant's scope.
 
-Ranh giới tenant cần được bảo vệ ở nhiều lớp: định danh tenant, cookie hoặc header chứa session ID, namespace hoặc repository, dữ liệu session, principal, truy vấn nghiệp vụ và quy trình logout. Nếu chỉ thêm tenantId vào URL hoặc session attribute mà không kiểm tra ở server, ứng dụng vẫn có thể mắc lỗi truy cập chéo tenant (cross-tenant access).
+Tenant boundaries must be defended across multiple layers: tenant identification, cookies or headers carrying the session ID, namespaces or repositories, session data, principals, business queries, and logout flows. Simply adding `tenantId` to a URL or session attribute without server-side verification can still leave an application vulnerable to cross-tenant access.
 
-## 1. Phân biệt ứng dụng, tenant, principal và session
+## 1. Distinguishing Application, Tenant, Principal, and Session
 
-Bốn khái niệm này có vai trò khác nhau:
+These four concepts play distinct roles:
 
-- **Ứng dụng (application):** một hệ thống hoặc client triển khai, ví dụ portal quản trị và API bán hàng.
-- **Tenant:** một tổ chức hoặc không gian dữ liệu độc lập trong ứng dụng, ví dụ công ty A và công ty B.
-- **Principal:** danh tính đã xác thực, thường là người dùng hoặc service account.
-- **Session:** trạng thái đăng nhập của một client cụ thể, được nhận diện bằng session ID.
+- **Application:** a deployed system or client, such as an admin portal and a sales API.
+- **Tenant:** an organization or independent data space within an application, such as Company A and Company B.
+- **Principal:** an authenticated identity, typically a user or service account.
+- **Session:** the login state of a specific client, identified by a session ID.
 
-Một principal có thể thuộc một tenant hoặc được cấp quyền ở nhiều tenant. Một principal cũng có thể có nhiều session trên các thiết bị khác nhau. Session ID không phải tenant ID và không nên được dùng để suy ra tenant bằng cách phân tích chuỗi ID.
+A principal may belong to one tenant or hold permissions across multiple tenants. A principal can also hold multiple sessions across different devices. A session ID is not a tenant ID and should never be used to infer a tenant by parsing the ID string.
 
-Ví dụ:
+Example:
 
 ~~~text
 Application: billing-portal
@@ -28,25 +28,25 @@ Application: billing-portal
       Session: opaque-session-id-C
 ~~~
 
-Session ID nên là định danh ngẫu nhiên, khó đoán và không chứa username, tenant name hoặc thông tin nghiệp vụ. Server lưu mối liên hệ giữa session, principal và tenant trong dữ liệu được kiểm soát.
+A session ID should be a random, unpredictable identifier containing no username, tenant name, or business details. The server stores the relationship between session, principal, and tenant in controlled server-side data.
 
-## 2. Nguyên tắc cách ly tenant
+## 2. Tenant Isolation Principles
 
-Thiết kế an toàn cần bảo đảm:
+A secure design must guarantee:
 
-1. Tenant được xác định từ nguồn đáng tin cậy và được kiểm tra với danh tính đã xác thực.
-2. Một session đã gắn với tenant không thể tự chuyển sang tenant khác chỉ vì client thay đổi URL hoặc header.
-3. Mọi truy vấn dữ liệu nghiệp vụ đều có điều kiện tenant ở phía server.
-4. Repository hoặc namespace không làm các ứng dụng/tenant đọc nhầm session của nhau.
-5. Cookie và header không vô tình gửi cùng một session ID đến những ứng dụng hoặc tenant không liên quan.
-6. Logout và thu hồi session có phạm vi rõ ràng: một thiết bị, một principal, một tenant hay toàn bộ tài khoản.
-7. Log, backup và công cụ quản trị cũng giữ nguyên ranh giới tenant.
+1. The tenant is resolved from a trusted source and verified against the authenticated identity.
+2. A session bound to one tenant cannot silently switch to another tenant merely because the client changes a URL or header.
+3. Every business data query includes a server-side tenant predicate.
+4. Repositories or namespaces never cause applications/tenants to misread each other's sessions.
+5. Cookies and headers do not inadvertently send the same session ID to unrelated applications or tenants.
+6. Logout and session revocation have explicit scope: single device, single principal, single tenant, or entire account.
+7. Logs, backups, and administrative tools preserve tenant boundaries.
 
-Không xem tenantId do client gửi là bằng chứng quyền truy cập. Header X-Tenant-ID, query parameter, subdomain hoặc path chỉ là thông tin yêu cầu ngữ cảnh. Backend phải ánh xạ nó sang tenant hợp lệ và xác minh principal có quyền truy cập tenant đó.
+Never treat a client-supplied `tenantId` as proof of access. Headers like `X-Tenant-ID`, query parameters, subdomains, or paths are only contextual hints. The backend must map them to a valid tenant and verify that the principal is authorized for that tenant.
 
-## 3. Xác định tenant từ host hoặc miền truy cập
+## 3. Resolving Tenant from Host or Access Domain
 
-Nhiều hệ thống dùng subdomain hoặc custom domain để xác định tenant:
+Many systems use subdomains or custom domains to identify tenants:
 
 ~~~text
 tenant-17.example.com
@@ -54,23 +54,23 @@ tenant-29.example.com
 customer-a.example.net
 ~~~
 
-Host có thể là đầu mối thuận tiện để tìm tenant, nhưng không tự nó chứng minh người dùng có quyền. Quy trình nên là:
+The host can be a convenient clue for locating the tenant, yet it does not by itself prove user authorization. The workflow should be:
 
-1. Đọc host đã được chuẩn hóa từ request sau khi xác thực proxy/forwarded headers.
-2. Tra cứu host trong tenant registry để lấy tenant ID nội bộ.
-3. Xác thực người dùng.
-4. Kiểm tra principal có membership hoặc quyền trong tenant đó.
-5. Gắn tenant đã xác minh vào request/security context cho các tầng sau.
+1. Read the normalized host from the request after validating proxy/forwarded headers.
+2. Look up the host in the tenant registry to obtain the internal tenant ID.
+3. Authenticate the user.
+4. Verify that the principal holds membership or permissions in that tenant.
+5. Bind the verified tenant to the request/security context for downstream layers.
 
-Không lấy X-Forwarded-Host hoặc X-Forwarded-Proto từ bất kỳ client nào. Chỉ tin forwarded headers từ reverse proxy được cấu hình tin cậy. Nếu không, attacker có thể giả host để chọn tenant hoặc làm sai cookie domain.
+Do not accept `X-Forwarded-Host` or `X-Forwarded-Proto` from arbitrary clients. Trust forwarded headers only from properly configured reverse proxies. Otherwise, an attacker could spoof the host to select a tenant or corrupt cookie domains.
 
-Với ứng dụng dùng một host chung và header X-Tenant-ID, backend phải kiểm tra tenant ID đó có nằm trong tập tenant mà principal được phép truy cập. Không dùng trực tiếp giá trị header làm điều kiện duy nhất cho repository hoặc query.
+For applications using a shared host and an `X-Tenant-ID` header, the backend must verify that the tenant ID belongs to the set of tenants the principal is allowed to access. Never use the raw header value directly as the sole predicate for repositories or queries.
 
-## 4. Gắn tenant với principal và session
+## 4. Binding Tenant to Principal and Session
 
-Sau khi xác thực và chọn tenant hợp lệ, ứng dụng có thể lưu tenant ID nội bộ trong SecurityContext/principal và trong session để kiểm tra tính nhất quán giữa các request.
+After authenticating and selecting a valid tenant, the application can store the internal tenant ID in the `SecurityContext`/principal and in the session to enforce consistency across requests.
 
-Ví dụ principal có tenant:
+Example of a tenant-aware principal:
 
 ~~~java
 public interface TenantAwarePrincipal {
@@ -79,7 +79,7 @@ public interface TenantAwarePrincipal {
 }
 ~~~
 
-Khi đăng nhập thành công, authentication flow có thể lưu tenant đã được xác minh vào session:
+Upon successful login, the authentication flow can save the verified tenant into the session:
 
 ~~~java
 import jakarta.servlet.http.HttpSession;
@@ -109,15 +109,15 @@ class TenantAwareLoginSuccessHandler
 }
 ~~~
 
-Ví dụ minh họa hợp đồng principal; ứng dụng cần bảo đảm tenant trong principal đã được xác minh từ membership/identity service trước khi success handler được gọi. Không ghi tenant vào session bằng cách tin một form field hoặc header chưa được kiểm tra.
+This example illustrates the principal contract; the application must ensure the tenant inside the principal was verified against the membership/identity service before the success handler runs. Never write a tenant into the session by trusting an unverified form field or header.
 
-Tenant ID trong session là dữ liệu hỗ trợ kiểm tra, không phải cơ chế authorization độc lập. Mỗi request vẫn cần kiểm tra authentication và quyền hiện tại. Nếu quyền của người dùng bị thu hồi, session cũ không được tiếp tục cấp quyền chỉ vì attribute APP_TENANT_ID còn tồn tại.
+The tenant ID in the session supports consistency checks, not standalone authorization. Each request still needs current authentication and permission checks. If a user's permissions are revoked, an old session must not continue granting access merely because `APP_TENANT_ID` remains present.
 
-## 5. Kiểm tra tenant ở đầu mỗi request
+## 5. Verifying Tenant at the Start of Every Request
 
-Với ứng dụng Servlet, có thể dùng filter hoặc thành phần authorization của Spring Security để xác nhận tenant được request yêu cầu khớp với tenant trong principal và session.
+In Servlet applications, a filter or Spring Security authorization component can verify that the requested tenant matches the tenant in both the principal and the session.
 
-Ví dụ logic kiểm tra:
+Example verification logic:
 
 ~~~java
 String requestedTenant = tenantResolver.resolveValidatedTenant(request);
@@ -140,53 +140,53 @@ if (!authenticatedTenant.equals(requestedTenant)
 }
 ~~~
 
-Đây là đoạn logic minh họa, cần đặt sau khi Spring Security đã thiết lập Authentication và trước khi controller truy cập dữ liệu tenant. Nếu ứng dụng cho phép một principal truy cập nhiều tenant, không so sánh cứng với một tenant duy nhất; thay vào đó xác minh membership cho tenant được chọn và quản lý tenant context theo request một cách rõ ràng.
+This illustrative logic should execute after Spring Security establishes `Authentication` and before controllers access tenant data. If the application permits one principal to access multiple tenants, do not compare rigidly against a single tenant; instead verify membership for the selected tenant and manage per-request tenant context explicitly.
 
-Không dùng session attribute làm nguồn duy nhất để xác định người dùng. Principal đã xác thực và quyền hiện hành phải là nguồn quyết định. Nếu session bị thiếu, hết hạn hoặc tenant attribute không khớp, từ chối request được bảo vệ và yêu cầu xác thực/chọn tenant lại theo quy trình.
+Never use a session attribute as the sole source of user identity. The authenticated principal and current permissions must be authoritative. If the session is missing, expired, or the tenant attribute mismatches, reject protected requests and require re-authentication/re-selection per workflow.
 
-## 6. Cách ly kho session theo ứng dụng và tenant
+## 6. Isolating Session Stores by Application and Tenant
 
-Spring Session cung cấp repository abstraction, nhưng không tự động tạo ranh giới tenant chỉ vì ứng dụng lưu tenantId trong session. Cần chọn mô hình lưu trữ phù hợp với mức cách ly yêu cầu.
+Spring Session provides a repository abstraction, yet it does not automatically create tenant boundaries simply because an application stores `tenantId` in the session. Choose a storage model aligned with the required isolation level.
 
-### Một repository chung, namespace theo ứng dụng
+### Single Shared Repository, Namespaced per Application
 
-Các instance của cùng một ứng dụng dùng chung Redis namespace hoặc cùng schema/bảng JDBC. Session chứa tenant ID đã xác minh; authorization kiểm tra tenant trên từng request.
+Instances of the same application share a Redis namespace or JDBC schema/tables. Sessions hold the verified tenant ID; authorization checks the tenant on every request.
 
-Ưu điểm:
+Advantages:
 
-- Dễ vận hành và tiết kiệm tài nguyên.
-- Phù hợp khi các tenant cùng một trust boundary và cùng chính sách vận hành.
-- Các instance có thể chia sẻ session mà không cần sticky routing.
+- Simple to operate and resource-efficient.
+- Fits when tenants share the same trust boundary and operational policy.
+- Instances can share sessions without sticky routing.
 
-Giới hạn:
+Limitations:
 
-- Lỗi authorization có thể làm lộ dữ liệu giữa tenant.
-- ACL của kho thường cấp quyền cho cả ứng dụng, không tự tách theo từng tenant.
-- Backup, restore và thao tác quản trị có phạm vi rộng.
+- Authorization bugs can expose cross-tenant data.
+- Store ACLs typically grant permissions to the entire application rather than isolating per tenant.
+- Backups, restores, and administrative operations have broad scope.
 
-Đây là mô hình phổ biến cho multi-tenant SaaS, nhưng yêu cầu kiểm tra tenant nhất quán ở mọi tầng dữ liệu.
+This is a common pattern for multi-tenant SaaS, yet it demands consistent tenant enforcement across every data layer.
 
-### Repository hoặc database tách riêng theo tenant
+### Dedicated Repository or Database per Tenant
 
-Với yêu cầu cách ly cao, có thể dùng Redis deployment riêng, database riêng hoặc schema/database user riêng cho từng tenant. Mỗi nhóm instance được cấu hình kết nối đến kho tương ứng sau khi tenant đã được xác định bằng nguồn đáng tin cậy.
+For strict isolation requirements, you can use a dedicated Redis deployment, dedicated database, or dedicated schema/database user per tenant. Each instance or request path connects to the matching store once the tenant is resolved from a trusted source.
 
-Ưu điểm:
+Advantages:
 
-- Giảm phạm vi ảnh hưởng khi credential hoặc dữ liệu một tenant bị lộ.
-- Có thể áp dụng retention, backup, key và quyền quản trị riêng.
-- Dễ đáp ứng yêu cầu lưu trữ theo vùng hoặc hợp đồng khách hàng.
+- Reduces blast radius if one tenant's credentials or data are exposed.
+- Supports separate retention, backup, keys, and administrative access.
+- Easier to satisfy data residency or customer contract requirements.
 
-Đổi lại, cần quản lý nhiều repository, connection pool, backup, migration và giám sát. Việc chọn repository theo tenant đòi hỏi tenant context phải được xác định trước khi tải session. Không thể lấy tenant từ một session chưa đọc rồi mới quyết định kho dùng để đọc session đó; đây là vòng phụ thuộc cần thiết kế riêng.
+In return, you must manage multiple repositories, connection pools, backups, migrations, and monitoring. Selecting a repository by tenant requires determining the tenant context before loading the session. You cannot read the tenant from an unloaded session first in order to pick the store used to load that session; that dependency cycle requires explicit design.
 
-### Không giả định Redis logical database là ranh giới bảo mật
+### Do Not Assume Redis Logical Databases Are a Security Boundary
 
-Redis logical database hoặc key prefix có thể giúp tổ chức dữ liệu nhưng không thay thế ACL, network isolation và credential riêng. Trong Redis Cluster, logical database khác 0 không được hỗ trợ như Redis standalone. Nếu cần cách ly mạnh, cân nhắc deployment/cluster hoặc credential và ACL được phân tách theo khả năng nền tảng.
+Redis logical databases or key prefixes help organize data, yet they do not replace ACLs, network isolation, and dedicated credentials. In Redis Cluster, logical databases other than 0 are not supported as in standalone Redis. When strong isolation is needed, consider separate deployments/clusters or platform-supported credential and ACL separation.
 
-Với JDBC, schema hoặc database riêng có thể tạo ranh giới tốt hơn nếu quyền DB được cấu hình đúng. Chỉ đổi table prefix mà mọi tenant vẫn dùng chung một tài khoản có quyền đọc toàn bộ bảng không tạo được isolation mạnh.
+With JDBC, separate schemas or databases can establish stronger boundaries when DB privileges are configured properly. Merely changing a table prefix while all tenants share a single account able to read all tables does not create strong isolation.
 
-## 7. Namespace Redis và schema JDBC
+## 7. Redis Namespaces and JDBC Schemas
 
-Với Redis repository, namespace giúp tách session của ứng dụng:
+With the Redis repository, namespaces separate application sessions:
 
 ~~~yaml
 spring:
@@ -195,26 +195,26 @@ spring:
       namespace: billing-portal:session
 ~~~
 
-Tất cả instance của billing-portal phải dùng đúng namespace. Một ứng dụng khác nên có namespace riêng, ví dụ inventory-api:session. Không để hai ứng dụng có mô hình principal, serializer hoặc security context khác nhau dùng chung namespace chỉ vì chúng kết nối cùng Redis.
+All instances of `billing-portal` must use the exact same namespace. Another application should use its own namespace, such as `inventory-api:session`. Never let two applications with different principal models, serializers, or security contexts share a namespace just because they connect to the same Redis server.
 
-Namespace tách ứng dụng, không tự động tách tenant bên trong ứng dụng. Nếu cần tenant-level storage isolation, phải thiết kế thêm repository/database separation hoặc cơ chế phân vùng được hỗ trợ và kiểm thử.
+Namespaces separate applications; they do not automatically isolate tenants within an application. If tenant-level storage isolation is required, design additional repository/database separation or a supported, tested partitioning mechanism.
 
-Với JDBC, có thể tách schema hoặc database theo ứng dụng/tenant. Nếu dùng schema chung và bảng Spring Session chuẩn, cần kiểm tra cách repository truy cập schema, quyền SQL và migration. Không giả định chỉ thêm cột tenant_id vào bảng chuẩn là repository tự động thêm điều kiện lọc; Spring Session JDBC mặc định không phải một hệ thống row-level tenant policy tổng quát.
+With JDBC, schemas or databases can be separated per application/tenant. If sharing a schema and standard Spring Session tables, inspect how the repository accesses the schema, SQL privileges, and migrations. Do not assume simply adding a `tenant_id` column to the standard table causes the repository to filter automatically; default Spring Session JDBC is not a general row-level tenant policy engine.
 
-## 8. Cookie và domain có thể làm ranh giới tenant bị mở rộng
+## 8. Cookies and Domains Can Widen Tenant Boundaries
 
-Cookie được gửi theo domain và path. Nếu mọi tenant dùng subdomain dưới cùng một domain, cookie đặt Domain=.example.com có thể được gửi đến nhiều subdomain. Điều này có thể làm session ID của tenant A xuất hiện trong request đến host tenant B nếu các điều kiện cookie phù hợp.
+Cookies are sent based on domain and path. If all tenants use subdomains under a single domain, setting `Domain=.example.com` can cause cookies to be sent across multiple subdomains. This can cause tenant A's session ID to appear in requests to tenant B's host if cookie conditions match.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Ưu tiên host-only cookie khi mỗi tenant có host riêng.
-- Không đặt Domain ở parent domain nếu không cần chia sẻ cookie giữa subdomain.
-- Dùng cookie name riêng giữa các ứng dụng chạy chung host/path.
-- Cân nhắc tiền tố __Host- cho cookie bảo mật: cần Secure, Path=/ và không có thuộc tính Domain.
-- Giữ HttpOnly, Secure và SameSite phù hợp.
-- Kiểm tra thực tế header Set-Cookie và Cookie qua reverse proxy.
+- Prefer host-only cookies when each tenant has its own host.
+- Omit `Domain` on the parent domain unless sharing cookies across subdomains is necessary.
+- Use distinct cookie names across applications sharing a host/path.
+- Consider the `__Host-` prefix for security-sensitive cookies: requires `Secure`, `Path=/`, and no `Domain` attribute.
+- Keep `HttpOnly`, `Secure`, and `SameSite` appropriately configured.
+- Inspect actual `Set-Cookie` and `Cookie` headers across reverse proxies.
 
-Ví dụ cấu hình host-only cookie có tên riêng:
+Example of a host-only cookie with a distinct name:
 
 ~~~java
 DefaultCookieSerializer serializer = new DefaultCookieSerializer();
@@ -223,39 +223,39 @@ serializer.setCookiePath("/");
 serializer.setUseHttpOnlyCookie(true);
 serializer.setUseSecureCookie(true);
 serializer.setSameSite("Lax");
-// Không gọi setDomainName(): cookie giữ phạm vi host hiện tại.
+// Do not call setDomainName(): cookie remains scoped to the current host.
 ~~~
 
-Tiền tố __Host- yêu cầu cookie phải Secure, Path=/ và không có Domain. Xác nhận browser hỗ trợ và cấu hình ứng dụng đáp ứng đầy đủ điều kiện. Nếu cần cookie chia sẻ giữa subdomain cho một luồng đăng nhập chung, đó là quyết định trust boundary; không nên bật rộng chỉ để tránh đăng nhập lại.
+The `__Host-` prefix requires the cookie to be `Secure`, `Path=/`, and have no `Domain`. Confirm browser support and that application configuration satisfies every requirement. If a cross-subdomain cookie is needed for a shared login flow, treat that as a trust boundary decision; do not enable it broadly just to skip re-authentication.
 
-Path không phải ranh giới bảo mật mạnh. Ứng dụng khác cùng host có thể có các đường dẫn và cookie trùng tên; cần cookie name riêng hoặc tách host khi có thể.
+`Path` is not a strong security boundary. Another application on the same host may share paths and collide on cookie names; use separate cookie names or isolate hosts whenever possible.
 
-## 9. Chia sẻ session giữa nhiều ứng dụng có thực sự cần thiết?
+## 9. Is Cross-Application Session Sharing Truly Necessary?
 
-Hai ứng dụng dùng chung Redis không có nghĩa là nên dùng chung cùng một session ID và toàn bộ session attributes. Nếu ứng dụng A và B có quyền, vòng đời, serializer hoặc mức tin cậy khác nhau, việc dùng chung session có thể khiến:
+Two applications sharing Redis does not mean they should share the same session ID and all session attributes. If applications A and B have different privileges, lifecycles, serializers, or trust levels, sharing sessions can cause:
 
-- Ứng dụng B đọc SecurityContext hoặc thuộc tính do A tạo.
-- Thay đổi class/serializer ở A làm B không giải mã được session.
-- Logout ở một ứng dụng ảnh hưởng ngoài ý muốn đến ứng dụng kia.
-- Một lỗi authorization ở ứng dụng yếu hơn mở rộng quyền sang ứng dụng khác.
-- Cookie dùng chung bị gửi đến nhiều ứng dụng cùng domain.
+- Application B reading `SecurityContext` or attributes created by A.
+- Class/serializer changes in A breaking session deserialization in B.
+- Logout in one application unexpectedly affecting the other.
+- An authorization flaw in the weaker application escalating access in the other.
+- Shared cookies being sent to multiple applications on the same domain.
 
-Với các ứng dụng độc lập, lựa chọn thường an toàn hơn là mỗi ứng dụng có session riêng, còn xác thực tập trung qua OpenID Connect/OAuth 2.0 hoặc Identity Provider. Người dùng đăng nhập một lần ở Identity Provider; từng ứng dụng tạo session riêng sau khi xác minh token/identity assertion. Logout toàn cục được xử lý bằng cơ chế logout/token revocation phù hợp, không cần chia sẻ trực tiếp serialized HttpSession.
+For independent applications, the safer option is usually giving each application its own session while centralizing authentication via OpenID Connect/OAuth 2.0 or an Identity Provider. Users sign in once at the Identity Provider; each application creates its own session after verifying tokens/identity assertions. Global logout is handled through proper logout/token revocation mechanisms rather than directly sharing serialized `HttpSession` state.
 
-Chỉ chia sẻ cùng một Spring Session khi các ứng dụng nằm trong cùng trust boundary, có mô hình bảo mật tương thích, dùng cùng cấu trúc dữ liệu và có yêu cầu rõ ràng. Phải giới hạn dữ liệu session ở hợp đồng chung nhỏ, tránh để một ứng dụng có thể ghi các thuộc tính mà ứng dụng khác diễn giải thành quyền cao hơn.
+Only share a single Spring Session when applications sit inside the same trust boundary, share compatible security models, use the same data structures, and have an explicit requirement. Limit session data to a minimal shared contract and prevent one application from writing attributes that another application interprets as elevated privileges.
 
-## 10. Định danh session không thay thế authorization
+## 10. Session Identification Does Not Replace Authorization
 
-Một session hợp lệ chứng minh request có trạng thái đăng nhập tương ứng; nó không chứng minh người dùng có quyền truy cập mọi tenant hoặc mọi tài nguyên.
+A valid session proves that the request holds the corresponding login state; it does not prove that the user is authorized to access every tenant or every resource.
 
-Mỗi thao tác dữ liệu cần kiểm tra:
+Every data operation must check:
 
-- Principal hiện tại là ai?
-- Principal thuộc tenant nào hoặc có membership ở tenant nào?
-- Tài nguyên được yêu cầu thuộc tenant nào?
-- Principal có quyền thực hiện hành động cụ thể trên tài nguyên đó không?
+- Who is the current principal?
+- Which tenant does the principal belong to or hold membership in?
+- Which tenant owns the requested resource?
+- Is the principal authorized to perform the specific action on that resource?
 
-Ví dụ truy vấn repository phải ràng buộc tenant:
+Example repository query enforcing tenant binding:
 
 ~~~java
 Optional<Invoice> findByTenantIdAndId(
@@ -264,7 +264,7 @@ Optional<Invoice> findByTenantIdAndId(
 );
 ~~~
 
-Service lấy tenantId từ tenant context đã được xác minh, không lấy trực tiếp từ request body:
+The service pulls `tenantId` from the verified tenant context, never directly from the request body:
 
 ~~~java
 Invoice loadInvoice(UUID invoiceId, TenantContext tenantContext) {
@@ -274,120 +274,120 @@ Invoice loadInvoice(UUID invoiceId, TenantContext tenantContext) {
 }
 ~~~
 
-Nếu query chỉ dùng invoiceId mà không ràng buộc tenant, người dùng tenant A có thể thử ID của tài nguyên tenant B. Đây là lỗi IDOR/cross-tenant access dù session của A hoàn toàn hợp lệ.
+If a query uses only `invoiceId` without constraining the tenant, a user in tenant A can probe resource IDs belonging to tenant B. That is an IDOR/cross-tenant access vulnerability even though A's session is completely valid.
 
-Áp dụng nguyên tắc tương tự cho cache key, file object storage, message queue, scheduled job, export, search index và WebSocket destination. Tenant boundary phải được duy trì xuyên suốt mọi tầng, không chỉ trong session.
+Apply the same principle to cache keys, object storage paths, message queues, scheduled jobs, exports, search indexes, and WebSocket destinations. Tenant boundaries must be preserved across every layer, not only inside the session.
 
-## 11. Chuyển tenant trong cùng một tài khoản
+## 11. Switching Tenants Within the Same Account
 
-Một người dùng có thể là thành viên của nhiều tenant. Việc chuyển từ tenant A sang tenant B phải là một thao tác được xác thực và kiểm soát:
+A user may belong to multiple tenants. Switching from tenant A to tenant B must be an authenticated, controlled operation:
 
-1. Người dùng yêu cầu chuyển tenant.
-2. Backend kiểm tra membership và quyền của principal với tenant đích.
-3. Backend thay đổi tenant context theo quy trình có chủ đích.
-4. Xoay session ID hoặc tạo session mới để giảm rủi ro session fixation và nhầm trạng thái cũ.
-5. Xóa các attribute đặc thù tenant cũ hoặc khởi tạo session sạch cho tenant mới.
-6. Ghi audit event gồm principal, tenant cũ, tenant mới và kết quả, không ghi session ID.
+1. The user requests a tenant switch.
+2. The backend verifies the principal's membership and permissions in the target tenant.
+3. The backend updates the tenant context through an intentional workflow.
+4. Rotate the session ID or create a fresh session to reduce session fixation and stale-state confusion risks.
+5. Clear previous tenant-specific attributes or initialize a clean session for the new tenant.
+6. Emit an audit event containing principal, old tenant, new tenant, and outcome—never the session ID.
 
-Không chỉ ghi đè APP_TENANT_ID dựa trên header rồi tiếp tục dùng các attribute cũ. Giỏ hàng, quyền, workflow hoặc cache key thuộc tenant A có thể bị sử dụng nhầm trong tenant B.
+Do not merely overwrite `APP_TENANT_ID` based on a header and keep reusing old attributes. Shopping carts, permissions, workflows, or cache keys from tenant A could accidentally bleed into tenant B.
 
-Nếu yêu cầu cách ly cao, cân nhắc một session riêng cho mỗi tenant hoặc yêu cầu đăng nhập lại khi chuyển tenant. Nếu principal có nhiều membership, quyền phải được kiểm tra lại theo tenant đích ở mọi request.
+Where high isolation is required, consider one session per tenant or require re-authentication when switching tenants. When a principal holds multiple memberships, permissions must be re-evaluated for the target tenant on every request.
 
-## 12. Logout và thu hồi session theo tenant
+## 12. Logout and Tenant-Scoped Session Revocation
 
-Cần định nghĩa rõ phạm vi logout:
+Define logout scope explicitly:
 
-- Logout thiết bị hiện tại: invalidate session hiện tại.
-- Logout mọi thiết bị của principal trong một tenant: tìm và thu hồi các session có principal/tenant tương ứng.
-- Logout mọi tenant của principal: thu hồi toàn bộ session gắn với principal trên mọi tenant.
-- Khóa tài khoản: chặn xác thực mới và thu hồi session theo chính sách toàn hệ thống.
+- Current device logout: invalidate the current session.
+- Logout all devices for a principal within one tenant: locate and revoke sessions matching that principal/tenant.
+- Logout across all tenants for a principal: revoke all sessions tied to the principal across every tenant.
+- Account lock: block new authentication and revoke sessions per system-wide policy.
 
-Không xóa tất cả session có cùng username nếu username có thể tồn tại ở nhiều tenant hoặc không phải định danh toàn cục. Principal key nên bao gồm tenant ID hoặc một subject ID toàn cục không nhập nhằng.
+Do not delete all sessions sharing a username if usernames can collide across tenants or are not globally unique identifiers. Principal keys should include the tenant ID or an unambiguous global subject ID.
 
-Với repository indexed, principal name có thể được tạo theo quy ước tenant-qualified, ví dụ tenant-17:user-42. Quy ước này phải ổn định, không chứa dữ liệu bí mật và được resolver áp dụng nhất quán. Nếu dùng subject ID toàn cục, vẫn cần kiểm tra tenant membership trong authorization.
+With indexed repositories, principal names can follow a tenant-qualified convention such as `tenant-17:user-42`. This convention must be stable, free of sensitive data, and applied consistently by resolvers. If using a global subject ID, still enforce tenant membership during authorization.
 
-Thao tác thu hồi nhiều session cần xử lý race với login mới. Nếu cần bảo đảm logout mọi nơi, dùng authentication version/session generation hoặc trạng thái account-level revocation bên ngoài snapshot session hiện tại.
+Multi-session revocation must handle races with concurrent new logins. If strict logout everywhere is required, use an authentication version/session generation or account-level revocation state outside the current session snapshot.
 
-## 13. Serializer và dữ liệu session giữa các ứng dụng
+## 13. Serializers and Session Data Across Applications
 
-Khi nhiều ứng dụng đọc cùng repository, serializer là một phần của hợp đồng dữ liệu. Session có thể chứa class từ package riêng của ứng dụng A mà ứng dụng B không có hoặc có phiên bản khác. Điều này có thể gây lỗi deserialize hoặc tạo ra cách diễn giải dữ liệu không tương thích.
+When multiple applications read the same repository, the serializer is part of the data contract. Sessions may contain classes from application A's internal packages that application B lacks or runs at a different version. This can cause deserialization failures or incompatible data interpretation.
 
-Nguyên tắc:
+Principles:
 
-- Không chia sẻ serialized session giữa ứng dụng độc lập chỉ vì cùng dùng Redis/JDBC.
-- Nếu buộc phải chia sẻ, định nghĩa DTO/attribute contract nhỏ, ổn định và có version.
-- Không lưu trực tiếp entity ORM, request object hoặc object graph nội bộ.
-- Không dùng tên attribute trùng nhau cho ý nghĩa khác nhau giữa ứng dụng.
-- Kiểm tra serializer compatibility trong rolling deployment.
-- Không cho ứng dụng ghi attribute mà ứng dụng khác hiểu thành quyền hoặc trạng thái xác thực.
+- Do not share serialized sessions across independent applications just because they share Redis/JDBC.
+- If sharing is unavoidable, define a small, stable, versioned DTO/attribute contract.
+- Never store ORM entities, request objects, or internal object graphs directly.
+- Never reuse the same attribute name for different meanings across applications.
+- Test serializer compatibility during rolling deployments.
+- Never allow one application to write attributes that another application treats as permissions or authentication status.
 
-Namespace riêng theo ứng dụng thường là lựa chọn mặc định. Nếu cần trao đổi danh tính giữa ứng dụng, dùng token/assertion có chữ ký hoặc giao thức SSO chuẩn, thay vì dùng session attributes như một API chia sẻ không chính thức.
+Per-application namespaces should be the default choice. When identity needs to be exchanged across applications, use signed tokens/assertions or a standard SSO protocol rather than using session attributes as an informal shared API.
 
-## 14. Kiểm thử cách ly tenant
+## 14. Testing Tenant Isolation
 
-Kiểm thử cần chứng minh tenant A không thể đọc hoặc sửa dữ liệu của tenant B dù có session hợp lệ của chính A.
+Tests must prove that tenant A cannot read or modify tenant B's data even with A's own valid session.
 
-| Kịch bản | Thao tác | Kết quả cần xác nhận |
+| Scenario | Action | Expected verification |
 | --- | --- | --- |
-| Tenant đúng | Đăng nhập user A trên tenant A và đọc tài nguyên A | Request được phép theo quyền |
-| Giả tenant header | User A gửi X-Tenant-ID của B | Bị từ chối nếu A không có membership B |
-| Giả host/forwarded host | Gửi host không được tenant registry ánh xạ hoặc forged forwarded header | Không thể chọn tenant tùy ý |
-| Cookie giữa subdomain | Dùng cookie của tenant A gửi đến host B | Host B không nhận session A nếu thiết kế yêu cầu host isolation |
-| Repository namespace | Tạo session ở app A rồi truy cập app B | B không đọc được session A nếu namespace được tách |
-| Principal trùng username | Hai tenant có username giống nhau | Không nhầm principal hoặc thu hồi session chéo tenant |
-| IDOR | User A yêu cầu resource ID thuộc B | Query có tenant predicate và từ chối truy cập |
-| Chuyển tenant | User có membership A/B chuyển sang B | Quyền được kiểm tra lại, session ID được xoay và state A không rò sang B |
-| Logout tenant-scoped | Thu hồi session của A | Session của B không bị xóa ngoài ý muốn |
-| Restore backup | Khôi phục snapshot cũ | Session bị thu hồi và tenant mapping được kiểm tra trước khi mở traffic |
-| Rolling deployment | Các phiên bản đọc cùng session contract | Serializer và tenant context tương thích |
-| Cache/message isolation | Truy vấn cache hoặc subscribe destination tenant khác | Không thể đọc dữ liệu hoặc message ngoài tenant |
+| Valid tenant | Log in user A on tenant A and read A's resource | Request permitted per authorization rules |
+| Spoofed tenant header | User A sends B's `X-Tenant-ID` | Rejected if A lacks membership in B |
+| Spoofed host/forwarded host | Send unmapped host or forged forwarded header | Cannot arbitrarily select a tenant |
+| Cross-subdomain cookie | Send tenant A's cookie to host B | Host B does not accept A's session when host isolation is required |
+| Repository namespace | Create session in app A then access app B | B cannot read A's session when namespaces are separated |
+| Duplicate username across tenants | Two tenants share the same username | No principal confusion or cross-tenant session revocation |
+| IDOR | User A requests resource ID belonging to B | Query includes tenant predicate and denies access |
+| Tenant switch | User with A/B membership switches to B | Permissions are re-checked, session ID rotates, and A's state does not leak to B |
+| Tenant-scoped logout | Revoke A's sessions | B's sessions are not accidentally deleted |
+| Backup restore | Restore an older snapshot | Revoked sessions and tenant mappings are reconciled before serving traffic |
+| Rolling deployment | Mixed versions reading the same session contract | Serializers and tenant contexts remain compatible |
+| Cache/message isolation | Query cache or subscribe to another tenant's destination | Cannot read out-of-tenant data or messages |
 
-Nên có integration test với Redis/JDBC thật và nhiều ứng dụng hoặc nhiều instance. Mock SecurityContext không đủ để chứng minh cookie domain, namespace, serializer và repository isolation hoạt động đúng.
+Include integration tests against real Redis/JDBC and multiple applications or instances. Mocking `SecurityContext` is insufficient to prove cookie domains, namespaces, serializers, and repository isolation work properly.
 
-## 15. Giám sát và vận hành
+## 15. Monitoring and Operations
 
-Theo dõi các chỉ số có thể phát hiện truy cập chéo tenant:
+Track metrics capable of surfacing cross-tenant access attempts:
 
-- Số request bị từ chối do tenant context mismatch.
-- Tần suất tenant ID từ host/header không ánh xạ được.
-- Session lookup miss theo namespace.
-- Lỗi deserialize hoặc serializer version mismatch.
-- Số lần principal có nhiều tenant membership.
-- Số lần chuyển tenant và thu hồi session.
-- Truy vấn không có tenant predicate nếu hệ thống có thể phát hiện.
-- Cấu hình cookie, namespace và repository giữa các replica.
+- Requests rejected due to tenant context mismatch.
+- Rate of tenant IDs from hosts/headers failing lookup.
+- Session lookup misses broken down by namespace.
+- Deserialization or serializer version mismatch errors.
+- Frequency of principals holding multiple tenant memberships.
+- Counts of tenant switches and session revocations.
+- Queries missing a tenant predicate where detectable.
+- Cookie, namespace, and repository configuration consistency across replicas.
 
-Log nên chứa tenant ID nội bộ và request correlation ID khi chính sách cho phép, nhưng không chứa session ID, cookie, token hoặc serialized attributes. Với dữ liệu nhiều tenant, kiểm soát quyền truy cập dashboard và log để một tenant không thể xem telemetry riêng của tenant khác nếu đó là dữ liệu nhạy cảm.
+Logs should include internal tenant IDs and request correlation IDs when permitted by policy, while omitting session IDs, cookies, tokens, or serialized attributes. With multi-tenant data, restrict dashboard and log access so one tenant cannot view another tenant's private telemetry if sensitive.
 
-Backup/restore cần giữ ranh giới tenant. Không khôi phục snapshot của tenant này vào namespace hoặc database của tenant khác. Nếu restore có thể làm sống lại session đã logout, áp dụng quy trình thu hồi sau restore trước khi cho phép traffic.
+Backups and restores must preserve tenant boundaries. Never restore one tenant's snapshot into another tenant's namespace or database. If restoring could resurrect logged-out sessions, run post-restore revocation procedures before opening traffic.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Người dùng tenant A đọc được dữ liệu B | Query không ràng buộc tenant hoặc tin tenant ID từ client | Lấy tenant từ context đã xác minh và thêm tenant predicate |
-| Cookie session dùng được trên subdomain khác | Cookie Domain đặt ở parent domain quá rộng | Dùng host-only cookie hoặc tách domain/cookie theo trust boundary |
-| Ứng dụng B đọc được session của A | Hai ứng dụng dùng chung namespace và serializer | Tách namespace; dùng SSO chuẩn thay vì chia sẻ HttpSession |
-| Hai tenant cùng username bị nhập nhằng | Principal name không tenant-qualified hoặc subject không toàn cục | Dùng subject ổn định và tenant-aware identity mapping |
-| Chuyển tenant vẫn thấy giỏ hàng cũ | Session attributes tenant cũ không được xóa hoặc cách ly | Xoay ID/tạo session mới và làm sạch state theo tenant |
-| Tenant header giả mạo được chấp nhận | Backend dùng header làm nguồn quyền | Kiểm tra membership từ Authentication và tenant registry |
-| Repository riêng bị chọn sai | Tenant routing dựa trên dữ liệu chưa xác thực hoặc cấu hình lệch | Xác định tenant từ nguồn tin cậy trước khi chọn repository |
-| Logout tenant này làm logout tenant khác | Thu hồi theo username không đủ định danh | Xác định principal và tenant scope rõ ràng |
-| Lỗi deserialize giữa ứng dụng | Session chứa class/serializer không tương thích | Tách namespace hoặc dùng contract DTO có version |
+| Tenant A user reads B's data | Query lacks tenant predicate or trusts client tenant ID | Read tenant from verified context and add tenant predicate |
+| Session cookie works on another subdomain | Cookie `Domain` set too broadly on parent domain | Switch to host-only cookies or separate domains/cookies by trust boundary |
+| Application B reads A's session | Both applications share namespace and serializer | Separate namespaces; use standard SSO instead of sharing `HttpSession` |
+| Two tenants with the same username collide | Principal name is not tenant-qualified or subject is not global | Use stable subjects and tenant-aware identity mapping |
+| Switching tenants still shows old cart | Old tenant session attributes were not cleared or isolated | Rotate ID/create new session and clear tenant-scoped state |
+| Spoofed tenant header is accepted | Backend treats header as authorization source | Check membership from `Authentication` and tenant registry |
+| Wrong dedicated repository selected | Tenant routing relies on unverified input or config drift | Resolve tenant from a trusted source before selecting repository |
+| Logging out one tenant logs out another | Revocation by username lacks sufficient scope | Qualify principal and tenant scope explicitly |
+| Cross-application deserialization failure | Session holds incompatible classes/serializers | Separate namespaces or use a versioned DTO contract |
 
-## 17. Checklist thiết kế
+## 17. Design Checklist
 
-- [ ] Định nghĩa rõ application ID, tenant ID, subject/principal và session ID.
-- [ ] Dùng session ID ngẫu nhiên, không nhúng tenant hoặc thông tin cá nhân vào ID.
-- [ ] Xác định tenant từ host/registry hoặc membership đã xác minh; không tin header đơn lẻ.
-- [ ] Gắn tenant đã xác minh với principal và kiểm tra tính nhất quán ở request.
-- [ ] Bổ sung tenant predicate cho mọi truy vấn dữ liệu và cache key.
-- [ ] Tách namespace theo ứng dụng; cân nhắc repository/database riêng cho tenant cần isolation mạnh.
-- [ ] Không xem Redis key prefix hoặc logical DB là ranh giới bảo mật duy nhất.
-- [ ] Dùng host-only cookie và cookie name riêng khi cần cách ly domain/app.
-- [ ] Không chia sẻ cùng HttpSession giữa các ứng dụng độc lập; ưu tiên OIDC/SSO với session riêng.
-- [ ] Thiết kế chuyển tenant, session rotation và logout theo phạm vi rõ ràng.
-- [ ] Kiểm thử giả tenant header, cookie reuse, IDOR, serializer, backup/restore và nhiều instance.
-- [ ] Giám sát tenant mismatch và bảo vệ log/backup khỏi session credential.
+- [ ] Clearly define application ID, tenant ID, subject/principal, and session ID.
+- [ ] Use random session IDs; never embed tenant or personal info in the ID.
+- [ ] Resolve tenant from verified host/registry or membership; never trust a standalone header.
+- [ ] Bind the verified tenant to the principal and verify consistency on every request.
+- [ ] Add tenant predicates to all data queries and cache keys.
+- [ ] Separate namespaces per application; consider dedicated repositories/databases for tenants needing strong isolation.
+- [ ] Never treat Redis key prefixes or logical DBs as the sole security boundary.
+- [ ] Use host-only cookies and distinct cookie names when domain/app isolation is required.
+- [ ] Never share the same `HttpSession` across independent applications; prefer OIDC/SSO with separate sessions.
+- [ ] Design tenant switching, session rotation, and logout with explicit scopes.
+- [ ] Test spoofed tenant headers, cookie reuse, IDOR, serializers, backup/restore, and multiple instances.
+- [ ] Monitor tenant mismatches and keep session credentials out of logs and backups.
 
-Cách ly tenant trong Spring Session là bài toán xuyên suốt từ định danh đến kho dữ liệu và authorization. Session ID chỉ xác định phiên; tenant phải được xác minh từ nguồn đáng tin cậy và gắn với principal. Namespace/repository cần tách theo ứng dụng hoặc tenant theo mức cách ly yêu cầu, cookie phải có phạm vi phù hợp, và mọi truy vấn nghiệp vụ phải ràng buộc tenant ở phía server. Khi các lớp này được thiết kế nhất quán, việc chia sẻ kho session giữa nhiều instance hoặc ứng dụng không làm mất ranh giới dữ liệu giữa các tenant.
+Tenant isolation in Spring Session is an end-to-end concern spanning identity, storage, and authorization. A session ID only identifies a session; the tenant must be verified from a trusted source and bound to the principal. Namespaces/repositories must be separated per application or tenant according to required isolation, cookies must have appropriate scope, and every business query must enforce the tenant constraint server-side. When these layers are designed consistently, sharing a session store across multiple instances or applications does not compromise data boundaries between tenants.

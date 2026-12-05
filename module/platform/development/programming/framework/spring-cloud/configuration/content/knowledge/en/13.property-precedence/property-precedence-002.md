@@ -1,14 +1,14 @@
-# Thứ tự giữa tệp cục bộ, nguồn import và cấu hình theo profile
+# Ordering Between Local Files, Imported Sources, and Profile-Specific Configuration
 
-Khi Spring Boot nhận cùng một khóa cấu hình từ nhiều nơi, giá trị được sử dụng phụ thuộc vào thứ tự ưu tiên của các `PropertySource` trong `Environment`. Với Spring Cloud Config Client, các nguồn thường gặp gồm tệp `application.yml` cục bộ, tệp theo profile, dữ liệu được import từ Config Server, biến môi trường, system property và tham số dòng lệnh. Hiểu đúng thứ tự này giúp giải thích vì sao giá trị trên Git khác với giá trị ứng dụng đang dùng.
+When Spring Boot receives the same configuration key from multiple places, the value used depends on the precedence order of `PropertySource` entries in the `Environment`. For a Spring Cloud Config Client, common sources include the local `application.yml`, profile-specific files, data imported from Config Server, environment variables, system properties, and command-line arguments. Understanding this order accurately helps explain why a value in Git differs from the value the application is actually using.
 
-Không có một quy tắc đơn giản rằng “cấu hình remote luôn thắng” hoặc “cấu hình local luôn thắng”. Cần phân biệt thứ tự giữa các tài liệu Config Data, quy tắc profile-specific, thứ tự các import và các nguồn bên ngoài Config Data như biến môi trường hoặc command line.
+There is no simple rule that "remote configuration always wins" or "local configuration always wins." You must distinguish the ordering among Config Data documents, profile-specific rules, import ordering, and sources outside Config Data such as environment variables or the command line.
 
-## 1. Spring Environment chọn giá trị như thế nào?
+## 1. How Does the Spring Environment Choose a Value?
 
-Spring `Environment` chứa một danh sách `PropertySource`. Khi ứng dụng hỏi giá trị của một khóa, Spring tìm nguồn theo thứ tự ưu tiên; nguồn có độ ưu tiên cao hơn và có chứa khóa đó sẽ quyết định giá trị được trả về.
+The Spring `Environment` holds a list of `PropertySource` entries. When the application requests a key's value, Spring searches the sources in precedence order; the first (highest-precedence) source that contains that key determines the returned value.
 
-Ví dụ cùng một khóa được khai báo ở ba nguồn:
+For example, the same key declared across three sources:
 
 ```yaml
 # application.yml
@@ -28,32 +28,32 @@ acme:
 ACME_BILLING_CONNECTTIMEOUT=5s
 ```
 
-Nếu biến môi trường được đưa vào `Environment` với độ ưu tiên cao hơn Config Data, ứng dụng sẽ dùng `5s`. Nếu không có biến môi trường, tài liệu profile `prod` có thể ghi đè tài liệu cơ sở và cung cấp `3s`.
+If the environment variable is added to the `Environment` with higher precedence than Config Data, the application uses `5s`. Without the environment variable, the `prod` profile document can override the base document and supply `3s`.
 
-Điều cần kiểm tra là **nguồn nào đứng trước trong Environment**, chứ không chỉ là khóa được viết trong file nào. Một tệp có chứa giá trị không có nghĩa nó là nguồn cuối cùng được chọn.
+What you need to check is **which source comes first in the Environment**, not just which file contains the key. Having a value in a file does not mean it is the source ultimately selected.
 
-## 2. Thứ tự ưu tiên tổng quát của Spring Boot
+## 2. Spring Boot's General Precedence Order
 
-Spring Boot có nhiều nguồn cấu hình ngoài Config Data. Theo thứ tự ưu tiên tổng quát, các nguồn như tham số dòng lệnh, `SPRING_APPLICATION_JSON`, system property và biến môi trường thường có thể ghi đè giá trị trong tệp cấu hình. Các nguồn test và thuộc tính được đặt trực tiếp trong ứng dụng kiểm thử cũng có thể có độ ưu tiên cao hơn tùy ngữ cảnh.
+Spring Boot includes many configuration sources outside Config Data. Under the general precedence order, sources such as command-line arguments, `SPRING_APPLICATION_JSON`, system properties, and environment variables can typically override values in configuration files. Test sources and properties set directly in a test application can also take higher precedence depending on context.
 
-Bảng sau giúp định hướng khi điều tra; thứ tự đầy đủ còn có các nguồn như JNDI, servlet context, `@PropertySource` và test property source:
+The following table provides guidance during investigation; the full order also includes sources such as JNDI, servlet context, `@PropertySource`, and test property sources:
 
-| Nguồn | Ví dụ | Vai trò thường gặp |
+| Source | Example | Common Role |
 | --- | --- | --- |
-| Command-line arguments | `--acme.billing.connect-timeout=6s` | Ghi đè khi chạy một tiến trình cụ thể |
-| `SPRING_APPLICATION_JSON` | JSON truyền qua biến môi trường hoặc system property | Cung cấp nhiều thuộc tính trong một payload |
-| JVM system properties | `-Dacme.billing.connect-timeout=6s` | Cấu hình theo tiến trình Java |
-| OS environment variables | `ACME_BILLING_CONNECTTIMEOUT=5s` | Cấu hình theo container, host hoặc nền tảng triển khai |
-| Config Data | `application.yml`, profile-specific files và imported config | Cấu hình mặc định, theo môi trường và từ Config Server |
-| Default properties | `SpringApplication.setDefaultProperties(...)` | Giá trị dự phòng thấp nhất |
+| Command-line arguments | `--acme.billing.connect-timeout=6s` | Overrides when running a specific process |
+| `SPRING_APPLICATION_JSON` | JSON passed via environment variable or system property | Supplies multiple properties in a single payload |
+| JVM system properties | `-Dacme.billing.connect-timeout=6s` | Configuration per Java process |
+| OS environment variables | `ACME_BILLING_CONNECTTIMEOUT=5s` | Configuration per container, host, or deployment platform |
+| Config Data | `application.yml`, profile-specific files, and imported config | Default, environment-specific, and Config Server configuration |
+| Default properties | `SpringApplication.setDefaultProperties(...)` | Lowest-priority fallback values |
 
-Đây là bảng định hướng chứ không phải danh sách thay thế tài liệu chính thức cho mọi loại ứng dụng. Khi có test framework, servlet environment hoặc `@PropertySource`, các nguồn bổ sung có thể tham gia vào thứ tự. Hãy xem `Environment` của tiến trình thực tế nếu cần kết luận chính xác.
+This is a reference guide, not a replacement for the official documentation for every application type. When a test framework, servlet environment, or `@PropertySource` is present, additional sources may participate in the order. Inspect the `Environment` of the actual running process if you need a definitive conclusion.
 
-## 3. Thứ tự giữa application.yml và tệp theo profile
+## 3. Ordering Between application.yml and Profile-Specific Files
 
-Spring Boot nạp tài liệu cấu hình cơ sở và tài liệu dành cho profile đang hoạt động. Tài liệu profile-specific có độ ưu tiên cao hơn tài liệu không gắn profile trong cùng nhóm vị trí cấu hình.
+Spring Boot loads the base configuration document and the documents for active profiles. Profile-specific documents have higher precedence than profile-unspecific documents within the same configuration location group.
 
-Ví dụ:
+For example:
 
 ```yaml
 # application.yml
@@ -70,20 +70,20 @@ acme:
     connect-timeout: 4s
 ```
 
-Khi `prod` được kích hoạt:
+When `prod` is active:
 
-- `acme.billing.connect-timeout` nhận `4s` từ `application-prod.yml`.
-- `acme.billing.currency` vẫn nhận `VND` từ `application.yml` vì tài liệu profile không khai báo khóa này.
+- `acme.billing.connect-timeout` gets `4s` from `application-prod.yml`.
+- `acme.billing.currency` still gets `VND` from `application.yml` because the profile document does not declare this key.
 
-Profile-specific document chỉ ghi đè những khóa trùng. Các khóa khác vẫn được kế thừa từ nguồn có độ ưu tiên thấp hơn.
+A profile-specific document only overrides overlapping keys. Other keys continue to be inherited from lower-precedence sources.
 
-Nếu nhiều profile được kích hoạt, thứ tự profile có ý nghĩa. Ví dụ `spring.profiles.active=prod,cloud` áp dụng quy tắc last-wins cho các cấu hình trùng nhau; cấu hình của profile được xét sau có thể ghi đè cấu hình của profile trước. Hãy giữ thứ tự profile nhất quán trong môi trường triển khai.
+If multiple profiles are activated, the profile order matters. For example, `spring.profiles.active=prod,cloud` applies a last-wins rule for overlapping properties; configuration from a profile evaluated later can override configuration from an earlier profile. Keep profile ordering consistent across deployment environments.
 
-## 4. Nguồn import được đặt ở đâu trong thứ tự Config Data?
+## 4. Where Are Imported Sources Placed in the Config Data Order?
 
-Với Config Data API, một tài liệu có thể import nguồn khác bằng `spring.config.import`. Tài liệu được import được xử lý như một phần của Config Data và được đặt ngay dưới tài liệu khai báo import trong thứ tự xử lý. Vì vậy, giá trị từ nguồn import có độ ưu tiên cao hơn tài liệu đã khai báo import.
+With the Config Data API, a document can import another source using `spring.config.import`. The imported document is processed as part of Config Data and is placed immediately beneath the document that declares the import in processing order. Consequently, values from the imported source have higher precedence than the document that declared the import.
 
-Ví dụ `application.yml` của Config Client:
+Example Config Client `application.yml`:
 
 ```yaml
 spring:
@@ -97,7 +97,7 @@ acme:
     connect-timeout: 2s
 ```
 
-Giả sử Config Server trả về:
+Suppose Config Server returns:
 
 ```yaml
 acme:
@@ -106,15 +106,15 @@ acme:
     currency: VND
 ```
 
-Giá trị từ nguồn Config Server được import có thể ghi đè `connect-timeout: 2s` trong tài liệu khai báo import. `currency` được bổ sung vào `Environment` dù không có trong tệp local.
+Values from the imported Config Server source can override `connect-timeout: 2s` in the document declaring the import. `currency` is added to the `Environment` even though it is absent from the local file.
 
-Đây là quy tắc ở cấp tài liệu import. Nếu ứng dụng có nhiều tài liệu, nhiều location hoặc nhiều profile, thứ tự cuối cùng còn phụ thuộc vị trí khai báo import và thứ tự Config Data đã nạp. Vì vậy, khi cần biết một khóa cụ thể đang lấy từ đâu, hãy kiểm tra danh sách property source thực tế.
+This rule applies at the importing document level. If the application has multiple documents, multiple locations, or multiple profiles, the final order also depends on where the import is declared and the order in which Config Data was loaded. Therefore, whenever you need to know where a specific key is coming from, inspect the actual property source list.
 
-## 5. Thứ tự giữa nhiều nguồn import
+## 5. Ordering Among Multiple Imported Sources
 
-Một ứng dụng có thể import nhiều nguồn Config Data. Thứ tự khai báo có ảnh hưởng khi nhiều nguồn cùng cung cấp một khóa. Các import được xử lý theo thứ tự xuất hiện; import được xử lý sau có thể có độ ưu tiên cao hơn import trước trong cùng ngữ cảnh khai báo.
+An application can import multiple Config Data sources. Declaration order matters when multiple sources provide the same key. Imports are processed in the order they appear; an import processed later can take higher precedence than an earlier import within the same declaration context.
 
-Ví dụ minh họa hai file local:
+Example illustrating two locations:
 
 ```yaml
 spring:
@@ -124,13 +124,13 @@ spring:
       - "optional:configserver:http://config-secondary:8888"
 ```
 
-Nếu cả hai location cung cấp cùng một khóa, không nên dựa vào thứ tự tên server để suy luận kết quả. Hãy xác nhận thứ tự property source mà Config Data loader tạo ra trên phiên bản Spring Boot và Spring Cloud đang dùng. Trong production, tránh import nhiều Config Server độc lập nếu chưa có chính sách rõ ràng về nguồn nào là authoritative.
+If both locations supply the same key, do not infer the outcome merely from the order of server names. Verify the property source order produced by the Config Data loader for your Spring Boot and Spring Cloud versions. In production, avoid importing multiple independent Config Servers without a clear policy on which source is authoritative.
 
-Với một Config Server duy nhất, thường nên giữ một location import rõ ràng và để server quản lý hợp nhất Git/composite repositories. Cách này giúp thứ tự ưu tiên giữa backend được quản trị ở một nơi và client dễ quan sát hơn.
+With a single Config Server, it is usually best to keep one clear import location and let the server manage merging Git/composite repositories. That keeps backend precedence managed in one place and makes the client easier to observe.
 
-## 6. Kết hợp tệp local, Config Server và profile
+## 6. Combining Local Files, Config Server, and Profiles
 
-Một dự án có thể dùng local file để chứa thông tin kết nối ban đầu, Config Server để cung cấp cấu hình tập trung và profile-specific file để bổ sung cấu hình theo môi trường. Ví dụ:
+A project may use a local file for initial connection details, Config Server for centralized configuration, and profile-specific files for environment-specific additions. For example:
 
 ```yaml
 # application.yml
@@ -163,51 +163,51 @@ acme:
       max-attempts: 5
 ```
 
-Tệp local cơ sở khai báo import và giá trị mặc định. Config Server cung cấp các khóa tập trung cho `billing-api` và profile được yêu cầu. Tệp local theo profile bổ sung các giá trị dành cho profile `prod`. Cách các nguồn cùng tồn tại phụ thuộc vị trí và thứ tự import của Config Data; không nên suy ra kết quả chỉ từ ba đoạn YAML riêng lẻ.
+The local base file declares the import and default values. Config Server supplies centralized keys for `billing-api` and the requested profile. The local profile-specific file adds values intended for the `prod` profile. How these sources coexist depends on Config Data locations and import order; do not deduce the result solely from reading three separate YAML snippets.
 
-Khi triển khai, hãy kiểm tra ít nhất các khóa trùng giữa ba nơi. Nếu `currency` xuất hiện trong cả local profile-specific và remote profile-specific, chỉ một nguồn có thể thắng; nguồn đó cần được xác định qua `Environment` của ứng dụng thay vì giả định rằng tên `*-prod.yml` quyết định ưu tiên.
+When deploying, inspect at least the keys that overlap among the three places. If `currency` appears in both local profile-specific and remote profile-specific configuration, only one source can win; that source must be verified via the application's `Environment` rather than assuming that the `*-prod.yml` filename determines precedence.
 
-## 7. Các nguồn ngoài Config Data có thể ghi đè cấu hình remote
+## 7. Sources Outside Config Data Can Override Remote Configuration
 
-Ngay cả khi Config Server thắng so với tài liệu local khai báo import, các nguồn có độ ưu tiên cao hơn Config Data vẫn có thể thay đổi giá trị cuối cùng.
+Even when Config Server wins over the local document declaring the import, sources with higher precedence than Config Data can still alter the final value.
 
-Ví dụ:
+For example:
 
 ```bash
 export ACME_BILLING_CONNECTTIMEOUT=8s
 ```
 
-Hoặc khi chạy JVM:
+Or when launching the JVM:
 
 ```bash
 java -Dacme.billing.connect-timeout=7s -jar billing-api.jar
 ```
 
-Tham số command line:
+Command-line arguments:
 
 ```bash
 java -jar billing-api.jar --acme.billing.connect-timeout=9s
 ```
 
-Trong trường hợp các nguồn này được bật và không có quy tắc đặc biệt thay đổi thứ tự, chúng có thể ghi đè giá trị `4s` mà Config Server trả về. Đây là hành vi hữu ích để thực hiện override có chủ đích trong một lần triển khai hoặc kiểm thử, nhưng cũng là nguồn gây sai khác nếu biến môi trường cũ còn tồn tại trong container.
+When these sources are active and no special rule changes their order, they can override the `4s` value returned by Config Server. This is useful for intentional overrides during a single deployment or test, but it can also cause discrepancies if stale environment variables remain in a container.
 
-Không nên khắc phục một giá trị sai bằng cách sửa Git ngay lập tức. Trước tiên hãy kiểm tra biến môi trường, JVM arguments, command line và JSON config để xem có nguồn ưu tiên cao hơn đang cung cấp giá trị hay không.
+Do not immediately try to fix a wrong value by editing Git. First check environment variables, JVM arguments, command-line arguments, and JSON configuration to see if a higher-precedence source is supplying the value.
 
-## 8. Cách kiểm tra nguồn và giá trị thực tế
+## 8. How to Inspect the Actual Source and Value
 
-### Kiểm tra response Config Server
+### Inspecting the Config Server Response
 
-Gọi endpoint với đúng application, profile và label:
+Call the endpoint with the exact application, profile, and label:
 
 ```bash
 curl -sS "http://localhost:8888/billing-api/prod/main"
 ```
 
-Đọc `name`, `profiles`, `label`, `version` và `propertySources`. Response này cho biết những nguồn Config Server trả về và thứ tự của chúng, nhưng chưa bao gồm tất cả nguồn local, OS environment hoặc command line ở client.
+Read `name`, `profiles`, `label`, `version`, and `propertySources`. This response shows which sources Config Server returns and their order, but it does not include all local sources, OS environment variables, or command-line arguments on the client.
 
-### Kiểm tra Spring Environment
+### Inspecting the Spring Environment
 
-Nếu Actuator được bật và bảo vệ phù hợp, endpoint `env` có thể cho biết nguồn cung cấp một thuộc tính. Ví dụ:
+If Actuator is enabled and properly secured, the `env` endpoint can show which source provides a property. For example:
 
 ```yaml
 management:
@@ -217,9 +217,9 @@ management:
         include: health,env
 ```
 
-Sau đó truy vấn `/actuator/env/acme.billing.connect-timeout` trên môi trường được phép chẩn đoán. Endpoint có thể tiết lộ tên nguồn hoặc giá trị nhạy cảm; không công khai nó trên mạng không tin cậy và giữ chính sách masking phù hợp.
+Then query `/actuator/env/acme.billing.connect-timeout` in an environment authorized for diagnostics. This endpoint can reveal source names or sensitive values; do not expose it on untrusted networks and keep appropriate masking policies in place.
 
-Trong code, có thể kiểm tra giá trị cuối cùng bằng `Environment`:
+In code, you can inspect the final value using `Environment`:
 
 ```java
 @Component
@@ -240,13 +240,13 @@ public class ConfigurationProbe {
 }
 ```
 
-Chỉ log các giá trị không nhạy cảm. Không log token, password, private key hoặc toàn bộ `Environment`.
+Log only non-sensitive values. Never log tokens, passwords, private keys, or the entire `Environment`.
 
-## 9. Thứ tự ưu tiên và @ConfigurationProperties
+## 9. Precedence and @ConfigurationProperties
 
-`@ConfigurationProperties` bind từ `Environment` sau khi Config Data đã được nạp. Binder không tự chọn file nào thắng; nó nhận giá trị mà `Environment` đã phân giải theo thứ tự ưu tiên.
+`@ConfigurationProperties` binds from `Environment` after Config Data has been loaded. The binder does not decide which file wins; it receives the value that `Environment` has already resolved according to precedence order.
 
-Ví dụ:
+For example:
 
 ```java
 @ConfigurationProperties(prefix = "acme.billing")
@@ -258,57 +258,57 @@ public record BillingProperties(
 ) {}
 ```
 
-Nếu bean nhận `connectTimeout` khác với giá trị trong Git, hãy kiểm tra theo thứ tự:
+If the bean receives a `connectTimeout` different from the value in Git, check in this order:
 
-1. Config Server response có chứa khóa và giá trị mong đợi không?
-2. Config Client có import đúng server, application, profile và label không?
-3. Có local profile-specific document hoặc import khác khai báo cùng khóa không?
-4. Có OS environment, JVM system property, `SPRING_APPLICATION_JSON` hoặc command line ghi đè không?
-5. Kiểu dữ liệu và validation có làm giá trị bị từ chối hoặc chuyển đổi khác mong đợi không?
+1. Does the Config Server response contain the expected key and value?
+2. Is the Config Client importing the right server, application, profile, and label?
+3. Does another local profile-specific document or import declare the same key?
+4. Is an OS environment variable, JVM system property, `SPRING_APPLICATION_JSON`, or command-line argument overriding it?
+5. Could data types and validation be causing the value to be rejected or converted unexpectedly?
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Check |
 | --- | --- |
-| Giá trị local không thắng giá trị Config Server | Nguồn import được đặt ưu tiên cao hơn tài liệu khai báo import |
-| Profile-specific value không được áp dụng | Profile chưa active, tên file sai hoặc profile được yêu cầu tới Config Server khác với dự kiến |
-| Giá trị từ profile này thắng profile khác | Thứ tự profile active và quy tắc last-wins |
-| Config Server response đúng nhưng ứng dụng dùng giá trị khác | OS environment, system property, command line hoặc nguồn Config Data khác ghi đè |
-| Giá trị thay đổi giữa local và production | Biến môi trường, profile, import URI, label hoặc thứ tự nguồn khác nhau |
-| Khóa biến mất sau khi thêm import | Nguồn mới không cung cấp khóa, cấu hình optional bị bỏ qua hoặc tài liệu/profile không được nạp |
+| Local value does not override Config Server value | The imported source is placed at higher precedence than the importing document |
+| Profile-specific value is not applied | Profile is not active, filename is wrong, or the profile requested from Config Server differs from expected |
+| Value from one profile overrides another profile | Active profile order and last-wins rule |
+| Config Server response is right, but the app uses a different value | OS environment, system property, command line, or another Config Data source overrides it |
+| Value differs between local and production | Environment variables, profiles, import URIs, labels, or source order differ |
+| Key disappears after adding an import | The new source does not provide the key, optional config was skipped, or the document/profile was not loaded |
 
-Khi chẩn đoán, lưu cả response từ Config Server và nguồn cuối cùng ở Config Client. Hai dữ liệu này trả lời hai câu hỏi khác nhau: server đã phân phối những gì và ứng dụng đã chọn giá trị nào sau khi hợp nhất toàn bộ nguồn.
+When diagnosing, capture both the Config Server response and the final source in the Config Client. These two pieces of data answer two different questions: what the server distributed, and which value the application selected after merging all sources.
 
-## 11. Quy trình quản trị precedence trong môi trường nhiều ứng dụng
+## 11. Precedence Governance Workflow in a Multi-Application Environment
 
-1. Dùng `application.yml` cho cấu hình cơ sở và khai báo Config Data import tại vị trí rõ ràng.
-2. Dùng profile-specific files cho những khác biệt thật sự theo môi trường hoặc năng lực chạy.
-3. Đặt cấu hình dùng chung và cấu hình theo ứng dụng trong Config Server; thống nhất profile và label giữa các dịch vụ.
-4. Hạn chế khai báo cùng một khóa ở nhiều nguồn nếu không có lý do ghi đè rõ ràng.
-5. Quy định nguồn nào được phép override bằng biến môi trường hoặc command line trong từng môi trường.
-6. Kiểm tra `Environment` và response Config Server khi thay đổi cấu trúc import hoặc profile.
-7. Bảo vệ endpoint chẩn đoán và không đưa giá trị bí mật vào log.
+1. Use `application.yml` for base configuration and declare Config Data imports in a clear location.
+2. Use profile-specific files for genuine differences by environment or runtime capabilities.
+3. Put shared configuration and application-specific configuration in Config Server; standardize profiles and labels across services.
+4. Limit declaring the same key across multiple sources unless there is an explicit reason to override.
+5. Define which sources are permitted to override via environment variables or command-line arguments in each environment.
+6. Verify `Environment` and Config Server responses whenever changing import structure or profiles.
+7. Secure diagnostic endpoints and keep secret values out of logs.
 
-Một bảng quy ước có thể giúp nhóm tránh xung đột:
+A convention table can help the team avoid conflicts:
 
-| Nhóm thuộc tính | Nguồn đề xuất | Quy tắc |
+| Property Group | Recommended Source | Rule |
 | --- | --- | --- |
-| Giá trị mặc định an toàn | `application.yml` | Dùng làm fallback có chủ đích |
-| Giá trị dùng chung nhiều dịch vụ | Config Server `application.yml` | Review và phát hành tập trung |
-| Giá trị riêng dịch vụ | Config Server `<application>.yml` | Do nhóm sở hữu dịch vụ quản trị |
-| Giá trị theo môi trường | Profile-specific config | Chỉ ghi đè khóa có khác biệt môi trường |
-| Giá trị triển khai tạm thời | Environment variable hoặc command line | Có thời hạn, được ghi nhận trong metadata triển khai |
-| Bí mật | Secret manager hoặc Vault | Không commit vào Git hay log |
+| Safe default values | `application.yml` | Used as an intentional fallback |
+| Values shared across services | Config Server `application.yml` | Reviewed and released centrally |
+| Service-specific values | Config Server `<application>.yml` | Managed by the service-owning team |
+| Environment-specific values | Profile-specific config | Override only keys that differ by environment |
+| Temporary deployment values | Environment variable or command line | Time-bounded, recorded in deployment metadata |
+| Secrets | Secret manager or Vault | Never commit to Git or logs |
 
-## 12. Checklist kiểm tra trước khi phát hành
+## 12. Pre-Release Verification Checklist
 
-- [ ] Xác nhận đúng `spring.application.name`, active profiles và Config Server label.
-- [ ] Kiểm tra vị trí `spring.config.import` và thứ tự các location được import.
-- [ ] Liệt kê các khóa bị trùng giữa local base, local profile-specific và remote property sources.
-- [ ] Xác nhận quy tắc ưu tiên profile khi có nhiều profile active.
-- [ ] Kiểm tra biến môi trường, JVM system properties và command line của container.
-- [ ] So sánh response Config Server với giá trị cuối cùng trong Spring `Environment`.
-- [ ] Kiểm tra bean `@ConfigurationProperties` và validation.
-- [ ] Bảo vệ Actuator, log và dữ liệu cấu hình nhạy cảm.
+- [ ] Confirm the correct `spring.application.name`, active profiles, and Config Server label.
+- [ ] Check the placement of `spring.config.import` and the order of imported locations.
+- [ ] List keys duplicated across local base, local profile-specific, and remote property sources.
+- [ ] Confirm profile precedence rules when multiple profiles are active.
+- [ ] Check container environment variables, JVM system properties, and command-line arguments.
+- [ ] Compare the Config Server response against the final values in the Spring `Environment`.
+- [ ] Verify `@ConfigurationProperties` beans and validation.
+- [ ] Protect Actuator, logs, and sensitive configuration data.
 
-Thứ tự ưu tiên chỉ dễ vận hành khi nhóm biết mỗi khóa có một nguồn sở hữu chính và các lần ghi đè đều có chủ đích. Kết hợp hiểu biết về tài liệu local, nguồn import, profile-specific configuration và các nguồn bên ngoài Config Data sẽ giúp ứng dụng Spring Boot nhận cấu hình nhất quán, đồng thời rút ngắn thời gian tìm nguyên nhân khi giá trị thực tế khác với cấu hình trên Git.
+Precedence is only easy to operate when the team knows that each key has a primary owning source and every override is intentional. Combining an understanding of local documents, imported sources, profile-specific configuration, and sources outside Config Data ensures your Spring Boot application receives consistent configuration while shortening the time needed to trace why an effective value differs from Git.

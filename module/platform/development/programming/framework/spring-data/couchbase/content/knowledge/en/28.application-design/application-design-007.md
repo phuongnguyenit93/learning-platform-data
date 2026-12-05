@@ -1,85 +1,85 @@
-# Xóa mềm, lọc dữ liệu còn hiệu lực và tương tác với TTL
+# Soft Delete, Effective-Data Filtering, and TTL Interactions
 
-## 1. Bài toán: “không còn hiển thị” khác “đã bị xóa khỏi Couchbase”
+## 1. The Problem: "No Longer Displayed" Differs from "Deleted from Couchbase"
 
-Trong một ứng dụng thương mại điện tử, người mua hủy đơn, nhân viên hỗ trợ ẩn hồ sơ, phiếu giữ kho hết hạn, và hệ thống dọn dữ liệu cũ sau thời hạn lưu trữ. Cả bốn tình huống có thể khiến một bản ghi **không xuất hiện trong danh sách hiện hành**, nhưng chúng không cùng ý nghĩa:
+In an e-commerce application, buyers cancel orders, support staff hide records, stock reservations expire, and background jobs clean up old data after a retention window. All four scenarios make a record **disappear from active listings**, yet they do not mean the same thing:
 
 ```text
-10:00  Order #A được tạo                     -> ACTIVE
-10:15  Người dùng yêu cầu xóa khỏi giao diện -> DELETED (soft)
-10:16  GET danh sách hiện hành không thấy #A
-30 ngày sau: đủ thời hạn lưu trữ            -> purge eligible
-Khi worker purge: document mới bị xóa vật lý
+10:00  Order #A is created                      -> ACTIVE
+10:15  User requests deletion from the UI      -> DELETED (soft)
+10:16  GET active orders omits #A
+30 days later: retention period elapses        -> purge eligible
+When purge worker runs: document is physically removed
 ```
 
-Nếu gọi `repository.deleteById(id)` ngay lúc 10:15, hệ thống có thể mất lịch sử giao dịch, dữ liệu giải quyết khiếu nại, thông tin chống retry hoặc khả năng khôi phục sai sót. Ngược lại, chỉ đặt `deleted=true` nhưng quên lọc tại các query khác sẽ làm lộ hồ sơ đã xóa.
+Calling `repository.deleteById(id)` immediately at 10:15 can destroy transaction history, dispute-resolution records, retry deduplication data, or mistake-recovery capabilities. Conversely, merely setting `deleted=true` while forgetting to filter in other queries leaks deleted records.
 
-Bài này thuộc chương **Thiết kế ứng dụng** của module **SPRING_DATA_COUCHBASE**. Module bao gồm tầng truy cập document qua Spring Data, repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive API. Trọng tâm ở đây là thiết kế vòng đời dữ liệu để **xóa mềm, xác định bản ghi còn hiệu lực và sử dụng TTL mà không vi phạm bất biến nghiệp vụ**.
+This lesson belongs to the **Application Design** chapter of **SPRING_DATA_COUCHBASE**. The module covers document access via Spring Data, repositories, `CouchbaseTemplate`, SQL++, buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. Here we focus on designing data lifecycles to handle **soft deletes, effective-record filtering, and TTL without violating business invariants**.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt soft delete, business cancellation, hết hạn nghiệp vụ, Couchbase expiry và hard delete.
-2. Thiết kế document có `lifecycleState`, `deletedAt`, `purgeAfter`, `legalHold`, `@Version`.
-3. Đặt predicate chỉ đọc bản ghi còn hiệu lực vào tất cả các đường truy vấn, kể cả tenant, pagination và count.
-4. Xử lý `MISSING`, `NULL`, legacy documents và đường đọc theo KV.
-5. Viết soft delete/restore an toàn bằng CAS, chống side effect trùng và concurrency race.
-6. Dùng `@Document(expiry=...)`, KV `expiry`, `preserveExpiry` đúng phiên bản và retention policy.
-7. Thiết kế purge worker có recheck CAS, legal hold, audit/outbox và kiểm thử lỗi.
+1. Distinguish soft deletes, business cancellations, business expiration, Couchbase expiry, and hard deletes.
+2. Design documents with `lifecycleState`, `deletedAt`, `purgeAfter`, `legalHold`, and `@Version`.
+3. Place effective-record predicates across every query path, including tenants, pagination, and counts.
+4. Handle `MISSING`, `NULL`, legacy documents, and KV key-lookup paths.
+5. Implement safe soft-delete and restore operations with CAS, preventing duplicate side effects and concurrency races.
+6. Apply `@Document(expiry=...)`, KV `expiry`, and `preserveExpiry` accurately per version and retention policy.
+7. Design purge workers with CAS rechecks, legal holds, audit/outbox handling, and failure tests.
 
-> **Phạm vi kỹ thuật:** Java 17+, Spring Data Couchbase 5.x/6.x với Spring Boot BOM tương thích, Couchbase Java SDK 3.x. Code là các mảnh theo tầng API/application/persistence, không phải một project có thể dán tất cả vào một file. Cách converter và expiry tương tác phụ thuộc phiên bản SDK/Server, bucket/collection policy và loại mutation; cần integration test trước production.
+> **Technical scope:** Java 17+, Spring Data Couchbase 5.x/6.x with a compatible Spring Boot BOM, and Couchbase Java SDK 3.x. Code snippets are layer-specific fragments across API/application/persistence rather than a single-file runnable project. Converter and expiry interactions depend on SDK/Server versions, bucket/collection policies, and mutation types; run integration tests before production.
 
-## 2. Năm khái niệm cần tách bạch
+## 2. Five Concepts to Keep Separate
 
-| Khái niệm | Điều kiện | Document vẫn ở KV? | Cơ chế |
+| Concept | Condition | Document still in KV? | Mechanism |
 | --- | --- | --- | --- |
-| **Soft delete** | `lifecycle_state="DELETED"` | Có, đến khi purge | Application cập nhật document |
-| **Hủy nghiệp vụ** | `business_status="CANCELLED"` | Thường có | Domain state machine |
-| **Hết hiệu lực nghiệp vụ** | `valid_until_ms <= now` | Có thể có | Service/Query xác định từ Clock |
-| **Couchbase TTL/expiry** | Metadata expiry đã đến hạn | Không đọc được như bản ghi sống; cleanup vật lý có thể đến sau | Server thực hiện expiration |
-| **Hard delete/purge** | Gọi remove hoặc dọn theo retention | Không còn như document thường | KV/SQL++/maintenance |
+| **Soft delete** | `lifecycle_state="DELETED"` | Yes, until purged | Application updates document |
+| **Business cancellation** | `business_status="CANCELLED"` | Usually yes | Domain state machine |
+| **Business expiration** | `valid_until_ms <= now` | Usually yes | Service/Query evaluates against Clock |
+| **Couchbase TTL/expiry** | Expiry metadata reached deadline | Unreadable as live record; physical cleanup may lag | Server handles expiration |
+| **Hard delete / purge** | Remove call or retention cleanup | Gone as a regular document | KV/SQL++/maintenance |
 
-**Soft delete không phải TTL.** Một document `DELETED` vẫn có thể được giữ nhiều tháng vì yêu cầu audit; một document `ACTIVE` có TTL đến hạn có thể biến mất khỏi đường đọc trước khi Service chuyển nó sang `DELETED`.
+**Soft delete is not TTL.** A `DELETED` document may still need to be kept for months for auditing; an `ACTIVE` document whose TTL expires may vanish from read paths before the Service ever transitions it to `DELETED`.
 
-**Hủy đơn không nhất thiết là xóa mềm.** Đơn `CANCELLED` vẫn nên được người mua xem trong lịch sử, còn soft-deleted order thường bị loại khỏi danh sách mặc định. Đừng dùng một cờ để thay thế trạng thái kinh doanh và trạng thái hiển thị/lưu trữ.
+**Order cancellation is not necessarily soft deletion.** A `CANCELLED` order should still be visible in the buyer's history, whereas a soft-deleted order is usually excluded from default listings. Never collapse business status and visibility/storage lifecycle into one flag.
 
-### 2.1. Sơ đồ vòng đời
+### 2.1. Lifecycle Diagram
 
 ```mermaid
 flowchart LR
   ACTIVE["ACTIVE"]
   DELETED["DELETED"]
   HELD["DELETED + LEGAL_HOLD"]
-  PURGE["Đủ điều kiện purge"]
+  PURGE["Purge eligible"]
   GONE["PURGED"]
   ACTIVE -->|"SoftDelete + CAS"| DELETED
-  DELETED -->|"Restore theo policy"| ACTIVE
-  DELETED -->|"Đặt legal hold"| HELD
-  HELD -->|"Gỡ hold"| DELETED
+  DELETED -->|"Restore per policy"| ACTIVE
+  DELETED -->|"Place legal hold"| HELD
+  HELD -->|"Release hold"| DELETED
   DELETED -->|"Retention elapsed, no hold"| PURGE
   PURGE -->|"Purge worker recheck"| GONE
 ```
 
-`PURGE` là **trạng thái suy ra**, không nhất thiết lưu trong document. `deletedAt`, `purgeAfter` và Couchbase `expiryTime` là ba mốc khác nhau, không được ngầm coi là một:
+`PURGE` is a **derived state**, not necessarily stored in the document. `deletedAt`, `purgeAfter`, and Couchbase `expiryTime` are three distinct timestamps that must never be conflated:
 
 ```text
-createdAt:   thời điểm tạo
-validUntil:  hết hiệu lực nghiệp vụ (không nhất thiết là soft delete)
-deletedAt:   khi command soft delete được commit
-purgeAfter:  sớm nhất được xóa vật lý theo retention
-expiryTime:  TTL metadata do Couchbase quản lý
+createdAt:   creation timestamp
+validUntil:  business expiration (not necessarily a soft delete)
+deletedAt:   when the soft-delete command committed
+purgeAfter:  earliest physical deletion time per retention policy
+expiryTime:  TTL metadata managed by Couchbase
 ```
 
-## 3. Lựa chọn mô hình soft delete và bất biến
+## 3. Choosing a Soft-Delete Model and Invariants
 
-Ba cách phổ biến:
+Three common patterns:
 
-| Mẫu | Dạng dữ liệu | Điểm mạnh | Rủi ro |
+| Pattern | Data shape | Strengths | Risks |
 | --- | --- | --- | --- |
-| Cờ | `deleted=true/false` | Đơn giản | Không có audit/retention |
-| Timestamp | `deleted_at_ms` nullable | Lưu mốc xóa | `NULL`/`MISSING` có thể khác nhau |
-| **State + audit** | `lifecycle_state`, `deleted_at_ms`, `deleted_by`, `purge_after_ms` | Dễ đặt chính sách và kiểm thử | Phải giữ các field nhất quán |
+| Boolean flag | `deleted=true/false` | Simple | Lacks audit/retention metadata |
+| Timestamp | nullable `deleted_at_ms` | Records deletion time | `NULL`/`MISSING` differences |
+| **State + audit** | `lifecycle_state`, `deleted_at_ms`, `deleted_by`, `purge_after_ms` | Easy to enforce policies and test | Must keep fields consistent |
 
-Ví dụ document trước khi xóa:
+Example document before deletion:
 
 ```json
 {
@@ -98,7 +98,7 @@ Ví dụ document trước khi xóa:
 }
 ```
 
-Sau khi xóa mềm:
+After soft deletion:
 
 ```json
 {
@@ -117,32 +117,32 @@ Sau khi xóa mềm:
 }
 ```
 
-Các timestamp chỉ minh họa; test nên dùng `Clock.fixed`. `total_minor` là số tiền theo đơn vị nhỏ nhất. `business_status` thuộc domain Order; không cho một delete command tự thay trạng thái thanh toán hoặc hoàn tiền ngoài quy trình nghiệp vụ.
+Timestamps are illustrative; tests should use `Clock.fixed`. `total_minor` stores currency in minor units. `business_status` belongs to the Order domain; never let a delete command alter payment or refund state outside business workflows.
 
-**Bất biến cần có:**
+**Required invariants:**
 
-1. `ACTIVE`: chưa có `deletedAt`/`deletedBy` theo schema mới.
-2. `DELETED`: đã có `deletedAt`, actor hợp lệ, `deleteCommandId` và hạn purge.
-3. `legalHold=true`: không purge dù đã qua `purgeAfter`.
-4. DELETE lặp cùng `commandId`: replay/no-op, không phát notification/outbox hai lần.
-5. Restore phải được phép bởi state machine, authorization và retention/unique-key policy.
-6. CAS chỉ bảo vệ ghi trên một document, không phải business revision hay idempotency key.
+1. `ACTIVE`: no `deletedAt`/`deletedBy` under the new schema.
+2. `DELETED`: populated `deletedAt`, valid actor, `deleteCommandId`, and purge deadline.
+3. `legalHold=true`: never purge even past `purgeAfter`.
+4. Repeated DELETE with same `commandId`: replay/no-op, never emit notifications/outbox twice.
+5. Restore must be allowed by the state machine, authorization, and retention/unique-key policies.
+6. CAS protects single-document writes only—it is not a business revision or idempotency key.
 
-### 3.1. `MISSING`, `NULL`, `false` không đồng nghĩa
+### 3.1. `MISSING`, `NULL`, and `false` Are Not Equivalent
 
-Dữ liệu cũ có thể không có `lifecycle_state` hoặc `deleted_at_ms`; dữ liệu mới có thể có giá trị JSON null. SQL++ phân biệt **MISSING** (không có field), **NULL** và Boolean `false`. Vì vậy:
+Legacy records might omit `lifecycle_state` or `deleted_at_ms`; newer records might hold JSON `null`. SQL++ distinguishes **MISSING** (field absent), **NULL**, and Boolean `false`. Therefore:
 
 ```sql
--- Không tự coi legacy MISSING là ACTIVE:
+-- Do not assume legacy MISSING means ACTIVE:
 WHERE o.deleted = FALSE
 
--- Cũng không tự trả TRUE khi state bị MISSING:
+-- Nor automatically return TRUE when state is MISSING:
 WHERE o.lifecycle_state != "DELETED"
 ```
 
-Nên ghi `lifecycle_state="ACTIVE"` rõ ràng khi tạo và migrate dữ liệu cũ. Nếu cần hỗ trợ tạm thời tài liệu legacy, dùng fallback có điều kiện theo **schema version được tin cậy**, không tự mặc định mọi field thiếu là còn hiệu lực.
+Write `lifecycle_state="ACTIVE"` explicitly on creation and migrate legacy data. If temporary legacy support is needed, use conditional fallbacks keyed by a **trusted schema version**, rather than treating every missing field as effective.
 
-## 4. Ánh xạ entity trong Spring Data Couchbase
+## 4. Entity Mapping in Spring Data Couchbase
 
 ```java
 package com.example.shop.orders.persistence;
@@ -201,11 +201,11 @@ public class OrderDocument {
     private Long version;
 
     public OrderDocument() {}
-    // Thêm getters/setters hoặc constructor mapping thật.
+    // Add getters/setters or real mapping constructors.
 }
 ```
 
-`@Id` là document key; `@Version` ánh xạ CAS metadata, **không phải** `deleteCommandId`. `@Scope`/`@Collection` xác định keyspace theo cấu hình. Ví dụ cố tình không gắn expiry lên Order vì cần giữ document đến khi retention workflow cho phép purge.
+`@Id` is the document key; `@Version` maps CAS metadata, **not** `deleteCommandId`. `@Scope`/`@Collection` designate the configured keyspace. This example intentionally attaches no expiry to Order because the document must remain until retention workflows permit purging.
 
 ```java
 package com.example.shop.orders.persistence;
@@ -217,57 +217,57 @@ public interface OrderRepository
 }
 ```
 
-**Cảnh báo:** `repository.findAll()`, `repository.findById()` và derived query **không tự ẩn soft-deleted documents**. Nếu Controller trả thẳng entity hoặc service quên predicate lifecycle, dữ liệu đã xóa sẽ xuất hiện trở lại. Repository chỉ là access layer; chính sách “chỉ nhìn dữ liệu hiệu lực” cần được thực thi thống nhất ở application/read adapter.
+**Warning:** `repository.findAll()`, `repository.findById()`, and derived queries **do not automatically hide soft-deleted documents**. If a Controller returns entities directly or a service forgets lifecycle predicates, deleted data reappears. Repositories are just the access layer; the "show only effective records" policy must be enforced consistently by application/read adapters.
 
-### 4.1. Khi nào `@Document(expiry=...)` phù hợp?
+### 4.1. When Is `@Document(expiry=...)` Appropriate?
 
 ```java
 import org.springframework.data.couchbase.core.mapping.Document;
 import org.springframework.data.couchbase.core.mapping.Scope;
 import org.springframework.data.couchbase.core.mapping.Collection;
 
-@Document(expiry = 900) // 15 phút, dành cho dữ liệu tạm.
+@Document(expiry = 900) // 15 minutes, for temporary data.
 @Scope("sales")
 @Collection("temporary_views")
 public class TemporaryViewDocument {
-    // @Id và các field cần thiết...
+    // @Id and required fields...
 }
 ```
 
-Spring Data Couchbase hỗ trợ `@Document(expiry=...)`, `expiryUnit`, `expiryExpression`; giá trị expiry có thể được áp dụng/tính lại trên các thao tác lưu theo contract của mapper. **Không** copy `@Document(expiry=900)` sang Order chỉ vì muốn “soft delete sau 15 phút”: đó là thiết kế TTL xóa dữ liệu, không phải xóa mềm.
+Spring Data Couchbase supports `@Document(expiry=...)`, `expiryUnit`, and `expiryExpression`; expiry values can be applied/recomputed on save operations per mapper contract. **Never** copy `@Document(expiry=900)` onto Order expecting "soft delete after 15 minutes": that is TTL data expiration, not soft deletion.
 
-Tương tự, `touchOnRead=true` với document expiry có thể tạo **sliding expiration** khi đọc KV theo phiên bản/configuration. Không dùng hành vi gia hạn khi đọc để điều khiển retention cố định cho hồ sơ đã xóa.
+Similarly, `touchOnRead=true` with document expiry can trigger **sliding expiration** on KV reads depending on version/configuration. Never rely on read-triggered extensions to govern fixed retention for deleted records.
 
-## 5. Định nghĩa “còn hiệu lực” trước khi viết truy vấn
+## 5. Define "Effective" Before Writing Any Query
 
-Một định nghĩa rõ ràng cho màn hình **đơn hiện hành**:
+An explicit definition for **active orders**:
 
 ```text
 isEffective(order, now, caller) =
-    caller có quyền xem đúng tenant/order
+    caller is authorized for tenant/order
     AND order.lifecycleState == ACTIVE
     AND order.deletedAt == null
     AND (order.validUntil == null OR order.validUntil > now)
 ```
 
-`legalHold` **không làm đơn đã xóa trở thành còn hiệu lực**; legal hold chỉ chặn việc purge. `businessStatus=CANCELLED` có thể vẫn là một đơn hiệu lực để xem lịch sử, tùy yêu cầu endpoint; không trộn bộ lọc trạng thái thanh toán với lifecycle.
+`legalHold` **never makes a deleted order effective again**; legal hold only blocks purging. `businessStatus=CANCELLED` may still count as effective for viewing order history depending on endpoint requirements; never mix payment status filters with lifecycle state.
 
-Hợp đồng cần nói rõ `validUntil == now` là **đã hết hiệu lực** vì điều kiện `validUntil > now`. Dùng một mốc `Clock` được lấy **một lần cho mỗi request/query**, không gọi `System.currentTimeMillis()` cho từng dòng khiến ranh giới thay đổi trong cùng phép lọc.
+The contract should state explicitly that `validUntil == now` counts as **expired** because the condition is `validUntil > now`. Capture one `Clock` timestamp **once per request/query** rather than calling `System.currentTimeMillis()` per row and shifting the boundary mid-filter.
 
-### 5.1. Định nghĩa đường đọc theo mục đích
+### 5.1. Define Read Paths by Purpose
 
-| Đường đọc | Phạm vi hiển thị | Yêu cầu bảo mật |
+| Read path | Visibility scope | Security requirements |
 | --- | --- | --- |
-| `GET /orders` | Chỉ `ACTIVE` + trong hạn hiệu lực | Tenant, quyền khách hàng, filter và page |
-| `GET /orders/{id}` | Chỉ document hiệu lực trừ khi API có chế độ lịch sử | KV read **vẫn phải tự lọc** lifecycle |
-| `GET /orders/history` | Có thể gồm `CANCELLED` nhưng không gồm soft-deleted | Quyền đối với order của caller |
-| `GET /admin/deleted-orders` | Chỉ `DELETED` theo policy | Admin/auditor role, audit logs, paging |
-| `GET /admin/retention-candidates` | `DELETED`, `purgeAfter <= now`, no hold | Service identity cho purge worker |
-| Analytics/ETL | Tùy mục tiêu, có thể cả deleted | Data governance, dữ liệu nhạy cảm, policy riêng |
+| `GET /orders` | `ACTIVE` + within validity window only | Tenant, customer permissions, filters, and paging |
+| `GET /orders/{id}` | Effective documents only unless endpoint has history mode | KV read **must still check** lifecycle |
+| `GET /orders/history` | May include `CANCELLED` but never soft-deleted | Caller permissions on the order |
+| `GET /admin/deleted-orders` | `DELETED` only per policy | Admin/auditor role, audit logging, pagination |
+| `GET /admin/retention-candidates` | `DELETED`, `purgeAfter <= now`, no hold | Purge worker service identity |
+| Analytics / ETL | Per goal, possibly including deleted | Data governance, sensitive data controls, dedicated policy |
 
-**Không nên tạo một repository method `findAll()` rồi cho mọi Controller sử dụng tùy ý**. Có thể đặt tên cụ thể như `findEffectiveForTenant`, `findDeletedForAudit`, `findPurgeCandidates` trong các adapter/port riêng; đường đọc admin không được vô tình tái sử dụng cho API công khai.
+**Do not expose a generic `findAll()` repository method for arbitrary Controller use.** Use descriptive methods such as `findEffectiveForTenant`, `findDeletedForAudit`, and `findPurgeCandidates` in separate adapters/ports; admin read paths must never be accidentally reused by public APIs.
 
-### 5.2. SQL++ truy vấn tập hiệu lực
+### 5.2. SQL++ Querying the Effective Set
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -286,7 +286,7 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT $limit OFFSET $offset;
 ```
 
-**Thứ tự ngoặc rất quan trọng.** Nếu viết:
+**Parenthesis placement is critical.** Writing:
 
 ```sql
 WHERE o.tenant_id = $tenantId
@@ -295,11 +295,11 @@ WHERE o.tenant_id = $tenantId
    OR o.valid_until_ms > $nowMillis
 ```
 
-thì nhánh `OR` có thể trả **document tenant khác hoặc đã xóa** nếu chưa được nhóm với các điều kiện bắt buộc. Query cho API đa tenant phải có test dữ liệu tenant B thỏa vế phải của `OR`.
+allows the `OR` branch to return **documents from other tenants or deleted documents** when ungrouped from mandatory predicates. Multi-tenant API queries need tests with tenant B data matching the right-hand side of `OR`.
 
-### 5.3. Bind tham số, không ghép SQL++ từ query parameter
+### 5.3. Bind Parameters; Never Concatenate SQL++ from Query Parameters
 
-Adapter dùng SDK:
+SDK adapter:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -317,7 +317,7 @@ public java.util.List<JsonObject> findEffective(
     if (trustedTenantId == null || trustedTenantId.isBlank()
             || limit < 1 || limit > 100
             || offset < 0 || offset > 10_000) {
-        throw new IllegalArgumentException("Bộ lọc không hợp lệ");
+        throw new IllegalArgumentException("Invalid filter");
     }
 
     String sql = """
@@ -350,9 +350,9 @@ public java.util.List<JsonObject> findEffective(
 }
 ```
 
-Method này trả `JsonObject` cho **persistence adapter**; API thật nên map từng row thành `OrderSummary` rồi `OrderSummaryResponse`, không trả raw SDK rows trực tiếp ra Controller. `trustedTenantId` phải lấy từ ngữ cảnh đã xác thực, không lấy tùy ý từ HTTP query string. Nếu trong tenant còn có quyền theo `customerId`, phải đưa điều kiện quyền vào query **trước LIMIT/OFFSET/count**, không lọc sau khi phân trang.
+This method returns `JsonObject` to a **persistence adapter**; real APIs map rows to `OrderSummary` and `OrderSummaryResponse` rather than leaking raw SDK rows to Controllers. `trustedTenantId` must come from an authenticated context, never an arbitrary HTTP query parameter. If per-`customerId` access rules apply within a tenant, push that predicate into the query **before `LIMIT`/`OFFSET`/count**, not after pagination.
 
-### 5.4. `Page`/count phải dùng cùng predicate
+### 5.4. `Page` and `count` Must Share Identical Predicates
 
 ```sql
 SELECT RAW COUNT(1)
@@ -365,22 +365,22 @@ WHERE o.tenant_id = $tenantId
        OR o.valid_until_ms > $nowMillis);
 ```
 
-Đếm tổng chỉ với `tenant_id` mà quên state/expiry sẽ **rò số bản ghi đã xóa** và làm phân trang sai. Hãy trừu tượng hóa **cùng logic filter** cho cả trang dữ liệu và count, nhưng tạo `Query`/query request **riêng** để count không mang `LIMIT/OFFSET`.
+Counting by `tenant_id` alone while omitting state/expiry **leaks deleted record counts** and skews pagination. Abstract **the same filter logic** for both page and count queries, while constructing **separate** `Query`/query requests so count never inherits `LIMIT/OFFSET`.
 
-Hai phép SQL++ không mặc định là một snapshot tại cùng thời điểm: nếu có delete/restore hoặc hết hạn giữa chúng, tổng và nội dung có thể lệch. Với API chỉ cần “xem thêm”, cân nhắc `Slice` lấy `size+1` để tránh count.
+Two SQL++ calls do not automatically share an instant snapshot: if deletes, restores, or expirations occur in between, total and page contents can drift. For "Load more" UIs, consider `Slice` fetching `size + 1` to avoid counting.
 
-### 5.5. Derived repository và `CouchbaseTemplate`
+### 5.5. Derived Repositories and `CouchbaseTemplate`
 
-Trường hợp chỉ cần lifecycle flag và tenant, có thể dùng derived query:
+When filtering only by lifecycle flag and tenant, a derived query works:
 
 ```java
 java.util.List<OrderDocument> findByTenantIdAndLifecycleState(
         String trustedTenantId, String lifecycleState);
 ```
 
-Nhưng method trên **chưa đủ** cho policy `validUntil` và `deletedAt`, và không đảm bảo tự lọc quyền theo từng khách hàng. Khi điều kiện phức tạp, dùng repository fragment với `CouchbaseTemplate`/`QueryCriteria` (xác minh mapping alias/OR grouping của phiên bản đang dùng) hoặc SQL++ parameterized trong một adapter chuyên biệt.
+Yet that method **is insufficient** for `validUntil` and `deletedAt` policies, and does not enforce per-customer permissions. For richer predicates, use a repository fragment with `CouchbaseTemplate`/`QueryCriteria` (verifying field alias and OR grouping in your version) or parameterized SQL++ inside a dedicated adapter.
 
-Ví dụ Template **chỉ lọc các điều kiện đơn giản đã hỗ trợ**:
+Template example **filtering only simple supported predicates**:
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -398,9 +398,9 @@ var activeCandidates = template
         .all();
 ```
 
-**Không dùng kết quả `activeCandidates` làm API tập hiệu lực hoàn chỉnh** khi use case còn `validUntil`/deletedAt/paging: đây chỉ là bộ lọc bước đầu. Một implementation đầy đủ phải dựng predicate tương đương SQL++ mục 5.2 **trước** phân trang và count. Nên tạo `Query` mới cho từng request, không giữ `QueryCriteria` mutable trong singleton.
+**Do not treat `activeCandidates` as a complete effective-records API** when use cases also enforce `validUntil`/`deletedAt`/paging: it is only an initial filter. A complete implementation builds predicates matching section 5.2's SQL++ **before** pagination and counting. Construct fresh `Query` instances per request rather than holding mutable `QueryCriteria` in singletons.
 
-### 5.6. Đọc theo document key vẫn cần kiểm tra lifecycle
+### 5.6. Reads by Document Key Still Require Lifecycle Checks
 
 ```java
 public OrderDocument getEffectiveById(
@@ -421,11 +421,11 @@ public OrderDocument getEffectiveById(
 }
 ```
 
-`OrderNotFoundException` là domain exception do dự án định nghĩa; code thật còn phải kiểm tra **quyền đối với order/customer**, không chỉ tenant. Key có thể bị đoán và `findById` (KV) **không tự biết** policy soft delete. Trả `404` cho bản ghi đã xóa/không có quyền là một lựa chọn để không lộ thông tin; endpoint audit có thể có contract khác và phải được bảo vệ riêng.
+`OrderNotFoundException` is a project-defined domain exception; production code also checks **order/customer permissions**, not just tenant. Keys can be guessed, and KV `findById` **knows nothing** about soft-delete rules. Returning `404` for deleted or unauthorized records avoids leaking existence; audit endpoints can follow a separate contract with dedicated authorization.
 
-## 6. Secondary index và lọc dữ liệu còn hiệu lực
+## 6. Secondary Indexes and Effective-Data Filtering
 
-Truy vấn SQL++ nhiều document cần secondary index. Một index khởi đầu:
+Multi-document SQL++ queries require secondary indexes. A starting index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_state_created
@@ -434,7 +434,7 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Một **partial index** cho riêng bản ghi ACTIVE cũng có thể được cân nhắc:
+A **partial index** restricted to ACTIVE documents can also be considered:
 
 ```sql
 CREATE INDEX ix_orders_active_tenant_created
@@ -444,17 +444,17 @@ ON `shop`.`sales`.`orders`(
 WHERE lifecycle_state = "ACTIVE";
 ```
 
-Đây là **hai hướng index thay thế hoặc bổ trợ**, không phải yêu cầu bắt buộc tạo cả hai. Query planner phải nhận ra query `WHERE lifecycle_state = "ACTIVE"` suy ra predicate partial index; cần chạy `EXPLAIN` với câu SQL++ cuối, kể cả type discriminator nếu Spring Data tự thêm.
+These are **alternative or complementary options**, not a requirement to deploy both. The query planner must recognize that `WHERE lifecycle_state = "ACTIVE"` satisfies the partial index predicate; run `EXPLAIN` on the final SQL++, including any type discriminator added by Spring Data.
 
-### 6.1. Vì sao index không thay soft-delete predicate?
+### 6.1. Why Do Indexes Not Replace Soft-Delete Predicates?
 
-Index ACTIVE có thể tăng tốc tìm kiếm, nhưng nó **không cấm** query khác chọn `DELETED` nếu query đó bỏ predicate. Một repository `findAll` hoặc SDK raw query vẫn có quyền đọc dữ liệu đó theo RBAC.
+An ACTIVE index speeds up searches, yet **does not stop** another query from reading `DELETED` documents if it omits the predicate. `repository.findAll` or a raw SDK query still has physical RBAC access to those records.
 
-**Index là cấu trúc tăng tốc; quyền và chính sách hiển thị nằm ở application/query contract.** Dữ liệu nhạy cảm cần thêm RBAC và endpoint audit tách biệt, không chỉ trông chờ partial index.
+**Indexes are accelerators; access control and visibility live in application/query contracts.** Sensitive records need proper RBAC and separated audit endpoints, not just partial indexes.
 
-### 6.2. Điều kiện `valid_until_ms` có thể làm query đắt
+### 6.2. `valid_until_ms` Predicates Can Make Queries Expensive
 
-Predicate:
+This predicate:
 
 ```sql
 AND (o.valid_until_ms IS MISSING
@@ -462,21 +462,21 @@ AND (o.valid_until_ms IS MISSING
      OR o.valid_until_ms > $nowMillis)
 ```
 
-chứa nhiều nhánh `OR`, có thể hạn chế khả năng dùng index tối ưu. Có thể giảm chi phí bằng cách chuẩn hóa schema mới: đặt một giá trị sentinel/ngày hiệu lực phù hợp, lưu `is_effective` được cập nhật bởi workflow, hoặc thiết kế collection/read model riêng. Tuy nhiên, **trường được tính sẵn phải có cơ chế refresh khi thời gian trôi qua**, không thể dựa vào giá trị `isEffective=true` bất biến khi `validUntil` đã qua.
+has multiple `OR` branches that can limit optimal index usage. You can lower query cost in a newer schema by storing a sentinel far-future timestamp, maintaining `is_effective` via workflows, or separating collections/read models. However, **any precomputed flag must be refreshed as time advances**—never rely on a static `isEffective=true` once `validUntil` has passed.
 
-Nếu use case có lưu lượng lớn, so `EXPLAIN`, số index entries/fetch, sort và độ trễ p95/p99; tránh tự suy đoán index composite nào là tối ưu nếu chưa có thống kê dữ liệu và workload.
+For high-throughput use cases, compare `EXPLAIN` plans, index-entry/fetch counts, sorts, and p95/p99 latency rather than guessing composite indexes without data statistics.
 
-### 6.3. Index lag không phải lý do bỏ lọc state
+### 6.3. Index Lag Is No Excuse to Drop State Filters
 
-Mutation KV vừa soft-delete có thể chưa được secondary index phản ánh ngay. Truy vấn `NOT_BOUNDED` có thể trả kết quả cũ trong một cửa sổ ngắn, tùy consistency/index. Nếu **yêu cầu không hiển thị bản ghi đã xóa ngay**, chọn mức **scan consistency** phù hợp như `REQUEST_PLUS` hoặc cơ chế read-your-writes được hỗ trợ, và kiểm thử thực tế.
+A recent soft-delete KV mutation may not appear in secondary indexes instantaneously. A `NOT_BOUNDED` query can return stale results briefly depending on consistency and index load. If **deleted records must vanish immediately**, pick an appropriate **scan consistency** such as `REQUEST_PLUS` or supported read-your-writes mechanisms and test empirically.
 
-`REQUEST_PLUS` đảm bảo index theo kịp mutation được xác nhận tới thời điểm query bắt đầu theo contract của Query Service, đổi lại có thể tăng latency. Nó **không** biến hai câu page/count thành snapshot chung và không buộc một projection bất đồng bộ bên ngoài Query Service đã bắt kịp.
+`REQUEST_PLUS` waits for indexes to catch up to mutations committed up to query start per Query Service contracts, at the cost of higher latency. It **does not** turn two page/count queries into a single snapshot or force asynchronous projections outside the Query Service to catch up.
 
-Đối với read model cập nhật qua event, cần thêm event revision/lag metrics và có thể dùng đường KV nguồn sự thật cho nhu cầu bảo mật hoặc phản hồi tức thời.
+For event-driven read models, track event revisions/lag metrics and fall back to KV source-of-truth reads where security or immediate visibility is required.
 
-## 7. Thực thi soft delete bằng Spring Data và CAS
+## 7. Implementing Soft Deletes with Spring Data and CAS
 
-Một soft-delete command nên chứa **actor**, tenant đáng tin cậy, ID và idempotency key/command ID. Controller không nên nhận một `OrderDocument` đầy đủ từ `@RequestBody` rồi đặt `deleted=true`.
+A soft-delete command should carry **actor**, trusted tenant, ID, and an idempotency/command ID. Never let a Controller accept a full `OrderDocument` from `@RequestBody` and toggle `deleted=true`.
 
 ```java
 package com.example.shop.orders.application;
@@ -489,7 +489,7 @@ public record SoftDeleteOrderCommand(
 ) {}
 ```
 
-Tầng Service có trách nhiệm xác thực actor được xóa **đúng đơn**, kiểm tra state machine, chọn thời điểm/retention theo chính sách và thực thi mutation có CAS. Ví dụ tối giản (mỗi public class/record đặt trong file Java riêng):
+The Service verifies the actor is allowed to delete **that specific order**, checks the state machine, determines retention timestamps by policy, and executes a CAS-guarded mutation. Minimal example (place each public class/record in its own Java file):
 
 ```java
 package com.example.shop.orders.application;
@@ -528,16 +528,16 @@ public class OrderDeletionService {
                 command.trustedTenantId(), command.actorId(), doc);
 
         if ("DELETED".equals(doc.getLifecycleState())) {
-            // Không tạo thêm event hoặc thay deletedAt khi retry.
+            // Do not emit extra events or overwrite deletedAt on retry.
             if (command.commandId().equals(doc.getDeleteCommandId())) {
                 return new DeleteOutcome(false, doc.getDeletedAtMillis());
             }
-            // Có thể trả no-op cho DELETE lặp theo contract; nếu cần
-            // đối chiếu cùng lệnh, dùng receipt riêng và trả conflict.
+            // Repeated DELETEs can return no-op per contract; if exact command
+            // matching is required, use a separate receipt and return conflict.
             throw new AlreadyDeletedException();
         }
         if (!"ACTIVE".equals(doc.getLifecycleState())) {
-            throw new IllegalStateException("Trạng thái không cho phép");
+            throw new IllegalStateException("State does not allow deletion");
         }
 
         long deletedAt = clock.millis();
@@ -550,8 +550,8 @@ public class OrderDeletionService {
         doc.setDeleteCommandId(command.commandId());
         doc.setPurgeAfterMillis(purgeAfter);
 
-        // @Version Long trên OrderDocument ánh xạ CAS metadata.
-        // Nếu một writer khác vừa sửa document, save sẽ conflict.
+        // @Version Long on OrderDocument maps CAS metadata.
+        // If another writer edited the document concurrently, save conflicts.
         repository.save(doc);
         return new DeleteOutcome(true, deletedAt);
     }
@@ -562,7 +562,7 @@ public class OrderDeletionService {
                 || c.orderId() == null || c.orderId().isBlank()
                 || c.actorId() == null || c.actorId().isBlank()
                 || c.commandId() == null || c.commandId().isBlank()) {
-            throw new IllegalArgumentException("Lệnh xóa không hợp lệ");
+            throw new IllegalArgumentException("Invalid delete command");
         }
     }
 }
@@ -570,87 +570,87 @@ public class OrderDeletionService {
 public record DeleteOutcome(boolean changed, Long deletedAtMillis) {}
 ```
 
-`OrderAccessPolicy`, `OrderNotFoundException`, `AlreadyDeletedException` là kiểu do dự án định nghĩa. `OrderAccessPolicy` phải xác minh **actor từ identity đã xác thực**, không coi `actorId` client tự gửi là đủ. Ngoài quyền, Service thực tế còn phải kiểm tra bất biến domain: đơn đang thanh toán/đang tranh chấp có được xóa mềm hay cần lệnh cancellation riêng.
+`OrderAccessPolicy`, `OrderNotFoundException`, and `AlreadyDeletedException` are project-defined types. `OrderAccessPolicy` must verify the **actor from authenticated identity**, never trusting a raw client-supplied `actorId`. Beyond permissions, real Services enforce domain invariants: whether an order undergoing payment or dispute can be soft-deleted or requires a separate cancellation workflow.
 
-**Đoạn mã trên chưa có retry và outbox**, được bổ sung bên dưới. `@Version` của Spring Data bảo vệ một lần ghi nếu entity được tải với CAS tương ứng; tích hợp mapping thật cần test. Mặc dù API DELETE có thể trả `204`, Service không nên âm thầm ghi đè bản ghi vừa được người khác cập nhật.
+**The snippet above omits retries and outbox**, covered below. Spring Data's `@Version` protects writes when the entity was loaded with matching CAS; integration-test actual mapping behavior. Even if the HTTP DELETE endpoint returns `204`, the Service must never silently overwrite concurrent updates.
 
-### 7.1. Xử lý CAS conflict không phải retry mù quáng
+### 7.1. Handling CAS Conflicts Without Blind Retries
 
-Hai yêu cầu A và B cùng đọc bản ghi `ACTIVE`:
+Two requests A and B both read an `ACTIVE` record:
 
 ```text
-A: đọc CAS=V1; thay state=DELETED
-B: đọc CAS=V1; sửa địa chỉ giao hàng
-A: save CAS V1 -> thành công, CAS thành V2
-B: save CAS V1 -> OptimisticLockingFailureException
+A: reads CAS=V1; sets state=DELETED
+B: reads CAS=V1; updates shipping address
+A: saves CAS V1 -> succeeds, CAS becomes V2
+B: saves CAS V1 -> OptimisticLockingFailureException
 ```
 
-Nếu B bắt lỗi rồi `save` không CAS, nó có thể phục hồi `ACTIVE` ngoài ý muốn. Cách xử lý đúng: **đọc lại bản mới**, kiểm tra lifecycle và quy tắc sửa, sau đó quyết định conflict hay retry có giới hạn. Cùng soft-delete command retry sau timeout cũng cần đọc lại và đối chiếu `deleteCommandId`.
+If B catches the error and saves without CAS, it can accidentally resurrect `ACTIVE`. Proper handling: **re-read the latest document**, re-check lifecycle and edit rules, then decide between conflict or bounded retry. A soft-delete retry after timeout must similarly re-read and check `deleteCommandId`.
 
-Một vòng retry giới hạn minh họa:
+Illustrative bounded retry loop:
 
 ```java
 for (int attempt = 0; attempt < 3; attempt++) {
     try {
-        return service.softDelete(command);  // Mỗi lần đọc entity mới.
+        return service.softDelete(command);  // Re-reads entity each attempt.
     } catch (OptimisticLockingFailureException conflict) {
         if (attempt == 2) {
             throw conflict;
         }
-        // Backoff có giới hạn theo policy. Lần sau phải
-        // re-evaluate state, tenant và business permission.
+        // Bounded backoff per policy. Next attempt must
+        // re-evaluate state, tenant, and business permissions.
     }
 }
-throw new IllegalStateException("Không thể hoàn tất lệnh xóa");
+throw new IllegalStateException("Unable to complete delete command");
 ```
 
-Đoạn retry thuộc tầng orchestration, ví dụ exception `org.springframework.dao.OptimisticLockingFailureException`. Không bắt **mọi** exception để thử lại: lỗi phân quyền, schema hỏng hay state transition cấm không phải transient CAS conflict.
+This retry loop belongs in an orchestration layer using `org.springframework.dao.OptimisticLockingFailureException`. Never catch **all** exceptions to retry: authorization errors, corrupted schemas, and forbidden state transitions are not transient CAS conflicts.
 
-### 7.2. DELETE lặp: trạng thái cuối và kết quả command là hai chuyện khác
+### 7.2. Repeated DELETE: Final State vs. Command Outcome
 
-HTTP `DELETE` là method có tính lũy đẳng về **hiệu ứng dự kiến**: gửi lại cùng yêu cầu không làm tài nguyên “bị xóa thêm”. Tuy vậy, response status có thể khác giữa lần đầu và lần sau. Những hợp đồng hợp lệ:
+HTTP `DELETE` is idempotent in **intended effect**: resending the same request does not "delete the resource more." Still, response codes may differ between first and subsequent calls. Valid contracts include:
 
-| Tình huống | Hợp đồng A | Hợp đồng B |
+| Scenario | Contract A | Contract B |
 | --- | --- | --- |
-| DELETE lần đầu | `204 No Content` | `204 No Content` |
-| DELETE lặp sau khi đã soft-delete | `204`, no-op | `404`/`409` theo chính sách |
-| Khác command ID nhưng resource đã xóa | `204` theo state goal | Xung đột/receipt policy |
-| Không có quyền hoặc khác tenant | `404`/ `403` theo bảo mật | Tương tự, không lộ thông tin |
+| First DELETE | `204 No Content` | `204 No Content` |
+| Repeated DELETE after soft delete | `204`, no-op | `404`/`409` per policy |
+| Different command ID on already-deleted resource | `204` per state goal | Conflict / receipt policy |
+| Unauthorized or wrong tenant | `404` / `403` per security policy | Same, without leaking existence |
 
-Điểm bắt buộc là **không đổi `deletedAt` hoặc phát `OrderDeleted` lần thứ hai** khi retry cùng command. Nếu cần replay chính xác response ban đầu sau nhiều bước nghiệp vụ, dùng `CommandReceipt` với `(tenant,actor,operation,idempotencyKey)`, fingerprint và outcome đã commit.
+Crucially, **never change `deletedAt` or emit `OrderDeleted` a second time** on retries of the same command. When exact replay of the initial response across multi-step workflows is needed, use a `CommandReceipt` keyed by `(tenant, actor, operation, idempotencyKey)`, fingerprint, and committed outcome.
 
-### 7.3. Outbox phải đi cùng mutation, không gửi sự kiện trước commit
+### 7.3. Outbox Must Commit With the Mutation, Never Publish Before Commit
 
-Đây là anti-pattern:
+Anti-pattern:
 
 ```java
 repository.save(order); // soft delete
 eventPublisher.publish(new OrderDeleted(order.getId()));
 ```
 
-Process có thể chết giữa hai bước. Ngược lại, publish trước `save` có thể phát event cho mutation bị CAS conflict. Nếu workflow cần downstream xử lý (ẩn search index, hủy lịch giao, audit), chọn:
+The process can crash between both calls. Conversely, publishing before `save` emits events for mutations that fail with CAS conflicts. When downstream consumers need notifications (search index removal, delivery cancellation, audits), pick one:
 
-1. Gắn **pending event** trong chính Order document và lưu bằng **một mutation CAS**, sau đó worker publish.
-2. Hoặc ghi **Order + Outbox document** trong **cùng Couchbase transaction** với các API thực sự tham gia transaction.
+1. Embed a **pending event** in the Order document saved via **one CAS mutation**, then publish asynchronously via worker.
+2. Or write **Order + Outbox document** inside **one Couchbase transaction** using APIs that actually enlist in the transaction.
 
-Publisher có thể giao lại event sau timeout; consumer phải dedupe bằng `eventId` ổn định. Nếu xóa order đồng thời với xóa reservation/inventory ở hệ thống khác, transaction Couchbase **không** bao trùm external service: dùng saga/compensation và idempotency.
+Publishers may redeliver events after timeouts; consumers must deduplicate using a stable `eventId`. When deleting an order also requires releasing reservations/inventory in another system, Couchbase transactions **do not** span external services: use sagas/compensation and idempotency.
 
-### 7.4. Không dùng xóa mềm để thay lệnh hủy có nghiệp vụ bù trừ
+### 7.4. Never Use Soft Delete to Replace Compensating Cancellations
 
-Một đơn `PAID` bị “ẩn khỏi giao diện” không có nghĩa đã **hoàn tiền**, và một reservation hết hạn không có nghĩa tồn kho đã được giải phóng. Những hành động đó phải có **command riêng và business state machine**, đồng thời ghi nhận hiệu ứng/outbox một cách an toàn trước khi cho purge dữ liệu nguồn.
+Hiding a `PAID` order from the UI does not issue a **refund**, and an expired reservation does not automatically restore inventory. Those actions require **dedicated commands and business state machines**, safely recording effects/outbox entries before source data becomes purge-eligible.
 
-## 8. Restore: đảo trạng thái có điều kiện và xử lý race với purge
+## 8. Restore: Conditional State Reversal and Races with Purge
 
-Restore không chỉ là `deleted=false`. Trước khi phục hồi:
+Restoring is not just `deleted=false`. Before restoring:
 
-- Caller phải có quyền restore.
-- Document còn tồn tại và chưa vượt grace period nếu policy giới hạn.
-- Domain có cho `DELETED -> ACTIVE` không, hay phải tạo bản ghi mới?
-- Những unique keys (username/SKU) đã được người khác claim lại chưa?
-- Có legal hold/retention/điều kiện compliance nào cấm restore?
-- Purge worker có đang đọc bản ghi để xóa không?
+- Caller must be authorized to restore.
+- Document must still exist and remain within any grace period.
+- Domain rules must permit `DELETED -> ACTIVE` rather than requiring a new record.
+- Previously held unique keys (username/SKU) must not have been claimed by someone else.
+- No legal hold, retention rule, or compliance check forbids restoration.
+- A purge worker must not simultaneously delete the record.
 
-Ví dụ thao tác trong Service với `@Version`:
+Service method example with `@Version`:
 
 ```java
 public OrderDocument restore(
@@ -672,30 +672,30 @@ public OrderDocument restore(
         throw new RestoreNotAllowedException();
     }
 
-    // Domain phải xác minh có thể phục hồi, kể cả unique key và
-    // trạng thái nghiệp vụ. Nếu nhiều document: dùng transaction.
+    // Domain must verify restorability, including unique keys and
+    // business status. Across multiple documents: use a transaction.
     doc.setLifecycleState("ACTIVE");
     doc.setDeletedAtMillis(null);
     doc.setDeletedBy(null);
     doc.setDeleteCommandId(null);
     doc.setPurgeAfterMillis(null);
-    return repository.save(doc);  // CAS bảo vệ với purge/update khác.
+    return repository.save(doc);  // CAS protects against concurrent purge/update.
 }
 ```
 
-Đây là method minh họa, nằm trong một Service có `repository`/`accessPolicy` được inject; `RestoreNotAllowedException` do dự án khai báo. Tenant được kiểm tra **trước khi** quyền theo order; implementation authorization thật phải kiểm tra principal, resource ownership và action, không chỉ nhận một actor ID tự khai báo.
+This is an illustrative method in a Service injected with `repository`/`accessPolicy`; `RestoreNotAllowedException` is project-defined. Tenant checks run **before** order-level permissions; real authorization verifies principal, resource ownership, and action rather than trusting a self-asserted actor ID.
 
-Nếu purge worker đọc CAS V1 của document `DELETED`, còn restore ghi thành `ACTIVE` và CAS V2, một lần `remove(cas=V1)` phải conflict. Nếu worker xóa trước, restore sẽ thấy không còn document và không thể “phục hồi” chỉ bằng đổi cờ. Với hệ thống cần phục hồi sau purge, phải có archive/backup hợp lệ và một **workflow tái tạo** riêng.
+If a purge worker reads CAS V1 on a `DELETED` document while restore writes `ACTIVE` and advances CAS to V2, `remove(cas=V1)` must conflict. If the worker removes first, restore finds the document absent and cannot "undelete" by flipping a flag. Post-purge recovery requires valid archives/backups and a dedicated **recreation workflow**.
 
-**Audit history:** việc xóa `deletedAt` trên resource khi restore không nên làm mất dấu sự kiện xóa cũ nếu pháp lý/vận hành yêu cầu. Giữ lịch sử ở event/outbox/audit collection có retention được kiểm soát; không nhồi mảng audit tăng vô hạn vào Order.
+**Audit history:** clearing `deletedAt` on restore should not erase past deletion records if legal or operational audits require them. Store history in an event/outbox/audit collection with controlled retention rather than growing an unbounded audit array inside Order.
 
-## 9. TTL của Couchbase: metadata lưu trữ, không phải lịch hẹn thực hiện domain command
+## 9. Couchbase TTL: Storage Metadata, Not a Domain Command Scheduler
 
-Couchbase có khả năng **tự hết hạn document** dựa trên expiry metadata. Điều này phù hợp cho session, cache, token tạm và dữ liệu có thể tạo lại; nhưng cần rất thận trọng đối với đơn hàng, thanh toán, reservation hay hồ sơ phải bảo toàn đến khi có quyết định nghiệp vụ.
+Couchbase can **automatically expire documents** based on expiry metadata. This works nicely for sessions, caches, temporary tokens, and rebuildable data, yet requires great care with orders, payments, reservations, or records that must persist until a business decision occurs.
 
-### 9.1. TTL hoạt động thế nào ở mức ứng dụng?
+### 9.1. How Does TTL Work at the Application Level?
 
-Khi tạo document, có thể đặt thời điểm expiry:
+At creation time, you can specify an expiration duration:
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -711,7 +711,7 @@ collection.insert(
         insertOptions().expiry(Duration.ofMinutes(15)));
 ```
 
-Hoặc đặt **một thời điểm tuyệt đối** nếu deadline đã được tính:
+Or specify an **absolute instant** once the deadline is calculated:
 
 ```java
 import java.time.Instant;
@@ -724,11 +724,11 @@ collection.insert(
         insertOptions().expiry(deadline));
 ```
 
-SDK Java 3.x có overload `expiry(Duration)` và `expiry(Instant)`; xác minh giới hạn và cách diễn giải theo SDK/server đang dùng. Với `Duration`, hiệu lực được tính tương đối; với `Instant`, ứng dụng cung cấp deadline theo thời gian tuyệt đối. Đừng tự ghép epoch seconds vào JSON rồi tưởng đó đã là **TTL metadata**.
+Java SDK 3.x provides `expiry(Duration)` and `expiry(Instant)` overloads; verify limits and interpretation for your SDK/server version. `Duration` computes relative expiry; `Instant` passes an absolute deadline. Never embed epoch seconds into JSON and assume it acts as **TTL metadata**.
 
-Sau expiry, document không còn được xem là tài nguyên đang tồn tại qua đường đọc KV/Query bình thường; việc dọn dữ liệu vật lý, replica, backup hoặc hệ thống đồng bộ có thể có tiến độ riêng. **Không thiết kế logic nghiệp vụ dựa vào một callback chạy chính xác khi đồng hồ chạm deadline.**
+Once expired, a document is no longer visible as a live resource via normal KV/Query reads; physical cleanup across replicas, backups, or sync pipelines follows its own schedule. **Never build business logic expecting a callback to fire at the exact instant the clock hits the deadline.**
 
-### 9.2. Đọc expiry metadata qua SDK
+### 9.2. Reading Expiry Metadata via SDK
 
 ```java
 import java.time.Instant;
@@ -740,9 +740,9 @@ var found = collection.get(
 Optional<Instant> currentExpiry = found.expiryTime();
 ```
 
-`expiryTime()` trả về `Optional<Instant>`; absence có thể có nghĩa không có expiry được áp dụng cho tài liệu đó. Không dùng `found.contentAsObject().getLong("expiryTime")` nếu chưa có một **field nghiệp vụ** riêng: metadata expiry không tự xuất hiện trong body JSON của document.
+`expiryTime()` returns `Optional<Instant>`; empty means no expiry is set on that document. Never call `found.contentAsObject().getLong("expiryTime")` unless you also store a separate **business field**: expiry metadata does not automatically appear inside the JSON body.
 
-Có thể xem metadata qua SQL++:
+You can inspect metadata in SQL++:
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -751,20 +751,20 @@ FROM `shop`.`sales`.`orders` AS o
 USE KEYS "order::store-01::A";
 ```
 
-`META(o).expiration` biểu diễn thời điểm hết hạn theo **Unix epoch seconds**; giá trị `0` thể hiện không có expiry trong metadata. Nó **khác đơn vị** với `valid_until_ms` hoặc `purge_after_ms` mà ví dụ lưu theo **epoch milliseconds**. Nhân/chia 1000 phải có quy tắc rõ; không so trực tiếp `META(o).expiration < $nowMillis`. Việc metadata có thể được index không biến nó thành ràng buộc lifecycle: soft-deleted document có thể có expiry 0, và tài liệu còn hiệu lực nghiệp vụ có thể có TTL theo retention riêng.
+`META(o).expiration` expresses expiration in **Unix epoch seconds**; `0` means no expiry in metadata. That **differs in units** from `valid_until_ms` or `purge_after_ms`, which our examples store in **epoch milliseconds**. Convert by 1000 explicitly; never compare `META(o).expiration < $nowMillis` directly. Being indexable does not make metadata a lifecycle constraint: a soft-deleted document can have expiration 0, while a business-effective record may carry its own retention TTL.
 
-### 9.3. Update có thể làm mất TTL nếu không xử lý
+### 9.3. Updates Can Wipe Out TTL If Unhandled
 
-Một mutation `replace`/ `upsert` mặc định có thể đặt lại expiry thay vì giữ thời hạn trước đó. Nếu document `PENDING` còn 10 phút TTL mà service cập nhật ghi chú rồi mất expiry, nó có thể tồn tại lâu hơn policy cho phép.
+Default `replace`/`upsert` mutations can reset expiry instead of keeping the prior deadline. If a `PENDING` document with 10 minutes left has a note updated and loses its TTL, it outlives policy limits.
 
-Khi business policy yêu cầu **giữ đúng expiry cũ**:
+When business rules require **preserving the existing expiry**:
 
 ```java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
 
 var found = collection.get(documentId);
 JsonObject body = found.contentAsObject();
-body.put("note", "Giao sớm");
+body.put("note", "Early delivery");
 
 collection.replace(
         documentId,
@@ -774,66 +774,66 @@ collection.replace(
                 .preserveExpiry(true));
 ```
 
-`preserveExpiry(true)` cho mutation KV yêu cầu **Couchbase Server 7.0+**. Với server cũ hơn, phải đọc expiry hiện tại rồi truyền lại expiry tương đương bằng API được hỗ trợ, đồng thời xử lý conflict; không giả định `replace` sẽ giữ TTL.
+`preserveExpiry(true)` on KV mutations requires **Couchbase Server 7.0+**. On older servers, read the current expiry and pass it back using supported options while handling conflicts; never assume `replace` keeps TTL automatically.
 
-**Vì sao cần CAS?** Nếu một writer khác vừa cập nhật note, status hoặc expiry, một `replace` không CAS có thể ghi đè hoặc đặt lại deadline không được phép. `preserveExpiry` giải quyết **giữ thời hạn**, còn CAS giải quyết **ghi cạnh tranh**: chúng không thay thế nhau.
+**Why include CAS?** If another writer concurrently changed note, status, or expiry, a non-CAS `replace` can overwrite changes or carry over a forbidden deadline. `preserveExpiry` handles **retaining lifetime**, while CAS handles **concurrent writes**—neither replaces the other.
 
-### 9.4. Đôi khi “preserve expiry” lại là sai về nghiệp vụ
+### 9.4. Sometimes "Preserve Expiry" Is Business-Wrong
 
-Giả sử phiếu giữ kho ban đầu có TTL 15 phút, nhưng người dùng chuyển nó sang trạng thái `PAYMENT_DISPUTE` cần giữ 7 ngày để đối soát. Nếu chuyển trạng thái mà **vẫn preserve TTL 15 phút**, document có thể hết hạn trước khi hoàn tất nghiệp vụ.
+Suppose a stock reservation initially has a 15-minute TTL, then moves to `PAYMENT_DISPUTE`, which must be retained for 7 days for reconciliation. Transitioning state while **preserving the 15-minute TTL** will delete the record mid-dispute.
 
-Quyết định:
+Decisions:
 
-| Hành động | Chính sách expiry phù hợp |
+| Action | Appropriate expiry policy |
 | --- | --- |
-| Chỉnh note của temporary view | Giữ TTL cũ, nếu không muốn gia hạn |
-| Gia hạn session chủ động | Đặt TTL mới theo sliding session policy |
-| Session đã logout | Xóa/revoke ngay, không chờ TTL để chặn quyền |
-| Soft-delete Order cần giữ 30 ngày | **Không để TTL ngắn hơn retention**; thường giữ document cho purge job |
-| Reservation cần release stock khi deadline đến | Dùng `expiresAt` và worker/saga, không chỉ TTL |
-| Đặt legal hold lên hồ sơ | Bảo đảm policy storage không cho expiry tự xóa trước khi hold được giải quyết |
-| Dọn snapshot read model có thể tái tạo | Có thể đặt TTL rõ theo SLA cache/projection |
+| Editing a note on a temporary view | Preserve existing TTL if no extension is desired |
+| Explicitly extending a session | Set a fresh TTL per sliding-session policy |
+| Logged-out session | Delete/revoke immediately; never wait for TTL to cut access |
+| Soft-deleted Order kept 30 days | **Never set TTL shorter than retention**; usually keep until purge job |
+| Reservation needing stock release on deadline | Track `expiresAt` with worker/saga, not TTL alone |
+| Placing a legal hold on a record | Ensure storage policy prevents expiry before hold resolves |
+| Purging rebuildable read-model snapshots | Set explicit TTL aligned with cache/projection SLA |
 
-**Retention policy thắng sự tiện lợi của SDK options.** `preserveExpiry=true` không phải một quy tắc chung; cần chọn giữ, gia hạn, rút ngắn hoặc xóa expiry theo lifecycle cụ thể.
+**Retention policy overrides SDK convenience options.** `preserveExpiry=true` is not a universal default; explicitly choose preserve, extend, shorten, or clear per lifecycle transition.
 
-### 9.5. Bucket và collection `maxExpiry`
+### 9.5. Bucket and Collection `maxExpiry`
 
-Ngoài document expiry, Couchbase cho phép cấu hình giới hạn expiry ở bucket/collection. Một collection có thể kế thừa cấu hình bucket; tính năng **không-expire** ở collection và cách diễn giải `maxExpiry` có điều kiện theo phiên bản server/SDK.
+Besides per-document expiry, Couchbase supports expiry limits at bucket/collection level. A collection can inherit bucket settings; **never-expire** collection flags and `maxExpiry` precedence vary across server/SDK versions.
 
-Trước khi lưu hồ sơ audit/legal hold, phải kiểm tra:
+Before storing audit or legal-hold records, verify:
 
-1. Bucket/collection có `maxExpiry` khiến document tự hết hạn không?
-2. `@Document(expiry=...)` có áp đặt TTL trên insert/save/update không?
-3. Adapter SDK có vô tình đặt `expiry(Duration.ZERO)` hoặc `preserveExpiry` sai policy?
-4. Những document đổi sang `LEGAL_HOLD` có còn TTL cũ sẽ xóa trước thời hạn không?
-5. Restore/migration có làm reset deadline không?
+1. Does bucket/collection `maxExpiry` cause documents to expire automatically?
+2. Does `@Document(expiry=...)` inject TTL on insert/save/update?
+3. Do SDK adapters accidentally pass `expiry(Duration.ZERO)` or misapply `preserveExpiry`?
+4. Do documents entering `LEGAL_HOLD` still carry an old TTL that will delete them early?
+5. Do restores or migrations reset deadlines?
 
-Không khẳng định rằng gán expiry = 0 ở một mutation luôn vượt qua chính sách `maxExpiry` của collection/bucket. Quy tắc hiệu lực phải được xác minh với **cấu hình cluster đang chạy**. Nếu cần dữ liệu không được hết hạn ngoài quyết định của ứng dụng, hãy chọn keyspace/collection phù hợp thay vì dựa vào một annotation cục bộ.
+Never assume passing `expiry = 0` in a mutation always overrides collection/bucket `maxExpiry`. Verify effective rules against your **running cluster configuration**. When records must never expire independently of application decisions, choose an appropriate keyspace/collection rather than relying solely on a local annotation.
 
-### 9.6. Spring Data annotation và câu hỏi “ghi lại có reset TTL?”
+### 9.6. Spring Data Annotations and "Does Saving Reset TTL?"
 
-`@Document(expiry = 900)` biểu diễn expiry tương đối theo mapping Spring Data. `@Document(expiryExpression = "...")` dùng Spring property resolution, không phải một hàm tự đọc `deletedAt` rồi tính `purgeAfter` tùy ý. Theo tài liệu Spring Data, giá trị expression có thể được tính lại khi gọi Template save/insert/update.
+`@Document(expiry = 900)` sets relative expiry via Spring Data mapping. `@Document(expiryExpression = "...")` uses Spring property resolution—not an arbitrary formula reading `deletedAt` to compute `purgeAfter`. Per Spring Data documentation, the expression value can be re-evaluated during Template save/insert/update calls.
 
-Điều đó có nghĩa một vòng `repository.save` có thể không giữ expiry theo cách developer nghĩ. Với dữ liệu có retention phức tạp, **test trực tiếp metadata expiry** sau insert, update, soft-delete, restore và backfill thay vì chỉ assert JSON body.
+That means a `repository.save` round-trip may not preserve expiry the way a developer expects. For data with strict retention, **test expiry metadata directly** after insert, update, soft-delete, restore, and backfill rather than checking only JSON fields.
 
-### 9.7. SQL++ UPDATE và giữ expiry
+### 9.7. SQL++ UPDATE and Preserving Expiry
 
-SQL++ mutation cũng có đặc điểm expiry riêng. Java SDK `QueryOptions.preserveExpiry(true)` cho các câu query sửa document được hỗ trợ từ **Couchbase Server 7.1+**. Nó **không** đồng nghĩa với `ReplaceOptions.preserveExpiry(true)` (yêu cầu server 7.0+) và không nên xem là một cờ toàn cục.
+SQL++ mutations also have specific expiry rules. Java SDK `QueryOptions.preserveExpiry(true)` for document-modifying queries requires **Couchbase Server 7.1+**. It is **not** the same flag as `ReplaceOptions.preserveExpiry(true)` (Server 7.0+) and should not be treated as a global toggle.
 
-Nếu một job dùng `UPDATE` SQL++ để đánh dấu `DELETED` hàng loạt, phải:
+If a job uses SQL++ `UPDATE` to mark `DELETED` in bulk, you must:
 
-- Xác định behavior expiry của câu SQL++ đó trên server version đã chọn.
-- Kiểm tra cách `QueryOptions.preserveExpiry` áp dụng, và durability/transaction nếu cần.
-- Tránh UPDATE không có CAS/business authorization với những document có thể đổi trạng thái đồng thời.
-- Ghi nhận dữ liệu nào đã được update; sử dụng job phân lô và cơ chế retry/idempotency.
+- Verify expiry behavior for that SQL++ statement on your target server version.
+- Check how `QueryOptions.preserveExpiry` applies, plus durability/transactions if needed.
+- Avoid CAS-less, authorization-less `UPDATE` statements on documents subject to concurrent state changes.
+- Track updated records using batched jobs and idempotent retries.
 
-Với aggregate có invariant phức tạp, **đọc + quyết định + KV replace CAS** thường rõ ràng và an toàn hơn một câu UPDATE diện rộng bỏ qua state machine.
+For aggregates with complex invariants, **read + validate + KV CAS replace** is usually clearer and safer than a sweeping `UPDATE` bypassing the state machine.
 
-## 10. TTL không thể thay thế workflow hết hạn nghiệp vụ
+## 10. TTL Cannot Replace Business Expiration Workflows
 
-Ví dụ `InventoryReservation` giữ `quantity=2`, thời hạn `expiresAt=12:00`. Nếu đến 12:00 Couchbase xóa reservation document theo TTL, **tồn kho không tự tăng lại**. Các hệ thống thanh toán/đối soát cũng không tự biết phải hủy lệnh giữ hàng.
+Suppose `InventoryReservation` holds `quantity=2` with `expiresAt=12:00`. If Couchbase TTL deletes the reservation document at 12:00, **inventory does not automatically increment**. Nor do payment or reconciliation systems automatically know the hold was cancelled.
 
-Quy trình thích hợp:
+Proper workflow:
 
 ```mermaid
 flowchart TD
@@ -841,14 +841,14 @@ flowchart TD
     CONFIRM["CONFIRMED"]
     EXPIRE["EXPIRING"]
     RELEASE["RELEASED"]
-    CLEAN["Cleanup sau retention"]
-    NEW -->|"Payment success trước T"| CONFIRM
-    NEW -->|"Worker phát hiện now >= T"| EXPIRE
-    EXPIRE -->|"ReleaseStock idempotent"| RELEASE
-    RELEASE -->|"TTL hoặc purge"| CLEAN
+    CLEAN["Cleanup after retention"]
+    NEW -->|"Payment succeeds before T"| CONFIRM
+    NEW -->|"Worker detects now >= T"| EXPIRE
+    EXPIRE -->|"Idempotent ReleaseStock"| RELEASE
+    RELEASE -->|"TTL or purge"| CLEAN
 ```
 
-Giả sử một reservation có `status=RESERVED` và `expires_at_ms`. Worker theo lịch có thể truy vấn các reservation đến hạn:
+Suppose a reservation has `status=RESERVED` and `expires_at_ms`. A scheduled worker queries due reservations:
 
 ```sql
 SELECT META(r).id AS documentId, r.tenant_id, r.expires_at_ms
@@ -859,26 +859,26 @@ ORDER BY r.expires_at_ms ASC
 LIMIT $batchSize;
 ```
 
-Mỗi item cần được **recheck bằng KV/CAS hoặc transaction** trước khi chuyển từ `RESERVED` sang `EXPIRED/RELEASING`. Nếu payment vừa xác nhận, worker không được release stock từ một snapshot SQL++ cũ. Ghi receipt/outbox `ReleaseStock` với command ID ổn định để thử lại sau crash, rồi mới dùng TTL để dọn document phụ trợ.
+Each item must be **rechecked via KV/CAS or transaction** before transitioning `RESERVED` → `EXPIRED/RELEASING`. If payment just confirmed, the worker must never release stock based on a stale SQL++ snapshot. Record a `ReleaseStock` receipt/outbox entry with a stable command ID for crash recovery, and use TTL only afterward to clean auxiliary records.
 
-**Không dựa hoàn toàn vào “expiry event” hoặc DCP change stream như một lịch hẹn tuyệt đối đúng giờ và exactly-once.** Streaming/CDC có thể được dùng để xây pipeline theo SLA, nhưng vẫn cần định nghĩa độ trễ, duplicate handling và reconciliation khi watcher dừng. TTL là cơ chế vòng đời của document, không phải một domain scheduler đáng tin cậy theo từng millisecond.
+**Do not rely solely on "expiry events" or DCP change streams as a millisecond-accurate, exactly-once scheduler.** Streaming/CDC can drive SLA-bounded pipelines, yet you still need lag budgets, deduplication, and reconciliation when watchers pause. TTL is document storage lifecycle, not a dependable millisecond domain timer.
 
-## 11. Thiết kế purge worker: chọn ứng viên bằng SQL++, xóa bằng CAS
+## 11. Designing Purge Workers: Find Candidates via SQL++, Delete via CAS
 
-Sau khi hết hạn lưu trữ, một background job có thể xóa vật lý document `DELETED`. Đây là **thao tác nguy hiểm và khó hoàn tác**, nên không được viết một câu SQL++ `DELETE WHERE deleted_at_ms < now` rồi chạy không kiểm soát trong production.
+Once retention ends, a background job can physically delete `DELETED` documents. This is a **destructive, hard-to-reverse operation**, so never run an unchecked `DELETE WHERE deleted_at_ms < now` in production.
 
-Điều kiện đủ để xóa một Order trong ví dụ:
+Sufficient conditions to purge an Order in our example:
 
 ```text
 state == DELETED
 AND legalHold == false
 AND purgeAfter != null
 AND purgeAfter <= now
-AND dữ liệu audit/archive bắt buộc đã được ghi và xác nhận
-AND không có operation/transaction cần giữ tài nguyên
+AND required audit/archive record is written and confirmed
+AND no active operation/transaction requires retaining the resource
 ```
 
-### 11.1. Dùng SQL++ để tìm ứng viên, không để quyết định cuối
+### 11.1. Use SQL++ to Find Candidates, Not to Make Final Decisions
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -892,7 +892,7 @@ ORDER BY o.purge_after_ms ASC, META(o).id ASC
 LIMIT $batchSize;
 ```
 
-Một index phục vụ truy vấn:
+Supporting index:
 
 ```sql
 CREATE INDEX ix_orders_purge_candidates
@@ -901,11 +901,11 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-**Tại sao không dùng `OFFSET` tăng dần?** Khi worker xóa tài liệu trong tập kết quả, `OFFSET` có thể làm bỏ sót các tài liệu đang dịch vị trí. Có thể liên tục lấy **batch đầu tiên** theo thứ tự và sau khi xử lý lại truy vấn, hoặc dùng cursor/keyset đúng theo sort keys và bảo đảm chống starvation. Mỗi batch cần checkpoint, rate-limit, retry và quan sát lỗi.
+**Why avoid advancing `OFFSET`?** As the worker deletes documents from the result set, increasing `OFFSET` skips over records shifting forward. Repeatedly fetch the **first batch** in sorted order after processing, or use proper keyset/cursor pagination aligned with sort keys and starvation guards. Every batch needs checkpointing, rate limiting, retries, and error observability.
 
-Index có thể chậm cập nhật: một query chọn bản ghi vì trạng thái trước đó không có nghĩa trạng thái ấy **vẫn đúng tại lúc purge**. Vì vậy query chỉ tạo danh sách ứng viên, còn KV/CAS xác minh lần cuối.
+Indexes can lag: a query selecting a candidate based on prior state does not mean that state **still holds at purge time**. Treat SQL++ purely as candidate discovery, and let KV/CAS perform final verification.
 
-### 11.2. Purge một document với điều kiện bất biến và CAS
+### 11.2. Purging a Document with Invariants and CAS
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -936,136 +936,136 @@ public boolean purgeIfEligible(
             return false;
         }
 
-        // Giả định retention workflow đã xác nhận audit/archive
-        // (nếu bắt buộc); check/commit đó phải đáng tin cậy.
+        // Assumes retention workflow already confirmed audit/archive
+        // (if mandatory); that check/commit must be trustworthy.
         orders.remove(documentId, removeOptions().cas(found.cas()));
         return true;
     } catch (DocumentNotFoundException alreadyGone) {
-        return false; // Purge lặp: document đã không còn.
+        return false; // Repeated purge: document is already gone.
     } catch (CasMismatchException changed) {
-        return false; // Restore/hold/update vừa xảy ra: recheck ở lượt sau.
+        return false; // Restore/hold/update just happened: recheck next pass.
     }
 }
 ```
 
-Đây là **mẫu đơn document**, không chứng minh rằng archive/outbox đã được commit. Hàm phải được gọi từ worker có **service identity được cấp quyền purge**, không phải HTTP API nhận một key tùy ý. `expectedTenantId` đến từ query/service context đáng tin cậy, không dùng một claim chưa được xác thực để vượt quyền.
+This is a **single-document pattern** and does not prove archives/outbox committed. It must be invoked by a worker holding a **privileged purge service identity**, never an HTTP endpoint accepting arbitrary keys. `expectedTenantId` comes from a trusted query/service context, not an unverified claim.
 
-**Race được CAS bảo vệ:** Nếu A đọc document đủ điều kiện với CAS V1, B đồng thời đặt `legal_hold=true` và ghi CAS V2, `remove(cas=V1)` thất bại. Tương tự nếu B restore thành `ACTIVE` trước khi remove. Nếu remove commit trước, lệnh restore phải phát hiện document không tồn tại.
+**Races prevented by CAS:** if worker A reads an eligible document with CAS V1 while B concurrently sets `legal_hold=true` and writes CAS V2, `remove(cas=V1)` fails. Same if B restores to `ACTIVE` before removal. If `remove` commits first, restore detects the document is missing.
 
-**Không tự retry khi CAS mismatch bằng `remove` không CAS**. Đọc lại, kiểm tra state/hold/deadline và quyết định. Một worker khác có thể đã xóa thành công; `DocumentNotFoundException` có thể là no-op hợp lệ theo policy.
+**Never retry a CAS mismatch using a CAS-less `remove`.** Re-read, inspect state/hold/deadline, and decide. Another worker may already have deleted it; `DocumentNotFoundException` can be a valid no-op per policy.
 
-### 11.3. Archive và outbox cần được xác nhận trước purge
+### 11.3. Confirm Archives and Outbox Before Purging
 
-Giả sử phải giữ bản chụp kiểm toán trước khi xóa:
+Suppose an audit snapshot must be retained before deletion:
 
 ```text
 Purge candidate
    → archive state = PENDING
-   → ghi archive + checksum + evidence theo policy
+   → write archive + checksum + evidence per policy
    → archive state = COMMITTED
    → recheck legal hold + retention + CAS
    → purge Order
-   → ghi/audit outcome
+   → record/audit outcome
 ```
 
-Nếu archive nằm trong **cùng cluster và transaction boundary**, có thể ghi archive/receipt/outbox rồi `ctx.remove(order)` trong một transaction Couchbase khi phù hợp. Nếu archive ở object storage/hệ thống ngoài, **không** coi một `@Transactional` trên Service là có khả năng rollback object storage; cần saga/reconciliation, manifest/checksum, idempotency và xác nhận archive được lưu bền vững trước purge.
+If the archive resides in **the same cluster and transaction boundary**, you can write archive/receipt/outbox and `ctx.remove(order)` in one Couchbase transaction where appropriate. If archives reside in external object storage, **never** expect `@Transactional` on the Service to roll back object storage; use sagas/reconciliation, manifests/checksums, idempotency, and confirmed durable archive writes prior to purging.
 
-Nếu phải phát event `OrderPurged`, không được `remove` rồi `publish` trực tiếp mà không có cơ chế phục hồi khi process chết giữa hai bước. Ghi outbox/tombstone/receipt có thể replay theo thiết kế; event ID ổn định và consumer idempotent. Sau purge, phải xác định có giữ **receipt tối thiểu** để chống tái tạo cùng order ID trong cửa sổ retry hay không.
+If purging must emit `OrderPurged`, never `remove` and directly `publish` without crash recovery. Write a replayable outbox/tombstone/receipt per design with stable event IDs and idempotent consumers. Post-purge, decide whether to retain a **minimal receipt** preventing same-ID recreation during retry windows.
 
-### 11.4. Legal hold có thể đến từ hệ thống khác
+### 11.4. Legal Holds Can Originate in Another System
 
-Ví dụ trên giả định `legal_hold` nằm **trong cùng Order document** nên CAS bảo vệ race với purge. Nếu legal hold thuộc một case-management service khác, phép đọc hold bên ngoài rồi KV remove **không tự nguyên tử**. Phải thiết kế một owner/gate/chuyển trạng thái có phối hợp, hoặc lưu một representation nhất quán trong cùng transaction boundary, để một yêu cầu hold hợp lệ không bị bỏ qua khi purge đang chạy.
+The examples above assume `legal_hold` lives **inside the Order document**, so CAS guards races against purge. If legal holds live in a separate case-management service, reading an external hold and calling KV `remove` **is not atomic**. Coordinate through a shared owner/gate/state transition or store a consistent representation inside the transaction boundary so a valid hold cannot be ignored mid-purge.
 
-Không áp dụng “khi query không thấy legal hold thì chắc chắn không có” nếu dữ liệu hold được đồng bộ bất đồng bộ. Đây là vấn đề pháp lý/vận hành, không chỉ tối ưu SQL++.
+Never assume "query saw no legal hold, so none exists" when hold state syncs asynchronously. That is a legal and operational hazard, not just a SQL++ tuning detail.
 
-### 11.5. Purge không đồng nghĩa mọi bản sao trong hệ thống đã biến mất
+### 11.5. Purging Does Not Erase Every Copy Across the System
 
-Xóa một document khỏi collection không tự xóa tức thì mọi bản sao trong backup, log, search index, cache, export, downstream analytics hay replica cross-datacenter. Với yêu cầu xóa dữ liệu cá nhân, phải có **chính sách xóa/retention đầu cuối**:
+Removing a document from a collection does not instantly erase backups, logs, search indexes, caches, exports, downstream analytics, or cross-datacenter replicas. Personal-data erasure requests require an **end-to-end deletion/retention policy**:
 
-- Phân loại nguồn dữ liệu, cache, projection, backup/restore và outbox.
-- Xác định thời hạn/điều kiện xóa ở từng hệ thống.
-- Ghi nhận dấu vết thực thi và kết quả, không tiết lộ PII trong audit.
-- Không chỉ sử dụng soft-delete flag như bằng chứng đã đáp ứng yêu cầu xóa dữ liệu vĩnh viễn.
+- Inventory all data stores, caches, projections, backups/restores, and outboxes.
+- Define erasure deadlines and conditions per system.
+- Record execution trails and outcomes without leaking PII in audits.
+- Never present a soft-delete flag as proof of permanent data erasure.
 
-Với backup có retention theo batch, quy trình xử lý deletion request và restore phải phù hợp nghĩa vụ áp dụng tại tổ chức; không khẳng định KV purge đã hoàn tất nghĩa vụ pháp lý.
+For batch-retained backups, deletion and restore workflows must satisfy organizational compliance obligations; never claim KV purge alone fulfills every legal erasure requirement.
 
-## 12. Soft delete, hard delete và ID/tombstone
+## 12. Soft Delete, Hard Delete, and IDs/Tombstones
 
-Một Order đã soft-delete thường giữ document key cho đến khi purge. Khi đã purge, key có thể được dùng lại nếu writer cho phép `insert` với ID đó. Đây là **nguy cơ ABA/recreate**:
+A soft-deleted Order usually retains its document key until purged. Once purged, a writer allowing `insert` with that ID could reuse the key—creating an **ABA / recreate hazard**:
 
 ```text
-T0: document key X thuộc Order A
-T1: A soft-delete và purge X
-T2: một lệnh mới tạo Order B với cùng key X
-T3: một retry DELETE cũ của A đến và xóa X của B
+T0: document key X belongs to Order A
+T1: A is soft-deleted and purged at X
+T2: a new command creates Order B using the same key X
+T3: a stale DELETE retry for A arrives and deletes B's key X
 ```
 
-Giải pháp:
+Solutions:
 
-1. Không dùng lại resource ID trong phạm vi được cam kết; sử dụng UUID/command ID ổn định.
-2. Với API delete có `If-Match`, gắn precondition vào **thế hệ tài nguyên** thay vì xóa bất kỳ document cùng ID.
-3. Giữ tombstone/receipt theo `deleteCommandId` đủ lâu để phân biệt retry cũ.
-4. Nếu cần chống tạo lại lâu dài, dùng registry/unique guard theo key nghiệp vụ với lifecycle riêng.
-5. Cleanup worker phải recheck owner/generation và CAS, không chỉ key.
+1. Never reuse resource IDs within promised windows; use UUIDs or stable command IDs.
+2. For `If-Match` delete APIs, bind preconditions to the **resource generation** rather than deleting any document at that ID.
+3. Retain tombstones/receipts keyed by `deleteCommandId` long enough to recognize stale retries.
+4. For long-term recreation blocks, maintain a registry/unique guard keyed by business identity with its own lifecycle.
+5. Cleanup workers must recheck owner/generation and CAS, not just the key.
 
-### 12.1. Tombstone và soft-deleted entity không bắt buộc là một
+### 12.1. Tombstones and Soft-Deleted Entities Do Not Have to Be Identical
 
-| Representation | Chứa gì? | Khi nên dùng |
+| Representation | Contents | When to use |
 | --- | --- | --- |
-| Soft-deleted Order | Các field nghiệp vụ + metadata xóa | Cần restore, điều tra hoặc lưu theo retention |
-| Tombstone riêng | ID, generation, thời điểm xóa, receipt tối thiểu | Cần chống tái sử dụng ID sau khi Order đã purge |
-| Command receipt | Operation + idempotency key/fingerprint + outcome | Cần replay cùng lệnh |
-| Outbox event | `OrderDeleted`/`OrderPurged` + eventId | Downstream sync/idempotent processing |
+| Soft-deleted Order | Business fields + deletion metadata | Needed for restore, investigation, or retention period |
+| Separate tombstone | ID, generation, deletion timestamp, minimal receipt | Prevent ID reuse after Order is purged |
+| Command receipt | Operation + idempotency key/fingerprint + outcome | Replay exact command outcomes |
+| Outbox event | `OrderDeleted`/`OrderPurged` + eventId | Downstream sync and idempotent processing |
 
-Không giữ toàn bộ PII trong tombstone nếu chỉ cần một dấu nhận dạng không thể đảo ngược và policy cho phép. Ngược lại, một tombstone bị TTL quá sớm sẽ không bảo vệ retry đến muộn sau cửa sổ đó.
+Avoid keeping full PII inside tombstones when an irreversible identifier suffices under policy. Conversely, a tombstone whose TTL expires too early fails to guard against late retries arriving after that window.
 
-### 12.2. Restore phải xét lại uniqueness
+### 12.2. Restores Must Re-Check Uniqueness
 
-Ví dụ email hoặc SKU trước khi xóa đã được giải phóng và **người khác claim lại**. Restore document cũ với cùng email/SKU mà không claim unique guard sẽ phá ràng buộc duy nhất. Với hệ thống dùng unique guard, transaction restore phải claim lại các key cần thiết hoặc từ chối restore; không chỉ đổi `lifecycle_state="ACTIVE"`.
+Suppose a deleted user's email or SKU was released and **claimed by someone else**. Restoring the old document with the same email/SKU without reclaiming unique guards breaks uniqueness. In guard-based systems, the restore transaction must reclaim required guards or reject the restore—never just flip `lifecycle_state="ACTIVE"`.
 
-### 12.3. Delete theo key không cần secondary index, nhưng vẫn cần authorization
+### 12.3. Key-Based Deletes Need No Secondary Index, Yet Still Need Authorization
 
-`repository.findById`/SDK `collection.get` dùng exact key, thường không cần GSI. Nhưng hiểu key không đồng nghĩa có quyền xóa: application phải xác minh tenant, ownership và business status **trước** mutation. Không cung cấp một endpoint `DELETE /admin/orders/{rawKey}` mà bỏ kiểm tra actor/chính sách vì tin key đã được tạo từ tenant.
+`repository.findById` / SDK `collection.get` look up exact keys without needing GSIs. Knowing a key, however, never grants delete permission: the application must verify tenant, ownership, and business state **before** mutating. Never expose a `DELETE /admin/orders/{rawKey}` endpoint skipping actor/policy checks simply because keys embed tenant IDs.
 
-## 13. Migration dữ liệu cũ và diễn giải giá trị `NULL`/`MISSING`
+## 13. Migrating Legacy Data and Interpreting `NULL`/`MISSING`
 
-Một hệ thống cũ có thể chứa:
+A legacy system might contain:
 
 ```json
 {"tenant_id":"store-01","business_status":"PAID"}
 ```
 
-Trong khi schema mới luôn có `lifecycle_state`. Nếu deploy query chỉ lọc `ACTIVE`, document cũ có thể **biến mất khỏi UI**; nếu tạm cho mọi giá trị `MISSING` là `ACTIVE`, những tài liệu đã xóa bằng cơ chế cũ có thể **hiện trở lại**.
+while the new schema always populates `lifecycle_state`. Deploying queries filtering strictly for `ACTIVE` can make old records **vanish from the UI**; blindly treating every `MISSING` field as `ACTIVE` can make **legacy deleted records reappear**.
 
-### 13.1. Quy trình expand → migrate → contract
+### 13.1. Expand → Migrate → Contract
 
-| Bước | Hành động | Kiểm chứng |
+| Step | Action | Verification |
 | --- | --- | --- |
-| **1. Khảo sát** | Phân loại document theo schema, field legacy, status, expiry | Biết nguồn dữ liệu thiếu/mâu thuẫn |
-| **2. Expand reader** | Thêm decoder hiểu cả legacy và schema mới theo policy được xác minh | Không hiện bản ghi từng bị xóa |
-| **3. Writer mới** | Tạo document mới luôn có lifecycle/audit fields | Không sinh thêm tài liệu nhập nhằng |
-| **4. Backfill** | Chuyển state bằng CAS/transaction, không ghi đè update mới | Tỷ lệ lỗi/unknown có metrics |
-| **5. Index cutover** | Tạo index/EXPLAIN cho predicate mới, chuyển API/worker | Đúng content/count và hiệu năng |
-| **6. Cleanup** | Ngừng fallback và xóa logic cũ khi toàn bộ writer đã nâng cấp | Không còn data legacy cần đọc |
+| **1. Audit** | Classify documents by schema, legacy flags, statuses, and expiry | Know all missing/conflicting sources |
+| **2. Expand reader** | Add decoder handling both legacy and new schemas per verified policy | Zero previously deleted records reappear |
+| **3. New writer** | Always populate lifecycle/audit fields on new writes | Zero new ambiguous documents produced |
+| **4. Backfill** | Migrate states with CAS/transactions without clobbering concurrent updates | Error/unknown rates tracked via metrics |
+| **5. Index cutover** | Create indexes/`EXPLAIN` for new predicates; switch APIs/workers | Accurate content/counts and latency |
+| **6. Cleanup** | Remove fallbacks and legacy branches once all writers upgrade | Zero legacy documents left unread |
 
-Không backfill theo kiểu `UPDATE ... SET lifecycle_state="ACTIVE"` cho **mọi** document thiếu state nếu dữ liệu cũ có riêng `deleted=true` hoặc `deleted_at`. Phải xây mapping có kiểm chứng theo từng phiên bản và đưa dữ liệu hỏng vào quarantine.
+Never backfill blindly via `UPDATE ... SET lifecycle_state="ACTIVE"` for **all** documents missing state if old records carry `deleted=true` or `deleted_at`. Build version-verified mappings and quarantine corrupted records.
 
-### 13.2. CAS khi backfill
+### 13.2. CAS During Backfill
 
-Giả sử job đọc document legacy lúc 01:00, người dùng xóa mềm lúc 01:01, job ghi bản copy cũ lúc 01:02. Nếu job `upsert` vô điều kiện, nó có thể **phục hồi bản đã xóa**. Dùng CAS/transaction:
+Suppose a job reads a legacy document at 01:00, a user soft-deletes it at 01:01, and the job writes its stale copy at 01:02. An unconditional `upsert` **resurrects the deleted record**. Use CAS/transactions:
 
 ```text
 GET document (CAS V1)
 derive lifecycle from verified legacy fields
 REPLACE document IF CAS == V1
-  CAS mismatch -> reload, inspect current state, retry bounded
+  CAS mismatch -> reload, inspect current state, bounded retry
 ```
 
-Nếu document đang có TTL, migration còn phải xác minh **giữ hay thay expiry** theo policy. Không chỉ so JSON trước/sau; kiểm tra cả metadata expiry bằng SDK.
+If documents carry TTLs, migrations must also specify **preserving vs. resetting expiry** per policy. Do not compare only JSON bodies before/after—inspect expiry metadata via the SDK.
 
-### 13.3. Không dùng `COALESCE` tùy ý thay cho policy
+### 13.3. Never Use Arbitrary `COALESCE` Instead of Explicit Policy
 
-Một compatibility SQL++ có thể dùng:
+A compatibility SQL++ expression might read:
 
 ```sql
 CASE
@@ -1077,11 +1077,11 @@ CASE
 END
 ```
 
-Đây chỉ là **ví dụ khi schema v1 thực sự có cờ legacy được kiểm chứng**, không phải một hàm áp dụng cho mọi document. Trường `legacy_deleted` vắng/null cần policy riêng; đừng biến unknown thành ACTIVE. Sau migration, ưu tiên predicate `lifecycle_state` đơn giản để index và code dễ bảo trì.
+This is **only an example when schema v1 genuinely has a verified legacy flag**, not a universal snippet for every document. Absent/null `legacy_deleted` needs its own policy; never turn unknown into `ACTIVE`. Post-migration, favor simple `lifecycle_state` predicates for maintainable indexes and code.
 
-## 14. Reactive: lifecycle vẫn vậy, publisher và retry thay đổi
+## 14. Reactive: Lifecycle Stays the Same; Publishers and Retries Change
 
-Trong ứng dụng WebFlux, có thể dùng `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate` hoặc `cluster.reactive()`. Đổi từ `OrderRepository` sang reactive repository **không tự làm việc lọc soft delete hay CAS an toàn hơn**; mọi predicate, authorization và state transition vẫn phải được thực thi.
+In WebFlux apps, you can use `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate`, or `cluster.reactive()`. Switching from `OrderRepository` to a reactive repository **does not make soft-delete filtering or CAS automatically safe**; every predicate, authorization check, and state transition still applies.
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -1091,7 +1091,7 @@ public interface ReactiveOrderRepository
 }
 ```
 
-### 14.1. Reactive soft delete bằng `Mono.defer`
+### 14.1. Reactive Soft Delete with `Mono.defer`
 
 ```java
 import java.time.Clock;
@@ -1105,7 +1105,7 @@ public Mono<DeleteOutcome> deleteReactive(
         SoftDeleteOrderCommand command,
         Clock clock) {
 
-    // Identity và command đã được validate/authorize ở tầng ngoài.
+    // Identity and command were already validated/authorized upstream.
     final long requestedAt = clock.millis();
     final long deadline = Math.addExact(
             requestedAt, Duration.ofDays(30).toMillis());
@@ -1127,7 +1127,7 @@ public Mono<DeleteOutcome> deleteReactive(
                 }
                 if (!"ACTIVE".equals(doc.getLifecycleState())) {
                     return Mono.error(
-                            new IllegalStateException("Lệnh không hợp lệ"));
+                            new IllegalStateException("Invalid command"));
                 }
 
                 doc.setLifecycleState("DELETED");
@@ -1146,13 +1146,13 @@ public Mono<DeleteOutcome> deleteReactive(
 }
 ```
 
-Đây là **mẫu cấu trúc**: authorization theo principal/order và domain invariant **phải được thực thi trước mutation** (một policy reactive có thể được compose vào `Mono`). Không dùng `command.actorId()` như bằng chứng quyền chỉ vì có chuỗi trong DTO. `Mono.defer` giúp **đọc mới document khi subscription lại/retry CAS**; `requestedAt` cố định theo một lời gọi command, không được tính lại ở mỗi attempt để làm đổi deadline.
+This is a **structural pattern**: principal/order authorization and domain invariants **must execute before mutation** (a reactive policy check can compose into `Mono`). Never treat `command.actorId()` as authorization proof merely because the DTO carries a string. `Mono.defer` ensures **fresh document reads on re-subscription/CAS retry**; `requestedAt` is fixed once per command invocation rather than recomputed on retries and shifting deadlines.
 
-**Giới hạn:** mã không phát event; nếu cần audit/outbox, dùng mutation một-document có embedded intent hoặc reactive transaction được SDK/Spring Data hỗ trợ, không gọi broker/email từ `flatMap` có thể chạy lại. `Retry.backoff` chỉ thử lại `OptimisticLockingFailureException` giới hạn số lần; lỗi phân quyền, status không hợp lệ và document không tồn tại không được tự retry.
+**Limitations:** this snippet emits no events; for audit/outbox needs, use a single-document embedded intent or a reactive transaction supported by your SDK/Spring Data version—never call brokers or email from retryable `flatMap` steps. `Retry.backoff` retries only `OptimisticLockingFailureException` a bounded number of times; authorization errors, invalid statuses, and missing documents must not retry.
 
-### 14.2. Reactive truy vấn tập hiệu lực
+### 14.2. Reactive Effective-Set Queries
 
-Một đường tìm kiếm reactive nên tạo **Query/parameters mới cho từng subscription**, nhận tenant đáng tin cậy và mốc thời gian đã snapshot, rồi trả `Flux<OrderSummary>`/ `Mono<PageModel>` được map tường minh.
+A reactive search path should build **fresh `Query`/parameters per subscription**, accept a trusted tenant and snapshotted timestamp, and emit explicitly mapped `Flux<OrderSummary>` / `Mono<PageModel>`.
 
 ```text
 Reactive HTTP Controller
@@ -1160,41 +1160,41 @@ Reactive HTTP Controller
   -> ReactiveOrderSearchAdapter
   -> ReactiveCouchbaseTemplate / reactive SDK SQL++
   -> WHERE tenant AND ACTIVE AND validUntil policy
-  -> mapping OrderSummaryResponse
+  -> map OrderSummaryResponse
 ```
 
-Không viết `Mono.just(blockingTemplate.findByQuery(...).all())`: lời gọi blocking đã xảy ra trước khi tạo publisher. Không dùng `.block()` trong request path. Với `StepVerifier`, kiểm tra emission, error và việc callback thật sự được subscribe, nhưng **integration test với Couchbase** mới chứng minh query/index/expiry.
+Never write `Mono.just(blockingTemplate.findByQuery(...).all())`: the blocking call runs before the publisher is even created. Never call `.block()` on request paths. With `StepVerifier`, verify emissions, errors, and deferred subscriptions, while relying on **Couchbase integration tests** to verify actual queries, indexes, and expiry.
 
-### 14.3. Retry sau timeout không đồng nghĩa retry sau CAS conflict
+### 14.3. Timeout Retries Differ from CAS Conflict Retries
 
-Một retry `Mono` sau lỗi transport hoặc transaction ambiguous có thể thực hiện lại command đã commit. Nếu command chỉ ghi `DELETED` bằng CAS và lưu `deleteCommandId`, nó có thể nhận diện trạng thái sau retry; nếu kèm side effects nhiều document, cần receipt/outbox và reconciliation.
+Retrying a `Mono` after transport errors or ambiguous transactions can re-run an already-committed command. When a command writes only `DELETED` with CAS and `deleteCommandId`, retries can recognize the prior write; when multi-document side effects exist, add receipts/outbox and reconciliation.
 
-**Không viết `publisher.retry()` vô hạn** cho đường xóa có external side effects. Định nghĩa loại lỗi retryable, idempotency key, số lần thử, backoff và đường xử lý `UNKNOWN` rõ ràng.
+**Never write unbounded `publisher.retry()`** on delete paths with external side effects. Define retryable error classes, idempotency keys, attempt limits, backoff, and explicit `UNKNOWN` handling.
 
-## 15. Kiểm thử: policy hiệu lực, CAS, TTL và purge phải được chứng minh riêng
+## 15. Testing: Effective Policy, CAS, TTL, and Purge Must Each Be Proven
 
-Một unit test `deleted=true` không chứng minh data không bị trả bởi một query khác, cũng không chứng minh expiry metadata được giữ trên server. Cần nhiều lớp test độc lập.
+A unit test checking `deleted=true` does not prove other queries omit deleted records or that server expiry metadata stayed intact. Multiple independent test layers are needed.
 
-### 15.1. Ma trận fixture cho truy vấn “còn hiệu lực”
+### 15.1. Fixture Matrix for "Effective" Queries
 
-Giả sử `nowMillis=10000`, tất cả bản ghi có tổng tiền khác nhau nhưng cùng tenant trừ khi ghi chú:
+Assume `nowMillis=10000`, all records have distinct totals and share the same tenant unless noted:
 
 | ID | Tenant | Lifecycle | deletedAt | validUntil | Expected GET effective |
 | --- | --- | --- | --- | --- | --- |
-| A | store-IT | ACTIVE | null | null | **Có** |
-| B | store-IT | ACTIVE | null | 12000 | **Có** |
-| C | store-IT | ACTIVE | null | 10000 | Không (đúng biên) |
-| D | store-IT | ACTIVE | null | 9000 | Không |
-| E | store-IT | DELETED | 8000 | null | Không |
-| F | other-IT | ACTIVE | null | null | Không |
-| G | store-IT | ACTIVE | **8000** | null | Không, invariant hỏng |
-| H | store-IT | **MISSING** | MISSING | null | Không cho schema mới; legacy policy riêng |
-| I | store-IT | ACTIVE | **MISSING** | **MISSING** | Có nếu mapping hiện hành cho phép |
-| J | store-IT | ACTIVE | null | **0** | Không |
+| A | store-IT | ACTIVE | null | null | **Yes** |
+| B | store-IT | ACTIVE | null | 12000 | **Yes** |
+| C | store-IT | ACTIVE | null | 10000 | No (exact boundary) |
+| D | store-IT | ACTIVE | null | 9000 | No |
+| E | store-IT | DELETED | 8000 | null | No |
+| F | other-IT | ACTIVE | null | null | No |
+| G | store-IT | ACTIVE | **8000** | null | No, broken invariant |
+| H | store-IT | **MISSING** | MISSING | null | No for new schema; separate legacy policy |
+| I | store-IT | ACTIVE | **MISSING** | **MISSING** | Yes if current mapping permits |
+| J | store-IT | ACTIVE | null | **0** | No |
 
-Assertions phải kiểm tra **tập ID chính xác**, thứ tự, `totalElements` và quyền tenant. Nếu chỉ assert số bản ghi, query có thể vừa bỏ một Order hợp lệ vừa lộ một Order đã xóa mà tổng vẫn bằng nhau.
+Assertions must check **the exact set of IDs**, ordering, `totalElements`, and tenant isolation. Asserting count alone lets a query drop one valid Order while leaking one deleted Order and still report the same total.
 
-### 15.2. Unit test ranh giới thời gian
+### 15.2. Time-Boundary Unit Test
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1214,7 +1214,7 @@ void boundaryAtValidUntilIsAlreadyExpired() {
 }
 ```
 
-`isEffective(state,deletedAt,validUntil,now)` là **hàm thuần do bài tập đề xuất** theo định nghĩa mục 5; implement có thể là:
+`isEffective(state, deletedAt, validUntil, now)` is a **pure helper function suggested by this exercise** following section 5's definition; a possible implementation:
 
 ```java
 static boolean isEffective(
@@ -1225,9 +1225,9 @@ static boolean isEffective(
 }
 ```
 
-Đặt test method trong một JUnit class, sử dụng `Clock.fixed` cho use case tạo thời điểm xóa/hạn purge. Unit test không xác minh `MISSING` khác `NULL` vì chúng có thể cùng thành Java null sau mapping; cần raw JSON/SQL++ integration test để chứng minh semantics.
+Place the test method inside a JUnit class using `Clock.fixed` for deletion and purge-deadline use cases. Unit tests do not distinguish `MISSING` from `NULL` because both may map to Java `null`; run raw JSON/SQL++ integration tests to verify those semantics.
 
-### 15.3. Integration test CAS trên hai bản sao
+### 15.3. CAS Integration Test on Two Copies
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -1245,9 +1245,9 @@ assertThatThrownBy(() -> repository.save(second))
         .isInstanceOf(OptimisticLockingFailureException.class);
 ```
 
-Đây là một **đoạn nằm trong integration test có fixture và repository thực**. Assertion chứng minh CAS/optimistic locking bảo vệ cập nhật cạnh tranh. Test lệnh xóa mềm đầy đủ còn phải kiểm tra actor/tenant và command ID; không để workflow khác cập nhật `businessStatus` sau khi lifecycle đã bị khóa.
+This snippet belongs **inside an integration test with real fixtures and repository**. It proves CAS/optimistic locking guards concurrent writes. Full soft-delete tests must also verify actor/tenant and command IDs, preventing another workflow from updating `businessStatus` once the lifecycle locks.
 
-### 15.4. Test TTL metadata, không chỉ JSON body
+### 15.4. Testing TTL Metadata, Not Just JSON Bodies
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1270,30 +1270,30 @@ var after = collection.get(
 assertThat(after.expiryTime()).isEqualTo(savedExpiry);
 ```
 
-Chạy test này với **server hỗ trợ `preserveExpiry` (7.0+)** và một document có TTL đủ xa để không hết hạn giữa test; expiry precision có thể bị làm tròn theo giây, nên so theo contract của API. Với server cũ, test phương án đọc và đặt lại expiry thay thế. Test thêm mutation **không preserve** để biết hành vi thực tế trên bucket/collection đang chạy.
+Run this test on a **server supporting `preserveExpiry` (7.0+)** with a TTL long enough not to expire mid-test; expiry precision can round to seconds, so assert per API contract. On older servers, test the read-and-reapply expiry fallback. Also test a **non-preserving** mutation to observe real behavior on your bucket/collection.
 
-### 15.5. Test purge và legal hold với race
+### 15.5. Testing Purge and Legal Hold Under Races
 
-Các test quan trọng:
+Key test cases:
 
-1. `DELETED`, `purgeAfter < now`, `legalHold=false` → worker xóa document.
-2. `DELETED`, `purgeAfter > now` → worker không xóa.
-3. `DELETED`, `legalHold=true` → không xóa dù đã đến hạn.
-4. `legalHold=null` hoặc `MISSING` → **fail closed**, không purge.
-5. Worker đọc CAS V1, rồi Service restore/hold ghi V2 → remove(CAS V1) phải conflict.
-6. Hai worker cùng chọn một key → một lần purge thành công; lần kia là no-op hoặc conflict.
-7. Đã purge → DELETE retry theo policy không xóa nhầm tài nguyên thế hệ mới.
-8. Archive chưa confirm → không purge nếu chính sách yêu cầu archive.
-9. Outbox publish fail sau commit → event còn để retry, không bị mất.
-10. SQL++ index chậm phản ánh trạng thái mới → KV recheck vẫn ngăn xóa nhầm.
+1. `DELETED`, `purgeAfter < now`, `legalHold=false` → worker removes document.
+2. `DELETED`, `purgeAfter > now` → worker leaves document untouched.
+3. `DELETED`, `legalHold=true` → never removed even past deadline.
+4. `legalHold=null` or `MISSING` → **fail closed**, do not purge.
+5. Worker reads CAS V1, then Service restores or sets hold at V2 → `remove(CAS V1)` conflicts.
+6. Two workers pick the same key → one purge succeeds; the other is a no-op or conflict.
+7. Already purged → DELETE retry per policy never accidentally deletes a new resource generation.
+8. Archive unconfirmed → do not purge if policy requires archival.
+9. Outbox publish fails post-commit → event stays queued for retry without loss.
+10. Lagging SQL++ index → KV recheck still prevents erroneous deletion.
 
-### 15.6. Test expiry theo thời gian không nên chờ “đúng một giây”
+### 15.6. Time-Based Expiry Tests Should Not Expect "Exact Second" Precision
 
-Đối với `validUntil` **thuần nghiệp vụ**, inject Clock để chạy test không sleep. Với Couchbase TTL thực, dùng bounded polling có timeout hợp lý để xác minh KV đã trả not found sau expiry và kiểm tra metadata trước khi hết hạn; không khẳng định cleanup vật lý và mọi downstream index/replica cập nhật cùng một millisecond.
+For **purely business `validUntil`**, inject `Clock` for sleep-free deterministic tests. For real Couchbase TTLs, use bounded polling with a sensible timeout to confirm KV returns not-found after expiry and check metadata beforehand; never assert that physical cleanup and every downstream index/replica update within the exact same millisecond.
 
-Trong test chung, đặt tenant/ID prefix riêng; cleanup đúng document ID ở `@AfterEach`. Không chạy `DELETE FROM orders` không filter trên collection dùng chung.
+In shared test suites, isolate test tenants/ID prefixes and delete exact document IDs in `@AfterEach`. Never run unfiltered `DELETE FROM orders` on a shared collection.
 
-### 15.7. Test migration legacy
+### 15.7. Testing Legacy Migration
 
 Seed raw JSON:
 
@@ -1309,44 +1309,44 @@ Seed raw JSON:
 {"tenant_id":"store-IT","lifecycle_state":"ACTIVE","schema_version":2}
 ```
 
-Xác minh compatibility reader/decoder theo policy, backfill CAS không ghi đè lệnh soft-delete đồng thời, và sau migration query mới chỉ trả bản ghi còn hiệu lực. Nếu SDK seed document thiếu `_class` còn Spring Data query có type discriminator, phải kiểm tra **cùng cấu hình entity mapping** để không nhầm lỗi type filter với lỗi lifecycle.
+Verify compatibility readers/decoders per policy, confirm CAS backfills never overwrite concurrent soft deletes, and ensure post-migration queries return only effective records. When SDK-seeded documents omit `_class` while Spring Data queries expect a type discriminator, test with **matching entity-mapping configuration** so type-filter issues aren't mistaken for lifecycle bugs.
 
-## 16. Những anti-pattern dễ đưa dữ liệu đã xóa trở lại hệ thống
+## 16. Anti-Patterns That Leak Deleted Data Back Into the System
 
-### 16.1. Dùng `deleteById` khi yêu cầu soft delete
+### 16.1. Calling `deleteById` When Soft Delete Is Required
 
 ```java
-// KHÔNG ĐÚNG nếu domain cần giữ trạng thái/audit/restore.
+// INCORRECT if the domain requires retaining state, audits, or restore.
 repository.deleteById(documentId);
 ```
 
-`deleteById` là thao tác xóa vật lý theo hợp đồng repository. Nó không tự đặt `deletedAt`, `purgeAfter`, không tự xuất outbox event và không tạo cơ chế restore. Hãy đặt một method/application command `softDelete` với transition, authorization, CAS và retention metadata.
+`deleteById` performs a physical delete per repository contract. It does not set `deletedAt`, `purgeAfter`, emit outbox events, or support restoration. Define an explicit `softDelete` method/application command with state transitions, authorization, CAS, and retention metadata.
 
-### 16.2. Trả thẳng `findAll()` hoặc entity ra Controller
+### 16.2. Returning `findAll()` or Raw Entities from Controllers
 
 ```java
-// KHÔNG LÀM: dữ liệu đã soft-delete có thể xuất hiện.
+// DO NOT DO THIS: soft-deleted records can leak out.
 @GetMapping("/orders")
 public Iterable<OrderDocument> list() {
     return repository.findAll();
 }
 ```
 
-Thay bằng một read adapter chuyên `findEffective`, trả DTO allowlist và kiểm tra tenant/quyền. Tạo hai đường đọc **có tên rõ ràng**: `listCurrentOrders` và `listDeletedOrdersForAudit` với quyền khác nhau.
+Replace with a read adapter exposing `findEffective`, returning allowlisted DTOs and enforcing tenant/permissions. Define **clearly named read paths**: `listCurrentOrders` and `listDeletedOrdersForAudit` with separate authorization.
 
-### 16.3. Query `WHERE deleted != TRUE` trên dữ liệu legacy
+### 16.3. Querying `WHERE deleted != TRUE` on Legacy Data
 
-SQL++ xử lý `NULL`/`MISSING` theo logic ba giá trị. `field != TRUE` không tự nhận tất cả field thiếu là `false`. Viết schema v2 có `lifecycle_state` rõ ràng, chạy migration, test cả raw JSON `MISSING` và `NULL`. Không dùng fallback “thiếu field = active” nếu chưa điều tra dữ liệu cũ.
+SQL++ evaluates `NULL`/`MISSING` using three-valued logic. `field != TRUE` does not automatically treat missing fields as `false`. Introduce an explicit v2 `lifecycle_state`, migrate data, and test both raw JSON `MISSING` and `NULL`. Never assume "missing field = active" without auditing legacy records.
 
-### 16.4. Viết `OR` khiến điều kiện tenant bị bypass
+### 16.4. Writing `OR` Clauses That Bypass Tenant Filters
 
 ```sql
--- SAI:
+-- WRONG:
 WHERE tenant_id = $tenantId AND lifecycle_state = "ACTIVE"
    OR valid_until_ms > $nowMillis
 ```
 
-Vế OR có thể trả dữ liệu ngoài tenant hoặc soft-deleted. Luôn nhóm:
+The `OR` branch can leak cross-tenant or soft-deleted records. Always group predicates:
 
 ```sql
 WHERE tenant_id = $tenantId
@@ -1356,188 +1356,188 @@ WHERE tenant_id = $tenantId
        OR valid_until_ms > $nowMillis)
 ```
 
-Nếu schema còn có `deleted_at_ms` và yêu cầu bất biến, bổ sung predicate đó giống mục 5.2.
+If the schema also tracks `deleted_at_ms` as an invariant, include that predicate as shown in section 5.2.
 
-### 16.5. `@Document(expiry=900)` cho dữ liệu cần audit 30 ngày
+### 16.5. Putting `@Document(expiry=900)` on Data Needing 30-Day Audit Retention
 
-Document có thể tự hết hạn trước khi retention workflow, outbox hoặc legal hold xử lý. Phân loại entity tạm với entity chính, kiểm tra cả bucket/collection `maxExpiry`, không mặc định annotation TTL tương đương “đến hạn gọi softDelete”.
+Documents can expire before retention workflows, outboxes, or legal holds finish. Keep temporary entities separate from core entities, verify bucket/collection `maxExpiry`, and never assume a TTL annotation equals "call softDelete at deadline."
 
-### 16.6. `preserveExpiry=true` trong mọi update
+### 16.6. Setting `preserveExpiry=true` on Every Update
 
-Giữ TTL 15 phút là đúng khi chỉ sửa note của temporary view, nhưng **sai** khi nghiệp vụ yêu cầu kéo dài lưu hồ sơ tranh chấp 7 ngày. Hãy quyết định giữ, gia hạn, rút ngắn hay bỏ expiry theo state machine, không áp dụng một option đồng loạt.
+Preserving a 15-minute TTL makes sense when editing a note on a temporary view, yet it is **wrong** when business rules require extending a payment dispute to 7 days. Decide whether to preserve, extend, shorten, or clear expiry per state transition instead of applying one flag everywhere.
 
-### 16.7. Soft-delete rồi tự động tăng tồn kho trong TTL callback tưởng tượng
+### 16.7. Soft-Deleting and Expecting Stock to Restore in a Mythical TTL Callback
 
-TTL là storage lifetime, không bảo đảm một domain event được xử lý đúng một lần tại deadline. Cần workflow reservation `RESERVED -> RELEASING -> RELEASED`, command/outbox idempotent và reconciliation.
+TTL governs storage lifetime, not guaranteed once-and-on-time domain event execution. Build an explicit `RESERVED -> RELEASING -> RELEASED` reservation workflow with idempotent commands/outbox and reconciliation.
 
-### 16.8. Xóa bằng query từ một snapshot index đã cũ
+### 16.8. Bulk-Deleting via SQL++ From a Stale Index Snapshot
 
 ```sql
--- Rủi ro nếu chạy hàng loạt, không recheck lifecycle/hold hiện hành.
+-- Risky if executed in bulk without rechecking current lifecycle/holds.
 DELETE FROM `shop`.`sales`.`orders`
 WHERE purge_after_ms <= $nowMillis;
 ```
 
-Câu trên còn thiếu trạng thái `DELETED`, `legal_hold=false`, điều kiện archive và bảo vệ race. Hãy dùng SQL++ tìm ứng viên theo batch, rồi **KV/CAS recheck** cho từng document; nếu cần nhiều document atomic, dùng transaction phù hợp.
+This omits `DELETED` status, `legal_hold=false`, archive checks, and race protection. Use SQL++ to fetch candidate batches, then **recheck via KV/CAS** per document; use transactions where multi-document atomicity is required.
 
-### 16.9. Dùng OFFSET tăng dần trong khi chính worker đang xóa
+### 16.9. Advancing `OFFSET` While the Worker Deletes Records
 
-Khi tập kết quả co lại, OFFSET có thể nhảy qua bản ghi chưa xử lý. Dùng batch đầu tiên lặp lại hoặc keyset/cursor đúng thứ tự, có checkpoint và cơ chế xử lý lỗi/stuck item.
+As the matching set shrinks, advancing `OFFSET` skips unprocessed records. Re-query the first batch repeatedly or use properly ordered keyset/cursor pagination with checkpoints and stuck-item handling.
 
-### 16.10. Restore chỉ bằng cách đặt `deleted=false`
+### 16.10. Restoring Simply by Setting `deleted=false`
 
-Restore có thể phá unique constraint, trạng thái thanh toán và audit; còn purge có thể đã chạy. Cần quyền, CAS, business invariant, re-claim unique key nếu đã release và workflow khôi phục từ archive nếu document không còn ở KV.
+Restores can violate unique constraints, payment state, and audits—or race with purges. Enforce authorization, CAS, business invariants, unique-key reclamation if released, and archive restoration workflows when documents are already gone from KV.
 
-### 16.11. Tin `REQUEST_PLUS` giải quyết mọi hệ quả soft delete
+### 16.11. Believing `REQUEST_PLUS` Solves Every Soft-Delete Side Effect
 
-`REQUEST_PLUS` phục vụ nhất quán của Query Service/secondary index; nó **không** đảm bảo email đã được gửi, cache ngoài đã invalidate, Elasticsearch đã nhận event hay archive hoàn thành. Những hệ thống này cần outbox, revision, lag metrics và reconciliation.
+`REQUEST_PLUS` synchronizes Query Service secondary indexes; it **does not** guarantee emails were sent, external caches invalidated, Elasticsearch processed events, or archives completed. Those systems require outboxes, revisions, lag metrics, and reconciliation.
 
-### 16.12. Không ghi lịch sử xóa vì “đã có `deletedAt`”
+### 16.12. Skipping Deletion History Because "`deletedAt` Already Exists"
 
-`deletedAt` chỉ cho biết trạng thái cuối trong document hiện hành. Nếu restore rồi xóa lại, thông tin xóa cũ có thể mất nếu các field bị ghi đè. Khi chính sách audit yêu cầu, lưu event history/receipt riêng có retention và quyền phù hợp, không dựa vào một timestamp mutable duy nhất.
+`deletedAt` reflects only the latest state in the current document. If a record is restored and deleted again, earlier deletion history is lost when fields are overwritten. When audits require it, record event history/receipts separately with proper retention and permissions rather than relying on one mutable timestamp.
 
-## 17. Checklist thiết kế và vận hành
+## 17. Design and Operations Checklist
 
-### 17.1. Domain và dữ liệu
+### 17.1. Domain and Data
 
-1. Có phân biệt rõ **cancellation**, soft delete, business expiry, purge và retention?
-2. Có định nghĩa một canonical lifecycle state với các invariant `deletedAt`/`purgeAfter`?
-3. `validUntil` dùng khoảng nửa mở `now < validUntil`; mốc biên được kiểm thử?
-4. `legalHold` được kiểm tra trước purge; thiếu/null hold có được coi là **không đủ điều kiện**?
-5. ID và unique guard/tombstone được giữ đủ lâu để chống ABA khi retry?
-6. Restore có kiểm tra business state, quyền, unique constraints và thời hạn grace?
+1. Are **cancellation**, soft delete, business expiry, purge, and retention clearly distinguished?
+2. Is a canonical lifecycle state defined alongside `deletedAt`/`purgeAfter` invariants?
+3. Does `validUntil` use half-open `[..., validUntil)` (`now < validUntil`), with boundary tests?
+4. Is `legalHold` verified prior to purge, with missing/null holds **failing closed**?
+5. Are IDs and unique guards/tombstones retained long enough to prevent ABA on retries?
+6. Does restore validate business state, permissions, unique constraints, and grace windows?
 
-### 17.2. API và quyền truy cập
+### 17.2. API and Access Control
 
-1. GET theo key có áp dụng **tenant + resource ownership + lifecycle + validUntil**?
-2. List/count/Page dùng cùng predicate, và filter bảo mật xuất hiện **trước** phân trang?
-3. Có tách API admin xem `DELETED` khỏi API người dùng; audit truy cập admin?
-4. Request DTO không cho caller tự đặt `deletedBy`, `purgeAfter`, `@Version` hoặc legal hold?
-5. Retry DELETE có command ID/receipt và không phát side effect hai lần?
-6. Response HTTP cho deleted/not found/forbidden nhất quán với chính sách chống dò tài nguyên?
+1. Do key-based GETs enforce **tenant + resource ownership + lifecycle + validUntil**?
+2. Do list, count, and `Page` share identical predicates, with security filters **before** pagination?
+3. Are admin `DELETED` endpoints separated from user APIs and audited?
+4. Do request DTOs prevent callers from setting `deletedBy`, `purgeAfter`, `@Version`, or legal holds?
+5. Do DELETE retries carry command IDs/receipts without triggering duplicate side effects?
+6. Are HTTP responses for deleted/not-found/forbidden consistent with anti-enumeration policies?
 
-### 17.3. Couchbase mapping, query và consistency
+### 17.3. Couchbase Mapping, Queries, and Consistency
 
-1. `@Field` alias, `@Scope`, `@Collection`, `@Version` được integration test?
-2. Raw fixture `MISSING`, `NULL`, `false`, legacy `schema_version` được kiểm tra?
-3. Query SQL++ có ngoặc cho nhánh `OR`; `EXPLAIN` đúng index và sort?
-4. `Page` và `count` loại cùng DELETED/expired documents?
-5. Có scan consistency phù hợp yêu cầu “xóa rồi không xuất hiện ngay”?
-6. Không nhầm index lag với việc mutation CAS/transaction chưa commit?
+1. Are `@Field` aliases, `@Scope`, `@Collection`, and `@Version` integration-tested?
+2. Are raw JSON fixtures for `MISSING`, `NULL`, `false`, and legacy `schema_version` tested?
+3. Do SQL++ queries parenthesize `OR` branches, with `EXPLAIN` confirming index and sort usage?
+4. Do `Page` and `count` exclude the same `DELETED` and expired records?
+5. Does scan consistency match "deleted items disappear immediately" requirements?
+6. Are index lag and uncommitted CAS/transaction mutations kept distinct during debugging?
 
-### 17.4. TTL và retention
+### 17.4. TTL and Retention
 
-1. Đã kiểm tra `@Document(expiry...)`, bucket/collection `maxExpiry` và default TTL?
-2. Mutation update có chủ động chọn **preserve hay set lại expiry**, không dựa vào mặc định?
-3. Test `GetResult.expiryTime()` sau insert/update/migration/soft-delete?
-4. Kiểm tra server 7.0+ cho KV `preserveExpiry`, 7.1+ cho SQL++ query option tương ứng?
-5. Không gán TTL ngắn cho Order hoặc legal-hold record trước khi hoàn tất lưu giữ?
-6. Có worker nghiệp vụ riêng cho Reservation/Payment expiration, không chỉ TTL?
-7. Có kế hoạch xóa dữ liệu ở cache, projection, backup và hệ thống ngoài?
+1. Have `@Document(expiry...)`, bucket/collection `maxExpiry`, and default TTLs been verified?
+2. Do update mutations explicitly choose **preserve vs. reset expiry** instead of relying on defaults?
+3. Is `GetResult.expiryTime()` tested across insert, update, migration, and soft-delete?
+4. Are Server 7.0+ for KV `preserveExpiry` and 7.1+ for SQL++ `QueryOptions.preserveExpiry` verified?
+5. Are Orders and legal-hold records protected from short TTLs expiring before retention ends?
+6. Do dedicated business workers handle Reservation/Payment expiration rather than TTL alone?
+7. Is there an end-to-end erasure plan for caches, projections, backups, and external systems?
 
-### 17.5. Purge và observability
+### 17.5. Purge and Observability
 
-1. Purge chạy qua service identity riêng, có dry-run, rate-limit và checkpoint?
-2. Query chọn batch chỉ gồm `DELETED + no hold + purgeAfter <= now`, không skip vì OFFSET?
-3. Worker recheck body/hold/deadline rồi **remove với CAS**?
-4. Nếu archive/outbox bắt buộc, có bằng chứng đã commit trước khi xóa?
-5. Có metrics: `soft_delete.success`, `soft_delete.noop`, `restore.conflict`, `purge.candidate`, `purge.skipped_hold`, `purge.cas_conflict`, `archive.pending_age`, `ttl.unexpected_expiry`?
-6. Có alert khi purge backlog tăng, document hết hạn sớm, dữ liệu legacy lọt vào API hoặc event worker bị kẹt?
-7. Có runbook rollback/reconcile khi purge nhầm, và chính sách restore từ backup với privacy/retention?
+1. Does purge run under a dedicated service identity with dry-run, rate limits, and checkpoints?
+2. Do candidate queries filter strictly `DELETED + no hold + purgeAfter <= now` without `OFFSET` skips?
+3. Does the worker recheck body/hold/deadline and **remove with CAS**?
+4. When archives/outbox are mandatory, is commit evidence verified before purging?
+5. Are metrics emitted for `soft_delete.success`, `soft_delete.noop`, `restore.conflict`, `purge.candidate`, `purge.skipped_hold`, `purge.cas_conflict`, `archive.pending_age`, and `ttl.unexpected_expiry`?
+6. Are alerts set for growing purge backlogs, premature expirations, legacy leaks, and stalled event workers?
+7. Are runbooks ready for accidental-purge rollback/reconciliation and privacy-compliant backup restores?
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Phân biệt khái niệm
+### Exercise 1 — Distinguishing Concepts
 
-Cho các tình huống: (a) đơn bị hủy, (b) người dùng yêu cầu ẩn đơn, (c) session hết 15 phút, (d) hóa đơn đủ 7 năm lưu trữ, (e) reservation quá deadline nhưng stock chưa release. Với mỗi tình huống, hãy chọn **domain transition**, soft delete, TTL, purge hoặc saga.
+Given these cases: (a) an order is cancelled, (b) a user asks to hide an order, (c) a 15-minute session expires, (d) an invoice completes its 7-year retention, and (e) a reservation passes its deadline without releasing stock. Assign each to **domain transition**, soft delete, TTL, purge, or saga.
 
-**Đáp án gợi ý:** (a) domain `CANCELLED`, vẫn giữ lịch sử; (b) soft delete + filter; (c) TTL phù hợp session nếu không có business effect khác; (d) retention-controlled purge sau legal checks; (e) worker/saga release stock idempotent, TTL chỉ dọn sau khi xử lý.
+**Suggested answer:** (a) domain `CANCELLED`, kept in history; (b) soft delete + filtering; (c) TTL fits sessions with no extra business effects; (d) retention-controlled purge after legal checks; (e) idempotent stock-release worker/saga, with TTL only cleaning up afterward.
 
-### Bài 2 — Viết effective predicate
+### Exercise 2 — Writing an Effective Predicate
 
-Thiết kế truy vấn SQL++ với `tenant_id`, `lifecycle_state`, `deleted_at_ms`, `valid_until_ms` và `nowMillis`. Giải thích vì sao phải có ngoặc quanh các nhánh `MISSING/NULL/>now`; bổ sung hai document tenant khác để kiểm thử rò dữ liệu.
+Write a SQL++ query using `tenant_id`, `lifecycle_state`, `deleted_at_ms`, `valid_until_ms`, and `nowMillis`. Explain why parentheses around `MISSING/NULL/>now` are mandatory; add two cross-tenant fixtures to test against leaks.
 
-### Bài 3 — Boundary của thời gian
+### Exercise 3 — Time Boundaries
 
-Với `now=10000`, xác định trạng thái hiệu lực của `validUntil=9999,10000,10001,null,MISSING`. Vì sao test nghiệp vụ nên dùng `Clock.fixed` thay vì `Thread.sleep`?
+With `now=10000`, determine effective status for `validUntil=9999, 10000, 10001, null, MISSING`. Why should business tests inject `Clock.fixed` instead of calling `Thread.sleep`?
 
-**Đáp án:** `9999` và `10000` hết hạn, `10001` còn hiệu lực, null/MISSING theo policy không giới hạn. `Clock.fixed` làm test xác định, không phụ thuộc lịch của OS.
+**Answer:** `9999` and `10000` are expired; `10001` is effective; `null`/MISSING are unbounded per policy. `Clock.fixed` keeps tests deterministic and independent of OS scheduling.
 
-### Bài 4 — DELETE idempotent
+### Exercise 4 — Idempotent DELETE
 
-Client gửi cùng `deleteCommandId=K` hai lần vì request đầu timeout. Thiết kế kết quả lần hai, cách giữ `deletedAt` gốc và tránh phát `OrderDeleted` lần thứ hai. Nếu một command khác cố xóa sau đó, API sẽ trả gì?
+A client sends `deleteCommandId=K` twice after the first request times out. Design the second response, keeping original `deletedAt` intact and preventing a second `OrderDeleted` event. If a different command tries deleting afterward, what should the API return?
 
-**Gợi ý:** đối chiếu command ID/receipt; cùng K replay/no-op, khác K áp dụng policy (204 theo state hoặc conflict), không sửa `deletedAt` khi đã DELETED.
+**Hint:** check command ID/receipt; same K replays/no-ops, different K follows policy (`204` by state or conflict); never overwrite `deletedAt` once `DELETED`.
 
-### Bài 5 — CAS chống restore–purge race
+### Exercise 5 — CAS Against Restore–Purge Races
 
-Worker đọc document `DELETED` với CAS V1; Admin restore document và CAS thành V2; Worker gọi `remove`. Kết quả đúng là gì? Nếu worker xóa trước, restore phải xử lý ra sao?
+A worker reads a `DELETED` document at CAS V1; an Admin restores it, advancing CAS to V2; the worker calls `remove`. What is the right outcome? If the worker deletes first, how must restore behave?
 
-**Đáp án:** `remove(cas=V1)` phải fail; re-read và không xóa document ACTIVE. Nếu purge commit trước, restore bình thường không còn resource, cần archive restore workflow nếu policy cho phép.
+**Answer:** `remove(cas=V1)` must fail; re-read and do not delete the `ACTIVE` document. If purge commits first, normal restore finds no resource and requires an archive-restore workflow if policy permits.
 
-### Bài 6 — Chọn `preserveExpiry`
+### Exercise 6 — Choosing `preserveExpiry`
 
-Hai document có TTL 15 phút: (a) cache preview được cập nhật title, (b) payment dispute chuyển sang cần giữ 30 ngày. Với từng trường hợp, dùng `preserveExpiry`, đặt lại expiry hay bỏ TTL? Giải thích tác động của bucket/collection `maxExpiry`.
+Two documents carry a 15-minute TTL: (a) a preview cache updating its title, (b) a payment dispute requiring 30-day retention. For each, choose `preserveExpiry`, resetting expiry, or clearing TTL? Explain the impact of bucket/collection `maxExpiry`.
 
-### Bài 7 — Legal hold
+### Exercise 7 — Legal Hold
 
-Thiết kế test với `legalHold=true`, `false`, `null` và `MISSING`. Tại sao purge phải **fail closed** với unknown? Nếu legal hold nằm ở một microservice khác, CAS trên Order có còn đủ bảo vệ race không?
+Design tests with `legalHold=true`, `false`, `null`, and `MISSING`. Why must purge **fail closed** on unknown values? If legal holds live in another microservice, is CAS on Order alone enough to guard against races?
 
-**Đáp án:** chỉ `false` xác thực đủ điều kiện, ngoài ra skip; nếu hold ở service khác phải có authority/coordination nhất quán thay vì check ngoài transaction.
+**Answer:** only `false` confirms eligibility—skip all others; if holds live in another service, use a consistent authority/coordination mechanism instead of an out-of-transaction check.
 
-### Bài 8 — Đếm trang sai
+### Exercise 8 — Broken Page Counts
 
-API list dùng `state=ACTIVE`, nhưng count chỉ lọc `tenantId`. Hãy chỉ ra rủi ro đối với tổng số trang và quyền riêng tư, rồi tạo phương thức dùng chung filter cho page/count hoặc `Slice`.
+A list API filters `state=ACTIVE`, while the count query filters only `tenantId`. Explain the impact on page totals and privacy, then create a shared filter builder for page/count or switch to `Slice`.
 
-### Bài 9 — Purge theo batch
+### Exercise 9 — Batched Purging
 
-Một worker lấy page0, page1, page2 bằng `OFFSET` và xóa các bản ghi ngay sau mỗi page. Vì sao có thể bỏ qua bản ghi? Hãy thiết kế repeated-first-page hoặc keyset/cursor với retry/checkpoint và CAS recheck.
+A worker fetches page 0, page 1, page 2 via `OFFSET` and deletes items after each page. Why can records be skipped? Design a repeated-first-page or ordered keyset/cursor loop with retries, checkpoints, and CAS rechecks.
 
-### Bài 10 — Migration dữ liệu legacy
+### Exercise 10 — Migrating Legacy Data
 
-V1 chỉ có `legacy_deleted`, V2 có `lifecycle_state`. Hãy xây bảng mapping cho true/false/null/MISSING, đề xuất giai đoạn expand/migrate/contract và test rằng một DELETE đồng thời không bị backfill ghi `ACTIVE` đè lại.
+V1 has only `legacy_deleted`, while V2 has `lifecycle_state`. Build a mapping table for `true`/`false`/`null`/`MISSING`, outline expand/migrate/contract phases, and test that a concurrent DELETE is never overwritten back to `ACTIVE` by the backfill.
 
-### Bài 11 — Reactive CAS retry
+### Exercise 11 — Reactive CAS Retries
 
-Viết `Mono<DeleteOutcome>` có `Mono.defer`, tìm entity mới mỗi subscribe và `retryWhen` **chỉ khi optimistic locking conflict**. Giữ thời điểm command và command ID ổn định, không publish broker từ callback. Dùng `StepVerifier` kiểm tra no-op và conflict.
+Write `Mono<DeleteOutcome>` with `Mono.defer`, reloading the entity per subscription and applying `retryWhen` **only on optimistic locking conflicts**. Keep command timestamps and IDs stable, never publishing to brokers inside retryable callbacks. Use `StepVerifier` to test no-ops and conflicts.
 
-### Bài 12 — Yêu cầu xóa dữ liệu cá nhân
+### Exercise 12 — Personal Data Erasure Requests
 
-Một API báo “đã xóa tài khoản” sau khi đặt `deleted=true`; backup, search index và CRM vẫn có bản sao. Đặt ra các bước compliance/data-governance cần phối hợp và lý do không thể tuyên bố đã xóa vĩnh viễn chỉ vì Couchbase KV không còn document.
+An API reports "account deleted" after setting `deleted=true`, while backups, search indexes, and CRMs still hold copies. Outline the compliance/data-governance steps needed and why Couchbase KV absence alone does not prove permanent erasure.
 
-### Bài 13 — Chỉ mục cho hai đường đọc
+### Exercise 13 — Indexes for Both Read Paths
 
-Một query người dùng lọc `tenant + ACTIVE`, một query background lọc `DELETED + legalHold=false + purgeAfter<=now`. Đề xuất index riêng, chạy `EXPLAIN` và lý giải đánh đổi index maintenance/partial index/OR NULL.
+User queries filter `tenant + ACTIVE`, while background jobs filter `DELETED + legalHold=false + purgeAfter<=now`. Propose separate indexes, inspect `EXPLAIN`, and explain the trade-offs of index maintenance, partial indexes, and `OR NULL`.
 
-### Bài 14 — TTL và cập nhật Spring Data
+### Exercise 14 — TTL and Spring Data Updates
 
-Một `@Document(expiry=900)` được `repository.save` vài lần. Dùng SDK `getOptions().withExpiry(true)` kiểm tra expiry sau các lần ghi, so với một update SDK có `preserveExpiry(true)`. Kết quả phụ thuộc những phần nào của Server, SDK, Spring Data và bucket policy?
+A `@Document(expiry=900)` entity is saved several times with `repository.save`. Use SDK `getOptions().withExpiry(true)` to inspect expiry across writes compared to an SDK update with `preserveExpiry(true)`. Which behaviors depend on Server, SDK, Spring Data, and bucket policy?
 
-## 19. Tổng kết
+## 19. Summary
 
-Trong Spring Data Couchbase, **xóa mềm** là một thay đổi trạng thái **có chủ đích của application**, còn **TTL** là cơ chế hết hạn do Couchbase quản lý. Chúng có thể phối hợp nhưng không thay thế nhau: soft delete cần lọc ở mọi đường đọc, CAS và audit; TTL chỉ phù hợp khi việc document biến mất không làm mất bước nghiệp vụ bắt buộc.
+In Spring Data Couchbase, **soft deletion** is an **intentional application state change**, whereas **TTL** is a Couchbase-managed expiration mechanism. They can complement each other but never substitute for one another: soft deletes require consistent read filtering, CAS, and audits; TTL suits only data that can safely vanish without skipping mandatory business steps.
 
-Một triển khai đáng tin cậy cần:
+A reliable implementation should:
 
-- Đặt lifecycle state/retention metadata rõ ràng, tách `businessStatus` khỏi `DELETED` và business expiry.
-- Xây query hiệu lực **cùng tenant và quyền**, xử lý `NULL/MISSING`, thống nhất list/count/KV read.
-- Dùng `@Version`/CAS để bảo vệ soft-delete, restore và purge trước ghi đồng thời.
-- Chọn có chủ đích **giữ hay thay expiry** ở mỗi mutation, xác minh bucket/collection policy và version.
-- Dùng worker/saga/outbox cho refund, release stock, audit, projection và các side effect khác; không mặc định TTL sẽ thực hiện chúng.
-- Purge theo batch và **recheck bằng KV/CAS**, tôn trọng legal hold/archive/retention, không tự tăng OFFSET khi xóa.
-- Kiểm thử dữ liệu hai tenant, schema legacy, biên thời gian, SQL++ index lag, TTL metadata, retry và crash.
+- Define explicit lifecycle state and retention metadata, separating `businessStatus` from `DELETED` and business expiration.
+- Enforce effective predicates **alongside tenant and permissions**, handle `NULL/MISSING`, and keep list, count, and KV reads consistent.
+- Use `@Version`/CAS to guard soft deletes, restores, and purges against concurrent writes.
+- Deliberately choose **preserve vs. replace expiry** on every mutation, verifying bucket/collection policies and versions.
+- Use workers/sagas/outbox for refunds, stock releases, audits, projections, and side effects—never expect TTL to trigger them.
+- Purge in batches with **KV/CAS rechecks**, honoring legal holds, archives, and retention without advancing `OFFSET` while deleting.
+- Test multi-tenant fixtures, legacy schemas, time boundaries, SQL++ index lag, TTL metadata, retries, and crash points.
 
-## 20. Tài liệu tham khảo
+## 20. Reference Documentation
 
 - [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): mapping `@Document`, `@Field`, `@Version`, expiry.
 - [Spring Data Couchbase — `Document` Annotation API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/Document.html): `expiry`, `expiryExpression`, `expiryUnit`, `touchOnRead`.
-- [Spring Data Couchbase — Repository Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD và query methods.
+- [Spring Data Couchbase — Repository Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD and query methods.
 - [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `CouchbaseTemplate`, Query/QueryCriteria.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert`, `replace`, `remove`, CAS, TTL, `withExpiry` và `preserveExpiry`.
-- [Couchbase Java SDK — `ReplaceOptions` API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/ReplaceOptions.html): giữ expiry từ Couchbase Server 7.0+.
-- [Couchbase Java SDK — `QueryOptions` API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/query/QueryOptions.html): tùy chọn `preserveExpiry` cho SQL++ mutation từ Server 7.1+.
-- [Couchbase Java SDK — Data Modelling, Durability and Consistency](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): bucket/collection `maxExpiry`, durability và consistency.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert`, `replace`, `remove`, CAS, TTL, `withExpiry`, and `preserveExpiry`.
+- [Couchbase Java SDK — `ReplaceOptions` API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/ReplaceOptions.html): preserving expiry on Couchbase Server 7.0+.
+- [Couchbase Java SDK — `QueryOptions` API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/query/QueryOptions.html): `preserveExpiry` option for SQL++ mutations on Server 7.1+.
+- [Couchbase Java SDK — Data Modelling, Durability and Consistency](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): bucket/collection `maxExpiry`, durability, and consistency.
 - [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): named parameters, scan consistency.
-- [Couchbase Java SDK — Distributed Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction khi cần nhiều mutation nguyên tử.
-- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): secondary index, partial index và `EXPLAIN`.
-- [RFC 9110 — DELETE and Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#name-idempotent-methods): ngữ nghĩa idempotency của HTTP.
+- [Couchbase Java SDK — Distributed Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transactions when multiple atomic mutations are needed.
+- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): secondary indexes, partial indexes, and `EXPLAIN`.
+- [RFC 9110 — DELETE and Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#name-idempotent-methods): HTTP idempotency semantics.

@@ -1,29 +1,29 @@
-# Phân biệt cấu trúc cây với quan hệ nghiệp vụ giữa các entry LDAP
+# Distinguishing tree structure from business relationships between LDAP entries
 
-Trong một directory LDAP, mỗi entry nằm tại **một vị trí trong cây thư mục** và có một **Distinguished Name (DN)** xác định vị trí đó. Tuy nhiên, việc một nhân viên thuộc phòng ban nào, báo cáo cho ai, được cấp quyền qua nhóm nào hoặc sở hữu tài nguyên nào **không nhất thiết trùng với quan hệ cha–con của cây**.
+In an LDAP directory, every entry resides at **one location in the directory tree** and has a **Distinguished Name (DN)** identifying that location. However, which department an employee belongs to, whom they report to, which groups grant them access, or which resources they own **does not necessarily match the tree's parent–child relationships**.
 
-Ví dụ, nhân viên Lan được lưu dưới nhánh `ou=engineering`, có quản lý Minh nằm dưới `ou=hr`, đồng thời là thành viên của hai nhóm `engineering-access` và `release-approvers`. Như vậy, cây mô tả **vị trí tổ chức entry**, còn các thuộc tính như `manager`, `member` và `owner` mô tả **liên kết nghiệp vụ giữa các entry**.
+For example, employee Lan is stored under the `ou=engineering` branch, has manager Minh located under `ou=hr`, and is also a member of two groups, `engineering-access` and `release-approvers`. Thus, the tree describes **the organizational placement of entries**, whereas attributes such as `manager`, `member`, and `owner` describe **business relationships between entries**.
 
-Bài thuộc chương **Mô hình thư mục** của `SPRING_DATA_LDAP`. Mục tiêu là hiểu đúng mô hình dữ liệu LDAP trước khi dùng Spring Data LDAP repository và `LdapTemplate` để ánh xạ entry sang Java, truy vấn theo DN/filter, cập nhật thành viên và bảo vệ dữ liệu directory.
+This lesson belongs to the **Directory Model** chapter of `SPRING_DATA_LDAP`. The goal is to build a sound understanding of the LDAP data model before using Spring Data LDAP repositories and `LdapTemplate` to map entries to Java, query by DN/filter, update memberships, and protect directory data.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt cấu trúc **Directory Information Tree (DIT)** với những quan hệ nghiệp vụ được lưu dưới dạng thuộc tính tham chiếu.
-- Xác định vai trò của `DN`, `RDN`, parent DN và search base trong cây LDAP.
-- Giải thích tại sao entry ở `ou=engineering` không tự động thuộc nhóm `engineering-access` và tại sao `manager` không suy ra từ nhánh OU.
-- Phân biệt `member`, `uniqueMember`, `memberUid`, `memberOf`, `manager`, `owner` và những giới hạn theo schema/LDAP server.
-- Dùng `LdapTemplate` để truy vấn hai loại quan hệ: tìm theo **cây con** và tìm theo **giá trị tham chiếu DN**.
-- Hiểu rủi ro khi rename/move/delete entry: DN thay đổi nhưng quan hệ tham chiếu không mặc nhiên tự sửa.
-- Phân tích referential integrity, quan hệ lồng nhóm, ACL, tìm kiếm và tính nhất quán.
-- Thiết kế kiểm thử tích hợp để chứng minh kết quả đúng với cả cây thư mục và quan hệ nghiệp vụ.
+- Distinguish the **Directory Information Tree (DIT)** structure from business relationships stored as reference attributes.
+- Identify the roles of `DN`, `RDN`, parent DN, and search base in an LDAP tree.
+- Explain why an entry under `ou=engineering` does not automatically belong to the `engineering-access` group and why `manager` cannot be inferred from an OU branch.
+- Distinguish `member`, `uniqueMember`, `memberUid`, `memberOf`, `manager`, and `owner`, along with their schema/LDAP server constraints.
+- Use `LdapTemplate` to query both kinds of relationships: searching by **subtree** and searching by **DN reference values**.
+- Understand the risks when renaming/moving/deleting entries: DNs change, yet reference relationships are not automatically repaired by default.
+- Analyze referential integrity, nested group relationships, ACLs, searching, and consistency.
+- Design integration tests to prove correct behavior for both tree structure and business relationships.
 
-## 2. Hai lớp cấu trúc cần nhìn riêng
+## 2. Two structural layers to view separately
 
-Hãy hình dung cùng một directory qua hai lăng kính.
+Picture the same directory through two lenses.
 
-**Lăng kính A – Cấu trúc cây:** mỗi entry có một vị trí, gắn với đúng một entry cha (trừ entry gốc của naming context).
+**Lens A – Tree structure:** each entry has a single position attached to exactly one parent entry (except the root entry of a naming context).
 
 ```text
 dc=example,dc=org
@@ -38,80 +38,80 @@ dc=example,dc=org
     └── cn=release-approvers
 ```
 
-**Lăng kính B – Quan hệ nghiệp vụ:** một entry có thể tham chiếu đến entry ở nhánh khác, nhiều nhóm cùng trỏ đến một người, hoặc một người có liên kết tới người quản lý.
+**Lens B – Business relationships:** an entry can reference an entry in another branch, multiple groups can point to the same person, or a person can link to a manager.
 
 ```mermaid
 flowchart LR
     L["Lan<br/>uid=lan"] -->|"manager"| M["Minh<br/>uid=minh"]
     H["Hoa<br/>uid=hoa"] -->|"manager"| M
-    G1["engineering-access<br/>nhóm"] -->|"member"| L
+    G1["engineering-access<br/>group"] -->|"member"| L
     G1 -->|"member"| H
-    G2["release-approvers<br/>nhóm"] -->|"member"| L
+    G2["release-approvers<br/>group"] -->|"member"| L
     G2 -->|"member"| M
 ```
 
-Sơ đồ thứ hai không thể hiện vị trí cha–con của entry, mà thể hiện **các liên kết được lưu bằng thuộc tính** trong nội dung entry.
+The second diagram does not show parent–child entry placement; it shows **links stored as attributes** within entry contents.
 
-| Câu hỏi | Lớp cấu trúc phù hợp | Dữ liệu thường dùng |
+| Question | Appropriate structural layer | Data typically used |
 |---|---|---|
-| Entry Lan nằm ở nhánh nào? | **Cây LDAP** | DN, RDN, parent DN |
-| Tìm các entry dưới `ou=engineering`? | **Cây LDAP** | Search base + scope |
-| Lan báo cáo cho ai? | **Quan hệ nghiệp vụ** | `manager` trên entry Lan |
-| Nhóm nào chứa Lan? | **Quan hệ nghiệp vụ** | `member` trên các entry nhóm |
-| Ai là chủ sở hữu nhóm? | **Quan hệ nghiệp vụ** | `owner` nếu schema cho phép |
-| Lan có quyền vào hệ thống phát hành không? | **Quy tắc nghiệp vụ/phân quyền** | Nhóm, ACL, chính sách của hệ thống sử dụng LDAP |
+| Which branch is Lan's entry in? | **LDAP tree** | DN, RDN, parent DN |
+| Find entries under `ou=engineering`? | **LDAP tree** | Search base + scope |
+| Whom does Lan report to? | **Business relationship** | `manager` on Lan's entry |
+| Which groups include Lan? | **Business relationship** | `member` on group entries |
+| Who is the group's owner? | **Business relationship** | `owner` if permitted by the schema |
+| Does Lan have access to the release system? | **Business/authorization rules** | Groups, ACLs, policies of the consuming system |
 
-**Ghi nhớ:** nằm dưới một OU không đồng nghĩa là thành viên của một group, và có cùng manager không đồng nghĩa được cấp cùng quyền. Ứng dụng phải diễn giải đúng loại dữ liệu.
+**Remember:** residing under an OU does not mean being a member of a group, and sharing the same manager does not mean having the same permissions. Applications must interpret each type of data properly.
 
-## 3. Cấu trúc cây: DIT, DN, RDN và parent
+## 3. Tree structure: DIT, DN, RDN, and parent
 
-### 3.1. DIT là gì?
+### 3.1. What is the DIT?
 
-**Directory Information Tree (DIT)** là cấu trúc phân cấp dùng để tổ chức các entry LDAP. Mỗi entry có một tên phân biệt (`Distinguished Name`) gắn với vị trí của nó trong naming context.
+The **Directory Information Tree (DIT)** is the hierarchical structure used to organize LDAP entries. Each entry has a `Distinguished Name` tied to its position within a naming context.
 
-Ví dụ DN đầy đủ của Lan:
+Example full DN of Lan:
 
 ```text
 uid=lan,ou=engineering,ou=people,dc=example,dc=org
 ```
 
-Phân tích:
+Breakdown:
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 |---|---|---|
-| `RDN` của entry | `uid=lan` | Tên tương đối để phân biệt entry với các entry anh em cùng cha |
-| Parent DN | `ou=engineering,ou=people,dc=example,dc=org` | Entry cha trực tiếp |
-| Naming context | `dc=example,dc=org` | Phần gốc được cấu hình trong ví dụ |
-| DN đầy đủ | `uid=lan,ou=engineering,ou=people,dc=example,dc=org` | Vị trí/định danh của entry trong cây tại thời điểm hiện tại |
+| Entry's `RDN` | `uid=lan` | Relative name distinguishing the entry from siblings under the same parent |
+| Parent DN | `ou=engineering,ou=people,dc=example,dc=org` | Immediate parent entry |
+| Naming context | `dc=example,dc=org` | Root configured in the example |
+| Full DN | `uid=lan,ou=engineering,ou=people,dc=example,dc=org` | Current position/identity of the entry in the tree |
 
-DN đọc từ **thành phần RDN cụ thể nhất ở bên trái** đến các thành phần gốc ở bên phải. Mỗi RDN có thể gồm nhiều attribute-value assertion (RDN đa trị), nên không nên tự phân tích DN chỉ bằng thao tác `split(",")`.
+A DN is read from **the most specific RDN component on the left** to the root components on the right. Each RDN can contain multiple attribute-value assertions (multi-valued RDN), so you should not parse DNs manually with `split(",")`.
 
-### 3.2. Parent không có nghĩa “quản lý trực tiếp”
+### 3.2. Parent does not mean "direct manager"
 
-Entry Lan có parent `ou=engineering` vì đó là vị trí lưu của Lan. Parent là **organizational unit entry**, không phải nhân viên Minh. Quan hệ cấp trên trực tiếp phải lấy từ thuộc tính nghiệp vụ như `manager`, nếu schema và dữ liệu có sử dụng thuộc tính đó.
+Lan's entry has parent `ou=engineering` because that is where Lan's entry is stored. The parent is an **organizational unit entry**, not employee Minh. Direct reporting relationships must come from a business attribute such as `manager`, if the schema and data use it.
 
-Ngược lại, entry Minh nằm dưới `ou=hr` vẫn có thể là quản lý của Lan và Hoa thuộc `ou=engineering`. Không có quy tắc LDAP phổ quát bắt manager phải nằm cùng nhánh OU với người được quản lý.
+Conversely, Minh's entry under `ou=hr` can still be the manager of Lan and Hoa under `ou=engineering`. There is no universal LDAP rule forcing a manager to reside in the same OU branch as their direct reports.
 
-### 3.3. Không suy ra tính duy nhất toàn cây từ một RDN
+### 3.3. Do not infer directory-wide uniqueness from an RDN
 
-`uid=lan` phải duy nhất trong các **RDN cùng cấp dưới cùng một parent** để không có hai entry trùng DN. Nhưng có thể có:
+`uid=lan` must be unique among **sibling RDNs under the same parent** so that two entries do not share the same DN. However, you can have:
 
 ```text
 uid=lan,ou=engineering,ou=people,dc=example,dc=org
 uid=lan,ou=contractors,ou=people,dc=example,dc=org
 ```
 
-Đây là **hai DN khác nhau**. Bởi vậy, `uid` không mặc nhiên là khóa duy nhất trong toàn directory. Khi API `findByUid("lan")` dự kiến trả một người, phải có ràng buộc tổ chức hoặc base/scope phù hợp để loại trừ trùng kết quả.
+These are **two distinct DNs**. Therefore, `uid` is not implicitly a unique key across the entire directory. When an API `findByUid("lan")` is expected to return one person, organizational constraints or an appropriate base/scope must rule out duplicate matches.
 
-### 3.4. Không phải mọi “directory” đều là cây công ty
+### 3.4. Not every "directory" is an org chart
 
-Một DIT có thể được tổ chức theo phòng ban, địa điểm, tenancy, loại entry hoặc cấu trúc do quản trị chọn. Tên `ou=engineering` không bảo đảm nhân viên đó thực sự làm ở phòng kỹ thuật; đó chỉ là vị trí và giá trị thuộc tính được lưu. Quy tắc tổ chức cần được xác nhận với schema và chính sách nghiệp vụ.
+A DIT may be organized by department, location, tenancy, entry type, or any structure chosen by administrators. The name `ou=engineering` does not guarantee that the employee actually works in engineering; it is merely the stored location and attribute value. Organizational rules must be verified against the schema and business policy.
 
-**Cây LDAP là không gian đặt tên**, không nhất thiết là sơ đồ phòng ban hoặc biểu đồ quyền hạn.
+**An LDAP tree is a naming space**, not necessarily an organizational chart or permission graph.
 
-## 4. Một bộ fixture LDIF minh họa cả hai lớp
+## 4. An LDIF fixture illustrating both layers
 
-Các entry sau dùng schema `inetOrgPerson` cho người và `groupOfNames` cho nhóm. Đây là fixture học tập, không chứa dữ liệu nhân sự thật.
+The following entries use the `inetOrgPerson` schema for people and `groupOfNames` for groups. This is a learning fixture containing no real employee data.
 
 ```ldif
 dn: dc=example,dc=org
@@ -188,58 +188,58 @@ member: uid=lan,ou=engineering,ou=people,dc=example,dc=org
 member: uid=minh,ou=hr,ou=people,dc=example,dc=org
 ```
 
-Nhìn vào dữ liệu có thể rút ra bốn điều khác nhau:
+Looking at the data reveals four distinct facts:
 
-1. **Lan và Hoa có cùng parent OU** vì đều nằm dưới `ou=engineering,ou=people`.
-2. **Lan và Hoa có cùng manager Minh** do entry của họ mang thuộc tính `manager` trỏ tới DN Minh ở nhánh `hr`.
-3. **Lan tham gia hai group** do DN Lan xuất hiện trong `member` của hai entry nhóm.
-4. **Minh không nằm dưới OU engineering**, nhưng vẫn tham gia `release-approvers`; membership không đòi entry nằm cùng một subtree.
+1. **Lan and Hoa share the same parent OU** because both sit under `ou=engineering,ou=people`.
+2. **Lan and Hoa share the same manager Minh** because their entries carry a `manager` attribute pointing to Minh's DN in the `hr` branch.
+3. **Lan belongs to two groups** because Lan's DN appears in `member` on both group entries.
+4. **Minh is not under the engineering OU**, yet still participates in `release-approvers`; membership does not require entries to reside in the same subtree.
 
-Trong môi trường thực tế, schema có thể không cho phép mọi thuộc tính hoặc lớp giống fixture. Đặc biệt, sản phẩm directory có thể sử dụng `user`, `group`, `posixGroup` hoặc schema doanh nghiệp thay vì `inetOrgPerson`/`groupOfNames`. Cần kiểm tra schema thật trước khi áp dụng.
+In real environments, the schema may not permit the exact same attributes or classes as this fixture. In particular, directory products may use `user`, `group`, `posixGroup`, or enterprise schemas instead of `inetOrgPerson`/`groupOfNames`. Always check the actual schema before applying.
 
-## 5. Quan hệ nghiệp vụ được biểu diễn bằng thuộc tính
+## 5. Business relationships represented by attributes
 
-LDAP không có khái niệm bảng khóa ngoại và phép JOIN như RDBMS. Quan hệ giữa các entry thường được mô hình hóa qua **thuộc tính chứa định danh entry khác**, hoặc qua những cơ chế chuyên biệt của directory.
+LDAP has no concept of foreign-key tables and JOIN operations like an RDBMS. Relationships between entries are commonly modeled through **attributes containing identifiers of other entries**, or through directory-specific mechanisms.
 
-| Thuộc tính/kiểu quan hệ | Nằm trên entry nào? | Giá trị điển hình | Ý nghĩa |
+| Attribute / relationship type | Located on which entry? | Typical value | Meaning |
 |---|---|---|---|
-| `manager` | Entry người | DN của người quản lý | Người quản lý trực tiếp theo mô hình nghiệp vụ |
-| `member` | Entry `groupOfNames` / nhóm hỗ trợ | Một hoặc nhiều DN | Thành viên trực tiếp của nhóm |
-| `uniqueMember` | `groupOfUniqueNames` | Name and Optional UID | Thành viên theo schema nhóm tương ứng |
-| `memberUid` | `posixGroup` | Username/UID dạng chuỗi | Thành viên theo mô hình POSIX, **không phải DN** |
-| `owner` | Entry hỗ trợ thuộc tính | DN của chủ sở hữu | Chủ thể được mô tả là owner |
-| `seeAlso` | Entry hỗ trợ thuộc tính | DN entry liên quan | Liên kết tham khảo mang ý nghĩa nghiệp vụ/tài liệu |
-| `memberOf` | Một số directory/extension | DN của nhóm | Quan hệ membership chiều ngược, thường do server duy trì |
+| `manager` | Person entry | Manager's DN | Direct manager in the business model |
+| `member` | `groupOfNames` / supporting group entry | One or more DNs | Direct member of the group |
+| `uniqueMember` | `groupOfUniqueNames` | Name and Optional UID | Member under the corresponding group schema |
+| `memberUid` | `posixGroup` | Username/UID as string | Member under the POSIX model, **not a DN** |
+| `owner` | Entry supporting the attribute | Owner's DN | Principal designated as owner |
+| `seeAlso` | Entry supporting the attribute | Related entry's DN | Reference link with business/documentation meaning |
+| `memberOf` | Some directories/extensions | Group's DN | Reverse membership link, usually server-maintained |
 
-Có các điểm cần phân biệt:
+Key distinctions:
 
-- `member`, `manager`, `owner` và `seeAlso` có thể chứa **DN** nhưng không biến entry được tham chiếu thành **con** của entry chứa thuộc tính.
-- `memberUid` của `posixGroup` thường là **chuỗi UID**, nên không thể dùng parser DN cho nó.
-- Các thuộc tính chứa DN không mặc nhiên bảo đảm entry đích tồn tại, có quyền truy cập hoặc phù hợp với mô hình nghiệp vụ.
-- Các quan hệ có thể là **một–nhiều** hoặc **nhiều–nhiều**, vượt ra ngoài hình dạng cây đặt tên.
+- `member`, `manager`, `owner`, and `seeAlso` can store **DNs**, yet they do not turn the referenced entry into a **child** of the entry holding the attribute.
+- `memberUid` of `posixGroup` is typically a **UID string**, so you cannot pass it to a DN parser.
+- Attributes storing DNs do not automatically guarantee that the target entry exists, is accessible, or matches the business model.
+- Relationships can be **one-to-many** or **many-to-many**, extending beyond the naming tree shape.
 
-### 5.1. Một–nhiều: manager và nhân viên
+### 5.1. One-to-many: manager and employees
 
-Trong fixture, hai entry Lan và Hoa có:
+In the fixture, both Lan and Hoa have:
 
 ```text
 manager: uid=minh,ou=hr,ou=people,dc=example,dc=org
 ```
 
-Để tìm “nhân viên trực tiếp báo cáo cho Minh”, ứng dụng có thể tìm entry người có giá trị `manager` bằng DN Minh. **Không thể** chỉ tìm các entry là con trực tiếp của entry Minh, bởi entry Minh không nằm phía trên Lan hoặc Hoa trong DIT.
+To find "employees reporting directly to Minh", the application can search for person entries whose `manager` equals Minh's DN. You **cannot** merely look for direct child entries of Minh's entry, because Minh's entry is not above Lan or Hoa in the DIT.
 
-Điểm khác biệt giữa hai câu hỏi:
+The difference between the two questions:
 
-- “Nhân viên đang **được đặt** trong OU engineering” → tìm theo **search base + scope**.
-- “Nhân viên **báo cáo cho Minh**” → tìm theo **filter `manager=<MinhDN>`**, tại một base đủ bao quát người có thể báo cáo cho Minh.
+- "Employees **placed** in the engineering OU" → search by **search base + scope**.
+- "Employees **reporting to Minh**" → search by **filter `manager=<MinhDN>`**, using a base broad enough to cover anyone who may report to Minh.
 
-Chính sách phân biệt “quản lý trực tiếp” với “quản lý nhiều cấp” phải được ứng dụng xác định. Filter `(manager=<MinhDN>)` chỉ kiểm tra **một liên kết trực tiếp**, không mặc định tìm toàn bộ cấp dưới theo chuỗi manager nhiều bước.
+Any policy distinguishing "direct manager" from "multi-level manager" must be defined by the application. The filter `(manager=<MinhDN>)` checks only **one direct link**, and does not recursively traverse a multi-step manager chain by default.
 
-### 5.2. Nhiều–nhiều: group membership
+### 5.2. Many-to-many: group membership
 
-Một người có thể xuất hiện trong `member` của nhiều nhóm. Một nhóm có thể có nhiều giá trị `member`. Đây là quan hệ giống **nhiều–nhiều** trong mô hình quan hệ nhưng được lưu **từ phía group**.
+A person can appear in `member` of multiple groups. A group can hold multiple `member` values. This resembles a **many-to-many** relationship in relational modeling, stored **on the group side**.
 
-Ví dụ:
+Example:
 
 ```text
 cn=engineering-access:
@@ -249,67 +249,67 @@ cn=release-approvers:
     member = [LanDN, MinhDN]
 ```
 
-Không có yêu cầu rằng entry Lan phải nằm dưới `ou=groups`. Trái lại, entry nhóm ở `ou=groups` chỉ giữ các giá trị tham chiếu đến entry người ở `ou=people`.
+There is no requirement that Lan's entry reside under `ou=groups`. Instead, group entries in `ou=groups` simply hold reference values pointing to person entries in `ou=people`.
 
-### 5.3. Quan hệ không nhất thiết là danh tính bảo mật
+### 5.3. Relationships are not necessarily security identities
 
-`manager`, `owner` hoặc `member` là dữ liệu nghiệp vụ. Các hệ thống có thể dùng chúng làm đầu vào cho phân quyền, nhưng **không nên xem chỉ riêng giá trị thuộc tính là chính sách bảo mật tự động**. Server LDAP vẫn áp dụng ACL đối với thao tác LDAP; ứng dụng dùng danh sách nhóm để cấp quyền phải định nghĩa rõ cách đọc, xử lý nhóm lồng nhau, cache và thời điểm quyền có hiệu lực.
+`manager`, `owner`, or `member` are business data. Systems can use them as inputs for authorization, yet **attribute values alone should not be treated as automatic security policy**. The LDAP server still enforces ACLs on LDAP operations; an application using group lists for authorization must explicitly define how groups are read, how nested groups are handled, caching, and when permissions take effect.
 
-## 6. Cấu trúc cây không đồng nghĩa với quan hệ nghiệp vụ
+## 6. Tree structure does not equal business relationships
 
-Dưới đây là những kết luận **không hợp lệ** nếu chỉ nhìn cây LDAP.
+Below are **invalid** conclusions drawn solely by looking at the LDAP tree.
 
-| Kết luận sai | Lý do | Cách lấy dữ liệu đúng |
+| Wrong conclusion | Reason | How to retrieve the right data |
 |---|---|---|
-| “Lan nằm dưới `ou=engineering` nên Lan thuộc `engineering-access`.” | OU và group là hai loại entry khác nhau. | Kiểm tra `member` hoặc cơ chế membership được cấu hình. |
-| “Minh là quản lý vì entry Minh nằm ở nhánh cha.” | Parent DN mô tả vị trí, không phải cấp trên. | Đọc `manager` hoặc quan hệ quản lý theo schema thực. |
-| “Các entry dưới cùng OU đều có cùng quyền.” | Quyền là kết quả của ACL và authorization policy. | Kiểm tra group/role/ACL thực tế. |
-| “Lan chỉ tham gia một nhóm do chỉ có một parent.” | Một entry có một vị trí cây nhưng nhiều quan hệ tham chiếu. | Tìm mọi group có `member=LanDN`. |
-| “Di chuyển Lan sang OU mới tự động rời nhóm cũ.” | Move thay DN; cập nhật liên kết là vấn đề riêng. | Kiểm tra referential-integrity behavior và trạng thái membership. |
-| “Tìm subtree `ou=people` là tìm mọi quan hệ giữa người.” | Search subtree quét entry ở vị trí đó, không tự theo liên kết DN. | Query các thuộc tính quan hệ hoặc dùng nhiều bước. |
-| “Đọc được `memberOf` là tính được toàn bộ quyền.” | `memberOf` có thể không tồn tại/không phản ánh nested hoặc primary group theo server. | Xác minh chính sách nhóm/ACL và đặc tính directory. |
+| "Lan is under `ou=engineering`, so Lan belongs to `engineering-access`." | OUs and groups are different kinds of entries. | Check `member` or the configured membership mechanism. |
+| "Minh is the manager because Minh's entry is in a parent branch." | Parent DN describes placement, not reporting hierarchy. | Read `manager` or the management relationship per the actual schema. |
+| "Entries under the same OU share the same permissions." | Permissions come from ACLs and authorization policies. | Check actual groups, roles, and ACLs. |
+| "Lan belongs to only one group because an entry has only one parent." | An entry has one tree position yet can have many reference relationships. | Search for all groups with `member=LanDN`. |
+| "Moving Lan to a new OU automatically removes her from old groups." | Moving changes the DN; updating links is a separate concern. | Check referential-integrity behavior and membership state. |
+| "Searching the `ou=people` subtree finds all relationships between people." | A subtree search scans entries at that location; it does not follow DN links. | Query relationship attributes or perform multi-step lookups. |
+| "Reading `memberOf` computes all effective permissions." | `memberOf` may be absent or omit nested/primary groups depending on the server. | Verify group/ACL policies and directory specifics. |
 
-**Điểm quan trọng:** DN mô tả đường đi của entry trong cây; quan hệ nghiệp vụ là các **cạnh logic** thường được biểu diễn bởi giá trị thuộc tính.
+**Key point:** a DN describes an entry's path in the tree; business relationships are **logical edges** typically expressed via attribute values.
 
-## 7. Cấu trúc cây ảnh hưởng đến LDAP search như thế nào?
+## 7. How does tree structure affect LDAP searches?
 
-LDAP search có ít nhất ba thành phần nền tảng: **base DN**, **search scope** và **filter**. Hai thành phần đầu chọn **vùng cây**, thành phần cuối chọn **entry khớp điều kiện** trong vùng đó.
+An LDAP search has at least three core components: **base DN**, **search scope**, and **filter**. The first two select **the tree region**, and the last selects **matching entries** within that region.
 
 ### 7.1. Search scope
 
-Với base `ou=engineering,ou=people,dc=example,dc=org`:
+With base `ou=engineering,ou=people,dc=example,dc=org`:
 
-| Scope | Entry được xét | Tác động với fixture |
+| Scope | Entries considered | Effect on fixture |
 |---|---|---|
-| `OBJECT` | Chỉ entry base | Chỉ entry OU engineering |
-| `ONELEVEL` | Các entry con trực tiếp của base | Lan, Hoa |
-| `SUBTREE` | Base và mọi entry trong cây con | OU engineering, Lan, Hoa và những nhánh sâu hơn nếu có |
+| `OBJECT` | Only the base entry | Only the `engineering` OU entry |
+| `ONELEVEL` | Direct child entries of the base | Lan, Hoa |
+| `SUBTREE` | The base and all entries in its subtree | `engineering` OU, Lan, Hoa, and deeper branches if any |
 
-Mặc dù Lan và Hoa có `manager` trỏ tới Minh ở OU hr, một `SUBTREE` search dưới engineering **không tự đi sang OU hr**. Cây search không có nghĩa “theo tất cả reference”.
+Although Lan and Hoa have `manager` pointing to Minh in the `hr` OU, a `SUBTREE` search under `engineering` **does not cross over into the `hr` OU**. Tree search does not mean "follow all references."
 
-### 7.2. Search theo tên và search theo quan hệ
+### 7.2. Searching by placement vs. searching by relationship
 
-Hai truy vấn sau có phạm vi và ý nghĩa khác nhau:
+These two queries have different scopes and meanings:
 
 ```text
 Base:   ou=engineering,ou=people,dc=example,dc=org
 Scope:  SUBTREE
 Filter: (objectClass=inetOrgPerson)
--> Tất cả người nằm trong cây OU engineering
+-> All people located inside the engineering OU tree
 ```
 
 ```text
 Base:   ou=people,dc=example,dc=org
 Scope:  SUBTREE
 Filter: (manager=uid=minh,ou=hr,ou=people,dc=example,dc=org)
--> Các entry người có manager trỏ trực tiếp tới Minh
+-> Person entries whose manager points directly to Minh
 ```
 
-Truy vấn thứ hai không “duyệt cây cấp dưới của Minh”; nó tìm entry người có thuộc tính `manager` chứa DN Minh. Cần chọn base đủ rộng để bao phủ các nhân viên có thể báo cáo cho Minh; chỉ tìm `ou=engineering` sẽ bỏ qua người ở OU khác.
+The second query does not "walk Minh's subordinate tree"; it finds person entries whose `manager` attribute contains Minh's DN. You must pick a base broad enough to cover all employees who might report to Minh; searching only `ou=engineering` would miss people in other OUs.
 
-### 7.3. Base tương đối với ContextSource
+### 7.3. Base relative to ContextSource
 
-Giả sử Spring Boot cấu hình:
+Suppose Spring Boot is configured with:
 
 ```yaml
 spring:
@@ -320,23 +320,23 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Khi dùng Spring LDAP `LdapTemplate` với `ContextSource` có base `dc=example,dc=org`, một query:
+When using Spring LDAP's `LdapTemplate` with a `ContextSource` whose base is `dc=example,dc=org`, a query:
 
 ```java
 query().base("ou=engineering,ou=people")
 ```
 
-hướng tới nhánh vật lý:
+targets the physical branch:
 
 ```text
 ou=engineering,ou=people,dc=example,dc=org
 ```
 
-Đừng tự lặp lại phần `dc=example,dc=org` trong search base nếu `ContextSource` đã áp dụng base đó. Ngược lại, giá trị của **thuộc tính `manager` hoặc `member`** trong fixture thường chứa **DN đầy đủ**. Hai loại DN có hệ quy chiếu khác nhau.
+Do not repeat `dc=example,dc=org` in the search base when `ContextSource` already applies that base. Conversely, values of **`manager` or `member` attributes** in the fixture usually store **full DNs**. The two DN contexts use different reference frames.
 
-## 8. Spring Data LDAP: ánh xạ vị trí và thuộc tính liên kết
+## 8. Spring Data LDAP: mapping placement and link attributes
 
-Spring Data LDAP cung cấp `LdapRepository` và LDAP object-directory mapping (ODM) để ánh xạ entry thành Java object. Với người dùng:
+Spring Data LDAP provides `LdapRepository` and LDAP object-directory mapping (ODM) to map entries to Java objects. For a person:
 
 ```java
 import javax.naming.Name;
@@ -368,18 +368,18 @@ public class PersonEntry {
     @Attribute(name = "manager")
     private String managerDn;
 
-    // Constructor không tham số và accessor được lược bớt.
+    // No-arg constructor and accessors omitted.
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `@Id private Name dn` là **DN định danh entry**, phục vụ thao tác theo vị trí cây.
-- `@Entry(base="ou=people")` định nghĩa nhánh ánh xạ cho kiểu người trong `ContextSource` được cấu hình.
-- `@Attribute(name="manager")` là **giá trị thuộc tính** của entry; Spring LDAP không tự thực hiện relational JOIN và thay `managerDn` bằng một `PersonEntry` quản lý.
-- Field `managerDn` kiểu `String` đơn giản hóa ví dụ. Trong thiết kế thật, có thể chuyển thành `LdapName`/`Name` ở tầng nghiệp vụ và kiểm soát dữ liệu sai cú pháp.
+- `@Id private Name dn` is the **entry's identifying DN**, used for tree-location operations.
+- `@Entry(base="ou=people")` defines the mapping branch for person entries within the configured `ContextSource`.
+- `@Attribute(name="manager")` is an **attribute value** of the entry; Spring LDAP does not automatically perform a relational JOIN to replace `managerDn` with a `PersonEntry` object.
+- Using `String` for `managerDn` simplifies the example. In real designs, you can convert it to `LdapName`/`Name` in the service layer and validate malformed data.
 
-**Không nhầm `dn` với `managerDn`**: DN đầu là định danh/vị trí của **entry hiện tại**; DN thứ hai là liên kết từ **entry hiện tại** tới entry khác.
+**Do not confuse `dn` with `managerDn`**: the first DN is the identity/location of **the current entry**; the second DN is a link from **the current entry** to another entry.
 
 Repository:
 
@@ -394,24 +394,24 @@ public interface PersonRepository
 }
 ```
 
-Ví dụ dùng `List` vì `uid` không được bảo đảm duy nhất trên toàn bộ mọi nhánh LDAP. Nếu doanh nghiệp bảo đảm `uid` duy nhất trong phạm vi repository, có thể thiết kế return type phù hợp hơn, nhưng nên đưa ràng buộc này vào kiểm thử và chính sách dữ liệu.
+The example uses `List` because `uid` is not guaranteed unique across all LDAP branches. If your enterprise guarantees `uid` uniqueness within the repository scope, you may choose a tighter return type, but enforce that constraint in tests and data policies.
 
-### 8.1. Vì sao ODM không tự khôi phục “đồ thị object”?
+### 8.1. Why does ODM not automatically hydrate an "object graph"?
 
-Trong ORM quan hệ, một quan hệ có thể dùng `@ManyToOne`/`@ManyToMany` và database có khóa ngoại. LDAP ODM chủ yếu ánh xạ **entry và attribute**. Nó không tự suy ra:
+In relational ORM, relationships can use `@ManyToOne`/`@ManyToMany` backed by database foreign keys. LDAP ODM primarily maps **entries and attributes**. It does not automatically infer that:
 
-- `manager=MinhDN` phải fetch thêm entry Minh.
-- `member` của nhóm là collection các `PersonEntry` đã được join.
-- `memberOf` là thuộc tính ngược luôn được server đồng bộ.
-- Xóa một `PersonEntry` thì phải tự xóa mọi link `member` trên nhóm khác.
+- `manager=MinhDN` should fetch Minh's entry as well.
+- A group's `member` is a joined collection of `PersonEntry` objects.
+- `memberOf` is a reverse attribute always synchronized by the server.
+- Deleting a `PersonEntry` should automatically delete all `member` links on other groups.
 
-Đây là **mô hình directory với DN và attribute**, không phải ORM quan hệ. Muốn xây đồ thị object ở tầng Java, ứng dụng phải định nghĩa cách tra cứu, cache, nhận diện vòng lặp và kiểm soát quyền.
+This is a **directory model with DNs and attributes**, not a relational ORM. To build an object graph in Java, the application must define lookups, caching, cycle detection, and access checks.
 
-## 9. Truy vấn quan hệ nghiệp vụ bằng LdapTemplate
+## 9. Querying business relationships with LdapTemplate
 
-`LdapTemplate` hữu ích khi cần điều khiển base/scope/filter cụ thể. Với fixture ở mục 4, giả sử `ContextSource` base là `dc=example,dc=org`.
+`LdapTemplate` is helpful when you need explicit control over base/scope/filter. Using the fixture from section 4, assume the `ContextSource` base is `dc=example,dc=org`.
 
-### 9.1. Tìm người theo vị trí trong cây
+### 9.1. Finding people by tree position
 
 ```java
 import java.util.List;
@@ -442,9 +442,9 @@ public class DirectoryPersonSearch {
 }
 ```
 
-Kết quả kỳ vọng là `lan` và `hoa`. Đây là **search theo vị trí cây**, không cần biết người quản lý hoặc nhóm.
+The expected results are `lan` and `hoa`. This is a **search by tree location**, without needing to know managers or groups.
 
-### 9.2. Tìm người có cùng manager Minh
+### 9.2. Finding people who share manager Minh
 
 ```java
 import java.util.List;
@@ -476,9 +476,9 @@ public class ReportingRelationSearch {
 }
 ```
 
-Với `managerFullDn` bằng `uid=minh,ou=hr,ou=people,dc=example,dc=org`, kết quả trực tiếp là Lan và Hoa. LDAP server so khớp điều kiện theo **matching rule** được schema gán cho thuộc tính `manager`. Đây không phải lời gọi “truy xuất object Minh” hay phép JOIN.
+With `managerFullDn` equal to `uid=minh,ou=hr,ou=people,dc=example,dc=org`, the direct results are Lan and Hoa. The LDAP server evaluates the condition using the **matching rule** assigned by the schema to the `manager` attribute. This is not a "fetch Minh object" call or a JOIN.
 
-### 9.3. Tìm nhóm chứa một DN thành viên
+### 9.3. Finding groups containing a member DN
 
 ```java
 import java.util.List;
@@ -511,41 +511,41 @@ public class GroupRelationSearch {
 }
 ```
 
-Đầu vào là DN đầy đủ của Lan. Trên fixture, các tên nhóm trả về là:
+The input is Lan's full DN. Against the fixture, the returned group names are:
 
 ```text
 engineering-access
 release-approvers
 ```
 
-**Tính chất quan trọng:**
+**Important properties:**
 
-1. Directory tìm các **entry nhóm** dưới `ou=groups`.
-2. Filter kiểm tra `member` của **mỗi nhóm** có chứa giá trị LanDN hay không.
-3. Người Lan **không cần nằm dưới `ou=groups`**; vị trí của Lan không ảnh hưởng cách server chọn entry nhóm theo search base.
-4. Đây là tìm **membership trực tiếp**; không tự mở rộng nhóm lồng nhau hoặc quyền được thừa kế trong ứng dụng.
+1. The directory searches **group entries** under `ou=groups`.
+2. The filter checks whether `member` on **each group** contains LanDN.
+3. Lan **does not need to reside under `ou=groups`**; Lan's location does not affect how the server selects group entries via the search base.
+4. This finds **direct membership**; it does not automatically expand nested groups or inherited permissions in the application.
 
-`LdapQueryBuilder` tạo điều kiện theo attribute cố định và giá trị đầu vào, tránh cách ghép chuỗi filter nguy hiểm. Không lấy DN tùy ý từ request rồi biến thành quyền truy vấn/sửa nhóm khi chưa xác thực và phân quyền.
+`LdapQueryBuilder` builds conditions using a fixed attribute and parameterized input, avoiding dangerous filter string concatenation. Never take an arbitrary DN from a request and turn it into permission to query or modify groups without authentication and authorization.
 
-### 9.4. Một LDAP search không mặc nhiên là JOIN
+### 9.4. A single LDAP search is not implicitly a JOIN
 
-Khi muốn trả cả dữ liệu Minh, Lan và danh sách group, ứng dụng thường cần **nhiều search**:
+When returning Minh's details, Lan's details, and the group list together, an application typically needs **multiple searches**:
 
 ```mermaid
 flowchart TD
-    A["Nhận DN Lan"] --> B["Lookup entry Lan"]
-    B --> C["Đọc thuộc tính manager DN"]
-    C --> D["Lookup entry Minh theo DN"]
-    B --> E["Search group có member = LanDN"]
-    D --> F["Ghép kết quả DTO trong ứng dụng"]
+    A["Receive Lan's DN"] --> B["Lookup Lan's entry"]
+    B --> C["Read manager DN attribute"]
+    C --> D["Lookup Minh's entry by DN"]
+    B --> E["Search groups where member = LanDN"]
+    D --> F["Combine DTO results in application"]
     E --> F
 ```
 
-Cấu trúc này giống việc đi theo **đồ thị quan hệ** nhưng được thực hiện bằng nhiều thao tác LDAP. Không có phép SQL JOIN tiêu chuẩn cho mọi LDAP directory. Phân quyền, việc entry đích không tồn tại và chi phí N+1 search phải được ứng dụng xử lý.
+This pattern resembles traversing a **relationship graph**, implemented via multiple LDAP operations. There is no standard SQL JOIN across LDAP directories. Authorization, missing target entries, and N+1 search cost must be handled by the application.
 
-## 10. Dùng DN đúng cú pháp khi làm việc với quan hệ
+## 10. Using syntactically valid DNs when working with relationships
 
-Giá trị `manager` hay `member` thường là DN đầy đủ. Những DN có ký tự đặc biệt phải được encode đúng theo cú pháp DN (RFC 4514), không tự ghép chuỗi:
+Values of `manager` or `member` are usually full DNs. DNs containing special characters must be encoded properly according to DN syntax (RFC 4514), never concatenated manually:
 
 ```java
 import javax.naming.Name;
@@ -562,80 +562,80 @@ Name personFullDn = LdapNameBuilder
     .build();
 ```
 
-`LdapNameBuilder` giúp tránh lỗi cú pháp với dấu phẩy, dấu cộng và các ký tự đặc biệt trong giá trị RDN. Tuy nhiên:
+`LdapNameBuilder` prevents syntax errors with commas, plus signs, and special characters in RDN values. However:
 
-- **DN escaping khác LDAP filter escaping**. Khi truyền một DN vào filter, hãy dùng `LdapQueryBuilder` với `.is(value)` hoặc API binding giá trị để encode filter đúng.
-- **Cấu trúc DN đúng không chứng minh entry đích tồn tại**. Cần lookup thực tế khi nghiệp vụ cần kiểm tra.
-- **DN là định danh theo vị trí**. Khi rename/move entry, string DN có thể thay đổi.
-- **DN trong member/manager phải được hiểu theo schema**. Nếu directory dùng `memberUid`, không thể truyền DN như giá trị `memberUid`.
+- **DN escaping differs from LDAP filter escaping**. When passing a DN into a filter, use `LdapQueryBuilder` with `.is(value)` or value-binding APIs so the filter is encoded properly.
+- **A syntactically valid DN does not prove the target entry exists**. Perform an actual lookup when business logic requires verification.
+- **A DN is a positional identifier**. When renaming/moving an entry, its DN string can change.
+- **DNs in `member`/`manager` must match the schema**. If the directory uses `memberUid`, you cannot pass a DN as a `memberUid` value.
 
-Không sử dụng input từ client làm raw filter, base DN hoặc arbitrary RDN mà không qua validation, allowlist và kiểm soát quyền truy cập.
+Never use client input as a raw filter, base DN, or arbitrary RDN without validation, allowlisting, and access control checks.
 
-## 11. Move hoặc rename: cây thay đổi, quan hệ có còn đúng?
+## 11. Move or rename: the tree changes, do the relationships stay valid?
 
-Đây là một khác biệt quan trọng giữa cây LDAP và liên kết nghiệp vụ.
+This is a critical difference between the LDAP tree and business links.
 
-Ban đầu:
+Initially:
 
 ```text
 LanDN = uid=lan,ou=engineering,ou=people,dc=example,dc=org
 ```
 
-Sau khi Lan chuyển bộ phận, entry có thể được rename/move:
+After Lan transfers departments, the entry may be renamed/moved:
 
 ```text
-LanDN mới = uid=lan,ou=operations,ou=people,dc=example,dc=org
+New LanDN = uid=lan,ou=operations,ou=people,dc=example,dc=org
 ```
 
-Cây thay đổi: parent DN khác. Nhưng các nhóm vẫn có thể đang giữ giá trị `member` bằng **LanDN cũ**, và các entry khác có thể giữ `manager`, `owner` hoặc `seeAlso` tham chiếu tới DN cũ.
+The tree changed: the parent DN is different. Yet groups may still hold `member` values with **the old LanDN**, and other entries may still hold `manager`, `owner`, or `seeAlso` pointing to the old DN.
 
 ```mermaid
 flowchart LR
-    G["Group engineering-access"] -->|"member trỏ DN cũ"| OLD["uid=lan,ou=engineering,..."]
-    NEW["Entry Lan thực tế<br/>uid=lan,ou=operations,..."]
-    OLD -. "Entry đã move" .-> NEW
+    G["Group engineering-access"] -->|"member points to old DN"| OLD["uid=lan,ou=engineering,..."]
+    NEW["Actual Lan entry<br/>uid=lan,ou=operations,..."]
+    OLD -. "Entry moved" .-> NEW
 ```
 
-Một số directory có **referential integrity plugin/overlay** hoặc link management tự động và có thể cập nhật thuộc tính tham chiếu khi đổi DN/xóa entry. Nhưng **LDAP chuẩn không bảo đảm mọi server và mọi schema tự động cập nhật tất cả liên kết nghiệp vụ**.
+Some directories offer a **referential integrity plugin/overlay** or automatic link maintenance that updates reference attributes when a DN changes or an entry is deleted. However, **standard LDAP does not guarantee that every server and every schema automatically updates all business links**.
 
-### 11.1. Hậu quả nếu link không được cập nhật
+### 11.1. Consequences if links are not updated
 
-- Search group bằng **LanDN mới** có thể không tìm được `engineering-access` dù group còn lưu LanDN cũ.
-- Entry khác có `manager=LanDN cũ` có thể tham chiếu tới DN không còn tồn tại.
-- Dịch vụ phân quyền dùng group DN link có thể xác định membership sai.
-- Cache lưu DN cũ có thể trả sai kết quả sau khi move.
+- Searching for groups by **the new LanDN** may miss `engineering-access` even though the group still stores the old LanDN.
+- Other entries with `manager=old LanDN` may point to a DN that no longer exists.
+- Authorization services relying on group DN links may miscompute membership.
+- Caches storing the old DN may return stale results after the move.
 
-### 11.2. Kế hoạch thay đổi an toàn
+### 11.2. Planning a safe change
 
-Trước khi rename/move một entry đang được tham chiếu:
+Before renaming/moving a referenced entry:
 
-1. Xác định các thuộc tính tham chiếu như `member`, `manager`, `owner`, `seeAlso` trong schema và chính sách dữ liệu.
-2. Kiểm tra sản phẩm LDAP có cơ chế **referential integrity** hay link maintenance nào, đang bật cho thuộc tính nào và hoạt động ra sao khi move/delete.
-3. Tìm các entry có liên kết đến DN cũ trong các naming context và vùng được phép truy vấn.
-4. Thực hiện rename/move theo quy trình được ủy quyền, bảo đảm ACL và server hỗ trợ.
-5. Kiểm tra các tham chiếu và sửa đổi nếu hệ thống không tự duy trì, tránh mất cập nhật do writer đồng thời.
-6. Cập nhật cache/index ứng dụng và thực hiện **reconciliation** sau thay đổi.
+1. Identify reference attributes such as `member`, `manager`, `owner`, and `seeAlso` in the schema and data policy.
+2. Check whether the LDAP product provides **referential integrity** or link maintenance, which attributes it covers, and how it behaves on move/delete.
+3. Locate entries linking to the old DN across all authorized naming contexts and regions.
+4. Execute the rename/move via an authorized workflow, verifying ACLs and server support.
+5. Inspect and update references if the system does not maintain them automatically, avoiding lost updates from concurrent writers.
+6. Refresh application caches/indexes and run post-change **reconciliation**.
 
-**Đừng dựa vào một search duy nhất** rồi kết luận không còn tham chiếu: có thể tồn tại liên kết ở naming context khác, attribute không đọc được vì ACL hoặc directory replica chưa đồng bộ.
+**Do not rely on a single search** to conclude no references remain: links may exist in another naming context, in attributes unreadable due to ACLs, or on an unsynchronized replica.
 
-### 11.3. Xóa entry cũng có vấn đề tương tự
+### 11.3. Deleting an entry poses the same issue
 
-Nếu xóa Lan khỏi cây, các `member` hoặc `manager` chứa LanDN không nhất thiết được xóa. Schema của một attribute có cú pháp DN không đồng nghĩa tồn tại một **foreign key constraint** bắt buộc entry đích phải tồn tại.
+If Lan is deleted from the tree, `member` or `manager` values containing LanDN are not necessarily removed. Having a DN-syntax attribute in the schema does not imply a **foreign key constraint** requiring the target entry to exist.
 
-Do đó, cần quy định chính sách:
+Therefore, establish clear policies:
 
-- Xóa liên kết trước/sau khi xóa entry?
-- Giữ dấu vết lịch sử ở nơi khác?
-- Có cho phép reference tạm thời không tồn tại?
-- Có xử lý eventual consistency giữa các node/replica không?
+- Remove links before or after deleting the entry?
+- Retain historical audit records elsewhere?
+- Allow temporarily dangling references?
+- Handle eventual consistency across nodes/replicas?
 
-Cơ chế thực thi phụ thuộc directory và ứng dụng; không có một quy tắc duy nhất phù hợp mọi hệ thống.
+Enforcement mechanisms depend on the directory and application; no single rule fits every system.
 
-## 12. memberOf, nested groups và liên kết ngược
+## 12. memberOf, nested groups, and reverse links
 
-### 12.1. Vì sao không nên luôn dùng memberOf?
+### 12.1. Why shouldn't you always rely on memberOf?
 
-Nhiều hệ thống hiển thị thuộc tính `memberOf` trên entry người, ví dụ:
+Many systems expose a `memberOf` attribute on person entries, for example:
 
 ```text
 dn: uid=lan,ou=engineering,ou=people,dc=example,dc=org
@@ -643,37 +643,37 @@ memberOf: cn=engineering-access,ou=groups,dc=example,dc=org
 memberOf: cn=release-approvers,ou=groups,dc=example,dc=org
 ```
 
-Nhưng `memberOf` **không phải thuộc tính bắt buộc có mặt và tự được duy trì trong mọi directory LDAP**. Tùy sản phẩm, nó có thể là thuộc tính ảo/backlink hoặc được sinh bởi plugin/overlay. Một số hệ thống (như Active Directory) có ngoại lệ cho nhóm chính (*primary group*) hoặc cách xử lý membership đặc thù.
+However, `memberOf` is **not a mandatory attribute guaranteed to exist and stay synchronized in every LDAP directory**. Depending on the product, it may be a virtual/backlink attribute or generated by a plugin/overlay. Some systems (such as Active Directory) have exceptions for the *primary group* or specialized membership handling.
 
-Do đó, một search `(memberOf=<GroupDN>)` chỉ đáng tin nếu bạn đã kiểm chứng directory thực sự hỗ trợ thuộc tính đó, cách cập nhật, ACL và phạm vi diễn giải.
+Thus, searching `(memberOf=<GroupDN>)` is reliable only after verifying that the directory genuinely supports the attribute, how it is updated, its ACLs, and its interpretation scope.
 
-### 12.2. Nhóm lồng nhau không bằng cây OU lồng nhau
+### 12.2. Nested groups are not nested OUs
 
-LDAP có thể cho phép DN của một **nhóm** xuất hiện trong `member` của nhóm khác nếu schema/chính sách directory cho phép:
+LDAP can allow a **group** DN to appear inside another group's `member` attribute if the schema/directory policy permits:
 
 ```text
 group A:
     member: cn=group-B,ou=groups,dc=example,dc=org
 ```
 
-Đây là **quan hệ nhóm chứa nhóm**. Nó hoàn toàn khác với hai OU lồng nhau trong DIT:
+This is a **group-contains-group relationship**. It is completely different from nested OUs in the DIT:
 
 ```text
 ou=division
   └── ou=team
 ```
 
-Khi người dùng là thành viên của group B, việc có được xem là thành viên của group A hay không phụ thuộc cơ chế mở rộng membership của hệ thống: server/plugin/authorization service có thể hỗ trợ hoặc không. LDAP search tiêu chuẩn theo `(member=<UserDN>)` chỉ phát hiện **liên kết trực tiếp**, không tự tìm transitive closure của đồ thị.
+When a user is a member of group B, whether they count as a member of group A depends on the system's membership expansion mechanism: the server, plugin, or authorization service may or may not support it. A standard LDAP search for `(member=<UserDN>)` finds only **direct links**, not the transitive closure of the graph.
 
-Một số directory hỗ trợ matching rule hoặc cơ chế đặc thù để tìm membership đệ quy; phải kiểm chứng cụ thể và không giả định Spring Data LDAP tự tính nhóm lồng nhau.
+Some directories support specific matching rules or mechanisms for recursive membership lookup; verify them explicitly and never assume Spring Data LDAP computes nested groups automatically.
 
-### 12.3. Quan hệ ngược không tự thành hai bản ghi nhất quán
+### 12.3. Reverse relationships are not automatically two consistent records
 
-Nếu group có `member=LanDN`, không thể mặc định entry Lan có `memberOf=GroupDN`. Ngay cả khi cả hai có mặt, cần xác định **nguồn sự thật** và cơ chế đồng bộ. Ứng dụng không nên tự ghi hai chiều vào những thuộc tính do server tự quản lý hoặc chỉ đọc.
+If a group has `member=LanDN`, you cannot assume Lan's entry has `memberOf=GroupDN`. Even when both are present, identify the **source of truth** and synchronization mechanism. Applications should not write bidirectionally to server-managed or read-only attributes.
 
-## 13. Điều chỉnh thành viên: cập nhật quan hệ chứ không đổi parent
+## 13. Modifying membership: update the relationship, not the parent
 
-Khi thêm Lan vào `release-approvers`, bạn không phải move entry Lan sang nhánh `ou=groups`. Bạn cần sửa **thuộc tính đa trị** trên entry nhóm:
+When adding Lan to `release-approvers`, you do not move Lan's entry into `ou=groups`. You modify the **multi-valued attribute** on the group entry:
 
 ```text
 Modify:
@@ -683,7 +683,7 @@ Modify:
   value = uid=lan,ou=engineering,ou=people,dc=example,dc=org
 ```
 
-Khi muốn xóa Lan khỏi nhóm, dùng `delete` đúng giá trị `member` đó. Với Spring LDAP:
+To remove Lan from the group, `delete` that specific `member` value. With Spring LDAP:
 
 ```java
 import javax.naming.Name;
@@ -725,76 +725,76 @@ public class GroupMembershipWriter {
 }
 ```
 
-Một vài giới hạn cần hiểu:
+Important caveats to understand:
 
-- `ADD_ATTRIBUTE` thêm giá trị riêng; `REMOVE_ATTRIBUTE` có giá trị cụ thể xóa đúng giá trị đó, không xóa toàn bộ thuộc tính.
-- `REPLACE_ATTRIBUTE` có thể thay cả tập `member`; nếu nhiều writer cập nhật từ snapshot cũ, dễ bị **lost update**.
-- `groupOfNames` yêu cầu ít nhất một `member`. Xóa giá trị cuối cùng có thể bị server từ chối do schema.
-- Hai writer cùng thêm/xóa một DN có thể gặp lỗi trùng hoặc thiếu giá trị. Cần định nghĩa liệu API mang nghĩa “thực hiện thay đổi” hay “đảm bảo trạng thái mục tiêu”.
-- Một LDAP Modify request có phạm vi nguyên tử trên **một entry**; cập nhật nhóm và rename người là nhiều entry/request, không tự có transaction ACID chung.
+- `ADD_ATTRIBUTE` adds a specific value; `REMOVE_ATTRIBUTE` with a specific value removes only that value rather than deleting the entire attribute.
+- `REPLACE_ATTRIBUTE` can overwrite the entire `member` set; if multiple writers update from stale snapshots, **lost updates** easily occur.
+- `groupOfNames` requires at least one `member`. Removing the last value may be rejected by the server due to schema rules.
+- Two writers concurrently adding/removing the same DN may encounter duplicate-value or missing-value errors. Define whether the API means "apply delta" or "converge to target state."
+- An LDAP Modify request is atomic over **a single entry**; updating a group and renaming a person span multiple entries/requests and do not share an automatic ACID transaction.
 
-**Lưu ý phân quyền:** account bind phải có quyền sửa đúng thuộc tính nhóm, còn người gọi API phải được phép quản lý nhóm đó. Có thể tìm được DN thành viên nhưng không có quyền cấp membership.
+**Authorization note:** the bind account must have permission to modify the target group attribute, and the API caller must be authorized to manage that group. Being able to look up a member DN does not imply permission to grant membership.
 
-## 14. ACL và bảo mật: vị trí không đủ để xác định quyền
+## 14. ACLs and security: placement is not enough to determine access
 
-Trong directory thực tế, kết quả search và quan hệ nghiệp vụ có thể chịu ảnh hưởng của:
+In real directories, search results and business relationships can be affected by:
 
-- **Bind identity**: tài khoản dịch vụ tra cứu hoặc người dùng đang đăng nhập.
-- **LDAP ACL**: entry và attribute nào account được phép đọc/ghi.
-- **Base và search scope**: vùng nào được đưa vào truy vấn.
-- **Schema**: attribute nào được phép có mặt và matching rule nào được dùng.
-- **TLS**: LDAPS/StartTLS bảo vệ thông tin danh bạ và bind credentials trên đường truyền.
-- **Authorization policy của ứng dụng**: ai có quyền xem sơ đồ quản lý, nhóm bảo mật hoặc danh sách thành viên.
+- **Bind identity**: the lookup service account or logged-in user.
+- **LDAP ACLs**: which entries and attributes the account may read/write.
+- **Base and search scope**: which regions are included in the query.
+- **Schema**: which attributes are allowed and which matching rules apply.
+- **TLS**: LDAPS/StartTLS protecting directory data and bind credentials in transit.
+- **Application authorization policy**: who is allowed to view reporting hierarchies, security groups, or member lists.
 
-Một vài tình huống:
+A few scenarios:
 
-| Tình huống | Cách hiểu đúng |
+| Scenario | Correct interpretation |
 |---|---|
-| Lan nằm trong OU engineering | Chỉ biết vị trí của entry; chưa chứng minh quyền truy cập hệ thống engineering. |
-| Lan xuất hiện trong `member` của group | Có liên kết membership trực tiếp; việc cấp quyền tùy ứng dụng sử dụng group. |
-| Search không thấy `manager` | Có thể không được lưu hoặc account không có quyền đọc; không khẳng định Lan không có manager. |
-| Search `ou=groups` trả rỗng | Có thể sai base/filter, không đủ ACL hoặc directory thực sự không có group phù hợp. |
-| Một account sửa được `cn` nhưng không sửa được `member` | ACL có thể cấp quyền khác nhau theo attribute. |
-| Bind thành công nhưng liên kết không hiển thị | Cần kiểm tra ACL, matching rule, schema, replication và cache. |
+| Lan is in the `engineering` OU | Indicates only entry placement; does not prove access to engineering systems. |
+| Lan appears in a group's `member` | Direct membership link exists; granting access depends on the consuming application. |
+| Search does not return `manager` | It may not be stored or the account lacks read permission; do not conclude Lan has no manager. |
+| Searching `ou=groups` returns empty | Could be wrong base/filter, insufficient ACLs, or genuinely no matching groups. |
+| An account can edit `cn` but not `member` | ACLs can grant different permissions per attribute. |
+| Bind succeeds yet links do not show up | Check ACLs, matching rules, schema, replication, and caching. |
 
-Không tự nối giá trị filter từ request để tìm group theo member; dùng builder hoặc tham số được escape đúng theo RFC 4515. Không ghi password, dữ liệu nhân sự nhạy cảm hoặc toàn bộ danh sách group bảo mật vào log.
+Never concatenate request filter values directly to search groups by member; use a query builder or parameters escaped per RFC 4515. Never log passwords, sensitive HR data, or full security group rosters.
 
-## 15. Hiệu năng: truy vấn cây và truy vấn đồ thị có chi phí khác nhau
+## 15. Performance: tree queries and graph queries have different costs
 
-Một search dưới `ou=engineering` thường có thể giới hạn rõ vùng DIT. Nhưng khi truy vấn quan hệ nghiệp vụ:
+A search under `ou=engineering` can cleanly bound a DIT region. When querying business relationships, however:
 
-- Tìm mọi group có `member=LanDN` cần quét/tìm ở nhánh nhóm được phép; nên có index phù hợp trên attribute theo đặc tính directory.
-- Tìm toàn bộ cấp dưới nhiều tầng của Minh đòi nhiều bước đi theo `manager`, hoặc một tính năng server-specific nếu có.
-- Tìm quyền qua nested groups có thể có **chu trình**; cần visited set và giới hạn độ sâu nếu ứng dụng tự duyệt.
-- Lập “hồ sơ đầy đủ” có thể cần lookup người, manager, owner, groups, dẫn tới **N+1 LDAP requests** nếu không thiết kế phù hợp.
-- Directory có thể giới hạn số entry, thời gian, độ sâu, quyền đọc và cách trả thuộc tính đa trị.
-- Read replica có thể trễ khi cập nhật membership; kết quả read-after-write có thể khác nhau giữa các node.
+- Finding all groups with `member=LanDN` must scan/search the authorized groups branch; ensure appropriate attribute indexing per directory characteristics.
+- Finding all multi-level reports under Minh requires multi-hop traversal over `manager`, or a server-specific feature if available.
+- Resolving permissions across nested groups can encounter **cycles**; maintain a visited set and depth limit if the application traverses them itself.
+- Building a "complete profile" may require looking up the person, manager, owners, and groups, causing **N+1 LDAP requests** if not designed carefully.
+- Directories may enforce limits on entry count, time, depth, read permissions, and multi-valued attribute returns.
+- Read replicas can lag behind membership updates; read-after-write results may differ across nodes.
 
-**Không giả định số entry tìm thấy tương đương số quan hệ tồn tại** nếu bạn đang dùng giới hạn `countLimit` hoặc directory không trả hết kết quả vì size limit. Dữ liệu đa trị cũng không có thứ tự logic cố định: đừng dựa vào thứ tự xuất hiện của `member` trong kết quả.
+**Do not assume the number of entries returned equals the number of existing relationships** if you use a `countLimit` or the directory truncates results at a size limit. Multi-valued data also has no guaranteed logical ordering: never depend on the order `member` values appear in results.
 
-## 16. Kiểm thử tích hợp để chứng minh hai kiểu quan hệ
+## 16. Integration testing to prove both relationship types
 
-Mock repository hoặc `LdapTemplate` chỉ xác minh code ứng dụng đã gọi method nào, không chứng minh LDAP server thực hiện đúng search base/scope/filter hoặc matching rule DN. Cần directory test thực với fixture ở mục 4, hoặc dữ liệu tương đương.
+Mocking repositories or `LdapTemplate` only verifies which Java methods were called; it does not prove the LDAP server executes the expected search base/scope/filter or DN matching rules. Use a real test directory populated with the section 4 fixture, or equivalent data.
 
-### 16.1. Ma trận các ca kiểm thử
+### 16.1. Test case matrix
 
-| Ca | Base / filter / dữ liệu | Kỳ vọng |
+| Case | Base / filter / data | Expectation |
 |---|---|---|
-| Cây con engineering | Base `ou=engineering,ou=people`; `SUBTREE`; `objectClass=inetOrgPerson` | Lan và Hoa |
-| Chỉ nhánh HR | Base `ou=hr,ou=people`; `SUBTREE` | Minh, không có Lan |
-| Manager của Lan | Lookup Lan, đọc `manager` | MinhDN ở OU hr |
-| Người báo cáo cho Minh | Base `ou=people`; filter `manager=MinhDN` | Lan và Hoa |
-| Nhóm chứa Lan | Base `ou=groups`; filter `member=LanDN` | engineering-access và release-approvers |
-| Nhóm chứa Minh | Filter `member=MinhDN` | release-approvers |
-| Nhóm chứa Hoa | Filter `member=HoaDN` | engineering-access |
-| Tìm Lan dưới `ou=groups` theo `uid` | Search subtree groups | Không có entry người Lan |
-| Xóa link `member=LanDN` khỏi một nhóm | LDAP Modify trên group | Chỉ membership mục tiêu thay đổi; DN của Lan không đổi |
-| Rename/move Lan | DN mới trên cây | Xác minh cơ chế link maintenance hoặc phát hiện reference cũ |
-| Account không được đọc `member` | ACL hạn chế | Kết quả theo quyền thực tế, không khẳng định group rỗng |
+| Engineering subtree | Base `ou=engineering,ou=people`; `SUBTREE`; `objectClass=inetOrgPerson` | Lan and Hoa |
+| HR branch only | Base `ou=hr,ou=people`; `SUBTREE` | Minh, not Lan |
+| Lan's manager | Lookup Lan, read `manager` | MinhDN in the `hr` OU |
+| Direct reports to Minh | Base `ou=people`; filter `manager=MinhDN` | Lan and Hoa |
+| Groups containing Lan | Base `ou=groups`; filter `member=LanDN` | `engineering-access` and `release-approvers` |
+| Groups containing Minh | Filter `member=MinhDN` | `release-approvers` |
+| Groups containing Hoa | Filter `member=HoaDN` | `engineering-access` |
+| Search for Lan under `ou=groups` by `uid` | Search groups subtree | No person entry for Lan |
+| Remove `member=LanDN` from one group | LDAP Modify on group | Only target membership changes; Lan's DN is unchanged |
+| Rename/move Lan | New DN in tree | Verify link maintenance mechanism or detect stale reference |
+| Account unable to read `member` | Restricted ACL | Result reflects actual permissions; do not claim group is empty |
 
-### 16.2. Test Java minh họa
+### 16.2. Illustrative Java test
 
-Giả sử ứng dụng Spring Boot có `GroupRelationSearch` ở mục 9, profile `ldap-test` trỏ tới directory đã nạp fixture. Để inject service đó, cần khai báo nó là Spring bean trong cấu hình test hoặc thêm annotation phù hợp.
+Suppose the Spring Boot application has `GroupRelationSearch` from section 9, and profile `ldap-test` points to a directory loaded with the fixture. To inject that service, declare it as a Spring bean in test configuration or add the appropriate annotation.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -851,82 +851,82 @@ class DirectoryRelationshipsIT {
 }
 ```
 
-Đây là kiểm thử tích hợp: cần một directory thật hoặc embedded server, tài khoản bind có quyền đọc cần thiết, schema chấp nhận fixture và các bean được nối đúng. Không dùng directory production để chủ động tạo/delete/rename entry kiểm thử.
+This is an integration test: it requires a real directory or embedded server, a bind account with required read permissions, a schema accepting the fixture, and properly wired beans. Never use a production directory to create, delete, or rename test entries.
 
-### 16.3. Khi thử move/rename, cần cô lập dữ liệu
+### 16.3. Isolate data when testing move/rename
 
-Bài test move Lan phải tạo **entry và group riêng** rồi dọn chúng sau khi chạy. Không thử rename trên fixture dùng chung với các bài test khác, vì có thể khiến các assertion membership trở nên không ổn định. Nếu server có plugin referential integrity, ghi nhận chính xác attribute nào được cập nhật và liệu cập nhật là đồng bộ hay bất đồng bộ.
+Tests that move Lan must create **dedicated test entries and groups** and clean them up afterward. Never test renames on shared fixtures used by other tests, as that can make membership assertions flaky. If the server has a referential integrity plugin, verify exactly which attributes are updated and whether updates are synchronous or asynchronous.
 
-## 17. Các sai lầm thường gặp
+## 17. Common misconceptions
 
-**“LDAP là cây nên mọi quan hệ cũng phải là cây.”** Sai. Chỉ không gian đặt tên có cấu trúc DIT; liên kết `member` hoặc `manager` có thể tạo đồ thị nhiều–nhiều hoặc đi qua các nhánh khác nhau.
+**"LDAP is a tree, so every relationship must also be a tree."** False. Only the naming space has a DIT structure; `member` or `manager` links can form many-to-many graphs or cross different branches.
 
-**“OU engineering tương đương group engineering-access.”** Sai. OU là vị trí tổ chức entry; group là entry với thuộc tính membership.
+**"The `engineering` OU equals the `engineering-access` group."** False. An OU is an entry storage location; a group is an entry with membership attributes.
 
-**“`manager` của người là parent DN.”** Sai. `manager` là thuộc tính nghiệp vụ có giá trị tham chiếu DN; parent DN của người có thể là OU.
+**"A person's `manager` is their parent DN."** False. `manager` is a business attribute holding a reference DN; a person's parent DN is typically an OU.
 
-**“`@Id` là khóa ngoại đến manager.”** Sai. `@Id` thường ánh xạ DN của chính entry. `manager` cần được map riêng như một attribute.
+**"`@Id` is a foreign key to the manager."** False. `@Id` maps the entry's own DN. `manager` must be mapped separately as an attribute.
 
-**“Có `member` ở group thì chắc chắn user cũng có `memberOf`.”** Sai. `memberOf` phụ thuộc server hoặc extension; không phải lúc nào cũng tồn tại hoặc phản ánh đủ membership.
+**"If a group has `member`, the user definitely has `memberOf`."** False. `memberOf` depends on the server or extension; it does not always exist or reflect complete membership.
 
-**“Move người sang OU khác tự động thay đổi mọi nhóm.”** Không có bảo đảm chung. Cần kiểm tra cách directory duy trì các DN tham chiếu và xử lý link cũ.
+**"Moving a person to another OU automatically updates all groups."** Not guaranteed in general. You must check how the directory maintains DN references and handle stale links.
 
-**“Search subtree theo OU sẽ đi theo manager/member.”** Sai. Search scope theo vị trí DIT, filter theo dữ liệu trên entry trong phạm vi đó.
+**"A subtree search under an OU follows `manager`/`member`."** False. Search scope follows DIT placement, while filters evaluate data on entries within that scope.
 
-**“DN có cú pháp hợp lệ nghĩa là đối tượng tham chiếu chắc chắn tồn tại.”** Sai. DN-valued attribute không mặc nhiên là foreign key được server thực thi.
+**"A syntactically valid DN means the referenced object definitely exists."** False. DN-valued attributes are not server-enforced foreign keys by default.
 
-**“Tìm thấy group là đã chứng minh người dùng được cấp quyền.”** Không đầy đủ. Quyền truy cập thực tế còn phụ thuộc server/application ACL, nested group, cache, chính sách của hệ thống dùng LDAP.
+**"Finding the group proves the user is authorized."** Incomplete. Effective access also depends on server/application ACLs, nested groups, caching, and the policies of the consuming system.
 
-## 18. Bài tập tự luyện
+## 18. Practice exercises
 
-### Bài 1 – Cây hay quan hệ?
+### Exercise 1 – Tree or relationship?
 
-Với fixture ở mục 4, hãy chỉ ra:
+Using the fixture in section 4, identify:
 
-1. Parent DN của Lan và Hoa.
-2. DN của người quản lý Lan.
-3. Những nhóm có Lan là `member` trực tiếp.
-4. Vì sao Minh được liệt kê trong `release-approvers` dù nằm dưới OU hr.
-5. Việc di chuyển Lan sang `ou=operations` có tự làm Minh ngừng là manager của Lan hay không, và cần kiểm tra thuộc tính nào.
+1. The parent DN of Lan and Hoa.
+2. The DN of Lan's manager.
+3. The groups where Lan is a direct `member`.
+4. Why Minh is listed in `release-approvers` despite residing under the `hr` OU.
+5. Whether moving Lan to `ou=operations` automatically stops Minh from being Lan's manager, and which attribute should be inspected.
 
-### Bài 2 – Chọn đúng search base
+### Exercise 2 – Choosing the right search base
 
-Ứng dụng có `spring.ldap.base: dc=example,dc=org`. Hãy viết base và filter cho hai yêu cầu:
+The application has `spring.ldap.base: dc=example,dc=org`. Write the base and filter for two requirements:
 
-- Liệt kê người ở cây con engineering.
-- Tìm mọi nhân viên báo cáo cho Minh, dù họ ở phòng ban khác.
+- List people in the `engineering` subtree.
+- Find all employees reporting to Minh, even if they are in other departments.
 
-Giải thích vì sao chọn base engineering cho câu thứ hai có thể bỏ sót dữ liệu.
+Explain why choosing the `engineering` base for the second requirement could miss data.
 
-### Bài 3 – Tìm membership trực tiếp
+### Exercise 3 – Finding direct membership
 
-Từ DN Lan, viết `LdapQueryBuilder` để tìm các group `groupOfNames` có `member=LanDN`. Nêu vì sao kết quả không có nghĩa “mọi nhóm mà Lan gián tiếp được thừa hưởng quyền”.
+Starting from Lan's DN, use `LdapQueryBuilder` to find `groupOfNames` groups with `member=LanDN`. Explain why the result does not mean "every group from which Lan indirectly inherits permissions."
 
-### Bài 4 – So sánh schema
+### Exercise 4 – Comparing schemas
 
-Một directory dùng `posixGroup` với `memberUid=lan` thay vì `groupOfNames` với `member=LanDN`. Bạn cần đổi phần nào của model Java và filter? Vì sao dùng `LdapNameBuilder` cho `memberUid` không phù hợp?
+A directory uses `posixGroup` with `memberUid=lan` instead of `groupOfNames` with `member=LanDN`. Which parts of the Java model and filter must change? Why is using `LdapNameBuilder` inappropriate for `memberUid`?
 
-### Bài 5 – Xử lý rename/move
+### Exercise 5 – Handling rename/move
 
-Lan chuyển từ OU engineering sang OU operations, làm DN thay đổi. Hãy thiết kế quy trình kiểm tra group `member`, person `manager` và các reference khác. Cần làm gì nếu server không hỗ trợ referential integrity hoặc có replica chưa đồng bộ?
+Lan moves from the `engineering` OU to the `operations` OU, changing her DN. Design a workflow to inspect group `member`, person `manager`, and other references. What must be done if the server lacks referential integrity or has lagging replicas?
 
-### Bài 6 – Kiểm tra dữ liệu bằng integration test
+### Exercise 6 – Verifying data with integration tests
 
-Tạo test xác nhận:
+Write tests verifying:
 
-- `SUBTREE` dưới engineering có Lan, Hoa.
-- Filter `manager=MinhDN` dưới people có Lan, Hoa.
-- Filter `member=LanDN` dưới groups có hai group.
-- Một link group bị xóa không di chuyển entry Lan trong cây.
-- Một account không có quyền đọc `member` không được sử dụng để kết luận group trống.
+- `SUBTREE` under `engineering` contains Lan and Hoa.
+- Filter `manager=MinhDN` under `people` returns Lan and Hoa.
+- Filter `member=LanDN` under `groups` returns two groups.
+- Deleting a group link does not move Lan's entry in the tree.
+- An account without permission to read `member` cannot be used to conclude a group is empty.
 
-## 19. Tóm tắt và tài liệu tham khảo
+## 19. Summary and references
 
-**Cây LDAP (DIT) trả lời “entry nằm ở đâu?”**, thông qua DN, RDN và quan hệ parent–child. **Quan hệ nghiệp vụ trả lời “entry liên hệ với entry nào và theo vai trò gì?”**, thông qua thuộc tính như `manager`, `member`, `owner` hoặc cơ chế liên kết của directory. Cùng một người chỉ có một vị trí DN trong một thời điểm nhưng có thể xuất hiện trong nhiều group và có những quan hệ vượt qua nhiều OU.
+**The LDAP tree (DIT) answers "where is the entry located?"** via DN, RDN, and parent–child relationships. **Business relationships answer "which entries does this entry relate to and in what role?"** via attributes such as `manager`, `member`, `owner`, or directory link mechanisms. A single person has only one DN location at a given time, yet can appear in multiple groups and hold relationships spanning many OUs.
 
-Trong Spring Data LDAP, `@Id` ánh xạ DN của entry, còn các `@Attribute` ánh xạ giá trị thuộc tính, **bao gồm các DN tham chiếu**. `LdapTemplate` cho phép kết hợp **search base/scope** để tìm theo cây và **filter theo thuộc tính tham chiếu** để tìm quan hệ. Không nhầm hai loại truy vấn, không mặc định LDAP tự duy trì foreign key hoặc `memberOf`, và kiểm tra tác động của rename/move/ACL/TLS bằng integration test trên directory thực tế.
+In Spring Data LDAP, `@Id` maps an entry's DN, while `@Attribute` fields map attribute values, **including reference DNs**. `LdapTemplate` lets you combine **search base/scope** to query by tree placement with **filters on reference attributes** to query relationships. Do not confuse the two query types, do not assume LDAP maintains foreign keys or `memberOf` automatically, and verify the impact of renames/moves/ACLs/TLS with integration tests against a real directory.
 
-Tài liệu nền để đối chiếu:
+Foundational references:
 
 - [RFC 4512 – LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512)
 - [RFC 4514 – LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514)

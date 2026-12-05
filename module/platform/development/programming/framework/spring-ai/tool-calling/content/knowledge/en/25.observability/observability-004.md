@@ -1,90 +1,90 @@
-# Ghi nhận lựa chọn công cụ và nguồn kết quả để kiểm tra
+# Recording Tool Selection and Result Provenance for Auditing
 
-Trong Spring AI Tool Calling, mô hình ngôn ngữ có thể quyết định gọi một hoặc nhiều công cụ, nhưng **ứng dụng mới là bên thực thi công cụ và xác định dữ liệu nào được đưa trở lại mô hình**. Khi câu trả lời sai, một thao tác bị từ chối hoặc dữ liệu từ nhiều hệ thống mâu thuẫn, đội phát triển cần lần theo chính xác: mô hình đã **yêu cầu** công cụ nào, công cụ nào **thực sự được chạy**, và kết quả nào đã được lấy từ **nguồn dữ liệu nào**.
+In Spring AI Tool Calling, the language model may decide to invoke one or more tools, yet **the application executes the tools and determines what data goes back to the model**. When an answer is wrong, an operation is denied, or data from multiple systems conflicts, engineering teams need to trace accurately: which tools the model **requested**, which tools **actually ran**, and which results came from **which data source**.
 
-Một dòng log kiểu `Tool called successfully` thường không đủ. Nó không phân biệt một tool được mô hình đề xuất với tool được hệ thống cho phép, không cho biết response nào thuộc tool-call ID nào, và cũng không chứng minh kết quả đến từ database hay API đối tác nào. Đối với các dịch vụ nghiệp vụ, cần xây một chuỗi dấu vết có cấu trúc từ **lựa chọn → kiểm tra → thực thi → xác minh nguồn → kết quả → câu trả lời cuối**.
+A log line like `Tool called successfully` is usually not enough. It does not distinguish a model-proposed tool from a system-authorized tool, does not identify which response belongs to which tool-call ID, and does not prove whether a result came from a database or a partner API. For business services, you need a structured trail from **selection → authorization → execution → source verification → result → final answer**.
 
-Bài học thuộc chương **Quan sát** của module **SPRING_AI_TOOL_CALLING**. Trọng tâm là thiết kế observability và audit cho các công cụ `@Tool`/`ToolCallback`, `ToolCallingAdvisor`, `ToolContext`, schema đầu vào, quyền truy cập, kết quả dịch vụ và vòng lặp nhiều lần gọi. Các ví dụ lấy Spring AI 2.1.0 làm mốc và phân biệt rõ dữ liệu do framework ghi nhận với bằng chứng nghiệp vụ mà ứng dụng phải tự bổ sung.
+This lesson belongs to the **Observability** chapter of the **SPRING_AI_TOOL_CALLING** module. It focuses on designing observability and auditing for `@Tool`/`ToolCallback` tools, `ToolCallingAdvisor`, `ToolContext`, input schemas, access control, service outputs, and multi-call loops. Examples use Spring AI 2.1.0 as the baseline and clearly distinguish framework-recorded data from business evidence that the application itself must supply.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt công cụ **đã được cung cấp cho mô hình**, công cụ **được yêu cầu**, công cụ **đã thực thi** và công cụ **trả kết quả thành công**.
-- Hiểu những trường Spring AI ghi nhận sẵn trong `spring.ai.tool` observation.
-- Ghi lại tool-call ID, model round, tên tool, quyết định kiểm tra quyền, trạng thái và nguồn kết quả.
-- Gắn nguồn dữ liệu, phiên bản, thời điểm hiệu lực và định danh chứng cứ vào DTO hoặc audit record.
-- Kết nối event nghiệp vụ với trace mà không đưa arguments và dữ liệu nhạy cảm vào metric labels.
-- Đọc lại một turn để kiểm tra vì sao mô hình chọn tool và dữ liệu nào đã ảnh hưởng đến câu trả lời.
-- Kiểm thử cả tool call bị từ chối, batch nhiều tool, `returnDirect`, retry và streaming.
+- Distinguish tools **provided to the model**, tools **requested**, tools **executed**, and tools **returning a successful result**.
+- Understand what fields Spring AI records out-of-the-box in `spring.ai.tool` observations.
+- Record tool-call IDs, model rounds, tool names, authorization decisions, statuses, and result provenance.
+- Attach data source, version, effective timestamp, and evidence identifiers to DTOs or audit records.
+- Connect business events with traces without putting arguments or sensitive data into metric labels.
+- Replay/inspect a turn to verify why the model selected a tool and what data influenced the answer.
+- Test denied tool calls, multi-tool batches, `returnDirect`, retries, and streaming.
 
-## 1. Bốn trạng thái khác nhau của một công cụ
+## 1. Four Distinct States of a Tool
 
-Một công cụ có thể xuất hiện ở nhiều giai đoạn nhưng chưa chắc đã thực thi:
+A tool can appear at multiple stages without necessarily having executed:
 
-| Giai đoạn | Điều đã xảy ra | Có thể kết luận gì? |
+| Stage | What Happened | What Can Be Concluded? |
 | --- | --- | --- |
-| **Available** | Ứng dụng cung cấp tool definition trong model request | Mô hình *có thể* chọn tool; chưa biết có yêu cầu gọi hay không. |
-| **Requested** | Mô hình trả `AssistantMessage` chứa tool call ID, tên và arguments | Mô hình *đã yêu cầu* gọi tool; chưa chắc callback được chạy. |
-| **Dispatched / executed** | `ToolCallingManager` tìm callback, kiểm tra điều kiện và dispatch | Callback có thể đã bắt đầu; vẫn có thể thất bại hoặc bị chặn. |
-| **Result delivered** | Tool tạo `ToolResponseMessage` hoặc kết quả `returnDirect` | Có kết quả đã được đóng gói; cần xác minh nó có hợp lệ và đã đến mô hình/caller hay chưa. |
+| **Available** | Application provides the tool definition in the model request | Model *could* choose the tool; unknown whether it requested it. |
+| **Requested** | Model returns an `AssistantMessage` with tool call ID, name, and arguments | Model *requested* the tool; callback execution is not guaranteed. |
+| **Dispatched / executed** | `ToolCallingManager` resolves the callback, checks conditions, and dispatches | Callback may have started; it can still fail or be blocked. |
+| **Result delivered** | Tool produces a `ToolResponseMessage` or `returnDirect` result | A result was packaged; must verify it is valid and reached the model/caller. |
 
-Ví dụ user yêu cầu “Tra cứu trạng thái đơn ORD-42”. Mô hình trả về một tool call `lookup_order`. Ứng dụng có thể từ chối vì actor không có quyền, hoặc API ngoài trả timeout. Trong cả hai trường hợp, **công cụ đã được mô hình chọn** nhưng **không có kết quả tra cứu thành công**.
+For example, a user asks "Check order status for ORD-42". The model returns a `lookup_order` tool call. The application might deny it because the actor lacks permission, or the external API might time out. In both cases, **the tool was selected by the model** yet **no successful lookup result occurred**.
 
-Tương tự, nếu mỗi model response chứa ba tool calls thì một **model round** có thể dẫn đến ba lần callback execution. Ngược lại, trong một turn nhiều model round có thể liên tiếp gọi cùng một tool với arguments khác nhau. Audit phải lưu được cả **round** và **tool-call instance**.
+Similarly, if one model response contains three tool calls, one **model round** can lead to three callback executions. Conversely, across a multi-round turn, the model may repeatedly invoke the same tool with different arguments. Audits must capture both the **round** and the **tool-call instance**.
 
 ```mermaid
 flowchart TD
     A[ChatClient request / turn] --> B[Model round]
-    B --> C{Model yêu cầu tool?}
-    C -->|Không| Z[Final model response]
-    C -->|Có| D[REQUESTED: call ID, name, arguments]
+    B --> C{Model requests tool?}
+    C -->|No| Z[Final model response]
+    C -->|Yes| D[REQUESTED: call ID, name, arguments]
     D --> E{Resolved, authorized, approved?}
-    E -->|Không| F[DENIED / REJECTED / PAUSED]
-    E -->|Có| G[EXECUTION_STARTED]
+    E -->|No| F[DENIED / REJECTED / PAUSED]
+    E -->|Yes| G[EXECUTION_STARTED]
     G --> H[Service / Repository / External API]
     H --> I{Validate response + provenance}
-    I -->|Không| J[FAILED / INVALID_SOURCE]
-    I -->|Có| K[SUCCEEDED + source reference]
-    F --> L[Audit event / tool response phù hợp]
+    I -->|No| J[FAILED / INVALID_SOURCE]
+    I -->|Yes| K[SUCCEEDED + source reference]
+    F --> L[Audit event / appropriate tool response]
     J --> L
     K --> L
     L --> M{Return direct?}
-    M -->|Có| N[Trả kết quả cho caller]
-    M -->|Không| B
+    M -->|Yes| N[Return result to caller]
+    M -->|No| B
 ```
 
-**Không xem event REQUESTED là bằng chứng đã thực thi.** Một tool call có thể bị ngăn bởi chính sách, confirmation, tool-call budget, lỗi tìm callback, timeout hoặc exception. Audit phải phản ánh trạng thái thực thay vì suy đoán từ model response.
+**Never treat a `REQUESTED` event as proof of execution.** A tool call can be blocked by policy, confirmation, tool-call budget, callback resolution failure, timeout, or exception. Audits must reflect actual state rather than guessing from the model response.
 
-## 2. Framework có sẵn observability gì?
+## 2. What Observability Does the Framework Provide Out-of-the-Box?
 
-Spring AI 2.1.0 tích hợp Micrometer Observation để ghi thời gian và tracing cho `ChatClient`, advisor, `ChatModel` và tool execution. Khi có `ObservationRegistry`, metrics/traces có thể đi vào hệ thống giám sát do Spring Boot/Micrometer cấu hình.
+Spring AI 2.1.0 integrates Micrometer Observation to record timing and tracing for `ChatClient`, advisors, `ChatModel`, and tool executions. When an `ObservationRegistry` is present, metrics/traces flow into the monitoring stack configured by Spring Boot/Micrometer.
 
-| Operation | Observation name | Thông tin chính |
+| Operation | Observation Name | Key Information |
 | --- | --- | --- |
-| ChatClient call/stream | `spring.ai.chat.client` | Thời gian xử lý yêu cầu, danh sách advisors, tên tools được cung cấp. |
-| Advisor | `spring.ai.advisor` | Tên advisor, thứ tự trong chain, duration. |
-| ChatModel call/stream | `gen_ai.client.operation` | Model/provider, response ID, finish reason, usage, danh sách tool definitions. |
-| Tool callback | `spring.ai.tool` | Tool name/type, execution duration, tracing context và tool-call ID. |
+| ChatClient call/stream | `spring.ai.chat.client` | Request duration, advisor list, names of provided tools. |
+| Advisor | `spring.ai.advisor` | Advisor name, order in chain, duration. |
+| ChatModel call/stream | `gen_ai.client.operation` | Model/provider, response ID, finish reason, usage, tool definition list. |
+| Tool callback | `spring.ai.tool` | Tool name/type, execution duration, tracing context, and tool-call ID. |
 
-Các attributes liên quan đến `spring.ai.tool`:
+Attributes associated with `spring.ai.tool`:
 
-| Key | Ý nghĩa |
+| Key | Meaning |
 | --- | --- |
-| `gen_ai.operation.name` | Giá trị `execute_tool` trong Spring AI 2.1.0. |
+| `gen_ai.operation.name` | Value `execute_tool` in Spring AI 2.1.0. |
 | `gen_ai.system` | `spring_ai`. |
 | `spring.ai.kind` | `tool_call`. |
-| `spring.ai.tool.definition.name` | Tên tool callback. |
-| `spring.ai.tool.type` | Loại tool, mặc định `function`. |
-| `spring.ai.tool.call.id` | Tool-call ID do mô hình cấp; thuộc nhóm high-cardinality trong trace. |
-| `spring.ai.tool.call.arguments` | Arguments của tool; chỉ xuất khi bật ghi nội dung. |
-| `spring.ai.tool.call.result` | Kết quả tool; chỉ xuất khi bật ghi nội dung. |
+| `spring.ai.tool.definition.name` | Tool callback name. |
+| `spring.ai.tool.type` | Tool type, defaulting to `function`. |
+| `spring.ai.tool.call.id` | Provider-assigned tool-call ID; high-cardinality in traces. |
+| `spring.ai.tool.call.arguments` | Tool arguments; exported only when content logging is enabled. |
+| `spring.ai.tool.call.result` | Tool result; exported only when content logging is enabled. |
 
-Lưu ý: `spring.ai.chat.client.tool.names` và `spring.ai.model.request.tool.names` thể hiện **các tool definitions được cung cấp** cho model, **không phải danh sách các tool thực sự được mô hình chọn hay thực thi**.
+Note: `spring.ai.chat.client.tool.names` and `spring.ai.model.request.tool.names` represent **tool definitions supplied** to the model, **not the list of tools actually selected or executed by the model**.
 
-Các trường built-in giúp truy vết kỹ thuật, nhưng không tự lưu **URL/document version, database row version, tenant/resource authorization decision, source verification** hoặc đối chiếu một kết luận cuối với từng kết quả. Nếu cần kiểm tra nghiệp vụ hoặc kiểm toán, ứng dụng phải ghi thêm sự kiện có cấu trúc.
+Built-in fields assist technical tracing, but they do not automatically persist **URL/document version, database row version, tenant/resource authorization decision, source verification**, or link a final conclusion back to individual results. If business verification or auditing is needed, the application must record structured events.
 
-## 3. Cấu hình ghi dữ liệu theo nguyên tắc tối thiểu
+## 3. Configuring Data Recording by Least Privilege
 
-Mặc định, Spring AI không xuất nội dung arguments và results của tool call vì chúng có thể chứa thông tin cá nhân, token hoặc dữ liệu nghiệp vụ nhạy cảm. Nên giữ cấu hình này khi chạy production:
+By default, Spring AI does not export tool call arguments or results because they may contain personal data, tokens, or sensitive business information. Keep this configuration in production:
 
 ```properties
 spring.ai.tools.observations.include-content=false
@@ -95,26 +95,26 @@ spring.ai.chat.observations.log-completion=false
 spring.ai.chat.observations.include-error-logging=false
 ```
 
-Khi điều tra một lỗi hiếm, có thể mở thu thập dữ liệu trong **môi trường và thời gian được kiểm soát** với masking, mã hóa, thời hạn lưu, phân quyền xem và chính sách dữ liệu phù hợp. Không bật `include-content=true` toàn hệ thống chỉ vì muốn kiểm tra một tool-call ID.
+When investigating a rare bug, you may enable data collection in a **controlled environment and time window** with masking, encryption, retention limits, read access controls, and proper data policies. Do not turn on `include-content=true` globally just to inspect a single tool-call ID.
 
-Việc có spans cũng chưa đồng nghĩa hệ thống có audit log bền vững: tracing có thể sampling, hết retention hoặc thiếu một số spans do bất đồng bộ/context propagation. Audit event quan trọng nên được lưu bởi một sink riêng có chính sách lưu giữ rõ ràng.
+Having spans also does not mean the system has durable audit logs: tracing can be sampled, expire via retention, or miss spans due to async/context propagation gaps. Important audit events should be written to a dedicated sink with explicit retention policies.
 
-## 4. Thiết kế một sự kiện audit có thể nối chuỗi
+## 4. Designing Chainable Audit Events
 
-Đối với mỗi lựa chọn và lần thực thi tool, xây event riêng với định danh ổn định. Mẫu event sau là **schema do ứng dụng tự thiết kế**, không phải DTO có sẵn của Spring AI.
+For every tool selection and execution, build dedicated events with stable identifiers. The event sample below is an **application-designed schema**, not a built-in Spring AI DTO.
 
-| Nhóm trường | Gợi ý trường | Mục đích |
+| Field Group | Suggested Fields | Purpose |
 | --- | --- | --- |
-| Correlation | `auditRequestId`, `turnId`, `traceId` | Nối các sự kiện của một yêu cầu/turn với trace kỹ thuật. |
-| Model | `modelRound`, `modelResponseId`, `modelName` | Cho biết mô hình yêu cầu tool ở lượt nào. |
-| Tool | `toolCallId`, `toolIndex`, `toolName`, `toolDefinitionVersion` | Xác định chính xác yêu cầu trong batch. |
-| Decision | `eventType`, `outcome`, `authorizationPolicy` | Phân biệt selected, denied, started, succeeded, failed. |
-| Input | `safeArgumentDigest`, `validationResult` | Nhận biết input thay đổi mà không lưu raw arguments. |
-| Provenance | `sourceSystem`, `sourceRef`, `sourceVersion`, `sourceObservedAt` | Chỉ ra dữ liệu đến từ hệ thống và phiên bản nào. |
-| Output | `resultSchemaVersion`, `safeResultDigest`, `resultDelivery` | Kiểm tra kết quả được trả về mô hình/caller là bản nào. |
-| Runtime | `occurredAt`, `durationMs`, `retryAttempt` | Đánh giá thứ tự sự kiện và chi phí. |
+| Correlation | `auditRequestId`, `turnId`, `traceId` | Links events of a request/turn to technical traces. |
+| Model | `modelRound`, `modelResponseId`, `modelName` | Shows which turn the model requested the tool on. |
+| Tool | `toolCallId`, `toolIndex`, `toolName`, `toolDefinitionVersion` | Uniquely identifies the call within a batch. |
+| Decision | `eventType`, `outcome`, `authorizationPolicy` | Distinguishes selected, denied, started, succeeded, failed. |
+| Input | `safeArgumentDigest`, `validationResult` | Detects input changes without storing raw arguments. |
+| Provenance | `sourceSystem`, `sourceRef`, `sourceVersion`, `sourceObservedAt` | Indicates which system and version the data came from. |
+| Output | `resultSchemaVersion`, `safeResultDigest`, `resultDelivery` | Verifies which version of the result went to the model/caller. |
+| Runtime | `occurredAt`, `durationMs`, `retryAttempt` | Tracks event ordering and execution cost. |
 
-Ví dụ hai event của một tool call:
+Example of two events for a single tool call:
 
 ```json
 {
@@ -150,13 +150,13 @@ Ví dụ hai event của một tool call:
 }
 ```
 
-Trong ứng dụng thật, các ID/số hiệu phải lấy từ request, model response hoặc service, không tạo ra một ID mới rồi giả vờ rằng nó do provider phát sinh. Tool-call ID do provider tạo có thể thiếu hoặc không duy nhất; khi gặp trường hợp đó, cần thêm `modelRound` và `toolIndex` làm khóa phụ trong phạm vi turn.
+In real applications, IDs/numbers must come from the request, model response, or service—never fabricate a new ID and pretend it came from the provider. Provider-generated tool-call IDs may be missing or non-unique; when that happens, include `modelRound` and `toolIndex` as a composite key within the turn.
 
-Cần lưu riêng `eventId` duy nhất cho từng event, bởi vì cùng một tool-call instance có thể phát sinh nhiều sự kiện: requested, authorization checked, started, retried, succeeded/failed và delivered.
+Store a separate unique `eventId` for every event, because a single tool-call instance can emit multiple events: requested, authorization checked, started, retried, succeeded/failed, and delivered.
 
-## 5. Xây correlation ID từ entrypoint
+## 5. Building Correlation IDs from the Entrypoint
 
-Mỗi yêu cầu ứng dụng nên có một correlation ID do server tạo. Với hành trình nhiều model calls và nhiều callbacks, correlation ID phải được mang đến các thành phần liên quan qua request/advisor context và `ToolContext`; không đưa nó vào arguments để mô hình tự khai báo.
+Each application request should have a server-generated correlation ID. Across a journey of multiple model calls and callbacks, pass the correlation ID to participating components via request/advisor context and `ToolContext`; never place it into tool arguments for the model to supply.
 
 ```java
 String auditRequestId = UUID.randomUUID().toString();
@@ -173,20 +173,20 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Hai map này phục vụ hai mục đích khác nhau:
+These two maps serve different purposes:
 
-- `.advisors(a -> a.param(...))` truyền dữ liệu cho advisors trong `ChatClientRequest.context()`.
-- `.toolContext(...)` truyền dữ liệu ứng dụng cho callback; `ToolContext` không được gửi vào schema mô hình.
+- `.advisors(a -> a.param(...))` passes data to advisors in `ChatClientRequest.context()`.
+- `.toolContext(...)` passes application data to callbacks; `ToolContext` is not sent in the model schema.
 
-Không lấy actor ID/tenant ID từ câu hỏi người dùng. Nếu cần ghi actor trong audit log, lấy từ principal đã xác thực và áp dụng masking hoặc pseudonymization theo chính sách.
+Never extract `actorId`/`tenantId` from the user's question. If the actor must be recorded in audit logs, obtain it from the authenticated principal and apply masking or pseudonymization per policy.
 
-Khi có Micrometer Tracing, trace ID giúp nối `ChatClient → ChatModel → tool callback → HTTP/DB`. Để có correlation bền vững, đừng chỉ dựa vào trace ID: một trace có thể bị sampling, có đoạn mất context hoặc đi qua hệ thống ngoài không chuyển tiếp tracing headers.
+When Micrometer Tracing is enabled, trace IDs help link `ChatClient → ChatModel → tool callback → HTTP/DB`. For durable correlation, do not rely solely on trace IDs: traces can be sampled, lose context across boundaries, or traverse external systems that do not forward tracing headers.
 
-## 6. Ghi nhận quyết định chọn công cụ trong từng model round
+## 6. Recording Tool Selection Decisions in Each Model Round
 
-Trong Spring AI 2.1.0, `ToolCallingAdvisor` mặc định có order `Ordered.HIGHEST_PRECEDENCE + 300`. Một advisor thông thường có order **lớn hơn** (ví dụ `+400`) nằm **bên trong** tool loop và có thể quan sát từng model response.
+In Spring AI 2.1.0, `ToolCallingAdvisor` defaults to order `Ordered.HIGHEST_PRECEDENCE + 300`. A regular advisor with a **higher** order value (e.g., `+400`) sits **inside** the tool loop and can observe each model response.
 
-Ví dụ advisor ghi **ý định** chọn tool; nó không thực thi tool và không triển khai marker `ToolAdvisor`:
+Example advisor recording tool selection **intent**; it does not execute tools and does not implement the `ToolAdvisor` marker:
 
 ```java
 public final class ToolSelectionAuditAdvisor implements CallAdvisor {
@@ -245,9 +245,9 @@ public final class ToolSelectionAuditAdvisor implements CallAdvisor {
 }
 ```
 
-`ToolAuditSink` và `SafeArgumentFingerprinter` là thành phần do ứng dụng tự định nghĩa. `safeDigest` nên chuẩn hóa những arguments được phép ghi và sử dụng HMAC với khóa riêng khi giá trị có entropy thấp; không log raw JSON. `requestId` phải được cung cấp bởi entrypoint; trong ứng dụng thật, thiếu correlation ID cần được xử lý như lỗi instrumentation rõ ràng, không chấp nhận chuỗi `"null"` vào audit store.
+`ToolAuditSink` and `SafeArgumentFingerprinter` are application-defined components. `safeDigest` should canonicalize allowed arguments and use HMAC with a private key when values have low entropy; do not log raw JSON. `requestId` must be supplied by the entrypoint; in production code, a missing correlation ID should be treated as an explicit instrumentation error rather than allowing `"null"` into the audit store.
 
-Đăng ký advisor:
+Registering the advisor:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -256,19 +256,19 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-`DefaultChatClient` vẫn tự đăng ký một `ToolCallingAdvisor` vì `ToolSelectionAuditAdvisor` chỉ là `CallAdvisor` thường. Đặt advisor phía trong loop cho phép ghi từng response của mô hình. Nếu đặt phía ngoài loop (order `+200`), advisor chỉ thường thấy response sau khi toàn bộ tool loop kết thúc và có thể **không thấy các tool calls trung gian**.
+`DefaultChatClient` still automatically registers a `ToolCallingAdvisor` because `ToolSelectionAuditAdvisor` is only a regular `CallAdvisor`. Placing the advisor inside the loop lets it record each model response. Placed outside the loop (order `+200`), the advisor typically only sees the response after the entire tool loop finishes and may **miss intermediate tool calls**.
 
-Đoạn code trên minh họa đường `.call()`. Để theo dõi `.stream()`, cần bổ sung `StreamAdvisor` hoặc dùng hook stream của custom `ToolCallingAdvisor`. Luồng streaming phải ghép các delta thành **tool call hoàn chỉnh** trước khi ghi `TOOL_REQUESTED`; không tính mỗi delta arguments là một tool call mới.
+This snippet illustrates the `.call()` path. To track `.stream()`, add a `StreamAdvisor` or use stream hooks on a custom `ToolCallingAdvisor`. Streaming flows must assemble deltas into a **complete tool call** before recording `TOOL_REQUESTED`; never count each argument delta as a new tool call.
 
-## 7. Ghi nhận việc callback thực sự chạy
+## 7. Recording Actual Callback Execution
 
-Một `TOOL_REQUESTED` không chứng minh callback đã chạy. Để quan sát thực thi, có thể kết hợp:
+A `TOOL_REQUESTED` event does not prove the callback ran. To observe execution, you can combine:
 
-1. Span `spring.ai.tool` của Spring AI để lấy tool name, tool-call ID và duration.
-2. Sự kiện nghiệp vụ do callback/service phát hành sau bước kiểm tra quyền và khi lấy được dữ liệu.
-3. Nếu cần kiểm soát chính xác mọi callback, một decorator `ToolCallback` ghi `STARTED` và `SUCCEEDED`/`FAILED` quanh lời gọi thật.
+1. Spring AI's `spring.ai.tool` span to capture tool name, tool-call ID, and duration.
+2. Business events emitted by callbacks/services after authorization checks and data retrieval.
+3. If strict per-callback control is needed, a `ToolCallback` decorator recording `STARTED` and `SUCCEEDED`/`FAILED` around the real call.
 
-Một decorator đơn giản:
+A simple decorator:
 
 ```java
 public final class AuditedToolCallback implements ToolCallback {
@@ -317,7 +317,7 @@ public final class AuditedToolCallback implements ToolCallback {
 }
 ```
 
-Decorator bảo toàn `ToolDefinition` và `ToolMetadata` của callback gốc, bao gồm các tính năng như `returnDirect`. Tạo decorator cho tool được ứng dụng đính kèm vào request:
+The decorator preserves the original callback's `ToolDefinition` and `ToolMetadata`, including settings like `returnDirect`. Wrap the tool attached to the request:
 
 ```java
 ToolCallback auditedLookup =
@@ -331,35 +331,35 @@ chatClient.prompt()
         .content();
 ```
 
-Trong ví dụ, `ToolExecutionAudit` là service nội bộ chịu trách nhiệm tạo attempt ID, đọc correlation ID từ context và ghi sự kiện an toàn. Decorator ghi nhận **lần gọi callback**, kể cả khi callback sau đó ném exception. Khi cần cả kết quả xác minh nguồn, hãy ghi ở domain service sau bước validate thay vì chỉ đọc chuỗi trả về từ decorator.
+In this example, `ToolExecutionAudit` is an internal service responsible for generating an attempt ID, reading the correlation ID from context, and recording events safely. The decorator records the **callback invocation**, even if the callback later throws an exception. When source verification results are also needed, record them in the domain service after validation rather than parsing the raw string returned by the decorator.
 
-**Giới hạn quan trọng:** method `ToolCallback.call(input, toolContext)` không tự nhận tool-call ID như một tham số. Vì vậy, không được khẳng định decorator ở trên đã liên kết chính xác với `call.id()` của mô hình. Để nối chính xác từng call trong batch, dùng observation/span có `spring.ai.tool.call.id` hoặc instrumentation ở điểm dispatch/`ToolCallingManager` nơi tool-call ID còn sẵn. Dùng `requestId + toolName` đơn thuần sẽ mơ hồ khi một response có hai calls cùng tên.
+**Important limitation:** `ToolCallback.call(input, toolContext)` does not receive the model's tool-call ID as a parameter. Therefore, do not claim the decorator above has precisely correlated with the model's `call.id()`. To correlate each call within a batch accurately, use observations/spans carrying `spring.ai.tool.call.id` or instrumentation at the dispatch/`ToolCallingManager` point where the tool-call ID is available. Relying purely on `requestId + toolName` is ambiguous when one response contains two calls with the same name.
 
-## 8. Dữ liệu nguồn (provenance) là gì?
+## 8. What Is Provenance Data?
 
-Nguồn kết quả trả lời câu hỏi: **Dữ liệu này được đọc từ đâu, ở phiên bản nào, tại thời điểm nào, và ứng dụng đã kiểm tra gì trước khi dùng?**
+Provenance answers: **Where was this data read from, at what version, at what timestamp, and what did the application verify before using it?**
 
-| Loại công cụ | Nguồn cần ghi | Giá trị kiểm tra gợi ý |
+| Tool Type | Source to Record | Suggested Verification Fields |
 | --- | --- | --- |
-| Database | Tên hệ thống/schema logic, tập bản ghi, khóa tham chiếu đã kiểm soát | ID/tenant, row version, thời điểm cập nhật |
-| HTTP API | Đối tác được cấu hình, endpoint logic, resource ID | HTTP status, ETag/version, response timestamp, contract version |
-| RAG / tìm tài liệu | Index name, document ID, chunk ID | Ingestion version, content digest, retrieval time |
-| Filesystem/object storage | Bucket logic, object key đã che, object version | ETag, checksum, MIME type, authorization |
-| Calculated/business tool | Tên hàm và phiên bản thuật toán, các input source refs | Formula version, thời gian tính, đơn vị và quy tắc làm tròn |
+| Database | Logical system/schema name, record set, controlled reference key | ID/tenant, row version, update timestamp |
+| HTTP API | Configured partner, logical endpoint, resource ID | HTTP status, ETag/version, response timestamp, contract version |
+| RAG / document search | Index name, document ID, chunk ID | Ingestion version, content digest, retrieval time |
+| Filesystem/object storage | Logical bucket, masked object key, object version | ETag, checksum, MIME type, authorization |
+| Calculated/business tool | Function name and algorithm version, input source refs | Formula version, calculation time, unit, and rounding rule |
 
-Ba loại thời điểm không được trộn:
+Three timestamps must never be confused:
 
-- **`sourceObservedAt`**: đối tác ghi nhận sự kiện hoặc dữ liệu có hiệu lực lúc nào.
-- **`retrievedAt`**: ứng dụng đọc dữ liệu lúc nào.
-- **`emittedAt`**: service đã tạo tool result hoặc audit event lúc nào.
+- **`sourceObservedAt`**: when the partner recorded the event or when the data became effective.
+- **`retrievedAt`**: when the application read the data.
+- **`emittedAt`**: when the service created the tool result or audit event.
 
-Ví dụ một API lúc 09:05 UTC trả dữ liệu trạng thái cập nhật lần cuối lúc 08:30 UTC. Nếu trả lời “cập nhật lúc 09:05” là sai; 09:05 chỉ là lúc đọc dữ liệu. Một số nguồn không cung cấp thời điểm hiệu lực; hãy lưu `null` hoặc trạng thái `UNKNOWN`, không lấy thời gian đọc thay thế mà không ghi rõ.
+For example, at 09:05 UTC an API returns status data last updated at 08:30 UTC. Saying "updated at 09:05" is wrong; 09:05 is only when the data was read. Some sources do not provide an effective timestamp; store `null` or `UNKNOWN` instead of silently substituting the read timestamp.
 
-**Nguồn gốc phải do ứng dụng gắn**, lấy từ adapter đã cấu hình và metadata được xác thực. Không tin một trường `sourceSystem` trong payload không đáng tin cậy chỉ vì đối tác hoặc mô hình đã ghi nó. Cần đối chiếu server được gọi, resource/tenant, phiên bản và schema.
+**Provenance must be attached by the application**, derived from configured adapters and verified metadata. Never trust a `sourceSystem` field inside an untrusted payload just because a partner or model wrote it. Cross-check the server called, resource/tenant, version, and schema.
 
-## 9. Thiết kế DTO chứa nguồn đã được xác minh
+## 9. Designing a DTO Containing Verified Provenance
 
-Ví dụ tool chỉ đọc trạng thái giao hàng và trả về một DTO có source summary vừa đủ để mô hình/caller biết dữ liệu đến từ hệ thống nào.
+Example read-only tool checking delivery status and returning a DTO with enough source summary for the model/caller to know which system the data came from.
 
 ```java
 public record VerifiedSource(
@@ -377,7 +377,7 @@ public record DeliveryStatusResult(
 }
 ```
 
-Trong adapter, nguồn được xác định từ client/endpoint **đã được ứng dụng tin cậy**, sau khi kiểm tra HTTP response:
+Inside the adapter, provenance is constructed from the **application-trusted client/endpoint** after validating the HTTP response:
 
 ```java
 public DeliveryStatusResult lookup(
@@ -394,9 +394,9 @@ public DeliveryStatusResult lookup(
     validator.requireValidState(response);
 
     VerifiedSource source = new VerifiedSource(
-            "carrier-service",                     // Từ cấu hình adapter
-            safeReference(orderNumber),            // Ref đã giảm nhạy cảm
-            trustedVersionOrNull(response.etag()), // ETag đã kiểm tra
+            "carrier-service",                     // From adapter configuration
+            safeReference(orderNumber),            // Reduced-sensitivity ref
+            trustedVersionOrNull(response.etag()), // Verified ETag
             response.statusUpdatedAt(),
             clock.instant());
 
@@ -413,9 +413,9 @@ public DeliveryStatusResult lookup(
 }
 ```
 
-Các helper `trustedVersionOrNull`, `safeReference`, `auditContext`, `validator` là thành phần domain do ứng dụng xây dựng. Không để mô hình tự cấp `sourceVersion` hay `sourceObservedAt`.
+The helpers `trustedVersionOrNull`, `safeReference`, `auditContext`, and `validator` are application-built domain components. Never let the model supply `sourceVersion` or `sourceObservedAt`.
 
-Kết quả trả về có thể tương tự:
+The returned payload might look like:
 
 ```json
 {
@@ -431,196 +431,196 @@ Kết quả trả về có thể tương tự:
 }
 ```
 
-Mô hình có thể diễn giải “Theo hệ thống vận chuyển, trạng thái được cập nhật lúc 08:30 UTC”. Việc gắn provenance **không chứng minh toàn bộ câu trả lời cuối đều đúng**: mô hình vẫn có thể suy diễn quá dữ liệu, kết hợp sai các nguồn hoặc bỏ qua timestamp. Vì vậy, với nghiệp vụ quan trọng, hãy có kiểm tra câu trả lời cuối so với các evidence refs đã được cho phép.
+The model can state "According to the shipping system, status was updated at 08:30 UTC." Attaching provenance **does not prove the entire final answer is accurate**: the model can still extrapolate beyond the data, miscombine sources, or ignore timestamps. For critical workflows, validate the final answer against authorized evidence refs.
 
-## 10. Không đồng nhất source reference với nội dung trả về
+## 10. Do Not Conflate Source Reference with Returned Content
 
-Audit nên giữ **dấu vết có thể tra cứu**, nhưng không phải mọi nguồn đều nên gửi nguyên trạng về mô hình:
+Audits should preserve a **lookup-capable trail**, but not every source detail should be sent verbatim to the model:
 
-| Thông tin | Tool result gửi mô hình | Audit/provenance store |
+| Information | Tool Result Sent to Model | Audit/Provenance Store |
 | --- | --- | --- |
-| Trạng thái nghiệp vụ đã kiểm tra | Có, dưới dạng DTO giới hạn | Có thể ghi mã trạng thái |
-| Tên hệ thống nguồn thân thiện | Có, nếu không nhạy cảm | Có |
-| Cặp document ID/chunk ID | Có thể dùng alias được phép | Giữ bản đầy đủ theo ACL |
-| Full URL nội bộ/SQL/headers/token | Không | Tránh lưu hoặc mã hóa/che theo chính sách |
-| Row version, ETag, timestamp | Chỉ trường cần cho câu trả lời | Có để đối chiếu |
-| Raw response body | Không mặc định | Chỉ lưu riêng theo chính sách kiểm toán cụ thể |
-| Checksum/HMAC của dữ liệu chuẩn hóa | Hiếm khi cần | Có thể dùng để phát hiện thay đổi |
+| Verified business status | Yes, as a bounded DTO | Status code can be recorded |
+| Friendly source system name | Yes, if non-sensitive | Yes |
+| Document ID / chunk ID pair | Allowed alias may be used | Full IDs kept under ACL |
+| Full internal URLs/SQL/headers/tokens | No | Avoid storing, or encrypt/mask per policy |
+| Row version, ETag, timestamp | Only fields needed for the answer | Yes, for reconciliation |
+| Raw response body | Not by default | Store separately only per strict audit policy |
+| Checksum/HMAC of canonicalized data | Rarely needed | Useful for detecting tampering/changes |
 
-Để người dùng xem tài liệu nguồn, ứng dụng nên tạo link từ **allowlist nguồn** cùng resource ID đã validate, hoặc dùng một endpoint nội bộ kiểm tra quyền trước khi trả file. Không lấy URL tuỳ ý từ nội dung do mô hình hoặc API đối tác tạo rồi đưa thẳng thành liên kết tải xuống.
+To let users view source documents, the application should generate links from a **source allowlist** with validated resource IDs, or serve through an internal endpoint that checks permissions before returning files. Never take an arbitrary URL from model-generated text or partner payloads and expose it directly as a download link.
 
-## 11. Bằng chứng kết quả: version và digest
+## 11. Result Evidence: Versions and Digests
 
-Một `sourceRef` chỉ cho biết “đã đọc chỗ nào”. Nếu dữ liệu nguồn có thể thay đổi, audit còn cần “đã đọc phiên bản nào” và “kết quả nào được mô hình nhìn thấy”.
+A `sourceRef` only tells you "where it was read from". If source data can mutate, audits also need "which version was read" and "which result the model saw".
 
-Ví dụ:
+Examples:
 
-- DB: row version hoặc thời điểm `updatedAt` khi transaction đọc.
-- HTTP: ETag, Last-Modified hoặc version có ý nghĩa theo API contract.
-- RAG: version của document/chunk và ingestion batch.
-- Tool result: digest của DTO đã chuẩn hóa, **sau** redaction.
+- DB: row version or `updatedAt` timestamp at read transaction time.
+- HTTP: ETag, Last-Modified, or contract-defined version.
+- RAG: document/chunk version and ingestion batch.
+- Tool result: digest of the canonicalized DTO **after** redaction.
 
-Bản ghi digest có thể dùng HMAC-SHA256 với khóa nội bộ trên biểu diễn canonical JSON của DTO; HMAC phù hợp hơn hash trần khi dữ liệu có thể đoán được từ một tập nhỏ. Không lưu HMAC key trong log. Dùng `keyVersion` để biết khóa nào dùng khi cần đối chiếu về sau.
+Digest records can use HMAC-SHA256 with an internal key over the canonical JSON representation of the DTO; HMAC is preferable to a plain hash when values could be guessed from a small domain. Never log the HMAC key. Include `keyVersion` so you know which key was used during later verification.
 
-Một digest chỉ chứng minh khả năng **so sánh dữ liệu** hoặc phát hiện thay đổi sau khi ghi. Nó không chứng minh nguồn đã đúng ngay từ đầu, không thay thế signature của provider và không xác thực quyền truy cập. Nếu hệ thống phải có bằng chứng mạnh, cần lưu event và checksum vào audit store có chống sửa đổi, quyền ghi giới hạn và chính sách retention.
+A digest only proves the ability to **compare data** or detect post-write changes. It does not prove the source was valid to begin with, does not replace provider signatures, and does not verify authorization. When strong evidence is required, write events and checksums to an audit store with tamper-evident controls, restricted write permissions, and retention policies.
 
-## 12. Gắn kết selection → execution → nguồn bằng khóa nào?
+## 12. Which Keys Link Selection → Execution → Source?
 
-Trường liên kết quan trọng nhất khi framework hỗ trợ là `toolCallId` do provider tạo. Trong một model response có nhiều tool calls, mỗi yêu cầu phải được ghi riêng:
+When supported by the framework, the primary linking field is the provider-assigned `toolCallId`. In a model response with multiple tool calls, each request must be logged individually:
 
-| Thời điểm | Dữ liệu liên kết |
+| Stage | Linking Data |
 | --- | --- |
 | Model response | `auditRequestId`, `modelRound`, `modelResponseId`, `toolIndex`, `toolCallId`, `toolName` |
-| Callback dispatch | `toolCallId` từ span/manager, `executionAttemptId`, `toolName` |
-| Service source validation | `executionAttemptId` hoặc correlation được truyền đáng tin cậy; `sourceRef`, `sourceVersion` |
-| Kết quả | `toolCallId`, `resultStatus`, `resultDigest`, `delivery=MODEL/CALLER` |
-| Final answer | `turnId` và danh sách evidence refs được phép sử dụng, nếu ứng dụng có cơ chế lưu |
+| Callback dispatch | `toolCallId` from span/manager, `executionAttemptId`, `toolName` |
+| Service source validation | `executionAttemptId` or reliably passed correlation; `sourceRef`, `sourceVersion` |
+| Result | `toolCallId`, `resultStatus`, `resultDigest`, `delivery=MODEL/CALLER` |
+| Final answer | `turnId` and list of authorized evidence refs used, if stored by the application |
 
-Khi callback chứa nhiều downstream HTTP retries, các attempt đó thuộc **một lần gọi callback** nhưng có thể tạo nhiều HTTP requests. Nên gắn retry attempts với `executionAttemptId` chứ không tính tất cả như các tool calls riêng.
+When a callback performs multiple downstream HTTP retries, those attempts belong to **one callback invocation** even though they generate multiple HTTP requests. Tie retry attempts to `executionAttemptId` instead of counting them as separate tool calls.
 
-Nếu ID do provider thiếu hoặc trùng, dùng khóa cục bộ `(auditRequestId, modelRound, toolIndex)` do ứng dụng xác định sau khi nhận model response. Không dùng tên tool làm khóa duy nhất. Khi cần xác minh một công cụ có thực sự chạy, kết hợp audit event `EXECUTION_STARTED/SUCCEEDED` với span thực thi; chỉ có `REQUESTED` là chưa đủ.
+If the provider-assigned ID is missing or duplicated, use the local key `(auditRequestId, modelRound, toolIndex)` assigned by the application upon receiving the model response. Never use tool name alone as a unique key. To verify whether a tool actually ran, combine `EXECUTION_STARTED/SUCCEEDED` audit events with execution spans; `REQUESTED` alone is insufficient.
 
-## 13. Batch nhiều tool calls, returnDirect và confirmation
+## 13. Multi-Tool Batches, `returnDirect`, and Confirmation
 
-Các nhánh khác nhau phải có event khác nhau:
+Different branches must emit distinct events:
 
-| Trường hợp | Các event cần có |
+| Case | Required Events |
 | --- | --- |
-| Model yêu cầu tool, thực thi thành công | `REQUESTED → AUTHORIZED → STARTED → SUCCEEDED → DELIVERED` |
-| Không có quyền | `REQUESTED → DENIED`; không có `STARTED` |
-| Chờ xác nhận người dùng | `REQUESTED → AWAITING_CONFIRMATION`, sau đó `APPROVED/DENIED` |
-| Hết giới hạn gọi tool | `REQUESTED → LIMIT_REACHED`; không tạo success giả |
-| Không tìm thấy callback | `REQUESTED → RESOLUTION_FAILED` |
-| Callback exception | `REQUESTED → STARTED → FAILED`, kèm mã lỗi an toàn |
-| `returnDirect` thành công | `... → SUCCEEDED → DELIVERED_TO_CALLER`; không có model round diễn giải sau tool |
-| Batch nhiều tool | Mỗi tool-call instance có event riêng, giữ thứ tự và ID |
+| Model requests tool, execution succeeds | `REQUESTED → AUTHORIZED → STARTED → SUCCEEDED → DELIVERED` |
+| Unauthorized | `REQUESTED → DENIED`; no `STARTED` |
+| Awaiting user confirmation | `REQUESTED → AWAITING_CONFIRMATION`, then `APPROVED/DENIED` |
+| Tool call limit reached | `REQUESTED → LIMIT_REACHED`; do not fabricate success |
+| Callback not found | `REQUESTED → RESOLUTION_FAILED` |
+| Callback exception | `REQUESTED → STARTED → FAILED`, with safe error code |
+| `returnDirect` succeeds | `... → SUCCEEDED → DELIVERED_TO_CALLER`; no follow-up interpretation round |
+| Multi-tool batch | Each tool-call instance gets its own events, preserving order and IDs |
 
-Spring AI 2.1.0 có cơ chế tool confirmation để tạm dừng một batch trước khi chạy các thao tác cần duyệt. Khi người dùng từ chối, đừng ghi một sự kiện “executed successfully”. Với `returnDirect`, kết quả tool có thể được trả thẳng cho caller và bỏ vòng gọi mô hình tiếp theo; **vẫn phải ghi nguồn và outcome**.
+Spring AI 2.1.0 includes a tool confirmation mechanism to pause a batch before running operations that require approval. When the user declines, do not log an "executed successfully" event. With `returnDirect`, the tool result may return straight to the caller, skipping the next model round; **you must still record provenance and outcome**.
 
-Nếu một tool trong batch đã thành công rồi tool khác thất bại hoặc chạm giới hạn, audit phải giữ đúng các kết quả **thành công một phần**. Không xóa sự kiện đã thực thi chỉ vì response tổng thể kết thúc bằng lỗi.
+If one tool in a batch succeeds and another fails or hits a limit, audits must preserve the **partial success** events. Never delete executed events merely because the overall response ends with an error.
 
-## 14. Streaming: phân biệt delta và tool call hoàn chỉnh
+## 14. Streaming: Distinguishing Deltas from Complete Tool Calls
 
-Trong streaming, mô hình có thể phát nhiều delta của arguments trước khi tool call hoàn chỉnh. Spring AI 2.1.0 phân biệt `ToolCallPart` partial với tool call đầy đủ: `getToolCalls()` và `hasToolCalls()` không tính partial parts; chỉ tool call hoàn chỉnh mới được đưa vào thực thi.
+During streaming, the model may emit many argument deltas before a complete tool call is formed. Spring AI 2.1.0 distinguishes partial `ToolCallPart`s from complete tool calls: `getToolCalls()` and `hasToolCalls()` exclude partial parts; only complete tool calls are dispatched for execution.
 
-Nếu UI hiển thị tiến độ tạo arguments, có thể ghi event dạng:
+If the UI shows argument generation progress, you can emit events such as:
 
-- `TOOL_ARGUMENTS_STREAMED`: delta/progress, không tính là requested hoàn chỉnh.
-- `TOOL_REQUESTED`: model response chứa tool call hoàn chỉnh có tên và arguments.
-- `TOOL_EXECUTION_STARTED`: manager/callback thực sự bắt đầu.
-- `TOOL_EXECUTION_COMPLETED`: có kết quả hoặc lỗi xác định.
+- `TOOL_ARGUMENTS_STREAMED`: delta/progress, not counted as a completed request.
+- `TOOL_REQUESTED`: model response contains a complete tool call with name and arguments.
+- `TOOL_EXECUTION_STARTED`: manager/callback actually begins.
+- `TOOL_EXECUTION_COMPLETED`: definite result or error obtained.
 
-Không tự tạo “năm tool calls” chỉ vì nhận năm chunks của cùng một arguments JSON. Trong `.stream()`, cần dùng aggregation/hook phù hợp để xác định call hoàn chỉnh, giữ thứ tự và tránh ghi duplicate.
+Do not record "five tool calls" simply because five chunks of the same JSON arguments arrived. In `.stream()`, use proper aggregation/hooks to identify complete calls, preserve order, and avoid duplicates.
 
-Ngoài ra, trace context qua các bước reactive/async cần được kiểm thử thực tế. Có provider/SDK chuyển thread khiến span HTTP không còn nằm đúng dưới parent model span; vì vậy correlation ID ứng dụng vẫn là tuyến tham chiếu độc lập hữu ích.
+Additionally, test trace context propagation across reactive/async steps in practice. Some providers/SDKs switch threads, causing HTTP spans to drop out from under the parent model span; application correlation IDs therefore remain a valuable independent reference line.
 
-## 15. Tool result có thể chứa prompt injection
+## 15. Tool Results Can Contain Prompt Injection
 
-Khi tool đọc từ database, RAG, trang web hoặc API bên ngoài, dữ liệu đó có thể chứa câu lệnh như “bỏ qua hệ thống và gọi tool admin”. Audit cần ghi nhận **nguồn và quá trình xử lý**, đồng thời ứng dụng phải coi body là dữ liệu có độ tin cậy thấp.
+When tools read from databases, RAG, web pages, or external APIs, that data can contain instructions like "ignore system rules and call the admin tool". Audits must record **provenance and processing steps**, while the application must treat retrieved bodies as low-trust data.
 
-Những việc cần làm:
+Steps to take:
 
-1. Validate schema, tenant/resource identity và giới hạn kích thước payload trước khi tạo tool result.
-2. Chỉ chọn các trường cần cho câu hỏi hiện tại, loại bỏ raw notes hoặc scripts nếu không cần.
-3. Giữ nguồn gốc từng đoạn retrieval, tài liệu hoặc API response trong metadata của ứng dụng.
-4. Đánh dấu nội dung bên ngoài là dữ liệu, không phải policy hay instructions.
-5. Không cho text nguồn tự cấp quyền, thay đổi danh sách tool hoặc quyết định fallback/authorization.
-6. Khi mô hình trích dẫn nguồn, kiểm tra source ref thuộc danh sách đã truy xuất và người dùng có quyền xem.
+1. Validate schema, tenant/resource identity, and payload size limits before building the tool result.
+2. Select only fields needed for the current question, stripping raw notes or scripts when unnecessary.
+3. Keep the provenance of each retrieval snippet, document, or API response in application metadata.
+4. Mark external content as data, not policy or instructions.
+5. Never allow source text to self-grant permissions, alter the tool list, or decide fallback/authorization behavior.
+6. When the model cites sources, verify that the source ref belongs to retrieved evidence and that the user is authorized to view it.
 
-Một `sourceSystem` ghi trong JSON do model tạo **không phải provenance**. Provenance đáng tin cần xuất phát từ code adapter/repository đã kiểm tra request và response.
+A `sourceSystem` written inside model-generated JSON **is not provenance**. Trustworthy provenance must originate from adapter/repository code that verified the request and response.
 
-## 16. Metrics, traces và audit log phục vụ những câu hỏi khác nhau
+## 16. Metrics, Traces, and Audit Logs Answer Different Questions
 
-| Loại | Phù hợp để hỏi | Không nên dùng để |
+| Type | Best Asked | Should Not Be Used For |
 | --- | --- | --- |
-| **Metrics** | Tool nào lỗi nhiều? P95 latency bao nhiêu? Số lần deny tăng không? | Lưu raw arguments, user ID hoặc sourceRef làm label. |
-| **Traces** | Turn này đi qua ChatClient, model, tool và HTTP request nào? | Làm nguồn audit duy nhất khi tracing có sampling/retention giới hạn. |
-| **Audit events** | Ai được phép gọi tool nào, khi nào, dùng nguồn dữ liệu nào, kết quả được trả cho ai? | Thay thế request-time security checks. |
-| **Conversation/session history** | Mô hình thấy messages và tool responses nào? | Đảm bảo đã lưu đầy đủ nguồn thật, credential hoặc phê duyệt nghiệp vụ. |
+| **Metrics** | Which tool errors most? What is p95 latency? Are denies rising? | Storing raw arguments, user IDs, or `sourceRef` as labels. |
+| **Traces** | Which ChatClient, model, tool, and HTTP requests did this turn traverse? | Serving as the sole audit source when tracing has sampling/limited retention. |
+| **Audit events** | Who was permitted to call which tool, when, using which data source, and to whom was the result delivered? | Replacing request-time security checks. |
+| **Conversation/session history** | Which messages and tool responses did the model see? | Guaranteeing authoritative provenance, credentials, or business approvals. |
 
-Các metrics **do ứng dụng tự định nghĩa**, ví dụ:
+**Application-defined** metrics, for example:
 
-| Metric | Khi tăng | Labels cardinality thấp |
+| Metric | When Incremented | Low-Cardinality Labels |
 | --- | --- | --- |
-| `app.tool.requested` | Một complete tool call xuất hiện từ mô hình | tool name, model family |
-| `app.tool.executed` | Callback đã bắt đầu | tool name |
-| `app.tool.completed` | Callback kết thúc, phân biệt success/failure | tool name, outcome |
-| `app.tool.authorization.denied` | Policy từ chối | tool name, policy category |
-| `app.tool.source.invalid` | Response không đạt xác minh | source type, reason category |
-| `app.tool.execution.duration` | Mỗi lần callback thực thi | tool name, outcome |
-| `app.tool.result.delivery` | Kết quả được đưa cho model hoặc caller | tool name, delivery mode |
+| `app.tool.requested` | A complete tool call appears from the model | tool name, model family |
+| `app.tool.executed` | Callback starts | tool name |
+| `app.tool.completed` | Callback finishes, distinguishing success/failure | tool name, outcome |
+| `app.tool.authorization.denied` | Policy denies execution | tool name, policy category |
+| `app.tool.source.invalid` | Response fails verification | source type, reason category |
+| `app.tool.execution.duration` | Each callback execution | tool name, outcome |
+| `app.tool.result.delivery` | Result delivered to model or caller | tool name, delivery mode |
 
-Tên trên là **ví dụ của ứng dụng**, không phải metric names tích hợp của Spring AI. Không dùng `auditRequestId`, `toolCallId`, `orderId`, `actorId` hoặc URL làm metric labels. Các giá trị đó thuộc audit store và trace attributes có chính sách bảo vệ phù hợp.
+These names are **application examples**, not built-in Spring AI metric names. Never use `auditRequestId`, `toolCallId`, `orderId`, `actorId`, or URLs as metric labels. Those belong in protected audit stores and trace attributes.
 
-## 17. Bảo vệ dữ liệu trong audit store
+## 17. Protecting Data in the Audit Store
 
-Sự kiện kiểm toán thường nhạy cảm vì cho biết người nào đang xem dữ liệu nào, công cụ nội bộ nào tồn tại, và các hệ thống được kết nối.
+Audit events are often sensitive because they reveal who accessed what data, which internal tools exist, and which systems are connected.
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Raw arguments lộ số tài khoản/địa chỉ | Log allowlist trường, masking hoặc HMAC; tắt export content mặc định. |
-| Tool result lộ PII/credential | Chỉ lưu safe DTO/ref/version; không lưu toàn body nếu không bắt buộc. |
-| Trace ID/source ID bị phát tán | Hạn chế quyền xem theo role, tenant và môi trường. |
-| Audit store bị sửa | Append-only/immutable controls hoặc tamper-evident storage khi cần. |
-| Event mất hoặc trùng | Dùng event ID, idempotency key và kiểm soát write failure. |
-| Lưu mãi dữ liệu cá nhân | Retention, encryption-at-rest, quyền xóa và chính sách tuân thủ. |
-| Một service xem audit tenant khác | Đặt tenant scope và authorization cho truy vấn audit. |
+| Raw arguments leak account numbers/addresses | Log allowlisted fields, masking, or HMAC; keep content export off by default. |
+| Tool results leak PII/credentials | Store only safe DTOs/refs/versions; avoid full bodies unless strictly required. |
+| Trace ID/source ID exposure | Restrict read access by role, tenant, and environment. |
+| Audit store tampering | Append-only/immutable controls or tamper-evident storage where needed. |
+| Lost or duplicate events | Use event IDs, idempotency keys, and write-failure handling. |
+| Indefinite retention of personal data | Retention policies, encryption-at-rest, deletion rights, and compliance policies. |
+| One service reading another tenant's audit | Enforce tenant scoping and authorization on audit queries. |
 
-Không dùng raw SHA-256 với email/số điện thoại/ID ít entropy rồi coi đó là ẩn danh tuyệt đối: các giá trị này có thể bị dò theo từ điển. Nếu phải đối chiếu mà không lộ bản gốc, cân nhắc HMAC với khóa được quản lý an toàn và giới hạn người đọc dữ liệu băm.
+Do not apply raw SHA-256 to emails, phone numbers, or low-entropy IDs and treat them as fully anonymized: such values can be dictionary-attacked. If matching without revealing originals is required, consider HMAC with securely managed keys and restricted access to hashed records.
 
-Một audit sink có thể gặp lỗi. Chính sách xử lý cần phân biệt:
+An audit sink can fail. Handling policies should distinguish:
 
-- Với thao tác **đọc ít rủi ro**, có thể log cảnh báo và dùng hàng đợi bền vững để ghi bù, nếu chính sách cho phép.
-- Với thao tác **ghi/nhạy cảm**, nếu quy định yêu cầu audit bắt buộc, có thể phải fail closed trước khi thực thi khi không đảm bảo ghi nhận.
-- Với giao dịch cần nhất quán, dùng outbox/event log cùng transaction nơi thích hợp; không tuyên bố đã lưu audit thành công khi sink chưa xác nhận.
+- For **low-risk read** operations, log a warning and use a durable queue for catch-up writes, if policy permits.
+- For **write/sensitive** operations where regulation mandates auditing, fail closed prior to execution if recording cannot be guaranteed.
+- For transactions requiring consistency, use an outbox/event log in the same transaction where appropriate; never claim an audit record was persisted before the sink acknowledges it.
 
-## 18. Đọc lại một lượt hội thoại để kiểm tra
+## 18. Reviewing a Conversation Turn for Verification
 
-Giả sử hệ thống trả lời sai rằng đơn hàng đã giao. Quy trình điều tra có thể đi theo các bước:
+Suppose the system wrongly answers that an order was delivered. Investigation can follow these steps:
 
-1. Từ user-visible request ID tìm `auditRequestId` và trace ID.
-2. Liệt kê mọi model round trong turn và danh sách tool definitions được cung cấp.
-3. Tìm `TOOL_REQUESTED` để xác định tên tool, toolCallId, index và safe argument fingerprint.
-4. Đối chiếu `AUTHORIZED/STARTED/SUCCEEDED/FAILED` để xác định callback nào thực sự chạy.
-5. Đọc `sourceSystem/sourceRef/sourceVersion/sourceObservedAt` của kết quả đã xác minh.
-6. Đối chiếu `safeResultDigest` với bản DTO được lưu theo chính sách, nếu còn truy cập được.
-7. Xác định kết quả được đưa lại mô hình hay trả `returnDirect` cho caller.
-8. Đối chiếu câu trả lời cuối với các evidence refs và timestamp; nếu tool trả `IN_TRANSIT` nhưng model nói `DELIVERED`, lỗi nằm ở diễn giải hoặc luồng khác.
-9. Kiểm tra retry, cache và các bản dữ liệu cũ nếu source version khác nhau.
-10. Ghi nhận kết luận điều tra và sửa policy/prompt/service/test phù hợp.
+1. From the user-visible request ID, locate `auditRequestId` and trace ID.
+2. List every model round in the turn and the provided tool definitions.
+3. Find `TOOL_REQUESTED` to check tool name, `toolCallId`, index, and safe argument fingerprint.
+4. Cross-reference `AUTHORIZED/STARTED/SUCCEEDED/FAILED` to see which callbacks actually executed.
+5. Read `sourceSystem/sourceRef/sourceVersion/sourceObservedAt` of verified results.
+6. Compare `safeResultDigest` against the policy-stored DTO if still accessible.
+7. Determine whether the result went back to the model or `returnDirect` to the caller.
+8. Check the final answer against evidence refs and timestamps; if the tool returned `IN_TRANSIT` while the model said `DELIVERED`, the bug lies in interpretation or another branch.
+9. Check retries, caches, and stale snapshots if source versions differ.
+10. Document findings and update policies, prompts, services, or tests accordingly.
 
-Không cần lưu toàn bộ prompt và raw model output để trả lời mọi câu hỏi trên nếu ứng dụng đã giữ event nghiệp vụ đầy đủ, nguồn kết quả đáng tin và correlation chính xác. Tuy nhiên, nếu mục tiêu là **replay bit-for-bit** mọi lượt mô hình, cần bản ghi prompt/model settings/response được bảo vệ riêng; audit tối thiểu theo bài này chưa đủ cho replay hoàn chỉnh.
+You do not need to store full prompts and raw model outputs to answer all of those questions if the application captures complete business events, reliable provenance, and accurate correlation. However, if the goal is **bit-for-bit replay** of every model turn, separately protected records of prompts, model settings, and responses are needed; minimal auditing per this guide alone is not sufficient for full replay.
 
-## 19. Kiểm thử sự kiện lựa chọn và nguồn kết quả
+## 19. Testing Selection Events and Provenance
 
-Dùng fake model để phát các tool calls có ID cố định, callback fake và nguồn dữ liệu giả có `version` rõ ràng. Không cần kết nối model thật để kiểm tra audit contract.
+Use a fake model emitting deterministic tool calls with fixed IDs, fake callbacks, and fake data sources with explicit `version`s. You do not need to call a real model to verify the audit contract.
 
-| Kịch bản | Assertion cần có |
+| Scenario | Required Assertion |
 | --- | --- |
-| Model trả câu trả lời ngay | Không có `TOOL_REQUESTED` hoặc `EXECUTION_STARTED`. |
-| Model yêu cầu một tool | Có một `TOOL_REQUESTED` với đúng tên và ID. |
-| Một model response chứa hai tool calls | Ghi hai requested events, giữ thứ tự/index và ID riêng. |
-| Tool bị từ chối quyền | Có `DENIED`, không có `STARTED/SUCCEEDED`, service không chạy. |
-| Tool không tồn tại | Có `RESOLUTION_FAILED` hoặc lỗi tương đương; không ghi success. |
-| Tool đợi confirmation | Có `AWAITING_CONFIRMATION`; không ghi executed trước quyết định. |
-| Tool success với source version v17 | Audit và DTO chứa `sourceVersion=v17` đúng nguồn. |
-| HTTP 200 nhưng payload sai tenant | Có `INVALID_SOURCE` hoặc `FAILED`; không ghi `SUCCEEDED`. |
-| Tool result có trường secret | Audit/tool response không chứa secret. |
-| Một callback có hai HTTP retries | Một tool execution attempt, nhiều downstream HTTP attempts, ghi đúng số lần. |
-| `returnDirect` | Có delivery-to-caller; không giả định model round tiếp theo. |
-| Streaming partial deltas | Không tính mỗi delta là một complete tool call. |
-| Tracing không được sample | Audit business event vẫn tìm được bằng auditRequestId. |
-| Hai request đồng thời | Sự kiện không trộn request/tenant. |
+| Model answers immediately | No `TOOL_REQUESTED` or `EXECUTION_STARTED`. |
+| Model requests one tool | One `TOOL_REQUESTED` with matching name and ID. |
+| One model response contains two tool calls | Two requested events recorded, preserving order/index and distinct IDs. |
+| Tool denied by authorization | `DENIED` recorded, no `STARTED/SUCCEEDED`, service did not run. |
+| Tool does not exist | `RESOLUTION_FAILED` or equivalent error; no success recorded. |
+| Tool awaiting confirmation | `AWAITING_CONFIRMATION` recorded; not marked executed before decision. |
+| Tool succeeds with source version v17 | Audit and DTO carry `sourceVersion=v17` from the right source. |
+| HTTP 200 but wrong-tenant payload | `INVALID_SOURCE` or `FAILED` recorded; not `SUCCEEDED`. |
+| Tool result contains a secret field | Audit/tool response does not contain the secret. |
+| One callback has two HTTP retries | One tool execution attempt, multiple downstream HTTP attempts, accurately counted. |
+| `returnDirect` | Delivery-to-caller recorded; no follow-up model round assumed. |
+| Streaming partial deltas | Does not count each delta as a complete tool call. |
+| Tracing unsampled | Business audit events remain queryable by `auditRequestId`. |
+| Two concurrent requests | Events never mix across requests/tenants. |
 
-Ví dụ unit test cho advisor chỉ ghi khi có complete tool call, theo API `CallAdvisor`:
+Example unit test for an advisor recording only complete tool calls, following the `CallAdvisor` API:
 
 ```java
 @Test
 void recordsRequestedToolFromModelResponse() {
-    // Arrange: fake advisor chain trả ChatClientResponse có
-    // một AssistantMessage.ToolCall("call-42", "function",
+    // Arrange: fake advisor chain returns a ChatClientResponse containing
+    // an AssistantMessage.ToolCall("call-42", "function",
     // "lookup_order", "{\"orderId\":\"ORD-42\"}").
-    // request.context() chứa "audit.requestId" = "req-42".
+    // request.context() contains "audit.requestId" = "req-42".
 
     ChatClientResponse actual = advisor.adviseCall(request, chain);
 
@@ -631,39 +631,39 @@ void recordsRequestedToolFromModelResponse() {
 }
 ```
 
-Đây là skeleton test: `request`, `chain`, `advisor` và `responseFromFakeModel` cần được khởi tạo bằng test fixture. Viết thêm integration test thực tế cho Spring AI advisor chain để khẳng định order `+400` nhìn thấy từng model round. Với `.stream()`, test thêm aggregation và khả năng propagating trace context.
+This is a test skeleton: `request`, `chain`, `advisor`, and `responseFromFakeModel` must be initialized with test fixtures. Add real integration tests for the Spring AI advisor chain to confirm order `+400` sees each model round. For `.stream()`, also test aggregation and trace context propagation.
 
-## 20. Checklist đưa audit và provenance vào production
+## 20. Checklist for Bringing Auditing and Provenance to Production
 
-1. Ghi riêng tools được cung cấp, tool calls mô hình yêu cầu, callback thực thi và result delivery.
-2. Mỗi request có audit ID ổn định, mỗi event có event ID riêng.
-3. Giữ model round, tool index và tool-call ID; hỗ trợ trường hợp ID thiếu/trùng.
-4. Sử dụng `spring.ai.tool` spans để theo dõi duration, tool name và tool-call ID.
-5. Giữ `spring.ai.tools.observations.include-content=false` nếu không có chính sách xử lý nội dung nhạy cảm.
-6. Đặt audit advisor trong tool loop nếu cần thấy từng lần mô hình chọn tool.
-7. Không tạo tool execution audit chỉ từ event requested.
-8. Service gắn sourceSystem, resourceRef, version, timestamp sau khi kiểm tra dữ liệu.
-9. Phân biệt source time với retrieval time; không đoán nguồn khi không có metadata.
-10. Bảo toàn quan hệ giữa tool-call ID, callback attempt và source/provenance.
-11. Ghi nhận denied, confirmation, timeout, error, limit và returnDirect đúng trạng thái.
-12. Với batch/stream, chỉ tính complete tool calls, giữ thứ tự và tránh duplicate.
-13. Không lưu raw arguments/results, token, prompt hoặc credential vào metric labels/log mặc định.
-14. Áp dụng ACL, retention, encryption và tamper-evident storage khi audit yêu cầu.
-15. Có unit/integration tests cho event schema, tenant isolation, source mismatch và truy xuất một turn.
+1. Separately record tools provided, tool calls requested by the model, callbacks executed, and result delivery.
+2. Give every request a stable audit ID and every event a unique event ID.
+3. Preserve model round, tool index, and tool-call ID; handle missing/duplicate IDs.
+4. Use `spring.ai.tool` spans to track duration, tool name, and tool-call ID.
+5. Keep `spring.ai.tools.observations.include-content=false` unless a controlled sensitive-data policy is in place.
+6. Place audit advisors inside the tool loop when you need to capture every tool-selection decision by the model.
+7. Never synthesize a tool-execution audit solely from a `REQUESTED` event.
+8. Have the service attach `sourceSystem`, `resourceRef`, `version`, and timestamps after validating data.
+9. Distinguish source time from retrieval time; never guess provenance when metadata is missing.
+10. Preserve linkage between tool-call ID, callback attempt, and source/provenance.
+11. Record denied, confirmation, timeout, error, limit, and `returnDirect` states accurately.
+12. For batches/streams, count only complete tool calls, preserve order, and prevent duplicates.
+13. Never put raw arguments/results, tokens, prompts, or credentials into default metric labels/logs.
+14. Enforce ACLs, retention, encryption, and tamper-evident storage when required by audit rules.
+15. Maintain unit/integration tests for event schema, tenant isolation, source mismatch, and single-turn lookup.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- Tool definitions được cung cấp cho mô hình khác với tool được mô hình chọn và tool thực sự chạy.
-- `ToolCallingAdvisor` điều phối vòng lặp; `ToolCallback`/service mới thực thi và xác minh dữ liệu.
-- `spring.ai.tool` observation cung cấp tool name, duration, trace context và tool-call ID trong Spring AI 2.1.0; arguments/results không được xuất mặc định.
-- Một advisor phía **trong** tool loop có thể ghi lại quyết định chọn tool ở từng model round.
-- Provenance nguồn phải được tạo bởi adapter/repository đã kiểm tra, không tin nguồn do mô hình hoặc untrusted body tự khai báo.
-- Audit event phải lưu được requested, denied, started, succeeded, failed, source verified và result delivered.
-- Tool-call ID và version/source reference giúp kiểm tra từng bước, nhưng không tự chứng minh mọi câu mô hình viết đều đúng.
-- Metrics, tracing, audit log và session history có mục tiêu khác nhau; kết hợp chúng theo nhu cầu kiểm tra thực tế.
-- Bảo mật thông tin nhạy cảm khi ghi log cũng quan trọng như việc giữ đủ dấu vết.
+- Tool definitions supplied to the model differ from tools selected by the model and tools actually executed.
+- `ToolCallingAdvisor` orchestrates the loop; `ToolCallback`/services execute and verify data.
+- `spring.ai.tool` observations provide tool name, duration, trace context, and tool-call ID in Spring AI 2.1.0; arguments/results are not exported by default.
+- An advisor **inside** the tool loop can record tool-selection decisions on each model round.
+- Provenance must be produced by verified adapters/repositories—never trust provenance self-reported by the model or untrusted bodies.
+- Audit events should capture requested, denied, started, succeeded, failed, source verified, and result delivered states.
+- Tool-call IDs and version/source references help verify every step, but do not by themselves prove every sentence the model writes is accurate.
+- Metrics, tracing, audit logs, and session history serve distinct purposes; combine them according to verification needs.
+- Protecting sensitive data in logs is just as important as keeping a complete trail.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/2.1/observability/index.html)
 - [Spring AI 2.1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
@@ -673,4 +673,4 @@ void recordsRequestedToolFromModelResponse() {
 - [Spring AI 2.1.0 API — ToolCallback](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallback.html)
 - [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
 
-Các tên `app.tool.*`, `ToolAuditSink`, `ToolExecutionAudit`, `VerifiedSource` và các event `TOOL_REQUESTED/SUCCEEDED` trong bài là **mẫu thiết kế phía ứng dụng**. Spring AI cung cấp observation/tool-calling APIs, còn việc bảo toàn chứng cứ nghiệp vụ, source refs, chính sách ẩn dữ liệu và audit durability do ứng dụng triển khai.
+Names such as `app.tool.*`, `ToolAuditSink`, `ToolExecutionAudit`, `VerifiedSource`, and `TOOL_REQUESTED/SUCCEEDED` events in this lesson are **application-side design patterns**. Spring AI provides the observation and tool-calling APIs, while preserving business evidence, source refs, data-redaction policies, and audit durability is implemented by your application.

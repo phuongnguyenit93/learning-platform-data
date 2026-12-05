@@ -1,194 +1,194 @@
-# Đặt spring.application.name và tên tài nguyên liên quan
+# Setting spring.application.name and Related Resource Names
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Tên ứng dụng trong Spring Boot là một phần của cấu hình và metadata, còn tên tài nguyên Kubernetes là định danh được API Server, DNS, selector và các thành phần vận hành sử dụng. Hai nhóm tên thường liên quan nhưng không tự động đồng nhất trong mọi tình huống.
+The application name in Spring Boot is part of configuration and metadata, whereas Kubernetes resource names are identifiers used by the API Server, DNS, selectors, and operational components. The two groups of names are often related, yet they are not automatically identical in every situation.
 
-Bài thuộc chương **Thiết lập dự án** của module **SPRING_CLOUD_KUBERNETES**. Module học tích hợp ứng dụng Spring với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; đồng thời thực hành phân quyền RBAC, cập nhật cấu hình, theo dõi sức khỏe Pod và lựa chọn tính năng Spring Cloud Kubernetes thực sự cần cho triển khai.
+This lesson belongs to the **Project Setup** chapter of the **SPRING_CLOUD_KUBERNETES** module. The module covers integrating Spring applications with Kubernetes through DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher, while practicing RBAC authorization, configuration updates, Pod health monitoring, and selecting the Spring Cloud Kubernetes features truly required for deployment.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đặt spring.application.name ổn định cho ứng dụng Spring Boot.
-- Phân biệt application name, Service name, Deployment name, ConfigMap name và Secret name.
-- Thiết kế quy ước tên dùng được trong DNS, label, discovery và log.
-- Tránh để tên hiển thị, tên artifact và tên tài nguyên Kubernetes phụ thuộc lẫn nhau một cách khó kiểm soát.
-- Truy vết từ một tên service logic đến Pod, cấu hình và quyền RBAC liên quan.
+- Set a stable spring.application.name for a Spring Boot application.
+- Distinguish application name, Service name, Deployment name, ConfigMap name, and Secret name.
+- Design naming conventions that work across DNS, labels, discovery, and logs.
+- Avoid coupling display names, artifact names, and Kubernetes resource names in hard-to-control ways.
+- Trace from a logical service name to its associated Pods, configuration, and RBAC permissions.
 
-## 1. Vì sao tên ứng dụng quan trọng?
+## 1. Why Application Names Matter
 
-Một hệ thống Spring chạy trên Kubernetes có thể sử dụng cùng lúc nhiều loại định danh:
+A Spring system running on Kubernetes can use several kinds of identifiers at the same time:
 
-| Định danh | Nơi sử dụng | Ví dụ |
+| Identifier | Where It Is Used | Example |
 | --- | --- | --- |
-| spring.application.name | Cấu hình và metadata ở cấp Spring | order-service |
-| Tên artifact | Build và image | order-service.jar |
-| Image name | Registry và Deployment | registry.example/order-service |
+| spring.application.name | Spring-level configuration and metadata | order-service |
+| Artifact name | Build and image | order-service.jar |
+| Image name | Registry and Deployment | registry.example/order-service |
 | Deployment name | Kubernetes controller | order-service |
-| Service name | DNS và điểm truy cập nội bộ | order-service |
-| ConfigMap name | Nguồn cấu hình Kubernetes | order-service-config |
-| Secret name | Nguồn dữ liệu nhạy cảm | order-service-secret |
-| Label app | Selector và quan sát | order-service |
-| Tên container | Pod spec và logs | app |
+| Service name | DNS and internal access endpoint | order-service |
+| ConfigMap name | Kubernetes configuration source | order-service-config |
+| Secret name | Sensitive data source | order-service-secret |
+| Label app | Selectors and observability | order-service |
+| Container name | Pod spec and logs | app |
 
-Các tên này có thể giống nhau để dễ vận hành, nhưng chúng có ý nghĩa khác nhau. spring.application.name là tên logic của ứng dụng trong hệ sinh thái Spring. Service name là tên DNS của một resource Kubernetes. ConfigMap name là tên một object chứa cấu hình. Không nên cho rằng đổi một tên sẽ tự động đổi tất cả tên còn lại.
+These names can be identical for operational convenience, yet they carry different meanings. spring.application.name is the logical name of the application in the Spring ecosystem. Service name is the DNS name of a Kubernetes resource. ConfigMap name is the name of an object holding configuration. Never assume that changing one name automatically updates all the others.
 
-Một quy ước tên tốt giúp trả lời nhanh:
+A good naming convention helps answer quickly:
 
-    request đến service nào
-        → Service chọn Pod nào
-        → Pod chạy image nào
-        → Spring application name là gì
-        → Pod đọc ConfigMap và Secret nào
-        → ServiceAccount nào được dùng
+    which service receives the request
+        → which Pods the Service selects
+        → which image the Pod runs
+        → what the Spring application name is
+        → which ConfigMap and Secret the Pod reads
+        → which ServiceAccount is used
 
-## 2. Đặt spring.application.name
+## 2. Setting spring.application.name
 
-### 2.1. Ý nghĩa ở cấp Spring
+### 2.1. Meaning at the Spring Level
 
-Có thể đặt tên trong file cấu hình:
+You can set the name in a configuration file:
 
     spring:
       application:
         name: order-service
 
-Hoặc dùng biến môi trường:
+Or via an environment variable:
 
     SPRING_APPLICATION_NAME=order-service
 
-Tên này thường được sử dụng trong metadata, log, tracing, các abstraction discovery hoặc các thành phần Spring Cloud cần định danh ứng dụng. Nó cũng giúp nhóm vận hành phân biệt các instance cùng chạy một workload.
+This name is commonly used in metadata, logs, tracing, discovery abstractions, or Spring Cloud components that require an application identifier. It also helps operations teams distinguish instances running the same workload.
 
-Tên nên ổn định qua các lần restart và rollout. Nếu tên thay đổi theo Pod name hoặc image tag, việc tra cứu log, cấu hình và discovery sẽ trở nên khó dự đoán.
+The name should remain stable across restarts and rollouts. If the name changes with the Pod name or image tag, looking up logs, configuration, and discovery records becomes unpredictable.
 
-### 2.2. Tên logic và tên hiển thị
+### 2.2. Logical Name vs. Display Name
 
-Tên ứng dụng không nhất thiết phải là tên sản phẩm hiển thị cho người dùng. Ví dụ:
+The application name does not need to be the user-facing product name. For example:
 
-- Tên sản phẩm: Quản lý đơn hàng.
-- Tên domain: Order Management.
+- Product name: Order Management.
+- Domain name: Order Management.
 - spring.application.name: order-service.
-- Tên Service: order-service.
+- Service name: order-service.
 
-Tên logic nên ngắn, rõ, ổn định và phù hợp với các quy tắc tên của nền tảng mà nó đi qua. Mô tả dài, ký tự có dấu hoặc tên marketing nên đặt ở label, annotation, tài liệu hoặc dashboard, không dùng làm service ID.
+A logical name should be short, clear, stable, and compliant with the naming rules of every platform it passes through. Long descriptions, accented characters, or marketing names belong in labels, annotations, documentation, or dashboards—not as a service ID.
 
-### 2.3. Tránh tên phụ thuộc môi trường
+### 2.3. Avoid Environment-Dependent Names
 
-Không nên đổi spring.application.name thành order-service-dev, order-service-staging hoặc order-service-prod nếu ứng dụng vẫn là cùng một service logic. Môi trường nên được biểu diễn bằng namespace, cluster, profile, label hoặc metadata riêng.
+Do not change spring.application.name to order-service-dev, order-service-staging, or order-service-prod if the application is still the same logical service. Environments should be represented by namespaces, clusters, profiles, labels, or separate metadata.
 
-Tên phụ thuộc môi trường có thể làm:
+Environment-dependent names can cause:
 
-- discovery client tìm sai service ID;
-- dashboard gom log thành nhiều ứng dụng giả;
-- ConfigMap và Secret phải nhân bản theo quy tắc không nhất quán;
-- Spring Cloud LoadBalancer không tìm thấy instance do tên logic thay đổi;
-- watcher định tuyến thông báo đến sai nhóm ứng dụng.
+- discovery clients to look up the wrong service ID;
+- dashboards to split logs into multiple artificial applications;
+- ConfigMaps and Secrets to be duplicated under inconsistent rules;
+- Spring Cloud LoadBalancer to fail to find instances because the logical name changed;
+- watchers to route notifications to the wrong group of applications.
 
-Có thể dùng hậu tố môi trường trong tên resource nếu tổ chức yêu cầu cô lập tuyệt đối, nhưng cần quyết định rõ tên logic nào được dùng trong code và tên resource nào được dùng trong cluster.
+You may use environment suffixes in resource names if your organization mandates strict isolation, but you must clearly decide which logical name is used in code and which resource names are used in the cluster.
 
-## 3. Quy ước tên Kubernetes
+## 3. Kubernetes Naming Conventions
 
-### 3.1. Tên resource và giới hạn cú pháp
+### 3.1. Resource Names and Syntax Limits
 
-Tên Kubernetes thường đi qua quy tắc DNS hoặc DNS label. Vì vậy, quy ước an toàn thường dùng:
+Kubernetes names often pass through DNS or DNS-label validation rules. Therefore, safe conventions typically use:
 
-- chữ thường;
-- chữ số;
-- dấu gạch ngang;
-- bắt đầu và kết thúc bằng chữ hoặc số;
-- độ dài nằm trong giới hạn của loại resource;
-- không dùng dấu cách, dấu gạch dưới hoặc ký tự có dấu.
+- lowercase letters;
+- digits;
+- hyphens;
+- starting and ending with a letter or digit;
+- length within the limits of the resource type;
+- no spaces, underscores, or accented characters.
 
-Ví dụ hợp lệ về mặt quy ước:
+Valid convention examples:
 
     order-service
     order-service-config
     order-service-secret
 
-Ví dụ dễ gây vấn đề:
+Problematic examples:
 
     Order_Service
     order_service
-    Đơn hàng
+    Order Café
     order.service
 
-Các quy tắc chính xác có thể khác theo loại resource và API version. Khi thiết kế tên dùng cho Service, DNS và selector, hãy chọn tập ký tự bảo thủ nhất để có thể tái sử dụng ở nhiều nơi.
+Exact rules can differ by resource kind and API version. When designing names used for Services, DNS, and selectors, choose the most conservative character set so names can be reused across contexts.
 
-### 3.2. Tên Service
+### 3.2. Service Name
 
-Service name là điểm truy cập ổn định trong namespace. Nếu Service tên order-service thuộc namespace team-a, client trong cùng namespace có thể dùng tên logic tương ứng:
+A Service name is a stable access point within a namespace. If a Service named order-service belongs to namespace team-a, clients in the same namespace can use the corresponding logical name:
 
     http://order-service
 
-Client khác namespace có thể dùng:
+Clients in another namespace can use:
 
     http://order-service.team-a
 
-Tên Service cần phản ánh service mà client gọi, không phải Pod cụ thể. Không đặt Service theo hash rollout hoặc tên node.
+The Service name should reflect the service clients call, not a specific Pod. Never name a Service after a rollout hash or node name.
 
-### 3.3. Tên Deployment
+### 3.3. Deployment Name
 
-Deployment name định danh controller quản lý rollout. Có thể đặt giống Service để dễ đọc:
+A Deployment name identifies the controller managing rollouts. It can match the Service name for readability:
 
     Deployment: order-service
     Service: order-service
 
-Tuy nhiên, hai resource vẫn độc lập. Một Deployment có thể được đặt tên order-service nhưng Service lại tên order-api nếu đó là hợp đồng DNS đã được chọn. Khi dùng hai tên khác nhau, phải ghi rõ mapping trong tài liệu và label.
+However, the two resources remain independent. A Deployment might be named order-service while the Service is named order-api if that is the chosen DNS contract. When using two different names, explicitly record the mapping in documentation and labels.
 
-### 3.4. Tên ConfigMap và Secret
+### 3.4. ConfigMap and Secret Names
 
-ConfigMap và Secret thường có hậu tố mô tả vai trò:
+ConfigMaps and Secrets typically carry suffixes describing their role:
 
     order-service-config
     order-service-secret
     order-service-tls
 
-Hậu tố giúp người đọc phân biệt resource khi xem namespace. Không đặt Secret chỉ là order-service nếu namespace có nhiều loại credential và không có quy ước bổ sung.
+Suffixes help readers distinguish resources when inspecting a namespace. Avoid naming a Secret simply order-service if the namespace contains multiple credential types and lacks additional conventions.
 
-Tên resource không bảo vệ dữ liệu. order-service-secret vẫn cần RBAC, cơ chế lưu trữ an toàn, audit và quy trình xoay vòng credential.
+Resource names do not protect data. order-service-secret still requires RBAC, secure storage mechanisms, auditing, and credential rotation procedures.
 
-## 4. Giữ tên nhất quán bằng mapping rõ ràng
+## 4. Keeping Names Consistent Through Clear Mapping
 
-### 4.1. Một mapping tối thiểu
+### 4.1. A Minimal Mapping
 
-Với ứng dụng order-service, có thể lập bảng:
+For the order-service application, you can create a table:
 
-| Khái niệm | Giá trị | Vai trò |
+| Concept | Value | Role |
 | --- | --- | --- |
-| Spring application name | order-service | service ID và metadata Spring |
-| Deployment | order-service | rollout và replica |
-| Service | order-service | DNS nội bộ |
-| ConfigMap | order-service-config | cấu hình không nhạy cảm |
-| Secret | order-service-secret | dữ liệu nhạy cảm |
-| Pod label app | order-service | selector và truy vấn |
-| Container | app | tên container trong Pod |
-| ServiceAccount | order-service | danh tính workload |
+| Spring application name | order-service | service ID and Spring metadata |
+| Deployment | order-service | rollouts and replicas |
+| Service | order-service | internal DNS |
+| ConfigMap | order-service-config | non-sensitive configuration |
+| Secret | order-service-secret | sensitive data |
+| Pod label app | order-service | selectors and queries |
+| Container | app | container name inside the Pod |
+| ServiceAccount | order-service | workload identity |
 
-Mapping này không bắt buộc mọi dự án phải dùng cùng một tên, nhưng cần có chủ ý. Nếu tên khác nhau, hãy ghi lý do và cách liên kết.
+This mapping does not force every project to use identical names, but naming must be intentional. If names differ, document the rationale and how they link together.
 
-### 4.2. Tên logic, tên resource và tên instance
+### 4.2. Logical Name, Resource Name, and Instance Name
 
-Ba cấp tên cần phân biệt:
+Three naming levels must be distinguished:
 
     application name: order-service
         → resource name: order-service
             → instance: order-service-7d8f9d7c9f-x2k4m
 
-Instance name có thể thay đổi khi Pod được tạo lại. Application name và Service name nên ổn định hơn. Không đưa instance name vào spring.application.name.
+Instance names change whenever Pods are recreated. Application names and Service names should be much more stable. Never embed an instance name inside spring.application.name.
 
-### 4.3. Tên của môi trường
+### 4.3. Environment Names
 
-Namespace thường là nơi biểu diễn môi trường hoặc tenant:
+Namespaces are typically where environments or tenants are represented:
 
-    order-service trong namespace dev
-    order-service trong namespace staging
-    order-service trong namespace production
+    order-service in namespace dev
+    order-service in namespace staging
+    order-service in namespace production
 
-Ba Service có cùng tên nhưng thuộc namespace khác nhau vẫn là ba DNS name khác nhau. Điều này cho phép giữ service ID nhất quán trong ứng dụng và cô lập resource theo namespace.
+Three Services with the same name in different namespaces remain three distinct DNS names. This keeps the service ID consistent within the application while isolating resources by namespace.
 
-## 5. Đặt tên trong một project Spring Boot
+## 5. Naming in a Spring Boot Project
 
-### 5.1. Cấu hình cơ bản
+### 5.1. Basic Configuration
 
-Ví dụ application.yaml:
+Example application.yaml:
 
     spring:
       application:
@@ -196,11 +196,11 @@ Ví dụ application.yaml:
       profiles:
         active: default
 
-Tên ứng dụng không nên lấy mặc định từ tên thư mục local. Tên thư mục hoặc tên module build có thể thay đổi vì lý do tổ chức code, trong khi service ID là hợp đồng runtime.
+The application name should not default to a local directory name. Directory names or build module names can change for code organization reasons, whereas the service ID is a runtime contract.
 
-### 5.2. Biến môi trường trong Deployment
+### 5.2. Environment Variables in a Deployment
 
-Một Pod template có thể đặt tên rõ ràng:
+A Pod template can set the name explicitly:
 
     spec:
       containers:
@@ -210,25 +210,25 @@ Một Pod template có thể đặt tên rõ ràng:
             - name: SPRING_APPLICATION_NAME
               value: order-service
 
-Nếu tên đã được đóng gói trong application.yaml, việc lặp lại qua environment variable có thể tạo hai nguồn cấu hình. Chỉ lặp lại khi muốn cho môi trường ghi đè có chủ ý và đã xác định thứ tự ưu tiên.
+If the name is already packaged in application.yaml, repeating it via an environment variable creates two configuration sources. Only repeat it when you intentionally want the environment to override it and have verified precedence order.
 
-Không nên tạo tên động từ Pod name trừ khi có yêu cầu đặc biệt. Pod name hữu ích cho instance metadata, nhưng không phải application identity ổn định.
+Avoid generating the name dynamically from the Pod name unless there is a special requirement. Pod names are useful for instance metadata, not as a stable application identity.
 
-### 5.3. Kiểm tra tên hiệu lực
+### 5.3. Verifying the Effective Name
 
-Sau khi Pod chạy, có thể kiểm tra:
+After the Pod starts, you can check:
 
-- Pod spec có env SPRING_APPLICATION_NAME không;
-- log khởi động có hiển thị application name an toàn không;
-- endpoint actuator được bảo vệ có trả metadata phù hợp không;
-- discovery hoặc load balancer dùng service ID nào;
-- cấu hình watcher định tuyến theo tên nào.
+- whether the Pod spec defines env SPRING_APPLICATION_NAME;
+- whether startup logs safely display the application name;
+- whether secured Actuator endpoints return appropriate metadata;
+- which service ID discovery or load balancers use;
+- which name configuration watchers route by.
 
-Kubernetes không tự chứng minh giá trị property bên trong JVM. Manifest chỉ chứng minh nguồn cấu hình được nối đến Pod. Ứng dụng cần log hoặc metric an toàn để xác nhận giá trị hiệu lực.
+Kubernetes does not verify property values inside the JVM on its own. Manifests only prove that a configuration source was wired into the Pod. The application needs safe logs or metrics to confirm the effective value.
 
-## 6. Đặt tên trong Deployment và Service
+## 6. Naming in Deployments and Services
 
-Manifest minh họa:
+Illustrative manifest:
 
     apiVersion: apps/v1
     kind: Deployment
@@ -273,21 +273,21 @@ Manifest minh họa:
           port: 80
           targetPort: http
 
-Điểm quan trọng:
+Key points:
 
-1. Deployment selector phải khớp label của Pod template.
-2. Service selector phải khớp label của Pod template.
-3. Service port 80 được chuyển đến port container có tên http.
-4. Service name là DNS endpoint, còn Deployment name là controller.
-5. Label app.kubernetes.io/name có thể được dùng để quan sát nhất quán.
+1. The Deployment selector must match the Pod template labels.
+2. The Service selector must match the Pod template labels.
+3. Service port 80 forwards to the container port named http.
+4. Service name is the DNS endpoint, while Deployment name is the controller.
+5. Label app.kubernetes.io/name can be used for consistent observability.
 
-Không dùng selector theo version nếu Service phải nhận traffic từ cả phiên bản trong rollout, trừ khi chiến lược routing chủ ý yêu cầu như vậy.
+Do not include a version label in the Service selector if the Service must receive traffic from both versions during a rollout, unless your routing strategy intentionally requires it.
 
-## 7. Labels, annotations và application name
+## 7. Labels, Annotations, and Application Names
 
-### 7.1. Labels để chọn và nhóm
+### 7.1. Labels for Selection and Grouping
 
-Labels nên dùng cho các thuộc tính cần truy vấn hoặc selector:
+Labels should be used for attributes that need querying or selectors:
 
     app.kubernetes.io/name: order-service
     app.kubernetes.io/instance: order-service-production
@@ -295,64 +295,64 @@ Labels nên dùng cho các thuộc tính cần truy vấn hoặc selector:
     app.kubernetes.io/part-of: commerce
     app.kubernetes.io/managed-by: platform-team
 
-Không đưa dữ liệu dài hoặc thay đổi liên tục vào label. Label có thể được dùng trong index, selector và dashboard nên cần ổn định.
+Do not put long or frequently changing data into labels. Labels are used in indexes, selectors, and dashboards, so they must stay stable.
 
-### 7.2. Annotations để mô tả hoặc điều khiển
+### 7.2. Annotations for Description or Control
 
-Annotations phù hợp với metadata không dùng để chọn backend, chẳng hạn:
+Annotations suit metadata not used to select backends, such as:
 
     metadata:
       annotations:
         owner.example/team: commerce
         owner.example/runbook: order-service
 
-Tên application có thể được lặp lại ở label hoặc annotation để công cụ quan sát đọc dễ hơn. Việc lặp lại cần dùng cùng một giá trị, nếu không sẽ tạo ba nguồn sự thật.
+The application name can be repeated in labels or annotations so observability tools can read it easily. Any repetition must use the exact same value; otherwise, you create three conflicting sources of truth.
 
-### 7.3. Tên display và tên máy
+### 7.3. Display Names vs. Machine Names
 
-Một dashboard có thể hiển thị tên thân thiện “Order API”. Kubernetes resource và spring.application.name nên giữ tên máy “order-service”. Mapping giữa hai tên nên nằm trong label, annotation hoặc catalog dịch vụ.
+A dashboard might display a friendly name like "Order API". Kubernetes resources and spring.application.name should keep the machine name "order-service". Mapping between the two belongs in labels, annotations, or a service catalog.
 
-## 8. Tên liên quan đến ConfigMap và Secret
+## 8. Names Related to ConfigMap and Secret
 
-### 8.1. ConfigMap theo ứng dụng
+### 8.1. ConfigMaps by Application
 
-Một quy ước đơn giản:
+A simple convention:
 
     order-service-config
 
-Khi ứng dụng có nhiều nhóm cấu hình, có thể tách:
+When an application has multiple configuration groups, you can split them:
 
     order-service-app-config
     order-service-observability-config
     order-service-feature-config
 
-Không tách ConfigMap theo mọi property nhỏ nếu điều đó làm việc theo dõi phiên bản và RBAC trở nên quá phức tạp. Mỗi nhóm nên có lý do vận hành rõ.
+Do not split ConfigMaps for every tiny property if doing so makes version tracking and RBAC overly complex. Each group should have a clear operational reason.
 
-### 8.2. Secret theo mục đích
+### 8.2. Secrets by Purpose
 
-Secret nên nói rõ mục đích mà không tiết lộ giá trị:
+Secret names should state their purpose without revealing values:
 
     order-service-database
     order-service-payment
     order-service-tls
 
-Một Secret chứa nhiều credential không liên quan có thể làm quyền đọc quá rộng. Một Secret cho mọi thứ có vẻ đơn giản nhưng khó xoay vòng và khó giới hạn RBAC.
+One Secret containing many unrelated credentials can broaden read permissions unnecessarily. One Secret for everything looks simple at first, yet makes rotation and RBAC scoping harder.
 
-### 8.3. Nối tên qua envFrom hoặc volume
+### 8.3. Linking Names via envFrom or Volumes
 
-Ví dụ tham chiếu một ConfigMap:
+Example referencing a ConfigMap:
 
     envFrom:
       - configMapRef:
           name: order-service-config
 
-Ví dụ tham chiếu Secret:
+Example referencing a Secret:
 
     envFrom:
       - secretRef:
           name: order-service-database
 
-Nếu dùng envFrom, nhiều key có thể đi vào environment cùng lúc. Cần kiểm soát collision với property khác. Nếu chỉ cần vài key, tham chiếu từng key giúp hợp đồng rõ hơn:
+Using envFrom injects many keys into the environment at once. Watch for collisions with other properties. When only a few keys are needed, per-key references make the contract clearer:
 
     env:
       - name: DB_HOST
@@ -361,119 +361,119 @@ Nếu dùng envFrom, nhiều key có thể đi vào environment cùng lúc. Cầ
             name: order-service-database
             key: host
 
-Tên ConfigMap hoặc Secret đổi mà Deployment chưa đổi reference sẽ làm Pod mới không nhận được nguồn cũ. Vì vậy, đổi tên resource cần đi cùng thay đổi manifest và kiểm tra rollout.
+Renaming a ConfigMap or Secret without updating the Deployment reference prevents new Pods from loading the old source. Therefore, resource renames must be paired with manifest updates and rollout verification.
 
-## 9. Tên cho DiscoveryClient và Spring Cloud LoadBalancer
+## 9. Names for DiscoveryClient and Spring Cloud LoadBalancer
 
 ### 9.1. Service ID
 
-Khi code dùng discovery hoặc load balancer, tên service logic thường là một chuỗi như order-service hoặc inventory. Chuỗi này cần khớp với tên mà discovery provider trả về hoặc mapping đã được cấu hình.
+When code uses discovery or a load balancer, the logical service name is usually a string like order-service or inventory. This string must match the name returned by the discovery provider or a configured mapping.
 
-Ví dụ khái niệm:
+Conceptual example:
 
     inventory service ID
-        → discovery provider tìm instance
-        → Spring Cloud LoadBalancer chọn instance
-        → HTTP client gửi request
+        → discovery provider locates instances
+        → Spring Cloud LoadBalancer selects an instance
+        → HTTP client sends request
 
-Không nên dùng URL đầy đủ làm service ID nếu abstraction đang chờ tên logic. Ngược lại, nếu client dùng DNS Service thông thường, URL phải phản ánh Service name và namespace.
+Do not use a full URL as a service ID when the abstraction expects a logical name. Conversely, when a client uses standard Service DNS, the URL must reflect the Service name and namespace.
 
-### 9.2. Gọi bằng DNS hay service ID
+### 9.2. Calling by DNS vs. Service ID
 
-| Cách gọi | Chuỗi sử dụng | Nguồn phân giải |
+| Call Pattern | String Used | Resolution Source |
 | --- | --- | --- |
-| HTTP client thông thường | http://inventory | DNS và Service Kubernetes |
-| Client tích hợp load balancer | http://inventory | Discovery và LoadBalancer theo cấu hình |
-| Gọi khác namespace | http://inventory.team-a | DNS Kubernetes theo namespace |
+| Standard HTTP client | http://inventory | Kubernetes DNS and Service |
+| Load-balancer-integrated client | http://inventory | Discovery and LoadBalancer per configuration |
+| Cross-namespace call | http://inventory.team-a | Namespace-qualified Kubernetes DNS |
 
-Cùng chuỗi inventory có thể được xử lý khác nhau tùy client. Khi đổi từ HTTP client thường sang client có LoadBalancer, cần kiểm tra lại dependency, discovery provider, timeout và log đích.
+The same string inventory can be handled differently depending on the client. When switching from a plain HTTP client to a LoadBalancer-enabled client, recheck dependencies, discovery providers, timeouts, and target logs.
 
-### 9.3. Tên không đồng nhất là lỗi khó thấy
+### 9.3. Inconsistent Names Are Subtle Bugs
 
-Ví dụ:
+Example:
 
-- spring.application.name là order-api;
-- Deployment là order-service;
-- Service là order;
-- ConfigMap là order-config;
-- code gọi service ID order-service.
+- spring.application.name is order-api;
+- Deployment is order-service;
+- Service is order;
+- ConfigMap is order-config;
+- code calls service ID order-service.
 
-Không có tên nào chắc chắn sai riêng lẻ, nhưng mapping thiếu rõ ràng sẽ gây lỗi khi tra cứu, log và cấu hình. Hãy lập bảng mapping và dùng test smoke để chứng minh đường nối.
+None of these names is inherently invalid in isolation, yet unclear mappings cause confusion in lookups, logs, and configuration. Create a mapping table and use smoke tests to verify the wiring.
 
-## 10. Tên cho Configuration Watcher
+## 10. Names for Configuration Watcher
 
-Configuration Watcher cần biết tài nguyên nào liên quan ứng dụng nào. Tên ứng dụng và tên ConfigMap nên có quan hệ ổn định, nhưng watcher không tự suy ra mọi mapping chỉ từ hậu tố.
+Configuration Watcher needs to know which resources relate to which applications. Application names and ConfigMap names should share a stable relationship, though a watcher does not automatically infer every mapping from suffixes alone.
 
-Thiết kế cần xác định:
+The design must specify:
 
-- watcher theo dõi ConfigMap hoặc Secret nào;
-- tài nguyên thuộc namespace nào;
-- ứng dụng nhận thông báo được định danh bằng tên nào;
-- các replica có dùng chung application name không;
-- endpoint refresh hoặc kênh thông báo trỏ đến đâu;
-- khi đổi tên ConfigMap, watcher và Deployment được cập nhật theo thứ tự nào.
+- which ConfigMaps or Secrets the watcher monitors;
+- which namespace the resources live in;
+- what name identifies the target application receiving notifications;
+- whether replicas share the same application name;
+- where the refresh endpoint or notification channel points;
+- in what order the watcher and Deployment are updated when renaming a ConfigMap.
 
-Một quy ước có thể là:
+A possible convention:
 
     spring.application.name = order-service
     ConfigMap = order-service-config
     Secret = order-service-secret
 
-Quy ước này làm người đọc đoán được quan hệ, nhưng vẫn cần cấu hình watcher rõ ràng. Hậu tố config không phải một giao thức tự động.
+This convention helps readers infer the relationship, yet explicit watcher configuration is still required. The config suffix is not an automatic protocol.
 
-## 11. Namespace và tên đầy đủ
+## 11. Namespaces and Fully Qualified Names
 
-### 11.1. Cùng tên ở namespace khác nhau
+### 11.1. Same Name Across Different Namespaces
 
-Kubernetes cho phép cùng một tên resource trong namespace khác nhau:
+Kubernetes permits identical resource names in different namespaces:
 
     order-service/team-a
     order-service/team-b
 
-DNS Service có namespace trong tên đầy đủ:
+Service DNS includes the namespace in its fully qualified name:
 
     order-service.team-a.svc.cluster.local
 
-Ứng dụng không nên ghi cứng tên đầy đủ nếu cluster domain hoặc namespace có thể khác giữa môi trường. Có thể đưa namespace vào cấu hình khi thật sự cần gọi cross-namespace.
+Applications should not hardcode the fully qualified name if the cluster domain or namespace can differ across environments. Place the namespace in configuration whenever cross-namespace calls are genuinely required.
 
-### 11.2. Tên resource không thay thế quyền
+### 11.2. Knowing a Resource Name Does Not Replace Permissions
 
-Biết đúng tên ConfigMap không cho phép Pod đọc nó. RBAC vẫn quyết định ServiceAccount được get, list hoặc watch resource nào. Tương tự, biết tên Service không bảo đảm NetworkPolicy cho phép đường kết nối.
+Knowing the exact ConfigMap name does not permit a Pod to read it. RBAC still determines which resources a ServiceAccount can get, list, or watch. Similarly, knowing a Service name does not guarantee NetworkPolicy permits the connection path.
 
-Khi chẩn đoán, tách ba câu hỏi:
+When diagnosing, separate three questions:
 
-1. Resource có tồn tại với tên và namespace đó không?
-2. Client có phân giải hoặc truy cập đúng resource không?
-3. Danh tính của client có quyền và mạng phù hợp không?
+1. Does the resource exist with that exact name and namespace?
+2. Is the client resolving or accessing the right resource?
+3. Does the client's identity have appropriate permissions and network access?
 
-## 12. Quy tắc đặt tên nên thống nhất từ đầu
+## 12. Naming Rules Should Be Unified from the Start
 
-Một quy ước thực dụng cho service Spring:
+A pragmatic convention for Spring services:
 
-| Mục | Quy tắc đề xuất |
+| Item | Recommended Rule |
 | --- | --- |
-| spring.application.name | chữ thường, gạch ngang, tên service logic ổn định |
-| Deployment | thường trùng service logic để dễ truy vết |
-| Service | trùng tên endpoint logic nếu không có mapping đặc biệt |
-| ConfigMap | service logic + hậu tố config |
-| Secret | service logic + mục đích secret |
-| Pod label | app.kubernetes.io/name trùng application name |
-| Container | tên vai trò như app, proxy, metrics |
-| Namespace | môi trường hoặc boundary do tổ chức quy định |
-| Image | registry + service logic + version hoặc digest |
+| spring.application.name | lowercase, hyphenated, stable logical service name |
+| Deployment | usually matches the logical service for easy tracing |
+| Service | matches the logical endpoint name unless a special mapping exists |
+| ConfigMap | logical service + config suffix |
+| Secret | logical service + secret purpose |
+| Pod label | app.kubernetes.io/name matching application name |
+| Container | role name such as app, proxy, metrics |
+| Namespace | environment or organizational boundary |
+| Image | registry + logical service + version or digest |
 
-Quy tắc này không phải chuẩn duy nhất. Điều quan trọng là tên phải:
+This rule set is not the only standard. What matters is that names are:
 
-- ổn định;
-- không phụ thuộc instance;
-- dùng được trong cú pháp Kubernetes;
-- dễ truy vết từ log đến resource;
-- không che giấu phạm vi bảo mật;
-- có owner và tài liệu mapping.
+- stable;
+- instance-independent;
+- valid in Kubernetes syntax;
+- easy to trace from logs to resources;
+- not obscuring security boundaries;
+- backed by clear ownership and mapping documentation.
 
-## 13. Một manifest hoàn chỉnh hơn
+## 13. A More Complete Manifest
 
-Ví dụ dưới đây minh họa cách giữ tên nhất quán:
+The example below illustrates how to keep names consistent:
 
     apiVersion: v1
     kind: ConfigMap
@@ -539,166 +539,166 @@ Ví dụ dưới đây minh họa cách giữ tên nhất quán:
           port: 80
           targetPort: 8080
 
-Manifest này thể hiện mapping trực tiếp:
+This manifest demonstrates direct mapping:
 
-- application name là order-service;
-- ConfigMap name là order-service-config;
-- Deployment và Service cùng tên logic;
-- label selector dùng application name;
-- ConfigMap được mount vào container;
-- Spring được chỉ dẫn thêm location để đọc file.
+- application name is order-service;
+- ConfigMap name is order-service-config;
+- Deployment and Service share the logical name;
+- label selectors use the application name;
+- the ConfigMap is mounted into the container;
+- Spring is instructed to add an extra file location.
 
-Đây vẫn là ví dụ khung. Cần kiểm tra cách Spring Boot version đang dùng xử lý file location, profile, thứ tự nguồn cấu hình và cập nhật file. Không nên xem việc mount ConfigMap là bằng chứng rằng mọi bean đã reload.
+This remains a skeleton example. Verify how your Spring Boot version handles file locations, profiles, config source ordering, and file updates. Do not treat mounting a ConfigMap as proof that all beans have reloaded.
 
-## 14. Đổi tên an toàn
+## 14. Renaming Safely
 
-Đổi tên resource là thay đổi hợp đồng, không chỉ là sửa một dòng:
+Renaming a resource is a contract change, not a one-line edit:
 
-    tên cũ
-      → manifest tham chiếu
-      → code gọi service
+    old name
+      → referencing manifests
+      → client service calls
       → DNS
-      → RBAC hoặc watcher
-      → dashboard và runbook
+      → RBAC or watchers
+      → dashboards and runbooks
 
-Trước khi đổi tên:
+Before renaming:
 
-1. Liệt kê nơi dùng tên cũ trong phạm vi project và manifest đã được cấp.
-2. Xác định client nào gọi Service bằng DNS hoặc service ID.
-3. Kiểm tra ConfigMap, Secret và watcher tham chiếu tên nào.
-4. Quyết định có cần giữ alias hoặc Service chuyển tiếp không.
-5. Triển khai theo thứ tự để không tạo khoảng trống endpoint.
-6. Kiểm tra discovery, request, log và rollback.
+1. List all places using the old name within the project and provided manifests.
+2. Identify which clients call the Service via DNS or service ID.
+3. Check which ConfigMaps, Secrets, and watchers reference the name.
+4. Decide whether an alias or forwarding Service is needed during transition.
+5. Roll out in order so no endpoint gap occurs.
+6. Verify discovery, requests, logs, and rollback.
 
-Nếu đổi Service name trong một hệ thống đang có client gọi DNS cũ, việc xóa Service cũ trước khi client được cập nhật sẽ gây gián đoạn. Nếu chỉ muốn đổi tên hiển thị, nên dùng label hoặc annotation thay vì đổi service ID.
+When renaming a Service in a system with clients calling the old DNS name, deleting the old Service before clients update causes downtime. If you only want to change a display name, use labels or annotations instead of changing the service ID.
 
-## 15. Quan sát tên hiệu lực
+## 15. Observing Effective Names
 
-Khi một request không đến được service, hãy truy vết theo chuỗi:
+When a request fails to reach a service, trace along the chain:
 
-    tên trong code
-        → cấu hình HTTP client
-        → service ID hoặc DNS
-        → Service name và namespace
+    name in code
+        → HTTP client configuration
+        → service ID or DNS
+        → Service name and namespace
         → selector
-        → Pod label
-        → spring.application.name trong process
+        → Pod labels
+        → spring.application.name inside the process
 
-Các câu hỏi thực tế:
+Practical questions:
 
-- Code đang gọi inventory hay inventory.team-a?
-- Client có dùng LoadBalancer hay DNS thường?
-- Service có đúng tên và namespace không?
-- Selector có chọn Pod của workload đó không?
-- Pod có label đúng không?
-- spring.application.name trong log có phải order-service không?
-- ConfigMap và Secret có hậu tố đúng không?
+- Is code calling inventory or inventory.team-a?
+- Is the client using LoadBalancer or plain DNS?
+- Does the Service have the right name and namespace?
+- Does the selector match Pods of that workload?
+- Do the Pods carry the right labels?
+- Is spring.application.name in logs equal to order-service?
+- Do the ConfigMap and Secret have the right suffixes?
 
-Tên có thể được xem trong manifest và output vận hành. Không lấy Pod name để thay thế application name.
+Names can be inspected in manifests and operational outputs. Never use a Pod name as a substitute for the application name.
 
-## 16. Tên và log, metric, trace
+## 16. Names in Logs, Metrics, and Traces
 
-Một request qua nhiều replica cần metadata nhất quán:
+A request spanning multiple replicas needs consistent metadata:
 
 - application name;
 - namespace;
-- deployment hoặc workload;
+- deployment or workload;
 - Pod name;
 - container name;
-- version hoặc image digest;
-- trace ID hoặc correlation ID.
+- version or image digest;
+- trace ID or correlation ID.
 
-Application name nên là trường ổn định để dashboard gom nhóm. Pod name nên là trường instance để điều tra một bản sao. Version nên biểu diễn release, không trộn vào application name.
+Application name should be the stable grouping field for dashboards. Pod name should be the instance field for investigating a specific replica. Version should represent the release rather than being mixed into the application name.
 
-Ví dụ metadata log có thể có dạng:
+Example log metadata format:
 
     application=order-service
     namespace=team-a
     pod=order-service-7d8f9d7c9f-x2k4m
     version=1.0.0
 
-Không đưa Secret, token hoặc toàn bộ environment vào log chỉ để kiểm tra tên.
+Never dump Secrets, tokens, or the entire environment into logs just to verify a name.
 
-## 17. Những hiểu nhầm thường gặp
+## 17. Common Misconceptions
 
-**“spring.application.name tự tạo Kubernetes Service.”** Đây là cấu hình Spring, không tự tạo resource Kubernetes. Service phải được tạo bởi manifest, chart hoặc công cụ triển khai.
+**"spring.application.name automatically creates a Kubernetes Service."** It is a Spring configuration property and does not create Kubernetes resources. A Service must be declared via manifests, charts, or deployment tools.
 
-**“Tên Deployment và Service bắt buộc giống nhau.”** Không bắt buộc, nhưng trùng tên có thể dễ truy vết. Nếu khác, cần mapping rõ.
+**"Deployment and Service names must be identical."** Not mandatory, though matching names make tracing easier. If they differ, maintain a clear mapping.
 
-**“Đổi tên Pod sẽ đổi tên ứng dụng.”** Pod name là instance do controller tạo. Application identity nên ổn định độc lập với Pod.
+**"Renaming a Pod renames the application."** Pod names are instance identifiers generated by controllers. Application identity should stay stable independently of Pods.
 
-**“ConfigMap order-service-config chắc chắn được ứng dụng order-service dùng.”** Cần kiểm tra Pod spec, volume hoặc config client. Tên tương tự chỉ tạo quy ước, không tạo liên kết tự động.
+**"ConfigMap order-service-config is guaranteed to be used by order-service."** Inspect the Pod spec, volumes, or config client. Similar names only establish a convention, not an automatic binding.
 
-**“Dùng tên có môi trường trong spring.application.name sẽ dễ quản lý hơn.”** Điều đó có thể làm discovery, log và dashboard tách một service thành nhiều identity. Namespace hoặc metadata thường phù hợp hơn để biểu diễn môi trường.
+**"Including the environment name in spring.application.name makes management easier."** That can cause discovery, logs, and dashboards to split one service into multiple identities. Namespaces or metadata are usually better for representing environments.
 
-**“Secret name đã đủ bảo vệ credential.”** Tên chỉ là định danh. Bảo vệ phụ thuộc RBAC, storage, audit, rotation và log hygiene.
+**"A Secret name alone protects credentials."** Names are only identifiers. Protection depends on RBAC, storage security, auditing, rotation, and log hygiene.
 
-**“LoadBalancer luôn tìm Service name bằng DNS.”** Cách phân giải phụ thuộc client, discovery provider và cấu hình. Cần xác định đường đi thực tế.
+**"LoadBalancer always resolves Service names using DNS."** Resolution depends on the client, discovery provider, and configuration. Always verify the actual resolution path.
 
-**“Chỉ cần đổi application.yaml.”** Nếu tên được tham chiếu ở Service, ConfigMap, watcher, code client hoặc dashboard, phải cập nhật toàn bộ mapping liên quan.
+**"Only application.yaml needs to be changed."** If the name is referenced in Services, ConfigMaps, watchers, client code, or dashboards, every related mapping must be updated.
 
-## 18. Checklist thiết lập tên
+## 18. Naming Setup Checklist
 
-### Ứng dụng Spring
+### Spring Application
 
-- [ ] spring.application.name được đặt rõ và ổn định.
-- [ ] Tên dùng chữ thường và gạch ngang.
-- [ ] Tên không phụ thuộc Pod, node hoặc image tag.
-- [ ] Nguồn cấu hình cho application name không bị ghi đè ngoài ý muốn.
-- [ ] Log hoặc metric có application name an toàn.
+- [ ] spring.application.name is set explicitly and remains stable.
+- [ ] Name uses lowercase letters and hyphens.
+- [ ] Name does not depend on Pod, node, or image tag.
+- [ ] Configuration source for application name is not unintentionally overridden.
+- [ ] Logs or metrics safely include the application name.
 
 ### Kubernetes
 
-- [ ] Deployment name và Service name có mapping rõ.
-- [ ] ConfigMap name có hậu tố mô tả mục đích.
-- [ ] Secret name có mục đích rõ và không lộ dữ liệu.
-- [ ] Pod labels khớp Deployment selector.
-- [ ] Service selector khớp Pod labels.
-- [ ] Namespace được ghi trong manifest và tài liệu.
+- [ ] Deployment name and Service name have a clear mapping.
+- [ ] ConfigMap names include purpose-describing suffixes.
+- [ ] Secret names state clear purpose without exposing data.
+- [ ] Pod labels match the Deployment selector.
+- [ ] Service selector matches Pod labels.
+- [ ] Namespace is documented in manifests and documentation.
 
 ### Spring Cloud Kubernetes
 
-- [ ] Service ID trong discovery khớp mapping đã chọn.
-- [ ] Client biết đang gọi DNS hay LoadBalancer.
-- [ ] Config client tham chiếu đúng ConfigMap hoặc Secret.
-- [ ] Watcher theo dõi đúng resource và ứng dụng đích.
-- [ ] RBAC dùng đúng ServiceAccount cho các tên resource cần đọc.
+- [ ] Service ID in discovery matches the chosen mapping.
+- [ ] Clients clearly know whether they use DNS or LoadBalancer.
+- [ ] Config client references the right ConfigMap or Secret.
+- [ ] Watcher monitors the right resources and target applications.
+- [ ] RBAC grants the right ServiceAccount access to the exact resource names needed.
 
-### Vận hành
+### Operations
 
-- [ ] Dashboard gom theo application name và tách theo namespace, version.
-- [ ] Runbook có mapping từ tên logic đến resource.
-- [ ] Quy trình đổi tên có kiểm tra client và rollback.
-- [ ] Không log giá trị Secret khi chẩn đoán.
+- [ ] Dashboards group by application name and break down by namespace and version.
+- [ ] Runbooks include the mapping from logical names to resources.
+- [ ] Renaming procedures include client verification and rollback.
+- [ ] Secret values are never logged during troubleshooting.
 
-## 19. Tự kiểm tra mức độ hiểu
+## 19. Self-Check for Understanding
 
-**Câu 1: spring.application.name có phải tên bắt buộc của Kubernetes Service không?**
+**Question 1: Is spring.application.name a mandatory name for the Kubernetes Service?**
 
-Không. Đây là tên logic ở cấp Spring. Có thể đặt Service cùng tên để dễ truy vết, nhưng Kubernetes Service phải được khai báo và có selector riêng.
+No. It is a Spring-level logical name. You can give the Service the same name for easier tracing, but the Kubernetes Service must still be declared with its own selector.
 
-**Câu 2: Vì sao không nên dùng Pod name làm spring.application.name?**
+**Question 2: Why shouldn't you use the Pod name as spring.application.name?**
 
-Vì Pod name thay đổi khi replica bị thay thế hoặc rollout. Application name cần ổn định để discovery, log, metric và cấu hình nhận diện cùng một service.
+Because Pod names change whenever replicas are replaced or rolled out. The application name must stay stable so discovery, logs, metrics, and configuration identify the same service.
 
-**Câu 3: Service name và Deployment name khác nhau có được không?**
+**Question 3: Can the Service name and Deployment name be different?**
 
-Được. Hai resource có trách nhiệm khác nhau. Cần ghi rõ Service nào trỏ đến label của Deployment nào và client dùng tên nào để gọi.
+Yes. The two resources have different responsibilities. Document which Service points to which Deployment labels and which name clients use to call it.
 
-**Câu 4: Đổi ConfigMap name cần kiểm tra những gì?**
+**Question 4: What must be checked when renaming a ConfigMap?**
 
-Kiểm tra volume, env, config client, watcher, RBAC, rollout và mọi runbook hoặc automation tham chiếu tên cũ. Tên mới không tự thay thế reference cũ.
+Check volumes, env vars, config clients, watchers, RBAC, rollouts, and any runbooks or automation referencing the old name. A new name does not automatically update old references.
 
-**Câu 5: Làm sao biểu diễn môi trường mà không làm đổi application identity?**
+**Question 5: How do you represent environments without changing application identity?**
 
-Dùng namespace, cluster, profile, label, annotation hoặc metadata deployment. Giữ application name ổn định nếu vẫn là cùng service logic.
+Use namespaces, clusters, profiles, labels, annotations, or deployment metadata. Keep the application name stable if it remains the same logical service.
 
-**Câu 6: Vì sao cần phân biệt service ID với DNS name?**
+**Question 6: Why must service ID be distinguished from DNS name?**
 
-Vì client thường và client có discovery/load balancing có thể xử lý cùng một chuỗi theo cách khác nhau. Phân biệt hai khái niệm giúp chọn đúng cấu hình, dependency và cách kiểm tra.
+Because a standard HTTP client and a client with discovery/load balancing may interpret the exact same string differently. Distinguishing both helps choose the right configuration, dependencies, and verification steps.
 
-## Kết luận
+## Conclusion
 
-spring.application.name là điểm neo của identity ở cấp Spring, còn tên Deployment, Service, ConfigMap, Secret và label tạo thành mạng lưới định danh ở cấp Kubernetes. Các tên có thể được thiết kế nhất quán như order-service, nhưng sự giống nhau chỉ có giá trị khi mapping giữa chúng được khai báo và kiểm chứng.
+spring.application.name anchors identity at the Spring level, while Deployment, Service, ConfigMap, Secret, and label names form the identifier network at the Kubernetes level. Names can be designed consistently like order-service, yet similarity is only valuable when the mappings between them are explicitly declared and verified.
 
-Hãy chọn tên logic ổn định, dùng namespace để phân biệt môi trường, dùng hậu tố để mô tả loại cấu hình, giữ selector khớp label và kiểm tra đường đi từ service ID đến Pod. Khi tên được tổ chức rõ ràng, DiscoveryClient, Spring Cloud LoadBalancer, ConfigMap, Secret và Configuration Watcher sẽ dễ cấu hình, quan sát và vận hành hơn.
+Choose a stable logical name, use namespaces to separate environments, use suffixes to describe configuration types, keep selectors aligned with labels, and trace the full path from service ID to Pod. When names are well organized, DiscoveryClient, Spring Cloud LoadBalancer, ConfigMap, Secret, and Configuration Watcher become far easier to configure, observe, and operate.

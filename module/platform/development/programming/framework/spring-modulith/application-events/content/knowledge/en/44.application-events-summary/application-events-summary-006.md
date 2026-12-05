@@ -1,59 +1,59 @@
-# Bước học tiếp theo
+# Next Steps for Learning
 
-Hoàn thành module **SPRING_MODULITH_APPLICATION_EVENTS** giúp bạn biết cách tổ chức giao tiếp giữa các module bằng application events, phát và nhận event, xử lý sau commit, theo dõi publication, retry, kiểm thử và quan sát luồng sự kiện. Bước tiếp theo nên đưa những kỹ năng này vào một quy trình nghiệp vụ hoàn chỉnh, nơi nhiều module cùng phối hợp và một phần xử lý có thể chạy qua message broker hoặc dịch vụ độc lập.
+Completing the **SPRING_MODULITH_APPLICATION_EVENTS** module equips you to organize inter-module communication using application events, emit and handle events, process after commit, track publications, retry, test, and observe event flows. The next step should apply these skills to a complete business workflow where multiple modules collaborate and part of the processing may run across a message broker or independent services.
 
-Lộ trình phù hợp là đi từ **modular monolith có event đáng tin cậy** tới **hệ thống event-driven phân tán có khả năng phục hồi**. Bạn không cần chuyển mọi event sang Kafka ngay. Trước tiên hãy chứng minh ranh giới module và transaction đúng; sau đó bổ sung lưu trữ bền vững, broker, điều phối quy trình, schema governance và vận hành production.
+A sound progression moves from a **modular monolith with reliable events** to a **resilient distributed event-driven system**. You do not need to move every event to Kafka right away. First prove that module boundaries and transactions are sound; then add durable storage, brokers, workflow orchestration, schema governance, and production operations.
 
-## 1. Xác định năng lực đã có và khoảng trống tiếp theo
+## 1. Identify Existing Capabilities and Remaining Gaps
 
-Trước khi chọn chủ đề mới, tự kiểm tra xem bạn có thể giải thích và thực hành được các việc sau không:
+Before picking a new topic, check whether you can explain and practice the following:
 
-- Xác định khi nào dùng event, khi nào dùng service call hoặc command.
-- Đặt event contract trong module sở hữu sự thật nghiệp vụ.
-- Phát event trong transaction phù hợp và phân biệt xử lý đồng bộ với after-commit.
-- Giải thích publication lifecycle và cách phục hồi publication chưa hoàn tất.
-- Thiết kế listener idempotent, retry có giới hạn và quarantine lỗi không thể tự phục hồi.
-- Kiểm thử transaction rollback, listener failure, duplicate và event sai thứ tự.
-- Đọc trace, log, metric để tìm event bị chậm hoặc thất bại.
-- Triển khai phiên bản mới mà vẫn xử lý được event cũ trong giai đoạn chuyển tiếp.
+- Decide when to use an event versus a service call or command.
+- Place the event contract in the module that owns the business truth.
+- Emit events inside an appropriate transaction and distinguish synchronous from after-commit processing.
+- Explain the publication lifecycle and how to recover incomplete publications.
+- Design idempotent listeners, bounded retries, and quarantine for unrecoverable errors.
+- Test transaction rollbacks, listener failures, duplicates, and out-of-order events.
+- Read traces, logs, and metrics to locate slow or failed events.
+- Deploy a new version while still handling old events during the transition period.
 
-Nếu còn điểm nào chưa vững, hãy quay lại bài tương ứng và tạo một ví dụ nhỏ có thể chạy, kiểm thử và giải thích. Không nên mở rộng sang hệ thống phân tán khi một listener nội bộ vẫn có thể đánh dấu thành công dù side effect chưa được lưu.
+If any area feels shaky, revisit the corresponding lesson and build a small example that can run, be tested, and be explained. Do not expand into a distributed system while an internal listener can still be marked successful even though its side effect was not persisted.
 
-## 2. Chọn hướng học theo mục tiêu
+## 2. Choose a Learning Path Based on Goals
 
-Sau nền tảng application events, có ba hướng phát triển chính. Chúng có thể kết hợp, nhưng nên chọn một mục tiêu ưu tiên cho mỗi chặng.
+Beyond the application events foundation, there are three main directions. They can be combined, but pick one primary focus per stage.
 
-| Hướng | Học sâu điều gì? | Khi nào nên chọn? |
+| Direction | What to Study Deeply | When to Choose It |
 |---|---|---|
-| Modular monolith đáng tin cậy | Module boundary, transaction, publication registry, inbox/outbox, retry và test | Khi ứng dụng vẫn triển khai như một đơn vị |
-| Messaging phân tán | Kafka, partition, consumer group, schema registry, delivery và replay | Khi cần giao tiếp giữa process hoặc service độc lập |
-| Workflow nhiều bước | Saga, process manager, timeout, compensation và reconciliation | Khi nghiệp vụ cần phối hợp nhiều module/service và có trạng thái kéo dài |
+| Reliable modular monolith | Module boundaries, transactions, publication registry, inbox/outbox, retries, and tests | When the application is still deployed as a single unit |
+| Distributed messaging | Kafka, partitions, consumer groups, schema registry, delivery, and replay | When communication between independent processes or services is needed |
+| Multi-step workflows | Sagas, process managers, timeouts, compensation, and reconciliation | When business logic coordinates multiple modules/services with long-lived state |
 
-Một hệ thống tốt có thể giữ phần lớn event nội bộ trong Spring Modulith, chỉ externalize những contract thực sự cần chia sẻ. Việc tách service nên xuất phát từ yêu cầu ownership, scale, deployment hoặc fault isolation, không chỉ vì đã có Kafka.
+A well-designed system can keep most events internal within Spring Modulith and only externalize contracts that truly need sharing. Splitting into services should be driven by ownership, scaling, deployment, or fault-isolation needs—not simply because Kafka is available.
 
-## 3. Lộ trình khuyến nghị
+## 3. Recommended Roadmap
 
-Thứ tự dưới đây giúp tăng dần độ phức tạp mà vẫn giữ được khả năng kiểm chứng ở từng bước:
+The sequence below increases complexity gradually while keeping every step verifiable:
 
-| Chặng | Chủ đề tiếp theo | Kết quả cần đạt |
+| Stage | Next Topic | Expected Outcome |
 |---:|---|---|
-| 1 | Transactional outbox và inbox | Không mất ý định phát event và xử lý duplicate an toàn |
-| 2 | Kafka producer/consumer nâng cao | Hiểu partition, key, group, offset, retry và DLT |
-| 3 | Event schema governance | Thay đổi contract mà producer/consumer vẫn tương thích |
-| 4 | Saga và process manager | Điều phối workflow nhiều bước, timeout và compensation |
-| 5 | Distributed tracing và reliability | Theo dõi event xuyên service và xử lý backlog |
-| 6 | Resilience và production operations | Deploy, drain, replay, rollback và khôi phục sự cố |
-| 7 | Architecture fitness và contract testing | Ngăn dependency sai và phát hiện breaking change sớm |
+| 1 | Transactional outbox and inbox | Never lose publish intent and handle duplicates safely |
+| 2 | Advanced Kafka producer/consumer | Understand partitions, keys, groups, offsets, retries, and DLTs |
+| 3 | Event schema governance | Evolve contracts while keeping producers/consumers compatible |
+| 4 | Sagas and process managers | Orchestrate multi-step workflows, timeouts, and compensation |
+| 5 | Distributed tracing and reliability | Track events across services and handle backlogs |
+| 6 | Resilience and production operations | Deploy, drain, replay, roll back, and recover from incidents |
+| 7 | Architecture fitness and contract testing | Prevent invalid dependencies and catch breaking changes early |
 
-Không cần học tất cả cùng lúc. Mỗi chặng nên kết thúc bằng một thay đổi có kiểm thử, một sơ đồ luồng và một quyết định kiến trúc được ghi lại.
+You do not need to learn everything at once. Each stage should conclude with a tested change, a flow diagram, and a documented architectural decision.
 
-## 4. Chặng 1 — Transactional outbox và inbox
+## 4. Stage 1 — Transactional Outbox and Inbox
 
-Đây là bước nên học trước khi externalize event ra broker. Vấn đề cốt lõi là database transaction và thao tác gửi message tới broker thường không cùng một transaction nguyên tử.
+This step should be studied before externalizing events to a broker. The core problem is that a database transaction and sending a message to a broker normally do not share a single atomic transaction.
 
-Nếu ứng dụng commit đơn hàng rồi process dừng trước khi gửi message, hệ thống có thể mất event. Nếu broker đã nhận message nhưng producer không nhận được phản hồi, producer có thể gửi lại và tạo duplicate.
+If the application commits an order and the process stops before sending the message, the system can lose the event. If the broker receives the message but the producer fails to receive the acknowledgment, the producer may resend and create duplicates.
 
-Transactional outbox giải quyết phần producer bằng cách ghi thay đổi nghiệp vụ và bản ghi outbox trong cùng database transaction:
+A transactional outbox solves the producer side by recording the business change and the outbox record in the same database transaction:
 
 ~~~text
 Begin database transaction
@@ -72,7 +72,7 @@ Outbox publisher / CDC
       Broker
 ~~~
 
-Inbox giải quyết phần consumer bằng cách ghi nhận event ID đã xử lý cùng với thay đổi nghiệp vụ trong một transaction:
+An inbox solves the consumer side by recording the processed event ID together with the business change in one transaction:
 
 ~~~text
 Receive event
@@ -88,56 +88,56 @@ Begin transaction
    Commit
 ~~~
 
-Khi học chặng này, hãy làm rõ:
+While studying this stage, clarify:
 
-- Outbox record được tạo cùng transaction nào?
-- Publisher claim record bằng lock hay lease?
-- Khi broker acknowledgment không rõ, làm sao retry an toàn?
-- Inbox có unique constraint theo consumer và event ID không?
-- Inbox state và projection update có cùng transaction không?
-- Khi event bị quarantine hoặc replay, ai chịu trách nhiệm?
+- Within which transaction is the outbox record created?
+- Does the publisher claim records via locks or leases?
+- When broker acknowledgment is uncertain, how do retries stay safe?
+- Does the inbox have a unique constraint on consumer and event ID?
+- Are inbox state and projection updates in the same transaction?
+- When an event is quarantined or replayed, who is accountable?
 
-Kết quả cần có là một producer không mất ý định phát event và một consumer có thể nhận cùng event nhiều lần mà không lặp side effect.
+The desired outcome is a producer that never loses publish intent and a consumer that can receive the same event multiple times without repeating side effects.
 
-## 5. Chặng 2 — Kafka và messaging phân tán
+## 5. Stage 2 — Kafka and Distributed Messaging
 
-Sau khi hiểu outbox/inbox, hãy học Kafka ở mức vận hành và semantics, không chỉ cách gọi API gửi message.
+After understanding outbox/inbox, study Kafka at the operational and semantic level, not just how to call a send API.
 
-Các chủ đề nên nắm:
+Topics to master:
 
-- Topic, partition, replica, leader và retention.
-- Message key và ordering trong phạm vi partition.
-- Consumer group, assignment, rebalance và committed offset.
-- Producer acknowledgment, idempotence và retry.
-- Consumer acknowledgment, at-least-once và redelivery.
-- Batch processing, backpressure và consumer lag.
-- Retry topic, dead-letter topic và replay.
-- ACL, TLS và credential management.
+- Topics, partitions, replicas, leaders, and retention.
+- Message keys and ordering within a partition.
+- Consumer groups, assignments, rebalances, and committed offsets.
+- Producer acknowledgments, idempotence, and retries.
+- Consumer acknowledgments, at-least-once delivery, and redelivery.
+- Batch processing, backpressure, and consumer lag.
+- Retry topics, dead-letter topics, and replay.
+- ACLs, TLS, and credential management.
 
-Bài tập nhỏ: externalize một event như OrderConfirmed sang topic riêng. Dùng order ID làm key nếu thứ tự theo đơn hàng là yêu cầu. Consumer ghi projection vào database qua inbox; sau đó cố ý dừng consumer ở giữa xử lý và xác minh event được giao lại nhưng dữ liệu chỉ thay đổi một lần.
+Mini-exercise: externalize an event like OrderConfirmed to a dedicated topic. Use order ID as the key if per-order ordering is required. Have the consumer write a projection to a database through an inbox; then intentionally stop the consumer mid-processing and verify the event is redelivered while the data changes only once.
 
-Không đồng nhất producer idempotence của Kafka với idempotency của nghiệp vụ. Producer idempotence giúp hạn chế duplicate do retry ở phạm vi producer protocol; consumer vẫn cần bảo vệ side effect của chính nó.
+Do not equate Kafka's producer idempotence with business idempotence. Producer idempotence helps curb duplicates caused by retries at the producer protocol level; consumers must still protect their own side effects.
 
-## 6. Chặng 3 — Quản trị schema và compatibility
+## 6. Stage 3 — Schema Governance and Compatibility
 
-Khi producer và consumer deploy độc lập, event payload trở thành hợp đồng phiên bản hóa. Hãy học cách:
+When producers and consumers deploy independently, event payloads become versioned contracts. Learn how to:
 
-- Phân biệt schema compatibility với business semantic compatibility.
-- Đánh giá backward, forward và full compatibility.
-- Thêm trường optional có default đúng nghĩa.
-- Đổi tên hoặc đổi kiểu bằng dual-read/dual-write.
-- Xử lý enum value mới và unknown fields.
-- Dùng schema registry nếu hệ thống cần quản lý schema tập trung.
-- Upcast event lịch sử sang model nội bộ mới.
-- Quản lý topic version và thời hạn hỗ trợ contract cũ.
+- Distinguish schema compatibility from business semantic compatibility.
+- Evaluate backward, forward, and full compatibility.
+- Add optional fields with meaningful defaults.
+- Rename fields or change types via dual-read/dual-write.
+- Handle new enum values and unknown fields.
+- Use a schema registry if the system needs centralized schema management.
+- Upcast historical events to newer internal models.
+- Manage topic versions and support windows for older contracts.
 
-Bài tập: thay đổi event OrderConfirmed từ payload chỉ có order ID sang payload có amount và currency. Triển khai consumer tolerant trước, sau đó mới triển khai producer phát trường mới. Giữ fixture của schema cũ để chứng minh consumer mới vẫn đọc được dữ liệu lịch sử.
+Exercise: evolve the OrderConfirmed event from a payload with only order ID to a payload containing amount and currency. Deploy tolerant consumers first, then deploy the producer emitting the new fields. Keep fixtures of the old schema to prove newer consumers still read historical data.
 
-Không xóa trường cũ ngay khi producer mới đã deploy. Consumer theo lịch, replay job hoặc data pipeline có thể vẫn cần đọc event cũ.
+Do not remove old fields immediately after deploying the new producer. Scheduled consumers, replay jobs, or data pipelines may still need to read older events.
 
-## 7. Chặng 4 — Saga và process manager
+## 7. Stage 4 — Sagas and Process Managers
 
-Khi một nghiệp vụ cần nhiều module hoặc service phối hợp, event đơn lẻ không đủ để mô tả toàn bộ tiến trình. Ví dụ quy trình hoàn tất đơn hàng có thể gồm:
+When a business process requires multiple modules or services to collaborate, a single event is not enough to describe overall progress. For example, an order fulfillment process might consist of:
 
 ~~~text
 OrderPlaced
@@ -161,157 +161,156 @@ CreateShipment
 OrderFulfilled
 ~~~
 
-Nếu giữ chỗ hàng thất bại, quy trình có thể từ chối đơn. Nếu thanh toán thất bại sau khi đã giữ hàng, cần phát hành hành động giải phóng hàng. Đây là compensation có ý nghĩa nghiệp vụ, không phải rollback database xuyên nhiều service.
+If inventory reservation fails, the process can reject the order. If payment fails after inventory was already reserved, an action must be issued to release inventory. This is business compensation, not a distributed database rollback across services.
 
-Học hai cách tổ chức:
+Learn both organization styles:
 
-- **Orchestration:** process manager giữ trạng thái workflow và gửi command tới từng participant.
-- **Choreography:** participant phản ứng với event của nhau, không có một bộ điều phối trung tâm.
+- **Orchestration:** a process manager maintains workflow state and sends commands to each participant.
+- **Choreography:** participants react to each other's events without a central coordinator.
 
-Orchestration giúp nhìn rõ trạng thái, timeout và nhánh xử lý; choreography giảm điều phối trực tiếp nhưng có thể làm luồng phản ứng khó lần theo khi số participant tăng. Chọn theo độ phức tạp của quy trình và nhu cầu vận hành.
+Orchestration makes state, timeouts, and branching paths explicit; choreography reduces direct coordination but can make reaction chains harder to trace as participants grow. Choose based on workflow complexity and operational needs.
 
-Bài tập: xây dựng workflow đặt hàng với trạng thái PENDING, INVENTORY_RESERVED, PAYMENT_CAPTURED, COMPLETED và COMPENSATING. Xác định timeout, retry, compensation, reconciliation và hành động khi nhận event trùng hoặc sai thứ tự.
+Exercise: build an order workflow with states PENDING, INVENTORY_RESERVED, PAYMENT_CAPTURED, COMPLETED, and COMPENSATING. Define timeouts, retries, compensation, reconciliation, and behavior when receiving duplicate or out-of-order events.
 
-## 8. Chặng 5 — Observability xuyên producer và consumer
+## 8. Stage 5 — Observability Across Producers and Consumers
 
-Khi event đi qua nhiều process, log riêng từng service không đủ để thấy toàn bộ hành trình. Hãy kết hợp:
+When events cross multiple processes, per-service logs alone are insufficient to see the full journey. Combine:
 
-- Trace context được truyền qua message headers.
-- Event ID ổn định để deduplicate và tìm lịch sử.
-- Correlation ID để nối các bước trong một workflow.
-- Causation ID để xác định event hoặc command tạo ra bước tiếp theo.
-- Metrics có cardinality thấp cho throughput, failure, lag và backlog.
-- Log có cấu trúc để truy vấn từng event.
-- Dashboard và alert gắn với SLA của từng consumer.
+- Trace context propagated via message headers.
+- Stable event IDs for deduplication and history lookup.
+- Correlation IDs to connect steps within a workflow.
+- Causation IDs to identify the event or command that produced the next step.
+- Low-cardinality metrics for throughput, failures, lag, and backlogs.
+- Structured logs for querying individual events.
+- Dashboards and alerts tied to each consumer's SLA.
 
-Thực hành một tình huống: một đơn hàng bị treo sau khi Inventory đã giữ hàng nhưng Payment chưa hoàn tất. Dùng correlation ID để tìm các event liên quan, trace để xác định bước chậm, metric để xem backlog và log để biết policy retry đã chọn.
+Practice scenario: an order stalls after Inventory reserved stock but Payment has not completed. Use the correlation ID to locate related events, traces to pinpoint the slow step, metrics to inspect the backlog, and logs to see which retry policy was chosen.
 
-Không dùng trace ID hoặc event ID làm metric label. Giữ chúng trong trace/log; metrics nên dùng event type, topic, consumer group và outcome.
+Do not use trace IDs or event IDs as metric labels. Keep them in traces/logs; metrics should use event type, topic, consumer group, and outcome.
 
-## 9. Chặng 6 — Reliability và vận hành production
+## 9. Stage 6 — Reliability and Production Operations
 
-Sau khi pipeline hoạt động trong môi trường test, hãy học cách vận hành nó khi dependency chậm, broker gián đoạn hoặc một phiên bản mới được triển khai.
+Once the pipeline works in test environments, learn to operate it when dependencies slow down, brokers experience disruptions, or new versions roll out.
 
-Các năng lực cần có:
+Essential capabilities:
 
-- Retry có giới hạn, exponential backoff, jitter và deadline.
-- Quarantine/DLT cùng runbook replay.
-- Circuit breaker và concurrency limit cho dependency quá tải.
-- Consumer pause/resume và backpressure.
-- Graceful shutdown và draining handler đang chạy.
-- Rolling/blue-green/canary với event contract tương thích.
+- Bounded retries with exponential backoff, jitter, and deadlines.
+- Quarantine/DLT with replay runbooks.
+- Circuit breakers and concurrency limits for overloaded dependencies.
+- Consumer pause/resume and backpressure.
+- Graceful shutdown and draining of in-flight handlers.
+- Rolling/blue-green/canary deployments with compatible event contracts.
 - Database expand-migrate-contract.
-- Rollback binary mà không làm mất event đã phát.
-- Theo dõi publication incomplete, outbox age, consumer lag và DLT growth.
+- Binary rollbacks without losing already-emitted events.
+- Monitoring incomplete publications, outbox age, consumer lag, and DLT growth.
 
-Bài tập: mô phỏng broker ngừng hoạt động trong vài phút, tiếp tục nhận request bằng cách lưu outbox, khôi phục broker và xác minh backlog được gửi lại. Sau đó mô phỏng một consumer lỗi liên tục và chứng minh event được quarantine thay vì retry vô hạn.
+Exercise: simulate a broker outage lasting several minutes, continue accepting requests by persisting to the outbox, restore the broker, and verify the backlog drains. Then simulate a persistently failing consumer and demonstrate that the event is quarantined instead of retrying forever.
 
-## 10. Chặng 7 — Architecture fitness và contract testing
+## 10. Stage 7 — Architecture Fitness and Contract Testing
 
-Khi số module tăng, cần tự động hóa các quy tắc kiến trúc để thay đổi mới không làm suy yếu ranh giới.
+As module counts grow, automate architectural rules so new changes do not erode boundaries.
 
-Hãy thực hành:
+Practice:
 
-- Kiểm tra module dependency và named interface.
-- Ngăn module truy cập package nội bộ của module khác.
-- Phát hiện chu trình dependency.
-- Kiểm thử event contract bằng fixture versioned.
-- Consumer-driven contract test cho hệ thống tích hợp độc lập.
-- Kiểm thử schema compatibility trong CI.
-- Kiểm thử failure và recovery bằng database/broker thật hoặc Testcontainers.
-- Giữ test bất đồng bộ xác định bằng clock, condition và timeout.
+- Verify module dependencies and named interfaces.
+- Prevent modules from accessing another module's internal packages.
+- Detect dependency cycles.
+- Test event contracts with versioned fixtures.
+- Consumer-driven contract tests for independently integrated systems.
+- Test schema compatibility in CI.
+- Test failures and recovery with real databases/brokers or Testcontainers.
+- Keep async tests deterministic using clocks, conditions, and timeouts.
 
-Mục tiêu là biến quyết định kiến trúc thành kiểm tra có thể lặp lại. Một test chỉ xác nhận method được gọi chưa đủ để chứng minh publication, broker acknowledgment hoặc side effect đã commit.
+The goal is turning architectural decisions into repeatable checks. A test that merely asserts a method was invoked is not enough to prove publications, broker acknowledgments, or committed side effects.
 
-## 11. Dự án tổng hợp nên thực hiện
+## 11. Recommended Capstone Project
 
-Một dự án tốt để nối các chặng là **Order Fulfillment** với các module:
+A strong project to tie these stages together is **Order Fulfillment** with these modules:
 
-| Module | Trách nhiệm | Event/command tiêu biểu |
+| Module | Responsibility | Typical Events/Commands |
 |---|---|---|
-| Orders | Tạo và quản lý vòng đời đơn | OrderPlaced, OrderConfirmed |
-| Inventory | Giữ và giải phóng hàng | ReserveInventory, InventoryReserved, InventoryReleased |
-| Payments | Thu tiền và hoàn tiền | CapturePayment, PaymentCaptured, PaymentFailed |
-| Shipping | Tạo và theo dõi giao hàng | CreateShipment, ShipmentCreated |
-| Notifications | Gửi thông báo | OrderStatusChanged |
-| Operations | Theo dõi lỗi và replay | EventQuarantined, ReplayRequested |
+| Orders | Create and manage order lifecycle | OrderPlaced, OrderConfirmed |
+| Inventory | Reserve and release stock | ReserveInventory, InventoryReserved, InventoryReleased |
+| Payments | Capture and refund payments | CapturePayment, PaymentCaptured, PaymentFailed |
+| Shipping | Create and track shipments | CreateShipment, ShipmentCreated |
+| Notifications | Send notifications | OrderStatusChanged |
+| Operations | Monitor errors and replay | EventQuarantined, ReplayRequested |
 
-Thực hiện theo từng phiên bản:
+Implement iteratively:
 
-1. Bắt đầu bằng modular monolith và kiểm tra module boundary.
-2. Dùng application events cho các sự kiện nội bộ đã commit.
-3. Thêm publication tracking và listener idempotent.
-4. Thêm outbox/inbox trước khi externalize.
-5. Externalize một hoặc hai contract sang Kafka.
-6. Thêm schema version và consumer compatibility.
-7. Dùng process manager cho workflow có timeout/compensation.
-8. Thêm tracing, metrics, alert và dashboard.
-9. Kiểm thử restart, duplicate, out-of-order, broker outage và replay.
-10. Thực hiện rolling deployment với phiên bản cũ và mới cùng tồn tại.
+1. Start with a modular monolith and verify module boundaries.
+2. Use application events for committed internal occurrences.
+3. Add publication tracking and idempotent listeners.
+4. Add outbox/inbox before externalizing.
+5. Externalize one or two contracts to Kafka.
+6. Add schema versioning and consumer compatibility.
+7. Use a process manager for workflows needing timeouts/compensation.
+8. Add tracing, metrics, alerts, and dashboards.
+9. Test restarts, duplicates, out-of-order events, broker outages, and replay.
+10. Perform a rolling deployment with old and new versions coexisting.
 
-Giữ phạm vi nhỏ ở mỗi lần triển khai. Không cần tách tất cả module thành microservice để hoàn thành dự án; có thể giữ Orders và Inventory trong cùng ứng dụng, chỉ externalize một contract để học ranh giới phân tán.
+Keep scope small in each iteration. You do not need to split every module into a microservice to complete the project; you can keep Orders and Inventory in the same application and externalize only one contract to learn distributed boundaries.
 
-## 12. Các sản phẩm cần tạo sau mỗi chặng
+## 12. Artifacts to Produce After Each Stage
 
-Mỗi chặng nên để lại artefact cụ thể để có thể review:
+Each stage should leave concrete artifacts for review:
 
-| Artefact | Nội dung |
+| Artifact | Contents |
 |---|---|
-| Event catalog | Event type, owner, producer, consumer và contract version |
-| Architecture diagram | Module, broker, topic, workflow và dependency |
-| ADR | Lý do chọn event, command, outbox, saga hoặc topic version |
-| Contract fixtures | Payload mẫu của từng schema version |
-| Failure matrix | Điểm lỗi, trạng thái cần giữ và cách phục hồi |
-| Runbook | Retry, quarantine, replay, pause/resume và rollback |
-| Dashboard | Throughput, latency, incomplete publication, lag và DLT |
-| Test suite | Unit, integration, contract, recovery và failure tests |
+| Event catalog | Event type, owner, producer, consumers, and contract version |
+| Architecture diagram | Modules, brokers, topics, workflows, and dependencies |
+| ADR | Rationale for choosing events, commands, outboxes, sagas, or topic versions |
+| Contract fixtures | Sample payloads for each schema version |
+| Failure matrix | Failure points, states to preserve, and recovery steps |
+| Runbook | Retry, quarantine, replay, pause/resume, and rollback |
+| Dashboard | Throughput, latency, incomplete publications, lag, and DLT |
+| Test suite | Unit, integration, contract, recovery, and failure tests |
 
-Các artefact này giúp người khác hiểu hệ thống mà không phải lần theo toàn bộ source code. Cập nhật chúng cùng pull request khi contract hoặc subscription thay đổi.
+These artifacts help others understand the system without tracing through all source code. Update them in the same pull request whenever contracts or subscriptions change.
 
-## 13. Kế hoạch học tập 6 tuần
+## 13. 6-Week Study Plan
 
-Nếu muốn một nhịp học có giới hạn, có thể chia thành sáu tuần:
+If you want a time-boxed learning pace, you can divide it across six weeks:
 
-| Tuần | Trọng tâm | Bài thực hành cuối tuần |
+| Week | Focus | Weekend Practice |
 |---:|---|---|
-| 1 | Transactional outbox/inbox | Producer lưu outbox và consumer deduplicate |
-| 2 | Kafka partition, group, offset | Gửi và nhận event có key, kiểm tra redelivery |
-| 3 | Schema compatibility | Thay đổi payload mà consumer cũ/mới cùng hoạt động |
-| 4 | Saga/process manager | Hoàn tất đơn hàng với timeout và compensation |
-| 5 | Tracing và reliability | Tìm một event lỗi xuyên producer-consumer |
-| 6 | Production rollout và recovery | Deploy hai phiên bản, drain, rollback và replay |
+| 1 | Transactional outbox/inbox | Producer writes outbox and consumer deduplicates |
+| 2 | Kafka partitions, groups, offsets | Produce and consume keyed events; verify redelivery |
+| 3 | Schema compatibility | Evolve payload while old and new consumers coexist |
+| 4 | Sagas/process managers | Fulfill orders with timeouts and compensation |
+| 5 | Tracing and reliability | Trace a failed event end-to-end across producer-consumer |
+| 6 | Production rollout and recovery | Deploy two versions, drain, roll back, and replay |
 
-Mỗi tuần nên có một phiên review: giải thích trade-off, chạy failure scenario và cập nhật ADR/runbook. Nếu thời gian ít, kéo dài mỗi chặng; không bỏ qua kiểm thử phục hồi chỉ để hoàn thành đúng lịch.
+Hold a review session each week: explain trade-offs, run failure scenarios, and update ADRs/runbooks. If time is tight, extend each stage; do not skip recovery testing just to stay on schedule.
 
-## 14. Tiêu chí tự đánh giá đã sẵn sàng
+## 14. Self-Assessment Criteria for Readiness
 
-Bạn có thể chuyển sang một chủ đề tiếp theo khi có thể tự thực hiện và giải thích các việc sau:
+You are ready to move on to the next topic when you can independently implement and explain the following:
 
-- Chọn đúng event, command hoặc query dựa trên semantics.
-- Chứng minh event không phát side effect khi transaction nguồn rollback.
-- Giải thích publication registry, outbox và inbox khác nhau thế nào.
-- Xử lý duplicate mà không tạo side effect trùng.
-- Giữ ordering theo aggregate khi nghiệp vụ yêu cầu.
-- Triển khai producer/consumer version mới mà vẫn đọc được event cũ.
-- Điều phối workflow nhiều bước với timeout và compensation.
-- Tìm một event bị treo bằng event ID, correlation ID, trace và metrics.
-- Phục hồi sau broker outage hoặc process restart.
-- Triển khai thay đổi không làm gián đoạn consumer đang hoạt động.
+- Choose appropriately between events, commands, and queries based on semantics.
+- Prove events do not trigger side effects when the source transaction rolls back.
+- Explain how the publication registry, outbox, and inbox differ.
+- Handle duplicates without creating duplicate side effects.
+- Preserve per-aggregate ordering when business logic requires it.
+- Deploy new producer/consumer versions while still reading older events.
+- Coordinate multi-step workflows with timeouts and compensation.
+- Locate a stuck event using event ID, correlation ID, traces, and metrics.
+- Recover from a broker outage or process restart.
+- Deploy changes without disrupting active consumers.
 
-Nếu chưa đạt một tiêu chí, chọn đúng chặng tương ứng để luyện thêm thay vì mở rộng toàn bộ hệ thống.
+If a criterion is not met yet, pick the matching stage for extra practice instead of expanding the entire system.
 
-## 15. Chọn bài tiếp theo ngay sau module này
+## 15. Picking the Immediate Next Lesson After This Module
 
-Một thứ tự thực tế để bắt đầu:
+A practical starting sequence:
 
-1. **Transactional outbox/inbox:** củng cố tính bền vững và idempotency trước khi đưa event qua network.
-2. **Kafka consumer reliability:** hiểu offset, rebalance, retry, DLT và replay trong môi trường có broker.
-3. **Saga/process manager:** học điều phối nghiệp vụ nhiều bước và compensation.
-4. **Schema evolution:** bảo vệ contract khi producer/consumer deploy độc lập.
-5. **Distributed observability:** trace và đo lường event xuyên service.
-6. **Production operations:** triển khai, draining, rollback và phục hồi backlog.
+1. **Transactional outbox/inbox:** solidify durability and idempotency before sending events over the network.
+2. **Kafka consumer reliability:** understand offsets, rebalances, retries, DLTs, and replay in a brokered environment.
+3. **Sagas/process managers:** learn multi-step business orchestration and compensation.
+4. **Schema evolution:** protect contracts when producers and consumers deploy independently.
+5. **Distributed observability:** trace and measure events across services.
+6. **Production operations:** deployments, draining, rollbacks, and backlog recovery.
 
-Nếu mục tiêu của bạn là phát triển một modular monolith, hãy đi sâu vào outbox/inbox, module boundary, transaction và architecture tests trước. Nếu mục tiêu là tích hợp nhiều hệ thống, ưu tiên Kafka, schema governance và consumer reliability. Nếu nghiệp vụ có nhiều bước kéo dài, ưu tiên saga/process manager trước khi tách thêm service.
+If your goal is building a modular monolith, go deep on outbox/inbox, module boundaries, transactions, and architecture tests first. If your goal is integrating multiple systems, prioritize Kafka, schema governance, and consumer reliability. If business logic involves long-running multi-step workflows, prioritize sagas/process managers before splitting out more services.
 
-Bước học tiếp theo không phải là thêm thật nhiều công nghệ vào ứng dụng. Hãy chọn một quy trình nghiệp vụ có thể kiểm chứng, mở rộng nó từ event nội bộ tới giao tiếp phân tán khi cần, rồi chứng minh hệ thống vẫn đúng khi lỗi, duplicate, restart và deploy xảy ra. Đó là cách chuyển kiến thức application events thành năng lực thiết kế và vận hành một hệ thống event-driven đáng tin cậy.
-
+The next step in learning is not piling more technologies onto the application. Pick one verifiable business workflow, extend it from internal events to distributed communication when needed, and prove the system remains accurate when errors, duplicates, restarts, and deployments occur. That is how knowledge of application events turns into the skill to design and operate a reliable event-driven system.

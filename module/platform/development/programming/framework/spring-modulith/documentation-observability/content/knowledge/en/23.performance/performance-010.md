@@ -1,66 +1,66 @@
-# Điều chỉnh telemetry theo tải thực tế
+# Tuning Telemetry for Real-World Load
 
-Một ứng dụng Spring Modulith có thể tạo nhiều loại telemetry: metrics của HTTP request, counters cho domain event, module spans, logs và traces từ database hoặc HTTP client. Khi lưu lượng tăng, số liệu giúp phát hiện vấn đề nhưng chính pipeline quan sát cũng tiêu thụ CPU, bộ nhớ, network, dung lượng lưu trữ và ngân sách của backend.
+A Spring Modulith application can emit many kinds of telemetry: HTTP request metrics, domain event counters, module spans, logs, and traces from databases or HTTP clients. As traffic rises, those signals help spot issues, yet the observability pipeline itself consumes CPU, memory, network bandwidth, storage capacity, and backend budget.
 
-Điều chỉnh telemetry là chọn đúng tín hiệu, độ chi tiết và tần suất thu thập theo tải thật. Mục tiêu là giữ đủ dữ liệu để theo dõi SLO, nhận diện module chậm, phát hiện event bất thường và điều tra sự cố, đồng thời giới hạn lượng dữ liệu được tạo, truyền, lưu và truy vấn.
+Tuning telemetry means picking the right signals, detail level, and collection frequency for real-world load. The goal is to retain enough data to track SLOs, identify slow modules, detect abnormal event activity, and investigate incidents while bounding the volume created, transmitted, stored, and queried.
 
-Bài thuộc chương **Hiệu năng** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Học phần dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation. Bài này tập trung xây dựng ngân sách telemetry theo tải, điều chỉnh metrics/traces/logs, kiểm soát cardinality, tối ưu Collector và lưu trữ, rồi kiểm chứng bằng load test.
+This lesson belongs to the **Performance** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** course. The course uses Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation. This lesson focuses on building a telemetry budget for your load, tuning metrics/traces/logs, controlling cardinality, optimizing the Collector and storage, and verifying with load tests.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mục tiêu và chi phí của metrics, traces, logs và module spans.
-- Ước lượng telemetry volume từ request rate, số span/request và sampling.
-- Chọn mức chi tiết theo tải bình thường, giờ cao điểm và tình huống sự cố.
-- Giữ metrics tổng hợp đầy đủ trong khi điều chỉnh tỷ lệ trace sampling.
-- Dùng event metrics của Spring Modulith mà không tạo cardinality không giới hạn.
-- Điều chỉnh exporter queue, batching, retry và Collector theo số liệu thực tế.
-- Phân biệt Collector quá tải với backend hoặc network quá tải.
-- Thiết lập retention và kiểm thử khả năng quan sát sau khi tối ưu.
+- Distinguish the goals and costs of metrics, traces, logs, and module spans.
+- Estimate telemetry volume from request rate, spans/request, and sampling.
+- Choose detail levels for normal load, peak hours, and incident scenarios.
+- Keep full aggregate metrics while tuning trace sampling ratios.
+- Use Spring Modulith event metrics without creating unbounded cardinality.
+- Tune exporter queues, batching, retries, and the Collector from measured data.
+- Distinguish an overloaded Collector from an overloaded backend or network.
+- Establish retention and verify observability after optimization.
 
-> **Phạm vi ví dụ:** Spring Boot 3.5.x, Spring Modulith 1.4.x, Micrometer, OpenTelemetry Collector và Prometheus-compatible metrics backend. Cấu hình cụ thể phụ thuộc tracer, exporter, Collector distribution và backend. Hãy xác nhận phiên bản trước khi áp dụng property hoặc cấu hình Collector.
+> **Example scope:** Spring Boot 3.5.x, Spring Modulith 1.4.x, Micrometer, OpenTelemetry Collector, and a Prometheus-compatible metrics backend. Specific settings depend on tracer, exporter, Collector distribution, and backend. Verify versions before applying properties or Collector configurations.
 
-## 1. Telemetry phải phục vụ câu hỏi vận hành
+## 1. Telemetry Must Serve Operational Questions
 
-Không phải mọi dữ liệu đều có cùng mục đích. Trước khi giảm sampling hoặc tắt logger, hãy xác định câu hỏi mà đội vận hành cần trả lời.
+Not all data serves the same purpose. Before lowering sampling or disabling loggers, identify the questions the operations team needs answered.
 
-| Tín hiệu | Câu hỏi chính | Dạng dữ liệu | Đặc tính chi phí |
+| Signal | Primary Question | Data Form | Cost Characteristics |
 | --- | --- | --- | --- |
-| Metrics | Hệ thống có khỏe không? Tỷ lệ lỗi và latency thay đổi thế nào? | Counter, gauge, histogram | Tăng theo số metric và label combinations |
-| Traces | Một request cụ thể đi qua những bước nào? | Trace và spans | Tăng theo request rate, spans/request và sampling |
-| Logs | Điều gì đã xảy ra tại một bước xử lý? | Log events | Tăng theo log volume, message size và mức log |
-| Module event metrics | Module nào đang publish event với tần suất ra sao? | Counter theo module/event | Tăng theo số event type và tag combinations |
+| Metrics | Is the system healthy? How are error rates and latency changing? | Counter, gauge, histogram | Scales with metric count and label combinations |
+| Traces | Which steps did a specific request pass through? | Traces and spans | Scales with request rate, spans/request, and sampling |
+| Logs | What happened at a specific processing step? | Log events | Scales with log volume, message size, and log level |
+| Module event metrics | Which modules are publishing events and at what rate? | Per-module/event counters | Scales with event types and tag combinations |
 
-Spring Modulith observability có thể intercept Spring components thuộc API của application module để tạo Micrometer spans. Nó cũng cung cấp metrics cho tương tác event giữa các module. Spring Boot/Micrometer kết nối các Observation với metrics và tracing handlers theo cấu hình của ứng dụng.
+Spring Modulith observability can intercept Spring components belonging to an application module's API to create Micrometer spans. It also provides metrics for cross-module event interactions. Spring Boot/Micrometer wires Observations to metrics and tracing handlers according to the application configuration.
 
-Một chiến lược phù hợp thường là:
+A sound strategy typically involves:
 
-- Thu metrics tổng hợp liên tục để theo dõi SLO và xu hướng.
-- Dùng traces có sampling để điều tra đường đi của request.
-- Ghi logs có chọn lọc, có cấu trúc và có correlation ID.
-- Theo dõi event counters để nhận ra module hoặc loại event tăng bất thường.
-- Chỉ tăng độ chi tiết trong khoảng thời gian và phạm vi cần điều tra.
+- Collecting aggregate metrics continuously to track SLOs and trends.
+- Using sampled traces to investigate request paths.
+- Writing selective, structured logs with correlation IDs.
+- Monitoring event counters to spot modules or event types spiking abnormally.
+- Increasing detail only within bounded time windows and scopes when investigating.
 
-**Không dùng một nút sampling để điều chỉnh mọi tín hiệu.** Property **management.tracing.sampling.probability** điều chỉnh tracing; nó không tự giảm Prometheus metrics, event counters hoặc application logs.
+**Do not use a single sampling knob to tune every signal.** The **management.tracing.sampling.probability** property tunes tracing; it does not automatically reduce Prometheus metrics, event counters, or application logs.
 
-## 2. Xác định tải thực tế trước khi thay cấu hình
+## 2. Measure Real Load Before Changing Configuration
 
-Một con số trung bình cả ngày có thể che mất giờ cao điểm. Hãy đo ít nhất ba trạng thái:
+A 24-hour average can mask peak hours. Measure at least three regimes:
 
-1. **Tải nền:** lưu lượng thông thường, ít request đồng thời.
-2. **Tải cao điểm:** giờ có nhiều request, event và background jobs.
-3. **Tải đột biến:** burst ngắn, retry storm, downstream chậm hoặc event backlog.
+1. **Baseline load:** typical traffic with low concurrency.
+2. **Peak load:** hours with high request, event, and background job volume.
+3. **Burst load:** short spikes, retry storms, slow downstreams, or event backlogs.
 
-Với từng trạng thái, thu thập:
+For each regime, collect:
 
-- Requests/second và concurrency.
-- Số lần gọi qua module API trên mỗi request.
-- Số event được publish và số listener invocation.
-- Số spans/request, logs/request và kích thước trung bình.
-- CPU, heap, allocation rate, GC và network của ứng dụng.
-- Export queue, retry, dropped/refused telemetry ở Collector.
-- Ingest rate, storage growth và query latency ở backend.
+- Requests/second and concurrency.
+- Module API crossings per request.
+- Published event count and listener invocation count.
+- Spans/request, logs/request, and average payload sizes.
+- Application CPU, heap, allocation rate, GC, and network traffic.
+- Export queues, retries, and dropped/refused telemetry at the Collector.
+- Backend ingest rate, storage growth, and query latency.
 
-Ví dụ luồng đặt hàng:
+Order placement flow example:
 
 ```mermaid
 flowchart LR
@@ -77,15 +77,15 @@ flowchart LR
     EVENT --> NOTIFY
 ```
 
-Một request có thể gọi inventory nhiều lần và phát một event cho notification. Nếu chỉ đếm bốn module trong sơ đồ, bạn sẽ đánh giá thấp số span thực tế. Hãy lấy span count và event count từ workload đang chạy.
+A single request might invoke inventory multiple times and emit an event to notification. If you merely count the four modules in the diagram, you will underestimate the actual span count. Measure span counts and event counts from a running workload.
 
-### Phân biệt tải nghiệp vụ và tải telemetry
+### Separating Business Load from Telemetry Load
 
-Nếu CPU tăng cùng request rate nhưng span export vẫn ổn định, nguyên nhân có thể nằm ở nghiệp vụ. Nếu request rate không đổi nhưng Collector queue, exporter CPU hoặc backend ingest tăng, hãy điều tra pipeline telemetry. Hai loại tải có thể tăng đồng thời, vì vậy phải đo cả ứng dụng và hệ thống quan sát.
+If CPU climbs alongside request rate while span export stays steady, the cause likely sits in business processing. If request rate is flat while Collector queues, exporter CPU, or backend ingestion climbs, investigate the telemetry pipeline. Both loads can rise together, so measure both the application and the observability infrastructure.
 
-## 3. Ước lượng telemetry volume
+## 3. Estimating Telemetry Volume
 
-Một ước lượng đơn giản giúp đặt ngân sách ban đầu.
+A simple estimate helps set an initial budget.
 
 \[
 \text{module spans/s} \approx
@@ -93,7 +93,7 @@ Một ước lượng đơn giản giúp đặt ngân sách ban đầu.
 \text{module spans/request}
 \]
 
-Nếu trace sampling được áp dụng ở mức trace với xác suất p, số module spans được ghi/export kỳ vọng xấp xỉ:
+If trace sampling is applied at the trace level with probability p, expected recorded/exported module spans are roughly:
 
 \[
 \text{sampled module spans/s} \approx
@@ -101,91 +101,91 @@ Nếu trace sampling được áp dụng ở mức trace với xác suất p, s�
 \text{module spans/request} \times p
 \]
 
-Ví dụ:
+Example:
 
-- 120 request/giây.
-- Trung bình 5 module spans/request.
-- Sampling 10%.
+- 120 requests/second.
+- Average of 5 module spans/request.
+- 10% sampling.
 
 \[
 120 \times 5 = 600
 \]
 
-Ứng dụng có khoảng 600 module span invocations mỗi giây trước sampling. Với sampling 10%, số module spans được ghi/export kỳ vọng khoảng:
+The application executes roughly 600 module span invocations per second before sampling. At 10% sampling, expected recorded/exported module spans are about:
 
 \[
 600 \times 0.1 = 60
 \]
 
-Nếu trung bình mỗi span sau encode là 700 byte, phần module spans tương ứng khoảng 42 KB/giây, tương đương khoảng 3,6 GB/ngày trước compression và overhead của protocol. Đây chỉ là phép tính ngân sách; kích thước thực tế phụ thuộc attributes, events, resource metadata, encoding và batch.
+If each encoded span averages 700 bytes, module spans account for roughly 42 KB/second, or around 3.6 GB/day before compression and protocol overhead. This is only a budgeting estimate; actual size depends on attributes, events, resource metadata, encoding, and batching.
 
-### Tính riêng từng nguồn
+### Estimate Each Source Separately
 
-Đừng gộp tất cả spans thành một con số:
+Do not lump all spans into one figure:
 
-| Nguồn | Cách ước lượng |
+| Source | How to Estimate |
 | --- | --- |
-| HTTP server | Số request được instrument |
-| Spring Modulith module spans | Số invocation qua component API được instrument |
-| HTTP/database client | Số outbound calls trên mỗi request |
-| Messaging/event listener | Số lần publish, consume và xử lý bất đồng bộ |
-| Background jobs | Số lần chạy và số span trong mỗi lần chạy |
+| HTTP server | Number of instrumented requests |
+| Spring Modulith module spans | Invocations across instrumented component APIs |
+| HTTP/database clients | Outbound calls per request |
+| Messaging/event listeners | Publish, consume, and async processing counts |
+| Background jobs | Execution frequency and spans per run |
 
-Với event listener chạy bất đồng bộ, số spans không nhất thiết nằm trong cùng trace với request gốc. Hãy đo riêng listener executions và xác nhận context propagation/correlation thực tế.
+For asynchronously executed event listeners, spans may not necessarily sit inside the originating request's trace. Measure listener executions separately and verify actual context propagation/correlation.
 
-## 4. Đặt ngân sách theo giá trị quan sát
+## 4. Setting Budgets Based on Observability Value
 
-Ngân sách telemetry nên có giới hạn cho cả ứng dụng và backend:
+A telemetry budget should set limits for both the application and the backend:
 
-- CPU và allocation tối đa chấp nhận được cho instrumentation.
-- Số spans/giây và bytes/giây.
-- Số metric time series và cardinality theo từng metric family.
-- Logs/giây và kích thước log trung bình.
-- Collector memory, queue capacity và export concurrency.
-- Backend ingest rate, retention và dung lượng lưu trữ.
-- Thời gian truy vấn dashboard và trace lookup.
+- Maximum acceptable CPU and allocation overhead for instrumentation.
+- Spans/second and bytes/second.
+- Metric time series count and cardinality per metric family.
+- Logs/second and average log size.
+- Collector memory, queue capacity, and export concurrency.
+- Backend ingest rate, retention, and storage capacity.
+- Dashboard query latency and trace lookup latency.
 
-Có thể dùng bảng quyết định ban đầu:
+You can use an initial decision matrix:
 
-| Tình trạng | Mục tiêu quan sát | Điều chỉnh thường xem xét |
+| Regime | Observability Goal | Typical Adjustments Considered |
 | --- | --- | --- |
-| Local development | Nhìn rõ từng bước để debug | Sampling cao, dữ liệu test, trace backend cục bộ |
-| Staging/load test | So sánh các mức tải và kiểm chứng instrumentation | Sampling đủ lớn để phân tích; giữ nguyên workload giữa các lần chạy |
-| Production bình thường | Theo dõi SLO với chi phí ổn định | Metrics đầy đủ, trace sampling theo ngân sách, logs có chọn lọc |
-| Production incident | Tăng độ chi tiết trong phạm vi có kiểm soát | Tăng sampling hoặc bật targeted diagnostics tạm thời, có thời hạn |
-| Backend đang quá tải | Bảo vệ ứng dụng và pipeline | Giảm dữ liệu ưu tiên thấp, kiểm tra queue/backend, giữ tín hiệu SLO thiết yếu |
+| Local development | Full visibility of every step for debugging | High sampling, test data, local trace backend |
+| Staging/load test | Compare load levels and validate instrumentation | Sampling high enough for analysis; hold workload constant across runs |
+| Normal production | Track SLOs at predictable cost | Full metrics, budgeted trace sampling, selective logs |
+| Production incident | Increase detail within a controlled scope | Temporarily raise sampling or enable time-boxed targeted diagnostics |
+| Backend overloaded | Protect applications and pipeline | Drop low-priority data, inspect queues/backend, keep essential SLO signals |
 
-Đây là khung ra quyết định, không phải cấu hình mặc định cho mọi hệ thống. Mỗi thay đổi cần có owner, thời hạn và điều kiện rollback để tránh giữ chế độ debug tốn kém sau khi sự cố kết thúc.
+This is a decision framework, not a default config for every system. Every change needs an owner, a time limit, and rollback criteria so expensive debug modes do not stay enabled after an incident ends.
 
-## 5. Điều chỉnh metrics và module event counters
+## 5. Tuning Metrics and Module Event Counters
 
-Metrics thường là tín hiệu nền cho dashboard và alert. Chúng nên tiếp tục phản ánh toàn bộ tải nghiệp vụ, kể cả khi tracing sampling thấp.
+Metrics usually form the baseline signal for dashboards and alerts. They should continue reflecting full business traffic even when trace sampling is low.
 
-Spring Modulith 1.4 có hỗ trợ observability cho tương tác module và counter cho cross-module events. Dùng event metrics để theo dõi xu hướng publish theo module/event, ví dụ phát hiện module order tăng mạnh OrderPlaced hoặc một loại event đột ngột không còn xuất hiện.
+Spring Modulith 1.4 provides observability support for module interactions and counters for cross-module events. Use event metrics to monitor publication trends by module/event—for example, spotting an order module spiking OrderPlaced events or an event type suddenly disappearing.
 
-### Giữ tag có tập giá trị hữu hạn
+### Keep Tags Bounded
 
-Các tag phù hợp thường là:
+Suitable tags typically include:
 
 - Module identifier.
-- Event type đã được định nghĩa trong code.
-- Outcome hoặc status thuộc một tập giá trị cố định.
-- Kênh nghiệp vụ có enum hoặc danh mục giới hạn.
+- Event type defined in code.
+- Outcome or status from a fixed value set.
+- Business channel backed by an enum or bounded category.
 
-Tránh đưa các giá trị không giới hạn vào metric tags:
+Avoid putting unbounded values into metric tags:
 
-- User ID, tenant ID nếu có số lượng rất lớn.
-- Order ID, event UUID hoặc request ID.
-- Email, URL đầy đủ hoặc chuỗi do người dùng nhập.
-- Timestamp chính xác hoặc giá trị ngẫu nhiên.
+- User IDs or tenant IDs when counts are very large.
+- Order IDs, event UUIDs, or request IDs.
+- Emails, full URLs, or user-entered strings.
+- Exact timestamps or random values.
 
-Mỗi tổ hợp tag tạo ra một meter/time series riêng. Một counter event vốn chỉ có vài chục tổ hợp có thể tăng thành hàng triệu series nếu thêm ID riêng cho từng event.
+Each tag combination creates a separate meter/time series. An event counter that normally has only dozens of combinations can explode into millions of series if per-event IDs are attached.
 
-### Custom event metric tags có kiểm soát
+### Controlled Custom Event Metric Tags
 
-Spring Modulith cung cấp ModulithEventMetricsCustomizer để tùy chỉnh counter theo event type. Chỉ thêm tag nếu giá trị có cardinality thấp và có ích cho dashboard.
+Spring Modulith provides ModulithEventMetricsCustomizer to customize per-event-type counters. Add tags only when values are low-cardinality and useful on dashboards.
 
-Ví dụ minh họa, channel là enum có tập giá trị cố định:
+Illustrative example where channel is an enum with a fixed set of values:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -202,13 +202,13 @@ class ModulithMetricsConfiguration {
 }
 ```
 
-Không thay channel bằng order ID hoặc customer ID. Nếu cần điều tra một event riêng lẻ, dùng trace/log correlation hoặc event publication record theo quy trình nghiệp vụ; không biến từng event thành metric series.
+Never replace channel with order ID or customer ID. When you need to investigate an individual event, use trace/log correlation or event publication records per business workflow; do not turn every event into a metric series.
 
-### Histogram và percentile
+### Histograms and Percentiles
 
-Histogram cho latency hữu ích khi cần p95/p99 và SLO, nhưng mỗi bucket và tag combination làm tăng số series. Chỉ bật histogram cho metric cần theo dõi phân vị; không bật rộng cho mọi observation mà chưa ước lượng cardinality.
+Latency histograms are valuable for p95/p99 and SLOs, yet every bucket and tag combination multiplies series counts. Enable histograms only on metrics requiring percentile analysis; do not turn them on broadly across all observations without estimating cardinality first.
 
-Ví dụ bật histogram cho HTTP server requests:
+Example enabling histograms for HTTP server requests:
 
 ```yaml
 management:
@@ -218,17 +218,17 @@ management:
         http.server.requests: true
 ```
 
-Kiểm tra số bucket, tag keys và series thực tế ở endpoint /actuator/prometheus. Dùng route template thay vì URL chứa ID động. Nếu backend có native histogram hoặc cách lưu histogram khác, hãy dùng convention của backend đó.
+Inspect actual buckets, tag keys, and series at the /actuator/prometheus endpoint. Use route templates rather than URLs containing dynamic IDs. If your backend supports native histograms or a different histogram storage format, follow your backend's conventions.
 
-### Phân biệt event metrics và Event Publication Registry
+### Distinguish Event Metrics from Event Publication Registry
 
-Counter telemetry cho biết số event được publish. Event Publication Registry lưu trạng thái publication cho transactional listeners để hỗ trợ theo dõi/retry. Đây là hai cơ chế khác nhau.
+Telemetry counters tell you how many events were published. The Event Publication Registry persists publication state for transactional listeners to support tracking/retries. These are two distinct mechanisms.
 
-Nếu registry lưu publication lâu dài, số bản ghi chưa hoàn tất hoặc bản ghi đã hoàn tất chưa purge có thể làm tăng dung lượng database và chi phí truy vấn. Hãy có chính sách purge/archive phù hợp cho registry; giảm trace sampling không làm giảm chi phí lưu trữ của registry.
+If the registry retains publications long-term, uncompleted rows or unpurged completed rows can bloat database size and query cost. Maintain an appropriate purge/archive policy for the registry; lowering trace sampling does not reduce registry storage cost.
 
-## 6. Điều chỉnh trace sampling theo tải
+## 6. Tuning Trace Sampling for Load
 
-Spring Boot mặc định lấy mẫu khoảng 10% request để tránh làm trace backend quá tải. Có thể điều chỉnh bằng property:
+Spring Boot defaults to sampling roughly 10% of requests to avoid overloading the trace backend. This can be configured via:
 
 ```yaml
 management:
@@ -237,87 +237,87 @@ management:
       probability: 0.1
 ```
 
-Giá trị hợp lệ nằm trong khoảng 0.0 đến 1.0. 0.1 tương đương khoảng 10%; 1.0 lấy mẫu mọi trace theo sampler tỷ lệ; 0.0 loại bỏ trace theo sampler tỷ lệ.
+Valid values range from 0.0 to 1.0. 0.1 corresponds to roughly 10%; 1.0 samples all traces under the ratio sampler; 0.0 drops traces under the ratio sampler.
 
-Có thể externalize giá trị này theo môi trường. Local có thể chọn sampling cao để tái hiện lỗi; production chọn tỷ lệ theo số spans/giây, retention và năng lực backend. Không có tỷ lệ production đúng cho tất cả hệ thống.
+Externalize this value per environment. Local setups can choose high sampling to reproduce bugs; production chooses a ratio based on spans/second, retention, and backend capacity. There is no single production ratio right for every system.
 
-### Sampling không điều chỉnh metrics
+### Sampling Does Not Tune Metrics
 
-Trace sampling quyết định trace nào được ghi/export. Nó không tự giảm:
+Trace sampling governs which traces are recorded/exported. It does not automatically reduce:
 
-- HTTP request counters và histograms.
+- HTTP request counters and histograms.
 - Modulith event counters.
 - JVM/process metrics.
-- Logs do application logger phát ra.
-- Bản ghi trong Event Publication Registry.
+- Logs emitted by application loggers.
+- Records in the Event Publication Registry.
 
-Vì vậy, nếu backend metrics quá tải, hãy điều chỉnh metric cardinality, histogram và scrape strategy. Giảm trace sampling sẽ không giải quyết được số time series quá lớn.
+Therefore, if the metrics backend is overloaded, fix metric cardinality, histograms, and scrape strategy. Lowering trace sampling will not fix an excessive time-series count.
 
-### Head sampling và tail sampling
+### Head Sampling vs. Tail Sampling
 
-Head sampling quyết định ở đầu trace, trước khi biết toàn bộ kết quả request. Nó đơn giản và ít trạng thái; xác suất sampling có thể cấu hình trong ứng dụng.
+Head sampling decides at trace start before the final request outcome is known. It is simple and nearly stateless; sampling probability can be configured in the application.
 
-Tail sampling quyết định sau khi Collector đã nhận đủ spans của trace, nên có thể giữ lại trace lỗi hoặc chậm dựa trên kết quả cuối cùng. Nhưng tail sampling cần buffer và trạng thái theo trace, làm tăng memory/CPU và yêu cầu định tuyến các spans cùng trace tới cùng một sampler instance. Nó không phải giải pháp bật tùy tiện khi Collector đã thiếu tài nguyên.
+Tail sampling decides after the Collector has received a trace's spans, enabling retention of error or slow traces based on final outcomes. However, tail sampling requires per-trace buffers and state, increasing memory/CPU and requiring all spans of a trace to route to the same sampler instance. It is not something to turn on casually when the Collector is already resource-constrained.
 
-Nếu ứng dụng đã head-sample và loại bỏ trace trước khi gửi, tail sampler không thể khôi phục các spans đã mất. Khi dùng tail sampling, cần thiết kế sampling tại SDK, Collector routing, memory limit và failure behavior cùng nhau.
+If the application head-samples and drops a trace before sending, the tail sampler cannot recover lost spans. When using tail sampling, design SDK sampling, Collector routing, memory limits, and failure behavior together.
 
-### Phối hợp sampling giữa các service
+### Coordinate Sampling Across Services
 
-Trong distributed tracing, child spans có thể tuân theo sampling decision của parent. Nếu service đầu tiên lấy mẫu 10%, service sau không thể tự lấy lại trace đã bị upstream đánh dấu không sampled theo cách tùy ý. Hãy thống nhất propagation format và sampling policy giữa các service để không tạo trace đứt đoạn.
+In distributed tracing, child spans can honor the parent's sampling decision. If the first service samples 10%, downstream services cannot arbitrarily re-sample traces marked unsampled upstream. Align propagation formats and sampling policies across services to avoid fragmented traces.
 
-## 7. Điều chỉnh logs theo tải
+## 7. Tuning Logs for Load
 
-Logs thường tăng nhanh khi application ghi một dòng cho mỗi event, mỗi retry hoặc mỗi vòng lặp. Khi tải tăng gấp 10, log volume có thể tăng tương ứng hoặc cao hơn nếu xuất hiện lỗi/retry.
+Logs grow quickly when applications write a line per event, per retry, or per loop iteration. When traffic increases 10x, log volume can grow proportionally or even more if errors/retries occur.
 
-Một số nguyên tắc:
+Key principles:
 
-- Giữ log ERROR/WARN có ý nghĩa và tránh log cùng một lỗi ở mọi layer.
-- Ghi một log completion có chọn lọc cho các workflow cần audit; không log mọi object/event payload.
-- Dùng DEBUG/TRACE có thời hạn và giới hạn package/component.
-- Dùng rate limit hoặc deduplication cho lỗi lặp lại, nhưng vẫn giữ counter/alert để biết tần suất.
-- Ghi trace ID/span ID để liên kết log với trace thay vì ghi toàn bộ request.
-- Dùng structured logging và allowlist fields; tránh message dài và payload.
-- Giữ retention theo nhu cầu vận hành và chính sách dữ liệu.
+- Keep ERROR/WARN logs meaningful and avoid logging the same error at every layer.
+- Write selective completion logs for workflows requiring audit; avoid logging every object/event payload.
+- Use DEBUG/TRACE with time limits and narrow package/component scopes.
+- Rate-limit or deduplicate repetitive errors while keeping counters/alerts to track frequency.
+- Include trace ID/span ID to correlate logs with traces instead of dumping entire requests.
+- Use structured logging and field allowlists; avoid long messages and raw payloads.
+- Align retention with operational needs and data policies.
 
-Khi incident xảy ra, nếu cần bật DEBUG cho module payment, hãy xác định trước phạm vi, thời gian, dữ liệu giả lập hay thật, nơi log được gửi và điều kiện tắt. Tránh bật TRACE toàn bộ ứng dụng trong giờ cao điểm.
+During an incident, if DEBUG must be enabled for the payment module, specify scope, duration, synthetic vs. real data, destination sink, and turn-off criteria upfront. Avoid turning on application-wide TRACE during peak hours.
 
-## 8. Điều chỉnh OpenTelemetry Collector theo queue và tải
+## 8. Tuning the OpenTelemetry Collector for Queues and Load
 
-Collector là một pipeline riêng. Theo dõi queue và memory để biết dữ liệu đến nhanh hơn khả năng export hay không.
+The Collector is its own pipeline. Monitor queues and memory to see whether data arrives faster than it can be exported.
 
-Các metric quan trọng gồm:
+Key metrics include:
 
-| Collector metric | Ý nghĩa | Hành động khi tăng bất thường |
+| Collector metric | Meaning | Action When Spiking Abnormally |
 | --- | --- | --- |
-| otelcol_exporter_queue_size | Số lượng đang chờ export | Xác định exporter/backend nào bị nghẽn |
-| otelcol_exporter_queue_capacity | Dung lượng queue | So sánh size/capacity và memory budget |
-| otelcol_exporter_enqueue_failed_spans | Span không vào được queue | Kiểm tra queue full và tốc độ export |
-| otelcol_exporter_send_failed_spans | Gửi span thất bại | Kiểm tra backend, network và retry |
-| otelcol_processor_refused_spans | Span bị memory limiter từ chối | Kiểm tra memory pressure và Collector capacity |
+| otelcol_exporter_queue_size | Items waiting for export | Identify which exporter/backend is bottlenecked |
+| otelcol_exporter_queue_capacity | Queue capacity | Compare size/capacity and memory budget |
+| otelcol_exporter_enqueue_failed_spans | Spans rejected from queue | Check full queues and export rate |
+| otelcol_exporter_send_failed_spans | Failed span sends | Check backend, network, and retries |
+| otelcol_processor_refused_spans | Spans refused by memory limiter | Check memory pressure and Collector capacity |
 
-OpenTelemetry Collector guidance gợi ý xem xét scale khi queue tiến gần khoảng 60–70% capacity trong điều kiện duy trì, nhưng đây chỉ là ngưỡng tham khảo. Cần kết hợp memory, export latency, rejected spans, backend ingest và thời gian queue duy trì.
+OpenTelemetry Collector guidance suggests considering scaling when queues consistently approach roughly 60–70% capacity, though this is only a reference threshold. Evaluate alongside memory, export latency, rejected spans, backend ingestion, and sustained duration.
 
-### Không scale Collector một cách máy móc
+### Do Not Scale the Collector Mechanically
 
-Nếu backend chậm hoặc network đã bão hòa, thêm Collector có thể làm tăng áp lực lên backend/network. Hãy xác định điểm nghẽn:
+If the backend is slow or the network is saturated, adding Collectors can add more load onto the backend/network. Identify the bottleneck:
 
-- Queue tăng và Collector CPU/memory cao: xem xét tăng tài nguyên hoặc replica Collector.
-- Queue tăng nhưng Collector còn rảnh, backend latency cao: điều tra backend.
-- send_failed_spans tăng: kiểm tra lỗi endpoint, authentication, quota hoặc network.
-- processor_refused_spans tăng: memory limiter đang từ chối dữ liệu; xem heap, batch/queue và tải.
-- Queue luôn thấp và không có drop: có thể chưa cần scale.
+- Queue rising and Collector CPU/memory high: consider adding Collector resources or replicas.
+- Queue rising while Collector is mostly idle and backend latency is high: investigate the backend.
+- send_failed_spans rising: inspect endpoint errors, authentication, quotas, or networking.
+- processor_refused_spans rising: memory limiter is refusing data; inspect heap, batch/queue sizes, and load.
+- Queue stays low with zero drops: scaling is likely unnecessary.
 
-### Queue, retry và persistent storage
+### Queues, Retries, and Persistent Storage
 
-Sending queue giữ dữ liệu khi backend tạm thời không nhận được. Queue lớn hơn có thể hấp thụ burst ngắn nhưng tiêu tốn thêm RAM; nó không giải quyết tình trạng backend liên tục xử lý chậm hơn tốc độ nhận.
+Sending queues buffer data when the backend is temporarily unavailable. Larger queues absorb short bursts at the cost of extra RAM; they do not fix a backend whose sustained processing speed lags behind arrival rate.
 
-Với Collector gateway quan trọng, có thể dùng persistent queue/WAL nếu chấp nhận chi phí disk và vận hành. Đặt retry timeout theo thời gian gián đoạn có thể chấp nhận, đồng thời giám sát dung lượng disk. Không tăng queue vô hạn để che một backend thiếu capacity.
+For critical Collector gateways, you can use a persistent queue/WAL if disk and operational costs are acceptable. Set retry timeouts to match acceptable outage windows while monitoring disk usage. Never grow queues infinitely to mask an under-provisioned backend.
 
-### Lưu ý mới về batching trong Collector
+### Recent Note on Collector Batching
 
-Tại thời điểm biên soạn bài (tháng 11/2026), OpenTelemetry Collector đã chính thức deprecate processor batch. Hướng được khuyến nghị cho phần lớn exporter là batching tích hợp trong sending_queue; trường hợp thật sự cần batching ở processor có thể xem queue_batch.
+At the time of writing (November 2026), the OpenTelemetry Collector has officially deprecated the `batch` processor. The recommended direction for most exporters is built-in batching inside `sending_queue`; cases genuinely needing processor-stage batching can look at `queue_batch`.
 
-Ví dụ minh họa exporter-level batching theo cấu hình Collector mới:
+Example illustrating exporter-level batching in current Collector configs:
 
 ```yaml
 exporters:
@@ -335,68 +335,68 @@ service:
       exporters: [otlp]
 ```
 
-Cấu hình này là khung minh họa; bổ sung TLS, authentication, retry, storage và queue sizing theo môi trường. Không copy nguyên xi nếu exporter/distribution đang dùng chưa hỗ trợ exporter-level batching.
+This configuration is an illustrative skeleton; add TLS, authentication, retries, storage, and queue sizing for your environment. Do not copy verbatim if your active exporter/distribution does not yet support exporter-level batching.
 
-OpenTelemetry công bố kế hoạch bật exporter-level batching mặc định ở đa số exporter trong Collector v0.171.0 dự kiến tháng 2/2027 và loại bỏ processor batch khỏi core distributions ở v0.177.0 dự kiến tháng 5/2027. Lịch có thể thay đổi theo release. Nếu pipeline hiện tại còn processors: [batch], hãy lên kế hoạch migration và kiểm tra lại queue capacity vì batching chuyển từ trước queue sang sau queue có thể thay đổi số request đang được buffer.
+OpenTelemetry announced plans to enable exporter-level batching by default across most exporters in Collector v0.171.0 (targeted February 2027) and remove the `batch` processor from core distributions in v0.177.0 (targeted May 2027). Schedules may shift with releases. If your current pipeline still uses `processors: [batch]`, plan a migration and re-check queue capacity, because moving batching from pre-queue to post-queue can change how many requests are buffered.
 
-## 9. Quản lý cardinality và kích thước payload
+## 9. Managing Cardinality and Payload Size
 
-Cardinality cao làm tăng số meter/time series và có thể làm ứng dụng lẫn metrics backend tốn bộ nhớ, CPU và index. Các giá trị thường gây vấn đề gồm trace ID, request ID, user ID, email, URL đầy đủ và timestamp.
+High cardinality increases meter/time-series counts and can tax memory, CPU, and indexes in both the application and metrics backend. Common problematic values include trace ID, request ID, user ID, email, full URL, and timestamps.
 
-| Dữ liệu | Nơi phù hợp | Không nên dùng làm |
+| Data | Appropriate Place | Should Not Be Used As |
 | --- | --- | --- |
-| Module name | Metric tag, span attribute | Metric name động |
-| Event type hữu hạn | Event counter tag | Label chứa event UUID |
-| Outcome/status | Metric tag | Chuỗi exception tùy ý |
+| Module name | Metric tag, span attribute | Dynamic metric name |
+| Bounded event type | Event counter tag | Label containing event UUID |
+| Outcome/status | Metric tag | Arbitrary exception string |
 | Trace ID | Trace store, log field, exemplar | Prometheus label |
-| Request/user ID | Trace/log có kiểm soát nếu thật sự cần | Metric label |
-| URL template | Metric tag | Full URL có ID động |
-| Payload nghiệp vụ | Event store theo nghiệp vụ | Log/span/metric tag |
+| Request/user ID | Controlled trace/log if truly needed | Metric label |
+| URL template | Metric tag | Full URL with dynamic ID |
+| Business payload | Domain event store | Log/span/metric tag |
 
-Ngoài số lượng tag combinations, kích thước span cũng quan trọng. Một span chứa nhiều attributes, events, stack trace hoặc exception message có thể làm tăng bytes/export và index cost. Hãy chỉ giữ metadata cần cho câu hỏi vận hành.
+Beyond tag combination count, span size also matters. A span carrying numerous attributes, events, stack traces, or exception messages increases export bytes and index costs. Keep only metadata needed for operational questions.
 
-Micrometer Observation phân biệt low-cardinality và high-cardinality key values. Low-cardinality values có thể được đưa vào metrics; high-cardinality values thường chỉ phù hợp với tracing/logging backend có khả năng xử lý chúng. Đừng chuyển dữ liệu không giới hạn thành metric tags.
+Micrometer Observation distinguishes low-cardinality and high-cardinality key values. Low-cardinality values can go into metrics; high-cardinality values belong in tracing/logging backends built to handle them. Never turn unbounded data into metric tags.
 
-## 10. Retention, scrape interval và chi phí lưu trữ
+## 10. Retention, Scrape Interval, and Storage Cost
 
-Telemetry không kết thúc ở lúc export thành công. Dữ liệu được giữ càng lâu thì storage, index và query càng tốn kém.
+Telemetry does not end at successful export. The longer data is retained, the costlier storage, indexing, and queries become.
 
 ### Metrics
 
-- Giữ metrics tổng hợp đủ lâu để phân tích xu hướng và SLO.
-- Giảm cardinality trước khi giảm độ phân giải.
-- Điều chỉnh scrape interval theo tốc độ biến động và yêu cầu alert.
-- Tránh scrape quá dày nếu dashboard không cần độ phân giải đó.
-- Giữ histogram cho những latency cần phân tích phân vị.
+- Retain aggregate metrics long enough for trend and SLO analysis.
+- Reduce cardinality before reducing resolution.
+- Tune scrape interval to rate of change and alerting requirements.
+- Avoid overly dense scraping if dashboards do not need that resolution.
+- Keep histograms for latencies requiring percentile analysis.
 
 ### Traces
 
-- Chọn retention theo nhu cầu điều tra incident.
-- Có thể giữ trace chi tiết trong thời gian ngắn hơn metrics tổng hợp.
-- Giới hạn attributes và span events không cần thiết.
-- Nếu cần lưu trace lỗi lâu hơn, cân nhắc tail sampling có kiểm soát và đủ tài nguyên.
+- Pick retention based on incident investigation windows.
+- Detailed traces can often have shorter retention than aggregate metrics.
+- Limit unnecessary attributes and span events.
+- If error traces must be kept longer, consider well-designed tail sampling with adequate resources.
 
 ### Logs
 
-- Tách log vận hành khỏi audit records nếu yêu cầu retention khác nhau.
-- Không giữ DEBUG/TRACE lâu như log nghiệp vụ cần thiết.
-- Áp dụng quyền truy cập và xóa dữ liệu theo chính sách.
-- Kiểm tra cả log collector, archive và backup.
+- Separate operational logs from audit records when retention requirements differ.
+- Do not retain DEBUG/TRACE logs as long as critical business logs.
+- Enforce access controls and data deletion policies.
+- Audit log collectors, archives, and backups alike.
 
-Một bảng retention cần được chủ sở hữu hệ thống xác nhận:
+A retention table should be confirmed by system owners:
 
-| Tín hiệu | Retention dự kiến | Lý do |
+| Signal | Expected Retention | Rationale |
 | --- | --- | --- |
-| Metrics SLO | Theo chu kỳ báo cáo | So sánh tuần/tháng |
-| Traces sampled | Theo cửa sổ điều tra | Tìm request bất thường |
-| Logs INFO/WARN/ERROR | Theo runbook và audit needs | Điều tra vận hành |
-| DEBUG/TRACE tạm thời | Ngắn, có thời hạn | Gỡ lỗi có kiểm soát |
+| SLO metrics | Per reporting cycle | Weekly/monthly comparisons |
+| Sampled traces | Per investigation window | Finding anomalous requests |
+| INFO/WARN/ERROR logs | Per runbook and audit needs | Operational investigation |
+| Temporary DEBUG/TRACE | Short, time-boxed | Controlled debugging |
 
-Không có một số ngày retention chung cho mọi tổ chức. Hãy cân nhắc yêu cầu pháp lý, hợp đồng, ngân sách và độ nhạy dữ liệu.
+No single retention day count fits every organization. Factor in legal requirements, contracts, budget, and data sensitivity.
 
-## 11. Cấu hình theo môi trường và thay đổi có kiểm soát
+## 11. Environment-Specific Configuration and Controlled Changes
 
-Một cấu hình baseline có thể đặt sampling ở 10%, giữ metrics và event counters hoạt động, và dùng log level INFO:
+A baseline configuration might set sampling at 10%, keep metrics and event counters active, and set log level to INFO:
 
 ```yaml
 spring:
@@ -418,85 +418,85 @@ logging:
     com.example.shop: INFO
 ```
 
-Trong local, có thể override sampling lên 1.0 để xem đầy đủ trace của dữ liệu test. Trong production, thay đổi sampling bằng externalized configuration/config server hoặc deployment environment theo quy trình của tổ chức.
+Locally, you can override sampling to 1.0 to inspect full traces for test data. In production, change sampling via externalized configuration/config server or deployment environment following organizational process.
 
-Mỗi lần thay đổi nên có:
+Every change should record:
 
-1. Giá trị trước và sau.
-2. Lý do và chỉ số kích hoạt.
-3. Phạm vi service/module/environment.
-4. Thời hạn nếu là chế độ incident.
-5. Chỉ số thành công và điều kiện rollback.
-6. Người chịu trách nhiệm xác nhận.
+1. Before and after values.
+2. Rationale and triggering metric.
+3. Affected service/module/environment scope.
+4. Expiration window if an incident setting.
+5. Success criteria and rollback conditions.
+6. Accountable owner verifying the outcome.
 
-Tránh cập nhật cấu hình đồng thời cho sampling, histogram, log level, queue và retention. Thay từng nhóm một để biết thay đổi nào tạo ra tác động.
+Avoid updating sampling, histograms, log levels, queues, and retention simultaneously. Change one group at a time so you know which change caused the impact.
 
-## 12. Quy trình điều chỉnh theo tín hiệu
+## 12. Signal-Driven Tuning Workflow
 
-Dùng bảng sau để chọn hành động theo triệu chứng:
+Use this table to pick actions by symptom:
 
-| Triệu chứng | Kiểm tra đầu tiên | Điều chỉnh có thể phù hợp |
+| Symptom | Check First | Potentially Appropriate Adjustment |
 | --- | --- | --- |
-| Trace backend ingest tăng nhanh | Spans/request, sampling, span size | Giảm sampling có kiểm soát; giảm attributes không cần |
-| Ứng dụng CPU tăng khi bật tracing | JFR/profiler, invocation count, allocation | Giảm span không cần, kiểm tra instrumentation và handler |
-| Metrics backend có quá nhiều series | Tag cardinality, histogram buckets | Chuẩn hóa tag, bỏ tag động, giới hạn histogram |
-| Event counters tăng bất thường | Event rate theo module/type | Điều tra publisher/listener; không giảm sampling để che event storm |
-| Log ingest tăng mạnh | Log per request, retry/error loops, message size | Giảm log lặp, rate limit, chọn level và fields |
-| Collector queue tăng | Queue size/capacity, exporter latency, memory | Xác định Collector hay backend là bottleneck trước khi scale |
-| Collector refused spans | Memory limiter, heap và queue | Điều chỉnh memory/capacity, giảm tải ưu tiên thấp |
-| Backend send failures tăng | Endpoint, quota, network, retry | Khắc phục backend/network; không chỉ tăng Collector replicas |
-| Storage tăng nhanh | Bytes/span, retention, cardinality | Giảm payload, retention phù hợp và tag count |
-| Incident cần giữ trace lỗi | Sampling strategy và Collector capacity | Cân nhắc tail sampling có thiết kế, giới hạn thời gian |
+| Trace backend ingest spikes | Spans/request, sampling, span size | Lower sampling deliberately; drop unneeded attributes |
+| App CPU rises when tracing enabled | JFR/profiler, invocation count, allocations | Trim unneeded spans, inspect instrumentation and handlers |
+| Metrics backend has too many series | Tag cardinality, histogram buckets | Normalize tags, drop dynamic tags, limit histograms |
+| Event counters spike abnormally | Event rate by module/type | Investigate publisher/listener; do not lower sampling to hide an event storm |
+| Log ingest climbs sharply | Logs per request, retry/error loops, message size | Cut repetitive logs, rate-limit, tune levels and fields |
+| Collector queue climbs | Queue size/capacity, exporter latency, memory | Determine whether Collector or backend is the bottleneck before scaling |
+| Collector refuses spans | Memory limiter, heap, and queues | Tune memory/capacity, drop low-priority load |
+| Backend send failures rise | Endpoint, quota, network, retries | Fix backend/network; do not merely add Collector replicas |
+| Storage grows rapidly | Bytes/span, retention, cardinality | Trim payloads, align retention, and reduce tag counts |
+| Incident requires keeping error traces | Sampling strategy and Collector capacity | Consider well-designed, time-boxed tail sampling |
 
-Một quy trình vận hành có thể mô tả như sau:
+An operational workflow can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A["Đo tải nghiệp vụ và telemetry"] --> B["Xác định tín hiệu tăng"]
-    B --> C{"Điểm nghẽn ở đâu?"}
-    C -->|Ứng dụng| D["CPU, allocation, spans/request"]
+    A["Measure business and telemetry load"] --> B["Identify rising signal"]
+    B --> C{"Where is the bottleneck?"}
+    C -->|Application| D["CPU, allocation, spans/request"]
     C -->|Collector| E["Queue, memory limiter, export"]
     C -->|Backend/network| F["Ingest latency, quota, network"]
-    D --> G["Giảm instrumentation/tag không cần"]
-    E --> H["Tuning queue/consumer hoặc scale phù hợp"]
-    F --> I["Khắc phục backend hoặc network"]
-    G --> J["Load test và xác nhận coverage"]
+    D --> G["Trim unnecessary instrumentation/tags"]
+    E --> H["Tune queue/consumers or scale appropriately"]
+    F --> I["Fix backend or network"]
+    G --> J["Load test and verify coverage"]
     H --> J
     I --> J
 ```
 
-## 13. Bài thực hành: lập ngân sách telemetry cho luồng đặt hàng
+## 13. Lab: Building a Telemetry Budget for an Order Flow
 
-**Bối cảnh:** ứng dụng Spring Modulith có các module order, inventory, payment và notification. Giờ cao điểm đạt 120 request/giây; một request trung bình đi qua 5 module API calls và phát một event OrderPlaced.
+**Scenario:** A Spring Modulith application contains order, inventory, payment, and notification modules. Peak hour reaches 120 requests/second; an average request crosses 5 module API calls and emits one OrderPlaced event.
 
-Thực hiện:
+Steps:
 
-1. Ghi lại Spring Boot, Spring Modulith, Micrometer, tracer, Collector và backend versions.
-2. Đo request rate, concurrency, module API invocations/request và event rate trong tải nền lẫn tải cao điểm.
-3. Tính module spans/second trước sampling và ước lượng bytes/day theo kích thước span đo được.
-4. Xác nhận metrics HTTP và Modulith event counters vẫn phản ánh đầy đủ tải khi trace sampling ở 10%.
-5. Thử sampling 10%, 25% và 100% trên cùng workload; đo p95/p99, CPU, allocation, spans/s và backend ingest.
-6. Kiểm tra metric tags; loại bỏ trace ID, request ID và giá trị không giới hạn khỏi metric labels.
-7. Kiểm tra log volume trên mỗi request và event; loại bỏ log payload hoặc log lặp không cần thiết.
-8. Quan sát Collector queue size/capacity, enqueue failures, send failures, refused spans và memory.
-9. Nếu queue tăng, xác định Collector, network hay backend là điểm nghẽn trước khi thay queue hoặc tăng replica.
-10. Kiểm tra Collector configuration đang dùng processor batch; nếu có, lập kế hoạch chuyển sang exporter-level batching hoặc queue_batch theo version.
-11. Đặt retention riêng cho metrics, traces và logs; tính dung lượng theo ingest rate thực tế.
-12. Chạy lại workload sau mỗi thay đổi và xác nhận trace vẫn có module spans quan trọng, event metrics còn đầy đủ và dashboard/alerts hoạt động.
+1. Record Spring Boot, Spring Modulith, Micrometer, tracer, Collector, and backend versions.
+2. Measure request rate, concurrency, module API invocations/request, and event rate under both baseline and peak load.
+3. Compute module spans/second pre-sampling and estimate bytes/day using measured span sizes.
+4. Confirm HTTP metrics and Modulith event counters still reflect full load with trace sampling at 10%.
+5. Test 10%, 25%, and 100% sampling on the same workload; measure p95/p99, CPU, allocation, spans/s, and backend ingestion.
+6. Audit metric tags; eliminate trace IDs, request IDs, and unbounded values from metric labels.
+7. Audit log volume per request and event; remove full payload logging or redundant log lines.
+8. Monitor Collector queue size/capacity, enqueue failures, send failures, refused spans, and memory.
+9. If queues grow, determine whether the Collector, network, or backend is bottlenecked before resizing queues or adding replicas.
+10. Check if the Collector configuration uses the `batch` processor; if so, plan migration to exporter-level batching or `queue_batch` per version.
+11. Define separate retention policies for metrics, traces, and logs; calculate storage from actual ingest rates.
+12. Re-run the workload after each change and verify traces still capture key module spans, event metrics remain intact, and dashboards/alerts function properly.
 
-**Tiêu chí hoàn thành:** có bảng ngân sách telemetry dựa trên số đo, sampling phù hợp với tải, metrics không bị mất vì trace sampling, cardinality nằm trong giới hạn, Collector không drop dữ liệu ngoài dự kiến và đội vận hành biết cách tăng/giảm mức quan sát khi tải thay đổi.
+**Completion criteria:** You have a measurement-backed telemetry budget table, sampling aligned with load, metrics unaffected by trace sampling, bounded cardinality, a Collector without unexpected drops, and an operations team ready to scale observability up or down as load shifts.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith 1.4 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/1.4/production-ready.html): module spans, metrics và observability support.
-- [Spring Modulith 1.4 — ModulithEventMetricsCustomizer API](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html): tùy chỉnh counters cho cross-module events.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/1.4/events.html): event publication registry, completion và housekeeping.
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): sampling probability và tracer configuration.
-- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): property management.tracing.sampling.probability.
-- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): Observation lifecycle, handlers và cardinality.
-- [Micrometer — High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html): phát hiện meter có tag cardinality cao.
-- [OpenTelemetry Collector — Scaling](https://opentelemetry.io/docs/collector/scaling/): queue, memory limiter, scale và backend bottleneck.
-- [OpenTelemetry Collector — Resiliency](https://opentelemetry.io/docs/collector/resiliency/): sending queue, retry, persistent storage và data loss.
-- [OpenTelemetry — Deprecating the Collector Batch Processor](https://opentelemetry.io/blog/2026/collector-batching-migration/): exporter-level batching, queue_batch và lộ trình deprecation của batch processor.
+- [Spring Modulith 1.4 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/1.4/production-ready.html): module spans, metrics, and observability support.
+- [Spring Modulith 1.4 — ModulithEventMetricsCustomizer API](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html): customizing counters for cross-module events.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/1.4/events.html): Event Publication Registry, completion, and housekeeping.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): sampling probability and tracer configuration.
+- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): the management.tracing.sampling.probability property.
+- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): Observation lifecycle, handlers, and cardinality.
+- [Micrometer — High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html): detecting meters with high tag cardinality.
+- [OpenTelemetry Collector — Scaling](https://opentelemetry.io/docs/collector/scaling/): queues, memory limiter, scaling, and backend bottlenecks.
+- [OpenTelemetry Collector — Resiliency](https://opentelemetry.io/docs/collector/resiliency/): sending queues, retries, persistent storage, and data loss.
+- [OpenTelemetry — Deprecating the Collector Batch Processor](https://opentelemetry.io/blog/2026/collector-batching-migration/): exporter-level batching, queue_batch, and batch processor deprecation roadmap.
 
-**Ghi nhớ:** điều chỉnh telemetry theo tải thực tế bắt đầu bằng đo lường. Giữ metrics tổng hợp để theo dõi SLO, chọn trace sampling theo ngân sách, ghi logs có chọn lọc, kiểm soát cardinality và chỉ scale Collector khi nó thực sự là điểm nghẽn. Sau mỗi thay đổi, chạy lại workload và xác nhận dữ liệu cần cho điều tra vẫn còn đầy đủ.
+**Key takeaway:** Tuning telemetry for real-world load starts with measurement. Keep aggregate metrics for SLOs, pick trace sampling within budget, log selectively, control cardinality, and scale the Collector only when it is genuinely the bottleneck. After every change, re-run the workload and confirm investigation data remains complete.

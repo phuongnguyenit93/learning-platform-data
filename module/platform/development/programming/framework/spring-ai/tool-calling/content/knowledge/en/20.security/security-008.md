@@ -1,40 +1,40 @@
-# Đánh giá tác động của công cụ mặc định và phân giải fallback
+# Assessing the Impact of Default Tools and Resolution Fallback
 
-Spring AI có hai cơ chế dễ bị nhầm khi kiểm soát công cụ: **default tools** và **resolution fallback**. `defaultTools(...)` quyết định công cụ nào được gắn vào mọi request của một `ChatClient` và được gửi cho mô hình. `ToolCallbackResolver` cùng resolution fallback quyết định ứng dụng có thể tìm và thực thi một callback theo tên hay không, kể cả khi callback đó không được gắn vào request hiện tại.
+Spring AI has two mechanisms that are easily confused when controlling tools: **default tools** and **resolution fallback**. `defaultTools(...)` determines which tools are attached to every request of a `ChatClient` and sent to the model. `ToolCallbackResolver` together with resolution fallback determines whether the application can look up and execute a callback by name even when that callback was not attached to the current request.
 
-Hai cơ chế này tạo ra hai đường mở rộng phạm vi thực thi khác nhau. Một tool nhạy cảm đặt trong `defaultTools` sẽ được cung cấp cho mọi request từ client đó. Một tool không được cung cấp cho request vẫn có thể được gọi nếu resolution fallback bật và resolver tìm thấy tên tool. Vì vậy, việc chỉ kiểm tra danh sách tool gửi cho mô hình là chưa đủ để đánh giá quyền thực thi.
+These two mechanisms create two distinct ways execution scope can expand. A sensitive tool placed in `defaultTools` is supplied to every request from that client. A tool omitted from a request can still be invoked if resolution fallback is enabled and the resolver finds the tool name. Therefore, inspecting only the tool list sent to the model is insufficient to assess execution permissions.
 
-Trong Spring AI 2.1.0, resolution fallback mặc định là `false`. Từ 2.0.1, các tool gắn với request là tập tool duy nhất được phép thực thi theo cơ chế mặc định. Bật fallback sẽ khôi phục hành vi tra cứu trên resolver toàn ứng dụng; nếu resolver chứa nhiều callback, một tool không được dự định cho request vẫn có thể trở nên khả dụng khi mô hình trả về đúng tên.
+In Spring AI 2.1.0, resolution fallback defaults to `false`. Since 2.0.1, tools attached to the request are the only tools permitted to execute by default. Enabling fallback restores lookup against the application-wide resolver; if the resolver holds broad callbacks, a tool unintended for a request becomes callable whenever the model emits its exact name.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt công cụ được quảng bá qua `defaultTools` với callback có thể phân giải qua resolver.
-- Hiểu cách `ChatClient.defaultTools(...)` và request `.tools(...)` kết hợp.
-- Hiểu cách `ToolCallbackResolver` mặc định thu thập callback từ Spring context.
-- Đánh giá tác động bảo mật của `spring.ai.tools.resolution.fallback.enabled`.
-- Thiết kế resolver allowlist và chọn tool theo quyền đã xác thực.
-- Phân biệt precedence của `ChatClient` với `ChatModel` trực tiếp.
-- Kiểm thử cả tool list gửi mô hình và callback thực sự có thể được thực thi.
+- Distinguish tools advertised via `defaultTools` from callbacks resolvable via the resolver.
+- Understand how `ChatClient.defaultTools(...)` and request-level `.tools(...)` combine.
+- Understand how the default `ToolCallbackResolver` collects callbacks from the Spring context.
+- Assess the security impact of `spring.ai.tools.resolution.fallback.enabled`.
+- Design an allowlisted resolver and select tools by verified permissions.
+- Distinguish precedence in `ChatClient` from direct `ChatModel` calls.
+- Test both the tool list sent to the model and the callbacks that can actually execute.
 
-## 1. Hai cơ chế, hai câu hỏi khác nhau
+## 1. Two Mechanisms, Two Different Questions
 
-Khi một request gọi `ChatClient`, có hai câu hỏi cần trả lời:
+When a request invokes `ChatClient`, there are two questions to answer:
 
-1. **Mô hình được biết đến những công cụ nào?** Đây là tập tool definitions gắn vào request qua `defaultTools(...)` và `.tools(...)`.
-2. **Ứng dụng có thể thực thi callback nào khi nhận tool call?** Đây là tập callback có trong request, cộng với callback được tìm thêm qua `ToolCallbackResolver` nếu resolution fallback bật.
+1. **Which tools does the model know about?** This is the set of tool definitions attached to the request via `defaultTools(...)` and `.tools(...)`.
+2. **Which callbacks can the application execute when receiving a tool call?** This is the callback set present in the request, plus any callback found through `ToolCallbackResolver` if resolution fallback is enabled.
 
-| Cơ chế | Thành phần | Tác động |
+| Mechanism | Component | Impact |
 | --- | --- | --- |
-| Default tools | `ChatClient.Builder.defaultTools(...)` | Gắn tool vào mọi request tạo từ builder; tool definitions được gửi cho mô hình. |
-| Request tools | `ChatClient` request `.tools(...)` | Bổ sung tool cho request hiện tại; với `ChatClient`, nó cộng thêm vào default tools. |
-| Tool resolver | `ToolCallbackResolver` | Tra cứu callback theo tên tool. Bản mặc định dựa trên callback bean và provider trong Spring context. |
-| Resolution fallback | `spring.ai.tools.resolution.fallback.enabled` | Cho phép `ToolCallingManager` tìm callback không có trong request qua resolver và thực thi nó. |
+| Default tools | `ChatClient.Builder.defaultTools(...)` | Attaches tools to every request built from that builder; tool definitions are sent to the model. |
+| Request tools | `ChatClient` request `.tools(...)` | Adds tools for the current request; in `ChatClient`, it adds to default tools. |
+| Tool resolver | `ToolCallbackResolver` | Looks up callbacks by tool name. The default implementation is backed by callback beans and providers in the Spring context. |
+| Resolution fallback | `spring.ai.tools.resolution.fallback.enabled` | Allows `ToolCallingManager` to resolve and execute a callback absent from the request via the resolver. |
 
-Default tools làm rộng **tập tool được cung cấp cho mọi request**. Fallback làm rộng **tập callback có thể được thực thi ngoài request**. Tắt fallback không loại bỏ các tool đã được gắn vào request; không đưa tool nhạy cảm vào default tools cũng chưa đủ nếu fallback toàn cục vẫn bật.
+Default tools widen **the tool set supplied to every request**. Fallback widens **the callback set executable outside the request**. Disabling fallback does not remove tools attached to the request; keeping sensitive tools out of default tools is also insufficient if global fallback remains enabled.
 
-## 2. Default tools trong ChatClient
+## 2. Default Tools in ChatClient
 
-`ChatClient.Builder.defaultTools(...)` đăng ký công cụ dùng chung cho mọi request được tạo từ builder đó. Có thể truyền object có method `@Tool`, `ToolCallback`, `ToolCallbackProvider`, array hoặc collection của các loại này.
+`ChatClient.Builder.defaultTools(...)` registers shared tools for every request created from that builder. You can pass objects with `@Tool` methods, `ToolCallback`, `ToolCallbackProvider`, arrays, or collections of these.
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -42,13 +42,13 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Mọi request từ `chatClient` đều có `currentTimeTool` và `publicCatalogLookupTool` trong danh sách tool. Đây là cách tiện lợi cho capability an toàn, thực sự dùng chung, chẳng hạn lấy giờ hiện tại hoặc tra cứu catalog công khai.
+Every request from `chatClient` includes `currentTimeTool` and `publicCatalogLookupTool` in its tool list. This is convenient for safe, genuinely shared capabilities such as fetching the current time or looking up a public catalog.
 
-Không đặt các công cụ thay đổi dữ liệu, gửi thông báo, xóa tài nguyên, phê duyệt hoặc quản trị vào default set chỉ vì chúng được dùng ở một số màn hình. Default tools được chia sẻ trên tất cả request từ cùng builder, kể cả request không có nhu cầu nghiệp vụ tương ứng.
+Do not place tools that mutate data, send notifications, delete resources, approve workflows, or administer systems in the default set merely because they are used on a few screens. Default tools are shared across all requests from the same builder, even requests with no matching business need.
 
-### Request-level tools được cộng thêm, không thay thế default tools
+### Request-Level Tools Are Additive, Not Replacing Default Tools
 
-Trong Spring AI 2.1.0, `.tools(...)` trên request của `ChatClient` thêm công cụ vào default set:
+In Spring AI 2.1.0, `.tools(...)` on a `ChatClient` request adds tools to the default set:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -56,26 +56,26 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Tra cứu đơn hàng ORD-42")
+        .user("Look up order ORD-42")
         .tools(orderLookupTool)
         .call()
         .content();
 ```
 
-Request này cung cấp cả `currentTimeTool` và `orderLookupTool` cho mô hình. `.tools(orderLookupTool)` không loại bỏ `currentTimeTool` khỏi default set.
+This request provides both `currentTimeTool` and `orderLookupTool` to the model. `.tools(orderLookupTool)` does not remove `currentTimeTool` from the default set.
 
-| Cấu hình ChatClient | Tool definitions được gửi cho mô hình |
+| ChatClient configuration | Tool definitions sent to the model |
 | --- | --- |
-| Chỉ `defaultTools(a, b)` | `a`, `b` ở mọi request từ client |
-| Chỉ request `.tools(a, b)` | `a`, `b` ở request đó |
-| `defaultTools(a)` và request `.tools(b)` | `a` và `b` |
-| `defaultTools(a, b)` và request `.tools(c)` | `a`, `b`, `c` |
+| Only `defaultTools(a, b)` | `a`, `b` on every request from the client |
+| Only request `.tools(a, b)` | `a`, `b` on that request |
+| `defaultTools(a)` and request `.tools(b)` | `a` and `b` |
+| `defaultTools(a, b)` and request `.tools(c)` | `a`, `b`, `c` |
 
-Hệ quả bảo mật: không thể dùng `.tools(allowedForThisUser)` để thu hẹp một default set đã chứa tool quản trị. Nếu một nhóm request cần capability khác nhau, hãy giữ client mặc định chỉ có tool dùng chung an toàn hoặc tạo client riêng với default set được kiểm soát rõ ràng.
+Security consequence: you cannot use `.tools(allowedForThisUser)` to narrow a default set that already includes administrative tools. When request groups require different capabilities, keep the default client restricted to safe shared tools or create separate clients with explicitly controlled default sets.
 
-## 3. ToolCallback bean không tự động trở thành default tool
+## 3. A ToolCallback Bean Does Not Automatically Become a Default Tool
 
-Một `ToolCallback` bean có thể được inject và truyền rõ ràng vào request:
+A `ToolCallback` bean can be injected and passed explicitly per request:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -85,30 +85,30 @@ class OrderToolConfiguration {
     ToolCallback orderLookupTool(OrderQueryService orderQueryService) {
         return FunctionToolCallback
                 .builder("lookup_order", orderQueryService::lookup)
-                .description("Tra cứu đơn hàng theo mã")
+                .description("Look up an order by order ID")
                 .inputType(OrderLookupRequest.class)
                 .build();
     }
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 chatClient.prompt()
-        .user("Tra cứu đơn ORD-42")
+        .user("Look up order ORD-42")
         .tools(orderLookupTool)
         .call()
         .content();
 ```
 
-Việc bean tồn tại trong `ApplicationContext` giúp Spring quản lý callback và có thể đưa callback vào resolver mặc định. Nó không tự có nghĩa callback được gửi đến mọi request của `ChatClient`. Muốn làm default tool, phải cung cấp nó qua `.defaultTools(...)`; muốn giới hạn theo request, truyền nó qua `.tools(...)` sau khi ứng dụng xác định quyền.
+Having the bean in `ApplicationContext` lets Spring manage the callback and may include it in the default resolver. It does not automatically mean the callback is sent on every `ChatClient` request. To make it a default tool, pass it via `.defaultTools(...)`; to scope it per request, pass it via `.tools(...)` after the application checks permissions.
 
-Từ Spring AI 2.0, không dùng lại cách khai báo bean `Function`/`Supplier`/`Consumer` thuần rồi tham chiếu bằng `toolNames(...)` của `SpringBeanToolCallbackResolver`. Cơ chế đó đã bị loại bỏ; hãy đăng ký `ToolCallback` bean tường minh.
+Since Spring AI 2.0, do not reuse the old pattern of declaring plain `Function`/`Supplier`/`Consumer` beans and referencing them via `toolNames(...)` on `SpringBeanToolCallbackResolver`. That mechanism was removed; register explicit `ToolCallback` beans instead.
 
-## 4. ToolCallbackResolver làm gì?
+## 4. What Does ToolCallbackResolver Do?
 
-`ToolCallbackResolver` là interface tra cứu callback bằng tên:
+`ToolCallbackResolver` is the interface for looking up callbacks by name:
 
 ```java
 public interface ToolCallbackResolver {
@@ -117,15 +117,15 @@ public interface ToolCallbackResolver {
 }
 ```
 
-Spring AI 2.1.0 tự cấu hình `StaticToolCallbackResolver` với:
+Spring AI 2.1.0 auto-configures `StaticToolCallbackResolver` with:
 
-- Các `ToolCallback` bean trong Spring ApplicationContext.
-- Các callback do `ToolCallbackProvider` bean cung cấp.
-- MCP providers được loại khỏi bước đăng ký tĩnh mặc định để tránh gọi mạng và liệt kê tool từ các MCP server ngay khi khởi động.
+- `ToolCallback` beans in the Spring ApplicationContext.
+- Callbacks supplied by `ToolCallbackProvider` beans.
+- MCP providers are excluded from default static registration to avoid making network calls and listing tools from MCP servers at startup.
 
-Resolver là nguồn tra cứu nội bộ mà `ToolCallingManager` sử dụng trong cả advisor-controlled và user-controlled execution. Nó không phải danh sách tool definitions tự động được gửi đến mô hình.
+The resolver is an internal lookup source used by `ToolCallingManager` in both advisor-controlled and user-controlled execution. It is not a list of tool definitions automatically sent to the model.
 
-Có thể thay resolver mặc định bằng một bean riêng khi cần chiến lược tra cứu khác, ví dụ từ database, classpath hoặc nguồn remote:
+You can replace the default resolver with a custom bean when another lookup strategy is needed, such as from a database, classpath, or remote source:
 
 ```java
 @Bean
@@ -134,54 +134,54 @@ ToolCallbackResolver toolCallbackResolver(List<ToolCallback> toolCallbacks) {
 }
 ```
 
-Ví dụ trên chỉ minh họa cách tạo resolver từ danh sách callback. Trong hệ thống phân quyền, danh sách đầu vào phải được kiểm soát cẩn thận; nếu truyền toàn bộ callback bean vào resolver rồi bật fallback, phạm vi thực thi sẽ rộng theo chính danh sách đó.
+This example illustrates creating a resolver from a callback list. In an authorization-aware system, the input list must be carefully controlled; passing every callback bean into the resolver and enabling fallback widens execution scope to that entire list.
 
-## 5. Resolution fallback là gì?
+## 5. What Is Resolution Fallback?
 
-Thông thường, `ToolCallingManager` thực thi callback đã gắn vào request. Nếu mô hình trả về một tool call có tên không nằm trong callback list của request, manager có thể thử tra cứu tên đó qua `ToolCallbackResolver` khi resolution fallback được bật.
+Normally, `ToolCallingManager` executes callbacks attached to the request. If the model returns a tool call whose name is absent from the request's callback list, the manager may try looking up that name via `ToolCallbackResolver` when resolution fallback is enabled.
 
 ```text
 Model response: tool call "delete_customer"
                     |
                     v
-       Có callback delete_customer trong request?
+      Callback delete_customer in request?
                     |
              +------+------+
              |             |
-            Có            Không
+            Yes           No
              |             |
-       Thực thi callback   Fallback enabled?
+      Execute callback     Fallback enabled?
                            |
                     +------+------+
                     |             |
-                   Có            Không
+                   Yes           No
                     |             |
-             Resolver.resolve   Từ chối phân giải
+             Resolver.resolve   Reject resolution
                     |             |
-             Có callback?        Không thực thi
+             Callback found?     Do not execute
                     |
               +-----+-----+
               |           |
-             Có          Không
+             Yes         No
               |           |
-          Thực thi     Không tìm thấy
+          Execute     Not found
 ```
 
-Property điều khiển fallback:
+Property controlling fallback:
 
 ```properties
 spring.ai.tools.resolution.fallback.enabled=false
 ```
 
-Giá trị mặc định trong Spring AI 2.1.0 là `false`. Khi tắt, chỉ callback gắn với request mới được thực thi. Khi bật:
+The default in Spring AI 2.1.0 is `false`. When disabled, only callbacks attached to the request can execute. When enabled:
 
 ```properties
 spring.ai.tools.resolution.fallback.enabled=true
 ```
 
-một tool call không có trong request có thể được phân giải theo tên từ resolver và thực thi nếu resolver trả về callback tương ứng.
+a tool call absent from the request can be resolved by name from the resolver and executed if the resolver returns a matching callback.
 
-Khi tự tạo `ToolCallingManager`, có cùng tùy chọn trên builder:
+When constructing `ToolCallingManager` manually, the builder offers the same setting:
 
 ```java
 ToolCallingManager toolCallingManager = ToolCallingManager.builder()
@@ -190,58 +190,58 @@ ToolCallingManager toolCallingManager = ToolCallingManager.builder()
         .build();
 ```
 
-Đừng nhầm fallback với việc tự động gửi tool definition cho mô hình. Fallback không nhất thiết thêm tool vào prompt; nó mở rộng khả năng thực thi khi response của mô hình chứa tên tool mà request không đính kèm.
+Do not confuse fallback with automatically sending tool definitions to the model. Fallback does not necessarily add tools to the prompt; it expands execution reach when the model's response names a tool the request omitted.
 
-## 6. Thay đổi quan trọng từ Spring AI 2.0.1
+## 6. Important Change Starting in Spring AI 2.0.1
 
-Trước Spring AI 2.0.1, `DefaultToolCallingManager` có thể tự tìm callback trong resolver toàn ứng dụng khi mô hình gọi một tool không được gắn vào request. Hành vi đó khiến callback bean có thể được thực thi chỉ vì resolver biết tên của nó.
+Before Spring AI 2.0.1, `DefaultToolCallingManager` could automatically resolve callbacks from the application-wide resolver when the model called a tool omitted from the request. That behavior allowed callback beans to execute merely because the resolver knew their names.
 
-Từ 2.0.1, resolution fallback bị tắt mặc định. Theo cấu hình mặc định, các tool gắn qua `.tools(...)`, `.defaultTools(...)` hoặc `ToolCallingChatOptions.toolCallbacks(...)` là tập callback được phép thực thi trong request đó.
+Starting in 2.0.1, resolution fallback is disabled by default. Under default settings, tools attached via `.tools(...)`, `.defaultTools(...)`, or `ToolCallingChatOptions.toolCallbacks(...)` form the exact callback set allowed to execute for that request.
 
-| Hành vi | Trước 2.0.1 | Từ 2.0.1 và 2.1.0 |
+| Behavior | Before 2.0.1 | From 2.0.1 and 2.1.0 |
 | --- | --- | --- |
-| Fallback tra cứu callback bean không gắn request | Bật theo hành vi mặc định cũ | Tắt theo mặc định |
-| Chỉ callback gắn request được thực thi | Không bảo đảm | Có, khi fallback giữ mặc định `false` |
-| Muốn khôi phục fallback cũ | Không cần bật | Phải bật property hoặc builder switch |
+| Fallback lookup for unattached callback beans | Enabled by legacy default behavior | Disabled by default |
+| Only request-attached callbacks execute | Not guaranteed | Yes, when fallback stays default `false` |
+| Restoring legacy fallback | No opt-in needed | Must enable property or builder switch |
 
-Khi nâng cấp từ 2.0.0 hoặc nhánh cũ hơn, hãy kiểm tra ứng dụng có phụ thuộc vào việc mô hình gọi tên một callback bean mà request không đính kèm hay không. Nếu có, hãy thay bằng việc cung cấp callback rõ ràng theo request hoặc đánh giá lại resolver và quyền thực thi trước khi bật fallback.
+When upgrading from 2.0.0 or earlier branches, check whether the application relies on the model calling a callback bean name omitted from the request. If so, switch to supplying the callback explicitly per request or re-evaluate the resolver and execution permissions before enabling fallback.
 
-## 7. Rủi ro bảo mật khi bật fallback toàn ứng dụng
+## 7. Security Risks of Application-Wide Fallback
 
-Giả sử ứng dụng có các bean:
+Suppose an application defines these beans:
 
-- `lookup_order`: tra cứu đơn hàng.
-- `cancel_order`: hủy đơn hàng.
-- `delete_customer`: xóa hồ sơ khách hàng.
-- `grant_admin_role`: cấp quyền quản trị.
+- `lookup_order`: look up orders.
+- `cancel_order`: cancel orders.
+- `delete_customer`: delete customer profiles.
+- `grant_admin_role`: grant admin roles.
 
-Một request thông thường chỉ gắn `lookup_order`. Nếu fallback tắt, các callback khác không được tìm thêm để thực thi từ resolver. Nếu fallback bật và resolver mặc định chứa các bean tương ứng, một tool call có tên `delete_customer` hoặc `grant_admin_role` vẫn có thể được phân giải dù request không đính kèm những công cụ đó.
+A typical request attaches only `lookup_order`. With fallback disabled, other callbacks cannot be looked up from the resolver to execute. With fallback enabled and the default resolver holding those beans, a tool call named `delete_customer` or `grant_admin_role` can still be resolved even though the request never attached those tools.
 
-Điều này tạo ra một dạng mở rộng quyền ngoài dự kiến:
+This creates an unintended privilege escalation path:
 
-1. Ứng dụng có callback đặc quyền trong Spring context.
-2. Resolver toàn ứng dụng biết các callback đó.
-3. Request hiện tại không chủ định cung cấp công cụ đặc quyền.
-4. Fallback cho phép manager tra cứu tên tool không có trong request.
-5. Nếu model/provider trả tool call có tên khớp, callback có thể được thực thi.
+1. The application has privileged callbacks in the Spring context.
+2. The application-wide resolver knows those callbacks.
+3. The current request intentionally withholds privileged tools.
+4. Fallback lets the manager look up tool names absent from the request.
+5. If the model/provider emits a matching tool call name, the callback can execute.
 
-Tên tool không phải bí mật và việc không gửi tool definition không phải ranh giới bảo mật. Mô hình có thể tạo tên tool do hallucination, bị ảnh hưởng bởi prompt injection trong dữ liệu truy xuất hoặc nhận chỉ dẫn từ nội dung không đáng tin cậy. Nếu fallback bật, resolver có thể biến một tên ngoài request thành hành động thực tế.
+Tool names are not secrets, and omitting a tool definition is not a security boundary. The model may hallucinate a tool name, be steered by prompt injection in retrieved data, or follow instructions from untrusted content. If fallback is enabled, the resolver can turn an unattached name into a real action.
 
-Tác động đặc biệt lớn với:
+The impact is especially severe for:
 
-- Công cụ ghi, xóa, gửi thông báo hoặc kích hoạt workflow.
-- Công cụ quản trị tài khoản, role, permission hoặc cấu hình.
-- Công cụ đọc dữ liệu đa tenant hoặc dữ liệu cá nhân.
-- Công cụ gọi hệ thống ngoài bằng credential dịch vụ có quyền rộng.
-- Tool provider từ nguồn remote hoặc MCP mà ứng dụng không kiểm soát đầy đủ.
+- Tools that write, delete, send notifications, or trigger workflows.
+- Tools managing accounts, roles, permissions, or configuration.
+- Tools reading multi-tenant data or personal information.
+- Tools calling external systems with broadly privileged service credentials.
+- Remote or MCP tool providers not fully controlled by the application.
 
-Spring AI cảnh báo rõ rằng bật fallback khiến mọi tool có thể truy cập qua resolver trở thành công cụ có thể thực thi khi mô hình gọi tên, bao gồm công cụ có mức rủi ro cao và công cụ phá hủy dữ liệu.
+Spring AI explicitly warns that enabling fallback makes every tool reachable through the resolver executable whenever the model invokes its name, including high-risk and destructive tools.
 
-## 8. Hai cấu hình độc lập có thể mở rộng quyền cùng lúc
+## 8. Two Independent Settings Can Widen Permissions Together
 
-Hãy xem hai ví dụ:
+Consider two examples:
 
-**Trường hợp A — default tools có công cụ nhạy cảm, fallback tắt:**
+**Case A — default tools include sensitive tools, fallback disabled:**
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -249,9 +249,9 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-`deleteCustomerTool` được gửi cho mô hình ở mọi request từ client này và được gắn vào request. Fallback tắt không bảo vệ được trường hợp này vì tool đã có trong request.
+`deleteCustomerTool` is sent to the model on every request from this client and is attached to the request. Disabling fallback cannot protect this case because the tool is already in the request.
 
-**Trường hợp B — default tools chỉ có công cụ đọc, fallback bật:**
+**Case B — default tools include only read tools, fallback enabled:**
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -263,26 +263,26 @@ ChatClient client = ChatClient.builder(chatModel)
 spring.ai.tools.resolution.fallback.enabled=true
 ```
 
-Mô hình chỉ được gửi định nghĩa `orderLookupTool`, nhưng nếu resolver chứa `deleteCustomerTool`, tên đó vẫn có thể được phân giải và thực thi khi mô hình trả về tool call tương ứng.
+The model receives only the definition of `orderLookupTool`, yet if the resolver holds `deleteCustomerTool`, that name can still be resolved and executed when the model returns a matching tool call.
 
-| Default tools | Fallback | Đánh giá |
+| Default tools | Fallback | Assessment |
 | --- | --- | --- |
-| Chỉ tool an toàn | Tắt | Phạm vi dễ kiểm soát nhất; request cần thêm tool phải đính kèm rõ ràng. |
-| Có tool nhạy cảm | Tắt | Tool nhạy cảm vẫn được quảng bá và gắn vào mọi request của client. |
-| Chỉ tool an toàn | Bật | Tool ngoài request trong resolver vẫn có thể thực thi. |
-| Có tool nhạy cảm | Bật | Hai đường mở rộng quyền cùng tồn tại; phạm vi rủi ro lớn nhất. |
+| Safe tools only | Disabled | Tightest scope to control; requests needing extra tools must attach them explicitly. |
+| Contains sensitive tools | Disabled | Sensitive tools are still advertised and attached to every request on that client. |
+| Safe tools only | Enabled | Unattached tools in the resolver can still execute. |
+| Contains sensitive tools | Enabled | Both expansion paths exist simultaneously; widest risk surface. |
 
-Đánh giá bảo mật phải kiểm tra đồng thời default tool set, request tool set, resolver contents và fallback setting.
+Security reviews must inspect default tools, request tools, resolver contents, and the fallback setting together.
 
-## 9. Cấu hình mặc định an toàn
+## 9. Safe Default Configuration
 
-Với ứng dụng thông thường, giữ fallback tắt:
+For typical applications, keep fallback disabled:
 
 ```properties
 spring.ai.tools.resolution.fallback.enabled=false
 ```
 
-Chỉ đưa công cụ thực sự dùng chung và có mức rủi ro phù hợp vào `defaultTools`. Công cụ theo vai trò, tenant hoặc hành động nên được chọn tại request sau khi xác thực người dùng:
+Put only genuinely shared, low-risk tools into `defaultTools`. Role-, tenant-, or action-specific tools should be selected per request after authenticating the user:
 
 ```java
 public String ask(String question, AuthenticatedActor actor) {
@@ -304,15 +304,15 @@ public String ask(String question, AuthenticatedActor actor) {
 }
 ```
 
-Ví dụ giả định `chatClient` không có default tools nhạy cảm. `.tools(allowedTools)` cộng thêm vào defaults; vì vậy hãy bảo đảm default set đã được thu hẹp trước khi dựa vào danh sách request-level.
+This example assumes `chatClient` has no sensitive default tools. `.tools(allowedTools)` adds to defaults, so make sure the default set is already narrowed before relying on request-level lists.
 
-Danh sách `allowedTools` phải được tạo từ principal đã xác thực và quyền do server kiểm tra. Không lấy role, actor ID hoặc tenant ID từ prompt hay tool arguments. Service nghiệp vụ vẫn phải kiểm tra quyền trên từng tài nguyên ở thời điểm thực thi.
+The `allowedTools` list must come from a verified principal and server-checked permissions. Never take roles, actor IDs, or tenant IDs from prompts or tool arguments. Business services must still check per-resource permissions at execution time.
 
-## 10. Khi nào cần custom ToolCallbackResolver?
+## 10. When Is a Custom ToolCallbackResolver Needed?
 
-Nếu ứng dụng thực sự cần fallback, hãy thay resolver toàn ứng dụng bằng resolver chỉ biết các callback được phép phân giải trong phạm vi thiết kế đó.
+If the application genuinely requires fallback, replace the application-wide resolver with one that knows only callbacks explicitly allowed to resolve within that design scope.
 
-Ví dụ allowlist tĩnh chỉ gồm các công cụ đọc không nhạy cảm:
+Example static allowlist containing only non-sensitive read tools:
 
 ```java
 @Bean
@@ -326,28 +326,28 @@ ToolCallbackResolver toolCallbackResolver(
 }
 ```
 
-Sau đó mới bật fallback nếu thực sự cần:
+Only then enable fallback if truly needed:
 
 ```properties
 spring.ai.tools.resolution.fallback.enabled=true
 ```
 
-Trong cấu hình này, resolver không biết `deleteCustomerTool` hoặc `grantAdminRoleTool`, nên fallback không thể tìm các callback đó. Tuy vậy, callback trong allowlist vẫn phải tự xác thực và phân quyền.
+In this configuration, the resolver does not know `deleteCustomerTool` or `grantAdminRoleTool`, so fallback cannot resolve those callbacks. Still, callbacks in the allowlist must authenticate and authorize on their own.
 
-`ToolCallbackResolver.resolve(String toolName)` chỉ nhận tên tool, không nhận request tool list hoặc `ToolContext`. Vì thế, resolver tĩnh toàn ứng dụng không tự biết request hiện tại thuộc tenant nào hoặc actor nào. Nếu cần quyết định theo người dùng, hãy ưu tiên tạo danh sách callback theo request và giữ fallback tắt. Một resolver động phải có thiết kế truyền context/authorization rõ ràng, an toàn với blocking và reactive execution, không dựa vào mutable state hoặc `ThreadLocal` dùng chung giữa các request.
+`ToolCallbackResolver.resolve(String toolName)` receives only the tool name, not the request tool list or `ToolContext`. Thus, a static application-wide resolver does not inherently know which tenant or actor owns the current request. When decisions depend on the user, prefer building per-request callback lists and keeping fallback disabled. A dynamic resolver must cleanly propagate context/authorization, work safely across blocking and reactive execution, and never rely on shared mutable state or per-request `ThreadLocal` leaks.
 
-Không nên viết resolver trả về bất kỳ bean nào chỉ cần tên khớp. Resolver phải áp dụng allowlist rõ ràng và không được dùng việc mô hình biết tên tool như bằng chứng người dùng có quyền.
+Never write a resolver that returns any bean just because the name matches. Resolvers must enforce explicit allowlists and never treat the model knowing a tool name as proof of user authorization.
 
-## 11. Phân biệt ChatClient với ChatModel trực tiếp
+## 11. Distinguishing ChatClient from Direct ChatModel Usage
 
-Quy tắc kết hợp tool mặc định khác nhau giữa hai API:
+Default tool combination rules differ between the two APIs:
 
-| API | Tool mặc định | Tool theo request |
+| API | Default tools | Per-request tools |
 | --- | --- | --- |
-| `ChatClient` | `.defaultTools(a)` áp dụng mọi request từ client | `.tools(b)` cộng thêm, kết quả là `a + b` |
-| `ChatModel` | `ToolCallingChatOptions.toolCallbacks(a)` nằm trong default options | Request options có `toolCallbacks(b)` thay thế default options; model chỉ thấy `b` |
+| `ChatClient` | `.defaultTools(a)` applies to every request from that client | `.tools(b)` adds to them, resulting in `a + b` |
+| `ChatModel` | `ToolCallingChatOptions.toolCallbacks(a)` sits in default options | Request options with `toolCallbacks(b)` replace default options; model sees only `b` |
 
-Ví dụ `ChatModel` trực tiếp:
+Direct `ChatModel` example:
 
 ```java
 ChatModel chatModel = buildChatModelWithDefaults(
@@ -358,28 +358,28 @@ ToolCallingChatOptions requestOptions = ToolCallingChatOptions.builder()
         .build();
 
 ChatResponse response = chatModel.call(
-        new Prompt("Hủy đơn ORD-42", requestOptions));
+        new Prompt("Cancel order ORD-42", requestOptions));
 ```
 
-Trong ví dụ, request options thay thế default tool options của `ChatModel`. Nếu muốn kết hợp, ứng dụng phải tự tạo danh sách gồm cả default và request callbacks.
+Here, request options replace `ChatModel`'s default tool options. If both are desired, the application must construct a combined list containing both default and request callbacks.
 
-Tuy nhiên, nếu resolution fallback bật, callback không có trong request vẫn có thể được tìm qua resolver. Vì vậy, request options thay thế default list không phải cách chặn fallback. Hai cơ chế cần được kiểm tra riêng.
+However, if resolution fallback is enabled, callbacks absent from the request can still be resolved via the resolver. Therefore, request options overriding defaults does not block fallback. Both mechanisms must be audited separately.
 
-## 12. MCP và các nguồn tool bên ngoài
+## 12. MCP and External Tool Sources
 
-MCP tool được biểu diễn bằng `ToolCallback` và có thể kết hợp với tool nội bộ trong `ChatClient`. MCP client auto-configuration tạo `ToolCallbackProvider`, nhưng các MCP providers được loại khỏi static resolver mặc định để tránh gọi mạng liệt kê tool sớm. Ứng dụng phải inject và cung cấp MCP provider qua `.tools(...)` hoặc `.defaultTools(...)`.
+MCP tools are represented as `ToolCallback`s and can combine with local tools in `ChatClient`. MCP client auto-configuration creates `ToolCallbackProvider`s, yet MCP providers are excluded from the default static resolver to avoid eager network calls to list tools. The application must inject and pass MCP providers via `.tools(...)` or `.defaultTools(...)`.
 
-Khi kết hợp local tools và MCP tools:
+When combining local tools and MCP tools:
 
-- Chỉ kết nối MCP server đáng tin cậy và xác thực nguồn server.
-- Dùng `McpToolFilter` để giới hạn tool từ server bên ngoài.
-- Tránh tên tool trùng giữa local và remote; `ChatClient` kiểm tra danh sách hợp nhất và báo lỗi nếu trùng.
-- Nếu tự điều phối bằng `ChatModel`, tự gọi `ToolCallingChatOptions.validateToolCallbacks(...)` trên danh sách đã hợp nhất; nếu không, tên trùng có thể khiến callback đầu tiên được chọn mà không có lỗi rõ ràng.
-- Không bật fallback rộng chỉ để làm cho MCP tool được tìm tự động; hãy wire provider và callback theo request.
+- Connect only to trusted MCP servers and verify server provenance.
+- Use `McpToolFilter` to restrict tools from external servers.
+- Avoid duplicate tool names between local and remote tools; `ChatClient` validates the merged list and fails on collisions.
+- When orchestrating `ChatModel` directly, call `ToolCallingChatOptions.validateToolCallbacks(...)` on the merged list yourself; otherwise, duplicate names can cause the first callback to be chosen without a clear error.
+- Never enable broad fallback just to let MCP tools resolve automatically; wire providers and callbacks per request.
 
-## 13. Authorization phải được kiểm tra ở callback/service
+## 13. Authorization Must Be Checked in Callbacks/Services
 
-Việc chọn tool theo request giảm số hành động mô hình có thể yêu cầu, nhưng không thay thế kiểm tra quyền. Mô hình vẫn có thể gửi arguments sai, đoán ID tài nguyên hoặc bị ảnh hưởng bởi nội dung không đáng tin cậy.
+Per-request tool selection reduces the actions a model can request, but does not replace permission checks. The model can still send wrong arguments, guess resource IDs, or be steered by untrusted content.
 
 ```java
 @Component
@@ -398,9 +398,9 @@ public class OrderTools {
         this.authorizationService = authorizationService;
     }
 
-    @Tool(description = "Hủy một đơn hàng mà người dùng hiện tại có quyền hủy")
+    @Tool(description = "Cancel an order that the current user is permitted to cancel")
     public CancellationResult cancelOrder(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext toolContext) {
 
         AuthenticatedActor actor = currentActor.requireAuthenticated();
@@ -410,36 +410,36 @@ public class OrderTools {
 }
 ```
 
-Trong ví dụ, actor lấy từ security layer phía server; `ToolContext` có thể truyền thêm request/tenant context do server tạo. Service phải xác minh quyền trên đơn hàng cụ thể, không dựa vào việc tool có xuất hiện trong prompt.
+In this example, the actor comes from the server-side security layer; `ToolContext` can additionally pass server-built request/tenant context. The service must verify permissions on that specific order rather than relying on the tool appearing in the prompt.
 
-Với tool có tác động lớn, kết hợp:
+For high-impact tools, combine:
 
-- Kiểm tra quyền actor/tenant/resource ở service.
-- Confirmation trước hành động khó đảo ngược.
-- Idempotency key để tránh thực thi trùng khi retry.
-- Audit log cho actor, tool, resource và kết quả.
-- Rate limit, timeout và giới hạn số tool call.
-- Result filtering để không trả dữ liệu ngoài phạm vi người dùng.
+- Actor/tenant/resource permission checks in the service.
+- Confirmation before hard-to-reverse actions.
+- Idempotency keys to prevent duplicate execution on retries.
+- Audit logs capturing actor, tool, resource, and outcome.
+- Rate limits, timeouts, and tool call caps.
+- Result filtering so out-of-scope data is never returned.
 
-## 14. Kiểm thử tác động của default tools và fallback
+## 14. Testing the Impact of Default Tools and Fallback
 
-Kiểm thử cần bao phủ cả tool definitions gửi cho mô hình và callback có thể được thực thi. Chỉ xác minh prompt có đúng tool list là chưa đủ nếu fallback bật.
+Tests must cover both tool definitions sent to the model and callbacks executable at runtime. Checking only that the prompt has the right tool list is insufficient if fallback is enabled.
 
-| Kịch bản | Cấu hình | Kết quả mong đợi |
+| Scenario | Configuration | Expected outcome |
 | --- | --- | --- |
-| Request gắn callback rõ ràng | Fallback `false` | Callback trong request được thực thi. |
-| Callback bean tồn tại nhưng không gắn request | Fallback `false` | Không được resolver fallback để thực thi. |
-| Callback bean tồn tại nhưng không gắn request | Fallback `true`, resolver có callback | Callback có thể được phân giải và thực thi theo tên. |
-| Callback không nằm trong resolver | Fallback `true` | Không tìm thấy callback; không thực thi. |
-| Tool nhạy cảm nằm trong `defaultTools` | Fallback `false` | Tool vẫn xuất hiện trong mọi request của client. |
-| Request `.tools(allowed)` với default set nhạy cảm | Fallback `false` | Danh sách là union; tool nhạy cảm vẫn xuất hiện. |
-| ChatModel request options có callback riêng | Fallback `false` | Request tool list thay thế default tool options. |
-| ChatModel request options thay thế defaults | Fallback `true` | Resolver vẫn có thể tìm callback vắng mặt trong request. |
-| Actor không có quyền gọi tool | Bất kỳ | Service từ chối, không tạo side effect. |
-| Model trả tên tool lạ | Fallback `false` | Không được gọi callback ngoài request. |
-| Tool name trùng giữa local và MCP | ChatClient | Request thất bại với lỗi tên trùng; không chạy nhầm callback. |
+| Request attaches callback explicitly | Fallback `false` | Request callback executes. |
+| Callback bean exists but is not attached to request | Fallback `false` | Not resolved by fallback for execution. |
+| Callback bean exists but is not attached to request | Fallback `true`, resolver holds callback | Callback can be resolved and executed by name. |
+| Callback absent from resolver | Fallback `true` | Callback not found; does not execute. |
+| Sensitive tool sits in `defaultTools` | Fallback `false` | Tool still appears on every request from that client. |
+| Request `.tools(allowed)` with sensitive default set | Fallback `false` | List is the union; sensitive tool still appears. |
+| `ChatModel` request options specify custom callbacks | Fallback `false` | Request tool list replaces default tool options. |
+| `ChatModel` request options replace defaults | Fallback `true` | Resolver can still find callbacks omitted from the request. |
+| Actor lacks permission to call tool | Any | Service denies; zero side effects. |
+| Model returns unfamiliar tool name | Fallback `false` | Unattached callback never executes. |
+| Duplicate tool name between local and MCP | `ChatClient` | Request fails on duplicate name; wrong callback does not run. |
 
-Ví dụ kiểm thử resolver allowlist:
+Example resolver allowlist test:
 
 ```java
 @Test
@@ -454,7 +454,7 @@ void resolverOnlyExposesExplicitlyAllowedTools() {
 }
 ```
 
-Ví dụ kiểm thử manager khi fallback tắt:
+Example manager test with fallback disabled:
 
 ```java
 @Test
@@ -474,51 +474,51 @@ void doesNotResolveUnattachedToolWhenFallbackIsDisabled() {
 }
 ```
 
-Đây là test minh họa ranh giới thực thi; helper tạo prompt/response và callback được lược bỏ. Hãy kiểm tra exception cụ thể theo phiên bản Spring AI đang dùng. Bài test quan trọng nhất là service nhạy cảm không bị gọi khi tool không nằm trong request và fallback tắt.
+This test illustrates the execution boundary; helpers constructing prompts, responses, and callbacks are omitted. Check the exact exception thrown by your Spring AI version. The critical assertion is that sensitive services are never invoked when a tool is absent from the request and fallback is disabled.
 
-## 15. Quan sát và audit mà không làm lộ dữ liệu
+## 15. Observing and Auditing Without Exposing Data
 
-Spring AI phát Micrometer observations cho tool call dưới tên `spring.ai.tool`, bao gồm tên tool, metadata, thời gian thực thi và tracing context khi có tracer. Arguments và results có thể được xuất thành span attributes nhưng mặc định bị tắt vì lý do nhạy cảm.
+Spring AI emits Micrometer observations for tool calls under `spring.ai.tool`, capturing tool name, metadata, execution duration, and tracing context when a tracer is present. Arguments and results can be exported as span attributes but are disabled by default for sensitivity reasons.
 
-Khi giám sát fallback và default tools:
+When monitoring fallback and default tools:
 
-- Ghi nhận tool name, request ID, actor đã xác thực và quyết định authorization.
-- Phân biệt callback đến từ request list hay được resolver fallback tìm thấy nếu ứng dụng có instrumentation phù hợp.
-- Theo dõi số lần fallback hit và tên tool được phân giải.
-- Không ghi token, secret, toàn bộ arguments hoặc dữ liệu cá nhân nếu không có nhu cầu và chính sách rõ ràng.
-- Cảnh báo khi fallback được bật ở môi trường production hoặc resolver chứa tool có mức rủi ro cao.
-- Rà soát tool inventory và quyền của callback bean/provider khi thêm tích hợp mới.
+- Record tool name, request ID, verified actor, and authorization decision.
+- Distinguish callbacks coming from the request list versus resolved via fallback if application instrumentation supports it.
+- Track fallback hit counts and resolved tool names.
+- Never log tokens, secrets, full arguments, or personal data without clear necessity and policy.
+- Alert if fallback is enabled in production or if the resolver holds high-risk tools.
+- Review the tool inventory and callback bean/provider permissions whenever adding new integrations.
 
-## 16. Quy trình đánh giá trước khi bật fallback
+## 16. Evaluation Checklist Before Enabling Fallback
 
-Chỉ bật fallback sau khi trả lời được các câu hỏi sau:
+Enable fallback only after answering these questions:
 
-1. Tại sao tool không thể được cung cấp rõ ràng bằng `.tools(...)` hoặc `.defaultTools(...)`?
-2. Resolver hiện tại chứa chính xác những callback nào?
-3. Có callback ghi, xóa, quản trị hoặc đọc dữ liệu nhạy cảm trong resolver không?
-4. Có provider nào tạo callback động hoặc lấy callback từ hệ thống ngoài không?
-5. Resolver có allowlist và kiểm soát tên tool không?
-6. Mỗi callback có tự xác thực và phân quyền actor/tenant/resource không?
-7. Có test chứng minh tool ngoài request không thể chạy khi fallback tắt và chỉ tool allowlist chạy được khi fallback bật không?
-8. Có audit, rate limit, idempotency và confirmation cho hành động nhạy cảm không?
-9. Có thể dùng một client hoặc manager riêng với resolver giới hạn hơn không?
-10. Có theo dõi và cảnh báo các lần fallback resolution không?
+1. Why cannot the tool be supplied explicitly via `.tools(...)` or `.defaultTools(...)`?
+2. Which exact callbacks does the current resolver contain?
+3. Are there write, delete, admin, or sensitive-read callbacks in the resolver?
+4. Do any providers generate callbacks dynamically or fetch them from external systems?
+5. Does the resolver enforce an allowlist and tool name controls?
+6. Does every callback independently authenticate and authorize actor/tenant/resource?
+7. Are there tests proving unattached tools cannot run when fallback is disabled and only allowlisted tools run when enabled?
+8. Are audits, rate limits, idempotency, and confirmation in place for sensitive actions?
+9. Can a separate client or manager with a narrower resolver be used instead?
+10. Are fallback resolution events monitored and alerted?
 
-Nếu không cần tra cứu callback ngoài request, giữ fallback tắt và cung cấp tool rõ ràng cho từng request. Nếu cần fallback cho một nhóm tool an toàn, thay resolver toàn ứng dụng bằng allowlist có chủ đích và vẫn kiểm tra quyền trong service.
+If looking up callbacks outside the request is unnecessary, keep fallback disabled and pass tools explicitly per request. If fallback is needed for a safe set of tools, replace the application-wide resolver with an intentional allowlist and keep permission checks inside services.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- `defaultTools(...)` cung cấp tool cho mọi request từ một `ChatClient` builder; request `.tools(...)` cộng thêm, không thay thế.
-- `ToolCallback` bean được đưa vào resolver mặc định nhưng không tự động trở thành tool definition của mọi request.
-- `ToolCallbackResolver` tra cứu callback theo tên; resolver mặc định dựa trên các `ToolCallback` bean và `ToolCallbackProvider` bean (MCP providers bị loại khỏi đăng ký tĩnh mặc định).
-- Resolution fallback mặc định `false` trong Spring AI 2.1.0; từ 2.0.1 chỉ callback gắn với request được thực thi theo cơ chế mặc định.
-- Bật fallback cho phép manager phân giải và thực thi callback có trong resolver dù callback không được gắn vào request.
-- Default tools và fallback là hai đường mở rộng phạm vi khác nhau; phải đánh giá cả hai.
-- `ChatClient` hợp nhất default và request tools; `ChatModel` request options thay thế default tool options.
-- Không dùng việc ẩn tool khỏi prompt làm authorization. Service phải kiểm tra actor, tenant và tài nguyên ở thời điểm thực thi.
-- Nếu bật fallback, dùng resolver allowlist, audit, confirmation và kiểm thử tên tool ngoài request.
+- `defaultTools(...)` supplies tools to every request from a `ChatClient` builder; request `.tools(...)` adds to them rather than replacing them.
+- `ToolCallback` beans enter the default resolver yet do not automatically become tool definitions on every request.
+- `ToolCallbackResolver` looks up callbacks by name; the default resolver draws from `ToolCallback` beans and `ToolCallbackProvider` beans (MCP providers are excluded from default static registration).
+- Resolution fallback defaults to `false` in Spring AI 2.1.0; since 2.0.1, only request-attached callbacks execute by default.
+- Enabling fallback allows the manager to resolve and execute callbacks in the resolver even when absent from the request.
+- Default tools and fallback are two distinct scope-expansion paths; evaluate both.
+- `ChatClient` merges default and request tools; `ChatModel` request options replace default tool options.
+- Never use hiding tools from prompts as authorization. Services must verify actor, tenant, and resource at execution time.
+- If fallback is enabled, enforce resolver allowlists, auditing, confirmation, and tests with unattached tool names.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
 - [Spring AI 2.1.0 Reference — Defining Tools](https://docs.spring.io/spring-ai/reference/2.1/api/tools/defining.html)
@@ -526,4 +526,4 @@ Nếu không cần tra cứu callback ngoài request, giữ fallback tắt và c
 - [Spring AI Upgrade Notes — Tool Resolution Fallback Disabled by Default](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 - [Spring AI 2.1.0 Reference — MCP Tools](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
 
-Các hành vi và ví dụ trong bài dựa trên Spring AI 2.1.0. Khi nâng cấp hoặc dùng phiên bản khác, hãy kiểm tra lại default tool precedence, resolver auto-configuration và property fallback trong tài liệu đúng phiên bản; không suy luận từ hành vi của Spring AI 1.x hoặc 2.0.0 trước 2.0.1.
+Behaviors and examples in this lesson are based on Spring AI 2.1.0. When upgrading or using another version, recheck default tool precedence, resolver auto-configuration, and fallback properties in that version's documentation; do not extrapolate from Spring AI 1.x or 2.0.0 prior to 2.0.1.

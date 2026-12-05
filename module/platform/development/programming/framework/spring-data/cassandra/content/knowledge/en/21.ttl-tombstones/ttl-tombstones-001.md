@@ -1,59 +1,59 @@
-# TTL của giá trị cột và default_time_to_live của bảng
+# Column Value TTL and Table `default_time_to_live`
 
-## 1. TTL giải quyết vấn đề gì trong Spring Data Cassandra?
+## 1. What Problem Does TTL Solve in Spring Data Cassandra?
 
-Apache Cassandra thường được dùng cho sự kiện, thông báo, session, telemetry hoặc dữ liệu có thời hạn sử dụng. Ví dụ:
+Apache Cassandra is commonly used for events, notifications, sessions, telemetry, or data with a limited lifespan. For example:
 
-- Thông báo trong ứng dụng chỉ cần giữ **7 ngày**.
-- Một kết quả tạm để xử lý yêu cầu chỉ nên tồn tại **15 phút**.
-- Bảng lưu sự kiện có chính sách giữ dữ liệu **30 ngày**, sau đó không cho ứng dụng đọc lại như dữ liệu còn hiệu lực.
-- Một thuộc tính nhạy cảm cần hết hạn sớm hơn các thuộc tính khác của cùng hàng.
+- In-app notifications only need to be kept for **7 days**.
+- A temporary result for processing a request should only exist for **15 minutes**.
+- An event table has a **30-day** data retention policy, after which the application should no longer read it back as active data.
+- A sensitive attribute needs to expire earlier than other attributes in the same row.
 
-Trong **Spring Data Cassandra**, có thể ghi TTL qua CQL, Java Driver hoặc các API ghi của Spring Data. Tuy nhiên, điều quan trọng không nằm ở cách gọi một hàm `ttl(...)`, mà ở **đối tượng nào thực sự có thời hạn**, **thao tác nào làm gia hạn thời hạn**, và **điều gì xảy ra bên trong Cassandra khi thời hạn kết thúc**.
+In **Spring Data Cassandra**, TTL can be written via CQL, the Java Driver, or Spring Data write APIs. However, what matters is not just calling a `ttl(...)` method, but understanding **which object actually has an expiration**, **which operations extend the expiration**, and **what happens inside Cassandra when the expiration ends**.
 
-TTL (*time to live*) là thời gian sống tính bằng **giây**, được gắn với dữ liệu được ghi. Khi TTL hết, giá trị tương ứng được Cassandra xem như đã bị xóa về mặt logic. Hết TTL **không đồng nghĩa với xóa vật lý khỏi SSTable ngay lập tức**.
+TTL (*time to live*) is a lifespan measured in **seconds**, attached to written data. When TTL expires, the corresponding value is treated by Cassandra as logically deleted. TTL expiration **does not mean immediate physical deletion from SSTables**.
 
-Bài thuộc chương **TTL và tombstone** của module `SPRING_DATA_CASSANDRA`. Sau bài học, bạn cần làm được:
+This lesson belongs to the **TTL and tombstones** chapter of the `SPRING_DATA_CASSANDRA` module. After this lesson, you should be able to:
 
-1. Phân biệt TTL áp dụng lên **giá trị cột/cell** với `default_time_to_live` của **bảng**.
-2. Viết và đọc các lệnh CQL `INSERT ... USING TTL`, `UPDATE ... USING TTL`, `ALTER TABLE ... WITH default_time_to_live` và `TTL(column)`.
-3. Dự đoán chính xác thời hạn của **những cột được ghi lại** so với **những cột không được đụng tới**.
-4. Hiểu vì sao một hàng có thể chỉ còn một phần giá trị, và vì sao TTL tạo tombstone ảnh hưởng đến hiệu năng đọc.
-5. Đặt TTL từ Spring Data Cassandra hoặc Java Driver mà không nhầm nó với consistency level, paging hoặc chính sách dọn dữ liệu.
-6. Xây dựng kiểm thử và quy trình vận hành phù hợp với replication, read repair/repair, compaction và yêu cầu lưu giữ dữ liệu.
+1. Distinguish TTL applied to **column/cell values** from the **table's** `default_time_to_live`.
+2. Write and read CQL statements `INSERT ... USING TTL`, `UPDATE ... USING TTL`, `ALTER TABLE ... WITH default_time_to_live`, and `TTL(column)`.
+3. Accurately predict the expiration of **re-written columns** compared to **untouched columns**.
+4. Understand why a row may end up with only partial values left, and why TTL creates tombstones that affect read performance.
+5. Set TTL from Spring Data Cassandra or the Java Driver without confusing it with consistency level, paging, or data cleanup policies.
+6. Build tests and operational workflows aligned with replication, read repair/repair, compaction, and data retention requirements.
 
-**Giới hạn cần nhớ:** Cassandra là hệ cơ sở dữ liệu phân tán. TTL không cung cấp transaction đa hàng, không bảo đảm xóa sạch ngay mọi bản sao/snapshot và không thay thế thiết kế bảng theo truy vấn.
+**Limitation to remember:** Cassandra is a distributed database. TTL does not provide multi-row transactions, does not guarantee immediate erasure across all replicas/snapshots, and does not replace query-driven table design.
 
-## 2. Nắm đúng ba khái niệm: cell TTL, table default TTL và tombstone
+## 2. Getting Three Concepts Right: Cell TTL, Table Default TTL, and Tombstone
 
-### 2.1. TTL thực chất gắn với giá trị được ghi
+### 2.1. TTL Is Actually Attached to Written Values
 
-Hãy xem một hàng có primary key và hai cột dữ liệu:
+Consider a row with a primary key and two data columns:
 
 ```text
 PRIMARY KEY = (account_id, notification_id)
 
-title       = "Đơn hàng đã giao"   (TTL còn 1 giờ)
-seen_at     = 2026-11-25 10:00Z    (TTL còn 2 giờ)
+title       = "Order delivered"      (1 hour TTL remaining)
+seen_at     = 2026-11-25 10:00Z      (2 hours TTL remaining)
 ```
 
-Mặc dù hai cột cùng một hàng, chúng có thể có **thời điểm hết hạn khác nhau** nếu được ghi ở những thời điểm hoặc statement khác nhau.
+Although both columns are in the same row, they can have **different expiration times** if they were written at different times or in different statements.
 
-| Thành phần | Có TTL theo cách ghi thông thường? | Ý nghĩa |
+| Component | Does it have TTL under normal writes? | Meaning |
 | --- | --- | --- |
-| Partition key | Không được đặt TTL như một cell dữ liệu thường. | Định danh partition/đường routing. |
-| Clustering columns | Không được đặt TTL như một cell dữ liệu thường. | Định danh và sắp thứ tự hàng trong partition. |
-| Cột thường (`title`, `body`, `seen_at`) | Có. | Mỗi giá trị được ghi có thể hết hạn theo TTL hiệu lực. |
-| Cột không được đưa vào câu ghi | Không bị statement đó tự động thay đổi TTL. | Vẫn giữ TTL và dữ liệu trước đó, trừ khi có mutation khác. |
-| Giá trị đã bị xóa bằng `DELETE` hoặc `SET column = null` | Được đánh dấu xóa theo cơ chế tombstone. | Không đồng nghĩa với “đặt TTL bằng 0”. |
+| Partition key | Not assigned a TTL like a regular data cell. | Identifies the partition/routing path. |
+| Clustering columns | Not assigned a TTL like a regular data cell. | Identifies and orders rows within a partition. |
+| Regular columns (`title`, `body`, `seen_at`) | Yes. | Each written value can expire according to its effective TTL. |
+| Columns omitted from a write statement | Not automatically altered in TTL by that statement. | Keep their previous TTL and data unless changed by another mutation. |
+| Values deleted via `DELETE` or `SET column = null` | Marked as deleted using the tombstone mechanism. | Not equivalent to "setting TTL to 0". |
 
-Nói “TTL của hàng” đôi khi tiện trong giao tiếp, nhưng để debug chính xác cần hiểu TTL được gắn vào **các giá trị được ghi**. Khi tất cả dữ liệu còn có ý nghĩa sống của hàng đã hết hạn, hàng có thể không còn xuất hiện trong kết quả `SELECT`, dù primary key là thành phần định danh của dữ liệu đã từng tồn tại.
+Saying "row TTL" is sometimes convenient in conversation, but for accurate debugging you must understand that TTL is attached to **written values**. When all live data carrying meaning in a row has expired, the row may no longer appear in `SELECT` results, even though the primary key identified data that once existed.
 
-### 2.2. default_time_to_live là mặc định tại thời điểm ghi
+### 2.2. `default_time_to_live` Is a Write-Time Default
 
-Thuộc tính bảng `default_time_to_live` quy định TTL mặc định, tính bằng **giây**, cho các giá trị mới được ghi khi không có TTL tường minh phù hợp trong statement.
+The table property `default_time_to_live` specifies the default TTL, in **seconds**, for newly written values when no matching explicit TTL is provided in the statement.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE learning.notifications_by_account_day (
@@ -76,33 +76,33 @@ CREATE TABLE learning.notifications_by_account_day (
 AND default_time_to_live = 604800;
 ```
 
-`604800` giây tương đương **7 ngày**. Nếu thực hiện `INSERT` không có `USING TTL`, các cột dữ liệu được ghi sẽ nhận TTL mặc định 7 ngày.
+`604800` seconds equals **7 days**. If you execute an `INSERT` without `USING TTL`, the written data columns receive the default TTL of 7 days.
 
-Điều này **không** có nghĩa database cứ đúng nửa đêm là xóa cả partition, hay khi sửa thuộc tính bảng thì mọi giá trị lịch sử tự động được thiết lập lại TTL.
+This does **not** mean the database wipes the entire partition at midnight, nor that changing the table property automatically resets the TTL of all historical values.
 
-### 2.3. Tombstone là dấu hiệu xóa logic, không phải hàng rác vô nghĩa
+### 2.3. Tombstones Are Logical Deletion Markers, Not Meaningless Junk Rows
 
-Khi dữ liệu hết TTL, Cassandra phải bảo đảm replica còn giữ bản cũ không khiến dữ liệu xuất hiện trở lại sau một lần đồng bộ. Vì vậy, dữ liệu hết hạn đi vào vòng đời **tombstone/xóa logic** và chỉ được dọn vật lý khi đủ điều kiện.
+When data expires via TTL, Cassandra must ensure that a replica still holding an older copy does not cause the data to reappear after synchronization. Therefore, expired data enters a **tombstone/logical deletion** lifecycle and is only physically purged when eligible.
 
 ```mermaid
 flowchart LR
-    A["Ghi giá trị cột<br/>TTL = 3600 giây"] --> B["Trong hạn TTL<br/>SELECT thấy giá trị"]
-    B --> C["Đến hạn hết TTL"]
-    C --> D["Giá trị không còn sống<br/>tombstone logic"]
-    D --> E["Đủ điều kiện purging<br/>gc_grace + an toàn replica"]
-    E --> F["Compaction có thể<br/>loại dữ liệu vật lý"]
+    A["Write column value<br/>TTL = 3600 seconds"] --> B["Within TTL<br/>SELECT returns value"]
+    B --> C["TTL expires"]
+    C --> D["Value no longer live<br/>logical tombstone"]
+    D --> E["Eligible for purging<br/>gc_grace + replica safety"]
+    E --> F["Compaction can<br/>physically remove data"]
 ```
 
-**Cột hết hạn không còn được trả về như dữ liệu còn sống**, nhưng bytes trên đĩa, tombstone và bản sao/backup có thể còn tồn tại sau đó. Không nên dùng TTL như lời hứa “xóa vật lý hoàn toàn đúng giây”.
+**Expired columns are no longer returned as live data**, but bytes on disk, tombstones, and copies/backups may still exist afterward. Do not treat TTL as a promise of "complete physical deletion down to the exact second".
 
-## 3. Chuẩn bị bảng CQL theo truy vấn
+## 3. Preparing Query-Driven CQL Tables
 
-Để thực hành, dùng mô hình **đọc thông báo của một account theo ngày**, không quét toàn bộ thông báo trong cluster.
+For practice, let's use a model that **reads notifications for a single account by day**, rather than scanning all notifications across the cluster.
 
-### 3.1. Keyspace cho môi trường học một node
+### 3.1. Keyspace for a Single-Node Learning Environment
 
 ```sql
--- Ví dụ một node tại data center dc1; RF=1 chỉ dành cho lab.
+-- Example single node in data center dc1; RF=1 is for lab use only.
 CREATE KEYSPACE IF NOT EXISTS learning
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -110,9 +110,9 @@ WITH replication = {
 };
 ```
 
-Với cluster production RF=3 hoặc nhiều DC, cần cấu hình replication theo topology thực tế. Chỉ thay TTL không tăng RF, không tự chọn consistency level và không làm một keyspace RF=1 chịu được lỗi mất node.
+For production clusters with RF=3 or multiple DCs, configure replication according to the actual topology. Changing TTL alone does not increase RF, does not select a consistency level, and does not make an RF=1 keyspace fault-tolerant against node loss.
 
-### 3.2. Bảng có default TTL 7 ngày
+### 3.2. Table with a 7-Day Default TTL
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.notifications_by_account_day (
@@ -135,20 +135,20 @@ CREATE TABLE IF NOT EXISTS learning.notifications_by_account_day (
 AND default_time_to_live = 604800;
 ```
 
-Mô hình khóa:
+Key model:
 
-| Cột | Vai trò | Vì sao cần? |
+| Column | Role | Why is it needed? |
 | --- | --- | --- |
-| `account_id` | Thành phần partition key | Chỉ đọc dữ liệu của account đã xác định. |
-| `notification_day` | Thành phần partition key | Chia dữ liệu theo bucket ngày, tránh một partition lịch sử vô hạn. |
-| `sent_at` | Clustering column thứ nhất, giảm dần | Hiển thị thông báo mới trước, phục vụ range theo thời gian. |
-| `notification_id` | Clustering column thứ hai | Phân biệt thông báo có cùng timestamp mili giây. |
-| `title`, `body` | Cột thường | Có TTL theo từng lần ghi. |
-| `seen_at` | Cột thường, nullable | Có thể được ghi và hết hạn ở thời điểm riêng. |
+| `account_id` | Partition key component | Reads only data for a specific account. |
+| `notification_day` | Partition key component | Buckets data by day, avoiding an unbounded historical partition. |
+| `sent_at` | First clustering column, descending | Displays newest notifications first and supports time-range queries. |
+| `notification_id` | Second clustering column | Distinguishes notifications sharing the same millisecond timestamp. |
+| `title`, `body` | Regular columns | Have TTL per write. |
+| `seen_at` | Regular column, nullable | Can be written and expire at a separate time. |
 
-**Điểm then chốt:** TTL không làm thay đổi primary key. Sau khi hết hạn, truy vấn theo `(account_id, notification_day)` vẫn đi đến partition tương ứng và có thể phải xử lý tombstones.
+**Key takeaway:** TTL does not alter the primary key. After expiration, querying by `(account_id, notification_day)` still routes to the corresponding partition and may have to process tombstones.
 
-### 3.3. Dữ liệu mẫu
+### 3.3. Sample Data
 
 ```sql
 INSERT INTO learning.notifications_by_account_day (
@@ -159,14 +159,14 @@ INSERT INTO learning.notifications_by_account_day (
     '2026-11-25',
     '2026-11-25T09:00:00.000Z',
     bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb,
-    'Đơn hàng đã giao',
-    'Đơn hàng 123 đã hoàn tất'
+    'Order delivered',
+    'Order 123 has been completed'
 );
 ```
 
-Không có `USING TTL` trong câu này, vì vậy `title` và `body` sử dụng **default TTL 604800 giây** tại thời điểm ghi. `seen_at` không được ghi nên giá trị của nó chưa có; đừng gán nhầm rằng một giá trị `null` chưa tồn tại có TTL 7 ngày.
+There is no `USING TTL` in this statement, so `title` and `body` use the **default TTL of 604800 seconds** at write time. `seen_at` is not written so its value does not exist yet; do not mistakenly assume that a non-existent `null` value has a 7-day TTL.
 
-Câu đọc:
+Read query:
 
 ```sql
 SELECT sent_at, notification_id, title, body, seen_at
@@ -176,13 +176,13 @@ WHERE account_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
 LIMIT 50;
 ```
 
-Lưu ý `notification_day` là ngày được ứng dụng tính theo quy tắc nghiệp vụ; nó không tự động quyết định hạn hết TTL của các cột.
+Note that `notification_day` is a date computed by the application according to business rules; it does not automatically determine the TTL expiration of columns.
 
-## 4. TTL cấp statement với INSERT USING TTL
+## 4. Statement-Level TTL with `INSERT USING TTL`
 
-### 4.1. Chỉ định thời hạn cho giá trị đang ghi
+### 4.1. Specifying a Lifespan for Written Values
 
-Thêm một thông báo chỉ cần tồn tại **1 giờ**:
+Add a notification that only needs to live for **1 hour**:
 
 ```sql
 INSERT INTO learning.notifications_by_account_day (
@@ -193,40 +193,40 @@ INSERT INTO learning.notifications_by_account_day (
     '2026-11-25',
     '2026-11-25T10:00:00.000Z',
     cccccccc-cccc-cccc-cccc-cccccccccccc,
-    'Mã giảm giá',
-    'Ưu đãi sắp hết hạn'
+    'Discount code',
+    'Offer expiring soon'
 ) USING TTL 3600;
 ```
 
-`USING TTL 3600` gắn TTL **3600 giây** với các giá trị cột được ghi trong statement, thay vì dùng mặc định 7 ngày của bảng. Nó không biến partition key thành một cột có TTL tùy ý.
+`USING TTL 3600` attaches a **3600-second** TTL to the column values written in the statement, instead of using the table's 7-day default. It does not turn the partition key into a column with an arbitrary TTL.
 
-Giá trị `3600` là **thời gian sống tương đối**, không phải Unix timestamp hay số mili giây. Không truyền `Duration.toMillis()` vào CQL `TTL` nếu yêu cầu là giây.
+The value `3600` is a **relative lifespan**, not a Unix timestamp or milliseconds. Do not pass `Duration.toMillis()` into CQL `TTL` when seconds are required.
 
-### 4.2. So sánh hai hàng của cùng partition
+### 4.2. Comparing Two Rows in the Same Partition
 
-| Hàng | Cách ghi | TTL hiệu lực lúc ghi |
+| Row | Write method | Effective TTL at write time |
 | --- | --- | --- |
-| Thông báo lúc 09:00 | `INSERT` không ghi `USING TTL` | Bảng mặc định 604800 giây. |
-| Thông báo lúc 10:00 | `INSERT ... USING TTL 3600` | 3600 giây cho các giá trị được ghi. |
+| 09:00 notification | `INSERT` without `USING TTL` | Table default 604800 seconds. |
+| 10:00 notification | `INSERT ... USING TTL 3600` | 3600 seconds for the written values. |
 
-Hai hàng cùng partition nhưng **không nhất thiết hết hạn cùng lúc**.
+Two rows in the same partition **do not necessarily expire at the same time**.
 
-Nếu nghiệp vụ nói “giữ mọi thông báo đến hết ngày thứ bảy theo múi giờ Việt Nam”, chỉ đặt `604800` cho từng lần ghi **chưa thực hiện đúng** ý đó: thông báo ghi lúc 08:00 và 22:00 sẽ hết hạn ở hai mốc khác nhau. Bạn phải tính chính sách hạn từ mốc lịch mong muốn rồi xác định TTL còn lại hoặc thiết kế quy trình giữ dữ liệu phù hợp.
+If the business rule says "keep all notifications until the end of Saturday in Vietnam time", simply setting `604800` on each write **does not fulfill** that requirement: notifications written at 08:00 and 22:00 will expire at two different times. You must calculate the expiration policy from the desired calendar deadline to determine the remaining TTL, or design an appropriate retention workflow.
 
-### 4.3. TTL của một câu ghi không phải TTL toàn partition
+### 4.3. A Write Statement's TTL Is Not a Partition-Wide TTL
 
-Ngay cả khi `INSERT` có nhiều cột, TTL tác động lên **những giá trị được ghi trong statement ấy**. Nó không:
+Even when an `INSERT` contains multiple columns, the TTL affects **the values written in that statement**. It does not:
 
-- Áp dụng tự động lên mọi hàng khác trong cùng partition.
-- Gia hạn các cột không được ghi lại của một hàng đã có.
-- Đổi thời hạn của dữ liệu nằm trong bảng khác.
-- Xóa vật lý ngay khi ứng dụng kiểm tra hết hạn.
+- Automatically apply to all other rows in the same partition.
+- Extend unwritten columns of an existing row.
+- Change the expiration of data stored in other tables.
+- Physically delete data immediately when the application checks for expiration.
 
-Nếu phần nội dung có giá trị lưu giữ khác nhau, hãy cân nhắc tách sang bảng khác thay vì liên tục ghi đè TTL từng cột trong cùng entity.
+If parts of the content have different retention values, consider splitting them into separate tables rather than repeatedly overwriting per-column TTLs within the same entity.
 
-## 5. UPDATE USING TTL: chỉ những cột được cập nhật nhận TTL mới
+## 5. `UPDATE USING TTL`: Only Updated Columns Receive the New TTL
 
-Giả sử thông báo lúc 10:00 có `title` và `body` với TTL 1 giờ. Người dùng mở thông báo và ứng dụng muốn ghi `seen_at` với thời hạn **2 giờ**:
+Suppose the 10:00 notification has `title` and `body` with a 1-hour TTL. The user opens the notification and the application wants to write `seen_at` with a **2-hour** lifespan:
 
 ```sql
 UPDATE learning.notifications_by_account_day
@@ -238,151 +238,151 @@ WHERE account_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
   AND notification_id = cccccccc-cccc-cccc-cccc-cccccccccccc;
 ```
 
-**Kết quả kỳ vọng về ngữ nghĩa:**
+**Expected semantic outcome:**
 
-- `seen_at` nhận TTL **7200 giây** từ lần ghi mới.
-- `title` vẫn giữ TTL **3600 giây tính từ lần ghi title gần nhất**.
-- `body` vẫn giữ TTL **3600 giây tính từ lần ghi body gần nhất**.
-- Các thành phần primary key vẫn xác định cùng một hàng.
+- `seen_at` receives a TTL of **7200 seconds** from the new write.
+- `title` keeps its TTL of **3600 seconds from the most recent `title` write**.
+- `body` keeps its TTL of **3600 seconds from the most recent `body` write**.
+- The primary key components still identify the same row.
 
 ```mermaid
 flowchart TD
-    A["INSERT title, body<br/>TTL 3600"] --> B["title và body đang sống"]
+    A["INSERT title, body<br/>TTL 3600"] --> B["title and body are live"]
     B --> C["UPDATE seen_at<br/>TTL 7200"]
-    C --> D["seen_at có hạn mới"]
-    C --> E["title/body giữ hạn cũ"]
-    E --> F["Sau 1 giờ: title/body có thể hết hạn"]
-    D --> G["Sau 2 giờ từ UPDATE: seen_at hết hạn"]
+    C --> D["seen_at gets new expiration"]
+    C --> E["title/body keep old expiration"]
+    E --> F["After 1 hour: title/body may expire"]
+    D --> G["After 2 hours from UPDATE: seen_at expires"]
 ```
 
-Vì vậy, **một row có thể tạm thời chỉ còn `seen_at` mà không còn `title`/`body`**. Nếu UI mặc định mọi notification đang tồn tại đều phải có `title`, đây là hành vi sai với hợp đồng nghiệp vụ dù CQL hoàn toàn hợp lệ.
+Consequently, **a row may temporarily have only `seen_at` without `title`/`body`**. If the UI assumes every existing notification must have a `title`, this violates the business contract even though the CQL is completely valid.
 
-### 5.1. Ghi lại cùng cột làm thay đổi TTL của cột đó
+### 5.1. Rewriting the Same Column Changes That Column's TTL
 
-Ví dụ viết lại `title`:
+Example rewriting `title`:
 
 ```sql
 UPDATE learning.notifications_by_account_day
 USING TTL 1800
-SET title = 'Ưu đãi được gia hạn'
+SET title = 'Offer extended'
 WHERE account_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
   AND notification_day = '2026-11-25'
   AND sent_at = '2026-11-25T10:00:00.000Z'
   AND notification_id = cccccccc-cccc-cccc-cccc-cccccccccccc;
 ```
 
-Ở đây, giá trị `title` mới sẽ có TTL 1800 giây (nếu mutation được chọn là giá trị thắng theo quy tắc Cassandra). `body` và `seen_at` **không được gia hạn**.
+Here, the new `title` value will have a TTL of 1800 seconds (assuming the mutation wins under Cassandra's conflict resolution rules). `body` and `seen_at` **are not extended**.
 
-Nếu business muốn một notification được gia hạn **toàn bộ** mỗi khi người dùng xem, phải thiết kế một thao tác ghi có chủ đích cho các giá trị cần gia hạn, hoặc đổi mô hình dữ liệu. Ghi lại từng cột trong nhiều request có thể gây trạng thái TTL không đồng nhất và tăng số mutation/tombstone.
+If the business requires an **entire** notification to be extended whenever a user views it, you must design an intentional write operation covering all values to be extended, or change the data model. Rewriting individual columns across multiple requests can cause inconsistent TTL states and increase mutations/tombstones.
 
-### 5.2. Ghi không có USING TTL khi bảng có default TTL
+### 5.2. Writing Without `USING TTL` When the Table Has a Default TTL
 
-Với bảng có `default_time_to_live = 604800`, câu:
+On a table with `default_time_to_live = 604800`, the statement:
 
 ```sql
 UPDATE learning.notifications_by_account_day
-SET body = 'Nội dung cập nhật'
+SET body = 'Updated content'
 WHERE account_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
   AND notification_day = '2026-11-25'
   AND sent_at = '2026-11-25T10:00:00.000Z'
   AND notification_id = cccccccc-cccc-cccc-cccc-cccccccccccc;
 ```
 
-sử dụng **TTL mặc định 7 ngày cho giá trị `body` vừa ghi**, vì statement này không đặt TTL tường minh. Nó **không tự kéo dài** TTL của `title` hay `seen_at`.
+uses the **default 7-day TTL for the newly written `body` value**, because this statement specifies no explicit TTL. It **does not automatically extend** the TTL of `title` or `seen_at`.
 
-Một lần ghi mới có thể làm một cột sống lâu hơn cả các cột khác trong cùng hàng. Đó là lý do khi dữ liệu có vòng đời chung, cần review **mọi write path**, gồm repository, template, job backfill và CQL trực tiếp.
+A new write can make one column outlive all other columns in the same row. That is why when data shares a common lifecycle, you must review **every write path**, including repositories, templates, backfill jobs, and direct CQL.
 
-## 6. default_time_to_live: mặc định của bảng, không phải hạn xóa toàn bộ một lần
+## 6. `default_time_to_live`: Table Default, Not a One-Time Bulk Purge
 
-### 6.1. Tạo bảng có hoặc không có default TTL
+### 6.1. Creating Tables With or Without a Default TTL
 
-Hai thiết lập thường gặp:
+Two common configurations:
 
 ```sql
--- Mặc định có thời hạn: 7 ngày.
+-- Default with expiration: 7 days.
 CREATE TABLE IF NOT EXISTS learning.retained_messages (
     message_id uuid PRIMARY KEY,
     content text
 ) WITH default_time_to_live = 604800;
 
--- Mặc định KHÔNG đặt TTL.
+-- Default WITHOUT TTL.
 CREATE TABLE IF NOT EXISTS learning.permanent_messages (
     message_id uuid PRIMARY KEY,
     content text
 ) WITH default_time_to_live = 0;
 ```
 
-`default_time_to_live = 0` nghĩa là **không có TTL mặc định**. Nó không cấm application dùng `INSERT ... USING TTL` cho những giá trị cần hết hạn.
+`default_time_to_live = 0` means **no default TTL**. It does not prevent the application from using `INSERT ... USING TTL` for values that need to expire.
 
-Giá trị mặc định của thuộc tính khi không khai báo thường là `0`; đặt rõ trong bài học giúp dễ phân biệt với ví dụ bảng thời hạn 7 ngày.
+The property's default value when omitted is normally `0`; declaring it explicitly in the lesson makes it easy to contrast with the 7-day retention table example.
 
-### 6.2. Thay đổi default TTL bằng ALTER TABLE
+### 6.2. Changing Default TTL with `ALTER TABLE`
 
-Giả sử chính sách mới đổi từ 7 ngày xuống 3 ngày:
+Suppose the new policy changes from 7 days down to 3 days:
 
 ```sql
 ALTER TABLE learning.notifications_by_account_day
 WITH default_time_to_live = 259200;
 ```
 
-`259200` giây là **3 ngày**. Đây là thay đổi **chính sách mặc định cho các lần ghi tiếp theo**; không nên giả định mọi cell đã ghi trước đó đều được backfill TTL mới hoặc được gia hạn/xóa lại đồng loạt.
+`259200` seconds is **3 days**. This changes the **default policy for subsequent writes**; do not assume all previously written cells are automatically backfilled with the new TTL or collectively renewed/deleted.
 
-| Tình huống | TTL kỳ vọng |
+| Scenario | Expected TTL |
 | --- | --- |
-| Cell ghi trước khi đổi bảng, đã có TTL 7 ngày | Giữ thời hạn gắn với giá trị cũ cho tới khi bị cập nhật/ghi đè hoặc hết hạn. |
-| Cell mới ghi sau khi đổi bảng, statement không có `USING TTL` | Dùng mặc định 3 ngày. |
-| Cell mới ghi sau khi đổi bảng, statement có `USING TTL 600` | Dùng TTL tường minh 600 giây. |
-| Cell không được ghi trong lần UPDATE mới | Không đổi TTL chỉ vì UPDATE của một cột khác. |
+| Cell written before table change, already had 7-day TTL | Retains the expiration attached to the old value until updated/overwritten or expired. |
+| New cell written after table change, statement without `USING TTL` | Uses the new 3-day default. |
+| New cell written after table change, statement with `USING TTL 600` | Uses the explicit 600-second TTL. |
+| Cell not written during a new UPDATE | Does not change TTL just because another column was updated. |
 
-**Đổi `default_time_to_live` không phải một migration retention trên dữ liệu lịch sử.** Nếu có yêu cầu xóa/hết hạn dữ liệu cũ theo chính sách mới, cần kế hoạch riêng, đo tải ghi/tombstone, kiểm tra replica/repair và phương án rollback.
+**Changing `default_time_to_live` is not a retention migration on historical data.** If you need to delete/expire old data according to the new policy, you need a separate plan, write/tombstone load measurement, replica/repair checks, and a rollback strategy.
 
-### 6.3. Cách kiểm tra thuộc tính bảng
+### 6.3. How to Inspect Table Properties
 
-Trong `cqlsh`:
+In `cqlsh`:
 
 ```text
 DESCRIBE TABLE learning.notifications_by_account_day;
 ```
 
-Tìm thuộc tính `default_time_to_live` trong DDL được in ra. Khi dùng một công cụ khác, có thể tra metadata schema của cluster qua driver. Không suy luận default TTL từ Java annotation nếu bảng đang được quản lý ngoài ứng dụng.
+Look for the `default_time_to_live` property in the printed DDL. When using another tool, you can inspect the cluster schema metadata via the driver. Do not infer default TTL from Java annotations if the table is managed outside the application.
 
-## 7. TTL tường minh so với table default: quy tắc ưu tiên
+## 7. Explicit TTL vs. Table Default: Precedence Rules
 
-Có ba trường hợp cần nhớ:
+There are three cases to remember:
 
-| Thiết lập bảng | Statement ghi | TTL hiệu lực thông thường |
+| Table Setting | Write Statement | Typical Effective TTL |
 | --- | --- | --- |
-| `default_time_to_live = 0` | Không `USING TTL` | Không có TTL; giá trị có thể tồn tại cho đến khi mutation khác thay thế/xóa. |
-| `default_time_to_live = 604800` | Không `USING TTL` | Mặc định 604800 giây trên giá trị mới được ghi. |
-| `default_time_to_live = 604800` | `USING TTL 3600` | TTL tường minh 3600 giây cho các giá trị trong statement. |
-| `default_time_to_live = 0` | `USING TTL 3600` | TTL tường minh 3600 giây. |
-| `default_time_to_live = 604800` | `USING TTL 0` | Ghi không có hạn hết TTL theo cách diễn giải TTL=0 của CQL; cần xác minh trên phiên bản đang chạy. |
+| `default_time_to_live = 0` | No `USING TTL` | No TTL; value can persist until another mutation replaces/deletes it. |
+| `default_time_to_live = 604800` | No `USING TTL` | Default 604800 seconds on newly written values. |
+| `default_time_to_live = 604800` | `USING TTL 3600` | Explicit 3600-second TTL for values in the statement. |
+| `default_time_to_live = 0` | `USING TTL 3600` | Explicit 3600-second TTL. |
+| `default_time_to_live = 604800` | `USING TTL 0` | Writes without TTL expiration under CQL's TTL=0 interpretation; verify on your running version. |
 
-`USING TTL 0` là cách thể hiện **không áp dụng TTL** cho những giá trị được viết trong statement trên các phiên bản CQL hỗ trợ semantics này, khác với việc **không ghi `USING TTL`** khi bảng có default TTL.
+`USING TTL 0` expresses **applying no TTL** to the values written in the statement on CQL versions supporting this semantics, unlike **omitting `USING TTL`** when the table has a default TTL.
 
-Ví dụ cần kiểm chứng trong lab:
+Example to verify in the lab:
 
 ```sql
 INSERT INTO learning.retained_messages
 (message_id, content)
 VALUES (
     11111111-1111-1111-1111-111111111111,
-    'Giữ theo ngoại lệ'
+    'Keep as exception'
 ) USING TTL 0;
 ```
 
-Dùng `TTL(content)` để đối chiếu, **không đoán** từ tên option. Một số tổ hợp phiên bản, giới hạn cấu hình và cách triển khai hệ thống có thể cần kiểm tra đặc biệt; hãy xác nhận hành vi trên bản Cassandra/driver của dự án trước khi dùng TTL=0 làm cơ chế lưu giữ lâu dài trong một bảng mặc định có hạn.
+Use `TTL(content)` to verify, **do not guess** from the option name. Certain version combinations, configuration limits, and system setups may require special checks; confirm the behavior on your project's Cassandra/driver version before relying on TTL=0 as a long-term retention mechanism in a table with a default expiration.
 
-**Khuyến nghị mô hình:** Nếu nhiều giá trị phải sống vĩnh viễn trong khi phần lớn còn lại có TTL, một bảng riêng với `default_time_to_live = 0` thường rõ ràng và dễ kiểm soát hơn nhiều ngoại lệ TTL=0 trong cùng bảng.
+**Modeling recommendation:** If many values must live permanently while most others have a TTL, a separate table with `default_time_to_live = 0` is usually clearer and easier to control than mixing many TTL=0 exceptions in the same table.
 
-## 8. Đọc TTL còn lại với TTL(column) và WRITETIME(column)
+## 8. Reading Remaining TTL with `TTL(column)` and `WRITETIME(column)`
 
-Cassandra cho phép truy vấn thông tin gắn với giá trị cột:
+Cassandra allows querying metadata attached to column values:
 
-- `TTL(column)`: thời gian sống **còn lại**, tính bằng giây, đối với giá trị có TTL đang có hiệu lực.
-- `WRITETIME(column)`: write timestamp của giá trị cột, thường tính bằng **microseconds** ở mức CQL write time.
+- `TTL(column)`: the **remaining** lifespan, in seconds, for a value with an active TTL.
+- `WRITETIME(column)`: the write timestamp of the column value, typically in **microseconds** at the CQL write-time level.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT
@@ -400,39 +400,39 @@ WHERE account_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
 LIMIT 20;
 ```
 
-### Kết quả phải được diễn giải thế nào?
+### How Should the Results Be Interpreted?
 
-- TTL hiển thị **giảm theo thời gian**; nó không phải số giây ban đầu đã cấu hình.
-- Với cột có giá trị nhưng **không có TTL**, `TTL(column)` thường trả `null`, không phải một số vô hạn.
-- Với cột **chưa có giá trị** hoặc đã hết hạn, phép đọc cũng có thể trả `null`/không có hàng. Vì vậy không dùng riêng `TTL(column) IS NULL` để phân biệt ba tình huống “vắng mặt”, “không hết hạn” và “đã hết hạn”.
-- `WRITETIME` giúp debug mutation timestamp nhưng **không phải** thời gian hết hạn tuyệt đối; khi cần hợp đồng retention, phải biết cả TTL và thời gian ghi.
-- Không dùng `TTL()` hay `WRITETIME()` trên các cột primary key để coi chúng là cell thường.
-- Không dùng các hàm này như query predicate trên mọi cột để quét dữ liệu; chúng chủ yếu là công cụ quan sát/debug giá trị được đọc.
+- The displayed TTL **decreases over time**; it is not the originally configured number of seconds.
+- For a column that has a value **without a TTL**, `TTL(column)` typically returns `null`, not an infinite number.
+- For a column that **has no value yet** or has expired, the read may also return `null`/no row. Therefore, do not use `TTL(column) IS NULL` alone to distinguish among "absent", "non-expiring", and "expired".
+- `WRITETIME` helps debug mutation timestamps, but it **is not** an absolute expiration time; for retention contracts, you must know both the TTL and the write time.
+- Do not call `TTL()` or `WRITETIME()` on primary key columns as if they were regular cells.
+- Do not use these functions as query predicates across all columns to scan data; they are primarily observation/debugging tools for read values.
 
-### Minh họa timeline
+### Timeline Illustration
 
-Giả sử không có mutation khác, tại các mốc tương đối:
+Assuming no other mutations, at relative milestones:
 
-| Thời điểm | title | body | seen_at |
+| Time | `title` | `body` | `seen_at` |
 | --- | --- | --- | --- |
-| `t0`: INSERT 1h | TTL ~3600 | TTL ~3600 | Chưa có giá trị |
-| `t0 + 15 phút`: UPDATE seen_at 2h | TTL ~2700 | TTL ~2700 | TTL ~7200 |
-| `t0 + 60 phút` | Có thể đã hết hạn | Có thể đã hết hạn | Còn ~4500 giây |
-| `t0 + 135 phút` | Đã hết hạn | Đã hết hạn | Đến gần hạn |
-| Sau khi tất cả dữ liệu sống đã hết hạn | Không thấy giá trị | Không thấy giá trị | Không thấy giá trị |
+| `t0`: INSERT 1h | TTL ~3600 | TTL ~3600 | No value yet |
+| `t0 + 15 min`: UPDATE `seen_at` 2h | TTL ~2700 | TTL ~2700 | TTL ~7200 |
+| `t0 + 60 min` | May have expired | May have expired | ~4500 seconds left |
+| `t0 + 135 min` | Expired | Expired | Approaching expiration |
+| After all live data expires | Value not visible | Value not visible | Value not visible |
 
-Đây là **mô hình tính toán tương đối**: kết quả thực tế phụ thuộc thời điểm ghi, granularity giây, đồng hồ node, độ trễ và các mutation khác. Dùng lab với TTL ngắn để quan sát, không dùng một bảng chụp ví dụ như tiêu chuẩn thời gian tuyệt đối.
+This is a **relative calculation model**: actual results depend on write timing, second-level granularity, node clocks, latency, and other mutations. Use a lab with short TTLs to observe behavior, rather than treating an illustrative table as an absolute timing standard.
 
-## 9. TTL không giống “ngày hết hạn” của nghiệp vụ
+## 9. TTL Is Not the Same as a Business "Expiration Date"
 
-### 9.1. TTL tương đối, expiresAt là tuyệt đối
+### 9.1. TTL Is Relative, `expiresAt` Is Absolute
 
-Hai chính sách này khác nhau:
+These two policies are different:
 
-- **“Mỗi thông báo sống 7 ngày kể từ lúc được ghi”**: dùng TTL 604800 trên lần ghi.
-- **“Mọi thông báo của chiến dịch hết hạn đúng 00:00 ngày 01/12 theo giờ Việt Nam”**: phải tính thời gian còn lại cho từng lần ghi hoặc có chính sách khác để chặn đọc từ một `expiresAt` tuyệt đối.
+- **"Each notification lives 7 days from when it was written"**: use TTL 604800 on write.
+- **"All campaign notifications expire at exactly 00:00 on Dec 1 Vietnam time"**: you must compute the remaining time on each write or enforce an additional policy to block reads past an absolute `expiresAt`.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.time.Duration;
@@ -450,46 +450,46 @@ Instant expiresAt = LocalDate.of(2026, 12, 1)
 long remainingSeconds = Duration.between(now, expiresAt).getSeconds();
 
 if (remainingSeconds <= 0) {
-    throw new IllegalStateException("Không ghi giá trị đã hết hạn");
+    throw new IllegalStateException("Do not write already-expired value");
 }
 
 int ttlSeconds = Math.toIntExact(remainingSeconds);
 ```
 
-Trong hệ thống thật, code nên lấy thời gian từ clock được inject để test và **không mặc định ép tròn** nếu có yêu cầu thời điểm hết hạn rất chính xác. TTL CQL tính bằng giây; khi chuyển từ hạn tuyệt đối sang giây phải quy định xử lý phần lẻ.
+In real systems, code should obtain the current time from an injected clock for testing and **avoid arbitrary rounding** if strict expiration timing is required. CQL TTL is measured in seconds; when converting an absolute deadline to seconds, define how fractional seconds are handled.
 
-### 9.2. Backfill có thể làm sai hạn nếu dùng TTL cố định
+### 9.2. Backfills Can Skew Expiration If a Fixed TTL Is Used
 
-Giả sử job ngày 01/12 nhập lại một sự kiện vốn xảy ra ngày 01/11 với chính sách “giữ 30 ngày kể từ **thời điểm sự kiện**”. Nếu job chỉ `INSERT USING TTL 2592000`, dữ liệu có thể sống thêm 30 ngày từ **lần ghi backfill**, sai ý nghĩa nghiệp vụ.
+Suppose a job on Dec 1 re-imports an event that originally occurred on Nov 1 with a policy of "retain 30 days from the **event time**". If the job simply runs `INSERT USING TTL 2592000`, the data could live for another 30 days from the **backfill write**, violating the business intent.
 
-Một quy trình đúng phải:
+A proper workflow must:
 
-1. Xác định nguồn chân lý của mốc hết hạn (`event_at`, `created_at` hay `retention_deadline`).
-2. Tính TTL còn lại tại lúc backfill.
-3. Bỏ qua hoặc xử lý riêng dữ liệu đã hết hạn.
-4. Kiểm tra giới hạn TTL/độ phân giải giây.
-5. Đối soát các dòng đã ghi với `TTL(column)` hoặc cột deadline nghiệp vụ.
+1. Identify the source of truth for the expiration baseline (`event_at`, `created_at`, or `retention_deadline`).
+2. Calculate the remaining TTL at backfill time.
+3. Skip or handle already-expired data separately.
+4. Validate TTL limits/second granularity.
+5. Reconcile written rows using `TTL(column)` or a business deadline column.
 
-Không dùng `USING TIMESTAMP` tùy tiện để mô phỏng hạn cũ: write timestamp còn ảnh hưởng **hòa giải dữ liệu** theo last-write-wins, có thể gây xung đột ngoài mong muốn.
+Do not arbitrarily use `USING TIMESTAMP` to simulate an older expiration: write timestamps also affect **data reconciliation** via last-write-wins and can cause unintended conflicts.
 
-### 9.3. TTL không phải công cụ xóa dữ liệu theo SLA pháp lý
+### 9.3. TTL Is Not a Legal SLA Deletion Tool
 
-Với dữ liệu phải xóa vĩnh viễn theo yêu cầu pháp lý/quyền riêng tư, TTL đơn thuần không bảo đảm:
+For data that must be permanently erased under legal/privacy requirements, TTL alone does not guarantee:
 
-- Dữ liệu đã biến mất ngay khỏi mọi SSTable.
-- Không còn trong snapshot, backup, archive hoặc log/stream ngoài Cassandra.
-- Mọi replica đã được đồng bộ nếu node từng offline.
-- Không có dịch vụ downstream giữ bản sao của dữ liệu.
+- Immediate disappearance from every SSTable.
+- Absence from snapshots, backups, archives, or external logs/streams outside Cassandra.
+- Synchronization across all replicas if a node was offline.
+- That no downstream services still hold copies of the data.
 
-Cần chính sách backup/snapshot retention, repair, xóa chủ động, kiểm toán và xác nhận xóa theo hệ thống tổng thể.
+You need system-wide backup/snapshot retention policies, repair, active deletion, auditing, and deletion verification.
 
-## 10. Tombstone sau TTL hết hạn và ảnh hưởng đến truy vấn
+## 10. Post-TTL Tombstones and Query Impact
 
-### 10.1. Tại sao không thể chỉ “quên” giá trị đã hết hạn?
+### 10.1. Why Can't Expired Values Simply Be "Forgotten"?
 
-Cassandra có nhiều replica. Giả sử một replica đã thấy TTL hết hạn, trong khi replica khác offline và còn giữ giá trị cũ. Nếu xóa vật lý ngay mọi dấu vết về việc hết hạn, một bản sao cũ có thể được đồng bộ trở lại như dữ liệu hợp lệ.
+Cassandra maintains multiple replicas. Suppose one replica has seen the TTL expire, while another replica was offline and still holds the old value. If all traces of expiration were physically deleted immediately, an old copy could be synchronized back as valid data.
 
-Tombstone giúp hệ thống có thông tin **giá trị từng tồn tại nhưng không còn sống**. Việc dọn dữ liệu vật lý cần xem xét sự an toàn của replica cùng cấu hình retention/repair và điều kiện compaction.
+Tombstones give the system knowledge that **a value once existed but is no longer live**. Physical cleanup must account for replica safety alongside retention/repair configuration and compaction conditions.
 
 ```mermaid
 sequenceDiagram
@@ -501,32 +501,32 @@ sequenceDiagram
     App->>R1: Write V, TTL 3600
     App->>R2: Write V, TTL 3600
     App->>R3: Write V, TTL 3600
-    Note over R1,R3: Thời hạn trôi qua
-    R1->>R1: V hết hạn -> không còn sống
-    R2->>R2: V hết hạn -> không còn sống
-    Note over R3: Có thể offline/chậm
-    App->>R1: SELECT sau TTL
-    R1-->>App: Không trả V đang sống
-    Note over R1,R3: Dấu xóa phải đủ lâu để<br/>hạn chế dữ liệu cũ sống lại
+    Note over R1,R3: Time passes
+    R1->>R1: V expires -> no longer live
+    R2->>R2: V expires -> no longer live
+    Note over R3: May be offline/lagging
+    App->>R1: SELECT after TTL
+    R1-->>App: Does not return live V
+    Note over R1,R3: Deletion marker must stay long enough<br/>to prevent old data resurrection
 ```
 
-Sơ đồ giản lược, không ngụ ý mỗi lần `SELECT` chỉ liên lạc một replica hoặc tất cả node xử lý TTL đồng thời đến từng mili giây.
+This diagram is simplified; it does not imply every `SELECT` contacts only one replica or that all nodes process TTL simultaneously to the millisecond.
 
-### 10.2. Hết TTL là hết hiệu lực logic, chưa chắc giải phóng dung lượng
+### 10.2. TTL Expiration Is Logical Invalidation, Not Guaranteed Space Reclamation
 
-Cần phân biệt ba mốc:
+Distinguish three stages:
 
-| Mốc | Dữ liệu có thể đọc như còn sống? | Dữ liệu còn trên đĩa? |
+| Stage | Can data be read as live? | Is data still on disk? |
 | --- | --- | --- |
-| Trước hạn TTL | Có, nếu replica/query/CL không có lỗi và cell tồn tại. | Có. |
-| Vừa hết TTL | Không còn được coi là giá trị sống. | **Có thể còn**, dưới dạng dữ liệu hết hạn/tombstone. |
-| Sau khi đủ điều kiện xóa và compaction thích hợp | Không. | Có thể được dọn, nhưng không hứa thời điểm cố định. |
+| Before TTL expires | Yes, if replica/query/CL succeed and the cell exists. | Yes. |
+| Right after TTL expires | No longer treated as a live value. | **May still be present**, as expired data/tombstone. |
+| After purge conditions and suitable compaction | No. | Can be reclaimed, with no fixed-time guarantee. |
 
-**TTL không phải lệnh shrink file ngay lập tức.** Việc giảm dung lượng đĩa phụ thuộc cơ chế compaction và khả năng purge của Cassandra, không chỉ số giây TTL.
+**TTL is not an instant file-shrink command.** Disk space reclamation depends on Cassandra's compaction mechanism and purge eligibility, not just the TTL duration in seconds.
 
-### 10.3. Tombstone-heavy read và read amplification
+### 10.3. Tombstone-Heavy Reads and Read Amplification
 
-Một partition đã ghi hàng trăm nghìn giá trị ngắn hạn có thể tích lũy nhiều tombstone. Nếu một query:
+A partition that has recorded hundreds of thousands of short-lived values can accumulate many tombstones. If a query:
 
 ```sql
 SELECT sent_at, notification_id, title
@@ -536,57 +536,57 @@ WHERE account_id = ?
 LIMIT 50;
 ```
 
-phải quét qua nhiều giá trị đã hết hạn để tìm **50 hàng sống**, lượng dữ liệu xử lý ở storage engine có thể lớn hơn nhiều so với số hàng API nhận. Hậu quả có thể là:
+must scan through many expired values to find **50 live rows**, the amount of data processed by the storage engine can be far larger than the number of rows the API receives. Consequences may include:
 
-- Read latency tăng; tail latency p95/p99 xấu.
-- Tốn I/O và CPU để xét tombstones.
-- Cảnh báo về số tombstone được quét hoặc read timeout.
-- `LIMIT 50` không bảo đảm engine chỉ cần chạm đúng 50 cell/hàng vật lý.
-- CL cao hơn đòi hỏi phối hợp nhiều replica hơn nhưng **không sửa tình trạng tombstone quá nhiều**.
+- Increased read latency; degraded p95/p99 tail latency.
+- Wasted I/O and CPU inspecting tombstones.
+- Warnings about scanned tombstones or read timeouts.
+- `LIMIT 50` does not guarantee the engine touches only 50 physical cells/rows.
+- Higher CL requires coordinating more replicas, which **does not fix excessive tombstones**.
 
-Vì vậy, thiết kế retention/partition/compaction phải đi cùng nhau.
+Therefore, retention, partition, and compaction design must go hand in hand.
 
-## 11. gc_grace_seconds, repair và compaction
+## 11. `gc_grace_seconds`, Repair, and Compaction
 
-### 11.1. gc_grace_seconds có vai trò gì?
+### 11.1. What Is the Role of `gc_grace_seconds`?
 
-Thuộc tính `gc_grace_seconds` của bảng là khoảng thời gian hỗ trợ giữ dấu xóa đủ lâu để bảo vệ quá trình đồng bộ replica trong các tình huống phù hợp. Một cấu hình thường gặp là **864000 giây (10 ngày)**, nhưng giá trị hiệu lực phải đọc từ **schema thực tế**.
+The table property `gc_grace_seconds` is the grace period that helps retain deletion markers long enough to protect replica synchronization in relevant scenarios. A common default is **864000 seconds (10 days)**, though the effective value must be read from the **actual schema**.
 
-Không nhầm:
+Do not confuse them:
 
 ```text
-TTL = 3600 giây      -> thời gian dữ liệu được xem là còn sống
-gc_grace = 864000 giây -> một phần điều kiện an toàn khi purge tombstone
-compaction           -> công việc storage có thể dọn dữ liệu đủ điều kiện
+TTL = 3600 seconds      -> how long data is considered live
+gc_grace = 864000 seconds -> part of safety conditions for purging tombstones
+compaction              -> storage task that can clean up eligible data
 ```
 
-**Không lấy TTL = 1 giờ làm lý do tự đặt gc_grace_seconds = 0.** Trong một số mô hình, thay đổi gc grace và các điều kiện repair sai có thể tăng rủi ro dữ liệu cũ xuất hiện lại (*zombie data*) sau khi replica offline lâu quay trở lại.
+**Do not use TTL = 1 hour as a reason to set `gc_grace_seconds = 0`.** In certain topologies, altering GC grace and misconfiguring repair conditions can increase the risk of old data reappearing (*zombie data*) after a long-offline replica rejoins.
 
-### 11.2. Anti-entropy repair và trạng thái replica
+### 11.2. Anti-Entropy Repair and Replica State
 
-Đối với cluster phân tán, cần quy trình repair đã được lên lịch và giám sát. Hinted handoff không bảo đảm bù toàn bộ dữ liệu cho mọi khoảng offline; repair là phần quan trọng của việc duy trì replica nhất quán.
+For distributed clusters, a scheduled and monitored repair process is essential. Hinted handoff does not guarantee full recovery for every offline window; repair is a critical part of keeping replicas consistent.
 
-Một nguyên tắc vận hành:
+Operational principles:
 
-- Thiết kế vòng repair phù hợp với `gc_grace_seconds`, đặc điểm workloads và yêu cầu của Cassandra/version triển khai.
-- Theo dõi node lâu ngày offline, compaction backlog, disk pressure và tombstone metrics.
-- Kiểm tra backup/snapshot retention để không nhầm “không đọc được sau TTL” với “đã xóa sạch khỏi mọi bản sao”.
-- Khi muốn thay đổi `gc_grace_seconds`, cần runbook/phê duyệt của người vận hành và test trong môi trường phù hợp; không tối ưu bằng cách đoán.
+- Design repair cycles aligned with `gc_grace_seconds`, workload characteristics, and the requirements of your Cassandra version.
+- Monitor long-offline nodes, compaction backlog, disk pressure, and tombstone metrics.
+- Verify backup/snapshot retention so "unreadable after TTL" is not mistaken for "completely erased from all copies".
+- Changing `gc_grace_seconds` requires an operator runbook/approval and testing in an appropriate environment; do not optimize by guessing.
 
-### 11.3. Compaction strategy và TTL-heavy workload
+### 11.3. Compaction Strategy and TTL-Heavy Workloads
 
-Với workload dạng **time-series** có TTL tương đối đồng nhất và ghi theo thời gian, `TimeWindowCompactionStrategy` (TWCS) có thể phù hợp vì tổ chức SSTable theo khoảng thời gian. Nhưng đây không phải lựa chọn tự động cho mọi bảng có TTL:
+For **time-series** workloads with relatively uniform TTLs written chronologically, `TimeWindowCompactionStrategy` (TWCS) can be suitable because it organizes SSTables by time windows. However, it is not an automatic choice for every table with TTL:
 
-- TTL quá khác nhau giữa các cell/hàng có thể làm việc dọn dữ liệu khó dự đoán.
-- Ghi dữ liệu cũ muộn (*out-of-order writes*, backfill) có thể đưa dữ liệu các khoảng thời gian khác nhau vào cùng vùng compaction.
-- Update liên tục vào hàng cũ có thể làm SSTable có lifecycle không đồng nhất.
-- Cần cân nhắc kích thước partition, query pattern, tombstone ratio, dung lượng đĩa và thời gian compaction.
+- Highly varying TTLs across cells/rows can make data reclamation unpredictable.
+- Late writes (*out-of-order writes*, backfills) can mix data from different time windows into the same compaction bucket.
+- Frequent updates to old rows can give SSTables heterogeneous lifecycles.
+- You must weigh partition size, query patterns, tombstone ratio, disk capacity, and compaction duration.
 
-**Không đổi compaction strategy trong bài lab rồi mặc định phù hợp production**. Tối ưu phải dựa trên metrics thực tế và hướng dẫn vận hành của phiên bản Cassandra.
+**Do not change the compaction strategy in a lab and assume it fits production.** Optimization must be based on real metrics and operational guidance for your Cassandra version.
 
-## 12. Spring Data Cassandra: entity mapping không tự quản lý TTL
+## 12. Spring Data Cassandra: Entity Mapping Does Not Automatically Manage TTL
 
-Spring Data Cassandra ánh xạ CQL columns sang các field Java. Ví dụ:
+Spring Data Cassandra maps CQL columns to Java fields. Example:
 
 ```java
 package com.example.notifications.domain;
@@ -644,13 +644,13 @@ public class NotificationEntity {
     public String getBody() { return body; }
     public Instant getSeenAt() { return seenAt; }
 
-    // Thêm factory/constructor/setter khi cần lưu entity bằng template.
+    // Add factory/constructor/setters when saving the entity via template.
 }
 ```
 
-Các annotation trên mô tả **tên bảng, khóa và kiểu dữ liệu**, không tự xác định TTL cụ thể. Nếu không truyền TTL trong write operation và bảng có `default_time_to_live`, các giá trị được ghi nhận TTL theo mặc định của bảng.
+The annotations above describe **table name, keys, and data types**, without specifying a concrete TTL. If no TTL is passed in the write operation and the table has `default_time_to_live`, written values receive the table's default TTL.
 
-Bảng keyspace nên được tạo ngoài ứng dụng trong ví dụ, thay vì để mỗi instance tự điều khiển schema:
+Keyspaces and tables should be created outside the application in production-like setups, rather than letting every instance manage schema on its own:
 
 ```yaml
 spring:
@@ -662,21 +662,21 @@ spring:
     schema-action: NONE
 ```
 
-Trong Docker network, dùng hostname của service Cassandra thay vì `127.0.0.1` của chính container ứng dụng. `local-datacenter` phải đúng topology mà cluster công bố.
+In a Docker network, use the Cassandra service hostname instead of `127.0.0.1` inside the application container. `local-datacenter` must match the topology advertised by the cluster.
 
-### 12.1. @TimeToLive và TTL ở tầng entity
+### 12.1. `@TimeToLive` and Entity-Level TTL
 
-Một số phiên bản Spring Data Cassandra hỗ trợ annotation `@TimeToLive` để biểu đạt TTL liên quan tới entity/property. Khi dùng cơ chế này, cần kiểm tra cách framework áp dụng TTL vào **statement ghi thực tế**, thứ tự ưu tiên nếu còn có write options và hành vi khi entity được cập nhật một phần.
+Some versions of Spring Data Cassandra support the `@TimeToLive` annotation to express TTL associated with an entity/property. When using this mechanism, verify how the framework applies the TTL to the **actual write statement**, its precedence if write options are also provided, and its behavior during partial entity updates.
 
-**Đừng suy luận rằng chỉ có một field Java được đặt `@TimeToLive` thì Cassandra chỉ hết hạn field ấy.** Annotation ở tầng mapping có thể dùng giá trị thuộc tính đó làm **TTL cho thao tác ghi**, khác với việc chọn riêng một cột CQL để hết hạn. Với bài toán “cột A sống 1 giờ, cột B sống 1 tuần” trong cùng hàng, các câu CQL UPDATE từng cột với TTL tường minh thường cho semantics dễ kiểm chứng hơn.
+**Do not assume that annotating one Java field with `@TimeToLive` causes Cassandra to expire only that field.** Mapping-level annotations may use that property's value as the **TTL for the write operation**, which is different from expiring a single CQL column independently. For a requirement like "column A lives 1 hour, column B lives 1 week" in the same row, explicit per-column CQL UPDATE statements with explicit TTLs generally yield much more verifiable semantics.
 
-Tương tự, `QueryOptions` của truy vấn đọc (page size, CL, timeout) **không phải nơi thiết lập TTL ghi**. TTL phải nằm ở statement hoặc write options/API được hỗ trợ.
+Similarly, `QueryOptions` for read queries (page size, CL, timeout) **are not where write TTL is configured**. TTL must belong to the write statement or supported write options/APIs.
 
-## 13. Spring Data Cassandra: ghi với InsertOptions và CassandraTemplate
+## 13. Spring Data Cassandra: Writing with `InsertOptions` and `CassandraTemplate`
 
-Tùy phiên bản Spring Data, `CassandraTemplate` có API ghi nhận `InsertOptions` để đặt TTL cho statement insert.
+Depending on the Spring Data version, `CassandraTemplate` provides write APIs accepting `InsertOptions` to set TTL for an insert statement.
 
-Ví dụ tập trung vào ý nghĩa TTL:
+Example focused on TTL semantics:
 
 ```java
 import java.time.Duration;
@@ -702,35 +702,35 @@ public class NotificationWriter {
 }
 ```
 
-Khi áp dụng vào dự án:
+When applying this in a project:
 
-1. Kiểm tra **constructor/property mapping** của `NotificationEntity` hoàn chỉnh; ví dụ entity ở phần 12 chỉ minh họa mapping.
-2. Xác nhận API `InsertOptions.builder().ttl(...)` được hỗ trợ đúng phiên bản Spring Data Cassandra đang dùng.
-3. Xác nhận **giá trị cột nào được statement insert phát sinh**, đặc biệt các field nullable hoặc bị omit.
-4. TTL 1 giờ của insert này phải được phân biệt với `default_time_to_live = 7 ngày` trên bảng.
-5. Dùng `TTL(title)`/`TTL(body)` đọc lại trong integration test, không dựa vào tên method `saveForOneHour` để kết luận.
+1. Ensure the **constructor/property mapping** of `NotificationEntity` is complete; the entity example in section 12 only illustrates mapping.
+2. Confirm that `InsertOptions.builder().ttl(...)` is supported by your exact version of Spring Data Cassandra.
+3. Verify **which column values are emitted by the generated insert statement**, especially nullable or omitted fields.
+4. The 1-hour TTL of this insert must be distinguished from `default_time_to_live = 7 days` on the table.
+5. Read back `TTL(title)`/`TTL(body)` in integration tests rather than relying on the method name `saveForOneHour` to draw conclusions.
 
-**Điểm quan trọng:** `CassandraTemplate.insert(...)` ở tầng Spring Data không tự biến TTL thành một cơ chế “xóa toàn bộ hàng ngay đúng một giây”. Khi cập nhật cùng hàng qua repository, template hoặc driver, những cột được ghi lại có thể có TTL mới khác nhau theo write path tương ứng.
+**Important point:** `CassandraTemplate.insert(...)` at the Spring Data layer does not turn TTL into a mechanism that "deletes the whole row at one exact second". When updating the same row via repository, template, or driver, re-written columns can get different new TTLs depending on the respective write path.
 
-### 13.1. Cẩn trọng với repository.save()
+### 13.1. Be Careful with `repository.save()`
 
-Một lệnh `repository.save(entity)` có thể phát sinh mutation theo mapping và trạng thái entity. Với một bảng có TTL mặc định, các cột được ghi lại bởi operation đó có thể nhận TTL mặc định **mới**; đây có thể là hành vi **gia hạn retention ngoài ý muốn** nếu code service thường xuyên lưu lại full entity.
+A `repository.save(entity)` call can generate mutations based on mapping and entity state. On a table with a default TTL, columns rewritten by that operation may receive a **fresh** default TTL; this can cause **unintended retention extension** if service code frequently re-saves full entities.
 
-Ví dụ:
+Example:
 
 ```text
-t0: Ghi title/body bằng TTL 7 ngày.
-t0+1 ngày: Read entity, đổi seenAt, gọi save(entity).
+t0: Write title/body with 7-day TTL.
+t0+1 day: Read entity, change seenAt, call save(entity).
 
-Nếu save ghi lại title/body không kèm TTL tường minh,
-những cột đó có thể nhận TTL 7 ngày mới từ lần save.
+If save rewrites title/body without an explicit TTL,
+those columns may receive a new 7-day TTL from the save.
 ```
 
-Không kết luận `save` “chỉ cập nhật field đã thay đổi” nếu chưa xem statement thực tế của phiên bản Spring Data và cấu hình mapping. Nếu cần tránh gia hạn TTL cũ, dùng update chuyên biệt chỉ ghi các cột cần đổi, rồi kiểm thử TTL readback.
+Do not conclude `save` "only updates changed fields" without inspecting the actual statements emitted by your Spring Data version and mapping configuration. If you must avoid extending old TTLs, use a dedicated update writing only the changed columns, then verify via TTL readback.
 
-## 14. Java Driver: prepared statement có TTL tường minh
+## 14. Java Driver: Prepared Statements with Explicit TTL
 
-Khi cần kiểm soát chính xác statement CQL, dùng `CqlSession` của Java Driver 4.x:
+When you need exact control over the CQL statement, use Java Driver 4.x `CqlSession`:
 
 ```java
 package com.example.notifications.gateway;
@@ -767,7 +767,7 @@ public final class NotificationCqlGateway {
 
         if (ttlSeconds <= 0) {
             throw new IllegalArgumentException(
-                "TTL phai la so giay duong trong gateway nay");
+                "TTL must be a positive number of seconds in this gateway");
         }
 
         session.execute(insertWithTtl.bind(
@@ -778,18 +778,18 @@ public final class NotificationCqlGateway {
 }
 ```
 
-Cần hiểu:
+Key things to understand:
 
-- `USING TTL ?` là bind marker cho **số giây TTL**, không phải một trường của primary key.
-- `UUID`, `LocalDate`, `Instant` được bind theo CQL `uuid`, `date`, `timestamp`.
-- Gateway trên cố ý chỉ nhận `ttlSeconds > 0`; nếu nghiệp vụ cần **không có TTL**, hãy tạo API riêng rõ nghĩa, không lạm dụng số 0 trong cùng method.
-- CQL `timestamp` có độ chính xác mili giây. `notificationDay` phải được tính theo cùng ZoneId khi ghi và đọc.
-- Production nên đặt write CL/timeout/retry bằng policy đã review, không tùy tiện để caller HTTP tự chọn TTL hoặc CL ngoài giới hạn.
-- Prepared statement nên tái sử dụng; không prepare lại cho mỗi hàng.
+- `USING TTL ?` is a bind marker for the **number of TTL seconds**, not a primary key field.
+- `UUID`, `LocalDate`, `Instant` bind to CQL `uuid`, `date`, `timestamp`.
+- The gateway above intentionally accepts only `ttlSeconds > 0`; if the business needs **no TTL**, create a separate, clearly named API rather than overloading `0` in the same method.
+- CQL `timestamp` has millisecond precision. `notificationDay` must be computed using the same `ZoneId` on both writes and reads.
+- Production should configure write CL/timeout/retry via reviewed policies, rather than letting HTTP callers arbitrarily pick unbounded TTLs or CLs.
+- Prepared statements should be reused; do not re-prepare for every row.
 
-### 14.1. Đặt CL riêng với TTL
+### 14.1. Setting CL Separately from TTL
 
-Ví dụ có thể cấu hình statement:
+Example configuring the statement:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -802,22 +802,22 @@ session.execute(
 );
 ```
 
-**Consistency level và TTL là hai cơ chế khác nhau**: CL quy định số replica phải phản hồi; TTL quy định thời hạn của giá trị. Ghi với `LOCAL_QUORUM` không làm TTL lâu hơn, và hết TTL không làm CL giảm xuống.
+**Consistency level and TTL are two separate mechanisms**: CL governs how many replicas must respond; TTL governs value lifespan. Writing with `LOCAL_QUORUM` does not make TTL last longer, and TTL expiration does not lower CL.
 
-Trong lab một node RF=1, `LOCAL_QUORUM` chỉ cần một replica tại DC, không mô phỏng quorum 2/3.
+In a single-node RF=1 lab, `LOCAL_QUORUM` only requires one replica in the DC and does not simulate a 2/3 quorum.
 
-## 15. Các trường hợp biên dễ gây lỗi dữ liệu
+## 15. Edge Cases That Easily Cause Data Bugs
 
-### 15.1. TTL không được đặt trên primary key
+### 15.1. TTL Cannot Be Set on Primary Keys
 
-Một partition/clustering key không phải giá trị cell thường có thể gia hạn bằng TTL riêng. Nếu định nghĩa retention phụ thuộc vào cả hàng, hãy thiết kế rõ **tất cả cột sống** cùng policy, hoặc dùng bucket/time-window phù hợp.
+A partition/clustering key is not a regular cell value that can be extended with its own TTL. If retention is defined for the whole row, explicitly design **all live columns** under the same policy, or use an appropriate bucket/time-window table.
 
-### 15.2. Ghi null khác bỏ qua cột
+### 15.2. Writing `null` Differs from Omitting a Column
 
-Ví dụ:
+Example:
 
 ```sql
--- Xóa nội dung body (tạo semantics xóa/tombstone):
+-- Delete body content (creates delete/tombstone semantics):
 UPDATE learning.notifications_by_account_day
 SET body = null
 WHERE account_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
@@ -826,23 +826,23 @@ WHERE account_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
   AND notification_id = cccccccc-cccc-cccc-cccc-cccccccccccc;
 ```
 
-Điều này khác **không đề cập tới `body`** trong một UPDATE khác. Trong mapping Spring Data, cần kiểm tra null-value policy/insert-update strategy để biết field null được skip hay trở thành xóa.
+This differs from **not mentioning `body`** in another UPDATE. In Spring Data mapping, check the null-value policy / insert-update strategy to see whether null fields are skipped or turned into deletions.
 
-### 15.3. Counter không dùng TTL như giá trị thường
+### 15.3. Counters Do Not Use TTL Like Regular Values
 
-Cassandra **counter** có quy tắc cập nhật riêng; không dùng `USING TTL` cho counter như cột `bigint` bình thường, và bảng counter có những hạn chế với default TTL. Nếu nghiệp vụ yêu cầu số đếm theo ngày có retention, cần thiết kế mô hình time-bucket/counter hoặc aggregation thích hợp, không chỉ gắn TTL cho một counter cell.
+Cassandra **counters** have special update rules; you cannot use `USING TTL` on counters like regular `bigint` columns, and counter tables have restrictions with default TTL. If the business requires daily counts with retention, design a time-bucket/counter model or appropriate aggregation rather than merely attaching a TTL to a counter cell.
 
-### 15.4. Collection và UDT có semantics cần kiểm tra riêng
+### 15.4. Collections and UDTs Have Semantics Requiring Separate Verification
 
-Với map/set/list/UDT, Cassandra có cơ chế lưu trữ nhiều cell hoặc một giá trị frozen tùy schema. TTL khi cập nhật phần tử collection có thể có hệ quả khác so với ghi thay toàn bộ cột primitive. Trước khi áp dụng TTL nhiều mức lên collection lớn, hãy kiểm tra cách write statement thực sự hoạt động, tombstone phát sinh khi ghi lại/xóa phần tử và rủi ro read amplification.
+For maps/sets/lists/UDTs, Cassandra stores multiple cells or a single frozen value depending on the schema. TTL when updating collection elements can behave differently from overwriting a primitive column. Before applying multi-level TTLs to large collections, inspect how write statements actually execute, what tombstones are generated on element rewrites/deletes, and the risk of read amplification.
 
-Không mặc định “TTL của cả object Java” luôn tương đương “mọi phần tử của collection hết hạn đồng thời”.
+Do not assume "the TTL of the Java object" always equals "every element of the collection expires simultaneously".
 
-### 15.5. TTL rất lớn hoặc không hợp lệ
+### 15.5. Very Large or Invalid TTLs
 
-TTL phải là số giây hợp lệ theo Cassandra/version. Có giới hạn về miền giá trị và thời điểm hết hạn có thể biểu diễn. Tránh tự dùng một số cực lớn như đại diện “vĩnh viễn”; dùng TTL=0/no default TTL nếu semantics phù hợp, hoặc tách bảng.
+TTL must be a valid number of seconds per Cassandra/version rules. There are limits on the value range and representable expiration timestamps. Avoid using a huge magic number to mean "forever"; use TTL=0 / no default TTL if semantically appropriate, or use a separate table.
 
-Kiểm tra `Duration` trước khi chuyển sang `int` để tránh tràn:
+Check `Duration` before converting to `int` to avoid overflow:
 
 ```java
 import java.time.Duration;
@@ -851,36 +851,36 @@ Duration retention = Duration.ofDays(30);
 int seconds = Math.toIntExact(retention.getSeconds());
 ```
 
-Nếu retention đến từ người dùng, đặt min/max theo policy sản phẩm; không cho input tùy ý quyết định hàng sống bao lâu.
+If retention comes from users, enforce min/max bounds per product policy; never let arbitrary input decide how long rows live.
 
-### 15.6. TTL và write timestamp cạnh tranh
+### 15.6. TTL and Competing Write Timestamps
 
-Cassandra hòa giải mutation theo write timestamp và các quy tắc liên quan. Nếu một writer đến sau nhưng dùng timestamp thấp hơn, giá trị mới có thể **không thắng** giá trị cũ, dù statement có TTL khác.
+Cassandra reconciles mutations by write timestamp and related rules. If a later writer arrives with a lower timestamp, the new value may **not win** over the old value, even if the statement specifies a different TTL.
 
-Đừng dùng `USING TIMESTAMP` tùy tiện để backfill hoặc “cứu” một giá trị hết TTL; thao tác ấy có thể tác động đến thứ tự hòa giải. Khi cần điều kiện phiên bản, xem xét `@Version`/LWT theo API được hỗ trợ.
+Do not arbitrarily use `USING TIMESTAMP` to backfill or "rescue" an expired TTL value; doing so can interfere with reconciliation order. When versioning conditions are needed, consider `@Version` or LWT via supported APIs.
 
-### 15.7. Độ chính xác đồng hồ và thời gian tuyệt đối
+### 15.7. Clock Accuracy and Absolute Time
 
-TTL được tính theo thời gian thực hiện ghi và thông tin thời gian của Cassandra. Đồng hồ cluster không đồng bộ có thể gây hiện tượng hết hạn lệch kỳ vọng. Vận hành NTP/clock sync là một phần điều kiện cần cho hệ thống có TTL, bên cạnh việc khai báo đúng ZoneId cho ngày bucket.
+TTL is evaluated using write execution time and Cassandra's clock state. Unsynchronized cluster clocks can cause expiration skew relative to expectations. Operating NTP/clock sync is a prerequisite for TTL-based systems, alongside declaring the correct `ZoneId` for bucket dates.
 
-## 16. Tác động tới consistency level, paging và query pattern
+## 16. Impact on Consistency Level, Paging, and Query Patterns
 
-### 16.1. Nhất quán cuối cùng không có nghĩa TTL được bỏ qua
+### 16.1. Eventual Consistency Does Not Mean TTL Is Ignored
 
-Khi TTL hết, các giá trị hết hạn không còn được xem là sống trong ngữ nghĩa đọc của Cassandra. Nhưng các replica có thể trải qua trạng thái/độ trễ đồng bộ khác nhau, nhất là khi có write/delete cạnh tranh, clock skew hoặc node offline.
+When TTL expires, expired values are no longer treated as live in Cassandra's read semantics. However, replicas can experience varying synchronization states/delays, especially with concurrent writes/deletes, clock skew, or offline nodes.
 
-Không suy luận:
+Do not infer:
 
-- “Đọc `LOCAL_ONE` thấy null” ⇒ dữ liệu đã được purge khỏi mọi replica/SSTable.
-- “Đọc `LOCAL_QUORUM` thấy null” ⇒ mọi snapshot/backup đã xóa.
-- “Tăng CL” ⇒ giảm tombstones hoặc giải phóng đĩa sớm.
-- “Thêm TTL” ⇒ khắc phục query thiếu partition key.
+- "Reading with `LOCAL_ONE` returns null" ⇒ data has been purged from all replicas/SSTables.
+- "Reading with `LOCAL_QUORUM` returns null" ⇒ all snapshots/backups have been deleted.
+- "Increasing CL" ⇒ reduces tombstones or frees disk sooner.
+- "Adding TTL" ⇒ fixes a query missing the partition key.
 
-Nếu cùng một khóa có ghi cạnh tranh hoặc TTL khác nhau, phải xét write timestamp, write/read CL và trạng thái replica, không chỉ TTL còn lại.
+If the same key has concurrent writes or varying TTLs, you must analyze write timestamps, write/read CLs, and replica states—not just remaining TTL.
 
-### 16.2. Truy vấn theo partition và clustering vẫn là nền tảng
+### 16.2. Partition and Clustering Queries Remain Fundamental
 
-Ví dụ đọc thông báo một account/ngày:
+Example reading notifications for an account/day:
 
 ```sql
 SELECT sent_at, notification_id, title
@@ -892,40 +892,40 @@ WHERE account_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
 LIMIT 50;
 ```
 
-Nếu `notification_day` được tính theo **Asia/Ho_Chi_Minh**, hai ranh giới UTC trong ví dụ chỉ phù hợp khi đó cũng chính là khoảng thời gian nghiệp vụ muốn đọc. Nếu mục tiêu là **ngày Việt Nam**, phải tính start/end UTC từ ZoneId Việt Nam chứ không dùng cứng `00:00Z`. Sai ngày/bucket là lỗi định tuyến tới partition, không sửa được bằng TTL hay CL.
+If `notification_day` is computed in **Asia/Ho_Chi_Minh**, the two UTC bounds in the example only match if that is also the exact business time window you intend to query. If the goal is a **Vietnam calendar day**, you must compute the UTC start/end from the Vietnam `ZoneId` instead of hardcoding `00:00Z`. A wrong day/bucket is a partition routing bug that cannot be fixed with TTL or CL.
 
-### 16.3. Paging khi dữ liệu hết hạn trong lúc đọc
+### 16.3. Paging When Data Expires Mid-Read
 
-Với `Slice`/`CassandraPageRequest` hoặc Java Driver paging state, một lượt đọc có thể trải qua nhiều request. Trong lúc client xem trang một, một số hàng có thể hết TTL trước khi lấy trang hai.
+With `Slice`/`CassandraPageRequest` or Java Driver paging state, a read traversal can span multiple requests. While the client views page one, some rows may hit their TTL before page two is fetched.
 
-Vì vậy:
+Therefore:
 
-- **Paging state** tiếp tục một truy vấn, không tạo snapshot bất biến.
-- **Keyset cursor** theo đủ clustering key giúp đọc tiếp theo vị trí nghiệp vụ, nhưng không ngăn giá trị hết TTL giữa các trang.
-- `LIMIT 50` giới hạn số hàng trả, không giới hạn số tombstone mà storage engine có thể phải quét để tìm 50 hàng còn sống.
-- Nếu cần export hoàn chỉnh/tái lập, phải thiết kế watermark/snapshot hoặc pipeline riêng, không chỉ điều chỉnh page size.
+- **Paging state** continues a query; it does not create an immutable snapshot.
+- **Keyset cursors** over complete clustering keys allow resuming from a business position, but do not prevent values from expiring between pages.
+- `LIMIT 50` caps the number of returned rows, not the number of tombstones the storage engine may scan to locate 50 live rows.
+- If a complete/reproducible export is needed, design a watermark/snapshot or dedicated pipeline rather than just tweaking page size.
 
-### 16.4. Tách bảng retention khác nhau nếu cần
+### 16.4. Separate Tables for Different Retention Periods If Needed
 
-Nếu `title` phải sống 7 ngày nhưng `seen_at` cần tồn tại 1 năm để làm báo cáo, cùng một bảng có default TTL 7 ngày có thể gây lỗi dữ liệu do write path không nhất quán.
+If `title` should live 7 days while `seen_at` needs to persist for 1 year for reporting, putting both in one table with a 7-day default TTL can cause data bugs due to inconsistent write paths.
 
-Một mô hình rõ hơn:
+A clearer model:
 
 ```text
 notifications_by_account_day
-  -> title/body, TTL 7 ngày, query theo account/day
+  -> title/body, 7-day TTL, query by account/day
 
 notification_receipts_by_account
-  -> seen_at/acknowledgement, retention riêng, query theo account
+  -> seen_at/acknowledgement, separate retention, query by account
 ```
 
-Chấp nhận nhân bản dữ liệu có kiểm soát và reconciliation theo nhu cầu Cassandra; đây là mô hình **theo truy vấn**, không chuẩn hóa 3NF như RDBMS. Mỗi bảng có key/TTL phù hợp từng trách nhiệm.
+Accept controlled data duplication and reconciliation as normal in Cassandra; this is **query-driven** modeling, not RDBMS 3NF normalization. Each table has keys and TTL suited to its specific responsibility.
 
-## 17. Ma trận kiểm thử và lab từng bước
+## 17. Test Matrix and Step-by-Step Lab
 
-### 17.1. Lab ngắn với TTL 10–30 giây
+### 17.1. Short Lab with 10–30 Second TTLs
 
-Để không đợi 1 giờ, tạo bảng riêng:
+To avoid waiting 1 hour, create a dedicated table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.ttl_lab (
@@ -937,8 +937,8 @@ CREATE TABLE IF NOT EXISTS learning.ttl_lab (
 INSERT INTO learning.ttl_lab (id, col_a, col_b)
 VALUES (
     11111111-1111-1111-1111-111111111111,
-    'A mặc định 30s',
-    'B mặc định 30s'
+    'A default 30s',
+    'B default 30s'
 );
 
 SELECT col_a, TTL(col_a) AS ttl_a,
@@ -947,13 +947,13 @@ FROM learning.ttl_lab
 WHERE id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Ngay sau insert, `TTL(col_a)` và `TTL(col_b)` thường gần 30, không nhất thiết chính xác 30 do thời gian thực thi.
+Immediately after insert, `TTL(col_a)` and `TTL(col_b)` are usually close to 30, not necessarily exactly 30 due to execution time.
 
-Sau đó cập nhật riêng `col_b` với TTL 60 giây:
+Next, update only `col_b` with a 60-second TTL:
 
 ```sql
 UPDATE learning.ttl_lab USING TTL 60
-SET col_b = 'B mới 60s'
+SET col_b = 'B new 60s'
 WHERE id = 11111111-1111-1111-1111-111111111111;
 
 SELECT col_a, TTL(col_a) AS ttl_a,
@@ -962,14 +962,14 @@ FROM learning.ttl_lab
 WHERE id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Kỳ vọng: `col_a` **không được gia hạn**, còn `col_b` có TTL xấp xỉ 60s. Sau khoảng 30s từ insert, `col_a` có thể biến mất trong khi `col_b` vẫn còn.
+Expected: `col_a` **is not extended**, while `col_b` has a TTL around 60s. After about 30s from the insert, `col_a` may disappear while `col_b` remains.
 
-**Lưu ý thực hành:** Nếu chạy lại lab nhiều lần với cùng ID, kết quả chịu ảnh hưởng mutation trước; có thể dùng ID mới mỗi lần chạy, hoặc dọn lab theo quy trình được phép. Không dùng TTL test quá ngắn nếu môi trường chậm làm hết hạn trước khi quan sát.
+**Practice note:** If you re-run the lab multiple times with the same ID, results are affected by previous mutations; use a fresh ID per run, or clean up the lab according to approved procedures. Avoid overly short test TTLs if a slow environment causes values to expire before you observe them.
 
-### 17.2. Kiểm tra table default và TTL tường minh
+### 17.2. Testing Table Default vs. Explicit TTL
 
 ```sql
--- Override default 30s bằng TTL tường minh 10s cho col_a.
+-- Override 30s default with explicit 10s TTL for col_a.
 INSERT INTO learning.ttl_lab (id, col_a)
 VALUES (
     22222222-2222-2222-2222-222222222222,
@@ -981,118 +981,118 @@ FROM learning.ttl_lab
 WHERE id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Kiểm tra ở thời điểm ngay sau ghi, TTL còn lại phải xấp xỉ **10 giây**, không phải 30.
+Check immediately after the write; remaining TTL should be close to **10 seconds**, not 30.
 
-Thử trong lab với `USING TTL 0` để hiểu chính xác phiên bản Cassandra đang chạy xử lý ngoại lệ không có TTL, rồi đối chiếu `TTL(col_a)` và thời gian tồn tại của giá trị. Không dùng một ngoại lệ chưa được kiểm thử để lưu dữ liệu quan trọng.
+Experiment in the lab with `USING TTL 0` to verify how your running Cassandra version handles the no-TTL exception, checking `TTL(col_a)` and value persistence. Do not rely on an untested exception to store critical data.
 
-### 17.3. Kiểm tra ALTER TABLE không backfill giá trị cũ
+### 17.3. Verifying `ALTER TABLE` Does Not Backfill Existing Values
 
-1. Chèn một hàng vào `ttl_lab` khi default TTL là **30s**.
-2. Đổi bảng:
+1. Insert a row into `ttl_lab` when default TTL is **30s**.
+2. Alter the table:
 
 ```sql
 ALTER TABLE learning.ttl_lab
 WITH default_time_to_live = 120;
 ```
 
-3. Chèn một hàng mới bằng ID khác, không đặt `USING TTL`.
-4. Đối chiếu `TTL(col_a)` của hai hàng ngay sau bước 3: hàng cũ giữ hạn gắn với lần ghi cũ, hàng mới xấp xỉ **120s**.
-5. Đổi lại default phù hợp với lab, không dùng bảng thử như schema production.
+3. Insert a new row with a different ID, without `USING TTL`.
+4. Compare `TTL(col_a)` of both rows right after step 3: the old row retains the expiration from its previous write, while the new row is around **120s**.
+5. Reset the default as appropriate for the lab, and do not treat the test table as a production schema.
 
-### 17.4. Ma trận kiểm thử bắt buộc
+### 17.4. Mandatory Test Matrix
 
-| Ca kiểm thử | Thao tác | Kỳ vọng |
+| Test Case | Action | Expected |
 | --- | --- | --- |
-| Không có default TTL | Bảng `default_time_to_live=0`, insert không TTL | Giá trị không có hạn TTL mặc định; `TTL(col)` thường null. |
-| Bảng default 30s | Insert không `USING TTL` | Cell mới có TTL gần 30s. |
-| Override bằng statement 10s | `INSERT ... USING TTL 10` | Cell mới gần 10s, không theo default 30s. |
-| Update một cột | `UPDATE col_b USING TTL 60` | Không gia hạn `col_a`. |
-| Update không TTL trong bảng có default | Ghi lại `col_b`, không ghi TTL | `col_b` được gắn default TTL mới. |
-| Ghi `USING TTL 0` | Ghi một cột trong bảng default TTL dương | Kiểm chứng semantics không TTL của bản CQL/driver thực tế. |
-| Null vs absent | `SET col_a = null` so với không ghi `col_a` | Khác semantics, đặc biệt tombstone và TTL. |
-| Hết TTL | Đợi qua hạn trong lab | Giá trị không còn được đọc như cell sống. |
-| Purge vật lý | Quan sát file/tombstone/compaction | Không kỳ vọng đĩa giảm ngay khi hết hạn. |
-| Nhiều CL | Đọc `LOCAL_ONE`/`LOCAL_QUORUM` trong lab | Không dùng RF=1 chứng minh behavior quorum RF=3. |
-| Paging khi giá trị hết hạn | Lấy hai trang có khoảng nghỉ | Kết quả có thể thay đổi; không có snapshot tự động. |
-| Ghi đè với TTL khác | Cùng khóa/cột, TTL 10 rồi TTL 60 | Mutation thắng theo timestamp có hạn mới; test race conditions. |
-| Backfill lịch sử | Dữ liệu event_at cũ, ghi hiện tại | TTL phải phản ánh retention deadline nghiệp vụ, không máy móc 30 ngày từ backfill. |
-| Đọc partition nhiều tombstone | Tạo workload TTL dày trong lab được phép | Quan sát latency và chỉ số tombstone, không kết luận từ `LIMIT`. |
+| No default TTL | Table `default_time_to_live=0`, insert without TTL | Value has no default expiration; `TTL(col)` is typically null. |
+| Table default 30s | Insert without `USING TTL` | New cell has TTL near 30s. |
+| Override with 10s statement | `INSERT ... USING TTL 10` | New cell near 10s, not following 30s default. |
+| Single-column update | `UPDATE col_b USING TTL 60` | Does not extend `col_a`. |
+| Update without TTL on default-TTL table | Rewrite `col_b` without TTL | `col_b` gets the fresh default TTL. |
+| Write `USING TTL 0` | Write a column in a table with positive default TTL | Verify no-TTL semantics on actual CQL/driver version. |
+| Null vs absent | `SET col_a = null` vs omitting `col_a` | Different semantics, especially regarding tombstones and TTL. |
+| TTL expiration | Wait past expiration in lab | Value is no longer read as a live cell. |
+| Physical purge | Observe files/tombstones/compaction | Do not expect disk usage to drop immediately upon expiration. |
+| Multiple CLs | Read `LOCAL_ONE`/`LOCAL_QUORUM` in lab | Do not use RF=1 to prove RF=3 quorum behavior. |
+| Paging across expiration | Fetch two pages with a pause | Results can change; no automatic snapshot. |
+| Overwrite with different TTL | Same key/column, TTL 10 then TTL 60 | Winning mutation by timestamp gets new expiration; test race conditions. |
+| Historical backfill | Old `event_at` data, written now | TTL must reflect business retention deadline, not blindly 30 days from backfill. |
+| Tombstone-heavy partition read | Generate dense TTL workload in allowed lab | Observe latency and tombstone metrics, do not conclude from `LIMIT`. |
 
-### 17.5. Bài tập thiết kế
+### 17.5. Design Exercises
 
-**Bài A — Chính sách thông báo:** Viết một bảng giữ nội dung thông báo 7 ngày và một bảng giữ trạng thái đã xem 90 ngày. Giải thích vì sao nên tách các dữ liệu có retention khác nhau thay vì cứ lưu `seen_at` lâu hơn trong cùng row TTL 7 ngày.
+**Exercise A — Notification Policy:** Write one table retaining notification content for 7 days and another retaining read receipts for 90 days. Explain why splitting data with different retention periods is better than trying to store `seen_at` longer in the same 7-day TTL row.
 
-**Bài B — Thời điểm hết hạn tuyệt đối:** API nhận `expiresAt` theo múi giờ người dùng. Thiết kế hàm chuyển sang `Instant`, lấy số giây còn lại, xử lý giá trị đã quá hạn, rounding và giới hạn TTL.
+**Exercise B — Absolute Expiration Time:** An API receives `expiresAt` in the user's timezone. Design a function that converts to `Instant`, computes remaining seconds, and handles already-expired values, rounding, and TTL bounds.
 
-**Bài C — Bản ghi bị thiếu một cột:** Một row còn `seen_at` nhưng `title` đã hết TTL. Hãy mô tả chuỗi mutation có thể tạo tình huống đó và cách thiết kế lại nếu UI yêu cầu cả hai luôn tồn tại cùng nhau.
+**Exercise C — Row Missing a Column:** A row still has `seen_at`, but `title` has hit its TTL. Describe the mutation sequence that could create this state and how to redesign if the UI requires both to always exist together.
 
-**Bài D — Vận hành:** Lập checklist cho bảng TTL-heavy: kích thước partition, tombstone scans, compaction backlog, GC grace, repair cadence, snapshot/backup retention, read timeout và chính sách khi node offline lâu.
+**Exercise D — Operations:** Create a checklist for a TTL-heavy table: partition size, tombstone scans, compaction backlog, GC grace, repair cadence, snapshot/backup retention, read timeouts, and policy when a node is offline for an extended period.
 
-## 18. Lỗi thường gặp và cách chẩn đoán
+## 18. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Giá trị biến mất sớm hơn dự kiến | `USING TTL` ngắn hơn table default; tính sai đơn vị giây/mili giây; clock skew. | Kiểm tra CQL ghi, `TTL(column)` ngay sau ghi, thời gian cluster và conversion `Duration`. |
-| Giá trị sống lâu hơn dự kiến | UPDATE/`save` ghi lại cột làm reset TTL; backfill đặt TTL tính từ lúc chạy; `USING TTL 0`. | Rà mọi write path, `WRITETIME` và TTL readback; quy định retention deadline rõ ràng. |
-| Chỉ còn seen_at, title/body biến mất | Các cột được ghi với TTL khác nhau. | Xem timeline từng cột; giữ chung policy hoặc tách bảng theo retention. |
-| Đổi `default_time_to_live` nhưng dữ liệu cũ chưa hết hạn | Thay schema không tự backfill TTL đã gắn với cell cũ. | Lập migration/backfill/delete có kiểm soát nếu policy đòi hồi tố. |
-| `TTL(title)` trả null | Giá trị không TTL, chưa có giá trị hoặc đã hết hạn. | Đọc thêm giá trị/WRITETIME, xem trạng thái row, không dựa riêng null. |
-| `SELECT` trả ít hàng hơn `LIMIT 50` | Nhiều giá trị đã hết hạn hoặc partition không có đủ hàng sống. | Kiểm tra TTL, paging, partition key và read CL; không coi LIMIT bảo đảm đủ 50 hàng. |
-| Đọc chậm dù dữ liệu sống ít | Tombstone-heavy partition, nhiều SSTables, compaction/replica chậm. | Xem tombstone metrics và storage, chọn bucket/TWCS khi phù hợp, giới hạn query. |
-| Dung lượng đĩa không giảm ngay sau TTL | Tombstone và dữ liệu hết hạn chưa đủ điều kiện dọn/compaction. | Đánh giá gc_grace, repair, compaction, snapshot; không ép xóa thủ công tùy tiện. |
-| Dữ liệu cũ xuất hiện lại | Repair/grace/sự cố replica lâu dài hoặc timestamp cạnh tranh không được quản lý. | Điều tra replica, write timestamp, repair và tombstone policy; không sửa bằng CL đơn thuần. |
-| Spring Data ghi không theo TTL mong muốn | API insert/update khác, field không được ghi, options bị quên, entity được save lại. | Đối chiếu statement thực tế và TTL từng cột bằng integration test. |
-| `InvalidQueryException` khi gắn TTL | Đặt TTL vào cột khóa/counter hoặc sai cú pháp/giới hạn CQL. | Kiểm tra loại bảng/cột, cú pháp `USING TTL` và version Cassandra. |
-| TTL hết mà dữ liệu còn trong backup | Backup/snapshot có lifecycle tách biệt với SSTable live. | Áp dụng chính sách retention và xóa dữ liệu xuyên hệ thống. |
+| Value disappears earlier than expected | `USING TTL` shorter than table default; seconds vs milliseconds unit error; clock skew. | Check write CQL, `TTL(column)` right after write, cluster time, and `Duration` conversions. |
+| Value lives longer than expected | UPDATE/`save` rewrote column and reset TTL; backfill set TTL from run time; `USING TTL 0`. | Audit all write paths, `WRITETIME` and TTL readback; define explicit retention deadlines. |
+| Only `seen_at` remains, `title`/`body` gone | Columns were written with different TTLs. | Review per-column timeline; enforce uniform policy or split tables by retention. |
+| Changed `default_time_to_live` but old data hasn't expired | Schema change does not retroactively backfill TTLs on old cells. | Plan a controlled migration/backfill/delete if policy requires retroactive enforcement. |
+| `TTL(title)` returns null | Value has no TTL, was never written, or already expired. | Also read value/`WRITETIME` and check row state; do not rely solely on null. |
+| `SELECT` returns fewer rows than `LIMIT 50` | Many values expired or partition has fewer live rows. | Check TTL, paging, partition key, and read CL; do not treat LIMIT as a guarantee of 50 rows. |
+| Slow reads despite few live rows | Tombstone-heavy partition, many SSTables, lagging compaction/replicas. | Check tombstone metrics and storage, choose bucketing/TWCS where appropriate, bound queries. |
+| Disk space doesn't shrink right after TTL | Tombstones and expired data are not yet eligible for purge/compaction. | Evaluate `gc_grace`, repair, compaction, snapshots; do not force arbitrary manual deletions. |
+| Old data reappears | Long-term repair/grace/replica issues or unmanaged competing timestamps. | Investigate replicas, write timestamps, repair, and tombstone policies; CL alone won't fix it. |
+| Spring Data writes unexpected TTL | Different insert/update API, omitted fields, missing options, entity re-saved. | Verify actual emitted statements and per-column TTLs with integration tests. |
+| `InvalidQueryException` when setting TTL | Setting TTL on key/counter column or invalid CQL syntax/limits. | Check table/column types, `USING TTL` syntax, and Cassandra version. |
+| TTL expired but data remains in backups | Backups/snapshots have a separate lifecycle from live SSTables. | Enforce cross-system retention and data erasure policies. |
 
-### Quy trình kiểm tra theo thứ tự
+### Ordered Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["Dữ liệu có TTL bất ngờ"] --> B{"Statement ghi có USING TTL?"}
-    B -->|"Có"| C["Kiểm tra TTL explicit và đơn vị giây"]
-    B -->|"Không"| D["Đọc default_time_to_live của bảng"]
+    A["Data has unexpected TTL"] --> B{"Does write statement have USING TTL?"}
+    B -->|"Yes"| C["Check explicit TTL and seconds unit"]
+    B -->|"No"| D["Inspect table default_time_to_live"]
     C --> E["TTL(column) + WRITETIME(column)"]
     D --> E
-    E --> F{"Có update lại cùng cột?"}
-    F -->|"Có"| G["Theo dấu save/template/job/backfill"]
-    F -->|"Không"| H{"Hết hạn rồi mà vẫn tốn đĩa/đọc chậm?"}
-    H -->|"Có"| I["Tombstone, gc_grace, repair, compaction"]
-    H -->|"Không"| J["Kiểm tra CL, clock, schema, partition/bucket"]
+    E --> F{"Was the same column updated again?"}
+    F -->|"Yes"| G["Trace save/template/job/backfill"]
+    F -->|"No"| H{"Expired yet still uses disk / slow reads?"}
+    H -->|"Yes"| I["Tombstones, gc_grace, repair, compaction"]
+    H -->|"No"| J["Check CL, clock, schema, partition/bucket"]
 ```
 
-Khi debug, ghi log query fingerprint, loại statement, TTL yêu cầu, bảng/keyspace, CL, timestamp và mã lỗi; tránh ghi nguyên raw notification/body hoặc dữ liệu cá nhân vào log.
+When debugging, log the query fingerprint, statement type, requested TTL, table/keyspace, CL, timestamp, and error code; avoid logging raw notification/body content or personal data.
 
-## 19. Checklist trước khi đưa TTL vào production
+## 19. Production Readiness Checklist for TTL
 
-- [ ] Đã định nghĩa retention theo **thời điểm ghi** hay **deadline nghiệp vụ tuyệt đối**, không chỉ ghi “7 ngày” mơ hồ.
-- [ ] Các cột cùng hàng có cần hết hạn đồng thời hay không; nếu không, đã mô tả trạng thái hàng chỉ còn một phần dữ liệu.
-- [ ] `default_time_to_live` đã được cấu hình ở bảng đúng trách nhiệm và kiểm tra bằng schema thực tế.
-- [ ] Mọi `INSERT/UPDATE USING TTL` dùng đơn vị **giây** và kiểm tra giới hạn.
-- [ ] Hiểu TTL tường minh so với default TTL; đã test `USING TTL 0` nếu dùng.
-- [ ] Không nhầm TTL của cột thường với partition/clustering key hoặc counter.
-- [ ] Không giả định cập nhật một field làm gia hạn mọi cột khác.
-- [ ] Rà các đường ghi `repository.save`, `CassandraTemplate`, Java Driver và batch job để tránh reset TTL ngoài ý muốn.
-- [ ] Đã dùng `TTL(column)`/`WRITETIME(column)` trong integration test để xác nhận TTL hiệu lực.
-- [ ] Nếu thay table default TTL, có kế hoạch với **dữ liệu đã ghi trước đó** và không giả định tự backfill.
-- [ ] Hiểu expiry là xóa logic, tombstone có thể còn và compaction chỉ purge khi đủ điều kiện.
-- [ ] Không tự giảm `gc_grace_seconds` nếu chưa xem xét repair/replica offline/zombie data.
-- [ ] Có kế hoạch compaction, repair, snapshot/backup retention và theo dõi tombstone-heavy reads.
-- [ ] Bảng theo partition/bucket và clustering order phù hợp query, có `LIMIT`/paging để kiểm soát kích thước kết quả.
-- [ ] Biết CL, RF, local DC và đồng hồ cluster ảnh hưởng đến behavior phân tán; TTL không thay thế consistency.
-- [ ] Đã kiểm thử với bản ghi có TTL khác nhau, update một cột, giá trị null, dữ liệu hết hạn và concurrency.
-- [ ] Với dữ liệu cần xóa bắt buộc, có quy trình erasure xuyên replica, snapshot, backup, log và hệ thống downstream.
+- [ ] Retention is defined relative to **write time** or an **absolute business deadline**, not just a vague "7 days".
+- [ ] Whether columns in the same row must expire together is decided; if not, partial-row states are documented.
+- [ ] `default_time_to_live` is configured on the proper table and verified against the live schema.
+- [ ] Every `INSERT/UPDATE USING TTL` uses **seconds** and validates bounds.
+- [ ] Explicit TTL vs. default TTL precedence is understood; `USING TTL 0` has been tested if used.
+- [ ] Regular column TTL is not confused with partition/clustering keys or counters.
+- [ ] Updating one field is never assumed to extend all other columns.
+- [ ] All write paths (`repository.save`, `CassandraTemplate`, Java Driver, batch jobs) are audited to prevent unintended TTL resets.
+- [ ] `TTL(column)`/`WRITETIME(column)` are used in integration tests to confirm effective TTL.
+- [ ] If table default TTL changes, a plan exists for **previously written data** with no assumption of automatic backfill.
+- [ ] Expiration is understood as logical deletion; tombstones may remain and compaction only purges when eligible.
+- [ ] `gc_grace_seconds` is never lowered without reviewing repair, offline replicas, and zombie data risks.
+- [ ] Plans exist for compaction, repair, snapshot/backup retention, and monitoring tombstone-heavy reads.
+- [ ] Tables have query-appropriate partition/buckets and clustering order, with `LIMIT`/paging to bound result sizes.
+- [ ] It is understood how CL, RF, local DC, and cluster clocks affect distributed behavior; TTL does not replace consistency.
+- [ ] Tests cover records with differing TTLs, single-column updates, null values, expired data, and concurrency.
+- [ ] For mandatory deletion data, an erasure process spans replicas, snapshots, backups, logs, and downstream systems.
 
-## 20. Tài liệu và chủ đề học tiếp
+## 20. References and Next Topics
 
-Khi áp dụng vào dự án thật, hãy đọc đúng phiên bản của:
+When applying to a real project, read the documentation matching your exact versions of:
 
-- **Apache Cassandra CQL DML**: `INSERT/UPDATE USING TTL`, `TTL()`, `WRITETIME()` và các quy tắc về mutation.
-- **Apache Cassandra CQL DDL**: thuộc tính bảng `default_time_to_live` và `gc_grace_seconds`.
-- **Apache Cassandra compaction / repair**: tombstone lifecycle, điều kiện purge và các compaction strategy.
-- **Spring Data Cassandra**: `CassandraTemplate`, `InsertOptions`, entity mapping, `@TimeToLive` và phần API ghi có điều kiện.
-- **Java Driver 4.x**: prepared/bound statements, consistency level, request timeout và cách quan sát tracing.
+- **Apache Cassandra CQL DML**: `INSERT/UPDATE USING TTL`, `TTL()`, `WRITETIME()`, and mutation rules.
+- **Apache Cassandra CQL DDL**: table properties `default_time_to_live` and `gc_grace_seconds`.
+- **Apache Cassandra compaction / repair**: tombstone lifecycle, purge conditions, and compaction strategies.
+- **Spring Data Cassandra**: `CassandraTemplate`, `InsertOptions`, entity mapping, `@TimeToLive`, and conditional write APIs.
+- **Java Driver 4.x**: prepared/bound statements, consistency levels, request timeouts, and tracing observation.
 
-Những chủ đề nên kết nối với bài này gồm **partition key, clustering range, paging state, consistency level, last-write-wins, hinted handoff/repair** và thiết kế bảng cho dữ liệu theo thời gian.
+Related topics to connect with this lesson include **partition keys, clustering ranges, paging state, consistency levels, last-write-wins, hinted handoff/repair**, and time-series table design.
 
-**Kết luận:** TTL trong Cassandra là **thời hạn của giá trị được ghi**, không phải đồng hồ xóa nguyên hàng ngay tức thì. `default_time_to_live` cung cấp mặc định cho những giá trị mới được ghi vào bảng, còn `USING TTL` chỉ định ngoại lệ ở từng statement; mỗi lần UPDATE có thể thay đổi thời hạn **của các cột thực sự được ghi lại**, không gia hạn tất cả cột một cách tự động. Sau khi hết TTL, tombstone và dữ liệu vật lý còn liên quan đến compaction, repair và sự an toàn của replica. Kết hợp đúng CQL, Spring Data Cassandra, thiết kế partition/bucket, consistency và quan sát hiệu năng mới tạo được chính sách retention đáng tin cậy.
+**Conclusion:** TTL in Cassandra is the **lifespan of written values**, not an instant row-level deletion timer. `default_time_to_live` provides a default for newly written values in a table, while `USING TTL` specifies statement-level overrides; each UPDATE can alter the expiration **only of the columns actually rewritten**, without automatically extending all columns. After TTL expires, tombstones and physical data remain tied to compaction, repair, and replica safety. Combining proper CQL, Spring Data Cassandra, partition/bucket design, consistency, and performance observability is what produces a reliable retention policy.

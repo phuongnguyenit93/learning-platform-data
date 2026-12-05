@@ -1,18 +1,18 @@
-# Cắt giảm lịch sử mà không tách rời cặp lời gọi và kết quả
+# Trimming History Without Separating Call and Result Pairs
 
-Khi một mô hình dùng công cụ, lịch sử hội thoại không chỉ gồm câu hỏi và câu trả lời dạng văn bản. Một lượt có thể chứa `UserMessage`, `AssistantMessage` mang các tool call, `ToolResponseMessage` chứa kết quả tương ứng và nhiều vòng gọi mô hình/công cụ trước khi có câu trả lời cuối. Nếu cắt lịch sử theo số message một cách tùy ý, ứng dụng có thể giữ lại yêu cầu gọi công cụ nhưng bỏ mất kết quả, hoặc giữ kết quả mà không còn lời gọi tạo ra nó. Một số provider sẽ từ chối chuỗi message như vậy; ngay cả khi request được chấp nhận, mô hình cũng không còn đủ ngữ cảnh để hiểu kết quả.
+When a model uses tools, conversation history does not consist solely of text questions and answers. A single turn may contain a `UserMessage`, `AssistantMessage` instances carrying tool calls, `ToolResponseMessage` instances carrying matching results, and multiple model/tool rounds before the final answer. If history is sliced arbitrarily by message count, the application might retain a tool invocation request while dropping its result, or retain a result without the call that produced it. Some providers reject such a message sequence; even when the request is accepted, the model no longer has enough context to interpret the result.
 
-Trong Spring AI 2.1.0, đơn vị an toàn để cắt lịch sử là **turn**: một `UserMessage` cùng toàn bộ phản hồi assistant, tool call và tool result cho tới `UserMessage` kế tiếp. `MessageWindowChatMemory` đã hỗ trợ eviction theo ranh giới turn; Session Memory mở rộng nguyên tắc này thành event log và compaction có ranh giới rõ ràng. Với ứng dụng dùng tool calling, nên ưu tiên Session Memory vì `ChatMemory` API và các repository cũ đã deprecated, đồng thời một số repository cũ không lưu tool call/result.
+In Spring AI 2.1.0, the safe unit for trimming history is a **turn**: one `UserMessage` together with all subsequent assistant replies, tool calls, and tool results up until the next `UserMessage`. `MessageWindowChatMemory` already supported eviction along turn boundaries; Session Memory extends this principle into an event log and boundary-aware compaction. For applications using tool calling, prefer Session Memory because the `ChatMemory` API and legacy repositories are deprecated, and several legacy repositories do not persist tool calls/results.
 
-## Một tool call và kết quả của nó tạo thành một cặp giao thức
+## A tool call and its result form a protocol pair
 
-Khi mô hình yêu cầu một công cụ, assistant message chứa một hoặc nhiều tool call. Mỗi call có ID, tên và arguments. Ứng dụng thực thi callback rồi trả kết quả trong `ToolResponseMessage`, liên kết với ID của call tương ứng. Mô hình cần thấy cả yêu cầu lẫn kết quả để tiếp tục đúng giao thức.
+When the model requests a tool, the assistant message contains one or more tool calls. Each call has an ID, name, and arguments. The application executes the callback and returns the result in a `ToolResponseMessage` linked to the corresponding call ID. The model must see both the request and the result to follow the protocol properly.
 
-Một lượt đơn giản có thể trông như sau:
+A simple turn might look like this:
 
 ```text
 UserMessage
-  "Kiểm tra đơn ORD-2048"
+  "Check order ORD-2048"
 
 AssistantMessage
   tool call: lookupOrder
@@ -24,10 +24,10 @@ ToolResponseMessage
   result: {"status":"PROCESSING"}
 
 AssistantMessage
-  "Đơn hàng ORD-2048 đang được xử lý."
+  "Order ORD-2048 is being processed."
 ```
 
-Nếu mô hình yêu cầu nhiều công cụ trong cùng một vòng, assistant message có thể chứa nhiều tool call và tool response message chứa các kết quả tương ứng:
+If the model requests multiple tools in the same round, the assistant message can contain multiple tool calls and the tool response message contains the corresponding results:
 
 ```text
 AssistantMessage
@@ -39,45 +39,45 @@ ToolResponseMessage
   call-2 -> {"rate":0.08}
 
 AssistantMessage
-  "Có hàng và mức thuế áp dụng là 8%."
+  "In stock, and the applicable tax rate is 8%."
 ```
 
-Một lượt có thể có nhiều vòng như vậy. Ví dụ, mô hình gọi `lookupOrder`, đọc kết quả, rồi gọi `checkAddressEligibility` trước khi trả lời. Toàn bộ các vòng đó vẫn thuộc cùng một turn vì chưa có `UserMessage` mới.
+A turn can have multiple such rounds. For example, the model calls `lookupOrder`, reads the result, and then calls `checkAddressEligibility` before answering. All of those rounds still belong to the same turn because no new `UserMessage` has arrived.
 
-Các nguyên tắc cần giữ:
+Rules to uphold:
 
-- Không giữ `ToolResponseMessage` mà bỏ `AssistantMessage` chứa tool call tương ứng.
-- Không giữ assistant tool call mà bỏ kết quả của call đó.
-- Với batch nhiều tool call, phải giữ đủ kết quả cho mọi call ID trong batch.
-- Giữ thứ tự message và liên kết ID/name của từng tool result.
-- Khi cắt lịch sử, ưu tiên giữ hoặc loại cả turn; không cắt giữa một vòng tool calling.
+- Never keep a `ToolResponseMessage` while dropping the `AssistantMessage` containing its corresponding tool call.
+- Never keep an assistant tool call while dropping that call's result.
+- For a batch of multiple tool calls, retain results for every call ID in the batch.
+- Preserve message order and the ID/name link of each tool result.
+- When trimming history, prefer keeping or removing whole turns; never cut mid-tool-calling round.
 
-## Vì sao cắt theo số message có thể làm hỏng lịch sử?
+## Why can slicing by message count corrupt history?
 
-Giả sử lịch sử có các message sau:
+Suppose the history has the following messages:
 
 ```text
-U1  User: "Tra cứu đơn hàng"
+U1  User: "Look up the order"
 A1  Assistant: tool call lookupOrder
-T1  Tool: kết quả lookupOrder
+T1  Tool: lookupOrder result
 A2  Assistant: tool call checkShipment
-T2  Tool: kết quả checkShipment
-A3  Assistant: câu trả lời cuối
-U2  User: "Còn đơn khác thì sao?"
-A4  Assistant: câu trả lời mới
+T2  Tool: checkShipment result
+A3  Assistant: final answer
+U2  User: "What about the other order?"
+A4  Assistant: new answer
 ```
 
-Nếu lấy đúng 4 message cuối bằng `subList(...)`, lịch sử có thể bắt đầu ở `T2` hoặc `A3`. Khi đó, mô hình thấy kết quả công cụ nhưng không còn yêu cầu gọi công cụ hoặc câu hỏi ban đầu. Ngược lại, nếu cửa sổ kết thúc ngay sau `A2`, assistant đã yêu cầu `checkShipment` nhưng không có `T2` trả lời. Đây là một lịch sử không hoàn chỉnh.
+If you take strictly the last 4 messages using `subList(...)`, the history could begin at `T2` or `A3`. In that case, the model sees a tool result without the tool invocation request or original question. Conversely, if a window ends right after `A2`, the assistant requested `checkShipment` without `T2` answering it. That is an incomplete history.
 
 ```mermaid
 flowchart TD
-    U[UserMessage: câu hỏi] --> A1[AssistantMessage: tool call 1]
-    A1 --> T1[ToolResponseMessage: kết quả 1]
+    U[UserMessage: question] --> A1[AssistantMessage: tool call 1]
+    A1 --> T1[ToolResponseMessage: result 1]
     T1 --> A2[AssistantMessage: tool call 2]
-    A2 --> T2[ToolResponseMessage: kết quả 2]
-    T2 --> A3[AssistantMessage: câu trả lời cuối]
-    A3 --> N[UserMessage tiếp theo]
-    N --> V[Turn mới]
+    A2 --> T2[ToolResponseMessage: result 2]
+    T2 --> A3[AssistantMessage: final answer]
+    A3 --> N[Next UserMessage]
+    N --> V[New turn]
     style U fill:#e8f2ff,stroke:#3973ac,color:#172b4d
     style A1 fill:#fff3d6,stroke:#b98522,color:#3d2b08
     style T1 fill:#e8f7ed,stroke:#398455,color:#173b27
@@ -86,25 +86,25 @@ flowchart TD
     style A3 fill:#e8f2ff,stroke:#3973ac,color:#172b4d
 ```
 
-Ranh giới turn nằm ở `UserMessage` kế tiếp. Những message từ `U1` tới `A3` phải được xem là một đơn vị khi cắt lịch sử.
+The turn boundary sits at the next `UserMessage`. Messages from `U1` through `A3` must be treated as a single unit when trimming history.
 
-## Turn là đơn vị eviction trong Spring AI
+## Turn is the eviction unit in Spring AI
 
-Spring AI định nghĩa turn là một `UserMessage` cộng tất cả message tiếp theo cho tới `UserMessage` kế tiếp: assistant replies, tool calls và tool results. Một lời gọi `ChatClient` với nhiều vòng tool calling vẫn là một turn; mỗi lần mô hình được gọi bên trong vòng lặp là một round.
+Spring AI defines a turn as one `UserMessage` plus all subsequent messages up to the next `UserMessage`: assistant replies, tool calls, and tool results. A `ChatClient` call with multiple tool-calling rounds is still a single turn; each model call inside the loop is a round.
 
-Với `MessageWindowChatMemory`, cửa sổ mặc định là 20 message. Khi số message vượt `maxMessages`, Spring AI loại bỏ các turn cũ. Nếu điểm cắt thô rơi vào một assistant message hoặc tool response ở giữa turn, điểm cắt được đẩy tới `UserMessage` kế tiếp để cửa sổ còn lại bắt đầu tại một turn hoàn chỉnh. `SystemMessage` được giữ riêng.
+With `MessageWindowChatMemory`, the default window is 20 messages. When message count exceeds `maxMessages`, Spring AI evicts older turns. If the raw cut point lands on an assistant message or tool response mid-turn, the cut point advances to the next `UserMessage` so the remaining window starts at a complete turn. `SystemMessage` is kept separately.
 
-Ví dụ, lịch sử:
+For example, given the history:
 
 ```text
 U1 A1 U2 A2[tool call] T2[result] A2' U3 A3
 ```
 
-Nếu cửa sổ thô rơi vào `T2`, việc cắt sẽ tiến tới `U3`. Toàn bộ turn `U2 ... A2'` bị loại; `T2` không bị giữ lại một mình. `maxMessages` vì thế là giới hạn trên, không phải lúc nào cũng là số message chính xác sau eviction.
+If the raw window lands on `T2`, the cut advances to `U3`. The entire turn `U2 ... A2'` is evicted; `T2` is never left behind alone. `maxMessages` is therefore an upper bound, not always the exact message count after eviction.
 
-Một lưu ý khác: nếu một turn duy nhất có nhiều tool call và vượt `maxMessages`, `MessageWindowChatMemory` có thể phải loại toàn bộ message hội thoại không phải system cho tới khi một `UserMessage` mới được thêm. Hãy chọn cửa sổ đủ lớn cho một turn tool-heavy điển hình.
+Another note: if a single turn has many tool calls and exceeds `maxMessages`, `MessageWindowChatMemory` may have to evict all non-system conversation messages until a new `UserMessage` is added. Size the window large enough for a typical tool-heavy turn.
 
-Ví dụ cấu hình legacy:
+Legacy configuration example:
 
 ```java
 ChatMemory chatMemory = MessageWindowChatMemory.builder()
@@ -112,42 +112,42 @@ ChatMemory chatMemory = MessageWindowChatMemory.builder()
         .build();
 ```
 
-`MessageWindowChatMemory` giữ ranh giới turn, nhưng cần xem xét cả advisor và repository trước khi dùng cho tool calling. Chỉ eviction theo turn không thể khôi phục message tool call/result nếu tầng lưu trữ đã loại chúng trước đó.
+`MessageWindowChatMemory` preserves turn boundaries, but you must evaluate both the advisor and the repository before using it for tool calling. Turn-based eviction alone cannot restore tool-call/result messages if the storage layer discarded them earlier.
 
-## Cảnh báo về ChatMemory và các repository cũ
+## Warnings about ChatMemory and legacy repositories
 
-Trong Spring AI 2.1.0, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và các auto-configuration tương ứng đã deprecated, dự kiến bị loại bỏ ở 3.0.0. Spring AI khuyến nghị Session Memory.
+In Spring AI 2.1.0, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and their corresponding auto-configurations are deprecated and scheduled for removal in 3.0.0. Spring AI recommends Session Memory.
 
-Ngoài việc deprecated, một số repository cũ không hỗ trợ tool-call messages. Tài liệu 2.1.0 ghi rõ:
+Beyond deprecation, several legacy repositories do not support tool-call messages. The 2.1.0 documentation explicitly notes:
 
-| Repository cũ | Hành vi với tool call/result |
+| Legacy repository | Behavior with tool calls/results |
 |---|---|
-| `JdbcChatMemoryRepository` | Lọc bỏ `AssistantMessage` có tool calls và `ToolResponseMessage` khi lưu |
-| `CassandraChatMemoryRepository` | Lọc bỏ các message tool call và tool response |
-| `MongoChatMemoryRepository` | Lọc bỏ các message tool call và tool response |
+| `JdbcChatMemoryRepository` | Filters out `AssistantMessage` with tool calls and `ToolResponseMessage` on save |
+| `CassandraChatMemoryRepository` | Filters out tool-call and tool-response messages |
+| `MongoChatMemoryRepository` | Filters out tool-call and tool-response messages |
 
-Với JDBC, Cassandra và Mongo, việc lọc bỏ được mô tả rõ trong tài liệu Spring AI 2.1.0. Không thể dùng một `MessageWindowChatMemory` để giữ cặp tool call/result nếu repository không lưu những message đó ngay từ đầu. Nếu ứng dụng cần lịch sử tool calling đầy đủ, hãy chuyển sang Session Memory với JDBC session repository hoặc một `SessionRepository` đáp ứng đầy đủ hợp đồng lưu message.
+For JDBC, Cassandra, and Mongo, this filtering is explicitly documented in Spring AI 2.1.0. You cannot rely on `MessageWindowChatMemory` to preserve tool call/result pairs if the repository does not persist those messages in the first place. If the application requires complete tool-calling history, migrate to Session Memory with the JDBC session repository or a `SessionRepository` that fulfills the full message persistence contract.
 
-Khi migrate, các bảng ChatMemory cũ và session store là hai kho riêng. `JdbcSessionRepository` không tự đọc dữ liệu từ `SPRING_AI_CHAT_MEMORY`; nếu cần giữ hội thoại cũ, hãy viết migration riêng và xác minh nguồn cũ có đủ assistant tool-call messages cùng tool responses trước khi chuyển.
+When migrating, legacy ChatMemory tables and the session store are two separate stores. `JdbcSessionRepository` does not automatically read data from `SPRING_AI_CHAT_MEMORY`; if you need to retain old conversations, write a dedicated migration and verify that the legacy source contains assistant tool-call messages and tool responses before migrating.
 
-`MessageChatMemoryAdvisor` mặc định chạy bên ngoài `ToolCallingAdvisor`. Nó tải lịch sử trước khi vòng tool bắt đầu và chỉ lưu user message cuối cùng cùng assistant answer cuối cùng sau khi vòng lặp hoàn tất. Nó không nhìn thấy các assistant tool-call requests hoặc tool responses trung gian. Nếu cần lưu đầy đủ các message trung gian bằng một vòng tool tự điều khiển, ứng dụng phải tự quản lý toàn bộ lịch sử; trong Spring AI 2.1.0, Session Memory là hướng tích hợp được khuyến nghị.
+`MessageChatMemoryAdvisor` runs outside `ToolCallingAdvisor` by default. It loads history before the tool loop begins and saves only the last user message and final assistant answer after the loop finishes. It does not see intermediate assistant tool-call requests or tool responses. If you need to save all intermediate messages with a self-managed tool loop, the application must manage the entire history manually; in Spring AI 2.1.0, Session Memory is the recommended integrated approach.
 
-## Session Memory lưu lịch sử dưới dạng event log
+## Session Memory stores history as an event log
 
-Session Memory giữ hội thoại dưới dạng append-only event log. Mỗi message được lưu trong một `SessionEvent` kiểu `MESSAGE`, có ID, session ID, timestamp, metadata và nội dung message. Các event đã ghi không bị sửa hoặc di chuyển. Khi cần cắt bớt ngữ cảnh, Spring AI thêm một `COMPACTION` event định nghĩa view mới thay vì xóa lịch sử cũ.
+Session Memory stores conversations as an append-only event log. Each message is stored in a `SessionEvent` of type `MESSAGE`, carrying an ID, session ID, timestamp, metadata, and message content. Written events are never edited or moved. When context needs to be trimmed, Spring AI appends a `COMPACTION` event defining a new view instead of deleting old history.
 
-Các loại message quan trọng:
+Key message types:
 
-| Message | Vai trò | Cách compaction xử lý |
+| Message | Role | How compaction handles it |
 |---|---|---|
-| `UserMessage` | Mở đầu một turn | Được giữ hoặc loại cùng turn |
-| `AssistantMessage` | Câu trả lời hoặc message chứa tool calls | Được giữ hoặc loại cùng tool results trong turn |
-| `ToolResponseMessage` | Kết quả của tool call | Được giữ hoặc loại cùng assistant tool call trong turn |
-| `SystemMessage` | Cấu hình/instruction của ứng dụng | Lưu opt-in; system message mới nhất được pin ở đầu view, không đưa vào summary |
-| Synthetic `UserMessage` | Shadow prompt mở đầu một summary turn | Được dùng cùng synthetic assistant summary |
-| Synthetic `AssistantMessage` | Nội dung tóm tắt các turn cũ | Được giữ trong view hoặc thay bằng summary mới |
+| `UserMessage` | Opens a turn | Kept or evicted together with the turn |
+| `AssistantMessage` | Reply or message containing tool calls | Kept or evicted together with tool results in the turn |
+| `ToolResponseMessage` | Result of a tool call | Kept or evicted together with the assistant tool call in the turn |
+| `SystemMessage` | Application configuration/instructions | Opt-in persistence; latest system message is pinned at the top of the view, excluded from summaries |
+| Synthetic `UserMessage` | Shadow prompt opening a summary turn | Used together with the synthetic assistant summary |
+| Synthetic `AssistantMessage` | Summary content of older turns | Kept in the view or replaced by a newer summary |
 
-Một turn trong session có dạng:
+A turn in a session looks like this:
 
 ```text
 Turn 1: [USER] [ASSISTANT final]
@@ -155,11 +155,11 @@ Turn 2: [USER] [ASSISTANT tool call] [TOOL result] [ASSISTANT tool call] [TOOL r
 Turn 3: [USER] [ASSISTANT final]
 ```
 
-Session Memory coi Turn 2 là đơn vị nguyên tử. Compaction không thể chỉ giữ tool result hoặc chỉ giữ tool call của Turn 2.
+Session Memory treats Turn 2 as an atomic unit. Compaction cannot retain only Turn 2's tool results or only its tool calls.
 
-## Cấu hình Session Memory với ChatClient
+## Configuring Session Memory with ChatClient
 
-Với ứng dụng Spring Boot dùng JDBC, thêm starter session:
+For Spring Boot applications using JDBC, add the session starter:
 
 ```xml
 <dependency>
@@ -168,9 +168,9 @@ Với ứng dụng Spring Boot dùng JDBC, thêm starter session:
 </dependency>
 ```
 
-Starter cấu hình `JdbcSessionRepository` và `SessionService` khi có một `DataSource` phù hợp. JDBC session repository lưu các `MessagePart` theo thứ tự, bao gồm tool calls, tool results, media và reasoning metadata được hỗ trợ. Các cơ sở dữ liệu được hỗ trợ sẵn gồm PostgreSQL, MySQL, MariaDB, Microsoft SQL Server và H2.
+The starter configures `JdbcSessionRepository` and `SessionService` when a suitable `DataSource` is present. The JDBC session repository stores ordered `MessagePart` elements, including tool calls, tool results, media, and supported reasoning metadata. Built-in supported databases include PostgreSQL, MySQL, MariaDB, Microsoft SQL Server, and H2.
 
-Nếu dùng PostgreSQL/MySQL trong môi trường phát triển, có thể bật khởi tạo schema:
+When using PostgreSQL/MySQL in development, you can enable schema initialization:
 
 ```yaml
 spring:
@@ -181,9 +181,9 @@ spring:
           initialize-schema: always
 ```
 
-Với production, nên quản lý schema bằng Flyway/Liquibase hoặc migration tool của dự án và đặt `initialize-schema: never` sau khi schema đã được tạo.
+For production, manage the schema with Flyway/Liquibase or your project's migration tool and set `initialize-schema: never` after the schema has been created.
 
-Đăng ký hai session advisors thông qua `SessionAdvisors`. `SessionMemoryAdvisor` chạy bên trong tool-calling loop để lưu từng round; `SessionTurnAdvisor` chạy bên ngoài loop để hoàn tất turn và chạy compaction sau khi `ChatClient` trả kết quả:
+Register both session advisors via `SessionAdvisors`. `SessionMemoryAdvisor` runs inside the tool-calling loop to save each round; `SessionTurnAdvisor` runs outside the loop to finalize the turn and run compaction after `ChatClient` returns the result:
 
 ```java
 @Configuration
@@ -208,46 +208,46 @@ class AssistantConfiguration {
 }
 ```
 
-Mỗi request phải cung cấp session ID:
+Each request must provide a session ID:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Kiểm tra đơn ORD-2048 và trạng thái giao hàng")
+        .user("Check order ORD-2048 and delivery status")
         .tools(orderTools, shipmentTools)
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ```
 
-Session ID phải được tạo hoặc phân giải ở server theo user và conversation. Không dùng một session ID chung cho mọi người dùng; nếu không, lịch sử có thể bị trộn giữa các user. `SessionAdvisors.session(sessionId)` thiết lập session context cho request. Nếu bỏ session ID, advisor báo lỗi thay vì âm thầm dùng một session mặc định chung.
+Session IDs must be generated or resolved on the server per user and conversation. Never use one shared session ID across all users; otherwise, histories can mix across users. `SessionAdvisors.session(sessionId)` sets the session context for the request. If the session ID is omitted, the advisor fails with an error rather than silently falling back to a shared default session.
 
-Ứng dụng cũng nên tuần tự hóa các lượt ghi trên cùng một session. Hai request đồng thời cùng session có thể xen kẽ message và làm hỏng ranh giới turn; session repository hỗ trợ optimistic concurrency cho các batch compaction, nhưng điều đó không tự biến nhiều `ChatClient` call đồng thời thành một cuộc hội thoại được tuần tự hóa.
+The application should also serialize writes on the same session. Two concurrent requests on the same session can interleave messages and break turn boundaries; the session repository supports optimistic concurrency for compaction batches, yet that does not automatically turn concurrent `ChatClient` calls into a serialized conversation.
 
-`SessionAdvisors` tạo cả hai advisor với thứ tự mặc định phù hợp. Không chỉ đăng ký `SessionTurnAdvisor` nếu cần lưu message; advisor này không tự lưu hội thoại. Cũng không chỉ đăng ký `SessionMemoryAdvisor` nếu cần compaction và xử lý kết quả của tool loop kết thúc bằng `returnDirect`; trường hợp đó cần cả hai advisor.
+`SessionAdvisors` creates both advisors with the proper default orders. Do not register only `SessionTurnAdvisor` if you need messages saved; this advisor does not persist conversation messages on its own. Likewise, do not register only `SessionMemoryAdvisor` if you need compaction and handling of tool-loop results that terminate via `returnDirect`; those require both advisors.
 
-## SessionMemoryAdvisor giữ tool call và tool result như thế nào?
+## How does SessionMemoryAdvisor keep tool calls and tool results?
 
-Trong mỗi lần model được gọi bên trong vòng tool calling, `SessionMemoryAdvisor`:
+On each model call inside the tool-calling loop, `SessionMemoryAdvisor`:
 
-1. Đọc active view của session và dựng prompt cùng request hiện tại.
-2. Lưu trailing `UserMessage` của request theo `MessageFilter`, hoặc lưu tool results của vòng trước.
-3. Sau khi model phản hồi, lưu assistant reply theo `MessageFilter`; assistant message có tool calls luôn được lưu.
-4. Ở round tiếp theo, dựng prompt từ active view và phần lịch sử mà request chưa mang theo.
+1. Reads the session's active view and builds the prompt alongside the current request.
+2. Saves the request's trailing `UserMessage` according to `MessageFilter`, or saves the previous round's tool results.
+3. After the model replies, saves the assistant reply according to `MessageFilter`; assistant messages with tool calls are always saved.
+4. On the next round, constructs the prompt from the active view plus any portion of history the request does not yet carry.
 
-Nhờ đặt memory advisor bên trong tool loop, session có thể lưu chuỗi assistant tool-call message và tool response message thay vì chỉ lưu câu trả lời cuối. `ToolCallingAdvisor` không phải nơi lưu lịch sử lâu dài; Session Memory quản lý lịch sử ở tầng advisor.
+By placing the memory advisor inside the tool loop, the session can save the chain of assistant tool-call messages and tool response messages rather than only the final answer. `ToolCallingAdvisor` is not a place for long-term history storage; Session Memory manages history at the advisor layer.
 
-`SessionTurnAdvisor` xử lý phần bên ngoài vòng lặp:
+`SessionTurnAdvisor` handles the outer boundary around the loop:
 
-- Tạo session nếu đây là lần đầu.
-- Hoàn tất các tool results khi một vòng kết thúc mà không có model round tiếp theo, ví dụ tool có `returnDirect = true` hoặc vượt giới hạn tool call.
-- Chạy compaction sau khi lời gọi `ChatClient` hoàn tất.
-- Nếu một turn trước để lại tool call chưa có result, xử lý trạng thái đó ở lần gọi tiếp theo để prompt không chứa một tool call bị bỏ ngỏ.
+- Creates the session if this is the first use.
+- Finalizes tool results when a loop finishes without another model round—for example, a tool with `returnDirect = true` or exceeding the tool-call limit.
+- Runs compaction after the `ChatClient` call completes.
+- If a prior turn left a tool call without a result, resolves that state on the next call so the prompt does not contain an open, dangling tool call.
 
-Trong trường hợp turn trước bị lỗi sau khi assistant tool call đã được lưu, ứng dụng không thể kết luận chắc chắn tool chưa chạy. Session advisor dùng thông điệp `No result was recorded for this tool call.` để mô tả đúng trạng thái log; nó không khẳng định side effect chưa xảy ra. Với thao tác ghi, service vẫn cần idempotency và kiểm tra trạng thái trước khi retry.
+If a prior turn failed after an assistant tool call was saved, the application cannot conclude with certainty that the tool never ran. The session advisor uses the message `No result was recorded for this tool call.` to describe the log state accurately; it does not claim that side effects did not happen. For write operations, services still need idempotency and state checks before retrying.
 
-## EventFilter cắt lịch sử theo turn boundary
+## EventFilter trims history along turn boundaries
 
-`EventFilter` là bộ lọc ở chiều đọc. Nó quyết định event nào xuất hiện trong prompt; event bị lọc vẫn nằm trong log. Có thể lấy active view hoặc cửa sổ gần nhất:
+`EventFilter` is a read-side filter. It decides which events appear in the prompt; filtered events remain in the log. You can retrieve the active view or a recent window:
 
 ```java
 List<Message> activeHistory = sessionService.getActiveMessages(sessionId);
@@ -257,9 +257,9 @@ List<SessionEvent> recentEvents = sessionService.getEvents(
         EventFilter.lastN(20));
 ```
 
-`EventFilter.lastN(n)` là cửa sổ theo số event, nhưng `n` là ngưỡng tối thiểu. Nếu event cũ nhất trong cửa sổ rơi vào giữa turn, filter mở rộng ngược tới `UserMessage` mở đầu turn đó. Vì vậy, kết quả không bắt đầu bằng tool result thiếu tool call hoặc assistant reply thiếu câu hỏi gốc.
+`EventFilter.lastN(n)` is an event-count window, where `n` is a minimum threshold. If the oldest event in the window falls mid-turn, the filter expands backward to the `UserMessage` that opened that turn. Consequently, the result never starts with an orphaned tool result missing its tool call or an assistant reply missing its original question.
 
-Có thể cấu hình filter chi tiết:
+You can configure a detailed filter:
 
 ```java
 EventFilter filter = EventFilter.builder()
@@ -269,13 +269,13 @@ EventFilter filter = EventFilter.builder()
         .build();
 ```
 
-Lưu ý: việc mở rộng về turn start cần nhìn thấy `UserMessage`. Nếu `messageTypes(...)` loại `USER` khỏi tập kết quả, filter không thể tìm ranh giới turn và sẽ trả cửa sổ thô. Vì vậy, đừng lọc bỏ user messages khi mục tiêu là giữ lịch sử hội thoại hoàn chỉnh.
+Note: expanding backward to the turn start requires seeing `UserMessage`. If `messageTypes(...)` excludes `USER` from the result set, the filter cannot find turn boundaries and returns the raw window. Therefore, do not filter out user messages when the goal is to preserve complete conversation history.
 
-`SessionMemoryAdvisor` luôn giới hạn đọc trong active view để những turn đã được compaction cover không quay lại prompt. Có thể giới hạn riêng một request mà không thay đổi cấu hình toàn advisor:
+`SessionMemoryAdvisor` always restricts reads to the active view so turns already covered by compaction do not reappear in the prompt. You can limit a single request without changing the advisor-wide configuration:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tóm tắt nhanh nội dung gần đây")
+        .user("Briefly summarize recent content")
         .advisors(a -> a
                 .param(SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY, sessionId)
                 .param(SessionMemoryAdvisor.EVENT_FILTER_CONTEXT_KEY,
@@ -284,16 +284,16 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Đây là read-side window cho request hiện tại. Nó không xóa event khỏi session và không thay đổi chính sách compaction lâu dài.
+This is a read-side window for the current request. It does not delete events from the session and does not alter the long-term compaction policy.
 
-## Compaction giảm lịch sử mà không chia turn
+## Compaction reduces history without splitting turns
 
-Compaction có hai quyết định độc lập:
+Compaction involves two independent decisions:
 
-- `CompactionTrigger`: khi nào cần rút gọn lịch sử.
-- `CompactionStrategy`: phần nào được giữ trong active view và phần nào được thay bằng summary.
+- `CompactionTrigger`: when history needs to be compacted.
+- `CompactionStrategy`: which portion is kept in the active view and which portion is replaced by a summary.
 
-Spring AI cung cấp các trigger phổ biến:
+Spring AI provides common triggers:
 
 ```java
 CompactionTrigger byTurns = new TurnCountTrigger(20);
@@ -307,9 +307,9 @@ CompactionTrigger either = CompositeCompactionTrigger.anyOf(
         byTokens);
 ```
 
-`TokenCountTrigger` ước lượng token của nội dung sẽ gửi cho model, gồm system message mới nhất, summary và hội thoại. Mặc định dùng `TokenCountEstimator` dựa trên JTokkit; có thể truyền estimator khác nếu ứng dụng cần khớp tokenizer của model đang dùng.
+`TokenCountTrigger` estimates the tokens of content to be sent to the model, including the latest system message, summary, and conversation. By default it uses a JTokkit-based `TokenCountEstimator`; you can pass another estimator if the application needs to match the exact tokenizer of the model in use.
 
-Các window strategy:
+Window strategies:
 
 ```java
 WindowCompactionStrategy lastEvents = WindowCompactionStrategy.builder()
@@ -325,19 +325,19 @@ WindowCompactionStrategy tokenBudget = WindowCompactionStrategy.builder()
         .build();
 ```
 
-| Window | Đơn vị | Khi phù hợp |
+| Window | Unit | When suitable |
 |---|---|---|
-| `lastEvents(n)` | Event gần nhất | Muốn một giới hạn dễ dự đoán; điểm cắt vẫn được điều chỉnh để không tách turn |
-| `lastTurns(n)` | Số turn gần nhất | Hội thoại có turn dài/ngắn khác nhau, đặc biệt khi có nhiều tool call |
-| `tokenBudget(n)` | Token ước lượng | Muốn kiểm soát kích thước ngữ cảnh theo ngân sách token |
+| `lastEvents(n)` | Most recent events | Want a predictable bound; the cut point is still adjusted to avoid splitting turns |
+| `lastTurns(n)` | Number of most recent turns | Conversations have varying turn lengths, especially with many tool calls |
+| `tokenBudget(n)` | Estimated tokens | Want to control context size by token budget |
 
-Với bất kỳ window nào, compaction di chuyển điểm cắt tới đầu turn kế tiếp nếu điểm cắt thô nằm giữa turn. Turn mới nhất luôn được giữ nguyên, kể cả khi chính turn đó vượt window. Điều này ngăn compaction xóa một tool call đang chờ kết quả hoặc bỏ kết quả khỏi turn đang diễn ra.
+With any window, compaction moves the cut point to the start of the next turn if the raw cut point lands mid-turn. The newest turn is always kept intact, even if that turn itself exceeds the window. This prevents compaction from deleting a tool call awaiting a result or dropping results from an ongoing turn.
 
-Hệ quả quan trọng: `tokenBudget(4000)` không bảo đảm tuyệt đối rằng prompt luôn dưới 4000 token nếu riêng turn mới nhất đã lớn hơn ngân sách. Đừng giải quyết tình huống này bằng cách cắt giữa tool call và tool result. Hãy giảm kích thước tool output ngay từ callback, giới hạn số trang/bản ghi, chỉ trả field cần thiết hoặc tạo summary nghiệp vụ trước khi đưa kết quả vào hội thoại.
+Important consequence: `tokenBudget(4000)` does not strictly guarantee the prompt stays below 4,000 tokens if the newest turn alone exceeds the budget. Never solve this by cutting between a tool call and its tool result. Reduce tool output size directly in the callback, paginate or limit record counts, return only necessary fields, or create a domain summary before placing results into the conversation.
 
-## Tóm tắt các turn cũ bằng ChatModelSummarizer
+## Summarizing older turns with ChatModelSummarizer
 
-Nếu chỉ dùng window, các turn cũ được cover khỏi active view nhưng vẫn còn nguyên trong log. Nếu cần giữ lại ý chính để model tiếp tục hiểu ngữ cảnh, thêm `ChatModelSummarizer`. Summarizer nhận các turn được cover, summary trước đó và một phần turn được giữ để duy trì tính liên tục. Nó trả về một summary turn gồm synthetic `UserMessage` (shadow prompt) và synthetic `AssistantMessage` (nội dung tóm tắt).
+With a window alone, older turns are covered out of the active view while remaining intact in the log. If you need to preserve key points so the model keeps understanding context, add `ChatModelSummarizer`. The summarizer receives the covered turns, the previous summary, and part of the retained turns to maintain continuity. It returns a summary turn consisting of a synthetic `UserMessage` (shadow prompt) and a synthetic `AssistantMessage` (summary content).
 
 ```java
 WindowCompactionStrategy strategy = WindowCompactionStrategy.builder()
@@ -348,13 +348,13 @@ WindowCompactionStrategy strategy = WindowCompactionStrategy.builder()
         .build();
 ```
 
-`overlapSize(2)` là số event được giữ đầu tiên đưa vào summary để duy trì continuity; mặc định là 2. Summary trước đó cũng được đưa vào lần summarization kế tiếp, nên các summary tạo thành một chuỗi rolling summary.
+`overlapSize(2)` specifies how many of the earliest retained events are passed into the summarizer to maintain continuity; the default is 2. The previous summary is also passed into the next summarization run, so summaries form a rolling summary chain.
 
-Compaction chỉ tóm tắt các turn cũ đã cover. Nó không tóm tắt hoặc cắt một nửa tool-call pair đang nằm trong turn mới nhất. Các tool call và tool result cũ được tổng hợp cùng toàn bộ turn của chúng; summary ghi lại kết quả nghiệp vụ, quyết định, ID tài nguyên và trạng thái cần nhớ. Summary không nên giả lập một assistant tool call mới hoặc tạo một tool response không tồn tại.
+Compaction only summarizes older covered turns. It never summarizes or cuts half of a tool-call pair inside the newest turn. Older tool calls and tool results are condensed together with their whole turns; the summary records business outcomes, decisions, resource IDs, and state worth remembering. A summary should never fabricate a new assistant tool call or invent a nonexistent tool response.
 
-Nếu summarizer trả về danh sách rỗng, lỗi model, hoặc phản hồi rỗng, compaction không ghi boundary mới và active view giữ nguyên. Nhờ đó, một lần tóm tắt thất bại không làm mất lịch sử đang dùng.
+If the summarizer returns an empty list, a model error, or an empty response, compaction does not write a new boundary and the active view remains unchanged. Thus, a failed summarization attempt never loses active history.
 
-Ví dụ bật compaction sau mỗi 20 turn, giữ 10 turn mới nhất và tóm tắt phần cũ:
+Example enabling compaction every 20 turns, retaining the newest 10 turns and summarizing older ones:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -371,33 +371,33 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Có thể dùng `asyncCompaction(true)` để advisor chạy compaction trên scheduler sau khi trả câu trả lời. Khi bật chế độ này, thời gian gọi model để tóm tắt không cộng vào latency của response hiện tại; compaction vẫn là best-effort và lỗi được log.
+You can enable `asyncCompaction(true)` so the advisor runs compaction on a scheduler after returning the answer. With this mode enabled, summarization model call latency does not add to the current response latency; compaction remains best-effort and errors are logged.
 
-## Event log và active view có mục đích khác nhau
+## Event log and active view serve different purposes
 
-Session Memory không xóa các turn cũ khi compaction. Nó thêm một `COMPACTION` boundary event tham chiếu ID của:
+Session Memory does not delete old turns during compaction. It appends a `COMPACTION` boundary event referencing the IDs of:
 
-- System message mới nhất và các event preamble được pin.
-- Summary turn thay cho các turn đã cover.
-- Các turn gần nhất được giữ nguyên.
+- The latest system message and pinned preamble events.
+- The summary turn replacing covered turns.
+- The retained recent turns.
 
-Khi đọc `EventFilter.active()`, Spring AI dựng active view từ boundary mới nhất rồi nối các event được thêm sau boundary. Khi đọc `EventFilter.all()`, ứng dụng vẫn thấy toàn bộ event log, kể cả các turn đã được cover. Vì vậy:
+When reading `EventFilter.active()`, Spring AI builds the active view starting from the latest boundary and appending events added after that boundary. When reading `EventFilter.all()`, the application still sees the entire event log, including covered turns. Therefore:
 
 ```java
-// Những message thực sự được dùng làm context cho model.
+// Messages actually used as context for the model.
 List<SessionEvent> active = sessionService.getEvents(
         sessionId, EventFilter.active());
 
-// Toàn bộ log để audit hoặc điều tra.
+// Full log for auditing or investigation.
 List<SessionEvent> auditLog = sessionService.getEvents(
         sessionId, EventFilter.all());
 ```
 
-Compaction không phải cơ chế xóa dữ liệu hoặc chính sách retention. Session có TTL và có thể được dọn bằng `deleteExpiredSessions(...)`; nếu cần lưu lịch sử phục vụ audit, hãy xác định retention, quyền truy cập và quy trình xóa riêng.
+Compaction is not a data deletion mechanism or retention policy. Sessions have TTLs and can be cleaned up via `deleteExpiredSessions(...)`; if history must be kept for auditing, define retention, access permissions, and deletion workflows separately.
 
-## Tự cắt lịch sử khi tự điều phối ChatModel
+## Manually trimming history when orchestrating ChatModel directly
 
-Nếu ứng dụng tự viết tool loop bằng `ChatModel`, `ToolExecutionResult.conversationHistory()` trả về prompt history, assistant tool-call request và tool results. Khi tự quản lý danh sách message, hãy chia thành turn trước khi cắt. Ví dụ helper sau giả định `conversation` chỉ chứa message hội thoại; system prompt được cung cấp riêng trong cấu hình request:
+If an application writes its own tool loop using `ChatModel`, `ToolExecutionResult.conversationHistory()` returns the prompt history, assistant tool-call requests, and tool results. When managing the message list manually, group messages into turns before slicing. The helper below assumes `conversation` contains only conversational messages, with the system prompt supplied separately in request configuration:
 
 ```java
 static List<Message> keepLastCompleteTurns(
@@ -405,7 +405,7 @@ static List<Message> keepLastCompleteTurns(
         int maxMessages) {
 
     if (maxMessages < 1) {
-        throw new IllegalArgumentException("maxMessages phải lớn hơn 0.");
+        throw new IllegalArgumentException("maxMessages must be greater than 0.");
     }
 
     if (conversation.size() <= maxMessages) {
@@ -415,7 +415,7 @@ static List<Message> keepLastCompleteTurns(
     int rawCut = conversation.size() - maxMessages;
     int start = -1;
 
-    // Nếu có turn mới bắt đầu sau điểm cắt, bắt đầu ở turn đó.
+    // If a new turn starts after the cut point, start at that turn.
     for (int i = rawCut; i < conversation.size(); i++) {
         if (conversation.get(i) instanceof UserMessage) {
             start = i;
@@ -423,7 +423,7 @@ static List<Message> keepLastCompleteTurns(
         }
     }
 
-    // Nếu điểm cắt nằm trong turn mới nhất, giữ trọn turn mới nhất.
+    // If the cut point falls inside the newest turn, keep the entire newest turn.
     if (start < 0) {
         for (int i = rawCut - 1; i >= 0; i--) {
             if (conversation.get(i) instanceof UserMessage) {
@@ -441,66 +441,66 @@ static List<Message> keepLastCompleteTurns(
 }
 ```
 
-Helper minh họa cách tìm ranh giới `UserMessage`, không thay thế Session Memory. Trong ứng dụng thật, cần giữ system/developer instructions theo đúng thứ tự prompt, xử lý summary và các message đặc biệt, đồng thời kiểm tra tool call/result ID trước khi gửi prompt. Không áp dụng `subList()` trực tiếp trên danh sách message nếu chưa xác định ranh giới turn.
+This helper illustrates finding `UserMessage` boundaries, not replacing Session Memory. In a real application, keep system/developer instructions in proper prompt order, handle summaries and special messages, and validate tool call/result IDs before sending the prompt. Never apply `subList()` directly on a message list without first identifying turn boundaries.
 
-Nếu một turn quá dài, helper sẽ giữ nguyên turn đó thay vì cắt dở. Hãy giảm tool result ở nguồn, đặt giới hạn số vòng/tool call hoặc tóm tắt dữ liệu nghiệp vụ trước khi lưu. Nếu cần một lịch sử đầy đủ có thể phục hồi, lưu event log riêng và chỉ tạo active view rút gọn cho model.
+If a single turn is too long, the helper keeps that whole turn rather than slicing it halfway. Trim tool results at the source, set round/tool-call limits, or summarize business data before storing. If you need a full recoverable history, store a separate event log and generate only a trimmed active view for the model.
 
-## Kiểm thử để chứng minh không có tool call/result mồ côi
+## Testing to prove there are no orphaned tool calls or results
 
-Nên kiểm thử cả việc lưu message và việc dựng prompt sau khi cắt. Các ca quan trọng:
+Test both message persistence and prompt construction after trimming. Important test cases:
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 |---|---|
-| Một tool call thành công | Assistant tool-call message và tool response cùng nằm trong history |
-| Một assistant message có nhiều tool call | Tất cả call ID có kết quả tương ứng và không bị mất một phần |
-| Nhiều round trong một turn | Các tool call/result của mọi round được giữ đến `UserMessage` tiếp theo |
-| Điểm cắt rơi vào assistant tool call | Cả turn cũ bị loại hoặc cả turn mới nhất được giữ; không giữ call đơn lẻ |
-| Điểm cắt rơi vào tool response | Không giữ result mà bỏ assistant call; không để provider nhận orphan result |
-| Một turn vượt `maxMessages` | `MessageWindowChatMemory` giữ hoặc loại trọn turn theo ranh giới |
-| Một turn mới nhất vượt token budget | Compaction giữ trọn turn; tool output cần được giới hạn ở nguồn |
-| `EventFilter.lastN(n)` rơi giữa turn | Window mở rộng về `UserMessage` mở đầu turn |
-| Filter loại `UserMessage` | Test xác nhận boundary extension không còn áp dụng; tránh cấu hình này nếu cần turn safety |
-| Compaction có summarizer | Summary thay các turn cũ bằng summary turn; các turn được giữ nguyên vẹn |
-| Summarizer thất bại hoặc trả rỗng | Active view không đổi và lịch sử không mất |
-| `returnDirect = true` | `SessionTurnAdvisor` lưu tool result dù không có model round tiếp theo |
-| Repository JDBC session | `AssistantMessage` có tool calls và `ToolResponseMessage` round-trip đầy đủ |
-| Repository ChatMemory cũ | Xác minh repository có lưu tool messages hay không; không mặc định rằng mọi repository đều hỗ trợ |
-| Session ID giữa nhiều user | Lịch sử của các user không bị trộn |
+| One successful tool call | Assistant tool-call message and tool response are both in history |
+| One assistant message with multiple tool calls | All call IDs have matching results and none are partially dropped |
+| Multiple rounds in one turn | Tool calls/results from every round are retained up to the next `UserMessage` |
+| Cut point lands on assistant tool call | Entire older turn is evicted or entire newest turn is retained; no standalone call remains |
+| Cut point lands on tool response | Never keeps result without assistant call; provider never receives an orphan result |
+| Single turn exceeds `maxMessages` | `MessageWindowChatMemory` retains or evicts the whole turn along boundaries |
+| Newest turn exceeds token budget | Compaction retains the whole turn; tool output must be bounded at the source |
+| `EventFilter.lastN(n)` lands mid-turn | Window expands backward to the opening `UserMessage` of the turn |
+| Filter excludes `UserMessage` | Test confirms boundary expansion no longer applies; avoid this config when turn safety is needed |
+| Compaction with summarizer | Summary replaces older turns with a summary turn; retained turns remain intact |
+| Summarizer fails or returns empty | Active view stays unchanged and no history is lost |
+| `returnDirect = true` | `SessionTurnAdvisor` saves the tool result even without another model round |
+| JDBC session repository | `AssistantMessage` with tool calls and `ToolResponseMessage` round-trip intact |
+| Legacy ChatMemory repository | Verify whether the repository persists tool messages; never assume every repository supports them |
+| Session ID across multiple users | Different users' histories are never mixed |
 
-Một test có thể tạo lịch sử:
+A test can construct a history:
 
 ```text
 U1 A1(tool call) T1(result) A2(final)
 U2 A3(tool call) T2(result) A4(final)
 ```
 
-Sau đó áp dụng `EventFilter.lastN(...)` hoặc compaction với window cố ý rơi giữa `A3` và `T2`. Kết quả hợp lệ phải giữ trọn turn `U2 ... A4` hoặc loại trọn turn đó nếu có turn mới hơn; không được chỉ còn `A3` hoặc `T2`. Integration test với JDBC nên ghi rồi đọc lại cả `AssistantMessage` chứa tool calls và `ToolResponseMessage`, sau đó so sánh call IDs, tool names, arguments và result content.
+Then apply `EventFilter.lastN(...)` or compaction with a window intentionally landing between `A3` and `T2`. A valid result must keep the entire turn `U2 ... A4` or evict that entire turn if a newer turn exists; it must never leave only `A3` or `T2`. Integration tests with JDBC should write and read back both `AssistantMessage` containing tool calls and `ToolResponseMessage`, then assert call IDs, tool names, arguments, and result content.
 
-## Checklist triển khai
+## Implementation checklist
 
-1. Xem một turn là `UserMessage` cùng mọi assistant replies, tool calls và tool results cho tới user message kế tiếp.
-2. Giữ assistant tool-call message cùng tất cả tool response có call ID tương ứng.
-3. Không dựa vào `maxMessages` hoặc `subList()` nếu chưa căn theo ranh giới turn.
-4. Kiểm tra repository có thật sự lưu `AssistantMessage` chứa tool calls và `ToolResponseMessage` hay không.
-5. Với Spring AI 2.1.0, ưu tiên Session Memory vì ChatMemory API cũ đã deprecated.
-6. Dùng cả `SessionMemoryAdvisor` và `SessionTurnAdvisor` qua `SessionAdvisors` khi cần history, compaction và xử lý returnDirect.
-7. Dùng `EventFilter.lastN(...)` hoặc `WindowCompactionStrategy.lastTurns(...)` để cắt theo turn.
-8. Không lọc mất `UserMessage` nếu cần EventFilter tự mở rộng window về turn start.
-9. Dùng `TokenCountTrigger`/`tokenBudget` cho ngân sách context, nhưng nhớ newest turn luôn được giữ trọn.
-10. Dùng `ChatModelSummarizer` để thay các turn cũ bằng summary turn; không tạo tool call/result giả trong summary.
-11. Giảm tool result quá lớn ngay ở callback bằng pagination, field selection hoặc output summary.
-12. Giữ session ID riêng theo user/conversation và kiểm thử việc lưu/đọc lại toàn bộ tool-call pair.
+1. Treat a turn as a `UserMessage` plus all assistant replies, tool calls, and tool results up until the next user message.
+2. Keep each assistant tool-call message together with all tool responses carrying matching call IDs.
+3. Do not rely on `maxMessages` or `subList()` without aligning to turn boundaries.
+4. Verify whether the repository actually persists `AssistantMessage` with tool calls and `ToolResponseMessage`.
+5. In Spring AI 2.1.0, prefer Session Memory because the legacy `ChatMemory` API is deprecated.
+6. Use both `SessionMemoryAdvisor` and `SessionTurnAdvisor` via `SessionAdvisors` when you need history, compaction, and `returnDirect` handling.
+7. Use `EventFilter.lastN(...)` or `WindowCompactionStrategy.lastTurns(...)` to slice by turn.
+8. Do not filter out `UserMessage` if `EventFilter` needs to expand windows back to the turn start.
+9. Use `TokenCountTrigger`/`tokenBudget` for context budgets, keeping in mind the newest turn is always preserved in full.
+10. Use `ChatModelSummarizer` to replace older turns with a summary turn; never fabricate fake tool calls/results in summaries.
+11. Shrink oversized tool results directly at the callback via pagination, field selection, or output summaries.
+12. Keep session IDs isolated per user/conversation and test saving/loading complete tool-call pairs.
 
-## Kết luận
+## Conclusion
 
-Cắt giảm lịch sử an toàn phải tôn trọng cấu trúc giao thức của tool calling. `AssistantMessage` chứa tool call và `ToolResponseMessage` tương ứng không được tách rời; cả hai nằm trong một turn bắt đầu bằng `UserMessage`. `MessageWindowChatMemory` có eviction theo turn nhưng đã deprecated cùng nhiều repository cũ không lưu tool messages. Với Spring AI 2.1.0, Session Memory là lựa chọn phù hợp hơn: lưu event log append-only, tạo active view bằng `EventFilter`, và compaction tại turn boundary bằng `WindowCompactionStrategy`. Khi cần summary, hãy tóm tắt các turn cũ thành summary turn và giữ nguyên turn mới nhất, kể cả khi nó vượt ngân sách. Nếu tự quản lý history, hãy cắt theo `UserMessage` boundary và kiểm thử để không bao giờ gửi tool call hoặc tool result mồ côi cho model.
+Safely trimming history requires respecting the tool-calling protocol structure. An `AssistantMessage` containing tool calls and its corresponding `ToolResponseMessage` must never be separated; both belong inside a turn beginning with a `UserMessage`. `MessageWindowChatMemory` supports turn-based eviction, but it is deprecated alongside several legacy repositories that do not persist tool messages. In Spring AI 2.1.0, Session Memory is the better fit: storing an append-only event log, building active views with `EventFilter`, and compacting at turn boundaries with `WindowCompactionStrategy`. When summarization is needed, condense older turns into a summary turn while preserving the newest turn intact, even if it exceeds the budget. If managing history manually, slice along `UserMessage` boundaries and test to ensure orphaned tool calls or tool results are never sent to the model.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html) — session event log, active view và turn-aware compaction.
-- [Spring AI 2.1.0 — Session Concepts](https://docs.spring.io/spring-ai/reference/api/session/concepts.html) — định nghĩa turn và cách `AssistantMessage`/`ToolResponseMessage` được compaction cùng nhau.
-- [Spring AI 2.1.0 — Event Filtering](https://docs.spring.io/spring-ai/reference/api/session/event-filter.html) — `EventFilter.lastN`, mở rộng window về đầu turn và lưu ý khi lọc message types.
-- [Spring AI 2.1.0 — Compaction](https://docs.spring.io/spring-ai/reference/api/session/compaction.html) — trigger, `WindowCompactionStrategy`, token budget, summarizer và compaction boundary.
-- [Spring AI 2.1.0 — ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html) — vai trò `SessionMemoryAdvisor` và `SessionTurnAdvisor` trong tool-calling loop.
-- [Spring AI 2.1.0 — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html) — lưu trữ message parts, tool calls/results, active view và optimistic concurrency.
-- [Spring AI 2.1.0 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html) — `MessageWindowChatMemory`, giới hạn repository cũ và hướng migrate sang Session Memory.
+- [Spring AI 2.1.0 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html) — session event log, active view, and turn-aware compaction.
+- [Spring AI 2.1.0 — Session Concepts](https://docs.spring.io/spring-ai/reference/api/session/concepts.html) — turn definition and how `AssistantMessage`/`ToolResponseMessage` are compacted together.
+- [Spring AI 2.1.0 — Event Filtering](https://docs.spring.io/spring-ai/reference/api/session/event-filter.html) — `EventFilter.lastN`, expanding windows to the turn start, and caveats when filtering message types.
+- [Spring AI 2.1.0 — Compaction](https://docs.spring.io/spring-ai/reference/api/session/compaction.html) — triggers, `WindowCompactionStrategy`, token budget, summarizer, and compaction boundary.
+- [Spring AI 2.1.0 — ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html) — roles of `SessionMemoryAdvisor` and `SessionTurnAdvisor` in the tool-calling loop.
+- [Spring AI 2.1.0 — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html) — storing message parts, tool calls/results, active view, and optimistic concurrency.
+- [Spring AI 2.1.0 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html) — `MessageWindowChatMemory`, legacy repository limitations, and migration guidance toward Session Memory.

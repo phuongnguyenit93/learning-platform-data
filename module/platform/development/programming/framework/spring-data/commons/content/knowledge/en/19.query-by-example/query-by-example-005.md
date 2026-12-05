@@ -1,26 +1,26 @@
-# Khớp chuỗi, ignoreCase và tùy chỉnh từng thuộc tính
+# String Matching, ignoreCase, and Per-Property Customization
 
-Trong Query by Example (QBE), một chuỗi đặt vào đối tượng mẫu chưa đủ để diễn đạt chính xác yêu cầu tìm kiếm. Giá trị `"An"` có thể có nghĩa là bằng toàn bộ tên, bắt đầu bằng “An”, kết thúc bằng “An” hoặc chứa “An” ở bất kỳ vị trí nào. Việc có phân biệt chữ hoa và chữ thường cũng là một lựa chọn riêng.
+In Query by Example (QBE), placing a string into the probe object is not enough to express the exact search requirement. The value `"An"` can mean matching the entire name, starting with "An", ending with "An", or containing "An" anywhere. Whether letter case is sensitive or ignored is also a separate decision.
 
-Bài học thuộc chương **Query by Example** của **SPRING_DATA_COMMONS**, tập trung vào cách dùng `ExampleMatcher` để mô tả những lựa chọn đó. Đây là abstraction dùng chung của Spring Data: matcher diễn đạt ý định, còn module Spring Data của từng kho dữ liệu chuyển ý định thành truy vấn cụ thể. Vì vậy, hiểu API phải đi cùng với hiểu giới hạn của store đang sử dụng.
+This lesson belongs to the **Query by Example** chapter of **SPRING_DATA_COMMONS**, focusing on how to use `ExampleMatcher` to express those choices. It is a shared Spring Data abstraction: the matcher expresses intent, while each data store's Spring Data module translates that intent into a concrete query. Therefore, understanding the API must go hand in hand with understanding the limits of the store in use.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn kiểu khớp chuỗi phù hợp với yêu cầu nghiệp vụ.
-- Thiết lập `ignoreCase` ở mức chung hoặc cho từng thuộc tính.
-- Kết hợp nhiều quy tắc trong cùng một `Example`, kể cả đường dẫn thuộc tính lồng nhau.
-- Phân biệt cấu hình matcher với chuẩn hóa dữ liệu và với quy tắc so sánh của kho dữ liệu.
-- Tránh các điều kiện ngoài ý muốn từ `null`, chuỗi rỗng và kiểu nguyên thủy.
+- Choose the string matching mode suited to the business requirement.
+- Configure `ignoreCase` globally or per property.
+- Combine multiple rules in a single `Example`, including nested property paths.
+- Distinguish matcher configuration from data normalization and data store comparison rules.
+- Avoid unintended conditions from `null`, empty strings, and primitive types.
 
-## 1. Tách đối tượng mẫu khỏi quy tắc khớp
+## 1. Separating the Probe Object from Matching Rules
 
-Một truy vấn QBE có ba thành phần:
+A QBE query has three components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Probe | Đối tượng mẫu chứa giá trị muốn tìm |
-| `ExampleMatcher` | Quy tắc chọn thuộc tính, khớp chuỗi, phân biệt hoa/thường và xử lý giá trị |
-| `Example<T>` | Kết hợp probe với matcher để chuyển cho repository |
+| Probe | The example object containing the values to search for |
+| `ExampleMatcher` | Rules for property selection, string matching, case sensitivity, and value handling |
+| `Example<T>` | Combines the probe with the matcher to pass to the repository |
 
 ~~~java
 import org.springframework.data.domain.Example;
@@ -38,54 +38,54 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Customer> example = Example.of(probe, matcher);
 ~~~
 
-Ý định của ví dụ là: chọn khách hàng có `displayName` bắt đầu bằng `"An"`, bỏ qua khác biệt hoa/thường theo khả năng so sánh của store.
+The intent of this example is: select customers whose `displayName` starts with `"An"`, ignoring case differences according to the store's comparison capabilities.
 
-Các đoạn mã trong bài giả định `Customer` là kiểu miền được module Spring Data đang dùng ánh xạ hợp lệ. Mô hình có các thuộc tính sau và có getter/setter thông thường:
+Code snippets in this lesson assume `Customer` is a valid domain type mapped by the Spring Data module in use. The model has the following properties with standard getters and setters:
 
-| Thuộc tính Java | Kiểu | Ý nghĩa |
+| Java Property | Type | Meaning |
 |---|---|---|
-| `id` | `Long` | Định danh |
-| `displayName` | `String` | Tên hiển thị |
-| `email` | `String` | Địa chỉ email |
-| `accountCode` | `String` | Mã tài khoản |
-| `active` | `Boolean` | Trạng thái hoạt động |
-| `address` | `Address` | Đối tượng địa chỉ có thuộc tính `city` kiểu `String` |
+| `id` | `Long` | Identifier |
+| `displayName` | `String` | Display name |
+| `email` | `String` | Email address |
+| `accountCode` | `String` | Account code |
+| `active` | `Boolean` | Active status |
+| `address` | `Address` | Address object having a `city` property of type `String` |
 
-Cách ánh xạ `Address` phụ thuộc store; chẳng hạn có thể là giá trị nhúng trong JPA hoặc tài liệu nhúng trong MongoDB. Các ví dụ đường dẫn `address.city` giả định store hỗ trợ truy cập thuộc tính đó bằng QBE.
+How `Address` is mapped depends on the store; for example, it may be an embeddable value in JPA or an embedded document in MongoDB. Examples using the `address.city` path assume the store supports accessing that property via QBE.
 
-Giá trị chưa dùng trong probe được để `null`. Với chính sách mặc định bỏ qua `null`, chúng không sinh điều kiện tìm kiếm.
+Unused values in the probe are left `null`. Under the default null-ignoring policy, they do not generate search conditions.
 
-## 2. Các kiểu khớp chuỗi
+## 2. String Matching Modes
 
-`ExampleMatcher.StringMatcher` mô tả kiểu khớp cho thuộc tính chuỗi. Các phương thức tiện ích của `GenericPropertyMatchers` giúp cấu hình trực tiếp từng thuộc tính.
+`ExampleMatcher.StringMatcher` describes the matching mode for string properties. The helper methods on `GenericPropertyMatchers` configure individual properties directly.
 
-| Ý định | `StringMatcher` | Cấu hình theo thuộc tính |
+| Intent | `StringMatcher` | Per-Property Configuration |
 |---|---|---|
-| Dùng hành vi mặc định của store | `DEFAULT` | Bỏ cấu hình kiểu khớp hoặc dùng `storeDefaultMatching()` |
-| Bằng toàn bộ chuỗi | `EXACT` | `exact()` |
-| Bắt đầu bằng chuỗi mẫu | `STARTING` | `startsWith()` |
-| Kết thúc bằng chuỗi mẫu | `ENDING` | `endsWith()` |
-| Chứa chuỗi mẫu | `CONTAINING` | `contains()` |
-| Khớp biểu thức chính quy | `REGEX` | `regex()`, nếu store hỗ trợ |
+| Use store's default behavior | `DEFAULT` | Omit match mode or use `storeDefaultMatching()` |
+| Equal to the entire string | `EXACT` | `exact()` |
+| Starts with the sample string | `STARTING` | `startsWith()` |
+| Ends with the sample string | `ENDING` | `endsWith()` |
+| Contains the sample string | `CONTAINING` | `contains()` |
+| Matches a regular expression | `REGEX` | `regex()`, if supported by the store |
 
-Ví dụ, với probe `displayName = "An"` và xét phân biệt hoa/thường:
+For example, with probe `displayName = "An"` and case-sensitive comparison:
 
-| Giá trị đang lưu | `EXACT` | `STARTING` | `ENDING` | `CONTAINING` |
+| Stored Value | `EXACT` | `STARTING` | `ENDING` | `CONTAINING` |
 |---|---|---|---|---|
-| `An` | Có | Có | Có | Có |
-| `Anh` | Không | Có | Không | Có |
-| `Binh An` | Không | Không | Có | Có |
-| `Lan Anh` | Không | Không | Không | Có |
-| `an` | Không | Không | Không | Không |
+| `An` | Yes | Yes | Yes | Yes |
+| `Anh` | No | Yes | No | Yes |
+| `Binh An` | No | No | Yes | Yes |
+| `Lan Anh` | No | No | No | Yes |
+| `an` | No | No | No | No |
 
-Bảng diễn tả ngữ nghĩa mong muốn; kết quả thực tế còn chịu ảnh hưởng của phép so sánh chuỗi tại store. Nếu bật `ignoreCase`, hàng `an` được kỳ vọng khớp với mẫu `An` khi store thực hiện được quy tắc đó.
+The table depicts the intended semantics; actual results are also affected by string comparison in the store. If `ignoreCase` is enabled, the `an` row is expected to match the probe `An` when the store can enforce that rule.
 
-### 2.1. Khớp chính xác không đồng nghĩa phân biệt hoa/thường
+### 2.1. Exact Matching Does Not Imply Case Sensitivity
 
-Hai trục cấu hình độc lập là:
+The two independent configuration axes are:
 
-1. **Phạm vi khớp:** toàn bộ chuỗi, đầu chuỗi, cuối chuỗi hoặc chuỗi con.
-2. **Hoa/thường:** có yêu cầu bỏ qua khác biệt chữ hoa và chữ thường hay không.
+1. **Match scope:** full string, prefix, suffix, or substring.
+2. **Case:** whether to ignore differences between uppercase and lowercase letters.
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
@@ -95,11 +95,11 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     );
 ~~~
 
-Cấu hình này vẫn yêu cầu toàn bộ giá trị email khớp. Nó chỉ thêm yêu cầu bỏ qua hoa/thường. Ví dụ, theo chính sách so sánh email mà ứng dụng lựa chọn, `"An@Example.com"` có thể khớp `"an@example.com"`; `"other-an@example.com"` không trở thành kết quả chỉ vì có chứa một phần giống nhau.
+This configuration still requires the entire email value to match. It only adds the requirement to ignore case. For instance, under an email comparison policy chosen by the application, `"An@Example.com"` can match `"an@example.com"`; `"other-an@example.com"` does not become a match merely because it contains a similar substring.
 
-Không suy ra từ ví dụ rằng mọi hệ thống đều phải xem toàn bộ địa chỉ email là không phân biệt hoa/thường. Ứng dụng cần quy định chính sách đó trước khi chọn matcher.
+Do not infer from this example that every system must treat full email addresses as case-insensitive. The application must define that policy before choosing a matcher.
 
-### 2.2. Không thêm ký tự đại diện SQL vào probe
+### 2.2. Do Not Add SQL Wildcards to the Probe
 
 ~~~java
 probe.setDisplayName("An");
@@ -111,13 +111,13 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     );
 ~~~
 
-Hãy truyền `"An"` và dùng `contains()` để diễn đạt “chứa An”. Không tự đổi probe thành `"%An%"` theo thói quen viết SQL `LIKE`.
+Pass `"An"` and use `contains()` to express "contains An." Do not rewrite the probe as `"%An%"` out of SQL `LIKE` habit.
 
-Probe không phải câu truy vấn SQL. Cách biểu diễn và xử lý ký tự đặc biệt phụ thuộc module Spring Data. Tương tự, `contains()` không biến chuỗi người dùng thành biểu thức chính quy; muốn dùng regex phải chọn kiểu khớp tương ứng và xác nhận store hỗ trợ.
+A probe is not a SQL query string. How patterns are represented and special characters are escaped depends on the Spring Data module. Similarly, `contains()` does not turn user strings into regular expressions; to use regex, select the corresponding match mode and confirm store support.
 
-## 3. Cấu hình ở mức chung
+## 3. Global Configuration
 
-Dùng cấu hình chung khi phần lớn thuộc tính chuỗi có cùng chính sách:
+Use global configuration when most string properties share the same policy:
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
@@ -125,34 +125,34 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withIgnoreCase();
 ~~~
 
-Nếu probe có:
+If the probe has:
 
 ~~~java
 probe.setDisplayName("an");
 probe.setEmail("example.com");
 ~~~
 
-thì ý định tìm kiếm là:
+then the search intent is:
 
 ~~~text
-displayName chứa "an", bỏ qua hoa/thường
+displayName contains "an", ignoring case
 AND
-email chứa "example.com", bỏ qua hoa/thường
+email contains "example.com", ignoring case
 ~~~
 
-Chính sách chung này tiện cho một màn hình tìm kiếm văn bản. Tuy nhiên, nó thường quá rộng với mã định danh hoặc email cần so sánh toàn bộ.
+This global policy is convenient for a free-text search screen. However, it is usually too broad for identifiers or emails that require full-value comparison.
 
-`withIgnoreCase()` áp dụng chính sách bỏ qua hoa/thường chung cho các thuộc tính chuỗi được đưa vào ví dụ. Nó không:
+`withIgnoreCase()` applies the global case-insensitivity policy to string properties included in the example. It does not:
 
-- Chuyển các trường số thành chuỗi để so sánh.
-- Bỏ dấu tiếng Việt.
-- Xóa khoảng trắng đầu/cuối.
-- Thay đổi dữ liệu đã lưu.
-- Đặt quy tắc so sánh cho mọi truy vấn khác của repository.
+- Convert numeric fields into strings for comparison.
+- Strip Vietnamese diacritics.
+- Trim leading or trailing whitespace.
+- Modify stored data.
+- Set comparison rules for all other repository queries.
 
-## 4. Tùy chỉnh từng thuộc tính và thứ tự ưu tiên
+## 4. Per-Property Customization and Precedence
 
-Cấu hình theo thuộc tính ghi đè lựa chọn chung đối với phần mà nó thiết lập. Những lựa chọn chưa được đặt riêng tiếp tục lấy từ cấu hình chung hoặc mặc định.
+Per-property configuration overrides global options for the settings it specifies. Options not set specifically continue to inherit from the global configuration or defaults.
 
 ~~~java
 import static org.springframework.data.domain.ExampleMatcher
@@ -168,16 +168,16 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withMatcher("accountCode", exact().caseSensitive());
 ~~~
 
-Có thể đọc cấu hình trên thành bảng:
+The configuration above can be read as a table:
 
-| Thuộc tính | Kiểu khớp hiệu lực | Hoa/thường | Nguồn cấu hình |
+| Property | Effective Match Mode | Case Sensitivity | Configuration Source |
 |---|---|---|---|
-| `displayName` | Bắt đầu bằng | Bỏ qua | Kiểu khớp riêng, hoa/thường kế thừa cấu hình chung |
-| `email` | Chính xác | Bỏ qua | Kiểu khớp riêng, hoa/thường kế thừa cấu hình chung |
-| `accountCode` | Chính xác | Có yêu cầu phân biệt | Cả hai được đặt riêng |
-| Thuộc tính chuỗi khác có giá trị trong probe | Chứa | Bỏ qua | Cấu hình chung |
+| `displayName` | Starts with | Ignored | Custom match mode, case inherited from global config |
+| `email` | Exact | Ignored | Custom match mode, case inherited from global config |
+| `accountCode` | Exact | Case-sensitive required | Both configured specifically |
+| Other string properties populated on probe | Contains | Ignored | Global configuration |
 
-Một cách viết tương đương dùng lambda:
+An equivalent lambda-based style:
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
@@ -191,11 +191,11 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     );
 ~~~
 
-`caseSensitive()` diễn đạt lựa chọn ở mức matcher. Với kho dữ liệu sử dụng collation không phân biệt hoa/thường, phép bằng mà store tạo ra có thể vẫn không phân biệt hoa/thường. Cần xác nhận khả năng thực thi của store nếu mã tài khoản bắt buộc phân biệt `"ABC"` và `"abc"`.
+`caseSensitive()` expresses a choice at the matcher level. Against a data store using a case-insensitive collation, the equality check generated by the store may still be case-insensitive. Verify the store's execution behavior if account codes strictly must distinguish `"ABC"` from `"abc"`.
 
-### 4.1. Chỉ bỏ qua hoa/thường cho một số thuộc tính
+### 4.1. Ignore Case Only for Specific Properties
 
-Nếu chỉ tên và thành phố cần bỏ qua hoa/thường, có thể chỉ rõ các đường dẫn:
+If only name and city should ignore case, you can list the paths explicitly:
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
@@ -210,26 +210,26 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     );
 ~~~
 
-`withIgnoreCase("displayName", "address.city")` thiết lập bỏ qua hoa/thường cho đúng các thuộc tính này. Nó không tương đương với `withIgnoreCase()` rồi tự động loại trừ mọi trường còn lại.
+`withIgnoreCase("displayName", "address.city")` enables case-insensitive matching specifically for those properties. It is not equivalent to calling `withIgnoreCase()` and automatically excluding all remaining fields.
 
-Các tên đường dẫn phải là tên thuộc tính Java của mô hình, chẳng hạn `displayName`. Không thay chúng bằng tên cột SQL như `display_name` hay tên nhãn trên giao diện.
+Path names must be the model's Java property names, such as `displayName`. Do not replace them with SQL column names like `display_name` or UI label names.
 
-### 4.2. Đặt cùng một quy tắc trong một lần cấu hình
+### 4.2. Group Rules for a Property in One Call
 
-Nên nhóm các lựa chọn của một thuộc tính trong một lệnh để dễ đọc:
+Group a property's options in a single call for readability:
 
 ~~~java
 .withMatcher("displayName", property ->
     property.startsWith().ignoreCase())
 ~~~
 
-Khi matcher dài hơn, cách này giúp người đọc nhận biết đầy đủ chính sách của trường mà không phải tìm nhiều lệnh cấu hình cùng đường dẫn.
+When the matcher grows longer, this style helps readers see the full policy for a field without hunting across multiple configuration calls targeting the same path.
 
-## 5. ExampleMatcher là bất biến
+## 5. ExampleMatcher Is Immutable
 
-Các phương thức `with...` trả về matcher mới. Chúng không sửa matcher hiện tại tại chỗ.
+The `with...` methods return a new matcher. They do not mutate the current matcher in place.
 
-Ví dụ sai về ý định:
+An example that fails to reflect the intent:
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matchingAll();
@@ -238,16 +238,16 @@ matcher.withIgnoreCase();
 Example<Customer> example = Example.of(probe, matcher);
 ~~~
 
-Kết quả của `withIgnoreCase()` đã bị bỏ đi; `example` vẫn nhận matcher ban đầu.
+The result of `withIgnoreCase()` was discarded; `example` still receives the original matcher.
 
-Cách đúng:
+Correct usage:
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withIgnoreCase();
 ~~~
 
-Hoặc giữ lại kết quả khi bổ sung cấu hình:
+Or retain the returned value when adding configuration:
 
 ~~~java
 matcher = matcher.withMatcher(
@@ -256,21 +256,21 @@ matcher = matcher.withMatcher(
 );
 ~~~
 
-Tính bất biến cho phép tái sử dụng một cấu hình nền để tạo nhiều matcher. Tuy nhiên, probe là đối tượng miền thông thường: đừng coi `Example.of(probe, matcher)` là thao tác sao chép sâu probe. Nên tạo probe riêng cho mỗi lần tìm kiếm và tránh sửa nó sau khi đã tạo `Example`.
+Immutability allows reusing a base configuration to derive multiple matchers. However, the probe is an ordinary domain object: do not treat `Example.of(probe, matcher)` as deep-copying the probe. Create a separate probe per search and avoid mutating it after creating the `Example`.
 
-## 6. Ví dụ kết hợp trong một màn hình tìm kiếm khách hàng
+## 6. Combined Example in a Customer Search Screen
 
-Giả sử màn hình nhận các bộ lọc sau:
+Suppose a search screen accepts the following filters:
 
-| Đầu vào | Chính sách |
+| Input | Policy |
 |---|---|
-| Tên | Bắt đầu bằng, bỏ qua hoa/thường |
-| Email | Toàn bộ giá trị, bỏ qua hoa/thường theo quy ước ứng dụng |
-| Mã tài khoản | Toàn bộ giá trị, yêu cầu phân biệt hoa/thường |
-| Thành phố | Toàn bộ giá trị, bỏ qua hoa/thường |
-| Trạng thái hoạt động | Bằng giá trị `Boolean`, bỏ qua nếu không được chọn |
+| Name | Starts with, ignoring case |
+| Email | Full value, ignoring case per application convention |
+| Account code | Full value, case-sensitive required |
+| City | Full value, ignoring case |
+| Active status | Equal to `Boolean` value, ignored if unselected |
 
-Ứng dụng chuẩn hóa chuỗi đầu vào bằng cách bỏ khoảng trắng đầu/cuối và biến chuỗi rỗng thành `null`. Đây là quyết định của màn hình tìm kiếm, không phải hành vi tự động của QBE.
+The application normalizes string inputs by trimming leading/trailing whitespace and turning empty strings into `null`. This is a search-screen policy decision, not automatic QBE behavior.
 
 ~~~java
 import org.springframework.data.domain.Example;
@@ -339,9 +339,9 @@ public final class CustomerExamples {
 }
 ~~~
 
-`trim()` ở đây là một chính sách đơn giản; nó không xử lý mọi dạng khoảng trắng Unicode. Với dữ liệu nhập đa ngôn ngữ, hãy xác định rõ phạm vi chuẩn hóa thay vì mặc định coi mọi ký tự trắng đều đã được xử lý.
+`trim()` here is a simple policy; it does not handle every kind of Unicode whitespace. For multilingual input data, define the normalization scope explicitly rather than assuming every whitespace character has been stripped.
 
-Phương thức có thể được gọi như sau:
+The method can be invoked as follows:
 
 ~~~java
 Example<Customer> example = CustomerExamples.forSearch(
@@ -353,23 +353,23 @@ Example<Customer> example = CustomerExamples.forSearch(
 );
 ~~~
 
-Ý định điều kiện là:
+The condition intent is:
 
 ~~~text
-displayName bắt đầu bằng "an", bỏ qua hoa/thường
-AND email bằng "AN@EXAMPLE.COM", bỏ qua hoa/thường
-AND accountCode bằng "KH-001", yêu cầu phân biệt hoa/thường
-AND address.city bằng "da nang", bỏ qua hoa/thường
+displayName starts with "an", ignoring case
+AND email equals "AN@EXAMPLE.COM", ignoring case
+AND accountCode equals "KH-001", case-sensitive
+AND address.city equals "da nang", ignoring case
 AND active = true
 ~~~
 
-Việc tên là `startsWith` và email là `exact` không thay đổi phép kết hợp giữa các thuộc tính. `matchingAll()` yêu cầu tất cả điều kiện được đưa vào ví dụ cùng đúng.
+Having name use `startsWith` and email use `exact` does not change how properties are combined. `matchingAll()` requires all conditions included in the example to hold together.
 
-Nếu thay bằng `matchingAny()`, các điều kiện được kết hợp theo ý định OR. Khi đó, bản ghi chỉ khớp thành phố cũng có thể được chọn dù không khớp email hay mã tài khoản. Không dùng `matchingAny()` nếu yêu cầu thực tế là phối hợp nhiều bộ lọc bắt buộc.
+If replaced with `matchingAny()`, conditions are combined with OR semantics. In that case, a record matching only the city could be selected even if it matches neither email nor account code. Do not use `matchingAny()` when the actual requirement is combining multiple mandatory filters.
 
-### 6.1. Gọi repository có hỗ trợ QBE
+### 6.1. Calling a Repository That Supports QBE
 
-Ví dụ dưới đây chọn Spring Data JPA làm adapter cụ thể:
+The example below selects Spring Data JPA as a concrete adapter:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -379,7 +379,7 @@ public interface CustomerRepository
 }
 ~~~
 
-`Customer` phải là entity JPA hợp lệ; `Address` phải được ánh xạ phù hợp để đường dẫn `address.city` có thể được truy vấn.
+`Customer` must be a valid JPA entity; `Address` must be mapped appropriately so that the `address.city` path can be queried.
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -397,13 +397,13 @@ Page<Customer> page = repository.findAll(
 );
 ~~~
 
-Matcher quyết định bản ghi nào được chọn. `PageRequest` quyết định trang và kích thước trang; `Sort` quyết định thứ tự. Bỏ qua hoa/thường khi lọc không tự động tạo thứ tự sắp xếp không phân biệt hoa/thường.
+The matcher determines which records match. `PageRequest` determines the page and page size; `Sort` determines ordering. Ignoring case while filtering does not automatically produce case-insensitive sorting.
 
-API QBE thuộc phạm vi chung của Spring Data, nhưng khai báo repository, ánh xạ và khả năng hỗ trợ từng kiểu matcher phải được xác định theo module cụ thể. Không thay tên base repository một cách máy móc giữa các store.
+The QBE API belongs to the shared Spring Data layer, but repository declarations, mappings, and support for each matcher option must be verified against the specific module. Do not mechanically swap base repository names across stores.
 
-## 7. Thuộc tính lồng nhau cần cả cấu hình và dữ liệu probe
+## 7. Nested Properties Need Both Configuration and Probe Data
 
-Đường dẫn `address.city` chỉ mô tả cách khớp. Nó không tự tạo giá trị thành phố để truy vấn.
+The `address.city` path only describes how to match. It does not create a city value to query on its own.
 
 ~~~java
 Customer probe = new Customer();
@@ -419,67 +419,67 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     );
 ~~~
 
-Nếu `address` là `null` và chính sách là bỏ qua `null`, riêng việc khai báo matcher cho `address.city` không tạo ra điều kiện “thành phố bằng Ha Noi”.
+If `address` is `null` and the policy ignores `null`, merely declaring a matcher for `address.city` does not create a condition "city equals Ha Noi."
 
-Cần phân biệt ba lớp:
+Distinguish three layers:
 
-1. Mô hình có thuộc tính và đường dẫn hợp lệ.
-2. Probe có giá trị muốn tìm trên đường dẫn đó.
-3. Store có thể chuyển việc so sánh đường dẫn đó thành truy vấn.
+1. The model has a valid property and path.
+2. The probe carries the target value on that path.
+3. The store can translate comparing that path into a query.
 
-Thuộc tính đơn lồng nhau không đồng nghĩa với collection. Đừng suy ra rằng một matcher cho `orders.productName` sẽ truy vấn được collection đơn hàng bằng QBE. Các yêu cầu liên quan collection hoặc nhóm điều kiện phức tạp cần cơ chế truy vấn mà store hỗ trợ rõ ràng.
+A single nested property is not synonymous with a collection. Do not assume a matcher for `orders.productName` can query an order collection via QBE. Requirements involving collections or complex condition groups need a query mechanism explicitly supported by the store.
 
-## 8. null, chuỗi rỗng và giá trị mặc định
+## 8. null, Empty Strings, and Default Values
 
-### 8.1. null thường có nghĩa là không tham gia điều kiện
+### 8.1. null Usually Means Do Not Participate in Conditions
 
-Với `withIgnoreNullValues()`, probe có `email = null` sẽ không lọc theo email.
+With `withIgnoreNullValues()`, a probe with `email = null` will not filter by email.
 
 ~~~java
 Customer probe = new Customer();
 probe.setDisplayName("An");
-// email vẫn là null
+// email remains null
 ~~~
 
-Một matcher riêng cho email không làm trường này tham gia truy vấn nếu giá trị đã bị chính sách null loại bỏ.
+A per-property matcher for email will not force the field into the query if its value has already been excluded by the null policy.
 
-Nếu cần tìm giá trị đang lưu là `null`, hãy lựa chọn chính sách và kiểm tra cách store hỗ trợ truy vấn đó. Không bật `withIncludeNullValues()` tùy tiện cho cả đối tượng nhiều trường, vì các thuộc tính null khác cũng có thể trở thành điều kiện.
+If you need to search for stored `null` values, choose the appropriate policy and verify how the store supports that query. Do not turn on `withIncludeNullValues()` carelessly for an entire multi-field object, because other null properties will also become conditions.
 
-### 8.2. Chuỗi rỗng không phải null
+### 8.2. Empty String Is Not null
 
-Probe có `displayName = ""` vẫn chứa một giá trị chuỗi.
+A probe with `displayName = ""` still holds a string value.
 
-- Với `exact()`, ý định là tìm tên rỗng.
-- Với `startsWith()` hoặc `contains()`, mẫu rỗng có thể làm điều kiện rất rộng đối với các giá trị chuỗi.
-- Với `"   "`, matcher không tự bỏ khoảng trắng.
+- With `exact()`, the intent is to find an empty name.
+- With `startsWith()` or `contains()`, an empty sample can make the condition match very broadly across string values.
+- With `"   "`, the matcher does not strip whitespace automatically.
 
-Vì thế, cần quyết định rõ ô tìm kiếm trống nghĩa là “không lọc” hay “tìm chuỗi trống”. Hàm `trimToNull` trong ví dụ thực hiện lựa chọn đầu tiên.
+Therefore, explicitly decide whether a blank search input means "do not filter" or "search for an empty string." The `trimToNull` helper in the example implements the first choice.
 
-### 8.3. Kiểu nguyên thủy dễ sinh điều kiện ngoài ý muốn
+### 8.3. Primitives Easily Produce Unintended Conditions
 
-Nếu dùng:
+If you use:
 
 ~~~java
 private boolean active;
 ~~~
 
-thì đối tượng mới thường có `active = false`; trường này không thể biểu diễn “chưa chọn bộ lọc” bằng `null`. QBE có thể đưa giá trị đó vào ví dụ dù người dùng chỉ nhập tên.
+then a new instance defaults to `active = false`; this field cannot represent "filter not selected" with `null`. QBE can include that value in the example even when the user only entered a name.
 
-Với màn hình có ba trạng thái “tất cả”, “đang hoạt động”, “ngừng hoạt động”, `Boolean` thuận tiện hơn:
+For a screen with three states ("all", "active", "inactive"), `Boolean` is more convenient:
 
-| Giá trị probe | Ý nghĩa với chính sách bỏ qua null |
+| Probe Value | Meaning with Null-Ignoring Policy |
 |---|---|
-| `null` | Không lọc theo trạng thái |
-| `true` | Chỉ trạng thái hoạt động |
-| `false` | Chỉ trạng thái không hoạt động |
+| `null` | Do not filter by status |
+| `true` | Active status only |
+| `false` | Inactive status only |
 
-Nếu mô hình dùng kiểu nguyên thủy hoặc có trường được khởi tạo mặc định, hãy rà soát và bỏ qua những đường dẫn không thuộc tiêu chí tìm kiếm bằng `withIgnorePaths(...)`.
+If the model uses primitive types or has fields initialized by default, inspect and exclude paths outside the search criteria using `withIgnorePaths(...)`.
 
-Cùng một vấn đề xuất hiện nếu constructor tự đặt `active = true`, tự sinh mã hoặc tự tạo đối tượng con có giá trị mặc định. “Không gọi setter” chưa bảo đảm thuộc tính không có giá trị trong probe.
+The same issue arises if a constructor sets `active = true`, auto-generates a code, or instantiates a nested object with default values. "Not calling a setter" does not guarantee the property is absent on the probe.
 
-## 9. Chuẩn hóa giá trị và withTransformer
+## 9. Value Normalization and withTransformer
 
-Ngoài cấu hình cách so sánh, `ExampleMatcher` cho phép biến đổi giá trị probe trên từng thuộc tính bằng `withTransformer`.
+Beyond configuring how comparison works, `ExampleMatcher` lets you transform probe values per property via `withTransformer`.
 
 ~~~java
 import java.util.Optional;
@@ -508,95 +508,95 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     });
 ~~~
 
-Transformer nhận giá trị dưới dạng `Optional<Object>` và trả về giá trị có thể dùng cho thuộc tính đó. Trong ví dụ, chuỗi chỉ gồm khoảng trắng trở thành không có giá trị; với chính sách bỏ qua null của matcher này, nó không còn đóng góp điều kiện.
+The transformer receives the value as `Optional<Object>` and returns the value to use for that property. In the example, a whitespace-only string becomes empty; under this matcher's null-ignoring policy, it no longer contributes a condition.
 
-Phân biệt vai trò:
+Distinguish the roles:
 
-| Cơ chế | Trả lời câu hỏi |
+| Mechanism | Question Answered |
 |---|---|
-| Chuẩn hóa đầu vào hoặc transformer | Giá trị mẫu nào sẽ được dùng? |
-| `contains()`, `startsWith()`, `exact()` | Giá trị lưu phải có quan hệ nào với giá trị mẫu? |
-| `ignoreCase()` | Có yêu cầu bỏ qua khác biệt hoa/thường khi so sánh không? |
+| Input normalization or transformer | Which sample value will be used? |
+| `contains()`, `startsWith()`, `exact()` | What relationship must the stored value have to the sample value? |
+| `ignoreCase()` | Should case differences be ignored during comparison? |
 
-Transformer áp dụng cho giá trị probe, không chuẩn hóa toàn bộ dữ liệu đang lưu. Chỉ chuyển probe thành chữ thường không bảo đảm tìm được dữ liệu viết hoa nếu truy vấn vẫn so sánh phân biệt hoa/thường.
+A transformer applies to the probe value; it does not normalize all stored data. Lowercasing the probe alone does not guarantee finding uppercase stored data if the query still performs case-sensitive comparison.
 
-Hãy chọn nơi chuẩn hóa phù hợp với thiết kế ứng dụng. Nếu đầu vào đã được chuẩn hóa đầy đủ trước khi tạo probe, không cần lặp lại transformer chỉ để thực hiện cùng một việc.
+Choose where to normalize according to application design. If input has already been fully normalized before creating the probe, there is no need to repeat the same work in a transformer.
 
-## 10. Hoa/thường, dấu tiếng Việt và collation
+## 10. Letter Case, Vietnamese Diacritics, and Collation
 
-Ba yêu cầu sau khác nhau:
+The following three requirements are distinct:
 
-| Yêu cầu | Ví dụ |
+| Requirement | Example |
 |---|---|
-| Không phân biệt hoa/thường | `An` khớp `an` |
-| Không phân biệt dấu | `Đà Nẵng` khớp `Da Nang` |
-| Chuẩn hóa biểu diễn Unicode | Các chuỗi có cùng hình thức hiển thị nhưng cách mã hóa khác nhau vẫn được xử lý nhất quán |
+| Case-insensitive | `An` matches `an` |
+| Accent/diacritic-insensitive | `Đà Nẵng` matches `Da Nang` |
+| Unicode normalization | Strings with identical visual appearance but different encodings are handled consistently |
 
-`ignoreCase` chỉ biểu đạt yêu cầu đầu tiên. Nó không bảo đảm hai yêu cầu còn lại.
+`ignoreCase` only expresses the first requirement. It does not guarantee the remaining two.
 
-Do đó, trong ví dụ tìm kiếm, `city = "da nang"` không mặc nhiên khớp dữ liệu `"Đà Nẵng"`. Nếu sản phẩm cần tìm không dấu, cần thiết kế giải pháp phù hợp với store, chẳng hạn trường tìm kiếm đã chuẩn hóa, collation được lựa chọn có chủ đích hoặc công cụ tìm kiếm chuyên dụng.
+Consequently, in the search example, `city = "da nang"` does not automatically match stored `"Đà Nẵng"`. If the product needs accent-insensitive search, design a store-appropriate solution such as a normalized search field, a deliberately chosen collation, or a dedicated search engine.
 
-Collation có thể ảnh hưởng đến việc so sánh hoa/thường, dấu và thứ tự chuỗi. Ngôn ngữ tự nhiên cũng có những quy tắc chuyển đổi chữ không thể được đánh giá đầy đủ chỉ bằng một vài ví dụ ASCII.
+Collation can affect case comparison, diacritics, and string ordering. Natural languages also have casing rules that cannot be evaluated completely using just a few ASCII examples.
 
-Đừng dùng kết quả chạy trong bộ nhớ hoặc trên một cơ sở dữ liệu thử nghiệm để khẳng định mọi store sẽ trả cùng kết quả.
+Do not rely on in-memory runs or a single test database to claim every store will return the exact same results.
 
-## 11. Khả năng hỗ trợ phụ thuộc kho dữ liệu
+## 11. Data Store-Dependent Support
 
-Spring Data Commons định nghĩa abstraction. Nó không bảo đảm mọi module Spring Data hỗ trợ đầy đủ mọi lựa chọn trong `StringMatcher`.
+Spring Data Commons defines the abstraction. It does not guarantee every Spring Data module supports every option in `StringMatcher`.
 
-Một vài điểm cần ghi nhớ khi áp dụng:
+A few points to keep in mind when applying this:
 
-- Spring Data JPA hỗ trợ những kiểu khớp phổ biến như chính xác, đầu chuỗi, cuối chuỗi và chứa chuỗi; QBE của JPA không hỗ trợ `REGEX`.
-- Spring Data MongoDB có thể biểu diễn nhiều kiểu khớp chuỗi bằng truy vấn regex, bao gồm lựa chọn bỏ qua hoa/thường. Cách dịch này không biến probe dùng `contains()` thành regex tùy ý do người dùng tự viết.
-- Các store khác có tập khả năng và cách ánh xạ riêng; sự hiện diện của một enum trong Commons không chứng minh store đó triển khai nó.
+- Spring Data JPA supports common matching styles such as exact, starts-with, ends-with, and contains; JPA QBE does not support `REGEX`.
+- Spring Data MongoDB can express several string matching styles via regex queries, including case-insensitive options. That translation does not turn a probe using `contains()` into an arbitrary user-written regex.
+- Other stores have their own capability sets and mappings; the existence of an enum value in Commons does not prove a given store implements it.
 
-Khi cấu hình một kiểu khớp không được hỗ trợ, không dựa vào giả định rằng framework sẽ tự chuyển sang một kiểu gần giống. Cần chọn API truy vấn khác hoặc cấu hình được store hỗ trợ.
+When configuring an unsupported match mode, do not assume the framework will silently fall back to a similar style. Choose a different query API or a configuration supported by the store.
 
-Regex cũng không đồng nghĩa với tìm kiếm toàn văn. Nếu yêu cầu gồm nhiều từ, xếp hạng độ liên quan, sửa lỗi chính tả hoặc bộ phân tích ngôn ngữ, nên đánh giá chức năng tìm kiếm chuyên biệt thay vì cố nhồi mọi thứ vào QBE.
+Nor is regex synonymous with full-text search. If requirements include multi-word matching, relevance ranking, typo correction, or language analyzers, evaluate dedicated search capabilities rather than cramming everything into QBE.
 
-## 12. Hiệu năng và phạm vi sử dụng
+## 12. Performance and Scope of Use
 
-Những lựa chọn dễ dùng nhất chưa chắc phù hợp nhất với dữ liệu lớn.
+The easiest options to write are not always the best suited for large datasets.
 
-| Lựa chọn | Điểm cần đánh giá |
+| Option | Point to Evaluate |
 |---|---|
-| `exact()` | Thường thuận lợi hơn cho tra cứu định danh; còn tùy chỉ mục và phép so sánh |
-| `startsWith()` | Có thể tận dụng cấu trúc chỉ mục phù hợp; phụ thuộc store, collation và cách dịch |
-| `contains()`, `endsWith()` | Có nguy cơ quét nhiều dữ liệu do mẫu không có tiền tố cố định |
-| `ignoreCase()` | Có thể tạo phép biến đổi hoặc cơ chế so sánh làm thay đổi khả năng dùng chỉ mục |
-| `regex()` | Chi phí phụ thuộc mẫu, cách neo biểu thức và khả năng của store |
+| `exact()` | Usually more favorable for identifier lookups; still depends on indexes and comparison semantics |
+| `startsWith()` | Can leverage suitable index structures; depends on store, collation, and translation |
+| `contains()`, `endsWith()` | Risk scanning large amounts of data because patterns lack a fixed prefix |
+| `ignoreCase()` | May introduce transformations or comparisons that change index usability |
+| `regex()` | Cost depends on pattern, anchoring, and store capabilities |
 
-Không thể kết luận có chỉ mục là truy vấn `contains().ignoreCase()` sẽ nhanh. Cần xem truy vấn thực tế và kế hoạch thực thi của kho dữ liệu khi triển khai.
+You cannot conclude that having an index automatically makes a `contains().ignoreCase()` query fast. Inspect the actual generated query and execution plan on the data store during implementation.
 
-Với màn hình tìm kiếm, có thể đặt độ dài tối thiểu cho phần tên, giới hạn kích thước trang và ưu tiên `startsWith()` nếu đáp ứng đúng nhu cầu. Nếu toàn bộ đầu vào sau chuẩn hóa đều trống, ví dụ không có điều kiện có thể chọn toàn bộ tập dữ liệu. Ứng dụng cần chủ động quyết định có cho phép thao tác đó hay yêu cầu ít nhất một bộ lọc.
+For search screens, you can enforce a minimum length for name queries, cap page size, and prefer `startsWith()` if it satisfies the need. If all normalized inputs are blank, an example with no conditions can select the entire dataset. The application must explicitly decide whether to allow that operation or require at least one filter.
 
-QBE cũng không phải công cụ phù hợp cho mọi biểu thức. Yêu cầu như:
+QBE is also not the right tool for every expression. A requirement like:
 
 ~~~text
 (active = true)
-AND (displayName bắt đầu bằng q OR email bằng q)
+AND (displayName starts with q OR email equals q)
 ~~~
 
-có nhóm điều kiện kết hợp AND/OR mà một lựa chọn `matchingAll()` hay `matchingAny()` cho toàn bộ ví dụ không diễn đạt đủ. Khi đó, hãy dùng cơ chế phù hợp với module, chẳng hạn Specification hoặc truy vấn được khai báo trong một ứng dụng JPA.
+has combined AND/OR groups that a single `matchingAll()` or `matchingAny()` across the whole example cannot express adequately. In that case, use a mechanism suited to the module, such as Specification or an explicit query in a JPA application.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to Check | How to Fix |
 |---|---|---|
-| Tên “An” không tìm thấy “Binh An” | Đang dùng `exact()` hoặc `startsWith()` | Chọn `contains()` nếu đúng nghiệp vụ |
-| Tìm đúng email lại ra nhiều địa chỉ khác | Đặt `CONTAINING` chung mà chưa ghi đè email | Dùng `exact()` cho email |
-| Cấu hình bỏ qua hoa/thường không có tác dụng | Bỏ kết quả trả về của `withIgnoreCase()` | Gán matcher mới hoặc nối chuỗi lời gọi |
-| Mã tài khoản phân biệt hoa/thường không đúng | Quy tắc store/collation không đáp ứng yêu cầu | Kiểm tra ánh xạ, phép so sánh và thiết kế chỉ mục |
-| Không tìm được tên có dấu bằng đầu vào không dấu | Nhầm `ignoreCase` với bỏ dấu | Thiết kế chính sách tìm không dấu riêng |
-| Tìm tên nhưng chỉ thấy khách ngừng hoạt động | Probe có `boolean active = false` ngoài ý muốn | Dùng `Boolean` hoặc bỏ qua đường dẫn |
-| Matcher cho thành phố không lọc kết quả | Probe chưa có `address.city` | Tạo đối tượng con và đặt giá trị cần tìm |
-| Nhập khoảng trắng làm kết quả bất thường | Chuỗi trắng vẫn được coi là giá trị | Chuẩn hóa theo quy ước đầu vào |
-| Cấu hình đường dẫn không đúng | Dùng tên cột thay cho tên thuộc tính Java | Dùng đường dẫn thuộc tính của mô hình |
-| Regex không chạy trên JPA | Store không hỗ trợ kiểu matcher đó | Chọn truy vấn khác phù hợp |
+| Name "An" does not find "Binh An" | Using `exact()` or `startsWith()` | Choose `contains()` if business logic expects it |
+| Searching exact email returns many other addresses | Set global `CONTAINING` without overriding email | Use `exact()` for email |
+| Case-insensitive setting has no effect | Discarded return value of `withIgnoreCase()` | Reassign the new matcher or chain calls |
+| Account code case sensitivity behaves wrongly | Store/collation rules do not meet requirement | Check mapping, comparison rules, and index design |
+| Cannot find accented names with unaccented input | Confused `ignoreCase` with diacritic stripping | Design a dedicated accent-insensitive search policy |
+| Searching by name only returns inactive customers | Probe has unintended `boolean active = false` | Use `Boolean` or ignore the path |
+| Matcher for city does not filter results | Probe lacks `address.city` | Instantiate child object and set search value |
+| Entering whitespace produces unexpected results | Blank string is still treated as a value | Normalize per input convention |
+| Path configuration behaves wrongly | Used column name instead of Java property name | Use the model's property path |
+| Regex does not run on JPA | Store does not support that match mode | Choose another suitable query mechanism |
 
-## 14. Thực hành và tự kiểm tra
+## 14. Practice and Self-Check
 
-Tạo tập dữ liệu minh họa dưới đây trong store bạn đang học. Bảng chỉ thể hiện các thuộc tính dùng cho bài tập:
+Create the illustrative dataset below in the store you are studying. The table only shows properties used in the exercises:
 
 | id | displayName | email | accountCode | address.city | active |
 |---|---|---|---|---|---|
@@ -606,17 +606,17 @@ Tạo tập dữ liệu minh họa dưới đây trong store bạn đang học. 
 | 4 | `an` | `an@other.com` | `kh-001` | `DA NANG` | `true` |
 | 5 | `Đà Nẵng Travel` | `travel@example.com` | `KH-005` | `Đà Nẵng` | `true` |
 
-Thực hiện từng truy vấn bằng probe mới để tránh giữ giá trị từ bước trước:
+Execute each query with a fresh probe to avoid carrying over values from previous steps:
 
-1. Chỉ đặt `displayName = "an"`, dùng `startsWith().ignoreCase()`. Với hành vi bỏ qua hoa/thường thông thường, các dòng 1, 2 và 4 được kỳ vọng khớp.
-2. Giữ giá trị `"an"` nhưng đổi thành `contains().ignoreCase()`. Dòng 3 được thêm vì tên chứa “An” ở cuối.
-3. Chỉ đặt `email = "AN@EXAMPLE.COM"`, dùng `exact().ignoreCase()`. Kỳ vọng chỉ dòng 1.
-4. Kết hợp tên `"an"` theo tiền tố với email của bước 3 bằng `matchingAll()`. Kỳ vọng vẫn chỉ dòng 1.
-5. Đổi cùng probe của bước 4 sang `matchingAny()`. Kỳ vọng có các dòng 1, 2 và 4; giải thích vì sao email không còn là bộ lọc bắt buộc.
-6. Chỉ đặt `accountCode = "KH-001"`, dùng `exact().caseSensitive()`. Kiểm tra store có phân biệt dòng 1 với dòng 4 không. Nếu không, xác định quy tắc so sánh thực tế thay vì kết luận matcher tự bảo đảm yêu cầu.
-7. Chỉ đặt `address.city = "da nang"`, dùng `exact().ignoreCase()`. Dòng 1 và 4 được kỳ vọng khớp khi bỏ qua hoa/thường; việc dòng 5 có khớp hay không phụ thuộc khả năng xử lý dấu của store, không do `ignoreCase` bảo đảm.
-8. Gửi `displayName = "   "` qua `CustomerExamples.forSearch` và để các đầu vào còn lại là `null`. Nhận diện đây là probe không có bộ lọc hữu hiệu; quyết định chính sách cho phép hay từ chối tại tầng ứng dụng.
+1. Set only `displayName = "an"`, using `startsWith().ignoreCase()`. With standard case-insensitive behavior, rows 1, 2, and 4 are expected to match.
+2. Keep the value `"an"` but switch to `contains().ignoreCase()`. Row 3 is added because the name contains "An" at the end.
+3. Set only `email = "AN@EXAMPLE.COM"`, using `exact().ignoreCase()`. Expect only row 1.
+4. Combine prefix name `"an"` with step 3's email using `matchingAll()`. Still expect only row 1.
+5. Switch the same probe from step 4 to `matchingAny()`. Expect rows 1, 2, and 4; explain why email is no longer a mandatory filter.
+6. Set only `accountCode = "KH-001"`, using `exact().caseSensitive()`. Verify whether the store distinguishes row 1 from row 4. If not, determine the actual comparison rules instead of concluding the matcher guarantees it on its own.
+7. Set only `address.city = "da nang"`, using `exact().ignoreCase()`. Rows 1 and 4 are expected to match when ignoring case; whether row 5 matches depends on the store's diacritic handling, not `ignoreCase`.
+8. Pass `displayName = "   "` through `CustomerExamples.forSearch` and leave remaining inputs `null`. Recognize this as a probe with no effective filter; decide the allow-or-reject policy at the application layer.
 
-Khi kiểm tra trên store thực, hãy quan sát cả kết quả và truy vấn được tạo. Các câu hỏi cốt lõi là: giá trị nào đã vào probe, thuộc tính nào tham gia điều kiện, quy tắc riêng nào ghi đè quy tắc chung và store thực sự thực hiện phép so sánh nào.
+When testing against a real store, inspect both the results and the generated query. The core questions are: which values entered the probe, which properties participate in conditions, which per-property rules override global rules, and what comparison the store actually executes.
 
-Với QBE, cấu hình rõ ràng thường bắt đầu bằng một probe gọn và chính sách khớp sát nghiệp vụ: tên có thể tìm theo tiền tố hoặc chuỗi con, email có thể cần bằng toàn bộ giá trị, mã tài khoản có thể yêu cầu phân biệt hoa/thường. Khi giữ các quyết định đó tách biệt, bạn có thể tái sử dụng abstraction của Spring Data Commons mà vẫn áp dụng đúng khả năng của từng kho dữ liệu.
+With QBE, clean configuration usually starts with a minimal probe and matching policies aligned with business needs: names may search by prefix or substring, emails may require full-value equality, and account codes may require case sensitivity. Keeping those decisions separate lets you reuse Spring Data Commons abstractions while applying each data store's capabilities accurately.

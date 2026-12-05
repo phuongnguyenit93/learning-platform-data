@@ -1,44 +1,44 @@
-# Lệnh, lệnh con, tùy chọn, đối số và ngữ cảnh phiên
+# Commands, Subcommands, Options, Arguments, and Session Context
 
-Một ứng dụng Spring Shell thường có nhiều thao tác mà người dùng gọi từ dấu nhắc lệnh: tạo dữ liệu, tìm kiếm, xem chi tiết, thay đổi cấu hình hoặc thực hiện một quy trình. Để giao diện dễ học và dễ tự động hóa, mỗi thao tác cần có tên ổn định, tham số rõ nghĩa và quy tắc xác định khi nào lệnh được phép chạy.
+A Spring Shell application typically provides many operations that users invoke from the command prompt: creating data, searching, viewing details, changing configuration, or executing a workflow. To make the interface easy to learn and easy to automate, each operation needs a stable name, clear parameters, and rules that determine when the command is allowed to run.
 
-Spring Shell biến các phương thức Spring thành lệnh có thể gọi từ terminal. Framework phân tích dòng lệnh, ghép giá trị vào tham số phương thức, chuyển đổi kiểu dữ liệu rồi gọi phương thức tương ứng. Trong phiên tương tác, ứng dụng tiếp tục nhận lệnh cho đến khi người dùng thoát; trạng thái của ứng dụng có thể được dùng để quyết định lệnh nào đang khả dụng.
+Spring Shell turns Spring methods into commands that can be invoked from a terminal. The framework parses the command line, binds values to method parameters, converts data types, and then calls the corresponding method. In an interactive session, the application continues accepting commands until the user exits; application state can be used to decide which commands are currently available.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Khai báo lệnh bằng `@ShellComponent` và `@ShellMethod`.
-- Tổ chức một nhóm thao tác thành họ lệnh có tiền tố như `project create` và `project list`.
-- Phân biệt đối số vị trí với tùy chọn có tên, đặt bí danh, giá trị mặc định và cờ boolean.
-- Hiểu cách Spring Shell ánh xạ đầu vào terminal vào tham số Java.
-- Giữ trạng thái trong thời gian ứng dụng shell chạy và kiểm soát tính khả dụng của lệnh theo trạng thái đó.
+- Declare commands using `@ShellComponent` and `@ShellMethod`.
+- Organize a group of operations into a command family with a shared prefix such as `project create` and `project list`.
+- Distinguish positional arguments from named options, and configure aliases, default values, and boolean flags.
+- Understand how Spring Shell maps terminal input to Java parameters.
+- Maintain state while the shell application is running and control command availability based on that state.
 
-> Các ví dụ Java trong bài dùng API annotation `org.springframework.shell.standard` (`@ShellComponent`, `@ShellMethod`, `@ShellOption`) thường gặp trong Spring Shell 2.x và 3.x. Các phiên bản mới cũng cung cấp mô hình annotation `@Command`, `@Argument`, `@Option`; hãy dùng nhất quán API phù hợp với phiên bản dependency của dự án.
+> The Java examples in this lesson use the `org.springframework.shell.standard` annotation API (`@ShellComponent`, `@ShellMethod`, `@ShellOption`) commonly found in Spring Shell 2.x and 3.x. Newer versions also provide the `@Command`, `@Argument`, and `@Option` annotation model; consistently use the API that matches your project's dependency version.
 
-## 1. Từ một dòng lệnh đến một phương thức Java
+## 1. From a command line to a Java method
 
-Một dòng nhập vào shell có thể chứa tên lệnh, đối số vị trí và các tùy chọn. Quy trình tổng quát như sau:
+An input line entered into the shell can contain a command name, positional arguments, and options. The general flow is as follows:
 
 ```mermaid
 flowchart LR
-    A[Người dùng nhập lệnh] --> B[Phân tích tên lệnh và token]
-    B --> C[Tìm lệnh đã đăng ký]
-    C --> D[Ánh xạ đối số và tùy chọn]
-    D --> E[Chuyển đổi kiểu và kiểm tra]
-    E --> F[Gọi phương thức Java]
-    F --> G[Hiển thị kết quả]
+    A[User enters command] --> B[Parse command name and tokens]
+    B --> C[Look up registered command]
+    C --> D[Map arguments and options]
+    D --> E[Convert types and validate]
+    E --> F[Invoke Java method]
+    F --> G[Display result]
 ```
 
-Ví dụ, với dòng lệnh:
+For example, given the command line:
 
 ```text
-project create --name "Nền tảng học tập" --code learn
+project create --name "Learning Platform" --code learn
 ```
 
-Spring Shell tìm lệnh `project create`, nhận `Nền tảng học tập` cho tùy chọn `name`, nhận `learn` cho tùy chọn `code`, chuyển chúng thành kiểu tham số tương ứng rồi gọi phương thức xử lý. Phương thức không cần tự tách chuỗi terminal hay tự tìm vị trí của `--name`.
+Spring Shell locates the `project create` command, captures `"Learning Platform"` for the `name` option, captures `learn` for the `code` option, converts them to the corresponding parameter types, and invokes the handler method. The method does not need to split the terminal string itself or manually locate `--name`.
 
-## 2. Khai báo và đặt tên lệnh
+## 2. Declaring and naming commands
 
-Đánh dấu một lớp bằng `@ShellComponent` để Spring Shell phát hiện các phương thức lệnh trong lớp đó. Mỗi phương thức được đánh dấu bằng `@ShellMethod`:
+Annotate a class with `@ShellComponent` so Spring Shell discovers command methods inside it. Each method is annotated with `@ShellMethod`:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -47,107 +47,107 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class GreetingCommands {
 
-    @ShellMethod(key = "hello", value = "Chào người dùng.")
+    @ShellMethod(key = "hello", value = "Greet the user.")
     public String hello() {
-        return "Xin chào!";
+        return "Hello!";
     }
 }
 ```
 
-- `@ShellComponent` đăng ký lớp làm nơi chứa các phương thức lệnh.
-- `key` là tên người dùng gõ để gọi lệnh. Nếu bỏ qua, Spring Shell suy ra tên từ tên phương thức, thường chuyển camelCase thành kebab-case.
-- `value` mô tả ngắn gọn chức năng và được dùng trong phần trợ giúp.
-- Giá trị trả về của phương thức được Spring Shell chuyển tới cơ chế hiển thị kết quả.
+- `@ShellComponent` registers the class as a container for command methods.
+- `key` is the name the user types to invoke the command. If omitted, Spring Shell infers the name from the method name, usually converting camelCase to kebab-case.
+- `value` provides a brief description of what the command does and is used in help output.
+- The method's return value is passed by Spring Shell to the result display mechanism.
 
-Tên lệnh nên ngắn, nhất quán và thể hiện hành động. Các thao tác cùng một tài nguyên thường dùng chung một tiền tố, chẳng hạn `project create`, `project list`, `project show` và `project delete`.
+Command names should be short, consistent, and action-oriented. Operations on the same resource usually share a prefix, such as `project create`, `project list`, `project show`, and `project delete`.
 
-### Nhóm lệnh và lệnh con
+### Command groups and subcommands
 
-Spring Shell hỗ trợ tên lệnh gồm nhiều từ. Vì vậy, có thể dùng một tiền tố chung để tạo cảm giác phân cấp cho người dùng:
+Spring Shell supports multi-word command names. Thus, you can use a shared prefix to give users a sense of hierarchy:
 
 ```java
-@ShellMethod(key = "project create", value = "Tạo dự án mới.")
+@ShellMethod(key = "project create", value = "Create a new project.")
 public String createProject(String name) {
-    return "Đã nhận yêu cầu tạo dự án: " + name;
+    return "Received request to create project: " + name;
 }
 
-@ShellMethod(key = "project list", value = "Liệt kê dự án.")
+@ShellMethod(key = "project list", value = "List projects.")
 public String listProjects() {
-    return "Danh sách dự án.";
+    return "Project list.";
 }
 
-@ShellMethod(key = "project show", value = "Xem thông tin dự án.")
+@ShellMethod(key = "project show", value = "View project details.")
 public String showProject(long id) {
-    return "Thông tin dự án #" + id;
+    return "Details for project #" + id;
 }
 ```
 
-Người dùng gọi từng thao tác bằng tên đầy đủ, ví dụ `project create`. Đây là các lệnh riêng biệt cùng chia sẻ tiền tố `project`; tiền tố không tự tạo ra một phương thức cha để điều phối các lệnh con.
+Users invoke each operation by its full name, such as `project create`. These are separate commands sharing the `project` prefix; the prefix does not automatically create a parent method that dispatches subcommands.
 
-Có thể nhóm các lệnh liên quan trong màn hình trợ giúp bằng `@ShellCommandGroup`:
+You can group related commands in the help screen using `@ShellCommandGroup`:
 
 ```java
 import org.springframework.shell.standard.ShellCommandGroup;
 
 @ShellComponent
-@ShellCommandGroup("Quản lý dự án")
+@ShellCommandGroup("Project Management")
 public class ProjectCommands {
-    // Các phương thức @ShellMethod thuộc nhóm Quản lý dự án.
+    // @ShellMethod methods belonging to the Project Management group.
 }
 ```
 
-`@ShellCommandGroup` thay đổi cách các lệnh được phân nhóm khi hiển thị trợ giúp. Nó không đổi tên lệnh và cũng không tạo cấu trúc cha-con trong bộ phân tích lệnh. Có thể đặt nhóm ở cấp phương thức bằng thuộc tính `group` của `@ShellMethod` khi một lệnh cần thuộc nhóm khác.
+`@ShellCommandGroup` changes how commands are grouped when displaying help. It does not change command names, nor does it create a parent-child hierarchy in the command parser. You can set the group at the method level using the `group` attribute of `@ShellMethod` when one command belongs to a different group.
 
-### Bí danh cho lệnh
+### Command aliases
 
-Một phương thức có thể được gọi bằng nhiều tên. Khai báo nhiều phần tử trong `key`:
+A single method can be invoked by multiple names. Specify multiple entries in `key`:
 
 ```java
 @ShellMethod(
     key = {"project create", "prj new"},
-    value = "Tạo dự án mới."
+    value = "Create a new project."
 )
 public String createProject(String name) {
-    return "Đã tạo dự án: " + name;
+    return "Created project: " + name;
 }
 ```
 
-Hai tên gọi cùng chạy một phương thức. Bí danh hữu ích khi cần duy trì cách gọi cũ hoặc cung cấp tên ngắn cho thao tác thường dùng. Nên giới hạn số bí danh để người dùng vẫn dễ nhớ cú pháp chính.
+Both names invoke the same method. Aliases are useful when you need to preserve legacy invocations or provide a short name for a frequently used operation. Keep the number of aliases small so users can still easily remember the primary syntax.
 
-## 3. Đối số vị trí và tùy chọn có tên
+## 3. Positional arguments and named options
 
-Đối số và tùy chọn đều truyền dữ liệu vào lệnh, nhưng cách người dùng chỉ định chúng khác nhau.
+Both arguments and options pass data into a command, but the way users specify them differs.
 
-| Kiểu đầu vào | Cách viết | Đặc điểm |
+| Input style | Syntax example | Characteristics |
 |---|---|---|
-| Đối số vị trí | `project show 42` | Giá trị được ánh xạ theo thứ tự tham số đã khai báo. |
-| Tùy chọn có tên | `project show --id 42` | Giá trị được ánh xạ theo tên tùy chọn; dễ đọc khi lệnh có nhiều tham số. |
-| Tùy chọn viết tắt | `project list -l 10` | Dùng bí danh ngắn, thường là một ký tự. |
+| Positional argument | `project show 42` | Values are mapped by the order of declared parameters. |
+| Named option | `project show --id 42` | Values are mapped by option name; easier to read when a command has many parameters. |
+| Short option | `project list -l 10` | Uses a short alias, typically a single character. |
 
-Trong mô hình `@ShellMethod`, tham số phương thức có thể được cung cấp theo vị trí hoặc theo tên. Nếu không khai báo tên riêng bằng `@ShellOption`, tên tham số Java được dùng làm tên tùy chọn mặc định. Ví dụ:
+In the `@ShellMethod` model, method parameters can be supplied positionally or by name. If no explicit name is declared with `@ShellOption`, the Java parameter name is used as the default option name. For example:
 
 ```java
-@ShellMethod(key = "greet", value = "Chào một người.")
+@ShellMethod(key = "greet", value = "Greet someone.")
 public String greet(String name, int repeat) {
-    return "Xin chào " + name + "! Số lần lặp: " + repeat;
+    return "Hello " + name + "! Repeat count: " + repeat;
 }
 ```
 
-Các cách gọi minh họa:
+Example invocations:
 
 ```text
 greet Lan 2
 greet --name Lan --repeat 2
 ```
 
-Đối số vị trí ngắn gọn khi chỉ có một hoặc hai giá trị và thứ tự đã rõ. Tùy chọn có tên dễ đọc hơn khi có nhiều tham số, khi lệnh được dùng trong script hoặc khi một tham số có giá trị mặc định. Có thể kết hợp hai cách, nhưng nên chọn một kiểu nhất quán cho mỗi lệnh để giảm nhầm lẫn.
+Positional arguments are concise when there are only one or two values and their order is obvious. Named options are easier to read when there are many parameters, when the command is used in scripts, or when a parameter has a default value. Both styles can be combined, though you should pick a consistent style per command to reduce confusion.
 
-### Đặt tên và bí danh cho tùy chọn
+### Naming and aliasing options
 
-`@ShellOption` cho phép chỉ định một hoặc nhiều tên cho tham số:
+`@ShellOption` allows specifying one or more names for a parameter:
 
 ```java
-@ShellMethod(key = "project list", value = "Liệt kê dự án.")
+@ShellMethod(key = "project list", value = "List projects.")
 public String listProjects(
         @ShellOption(value = {"-s", "--status"}) String status,
         @ShellOption(value = {"-l", "--limit"}) int limit) {
@@ -155,91 +155,91 @@ public String listProjects(
 }
 ```
 
-Ví dụ gọi lệnh:
+Example command invocations:
 
 ```text
 project list --status ACTIVE --limit 20
 project list -s ACTIVE -l 20
 ```
 
-Tên dài như `--status` diễn đạt ý nghĩa rõ ràng; tên ngắn như `-s` giúp nhập nhanh. Các tên trong cùng một mảng `value` là bí danh của cùng một tham số, không phải những tham số độc lập.
+Long names like `--status` express meaning clearly; short names like `-s` allow fast typing. Names within the same `value` array are aliases for the same parameter, not independent parameters.
 
-### Giá trị mặc định và tham số tùy chọn
+### Default values and optional parameters
 
-Nếu tham số thường được dùng với một giá trị phổ biến, đặt `defaultValue` để người dùng có thể bỏ qua:
+If a parameter is commonly used with a standard value, set `defaultValue` so users can omit it:
 
 ```java
-@ShellMethod(key = "project list", value = "Liệt kê dự án.")
+@ShellMethod(key = "project list", value = "List projects.")
 public String listProjects(
         @ShellOption(value = {"-l", "--limit"}, defaultValue = "20") int limit) {
-    return "Giới hạn kết quả: " + limit;
+    return "Result limit: " + limit;
 }
 ```
 
-Khi người dùng chạy `project list`, giá trị `limit` là `20`. Khi chạy `project list --limit 5`, giá trị là `5`. Spring Shell chuyển giá trị mặc định từ chuỗi sang kiểu Java của tham số.
+When the user runs `project list`, `limit` is `20`. When they run `project list --limit 5`, the value is `5`. Spring Shell converts the default value from a string to the parameter's Java type.
 
-Với API `@ShellOption`, có thể dùng `ShellOption.NULL` để biểu thị tham số không bắt buộc và không có giá trị mặc định:
+With the `@ShellOption` API, you can use `ShellOption.NULL` to indicate that a parameter is optional and has no default value:
 
 ```java
-@ShellMethod(key = "project search", value = "Tìm dự án theo từ khóa.")
+@ShellMethod(key = "project search", value = "Search projects by keyword.")
 public String search(
         @ShellOption(defaultValue = ShellOption.NULL) String keyword) {
     if (keyword == null || keyword.trim().isEmpty()) {
-        return "Hãy cung cấp từ khóa để tìm kiếm.";
+        return "Please provide a keyword to search.";
     }
-    return "Đang tìm dự án theo: " + keyword;
+    return "Searching projects by: " + keyword;
 }
 ```
 
-Trong trường hợp này, phương thức phải xử lý `null`. Nếu có một giá trị thay thế hợp lý, `defaultValue` thường giúp mã đơn giản hơn.
+In this case, the method must handle `null`. If a sensible fallback value exists, `defaultValue` usually keeps the code simpler.
 
-### Cờ boolean
+### Boolean flags
 
-Tham số boolean thường biểu diễn một lựa chọn bật/tắt như `--verbose` hoặc `--force`:
+Boolean parameters commonly represent an on/off toggle such as `--verbose` or `--force`:
 
 ```java
-@ShellMethod(key = "project export", value = "Xuất dữ liệu dự án.")
+@ShellMethod(key = "project export", value = "Export project data.")
 public String export(
         @ShellOption(value = {"-v", "--verbose"}) boolean verbose) {
-    return verbose ? "Xuất dữ liệu kèm thông tin chi tiết." : "Đã bắt đầu xuất dữ liệu.";
+    return verbose ? "Exporting data with detailed output." : "Started data export.";
 }
 ```
 
-Với tham số boolean nguyên thủy, giá trị mặc định khi không truyền cờ là `false`; khi người dùng cung cấp `--verbose`, giá trị trở thành `true`. Nếu cần điều khiển rõ hơn, có thể truyền giá trị boolean tường minh theo cú pháp được parser của phiên bản đang dùng hỗ trợ.
+For a primitive boolean parameter, the default value when the flag is omitted is `false`; when the user provides `--verbose`, the value becomes `true`. If finer control is needed, an explicit boolean value can be passed according to the syntax supported by your version's parser.
 
-### Tham số nhận nhiều giá trị
+### Multi-value parameters
 
-Một tham số có thể nhận nhiều token, chẳng hạn danh sách mã cần xử lý. Dùng mảng hoặc collection và cấu hình `arity`:
+A parameter can accept multiple tokens, such as a list of IDs to process. Use an array or collection and configure `arity`:
 
 ```java
-@ShellMethod(key = "project compare", value = "So sánh ba dự án.")
+@ShellMethod(key = "project compare", value = "Compare three projects.")
 public String compare(
         @ShellOption(value = "--ids", arity = 3) long[] ids) {
-    return "Đang so sánh các dự án: " + java.util.Arrays.toString(ids);
+    return "Comparing projects: " + java.util.Arrays.toString(ids);
 }
 ```
 
-Lệnh có thể được gọi như sau:
+The command can be invoked as follows:
 
 ```text
 project compare --ids 10 12 18
 ```
 
-`arity` mô tả số token mà tùy chọn nhận. Với danh sách có độ dài thay đổi, hãy kiểm tra khả năng cấu hình arity của API và phiên bản Spring Shell đang dùng; mô hình annotation cũ không cung cấp đầy đủ mọi cách biểu diễn khoảng số lượng như mô hình đăng ký lệnh mới.
+`arity` specifies the number of tokens the option accepts. For variable-length lists, check the arity configuration capabilities of your API and Spring Shell version; the legacy annotation model does not expose all ways of expressing arity ranges that the newer command registration model supports.
 
-### Chuỗi có dấu cách và quy tắc nhập
+### Strings with spaces and input rules
 
-Một giá trị chứa dấu cách cần được đặt trong dấu nháy để parser xem đó là một giá trị:
+A value containing spaces must be enclosed in quotes so the parser treats it as a single value:
 
 ```text
-project create --name "Nền tảng học tập" --code learn
+project create --name "Learning Platform" --code learn
 ```
 
-Nếu bỏ dấu nháy, parser có thể tách tên thành nhiều token và ánh xạ sai tham số. Với dữ liệu có dấu nháy hoặc ký tự đặc biệt, hãy thử cú pháp quoting trên terminal thực tế mà ứng dụng hỗ trợ.
+If quotes are omitted, the parser may split the name into multiple tokens and map parameters incorrectly. For data containing quotes or special characters, test the quoting syntax on the actual terminal your application supports.
 
-## 4. Ví dụ: xây dựng một họ lệnh quản lý dự án
+## 4. Example: building a project management command family
 
-Ví dụ sau ghép tên lệnh nhiều từ, bí danh, tùy chọn có tên, giá trị mặc định và trạng thái được giữ giữa các lần gọi. Dữ liệu được lưu trong bộ nhớ để minh họa vòng đời của một phiên shell; khi ứng dụng dừng, dữ liệu mẫu này mất đi.
+The following example combines multi-word command names, aliases, named options, default values, and state preserved across invocations. Data is stored in memory to illustrate the lifecycle of a shell session; when the application stops, this sample data is lost.
 
 ```java
 import java.util.LinkedHashMap;
@@ -254,7 +254,7 @@ import org.springframework.shell.standard.ShellMethodAvailability;
 import org.springframework.shell.standard.ShellOption;
 
 @ShellComponent
-@ShellCommandGroup("Quản lý dự án")
+@ShellCommandGroup("Project Management")
 public class ProjectCommands {
 
     private final Map<Long, Project> projects = new LinkedHashMap<>();
@@ -263,25 +263,25 @@ public class ProjectCommands {
 
     @ShellMethod(
             key = {"project create", "prj new"},
-            value = "Tạo dự án mới.")
+            value = "Create a new project.")
     public String create(
             @ShellOption(value = {"-n", "--name"}) String name,
             @ShellOption(value = {"-c", "--code"}) String code) {
         Project project = new Project(nextId++, code, name);
         projects.put(project.id(), project);
         selectedProjectId = project.id();
-        return "Đã tạo dự án #" + project.id() + " (" + project.code()
-                + ") và chọn làm dự án hiện hành.";
+        return "Created project #" + project.id() + " (" + project.code()
+                + ") and set it as the current project.";
     }
 
-    @ShellMethod(key = "project list", value = "Liệt kê dự án đã tạo.")
+    @ShellMethod(key = "project list", value = "List created projects.")
     public String list(
             @ShellOption(value = {"-l", "--limit"}, defaultValue = "20") int limit) {
         if (limit < 1) {
-            return "limit phải lớn hơn hoặc bằng 1.";
+            return "limit must be greater than or equal to 1.";
         }
         if (projects.isEmpty()) {
-            return "Chưa có dự án nào.";
+            return "No projects yet.";
         }
         return projects.values().stream()
                 .limit(limit)
@@ -290,35 +290,35 @@ public class ProjectCommands {
                 .collect(Collectors.joining(System.lineSeparator()));
     }
 
-    @ShellMethod(key = "project select", value = "Chọn dự án hiện hành theo mã ID.")
+    @ShellMethod(key = "project select", value = "Select the current project by ID.")
     public String select(@ShellOption(value = {"-i", "--id"}) long id) {
         Project project = projects.get(id);
         if (project == null) {
-            return "Không tìm thấy dự án #" + id + ".";
+            return "Project #" + id + " not found.";
         }
         selectedProjectId = id;
-        return "Dự án hiện hành: " + project.name();
+        return "Current project: " + project.name();
     }
 
-    @ShellMethod(key = "project current", value = "Hiển thị dự án hiện hành.")
+    @ShellMethod(key = "project current", value = "Display the current project.")
     public String current() {
         if (selectedProjectId == null) {
-            return "Chưa chọn dự án nào.";
+            return "No project selected.";
         }
         Project project = projects.get(selectedProjectId);
-        return "Dự án hiện hành: #" + project.id() + " - " + project.name();
+        return "Current project: #" + project.id() + " - " + project.name();
     }
 
-    @ShellMethod(key = "project deploy", value = "Triển khai dự án hiện hành.")
+    @ShellMethod(key = "project deploy", value = "Deploy the current project.")
     @ShellMethodAvailability("deployAvailability")
     public String deploy() {
         Project project = projects.get(selectedProjectId);
-        return "Bắt đầu triển khai dự án " + project.code() + ".";
+        return "Starting deployment for project " + project.code() + ".";
     }
 
     public Availability deployAvailability() {
         return selectedProjectId == null
-                ? Availability.unavailable("chưa có dự án được chọn")
+                ? Availability.unavailable("no project is selected")
                 : Availability.available();
     }
 
@@ -348,28 +348,28 @@ public class ProjectCommands {
 }
 ```
 
-Thử theo thứ tự:
+Try these commands in order:
 
 ```text
 project list
 project deploy
-project create --name "Nền tảng học tập" --code learn
-prj new -n "Cổng quản trị" -c admin
+project create --name "Learning Platform" --code learn
+prj new -n "Admin Portal" -c admin
 project list --limit 5
 project select --id 1
 project current
 project deploy
 ```
 
-Lệnh `project deploy` tồn tại ngay từ đầu nhưng chưa khả dụng vì chưa có dự án được chọn. Sau khi tạo hoặc chọn một dự án, `deployAvailability()` trả về `Availability.available()` và lệnh có thể chạy. Khi lệnh không khả dụng, Spring Shell có thể thông báo lý do cho người dùng và thể hiện trạng thái đó trong phần trợ giúp.
+The `project deploy` command exists from the start, yet it is unavailable because no project has been selected. After creating or selecting a project, `deployAvailability()` returns `Availability.available()` and the command can run. When a command is unavailable, Spring Shell can inform the user of the reason and reflect that status in help output.
 
-Ví dụ giữ trạng thái trong field của `ProjectCommands` vì lớp Spring component mặc định là singleton trong một application context. Các lần gọi lệnh trong cùng tiến trình dùng chung instance này. Trong ứng dụng thật, nên chuyển nghiệp vụ và trạng thái sang service riêng để dễ kiểm thử, đồng thời lưu dữ liệu cần tồn tại sau khi thoát shell vào database hoặc kho lưu trữ phù hợp.
+The example stores state in fields of `ProjectCommands` because Spring component classes default to singleton scope within an application context. Command invocations within the same process share this instance. In a real application, move business logic and state into dedicated services for easier testing, and persist data that must survive after exiting the shell in a database or appropriate storage.
 
-## 5. Ngữ cảnh của phiên shell
+## 5. Shell session context
 
-Một phiên shell tương tác là vòng lặp nhận nhiều dòng lệnh trong cùng tiến trình ứng dụng. Vì Spring context còn sống giữa các lần gọi, các bean singleton cũng còn sống; trạng thái trong những bean đó có thể được dùng bởi lệnh kế tiếp. Khi người dùng thoát và ứng dụng kết thúc, trạng thái chỉ nằm trong bộ nhớ sẽ mất.
+An interactive shell session is a loop that receives multiple command lines within the same application process. Because the Spring context stays alive between invocations, singleton beans remain alive as well; state held in those beans can be used by subsequent commands. When the user exits and the application terminates, in-memory state is lost.
 
-Spring Shell cung cấp `ShellContext` để các thành phần truy cập một số thông tin chung của shell, đặc biệt là chế độ tương tác. Có thể inject `ShellContext` như một dependency Spring:
+Spring Shell provides `ShellContext` so components can access certain shared shell information, especially the interaction mode. You can inject `ShellContext` as a Spring dependency:
 
 ```java
 import org.springframework.shell.context.ShellContext;
@@ -385,100 +385,100 @@ public class ShellModeCommands {
         this.shellContext = shellContext;
     }
 
-    @ShellMethod(key = "shell mode", value = "Hiển thị chế độ chạy của shell.")
+    @ShellMethod(key = "shell mode", value = "Display the shell execution mode.")
     public String mode() {
-        return "Chế độ hiện tại: " + shellContext.getInteractionMode();
+        return "Current mode: " + shellContext.getInteractionMode();
     }
 }
 ```
 
-`ShellContext` là ngữ cảnh ở cấp shell, không phải một map tùy ý để lưu mọi biến nghiệp vụ. Hãy phân biệt ba loại dữ liệu:
+`ShellContext` is a shell-level context, not an arbitrary map for storing every business variable. Distinguish three categories of data:
 
-| Loại dữ liệu | Ví dụ | Nơi quản lý phù hợp |
+| Data category | Example | Appropriate management location |
 |---|---|---|
-| Đầu vào của một lần gọi | `--id 42`, `--limit 20` | Tham số phương thức lệnh. |
-| Trạng thái trong thời gian shell chạy | Dự án đang chọn, trạng thái đã kết nối | Service hoặc bean quản lý phiên. |
-| Dữ liệu cần tồn tại sau khi thoát | Dự án, tài khoản, cấu hình đã lưu | Database, file hoặc dịch vụ lưu trữ. |
+| Single-invocation input | `--id 42`, `--limit 20` | Command method parameters. |
+| State during shell runtime | Selected project, connection status | Session-management service or bean. |
+| Data that must persist after exit | Saved projects, accounts, configurations | Database, file, or storage service. |
 
-Nếu ứng dụng chỉ chạy một shell tương tác cho một người dùng, một bean quản lý trạng thái có thể đáp ứng nhu cầu đơn giản. Nếu một tiến trình phục vụ nhiều terminal hoặc nhiều người dùng đồng thời, không đặt trạng thái riêng của từng người dùng trong field của singleton dùng chung; hãy tách trạng thái theo phiên hoặc theo danh tính người dùng.
+If the application runs only one interactive shell for a single user, a state-management bean can meet simple requirements. If a single process serves multiple terminals or multiple concurrent users, do not store user-specific state in fields of a shared singleton; isolate state per session or per user identity.
 
-### Chế độ tương tác và chế độ không tương tác
+### Interactive mode and non-interactive mode
 
-Spring Shell có thể chạy theo chế độ tương tác hoặc không tương tác. Ở chế độ tương tác, người dùng nhập nhiều lệnh trong một phiên. Ở chế độ không tương tác, ứng dụng thường nhận lệnh từ đối số khởi chạy hoặc một luồng tự động hóa rồi kết thúc sau khi xử lý. Một lệnh chỉ có ý nghĩa khi có terminal tương tác, chẳng hạn lệnh hiển thị menu hoặc yêu cầu nhập tiếp, nên được cân nhắc kỹ khi ứng dụng hỗ trợ cả hai chế độ.
+Spring Shell can run in interactive mode or non-interactive mode. In interactive mode, the user enters multiple commands within a session. In non-interactive mode, the application typically receives commands from startup arguments or an automation stream and exits after processing. Commands that only make sense with an interactive terminal—such as displaying a menu or prompting for follow-up input—should be carefully considered when the application supports both modes.
 
-Thuộc tính `interactionMode` của `@ShellMethod` có thể giới hạn chế độ mà lệnh được thiết kế để chạy. Nếu lệnh phụ thuộc vào thao tác bàn phím hoặc trạng thái terminal, hãy kiểm tra chế độ chạy trước khi thiết kế hành vi và cung cấp thông báo phù hợp cho trường hợp không hỗ trợ.
+The `interactionMode` attribute of `@ShellMethod` can restrict the mode in which a command is designed to run. If a command depends on keyboard interaction or terminal state, check the execution mode before designing its behavior and provide an appropriate message when unsupported.
 
-### Tính khả dụng của lệnh theo trạng thái
+### State-based command availability
 
-Không phải lệnh nào đã đăng ký cũng có thể chạy ở mọi thời điểm. Ví dụ, `download` chỉ có ý nghĩa sau khi kết nối tới máy chủ. `@ShellMethodAvailability` liên kết một phương thức trả về `Availability` với lệnh:
+Not every registered command can run at every moment. For example, `download` only makes sense after connecting to a server. `@ShellMethodAvailability` links a method returning `Availability` to a command:
 
 ```java
 private boolean connected;
 
-@ShellMethod(key = "server connect", value = "Kết nối tới máy chủ.")
+@ShellMethod(key = "server connect", value = "Connect to the server.")
 public String connect() {
-    // Thực hiện kết nối và chỉ đặt connected = true khi thành công.
+    // Perform connection and set connected = true only upon success.
     connected = true;
-    return "Đã kết nối máy chủ.";
+    return "Connected to server.";
 }
 
-@ShellMethod(key = "server download", value = "Tải dữ liệu từ máy chủ.")
+@ShellMethod(key = "server download", value = "Download data from the server.")
 @ShellMethodAvailability("downloadAvailability")
 public String download() {
-    return "Đang tải dữ liệu.";
+    return "Downloading data.";
 }
 
 public Availability downloadAvailability() {
     return connected
             ? Availability.available()
-            : Availability.unavailable("chưa kết nối tới máy chủ");
+            : Availability.unavailable("not connected to the server");
 }
 ```
 
-Phương thức kiểm tra khả dụng phải phản ánh trạng thái thật của ứng dụng. Không đánh dấu đã kết nối trước khi thao tác kết nối thành công. Với các lệnh dùng chung một điều kiện, có thể áp dụng `@ShellMethodAvailability` cho phương thức kiểm tra và liệt kê các tên lệnh mà nó điều khiển.
+The availability check method must reflect the application's actual state. Do not mark it as connected before the connection operation succeeds. For commands sharing a single condition, you can place `@ShellMethodAvailability` on the check method and list the command names it controls.
 
-## 6. Thiết kế cú pháp lệnh dễ dùng
+## 6. Designing user-friendly command syntax
 
-Một bộ lệnh tốt nên tuân theo vài quy tắc nhất quán:
+A good command set should follow a few consistent rules:
 
-1. **Dùng động từ cho thao tác.** `project create`, `project list`, `project delete` dễ đoán hơn những tên mơ hồ như `project action1`.
-2. **Giữ tiền tố ổn định.** Các lệnh thao tác cùng tài nguyên nên chia sẻ tiền tố để người dùng dễ khám phá.
-3. **Đặt tên tùy chọn theo ý nghĩa.** Ưu tiên `--output`, `--status`, `--limit`; thêm bí danh ngắn khi có lợi.
-4. **Đặt mặc định an toàn và dễ hiểu.** Giá trị mặc định nên phù hợp với trường hợp phổ biến; tránh mặc định gây thay đổi dữ liệu hoặc tác động lớn.
-5. **Giới hạn số tham số bắt buộc.** Nếu lệnh có quá nhiều giá trị, cân nhắc cấu trúc đầu vào hoặc tách thao tác thành các lệnh rõ ràng hơn.
-6. **Trả thông báo có thể hành động.** Khi thiếu tham số hoặc lệnh chưa khả dụng, nói rõ người dùng cần cung cấp gì hoặc thực hiện bước nào trước.
-7. **Giữ tương thích bí danh có chủ đích.** Khi đổi tên lệnh, có thể giữ tên cũ như bí danh trong một giai đoạn chuyển tiếp.
+1. **Use verbs for actions.** `project create`, `project list`, and `project delete` are easier to predict than vague names like `project action1`.
+2. **Keep prefixes stable.** Commands operating on the same resource should share a prefix so users can discover them easily.
+3. **Name options meaningfully.** Prefer `--output`, `--status`, `--limit`; add short aliases when beneficial.
+4. **Choose safe and intuitive defaults.** Default values should match the common case; avoid defaults that mutate data or have high impact.
+5. **Limit the number of required parameters.** If a command takes too many values, consider structuring the input or splitting the operation into clearer commands.
+6. **Return actionable messages.** When a parameter is missing or a command is unavailable, state clearly what the user must supply or which step to perform first.
+7. **Maintain aliases deliberately.** When renaming a command, you can keep the old name as an alias during a transition period.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common errors and how to handle them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Shell báo không tìm thấy lệnh | `key` sai, lớp chưa được Spring quét hoặc tên nhiều từ bị nhập thiếu | Kiểm tra `@ShellComponent`, `@ShellMethod` và tên lệnh đầy đủ trong `help`. |
-| Thiếu tham số bắt buộc | Người dùng bỏ qua tùy chọn không có mặc định | Kiểm tra chữ ký phương thức và gọi với `--option value` hoặc đối số vị trí. |
-| Giá trị bị tách thành nhiều phần | Chuỗi có dấu cách chưa được quote | Đặt toàn bộ giá trị trong dấu nháy. |
-| Giá trị không chuyển được sang kiểu Java | Token không hợp lệ với kiểu đích, ví dụ `abc` cho `int` | Kiểm tra kiểu tham số và nội dung đầu vào; bổ sung thông báo dễ hiểu nếu cần. |
-| Lệnh có trong danh sách nhưng chưa chạy được | Availability provider trả về `unavailable` | Kiểm tra điều kiện và lý do trả về từ phương thức availability. |
-| Trạng thái biến mất sau khi khởi động lại | Trạng thái chỉ được giữ trong bộ nhớ của tiến trình | Lưu dữ liệu cần bảo toàn vào kho lưu trữ bền vững. |
-| Hai phiên nhìn thấy cùng trạng thái | Trạng thái riêng của phiên được đặt trong singleton dùng chung | Tách trạng thái theo phiên hoặc người dùng. |
+| Shell reports command not found | Wrong `key`, class not scanned by Spring, or multi-word name typed partially | Check `@ShellComponent`, `@ShellMethod`, and the full command name in `help`. |
+| Missing required parameter | User omitted an option without a default value | Check the method signature and invoke with `--option value` or a positional argument. |
+| Value split into multiple parts | String containing spaces was not quoted | Enclose the entire value in quotes. |
+| Value cannot be converted to Java type | Invalid token for target type, e.g., `abc` for `int` | Check the parameter type and input content; add clearer error messages if needed. |
+| Command appears in list but cannot run | Availability provider returns `unavailable` | Check the condition and reason returned by the availability method. |
+| State disappears after restart | State was only held in process memory | Save data that must persist into durable storage. |
+| Two sessions see the same state | Session-specific state was placed in a shared singleton | Isolate state by session or user. |
 
-## 8. Bài tập thực hành
+## 8. Practice exercise
 
-Xây dựng một nhóm lệnh `task` để quản lý công việc. Yêu cầu:
+Build a `task` command group for managing tasks. Requirements:
 
-1. Có các lệnh `task add`, `task list`, `task select` và `task current`.
-2. `task add` nhận `--title` bắt buộc và `--priority` có giá trị mặc định `NORMAL`.
-3. `task list` nhận `--limit` mặc định là `10` và có bí danh ngắn `-l`.
-4. `task select` lưu công việc hiện hành trong một bean quản lý trạng thái.
-5. `task current` thông báo rõ khi chưa có công việc nào được chọn.
-6. Thêm `task complete` và chỉ cho phép chạy khi đã chọn một công việc.
-7. Thử các lệnh ở cả chế độ tương tác và qua script nếu ứng dụng hỗ trợ.
+1. Provide the commands `task add`, `task list`, `task select`, and `task current`.
+2. `task add` accepts a required `--title` and a `--priority` with a default value of `NORMAL`.
+3. `task list` accepts `--limit` defaulting to `10` with a short alias `-l`.
+4. `task select` stores the current task in a state-management bean.
+5. `task current` clearly informs the user when no task is selected.
+6. Add `task complete` and allow it to run only when a task has been selected.
+7. Test the commands in both interactive mode and via script if the application supports it.
 
-Khi hoàn thành, hãy tự kiểm tra: tên lệnh có nhất quán không, người dùng có thể hiểu cú pháp chỉ từ `help` không, giá trị mặc định có hợp lý không, trạng thái có đúng vòng đời không và thông báo lỗi có chỉ ra cách khắc phục không.
+Once complete, verify for yourself: are command names consistent, can users understand the syntax from `help` alone, are default values sensible, does state follow the right lifecycle, and do error messages indicate how to recover?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): khai báo `@ShellComponent`, `@ShellMethod` và lệnh đầu tiên.
-- [Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html): nhóm và tổ chức các lệnh liên quan.
-- [Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html): điều khiển khả dụng theo trạng thái.
-- [Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): cú pháp đối số và tùy chọn trong mô hình annotation mới.
-- [ShellContext API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/context/ShellContext.html): ngữ cảnh chung và chế độ tương tác của shell.
+- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): declaring `@ShellComponent`, `@ShellMethod`, and your first command.
+- [Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html): grouping and organizing related commands.
+- [Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html): controlling availability based on state.
+- [Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): argument and option syntax in the newer annotation model.
+- [ShellContext API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/context/ShellContext.html): shared shell context and interaction modes.

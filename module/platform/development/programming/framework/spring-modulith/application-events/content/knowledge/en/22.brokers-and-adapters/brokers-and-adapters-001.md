@@ -1,14 +1,14 @@
-# Vai trò message broker
+# The Role of a Message Broker
 
-## Vì sao hệ thống cần message broker?
+## Why Does a System Need a Message Broker?
 
-Trong một ứng dụng Spring Modulith, các module có thể giao tiếp bằng application event. Module Orders phát OrderConfirmed; module Fulfillment và Notification lắng nghe sự kiện đó để thực hiện công việc riêng. Cách tổ chức này giảm phụ thuộc trực tiếp giữa module phát và module nhận.
+In a Spring Modulith application, modules can communicate using application events. The Orders module publishes `OrderConfirmed`; the Fulfillment and Notification modules listen to that event to perform their own work. This organization reduces direct dependencies between the publishing module and the receiving modules.
 
-Khi một sự kiện cần đến ứng dụng khác hoặc một tiến trình chạy độc lập, application event trong bộ nhớ của ứng dụng không đủ. Hai ứng dụng không chia sẻ cùng ApplicationContext và có thể chạy, dừng hoặc triển khai ở các thời điểm khác nhau. Message broker cung cấp một điểm trung gian để producer gửi message và consumer nhận message qua một giao thức được hỗ trợ.
+When an event needs to reach another application or an independently running process, an in-memory application event inside the application is not enough. Two applications do not share the same `ApplicationContext` and may start, stop, or be deployed at different times. A message broker provides an intermediary point for producers to send messages and consumers to receive messages over a supported protocol.
 
-Message broker là hạ tầng nhận, lưu giữ hoặc chuyển tiếp message giữa các thành phần. Tùy sản phẩm và cấu hình, broker có thể cung cấp hàng đợi, luồng sự kiện, định tuyến, phân phối tới nhiều consumer, xác nhận nhận message và lưu trữ message trong một khoảng thời gian.
+A message broker is infrastructure that receives, stores, or forwards messages between components. Depending on the product and configuration, a broker can provide queues, event streams, routing, delivery to multiple consumers, message acknowledgement, and message retention for a period of time.
 
-Ví dụ, khi đơn hàng được xác nhận:
+For example, when an order is confirmed:
 
 ~~~mermaid
 flowchart LR
@@ -19,92 +19,92 @@ flowchart LR
     B --> D[Data platform]
 ~~~
 
-Module Orders chỉ phát ra sự kiện theo hợp đồng nghiệp vụ. Adapter chuyển sự kiện ra broker. Các consumer nhận message theo nhu cầu và nhịp xử lý riêng. Producer không cần gọi trực tiếp từng consumer hoặc biết consumer đang chạy ở máy nào.
+The Orders module only publishes the event according to the business contract. The adapter forwards the event to the broker. Consumers receive messages according to their own needs and processing pace. The producer does not need to call each consumer directly or know which machine a consumer is running on.
 
-## Những vai trò chính của message broker
+## Key Roles of a Message Broker
 
-### Tách producer khỏi consumer
+### Decoupling Producers from Consumers
 
-Broker tạo ranh giới giao tiếp giữa bên gửi và bên nhận. Producer cần biết destination và hợp đồng message; nó không cần giữ kết nối trực tiếp tới từng consumer.
+A broker establishes a communication boundary between sender and receiver. The producer needs to know the destination and message contract; it does not need to maintain direct connections to every consumer.
 
-Điều này giúp:
+This helps:
 
-- Thêm consumer mới mà không phải sửa logic nghiệp vụ của producer.
-- Triển khai hoặc mở rộng consumer độc lập.
-- Cho phép producer và consumer dùng các tiến trình, máy chủ hoặc công nghệ khác nhau.
-- Giảm ảnh hưởng khi một consumer tạm thời không hoạt động.
+- Add new consumers without modifying the producer's business logic.
+- Deploy or scale consumers independently.
+- Allow producers and consumers to use different processes, servers, or technologies.
+- Reduce impact when a consumer is temporarily unavailable.
 
-Mức độ tách rời còn phụ thuộc hợp đồng message. Nếu consumer phải biết chi tiết class nội bộ, package Java hoặc cấu trúc database của producer, hai bên vẫn bị phụ thuộc dù đã dùng broker. Event đưa ra ngoài nên thể hiện dữ liệu nghiệp vụ ổn định, có phiên bản và không mang theo object persistence nội bộ.
+The degree of decoupling also depends on the message contract. If a consumer has to know internal class details, Java packages, or the producer's database structure, the two sides remain coupled even when using a broker. Externalized events should represent stable, versioned business data and should not carry internal persistence objects.
 
-### Đệm tải và hấp thụ chênh lệch tốc độ
+### Load Buffering and Absorbing Speed Differences
 
-Producer và consumer thường có tốc độ xử lý khác nhau. Broker có thể giữ message trong lúc consumer bận, giúp producer tiếp tục công việc trong giới hạn dung lượng và chính sách của broker.
+Producers and consumers often have different processing speeds. A broker can hold messages while a consumer is busy, allowing the producer to continue its work within the broker's capacity limits and policies.
 
-Ví dụ, Orders có thể phát nhiều OrderConfirmed trong một đợt khuyến mại, trong khi Fulfillment chỉ xử lý được một lượng đơn hàng nhất định mỗi giây. Queue hoặc log của broker giữ lại phần message chưa được tiêu thụ để consumer xử lý dần.
+For example, Orders may publish many `OrderConfirmed` events during a promotion, while Fulfillment can only process a certain number of orders per second. The broker's queue or log retains unconsumed messages so the consumer can process them gradually.
 
-Broker không tạo năng lực xử lý vô hạn. Khi tốc độ phát liên tục cao hơn tốc độ tiêu thụ, backlog tăng và có thể chạm giới hạn dung lượng, retention hoặc quota. Hệ thống cần theo dõi độ trễ, lượng message chờ và khả năng mở rộng consumer.
+A broker does not provide infinite processing capacity. When the publishing rate consistently exceeds the consumption rate, backlog grows and can hit capacity, retention, or quota limits. The system needs to monitor lag, pending message volume, and consumer scaling capability.
 
-### Phân phối một sự kiện tới nhiều hệ thống
+### Distributing One Event to Multiple Systems
 
-Một sự kiện nghiệp vụ có thể hữu ích cho nhiều mục đích. OrderConfirmed có thể được Fulfillment dùng để chuẩn bị giao hàng, Notification dùng để gửi email, còn Data Platform dùng để cập nhật mô hình phân tích.
+A single business event can be useful for multiple purposes. `OrderConfirmed` can be used by Fulfillment to prepare shipping, by Notification to send emails, and by the Data Platform to update analytics models.
 
-Broker hỗ trợ mô hình publish/subscribe hoặc các cơ chế subscription tương đương. Mỗi consumer độc lập có thể nhận bản sao message theo cấu hình của broker. Với queue cạnh tranh, nhiều instance của cùng một consumer có thể chia nhau xử lý message để tăng throughput.
+Brokers support the publish/subscribe model or equivalent subscription mechanisms. Each independent consumer can receive a copy of the message depending on broker configuration. With competing queues, multiple instances of the same consumer can share message processing to increase throughput.
 
-Cần phân biệt hai nhu cầu:
+Two needs should be distinguished:
 
-- Nhiều instance cùng một consumer chia tải: chúng thường thuộc cùng consumer group hoặc cùng queue.
-- Nhiều hệ thống độc lập đều cần nhận mọi message: mỗi hệ thống cần subscription, queue hoặc consumer group riêng theo semantics của broker.
+- Multiple instances of the same consumer sharing load: they typically belong to the same consumer group or the same queue.
+- Multiple independent systems each needing to receive every message: each system needs its own subscription, queue, or consumer group according to broker semantics.
 
-Nếu các hệ thống độc lập dùng chung một queue cạnh tranh, một message thường chỉ được giao cho một consumer trong nhóm, thay vì được phát riêng cho tất cả hệ thống.
+If independent systems share a single competing queue, each message is typically delivered to only one consumer in the group rather than being broadcast separately to all systems.
 
-### Định tuyến message
+### Message Routing
 
-Broker có thể định tuyến message theo destination, routing key, binding, topic hoặc subscription. Nhờ vậy, producer có thể công bố message vào một luồng logic; broker quyết định queue hoặc consumer nào nhận được message dựa trên cấu hình.
+A broker can route messages by destination, routing key, binding, topic, or subscription. As a result, a producer can publish messages to a logical stream, and the broker decides which queue or consumer receives each message based on configuration.
 
-Ví dụ với RabbitMQ, exchange nhận message và routing key rồi so khớp với binding để chọn queue. Với Kafka, producer gửi message tới topic và message key có thể được dùng để chọn partition.
+For example, with RabbitMQ, an exchange receives a message and a routing key and matches them against bindings to select queues. With Kafka, a producer sends messages to a topic and a message key can be used to select a partition.
 
-Định tuyến giúp phân nhóm message, nhưng không thay thế việc thiết kế hợp đồng event. Consumer vẫn phải kiểm tra event type, phiên bản payload và điều kiện nghiệp vụ trước khi xử lý.
+Routing helps categorize messages, but it does not replace designing an event contract. Consumers still need to validate the event type, payload version, and business conditions before processing.
 
-### Lưu giữ message và hỗ trợ phục hồi
+### Message Retention and Recovery Support
 
-Một số broker lưu message bền vững để consumer có thể tiếp tục sau khi khởi động lại hoặc để consumer mới đọc lại dữ liệu trong giới hạn retention. Cơ chế này khác nhau giữa queue broker và log-based broker.
+Some brokers persist messages durably so consumers can resume after a restart or so new consumers can replay data within retention limits. This mechanism differs between queue brokers and log-based brokers.
 
-Khả năng phục hồi phụ thuộc cấu hình cụ thể như:
+Recovery capability depends on specific configurations such as:
 
-- Message có được ghi xuống storage bền vững không.
-- Queue hoặc topic có replication và chính sách xác nhận phù hợp không.
-- Broker xác nhận producer ở thời điểm nào.
-- Message được giữ đến khi consumer acknowledge hay hết thời gian retention.
-- Consumer offset hoặc trạng thái acknowledgement được lưu ra sao.
+- Whether messages are written to durable storage.
+- Whether the queue or topic has replication and appropriate acknowledgement policies.
+- At what point the broker acknowledges the producer.
+- Whether messages are retained until consumer acknowledgement or until retention expires.
+- How consumer offsets or acknowledgement state are persisted.
 
-Không nên mặc định rằng message đã được gửi đến broker thì chắc chắn tồn tại vĩnh viễn. Durability là kết quả của loại broker, cấu hình, replication, storage và quy trình vận hành.
+Do not assume that once a message is sent to a broker it will automatically exist forever. Durability is the result of broker type, configuration, replication, storage, and operational procedures.
 
-## Broker khác application event và Event Publication Registry thế nào?
+## How Does a Broker Differ from Application Events and the Event Publication Registry?
 
-Ba thành phần này nằm ở các ranh giới khác nhau:
+These three components sit at different boundaries:
 
-| Thành phần | Vai trò | Phạm vi |
+| Component | Role | Scope |
 |---|---|---|
-| Application event | Biểu diễn một sự kiện trong ứng dụng | Giao tiếp giữa các thành phần trong ApplicationContext |
-| Event Publication Registry | Ghi nhận publication cần được xử lý và trạng thái hoàn tất của listener được theo dõi | Theo dõi vòng đời publication trong ứng dụng |
-| Message broker | Nhận, lưu giữ, định tuyến và chuyển message giữa các tiến trình | Giao tiếp qua hạ tầng messaging |
+| Application event | Represents an event within the application | Communication between components in the `ApplicationContext` |
+| Event Publication Registry | Records publications to be processed and the completion state of tracked listeners | Tracks publication lifecycle within the application |
+| Message broker | Receives, retains, routes, and delivers messages between processes | Communication across messaging infrastructure |
 
-Spring Modulith cung cấp Event Publication Registry để theo dõi việc xử lý application event của các listener được quản lý. Với cấu hình persistence phù hợp, publication có thể được lưu bền vững và phục hồi khi ứng dụng khởi động lại.
+Spring Modulith provides the Event Publication Registry to track application event processing by managed listeners. With proper persistence configuration, publications can be durably stored and recovered when the application restarts.
 
-Khi event được đánh dấu để externalize, cơ chế externalization cùng adapter tương ứng chuyển event ra broker. Registry giúp ứng dụng theo dõi bước publication trong vòng đời listener; broker quản lý message sau khi nhận theo semantics riêng của nó.
+When an event is marked for externalization, the externalization mechanism and corresponding adapter forward the event to the broker. The registry helps the application track the publication step within the listener lifecycle; the broker manages the message after receipt according to its own semantics.
 
-Có thể nhìn độ tin cậy thành hai chặng:
+Reliability can be viewed as two legs:
 
-1. **Ứng dụng đến broker:** ứng dụng cần ghi nhận publication, gửi message và xử lý lỗi nếu broker chưa nhận thành công. Event Publication Registry hỗ trợ theo dõi publication của listener externalization.
-2. **Broker đến consumer:** broker giao message cho consumer và quản lý acknowledgement, offset hoặc trạng thái message theo cơ chế của broker. Consumer phải xử lý thành công và xác nhận theo đúng semantics.
+1. **Application to broker:** the application must record the publication, send the message, and handle errors if the broker has not successfully received it. The Event Publication Registry supports tracking publications of externalization listeners.
+2. **Broker to consumer:** the broker delivers the message to the consumer and manages acknowledgement, offsets, or message state according to the broker's mechanism. The consumer must process successfully and acknowledge according to the proper semantics.
 
-Một chặng thành công không tự động chứng minh chặng còn lại đã hoàn tất. Ví dụ, broker đã nhận message không có nghĩa Fulfillment đã xử lý xong; consumer đã xử lý message cũng không có nghĩa một dịch vụ downstream mà consumer gọi đã hoàn tất mọi tác động bên ngoài.
+Success in one leg does not automatically prove the other leg is complete. For example, the broker receiving a message does not mean Fulfillment has finished processing it; nor does the consumer processing a message mean that a downstream service called by the consumer has completed all external side effects.
 
-## Vai trò của adapter trong Spring Modulith
+## Role of the Adapter in Spring Modulith
 
-Adapter là lớp kết nối giữa mô hình application event của Spring Modulith và API messaging của broker. Nó chuyển đổi thông tin sự kiện sang dạng message mà integration có thể gửi, đồng thời áp dụng các quy tắc target, routing key, header và serialization mà cấu hình hỗ trợ.
+The adapter is the bridge between Spring Modulith's application event model and the broker's messaging API. It converts event information into a message form that the integration can send, while applying target, routing key, header, and serialization rules supported by configuration.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -114,196 +114,196 @@ sequenceDiagram
     participant B as Message broker
     participant C as Consumer
 
-    S->>R: Ghi nhận publication trong transaction
+    S->>R: Record publication in transaction
     R->>A: Externalize event
-    A->>B: Gửi message và metadata
-    B-->>A: Xác nhận theo giao thức
-    A-->>R: Hoàn tất bước externalization
-    B->>C: Giao message
-    C->>C: Xử lý nghiệp vụ
-    C-->>B: Acknowledge hoặc commit offset
+    A->>B: Send message and metadata
+    B-->>A: Acknowledge per protocol
+    A-->>R: Complete externalization step
+    B->>C: Deliver message
+    C->>C: Process business logic
+    C-->>B: Acknowledge or commit offset
 ~~~
 
-Sơ đồ mô tả các trách nhiệm ở mức khái niệm. Thời điểm và cách cập nhật publication phụ thuộc adapter, transaction và phiên bản Spring Modulith đang sử dụng.
+The diagram illustrates responsibilities at a conceptual level. The exact timing and manner of publication updates depend on the adapter, transaction, and Spring Modulith version in use.
 
-Một adapter thường phải giải quyết các việc sau:
+An adapter typically handles the following tasks:
 
-- Chọn event nào được externalize.
-- Xác định target và routing metadata.
-- Chuyển event thành message payload.
-- Gắn header như event type, content type hoặc correlation metadata nếu integration hỗ trợ.
-- Gọi API producer của broker.
-- Chuyển lỗi gửi message thành trạng thái lỗi có thể quan sát và xử lý lại.
-- Phối hợp với publication registry để hoàn tất hoặc giữ lại publication theo kết quả gửi.
+- Selecting which events are externalized.
+- Determining the target and routing metadata.
+- Converting the event into a message payload.
+- Attaching headers such as event type, content type, or correlation metadata if supported by the integration.
+- Calling the broker's producer API.
+- Translating message send failures into observable and retryable error states.
+- Coordinating with the publication registry to complete or retain the publication based on the send outcome.
 
-Không nên tự giả định mọi adapter đều hỗ trợ cùng một header, serializer, routing option hoặc delivery guarantee. Hãy kiểm tra integration module và phiên bản cụ thể mà ứng dụng đang dùng.
+Do not assume every adapter supports the same headers, serializers, routing options, or delivery guarantees. Check the specific integration module and version your application uses.
 
-## Chọn loại broker theo nhu cầu giao tiếp
+## Choosing a Broker Type Based on Communication Needs
 
-Không có một broker phù hợp cho mọi trường hợp. Hãy bắt đầu từ mô hình xử lý và yêu cầu vận hành.
+No single broker fits every scenario. Start from the processing model and operational requirements.
 
-| Nhu cầu | Kiểu giải pháp thường phù hợp | Điểm cần cân nhắc |
+| Need | Typically suitable solution | Considerations |
 |---|---|---|
-| Công việc cần được một worker trong nhóm lấy xử lý | Queue-based messaging | Acknowledgement, retry, dead-letter và độ dài queue |
-| Phát luồng sự kiện có thể đọc lại trong thời gian retention | Distributed event log | Partition, offset, retention, replication và consumer lag |
-| Định tuyến linh hoạt tới nhiều queue theo key hoặc pattern | Exchange-based messaging | Exchange type, routing key, binding và topology |
-| Tích hợp qua chuẩn messaging doanh nghiệp | JMS provider | Broker provider, transaction và semantics của destination |
+| Work items to be picked up by one worker in a pool | Queue-based messaging | Acknowledgement, retry, dead-letter, and queue depth |
+| Event streams replayable within a retention window | Distributed event log | Partitions, offsets, retention, replication, and consumer lag |
+| Flexible routing to multiple queues by key or pattern | Exchange-based messaging | Exchange types, routing keys, bindings, and topology |
+| Integration over enterprise messaging standards | JMS provider | Broker provider, transactions, and destination semantics |
 
-Ví dụ:
+For example:
 
-- Kafka thường được dùng như một distributed event log, phù hợp với luồng sự kiện có nhiều consumer độc lập, khả năng đọc lại và xử lý theo partition.
-- RabbitMQ thường được dùng cho queue và exchange-based routing, phù hợp với công việc cần định tuyến tới queue, acknowledgement và các kiểu trao đổi message.
-- Một JMS provider có thể phù hợp với hệ thống đã chuẩn hóa trên JMS API và cần tích hợp với hạ tầng messaging tương ứng.
+- Kafka is commonly used as a distributed event log, suitable for event streams with multiple independent consumers, replay capability, and partition-based processing.
+- RabbitMQ is commonly used for queues and exchange-based routing, suitable for workloads needing routing to queues, acknowledgements, and varied message exchange patterns.
+- A JMS provider can suit systems standardized on the JMS API that need to integrate with corresponding messaging infrastructure.
 
-Đây là các đặc điểm khái quát. Cấu hình, phiên bản, plugin, topology và yêu cầu vận hành có thể làm thay đổi lựa chọn phù hợp.
+These are general characteristics. Configuration, version, plugins, topology, and operational requirements can change the appropriate choice.
 
-## Delivery semantics: at-most-once, at-least-once và exactly-once
+## Delivery Semantics: At-Most-Once, At-Least-Once, and Exactly-Once
 
-Broker và adapter cần có chính sách giao message rõ ràng.
+Brokers and adapters need clear message delivery policies.
 
-- **At-most-once:** message có thể bị mất nhưng không được giao lại theo chính sách đó. Phù hợp với dữ liệu có thể bỏ qua hoặc hệ thống chấp nhận mất message.
-- **At-least-once:** message được giao lại cho đến khi đạt điều kiện xác nhận hoặc chính sách retry kết thúc. Consumer có thể nhận trùng và phải idempotent.
-- **Exactly-once:** một số broker cung cấp bảo đảm exactly-once trong phạm vi giao thức, transaction hoặc luồng xử lý được hỗ trợ. Bảo đảm đó không tự mở rộng sang mọi database và API bên ngoài mà consumer gọi.
+- **At-most-once:** a message may be lost but will not be redelivered under that policy. Suitable for droppable data or systems that tolerate message loss.
+- **At-least-once:** a message is redelivered until an acknowledgement condition is met or the retry policy ends. Consumers may receive duplicates and must be idempotent.
+- **Exactly-once:** some brokers provide exactly-once guarantees within the scope of supported protocols, transactions, or processing pipelines. That guarantee does not automatically extend to all databases and external APIs that a consumer calls.
 
-Trong hệ thống nghiệp vụ, at-least-once cùng consumer idempotent thường là cách tiếp cận thực tế. Consumer có thể lưu event ID đã xử lý trong cùng transaction với thay đổi nghiệp vụ. Với API bên ngoài, truyền idempotency key nếu hệ thống đích hỗ trợ.
+In business systems, at-least-once combined with idempotent consumers is usually the practical approach. A consumer can store processed event IDs in the same transaction as business state changes. For external APIs, pass an idempotency key if the target system supports it.
 
-Không nên chỉ dựa vào việc broker có producer idempotence hoặc transaction để tuyên bố toàn bộ nghiệp vụ là exactly-once. Nếu consumer cập nhật database rồi gọi API thanh toán, broker không thể tự tạo transaction nguyên tử bao trùm cả hai hệ thống.
+Do not rely solely on a broker having producer idempotence or transactions to claim the entire business flow is exactly-once. If a consumer updates a database and then calls a payment API, the broker cannot automatically create an atomic transaction spanning both systems.
 
-## Acknowledgement, retry và dead-letter
+## Acknowledgement, Retry, and Dead-Letter
 
-Broker cần biết message đã được consumer xử lý hay chưa. Tùy giao thức:
+The broker needs to know whether a consumer has processed a message. Depending on the protocol:
 
-- Queue-based broker thường dùng acknowledgement để xác nhận message đã xử lý.
-- Kafka consumer thường commit offset để ghi nhận vị trí đã xử lý.
-- Một số hệ thống hỗ trợ negative acknowledgement, visibility timeout hoặc redelivery.
+- Queue-based brokers typically use acknowledgements to confirm a message has been processed.
+- Kafka consumers typically commit offsets to record the processed position.
+- Some systems support negative acknowledgement, visibility timeouts, or redelivery.
 
-Khi consumer lỗi tạm thời, message có thể được thử lại. Retry nên có backoff và giới hạn phù hợp để tránh một message lỗi chiếm hết tài nguyên. Khi lỗi không thể tự phục hồi, dead-letter queue hoặc cơ chế quarantine giúp giữ message để điều tra.
+When a consumer fails transiently, the message can be retried. Retries should use backoff and appropriate limits to prevent a failing message from consuming all resources. When errors cannot self-recover, a dead-letter queue or quarantine mechanism holds the message for investigation.
 
-| Tình huống | Cách xử lý nên cân nhắc |
+| Situation | Handling approach to consider |
 |---|---|
-| Broker tạm thời không sẵn sàng | Retry gửi từ phía publisher/adapter |
-| Consumer tạm thời lỗi | Redelivery hoặc retry có backoff |
-| Payload không deserialize được | Quarantine/dead-letter và điều tra schema |
-| Dữ liệu nghiệp vụ không hợp lệ | Đưa vào luồng xử lý lỗi có kiểm soát |
-| Message bị giao trùng | Consumer idempotency |
-| Consumer xử lý quá chậm | Tăng năng lực consumer hoặc điều chỉnh partition/queue theo giới hạn |
+| Broker temporarily unavailable | Retry sending from the publisher/adapter side |
+| Consumer transient failure | Redelivery or retry with backoff |
+| Payload fails to deserialize | Quarantine/dead-letter and investigate schema |
+| Invalid business data | Route to a controlled error-handling flow |
+| Duplicate message delivery | Consumer idempotency |
+| Consumer processing too slowly | Scale consumer capacity or adjust partitions/queues within limits |
 
-Retry không thay thế xử lý lỗi. Cần lưu nguyên nhân, correlation ID, event ID và số lần thử để đội vận hành biết vì sao message bị giữ hoặc chuyển sang dead-letter.
+Retries do not replace error handling. Record the failure reason, correlation ID, event ID, and attempt count so operations teams know why a message was held or moved to dead-letter.
 
-## Ordering và partition
+## Ordering and Partitions
 
-Thứ tự xử lý là thuộc tính có phạm vi. Kafka thường duy trì thứ tự trong một partition; message key giúp các event cùng aggregate đi cùng partition theo partitioner. Không có thứ tự toàn cục giữa mọi partition.
+Processing order is a scoped property. Kafka generally preserves order within a partition; a message key helps events for the same aggregate go to the same partition according to the partitioner. There is no global order across all partitions.
 
-RabbitMQ có thể duy trì thứ tự enqueue/delivery trong các điều kiện nhất định, nhưng nhiều consumer, redelivery, priority hoặc topology phức tạp có thể làm thứ tự quan sát ở phía ứng dụng khác đi. Không nên coi thứ tự message là bảo đảm nghiệp vụ nếu chưa xác định rõ broker và cấu hình.
+RabbitMQ can preserve enqueue/delivery order under certain conditions, but multiple consumers, redeliveries, priorities, or complex topologies can alter the order observed at the application side. Do not treat message ordering as a business guarantee without clearly verifying the broker and configuration.
 
-Nếu các event của cùng aggregate phải được xử lý tuần tự:
+If events for the same aggregate must be processed sequentially:
 
-1. Dùng aggregate ID làm key nếu broker hỗ trợ partition theo key.
-2. Giữ các event của aggregate trên cùng partition hoặc queue phù hợp.
-3. Tránh xử lý song song nhiều event cùng aggregate nếu nghiệp vụ không cho phép.
-4. Xử lý redelivery và event đến trễ.
-5. Dùng version hoặc sequence của aggregate để phát hiện event cũ hoặc thiếu thứ tự.
+1. Use the aggregate ID as the key if the broker supports key-based partitioning.
+2. Keep the aggregate's events on the same partition or appropriate queue.
+3. Avoid concurrent processing of multiple events for the same aggregate if business rules forbid it.
+4. Handle redeliveries and late-arriving events.
+5. Use an aggregate version or sequence number to detect stale or out-of-order events.
 
-Nếu nghiệp vụ không cần thứ tự toàn cục, đừng ép mọi message vào một partition hoặc một consumer đơn lẻ vì điều đó giới hạn throughput.
+If business logic does not require global ordering, do not force all messages into a single partition or a single consumer, as that limits throughput.
 
-## Backpressure và kiểm soát backlog
+## Backpressure and Backlog Control
 
-Broker giúp hấp thụ chênh lệch tốc độ trong giới hạn tài nguyên. Backpressure là cách hệ thống phản ứng khi consumer không theo kịp producer.
+Brokers absorb speed mismatches within resource limits. Backpressure is how the system reacts when consumers cannot keep up with producers.
 
-Các dấu hiệu cần theo dõi:
+Metrics and signals to monitor:
 
-- Queue depth hoặc số record chưa tiêu thụ.
-- Consumer lag theo partition hoặc subscription.
-- Tuổi của message cũ nhất.
-- Tốc độ publish so với tốc độ xử lý.
-- Số lần redelivery và dead-letter.
-- Dung lượng storage và tỷ lệ sử dụng quota.
+- Queue depth or number of unconsumed records.
+- Consumer lag by partition or subscription.
+- Age of the oldest message.
+- Publish rate versus processing rate.
+- Redelivery and dead-letter counts.
+- Storage usage and quota utilization.
 
-Khi backlog tăng, có thể tăng số consumer nếu broker và nghiệp vụ cho phép, tối ưu thời gian xử lý, tăng partition trong kế hoạch có kiểm soát hoặc giảm tốc độ producer. Tăng consumer không luôn giúp ích: với Kafka, số consumer hữu ích trong một group bị giới hạn bởi số partition; với queue broker, consumer quá nhiều có thể gây tranh chấp tài nguyên hoặc làm hệ thống downstream quá tải.
+When backlog grows, you can scale out consumers if the broker and business logic allow it, optimize processing time, increase partitions under a controlled plan, or throttle producer throughput. Adding consumers does not always help: in Kafka, useful consumers in a group are bounded by the partition count; in queue brokers, too many consumers can cause resource contention or overload downstream systems.
 
-Nếu consumer gọi database hoặc API có giới hạn tải, cần đặt concurrency, batch size và prefetch phù hợp. Broker chỉ chuyển áp lực sang hàng đợi; nó không loại bỏ giới hạn của hệ thống đích.
+If a consumer calls a database or API with load limits, configure concurrency, batch size, and prefetch appropriately. A broker only shifts pressure to a queue; it does not eliminate downstream system limits.
 
-## Serialization và hợp đồng message
+## Serialization and Message Contracts
 
-Message phải có định dạng mà consumer có thể đọc độc lập với mã nguồn producer. Không nên gửi object Java nội bộ với giả định mọi consumer dùng cùng classpath hoặc cùng phiên bản ứng dụng.
+Messages must use a format that consumers can read independently of the producer's source code. Avoid sending internal Java objects under the assumption that every consumer shares the same classpath or application version.
 
-Một hợp đồng message thường cần:
+A message contract typically needs:
 
-- Event type ổn định.
-- Schema hoặc phiên bản payload.
-- Event ID và thời điểm phát.
-- Aggregate ID hoặc correlation metadata nếu cần.
-- Content type và encoding.
-- Quy tắc tương thích khi thêm, đổi hoặc bỏ field.
+- A stable event type.
+- A schema or payload version.
+- An event ID and timestamp.
+- An aggregate ID or correlation metadata if needed.
+- Content type and encoding.
+- Compatibility rules when adding, renaming, or removing fields.
 
-Ưu tiên schema rõ ràng và serialization có kiểm soát. Nếu dùng JSON, hãy xác định cách biểu diễn ngày giờ, số thập phân, enum và trường nullable. Nếu dùng schema registry hoặc định dạng nhị phân, cần quy trình quản lý schema và tương thích consumer.
+Prefer explicit schemas and controlled serialization. When using JSON, define how dates/times, decimals, enums, and nullable fields are represented. When using a schema registry or binary formats, establish a process for managing schemas and consumer compatibility.
 
-Không đưa entity ORM, lazy proxy hoặc toàn bộ object graph vào payload. Event nên là hợp đồng dữ liệu có chủ đích, đủ cho consumer thực hiện công việc của mình và tránh phụ thuộc cấu trúc lưu trữ của producer.
+Do not place ORM entities, lazy proxies, or entire object graphs in the payload. An event should be an intentional data contract—sufficient for consumers to perform their work while avoiding coupling to the producer's storage model.
 
-## Bảo mật khi kết nối broker
+## Security When Connecting to a Broker
 
-Broker thường là điểm giao tiếp giữa nhiều ứng dụng và miền nghiệp vụ. Cấu hình bảo mật cần bao phủ cả kết nối lẫn quyền trên destination.
+A broker is often the communication hub across multiple applications and business domains. Security configuration must cover both connections and destination permissions.
 
-- Dùng TLS khi kết nối qua mạng không tin cậy hoặc theo chính sách hạ tầng.
-- Dùng thông tin xác thực từ secret management, không commit credential vào repository.
-- Cấp quyền publish và subscribe theo nguyên tắc tối thiểu.
-- Tách destination theo môi trường và giới hạn quyền giữa môi trường.
-- Tránh đưa dữ liệu nhạy cảm vào routing key, header hoặc log.
-- Có chính sách xoay vòng credential và thu hồi quyền khi ứng dụng ngừng sử dụng.
+- Use TLS when connecting over untrusted networks or per infrastructure policy.
+- Obtain credentials from secret management; never commit credentials to the repository.
+- Grant publish and subscribe permissions following the principle of least privilege.
+- Isolate destinations by environment and restrict cross-environment access.
+- Avoid putting sensitive data into routing keys, headers, or logs.
+- Maintain policies for credential rotation and revoking access when applications are retired.
 
-Nếu nhiều ứng dụng cùng dùng một broker, phân quyền theo topic, exchange, queue hoặc namespace giúp giảm nguy cơ một producer gửi nhầm luồng dữ liệu của hệ thống khác.
+When multiple applications share one broker, scoping permissions by topic, exchange, queue, or namespace reduces the risk of a producer accidentally writing to another system's data stream.
 
-## Kiểm thử broker và adapter
+## Testing Brokers and Adapters
 
-Kiểm thử nên chia theo trách nhiệm để dễ xác định lỗi:
+Testing should be divided by responsibility to make failures easy to diagnose:
 
-| Cấp kiểm thử | Nội dung |
+| Test level | Scope |
 |---|---|
-| Unit test publisher | Nghiệp vụ phát đúng event với payload mong đợi |
-| Unit test mapping | Target, routing key và metadata được tính đúng |
-| Test publication registry | Publication được ghi nhận, hoàn tất hoặc giữ lại theo kết quả listener |
-| Adapter integration test | Adapter gửi message đúng destination và serialization |
-| Broker integration test | Routing, partition, acknowledgement và redelivery hoạt động như cấu hình |
-| Consumer test | Consumer xử lý payload, duplicate và lỗi một cách an toàn |
-| Contract test | Producer và consumer tương thích với schema đã công bố |
+| Publisher unit test | Business logic publishes the expected event with expected payload |
+| Mapping unit test | Target, routing key, and metadata are computed accurately |
+| Publication registry test | Publications are recorded, completed, or retained according to listener outcome |
+| Adapter integration test | Adapter sends messages to the right destination with proper serialization |
+| Broker integration test | Routing, partitioning, acknowledgements, and redelivery behave as configured |
+| Consumer test | Consumer safely handles payloads, duplicates, and errors |
+| Contract test | Producer and consumer remain compatible with the published schema |
 
-Có thể dùng broker container hoặc môi trường test chuyên dụng để kiểm tra hành vi thực tế. Test chỉ mock producer không chứng minh message đã được broker nhận, route tới đúng queue hoặc có thể đọc lại sau restart.
+You can use broker containers or dedicated test environments to verify real behavior. Tests that only mock the producer do not prove that messages were accepted by the broker, routed to the right queue, or remain readable after a restart.
 
-Với test bất đồng bộ, chờ điều kiện hoàn tất bằng cơ chế có giới hạn thời gian thay vì sleep cố định. Dọn queue, topic hoặc consumer group test sau khi chạy để các lần test độc lập.
+For asynchronous tests, wait for completion conditions using bounded timeouts rather than fixed sleeps. Clean up test queues, topics, or consumer groups after execution so test runs stay independent.
 
-## Quan sát từ ứng dụng tới broker và consumer
+## Observability from Application to Broker and Consumer
 
-Cần nối được dấu vết từ lúc nghiệp vụ phát event đến lúc consumer xử lý. Các trường hữu ích gồm:
+It should be possible to trace from when business logic publishes an event to when a consumer processes it. Useful fields include:
 
-- Event ID và event type.
-- Target logic và destination vật lý.
-- Routing key hoặc message key ở dạng an toàn.
-- Correlation ID và trace ID.
-- Thời điểm publish, broker acknowledgement và consumer processing.
-- Publication còn pending, retry hoặc lỗi trong Event Publication Registry.
-- Queue depth, consumer lag, redelivery và dead-letter count ở broker.
+- Event ID and event type.
+- Logical target and physical destination.
+- Routing key or message key in a safe form.
+- Correlation ID and trace ID.
+- Publish timestamp, broker acknowledgement timestamp, and consumer processing timestamp.
+- Pending, retried, or failed publications in the Event Publication Registry.
+- Queue depth, consumer lag, redelivery count, and dead-letter count at the broker.
 
-Đặt tên metric theo hệ thống quan sát đang dùng và tránh tạo metric label có cardinality không giới hạn như event ID hoặc order ID. Những giá trị này phù hợp hơn trong log hoặc trace.
+Name metrics according to your observability platform conventions and avoid metric labels with unbounded cardinality such as event ID or order ID. Those values belong in logs or traces instead.
 
-Khi event không tới consumer, lần theo từng chặng: publisher có phát event không; registry có ghi nhận publication không; adapter có gửi thành công không; broker có nhận và route message không; consumer có subscription đúng không; consumer có acknowledge hoặc commit offset không.
+When an event fails to reach a consumer, trace stage by stage: did the publisher emit the event; did the registry record the publication; did the adapter send successfully; did the broker receive and route the message; is the consumer subscribed properly; did the consumer acknowledge or commit the offset.
 
-## Quy trình thiết kế tích hợp qua broker
+## Workflow for Designing Broker Integration
 
-Khi đưa một event của Spring Modulith ra hệ thống khác, hãy xác định:
+When externalizing a Spring Modulith event to another system, determine:
 
-1. Event có thực sự cần đi qua ranh giới tiến trình hay có thể xử lý nội bộ?
-2. Hệ thống consumer cần queue công việc hay cần một luồng sự kiện có thể đọc lại?
-3. Broker destination, target và routing key được đặt tên theo hợp đồng nào?
-4. Adapter nào phù hợp với broker và phiên bản Spring Modulith đang dùng?
-5. Event Publication Registry được cấu hình persistence và transaction ra sao?
-6. Delivery semantics, acknowledgement, retry và dead-letter được thiết kế thế nào?
-7. Consumer có idempotent và có xử lý thứ tự theo aggregate không?
-8. Schema, bảo mật, retention, quota và quan sát được quản lý ra sao?
+1. Does the event truly need to cross process boundaries, or can it be handled internally?
+2. Do consumers need a work queue or a replayable event stream?
+3. What naming contract governs broker destinations, targets, and routing keys?
+4. Which adapter suits the broker and the Spring Modulith version in use?
+5. How are Event Publication Registry persistence and transactions configured?
+6. How are delivery semantics, acknowledgements, retries, and dead-letters designed?
+7. Are consumers idempotent, and do they handle per-aggregate ordering?
+8. How are schemas, security, retention, quotas, and observability managed?
 
-Message broker tạo một ranh giới giao tiếp linh hoạt giữa các ứng dụng. Khi kết hợp hợp đồng event ổn định, adapter phù hợp, publication registry, chính sách giao nhận và consumer idempotent, hệ thống có thể mở rộng giao tiếp mà vẫn kiểm soát được lỗi, tải và vòng đời message.
+A message broker establishes a flexible communication boundary between applications. When combined with stable event contracts, an appropriate adapter, the publication registry, delivery policies, and idempotent consumers, a system can scale communication while maintaining control over errors, load, and message lifecycles.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Modulith Reference — Working with Application Events, phần Event Externalization: https://docs.spring.io/spring-modulith/reference/events.html
+- Spring Modulith Reference — Working with Application Events, Event Externalization section: https://docs.spring.io/spring-modulith/reference/events.html
 - Apache Kafka Documentation — Introduction: https://kafka.apache.org/documentation/
 - RabbitMQ Documentation — AMQP Concepts: https://www.rabbitmq.com/tutorials/amqp-concepts

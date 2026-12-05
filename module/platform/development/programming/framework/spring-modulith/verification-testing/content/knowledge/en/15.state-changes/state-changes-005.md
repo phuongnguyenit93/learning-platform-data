@@ -1,24 +1,24 @@
-# Timeout khi state không thay đổi trong kiểm thử Spring Modulith
+# Timeout When State Does Not Change in Spring Modulith Testing
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong ứng dụng Spring Modulith, một module có thể yêu cầu công việc tại module khác bằng application event. Ví dụ, module thanh toán phát `PaymentCaptured`, module đơn hàng tiếp nhận sự kiện và đổi trạng thái từ `AWAITING_PAYMENT` sang `PAID`. Khi listener chạy bất đồng bộ hoặc gắn với transaction, trạng thái tại thời điểm phát sự kiện chưa nhất thiết là trạng thái cuối cùng.
+In a Spring Modulith application, one module can request work in another module via application events. For example, the payment module publishes `PaymentCaptured`, and the order module receives the event and updates the status from `AWAITING_PAYMENT` to `PAID`. When the listener runs asynchronously or is bound to a transaction, the state at event publication time is not necessarily the final state.
 
-`Scenario` của Spring Modulith hỗ trợ kiểm thử hành vi này qua `andWaitForStateChange(...)`: đọc trạng thái lặp lại và dừng khi một điều kiện nghiệp vụ đúng. **Timeout** xảy ra khi điều kiện đó không được thỏa mãn trong giới hạn chờ. Đây là tín hiệu kiểm thử chưa quan sát được kết quả mong đợi, chứ tự nó **không xác định** nguyên nhân là listener hỏng, database chậm, hay cách đọc state sai.
+Spring Modulith's `Scenario` supports testing this behavior through `andWaitForStateChange(...)`: repeatedly reading state and stopping when a business condition becomes true. A **timeout** occurs when that condition is not satisfied within the wait limit. It signals that the test did not observe the expected outcome, yet by itself it **does not determine** whether the cause is a broken listener, a slow database, or an incorrect state reader.
 
-Bài học thuộc chương *State change* của `SPRING_MODULITH_VERIFICATION_TESTING`, nhằm rèn luyện kiểm chứng qua `@ApplicationModuleTest`, event, cơ sở dữ liệu và tích hợp; đồng thời kết hợp xác minh ranh giới module bằng `ApplicationModules` và quality gate trong CI.
+This lesson belongs to the *State change* chapter of `SPRING_MODULITH_VERIFICATION_TESTING`, practicing verification via `@ApplicationModuleTest`, events, the database, and integration, while combining module boundary verification using `ApplicationModules` and CI quality gates.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao state không thay đổi trong giới hạn chờ và cách timeout được quyết định.
-- Chọn điều kiện mong đợi rõ ràng, nguồn đọc state đáng tin cậy và thời gian chờ hữu hạn.
-- Phân biệt lỗi phát sự kiện, listener, transaction, dữ liệu và predicate qua bằng chứng.
-- Thiết kế bài kiểm thử tránh chờ cố định, tránh false positive và giảm flaky test trên CI.
-- Xử lý trường hợp trạng thái thất bại kết thúc sớm thay vì chỉ chờ đến timeout.
+- Explain why state fails to change within the wait limit and how timeouts are determined.
+- Choose clear expected conditions, reliable state read sources, and bounded wait durations.
+- Distinguish event-publishing, listener, transaction, data, and predicate faults using evidence.
+- Design tests that avoid fixed sleeps, avoid false positives, and reduce CI flakiness.
+- Handle terminal failure states that stop early instead of merely waiting until timeout.
 
-## 2. Timeout của state change thực sự có nghĩa gì?
+## 2. What Does a State-Change Timeout Actually Mean?
 
-Một kịch bản có ba thành phần liên tiếp: **kích hoạt hành vi**, **đọc trạng thái đang có**, rồi **đánh giá điều kiện đạt**.
+A scenario has three sequential parts: **triggering behavior**, **reading current state**, and **evaluating whether the target condition is met**.
 
 ```java
 scenario.publish(new PaymentCaptured(orderId, "TX-001"))
@@ -28,55 +28,55 @@ scenario.publish(new PaymentCaptured(orderId, "TX-001"))
         .andVerify(state -> assertThat(state).contains(OrderStatus.PAID));
 ```
 
-Ở ví dụ này:
+In this example:
 
-1. `publish(...)` tạo stimulus là một sự kiện nghiệp vụ.
-2. `Supplier` đọc giá trị `Optional<OrderStatus>` thông qua API truy vấn.
-3. `Predicate` chỉ trả `true` khi giá trị trong `Optional` là `PAID`.
-4. Nếu predicate chưa đúng và vẫn còn thời gian, cơ chế chờ tiếp tục quan sát.
-5. Nếu predicate đúng, `andVerify(...)` chạy với giá trị đã đạt. Nếu hết hạn trước đó, kịch bản thất bại vì timeout.
+1. `publish(...)` produces a stimulus via a domain event.
+2. `Supplier` reads the `Optional<OrderStatus>` value through a query API.
+3. `Predicate` returns `true` **only when** the value inside the `Optional` is `PAID`.
+4. If the predicate is not yet true and time remains, waiting continues observing.
+5. If the predicate is true, `andVerify(...)` runs with the achieved value. If time expires beforehand, the scenario fails with a timeout.
 
-Sơ đồ mô tả hai đường kết thúc:
+The diagram shows the two exit paths:
 
 ```mermaid
 flowchart TD
-    A["Scenario: publish / stimulate"] --> B["Listener hoặc service được kích hoạt"]
-    A --> C["Supplier đọc state hiện tại"]
+    A["Scenario: publish / stimulate"] --> B["Listener or service triggered"]
+    A --> C["Supplier reads current state"]
     B --> D[("Database / read model")]
     C --> D
-    D --> E{"Predicate đúng?"}
-    E -->|"Có"| F["andVerify và kết thúc"]
-    E -->|"Chưa, còn thời gian"| C
-    E -->|"Hết thời gian"| G["Timeout: test thất bại"]
+    D --> E{"Predicate true?"}
+    E -->|"Yes"| F["andVerify and finish"]
+    E -->|"Not yet, time left"| C
+    E -->|"Time expired"| G["Timeout: test fails"]
 ```
 
-Không phải mọi lần đọc đều nhất thiết giống nhau: state có thể chuyển từ `AWAITING_PAYMENT` sang `PROCESSING` rồi `PAID`. Predicate chỉ cần nhận ra đích phù hợp. Nếu state mãi giữ `AWAITING_PAYMENT`, hoặc chỉ đổi sang một trạng thái không được chấp nhận, phép chờ hết hạn.
+Not every read has to return the same value: state can move from `AWAITING_PAYMENT` to `PROCESSING` and then `PAID`. The predicate only needs to recognize the valid target. If state stays at `AWAITING_PAYMENT`, or only transitions to an unaccepted state, waiting expires.
 
-**Một timeout có ít nhất ba khả năng khác nhau:** hệ thống không tạo ra state mới; state đã được tạo nhưng supplier không nhìn thấy; hoặc state đã xuất hiện nhưng predicate không công nhận. Vì vậy, tăng timeout không phải bước xử lý mặc định.
+**A timeout has at least three distinct possibilities:** the system did not produce the new state; the state was produced but the supplier cannot see it; or the state appeared but the predicate does not recognize it. Therefore, increasing the timeout is not the default fix.
 
-### 2.1. Phân biệt ba loại timeout
+### 2.1. Distinguishing Three Types of Timeout
 
-| Timeout | Phạm vi | Ý nghĩa khi xảy ra |
+| Timeout | Scope | Meaning when triggered |
 | --- | --- | --- |
-| **State-change timeout** của `Scenario` | Chờ predicate trên state. | Không quan sát được điều kiện đích trong thời gian đã định. |
-| **Test-method timeout** của JUnit hoặc framework test | Giới hạn tổng thời gian chạy phương thức. | Toàn bộ test vượt ngân sách, có thể do setup, DB, deadlock hoặc chờ state. |
-| **Job timeout** của CI | Giới hạn toàn bộ job/pipeline. | Job bị dừng, chưa chắc đã nhận được báo cáo assertion cụ thể. |
+| **State-change timeout** of `Scenario` | Waiting on the state predicate. | The target condition was not observed within the configured time. |
+| **Test-method timeout** of JUnit or test framework | Limit on total method execution time. | The entire test exceeded its budget, possibly due to setup, DB, deadlock, or waiting for state. |
+| **Job timeout** of CI | Limit on the entire job/pipeline. | The job was terminated, likely without specific assertion failure reports. |
 
-Nên chọn ngân sách sao cho timeout của state change xảy ra **trước** giới hạn tổng của test và job CI. Điều này giúp thông báo lỗi phản ánh đúng điều kiện bị vi phạm, thay vì chỉ thấy job bị hủy. Không áp dụng một cấu hình thời gian giống nhau cho tất cả các tầng.
+Budget timeouts so that the state-change timeout fires **before** the overall test and CI job limits. This ensures failure messages reflect the exact violated condition rather than simply seeing a killed job. Do not apply an identical timeout value across all layers.
 
-## 3. Sai lầm phổ biến: assert quá sớm hoặc ngủ cố định
+## 3. Common Mistakes: Asserting Too Early or Fixed Sleeping
 
-Khi listener chạy bất đồng bộ, kiểm tra ngay sau lệnh publish tạo race condition:
+When a listener runs asynchronously, checking immediately after publish introduces a race condition:
 
 ```java
 eventPublisher.publishEvent(new PaymentCaptured(orderId, "TX-002"));
 
-// Có thể đọc trước khi listener kịp cập nhật và commit.
+// May read before the listener finishes updating and committing.
 assertThat(orderQueries.statusOf(orderId))
         .contains(OrderStatus.PAID);
 ```
 
-Bài test này có thể pass khi listener nhanh nhưng fail khi máy CI bận. Một cách sửa có vẻ tiện là:
+This test may pass when the listener is fast yet fail when the CI runner is busy. A seemingly convenient fix is:
 
 ```java
 eventPublisher.publishEvent(new PaymentCaptured(orderId, "TX-003"));
@@ -85,13 +85,13 @@ assertThat(orderQueries.statusOf(orderId))
         .contains(OrderStatus.PAID);
 ```
 
-Tuy nhiên, ngủ cố định 2 giây không giúp phân biệt việc listener hoàn thành trong 50 ms với việc đã lỗi hẳn. Nếu công việc mất hơn 2 giây, test vẫn fail; nếu đã hoàn thành từ sớm, test lãng phí thời gian.
+However, a fixed 2-second sleep cannot distinguish a listener that finished in 50 ms from one that completely failed. If the work takes more than 2 seconds, the test still fails; if it finished early, the test wastes time.
 
-Đối với hành vi bất đồng bộ, chờ có điều kiện cho phép hoàn tất ngay khi state đạt đích; đồng thời đặt một giới hạn để không chờ vô hạn. **Timeout là ranh giới phát hiện lỗi**, còn predicate là điều kiện thành công. Cả hai đều phải được thiết kế có chủ đích.
+For asynchronous behavior, conditional waiting allows finishing as soon as the target state is reached, while placing a bound so it does not wait forever. **Timeout is the fault-detection boundary**, while the predicate is the success condition. Both must be designed intentionally.
 
-## 4. Ví dụ tích hợp: chờ `PAID` với timeout rõ ràng
+## 4. Integration Example: Waiting for `PAID` with an Explicit Timeout
 
-Giả sử hệ thống có enum `OrderStatus`, sự kiện `PaymentCaptured` và API công khai `OrderQueries`. Các kiểu này thuộc ứng dụng minh họa, **không phải** thành phần Spring Modulith tự sinh. Khai báo `public` cần được đặt trong các file Java riêng trong dự án thực:
+Assume the system has an `OrderStatus` enum, a `PaymentCaptured` event, and a public `OrderQueries` API. These types belong to the illustrative application, **not** components auto-generated by Spring Modulith. `public` declarations should be placed in separate Java files in a real project:
 
 ```java
 import java.util.Optional;
@@ -101,16 +101,16 @@ public enum OrderStatus {
     AWAITING_PAYMENT, PROCESSING, PAID, PAYMENT_FAILED
 }
 
-// File Java khác:
+// Separate Java file:
 public record PaymentCaptured(UUID orderId, String transactionId) {}
 
-// File Java khác:
+// Separate Java file:
 public interface OrderQueries {
     Optional<OrderStatus> statusOf(UUID id);
 }
 ```
 
-Bài test dùng `Scenario`:
+Test using `Scenario`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -131,7 +131,7 @@ class OrderStateTimeoutTests {
 
     @Test
     void paymentEventuallyMarksOrderPaid(Scenario scenario) {
-        // Fixture do ứng dụng cung cấp; tạo dữ liệu rồi commit.
+        // Application-provided fixture; creates data and commits.
         UUID orderId = fixture.awaitingPaymentAndCommit();
 
         assertThat(orderQueries.statusOf(orderId))
@@ -149,85 +149,85 @@ class OrderStateTimeoutTests {
 }
 ```
 
-`OrderFixture`, `awaitingPaymentAndCommit()`, `PaymentCaptured` và `OrderQueries` là hợp đồng giả định cần triển khai ở ứng dụng. Ví dụ dùng `andWaitAtMost(Duration)` rồi `forStateChange(...)` để mô tả một kịch bản với giới hạn chờ tường minh. `5` giây chỉ là số minh họa, không phải timeout chuẩn bắt buộc.
+`OrderFixture`, `awaitingPaymentAndCommit()`, `PaymentCaptured`, and `OrderQueries` are hypothetical contracts to be implemented in the application. The example uses `andWaitAtMost(Duration)` followed by `forStateChange(...)` to express a scenario with an explicit wait limit. `5` seconds is only illustrative, not a mandatory standard timeout.
 
-**Lý do test đáng tin cậy hơn:**
+**Why this test is more reliable:**
 
-- Điểm xuất phát `AWAITING_PAYMENT` đã được lưu và kiểm chứng trước khi kích hoạt event.
-- Test theo dõi **đúng đơn hàng** qua `orderId`, tránh trùng kết quả với test khác.
-- Mỗi lần supplier được gọi đều truy vấn lại state; không giữ một entity Java cũ.
-- Predicate kiểm tra `PAID`, thay vì chỉ thấy `Optional` có giá trị.
-- `andVerify` chỉ chạy khi điều kiện chờ đã đạt, giúp assertion tập trung vào kết quả nghiệp vụ.
+- The starting point `AWAITING_PAYMENT` is persisted and verified before triggering the event.
+- The test tracks **the exact order** via `orderId`, avoiding collisions with other tests.
+- Every time the supplier is invoked, it re-queries state without holding a stale Java entity.
+- The predicate checks for `PAID`, rather than merely seeing a present `Optional`.
+- `andVerify` runs only once the wait condition is met, keeping assertions focused on the business result.
 
-Một `@ApplicationModuleTest` không mặc nhiên khởi động mọi module trong hệ thống. Để ví dụ thực sự chạy, cần đặt listener ở phạm vi module test hoặc cấu hình dependency/bootstrap phù hợp. Nếu handler cần module khác nhưng không được đưa vào context, timeout là kết quả dễ hiểu dù code production vẫn đúng.
+An `@ApplicationModuleTest` does not automatically start every module in the system. For the example to actually run, the listener must be inside the module test scope or configured via appropriate dependencies/bootstrap mode. If the handler requires another module that is not included in the context, a timeout is expected even when production code is correct.
 
-### 4.1. Timeout không phải lỗi assertion sau khi state đã đạt
+### 4.1. A Timeout Is Not a Post-Condition Assertion Failure
 
-Nếu predicate trả `false` suốt thời gian chờ, kịch bản timeout và không tiến tới callback xác minh. Nếu predicate trả `true` với state sai, callback có thể chạy sớm và **assertion thất bại**, đây là một lỗi khác.
+If the predicate returns `false` throughout the wait window, the scenario times out and never reaches the verification callback. If the predicate returns `true` for the wrong state, the callback can run prematurely and the **assertion fails**, which is a different kind of failure.
 
-Ví dụ điều kiện quá rộng:
+Example of an overly broad condition:
 
 ```java
 scenario.publish(new PaymentCaptured(orderId, "TX-005"))
         .andWaitForStateChange(
                 () -> orderQueries.statusOf(orderId),
-                state -> state.isPresent()) // Sai: đơn hàng tồn tại ngay từ đầu!
+                state -> state.isPresent()) // Wrong: order exists from the start!
         .andVerify(state -> assertThat(state).contains(OrderStatus.PAID));
 ```
 
-Bài test có thể thất bại **ngay**, không cần chờ đến timeout, vì `Optional.of(AWAITING_PAYMENT)` đã thỏa `isPresent()`. Vì vậy, trước khi tăng thời gian chờ, hãy kiểm tra predicate có diễn tả đúng đích nghiệp vụ hay không.
+This test can fail **immediately**, without even waiting until timeout, because `Optional.of(AWAITING_PAYMENT)` already satisfies `isPresent()`. Therefore, before increasing wait time, check whether the predicate expresses the exact domain goal.
 
-## 5. Các nhóm nguyên nhân khiến state không đổi
+## 5. Categories of Causes When State Does Not Change
 
-| Nhóm nguyên nhân | Dấu hiệu quan sát | Bằng chứng cần tìm |
+| Cause category | Observable symptom | Evidence to look for |
 | --- | --- | --- |
-| Event chưa được phát theo đường thực tế | Không có log publish hoặc correlation ID. | Kiểm tra hành vi kích hoạt, input và event type. |
-| Listener không có trong test context | Publish xong nhưng không thấy handler chạy. | Kiểm tra phạm vi `@ApplicationModuleTest`, bootstrap/dependencies và cấu hình bean. |
-| Listener lỗi hoặc bị từ chối xử lý | Có log lỗi, exception, validation failure. | Kiểm tra exception, retry, điều kiện lọc event và transaction rollback. |
-| Chưa commit transaction | Handler có gọi repository nhưng bên đọc không thấy dữ liệu. | Kiểm tra `@Transactional`, `AFTER_COMMIT`, propagation và thời điểm commit. |
-| Sai khóa truy vấn hoặc event | Record khác được cập nhật, test luôn đọc record cũ. | So sánh `orderId`/correlation ID từ event, handler và supplier. |
-| Nguồn đọc state bị stale | Database đã `PAID` nhưng supplier cứ trả `AWAITING_PAYMENT`. | Kiểm tra persistence context, cache, isolation level, read replica. |
-| Predicate không thể đúng | State chuyển sang đích khác hoặc điều kiện quá chặt. | Ghi lại state quan sát được và so với quy tắc chuyển trạng thái. |
-| Hạ tầng xử lý quá chậm | State cuối cùng vẫn xuất hiện nhưng quá hạn thường xuyên ở CI. | Đo độ trễ thực tế; xem tải DB, queue và thời điểm commit. |
+| Event not published via real path | No publish logs or correlation ID. | Check triggering action, inputs, and event type. |
+| Listener missing from test context | Publish finishes but handler never runs. | Check `@ApplicationModuleTest` scope, bootstrap/dependencies, and bean config. |
+| Listener throws or rejects handling | Error logs, exceptions, validation failures. | Check exceptions, retries, event filters, and transaction rollbacks. |
+| Transaction not committed | Handler calls repository, yet reader sees nothing. | Check `@Transactional`, `AFTER_COMMIT`, propagation, and commit timing. |
+| Wrong query key or event ID | Another record updates; test always reads old record. | Compare `orderId`/correlation ID across event, handler, and supplier. |
+| State read source is stale | Database is `PAID` yet supplier keeps returning `AWAITING_PAYMENT`. | Check persistence context, cache, isolation level, read replica. |
+| Predicate can never be true | State moves to another target or condition is too strict. | Log observed states and compare against state transition rules. |
+| Processing infrastructure too slow | Final state eventually appears, but frequently misses CI limit. | Measure actual latency; check DB load, queues, and commit timing. |
 
-Hai lỗi rất giống nhau qua bề ngoài là **không có update** và **có update nhưng đọc không thấy**. Không nên kết luận handler không chạy chỉ dựa trên một timeout.
+Two failures that look very similar on the surface are **no update occurred** and **update occurred but reads cannot see it**. Do not conclude a handler never ran based solely on a timeout.
 
-### 5.1. Event, listener và phạm vi module
+### 5.1. Events, Listeners, and Module Scope
 
-Trước hết kiểm tra sự kiện có thực sự đến được listener hay không. `Scenario.publish(...)` kích hoạt việc phát event trong ngữ cảnh test; không chứng minh listener ở module khác đã được nạp.
+First, check whether the event actually reaches the listener. `Scenario.publish(...)` triggers event publication inside the test context; it does not prove that a listener in another module was loaded.
 
-Trong một ứng dụng Modulith, mỗi module có ranh giới và các phụ thuộc khai báo. Nếu listener nằm ngoài module được bootstrap, phải mở rộng phạm vi test theo cấu hình Spring Modulith hoặc dùng một test tích hợp phù hợp. Đừng sửa bài test bằng cách inject repository `internal` từ module khác, vì như vậy có thể tạo phụ thuộc kiến trúc sai.
+In a Modulith application, each module has boundaries and declared dependencies. If the listener lives outside the bootstrapped module, expand the test scope via Spring Modulith configuration or use an appropriate integration test. Do not fix the test by injecting an `internal` repository from another module, as doing so can introduce invalid architectural dependencies.
 
-### 5.2. Listener bất đồng bộ và xử lý sau commit
+### 5.2. Asynchronous Listeners and Post-Commit Processing
 
-Trong Spring, listener có thể được chạy qua `@Async` hoặc `@TransactionalEventListener(phase = AFTER_COMMIT)`. Hai cơ chế có ý nghĩa khác nhau:
+In Spring, a listener can execute via `@Async` or `@TransactionalEventListener(phase = AFTER_COMMIT)`. The two mechanisms mean different things:
 
-- `@Async` có thể chuyển xử lý sang thread khác; lệnh publish không bảo đảm thread đó đã chạy xong.
-- `AFTER_COMMIT` gắn việc tiếp nhận event với pha commit của transaction chứa sự kiện. Nếu transaction không commit hoặc không có transaction thích hợp, handler có thể không chạy như mong đợi. Trường hợp không có transaction còn phụ thuộc cấu hình `fallbackExecution`.
-- Nếu listener thực hiện ghi sau commit của publisher, thao tác ghi cần transaction phù hợp cho phần xử lý đó, thay vì dựa trên một transaction đã hoàn tất.
+- `@Async` can move execution to another thread; the publish call does not guarantee that thread has finished.
+- `AFTER_COMMIT` binds event reception to the commit phase of the transaction containing the event. If the transaction does not commit or no suitable transaction exists, the handler may not execute as expected. Behavior without a transaction also depends on the `fallbackExecution` setting.
+- If the listener writes after the publisher commits, that write operation needs its own suitable transaction rather than relying on the publisher's already-completed transaction.
 
-Một ví dụ minh họa cho listener:
+An illustrative listener example:
 
 ```java
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-// Phương thức này nằm trong một bean Spring.
+// This method lives in a Spring bean.
 @Async
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 public void on(PaymentCaptured event) {
-    // Gọi một service có transaction ghi riêng, qua bean do Spring quản lý.
+    // Call a service with its own write transaction via a Spring-managed bean.
     orderApplicationService.markPaid(
             event.orderId(), event.transactionId());
 }
 ```
 
-Dự án cần bật cơ chế async tương ứng, bảo đảm event được phát trong giao dịch phù hợp, và xác định nơi commit dữ liệu. Nếu gặp timeout, kiểm tra các điều kiện này trước khi kết luận thời gian chờ quá ngắn.
+The project must enable the corresponding async support, ensure the event is published in a proper transaction, and define where data commits. When encountering a timeout, verify these conditions before concluding the wait limit is too short.
 
-### 5.3. Supplier đọc entity cũ
+### 5.3. Supplier Reading a Stale Entity
 
-Một ví dụ sai:
+An incorrect example:
 
 ```java
 Order cached = orderRepository.findById(orderId).orElseThrow();
@@ -236,9 +236,9 @@ scenario.publish(new PaymentCaptured(orderId, "TX-006"))
         .andWaitForStateChange(cached::isPaid, paid -> paid);
 ```
 
-`cached` được tải trước event. Khi handler ở thread/transaction khác commit, object Java này có thể vẫn giữ trạng thái cũ. Supplier được gọi nhiều lần nhưng chỉ hỏi đi hỏi lại **cùng một object**, khiến timeout xảy ra dù database đã đúng.
+`cached` was loaded before the event. When a handler in another thread/transaction commits, this Java object can still retain the old state. The supplier is called repeatedly yet keeps querying **the exact same object**, causing a timeout even though the database is already updated.
 
-Cách quan sát tốt hơn:
+A better way to observe:
 
 ```java
 scenario.publish(new PaymentCaptured(orderId, "TX-006"))
@@ -248,34 +248,34 @@ scenario.publish(new PaymentCaptured(orderId, "TX-006"))
         .andVerify(status -> assertThat(status).contains(OrderStatus.PAID));
 ```
 
-Ngay cả khi supplier gọi lại `repository.findById(...)`, JPA first-level cache trong persistence context kéo dài vẫn có thể trả entity đang được quản lý. Hãy tổ chức fixture đã commit, chọn query projection hoặc query service thấy trạng thái đã commit, đồng thời kiểm tra isolation và cache của môi trường test.
+Even when the supplier re-calls `repository.findById(...)`, JPA's first-level cache inside a long-lived persistence context can still return the managed entity. Structure committed fixtures, pick a query projection or query service that sees committed state, and verify isolation and caching in the test environment.
 
-### 5.4. Predicate đòi trạng thái không thể đạt
+### 5.4. Predicate Demanding an Unreachable State
 
-Giả sử `PaymentCaptured` chỉ chuyển `AWAITING_PAYMENT -> PAID`, nhưng test chờ `CANCELLED`. Timeout này là biểu hiện của **điều kiện sai**, không liên quan đến tốc độ handler.
+Suppose `PaymentCaptured` only transitions `AWAITING_PAYMENT -> PAID`, while the test waits for `CANCELLED`. This timeout indicates a **wrong condition**, unrelated to handler speed.
 
-Tương tự, chờ `completedCount == 100` là sai nếu hệ thống xử lý 101 item theo quy tắc “ít nhất 100”. Ngược lại, điều kiện `>= 100` là quá rộng khi nghiệp vụ yêu cầu **chính xác 100**. Predicate phải khớp invariant thực và các trạng thái terminal được cho phép.
+Similarly, waiting for `completedCount == 100` is wrong if the system processes 101 items under an "at least 100" rule. Conversely, `>= 100` is too broad when the domain requires **exactly 100**. The predicate must match the real invariant and permitted terminal states.
 
-## 6. Chọn timeout đúng: một ngân sách có căn cứ
+## 6. Choosing the Right Timeout: An Evidence-Based Budget
 
-Thời gian chờ nên đủ để hệ thống hoàn thành trong điều kiện bình thường, nhưng đủ ngắn để phát hiện lỗi trước khi lãng phí tài nguyên CI. Không có một ngưỡng 1, 5 hay 30 giây đúng cho mọi kịch bản.
+The wait duration should be long enough for the system to finish under normal conditions, yet short enough to detect failures before wasting CI resources. There is no universal 1-, 5-, or 30-second threshold that fits every scenario.
 
-Cân nhắc:
+Consider:
 
-1. **Độ trễ hợp lệ của nghiệp vụ:** công việc xử lý đồng bộ, background job hay read model cập nhật qua broker?
-2. **Hạ tầng test:** database nội bộ, Testcontainers, queue, độ trễ startup và executor.
-3. **Dữ liệu thực nghiệm:** phân phối độ trễ của các lần chạy ổn định trên CI, đặc biệt những lần chậm hợp lệ.
-4. **Ngân sách tổng của suite:** nhiều bài chờ 30 giây khi lỗi có thể kéo dài pipeline đáng kể.
-5. **Khả năng phân tích lỗi:** timeout phải được báo trước khi job CI bị hủy.
+1. **Legitimate domain latency:** synchronous work, background jobs, or read models updated via a broker?
+2. **Test infrastructure:** embedded database, Testcontainers, queues, startup and executor latency.
+3. **Empirical data:** latency distribution across stable CI runs, especially legitimate slower runs.
+4. **Total suite budget:** many tests waiting 30 seconds on failure can substantially lengthen the pipeline.
+5. **Debuggability:** the scenario timeout must trigger before the CI job is killed.
 
-| Chiến lược | Kết quả | Khuyến nghị |
+| Strategy | Outcome | Recommendation |
 | --- | --- | --- |
-| `Thread.sleep(5000)` rồi assert | Chờ đủ 5 giây kể cả khi state đạt sớm. | Tránh đối với state có thể poll. |
-| Timeout cực ngắn theo máy cá nhân | Dễ fail khi CI bị tải, scheduler thay đổi. | Tránh ngưỡng chưa được đo. |
-| Timeout rất dài để “test chắc pass” | Che lỗi thật, làm thời gian phản hồi chậm. | Chẩn đoán nguyên nhân trước khi tăng. |
-| Poll theo state với timeout dựa trên độ trễ hợp lệ | Kết thúc sớm khi đạt, báo lỗi khi hết hạn. | Phù hợp với `Scenario`. |
+| `Thread.sleep(5000)` then assert | Waits a full 5 seconds even when state arrives early. | Avoid for pollable state. |
+| Ultra-short timeout tuned to local laptop | Fails easily under CI load or scheduler shifts. | Avoid unmeasured thresholds. |
+| Very long timeout to "make tests pass" | Masks real bugs, slows down feedback. | Diagnose root cause before increasing. |
+| State polling with timeout based on valid latency | Exits early when reached; reports failure on expiry. | Fits `Scenario`. |
 
-Nếu muốn cấu hình ngưỡng cụ thể trong scenario, mẫu `andWaitAtMost(...)` kết hợp `forStateChange(...)` thể hiện rõ ý định:
+If you want to configure a specific threshold in a scenario, the `andWaitAtMost(...)` plus `forStateChange(...)` pattern states intent clearly:
 
 ```java
 import java.time.Duration;
@@ -288,13 +288,13 @@ scenario.publish(new PaymentCaptured(orderId, "TX-007"))
         .andVerify(state -> assertThat(state).contains(OrderStatus.PAID));
 ```
 
-Giá trị 8 giây chỉ minh họa một chính sách riêng của kịch bản. Khi timeout thật sự xảy ra, ưu tiên đo và sửa nguyên nhân thay vì cứ tăng từ 8 lên 15 rồi 30 giây.
+8 seconds merely illustrates a scenario-specific policy. When a real timeout happens, prioritize measuring and fixing the root cause rather than blindly bumping from 8 to 15 to 30 seconds.
 
-## 7. Nếu state kết thúc bằng lỗi: đừng chỉ chờ hết timeout
+## 7. If State Ends in Failure: Don't Just Wait Until Timeout
 
-Một nghiệp vụ có thể đi tới hai trạng thái terminal: `PAID` (thành công) và `PAYMENT_FAILED` (thất bại). Nếu test chỉ chờ `PAID`, nó sẽ timeout khi handler đã xử lý xong và xác định thanh toán thất bại. Khi đó kết quả chưa đủ thông tin để phân biệt **lỗi nghiệp vụ** với **listener không chạy**.
+A business flow may lead to two terminal states: `PAID` (success) and `PAYMENT_FAILED` (failure). If the test only waits for `PAID`, it will time out even after the handler finished and determined payment failed. That result does not clearly distinguish a **business failure** from a **listener that never ran**.
 
-Có thể dừng khi đã quan sát **bất kỳ trạng thái terminal nào**, sau đó dùng assertion yêu cầu kết quả mong muốn:
+You can stop once **any terminal state** is observed, then use the assertion to require the desired outcome:
 
 ```java
 scenario.publish(new PaymentCaptured(orderId, "TX-008"))
@@ -307,51 +307,51 @@ scenario.publish(new PaymentCaptured(orderId, "TX-008"))
                 assertThat(state).contains(OrderStatus.PAID));
 ```
 
-Nếu thấy `PAYMENT_FAILED`, phép chờ kết thúc nhưng assertion thất bại ngay, cho thông tin rõ hơn timeout. Chỉ áp dụng khi `PAYMENT_FAILED` thực sự là trạng thái kết thúc. Với cơ chế retry có thể phục hồi từ `PAYMENT_FAILED` thành `PAID`, điều kiện dừng này sẽ quá sớm.
+If `PAYMENT_FAILED` is seen, waiting stops and the assertion fails immediately, yielding much clearer feedback than a timeout. Apply this only when `PAYMENT_FAILED` is truly a terminal state. With a retry mechanism that can recover from `PAYMENT_FAILED` to `PAID`, this stopping condition would exit too early.
 
-**Không ném assertion trực tiếp trong predicate** để báo lỗi state trung gian. Predicate nên trả boolean trên state hiện tại; assertion hoặc kiểm tra kết quả terminal nên đặt trong `andVerify`.
+**Do not throw assertions directly inside the predicate** to flag intermediate states. The predicate should return a boolean on the current state; assertions or terminal outcome checks belong in `andVerify`.
 
-## 8. Quy trình chẩn đoán timeout theo bằng chứng
+## 8. Evidence-Based Timeout Diagnosis Workflow
 
-Khi một test không thấy state đổi, thực hiện theo thứ tự sau:
+When a test fails to see state change, inspect in this order:
 
-1. **Xác nhận dữ liệu đầu vào.** Record có ở trạng thái xuất phát không? Fixture đã commit? `orderId` có mới và riêng cho test này?
-2. **Xác nhận stimulus.** Đúng event class, đúng ID, đúng điều kiện kích hoạt? `publish`/`stimulate` có thực thi đường nghiệp vụ dự kiến?
-3. **Xác nhận listener.** Listener có trong test context, được Spring quản lý và không bị điều kiện lọc bỏ? Với `@Async`, executor đã bật chưa?
-4. **Xác nhận transaction.** Handler có lỗi, rollback hay chờ commit? Với `AFTER_COMMIT`, transaction gốc đã commit chưa?
-5. **Xác nhận database/state gốc.** Truy vấn trực tiếp trong công cụ chẩn đoán có thấy bản ghi đổi không? Có ghi đúng business ID không?
-6. **Xác nhận supplier.** Giá trị được poll có giống database đã commit không? Có cache, persistence context hoặc read replica gây trễ không?
-7. **Xác nhận predicate.** State quan sát được có thực sự không đạt hay điều kiện chờ bị định nghĩa sai/quá chặt?
-8. **Đánh giá thời gian.** Chỉ khi pipeline xử lý đúng nhưng trễ hợp lệ mới xem xét điều chỉnh timeout.
+1. **Verify input data.** Is the record in the starting state? Did the fixture commit? Is `orderId` fresh and unique to this test?
+2. **Verify the stimulus.** Right event class, right ID, right trigger conditions? Did `publish`/`stimulate` invoke the intended domain path?
+3. **Verify the listener.** Is the listener in the test context, Spring-managed, and not filtered out by conditions? For `@Async`, is the executor enabled?
+4. **Verify the transaction.** Did the handler throw, roll back, or stall before commit? For `AFTER_COMMIT`, did the originating transaction commit?
+5. **Verify the database/primary state.** Does a direct diagnostic query show the record updated? Was the right business ID written?
+6. **Verify the supplier.** Does the polled value match the committed database? Is a cache, persistence context, or read replica causing lag?
+7. **Verify the predicate.** Did the observed state actually fail to reach the goal, or is the wait condition wrong/too strict?
+8. **Evaluate timing.** Only when the pipeline behaves correctly yet experiences legitimate latency should you consider tuning the timeout.
 
-Có thể dùng bảng quyết định sau:
+You can use the following decision table:
 
-| Event/handler | Database | Supplier | Khả năng cao |
+| Event/handler | Database | Supplier | Most likely cause |
 | --- | --- | --- | --- |
-| Không thấy handler | Không đổi | Không đổi | Event chưa đến, context thiếu listener hoặc `AFTER_COMMIT` không kích hoạt. |
-| Handler báo lỗi/rollback | Không đổi | Không đổi | Xử lý nghiệp vụ/transaction thất bại. |
-| Handler hoàn tất | Đã đổi | Vẫn cũ | Lớp đọc state, cache, transaction isolation hoặc ID sai. |
-| Handler hoàn tất | Đã đổi | Đã thấy đích | Predicate quá chặt/sai kiểu; hoặc phép chờ theo một state khác. |
-| Handler chậm hợp lệ | Đổi sau timeout | Chậm nhận đích | Ngưỡng chờ quá thấp hoặc hạ tầng test thiếu ổn định. |
+| Handler not seen | Unchanged | Unchanged | Event did not arrive, context lacks listener, or `AFTER_COMMIT` did not fire. |
+| Handler errors/rolls back | Unchanged | Unchanged | Business processing or transaction failed. |
+| Handler completed | Updated | Still old | State reader layer, cache, transaction isolation, or wrong ID. |
+| Handler completed | Updated | Sees target | Predicate too strict/wrong type; or waiting on a different state. |
+| Handler legitimately slow | Updates after timeout | Sees target late | Wait threshold too low or unstable test infrastructure. |
 
-Khi ghi log, ưu tiên **correlation ID, thời điểm phát event, thời điểm handler commit, state cuối được supplier đọc và timeout được cấu hình**. Không cần ghi dữ liệu nhạy cảm của thanh toán. Chẩn đoán bằng log có định danh giúp tìm nguyên nhân nhanh hơn so với việc lặp chạy test cho đến khi pass.
+When logging, prioritize **correlation ID, event publish timestamp, handler commit timestamp, last state read by supplier, and configured timeout**. Avoid logging sensitive payment data. Identifier-linked diagnostic logging pinpoints root causes much faster than re-running tests hoping for a pass.
 
-### 8.1. Bẫy khi chạy song song
+### 8.1. Parallel Execution Pitfalls
 
-Hai test sử dụng cùng `orderId` hoặc cùng fixture tĩnh có thể tác động lẫn nhau. Một test có thể thấy dữ liệu của test khác rồi pass nhầm hoặc bị thay đổi state ngoài dự kiến. Hãy cấp ID mới cho mỗi kịch bản, cô lập dữ liệu, dọn dẹp sau test đúng với các transaction bất đồng bộ và không dựa vào rollback của test để tự động hoàn tác một commit trên thread khác.
+Two tests sharing the same `orderId` or static fixture can interfere with each other. One test might observe another test's data and falsely pass, or have its state unexpectedly altered. Assign a fresh ID per scenario, isolate data, clean up after tests properly for async transactions, and do not rely on test rollback to automatically undo commits made on other threads.
 
-## 9. Đặt timeout trong ranh giới kiến trúc Modulith
+## 9. Placing Timeouts Within Modulith Architectural Boundaries
 
-Một bài test chỉ đợi `PAID` chưa chứng minh phụ thuộc giữa module hợp lệ. Ví dụ, test có thể thấy state đổi trong khi code ứng dụng vẫn import repository thuộc package `internal` của module khác.
+A test waiting only for `PAID` does not prove inter-module dependencies are valid. For instance, a test can observe state changes while application code still imports a repository from another module's `internal` package.
 
-Để giữ ranh giới:
+To preserve boundaries:
 
-- Khi kiểm thử nội bộ module sở hữu state, có thể dùng repository phù hợp của chính module.
-- Khi kiểm thử từ module khác, ưu tiên public query API hoặc named interface được phép sử dụng; không truy cập repository nội bộ chỉ để tránh timeout.
-- Nếu listener ở module khác, kiểm tra bootstrap mode/dependencies của `@ApplicationModuleTest`; khi cần dùng kiểm thử tích hợp phạm vi rộng hơn.
-- Xác minh cấu trúc kiến trúc bên cạnh test hành vi.
+- When testing inside the module that owns the state, you may use an appropriate repository of that module.
+- When testing from another module, prefer a public query API or permitted named interface; never reach into an internal repository just to avoid a timeout.
+- If the listener resides in another module, review `@ApplicationModuleTest`'s bootstrap mode/dependencies; use broader-scoped integration tests when needed.
+- Verify architectural structure alongside behavioral tests.
 
-Ví dụ kiểm tra ranh giới:
+Example boundary check:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -366,56 +366,56 @@ class ApplicationModuleBoundariesTest {
 }
 ```
 
-`MySpringBootApplication` là application class minh họa. Tùy ứng dụng, có thể đặt `@ApplicationModule(allowedDependencies = ...)` và `@NamedInterface` để công bố/giới hạn các phụ thuộc được phép. Lỗi phụ thuộc sai và lỗi state change timeout là **hai loại lỗi khác nhau**, cần hai phép kiểm chứng bổ trợ nhau.
+`MySpringBootApplication` is an illustrative application class. Depending on the application, `@ApplicationModule(allowedDependencies = ...)` and `@NamedInterface` can declare/restrict permitted dependencies. Invalid dependencies and state-change timeouts are **two distinct classes of defects** requiring two complementary checks.
 
-## 10. Quality gate trong CI
+## 10. Quality Gate in CI
 
-Một quality gate hữu ích cần phản hồi rõ ràng khi trạng thái không tiến đến đích. Đề xuất chuỗi kiểm chứng:
+A useful quality gate provides clear feedback when state fails to reach its target. Suggested verification sequence:
 
-1. Chạy test `ApplicationModules.verify()` để bắt vi phạm phụ thuộc và truy cập nội bộ module.
-2. Chạy `@ApplicationModuleTest` với test event và state change, có dữ liệu đầu vào cô lập.
-3. Chuẩn bị hạ tầng test giống hợp đồng cần kiểm chứng: database, listener async, executor, broker/read model nếu có.
-4. Cấu hình timeout state change có căn cứ và bảo đảm test report được lưu khi fail.
-5. Để mã thoát thất bại của test chặn merge/quality gate; không bật retry vô điều kiện để che test flaky.
+1. Run `ApplicationModules.verify()` tests to catch dependency violations and internal module access.
+2. Run `@ApplicationModuleTest` with event and state-change tests using isolated input data.
+3. Provision test infrastructure matching the contract under test: database, async listeners, executors, broker/read models if applicable.
+4. Configure evidence-based state-change timeouts and ensure test reports are archived on failure.
+5. Let failing test exit codes block merges/quality gates; do not enable unconditional retries to hide flaky tests.
 
-Trong dự án Gradle đã cấu hình test trong task `test`, một lệnh ví dụ là:
+In a Gradle project with tests configured in the `test` task, an example command is:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu integration test dùng task/test suite riêng, CI phải chạy task đó nữa. Timeout hữu hạn, predicate đúng và log đủ ngữ cảnh giúp phân loại **hồi quy nghiệp vụ** so với **sự cố môi trường**. Không tăng giới hạn CI hàng loạt chỉ vì một bài test chập chờn.
+If integration tests use a separate task or test suite, CI must run that task too. Bounded timeouts, accurate predicates, and contextual logs help distinguish **business regressions** from **environment incidents**. Do not raise CI limits across the board just because of one flaky test.
 
-## 11. Bài thực hành và tình huống đánh giá
+## 11. Practice Exercises and Evaluation Scenarios
 
-**Bài A — tái hiện timeout:** tạo test phát `PaymentCaptured` nhưng cố ý tạm ngắt handler trong môi trường bài tập. Dùng `andWaitAtMost(Duration.ofSeconds(2))` và `forStateChange(...)` để quan sát thất bại có thời hạn. Bật lại handler và xác minh test hoàn tất khi state đạt `PAID`.
+**Exercise A — Reproduce a timeout:** create a test publishing `PaymentCaptured` while intentionally disabling the handler in the exercise environment. Use `andWaitAtMost(Duration.ofSeconds(2))` and `forStateChange(...)` to observe a bounded failure. Re-enable the handler and verify the test passes once state reaches `PAID`.
 
-**Bài B — supplier đọc sai ID:** tạo hai đơn hàng có ID riêng; event cập nhật đơn A nhưng supplier cố ý đọc đơn B. Xác nhận timeout là do **khóa quan sát sai**, rồi sửa về A và chạy lại.
+**Exercise B — Supplier reading the wrong ID:** create two orders with distinct IDs; the event updates order A, while the supplier intentionally reads order B. Confirm the timeout is caused by the **wrong observation key**, then fix it to A and re-run.
 
-**Bài C — trạng thái ở database và cache:** giữ entity trước event rồi dùng method reference làm supplier. So sánh kết quả với query service đọc trạng thái đã commit. Giải thích vì sao việc gọi supplier nhiều lần không có ích nếu chỉ đọc cùng object cũ.
+**Exercise C — Database state vs. cache:** retain an entity before the event and use a method reference as the supplier. Compare with a query service reading committed state. Explain why invoking the supplier repeatedly does not help if it keeps reading the same stale object.
 
-**Bài D — điều kiện chờ sai:** test mong `PAID` nhưng predicate lại là `isPresent()`; mô tả vì sao callback assertion fail ngay. Sau đó thay predicate để chờ đúng `PAID` và kiểm tra `PAYMENT_FAILED` như terminal state.
+**Exercise D — Wrong wait condition:** test expects `PAID`, yet the predicate is `isPresent()`; describe why the assertion callback fails immediately. Then update the predicate to wait properly for `PAID` and check `PAYMENT_FAILED` as a terminal state.
 
-**Bài E — timeout trên CI:** thu thập thời gian từ lúc phát sự kiện đến khi đọc thấy state mới ở nhiều lần chạy. Đề xuất ngân sách phù hợp dựa trên dữ liệu và kiểm tra giới hạn của JUnit/CI lớn hơn timeout scenario.
+**Exercise E — Timeouts in CI:** collect timings from event publication to observing the new state across multiple runs. Propose an appropriate budget from the data and verify that JUnit/CI limits exceed the scenario timeout.
 
-**Bài F — bảo vệ kiến trúc:** đặt test `ApplicationModules.of(...).verify()` cạnh test state change. Thử một dependency trái quy tắc giữa hai module trong nhánh thực hành, xác minh gate phát hiện rồi hoàn nguyên thay đổi.
+**Exercise F — Architecture protection:** place an `ApplicationModules.of(...).verify()` test alongside the state-change test. Try introducing a disallowed dependency between two modules on a practice branch, verify the gate catches it, then revert the change.
 
-Tiêu chí hoàn thành:
+Completion criteria:
 
-- Test diễn đạt rõ state ban đầu, state đích và thời hạn đạt đích.
-- Không dùng `Thread.sleep` để suy đoán thời điểm hoàn tất.
-- Supplier đọc state đã commit và predicate chỉ thành công ở điều kiện nghiệp vụ đúng.
-- Khi timeout, có thể chỉ ra đường điều tra event → listener → transaction → database → supplier → predicate.
-- CI phát hiện lỗi state change và vi phạm ranh giới module.
+- Tests explicitly define initial state, target state, and deadline to reach the target.
+- `Thread.sleep` is never used to guess completion timing.
+- The supplier reads committed state, and the predicate succeeds only on the right business condition.
+- On timeout, you can trace the investigation path: event → listener → transaction → database → supplier → predicate.
+- CI detects both state-change failures and module boundary violations.
 
-## 12. Ghi nhớ và tài liệu tham khảo
+## 12. Takeaways and References
 
-Timeout của `andWaitForStateChange(...)` có nghĩa là **trong thời gian cho phép, test chưa quan sát được điều kiện state mong đợi**. Để sửa đúng nguyên nhân, hãy kiểm tra cả đường tạo state, đường đọc state lẫn điều kiện chờ. Đặt thời gian chờ hữu hạn dựa trên hành vi hợp lệ; tách trạng thái terminal thất bại khỏi trường hợp không có tiến triển; và dùng phép kiểm chứng kiến trúc riêng để tránh phụ thuộc xuyên module sai.
+A timeout from `andWaitForStateChange(...)` means that **within the allowed window, the test has not yet observed the expected state condition**. To fix the real cause, inspect both the state-producing path, the state-reading path, and the wait condition. Set bounded timeouts based on valid behavior; separate terminal failure states from lack of progress; and use dedicated architectural verification to prevent invalid cross-module dependencies.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và state change.
-- [Spring Modulith Javadoc — Scenario.When](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): các bước chờ và cấu hình timeout trong scenario.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và phụ thuộc module.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và hành vi theo transaction.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async` và cơ chế executor.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and state changes.
+- [Spring Modulith Javadoc — Scenario.When](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): wait steps and scenario timeout configuration.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module dependencies.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and transaction behavior.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async` and executor mechanisms.

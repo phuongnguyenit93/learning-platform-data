@@ -1,12 +1,12 @@
-# Nhóm nhiều loại dependency khi phân tích
+# Grouping Multiple Dependency Types During Analysis
 
-Một module có thể phụ thuộc vào module khác theo nhiều cách. Có lúc nó inject một Spring bean để gọi nghiệp vụ; có lúc nó lắng nghe application event; có lúc nó tham chiếu entity do module khác sở hữu. Nếu chỉ nhìn một đồ thị gồm các mũi tên giữa module, ta biết module nào liên quan đến module nào nhưng chưa hiểu bản chất của từng quan hệ.
+A module can depend on another module in multiple ways. Sometimes it injects a Spring bean to call business logic; sometimes it listens to an application event; sometimes it references an entity owned by another module. Looking only at a graph of arrows between modules tells you which module relates to which, without revealing the nature of each relationship.
 
-Spring Modulith gắn loại cho dependency bằng `DependencyType`. Khi phân tích module model, ta có thể lọc nhiều loại dependency cùng lúc, lấy dependency trực tiếp hoặc bắc cầu, rồi nhóm các kết quả theo loại để tìm ra hình thái coupling của ứng dụng. Cách nhìn này giúp phân biệt lời gọi component, giao tiếp qua event và việc chia sẻ entity, thay vì xem tất cả quan hệ như một dạng phụ thuộc giống nhau.
+Spring Modulith assigns a type to dependencies using `DependencyType`. When analyzing the module model, you can filter multiple dependency types at once, retrieve direct or transitive dependencies, and group the results by type to uncover the application's coupling profile. This view distinguishes component calls, event-based communication, and entity sharing, instead of treating all relationships as the same kind of dependency.
 
-## 1. Vì sao cần nhóm dependency theo loại?
+## 1. Why Group Dependencies by Type?
 
-Giả sử ứng dụng bán hàng có các module `order`, `inventory`, `customer`, `shipping` và `reporting`. Một số quan hệ có thể là:
+Suppose a sales application has the modules `order`, `inventory`, `customer`, `shipping`, and `reporting`. Some relationships might be:
 
 ```text
 order ------ USES_COMPONENT ------> inventory
@@ -15,42 +15,42 @@ shipping --- EVENT_LISTENER ------> order
 reporting -- ENTITY --------------> order
 ```
 
-Mỗi quan hệ phản ánh một cách tích hợp khác nhau:
+Each relationship reflects a different integration style:
 
-- `order` gọi API tồn kho và khách hàng qua Spring bean.
-- `shipping` nhận event `OrderPlaced` do `order` công bố.
-- `reporting` tham chiếu entity thuộc module `order` để lập báo cáo.
+- `order` invokes inventory and customer APIs via Spring beans.
+- `shipping` receives the `OrderPlaced` event published by `order`.
+- `reporting` references an entity belonging to the `order` module to build reports.
 
-Nếu chỉ đếm số mũi tên, ta có thể kết luận cả ba cách đều là “một dependency”. Nhưng ý nghĩa kiến trúc rất khác nhau. Bean dependency thường tạo ràng buộc bootstrap và lời gọi trực tiếp. Event listener tạo quan hệ từ consumer đến event owner nhưng không yêu cầu event owner được bootstrap chỉ để chạy consumer. Entity dependency cho thấy mô hình dữ liệu của một module đang được module khác tham chiếu.
+If you only count arrows, you might conclude all three are simply “one dependency.” Yet their architectural implications differ greatly. Bean dependencies typically create bootstrap constraints and direct calls. Event listeners create a relationship from consumer to event owner without requiring the event owner to be bootstrapped just to run the consumer. Entity dependencies indicate that one module's data model is being referenced by another module.
 
-Nhóm dependency theo loại giúp trả lời các câu hỏi cụ thể:
+Grouping dependencies by type helps answer concrete questions:
 
-- Module nào có nhiều lời gọi component trực tiếp?
-- Module nào đang phát event cho nhiều consumer?
-- Module nào đang để lộ entity ra ngoài boundary?
-- Các dependency trực tiếp có khác nhiều so với dependency bắc cầu không?
-- Một module đang phụ thuộc vào nhiều module vì các lý do khác nhau hay chỉ vì một hợp đồng tích hợp chính?
+- Which module has many direct component calls?
+- Which module publishes events to many consumers?
+- Which module exposes entities outside its boundary?
+- Do direct dependencies differ significantly from transitive dependencies?
+- Does a module depend on multiple modules for different reasons, or through a single primary integration contract?
 
-## 2. Các giá trị của `DependencyType`
+## 2. Values of `DependencyType`
 
-Spring Modulith 2.2 cung cấp enum `org.springframework.modulith.core.DependencyType` với bốn giá trị:
+Spring Modulith 2.2 provides the enum `org.springframework.modulith.core.DependencyType` with four values:
 
-| Loại | Ý nghĩa | Dấu hiệu thường gặp |
+| Type | Meaning | Common Indicators |
 | --- | --- | --- |
-| `USES_COMPONENT` | Module nguồn phụ thuộc vào module đích qua component dependency; module đích cần được bootstrap để chạy module nguồn | Inject hoặc sử dụng Spring bean thuộc module khác |
-| `EVENT_LISTENER` | Module nguồn phụ thuộc vào module đích bằng cách khai báo listener cho event do module đích công bố | `@EventListener`, `@TransactionalEventListener`, `@ApplicationModuleListener` hoặc `ApplicationListener` |
-| `ENTITY` | Module nguồn tham chiếu entity thuộc module đích | Dùng JPA entity hoặc kiểu entity được module khác sở hữu |
-| `DEFAULT` | Giá trị phân loại mặc định; API không gán cho nó một semantics giao tiếp chuyên biệt như ba loại còn lại | Cần đọc source type, target type và code tạo ra quan hệ |
+| `USES_COMPONENT` | The source module depends on the target module via a component dependency; the target module must be bootstrapped to run the source module | Injecting or using a Spring bean belonging to another module |
+| `EVENT_LISTENER` | The source module depends on the target module by declaring a listener for an event published by the target module | `@EventListener`, `@TransactionalEventListener`, `@ApplicationModuleListener`, or `ApplicationListener` |
+| `ENTITY` | The source module references an entity belonging to the target module | Using a JPA entity or entity type owned by another module |
+| `DEFAULT` | Default classification value; the API does not assign it specialized communication semantics like the other three | Requires inspecting the source type, target type, and code creating the relationship |
 
-`DEFAULT` là một giá trị hợp lệ của enum, không phải tên một kiểu giao tiếp nghiệp vụ. API mô tả rõ ý nghĩa của `USES_COMPONENT`, `EVENT_LISTENER` và `ENTITY`, còn `DEFAULT` không có mô tả chuyên biệt tương tự. Khi gặp nó, hãy kiểm tra `sourceType`, `targetType` và code tạo ra quan hệ để hiểu dependency thực tế. Không nên tự suy ra rằng `DEFAULT` đồng nghĩa với bean injection hoặc event listener.
+`DEFAULT` is a valid enum value, not the name of a business communication style. The API clearly describes the semantics of `USES_COMPONENT`, `EVENT_LISTENER`, and `ENTITY`, whereas `DEFAULT` has no analogous specialized description. When encountering it, inspect `sourceType`, `targetType`, and the code creating the relationship to understand the actual dependency. Do not assume that `DEFAULT` means bean injection or an event listener.
 
-Các loại này mô tả dependency được phát hiện trong module model. Chúng không phải danh sách đầy đủ mọi hình thức giao tiếp có thể có trong hệ thống. Ví dụ, một chuỗi cấu hình được đọc qua `Environment.getProperty()` hoặc một HTTP call được dựng thủ công có thể không tạo ra dependency edge cùng loại như một Spring bean reference.
+These types describe dependencies detected in the module model. They are not an exhaustive list of every possible form of communication in the system. For example, a configuration string read via `Environment.getProperty()` or a manually constructed HTTP call might not produce a dependency edge of the same kind as a Spring bean reference.
 
-## 3. Phân biệt bản chất từng loại dependency
+## 3. Distinguishing the Nature of Each Dependency Type
 
-### `USES_COMPONENT`: gọi component của module khác
+### `USES_COMPONENT`: Calling Another Module's Component
 
-Giả sử `order` cần kiểm tra tồn kho bằng API do `inventory` cung cấp:
+Suppose `order` needs to check stock using an API provided by `inventory`:
 
 ```java
 package com.acme.shop.inventory;
@@ -78,11 +78,11 @@ class OrderService {
 }
 ```
 
-Quan hệ `order -> inventory` được phân loại là `USES_COMPONENT`. Module `order` cần component của `inventory` để thực hiện luồng nghiệp vụ. Khi phân tích loại này, hãy xem API có thực sự cần trả lời đồng bộ hay không, và liệu consumer có đang phụ thuộc vào quá nhiều component của module đích.
+The relationship `order -> inventory` is classified as `USES_COMPONENT`. The `order` module needs `inventory`'s component to carry out its business flow. When analyzing this type, check whether the API truly needs a synchronous response and whether the consumer depends on too many components of the target module.
 
-### `EVENT_LISTENER`: phản ứng với event do module khác công bố
+### `EVENT_LISTENER`: Reacting to Events Published by Another Module
 
-Module `order` phát `OrderPlaced`, còn `shipping` đăng ký listener:
+The `order` module emits `OrderPlaced`, and `shipping` registers a listener:
 
 ```java
 package com.acme.shop.shipping;
@@ -96,16 +96,16 @@ class ShippingOrderEvents {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Chuẩn bị shipment từ orderId.
+        // Prepare shipment from orderId.
     }
 }
 ```
 
-Quan hệ được ghi nhận theo hướng `shipping -> order` và có loại `EVENT_LISTENER`. Consumer phụ thuộc vào event contract của `order`; module phát event không cần biết danh sách consumer. Khi phân tích nhóm này, hãy xem event nào có nhiều consumer, payload nào đang trở thành hợp đồng quan trọng và listener nào cần xử lý sau commit hoặc bất đồng bộ.
+The relationship is recorded in the direction `shipping -> order` with type `EVENT_LISTENER`. The consumer depends on `order`'s event contract; the event-publishing module does not need to know the list of consumers. When analyzing this group, examine which events have many consumers, which payloads are becoming critical contracts, and which listeners need post-commit or asynchronous handling.
 
-### `ENTITY`: tham chiếu entity của module khác
+### `ENTITY`: Referencing Another Module's Entity
 
-Giả sử `reporting` dùng entity `OrderEntity` do module `order` sở hữu:
+Suppose `reporting` uses the `OrderEntity` entity owned by the `order` module:
 
 ```java
 package com.acme.shop.reporting.internal;
@@ -116,23 +116,23 @@ import org.springframework.stereotype.Repository;
 @Repository
 class OrderReportRepository {
 
-    // Truy vấn OrderEntity để lập báo cáo.
+    // Query OrderEntity to generate reports.
 }
 ```
 
-Quan hệ tham chiếu entity có thể được phân loại là `ENTITY`. Nó cho thấy module tiêu thụ biết mô hình lưu trữ hoặc entity type của module sở hữu dữ liệu. Đây thường là điểm cần xem xét kỹ: consumer có thật sự cần entity, hay chỉ cần một read model, API truy vấn hoặc event chứa dữ liệu đã công bố?
+An entity-referencing relationship can be classified as `ENTITY`. It indicates that the consuming module knows about the persistence model or entity type of the data-owning module. This is often a point to scrutinize: does the consumer really need the entity, or does it only need a read model, query API, or event containing published data?
 
-`ENTITY` không tự kết luận rằng thiết kế sai trong mọi trường hợp. Nó là tín hiệu để đánh giá ownership, coupling đến persistence model và khả năng thay đổi schema/domain model của module nguồn.
+`ENTITY` does not by itself conclude that the design is wrong in every case. It is a signal to evaluate ownership, coupling to the persistence model, and the source module's ability to evolve its schema/domain model.
 
-### `DEFAULT`: dependency cần đọc thêm ngữ cảnh
+### `DEFAULT`: Dependencies Requiring Further Context
 
-`DEFAULT` là loại mặc định trong enum. Tài liệu API mô tả chi tiết các loại chuyên biệt như component, event listener và entity; với `DEFAULT`, cần xem source/target type và đoạn code cụ thể để xác định bản chất quan hệ.
+`DEFAULT` is the default type in the enum. The API documentation details the specialized types such as component, event listener, and entity; for `DEFAULT`, you need to inspect the source/target types and specific code to determine the nature of the relationship.
 
-Khi thống kê, đừng gộp `DEFAULT` vào `USES_COMPONENT` chỉ vì cả hai đều là dependency giữa module. Hãy giữ nó thành một nhóm riêng để điều tra. Nếu nhóm `DEFAULT` tăng sau một đợt refactor, đó là lý do để xem lại các type được tham chiếu và cách framework phân loại chúng.
+When aggregating metrics, do not lump `DEFAULT` into `USES_COMPONENT` merely because both are inter-module dependencies. Keep it as a separate group for investigation. If the `DEFAULT` group grows after a refactoring, that is a reason to review the referenced types and how the framework classifies them.
 
-## 4. Lấy dependency trực tiếp của một module
+## 4. Retrieving Direct Dependencies of a Module
 
-Tạo module model và tìm module cần phân tích:
+Create the module model and find the module to analyze:
 
 ```java
 package com.acme.shop;
@@ -153,7 +153,7 @@ class DependencyAnalysis {
 }
 ```
 
-`getDirectDependencies(modules)` trả về các dependency trực tiếp của module `order`. Nếu truyền các giá trị `DependencyType` vào varargs, kết quả chỉ gồm những loại được yêu cầu:
+`getDirectDependencies(modules)` returns the direct dependencies of the `order` module. If you pass `DependencyType` values as varargs, the result contains only the requested types:
 
 ```java
 var operationalDependencies = order.getDirectDependencies(
@@ -163,13 +163,13 @@ var operationalDependencies = order.getDirectDependencies(
 );
 ```
 
-Trong ví dụ, nhóm phân tích chỉ lấy component dependency và event listener dependency. Có thể thêm `ENTITY` hoặc `DEFAULT` nếu cần xem toàn bộ kiểu quan hệ khác.
+In the example, the analysis team retrieves only component dependencies and event listener dependencies. You can add `ENTITY` or `DEFAULT` if you need to inspect all other relationship types.
 
-Nếu không truyền loại nào, API trả về các dependency trực tiếp mà module model ghi nhận. Đây là điểm bắt đầu tốt để xem module đang phụ thuộc trực tiếp vào những module nào.
+If no types are passed, the API returns all direct dependencies recorded by the module model. This is a good starting point to see which modules a module directly depends on.
 
-## 5. Nhóm dependency bằng `ApplicationModuleDependencies.stream()`
+## 5. Grouping Dependencies with `ApplicationModuleDependencies.stream()`
 
-`ApplicationModuleDependencies` là tập dependency đã được materialize của một module. Nó cung cấp `stream()` để duyệt từng dependency. Có thể dùng `Collectors.groupingBy()` để nhóm theo `getDependencyType()`. Tiếp tục trong cùng ngữ cảnh `inspect()` ở ví dụ trên, biến `dependencies` là kết quả từ `order.getDirectDependencies(modules)`:
+`ApplicationModuleDependencies` is the materialized set of dependencies of a module. It provides `stream()` to iterate over each dependency. You can use `Collectors.groupingBy()` to group by `getDependencyType()`. Continuing in the same `inspect()` context as the example above, the `dependencies` variable holds the result from `order.getDirectDependencies(modules)`:
 
 ```java
 import java.util.List;
@@ -187,7 +187,7 @@ Map<DependencyType, List<ApplicationModuleDependency>> grouped =
                 ));
 ```
 
-Kết quả là một map: mỗi key là một `DependencyType`, mỗi value là danh sách dependency cùng loại. Sau khi tạo `grouped`, có thể in các nhóm để xem chi tiết:
+The result is a map: each key is a `DependencyType`, and each value is the list of dependencies of that type. After building `grouped`, you can print the groups to inspect details:
 
 ```java
 grouped.forEach((type, entries) -> {
@@ -202,20 +202,20 @@ grouped.forEach((type, entries) -> {
 });
 ```
 
-Mỗi `ApplicationModuleDependency` cung cấp các thông tin quan trọng:
+Each `ApplicationModuleDependency` provides key details:
 
-- `getDependencyType()` — loại dependency.
-- `getSourceType()` — Java type tạo ra dependency ở phía module nguồn.
-- `getTargetType()` — Java type được tham chiếu ở phía module đích.
-- `getTargetModule()` — application module đích.
+- `getDependencyType()` — the dependency type.
+- `getSourceType()` — the Java type creating the dependency on the source module side.
+- `getTargetType()` — the Java type being referenced on the target module side.
+- `getTargetModule()` — the target application module.
 
-Nhờ các thông tin này, ta không chỉ biết module `order` phụ thuộc vào `inventory`, mà còn biết lớp nào trong `order` tạo ra quan hệ và type nào của `inventory` đang được sử dụng.
+With this information, you not only know that `order` depends on `inventory`, but also which class in `order` creates the relationship and which type in `inventory` is being used.
 
-Lưu ý: số phần tử trong một nhóm là số dependency record mà module model cung cấp, không nhất thiết bằng số cặp module nguồn/đích duy nhất. Nhiều type ở cùng module nguồn có thể tham chiếu nhiều type ở cùng module đích.
+Note: the number of items in a group is the count of dependency records provided by the module model, which is not necessarily equal to the number of unique source/target module pairs. Multiple types in the same source module can reference multiple types in the same target module.
 
-## 6. Lọc một loại hoặc nhiều loại dependency
+## 6. Filtering a Single Type or Multiple Types
 
-Nếu chỉ cần một loại, có thể dùng `withType()` trên `ApplicationModuleDependencies`:
+If you only need a single type, you can use `withType()` on `ApplicationModuleDependencies`:
 
 ```java
 var eventDependencies = dependencies.withType(
@@ -227,9 +227,9 @@ var entityDependencies = dependencies.withType(
 );
 ```
 
-`withType()` trả về một `ApplicationModuleDependencies` mới chỉ chứa loại được yêu cầu. Nó không thay đổi tập dependency ban đầu.
+`withType()` returns a new `ApplicationModuleDependencies` containing only the requested type. It does not mutate the original dependency collection.
 
-Nếu muốn lấy nhiều loại cùng lúc, truyền nhiều enum value vào API của `ApplicationModule`:
+If you want to retrieve multiple types at once, pass multiple enum values into the `ApplicationModule` API:
 
 ```java
 var collaborationDependencies = order.getDirectDependencies(
@@ -239,9 +239,9 @@ var collaborationDependencies = order.getDirectDependencies(
 );
 ```
 
-Đây là cách phù hợp khi câu hỏi phân tích tập trung vào hai kiểu cộng tác chính: gọi component và lắng nghe event.
+This is appropriate when the analysis focuses on the two main collaboration styles: calling components and listening to events.
 
-`DependencyType.allBut(…)` hữu ích khi muốn tạo tập loại được giữ lại bằng cách loại một số loại khỏi enum:
+`DependencyType.allBut(…)` is useful when you want to build the retained set of types by excluding certain values from the enum:
 
 ```java
 var typesToInspect = DependencyType.allBut(
@@ -255,13 +255,13 @@ var dependenciesWithoutEntity = dependencies.stream()
         .toList();
 ```
 
-Trong ví dụ, ta lấy mọi dependency record trừ loại `ENTITY`. Cách này hữu ích khi cần tạo báo cáo tùy biến hoặc khi danh sách loại cần loại trừ dễ diễn đạt hơn danh sách cần giữ lại.
+In the example, we retrieve every dependency record except `ENTITY`. This approach is useful when generating custom reports or when the list of types to exclude is easier to express than the list to keep.
 
-## 7. Phân biệt dependency trực tiếp và bắc cầu
+## 7. Distinguishing Direct and Transitive Dependencies
 
-Dependency trực tiếp cho biết module đang tham chiếu module nào trong code của chính nó. Dependency bắc cầu cho biết những module có thể được tiếp cận qua các module trung gian.
+Direct dependencies show which modules a module references in its own code. Transitive dependencies show which modules are reachable through intermediate modules.
 
-Giả sử:
+Suppose:
 
 ```text
 order ------> inventory ------> catalog
@@ -269,21 +269,21 @@ order ------> inventory ------> catalog
   +---------> customer
 ```
 
-`order` có dependency trực tiếp đến `inventory` và `customer`. `catalog` là dependency bắc cầu thông qua `inventory`, nếu `order` không tham chiếu trực tiếp type của `catalog`.
+`order` has direct dependencies on `inventory` and `customer`. `catalog` is a transitive dependency via `inventory`, assuming `order` does not directly reference types from `catalog`.
 
-Lấy dependency trực tiếp:
+Retrieve direct dependencies:
 
 ```java
 var direct = order.getDirectDependencies(modules);
 ```
 
-Lấy tất cả dependency, bao gồm bắc cầu:
+Retrieve all dependencies, including transitive ones:
 
 ```java
 var all = order.getAllDependencies(modules);
 ```
 
-Hoặc dùng `getDependencies()` khi muốn chỉ định độ sâu và loại dependency cùng lúc:
+Or use `getDependencies()` when you want to specify both dependency depth and dependency types at the same time:
 
 ```java
 import org.springframework.modulith.core.DependencyDepth;
@@ -302,13 +302,13 @@ var allEventAndComponentDependencies = order.getDependencies(
 );
 ```
 
-`DependencyDepth.IMMEDIATE` giới hạn ở quan hệ trực tiếp; `DependencyDepth.ALL` mở rộng đến các quan hệ bắc cầu; `DependencyDepth.NONE` biểu thị không lấy dependency ở độ sâu nào. Khi phân tích coupling của một module, hãy bắt đầu bằng dependency trực tiếp. Dùng độ sâu `ALL` khi cần xem phạm vi ảnh hưởng gián tiếp hoặc các module có thể xuất hiện trong bootstrap.
+`DependencyDepth.IMMEDIATE` restricts to direct relationships; `DependencyDepth.ALL` expands to transitive relationships; `DependencyDepth.NONE` indicates retrieving no dependencies at any depth. When analyzing a module's coupling, start with direct dependencies. Use depth `ALL` when you need to see indirect blast radius or modules that may appear during bootstrap.
 
-Đừng coi dependency bắc cầu là quyền sử dụng API trực tiếp. Nếu `order` cần gọi API của `catalog`, dependency trực tiếp đó phải được thể hiện trong code và allowlist tương ứng; việc `inventory` phụ thuộc `catalog` không tự cấp quyền cho `order`.
+Do not treat a transitive dependency as permission to use an API directly. If `order` needs to call `catalog`'s API, that direct dependency must be expressed in code and the corresponding allowlist; the fact that `inventory` depends on `catalog` does not automatically grant permission to `order`.
 
-## 8. Tổng hợp dependency theo loại trên toàn ứng dụng
+## 8. Aggregating Dependencies by Type Across the Whole Application
 
-Có thể duyệt tất cả module và gom dependency trực tiếp thành các nhóm toàn cục:
+You can iterate over all modules and aggregate direct dependencies into global groups:
 
 ```java
 import java.util.Map;
@@ -331,29 +331,29 @@ countsByType.forEach((type, count) ->
         System.out.printf("%s: %d dependency records%n", type, count));
 ```
 
-Báo cáo này cho thấy số dependency record của từng loại trong toàn bộ module model. Nếu muốn so sánh riêng từng module, hãy nhóm theo module nguồn trước, sau đó nhóm tiếp theo `DependencyType`. Với báo cáo quản trị, nên giữ cả tên module nguồn, module đích, source type và target type để người đọc có thể lần về code.
+This report shows the number of dependency records of each type across the entire module model. If you want to compare individual modules, group by source module first, and then group by `DependencyType`. For governance reports, retain the source module name, target module name, source type, and target type so readers can trace back to the code.
 
-Số lượng chỉ là tín hiệu ban đầu. Một module có ít dependency nhưng phụ thuộc vào một entity trung tâm có thể rủi ro hơn module có nhiều event listener độc lập. Hãy đọc cả loại quan hệ, hướng dependency, ownership và mức độ ổn định của hợp đồng.
+Counts are only an initial signal. A module with few dependencies that relies on a central entity may be riskier than a module with many independent event listeners. Read the relationship type, dependency direction, ownership, and contract stability together.
 
-## 9. Đọc kết quả nhóm để tìm vấn đề kiến trúc
+## 9. Interpreting Grouped Results to Spot Architectural Issues
 
-Sau khi nhóm, hãy diễn giải theo mục tiêu của từng loại:
+After grouping, interpret the findings according to the intent of each type:
 
-| Nhóm nổi bật | Câu hỏi phân tích | Hướng xem xét |
+| Prominent Group | Analysis Question | Direction to Review |
 | --- | --- | --- |
-| Nhiều `USES_COMPONENT` | Module có gọi quá nhiều component của module khác không? Các lời gọi có cần đồng bộ không? | Thu hẹp API, gom thao tác qua facade nghiệp vụ hoặc chuyển phản ứng phụ sang event nếu phù hợp |
-| Nhiều `EVENT_LISTENER` | Module đang tiêu thụ những sự kiện nào? Có event nào được nhiều consumer dùng chung? | Rà soát event contract, ý nghĩa nghiệp vụ, transaction phase và idempotency của listener |
-| Nhiều `ENTITY` | Module có đang truy cập entity hoặc persistence model của module khác không? | Đưa truy vấn qua API/read model hoặc công bố dữ liệu cần thiết bằng hợp đồng phù hợp |
-| Nhiều `DEFAULT` | Những dependency này được tạo ra từ type nào và code nào? | Kiểm tra từng source/target type để hiểu bản chất quan hệ trước khi đưa ra kết luận |
-| Dependency bắc cầu tăng mạnh | Một module có đang phụ thuộc vào chuỗi module trung gian dài không? | Kiểm tra dependency trực tiếp, tránh dùng API gián tiếp và giảm chuỗi coupling |
+| Many `USES_COMPONENT` | Is the module calling too many components of other modules? Do those calls need to be synchronous? | Narrow the API, consolidate operations behind a business facade, or move side effects to events if appropriate |
+| Many `EVENT_LISTENER` | Which events is the module consuming? Are any events shared by many consumers? | Review event contracts, business semantics, transaction phases, and listener idempotency |
+| Many `ENTITY` | Is the module accessing entities or persistence models owned by other modules? | Route queries through an API/read model or publish needed data via an appropriate contract |
+| Many `DEFAULT` | Which types and code are creating these dependencies? | Inspect each source/target type to understand the nature of the relationship before drawing conclusions |
+| Sharp rise in transitive dependencies | Is a module depending on a long chain of intermediate modules? | Inspect direct dependencies, avoid indirect API usage, and shorten coupling chains |
 
-Không có ngưỡng số lượng chung cho mọi ứng dụng. Một dependency có thể hợp lý nếu nó thể hiện hợp đồng ổn định và đúng ownership. Mục tiêu là phát hiện quan hệ khó giải thích, phụ thuộc vào implementation hoặc vượt khỏi ranh giới module đã thống nhất.
+There is no universal numeric threshold for every application. A dependency can be completely reasonable if it represents a stable contract with clear ownership. The goal is to uncover relationships that are hard to explain, depend on implementations, or cross agreed-upon module boundaries.
 
-## 10. Kết hợp nhóm dependency với `allowedDependencies` và verification
+## 10. Combining Dependency Grouping with `allowedDependencies` and Verification
 
-`DependencyType` mô tả loại quan hệ thực tế; `allowedDependencies` mô tả module hoặc Named Interface mà module được phép sử dụng. Hai khái niệm này bổ sung cho nhau.
+`DependencyType` describes the actual type of relationship; `allowedDependencies` describes the modules or Named Interfaces a module is permitted to use. These two concepts complement each other.
 
-Ví dụ, `order` chỉ được phép phụ thuộc vào `inventory` và `customer`:
+For example, `order` is only permitted to depend on `inventory` and `customer`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -362,9 +362,9 @@ Ví dụ, `order` chỉ được phép phụ thuộc vào `inventory` và `custo
 package com.acme.shop.order;
 ```
 
-Sau khi phân nhóm dependency, nhóm có thể xem loại quan hệ nào tạo ra mỗi dependency được phép. Nếu `order` có `ENTITY` đến `customer`, dù module nằm trong allowlist, vẫn cần xem xét liệu nó có đang chia sẻ entity ngoài ý muốn hay không.
+After grouping dependencies, the team can inspect which relationship type creates each allowed dependency. If `order` has an `ENTITY` dependency to `customer`, even though the module is in the allowlist, it is still worth reviewing whether entities are being shared unintentionally.
 
-Chạy kiểm tra kiến trúc:
+Run the architecture check:
 
 ```java
 package com.acme.shop;
@@ -381,30 +381,30 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc kiến trúc như dependency cycle, truy cập package nội bộ và dependency ngoài allowlist. Nó không tự quyết định một nhóm `ENTITY` hoặc `USES_COMPONENT` có phải thiết kế tốt về mặt nghiệp vụ hay không. Phần diễn giải kết quả và quyết định refactor vẫn thuộc về nhóm phát triển.
+`verify()` enforces architectural rules such as no dependency cycles, no internal package access, and no dependencies outside the allowlist. It does not automatically decide whether a group of `ENTITY` or `USES_COMPONENT` dependencies represents good business design. Interpreting the results and deciding to refactor still belong to the development team.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate Understanding |
 | --- | --- |
-| Mọi dependency giữa hai module đều giống nhau. | `DependencyType` phân biệt component, event listener, entity và loại mặc định. |
-| `EVENT_LISTENER` có nghĩa module phát event phụ thuộc consumer. | Hướng dependency đi từ module listener đến module sở hữu event. |
-| `ENTITY` chỉ là một dạng `USES_COMPONENT`. | Nó chỉ ra module đang tham chiếu entity của module khác, thường liên quan đến coupling dữ liệu. |
-| `DEFAULT` là một kiểu giao tiếp cụ thể như REST hoặc messaging. | Đây là loại mặc định; cần đọc source/target type để hiểu quan hệ thực tế. |
-| `withType()` nhận nhiều loại cùng lúc. | `withType()` lọc một loại; các API của `ApplicationModule` nhận nhiều `DependencyType` qua varargs. |
-| `getAllDependencies()` chỉ trả dependency trực tiếp. | API này bao gồm cả dependency bắc cầu; dùng `getDirectDependencies()` khi chỉ cần cạnh trực tiếp. |
-| Đếm dependency record là đếm số module phụ thuộc duy nhất. | Một cặp module có thể có nhiều dependency record do nhiều type tham chiếu. |
-| Dependency có trong allowlist nghĩa là thiết kế đã tốt. | Allowlist chỉ cho phép quan hệ; nó không đánh giá ownership hoặc mức coupling có hợp lý không. |
+| Every dependency between two modules is the same. | `DependencyType` distinguishes component, event listener, entity, and default types. |
+| `EVENT_LISTENER` means the event-publishing module depends on the consumer. | The dependency direction goes from the listener module to the module owning the event. |
+| `ENTITY` is just a form of `USES_COMPONENT`. | It indicates that the module references another module's entity, typically indicating data coupling. |
+| `DEFAULT` is a specific communication style like REST or messaging. | It is the default type; you must read the source/target types to understand the actual relationship. |
+| `withType()` accepts multiple types at once. | `withType()` filters a single type; `ApplicationModule` APIs accept multiple `DependencyType` values via varargs. |
+| `getAllDependencies()` returns only direct dependencies. | This API includes transitive dependencies as well; use `getDirectDependencies()` when only direct edges are needed. |
+| Counting dependency records is counting unique dependent modules. | A pair of modules can have multiple dependency records due to multiple referenced types. |
+| A dependency being in the allowlist means the design is already good. | The allowlist only permits the relationship; it does not evaluate whether ownership or coupling level is reasonable. |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Spring Modulith phân loại quan hệ giữa application module bằng `DependencyType`: `USES_COMPONENT`, `EVENT_LISTENER`, `ENTITY` và `DEFAULT`. Các loại này giúp nhận ra module đang gọi component, lắng nghe event, tham chiếu entity hay có một dependency cần được xem xét thêm.
+Spring Modulith classifies relationships between application modules using `DependencyType`: `USES_COMPONENT`, `EVENT_LISTENER`, `ENTITY`, and `DEFAULT`. These types help identify whether a module is calling a component, listening to an event, referencing an entity, or has a dependency that needs closer inspection.
 
-Để phân tích, lấy module bằng `ApplicationModules.getModuleByName()`, truy vấn dependency trực tiếp hoặc bắc cầu qua `getDirectDependencies()`, `getAllDependencies()` hay `getDependencies()`, rồi nhóm các record bằng `ApplicationModuleDependencies.stream()` và `Collectors.groupingBy(ApplicationModuleDependency::getDependencyType)`. Dùng `withType()` khi cần một nhóm đơn lẻ, và truyền nhiều enum value vào varargs khi muốn lọc nhiều loại cùng lúc.
+To analyze them, retrieve a module with `ApplicationModules.getModuleByName()`, query direct or transitive dependencies via `getDirectDependencies()`, `getAllDependencies()`, or `getDependencies()`, and then group the records using `ApplicationModuleDependencies.stream()` and `Collectors.groupingBy(ApplicationModuleDependency::getDependencyType)`. Use `withType()` when you need a single group, and pass multiple enum values into varargs when filtering multiple types at once.
 
-Khi đọc kết quả, luôn xem source type, target type, target module và hướng dependency. Kết hợp số lượng với loại quan hệ, độ sâu và ownership để nhận ra coupling đáng chú ý. Cuối cùng, dùng `allowedDependencies` và `ApplicationModules.verify()` để giữ dependency trong giới hạn kiến trúc, nhưng vẫn cần đánh giá thiết kế nghiệp vụ bằng ngữ cảnh thực tế.
+When reading the results, always inspect the source type, target type, target module, and dependency direction. Combine counts with relationship type, depth, and ownership to spot notable coupling. Finally, use `allowedDependencies` and `ApplicationModules.verify()` to keep dependencies within architectural boundaries, while still evaluating the business design in real-world context.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith API — `DependencyType`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html)
 - [Spring Modulith API — `ApplicationModule`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)

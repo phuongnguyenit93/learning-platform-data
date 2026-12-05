@@ -1,34 +1,34 @@
-# Xây dựng chỉ mục, chờ sẵn sàng và triển khai thay đổi có kiểm soát trong Spring Data Couchbase
+# Building Indexes, Waiting for Readiness, and Controlled Change Rollout in Spring Data Couchbase
 
-Một thay đổi tưởng như đơn giản — thêm chỉ mục cho truy vấn danh sách đơn hàng — có thể gây sự cố nếu ứng dụng bắt đầu sử dụng truy vấn mới **trước khi index được xây dựng xong**. Một câu lệnh `CREATE INDEX` được Query Service chấp nhận không có nghĩa toàn bộ dữ liệu đã được đưa vào chỉ mục, index đã sẵn sàng trong bộ tối ưu, hay truy vấn Spring Data Couchbase sẽ tự chọn index đó.
+A seemingly simple change—adding an index for an order list query—can cause an outage if the application starts issuing the new query **before the index finishes building**. A `CREATE INDEX` statement accepted by the Query Service does not mean all data has been indexed, the index is ready in the optimizer, or Spring Data Couchbase queries will automatically pick it.
 
-Trong môi trường production, cần xem quản lý chỉ mục như **một thay đổi hạ tầng dữ liệu có vòng đời riêng**: chuẩn bị DDL, kiểm tra quyền và tài nguyên, tạo/build index, chờ trạng thái có thể phục vụ, kiểm tra `EXPLAIN`, triển khai hoặc bật đường đọc mới, giám sát tải, rồi mới gỡ index cũ khi thật sự an toàn. Đặc biệt, hãy tránh để nhiều instance ứng dụng cùng quản lý DDL khi khởi động nếu tổ chức đã có pipeline triển khai tập trung.
+In production, index management should be treated as **a data infrastructure change with its own lifecycle**: prepare DDL, verify permissions and resources, create/build the index, wait for a servable state, verify `EXPLAIN`, deploy or enable the new read path, monitor load, and only then drop the old index when truly safe. In particular, avoid letting multiple application instances manage DDL at startup if your organization has a centralized deployment pipeline.
 
-Bài thuộc chương **Chỉ mục** của module **SPRING_DATA_COUCHBASE**. Các ví dụ nối kết SQL++, document mapping, repository, `CouchbaseTemplate`, bucket/scope/collection, chỉ mục ghép và bao phủ, TTL, CAS, giao dịch, tính nhất quán và API reactive. Mục tiêu là giúp người học hiểu **cả cơ chế kỹ thuật lẫn trình tự vận hành** để thay đổi chỉ mục mà không làm gián đoạn API.
+This lesson belongs to the **Indexes** chapter of the **SPRING_DATA_COUCHBASE** module. Examples connect SQL++, document mapping, repositories, `CouchbaseTemplate`, buckets/scopes/collections, composite and covering indexes, TTL, CAS, transactions, consistency, and reactive APIs. The goal is to help learners master **both the technical mechanics and operational sequencing** to evolve indexes without disrupting APIs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt trạng thái **đã yêu cầu tạo**, **đã tạo định nghĩa**, **đang build**, **`online`** và **đang được optimizer dùng hiệu quả**.
-2. Tạo secondary index theo keyspace chính xác, dùng `WITH {"defer_build": true}` và `BUILD INDEX` khi cần tách giai đoạn khai báo khỏi giai đoạn xây dựng.
-3. Thiết kế bước chờ sẵn sàng dựa trên `system:indexes` với **deadline, kiểm tra lỗi và xác minh định nghĩa**, thay vì đợi một số giây cố định.
-4. Lập kế hoạch **expand → verify → switch → observe → contract** để thay index cũ hoặc chuẩn bị cho truy vấn mới.
-5. Đối chiếu index mới với SQL++ thực của Spring Data repository/`@Query`/`CouchbaseTemplate`, `EXPLAIN` và Query Profile.
-6. Nhận biết giới hạn của `autoIndexCreation()`, quyền triển khai, scan consistency và các tình huống rollback.
+1. Distinguish the states **creation requested**, **definition created**, **building**, **`online`**, and **effectively used by the optimizer**.
+2. Create secondary indexes on the exact keyspace, using `WITH {"defer_build": true}` and `BUILD INDEX` when separating declaration from building.
+3. Design a readiness check over `system:indexes` with a **deadline, error handling, and definition verification**, rather than sleeping a fixed number of seconds.
+4. Plan **expand → verify → switch → observe → contract** rollouts to replace old indexes or prepare for new queries.
+5. Verify new indexes against actual SQL++ from Spring Data repositories/`@Query`/`CouchbaseTemplate`, `EXPLAIN`, and Query Profile.
+6. Recognize the limits of `autoIndexCreation()`, deployment privileges, scan consistency, and rollback scenarios.
 
-## 2. Bối cảnh thực tế: endpoint mới cần index mới
+## 2. Real-World Context: A New Endpoint Needs a New Index
 
-Giả sử ứng dụng thương mại điện tử sử dụng:
+Suppose an e-commerce application uses:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 | --- | --- |
 | Bucket | `commerce` |
 | Scope | `sales` |
 | Collection | `orders` |
 | Document ID | `order::1042` |
 
-Một document:
+A document:
 
 ```json
 {
@@ -43,9 +43,9 @@ Một document:
 }
 ```
 
-Trong ví dụ, `_class` là discriminator do tầng mapping có thể sử dụng; giá trị thực phụ thuộc cấu hình `@TypeAlias` hoặc tên Java class. `createdAt` được biểu diễn bằng chuỗi ISO-8601 UTC thống nhất. Nếu dự án lưu `Instant` dưới dạng khác, phải đối chiếu với JSON thực khi thiết kế index.
+In this example, `_class` is a discriminator that the mapping layer may use; actual values depend on `@TypeAlias` configuration or Java class name. `createdAt` is represented as a consistent UTC ISO-8601 string. If your project stores `Instant` differently, verify against the real JSON when designing indexes.
 
-Endpoint mới cần trả **20 đơn mới nhất của một tenant theo trạng thái**:
+The new endpoint needs to return **the 20 newest orders for a tenant by status**:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -57,14 +57,14 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Index cũ chỉ có `tenantId`:
+The old index only has `tenantId`:
 
 ```sql
 CREATE INDEX ix_orders_tenant_v1
 ON `commerce`.`sales`.`orders`(`tenantId`);
 ```
 
-Nó có thể hỗ trợ lọc tenant nhưng còn phải xét `status` và sắp xếp theo `createdAt`. Khi tenant có hàng trăm nghìn đơn, Query Service có thể quét nhiều entry và phải `Fetch`/`Order`. Nhóm muốn triển khai index `v2`:
+It assists tenant filtering, yet still has to evaluate `status` and sort by `createdAt`. When a tenant has hundreds of thousands of orders, the Query Service may scan many entries and incur `Fetch`/`Order`. The team wants to roll out index `v2`:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created_v2
@@ -75,52 +75,52 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Đề xuất này hợp lý về mặt mẫu truy vấn: hai điều kiện bằng nằm ở đầu, thứ tự thời gian ở sau. **Nó vẫn chỉ là ứng viên** cho đến khi được build, kiểm tra plan và đo đạc. Nếu repository trả toàn bộ `SalesOrder`, có thể vẫn xuất hiện `Fetch` để đọc thêm các thuộc tính không nằm trong index.
+This proposal fits the query pattern: two equality conditions first, timestamp ordering next. **It remains only a candidate** until built, plan-checked, and benchmarked. If the repository returns full `SalesOrder` entities, `Fetch` may still occur to read attributes absent from the index.
 
-## 3. Một index đi qua những trạng thái nào?
+## 3. Which States Does an Index Transition Through?
 
-Hãy tách khái niệm về vòng đời:
+Separate the lifecycle stages clearly:
 
-| Giai đoạn | Ý nghĩa | Việc cần làm |
+| Stage | Meaning | Action Needed |
 | --- | --- | --- |
-| **Đề xuất** | Có thiết kế DDL và lý do nghiệp vụ | Review khóa, điều kiện, keyspace, chi phí |
-| **Đã gửi DDL** | Yêu cầu `CREATE INDEX` đã được phát | Kiểm tra lỗi trả về, không coi là đã online |
-| **Đã có định nghĩa** | Metadata index tồn tại | Đối chiếu tên, `index_key` và `condition` |
-| **Deferred/building** | Index được hoãn build hoặc đang xây dữ liệu | `BUILD INDEX` nếu deferred; theo dõi tiến trình |
-| **Online** | Index ở trạng thái có thể phục vụ truy vấn | Kiểm tra `system:indexes` trên đúng keyspace |
-| **Được optimizer chọn** | `EXPLAIN` cho thấy Query Service sử dụng index | Đối chiếu với SQL++ thực của endpoint |
-| **Hiệu quả và ổn định** | Đo dưới workload đạt SLA, chi phí chấp nhận được | Giám sát latency, scan, write load |
+| **Proposed** | DDL design and business rationale exist | Review keys, conditions, keyspace, cost |
+| **DDL submitted** | `CREATE INDEX` request has been issued | Check returned errors; do not treat as online |
+| **Definition exists** | Index metadata exists | Verify name, `index_key`, and `condition` |
+| **Deferred/building** | Build deferred or index data currently building | Run `BUILD INDEX` if deferred; monitor progress |
+| **Online** | Index is in a state capable of serving queries | Check `system:indexes` on the right keyspace |
+| **Selected by optimizer** | `EXPLAIN` shows the Query Service uses the index | Compare against the endpoint's real SQL++ |
+| **Effective and stable** | Meets SLA under workload at acceptable cost | Monitor latency, scans, write load |
 
-`online` là điều kiện quan trọng để một index được xem là sẵn sàng cho query, nhưng **không bảo đảm Query Service sẽ chọn index đó**, và cũng không thay thế cấu hình scan consistency nếu cần đọc dữ liệu vừa ghi.
+`online` is a critical prerequisite for an index to be considered ready for queries, yet it **does not guarantee the Query Service will select it**, nor does it replace scan consistency configuration when recently written data must be read.
 
-### 3.1. Sơ đồ vòng đời thay đổi
+### 3.1. Change Lifecycle Diagram
 
 ```mermaid
 flowchart TD
-    A["Thiết kế v2, xác định truy vấn phụ thuộc"] --> B["Tạo định nghĩa index"]
-    B --> C{"Có defer_build?"}
-    C -->|"Có"| D["Trạng thái deferred"]
+    A["Design v2, identify dependent queries"] --> B["Create index definition"]
+    B --> C{"defer_build enabled?"}
+    C -->|"Yes"| D["State: deferred"]
     D --> E["BUILD INDEX"]
-    C -->|"Không"| F["Index build theo cơ chế mặc định"]
-    E --> G["Theo dõi trạng thái"]
+    C -->|"No"| F["Index builds via default mechanism"]
+    E --> G["Monitor state"]
     F --> G
-    G --> H{"Index online và định nghĩa đúng?"}
-    H -->|"Chưa: theo dõi / xử lý lỗi"| G
-    H -->|"Đúng"| I["EXPLAIN + kiểm thử trên dữ liệu thật"]
-    I --> J{"Đạt tiêu chí?"}
-    J -->|"Không"| K["Điều chỉnh query / index"]
-    J -->|"Có"| L["Canary / bật tính năng mới"]
-    L --> M["Giám sát"]
-    M --> N["Thu hồi v1 khi không còn phụ thuộc"]
+    G --> H{"Index online and definition correct?"}
+    H -->|"Not yet: monitor / handle errors"| G
+    H -->|"Yes"| I["EXPLAIN + test on real data"]
+    I --> J{"Meets criteria?"}
+    J -->|"No"| K["Adjust query / index"]
+    J -->|"Yes"| L["Canary / enable new feature"]
+    L --> M["Monitor"]
+    M --> N["Retire v1 when no dependencies remain"]
 ```
 
-Sơ đồ mô tả quyết định, không yêu cầu lặp chờ vô hạn: bước theo dõi phải có **thời hạn và xử lý tình huống lỗi**.
+The diagram describes decision points, not an infinite wait loop: the monitoring step must have a **timeout and error-handling path**.
 
-## 4. Tạo secondary index trên đúng scope và collection
+## 4. Creating Secondary Indexes on the Exact Scope and Collection
 
-### 4.1. Ghi rõ keyspace trong DDL
+### 4.1. Specify the Keyspace Explicitly in DDL
 
-Một câu `CREATE INDEX` trên collection đích:
+A `CREATE INDEX` statement on the target collection:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created_v2
@@ -129,13 +129,13 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Một collection `commerce.archive.orders` là **keyspace khác**, dù tên collection cũng là `orders`. Index của `sales.orders` không tự lập chỉ mục document ở `archive.orders`. Trong migration, dùng đường dẫn ba phần `bucket.scope.collection` để tránh nhầm query context.
+Collection `commerce.archive.orders` is a **different keyspace**, even though its collection name is also `orders`. An index on `sales.orders` does not automatically index documents in `archive.orders`. In migrations, use the three-part path `bucket.scope.collection` to avoid query context mistakes.
 
-Với query tìm document theo ID `order::1042`, `repository.findById(id)` thường dùng KV; không cần GSI cho thao tác đó. Index đang tạo phục vụ SQL++ khi tìm theo thuộc tính hoặc sắp xếp trên nhiều document.
+For looking up a document by ID `order::1042`, `repository.findById(id)` usually uses KV; no GSI is needed for that operation. The index being created serves SQL++ queries filtering by properties or sorting across many documents.
 
-### 4.2. Xác nhận index cũ và tránh tạo trùng mù quáng
+### 4.2. Verify Existing Indexes and Avoid Blind Duplicates
 
-Trước khi tạo, tra catalog:
+Before creating, inspect the catalog:
 
 ```sql
 SELECT name, state, index_key, condition,
@@ -146,26 +146,26 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "orders";
 ```
 
-Kiểm tra index cùng chức năng đã tồn tại chưa và có query đang dùng hay không. Nếu định dùng `CREATE INDEX IF NOT EXISTS` trong phiên bản hỗ trợ, hãy nhớ: **“tồn tại” không đồng nghĩa “đúng định nghĩa mới”**. Một index mang đúng tên nhưng thứ tự khóa hoặc predicate khác vẫn có thể không đáp ứng yêu cầu. Migration phải kiểm tra `index_key`, `condition` và trạng thái thực, thay vì bỏ qua mọi khác biệt.
+Check whether an equivalent index already exists and whether queries are using it. If you plan to use `CREATE INDEX IF NOT EXISTS` in a supporting version, remember: **"exists" does not mean "matches the new definition."** An existing index with the same name but different key order or predicate may still fail requirements. Migrations must check `index_key`, `condition`, and actual state rather than ignoring differences.
 
-### 4.3. Vì sao không nên dùng primary index làm đường dự phòng chung?
+### 4.3. Why Shouldn't You Use a Primary Index as a General Fallback?
 
-Primary index có thể cho phép một số SQL++ query chạy mà thiếu secondary index chuyên biệt, nhưng việc quét primary index thường không đáp ứng hiệu năng khi dữ liệu lớn. Nếu endpoint mới phụ thuộc v2, không nên âm thầm bật tính năng khi v2 chưa sẵn sàng chỉ vì trên môi trường test query vẫn chạy được nhờ primary index.
+A primary index may allow some SQL++ queries lacking dedicated secondary indexes to execute, yet primary index scans typically fail performance requirements on large datasets. If a new endpoint depends on `v2`, never silently turn on the feature while `v2` is unready just because the query still runs via a primary index in test.
 
-Chỉ tiêu thành công phải là **truy vấn chạy trên index thích hợp, đáp ứng latency và không gây tải quá mức**, không chỉ “SQL++ trả được kết quả”.
+The success criterion must be **queries running on the right index, meeting latency SLAs without excessive load**, not merely "SQL++ returned results."
 
-## 5. `defer_build`: tách khai báo index khỏi giai đoạn build
+## 5. `defer_build`: Separating Index Declaration from Building
 
-### 5.1. Mục đích
+### 5.1. Purpose
 
-Trong SQL++ của Couchbase, tùy phiên bản/cấu hình được hỗ trợ, tùy chọn `WITH {"defer_build": true}` giúp tạo **định nghĩa index** mà chưa bắt đầu quá trình xây dữ liệu. Điều này hữu ích khi muốn:
+In Couchbase SQL++, depending on supported versions/configs, the `WITH {"defer_build": true}` option creates the **index definition** without starting data building right away. This is useful when you want to:
 
-- Chuẩn bị nhiều index rồi chủ động chọn thời điểm build.
-- Gom các yêu cầu build theo keyspace nếu bản Couchbase hỗ trợ thực thi `BUILD INDEX` cho nhiều tên.
-- Tránh khởi động một công việc build lớn đúng thời điểm deployment code nhạy cảm.
-- Tách bước review/đăng ký DDL khỏi bước cấp tài nguyên để xây index.
+- Prepare multiple indexes and choose when to build them.
+- Batch build requests per keyspace if your Couchbase version supports `BUILD INDEX` with multiple index names.
+- Avoid starting a heavy build job right during sensitive code deployment moments.
+- Separate DDL review/registration from allocating resources to build indexes.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created_v2
@@ -175,11 +175,11 @@ ON `commerce`.`sales`.`orders`(
 WITH {"defer_build": true};
 ```
 
-Sau câu này, hãy xác nhận metadata của index. **Nếu index ở trạng thái deferred thì nó chưa phải index sẵn sàng cho endpoint mới**.
+After this statement, check the index metadata. **If an index is in the deferred state, it is not yet ready for the new endpoint.**
 
-### 5.2. Kích hoạt build theo tên index
+### 5.2. Triggering Builds by Index Name
 
-Khi đã quyết định thời điểm build:
+Once you decide when to build:
 
 ```sql
 BUILD INDEX ON `commerce`.`sales`.`orders`(
@@ -187,9 +187,9 @@ BUILD INDEX ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Đây là ví dụ build một index đã được tạo theo chế độ deferred. Với nhiều index deferred cùng collection, cú pháp `BUILD INDEX` có thể nhận danh sách tên; cần kiểm tra phiên bản và cân nhắc tải trước khi build theo nhóm.
+This builds an index created in deferred mode. With multiple deferred indexes on the same collection, `BUILD INDEX` syntax can accept a list of names; verify version support and cluster load before grouping builds.
 
-Ví dụ hai index phục vụ hai endpoint khác nhau:
+Example with two indexes serving two different endpoints:
 
 ```sql
 CREATE INDEX ix_orders_by_customer_v2
@@ -204,30 +204,30 @@ ON `commerce`.`sales`.`orders`(
 )
 WITH {"defer_build": true};
 
--- Kích hoạt xây dựng khi khung tài nguyên cho phép.
+-- Trigger build when resource window permits.
 BUILD INDEX ON `commerce`.`sales`.`orders`(
     `ix_orders_by_customer_v2`,
     `ix_orders_by_status_v2`
 );
 ```
 
-Không cần lúc nào cũng dùng `defer_build`. Với một index nhỏ, thời điểm phù hợp và pipeline có giám sát, tạo/build theo cơ chế mặc định có thể đơn giản hơn. Điều quan trọng là **pipeline biết phải chờ index sẵn sàng trước khi đổi đường đọc**.
+You do not always need `defer_build`. For a small index at a quiet time in a monitored pipeline, immediate default creation/build can be simpler. What matters is that **the pipeline knows to wait for index readiness before switching read paths**.
 
-### 5.3. Các đánh đổi khi build
+### 5.3. Build Trade-offs
 
-Build index tiêu thụ CPU, bộ nhớ, I/O và tài nguyên Index Service. Trên collection lớn, thời gian và mức ảnh hưởng phụ thuộc:
+Building an index consumes CPU, memory, I/O, and Index Service resources. On large collections, duration and impact depend on:
 
-- Số lượng document thực, số trường/biểu thức được lập chỉ mục và độ lớn entry.
-- Tần suất insert/update/delete trong lúc build.
-- Số index cùng xây và cách phân phối Index Service.
-- Tài nguyên hiện có, topology, replica/partition nếu được cấu hình và hỗ trợ.
-- Workload Query Service/KV đang phục vụ cùng lúc.
+- Actual document count, number of indexed fields/expressions, and entry size.
+- Insert/update/delete rate during the build.
+- Number of concurrent builds and Index Service distribution.
+- Available resources, topology, and replicas/partitioning if configured and supported.
+- Concurrent Query Service/KV workload.
 
-Không có một khoảng thời gian build cố định đúng cho mọi cụm. Hãy **đo và theo dõi trạng thái**, không dùng công thức “đợi 30 giây” như một bảo đảm.
+There is no fixed build time valid for every cluster. **Measure and monitor state**, rather than treating "sleep 30 seconds" as a guarantee.
 
-## 6. Chờ index sẵn sàng bằng trạng thái, không bằng thời gian đoán
+## 6. Waiting for Readiness by State, Not by Guessing Time
 
-### 6.1. Đọc trạng thái của index đích
+### 6.1. Reading the Target Index State
 
 ```sql
 SELECT name, state, index_key, condition,
@@ -239,59 +239,59 @@ WHERE bucket_id = "commerce"
   AND name = "ix_orders_tenant_status_created_v2";
 ```
 
-Các trạng thái có thể thấy tùy phiên bản/triển khai gồm:
+Possible states depending on version/deployment include:
 
-| Trạng thái ví dụ | Diễn giải vận hành |
+| Example State | Operational Interpretation |
 | --- | --- |
-| Không có dòng | Có thể DDL chưa chạy, sai keyspace, lỗi tạo hoặc tài khoản không thấy metadata |
-| `deferred` | Định nghĩa đã được hoãn build; cần kích hoạt `BUILD INDEX` nếu đó là kế hoạch |
-| `building` hoặc trạng thái trung gian tương đương | Quá trình xây dựng đang diễn ra; chưa mở tính năng phụ thuộc |
-| `online` | Index có thể được Query Service xét để dùng; tiếp tục xác minh định nghĩa và `EXPLAIN` |
-| Trạng thái lỗi/không hợp lệ khác | Kiểm tra log, quyền, cấu hình, tài nguyên và phiên bản; không giả định tự phục hồi |
+| No row returned | DDL may not have run, wrong keyspace, creation error, or account cannot see metadata |
+| `deferred` | Definition created with build deferred; trigger `BUILD INDEX` if planned |
+| `building` or equivalent intermediate state | Build in progress; do not enable dependent features yet |
+| `online` | Index can be considered by the Query Service; proceed to verify definition and `EXPLAIN` |
+| Other error/invalid state | Check logs, permissions, configuration, resources, and version; do not assume self-recovery |
 
-Tên chính xác của trạng thái khác nhau theo phiên bản Couchbase. Quy tắc kiểm soát rollout vẫn giống nhau: **chỉ coi đạt điều kiện readiness khi catalog trả đúng index, đúng keyspace, đúng định nghĩa và trạng thái khả dụng**.
+Exact state names vary across Couchbase versions. The rollout gate rule stays identical: **consider readiness met only when the catalog returns the exact index, exact keyspace, exact definition, and a usable state**.
 
-### 6.2. Thuật toán readiness có deadline
+### 6.2. Readiness Algorithm with a Deadline
 
-Một chương trình migration hoặc deployment check có thể dùng thuật toán:
+A migration or deployment check script can use this algorithm:
 
 ```text
-DEADLINE = thời hạn cấu hình theo chính sách triển khai
+DEADLINE = configured timeout per deployment policy
 
-1. Truy vấn system:indexes cho tên + bucket/scope/collection đích.
-2. Nếu không có dòng:
-   - Phân biệt lỗi DDL, sai keyspace, quyền và metadata chưa khả dụng.
-   - Retry có giới hạn nếu lỗi được phân loại là tạm thời.
-3. Nếu có dòng:
-   - So khớp thứ tự index_key, condition và tên index.
-   - Nếu định nghĩa khác mong đợi: DỪNG, báo drift.
-   - Nếu state = online: PASS readiness.
-   - Nếu state = deferred: chỉ BUILD khi bước điều phối dự kiến.
-   - Nếu building: chờ theo nhịp kiểm tra có giới hạn.
-   - Nếu state/lỗi khác: điều tra, không tự công bố PASS.
-4. Nếu vượt DEADLINE: FAIL bước triển khai, KHÔNG bật endpoint mới.
-5. Sau PASS: chạy EXPLAIN, rồi kiểm thử tính đúng và hiệu năng.
+1. Query system:indexes for target name + bucket/scope/collection.
+2. If no row returned:
+   - Distinguish DDL error, wrong keyspace, permissions, and metadata not yet visible.
+   - Retry with limit if the error is classified as transient.
+3. If row returned:
+   - Match index_key order, condition, and index name.
+   - If definition differs from expected: STOP, report drift.
+   - If state = online: PASS readiness.
+   - If state = deferred: run BUILD only when orchestration expects it.
+   - If building: wait with bounded polling interval.
+   - If other state/error: investigate, do not auto-report PASS.
+4. If DEADLINE exceeded: FAIL deployment step, DO NOT enable new endpoint.
+5. After PASS: run EXPLAIN, then test correctness and performance.
 ```
 
-Không nên dùng vòng lặp vô hạn, cũng không nên retry mọi lỗi mãi mãi. Lỗi phân quyền hoặc index key khác dự kiến sẽ **không** tự được sửa bằng cách chờ thêm. Việc kiểm tra có thể dùng polling với khoảng nghỉ/backoff hợp lý, nhưng cần deadline và thông điệp lỗi đủ rõ để người vận hành xử lý.
+Never use an infinite loop, and never retry every error indefinitely. Permission errors or unexpected index keys will **not** fix themselves by waiting longer. Checks can poll with reasonable intervals/backoff, yet need a deadline and clear error messages for operators.
 
-### 6.3. Đúng trạng thái chưa đủ: cần kiểm tra định nghĩa
+### 6.3. Right State Is Not Enough: Verify the Definition
 
-Hãy so khớp tối thiểu:
+Verify at a minimum:
 
 - Bucket: `commerce`; scope: `sales`; collection: `orders`.
-- Tên index: `ix_orders_tenant_status_created_v2`.
-- `index_key`: lần lượt `tenantId`, `status`, `createdAt DESC`, không hoán đổi thứ tự.
-- `condition`: không có predicate ngoài dự kiến, trừ khi migration cố ý tạo partial index.
-- `state`: đủ điều kiện sử dụng, thường là `online`.
+- Index name: `ix_orders_tenant_status_created_v2`.
+- `index_key`: `tenantId`, `status`, `createdAt DESC` in that exact order, not swapped.
+- `condition`: no unexpected predicate, unless the migration intentionally creates a partial index.
+- `state`: eligible for use, typically `online`.
 
-Nếu index có cùng tên nhưng `status` đứng trước `tenantId`, một kiểm tra chỉ nhìn `name` và `online` sẽ bỏ sót thay đổi cấu trúc. Nếu index là partial index với `WHERE status = "OPEN"` trong khi endpoint hỏi mọi trạng thái, nó không chứa đủ dữ liệu cho query.
+If an existing index has the same name yet puts `status` before `tenantId`, a check inspecting only `name` and `online` will miss structural drift. If the index is a partial index `WHERE status = "OPEN"` while the endpoint queries all statuses, it lacks the data required by the query.
 
-## 7. Sau `online`, kiểm tra `EXPLAIN` với SQL++ thật
+## 7. After `online`, Verify `EXPLAIN` on Actual SQL++
 
-### 7.1. Kế hoạch dự kiến
+### 7.1. Expected Plan
 
-Đối với endpoint mới:
+For the new endpoint:
 
 ```sql
 EXPLAIN
@@ -304,23 +304,23 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Các dấu hiệu cần xem:
+Indicators to inspect:
 
-| Operator hoặc thuộc tính | Câu hỏi |
+| Operator or Property | Question |
 | --- | --- |
-| `IndexScan`/`IndexScan3` | Index nào thực sự được chọn, thuộc keyspace nào? |
-| `spans` | Có hạn chế dải quét theo `tenantId` và `status` không? |
-| `Fetch` | Query có phải đọc JSON gốc để lấy `total` hoặc điều kiện khác không? |
-| `Filter` | Predicate nào vẫn xử lý sau scan? |
-| `Order` | `createdAt DESC` có sẵn từ thứ tự index hay vẫn phải sort? |
-| `covers` / `filter_covers` | Index có đủ dữ liệu cho projection và predicate không? |
-| `Limit` | Giới hạn 20 kết quả được áp dụng hiệu quả ở đâu? |
+| `IndexScan`/`IndexScan3` | Which index is actually chosen, and on which keyspace? |
+| `spans` | Does it restrict the scan range by `tenantId` and `status`? |
+| `Fetch` | Does the query have to fetch original JSON for `total` or other conditions? |
+| `Filter` | Which predicates still run after the scan? |
+| `Order` | Is `createdAt DESC` satisfied by index order, or must it still sort? |
+| `covers` / `filter_covers` | Does the index contain enough data for projection and predicates? |
+| `Limit` | Where is the 20-row limit enforced efficiently? |
 
-Một index `online` nhưng không xuất hiện trong `EXPLAIN` có thể do query không phù hợp, optimizer chọn đường truy cập có chi phí thấp hơn, điều kiện theo entity không khớp, hoặc index khác đã đáp ứng tốt hơn. Đó **không nhất thiết** là lỗi build.
+An `online` index missing from `EXPLAIN` may be due to query mismatch, the optimizer picking a lower-cost access path, mismatched entity conditions, or another index already serving better. That is **not necessarily** a build failure.
 
-### 7.2. Xem `Fetch` và covering index riêng
+### 7.2. Examine `Fetch` and Covering Indexes Separately
 
-Index `(tenantId,status,createdAt DESC)` hỗ trợ tìm và sắp xếp nhưng không chứa `total`. Truy vấn lấy `total` có thể phải `Fetch`:
+`(tenantId,status,createdAt DESC)` supports filtering and sorting but does not contain `total`. A query returning `total` may need `Fetch`:
 
 ```sql
 CREATE INDEX ix_orders_list_cover_v2
@@ -332,19 +332,19 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Index này có thể bao phủ projection danh sách nhỏ, nhưng tăng dung lượng và chi phí duy trì. Việc bỏ `Fetch` không phải lúc nào cũng bù được chi phí ghi. Hãy đo latency và tải Index Service với truy vấn thật rồi mới giữ cả index bao phủ và index ngắn.
+This index can cover a small list projection, at the cost of larger footprint and maintenance overhead. Skipping `Fetch` does not always outweigh write costs. Measure latency and Index Service load with real queries before keeping both a covering index and a short index.
 
-### 7.3. Thử ở các giá trị tham số đại diện
+### 7.3. Test Across Representative Parameter Values
 
-Không chỉ chạy `EXPLAIN` với `TENANT-A` nếu nó là tenant rất nhỏ. Hãy kiểm tra tenant lớn/nhỏ và trạng thái phổ biến/hiếm, vì phân bố dữ liệu ảnh hưởng số entry scan và chi phí.
+Do not run `EXPLAIN` only with `TENANT-A` if it is a tiny tenant. Test large/small tenants and common/rare statuses because data distribution affects scanned entry counts and cost.
 
-Nếu ứng dụng dùng prepared query với `status = $status`, không khẳng định một partial index `WHERE status = "PAID"` luôn được chọn. Query Service có thể không chứng minh được tham số luôn là `PAID` khi lập kế hoạch. Đối chiếu câu SQL++ và cơ chế chuẩn bị statement trên **phiên bản Couchbase đang chạy**.
+If the application uses a prepared query with `status = $status`, do not assume a partial index `WHERE status = "PAID"` will always be chosen. The Query Service may not be able to prove the parameter is always `PAID` at plan time. Verify the exact SQL++ and prepared statement behavior on **your running Couchbase version**.
 
-## 8. Kết nối với Spring Data Couchbase
+## 8. Connecting to Spring Data Couchbase
 
-### 8.1. Entity mapping và namespace
+### 8.1. Entity Mapping and Namespace
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 import java.time.Instant;
@@ -369,13 +369,13 @@ public class SalesOrder {
     private String currency;
     private boolean deleted;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters and setters omitted.
 }
 ```
 
-Trong cấu hình minh họa, bucket `commerce` được xác định bởi ứng dụng; `@Scope` và `@Collection` chỉ định phạm vi entity trong mô hình mapping được hỗ trợ. Đừng kết luận repository sẽ đọc `commerce.sales.orders` nếu chưa xác nhận bucket và operations mapping tại runtime.
+In this example configuration, bucket `commerce` is specified by the application; `@Scope` and `@Collection` define entity placement in the supported mapping model. Never assume a repository reads `commerce.sales.orders` without verifying runtime bucket and operations mapping.
 
-### 8.2. Derived repository query
+### 8.2. Derived Repository Queries
 
 ```java
 import java.util.List;
@@ -390,11 +390,11 @@ public interface SalesOrderRepository
 }
 ```
 
-Phương thức tìm theo thuộc tính có thể được Spring Data chuyển thành SQL++. Câu lệnh thực có thể thêm điều kiện discriminator như `_class` và chọn các trường cần thiết để ánh xạ **toàn entity**. Do đó `EXPLAIN` của một `SELECT` chỉ lấy ID trong Workbench **không thay thế** kế hoạch của method repository trả `SalesOrder` đầy đủ.
+Property-based finder methods can be translated into SQL++ by Spring Data. The actual statement may add a discriminator filter like `_class` and select all fields needed to map **the full entity**. Therefore, `EXPLAIN` on a Workbench `SELECT` returning only IDs **cannot replace** checking the plan of a repository method returning full `SalesOrder` objects.
 
-Nếu endpoint mới phụ thuộc chỉ mục `v2`, việc triển khai code phải chờ v2 đủ sẵn sàng và đã được thử với truy vấn repository thật. Chỉ “khởi động app thành công” không bảo đảm nó sẽ chọn index mới cho những request đầu tiên.
+If the new endpoint depends on index `v2`, code deployment must wait until `v2` is ready and tested with the real repository query. "Application started cleanly" alone does not guarantee first requests will use the new index.
 
-### 8.3. `@Query` và tham số
+### 8.3. `@Query` and Parameters
 
 ```java
 import java.util.List;
@@ -412,232 +412,232 @@ public interface SalesOrderRepository
 }
 ```
 
-`#{#n1ql.selectEntity}` và `#{#n1ql.filter}` hỗ trợ mapping entity, bao gồm metadata/lọc kiểu trong mô hình hỗ trợ. Chúng không tự đảm bảo index đã tồn tại hay `online`. `$1` và `$2` là tham số vị trí, giúp tránh ghép trực tiếp giá trị người dùng vào câu SQL++.
+`#{#n1ql.selectEntity}` and `#{#n1ql.filter}` support entity mapping, including metadata/type filtering in supported models. They do not guarantee an index exists or is `online`. `$1` and `$2` are positional parameters, avoiding concatenating user values into SQL++.
 
-Khi canary, hãy lấy câu SQL++ được ứng dụng phát sinh bằng cách ghi log/quan sát thích hợp theo phiên bản. So sánh cả projection và predicate với `EXPLAIN`; không chỉ kiểm tra tên method.
+During canary rollouts, capture the SQL++ generated by your application via version-appropriate logging/observation. Compare both projection and predicates with `EXPLAIN`; do not check method names alone.
 
-### 8.4. `CouchbaseTemplate` và reactive
+### 8.4. `CouchbaseTemplate` and Reactive APIs
 
-`CouchbaseTemplate` có thể dùng để dựng truy vấn linh hoạt hoặc ánh xạ projection. Nếu nó gửi SQL++ lên Query Service, yêu cầu chỉ mục sẵn sàng là như với repository. Truy vấn được xây dựng động cần đặc biệt chú ý field JSON, `ORDER BY`, query context và điều kiện theo tenant.
+`CouchbaseTemplate` can build flexible queries or map projections. When it sends SQL++ to the Query Service, index readiness requirements are identical to repositories. Dynamically constructed queries require special attention to JSON fields, `ORDER BY`, query context, and tenant conditions.
 
-`ReactiveCouchbaseRepository` hay API reactive của template/SDK giúp ứng dụng điều phối I/O bất đồng bộ, nhưng không loại bỏ việc Query Service phải chờ một index chưa build xong hoặc quét nhiều entry. Với hệ thống reactive có lượng request đồng thời cao, sự cố index readiness lúc rollout có thể gây nhiều timeout cùng lúc. Hãy đặt **readiness gate ở quá trình triển khai**, không dựa vào tăng retry tại mọi request.
+`ReactiveCouchbaseRepository` or reactive template/SDK APIs help coordinate asynchronous I/O, yet do not eliminate the Query Service waiting on an unbuilt index or scanning excessive entries. In high-concurrency reactive systems, an index readiness mistake during rollout can trigger widespread simultaneous timeouts. Place a **readiness gate in the deployment process** instead of relying on increased per-request retries.
 
-### 8.5. Automatic index creation không thay thế migration production
+### 8.5. Automatic Index Creation Does Not Replace Production Migrations
 
-Trong phiên bản Spring Data Couchbase hỗ trợ, entity có `@QueryIndexed`, `@CompositeQueryIndex` và cơ chế `autoIndexCreation()`. Tính năng tự tạo index mặc định không được bật trong mô hình cấu hình thường gặp; nó hữu ích cho local/test.
+In supported Spring Data Couchbase versions, entities have `@QueryIndexed`, `@CompositeQueryIndex`, and `autoIndexCreation()`. Auto-creation is disabled by default in typical configuration models; it is useful for local/test.
 
-Ở production, hãy cân nhắc **tắt auto-create trong runtime** và chạy DDL bằng một pipeline/tài khoản triển khai chuyên trách. Nếu không, nhiều replica Spring Boot khởi động cùng lúc có thể yêu cầu tạo index trùng thời điểm và đưa công việc build vào giai đoạn nhận lưu lượng. Không nên cấp quyền quản lý index cho mọi service instance chỉ để làm một việc vốn thuộc quy trình phát hành.
+In production, consider **disabling auto-create at runtime** and executing DDL via a dedicated deployment pipeline/account. Otherwise, multiple Spring Boot replicas starting simultaneously can issue duplicate index creation requests and introduce build load right while taking live traffic. Never grant index management rights to every service instance just to perform a task belonging to release management.
 
-## 9. Chiến lược triển khai không gián đoạn: expand → verify → switch → observe → contract
+## 9. Zero-Downtime Rollout Strategy: expand → verify → switch → observe → contract
 
-Giả sử `ix_orders_tenant_v1` vẫn đang phục vụ endpoint cũ và một query mới cần `ix_orders_tenant_status_created_v2`.
+Suppose `ix_orders_tenant_v1` still serves the old endpoint and a new query needs `ix_orders_tenant_status_created_v2`.
 
-### 9.1. Expand — tạo v2 song song, không xóa v1
+### 9.1. Expand — Create v2 in Parallel, Do Not Drop v1
 
-Trước tiên triển khai DDL `v2`; có thể dùng `defer_build` để chọn thời điểm build. Giữ v1 tồn tại. Trạng thái mong muốn:
+First deploy `v2` DDL; you can use `defer_build` to schedule build timing. Keep `v1` intact. Desired state:
 
 ```text
-Query endpoint cũ ------> v1 đang online
-Index mới v2 ------------> created / deferred / building
-Endpoint mới ------------> chưa bật
+Old endpoint query ------> v1 is online
+New index v2 ------------> created / deferred / building
+New endpoint ------------> not yet enabled
 ```
 
-Cách này giữ đường truy cập cũ trong thời gian index mới đang xây. **Không đổi DDL cũ theo kiểu phá hủy** nếu còn code đang sử dụng nó.
+This preserves the old access path while the new index builds. **Never modify old DDL destructively** while running code still relies on it.
 
-### 9.2. Verify — đợi online, kiểm tra plan và kết quả
+### 9.2. Verify — Wait for Online, Check Plan and Results
 
-Readiness gate phải kiểm tra:
+The readiness gate must verify:
 
-1. v2 có mặt trên **đúng `commerce.sales.orders`**.
-2. `index_key`/`condition` khớp migration.
-3. Trạng thái đủ điều kiện phục vụ query (`online` theo catalog).
-4. `EXPLAIN` trên SQL++ thực chọn đường truy cập chấp nhận được.
-5. Kết quả truy vấn đúng (tenant, trạng thái, phân trang) và số liệu thử nghiệm đáp ứng mục tiêu.
+1. `v2` exists on **the exact `commerce.sales.orders`**.
+2. `index_key`/`condition` match the migration.
+3. State is eligible to serve queries (`online` per catalog).
+4. `EXPLAIN` on actual SQL++ picks an acceptable access path.
+5. Query results are accurate (tenant, status, pagination) and test metrics meet targets.
 
-Nếu một điều kiện thất bại, **không chuyển lưu lượng**. Việc index online không đủ nếu query thực tế không dùng nó hoặc độ trễ vẫn vượt SLA.
+If any condition fails, **do not shift traffic**. An online index is not enough if real queries skip it or latency still breaches SLA.
 
-### 9.3. Switch — triển khai hoặc bật tính năng có kiểm soát
+### 9.3. Switch — Deploy or Enable the Feature Under Control
 
-Sau khi verify:
+After verification:
 
-- Triển khai phiên bản ứng dụng mới hoặc bật feature flag cho một phần lưu lượng.
-- Nếu có canary, theo dõi tỷ lệ lỗi/timeout và độ trễ của chính endpoint bị ảnh hưởng.
-- Kiểm tra có chuyển hướng query sang collection mới hoặc dùng `@Query` khác trong lúc phát hành không.
-- Giữ rollback nhanh của code/feature flag, không phụ thuộc việc gỡ index.
+- Deploy the new application version or enable a feature flag for a fraction of traffic.
+- During canarying, monitor error/timeout rates and latency specifically for the affected endpoint.
+- Check whether queries also switch collections or use a modified `@Query` during release.
+- Keep fast code/feature-flag rollback independent of dropping indexes.
 
-Nếu Query Service tự chọn index, không nên mặc định ứng dụng “đã chuyển sang v2” chỉ vì v2 tồn tại. Có thể cần kiểm tra lại `EXPLAIN` sau khi thay đổi query hoặc thống kê. Hint `USE INDEX` là công cụ chẩn đoán khi cần so sánh, không nên ép tên index trong code production thiếu lý do và kế hoạch nâng cấp.
+If the Query Service selects indexes automatically, do not assume the application "switched to v2" merely because `v2` exists. Re-verify `EXPLAIN` after query or statistics changes. `USE INDEX` hints are diagnostic tools for comparisons, not something to hardcode in production code without strong justification and an upgrade plan.
 
-### 9.4. Observe — đo sau khi đưa vào phục vụ thật
+### 9.4. Observe — Measure After Serving Live Traffic
 
-Giám sát:
+Monitor:
 
-| Chỉ số | Vì sao quan trọng |
+| Metric | Why It Matters |
 | --- | --- |
-| Latency p50/p95/p99 | Xác nhận endpoint cải thiện dưới tải thật |
-| Query timeout và lỗi index | Phát hiện index/query không khả dụng hoặc áp lực tài nguyên |
-| Index entries scanned / documents fetched | Biết index có giảm quét và `Fetch` đúng dự tính |
-| `Order`/sort cost | Phát hiện index không tận dụng được thứ tự |
-| CPU/memory/I/O Index Service | Đảm bảo build và index mới không làm cụm quá tải |
-| KV write latency/throughput | Xác nhận chi phí duy trì index không gây regression khi ghi |
-| Scan consistency wait | Phân biệt thời gian chờ độ mới với thời gian quét |
+| Latency p50/p95/p99 | Confirms endpoint improves under live load |
+| Query timeouts and index errors | Detects unavailable indexes/queries or resource pressure |
+| Index entries scanned / documents fetched | Confirms index reduces scans and `Fetch` as intended |
+| `Order`/sort cost | Detects when the index cannot reuse sort order |
+| Index Service CPU/memory/I/O | Ensures build and new index do not overload the cluster |
+| KV write latency/throughput | Confirms index maintenance cost causes no write regressions |
+| Scan consistency wait | Separates freshness wait time from scan time |
 
-Nếu index mới không đạt mục tiêu, có thể rollback **feature/query** về đường cũ. Quyết định xóa index mới là một bước riêng sau khi xem còn phụ thuộc hay không.
+If the new index misses goals, roll back the **feature/query** to the old path. Dropping the new index is a separate decision after checking whether anything else depends on it.
 
-### 9.5. Contract — thu hồi v1 khi chắc chắn không còn dùng
+### 9.5. Contract — Retire v1 Only When Definitely Unused
 
-Chỉ xem xét gỡ v1 khi:
+Only consider dropping `v1` when:
 
-- Các phiên bản ứng dụng cũ đã được thay thế hoặc không còn phụ thuộc v1.
-- Batch job, báo cáo và các truy vấn ngoài repository cũng đã được kiểm tra.
-- Plan/metrics không còn cho thấy nhu cầu thiết yếu của v1.
-- Có quy trình change approval và phương án khôi phục nếu cần.
+- Old application versions have been replaced or no longer depend on `v1`.
+- Batch jobs, reports, and non-repository queries have also been audited.
+- Plans/metrics no longer show essential usage of `v1`.
+- Change approval and a recovery plan are in place if needed.
 
-Ví dụ cú pháp gỡ, **không thực thi trong production nếu chưa phê duyệt**:
+Example removal syntax, **never execute in production without approval**:
 
 ```sql
 DROP INDEX `commerce`.`sales`.`orders`.`ix_orders_tenant_v1`;
 ```
 
-Lưu ý có những trường hợp v1 vẫn hữu ích cho query chỉ lọc tenant dù v2 có thêm `status`. Việc thay thế một index không chỉ dựa trên “v2 có nhiều khóa hơn”: phải xem **toàn bộ tập truy vấn** trước khi gỡ.
+Note that in some cases `v1` remains helpful for queries filtering only by tenant even though `v2` adds `status`. Replacing an index is never just "v2 has more keys": audit **the entire query set** before dropping.
 
-## 10. Quản lý lỗi, timeout và rollback
+## 10. Error, Timeout, and Rollback Management
 
-### 10.1. DDL lỗi trước khi tạo định nghĩa
+### 10.1. DDL Fails Before Creating the Definition
 
-Nguyên nhân có thể là quyền không đủ, keyspace không tồn tại, trùng tên index hoặc cú pháp/tùy chọn không tương thích phiên bản. Pipeline cần ghi lỗi cụ thể, dừng bước phụ thuộc và **không bật ứng dụng mới**.
+Causes can include insufficient privileges, non-existent keyspace, duplicate index name, or version-incompatible syntax/options. The pipeline must log specific errors, halt dependent steps, and **block enabling the new application**.
 
-Đừng retry vô hạn lỗi phân quyền. Kiểm tra account triển khai có các privilege quản lý index trên phạm vi cần thiết; tài khoản runtime chỉ nên có các quyền tối thiểu phù hợp với nhu cầu đọc/ghi/query.
+Do not infinitely retry permission errors. Verify the deployment account holds index management privileges on the required scope; runtime accounts should carry only minimal permissions needed for reads/writes/queries.
 
-### 10.2. Build lâu hoặc không chuyển `online`
+### 10.2. Slow Build or Failure to Reach `online`
 
-Phân biệt **build thực sự đang tiến triển** với **build lỗi/hết tài nguyên**. Theo dõi trạng thái, tài nguyên cụm và log. Nếu vượt deadline:
+Distinguish a **build actively making progress** from a **stalled/resource-starved build**. Monitor state, cluster resources, and logs. If the deadline expires:
 
-1. Đánh dấu bước rollout thất bại.
-2. Giữ endpoint mới tắt hoặc giữ đường đọc cũ.
-3. Điều tra tải Index Service, topology, quyền và dữ liệu.
-4. Chỉ thử build lại sau khi biết trạng thái thực và cách phục hồi được hỗ trợ.
+1. Mark the rollout step as failed.
+2. Keep the new endpoint disabled or keep the old read path active.
+3. Investigate Index Service load, topology, permissions, and data.
+4. Retry building only after understanding real state and supported recovery steps.
 
-Không bật feature dựa vào “index chắc sắp xong”. Nếu query tạm fallback sang primary index, tình trạng tải có thể tệ hơn cả việc hoãn rollout.
+Never enable a feature assuming "the index is probably almost done." If queries temporarily fall back to a primary index, load can get worse than delaying the rollout.
 
-### 10.3. v2 online nhưng optimizer không dùng
+### 10.3. v2 Is Online Yet the Optimizer Skips It
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-- Có dùng đúng bucket/scope/collection không?
-- SQL++ của Spring Data có thêm `_class`, `deleted` hoặc điều kiện khác không?
-- `WHERE` có dùng khóa dẫn đầu của index không?
-- Query có sắp xếp theo đúng thứ tự keys và hướng `ASC/DESC` không?
-- Có partial predicate, dữ liệu `MISSING`/`NULL` hoặc tham số động khiến index không phù hợp không?
-- Optimizer có một index khác hiệu quả hơn không?
+- Is it targeting the right bucket/scope/collection?
+- Does Spring Data SQL++ add `_class`, `deleted`, or other conditions?
+- Does `WHERE` use the index's leading key?
+- Does the query sort in matching key order and `ASC/DESC` direction?
+- Do partial predicates, `MISSING`/`NULL` data, or dynamic parameters disqualify the index?
+- Does the optimizer have another more efficient index?
 
-Ở đây **chờ thêm không sửa được lỗi thiết kế index**. Phải sửa SQL++ hoặc lựa chọn index sau khi có bằng chứng từ `EXPLAIN` và metrics.
+Here, **waiting longer will not fix an index design flaw**. Fix the SQL++ or index choice based on evidence from `EXPLAIN` and metrics.
 
-### 10.4. Rollback code không đồng nghĩa xóa v2
+### 10.4. Code Rollback Does Not Mean Deleting v2
 
-Một rollback an toàn có thể chỉ tắt tính năng hoặc quay về code cũ. Index v2 vẫn có thể được giữ tạm nếu chi phí chấp nhận được; việc xóa nó cần một quyết định riêng. Nếu xóa nhầm index còn phục vụ batch hoặc ứng dụng khác, rollback có thể trở thành một sự cố thứ hai.
+A safe rollback may just toggle off a feature or revert app code. Index `v2` can remain temporarily if its cost is acceptable; removing it should be a separate decision. Accidentally dropping an index serving batch jobs or another service turns a rollback into a second incident.
 
-**Vòng đời dữ liệu, vòng đời code và vòng đời index cần được phối hợp nhưng không đồng nhất.**
+**Data lifecycle, code lifecycle, and index lifecycle must be coordinated without being conflated.**
 
-## 11. Readiness, scan consistency và tính đúng sau khi cập nhật
+## 11. Readiness, Scan Consistency, and Post-Update Correctness
 
-### 11.1. Online là sẵn sàng quét, không phải cam kết luôn mới nhất
+### 11.1. Online Means Ready to Scan, Not Guaranteed Latest Data
 
-Global Secondary Index được duy trì bất đồng bộ với KV mutations. Sau khi repository lưu một document mới:
+Global Secondary Indexes update asynchronously from KV mutations. After a repository saves a new document:
 
 ```text
-KV save(order) hoàn tất
-    -> mutation được xử lý để cập nhật GSI
-    -> SQL++ có thể nhìn thấy mutation ở mức consistency phù hợp
+KV save(order) completes
+    -> mutation is processed to update GSI
+    -> SQL++ can see the mutation under matching consistency level
 ```
 
-Một index đã `online` vẫn có thể tạm chưa phản ánh mutation vừa ghi nếu query sử dụng mức scan consistency không chờ. Vì vậy, kiểm tra readiness trước deploy và yêu cầu **read-after-write** của endpoint là hai bài toán khác nhau.
+An `online` index may still temporarily omit a just-written mutation if the query uses a non-waiting scan consistency level. Thus, pre-deploy readiness checks and endpoint **read-after-write** guarantees are two distinct problems.
 
-| Scan consistency của SQL++ | Hệ quả |
+| SQL++ Scan Consistency | Consequence |
 | --- | --- |
-| `NOT_BOUNDED` | Không yêu cầu chờ index bắt kịp mutation trước query; có thể ít chờ hơn nhưng kết quả tạm thời cũ |
-| `REQUEST_PLUS` | Đợi index bắt kịp các mutation liên quan tại thời điểm query; dữ liệu mới hơn nhưng có thể tăng latency |
+| `NOT_BOUNDED` | Does not require waiting for indexes to catch up with mutations before querying; lower wait time, though results can be temporarily stale |
+| `REQUEST_PLUS` | Waits for indexes to catch up with relevant mutations at query time; fresher data, though latency can increase |
 
-Chọn scan consistency theo tính đúng nghiệp vụ, không dùng `REQUEST_PLUS` như một cách “chữa” index chưa build xong. Nếu ứng dụng chỉ cần đọc lại một document có ID đã biết, `findById` theo KV có thể phù hợp hơn truy vấn SQL++.
+Choose scan consistency for business correctness—never use `REQUEST_PLUS` as a "workaround" for an unbuilt index. If the app only needs to read back one document with a known ID, KV `findById` is often more suitable than a SQL++ query.
 
-### 11.2. TTL thay đổi tập document được index
+### 11.2. TTL Changes the Indexed Document Set
 
-TTL khiến document hết hạn theo chính sách; các index liên quan phải phản ánh việc document bị loại bỏ. Khi thiết kế/migration index trên collection có TTL ngắn và tải mutation cao, cần đo thêm chi phí cập nhật. Nhưng **TTL không phải tín hiệu rằng index đã online** và không giúp tiến trình build hoàn thành ngay.
+TTL expires documents by policy; affected indexes must reflect document removals. When designing or migrating indexes on collections with short TTLs and heavy mutation rates, also measure update costs. Yet **TTL does not signal an index is online** and does not make builds finish immediately.
 
-### 11.3. CAS và giao dịch là bài toán ghi độc lập
+### 11.3. CAS and Transactions Are Independent Write Concerns
 
-CAS giúp phát hiện xung đột cập nhật document. Giao dịch phục vụ yêu cầu nguyên tử trong phạm vi thao tác mà Couchbase hỗ trợ. Chúng không tự tạo index, cũng không bảo đảm một `CREATE INDEX` là một bước trong giao dịch nghiệp vụ của ứng dụng.
+CAS detects document update conflicts. Transactions provide atomicity across operation scopes supported by Couchbase. Neither creates indexes automatically, nor is `CREATE INDEX` part of an application business transaction.
 
-Khi thay đổi `status` trong document, index có khóa `status` cần được cập nhật. Nếu service xử lý cạnh tranh bằng CAS/giao dịch, SQL++ vẫn cần scan consistency phù hợp để quan sát thay đổi mới. Đừng nhầm tính nguyên tử của thao tác ghi với **độ mới của index tại lúc query**.
+When updating `status` in a document, indexes keyed on `status` must update. If a service manages concurrency using CAS/transactions, SQL++ still needs suitable scan consistency to observe recent changes. Do not confuse write atomicity with **index freshness at query time**.
 
-## 12. Khi collection, schema hoặc ứng dụng được chuyển đổi đồng thời
+## 12. When Collection, Schema, or Application Changes Happen Together
 
-Thay index có thể đi kèm thay cấu trúc JSON hoặc đổi nơi lưu document. Khi đó cần thiết kế theo *expand-and-contract* ở **cả dữ liệu lẫn query**.
+Changing indexes can accompany JSON schema changes or moving where documents live. In such cases, apply *expand-and-contract* across **both data and queries**.
 
-### 12.1. Đổi tên field
+### 12.1. Field Renaming
 
-Giả sử phiên bản cũ lưu `createdAt`, phiên bản mới lưu `created_at`. Index v2 trên `created_at` chỉ phục vụ query dùng field đó; document cũ không có field mới có thể không được index theo cách mong muốn.
+Suppose the old version stored `createdAt` and the new version stores `created_at`. Index `v2` on `created_at` only serves queries using that field; legacy documents lacking the new field may not be indexed as expected.
 
-Quy trình nên có:
+The workflow should include:
 
-1. Xác định khoảng thời gian hai schema cùng tồn tại.
-2. Viết ứng dụng đọc tương thích hoặc thực hiện backfill có kiểm soát.
-3. Tạo index theo key thực được query trong từng giai đoạn.
-4. Đối soát dữ liệu cũ/mới, `NULL`/`MISSING` và kết quả phân trang.
-5. Chỉ gỡ field/index cũ khi đã hết phiên bản đọc cũ.
+1. Define the coexistence window for both schemas.
+2. Write compatible application reads or perform controlled backfills.
+3. Create indexes on the actual queried keys in each phase.
+4. Reconcile old/new data, `NULL`/`MISSING`, and pagination output.
+5. Remove old fields/indexes only after old reader versions are retired.
 
-**Index không tự migrate document**. Việc đặt annotation `@Field("created_at")` trên Java entity cũng không tự đổi dữ liệu đã lưu từ trước.
+**Indexes do not migrate documents automatically.** Putting `@Field("created_at")` on a Java entity also does not rewrite previously stored data.
 
-### 12.2. Đổi scope hoặc collection
+### 12.2. Scope or Collection Changes
 
-Một index trên `commerce.sales.orders` không phục vụ `commerce.archive.orders`. Nếu chuyển đơn cũ sang collection archive, cần tạo index **trên đích** trước khi chuyển query đọc, rồi xác minh dữ liệu được chuyển đầy đủ và độ mới phù hợp. Tạo index trên nguồn không thay thế DDL cho đích.
+An index on `commerce.sales.orders` does not serve `commerce.archive.orders`. When moving old orders to an archive collection, create indexes **at the destination** before switching read queries, then verify full data transfer and freshness. Creating an index on the source does not replace DDL at the destination.
 
-### 12.3. Hai phiên bản ứng dụng chạy song song
+### 12.3. Two Application Versions Running Concurrently
 
-Trong rolling deployment, code cũ và code mới có thể cùng hoạt động. V2 phải tương thích với SQL++ mới, nhưng không được gỡ v1 nếu code cũ vẫn dựa vào nó. Việc đánh giá phụ thuộc cần bao gồm repository queries, template queries, job nền, báo cáo, và các SQL++ ngoài ứng dụng chính.
+During rolling deployments, old and new code may run simultaneously. `v2` must support new SQL++, while `v1` must not be dropped if old code still relies on it. Dependency audits must cover repository queries, template queries, background jobs, reports, and external SQL++ scripts.
 
-## 13. Bảng kiểm phát hành index production
+## 13. Production Index Release Checklist
 
-| Cổng kiểm tra | Cần xác nhận trước khi đi tiếp |
+| Gate | Verify Before Proceeding |
 | --- | --- |
-| **Thiết kế** | Có owner, danh sách query phụ thuộc, tiêu chí SLA, thứ tự khóa phù hợp |
-| **Keyspace** | Bucket/scope/collection và query context đã được xác minh |
-| **DDL** | Tên index không xung đột; expression, predicate, options đúng bản Couchbase |
-| **Quyền** | Pipeline có quyền quản lý index; runtime không mang quyền DDL dư thừa |
-| **Tài nguyên** | Build window, Index Service capacity và tác động lên write/query được đánh giá |
-| **Readiness** | Index hiện diện, định nghĩa đúng, `state` đủ điều kiện như `online` |
-| **Kế hoạch** | `EXPLAIN` của SQL++ thực có IndexScan/spans/Fetch/Order chấp nhận được |
-| **Tính đúng** | Kết quả với tenant lớn/nhỏ, `NULL`/`MISSING`, sort/page và consistency đều đạt |
-| **Hiệu năng** | Query Profile, p95/p99, scan/fetch và write load đạt ngưỡng đã đặt |
-| **Cutover** | Endpoint mới được bật sau readiness; có canary/feature flag nếu cần |
-| **Rollback** | Có cách tắt query mới mà không phải xóa index ngay |
-| **Cleanup** | Chỉ gỡ index cũ sau khi xác nhận không còn phụ thuộc |
+| **Design** | Owner assigned, dependent query list documented, SLA criteria and key order sound |
+| **Keyspace** | Bucket/scope/collection and query context verified |
+| **DDL** | No index name collisions; expressions, predicates, and options match Couchbase version |
+| **Permissions** | Pipeline holds index management privileges; runtime holds no excess DDL rights |
+| **Resources** | Build window, Index Service capacity, and write/query impact evaluated |
+| **Readiness** | Index present, definition exact, `state` usable such as `online` |
+| **Plan** | `EXPLAIN` on real SQL++ shows acceptable `IndexScan`/`spans`/`Fetch`/`Order` |
+| **Correctness** | Results pass for large/small tenants, `NULL`/`MISSING`, sort/page, and consistency |
+| **Performance** | Query Profile, p95/p99, scan/fetch, and write load meet thresholds |
+| **Cutover** | New endpoint enabled after readiness; canary/feature flag ready if needed |
+| **Rollback** | Can disable new query without immediately deleting the index |
+| **Cleanup** | Old index dropped only after confirming zero dependencies remain |
 
-Các mục này là **khung kiểm soát**, không thay thế quy trình thay đổi chính thức của tổ chức. Đối với cụm có yêu cầu availability cao, có thể cần bổ sung phương án index replica, capacity reserve, thời điểm maintenance và cơ chế cảnh báo theo triển khai cụ thể.
+These items form a **control framework**, not a replacement for your organization's formal change process. Clusters with high availability requirements may add index replicas, capacity reserves, maintenance windows, and implementation-specific alerting.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `CREATE INDEX` chạy xong nhưng query mới chưa ổn | Index chưa `online` hoặc chưa có plan phù hợp | Kiểm tra `system:indexes`, sau đó `EXPLAIN` |
-| Index luôn ở `deferred` | Đã tạo với `defer_build` nhưng chưa chạy `BUILD INDEX` | Điều phối build khi tài nguyên sẵn sàng |
-| Bước chờ online treo quá lâu | Polling không có deadline hoặc lỗi build bị che | Bổ sung timeout và phân loại lỗi |
-| Có index `online` nhưng API vẫn chậm | Query còn `Fetch`/`Order` lớn hoặc index không chọn lọc | Dùng Query Profile và điều chỉnh index/query |
-| v2 tồn tại nhưng repository chọn v1 | Query khác dự kiến, optimizer chọn theo chi phí | Kiểm tra SQL++ thật và `EXPLAIN`, không ép index vội |
-| Truy vấn từ Workbench có plan tốt, production không | Workbench dùng projection/literal khác, thiếu filter `_class` | So sánh câu SQL++ và tham số thực tế |
-| Query lỗi sau khi bật feature mới | Readiness gate chỉ kiểm tra DDL tồn tại, không kiểm tra trạng thái/plan | Chặn cutover đến khi đủ điều kiện |
-| Build index làm tải cụm tăng mạnh | Thiếu capacity plan hoặc build nhiều index cùng lúc | Điều chỉnh kế hoạch xây dựng và giám sát Index Service |
-| Rollback app rồi mất đường query cũ | Đã drop v1 quá sớm | Giữ v1 qua giai đoạn chuyển tiếp và rollback |
-| Tạo index ở scope khác với repository | Sai keyspace hoặc query context | Kiểm tra đủ bucket/scope/collection |
-| Đơn vừa đổi trạng thái vẫn hiện trong list | GSI cập nhật bất đồng bộ, consistency không chờ | Xác định yêu cầu `REQUEST_PLUS` hoặc dùng KV theo ID |
-| Thêm index khiến ghi chậm | Mỗi mutation cần duy trì nhiều index | Đo write load, giữ index có giá trị thực |
+| `CREATE INDEX` finished yet new query is unstable | Index not `online` yet or plan is suboptimal | Check `system:indexes`, then `EXPLAIN` |
+| Index stays `deferred` forever | Created with `defer_build` without running `BUILD INDEX` | Trigger build when resources allow |
+| Online wait step hangs indefinitely | Polling lacks a deadline or hides build errors | Add timeout and classify errors |
+| Index is `online` yet API stays slow | Query incurs heavy `Fetch`/`Order` or unselective scan | Use Query Profile and tune index/query |
+| `v2` exists yet repository chooses `v1` | Query differs from expectations; optimizer chooses by cost | Inspect real SQL++ and `EXPLAIN`; do not force hints hastily |
+| Workbench query has a good plan, production does not | Workbench uses different projection/literals, missing `_class` filter | Compare actual SQL++ and parameters |
+| Queries fail right after enabling new feature | Readiness gate checked DDL existence only, not state/plan | Block cutover until all criteria pass |
+| Index build spikes cluster load | Missing capacity plan or building many indexes simultaneously | Adjust build schedule and monitor Index Service |
+| App rollback breaks old query path | Dropped `v1` too early | Keep `v1` through transition and rollback window |
+| Index created in a different scope than repository | Wrong keyspace or query context | Verify full bucket/scope/collection |
+| Order whose status just changed still appears in list | Asynchronous GSI updates, non-waiting consistency | Check `REQUEST_PLUS` requirement or KV lookup by ID |
+| Adding index slows down writes | Every mutation maintains more indexes | Measure write load; retain only high-value indexes |
 
-## 15. Bài thực hành: rollout `v2` không làm gián đoạn `v1`
+## 15. Practice Exercise: Rolling Out `v2` Without Disrupting `v1`
 
-Mục tiêu: mô phỏng việc thêm index cho endpoint list và rèn kỹ năng kiểm soát thứ tự triển khai. **Chỉ thực hiện DDL trên môi trường lab được cấp phép**, không dùng nguyên các câu lệnh để thay đổi production chưa phê duyệt.
+Goal: simulate adding an index for the list endpoint and practice controlling deployment order. **Run DDL only in an authorized lab environment**; never execute unapproved commands directly on production.
 
-### Bước 1 — Chuẩn bị dữ liệu và `v1`
+### Step 1 — Prepare Data and `v1`
 
-Collection `commerce.sales.orders` có dữ liệu nhiều tenant và trạng thái. Tạo index cũ trong lab nếu chưa có:
+Collection `commerce.sales.orders` has data across multiple tenants and statuses. Create the old index in the lab if not present:
 
 ```sql
 CREATE INDEX ix_lab_orders_tenant_v1
@@ -646,7 +646,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Chạy `EXPLAIN` cho:
+Run `EXPLAIN` for:
 
 ```sql
 EXPLAIN
@@ -657,9 +657,9 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Ghi lại index được chọn, `Fetch`, `Order` và số entry scan từ profiling. Đây là **baseline**, không giả định query chắc chắn dùng v1 nếu lab còn index khác.
+Record the selected index, `Fetch`, `Order`, and scanned entry count from profiling. This is your **baseline**—do not assume the query definitely uses `v1` if the lab already has other indexes.
 
-### Bước 2 — Tạo `v2` ở chế độ deferred
+### Step 2 — Create `v2` in Deferred Mode
 
 ```sql
 CREATE INDEX ix_lab_orders_tenant_status_created_v2
@@ -669,7 +669,7 @@ ON `commerce`.`sales`.`orders`(
 WITH {"defer_build": true};
 ```
 
-Kiểm tra:
+Check:
 
 ```sql
 SELECT name, state, index_key, condition
@@ -683,9 +683,9 @@ WHERE bucket_id = "commerce"
   ];
 ```
 
-Nêu lý do **không bật endpoint mới** khi v2 chưa build và cách phân biệt v1 đang phục vụ query với v2 mới chỉ có định nghĩa.
+Explain why **not to enable the new endpoint** before `v2` builds, and how to distinguish `v1` serving queries from `v2` having only a definition.
 
-### Bước 3 — Kích hoạt build và chờ có deadline
+### Step 3 — Trigger Build and Wait with a Deadline
 
 ```sql
 BUILD INDEX ON `commerce`.`sales`.`orders`(
@@ -693,54 +693,54 @@ BUILD INDEX ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Viết giả mã polling theo mục 6: không quá deadline, dừng khi metadata sai, chỉ PASS nếu đúng index/keyspace và `state = "online"`. Nếu gặp lỗi phân quyền hoặc index `deferred` nhưng migration quên lệnh build, **không** retry vô hạn.
+Write polling pseudocode following section 6: respect a deadline, stop on definition drift, and PASS only when keyspace/index match and `state = "online"`. On permission errors or a `deferred` index where the migration forgot the build command, **do not** retry indefinitely.
 
-### Bước 4 — So sánh kế hoạch và metrics
+### Step 4 — Compare Plans and Metrics
 
-Sau khi v2 online, chạy lại `EXPLAIN` ở bước 1. Đọc `IndexScan`, `spans`, `Fetch`, `Order` và `Limit`; sau đó đo Query Profile.
+Once `v2` is online, rerun `EXPLAIN` from step 1. Inspect `IndexScan`, `spans`, `Fetch`, `Order`, and `Limit`; then measure with Query Profile.
 
-Không giả định v2 chắc chắn thắng v1: kiểm tra sự khác nhau trên tenant lớn, status phổ biến và status hiếm. Nếu optimizer chọn index khác, ghi rõ điều đó và giải thích có thể do chi phí/kế hoạch.
+Do not assume `v2` always beats `v1`: check differences across large tenants, common statuses, and rare statuses. If the optimizer picks another index, record it and explain possible cost/plan reasons.
 
-### Bước 5 — Mô phỏng canary và rollback
+### Step 5 — Simulate Canary and Rollback
 
-Giả lập việc bật endpoint mới cho một phần request. Đặt tiêu chí rõ (ví dụ p95 không vượt ngưỡng được nhóm định nghĩa, không tăng timeout và Index Service không quá tải). Khi tiêu chí không đạt, **tắt tính năng mới**, giữ v1 để đường cũ tiếp tục chạy. Không vội `DROP INDEX` trong lúc thử nghiệm.
+Simulate enabling the new endpoint for a fraction of requests. Define clear criteria (e.g., p95 stays below team threshold, no timeout increase, Index Service not overloaded). When criteria fail, **disable the new feature**, keeping `v1` so the old path keeps serving. Do not rush to `DROP INDEX` during testing.
 
-### Bước 6 — Đánh giá việc gỡ v1
+### Step 6 — Evaluate Retiring `v1`
 
-Kiểm tra xem API chỉ lọc tenant không kèm status còn hoạt động không; index v1 có thể vẫn phù hợp. Đánh giá các job và report khác. Chỉ khi không còn phụ thuộc, mới lập kế hoạch xóa v1 qua quy trình có kiểm soát.
+Check whether any API filtering only by tenant without status still runs; `v1` may still be useful. Audit other jobs and reports. Only when zero dependencies remain should you schedule deleting `v1` through a controlled process.
 
-### Mẫu nhật ký triển khai
+### Deployment Log Template
 
-| Sự kiện | Bằng chứng cần lưu |
+| Event | Evidence to Record |
 | --- | --- |
-| DDL v2 được review | Query phụ thuộc, keyspace, khóa index, options |
-| CREATE thành công | Kết quả DDL, thời điểm, account triển khai |
-| Build bắt đầu | Tên index và trạng thái trước/sau lệnh |
-| Readiness PASS | Catalog trả đúng định nghĩa và `online` |
-| EXPLAIN PASS | Plan với tên index, spans, Fetch, Order |
-| Canary PASS | Latency/timeout, Query Profile, tải Index Service |
-| Cutover hoàn tất | Phiên bản code/feature flag, người xác nhận |
-| Cleanup v1 | Bằng chứng hết phụ thuộc và phương án rollback |
+| DDL v2 reviewed | Dependent queries, keyspace, index keys, options |
+| CREATE succeeded | DDL output, timestamp, deployment account |
+| Build started | Index name and pre/post command states |
+| Readiness PASS | Catalog returns exact definition and `online` |
+| EXPLAIN PASS | Plan showing index name, spans, Fetch, Order |
+| Canary PASS | Latency/timeouts, Query Profile, Index Service load |
+| Cutover completed | Code/feature flag version, approver |
+| Cleanup v1 | Proof of zero dependencies and rollback plan |
 
-Không điền PASS nếu chưa có bằng chứng thực tế. Đây là mẫu để người học tự thu thập kết quả, **không phải log của một cluster đã chạy**.
+Never enter PASS without real evidence. This template is for learners to collect their own results, **not a log from a live cluster**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `CREATE INDEX` được chấp nhận không chứng minh index đã sẵn sàng?
-2. `WITH {"defer_build": true}` khác gì so với tạo index để build ngay?
-3. Khi nào cần thực hiện `BUILD INDEX` và vì sao phải giới hạn thời gian chờ?
-4. Một index `online` nhưng `index_key` khác DDL kỳ vọng có được coi là readiness PASS không?
-5. Khi v2 online nhưng `EXPLAIN` vẫn chọn v1, những nguyên nhân nào cần kiểm tra?
-6. Vì sao cần giữ v1 trong giai đoạn rolling deployment/canary?
-7. `EXPLAIN` và Query Profile cung cấp những bằng chứng khác nhau gì?
-8. Vì sao repository trả toàn entity có thể vẫn cần `Fetch` dù index v2 lọc tốt?
-9. Khi ứng dụng vừa ghi dữ liệu, vì sao index online không đồng nghĩa SQL++ sẽ luôn thấy mutation ngay ở `NOT_BOUNDED`?
-10. Khi rollback code, tại sao không nên tự động gỡ v2? Khi nào mới nên gỡ v1?
-11. Nếu chuyển dữ liệu sang scope khác, readiness phải kiểm tra index ở keyspace nào?
-12. Hãy thiết kế ba điều kiện bắt buộc trước khi bật một endpoint mới chỉ truy vấn qua index v2.
+1. Why doesn't an accepted `CREATE INDEX` prove an index is ready?
+2. How does `WITH {"defer_build": true}` differ from creating an index for immediate build?
+3. When should you run `BUILD INDEX`, and why must waiting be time-bounded?
+4. Should an `online` index whose `index_key` differs from the expected DDL be marked readiness PASS?
+5. When `v2` is online yet `EXPLAIN` still picks `v1`, which causes should you investigate?
+6. Why keep `v1` during rolling deployments and canaries?
+7. What different kinds of evidence do `EXPLAIN` and Query Profile provide?
+8. Why might a repository returning full entities still need `Fetch` even when `v2` filters well?
+9. Right after an application writes data, why doesn't an online index guarantee `NOT_BOUNDED` SQL++ queries see the mutation immediately?
+10. When rolling back code, why shouldn't you automatically drop `v2`? When should `v1` be retired?
+11. If migrating data to another scope, which keyspace must readiness check for indexes?
+12. Design three mandatory preconditions before enabling a new endpoint that queries exclusively via `v2`.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Xây dựng chỉ mục là một quá trình, không phải một câu lệnh đơn lẻ.** Với Spring Data Couchbase, hãy thiết kế index từ câu SQL++ thực của repository/`@Query`/`CouchbaseTemplate`; tạo trên đúng bucket/scope/collection; dùng `defer_build` và `BUILD INDEX` khi cần điều phối; theo dõi `system:indexes` với deadline để xác nhận **đúng định nghĩa và trạng thái online**; sau đó xác minh `EXPLAIN` và số liệu thực thi trước khi chuyển lưu lượng.
+**Building an index is a process, not a single statement.** With Spring Data Couchbase, design indexes from the real SQL++ of repositories/`@Query`/`CouchbaseTemplate`; create them on the exact bucket/scope/collection; use `defer_build` and `BUILD INDEX` when orchestration demands it; monitor `system:indexes` with a deadline to confirm **exact definition and `online` state**; then verify `EXPLAIN` and runtime metrics before shifting traffic.
 
-Ở production, trình tự **mở rộng song song → kiểm chứng → chuyển đổi → giám sát → thu hồi** thường an toàn hơn việc xóa index cũ rồi tạo index mới khi ứng dụng đang chạy. Quản lý quyền DDL, năng lực Index Service, rollback, TTL, CAS, giao dịch và scan consistency thành các trách nhiệm rõ ràng sẽ giúp module **SPRING_DATA_COUCHBASE** vận hành ổn định khi dữ liệu và lưu lượng tiếp tục tăng.
+In production, **expand in parallel → verify → switch → observe → contract** is far safer than dropping old indexes before building new ones while the application serves traffic. Separating DDL privileges, Index Service capacity, rollback, TTL, CAS, transactions, and scan consistency into clear responsibilities keeps the **SPRING_DATA_COUCHBASE** module stable as data and traffic continue to grow.

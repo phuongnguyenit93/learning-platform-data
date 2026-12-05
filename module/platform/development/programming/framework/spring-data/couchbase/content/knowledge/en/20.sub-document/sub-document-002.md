@@ -1,33 +1,33 @@
-# Đường dẫn trường, đối tượng lồng nhau và phần tử mảng
+# Field Paths, Nested Objects, and Array Elements
 
-## 1. Vì sao cần hiểu đúng đường dẫn Sub-document?
+## 1. Why Understanding Sub-document Paths Matters
 
-Trong **SPRING_DATA_COUCHBASE**, tài liệu JSON thường được ánh xạ thành entity Java thông qua Spring Data Couchbase, truy cập bằng repository, `CouchbaseTemplate`, SQL++ hoặc Couchbase Java SDK. Khi chỉ cần đọc hay sửa một phần document, Sub-document API của Couchbase cho phép chỉ định một **đường dẫn (path)** vào body JSON thay vì truyền toàn bộ JSON qua mạng.
+In **SPRING_DATA_COUCHBASE**, JSON documents are typically mapped to Java entities through Spring Data Couchbase and accessed via repositories, `CouchbaseTemplate`, SQL++, or the Couchbase Java SDK. When you only need to read or modify part of a document, Couchbase's Sub-document API lets you specify a **path** into the JSON body instead of transferring the entire JSON over the network.
 
-Cú pháp path là hợp đồng rất cụ thể:
+Path syntax is a very specific contract:
 
-- `profile.address.city` trỏ vào field `city` bên trong object `address` của object `profile`.
-- `items[0].sku` trỏ vào field `sku` của **phần tử thứ nhất** trong array `items`.
-- `tags[1]` trỏ vào **phần tử thứ hai** của array `tags`.
-- `stats.views` trỏ vào bộ đếm `views` trong object `stats`.
+- `profile.address.city` points to the `city` field inside the `address` object of the `profile` object.
+- `items[0].sku` points to the `sku` field of the **first element** in the `items` array.
+- `tags[1]` points to the **second element** of the `tags` array.
+- `stats.views` points to the `views` counter inside the `stats` object.
 
-Nếu sai một dấu chấm, dấu ngoặc vuông, tên field hay index mảng, thao tác có thể thất bại hoặc cập nhật sai vị trí mà không phản ánh đúng ý định nghiệp vụ. Việc dùng `@Field` trong Spring Data hay custom conversion còn có thể khiến tên/type trên JSON khác với tên/type Java.
+If a single dot, square bracket, field name, or array index is wrong, the operation may fail or update the wrong location without reflecting business intent. Using `@Field` in Spring Data or custom conversions can also make the JSON field names/types differ from the Java names/types.
 
-Bài này tập trung vào **đường dẫn trường, đối tượng lồng nhau và phần tử mảng**, đi từ cú pháp và thao tác SDK đến tính đúng, concurrency, schema evolution, SQL++ và kiểm thử.
+This lesson focuses on **field paths, nested objects, and array elements**, progressing from syntax and SDK operations to correctness, concurrency, schema evolution, SQL++, and testing.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân tích JSON body thành các path hợp lệ cho `lookupIn` và `mutateIn`.
-2. Phân biệt **object key**, **array index**, field name đặc biệt và document key.
-3. Chọn `get`, `exists`, `count`, `insert`, `replace`, `upsert`, `remove`, `arrayAppend`, `arrayInsert` và `arrayAddUnique` đúng ngữ cảnh.
-4. Hiểu khi nào cần `createPath()` và vì sao nó không sửa được mọi schema sai.
-5. Tránh lost update khi nhiều client sửa nested object/array; dùng CAS khi thao tác phụ thuộc snapshot.
-6. Phối hợp path của SDK với entity mapping Spring Data, SQL++, index, TTL, reactive và migration.
-7. Viết test kiểm tra boundary, missing/null, index dịch chuyển, concurrency và dữ liệu từ nhiều phiên bản.
+1. Analyze a JSON body into valid paths for `lookupIn` and `mutateIn`.
+2. Distinguish **object keys**, **array indexes**, special field names, and document keys.
+3. Choose `get`, `exists`, `count`, `insert`, `replace`, `upsert`, `remove`, `arrayAppend`, `arrayInsert`, and `arrayAddUnique` in the right context.
+4. Understand when `createPath()` is needed and why it cannot fix every broken schema.
+5. Avoid lost updates when multiple clients modify nested objects/arrays; use CAS when an operation depends on a snapshot.
+6. Coordinate SDK paths with Spring Data entity mapping, SQL++, indexes, TTL, reactive APIs, and migrations.
+7. Write tests covering boundaries, missing/null values, shifting indexes, concurrency, and multi-version data.
 
-## 2. JSON mẫu xuyên suốt
+## 2. Sample JSON Used Throughout
 
-Giả sử ứng dụng quản lý đơn hàng tại bucket `shop`, scope `sales`, collection `orders`. Document key ngoài body là `order::1001`; body JSON như sau:
+Suppose an order-management application operates on bucket `shop`, scope `sales`, collection `orders`. The out-of-body document key is `order::1001`; the JSON body is:
 
 ```json
 {
@@ -72,26 +72,26 @@ Giả sử ứng dụng quản lý đơn hàng tại bucket `shop`, scope `sales
 }
 ```
 
-Các path tương ứng:
+The corresponding paths:
 
-| Path | Giá trị ở document mẫu | Kiểu JSON |
+| Path | Value in Sample Document | JSON Type |
 | --- | --- | --- |
 | `customer.id` | `"customer::42"` | string |
 | `customer.profile.display_name` | `"Lan"` | string |
 | `customer.profile.contact.city` | `"Da Nang"` | string |
 | `shipping.address.postal_code` | `"550000"` | string |
 | `shipping.status` | `"PREPARING"` | string |
-| `items` | Hai line items | array |
-| `items[0]` | Object có `line_id="L1"` | object |
+| `items` | Two line items | array |
+| `items[0]` | Object with `line_id="L1"` | object |
 | `items[0].qty` | `2` | number |
 | `items[1].sku` | `"PEN-02"` | string |
 | `tags[0]` | `"online"` | string |
 | `stats.views` | `12` | number |
 | `note` | `null` | null |
 
-Tên field và path là **case-sensitive**: `shipping.address.city` không trùng `shipping.Address.City`. Các chuỗi `postal_code` và `display_name` được lưu theo quy ước JSON, không nhất thiết là Java property names.
+Field names and paths are **case-sensitive**: `shipping.address.city` does not match `shipping.Address.City`. Strings like `postal_code` and `display_name` are stored according to JSON naming conventions, not necessarily Java property names.
 
-## 3. Sơ đồ ba loại vị trí trong document
+## 3. Diagram of the Three Location Types in a Document
 
 ```mermaid
 flowchart TD
@@ -107,19 +107,19 @@ flowchart TD
     E --> K["[0]: string"]
 ```
 
-Có ba mức cần phân biệt:
+There are three levels to distinguish:
 
-1. **Document key** `order::1001`: định danh document trong collection. Nó không phải JSON path. Để đổi key phải thiết kế migration/copy/delete có điều kiện và kiểm tra liên kết, không `upsert("id", ...)`.
-2. **Object field** như `customer.profile.contact.city`: dùng dấu chấm `.` để đi qua object con.
-3. **Array element** như `items[0].qty`: dùng dấu ngoặc vuông `[index]` để chọn phần tử theo **vị trí** hiện tại rồi tiếp tục đi vào object.
+1. **Document key** `order::1001`: identifies the document in the collection. It is not a JSON path. Changing a key requires designing a conditional migration/copy/delete and checking references, not calling `upsert("id", ...)`.
+2. **Object field** such as `customer.profile.contact.city`: uses a dot `.` to traverse into child objects.
+3. **Array element** such as `items[0].qty`: uses square brackets `[index]` to select an element by its current **position** and then continue traversing into the object.
 
-Một Sub-document request chỉ nhắm tới **một document key**, dù bên trong có nhiều path. Không phải một query tìm document theo điều kiện `WHERE`.
+A Sub-document request targets **only one document key**, even when it includes multiple paths inside. It is not a query searching for documents by a `WHERE` condition.
 
-## 4. Cú pháp path cơ bản: dấu chấm và ngoặc vuông
+## 4. Basic Path Syntax: Dots and Square Brackets
 
-### 4.1. Object field
+### 4.1. Object Fields
 
-Đường dẫn `shipping.address.city` tương ứng các cấp:
+The path `shipping.address.city` corresponds to these levels:
 
 ```text
 shipping (object)
@@ -127,7 +127,7 @@ shipping (object)
         └── city (string)
 ```
 
-Ví dụ dùng Couchbase Java SDK:
+Example using the Couchbase Java SDK:
 
 ```java
 import java.util.List;
@@ -135,7 +135,7 @@ import com.couchbase.client.java.Collection;
 import com.couchbase.client.java.kv.LookupInSpec;
 import com.couchbase.client.java.kv.LookupInResult;
 
-// orders là Collection đã được cấu hình tới shop.sales.orders.
+// orders is a Collection configured for shop.sales.orders.
 LookupInResult result = orders.lookupIn(
     "order::1001",
     List.of(LookupInSpec.get("shipping.address.city"))
@@ -144,15 +144,15 @@ LookupInResult result = orders.lookupIn(
 String city = result.contentAs(0, String.class);
 ```
 
-Trong đoạn này, `"order::1001"` là key, còn `"shipping.address.city"` là path trong body. `contentAs(0, String.class)` đọc **kết quả spec thứ nhất**, không phải phần tử mảng thứ nhất của JSON.
+In this snippet, `"order::1001"` is the key, and `"shipping.address.city"` is the path inside the body. `contentAs(0, String.class)` reads the **result of the first spec**, not the first array element of the JSON.
 
-### 4.2. Array index
+### 4.2. Array Indexes
 
-Path `items[0].sku` gồm:
+The path `items[0].sku` consists of:
 
-1. Chọn field `items` là array.
-2. Lấy phần tử có index `0` (phần tử thứ nhất).
-3. Lấy property `sku` của object đó.
+1. Selecting the `items` array field.
+2. Retrieving the element at index `0` (the first element).
+3. Retrieving the `sku` property of that object.
 
 ```java
 LookupInResult result = orders.lookupIn(
@@ -167,11 +167,11 @@ String firstSku = result.contentAs(0, String.class);
 long secondQty = result.contentAs(1, Long.class);
 ```
 
-**Array index bắt đầu từ 0**, không bắt đầu từ 1. `items[1]` là dòng đơn hàng thứ hai. Các biểu diễn `items.0.sku` và `items[1]` không đồng nghĩa; array element phải dùng cú pháp ngoặc vuông đúng SDK.
+**Array indexes are 0-based**, not 1-based. `items[1]` is the second order line. Notations like `items.0.sku` and `items[1]` are not interchangeable; array elements must use the square-bracket syntax required by the SDK.
 
-### 4.3. Chọn toàn object hoặc toàn array
+### 4.3. Selecting an Entire Object or Entire Array
 
-Bạn không buộc phải xuống đến scalar leaf:
+You do not have to drill down to a scalar leaf:
 
 ```java
 LookupInResult result = orders.lookupIn(
@@ -182,27 +182,27 @@ LookupInResult result = orders.lookupIn(
     )
 );
 
-// Có thể giải giá trị JSON thành JsonObject/JsonArray hoặc
-// lớp tương thích với serializer và SDK đang dùng.
+// The JSON value can be decoded into JsonObject/JsonArray or
+// classes compatible with the serializer and SDK in use.
 ```
 
-Khi lấy cả `items` với nhiều ngàn phần tử, phản hồi lại lớn dù gọi `lookupIn`. Sub-document chỉ tiết kiệm payload khi bạn **chọn phạm vi nhỏ hơn đáng kể** so với body.
+If you fetch all of `items` containing thousands of elements, the response will still be large even when calling `lookupIn`. Sub-document only saves payload when you **select a significantly smaller scope** than the full body.
 
-### 4.4. Đường dẫn phải trỏ đến dữ liệu thật
+### 4.4. The Path Must Point to Real Data
 
-Ví dụ:
+For example:
 
-- `shipping.address.city`: hợp lệ trong document mẫu.
-- `shipping.city`: không tồn tại, vì `city` nằm dưới `address`.
-- `items[2].sku`: ngoài phạm vi khi array chỉ có 2 phần tử.
-- `items[0].price_minor.amount`: không phù hợp vì `price_minor` là number.
-- `tags[0].name`: không phù hợp vì `tags[0]` là string.
+- `shipping.address.city`: valid in the sample document.
+- `shipping.city`: does not exist, because `city` is nested under `address`.
+- `items[2].sku`: out of bounds when the array only has 2 elements.
+- `items[0].price_minor.amount`: invalid because `price_minor` is a number.
+- `tags[0].name`: invalid because `tags[0]` is a string.
 
-Một path **có cú pháp đúng** vẫn có thể **không hợp lệ đối với JSON thực**.
+A **syntactically valid** path can still be **invalid against the actual JSON**.
 
-## 5. Phân biệt path literal với dấu chấm trong tên field
+## 5. Distinguishing Literal Dots in Field Names from Nested Paths
 
-JSON cho phép object key chứa dấu chấm. Hai body sau khác nhau:
+JSON allows object keys to contain dots. The two bodies below are different:
 
 ```json
 {
@@ -222,16 +222,16 @@ JSON cho phép object key chứa dấu chấm. Hai body sau khác nhau:
 }
 ```
 
-Trong body thứ nhất, `display.name` là **một tên field literal**. Trong body thứ hai, đó là **hai cấp object**. Nếu gửi `settings.display.name`, SDK diễn giải dấu chấm như path separator, không tự biết rằng body có field tên `display.name`.
+In the first body, `display.name` is **a single literal field name**. In the second body, it is **two object levels**. If you send `settings.display.name`, the SDK interprets the dot as a path separator and does not automatically know the body has a field literally named `display.name`.
 
-Couchbase Sub-document path hỗ trợ **bao field name bằng backticks** khi chứa dấu chấm hoặc ký tự đặc biệt. Ví dụ trong đoạn text sau, hai backticks bao quanh tên field `display.name`:
+Couchbase Sub-document paths support **wrapping field names in backticks** when they contain dots or special characters. In the text snippet below, two backticks enclose the field name `display.name`:
 
 ```text
 settings.`display.name`
 `billing.info`.region
 ```
 
-Trong Java, path tương ứng là chuỗi chứa ký tự backtick thật:
+In Java, the corresponding path is a string containing literal backtick characters:
 
 ```java
 String path = "settings.`display.name`";
@@ -242,29 +242,29 @@ LookupInResult result = orders.lookupIn(
 );
 ```
 
-Khi tên field có cả dấu backtick hoặc ký tự đặc biệt phức tạp, phải áp dụng quy tắc escape của **Sub-document path grammar** theo phiên bản SDK; không tự ghép nguyên chuỗi tên field từ dữ liệu người dùng.
+When a field name also contains backticks or complex special characters, you must apply the escaping rules of the **Sub-document path grammar** for your SDK version; never concatenate raw field names directly from user data.
 
-**Khuyến nghị thiết kế schema:** ưu tiên tên JSON đơn giản như `display_name`. Dùng nested object khi thực sự có quan hệ cấu trúc, không dùng dấu chấm trong literal key trừ khi đã có contract/bộ công cụ xử lý thống nhất.
+**Schema design recommendation:** prefer simple JSON names such as `display_name`. Use nested objects when a structural relationship genuinely exists, and avoid dots in literal keys unless a unified contract and tooling handle them consistently.
 
-### 5.1. Path injection là một rủi ro thật
+### 5.1. Path Injection Is a Real Risk
 
-Một endpoint nhận `path` tự do từ request có thể cho phép sửa `roles`, `_class`, `schema_version` hoặc `amount_minor` nếu không whitelist. Đây không chỉ là lỗi cú pháp mà còn là **lỗi phân quyền cấp field**.
+An endpoint accepting a free-form `path` parameter from the request could allow modifying `roles`, `_class`, `schema_version`, or `amount_minor` if not whitelisted. This is not merely a syntax bug—it is a **field-level authorization vulnerability**.
 
-Chọn typed operations:
+Choose typed operations:
 
 ```java
 public void updateShippingCity(
         String orderId, String newCity) {
-    // Chỉ cho phép path shipping.address.city cố định,
-    // kiểm tra authorization và validate newCity trước SDK.
+    // Allow only the fixed shipping.address.city path,
+    // check authorization, and validate newCity before calling the SDK.
 }
 ```
 
-Không biến HTTP input thành raw Sub-document path có thể điều khiển bởi client mà không kiểm tra.
+Never turn HTTP input into a raw client-controlled Sub-document path without validation.
 
-## 6. Đọc nhiều đường dẫn trong một `lookupIn`
+## 6. Reading Multiple Paths in One `lookupIn`
 
-Một request có thể chứa nhiều lookup specs nhằm giảm số lần round-trip KV:
+A single request can include multiple lookup specs to reduce KV round trips:
 
 ```java
 import java.util.List;
@@ -290,32 +290,32 @@ int numberOfLines = result.contentAs(3, Integer.class);
 boolean hasTrackingCode = result.exists(4);
 ```
 
-**Hai hệ thống chỉ số khác nhau:**
+**Two different indexing systems:**
 
-- `items[0]` là chỉ số trong JSON array.
-- `contentAs(2, Long.class)` là vị trí spec thứ ba trong request.
+- `items[0]` is an index inside the JSON array.
+- `contentAs(2, Long.class)` is the position of the third spec in the request.
 
-Đổi thứ tự specs nhưng không đổi chỉ số khi đọc result là lỗi thường gặp. Cách giảm lỗi là khai báo constant cho vị trí, đặt tên phương thức đọc rõ ràng và test cấu trúc kết quả.
+Reordering specs without updating result indexes is a common bug. To reduce errors, declare constants for positions, name reader methods clearly, and test result structure.
 
-### 6.1. Đọc nhiều path có phải snapshot nhất quán không?
+### 6.1. Is Reading Multiple Paths a Consistent Snapshot?
 
-Các lookup specs cùng request được xử lý trên **một document** theo semantics Sub-document của Couchbase, giúp tránh tình huống mỗi path được đọc ở một network round-trip và xen giữa là update khác. Tuy nhiên, sau khi `lookupIn` trả về, writer khác vẫn có thể cập nhật document trước khi ứng dụng thực hiện `mutateIn`. Khi quyết định ghi phụ thuộc những giá trị vừa đọc, hãy lấy và dùng CAS.
+Lookup specs in the same request are processed against **one document** under Couchbase Sub-document semantics, avoiding the case where each path is read in a separate network round trip with another update interleaved in between. However, after `lookupIn` returns, another writer can still update the document before the application performs `mutateIn`. When a write decision depends on values just read, capture and pass CAS.
 
-### 6.2. Không dùng `get` mù cho optional path
+### 6.2. Do Not Blindly Use `get` for Optional Paths
 
-Với `shipping.tracking_code` chưa tồn tại:
+When `shipping.tracking_code` does not exist yet:
 
-- `LookupInSpec.exists(...)` hữu ích khi chỉ cần biết path có hiện diện không.
-- `LookupInSpec.get(...)` có thể trả trạng thái path không tìm thấy hoặc gây lỗi khi giải content tùy API/spec.
-- `LookupInSpec.count(...)` không thay thế existence check nếu path đang là scalar hoặc thiếu.
+- `LookupInSpec.exists(...)` is useful when you only need to know whether the path is present.
+- `LookupInSpec.get(...)` may return a path-not-found status or throw when decoding content depending on the API/spec.
+- `LookupInSpec.count(...)` does not substitute for an existence check if the path is currently a scalar or missing.
 
-Đừng mặc định path MISSING sẽ được `contentAs` chuyển thành Java `null`.
+Never assume a MISSING path will automatically turn into Java `null` via `contentAs`.
 
-## 7. Khác biệt giữa MISSING, NULL, sai kiểu và index ngoài mảng
+## 7. Differences Between MISSING, NULL, Type Mismatch, and Out-of-Bounds Indexes
 
-Bốn trạng thái cần được kiểm thử riêng.
+Four states must be tested separately.
 
-### 7.1. Field MISSING
+### 7.1. MISSING Field
 
 ```json
 {
@@ -327,9 +327,9 @@ Bốn trạng thái cần được kiểm thử riêng.
 }
 ```
 
-Path `shipping.address.postal_code` không tồn tại. Có thể là field optional, schema V1 hoặc lỗi producer. Nếu business yêu cầu bắt buộc, trả lỗi/đánh dấu migration; đừng tự tạo default mơ hồ.
+The path `shipping.address.postal_code` does not exist. It could be an optional field, a V1 schema, or a producer bug. If business rules require it, return an error or flag for migration; do not invent ambiguous defaults.
 
-### 7.2. Field tồn tại nhưng là NULL
+### 7.2. Field Exists but Is NULL
 
 ```json
 {
@@ -341,9 +341,9 @@ Path `shipping.address.postal_code` không tồn tại. Có thể là field opti
 }
 ```
 
-Path `shipping.address.city` tồn tại, nhưng value JSON là `null`. Đây khác với MISSING; `exists` và `get` cần được diễn giải theo spec/result, test cụ thể SDK version.
+The path `shipping.address.city` exists, but the JSON value is `null`. This differs from MISSING; `exists` and `get` must be interpreted according to spec/result semantics and tested on your specific SDK version.
 
-### 7.3. Parent là scalar thay vì object
+### 7.3. Parent Is a Scalar Instead of an Object
 
 ```json
 {
@@ -351,9 +351,9 @@ Path `shipping.address.city` tồn tại, nhưng value JSON là `null`. Đây kh
 }
 ```
 
-`shipping.address.city` không thể đi qua `shipping` như một object. `createPath()` không được coi là công cụ tự thay đổi string thành object rồi xóa dữ liệu cũ: đây là **schema conflict**, cần migration/validation.
+`shipping.address.city` cannot traverse `shipping` as an object. `createPath()` must not be treated as a tool to overwrite a string into an object and discard old data: this is a **schema conflict** requiring migration/validation.
 
-### 7.4. Array index ngoài giới hạn
+### 7.4. Array Index Out of Bounds
 
 ```json
 {
@@ -363,11 +363,11 @@ Path `shipping.address.city` tồn tại, nhưng value JSON là `null`. Đây kh
 }
 ```
 
-`items[0].qty` tồn tại; `items[1].qty` không tồn tại vì array có một phần tử. `items[100].qty` không được tự tạo đủ 100 phần tử trống chỉ vì một subdoc spec cần sửa. Array insertion có semantics vị trí riêng; kiểm tra range và mục tiêu trước khi chọn spec.
+`items[0].qty` exists; `items[1].qty` does not exist because the array has one element. `items[100].qty` will not automatically pad 100 empty elements just because a subdoc spec wants to modify it. Array insertion has its own positional semantics; check range and target before choosing a spec.
 
-### 7.5. So với SQL++
+### 7.5. Comparison with SQL++
 
-SQL++ có cú pháp truy vấn cùng JSON shape:
+SQL++ has syntax for querying the same JSON shape:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -377,11 +377,11 @@ WHERE o.shipping.address.city IS MISSING
    OR o.shipping.address.city IS NULL;
 ```
 
-Lưu ý: Sub-document API thực hiện KV access **theo một document key**, SQL++ có thể tìm **nhiều documents** bằng predicate và cần query planning/index/consistency thích hợp.
+Note: the Sub-document API performs KV access **by a single document key**, whereas SQL++ can search **multiple documents** by predicate and requires appropriate query planning, indexes, and consistency.
 
-## 8. Thay một leaf field: `replace` và `upsert`
+## 8. Replacing a Leaf Field: `replace` and `upsert`
 
-Khi path đã tồn tại và business không muốn tạo field mới:
+When the path already exists and business logic does not want to create a new field:
 
 ```java
 import java.util.List;
@@ -396,9 +396,9 @@ orders.mutateIn(
 );
 ```
 
-`replace` yêu cầu target path tồn tại; đây là lợi thế khi schema mới kỳ vọng sẵn `shipping.address.city`. Nếu path thiếu, error có thể phát hiện document bị sai schema.
+`replace` requires the target path to exist; this is advantageous when the new schema already expects `shipping.address.city`. If the path is missing, the error can catch schema-invalid documents.
 
-Nếu field optional có thể chưa tồn tại:
+If an optional field may not exist yet:
 
 ```java
 orders.mutateIn(
@@ -410,23 +410,23 @@ orders.mutateIn(
 );
 ```
 
-`upsert` là thao tác **path-level**: tạo field nếu chưa có hoặc thay giá trị hiện có. Nó **không** đồng nghĩa tạo toàn bộ document key mới nếu key `order::1001` không tồn tại.
+`upsert` is a **path-level** operation: it creates the field if absent or replaces the existing value. It does **not** mean creating a whole new document key if key `order::1001` does not exist.
 
-### 8.1. Vì sao không dùng `upsert` cho mọi trường hợp?
+### 8.1. Why Not Use `upsert` Everywhere?
 
-Nếu schema yêu cầu mọi order V2 phải có `shipping.status`, nhưng document thực tế thiếu field này, dùng `upsert` sẽ khiến update có vẻ thành công dù bản ghi trước đó không hợp lệ. Với các invariant quan trọng, `replace` giúp fail fast khi cấu trúc không đúng kỳ vọng.
+If the schema requires every V2 order to have `shipping.status`, yet a real document is missing that field, using `upsert` makes the update appear to succeed even though the prior record was invalid. For critical invariants, `replace` helps fail fast when the structure deviates from expectations.
 
-Chọn spec theo ý nghĩa:
+Choose specs by intent:
 
-| Ý định | Lựa chọn |
+| Intent | Choice |
 | --- | --- |
-| Đổi field đã tồn tại, phát hiện sai schema | `replace` |
-| Thêm field mới nhưng muốn phát hiện ghi trùng | `insert` |
-| Tạo hoặc cập nhật field optional | `upsert` |
-| Xóa field không còn dùng | `remove` |
-| Đổi nguyên object có chủ đích | `replace` trên object path, kiểm soát mất field con |
+| Modify an existing field and detect schema mismatch | `replace` |
+| Add a new field while detecting duplicate writes | `insert` |
+| Create or update an optional field | `upsert` |
+| Remove an unused field | `remove` |
+| Intentionally replace an entire object | `replace` on the object path, guarding against losing child fields |
 
-### 8.2. Cập nhật hai leaf fields trong một request
+### 8.2. Updating Two Leaf Fields in One Request
 
 ```java
 orders.mutateIn(
@@ -440,11 +440,11 @@ orders.mutateIn(
 );
 ```
 
-Các specs trong **cùng một `mutateIn`** được áp dụng atomic ở mức document nếu request thành công; nếu một spec lỗi, request không nên để lại trạng thái chỉ cập nhật một phần. Điều đó không tự tạo transaction cho nhiều document keys.
+Specs within **the same `mutateIn`** apply atomically at the document level if the request succeeds; if one spec fails, the request should not leave a partially updated state. That does not create a transaction across multiple document keys.
 
-## 9. Tạo nested object khi thiếu `createPath()`
+## 9. Creating Missing Nested Objects with `createPath()`
 
-Giả sử document V1 chỉ có:
+Suppose a V1 document only has:
 
 ```json
 {
@@ -454,7 +454,7 @@ Giả sử document V1 chỉ có:
 }
 ```
 
-Bạn muốn bổ sung `shipping.address.city`:
+You want to add `shipping.address.city`:
 
 ```java
 orders.mutateIn(
@@ -467,19 +467,19 @@ orders.mutateIn(
 );
 ```
 
-Khi parent object hợp lệ có thể tạo được, `createPath()` cho phép tạo các object trung gian cần thiết. Nhưng cần phân biệt:
+When missing parent objects can validly be created, `createPath()` allows creating the necessary intermediate objects. However, distinguish these cases:
 
-- **Thiếu parent**: có thể tạo khi spec/SDK hỗ trợ.
-- **Parent đã là object**: cập nhật field con phù hợp.
-- **Parent là string/number/array sai cấu trúc**: không mặc định `createPath()` sửa được.
-- **Cần tạo array rỗng hoặc nhiều phần tử**: không coi `createPath()` như cơ chế mở rộng array tùy ý; hãy chọn đúng array operation hoặc khởi tạo structure hợp lệ trước.
-- **Parent mang dữ liệu V1 cần migrate**: không tự tạo thêm field mới mà bỏ dữ liệu cũ mâu thuẫn.
+- **Missing parent:** can be created when supported by the spec/SDK.
+- **Parent is already an object:** updates the child field normally.
+- **Parent is a string/number/array of the wrong structure:** do not assume `createPath()` can fix it.
+- **Need to create an empty array or multiple elements:** do not treat `createPath()` as a mechanism for arbitrarily expanding arrays; choose the right array operation or initialize a valid structure first.
+- **Parent holds V1 data needing migration:** do not simply create a new field while leaving conflicting old data behind.
 
-Dùng `createPath()` là quyết định về schema, không chỉ cách bỏ qua lỗi `PathNotFound`.
+Using `createPath()` is a schema decision, not merely a way to silence `PathNotFound` errors.
 
-### 9.1. Khởi tạo một object có kiểm soát
+### 9.1. Initializing an Object Deliberately
 
-Nếu logic cần tạo cả cấu trúc `shipping.address`, có thể xây một JSON object tường minh:
+If logic needs to create the entire `shipping.address` structure, you can build an explicit JSON object:
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -496,11 +496,11 @@ orders.mutateIn(
 );
 ```
 
-**Cảnh báo:** `upsert("shipping.address", address)` thay **giá trị của cả object `address`**, không chỉ thêm `postal_code`. Nếu address trước đó có `street`, `district` hoặc fields của producer khác, các fields đó có thể bị mất. Khi chỉ cần sửa một leaf, ưu tiên leaf path.
+**Warning:** `upsert("shipping.address", address)` replaces **the value of the entire `address` object**, not just adding `postal_code`. If `address` previously had `street`, `district`, or fields from another producer, those fields will be lost. When only one leaf needs changing, prefer the leaf path.
 
-## 10. Xóa field và phần tử mảng bằng `remove`
+## 10. Deleting Fields and Array Elements with `remove`
 
-Xóa field object:
+Deleting an object field:
 
 ```java
 orders.mutateIn(
@@ -511,9 +511,9 @@ orders.mutateIn(
 );
 ```
 
-Sau khi xóa, `shipping.tracking_code` trở thành MISSING, không phải JSON null.
+After removal, `shipping.tracking_code` becomes MISSING, not JSON null.
 
-Xóa một phần tử trong array:
+Deleting an element in an array:
 
 ```java
 orders.mutateIn(
@@ -524,23 +524,23 @@ orders.mutateIn(
 );
 ```
 
-Với `tags=["online","priority"]`, xóa index 0 khiến `"priority"` dịch sang index 0. Nếu code khác giữ index 1 từ trước, nó có thể đọc/sửa nhầm sau khi array thay đổi. Đây là lý do **array index không phải business identifier ổn định**.
+With `tags=["online","priority"]`, removing index 0 shifts `"priority"` to index 0. If other code held index 1 from earlier, it could read or modify the wrong element after the array changes. This is why **an array index is not a stable business identifier**.
 
-### 10.1. Khi nào không nên xóa bằng index?
+### 10.1. When Should You Avoid Deleting by Index?
 
-Với `items` trong đơn hàng, mỗi phần tử có `line_id`. Nếu muốn xóa line `L2`, thao tác `remove("items[1]")` chỉ đúng khi bạn biết chắc dòng `L2` vẫn đang ở vị trí 1. Trong môi trường nhiều writer, cần:
+For `items` in an order, each element has a `line_id`. If you want to delete line `L2`, `remove("items[1]")` is only right if you are certain line `L2` is still at position 1. In a multi-writer environment, you should:
 
-1. Đọc array/line IDs.
-2. Xác định vị trí hiện tại.
-3. Lấy CAS của document ở cùng lần đọc.
-4. Xóa với CAS tương ứng.
-5. Khi conflict, đọc lại và tìm lại theo `line_id`.
+1. Read the array / line IDs.
+2. Determine the current position.
+3. Capture the document CAS from the same read.
+4. Remove using that CAS.
+5. On conflict, re-read and locate the item again by `line_id`.
 
-Nếu mỗi line item cần lifecycle hoặc update độc lập ở tần suất cao, cân nhắc tách thành document riêng hoặc cấu trúc keyed-object thay vì array dài.
+If each line item requires an independent lifecycle or frequent updates, consider splitting into separate documents or a keyed-object structure instead of a long array.
 
-## 11. Thêm vào array: append, prepend, insert
+## 11. Adding to Arrays: Append, Prepend, Insert
 
-Giả sử `tags`:
+Suppose `tags` is:
 
 ```json
 {
@@ -548,7 +548,7 @@ Giả sử `tags`:
 }
 ```
 
-### 11.1. Thêm cuối mảng — `arrayAppend`
+### 11.1. Appending to the End — `arrayAppend`
 
 ```java
 orders.mutateIn(
@@ -559,7 +559,7 @@ orders.mutateIn(
 );
 ```
 
-Sau mutation thành công, array minh họa:
+After a successful mutation, the resulting array looks like:
 
 ```json
 {
@@ -567,9 +567,9 @@ Sau mutation thành công, array minh họa:
 }
 ```
 
-Thêm cuối không yêu cầu biết length/index trước, thuận tiện hơn tự đọc array rồi tính `tags[2]`.
+Appending to the end does not require knowing the length/index beforehand, making it safer than reading the array and computing `tags[2]`.
 
-### 11.2. Thêm đầu mảng — `arrayPrepend`
+### 11.2. Prepending to the Start — `arrayPrepend`
 
 ```java
 orders.mutateIn(
@@ -580,9 +580,9 @@ orders.mutateIn(
 );
 ```
 
-Sau khi prepend, mọi index cũ dịch thêm một vị trí. Nếu client dùng index 0 làm "tag quan trọng", cần định nghĩa rõ thứ tự và sự thay đổi vị trí.
+After prepending, every previous index shifts by one. If clients treat index 0 as the "primary tag," ordering and position-shift semantics must be clearly defined.
 
-### 11.3. Chèn vào vị trí — `arrayInsert`
+### 11.3. Inserting at a Position — `arrayInsert`
 
 ```java
 orders.mutateIn(
@@ -594,9 +594,9 @@ orders.mutateIn(
 );
 ```
 
-`tags[1]` ở đây là **vị trí muốn chèn**, không phải path của field con. Sau insert, các phần tử từ vị trí đó trở đi dịch sang phải. Hãy dùng vị trí chỉ khi ý nghĩa thứ tự thật sự quan trọng và có chiến lược concurrency phù hợp.
+`tags[1]` here is **the insertion position**, not a child field path. After insertion, elements from that index onward shift right. Use positional insertion only when element order truly matters and you have an appropriate concurrency strategy.
 
-### 11.4. Thêm object vào array
+### 11.4. Adding an Object to an Array
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -615,11 +615,11 @@ orders.mutateIn(
 );
 ```
 
-Lưu ý: SDK xử lý `JsonObject` ở đây **không tự chạy custom conversions** trên class Java domain, không tự kiểm tra tổng tiền đơn hàng hoặc trạng thái `SHIPPED`. Với aggregate có invariant về lines, amount và stock, cần service/transaction/mapper có kiểm soát.
+Note: the SDK handling `JsonObject` here **does not run custom conversions** on Java domain classes, nor does it check order totals or `SHIPPED` status. For aggregates with invariants across lines, amounts, and stock, use a controlled service, transaction, or mapper.
 
-## 12. Tính duy nhất của phần tử với `arrayAddUnique`
+## 12. Element Uniqueness with `arrayAddUnique`
 
-Nếu `tags` là array primitive và yêu cầu không trùng:
+If `tags` is a primitive array and duplicates must be prevented:
 
 ```java
 orders.mutateIn(
@@ -630,22 +630,22 @@ orders.mutateIn(
 );
 ```
 
-Khi value đã có trong array, thao tác có thể báo lỗi "path/value exists" theo semantics của SDK thay vì âm thầm thêm bản sao. Không coi phương thức này là giải pháp chung cho mọi kiểu object, nested arrays hoặc quy tắc uniqueness nghiệp vụ phức tạp.
+When the value is already in the array, the operation reports a "path/value exists" error per SDK semantics rather than silently adding a duplicate. Do not treat this method as a general solution for objects, nested arrays, or complex business uniqueness rules.
 
-**Ví dụ sai về kỳ vọng:** hai object line item có cùng `line_id` nhưng khác `qty`. `arrayAddUnique` không tự hiểu rằng `line_id` là khóa nghiệp vụ, cũng không bảo đảm unique constraint của `line_id` trong mảng object theo ý muốn.
+**Example of a flawed expectation:** two line-item objects sharing the same `line_id` but with different `qty`. `arrayAddUnique` does not understand that `line_id` is a business key, nor does it enforce uniqueness of `line_id` inside an array of objects.
 
-Muốn uniqueness theo business ID:
+To enforce uniqueness by business ID:
 
-- Dùng keyed object: `lines_by_id.L1` (cần escape nếu ID chứa ký tự đặc biệt).
-- Hoặc thiết kế mỗi line item thành một document có key ổn định.
-- Hoặc đọc/validate toàn aggregate và ghi có CAS/transaction.
-- Hoặc áp dụng constraint ở persistence/application layer theo mô hình dữ liệu.
+- Use a keyed object: `lines_by_id.L1` (escaping if the ID contains special characters).
+- Or model each line item as its own document with a deterministic key.
+- Or read/validate the entire aggregate and write with CAS/transactions.
+- Or enforce constraints at the persistence/application layer according to the data model.
 
-Không dùng mảng như một bảng quan hệ có unique index tự động trên field con.
+Do not treat an array like a relational table with an automatic unique index on a child field.
 
-## 13. Sửa một field nằm trong phần tử mảng
+## 13. Modifying a Field Inside an Array Element
 
-Để đổi quantity của dòng đầu tiên:
+To change the quantity of the first line:
 
 ```java
 orders.mutateIn(
@@ -656,28 +656,28 @@ orders.mutateIn(
 );
 ```
 
-Điều kiện ngầm của ví dụ:
+Implicit assumptions of this example:
 
-- `items` tồn tại và là array.
-- `items[0]` tồn tại và là object.
-- `qty` tồn tại và là JSON number theo hợp đồng.
-- Dòng thứ nhất đúng là dòng mà nghiệp vụ cần sửa.
-- Sửa `qty` không vi phạm total, stock, discount hoặc trạng thái order.
+- `items` exists and is an array.
+- `items[0]` exists and is an object.
+- `qty` exists and is a JSON number per contract.
+- The first line is actually the line business logic intends to edit.
+- Changing `qty` does not violate totals, stock, discounts, or order status.
 
-Nếu cần sửa dòng có `line_id="L2"`, Sub-document path **không phải SQL++ predicate**: nó không cung cấp cách viết tương đương `items[?line_id="L2"].qty` bằng cách tự suy index. Hãy đọc các line IDs, xác định index và dùng CAS; hoặc chọn mô hình keyed object/document cho workload cập nhật theo ID.
+If you need to update the line with `line_id="L2"`, a Sub-document path **is not a SQL++ predicate**: it does not offer syntax equivalent to `items[?line_id="L2"].qty` by inferring the index. Read the line IDs, resolve the index, and use CAS; or choose a keyed-object/document-per-line model for ID-based update workloads.
 
-### 13.1. Vì sao index mảng dễ bị stale?
+### 13.1. Why Do Array Indexes Easily Become Stale?
 
-Một luồng thao tác có thể diễn ra:
+An execution sequence can happen like this:
 
-1. Request A đọc `items`; thấy `L2` ở index 1.
-2. Request B chèn một line mới tại index 0.
-3. Request A gửi `replace("items[1].qty", 10)`.
-4. Index 1 giờ là `L1`; Request A có thể cập nhật **sai line item** nếu không có CAS.
+1. Request A reads `items`; sees `L2` at index 1.
+2. Request B inserts a new line at index 0.
+3. Request A sends `replace("items[1].qty", 10)`.
+4. Index 1 is now `L1`; Request A may update **the wrong line item** if CAS is not used.
 
-Đây là **semantic race**. Ngay cả khi riêng mutation `replace` có tính atomic trên document, nó vẫn có thể atomic **ở sai vị trí** so với ý định ban đầu. CAS giúp bắt document đã thay đổi từ lúc A đọc.
+This is a **semantic race**. Even though the `replace` mutation itself is atomic on the document, it can execute atomically **at the wrong position** relative to the original intent. CAS catches documents modified since A's read.
 
-### 13.2. Mẫu đọc-và-ghi với CAS
+### 13.2. Read-and-Write Pattern with CAS
 
 ```java
 import java.util.List;
@@ -694,10 +694,10 @@ LookupInResult snapshot = orders.lookupIn(
 );
 
 long cas = snapshot.cas();
-// Ở đây parse items, tìm line_id="L2" và xác định currentIndex.
-// currentIndex phải được xác định từ chính snapshot.
+// Parse items here, find line_id="L2", and determine currentIndex.
+// currentIndex must be resolved from this exact snapshot.
 
-// Ví dụ sau khi xác minh L2 đang ở index 1:
+// Example after confirming L2 is currently at index 1:
 int currentIndex = 1;
 String qtyPath = "items[" + currentIndex + "].qty";
 
@@ -708,32 +708,32 @@ orders.mutateIn(
 );
 ```
 
-Đoạn trên minh họa cách truyền CAS, chưa cung cấp hàm parse/lookup `line_id` đầy đủ; trong hệ thống thật **không hard-code index 1** nếu chưa đối chiếu snapshot. Nếu CAS conflict, phải đọc lại và xác định lại index, không retry cùng path cũ một cách mù quáng.
+The snippet above illustrates passing CAS without providing the full `line_id` parsing/lookup helper; in production code, **never hard-code index 1** without checking the snapshot. On a CAS conflict, re-read and re-resolve the index—never blindly retry the same stale path.
 
-## 14. Bảng chọn thao tác theo loại path
+## 14. Operation Selection Table by Path Type
 
-| Mục tiêu | Path/ví dụ | Spec gợi ý | Rủi ro |
+| Goal | Path / Example | Suggested Spec | Risk |
 | --- | --- | --- | --- |
-| Đọc scalar nested | `shipping.status` | `LookupInSpec.get` | Path thiếu/sai kiểu |
-| Kiểm tra field optional | `shipping.tracking_code` | `LookupInSpec.exists` | MISSING khác NULL |
-| Đếm line items | `items` | `LookupInSpec.count` | Path phải là array/object phù hợp |
-| Đổi leaf có sẵn | `shipping.address.city` | `MutateInSpec.replace` | Schema V1 khác path |
-| Tạo leaf optional | `shipping.tracking_code` | `MutateInSpec.upsert` | Có thể che dấu field bắt buộc thiếu |
-| Tạo nested object | `shipping.address.city` | `upsert(...).createPath()` | Không sửa parent sai kiểu |
-| Xóa optional field | `shipping.tracking_code` | `remove` | Thành MISSING, không phải null |
-| Đổi phần tử array | `tags[0]` | `replace` | Index có thể dịch chuyển |
-| Xóa phần tử array | `tags[1]` | `remove` | Các phần tử sau bị đổi index |
-| Thêm cuối mảng | `tags` | `arrayAppend` | Có thể tạo duplicate |
-| Thêm đầu mảng | `tags` | `arrayPrepend` | Index cũ dịch chuyển |
-| Chèn giữa mảng | `tags[1]` | `arrayInsert` | Race về vị trí |
-| Thêm primitive không trùng | `tags` | `arrayAddUnique` | Không hiểu business uniqueness của object |
-| Tăng bộ đếm | `stats.views` | `increment` | Không tự kiểm tra domain invariant |
+| Read nested scalar | `shipping.status` | `LookupInSpec.get` | Missing path / wrong type |
+| Check optional field | `shipping.tracking_code` | `LookupInSpec.exists` | MISSING differs from NULL |
+| Count line items | `items` | `LookupInSpec.count` | Path must be an appropriate array/object |
+| Change existing leaf | `shipping.address.city` | `MutateInSpec.replace` | V1 schema has a different path |
+| Create optional leaf | `shipping.tracking_code` | `MutateInSpec.upsert` | May hide a missing required field |
+| Create nested object | `shipping.address.city` | `upsert(...).createPath()` | Does not fix wrong-type parent |
+| Delete optional field | `shipping.tracking_code` | `remove` | Becomes MISSING, not null |
+| Replace array element | `tags[0]` | `replace` | Index may shift |
+| Remove array element | `tags[1]` | `remove` | Subsequent elements shift indexes |
+| Append to array | `tags` | `arrayAppend` | Can create duplicates |
+| Prepend to array | `tags` | `arrayPrepend` | Old indexes shift |
+| Insert into middle of array | `tags[1]` | `arrayInsert` | Positional race |
+| Add unique primitive | `tags` | `arrayAddUnique` | Does not understand object business uniqueness |
+| Increment counter | `stats.views` | `increment` | Does not enforce domain invariants |
 
-Các API cụ thể và phương thức fluent như `createPath()` cần được kiểm tra ở **SDK version** đang dùng. Bảng thể hiện ý nghĩa, không phải lời hứa rằng mọi spec hợp lệ với mọi JSON shape.
+Specific APIs and fluent methods such as `createPath()` must be verified against your **SDK version**. This table conveys intent, not a promise that every spec is valid on every JSON shape.
 
-## 15. Multi-spec request và giới hạn tính nguyên tử
+## 15. Multi-Spec Requests and Atomicity Limits
 
-Một `mutateIn` có thể gửi nhiều specs trên cùng document:
+A single `mutateIn` can send multiple specs on the same document:
 
 ```java
 orders.mutateIn(
@@ -749,21 +749,21 @@ orders.mutateIn(
 );
 ```
 
-Với request thành công, các thay đổi thuộc **một mutation atomic trên document key `order::1001`**. Nếu một spec thất bại, không được giả định các spec khác đã được commit độc lập. Một request không phải ba lời gọi mạng tách rời.
+When the request succeeds, the changes belong to **one atomic mutation on document key `order::1001`**. If one spec fails, do not assume other specs were committed independently. One request is not three separate network calls.
 
-Ngược lại, ba lần gọi `mutateIn` riêng biệt không có atomicity chung: request đầu có thể thành công, request hai thất bại, request ba vẫn chưa chạy.
+Conversely, three separate `mutateIn` calls share no joint atomicity: the first request may succeed, the second fail, and the third never run.
 
-### 15.1. Có những giới hạn nào?
+### 15.1. What Limits Exist?
 
-Sub-document API có giới hạn số specs/độ dài path/request theo server/SDK, và document vẫn có giới hạn kích thước. Không gom tùy ý hàng trăm thao tác vào một request rồi mong SDK tự tách mà vẫn giữ transaction semantics. Khi vượt giới hạn, phải chia nghiệp vụ hoặc dùng kỹ thuật khác theo đúng yêu cầu consistency.
+The Sub-document API has limits on the number of specs, path length, and request size per server/SDK version, and documents still have size limits. Do not pack hundreds of operations into one request expecting the SDK to split them while preserving transaction semantics. When exceeding limits, split the business workflow or use another mechanism matching consistency requirements.
 
-### 15.2. Các specs phụ thuộc nhau
+### 15.2. Dependent Specs
 
-Nếu thao tác thứ hai phụ thuộc cấu trúc vừa được spec thứ nhất tạo, cần test chính xác semantics **thứ tự và kết quả** của request trên phiên bản SDK/server đang chạy. Không dùng một multi-spec mutation để tái cấu trúc JSON phức tạp mà không có integration test, đặc biệt khi cùng request vừa xóa parent vừa sửa child path.
+If a second operation depends on structure created by the first spec, test the exact **ordering and outcome semantics** on your running SDK/server version. Do not use a single multi-spec mutation for complex JSON restructuring without integration tests, especially when the same request deletes a parent and modifies a child path.
 
-## 16. Array index và mô hình dữ liệu: khi nào nên đổi sang keyed object?
+## 16. Array Indexes vs. Data Modeling: When to Switch to a Keyed Object?
 
-Giả sử đơn hàng có 500 line items, thường xuyên cập nhật theo `line_id`.
+Suppose an order has 500 line items updated frequently by `line_id`.
 
 **Array model:**
 
@@ -776,7 +776,7 @@ Giả sử đơn hàng có 500 line items, thường xuyên cập nhật theo `l
 }
 ```
 
-Ưu điểm: giữ thứ tự tự nhiên, dễ serialize danh sách, phù hợp khi thường đọc cùng nhau. Nhược: cập nhật theo ID phải tìm index hiện tại; insert/remove làm dịch vị trí.
+Pros: preserves natural order, easy to serialize as a list, fits workloads that read items together. Cons: updating by ID requires finding the current index; inserts/removes shift positions.
 
 **Keyed-object model:**
 
@@ -790,21 +790,21 @@ Giả sử đơn hàng có 500 line items, thường xuyên cập nhật theo `l
 }
 ```
 
-Ưu: có thể nhắm trực tiếp path `items_by_id.L2.qty` khi ID là key an toàn cho path. Nhược: cần quản lý thứ tự riêng, quy tắc escape cho ID, xử lý schema và tính nhất quán giữa `items_by_id` và `item_order`.
+Pros: can target `items_by_id.L2.qty` directly when IDs are path-safe keys. Cons: must manage ordering separately, escaping rules for IDs, schema handling, and consistency between `items_by_id` and `item_order`.
 
 **Document-per-line model:**
 
-- `order::1001` giữ header.
-- `order::1001::line::L1` giữ dòng L1.
-- `order::1001::line::L2` giữ dòng L2.
+- `order::1001` holds the header.
+- `order::1001::line::L1` holds line L1.
+- `order::1001::line::L2` holds line L2.
 
-Ưu: cập nhật độc lập theo key. Nhược: nhiều documents, cần query/index và có thể cần transaction hoặc reconciliation cho invariant tổng đơn hàng.
+Pros: independent updates by key. Cons: multiple documents, requires queries/indexes, and may need transactions or reconciliation for order-total invariants.
 
-Không có mô hình duy nhất tốt cho mọi workload. Phải cân nhắc tần suất cập nhật độc lập, kích thước document, query theo line, hot-key contention và yêu cầu atomicity.
+No single model fits every workload. Weigh independent update frequency, document size, line-level queries, hot-key contention, and atomicity requirements.
 
-## 17. Ranh giới với Spring Data Couchbase mapping
+## 17. Boundary with Spring Data Couchbase Mapping
 
-Trong Spring Data, một entity có thể là:
+In Spring Data, an entity might look like:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -826,41 +826,41 @@ public class OrderDocument {
     @Version
     private Long version;
 
-    // Constructors, validation và accessors của ứng dụng.
+    // Application constructors, validation, and accessors.
 }
 ```
 
-`Shipping` có thể khai báo Java property `postalCode` nhưng được ghi thành `postal_code` bằng `@Field`. SDK Sub-document **không đọc annotation đó**. Cú pháp path phải theo **field JSON thực tế**: `shipping.address.postal_code`.
+`Shipping` may declare Java property `postalCode` while storing JSON `postal_code` via `@Field`. SDK Sub-document **does not read those annotations**. Paths must follow the **actual JSON field names**: `shipping.address.postal_code`.
 
-### 17.1. Custom conversions không tự áp dụng ở SDK raw
+### 17.1. Custom Conversions Do Not Run Automatically on Raw SDK Calls
 
-Giả sử Java domain có `SkuCode`, `Money` hoặc `Instant`. `CouchbaseCustomConversions` có thể ghi những kiểu này thành string, object hoặc number khi entity đi qua `MappingCouchbaseConverter`. Nhưng `orders.mutateIn(...)` chỉ nhận path và giá trị JSON-compatible; nó không tự hỏi Spring Data phải convert object Java như thế nào.
+Suppose the Java domain has `SkuCode`, `Money`, or `Instant`. `CouchbaseCustomConversions` may serialize these types to strings, objects, or numbers when an entity flows through `MappingCouchbaseConverter`. However, `orders.mutateIn(...)` only accepts paths and JSON-compatible values; it does not ask Spring Data how to convert a Java object.
 
-Sai lầm:
+Mistake:
 
 ```java
-// Không giả định một domain object bất kỳ luôn được SDK
-// serialize giống Spring Data @WritingConverter.
+// Do not assume an arbitrary domain object is always serialized
+// by the SDK identically to a Spring Data @WritingConverter.
 MutateInSpec.upsert("items[0].price", domainMoney);
 ```
 
-Tốt hơn: chuyển `domainMoney` sang đúng JSON representation đã công bố, ví dụ `price_minor` number và `currency` string, rồi gửi các path cụ thể — hoặc để repository/mapper xử lý nếu business invariant phức tạp.
+Better: convert `domainMoney` into the published JSON representation, such as numeric `price_minor` and string `currency`, and send those specific paths—or let the repository/mapper handle updates when business invariants are complex.
 
-### 17.2. Spring Data save sau SDK mutation
+### 17.2. Spring Data `save` After an SDK Mutation
 
-Giả sử request A đọc entity qua repository, request B dùng SDK `mutateIn` sửa `shipping.status`. Nếu A sau đó `save` entity cũ mà không có optimistic locking phù hợp, dữ liệu từ B có thể bị ghi đè.
+Suppose request A reads an entity via a repository, and request B uses SDK `mutateIn` to update `shipping.status`. If A later calls `save` on the stale entity without proper optimistic locking, B's data can be overwritten.
 
-`@Version`/CAS giúp phát hiện cập nhật đồng thời. Trước khi triển khai hai đường truy cập trên cùng document, kiểm thử:
+`@Version`/CAS helps detect concurrent updates. Before deploying two access paths against the same document, test:
 
-- Entity CAS/version trước và sau `mutateIn`.
-- `save` entity stale có báo conflict không?
-- Retry có đọc lại các field và đánh giá lại rule nghiệp vụ không?
-- TTL/expiry có được bảo toàn theo policy không?
-- Auditing/callback Spring Data có bị bỏ qua khi SDK update trực tiếp không?
+- Entity CAS/version before and after `mutateIn`.
+- Whether saving a stale entity raises a conflict.
+- Whether retries re-read fields and re-evaluate business rules.
+- Whether TTL/expiry is preserved per policy.
+- Whether Spring Data auditing/callbacks are skipped during direct SDK updates.
 
-## 18. Khi nào cần CAS cho nested path và array?
+## 18. When Is CAS Needed for Nested Paths and Arrays?
 
-Một `mutateIn` độc lập như `increment("stats.views",1)` có thể thực hiện cập nhật số nguyên tại server mà không cần Java đọc giá trị trước. Nhưng khi quyết định phụ thuộc snapshot (ví dụ "nếu status còn PREPARING thì đổi thành IN_TRANSIT", "nếu L2 ở index 1 thì cập nhật qty"), cần kiểm tra concurrency.
+An independent `mutateIn` such as `increment("stats.views",1)` can perform an integer update server-side without Java reading the value first. But when a decision depends on a snapshot (for example, "if status is still PREPARING, change it to IN_TRANSIT," or "if L2 is at index 1, update qty"), concurrency checks are required.
 
 ```java
 LookupInResult before = orders.lookupIn(
@@ -885,27 +885,27 @@ if ("PREPARING".equals(status)) {
 }
 ```
 
-CAS áp dụng cho **document**, không phải chỉ field `shipping.status`. Nếu writer khác sửa `stats.views` giữa hai lần gọi, CAS cũng có thể thay đổi và request trên bị từ chối. Đây là trade-off: đảm bảo tính đúng với snapshot nhưng có thể tăng conflict trên document nóng.
+CAS applies to the **entire document**, not just the `shipping.status` field. If another writer increments `stats.views` between the two calls, CAS changes and the request above is rejected. This is a trade-off: it guarantees snapshot correctness at the cost of higher contention on hot documents.
 
-### 18.1. Retry có ý nghĩa
+### 18.1. Meaningful Retries
 
-Khi CAS mismatch:
+On CAS mismatch:
 
-1. Đọc lại thông tin cần thiết.
-2. Kiểm tra lại trạng thái, line IDs hoặc rule.
-3. Xác định lại array index nếu array có thể đổi.
-4. Ghi với CAS mới nếu vẫn hợp lệ.
-5. Dừng sau giới hạn retry/backoff, trả conflict nếu cần người dùng giải quyết.
+1. Re-read the needed information.
+2. Re-check statuses, line IDs, or rules.
+3. Re-resolve array indexes if the array could have changed.
+4. Write with the new CAS if still valid.
+5. Stop after a bounded retry/backoff limit and return a conflict if user resolution is needed.
 
-Không chỉ cập nhật biến `cas` rồi retry **cùng array path cũ** mà không xem xét nội dung; đó có thể biến conflict thành cập nhật sai line.
+Do not merely refresh the `cas` variable and retry **the same old array path** without inspecting the contents; that can turn a caught conflict into updating the wrong line.
 
-### 18.2. Atomicity không đồng nghĩa transaction nhiều document
+### 18.2. Atomicity Does Not Mean Multi-Document Transactions
 
-Nhiều paths trong `order::1001` có thể atomic qua một `mutateIn`. Nhưng sửa `order::1001` và `inventory::BOOK-01` cần cơ chế consistency cho **hai documents** (Couchbase transaction hoặc thiết kế idempotent/outbox/reconciliation). Sub-document path không cho phép "đi xuyên" sang key khác.
+Multiple paths in `order::1001` can be atomic via one `mutateIn`. Updating both `order::1001` and `inventory::BOOK-01` requires consistency across **two documents** (Couchbase transactions or an idempotent/outbox/reconciliation design). Sub-document paths cannot "cross over" into another key.
 
-## 19. TTL/expiry, durability và consistency của query
+## 19. TTL/Expiry, Durability, and Query Consistency
 
-Khi sửa nested field bằng KV, expiry/TTL là metadata do Couchbase quản lý, không phải một JSON path dưới `shipping`. Nếu muốn bảo toàn expiry khi mutation, dùng tùy chọn SDK tương ứng khi hỗ trợ:
+When updating nested fields via KV, expiry/TTL is metadata managed by Couchbase, not a JSON path under `shipping`. If you need to preserve expiry during a mutation, use the corresponding SDK option when supported:
 
 ```java
 orders.mutateIn(
@@ -919,27 +919,27 @@ orders.mutateIn(
 );
 ```
 
-Kiểm tra hành vi thực trên phiên bản SDK/server đang dùng; đừng dựa vào giả định mọi mutation luôn giữ hoặc luôn reset TTL. Với dữ liệu thanh toán/đối soát, TTL phải theo chính sách lưu trữ riêng.
+Verify actual behavior on your SDK/server version; do not assume every mutation always preserves or always resets TTL. For payment/reconciliation records, TTL must follow explicit retention policies.
 
-Durability quy định mức bảo đảm mutation đã được lưu/replicate, **khác** với tính atomic multi-spec. SQL++ query consistency quy định mức dữ liệu qua index có thể quan sát sau KV mutation, **khác** với cả hai khái niệm trên.
+Durability specifies the guarantee that a mutation is persisted/replicated, which is **different** from multi-spec atomicity. SQL++ query consistency specifies how fresh indexed data must be after a KV mutation, which is **different** from both concepts above.
 
-Một `lookupIn` theo key có thể thấy dữ liệu KV vừa sửa trong khi một SQL++ query qua GSI chưa thấy vì index visibility. Không kết luận path sai chỉ từ kết quả query chưa đồng bộ theo mức nhất quán đã chọn.
+A `lookupIn` by key can observe the freshly mutated KV data while a SQL++ query through GSI does not see it yet due to index visibility. Never conclude a path is wrong solely because an eventually consistent query has not caught up.
 
-## 20. Đường dẫn trong SQL++ và Sub-document giống nhau đến mức nào?
+## 20. How Similar Are Paths in SQL++ and Sub-document?
 
-Cả hai đều nhắm vào cấu trúc JSON, nhưng **khác cú pháp/khả năng diễn đạt**:
+Both target JSON structure, yet **their syntax and expressiveness differ**:
 
-| Nhu cầu | Sub-document KV | SQL++ |
+| Need | KV Sub-document | SQL++ |
 | --- | --- | --- |
-| Đọc `shipping.address.city` theo ID | `lookupIn(key, get(path))` | `SELECT o.shipping.address.city ... WHERE META(o).id=...` |
-| Đọc line đầu tiên | `get("items[0]")` | `SELECT o.items[0] ...` |
-| Đọc mọi item thỏa `sku="BOOK-01"` | Không hỗ trợ predicate truy tìm array element tùy ý ngay trong path | `ANY item IN o.items SATISFIES ... END` hoặc `UNNEST` |
-| Sửa một line khi đã biết index | `replace("items[1].qty", ...)` | SQL++ UPDATE theo cú pháp/condition phù hợp |
-| Tìm tất cả orders theo city | Cần biết keys từ trước | `WHERE shipping.address.city = ...` + index |
-| Sửa một document theo key | KV rất trực tiếp | Query service có overhead/kế hoạch riêng |
-| Tính aggregate nhiều orders | Không phải nhiệm vụ KV subdoc | SQL++ `COUNT`, `SUM`, `GROUP BY` |
+| Read `shipping.address.city` by ID | `lookupIn(key, get(path))` | `SELECT o.shipping.address.city ... WHERE META(o).id=...` |
+| Read first line | `get("items[0]")` | `SELECT o.items[0] ...` |
+| Read every item matching `sku="BOOK-01"` | No predicate search inside array paths | `ANY item IN o.items SATISFIES ... END` or `UNNEST` |
+| Modify a line when index is known | `replace("items[1].qty", ...)` | SQL++ UPDATE with appropriate syntax/condition |
+| Find all orders by city | Requires knowing keys ahead of time | `WHERE shipping.address.city = ...` + index |
+| Modify one document by key | KV is very direct | Query service has its own overhead/planning |
+| Aggregate across many orders | Not KV subdoc's job | SQL++ `COUNT`, `SUM`, `GROUP BY` |
 
-Ví dụ SQL++ lấy order chứa dòng `BOOK-01`:
+SQL++ example retrieving orders containing `BOOK-01`:
 
 ```sql
 SELECT META(o).id AS orderId
@@ -949,11 +949,11 @@ WHERE ANY item IN o.items
       END;
 ```
 
-Đừng cố đặt `items[?sku="BOOK-01"]` trong Sub-document path. Nếu cần find-by-property, hãy dùng SQL++ hoặc mô hình data theo key phù hợp.
+Do not try to write `items[?sku="BOOK-01"]` inside a Sub-document path. When you need find-by-property, use SQL++ or a key-oriented data model.
 
-### 20.1. Index dựa trên đường dẫn JSON
+### 20.1. Indexes Based on JSON Paths
 
-Một index cho city:
+An index for city:
 
 ```sql
 CREATE INDEX ix_orders_city
@@ -962,7 +962,7 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Array index cho SKU từng dòng:
+An array index for line-item SKUs:
 
 ```sql
 CREATE INDEX ix_orders_item_sku
@@ -971,9 +971,9 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Đổi `@Field` hoặc custom mapping khiến field JSON/path thay đổi thì phải cập nhật **Sub-document path, SQL++ predicate và index expression** cùng nhau. SDK mutation không tự thiết kế lại index; Couchbase chỉ duy trì các index đã khai báo theo dữ liệu thực.
+If changing `@Field` or custom mapping alters JSON field names/paths, update **Sub-document paths, SQL++ predicates, and index expressions** together. SDK mutations do not redesign indexes; Couchbase only maintains declared indexes against actual data.
 
-### 20.2. Dùng `EXPLAIN` và đánh giá hiệu năng
+### 20.2. Using `EXPLAIN` and Evaluating Performance
 
 ```sql
 EXPLAIN
@@ -982,11 +982,11 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.shipping.address.city = "Ha Noi";
 ```
 
-Quan sát index được chọn, spans và các fetch/filter/sort cần thiết. Không suy rằng có index `ix_orders_city` thì query chắc chắn luôn dùng nó; optimizer phụ thuộc statistics, predicate, selectivity và định nghĩa index.
+Inspect the chosen index, spans, and any required fetch/filter/sort steps. Do not assume that having `ix_orders_city` guarantees every query will use it; the optimizer depends on statistics, predicates, selectivity, and index definitions.
 
-## 21. Schema evolution: từ nested field cũ sang path mới
+## 21. Schema Evolution: From an Old Nested Field to a New Path
 
-Giả sử V1:
+Suppose V1 is:
 
 ```json
 {
@@ -996,7 +996,7 @@ Giả sử V1:
 }
 ```
 
-V2:
+V2 is:
 
 ```json
 {
@@ -1009,22 +1009,22 @@ V2:
 }
 ```
 
-Một `MutateInSpec.upsert("shipping.address.city", ...)` trên V1 có thể tạo field mới, nhưng **không tự xóa** `shipping.city`. Hai nguồn sự thật sẽ cùng tồn tại nếu bạn không migrate đúng.
+A `MutateInSpec.upsert("shipping.address.city", ...)` on V1 creates the new field, yet **does not automatically delete** `shipping.city`. Two sources of truth will coexist unless you migrate properly.
 
-Quy trình:
+Workflow:
 
-1. Kiểm kê số documents theo `shipping.city` và `shipping.address.city` bằng SQL++.
-2. Quy định field đích và schema version.
-3. Triển khai reader/adapter hiểu V1/V2 khi cần.
-4. Với mỗi V1, đọc giá trị cũ và CAS.
-5. Dùng một mutation phù hợp để tạo path mới, xóa field cũ và cập nhật `schema_version`, có CAS để tránh ghi đè.
-6. Kiểm tra readback JSON và repository entity mapping.
-7. Cập nhật SQL++ query/index và SDK code; theo dõi V1 còn lại.
-8. Chỉ bỏ đường đọc V1 sau khi mọi producer/consumer đều dùng V2.
+1. Inventory documents having `shipping.city` vs. `shipping.address.city` using SQL++.
+2. Define target fields and schema version.
+3. Deploy readers/adapters that understand V1/V2 when needed.
+4. For each V1 document, read the old value and CAS.
+5. Use an appropriate mutation to create the new path, remove the old field, and update `schema_version`, guarded by CAS to prevent overwrites.
+6. Verify JSON readback and repository entity mapping.
+7. Update SQL++ queries/indexes and SDK code; monitor remaining V1 documents.
+8. Retire the V1 read path only after every producer/consumer is on V2.
 
-Đừng assume `createPath()` là migration engine. Nó không hiểu ý nghĩa hai field cùng chỉ city, không tự resolve dữ liệu mâu thuẫn hay xác thực postal code.
+Do not assume `createPath()` is a migration engine. It does not understand that two fields both represent city, resolve conflicting values, or validate postal codes.
 
-### 21.1. SQL++ audit mixed schema
+### 21.1. SQL++ Audit for Mixed Schemas
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -1036,15 +1036,15 @@ WHERE o.shipping.city IS NOT MISSING
    OR o.shipping.address.city IS MISSING;
 ```
 
-Một query audit có thể cần primary/secondary index thích hợp và có thể chạy tốn tài nguyên trên collection lớn. Đừng chạy DML backfill toàn bucket chỉ vì thấy một số document V1; cần batching, CAS, monitoring và rollback plan.
+An audit query may need an appropriate primary/secondary index and can be resource-intensive on large collections. Do not fire a bucket-wide DML backfill just because some V1 documents exist; use batching, CAS, monitoring, and a rollback plan.
 
-### 21.2. Không xóa dữ liệu chưa được nhận diện
+### 21.2. Never Delete Unreconciled Data
 
-Nếu `shipping.city="Da Nang"` nhưng `shipping.address.city="Ha Noi"` cùng tồn tại, không tự chọn một field mà không rõ thứ tự cập nhật và nguồn authoritative. Phải có conflict resolution/audit để tránh mất thông tin.
+If both `shipping.city="Da Nang"` and `shipping.address.city="Ha Noi"` coexist, do not pick one arbitrarily without knowing the update order and authoritative source. Establish conflict resolution/auditing to prevent data loss.
 
-## 22. Reactive Sub-document operations
+## 22. Reactive Sub-document Operations
 
-Couchbase Java SDK có reactive interface để thao tác KV/subdoc, phù hợp khi ứng dụng dùng WebFlux hoặc Spring Data reactive repository.
+The Couchbase Java SDK provides a reactive interface for KV/subdoc operations, suitable when the application uses WebFlux or Spring Data reactive repositories.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -1052,7 +1052,7 @@ import java.util.List;
 import com.couchbase.client.java.kv.LookupInResult;
 import com.couchbase.client.java.kv.LookupInSpec;
 
-// orders là synchronous SDK Collection.
+// orders is the synchronous SDK Collection.
 Mono<LookupInResult> response = orders.reactive().lookupIn(
     "order::1001",
     List.of(
@@ -1066,57 +1066,57 @@ Mono<String> cityMono = response.map(
 );
 ```
 
-Publisher cần được subscribe/verify để có I/O. Trong test, dùng `StepVerifier` khi dự án có `reactor-test`; không dùng blocking `orders.lookupIn(...)` ngay trong event-loop chỉ để đọc một scalar.
+A publisher must be subscribed to/verified for I/O to occur. In tests, use `StepVerifier` when `reactor-test` is available; never call blocking `orders.lookupIn(...)` on an event-loop thread just to read a scalar.
 
-Reactive SDK subdoc vẫn dùng **JSON paths**, không tự thông qua `MappingCouchbaseConverter` và không tự sinh index. Quy tắc CAS, missing/null, array index và schema vẫn như đường KV tương ứng.
+Reactive SDK subdoc still operates on **JSON paths**, bypassing `MappingCouchbaseConverter` and without auto-creating indexes. CAS, missing/null, array index, and schema rules remain identical to the synchronous KV path.
 
-## 23. Bảo mật, validation và observability
+## 23. Security, Validation, and Observability
 
-Không expose endpoint `PATCH /orders/{id}?path=...` cho client tự gửi arbitrary path. Những path nguy hiểm gồm:
+Do not expose an endpoint like `PATCH /orders/{id}?path=...` letting clients pass arbitrary paths. Dangerous paths include:
 
-- `_class` hoặc `schema_version`: thay đổi type/schema metadata trong body.
-- `customer.id`: thay đổi quan hệ sở hữu đơn hàng.
-- `shipping.status`: bypass state machine.
-- `items[0].price_minor`: thay đổi giá trị tiền đã chốt.
-- `roles` hoặc các field phân quyền nếu có.
-- `audit.createdBy` hoặc trường lưu vết.
+- `_class` or `schema_version`: alters type/schema metadata in the body.
+- `customer.id`: changes order ownership.
+- `shipping.status`: bypasses the state machine.
+- `items[0].price_minor`: alters finalized monetary amounts.
+- `roles` or authorization fields if present.
+- `audit.createdBy` or audit-trail fields.
 
-Thiết kế API typed như `updateAddressCity(orderId,newCity)`, `appendAllowedTag(orderId,tag)`. Whitelist path, kiểm tra caller có quyền với document key, validate kiểu/value và dùng CAS khi trạng thái liên quan.
+Design typed APIs like `updateAddressCity(orderId,newCity)` and `appendAllowedTag(orderId,tag)`. Whitelist paths, verify caller permissions on the document key, validate types/values, and use CAS when state matters.
 
-Log lỗi nên ghi document key/correlation ID, **path đã whitelist**, loại lỗi và schema version. Không log email, địa chỉ hoặc thông tin cá nhân/secret không cần thiết. Cần metric cho:
+Error logs should record the document key/correlation ID, **whitelisted path**, error category, and schema version. Do not log unnecessary emails, addresses, PII, or secrets. Track metrics for:
 
-- Path not found / mismatch / invalid array index.
-- CAS conflict và số retry.
-- Tỷ lệ V1/V2 và lỗi schema.
-- Latency `lookupIn`/`mutateIn` và số specs.
-- Query latency/consistency khi kiểm tra read-after-write.
-- Field updates thất bại do authorization hoặc validation.
+- Path not found / type mismatch / invalid array index.
+- CAS conflicts and retry counts.
+- V1/V2 ratios and schema errors.
+- `lookupIn`/`mutateIn` latency and spec counts.
+- Query latency/consistency when checking read-after-write.
+- Field updates rejected due to authorization or validation.
 
-## 24. Những lỗi thường gặp và cách xử lý
+## 24. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Investigate |
 | --- | --- | --- |
-| `get("shipping.city")` lỗi | City nằm ở `shipping.address.city` | Đọc JSON raw và đối chiếu path. |
-| `get("items[1].sku")` lỗi | Array chỉ có một phần tử | `count("items")` và xem index 0-based. |
-| `replace` lỗi khi field optional chưa có | Target path phải tồn tại | Dùng `upsert` nếu contract cho phép. |
-| `upsert` nested field lỗi | Parent object chưa tồn tại | Xem `createPath()` và parent type. |
-| `createPath()` không giúp | Parent đang là scalar/array sai kiểu | Migration, không ép đổi kiểu. |
-| Tên field chứa dấu chấm bị hiểu thành nesting | Chưa escape literal key | Backtick-quote field name. |
-| Cập nhật sai line item | Index mảng đã dịch do writer khác | Đọc lại line ID và CAS. |
-| `arrayAppend` tạo tag trùng | Append không kiểm uniqueness | `arrayAddUnique` cho primitive phù hợp hoặc logic riêng. |
-| `arrayAddUnique` không đảm bảo unique theo `line_id` | Không áp dụng business-key uniqueness của object | Dùng keyed-object hoặc document keys. |
-| Đổi `shipping.address` làm mất `street` | Replace cả object thay vì leaf | Sửa leaf path khi chỉ đổi một giá trị. |
-| SDK mutation thành công nhưng repository read sai | Không qua Spring Data mapping, schema/validation lệch | Kiểm tra JSON, `@Field` và converters. |
-| `@Version` conflict sau SDK mutation | CAS document thay đổi | Refresh entity, retry có điều kiện. |
-| SQL++ chưa thấy field mới sau mutate | GSI/query consistency | KV lookupIn và scan consistency phù hợp. |
-| Document hết hạn bất ngờ | Expiry policy của mutation chưa rõ | Test TTL với options phù hợp. |
-| Path được user tự chọn sửa field nhạy cảm | Thiếu whitelist và authorization | API typed, validate path/value. |
+| `get("shipping.city")` fails | City lives at `shipping.address.city` | Inspect raw JSON and verify path. |
+| `get("items[1].sku")` fails | Array has only one element | `count("items")` and check 0-based indexing. |
+| `replace` fails when optional field is absent | Target path must exist | Use `upsert` if the contract allows. |
+| `upsert` on nested field fails | Parent object does not exist yet | Check `createPath()` and parent type. |
+| `createPath()` does not help | Parent is a wrong-type scalar/array | Migrate; do not force type replacement. |
+| Field name with dot treated as nesting | Literal key not escaped | Backtick-quote the field name. |
+| Wrong line item updated | Array index shifted by another writer | Re-read line ID and use CAS. |
+| `arrayAppend` creates duplicate tag | Append does not check uniqueness | Use `arrayAddUnique` for primitives or custom logic. |
+| `arrayAddUnique` does not enforce `line_id` uniqueness | No object business-key uniqueness | Use keyed objects or separate document keys. |
+| Replacing `shipping.address` loses `street` | Replaced whole object instead of leaf | Update the leaf path when only one value changes. |
+| SDK mutation succeeds but repository read fails | Skipped Spring Data mapping; schema/validation drift | Inspect JSON, `@Field`, and converters. |
+| `@Version` conflict after SDK mutation | Document CAS changed | Refresh entity and retry conditionally. |
+| SQL++ does not see new field after mutate | GSI/query consistency | Compare KV `lookupIn` and appropriate scan consistency. |
+| Document expires unexpectedly | Mutation expiry policy unclear | Test TTL with appropriate options. |
+| User-supplied path edits sensitive fields | Missing whitelist and authorization | Typed APIs, path/value validation. |
 
-## 25. Chiến lược kiểm thử cho nested objects và arrays
+## 25. Testing Strategy for Nested Objects and Arrays
 
-### 25.1. Khởi tạo dữ liệu test qua SDK
+### 25.1. Seeding Test Data via the SDK
 
-Trong collection test cô lập:
+In an isolated test collection:
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -1137,9 +1137,9 @@ JsonObject initial = JsonObject.create()
 orders.insert("order::subdoc::test-2", initial);
 ```
 
-Ví dụ dùng key test riêng. Trong ứng dụng thực tế cần đảm bảo key chưa tồn tại trước `insert` và dọn dữ liệu sau test; không làm trên collection production.
+This example uses a dedicated test key. In real applications, ensure the key does not exist before `insert` and clean up after tests; never run tests against a production collection.
 
-### 25.2. Kiểm tra lookup nested và array
+### 25.2. Testing Nested and Array Lookups
 
 ```java
 String testId = "order::subdoc::test-2";
@@ -1159,9 +1159,9 @@ assert before.contentAs(1, Integer.class) == 2;
 assert before.contentAs(2, Integer.class) == 2;
 ```
 
-Phép assert `contentAs(1)` đọc spec thứ hai, tương ứng path `items[0].qty`. Để test hoạt động trên SDK/JSON codec cụ thể, chọn numeric target class phù hợp với kiểu được deserialize thực tế.
+The assertion at `contentAs(1)` reads the second spec, matching path `items[0].qty`. For tests running against a specific SDK/JSON codec, pick numeric target classes matching the actual deserialized type.
 
-### 25.3. Kiểm tra mutation nhiều path
+### 25.3. Testing Multi-Path Mutations
 
 ```java
 orders.mutateIn(
@@ -1191,112 +1191,111 @@ assert after.contentAs(1, Integer.class) == 4;
 assert after.contentAs(2, Integer.class) == 3;
 ```
 
-Kiểm tra thêm rằng `items[1]` còn nguyên, không mất `line_id` hay fields khác. Nếu mutation trên `items[0].qty` có ảnh hưởng tới tổng tiền, cần xác minh domain invariant ở service, không chỉ kiểm tra giá trị qty.
+Also verify that `items[1]` remains intact without losing `line_id` or other fields. If updating `items[0].qty` affects the order total, verify the domain invariant at the service layer rather than checking only `qty`.
 
-### 25.4. Ma trận test lỗi và cạnh tranh
+### 25.4. Error and Concurrency Test Matrix
 
-| Ca test | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Đọc `items[0]` và `items[1]` | Đúng hai phần tử; thứ tự spec độc lập index array. |
-| Đọc `items[2]` khi array có 2 phần tử | Lỗi/trạng thái path missing rõ. |
-| Đọc field MISSING | Không âm thầm coi là giá trị hợp lệ. |
-| Đọc JSON null | Phân biệt với field missing. |
-| `replace` trên missing field | Thất bại theo contract. |
-| `upsert(...).createPath()` với thiếu parent object | Tạo object trung gian nếu được hỗ trợ. |
-| `createPath()` với parent string | Không phá schema để thay bằng object. |
-| Xóa `tags[0]` | Phần tử sau dịch index. |
-| Chèn `tags[1]` | Thứ tự mới đúng. |
-| Append cùng tag hai lần | Xác nhận duplicate policy. |
-| `arrayAddUnique` với duplicate primitive | Phát hiện trùng theo semantics SDK. |
-| Hai client cùng thay array, một client giữ index cũ | CAS conflict hoặc tái tính index. |
-| Multi-spec trong đó một path sai | Không có commit một phần trái atomicity. |
-| Stale entity `@Version` sau `mutateIn` | Optimistic locking phát hiện nếu cấu hình. |
-| Query ngay sau KV mutation | Phân biệt consistency và query path. |
-| SDK raw rồi repository đọc | `@Field`/type mapping/validation tương thích. |
-| Reactive lookup/mutation | Publisher được subscribe và verify completion/error. |
-| Path client tự do sửa field nhạy cảm | Bị từ chối tại application boundary. |
+| Read `items[0]` and `items[1]` | Exact two elements; spec order independent of array index. |
+| Read `items[2]` when array has 2 elements | Clear missing-path error/status. |
+| Read MISSING field | Not silently treated as a valid value. |
+| Read JSON null | Distinguished from missing field. |
+| `replace` on missing field | Fails per contract. |
+| `upsert(...).createPath()` with missing parent object | Creates intermediate objects when supported. |
+| `createPath()` with string parent | Does not break schema by replacing with an object. |
+| Remove `tags[0]` | Subsequent elements shift indexes. |
+| Insert `tags[1]` | Correct new ordering. |
+| Append same tag twice | Confirms duplicate policy. |
+| `arrayAddUnique` with duplicate primitive | Detects duplicate per SDK semantics. |
+| Two clients modify array; one holds old index | CAS conflict or index re-resolution. |
+| Multi-spec with one invalid path | No partial commit violating atomicity. |
+| Stale `@Version` entity after `mutateIn` | Optimistic locking detects conflict if configured. |
+| Query right after KV mutation | Distinguishes consistency from query path. |
+| Raw SDK write then repository read | `@Field`/type mapping/validation compatible. |
+| Reactive lookup/mutation | Publisher subscribed and completion/error verified. |
+| Arbitrary client path editing sensitive field | Rejected at the application boundary. |
 
-### 25.5. Vì sao cần integration test?
+### 25.5. Why Are Integration Tests Necessary?
 
-Unit test của một hàm tạo chuỗi `"items[0].qty"` không chứng minh server chấp nhận path, array chứa đúng kiểu hay CAS hoạt động. Integration test trên Couchbase thật cần cho:
+Unit testing a function that builds `"items[0].qty"` does not prove the server accepts the path, the array has the right types, or CAS works. Integration tests against real Couchbase are required for:
 
-- Cú pháp path và escaping.
-- JSON type mismatch, nested object, index boundary.
+- Path syntax and escaping.
+- JSON type mismatches, nested objects, and index bounds.
 - Multi-spec atomicity.
-- CAS/version và TTL behavior.
-- SQL++/GSI visibility và index.
-- Spring Data mapping khi SDK subdoc sửa body trực tiếp.
+- CAS/version and TTL behavior.
+- SQL++/GSI visibility and indexes.
+- Spring Data mapping when SDK subdoc modifies the body directly.
 
-Không cần chạy full build/production deployment để chứng minh một bài Markdown đã được soạn; các test trong bài là **mẫu để người học triển khai** trong dự án phù hợp.
+A full build or production deployment is not needed to validate an authored Markdown lesson; the tests here are **templates for learners to implement** in an appropriate project.
 
-## 26. Bài thực hành
+## 26. Hands-on Exercises
 
-### Bài 1 — Đọc cây JSON bằng path
+### Exercise 1 — Reading a JSON Tree by Path
 
-Tạo document mẫu `order::1001`. Gọi `lookupIn` cho `customer.profile.contact.city`, `items[0].sku`, `items[1].price_minor` và `tags[0]`. Vẽ cây JSON và ghi lại kiểu giá trị của từng path. Thử `items[2].sku`, giải thích lý do không tồn tại.
+Create the sample document `order::1001`. Call `lookupIn` for `customer.profile.contact.city`, `items[0].sku`, `items[1].price_minor`, and `tags[0]`. Diagram the JSON tree and note each path's value type. Try `items[2].sku` and explain why it does not exist.
 
-### Bài 2 — Tên field đặc biệt
+### Exercise 2 — Special Field Names
 
-Tạo object có literal key `"display.name"` bên cạnh nested object `display.name`. Viết path có backtick quoting và path không quoting, so sánh kết quả. Không dùng raw input user làm path.
+Create an object having a literal `"display.name"` key alongside a nested `display.name` object. Write paths with backtick quoting and without quoting, and compare the results. Never use raw user input as a path.
 
-### Bài 3 — Bổ sung địa chỉ lồng nhau
+### Exercise 3 — Adding a Nested Address
 
-Tạo V1 chỉ có `shipping.status`, thiếu `shipping.address`. Thử `upsert("shipping.address.city",...)` không tạo parent rồi thử phiên bản `createPath()`. Tiếp theo thay `shipping` thành scalar trong test và quan sát vì sao `createPath()` không phải migration an toàn.
+Create V1 with only `shipping.status`, missing `shipping.address`. Try `upsert("shipping.address.city",...)` without creating the parent, then try the `createPath()` version. Next, change `shipping` to a scalar in a test and observe why `createPath()` is not a safe migration.
 
-### Bài 4 — Chỉnh array và quan sát index dịch chuyển
+### Exercise 4 — Modifying Arrays and Observing Index Shifts
 
-Với `tags=["online","priority"]`, thực hiện append, prepend, insert, remove. Sau mỗi thao tác dùng `lookupIn` đọc các phần tử và `count`. Giải thích vì sao index mảng không nên được cache như business ID.
+Starting with `tags=["online","priority"]`, perform append, prepend, insert, and remove. After each operation, use `lookupIn` to read the elements and `count`. Explain why array indexes must not be cached as business IDs.
 
-### Bài 5 — Concurrent writers và CAS
+### Exercise 5 — Concurrent Writers and CAS
 
-Request A đọc array chứa line `L2` tại index 1; request B chèn line mới tại index 0. Yêu cầu A sửa đúng `L2.qty`. Trình bày kết quả khi A ghi không dùng CAS và khi dùng CAS; cài đặt retry đọc lại array và xác định index mới.
+Request A reads an array containing line `L2` at index 1; Request B inserts a new line at index 0. Require A to update `L2.qty` accurately. Demonstrate the outcome when A writes without CAS vs. with CAS; implement a retry loop that re-reads the array and resolves the new index.
 
-### Bài 6 — SQL++ và index
+### Exercise 6 — SQL++ and Indexes
 
-Tạo truy vấn tìm orders có item `sku="BOOK-01"` bằng `ANY`, tạo index array phù hợp và xem `EXPLAIN`. So sánh với `lookupIn("items[0].sku")` khi đã biết key. Nêu rõ query theo nội dung array khác path theo vị trí.
+Write a query finding orders containing `sku="BOOK-01"` using `ANY`, create a matching array index, and inspect `EXPLAIN`. Compare with `lookupIn("items[0].sku")` when the key is already known. Clarify how querying by array content differs from positional paths.
 
-### Bài 7 — Spring Data và SDK interoperability
+### Exercise 7 — Spring Data and SDK Interoperability
 
-Định nghĩa entity với `@Field("postal_code")` ở nested address. Ghi entity qua repository, sửa `shipping.address.postal_code` bằng SDK `mutateIn` rồi đọc lại entity. Kiểm tra `@Version`/CAS và validation; xác minh SDK không tự gọi custom converter của entity.
+Define an entity with `@Field("postal_code")` on a nested address. Save the entity via repository, modify `shipping.address.postal_code` using SDK `mutateIn`, then read the entity back. Check `@Version`/CAS and validation; confirm the SDK does not invoke the entity's custom converters.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `shipping.address.city` đi qua những cấp JSON nào?
-2. `items[0].sku` và `contentAs(0, String.class)` có cùng ý nghĩa chỉ số không?
-3. Vì sao `items[1]` là phần tử thứ hai?
-4. Path nào dùng cho literal field name `"display.name"`?
-5. Vì sao không ghép raw field name do client gửi vào path?
-6. `get`, `exists` và `count` giải quyết ba câu hỏi khác nhau gì?
-7. Field MISSING, JSON null và parent sai kiểu khác nhau thế nào?
-8. `replace` khác `upsert` khi field chưa tồn tại ra sao?
-9. `createPath()` giúp trường hợp nào; trường hợp nào phải migration?
-10. Vì sao `upsert("shipping.address", object)` có thể làm mất field con?
-11. Xóa `tags[0]` tác động gì đến `tags[1]` cũ?
-12. `arrayAppend` khác `arrayInsert` thế nào?
-13. `arrayAddUnique` có bảo vệ business uniqueness của `line_id` không?
-14. Vì sao `items[?line_id="L2"]` không phải path hợp lệ cho Sub-document KV?
-15. Khi nhiều writers cùng sửa array, CAS hỗ trợ phát hiện race gì?
-16. Một `mutateIn` nhiều specs có atomic trên hai document keys không?
-17. Thay đổi `@Field` của Java có tự đổi SDK path không?
-18. Vì sao custom converter của Spring Data không tự áp dụng khi SDK gửi `JsonObject`?
-19. Tại sao index SQL++ phải theo JSON path thực tế?
-20. Tại sao KV mutation thành công không chứng minh GSI query thấy dữ liệu ngay?
-21. `schema_version` khác CAS ở điểm nào?
-22. Khi nào array dài nên đổi sang keyed-object hoặc document-per-line?
-23. Những test nào cần Couchbase server thực thay vì chỉ unit test?
-24. Vì sao một thao tác sub-document nhỏ vẫn có thể phá domain invariant?
+1. Which JSON levels does `shipping.address.city` traverse?
+2. Do `items[0].sku` and `contentAs(0, String.class)` refer to the same kind of index?
+3. Why is `items[1]` the second element?
+4. What path is used for a literal field named `"display.name"`?
+5. Why must raw client-supplied field names never be concatenated into paths?
+6. What three different questions do `get`, `exists`, and `count` answer?
+7. How do a MISSING field, a JSON null, and a wrong-type parent differ?
+8. How do `replace` and `upsert` differ when a field does not exist yet?
+9. When does `createPath()` help, and when is a migration required?
+10. Why can `upsert("shipping.address", object)` lose child fields?
+11. How does removing `tags[0]` affect the former `tags[1]`?
+12. How does `arrayAppend` differ from `arrayInsert`?
+13. Does `arrayAddUnique` enforce business uniqueness on `line_id`?
+14. Why is `items[?line_id="L2"]` not a valid path for KV Sub-document?
+15. When multiple writers modify an array, what race does CAS help detect?
+16. Is a multi-spec `mutateIn` atomic across two document keys?
+17. Does changing Java `@Field` automatically update SDK paths?
+18. Why do Spring Data custom converters not apply when the SDK sends a `JsonObject`?
+19. Why must SQL++ indexes follow actual JSON paths?
+20. Why does a successful KV mutation not prove a GSI query will see the data immediately?
+21. How does `schema_version` differ from CAS?
+22. When should a long array be replaced with a keyed object or document-per-line model?
+23. Which tests require a real Couchbase server rather than only unit tests?
+24. Why can a small sub-document operation still break domain invariants?
 
-## Tài liệu tham khảo
+## References
 
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): cú pháp path, lookup/mutation specs, nested structures và array operations.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): truy cập theo document key, CAS và vòng đời mutation.
-- [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): optimistic concurrency với CAS.
-- [Couchbase Server — Sub-Document API](https://docs.couchbase.com/server/current/learn/data/sub-document-operations.html): mô hình path, nguyên tử thao tác và giới hạn.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version` và entity mapping.
-- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): ranh giới của mapping converter với raw SDK values.
-- [Couchbase Server — SQL++ Array Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html): `ANY`, `UNNEST` và array index.
-- [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): GSI theo JSON paths.
-- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html): array, object, number, string, `NULL` và `MISSING`.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): path syntax, lookup/mutation specs, nested structures, and array operations.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): document-key access, CAS, and mutation lifecycle.
+- [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): optimistic concurrency with CAS.
+- [Couchbase Server — Sub-Document API](https://docs.couchbase.com/server/current/learn/data/sub-document-operations.html): path model, operation atomicity, and limits.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version`, and entity mapping.
+- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): boundary of mapping converters vs. raw SDK values.
+- [Couchbase Server — SQL++ Array Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html): `ANY`, `UNNEST`, and array indexes.
+- [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): GSI on JSON paths.
+- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html): array, object, number, string, `NULL`, and `MISSING`.
 
-> **Kết luận:** Với Couchbase Sub-document, **dấu chấm chọn field của object**, **ngoặc vuông chọn phần tử array theo vị trí**, và **document key chọn document nằm ngoài body**. Cú pháp path chỉ là bước đầu: để cập nhật đúng, phải hiểu schema JSON thực, optional/missing paths, vị trí mảng có thể dịch chuyển, CAS, ranh giới Spring Data mapping và điều kiện nghiệp vụ. Khi thao tác theo business ID hoặc cần invariant qua nhiều documents, hãy chọn mô hình dữ liệu và cơ chế concurrency phù hợp thay vì xem array index như ID ổn định.
-
+> **Conclusion:** With Couchbase Sub-document, **dots select object fields**, **square brackets select array elements by position**, and **the document key selects the out-of-body document**. Path syntax is only the first step: to update accurately, you must understand the real JSON schema, optional/missing paths, shifting array positions, CAS, the Spring Data mapping boundary, and business preconditions. When operating by business ID or enforcing invariants across multiple documents, choose an appropriate data model and concurrency mechanism rather than treating array indexes as stable IDs.

@@ -1,73 +1,73 @@
-# Tách thông tin xác thực và tài nguyên theo môi trường
+# Separating Credentials and Resources by Environment
 
-> **Chương:** Thiết lập dự án
+> **Chapter:** Project Setup
 >
-> **Phạm vi:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá relevance, fact checking, RAG/tool calling và quan sát metrics, traces, token usage, chi phí, độ trễ để tìm nguyên nhân suy giảm chất lượng qua các phiên bản prompt, model và pipeline.
-> **Bộ nền minh họa:** Java 21, Spring Boot 4.2.0, Spring AI 2.1.0; cú pháp cấu hình tham chiếu tài liệu chính thức tại ngày 27/11/2026.
+> **Scope:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluating relevance, fact checking, RAG/tool calling, and observing metrics, traces, token usage, cost, and latency to identify root causes of quality regressions across prompt, model, and pipeline versions.
+> **Illustrative baseline:** Java 21, Spring Boot 4.2.0, Spring AI 2.1.0; configuration syntax references official documentation as of November 27, 2026.
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenario
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **secret**, cấu hình thông thường, dữ liệu thử nghiệm và tài nguyên hạ tầng của một ứng dụng Spring AI.
-2. Thiết kế các môi trường **local/dev, test, staging, production** với quyền truy cập và tài nguyên tách biệt.
-3. Dùng Spring Boot **profiles**, **environment variables**, **externalized configuration** và **configtree** để cấp cấu hình mà không nhúng khóa API vào repository.
-4. Bố trí credential và hạn mức riêng cho **mô hình sinh câu trả lời**, **mô hình đánh giá**, embedding, vector database, tool và telemetry.
-5. Kiểm chứng ứng dụng fail closed khi thiếu secret hoặc tham chiếu sai tài nguyên, đồng thời tạo baseline có thể đối chiếu khi chạy evaluation.
+1. Distinguish **secrets**, regular configuration, test data, and infrastructure resources of a Spring AI application.
+2. Design **local/dev, test, staging, and production** environments with isolated access permissions and resources.
+3. Use Spring Boot **profiles**, **environment variables**, **externalized configuration**, and **configtree** to supply configuration without embedding API keys in the repository.
+4. Provision separate credentials and quotas for the **answer-generation model**, **evaluator model**, embeddings, vector database, tools, and telemetry.
+5. Verify that the application fails closed when secrets are missing or resources are misreferenced, while creating a comparable baseline for evaluation runs.
 
-**Tình huống:** nhóm phát triển một trợ lý RAG dùng Spring AI, có pipeline sinh câu trả lời và một job LLM-as-a-Judge chấm relevance/fact checking hàng đêm. Nhà phát triển muốn thử prompt và retriever mới bằng dữ liệu nội bộ. Nếu laptop, CI và môi trường staging đều dùng **cùng khóa provider, cùng PGvector và cùng tài khoản quan sát production**, một lệnh nhập dữ liệu hoặc chạy benchmark có thể truy cập nhầm dữ liệu thật, thay đổi index, tiêu tốn ngân sách production và làm nhiễu traces.
+**Scenario:** a team is building a RAG assistant with Spring AI, complete with an answer-generation pipeline and a nightly LLM-as-a-Judge job scoring relevance/fact checking. Developers want to test new prompts and retrievers using internal documents. If laptops, CI, and staging all share **the same provider key, the same PGvector instance, and the same production observability account**, a single data-ingestion command or benchmark run could access real data, mutate the index, burn production budget, and pollute traces.
 
-**Nguyên tắc:** mỗi môi trường có **danh tính, quyền và tài nguyên được phép**. Dùng profile để chọn cấu hình; sử dụng **IAM/RBAC, tài khoản/secret riêng, kết nối mạng và phân quyền tài nguyên** để thực thi sự tách biệt. Chỉ dùng profile là chưa đủ để bảo vệ production.
+**Principle:** each environment has its own **identity, permissions, and allowed resources**. Use profiles to select configuration; use **IAM/RBAC, dedicated accounts/secrets, network controls, and resource-level authorization** to enforce isolation. Profiles alone are not enough to protect production.
 
-## 2. Cần tách những gì?
+## 2. What Needs to Be Separated?
 
-| Nhóm | Ví dụ trong Spring AI | Mục đích tách |
+| Group | Example in Spring AI | Purpose of Separation |
 |---|---|---|
-| **Credential nhà cung cấp model** | API key, project ID, tổ chức, quyền gọi model | Không dùng chung hạn mức/billing và giảm phạm vi ảnh hưởng khi lộ khóa |
-| **Credential dữ liệu** | JDBC user/password, token vector DB, object storage | Test/staging không được đọc/ghi corpus production |
-| **Credential tool** | Token CRM, email, thanh toán, ticketing, search API | Bài test tool calling không được tạo hành động ngoài ý muốn |
-| **Credential telemetry** | Token OTLP, API key của trace/metrics backend | Không trộn trace hoặc gửi dữ liệu nhạy cảm sang tenant không phù hợp |
-| **Tài nguyên model** | Provider project, model deployment, endpoint, quota | Đo chi phí, độ trễ và lỗi đúng môi trường |
-| **Kho dữ liệu RAG** | Postgres/PGvector, collection/index, embedding, bộ tài liệu | Tránh ghi đè index và nhiễm dữ liệu giữa các lần đánh giá |
-| **Evaluation dataset** | Bộ QA, ground truth, rubric, phiên bản judge | So sánh chất lượng trên tập dữ liệu xác định, được cấp quyền |
-| **Nơi lưu kết quả** | Database, object store, artifact/trace storage | Tách báo cáo thử nghiệm khỏi log và dữ liệu người dùng thật |
+| **Model provider credentials** | API key, project ID, organization, model invocation permissions | Avoid shared quotas/billing and limit blast radius if a key leaks |
+| **Data credentials** | JDBC user/password, vector DB token, object storage | Test/staging must not read/write the production corpus |
+| **Tool credentials** | CRM, email, payment, ticketing, search API tokens | Tool-calling tests must not trigger unintended real-world actions |
+| **Telemetry credentials** | OTLP tokens, trace/metrics backend API keys | Avoid mixing traces or sending sensitive data to the wrong tenant |
+| **Model resources** | Provider project, model deployment, endpoint, quota | Measure cost, latency, and errors per environment |
+| **RAG data store** | Postgres/PGvector, collection/index, embeddings, document corpus | Prevent index overwrites and data contamination between evaluations |
+| **Evaluation dataset** | QA set, ground truth, rubric, judge version | Compare quality on a well-defined, authorized dataset |
+| **Result storage** | Database, object store, artifact/trace storage | Separate experiment reports from production logs and real user data |
 
-Cần xem cả **resource identifiers** (project/tenant/namespace/cluster/database/schema/index) lẫn credential. Hai API key khác nhau nhưng cùng có quyền truy cập một production database vẫn chưa đạt yêu cầu phân tách.
+Consider both **resource identifiers** (project/tenant/namespace/cluster/database/schema/index) and credentials. Two different API keys that both have access to the same production database still fail the isolation requirement.
 
-### Bốn loại thông tin thường bị nhầm
+### Four Frequently Confused Information Types
 
-- **Secret:** API key, private key, password, client secret, token phiên. Không xuất hiện trong Git, Docker image, test fixture, log hoặc trace.
-- **Cấu hình không bí mật:** tên model, region, timeout, endpoint hostname công khai, ngưỡng đánh giá, sampling rate. Có thể quản lý bằng YAML/ConfigMap nhưng vẫn cần kiểm soát thay đổi.
-- **Dữ liệu nhạy cảm:** prompt thật, văn bản truy xuất, câu trả lời, metadata người dùng. Chúng không phải “secret cấu hình” nhưng vẫn phải áp dụng bảo vệ và retention.
-- **Metadata thí nghiệm:** phiên bản prompt, model, dataset, commit, chi phí tổng hợp, metric định lượng. Có thể lưu lâu hơn nếu không chứa dữ liệu riêng tư hoặc ID có thể liên kết đến cá nhân.
+- **Secrets:** API keys, private keys, passwords, client secrets, session tokens. Never appear in Git, Docker images, test fixtures, logs, or traces.
+- **Non-secret configuration:** model names, regions, timeouts, public endpoint hostnames, evaluation thresholds, sampling rates. Can be managed via YAML/ConfigMap, though change control is still needed.
+- **Sensitive data:** real prompts, retrieved text, answers, user metadata. These are not "config secrets," yet still require access protection and retention limits.
+- **Experiment metadata:** prompt/model/dataset versions, commits, aggregated cost, quantitative metrics. Can be retained longer if free of private data or IDs linkable to individuals.
 
-Không nên ghi khóa API thành dạng “đã mã hóa Base64” trong Git và coi đó là cách quản lý secret. Base64 chỉ là mã hóa biểu diễn, có thể giải mã trực tiếp.
+Do not commit an API key as "Base64-encoded" in Git and treat it as secret management. Base64 is merely a representation encoding and can be decoded directly.
 
-## 3. Ma trận môi trường và ranh giới tài nguyên
+## 3. Environment Matrix and Resource Boundaries
 
-| Tiêu chí | Local / dev | CI / test | Staging / preprod | Production |
+| Criterion | Local / dev | CI / test | Staging / preprod | Production |
 |---|---|---|---|---|
-| Mục tiêu | Phát triển, debug | Kiểm thử lặp lại | Kiểm tra release gần điều kiện thật | Phục vụ người dùng |
-| Model/provider | Model local hoặc project dev có quota thấp | Mock/fake; integration có tài khoản test | Project staging riêng | Project prod riêng |
-| API key | Secret cá nhân/dev đã giới hạn | Secret tạm thời của CI hoặc không cần key | Secret staging từ secret manager | Secret prod với quyền tối thiểu |
-| Vector DB | DB/container local | Ephemeral DB/test schema | Cluster/DB/index staging | Cluster/DB/index prod |
-| Dữ liệu | Giả lập hoặc đã ẩn danh | Fixture có nhãn | Synthetic / dữ liệu đã được phép dùng | Dữ liệu thật theo quyền nghiệp vụ |
-| Tools | Sandbox hoặc mock | Fake/stub | Sandbox endpoint, quyền ghi kiểm soát | Chỉ tools được phê duyệt |
-| Observability | Local collector/backend | Không export hoặc isolated test tenant | Tenant staging | Tenant prod với retention riêng |
-| Evaluation | Khám phá, phân tích lỗi | Deterministic assertions | Regression/canary có kiểm soát | Monitoring mẫu hợp lệ/được cho phép |
-| Quota/chi phí | Thấp, cảnh báo nhanh | Giới hạn theo job | Ngân sách staging | Ngân sách riêng có alert/escalation |
+| Goal | Development, debugging | Reproducible testing | Release validation close to real conditions | Serving end users |
+| Model/provider | Local model or low-quota dev project | Mock/fake; integration uses test account | Dedicated staging project | Dedicated prod project |
+| API key | Restricted personal/dev secret | Ephemeral CI secret or no key needed | Staging secret from secrets manager | Least-privilege prod secret |
+| Vector DB | Local DB/container | Ephemeral DB/test schema | Staging cluster/DB/index | Prod cluster/DB/index |
+| Data | Synthetic or anonymized | Labeled fixtures | Synthetic / approved data | Real data under business authorization |
+| Tools | Sandbox or mock | Fake/stub | Sandbox endpoints, controlled write permissions | Only approved tools |
+| Observability | Local collector/backend | Disabled export or isolated test tenant | Staging tenant | Prod tenant with dedicated retention |
+| Evaluation | Exploration, error analysis | Deterministic assertions | Controlled regression/canary | Approved/permitted sample monitoring |
+| Quota/cost | Low, fast alerts | Per-job limits | Staging budget | Dedicated budget with alerts/escalation |
 
-**Staging không mặc nhiên được sao chép toàn bộ production.** Nếu cần đánh giá phản ánh thực tế, chọn tập dữ liệu đã được phép chuyển môi trường, có thể mask/pseudonymize và kiểm tra yêu cầu bảo mật. Một bản sao database đã xóa vài trường hiển thị vẫn có thể chứa dữ liệu nhạy cảm trong metadata, embedding, backup hoặc logs.
+**Staging must not default to cloning all of production.** When realistic evaluation is needed, select an approved subset of data, mask/pseudonymize it, and verify security requirements. A database copy with a few display columns wiped can still contain sensitive data in metadata, embeddings, backups, or logs.
 
-### Kiến trúc tham chiếu
+### Reference Architecture
 
 ~~~mermaid
 flowchart TB
   subgraph D["DEV / CI"]
     DK["Dev/test credentials"]
-    DV["Vector DB / fixtures riêng"]
+    DV["Isolated Vector DB / fixtures"]
     DJ["Judge sandbox"]
-    DT["Telemetry dev/test"]
+    DT["Dev/test telemetry"]
   end
   subgraph S["STAGING"]
     SK["Staging credentials"]
@@ -92,48 +92,48 @@ flowchart TB
   PV --> PT
 ~~~
 
-Sơ đồ thể hiện mục tiêu **không có đường truy cập ngang môi trường**. Ranh giới thực tế phải được kiểm soát bằng phân quyền identity, firewall/network policy, endpoint, namespace và quyền trên tài nguyên, không chỉ bằng cách đặt tên khác nhau.
+The diagram illustrates the goal of **zero cross-environment access paths**. Actual boundaries must be enforced via identity permissions, firewall/network policies, endpoints, namespaces, and resource grants—not merely by using different names.
 
-## 4. Nguyên tắc thiết kế credential
+## 4. Credential Design Principles
 
-### 4.1. Mỗi môi trường một identity và secret riêng
+### 4.1. One Dedicated Identity and Secret per Environment
 
-Ví dụ nhóm dùng một provider cho generator và judge:
+Suppose a team uses the same provider for generator and judge:
 
-| Workload | Credential dự kiến | Quyền |
+| Workload | Intended Credential | Permissions |
 |---|---|---|
-| Dev generator | `ai-dev-generator` | Chỉ model/project dev, quota thấp |
-| Staging generator | `ai-staging-generator` | Chỉ model/project staging |
-| Staging evaluation worker | `ai-staging-judge` | Chỉ judge model/dataset staging, không có tool ghi prod |
-| Production generator | `ai-prod-generator` | Chỉ model/project prod, các tool cần thiết |
-| Production evaluation worker (nếu có) | `ai-prod-judge` | Chỉ dữ liệu mẫu được phép, quyền đọc; chi phí riêng |
+| Dev generator | `ai-dev-generator` | Dev model/project only, low quota |
+| Staging generator | `ai-staging-generator` | Staging model/project only |
+| Staging evaluation worker | `ai-staging-judge` | Staging judge model/dataset only, no prod write tools |
+| Production generator | `ai-prod-generator` | Prod model/project only, required tools |
+| Production evaluation worker (if any) | `ai-prod-judge` | Approved sample data only, read-only; separate cost |
 
-Đây là **tên danh tính minh họa**, không phải tên secret thực của nhà cung cấp. Nếu provider không hỗ trợ key riêng theo từng vai trò, có thể dùng **tài khoản/project riêng, gateway tách quyền và quota**, hoặc đặt generator và judge ở hai workload có identity khác nhau.
+These are **illustrative identity names**, not real provider secret names. If a provider does not support per-role keys, use **separate accounts/projects, a gateway enforcing permissions and quotas**, or run generator and judge in two workloads with distinct identities.
 
-**Cảnh báo Spring AI cụ thể:** Hai `ChatClient` cùng dùng một **auto-configured `OpenAiChatModel`** nhưng khác `defaultOptions.model` có thể chọn **hai model IDs**, song vẫn dùng **cùng connection và API key** của `ChatModel` mặc định. Muốn hai API key thực sự độc lập, cần:
+**Specific Spring AI warning:** Two `ChatClient` beans sharing one **auto-configured `OpenAiChatModel`** with different `defaultOptions.model` values can select **two model IDs**, yet still share **the same connection and API key** from the default `ChatModel`. To get genuinely independent API keys, you must:
 
-1. Tách thành **API generator** và **evaluation worker** ở hai process/deployment, mỗi process nhận credential riêng; hoặc
-2. Tạo **hai ChatModel/connection beans** bằng cấu hình tường minh, rồi gắn `ChatClient` đúng bean; kiểm tra version API và observability; hoặc
-3. Sử dụng gateway/provider project có phân quyền và routing có kiểm soát.
+1. Split into a **generator API** and an **evaluation worker** in two processes/deployments, each receiving its own credentials; or
+2. Define **two explicit ChatModel/connection beans** via manual configuration and bind each `ChatClient` to its bean (verify API versions and observability); or
+3. Use a gateway/provider project with controlled routing and access policies.
 
-Trong bài này, ví dụ hạ tầng ưu tiên **hai deployment cùng một artifact** vì dễ audit ranh giới, restart/rotate secret và quy chi phí. Hai service có thể dùng cùng codebase nhưng **không dùng chung secret**.
+In this lesson, infrastructure examples prefer **two deployments of the same artifact** because it simplifies auditing boundaries, rotating secrets/restarting, and attributing cost. Both services can share a codebase without **sharing secrets**.
 
-### 4.2. Credential không phải resource selector duy nhất
+### 4.2. Credentials Are Not the Only Resource Selector
 
-Nhà cung cấp có thể có:
+Providers may use:
 
-- **project/organization ID** để định tuyến billing và quota;
-- **base URL** để chọn region/gateway/endpoint;
-- **model/deployment ID** để chọn loại model;
-- **API key** hoặc workload identity để xác thực.
+- **project/organization ID** to route billing and quotas;
+- **base URL** to select region/gateway/endpoint;
+- **model/deployment ID** to select model type;
+- **API key** or workload identity for authentication.
 
-Với OpenAI starter của Spring AI 2.1, các property có sẵn gồm **spring.ai.openai.api-key**, **spring.ai.openai.base-url**, **spring.ai.openai.organization-id**, **spring.ai.openai.project-id**. Hai override chuyên biệt **spring.ai.openai.chat.api-key** và **spring.ai.openai.embedding.api-key** có thể ghi đè key chung cho chat/embedding. Chúng **không tự tạo ra hai tài khoản generator/judge** khi cả hai đều là chat model; trường hợp đó cần thiết kế hai workload/beans như trên.
+With Spring AI 2.1's OpenAI starter, available properties include **spring.ai.openai.api-key**, **spring.ai.openai.base-url**, **spring.ai.openai.organization-id**, and **spring.ai.openai.project-id**. Two specialized overrides—**spring.ai.openai.chat.api-key** and **spring.ai.openai.embedding.api-key**—can override the shared key for chat/embedding. They **do not automatically create separate generator/judge accounts** when both are chat models; that case requires the two-workload or two-bean design above.
 
-**Không** đặt quyền truy cập tài nguyên dựa trên một chuỗi `APP_ENV=prod` do caller tùy ý truyền. Hệ thống đích phải xác minh quyền của identity và policy bên ngoài ứng dụng.
+**Do not** grant resource access based on an `APP_ENV=prod` string arbitrarily passed by a caller. The target system must verify identity permissions and policies outside the application.
 
-### 4.3. Phân biệt “bí mật” và “tham số phiên bản”
+### 4.3. Distinguishing "Secrets" from "Version Parameters"
 
-Không ghi credential vào artifact thí nghiệm, nhưng cần ghi **tham chiếu an toàn** và version của resource. Ví dụ kết quả benchmark có thể ghi:
+Never record credentials in experiment artifacts, but do record **safe references** and resource versions. For instance, a benchmark result can record:
 
 ~~~yaml
 run_id: "staging-rag-20261127-01"
@@ -145,29 +145,29 @@ dataset_revision: "rag-fixtures-v4"
 index_revision: "staging-index-v9"
 prompt_revision: "prompt-v12"
 pipeline_revision: "pipeline-v5"
-credential_version_ref: "secret-version-42" # Chỉ ID/version, KHÔNG có giá trị secret
+credential_version_ref: "secret-version-42" # ID/version only, NO secret value
 ~~~
 
-Không in log có toàn bộ `Environment`, request headers, datasource URL kèm credentials hoặc một `Map<String,String>` chứa tokens.
+Do not log the entire `Environment`, request headers, datasource URLs containing credentials, or a `Map<String,String>` holding tokens.
 
-## 5. Spring Boot externalized configuration và profiles
+## 5. Spring Boot Externalized Configuration and Profiles
 
-Spring Boot giải quyết thuộc tính theo thứ tự ưu tiên từ nhiều **PropertySource** (file, environment, system properties, command-line, config import...). **Profile** chọn tập cấu hình, còn nguồn có độ ưu tiên cao hơn có thể ghi đè giá trị. Đây là đặc tính tiện dụng nhưng cũng tạo rủi ro khi có override không được kiểm soát.
+Spring Boot resolves properties in precedence order across multiple **PropertySources** (files, environment variables, system properties, command-line arguments, config imports, etc.). A **profile** selects a configuration set, while higher-precedence sources can override values. This is convenient, but creates risk when overrides go unchecked.
 
-Ví dụ cấu trúc cấu hình khuyến nghị:
+Recommended configuration layout example:
 
 ~~~text
 src/main/resources/
-  application.yml            # mặc định chung, không có secret
-  application-dev.yml        # dev-only endpoints, quota thấp
-  application-test.yml       # test offline / fixture
+  application.yml            # shared defaults, no secrets
+  application-dev.yml        # dev-only endpoints, low quota
+  application-test.yml       # offline test / fixtures
   application-staging.yml    # staging resources, secret volume
   application-prod.yml       # production resources, secret volume
 ~~~
 
-Các file này là **ví dụ cấu trúc bài học**, không phải thao tác tạo thêm file trong repository hiện tại. Trong dự án thực tế có thể dùng nhiều document trong một YAML với `spring.config.activate.on-profile`, nhưng **không khai báo `spring.profiles.active` bên trong profile-specific document**.
+These files are an **illustrative lesson structure**, not instructions to create extra files in the current repository. In real projects, you can use multi-document YAML with `spring.config.activate.on-profile`, but **never declare `spring.profiles.active` inside a profile-specific document**.
 
-### 5.1. application.yml — mặc định an toàn
+### 5.1. application.yml — Safe Defaults
 
 ~~~yaml
 spring:
@@ -193,18 +193,18 @@ management:
 
 app:
   evaluation:
-    enabled: false            # PROPERTY TỰ ĐỊNH NGHĨA: code phải thực thi
+    enabled: false            # CUSTOM PROPERTY: code must enforce it
 ~~~
 
-Giải thích:
+Explanation:
 
-- **Không** lưu `spring.ai.openai.api-key` hoặc `spring.datasource.password` trong file chung.
-- **spring.profiles.default: none** thay tên default profile khi không có active profile, nhưng **không tự từ chối khởi động**. Dự án cần kiểm tra profile hợp lệ trong startup/CI và bảo đảm app không truy cập resource nếu thiếu cấu hình.
-- Hai cờ `log-prompt: false`, `log-completion: false` dành cho **ChatClient** và **ChatModel observations**. Mặc định Spring AI không xuất full prompt/completion; tiếp tục để tắt ngoài môi trường lab đã được kiểm soát.
-- **app.evaluation.enabled** là property của ứng dụng, **không phải Spring AI builtin feature flag**. Nếu chưa viết mã điều kiện hóa evaluation job, giá trị này không tự làm gì.
-- Actuator chỉ expose **health,info** trong cấu hình chung; endpoint metrics/prometheus nếu cần được mở riêng theo môi trường và phân quyền mạng.
+- **Do not** store `spring.ai.openai.api-key` or `spring.datasource.password` in the shared file.
+- **spring.profiles.default: none** changes the default profile name when no active profile is set, but **does not refuse startup on its own**. The project should validate active profiles during startup/CI and ensure the app cannot touch resources if config is missing.
+- The two `log-prompt: false`, `log-completion: false` flags apply to **ChatClient** and **ChatModel observations**. By default Spring AI does not emit full prompts/completions; keep them off outside controlled lab environments.
+- **app.evaluation.enabled** is an application property, **not a built-in Spring AI feature flag**. Without code gating the evaluation job, this value does nothing by itself.
+- Actuator exposes only **health,info** in shared defaults; metrics/prometheus endpoints, if needed, are enabled per environment with network access controls.
 
-### 5.2. application-dev.yml — tài nguyên phát triển
+### 5.2. application-dev.yml — Development Resources
 
 ~~~yaml
 spring:
@@ -226,7 +226,7 @@ management:
         include: "health,info,metrics,prometheus"
   tracing:
     sampling:
-      probability: 1.0       # Chỉ dùng với lưu lượng lab thấp
+      probability: 1.0       # Use only with low lab traffic
   opentelemetry:
     tracing:
       export:
@@ -243,13 +243,13 @@ app:
     mode: local
 ~~~
 
-Ở đây **DEV_* là tên environment variable** được process thực sự cung cấp, không phải tên biến chuẩn của Spring AI. Riêng `spring.ai.openai.api-key`, `spring.datasource.*` và đường dẫn OTLP là property được framework xử lý.
+Here, **DEV_* are environment variable names** supplied by the actual process, not standard Spring AI variable names. Only `spring.ai.openai.api-key`, `spring.datasource.*`, and the OTLP endpoint are framework-handled properties.
 
-**Các trường `app.isolation.*`, `app.evaluation.*` là property tùy biến.** Phải có code dùng chúng để chọn đúng index, dataset và điều kiện chạy job. Chỉ thêm những dòng YAML không tự tạo isolation.
+**`app.isolation.*` and `app.evaluation.*` are custom properties.** Code must read them to select the right index, dataset, and job execution conditions. Adding YAML lines alone does not create isolation.
 
-Không dùng fallback giống `${DEV_AI_API_KEY:prod-key}`. Nếu thiếu key, hệ thống phải báo cấu hình chưa đủ. Endpoint `localhost:4318` chỉ là giá trị dev; nếu collector chưa chạy, không có trace được xuất ra.
+Never write fallbacks like `${DEV_AI_API_KEY:prod-key}`. If a key is missing, the system must fail due to incomplete configuration. The `localhost:4318` endpoint is purely a dev default; if no collector is running, no traces will be exported.
 
-### 5.3. application-test.yml — chạy test không gọi provider thật
+### 5.3. application-test.yml — Running Tests Without Calling Real Providers
 
 ~~~yaml
 spring:
@@ -268,11 +268,11 @@ app:
     mode: fixture
 ~~~
 
-Đây là profile **test offline**. Cấu hình `spring.ai.model.chat: none` và `spring.ai.model.embedding: none` chặn auto-configuration của các provider model tương ứng theo tài liệu Spring AI; **nếu production beans bắt buộc phải inject ChatModel/ChatClient**, test vẫn cần thay bằng fake/mock/test configuration. Việc disable model không tự thay thế dependency injection.
+This is the **offline test** profile. Setting `spring.ai.model.chat: none` and `spring.ai.model.embedding: none` disables auto-configuration of the corresponding model providers per Spring AI docs; **if production beans require injecting ChatModel/ChatClient**, tests still need fakes, mocks, or test configuration. Disabling model auto-configuration does not satisfy dependency injection by itself.
 
-Integration tests **thực sự gọi provider** nên chạy thành một nhóm riêng, dùng **credential test**, có quota/thời gian/chi phí được duyệt và không gộp với unit test lặp lại mọi commit.
+Integration tests that **actually call a provider** should run in a separate group using **test credentials**, with approved quotas/time/cost, rather than running alongside unit tests on every commit.
 
-### 5.4. application-staging.yml — dùng secret volume
+### 5.4. application-staging.yml — Using a Secret Volume
 
 ~~~yaml
 spring:
@@ -286,7 +286,7 @@ spring:
   datasource:
     url: ${STAGING_PGVECTOR_JDBC_URL}
     username: ${STAGING_PGVECTOR_USERNAME}
-    # spring.datasource.password lấy từ configtree
+    # spring.datasource.password loaded from configtree
 
 management:
   opentelemetry:
@@ -308,19 +308,19 @@ app:
     mode: scheduled
 ~~~
 
-`configtree:/run/secrets/ai/` là **đường dẫn bắt buộc**: khi chạy với profile staging mà thư mục import không tồn tại, Spring Boot báo lỗi thay vì bỏ qua. Cần provision volume trước khi chạy. Không thêm tiền tố `optional:` cho secret bắt buộc mà bạn muốn **fail early**.
+`configtree:/run/secrets/ai/` is a **mandatory path**: when running with the staging profile and the import directory does not exist, Spring Boot throws an error instead of ignoring it. Provision the volume before startup. Do not add an `optional:` prefix to a required secret where you want **fail-early** behavior.
 
-Giả sử mount các file:
+Assume the mounted files are:
 
 ~~~text
 /run/secrets/ai/
-  spring.ai.openai.api-key       # nội dung là key staging
-  spring.datasource.password    # nội dung là password staging
+  spring.ai.openai.api-key       # contains staging key
+  spring.datasource.password    # contains staging password
 ~~~
 
-Spring Boot đọc các file của **config tree** như thuộc tính theo tên file; tên có dấu chấm được hỗ trợ. Hai file nằm trong secret volume **không thuộc Git hoặc container image**. Bản thân Secret trong Kubernetes cũng cần RBAC, mã hóa at rest nếu được cấu hình, kiểm soát truy cập và phân quyền vận hành.
+Spring Boot reads files in a **config tree** as properties named after the filenames; dotted filenames are supported. These two files inside the secret volume **do not belong in Git or the container image**. Kubernetes Secrets themselves also require RBAC, encryption at rest when configured, access control, and operational permission boundaries.
 
-### 5.5. application-prod.yml — production tách biệt
+### 5.5. application-prod.yml — Isolated Production
 
 ~~~yaml
 spring:
@@ -359,33 +359,33 @@ app:
     mode: disabled
 ~~~
 
-Trong production, metrics/prometheus có thể được thu thập qua cơ chế riêng với quyền truy cập dành cho monitoring; ví dụ giữ exposure tối thiểu để tránh mở rộng bề mặt truy cập. **Sampling 0.05** là giá trị minh họa, cần điều chỉnh theo lưu lượng, mục tiêu điều tra sự cố và ngân sách lưu trữ. Cũng phải có cơ chế sampling phù hợp cho lỗi/latency cao nếu muốn quan sát các tình huống hiếm.
+In production, metrics/prometheus can be collected through a dedicated mechanism restricted to monitoring access; this example keeps exposure minimal to avoid widening the attack surface. **Sampling 0.05** is an illustrative value and should be tuned to traffic, incident-investigation needs, and storage budgets. You also need suitable sampling for errors or high latency if you want to observe rare events.
 
-**Không** dùng `spring.profiles.active: prod` ở trong `application-prod.yml`; bên triển khai chọn profile qua `SPRING_PROFILES_ACTIVE` hoặc tham số khởi động. Property `app.evaluation.enabled: false` chỉ ngăn job nếu code thực sự kiểm tra cờ.
+**Do not** set `spring.profiles.active: prod` inside `application-prod.yml`; the deployment layer selects the profile via `SPRING_PROFILES_ACTIVE` or startup flags. The property `app.evaluation.enabled: false` only prevents the job if application code actually checks that flag.
 
-## 6. Kích hoạt profile đúng cách và kiểm soát precedence
+## 6. Activating Profiles Properly and Controlling Precedence
 
-Ví dụ với Spring Boot:
+Spring Boot example:
 
 ~~~bash
-# Lệnh minh họa, cần cài đặt biến DEV_* bằng cơ chế riêng
+# Illustrative command; DEV_* variables must be provided separately
 SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run
 
-# Hoặc dùng tham số rõ ràng
+# Or using explicit argument
 java -jar ai-quality-lab.jar --spring.profiles.active=staging
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = "dev"
-# Secret và endpoint DEV_* phải được cấp qua môi trường của process
+# DEV_* secrets and endpoints must be provided via the process environment
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Với **một profile môi trường**, ưu tiên `dev`, `test`, `staging` hoặc `prod` và kiểm tra chỉ có **một** profile nhóm này được kích hoạt. Nếu ứng dụng cần profile kỹ thuật khác (ví dụ `cloud`, `observability`), không xem đó là môi trường chính thứ hai.
+For **a single environment profile**, prefer `dev`, `test`, `staging`, or `prod` and ensure **only one** profile from this group is active. If the app needs another technical profile (e.g., `cloud`, `observability`), do not treat it as a second primary environment.
 
-Các nguồn có độ ưu tiên cao có thể **ghi đè** cùng key từ profile file, ví dụ:
+Higher-precedence sources can **override** the same key from a profile file, such as:
 
 ~~~text
 SPRING_AI_OPENAI_API_KEY
@@ -394,21 +394,21 @@ SPRING_PROFILES_ACTIVE
 SPRING_CONFIG_IMPORT
 ~~~
 
-Đừng sử dụng biến không kiểm soát trong CI runner hoặc chart dùng chung làm mặc định production. Chốt **configuration policy** ở môi trường triển khai: ai được sửa profile, secret refs, config imports và resource endpoints.
+Do not leave uncontrolled variables in CI runners or shared charts as production defaults. Lock down **configuration policy** in the deployment environment: who is allowed to change profiles, secret refs, config imports, and resource endpoints.
 
-### “File .env” có tự được Spring Boot đọc không?
+### Does Spring Boot Automatically Read a ".env" File?
 
-**Không có cơ chế mặc định của Spring Boot tự tìm và load file `.env` tùy ý** chỉ vì file nằm cạnh source. Docker Compose, IDE run configuration hoặc shell helper có thể nạp biến từ file trước khi chạy JVM. Nếu dùng `.env` ở local:
+**Spring Boot has no built-in mechanism to automatically search for and load arbitrary `.env` files** just because one sits next to the source. Docker Compose, IDE run configurations, or shell helpers may load variables from a file before starting the JVM. If using `.env` locally:
 
-- đưa file chứa giá trị thật vào ignore và quản lý quyền trên máy;
-- chỉ commit `.env.example` với **tên biến/giá trị giả**, không chứa credentials;
-- hiểu `.env` đang được **công cụ nào** nạp, tránh nhầm giữa Compose interpolation và process environment.
+- add files containing real values to ignore rules and restrict permissions on the machine;
+- only commit `.env.example` with **variable names/dummy values**, never credentials;
+- understand **which tool** loads `.env`, avoiding confusion between Compose interpolation and the process environment.
 
-Khi đã dùng Kubernetes Secret volume hoặc secret manager ở staging/prod, nên **tránh lưu bản sao secret** vào file YAML của image hay release artifact.
+Once using Kubernetes Secret volumes or a secrets manager in staging/prod, **avoid keeping secret copies** inside YAML files in images or release artifacts.
 
-## 7. Cấp secret bằng Kubernetes mà không nhúng vào image
+## 7. Supplying Secrets via Kubernetes Without Embedding in Images
 
-Ví dụ phần **container/pod spec** của một deployment môi trường staging (đoạn rút gọn, cần ghép vào manifest Deployment có selector và metadata hợp lệ):
+Partial **container/pod spec** example for a staging deployment (excerpt; must be placed inside a valid Deployment manifest with selector and metadata):
 
 ~~~yaml
 spec:
@@ -463,29 +463,29 @@ spec:
             path: spring.datasource.password
 ~~~
 
-Điều kiện để ví dụ chạy:
+Conditions for this example to run:
 
-1. ConfigMap `ai-staging-settings` và Secret `ai-staging-generator-credentials` đã tồn tại **trong namespace của staging**.
-2. Secret có **hai keys** `openai-api-key` và `pgvector-password`, được cấp bằng secret manager/operator hoặc quy trình quản trị phù hợp.
-3. Identity `ai-generator-staging` chỉ được phép truy cập dịch vụ và tài nguyên cần dùng ở staging; không có grant lên secrets hoặc dữ liệu production.
-4. Container image và startup command hợp lệ, database, provider và OTLP backend thực sự kết nối được.
+1. ConfigMap `ai-staging-settings` and Secret `ai-staging-generator-credentials` already exist **in the staging namespace**.
+2. The Secret holds **two keys**, `openai-api-key` and `pgvector-password`, provisioned by a secrets manager/operator or proper governance workflow.
+3. Identity `ai-generator-staging` is only permitted to access services and resources needed in staging, with no grants to production secrets or data.
+4. The container image and startup command are valid, and the database, provider, and OTLP backend are actually reachable.
 
-**Không minh họa secret value hoặc lệnh `kubectl create secret --from-literal=...` với giá trị thật** trong tài liệu chia sẻ: giá trị có thể lọt vào shell history/process list/log pipeline. Cấp từ hệ thống quản lý bí mật có phân quyền và kiểm toán.
+**Never demonstrate secret values or `kubectl create secret --from-literal=...` with real values** in shared docs: values can leak into shell history, process lists, or log pipelines. Provision from a secrets management system with access controls and auditing.
 
-### Service account và security boundary
+### Service Account and Security Boundary
 
-Kubernetes **namespace** tiện để quản lý, nhưng một namespace khác tên **không tự ngăn** truy cập qua network. Cần phối hợp **RBAC**, **NetworkPolicy/egress controls**, định danh workload, IAM trên secret manager, quyền trên database, TLS và quyền ở provider/telemetry.
+Kubernetes **namespaces** are convenient for organization, but a differently named namespace **does not automatically block** network access. Combine **RBAC**, **NetworkPolicy/egress controls**, workload identity, IAM on the secrets manager, database grants, TLS, and provider/telemetry permissions.
 
-Kubernetes Secret được lưu ở dạng biểu diễn Base64 trong một số manifest/API; điều này **không phải bảo mật nội dung**. Bảo vệ cả lưu trữ của cluster, audit logs, quyền `get/list/watch` secrets, backup và snapshot.
+Kubernetes Secrets are stored in Base64 representation in some manifests/APIs; this is **not content encryption**. Protect cluster storage, audit logs, `get/list/watch` secret permissions, backups, and snapshots.
 
-## 8. Mô hình sinh, judge và embedding: tách identity theo vai trò
+## 8. Generator, Judge, and Embedding: Separating Identity by Role
 
-Với evaluation, có **hai chiều phân tách**:
+For evaluation, there are **two separation axes**:
 
-1. **Theo môi trường:** dev/staging/prod không chia sẻ identity hoặc tài nguyên nhạy cảm.
-2. **Theo vai trò:** generator, evaluator/judge, embedding và tools có thể cần quyền và ngân sách khác nhau **ngay trong cùng một môi trường**.
+1. **By environment:** dev/staging/prod do not share sensitive identities or resources.
+2. **By role:** generator, evaluator/judge, embeddings, and tools may need different permissions and budgets **within the same environment**.
 
-Ví dụ nhóm có hai workload ở staging:
+Suppose a team runs two workloads in staging:
 
 ~~~text
 Deployment: ai-generator-staging
@@ -500,9 +500,9 @@ CronJob: ai-evaluator-staging
   Deny=production vector DB; mutating production tools
 ~~~
 
-Sử dụng **cùng artifact** là có thể nếu code được thiết kế theo role và bật đúng job/bean thông qua cấu hình. Tuy nhiên hai process riêng dễ tách identity, quyền và accounting hơn trường hợp generator/judge cùng chạy trong một process với hai keys.
+Using the **same artifact** is possible if the code is role-aware and enables the right job/beans via configuration. However, two separate processes make it easier to isolate identities, permissions, and accounting than running generator and judge in one process with two keys.
 
-Nếu cùng provider OpenAI nhưng cần key chat và embedding riêng, Spring AI hỗ trợ:
+If using the same OpenAI provider but needing separate keys for chat and embedding, Spring AI supports:
 
 ~~~yaml
 spring:
@@ -514,41 +514,41 @@ spring:
         api-key: ${STAGING_EMBEDDING_API_KEY}
 ~~~
 
-Đoạn này dùng cho **trường hợp cần tách chat với embedding**. Không được hiểu rằng nó tách **generator chat** khỏi **judge chat**: cả hai vẫn thuộc cùng loại chat nếu dùng chung auto-configured model.
+This snippet is for **separating chat from embedding**. Do not assume it separates **generator chat** from **judge chat**: both remain chat calls if they share the auto-configured model.
 
-Trong production, phải tránh cấp cho evaluator các token tool có quyền gửi email thật, sửa đơn hàng hoặc ghi dữ liệu; những ca kiểm thử tool calling có tác động nên dùng **stub/sandbox**. Nếu cần đánh giá hành vi tool trong production, phải có chính sách cho phép, giới hạn tài nguyên, cơ chế idempotency và quan sát sự kiện đầy đủ.
+In production, avoid giving the evaluator tool tokens authorized to send real emails, modify orders, or write data; test cases for mutating tool calling should use **stubs/sandboxes**. If evaluating tool behavior in production is necessary, enforce an explicit allow policy, resource limits, idempotency, and full event observability.
 
-## 9. Tách vector database, corpus và evaluation dataset
+## 9. Separating Vector Database, Corpus, and Evaluation Dataset
 
-Một pipeline RAG có ít nhất hai loại tài nguyên dữ liệu: **corpus/index dùng để trả lời** và **dataset/ground truth dùng để đánh giá**. Cần ghi version của cả hai.
+A RAG pipeline has at least two data resources: the **corpus/index used to answer** and the **dataset/ground truth used to evaluate**. Track versions for both.
 
-| Tài nguyên | Dev / test | Staging | Production |
+| Resource | Dev / test | Staging | Production |
 |---|---|---|---|
-| PostgreSQL/PGvector | Docker container/ephemeral DB | Cluster hoặc DB staging | Cluster hoặc DB prod |
+| PostgreSQL/PGvector | Docker container/ephemeral DB | Staging cluster or DB | Prod cluster or DB |
 | DB principal | `rag_dev`, `rag_test` | `rag_staging` | `rag_prod` |
 | Index/table/vector namespace | `rag_dev_*` | `rag_staging_*` | `rag_prod_*` |
-| Corpus | Docs giả lập, đã ẩn danh | Snapshot được duyệt | Corpus thật có phân quyền |
-| Embedding model | Có thể nhỏ hơn để thử nhanh | Giống prod khi cần so sánh | Model đã chốt cho index |
-| Ground-truth dataset | Fixtures nhỏ | Bộ regression theo revision | Bộ monitoring được phép |
+| Corpus | Synthetic, anonymized docs | Approved snapshot | Authorized real corpus |
+| Embedding model | May be smaller for fast iteration | Same as prod when comparing | Model locked for the index |
+| Ground-truth dataset | Small fixtures | Versioned regression set | Permitted monitoring set |
 
-Khi dùng Spring Boot `spring.datasource.url`, `username`, `password` xác định **connection tới database**; tên index/table/collection và chính sách truy xuất còn phụ thuộc adapter VectorStore đang dùng. Trường `app.isolation.vector-resource-id` chỉ là metadata/custom setting và phải được map vào cấu hình vector store hoặc truy vấn thật. Dùng một property đặt tên riêng **không tạo hiệu lực an ninh**.
+With Spring Boot, `spring.datasource.url`, `username`, and `password` specify the **database connection**; the index/table/collection name and retrieval policy also depend on the VectorStore adapter in use. The `app.isolation.vector-resource-id` field is only custom metadata/config and must be mapped into real vector store settings or queries. Adding a custom-named property **creates no security enforcement by itself**.
 
-### Ba mức cách ly
+### Three Isolation Levels
 
-- **Tốt nhất với workload rủi ro cao:** khác database/cluster/account và khác network/credentials.
-- **Có thể đủ cho lab ít rủi ro:** cùng server nhưng khác database/schema, user permissions và index riêng, có test chống truy cập chéo.
-- **Chỉ dùng tên khác trong cùng schema với cùng quyền admin:** không nên xem là tách biệt đáng tin cậy.
+- **Best for high-risk workloads:** separate database/cluster/account and separate network/credentials.
+- **Potentially sufficient for low-risk labs:** same server, but separate database/schema, user permissions, and index, verified with cross-access denial tests.
+- **Different names in the same schema under the same admin privileges:** should not be treated as reliable isolation.
 
-Test không được chạy **schema initialization, re-index hay cleanup** với quyền có thể tác động lên database production. Dùng migration tool và xác minh target DB trước khi thực hiện các thao tác có thể thay đổi dữ liệu.
+Tests must never run **schema initialization, re-indexing, or cleanup** with credentials capable of touching the production database. Use migration tools and verify the target DB before running any data-mutating operations.
 
-### Lưu đúng context để chấm fact checking
+### Saving Exact Context for Fact Checking
 
-Một lần evaluation phải giữ được:
+An evaluation run must preserve:
 
 ~~~yaml
 case_id: "faq-042"
 environment: "staging"
-question: "Hạn nộp báo cáo tháng là ngày nào?"
+question: "What is the monthly report submission deadline?"
 retrieved_document_ids:
   - "policy-monthly-v3-chunk-07"
 corpus_revision: "policy-v3"
@@ -558,20 +558,20 @@ judge_model: "judge-model-revision"
 rubric_revision: "fact-check-v2"
 ~~~
 
-Ví dụ metadata này không chứa toàn văn prompt hay tài liệu. Nếu muốn lưu **retrieved context** để tái lập, cần kho có access controls, encryption và retention phù hợp; không gửi context nhạy cảm sang hệ thống tracing công khai.
+This metadata example contains no full prompts or document text. If you store **retrieved context** for reproducibility, use a store with proper access controls, encryption, and retention; do not ship sensitive context to public tracing backends.
 
-**Judge phải kiểm tra trên đúng bằng chứng mà generator đã được cấp.** Không để evaluator tự truy xuất một môi trường/vector index khác rồi tuyên bố câu trả lời không grounded hoặc grounded dựa trên nguồn không khớp.
+**The judge must evaluate against the exact evidence provided to the generator.** Never let the evaluator query a different environment/vector index and declare an answer ungrounded or grounded based on mismatched sources.
 
-## 10. Cách ly observability, chi phí và token
+## 10. Isolating Observability, Cost, and Tokens
 
-Các thông số cần tách theo môi trường:
+Parameters to separate per environment:
 
-- **OTLP collector/backend/tenant** để traces không chảy lẫn dev/staging/prod.
-- **Service identity và các nhãn bounded-cardinality**: `environment`, `service`, `role`, `model` (khi tập model hữu hạn), `pipeline_version` (có giới hạn version).
-- **Sampling, retention, quyền xem log/trace**; môi trường production thường có mức thu thập khác lab.
-- **Provider project/billing/quota** và **cost attribution** cho generator, evaluator và embedding.
+- **OTLP collector/backend/tenant** so dev/staging/prod traces never mix.
+- **Service identity and bounded-cardinality labels**: `environment`, `service`, `role`, `model` (when the model set is finite), `pipeline_version` (bounded versions).
+- **Sampling, retention, and log/trace viewing permissions**; production typically uses different collection rates than a lab.
+- **Provider project/billing/quota** and **cost attribution** across generator, evaluator, and embeddings.
 
-Với Spring Boot 4.2, có thể cấu hình endpoint OTLP HTTP riêng:
+With Spring Boot 4.2, you can configure a dedicated OTLP HTTP endpoint:
 
 ~~~yaml
 management:
@@ -582,54 +582,54 @@ management:
           endpoint: ${OTLP_TRACES_ENDPOINT}
 ~~~
 
-`OTLP_TRACES_ENDPOINT` trong ví dụ là **URL đầy đủ của traces ingestion**, thường kết thúc bằng `/v1/traces` cho OTLP/HTTP. Có thể dùng cấu hình chung `management.opentelemetry.otlp.endpoint` (gốc collector): Spring Boot 4.2 tự thêm đường dẫn `/v1/traces` khi dùng fallback chung với HTTP, nhưng **không thêm lại path** nếu đã đặt endpoint trace-specific. Không trộn hai kiểu URL rồi gửi vào path `/v1/traces/v1/traces`.
+`OTLP_TRACES_ENDPOINT` in the example is the **full traces ingestion URL**, typically ending in `/v1/traces` for OTLP/HTTP. You can also use the shared setting `management.opentelemetry.otlp.endpoint` (collector root): Spring Boot 4.2 appends `/v1/traces` automatically when using the common HTTP fallback, but **does not append the path again** when the trace-specific endpoint is set. Do not mix the two URL styles and end up posting to `/v1/traces/v1/traces`.
 
-Nếu collector yêu cầu bearer/API key, cấp token OTLP qua secret manager hoặc volume, không commit URL có `user:password@host`, không log authorization headers. Việc có exporter và cấu hình endpoint **không bảo đảm backend đang nhận dữ liệu**: kiểm tra service health, quyền truy cập, TLS, sampling và span thực tế.
+If the collector requires a bearer token or API key, supply the OTLP token via a secrets manager or volume, never commit URLs containing `user:password@host`, and never log authorization headers. Having an exporter and endpoint configured **does not guarantee the backend is receiving data**: check service health, permissions, TLS, sampling, and actual spans.
 
-### Metrics và trace của Spring AI
+### Spring AI Metrics and Traces
 
-Spring AI có observability cho `ChatClient`, `ChatModel`, embedding, tool và VectorStore. Các tín hiệu đại diện:
+Spring AI provides observability for `ChatClient`, `ChatModel`, embeddings, tools, and VectorStore. Representative signals:
 
-| Tín hiệu | Ý nghĩa | Lưu ý |
+| Signal | Meaning | Notes |
 |---|---|---|
-| `spring.ai.chat.client` | Thời gian đi qua ChatClient/advisors | Chỉ có khi thực sự gọi client |
-| `gen_ai.client.operation` | Lời gọi provider/model | Có thể biến đổi tên khi xuất Prometheus |
-| `gen_ai.client.token.usage` | Input/output tokens | Phụ thuộc usage mà model/provider trả về |
-| `spring.ai.tool` | Thực thi tool | Không có nếu pipeline không gọi tool |
-| `db.vector.client.operation` | Thao tác vector | Không có nếu request không truy xuất vector |
+| `spring.ai.chat.client` | Time traversing ChatClient/advisors | Only emitted when the client is actually invoked |
+| `gen_ai.client.operation` | Provider/model invocation | Name may be normalized when exported to Prometheus |
+| `gen_ai.client.token.usage` | Input/output tokens | Depends on usage returned by the model/provider |
+| `spring.ai.tool` | Tool execution | Absent if the pipeline invokes no tools |
+| `db.vector.client.operation` | Vector operation | Absent if the request performs no vector retrieval |
 
-Metric nên là **số liệu tổng hợp**. Không gắn API key, câu hỏi, nội dung tài liệu, user ID, order ID hoặc full request ID vào **metric labels**. Các thuộc tính chi tiết được phép xuất trên trace cũng phải được kiểm soát truy cập và thời gian lưu.
+Metrics should be **aggregated numerical data**. Do not attach API keys, questions, document text, user IDs, order IDs, or full request IDs to **metric labels**. Detailed attributes allowed on traces must also have access control and retention limits.
 
-### Đo chi phí theo generator và judge
+### Measuring Cost by Generator and Judge
 
-Đừng xem chi phí của job đánh giá là chi phí phục vụ một request người dùng. Ví dụ:
+Do not treat an evaluation job's cost as the cost of serving a single user request. Example:
 
-| Workload | Số model calls/mẫu | Dữ liệu cần đo | Nơi quy ngân sách |
+| Workload | Model Calls/Sample | Data to Measure | Where to Attribute Budget |
 |---|---:|---|---|
-| Generator | Thường 1, có thể tăng do tool/retry | tokens, latency, lỗi, model ID | Project generator của môi trường |
-| Relevance judge | Thường 1 | verdict, usage, latency | Project judge |
-| Fact-check judge | Thường 1 | verdict, usage, latency | Project judge |
-| Embedding/retrieval | Phụ thuộc workflow | embedding tokens, vector query time | Project/index tương ứng |
+| Generator | Usually 1, may rise with tools/retries | tokens, latency, errors, model ID | Environment's generator project |
+| Relevance judge | Usually 1 | verdict, usage, latency | Judge project |
+| Fact-check judge | Usually 1 | verdict, usage, latency | Judge project |
+| Embedding/retrieval | Depends on workflow | embedding tokens, vector query time | Corresponding project/index |
 
-Tính chi phí cần **đơn giá theo model và thời điểm**, cùng thông tin cache/retries/loại tokens nếu provider trả về. BOM Spring AI không chứa bảng giá model.
+Cost calculation requires **unit pricing per model and timestamp**, plus caching/retries/token-type details if reported by the provider. The Spring AI BOM does not contain model pricing tables.
 
-Áp dụng quota và cảnh báo theo **môi trường + vai trò**, ví dụ staging evaluation job có giới hạn số mẫu, số tokens và số lần retry. Khi job sai vòng lặp, việc tách quota giảm rủi ro ảnh hưởng production.
+Enforce quotas and alerts by **environment + role**—for example, capping sample count, token budget, and retries on a staging evaluation job. When a job enters a bad loop, separate quotas reduce the risk of impacting production.
 
-## 11. Kiểm tra cấu hình để fail closed
+## 11. Configuration Checks to Fail Closed
 
-**Fail closed** nghĩa là khi thiếu secret, sai profile hoặc sai tài nguyên, hệ thống **từ chối chạy phần có rủi ro** thay vì âm thầm dùng credential/endpoint khác.
+**Fail closed** means that when a secret is missing, a profile is wrong, or a resource is misconfigured, the system **refuses to run the risky path** instead of silently falling back to another credential or endpoint.
 
-### Những điều nên kiểm tra lúc khởi động
+### Startup Checks to Perform
 
-1. Chính xác một profile môi trường chính được chọn và role của workload được chỉ định.
-2. Không có giá trị secret bắt buộc là rỗng, unresolved placeholder hoặc token giả.
-3. Resource IDs/endpoint được cấp cho environment tương ứng; **policy IAM/network** thực sự ngăn quyền chéo.
-4. Nếu chạy evaluation, dataset và result store thuộc môi trường được cho phép.
-5. Những tool có tác động bị tắt hoặc đổi sang sandbox ngoài production.
-6. Không bật full prompt/response logging trong production.
-7. Quota và mức sampling/retention nằm trong chính sách của môi trường.
+1. Exactly one primary environment profile is active and the workload role is specified.
+2. No required secret value is empty, an unresolved placeholder, or a dummy token.
+3. Resource IDs/endpoints belong to the matching environment; **IAM/network policies** actually block cross-environment access.
+4. When running evaluation, the dataset and result store belong to the permitted environment.
+5. State-changing tools are disabled or switched to sandboxes outside production.
+6. Full prompt/response logging is off in production.
+7. Quotas and sampling/retention settings comply with the environment's policy.
 
-Ví dụ **guard logic** với property do ứng dụng định nghĩa:
+Example **guard logic** using an application-defined property:
 
 ~~~java
 package com.example.qualitylab;
@@ -650,7 +650,7 @@ public class EnvironmentIsolationGuard {
         long count = activeProfiles.stream().filter(valid::contains).count();
         if (count != 1) {
             throw new IllegalStateException(
-                "Phải kích hoạt đúng một profile: dev/test/staging/prod");
+                "Exactly one profile must be active: dev/test/staging/prod");
         }
 
         String selected = activeProfiles.stream().filter(valid::contains)
@@ -658,69 +658,69 @@ public class EnvironmentIsolationGuard {
         String declared = environment.getRequiredProperty("app.isolation.environment");
         if (!selected.equals(declared)) {
             throw new IllegalStateException(
-                "Profile và app.isolation.environment không khớp");
+                "Active profile and app.isolation.environment do not match");
         }
     }
 }
 ~~~
 
-Đây là **kiểm tra tính nhất quán ở tầng ứng dụng**, không chứng minh hostname hay database là của môi trường tương ứng. Chống truy cập chéo còn phải **kiểm thử denial bằng tài khoản thực**, network policy và quyền trên dữ liệu; không dùng so khớp chuỗi env để thay thế bảo mật hạ tầng.
+This is an **application-level consistency check**; it does not prove a hostname or database belongs to the intended environment. Cross-access prevention must also be verified with **actual credential denial tests**, network policies, and database grants; never replace infrastructure security with env string matching.
 
-### Test âm tính bắt buộc
+### Mandatory Negative Tests
 
-| Tình huống thử | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 |---|---|
- Không có `SPRING_PROFILES_ACTIVE` | Startup/guard không cho vào luồng chạy bình thường |
- Bật cùng lúc `dev,prod` | Guard báo cấu hình không hợp lệ |
- Thiếu secret volume staging/prod | App không khởi động với configtree bắt buộc |
- Secret volume tồn tại nhưng key rỗng/sai | Startup validation hoặc health/connection check phải phát hiện; không âm thầm fallback prod |
- Staging dùng credential truy cập PGvector prod | IAM/network/DB từ chối kết nối; kiểm thử xác nhận |
- Test chạy khi chat model disabled | Các test offline dùng fake/mock, không gọi mạng |
- Evaluation worker cố thực hiện production tool write | Bị từ chối do không được cấp quyền |
- OTLP staging trỏ tenant prod | Policy/credential tách biệt từ chối, có báo động cấu hình |
+ Missing `SPRING_PROFILES_ACTIVE` | Startup/guard blocks entering normal execution |
+ Both `dev,prod` active at once | Guard reports invalid configuration |
+ Missing staging/prod secret volume | App fails to start with mandatory configtree |
+ Secret volume exists but key is empty/invalid | Startup validation or health/connection check detects it; never silently falls back to prod |
+ Staging uses credentials to reach prod PGvector | IAM/network/DB rejects connection; test confirms |
+ Tests run with chat model disabled | Offline tests use fakes/mocks with zero network calls |
+ Evaluation worker attempts production tool write | Rejected due to lack of authorization |
+ Staging OTLP points to prod tenant | Isolated policy/credentials reject it, raising a config alert |
 
-Lưu ý: `spring.config.import: configtree:` chỉ bảo đảm **đường dẫn mount có tồn tại**. Nó không tự bảo đảm tất cả **file key** đều hợp lệ; phải có thêm validation hoặc test kết nối. Thiếu `OPENAI_API_KEY` chưa chắc gây startup failure nếu không có bean nào truy cập property đó cho tới lúc chạy; cần kiểm chứng hành vi cụ thể.
+Note: `spring.config.import: configtree:` only ensures the **mount path exists**. It does not verify that every **key file** is valid; add explicit validation or connection tests. A missing `OPENAI_API_KEY` might not fail startup if no bean reads the property until request time; verify exact startup behavior.
 
-## 12. Quản lý và xoay vòng secret
+## 12. Secret Management and Rotation
 
-Một vòng đời secret đủ dùng cho môi trường production gồm:
+A production-ready secret lifecycle includes:
 
-1. **Cấp:** identity có quyền tối thiểu tạo/cấp phiên bản secret vào đúng môi trường.
-2. **Phân phối:** workload được cấp quyền đọc riêng, qua secret manager/CSI volume/mounted secret; tránh ghi lên image hoặc Git.
-3. **Sử dụng:** process chỉ đọc secrets cần thiết; không truyền lại cho tools/judge hoặc trace exporter không liên quan.
-4. **Theo dõi:** audit việc cấp/đổi/đọc, 401/403, rate-limit, chi phí và bất thường.
-5. **Rotation:** tạo key mới, cấp cho workload, rollout/reload theo khả năng ứng dụng, xác nhận kết nối, thu hồi key cũ.
-6. **Thu hồi:** khi rời nhóm/lộ khóa, vô hiệu hóa ngay các credentials bị ảnh hưởng, kiểm tra log/billing và thay tài nguyên liên quan nếu cần.
+1. **Provisioning:** a least-privilege identity creates/issues a secret version into the right environment.
+2. **Distribution:** workloads receive read access individually via a secrets manager/CSI volume/mounted secret; avoid baking into images or Git.
+3. **Usage:** processes read only the secrets they need; never forward them to unrelated tools, judges, or trace exporters.
+4. **Monitoring:** audit provisioning/changes/reads, 401/403 errors, rate limits, spend, and anomalies.
+5. **Rotation:** issue a new key, supply it to workloads, roll out/reload as supported by the app, verify connectivity, then revoke the old key.
+6. **Revocation:** upon offboarding or key exposure, immediately disable affected credentials, inspect logs/billing, and replace related resources if needed.
 
-### Quy trình rotation gợi ý
+### Recommended Rotation Workflow
 
 ~~~mermaid
 flowchart LR
-    A["Tạo phiên bản secret mới"] --> B["Cập nhật secret manager"]
-    B --> C["Rollout/reload workload"]
-    C --> D["Smoke test + metrics 401/403"]
-    D --> E{"Tất cả healthy?"}
-    E -->|Có| F["Thu hồi secret cũ"]
-    E -->|Không| G["Rollback sang phiên bản được phép"]
+    A["Create new secret version"] --> B["Update secrets manager"]
+    B --> C["Rollout/reload workloads"]
+    C --> D["Smoke test + 401/403 metrics"]
+    D --> E{"All healthy?"}
+    E -->|Yes| F["Revoke old secret"]
+    E -->|No| G["Rollback to allowed version"]
     G --> C
 ~~~
 
-**Chi tiết vận hành:** ứng dụng Spring Boot có thể đọc secret lúc startup và **không tự refresh bean/provider client** khi nội dung file mount đổi. Nếu chưa có cơ chế refresh đã được kiểm chứng, dùng rolling restart. Không thu hồi key cũ trước khi tất cả instances dùng key mới đã sẵn sàng, trừ khi đang ứng phó sự cố lộ khóa cần revoke khẩn cấp.
+**Operational detail:** a Spring Boot app may read secrets at startup and **does not automatically refresh beans/provider clients** when a mounted file's contents change. Without a verified refresh mechanism, perform a rolling restart. Never revoke the old key before all instances using the new key are ready, unless responding to an active leak requiring emergency revocation.
 
-Nếu nghi ngờ key bị lộ trong Git, **xóa khỏi commit mới không đủ**: cần revoke/rotate, xử lý lịch sử repository và kiểm tra việc sử dụng bất thường.
+If a key is suspected of leaking into Git, **deleting it in a new commit is not enough**: revoke/rotate the key, scrub repository history, and check for unauthorized usage.
 
-## 13. Đánh giá RAG/tool calling trong sandbox
+## 13. Evaluating RAG/Tool Calling in a Sandbox
 
-Tách tài nguyên theo môi trường còn quyết định **độ tin cậy của kết quả evaluation**:
+Environment-based resource isolation also determines the **trustworthiness of evaluation results**:
 
-- Relevance hoặc fact-checking có thể bị sai nếu judge truy cập **khác corpus/index** với generator.
-- Tool calling test có thể “pass” trên mock nhưng thất bại do contract/rate-limit của tool staging/prod khác nhau; cần các test integration được phép.
-- Một bộ dữ liệu gắn nhãn lấy từ production có thể chứa PII. Cần quyền sử dụng, thời gian lưu và cơ chế mask trước khi đưa sang staging.
-- Traces từ evaluation chứa câu hỏi, context hoặc câu trả lời có thể vi phạm tách môi trường dù model key đã tách.
+- Relevance or fact-checking can be wrong if the judge accesses a **different corpus/index** than the generator.
+- Tool-calling tests can "pass" against mocks yet fail due to differing contracts or rate limits in staging/prod; authorized integration tests are needed.
+- A labeled dataset derived from production may contain PII. Obtain usage approval, enforce retention limits, and mask data before moving it to staging.
+- Evaluation traces containing questions, contexts, or answers can violate environment isolation even if model keys are separated.
 
-**Kịch bản kiểm thử:** câu hỏi “Đơn hàng ABC đã giao chưa?” trong staging phải gọi **order-status sandbox** với ID giả; kết quả được kiểm bằng deterministic assertions (tool name và arguments) và judge chấm câu trả lời. Không cấp cho evaluation service quyền sửa đơn hàng thật hay gửi thông báo khách hàng.
+**Test scenario:** the question "Has order ABC been delivered?" in staging must invoke the **order-status sandbox** with a synthetic ID; the outcome is checked with deterministic assertions (tool name and arguments) plus a judge scoring the answer. Never grant the evaluation service permission to modify real orders or send customer notifications.
 
-Ví dụ báo cáo:
+Example report:
 
 ~~~json
 {
@@ -739,119 +739,119 @@ Ví dụ báo cáo:
 }
 ~~~
 
-Các số trong JSON là **ví dụ minh họa**, không phải kết quả benchmark thực nghiệm. Thí nghiệm thực phải lưu tổng số mẫu, các lỗi đánh giá, confidence/độ ổn định và phương pháp tính; tỷ lệ pass không có ý nghĩa nếu số mẫu quá ít hoặc judge chưa hiệu chuẩn.
+The numbers in the JSON are **illustrative examples**, not empirical benchmark results. Real experiments must record total sample counts, evaluation errors, confidence/stability, and calculation methodology; pass rates are meaningless if the sample size is too small or the judge is uncalibrated.
 
-## 14. Runbook xử lý cấu hình nhầm môi trường
+## 14. Runbook for Misconfigured Environments
 
-### Sự cố A — Staging kết nối nhầm production vector database
+### Incident A — Staging Accidentally Connects to Production Vector Database
 
-**Dấu hiệu:** database audit ghi nhận staging service principal, index bị cập nhật, retrieval quality thay đổi đột ngột sau một job test.
+**Symptoms:** database audit logs record the staging service principal, the index is updated, and retrieval quality shifts abruptly after a test job.
 
-**Xử lý:**
+**Resolution:**
 
-1. Ngừng job liên quan và khóa credential/đường truy cập không đúng quyền.
-2. Xác nhận **connection identity và database target** ở tầng hạ tầng; tránh in password/token vào log.
-3. So sánh phiên bản index, document count, migration và audit trail trước/sau.
-4. Phục hồi dữ liệu nếu có ghi đè, rồi bổ sung IAM/network rule và negative integration test.
-5. Đánh dấu các kết quả evaluation liên quan **không hợp lệ** nếu corpus đã thay đổi.
+1. Stop the offending job and disable the over-privileged credential or access path.
+2. Verify the **connection identity and target database** at the infrastructure layer; avoid printing passwords/tokens to logs.
+3. Compare index version, document counts, migrations, and audit trails before/after.
+4. Restore data if overwritten, then add IAM/network rules and negative integration tests.
+5. Mark affected evaluation results as **invalid** if the corpus changed.
 
-### Sự cố B — Prod trace xuất sang tenant staging
+### Incident B — Prod Traces Exported to Staging Tenant
 
-**Dấu hiệu:** request ID production hiện ở dashboard staging, dữ liệu đánh giá hoặc prompt metadata xuất sai vị trí.
+**Symptoms:** production request IDs appear on the staging dashboard; evaluation data or prompt metadata lands in the wrong tenant.
 
-**Xử lý:** cô lập exporter, điều chỉnh OTLP endpoint/credential, kiểm tra quyền truy cập và retention/việc xóa dữ liệu theo chính sách; sau đó xác minh route mới với một trace test **không chứa dữ liệu thật**.
+**Resolution:** isolate the exporter, fix the OTLP endpoint/credentials, review access permissions and data retention/deletion per policy, then verify the new route with a test trace containing **no real user data**.
 
-### Sự cố C — Judge dùng cùng credential và quota với generator
+### Incident C — Judge Shares Credentials and Quotas with Generator
 
-**Dấu hiệu:** evaluation batch làm production generator tăng 429, chi phí cùng billing project, người dùng thấy latency cao.
+**Symptoms:** batch evaluation triggers 429 spikes on the production generator, costs share a billing project, and users experience high latency.
 
-**Xử lý:** tách judge sang workload/project/credential riêng, đặt concurrency và token budget, hẹn giờ batch hợp lý, thêm metric theo `role` và environment để phát hiện tái diễn.
+**Resolution:** move the judge to its own workload/project/credentials, enforce concurrency and token budgets, schedule batch runs appropriately, and add metrics tagged by `role` and environment to detect recurrence.
 
-### Sự cố D — Test có fallback sang key production
+### Incident D — Tests Fall Back to Production Key
 
-**Dấu hiệu:** CI vẫn gọi model thật dù profile test đã bật.
+**Symptoms:** CI still calls real models even though the test profile is active.
 
-**Xử lý:** tìm cấu hình fallback, custom bean/provider client và secret injection cấp toàn cục ở CI; bỏ fallback, disable model và dùng fake test, thu hồi credential nếu đã bị sử dụng không đúng chính sách.
+**Resolution:** locate fallback settings, custom beans/provider clients, and global secret injection in CI; remove fallbacks, disable models in favor of test fakes, and revoke any credentials used out of policy.
 
-## 15. Bài thực hành và tiêu chí hoàn thành
+## 15. Hands-On Lab and Completion Criteria
 
-### Bài 1 — Thiết kế ma trận quyền
+### Exercise 1 — Design a Permissions Matrix
 
-Tạo bảng cho **dev, test, staging, prod** gồm: provider project, generator key ref, judge key ref, vector DB/schema, dataset, tool endpoint, OTLP tenant và quota. Đánh dấu ranh giới **cần network/IAM enforcement**, không chỉ dựa vào tên tài nguyên.
+Create a table for **dev, test, staging, prod** covering: provider project, generator key ref, judge key ref, vector DB/schema, dataset, tool endpoints, OTLP tenant, and quota. Mark boundaries **requiring network/IAM enforcement**, rather than relying solely on resource names.
 
-**Đầu ra mong đợi:** không có workload non-production nào có quyền ghi production, mỗi môi trường có telemetry và cost attribution riêng.
+**Expected output:** no non-production workload has production write access, and each environment has isolated telemetry and cost attribution.
 
-### Bài 2 — Chạy local không dùng production secrets
+### Exercise 2 — Run Locally Without Production Secrets
 
-1. Dùng **application-dev.yml** và cấp các biến `DEV_*` qua local secret store/IDE environment.
-2. Kiểm tra `SPRING_PROFILES_ACTIVE=dev`, database dev và provider project dev.
-3. Dùng synthetic dataset và tạo một câu hỏi mẫu; xác minh request, token usage và trace tại collector dev nếu đã bật.
-4. Tắt/đổi một secret để kiểm tra cơ chế báo lỗi; tuyệt đối không đặt fallback sang production.
+1. Use **application-dev.yml** and provide `DEV_*` variables via a local secrets store or IDE environment.
+2. Verify `SPRING_PROFILES_ACTIVE=dev`, the dev database, and the dev provider project.
+3. Use a synthetic dataset and run a sample question; verify requests, token usage, and traces on the dev collector if enabled.
+4. Remove/change one secret to verify failure behavior; never configure a fallback to production.
 
-**Đầu ra mong đợi:** các thao tác không chạm tài nguyên production; secret không lộ trong logs và giá trị config được kiểm tra bằng metadata an toàn.
+**Expected output:** operations never touch production resources; secrets never leak in logs; config values are verified via safe metadata.
 
-### Bài 3 — Chạy test offline và một job judge có ngân sách
+### Exercise 3 — Run Offline Tests and a Budgeted Judge Job
 
-1. Chạy profile **test** với chat/embedding auto-configuration tắt và fake model cho phần code cần inject model.
-2. Khai báo một integration job **riêng** dùng judge key của test/staging.
-3. Thiết lập trần số mẫu, token budget, concurrency, timeout và retry cho job.
-4. Kiểm tra evaluation request dùng **đúng retrieved context** từ cùng một run.
-5. Lưu manifest gồm environment, model, judge, dataset/index/prompt revision và telemetry tenant.
+1. Run the **test** profile with chat/embedding auto-configuration disabled and fake models where code requires model injection.
+2. Configure a **separate** integration job using test/staging judge keys.
+3. Set sample caps, token budgets, concurrency, timeouts, and retries for the job.
+4. Verify evaluation requests use the **exact retrieved context** from the same run.
+5. Save a manifest containing environment, model, judge, dataset/index/prompt revisions, and telemetry tenant.
 
-**Đầu ra mong đợi:** unit tests không gọi provider thật; integration job chỉ dùng resource cho phép và báo chi phí riêng.
+**Expected output:** unit tests make zero real provider calls; the integration job only touches authorized resources and reports costs separately.
 
-### Bài 4 — Negative tests bảo vệ môi trường
+### Exercise 4 — Environment Protection Negative Tests
 
-Thực hiện thử trên môi trường được phép bằng identity test không có quyền production:
+Test in an authorized environment using a test identity that lacks production permissions:
 
-| Kiểm tra | Kết quả đạt |
+| Check | Passing Result |
 |---|---|
- Start với hai environment profiles | App báo lỗi |
- Start staging không có mandatory configtree mount | App báo lỗi |
- Dùng staging identity tới prod vector DB | Truy cập bị từ chối |
- Dùng staging judge vào prod tool endpoint | Truy cập bị từ chối |
- Gửi trace staging tới prod collector tenant | Truy cập bị từ chối |
- Thay judge key trong staging | Prod generator không bị ảnh hưởng |
+ Start with two environment profiles | App fails with error |
+ Start staging without mandatory configtree mount | App fails with error |
+ Access prod vector DB with staging identity | Access denied |
+ Hit prod tool endpoint with staging judge | Access denied |
+ Send staging traces to prod collector tenant | Access denied |
+ Rotate judge key in staging | Prod generator unaffected |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao **spring.profiles.active=staging** không phải một cơ chế an ninh?
-2. Khác nhau giữa secret value, secret version reference và non-secret provider project ID?
-3. Vì sao hai `ChatClient` với hai model IDs chưa chắc có hai API keys?
-4. **configtree** giải quyết vấn đề nào? Bản thân nó có kiểm tra key secret đủ và đúng quyền không?
-5. Nếu job đánh giá dùng chung PGvector prod, rủi ro ảnh hưởng đến factuality và tính tái lập ra sao?
-6. Vì sao nên tách OTLP tenant, sampling và retention theo môi trường?
-7. Khi key bị lộ hoặc cần rotation, vì sao rollout/reload workload là một bước riêng?
-8. Điều kiện nào cho phép chạy đánh giá trên bản sao dữ liệu thật ở staging?
+1. Why is **spring.profiles.active=staging** not a security mechanism?
+2. What is the difference between a secret value, a secret version reference, and a non-secret provider project ID?
+3. Why do two `ChatClient` beans with two model IDs not necessarily have two API keys?
+4. What problem does **configtree** solve? Does it validate that secret keys are complete and properly scoped?
+5. If an evaluation job shares production PGvector, what are the risks to factuality and reproducibility?
+6. Why should OTLP tenant, sampling, and retention be separated per environment?
+7. When a key leaks or needs rotation, why is workload rollout/reload a distinct step?
+8. What conditions allow running evaluations against a copy of real data in staging?
 
-**Gợi ý đối chiếu:** (1) profile là chọn cấu hình, quyền do IAM/network/database/provider kiểm soát; (2) secret value phải được bảo vệ, version ref có thể lưu để audit, project ID là resource selector; (3) có thể dùng chung một auto-configured ChatModel; (4) import secrets từ file mount, cần validation và phân quyền riêng; (5) có thể chạm dữ liệu thật, thay index và làm bẩn benchmark; (6) tránh lộ/nhầm trace, chi phí và mức lưu giữ; (7) client thường đọc secret khi khởi tạo; (8) có phê duyệt, giới hạn truy cập, masking, retention và nghĩa vụ dữ liệu phù hợp.
+**Reference hints:** (1) profiles select config, whereas permissions are enforced by IAM/network/database/provider controls; (2) secret values must be protected, version refs can be logged for audit, and project IDs are resource selectors; (3) they may share one auto-configured ChatModel; (4) imports secrets from mounted files, still requiring validation and separate access control; (5) may touch real data, mutate the index, and taint benchmarks; (6) avoids leaking/mixing traces, costs, and retention policies; (7) clients usually read secrets at initialization; (8) formal approval, restricted access, masking, retention limits, and proper data governance.
 
-## 16. Checklist bàn giao
+## 16. Handoff Checklist
 
-- [ ] Đã phân loại **secret, non-secret config, dữ liệu nhạy cảm và metadata**.
-- [ ] Mỗi môi trường có identity và quyền truy cập riêng; non-prod không có quyền prod.
-- [ ] Key/provider project, vector DB/index, tool endpoints, evaluation dataset và OTLP tenant được tách.
-- [ ] Generator/judge có ngân sách và quyền độc lập khi nhu cầu yêu cầu; không nhầm model ID với API key.
-- [ ] Không có API key/password trong Git, image, build logs, trace hoặc dataset artifact.
-- [ ] Spring profiles chỉ chọn cấu hình; có **IAM/RBAC/network policy/database grants** thực thi ranh giới.
-- [ ] Staging/prod dùng secret injection có quản lý; thiếu secret bắt buộc không fallback sang prod.
-- [ ] CI unit tests dùng fake/mocks; integration tests có quota và credential test riêng.
-- [ ] Prompt/completion logging bị tắt theo policy; metric labels không chứa PII hoặc raw content.
-- [ ] Có startup validation, smoke/negative tests và kiểm chứng quyền truy cập chéo bị từ chối.
-- [ ] Có quy trình secret rotation/revocation, audit và xử lý sự cố.
-- [ ] Mỗi evaluation run lưu đủ model/prompt/index/dataset/rubric và resource version an toàn để tái lập.
+- [ ] Classified **secrets, non-secret config, sensitive data, and metadata**.
+- [ ] Each environment has its own identity and permissions; non-prod has zero prod permissions.
+- [ ] Keys/provider projects, vector DBs/indexes, tool endpoints, evaluation datasets, and OTLP tenants are separated.
+- [ ] Generator/judge have independent budgets and permissions where required; model ID is not confused with API key.
+- [ ] Zero API keys/passwords in Git, images, build logs, traces, or dataset artifacts.
+- [ ] Spring profiles only select configuration; **IAM/RBAC/network policies/database grants** enforce boundaries.
+- [ ] Staging/prod use managed secret injection; missing required secrets never fall back to prod.
+- [ ] CI unit tests use fakes/mocks; integration tests have dedicated quotas and test credentials.
+- [ ] Prompt/completion logging is disabled per policy; metric labels contain no PII or raw content.
+- [ ] Startup validation, smoke/negative tests, and cross-access denial checks are in place.
+- [ ] Secret rotation/revocation, audit, and incident response procedures exist.
+- [ ] Each evaluation run records model/prompt/index/dataset/rubric versions and safe resource versions for reproducibility.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Spring Boot 4.2 — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property sources, environment variables, config import và `configtree:` từ mounted volumes.
-2. [Spring Boot 4.2 — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): profile-specific files, `spring.profiles.active`, các hạn chế với profile-specific documents.
-3. [Spring AI 2.1 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): `spring.ai.openai.api-key`, project ID, các override chat, auto-configuration và connection details.
-4. [Spring AI 2.1 — OpenAI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html): `spring.ai.openai.embedding.api-key` và resource/model options cho embedding.
-5. [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/): metrics/traces, token usage và chính sách prompt/completion logging.
-6. [Spring Boot 4.2 — Observability/OTLP](https://docs.spring.io/spring-boot/reference/actuator/observability.html): OTLP common endpoint, signal-specific endpoint, exporter settings.
-7. [Spring Boot 4.2 — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure, access và nguyên tắc không mở các endpoint nhạy cảm.
-8. [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) và [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): quyền và phân phối bí mật cho workloads.
-9. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): giới hạn network traffic giữa namespaces/workloads khi network plugin hỗ trợ.
-10. [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): tạo, lưu trữ, rotation, auditing và thu hồi bí mật.
+1. [Spring Boot 4.2 — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property sources, environment variables, config imports, and `configtree:` from mounted volumes.
+2. [Spring Boot 4.2 — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): profile-specific files, `spring.profiles.active`, and restrictions on profile-specific documents.
+3. [Spring AI 2.1 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): `spring.ai.openai.api-key`, project ID, chat overrides, auto-configuration, and connection details.
+4. [Spring AI 2.1 — OpenAI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html): `spring.ai.openai.embedding.api-key` and resource/model options for embeddings.
+5. [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/): metrics/traces, token usage, and prompt/completion logging policy.
+6. [Spring Boot 4.2 — Observability/OTLP](https://docs.spring.io/spring-boot/reference/actuator/observability.html): common OTLP endpoint, signal-specific endpoints, and exporter settings.
+7. [Spring Boot 4.2 — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure, access, and rules against exposing sensitive endpoints.
+8. [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) and [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): permissions and secret distribution to workloads.
+9. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): restricting network traffic between namespaces/workloads when supported by the network plugin.
+10. [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret creation, storage, rotation, auditing, and revocation.
 
-> **Ghi nhớ:** Với Spring AI Evaluation & Observability, tách cấu hình môi trường chỉ là bước đầu. Phải **tách quyền thực sự, dữ liệu RAG, judge/generator credentials, tools, telemetry và ngân sách**; sau đó kiểm tra không có đường truy cập chéo và lưu baseline đúng để các thay đổi relevance, fact checking, latency hay chi phí có thể được quy về nguyên nhân tin cậy.
+> **Remember:** For Spring AI Evaluation & Observability, separating environment config is only step one. You must **isolate actual permissions, RAG data, judge/generator credentials, tools, telemetry, and budgets**; then verify no cross-access paths exist and save an accurate baseline so changes in relevance, fact checking, latency, or cost can be reliably attributed.

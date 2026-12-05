@@ -1,80 +1,80 @@
-# Offset và acknowledgement
+# Offsets and Acknowledgments
 
-Trong Kafka, consumer đọc message theo partition và theo dõi tiến độ bằng **offset**. Acknowledgement trong ứng dụng thường có nghĩa là xác nhận một record đã được xử lý để consumer có thể commit offset tương ứng. Hiểu đúng quan hệ giữa xử lý nghiệp vụ, acknowledgement và offset commit giúp tránh hai lỗi nghiêm trọng: xác nhận quá sớm làm mất tác động nghiệp vụ, hoặc xác nhận quá muộn khiến message được giao lại và tạo duplicate.
+In Kafka, consumers read messages by partition and track progress using an **offset**. In an application, acknowledgment typically means confirming that a record has been processed so the consumer can commit the corresponding offset. Understanding the relationship between business processing, acknowledgment, and offset commits helps prevent two serious bugs: acknowledging too early and losing business side effects, or acknowledging too late and causing messages to be redelivered and create duplicates.
 
-Với Spring Modulith, application event giúp các module trong cùng ứng dụng giao tiếp qua hợp đồng sự kiện; Event Publication Registry theo dõi publication đến listener theo cơ chế của framework. Khi event được externalize qua Kafka adapter, Kafka có thêm cơ chế consumer group và offset riêng. Trạng thái publication của Spring Modulith, xác nhận gửi của producer và offset commit của Kafka là các mốc khác nhau, cần được quan sát theo từng chặng.
+With Spring Modulith, application events enable modules within the same application to communicate through event contracts; the Event Publication Registry tracks publications to listeners via the framework's mechanism. When events are externalized through a Kafka adapter, Kafka brings its own consumer group and offset mechanism. Spring Modulith's publication state, the producer's send acknowledgment, and Kafka's offset commit are distinct milestones that must be observed at each stage.
 
-## 1. Offset là vị trí đọc trong partition
+## 1. Offsets as the Read Position in a Partition
 
-Kafka lưu message trong các partition của một topic. Mỗi record trong một partition có một offset tăng dần. Offset xác định vị trí của record trong partition đó; nó không phải ID toàn cục của event và không tự chứng minh nghiệp vụ đã xử lý thành công.
+Kafka stores messages in partitions of a topic. Each record in a partition has an increasing offset. The offset identifies a record's position within that partition; it is not a global event ID and does not by itself prove business processing succeeded.
 
-Consumer group có một offset đã commit cho mỗi partition mà group sở hữu. Offset đã commit thường biểu thị **vị trí record tiếp theo cần đọc**. Vì vậy, nếu record có offset `42` đã được xử lý và xác nhận, consumer commit offset `43`.
+A consumer group maintains one committed offset per partition it owns. The committed offset typically represents the **position of the next record to read**. Therefore, if the record at offset `42` has been processed and acknowledged, the consumer commits offset `43`.
 
-Ví dụ, một topic có hai partition:
+For example, a topic has two partitions:
 
-| Partition | Record đã đọc | Offset đã commit | Vị trí đọc tiếp theo |
+| Partition | Records Read | Committed Offset | Next Read Position |
 | --- | --- | --- | --- |
 | `orders-0` | 40, 41, 42 | 43 | 43 |
 | `orders-1` | 17, 18 | 19 | 19 |
 
-Offset là tiến độ của consumer group trên từng partition. Hai consumer group độc lập có thể đọc cùng một topic với offset khác nhau. Khi một group khởi động lại hoặc nhận partition sau rebalance, Kafka sử dụng offset đã commit của group để xác định điểm tiếp tục đọc.
+Offsets represent a consumer group's progress per partition. Two independent consumer groups can read the same topic at different offsets. When a group restarts or receives partitions after a rebalance, Kafka uses the group's committed offset to determine where to resume reading.
 
-Kafka không xóa từng record khi consumer acknowledgement. Record vẫn được giữ theo retention policy của topic; offset commit chỉ cập nhật tiến độ đọc của consumer group. Vì vậy, consumer group khác vẫn có thể đọc cùng dữ liệu và group hiện tại có thể reset offset nếu chính sách vận hành cho phép.
+Kafka does not delete individual records upon consumer acknowledgment. Records remain retained according to the topic's retention policy; committing an offset only updates the consumer group's read progress. Consequently, other consumer groups can still read the same data, and the current group can reset offsets if operational policy permits.
 
-## 2. Phân biệt producer acknowledgement và consumer acknowledgement
+## 2. Distinguishing Producer Acknowledgments from Consumer Acknowledgments
 
-Từ publisher đến consumer có ít nhất hai loại xác nhận:
+From publisher to consumer, there are at least two types of acknowledgments:
 
-| Xác nhận | Thành phần phát ra | Ý nghĩa |
+| Acknowledgment | Emitted By | Meaning |
 | --- | --- | --- |
-| Producer acknowledgement (`acks`) | Kafka broker phản hồi producer | Broker đã nhận và xác nhận ghi record theo cấu hình producer/broker. |
-| Consumer acknowledgement/offset commit | Consumer hoặc listener container | Tiến độ xử lý của consumer group đã được ghi nhận để tiếp tục đọc. |
+| Producer acknowledgment (`acks`) | Kafka broker responding to producer | The broker received and confirmed writing the record according to producer/broker configuration. |
+| Consumer acknowledgment/offset commit | Consumer or listener container | The consumer group's processing progress has been recorded so reading can continue. |
 
-Producer `acks` không chứng minh consumer đã xử lý message. Ngược lại, consumer commit offset không chứng minh producer đã ghi message với durability như nghiệp vụ yêu cầu. Cần xác định rõ mỗi bên xác nhận điều gì.
+Producer `acks` does not prove a consumer has processed the message. Conversely, a consumer committing an offset does not prove the producer wrote the message with the durability required by the business. Be explicit about what each side confirms.
 
-Với producer, `acks=all` yêu cầu broker chờ các replica đang nằm trong tập in-sync replicas xác nhận theo cấu hình cluster; `min.insync.replicas` và replication factor ảnh hưởng mức chịu lỗi. `acks=0` không chờ broker xác nhận, còn `acks=1` chờ leader xác nhận. Các lựa chọn này ảnh hưởng durability và latency, không phải consumer delivery guarantee.
+On the producer side, `acks=all` instructs the broker to wait for acknowledgment from replicas currently in the in-sync replicas set per cluster configuration; `min.insync.replicas` and replication factor affect fault tolerance. `acks=0` does not wait for broker confirmation, whereas `acks=1` waits for the leader's confirmation. These options affect durability and latency, not consumer delivery guarantees.
 
-Với consumer, commit offset là thao tác cập nhật tiến độ group. Nếu consumer commit offset trước khi ghi database, process có thể dừng sau commit offset nhưng trước commit nghiệp vụ; record sẽ không được đọc lại từ vị trí cũ và tác động nghiệp vụ có thể bị mất. Nếu consumer commit database trước rồi dừng trước offset commit, record có thể được đọc lại và tạo duplicate. Do đó consumer at-least-once thường chọn xử lý nghiệp vụ trước, commit offset sau, đồng thời bảo vệ duplicate bằng idempotency.
+On the consumer side, committing an offset updates group progress. If the consumer commits the offset before writing to the database, the process might stop after the offset commit but before the business commit; the record will not be re-read from the old position and the business effect can be lost. If the consumer commits the database first and stops before committing the offset, the record may be re-read and create a duplicate. Thus, at-least-once consumers typically process business logic first, commit the offset afterward, and guard against duplicates with idempotency.
 
-## 3. Consumer group và phân phối partition
+## 3. Consumer Groups and Partition Assignment
 
-Trong một consumer group, mỗi partition tại một thời điểm chỉ được gán cho một consumer member. Nhiều partition có thể được xử lý song song bởi nhiều member. Nếu số member lớn hơn số partition, một số member sẽ không nhận partition.
+Within a consumer group, each partition is assigned to only one consumer member at a time. Multiple partitions can be processed in parallel by different members. If there are more members than partitions, some members receive no partitions.
 
-Khi member tham gia hoặc rời group, Kafka có thể thực hiện rebalance để phân phối lại partition. Rebalance có thể xảy ra khi deploy, scale, consumer mất heartbeat hoặc xử lý quá lâu. Trong lúc rebalance, partition có thể được thu hồi và giao cho member khác.
+When a member joins or leaves the group, Kafka may perform a rebalance to redistribute partitions. Rebalances can occur during deployments, scaling, lost consumer heartbeats, or excessively slow processing. During a rebalance, partitions may be revoked and handed to other members.
 
-Một tình huống phổ biến:
+A common scenario:
 
-1. Consumer A đọc record offset `42`.
-2. A ghi dữ liệu nghiệp vụ vào database và transaction commit.
-3. A dừng trước khi commit offset `43`.
-4. Sau rebalance, consumer B nhận partition và đọc lại offset `42`.
-5. B xử lý lại record đó.
+1. Consumer A reads the record at offset `42`.
+2. A writes business data to the database and commits the transaction.
+3. A stops before committing offset `43`.
+4. After a rebalance, consumer B receives the partition and re-reads offset `42`.
+5. B reprocesses that record.
 
-Đây là redelivery hợp lệ trong at-least-once. Consumer cần idempotent để lần đọc lại không tạo thêm reservation, invoice hoặc tác động nghiệp vụ khác.
+This is valid redelivery under at-least-once semantics. The consumer must be idempotent so re-reading does not create another reservation, invoice, or other business side effect.
 
-Thời gian xử lý record phải phù hợp với cấu hình poll/heartbeat và giới hạn thời gian xử lý của consumer. Nếu listener giữ record quá lâu, group có thể coi member không còn hoạt động và rebalance. Với tác vụ dài, cân nhắc tách công việc, điều chỉnh giới hạn poll hợp lý hoặc chuyển sang mô hình worker có kiểm soát; không tăng timeout một cách mù quáng.
+Record processing time must align with poll/heartbeat settings and consumer processing limits. If a listener holds a record for too long, the group may consider the member dead and rebalance. For long-running tasks, consider splitting the work, tuning poll limits sensibly, or moving to a controlled worker model; do not raise timeouts blindly.
 
-## 4. Commit offset tự động và commit do ứng dụng/container quản lý
+## 4. Auto-Commit vs. Application/Container-Managed Offsets
 
-Kafka consumer có cơ chế auto commit offset. Nếu bật `enable.auto.commit`, client có thể commit offset theo chu kỳ mà không đợi ứng dụng xác nhận từng record đã hoàn tất. Điều này dễ gây mất tác động nghiệp vụ nếu quá trình xử lý kéo dài hoặc thất bại sau khi offset đã commit.
+The Kafka consumer has an auto-commit offset mechanism. If `enable.auto.commit` is enabled, the client may commit offsets periodically without waiting for the application to confirm each record has finished. This easily leads to lost business effects if processing takes longer or fails after the offset has already been committed.
 
-Với Spring Kafka, thông thường nên để listener container quản lý commit và cấu hình rõ `enable.auto.commit=false`. Container phối hợp việc gọi listener với acknowledgement mode để quyết định khi nào commit offset. Cần kiểm tra cấu hình thực tế của `ConcurrentKafkaListenerContainerFactory`, consumer properties và transaction manager; không dựa vào giá trị mặc định của một phiên bản khác.
+With Spring Kafka, it is generally best to let the listener container manage commits and explicitly set `enable.auto.commit=false`. The container coordinates listener invocations with an acknowledgment mode to decide when offsets are committed. Check the actual configuration of `ConcurrentKafkaListenerContainerFactory`, consumer properties, and the transaction manager; do not rely on defaults from a different version.
 
-Các acknowledgement mode thường gặp trong Spring Kafka gồm:
+Common acknowledgment modes in Spring Kafka include:
 
-| Ack mode | Cách hoạt động khái quát | Lưu ý |
+| Ack Mode | General Behavior | Notes |
 | --- | --- | --- |
-| `RECORD` | Commit offset sau khi từng record được listener xử lý xong. | Phù hợp khi muốn xác nhận theo record; vẫn cần xem transaction và lỗi listener. |
-| `BATCH` | Commit offset sau khi tất cả record trong một poll batch được xử lý. | Một lỗi có thể ảnh hưởng tiến độ của batch; container xử lý theo cấu hình error handler. |
-| `TIME` / `COUNT` / `COUNT_TIME` | Commit khi đạt điều kiện thời gian hoặc số record. | Có thể tăng throughput nhưng làm thay đổi khoảng thời gian record chưa được commit. |
-| `MANUAL` | Listener gọi `Acknowledgment.acknowledge()`; container quản lý commit theo mode. | Phải gọi acknowledgement sau khi xử lý bền vững thành công. |
-| `MANUAL_IMMEDIATE` | Yêu cầu commit ngay khi acknowledgement được gọi trên consumer thread. | Cần hiểu rõ thread và transaction/commit configuration. |
+| `RECORD` | Commits offset after each individual record finishes listener processing. | Useful for per-record confirmation; still consider transactions and listener errors. |
+| `BATCH` | Commits offset after all records in a poll batch finish processing. | One failure can affect batch progress; the container handles it per error handler configuration. |
+| `TIME` / `COUNT` / `COUNT_TIME` | Commits when a time interval or record count threshold is met. | Can improve throughput, though it widens the window of uncommitted records. |
+| `MANUAL` | Listener calls `Acknowledgment.acknowledge()`; container manages commits per mode. | Must call acknowledge only after durable processing succeeds. |
+| `MANUAL_IMMEDIATE` | Requests an immediate commit when acknowledge is called on the consumer thread. | Requires understanding thread ownership and transaction/commit configuration. |
 
-Tên mode và chi tiết hành vi có thể thay đổi theo phiên bản Spring Kafka. Chọn mode theo yêu cầu xử lý, rồi xác minh bằng integration test với đúng phiên bản và cấu hình đang dùng.
+Mode names and behavioral details can vary by Spring Kafka version. Choose a mode matching processing requirements, then verify with integration tests on the exact version and configuration in use.
 
-## 5. Acknowledgement sau khi transaction nghiệp vụ commit
+## 5. Acknowledging After Business Transaction Commit
 
-Với at-least-once, nguyên tắc là chỉ xác nhận record sau khi tác động nghiệp vụ đã được lưu bền vững. Ví dụ dưới đây dùng manual acknowledgement và tách service transaction thành một bean riêng:
+With at-least-once semantics, the rule is to acknowledge a record only after business side effects are durably persisted. The example below uses manual acknowledgment and extracts the transactional service into a separate bean:
 
 ```java
 @Component
@@ -93,7 +93,7 @@ public class OrderConfirmedKafkaListener {
 
         handler.process(record.value());
 
-        // process() trả về sau khi transaction database của bean handler commit.
+        // process() returns after the handler bean's database transaction commits.
         acknowledgment.acknowledge();
     }
 }
@@ -124,17 +124,17 @@ public class InventoryMessageHandler {
 }
 ```
 
-Ví dụ giả định listener container được cấu hình `AckMode.MANUAL` hoặc mode manual phù hợp, `enable.auto.commit=false`, và `insertIfAbsent` được bảo vệ bằng unique constraint. Do `InventoryMessageHandler` là bean Spring riêng, transaction proxy commit khi lời gọi `process` trả về cho listener. Sau đó listener mới gọi acknowledgement.
+This example assumes the listener container is configured with `AckMode.MANUAL` or an appropriate manual mode, `enable.auto.commit=false`, and `insertIfAbsent` is backed by a unique constraint. Because `InventoryMessageHandler` is a separate Spring bean, the transaction proxy commits when `process` returns to the listener. Only then does the listener invoke acknowledgment.
 
-Trong `MANUAL`, lời gọi `acknowledge()` báo cho container rằng record đã được xử lý; thời điểm commit broker thực tế vẫn tuân theo cách container quản lý acknowledgement và commit. `MANUAL_IMMEDIATE` có semantics khác về thời điểm commit. Không nên diễn giải lời gọi `acknowledge()` như một xác nhận đồng bộ rằng broker đã lưu offset nếu cấu hình commit không bảo đảm điều đó.
+In `MANUAL`, calling `acknowledge()` signals the container that the record has been processed; actual broker commit timing still follows how the container manages acknowledgments and commits. `MANUAL_IMMEDIATE` has different semantics regarding commit timing. Do not interpret calling `acknowledge()` as synchronous confirmation that the broker has persisted the offset if commit configuration does not guarantee it.
 
-Nếu `process` ném exception, listener không gọi acknowledgement. Error handler/container quyết định retry, seek, recover hoặc chuyển record sang dead-letter theo cấu hình. Nếu database đã commit nhưng offset chưa commit, record có thể được giao lại; inbox giúp loại duplicate.
+If `process` throws an exception, the listener does not call acknowledge. The error handler/container decides whether to retry, seek, recover, or route the record to a dead-letter topic per configuration. If the database committed while the offset did not, the record may be redelivered; the inbox prevents duplicate processing.
 
-## 6. Inbox và idempotency để xử lý redelivery
+## 6. Inbox and Idempotency for Handling Redelivery
 
-Offset commit và transaction database thường thuộc hai hệ thống quản lý khác nhau. Không có transaction nguyên tử mặc định bao trùm cả database nghiệp vụ và Kafka offset. Inbox pattern giúp consumer đạt hiệu quả xử lý một lần trong phạm vi transaction database.
+Offset commits and database transactions typically belong to two separate management systems. There is no built-in atomic transaction spanning both a business database and Kafka offsets. The inbox pattern helps consumers achieve effectively-once processing within the scope of the database transaction.
 
-Một bảng inbox có thể dùng khóa chính ghép theo consumer và message ID:
+An inbox table can use a composite primary key on consumer and message ID:
 
 ```sql
 CREATE TABLE consumed_message (
@@ -145,58 +145,58 @@ CREATE TABLE consumed_message (
 );
 ```
 
-`insertIfAbsent` cần thực hiện thao tác insert nguyên tử, chẳng hạn `INSERT ... ON CONFLICT DO NOTHING` ở database hỗ trợ cú pháp đó. Nếu insert không tạo hàng mới, consumer đã xử lý message trước đó và có thể kết thúc mà không lặp side effect.
+`insertIfAbsent` should execute an atomic insert, such as `INSERT ... ON CONFLICT DO NOTHING` on databases supporting that syntax. If the insert produces no new row, the consumer has already processed the message and can return without repeating side effects.
 
-Việc ghi inbox và cập nhật nghiệp vụ phải nằm trong cùng transaction:
+Writing the inbox row and updating business state must occur within the same transaction:
 
-- Nếu nghiệp vụ lỗi, transaction rollback cả inbox và thay đổi nghiệp vụ; lần giao lại có thể thử lại.
-- Nếu transaction commit, inbox và tác động nghiệp vụ cùng tồn tại.
-- Nếu process dừng trước offset commit, Kafka có thể giao lại; unique key phát hiện message đã xử lý.
+- If business logic fails, the transaction rolls back both the inbox row and business changes; redelivery can retry.
+- If the transaction commits, both the inbox row and business effects exist together.
+- If the process stops before committing the offset, Kafka can redeliver; the unique key detects that the message was already processed.
 
-Inbox không tự bảo vệ lời gọi ra hệ thống ngoài transaction. Nếu handler gọi payment gateway hoặc gửi email, hãy dùng idempotency key mà hệ thống đích hỗ trợ, hoặc ghi outbox để tạo một chặng giao tiếp có thể retry độc lập.
+An inbox does not automatically protect calls to external systems outside the transaction. If the handler calls a payment gateway or sends an email, pass an idempotency key if the target system supports one, or write to an outbox to establish an independently retriable communication step.
 
-## 7. Kafka transaction và giới hạn exactly-once
+## 7. Kafka Transactions and Exactly-Once Limits
 
-Kafka hỗ trợ transaction để kết hợp việc ghi nhiều record vào Kafka và commit offset của các record đã đọc trong cùng một Kafka transaction. Cách này hữu ích cho luồng consume-transform-produce: output record và tiến độ input có thể được commit cùng nhau, tránh output bị ghi nhận khi input offset chưa được xác nhận tương ứng.
+Kafka supports transactions to combine writing multiple records to Kafka and committing offsets of consumed records within a single Kafka transaction. This is useful for consume-transform-produce pipelines: output records and input progress can be committed together, avoiding persisted outputs when corresponding input offsets are not confirmed.
 
-Spring Kafka hỗ trợ transaction manager và transactional listener container để phối hợp producer transaction với việc xử lý record. Khi bật Kafka transaction, cần cấu hình transactional producer, transaction ID prefix phù hợp với từng application instance, consumer isolation phù hợp và error handling tương ứng. Cấu hình chính xác phụ thuộc phiên bản Spring Kafka và topology triển khai.
+Spring Kafka supports transaction managers and transactional listener containers to coordinate producer transactions with record processing. When enabling Kafka transactions, configure a transactional producer, a transaction ID prefix tailored to each application instance, appropriate consumer isolation, and matching error handling. Exact configuration depends on your Spring Kafka version and deployment topology.
 
-Kafka exactly-once semantics áp dụng trong phạm vi các thao tác Kafka được tham gia transaction. Nó không tự mở rộng sang một database quan hệ, HTTP API, email provider hoặc payment gateway. Nếu consumer cập nhật database rồi commit Kafka offset trong một transaction riêng, vẫn tồn tại khoảng trống giữa hai commit.
+Kafka's exactly-once semantics apply within the scope of Kafka operations participating in the transaction. They do not automatically extend to a relational database, HTTP API, email provider, or payment gateway. If a consumer updates a database and then commits Kafka offsets in a separate transaction, a gap still exists between the two commits.
 
-Với luồng cần cập nhật database và Kafka cùng nhau, cân nhắc:
+For flows needing to update both a database and Kafka, consider:
 
-1. **Inbox + xử lý database + commit offset sau đó:** đạt hiệu quả idempotent trong database, chấp nhận redelivery.
-2. **Database outbox:** ghi thay đổi nghiệp vụ và message cần phát trong cùng transaction; relay publish message sau commit.
-3. **Kafka transaction cho luồng Kafka-to-Kafka:** dùng transaction để ghi output và xác nhận offset input trong cùng Kafka transaction.
+1. **Inbox + database processing + later offset commit:** achieves idempotent effects in the database while tolerating redelivery.
+2. **Database outbox:** records business changes and outbound messages in the same transaction; a relay publishes messages post-commit.
+3. **Kafka transactions for Kafka-to-Kafka pipelines:** uses transactions to write outputs and confirm input offsets within one Kafka transaction.
 
-Chọn phương án theo ranh giới dữ liệu và yêu cầu nghiệp vụ. Không tuyên bố exactly-once end-to-end nếu còn side effect ngoài transaction chưa được bảo vệ.
+Choose an approach based on data boundaries and business requirements. Do not claim end-to-end exactly-once if unprotected side effects remain outside the transaction.
 
-## 8. Offset khi xử lý song song và theo batch
+## 8. Offsets Under Parallel and Batch Processing
 
-Offset được commit theo partition, vì vậy xử lý song song trong cùng partition cần được kiểm soát cẩn thận. Giả sử consumer đã đọc offset `10`, `11`, `12` và xử lý chúng trên các worker độc lập. Nếu `12` hoàn tất trước nhưng `10` chưa xong, commit offset `13` có thể khiến Kafka tiếp tục từ `13` sau sự cố và bỏ qua record `10` chưa hoàn tất.
+Offsets are committed per partition, so parallel processing within the same partition must be controlled carefully. Suppose a consumer reads offsets `10`, `11`, and `12` and dispatches them to independent workers. If `12` completes first while `10` is still running, committing offset `13` could cause Kafka to resume from `13` after a crash and skip the unfinished record `10`.
 
-Để tránh commit vượt qua record chưa xử lý, hãy:
+To avoid committing past unprocessed records:
 
-- Giữ thứ tự xử lý trong một partition khi dùng commit offset theo tiến độ liên tục.
-- Nếu xử lý song song, theo dõi các offset đã hoàn tất và chỉ commit đến vị trí liên tục cao nhất đã xử lý xong.
-- Dùng concurrency theo partition hoặc key sao cho thứ tự nghiệp vụ được bảo toàn.
-- Kiểm tra hành vi batch ack và error handler khi một record trong batch thất bại.
+- Preserve processing order within a partition when committing offsets based on contiguous progress.
+- If processing in parallel, track completed offsets and only commit up to the highest contiguous completed position.
+- Scope concurrency by partition or key so business ordering is preserved.
+- Verify batch acknowledgment and error-handler behavior when one record in a batch fails.
 
-Với Spring Kafka, listener container và acknowledgement mode có cơ chế quản lý offset cho record/batch. Khi dùng asynchronous listener return types hoặc xử lý bất đồng bộ tùy biến, cần theo đúng hướng dẫn của phiên bản Spring Kafka vì quy tắc commit và thread ownership có thể khác listener đồng bộ.
+With Spring Kafka, listener containers and acknowledgment modes provide mechanisms to manage offsets for records and batches. When using asynchronous listener return types or custom async handling, follow the documentation for your Spring Kafka version because commit rules and thread ownership can differ from synchronous listeners.
 
-## 9. Rebalance, retry và dead-letter
+## 9. Rebalances, Retries, and Dead-Letter Topics
 
-Khi partition được thu hồi do rebalance, consumer cũ có thể chưa commit offset cho record vừa xử lý. Consumer mới sẽ tiếp tục từ offset đã commit và có thể đọc lại record. Xử lý trùng do rebalance là một phần bình thường của at-least-once.
+When a partition is revoked during a rebalance, the previous consumer may not have committed the offset for a record it just processed. The new consumer resumes from the committed offset and may re-read the record. Duplicate delivery caused by rebalances is a normal part of at-least-once semantics.
 
-Khi listener lỗi, Spring Kafka có thể phối hợp với error handler để retry, seek hoặc recover record. Một số cấu hình dùng `DefaultErrorHandler` và `DeadLetterPublishingRecoverer` để thử lại rồi gửi record lỗi sang dead-letter topic. Cần xác định rõ số lần retry, backoff, loại exception được retry và thời điểm offset được xác nhận sau khi recover.
+When a listener fails, Spring Kafka can coordinate with an error handler to retry, seek, or recover the record. Some setups use `DefaultErrorHandler` and `DeadLetterPublishingRecoverer` to retry and then send failing records to a dead-letter topic. Clearly specify retry counts, backoff, retryable exception types, and when offsets are acknowledged after recovery.
 
-Dead-letter topic (DLT) là nơi lưu record không thể xử lý theo chính sách hiện tại. Cần giữ metadata đủ để truy vết topic, partition, offset gốc, exception và thời điểm lỗi; giới hạn quyền truy cập và retention; đồng thời định nghĩa quy trình sửa nguyên nhân và replay. Replay nên giữ event/message ID gốc nếu vẫn là cùng sự kiện, để inbox có thể phát hiện duplicate. Nếu nghiệp vụ quyết định tạo một hành động mới, phát event mới và liên kết `causation_id`.
+A dead-letter topic (DLT) stores records that cannot be processed under current policy. Retain sufficient metadata to trace the original topic, partition, offset, exception, and failure time; restrict access permissions and configure retention; and define a procedure for fixing root causes and replaying. Replays should keep the original event/message ID if it represents the same event, so the inbox can detect duplicates. If business logic decides to trigger a new action, emit a new event and link `causation_id`.
 
-Không retry vô hạn một poison message. Retry nên có backoff và giới hạn, đồng thời không nhân số lần thử ngoài ý muốn khi cả listener container, client HTTP và dịch vụ downstream đều có retry riêng.
+Do not retry a poison message indefinitely. Retries should have backoff and a cap, and avoid unintentionally multiplying attempt counts when the listener container, HTTP clients, and downstream services each maintain independent retries.
 
-## 10. Tích hợp Kafka với Spring Modulith
+## 10. Integrating Kafka with Spring Modulith
 
-Spring Modulith giúp module nguồn phát application event và theo dõi publication nội bộ. Khi cần đưa event ra Kafka, ứng dụng có thể dùng cơ chế externalization và Kafka integration tương ứng với phiên bản Spring Modulith. Ví dụ event được đánh dấu externalize:
+Spring Modulith helps the source module emit application events and tracks internal publications. When events need to reach Kafka, the application can use the externalization mechanism and Kafka integration matching its Spring Modulith version. Example of an event marked for externalization:
 
 ```java
 @Externalized("orders")
@@ -207,54 +207,54 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Giá trị `orders` được dùng như routing value theo cấu hình externalization; adapter Kafka quyết định cách chuyển thành destination và message. Cần cấu hình dependency/integration module, serializer, KafkaTemplate hoặc adapter tương ứng theo phiên bản đang sử dụng. Không giả định annotation tự tạo topic hoặc consumer group.
+The value `orders` acts as a routing value per externalization configuration; the Kafka adapter determines how to translate it into a destination and message. Configure the corresponding integration dependency/module, serializers, `KafkaTemplate`, or adapter for the version in use. Do not assume the annotation automatically creates topics or consumer groups.
 
-Ở phía nhận, `@KafkaListener` thuộc Spring Kafka xử lý record từ topic và consumer group. Đây là chặng Kafka consumer, với offset và acknowledgement do Kafka client/Spring Kafka container quản lý. Event Publication Registry theo dõi publication trong mô hình Spring Modulith; offset Kafka theo dõi tiến độ đọc của consumer group. Hai cơ chế không thay thế nhau.
+On the receiving side, `@KafkaListener` from Spring Kafka processes records from a topic and consumer group. This is the Kafka consumer stage, with offsets and acknowledgments managed by the Kafka client/Spring Kafka container. The Event Publication Registry tracks publications within the Spring Modulith model; Kafka offsets track consumer group read progress. The two mechanisms do not replace one another.
 
-Nếu ứng dụng vừa có listener nội bộ `@ApplicationModuleListener` vừa externalize cùng event, hãy quan sát riêng trạng thái publication nội bộ và chặng gửi Kafka. Broker xác nhận publish không có nghĩa consumer group đã xử lý; consumer group commit offset cũng không có nghĩa mọi listener nội bộ đã hoàn tất.
+If the application has both an internal `@ApplicationModuleListener` and externalization for the same event, observe internal publication state and the Kafka send stage separately. Broker publish confirmation does not mean the consumer group has processed it; a consumer group committing an offset does not mean all internal listeners have finished.
 
-## 11. Kiểm thử offset và acknowledgement
+## 11. Testing Offsets and Acknowledgments
 
-Kiểm thử cần xác nhận vị trí commit offset và trạng thái nghiệp vụ khi lỗi xảy ra ở từng ranh giới:
+Tests should verify offset commit positions and business state when failures happen at each boundary:
 
-1. Khi listener xử lý thành công và transaction database commit, acknowledgement được gửi theo ack mode đã chọn.
-2. Khi listener ném exception trước commit, offset không được xác nhận sớm và record có thể được retry theo chính sách.
-3. Khi database commit nhưng consumer dừng trước offset commit, record được giao lại nhưng inbox ngăn side effect trùng.
-4. Khi offset commit trước database commit trong một cấu hình không phù hợp, kiểm thử thể hiện nguy cơ mất tác động nghiệp vụ.
-5. Khi consumer group rebalance, record chưa được commit có thể được đọc lại và xử lý idempotent.
-6. Khi một record trong batch lỗi, offset commit không vượt qua record chưa xử lý.
-7. Khi hết retry, record được recover vào DLT với metadata nguồn đầy đủ.
-8. Với Kafka transaction, output record và offset input được commit/abort theo cùng transaction.
-9. Với Spring Modulith externalization, kiểm tra riêng event được chuyển đến Kafka adapter và trạng thái publication theo integration đang dùng.
+1. When the listener succeeds and the database transaction commits, acknowledgment is sent according to the selected ack mode.
+2. When the listener throws an exception before commit, the offset is not acknowledged prematurely and the record can be retried per policy.
+3. When the database commits but the consumer stops before offset commit, the record is redelivered yet the inbox prevents duplicate side effects.
+4. When an offset commits before database commit under a misconfiguration, tests demonstrate the risk of lost business effects.
+5. When the consumer group rebalances, uncommitted records can be re-read and processed idempotently.
+6. When one record in a batch fails, offset commits do not advance past unprocessed records.
+7. When retries are exhausted, the record is recovered to the DLT with complete source metadata.
+8. With Kafka transactions, output records and input offsets are committed/aborted in the same transaction.
+9. With Spring Modulith externalization, verify separately that events reach the Kafka adapter and check publication state per the active integration.
 
-`@EmbeddedKafka` hoặc Testcontainers có thể hỗ trợ integration test với broker. Nên kiểm tra offset group thực tế sau khi listener xử lý, sau lỗi và sau rebalance; chỉ xác nhận method listener được gọi là chưa đủ. Dùng đúng phiên bản Kafka broker/client và Spring Kafka của ứng dụng để kiểm tra semantics.
+`@EmbeddedKafka` or Testcontainers can support integration testing with a broker. Verify actual group offsets after listener completion, after failures, and after rebalances; merely asserting the listener method was called is insufficient. Test semantics using the exact Kafka broker/client and Spring Kafka versions your application runs.
 
-## 12. Quan sát offset và acknowledgement
+## 12. Observing Offsets and Acknowledgments
 
-Các chỉ số vận hành hữu ích gồm:
+Useful operational metrics include:
 
-- consumer lag theo group và partition;
-- offset đã đọc, offset đã commit và tuổi record chưa được xác nhận;
-- số record đang xử lý, retry, redelivery và DLT;
-- thời gian xử lý record và thời gian commit offset;
-- số lần rebalance, partition bị thu hồi và lỗi heartbeat/poll;
-- tỷ lệ duplicate bị inbox loại bỏ;
-- lỗi commit, lỗi serialization và lỗi khi publish DLT.
+- consumer lag by group and partition;
+- read offset, committed offset, and age of unacknowledged records;
+- counts of in-flight records, retries, redeliveries, and DLT records;
+- record processing duration and offset commit latency;
+- rebalance counts, revoked partitions, and heartbeat/poll errors;
+- rate of duplicates deduplicated by the inbox;
+- commit failures, serialization errors, and errors publishing to the DLT.
 
-Log nên chứa topic, partition, offset, consumer group, message ID, event type, aggregate ID và correlation/trace ID. Không dùng offset hoặc message ID làm metric label có cardinality cao; chúng phù hợp hơn cho log và trace. Khi điều tra một message, đối chiếu cùng lúc offset group, trạng thái inbox và transaction nghiệp vụ.
+Logs should include topic, partition, offset, consumer group, message ID, event type, aggregate ID, and correlation/trace ID. Do not use offsets or message IDs as high-cardinality metric labels; they belong in logs and traces. When investigating a message, cross-reference group offsets, inbox state, and business transactions together.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Phân biệt producer `acks` với consumer acknowledgement và offset commit.
-- [ ] Xác định consumer group và partition chịu trách nhiệm cho mỗi record.
-- [ ] Cấu hình rõ `enable.auto.commit` và acknowledgement mode của listener container.
-- [ ] Chỉ acknowledge/commit sau khi tác động nghiệp vụ đã commit bền vững.
-- [ ] Dùng inbox/idempotency để xử lý redelivery và rebalance.
-- [ ] Không commit offset vượt qua record chưa xử lý trong cùng partition.
-- [ ] Chọn Kafka transaction khi cần phối hợp input offset và output Kafka record.
-- [ ] Dùng outbox/inbox hoặc idempotency cho ranh giới database và hệ thống ngoài Kafka.
-- [ ] Có retry giới hạn, backoff, DLT và quy trình replay.
-- [ ] Phân biệt Event Publication Registry của Spring Modulith với offset của Kafka consumer group.
-- [ ] Kiểm thử với broker thực tế/embedded broker và quan sát offset sau các tình huống lỗi.
+- [ ] Distinguish producer `acks` from consumer acknowledgments and offset commits.
+- [ ] Identify the consumer group and partition responsible for each record.
+- [ ] Explicitly configure `enable.auto.commit` and the listener container's acknowledgment mode.
+- [ ] Only acknowledge/commit after business side effects have durably committed.
+- [ ] Use inbox/idempotency to handle redelivery and rebalances.
+- [ ] Never commit offsets past unprocessed records within the same partition.
+- [ ] Choose Kafka transactions when coordinating input offsets and output Kafka records.
+- [ ] Use outbox/inbox or idempotency at boundaries with databases and systems outside Kafka.
+- [ ] Configure bounded retries, backoff, a DLT, and a replay procedure.
+- [ ] Distinguish Spring Modulith's Event Publication Registry from Kafka consumer group offsets.
+- [ ] Test against a real/embedded broker and inspect offsets after failure scenarios.
 
-Offset và acknowledgement xác định consumer group sẽ tiếp tục đọc từ đâu sau khi xử lý hoặc gặp sự cố. Khi acknowledgement chỉ được gửi sau commit nghiệp vụ, duplicate được bảo vệ bằng inbox/idempotency và việc xử lý song song tôn trọng thứ tự offset trong từng partition, Kafka có thể cung cấp delivery at-least-once đáng tin cậy. Trong kiến trúc Spring Modulith, cần giữ rõ ranh giới giữa publication nội bộ, externalization qua adapter và tiến độ consumer group để mỗi chặng có cơ chế xác nhận và phục hồi phù hợp.
+Offsets and acknowledgments determine where a consumer group resumes reading after processing or failure. When acknowledgments are sent only after business commits, duplicates are guarded by inbox/idempotency, and parallel processing respects offset ordering within each partition, Kafka can provide reliable at-least-once delivery. In a Spring Modulith architecture, maintain clear boundaries between internal publications, adapter-based externalization, and consumer group progress so each stage has proper confirmation and recovery mechanisms.

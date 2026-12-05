@@ -1,12 +1,12 @@
-# SecurityMockMvcRequestPostProcessors và phạm vi tác động
+# SecurityMockMvcRequestPostProcessors and Scope of Impact
 
-Trong Spring Security Testing, **danh tính trên yêu cầu** (request identity) là danh tính mà hệ thống bảo mật nhìn thấy khi xử lý **một HTTP request cụ thể**. `SecurityMockMvcRequestPostProcessors` thuộc thư viện `spring-security-test` giúp chuẩn bị danh tính, thông tin xác thực hoặc các giá trị bảo mật ngay tại lời gọi `MockMvc.perform(...)`. Nhờ đó, ta có thể kiểm chứng quy tắc xác thực, phân quyền và bảo vệ HTTP của ứng dụng Servlet mà không phải đi qua toàn bộ quá trình đăng nhập thật ở mỗi ca kiểm thử.
+In Spring Security Testing, **request identity** is the identity that the security system sees when processing **a specific HTTP request**. `SecurityMockMvcRequestPostProcessors`, part of the `spring-security-test` library, prepares an identity, authentication credentials, or security values directly at the `MockMvc.perform(...)` call. This lets you verify authentication, authorization, and HTTP protection rules of a Servlet application without going through the entire real login flow in every test case.
 
-Bài này tập trung vào **`SecurityMockMvcRequestPostProcessors` và phạm vi tác động của từng cách giả lập**. Đây là công cụ dành cho `MockMvc`/Servlet; với ứng dụng Reactive sử dụng `WebTestClient`, Spring Security cung cấp bộ hỗ trợ kiểm thử khác. Hiểu đúng điểm này giúp tránh những ca kiểm thử xanh nhưng không thực sự kiểm tra điều người viết kỳ vọng.
+This lesson focuses on **`SecurityMockMvcRequestPostProcessors` and the scope of impact of each mocking approach**. This tool is designed for `MockMvc`/Servlet; for Reactive applications using `WebTestClient`, Spring Security provides a different testing support suite. Understanding this distinction helps avoid passing tests that do not actually verify what the author intended.
 
-## 1. RequestPostProcessor thay đổi điều gì?
+## 1. What Does a RequestPostProcessor Change?
 
-`RequestPostProcessor` là giao diện của Spring MVC Test, được `MockMvc` gọi để điều chỉnh `MockHttpServletRequest` trước khi request đi qua bộ lọc và controller. Spring Security bổ sung các bộ xử lý chuyên dụng, có thể sử dụng bằng `.with(...)`:
+`RequestPostProcessor` is a Spring MVC Test interface invoked by `MockMvc` to customize the `MockHttpServletRequest` before the request passes through filters and controllers. Spring Security adds specialized post-processors that can be applied via `.with(...)`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
@@ -17,49 +17,49 @@ mockMvc.perform(get("/api/profile").with(user("alice").roles("USER")))
        .andExpect(status().isOk());
 ```
 
-Ở ví dụ này, `user("alice").roles("USER")` chuẩn bị một người dùng **đã được xác thực trong ngữ cảnh kiểm thử**, để filter chain và controller có thể thấy danh tính `alice`. Điều đó **không có nghĩa** Spring Security vừa nhận mật khẩu của Alice, kiểm tra cơ sở dữ liệu người dùng hoặc thực hiện đăng nhập HTTP thật.
+In this example, `user("alice").roles("USER")` prepares a user that is **already authenticated in the test context**, so the filter chain and controller see the `alice` identity. That **does not mean** Spring Security just received Alice's password, queried a user database, or performed a real HTTP login.
 
-Mô hình xử lý có thể hình dung như sau:
+The processing model can be visualized as follows:
 
 ```mermaid
 flowchart LR
-    A["MockMvc.perform(request.with(...))"] --> B["RequestPostProcessor chuẩn bị request"]
+    A["MockMvc.perform(request.with(...))"] --> B["RequestPostProcessor prepares the request"]
     B --> C["Spring Security filter chain"]
-    C --> D["Kiểm tra xác thực, quyền, CSRF"]
-    D --> E["Controller hoặc phản hồi từ chối"]
+    C --> D["Checks authentication, authorization, CSRF"]
+    D --> E["Controller or rejection response"]
 ```
 
-**Điều kiện quan trọng:** cơ chế đưa `SecurityContext` giả lập vào quá trình xử lý cần tích hợp Spring Security với `MockMvc`. Trong Spring Boot, `@AutoConfigureMockMvc` thường tự cấu hình filter chain từ ứng dụng; khi dựng `MockMvc` thủ công, phải áp dụng `springSecurity()` hoặc cấu hình bộ lọc thích hợp. Việc thêm `.with(user(...))` vào một `MockMvc` không chạy security filter **không** chứng minh rằng endpoint được bảo vệ.
+**Important requirement:** the mechanism that injects the mocked `SecurityContext` into request processing requires Spring Security integration with `MockMvc`. In Spring Boot, `@AutoConfigureMockMvc` normally configures the application's filter chain automatically; when building `MockMvc` manually, you must apply `springSecurity()` or configure the appropriate filter. Adding `.with(user(...))` to a `MockMvc` instance that does not run the security filter **does not** prove that the endpoint is protected.
 
-## 2. Phân loại API theo phạm vi tác động
+## 2. Classifying APIs by Scope of Impact
 
-Các phương thức dưới đây là thành viên thường dùng của `SecurityMockMvcRequestPostProcessors` (package `org.springframework.security.test.web.servlet.request`). Chúng cùng xuất hiện trong `.with(...)`, nhưng không mô phỏng cùng một bước bảo mật.
+The methods below are commonly used members of `SecurityMockMvcRequestPostProcessors` (package `org.springframework.security.test.web.servlet.request`). They all appear inside `.with(...)`, but they do not simulate the same security step.
 
-| Bộ xử lý | Tác động chính đối với request | Không chứng minh được điều gì? |
+| Post-processor | Primary impact on the request | What does it NOT prove? |
 | --- | --- | --- |
-| `user("alice")`, `user(UserDetails)` | Tạo danh tính người dùng với `Authentication` giả lập; tùy chỉnh `roles(...)`, `authorities(...)` | Không kiểm tra mật khẩu, `UserDetailsService` hoặc luồng đăng nhập thật |
-| `anonymous()` | Biểu diễn request vô danh, kể cả khi bài test có danh tính mặc định | Không mô phỏng đăng xuất hoặc xóa phiên đăng nhập trên máy chủ |
-| `authentication(authentication)` | Dùng trực tiếp một đối tượng `Authentication` do test tạo | Không chứng minh đối tượng đó được sinh ra từ cơ chế xác thực thực tế |
-| `securityContext(context)` | Đưa một `SecurityContext` do test cung cấp vào request | Không tự kiểm tra vòng đời lưu/khôi phục context trong phiên HTTP |
-| `httpBasic(username, password)` | Thêm header HTTP `Authorization: Basic ...` | Không tự xác thực; cần filter chain và cấu hình HTTP Basic thực sự xử lý header |
-| `csrf()` | Thêm CSRF token hợp lệ theo hỗ trợ của môi trường test; có `asHeader()`, `useInvalidToken()` | Không thay thế kiểm tra thực tế của `CsrfFilter`; chỉ có ý nghĩa khi CSRF được bật và áp dụng cho request |
-| `jwt()` | Chuẩn bị `JwtAuthenticationToken` giả lập, có thể chỉ định claims và authorities | Không kiểm tra chữ ký JWT, issuer, audience hay quy trình giải mã token thật |
-| `opaqueToken()` | Chuẩn bị danh tính dạng opaque bearer token đã được xác thực | Không gọi dịch vụ introspection thực tế |
-| `oauth2Login()` | Giả lập người dùng đã đăng nhập bằng OAuth2 Login | Không chạy redirect, authorization code flow hoặc trao đổi token với provider |
-| `oidcLogin()` | Giả lập người dùng OpenID Connect và thông tin ID Token | Không chứng minh ID Token đã được provider ký và kiểm chứng |
-| `oauth2Client()` | Chuẩn bị dữ liệu OAuth2 authorized client cho request | Không kiểm chứng luồng cấp phát hoặc làm mới access token |
-| `x509()` | Cung cấp chứng chỉ X.509 cho request phục vụ kiểm thử xác thực chứng chỉ | Không kiểm tra toàn bộ TLS handshake hoặc niềm tin của hạ tầng mạng |
+| `user("alice")`, `user(UserDetails)` | Creates a user identity with a mocked `Authentication`; customizable with `roles(...)`, `authorities(...)` | Does not verify passwords, `UserDetailsService`, or the real login flow |
+| `anonymous()` | Represents an anonymous request, even if the test has a default identity | Does not simulate logging out or clearing a server-side login session |
+| `authentication(authentication)` | Directly uses an `Authentication` object created by the test | Does not prove that object was produced by an actual authentication mechanism |
+| `securityContext(context)` | Supplies a test-provided `SecurityContext` to the request | Does not by itself verify context persistence/restoration across an HTTP session lifecycle |
+| `httpBasic(username, password)` | Adds the HTTP `Authorization: Basic ...` header | Does not authenticate by itself; requires the filter chain and HTTP Basic configuration to actually process the header |
+| `csrf()` | Adds a valid CSRF token as supported by the test environment; provides `asHeader()`, `useInvalidToken()` | Does not replace real `CsrfFilter` verification; only meaningful when CSRF is enabled and applied to the request |
+| `jwt()` | Prepares a mocked `JwtAuthenticationToken`, allowing claims and authorities to be specified | Does not verify the JWT signature, issuer, audience, or real token decoding pipeline |
+| `opaqueToken()` | Prepares an authenticated opaque bearer token identity | Does not call a real introspection service |
+| `oauth2Login()` | Simulates a user logged in via OAuth2 Login | Does not execute redirects, the authorization code flow, or token exchange with the provider |
+| `oidcLogin()` | Simulates an OpenID Connect user and ID Token information | Does not prove the ID Token was signed and verified by the provider |
+| `oauth2Client()` | Prepares OAuth2 authorized client data for the request | Does not verify access token issuance or refresh flows |
+| `x509()` | Provides an X.509 certificate for the request to test certificate authentication | Does not verify the full TLS handshake or network infrastructure trust |
 
-Hai nhóm cần phân biệt:
+Two groups should be distinguished:
 
-- **Giả lập trạng thái đã xác thực:** `user`, `authentication`, `securityContext`, `jwt`, `opaqueToken`, `oauth2Login`, `oidcLogin`. Phù hợp để kiểm tra **quy tắc truy cập sau xác thực** theo principal, role, authority hoặc claim.
-- **Tạo đầu vào để cơ chế bảo mật xử lý:** `httpBasic` cung cấp header Basic; `csrf` cung cấp CSRF token. Với những trường hợp này, kết quả còn phụ thuộc vào filter chain và cấu hình bảo mật tương ứng.
+- **Simulating an authenticated state:** `user`, `authentication`, `securityContext`, `jwt`, `opaqueToken`, `oauth2Login`, `oidcLogin`. Suitable for testing **post-authentication access rules** based on principal, role, authority, or claim.
+- **Providing input for a security mechanism to process:** `httpBasic` supplies the Basic header; `csrf` supplies the CSRF token. In these cases, the outcome also depends on the corresponding filter chain and security configuration.
 
-`anonymous()` là công cụ để kiểm tra hành vi khi **không có danh tính đăng nhập**; `oauth2Client()` phục vụ ngữ cảnh OAuth2 client và không đồng nghĩa một người dùng đã đăng nhập.
+`anonymous()` is a tool for testing behavior when **no login identity is present**; `oauth2Client()` supplies an OAuth2 client context and does not imply an authenticated user.
 
-## 3. Chuẩn bị MockMvc để kiểm tra bảo mật thật trong ứng dụng Servlet
+## 3. Setting Up MockMvc for Real Security Testing in a Servlet Application
 
-Với dự án sử dụng Maven, dependency phục vụ test thường là:
+For a Maven project, the test dependency is typically:
 
 ```xml
 <dependency>
@@ -69,7 +69,7 @@ Với dự án sử dụng Maven, dependency phục vụ test thường là:
 </dependency>
 ```
 
-Trong Spring Boot đã sử dụng `spring-boot-starter-security`, có thể inject `MockMvc` như sau:
+In a Spring Boot application using `spring-boot-starter-security`, `MockMvc` can be injected as follows:
 
 ```java
 @SpringBootTest
@@ -79,7 +79,7 @@ class DocumentSecurityTests {
 }
 ```
 
-Nếu tạo `MockMvc` bằng builder để kiểm soát việc ghép security vào test:
+If creating `MockMvc` with a builder to explicitly wire security into tests:
 
 ```java
 @Autowired WebApplicationContext webContext;
@@ -89,19 +89,19 @@ MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(webContext)
         .build();
 ```
 
-Import tĩnh cho cấu hình này:
+Static import for this configuration:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 ```
 
-`springSecurity()` ghép `FilterChainProxy` cùng hỗ trợ truyền `SecurityContext` từ test vào request. Khi chỉ dùng `standaloneSetup(controller)` mà không gắn security filter phù hợp, test vẫn có thể trả `200` dù endpoint lẽ ra cần xác thực. Tương tự, `@AutoConfigureMockMvc(addFilters = false)` loại các servlet filter ra khỏi quá trình kiểm thử, nên không thích hợp để kết luận về HTTP security.
+`springSecurity()` wires `FilterChainProxy` along with support for propagating the test `SecurityContext` into requests. When using only `standaloneSetup(controller)` without attaching the appropriate security filter, a test can still return `200` even though the endpoint should require authentication. Likewise, `@AutoConfigureMockMvc(addFilters = false)` removes servlet filters from test execution, so it is unsuitable for drawing conclusions about HTTP security.
 
-**Phạm vi một lời gọi:** `.with(...)` áp dụng lên request được xây dựng cho lần `perform(...)` đó. Nó không mặc nhiên đăng nhập toàn cục, sửa user trong database, lưu token trình duyệt hoặc đảm bảo request kế tiếp còn cùng danh tính. Có thể cấu hình danh tính mặc định bằng `MockMvcBuilders.defaultRequest(...)` cho nhiều request, nhưng đó là một lựa chọn của bộ test, không phải một phiên đăng nhập vừa được tạo ra ở hệ thống. Không suy diễn về khả năng lưu `SecurityContext` giữa các request nếu chưa kiểm tra riêng cơ chế session và context repository.
+**Single-call scope:** `.with(...)` applies only to the request built for that `perform(...)` call. It does not implicitly log in globally, modify users in the database, store browser tokens, or guarantee that the next request retains the same identity. A default identity can be configured with `MockMvcBuilders.defaultRequest(...)` across multiple requests, but that is a test harness choice, not a login session created in the system. Do not infer `SecurityContext` persistence across requests without separately testing the session and context repository mechanisms.
 
-## 4. Một ví dụ đầy đủ: xác thực, role và CSRF
+## 4. A Complete Example: Authentication, Roles, and CSRF
 
-Giả sử ứng dụng có endpoint đọc tên người dùng và một endpoint xóa tài liệu. Cấu hình sau yêu cầu đã đăng nhập để xem hồ sơ, quyền `ADMIN` để xóa và bật HTTP Basic. CSRF vẫn được giữ theo cấu hình mặc định của Spring Security.
+Suppose an application has an endpoint to read the current username and an endpoint to delete a document. The following configuration requires authentication to view the profile, the `ADMIN` role to delete, and enables HTTP Basic. CSRF remains enabled under Spring Security's default configuration.
 
 ```java
 @Configuration
@@ -133,7 +133,7 @@ class DocumentController {
 }
 ```
 
-Ở đây controller xóa chỉ là ví dụ, chưa thao tác cơ sở dữ liệu. Các bài test dùng `@SpringBootTest` và `@AutoConfigureMockMvc` trên ứng dụng có hai thành phần này:
+Here the delete controller is only an example and does not yet interact with a database. The tests use `@SpringBootTest` and `@AutoConfigureMockMvc` on an application containing these two components:
 
 ```java
 @SpringBootTest
@@ -144,7 +144,7 @@ class DocumentSecurityTests {
     @Test
     void anonymousUserCannotReadProfile() throws Exception {
         mockMvc.perform(get("/api/documents/me").with(anonymous()))
-            .andExpect(status().isUnauthorized()); // 401 với HTTP Basic
+            .andExpect(status().isUnauthorized()); // 401 with HTTP Basic
     }
 
     @Test
@@ -160,14 +160,14 @@ class DocumentSecurityTests {
         mockMvc.perform(delete("/api/documents/42")
                     .with(user("alice").roles("USER"))
                     .with(csrf()))
-            .andExpect(status().isForbidden()); // 403 vì thiếu ROLE_ADMIN
+            .andExpect(status().isForbidden()); // 403 due to missing ROLE_ADMIN
     }
 
     @Test
     void adminWithoutCsrfCannotDelete() throws Exception {
         mockMvc.perform(delete("/api/documents/42")
                     .with(user("admin").roles("ADMIN")))
-            .andExpect(status().isForbidden()); // 403 do CSRF
+            .andExpect(status().isForbidden()); // 403 due to CSRF
     }
 
     @Test
@@ -180,7 +180,7 @@ class DocumentSecurityTests {
 }
 ```
 
-Các import thường dùng cho ví dụ:
+Commonly used imports for this example:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
@@ -195,21 +195,21 @@ import org.springframework.security.core.Authentication;
 import org.springframework.test.web.servlet.MockMvc;
 ```
 
-Đọc ma trận kết quả theo **nguyên nhân**, không chỉ theo mã HTTP:
+Read the result matrix by **cause**, not just by HTTP status code:
 
-| Request | Danh tính | CSRF | Kết quả mong đợi trong ví dụ |
+| Request | Identity | CSRF | Expected result in the example |
 | --- | --- | --- | --- |
-| `GET /api/documents/me` | `anonymous()` | Không cần | `401` do chưa đăng nhập, HTTP Basic yêu cầu xác thực |
-| `GET /api/documents/me` | `user("alice")` | Không cần | `200`, trả tên `alice` |
-| `DELETE /api/documents/42` | `USER` | Hợp lệ | `403` do thiếu role |
-| `DELETE /api/documents/42` | `ADMIN` | Thiếu | `403` do CSRF |
-| `DELETE /api/documents/42` | `ADMIN` | Hợp lệ | `204`, được phép xóa |
+| `GET /api/documents/me` | `anonymous()` | Not required | `401` because unauthenticated; HTTP Basic requires authentication |
+| `GET /api/documents/me` | `user("alice")` | Not required | `200`, returns name `alice` |
+| `DELETE /api/documents/42` | `USER` | Valid | `403` due to missing role |
+| `DELETE /api/documents/42` | `ADMIN` | Missing | `403` due to CSRF |
+| `DELETE /api/documents/42` | `ADMIN` | Valid | `204`, deletion permitted |
 
-Mã `401` **không phải** kết quả cố định cho mọi ứng dụng có request vô danh: nếu cấu hình form login, request có thể nhận redirect đến trang đăng nhập (`302`); chi tiết còn phụ thuộc `AuthenticationEntryPoint`. Hai trường hợp `403` trong bảng có nguyên nhân khác nhau, vì thế cần thay đổi **một điều kiện tại một thời điểm** khi xác định quy tắc đang được kiểm tra.
+Status `401` is **not** a fixed outcome for every application receiving an anonymous request: if form login is configured, the request may receive a redirect to the login page (`302`); details also depend on the `AuthenticationEntryPoint`. The two `403` cases in the table have different causes, so change **one condition at a time** when isolating the rule under test.
 
-## 5. `user`, `authentication`, `securityContext` và `@WithMockUser`
+## 5. `user`, `authentication`, `securityContext`, and `@WithMockUser`
 
-### `user(...)`: lựa chọn ngắn gọn cho kiểm tra role/authority
+### `user(...)`: concise choice for role/authority checks
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -220,13 +220,13 @@ mockMvc.perform(get("/api/reports")
                 .authorities(new SimpleGrantedAuthority("reports:read"))));
 ```
 
-`roles("REPORT_VIEWER")` tạo authority `ROLE_REPORT_VIEWER` theo quy ước Spring Security; **không** thêm tiền tố `ROLE_` vào giá trị truyền cho `roles(...)`. Ngược lại, `authorities(...)` dùng nguyên chuỗi đã cung cấp, vì vậy `hasRole("REPORT_VIEWER")` và `hasAuthority("reports:read")` là hai quy tắc khác nhau.
+`roles("REPORT_VIEWER")` creates the `ROLE_REPORT_VIEWER` authority following Spring Security conventions; **do not** include the `ROLE_` prefix in the value passed to `roles(...)`. Conversely, `authorities(...)` uses the exact string provided, so `hasRole("REPORT_VIEWER")` and `hasAuthority("reports:read")` are two distinct rules.
 
-`user(UserDetails)` có thể sử dụng principal với các trường tùy chỉnh khi endpoint truy xuất thông tin người dùng, nhưng vẫn là **đặt sẵn danh tính để test**. Nó không gọi dịch vụ tải user hoặc so khớp mật khẩu trên request đó.
+`user(UserDetails)` can supply a principal with custom fields when an endpoint reads user attributes, yet it is still **pre-populating an identity for testing**. It does not invoke a user-loading service or match passwords on that request.
 
-### `authentication(...)` và `securityContext(...)`: kiểm soát chi tiết
+### `authentication(...)` and `securityContext(...)`: fine-grained control
 
-Khi cần một loại `Authentication` riêng (ví dụ có principal đặc thù), có thể tự tạo và gắn vào request:
+When a specific `Authentication` type is needed (for example, with a custom principal), you can construct it yourself and attach it to the request:
 
 ```java
 Authentication auth = new TestingAuthenticationToken(
@@ -237,7 +237,7 @@ mockMvc.perform(get("/api/documents/me").with(authentication(auth)))
        .andExpect(content().string("service-account"));
 ```
 
-Khi test cần nhiều thuộc tính trong cùng một `SecurityContext`:
+When a test needs multiple attributes inside a single `SecurityContext`:
 
 ```java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -249,9 +249,9 @@ mockMvc.perform(get("/api/documents/me").with(securityContext(context)))
        .andExpect(content().string("operator"));
 ```
 
-Các cách này hữu ích khi kiểm thử logic dựa trên kiểu hoặc thuộc tính của principal. Tuy nhiên, vì test đã cấp một `Authentication` trực tiếp nên không thể kết luận rằng endpoint đăng nhập thật sinh ra được cùng loại `Authentication` đó.
+These approaches are useful when testing logic that depends on the principal's type or properties. However, because the test supplied an `Authentication` directly, you cannot conclude that the real login endpoint produces that same `Authentication` type.
 
-### So với `@WithMockUser`
+### Comparison with `@WithMockUser`
 
 ```java
 @Test
@@ -262,11 +262,11 @@ void canReadWithAnnotation() throws Exception {
 }
 ```
 
-`@WithMockUser` chuẩn bị `SecurityContext` ở **phạm vi phương thức hoặc lớp test** thông qua Spring Security Test execution listener. `.with(user(...))` chuẩn bị danh tính ở **phạm vi một request**. Chọn annotation khi nhiều request trong một test dùng cùng danh tính; chọn `.with(...)` khi một test cần đối chiếu nhiều vai trò/vô danh hoặc override danh tính của từng request. Cả hai đều cần tích hợp phù hợp để `MockMvc` sử dụng được context giả lập; cả hai đều không kiểm tra password login thực tế.
+`@WithMockUser` prepares the `SecurityContext` at **test method or class scope** via the Spring Security Test execution listener. `.with(user(...))` prepares the identity at **single-request scope**. Choose the annotation when multiple requests in one test share the same identity; choose `.with(...)` when a single test compares multiple roles/anonymous access or overrides the identity per request. Both require proper integration so `MockMvc` can use the mocked context; neither tests actual password login.
 
-## 6. Bộ xử lý tạo đầu vào cho bộ lọc: HTTP Basic và CSRF
+## 6. Post-Processors That Supply Input to Filters: HTTP Basic and CSRF
 
-### `httpBasic(...)` kiểm tra đường đi xác thực bằng header
+### `httpBasic(...)` tests the header-based authentication path
 
 ```java
 mockMvc.perform(get("/api/documents/me")
@@ -274,31 +274,31 @@ mockMvc.perform(get("/api/documents/me")
        .andExpect(status().isOk());
 ```
 
-Khác với `user(...)`, `httpBasic(...)` chỉ mã hóa cặp username/password thành header HTTP Basic. Kết quả `200` ở đây **đòi hỏi** ứng dụng bật HTTP Basic và có `AuthenticationProvider`/`UserDetailsService` chấp nhận thông tin tương ứng. Nếu mật khẩu sai hoặc provider từ chối, kết quả thường là `401` trong cấu hình HTTP Basic. Dùng `user(...)` để kiểm tra quyết định phân quyền sau xác thực; dùng `httpBasic(...)` để kiểm tra đường vào xác thực Basic trong filter chain.
+Unlike `user(...)`, `httpBasic(...)` only encodes the username/password pair into an HTTP Basic header. A `200` result here **requires** the application to have HTTP Basic enabled and an `AuthenticationProvider`/`UserDetailsService` that accepts those credentials. If the password is wrong or the provider rejects it, the result is typically `401` under an HTTP Basic configuration. Use `user(...)` to test post-authentication authorization decisions; use `httpBasic(...)` to test the Basic authentication entry path through the filter chain.
 
-### `csrf()` kiểm tra bảo vệ request thay đổi trạng thái
+### `csrf()` tests protection on state-changing requests
 
 ```java
-// Token hợp lệ trong tham số request.
+// Valid token in a request parameter.
 mockMvc.perform(post("/api/items").with(csrf()));
 
-// Token hợp lệ trong HTTP header.
+// Valid token in an HTTP header.
 mockMvc.perform(post("/api/items").with(csrf().asHeader()));
 
-// Token cố ý không hợp lệ để kiểm tra bị chặn.
+// Intentionally invalid token to verify rejection.
 mockMvc.perform(post("/api/items").with(csrf().useInvalidToken()))
        .andExpect(status().isForbidden());
 ```
 
-Thông thường, Spring Security áp dụng CSRF cho các phương thức có khả năng thay đổi trạng thái (`POST`, `PUT`, `PATCH`, `DELETE`) khi tính năng được bật; các phương thức an toàn như `GET` không cần token. `csrf()` không gán danh tính người dùng và không tự cho phép request vượt qua kiểm tra role. Nếu ứng dụng đã tắt CSRF hoặc loại trừ đường dẫn bằng matcher, test với token sai có thể **không** bị chặn vì CSRF; đó là kết quả của chính cấu hình cần được xác minh.
+Typically, Spring Security applies CSRF to potentially state-changing methods (`POST`, `PUT`, `PATCH`, `DELETE`) when enabled; safe methods such as `GET` do not require a token. `csrf()` does not assign a user identity and does not by itself allow a request to bypass role checks. If the application has disabled CSRF or excluded a path via a matcher, a test with an invalid token may **not** be blocked by CSRF; that outcome reflects the very configuration being verified.
 
-## 7. Danh tính JWT, opaque token, OAuth2 Login và OIDC
+## 7. JWT, Opaque Token, OAuth2 Login, and OIDC Identities
 
-Các API này đặc biệt hữu ích khi mục tiêu là kiểm tra endpoint xử lý **quyền sau khi token hoặc đăng nhập đã được chấp nhận**.
+These APIs are especially useful when the goal is to test endpoints that enforce **authorization after a token or login has already been accepted**.
 
-### JWT cho OAuth2 Resource Server
+### JWT for OAuth2 Resource Server
 
-Giả sử một endpoint `/api/reports` được bảo vệ bằng `hasAuthority("SCOPE_reports.read")`, và application có cấu hình `oauth2ResourceServer(...jwt...)` tương ứng:
+Suppose an endpoint `/api/reports` is protected with `hasAuthority("SCOPE_reports.read")`, and the application has a corresponding `oauth2ResourceServer(...jwt...)` configuration:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -314,7 +314,7 @@ mockMvc.perform(get("/api/reports")
        .andExpect(status().isForbidden());
 ```
 
-Trong test này, `jwt()` đặt một `JwtAuthenticationToken` đã được chuẩn bị vào request. Nó cho phép kiểm tra quy tắc dựa trên `Authentication`, scope/authority và claims; **không** chứng minh chuỗi JWT đầu vào thật được giải mã, kiểm chữ ký hay chuyển scope thành authority đúng cách trong production. Nếu cần kiểm tra việc chuyển claims thành authorities, hãy test riêng `JwtAuthenticationConverter` hoặc luồng bearer token qua decoder phù hợp.
+In this test, `jwt()` places a pre-built `JwtAuthenticationToken` onto the request. It allows testing rules based on `Authentication`, scopes/authorities, and claims; it **does not** prove that a real incoming JWT string is decoded, signature-checked, or converted from scopes to authorities properly in production. If you need to test claim-to-authority conversion, test `JwtAuthenticationConverter` separately or test the bearer token flow through an appropriate decoder.
 
 ### Opaque token
 
@@ -326,9 +326,9 @@ mockMvc.perform(get("/api/reports")
        .andExpect(status().isOk());
 ```
 
-`opaqueToken()` mô phỏng một principal đã được xác thực qua opaque token; không liên lạc với máy chủ introspection. Khi cần kiểm tra lỗi introspection, cache hoặc tính hợp lệ token, phải kiểm thử đường xác thực thật với introspector được cấu hình cho bài test.
+`opaqueToken()` simulates a principal authenticated via an opaque token; it does not contact an introspection server. When you need to test introspection failures, caching, or token validity, you must test the real authentication path with a test-configured introspector.
 
-### OAuth2 Login và OIDC
+### OAuth2 Login and OIDC
 
 ```java
 mockMvc.perform(get("/account")
@@ -340,36 +340,36 @@ mockMvc.perform(get("/account")
             .idToken(token -> token.claim("email", "alice@example.test"))));
 ```
 
-`oauth2Login()` chuẩn bị `OAuth2AuthenticationToken` của người dùng đăng nhập qua OAuth2; `oidcLogin()` chuẩn bị danh tính có thông tin OpenID Connect. Hai cách này phù hợp để kiểm tra controller và luật truy cập dựa trên OAuth2/OIDC principal. Chúng không kiểm tra redirect đến nhà cung cấp, callback, mã `authorization_code` hoặc việc xác minh ID Token thật. Nếu nghiệp vụ phụ thuộc OAuth2 authorized client để gọi API khác, `oauth2Client()` cung cấp ngữ cảnh client cho request; cần kiểm tra riêng luồng cấp/refresh token khi đó là mục tiêu.
+`oauth2Login()` prepares an `OAuth2AuthenticationToken` for a user logged in via OAuth2; `oidcLogin()` prepares an identity carrying OpenID Connect information. Both are well suited for testing controllers and access rules based on an OAuth2/OIDC principal. They do not verify provider redirects, callbacks, `authorization_code` handling, or real ID Token validation. If business logic relies on an OAuth2 authorized client to call another API, `oauth2Client()` supplies the client context for the request; token issuance/refresh flows must be tested separately when that is the goal.
 
-**Lưu ý về cấu hình:** các ví dụ JWT/OAuth2/OIDC minh họa các ứng dụng có endpoint và cấu hình bảo mật tương ứng. Không thể thêm chúng vào bài test chỉ có cấu hình HTTP Basic ở mục 4 rồi mặc định mong đợi cùng kết quả. Bộ xử lý tạo đầu vào cho request; **quy tắc thực tế của ứng dụng** mới quyết định được phép hay bị từ chối.
+**Configuration note:** the JWT/OAuth2/OIDC examples illustrate applications with matching endpoints and security configurations. You cannot drop them into a test whose application only configures HTTP Basic as in section 4 and expect the same outcome by default. A post-processor builds input for the request; **the application's actual rules** determine whether access is granted or denied.
 
-## 8. Khi nào kiểm thử chưa đủ tin cậy?
+## 8. When Are Tests Not Yet Trustworthy Enough?
 
-Một ca test dùng request post-processor chủ yếu trả lời câu hỏi: *“Nếu request mang danh tính/thẩm quyền này và chạy qua cấu hình Spring Security của ứng dụng, hệ thống cho phép hay từ chối đúng chưa?”* Nó chưa chắc trả lời được: *“Người dùng có đăng nhập thật được không, token có hợp lệ không, phiên có được bảo vệ không?”*
+A test using a request post-processor primarily answers the question: *"If a request carries this identity/authority and runs through the application's Spring Security configuration, does the system permit or deny it correctly?"* It does not necessarily answer: *"Can the user actually log in, is the token valid, or is the session protected?"*
 
-| Dấu hiệu | Nguy cơ | Cách bổ sung kiểm chứng |
+| Symptom | Risk | How to add verification |
 | --- | --- | --- |
-| Tất cả test đều dùng `with(user("admin"))` | Không biết request vô danh hoặc thiếu quyền có bị từ chối không | Thêm `anonymous()` và vai trò không đủ quyền |
-| Chỉ kiểm tra `status().isForbidden()` cho `POST`/`DELETE` | `403` có thể đến từ CSRF, không phải phân quyền | Thêm `with(csrf())` vào test phân quyền; test thiếu/sai CSRF riêng |
-| `MockMvc` không chạy security filter | Response của controller có thể khiến test cho kết luận sai | Dùng `@AutoConfigureMockMvc` có filter hoặc `.apply(springSecurity())` |
-| `jwt()` xanh nhưng token thật bị lỗi | Decoder/validator/converter chưa được test | Kiểm tra riêng decoder, converter, hoặc request Bearer thực qua filter |
-| `httpBasic(...)` bị từ chối dù `user(...)` thành công | Đường vào xác thực thực tế bị cấu hình sai hoặc không có tài khoản hợp lệ | Kiểm tra `UserDetailsService`, `AuthenticationProvider`, encoding và filter |
-| Endpoint có `@PreAuthorize` nhưng test không chạy method security | Test HTTP không kiểm tra được toàn bộ chính sách phân quyền | Bật `@EnableMethodSecurity` trong ngữ cảnh test và kiểm tra cả logic method |
-| Một test gán nhiều danh tính mà không kiểm soát request | Có thể nhầm request nào sử dụng principal nào | Truyền `.with(...)` tường minh cho từng `perform(...)` |
+| Every test uses `with(user("admin"))` | Unknown whether anonymous or under-privileged requests are rejected | Add `anonymous()` and insufficient-role cases |
+| Only asserting `status().isForbidden()` for `POST`/`DELETE` | `403` may come from CSRF rather than authorization | Add `with(csrf())` to authorization tests; test missing/invalid CSRF separately |
+| `MockMvc` does not run security filters | Controller responses can lead tests to false conclusions | Use `@AutoConfigureMockMvc` with filters enabled or `.apply(springSecurity())` |
+| `jwt()` passes while real tokens fail | Decoder/validator/converter has not been tested | Test decoder, converter, or real Bearer requests through the filter separately |
+| `httpBasic(...)` is rejected even though `user(...)` passes | Real authentication entry path is misconfigured or lacks valid accounts | Check `UserDetailsService`, `AuthenticationProvider`, password encoding, and filter |
+| Endpoint has `@PreAuthorize` but test does not run method security | HTTP tests do not cover the full authorization policy | Enable `@EnableMethodSecurity` in the test context and test method logic too |
+| One test sets multiple identities without controlling per-request scope | Easy to confuse which request uses which principal | Pass `.with(...)` explicitly on each `perform(...)` call |
 
-Ngoài ra, Spring Security Test có các **result matchers** để kiểm tra trạng thái sau xử lý, như `authenticated()` và `unauthenticated()` trong `SecurityMockMvcResultMatchers`. Chúng có nhiệm vụ **xác nhận** kết quả; không phải `RequestPostProcessor` dùng để **gán** danh tính. Trong bài này, `status()` và `content()` là matcher của Spring MVC Test.
+In addition, Spring Security Test provides **result matchers** to assert post-processing state, such as `authenticated()` and `unauthenticated()` in `SecurityMockMvcResultMatchers`. Their job is to **verify** the outcome; they are not `RequestPostProcessor`s for **assigning** an identity. In this lesson, `status()` and `content()` are Spring MVC Test matchers.
 
-### Ranh giới Servlet và Reactive
+### Servlet and Reactive Boundary
 
-`SecurityMockMvcRequestPostProcessors` hoạt động với `MockHttpServletRequest` của Servlet/`MockMvc`. Với Reactive WebFlux, sử dụng `WebTestClient` và các cấu hình giả lập dành cho nó, chẳng hạn `SecurityMockServerConfigurers.springSecurity()`, `mockUser()` hoặc `mockJwt()` trong `mutateWith(...)`. Không sao chép `.with(user(...))` của `MockMvc` sang `WebTestClient`: hai API có mô hình request và bộ kiểm thử khác nhau.
+`SecurityMockMvcRequestPostProcessors` works with Servlet/`MockMvc`'s `MockHttpServletRequest`. For Reactive WebFlux, use `WebTestClient` and its dedicated mock configurers, such as `SecurityMockServerConfigurers.springSecurity()`, `mockUser()`, or `mockJwt()` inside `mutateWith(...)`. Do not copy `MockMvc`'s `.with(user(...))` to `WebTestClient`: the two APIs have different request models and testing suites.
 
-## 9. Quy trình chọn bộ xử lý trong thực hành
+## 9. Practical Workflow for Choosing a Post-Processor
 
-1. **Xác định điều cần chứng minh.** Nếu là *ai được phép truy cập*, ưu tiên `user()`, `anonymous()`, `jwt()` hoặc kiểu principal phù hợp. Nếu là *cơ chế đăng nhập HTTP Basic có hoạt động*, dùng `httpBasic()` với thông tin đăng nhập mà provider test nhận diện.
-2. **Chạy request qua security filter chain thực sự.** Với `MockMvc` cần cấu hình Spring Security đúng, đồng thời giữ các quy tắc `authorizeHttpRequests`, CSRF và method security có liên quan.
-3. **Phân tách các điều kiện.** Tạo các ca vô danh, thiếu authority, đủ authority và CSRF thiếu/sai/hợp lệ. Kiểm tra HTTP status cùng nội dung hoặc tác động nghiệp vụ khi cần.
-4. **Không đánh đồng giả lập với tích hợp ngoài.** Dùng test riêng cho `UserDetailsService`, JWT decoder, OAuth2/OIDC login flow, introspection hoặc TLS client certificate nếu dự án cần đảm bảo các hành vi đó.
-5. **Đối chiếu kết quả với cấu hình hiện hành.** Cùng request có thể nhận `401`, `302` hay `403` tùy `AuthenticationEntryPoint`, CSRF và cách ứng dụng xử lý truy cập bị từ chối.
+1. **Identify what needs to be proven.** If it is *who is allowed access*, prefer `user()`, `anonymous()`, `jwt()`, or the matching principal type. If it is *whether HTTP Basic login works*, use `httpBasic()` with credentials recognized by the test provider.
+2. **Run requests through the real security filter chain.** Ensure `MockMvc` has Spring Security configured properly while keeping relevant `authorizeHttpRequests`, CSRF, and method security rules active.
+3. **Separate conditions.** Create cases for anonymous access, missing authority, sufficient authority, and missing/invalid/valid CSRF. Assert HTTP status along with response body or business side effects when needed.
+4. **Do not equate mocking with external integration.** Write dedicated tests for `UserDetailsService`, JWT decoders, OAuth2/OIDC login flows, introspection, or TLS client certificates when the project must guarantee those behaviors.
+5. **Match outcomes against the active configuration.** The same request may receive `401`, `302`, or `403` depending on the `AuthenticationEntryPoint`, CSRF, and how the application handles access denied.
 
-Khi hiểu rõ **bộ xử lý nào đặt sẵn danh tính và bộ xử lý nào chỉ tạo dữ liệu đầu vào**, người học có thể viết những bài test Spring Security vừa nhanh vừa có giá trị: kiểm chứng đúng ranh giới xác thực, phân quyền và bảo vệ HTTP mà `MockMvc` thực sự đi qua, đồng thời biết lúc nào cần bổ sung kiểm thử tích hợp đầy đủ.
+Once you clearly understand **which post-processors pre-populate an identity and which only supply input data**, you can write Spring Security tests that are both fast and meaningful: accurately verifying the authentication, authorization, and HTTP protection boundaries that `MockMvc` actually exercises, while knowing when full integration tests are needed.

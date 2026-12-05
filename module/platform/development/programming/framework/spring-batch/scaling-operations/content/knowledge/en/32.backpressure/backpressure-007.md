@@ -1,14 +1,14 @@
-# Adaptive concurrency
+# Adaptive Concurrency
 
-## 1. Từ cấu hình số worker cố định đến điều khiển tải thích nghi
+## 1. From Static Worker Counts to Adaptive Load Control
 
-Trong chương **Backpressure** của module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta học cách mở rộng Spring Batch cho workload dữ liệu lớn bằng **multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán**, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và vận hành job theo tài nguyên thực tế.
+In the **Backpressure** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we learn how to scale Spring Batch for large data workloads using **multi-threaded steps, parallel steps, partitioning, and distributed processing models**, while measuring bottlenecks, ensuring thread safety, preserving retry/restart semantics, and running jobs within real resource limits.
 
-Một lựa chọn phổ biến khi scale là cấu hình sẵn `threadPoolSize=32` hoặc 32 worker JVM. Cách đó hợp lý khi năng lực các thành phần ổn định. Nhưng trong production, thông lượng của database, HTTP API, object storage và broker thay đổi theo giờ, người dùng tương tác, sự cố mạng hoặc khối lượng truy vấn. **Số worker tốt nhất lúc 2 giờ sáng có thể là số worker gây nghẽn lúc 9 giờ sáng**.
+A common scaling choice is hardcoding `threadPoolSize=32` or 32 worker JVMs. That works when component capacity stays constant. In production, however, the throughput of databases, HTTP APIs, object storage, and brokers varies by time of day, interactive user traffic, network incidents, or query volume. **The optimal worker count at 2:00 AM can cause congestion at 9:00 AM.**
 
-**Adaptive concurrency** là cơ chế điều chỉnh **số thao tác được phép đang thực thi cùng lúc** dựa trên tín hiệu sức khỏe của hệ thống: độ trễ, timeout, lỗi, hàng đợi, mức sử dụng kết nối, throughput và độ bão hòa của downstream. Khi hệ thống còn năng lực, controller tăng concurrency có kiểm soát; khi xuất hiện dấu hiệu quá tải, nó giảm số thao tác mới được bắt đầu.
+**Adaptive concurrency** is a mechanism that adjusts **the number of operations allowed to execute simultaneously** based on system health signals: latency, timeouts, errors, queues, connection usage, throughput, and downstream saturation. When headroom exists, the controller increases concurrency in a controlled manner; when overload signals appear, it lowers the number of newly started operations.
 
-Ví dụ một job chuẩn hóa 8 triệu hóa đơn:
+Example job normalizing 8 million invoices:
 
 ```text
                              ┌──────────────────────┐
@@ -23,194 +23,194 @@ Spring Batch manager         │  Adaptive controller │
             └───────────────────────────┼─────────────────────┘
                                         ▼
                                 Risk-scoring API
-                       quota 300 RPS; latency thay đổi
+                       quota 300 RPS; varying latency
 ```
 
-Con số trên là giả định minh họa. **40 partitions không đồng nghĩa 40 HTTP calls đang chạy**, và 12 permits **không đồng nghĩa 12 requests/giây**. Đây là hai giới hạn ở các đơn vị khác nhau.
+These numbers are illustrative. **40 partitions does not mean 40 running HTTP calls**, and 12 permits **does not mean 12 requests/second**. Those are two limits measured in different units.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **concurrency**, **throughput**, **rate limit**, **queue length**, **latency** và **backpressure**.
-2. Giải thích vì sao tăng worker có thể giảm throughput khi một tài nguyên downstream bão hòa.
-3. Nhận biết các tín hiệu hữu ích để điều khiển: P50/P95 latency, queue wait, timeout, 429/503, DB pool và useful throughput.
-4. Thiết kế thuật toán điều khiển như **AIMD** hoặc gradient-based adaptive limiter có giới hạn.
-5. Hiểu vai trò của baseline latency, smoothing, hysteresis, cooldown, min/max, sample size và startup ramp-up.
-6. Triển khai **bounded permit gate** bằng Java 17 không giữ queue vô hạn hoặc giảm permits đang được sử dụng.
-7. Kết hợp controller với Spring Batch 5.x mà không giả định `gridSize` có thể tự thay đổi giữa chừng để tái partition.
-8. Phân biệt local limiter với **quota chia sẻ trên nhiều worker JVM**.
-9. Phối hợp retry/backoff, circuit breaker, transaction boundaries, idempotency và checkpoint.
-10. Kiểm thử suy giảm downstream, redelivery, zombie worker, tải dao động và quá trình phục hồi.
+1. Distinguish **concurrency**, **throughput**, **rate limit**, **queue length**, **latency**, and **backpressure**.
+2. Explain why adding workers can reduce throughput once a downstream resource saturates.
+3. Identify useful control signals: P50/P95 latency, queue wait, timeouts, 429/503s, DB pools, and useful throughput.
+4. Design bounded control algorithms such as **AIMD** or gradient-based adaptive limiters.
+5. Understand the roles of baseline latency, smoothing, hysteresis, cooldown, min/max bounds, sample size, and startup ramp-up.
+6. Implement a **bounded permit gate** in Java 17 without unbounded queues or aborting already-active permits.
+7. Integrate the controller with Spring Batch 5.x without assuming `gridSize` can be mutated mid-run to repartition.
+8. Distinguish local limiters from **shared quotas across multiple worker JVMs**.
+9. Coordinate retry/backoff, circuit breakers, transaction boundaries, idempotency, and checkpoints.
+10. Test downstream degradation, redelivery, zombie workers, oscillating load, and recovery.
 
-> **Nguyên tắc cốt lõi:** Điều chỉnh **mức đồng thời mới được cấp phép** thay vì hủy bừa những chunk đang commit. Khi giảm limit từ 20 xuống 8, 20 request đã chạy có thể cần hoàn tất; controller chỉ **ngừng cấp thêm** cho đến khi số in-flight nhỏ hơn 8.
+> **Core principle:** Adjust **newly permitted concurrency** instead of arbitrarily cancelling chunks mid-commit. When lowering the limit from 20 to 8, the 20 already-running requests can finish; the controller simply **stops granting new permits** until in-flight drops below 8.
 
-## 2. Năm đại lượng thường bị nhầm với nhau
+## 2. Five Quantities Commonly Confused
 
-| Đại lượng | Đơn vị | Ý nghĩa | Điều không suy ra được |
+| Quantity | Unit | Meaning | What Cannot Be Inferred |
 | --- | --- | --- | --- |
-| **Concurrency** | requests/tasks đang in-flight | Số thao tác đang thực thi, kể cả đang đợi I/O | Không phải requests/giây |
-| **Throughput** | items/s, useful commits/s | Lượng công việc thực sự hoàn tất | Không chứng minh có đủ/đúng business effects |
-| **Rate** | requests/s | Tần suất khởi tạo requests tới downstream | Không cho biết có bao nhiêu request vẫn chưa hoàn thành |
-| **Latency** | ms/request, P95/P99 | Thời gian hoàn tất một thao tác | Không tự chỉ ra nguyên nhân: CPU, queue, network? |
-| **Queue/backlog** | items hoặc seconds of age | Lượng việc chưa được phục vụ | Không phải chỉ số năng lực thực thi trực tiếp |
+| **Concurrency** | in-flight requests/tasks | Operations currently executing, including I/O waits | Not requests/second |
+| **Throughput** | items/s, useful commits/s | Work actually completing | Does not prove all business effects are complete/correct |
+| **Rate** | requests/s | Frequency of initiating requests to downstream | Does not show how many requests remain unfinished |
+| **Latency** | ms/request, P95/P99 | Time to finish one operation | Does not pinpoint the cause: CPU, queue, or network? |
+| **Queue/backlog** | items or seconds of age | Unserved pending work | Not a direct measure of execution capacity |
 
-Một semaphore 8 permits có thể tạo ra 800 RPS nếu mỗi request mất 10 ms và không có nguồn nghẽn khác. Ngược lại, nếu mỗi request mất 5 giây, 8 permits chỉ hỗ trợ thông lượng trung bình khoảng 1,6 requests/s ở trạng thái ổn định khi không có failure.
+An 8-permit semaphore can generate 800 RPS if each request takes 10 ms and nothing else bottlenecks. Conversely, if each request takes 5 seconds, 8 permits support an average steady-state throughput of roughly 1.6 requests/s without failures.
 
-### 2.1. Concurrency limit khác rate limiting
+### 2.1. Concurrency Limit Differs from Rate Limiting
 
 ```mermaid
 flowchart LR
-    IN["Work ready"] --> R["Rate limiter<br/>tối đa request start/s"]
-    R --> C["Concurrency limiter<br/>tối đa in-flight"]
+    IN["Work ready"] --> R["Rate limiter<br/>max request starts/s"]
+    R --> C["Concurrency limiter<br/>max in-flight"]
     C --> API[("Downstream service")]
     API --> DONE["Completion / metrics"]
     DONE --> CTRL["Adaptive controller"]
     CTRL --> C
 ```
 
-- **Rate limiter** như token bucket giới hạn số lần **bắt đầu** request mỗi đơn vị thời gian, có thể cho phép burst theo policy.
-- **Concurrency limiter** giới hạn số thao tác **chưa kết thúc** tại một thời điểm.
-- **Adaptive controller** điều chỉnh limit dựa trên phản hồi được đo, không thay một trong hai cơ chế thành cơ chế còn lại.
-- **Backpressure** bảo đảm tầng nguồn giảm/tạm ngừng tạo hoặc giao việc khi downstream không theo kịp; một limiter chỉ từ chối request nhưng upstream cứ retry tức thời vẫn có thể tạo bão.
+- **Rate limiters** such as token buckets cap how many requests **start** per unit time, optionally allowing bursts per policy.
+- **Concurrency limiters** cap how many operations remain **unfinished** at once.
+- **Adaptive controllers** adjust limits from measured feedback rather than substituting one mechanism for the other.
+- **Backpressure** ensures the source slows or pauses generating/dispatching work when downstream falls behind; a limiter that merely rejects requests while upstream retries immediately can still trigger storms.
 
-### 2.2. Thread pool không phải concurrency toàn hệ thống
+### 2.2. A Thread Pool Is Not System-Wide Concurrency
 
-Trong local partitioning, `TaskExecutor` tối đa 8 threads chỉ giới hạn hoạt động trong **một JVM**. Với 12 worker JVM, tổng concurrency có thể tăng đến gần 96 tasks, chưa kể mỗi task tạo HTTP async calls. Trong remote chunking, số message outstanding và số consumer threads là hai phép đo khác nhau. Để áp một concurrency budget toàn cluster, cần tính đến **mọi JVM, async client, broker prefetch, retry attempts và ownership**.
+In local partitioning, a `TaskExecutor` capped at 8 threads only bounds execution within **one JVM**. Across 12 worker JVMs, total concurrency can reach nearly 96 tasks, not counting async HTTP calls each task may spawn. In remote chunking, outstanding messages and consumer threads are two different measurements. To enforce a cluster-wide concurrency budget, account for **every JVM, async client, broker prefetch, retry attempt, and ownership**.
 
-## 3. Little's Law: vì sao latency tăng làm các request tích tụ?
+## 3. Little's Law: Why Rising Latency Causes Requests to Pile Up
 
-Trong hệ thống tương đối ổn định, Little's Law:
+In a relatively steady-state system, Little's Law states:
 
 \[
 L = \lambda W,
 \]
 
-trong đó:
+where:
 
-- \(L\) là số yêu cầu trung bình trong hệ thống (đang chờ và/hoặc đang phục vụ tùy ranh giới đo).
-- \(\lambda\) là tốc độ hoàn tất/đến trung bình tính theo requests/s.
-- \(W\) là thời gian trung bình trong cùng ranh giới, tính bằng giây.
+- \(L\) is the average number of requests in the system (waiting and/or in service depending on the measurement boundary).
+- \(\lambda\) is the average completion/arrival rate in requests/s.
+- \(W\) is the average residence time within that same boundary, in seconds.
 
-Ví dụ một API xử lý khoảng 100 requests/s với mean service latency 0,2 giây thì mean in-flight theo ranh giới tương ứng vào khoảng 20 requests. Nếu latency tăng lên 0,8 giây mà vẫn muốn giữ throughput 100 requests/s, mean in-flight lý thuyết vào khoảng 80.
+For example, an API handling roughly 100 requests/s with a mean service latency of 0.2 s has a mean in-flight count within that boundary of around 20 requests. If latency rises to 0.8 s while trying to maintain 100 requests/s, theoretical mean in-flight becomes roughly 80.
 
-**Không được hiểu máy móc rằng latency tăng bốn lần thì nên tăng concurrency bốn lần.** Nếu latency tăng vì API đã bão hòa, thêm in-flight requests lại làm hàng đợi dài hơn và latency tiếp tục tăng.
+**Do not mechanically assume that a fourfold latency increase means you should quadruple concurrency.** If latency rose because the API saturated, adding in-flight requests only lengthens queues and pushes latency higher still.
 
-### 3.1. Đường cong throughput theo mức đồng thời
+### 3.1. Throughput Curve vs. Concurrency
 
 ```text
 Throughput
   ^
   |                     __________
-  |                  __/          \___  <- contention/timeout tăng
+  |                  __/          \___  <- rising contention/timeouts
   |              ___/
   |          ___/
   |      ___/
   |  ___/
   +--------------------------------------------------> Concurrency
-     quá ít       gần ngưỡng tối ưu           quá nhiều
+     too few       near optimal zone           too many
 ```
 
-Đây là hình minh họa khái niệm, không phải đường cong phổ quát của mọi hệ thống. Có workload throughput tăng rồi phẳng, có workload giảm mạnh vì lock, context switching, GC, network retries, pool exhaustion hoặc database deadlocks.
+This is a conceptual illustration, not a universal curve for every system. Some workloads plateau; others drop sharply due to locks, context switching, GC, network retries, pool exhaustion, or database deadlocks.
 
-**Mục tiêu adaptive concurrency:** Tìm một vùng vận hành có **useful throughput tốt, latency/timeout chấp nhận được và downstream đủ headroom**, không nhất thiết đẩy CPU/connection pool lên 100%.
+**Goal of adaptive concurrency:** Find an operating region with **strong useful throughput, acceptable latency/timeouts, and sufficient downstream headroom**, without necessarily driving CPU or connection pools to 100%.
 
-### 3.2. Vì sao chỉ nhìn CPU là chưa đủ?
+### 3.2. Why Watching CPU Alone Is Insufficient
 
-Một HTTP service có thể CPU 15% nhưng vẫn quá tải vì database pool 100%, connection timeout hoặc API upstream đang rate-limit. Một batch job có thể CPU 95% vì parsing song song mà API hoàn toàn khỏe. Vì thế controller nên quan sát **đúng nút thắt** và không dùng một CPU metric của worker để quyết định tất cả.
+An HTTP service can sit at 15% CPU while still overloaded by a 100%-full database pool, connection timeouts, or upstream API rate limits. A batch job can hit 95% CPU doing parallel parsing while the API is completely healthy. Controllers should therefore observe **the actual bottleneck** rather than letting a single worker CPU metric dictate everything.
 
-## 4. Đặt đúng ranh giới điều khiển trước khi viết thuật toán
+## 4. Pick the Right Control Boundary Before Writing Algorithms
 
-Một job Spring Batch có thể có nhiều lớp:
+A Spring Batch job can have multiple layers:
 
 ```mermaid
 flowchart TD
     MAN["Manager Job / PartitionStep"]
     MAN --> QUEUE["Pending partitions / chunks"]
-    QUEUE --> EX["TaskExecutor hoặc message broker"]
+    QUEUE --> EX["TaskExecutor or message broker"]
     EX --> WS["Worker StepExecution"]
     WS --> READ["Reader"]
-    READ --> PROC["Processor gọi HTTP"]
-    PROC --> WRITE["Writer ghi JDBC"]
+    READ --> PROC["Processor calling HTTP"]
+    PROC --> WRITE["Writer writing JDBC"]
     WRITE --> DB[("Database")]
     PROC --> API[("External HTTP API")]
 ```
 
-Bạn muốn điều khiển:
+You may want to control:
 
-1. **Active partition count**: số `StepExecution` worker đang chạy.
-2. **Active chunk count**: số chunk transactions đồng thời.
-3. **Concurrent HTTP calls**: số request chưa kết thúc tới một downstream.
-4. **Concurrent JDBC operations**: số thao tác đang dùng connection/database resources.
-5. **Outstanding remote messages**: số `ChunkRequest`/`StepExecutionRequest` đã giao nhưng chưa rõ kết quả.
+1. **Active partition count:** running worker `StepExecution`s.
+2. **Active chunk count:** concurrent chunk transactions.
+3. **Concurrent HTTP calls:** unfinished requests to a downstream.
+4. **Concurrent JDBC operations:** operations holding connection/database resources.
+5. **Outstanding remote messages:** dispatched `ChunkRequest`/`StepExecutionRequest`s without final outcomes.
 
-Các ranh giới **không tương đương**. Một worker partition có thể gọi tuần tự một HTTP request, hoặc fan-out 10 async requests. Nếu API rủi ro là nút thắt, **điều khiển HTTP concurrency tại API client boundary** thường chính xác hơn giảm bừa mọi worker/partition.
+These boundaries **are not equivalent**. One partition worker might issue one sequential HTTP request or fan out 10 async calls. If a risky API is the bottleneck, **controlling HTTP concurrency at the API client boundary** is usually far more surgical than throttling all workers/partitions indiscriminately.
 
-### 4.1. Quy tắc chọn scope
+### 4.1. Scope Selection Rules
 
-| Nút thắt quan sát | Gate phù hợp | Lý do |
+| Observed Bottleneck | Appropriate Gate | Why |
 | --- | --- | --- |
-| HTTP API chậm, DB vẫn khỏe | Concurrent calls tới HTTP service | Không làm giảm quá mức phần parsing/DB độc lập |
-| DB pool cạn, lock contention cao | Đồng thời DB writes/chunks | Bảo vệ database transaction |
-| Manager gửi nhiều chunks hơn workers xử lý | Outstanding chunk cap + broker prefetch | Backpressure trước khi queue/broker nở lớn |
-| Có quá nhiều partitions active | Dispatch/`PartitionHandler` capacity | Giảm overhead và tranh chấp tài nguyên |
-| File output duy nhất | Single ordered final writer | Thứ tự và quyền sở hữu, không chỉ load |
-| Một account “hot key” | Per-key serialization/sequence guard | Thêm worker không làm causal events độc lập |
+| Slow HTTP API, DB healthy | Concurrent calls to that HTTP service | Avoids over-throttling independent parsing/DB work |
+| DB pool exhausted, high lock contention | Concurrent DB writes/chunks | Protects database transactions |
+| Manager sends chunks faster than workers process | Outstanding chunk cap + broker prefetch | Backpressure before queues/brokers bloat |
+| Too many active partitions | Dispatch/`PartitionHandler` capacity | Cuts coordination overhead and resource contention |
+| Single output file | Single ordered final writer | Enforces ordering and ownership, not just load |
+| One "hot key" account | Per-key serialization/sequence guard | Adding workers does not make causal events independent |
 
-### 4.2. Đặt gate trước hay trong transaction?
+### 4.2. Place the Gate Before or Inside the Transaction?
 
-**Lý tưởng:** xin permit **trước khi mở transaction lâu hoặc trước khi tạo expensive work**. Nếu `ItemProcessor` nằm trong chunk transaction và phải đợi permit 20 giây, worker có thể giữ connection/lock trong lúc đợi, làm chính DB trở thành nút thắt mới.
+**Ideally:** acquire permits **before opening long transactions or creating expensive work**. If `ItemProcessor` runs inside a chunk transaction and waits 20 seconds for a permit, the worker can hold a DB connection and locks while waiting, turning the DB itself into a new bottleneck.
 
-Khi chưa thể tái cấu trúc, gate trong processor nên **non-blocking hoặc bounded wait rất ngắn**, trả tín hiệu capacity unavailable theo retry policy có giới hạn. Nhưng retry trong chunk transaction vẫn có thể kéo dài transaction; cần benchmark và cân nhắc tách enrichment thành staging step hoặc quản lý dispatch từ manager.
+When restructuring is not immediately possible, a gate inside the processor should be **non-blocking or use a very short bounded wait**, surfacing capacity unavailability to a bounded retry policy. Yet retrying inside a chunk transaction can still prolong transaction lifetime; benchmark and consider splitting enrichment into a staging step or gating dispatch from the manager.
 
-## 5. Những tín hiệu nào đáng dùng để điều chỉnh?
+## 5. Which Signals Are Worth Using for Adaptation?
 
-Adaptive control cần phản hồi từ downstream, nhưng mỗi metric có các bẫy.
+Adaptive control relies on downstream feedback, yet every metric has traps.
 
-| Tín hiệu | Khi tăng bất thường | Lưu ý |
+| Signal | When Spiking Abnormally | Caveat |
 | --- | --- | --- |
-| HTTP P50/P95 latency | Queueing/service time có thể tăng | Sample nhỏ gây nhiễu; tách endpoint/operation |
-| Connection/pool acquisition wait | Pool gần cạn | Đừng nhầm queue wait nội bộ với service latency |
-| Timeout, 429, 503 rate | Overload/quota/outage | 429 có thể là quota cố định, không chữa chỉ bằng concurrency |
-| DB lock wait/deadlock | Nhiều transactions cạnh tranh | Có thể do hot row, không phải số HTTP workers |
-| Worker queue age/backlog | Nguồn đến nhanh hơn throughput | Queue age tăng có thể do nguồn burst; cần kết hợp useful throughput |
-| Useful commits/s | Tốc độ xử lý có ích | Counters có thể đếm retries nếu không dựa business key |
-| In-flight requests | Mức sử dụng permits | Limit lớn nhưng in-flight nhỏ nghĩa là không có nhu cầu/đầu vào |
-| Error budget consumed | Mức độ rủi ro vận hành | Phải gắn threshold theo business SLA |
-| JVM heap/GC pause | Tài nguyên bị áp lực | Không chắc downstream API bão hòa |
+| HTTP P50/P95 latency | Queueing/service time may be rising | Small samples are noisy; separate by endpoint/operation |
+| Connection/pool acquisition wait | Pool near exhaustion | Do not confuse internal pool wait with service latency |
+| Timeout, 429, 503 rate | Overload/quota/outage | 429 may be a fixed quota not solved by concurrency alone |
+| DB lock wait/deadlock | Multiple transactions contending | May be a hot row, not HTTP worker count |
+| Worker queue age/backlog | Intake outpaces throughput | Rising queue age may reflect source bursts; pair with useful throughput |
+| Useful commits/s | Productive processing rate | Counters can include retries unless keyed by business ID |
+| In-flight requests | Permit utilization | High limit with low in-flight means lack of demand/input |
+| Error budget consumed | Operational risk level | Tie thresholds to business SLAs |
+| JVM heap/GC pauses | Local resource pressure | Does not necessarily mean downstream API saturation |
 
-### 5.1. Baseline latency và queueing delay
+### 5.1. Baseline Latency and Queueing Delay
 
-Một kỹ thuật thường dùng: ước lượng latency nền khi downstream chưa bị queue, gọi là `baselineLatency`. Lúc peak, nếu latency đo được cao hơn đáng kể baseline, có thể có queueing hoặc contention.
+A common technique: estimate baseline latency when downstream is unqueued, called `baselineLatency`. During peak load, if observed latency is substantially above baseline, queueing or contention may be occurring:
 
 \[
 q_{\text{ratio}} =
 \frac{L_{\text{observed}}}{L_{\text{baseline}}}.
 \]
 
-Ví dụ baseline P50 là 120 ms, quan sát P50 tăng lên 360 ms, ratio bằng 3. Tuy nhiên **không kết luận chắc chắn queue delay gấp ba**; có thể service xử lý các request phức tạp hơn, mạng thay đổi, cache lạnh hoặc mẫu requests khác nhau.
+For example, baseline P50 is 120 ms and observed P50 climbs to 360 ms, giving a ratio of 3. However, **do not conclude with certainty that queue delay tripled**; the service may be handling heavier requests, network paths may have shifted, caches may be cold, or the request mix may differ.
 
-Muốn so sánh có ích cần phân nhóm theo **operation, tenant tier, payload size và downstream instance pool**, tránh dùng một baseline cho GET đơn giản và POST xử lý nặng.
+For meaningful comparisons, group by **operation, tenant tier, payload size, and downstream instance pool**, avoiding a single baseline across lightweight GETs and heavy POSTs.
 
-### 5.2. Baseline phải được học/cập nhật cẩn thận
+### 5.2. Baselines Must Be Learned and Updated Carefully
 
-- Lấy baseline từ một khoảng đủ mẫu khi hệ thống ít queue và tỷ lệ lỗi thấp.
-- Dùng sliding/min filter hoặc baseline TTL theo policy, không giữ minimum “thần kỳ” từ một request cache hit duy nhất mãi mãi.
-- Khi downstream rollout tăng độ phức tạp thật, baseline cũ có thể quá thấp; controller dễ giảm limit không cần thiết.
-- Khi downstream gặp outage, **không cập nhật baseline thành latency rất cao** rồi tưởng mọi thứ đã bình thường.
-- Dùng histogram hoặc quantile nhất quán; không so `P50` baseline với `P99` observed mà không giải thích.
+- Capture baselines from a period with sufficient samples, shallow queues, and low error rates.
+- Use sliding/min filters or a policy-driven baseline TTL rather than locking in a "magical" minimum from a single cache hit forever.
+- When a downstream deploy genuinely adds complexity, an old baseline may be too low, causing the controller to throttle unnecessarily.
+- During a downstream outage, **never update the baseline to huge latencies** and treat the degraded state as normal.
+- Use consistent histograms or quantiles; never compare a `P50` baseline against an `P99` observation without accounting for it.
 
-### 5.3. Cần đủ mẫu trước khi tăng limit
+### 5.3. Require Enough Samples Before Raising Limits
 
-Một cửa sổ chỉ có hai requests, cả hai trả lời 50 ms, chưa đủ để tăng limit từ 8 lên 64. Nên đặt `minSamples`, cửa sổ tối thiểu, thời gian ổn định/hysteresis và cap mỗi lần tăng. Mặt khác, **timeout/429 bùng phát** là tín hiệu an toàn cần giảm nhanh, không phải đợi thống kê đẹp.
+A window containing only two 50 ms requests does not justify raising the limit from 8 to 64. Enforce `minSamples`, a minimum window duration, stability/hysteresis periods, and a per-step increase cap. Conversely, **spiking timeouts/429s** are a safety signal requiring swift reduction rather than waiting for pretty statistics.
 
-## 6. Vòng điều khiển thích nghi gồm những thành phần gì?
+## 6. Components of an Adaptive Control Loop
 
 ```mermaid
 flowchart LR
     SRC["Work source / Batch"] --> GATE["Bounded permit gate"]
-    GATE -->|"Được cấp"| API[("Downstream")]
-    GATE -->|"Không có permit"| DEF["Backpressure / defer"]
+    GATE -->|"Granted"| API[("Downstream")]
+    GATE -->|"No permit"| DEF["Backpressure / defer"]
     API --> MET["Latency + errors + useful throughput"]
     MET --> AGG["Metrics window / smoothing"]
     AGG --> POL["Control policy:<br/>AIMD/gradient, min/max"]
@@ -218,47 +218,47 @@ flowchart LR
     DEF --> SRC
 ```
 
-Đây là một **feedback control loop**:
+This is a **feedback control loop**:
 
-1. **Actuator:** số permits đang cho phép, chẳng hạn `targetConcurrency=12`.
-2. **Plant:** worker, queues, network và downstream đang được bảo vệ.
-3. **Sensors:** latency, error, queue age, in-flight, throughput hữu ích.
-4. **Controller:** quyết định tăng/giảm/giữ permits theo cửa sổ đo.
-5. **Safety constraints:** `minConcurrency`, `maxConcurrency`, rate limit, hard capacity, timeout và circuit breaker.
-6. **Work admission:** yêu cầu vượt limit bị **defer/queue có giới hạn/fail có kiểm soát**, không retry tức thì hàng nghìn lần.
+1. **Actuator:** permitted concurrency, e.g., `targetConcurrency=12`.
+2. **Plant:** workers, queues, network, and protected downstream.
+3. **Sensors:** latency, errors, queue age, in-flight count, useful throughput.
+4. **Controller:** decides whether to raise, lower, or hold permits per measurement window.
+5. **Safety constraints:** `minConcurrency`, `maxConcurrency`, rate limits, hard capacity caps, timeouts, and circuit breakers.
+6. **Work admission:** requests exceeding the limit are **deferred/boundedly queued/controlledly failed**, never retried blindly thousands of times.
 
-Một controller tệ có thể **dao động**: giảm limit khi chậm, thấy latency khỏe liền tăng mạnh, lại bão hòa rồi giảm tiếp. Vì thế thiết kế phải có **damping** như smoothing, cooldown và tốc độ tăng có giới hạn.
+A poorly tuned controller **oscillates**: cutting permits when slow, jumping aggressively as soon as latency recovers, saturating again, and dropping again. Therefore designs need **damping** via smoothing, cooldowns, and bounded step-ups.
 
-### 6.1. Những quy tắc bất biến
+### 6.1. Invariants
 
-- Không cấp nhiều hơn `maxConcurrency` permits cho ranh giới được bảo vệ.
-- Không bắt đầu request mới khi `inFlight >= currentLimit`.
-- Khi giảm limit, **không hủy một HTTP request/JDBC transaction đã bắt đầu** chỉ để đạt con số mới.
-- Permit phải được trả trong `finally`/`try-with-resources`, kể cả exception, timeout hoặc cancellation.
-- Không tăng limit khi **không có nhu cầu** hoặc cửa sổ ít mẫu.
-- Nếu controller/sensor lỗi, hệ thống có **safe fallback** như limit bảo thủ hoặc tạm dừng admission; không tự đặt vô hạn.
-- Một manual hard cap hoặc downstream quota **luôn có quyền ưu tiên** trên adaptive recommendation.
+- Never issue more than `maxConcurrency` permits for the protected boundary.
+- Never start a new request when `inFlight >= currentLimit`.
+- When lowering the limit, **never abort an already-started HTTP request or JDBC transaction** just to reach the new target.
+- Always return permits in `finally` / `try-with-resources`, even on exceptions, timeouts, or cancellations.
+- Never raise the limit when **demand is absent** or sample count is too small.
+- If the controller or sensors fail, fall back to a **safe default** such as a conservative cap or paused admission; never default to unlimited.
+- A manual hard cap or downstream quota **always overrides** adaptive recommendations.
 
-## 7. Thuật toán AIMD: dễ hiểu, dễ quan sát
+## 7. The AIMD Algorithm: Simple and Observable
 
 **AIMD — Additive Increase, Multiplicative Decrease**:
 
-- Nếu đo được hệ thống khỏe và có nhu cầu: tăng chậm, ví dụ `limit = limit + 1` sau một hoặc vài cửa sổ.
-- Nếu quá tải: giảm theo tỷ lệ, ví dụ `limit = max(minLimit, floor(limit × 0,7))`.
-- Khi tín hiệu chưa rõ: **giữ nguyên**, không nhất thiết phải thay đổi mỗi cửa sổ.
+- When measured healthy with active demand: step up slowly, e.g., `limit = limit + 1` after one or more windows.
+- On overload: cut proportionally, e.g., `limit = max(minLimit, floor(limit × 0.7))`.
+- When signals are ambiguous: **hold steady**; not every window needs a change.
 
 ```text
 min = 2
 max = 32
 start = 4
 
-healthy windows  -> 4, 5, 6, 7, 8
+healthy windows   -> 4, 5, 6, 7, 8
 overload detected -> floor(8 * 0.7) = 5
 stabilize         -> hold 5
 healthy again     -> 6, 7 ...
 ```
 
-### 7.1. Pseudocode có giới hạn
+### 7.1. Bounded Pseudocode
 
 ```text
 every controlWindow:
@@ -276,26 +276,26 @@ every controlWindow:
     gate.updateLimit(target)
 ```
 
-Không có một threshold 80%, 0,7 hay P95 ratio 2,0 áp dụng cho mọi dịch vụ. Đây là **starting heuristic** để minh họa; phải điều chỉnh theo latency SLO, downstream quota, tail behavior và kết quả fault-injection.
+No single 80%, 0.7, or 2.0× P95 threshold fits every service. These are **illustrative starting heuristics**; calibrate them to latency SLOs, downstream quotas, tail behavior, and fault-injection results.
 
-### 7.2. Tại sao giảm theo tỷ lệ, tăng tuyến tính?
+### 7.2. Why Multiplicative Decrease and Additive Increase?
 
-Khi quá tải, hệ thống cần **giảm áp lực nhanh**. Nếu giảm từ 32 xuống 31 rồi chờ 10 giây, một API đang 503 hàng loạt có thể chưa kịp phục hồi. Ngược lại, khi vừa hồi phục, tăng từ 2 lên 32 ngay có thể tạo một đợt bão mới. AIMD thực hiện “cắt nhanh, dò chậm”.
+During overload, the system must **shed pressure quickly**. Stepping from 32 down to 31 and waiting 10 seconds won't let an API throwing 503s recover. Conversely, upon recovery, jumping straight from 2 back to 32 can trigger a second storm. AIMD implements "cut fast, probe slowly."
 
-### 7.3. Hạn chế của AIMD
+### 7.3. Limitations of AIMD
 
-- Phụ thuộc cửa sổ và ngưỡng; cửa sổ quá ngắn gây dao động, quá dài phản ứng chậm.
-- Nếu latency thay đổi do complexity của dữ liệu, có thể giảm sai.
-- Khi demand thấp, throughput thấp không có nghĩa downstream yếu.
-- Không giải quyết fairness giữa tenants/endpoints.
-- Một controller mỗi JVM độc lập có thể **cùng tăng**, làm tổng cluster vượt quota.
-- Khi có nhiều nút thắt, đo HTTP latency không đủ bảo vệ database lock contention.
+- Sensitive to window lengths and thresholds; too short oscillates, too long reacts sluggishly.
+- If latency shifts due to data complexity, it may throttle unnecessarily.
+- When demand is low, low throughput does not mean downstream is weak.
+- Does not enforce fairness across tenants or endpoints.
+- Independent per-JVM controllers can **ramp up together**, pushing cluster totals past quota.
+- With multiple bottlenecks, watching HTTP latency alone will not guard against database lock contention.
 
-## 8. Gradient/Vegas-style controller: dùng độ trễ để ước lượng queue
+## 8. Gradient/Vegas-Style Controllers: Estimating Queueing from Latency
 
-Ngoài AIMD, một số adaptive concurrency limiter dùng quan hệ giữa **latency baseline và latency quan sát** để ước lượng độ queueing.
+Beyond AIMD, some adaptive concurrency limiters use the ratio between **baseline latency and observed latency** to estimate queueing.
 
-Một heuristic minh họa:
+Illustrative heuristic:
 
 \[
 q_{\text{estimated}} =
@@ -303,29 +303,29 @@ C \left(1-\frac{L_{\text{baseline}}}
                {L_{\text{observed}}}\right),
 \]
 
-với `C` là in-flight concurrency mục tiêu. Nếu `C=20`, baseline 100 ms và observed 200 ms, heuristic ước lượng khoảng 10 requests có thể nằm trong phần “queue/congestion”.
+where `C` is target in-flight concurrency. If `C=20`, baseline is 100 ms, and observed is 200 ms, the heuristic estimates roughly 10 requests may be sitting in "queue/congestion."
 
-**Đây là mô hình đơn giản hóa**, không phải phép đo chính xác số requests đang nằm trong queue hoặc công thức bắt buộc của bất kỳ thư viện nào. Nếu service time, payload distribution hoặc clock thay đổi, ước lượng có thể sai.
+**This is a simplified model**, not an exact count of queued requests or a mandatory formula from any library. If service time, payload distribution, or clocks shift, the estimate can mislead.
 
-Controller có thể giảm concurrency khi `q_estimated` cao hơn ngưỡng và tăng nếu quá ít queue trong khi còn demand. Một số implementation sử dụng EWMA, percentile/min latency, sampling window, probe và gradient step sizes khác nhau.
+A controller may cut concurrency when `q_estimated` exceeds a threshold and raise it when queueing is minimal while demand persists. Specific implementations vary in EWMA smoothing, percentile/min latency, sampling windows, probes, and gradient step sizes.
 
-### 8.1. So sánh nhanh
+### 8.1. Quick Comparison
 
-| Hướng | Tín hiệu chủ yếu | Ưu điểm | Điểm yếu |
+| Approach | Primary Signal | Pros | Cons |
 | --- | --- | --- | --- |
-| Fixed limit | Cấu hình thủ công | Dễ hiểu, dễ kiểm toán | Không thích ứng khi load/capacity đổi |
-| AIMD | Error/latency threshold | Triển khai đơn giản, phản ứng nhanh khi lỗi | Chọn ngưỡng, dễ dao động |
-| Gradient/Vegas-style | Base vs observed latency | Có thể phát hiện queue trước khi errors | Baseline nhiễu, cần đo cẩn thận |
-| Concurrency limit dựa CPU | CPU/heap/pool utilization | Hữu ích cho tài nguyên nội bộ | Không phản ánh API/DB dependency phức tạp |
-| Load shedding + circuit | Health/overload state | Bảo vệ khi outage rõ | Không thay thế điều chỉnh mềm khi load thay đổi |
+| Fixed limit | Manual configuration | Simple, auditable | Cannot adapt when load or capacity shifts |
+| AIMD | Error/latency thresholds | Simple implementation, fast drop on errors | Threshold tuning, prone to oscillation |
+| Gradient/Vegas-style | Baseline vs. observed latency | Can detect queueing before errors spike | Noisy baselines; requires careful measurement |
+| CPU-based concurrency | CPU/heap/pool utilization | Useful for local resources | Misses complex API/DB dependencies |
+| Load shedding + circuit | Health/overload state | Protects during clear outages | Doesn't replace smooth tuning as load varies |
 
-**Không tự phối nhiều controller điều chỉnh cùng một knob không có cơ chế ưu tiên.** Nếu AIMD muốn tăng từ 8 lên 9, còn circuit breaker đang OPEN, circuit phải chặn admission thay vì tăng request thực ra ngoài.
+**Never let multiple controllers adjust the same knob without precedence rules.** If AIMD wants to step from 8 to 9 while a circuit breaker is `OPEN`, the circuit breaker must block admission rather than letting real requests slip out.
 
-## 9. Java 17: bounded permit gate không chặn vô hạn
+## 9. Java 17: Non-Blocking Bounded Permit Gate
 
-Phần này minh họa một gate **thread-safe, non-blocking**, cấp một permit cho mỗi HTTP call. Một `AtomicInteger` lưu số request đang chạy; một `AtomicInteger` khác lưu limit. Khi giảm target, các permit đã cấp được giữ đến khi thao tác kết thúc.
+This section illustrates a **thread-safe, non-blocking** gate issuing one permit per HTTP call. One `AtomicInteger` tracks active requests; another holds the limit. When the target decreases, already-issued permits remain valid until their operations finish.
 
-### 9.1. Implementation gate
+### 9.1. Gate Implementation
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -348,7 +348,7 @@ public final class AdaptivePermitGate {
         this.limit = new AtomicInteger(initial);
     }
 
-    // null nghĩa là hiện không thể nhận thêm việc.
+    // null means no more work can be admitted right now.
     public Permit tryAcquire() {
         while (true) {
             int active = inFlight.get();
@@ -366,7 +366,7 @@ public final class AdaptivePermitGate {
         int bounded = Math.max(
             minLimit, Math.min(maxLimit, requested));
         limit.set(bounded);
-        // Không cưỡng bức cancel các request đang chạy.
+        // Never force-cancel already running requests.
     }
 
     public int currentLimit() {
@@ -395,15 +395,15 @@ public final class AdaptivePermitGate {
 }
 ```
 
-### 9.2. Vì sao không dùng `Semaphore` rồi “set số permit” đơn giản?
+### 9.2. Why Not Just Dynamically "Set Permits" on a `Semaphore`?
 
-`Semaphore` thuận tiện khi số permits cố định. Nhưng giảm limit động mà không phá trạng thái in-flight cần policy rõ; `Semaphore.reducePermits` là phương thức protected, còn `release(n)` để tăng mà không theo dõi in-flight có thể khiến số permits bị tính sai khi thay đổi liên tiếp.
+`Semaphore` works nicely when permit counts are static. Dynamically lowering permits without corrupting in-flight accounting requires explicit tracking: `Semaphore.reducePermits` is `protected`, and calling `release(n)` to raise capacity without tracking in-flight work can skew permit counts across rapid updates.
 
-Gate ở trên dùng **target limit + inFlight**: khi limit từ 16 xuống 8 nhưng đang có 15 requests, không request mới nào được nhận; khi 8 requests kết thúc, inFlight giảm còn 7 và request tiếp theo mới có thể được cấp.
+The gate above separates **target limit + inFlight**: when the limit drops from 16 to 8 while 15 requests are running, zero new requests are admitted; once 8 requests finish, `inFlight` drops to 7 and the next request can acquire a permit.
 
-**Giới hạn cần biết:** Vì `limit.get()` và `inFlight.compareAndSet()` không nằm trong một critical section chung, một lần `updateLimit` chạy **đồng thời** với `tryAcquire` có thể cho phép một admission dựa trên limit cũ ngay thời điểm đổi limit. Gate bảo đảm không mất permits và drain dần sau khi limit mới có hiệu lực, **không** tạo một ranh giới cắt tuyệt đối tức thời khi limit giảm. Nếu hệ thống yêu cầu hard admission invariant tại mọi nano-giây, dùng lock/serialization cùng protocol; không được nhầm adaptive target với security quota.
+**Known boundary:** Because `limit.get()` and `inFlight.compareAndSet()` are not inside a single critical section, an `updateLimit` running **concurrently** with `tryAcquire` can allow one admission against the previous limit right at the boundary. The gate guarantees zero lost permits and drains down once the new limit takes effect—**not** a hard instantaneous nanosecond cutoff when shrinking. If strict nanosecond invariants are required, use locking/serialization under a matching protocol; never mistake an adaptive target for a security quota.
 
-### 9.3. Cách sử dụng permit an toàn
+### 9.3. Using Permits Safely
 
 ```java
 AdaptivePermitGate.Permit permit = gate.tryAcquire();
@@ -416,22 +416,22 @@ try (permit) {
 }
 ```
 
-`DownstreamCapacityUnavailableException` là exception ứng dụng tự định nghĩa, ví dụ subclass `RuntimeException`. `try-with-resources` trả permit khi HTTP call thành công, timeout hay ném exception.
+`DownstreamCapacityUnavailableException` is an application-defined exception, e.g., extending `RuntimeException`. `try-with-resources` returns the permit whether the HTTP call succeeds, times out, or throws.
 
-Đừng giữ permit tới tận cuối job, hoặc cấp permit trước khi gửi message mà **không có lease/timeout dọn orphaned slot**. Gate trong-memory ở worker chỉ quản lý tiến trình đang sống; nếu dùng distributed permits/lease, phải thêm TTL/fencing/recovery protocol.
+Never hold a permit until the end of the entire job, or grant a permit before sending a message **without lease/timeout cleanup for orphaned slots**. An in-memory worker gate only governs its live process; distributed permits/leases require TTLs, fencing, and a recovery protocol.
 
-## 10. Java 17: bộ điều khiển AIMD trên cửa sổ metrics
+## 10. Java 17: AIMD Controller Over Metrics Windows
 
-Ví dụ tách **policy** khỏi actuator, giúp unit test bằng các cửa sổ giả lập deterministic thay vì chờ HTTP thật. Framework quan sát metrics (Micrometer, custom recorder, broker consumer telemetry...) gọi `onWindow` theo chu kỳ, không nhúng polling khó kiểm thử vào từng `ItemProcessor`.
+Separating **policy** from the actuator allows deterministic unit testing with synthetic windows instead of waiting on real HTTP calls. Metrics infrastructure (Micrometer, custom recorders, broker consumer telemetry...) invokes `onWindow` periodically rather than embedding hard-to-test polling inside every `ItemProcessor`.
 
-### 10.1. Hợp đồng của một cửa sổ đo
+### 10.1. Measurement Window Contract
 
 ```java
 public record CapacityWindow(
     int completedAttempts,
     double p95LatencyMillis,
-    double overloadRate,   // tỷ lệ 429/503/timeout trong [0,1]
-    double utilization     // inFlight / currentLimit gần đúng [0,1+]
+    double overloadRate,   // 429/503/timeout ratio in [0,1]
+    double utilization     // approx inFlight / currentLimit [0,1+]
 ) {
     public CapacityWindow {
         if (completedAttempts < 0
@@ -447,11 +447,11 @@ public record CapacityWindow(
 }
 ```
 
-Một `CapacityWindow` phải được tạo từ **cùng ranh giới HTTP operation/downstream**. `overloadRate` gồm các lỗi biểu thị quá tải, không gộp validation 400/422 vào cùng nhóm để rồi giảm concurrency vô cớ.
+A `CapacityWindow` must come from **the exact HTTP operation/downstream boundary**. `overloadRate` includes overload-signaling errors, never mixing 400/422 validation errors into the same bucket and lowering concurrency needlessly.
 
-`p95LatencyMillis` nên đo các attempts hoàn tất theo cách nhất quán (thường latency của thành công + lỗi với phân loại rõ), và không bỏ qua timeouts chỉ vì chúng không trả HTTP response. Nếu bỏ mọi request đang treo khỏi mẫu mà vẫn tăng limit, controller có thể nhìn thấy duy nhất các request nhanh và bị **survivorship bias**.
+`p95LatencyMillis` should measure completed attempts consistently (typically successes + failures with clear classification), and must not omit timeouts just because they lacked an HTTP response. Dropping hung requests from the sample while raising limits creates **survivorship bias** where the controller sees only fast replies.
 
-### 10.2. Controller minh họa
+### 10.2. Illustrative Controller
 
 ```java
 public final class AimdCapacityController {
@@ -470,11 +470,11 @@ public final class AimdCapacityController {
         this.healthyP95Millis = baselineP95Millis;
     }
 
-    // Gọi một lần trên mỗi cửa sổ ổn định, bởi một controller owner.
+    // Called once per steady window by a single controller owner.
     public synchronized int onWindow(CapacityWindow w) {
         int current = gate.currentLimit();
 
-        // Lỗi bùng phát rõ: giảm ngay cả khi ít mẫu.
+        // Clear burst of errors: reduce even with fewer samples.
         boolean severeOverload = w.completedAttempts() >= 10
             && w.overloadRate() >= 0.20;
         boolean ordinaryOverload = w.completedAttempts() >= 30
@@ -496,7 +496,7 @@ public final class AimdCapacityController {
             return current;
         }
 
-        // Không tăng khi sample ít hoặc không có demand.
+        // Do not raise on small samples or lack of demand.
         boolean healthy = w.completedAttempts() >= 30
             && w.overloadRate() < 0.01
             && w.p95LatencyMillis() <= 1.3 * healthyP95Millis
@@ -512,40 +512,40 @@ public final class AimdCapacityController {
 }
 ```
 
-**Đây là ví dụ thuật toán giáo dục**, chưa phải controller production hoàn chỉnh:
+**This is an educational algorithm example**, not a complete production controller:
 
-- Nó dùng baseline **cố định được đo trước**. Production cần baseline lifecycle, smoothing và thích ứng khi mix requests thay đổi.
-- Nó chỉ có tín hiệu P95, overload rate và utilization; chưa trực tiếp dùng DB/queue saturation, useful throughput, global rate limit và fairness.
-- `minLimit`/`maxLimit` được gate cưỡng chế; controller chỉ đề xuất.
-- Khi không có request hoàn tất vì mọi request đang **treo**, cửa sổ rỗng khiến controller giữ nguyên. Production phải kết hợp **in-flight age, active timeout, no-progress watchdog và circuit breaker** để giảm/tạm dừng admission.
-- `onWindow` cần được gọi bởi **một owner** cho một gate. Hai scheduler owners cùng điều khiển một gate có thể gây oscillation.
-- Với nhiều JVM độc lập, mỗi JVM có một gate/controller riêng; **không suy ra global cluster budget**.
+- It uses a **pre-measured fixed** baseline. Production needs baseline lifecycle management, smoothing, and adaptation when request mixes shift.
+- It tracks only P95, overload rate, and utilization; it does not directly incorporate DB/queue saturation, useful throughput, global rate limits, or fairness.
+- `minLimit`/`maxLimit` are enforced by the gate; the controller only proposes targets.
+- When zero requests complete because all are **hung**, an empty window leaves the controller unchanged. Production must combine **in-flight age, active timeouts, no-progress watchdogs, and circuit breakers** to cut or pause admission.
+- `onWindow` must be driven by **a single owner** per gate. Two scheduler owners driving one gate cause oscillation.
+- Across multiple independent JVMs, each JVM owns a local gate/controller; **it does not enforce a global cluster budget**.
 
-### 10.3. Một bộ cấu hình khởi đầu có thể đo được
+### 10.3. Measurable Starting Configuration
 
 ```text
 Downstream operation: GET /risk/{id}
-baseline P95:            250 ms (đo lúc downstream khỏe)
+baseline P95:            250 ms (measured while downstream healthy)
 min local concurrency:    2
 initial concurrency:      4
 max local concurrency:   16
 control window:           5 s
 min samples/window:      30
 severe overload:         >= 20% failures/429/503 (>= 10 samples)
-ordinary overload:       >= 5% overload hoặc P95 > 2 x baseline
+ordinary overload:       >= 5% overload or P95 > 2 x baseline
 decrease factor:          0.7
-increase step:            +1 sau 2 healthy windows
+increase step:            +1 after 2 healthy windows
 cooldown:                  2 windows
-global service quota:     được quản lý riêng
+global service quota:     managed separately
 ```
 
-Các số chỉ là **ví dụ để test**. Với I/O kéo dài nhiều giây, một cửa sổ 5 giây có thể không đủ mẫu; với operation độ trễ 10 ms, cửa sổ 5 giây có thể quá dài để phản ứng. Cần thử dưới tải và outage thật của môi trường test.
+These numbers are **examples for testing**. For multi-second I/O, a 5-second window may gather too few samples; for 10 ms operations, 5 seconds may react too slowly. Test under real load and real outages in staging.
 
-## 11. Gắn gate vào HTTP client của Spring Batch worker
+## 11. Wiring the Gate into a Spring Batch Worker's HTTP Client
 
-Giả sử một worker step cần gọi API chấm điểm rủi ro cho mỗi hóa đơn. Ta có thể **đặt gate ngay trước HTTP call**, đo duration rồi trả permit ở `finally`. Điều này giới hạn số HTTP requests đang hoạt động, không cần giả định một thread luôn tương ứng một HTTP call trong mọi kiến trúc.
+Suppose a worker step must call a risk-scoring API per invoice. We can **place the gate right before the HTTP call**, measure duration, and return the permit in `finally`. This caps active HTTP requests without assuming one thread always maps 1:1 to one HTTP call in every architecture.
 
-### 11.1. DTO và exception về capacity
+### 11.1. DTOs and Capacity Exception
 
 ```java
 import java.math.BigDecimal;
@@ -563,9 +563,9 @@ class DownstreamCapacityUnavailableException
 }
 ```
 
-Exception `DownstreamCapacityUnavailableException` mang nghĩa **worker không nhận thêm HTTP work ngay bây giờ**. Nó không phải lỗi dữ liệu của invoice và **không nên được skip rồi coi như record đã xử lý**. Tầng caller phải có đường defer/retry với giới hạn hoặc fail step có kiểm soát.
+`DownstreamCapacityUnavailableException` means **the worker cannot accept more HTTP work right now**. It is not an invoice data error and **must not be skipped as if the record were processed**. Callers must have a bounded defer/retry path or fail the step cleanly.
 
-### 11.2. HTTP client có timeout
+### 11.2. HTTP Client with Timeouts
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -586,9 +586,9 @@ RestClient riskRestClient() {
 }
 ```
 
-Đây là ví dụ API giả định và yêu cầu **Spring Framework 6.1+** cho `RestClient`; nếu dự án Spring Batch 5.x đang dùng Spring Framework phiên bản sớm hơn, thay bằng `RestTemplate` hoặc HTTP client đang được hỗ trợ. Production thường cần connection pool, TLS, tracing, tổng deadline và phân loại status 429/503; `connectTimeout` và `readTimeout` **chưa phải end-to-end deadline**.
+This is an illustrative API example requiring **Spring Framework 6.1+** for `RestClient`; if your Spring Batch 5.x project uses an earlier Spring Framework version, substitute `RestTemplate` or your supported HTTP client. Production usually needs connection pooling, TLS, tracing, overall deadlines, and 429/503 status classification; `connectTimeout` and `readTimeout` alone **are not an end-to-end deadline**.
 
-### 11.3. Processor dùng try-with-resources
+### 11.3. Processor Using try-with-resources
 
 ```java
 import org.springframework.batch.item.ItemProcessor;
@@ -637,11 +637,11 @@ interface CapacityRecorder {
 }
 ```
 
-**Điểm tích hợp:** `CapacityRecorder` là interface ứng dụng cần có implementation thread-safe. `snapshotAndReset()` phải tạo **window nhất quán** (không làm mất mẫu khi đang chuyển cửa sổ), bao gồm HTTP status/timeout classification thay vì chỉ boolean success; `recordAttempt` trong ví dụ này chỉ minh họa đo duration và success, chưa đủ để tính chính xác `overloadRate` khi một error là 400 hay 503.
+**Integration point:** `CapacityRecorder` is an application interface needing a thread-safe implementation. `snapshotAndReset()` must produce a **consistent window** (dropping zero samples across window flips) and include HTTP status/timeout classification rather than a bare success boolean; `recordAttempt` here only illustrates duration and success tracking and is not enough on its own to separate 400s from 503s in `overloadRate`.
 
-Việc không đo những request **đang treo** cũng gây sai lệch: controller phải kết hợp in-flight age/per-attempt timeout và no-progress watchdog. **Không gọi `updateLimit` từ mỗi processor invocation**; một scheduler/controller riêng tiêu thụ metrics theo cửa sổ.
+Failing to account for **hung** requests also skews data: combine the controller with in-flight age / per-attempt timeouts and a no-progress watchdog. **Never call `updateLimit` on every processor invocation**; let a dedicated scheduler/controller consume windowed metrics.
 
-### 11.4. Khởi tạo gate và controller dùng chung trong một JVM
+### 11.4. Initializing Shared Gate and Controller Within One JVM
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -656,13 +656,13 @@ AdaptivePermitGate riskGate() {
 AimdCapacityController riskCapacityController(
         AdaptivePermitGate riskGate) {
     return new AimdCapacityController(
-        riskGate, 250.0); // baseline P95 milliseconds, minh họa
+        riskGate, 250.0); // illustrative baseline P95 milliseconds
 }
 ```
 
-Các `@Bean` thuộc một `@Configuration` cùng với worker trong ứng dụng. `CapacityRecorder` cần implementation được đăng ký riêng, ví dụ một recorder thread-safe tiêu thụ HTTP metrics/Micrometer và tính histogram theo cửa sổ. **Không thể chạy nguyên ví dụ nếu thiếu implementation này**; cũng phải bật scheduling nếu dùng tick bên dưới. Giá trị baseline 250 ms phải đến từ phép đo thật, không mặc định mọi API có cùng latency.
+These `@Bean` methods belong in a worker `@Configuration` class. `CapacityRecorder` needs a registered implementation, such as a thread-safe recorder reading HTTP metrics/Micrometer and computing windowed histograms. **This example cannot run without that implementation**; scheduling must also be enabled for the periodic tick below. The 250 ms baseline must come from real measurements, never assuming every API shares the same latency.
 
-### 11.5. Tick điều khiển định kỳ
+### 11.5. Periodic Control Tick
 
 ```java
 import org.springframework.scheduling.annotation.Scheduled;
@@ -688,9 +688,9 @@ final class CapacityControllerTick {
 }
 ```
 
-`@Scheduled` cần bật scheduling trong application context. `fixedDelay=5000` có nghĩa chạy lại sau khi lần trước hoàn tất và chờ delay, không cam kết ranh giới cửa sổ đúng 5 giây tuyệt đối. Nếu tick chậm hoặc metrics không đến, phải có watchdog/fallback. Chỉ một `CapacityControllerTick` nên điều khiển một gate trong một JVM; với nhiều instances, đây vẫn là **local controller**.
+`@Scheduled` requires scheduling enabled in the application context. `fixedDelay=5000` runs again after the prior invocation finishes plus the delay, rather than guaranteeing exact 5-second wall-clock windows. If ticks lag or metrics stop arriving, add a watchdog/fallback. Only one `CapacityControllerTick` should govern a given gate per JVM; across multiple instances, this remains a **local controller**.
 
-### 11.6. Spring Batch 5.x chunk step
+### 11.6. Spring Batch 5.x Chunk Step
 
 ```java
 import org.springframework.batch.core.Step;
@@ -732,24 +732,24 @@ Step riskWorkerStep(
 }
 ```
 
-**Đây là cấu hình để minh họa cách nối gate vào một worker, không phải cấu hình production tối ưu dưới bão request.** Một item bị từ chối permit rồi retry ngay bên trong chunk step vẫn giữ slot worker và có thể giữ transaction mở khi backoff, nhất là nếu reader đã lấy connection. Nếu nhiều items tranh gate, chúng có thể đồng loạt hết `retryLimit` và làm job thất bại dù dữ liệu hợp lệ.
+**This configuration illustrates wiring a gate into a worker, not an optimal production setup under a request storm.** An item denied a permit and retried immediately inside a chunk step still holds the worker slot and can hold the transaction open during backoff, especially if the reader already checked out a connection. When many items contend for the gate, they can exhaust `retryLimit` together and fail the job despite valid data.
 
-Với hệ thống tải lớn, **nên ưu tiên admission control trước khi task/chunk được dispatch**, hoặc durable defer/rescheduling, thay vì để mọi worker thread đợi permit trong transaction. Nếu thiết kế buộc retry trong processor, giữ bounded backoff, deadline, no-loop policy, đo transaction duration và không `skip` capacity exception.
+At high load, **prefer admission control before tasks/chunks are dispatched**, or durable deferral/rescheduling, instead of having worker threads wait for permits inside transactions. If design forces retries inside the processor, use bounded backoff, deadlines, anti-loop guards, measure transaction duration, and never `skip` capacity exceptions.
 
-**Một số ngữ nghĩa chính xác:**
+**Exact semantics to keep in mind:**
 
-- `retryLimit(3)` theo policy thông thường tương ứng tối đa **ba attempts**, bao gồm lần đầu, cho thao tác retry phù hợp.
-- `ExponentialRandomBackOffPolicy` có thành phần random multiplier, **không tự là full-jitter** hay tự tôn trọng `Retry-After`.
-- `ResourceAccessException` có thể bao gồm nhiều lỗi truyền tải; cần phân loại theo operation/idempotency và timeout outcome.
-- Không dùng `.retry(Exception.class)` hoặc `.skip(Exception.class)` trên production khi chưa chứng minh taxonomy.
-- `@StepScope` hỗ trợ state riêng theo `StepExecution`, **không** tạo scope riêng cho mỗi chunk thread.
-- Nếu `RestClient` có interceptor retry ẩn, một lần thử Spring Batch có thể phát nhiều HTTP requests; cần budget xuyên tầng.
+- `retryLimit(3)` under standard policy allows up to **three attempts** including the initial attempt for retryable operations.
+- `ExponentialRandomBackOffPolicy` applies a random multiplier—**it is not full jitter** and does not automatically honor `Retry-After`.
+- `ResourceAccessException` covers diverse transport errors; classify by operation/idempotency and timeout outcome.
+- Never use `.retry(Exception.class)` or `.skip(Exception.class)` in production without a proven exception taxonomy.
+- `@StepScope` isolates state per `StepExecution`; it **does not** create separate scope per chunk thread.
+- If `RestClient` has hidden retry interceptors, a single Spring Batch attempt can issue multiple HTTP calls; budget across layers.
 
-## 12. Local partitioning: điều chỉnh thực tế mà không phá checkpoint
+## 12. Local Partitioning: Dynamic Tuning Without Breaking Checkpoints
 
-Một `PartitionStep` tạo worker executions từ `Partitioner`. Manager/`PartitionHandler` chịu trách nhiệm dispatch, còn `StepExecution` và `ExecutionContext` giữ trạng thái restart.
+A `PartitionStep` spawns worker executions from a `Partitioner`. The manager/`PartitionHandler` handles dispatch, while `StepExecution` and `ExecutionContext` store restart state.
 
-### 12.1. Executor tạo hard ceiling, không phải adaptive target
+### 12.1. Executors Enforce Hard Ceilings, Not Adaptive Targets
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -768,11 +768,11 @@ TaskExecutor partitionWorkerExecutor() {
 }
 ```
 
-Executor này giới hạn số worker tasks đồng thời trong **JVM hiện tại**. Một adaptive permit gate cho HTTP có thể bắt đầu `4`, tăng đến `8` hoặc giảm xuống `2` trong khi executor vẫn có hard max `8`.
+This executor caps concurrent worker tasks inside the **current JVM**. An adaptive HTTP permit gate can start at `4`, climb to `8`, or shrink to `2` while the executor enforces a hard max of `8`.
 
-**Quan trọng:** Đổi `gridSize` ngay giữa một `JobInstance` **không** phải thao tác hợp lệ để tăng/giảm concurrency một cách tự do. `gridSize` là hint cho `Partitioner`/handler; nếu partitioner tạo kế hoạch mới khi restart, mapping/cursor/checkpoint cũ có thể không còn tương thích. Hãy giữ manifest partition plan bất biến và điều chỉnh **worker admission/executor/HTTP permits** thay vì thay đổi logical partition identity.
+**Important:** Changing `gridSize` mid-`JobInstance` is **not** a valid way to scale concurrency up and down freely. `gridSize` is a hint to the `Partitioner`/handler; if the partitioner builds a new plan on restart, old mappings/cursors/checkpoints can break. Keep the partition manifest plan immutable and adjust **worker admission/executor/HTTP permits** rather than mutating logical partition identities.
 
-### 12.2. Hai cấp điều khiển nên phối hợp
+### 12.2. Two Control Layers Should Coordinate
 
 ```text
 JobInstance: immutable partition plan P0..P31
@@ -786,103 +786,103 @@ JobInstance: immutable partition plan P0..P31
     +-- DB writer pool: bounded & monitored
 ```
 
-Một partition worker có thể **đang hoạt động** nhưng không có HTTP permit. Nếu worker chỉ chờ trong transaction, thay đổi limiter không đem lại backpressure tốt. Một manager-side admission controller có thể chỉ khởi chạy thêm partitions khi capacity có sẵn; tuy nhiên cần dùng **PartitionHandler/dispatch integration phù hợp phiên bản** và giữ `JobRepository` nhất quán, không tự sửa trạng thái worker bằng SQL.
+A partition worker can be **active** without holding an HTTP permit. If workers merely wait inside transactions, changing the limiter won't deliver clean backpressure. A manager-side admission controller can launch additional partitions only when capacity is available; use a **version-compatible `PartitionHandler`/dispatch integration** and keep `JobRepository` consistent instead of editing worker state via SQL.
 
-### 12.3. Dynamic thread pool size có đủ không?
+### 12.3. Is Dynamic Thread Pool Sizing Enough?
 
-Một số `ThreadPoolTaskExecutor` APIs cho phép thay đổi pool sizing khi runtime. Nhưng:
+Some `ThreadPoolTaskExecutor` APIs allow runtime resizing. However:
 
-- Pool thay đổi không hủy tasks/HTTP calls đã chạy.
-- Queue đã chứa tasks từ trước có thể làm thay đổi **effective concurrency** khác kỳ vọng.
-- Thread pool là **một tầng**, không biết tự động RPS/timeout/DB lock.
-- Trong `TaskExecutorPartitionHandler`, số partitions đã được submit và lịch chạy có thể ảnh hưởng việc thay đổi.
-- Nếu `corePoolSize` và `maxPoolSize` được cập nhật không đúng thứ tự, có thể vi phạm ràng buộc pool.
+- Resizing the pool does not cancel already-running tasks or HTTP calls.
+- Already-queued tasks can shift **effective concurrency** away from expectations.
+- A thread pool is **one layer**; it knows nothing about RPS, timeouts, or DB locks.
+- In `TaskExecutorPartitionHandler`, already-submitted partitions and scheduling order affect resize behavior.
+- Updating `corePoolSize` and `maxPoolSize` out of order can violate pool constraints.
 
-Vì vậy đừng quảng cáo một lệnh `executor.setCorePoolSize(4)` là giải pháp adaptive concurrency hoàn chỉnh. Chọn **một điểm điều khiển chính** và test điều kiện thật của handler/executor.
+Do not advertise `executor.setCorePoolSize(4)` as a complete adaptive concurrency solution. Choose **one primary control boundary** and test real handler/executor behavior.
 
-## 13. Multi-threaded step: giới hạn concurrency không sửa được thread safety
+## 13. Multi-Threaded Step: Bounding Concurrency Does Not Fix Thread Safety
 
-Trong multi-threaded chunk step, nhiều threads chạy chunks của **cùng `StepExecution`**. Một adaptive limit giảm concurrent calls nhưng **không tự làm reader, writer và checkpoint thread-safe**.
+In a multi-threaded chunk step, multiple threads execute chunks of **the same `StepExecution`**. An adaptive limit lowers concurrent calls, yet **does not make readers, writers, or checkpoints thread-safe**.
 
-Ví dụ:
+Example:
 
 ```text
 Thread A: reader.next() -> item 101
 Thread B: reader.next() -> item 102
-Thread B: writer.commit(item 102) trước thread A
+Thread B: writer.commit(item 102) before thread A
 Thread A: timeout, retry, rollback
 ```
 
-Nếu reader có mutable cursor và `ExecutionContext` checkpoint theo vị trí chưa được đồng bộ đúng, restart có thể đọc lại/bỏ sót dữ liệu. `SynchronizedItemStreamReader` hoặc khóa quanh `read()` có thể serial hóa một phần read nhưng **không tự khôi phục ordering và checkpoint** khi chunk commit ngoài thứ tự.
+If the reader holds a mutable cursor and `ExecutionContext` checkpoints position without proper synchronization, restarts can duplicate or skip data. `SynchronizedItemStreamReader` or locking `read()` serializes reads partially, yet **cannot restore ordering and checkpoints** when chunks commit out of order.
 
-Khi cần mở rộng có checkpoint mạnh, thường dễ kiểm soát hơn nếu **partitioning với một reader/StepExecution riêng mỗi partition**, và adaptive gate giới hạn HTTP/DB concurrency ở ranh giới thích hợp.
+When scaling needs strong checkpoints, it is usually easier to govern with **partitioning using one dedicated reader/`StepExecution` per partition**, and an adaptive gate capping HTTP/DB concurrency at the right boundary.
 
-### 13.1. Kịch bản giảm limit ngay giữa chunk
+### 13.1. Scenario: Shrinking the Limit Mid-Chunk
 
-Gate của ví dụ không hủy request đã chạy. Khi controller giảm limit:
+The example gate never aborts active requests. When the controller lowers the limit:
 
-- Worker requests đã nhận permit hoàn tất/timeout tự nhiên.
-- Request mới bị từ chối hoặc được defer theo policy.
-- Business transaction vẫn commit hoặc rollback theo framework, không bị force-complete vì limit giảm.
-- `JobRepository` tiếp tục ghi checkpoint của các chunk commit hợp lệ.
+- Worker requests holding permits finish or time out naturally.
+- New requests are rejected or deferred per policy.
+- Business transactions still commit or roll back per framework rules rather than being force-completed because the limit dropped.
+- `JobRepository` continues recording checkpoints for validly committed chunks.
 
-Không gọi `Thread.interrupt` vào một transaction đang ghi DB chỉ vì adaptive limit giảm, trừ khi ứng dụng và driver có **contract cancellation/recovery** được kiểm chứng. Hủy không đúng có thể để lại outcome không rõ, tạo duplicate khi retry.
+Never call `Thread.interrupt` on a transaction writing to the DB solely because the adaptive limit shrank, unless your application and driver have a verified **cancellation/recovery contract**. Improper cancellation can leave uncertain outcomes that duplicate on retry.
 
-## 14. Remote partitioning: adaptive admission cho nhiều JVM
+## 14. Remote Partitioning: Adaptive Admission Across Multiple JVMs
 
-Trong remote partitioning, manager giao `StepExecutionRequest` tới workers. Nếu có 10 JVM x 8 threads, tổng worker slots danh nghĩa có thể là 80. Nếu mỗi worker độc lập tăng local permits, toàn cluster có thể gây bão downstream.
+In remote partitioning, the manager dispatches `StepExecutionRequest`s to workers. With 10 JVMs × 8 threads, nominal worker slots reach 80. If each worker raises local permits independently, the cluster as a whole can flood downstream.
 
-### 14.1. Phân biệt ba tầng admission
+### 14.1. Distinguish Three Admission Layers
 
-| Tầng | Điều khiển | Cần cảnh giác |
+| Layer | What Is Controlled | Watch Out For |
 | --- | --- | --- |
-| Manager dispatch | Active partitions / requests chưa được nhận | Không dùng timeout để kết luận worker cũ đã chết |
-| Worker process | Số partition/chunk slots/JVM | Không phá `StepExecution` lifecycle khi co giãn |
-| Downstream client | HTTP/DB in-flight + RPS | Local limit không phải cluster quota |
+| Manager dispatch | Active partitions / unacknowledged requests | Never conclude an old worker died solely from a timeout |
+| Worker process | Partition/chunk slots per JVM | Never break `StepExecution` lifecycle while scaling |
+| Downstream client | HTTP/DB in-flight + RPS | Local limits are not cluster quotas |
 
-### 14.2. Phát lại request không được nhân đôi business effect
+### 14.2. Replaying Requests Must Not Duplicate Business Effects
 
-Worker A commit một số chunks rồi crash trước khi gửi reply. Manager hoặc broker có thể quan sát timeout/redelivery. Worker B nếu chạy lại cùng logical partition có thể xử lý những item đã commit trước đó.
+Worker A commits several chunks, then crashes before replying. The manager or broker sees a timeout/redelivery. Worker B rerunning the same logical partition can encounter items already committed earlier.
 
-**Adaptive concurrency không tự bảo đảm idempotency.** Khi quản lý failover, cần:
+**Adaptive concurrency does not guarantee idempotency.** When handling failover, enforce:
 
-- Logical `partitionKey` ổn định theo dataset/version/range.
-- `StepExecution`/`JobInstance` lifecycle và checkpoint hợp lệ.
-- Business item effect key không phụ thuộc message delivery ID hoặc `StepExecutionId`.
-- Claim/lease/fencing nếu có nguy cơ hai owners đồng thời ghi.
-- Không đánh dấu DONE chỉ vì request được gửi hoặc reply timeout.
+- Stable logical `partitionKey` tied to dataset/version/range.
+- Valid `StepExecution`/`JobInstance` lifecycle and checkpoints.
+- Business item effect keys independent of message delivery IDs or `StepExecutionId`.
+- Claims/leases/fencing if two owners might write concurrently.
+- Never mark DONE merely because a request was sent or a reply timed out.
 
-Nếu worker cũ mất heartbeat nhưng vẫn có kết nối database đích, **không auto-reassign** chỉ dựa trên hết lease nếu sink không có fencing hoặc workflow xác minh đã dừng.
+If an old worker stops heartbeating while still holding a connection to the target DB, **never auto-reassign** based on lease expiry alone unless the sink supports fencing or a workflow confirms it stopped.
 
-### 14.3. Local AIMD trên mỗi worker và global budget
+### 14.3. Per-Worker Local AIMD vs. Global Budgets
 
-Giả sử 10 workers, mỗi worker local controller chọn 8 permits. Tổng tối đa có thể thành 80 in-flight requests. Nếu downstream chỉ chịu 30, mọi worker có thể đồng loạt thấy latency tăng, giảm, rồi lại tăng đồng pha.
+Suppose 10 workers each have a local controller picking 8 permits. Combined concurrency can hit 80 in-flight requests. If downstream only tolerates 30, all workers may see rising latency together, cut together, and ramp up together in lockstep.
 
-Hai lựa chọn:
+Two options:
 
-1. **Global coordinator** cấp budget tổng 30 permits, worker chỉ nhận quota con; coordinator tính toán từ health toàn cluster.
-2. **Local limiter + global hard safety cap**: mỗi worker tự AIMD nhưng tất cả phải xin permit từ limiter chia sẻ trước khi gọi downstream.
+1. **Global coordinator** allocates a 30-permit global budget and hands sub-quotas to workers based on cluster-wide health.
+2. **Local limiters + global hard safety cap**: each worker runs local AIMD while still acquiring permits from a shared limiter before calling downstream.
 
-Không nên chạy nhiều controller độc lập cùng cập nhật một global `maxConcurrent` mà không có leader election/CAS/version; chúng có thể ghi đè quyết định nhau.
+Never let multiple independent controllers update a shared global `maxConcurrent` without leader election/CAS/versioning; they will overwrite each other's decisions.
 
-## 15. Remote chunking: outstanding chunks là một loại concurrency khác
+## 15. Remote Chunking: Outstanding Chunks Are Another Form of Concurrency
 
-Trong remote chunking, manager thường giữ reader và gửi `ChunkRequest` tới workers, rồi chờ `ChunkResponse`. Không mặc định có một `StepExecution` riêng cho mỗi chunk; correlation/sequence được quản lý bởi giao thức remote chunking của Spring Batch Integration.
+In remote chunking, the manager holds the reader, dispatches `ChunkRequest`s to workers, and awaits `ChunkResponse`s. There is not a separate `StepExecution` per chunk by default; correlation/sequencing is managed by Spring Batch Integration's remote chunking protocol.
 
-### 15.1. Các đơn vị có thể bị tích tụ
+### 15.1. Queues Can Accumulate at Every Layer
 
 ```text
 Manager input reader
-    -> 100 chunks đã publish
-        -> 30 chunks được consumer nhận
-            -> 12 chunks đang process
-                -> 6 HTTP calls đang in-flight
-                    -> 4 JDBC writes đang dùng connection
+    -> 100 chunks published
+        -> 30 chunks received by consumers
+            -> 12 chunks actively processing
+                -> 6 HTTP calls in-flight
+                    -> 4 JDBC writes holding connections
 ```
 
-Mỗi con số đại diện **một phạm vi khác nhau**. Giới hạn HTTP in-flight bằng 6 có thể bảo vệ API, nhưng nếu manager vẫn publish vô hạn `ChunkRequest`, broker queue sẽ tiếp tục lớn. Nếu muốn backpressure end-to-end, phải hạn chế **outstanding requests** từ manager hoặc điều tiết tốc độ đọc/phát chunk.
+Each number represents **a different scope**. Capping HTTP in-flight at 6 protects the API, yet if the manager keeps publishing `ChunkRequest`s without bound, the broker queue keeps growing. For end-to-end backpressure, bound **outstanding requests** from the manager or throttle chunk reading/emission.
 
-### 15.2. Nguy cơ của response chậm
+### 15.2. Danger of Slow Responses
 
 ```mermaid
 sequenceDiagram
@@ -892,48 +892,48 @@ sequenceDiagram
     participant API as HTTP API
     M->>Q: ChunkRequest 71
     Q->>W: Deliver chunk 71
-    W->>API: Gọi API, đang đợi permit/chậm
+    W->>API: Call API, waiting on permit / slow
     Note over M: Reply timeout
-    M->>Q: Có thể redeliver/retry chunk 71
+    M->>Q: May redeliver/retry chunk 71
     Q->>W: Duplicate chunk 71
-    W->>API: Có thể thêm requests cho cùng items
-    Note over API: Bão requests nếu thiếu budget/idempotency
+    W->>API: May issue extra calls for same items
+    Note over API: Request storm without budget/idempotency
 ```
 
-Timeout/reply redelivery thực tế phụ thuộc broker và handler của phiên bản đang dùng; sơ đồ chỉ minh họa cửa sổ lỗi. **Timeout không chứng minh worker chưa commit hoặc đã chết**.
+Actual timeout/reply redelivery depends on your broker and handler version; the diagram illustrates the failure window. **A timeout does not prove the worker failed to commit or died.**
 
-### 15.3. Các giới hạn cần đồng bộ
+### 15.3. Limits That Must Stay Aligned
 
-| Control | Đơn vị | Tác dụng |
+| Control | Unit | Effect |
 | --- | --- | --- |
-| Manager outstanding cap | Chunk requests đã gửi nhưng chưa resolved | Ngăn backlog vô hạn |
-| Broker consumer prefetch | Messages đang được giao chưa ACK | Giảm chênh lệch giữa consumer và queue |
-| Worker active chunk cap | Chunk handlers đồng thời | Tránh quá nhiều chunk transactions |
-| HTTP adaptive permit gate | HTTP requests đang in-flight | Bảo vệ API riêng |
-| JDBC pool/write cap | Database operations | Bảo vệ DB riêng |
-| Retry/backoff budget | Logical item/chunk/request | Ngăn khuếch đại retry |
-| Circuit breaker | Khả năng gọi downstream | Tránh tiếp tục gọi khi outage |
+| Manager outstanding cap | Sent-but-unresolved chunk requests | Prevents unbounded backlog |
+| Broker consumer prefetch | Delivered-but-unACKed messages | Reduces gap between consumers and queue |
+| Worker active chunk cap | Concurrent chunk handlers | Prevents excessive concurrent chunk transactions |
+| HTTP adaptive permit gate | In-flight HTTP requests | Protects the API specifically |
+| JDBC pool/write cap | Database operations | Protects the DB specifically |
+| Retry/backoff budget | Logical item/chunk/request | Prevents retry amplification |
+| Circuit breaker | Downstream call permission | Stops hammering an outage |
 
-**Không dùng mỗi `gridSize` như một cấu hình điều tiết remote chunking**. `gridSize` thuộc mô hình partitioning; remote chunking có writer/middleware/correlation và outstanding message semantics riêng.
+**Never use `gridSize` alone as a remote-chunking throttle knob.** `gridSize` belongs to partitioning; remote chunking has its own writer/middleware/correlation and outstanding message semantics.
 
-### 15.4. Khi controller giảm limit từ 16 xuống 4
+### 15.4. When the Controller Drops the Limit from 16 to 4
 
-Worker đang xử lý 16 HTTP requests cần được phép hoàn thành/timeout; manager **không nên tiếp tục phát chunk mới** làm tăng broker backlog. Có thể tạm dừng dispatch theo capacity tín hiệu trả về, nhưng cần tránh hai lỗi:
+Workers processing 16 HTTP requests must be allowed to finish or time out; the manager **must stop emitting new chunks** that bloat broker backlog. You can pause dispatch based on returned capacity signals while avoiding two bugs:
 
-1. **Deadlock vận hành:** manager giữ DB transaction/cursor lock trong lúc chờ slot vô hạn.
-2. **ACK sai thời điểm:** worker ACK chunk trước khi business result bền vững rồi crash, làm mất dữ liệu dù adaptive limiter hoạt động đúng.
+1. **Operational deadlock:** manager holds a DB transaction/cursor lock while waiting indefinitely for a slot.
+2. **Premature ACK:** worker ACKs a chunk before business results are durable and then crashes, losing data even though the adaptive limiter worked properly.
 
-Backpressure phải phối hợp với transaction/ACK checkpoint contract; nó không phải một thay thế cho exactly-once business effect design.
+Backpressure must align with transaction/ACK checkpoint contracts; it does not replace designing for exactly-once business effects.
 
-## 16. Điều tiết toàn cluster: permits chia sẻ và phân bổ động
+## 16. Cluster-Wide Throttling: Shared Permits and Dynamic Allocation
 
-Một local `AtomicInteger` gate chỉ chính xác trong phạm vi một JVM. Khi cluster gồm nhiều pods, một global concurrency budget cần protocol riêng.
+A local `AtomicInteger` gate is only accurate within one JVM. Across a multi-pod cluster, a global concurrency budget requires its own protocol.
 
-### 16.1. Mô hình coordinator cấp quota
+### 16.1. Quota-Allocating Coordinator Model
 
 ```mermaid
 flowchart TD
-    MET["Metrics tổng hợp: HTTP, DB,<br/>queue, useful throughput"] --> CTRL["Một controller owner<br/>tính globalTarget"]
+    MET["Aggregated metrics: HTTP, DB,<br/>queues, useful throughput"] --> CTRL["Single controller owner<br/>computes globalTarget"]
     CTRL --> REG[("Quota registry / lease store")]
     REG --> WA["Worker A: quota 5"]
     REG --> WB["Worker B: quota 4"]
@@ -943,20 +943,20 @@ flowchart TD
     WC --> API
 ```
 
-Nếu global target là 12, có thể phân bổ 5/4/3 theo nhu cầu. Tuy nhiên các vấn đề phải giải quyết:
+With a global target of 12, quotas might split 5/4/3 by demand. Yet you must solve:
 
-- Worker A chết: quota 5 có được thu hồi **ngay** không? Nếu cấp bằng leases, cần TTL và protocol xác minh slot orphaned.
-- Worker mới đến: không lấy quota vượt global cap chỉ vì chưa nhận config cập nhật.
-- Network partition: worker dùng cache quota cũ có thể chạy tiếp, gây **double spending**.
-- Coordinator mất: fail-open/fail-closed theo mức nguy hiểm của downstream.
-- Controller leader failover: tránh hai leaders cùng tăng quota.
-- Đồng hồ/lease expiry: ưu tiên database/provider clock và monotonic generation/epoch.
+- Worker A dies: is its quota of 5 reclaimed **immediately**? Lease-based quotas need TTLs and orphan reclamation protocols.
+- New worker joins: must not exceed the global cap just because it hasn't fetched updated config.
+- Network partition: a worker using cached stale quotas may keep running, causing **double spending**.
+- Coordinator outage: fail-open vs. fail-closed depending on downstream risk.
+- Controller leader failover: prevent two leaders from bumping quotas concurrently.
+- Clock/lease expiry: prefer database/provider clocks and monotonic generations/epochs.
 
-Nếu downstream có side effect nghiêm trọng, một shared slot lease còn cần **fencing tại sink** hoặc business idempotency tùy threat model. Giới hạn concurrency chủ yếu bảo vệ tải, **không phải khóa giao dịch**.
+If downstream has critical side effects, shared slot leases also require **fencing at the sink** or business idempotency depending on the threat model. Concurrency limits mainly guard load—**they are not transaction locks**.
 
-### 16.2. Distributed counter đơn giản chưa đủ
+### 16.2. A Naive Distributed Counter Is Not Enough
 
-Một thiết kế kiểu:
+A pattern like:
 
 ```text
 GET activeCount
@@ -966,38 +966,38 @@ if activeCount < limit:
 SET activeCount = activeCount - 1
 ```
 
-là **race-prone** nếu `GET`/`SET` không nguyên tử. Thêm nữa, khi worker crash trước decrement, activeCount có thể bị “kẹt”, làm giảm throughput vĩnh viễn.
+is **race-prone** if `GET`/`SET` are not atomic. Worse, if a worker crashes before decrementing, `activeCount` stays stuck, permanently shrinking throughput.
 
-Một implementation thật cần:
+A real implementation requires:
 
-- Atomic acquire/release hoặc leases bằng primitives có giao thức đúng (CAS, transaction, script nguyên tử, gateway).
-- TTL, token identity, retry/idempotent release và chống release nhầm permit của owner khác.
-- Metric orphan permits, renew failures và recovered permits.
-- Bound số permits và chiến lược degrade khi coordinator unavailable.
-- Kiểm thử concurrency và network partitions bằng nhiều JVM, không chỉ unit test.
+- Atomic acquire/release or leases via proper primitives (CAS, transactions, atomic scripts, gateways).
+- TTLs, token identities, idempotent retries/releases, and guards against releasing another owner's permit.
+- Metrics for orphan permits, renewal failures, and recovered permits.
+- Permit bounds and a degradation policy when the coordinator is unavailable.
+- Multi-JVM concurrency and network-partition tests, not just unit tests.
 
-### 16.3. Global concurrency limit khác quota RPS
+### 16.3. Global Concurrency Limit Differs from RPS Quota
 
-Giả sử downstream có **hard limit 100 RPS** và controller chọn **max 40 concurrent calls**. Khi API trả nhanh 50 ms:
+Suppose downstream enforces a **hard 100 RPS limit** and the controller sets **max 40 concurrent calls**. When the API responds fast at 50 ms:
 
 \[
-\text{RPS tiềm năng}\approx \frac{40}{0.05}=800.
+\text{Potential RPS}\approx \frac{40}{0.05}=800.
 \]
 
-Đây là ước lượng steady-state rất đơn giản, chưa tính overhead/burst. Nó chứng minh **concurrency limit 40 không bảo đảm 100 RPS**. Cần phối hợp global rate limiter/token bucket **nếu service contract giới hạn tốc độ**.
+This is a very simple steady-state estimate ignoring overhead/bursts. It proves **a concurrency limit of 40 does not enforce 100 RPS**. Pair it with a global rate limiter/token bucket **if the service contract caps request rate**.
 
-Ở chiều ngược lại, rate limit 100 RPS mà response mất 10 giây có thể tích lũy tới khoảng 1.000 requests đang in-flight nếu không có concurrency cap. Bởi vậy **rate và concurrency thường cần hai guard độc lập**.
+Conversely, a 100 RPS rate limit when responses take 10 seconds can pile up roughly 1,000 in-flight requests without a concurrency cap. Hence **rate and concurrency usually need two independent guards**.
 
-## 17. Fairness, priority và bảo vệ tenant quan trọng
+## 17. Fairness, Priority, and Protecting Critical Tenants
 
-Adaptive concurrency đo “cluster khỏe” có thể gây **starvation**: một tenant gửi lượng job rất lớn chiếm hết permits, tenant khác không có slot.
+Adaptive concurrency measuring "cluster health" can cause **starvation**: one tenant sending a massive job can monopolize permits while another tenant gets zero slots.
 
-### 17.1. Hai kiểu fairness
+### 17.1. Two Types of Fairness
 
-- **Fairness theo tenant/job:** cấp quota tối thiểu hoặc weighted fair sharing, giới hạn một batch job không chiếm hết API.
-- **Fairness theo request type:** tách GET nhẹ khỏi POST nặng, hoặc theo endpoint có service time/budget khác nhau.
+- **Per-tenant/per-job fairness:** grant minimum reserved quotas or weighted fair sharing so one batch job cannot starve the API.
+- **Per-request-type fairness:** separate lightweight GETs from heavy POSTs, or isolate endpoints with different service times and budgets.
 
-Một global controller có thể phân bổ:
+A global controller might allocate:
 
 ```text
 Global adaptive limit: 20 concurrent HTTP calls
@@ -1007,40 +1007,40 @@ Tier standard   : reserved min 2, weighted max 8
 Batch backfill  : opportunistic remainder, cap 6
 ```
 
-Đây là chính sách minh họa. Nếu reserved slots không được dùng, có thể cho borrow theo protocol, nhưng phải thu hồi mềm để batch không ảnh hưởng latency của critical traffic khi nhu cầu tăng.
+This is an illustrative policy. Unused reserved slots may be borrowed per protocol, but must be gently reclaimable so backfill never degrades critical traffic latency when demand rises.
 
-### 17.2. Head-of-line blocking
+### 17.2. Head-of-Line Blocking
 
-Giả sử một queue trộn 100.000 chunks I/O 30 giây với 10 yêu cầu latency-sensitive 100 ms. Nếu FIFO và mọi permit bị batch tasks chiếm lâu, các yêu cầu ngắn có thể đợi rất lâu dù nhu cầu tài nguyên nhỏ.
+Suppose one queue mixes 100,000 30-second I/O chunks with 10 latency-sensitive 100 ms requests. Under FIFO when batch tasks hold all permits for long periods, short requests wait indefinitely despite tiny resource needs.
 
-Các cách xử lý:
+Mitigations:
 
-1. Separate queues/worker pools hoặc bulkheads theo workload class.
-2. Priority scheduling với giới hạn chống starvation.
-3. Bounded queue + admission policy có audit.
-4. Phân tách adaptive controllers theo endpoint/resource thay vì một limiter cho mọi thứ.
-5. Giữ job restart/idempotency: nếu defer một partition, không tự ý tạo JobInstance mới hoặc mất checkpoint.
+1. Separate queues/worker pools or bulkheads per workload class.
+2. Priority scheduling with anti-starvation bounds.
+3. Bounded queues + audited admission policies.
+4. Separate adaptive controllers per endpoint/resource instead of one global limiter for everything.
+5. Preserve job restart/idempotency: if a partition is deferred, never invent a new `JobInstance` or drop checkpoints.
 
-## 18. Retry, circuit breaker và adaptive concurrency
+## 18. Retries, Circuit Breakers, and Adaptive Concurrency
 
-### 18.1. Ba cơ chế giải quyết ba vấn đề
+### 18.1. Three Mechanisms Solving Three Problems
 
-| Cơ chế | Câu hỏi nó trả lời | Không thay thế |
+| Mechanism | Question It Answers | Does Not Replace |
 | --- | --- | --- |
-| **Retry + backoff** | Một lỗi tạm thời có nên thử lại không, sau bao lâu? | Capacity limit |
-| **Circuit breaker** | Downstream có quá hỏng để tiếp tục thử ngay không? | Transaction/idempotency |
-| **Adaptive concurrency** | Bao nhiêu requests nên cùng chạy vào lúc này? | Rate limit và retry budget |
+| **Retry + backoff** | Should a transient failure be retried, and after how long? | Capacity limits |
+| **Circuit breaker** | Is downstream too broken to keep attempting calls right now? | Transactions/idempotency |
+| **Adaptive concurrency** | How many requests should run concurrently right now? | Rate limits and retry budgets |
 
-Khi downstream trả 503 liên tục:
+When downstream returns 503s continuously:
 
-- Circuit có thể OPEN và chặn real HTTP calls.
-- Adaptive controller giảm permits nhưng **không bắt buộc xuống 0** nếu `minLimit>=1`.
-- Retry coordinator phải tôn trọng circuit OPEN, không retry exception “call not permitted” mỗi 100 ms.
-- Backpressure tại nguồn phải giảm new dispatch/chunk backlog, không chỉ biến mọi request thành rejected rồi broker requeue ngay.
+- The circuit may `OPEN` and block real HTTP calls.
+- The adaptive controller shrinks permits, though **not necessarily to 0** if `minLimit >= 1`.
+- The retry coordinator must honor `OPEN` circuits instead of retrying "call not permitted" exceptions every 100 ms.
+- Source backpressure must cut new dispatch/chunk backlog instead of letting every rejected request instantly requeue in the broker.
 
-### 18.2. Retry amplification khi không có ngân sách tổng
+### 18.2. Retry Amplification Without a Combined Budget
 
-Giả sử:
+Suppose:
 
 ```text
 HTTP SDK:             2 attempts
@@ -1049,39 +1049,39 @@ Broker redelivery:    4 deliveries
 Worst-case nested:    2 * 3 * 4 = 24 downstream calls/logical item
 ```
 
-Đây là worst-case lý thuyết **khi các tầng thực sự lồng nhau và mọi lần thử đều tới HTTP**. Với remote chunking, broker phát lại cả chunk chứ không phải chính xác một item; số HTTP attempts thật có thể khác. Vấn đề là **mỗi tầng tưởng chỉ retry “một chút”**, cộng lại thành bão.
+This is a theoretical worst case **when layers truly nest and every attempt reaches HTTP**. In remote chunking, the broker redelivers an entire chunk rather than one exact item, so actual HTTP attempt counts may differ. The core danger is **each layer thinking it only retries "a little"**, compounding into a storm.
 
-Chọn một tầng chủ trách nhiệm cho từng loại lỗi. Ví dụ:
+Assign a single primary owner per failure class. For example:
 
-- HTTP SDK max attempts 1 cho operation do Spring Batch xử lý retry.
-- Spring Batch retry transient exception có giới hạn, backoff có jitter.
-- Broker redelivery xử lý mất ACK/process failure theo quota/TTL hữu hạn, không lập vòng poison message vô hạn.
-- Scheduler không restart toàn job mỗi giây khi downstream outage.
-- Tất cả attempts vẫn phải xin **global permits/rate tokens**; không bypass gate vì “đây chỉ là retry”.
+- HTTP SDK max attempts = 1 for operations whose retries are managed by Spring Batch.
+- Spring Batch retries transient exceptions with bounded attempts and jittered backoff.
+- Broker redelivery handles lost ACKs/process crashes with bounded quotas/TTLs, avoiding infinite poison-message loops.
+- Schedulers do not restart the entire job every second during a downstream outage.
+- Every attempt must still acquire **global permits/rate tokens**; never bypass gates just because "this is only a retry."
 
-### 18.3. HTTP 429 và Retry-After
+### 18.3. HTTP 429 and Retry-After
 
-`429 Too Many Requests` thường yêu cầu chờ đến thời điểm hoặc khoảng thời gian do downstream chỉ ra qua `Retry-After`. Controller giảm concurrency có thể hữu ích, nhưng **không thay việc tuân thủ quota/thời điểm chờ**.
+`429 Too Many Requests` often requires waiting until a timestamp or duration specified in `Retry-After`. Reducing concurrency helps, yet **does not replace honoring quotas and wait times**.
 
-Nếu API trả `Retry-After: 10`, đừng retry sau 100 ms chỉ vì vừa có permit mới. Cần:
+If an API returns `Retry-After: 10`, never retry after 100 ms simply because a new permit opened. Instead:
 
-1. Parse header hợp lệ (seconds hoặc HTTP-date).
-2. So với overall deadline.
-3. Điều phối qua rate limiter/cooldown, không retry sớm hơn server yêu cầu.
-4. Không cho retry queue phát triển vô hạn.
-5. Giữ idempotency key cho POST nếu API contract cho phép retry.
+1. Parse the header validly (seconds or HTTP-date).
+2. Compare against the overall deadline.
+3. Coordinate via rate limiters/cooldowns so retries never fire earlier than requested.
+4. Never let retry queues grow unboundedly.
+5. Reuse idempotency keys on `POST` if the API contract permits retries.
 
-### 18.4. Fault-tolerant step và transaction còn sống
+### 18.4. Fault-Tolerant Steps and Open Transactions
 
-Backoff trong `ItemProcessor`/`ItemWriter` có thể giữ chunk transaction mở. Một controller đang cố giảm tải API nhưng lại khiến database connection bị giữ lâu hơn có thể **chuyển sự cố từ API sang DB**.
+Backoff inside `ItemProcessor`/`ItemWriter` can hold chunk transactions open. A controller trying to ease API load while holding database connections longer can **shift the outage from the API to the DB**.
 
-Nên đo transaction duration, DB connection pending và lock wait. Với HTTP enrichment dài, hãy xem xét stage tách biệt, outbox/work queue hoặc admission trước transaction để giảm load; không mặc định `faultTolerant().retry(...)` là lời giải tối ưu cho request throttling kéo dài.
+Measure transaction duration, pending DB connections, and lock waits. For slow HTTP enrichment, consider a separate stage, an outbox/work queue, or pre-transaction admission to shed load; do not assume `faultTolerant().retry(...)` is ideal for prolonged request throttling.
 
-## 19. Idempotency và trạng thái batch khi điều chỉnh động
+## 19. Idempotency and Batch State Under Dynamic Adjustment
 
-**Adaptive concurrency thay đổi thời điểm một yêu cầu bắt đầu/hoàn tất**, không thay đổi danh tính nghiệp vụ của yêu cầu đó.
+**Adaptive concurrency changes when a request starts or finishes**, not the business identity of that request.
 
-### 19.1. Khóa nào phải giữ ổn định?
+### 19.1. Which Keys Must Remain Stable?
 
 ```text
 Logical partition:
@@ -1094,69 +1094,69 @@ Attempt/owner:
   worker-B|generation:12
 ```
 
-Khi adaptive controller giảm concurrency, worker có thể defer một item hoặc partition; khi tiếp tục, **logical identity và business effect key giữ nguyên**. Chỉ attempt/owner generation có thể đổi theo failover.
+When the adaptive controller lowers concurrency, a worker may defer an item or partition; upon resuming, **logical identity and business effect keys stay unchanged**. Only attempt/owner generation changes on failover.
 
-**Không dùng một UUID mới mỗi retry làm business idempotency key.** Nếu worker POST thành công nhưng response timeout, attempt sau dùng key mới có thể tạo double effect.
+**Never generate a fresh UUID on every retry as a business idempotency key.** If a worker's `POST` succeeded before the response timed out, a retry using a new key creates a double effect.
 
-### 19.2. Không đánh dấu “completed” vì bị throttle
+### 19.2. Never Mark "Completed" Because of Throttling
 
-Một item bị gate từ chối **chưa được xử lý**, không phải input invalid. Không `return null` từ `ItemProcessor` chỉ để giảm HTTP calls rồi coi như filter hợp lệ. `null` làm tăng `FILTER_COUNT`, có thể khiến job xanh trong khi thiếu risk score.
+An item rejected by the gate **has not been processed**, not invalidated by bad input. Never `return null` from `ItemProcessor` just to shed HTTP calls and treat it as a valid filter. Returning `null` increments `FILTER_COUNT`, letting a job finish green while missing risk scores.
 
-Lựa chọn theo hợp đồng:
+Contract-aligned options:
 
-- Durable defer/requeue với cùng logical key và attempt budget.
-- Fail/stop step có kiểm soát, restart cùng `JobInstance` sau khi capacity phục hồi.
-- Tạo business status `PENDING_ENRICHMENT` có audit, nếu cho phép; publish gate kiểm tra pending.
+- Durable defer/requeue with the same logical key and attempt budget.
+- Controlled step fail/stop, restarting the same `JobInstance` once capacity recovers.
+- Persist an audited `PENDING_ENRICHMENT` business status if permitted, guarded by a publish gate.
 
-Không dùng `skip(DownstreamCapacityUnavailableException.class)` để làm “backpressure” trừ khi nghiệp vụ thật sự cho phép bỏ dữ liệu đó và có reconciliation rõ ràng.
+Never use `skip(DownstreamCapacityUnavailableException.class)` as "backpressure" unless the business truly permits dropping that data with explicit reconciliation.
 
-### 19.3. Commit/checkpoint và cửa sổ lỗi
+### 19.3. Commit/Checkpoint and Failure Windows
 
-Nếu worker đã commit business DB nhưng reply mất, broker có thể redeliver. Nếu adaptive limit mới là 2, redelivery sẽ đến chậm hơn nhưng **vẫn có thể đến**. Correctness dựa vào:
+If a worker commits the business DB but its reply is lost, the broker can redeliver. If the new adaptive limit is 2, the redelivery arrives more slowly yet **can still arrive**. Correctness relies on:
 
-- Chunk transaction, checkpoint và `JobRepository`.
-- Idempotent business writer hoặc unique effect ledger.
-- Claim/lease/fencing khi có multiple owners.
-- Stable partition plan và input snapshot.
-- Message correlation, reply handler và bounded recovery.
+- Chunk transactions, checkpoints, and `JobRepository`.
+- Idempotent business writers or a unique effect ledger.
+- Claims/leases/fencing when multiple owners are possible.
+- Immutable partition plans and input snapshots.
+- Message correlation, reply handlers, and bounded recovery.
 
-Controller không tự biết item đã commit chỉ từ `inFlight`; một permit được release **không chứng minh business transaction thành công**.
+The controller cannot know whether an item committed from `inFlight` alone; a released permit **does not prove the business transaction succeeded**.
 
-## 20. Metrics và dashboard cho adaptive concurrency
+## 20. Metrics and Dashboards for Adaptive Concurrency
 
-Một controller có thể tự đưa ra quyết định nhưng nếu không biết **vì sao nó tăng/giảm**, khó debug và khó chứng minh hiệu quả.
+A controller can make autonomous decisions, yet without knowing **why it scaled up or down**, debugging and proving effectiveness becomes hard.
 
-### 20.1. Những metrics tối thiểu
+### 20.1. Minimum Metrics
 
-| Metric | Đơn vị/scope | Dùng để trả lời |
+| Metric | Unit / Scope | Answers |
 | --- | --- | --- |
-| `adaptive_limit` | permits/downstream/JVM | Controller hiện cho bao nhiêu in-flight? |
-| `adaptive_inflight` | requests đang chạy | Có dùng hết permits không? |
-| `adaptive_rejected_total` | request attempts | Bao nhiêu lần không được cấp permit? |
-| `adaptive_decision_total{action=...}` | tăng/giảm/giữ | Controller có oscillate không? |
-| `adaptive_target_change` | permits per window | Tốc độ ramp-up/down có hợp lý? |
-| `http_request_duration_seconds` | latency histogram | P50/P95/P99 thay đổi ra sao? |
-| `http_outcomes_total{kind=...}` | status/timeout/budget | Tỷ lệ 429/503/timeouts thực tế |
-| `http_requests_started_total` | requests/s | RPS thật có vượt quota không? |
-| `useful_business_commits_total` | effect keys/s | Công việc có ích có tăng không? |
-| `batch_stage_rows_total` | rows staged | Có tiến triển liên tục không? |
-| `batch_partition_active` | worker executions | Partitions active khác HTTP in-flight thế nào? |
-| `batch_partition_age_seconds` | duration | Có hot partition/straggler không? |
-| `broker_queue_age_seconds` | oldest message | Backpressure có làm backlog quá già? |
-| `broker_outstanding_chunks` | chunks | Có phát vượt khả năng workers không? |
-| `db_pool_pending_connections` | connections | API tuning có chuyển nghẽn sang DB không? |
-| `retry_attempts_total` | attempts | Backpressure có gây retry amplification không? |
-| `circuit_breaker_state` | state | Circuit OPEN/HALF_OPEN có tương tác đúng? |
+| `adaptive_limit` | permits/downstream/JVM | How much in-flight does the controller currently allow? |
+| `adaptive_inflight` | active requests | Are permits actually being utilized? |
+| `adaptive_rejected_total` | request attempts | How often were permits denied? |
+| `adaptive_decision_total{action=...}` | increase/decrease/hold | Is the controller oscillating? |
+| `adaptive_target_change` | permits per window | Are ramp-up/down step sizes sensible? |
+| `http_request_duration_seconds` | latency histogram | How do P50/P95/P99 shift? |
+| `http_outcomes_total{kind=...}` | status/timeout/budget | Actual 429/503/timeout rates |
+| `http_requests_started_total` | requests/s | Does real RPS exceed quota? |
+| `useful_business_commits_total` | effect keys/s | Is useful work advancing? |
+| `batch_stage_rows_total` | rows staged | Is continuous progress occurring? |
+| `batch_partition_active` | worker executions | How do active partitions differ from HTTP in-flight? |
+| `batch_partition_age_seconds` | duration | Are there hot partitions or stragglers? |
+| `broker_queue_age_seconds` | oldest message | Is backpressure aging the backlog too far? |
+| `broker_outstanding_chunks` | chunks | Are dispatches exceeding worker capacity? |
+| `db_pool_pending_connections` | connections | Did API tuning shift congestion onto the DB? |
+| `retry_attempts_total` | attempts | Is backpressure triggering retry amplification? |
+| `circuit_breaker_state` | state | Are `OPEN`/`HALF_OPEN` states interacting cleanly? |
 
-Một dashboard tốt đặt trên cùng timeline: **adaptive limit**, **in-flight**, **P95 latency**, **429/503/timeout**, **useful commits/s** và **queue age**. Xem riêng từng đồ thị có thể khiến ta tối ưu sai:
+A good dashboard plots on the same timeline: **adaptive limit**, **in-flight**, **P95 latency**, **429/503/timeouts**, **useful commits/s**, and **queue age**. Viewing charts in isolation can drive bad optimizations:
 
-- P95 giảm khi limit từ 16 xuống 2, nhưng useful commits/s giảm từ 1.000 xuống 50, queue age tăng nhanh: có thể **throttle quá mức**.
-- Throughput tăng khi limit từ 8 lên 16, nhưng P99 latency vượt SLA, timeout tăng: có thể **đẩy quá gần ngưỡng bão hòa**.
-- HTTP latency bình thường nhưng DB lock wait tăng: bottleneck có thể chuyển sang writer/transaction.
+- P95 drops when limit shrinks from 16 to 2, yet useful commits/s falls from 1,000 to 50 and queue age spikes: likely **over-throttling**.
+- Throughput rises when limit grows from 8 to 16, yet P99 latency breaches SLA and timeouts climb: likely **pushing too close to saturation**.
+- HTTP latency looks fine while DB lock waits rise: the bottleneck likely shifted to the writer/transaction.
 
-### 20.2. Controller phải đo “work hữu ích”
+### 20.2. Controllers Must Measure "Useful Work"
 
-Không dùng tổng `processor invocation count` làm throughput nghiệp vụ nếu retries và duplicate deliveries có thể xảy ra. Một request có thể chạy ba lần nhưng chỉ có **một business effect đã commit**. Khi đánh giá, nên đối chiếu:
+Never treat raw `processor invocation count` as business throughput when retries and duplicate deliveries happen. One request may execute three times while committing **only one business effect**. Compare:
 
 \[
 \text{usefulEfficiency} =
@@ -1164,9 +1164,9 @@ Không dùng tổng `processor invocation count` làm throughput nghiệp vụ n
      {\text{physical request attempts}},
 \]
 
-với điều kiện numerator/denominator cùng phạm vi dataset và thời gian quan sát. Trên dashboard cửa sổ ngắn, event bắt đầu ở cửa sổ trước và commit sau có thể làm tỷ lệ dao động; đo lâu hơn hoặc correlation theo logical request để diễn giải đúng.
+ensuring numerator and denominator cover the exact same dataset scope and observation window. On short dashboard windows, events starting in one window and committing in the next cause ratios to jitter; evaluate over longer windows or correlate by logical request.
 
-### 20.3. SQL quan sát JobRepository
+### 20.3. Observing JobRepository with SQL
 
 ```sql
 SELECT
@@ -1190,11 +1190,11 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Đây là **metadata về StepExecution**, không phải một bảng metric chuẩn của adaptive controller. Spring Batch không lưu sẵn `adaptive_limit` hoặc mọi HTTP attempts ở `BATCH_STEP_EXECUTION`. Phải instrument riêng.
+This is **`StepExecution` metadata**, not a standard adaptive-controller metric table. Spring Batch does not store `adaptive_limit` or individual HTTP attempts in `BATCH_STEP_EXECUTION`. Instrument those separately.
 
-Trong partitioning, manager `StepExecution` có thể tổng hợp counters từ workers; không **cộng manager counters với tổng worker counters** rồi coi là số records duy nhất.
+In partitioning, the manager `StepExecution` may aggregate worker counters; never **add manager counters to summed worker counters** and treat that as unique records.
 
-### 20.4. Độ trễ một chunk và checkpoint
+### 20.4. Chunk Latency and Checkpoints
 
 ```sql
 SELECT STEP_NAME, STATUS,
@@ -1207,17 +1207,17 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY ROLLBACK_COUNT DESC, LAST_UPDATED ASC;
 ```
 
-`LAST_UPDATED` **không phải heartbeat đều đặn**; một chunk đang block I/O có thể chưa update. Để phát hiện no-progress, đo thêm `inFlightAge`, last successful commit time, worker liveness và broker queue age. Khi worker dừng bất thường và repository còn `STARTED`, xử lý bằng recovery lifecycle có kiểm soát, không chỉnh `STATUS`/`VERSION` bằng SQL mù.
+`LAST_UPDATED` **is not a periodic heartbeat**; a chunk blocked on I/O may not update it. To detect stalls, also track `inFlightAge`, last successful commit timestamp, worker liveness, and broker queue age. When a worker dies abnormally leaving `STARTED` in the repository, recover through controlled lifecycle actions rather than blindly altering `STATUS`/`VERSION` in SQL.
 
-### 20.5. Giới hạn cardinality của telemetry
+### 20.5. Bounding Telemetry Cardinality
 
-Không dùng `invoiceId`, `partitionKey`, `messageId` hoặc URL có path parameter đa dạng làm metric labels. Dùng `downstreamService`, `operation`, `statusClass`, `workerPool` và `decision` có số giá trị nhỏ. Business keys/correlation lưu trong logs/traces có kiểm soát quyền truy cập, retention và redaction.
+Never use `invoiceId`, `partitionKey`, `messageId`, or URLs with varied path parameters as metric labels. Use low-cardinality tags like `downstreamService`, `operation`, `statusClass`, `workerPool`, and `decision`. Store granular business keys and correlation IDs in access-controlled, properly retained and redacted logs/traces.
 
-## 21. Kiểm thử Java 17: controller có giới hạn và không mất permit
+## 21. Testing in Java 17: Bounded Controller Without Permit Leaks
 
-Những class ở mục 9–10 là các Java class độc lập, vì vậy có thể unit test **mà không khởi tạo Spring Batch**, tránh phụ thuộc timing của broker/database cho logic điều khiển.
+The classes in sections 9–10 are standalone Java classes, so they can be unit tested **without booting Spring Batch**, avoiding broker/database timing dependencies in control logic.
 
-### 21.1. Test giảm limit không hủy in-flight
+### 21.1. Test: Lowering Limit Drains In-Flight Without Cancelling
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1261,9 +1261,9 @@ class AdaptivePermitGateTest {
 }
 ```
 
-Test trên chứng minh behavior **drain sau khi giảm limit**, không chứng minh claim/fencing giữa nhiều JVM. Trong production, `try (var next = gate.tryAcquire())` chỉ an toàn khi test đã bảo đảm `next != null` trước khi cần dùng; Java cho phép null resource trong try-with-resources nhưng code không nên dựa vào điều đó khi xử lý request thật.
+This test proves **draining after lowering the limit**, not multi-JVM claims/fencing. In production, `try (var next = gate.tryAcquire())` is only safe once verified `next != null` before use; Java allows a null resource in try-with-resources, yet real request handling should never rely on that.
 
-### 21.2. Test permit chỉ release một lần
+### 21.2. Test: Permit Releases Exactly Once
 
 ```java
 @Test
@@ -1286,9 +1286,9 @@ void permitIsReleasedExactlyOnceEvenIfClosedTwice() {
 }
 ```
 
-**Lưu ý test hygiene:** Luôn đóng cả permit mới được cấp trong test. Nếu bỏ `again.close()`, test sẽ để fixture có in-flight không được release và dễ che giấu lỗi resource ownership trong các bài thử dài hơn.
+**Test hygiene note:** Always close every acquired permit in tests. Leaving out `again.close()` leaves unreturned in-flight counts in the fixture and can mask ownership bugs in longer test suites.
 
-### 21.3. Test controller tăng chậm, giảm nhanh
+### 21.3. Test: Controller Ramps Up Slowly, Drops Fast
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1336,55 +1336,55 @@ class AimdCapacityControllerTest {
 }
 ```
 
-Các test này deterministic vì truyền `CapacityWindow` trực tiếp. Chúng chưa chứng minh controller có thể **ước lượng P95 từ dữ liệu thật**, không xử lý timeouts bị treo, hoặc có global quota chính xác. Những điều đó cần integration/fault tests bên dưới.
+These tests are deterministic because they feed `CapacityWindow` directly. They do not yet prove the controller can **estimate P95 from live traffic**, handle hung timeouts, or enforce exact global quotas. Those require the integration and fault tests below.
 
-### 21.4. Test cạnh tranh acquire/release
+### 21.4. Contended Acquire/Release Test
 
-Chạy 50 threads cùng cố `tryAcquire` với hard limit 8; ghi max `inFlight` nhìn thấy và xác minh không vượt 8 trong điều kiện **limit cố định**. Dùng `CountDownLatch` hoặc barrier thay vì `Thread.sleep` để tạo tranh chấp xác định.
+Launch 50 threads racing on `tryAcquire` against a hard limit of 8; record peak observed `inFlight` and assert it never exceeds 8 under a **fixed limit**. Use `CountDownLatch` or barriers instead of `Thread.sleep` for deterministic contention.
 
-Sau đó chạy một thread cập nhật limit từ 8 → 2 → 5 trong lúc requests đang chạy; xác minh không có số permit âm hoặc leak, và sau khi mọi tasks hoàn thành, `inFlight=0`. Do `updateLimit`/CAS có thể giao nhau, **không bắt assert admission tuyệt đối theo limit mới tại một timestamp mơ hồ**; hãy định nghĩa rõ linearization contract nếu cần strict cap.
+Then run a thread updating the limit from 8 → 2 → 5 while requests are active; verify zero negative permit counts or leaks, and `inFlight=0` once all tasks finish. Because `updateLimit` and CAS can interleave, **do not assert an absolute cap against the new limit at an ambiguous timestamp**; define an explicit linearization contract if strict cutoffs are needed.
 
-### 21.5. Kiểm thử metrics sai hoặc mất
+### 21.5. Testing Malformed or Missing Metrics
 
-- Không có đủ mẫu: controller giữ hoặc giảm bảo thủ, không tăng.
-- Báo `NaN`/negative latency: validator từ chối.
-- Controller mất tick trong 30 giây: watchdog/fallback có hành động rõ.
-- Toàn bộ requests bị treo, không có completion: **no-progress protection** phải hoạt động, vì controller mẫu đơn giản sẽ giữ nguyên.
-- Metric source thay phiên bản/đổi đơn vị milliseconds ↔ seconds: test phát hiện trước rollout.
-- Baseline cũ sau downstream deploy: test policy re-calibration không làm tăng/giảm cực đoan.
+- Insufficient samples: controller holds or shrinks conservatively, never increases.
+- `NaN` or negative latency reported: validator rejects it.
+- Controller misses ticks for 30 seconds: watchdog/fallback triggers clear action.
+- All requests hang with zero completions: **no-progress protection** must engage, since the simple example controller would just hold steady.
+- Metric source upgrades/flips units between milliseconds and seconds: tests catch it before rollout.
+- Stale baseline after a downstream deploy: policy recalibration test avoids extreme over/under-throttling.
 
-## 22. Fault-injection: chứng minh controller không tạo bão tải
+## 22. Fault Injection: Proving the Controller Does Not Trigger Load Storms
 
-Unit test policy không thể thay cho **integration test dưới tải**. Cần một downstream giả lập có capacity hữu hạn, Spring Batch job thật, database/broker thật hoặc môi trường test tương đương, và bộ điều khiển test có thể thay đổi latency/error rate có kiểm soát.
+Policy unit tests cannot replace **integration testing under load**. Use a finite-capacity mock downstream, a real Spring Batch job, real or equivalent test database/broker, and a test harness capable of varying latency and error rates cleanly.
 
-### 22.1. Ma trận thử nghiệm
+### 22.1. Test Matrix
 
-| Test ID | Kịch bản | Điều phải kiểm chứng |
+| Test ID | Scenario | What Must Be Verified |
 | --- | --- | --- |
-| A01 | Downstream khỏe, latency thấp | Limit tăng chậm khi có demand, không vượt max |
-| A02 | Không có input | Limit không tăng liên tục chỉ vì latency bằng 0 |
-| A03 | P95 tăng vì queueing | Limit giảm hoặc hold, useful throughput phục hồi |
-| A04 | HTTP 429 trên toàn cluster | Global quota/Retry-After được tôn trọng |
-| A05 | HTTP 503 80% trong 30 giây | Giảm nhanh, tránh retry storm; không bỏ dữ liệu |
-| A06 | Toàn bộ requests bị treo trước timeout | No-progress watchdog/circuit xử lý, không tăng limit vì thiếu samples |
-| A07 | API hồi phục từng bước | Ramp-up có hysteresis, không thundering herd |
-| A08 | Một trong hai endpoints chậm | Bulkhead: endpoint khỏe vẫn tiến triển |
-| A09 | Hàng đợi broker tăng 10 lần | Manager dispatch/backpressure giữ backlog bounded |
-| A10 | Worker JVM crash khi đang giữ permits | Local resources được giải phóng khi process chết; global leases được thu hồi đúng |
-| A11 | Worker mất đường tới quota coordinator | Fail-open/fail-closed theo policy đã định, không vượt hard budget |
-| A12 | Hai controller leaders cùng cập nhật quota | Chỉ một generation/owner hợp lệ |
-| A13 | Controller giảm từ 16 xuống 4 khi in-flight=16 | Không cancel transaction bừa; không nhận request mới cho tới khi drain |
-| A14 | HTTP POST commit rồi response timeout | Retry với business idempotency key không nhân đôi effect |
-| A15 | Broker redeliver chunk sau commit trước ACK | Effect không trùng, manager correlation đúng |
-| A16 | Một partition hot, các partition khác nhỏ | Không starve công việc khác; nhận diện skew |
-| A17 | DB pool cạn nhưng HTTP latency tốt | Controller không tăng mù; DB capacity guard bảo vệ writer |
-| A18 | 100 requests cùng được release khỏi backoff | Jitter + rate limiter tránh đỉnh tải đồng bộ |
-| A19 | Deploy worker pods đồng loạt | Startup ramp-up không vượt quota |
-| A20 | Restart cùng JobInstance sau crash | Manifest, checkpoint, idempotency và kết quả đúng |
+| A01 | Healthy downstream, low latency | Limit ramps up slowly under demand without exceeding max |
+| A02 | Zero input | Limit does not climb endlessly just because latency is 0 |
+| A03 | P95 climbs from queueing | Limit drops or holds; useful throughput recovers |
+| A04 | Cluster-wide HTTP 429s | Global quota and `Retry-After` are honored |
+| A05 | 80% HTTP 503s for 30 seconds | Cuts fast, avoids retry storms, loses zero data |
+| A06 | All requests hang before timeout | No-progress watchdog/circuit handles it; never raises limit from lack of samples |
+| A07 | API recovers in stages | Hysteresis-governed ramp-up, zero thundering herd |
+| A08 | One of two endpoints slows down | Bulkhead: healthy endpoint keeps progressing |
+| A09 | Broker queue grows 10× | Manager dispatch/backpressure keeps backlog bounded |
+| A10 | Worker JVM crashes holding permits | Local resources free on process exit; global leases are reclaimed cleanly |
+| A11 | Worker loses route to quota coordinator | Fails open/closed per policy without breaching hard budget |
+| A12 | Two controller leaders update quota concurrently | Only one valid generation/owner succeeds |
+| A13 | Controller cuts limit from 16 to 4 while in-flight=16 | Never aborts transactions recklessly; admits no new requests until drained |
+| A14 | HTTP POST commits then response times out | Retry with business idempotency key never duplicates effects |
+| A15 | Broker redelivers chunk after commit before ACK | Effects do not duplicate; manager correlation stays intact |
+| A16 | One hot partition, others small | No starvation of other work; skew is detected |
+| A17 | DB pool exhausts while HTTP latency stays good | Controller does not ramp blindly; DB guard protects writer |
+| A18 | 100 requests release from backoff together | Jitter + rate limiter avoid synchronized load spikes |
+| A19 | Worker pods deploy simultaneously | Startup ramp-up stays within quota |
+| A20 | Restart same `JobInstance` after crash | Manifest, checkpoints, idempotency, and outputs stay correct |
 
-### 22.2. Mẫu thử tải có thể đo được
+### 22.2. Measurable Load-Test Profile
 
-Tạo một fake risk-scoring service:
+Build a fake risk-scoring service:
 
 ```text
 Seconds  0..20:
@@ -1393,7 +1393,7 @@ Seconds  0..20:
 
 Seconds 20..50:
   60% requests HTTP 503
-  rest latency P50 ~= 650 ms
+  remaining latency P50 ~= 650 ms
   supported concurrency ~= 6
 
 Seconds 50..80:
@@ -1406,183 +1406,183 @@ Seconds 80..120:
   supported concurrency ~= 20
 ```
 
-Các giá trị chỉ là **điều kiện test**. Nếu fake server quyết định lỗi theo concurrency, hãy mô tả rõ công thức error/latency response và seed random để lặp lại. Nếu server luôn trả 503 bất kể tải, giảm concurrency có thể giảm hại nhưng không làm request thành công hơn; bài test phải đánh giá **hành vi an toàn** thay vì ép controller “khắc phục” outage không thể khắc phục.
+These values are **test conditions only**. If the mock server injects errors based on concurrency, document the exact error/latency formula and seed randomness for repeatability. If the server returns 503 regardless of load, cutting concurrency reduces harm but cannot make requests succeed; tests should assert **safe behavior** rather than forcing the controller to "fix" an unrecoverable outage.
 
-### 22.3. So sánh ba cấu hình
+### 22.3. Comparing Three Configurations
 
-| Scenario | Admission control | Controller | Kỳ vọng |
+| Scenario | Admission Control | Controller | Expected Outcome |
 | --- | --- | --- | --- |
-| **Static-low** | Fixed concurrency 4 | Không | Rất an toàn nhưng có thể dùng không hết capacity khỏe |
-| **Static-high** | Fixed concurrency 32 | Không | Throughput tốt lúc khỏe, quá tải ở giai đoạn suy giảm |
-| **Adaptive** | Hard max 32, target 2..32 | AIMD hoặc gradient | Cải thiện cân bằng throughput, latency và overload |
+| **Static-low** | Fixed concurrency 4 | None | Very safe, but may underutilize healthy capacity |
+| **Static-high** | Fixed concurrency 32 | None | Strong healthy throughput, overloaded during degradation |
+| **Adaptive** | Hard max 32, target 2..32 | AIMD or gradient | Better balance of throughput, latency, and overload protection |
 
-**Không mặc định adaptive sẽ luôn thắng static**. Nếu service capacity rất ổn định, static limit được tune tốt có thể đơn giản và hiệu quả hơn. Adaptive cần đánh đổi complexity, metrics overhead và nguy cơ controller oscillation.
+**Never assume adaptive always beats static.** When service capacity is very steady, a well-tuned static limit can be simpler and more efficient. Adaptive control trades off complexity, metrics overhead, and controller oscillation risk.
 
-### 22.4. Bộ assertion quan trọng
+### 22.4. Core Assertions
 
-1. `actualInFlight <= hardLimit` trong điều kiện không giảm limit đồng thời, hoặc hợp đồng admission tương đương đã được định nghĩa.
-2. `targetLimit` nằm trong `[minLimit, maxLimit]`.
-3. Sau overload, target giảm trong số cửa sổ tối đa đã quy định.
-4. Sau recovery, target **không nhảy ngay về max**, trừ khi policy cố ý có hành vi khác.
-5. Queue/outstanding chunks không tăng vô hạn; khi nguồn vượt capacity lâu dài phải có policy fail/defer.
-6. Tỷ lệ timeout/429/503 và latency P95/P99 theo SLO không xấu hơn đường baseline mà team chấp nhận.
-7. Useful commits/s được đo bằng **business effect duy nhất**, không phải retry attempts.
-8. Cùng logical item sau crash/restart không tạo duplicate output.
-9. Không có lost permits, orphaned distributed leases hoặc stuck `StepExecution` không được cảnh báo.
-10. Không có silent skip/filter chỉ vì thiếu capacity.
+1. `actualInFlight <= hardLimit` when limit is not concurrently decreasing, or per the defined admission contract.
+2. `targetLimit` stays within `[minLimit, maxLimit]`.
+3. After overload starts, target drops within the specified maximum windows.
+4. After recovery, target **does not jump straight to max** unless policy intentionally specifies otherwise.
+5. Queues/outstanding chunks do not grow unboundedly; sustained source excess triggers fail/defer policy.
+6. Timeout/429/503 rates and P95/P99 latency remain within team-accepted SLO baselines.
+7. Useful commits/s is measured by **unique business effects**, not retry attempts.
+8. Reprocessing the same logical item after crash/restart creates zero duplicate outputs.
+9. Zero lost permits, orphaned distributed leases, or unalerted stuck `StepExecution`s.
+10. Zero silent skips/filters merely due to lack of capacity.
 
-### 22.5. Vì sao phải dùng hai mức test?
+### 22.5. Why Two Test Levels Are Needed
 
-**Test controller độc lập:** truyền `CapacityWindow` giả lập để xác minh thuật toán quyết định ổn định, ít tốn thời gian.
+**Standalone controller tests:** feed synthetic `CapacityWindow`s to verify deterministic decision logic quickly.
 
-**Test hệ thống thật:** chạy job với nhiều partition/worker, PostgreSQL, broker và fake downstream. Chèn lỗi **sau commit trước reply/ACK** để xác minh idempotency, và test source backpressure để bảo đảm broker backlog không bùng nổ.
+**Real system tests:** run jobs across multiple partitions/workers, PostgreSQL, brokers, and fake downstreams. Inject failures **after commit before reply/ACK** to prove idempotency, and test source backpressure so broker backlogs never explode.
 
-Một unit test `onWindow` PASS không chứng minh metric classifier, recorder thread safety, Spring scheduling, listener ACK, global permits hay checkpoint thực tế.
+A passing `onWindow` unit test does not prove metric classification, thread-safe recording, Spring scheduling, listener ACKs, global permits, or real checkpoints.
 
-## 23. Runbook khi adaptive limiter giảm throughput bất thường
+## 23. Runbook When Adaptive Limiting Unexpectedly Cuts Throughput
 
-### Giai đoạn 1 — Xác định giới hạn nào đang tác động
+### Phase 1 — Identify Which Limit Is Binding
 
-1. Kiểm tra `adaptive_limit`, `adaptive_inflight`, gate rejects và controller decisions.
-2. Kiểm tra **hard executor limit**, global rate limit, distributed concurrency permits, HTTP client pool và broker outstanding cap.
-3. So sánh **request attempts/s** với **useful commits/s**; có retry amplification không?
-4. Xác định downstream nào bị giới hạn, endpoint/tenant nào. Đừng áp dụng một global giảm tải lên mọi dependency khi chỉ một endpoint lỗi.
+1. Inspect `adaptive_limit`, `adaptive_inflight`, gate rejections, and controller decisions.
+2. Check **hard executor limits**, global rate limits, distributed concurrency permits, HTTP client pools, and broker outstanding caps.
+3. Compare **request attempts/s** against **useful commits/s**; is retry amplification occurring?
+4. Identify which downstream, endpoint, or tenant is limited. Never apply a blanket global cut across every dependency when only one endpoint is failing.
 
-### Giai đoạn 2 — Phân biệt overthrottle và downstream overload
+### Phase 2 — Distinguish Over-Throttling from Downstream Overload
 
-5. Nếu latency thấp, errors thấp, in-flight luôn sát limit và queue age tăng: có thể đang **under-admitting**, cân nhắc tăng dần sau khi xác minh tài nguyên.
-6. Nếu latency/429/503/timeout tăng khi in-flight sát limit: có thể đã **over-admitting**; giữ hoặc giảm, mở circuit nếu outage.
-7. Nếu HTTP latency tốt nhưng DB pool pending/lock wait tăng: bottleneck ở DB, cần điều tiết writer/chunk và kiểm tra transaction span.
-8. Nếu limit không tăng do thiếu `minSamples` dù nguồn có nhu cầu: kiểm tra recorder, sample window, timeouts và histogram validity.
-9. Nếu limit dao động 4→16→4 liên tục: kiểm tra cooldown, smoothing, controller window và hai controllers cùng điều khiển một gate.
+5. If latency is low, errors are low, in-flight hugs the limit, and queue age rises: likely **under-admitting**; consider stepping up gradually after verifying resources.
+6. If latency/429/503/timeouts rise while in-flight hugs the limit: likely **over-admitting**; hold or cut, and trip the circuit during outages.
+7. If HTTP latency is fine while DB pool pending/lock waits climb: bottleneck is the DB; throttle writers/chunks and inspect transaction spans.
+8. If the limit refuses to climb due to missing `minSamples` despite demand: inspect recorder, sample windows, timeouts, and histogram validity.
+9. If the limit oscillates continuously (4→16→4): inspect cooldowns, smoothing, control windows, and whether two controllers fight over one gate.
 
-### Giai đoạn 3 — Giảm tải an toàn
+### Phase 3 — Shed Load Safely
 
-10. Điều chỉnh **manual max cap** hoặc tạm dừng dispatch theo runbook, không hủy chunks đã commit dở tùy tiện.
-11. Nếu API 429 với `Retry-After`, tuân thủ thời điểm retry và quota chung; không bypass vì thiếu throughput.
-12. Nếu service outage, circuit OPEN + backoff/defer; không biến gate rejects thành broker requeue tức thời vô hạn.
-13. Khi nhiều workers cùng restart, ramp-up từng nhóm; theo dõi queue age và HTTP/DB pools.
-14. Bảo đảm outstanding remote requests có bound; không xóa broker queue hoặc ACK chưa xử lý chỉ để giảm biểu đồ backlog.
+10. Adjust the **manual max cap** or pause dispatch per runbook rather than recklessly aborting partially committed chunks.
+11. If an API returns 429 with `Retry-After`, honor wait times and shared quotas; never bypass them for throughput.
+12. During service outages, `OPEN` the circuit + backoff/defer; never let gate rejections turn into infinite instant broker requeues.
+13. When multiple workers restart together, ramp up in waves; monitor queue age and HTTP/DB pools.
+14. Keep remote outstanding requests bounded; never purge broker queues or ACK unprocessed messages just to shrink backlog charts.
 
-### Giai đoạn 4 — Khôi phục và đối soát
+### Phase 4 — Recover and Reconcile
 
-15. Khi downstream khỏe, tăng concurrency có kiểm soát, quan sát useful commits/s, P95/P99, DB lock wait.
-16. Kiểm tra `JobRepository`, các partitions `FAILED/STOPPED/COMPLETED` và những execution bị treo sau crash.
-17. Restart cùng `JobInstance`/manifest theo lifecycle hợp lệ; xác minh worker cũ đã dừng hoặc có fencing.
-18. Đối soát source records, intentional filters, quarantine, business output và duplicate effects.
-19. Chỉ publish kết quả khi quality gate đạt yêu cầu; limiter không chứng minh dữ liệu đã xử lý đầy đủ.
-20. Ghi root cause: downstream capacity thay đổi, retry storm, limiter bug, metric classifier sai, quota coordinator outage hay queue/backpressure chưa được nối end-to-end.
+15. Once downstream is healthy, raise concurrency gradually while watching useful commits/s, P95/P99, and DB lock waits.
+16. Inspect `JobRepository`, `FAILED`/`STOPPED`/`COMPLETED` partitions, and any executions hung after crashes.
+17. Restart the same `JobInstance`/manifest via valid lifecycle transitions; confirm old workers stopped or are fenced.
+18. Reconcile source records, intentional filters, quarantined rows, business outputs, and duplicate effects.
+19. Publish results only after quality gates pass; a limiter never proves data completeness.
+20. Record root cause: downstream capacity shift, retry storm, limiter bug, bad metric classifier, quota coordinator outage, or missing end-to-end backpressure.
 
-**Điều kiện dừng khẩn cấp:** Nếu có dấu hiệu double business effect, mất checkpoint, owner cũ tiếp tục ghi hoặc admission bypass hard downstream quota, phải fail/hold công việc và bảo vệ dữ liệu trước khi ưu tiên throughput.
+**Emergency halt condition:** If you see signs of double business effects, lost checkpoints, stale owners still writing, or admissions bypassing hard downstream quotas, fail/hold the job and protect data integrity before prioritizing throughput.
 
-## 24. Những sai lầm phổ biến
+## 24. Common Mistakes
 
-| Ngộ nhận | Vấn đề | Sửa bằng |
+| Misconception | Problem | Fix |
 | --- | --- | --- |
-| “Adaptive concurrency là tự tăng `gridSize`.” | Grid size/partition plan liên quan identity/restart | Giữ plan, điều tiết admission/permits |
-| “Semaphore(8) nghĩa là 8 RPS.” | Chỉ giới hạn in-flight | Thêm rate limiter khi có quota RPS |
-| “Mỗi worker giới hạn 10, cluster cũng chỉ có 10.” | 12 JVM có thể có 120 in-flight | Global coordinator/hard quota |
-| “Giảm limit 16→4 phải cancel 12 requests.” | Có thể phá transaction/outcome | Drain permits, stop new admissions |
-| “Retry ngay khi gate reject là backpressure.” | Tạo retry storm, tăng CPU/queue | Durable defer/backoff hoặc manager admission |
-| “HTTP 503 luôn giảm bằng cách thêm worker.” | Overload tệ hơn | Giảm concurrency/circuit, quan sát capacity |
-| “Latency thấp nghĩa nên tăng mãi.” | Có thể không có demand hoặc số mẫu quá ít | Min samples + utilization |
-| “Không có completion thì API chắc khỏe.” | Mọi request có thể đang treo | In-flight age/timeout/no-progress watchdog |
-| “P95 tăng luôn do concurrency.” | Payload mix, cache, network có thể đổi | Segmented baseline + nhiều signals |
-| “Một baseline dùng cho mọi endpoint.” | Request complexity khác nhau | Baseline theo resource/operation |
-| “Dùng CPU của worker để điều chỉnh API calls là đủ.” | API có thể nghẽn DB/quota | Downstream health metrics |
-| “Circuit breaker đã bảo vệ retry budget.” | Tầng HTTP SDK, broker vẫn retry | Budget xuyên tầng và control admission |
-| “Token bucket đủ, không cần concurrent cap.” | Slow requests tích tụ in-flight | Cả rate và concurrency |
-| “`@StepScope` làm mọi chunk thread độc lập.” | Scope là StepExecution | Thread safety/partition isolation |
-| “Manager timeout nghĩa worker đã chết.” | Zombie worker còn có thể ghi | Ownership/fencing, controlled recovery |
-| “Broker redelivery là item mới.” | Cùng business effect có thể lặp | Stable key/idempotent writer |
-| “Job COMPLETED nghĩa data đã đầy đủ.” | Capacity rejection có thể bị skip/filter | Reconciliation và publish gate |
-| “Adaptive limiter bảo đảm exactly-once.” | Limiter chỉ bảo vệ tải | Transactions/ledger/ACK/restart |
-| “Nhiều quyết định của nhiều controllers tốt hơn.” | Có thể ghi đè, oscillate | Một owner/epoch và rõ phạm vi |
-| “Metrics label theo invoiceId càng chi tiết càng tốt.” | Cardinality bùng nổ và lộ dữ liệu | Aggregate labels, tracing riêng |
+| "Adaptive concurrency means dynamically raising `gridSize`." | Grid size/partition plan ties to identity and restart | Keep plan fixed; throttle admission/permits |
+| "`Semaphore(8)` means 8 RPS." | Only bounds in-flight count | Add a rate limiter when RPS quotas exist |
+| "Each worker caps at 10, so cluster caps at 10." | 12 JVMs can hit 120 in-flight | Global coordinator / hard quota |
+| "Lowering limit 16→4 must cancel 12 requests." | Can corrupt transactions and outcomes | Drain permits; stop new admissions |
+| "Retrying immediately on gate rejection is backpressure." | Triggers retry storms, spikes CPU/queues | Durable defer/backoff or manager admission |
+| "HTTP 503 always drops if we add workers." | Worsens overload | Lower concurrency / open circuit; watch capacity |
+| "Low latency means keep ramping forever." | May simply reflect zero demand or tiny samples | Enforce `minSamples` + utilization |
+| "Zero completions means the API must be healthy." | Every request may be hung | In-flight age / timeouts / no-progress watchdog |
+| "Rising P95 is always caused by concurrency." | Payload mix, caches, or networks may have shifted | Segmented baselines + multi-signal checks |
+| "One baseline works for every endpoint." | Request complexity differs | Maintain per-resource/operation baselines |
+| "Worker CPU alone suffices to tune API calls." | API may be bottlenecked on DB or quotas | Use downstream health metrics |
+| "Circuit breakers protect the retry budget automatically." | HTTP SDKs and brokers may still retry | Cross-layer budgets and admission control |
+| "A token bucket alone suffices without a concurrency cap." | Slow requests accumulate in-flight | Enforce both rate and concurrency |
+| "`@StepScope` isolates each chunk thread." | Scopes to `StepExecution` | Thread safety / partition isolation |
+| "Manager timeout means the old worker died." | Zombie workers can still write | Ownership/fencing, controlled recovery |
+| "Broker redelivery is a brand-new item." | Same business effect can repeat | Stable keys / idempotent writers |
+| "Job `COMPLETED` means data is complete." | Capacity rejections might have been skipped/filtered | Reconciliation and publish gates |
+| "Adaptive limiters guarantee exactly-once." | Limiters only guard load | Transactions/ledgers/ACKs/restarts |
+| "Multiple independent controllers make better decisions." | Overwrite each other and oscillate | Single owner/epoch and clear scope |
+| "Metric labels by `invoiceId` give better detail." | Explodes cardinality and leaks data | Low-cardinality labels, separate traces |
 
-## 25. Bài thực hành: adaptive concurrency cho job phân vùng
+## 25. Lab Exercise: Adaptive Concurrency for a Partitioned Job
 
-**Tình huống:** Mỗi đêm một job xử lý 6 triệu hóa đơn. Input snapshot được chia thành 24 logical partitions, chạy trên sáu JVM worker, mỗi JVM có tối đa bốn worker threads. Mỗi item gọi một API tra cứu thông tin rủi ro rồi ghi kết quả PostgreSQL. Khi hệ thống người dùng tăng tải, API giảm năng lực từ khoảng 24 concurrent requests xuống 8. Broker hỗ trợ at-least-once delivery. Yêu cầu: throughput tốt lúc khỏe, giảm tải khi API quá tải, không thiếu/trùng dữ liệu và restart an toàn.
+**Scenario:** Nightly, a job processes 6 million invoices. The input snapshot is split into 24 logical partitions running across six worker JVMs, each with up to four worker threads. Each item calls a risk-lookup API and writes results to PostgreSQL. When interactive user load rises, API capacity drops from roughly 24 concurrent requests to 8. The broker provides at-least-once delivery. Requirements: strong throughput when healthy, load shedding when the API degrades, zero missing/duplicate data, and safe restarts.
 
-### Phần A — Xác định bottleneck và scope
+### Part A — Identify Bottlenecks and Scopes
 
-1. Liệt kê các giới hạn riêng: active partitions, active chunks, HTTP in-flight, HTTP RPS, JDBC pool, broker outstanding messages.
-2. Giải thích vì sao 24 partitions không đồng nghĩa 24 HTTP requests đồng thời.
-3. Chốt identifying `JobParameters`, input snapshot và partition names/ranges bất biến.
-4. Xác định SLA latency và quota API, tìm baseline P50/P95 lúc khỏe.
-5. Quyết định adaptive limiter nằm tại HTTP client boundary hay manager dispatch; lập luận dựa trên transaction span.
+1. List distinct limits: active partitions, active chunks, HTTP in-flight, HTTP RPS, JDBC pool, broker outstanding messages.
+2. Explain why 24 partitions does not equal 24 concurrent HTTP requests.
+3. Lock down identifying `JobParameters`, input snapshot, and immutable partition names/ranges.
+4. Identify latency SLAs and API quotas, measuring healthy P50/P95 baselines.
+5. Decide whether the adaptive limiter lives at the HTTP client boundary or manager dispatch; justify using transaction spans.
 
-### Phần B — Viết controller và gate
+### Part B — Build Controller and Gate
 
-6. Cài `AdaptivePermitGate(2,16,4)`; viết unit test không rò permit.
-7. Thực hiện AIMD trên các cửa sổ metrics, có minSamples, cooldown và bound.
-8. Tạo recorder thread-safe tính latency histogram, overload rate và utilization; tránh bỏ các request timeout.
-9. Cài hard executor cap và kiểm thử gate không cho in-flight vượt giới hạn ổn định.
-10. Thêm safe fallback khi controller không tick hoặc metrics source mất.
+6. Implement `AdaptivePermitGate(2,16,4)`; write unit tests proving zero permit leaks.
+7. Implement AIMD over metrics windows with `minSamples`, cooldowns, and bounds.
+8. Build a thread-safe recorder tracking latency histograms, overload rates, and utilization; ensure timed-out requests are not dropped.
+9. Configure a hard executor cap and verify the gate keeps in-flight within bounds steadily.
+10. Add a safe fallback when controller ticks stop or metrics sources disappear.
 
-### Phần C — Nối Spring Batch
+### Part C — Wire Spring Batch
 
-11. Dùng Spring Batch 5.x `PartitionStep`, `TaskExecutorPartitionHandler` hoặc builder có executor; giữ `Partitioner` cố định.
-12. Cấp reader `@StepScope` theo `ExecutionContext` và writer idempotent theo business effect key.
-13. Gọi API với per-attempt timeout, xin/trả permit bằng `try-with-resources`.
-14. Thực hiện bounded retry/backoff cho transient 503/timeout; **không** skip item chỉ vì thiếu permit.
-15. Đo chunk transaction duration và connection pool pending khi controller giảm limit.
+11. Use Spring Batch 5.x `PartitionStep`, `TaskExecutorPartitionHandler`, or an executor-backed builder; keep `Partitioner` fixed.
+12. Provide `@StepScope` readers per `ExecutionContext` and writers idempotent by business effect key.
+13. Call the API with per-attempt timeouts, acquiring/returning permits via `try-with-resources`.
+14. Configure bounded retry/backoff for transient 503s/timeouts; **never** skip items merely for missing permits.
+15. Measure chunk transaction duration and pending connection pool waits when the controller lowers limits.
 
-### Phần D — Kiểm thử quá tải và phục hồi
+### Part D — Test Overload and Recovery
 
-16. Fake API healthy 20 giây, overload 30 giây, recovery 30 giây; log target limit, in-flight, P95, 503 và useful commits/s.
-17. So sánh static concurrency 4/24 với adaptive 2..24, giữ input snapshot và test server capacity tương đương.
-18. Chèn 429 với `Retry-After`; kiểm tra controller phối hợp rate limiter chứ không retry sớm.
-19. Chạy sáu JVM cùng tăng local limit; chứng minh **global concurrency/rate cap** không bị vượt.
-20. Tạm ngắt quota coordinator; xác minh fail-open/fail-closed đúng chính sách.
-21. Trong remote chunking, cố làm reply chậm rồi redeliver chunk; quan sát manager outstanding và item idempotency.
-22. Trong remote partitioning, làm worker A mất heartbeat nhưng vẫn sống; kiểm tra khả năng fencing trước khi B được quyền ghi.
-23. Kill worker sau business commit trước ACK/reply; restart với cùng logical keys, đối soát không thiếu/trùng effects.
-24. Cho source tăng đầu vào 10 lần trong 10 giây; kiểm tra bounded queue và source backpressure thay vì chỉ gate rejects.
+16. Mock API healthy 20s, overloaded 30s, recovering 30s; log target limit, in-flight, P95, 503s, and useful commits/s.
+17. Compare static concurrency 4/24 against adaptive 2..24 under identical input snapshots and mock server capacity.
+18. Inject 429s with `Retry-After`; verify the controller coordinates with rate limiters rather than retrying early.
+19. Run six JVMs raising local limits together; prove the **global concurrency/rate cap** is never breached.
+20. Sever the quota coordinator; verify fail-open/fail-closed matches policy.
+21. In remote chunking, intentionally delay replies and trigger chunk redelivery; observe manager outstanding counts and item idempotency.
+22. In remote partitioning, make worker A stop heartbeating while still alive; verify fencing before worker B may write.
+23. Kill a worker after business commit before ACK/reply; restart with the same logical keys and reconcile zero missing/duplicate effects.
+24. Spike source intake 10× for 10 seconds; verify bounded queues and source backpressure instead of mere gate rejections.
 
-### Phần E — Báo cáo kỹ thuật
+### Part E — Technical Report
 
-25. Vẽ trên cùng trục thời gian: adaptive limit, in-flight, P95, HTTP errors, queue age và useful commits/s.
-26. Đo recovery time, retry amplification, lock waits và tỷ lệ duplicate deliveries.
-27. So tập `source_id` của snapshot với staging/business output; phân loại intentional filters/quarantine riêng.
-28. Ghi các ràng buộc: local vs global permits, rate quotas, fallback, controller ownership, data correctness.
-29. Viết runbook giảm tải khi API 503, rollback/restart khi worker crash và ramp-up sau phục hồi.
-30. Kết luận giới hạn thích hợp cho từng endpoint; không chọn thông số chỉ từ CPU hay một run không có fault injection.
+25. Plot on one shared timeline: adaptive limit, in-flight, P95, HTTP errors, queue age, and useful commits/s.
+26. Measure recovery time, retry amplification, lock waits, and duplicate delivery rates.
+27. Reconcile snapshot `source_id` sets against staging/business outputs; separate intentional filters and quarantines.
+28. Document constraints: local vs. global permits, rate quotas, fallbacks, controller ownership, and data correctness.
+29. Write runbooks for load shedding on API 503s, rollback/restart on worker crashes, and post-recovery ramp-up.
+30. Conclude appropriate limits per endpoint; never pick tuning values from CPU alone or a single fault-free run.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Adaptive concurrency khác rate limiting ở đơn vị và cơ chế nào?
-2. Little's Law giải thích mối quan hệ concurrency, latency và throughput thế nào?
-3. Vì sao latency tăng không đồng nghĩa nên tăng concurrency?
-4. Những tín hiệu nào gợi ý downstream đang quá tải, và tín hiệu nào có thể đánh lừa controller?
-5. AIMD khác điều khiển dựa latency gradient ở điểm nào?
-6. Vì sao giảm nhân nhanh nhưng tăng cộng chậm thường hữu ích dưới outage?
-7. Tại sao cần `minSamples`, smoothing, cooldown và hysteresis?
-8. Baseline P95 lấy từ một cache hit cực nhanh có nguy cơ gì?
-9. Khi không có completion nào vì mọi request đang treo, controller chỉ dựa vào completed samples sẽ sai ra sao?
-10. Vì sao limit giảm từ 16 xuống 4 không nên cancel 12 HTTP/JDBC operations đang chạy?
-11. Khi `Semaphore` có số permits thay đổi động, điều gì phải được thiết kế để tránh sai permit accounting?
-12. `tryAcquire` thất bại trong `ItemProcessor` có nên `return null` để bỏ item không?
-13. Vì sao retry thiếu permit ngay trong chunk transaction có thể làm database chậm thêm?
-14. `gridSize` có phải nút điều khiển an toàn để rebalance các partition của cùng `JobInstance` không?
-15. `@StepScope` có bảo đảm một bean per chunk thread hay không?
-16. Limiter local của 12 JVM có bảo đảm global concurrency không?
-17. Vì sao cần cả global rate limit và global concurrency limit?
-18. Quota coordinator bị chia cắt mạng cần lease/fencing hoặc fallback gì?
-19. Remote chunking cần giới hạn outstanding `ChunkRequest` bên cạnh HTTP permits vì sao?
-20. Manager timeout trong remote partitioning có chứng minh worker cũ đã chết không?
-21. AIMD giảm permits có thể tự bảo đảm idempotent side effect không?
-22. Khi HTTP POST đã commit nhưng client timeout, giải pháp an toàn để retry là gì?
-23. Vì sao không thể suy số HTTP retries từ `BATCH_STEP_EXECUTION.ROLLBACK_COUNT`?
-24. Những metrics nào phải quan sát cùng nhau để phát hiện overthrottle?
-25. Nếu P95 giảm nhưng queue age tăng nhanh và useful throughput giảm, bạn sẽ điều tra gì?
-26. Vì sao circuit breaker không thay thế adaptive permits hoặc retry budget?
-27. Vì sao mỗi tenant/job có thể cần quota riêng thay vì tranh một global FIFO queue?
-28. Khi nào nên giữ concurrency cố định thay vì adaptive?
-29. Test fault-injection nào chứng minh hệ thống không nhân đôi business effect sau broker redelivery?
-30. Điều kiện nào cần đạt trước khi publish dữ liệu đã xử lý sau outage/restart?
+1. In what units and mechanisms does adaptive concurrency differ from rate limiting?
+2. How does Little's Law relate concurrency, latency, and throughput?
+3. Why doesn't rising latency automatically mean you should raise concurrency?
+4. Which signals indicate downstream overload, and which signals can mislead a controller?
+5. How does AIMD differ from latency-gradient control?
+6. Why are fast multiplicative cuts and slow additive increases usually helpful during outages?
+7. Why are `minSamples`, smoothing, cooldowns, and hysteresis necessary?
+8. What risk comes from basing baseline P95 on an ultra-fast cache hit?
+9. When zero completions arrive because all requests are hung, how does a completion-only controller go wrong?
+10. Why shouldn't lowering a limit from 16 to 4 cancel 12 already-running HTTP/JDBC operations?
+11. When dynamically changing `Semaphore` permits, what must be designed to avoid corrupt permit accounting?
+12. Should a failed `tryAcquire` inside `ItemProcessor` `return null` to drop the item?
+13. Why can retrying permit exhaustion directly inside a chunk transaction slow the database further?
+14. Is `gridSize` a safe control knob for rebalancing partitions of the same `JobInstance`?
+15. Does `@StepScope` guarantee one bean per chunk thread?
+16. Do local limiters across 12 JVMs enforce global concurrency?
+17. Why are both global rate limits and global concurrency limits often needed?
+18. What lease/fencing or fallback does a partitioned quota coordinator require?
+19. Why must remote chunking bound outstanding `ChunkRequest`s in addition to HTTP permits?
+20. Does a manager timeout in remote partitioning prove the old worker is dead?
+21. Does AIMD lowering permits guarantee idempotent side effects?
+22. When an HTTP `POST` committed before a client timeout, what makes retrying safe?
+23. Why can't you infer HTTP retry counts from `BATCH_STEP_EXECUTION.ROLLBACK_COUNT`?
+24. Which metrics must be inspected together to detect over-throttling?
+25. If P95 drops while queue age spikes and useful throughput falls, what do you investigate?
+26. Why doesn't a circuit breaker replace adaptive permits or retry budgets?
+27. Why might each tenant/job need its own quota instead of sharing one global FIFO queue?
+28. When should concurrency stay static instead of adaptive?
+29. Which fault-injection test proves the system never duplicates business effects after broker redelivery?
+30. What conditions must pass before publishing processed data after an outage/restart?
 
-## 26. Tài liệu tham khảo
+## 26. References
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing / Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
 - [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html).
@@ -1599,9 +1599,4 @@ Một unit test `onWindow` PASS không chứng minh metric classifier, recorder 
 - [Netflix concurrency-limits — Adaptive concurrency control patterns](https://github.com/Netflix/concurrency-limits).
 - [AWS Builders' Library — Timeouts, retries and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
 
-**Ghi nhớ:** Adaptive concurrency là **vòng phản hồi điều chỉnh số thao tác mới được phép chạy đồng thời**, không phải tự tăng `gridSize` hay thay thế rate limiter. Chọn đúng ranh giới tài nguyên, đo latency và dấu hiệu bão hòa cùng throughput hữu ích, dùng AIMD/gradient với min/max, smoothing và cooldown, đồng thời bảo vệ API bằng quota toàn cluster, circuit breaker, retry budget và backpressure từ nguồn. Trong Spring Batch, điều chỉnh permits không được phá `StepExecution`, checkpoint, transaction hoặc ownership. Hãy kiểm thử request chậm, broker redelivery và crash sau commit; cuối cùng phải chứng minh **dữ liệu đầy đủ, không trùng và downstream phục hồi mà không có retry storm**.
-
-
-
-
-
+**Key takeaway:** Adaptive concurrency is **a feedback loop adjusting how many new operations may run concurrently**, not dynamically mutating `gridSize` or replacing rate limiters. Pick the right resource boundary, measure latency and saturation signals alongside useful throughput, apply AIMD/gradient control with min/max bounds, smoothing, and cooldowns, and protect APIs with cluster-wide quotas, circuit breakers, retry budgets, and source backpressure. In Spring Batch, adjusting permits must never break `StepExecution`, checkpoints, transactions, or ownership. Test slow requests, broker redeliveries, and post-commit crashes; ultimately prove **complete data, zero duplicates, and downstream recovery without retry storms**.

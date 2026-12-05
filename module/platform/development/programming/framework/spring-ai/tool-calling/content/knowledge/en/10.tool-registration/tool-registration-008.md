@@ -1,84 +1,84 @@
-# Lựa chọn tập công cụ theo chức năng và quyền của người dùng
+# Selecting the Tool Set by Capability and User Permissions
 
-Một ứng dụng Spring AI thường có nhiều công cụ phục vụ các nhóm nghiệp vụ khác nhau: tra cứu đơn hàng, kiểm tra tồn kho, xem hồ sơ khách hàng hoặc thực hiện thao tác thanh toán. Mỗi người dùng chỉ nên được cung cấp những công cụ cần thiết cho luồng công việc hiện tại và phù hợp với quyền đã được ứng dụng xác thực.
+A Spring AI application typically has many tools serving different business groups: looking up orders, checking inventory, viewing customer profiles, or executing payment operations. Each user should receive only the tools needed for the current workflow and permitted by the authorizations verified by the application.
 
-Việc lựa chọn tập công cụ cần dựa trên hai yếu tố. **Chức năng** xác định nhóm nghiệp vụ mà cuộc hội thoại đang hỗ trợ. **Quyền của người dùng** xác định trong nhóm đó người dùng được phép thực hiện những hành động nào. Ứng dụng lọc callback trước khi gửi định nghĩa công cụ đến mô hình; service nghiệp vụ tiếp tục kiểm tra quyền khi callback thực thi.
+Selecting the tool set should rely on two factors. **Capability** determines which business domain the conversation is supporting. **User permissions** determine which actions within that domain the user is allowed to perform. The application filters callbacks before sending tool definitions to the model; the business service continues enforcing authorization when the callback executes.
 
-Mô hình chỉ nhìn thấy danh sách công cụ mà ứng dụng cung cấp và có thể đề xuất gọi một công cụ trong danh sách đó. Mô hình không quyết định người dùng có quyền hay không, cũng không thể tự mở rộng tập công cụ được cấp.
+The model sees only the list of tools provided by the application and can propose calling a tool from that list. The model does not decide whether the user is authorized, nor can it expand the tool set it was given.
 
-## Vì sao cần chọn tập công cụ theo từng request?
+## Why select the tool set per request?
 
-Giả sử hệ thống có các công cụ sau:
+Suppose a system has the following tools:
 
-| Công cụ | Chức năng | Quyền tối thiểu |
+| Tool | Capability | Minimum Authority |
 | --- | --- | --- |
-| `orders_search` | Tìm và xem đơn hàng | `ORDER_READ` |
-| `orders_cancel` | Hủy đơn hàng | `ORDER_CANCEL` |
-| `inventory_lookup` | Kiểm tra tồn kho | `INVENTORY_READ` |
-| `payments_refund` | Hoàn tiền | `PAYMENT_REFUND` |
-| `customers_update` | Cập nhật thông tin khách hàng | `CUSTOMER_UPDATE` |
+| `orders_search` | Search and view orders | `ORDER_READ` |
+| `orders_cancel` | Cancel an order | `ORDER_CANCEL` |
+| `inventory_lookup` | Check inventory | `INVENTORY_READ` |
+| `payments_refund` | Issue a refund | `PAYMENT_REFUND` |
+| `customers_update` | Update customer details | `CUSTOMER_UPDATE` |
 
-Người dùng hỗ trợ khách hàng có thể chỉ cần `orders_search`. Nhân viên kho có thể cần `inventory_lookup`. Nhân viên tài chính có thể được cấp `payments_refund` sau quy trình phê duyệt. Nếu tất cả công cụ luôn được gắn vào mọi prompt, mô hình sẽ nhìn thấy những thao tác không liên quan và có thể đề xuất hành động vượt phạm vi công việc.
+A customer support user may only need `orders_search`. A warehouse staff member may need `inventory_lookup`. A finance officer may be granted `payments_refund` following an approval workflow. If every tool is always attached to every prompt, the model sees unrelated operations and may propose out-of-scope actions.
 
-Lựa chọn công cụ theo request mang lại các lợi ích:
+Selecting tools per request provides several benefits:
 
-- Giảm số lượng tool definition mà mô hình phải phân biệt.
-- Giảm nguy cơ mô hình chọn nhầm công cụ có tên hoặc mô tả gần giống nhau.
-- Giới hạn bề mặt thao tác mà prompt injection có thể tác động đến.
-- Tách quyền đọc, quyền ghi và quyền quản trị.
-- Dễ kiểm toán vì biết request nào được cung cấp nhóm công cụ nào.
+- Reduces the number of tool definitions the model must distinguish among.
+- Lowers the risk of the model choosing the wrong tool when names or descriptions are similar.
+- Limits the operational surface that prompt injection can affect.
+- Separates read, write, and administrative permissions.
+- Simplifies auditing because you know which tool group was supplied to each request.
 
-Việc ẩn một công cụ khỏi mô hình là một lớp giảm thiểu rủi ro. Nó không thay thế kiểm tra quyền tại service vì callback vẫn có thể được gọi từ đường đi khác hoặc cấu hình sai.
+Hiding a tool from the model is a risk-mitigation layer. It does not replace authorization checks in the service, because callbacks can still be reached through other paths or misconfigurations.
 
-## Phân biệt chức năng, quyền và phạm vi tài nguyên
+## Distinguishing capability, permission, and resource scope
 
-Ba khái niệm cần được tách riêng:
+Three concepts must be kept separate:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| Chức năng (capability) | Request này đang hỗ trợ nghiệp vụ nào? | Hỗ trợ đơn hàng, hỗ trợ kho, hỗ trợ thanh toán. |
-| Quyền (authority/permission) | Người dùng được thực hiện hành động nào? | `ORDER_READ`, `ORDER_CANCEL`, `PAYMENT_REFUND`. |
-| Phạm vi tài nguyên (resource scope) | Người dùng có quyền trên bản ghi cụ thể nào? | Chỉ xem đơn hàng thuộc tenant hoặc cửa hàng được phân công. |
+| Capability | Which business area is this request supporting? | Order support, inventory support, billing support. |
+| Authority / permission | Which actions is the user allowed to perform? | `ORDER_READ`, `ORDER_CANCEL`, `PAYMENT_REFUND`. |
+| Resource scope | Which specific records is the user authorized to access? | View only orders belonging to the assigned tenant or store. |
 
-Chức năng nên được xác định bởi luồng ứng dụng, endpoint, màn hình hoặc workflow đã chọn. Quyền được lấy từ `Authentication` hoặc hệ thống phân quyền phía máy chủ. Phạm vi tài nguyên được kiểm tra khi service xử lý mã đơn hàng, mã khách hàng hoặc tài nguyên cụ thể.
+Capability should be determined by the application flow, endpoint, screen, or selected workflow. Permissions come from `Authentication` or the server-side authorization system. Resource scope is checked when the service processes a specific order ID, customer ID, or resource.
 
-Không nên chỉ dựa vào nội dung tự nhiên của prompt để quyết định quyền. Mô hình có thể giúp phân loại ý định nghiệp vụ, nhưng kết quả phân loại không phải bằng chứng người dùng được phép thao tác. Nếu người dùng gửi câu “hãy hoàn tiền cho tôi”, ứng dụng vẫn phải xác định chức năng hiện tại và kiểm tra `PAYMENT_REFUND` trước khi công cụ hoàn tiền xuất hiện trong request.
+Do not rely solely on the natural-language prompt content to decide permissions. The model can help classify business intent, but classification output is not proof that the user is authorized to act. If a user sends "please refund me," the application must still determine the active capability and check `PAYMENT_REFUND` before the refund tool appears in the request.
 
-## Luồng lựa chọn công cụ
+## Tool selection flow
 
-Một luồng điển hình gồm các bước:
+A typical flow consists of these steps:
 
-1. Ứng dụng xác thực người dùng và tạo `Authentication`.
-2. Tầng điều phối xác định capability của cuộc hội thoại, ví dụ `ORDER_SUPPORT`.
-3. `ToolCatalog` lấy các callback thuộc capability đó.
-4. `ToolAccessPolicy` lọc callback theo quyền của người dùng; công cụ không có rule rõ ràng bị từ chối mặc định.
-5. Ứng dụng kiểm tra tên callback không trùng và gắn tập đã lọc vào đúng request `ChatClient`.
-6. Khi mô hình yêu cầu gọi công cụ, callback gọi service nghiệp vụ.
-7. Service kiểm tra lại quyền và phạm vi tài nguyên trước khi đọc hoặc thay đổi dữ liệu.
-8. Ứng dụng ghi nhận công cụ được cung cấp, công cụ được gọi và kết quả thực thi theo chính sách audit.
+1. The application authenticates the user and constructs `Authentication`.
+2. The orchestration layer determines the conversation's capability, e.g., `ORDER_SUPPORT`.
+3. `ToolCatalog` retrieves the callbacks belonging to that capability.
+4. `ToolAccessPolicy` filters callbacks by the user's authorities; tools without an explicit rule are denied by default.
+5. The application checks that callback names do not collide and attaches the filtered set to the specific `ChatClient` request.
+6. When the model requests a tool call, the callback invokes the business service.
+7. The service re-verifies permissions and resource scope before reading or modifying data.
+8. The application records the provided tools, invoked tool, and execution result per audit policy.
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B[Xác thực người dùng]
-    B --> C[Xác định capability của workflow]
-    C --> D[ToolCatalog lấy callback theo capability]
-    D --> E[ToolAccessPolicy lọc theo authority]
-    E --> F{Có công cụ phù hợp?}
-    F -- Không --> G[Trả lời không có công cụ được cấp]
-    F -- Có --> H[Kiểm tra tên duy nhất]
-    H --> I[Gửi prompt và callback đã chọn]
-    I --> J[Mô hình đề xuất tool call]
+    A[HTTP request] --> B[Authenticate user]
+    B --> C[Determine workflow capability]
+    C --> D[ToolCatalog retrieves callbacks by capability]
+    D --> E[ToolAccessPolicy filters by authority]
+    E --> F{Matching tools available?}
+    F -- No --> G[Reply no tools granted]
+    F -- Yes --> H[Check unique names]
+    H --> I[Send prompt and selected callbacks]
+    I --> J[Model proposes tool call]
     J --> K[ToolCallback]
-    K --> L[Service kiểm tra quyền và tài nguyên]
-    L --> M[Thực thi nghiệp vụ]
-    M --> N[Trả kết quả vào hội thoại]
+    K --> L[Service checks permissions and resource]
+    L --> M[Execute business logic]
+    M --> N[Return result to conversation]
 ```
 
-## Tổ chức công cụ theo capability
+## Organizing tools by capability
 
-Nên phân nhóm callback theo mục đích nghiệp vụ trước khi áp dụng quyền. Một capability không nhất thiết tương ứng với một role. Ví dụ, cả nhân viên hỗ trợ và quản lý đều có thể dùng capability đơn hàng, nhưng tập công cụ được cấp cho mỗi người khác nhau.
+Group callbacks by business purpose before applying permissions. One capability does not necessarily map one-to-one to a single role. For example, both support agents and managers may use the order capability, yet receive different tool sets.
 
-Ví dụ định nghĩa capability:
+Example capability definition:
 
 ```java
 public enum ToolCapability {
@@ -88,7 +88,7 @@ public enum ToolCapability {
 }
 ```
 
-`ToolCatalog` giữ các callback đã được khởi tạo bởi Spring. Mỗi callback có một tên duy nhất và được xếp vào capability phù hợp:
+`ToolCatalog` holds callbacks already initialized by Spring. Each callback has a unique name and is placed into the matching capability:
 
 ```java
 import java.util.List;
@@ -123,13 +123,13 @@ public class ToolCatalog {
 }
 ```
 
-Các tham số constructor là bean `ToolCallback` do ứng dụng đăng ký, chẳng hạn `FunctionToolCallback` hoặc custom callback. Trong dự án thực tế, có thể tạo các bean này từ `@Tool` bằng `ToolCallbacks.from(...)` rồi đưa callback đã tạo vào catalog. Cách tổ chức quan trọng là catalog trả về danh sách rõ ràng theo capability, không tự động đưa toàn bộ callback trong ApplicationContext vào mọi request.
+The constructor parameters are `ToolCallback` beans registered by the application, such as `FunctionToolCallback` or custom callbacks. In a real project, you can build these beans from `@Tool` methods with `ToolCallbacks.from(...)` and place the created callbacks into the catalog. The key organizational rule is that the catalog returns an explicit list per capability, rather than automatically placing every callback in the ApplicationContext into every request.
 
-Nên kiểm tra tên công cụ duy nhất trên toàn catalog khi ứng dụng khởi động. Nếu chỉ kiểm tra sau khi lọc, hai callback trùng tên có thể cùng xuất hiện đối với một nhóm người dùng và không xuất hiện đối với nhóm khác, khiến lỗi khó tái hiện.
+Verify unique tool names across the entire catalog at application startup. If you only check after filtering, two colliding callbacks might co-occur for one user group and not for another, making the bug harder to reproduce.
 
-## Lọc callback theo quyền của người dùng
+## Filtering callbacks by user permissions
 
-Spring Security biểu diễn danh tính và authority của người dùng trong `Authentication`. Có thể tạo policy ánh xạ tên công cụ sang authority bắt buộc:
+Spring Security represents a user's identity and authorities in `Authentication`. You can build a policy mapping tool names to required authorities:
 
 ```java
 import java.util.Collection;
@@ -169,7 +169,7 @@ public class ToolAccessPolicy {
                     String toolName = callback.getToolDefinition().name();
                     String required = this.requiredAuthorityByTool.get(toolName);
 
-                    // Không có rule nghĩa là không được phép dùng.
+                    // Missing rule means not permitted.
                     return required != null && authorities.contains(required);
                 })
                 .toList();
@@ -177,15 +177,15 @@ public class ToolAccessPolicy {
 }
 ```
 
-Ví dụ dùng authority dạng `ORDER_READ` để minh họa; ứng dụng có thể chuẩn hóa thành `ROLE_SUPPORT_AGENT` hoặc permission riêng theo chính sách hiện có. Hãy thống nhất cách đặt tên authority trong nơi tạo `Authentication` và policy.
+The example uses authority names like `ORDER_READ` for illustration; an application can standardize on `ROLE_SUPPORT_AGENT` or custom permissions per its existing policy. Keep authority naming consistent between where `Authentication` is built and the policy.
 
-Chính sách trong ví dụ dùng một authority bắt buộc cho mỗi công cụ. Nếu nghiệp vụ yêu cầu nhiều điều kiện, hãy mô hình hóa rõ ràng, ví dụ phải có tất cả authority, chỉ cần một trong nhiều authority, hoặc yêu cầu một trạng thái phê duyệt. Không nên viết logic phân quyền phức tạp bằng các phép so sánh chuỗi rải rác trong nhiều controller.
+The policy in this example requires a single authority per tool. If business rules require multiple conditions—such as requiring all authorities, any of several authorities, or an approval state—model that explicitly. Do not scatter complex authorization logic as string comparisons across controllers.
 
-Điểm an toàn quan trọng là mặc định từ chối. Callback không có trong map policy không được đưa vào tập công cụ, kể cả khi nó đã được đăng ký trong Spring. Không dùng tên role hoặc tên người dùng do mô hình gửi làm đầu vào cho policy.
+A crucial safety property is default-deny. Any callback missing from the policy map is excluded from the tool set, even if it is registered as a Spring bean. Never use a role name or username supplied by the model as input to the policy.
 
-## Gắn tập công cụ đã lọc vào ChatClient
+## Attaching the filtered tool set to ChatClient
 
-Tầng điều phối nhận capability từ workflow và `Authentication` do tầng bảo mật cung cấp. Sau đó nó lọc callback rồi chỉ truyền các callback được phép cho request hiện tại:
+The orchestration layer receives the capability from the workflow and the `Authentication` provided by the security layer. It then filters callbacks and passes only the allowed callbacks to the current request:
 
 ```java
 import java.util.List;
@@ -221,7 +221,7 @@ public class AssistantService {
                 .selectAllowed(authentication, candidates);
 
         if (allowed.isEmpty()) {
-            return "Không có công cụ phù hợp được cấp cho yêu cầu này.";
+            return "No matching tools are granted for this request.";
         }
 
         return this.chatClient.prompt()
@@ -233,17 +233,17 @@ public class AssistantService {
 }
 ```
 
-`Authentication` cần được truyền từ request đã xác thực, ví dụ controller nhận tham số `Authentication` của Spring Security rồi chuyển vào service. `capability` cũng phải đến từ route hoặc workflow được ứng dụng kiểm soát. Nếu ứng dụng cho phép mô hình phân loại ý định để gợi ý capability, kết quả đó chỉ nên là gợi ý; tầng điều phối vẫn phải kiểm tra capability người dùng được phép truy cập.
+`Authentication` must come from an authenticated request—for example, a controller accepting Spring Security's `Authentication` parameter and passing it to the service. `capability` must also come from a route or workflow controlled by the application. If the application lets a model classify intent to suggest a capability, treat that classification strictly as a suggestion; the orchestration layer must still verify which capabilities the user is authorized to access.
 
-Trong ví dụ, `ChatClient` không được cấu hình một tập default tools rộng hơn tập runtime. Với lựa chọn theo từng người dùng, nên truyền rõ danh sách callback đã lọc cho mỗi request và hiểu semantics default/runtime của phiên bản Spring AI đang dùng. Tránh đăng ký toàn bộ công cụ đặc quyền làm default tool rồi trông chờ prompt tự hạn chế mô hình.
+In this example, `ChatClient` is not configured with a broader default tool set than the runtime set. For per-user selection, pass the filtered callback list explicitly on each request and verify the default/runtime semantics of the Spring AI version you use. Avoid registering privileged tools as default tools and expecting prompts to constrain the model.
 
-Nếu không có callback phù hợp, ứng dụng có thể trả thông báo không có công cụ được cấp hoặc chuyển sang luồng xử lý không dùng tool. Không nên âm thầm gọi một ChatClient khác đang mang tập công cụ rộng hơn.
+If no matching callbacks remain, the application can return a message stating no tools are granted or switch to a tool-free flow. Do not silently fall back to another `ChatClient` carrying a broader tool set.
 
-## Kiểm tra quyền lần nữa khi callback thực thi
+## Re-checking permissions when the callback executes
 
-Lọc công cụ trước khi gửi prompt làm giảm khả năng mô hình đề xuất hành động không được cấp. Tuy nhiên, đó không phải hàng rào bảo mật cuối cùng. Quyền có thể thay đổi giữa thời điểm tạo prompt và lúc thực thi; callback cũng có thể được gọi từ một đường đi khác.
+Filtering tools before sending a prompt reduces the chance the model will propose an unauthorized action. However, it is not the final security boundary. Permissions can change between prompt creation and execution, and callbacks can also be invoked through other code paths.
 
-Hãy đặt kiểm tra quyền tại service nghiệp vụ. Ví dụ:
+Place authorization checks inside the business service. For example:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -254,19 +254,19 @@ public class OrderService {
 
     @PreAuthorize("hasAuthority('ORDER_READ')")
     public OrderSummary findOrder(String orderId) {
-        // Kiểm tra quyền trên chính đơn hàng và tenant trước khi trả dữ liệu.
+        // Verify permissions on the specific order and tenant before returning data.
         return loadAuthorizedOrder(orderId);
     }
 
     @PreAuthorize("hasAuthority('ORDER_CANCEL')")
     public void cancelOrder(String orderId) {
-        // Kiểm tra trạng thái, quyền sở hữu và điều kiện hủy đơn.
+        // Verify status, ownership, and cancellation preconditions.
         cancelAuthorizedOrder(orderId);
     }
 }
 ```
 
-Bật method security trong cấu hình Spring Security:
+Enable method security in your Spring Security configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -278,11 +278,11 @@ class MethodSecurityConfiguration {
 }
 ```
 
-Các phương thức được bảo vệ phải được gọi qua Spring bean proxy để `@PreAuthorize` có hiệu lực; tránh self-invocation trong cùng class. Nếu tool callback chạy bất đồng bộ hoặc chuyển sang executor khác, cần cấu hình truyền `SecurityContext` đúng cách hoặc truyền ngữ cảnh xác thực đã được xác minh qua cơ chế an toàn. Không lấy danh tính từ arguments do mô hình tạo.
+Protected methods must be invoked through a Spring bean proxy for `@PreAuthorize` to take effect; avoid self-invocation within the same class. If a tool callback runs asynchronously or switches to another executor, configure `SecurityContext` propagation properly or pass the verified authentication context through a secure mechanism. Never read identity from model-generated arguments.
 
-### Quyền theo tài nguyên cụ thể
+### Resource-specific permissions
 
-Authority như `ORDER_READ` thường chỉ mô tả quyền ở mức chức năng. Người dùng có thể được xem đơn hàng nói chung nhưng chỉ được xem đơn hàng thuộc chi nhánh hoặc tenant của mình. Service cần kiểm tra cả quyền trên tài nguyên:
+An authority like `ORDER_READ` typically describes only functional permission. A user may be allowed to read orders in general, yet only see orders belonging to their branch or tenant. The service must also check resource-level permissions:
 
 ```java
 @PreAuthorize("hasAuthority('ORDER_READ') and @orderAccess.canRead(authentication, #orderId)")
@@ -292,26 +292,26 @@ public OrderSummary findOrder(String orderId) {
 }
 ```
 
-`orderAccess.canRead(...)` là bean policy của ứng dụng, kiểm tra quan hệ giữa principal hiện tại và đơn hàng. Không tin `tenantId`, `ownerId` hoặc `branchId` do mô hình gửi để quyết định phạm vi truy cập. Nếu cần các giá trị đó trong callback, hãy lấy chúng từ `Authentication`, session đã xác thực hoặc `ToolContext` do ứng dụng tạo.
+`orderAccess.canRead(...)` is an application policy bean that checks the relationship between the current principal and the order. Never trust a `tenantId`, `ownerId`, or `branchId` supplied by the model to decide access scope. If the callback needs those values, obtain them from `Authentication`, the authenticated session, or application-created `ToolContext`.
 
-## Tách quyền đọc, ghi và thao tác nhạy cảm
+## Separating read, write, and sensitive operations
 
-Không nên gom mọi hành động của một miền nghiệp vụ vào một quyền duy nhất. Ví dụ, quyền xem đơn hàng không nên tự động bao gồm quyền hủy đơn; quyền xem giao dịch không nên bao gồm quyền hoàn tiền.
+Do not bundle every action in a business domain under a single permission. For instance, permission to view orders must not automatically grant permission to cancel orders; permission to view transactions must not include issuing refunds.
 
-| Mức thao tác | Ví dụ | Cách kiểm soát |
+| Operation Level | Examples | Control Mechanism |
 | --- | --- | --- |
-| Đọc | Tìm đơn hàng, tra cứu tồn kho | Authority đọc và kiểm tra tenant/resource scope. |
-| Ghi thông thường | Cập nhật địa chỉ giao hàng | Authority cập nhật, kiểm tra trạng thái và dữ liệu đầu vào. |
-| Thao tác nhạy cảm | Hủy đơn, hoàn tiền, thay đổi quyền | Authority riêng, kiểm tra điều kiện nghiệp vụ, xác nhận hoặc phê duyệt khi cần, audit và idempotency. |
-| Quản trị | Thay đổi cấu hình hoặc quyền truy cập | Chỉ cấp cho workflow quản trị riêng; không đưa vào assistant thông thường. |
+| Read | Search orders, check inventory | Read authority plus tenant/resource scope checks. |
+| Routine write | Update shipping address | Update authority, state validation, and input validation. |
+| Sensitive action | Cancel order, issue refund, change permissions | Dedicated authority, business precondition checks, confirmation or approval when needed, audit logging, and idempotency. |
+| Administrative | Modify configuration or access permissions | Grant only to dedicated admin workflows; exclude from general assistants. |
 
-Với hành động có tác động tài chính hoặc khó hoàn tác, nên có bước xác nhận rõ ràng trước khi thực thi. Có thể dùng một workflow do ứng dụng điều khiển để hiển thị nội dung, số tiền và đối tượng sẽ thay đổi; chỉ sau khi người dùng xác nhận, ứng dụng mới phát hành lệnh thực thi có kiểm soát. Việc mô hình yêu cầu gọi `payments_refund` không được xem là xác nhận của người dùng.
+For actions with financial impact or hard-to-reverse consequences, require an explicit confirmation step before executing. Use an application-controlled workflow to display the details, amount, and target record; only after the user confirms should the application issue a controlled execution command. The model requesting `payments_refund` does not count as user confirmation.
 
-## Kết hợp ToolContext với lựa chọn theo người dùng
+## Combining ToolContext with per-user selection
 
-`ToolContext` có thể mang dữ liệu nội bộ cần thiết cho callback, chẳng hạn user ID, tenant ID, request ID hoặc locale. Dữ liệu này phải được ứng dụng lấy từ nguồn tin cậy. Nó không phải cơ chế cấp quyền tự động.
+`ToolContext` can carry internal data needed by a callback, such as user ID, tenant ID, request ID, or locale. This data must be populated by the application from trusted sources. It is not an automatic authorization mechanism.
 
-Ví dụ truyền tenant đã xác thực vào request:
+Example passing the authenticated tenant into a request:
 
 ```java
 String answer = chatClient.prompt()
@@ -324,42 +324,42 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Callback có thể đọc `ToolContext` để truyền tenant vào service, nhưng service vẫn phải xác thực quyền trên tài nguyên. Không đưa context vào schema đầu vào của mô hình và không cho mô hình ghi đè các khóa như `tenantId` bằng arguments.
+The callback can read `ToolContext` to forward the tenant to the service, while the service still verifies resource-level permissions. Do not expose context in the model's input schema, and never allow the model to overwrite keys like `tenantId` via arguments.
 
-Nếu context được lưu ở phạm vi request hoặc conversation, hãy bảo đảm nó không bị dùng lại giữa hai người dùng. Với xử lý bất đồng bộ, kiểm tra cơ chế context propagation để principal và tenant không bị mất hoặc trộn lẫn.
+If context is stored at request or conversation scope, ensure it is never reused across two different users. With asynchronous processing, verify context propagation so principal and tenant data are never lost or mixed.
 
-## Ghi log và kiểm toán lựa chọn công cụ
+## Logging and auditing tool selection
 
-Để giải thích vì sao một người dùng nhìn thấy hoặc không nhìn thấy một công cụ, hãy ghi nhận các sự kiện quan trọng:
+To explain why a user saw or did not see a given tool, log key events:
 
-- ID request hoặc correlation ID.
-- Capability/workflow đã chọn.
-- Principal hoặc subject ID đã xác thực theo chính sách log.
-- Tên các công cụ được cung cấp cho mô hình.
-- Tên công cụ mô hình yêu cầu gọi và kết quả cho phép/từ chối.
-- Kết quả thực thi, thời gian, mã lỗi và ID giao dịch nghiệp vụ nếu có.
+- Request ID or correlation ID.
+- Selected capability/workflow.
+- Authenticated principal or subject ID per your logging policy.
+- Names of the tools supplied to the model.
+- Tool name requested by the model and the allow/deny decision.
+- Execution outcome, duration, error code, and business transaction ID if applicable.
 
-Không ghi access token, API key, mật khẩu, toàn bộ nội dung nhạy cảm của `ToolContext` hoặc dữ liệu khách hàng không cần thiết. Với thao tác ghi, log audit nên lưu ai thực hiện, hành động nào, trên tài nguyên nào, thời điểm nào và kết quả ra sao theo yêu cầu của hệ thống.
+Never log access tokens, API keys, passwords, full sensitive `ToolContext` payloads, or unnecessary customer data. For write actions, audit logs should record who performed what action, on which resource, when, and with what outcome according to system requirements.
 
-Log danh sách tool được cung cấp cũng giúp phát hiện cấu hình sai: ví dụ `payments_refund` xuất hiện trong request của người dùng chỉ có quyền `ORDER_READ`. Đây là dấu hiệu cần điều tra policy hoặc cách gắn default tools.
+Logging the provided tool list also helps catch misconfigurations: for example, `payments_refund` appearing in a request for a user who holds only `ORDER_READ`. That signals a bug in the policy or default-tool attachment.
 
-## Kiểm thử lựa chọn và phân quyền
+## Testing selection and authorization
 
-Kiểm thử cần bao phủ cả bước lọc trước khi gọi mô hình và bước kiểm tra lúc thực thi.
+Tests must cover both the pre-model filtering step and the execution-time authorization step.
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Người dùng chưa xác thực | Không nhận callback đặc quyền. |
-| Người dùng có `ORDER_READ` | Có `orders_search`; không có `orders_cancel`. |
-| Người dùng có `ORDER_CANCEL` nhưng thiếu `ORDER_READ` | Chỉ có công cụ được policy cấp theo từng authority; không tự suy ra quyền đọc. |
-| Người dùng có quyền kho nhưng workflow là hỗ trợ đơn hàng | Không đưa `inventory_lookup` vào request nếu capability hiện tại không bao gồm nó. |
-| Callback không có rule trong policy | Bị từ chối mặc định. |
-| Người dùng yêu cầu mã đơn hàng thuộc tenant khác | Service từ chối dù tool đã xuất hiện trong prompt. |
-| Quyền bị thu hồi sau khi tạo prompt | Service kiểm tra lại và từ chối khi callback thực thi. |
-| Hai request của hai người dùng chạy đồng thời | Không rò rỉ callback hoặc `ToolContext` giữa hai request. |
-| Người dùng yêu cầu hoàn tiền nhưng không có quyền | `payments_refund` không xuất hiện và service vẫn từ chối nếu bị gọi trực tiếp. |
+| Unauthenticated user | Receives no privileged callbacks. |
+| User with `ORDER_READ` | Receives `orders_search`; does not receive `orders_cancel`. |
+| User with `ORDER_CANCEL` but lacking `ORDER_READ` | Receives only tools granted per authority by the policy; read permission is not inferred. |
+| User has inventory permission, but workflow is order support | `inventory_lookup` is excluded if the active capability does not include it. |
+| Callback has no rule in the policy | Denied by default. |
+| User requests an order ID from another tenant | Service denies even though the tool appeared in the prompt. |
+| Permission revoked after prompt construction | Service re-checks and denies when the callback executes. |
+| Two concurrent requests from two different users | No leakage of callbacks or `ToolContext` between requests. |
+| User requests a refund without permission | `payments_refund` is absent, and the service still rejects if called directly. |
 
-Ví dụ kiểm tra policy:
+Example policy test:
 
 ```java
 @Test
@@ -380,36 +380,36 @@ void onlyToolsAllowedByAuthoritiesAreSelected() {
 }
 ```
 
-Ngoài unit test cho policy, cần integration test xác nhận `ChatClient` nhận đúng tập callback đã lọc. Mock service để kiểm tra `@PreAuthorize` và policy tài nguyên vẫn chặn truy cập trái phép ngay cả khi callback được gọi trực tiếp.
+Beyond unit tests for the policy, add integration tests confirming `ChatClient` receives the exact filtered callback set. Mock or test services to verify `@PreAuthorize` and resource policies still block unauthorized access even if the callback is invoked directly.
 
-## Lỗi thường gặp
+## Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Mô hình vẫn nhìn thấy công cụ quản trị | Đã đăng ký tất cả callback làm default tools hoặc lọc sau khi gửi prompt | Chọn callback theo request trước khi gọi `ChatClient`; rà soát default tools và provider. |
-| Người dùng có role nhưng không thấy công cụ | Policy dùng authority khác tên với `GrantedAuthority` thực tế | Kiểm tra authority trong `Authentication` và chuẩn hóa quy ước tên. |
-| Công cụ bị ẩn nhưng endpoint khác vẫn gọi được | Chỉ lọc tool set, không kiểm tra quyền tại service | Bảo vệ service bằng method security và kiểm tra resource scope. |
-| Người dùng đọc được tài nguyên tenant khác | Chỉ kiểm tra role chung, không kiểm tra quan hệ với bản ghi | Kiểm tra tenant/owner/branch trong service theo principal tin cậy. |
-| Quyền thay đổi nhưng callback vẫn chạy | Chỉ kiểm tra quyền tại lúc tạo prompt | Kiểm tra lại quyền khi thực thi callback. |
-| Công cụ không liên quan xuất hiện trong prompt | Chọn tập theo role mà không giới hạn capability | Lọc theo capability của workflow trước, sau đó lọc theo authority. |
-| Request song song dùng nhầm quyền | Lưu callback hoặc context người dùng trong singleton mutable state | Chỉ giữ catalog bất biến; tạo danh sách đã lọc riêng cho từng request. |
+| Model still sees administrative tools | All callbacks were registered as default tools, or filtering ran after sending the prompt | Select callbacks per request before calling `ChatClient`; audit default tools and providers. |
+| User has the role but sees no tools | Policy checks a different authority name than the actual `GrantedAuthority` | Inspect authorities inside `Authentication` and standardize naming conventions. |
+| Tool is hidden, yet another endpoint can call it | Only filtered the tool set without enforcing service-level permissions | Protect services with method security and check resource scope. |
+| User reads resources from another tenant | Only checked general role without verifying record relationship | Enforce tenant/owner/branch checks in the service using the trusted principal. |
+| Permissions changed, yet callback still executes | Permissions were checked only at prompt creation time | Re-verify permissions when the callback executes. |
+| Unrelated tools appear in the prompt | Selected solely by role without scoping by capability | Filter by workflow capability first, then filter by authority. |
+| Concurrent requests use the wrong permissions | Stored user callbacks or context in mutable singleton state | Keep the catalog immutable; build a separate filtered list for each request. |
 
-## Quy trình triển khai đề xuất
+## Recommended implementation workflow
 
-1. Liệt kê các công cụ theo hành động nghiệp vụ, phân biệt đọc, ghi và quản trị.
-2. Đặt tên duy nhất, ổn định và gắn mô tả rõ cho từng callback.
-3. Nhóm callback vào capability/workflow mà ứng dụng hỗ trợ.
-4. Định nghĩa authority tối thiểu cho từng công cụ; mặc định từ chối nếu thiếu policy.
-5. Xác thực người dùng và lấy `Authentication` từ Spring Security.
-6. Lọc callback theo capability trước, rồi theo authority của người dùng.
-7. Gửi riêng tập callback đã lọc vào request `ChatClient`.
-8. Kiểm tra lại quyền và phạm vi tài nguyên tại service khi callback thực thi.
-9. Yêu cầu xác nhận/phê duyệt và ghi audit cho thao tác nhạy cảm.
-10. Kiểm thử người dùng chưa xác thực, thiếu quyền, sai tenant, quyền bị thu hồi và request đồng thời.
+1. List tools by business action, distinguishing read, write, and administrative operations.
+2. Assign unique, stable names and clear descriptions to every callback.
+3. Group callbacks into the capabilities/workflows supported by the application.
+4. Define the minimum required authority per tool; deny by default when no policy rule exists.
+5. Authenticate the user and obtain `Authentication` from Spring Security.
+6. Filter callbacks by capability first, then by the user's authorities.
+7. Pass only the filtered callback set into the `ChatClient` request.
+8. Re-verify permissions and resource scope in the service when the callback executes.
+9. Require confirmation/approval and write audit logs for sensitive operations.
+10. Test unauthenticated users, missing authorities, cross-tenant access, revoked permissions, and concurrent requests.
 
-Thiết kế này giúp mỗi cuộc hội thoại chỉ nhận các công cụ cần thiết cho nghiệp vụ đang xử lý và phù hợp với quyền của người dùng. `ToolCatalog` tổ chức công cụ, `ToolAccessPolicy` chọn tập callback, `ChatClient` cung cấp tập đó cho mô hình, còn service nghiệp vụ giữ trách nhiệm cuối cùng về quyền và tính hợp lệ của thao tác.
+This design ensures each conversation receives only the tools required for the active business flow and permitted for the user. `ToolCatalog` organizes tools, `ToolAccessPolicy` selects callbacks, `ChatClient` supplies that set to the model, and the business service holds final responsibility for authorization and operation validity.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring AI 1.0 Reference — ChatClient](https://docs.spring.io/spring-ai/reference/1.0/api/chatclient.html)

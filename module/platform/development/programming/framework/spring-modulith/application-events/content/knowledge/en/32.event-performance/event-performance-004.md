@@ -1,85 +1,85 @@
-# Kích thước payload
+# Payload Size
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module giao tiếp qua những thông tin nghiệp vụ đã được công bố. Kích thước payload ảnh hưởng trực tiếp đến thời gian serialize, dung lượng lưu trữ, băng thông, bộ nhớ consumer và khả năng phục hồi khi event được retry hoặc replay. Một event quá lớn có thể làm chậm cả luồng xử lý dù số lượng event mỗi giây không cao.
+In **SPRING_MODULITH_APPLICATION_EVENTS**, application events enable modules to communicate through published business facts. Payload size directly affects serialization time, storage capacity, bandwidth, consumer memory, and recovery behavior when events are retried or replayed. An oversized event can slow down the entire pipeline even when the event rate per second is modest.
 
-**Payload size** là lượng dữ liệu của message sau khi được biểu diễn để lưu hoặc truyền. Khi thiết kế, cần phân biệt kích thước object trong bộ nhớ, kích thước JSON hoặc binary sau serialization, kích thước message trên transport và lượng dữ liệu thực tế đi qua mạng sau compression. Các con số này không giống nhau. Giới hạn payload phải được đo ở đúng ranh giới mà hệ thống cần bảo vệ.
+**Payload size** is the amount of data in a message once represented for storage or transmission. During design, distinguish between the in-memory object footprint, the serialized JSON or binary size, the message size on the transport, and the actual bytes sent over the network after compression. These numbers are not identical. Payload limits must be measured at the exact boundary the system needs to protect.
 
-Mục tiêu không phải làm mọi event nhỏ nhất có thể. Payload phải đủ dữ liệu để consumer thực hiện đúng nghiệp vụ và hiểu được sự kiện tại thời điểm nó xảy ra. Thiết kế tốt cân bằng giữa tính tự chứa của event, coupling, độ trễ, chi phí lưu trữ và khả năng xử lý khi có lỗi.
+The goal is not to make every event as tiny as possible. A payload must contain enough data for consumers to execute business logic correctly and understand the event as of the moment it occurred. Good design balances event self-containment, coupling, latency, storage cost, and failure handling.
 
-## 1. Vì sao kích thước payload quan trọng?
+## 1. Why Does Payload Size Matter?
 
-Một event lớn tác động lên nhiều thành phần trong pipeline:
+A large event impacts multiple components across the pipeline:
 
-- Producer phải tạo object, serialize và có thể nén payload.
-- Event Publication Registry hoặc persistence adapter có thể phải lưu nội dung event cùng metadata publication.
-- Transactional outbox phải ghi payload, index và trạng thái gửi.
-- Broker phải nhận, lưu, replicate, định tuyến và giao message.
-- Consumer phải nhận bytes, deserialize, giữ object graph và xử lý nghiệp vụ.
-- Retry, redelivery, dead-letter và replay có thể nhân số lần lưu hoặc truyền cùng một payload.
+- The producer must allocate objects, serialize them, and potentially compress the payload.
+- The Event Publication Registry or persistence adapter may have to store the event content alongside publication metadata.
+- A transactional outbox must write the payload, indexes, and send status.
+- The broker must receive, persist, replicate, route, and deliver the message.
+- Consumers must receive the bytes, deserialize them, retain the object graph, and run business logic.
+- Retries, redeliveries, dead-lettering, and replays can multiply how many times the same payload is stored or transmitted.
 
-Ví dụ, một event OrderConfirmed có vài trường định danh và tổng tiền thường nhỏ. Nếu event chứa toàn bộ lịch sử đơn hàng, hàng nghìn dòng chi tiết, ảnh sản phẩm hoặc tài liệu đính kèm, mỗi lần phát event sẽ kéo theo chi phí lớn hơn ở mọi consumer.
+For example, an `OrderConfirmed` event with a few identifiers and a total amount is typically small. If that event embeds the full order history, thousands of line items, product images, or attached documents, every emission incurs higher cost across every consumer.
 
-Kích thước còn ảnh hưởng tới độ ổn định. Một consumer có thể xử lý được 500 event nhỏ mỗi giây nhưng chỉ xử lý được vài event lớn cùng lúc do giới hạn heap, CPU hoặc I/O. Khi payload tăng, garbage collection, allocation, network transfer và thời gian transaction cũng có thể tăng theo.
+Size also affects stability. A consumer might process 500 small events per second yet handle only a few large events concurrently due to heap, CPU, or I/O limits. As payloads grow, garbage collection, allocations, network transfer, and transaction duration can all increase.
 
-## 2. Phân biệt kích thước object, serialized payload và wire size
+## 2. Distinguish Object Footprint, Serialized Payload, and Wire Size
 
-Không dùng số ký tự của một chuỗi hoặc kích thước object Java để kết luận message có nằm trong giới hạn broker hay không.
+Do not use string character counts or Java object sizes to judge whether a message fits within broker limits.
 
-| Đại lượng | Ý nghĩa | Dùng để quyết định |
+| Quantity | Meaning | Used to Decide |
 |---|---|---|
-| Object footprint | Bộ nhớ object và object graph trong JVM | Heap, allocation và GC |
-| Serialized size | Số byte sau serializer, thường là UTF-8 JSON hoặc binary | Payload budget, DB và broker limit |
-| Envelope size | Payload cộng metadata, headers và framing theo contract | Giới hạn message ở ranh giới ứng dụng |
-| Compressed size | Số byte sau compression | Băng thông và lưu trữ khi transport hỗ trợ |
-| Wire size | Dữ liệu thực tế truyền trên mạng, gồm protocol framing và transport overhead | Network capacity và latency |
+| Object footprint | Memory of the object and its object graph in the JVM | Heap, allocations, and GC |
+| Serialized size | Byte count after serialization, usually UTF-8 JSON or binary | Payload budget, DB, and broker limits |
+| Envelope size | Payload plus metadata, headers, and framing per contract | Message limits at application boundaries |
+| Compressed size | Byte count after compression | Bandwidth and storage when supported by transport |
+| Wire size | Actual data transmitted over the network, including protocol framing and transport overhead | Network capacity and latency |
 
-Với JSON, ký tự Unicode có thể chiếm nhiều hơn một byte trong UTF-8. Phương thức String.length() của Java đếm UTF-16 code units, không phải số byte được gửi. Một payload có 10.000 ký tự tiếng Việt có thể lớn hơn 10.000 byte sau UTF-8 encoding.
+With JSON, Unicode characters can occupy more than one byte in UTF-8. Java's `String.length()` counts UTF-16 code units, not transmitted bytes. A payload of 10,000 Vietnamese characters can exceed 10,000 bytes after UTF-8 encoding.
 
-Hãy đo bằng chính serializer và encoding mà ứng dụng sử dụng:
+Measure using the exact serializer and encoding the application uses:
 
 ~~~java
 byte[] serialized = objectMapper.writeValueAsBytes(event);
 int payloadBytes = serialized.length;
 ~~~
 
-Đoạn code trên cho kích thước JSON bytes trước compression và transport framing. Nếu adapter thêm envelope hoặc headers vào body, hãy đo cả representation cuối cùng ở ranh giới adapter. Không dùng số byte của object trước khi serialize làm giá trị thay thế.
+The snippet above yields the JSON byte size before compression and transport framing. If the adapter wraps the body in an envelope or adds headers, measure the final representation at the adapter boundary as well. Do not use pre-serialization object size as a substitute.
 
-## 3. Đặt payload budget cho từng loại event
+## 3. Set a Payload Budget per Event Type
 
-Payload budget là giới hạn kích thước được chấp nhận cho một event type hoặc một nhóm event. Nên có ngưỡng cảnh báo và ngưỡng từ chối rõ ràng, thay vì đợi broker hoặc database báo lỗi khi payload vượt khả năng.
+A payload budget is the acceptable size limit for an event type or group of events. Establish clear warning and rejection thresholds rather than waiting for the broker or database to throw errors when capacity is exceeded.
 
-Một budget nên xác định:
+A budget should specify:
 
-- Định dạng serialization và encoding, ví dụ JSON UTF-8.
-- Đo body hay toàn bộ envelope.
-- Kích thước tối đa tính bằng byte.
-- Ngưỡng cảnh báo thấp hơn giới hạn cứng.
-- Phân vị kích thước cần theo dõi như p50, p95, p99 và maximum.
-- Consumer và transport nào phải tiếp nhận payload.
-- Quy tắc xử lý event vượt budget.
-- Phiên bản contract và owner chịu trách nhiệm khi schema tăng kích thước.
+- Serialization format and encoding, such as UTF-8 JSON.
+- Whether the body alone or the entire envelope is measured.
+- Maximum size in bytes.
+- A warning threshold below the hard limit.
+- Size percentiles to monitor such as p50, p95, p99, and maximum.
+- Which consumers and transports must accept the payload.
+- Rules for handling events that exceed the budget.
+- Contract version and the owner responsible when schema growth increases size.
 
-Có thể bắt đầu bằng phân loại event nhỏ, vừa và lớn, sau đó đặt số byte cụ thể theo năng lực hệ thống. Các giá trị ví dụ như 16 KiB, 64 KiB hoặc 256 KiB chỉ là điểm tham khảo để thảo luận; không phải giới hạn mặc định của Spring Modulith hay mọi broker. Giới hạn cuối cùng phải dựa trên load test, cấu hình transport, database và consumer.
+You can start by classifying events as small, medium, and large, then assign concrete byte numbers based on system capacity. Example figures like 16 KiB, 64 KiB, or 256 KiB are reference points for discussion, not defaults of Spring Modulith or every broker. Final limits must be derived from load tests and transport, database, and consumer configurations.
 
-Nên thiết kế theo kích thước phân vị, không chỉ theo trung bình. Nếu phần lớn event nhỏ nhưng một số event có thể chứa hàng chục megabyte, p99 và maximum mới thể hiện rủi ro bộ nhớ và timeout. Cũng cần kiểm tra trường hợp payload tăng đột ngột do một field mới hoặc một collection bất thường.
+Design for size percentiles, not just averages. If most events are small while a few contain tens of megabytes, p99 and maximum values expose memory and timeout risks. Also test for sudden payload spikes caused by a new field or an unexpectedly large collection.
 
-## 4. Ước lượng chi phí trên toàn pipeline
+## 4. Estimating Cost Across the Entire Pipeline
 
-Một payload được phát một lần có thể được lưu và truyền qua nhiều bản sao. Ước lượng đơn giản cho lượng dữ liệu thô:
+A payload emitted once may be stored and transmitted across many copies. A simple estimate for raw data volume:
 
-**Tổng byte xấp xỉ = payload bytes × số bản sao lưu × số lần truyền.**
+**Approximate total bytes = payload bytes × stored copies × transmission count.**
 
-Ví dụ, payload 200 KiB được lưu ở outbox, broker và hai consumer inbox/projection; nếu event được retry ba lần, lượng I/O có thể lớn hơn nhiều so với 200 KiB ban đầu. Broker replication, backup, index và log có thể tiếp tục nhân chi phí. Đây chỉ là mô hình ước lượng; số thực tế phụ thuộc batching, compression, deduplication và cơ chế lưu trữ.
+For example, a 200 KiB payload stored in an outbox, a broker, and two consumer inboxes/projections—if retried three times—can generate far more I/O than the initial 200 KiB. Broker replication, backups, indexes, and logs multiply the cost further. This is only an estimation model; real figures depend on batching, compression, deduplication, and storage engines.
 
-Cần xét cả concurrency. Nếu 20 consumer cùng lúc nhận payload 1 MiB và mỗi consumer giữ nhiều message trong bộ nhớ, payload thô đã tạo ra áp lực đáng kể trước khi tính object graph sau deserialize. Khi listener xử lý chậm, message có thể nằm trong buffer lâu hơn và làm tăng heap usage.
+Concurrency must also be considered. If 20 consumers simultaneously receive 1 MiB payloads and each buffers multiple messages in memory, raw payloads already create substantial pressure before counting the deserialized object graph. When listeners process slowly, messages stay buffered longer and elevate heap usage.
 
-Kích thước cũng ảnh hưởng transaction duration. Ghi payload lớn vào outbox hoặc registry trong transaction nghiệp vụ có thể tăng thời gian ghi database, WAL/redo log và replication lag. Hãy đo thời gian commit cùng kích thước row, không chỉ đo thời gian publish.
+Size also impacts transaction duration. Writing large payloads to an outbox or registry inside a business transaction can lengthen database writes, WAL/redo logs, and replication lag. Measure commit duration alongside row size, not just publish duration.
 
-## 5. Thiết kế event chỉ chứa dữ liệu cần thiết
+## 5. Design Events to Carry Only Necessary Data
 
-Nguyên tắc đầu tiên là tránh đưa toàn bộ aggregate hoặc entity persistence vào event. Hãy chọn các field consumer cần để phản ứng với sự kiện.
+The first principle is to avoid putting entire aggregates or persistence entities into events. Select only the fields consumers need to react to the occurrence.
 
-Ví dụ payload gọn cho OrderConfirmed:
+Example compact payload for `OrderConfirmed`:
 
 ~~~json
 {
@@ -93,40 +93,40 @@ Ví dụ payload gọn cho OrderConfirmed:
 }
 ~~~
 
-Payload này truyền định danh, loại event, version, thời điểm và dữ liệu cần thiết. Nếu consumer cần thêm chi tiết đơn hàng, hãy cân nhắc liệu thông tin đó có phải snapshot cần thiết tại thời điểm xác nhận hay chỉ là dữ liệu có thể truy vấn từ module Order.
+This payload conveys the identifier, event type, version, timestamp, and essential data. If a consumer needs further order details, consider whether that information is a required snapshot at confirmation time or queryable data from the Order module.
 
-Data minimization giúp payload nhỏ hơn và giảm dữ liệu nhạy cảm bị sao chép. Tuy nhiên, event quá nghèo dữ liệu cũng có thể buộc consumer gọi ngược producer cho nhiều field, tạo coupling runtime và làm tăng độ trễ. Hãy quyết định theo semantics:
+Data minimization shrinks payloads and reduces replicated sensitive data. However, overly sparse events can force consumers to call back to the producer for extra fields, creating runtime coupling and higher latency. Decide based on semantics:
 
-- Dùng snapshot khi consumer cần biết trạng thái hoặc giá trị đúng tại thời điểm event xảy ra.
-- Dùng reference khi dữ liệu có thể được truy vấn sau và producer bảo đảm quyền truy cập cùng vòng đời tham chiếu.
-- Dùng event riêng cho các thay đổi lớn hoặc có consumer riêng thay vì nhét nhiều mục đích vào một payload.
-- Không gửi field chỉ để “phòng khi cần” nếu chưa có use case.
-- Không đưa entity, lazy collection, binary attachment hoặc lịch sử không giới hạn vào payload.
+- Use a snapshot when consumers need the exact state or value as of the moment the event occurred.
+- Use a reference when data can be queried later and the producer guarantees access control and reference lifecycle.
+- Use separate events for large changes or distinct consumers rather than cramming multiple purposes into one payload.
+- Do not include fields "just in case" without an actual use case.
+- Do not put entities, lazy collections, binary attachments, or unbounded history into payloads.
 
-## 6. Snapshot hay reference?
+## 6. Snapshot or Reference?
 
-Đây là quyết định quan trọng khi payload có dữ liệu lớn.
+This is a key decision whenever payloads contain substantial data.
 
-**Snapshot** mang dữ liệu cần thiết tại thời điểm event phát sinh. Consumer có thể xử lý độc lập và không phải gọi lại producer. Snapshot phù hợp khi ngữ nghĩa yêu cầu dữ liệu lịch sử chính xác, ví dụ giá và địa chỉ được chốt khi đơn hàng xác nhận. Đổi lại, payload lớn hơn và dữ liệu có thể được sao chép ở nhiều nơi.
+A **snapshot** carries the necessary data at the time the event occurs. Consumers can process independently without calling back to the producer. Snapshots fit when semantics require exact historical values, such as prices and addresses locked at order confirmation. The trade-off is larger payloads and data copied across multiple places.
 
-**Reference** mang định danh hoặc URI tới dữ liệu được lưu ở một nơi khác. Payload nhỏ hơn, dữ liệu lớn được phân phối bằng cơ chế phù hợp với file hoặc object storage. Consumer phải có quyền truy cập, xử lý khi reference hết hạn và hiểu dữ liệu tham chiếu có thể đã thay đổi hay không.
+A **reference** carries an identifier or URI pointing to data stored elsewhere. Payloads stay small, and large data is distributed via mechanisms suited for files or object storage. Consumers must have access rights, handle expired references, and understand whether referenced data may have changed since emission.
 
-| Tiêu chí | Snapshot trong event | Reference tới dữ liệu |
+| Criterion | Snapshot in Event | Reference to Data |
 |---|---|---|
-| Tự chứa | Cao | Thấp hơn |
-| Kích thước message | Có thể lớn | Thường nhỏ |
-| Độc lập khi producer ngừng hoạt động | Consumer có thể xử lý ngay | Có thể cần truy cập kho ngoài |
-| Ngữ nghĩa thời điểm | Ghi lại dữ liệu tại thời điểm phát | Có nguy cơ đọc trạng thái mới hơn |
-| Quyền truy cập | Dữ liệu lan tới mọi consumer | Có thể kiểm soát truy cập tập trung |
-| Retention/xóa | Phải xử lý mọi bản sao payload | Phải quản lý cả object và reference |
+| Self-containment | High | Lower |
+| Message size | Can be large | Usually small |
+| Independence if producer is down | Consumer can process immediately | May require external store access |
+| Point-in-time semantics | Captures data at emission time | Risk of reading newer state |
+| Access control | Data spreads to all consumers | Access can be controlled centrally |
+| Retention/deletion | Must handle every payload copy | Must manage both object and reference |
 
-Không dùng reference nếu dữ liệu tham chiếu có thể bị thay đổi hoặc xóa trước khi consumer đọc mà không có chính sách rõ ràng. Với snapshot, chỉ giữ field cần thiết và xác định retention của bản sao. Với reference, nên dùng định danh ổn định và quyền truy cập theo consumer, không đưa credential hoặc signed URL dài hạn vào event.
+Do not use references if the referenced data might be mutated or deleted before consumers read it without a clear policy. For snapshots, keep only necessary fields and define copy retention. For references, use stable identifiers and per-consumer access controls rather than embedding credentials or long-lived signed URLs in events.
 
-## 7. Dùng object storage cho dữ liệu lớn
+## 7. Using Object Storage for Large Data
 
-Với tài liệu, hình ảnh, tệp export hoặc snapshot lớn, object storage thường phù hợp hơn message broker. Event chỉ mang metadata và reference tới object.
+For documents, images, export files, or large snapshots, object storage is usually a better fit than a message broker. The event carries only metadata and a reference to the object.
 
-Một envelope tham khảo:
+Reference envelope example:
 
 ~~~json
 {
@@ -144,129 +144,129 @@ Một envelope tham khảo:
 }
 ~~~
 
-Producer nên upload object trước, xác nhận object đã sẵn sàng, sau đó commit event/reference qua outbox. Consumer kiểm tra contentLength, checksum, content type và quyền truy cập trước khi tải. Nếu upload thành công nhưng transaction event rollback, object có thể trở thành orphan; cần cleanup job dựa trên metadata và tuổi object.
+The producer should upload the object first, confirm it is ready, and then commit the event/reference via the outbox. Consumers verify `contentLength`, checksum, content type, and permissions before downloading. If the upload succeeds but the event transaction rolls back, the object may become an orphan; schedule a cleanup job based on metadata and object age.
 
-Reference cần có vòng đời phù hợp với event. Không xóa object trước khi mọi consumer cần nó hoàn tất hoặc hết retention. Nếu dùng signed URL, thời hạn URL phải đủ cho retry dự kiến nhưng không quá dài; thường nên cấp quyền qua service identity hoặc tạo URL ngắn hạn theo yêu cầu consumer.
+References need a lifecycle aligned with events. Do not delete an object before all required consumers finish or retention expires. If using signed URLs, expiry must cover expected retries without being overly long; granting access via service identity or generating short-lived URLs on consumer demand is usually preferable.
 
-Object storage giảm kích thước message nhưng thêm một dependency và một bước đọc. Cần đo latency, throughput, lỗi truy cập, chi phí egress và hành vi khi object bị xóa hoặc không khả dụng.
+Object storage shrinks message size but adds a dependency and a read step. Measure latency, throughput, access errors, egress costs, and behavior when an object is missing or deleted.
 
-## 8. Compression: giảm byte nhưng tăng CPU
+## 8. Compression: Fewer Bytes, More CPU
 
-Compression có thể giảm dung lượng truyền và lưu trữ, đặc biệt với JSON có nhiều tên field lặp lại hoặc văn bản dài. Tuy nhiên, compression tiêu thụ CPU và có thể tăng latency; payload đã nén hoặc mã hóa thường khó nén thêm.
+Compression can reduce transmission and storage volume, especially for JSON with repeated field names or long text. However, compression consumes CPU and can increase latency; already-compressed or encrypted payloads rarely compress much further.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Application-level compression:** producer nén body rồi đặt content-encoding hoặc metadata tương ứng; consumer phải giải nén trước deserialize.
-- **Transport/batch compression:** broker client hoặc protocol nén batch/message theo cơ chế của transport.
-- **Storage compression:** database hoặc object store có thể nén khi lưu, nhưng điều đó không nhất thiết giảm bytes trên mạng.
+- **Application-level compression:** the producer compresses the body and sets a corresponding content-encoding or metadata field; the consumer must decompress before deserializing.
+- **Transport/batch compression:** the broker client or protocol compresses batches/messages using transport mechanisms.
+- **Storage compression:** databases or object stores may compress at rest, though that does not reduce network bytes.
 
-Kafka hỗ trợ compression ở producer/batch với codec phù hợp phiên bản và cấu hình. Với RabbitMQ, ứng dụng có thể nén payload trước khi publish; broker không tự động làm cho mọi body JSON nhỏ hơn theo cùng một chính sách. Hãy xác định rõ lớp nào thực hiện compression và lớp nào chịu trách nhiệm giải nén.
+Kafka supports producer/batch compression with codecs matching the version and configuration. With RabbitMQ, applications can compress payloads before publishing; the broker does not automatically shrink every JSON body under a uniform policy. Define clearly which layer performs compression and which layer handles decompression.
 
-Không nén payload nhỏ theo mặc định nếu phần header/CPU lớn hơn lợi ích thu được. Đo cả kích thước trước và sau nén, CPU producer/consumer, p95/p99 latency và throughput. Không giải nén dữ liệu không tin cậy mà không giới hạn kích thước đầu ra, vì payload nén có thể mở rộng rất lớn (decompression bomb).
+Do not compress small payloads by default when header/CPU overhead exceeds the savings. Measure size before and after compression, producer/consumer CPU, p95/p99 latency, and throughput. Never decompress untrusted data without bounding output size, as compressed payloads can expand dramatically (decompression bombs).
 
-## 9. Base64, binary và nội dung đính kèm
+## 9. Base64, Binary Data, and Attachments
 
-JSON không có kiểu binary. Nếu nhúng byte[] thành Base64, kích thước biểu diễn thường tăng khoảng một phần ba so với dữ liệu nhị phân ban đầu, chưa tính JSON field name và envelope. Một file 3 MiB có thể trở thành khoảng 4 MiB trong JSON Base64.
+JSON has no native binary type. Embedding `byte[]` as Base64 typically inflates size by roughly one-third over the raw binary data, before counting JSON field names and envelopes. A 3 MiB file can become roughly 4 MiB in Base64 JSON.
 
-Nếu payload chứa binary lớn, cân nhắc:
+If payloads contain large binary content, consider:
 
-- Đưa binary vào object storage và gửi reference.
-- Dùng binary serialization khi contract và hệ sinh thái consumer hỗ trợ.
-- Tách metadata và nội dung thành hai kênh có định danh liên kết.
-- Chỉ dùng Base64 cho dữ liệu nhỏ, có giới hạn và thực sự cần nằm trong message.
+- Storing binary data in object storage and sending a reference.
+- Using binary serialization when the contract and consumer ecosystem support it.
+- Splitting metadata and content across two channels linked by an identifier.
+- Using Base64 only for small, bounded data that genuinely must live inside the message.
 
-Không serialize ảnh hoặc file thành chuỗi Base64 chỉ vì JSON tiện dùng. Cũng không dùng Java native serialization làm contract tích hợp giữa các module hoặc hệ thống; nó gắn chặt với class và runtime.
+Do not serialize images or files into Base64 strings purely because JSON is convenient. Also do not use Java native serialization as an integration contract between modules or systems; it is tightly coupled to Java classes and runtime versions.
 
-## 10. Chunking và giới hạn của việc chia nhỏ message
+## 10. Chunking and the Limits of Splitting Messages
 
-Chia payload lớn thành nhiều chunk có thể cần thiết khi transport hoặc consumer có giới hạn kích thước. Tuy nhiên, chunking biến một event thành một quy trình nhiều message và phát sinh thêm vấn đề:
+Splitting large payloads into chunks may be necessary when transports or consumers enforce size limits. However, chunking turns one event into a multi-message workflow and introduces extra problems:
 
-- Manifest phải mô tả tổng số chunk, thứ tự, checksum và version.
-- Consumer cần lưu chunk đến trước khi đủ dữ liệu.
-- Chunk có thể đến trùng, thiếu hoặc sai thứ tự.
-- Retry từng chunk và retry toàn bộ artifact cần semantics rõ.
-- Phải giới hạn số artifact/chunk đồng thời để bảo vệ bộ nhớ và storage.
-- Cần timeout, cleanup cho artifact chưa đủ chunk và xử lý late chunk.
-- Chỉ phát event “artifact ready” sau khi toàn bộ nội dung đã được kiểm tra.
+- A manifest must describe total chunk count, ordering, checksum, and version.
+- Consumers must buffer arriving chunks until all pieces are present.
+- Chunks can arrive duplicated, missing, or out of order.
+- Retrying individual chunks vs. the entire artifact requires clear semantics.
+- Concurrent partial artifacts/chunks must be bounded to protect memory and storage.
+- Timeouts, cleanup for incomplete artifacts, and late-chunk handling are needed.
+- An "artifact ready" event should be emitted only after the entire content is verified.
 
-Nếu dùng chunking, mỗi chunk nên có artifactId, chunkIndex, totalChunks, checksum và eventId riêng. Manifest nên có contentLength tổng, checksum toàn bộ và thời hạn. Consumer chỉ công bố artifact hoàn chỉnh sau khi xác thực mọi chunk.
+If using chunking, each chunk should carry an `artifactId`, `chunkIndex`, `totalChunks`, checksum, and its own `eventId`. The manifest should include total `contentLength`, whole-artifact checksum, and expiration. Consumers publish the completed artifact only after validating every chunk.
 
-Với file lớn, object storage thường đơn giản hơn việc tự xây giao thức chunking qua broker. Chỉ dùng chunking khi có yêu cầu streaming, transport hoặc xử lý phân mảnh cụ thể và đội ngũ có thể vận hành trạng thái tập hợp chunk.
+For large files, object storage is usually simpler than building a custom chunking protocol over a broker. Use chunking only when there is a specific streaming, transport, or fragmented-processing requirement and the team can operate chunk-assembly state.
 
-## 11. Giới hạn kích thước theo broker và adapter
+## 11. Size Limits by Broker and Adapter
 
-Không có một payload limit chung cho mọi broker. Cần kiểm tra giới hạn ở cả producer, broker, topic/queue, consumer, framework adapter và các proxy trung gian.
+There is no universal payload limit across all brokers. Check limits across the producer, broker, topic/queue, consumer, framework adapter, and intermediate proxies.
 
-**RabbitMQ/AMQP.** Cần phân biệt frame size với kích thước toàn message body. Message có thể được chia qua nhiều frame; frame_max không nên bị hiểu đơn giản là giới hạn tối đa của toàn bộ payload. Kích thước lớn vẫn làm tăng memory, disk, network và thời gian delivery. Queue limits, memory/disk alarms, consumer prefetch và cấu hình client cũng ảnh hưởng tới khả năng xử lý.
+**RabbitMQ/AMQP.** Distinguish frame size from full message body size. A message can span multiple frames; `frame_max` should not be misread as the maximum size of the entire payload. Large sizes still increase memory, disk, network, and delivery time. Queue limits, memory/disk alarms, consumer prefetch, and client settings also affect handling capacity.
 
-**Kafka.** Cần căn chỉnh giới hạn ở producer, broker/topic và consumer. Các cấu hình liên quan có thể gồm max.request.size, message.max.bytes hoặc max.message.bytes theo broker/topic, cùng fetch.max.bytes và max.partition.fetch.bytes phía consumer. Tên và quan hệ chính xác phụ thuộc phiên bản, cấu hình topic và client. Một record có thể được đóng gói trong batch; compression không loại bỏ nhu cầu căn chỉnh giới hạn giữa các phía.
+**Kafka.** Align limits across producer, broker/topic, and consumer. Relevant settings may include `max.request.size`, broker/topic `message.max.bytes` or `max.message.bytes`, plus `fetch.max.bytes` and `max.partition.fetch.bytes` on the consumer side. Exact property names and relationships depend on version, topic config, and client. Records can be batched; compression does not remove the need to align limits across all sides.
 
-**Spring adapter.** Serializer, message converter, header mapping và framework có thể tạo thêm envelope hoặc giới hạn riêng. Hãy đo payload sau converter thực tế và kiểm tra cấu hình adapter đang chạy. Không giả định giới hạn của broker là giới hạn duy nhất.
+**Spring adapters.** Serializers, message converters, header mappings, and frameworks can add extra envelopes or enforce their own limits. Measure the actual post-converter payload and inspect active adapter settings. Do not assume broker limits are the only limits.
 
-Khi triển khai trên nhiều transport, hãy chọn budget thấp hơn giới hạn nhỏ nhất trong toàn pipeline và dành khoảng trống cho header, envelope, phiên bản mới và biến động payload.
+When deploying across multiple transports, pick a budget below the smallest limit in the entire pipeline and leave room for headers, envelopes, future versions, and payload variance.
 
-## 12. Tác động tới Spring Modulith Event Publication Registry
+## 12. Impact on the Spring Modulith Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication của application event tới các transactional listeners. Với persistence adapter lưu thông tin event, kích thước event có thể ảnh hưởng dung lượng row hoặc payload được lưu, thời gian serialize/deserialize, thời gian transaction và chi phí resubmit.
+The Spring Modulith Event Publication Registry tracks application event publications to transactional listeners. With persistence adapters that store event details, event size can affect stored row/payload size, serialization/deserialization duration, transaction duration, and resubmission cost.
 
-Cần đánh giá:
+Evaluate:
 
-- Event nội bộ có mang object graph lớn hoặc lazy relationship không?
-- Persistence adapter lưu event theo dạng nào và giới hạn cột/kho lưu là gì?
-- Publication incomplete có giữ payload lớn lâu hơn dự kiến không?
-- Resubmit có phải deserialize toàn bộ object graph không?
-- Nhiều listener có làm tăng số publication record và chi phí lưu trữ không?
-- Cleanup publication completed có theo retention phù hợp không?
+- Do internal events carry large object graphs or lazy relationships?
+- How does the persistence adapter store events, and what are column/storage limits?
+- Do incomplete publications retain large payloads longer than expected?
+- Does resubmission deserialize the entire object graph?
+- Do many listeners multiply publication records and storage overhead?
+- Is completed publication cleanup aligned with an appropriate retention policy?
 
-Không giả định mọi adapter persistence của Spring Modulith lưu event giống nhau. Cấu trúc lưu trữ và serializer phụ thuộc phiên bản cùng cấu hình. Hãy đo với implementation thực tế. Dù event chỉ dùng nội bộ, payload quá lớn vẫn có thể làm tăng chi phí registry và heap của ứng dụng.
+Do not assume every Spring Modulith persistence adapter stores events identically. Storage structures and serializers depend on version and configuration. Measure with the actual implementation. Even for internal-only events, overly large payloads can increase registry overhead and application heap usage.
 
-Nếu nhiều module cần dữ liệu khác nhau, cân nhắc phát các event có mục đích rõ ràng hoặc dùng event reference thay vì đưa mọi dữ liệu vào một application event duy nhất. Tuy nhiên, không phân tách đến mức tạo hàng chục message nhỏ cho một thay đổi đơn giản; số lượng publication và điều phối cũng có chi phí.
+If multiple modules need different data, consider emitting purpose-built events or event references instead of stuffing everything into a single application event. However, avoid splitting to the extreme of generating dozens of tiny messages for one simple change; publication count and coordination also carry overhead.
 
-## 13. Tác động tới transactional outbox và database
+## 13. Impact on the Transactional Outbox and Database
 
-Outbox ghi message trong transaction cùng thay đổi nghiệp vụ. Payload lớn làm row lớn hơn, tăng I/O, WAL/redo log, replication và thời gian commit. Nếu dispatcher đọc payload lớn theo batch, nó có thể chiếm bộ nhớ và làm chậm các message nhỏ hơn.
+An outbox writes messages in the same transaction as business changes. Large payloads widen rows and increase I/O, WAL/redo log volume, replication, and commit duration. If the dispatcher reads large payloads in batches, it can consume substantial memory and delay smaller messages.
 
-Các biện pháp:
+Mitigations:
 
-- Chỉ chọn các cột cần thiết khi dispatcher đọc outbox.
-- Dùng batch size phù hợp với byte budget, không chỉ số dòng.
-- Tránh giữ nhiều payload lớn trong bộ nhớ cùng lúc.
-- Tách bảng metadata và payload nếu mô hình storage cần tối ưu.
-- Lưu object reference cho artifact lớn.
-- Archive hoặc purge bản ghi đã gửi theo retention.
-- Theo dõi tuổi outbox pending và dung lượng payload theo event type.
+- Select only needed columns when the dispatcher queries the outbox.
+- Size batches using a byte budget, not just row counts.
+- Avoid holding many large payloads in memory simultaneously.
+- Separate metadata and payload tables if the storage layout needs optimization.
+- Store object references for large artifacts.
+- Archive or purge sent records according to retention policies.
+- Monitor pending outbox age and payload volume by event type.
 
-Một batch gồm 100 event 1 KiB khác hoàn toàn 100 event 5 MiB. Vì vậy, giới hạn batch nên dựa trên tổng byte dự kiến hoặc kết hợp cả số record và byte. Cần kiểm tra query plan và index để cleanup không làm ảnh hưởng luồng ghi mới.
+A batch of 100 events at 1 KiB is completely different from 100 events at 5 MiB. Therefore, batch limits should be based on expected total bytes or a combination of record count and bytes. Check query plans and indexes so cleanup does not degrade new writes.
 
-Không lưu một bản payload lớn trong cả outbox, audit table và log nếu không có lý do. Hãy xác định kho nào là nguồn lưu nội dung, kho nào chỉ giữ metadata và cách truy xuất khi điều tra.
+Do not store copies of a large payload across the outbox, audit tables, and logs without reason. Decide which store is the source of content, which stores only hold metadata, and how to retrieve data during investigations.
 
-## 14. Backpressure và bộ nhớ consumer
+## 14. Backpressure and Consumer Memory
 
-Consumer phải giữ message trong buffer, deserialize thành object và thực hiện nghiệp vụ. Kích thước payload có thể tăng nhiều lần trong heap do String, collection, object header, reference và object graph.
+Consumers must buffer messages, deserialize them into objects, and execute business logic. Payload size can multiply several times in heap due to Strings, collections, object headers, references, and object graphs.
 
-Một ước lượng ban đầu:
+An initial estimate:
 
-**Heap đang dùng cho payload ≈ số message đồng thời × kích thước object footprint trung bình.**
+**Heap used by payloads ≈ concurrent messages × average object footprint.**
 
-Không thay serialized bytes trực tiếp bằng heap footprint; hãy đo bằng profiler hoặc load test vì hệ số phụ thuộc cấu trúc object, serializer và JVM. Nếu consumer nhận 50 message lớn đồng thời, footprint có thể cao hơn nhiều lần tổng byte JSON.
+Do not substitute serialized bytes directly for heap footprint; measure with a profiler or load test because the multiplier depends on object layout, serializer, and JVM. If a consumer handles 50 large messages concurrently, heap footprint can far exceed total JSON bytes.
 
-Các biện pháp kiểm soát:
+Controls:
 
-- Giới hạn payload bytes trước khi deserialize.
-- Giới hạn concurrency và prefetch theo kích thước message cùng năng lực xử lý.
-- Dùng streaming parser hoặc streaming I/O cho nội dung lớn.
-- Tránh tạo nhiều bản sao byte[]/String không cần thiết.
-- Giải phóng tham chiếu sau khi xử lý và tránh giữ payload trong cache lâu.
-- Đặt timeout cho dependency và giới hạn số tác vụ song song.
-- Theo dõi heap, allocation rate, GC pause, queue depth và processing latency.
+- Enforce payload byte limits before deserialization.
+- Bound concurrency and prefetch according to message size and processing capacity.
+- Use streaming parsers or streaming I/O for large content.
+- Avoid creating unnecessary duplicate `byte[]`/`String` copies.
+- Release references after processing and avoid caching payloads long-term.
+- Set dependency timeouts and cap parallel tasks.
+- Monitor heap, allocation rate, GC pauses, queue depth, and processing latency.
 
-Prefetch theo số lượng message không phải giới hạn byte. Mười message 10 KiB và mười message 10 MiB có tải bộ nhớ rất khác nhau. Nếu kích thước biến động lớn, hãy chọn prefetch bảo thủ, giới hạn payload và cân nhắc routing event lớn sang luồng xử lý riêng.
+Message-count prefetch is not a byte limit. Ten 10 KiB messages and ten 10 MiB messages impose vastly different memory loads. When sizes vary widely, choose conservative prefetch, cap payloads, and consider routing large events to a dedicated processing lane.
 
-## 15. Kiểm tra kích thước trước khi publish
+## 15. Checking Size Before Publishing
 
-Producer có thể đo payload sau serialization và từ chối event vượt budget trước khi gửi tới registry/adapter hoặc broker, tùy vị trí mà ứng dụng kiểm soát được. Với event được publish vào Spring application event bus, việc chặn tại publisher hoặc một adapter chuyên biệt cần được thiết kế sao cho không làm thay đổi semantics transaction và listener.
+Producers can measure post-serialization payloads and reject over-budget events before sending them to the registry/adapter or broker, depending on where the application holds control. For events published onto the Spring application event bus, blocking at the publisher or a specialized adapter must be designed without altering transaction and listener semantics.
 
-Ví dụ kiểm tra DTO trước khi externalize:
+Example checking a DTO before externalizing:
 
 ~~~java
 @Component
@@ -296,86 +296,85 @@ class EventPayloadSizer {
 }
 ~~~
 
-Ví dụ dùng ObjectMapper để đo JSON bytes và kiểm tra giới hạn 64 KiB minh họa. Trong ứng dụng thực tế, cần dùng cùng serializer/converter với adapter để số đo khớp payload gửi đi. Không serialize lần thứ hai nếu adapter đã tạo byte[]; có thể giữ representation đã đo để tránh lặp CPU.
+This example uses `ObjectMapper` to measure JSON bytes and enforce an illustrative 64 KiB limit. In production applications, use the exact serializer/converter as the adapter so measurements match transmitted payloads. Do not serialize a second time if the adapter already produced a `byte[]`; reuse the measured representation to avoid redundant CPU work.
 
-Khi payload vượt budget, không cắt ngắn JSON hoặc âm thầm bỏ field. Hãy từ chối rõ ràng, ghi metric và log metadata phù hợp, hoặc chuyển dữ liệu lớn sang object storage/reference theo contract. Việc từ chối phải xảy ra trước khi hệ thống ghi nhận một trạng thái publication mà không thể hoàn tất.
+When a payload exceeds budget, never truncate JSON or silently drop fields. Reject explicitly, record metrics and appropriate metadata logs, or offload large data to object storage/references per contract. Rejection must occur before the system records a publication state it cannot complete.
 
-## 16. Versioning và kiểm soát payload tăng theo thời gian
+## 16. Versioning and Controlling Payload Growth Over Time
 
-Schema có thể lớn dần khi thêm field. Một field mới chứa danh sách hoặc nội dung tự do có thể làm payload tăng mạnh dù các field khác không đổi.
+Schemas can grow over time as fields are added. A single new field holding a list or free-form text can dramatically expand payloads even if other fields remain unchanged.
 
-Nên quản lý:
+Govern:
 
-- Payload budget theo event type và schema version.
-- Thay đổi field collection có thể tăng kích thước không giới hạn.
-- Giới hạn số phần tử và độ dài string.
-- Default/optional field để consumer tương thích.
-- Chỉ đưa snapshot mới khi có lý do nghiệp vụ.
-- Kiểm thử fixture lớn nhất hợp lệ.
-- Theo dõi p95/p99 sau mỗi lần phát hành schema.
+- Payload budgets per event type and schema version.
+- Collection field changes that could grow unbounded.
+- Element count and string length limits.
+- Default/optional fields for consumer compatibility.
+- Introducing new snapshots only when backed by business need.
+- Testing with the largest valid fixture.
+- Monitoring p95/p99 after each schema release.
 
-Không thay đổi ý nghĩa field hoặc đơn vị dữ liệu chỉ để giảm byte. Nếu cần rút gọn tên field hoặc dùng binary format, phải cân nhắc khả năng đọc, debug và tương thích của mọi consumer.
+Do not alter field meanings or units just to shave bytes. If shortening field names or moving to binary formats is considered, weigh readability, debugging, and compatibility across all consumers.
 
-Với event có danh sách item, đặt giới hạn số item hoặc tách sự kiện theo aggregate khi nghiệp vụ cho phép. Nếu danh sách cần đầy đủ để thể hiện một snapshot, cân nhắc reference tới artifact có checksum thay vì phát nhiều event nhỏ làm mất tính toàn vẹn snapshot.
+For events with item lists, cap item counts or split events per aggregate when business semantics allow. If a complete list is required to represent a snapshot, consider referencing a checksummed artifact rather than emitting many small events that lose snapshot integrity.
 
-## 17. Observability cho payload size
+## 17. Observability for Payload Size
 
-Không thể tối ưu nếu không biết kích thước thực tế theo event type, producer và destination. Nên thu thập histogram hoặc distribution của serialized payload bytes trước và sau compression.
+You cannot optimize without knowing actual sizes by event type, producer, and destination. Collect histograms or distributions of serialized payload bytes before and after compression.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- event.payload.bytes: kích thước serialized body.
-- event.payload.compressed.bytes: kích thước sau compression nếu có.
-- event.payload.serialize.duration: thời gian serialize.
-- event.payload.deserialize.duration: thời gian deserialize.
-- event.payload.rejected.total: số event vượt budget.
-- event.payload.externalized.total: số event dùng reference/object storage.
-- Outbox/registry storage bytes và tuổi publication pending.
-- Consumer heap, allocation, GC, processing latency và redelivery.
+- `event.payload.bytes`: serialized body size.
+- `event.payload.compressed.bytes`: size after compression if applicable.
+- `event.payload.serialize.duration`: serialization time.
+- `event.payload.deserialize.duration`: deserialization time.
+- `event.payload.rejected.total`: count of over-budget events.
+- `event.payload.externalized.total`: count of events using references/object storage.
+- Outbox/registry storage bytes and pending publication age.
+- Consumer heap, allocations, GC, processing latency, and redeliveries.
 
-Tag metrics chỉ nên dùng giá trị có cardinality thấp như eventType đã kiểm soát, adapter và destination logic. Không dùng eventId, orderId, customerId hoặc object key làm metric tag. Các định danh cụ thể thuộc log/trace và cần tuân theo chính sách dữ liệu.
+Metric tags should only use low-cardinality values such as controlled `eventType`, adapter, and logical destination. Do not use `eventId`, `orderId`, `customerId`, or object keys as metric tags. Specific identifiers belong in logs/traces and must follow data governance policies.
 
-Log nên ghi eventId, eventType, schemaVersion, payloadBytes, compressedBytes, destination và kết quả. Tránh ghi payload chỉ để chẩn đoán kích thước. Dashboard nên hiển thị p50/p95/p99, maximum, tỷ lệ vượt budget và xu hướng kích thước theo phiên bản schema.
+Logs should record `eventId`, `eventType`, `schemaVersion`, `payloadBytes`, `compressedBytes`, destination, and outcome. Avoid logging full payloads purely to diagnose size. Dashboards should show p50/p95/p99, maximum, budget-breach rate, and size trends across schema versions.
 
-## 18. Kiểm thử payload size và hành vi tải
+## 18. Testing Payload Size and Load Behavior
 
-Kiểm thử cần dùng serializer thực tế và dữ liệu đại diện, gồm cả trường hợp lớn nhất hợp lệ. Một test chỉ tạo DTO nhỏ mặc định không chứng minh payload production sẽ nằm trong budget.
+Tests must use real serializers and representative data, including the largest valid case. A test using only a minimal default DTO does not prove production payloads will stay within budget.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-1. **Serialized byte budget:** xác nhận kích thước UTF-8 sau serialization không vượt giới hạn event type.
-2. **Unicode:** kiểm tra tiếng Việt, emoji và ký tự đa byte.
-3. **Maximum collection:** kiểm tra số item lớn nhất hợp lệ và string dài nhất.
-4. **Envelope overhead:** đo body cùng metadata/header theo contract.
-5. **Compression ratio:** xác nhận kích thước trước/sau nén và CPU tiêu thụ.
-6. **Oversized rejection:** payload vượt giới hạn bị từ chối rõ ràng trước khi publish.
-7. **Reference availability:** consumer truy cập được object và kiểm tra checksum.
-8. **Object lifecycle:** object không bị xóa trước khi consumer hoàn tất hoặc hết retention.
-9. **Chunk failure:** nếu dùng chunking, kiểm tra duplicate, missing chunk, ordering và cleanup.
-10. **Broker boundary:** xác nhận producer, broker/topic/queue và consumer chấp nhận cùng một budget.
-11. **Registry/outbox persistence:** đo thời gian và dung lượng khi lưu publication hoặc outbox payload lớn.
-12. **Concurrent consumers:** kiểm tra heap, GC, latency và throughput với payload lớn đồng thời.
-13. **Retry/replay:** message lớn được gửi lại mà không làm vượt giới hạn hoặc gây memory spike.
-14. **Schema regression:** payload không tăng bất thường sau thay đổi DTO.
+1. **Serialized byte budget:** verify UTF-8 size after serialization does not exceed the event type's limit.
+2. **Unicode:** test Vietnamese characters, emoji, and multi-byte characters.
+3. **Maximum collection:** test the largest valid item count and longest strings.
+4. **Envelope overhead:** measure the body together with contract metadata/headers.
+5. **Compression ratio:** verify pre/post-compression sizes and CPU cost.
+6. **Oversized rejection:** verify over-limit payloads are explicitly rejected before publishing.
+7. **Reference availability:** verify consumers can access the object and validate its checksum.
+8. **Object lifecycle:** verify objects are not deleted before consumers complete or retention expires.
+9. **Chunk failure:** if chunking is used, test duplicates, missing chunks, ordering, and cleanup.
+10. **Broker boundary:** verify producer, broker/topic/queue, and consumer agree on the same budget.
+11. **Registry/outbox persistence:** measure latency and storage when persisting large publications or outbox payloads.
+12. **Concurrent consumers:** test heap, GC, latency, and throughput with concurrent large payloads.
+13. **Retry/replay:** verify large messages can be resent without hitting limits or causing memory spikes.
+14. **Schema regression:** verify payload sizes do not unexpectedly surge after DTO changes.
 
-Load test nên giữ workload và concurrency ổn định khi thay đổi một yếu tố như payload size hoặc compression. Đo throughput, p95/p99 latency, network bytes, heap, GC, database I/O và backlog. Đừng kết luận compression hoặc payload reference tốt hơn chỉ từ kích thước file; phải tính cả thời gian và lỗi của toàn pipeline.
+Load tests should hold workload and concurrency steady while varying one factor such as payload size or compression. Measure throughput, p95/p99 latency, network bytes, heap, GC, database I/O, and backlog. Do not conclude compression or payload references are better solely from file size; factor in end-to-end timing and failure modes across the entire pipeline.
 
-## 19. Quy trình tối ưu kích thước payload
+## 19. Payload Size Optimization Workflow
 
-Khi một event gây tốn băng thông, memory hoặc storage, có thể thực hiện theo thứ tự:
+When an event consumes excessive bandwidth, memory, or storage, proceed in order:
 
-1. Đo serialized bytes bằng serializer thực tế tại ranh giới publish.
-2. Xác định field, collection hoặc binary nào chiếm phần lớn payload.
-3. Đặt payload budget theo event type, consumer và transport.
-4. Loại bỏ field không cần và giới hạn collection/string.
-5. Chọn snapshot hoặc reference theo semantics thời điểm và khả năng truy cập.
-6. Đưa artifact lớn sang object storage nếu phù hợp.
-7. Đánh giá compression sau khi đo CPU và latency.
-8. Chỉ dùng chunking khi có yêu cầu cụ thể và có manifest/recovery rõ ràng.
-9. Căn chỉnh giới hạn producer, adapter, broker, queue/topic và consumer.
-10. Điều chỉnh prefetch/concurrency theo byte footprint và năng lực consumer.
-11. Theo dõi p95/p99, rejected payload, backlog, heap và storage.
-12. Kiểm thử regression, retry, replay và trường hợp payload lớn nhất hợp lệ.
+1. Measure serialized bytes using the actual serializer at the publish boundary.
+2. Identify which fields, collections, or binary data account for most of the payload.
+3. Set payload budgets per event type, consumer, and transport.
+4. Remove unneeded fields and bound collections/strings.
+5. Choose snapshots or references based on point-in-time semantics and accessibility.
+6. Offload large artifacts to object storage where appropriate.
+7. Evaluate compression after measuring CPU and latency.
+8. Use chunking only when specifically required and backed by clear manifests/recovery.
+9. Align limits across producer, adapter, broker, queue/topic, and consumer.
+10. Tune prefetch/concurrency according to byte footprint and consumer capacity.
+11. Monitor p95/p99, rejected payloads, backlogs, heap, and storage.
+12. Test regressions, retries, replays, and maximum valid payloads.
 
-Kích thước payload là một thuộc tính của hợp đồng event và toàn bộ pipeline, không chỉ là con số cấu hình của broker. Khi đo đúng serialized bytes, đặt budget theo event type, chỉ gửi dữ liệu cần thiết và chọn snapshot/reference/compression có chủ đích, hệ thống Spring Modulith có thể giữ event đủ ý nghĩa nghiệp vụ mà vẫn kiểm soát được network, storage, heap và độ trễ. Kết hợp kiểm thử payload lớn, observability và giới hạn concurrency giúp luồng application events ổn định khi schema và tải tăng theo thời gian.
-
+Payload size is a property of the event contract and the entire pipeline, not merely a broker configuration number. By measuring actual serialized bytes, enforcing per-event-type budgets, sending only necessary data, and choosing snapshots, references, or compression deliberately, a Spring Modulith system can keep events business-meaningful while controlling network, storage, heap, and latency. Combining large-payload testing, observability, and concurrency limits keeps the application event pipeline stable as schemas and traffic grow over time.

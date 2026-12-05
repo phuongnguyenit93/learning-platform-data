@@ -1,139 +1,139 @@
-# Tách cấu hình HTTP client khỏi cấu hình khám phá Kubernetes
+# Separating HTTP Client Configuration from Kubernetes Discovery Configuration
 
-> Chương: Cân bằng tải  
+> Chapter: Load Balancing  
 > Module: SPRING_CLOUD_KUBERNETES
 
-Trong ứng dụng Spring chạy trên Kubernetes, việc tìm địa chỉ dịch vụ và việc gửi HTTP đến địa chỉ đó là hai trách nhiệm khác nhau. Discovery xác định các instance có thể sử dụng; LoadBalancer chọn một đích; HTTP client quản lý kết nối và trao đổi request/response với đích được chọn.
+In a Spring application running on Kubernetes, discovering service addresses and sending HTTP requests to those addresses are two distinct responsibilities. Discovery identifies usable instances; LoadBalancer chooses a target; the HTTP client manages connections and exchanges requests/responses with the chosen target.
 
-Khi các cấu hình này bị trộn lẫn, một thay đổi như tăng timeout đọc Kubernetes API dễ bị hiểu nhầm thành tăng thời gian chờ API nghiệp vụ. Việc dùng chung builder hoặc credential quá rộng cũng có thể khiến các lời gọi có mục đích khác nhau nhận cùng một cấu hình ngoài ý muốn.
+When these configurations are mixed together, a change such as increasing the Kubernetes API read timeout can easily be mistaken for increasing the business API wait time. Sharing overly broad builders or credentials can also cause calls with different purposes to inherit the same configuration unintentionally.
 
-Bài học trình bày cách tách các trách nhiệm trên bằng ví dụ `orders` gọi `catalog` trong namespace `shop`. Mã Java minh họa dùng Java 17 trở lên, Spring Boot 3.x, WebFlux, Reactor Netty và bộ Spring Cloud Kubernetes tương thích do BOM quản lý. Các cấu hình và kết quả kỳ vọng chưa phải báo cáo một lần triển khai hoặc chạy thử thực tế.
+This lesson demonstrates how to separate these responsibilities through an `orders` example calling `catalog` in the `shop` namespace. Illustrative Java code uses Java 17+, Spring Boot 3.x, WebFlux, Reactor Netty, and compatible BOM-managed Spring Cloud Kubernetes versions. Configurations and expected outcomes are not reports of an actual deployment or test run.
 
-## 1. Mục tiêu và ranh giới của bài học
+## 1. Goal and scope of this lesson
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại một property theo thành phần thực sự sử dụng nó.
-- Tách các bean HTTP gọi backend khỏi cấu hình Kubernetes discovery.
-- Tạo WebClient có LoadBalancer và WebClient dùng địa chỉ trực tiếp một cách rõ ràng.
-- Phân biệt timeout kết nối, chờ pool, nhận response và ngân sách của toàn thao tác.
-- Chẩn đoán riêng lỗi không có instance và lỗi HTTP đến instance đã được chọn.
-- Đánh giá việc cập nhật ConfigMap, Secret hoặc thay đổi discovery ảnh hưởng tới thành phần nào.
+- Classify a property by the component that actually consumes it.
+- Separate HTTP beans calling backends from Kubernetes discovery configuration.
+- Explicitly create both a LoadBalancer-enabled WebClient and a direct-address WebClient.
+- Distinguish connection timeout, pool acquisition wait, response timeout, and the overall operation budget.
+- Diagnose missing-instance errors separately from HTTP errors to a selected instance.
+- Evaluate which components are affected by ConfigMap/Secret updates or discovery changes.
 
-Ví dụ chính sử dụng đường khám phá trực tiếp qua Fabric8 và chế độ `POD` của Spring Cloud Kubernetes LoadBalancer. Các phần về Discovery Server và chế độ `SERVICE` giúp xác định phạm vi áp dụng của cùng nguyên tắc.
+The main example uses direct discovery via Fabric8 and `POD` mode of Spring Cloud Kubernetes LoadBalancer. Sections on Discovery Server and `SERVICE` mode help define where the same principle applies.
 
-## 2. Ba trách nhiệm trong một lời gọi
+## 2. Three responsibilities in a single call
 
 ```mermaid
 flowchart LR
-    K["Kubernetes API"] -->|"Thông tin dịch vụ và endpoint"| D["DiscoveryClient"]
-    D -->|"Danh sách ServiceInstance"| L["LoadBalancer"]
-    A["Mã nghiệp vụ orders"] -->|"http://catalog/products/42"| L
-    L -->|"Địa chỉ đích đã chọn"| H["HTTP client nghiệp vụ"]
+    K["Kubernetes API"] -->|"Service and endpoint info"| D["DiscoveryClient"]
+    D -->|"List of ServiceInstance"| L["LoadBalancer"]
+    A["orders business code"] -->|"http://catalog/products/42"| L
+    L -->|"Selected target address"| H["Business HTTP client"]
     H -->|"Request / response"| C["catalog backend"]
 ```
 
-Có thể chia quá trình thành ba câu hỏi:
+The process can be divided into three questions:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ cấu hình |
+| Component | Question to answer | Configuration examples |
 | --- | --- | --- |
-| Discovery | Có những instance nào trong phạm vi cần tìm? | Namespace, label filter, cổng ưu tiên, điều kiện readiness |
-| LoadBalancer | Lần gọi này chọn đích nào từ dữ liệu được cung cấp? | Supplier, thuật toán, cache, chính sách thử lại |
-| HTTP client nghiệp vụ | Kết nối và trao đổi dữ liệu với đích đó ra sao? | Connect timeout, pool, response timeout, TLS, header, codec |
+| Discovery | Which instances exist in the search scope? | Namespace, label filter, primary port, readiness conditions |
+| LoadBalancer | Which target should this call select from supplied data? | Supplier, algorithm, cache, retry policy |
+| Business HTTP client | How to connect and exchange data with that target? | Connect timeout, pool, response timeout, TLS, headers, codecs |
 
-DiscoveryClient cung cấp abstraction để tìm dịch vụ và instance. Spring Cloud Kubernetes có các lựa chọn Fabric8, Kubernetes Java Client và HTTP DiscoveryClient; xem [DiscoveryClient cho Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+DiscoveryClient provides an abstraction to find services and instances. Spring Cloud Kubernetes offers Fabric8, Kubernetes Java Client, and HTTP DiscoveryClient options; see [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Việc phân chia trên là mô hình để thiết kế và chẩn đoán. Nó không đòi hỏi mọi lời gọi HTTP đều truy vấn trực tiếp Kubernetes API: dữ liệu discovery và danh sách instance có thể được lưu trong các lớp cache tương ứng.
+This division is a model for design and diagnosis. It does not require every HTTP call to query the Kubernetes API directly: discovery data and instance lists can be stored in their respective cache layers.
 
-### 2.1. Hai đường kết nối trong mô hình trực tiếp
+### 2.1. Two connection paths in the direct model
 
-Đường thứ nhất phục vụ dữ liệu discovery:
+The first path serves discovery data:
 
 ```text
 orders → Kubernetes API
 ```
 
-Đường thứ hai phục vụ API sản phẩm:
+The second path serves the product API:
 
 ```text
 orders → catalog instance
 ```
 
-Hai đường này có thể dùng thư viện HTTP khác nhau, CA khác nhau, credential khác nhau và timeout khác nhau. Mục đích của việc tách cấu hình là làm rõ chủ sở hữu của từng quyết định đó.
+These two paths can use different HTTP libraries, different CAs, different credentials, and different timeouts. Separating configuration makes the owner of each decision explicit.
 
-Ví dụ, một lỗi 403 từ Kubernetes API cần được đối chiếu với ServiceAccount và quyền đọc tài nguyên. Một lỗi 403 từ API `catalog` cần được đối chiếu với danh tính nghiệp vụ và chính sách của backend.
+For instance, a 403 error from the Kubernetes API must be checked against the ServiceAccount and resource read permissions. A 403 error from the `catalog` API must be checked against business identity and backend authorization policy.
 
-## 3. Phân loại cấu hình theo nơi sử dụng
+## 3. Classifying configuration by where it is consumed
 
-| Nhóm cấu hình | Thành phần cần xét | Điều không thể suy ra chỉ từ việc đổi nhóm đó |
+| Configuration group | Component to examine | What cannot be inferred solely from changing that group |
 | --- | --- | --- |
-| `spring.cloud.kubernetes.discovery.*` | Nguồn dữ liệu discovery | HTTP backend đã đổi pool hoặc response timeout |
-| Cấu hình Kubernetes client của triển khai đang dùng | Kết nối tới Kubernetes API | Mọi WebClient nghiệp vụ đã đổi timeout |
-| `spring.cloud.kubernetes.loadbalancer.*` | Tích hợp LoadBalancer của Kubernetes | Backend đã bật TLS hay mở socket theo tên cổng |
-| `spring.cloud.loadbalancer.*` | Chức năng Spring Cloud LoadBalancer tương ứng | Cấu hình transport của mọi HTTP client đã thay đổi |
-| `app.http.business.*` trong bài | Bean HTTP nghiệp vụ do ứng dụng tạo | Kubernetes client tự động sử dụng các giá trị này |
-| Cấu hình servlet/server của orders | Cổng và hành vi nhận request vào orders | Thời gian chờ request HTTP đi ra catalog |
+| `spring.cloud.kubernetes.discovery.*` | Discovery data source | Backend HTTP changed pool or response timeout |
+| Active implementation's Kubernetes client config | Connection to Kubernetes API | All business WebClients changed timeout |
+| `spring.cloud.kubernetes.loadbalancer.*` | Kubernetes LoadBalancer integration | Backend enabled TLS or opened a socket by port name |
+| `spring.cloud.loadbalancer.*` | Corresponding Spring Cloud LoadBalancer feature | Transport configuration of all HTTP clients changed |
+| `app.http.business.*` in this lesson | Application-created business HTTP beans | Kubernetes client automatically uses these values |
+| Servlet/server config of orders | Inbound port and request behavior for orders | Outbound HTTP request wait time to catalog |
 
-Các tên dưới `app.http.business` là property tự định nghĩa. Chúng chỉ có tác dụng sau khi được bind và dùng để xây dựng bean trong ví dụ.
+Names under `app.http.business` are custom properties. They only take effect after being bound and used to build beans in the example.
 
-Với Kubernetes client, phải xác định đang dùng Fabric8, Kubernetes Java Client hay HTTP DiscoveryClient trước khi chọn property. Một property tồn tại trong phụ lục chưa chứng minh mọi triển khai đều tiêu thụ nó theo cùng cách. Tham khảo [danh sách cấu hình Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html) của đúng phiên bản dự án.
+With Kubernetes clients, identify whether Fabric8, Kubernetes Java Client, or HTTP DiscoveryClient is active before choosing properties. A property existing in an appendix does not prove every implementation consumes it the same way. Consult the [Spring Cloud Kubernetes configuration list](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html) for your exact project version.
 
-### 3.1. Ví dụ thay đổi đúng và sai phạm vi
+### 3.1. Examples of right-scoped and wrong-scoped changes
 
-Giả sử danh sách `catalog` có hai instance hợp lệ nhưng mỗi lần gọi sản phẩm đều mất hai giây:
+Suppose `catalog` has two valid instances, yet every product call takes two seconds:
 
-- Đổi namespace discovery chưa giải quyết được tốc độ phản hồi của backend.
-- Đổi cổng ưu tiên chỉ hữu ích nếu danh sách đang chọn sai cổng.
-- Đặt response timeout tại HTTP client có thể giới hạn thời gian chờ theo cơ chế transport.
-- Đặt ngân sách cho thao tác nghiệp vụ có thể giới hạn chuỗi xử lý theo vị trí áp dụng.
-- Việc backend thực hiện chậm vẫn cần được phân tích tại chính API đó.
+- Changing the discovery namespace will not solve backend response speed.
+- Changing the primary port helps only if the list is picking the wrong port.
+- Setting a response timeout on the HTTP client bounds wait time per transport mechanics.
+- Setting a budget on the business operation bounds the reactive chain where it is applied.
+- Slow backend execution still needs analysis on that API itself.
 
-Ngược lại, nếu discovery không có dữ liệu do caller thiếu quyền đọc endpoint, tăng response timeout của WebClient nghiệp vụ chưa sửa được quyền Kubernetes.
+Conversely, if discovery has no data because the caller lacks endpoint read permissions, increasing the business WebClient's response timeout will not fix Kubernetes permissions.
 
-## 4. Chọn đường định tuyến trước khi cấu hình transport
+## 4. Choose the routing path before configuring transport
 
-### 4.1. Chế độ POD của Spring Cloud Kubernetes LoadBalancer
+### 4.1. POD mode of Spring Cloud Kubernetes LoadBalancer
 
-Ở chế độ `POD`, tích hợp LoadBalancer sử dụng DiscoveryClient để tìm instance theo tên dịch vụ. Ở chế độ `SERVICE`, tích hợp tạo đích dựa trên Kubernetes Service và các cấu hình tương ứng. Xem [LoadBalancer cho Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+In `POD` mode, LoadBalancer integration uses DiscoveryClient to look up instances by service name. In `SERVICE` mode, integration builds targets based on the Kubernetes Service and corresponding configuration. See [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Ví dụ của bài chọn `POD`, vì vậy chuỗi minh họa là:
+The lesson's example selects `POD`, so the illustrative chain is:
 
 ```text
-Tên catalog
-    → danh sách ServiceInstance
-    → một địa chỉ backend
-    → HTTP client kết nối tới địa chỉ đó
+Name catalog
+    → ServiceInstance list
+    → one backend address
+    → HTTP client connects to that address
 ```
 
-Cấu hình client bên dưới vẫn là cấu hình của transport nghiệp vụ dù tập đích được cung cấp bằng cách nào.
+Client configuration below remains the configuration of business transport regardless of how the target set is supplied.
 
-### 4.2. Gọi bằng tên logic qua LoadBalancer
+### 4.2. Calling by logical name through LoadBalancer
 
-Một WebClient đã tích hợp Spring Cloud LoadBalancer có thể sử dụng:
+A Spring Cloud LoadBalancer-integrated WebClient can use:
 
 ```text
 http://catalog/products/42
 ```
 
-Ở đây, `catalog` là tên dịch vụ logic để cơ chế LoadBalancer tìm đích. Cần có tích hợp LoadBalancer thực sự trên client; việc một URL có tên ngắn không tự chứng minh nó đang đi qua cơ chế đó.
+Here, `catalog` is the logical service name for LoadBalancer to resolve a target. Actual LoadBalancer integration on the client is required; a short name in a URL does not prove it passes through that mechanism.
 
-### 4.3. Gọi trực tiếp qua Kubernetes Service DNS
+### 4.3. Calling directly via Kubernetes Service DNS
 
-Một WebClient thông thường có thể gọi:
+A regular WebClient can call:
 
 ```text
 http://catalog.shop.svc.cluster.local/products/42
 ```
 
-Đây là địa chỉ DNS trực tiếp của Service trong giả định domain của lab. Đường này dùng phân giải DNS và cơ chế Service của Kubernetes; xem [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+This is the Service's direct DNS address under the lab's assumed domain. This path uses Kubernetes DNS resolution and Service mechanics; see [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-Không gắn bộ lọc LoadBalancer vào mọi HTTP client một cách mặc định. Khi một client nhận tên logic, cơ chế discovery cần tìm theo tên logic; khi một client nhận host DNS đầy đủ, transport cần được dùng theo thiết kế gọi trực tiếp.
+Do not attach a LoadBalancer filter to every HTTP client by default. When a client receives a logical name, discovery should resolve that logical name; when a client receives a full DNS host, transport should follow a direct-call design.
 
-Cả hai cách đều cần connect timeout, chính sách pool và các thiết lập HTTP thích hợp. Sự khác nhau về cách tìm đích không thay thế cấu hình transport.
+Both paths still need connect timeouts, pool policies, and appropriate HTTP settings. Differences in target lookup do not replace transport configuration.
 
-## 5. Cấu hình đầu vào cho ví dụ
+## 5. Input configuration for the example
 
-Các dependency chính của dự án đã quản lý phiên bản tương thích:
+Main project dependencies with compatible managed versions:
 
 ```xml
 <dependency>
@@ -147,9 +147,9 @@ Các dependency chính của dự án đã quản lý phiên bản tương thíc
 </dependency>
 ```
 
-Ví dụ chọn một nhánh tích hợp Fabric8 cho discovery và load balancing. Khi dùng dự án sẵn có, cần xác định các starter và bean hiện hữu để tránh đưa nhiều triển khai discovery vào mà không có chủ đích.
+The example chooses the Fabric8 integration branch for discovery and load balancing. When working in an existing project, identify existing starters and beans to avoid pulling in multiple discovery implementations unintentionally.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 spring:
@@ -179,13 +179,13 @@ app:
       max-pending-acquires: 40
 ```
 
-Phần Kubernetes quy định phạm vi và cách lấy đích. Phần `app.http.business` được dùng riêng cho transport và ngân sách thao tác trong mã phía sau.
+The Kubernetes section governs discovery scope and target resolution. The `app.http.business` section is dedicated to transport and operation budgets in the code below.
 
-Các con số chỉ phục vụ lab. Cần lựa chọn lại theo đặc điểm backend, độ trễ mạng, tải đồng thời và yêu cầu phản hồi của ứng dụng. Việc tắt retry của LoadBalancer giúp ví dụ dễ quan sát; nó không phải tuyên bố rằng mọi lớp trong hệ thống đều đã tắt retry.
+Numbers are for lab illustration only. Re-tune them according to backend characteristics, network latency, concurrency, and application response requirements. Disabling LoadBalancer retry keeps the example easy to observe; it does not mean every layer in the system has retries disabled.
 
-Để ví dụ chạy trong cluster, ServiceAccount của orders phải có quyền đọc tài nguyên discovery theo phiên bản và chế độ endpoint đang sử dụng. Backend catalog cần có Service, endpoint, cổng và readiness phù hợp. Bài không giả định việc cấu hình HTTP có thể thay thế các điều kiện đó.
+To run the example in a cluster, the orders ServiceAccount must have read permissions on discovery resources matching the active version and endpoint mode. The catalog backend needs an appropriate Service, endpoints, ports, and readiness. This lesson does not assume HTTP config can substitute for those prerequisites.
 
-## 6. Bind property nghiệp vụ thành đối tượng riêng
+## 6. Binding business properties into a dedicated object
 
 ```java
 package example.orders.http;
@@ -228,17 +228,17 @@ public record BusinessHttpProperties(
 }
 ```
 
-Các giá trị được kiểm tra ngay khi đối tượng cấu hình được tạo. Trong ví dụ, giới hạn kết nối dùng số nguyên dương; thời gian kết nối cũng được kiểm tra trước khi chuyển sang đơn vị millisecond của transport.
+Values are validated as soon as the configuration object is created. In the example, connection limits use positive integers; connection timeout is also checked before converting to the transport's millisecond unit.
 
-`@ConfigurationProperties` là cơ chế bind cấu hình có cấu trúc của Spring Boot. Xem [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+`@ConfigurationProperties` is Spring Boot's structured configuration binding mechanism. See [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Việc khai báo một nhóm property riêng tạo được hợp đồng rõ ràng:
+Declaring a dedicated property group establishes a clear contract:
 
-- Nhóm property này mô tả HTTP nghiệp vụ.
-- Mã tạo client nghiệp vụ chịu trách nhiệm tiêu thụ nó.
-- Thay đổi giá trị cần được đánh giá theo vòng đời của các client được tạo từ nó.
+- This property group describes business HTTP settings.
+- Business client factory code is responsible for consuming it.
+- Value changes must be evaluated against the lifecycle of clients built from it.
 
-## 7. Tạo pool và các client nghiệp vụ
+## 7. Creating the pool and business clients
 
 ```java
 package example.orders.http;
@@ -312,37 +312,37 @@ public class BusinessHttpConfiguration {
 }
 ```
 
-Đặt các lớp trong phạm vi component scan của ứng dụng. Đoạn cấu hình không cần inject Kubernetes client hoặc `DiscoveryClient` để tạo timeout của transport nghiệp vụ.
+Place these classes within the application's component scan scope. The configuration class does not need to inject a Kubernetes client or `DiscoveryClient` to configure business transport timeouts.
 
-Spring Cloud hỗ trợ tích hợp LoadBalancer bằng bean `WebClient.Builder` được đánh dấu `@LoadBalanced`; tên host logic được chuyển thành địa chỉ cụ thể khi thực hiện lời gọi. Xem [WebClient với Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#webclinet-loadbalancer-client).
+Spring Cloud supports LoadBalancer integration via a `WebClient.Builder` bean annotated with `@LoadBalanced`; logical hostnames are translated to concrete addresses when calls are made. See [WebClient with Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#webclinet-loadbalancer-client).
 
-### 7.1. Những thành phần được dùng chung có chủ đích
+### 7.1. Intentionally shared components
 
-Hai client nghiệp vụ trong ví dụ dùng chung `businessConnectionProvider` và nhóm timeout. Chúng khác nhau ở việc có tích hợp LoadBalancer hay dùng địa chỉ trực tiếp.
+Both business clients in the example share `businessConnectionProvider` and timeout settings. They differ in whether they integrate LoadBalancer or use direct addresses.
 
-`maxConnections` là giới hạn của pool theo đích do Reactor Netty quản lý, không nên diễn giải thành một trần đồng thời duy nhất cho mọi host trong toàn ứng dụng. Khi nhiều Pod đích xuất hiện, cần tính tác động tổng của nhiều pool.
+`maxConnections` is a per-destination pool limit managed by Reactor Netty and should not be interpreted as a single concurrency ceiling across all hosts in the entire application. When multiple target Pods appear, account for the aggregate impact of multiple pools.
 
-Pool được tạo một lần và được Spring gọi phương thức dispose khi bean bị hủy. Không tạo một ConnectionProvider mới cho mỗi request. Các tùy chọn pool được mô tả trong [Reactor Netty HTTP Client](https://projectreactor.io/docs/netty/release/reference/http-client.html#_connection_pool).
+The pool is created once and Spring invokes its dispose method when the bean is destroyed. Do not create a new ConnectionProvider per request. Pool options are documented in [Reactor Netty HTTP Client](https://projectreactor.io/docs/netty/release/reference/http-client.html#_connection_pool).
 
-Pool riêng cũng không đồng nghĩa mọi tài nguyên thực thi đã tách riêng: các client có thể vẫn dùng chung event loop theo cơ chế mặc định. Nếu cần cô lập thêm, phải thiết kế tài nguyên thực thi và vòng đời của chúng một cách cụ thể.
+A dedicated pool also does not mean all execution resources are isolated: clients may still share the default event loop. If further isolation is needed, design execution resources and their lifecycles explicitly.
 
-### 7.2. Builder, bean name và phạm vi cấu hình
+### 7.2. Builders, bean names, and configuration scope
 
-Các điểm cần chú ý trong mẫu:
+Notable points in the pattern:
 
-- `catalogWebClient` dùng builder có LoadBalancer và base URL tên logic.
-- `directBusinessWebClient` được tạo từ builder dành cho transport trực tiếp.
-- Mỗi vị trí inject client dùng `@Qualifier` để nêu rõ lựa chọn.
-- `clone()` giúp tạo cấu hình client cụ thể mà không sửa trực tiếp builder dùng làm mẫu.
-- Connector được gắn trực tiếp khi tạo builder nghiệp vụ, không cần công bố một bean connector tổng quát để mọi thành phần tự tìm.
+- `catalogWebClient` uses the LoadBalancer-enabled builder and a logical-name base URL.
+- `directBusinessWebClient` is built from a builder intended for direct transport.
+- Each injection site uses `@Qualifier` to state its choice explicitly.
+- `clone()` builds a specific client config without mutating the template builder directly.
+- The connector is attached directly when creating business builders, eliminating the need to expose a generic connector bean for arbitrary components to discover.
 
-WebClient sau khi build là đối tượng bất biến về cấu hình của nó; các tùy chọn builder và connector được mô tả trong [cấu hình WebClient](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-builder.html).
+Once built, WebClient is immutable with respect to its configuration; builder and connector options are documented in [WebClient configuration](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-builder.html).
 
-Mẫu tạo builder bằng `WebClient.builder()`, nên các tùy biến của Spring Boot như observability không mặc nhiên được áp dụng như khi dùng builder do Boot chuẩn bị. Khi bổ sung metrics, tracing hoặc WebClientCustomizer, cần áp dụng rõ cho nhóm client phù hợp và xem xét các customizer toàn cục hiện hữu.
+Because the pattern constructs builders using `WebClient.builder()`, Spring Boot customizations such as observability are not automatically applied as they would be on a Boot-prepared builder. When adding metrics, tracing, or WebClientCustomizers, apply them explicitly to the appropriate client group and review existing global customizers.
 
-Một customizer tự thêm Authorization header cho mọi builder có thể mở rộng phạm vi credential vượt dự định. Tương tự, một filter LoadBalancer thêm vào builder dùng cho host bên ngoài có thể thay cách diễn giải host đó.
+A customizer that injects an Authorization header into every builder can widen credential scope beyond intent. Similarly, a LoadBalancer filter added to a builder meant for external hosts can alter how those hosts are interpreted.
 
-## 8. Mã nghiệp vụ chỉ nhận client cần dùng
+## 8. Business code only receives the client it needs
 
 ```java
 package example.orders.catalog;
@@ -380,138 +380,138 @@ public class CatalogClient {
 }
 ```
 
-`CatalogClient` không cần biết namespace hoặc cách gọi Kubernetes API. Nó phụ thuộc vào client đã cấu hình và ngân sách của thao tác gọi sản phẩm.
+`CatalogClient` does not need to know the namespace or how to call the Kubernetes API. It depends on the configured client and the product call's operation budget.
 
-Trong mẫu, ngân sách được đọc khi tạo chuỗi xử lý. Đối tượng properties và WebClient được tạo theo vòng đời bean; các phần sau sẽ làm rõ việc thay đổi cấu hình không tự bảo đảm client hiện hữu đã đổi.
+In the pattern, the budget is read when constructing the reactive pipeline. The properties object and WebClient are created following bean lifecycles; later sections clarify why changing configuration does not guarantee existing clients change automatically.
 
-Nếu cần gọi một URL DNS trực tiếp, inject `directBusinessWebClient` và sử dụng URI đầy đủ được kiểm soát theo hợp đồng của chức năng đó. Không nhận một host tùy ý từ người dùng rồi đưa thẳng vào đường gọi nội bộ.
+If a direct DNS URL must be called, inject `directBusinessWebClient` and use a full URI controlled by that feature's contract. Never accept an arbitrary user-supplied host and pass it straight into an internal call path.
 
-## 9. Hiểu đúng các loại timeout
+## 9. Understanding different kinds of timeouts
 
-| Cấu hình trong ví dụ | Điều được giới hạn | Điều cần phân biệt |
+| Setting in the example | What is bounded | What to distinguish |
 | --- | --- | --- |
-| connect-timeout | Giai đoạn thiết lập kết nối theo cơ chế transport | Không phải thời gian xử lý API catalog |
-| pending-acquire-timeout | Chờ lấy kết nối từ pool | Có thể hết hạn trước khi request được gửi |
-| response-timeout | Thời gian chờ đọc response theo cơ chế Reactor Netty | Không phải deadline tuyệt đối của mọi giai đoạn |
-| request-budget | Thời gian chờ toàn chuỗi Mono tại vị trí áp dụng | Phụ thuộc vị trí đặt toán tử và thành phần nằm trong chuỗi |
-| Timeout Kubernetes client | Các thao tác tới Kubernetes API theo triển khai | Không điều khiển trực tiếp socket nghiệp vụ |
+| connect-timeout | Connection establishment phase per transport mechanics | Not the catalog API processing time |
+| pending-acquire-timeout | Waiting to acquire a connection from the pool | Can expire before the request is ever sent |
+| response-timeout | Time waiting to read response per Reactor Netty mechanics | Not an absolute deadline across all phases |
+| request-budget | Total wait time of the Mono chain at the placement point | Depends on operator placement and upstream stages |
+| Kubernetes client timeouts | Operations against the Kubernetes API per implementation | Does not directly control business sockets |
 
-Response timeout của Reactor Netty gắn với hoạt động đọc response; khi đọc nhiều phần dữ liệu, không nên xem giá trị đó là thời gian tối đa cho toàn bộ body trong mọi tình huống. Một backend tiếp tục gửi dữ liệu đều có thể tránh hết thời gian chờ đọc nhưng vẫn kéo dài tổng thao tác.
+Reactor Netty's response timeout ties to response read activity; when reading multi-part payloads, do not treat that value as a hard upper bound on the entire body in every scenario. A backend that keeps trickling data can avoid read timeouts while still stretching out total operation duration.
 
-Toán tử `timeout` đặt sau `bodyToMono` trong mẫu chờ kết quả của chuỗi được subscribe: chọn đích, lấy kết nối, trao đổi HTTP và đọc/giải mã body khi những bước đó nằm trong chuỗi bất đồng bộ. Nó bổ sung ngân sách tổng cho lời gọi. Nó không thay thế timeout chuyên biệt của DNS, TLS, TCP hoặc pool và không bảo đảm ngắt tức thì một đoạn mã blocking.
+The `timeout` operator placed after `bodyToMono` in the example bounds the subscribed chain result: target selection, pool acquisition, HTTP exchange, and body read/decoding when those steps occur inside the async chain. It adds an overall budget to the call. It does not replace dedicated DNS, TLS, TCP, or pool timeouts and cannot guarantee instant interruption of blocking code.
 
-Tài liệu [timeout của Reactor Netty](https://projectreactor.io/docs/netty/release/reference/http-client.html#_timeout_configuration) phân biệt timeout transport với timeout của toàn thao tác.
+The [Reactor Netty timeout docs](https://projectreactor.io/docs/netty/release/reference/http-client.html#_timeout_configuration) distinguish transport timeouts from whole-operation timeouts.
 
-### 9.1. Lập ngân sách bằng các giai đoạn
+### 9.1. Budgeting by stage
 
-Một cách phân tích thời gian là:
+One way to break down timing is:
 
 ```text
-T thao tác
-    = T lấy/chọn đích
-    + T chờ pool
-    + T phân giải/kết nối nếu cần
-    + T trao đổi HTTP
-    + T đọc và giải mã kết quả
-    + T các lần thử bổ sung nếu có
+T operation
+    = T fetch/select target
+    + T wait for pool
+    + T resolve/connect if needed
+    + T HTTP exchange
+    + T read and decode response
+    + T extra retry attempts if any
 ```
 
-Đây là mô hình phân tích, không phải công thức cộng cứng mọi timeout. Kết nối được tái sử dụng có thể bỏ qua việc tạo kết nối mới; cache discovery có thể làm thời gian chọn đích khác giữa lần gọi đầu và những lần sau.
+This is an analytical model, not a rigid sum of all timeouts. Reused connections can skip new connection setup; discovery caches can make target-selection latency differ between the first call and subsequent calls.
 
-Với ngân sách 1500 ms của ví dụ, cần đo độ trễ trong cả trạng thái đã có kết nối và trạng thái phải khởi tạo kết nối. Không thể đảm bảo đạt yêu cầu chỉ bằng việc nhìn thấy các timeout nhỏ hơn 1500 ms.
+With the example's 1500 ms budget, measure latency both with warm pooled connections and when establishing fresh connections. Compliance cannot be assured merely by seeing each individual timeout set below 1500 ms.
 
-### 9.2. Retry có thể xuất hiện ở nhiều lớp
+### 9.2. Retries can appear at multiple layers
 
-Các vị trí cần kiểm tra gồm:
+Places to inspect include:
 
-- Chính sách retry của LoadBalancer.
-- Toán tử retry trong mã Reactor.
-- Retry bên trong thư viện transport cho một số lỗi kết nối.
-- Retry của caller phía trên hoặc một proxy trung gian.
+- LoadBalancer retry policy.
+- Retry operators in Reactor code.
+- Transport-level retries for certain connection errors.
+- Retries in an upstream caller or intermediate proxy.
 
-Ví dụ không thêm retry trong `CatalogClient` và tắt retry của LoadBalancer. Khi cần chứng minh tổng số lần gửi request, vẫn phải kiểm tra các lớp còn lại.
+The example adds no retry in `CatalogClient` and disables LoadBalancer retry. When proving total outbound request attempts, still check the remaining layers.
 
-Nếu đặt retry vào chuỗi, vị trí của ngân sách sẽ ảnh hưởng việc nó bao trùm mọi lần thử hay được tính lại cho từng lần. Với thao tác tạo đơn hoặc thanh toán, phải xét tính idempotent trước khi cho phép thử lại.
+If retries are added to the chain, budget placement determines whether it covers all attempts combined or resets per attempt. For order-creation or payment operations, evaluate idempotency before allowing retries.
 
-## 10. TLS, credential và proxy phải theo đúng đích gọi
+## 10. TLS, credentials, and proxies must match the target being called
 
-Một ứng dụng có thể giữ nhiều quan hệ tin cậy cùng lúc:
+An application can maintain multiple trust relationships simultaneously:
 
-| Đường kết nối | Đích | Credential hoặc trust cần xét |
+| Connection path | Target | Credentials or trust to examine |
 | --- | --- | --- |
-| Discovery trực tiếp | Kubernetes API | ServiceAccount hoặc cơ chế Kubernetes client đang dùng, CA của API server |
-| Discovery qua HTTP | Discovery Server | Cơ chế xác thực và TLS của giao diện discovery |
-| HTTP nghiệp vụ nội bộ | catalog | Credential và CA theo hợp đồng API catalog |
-| HTTP ra đối tác | Hệ thống bên ngoài | Credential, CA và proxy theo hợp đồng đối tác |
+| Direct discovery | Kubernetes API | ServiceAccount or active Kubernetes client auth, API server CA |
+| HTTP discovery | Discovery Server | Authentication mechanism and TLS of the discovery endpoint |
+| Internal business HTTP | catalog | Credentials and CA per catalog API contract |
+| Outbound partner HTTP | External system | Credentials, CA, and proxy per partner contract |
 
-Credential dùng để đọc Kubernetes API không nên được đưa vào header mặc định của client gọi backend. Đặt Authorization header trên một builder dùng cho nhiều mục đích có thể khiến request gửi credential đến đích không phù hợp.
+Credentials used to read the Kubernetes API must not be placed into default headers of backend-calling clients. Setting an Authorization header on a multi-purpose builder can leak credentials to unintended targets.
 
-Tương tự, cấu hình tin CA của Kubernetes API không tự chứng minh HTTP client nghiệp vụ tin CA của `catalog`. Với HTTPS, cần xét tên host sau lựa chọn đích, chuỗi chứng thư và cách xác minh peer của transport.
+Similarly, configuring trust for the Kubernetes API CA does not prove the business HTTP client trusts `catalog`'s CA. For HTTPS, account for the post-selection host, certificate chain, and transport peer verification.
 
-Đặc biệt ở chế độ gọi trực tiếp địa chỉ Pod, chứng thư dành cho một tên DNS Service chưa chắc phù hợp với địa chỉ thực được chọn. Cần thiết kế đúng định danh TLS cho cách định tuyến đang dùng, thay vì tắt kiểm tra hostname để làm lỗi biến mất.
+Especially in direct Pod-address mode, a certificate issued for a Service DNS name may not match the actual selected Pod address. Design proper TLS identity for the active routing method rather than disabling hostname verification to make errors vanish.
 
-### 10.1. Quy tắc cho cấu hình dùng chung
+### 10.1. Rules for shared configuration
 
-Tách nhóm property không tạo ra sự cô lập tuyệt đối nếu vẫn có cấu hình ở phạm vi rộng hơn:
+Separating property groups does not create absolute isolation if broader-scoped configs exist:
 
-- Một customizer toàn cục có thể sửa nhiều builder.
-- Một thiết lập trust hoặc proxy ở cấp JVM có thể được nhiều thư viện sử dụng.
-- Một biến môi trường proxy có thể được một số client hỗ trợ, với cách diễn giải riêng.
-- Một cấu hình service mesh có thể tác động ngoài phạm vi bean HTTP.
+- A global customizer can modify multiple builders.
+- A JVM-level trust or proxy setting can be consumed by multiple libraries.
+- A proxy environment variable may be honored by some clients with differing interpretations.
+- A service mesh configuration can act outside HTTP bean scope.
 
-Vì vậy, khi hành vi thực tế khác với nhóm property cục bộ, hãy kiểm tra cả nguồn cấu hình và cơ chế transport đang tiêu thụ nó. Không giả định tất cả thư viện Java đọc cùng một tập biến môi trường proxy.
+Thus, when actual behavior diverges from local properties, check both config sources and the transport mechanisms consuming them. Do not assume all Java libraries read the exact same set of proxy environment variables.
 
-Trong ví dụ Fabric8 trực tiếp, WebClient nghiệp vụ và Kubernetes client được tạo bởi các luồng cấu hình khác nhau. Nếu dự án tùy biến factory hoặc chia sẻ transport giữa chúng, cần ghi rõ mối liên hệ mới đó.
+In the direct Fabric8 example, the business WebClient and the Kubernetes client are built by separate configuration flows. If a project customizes factories or shares transports between them, document that new coupling explicitly.
 
-## 11. Trường hợp sử dụng HTTP DiscoveryClient
+## 11. The HTTP DiscoveryClient case
 
-Khi chuyển discovery sang HTTP DiscoveryClient, hệ thống có thêm một đường HTTP:
+When switching discovery to HTTP DiscoveryClient, the system gains an extra HTTP path:
 
 ```mermaid
 flowchart LR
-    O["orders"] -->|"HTTP lấy danh sách"| S["Discovery Server"]
-    S -->|"Đọc dữ liệu"| K["Kubernetes API"]
-    O -->|"HTTP nghiệp vụ qua client riêng"| C["catalog"]
+    O["orders"] -->|"HTTP fetch list"| S["Discovery Server"]
+    S -->|"Read data"| K["Kubernetes API"]
+    O -->|"Business HTTP via separate client"| C["catalog"]
 ```
 
-Trong mô hình này có ba nhóm kết nối cần quản lý:
+This model has three connection groups to manage:
 
-1. HTTP từ caller tới Discovery Server.
-2. Kết nối từ server tới Kubernetes API.
-3. HTTP từ caller tới backend nghiệp vụ.
+1. HTTP from caller to Discovery Server.
+2. Connection from server to Kubernetes API.
+3. HTTP from caller to business backend.
 
-Dù nhóm thứ nhất và thứ ba đều dùng HTTP, chúng có thể cần token, timeout, pool và chính sách lỗi khác nhau. Tăng thời gian chờ API sản phẩm không phải lý do mặc định để tăng thời gian chờ giao diện discovery.
+Even though the first and third both use HTTP, they may need different tokens, timeouts, pools, and error policies. Increasing product API wait time is not a valid reason to automatically increase discovery endpoint wait time.
 
-Đối với HTTP discovery, phạm vi namespace được đặt tại Discovery Server. Địa chỉ server phía caller và chính sách transport phía caller cần được cấu hình theo cơ chế được phiên bản đó hỗ trợ. Tài liệu [các triển khai DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html) mô tả phạm vi cấu hình của mô hình HTTP.
+For HTTP discovery, namespace scope is configured on the Discovery Server. Caller-side server address and caller-side transport policies must be configured via mechanisms supported by that version. [DiscoveryClient implementations docs](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html) describe the configuration scope of the HTTP model.
 
-Một thay đổi builder nghiệp vụ chưa chứng minh HTTP DiscoveryClient đã nhận cùng connector. Ngược lại, việc tùy biến client dùng cho Discovery Server cần được giới hạn để không làm đổi các client nghiệp vụ ngoài dự kiến.
+Changing a business builder does not prove HTTP DiscoveryClient received the same connector. Conversely, customizing the client used for Discovery Server should be scoped so it does not unexpectedly alter business clients.
 
-## 12. Cache và readiness ảnh hưởng danh sách đích
+## 12. Caches and readiness affect the target list
 
-Có thể tồn tại các lớp dữ liệu hoặc trạng thái khác nhau:
+Different data layers or states may exist concurrently:
 
-| Trạng thái | Ý nghĩa | Điểm cần quan sát |
+| State | Meaning | What to observe |
 | --- | --- | --- |
-| Cache dữ liệu discovery | Những dịch vụ và endpoint đang được discovery biết tới | Đồng bộ với Kubernetes và bộ lọc |
-| Cache danh sách của LoadBalancer nếu được dùng | Tập instance được cung cấp cho lựa chọn | TTL và chuỗi supplier |
-| Pool kết nối HTTP | Kết nối có thể tái sử dụng tới các đích | Số kết nối, chờ pool, idle/lifetime |
-| Trạng thái readiness | Điều kiện sẵn sàng theo kiểm tra Kubernetes | Probe và dữ liệu endpoint liên quan |
+| Discovery data cache | Services and endpoints currently known to discovery | Sync with Kubernetes and filters |
+| LoadBalancer list cache if enabled | Candidate set provided for selection | TTL and supplier chain |
+| HTTP connection pool | Reusable connections to targets | Connection count, pool wait, idle/lifetime |
+| Readiness state | Traffic eligibility per Kubernetes probes | Probes and related endpoint data |
 
-Spring Cloud LoadBalancer có cơ chế cache danh sách instance; cần xét việc discovery đã có cache hay chưa trước khi thêm lớp cache khác. Xem [cache của Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html#_spring_cloud_loadbalancer_caching).
+Spring Cloud LoadBalancer includes an instance-list caching mechanism; check whether discovery already caches before adding another cache layer. See [Spring Cloud LoadBalancer caching](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html#_spring_cloud_loadbalancer_caching).
 
-Giảm TTL danh sách không đồng nghĩa pool HTTP tự nhận một response nhanh hơn. Tăng số kết nối HTTP không làm discovery quan sát được một namespace chưa được cấp quyền.
+Shortening list TTL does not make the HTTP pool receive a faster response. Increasing HTTP connection count does not let discovery see an unauthorized namespace.
 
-Readiness phục vụ quyết định sẵn sàng nhận traffic theo kiểm tra đã cấu hình. Liveness và startup probe có mục đích khác; xem [probe Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+Readiness governs eligibility to receive traffic according to configured probes. Liveness and startup probes serve different purposes; see [Kubernetes probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Khi một Pod rời tập sẵn sàng, cần xem dữ liệu endpoint, thời gian đồng bộ, cache và request đã thực hiện. Không suy ra rằng một sự kiện readiness sẽ lập tức hủy mọi request đang chạy hoặc mọi kết nối đã tồn tại.
+When a Pod leaves the ready set, inspect endpoint data, sync latency, caches, and already-issued requests. Do not assume a readiness event immediately aborts every in-flight request or existing connection.
 
-## 13. Quan sát và kiểm tra khả năng tách cấu hình
+## 13. Observing and testing configuration separation
 
-Các bước dưới đây mô tả kế hoạch thực hành cho môi trường lab đã chuẩn bị. Chưa có lệnh nào trong bài được xác nhận đã chạy thành công trên cluster.
+The steps below outline a lab test plan for a prepared environment. No commands in this lesson are claimed to have already been executed on a cluster.
 
-### 13.1. Ghi nhận dữ liệu discovery trước
+### 13.1. Record discovery data first
 
-Xác nhận Service và backend trong namespace của ví dụ:
+Verify the Service and backends in the example namespace:
 
 ```powershell
 kubectl -n shop get service catalog -o yaml
@@ -519,92 +519,92 @@ kubectl -n shop get pods -l app=catalog -o wide
 kubectl -n shop get endpointslices -l kubernetes.io/service-name=catalog -o yaml
 ```
 
-Nếu triển khai discovery đọc tài nguyên `Endpoints`, đối chiếu thêm tài nguyên đó:
+If the discovery implementation reads the `Endpoints` resource, inspect that resource as well:
 
 ```powershell
 kubectl -n shop get endpoints catalog -o yaml
 ```
 
-Tiếp theo, quan sát danh sách `DiscoveryClient.getInstances("catalog")` tại caller thông qua công cụ chẩn đoán được chuẩn bị cho lab. Cần biết service ID, host, port và scheme mà caller đang nhận, cùng cấu hình discovery hiệu lực.
+Next, observe `DiscoveryClient.getInstances("catalog")` on the caller via a diagnostic tool prepared for the lab. Record the service ID, host, port, and scheme the caller receives alongside the effective discovery configuration.
 
-Không chỉ nhìn vào số Pod. Một Pod tồn tại chưa chứng minh Service selector chọn nó, cổng đã được phân giải đúng hoặc discovery đang đưa nó vào danh sách.
+Do not look solely at Pod counts. An existing Pod does not prove the Service selector matches it, that its port resolved properly, or that discovery includes it in the list.
 
-### 13.2. Thay từng nhóm cấu hình
+### 13.2. Change one configuration group at a time
 
-| Thử nghiệm có kiểm soát | Điều giữ ổn định | Kết quả cần quan sát |
+| Controlled experiment | Kept constant | Outcome to observe |
 | --- | --- | --- |
-| Backend lab trả chậm hơn response timeout | Namespace và danh sách instance | Lỗi ở đường HTTP dù danh sách đích vẫn hợp lệ |
-| Thu hẹp namespace để không còn catalog | Cấu hình HTTP nghiệp vụ | Lỗi hoặc thiếu dữ liệu ở discovery, tùy cách khởi tạo và xử lý |
-| Làm đầy pool bằng tải đồng thời | Discovery và tốc độ backend đã biết | Số request chờ pool và lỗi lấy kết nối |
-| Đổi cổng ưu tiên đúng với Service nhiều cổng | Nhóm timeout HTTP | Cặp host/port được chọn thay đổi đúng hợp đồng |
-| Làm TLS backend không khớp trust | Dữ liệu discovery | Lỗi TLS tại đường nghiệp vụ |
-| Đổi cấu hình Kubernetes client trong lab | Bean HTTP nghiệp vụ | Chỉ tác động dự kiến tới đường Kubernetes API nếu không có cấu hình dùng chung |
+| Lab backend responds slower than response timeout | Namespace and instance list | Error on HTTP path even though target list remains valid |
+| Narrow namespace so catalog is excluded | Business HTTP config | Error or missing data in discovery, depending on startup/handling |
+| Saturate pool with concurrent load | Discovery and known backend speed | Pool wait count and connection acquisition errors |
+| Change primary port to match multi-port Service | HTTP timeout group | Selected host/port pair changes per contract |
+| Misconfigure backend TLS trust | Discovery data | TLS error on business path |
+| Change Kubernetes client config in lab | Business HTTP beans | Affects only Kubernetes API path as expected if no config is shared |
 
-Ví dụ, có thể dùng một backend thử nghiệm trả kết quả sau 500 ms, rồi đặt response timeout nghiệp vụ xuống 100 ms. Cần giữ các điều kiện khác ổn định và ghi nhận lỗi gốc: timeout tổng đặt ngắn hơn vẫn có thể kết thúc chuỗi trước timeout transport.
+For example, use a test backend returning after 500 ms and set business response timeout to 100 ms. Hold other conditions constant and record the root error: a shorter overall budget can still terminate the chain before the transport timeout fires.
 
-Thử nghiệm mất quyền hoặc mất kết nối Kubernetes cần xét cả trạng thái khởi động và trạng thái đã có cache. Caller đã có dữ liệu có thể khác hành vi với caller mới; không gán một kết quả duy nhất cho mọi trường hợp.
+Tests simulating lost permissions or lost Kubernetes connectivity must check both cold startup and warmed-cache states. A caller with cached data may behave differently from a newly started caller; do not generalize one result to all scenarios.
 
-### 13.3. Phân biệt triệu chứng giống nhau
+### 13.3. Distinguishing similar symptoms
 
-| Triệu chứng | Câu hỏi chẩn đoán |
+| Symptom | Diagnostic question |
 | --- | --- |
-| Nhận 503 | Do không có instance, backend trả 503 hay proxy trả 503? |
-| Timeout khi gọi sản phẩm | Hết thời gian chọn đích, chờ pool, kết nối, đọc response hay ngân sách tổng? |
-| Lần gọi đầu chậm | Khởi tạo LoadBalancer, đồng bộ dữ liệu, DNS, TLS hoặc mở kết nối mới? |
-| API sản phẩm trả 403 | Response tới từ backend nào và mang danh tính nào? |
-| Kubernetes API trả 403 | ServiceAccount và quyền tài nguyên discovery có đúng không? |
-| Thay timeout không thấy tác dụng | Property có được bind, client có được tạo lại, request có đi qua đúng bean không? |
-| Host DNS ngoài hệ thống bị báo không có instance | Client dùng cho host đó có bị gắn LoadBalancer ngoài dự định không? |
+| Receiving 503 | Caused by zero instances, backend returning 503, or a proxy returning 503? |
+| Timeout calling product API | Expired during target selection, pool wait, connect, response read, or overall budget? |
+| Slow first call | LoadBalancer initialization, data sync, DNS, TLS, or opening a new connection? |
+| Product API returns 403 | Which backend responded and under which identity? |
+| Kubernetes API returns 403 | Are ServiceAccount and discovery resource permissions right? |
+| Timeout change has no effect | Was the property bound, client recreated, and request routed through the right bean? |
+| External DNS host reports no instances | Was LoadBalancer unintentionally attached to the client used for that host? |
 
-Để quan sát rõ, gắn nhãn thành phần theo mục đích như `business-http` và `kubernetes-discovery` trong thiết kế metrics hoặc log. Đây là tên minh họa của ứng dụng, không phải tên metric được cam kết bởi thư viện.
+For clear observability, tag components by purpose such as `business-http` and `kubernetes-discovery` in metrics or log design. These are illustrative application labels, not metric names guaranteed by the library.
 
-Theo dõi riêng độ trễ discovery, đích được chọn, thời gian chờ pool, lỗi kết nối và HTTP status. Không đưa token vào log; với metrics, tránh tạo nhãn không giới hạn theo mọi URL, instance ID hoặc dữ liệu người dùng.
+Track discovery latency, selected target, pool wait time, connection errors, and HTTP status separately. Never log tokens; in metrics, avoid unbounded cardinality labels per URL, instance ID, or user data.
 
-## 14. Cập nhật cấu hình từ ConfigMap và Secret
+## 14. Updating configuration from ConfigMap and Secret
 
-Cùng một nguồn cấu hình có thể chứa các nhóm property khác nhau, nhưng việc chúng nằm cạnh nhau không làm chúng có cùng cơ chế cập nhật.
+The same configuration source may contain different property groups, yet sitting side by side does not give them the same update mechanism.
 
-Ví dụ:
+Example:
 
 ```text
 ConfigMap
-  ├─ namespace discovery
-  ├─ timeout business HTTP
-  └─ ngân sách thao tác
+  ├─ discovery namespace
+  ├─ business HTTP timeouts
+  └─ operation budget
 ```
 
-Khi thay đổi dữ liệu, cần xác định lần lượt:
+When data changes, verify step by step:
 
-1. Giá trị mới đã tới nguồn cấu hình mà ứng dụng sử dụng chưa?
-2. Property trong Spring Environment đã thay đổi chưa?
-3. Bean properties hoặc thành phần sử dụng property có được tạo lại không?
-4. Client, connector hoặc pool hiện hữu có áp dụng giá trị mới không?
-5. Request mới có thực sự dùng bean mới không?
+1. Has the new value reached the configuration source read by the application?
+2. Has the property changed in the Spring Environment?
+3. Are the properties bean or consuming components recreated?
+4. Do existing clients, connectors, or pools apply the new value?
+5. Do new requests actually use the new bean?
 
-Trong ví dụ Java, HttpClient được xây dựng với timeout tại lúc tạo bean. Thay giá trị trong ConfigMap không tự chứng minh đối tượng đã được build sẽ đổi timeout. Nếu áp dụng refresh hoặc Configuration Watcher, cần kiểm tra cơ chế cụ thể có tạo lại đúng thành phần và quản lý pool cũ hay không.
+In the Java example, HttpClient is constructed with timeouts at bean creation time. Changing a value in a ConfigMap does not prove an already-built object changes its timeout. If applying refresh or Configuration Watcher, verify whether the specific mechanism recreates the right components and cleans up old pools.
 
-Rollout có thể là lựa chọn phù hợp cho cấu hình transport cần vòng đời rõ ràng. Nếu tái cấu hình động, cần thiết kế cả việc ngừng tài nguyên cũ và xử lý request đang chạy.
+A rollout may be the right choice for transport configs needing an explicit lifecycle. If reconfiguring dynamically, design both graceful disposal of old resources and handling of in-flight requests.
 
-Secret dành cho credential hoặc vật liệu nhạy cảm theo nhu cầu. Quyền đọc Secret, quyền đọc tài nguyên discovery và quyền gọi backend là các yêu cầu riêng; không cấp rộng quyền Kubernetes chỉ để cấu hình một WebClient nghiệp vụ.
+Secrets hold credentials or sensitive material as needed. Secret read permissions, discovery resource read permissions, and backend invocation permissions are separate requirements; do not grant broad Kubernetes permissions just to configure a business WebClient.
 
-## 15. Nguyên tắc tổ chức cấu hình có thể áp dụng lại
+## 15. Reusable principles for organizing configuration
 
-Một cách tổ chức dễ hiểu là:
+A clear organization looks like:
 
 ```text
-Cấu hình discovery Kubernetes
-    → chọn phạm vi dữ liệu và cách cung cấp instance
+Kubernetes discovery configuration
+    → selects data scope and how instances are provided
 
-Cấu hình LoadBalancer
-    → chọn hoặc xử lý danh sách đích theo chính sách
+LoadBalancer configuration
+    → selects or processes target lists per policy
 
 BusinessHttpProperties + BusinessHttpConfiguration
-    → tạo transport, pool và các client HTTP nghiệp vụ
+    → constructs transport, pools, and business HTTP clients
 
 CatalogClient
-    → diễn đạt API cần gọi và ngân sách thao tác
+    → expresses API calls and operation budgets
 ```
 
-Khi thêm một property mới, hãy xác định bean nào đọc nó, đường kết nối nào chịu tác động và phép quan sát nào chứng minh thay đổi đã có hiệu lực. Nếu một thay đổi cần ảnh hưởng nhiều đường kết nối, hãy ghi rõ sự chia sẻ đó trong thiết kế.
+When adding a new property, identify which bean reads it, which connection path is affected, and which observation proves the change took effect. If a change must affect multiple connection paths, document that sharing explicitly in the design.
 
-Tách cấu hình HTTP client khỏi khám phá Kubernetes giúp mỗi thay đổi có phạm vi dễ đánh giá: dữ liệu instance do discovery cung cấp, đích gọi do LoadBalancer lựa chọn và quá trình trao đổi HTTP do client nghiệp vụ quản lý.
+Separating HTTP client configuration from Kubernetes discovery keeps the blast radius of each change easy to evaluate: discovery supplies instance data, LoadBalancer selects the target, and the business client manages the HTTP exchange.

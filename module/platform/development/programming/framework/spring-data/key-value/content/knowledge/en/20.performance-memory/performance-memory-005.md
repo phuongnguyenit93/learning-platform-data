@@ -1,12 +1,12 @@
-# Giảm truy vấn lặp, giới hạn kết quả và tránh đọc toàn bộ không cần thiết
+# Reducing Repeated Queries, Limiting Results, and Avoiding Unnecessary Full Scans
 
-Hiệu năng của ứng dụng Spring Data KeyValue phụ thuộc vào số lần truy cập kho dữ liệu, số value phải xét cho mỗi truy vấn, lượng object được tạo trong JVM và thời gian các object đó còn được giữ trong heap. Với Map adapter, dữ liệu nằm trong bộ nhớ tiến trình nên việc đọc có thể nhanh, nhưng một keyspace lớn vẫn tiêu tốn heap và một truy vấn lọc/sắp xếp có thể phải xét nhiều entry.
+The performance of a Spring Data KeyValue application depends on how many times it accesses the data store, how many values each query inspects, how many objects are allocated in the JVM, and how long those objects stay on the heap. With the Map adapter, data resides in process memory so reads can be fast, yet a large keyspace still consumes heap and a filtering/sorting query may have to inspect many entries.
 
-Tối ưu hiệu năng bắt đầu từ việc chỉ đọc dữ liệu cần dùng. Tránh gọi repository trong vòng lặp, tránh tải toàn bộ keyspace rồi lọc ở service, dùng thao tác theo ID khi đã biết ID, giới hạn số kết quả và chọn `count`/`exists` khi không cần entity. Đồng thời, phải hiểu giới hạn của adapter: một trang kết quả nhỏ không nhất thiết có nghĩa backend chỉ đọc đúng số entry của trang đó.
+Performance optimization starts with reading only the data you need. Avoid calling repositories in loops, avoid loading the entire keyspace and filtering in the service, use ID-based operations when IDs are known, limit result counts, and choose `count`/`exists` when entities are not needed. At the same time, understand the adapter's limits: a small result page does not necessarily mean the backend read only that page's entries.
 
-## Nhìn chi phí theo đường đi của dữ liệu
+## Viewing Cost Along the Data Path
 
-Một truy vấn thường đi qua repository hoặc `KeyValueOperations`, `KeyValueTemplate`, query engine và adapter. Chi phí có thể phát sinh ở từng bước:
+A query typically travels through a repository or `KeyValueOperations`, `KeyValueTemplate`, the query engine, and the adapter. Cost can accrue at every step:
 
 ~~~mermaid
 flowchart TD
@@ -15,28 +15,28 @@ flowchart TD
     C --> D["QueryEngine"]
     D --> E["KeyValueAdapter"]
     E --> F["Keyspace / Map"]
-    F --> G["Đọc và mapping value"]
-    G --> H["Lọc, sort, giới hạn kết quả"]
-    H --> I["Entity trả về Service"]
+    F --> G["Read and map values"]
+    G --> H["Filter, sort, limit results"]
+    H --> I["Return entities to Service"]
 ~~~
 
-Các yếu tố chính:
+Key factors:
 
-| Yếu tố | Chi phí có thể phát sinh |
+| Factor | Potential Cost |
 |---|---|
-| Số lần gọi | Round trip, lookup, mapping và overhead gọi API lặp lại |
-| Kích thước keyspace | Số entry phải duyệt khi query engine lọc trong bộ nhớ |
-| Predicate | Số lần đánh giá điều kiện và chi phí đọc property |
-| Sort | Số phép so sánh và bộ nhớ tạm để sắp xếp |
-| Kết quả | Số entity và object graph được giữ cùng lúc |
-| Mapping | Chuyển đổi value, tạo collection hoặc object lồng nhau |
-| Vòng đời | Heap bị chiếm giữ lâu, tăng áp lực garbage collection |
+| Call count | Round trips, lookups, mapping, and repeated API call overhead |
+| Keyspace size | Number of entries iterated when the query engine filters in memory |
+| Predicate | Number of condition evaluations and property access cost |
+| Sort | Number of comparisons and temporary memory for sorting |
+| Results | Number of entities and object graphs retained simultaneously |
+| Mapping | Value conversion, creating collections or nested objects |
+| Lifecycle | Heap held for long periods, increasing garbage collection pressure |
 
-Không có một tối ưu đơn lẻ phù hợp cho mọi adapter. Cần đo đường truy vấn thực tế, xác định phần chiếm nhiều thời gian hoặc heap nhất rồi mới thay đổi.
+No single optimization fits every adapter. Measure the actual query path, identify what consumes the most time or heap, and only then make changes.
 
-## Tránh truy vấn lặp trong vòng lặp
+## Avoiding Repeated Queries in Loops
 
-Một mẫu dễ gây nhiều lần truy cập là gọi `findById` cho từng ID:
+A common pattern that causes excessive store accesses is calling `findById` for each ID:
 
 ~~~java
 for (String id : productIds) {
@@ -44,9 +44,9 @@ for (String id : productIds) {
 }
 ~~~
 
-Với `n` ID, đoạn mã gọi repository `n` lần. Mỗi lần gọi có thể lặp lại việc lấy metadata, định vị keyspace, truy cập adapter và mapping kết quả.
+With `n` IDs, this code calls the repository `n` times. Each call may repeat metadata lookup, keyspace resolution, adapter access, and result mapping.
 
-Nếu repository hỗ trợ `findAllById`, hãy truyền tập ID trong một lời gọi:
+If the repository supports `findAllById`, pass the ID collection in a single call:
 
 ~~~java
 Iterable<Product> products = productRepository.findAllById(productIds);
@@ -56,30 +56,30 @@ for (Product product : products) {
 }
 ~~~
 
-Đây là cách biểu đạt ý định lấy nhiều ID rõ ràng hơn và tránh vòng lặp gọi repository từ service. Tuy nhiên, API `findAllById` không bảo đảm mọi adapter thực hiện một native batch request hoặc trả kết quả theo đúng thứ tự của danh sách ID đầu vào. Nếu cần giữ thứ tự đầu vào, hãy lập chỉ mục kết quả theo ID rồi dựng lại danh sách theo thứ tự mong muốn.
+This expresses multi-ID retrieval more clearly and avoids repository call loops from the service. However, the `findAllById` API does not guarantee that every adapter executes a native batch request or returns results in the exact order of the input ID list. If input ordering must be preserved, index results by ID and reconstruct the list in the desired order.
 
-Nếu danh sách ID rất lớn, chia thành các lô có kích thước giới hạn để tránh giữ một lượng lớn entity trong heap cùng lúc. Kích thước lô nên được đo bằng dữ liệu thực tế, không chọn tùy tiện theo một con số cố định.
+If the ID list is very large, split it into bounded batches to avoid holding a huge number of entities on the heap at once. Batch sizes should be measured on real data rather than picked arbitrarily as a magic number.
 
-## Dùng đúng thao tác cho đúng nhu cầu
+## Using the Right Operation for the Need
 
-Không phải lúc nào service cũng cần tải entity:
+The service does not always need to load entities:
 
-| Nhu cầu | API phù hợp | Lợi ích |
+| Need | Appropriate API | Benefit |
 |---|---|---|
-| Đã biết ID, cần một entity | `findById(id)` | Truy cập trực tiếp theo key |
-| Cần nhiều entity đã biết ID | `findAllById(ids)` | Tránh gọi riêng từng ID trong vòng lặp |
-| Chỉ cần biết có bản ghi hay không | `existsById(id)` hoặc `exists(query, type)` | Không cần chuyển toàn bộ kết quả thành danh sách |
-| Cần số lượng | `count()` hoặc `count(query, type)` | Tránh tải entity về để tự đếm |
-| Cần một tập con theo điều kiện | `find(query, type)` với giới hạn kết quả | Giới hạn số entity trả về |
-| Cần cập nhật một entity | Đọc theo ID rồi ghi entity đó | Tránh quét toàn keyspace nếu đã biết key |
+| ID known, need one entity | `findById(id)` | Direct access by key |
+| Need multiple entities by known IDs | `findAllById(ids)` | Avoids per-ID calls in a loop |
+| Only need to know if a record exists | `existsById(id)` or `exists(query, type)` | Avoids materializing full results into a list |
+| Need a count | `count()` or `count(query, type)` | Avoids loading entities just to count them |
+| Need a filtered subset | `find(query, type)` with result limits | Bounds the number of returned entities |
+| Need to update one entity | Read by ID then write that entity | Avoids scanning the whole keyspace when key is known |
 
-Ví dụ, nếu chỉ cần xác nhận một sản phẩm đang tồn tại:
+For example, if you only need to confirm whether a product exists:
 
 ~~~java
 boolean exists = productRepository.existsById(productId);
 ~~~
 
-Nếu cần đếm sản phẩm đang hoạt động:
+If you need to count active products:
 
 ~~~java
 import java.util.function.Predicate;
@@ -92,11 +92,11 @@ KeyValueQuery<Predicate<Product>> query = new KeyValueQuery<>(active);
 long activeCount = operations.count(query, Product.class);
 ~~~
 
-Với Map adapter và Predicate query engine, `count` hoặc `exists` có thể vẫn phải xét nhiều value trong keyspace. Các API này tránh việc tạo và giữ danh sách entity trong service, nhưng không đồng nghĩa backend có thể trả kết quả tức thì bằng index. Cần phân biệt giảm dữ liệu trả về với giảm số entry backend phải đọc.
+With the Map adapter and the `Predicate` query engine, `count` or `exists` may still inspect many values in the keyspace. These APIs avoid creating and holding an entity list in the service, but they do not mean the backend can answer instantaneously via an index. Distinguish reducing returned data from reducing how many entries the backend reads.
 
-## Không dùng findAll rồi lọc ở service
+## Do Not Call findAll and Filter in the Service
 
-Mẫu sau thường tạo nhiều object và giữ toàn bộ kết quả trong bộ nhớ:
+The following pattern often allocates many objects and holds all results in memory:
 
 ~~~java
 List<Product> affordable = StreamSupport
@@ -106,7 +106,7 @@ List<Product> affordable = StreamSupport
         .toList();
 ~~~
 
-Nếu chỉ cần một nhóm sản phẩm, hãy đưa điều kiện vào query:
+If you only need a subset of products, push the condition into the query:
 
 ~~~java
 import java.util.function.Predicate;
@@ -122,13 +122,13 @@ Iterable<Product> affordable =
         operations.find(query, Product.class);
 ~~~
 
-Query engine có thể lọc ngay trong tầng truy vấn thay vì để service tải và giữ toàn bộ danh sách. Với Map adapter, điều đó không bảo đảm chỉ những entry phù hợp mới được đọc từ Map: query engine có thể vẫn duyệt value của keyspace để đánh giá Predicate. Lợi ích rõ nhất là giảm việc materialize toàn bộ kết quả trong service và tập trung logic lọc tại query layer.
+The query engine can filter directly in the query layer instead of having the service load and hold the entire list. With the Map adapter, that does not guarantee only matching entries are read from the Map: the query engine may still iterate over keyspace values to evaluate the `Predicate`. The clearest benefit is avoiding materializing full results in the service and centralizing filter logic in the query layer.
 
-Với backend hỗ trợ query native, cùng một `KeyValueQuery` có thể được adapter/query engine chuyển thành truy vấn phía server và tận dụng index. Khả năng này phụ thuộc implementation; không nên suy ra từ API chung rằng mọi backend có cùng cách thực thi.
+With backends supporting native queries, the same `KeyValueQuery` can be translated by the adapter/query engine into a server-side query and leverage indexes. This capability depends on the implementation; do not infer from the common API that every backend executes the same way.
 
-## Giới hạn số kết quả bằng KeyValueQuery
+## Limiting Results with KeyValueQuery
 
-`KeyValueQuery` mang criteria cùng thông tin offset và số hàng cần trả về. Ví dụ:
+`KeyValueQuery` carries criteria along with offset and row count limits. For example:
 
 ~~~java
 import java.util.function.Predicate;
@@ -149,27 +149,27 @@ query.setRows(25);
 Iterable<Product> firstPage = operations.find(query, Product.class);
 ~~~
 
-Ở đây query yêu cầu tối đa 25 sản phẩm đang hoạt động, sắp xếp theo thời điểm tạo giảm dần và ID tăng dần. ID là tiêu chí phụ để phân biệt những sản phẩm có cùng thời điểm tạo.
+Here the query requests at most 25 active products, sorted by creation time descending and ID ascending. ID serves as a secondary criterion to distinguish products with identical creation timestamps.
 
-Các thuộc tính offset và rows được đặt trên `KeyValueQuery`; hãy đối chiếu chữ ký của phiên bản Spring Data KeyValue mà ứng dụng đang dùng. Query engine cần áp dụng filter, sort rồi mới offset và giới hạn số hàng. Nếu giới hạn trước khi sort, trang kết quả sẽ không phản ánh thứ tự toàn bộ tập dữ liệu.
+The `offset` and `rows` properties are set on `KeyValueQuery`; verify the exact signatures for the Spring Data KeyValue version your application uses. The query engine must apply filtering and sorting before applying offset and row limits. Limiting before sorting would produce a page that does not reflect the order of the full dataset.
 
-### Giới hạn kết quả không đồng nghĩa giới hạn công việc đọc
+### Limiting Results Does Not Mean Limiting Read Work
 
-Với Map adapter, query engine có thể phải:
+With the Map adapter, the query engine may have to:
 
-1. Lấy các value của keyspace.
-2. Đánh giá Predicate trên các value.
-3. Sắp xếp các value phù hợp nếu query có Sort.
-4. Áp dụng offset và rows.
-5. Trả về phần kết quả nằm trong trang.
+1. Retrieve values from the keyspace.
+2. Evaluate the `Predicate` on those values.
+3. Sort matching values if the query specifies a `Sort`.
+4. Apply `offset` and `rows`.
+5. Return the slice falling within the page.
 
-Do đó, `rows = 25` giới hạn số entity được trả về, nhưng engine vẫn có thể xét hàng nghìn hoặc hàng triệu entry trước đó. Nếu có sort, chi phí sắp xếp cũng có thể phụ thuộc vào toàn bộ số phần tử phù hợp, không chỉ 25 phần tử cuối cùng.
+Therefore, `rows = 25` limits the number of returned entities, yet the engine may still examine thousands or millions of entries beforehand. If sorting is present, sort cost may also depend on all matching elements, not just the final 25 elements.
 
-Với backend có hỗ trợ giới hạn và sort native, adapter có thể đẩy offset/limit xuống backend để giảm lượng dữ liệu truyền về. Cần kiểm tra implementation hoặc đo truy vấn để biết giới hạn được thực hiện ở tầng nào.
+With backends supporting native limits and sorting, the adapter can push offset/limit down to the backend to reduce transferred data. Inspect the implementation or measure the query to see which layer enforces the limit.
 
-## Chọn offset và page size hợp lý
+## Choosing Sensible Offsets and Page Sizes
 
-Offset pagination phù hợp với tập dữ liệu vừa phải và yêu cầu giao diện đơn giản. Khi dữ liệu thay đổi giữa các lần gọi, bản ghi có thể dịch chuyển giữa các trang. Sort theo một thứ tự toàn phần, có ID làm tie-breaker, giúp kết quả nhất quán hơn khi tập dữ liệu không đổi:
+Offset pagination suits moderate datasets and simple UI requirements. When data changes between calls, records can shift across pages. Sorting by a total order with ID as a tie-breaker keeps results more consistent when the dataset is static:
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -180,13 +180,13 @@ Sort sort = Sort.by(
 );
 ~~~
 
-Không chọn page size quá lớn chỉ để giảm số lần gọi. Một trang lớn làm tăng số object được giữ cùng lúc, chi phí serialization và thời gian xử lý phía client. Trang quá nhỏ lại làm tăng số lần gọi và overhead. Hãy đo thời gian phản hồi, heap và số request để chọn giới hạn hợp lý.
+Do not pick an excessively large page size just to cut down on call count. A large page increases the number of objects held simultaneously, serialization cost, and client-side processing time. Too small a page increases call count and overhead. Measure response times, heap, and request counts to choose a reasonable limit.
 
-Với dữ liệu thay đổi liên tục hoặc offset sâu, cân nhắc cursor/keyset pagination nếu backend hỗ trợ. Cursor nên dựa trên các giá trị sort cuối cùng, ví dụ `(createdAt, id)`, thay vì chỉ dùng offset. Query engine tùy chỉnh cần triển khai điều kiện cursor và sort tương ứng; `KeyValueQuery` không tự tạo snapshot nhất quán qua nhiều request.
+For continuously changing data or deep offsets, consider cursor/keyset pagination if the backend supports it. A cursor should be based on the last sort values, such as `(createdAt, id)`, rather than just an offset. A custom query engine must implement the corresponding cursor criteria and sort; `KeyValueQuery` does not automatically provide a consistent snapshot across multiple requests.
 
-## Giảm chi phí sort và mapping
+## Reducing Sorting and Mapping Costs
 
-Sort theo nhiều thuộc tính hoặc property path lồng nhau có thể tốn chi phí đọc property và so sánh:
+Sorting by multiple attributes or nested property paths can incur significant property-access and comparison costs:
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -198,85 +198,85 @@ Sort sort = Sort.by(
 );
 ~~~
 
-Một số cách giảm chi phí:
+Ways to reduce costs:
 
-- Chỉ sort khi giao diện hoặc nghiệp vụ cần thứ tự đó.
-- Giữ số tiêu chí sort ở mức cần thiết.
-- Dùng property đơn giản, ổn định nếu có thể.
-- Thêm ID làm tie-breaker để không phải dựa vào thứ tự Map.
-- Tránh chuyển đổi chuỗi hoặc tính toán đắt tiền lặp lại trong comparator.
-- Nếu backend hỗ trợ sort native và index, cân nhắc đẩy sort xuống backend.
+- Sort only when the UI or business logic actually needs that ordering.
+- Keep the number of sort criteria to what is strictly necessary.
+- Use simple, stable properties whenever possible.
+- Include ID as a tie-breaker instead of relying on Map iteration order.
+- Avoid repeated string conversions or expensive computations inside comparators.
+- If the backend supports native sorting and indexes, consider pushing sorting down to the backend.
 
-Nếu service chỉ cần vài trường để hiển thị, tránh giữ nhiều bản sao của entity graph lớn. Có thể chuyển đổi từng phần tử sang DTO trong lúc duyệt kết quả và giải phóng tham chiếu đến entity khi không còn dùng. Với Map adapter, entity vẫn được giữ trong Map; chuyển DTO chỉ giảm object bổ sung mà request giữ, không giải phóng dữ liệu gốc khỏi keyspace.
+If the service only needs a few fields for display, avoid holding multiple copies of large entity graphs. Convert each element to a DTO while iterating results and release entity references once no longer needed. With the Map adapter, entities remain in the Map; DTO conversion only reduces extra objects held by the request and does not free the original data from the keyspace.
 
-## Quản lý heap khi dùng Map adapter
+## Managing Heap When Using the Map Adapter
 
-Map adapter giữ dữ liệu trong bộ nhớ tiến trình. Heap không chỉ chứa object entity mà còn chứa:
+The Map adapter retains data in process memory. The heap contains not only entity objects, but also:
 
-- Map và cấu trúc entry nội bộ.
-- Key, value và tham chiếu giữa chúng.
-- Chuỗi, collection và object lồng nhau của domain.
-- Kết quả truy vấn, danh sách tạm, DTO và dữ liệu serialize.
-- Cache hoặc tham chiếu do service giữ lại.
+- Maps and internal entry structures.
+- Keys, values, and references between them.
+- Domain strings, collections, and nested objects.
+- Query results, temporary lists, DTOs, and serialized data.
+- Caches or references retained by services.
 
-Số lượng entry không đủ để ước lượng chính xác heap. Hai keyspace có cùng số entry nhưng object graph, chuỗi và collection khác nhau có thể chiếm bộ nhớ rất khác.
+Entry count alone is insufficient for accurately estimating heap usage. Two keyspaces with the same entry count but different object graphs, strings, and collections can occupy vastly different amounts of memory.
 
-Các thực hành nên áp dụng:
+Recommended practices:
 
-1. Giới hạn kích thước dữ liệu mà ứng dụng nạp vào Map.
-2. Tránh giữ đồng thời nhiều bản sao của cùng tập entity.
-3. Xử lý theo lô khi dữ liệu đầu vào hoặc đầu ra lớn.
-4. Xóa tham chiếu đến collection tạm sau khi xử lý xong; không giữ chúng trong singleton service nếu không cần.
-5. Thiết kế vòng đời và cleanup rõ ràng cho dữ liệu tạm.
-6. Theo dõi heap, allocation rate và garbage collection khi tải tăng.
-7. Chuyển sang backend bền vững hoặc có giới hạn bộ nhớ khi dữ liệu không thể giữ an toàn trong heap.
+1. Cap the amount of data the application loads into the Map.
+2. Avoid keeping multiple concurrent copies of the same entity set.
+3. Process in batches when input or output data is large.
+4. Clear references to temporary collections after processing finishes; do not keep them in singleton services unnecessarily.
+5. Design clear lifecycles and cleanup for temporary data.
+6. Monitor heap, allocation rate, and garbage collection as load grows.
+7. Switch to a durable or memory-bounded backend when data cannot safely fit in heap.
 
-Map adapter phù hợp với thử nghiệm, dữ liệu tạm hoặc ứng dụng có giới hạn dữ liệu rõ ràng. Dữ liệu trong Map không tự tồn tại qua lần khởi động lại và mỗi instance có Map riêng; không dùng nó như kho chia sẻ giữa nhiều instance nếu chưa có một cơ chế lưu trữ bên ngoài.
+The Map adapter is suitable for learning, testing, and temporary data inside a single JVM. Data in a Map does not automatically survive restarts and each instance has its own Map; do not use it as a shared store across instances without an external storage mechanism.
 
-## Tránh cache làm dữ liệu cũ
+## Avoiding Stale Data from Caching
 
-Cache có thể giảm truy vấn lặp khi cùng một ID được đọc nhiều lần, nhưng cần quy tắc invalidation. Nếu service cache entity sau khi đọc, rồi một luồng khác cập nhật entity trong repository, cache có thể tiếp tục trả bản cũ.
+Caching can cut down repeated queries when the same ID is read frequently, but requires invalidation rules. If a service caches an entity after reading and another thread updates that entity in the repository, the cache may keep returning stale data.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Chỉ cache dữ liệu có tần suất đọc cao và quy tắc thay đổi rõ.
-- Chọn TTL hoặc invalidation theo sự kiện cập nhật/xóa.
-- Không cache một bản entity mutable rồi cho nhiều request cùng sửa.
-- Dùng key cache bao gồm đủ phạm vi, ví dụ domain type và ID nếu cache nhiều loại entity.
-- Kiểm thử việc cập nhật, xóa và hết hạn cache.
+- Cache only high-read data with clear change semantics.
+- Choose TTLs or event-driven invalidation on updates/deletes.
+- Never cache a mutable entity instance and let multiple requests mutate it concurrently.
+- Use cache keys with sufficient scope, such as domain type and ID when caching multiple entity types.
+- Test cache updates, deletes, and expirations.
 
-Cache trong cùng JVM cũng không đồng bộ tự động giữa các instance. Nếu nhiều instance cùng phục vụ dữ liệu, cần cache phân tán hoặc chính sách invalidation phù hợp.
+An in-JVM cache also does not synchronize automatically across instances. If multiple instances serve the same data, use a distributed cache or an appropriate invalidation policy.
 
-## Đo trước và sau khi tối ưu
+## Measuring Before and After Optimization
 
-Không nên chỉ dựa vào cảm giác rằng một API “nhanh hơn”. Ghi nhận baseline trước khi đổi cách truy vấn:
+Do not rely on gut feeling that an API is "faster." Record a baseline before changing how queries are executed:
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to Observe |
 |---|---|
-| Số lần gọi repository/template | Có giảm số lần lookup lặp không |
-| Thời gian trung bình và percentile cao | p50, p95, p99 có cải thiện không |
-| Số entry được xét | Query engine có phải quét toàn keyspace không |
-| Số entity trả về | Có giới hạn đúng page size không |
-| Heap sau GC | Dữ liệu sống lâu có làm heap tăng liên tục không |
-| Allocation rate | Query có tạo nhiều list, comparator hoặc DTO tạm không |
-| GC pause | Tải tăng có gây pause dài không |
-| Tỷ lệ cache hit/miss | Cache có giảm đọc mà vẫn giữ dữ liệu mới không |
+| Repository/template call count | Did repeated lookups decrease? |
+| Average time and high percentiles | Did p50, p95, p99 improve? |
+| Entries inspected | Did the query engine scan the entire keyspace? |
+| Returned entity count | Is the page size properly bounded? |
+| Post-GC heap | Does long-lived data cause heap to climb steadily? |
+| Allocation rate | Does the query allocate many temporary lists, comparators, or DTOs? |
+| GC pauses | Does higher load trigger long pauses? |
+| Cache hit/miss ratio | Does caching cut reads while keeping data fresh? |
 
-Có thể dùng Java Flight Recorder, Java Mission Control, GC logs và profiler của môi trường triển khai để xem allocation, hot method và thời gian chờ. Khi đo, dùng cùng bộ dữ liệu, cùng số request và cùng cấu hình JVM để so sánh công bằng.
+Use Java Flight Recorder, Java Mission Control, GC logs, and your deployment environment's profiler to inspect allocations, hot methods, and wait times. When measuring, use the same dataset, request count, and JVM configuration for a fair comparison.
 
-## Checklist rà soát một truy vấn chậm
+## Checklist for Reviewing a Slow Query
 
-1. Có gọi repository trong vòng lặp không? Có thể dùng `findAllById` hoặc xử lý theo lô không?
-2. Có dùng `findAll()` trong khi chỉ cần một entity, một số ID hoặc một trang không?
-3. Có thể dùng `exists` hoặc `count` thay vì tải toàn bộ entity không?
-4. Predicate có xử lý null an toàn và tránh phép tính đắt tiền lặp lại không?
-5. Query có sort không cần thiết hoặc quá nhiều tiêu chí không?
-6. Offset/rows có được query engine và adapter áp dụng ở đúng tầng không?
-7. Map keyspace có lớn hơn giới hạn heap mà ứng dụng có thể chịu không?
-8. Service có giữ lại collection/entity sau khi xử lý xong không?
-9. Cache có invalidation rõ và tránh dữ liệu cũ không?
-10. Đã đo p95, heap và allocation trước/sau thay đổi chưa?
+1. Is the repository being called inside a loop? Can you use `findAllById` or batch processing?
+2. Is `findAll()` being called when only one entity, a few IDs, or one page is needed?
+3. Can `exists` or `count` be used instead of loading full entities?
+4. Does the `Predicate` handle nulls safely and avoid repeated expensive computations?
+5. Does the query sort unnecessarily or across too many criteria?
+6. Are `offset`/`rows` applied at the right layer by the query engine and adapter?
+7. Is the Map keyspace larger than the heap limit the application can safely sustain?
+8. Does the service retain collections/entities after processing completes?
+9. Does caching have clear invalidation to avoid stale data?
+10. Were p95, heap, and allocations measured before and after the change?
 
-## Kết luận
+## Conclusion
 
-Giảm truy vấn lặp bằng cách dùng thao tác theo ID hoặc truy vấn nhiều ID, tránh tải toàn bộ rồi lọc ở service, chọn `count`/`exists` khi không cần entity và giới hạn kết quả bằng query. Với Map adapter, cần nhớ rằng page size nhỏ không đảm bảo chỉ đọc một lượng entry nhỏ: Predicate và sort có thể vẫn duyệt nhiều value trong keyspace. Quản lý heap bằng cách xử lý theo lô, giảm collection tạm, đặt giới hạn dữ liệu và theo dõi GC. Khi dữ liệu vượt quá khả năng lưu trong bộ nhớ tiến trình, hãy chọn backend có truy vấn và vòng đời phù hợp thay vì tiếp tục tăng heap mà không đo.
+Reduce repeated queries by using ID-based operations or multi-ID queries, avoid loading everything to filter in the service, pick `count`/`exists` when entities are not needed, and bound results via queries. With the Map adapter, remember that a small page size does not guarantee reading only a few entries: `Predicate` and `Sort` may still inspect many values in the keyspace. Manage heap through batching, minimizing temporary collections, setting data limits, and monitoring GC. When data outgrows what fits safely in process memory, choose a backend with appropriate querying and lifecycle support rather than blindly increasing heap without measurement.

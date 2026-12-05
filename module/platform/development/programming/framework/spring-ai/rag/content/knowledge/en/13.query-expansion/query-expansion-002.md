@@ -1,89 +1,89 @@
-# MultiQueryExpander và số lượng truy vấn được sinh
+# MultiQueryExpander and the Number of Generated Queries
 
-Trong ứng dụng **SPRING_AI_RAG**, một câu hỏi có thể được diễn đạt theo nhiều cách nhưng vẫn hướng đến cùng một nhu cầu thông tin. Vector search trên một câu hỏi duy nhất đôi khi bỏ lỡ tài liệu vì cách dùng từ của người hỏi khác với cách viết trong kho tri thức. `MultiQueryExpander` của Spring AI giải quyết vấn đề này bằng cách dùng một chat model tạo ra nhiều biến thể truy vấn có góc nhìn ngữ nghĩa khác nhau, sau đó pipeline RAG thực hiện retrieval cho từng biến thể và hợp nhất tài liệu tìm được.
+In a **SPRING_AI_RAG** application, a single question can be phrased in many ways while still targeting the same information need. Vector search on a single query sometimes misses documents because the user's wording differs from how the knowledge base is written. Spring AI's `MultiQueryExpander` addresses this problem by using a chat model to generate multiple query variants with different semantic perspectives, after which the RAG pipeline performs retrieval for each variant and merges the retrieved documents.
 
-Tham số `numberOfQueries` quyết định số biến thể mà mô hình được yêu cầu sinh. `includeOriginal` điều khiển việc giữ câu hỏi đầu vào trong danh sách. Hai tham số này ảnh hưởng trực tiếp đến số nhánh retrieval, số ứng viên tài liệu, độ bao phủ bằng chứng, độ trễ và chi phí. Cần hiểu rõ số truy vấn được sinh khác với số tài liệu được lấy ở mỗi truy vấn (`topK`).
+The `numberOfQueries` parameter determines how many variants the model is asked to generate. `includeOriginal` controls whether the input question is kept in the list. These two parameters directly affect the number of retrieval branches, the number of candidate documents, evidence coverage, latency, and cost. It is important to understand that the number of generated queries is distinct from the number of documents fetched per query (`topK`).
 
-## 1. Vì sao cần mở rộng một câu hỏi thành nhiều truy vấn?
+## 1. Why Expand One Question into Multiple Queries?
 
-Người dùng thường đặt câu hỏi theo ngôn ngữ tự nhiên, trong khi tài liệu kỹ thuật có thể dùng thuật ngữ, tên API hoặc cấu trúc khác. Ví dụ, người dùng hỏi:
+Users typically ask questions in natural language, whereas technical documentation may use different terminology, API names, or structures. For example, a user asks:
 
-> Spring AI xử lý thế nào khi model bị timeout lúc gọi API?
+> How does Spring AI handle a model timeout when calling the API?
 
-Trong kho tri thức, nội dung liên quan có thể được viết dưới các cách diễn đạt:
+In the knowledge base, relevant content might be written under phrasings such as:
 
-- Cấu hình retry cho chat model khi nhà cung cấp trả lỗi timeout.
-- Backoff policy và giới hạn số lần thử lại khi request tới LLM thất bại.
-- Xử lý `ReadTimeoutException` trong lời gọi HTTP tới model provider.
-- Resilience và phục hồi lỗi tạm thời trong Spring AI.
+- Configuring retry for a chat model when the provider returns a timeout error.
+- Backoff policy and retry attempt limits when an LLM request fails.
+- Handling `ReadTimeoutException` in HTTP calls to the model provider.
+- Resilience and transient error recovery in Spring AI.
 
-Embedding của câu hỏi gốc có thể không nằm gần tất cả các đoạn dùng thuật ngữ chuyên biệt trên. Nếu tạo một số truy vấn diễn đạt cùng ý theo những cách khác nhau, vector store có thêm cơ hội tìm được đoạn phù hợp.
+The embedding of the original question may not sit close to all chunks that use the specialized terms above. Generating a set of queries that express the same intent in different ways gives the vector store more opportunities to find the right chunks.
 
-`MultiQueryExpander` phù hợp khi:
+`MultiQueryExpander` is suitable when:
 
-- Câu hỏi rộng hoặc có nhiều cách diễn đạt tương đương.
-- Tài liệu sử dụng từ vựng chuyên ngành khác với ngôn ngữ người dùng.
-- Câu hỏi có nhiều khía cạnh cần tìm bằng các truy vấn con.
-- Một truy vấn đơn thường bỏ lỡ bằng chứng dù tài liệu có tồn tại.
+- The question is broad or has multiple equivalent phrasings.
+- The documents use domain vocabulary different from the user's wording.
+- The question has multiple aspects that require searching via sub-queries.
+- A single query frequently misses evidence even though the document exists.
 
-Không phải truy vấn nào cũng cần mở rộng. Với câu hỏi ngắn, có mã định danh chính xác, tên class, số phiên bản hoặc error code, một truy vấn giữ nguyên có thể đã đủ chính xác. Mở rộng không cần thiết có thể tạo thêm nhiễu và làm tăng chi phí.
+Not every query needs expansion. For short questions containing exact identifiers, class names, version numbers, or error codes, keeping a single query may already be accurate enough. Unnecessary expansion can introduce noise and increase cost.
 
-## 2. MultiQueryExpander hoạt động như thế nào?
+## 2. How Does MultiQueryExpander Work?
 
-`MultiQueryExpander` triển khai interface `QueryExpander` trong package `org.springframework.ai.rag.preretrieval.query.expansion`. Nó nhận một `Query`, gọi chat model thông qua `ChatClient.Builder` để sinh các biến thể, rồi trả về `List<Query>`.
+`MultiQueryExpander` implements the `QueryExpander` interface in the `org.springframework.ai.rag.preretrieval.query.expansion` package. It takes a `Query`, calls a chat model via `ChatClient.Builder` to generate variants, and returns a `List<Query>`.
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi đầu vào: Query] --> B[MultiQueryExpander]
-    B --> C[Chat model sinh các cách diễn đạt khác nhau]
-    C --> D[Danh sách Query mở rộng]
+    A[Input question: Query] --> B[MultiQueryExpander]
+    B --> C[Chat model generates different phrasings]
+    C --> D[List of expanded Queries]
     A --> E{includeOriginal?}
-    D --> F[Danh sách truy vấn cuối]
+    D --> F[Final query list]
     E -->|true| F
-    E -->|false| G[Chỉ các truy vấn được sinh]
+    E -->|false| G[Generated queries only]
     G --> F
-    F --> H1[Retrieval cho query 1]
-    F --> H2[Retrieval cho query 2]
-    F --> H3[Retrieval cho query n]
+    F --> H1[Retrieval for query 1]
+    F --> H2[Retrieval for query 2]
+    F --> H3[Retrieval for query n]
     H1 --> J[DocumentJoiner]
     H2 --> J
     H3 --> J
-    J --> K[Tập tài liệu hợp nhất]
+    J --> K[Merged document set]
 ```
 
-Quá trình gồm ba phần:
+The process consists of three parts:
 
-1. **Sinh biến thể**: chat model tạo những truy vấn khác nhau về cách diễn đạt hoặc góc tiếp cận nhưng vẫn giữ mục đích tìm kiếm của câu hỏi.
-2. **Giữ hoặc bỏ truy vấn gốc**: nếu `includeOriginal` bật, câu hỏi ban đầu được đưa vào danh sách cuối cùng cùng các biến thể. Đây là hành vi mặc định.
-3. **Truy xuất và hợp nhất**: khi dùng trong `RetrievalAugmentationAdvisor`, retriever được gọi cho từng truy vấn; `DocumentJoiner` hợp nhất các danh sách tài liệu thành một tập kết quả.
+1. **Variant generation**: the chat model produces queries that differ in wording or angle while preserving the question's search goal.
+2. **Keeping or dropping the original query**: if `includeOriginal` is enabled, the initial question is included in the final list alongside the variants. This is the default behavior.
+3. **Retrieval and merging**: when used inside `RetrievalAugmentationAdvisor`, the retriever is called for each query; `DocumentJoiner` merges the document lists into a single result set.
 
-`MultiQueryExpander` chỉ chịu trách nhiệm tạo truy vấn. Nó không tự tìm tài liệu trong vector store, không tự quyết định `topK` và không sinh câu trả lời cuối cùng. Những công việc đó thuộc `DocumentRetriever`, `DocumentJoiner`, các post-processor và chat model trong pipeline.
+`MultiQueryExpander` is only responsible for generating queries. It does not search the vector store itself, decide `topK`, or generate the final answer. Those tasks belong to `DocumentRetriever`, `DocumentJoiner`, post-processors, and the chat model in the pipeline.
 
-## 3. numberOfQueries và includeOriginal quyết định số nhánh retrieval
+## 3. numberOfQueries and includeOriginal Determine the Number of Retrieval Branches
 
-Hai cấu hình quan trọng nhất là:
+The two most important configuration options are:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `numberOfQueries(n)` | Số biến thể truy vấn mà chat model được yêu cầu tạo |
-| `includeOriginal(true/false)` | Có đưa truy vấn đầu vào vào danh sách cuối cùng hay không; mặc định là `true` |
+| `numberOfQueries(n)` | Number of query variants the chat model is requested to generate |
+| `includeOriginal(true/false)` | Whether to include the input query in the final list; defaults to `true` |
 
-Khi `includeOriginal` là `true`, tổng số truy vấn cuối cùng bằng số biến thể cộng thêm một truy vấn gốc. Khi tắt, danh sách chỉ gồm các biến thể được sinh.
+When `includeOriginal` is `true`, the total final query count equals the number of generated variants plus one original query. When disabled, the list contains only the generated variants.
 
-| Cấu hình | Biến thể được yêu cầu sinh | Query gốc | Tổng truy vấn dự kiến |
+| Configuration | Requested Variants | Original Query | Expected Total Queries |
 | --- | ---: | --- | ---: |
-| `numberOfQueries(1)`, original bật | 1 | Có | 2 |
-| `numberOfQueries(3)`, original bật | 3 | Có | 4 |
-| `numberOfQueries(5)`, original bật | 5 | Có | 6 |
-| `numberOfQueries(3)`, original tắt | 3 | Không | 3 |
+| `numberOfQueries(1)`, original enabled | 1 | Yes | 2 |
+| `numberOfQueries(3)`, original enabled | 3 | Yes | 4 |
+| `numberOfQueries(5)`, original enabled | 5 | Yes | 6 |
+| `numberOfQueries(3)`, original disabled | 3 | No | 3 |
 
-Ví dụ, cấu hình `numberOfQueries(3)` với mặc định `includeOriginal(true)` tạo ba biến thể và giữ thêm câu hỏi gốc. Khi tích hợp với advisor, hệ thống có bốn nhánh retrieval. Spring AI minh họa cấu hình này trong tài liệu RAG và bài viết kỹ thuật về Modular RAG. [Spring AI Reference — Query Expansion](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html) · [Spring Engineering Blog — Modular RAG](https://spring.io/blog/2026/10/02/spring-ai-modular-rag-typesafe-jev/)
+For example, configuring `numberOfQueries(3)` with the default `includeOriginal(true)` generates three variants and keeps the original question. When integrated with the advisor, the system executes four retrieval branches. Spring AI illustrates this setup in its RAG documentation and the technical blog post on Modular RAG. [Spring AI Reference — Query Expansion](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html) · [Spring Engineering Blog — Modular RAG](https://spring.io/blog/2026/10/02/spring-ai-modular-rag-typesafe-jev/)
 
-Điều này rất quan trọng khi ước lượng tải. Không nên đọc `numberOfQueries(3)` thành “chỉ có ba lượt tìm kiếm tổng cộng” nếu `includeOriginal` vẫn bật.
+This is critical when estimating load. Do not interpret `numberOfQueries(3)` as “only three searches in total” if `includeOriginal` remains enabled.
 
-## 4. Cấu hình MultiQueryExpander độc lập
+## 4. Configuring MultiQueryExpander Standalone
 
-Để hiểu rõ kết quả mở rộng, có thể gọi `expand(...)` trực tiếp trước khi đưa thành phần này vào advisor:
+To clearly inspect expansion results, you can call `expand(...)` directly before wiring this component into the advisor:
 
 ```java
 import java.util.List;
@@ -111,13 +111,13 @@ public class QueryExpansionService {
 }
 ```
 
-`ChatModel` được inject riêng cho bước sinh truy vấn. Cách này giúp kiểm soát model dùng cho query expansion và tránh vô tình dùng một `ChatClient` đã gắn advisor RAG làm model phụ trợ, gây gọi lặp pipeline. Có thể dùng `ChatClient.Builder` được inject từ Spring Boot thay cho `ChatClient.builder(chatModel)` nếu ứng dụng quản lý builder tập trung.
+`ChatModel` is injected separately for the query-generation step. This lets you control the model used for query expansion and avoids accidentally reusing a `ChatClient` that already has a RAG advisor attached, which would trigger recursive pipeline calls. You can use a `ChatClient.Builder` injected by Spring Boot instead of `ChatClient.builder(chatModel)` if the application manages builders centrally.
 
-Kết quả trả về là `List<Query>`, không phải `List<Document>`. Nếu gọi `MultiQueryExpander` độc lập, ứng dụng cần tự chạy retrieval cho từng `Query` và hợp nhất kết quả. Khi dùng `RetrievalAugmentationAdvisor`, bước điều phối này đã được advisor thực hiện.
+The return value is `List<Query>`, not `List<Document>`. When calling `MultiQueryExpander` standalone, the application must run retrieval for each `Query` and merge the results itself. When using `RetrievalAugmentationAdvisor`, this orchestration is handled by the advisor.
 
-## 5. Tích hợp với RetrievalAugmentationAdvisor
+## 5. Integrating with RetrievalAugmentationAdvisor
 
-Đây là cách dùng phổ biến trong Spring AI. `queryExpander(...)` gắn `MultiQueryExpander` vào giai đoạn pre-retrieval; `documentRetriever(...)` cung cấp cách tìm tài liệu cho từng query; `documentJoiner(...)` hợp nhất các kết quả.
+This is the standard usage in Spring AI. `queryExpander(...)` attaches `MultiQueryExpander` to the pre-retrieval stage; `documentRetriever(...)` supplies how documents are fetched per query; `documentJoiner(...)` merges the results.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -160,7 +160,7 @@ class MultiQueryRagConfiguration {
 }
 ```
 
-Gắn advisor vào `ChatClient`:
+Attach the advisor to `ChatClient`:
 
 ```java
 @Bean
@@ -174,45 +174,45 @@ ChatClient ragChatClient(
 }
 ```
 
-Trong ví dụ, `numberOfQueries(3)` và `includeOriginal(true)` tạo bốn query đầu vào cho retrieval. `topK(5)` được áp dụng cho từng query, vì vậy trước khi loại trùng, số ứng viên lý thuyết có thể lên tới 20 Document. Đây là giới hạn trên đơn giản; thực tế có thể ít hơn vì từng truy vấn không tìm đủ năm kết quả hoặc nhiều truy vấn trả về cùng chunk.
+In this example, `numberOfQueries(3)` and `includeOriginal(true)` produce four input queries for retrieval. `topK(5)` applies to each query, so before deduplication, the theoretical candidate count can reach up to 20 Documents. This is a simple upper bound; the actual number may be lower because a query might not return five matches or multiple queries might return the same chunk.
 
-## 6. Phân biệt numberOfQueries với topK
+## 6. Distinguishing numberOfQueries from topK
 
-Hai tham số thường bị nhầm lẫn nhưng điều khiển hai tầng khác nhau:
+These two parameters are often confused, yet they control two different layers:
 
-| Tham số | Tầng xử lý | Tác động |
+| Parameter | Processing Layer | Effect |
 | --- | --- | --- |
-| `numberOfQueries` | Query expansion | Số cách tìm kiếm khác nhau được tạo ra |
-| `includeOriginal` | Query expansion | Có thêm truy vấn gốc trong danh sách hay không |
-| `topK` | Mỗi lần retrieval | Số Document tối đa lấy cho một truy vấn |
-| `similarityThreshold` | Mỗi lần retrieval | Loại Document có điểm tương đồng không đạt ngưỡng |
-| Giới hạn sau join/rerank | Sau retrieval | Số Document cuối cùng được giữ lại để xây context |
+| `numberOfQueries` | Query expansion | Number of distinct search queries generated |
+| `includeOriginal` | Query expansion | Whether to include the original query in the list |
+| `topK` | Each retrieval call | Maximum number of Documents fetched per query |
+| `similarityThreshold` | Each retrieval call | Drops Documents whose similarity score falls below the threshold |
+| Post-join/rerank limit | Post-retrieval | Final number of Documents retained to build context |
 
-Nếu đặt `numberOfQueries(3)`, `includeOriginal(true)` và `topK(5)`, pipeline có bốn truy vấn, mỗi truy vấn lấy tối đa năm Document. Không có nghĩa kết quả cuối cùng chắc chắn có 20 Document. `DocumentJoiner` có thể loại trùng, còn post-processor có thể lọc, rerank hoặc giới hạn số chunk trước khi tạo context.
+If you set `numberOfQueries(3)`, `includeOriginal(true)`, and `topK(5)`, the pipeline has four queries, each fetching up to five Documents. That does not guarantee the final result will have 20 Documents. `DocumentJoiner` can remove duplicates, and post-processors can filter, rerank, or cap the chunk count before building context.
 
-Có thể ước lượng số ứng viên thô theo công thức:
+You can estimate the raw candidate count with the formula:
 
 \[
 N_{candidate}^{max} = (N_{generated} + I_{original}) \times topK
 \]
 
-Trong đó `I_original` bằng 1 khi giữ query gốc và bằng 0 khi bỏ query gốc. Ví dụ: ba biến thể, có query gốc, `topK = 5` thì giới hạn ứng viên thô là `(3 + 1) × 5 = 20`.
+Where `I_original` equals 1 when keeping the original query and 0 when dropping it. For example, three variants, keeping the original query, and `topK = 5` yields a raw candidate upper bound of `(3 + 1) × 5 = 20`.
 
-Công thức này dùng để dự toán tải và context. Nó không dự đoán số Document duy nhất sau khi hợp nhất.
+This formula is used to estimate load and context budget. It does not predict the number of unique Documents after merging.
 
-## 7. Truy xuất song song và hợp nhất kết quả
+## 7. Parallel Retrieval and Result Merging
 
-Khi advisor nhận danh sách query từ `QueryExpander`, nó thực hiện retrieval cho từng query trên `TaskExecutor`. Các nhánh có thể chạy song song, sau đó kết quả được chuyển đến `DocumentJoiner` để tạo một danh sách chung. Nếu không cấu hình query expander, advisor chỉ chạy một truy vấn.
+When the advisor receives the query list from `QueryExpander`, it executes retrieval for each query on the `TaskExecutor`. Branches can run in parallel, and results are then passed to `DocumentJoiner` to produce a unified list. If no query expander is configured, the advisor runs only a single query.
 
-`ConcatenationDocumentJoiner` là joiner mặc định. Nó kết hợp các danh sách tài liệu, giữ lần xuất hiện đầu tiên khi một Document có ID trùng nhau và sắp xếp kết quả theo score. Nhờ vậy, cùng một chunk được tìm thấy bởi nhiều biến thể không cần xuất hiện lặp lại trong context. [Spring AI Reference — RetrievalAugmentationAdvisor](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
+`ConcatenationDocumentJoiner` is the default joiner. It combines the document lists, preserves the first occurrence when a Document shares a duplicate ID, and orders results by score. Thus, the same chunk found by multiple variants does not need to appear repeatedly in the context. [Spring AI Reference — RetrievalAugmentationAdvisor](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 
 ```mermaid
 flowchart LR
-    Q0[Query gốc] --> E[MultiQueryExpander]
+    Q0[Original query] --> E[MultiQueryExpander]
     E --> Q1[Query 1]
     E --> Q2[Query 2]
     E --> Q3[Query 3]
-    E --> Q4[Query gốc được giữ]
+    E --> Q4[Retained original query]
     Q1 --> R1[Vector search]
     Q2 --> R2[Vector search]
     Q3 --> R3[Vector search]
@@ -221,46 +221,46 @@ flowchart LR
     R2 --> J
     R3 --> J
     R4 --> J
-    J --> U[Tập Document hợp nhất]
+    J --> U[Merged Document set]
 ```
 
-Song song giúp giảm thời gian chờ so với chạy tuần tự khi backend và executor có đủ tài nguyên. Tuy nhiên, số nhánh tăng có thể gây áp lực lên connection pool, giới hạn request của vector database và thread pool. Cần cấu hình `TaskExecutor` có giới hạn phù hợp với lưu lượng, thay vì tăng số query mà không đo khả năng chịu tải.
+Parallel execution reduces wait time compared to sequential execution when the backend and executor have sufficient resources. However, increasing the number of branches can put pressure on connection pools, vector database request limits, and thread pools. Configure `TaskExecutor` with limits suited to your traffic instead of increasing the query count without measuring load capacity.
 
-Khi cần chiến lược xếp hạng phức tạp hơn, có thể thay joiner hoặc thêm `DocumentPostProcessor` để rerank sau khi hợp nhất. Không nên giả định score từ mọi truy vấn thể hiện chính xác cùng một phân phối; hãy đánh giá cách join/rerank trên tập dữ liệu thực tế.
+When more sophisticated ranking strategies are required, you can swap out the joiner or add a `DocumentPostProcessor` to rerank after merging. Do not assume scores across every query follow the exact same distribution; evaluate your join/rerank strategy on a real dataset.
 
-## 8. Chọn số lượng truy vấn như thế nào?
+## 8. How to Choose the Number of Queries
 
-Số biến thể lớn hơn có thể mở rộng độ bao phủ nhưng cũng tạo thêm truy vấn trùng ý, tăng số ứng viên và chi phí. Nên chọn số lượng theo độ phức tạp câu hỏi và mức tăng chất lượng đo được.
+A larger number of variants can broaden coverage, but it also produces redundant queries, more candidates, and higher cost. Choose the count based on question complexity and measurable quality gains.
 
-| Số biến thể | Tổng nhánh nếu giữ query gốc | Khi nên thử |
+| Variant Count | Total Branches (with Original) | When to Try |
 | ---: | ---: | --- |
-| 1 | 2 | Câu hỏi đơn giản nhưng muốn có thêm một cách diễn đạt |
-| 2 | 3 | Câu hỏi có một vài thuật ngữ hoặc cách diễn đạt khác nhau |
-| 3 | 4 | Điểm bắt đầu hợp lý cho câu hỏi có nhiều góc tiếp cận |
-| 5 | 6 | Câu hỏi nhiều khía cạnh, kho tri thức lớn và cần độ bao phủ cao |
-| 8 trở lên | 9 trở lên | Chỉ thử khi benchmark chứng minh lợi ích và hạ tầng chịu được tải |
+| 1 | 2 | Simple questions where one extra phrasing is desired |
+| 2 | 3 | Questions with a few differing terms or phrasings |
+| 3 | 4 | Reasonable starting point for multi-angle questions |
+| 5 | 6 | Multi-faceted questions, large knowledge bases needing high coverage |
+| 8 or more | 9 or more | Try only when benchmarks prove clear benefit and infrastructure handles the load |
 
-Không có một con số tối ưu cho mọi kho tri thức. Một ứng dụng FAQ nhỏ có thể không cần mở rộng. Một kho tài liệu kỹ thuật đa nhóm, nhiều thuật ngữ và nhiều cách đặt câu hỏi có thể hưởng lợi từ ba đến năm biến thể. Bắt đầu ở mức nhỏ, đo recall và chi phí, sau đó mới tăng.
+There is no single optimal number for every knowledge base. A small FAQ application may need no expansion at all. A multi-team technical documentation repository with rich terminology and varied question styles may benefit from three to five variants. Start small, measure recall and cost, and scale up only if warranted.
 
-### Quy trình chọn số lượng
+### Selection process
 
-1. Tạo tập câu hỏi đại diện, gồm câu hỏi đơn giản, câu hỏi nhiều ý, câu hỏi có thuật ngữ nội bộ và câu hỏi khó.
-2. Chạy baseline chỉ với query gốc (`numberOfQueries` không bật hoặc không dùng expander).
-3. Thử 1, 2, 3 và 5 biến thể; giữ nguyên embedding model, vector store, `topK`, threshold và reranker.
-4. So sánh số bằng chứng chuẩn được tìm thấy, số Document duy nhất, mức trùng lặp, latency và chi phí.
-5. Chọn mức nhỏ nhất đạt chất lượng mục tiêu; đặt giới hạn tối đa để tránh chi phí tăng không kiểm soát.
+1. Build a representative question set covering simple questions, multi-part questions, internal terminology, and difficult queries.
+2. Run a baseline with only the original query (`numberOfQueries` disabled or no expander).
+3. Test 1, 2, 3, and 5 variants while keeping the embedding model, vector store, `topK`, threshold, and reranker fixed.
+4. Compare ground-truth evidence found, unique Document counts, duplication rate, latency, and cost.
+5. Pick the smallest count that meets the quality target; enforce a maximum cap to prevent runaway costs.
 
-## 9. Khi nào nên giữ query gốc?
+## 9. When Should the Original Query Be Kept?
 
-`includeOriginal` mặc định là `true`. Giữ query gốc có một số lợi ích:
+`includeOriginal` defaults to `true`. Keeping the original query provides several benefits:
 
-- Không mất cách diễn đạt chính xác mà người dùng đã chọn.
-- Giữ nguyên các tên riêng, mã lỗi, phiên bản hoặc thuật ngữ hiếm mà mô hình có thể diễn đạt lại chưa chuẩn.
-- Cho phép retrieval trên cả câu hỏi trực tiếp lẫn các góc tiếp cận do LLM sinh.
+- Preserves the exact wording the user chose.
+- Retains proper nouns, error codes, versions, or rare terms that the model might rephrase inaccurately.
+- Allows retrieval on both the direct question and LLM-generated perspectives.
 
-Có thể tắt query gốc khi muốn chỉ tìm theo các truy vấn đã được chuẩn hóa hoặc khi pipeline đã có một bước rewrite riêng và không muốn thêm nhánh cho query trước đó. Tuy nhiên, cần kiểm tra rằng bước rewrite không làm mất điều kiện quan trọng.
+You can disable the original query when you only want to search using normalized queries, or when the pipeline already has a separate rewrite step and you do not want an extra branch for the pre-rewrite query. However, verify that the rewrite step does not strip important conditions.
 
-Ví dụ:
+Example:
 
 ```java
 MultiQueryExpander expander = MultiQueryExpander.builder()
@@ -270,42 +270,42 @@ MultiQueryExpander expander = MultiQueryExpander.builder()
         .build();
 ```
 
-Với cấu hình này, danh sách cuối chỉ gồm ba biến thể. Hãy so sánh với `includeOriginal(true)` trên các câu hỏi có identifier chính xác, số phiên bản, tên API hoặc điều kiện phủ định để biết có mất recall hay không.
+With this configuration, the final list contains only three variants. Compare against `includeOriginal(true)` on questions with exact identifiers, version numbers, API names, or negation conditions to check whether recall drops.
 
-## 10. Viết biến thể đa dạng nhưng không làm lệch ý định
+## 10. Writing Diverse Variants Without Drifting Intent
 
-Chất lượng của MultiQueryExpander phụ thuộc nhiều vào prompt và model được dùng để sinh truy vấn. Một danh sách có bốn câu gần như giống nhau không tạo ra nhiều góc tìm kiếm. Ngược lại, các câu quá rộng hoặc thêm giả định có thể kéo retrieval ra khỏi ý định gốc.
+The quality of `MultiQueryExpander` depends heavily on the prompt and the model generating the queries. A list of four nearly identical sentences does not create diverse search angles. Conversely, overly broad sentences or added assumptions can pull retrieval away from the original intent.
 
-Ví dụ với câu hỏi “Làm sao giới hạn retry khi API embedding trả 429?”:
+Example with the question “How do I limit retries when the embedding API returns 429?”:
 
-| Truy vấn | Đánh giá |
+| Query | Assessment |
 | --- | --- |
-| “Cấu hình số lần retry khi embedding provider trả HTTP 429” | Giữ đúng ý và đổi cách diễn đạt |
-| “Backoff và rate limit khi gọi API embedding bị throttling” | Bổ sung thuật ngữ gần nghĩa, hữu ích cho tài liệu kỹ thuật |
-| “Xử lý lỗi quota hoặc too many requests trong embedding client” | Mở rộng sang cách ghi lỗi thường gặp |
-| “Cách tăng quota tài khoản embedding provider” | Có thể lệch ý nếu người dùng hỏi về retry ở phía ứng dụng |
+| “Configure retry count when the embedding provider returns HTTP 429” | Preserves intent and varies phrasing |
+| “Backoff and rate limit when embedding API calls are throttled” | Adds near-synonym terms useful for technical docs |
+| “Handling quota or too many requests errors in embedding client” | Expands to common error descriptions |
+| “How to increase embedding provider account quota” | May drift off-intent if the user asked about application-side retries |
 
-Khi tùy chỉnh `promptTemplate(...)`, nên hướng dẫn model:
+When customizing `promptTemplate(...)`, instruct the model to:
 
-- Giữ nguyên mục tiêu tìm kiếm và các ràng buộc nghiệp vụ của câu hỏi.
-- Tạo các góc diễn đạt thực sự khác nhau, không lặp lại câu gốc bằng cách thay vài từ.
-- Bảo toàn tên API, class, method, error code, version, ID, ngày tháng và giá trị số.
-- Không đảo ngược phủ định, điều kiện hoặc quan hệ nguyên nhân-kết quả.
-- Không thêm giả định, tên sản phẩm hoặc công nghệ không xuất hiện trong câu hỏi.
-- Nếu câu hỏi có nhiều ý độc lập, có thể tạo query con tương ứng nhưng không bỏ mất ý nào.
+- Preserve the search goal and business constraints of the question.
+- Produce genuinely different phrasings rather than repeating the original with minor word swaps.
+- Preserve API names, classes, methods, error codes, versions, IDs, dates, and numeric values.
+- Never invert negations, conditions, or cause-and-effect relationships.
+- Never add assumptions, product names, or technologies absent from the question.
+- If the question has multiple independent parts, generate corresponding sub-queries without dropping any part.
 
-Spring AI cho phép cung cấp `PromptTemplate` qua builder `promptTemplate(...)`. Hãy kiểm thử prompt tùy chỉnh với các câu hỏi có mã định danh và điều kiện chính xác; prompt sinh truy vấn tốt cho văn xuôi có thể làm sai các truy vấn chứa code hoặc tên phiên bản.
+Spring AI lets you pass a `PromptTemplate` via the `promptTemplate(...)` builder method. Test custom prompts against questions containing identifiers and exact conditions; a prompt that works well on prose can distort queries containing code or version numbers.
 
-## 11. Kết hợp query transformation và query expansion
+## 11. Combining Query Transformation and Query Expansion
 
-`RewriteQueryTransformer` và `MultiQueryExpander` có mục đích khác nhau:
+`RewriteQueryTransformer` and `MultiQueryExpander` serve different purposes:
 
-| Thành phần | Đầu vào | Đầu ra | Mục đích |
+| Component | Input | Output | Purpose |
 | --- | --- | --- | --- |
-| `RewriteQueryTransformer` | Một Query | Một Query đã viết lại | Làm câu hỏi rõ hơn, loại bỏ phần thừa hoặc giải quyết cách diễn đạt mơ hồ |
-| `MultiQueryExpander` | Một Query | Danh sách Query | Tạo nhiều góc tìm kiếm có ý nghĩa tương đương hoặc các truy vấn con |
+| `RewriteQueryTransformer` | One Query | One rewritten Query | Clarify the question, remove noise, or resolve ambiguous wording |
+| `MultiQueryExpander` | One Query | List of Queries | Generate multiple semantically equivalent search angles or sub-queries |
 
-Có thể dùng cả hai trong `RetrievalAugmentationAdvisor` khi câu hỏi vừa dài/mơ hồ vừa có nhiều cách diễn đạt cần tìm. Ví dụ, rewrite biến câu hỏi hội thoại thành một truy vấn độc lập, sau đó expander tạo các biến thể để tăng độ bao phủ.
+Both can be used together in `RetrievalAugmentationAdvisor` when a question is both verbose/ambiguous and requires multiple phrasings to search effectively. For example, rewrite turns a conversational question into a standalone query, and then the expander produces variants to boost coverage.
 
 ```java
 RetrievalAugmentationAdvisor advisor = RetrievalAugmentationAdvisor.builder()
@@ -316,129 +316,129 @@ RetrievalAugmentationAdvisor advisor = RetrievalAugmentationAdvisor.builder()
         .build();
 ```
 
-Mỗi module bổ sung một model call hoặc một nhóm thao tác. Hãy bắt đầu với một trong hai, xác định vấn đề retrieval còn lại rồi mới ghép thành phần thứ hai. Nếu cả rewrite và expansion đều sinh ra những truy vấn quá giống nhau, chi phí tăng mà độ bao phủ không tăng tương ứng.
+Each module adds a model call or a group of operations. Start with one of the two, diagnose any remaining retrieval gaps, and only then add the second component. If both rewrite and expansion generate overly similar queries, cost increases without a proportional gain in coverage.
 
-Khi kết hợp nhiều module, cần kiểm tra phiên bản query được đưa đến retriever, joiner và post-processor. Trong Modular RAG, query dùng để tìm kiếm có thể đã được rewrite/expand, trong khi bước hậu xử lý hoặc augmentation vẫn cần giữ câu hỏi gốc để đánh giá mức độ liên quan và tạo câu trả lời đúng ý người dùng.
+When combining multiple modules, inspect which version of the query reaches the retriever, joiner, and post-processor. In Modular RAG, the query used for searching may have been rewritten/expanded, whereas post-processing or augmentation still needs the original question to evaluate relevance and generate an answer aligned with the user's intent.
 
-## 12. Tác động đến chi phí, độ trễ và tài nguyên
+## 12. Impact on Cost, Latency, and Resources
 
-Multi-query tăng chi phí ở hai lớp:
+Multi-query increases cost across two layers:
 
-1. **Sinh truy vấn**: chat model cần xử lý câu hỏi và tạo danh sách biến thể. Số lượng, độ dài truy vấn và model được chọn ảnh hưởng token đầu ra và thời gian sinh.
-2. **Retrieval**: mỗi query tạo một nhánh tìm kiếm. Nếu có bốn query và mỗi query lấy tối đa năm chunk, vector store phải xử lý bốn lượt retrieval và có thể trả tối đa 20 ứng viên thô trước khi hợp nhất.
+1. **Query generation**: the chat model must process the question and generate a list of variants. Query count, query length, and model choice affect output tokens and generation latency.
+2. **Retrieval**: each query spawns a retrieval branch. With four queries each fetching up to five chunks, the vector store must process four retrieval calls and may return up to 20 raw candidates before merging.
 
-| Thay đổi | Lợi ích có thể có | Chi phí/rủi ro |
+| Change | Potential Benefit | Cost / Risk |
 | --- | --- | --- |
-| Tăng `numberOfQueries` | Tăng cơ hội tìm được cách diễn đạt khác | Thêm nhánh retrieval, nhiều ứng viên và khả năng trùng lặp |
-| Giữ `includeOriginal(true)` | Bảo toàn truy vấn người dùng | Thêm một lượt retrieval |
-| Tăng `topK` | Lấy nhiều bằng chứng hơn cho mỗi query | Tăng candidate set, dung lượng context và chi phí rerank |
-| Dùng model expansion lớn hơn | Có thể tạo biến thể chính xác, đa dạng hơn | Tăng token, latency và chi phí model |
-| Chạy song song | Giảm thời gian chờ tổng khi tài nguyên đủ | Tăng concurrency, connection và áp lực lên vector store |
+| Increase `numberOfQueries` | Greater chance of finding different phrasings | More retrieval branches, more candidates, and higher duplication |
+| Keep `includeOriginal(true)` | Preserves user query | One extra retrieval call |
+| Increase `topK` | Fetches more evidence per query | Larger candidate set, context size, and rerank cost |
+| Use a larger expansion model | May generate more accurate, diverse variants | Higher token usage, latency, and model cost |
+| Run in parallel | Reduces total wait time when resources suffice | Higher concurrency, connections, and load on vector store |
 
-Một số biện pháp kiểm soát:
+Control measures include:
 
-- Đặt số query tối đa theo loại câu hỏi hoặc ngân sách request.
-- Dùng model expansion có chi phí thấp và độ trễ phù hợp; chỉ dùng model mạnh hơn khi benchmark cho thấy cải thiện rõ.
-- Giới hạn độ dài query được sinh và loại các query rỗng hoặc trùng lặp trước retrieval nếu ứng dụng tự điều phối.
-- Cấu hình `TaskExecutor` có giới hạn, timeout và hàng đợi phù hợp với vector store.
-- Dùng `topK` vừa đủ cho mỗi nhánh; rerank hoặc giới hạn context sau khi hợp nhất.
-- Theo dõi token expansion, số lượt retrieval, số chunk duy nhất, latency p95 và chi phí trên mỗi request.
+- Cap the maximum number of queries by question category or request budget.
+- Use an expansion model with low cost and suitable latency; switch to a stronger model only when benchmarks show clear gains.
+- Cap generated query length and drop empty or duplicate queries prior to retrieval if the application orchestrates execution.
+- Configure `TaskExecutor` with bounds, timeouts, and queue capacities tailored to the vector store.
+- Use a moderate `topK` per branch; rerank or cap context after merging.
+- Monitor expansion tokens, retrieval call counts, unique chunk counts, p95 latency, and cost per request.
 
-## 13. Đánh giá hiệu quả của số truy vấn được sinh
+## 13. Evaluating the Effectiveness of Generated Query Counts
 
-Không nên đánh giá MultiQueryExpander chỉ bằng số lượng câu được tạo ra. Mục tiêu cuối cùng là tìm thêm bằng chứng hữu ích và cải thiện câu trả lời.
+Do not evaluate `MultiQueryExpander` solely by the number of sentences generated. The ultimate goal is finding more useful evidence and improving answers.
 
-| Tầng đánh giá | Chỉ số/câu hỏi | Ý nghĩa |
+| Evaluation Layer | Metrics / Questions | Meaning |
 | --- | --- | --- |
-| Query generation | Số query hợp lệ, độ đa dạng, tỷ lệ trùng | Model có sinh đủ biến thể và giữ đúng ý định không? |
-| Retrieval | Recall@K, Precision@K, MRR, nDCG | Các biến thể có tìm thêm tài liệu liên quan không? |
-| Join | Số chunk duy nhất, duplicate ratio, độ phủ nguồn | Hợp nhất có giảm trùng lặp và giữ bằng chứng tốt không? |
-| Context | Context precision/recall, token count | Context cuối có đủ bằng chứng mà không quá dài không? |
-| Answer | Faithfulness, groundedness, citation correctness | Câu trả lời có chính xác hơn và dẫn nguồn tốt hơn không? |
-| Operations | Latency p50/p95, số retrieval call, chi phí | Mức tăng chất lượng có xứng đáng với tài nguyên không? |
+| Query generation | Valid query count, diversity, duplicate rate | Does the model generate enough variants while keeping intent? |
+| Retrieval | Recall@K, Precision@K, MRR, nDCG | Do variants retrieve additional relevant documents? |
+| Join | Unique chunk count, duplicate ratio, source coverage | Does merging reduce duplicates and preserve good evidence? |
+| Context | Context precision/recall, token count | Does final context contain enough evidence without bloat? |
+| Answer | Faithfulness, groundedness, citation correctness | Are answers more accurate with better citations? |
+| Operations | Latency p50/p95, retrieval calls, cost | Is the quality gain worth the resource overhead? |
 
-Một thử nghiệm đơn giản có thể so sánh các cấu hình sau trên cùng tập câu hỏi:
+A simple experiment can compare the following configurations on the same question set:
 
-| Thí nghiệm | `numberOfQueries` | `includeOriginal` | Tổng query dự kiến |
+| Experiment | `numberOfQueries` | `includeOriginal` | Expected Total Queries |
 | --- | ---: | --- | ---: |
-| A — baseline | Không dùng expander | — | 1 |
+| A — baseline | No expander | — | 1 |
 | B | 1 | true | 2 |
 | C | 2 | true | 3 |
 | D | 3 | true | 4 |
 | E | 3 | false | 3 |
 | F | 5 | true | 6 |
 
-Giữ cố định embedding model, vector store, metadata filter, `topK`, threshold, joiner và reranker trong lượt thử đầu tiên. Nếu thay nhiều yếu tố cùng lúc, khó xác định việc cải thiện đến từ query expansion hay thành phần khác.
+Keep the embedding model, vector store, metadata filters, `topK`, threshold, joiner, and reranker fixed during the initial pass. Changing multiple factors at once makes it hard to tell whether improvements come from query expansion or another component.
 
-Chọn số query dựa trên mức tăng recall hoặc answer quality biên. Ví dụ, nếu tăng từ ba lên năm biến thể chỉ tìm thêm một chunk trùng hoặc không được dùng trong câu trả lời, chi phí tăng có thể không đáng. Nếu tăng từ một lên ba biến thể giúp tìm đúng tài liệu trước đó bị bỏ lỡ, cấu hình mới có thể hợp lý.
+Choose the query count based on marginal gains in recall or answer quality. For example, if moving from three to five variants only yields one duplicate chunk or chunks unused in the answer, the extra cost may not be justified. If moving from one to three variants surfaces a previously missed document, the new configuration may be worthwhile.
 
-## 14. Kiểm thử và xử lý tình huống bất thường
+## 14. Testing and Handling Abnormal Cases
 
-Nên kiểm tra cả `MultiQueryExpander` độc lập lẫn pipeline advisor:
+Test both `MultiQueryExpander` standalone and the advisor pipeline:
 
-| Ca kiểm thử | Thiết lập | Kết quả mong đợi |
+| Test Case | Setup | Expected Outcome |
 | --- | --- | --- |
-| Giữ query gốc | `includeOriginal(true)` | Danh sách có query đầu vào cùng các biến thể |
-| Bỏ query gốc | `includeOriginal(false)` | Danh sách chỉ có các biến thể được sinh |
-| Số lượng nhỏ | `numberOfQueries(1)` | Sinh một biến thể theo cấu hình |
-| Số lượng lớn hơn | `numberOfQueries(3)` | Sinh ba biến thể; nếu giữ query gốc thì có bốn nhánh |
-| Bảo toàn identifier | Câu hỏi có `HTTP 429`, `text-embedding-3`, `v2` | Các truy vấn không làm mất hoặc đổi identifier quan trọng |
-| Bảo toàn phủ định | Câu hỏi có “không”, “ngoại trừ”, “chỉ khi” | Không tạo biến thể đảo ngược điều kiện |
-| Nhiều ý | Câu hỏi có hai yêu cầu độc lập | Các query con bao phủ đủ hai ý |
-| Trùng lặp | Model tạo các biến thể gần như giống nhau | Đo duplicate ratio và loại trùng trước retrieval nếu cần |
-| Retrieval thiếu kết quả | Một số nhánh không có Document | Joiner vẫn hợp nhất được các nhánh còn kết quả |
-| Một nhánh lỗi | Vector store timeout ở một truy vấn | Quan sát lỗi, retry/fallback theo policy; không âm thầm coi kết quả thiếu là đủ |
-| Tải đồng thời | Nhiều request cùng mở rộng query | Executor và vector store không vượt giới hạn tài nguyên |
+| Keep original query | `includeOriginal(true)` | List includes input query alongside variants |
+| Drop original query | `includeOriginal(false)` | List contains only generated variants |
+| Small count | `numberOfQueries(1)` | Generates one variant as configured |
+| Larger count | `numberOfQueries(3)` | Generates three variants; four branches if keeping original |
+| Preserve identifiers | Question with `HTTP 429`, `text-embedding-3`, `v2` | Queries do not drop or alter critical identifiers |
+| Preserve negation | Question with “not”, “except”, “only when” | Does not produce variants that invert conditions |
+| Multi-part | Question with two independent requirements | Sub-queries cover both parts |
+| Duplication | Model generates near-identical variants | Measure duplicate ratio and deduplicate before retrieval if needed |
+| Sparse retrieval results | Some branches return no Documents | Joiner still merges remaining branches cleanly |
+| Single branch failure | Vector store times out on one query | Observe error, retry/fallback per policy; never silently treat partial results as complete |
+| Concurrent load | Multiple requests expanding queries simultaneously | Executor and vector store stay within resource limits |
 
-Trong unit test, có thể mock chat model để kiểm tra cấu hình và danh sách query mà expander trả về mà không phụ thuộc model thật. Integration test nên chạy trên vector store adapter đang dùng để đo số nhánh retrieval, kết quả hợp nhất, filter metadata và latency. Khi thay chat model hoặc prompt template, chạy lại bộ câu hỏi chuẩn vì cách sinh query có thể thay đổi.
+In unit tests, you can mock the chat model to verify configuration and the query list returned by the expander without depending on a live model. Integration tests should run against the target vector store adapter to measure branch counts, merged results, metadata filters, and latency. Whenever changing the chat model or prompt template, re-run the benchmark question set because query generation behavior may change.
 
-## 15. Bảo mật và độ tin cậy của query mở rộng
+## 15. Security and Reliability of Expanded Queries
 
-Query expansion gửi nội dung câu hỏi đến chat model phụ trợ. Nếu câu hỏi chứa dữ liệu cá nhân, mã khách hàng hoặc thông tin nội bộ, cần đánh giá chính sách xử lý dữ liệu của model provider và giới hạn thông tin đưa vào bước sinh query.
+Query expansion sends question content to an auxiliary chat model. If questions contain personal data, customer IDs, or internal information, evaluate the model provider's data handling policy and restrict what is passed into the query-generation step.
 
-Ngoài ra, query do LLM tạo ra cũng là dữ liệu cần kiểm soát:
+Additionally, LLM-generated queries are untrusted inputs that require controls:
 
-- Không cho phép query expansion tự thay đổi tenant, ACL hoặc điều kiện phân quyền.
-- Các metadata filter bắt buộc phải được gắn từ security context phía server cho mọi nhánh retrieval.
-- Giữ nguyên các ràng buộc nghiệp vụ như thời gian, phiên bản, phạm vi sản phẩm và phủ định.
-- Giới hạn số lượng và độ dài truy vấn được sinh để tránh prompt injection hoặc đầu ra quá lớn làm tăng chi phí.
-- Không xem một truy vấn được sinh là bằng chứng; chỉ Document được retrieval trả về và qua kiểm tra mới được đưa vào context.
-- Log số lượng query, độ dài và ID request; tránh ghi nội dung nhạy cảm hoặc toàn bộ câu hỏi nếu không cần.
+- Never allow query expansion to alter tenant, ACL, or authorization conditions.
+- Mandatory metadata filters must be attached from server-side security context on every retrieval branch.
+- Preserve business constraints such as dates, versions, product scope, and negations.
+- Cap the count and length of generated queries to guard against prompt injection or oversized outputs inflating cost.
+- Never treat a generated query as evidence; only Documents returned by retrieval and passing validation may enter the context.
+- Log query counts, lengths, and request IDs; avoid logging sensitive content or full questions unless necessary.
 
-Nếu query expansion không tạo được biến thể hợp lệ hoặc model phụ trợ gặp lỗi, ứng dụng có thể cân nhắc fallback về truy vấn gốc theo chính sách đã định nghĩa. Fallback cần được ghi nhận để đo tỷ lệ lỗi và không được bỏ các filter bảo mật.
+If query expansion fails to produce valid variants or the auxiliary model errors out, the application can fall back to the original query according to a defined policy. Fallbacks must be recorded to measure error rates and must never bypass security filters.
 
-## 16. Lỗi thường gặp
+## 16. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Tăng số query nhưng recall không tăng | Các biến thể quá giống nhau hoặc không mở rộng đúng thuật ngữ | Tùy chỉnh prompt, đánh giá độ đa dạng và thử số lượng nhỏ hơn |
-| Kết quả chứa nhiều chunk trùng | Nhiều query tìm cùng một đoạn | Dùng joiner loại trùng theo Document ID và đo duplicate ratio |
-| Câu trả lời lệch câu hỏi | Query mở rộng thêm giả định hoặc làm mất điều kiện | Bảo toàn thực thể, số liệu, phủ định; giữ query gốc và kiểm thử prompt |
-| Latency tăng mạnh | Nhiều nhánh retrieval chạy song song nhưng backend thiếu tài nguyên | Giảm số query, giới hạn TaskExecutor và kiểm tra connection pool |
-| Chi phí model tăng | Số query/độ dài output quá lớn hoặc model expansion đắt | Giảm `numberOfQueries`, giới hạn output và chọn model phù hợp |
-| Không thấy query gốc trong kết quả | `includeOriginal(false)` | Bật lại `includeOriginal(true)` nếu cần giữ cách diễn đạt ban đầu |
-| Chỉ có một số nhánh trả kết quả | Threshold cao, filter quá chặt hoặc một số truy vấn không phù hợp | Kiểm tra từng query và metadata filter; không tự bỏ điều kiện bảo mật |
-| Query expansion gọi lặp advisor | ChatClient dùng cho expander kế thừa chính advisor RAG | Dùng ChatClient/model builder riêng cho giai đoạn expansion |
+| More queries do not increase recall | Variants are too similar or fail to expand key terms | Customize prompt, evaluate diversity, and try a smaller count |
+| Results contain many duplicate chunks | Multiple queries hit the same chunk | Use a joiner that deduplicates by Document ID and track duplicate ratio |
+| Answer drifts from question | Expanded queries add assumptions or drop conditions | Preserve entities, numbers, and negations; keep original query and test prompts |
+| Latency spikes sharply | Parallel retrieval branches overwhelm backend resources | Reduce query count, bound TaskExecutor, and inspect connection pool |
+| Model cost rises | Too many queries/long outputs or expensive expansion model | Reduce `numberOfQueries`, cap output length, and pick an appropriate model |
+| Original query missing from results | `includeOriginal(false)` | Re-enable `includeOriginal(true)` if initial wording must be preserved |
+| Only some branches return results | High threshold, overly strict filters, or unsuitable query | Inspect individual queries and metadata filters; never drop security constraints |
+| Query expansion loops back into advisor | ChatClient used for expander inherits the main RAG advisor | Use a dedicated ChatClient/model builder for the expansion stage |
 
-## 17. Quy trình triển khai đề xuất
+## 17. Recommended Implementation Workflow
 
-1. Xác định vấn đề retrieval cụ thể mà query gốc chưa giải quyết được.
-2. Tạo tập câu hỏi đại diện và lưu các tài liệu bằng chứng mong đợi.
-3. Cấu hình `MultiQueryExpander` với chat model phụ trợ riêng.
-4. Đặt rõ `numberOfQueries` và `includeOriginal`; không dựa vào giá trị mặc định khi cần kiểm soát tải.
-5. Gắn expander vào `RetrievalAugmentationAdvisor` qua `queryExpander(...)`.
-6. Cấu hình `VectorStoreDocumentRetriever` với `topK`, threshold và filter an toàn cho từng request.
-7. Chọn `DocumentJoiner` để hợp nhất và loại trùng; thêm post-processor nếu cần rerank hoặc giới hạn context.
-8. Giới hạn concurrency, timeout và số query tối đa theo ngân sách.
-9. Đo recall, độ trùng, chất lượng câu trả lời, latency và chi phí trên cùng tập test.
-10. Chỉ tăng số query khi lợi ích biên được chứng minh và hệ thống đáp ứng tải.
+1. Identify a specific retrieval gap that the original query fails to solve.
+2. Build a representative question set and record expected evidence documents.
+3. Configure `MultiQueryExpander` with a dedicated auxiliary chat model.
+4. Explicitly set `numberOfQueries` and `includeOriginal`; do not rely on defaults when controlling load.
+5. Attach the expander to `RetrievalAugmentationAdvisor` via `queryExpander(...)`.
+6. Configure `VectorStoreDocumentRetriever` with `topK`, threshold, and per-request security filters.
+7. Choose a `DocumentJoiner` to merge and deduplicate; add post-processors if reranking or context limits are needed.
+8. Bound concurrency, timeouts, and maximum queries according to budget.
+9. Measure recall, duplication, answer quality, latency, and cost on the same test suite.
+10. Increase the query count only when marginal benefit is proven and the system sustains the load.
 
-`MultiQueryExpander` giúp một câu hỏi có nhiều cơ hội tìm được bằng chứng nhờ các cách diễn đạt khác nhau. `numberOfQueries` kiểm soát số biến thể được sinh, còn `includeOriginal` quyết định có thêm câu hỏi gốc vào các nhánh tìm kiếm hay không. Khi kết hợp hai tham số này với `topK`, joiner và giới hạn tài nguyên, ứng dụng Spring AI RAG có thể cân bằng giữa độ bao phủ retrieval, chất lượng context, độ trễ và chi phí.
+`MultiQueryExpander` gives a single question more opportunities to find evidence through diverse phrasings. `numberOfQueries` controls how many variants are generated, while `includeOriginal` decides whether the original question joins the search branches. Combining these two parameters with `topK`, a joiner, and resource bounds enables a Spring AI RAG application to balance retrieval coverage, context quality, latency, and cost.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `MultiQueryExpander`, `numberOfQueries`, `includeOriginal`, `promptTemplate`, tích hợp `RetrievalAugmentationAdvisor` và retrieval song song.
-- [Spring AI API — MultiQueryExpander](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/expansion/MultiQueryExpander.html): class, `expand(Query)` và builder.
-- [Spring AI API — MultiQueryExpander.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/expansion/MultiQueryExpander.Builder.html): `chatClientBuilder`, `numberOfQueries`, `includeOriginal`, `promptTemplate` và `build`.
-- [Spring AI API — QueryExpander](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/expansion/QueryExpander.html): hợp đồng mở rộng một Query thành danh sách Query.
-- [Spring Engineering Blog — Spring AI Modular RAG and TypeSafe Jev](https://spring.io/blog/2026/10/02/spring-ai-modular-rag-typesafe-jev/): ví dụ mở rộng ba biến thể, giữ query gốc, chạy retrieval song song và hợp nhất kết quả.
+- [Spring AI 2.1.0 Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `MultiQueryExpander`, `numberOfQueries`, `includeOriginal`, `promptTemplate`, `RetrievalAugmentationAdvisor` integration, and parallel retrieval.
+- [Spring AI API — MultiQueryExpander](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/expansion/MultiQueryExpander.html): class, `expand(Query)`, and builder.
+- [Spring AI API — MultiQueryExpander.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/expansion/MultiQueryExpander.Builder.html): `chatClientBuilder`, `numberOfQueries`, `includeOriginal`, `promptTemplate`, and `build`.
+- [Spring AI API — QueryExpander](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/expansion/QueryExpander.html): contract for expanding one Query into a list of Queries.
+- [Spring Engineering Blog — Spring AI Modular RAG and TypeSafe Jev](https://spring.io/blog/2026/10/02/spring-ai-modular-rag-typesafe-jev/): example of expanding into three variants, keeping the original query, running parallel retrieval, and merging results.

@@ -1,77 +1,77 @@
-# Test parallel flow trong Spring Batch
+# Testing parallel flows in Spring Batch
 
-Khi một Spring Batch job chạy hai luồng xử lý độc lập bằng **parallel flow**, việc cả hai step đều trả về trạng thái **COMPLETED** chưa chứng minh chúng đã thực sự chạy song song. Chúng có thể đã chạy lần lượt do cấu hình TaskExecutor, giới hạn thread pool, hoặc lỗi điều phối. Một bài kiểm thử concurrency cần xác minh **hai nhánh có thể hoạt động đồng thời**, **bước sau điểm hợp nhất chỉ chạy khi mọi nhánh cần thiết đã kết thúc**, và **kết quả vẫn nhất quán khi có lỗi hoặc restart**.
+When a Spring Batch job runs two independent processing branches using a **parallel flow**, both steps returning **COMPLETED** does not prove they actually ran in parallel. They may have executed sequentially due to `TaskExecutor` configuration, thread pool limits, or orchestration errors. A concurrency test must verify that **two branches can run simultaneously**, **the step after the join point only runs once all required branches have finished**, and **results remain consistent on failure or restart**.
 
-Bài học thuộc chương **Testing concurrency** của module **SPRING_BATCH_SCALING_OPERATIONS**. Mục tiêu của module là mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán; đồng thời đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và chọn kiến trúc theo tài nguyên thực tế. Trong bài này, trọng tâm là **kiểm thử parallel flow trong cùng một JobExecution**; những khác biệt với multi-threaded step và partitioning được chỉ rõ để không áp sai phạm vi test.
+This lesson belongs to the **Testing concurrency** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The goal of the module is to scale Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed models; while measuring bottlenecks, ensuring thread safety, retry/restart, job operations, and choosing architectures based on real resources. In this lesson, the focus is on **testing parallel flows within a single JobExecution**; differences from multi-threaded steps and partitioning are highlighted so you do not apply the wrong test scope.
 
-## 1. Parallel flow là gì, cần kiểm thử điều gì?
+## 1. What is a parallel flow, and what needs to be tested?
 
-Trong Spring Batch, **flow** mô tả một nhánh điều khiển gồm một hoặc nhiều step. Job có thể dùng **split** với một **TaskExecutor** để chạy nhiều flow ở các thread khác nhau. Khi split hoàn tất, job tiếp tục các bước phía sau dựa trên trạng thái tổng hợp của các flow.
+In Spring Batch, a **flow** describes a control branch consisting of one or more steps. A job can use a **split** with a **TaskExecutor** to run multiple flows on different threads. When the split completes, the job continues to subsequent steps based on the aggregated status of the flows.
 
-Ví dụ một job chốt số liệu cuối ngày:
+Example of an end-of-day reconciliation job:
 
-- Nhánh A: tính tồn kho, gồm step **inventoryStep**.
-- Nhánh B: tổng hợp hóa đơn, gồm step **invoiceStep**.
-- Sau khi cả hai nhánh thành công: step **publishStep** tạo bản chốt.
+- Branch A: compute inventory, consisting of step **inventoryStep**.
+- Branch B: aggregate invoices, consisting of step **invoiceStep**.
+- After both branches succeed: step **publishStep** creates the finalized snapshot.
 
 ~~~mermaid
 flowchart TD
-    S["Job bắt đầu"] --> X{"Split: TaskExecutor"}
+    S["Job starts"] --> X{"Split: TaskExecutor"}
     X --> A["Flow A: inventoryStep"]
     X --> B["Flow B: invoiceStep"]
-    A --> J{"Hợp nhất kết quả các flow"}
+    A --> J{"Join flow results"}
     B --> J
-    J -->|Cả hai thành công| P["publishStep"]
-    J -->|Có nhánh thất bại| F["Job thất bại / xử lý theo transition"]
+    J -->|Both succeed| P["publishStep"]
+    J -->|A branch fails| F["Job fails / handle per transition"]
     P --> E["Job COMPLETED"]
 ~~~
 
-Sơ đồ mô tả thiết kế mặc định khi chỉ cho phép bước sau chạy nếu split thành công. Nếu người phát triển cấu hình **transition cho trạng thái lỗi** hoặc điều kiện rẽ nhánh đặc biệt, luồng điều khiển có thể khác; test cần bám đúng quy tắc nghiệp vụ.
+The diagram illustrates the default design where the next step is only allowed to run if the split succeeds. If a developer configures a **transition for a failure status** or special branching conditions, the control flow can differ; tests must follow the exact business rules.
 
-Một bộ kiểm thử tốt cần trả lời ít nhất sáu câu hỏi:
+A good test suite must answer at least six questions:
 
-1. Các nhánh có **khởi động chồng thời gian** khi cả hai còn đang làm việc hay không?
-2. Mỗi nhánh có chạy **đúng StepExecution**, dữ liệu và tên step riêng hay không?
-3. Bước phụ thuộc sau split có chờ **tất cả nhánh** hoàn tất không?
-4. Khi một nhánh lỗi, nhánh còn lại và bước hợp nhất có trạng thái nào?
-5. Khi restart, job có bỏ qua step hoàn tất và chạy lại phần chưa hoàn tất **theo quy tắc Spring Batch** hay không?
-6. Khi tăng concurrency, dữ liệu đầu ra, connection pool và throughput có còn đáp ứng các bất biến nghiệp vụ?
+1. Do the branches **overlap in execution time** while both are actively working?
+2. Does each branch run with the **right StepExecution**, its own data, and its own step name?
+3. Does the dependent step after the split wait for **all branches** to complete?
+4. When one branch fails, what statuses do the remaining branch and the join step take?
+5. On restart, does the job skip completed steps and re-run incomplete parts **according to Spring Batch rules**?
+6. When concurrency increases, do output data, connection pools, and throughput still satisfy business invariants?
 
-## 2. Phân biệt parallel flow với các kiểu mở rộng khác
+## 2. Distinguishing parallel flow from other scaling models
 
-| Mô hình | Đơn vị được chạy đồng thời | Điều nên kiểm thử | Cạm bẫy thường gặp |
+| Model | Unit executed concurrently | What to test | Common pitfalls |
 | --- | --- | --- | --- |
-| **Parallel flows** | Nhiều nhánh flow, mỗi nhánh chứa các step riêng | Hai nhánh cùng hoạt động; join/transition; lỗi một nhánh | Chỉ kiểm tra tổng thời gian hoặc status COMPLETED |
-| **Multi-threaded step** | Nhiều thread xử lý công việc trong cùng một step | Reader/writer thread safety, ghi đủ item, thứ tự và commit | Shared state làm mất/trùng item |
-| **Local partitioning** | Nhiều worker StepExecution cho các vùng dữ liệu | Không chồng vùng; cân bằng partition; restart từng partition | Kiểm tra mỗi partition xong nhưng không kiểm tra coverage |
-| **Remote partitioning/chunking** | Công việc được chuyển qua middleware đến worker khác | Giao việc, ACK/response, redelivery, idempotency | Timeout bị coi là bằng chứng nghiệp vụ chưa commit |
+| **Parallel flows** | Multiple flow branches, each containing its own steps | Both branches active together; join/transition; failure of one branch | Only checking total duration or COMPLETED status |
+| **Multi-threaded step** | Multiple threads processing work within the same step | Reader/writer thread safety, complete item writes, order and commit | Shared state causing lost/duplicate items |
+| **Local partitioning** | Multiple worker StepExecutions for data partitions | No overlapping partitions; partition balance; per-partition restart | Checking each partition finishes without checking full coverage |
+| **Remote partitioning/chunking** | Work dispatched via middleware to remote workers | Dispatching, ACK/response, redelivery, idempotency | Treating a timeout as proof that business work did not commit |
 
-**Parallel flow không tự làm cho ItemReader trong một step trở nên thread-safe.** Mỗi step của các flow có thể chỉ chạy trên một thread nhưng các flow vẫn tranh tài nguyên chung như singleton service, bộ nhớ đệm, bảng DB, pool kết nối và API ngoài.
+**Parallel flow does not automatically make an ItemReader inside a step thread-safe.** Each step in the flows may run on a single thread, yet the flows can still contend over shared resources such as singleton services, caches, DB tables, connection pools, and external APIs.
 
-## 3. Ba mức kiểm thử cần kết hợp
+## 3. Three testing levels to combine
 
-### 3.1. Kiểm thử cấu hình
+### 3.1. Configuration testing
 
-Kiểm tra job thực sự có split, TaskExecutor có khả năng chạy ít nhất hai tác vụ đồng thời, các flow có tên riêng, và **publishStep** nằm **sau split**. Đừng chỉ nhìn số thread cấu hình: thread pool có thể bị giới hạn bởi task khác hoặc sử dụng executor đồng bộ.
+Verify that the job actually has a split, the `TaskExecutor` can run at least two tasks concurrently, the flows have distinct names, and **publishStep** is placed **after the split**. Do not just inspect the configured thread count: the thread pool may be constrained by other tasks or use a synchronous executor.
 
-### 3.2. Kiểm thử tích hợp có điều khiển đồng thời
+### 3.2. Concurrency-controlled integration testing
 
-Dùng **CountDownLatch**, **CyclicBarrier** hoặc cơ chế tương đương để tạo điểm đồng bộ tại hai nhánh. Test phải phát hiện được cấu hình vô tình chuyển sang chạy tuần tự, đồng thời tránh phụ thuộc vào thứ tự scheduling.
+Use **`CountDownLatch`**, **`CyclicBarrier`**, or an equivalent mechanism to create a synchronization point across the two branches. The test must catch configurations that accidentally fall back to sequential execution while avoiding reliance on scheduling order.
 
-### 3.3. Kiểm thử kết quả và tải
+### 3.3. Outcome and load testing
 
-Kiểm thử với database/transaction thật, sau đó chạy workload ở nhiều mức concurrency để tìm nút thắt CPU, I/O, DB lock, connection pool và memory. Một kiểm thử chức năng chứng minh **khả năng chạy song song**; nó **không tự chứng minh** throughput sản xuất hoặc tính an toàn khi tải cao.
+Test with a real database and transactions, then run workloads at multiple concurrency levels to identify CPU, I/O, DB lock, connection pool, and memory bottlenecks. A functional test proves **the ability to run in parallel**; it **does not automatically prove** production throughput or safety under heavy load.
 
-## 4. Vì sao Thread.sleep và kiểm tra thời gian thường không đủ?
+## 4. Why Thread.sleep and timing checks are usually insufficient?
 
-Một kiểm thử kiểu “hai step mỗi step sleep 2 giây; tổng thời gian dưới 3 giây thì đạt” dễ bị sai:
+A test like "two steps each sleep 2 seconds; pass if total duration is under 3 seconds" is error-prone:
 
-- CI chậm, startup Spring context và JobRepository làm tổng thời gian biến động.
-- Máy nhanh vẫn có thể chạy các công việc ngắn lần lượt mà tổng thời gian dưới ngưỡng.
-- Thread.sleep không chứng minh **cả hai nhánh cùng ở trong vùng xử lý** tại một thời điểm.
-- Nếu lỗi được framework retry hoặc DB bị lock, phép đo thời gian phản ánh nhiều yếu tố ngoài parallel flow.
+- Slow CI, Spring context startup, and `JobRepository` overhead make total duration fluctuate.
+- A fast machine can still run short tasks sequentially within the threshold.
+- `Thread.sleep` does not prove **both branches were inside the processing region** at the same time.
+- If errors are retried by the framework or the DB experiences locks, timing reflects many factors outside the parallel flow.
 
-**Cách kiểm tra mạnh hơn:** mỗi nhánh báo “đã vào đoạn xử lý” bằng cách giảm một latch. Cả hai cùng dừng ở một latch thứ hai. Test chờ thấy **cả hai nhánh đều đã vào** trong một thời hạn; nếu executor chỉ chạy một nhánh tại một thời điểm, nhánh đầu sẽ bị giữ lại, nhánh hai không thể báo vào, và test thất bại có chủ đích. Sau đó test mở cổng để hai nhánh kết thúc.
+**Stronger verification approach:** each branch signals "entered the processing section" by counting down one latch. Both pause at a second latch. The test waits to see that **both branches have entered** within a timeout; if the executor only runs one branch at a time, the first branch is held, the second cannot signal entry, and the test fails deliberately. Then the test opens the gate so both branches can finish.
 
 ~~~text
 Test thread                Flow A worker                Flow B worker
@@ -84,19 +84,19 @@ Test thread                Flow A worker                Flow B worker
     |--- assert join=false ----- |                            |
     |--- release.countDown() --->|                            |
     |                            +---- complete ---------------+
-    |------------------------------- join chạy sau cả hai ------|
+    |------------------------------- join runs after both ------|
     |--- get JobExecution, assert status/counters --------------|
 ~~~
 
-Chỉ dùng timeout để **ngăn test treo vô hạn**, không dùng timeout làm chỉ số tốc độ để khẳng định hiệu năng.
+Use timeouts strictly to **prevent tests from hanging indefinitely**, not as speed metrics to claim performance.
 
-## 5. Ví dụ cấu hình Spring Batch 5.x
+## 5. Spring Batch 5.x configuration example
 
-Giả định sử dụng **Java 17+, Spring Batch 5.x và Spring Boot 3.x**, đã có JobRepository, DataSource và PlatformTransactionManager hợp lệ. Các đoạn mã sau tập trung vào flow và kiểm thử, có thể đưa vào một project Spring Boot test; phần import được lược bớt.
+Assuming **Java 17+, Spring Batch 5.x, and Spring Boot 3.x**, with a valid `JobRepository`, `DataSource`, and `PlatformTransactionManager`. The following snippets focus on the flow and tests and can be placed in a Spring Boot test project; imports are omitted for brevity.
 
-### 5.1. Probe tạo hai điểm đồng bộ
+### 5.1. Probe creating two synchronization points
 
-Probe chỉ dùng cho **kiểm thử**. Hai worker đi qua cùng một latch để xác nhận đã cùng bắt đầu, rồi dừng tại một cổng chung cho tới khi test cho phép. Biến **joinExecuted** ghi nhận việc step phía sau split đã chạy.
+The probe is for **testing only**. Both workers pass through one latch to confirm they started together, then wait at a shared gate until the test releases them. The **joinExecuted** flag records whether the step after the split has run.
 
 ~~~java
 final class ParallelFlowProbe {
@@ -109,7 +109,7 @@ final class ParallelFlowProbe {
         workerThreads.add(Thread.currentThread().getName());
         bothEntered.countDown();
 
-        // Fail fast nếu một nhánh không bao giờ được schedule.
+        // Fail fast if a branch is never scheduled.
         if (!allowFinish.await(20, TimeUnit.SECONDS)) {
             throw new IllegalStateException(
                     "Parallel branch did not receive release signal");
@@ -118,9 +118,9 @@ final class ParallelFlowProbe {
 }
 ~~~
 
-Đây là fixture một lần chạy. Nếu có nhiều phương thức test dùng chung Spring context, hãy cấp **probe mới cho mỗi test** hoặc reset toàn bộ latch một cách an toàn trước khi chạy; tránh dùng lại CountDownLatch đã về 0.
+This is a single-run fixture. If multiple test methods share the same Spring context, provide a **fresh probe per test** or safely reset all latches before each run; avoid reusing a `CountDownLatch` that has already reached 0.
 
-### 5.2. Tạo hai nhánh và bước hợp nhất
+### 5.2. Creating two branches and the join step
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -216,17 +216,17 @@ class ParallelFlowConfig {
 }
 ~~~
 
-**Điểm cần hiểu trong cấu hình:**
+**Key points in the configuration:**
 
-- **inventoryFlow** và **invoiceFlow** là hai nhánh của split, có các step độc lập.
-- **parallelFlowExecutor** cho phép tối đa hai worker chạy song song trong ví dụ; nếu chỉ có một thread thực sự khả dụng, phép thử latch ở phần sau sẽ phát hiện.
-- **publishStep** chỉ được đi tới khi trạng thái tổng hợp của split cho phép transition thành công.
-- Tasklet trong ví dụ giữ transaction trong lúc chờ latch. Điều này chỉ phù hợp để kiểm tra điều phối trong môi trường test, **không phải cách thiết kế transaction của job thật**.
-- Tên Job, Flow và Step cần ổn định để metadata trong JobRepository có ý nghĩa khi restart.
+- **inventoryFlow** and **invoiceFlow** are the two branches of the split, with independent steps.
+- **parallelFlowExecutor** allows up to two workers to run in parallel in this example; if only one thread is actually available, the latch test below will detect it.
+- **publishStep** is only reached when the aggregated status of the split allows a successful transition.
+- The tasklet in the example holds a transaction while waiting on the latch. This is only appropriate for testing orchestration in a test environment, **not how transactions should be designed in a real job**.
+- Job, Flow, and Step names should be stable so that metadata in `JobRepository` remains meaningful on restart.
 
-## 6. Integration test: chứng minh hai flow chạy đồng thời
+## 6. Integration test: proving two flows run concurrently
 
-Sử dụng **JUnit 5**, **@SpringBatchTest** và **@SpringBootTest**. Ví dụ giả định ứng dụng test đã nạp ParallelFlowConfig ở trên thông qua component scan hoặc import configuration, đồng thời cung cấp Spring Batch infrastructure. Tắt tự chạy job lúc khởi động context để không có execution khác tiêu thụ latch.
+Use **JUnit 5**, **`@SpringBatchTest`**, and **`@SpringBootTest`**. The example assumes the test application loads `ParallelFlowConfig` above via component scan or configuration import and provides Spring Batch infrastructure. Disable auto-running jobs on context startup so no other execution consumes the latch.
 
 ~~~java
 @SpringBatchTest
@@ -261,18 +261,18 @@ class ParallelFlowIT {
                     () -> jobLauncherTestUtils.launchJob(parameters));
 
             try {
-                // Cả hai nhánh phải đi vào vùng xử lý cùng lúc.
+                // Both branches must enter the processing region at the same time.
                 assertTrue(probe.bothEntered.await(10, TimeUnit.SECONDS),
                         "Both branches must be active before either finishes");
 
-                // Khi cả hai vẫn đang bị chặn, join chưa được phép chạy.
+                // While both are still blocked, the join step must not run yet.
                 assertFalse(probe.joinExecuted.get(),
                         "publishStep started before split completed");
 
                 assertEquals(2, probe.workerThreads.size(),
                         "Expected two distinct worker threads");
             } finally {
-                // Luôn thả các worker kể cả khi assertion thất bại.
+                // Always release workers even if an assertion fails.
                 probe.allowFinish.countDown();
             }
 
@@ -299,70 +299,70 @@ class ParallelFlowIT {
 }
 ~~~
 
-Tùy project, cần import đầy đủ các lớp từ **org.springframework.batch**, **org.springframework.boot.test.context**, **org.springframework.batch.test**, **org.junit.jupiter.api** và **java.util.concurrent**. Nếu ứng dụng có nhiều cấu hình job hoặc Spring context không tự scan ParallelFlowConfig, hãy khai báo **@Import(ParallelFlowConfig.class)** hoặc chỉ định test configuration. Không đưa fixture này vào job production.
+Depending on the project, import the required classes from **`org.springframework.batch`**, **`org.springframework.boot.test.context`**, **`org.springframework.batch.test`**, **`org.junit.jupiter.api`**, and **`java.util.concurrent`**. If the application has multiple job configurations or the Spring context does not auto-scan `ParallelFlowConfig`, declare **`@Import(ParallelFlowConfig.class)`** or specify a test configuration. Do not put this fixture into production jobs.
 
-### Test thực sự chứng minh điều gì?
+### What does the test actually prove?
 
-1. **bothEntered.await(...)** trả true trong khi hai nhánh vẫn bị giữ tại cổng **allowFinish**: hai nhánh phải có khả năng thực thi **chồng thời gian**.
-2. **workerThreads.size() == 2**: điểm xử lý trong ví dụ diễn ra trên hai thread khác nhau.
-3. **joinExecuted == false** trước khi mở cổng: publishStep chưa chạy quá sớm.
-4. **JobExecution COMPLETED** và ba StepExecution **COMPLETED** sau khi mở cổng: flow đi hết đường thành công.
+1. **`bothEntered.await(...)`** returns true while both branches are still held at the **`allowFinish`** gate: both branches must be able to execute **overlapping in time**.
+2. **`workerThreads.size() == 2`**: the processing points in the example execute on two distinct threads.
+3. **`joinExecuted == false`** before opening the gate: `publishStep` did not run prematurely.
+4. **`JobExecution COMPLETED`** and all three `StepExecution`s **`COMPLETED`** after opening the gate: the flow completes the success path.
 
-Đây là bằng chứng về **thực thi đồng thời và thứ tự phụ thuộc**. Test chưa chứng minh hoạt động đọc/ghi dữ liệu thật, timeout/rollback của DB, hay throughput khi tăng lên hàng triệu item.
+This is evidence of **concurrent execution and dependency ordering**. The test does not yet prove real data reading/writing, DB timeouts/rollbacks, or throughput when scaling to millions of items.
 
-### Vì sao launchJob phải chạy ở một thread khác?
+### Why must launchJob run on another thread?
 
-Trong nhiều môi trường test, lời gọi **JobLauncherTestUtils.launchJob(...)** sẽ chờ JobExecution kết thúc. Nếu test gọi trực tiếp trên cùng thread rồi mới chờ latch, thread kiểm thử không thể điều khiển điểm mở cổng. Chạy job qua một **ExecutorService riêng** cho phép thread test đồng thời quan sát hai nhánh và thả chúng; executor của **split** vẫn là ThreadPoolTaskExecutor trong cấu hình job.
+In many test environments, calling **`JobLauncherTestUtils.launchJob(...)`** blocks until `JobExecution` finishes. If the test invokes it directly on the same thread before waiting on the latch, the test thread cannot control releasing the gate. Running the job via a separate **`ExecutorService`** lets the test thread observe both branches concurrently and release them; the executor for the **split** remains the `ThreadPoolTaskExecutor` in the job configuration.
 
-Nếu test thất bại vì không đủ thread, latch bên trong tasklet sẽ timeout và báo lỗi có ý nghĩa. Hãy bảo đảm timeout đủ rộng cho CI và luôn giải phóng latch trong **finally** để tránh giữ worker khi assertion hỏng.
+If the test fails due to insufficient threads, the latch inside the tasklet times out and reports a meaningful error. Make sure the timeout is wide enough for CI and always release the latch in **`finally`** to avoid keeping workers blocked when an assertion fails.
 
-## 7. Kiểm thử điều kiện join và xử lý lỗi
+## 7. Testing join conditions and error handling
 
-### 7.1. Nếu một nhánh thất bại
+### 7.1. If one branch fails
 
-Một kịch bản kiểm thử độc lập nên cấu hình **invoiceStep** chủ động ném ngoại lệ, còn **inventoryStep** hoàn tất bình thường. Với transition mặc định của ví dụ:
+An independent test scenario should configure **invoiceStep** to throw an exception intentionally while **inventoryStep** completes normally. With the default transition in the example:
 
-- Job cuối cùng ở trạng thái **FAILED**.
-- Step của nhánh lỗi có trạng thái **FAILED**.
-- Step đã thực thi thành công ở nhánh khác có thể ở **COMPLETED**; rollback của nhánh lỗi **không tự rollback** các transaction đã commit của nhánh kia.
-- **publishStep** không được chạy khi split thất bại và không có transition cho phép tiếp tục.
-- Không kết luận trạng thái toàn job bằng cách chỉ xem status của một nhánh.
+- The job ends in **`FAILED`** status.
+- The step in the failing branch has **`FAILED`** status.
+- The step that succeeded in the other branch may be **`COMPLETED`**; rolling back the failing branch **does not automatically roll back** committed transactions from the other branch.
+- **publishStep** does not run when the split fails and there is no transition allowing continuation.
+- Do not infer the status of the whole job by inspecting only one branch's status.
 
 ~~~java
-// Minh họa nhánh lỗi riêng cho một test case khác:
+// Illustration of a failing branch dedicated to a separate test case:
 .tasklet((contribution, context) -> {
     throw new IllegalStateException("Simulated invoice failure");
 }, transactionManager)
 ~~~
 
-Không cấy mã gây lỗi này vào cùng fixture latch đang dùng cho phép thử thành công. Nếu giữ cả hai latch mà một nhánh ném lỗi trước điểm đồng bộ, nhánh còn lại có thể phải đợi timeout, khiến test kiểm tra sai điều cần kiểm chứng.
+Do not inject this failure code into the same latch fixture used for the success test. If both latches are active and one branch throws before the synchronization point, the other branch may wait until timeout, causing the test to verify the wrong behavior.
 
-### 7.2. Nếu một nhánh bị STOPPED
+### 7.2. If a branch is STOPPED
 
-Khi yêu cầu dừng job, hãy kiểm tra khả năng **cooperative stop**: tasklet hoặc reader có trả quyền điều khiển, chunk transaction có đạt tới checkpoint, metadata StepExecution có cập nhật hợp lệ hay không. Việc gửi stop request không phải bằng chứng worker đã dừng ngay; không nên đặt một assert thời gian cực ngắn và coi đó là hợp đồng framework.
+When requesting a job stop, verify **cooperative stop** behavior: whether the tasklet or reader yields control, whether chunk transactions reach a checkpoint, and whether `StepExecution` metadata is updated properly. Sending a stop request is not proof that the worker has stopped immediately; do not write an ultra-short timing assertion and treat it as a framework contract.
 
-### 7.3. Nếu nhánh hoàn tất sớm hơn nhánh còn lại
+### 7.3. If one branch finishes earlier than the other
 
-Dùng hai latch riêng để giữ nhánh B ở một điểm, cho A hoàn tất, rồi kiểm tra **publishStep chưa chạy**. Sau khi giải phóng B, bước join mới có thể thực thi. Biến thể này bổ sung cho test ở phần 6 vì nó kiểm tra rõ điều kiện **đợi nhánh chậm nhất**, vốn là nguyên nhân thường gặp của tổng thời gian job.
+Use two separate latches to hold branch B at a checkpoint, let A finish, and then verify **`publishStep` has not run yet**. Only after releasing B can the join step execute. This variant complements the test in section 6 because it explicitly tests **waiting for the slowest branch**, which is a common driver of total job duration.
 
-## 8. Test tính đúng đắn của dữ liệu khi hai flow dùng tài nguyên chung
+## 8. Testing data correctness when two flows share resources
 
-Parallel flow cho phép các nhánh chạy cùng lúc nhưng **không tự bảo vệ** dữ liệu nghiệp vụ. Hai nhánh có thể cùng đọc/ghi một bảng, chia sẻ service singleton hoặc tranh connection pool.
+Parallel flows allow branches to run simultaneously but **do not automatically protect** business data. Two branches can read/write the same table, share a singleton service, or contend for the connection pool.
 
-Ví dụ: **inventoryStep** cập nhật số lượng tồn, **invoiceStep** ghi hóa đơn. Một invariant hợp lệ có thể là: sau khi job COMPLETED, tổng lượng xuất kho bằng tổng lượng bán trên các hóa đơn được chấp nhận. Test phải kiểm tra invariant này trên **cơ sở dữ liệu thực**, không chỉ kiểm tra hai step có trạng thái COMPLETED.
+Example: **inventoryStep** updates inventory counts, **invoiceStep** writes invoices. A valid invariant could be: after the job is `COMPLETED`, total stock deducted equals total quantity sold on accepted invoices. Tests must verify this invariant on a **real database**, not just verify that both steps have `COMPLETED` status.
 
-| Nguy cơ | Cách tạo tình huống test | Bằng chứng cần thu |
+| Risk | How to construct the test scenario | Evidence to collect |
 | --- | --- | --- |
-| Lost update | Hai nhánh cùng sửa một record, có barrier trước thao tác ghi | Số dư cuối đúng; locking/versioning bảo vệ cập nhật |
-| Double insert | Hai nhánh cùng chèn một business key | Unique constraint/idempotency hoạt động |
-| Dirty/non-repeatable read | Một nhánh đọc dữ liệu khi nhánh khác cập nhật | Kết quả đúng theo isolation level được lựa chọn |
-| Shared mutable singleton | Hai nhánh cùng dùng cache/list/counter mutable | Không mất update; dùng state bất biến hoặc đồng bộ đúng |
-| ThreadLocal/MDC thiếu | Hai nhánh log cùng correlation ID | Context được truyền rõ ràng hoặc được dựng theo StepExecution |
-| DB pool cạn | Pool nhỏ hơn số connection thực cần | Không deadlock/starvation; wait time trong ngưỡng |
+| Lost update | Two branches modify the same record, with a barrier before the write | Final balance is accurate; locking/versioning protects updates |
+| Double insert | Two branches insert the same business key | Unique constraint/idempotency works |
+| Dirty/non-repeatable read | One branch reads data while the other updates it | Results match the chosen isolation level |
+| Shared mutable singleton | Two branches share a mutable cache/list/counter | No lost updates; immutable state or proper synchronization |
+| Missing ThreadLocal/MDC | Both branches log with the same correlation ID | Context is explicitly propagated or derived per `StepExecution` |
+| DB pool exhaustion | Pool smaller than connections actually required | No deadlock/starvation; wait times within bounds |
 
-Nếu hệ thống sản xuất dùng PostgreSQL, MySQL hoặc Oracle, nên chạy các test đụng tới **transaction, isolation và lock** trên đúng loại database đó (ví dụ Testcontainers). Một database in-memory như H2 có thể dùng để kiểm tra cấu hình flow, nhưng không thay thế bằng chứng về tính chất khóa/giao dịch của DB sản xuất.
+If the production system uses PostgreSQL, MySQL, or Oracle, run tests involving **transactions, isolation, and locks** against that exact database type (for example, Testcontainers). An in-memory database like H2 can verify flow wiring, but it does not replace evidence of production DB locking and transactional behavior.
 
-### Ví dụ kiểm tra idempotency
+### Idempotency verification example
 
 ~~~sql
 CREATE TABLE batch_result (
@@ -373,116 +373,116 @@ CREATE TABLE batch_result (
 );
 ~~~
 
-Hai nhánh hoặc một lần restart có thể cùng cố ghi một business key. Unique constraint bảo vệ khỏi **hai dòng trùng khóa**, nhưng chưa chứng minh giá trị đúng; cần thêm assertion về **result_value**, sự kiện ngoài DB và số lần áp dụng nghiệp vụ. Với thao tác cộng dồn, viết lại cùng một record không mặc nhiên là idempotent: cùng một phép cộng chạy lại có thể làm tổng tiền tăng hai lần.
+Two branches or a restart may attempt to write the same business key. A unique constraint prevents **two rows with the same key**, but it does not prove the value is correct; add assertions on **`result_value`**, external non-DB events, and how many times the business operation was applied. For additive operations, overwriting the same record is not inherently idempotent: re-running the same addition can double the total amount.
 
-## 9. Test retry, restart và bước đã hoàn tất
+## 9. Testing retry, restart, and already-completed steps
 
-Spring Batch dùng **JobRepository** để ghi metadata JobInstance, JobExecution, StepExecution và ExecutionContext. Với một **JobInstance** chưa hoàn tất, lần restart thông thường tạo JobExecution mới và tiếp tục các step phù hợp với trạng thái đã lưu. Mục tiêu kiểm thử là phát hiện bước bị chạy lại ngoài ý muốn, bỏ sót dữ liệu, hoặc trạng thái metadata sai.
+Spring Batch uses **`JobRepository`** to persist `JobInstance`, `JobExecution`, `StepExecution`, and `ExecutionContext` metadata. For an incomplete **`JobInstance`**, a normal restart creates a new `JobExecution` and resumes steps according to the persisted state. The testing goal is to detect unintended re-runs, missed data, or corrupted metadata states.
 
-Một kịch bản có tính xác định:
+A deterministic scenario:
 
-1. Chạy job lần đầu. Nhánh A hoàn tất và commit kết quả, nhánh B thất bại có chủ ý sau một checkpoint, bước publish không chạy.
-2. Đối chiếu JobExecution đầu **FAILED**, StepExecution của nhánh A **COMPLETED**, B **FAILED** và dữ liệu A đã có.
-3. Gỡ lỗi nhánh B, khởi chạy lại **cùng JobInstance** với **cùng identifying JobParameters** bằng cơ chế restart phù hợp.
-4. Kiểm tra B hoàn tất; A không chạy lại nếu step mặc định có thể được bỏ qua và không bật **allowStartIfComplete**; publish chỉ chạy sau khi split thành công.
-5. Đối soát kết quả, bảo đảm phần dữ liệu đã commit ở lần đầu không bị nhân đôi.
+1. Run the job the first time. Branch A completes and commits results, while branch B fails intentionally after a checkpoint; the publish step does not run.
+2. Verify the first `JobExecution` is **`FAILED`**, branch A's `StepExecution` is **`COMPLETED`**, branch B's is **`FAILED`**, and A's data is present.
+3. Fix the fault in branch B and relaunch the **same JobInstance** with the **same identifying JobParameters** using the appropriate restart mechanism.
+4. Verify B completes; A does not re-run if the step can be skipped by default and **`allowStartIfComplete`** is not enabled; publish runs only after the split succeeds.
+5. Reconcile results, ensuring data committed in the first run is not duplicated.
 
-**Phân biệt hai thao tác:**
+**Distinguish two operations:**
 
-- **Restart cùng JobInstance:** dùng lại identifying parameters thích hợp, thực thi phần công việc chưa hoàn tất theo trạng thái.
-- **Chạy job mới với tham số định danh mới:** tạo JobInstance khác; các step có thể chạy lại từ đầu, nên không được dùng điều này để mô phỏng restart.
+- **Restarting the same JobInstance:** reuses the appropriate identifying parameters and executes incomplete work based on persisted state.
+- **Starting a new job with new identifying parameters:** creates a different `JobInstance`; steps may run from scratch, so never use this to simulate a restart.
 
-Nếu cấu hình bước có **startLimit**, **allowStartIfComplete**, transition tùy chỉnh hoặc trạng thái **STOPPED/UNKNOWN**, kỳ vọng phải điều chỉnh. Cần ghi rõ trạng thái trước và sau trong test.
+If step configuration uses **`startLimit`**, **`allowStartIfComplete`**, custom transitions, or **`STOPPED`/`UNKNOWN`** states, adjust expectations accordingly. Explicitly document before-and-after states in the test.
 
-**Lưu ý:** concurrency test dùng CountDownLatch ở phần 6 chủ yếu kiểm tra điều phối. Test restart nên dùng các step thật có checkpoint, writer idempotent và failure injection **sau commit/chunk boundary**, không giữ transaction mở tại latch rồi suy diễn rằng đó là restart sản xuất.
+**Note:** concurrency tests using `CountDownLatch` in section 6 primarily verify orchestration. Restart tests should use real steps with checkpoints, idempotent writers, and failure injection **at commit/chunk boundaries**, rather than holding transactions open at a latch and extrapolating that as production restart behavior.
 
-## 10. Thiết kế failure injection không tạo test giả
+## 10. Designing fault injection without creating fake tests
 
-Để tái hiện những lỗi concurrency khó gặp, có thể đặt điểm can thiệp rõ ràng ở service/DAO/test hook. Test kiểm soát điểm lỗi và kết quả mong đợi, thay vì chờ race condition tình cờ xảy ra.
+To reproduce hard-to-hit concurrency bugs, place explicit hook points in services/DAOs/test hooks. Tests control the failure point and expected outcome instead of waiting for a race condition to occur by chance.
 
-| Kịch bản | Điểm chèn lỗi có ích | Kỳ vọng cần test |
+| Scenario | Useful fault injection point | Expected behavior to test |
 | --- | --- | --- |
-| Nhánh B exception | Trước khi B kết thúc, sau khi A đã tạo side effect hợp lệ | Job FAILED, publish không chạy, A không bị coi là rollback |
-| Nhánh B chậm | Giữ B tại latch, thả A trước | Publish vẫn chờ B |
-| Hai nhánh update cùng hàng DB | Barrier trước update hoặc thay đổi isolation | Không mất cập nhật ngoài hợp đồng nghiệp vụ |
-| Pool không đủ connection | Hạ giới hạn pool trong môi trường test | Lỗi rõ hoặc chờ trong timeout được định nghĩa, không treo vô hạn |
-| Worker bị interrupt | Ngắt tại một operation có hỗ trợ interrupt | Step/Job phản ánh trạng thái và cleanup phù hợp |
-| Restart sau commit một phần | Chèn lỗi ở chunk thứ N của nhánh B | Resume đúng checkpoint; không trùng kết quả |
+| Branch B exception | Before B finishes, after A has produced valid side effects | Job `FAILED`, publish does not run, A is not treated as rolled back |
+| Slow branch B | Hold B at a latch, release A first | Publish still waits for B |
+| Both branches update same DB row | Barrier before update or adjusted isolation | No lost updates outside business contract |
+| DB pool lacks connections | Lower pool limit in test environment | Clear failure or bounded timeout wait, no infinite hang |
+| Worker interrupted | Interrupt at an interruptible operation | Step/Job reflects status and performs proper cleanup |
+| Restart after partial commit | Inject failure on chunk N of branch B | Resumes at right checkpoint; no duplicate results |
 
-Đừng đặt toàn bộ thao tác chờ dài bên trong transaction thực rồi dùng kết quả đó để mô tả hành vi sản xuất. Việc giữ lock có thể tự tạo deadlock mà hệ thống bình thường không có. Dùng latch ở ranh giới thích hợp, mock một dependency được kiểm soát hoặc tài nguyên test có thời hạn.
+Do not hold long waits inside real transactions and then use those results to describe production behavior. Holding locks can induce deadlocks that would not occur normally. Use latches at appropriate boundaries, mock controlled dependencies, or use bounded test resources.
 
-## 11. Kiểm tra StepExecution và số liệu quan sát
+## 11. Inspecting StepExecution and observability metrics
 
-**JobExecution/StepExecution** là bằng chứng tốt về trạng thái batch, nhưng không đo trực tiếp khả năng chạy đồng thời. Nên kết hợp metadata với ghi nhận thời điểm và thread của từng nhánh.
+**JobExecution/StepExecution** provide strong evidence of batch status, but do not directly measure concurrent execution. Combine metadata with timestamps and thread recordings for each branch.
 
-| Thuộc tính / metric | Dùng để xác minh |
+| Attribute / metric | Used to verify |
 | --- | --- |
-| JobExecution status, exitStatus | Trạng thái tổng hợp của job và hướng transition |
-| StepExecution status, exitStatus | Nhánh nào hoàn tất, lỗi hoặc bị dừng |
-| StepExecution startTime, endTime | Khoảng thực thi từng step (thô; độ chính xác phụ thuộc clock) |
-| readCount, writeCount, filterCount, skipCount | Dữ liệu đã đi qua mỗi step |
-| commitCount, rollbackCount | Hành vi commit/rollback và chi phí retry |
-| Thread name, tracing span, correlation ID | Hai nhánh được schedule ra sao, lỗi liên quan request nào |
-| Connection pool active/idle/wait | Tắc nghẽn DB khi tăng concurrency |
-| CPU, GC, DB query latency, lock wait | Nút thắt hiệu năng thực sự |
+| JobExecution status, exitStatus | Overall job status and transition direction |
+| StepExecution status, exitStatus | Which branch completed, failed, or was stopped |
+| StepExecution startTime, endTime | Execution window per step (coarse; accuracy depends on clock) |
+| readCount, writeCount, filterCount, skipCount | Data that passed through each step |
+| commitCount, rollbackCount | Commit/rollback behavior and retry cost |
+| Thread name, tracing span, correlation ID | How branches were scheduled, which request errors belong to |
+| Connection pool active/idle/wait | DB contention as concurrency increases |
+| CPU, GC, DB query latency, lock wait | True performance bottlenecks |
 
-**Điều kiện kiểm tra overlap bằng timestamp** chỉ nên là bổ trợ:
+**Timestamp-based overlap check** should only be supplemental:
 
 ~~~text
-overlap nếu:
+overlap if:
   max(startA, startB) < min(endA, endB)
 ~~~
 
-Trong thực tế, timestamp lưu trong metadata có độ phân giải, độ trễ ghi nhận và thời gian khởi tạo khác nhau. Một test dùng latch có thể xác nhận overlap đáng tin hơn. Nếu lấy dữ liệu trên nhiều máy, cần đồng bộ clock hoặc tracing theo khoảng thời gian đơn điệu tại từng node.
+In practice, metadata timestamps vary in resolution, persistence delay, and initialization overhead. A latch-based test confirms overlap much more reliably. If collecting data across multiple machines, synchronize clocks or trace via monotonic durations on each node.
 
-## 12. Kiểm thử tải để chọn mức song song phù hợp
+## 12. Load testing to choose the right parallelism level
 
-Sau khi test cấu hình và tính đúng đắn PASS, đo hiệu năng bằng workload tương đương thực tế. Một bảng thí nghiệm có thể bắt đầu như sau:
+After configuration and correctness tests PASS, measure performance using a realistic workload. An experiment table might start like this:
 
-| Thử nghiệm | Cấu hình | Quan sát |
+| Experiment | Configuration | Observations |
 | --- | --- | --- |
-| Baseline | Hai công việc chạy tuần tự | Tổng thời gian, CPU/DB baseline |
-| Split với 2 thread | Flow A/B song song | Thời gian job và nhánh chậm nhất |
-| Split với DB pool nhỏ | Hai flow nhưng DB pool bị giới hạn | Connection wait, số lần timeout |
-| Split dưới tải hệ thống | Có các tác vụ đồng thời khác | Ảnh hưởng throughput và p95 latency |
-| Failure/restart | Một flow lỗi trong lúc flow kia đã commit | Thời gian khôi phục và dữ liệu cuối |
+| Baseline | Two jobs running sequentially | Total time, CPU/DB baseline |
+| Split with 2 threads | Flow A/B in parallel | Job duration and slowest branch |
+| Split with small DB pool | Two flows but constrained DB pool | Connection wait, timeout count |
+| Split under system load | With other concurrent workloads | Impact on throughput and p95 latency |
+| Failure/restart | One flow fails while the other has committed | Recovery time and final data |
 
-Khi hai flow độc lập chạy song song, thời gian job lý tưởng xấp xỉ **thời gian nhánh chậm nhất + overhead**. Không thể khẳng định tốc độ tăng gấp hai: nếu cùng tranh DB lock, connection pool hoặc băng thông I/O thì parallel flow có thể **chậm hơn** chạy tuần tự.
+When two independent flows run in parallel, ideal job duration is roughly **the slowest branch's duration + overhead**. You cannot assume a 2x speedup: if they contend for DB locks, connection pools, or I/O bandwidth, a parallel flow can be **slower** than sequential execution.
 
-Ví dụ flow A mất 9 phút, flow B mất 6 phút; tổng tuần tự lý tưởng là 15 phút, trong khi split không tranh tài nguyên có thể tiến gần 9 phút cộng overhead. Đây là **ước lượng minh họa**, không phải một phép đo từ môi trường hiện tại. Cần thử với dữ liệu, DB và hạ tầng thật trước khi quyết định mở rộng.
+For example, if flow A takes 9 minutes and flow B takes 6 minutes, ideal sequential total is 15 minutes, whereas a split without resource contention can approach 9 minutes plus overhead. This is an **illustrative estimate**, not a measurement from the current environment. Test with real data, DB, and infrastructure before deciding to scale.
 
-## 13. Những lỗi kiểm thử thường gặp
+## 13. Common testing pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Test xanh nhưng job thật vẫn tuần tự | Chỉ assert COMPLETED; TaskExecutor chạy đồng bộ hoặc pool một thread | Thêm kiểm tra overlap bằng latch, kiểm tra executor của split |
-| Test treo vô hạn | Một nhánh không đến barrier; không có timeout/finally | Dùng await có giới hạn và always-release trong finally |
-| Test pass riêng lẻ nhưng fail khi chạy cả suite | Shared probe/latch/JobParameters hoặc DB state còn từ test trước | Fixture mới, dữ liệu cô lập, identifying parameters duy nhất |
-| Test flaky theo tốc độ máy CI | Dựa vào Thread.sleep hoặc ngưỡng duration quá chặt | Đồng bộ bằng latch và tách performance test |
-| Job COMPLETED nhưng kết quả sai | Shared mutable state, transaction isolation, logic business race | Assert invariant dữ liệu trên DB sản xuất tương đương |
-| Join chạy khi một nhánh lỗi | Transition cấu hình cho phép tiếp tục hoặc step nằm ngoài split không đúng | Kiểm tra graph của job và trạng thái/transition thực |
-| Restart tạo bản ghi trùng | JobInstance mới hoặc writer không idempotent | Dùng đúng JobParameters, unique constraint, kiểm tra side effect |
-| Thêm thread khiến job chậm | DB pool/lock/CPU/GC là bottleneck | Giảm concurrency, tối ưu SQL, đo từng thành phần |
+| Test is green but real job still runs sequentially | Only asserting COMPLETED; TaskExecutor runs synchronously or single-threaded pool | Add latch-based overlap test, inspect split executor |
+| Test hangs indefinitely | One branch never reaches barrier; missing timeout/finally | Use bounded `await` and always-release in `finally` |
+| Test passes alone but fails in full suite | Shared probe/latch/JobParameters or leftover DB state from prior test | Fresh fixtures, isolated data, unique identifying parameters |
+| Test is flaky depending on CI speed | Relying on `Thread.sleep` or tight duration thresholds | Synchronize with latches and separate performance tests |
+| Job COMPLETED but results are wrong | Shared mutable state, transaction isolation, business logic race | Assert data invariants on a production-equivalent DB |
+| Join runs when one branch fails | Transition config allows continuation or step placed outside split incorrectly | Inspect job graph and actual statuses/transitions |
+| Restart creates duplicate records | New JobInstance or non-idempotent writer | Use proper JobParameters, unique constraints, verify side effects |
+| Adding threads makes job slower | DB pool/lock/CPU/GC bottleneck | Reduce concurrency, optimize SQL, profile each component |
 
-## 14. Bài thực hành tự kiểm chứng
+## 14. Self-verification exercise
 
-Hãy tạo một job gồm **inventoryFlow** và **invoiceFlow** chạy qua split, sau đó chạy **publishStep**. Trước khi coi cấu hình đạt yêu cầu, thực hiện lần lượt:
+Create a job with **inventoryFlow** and **invoiceFlow** running through a split, followed by **publishStep**. Before considering the configuration sound, execute these steps in order:
 
-1. **Positive test:** dùng probe ở phần 5 và integration test ở phần 6. Cả hai nhánh phải vào đồng thời, join chưa chạy khi chúng đang chờ và cả ba step đều COMPLETED sau khi thả latch.
-2. **Negative test cho executor:** đổi executor của split sang chỉ một worker trong môi trường test riêng. Test overlap phải **thất bại có thời hạn**, chứng minh test có khả năng phát hiện chạy tuần tự. Khôi phục cấu hình đúng sau phép thử.
-3. **Slow-branch test:** cho A kết thúc trước, giữ B tại latch. Xác minh publishStep vẫn chưa chạy, rồi cho B hoàn tất.
-4. **Failing-branch test:** cho B ném ngoại lệ. Xác minh Job FAILED, A có thể đã commit, publish không chạy và metadata ghi đúng lý do thất bại.
-5. **Restart test:** sửa nguyên nhân lỗi và restart cùng JobInstance. Xác minh phần đã hoàn tất không bị chạy lại ngoài ý muốn và dữ liệu không bị nhân đôi.
-6. **Database test:** cho hai nhánh truy cập cùng một tài nguyên nghiệp vụ có kiểm soát. Kiểm tra invariant dữ liệu, unique constraint và transaction trên database tương đương production.
-7. **Performance test:** chạy dữ liệu đủ lớn, so sánh tuần tự và song song với cùng dataset, đo CPU, DB pool, lock, độ trễ và thời gian toàn job.
+1. **Positive test:** use the probe from section 5 and the integration test from section 6. Both branches must enter simultaneously, join must not run while they wait, and all three steps must be `COMPLETED` after releasing the latch.
+2. **Negative test for the executor:** change the split executor to a single worker in a dedicated test environment. The overlap test must **fail within the timeout**, proving it can detect sequential execution. Restore the proper configuration afterward.
+3. **Slow-branch test:** let A finish first while holding B at a latch. Verify `publishStep` has still not run, then let B finish.
+4. **Failing-branch test:** have B throw an exception. Verify the Job is `FAILED`, A may have committed, publish did not run, and metadata records the correct failure reason.
+5. **Restart test:** fix the fault and restart the same `JobInstance`. Verify completed parts do not re-run unexpectedly and data is not duplicated.
+6. **Database test:** have both branches access a shared business resource under controlled conditions. Verify data invariants, unique constraints, and transactions on a production-equivalent database.
+7. **Performance test:** run a sufficiently large dataset, comparing sequential vs. parallel on the same dataset, measuring CPU, DB pool, locks, latency, and total job duration.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- **Concurrency:** có bằng chứng hai flow cùng hoạt động, độc lập với thời gian sleep.
-- **Ordering:** bước phụ thuộc chạy đúng sau khi mọi nhánh yêu cầu đã hoàn tất.
-- **Failure:** trạng thái job/step đúng và không làm sai dữ liệu đã commit ở nhánh khác.
-- **Restart:** JobRepository và checkpoint đưa job về kết quả hợp lệ, không bị xử lý trùng ngoài ý muốn.
-- **Thread safety:** mọi tài nguyên dùng chung đáp ứng bất biến nghiệp vụ khi thực thi song song.
-- **Operations:** có metric chỉ ra mức parallelism phù hợp với CPU, I/O, DB và tài nguyên thực.
+- **Concurrency:** proof that both flows are active together, independent of sleep timings.
+- **Ordering:** dependent steps run strictly after all required branches have finished.
+- **Failure:** accurate job/step statuses without corrupting committed data in other branches.
+- **Restart:** `JobRepository` and checkpoints bring the job to a valid outcome without unintended duplicate processing.
+- **Thread safety:** all shared resources satisfy business invariants under parallel execution.
+- **Operations:** metrics indicating a parallelism level suited to actual CPU, I/O, DB, and resources.
 
-**Ghi nhớ:** Kiểm thử parallel flow của Spring Batch cần chứng minh **overlap thực sự, thứ tự hợp nhất, tính đúng đắn và khả năng khôi phục**. CountDownLatch giúp xác nhận khả năng chạy đồng thời một cách ổn định; JobRepository cho biết trạng thái batch; kiểm thử database và load test mới xác định liệu song song có an toàn và hiệu quả đối với workload dữ liệu lớn hay không.
+**Remember:** Testing Spring Batch parallel flows must prove **true overlap, join ordering, correctness, and recoverability**. `CountDownLatch` reliably confirms concurrent execution capability; `JobRepository` reveals batch state; database testing and load testing determine whether parallelism is actually safe and effective for large data workloads.

@@ -1,39 +1,39 @@
-# Tài liệu cũ, trường mới và khả năng đọc dữ liệu không đồng nhất trong Spring Data Couchbase
+# Legacy Documents, New Fields, and Reading Heterogeneous Data in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao trong **cùng một collection Couchbase** có thể đồng thời tồn tại nhiều phiên bản JSON khác nhau.
-2. Phân biệt khả năng **đọc dữ liệu cũ bằng mã mới** với khả năng **đọc dữ liệu mới bằng mã cũ** khi triển khai nhiều phiên bản ứng dụng.
-3. Nhận diện các kiểu thay đổi schema: thêm field, đổi tên, đổi kiểu, thay cấu trúc lồng nhau, đổi type alias, đổi document key và tách collection.
-4. Thiết kế **reader tương thích**, quy tắc mặc định có căn cứ, DTO chuẩn hóa, constructor an toàn và custom converter khi cần.
-5. Thực hiện quy trình **expand → migrate → contract** có kiểm soát, không làm mất dữ liệu trong giai đoạn ứng dụng cũ và mới chạy song song.
-6. Viết SQL++ phát hiện document cũ, dữ liệu sai kiểu, field `MISSING`/`NULL` và thống kê tiến độ migration.
-7. Xử lý các hệ quả với **CAS, TTL, index, repository, CouchbaseTemplate, transaction và reactive API**.
-8. Lập ma trận kiểm thử và tiêu chí cutover để thay đổi mô hình document mà không phá vỡ việc đọc dữ liệu hiện hữu.
+1. Explain why **multiple JSON schema versions can coexist inside the same Couchbase collection**.
+2. Distinguish **new code reading old data** from **old code reading new data** during multi-version deployments.
+3. Identify schema change categories: adding fields, renaming, changing types, altering nested structures, changing type aliases, changing document keys, and splitting collections.
+4. Design **compatible readers**, justified default rules, normalized DTOs, safe constructors, and custom converters when needed.
+5. Execute a controlled **expand → migrate → contract** process without losing data while old and new app versions run concurrently.
+6. Write SQL++ queries to detect legacy documents, wrong-type data, and `MISSING`/`NULL` fields, and track migration progress.
+7. Handle implications for **CAS, TTL, indexes, repositories, CouchbaseTemplate, transactions, and reactive APIs**.
+8. Build a test matrix and cutover criteria to evolve document models without breaking reads of existing data.
 
-Bài thuộc chương **Mô hình tài liệu** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase qua Spring Data document mapping, repository, `CouchbaseTemplate` và SQL++. Việc Couchbase cho phép JSON linh hoạt mang lại khả năng thay đổi schema từng bước, nhưng **không có nghĩa Spring Data tự chuyển mọi document cũ thành entity mới đúng nghiệp vụ**.
+This lesson belongs to the **Document Modeling** chapter of the **SPRING_DATA_COUCHBASE** module: building the Couchbase access layer via Spring Data document mapping, repositories, `CouchbaseTemplate`, and SQL++. Couchbase's flexible JSON allows incremental schema changes, yet **it does not mean Spring Data automatically transforms every legacy document into a business-valid new entity**.
 
-## 1. Vấn đề cốt lõi: code mới không đồng nghĩa dữ liệu đã mới
+## 1. The Core Problem: New Code Does Not Mean New Data
 
-Giả sử ứng dụng bán hàng lưu Product dưới key `product::coffee250` trong collection `shop.catalog.products`.
+Suppose an e-commerce app stores `Product` under key `product::coffee250` in collection `shop.catalog.products`.
 
-**Phiên bản V1**, trước khi có quy ước đặt tên mới:
+**Version V1**, before the new naming convention:
 
 ~~~json
 {
-  "name": "Cà phê hạt 250 g",
+  "name": "Coffee Beans 250 g",
   "price_vnd": 150000,
   "active": true
 }
 ~~~
 
-**Phiên bản V2**, sau khi bổ sung currency, schema version và đổi tên field:
+**Version V2**, after adding currency, schema version, and renaming a field:
 
 ~~~json
 {
-  "display_name": "Cà phê hạt 250 g",
+  "display_name": "Coffee Beans 250 g",
   "price_vnd": 150000,
   "currency": "VND",
   "active": true,
@@ -41,87 +41,87 @@ Giả sử ứng dụng bán hàng lưu Product dưới key `product::coffee250`
 }
 ~~~
 
-Trong thời gian triển khai, collection có thể chứa đồng thời:
+During rollout, the collection can simultaneously hold:
 
-| Nhóm document | Field tên sản phẩm | `currency` | `schema_version` |
+| Document Group | Product Name Field | `currency` | `schema_version` |
 | --- | --- | --- | --- |
-| V1 gốc | `name` | MISSING | MISSING |
-| V1 có version | `name` | MISSING | `1` |
-| Đang chuyển đổi | Cả `name` và `display_name` | Có thể đã có | `1` hoặc `2`, tùy quy trình |
-| V2 chuẩn | `display_name` | `"VND"` | `2` |
-| Dữ liệu lỗi | Thiếu tên hoặc sai kiểu | `null`, số, v.v. | Giá trị không hợp lệ |
+| Original V1 | `name` | MISSING | MISSING |
+| Versioned V1 | `name` | MISSING | `1` |
+| In transition | Both `name` and `display_name` | Possibly present | `1` or `2`, depending on workflow |
+| Standard V2 | `display_name` | `"VND"` | `2` |
+| Corrupted data | Missing name or wrong type | `null`, number, etc. | Invalid value |
 
-Bảng này cho thấy schema không thể suy ra **chỉ từ ngày triển khai**. Dữ liệu từ import, SDK khác, retry, job cũ hoặc bản sao lưu có thể tạo thêm biến thể.
+This table shows that schema cannot be inferred **from deployment dates alone**. Data from imports, other SDKs, retries, legacy jobs, or backups can introduce additional variants.
 
-Một số ứng dụng tiếp tục đọc bình thường trong nhiều tháng vì các field cũ chưa bị truy cập. Khi deploy class mới có constructor yêu cầu `displayName != null`, lỗi mới xuất hiện: **đây là vấn đề tương thích dữ liệu, không phải chỉ là lỗi constructor**.
+Some applications keep running normally for months because legacy fields go untouched. Once a new class deploys with a constructor requiring `displayName != null`, failures surface: **this is a data compatibility problem, not merely a constructor bug**.
 
 ~~~mermaid
 flowchart TD
-    A["Collection Product"] --> V1["V1: name, price_vnd"]
-    A --> P["Chuyển tiếp: name + display_name"]
+    A["Product Collection"] --> V1["V1: name, price_vnd"]
+    A --> P["Transition: name + display_name"]
     A --> V2["V2: display_name, currency, schema_version"]
-    V1 --> R["Reader tương thích"]
+    V1 --> R["Compatible Reader"]
     P --> R
     V2 --> R
-    R --> M["ProductView chuẩn hóa cho miền nghiệp vụ"]
+    R --> M["Normalized ProductView for domain logic"]
 ~~~
 
-### 1.1. Schema của JSON và schema của Java là hai hợp đồng khác nhau
+### 1.1. JSON Schema and Java Schema Are Two Separate Contracts
 
-Couchbase không ép mọi document cùng collection có một tập field cố định. Trong Java, entity và constructor lại có kiểu cụ thể:
+Couchbase does not force every document in a collection to share a fixed field set. In Java, entities and constructors enforce specific types:
 
 ~~~java
 @Field("display_name")
 private String displayName;
 ~~~
 
-Annotation trên chỉ nói: **nếu ánh xạ property này, tên JSON được dùng là `display_name`**. Nó **không tự đọc cả `name` và `display_name`**, cũng không tự chuyển hàng triệu document cũ sang schema mới.
+This annotation only says: **when mapping this property, the JSON name used is `display_name`**. It **does not automatically read both `name` and `display_name`**, nor does it migrate millions of legacy documents to the new schema.
 
-Tương tự, thêm:
+Similarly, adding:
 
 ~~~java
 @Field("currency")
 private String currency;
 ~~~
 
-không tự ghi `"VND"` vào tài liệu cũ. Một property Java có `null` còn có thể tương ứng với **JSON field MISSING hoặc JSON literal `null`**, nên cần chính sách rõ ràng trước khi chọn default.
+does not write `"VND"` into old documents. A `null` Java property can also correspond to either a **MISSING JSON field or a JSON `null` literal**, requiring an explicit policy before choosing defaults.
 
-## 2. Hai chiều tương thích phải được kiểm tra riêng
+## 2. Two Compatibility Directions Must Be Tested Separately
 
-Không nên nói chung chung “thay đổi này backward compatible” khi không chỉ rõ ai đang đọc dữ liệu nào.
+Never claim broadly that "this change is backward compatible" without specifying who reads which data.
 
-| Tình huống | Câu hỏi kiểm thử | Ý nghĩa |
+| Scenario | Test Question | Meaning |
 | --- | --- | --- |
-| **Reader mới → document cũ** | V2 code có đọc được Product V1 không? | Tương thích đọc dữ liệu lịch sử |
-| **Reader cũ → document mới** | V1 code có đọc được Product V2 không? | Tương thích khi rolling deploy/rollback |
-| **Writer mới → reader cũ** | Field mới có làm V1 code lỗi hoặc đọc sai không? | An toàn trong thời gian hai phiên bản chạy |
-| **Writer cũ → reader mới** | V1 writer vẫn ghi `name`, V2 reader có xử lý không? | An toàn trước khi loại writer cũ |
-| **Reader mới → dữ liệu lỗi** | `currency:null` hoặc `price_vnd:"150000"` thì sao? | Phát hiện lỗi thay vì ép kiểu tùy tiện |
+| **New reader → old document** | Can V2 code read Product V1? | Historical data read compatibility |
+| **Old reader → new document** | Can V1 code read Product V2? | Compatibility during rolling deploy/rollback |
+| **New writer → old reader** | Does the new field break or misread in V1 code? | Safety while two versions run side by side |
+| **Old writer → new reader** | V1 writer still writes `name`; does V2 reader handle it? | Safety before retiring old writers |
+| **New reader → corrupted data** | What happens on `currency: null` or `price_vnd: "150000"`? | Fail fast instead of arbitrary casting |
 
-**Một thay đổi thêm field thường ít rủi ro hơn việc xóa/đổi tên field** nếu reader cũ chấp nhận field lạ. Nhưng điều đó còn phụ thuộc constructor, converter, tính năng polymorphism và việc reader cũ có ghi lại toàn bộ document hay không.
+**Additive changes are generally lower risk than deleting/renaming fields** if old readers tolerate unknown fields. Even then, behavior depends on constructors, converters, polymorphism, and whether old readers rewrite entire documents.
 
-Cảnh báo quan trọng: **reader cũ đọc được field mới không có nghĩa writer cũ bảo toàn field mới**. Một ứng dụng cũ có thể đọc JSON chứa `currency` vào class không khai báo property này rồi gọi `save` toàn bộ entity; khi đó field lạ có nguy cơ bị loại khỏi document. Đây là một lý do phải kiểm thử *read–modify–write*, không chỉ kiểm thử đọc.
+Important warning: **an old reader reading a new document does not mean an old writer preserves new fields**. An older app can load JSON containing `currency` into a class that lacks that property and call `save` on the full entity, dropping the unfamiliar field from the document. That is why you must test *read–modify–write*, not reads alone.
 
-## 3. Phân loại các thay đổi schema theo rủi ro
+## 3. Classifying Schema Changes by Risk
 
-| Thay đổi | Ví dụ | Rủi ro chủ yếu | Cách triển khai khuyến nghị |
+| Change | Example | Primary Risk | Recommended Rollout |
 | --- | --- | --- | --- |
-| Thêm field optional | `tags: []` | Reader cũ bỏ qua hoặc writer cũ xóa field | Đọc tương thích, kiểm thử round-trip |
-| Thêm field bắt buộc | `currency` | V1 thiếu, constructor V2 từ chối | Có default hợp lệ hoặc migration trước |
-| Đổi tên | `name` → `display_name` | Query, index, mapper cũ không thấy tên mới | Đọc cả hai trong giai đoạn chuyển tiếp |
-| Đổi kiểu | `price_vnd` string → number | Converter lỗi/ép sai | Validate và migration có kiểm soát |
-| Đổi cấu trúc | `address` string → object | Mapping class khác hoàn toàn | Converter/DTO hoặc field mới song song |
-| Thay enum | `PENDING` → `AWAITING_REVIEW` | Reader cũ không hiểu giá trị mới | Mở rộng reader trước khi writer phát ra giá trị mới |
-| Đổi `_class` / alias | FQCN → `@TypeAlias("product")` | Mapper không resolve type cũ | Đăng ký kiểu cũ, migration riêng |
-| Đổi key | `coffee250` → `product::coffee250` | KV/reference không tìm được | Copy document + chuyển reference |
-| Tách collection | `shop.catalog.products` → nơi khác | Repository trỏ sai keyspace | Đường đọc tương thích, migration có cutover |
-| Thay TTL | Product không TTL → hết hạn | Dữ liệu lịch sử biến mất | Review retention, backup và expiry |
+| Add optional field | `tags: []` | Old reader ignores or old writer drops field | Compatible reading, round-trip tests |
+| Add required field | `currency` | V1 lacks it; V2 constructor rejects | Valid default or pre-migration |
+| Rename field | `name` → `display_name` | Old queries, indexes, mappers miss new name | Read both during transition |
+| Change type | `price_vnd` string → number | Converter fails or miscasts | Validate and migrate under control |
+| Change structure | `address` string → object | Completely different mapping class | Converter/DTO or parallel new field |
+| Change enum | `PENDING` → `AWAITING_REVIEW` | Old reader rejects new value | Expand readers before writers emit new values |
+| Change `_class` / alias | FQCN → `@TypeAlias("product")` | Mapper fails to resolve old type | Register legacy types; separate migration |
+| Change key | `coffee250` → `product::coffee250` | KV/references cannot find doc | Copy document + repoint references |
+| Split collection | `shop.catalog.products` → elsewhere | Repository points to wrong keyspace | Compatible read path; cutover migration |
+| Change TTL | Non-expiring Product → expiring | Historical data vanishes | Review retention, backups, and expiry |
 
-Mỗi thay đổi cần đi kèm **hợp đồng đọc/ghi** và **kiểm thử dữ liệu thực**. Không gom toàn bộ vào một migration lớn nếu có thể tách rủi ro theo giai đoạn.
+Every change needs an explicit **read/write contract** and **real data tests**. Avoid bundling everything into one giant migration when risk can be staged.
 
-## 4. MISSING, NULL, giá trị mặc định và dữ liệu sai kiểu
+## 4. MISSING, NULL, Default Values, and Wrong-Type Data
 
-Xét bốn document:
+Consider four documents:
 
 ~~~json
 {"name":"A","price_vnd":100000}
@@ -139,16 +139,16 @@ Xét bốn document:
 {"name":"D","price_vnd":"100000","currency":"VND"}
 ~~~
 
-Chúng không tương đương:
+They are not equivalent:
 
-- A: `currency` **MISSING**.
-- B: `currency` có mặt nhưng **NULL**.
-- C: `currency` hợp lệ.
-- D: `price_vnd` tồn tại nhưng **sai kiểu** nếu contract yêu cầu JSON number.
+- A: `currency` is **MISSING**.
+- B: `currency` is present but **NULL**.
+- C: `currency` is valid.
+- D: `price_vnd` exists yet has the **wrong type** if the contract demands a JSON number.
 
-Trong SQL++ của Couchbase:
+In Couchbase SQL++:
 
-| Điều kiện | MISSING | NULL | Giá trị hợp lệ |
+| Predicate | MISSING | NULL | Valid Value |
 | --- | :---: | :---: | :---: |
 | `x IS MISSING` | TRUE | FALSE | FALSE |
 | `x IS NULL` | FALSE | TRUE | FALSE |
@@ -156,37 +156,37 @@ Trong SQL++ của Couchbase:
 | `x IS NOT MISSING` | FALSE | TRUE | TRUE |
 | `x IS NOT NULL` | TRUE | FALSE | TRUE |
 
-Dễ nhầm nhất: **`IS NOT NULL` vẫn đúng với MISSING**. Nếu muốn field vừa tồn tại vừa khác null, dùng `IS VALUED`.
+Common trap: **`IS NOT NULL` still evaluates true for MISSING**. To require a field that both exists and is non-null, use `IS VALUED`.
 
-Hai hàm quan trọng:
+Two key functions:
 
 ~~~sql
 IFMISSING(p.currency, "VND")
 IFMISSINGORNULL(p.currency, "VND")
 ~~~
 
-- `IFMISSING` chỉ thay khi field **không tồn tại**; giữ nguyên `null`.
-- `IFMISSINGORNULL` thay cả **MISSING lẫn NULL**.
-- Cả hai không tự nhận biết dữ liệu sai kiểu (`currency: 123`).
+- `IFMISSING` replaces only when the field **does not exist**; preserves `null`.
+- `IFMISSINGORNULL` replaces **both MISSING and NULL**.
+- Neither detects wrong-type data (`currency: 123`).
 
-**Quy tắc nghiệp vụ của ví dụ:** toàn bộ Product V1 được biết chắc định giá bằng VND. Vì vậy, có thể suy `"VND"` nếu document **được xác nhận thuộc V1 và currency MISSING**. Nếu document V2 có `currency:null`, đó là dữ liệu lỗi cần điều tra; không được âm thầm biến thành VND.
+**Example business rule:** all V1 Products are known to be priced in VND. Therefore, `"VND"` can be inferred only if the document is **verified as V1 and `currency` is MISSING**. If a V2 document has `currency: null`, that is corrupted data needing investigation—never silently turn it into VND.
 
-### 4.1. Mặc định ở đâu?
+### 4.1. Where Should Defaults Live?
 
-| Cấp áp dụng | Ví dụ | Có thay JSON gốc không? |
+| Application Layer | Example | Modifies Underlying JSON? |
 | --- | --- | --- |
-| Truy vấn/DTO đọc | `IFMISSING(currency, "VND")` | Không |
-| Domain normalizer | Reader V1 thiếu currency → `"VND"` | Không |
-| Factory tạo entity mới | `Product.create(...)` gán currency | Chỉ cho document mới nếu được lưu |
-| Data migration | `UPDATE ... SET currency="VND"` | Có |
+| Read query/DTO | `IFMISSING(currency, "VND")` | No |
+| Domain normalizer | V1 reader with missing currency → `"VND"` | No |
+| Creation factory | `Product.create(...)` sets currency | Only for newly saved documents |
+| Data migration | `UPDATE ... SET currency="VND"` | Yes |
 
-Không được nhìn API trả `"currency":"VND"` rồi kết luận tất cả document dưới Couchbase đã có field này. Nếu default chỉ nằm ở Java, query SQL++ theo `currency` có thể không thấy các document cũ.
+Never see `"currency": "VND"` in an API response and conclude all documents in Couchbase contain that field. When defaults live only in Java, SQL++ queries filtering on `currency` will miss legacy documents.
 
-## 5. Giới hạn của @Field, constructor và record
+## 5. Limits of @Field, Constructors, and Records
 
-### 5.1. @Field không đọc hai tên JSON tự động
+### 5.1. @Field Does Not Read Two JSON Names Automatically
 
-Ví dụ entity V2:
+Example V2 entity:
 
 ~~~java
 import org.springframework.data.couchbase.core.mapping.Field;
@@ -195,16 +195,16 @@ import org.springframework.data.couchbase.core.mapping.Field;
 private String displayName;
 ~~~
 
-Spring Data dùng `display_name` cho property này, nhưng document chỉ có `name` không cung cấp giá trị tương ứng. Các cách giải quyết:
+Spring Data looks up `display_name` for this property, so documents having only `name` supply no value. Solutions:
 
-1. **Tạm ánh xạ cả hai field** bằng hai property riêng để đọc dữ liệu chuyển tiếp.
-2. **Đọc JSON gốc**, kiểm tra field presence và chuyển qua DTO chuẩn hóa.
-3. **Custom reading converter**, nếu vấn đề đủ phức tạp và API mapping hỗ trợ cơ chế đó.
-4. **Migration trước** khi chuyển entity sang chỉ dùng field mới.
+1. **Temporarily map both fields** to two separate properties to read transitional data.
+2. **Read raw JSON**, inspect field presence, and convert to a normalized DTO.
+3. **Custom reading converter**, if complexity warrants it and the mapping API supports it.
+4. **Migrate first** before switching the entity exclusively to the new field.
 
-Không nên thêm `@Field("display_name")` rồi mặc định đọc V1 vẫn thành công. Cũng không nên dùng một property với hai tên JSON tùy ý nếu mapping framework chưa có cơ chế tường minh.
+Do not add `@Field("display_name")` and assume V1 documents still load seamlessly. Nor should you expect one property to bind to two arbitrary JSON names unless the mapper explicitly provides that feature.
 
-### 5.2. Constructor có validation có thể làm document cũ không đọc được
+### 5.2. Validating Constructors Can Break Reads of Legacy Documents
 
 ~~~java
 public record ProductRecord(
@@ -214,37 +214,37 @@ public record ProductRecord(
 ) {
     public ProductRecord {
         if (displayName == null || displayName.isBlank()) {
-            throw new IllegalArgumentException("Tên bắt buộc");
+            throw new IllegalArgumentException("Name is required");
         }
         if (currency == null || currency.isBlank()) {
-            throw new IllegalArgumentException("Currency bắt buộc");
+            throw new IllegalArgumentException("Currency is required");
         }
     }
 }
 ~~~
 
-Trong một record dùng làm entity, canonical constructor cũng tham gia materialization. Nếu mapper không tìm được `display_name` hoặc `currency`, constructor có thể ném lỗi. Không nên sửa bằng cách tự gán:
+In a record used as an entity, the canonical constructor participates in materialization. If the mapper finds neither `display_name` nor `currency`, the constructor throws. Never patch around it by blindly writing:
 
 ~~~java
 currency = currency == null ? "VND" : currency;
 ~~~
 
-nếu chưa biết `null` đến từ **field thiếu**, **field có JSON null** hay **schema V2 bị lỗi**. Khi các trạng thái mang ý nghĩa khác nhau, Java wrapper hoặc constructor đơn giản có thể đã làm mất thông tin cần thiết.
+without knowing whether `null` came from a **missing field**, an **explicit JSON null**, or a **corrupt V2 document**. When those states mean different things, simple wrappers or constructors already discard vital context.
 
-### 5.3. Primitive cũng làm mất trạng thái
+### 5.3. Primitives Also Discard State
 
 ~~~java
 private boolean active;
 private int stockQuantity;
 ~~~
 
-Java primitive luôn có giá trị; `false` hoặc `0` không chứng minh JSON cũ đã lưu chính xác những giá trị đó. Nếu “chưa biết” khác với “không” hoặc “hết hàng”, dùng `Boolean`/`Integer` hoặc mô hình miền tường minh, rồi kiểm chứng converter khi field MISSING/NULL.
+Java primitives always hold a value; `false` or `0` does not prove legacy JSON actually stored those values. If "unknown" differs from "no" or "out of stock," use `Boolean`/`Integer` or an explicit domain model, and test converter behavior on MISSING/NULL fields.
 
-`Optional<T>` không tự tạo đủ ba trạng thái MISSING/NULL/VALUE trong persistence; sự khác biệt quan trọng cần được xử lý **trước khi bị thu hẹp xuống một giá trị Java null**.
+`Optional<T>` does not magically preserve all three states (MISSING/NULL/VALUE) in persistence; the distinction must be captured **before collapsing to a Java null**.
 
-## 6. Spring Data Couchbase entity đọc tạm hai schema
+## 6. Temporary Spring Data Couchbase Entity Reading Two Schemas
 
-Giả sử mục tiêu chỉ là **tương thích đọc** trong quá trình chuyển đổi. Một entity tạm có thể khai báo cả field cũ lẫn field mới:
+Suppose the goal is purely **read compatibility** during transition. A transitional entity can declare both legacy and new fields:
 
 ~~~java
 package com.example.shop.catalog;
@@ -267,7 +267,7 @@ public class ProductDocument {
     @Version
     private Long cas;
 
-    // V1 dùng "name", V2 dùng "display_name".
+    // V1 uses "name", V2 uses "display_name".
     @Field("name")
     private String legacyName;
 
@@ -299,11 +299,11 @@ public class ProductDocument {
 }
 ~~~
 
-`@Id` là **document key**, `@Version` là CAS do Couchbase quản lý. Chúng không phải `schema_version`. `@Scope`/`@Collection` chọn nơi lưu entity; bucket `shop` được cấu hình trong kết nối.
+`@Id` is the **document key** and `@Version` is the Couchbase-managed CAS; neither is `schema_version`. `@Scope`/`@Collection` pick the storage location; bucket `shop` is configured at the connection layer.
 
-Cả `legacyName` và `displayName` được ánh xạ thành **hai field JSON khác nhau**. Đó là cách có chủ đích để nhận cả schema V1/V2 mà không yêu cầu đổi document key.
+Both `legacyName` and `displayName` map to **two distinct JSON fields**. This is an intentional way to accept both V1 and V2 schemas without changing document keys.
 
-### 6.1. Repository và DTO chuẩn hóa
+### 6.1. Repository and Normalized DTO
 
 ~~~java
 package com.example.shop.catalog;
@@ -315,7 +315,7 @@ public interface ProductRepository
 }
 ~~~
 
-Lớp trả về cho business/API có schema thống nhất:
+Class returned to business/API layers with a unified schema:
 
 ~~~java
 package com.example.shop.catalog;
@@ -329,7 +329,7 @@ public record ProductView(
 ) {}
 ~~~
 
-Service đọc dữ liệu đã ánh xạ và chuẩn hóa **trong phạm vi có thể**:
+Service reading mapped data and normalizing **within safe limits**:
 
 ~~~java
 import java.util.Objects;
@@ -341,7 +341,7 @@ public ProductView toView(ProductDocument document) {
         ? 1 : document.getSchemaVersion();
 
     if (schema != 1 && schema != 2) {
-        throw new IllegalStateException("Schema version chưa hỗ trợ");
+        throw new IllegalStateException("Unsupported schema version");
     }
 
     String name = document.getDisplayName();
@@ -349,26 +349,26 @@ public ProductView toView(ProductDocument document) {
         name = document.getLegacyName();
     }
     if (name == null || name.isBlank()) {
-        throw new IllegalStateException("Tên Product không hợp lệ");
+        throw new IllegalStateException("Invalid Product name");
     }
 
     Long price = document.getPriceVnd();
     if (price == null || price < 0) {
-        throw new IllegalStateException("Giá không hợp lệ");
+        throw new IllegalStateException("Invalid price");
     }
 
     String currency = document.getCurrency();
     if (currency == null && schema == 1) {
-        // Chỉ hợp lệ nếu mọi Product V1 chắc chắn định giá VND.
+        // Valid only if all V1 Products are guaranteed to be priced in VND.
         currency = "VND";
     }
     if (!"VND".equals(currency)) {
-        throw new IllegalStateException("Currency chưa hỗ trợ");
+        throw new IllegalStateException("Unsupported currency");
     }
 
     Boolean active = document.getActive();
     if (active == null) {
-        throw new IllegalStateException("Thiếu trạng thái active");
+        throw new IllegalStateException("Missing active status");
     }
 
     return new ProductView(
@@ -377,15 +377,15 @@ public ProductView toView(ProductDocument document) {
 }
 ~~~
 
-Ví dụ này dùng `ProductDocument` làm **mô hình đọc tạm** và `ProductView` là mô hình chuẩn hóa. Nó hữu ích nếu dữ liệu đã được rà soát và `null` Java đủ cho chính sách nghiệp vụ.
+This example uses `ProductDocument` as a **transitional read model** and `ProductView` as the normalized model. It works when data has been audited and Java `null` suffices for domain rules.
 
-**Giới hạn rõ ràng:** khi `getCurrency() == null`, entity không còn biết chắc JSON đã **MISSING** hay **NULL**. Nếu nghiệp vụ cần từ chối `currency:null` kể cả trên V1, ví dụ trên **chưa đủ an toàn**; phải đọc JSON gốc hoặc dùng converter giữ được thông tin field presence. Tương tự, `schemaVersion == null` không tự chứng minh JSON `schema_version` MISSING — có thể nó được lưu với JSON null.
+**Explicit limit:** once `getCurrency() == null`, the entity can no longer tell **MISSING** from **NULL**. If business rules must reject `currency: null` even on V1, this approach **is not safe enough**; inspect raw JSON or use a converter that preserves field presence. Likewise, `schemaVersion == null` does not prove `schema_version` was MISSING—it might have been stored as JSON null.
 
-**Không tái sử dụng read model chuyển tiếp một cách vô điều kiện để `save` lại toàn bộ document.** Việc serialize lại có thể ghi/xóa các field cũ/mới khác nhau tùy converter. Với read model chỉ dùng cho truy vấn, nên tách luồng ghi sang entity/SDK API có hợp đồng rõ ràng và kiểm thử round-trip không mất field lạ.
+**Never blindly reuse a transitional read model to `save` the whole document back.** Re-serializing may write or drop legacy/new fields unpredictably depending on converters. Keep query-only read models separate from write entities/SDK APIs with explicit contracts, and round-trip test to verify unfamiliar fields are not lost.
 
-## 7. Đọc JSON gốc khi phải phân biệt chính xác tình trạng legacy
+## 7. Reading Raw JSON When Exact Legacy State Matters
 
-Couchbase Java SDK cho phép lấy body trước khi Spring Data materialize:
+The Couchbase Java SDK lets you inspect the raw body before Spring Data materialization:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -407,19 +407,19 @@ boolean hasCurrency = body.containsKey("currency");
 Object rawCurrency = hasCurrency ? body.get("currency") : null;
 
 if (!hasCurrency) {
-    // MISSING: JSON không có key currency.
+    // MISSING: JSON lacks the currency key.
 } else if (rawCurrency == null) {
-    // NULL: key currency có tồn tại nhưng JSON value = null.
+    // NULL: currency key exists but JSON value = null.
 } else if (rawCurrency instanceof String currencyCode) {
-    // VALUE: còn phải validate whitelist currency hợp lệ.
+    // VALUE: still must validate against valid currency allowlist.
 }
 
-long cas = result.cas(); // Metadata, không nằm trong JSON body.
+long cas = result.cas(); // Metadata, not inside the JSON body.
 ~~~
 
-Một cách đọc tương thích mạnh hơn là **phân loại schema theo cả version và field presence**, rồi chuyển từng dạng hợp lệ thành một DTO thống nhất. Đoạn code Java 17+ sau cố ý từ chối những trạng thái không được quy định.
+A stronger compatibility reader **classifies schemas by both version and field presence**, converting each valid variant into one unified DTO. The Java 17+ snippet below intentionally rejects undefined states.
 
-### 7.1. ProductView và normalizer có validation
+### 7.1. ProductView and Validating Normalizer
 
 ~~~java
 import java.math.BigDecimal;
@@ -433,35 +433,35 @@ public final class LegacyProductNormalizer {
         int version;
 
         if (!json.containsKey("schema_version")) {
-            version = 1; // Quy ước: V1 chưa từng lưu version.
+            version = 1; // Convention: V1 never stored version.
         } else {
             Object rawVersion = json.get("schema_version");
             if (!(rawVersion instanceof Number number)) {
                 throw new IllegalArgumentException(
-                    "schema_version phải là số nguyên");
+                    "schema_version must be an integer");
             }
             try {
-                // Không chấp nhận 1.5 bị Number.intValue() cắt thành 1.
+                // Reject 1.5 being truncated to 1 by Number.intValue().
                 version = new BigDecimal(number.toString()).intValueExact();
             } catch (ArithmeticException | NumberFormatException ex) {
                 throw new IllegalArgumentException(
-                    "schema_version không phải số nguyên hợp lệ", ex);
+                    "schema_version is not a valid integer", ex);
             }
             if (version != 1 && version != 2) {
                 throw new IllegalArgumentException(
-                    "schema_version chưa được hỗ trợ");
+                    "Unsupported schema_version");
             }
         }
 
         String displayName;
         if (json.containsKey("display_name")) {
-            // Không fallback nếu V2 có key nhưng giá trị NULL/sai kiểu.
+            // Do not fall back if V2 has the key with NULL or wrong type.
             displayName = requiredString(json, "display_name");
         } else if (version == 1) {
             displayName = requiredString(json, "name");
         } else {
             throw new IllegalArgumentException(
-                "Product V2 thiếu display_name");
+                "Product V2 missing display_name");
         }
 
         long priceVnd = requiredNonNegativeLong(json, "price_vnd");
@@ -471,13 +471,13 @@ public final class LegacyProductNormalizer {
         if (json.containsKey("currency")) {
             currency = requiredString(json, "currency");
         } else if (version == 1) {
-            currency = "VND"; // Chỉ khi hợp đồng V1 đã được xác minh.
+            currency = "VND"; // Only when the V1 contract is verified.
         } else {
-            throw new IllegalArgumentException("Product V2 thiếu currency");
+            throw new IllegalArgumentException("Product V2 missing currency");
         }
 
         if (!"VND".equals(currency)) {
-            throw new IllegalArgumentException("Currency chưa hỗ trợ");
+            throw new IllegalArgumentException("Unsupported currency");
         }
 
         return new ProductView(
@@ -489,7 +489,7 @@ public final class LegacyProductNormalizer {
         Object value = doc.get(field);
         if (!(value instanceof String s) || s.isBlank()) {
             throw new IllegalArgumentException(
-                field + " phải là chuỗi không rỗng");
+                field + " must be a non-blank string");
         }
         return s;
     }
@@ -498,7 +498,7 @@ public final class LegacyProductNormalizer {
         Object value = doc.get(field);
         if (!(value instanceof Boolean flag)) {
             throw new IllegalArgumentException(
-                field + " phải là boolean");
+                field + " must be a boolean");
         }
         return flag;
     }
@@ -508,7 +508,7 @@ public final class LegacyProductNormalizer {
         Object value = doc.get(field);
         if (!(value instanceof Number n)) {
             throw new IllegalArgumentException(
-                field + " phải là số");
+                field + " must be a number");
         }
 
         long result;
@@ -516,38 +516,38 @@ public final class LegacyProductNormalizer {
             result = new BigDecimal(n.toString()).longValueExact();
         } catch (ArithmeticException | NumberFormatException ex) {
             throw new IllegalArgumentException(
-                field + " phải là số nguyên trong giới hạn long", ex);
+                field + " must be an integer within long range", ex);
         }
 
         if (result < 0) {
-            throw new IllegalArgumentException(field + " không thể âm");
+            throw new IllegalArgumentException(field + " cannot be negative");
         }
         return result;
     }
 }
 ~~~
 
-Mục đích của normalizer:
+Purpose of the normalizer:
 
-- V1 không có `schema_version` được nhận diện theo **hợp đồng dữ liệu cũ**, không theo suy đoán tên Java.
-- Field `display_name` **có mặt nhưng NULL** là lỗi, không tự fallback sang `name`.
-- V1 thiếu `currency` được mặc định VND có điều kiện; V2 thiếu/null là lỗi.
-- Giá string `"150000"` không được ép âm thầm thành số; giá fractional hoặc tràn `long` cũng bị từ chối.
-- Chỉ sau khi validation mới trả `ProductView` thống nhất.
+- V1 lacking `schema_version` is recognized by the **legacy data contract**, not by guessing Java names.
+- A `display_name` field that is **present yet NULL** errors instead of falling back to `name`.
+- V1 missing `currency` defaults conditionally to VND; V2 missing/null errors.
+- String prices like `"150000"` are not silently coerced to numbers; fractional or overflowing numbers are also rejected.
+- Only after validation is a unified `ProductView` returned.
 
-Trong hệ thống thật, cần đặt normalizer ở biên persistence, kiểm thử với SDK/JSON codec đúng phiên bản, bảo vệ bộ nhớ/độ sâu JSON và không log toàn bộ payload có dữ liệu cá nhân. Có thể đưa tài liệu lỗi vào **quarantine queue** để xử lý thay vì làm hỏng mọi request.
+In production, place the normalizer at the persistence boundary, test against your exact SDK/JSON codec version, guard memory and JSON depth, and avoid logging full payloads containing personal data. Route malformed documents to a **quarantine queue** rather than crashing unrelated requests.
 
-### 7.2. Vì sao không chỉ gọi repository?
+### 7.2. Why Not Just Call Repository?
 
-Repository phù hợp khi schema đã ổn định hoặc khi read model hai field đủ để quyết định. Khi cần phân biệt **MISSING so với NULL**, một property Java `String` không đủ thông tin. Có thể dùng một **custom reading converter** để chuyển raw representation trước khi dựng entity, hoặc một **SDK adapter** như ví dụ trên.
+Repositories work well when schemas are stable or a two-field read model suffices. When distinguishing **MISSING vs. NULL**, a Java `String` property lacks enough information. You can either write a **custom reading converter** transforming the raw representation before entity instantiation, or an **SDK adapter** like above.
 
-Spring Data có cơ chế đăng ký `@ReadingConverter`/`@WritingConverter`, nhưng kiểu đầu vào, cách đăng ký `CustomConversions` và khả năng chuyển **toàn document** phụ thuộc phiên bản Spring Data Couchbase. Không tự giả định một converter `String -> String` sẽ giải quyết đổi tên field JSON; cần thiết kế converter phù hợp với nguồn dữ liệu mà converter thực sự nhận và test trên bản dependency đang chạy.
+Spring Data supports registering `@ReadingConverter`/`@WritingConverter`, though input types, `CustomConversions` registration, and **whole-document** conversion vary by Spring Data Couchbase version. Never assume a `String -> String` converter handles JSON field renames; design converters around what they actually receive and test on your active dependency version.
 
-## 8. SQL++ khảo sát nhiều schema trong cùng collection
+## 8. SQL++ Surveys Across Multiple Schemas in One Collection
 
-Trước migration, phải biết **đã có những dạng JSON nào**, tỷ lệ bao nhiêu và dữ liệu nào sai kiểu. Đừng bắt đầu bằng UPDATE.
+Before migrating, discover **which JSON shapes exist**, their proportions, and which records have wrong types. Never start with an `UPDATE`.
 
-### 8.1. Đếm schema version
+### 8.1. Counting Schema Versions
 
 ~~~sql
 SELECT IFMISSING(p.schema_version, -1) AS storedVersion,
@@ -556,11 +556,11 @@ FROM `shop`.`catalog`.`products` AS p
 GROUP BY IFMISSING(p.schema_version, -1);
 ~~~
 
-Ở đây `-1` chỉ là **sentinel trong báo cáo** cho MISSING. Document có `schema_version:null` được giữ NULL riêng; không dùng `IFMISSINGORNULL` nếu muốn thống kê chính xác.
+Here `-1` is merely a **reporting sentinel** for MISSING. Documents with `schema_version: null` stay grouped as NULL separately; do not use `IFMISSINGORNULL` when you need accurate counts.
 
-Dữ liệu sai như `schema_version:"2"` phải được báo cáo riêng; không mặc định chuỗi "2" là số 2.
+Bad data such as `schema_version: "2"` must be reported separately; never equate string `"2"` with integer `2`.
 
-### 8.2. Đếm tên cũ, tên mới và xung đột
+### 8.2. Counting Legacy Names, New Names, and Conflicts
 
 ~~~sql
 SELECT
@@ -570,9 +570,9 @@ SELECT
 FROM `shop`.`catalog`.`products` AS p;
 ~~~
 
-Nếu phiên bản Query Service đang dùng không hỗ trợ dạng aggregate `FILTER` của câu minh họa, thay bằng `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`, hoặc chạy từng câu `SELECT COUNT(1) ... WHERE ...`.
+If your Query Service version does not support aggregate `FILTER`, replace with `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`, or run separate `SELECT COUNT(1) ... WHERE ...` queries.
 
-Cách ít phụ thuộc cú pháp hơn:
+A less syntax-sensitive conflict check:
 
 ~~~sql
 SELECT META(p).id AS productKey,
@@ -585,9 +585,9 @@ WHERE p.name IS VALUED
 LIMIT 100;
 ~~~
 
-Các document có **hai tên khác nhau** phải được điều tra; đừng tùy tiện chọn `display_name` rồi xóa `name` nếu writer cũ vẫn có thể cập nhật field này.
+Documents with **two conflicting names** must be investigated; never arbitrarily keep `display_name` and delete `name` while old writers may still update `name`.
 
-### 8.3. Tìm lỗi dữ liệu
+### 8.3. Finding Corrupted Data
 
 ~~~sql
 SELECT META(p).id AS productKey,
@@ -601,9 +601,9 @@ WHERE (p.price_vnd IS VALUED AND NOT ISNUMBER(p.price_vnd))
 LIMIT 100;
 ~~~
 
-`ISNUMBER` và `ISSTRING` kiểm tra **kiểu** trong SQL++. Điều kiện trên chưa kiểm tra mọi lỗi miền (giá âm, currency lạ, version 99, tên rỗng); cần thêm các phép kiểm tra đúng nghiệp vụ.
+`ISNUMBER` and `ISSTRING` check **JSON types** in SQL++. The predicate above does not catch every domain violation (negative prices, invalid currencies, version 99, blank names); add domain-specific checks.
 
-### 8.4. Query đọc tương thích tạm thời
+### 8.4. Temporary Compatibility Read Query
 
 ~~~sql
 SELECT META(p).id AS productKey,
@@ -620,22 +620,22 @@ WHERE p.active = TRUE
 LIMIT 20;
 ~~~
 
-`IFMISSING` **không che giá trị `NULL`** của `display_name`. Đây là chủ ý để phát hiện dữ liệu lỗi. Kết quả query là **projection đọc**, không tự thành entity Product hợp lệ, không ghi mặc định vào body.
+`IFMISSING` **does not hide `NULL`** in `display_name`. That is intentional so corrupted data surfaces. The output is a **read projection**, not a full `Product` entity, and writes no defaults back to stored documents.
 
-Nếu màn hình danh sách thường xuyên đọc theo tên, nhớ rằng một filter chỉ dùng `display_name` có thể **bỏ lọt Product V1**. Trong giai đoạn chuyển tiếp, thiết kế query/index theo cả hai dạng hoặc đẩy nhanh migration sau khi đã bảo đảm reader tương thích.
+If list screens filter or sort by name frequently, remember that filtering solely on `display_name` **misses V1 Products**. During transition, design queries/indexes for both shapes or accelerate migration once compatible readers are deployed.
 
-## 9. Chỉ mục cho dữ liệu không đồng nhất
+## 9. Indexes for Heterogeneous Data
 
-Với schema V2, một index ứng viên:
+For the V2 schema, a candidate index:
 
 ~~~sql
 CREATE INDEX ix_products_display_name
 ON `shop`.`catalog`.`products`(display_name);
 ~~~
 
-Tuy nhiên, một index có **leading key là MISSING** thường không bao gồm document thiếu field đó nếu không có cấu hình thích hợp. Product V1 chỉ có `name` có thể không xuất hiện trong index theo `display_name`, nên query hỗn hợp cần phân tích bằng `EXPLAIN`.
+However, an index whose **leading key is MISSING** normally excludes documents lacking that field unless configured otherwise. V1 Products having only `name` may not appear in a `display_name` index, so mixed-schema queries require `EXPLAIN` analysis.
 
-Nếu cần một truy vấn trên cả hai tên trong giai đoạn chuyển đổi, cân nhắc **expression index** theo biểu thức đọc tương thích:
+If querying across both names during transition, consider an **expression index** matching the compatibility expression:
 
 ~~~sql
 CREATE INDEX ix_products_name_compat
@@ -644,9 +644,9 @@ ON `shop`.`catalog`.`products`(
 );
 ~~~
 
-Sau đó kiểm tra planner có thực sự chọn index cho query sử dụng cùng biểu thức hay không; nếu không, điều chỉnh query/index theo phiên bản Server và mẫu truy cập.
+Verify whether the planner actually selects that index for queries using the same expression; if not, adjust queries/indexes for your Server version and access patterns.
 
-Để khảo sát những document thiếu field dùng làm leading key, Couchbase có khả năng `INCLUDE MISSING` cho leading index key ở các phiên bản hỗ trợ:
+To scan documents missing a leading index key, Couchbase supports `INCLUDE MISSING` on the leading index key in supported versions:
 
 ~~~sql
 CREATE INDEX ix_products_schema_scan
@@ -655,82 +655,82 @@ ON `shop`.`catalog`.`products`(
 );
 ~~~
 
-Index tạm này chỉ có ý nghĩa nếu kế hoạch `EXPLAIN` và chi phí xây dựng cho thấy nó cần thiết; không tạo hàng loạt index phục vụ migration rồi quên xóa. Với kiểm kê theo ID đã biết, KV không cần secondary index. Với truy vấn hàng triệu document, cần cân nhắc bộ nhớ, scan consistency, quyền truy cập và ảnh hưởng đến writer.
+This temporary index makes sense only if `EXPLAIN` and build cost justify it; never leave forgotten migration indexes around. Key-based KV inspections need no secondary indexes. Over millions of documents, account for memory, scan consistency, permissions, and writer impact.
 
-## 10. Quy trình expand → migrate → contract
+## 10. The Expand → Migrate → Contract Process
 
-Một cách vận hành an toàn là **mở rộng khả năng đọc trước khi thay đổi hợp đồng ghi**.
+A safe operational pattern is to **expand read support before changing the write contract**.
 
 ~~~mermaid
 flowchart TD
-    A["Khảo sát JSON hiện có"] --> B["EXPAND: reader hiểu V1 + V2"]
-    B --> C["Triển khai dần và kiểm thử writer cũ/mới"]
-    C --> D["MIGRATE: backfill có điều kiện + đối chiếu"]
-    D --> E["Chặn writer V1, chỉ tạo dữ liệu V2"]
-    E --> F["CONTRACT: loại logic/field cũ"]
-    F --> G["Giám sát & rollback phù hợp"]
+    A["Audit existing JSON"] --> B["EXPAND: readers handle V1 + V2"]
+    B --> C["Staged rollout & test old/new writers"]
+    C --> D["MIGRATE: conditional backfill + reconciliation"]
+    D --> E["Stop V1 writers; emit V2 only"]
+    E --> F["CONTRACT: remove legacy logic/fields"]
+    F --> G["Monitor & keep rollback ready"]
 ~~~
 
-### 10.1. Pha 0 — Khảo sát và đóng băng hợp đồng
+### 10.1. Phase 0 — Audit and Freeze the Contract
 
-Trước khi sửa code:
+Before editing code:
 
-- Liệt kê field cũ/mới, kiểu JSON, ràng buộc, owner và giá trị mặc định nào được nghiệp vụ chấp nhận.
-- Thống kê `MISSING`, `NULL`, sai kiểu, khác version và document không có `_class`.
-- Kiểm tra tất cả writer: API chính, batch job, CDC connector, import, SDK khác, consumer và ứng dụng phiên bản cũ.
-- Kiểm tra index, TTL, keyspace, quyền truy cập, workload đọc/ghi và dữ liệu có chứa thông tin nhạy cảm.
-- Chọn migration idempotent và điểm checkpoint, không làm mới metadata ngoài dự định.
+- List old/new fields, JSON types, constraints, owners, and business-approved defaults.
+- Count `MISSING`, `NULL`, wrong types, version distributions, and documents lacking `_class`.
+- Inventory all writers: primary APIs, batch jobs, CDC connectors, imports, other SDKs, consumers, and older app versions.
+- Inspect indexes, TTLs, keyspaces, permissions, read/write workloads, and sensitive fields.
+- Choose idempotent migration logic and checkpoints without inadvertently resetting metadata.
 
-**Đừng sửa dữ liệu trong môi trường thật chỉ vì nhìn thấy một vài mẫu JSON.** Hãy đánh giá phân phối dữ liệu, ngoại lệ và nguyên nhân writer cũ vẫn tồn tại.
+**Never edit production data based on inspecting a handful of JSON samples.** Measure full distributions, edge cases, and why legacy writers still exist.
 
-### 10.2. Pha 1 — EXPAND: phát hành reader tương thích
+### 10.2. Phase 1 — EXPAND: Ship Compatible Readers
 
-- Reader mới chấp nhận V1 và V2 hợp lệ.
-- Có quy tắc rõ cho document vừa có `name` vừa có `display_name`.
-- Dữ liệu `null`/sai kiểu không bị tự ép.
-- Writer mới chưa được bật hành vi mà reader cũ không thể hiểu nếu hệ thống đang rolling deploy.
-- Kiểm thử read–modify–write của writer cũ để biết nó có làm mất field lạ không.
-- Có metric đếm số lần fallback sang V1 và lỗi normalization.
+- New readers accept valid V1 and V2 records.
+- Explicit rules handle documents carrying both `name` and `display_name`.
+- `null` and wrong-type data are not coerced silently.
+- New writers do not yet emit shapes unreadable by old readers during rolling deploys.
+- Test old writers' read–modify–write paths to confirm whether they strip unknown fields.
+- Instrument metrics counting V1 fallbacks and normalization errors.
 
-Việc reader mới hỗ trợ V1 **phải hoàn tất trước** khi bắt đầu tạo Product V2 trên mọi tuyến truy cập yêu cầu tính tương thích.
+New readers supporting V1 **must finish rolling out before** emitting V2 Products on any compatibility-sensitive path.
 
-### 10.3. Pha 2 — Ghi song song/ghi mới có điều kiện
+### 10.3. Phase 2 — Parallel / Conditional Writes
 
-Nếu ứng dụng cũ còn chạy, có thể tạm thời ghi cả hai field `name` và `display_name`, nhưng **chỉ khi bảo đảm chúng luôn đồng nhất** và writer cũ không xóa field mới.
+While older app instances still run, you may temporarily write both `name` and `display_name`, **only if they are kept identical** and old writers do not drop new fields.
 
-Cách làm này tăng gánh nặng nhất quán, nên chỉ là **giai đoạn chuyển tiếp có thời hạn**, không phải thiết kế vĩnh viễn. Nếu không thể đảm bảo dual-write, cân nhắc giữ writer trên schema cũ cho tới khi mọi reader đã nâng cấp, rồi chuyển atomically theo từng nhóm hoặc qua một adapter sở hữu đường ghi.
+This increases consistency burden, so keep it a **time-bounded transition phase**, not a permanent design. If safe dual-writes cannot be guaranteed, keep writers on the old schema until all readers upgrade, then switch atomically by group or through a single write-owning adapter.
 
-Trong một update của **cùng Product document**, có thể cập nhật hai field cùng lúc; nhưng nếu hai dịch vụ sửa cùng document ở các thời điểm khác nhau, vẫn cần CAS và chính sách xung đột.
+Within a single update to the **same Product document**, both fields can be updated together; if two services modify the same document at different times, CAS and conflict policies remain mandatory.
 
-### 10.4. Pha 3 — MIGRATE: chuẩn hóa dữ liệu lưu trữ
+### 10.4. Phase 3 — MIGRATE: Normalize Stored Data
 
-Khi reader đã an toàn, chạy backfill thành batch:
+Once readers are safe, run batched backfills:
 
-1. Chọn phạm vi document theo keyspace và điều kiện version/field.
-2. Loại document sai kiểu hoặc có dữ liệu mâu thuẫn sang hàng đợi xử lý.
-3. Chỉ cập nhật document thỏa **điều kiện rõ ràng**, không ghi đè field V2 đã tồn tại.
-4. Bảo toàn expiry theo chính sách.
-5. Ghi checkpoint/log số lượng và trạng thái từng batch; bảo vệ key/PII trong log.
-6. Chạy lại một batch phải cho kết quả hợp lệ (idempotent).
-7. Đối chiếu số document V1/V2, record lỗi, thông tin nghiệp vụ và retry/collision.
+1. Scope target documents by keyspace and version/field predicates.
+2. Route wrong-type or conflicting documents to a remediation queue.
+3. Update only documents matching **explicit predicates**, never overwriting existing V2 fields.
+4. Preserve expiry per policy.
+5. Record checkpoints/logs of counts and batch statuses; redact keys/PII in logs.
+6. Re-running a batch must remain valid (idempotent).
+7. Reconcile V1/V2 counts, error records, business totals, and retries/collisions.
 
-### 10.5. Pha 4 — CONTRACT: ngừng hỗ trợ schema cũ
+### 10.5. Phase 4 — CONTRACT: Retire Legacy Schema Support
 
-Chỉ xóa field cũ và code đọc V1 khi:
+Drop legacy fields and V1 reader code only when:
 
-- Không còn writer V1, kể cả job chạy theo lịch hoặc consumer có backlog.
-- Số document V1 còn lại bằng 0 **hoặc** đã có ngoại lệ được phê duyệt.
-- Mọi query/index/API đã chuyển sang field mới.
-- Rollback ứng dụng cũ không còn là phương án cần giữ, hoặc reader rollback được chuẩn bị để đọc V2.
-- Có backup/snapshot và kế hoạch phục hồi phù hợp.
+- Zero V1 writers remain, including scheduled jobs or backlogged consumers.
+- Remaining V1 document count is 0 **or** exceptions are formally approved.
+- All queries, indexes, and APIs have switched to new fields.
+- Rolling back to the old app is no longer needed, or rollback readers handle V2.
+- Backups/snapshots and recovery plans are in place.
 
-**Contract quá sớm** là nguyên nhân phổ biến khiến rolling deploy thất bại hoặc rollback gây sự cố dù migration đã “chạy thành công”.
+**Contracting too early** is a top cause of failed rolling deploys and broken rollbacks even after a migration "succeeded."
 
-## 11. Ví dụ migration SQL++ theo điều kiện
+## 11. Conditional SQL++ Migration Examples
 
-### 11.1. Backfill chỉ document V1 rõ ràng
+### 11.1. Backfilling Clear V1 Documents Only
 
-Câu sau chỉ minh họa cho trường hợp dữ liệu V1 đã được xác nhận là VND và `price_vnd` phải là số không âm.
+The statement below applies only when V1 records are verified as VND and `price_vnd` must be a non-negative number.
 
 ~~~sql
 UPDATE `shop`.`catalog`.`products` AS p
@@ -746,24 +746,24 @@ WHERE (p.schema_version IS MISSING OR p.schema_version = 1)
   AND p.price_vnd >= 0;
 ~~~
 
-Ý nghĩa điều kiện:
+Predicate intent:
 
-- Không đụng document đã có `display_name` hoặc `currency`, tránh ghi đè thay đổi mới.
-- Không đổi document có `currency:null` — đó là dữ liệu cần xử lý riêng.
-- Không âm thầm ép string price sang number.
-- Đánh dấu version `2` **chỉ trong cùng mutation** đã thêm đủ các field cần thiết.
+- Leaves documents that already have `display_name` or `currency` untouched, avoiding overwriting newer changes.
+- Leaves `currency: null` untouched for separate remediation.
+- Refuses to coerce string prices into numbers silently.
+- Stamps version `2` **only in the same mutation** that populates all required fields.
 
-Câu lệnh chưa xử lý toàn bộ biến thể (ví dụ V1 thiếu `active`, `schema_version:null`, `name:null`, hay JSON có type alias không hợp lệ). Phải kiểm kê những biến thể đó trước khi migration toàn bộ.
+This statement does not cover every variant (e.g., V1 missing `active`, `schema_version: null`, `name: null`, or invalid type aliases). Inventory those variants before full migration.
 
-### 11.2. Vì sao migration phải idempotent?
+### 11.2. Why Must Migrations Be Idempotent?
 
-Sau lần đầu, document phù hợp có `schema_version=2`, `display_name` và `currency`. Chạy lại câu lệnh trên **không cập nhật lại** document ấy. Đó là điều kiện tốt cho batch được retry sau lỗi mạng hoặc restart.
+After the first pass, qualifying documents hold `schema_version=2`, `display_name`, and `currency`. Re-running the statement **does not touch** them again. This makes batch retries safe after network drops or restarts.
 
-Tuy nhiên, **idempotent ở mức dữ liệu không tự ngăn race**. Nếu writer cũ vẫn ghi `name` vào cùng document, hoặc writer mới sửa giá khi backfill đang chạy, có thể cần CAS, ownership đường ghi, staging hoặc workflow có checkpoint/đối chiếu.
+However, **data-level idempotency does not prevent races**. If an old writer still writes `name` to the same document, or a new writer edits prices during backfill, you still need CAS, write-path ownership, staging, or checkpointed reconciliation.
 
-### 11.3. Loại field cũ chỉ sau cutover
+### 11.3. Removing Legacy Fields Only After Cutover
 
-Khi V2 đã là chuẩn và các reader/writer cũ ngừng hoạt động:
+Once V2 is standard and legacy readers/writers are gone:
 
 ~~~sql
 UPDATE `shop`.`catalog`.`products` AS p
@@ -773,82 +773,82 @@ WHERE p.schema_version = 2
   AND p.name IS NOT MISSING;
 ~~~
 
-`UNSET p.name` làm field trở thành **MISSING**; nó khác `SET p.name = NULL`. Với các document có `name` và `display_name` không trùng, nên hòa giải trước khi xóa field cũ.
+`UNSET p.name` makes the field **MISSING**; it differs from `SET p.name = NULL`. Reconcile any documents where `name` and `display_name` disagreed before deleting the old field.
 
-### 11.4. Cảnh báo quan trọng: SQL++ UPDATE và TTL
+### 11.4. Important Warning: SQL++ UPDATE and TTL
 
-Theo tài liệu Couchbase Server, SQL++ `UPDATE` có tham số request-level **`preserve_expiry`**. Khi không chỉ định expiry và tham số này là `false`, expiry có thể được đưa về `0`/mặc định của bucket hoặc collection; nếu là `true`, expiry hiện hữu được bảo toàn.
+Per Couchbase Server documentation, SQL++ `UPDATE` has a request-level **`preserve_expiry`** parameter. When no expiry is specified and this parameter is `false`, expiry can reset to `0` or the bucket/collection default; when `true`, existing expiry is preserved.
 
-Vì vậy, **migration có thể vô tình làm sống lâu hơn các document tạm** nếu không xử lý preserve expiry. Hãy cấu hình query options hoặc dùng cú pháp cập nhật metadata phù hợp với phiên bản Server/SDK rồi kiểm chứng bằng document thử nghiệm có TTL ngắn. Đừng suy rằng tất cả đường ghi (KV, sub-document, SQL++) tự bảo toàn TTL giống nhau.
+Consequently, **migrations can accidentally make temporary documents live forever** if expiry preservation is overlooked. Configure query options or metadata-preserving update syntax for your Server/SDK version, and verify with short-TTL test documents. Never assume all write paths (KV, sub-document, SQL++) preserve TTL identically.
 
-Trong hệ thống có retention pháp lý, expired document phải được xử lý theo chính sách lưu trữ; không “cứu” dữ liệu bằng cách đổi TTL tùy tiện.
+In systems with legal retention rules, expired documents must follow retention policies—never "rescue" data by altering TTLs arbitrarily.
 
-## 12. CAS và xung đột với writer đang chạy
+## 12. CAS and Conflicts with Active Writers
 
-Giả sử request A đang sửa Product V1, còn migration B chuyển Product sang V2:
+Suppose request A edits a V1 `Product` while migration B converts it to V2:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as API writer cũ
+    participant A as Old API writer
     participant DB as Couchbase
     participant B as Migration
-    A->>DB: Đọc Product CAS=10
-    DB-->>A: V1, name="Cà phê"
-    B->>DB: UPDATE thêm display_name, currency, version
-    DB-->>B: Thành công, CAS=11
-    A->>DB: Save toàn bộ snapshot dựa trên CAS=10
-    DB-->>A: Conflict nếu có kiểm tra CAS
+    A->>DB: Read Product CAS=10
+    DB-->>A: V1, name="Coffee"
+    B->>DB: UPDATE adding display_name, currency, version
+    DB-->>B: Success, CAS=11
+    A->>DB: Save full snapshot using CAS=10
+    DB-->>A: Conflict if CAS check enabled
 ~~~
 
-Nếu API dùng `@Version`, CAS có thể giúp **phát hiện** thao tác cũ dựa trên snapshot trước migration. Nếu API không dùng CAS và ghi nguyên document, nó có thể **ghi đè schema V2 bằng V1**, làm mất field mới.
+If the API uses `@Version`, CAS **detects** stale writes from pre-migration snapshots. Without CAS, a full-document write can **overwrite V2 back into V1**, wiping out new fields.
 
-Các phương án:
+Options:
 
-- **Cập nhật writer trước** hoặc tạm đóng đường ghi cũ.
-- Dùng `@Version` và cơ chế retry: **đọc lại → đánh giá lại nghiệp vụ → ghi lại**, không gọi `save` snapshot cũ nhiều lần.
-- Với cập nhật rất nhỏ, cân nhắc **sub-document operations** hoặc mutation có điều kiện để tránh ghi lại toàn body; vẫn phải bảo vệ invariant.
-- Khi một migration cần nhiều document cùng commit, cân nhắc transaction đa document; nhưng không tạo transaction quá lớn cho hàng triệu document.
+- **Upgrade writers first** or pause the old write path.
+- Use `@Version` with retry: **re-read → re-evaluate business rules → write again**, never re-saving a stale snapshot.
+- For tiny edits, consider **sub-document operations** or conditional mutations to avoid rewriting whole bodies, while still protecting invariants.
+- When a migration must commit multiple documents atomically, consider multi-doc transactions—but never wrap millions of documents in one giant transaction.
 
-Một lệnh `UPDATE` trên mỗi document có tính nguyên tử của mutation document, **không tự bảo đảm mọi API writer trên cluster tuân hợp đồng mới**. CAS, tính idempotent và kế hoạch cutover vẫn là yêu cầu riêng.
+A per-document `UPDATE` is atomic at the document mutation level, **not a guarantee that every API writer across the cluster obeys the new contract**. CAS, idempotency, and cutover planning remain separate requirements.
 
-## 13. Type discriminator, @TypeAlias và schema_version không giống nhau
+## 13. Type Discriminators, @TypeAlias, and schema_version Are Not the Same
 
-Spring Data Couchbase có thể lưu type information như:
+Spring Data Couchbase may store type information like:
 
 ~~~json
 {
   "_class": "com.example.shop.catalog.ProductDocument",
-  "display_name": "Cà phê",
+  "display_name": "Coffee",
   "schema_version": 2
 }
 ~~~
 
-Các giá trị khác nhau:
+Distinct roles:
 
-| Metadata/field | Mục đích | Có tự migrate schema không? |
+| Metadata / Field | Purpose | Auto-Migrates Schema? |
 | --- | --- | --- |
-| Couchbase document key | Định danh document trong collection | Không |
-| CAS / `@Version` | Optimistic locking | Không |
-| `_class` | Type hint của Spring Data mapping | Không |
-| `@TypeAlias("product")` | Đặt tên kiểu tương đối ổn định | Không |
-| JSON `schema_version` | Hợp đồng định dạng dữ liệu do ứng dụng quản lý | Không, chỉ mô tả version |
-| `created_at` | Thời gian nghiệp vụ/audit | Không |
+| Couchbase document key | Identifies document within collection | No |
+| CAS / `@Version` | Optimistic locking | No |
+| `_class` | Spring Data mapping type hint | No |
+| `@TypeAlias("product")` | Provides a relatively stable type name | No |
+| JSON `schema_version` | App-managed data format contract | No; only describes version |
+| `created_at` | Business/audit timestamp | No |
 
-Đổi package `com.old.Product` → `com.new.Product` có thể làm document cũ chứa `_class` theo tên Java cũ. Thêm `@TypeAlias` cho class mới **không tự cập nhật tất cả giá trị `_class` đã lưu**. Phải chuẩn bị mapping context/converter hiểu alias cũ hoặc migration riêng.
+Moving `com.old.Product` → `com.new.Product` leaves legacy documents holding the old Java class name in `_class`. Adding `@TypeAlias` to the new class **does not update stored `_class` values**. Configure mapping context/converters to recognize old aliases or run a dedicated migration.
 
-**Không dùng `_class` thay `schema_version`**: cùng một loại Product có thể có nhiều schema JSON theo thời gian. Và `schema_version=2` không bảo đảm `_class` đúng; hai vấn đề phải kiểm tra độc lập.
+**Never use `_class` in place of `schema_version`**: one `Product` type can pass through multiple JSON schemas over time. Conversely, `schema_version=2` does not guarantee `_class` is valid; verify both independently.
 
-### 13.1. Document key và collection cũng không tự thay đổi
+### 13.1. Document Keys and Collections Also Do Not Change Automatically
 
-Nếu đổi `product::coffee250` thành `catalog-product::coffee250`, thao tác sửa field JSON `id` không đổi document key. Phải tạo document ở key mới, chuyển reference và xóa key cũ có kiểm soát.
+When renaming `product::coffee250` to `catalog-product::coffee250`, editing a JSON `id` field does not change the document key. Create a document at the new key, repoint references, and delete the old key under control.
 
-Nếu đổi từ `shop.catalog.products` sang collection mới, cần tính đến `@Scope`, `@Collection`, quyền truy cập và reader cũ. **Mọi document trong cùng collection có key độc lập với JSON schema**, vì vậy migration chỉ sửa field không giải quyết bài toán di chuyển keyspace.
+When moving from `shop.catalog.products` to a new collection, account for `@Scope`, `@Collection`, permissions, and legacy readers. **Document keys inside a collection are independent of JSON schema**, so field-only migrations never solve keyspace moves.
 
-## 14. Vì sao chỉ kiểm thử findById là chưa đủ?
+## 14. Why Testing `findById` Alone Is Not Enough
 
-`findById("product::coffee250")` thường dùng KV theo document key, không cần secondary index. Một entity đọc thành công bằng KV **không chứng minh SQL++ query theo field mới đã đúng**.
+`findById("product::coffee250")` normally uses KV by document key, needing no secondary index. Successfully loading an entity via KV **does not prove SQL++ queries on new fields work**.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT META(p).id AS productKey, p.display_name
@@ -856,210 +856,210 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE p.display_name = $name;
 ~~~
 
-Product V1 chỉ có `name` có thể không được trả về. Nếu giao diện danh sách dùng query trên, người dùng thấy thiếu sản phẩm dù trang chi tiết theo key vẫn xem được.
+V1 Products having only `name` are skipped. If a list screen runs this query, users see missing products even though key-based detail pages still work.
 
-Cần kiểm thử ba đường:
+Test all three paths:
 
-1. **KV/read entity:** repository `findById`, template `findById`, SDK `get`.
-2. **SQL++ query:** filter, projection, sort, pagination, index, query consistency.
-3. **Read–modify–write:** đọc document cũ, cập nhật một field, ghi lại và kiểm tra field không liên quan vẫn được bảo toàn.
+1. **KV / entity read:** repository `findById`, template `findById`, SDK `get`.
+2. **SQL++ query:** filters, projections, sorting, pagination, indexes, query consistency.
+3. **Read–modify–write:** load legacy document, update one field, save, and verify unrelated fields remain intact.
 
-Projection SQL++ cũng có thể thiếu metadata ID/CAS/type hint cần cho Spring Data materialize entity đầy đủ. Với query trả ít field, dùng DTO/projection phù hợp thay vì dựng root entity với constructor yêu cầu nhiều field.
+SQL++ projections may also lack ID/CAS/type metadata required by Spring Data to materialize full entities. For narrow list queries, use DTOs/projections instead of forcing full root entities whose constructors expect many fields.
 
-### 14.1. Repository query dựa trên tên property Java
+### 14.1. Repository Queries Depend on Java Property Names
 
-Nếu entity có:
+If an entity has:
 
 ~~~java
 @Field("display_name")
 private String displayName;
 ~~~
 
-Derived query `findByDisplayName(...)` lọc theo field JSON được mapping. Nó không tự OR thêm field `name` của V1. Nếu cần query tương thích:
+A derived query `findByDisplayName(...)` filters on the mapped JSON field. It does not automatically `OR` in V1's `name` field. For compatible queries:
 
-- Dùng `@Query` tường minh với biểu thức legacy/new (và index phù hợp);
-- Hoặc migration dữ liệu trước khi dùng derived query đơn giản;
-- Hoặc read model tách riêng phục vụ danh sách.
+- Use explicit `@Query` predicates covering legacy/new expressions (with matching indexes);
+- Or migrate data before relying on simple derived queries;
+- Or maintain a separate list read model.
 
-`CouchbaseTemplate` cũng không tự đoán hai tên field; nó dùng mapping metadata của entity. Reactive API có cùng yêu cầu về cấu trúc dữ liệu, chỉ khác cách điều phối I/O.
+`CouchbaseTemplate` does not guess between two field names either; it uses the entity's mapping metadata. Reactive APIs carry identical data-structure requirements, differing only in I/O orchestration.
 
-## 15. Rollback và triển khai nhiều phiên bản
+## 15. Rollback and Multi-Version Deployments
 
-Để có rollback an toàn, phải trả lời câu hỏi: **mã cũ sau rollback sẽ gặp những document nào?**
+For safe rollbacks, answer: **which documents will old code encounter after rolling back?**
 
-Nếu V2 đã ghi `display_name` nhưng xóa `name`, V1 code chỉ biết `name` có thể không đọc được. Nếu V2 đã chuyển `price_vnd` sang một cấu trúc Money object, V1 code có thể lỗi converter hoặc tính giá sai.
+If V2 wrote `display_name` and deleted `name`, V1 code knowing only `name` fails to read. If V2 converted `price_vnd` into a Money object, V1 code may crash in converters or miscalculate prices.
 
-Một trình tự phát hành thực tế:
+Practical release sequence:
 
-| Mốc | Reader | Writer | Dữ liệu |
+| Milestone | Readers | Writers | Data |
 | --- | --- | --- | --- |
-| Trước nâng cấp | V1 | V1 | V1 |
-| Expand | V1/V2 reader cùng tồn tại | Chủ yếu V1-compatible | V1 và vài dạng chuyển tiếp đã kiểm thử |
-| Đổi writer | V2 reader trên mọi tuyến | V2, có cơ chế tương thích cũ nếu cần rollback | V1/V2 |
-| Backfill | V2 | V2 | V1 giảm dần |
-| Cutover | V2 | V2 | V2 là chuẩn |
-| Contract | V2-only | V2-only | Field cũ được loại sau xác nhận |
+| Pre-upgrade | V1 | V1 | V1 |
+| Expand | V1/V2 readers coexist | Mostly V1-compatible | V1 plus tested transitional shapes |
+| Switch writers | V2 readers on all paths | V2, with legacy compatibility if rollback needed | V1/V2 |
+| Backfill | V2 | V2 | V1 shrinking |
+| Cutover | V2 | V2 | V2 is standard |
+| Contract | V2-only | V2-only | Legacy fields dropped after verification |
 
-Không phải hệ thống nào cũng cần dual-write; nếu deploy đồng loạt và tạm ngừng ghi an toàn, quy trình có thể đơn giản hơn. Nhưng nếu có consumer chạy chậm, các job theo lịch hoặc ứng dụng mobile cũ, giai đoạn tương thích có thể dài hơn dự kiến.
+Not every system needs dual-write; if coordinated downtime/cutover is safe, the sequence is simpler. With slow consumers, scheduled jobs, or legacy mobile apps, the compatibility window lasts longer than expected.
 
-### 15.1. Tương thích event/CDC cũng quan trọng
+### 15.1. Event and CDC Compatibility Matter Too
 
-Một job CDC hoặc consumer đẩy dữ liệu sang analytics có thể tiếp tục xuất `name` trong khi API mới chỉ đọc `display_name`. Vì vậy, ngoài repository, hãy kiểm kê:
+A CDC pipeline or analytics consumer may still emit `name` while the new API reads only `display_name`. Beyond repositories, audit:
 
-- Consumer đang deserialize payload JSON;
-- Pipeline CDC và index/report;
-- Export CSV/JSON và backup restore;
-- Batch job chưa nâng version;
-- Các service dùng Couchbase Java SDK trực tiếp.
+- Consumers deserializing JSON payloads;
+- CDC pipelines, downstream indexes, and reports;
+- CSV/JSON exports and backup restores;
+- Un-upgraded batch jobs;
+- Services calling the Couchbase Java SDK directly.
 
-Một schema mới chỉ được xem là ổn định khi **mọi đường ghi/đọc liên quan** đã được kiểm thử, không chỉ service chính.
+A new schema is stable only once **every participating read/write path** has been verified, not just the primary microservice.
 
-## 16. Ma trận kiểm thử tính tương thích và migration
+## 16. Compatibility and Migration Test Matrix
 
-Một bộ fixture nên bao gồm **JSON body thật** từ mỗi phiên bản, không chỉ instance Java tạo bằng constructor mới.
+Test fixtures should contain **raw JSON bodies** from every version, not just Java instances built by new constructors.
 
-| Fixture | Dữ liệu JSON | Kỳ vọng |
+| Fixture | JSON Data | Expectation |
 | --- | --- | --- |
-| V1 thiếu version | `name`, `price_vnd`, không currency/version | Reader nhận V1 theo hợp đồng |
-| V1 version=1 | `name`, `schema_version:1` | Reader nhận V1 |
-| V2 chuẩn | `display_name`, `currency:"VND"`, version=2 | Reader nhận V2 |
-| Chuyển tiếp cùng giá trị | Có `name` và `display_name` giống nhau | Reader chọn nhất quán |
-| Chuyển tiếp xung đột | Hai tên khác nhau | Báo lỗi/đưa vào hòa giải |
-| V2 thiếu display_name | Chỉ có `name`, version=2 | Không âm thầm fallback |
-| V2 currency:null | Key tồn tại, JSON null | Báo lỗi riêng với MISSING |
-| Schema version null | `schema_version:null` | Không mặc định là V1 |
-| Giá string | `price_vnd:"150000"` | Từ chối hoặc converter được phê duyệt |
-| Giá fractional | `price_vnd:150000.5` | Không làm tròn âm thầm |
-| Giá âm | `price_vnd:-1` | Báo lỗi miền |
-| Version tương lai | `schema_version:3` | Không đoán schema mới |
-| Type alias cũ | `_class` tên Java cũ | Đọc được theo chiến lược đã chuẩn bị hoặc báo lỗi rõ |
-| Writer cũ save lại V2 | JSON chứa field mới không có trong class cũ | Field mới không bị mất hoặc writer đã bị chặn |
-| CAS conflict | Hai writer từ cùng CAS | Không mất update |
-| TTL | Document có expiry 60 giây qua migration | Expiry đúng theo hợp đồng |
-| SQL++ query | Filter theo tên trong V1/V2 | Không bỏ sót tài liệu do tên field |
-| Rollback | Reader cũ chạy sau khi writer V2 hoạt động | Được hỗ trợ có chủ đích hoặc bị chặn theo kế hoạch |
+| V1 missing version | `name`, `price_vnd`, no currency/version | Reader accepts V1 per contract |
+| V1 version=1 | `name`, `schema_version:1` | Reader accepts V1 |
+| Standard V2 | `display_name`, `currency:"VND"`, version=2 | Reader accepts V2 |
+| Transition matching values | Identical `name` and `display_name` | Reader picks consistently |
+| Transition conflict | Differing `name` and `display_name` | Errors or routes to reconciliation |
+| V2 missing display_name | Only `name`, version=2 | Does not fall back silently |
+| V2 currency:null | Key exists, JSON null | Errors separately from MISSING |
+| Schema version null | `schema_version:null` | Does not default to V1 |
+| String price | `price_vnd:"150000"` | Rejects or uses approved converter |
+| Fractional price | `price_vnd:150000.5` | Does not truncate silently |
+| Negative price | `price_vnd:-1` | Domain error |
+| Future version | `schema_version:3` | Does not guess future schema |
+| Legacy type alias | Old Java FQCN in `_class` | Resolves per prepared strategy or errors clearly |
+| Old writer re-saves V2 | JSON has new field absent from old class | New field preserved or old writer blocked |
+| CAS conflict | Two writers from same CAS | No lost updates |
+| TTL | Doc with 60s expiry migrated | Expiry matches policy |
+| SQL++ query | Filter by name across V1/V2 | No documents skipped due to field name |
+| Rollback | Old reader runs after V2 writer | Intentionally supported or gated per plan |
 
-### 16.1. Các cấp độ test
+### 16.1. Testing Tiers
 
-- **Unit test normalizer:** đầu vào raw JSON `MISSING`, `NULL`, value và sai kiểu.
-- **Integration test Spring Data:** `findById`, `CouchbaseTemplate`, `save`, mapping constructor và CAS.
-- **Integration test SQL++:** `EXPLAIN`, index, projection và read consistency.
-- **Load test:** backfill theo batch, p95 latency, mức cập nhật index, heap/GC.
-- **Canary test:** deploy subset reader/writer mới, theo dõi fallback/error và rollback diễn tập.
-- **Data reconciliation:** số lượng theo schema, checksum/trường quan trọng và danh sách document còn lỗi.
+- **Normalizer unit tests:** raw JSON inputs covering `MISSING`, `NULL`, values, and wrong types.
+- **Spring Data integration tests:** `findById`, `CouchbaseTemplate`, `save`, constructor mapping, and CAS.
+- **SQL++ integration tests:** `EXPLAIN`, indexes, projections, and scan consistency.
+- **Load tests:** batched backfill, p95 latency, index mutation rate, heap/GC.
+- **Canary tests:** deploy a subset of new readers/writers, track fallbacks/errors, and rehearse rollback.
+- **Data reconciliation:** counts per schema, checksums/critical fields, and list of remaining malformed documents.
 
-Không chạy migration thật chỉ vì unit test Java đã PASS. Trong môi trường test Couchbase, phải chèn **JSON V1 trực tiếp** để bảo đảm code mới không vô tình dựa vào serializer V2.
+Never run a real migration solely because Java unit tests passed. In test Couchbase environments, insert **raw V1 JSON directly** to ensure new code does not rely accidentally on V2 serializers.
 
-### 16.2. Kiểm thử idempotency và độ bao phủ
+### 16.2. Testing Idempotency and Coverage
 
-Sau khi chạy migration hai lần:
+After running the migration twice:
 
-1. Product V1 hợp lệ thành V2 đúng một lần về mặt nội dung.
-2. Product V2 đã hợp lệ không bị đổi tên/giá.
-3. Product `currency:null` không bị biến thành VND.
-4. Product V1 lỗi vẫn ở danh sách cần xử lý, không bị gắn `schema_version:2` giả.
-5. Không có document bị xóa hoặc đổi key ngoài kế hoạch.
-6. TTL/CAS thay đổi theo đúng hợp đồng; nếu một mutation không cần thiết được thực thi, cần xem lại điều kiện WHERE.
-7. Mọi reader/query theo đường truy cập chính vẫn có latency chấp nhận được.
+1. Valid V1 Products become V2 exactly once in content.
+2. Already-valid V2 Products keep their names and prices unchanged.
+3. Products with `currency: null` are not converted to VND.
+4. Malformed V1 Products remain in the remediation list without fake `schema_version: 2` stamps.
+5. Zero documents are deleted or re-keyed unexpectedly.
+6. TTL/CAS behave per contract; if unnecessary mutations fired, tighten `WHERE` predicates.
+7. All primary read/query paths keep acceptable latency.
 
-## 17. Giám sát: biết khi nào được loại code tương thích cũ
+## 17. Monitoring: Knowing When Legacy Compatibility Code Can Be Removed
 
-Một migration dài hạn cần quan sát bằng metric, không chỉ thông báo “job chạy xong”.
+Long-running migrations need metrics, not just "job finished."
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `products_schema_v1_count` | Số document thực còn ở V1 |
-| `products_schema_v2_count` | Số document đã chuẩn hóa |
-| `legacy_read_fallback_total` | Reader còn phải fallback `name` bao nhiêu lần |
-| `schema_invalid_total` | JSON null, sai kiểu, version lạ hoặc field mâu thuẫn |
-| `migration_updated_total` | Số document thực được backfill |
-| `migration_skipped_total` | Số document không đủ điều kiện và cần xử lý |
-| `cas_conflict_total` | Xung đột với writer đang hoạt động |
-| `query_p95_latency` | Hiệu năng truy vấn name/price qua index mới |
-| `expiry_regression_total` | Số document expiry khác với chính sách |
-| `old_writer_activity` | Writer V1 vẫn còn ghi vào `name` hay không |
+| `products_schema_v1_count` | Actual documents still on V1 |
+| `products_schema_v2_count` | Normalized documents |
+| `legacy_read_fallback_total` | How often readers still fall back to `name` |
+| `schema_invalid_total` | JSON nulls, wrong types, unknown versions, or conflicting fields |
+| `migration_updated_total` | Documents actually backfilled |
+| `migration_skipped_total` | Documents failing criteria and needing remediation |
+| `cas_conflict_total` | Conflicts with active writers |
+| `query_p95_latency` | Name/price query performance on new indexes |
+| `expiry_regression_total` | Documents whose expiry diverged from policy |
+| `old_writer_activity` | Whether V1 writers still populate `name` |
 
-Tên metric chỉ là **quy ước minh họa**. Chú ý tính riêng **tỷ lệ** trên mỗi endpoint, dữ liệu theo keyspace/tenant, log đã loại thông tin nhạy cảm và cảnh báo có người chịu trách nhiệm.
+Metric names are **illustrative conventions**. Track **rates** per endpoint, segment by keyspace/tenant, scrub sensitive info from logs, and attach alerts to clear owners.
 
-Nếu thấy `legacy_read_fallback_total` vẫn tăng sau khi backfill, có thể một writer V1 còn chạy, một collection khác chưa migrate hoặc restore đã đưa dữ liệu cũ quay lại. Không xóa code tương thích cho tới khi xác định nguồn.
+If `legacy_read_fallback_total` keeps climbing after backfill, a V1 writer may still be running, another collection may remain unmigrated, or a backup restore reintroduced old data. Never remove compatibility code until the source is identified.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why Dangerous | Fix |
 | --- | --- | --- |
-| “Thêm `@Field` là đọc được dữ liệu cũ” | Annotation không tự hiểu alias field cũ | Read model hai field, converter hoặc migration |
-| “Cứ null thì đặt VND” | MISSING khác NULL; có thể che lỗi dữ liệu V2 | Chỉ áp default theo version và field presence |
-| “Primitive int = 0 nghĩa dữ liệu cũ đã có 0” | Java không giữ được trạng thái chưa biết | Wrapper/DTO/raw JSON và validation |
-| “Schema version có thể lấy từ CAS” | CAS thay đổi mỗi mutation, không theo định dạng JSON | Lưu field schema version riêng |
-| “Đổi `@TypeAlias` là document cũ tự đổi” | `_class` đã lưu không tự migrate | Mapping tương thích hoặc update có kiểm soát |
-| “Mã mới đọc được là xong” | Writer cũ có thể xóa field mới khi save | Test read–modify–write |
-| “Dùng `SELECT p.*` là có document key” | Key thuộc metadata | Chọn `META(p).id` khi cần |
-| “Query name mới sẽ thấy Product V1” | V1 thiếu `display_name` | Query tương thích + index hoặc migration |
-| “UPDATE một lần là không có race” | API cũ có thể ghi lại document V1 | Cutover writer, CAS, idempotency, reconciliation |
-| “SQL++ UPDATE luôn giữ TTL” | `preserve_expiry` ảnh hưởng expiry | Cấu hình và kiểm chứng trên Server/SDK thực |
-| “Migrate mọi document sang version 2 trước” | Field mới có thể vẫn thiếu/sai | Chỉ set version khi dữ liệu đã hợp lệ |
-| “Rollback chỉ cần deploy code cũ” | Code cũ có thể không đọc schema V2 | Thiết kế compatibility window và rollback test |
-| “Reactive tự xử lý schema cũ” | Reactive không đổi converter/JSON semantics | Dùng cùng normalizer và test mapping |
-| “Một global transaction cho backfill triệu document” | Khó kiểm soát tài nguyên, lỗi và rollback | Batch idempotent + checkpoint |
-| “Lỗi document bị bỏ qua là không sao” | Mất Product khỏi tìm kiếm và báo cáo | Quarantine, metric và reconciliation |
+| "Adding `@Field` lets us read old data" | Annotations do not alias legacy field names automatically | Two-field read model, converter, or migration |
+| "Any null means VND" | MISSING differs from NULL; masks V2 data bugs | Default only by verified version and field presence |
+| "Primitive `int = 0` means old data had 0" | Java loses the "unknown" state | Wrappers/DTO/raw JSON + validation |
+| "Derive schema version from CAS" | CAS changes on every mutation, not JSON format | Persist an explicit schema version field |
+| "Changing `@TypeAlias` updates old docs" | Stored `_class` values do not auto-migrate | Compatible mapping or controlled updates |
+| "New code reads fine, so we're done" | Old writers may strip new fields on save | Test read–modify–write |
+| "`SELECT p.*` returns the document key" | Keys live in metadata | Select `META(p).id` explicitly |
+| "New name query finds V1 Products" | V1 lacks `display_name` | Compatibility query + index or migration |
+| "One-shot UPDATE has no races" | Old APIs can overwrite back to V1 | Writer cutover, CAS, idempotency, reconciliation |
+| "SQL++ UPDATE always keeps TTL" | `preserve_expiry` governs expiry behavior | Configure and verify on actual Server/SDK |
+| "Stamp every document version 2 first" | New fields may still be missing or invalid | Set version only once data passes validation |
+| "Rollback just means redeploying old code" | Old code may crash on V2 schema | Compatibility window and rollback drills |
+| "Reactive auto-handles legacy schemas" | Reactive does not alter converters or JSON semantics | Reuse the same normalizer and mapping tests |
+| "One global transaction for million-doc backfill" | Unbounded resource, lock, and rollback risk | Idempotent batches + checkpoints |
+| "Ignoring malformed docs is harmless" | Products vanish from search and reports | Quarantine queue, metrics, and reconciliation |
 
-## 19. Bài thực hành: chuyển đổi hồ sơ khách hàng từ V1 sang V2
+## 19. Practice Exercise: Migrating Customer Profiles from V1 to V2
 
-**Bối cảnh:** collection `shop.crm.customers` có dữ liệu lịch sử:
+**Context:** collection `shop.crm.customers` holds historical data:
 
 V1:
 
 ~~~json
 {
-  "fullName": "Nguyễn Văn A",
+  "fullName": "Nguyen Van A",
   "phone": "0900000000",
   "status": "ACTIVE"
 }
 ~~~
 
-V2 yêu cầu:
+V2 requires:
 
 ~~~json
 {
-  "full_name": "Nguyễn Văn A",
+  "full_name": "Nguyen Van A",
   "phone_e164": "+84900000000",
   "status": "ACTIVE",
   "schema_version": 2
 }
 ~~~
 
-Ràng buộc:
+Constraints:
 
-- Không được tự khẳng định mọi số điện thoại cũ đều là số Việt Nam hợp lệ.
-- Nếu `phone:null` hoặc `phone` sai định dạng, cần đưa vào luồng sửa dữ liệu.
-- Ứng dụng V1 và V2 có thể cùng chạy trong rolling deploy.
-- Customer ID vẫn là document key, không đổi khi chuyển schema.
+- Never assume every legacy phone number is a valid Vietnamese number.
+- If `phone: null` or `phone` is malformed, route to data remediation.
+- V1 and V2 apps may run concurrently during rolling deploys.
+- Customer ID stays the document key across the schema change.
 
-**Yêu cầu:** đề xuất reader tương thích, migration và kế hoạch xóa field cũ.
+**Task:** propose a compatible reader, migration steps, and a cleanup plan for old fields.
 
-### 19.1. Lời giải gợi ý
+### 19.1. Suggested Solution
 
 **Reader:**
 
-- V1 chưa có `schema_version`: lấy `fullName`, `phone`, validate, chuẩn hóa `phone_e164` bằng thư viện/quy tắc đã được chấp thuận.
-- V2: chỉ lấy `full_name`, `phone_e164`; field bắt buộc thiếu/null là lỗi.
-- Nếu cả `fullName` và `full_name` có mặt nhưng khác nhau, đưa vào reconciliation.
-- Đọc qua SDK/raw DTO nếu cần phân biệt missing/null; chỉ dùng entity wrapper khi chính sách cho phép gộp.
+- V1 lacking `schema_version`: read `fullName` and `phone`, validate, and normalize `phone_e164` using an approved phone parsing library/rule set.
+- V2: read only `full_name` and `phone_e164`; missing/null required fields fail validation.
+- If both `fullName` and `full_name` exist and differ, route to reconciliation.
+- Read via SDK/raw DTO when MISSING vs. NULL matters; use entity wrappers only when policies permit collapsing them.
 
 **Migration:**
 
-1. Thống kê V1, V2, số điện thoại lỗi và những document vừa có field cũ/mới.
-2. Deploy reader có khả năng xử lý cả hai.
-3. Ngăn writer V1 ghi đè field mới hoặc đặt cơ chế dual-write có kiểm tra.
-4. Backfill `full_name` nếu `fullName` hợp lệ; chuẩn hóa phone qua thư viện có phân loại quốc gia rõ ràng.
-5. Chỉ đặt `schema_version=2` khi **tất cả field V2 hợp lệ**.
-6. Đối chiếu và xử lý Customer cần sửa tay.
-7. Khi reader/writer V1 ngừng hoạt động, mới `UNSET fullName, phone`.
-8. Kiểm thử rollback, CAS, TTL nếu có và truy vấn theo tên/số điện thoại.
+1. Audit V1, V2, malformed phone counts, and documents carrying both old and new fields.
+2. Deploy readers capable of handling both schemas.
+3. Prevent V1 writers from overwriting new fields or enable audited dual-writes.
+4. Backfill `full_name` when `fullName` is valid; normalize phone numbers via a library with explicit country classification.
+5. Set `schema_version=2` only when **all V2 fields are valid**.
+6. Reconcile and manually remediate flagged Customers.
+7. Only after V1 readers/writers stop, run `UNSET fullName, phone`.
+8. Test rollback, CAS, TTL if applicable, and queries by name/phone.
 
-Đặc biệt, **không dùng một câu SQL++ nối `"+84"` với mọi `phone`**. Điều đó có thể biến số quốc tế hoặc số sai định dạng thành dữ liệu giả.
+Specifically, **never run a SQL++ statement prepending `"+84"` to every `phone`**. That corrupts international or malformed phone strings into plausible-looking fake data.
 
-### 19.2. Bài SQL++ để kiểm kê trước migration
+### 19.2. Pre-Migration Inventory SQL++
 
 ~~~sql
 SELECT META(c).id AS customerKey,
@@ -1074,51 +1074,51 @@ WHERE c.schema_version IS MISSING
 LIMIT 100;
 ~~~
 
-Truy vấn này chỉ **đọc để kiểm kê**, không tự chuẩn hóa số điện thoại. Đối với dữ liệu có thông tin cá nhân, không xuất toàn bộ kết quả vào log hoặc tệp công khai; giới hạn quyền và số dòng đọc.
+This query is strictly **read-only for inventory**; it does not normalize phone numbers. Because records hold personal data, never dump full outputs to logs or public files; restrict permissions and limit row counts.
 
-### 19.3. Câu hỏi tự kiểm tra
+### 19.3. Self-Check Questions
 
-1. **Thêm `@Field("full_name")` có tự đọc field V1 `fullName` không?** Không.
-2. **`MISSING` và JSON `null` có giống nhau không?** Không; reader cần hợp đồng xử lý riêng.
-3. **`@Version` có phải `schema_version` không?** Không; `@Version` gắn với CAS.
-4. **Reader V2 đọc được V1 có chứng minh writer V1 không phá V2 không?** Không; cần test read–modify–write.
-5. **Tại sao cần expand trước migrate?** Để mọi reader có thể xử lý dữ liệu trong giai đoạn chuyển tiếp.
-6. **Khi nào mới có thể xóa field cũ?** Sau khi toàn bộ reader/writer cũ ngừng, dữ liệu đã đối chiếu và rollback được chuẩn bị.
-7. **Nếu Product/Customer có TTL, migration UPDATE có chắc bảo toàn không?** Không; phải kiểm tra/cấu hình `preserve_expiry`.
-8. **Đổi tên field có tự đổi document key không?** Không.
-9. **Nếu query `WHERE full_name = $name` chạy trên dữ liệu V1, điều gì xảy ra?** Có thể bỏ sót tài liệu chỉ chứa `fullName`.
-10. **Có nên đổi số điện thoại string lỗi thành số bằng cách ép kiểu tự động không?** Không; phải validate và phân loại trước.
-11. **Reactive repository có tự chuẩn hóa các JSON schema không?** Không; dùng mapping/normalizer tương đương.
-12. **Có thể dùng một transaction cho toàn bộ migration hàng triệu document không?** Không phù hợp; cần batch, checkpoint, idempotency và đối chiếu.
+1. **Does adding `@Field("full_name")` automatically read V1's `fullName`?** No.
+2. **Are `MISSING` and JSON `null` identical?** No; readers need distinct contracts.
+3. **Is `@Version` the same as `schema_version`?** No; `@Version` tracks CAS.
+4. **Does V2 reader reading V1 prove V1 writer won't break V2?** No; test read–modify–write.
+5. **Why expand before migrating?** So every reader can handle both schemas during transition.
+6. **When is it safe to delete legacy fields?** After all legacy readers/writers stop, data is reconciled, and rollback plans are ready.
+7. **If Products/Customers carry TTL, does migration `UPDATE` automatically preserve it?** No; check and configure `preserve_expiry`.
+8. **Does renaming a field automatically rename the document key?** No.
+9. **What happens if `WHERE full_name = $name` runs over V1 data?** It misses documents containing only `fullName`.
+10. **Should malformed string phone numbers be auto-cast to numbers?** No; validate and classify first.
+11. **Does a reactive repository automatically normalize JSON schemas?** No; use the same mapping/normalizer rules.
+12. **Can a single transaction migrate millions of documents?** Unsuitable; use batching, checkpoints, idempotency, and reconciliation.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- [ ] Liệt kê JSON V1/V2 và các biến thể thực tế trong cùng collection.
-- [ ] Phân biệt rõ reader mới đọc cũ và reader cũ đọc mới.
-- [ ] Xác nhận field MISSING, NULL, rỗng, sai kiểu và giá trị miền không hợp lệ.
-- [ ] Có `schema_version` tường minh nếu thực sự cần; không nhầm với `@Version`/CAS/`_class`.
-- [ ] Với rename field, chọn phương án đọc hai field, converter, DTO hoặc migration, không dựa riêng vào `@Field`.
-- [ ] Đặt default chỉ khi có bằng chứng từ schema cũ và quy tắc nghiệp vụ.
-- [ ] Không sinh ID, timestamp hoặc dữ liệu lịch sử mới trong constructor persistence.
-- [ ] Kiểm tra cả `findById`, `CouchbaseTemplate`, SQL++ query và read–modify–write.
-- [ ] Thiết kế index/query tạm cho field legacy và V2; đo `EXPLAIN` trước khi thêm index.
-- [ ] Trước migration, triển khai reader tương thích và kiểm kê mọi writer cũ.
-- [ ] Backfill theo batch có điều kiện, idempotent, checkpoint, reconciliation và rollback.
-- [ ] Chỉ tăng `schema_version` khi tất cả field bắt buộc của V2 đã hợp lệ.
-- [ ] Bảo vệ CAS, quyền ghi, concurrency và `preserve_expiry` khi UPDATE.
-- [ ] Không contract field cũ khi còn reader/writer V1 hoặc có backlog consumer.
-- [ ] Có test fixture JSON cũ thật, JSON lỗi, TTL, CAS conflict và rollback.
-- [ ] Theo dõi fallback/version distribution và xóa index tạm sau cutover.
-- [ ] Giữ số liệu khách hàng/PII trong báo cáo migration theo chính sách bảo mật.
+- [ ] Inventory V1/V2 JSON shapes and real variants within the collection.
+- [ ] Distinguish new-reader-on-old-data from old-reader-on-new-data.
+- [ ] Identify MISSING, NULL, empty, wrong-type, and domain-invalid values.
+- [ ] Include explicit `schema_version` when needed; never confuse it with `@Version`/CAS/`_class`.
+- [ ] For field renames, choose dual-field reads, converters, DTOs, or migrations rather than relying on `@Field` alone.
+- [ ] Apply defaults only with verified legacy schema evidence and approved domain rules.
+- [ ] Never generate IDs, timestamps, or fresh historical state in persistence constructors.
+- [ ] Test `findById`, `CouchbaseTemplate`, SQL++ queries, and read–modify–write paths.
+- [ ] Design transitional queries/indexes for legacy and V2 fields; inspect `EXPLAIN` before adding indexes.
+- [ ] Deploy compatible readers and inventory all old writers before migrating.
+- [ ] Backfill in conditional, idempotent batches with checkpoints, reconciliation, and rollback.
+- [ ] Increment `schema_version` only when all required V2 fields are valid.
+- [ ] Guard CAS, write permissions, concurrency, and `preserve_expiry` during `UPDATE`s.
+- [ ] Never contract old fields while V1 readers/writers or consumer backlogs remain.
+- [ ] Test with real legacy JSON fixtures, malformed JSON, TTL, CAS conflicts, and rollbacks.
+- [ ] Monitor fallback/version distributions and drop temporary indexes after cutover.
+- [ ] Protect customer metrics/PII in migration reports per security policies.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Field`, object mapping, constructor, metadata và cách materialize entity.
-- [Spring Data Commons — Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructor selection, record, property population, immutable data.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD qua KV, derived queries và SQL++.
-- [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): bucket/scope/collection và mapping entity.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Field`, object mapping, constructors, metadata, and entity materialization.
+- [Spring Data Commons — Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructor resolution, records, property population, and immutable data.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD via KV, derived queries, and SQL++.
+- [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): bucket/scope/collection and entity mapping.
 - [Couchbase Server — SQL++ Conditional Functions for Unknowns](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/condfununknown.html): `IFMISSING`, `IFNULL`, `IFMISSINGORNULL`.
-- [Couchbase Server — SQL++ Type Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/typefun.html): `ISNUMBER`, `ISSTRING` và kiểm tra kiểu.
-- [Couchbase Server — SQL++ UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html): `SET`, `UNSET`, điều kiện UPDATE và `preserve_expiry`.
-- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): secondary index, biểu thức index và `INCLUDE MISSING`.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): truy cập JSON body, CAS và key document.
+- [Couchbase Server — SQL++ Type Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/typefun.html): `ISNUMBER`, `ISSTRING`, and type checking.
+- [Couchbase Server — SQL++ UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html): `SET`, `UNSET`, UPDATE predicates, and `preserve_expiry`.
+- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): secondary indexes, expression indexes, and `INCLUDE MISSING`.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): accessing JSON bodies, CAS, and document keys.

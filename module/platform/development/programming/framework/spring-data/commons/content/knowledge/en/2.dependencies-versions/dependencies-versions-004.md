@@ -1,139 +1,139 @@
-# Kiểm tra dependency tree và phát hiện lệch phiên bản
+# Inspecting the Dependency Tree and Detecting Version Skew
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong ứng dụng Spring Data, việc khai báo một starter hoặc một dependency chưa cho biết đầy đủ những thư viện và phiên bản sẽ được dùng. Spring Data JPA, MongoDB và các module khác có thể đưa Spring Data Commons vào gián tiếp. BOM, dependency management, dependency trực tiếp và quy tắc phân giải xung đột cùng ảnh hưởng đến phiên bản cuối cùng.
+In a Spring Data application, declaring a starter or a single dependency does not reveal all libraries and versions that will be used. Spring Data JPA, MongoDB, and other modules can bring Spring Data Commons in transitively. BOMs, dependency management, direct dependencies, and conflict-resolution rules all influence the final version.
 
-Bài học thuộc chương **Phụ thuộc và phiên bản** của module SPRING_DATA_COMMONS. Mục tiêu là đọc được dependency tree, tìm nguyên nhân một phiên bản Commons được chọn và phát hiện những trường hợp bộ thư viện thực tế khác với bộ phiên bản dự kiến.
+This lesson belongs to the **Dependencies and Versions** chapter of the SPRING_DATA_COMMONS module. The goal is to read the dependency tree, find why a given Commons version was selected, and detect cases where the actual library set diverges from the intended version set.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phiên bản được yêu cầu, được quản lý, được chọn và thực sự được nạp khi chạy.
-- Dùng báo cáo Maven hoặc Gradle để lần theo dependency trực tiếp và bắc cầu.
-- Nhận diện override, constraint hoặc quy tắc phân giải làm lệch phiên bản.
-- Đề xuất cách sửa dựa trên bộ phiên bản tương thích thay vì chỉnh từng JAR theo cảm tính.
-- Kiểm tra đúng module, phạm vi classpath và môi trường có lỗi.
+- Distinguish between requested, managed, resolved/selected, and actually loaded runtime versions.
+- Use Maven or Gradle reports to trace direct and transitive dependencies.
+- Identify overrides, constraints, or resolution rules that cause version skew.
+- Propose fixes based on a compatible version set instead of tweaking individual JARs by guesswork.
+- Inspect the exact module, classpath scope, and environment where the error occurs.
 
-Các lệnh bên dưới là hướng dẫn thực hành cho dự án của người học. Dùng nhóm lệnh phù hợp với công cụ build của dự án; không cần chuyển đổi giữa Maven và Gradle để làm cùng một việc. Ví dụ Windows giả định dự án có wrapper tương ứng.
+The commands below are practical guides for the learner's project. Use the command set matching your project's build tool; there is no need to switch between Maven and Gradle to do the same task. Windows examples assume the project includes the corresponding wrapper.
 
-## 1. Vì sao cần kiểm tra Commons trong dependency tree?
+## 1. Why Inspect Commons in the Dependency Tree?
 
-Spring Data Commons cung cấp những hợp đồng và hạ tầng chung như repository, CRUD, phân trang, sắp xếp, xử lý truy vấn, projection, Query by Example, auditing và metadata. Các module lưu trữ sử dụng phần nền tảng đó để tích hợp với công nghệ cụ thể.
+Spring Data Commons provides shared contracts and infrastructure such as repositories, CRUD, pagination, sorting, query handling, projections, Query by Example, auditing, and metadata. Store modules use that foundation to integrate with specific technologies.
 
-Ví dụ, ứng dụng có thể khai báo Spring Data JPA mà không khai báo Commons trực tiếp:
-
-~~~text
-Ứng dụng
-  -> starter hoặc module Spring Data JPA
-       -> Spring Data Commons
-       -> các dependency phục vụ JPA
-~~~
-
-Một thư viện mở rộng cũng có thể kéo Commons vào qua một đường khác:
+For example, an application may declare Spring Data JPA without declaring Commons directly:
 
 ~~~text
-Ứng dụng
-  -> thư viện mở rộng repository
+Application
+  -> Spring Data JPA starter or module
+       -> Spring Data Commons
+       -> JPA-supporting dependencies
+~~~
+
+An extension library can also pull Commons in through a different path:
+
+~~~text
+Application
+  -> repository extension library
        -> Spring Data Commons
 ~~~
 
-Khi hai đường đi yêu cầu những phiên bản khác nhau, công cụ build phải quyết định phiên bản nào được sử dụng trên classpath đang xét. Phiên bản được chọn có thể chịu tác động của BOM hoặc một khai báo ghi đè nằm ngoài chỗ khai báo starter.
+When two paths request different versions, the build tool must decide which version is used on the classpath under evaluation. The selected version can be influenced by a BOM or an overriding declaration located elsewhere from the starter declaration.
 
-Hậu quả có thể xuất hiện ngay lúc khởi động repository, lúc tạo projection, hoặc chỉ khi gọi một chức năng auditing hay metadata cụ thể. Việc ứng dụng đã biên dịch được chưa chứng minh mọi thành phần hạ tầng có thể liên kết và hoạt động đúng khi chạy.
+Consequences may appear right at repository startup, when creating projections, or only when invoking a specific auditing or metadata feature. An application compiling successfully does not prove all infrastructure components can link and run properly at runtime.
 
-Tuy vậy, hai yêu cầu phiên bản khác nhau trong đồ thị chưa tự chứng minh ứng dụng bị lỗi. Cần xem phiên bản được chọn, nguồn quản lý và tính tương thích của các thành phần thực sự dùng nó.
+Still, two differing version requests in the graph do not by themselves prove the application is broken. You must inspect the selected version, the management source, and the compatibility of components actually using it.
 
-## 2. Bốn lớp thông tin cần phân biệt
+## 2. Four Layers of Information to Distinguish
 
-| Lớp thông tin | Câu hỏi cần trả lời | Nguồn bằng chứng |
+| Layer | Question to answer | Source of evidence |
 | --- | --- | --- |
-| Phiên bản được yêu cầu | Một dependency trực tiếp hoặc bắc cầu đề nghị phiên bản nào? | Khai báo dependency và các đường đi trong đồ thị. |
-| Phiên bản được quản lý hoặc bị ràng buộc | BOM, dependency management, constraint hoặc rule quy định điều gì? | Effective POM, cấu hình platform, constraint và quy tắc phân giải. |
-| Phiên bản được chọn | Resolver quyết định dùng phiên bản nào cho classpath đang xét? | Dependency tree, báo cáo dependencies và dependency insight. |
-| Phiên bản thực sự được nạp | Tiến trình đang chạy lấy class từ JAR hoặc nguồn nào? | Artifact triển khai và thông tin class loading của tiến trình đó. |
+| Requested version | Which version does a direct or transitive dependency ask for? | Dependency declarations and paths in the graph. |
+| Managed or constrained version | What do BOMs, dependency management, constraints, or rules specify? | Effective POM, platform config, constraints, and resolution rules. |
+| Selected version | Which version did the resolver choose for the classpath under inspection? | Dependency tree, dependencies report, and dependency insight. |
+| Actually loaded version | From which JAR or source does the running process load the class? | Deployment artifact and class-loading details of that process. |
 
-Bốn lớp này có thể khác nhau mà không mâu thuẫn. Ví dụ, một thư viện yêu cầu Commons cũ, BOM quản lý Commons ở bản khác, resolver chọn bản do BOM quản lý, còn môi trường triển khai lại đang chạy artifact được đóng gói từ lần build trước.
+These four layers can differ without contradiction. For example, a library requests an older Commons, a BOM manages Commons at another version, the resolver picks the BOM-managed version, while the deployment environment happens to be running an artifact packaged from an earlier build.
 
-Vì thế, câu “dự án dùng Commons phiên bản nào?” chỉ có ý nghĩa khi kèm theo ngữ cảnh: module nào, configuration hoặc scope nào, profile nào và bản triển khai nào.
+Therefore, the question "which version of Commons does the project use?" is meaningful only with context: which module, which configuration or scope, which profile, and which deployment artifact.
 
-### Phiên bản lệch so với điều gì?
+### Version Skew Relative to What?
 
-Trong bài này, **lệch phiên bản** là trường hợp phiên bản được chọn hoặc được nạp khác với bộ phiên bản mà dự án dự định sử dụng và kiểm chứng.
+In this lesson, **version skew** refers to cases where the selected or loaded version differs from the version set the project intends to use and verify.
 
-Điểm so sánh thường là bộ dependency do Spring Boot quản lý, một Spring Data BOM được dự án chủ động chọn, hoặc một cấu hình phiên bản đã được xác nhận cho dự án.
+The baseline for comparison is typically the Spring Boot-managed dependency set, a Spring Data BOM explicitly chosen by the project, or a version configuration already confirmed for the project.
 
-Không dùng quy tắc “mọi artifact Spring đều phải có cùng số phiên bản”. Spring Boot, Spring Framework, Spring Data Commons và các module Spring Data có hệ phiên bản và vòng đời riêng. Ngay trong hệ Spring Data, tên hoặc số của một release train/BOM cũng không phải yêu cầu mọi artifact mang cùng chuỗi phiên bản.
+Do not apply a rule that "every Spring artifact must share the same version number." Spring Boot, Spring Framework, Spring Data Commons, and Spring Data modules have independent versioning schemes and lifecycles. Even within Spring Data, a release train/BOM name or number is not a requirement that every artifact bear the same version string.
 
-## 3. Hiểu đường đi của dependency trước khi đọc báo cáo
+## 3. Understand Dependency Paths Before Reading Reports
 
-### 3.1. Dependency trực tiếp và bắc cầu
+### 3.1. Direct and Transitive Dependencies
 
-- **Dependency trực tiếp** được khai báo cho chính module ứng dụng.
-- **Dependency bắc cầu** xuất hiện vì một dependency khác cần nó.
-- **Dependency management hoặc platform** cung cấp thông tin quản lý hay ràng buộc phiên bản; riêng việc quản lý một dependency chưa đồng nghĩa đưa JAR đó vào classpath.
+- **Direct dependencies** are declared on the application module itself.
+- **Transitive dependencies** appear because another dependency requires them.
+- **Dependency management or platforms** supply version management or constraint metadata; merely managing a dependency does not place that JAR onto the classpath.
 
-Ví dụ, một BOM có thể quản lý Commons ngay cả khi ứng dụng chưa sử dụng module Spring Data nào. Muốn có Commons trong đồ thị thực tế, vẫn cần một dependency trực tiếp hoặc bắc cầu dẫn đến nó.
+For instance, a BOM can manage Commons even if the application uses no Spring Data module yet. To have Commons in the actual graph, a direct or transitive dependency leading to it is still required.
 
-### 3.2. Cùng một artifact xuất hiện nhiều lần trong cây
+### 3.2. The Same Artifact Appearing Multiple Times in the Tree
 
-Đồ thị dependency có thể có nhiều đường đi tới cùng một artifact. Báo cáo dạng cây thường phải biểu diễn lại các đường đi đó bằng ký hiệu rút gọn.
+A dependency graph can have multiple paths leading to the same artifact. Tree-shaped reports often represent repeated paths using abbreviated notation.
 
 ~~~text
-Ứng dụng
-  +-> module JPA ---------+
-  |                      +-> spring-data-commons
-  +-> thư viện mở rộng ---+
+Application
+  +-> JPA module ----------+
+  |                        +-> spring-data-commons
+  +-> extension library ---+
 ~~~
 
-Hai đường đi tới Commons không tự động có nghĩa hai bản Commons được đặt vào cùng một classpath. Resolver có thể chọn một phiên bản dùng chung và ghi chú những yêu cầu còn lại là đã bị thay thế hoặc bị lược bỏ.
+Two paths to Commons do not automatically mean two copies of Commons are placed onto the same classpath. The resolver may pick one shared version and annotate the remaining requests as omitted or superseded.
 
-Cần tách ba hiện tượng:
+Three phenomena must be separated:
 
-1. Có nhiều đường đi tới cùng artifact.
-2. Có nhiều yêu cầu phiên bản cho artifact đó.
-3. Có nhiều bản JAR hoặc nhiều class trùng tên thực sự xuất hiện trong môi trường chạy.
+1. Having multiple paths to the same artifact.
+2. Having multiple version requests for that artifact.
+3. Actually having multiple JARs or duplicate class names in the runtime environment.
 
-Dependency tree chủ yếu giúp quan sát hai hiện tượng đầu. Hiện tượng thứ ba có thể cần kiểm tra thêm artifact đóng gói, classloader hoặc thư viện do môi trường chạy cung cấp.
+The dependency tree mainly helps observe the first two phenomena. The third may require inspecting the packaged artifact, classloaders, or libraries supplied by the runtime container.
 
-## 4. Kiểm tra với Maven
+## 4. Inspecting with Maven
 
-### 4.1. Bắt đầu từ đúng module và cấu hình
+### 4.1. Start from the Exact Module and Configuration
 
-Đứng trong module ứng dụng cần phân tích, chạy:
+From within the application module to analyze, run:
 
 ~~~powershell
 .\mvnw.cmd dependency:tree
 ~~~
 
-Đây là báo cáo dependency của dự án theo cấu hình Maven đang có hiệu lực. Nếu dự án có nhiều module, hãy xác định module tạo ra ứng dụng có lỗi. Báo cáo của module thư viện dùng chung chưa chắc phản ánh toàn bộ dependency của ứng dụng cuối.
+This outputs the project's dependency report under the active Maven configuration. In a multi-module project, identify the module producing the failing application. A shared library module's report does not necessarily reflect all dependencies of the final application.
 
-Nếu lỗi chỉ xuất hiện khi bật một profile, dùng cùng profile đó khi phân tích:
+If the error occurs only when a profile is active, pass that same profile during analysis:
 
 ~~~powershell
 .\mvnw.cmd -Pproduction dependency:tree
 ~~~
 
-Tên profile ở đây chỉ là ví dụ và phải được thay bằng profile thực tế. Không tự thêm một profile không tồn tại rồi coi kết quả là đại diện cho môi trường triển khai.
+The profile name here is only an example and must be replaced with the actual profile. Do not invent a nonexistent profile and treat its output as representative of the deployment environment.
 
-### 4.2. Thu hẹp vào các artifact Spring Data
+### 4.2. Narrow Down to Spring Data Artifacts
 
 ~~~powershell
 .\mvnw.cmd dependency:tree "-Dincludes=org.springframework.data:*" -Dverbose
 ~~~
 
-Để tập trung vào Commons:
+To focus specifically on Commons:
 
 ~~~powershell
 .\mvnw.cmd dependency:tree "-Dincludes=org.springframework.data:spring-data-commons" -Dverbose
 ~~~
 
-Báo cáo lọc giúp tìm phiên bản và đường đi quan trọng nhanh hơn. Khi cần hiểu đầy đủ dependency bao quanh, quay lại báo cáo không lọc. Không coi phần không xuất hiện trong một báo cáo đã lọc là bằng chứng rằng dependency đó hoàn toàn không tồn tại.
+A filtered report helps locate key versions and paths faster. When you need full visibility into surrounding dependencies, return to an unfiltered report. Do not treat something absent from a filtered report as proof that the dependency does not exist at all.
 
-Tùy phiên bản Maven Dependency Plugin và cách hiển thị, phần verbose có thể cung cấp thông tin dependency bị lược bỏ hoặc phiên bản được quản lý. Cách trình bày cụ thể có thể khác, nhưng mục tiêu vẫn là xác định yêu cầu nào bị thay thế và phiên bản nào còn được chọn.
+Depending on the Maven Dependency Plugin version and output format, verbose mode can reveal omitted dependencies or managed versions. Exact formatting may vary, yet the goal remains identifying which requests were superseded and which version remains selected.
 
-### 4.3. Đọc một tình huống xung đột
+### 4.3. Reading a Conflict Scenario
 
-Đoạn sau là dữ liệu minh họa đã rút gọn. Các số phiên bản chỉ dùng để giải thích cơ chế phân giải, không phải bộ phiên bản được đề xuất cho dự án.
+The snippet below is simplified illustrative data. Version numbers are used solely to explain resolution mechanics, not as a recommended version set for a project.
 
 ~~~text
 com.example:customer-app:jar:1.0
@@ -143,34 +143,34 @@ com.example:customer-app:jar:1.0
 \- org.springframework.data:spring-data-commons:jar:3.3.1:compile
 ~~~
 
-Cách đọc:
+How to read it:
 
-- Ứng dụng phụ thuộc trực tiếp vào thư viện mở rộng.
-- Thư viện mở rộng yêu cầu Commons 3.2.5.
-- Ứng dụng cũng khai báo trực tiếp Commons 3.3.1.
-- Trong tình huống này, resolver chọn 3.3.1; yêu cầu 3.2.5 không tạo thêm một bản Commons tương ứng trên classpath đang xét.
+- The application depends directly on the extension library.
+- The extension library requests Commons 3.2.5.
+- The application also directly declares Commons 3.3.1.
+- In this scenario, the resolver picks 3.3.1; the 3.2.5 request does not add an extra Commons copy onto the inspected classpath.
 
-Với Maven, quy tắc hòa giải dependency thông thường ưu tiên đường đi gần dự án hơn; khi các đường đi có cùng độ sâu, thứ tự khai báo có thể ảnh hưởng đến kết quả. Dependency management cũng có thể quản lý phiên bản bắc cầu. Vì vậy, không nên suy luận rằng Maven luôn chọn bản có số lớn nhất.
+In Maven, standard dependency mediation favors paths closer to the project; when paths have equal depth, declaration order can affect the outcome. Dependency management can also govern transitive versions. Therefore, do not infer that Maven always picks the highest version number.
 
-Dù chỉ còn một phiên bản được chọn, vẫn cần xem thư viện mở rộng có tương thích với Commons đó hay không. Chọn được một phiên bản duy nhất là kết quả phân giải dependency; tương thích nhị phân và hành vi là câu hỏi tiếp theo.
+Even when a single version is selected, verify whether the extension library is compatible with that Commons version. Selecting a single version is the output of dependency resolution; binary and behavioral compatibility is the next question.
 
-### 4.4. Dùng effective POM để tìm nguồn quản lý
+### 4.4. Use Effective POM to Find the Management Source
 
 ~~~powershell
 .\mvnw.cmd help:effective-pom -Dverbose
 ~~~
 
-Effective POM giúp quan sát cấu hình đã được tổng hợp từ POM hiện tại, parent, profile đang hoạt động và dependency management liên quan. Tùy khả năng của plugin, chế độ verbose có thể bổ sung thông tin nguồn của các phần tử cấu hình.
+Effective POM lets you inspect the configuration aggregated from the current POM, parent, active profiles, and related dependency management. Depending on plugin capabilities, verbose mode can add provenance details for configuration elements.
 
-Khi Commons khác dự kiến, kiểm tra:
+When Commons differs from expectations, check:
 
-- Có khai báo trực tiếp spring-data-commons kèm version hay không.
-- Dependency management đang quản lý Commons ở phiên bản nào.
-- Có nhiều BOM hoặc parent cùng ảnh hưởng tới bộ Spring hay không.
-- Profile đang bật có thay đổi dependency, property hoặc dependency management hay không.
-- Có property được dự án dùng để ghi đè phiên bản hay không.
+- Whether `spring-data-commons` is declared directly with an explicit version.
+- Which version dependency management specifies for Commons.
+- Whether multiple BOMs or parents jointly influence the Spring set.
+- Whether an active profile modifies dependencies, properties, or dependency management.
+- Whether project properties are being used to override versions.
 
-Ví dụ một khai báo trực tiếp có version:
+Example of a direct declaration with a version:
 
 ~~~xml
 <dependency>
@@ -180,63 +180,63 @@ Ví dụ một khai báo trực tiếp có version:
 </dependency>
 ~~~
 
-Trong ví dụ này, version nằm ngay trên dependency trực tiếp có thể giữ Commons ở một bản riêng dù dự án đã có quản lý phiên bản ở cấp khác. Nếu dự án muốn theo bộ phiên bản được quản lý, cần đánh giá việc bỏ version ghi đè hoặc bỏ dependency trực tiếp nếu nó vốn đã được kéo vào đúng cách.
+In this example, the version on the direct dependency can pin Commons to a separate release even if the project already has version management at another level. If the project intends to follow the managed version set, evaluate removing the overriding version or removing the direct dependency if it is already pulled in properly.
 
-Không xóa dependency trực tiếp chỉ vì nó cũng xuất hiện bắc cầu. Nếu mã của module sử dụng trực tiếp API của Commons, dự án có thể chủ động khai báo dependency đó để thể hiện nhu cầu rõ ràng, đồng thời để BOM quản lý version.
+Do not delete a direct dependency merely because it also appears transitively. If the module's code directly uses Commons APIs, the project may intentionally declare that dependency to express the requirement clearly while letting the BOM manage the version.
 
-### 4.5. Kiểm tra phạm vi liên quan đến lỗi
+### 4.5. Check the Scope Relevant to the Error
 
 ~~~powershell
 .\mvnw.cmd dependency:tree "-Dscope=runtime"
 ~~~
 
-Lệnh này giúp tập trung vào tập dependency theo phạm vi runtime mà Maven báo cáo. Cần kết hợp cách đóng gói thực tế của ứng dụng, đặc biệt nếu có dependency mang scope provided, dependency chỉ dùng cho test hoặc thư viện do container cung cấp.
+This command helps focus on dependencies under the runtime scope reported by Maven. Combine this with the application's actual packaging, especially when there are `provided`-scope dependencies, test-only dependencies, or container-supplied libraries.
 
-Một bài kiểm thử chạy thành công với dependency test bổ sung không chứng minh artifact triển khai có cùng classpath. Tương tự, dependency ở compile time không tự bảo đảm có mặt trong môi trường runtime cuối cùng.
+A test passing with extra test dependencies does not prove the deployment artifact has the same classpath. Similarly, a compile-time dependency does not guarantee presence in the final runtime environment.
 
-## 5. Kiểm tra với Gradle
+## 5. Inspecting with Gradle
 
-### 5.1. Chọn đúng configuration
+### 5.1. Choose the Right Configuration
 
-Với một ứng dụng Java theo cấu hình thông dụng của Gradle:
+For a Java application using standard Gradle configuration:
 
 ~~~powershell
 .\gradlew.bat dependencies --configuration runtimeClasspath
 ~~~
 
-Trong dự án nhiều module, chỉ định module ứng dụng:
+In a multi-module project, target the application module:
 
 ~~~powershell
 .\gradlew.bat :app:dependencies --configuration runtimeClasspath
 ~~~
 
-:app là tên module minh họa. Configuration có thể khác trong dự án Android, multiplatform hoặc khi plugin định nghĩa mô hình riêng; không mặc định mọi dự án đều có cùng tập configuration.
+`:app` is an illustrative module name. Configurations may differ in Android, multiplatform, or custom plugin setups; do not assume every project has the exact same set of configurations.
 
-Những configuration thường cần so sánh trong ứng dụng Java gồm:
+Configurations commonly compared in a Java application include:
 
-| Configuration | Khi nào cần xem |
+| Configuration | When to inspect |
 | --- | --- |
-| compileClasspath | Xem dependency dùng để biên dịch mã chính. |
-| runtimeClasspath | Xem dependency phục vụ chạy mã chính theo mô hình build. |
-| testRuntimeClasspath | Xem dependency khi chạy test và so sánh với runtime của ứng dụng. |
+| compileClasspath | Inspect dependencies used to compile main code. |
+| runtimeClasspath | Inspect dependencies used to run main code per the build model. |
+| testRuntimeClasspath | Inspect dependencies when running tests and compare with the application runtime. |
 
-Nếu lỗi xuất hiện ở runtime, bắt đầu với runtime của đúng module. Sau đó mới so sánh compile hoặc test khi có dấu hiệu chênh lệch.
+If the error occurs at runtime, start with the runtime configuration of the exact module. Only then compare compile or test configurations if there are signs of divergence.
 
-### 5.2. Dùng dependency insight để hỏi “vì sao chọn bản này?”
+### 5.2. Use Dependency Insight to Ask "Why Was This Version Selected?"
 
 ~~~powershell
 .\gradlew.bat :app:dependencyInsight --dependency org.springframework.data:spring-data-commons --configuration runtimeClasspath
 ~~~
 
-Báo cáo dependencies cho bức tranh tổng thể của configuration. Báo cáo dependencyInsight tập trung vào một dependency, các yêu cầu dẫn tới nó và lý do lựa chọn.
+The `dependencies` report gives the overall picture of a configuration. The `dependencyInsight` report focuses on a single dependency, the requests leading to it, and the selection rationale.
 
-Một báo cáo có thể thể hiện những nguyên nhân như phân giải xung đột, constraint, rule hoặc force. Tên và bố cục phần giải thích phụ thuộc phiên bản Gradle và cơ chế quản lý dependency được dự án sử dụng.
+A report may show reasons such as conflict resolution, constraints, rules, or force. The exact labels and layout depend on the Gradle version and dependency-management mechanism used by the project.
 
-Không dừng ở dòng hiển thị Commons. Hãy đọc phần lý do lựa chọn và các đường đi phía dưới để tìm dependency hoặc chính sách đưa phiên bản đó vào.
+Do not stop at the line displaying Commons. Read the selection reasons and the paths beneath it to locate the dependency or policy introducing that version.
 
-### 5.3. Hiểu các ký hiệu phổ biến
+### 5.3. Understanding Common Symbols
 
-Ví dụ rút gọn, tiếp tục dùng số phiên bản minh họa:
+Condensed example, continuing with illustrative version numbers:
 
 ~~~text
 +--- com.example:repository-extension:1.0
@@ -244,111 +244,111 @@ Ví dụ rút gọn, tiếp tục dùng số phiên bản minh họa:
 \--- org.springframework.data:spring-data-commons:3.3.1
 ~~~
 
-Dòng 3.2.5 -> 3.3.1 có nghĩa dependency yêu cầu 3.2.5, nhưng configuration này chọn 3.3.1. Nó không nói rằng Gradle sẽ nạp lần lượt cả hai bản.
+The line `3.2.5 -> 3.3.1` means the dependency requested 3.2.5, yet this configuration selected 3.3.1. It does not state that Gradle will load both versions sequentially.
 
-Những ký hiệu khác thường gặp:
+Other commonly seen symbols:
 
-| Ký hiệu | Cách hiểu |
+| Symbol | How to interpret |
 | --- | --- |
-| A -> B | Yêu cầu phiên bản A đã được phân giải thành phiên bản B. |
-| (*) | Nhánh dependency đã được hiển thị ở nơi khác nên được rút gọn. |
-| (c) | Một dependency constraint; bản thân dòng đó không đại diện cho việc thêm một JAR. |
+| A -> B | A request for version A resolved to version B. |
+| (*) | This dependency branch was already displayed elsewhere and is omitted here. |
+| (c) | A dependency constraint; the line itself does not represent adding a JAR. |
 
-Với cơ chế phân giải mặc định của Gradle, khi nhiều yêu cầu phiên bản xung đột, phiên bản cao hơn thường được chọn. Tuy nhiên, constraint, platform, phiên bản nghiêm ngặt, force và resolution rule có thể làm thay đổi kết quả hoặc khiến phân giải thất bại.
+Under Gradle's default resolution, when multiple version requests conflict, the higher version is usually selected. However, constraints, platforms, strict versions, forces, and resolution rules can alter the outcome or cause resolution to fail.
 
-Vì thế, không áp dụng máy móc quy tắc “đường đi gần nhất” của Maven sang Gradle, cũng không kết luận Gradle luôn chọn số lớn nhất bất kể cấu hình.
+Therefore, do not mechanically apply Maven's "nearest path" rule to Gradle, nor conclude that Gradle always picks the largest number regardless of configuration.
 
-### 5.4. Lần theo nguồn constraint hoặc override
+### 5.4. Trace the Source of Constraints or Overrides
 
-Khi dependency insight cho kết quả ngoài dự kiến, kiểm tra cấu hình đang có hiệu lực:
+When `dependencyInsight` yields unexpected results, inspect the active configuration:
 
-- Dependency khai báo trực tiếp kèm version.
-- Platform/BOM được thêm qua platform(...) hoặc cơ chế quản lý dependency tương ứng.
-- Constraint có strictly(...) hoặc yêu cầu phiên bản khác.
-- enforcedPlatform(...), resolutionStrategy.force(...) hoặc rule tùy biến.
-- Convention plugin, cấu hình dùng chung hoặc version catalog mà dự án sử dụng.
+- Direct dependency declarations with versions.
+- Platforms/BOMs added via `platform(...)` or the corresponding dependency-management mechanism.
+- Constraints with `strictly(...)` or other version requirements.
+- `enforcedPlatform(...)`, `resolutionStrategy.force(...)`, or custom rules.
+- Convention plugins, shared configs, or version catalogs used by the project.
 
-Version catalog giúp tập trung khai báo tọa độ và phiên bản, nhưng việc khai báo một alias không tự bảo đảm toàn bộ đồ thị Spring được quản lý tương thích. Nó cũng không thay thế việc quan sát kết quả phân giải của configuration cần kiểm tra.
+A version catalog helps centralize coordinates and versions, yet declaring an alias does not automatically guarantee the entire Spring graph is managed compatibly. Nor does it replace inspecting resolution results for the target configuration.
 
-Tương tự, có plugin Spring Boot trong build Gradle chưa đủ để suy ra cách mọi version đang được quản lý. Cần xác định dự án dùng dependency management plugin, BOM qua platform hay một cơ chế khác, rồi đối chiếu bằng báo cáo thực tế.
+Similarly, seeing the Spring Boot plugin in a Gradle build is not enough to infer how every version is managed. Identify whether the project uses the dependency-management plugin, a BOM via `platform`, or another mechanism, then verify against actual reports.
 
-## 6. Dùng BOM làm mốc, không đoán qua số phiên bản
+## 6. Use a BOM as the Reference Point Instead of Guessing Version Numbers
 
-### 6.1. Ứng dụng có Spring Boot quản lý dependency
+### 6.1. Applications with Spring Boot Managing Dependencies
 
-Nếu dự án chủ đích dùng bộ dependency do Boot quản lý, đó là mốc để giải thích vì sao một phiên bản Spring Data được chọn. Việc tự nâng riêng Commons có thể làm Commons tách khỏi các module lưu trữ đang sử dụng nó.
+If the project intentionally uses the Boot-managed dependency set, that is the baseline explaining why a Spring Data version is selected. Upgrading Commons independently can detach Commons from the store modules using it.
 
-Khi kiểm tra, đặt ba câu hỏi:
+When inspecting, ask three questions:
 
-1. Cơ chế quản lý dependency của Boot đã thực sự được áp dụng chưa?
-2. Dependency của ứng dụng có đang ghi đè kết quả quản lý đó không?
-3. Có thư viện hoặc rule buộc resolver chọn một bản khác không?
+1. Has Boot's dependency-management mechanism actually been applied?
+2. Are application dependencies overriding that management result?
+3. Is any library or rule forcing the resolver to pick a different version?
 
-Với Maven, chỉ dùng spring-boot-maven-plugin để đóng gói không đồng nghĩa đã kế thừa dependency management của Boot. Cần phân biệt plugin build với parent hoặc BOM quản lý dependency.
+With Maven, merely using `spring-boot-maven-plugin` for packaging does not mean Boot's dependency management is inherited. Distinguish the build plugin from a dependency-managing parent or BOM.
 
-### 6.2. Ứng dụng tự quản lý bộ Spring Data
+### 6.2. Applications Self-Managing the Spring Data Set
 
-Dự án không dùng Boot có thể chọn Spring Data BOM để quản lý một bộ module phù hợp. Tuy nhiên, BOM Spring Data không tự cấu hình cơ sở dữ liệu, không tự đăng ký repository và không thay thế việc đảm bảo tương thích với phần còn lại của ứng dụng.
+A non-Boot project can choose the Spring Data BOM to manage a compatible set of modules. However, the Spring Data BOM does not configure databases, register repositories, or replace ensuring compatibility with the rest of the application.
 
-Dù dùng cách quản lý nào, hãy đọc kết quả quản lý thực tế thay vì suy luận rằng:
+Regardless of management approach, read actual management results instead of assuming:
 
-- Phiên bản Commons phải bằng phiên bản Spring Boot.
-- Module JPA, MongoDB và mọi module khác luôn phải mang cùng chuỗi version.
-- Chỉ cần chọn Commons mới nhất là mọi thư viện sẽ tương thích.
+- Commons' version must equal Spring Boot's version.
+- JPA, MongoDB, and every other module must always carry the exact same version string.
+- Simply picking the latest Commons guarantees every library is compatible.
 
-BOM hoặc bộ phiên bản đã chọn là mốc kỹ thuật; việc chọn mốc nào thuộc quyết định phiên bản của dự án.
+The chosen BOM or version set is a technical reference point; choosing which reference point to adopt belongs to the project's versioning decision.
 
-## 7. Nhận diện các mẫu lệch phiên bản thường gặp
+## 7. Recognizing Common Version Skew Patterns
 
-| Mẫu quan sát | Nguyên nhân có thể có | Cách điều tra |
+| Observed pattern | Possible causes | Investigation steps |
 | --- | --- | --- |
-| Commons khác bản do bộ dependency dự kiến quản lý. | Dependency trực tiếp có version, profile hoặc override. | Xem effective POM hoặc dependency insight và tìm nguồn khai báo. |
-| Nhiều yêu cầu Commons nhưng chỉ một bản được chọn. | Các thư viện phụ thuộc vào những dòng phiên bản khác nhau. | Kiểm tra các đường đi và khả năng tương thích của thư viện dùng Commons. |
-| Một module Spring Data được nâng riêng, các module còn lại giữ nguyên. | Chỉnh dependency cục bộ ngoài cơ chế BOM. | So sánh cả tập Spring Data với bộ phiên bản dự định dùng. |
-| Compile thành công nhưng runtime lỗi liên kết method. | Classpath compile và runtime khác nhau hoặc có thành phần không tương thích. | So sánh configuration/scope và xác định JAR thực sự được nạp. |
-| Máy phát triển chạy được, CI hoặc production lỗi. | Profile, tham số build, dependency động, artifact triển khai hoặc môi trường khác nhau. | Thu thập báo cáo từ cùng ngữ cảnh gây lỗi và kiểm tra artifact triển khai. |
-| Xóa một dependency khai báo trực tiếp nhưng Commons vẫn còn. | Module khác vẫn kéo Commons vào bắc cầu. | Lần theo những đường đi còn lại trong đồ thị. |
-| Đã sửa version nhưng tiến trình vẫn báo lỗi cũ. | Đang chạy artifact cũ hoặc còn nguồn class khác trong runtime. | Xác định đúng bản triển khai và vị trí nạp class trước khi tiếp tục đổi version. |
+| Commons differs from the version managed by the intended dependency set. | Direct dependency with a version, active profile, or override. | Inspect effective POM or dependency insight and locate the declaration source. |
+| Multiple Commons requests exist, yet only one version is selected. | Libraries depend on different version lines. | Check all paths and compatibility of libraries using Commons. |
+| One Spring Data module was upgraded individually while others stayed unchanged. | Local dependency edit outside the BOM mechanism. | Compare the entire Spring Data set against the intended version set. |
+| Compiles cleanly, yet method-linkage fails at runtime. | Compile and runtime classpaths differ, or components are incompatible. | Compare configurations/scopes and identify the JAR actually loaded. |
+| Works on dev machine, fails in CI or production. | Different profile, build parameters, dynamic dependencies, deployment artifact, or environment. | Collect reports from the exact failing context and inspect the deployment artifact. |
+| Direct dependency removed, yet Commons remains. | Another module still pulls Commons in transitively. | Trace the remaining paths in the graph. |
+| Version fixed, yet process still throws the old error. | Running an outdated artifact or another class source exists at runtime. | Confirm the exact deployment build and class-loading origin before changing versions further. |
 
-Một dòng bị thay thế trong tree là dấu hiệu để tìm hiểu, không phải chỉ thị phải xóa ngay dependency tạo ra nó. Việc xử lý phải gắn với nguyên nhân và nhu cầu của ứng dụng.
+A superseded line in the tree is a clue to investigate, not an order to immediately delete the dependency producing it. Remediation must match the root cause and application needs.
 
-## 8. Liên hệ với lỗi thực tế
+## 8. Connecting to Real Errors
 
-### 8.1. Lỗi liên kết không tự chỉ ra dependency gây lệch
+### 8.1. Linkage Errors Do Not Automatically Point to the Skewed Dependency
 
-Ví dụ, stack trace có thể chứa:
+For example, a stack trace may contain:
 
 ~~~text
 java.lang.NoSuchMethodError: ...
 ~~~
 
-Lỗi này thường cho biết mã đang chạy tham chiếu một method mà định nghĩa class được nạp không cung cấp theo chữ ký cần thiết. Trong hệ Spring Data, sự không tương thích giữa Commons và thành phần sử dụng nó là một khả năng cần kiểm tra.
+This error typically indicates running code references a method that the loaded class definition does not provide with the required signature. In Spring Data, incompatibility between Commons and a component using it is one possibility to check.
 
-Cách phân tích hợp lý:
+A sound analysis workflow:
 
-1. Xác định class và chữ ký method trong lỗi.
-2. Xác định thành phần gọi method và thành phần cung cấp class bị gọi.
-3. Kiểm tra phiên bản được chọn của những thành phần đó trên runtime classpath.
-4. Đối chiếu với bộ phiên bản dự kiến.
-5. Nếu tree phù hợp nhưng lỗi vẫn còn, kiểm tra nguồn class thực sự trong tiến trình chạy.
+1. Identify the class and method signature in the error.
+2. Identify the calling component and the component providing the target class.
+3. Check the selected versions of those components on the runtime classpath.
+4. Cross-check against the intended version set.
+5. If the tree looks right yet the error persists, verify the actual class origin in the running process.
 
-Không mặc định Commons là nguyên nhân chỉ vì stack trace có repository. Lỗi có thể đến từ module Spring Data cụ thể, thư viện mở rộng, Spring Framework hoặc thành phần khác.
+Do not assume Commons is the culprit just because the stack trace mentions a repository. The error may come from a specific Spring Data module, an extension library, Spring Framework, or another component.
 
-### 8.2. Một số dấu hiệu cần phân biệt
+### 8.2. Symptoms to Distinguish
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Symptom | What to inspect |
 | --- | --- |
-| NoSuchMethodError | Method hoặc chữ ký mà mã gọi cần có có tồn tại trong class được nạp không; các thành phần có tương thích nhị phân không. |
-| AbstractMethodError | Hợp đồng và implementation được nạp có khớp nhau không. |
-| ClassNotFoundException | Class có mặt và có thể được tìm thấy bởi classloader đang dùng không. |
-| NoClassDefFoundError | Class bị thiếu, dependency của nó bị thiếu, hoặc quá trình khởi tạo class đã thất bại trước đó. |
-| Không tạo được bean repository | Có thể do cấu hình, mapping, tên truy vấn hoặc dependency; cần đọc nguyên nhân gốc. |
+| NoSuchMethodError | Whether the method or signature required by caller code exists in the loaded class; whether components are binary-compatible. |
+| AbstractMethodError | Whether the contract and loaded implementation match. |
+| ClassNotFoundException | Whether the class is present and discoverable by the active classloader. |
+| NoClassDefFoundError | Whether the class is missing, one of its dependencies is missing, or class initialization previously failed. |
+| Unable to create repository bean | Could be config, mapping, query naming, or dependencies; read the root cause. |
 
-Không coi mọi lỗi khởi động đều là lệch phiên bản. Ví dụ, một derived query dùng sai tên thuộc tính có thể làm repository không khởi tạo được dù bộ dependency hoàn toàn phù hợp.
+Do not treat every startup error as version skew. For instance, a derived query using a misspelled property name can prevent repository initialization even when the dependency set is completely consistent.
 
-### 8.3. Khi cần xác định nguồn class được nạp
+### 8.3. When You Need to Identify the Loaded Class Origin
 
-Trong một tình huống chẩn đoán cụ thể, có thể quan sát nguồn class của Commons từ chính tiến trình có lỗi:
+In a specific diagnostic scenario, you can observe the Commons class origin directly from the failing process:
 
 ~~~java
 import java.security.CodeSource;
@@ -366,65 +366,65 @@ System.out.println(
 );
 ~~~
 
-Đây là đoạn lệnh chẩn đoán để đặt trong ngữ cảnh Java phù hợp, không phải một lớp ứng dụng hoàn chỉnh. Giá trị version có thể là null nếu manifest không cung cấp thông tin; vị trí nguồn cũng phụ thuộc cách đóng gói và classloader.
+This is a diagnostic snippet meant to be placed in an appropriate Java context, not a complete application class. The version value may be null if the manifest omits it; the origin URL also depends on packaging and the classloader.
 
-Kết quả chỉ cho biết nguồn của class đang kiểm tra. Nếu lỗi nằm ở một class khác, cần xác định nguồn của chính class đó; một class đúng nguồn chưa chứng minh mọi class trong tiến trình đều đến từ bộ JAR mong đợi.
+The output reveals only the origin of the inspected class. If the error involves another class, check that exact class's origin; one class coming from the right origin does not prove all classes in the process come from the expected JAR set.
 
-## 9. Quy trình sửa theo bằng chứng
+## 9. Evidence-Based Remediation Workflow
 
-### Bước 1: Chốt ngữ cảnh tái hiện
+### Step 1: Lock Down the Reproduction Context
 
-Ghi nhận module ứng dụng, profile hoặc tham số build, configuration/scope và môi trường có lỗi. Lấy báo cáo trong chính ngữ cảnh đó.
+Record the application module, profile or build arguments, configuration/scope, and failing environment. Generate reports within that exact context.
 
-### Bước 2: Chốt bộ phiên bản dự kiến
+### Step 2: Lock Down the Intended Version Set
 
-Xác định dự án theo quản lý dependency của Boot, Spring Data BOM hay bộ phiên bản được quản lý riêng. Nếu chưa có mốc này, chưa đủ cơ sở kết luận một phiên bản thấp hơn hoặc cao hơn là “sai”.
+Confirm whether the project follows Boot dependency management, the Spring Data BOM, or an independently managed version set. Without this reference point, there is insufficient basis to judge whether a lower or higher version is "wrong."
 
-### Bước 3: Tìm phiên bản được chọn và các nguồn yêu cầu
+### Step 3: Find the Selected Version and Requesting Sources
 
-Tìm Commons trước, sau đó các module lưu trữ và thư viện mở rộng đang sử dụng nó. Đọc cả đường đi và lý do chọn phiên bản.
+Locate Commons first, then the store modules and extension libraries using it. Read both the paths and the selection rationale.
 
-### Bước 4: Tìm điểm làm kết quả khác dự kiến
+### Step 4: Locate What Caused Divergence from Expectations
 
-Điểm đó có thể là version trực tiếp, dependency management của profile, một platform khác hoặc resolution rule. Sửa đúng nguồn điều khiển thay vì thêm một override thứ hai để chống lại override thứ nhất.
+That point may be a direct version, profile dependency management, another platform, or a resolution rule. Fix the controlling source rather than adding a second override to fight the first override.
 
-### Bước 5: Chọn thay đổi nhỏ nhưng có ý nghĩa
+### Step 5: Choose a Minimal, Meaningful Change
 
-Một số hướng xử lý tùy nguyên nhân:
+Possible approaches depending on the cause:
 
-- Bỏ version ghi đè không cần thiết để quay về bộ dependency được quản lý.
-- Nâng hoặc thay thư viện mở rộng để phù hợp với bộ Spring Data đang dùng.
-- Điều chỉnh bộ phiên bản quản lý chung nếu dự án chủ động chuyển dòng Spring Data.
-- Thu hẹp hoặc loại bỏ rule đang ép sai phiên bản.
+- Remove unnecessary version overrides to return to the managed dependency set.
+- Upgrade or replace an extension library to match the active Spring Data set.
+- Adjust the shared managed version set if the project intentionally moves to a different Spring Data line.
+- Narrow or remove a rule forcing the wrong version.
 
-Exclusion chỉ loại bỏ một đường dependency theo cấu hình áp dụng; nó không tự cung cấp một bản thay thế tương thích và có thể không loại bỏ các đường đi khác. Không loại Commons khỏi một module cần nó chỉ để làm báo cáo “hết xung đột”.
+An exclusion only removes one dependency path under the applied configuration; it does not supply a compatible replacement and may not remove other paths. Do not exclude Commons from a module that needs it just to make a report look "conflict-free."
 
-Tương tự, force có thể làm resolver chọn một version nhưng không chứng minh version đó cung cấp đầy đủ API mà mọi thư viện cần.
+Similarly, `force` can make the resolver pick a version, yet does not prove that version provides every API required by all libraries.
 
-### Bước 6: Xác nhận sau thay đổi
+### Step 6: Verify After the Change
 
-Tạo lại báo cáo với cùng module, profile và classpath; so sánh phiên bản được chọn và nguồn quản lý với dự kiến. Sau đó kiểm tra hành vi có liên quan, chẳng hạn tạo repository, gọi truy vấn có phân trang hoặc luồng auditing từng gây lỗi.
+Regenerate reports with the same module, profile, and classpath; compare the selected version and management source against expectations. Next, test relevant behavior—such as creating repositories, calling paginated queries, or running the auditing flow that previously failed.
 
-Nếu vấn đề xảy ra ở triển khai, xác nhận artifact đã sửa thực sự được đưa vào môi trường đó. Không thay đổi thêm phiên bản chỉ vì một tiến trình cũ vẫn đang chạy.
+If the issue happened in a deployment, verify the fixed artifact actually reached that environment. Do not change versions further just because an old process is still running.
 
-## 10. Bài tập đọc báo cáo
+## 10. Report Reading Exercise
 
-Một ứng dụng dự kiến dùng một bộ Spring Data đã được dự án xác nhận. Thư viện repository-extension yêu cầu Commons 3.2.5, nhưng báo cáo của ứng dụng cho thấy 3.3.1 được chọn.
+An application is intended to use a Spring Data set confirmed by the project. The `repository-extension` library requests Commons 3.2.5, yet the application's report shows 3.3.1 was selected.
 
-Tiếp tục coi đây là số phiên bản minh họa, hãy trả lời:
+Continuing to treat these as illustrative version numbers, answer:
 
-1. Có chắc hai bản Commons cùng được đưa vào runtime không?
-2. Có thể kết luận 3.3.1 tương thích chỉ vì build thành công không?
-3. Nếu 3.3.1 khác bộ dự kiến, cần tìm ở đâu?
-4. Nếu tree đúng dự kiến nhưng production vẫn báo lỗi liên kết method, bước tiếp theo là gì?
+1. Is it certain both copies of Commons are placed into runtime?
+2. Can we conclude 3.3.1 is compatible merely because the build succeeds?
+3. If 3.3.1 differs from the intended set, where should we look?
+4. If the tree matches expectations yet production still throws method-linkage errors, what is the next step?
 
-Gợi ý phân tích:
+Analysis hints:
 
-| Câu hỏi | Kết luận có căn cứ |
+| Question | Evidence-based conclusion |
 | --- | --- |
-| Hai phiên bản có cùng ở runtime không? | Chưa thể kết luận từ hai yêu cầu; cần đọc bản được chọn và kiểm tra runtime thực tế nếu cần. |
-| Build thành công có đủ không? | Chưa đủ; thư viện mở rộng có thể gọi một API không tương thích khi nhánh chức năng được thực thi. |
-| Tìm nguồn chọn bản ngoài dự kiến ở đâu? | Maven: dependency trực tiếp, effective POM và profile; Gradle: dependency insight, platform, constraint và rule. |
-| Tree đúng nhưng production còn lỗi thì làm gì? | Kiểm tra đúng artifact triển khai, classpath của tiến trình và nguồn nạp class liên quan tới lỗi. |
+| Are both versions present at runtime? | Cannot be concluded from two requests; check the selected version and inspect actual runtime if needed. |
+| Is a successful build sufficient? | No; the extension library might invoke an incompatible API when that feature branch executes. |
+| Where to look for the unexpected version selection? | Maven: direct dependencies, effective POM, and profiles; Gradle: dependency insight, platforms, constraints, and rules. |
+| What if the tree is right yet production still fails? | Verify the exact deployment artifact, process classpath, and loaded class origin related to the error. |
 
-Một bản ghi điều tra hữu ích nên có đủ: dependency đang xét, phiên bản được yêu cầu, phiên bản được chọn, nguồn quản lý, ngữ cảnh classpath và hành động sửa. Khi có những bằng chứng này, việc phát hiện lệch phiên bản trở thành một quy trình có thể kiểm chứng thay vì thử thay số version liên tục.
+A useful investigation log should capture: the dependency under inspection, requested version, selected version, management source, classpath context, and corrective action. With this evidence in place, detecting version skew becomes a verifiable procedure instead of endless version-number trial and error.

@@ -1,38 +1,38 @@
-# Trace bị tách khi đổi thread, dùng executor hoặc SDK streaming
+# Traces Split When Switching Threads, Using Executors, or Streaming SDKs
 
-> **Chương:** Chẩn đoán sự cố  
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** Troubleshooting  
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and RAG or tool-calling flow testing; while measuring metrics, traces, cost, and latency to detect regression causes across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao trace context gắn với execution context và có thể bị mất khi code chuyển thread.
-2. Phân biệt Reactor Context, ThreadLocal, Observation scope và distributed trace context.
-3. Cấu hình Micrometer Context Propagation và Spring TaskDecorator cho executor.
-4. Truyền context qua CompletableFuture, @Async, Reactor và SDK callback/streaming.
-5. Quản lý vòng đời Observation/span theo thời gian hoàn tất thực tế của tác vụ bất đồng bộ.
-6. Chẩn đoán trace ID bị đổi, span con thành root span hoặc span bị thiếu ở nhánh streaming.
-7. Viết kiểm thử để xác nhận trace ID, parent span, error, completion và cancellation qua các ranh giới bất đồng bộ.
+1. Explain why trace context is tied to execution context and can be lost when code switches threads.
+2. Distinguish Reactor Context, ThreadLocal, Observation scope, and distributed trace context.
+3. Configure Micrometer Context Propagation and Spring `TaskDecorator` for executors.
+4. Propagate context across `CompletableFuture`, `@Async`, Reactor, and SDK callbacks/streaming.
+5. Manage Observation/span lifecycles according to the actual completion time of asynchronous tasks.
+6. Diagnose changing Trace IDs, child spans becoming root spans, or missing spans in streaming branches.
+7. Write tests to verify Trace ID, parent span, error, completion, and cancellation across asynchronous boundaries.
 
-## 1. Triệu chứng: một request nhưng thành nhiều trace
+## 1. Symptom: One Request Turns Into Multiple Traces
 
-Một API RAG nhận câu hỏi, gọi embedding, truy xuất VectorStore rồi stream câu trả lời. Ở trace backend, người vận hành thấy:
+A RAG API receives a question, calls embedding, queries VectorStore, and streams the answer. In the trace backend, operators see:
 
-- HTTP request có trace A.
-- Span truy xuất VectorStore lại có trace B.
-- Callback của model streaming xuất hiện thành trace C hoặc không có trace.
-- Một số chunk có span, chunk khác không.
-- Root span kết thúc trước khi stream hoàn tất.
-- Trace chỉ có một phần hoạt động sau khi dùng CompletableFuture hoặc @Async.
+- The HTTP request has trace A.
+- The VectorStore retrieval span has trace B.
+- Model streaming callbacks appear as trace C or have no trace.
+- Some chunks have spans while others do not.
+- The root span finishes before the stream completes.
+- Traces are only partially active after using `CompletableFuture` or `@Async`.
 
-Các triệu chứng này thường xuất hiện khi execution chuyển sang thread khác, một SDK gọi callback trên thread nội bộ hoặc một publisher reactive phát signal sau khi method tạo publisher đã trả về.
+These symptoms typically occur when execution moves to another thread, an SDK invokes callbacks on an internal thread, or a reactive publisher emits signals after the method creating the publisher has already returned.
 
-Nguyên nhân gốc thường là context propagation hoặc vòng đời Observation không khớp với vòng đời tác vụ.
+The root cause is usually context propagation or an Observation lifecycle mismatched with the task lifecycle.
 
-**Trace context không tự động đi theo mọi thread.** Nhiều tracing integration lưu current span trong ThreadLocal; khi code chạy ở thread khác, ThreadLocal của thread mới có thể trống hoặc chứa context khác.
+**Trace context does not automatically follow across threads.** Many tracing integrations store the current span in `ThreadLocal`; when code runs on another thread, the new thread's `ThreadLocal` may be empty or hold a different context.
 
-### 1.1. Đường đi có thể bị đứt
+### 1.1. Where the Path Can Break
 
 ~~~mermaid
 flowchart TD
@@ -54,28 +54,28 @@ flowchart TD
   N --> O
 ~~~
 
-Nếu context được truyền đúng, span tạo trên thread T2/T3 vẫn có cùng Trace ID và parent relationship phù hợp. Nếu context mất, tracing library có thể tạo root span mới hoặc chỉ ghi log mà không có span cha.
+If context is propagated properly, spans created on threads T2/T3 keep the same Trace ID and proper parent relationship. If context is lost, the tracing library may create a new root span or only write logs without a parent span.
 
-### 1.2. Dấu hiệu nhận biết
+### 1.2. Identifying Signs
 
-| Dấu hiệu | Khả năng cần kiểm tra |
+| Sign | Likely Area to Check |
 |---|---|
-| Trace ID đổi ngay sau submit executor | Không capture/restore context tại executor |
-| Span con có Trace ID đúng nhưng không có parent như mong đợi | Parent scope đã đóng, tạo span ở sai thời điểm hoặc dùng link thay vì parent |
-| Chỉ mất span trong CompletableFuture | Dùng common pool hoặc stage async không có executor đã instrument |
-| @Async tách trace | Executor của @Async chưa có TaskDecorator/context propagation |
-| Reactor đổi thread nhưng trace vẫn liền mạch ở vài operator | Reactor Context được giữ, nhưng ThreadLocal accessor hoặc automatic propagation có thể thiếu |
-| Spring AI stream có root span nhưng thiếu chunk callbacks | SDK callback chạy ngoài context hoặc span kết thúc quá sớm |
-| Root span kết thúc ngay khi trả Flux/CompletableFuture | Dùng Observation đồng bộ quanh thao tác tạo publisher/future |
-| Callback error không gắn với trace ban đầu | Error handler chạy ở thread khác hoặc context snapshot không được dùng |
+| Trace ID changes right after executor submit | Context not captured/restored at the executor |
+| Child span has the right Trace ID, yet lacks the expected parent | Parent scope closed, span created at the wrong time, or using link instead of parent |
+| Spans lost only inside `CompletableFuture` | Using common pool or an async stage without an instrumented executor |
+| `@Async` splits traces | `@Async` executor lacks `TaskDecorator`/context propagation |
+| Reactor switches threads, yet trace stays continuous in some operators | Reactor Context is preserved, but ThreadLocal accessor or automatic propagation may be missing |
+| Spring AI stream has root span, missing chunk callbacks | SDK callback runs outside context or span ended too early |
+| Root span finishes immediately upon returning `Flux`/`CompletableFuture` | Using synchronous Observation around creating the publisher/future |
+| Callback error is not attached to the original trace | Error handler runs on another thread or context snapshot is unused |
 
-## 2. Hiểu đúng các loại context
+## 2. Understanding the Types of Context Properly
 
-### 2.1. ThreadLocal
+### 2.1. `ThreadLocal`
 
-ThreadLocal giữ một giá trị riêng trên từng thread. Nó hữu ích cho code đồng bộ vì current observation/span có thể được truy cập từ thread hiện tại.
+`ThreadLocal` stores a separate value per thread. It is useful for synchronous code because the current observation/span can be accessed from the current thread.
 
-Nhưng ThreadLocal không phải một cơ chế truyền dữ liệu giữa thread:
+However, `ThreadLocal` is not a mechanism for passing data across threads:
 
 ~~~text
 Thread T1:
@@ -86,11 +86,11 @@ Thread T2:
   currentTrace = null
 ~~~
 
-Thread pool còn làm vấn đề khó phát hiện hơn: thread được tái sử dụng, nên nếu context không được restore/clear đúng cách, một tác vụ có thể thấy context cũ của tác vụ trước. Context propagation phải vừa khôi phục context phù hợp, vừa dọn trạng thái sau khi callback kết thúc.
+Thread pools make the problem harder to spot: threads are reused, so if context is not restored/cleared properly, a task can see stale context from a previous task. Context propagation must both restore the right context and clean up state after the callback finishes.
 
-### 2.2. Observation và Observation.Scope
+### 2.2. `Observation` and `Observation.Scope`
 
-Observation mô tả một operation. Khi mở scope, Observation trở thành current context trên thread hiện tại:
+An `Observation` describes an operation. When a scope is opened, the `Observation` becomes the current context on the current thread:
 
 ~~~java
 Observation observation =
@@ -98,7 +98,7 @@ Observation observation =
 
 observation.start();
 try (Observation.Scope scope = observation.openScope()) {
-    // Code đồng bộ chạy trong scope của observation.
+    // Synchronous code running within the observation scope.
     retrieve();
 }
 finally {
@@ -106,42 +106,42 @@ finally {
 }
 ~~~
 
-Scope có tính chất gắn với thread đang mở nó. Không mở scope trên T1 rồi đóng scope đó trên T2. Không giữ một scope mở qua thời gian chờ callback hoặc qua ranh giới async mà không dùng cơ chế context propagation phù hợp.
+A scope is bound to the thread that opens it. Never open a scope on T1 and close that scope on T2. Never keep a scope open while waiting for callbacks or across async boundaries without a proper context propagation mechanism.
 
-Observation có thể sống lâu hơn một đoạn scope: operation có thể bắt đầu, scope trên thread khởi tạo đóng lại, callback sau đó mở lại context đã capture khi xử lý signal. Việc start/stop Observation phải theo lifecycle thật của operation.
+An `Observation` can outlive a single scope block: an operation can start, close the scope on the initiating thread, and later callbacks can reopen the captured context when handling signals. Starting/stopping the `Observation` must match the actual lifecycle of the operation.
 
 ### 2.3. Reactor Context
 
-Reactor Context là context bất biến đi cùng reactive subscription, không phải ThreadLocal. Nó có thể tiếp tục tồn tại khi publisher chuyển giữa scheduler/thread.
+Reactor Context is an immutable context attached to a reactive subscription, not `ThreadLocal`. It can persist as a publisher switches across schedulers/threads.
 
-Một pipeline có thể giữ Reactor Context nhưng code thư viện cũ chỉ đọc ThreadLocal vẫn không thấy context nếu không có cầu nối. Micrometer Context Propagation cung cấp cơ chế accessor để capture/restore các giá trị giữa ThreadLocal và Reactor Context.
+A pipeline may retain Reactor Context while legacy library code that only reads `ThreadLocal` still fails to see the context without a bridge. Micrometer Context Propagation provides accessors to capture/restore values between `ThreadLocal` and Reactor Context.
 
-### 2.4. Distributed trace context
+### 2.4. Distributed Trace Context
 
-Khi request đi qua HTTP/gRPC hoặc message broker sang process khác, context cần được inject/extract qua carrier, ví dụ W3C Trace Context với traceparent/tracestate. Chuyển ThreadLocal trong một process không thay thế distributed propagation giữa service.
+When a request travels over HTTP/gRPC or a message broker to another process, context must be injected/extracted via a carrier, such as W3C Trace Context with `traceparent`/`tracestate`. Passing `ThreadLocal` inside one process does not replace distributed propagation across services.
 
-Không tự truyền một chuỗi Trace ID làm business attribute rồi coi đó là tracing đầy đủ. Cần giữ trace ID, span ID, sampled flag và quan hệ parent/span theo propagator chuẩn.
+Do not pass a Trace ID string manually as a business attribute and treat that as full tracing. You must preserve Trace ID, Span ID, sampled flag, and parent/span relationships through a standard propagator.
 
-## 3. Quy tắc quan trọng với tác vụ bất đồng bộ
+## 3. Crucial Rules for Asynchronous Tasks
 
-Có hai lỗi phổ biến khi bọc code async bằng Observation.
+There are two common mistakes when wrapping async code with `Observation`.
 
-### 3.1. Đừng dùng Observation đồng bộ quanh việc tạo Future
+### 3.1. Do Not Use Synchronous `Observation` Around Creating a `Future`
 
-Ví dụ sai về lifecycle:
+Incorrect lifecycle example:
 
 ~~~java
 return observation.observe(() ->
         CompletableFuture.supplyAsync(this::retrieve, executor));
 ~~~
 
-Observation.observe() kết thúc khi lambda trả về đối tượng CompletableFuture. Công việc retrieve có thể vẫn chưa bắt đầu hoặc chưa hoàn tất. Kết quả là span cha đóng sớm, còn child work chạy ngoài scope.
+`Observation.observe()` finishes as soon as the lambda returns the `CompletableFuture` object. The `retrieve` work may not have started or completed yet. As a result, the parent span closes prematurely while child work runs outside the scope.
 
-Cách đúng là dùng executor có context propagation và quản lý Observation/span theo completion của Future, hoặc dùng instrumentation reactive/async đã được framework hỗ trợ. Không kết luận rằng chỉ thêm TaskDecorator đã tự kéo dài lifecycle của mọi Observation; decorator truyền context cho task, còn code vẫn phải quản lý start/stop đúng thời điểm.
+The right approach is to use an executor with context propagation and manage the Observation/span around `Future` completion, or use framework-supported reactive/async instrumentation. Do not conclude that merely adding a `TaskDecorator` automatically extends the lifecycle of every `Observation`; the decorator propagates context to the task, while your code must still manage start/stop at the right moments.
 
-### 3.2. Đừng giữ Observation.Scope mở trên thread khởi tạo
+### 3.2. Do Not Keep `Observation.Scope` Open on the Initiating Thread
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 Observation.Scope scope = observation.openScope();
@@ -150,28 +150,28 @@ executor.execute(() -> {
         retrieve();
     }
     finally {
-        scope.close(); // Scope được mở trên thread khác.
+        scope.close(); // Scope was opened on a different thread.
     }
 });
 ~~~
 
-Scope phải được mở/đóng đúng thread. Dùng context snapshot hoặc TaskDecorator để callback khôi phục scope trong thread thực thi; không chuyển đối tượng Scope giữa các thread.
+A scope must be opened/closed on the same thread. Use a context snapshot or `TaskDecorator` so the callback restores scope on the execution thread; never transfer a `Scope` object across threads.
 
-### 3.3. Quản lý ba mốc riêng
+### 3.3. Managing Three Distinct Milestones
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| Submit | Tác vụ được gửi tới executor/SDK |
-| Execute | Tác vụ bắt đầu trên thread thực thi |
-| Terminal | Tác vụ hoàn tất, lỗi hoặc bị hủy |
+| Submit | Task is submitted to the executor/SDK |
+| Execute | Task starts on the execution thread |
+| Terminal | Task completes, errors, or is cancelled |
 
-Parent Observation thường cần bao trọn khoảng operation theo semantics của ứng dụng. Child Observation cần mở trong thread thực thi. Nếu task bị reject trước khi chạy, cần xử lý lỗi submit/rejection; nếu task bị cancel, cần kết thúc lifecycle theo quy ước đã chọn.
+A parent `Observation` typically needs to span the entire operation per application semantics. Child `Observation`s must open on the execution thread. If a task is rejected before running, handle submit/rejection errors; if a task is cancelled, end the lifecycle according to your chosen convention.
 
-## 4. Truyền context qua Executor với Spring TaskDecorator
+## 4. Propagating Context Across Executors with Spring `TaskDecorator`
 
-Với Spring Framework hỗ trợ Micrometer Context Propagation, có thể dùng ContextPropagatingTaskDecorator cho executor do Spring quản lý.
+With Spring Framework supporting Micrometer Context Propagation, you can use `ContextPropagatingTaskDecorator` for Spring-managed executors.
 
-### 4.1. Cấu hình ThreadPoolTaskExecutor
+### 4.1. Configuring `ThreadPoolTaskExecutor`
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -197,11 +197,11 @@ class RagAsyncConfiguration {
 }
 ~~~
 
-TaskDecorator capture/restore context theo cơ chế Micrometer Context Propagation mà Spring tích hợp. Class này có từ các phiên bản Spring Framework tương ứng với hệ sinh thái Spring Boot mới; kiểm tra version Spring Framework/Spring Boot thực tế và dependency context-propagation.
+`TaskDecorator` captures/restores context via the Micrometer Context Propagation mechanism integrated by Spring. This class is available in Spring Framework versions aligned with modern Spring Boot ecosystems; check your actual Spring Framework/Spring Boot version and `context-propagation` dependency.
 
-Không tạo executor không giới hạn. Core/max size, queue capacity và shutdown policy phải phù hợp tải; queue quá lớn có thể làm request chờ lâu và tăng memory.
+Do not create unbounded executors. Core/max sizes, queue capacity, and shutdown policies must fit load; oversized queues cause long request waits and higher memory usage.
 
-### 4.2. Dùng executor tường minh trong CompletableFuture
+### 4.2. Using an Explicit Executor in `CompletableFuture`
 
 ~~~java
 import java.util.List;
@@ -226,23 +226,23 @@ class AsyncRetrievalService {
     }
 
     private RetrievalResult retrieveSynchronously(String question) {
-        // Gọi EmbeddingModel / VectorStore theo luồng đồng bộ.
+        // Call EmbeddingModel / VectorStore synchronously.
         return new RetrievalResult(List.of());
     }
 }
 ~~~
 
-Đoạn code minh họa executor được cấu hình TaskDecorator. Ví dụ cần định nghĩa RetrievalResult trong ứng dụng thật.
+This snippet illustrates an executor configured with a `TaskDecorator`. In a real application, you need to define `RetrievalResult`.
 
-Điểm quan trọng:
+Key points:
 
-- Luôn truyền executor đã cấu hình vào supplyAsync/thenApplyAsync/thenComposeAsync.
-- Tránh overload không nhận executor vì nó thường dùng ForkJoinPool.commonPool().
-- Mỗi async stage có thể chạy trên thread khác; stage dùng async variant cần executor phù hợp.
-- Stage không có async variant thường chạy trên thread hoàn tất stage trước đó; không dựa vào đó để giả định thread cố định.
-- TaskDecorator chỉ áp dụng cho task đi qua executor được trang bị decorator.
+- Always pass the configured executor into `supplyAsync`/`thenApplyAsync`/`thenComposeAsync`.
+- Avoid overloads without an executor because they default to `ForkJoinPool.commonPool()`.
+- Each async stage can run on a different thread; stages using `*Async` variants need an appropriate executor.
+- Non-async stages often run on the thread completing the previous stage; do not rely on that to assume a fixed thread.
+- `TaskDecorator` only applies to tasks routed through the decorated executor.
 
-### 4.3. Dùng @Async
+### 4.3. Using `@Async`
 
 ~~~java
 import java.util.List;
@@ -264,25 +264,25 @@ class AsyncVectorStoreService {
 }
 ~~~
 
-Ứng dụng cần bật async support theo cấu hình Spring tương ứng. Phương thức được gọi qua Spring proxy mới được @Async intercept; self-invocation trong cùng bean có thể không đi qua proxy. Executor ragExecutor phải là executor đã cài TaskDecorator.
+The application must enable async support according to the corresponding Spring configuration. Methods must be invoked through a Spring proxy to be intercepted by `@Async`; self-invocation within the same bean bypasses the proxy. The `ragExecutor` must be the executor configured with `TaskDecorator`.
 
-### 4.4. Các lỗi khi dùng TaskDecorator
+### 4.4. Mistakes When Using `TaskDecorator`
 
-- Decorator gắn vào executor khác với executor thực sự được dùng.
-- Code vẫn gọi commonPool.
-- Custom executor được tạo ngoài Spring và không dùng decorator.
-- Context accessor không được đăng ký hoặc dependency Micrometer context-propagation thiếu.
-- Task được submit trước khi Observation scope mở.
-- Scope bị đóng trước khi capture context.
-- Callback tự tạo thread mới sau executor; thread mới đó cần cơ chế propagation riêng.
+- Attaching the decorator to a different executor than the one actually used.
+- Code still calling `commonPool`.
+- Custom executor created outside Spring without the decorator.
+- Context accessors not registered or Micrometer `context-propagation` dependency missing.
+- Task submitted before the `Observation` scope opens.
+- Scope closed before context is captured.
+- Callback spawns another thread after the executor; that new thread needs its own propagation mechanism.
 
 ## 5. Micrometer Context Propagation API
 
-Khi không thể dùng Spring TaskDecorator hoặc SDK có callback riêng, có thể capture context và wrap task bằng Micrometer Context Propagation.
+When Spring `TaskDecorator` cannot be used or an SDK has its own callbacks, you can capture context and wrap tasks with Micrometer Context Propagation.
 
-### 5.1. Capture và restore
+### 5.1. Capture and Restore
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 import java.util.concurrent.Executor;
@@ -303,21 +303,21 @@ public final class ContextAwareSubmitter {
 }
 ~~~
 
-Capture phải diễn ra khi context nguồn đang hiện diện trên thread gọi. snapshot.wrap(task) tạo task khôi phục context khi chạy và dọn context theo contract của library. API và cách đăng ký accessor có thể khác theo version Micrometer Context Propagation; kiểm tra Javadoc/dependency đang dùng.
+Capture must occur while the source context is still current on the calling thread. `snapshot.wrap(task)` creates a task that restores context when running and cleans up context per library contract. APIs and accessor registration may vary by Micrometer Context Propagation version; check the Javadoc/dependency in use.
 
-### 5.2. Chỉ capture context cần thiết
+### 5.2. Capture Only Necessary Context
 
-Context có thể bao gồm observation, tracing, security hoặc dữ liệu request. Không nên truyền toàn bộ ThreadLocal tùy tiện:
+Context may include observation, tracing, security, or request data. Do not propagate all `ThreadLocal`s indiscriminately:
 
-- Chỉ đăng ký accessor cho context có mục đích rõ ràng.
-- Không đưa raw prompt, document hoặc credential vào baggage.
-- Không dùng ThreadLocal chứa mutable request object để truyền giữa nhiều task song song.
-- Không giữ ContextSnapshot lâu hơn vòng đời cần thiết.
-- Đảm bảo context được restore và cleanup khi task thành công, lỗi hoặc bị cancel.
+- Register accessors only for contexts with a clear purpose.
+- Do not put raw prompts, documents, or credentials into baggage.
+- Do not use a `ThreadLocal` holding a mutable request object across parallel tasks.
+- Do not retain a `ContextSnapshot` longer than its needed lifecycle.
+- Ensure context is restored and cleaned up on task success, error, or cancellation.
 
-### 5.3. Không copy Trace ID thủ công
+### 5.3. Do Not Copy Trace ID Manually
 
-Ví dụ sau không thay thế context propagation:
+The following does not replace context propagation:
 
 ~~~java
 executor.execute(() -> {
@@ -326,13 +326,13 @@ executor.execute(() -> {
 });
 ~~~
 
-Log có thể in đúng Trace ID nhưng retrieve() vẫn không có current span/parent context. Kết quả là trace backend vẫn tách. Hãy dùng propagator/snapshot để khôi phục trace context thật, không chỉ gắn ID vào log.
+Logs may print the right Trace ID, yet `retrieve()` still has no current span/parent context. As a result, the trace backend still splits the trace. Use a propagator/snapshot to restore the real trace context, not just attach an ID to logs.
 
-## 6. Reactor và Spring AI streaming
+## 6. Reactor and Spring AI Streaming
 
-Reactor xử lý bất đồng bộ bằng subscription và Reactor Context. Pipeline có thể chuyển thread qua publishOn/subscribeOn mà vẫn giữ Reactor Context, nhưng ThreadLocal-based instrumentation cần cầu nối phù hợp.
+Reactor handles asynchrony via subscriptions and Reactor Context. Pipelines can switch threads via `publishOn`/`subscribeOn` while keeping Reactor Context, yet `ThreadLocal`-based instrumentation requires a proper bridge.
 
-### 6.1. Reactor Context khác ThreadLocal
+### 6.1. Reactor Context Differs from `ThreadLocal`
 
 ~~~mermaid
 flowchart TD
@@ -344,11 +344,11 @@ flowchart TD
   F --> G["Micrometer / tracing instrumentation"]
 ~~~
 
-Reactor Context đi cùng subscription. ThreadLocal chỉ thuộc thread. Một operator có thể chạy trên thread khác nhưng vẫn truy cập Reactor Context; code chỉ đọc ThreadLocal cần context propagation bridge để thấy current observation/span.
+Reactor Context travels with the subscription. `ThreadLocal` belongs only to a thread. An operator can run on another thread and still access Reactor Context; code reading only `ThreadLocal` needs a context propagation bridge to see the current observation/span.
 
-### 6.2. Automatic context propagation
+### 6.2. Automatic Context Propagation
 
-Trong các phiên bản Reactor/Micrometer hỗ trợ, có thể bật automatic context propagation:
+In supported Reactor/Micrometer versions, automatic context propagation can be enabled:
 
 ~~~java
 import jakarta.annotation.PostConstruct;
@@ -364,13 +364,13 @@ class ReactorContextConfiguration {
 }
 ~~~
 
-Đây là hook toàn cục cho Reactor trong JVM và cần bật sớm trước khi tạo subscriptions cần được propagate. Kiểm tra Reactor version, Micrometer Context Propagation và framework auto-configuration; nếu Spring Boot đã cấu hình chế độ này thì không thêm hook lần nữa một cách tùy tiện.
+This is a global Reactor hook within the JVM and must be enabled early before creating subscriptions that need propagation. Check your Reactor version, Micrometer Context Propagation, and framework auto-configuration; if Spring Boot already configures this mode, do not add the hook redundantly without checking.
 
-Automatic propagation có thể thêm overhead cho operator. Kiểm tra hiệu năng và chỉ dùng với phiên bản đã được xác minh tương thích.
+Automatic propagation can add operator overhead. Benchmark performance and only use with versions verified to be compatible.
 
-### 6.3. Spring AI ChatClient streaming
+### 6.3. Spring AI `ChatClient` Streaming
 
-Ví dụ stream nội dung:
+Content streaming example:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -400,62 +400,62 @@ class StreamingAnswerService {
     }
 
     private void processChunk(String chunk) {
-        // Xử lý chunk theo policy; tránh log nội dung nhạy cảm.
+        // Process chunk per policy; avoid logging sensitive content.
     }
 
     private void recordSafeFailure(Throwable error) {
-        // Ghi error category, không log raw prompt/response.
+        // Record error category; do not log raw prompt/response.
     }
 
     private void recordTerminalSignal(String signal) {
-        // Ghi complete/error/cancel bằng giá trị hữu hạn.
+        // Record complete/error/cancel using bounded values.
     }
 }
 ~~~
 
-Ví dụ giả định ChatClient streaming API trả về Flux và ứng dụng đã cấu hình ChatClient/Scheduler. Spring AI có thể tự instrument ChatClient/ChatModel theo phiên bản. Context propagation qua publishOn cần Reactor/Micrometer integration phù hợp.
+This example assumes the `ChatClient` streaming API returns `Flux` and the application has configured `ChatClient`/`Scheduler`. Spring AI may instrument `ChatClient`/`ChatModel` automatically depending on version. Context propagation across `publishOn` requires compatible Reactor/Micrometer integration.
 
-**Trả Flux về cho tầng web/subscriber thay vì tự gọi subscribe() bên trong service.** Khi service tự subscribe, nó tách lifecycle khỏi caller, làm khó cancellation, error propagation và trace parent relationship.
+**Return the `Flux` to the web layer/subscriber instead of calling `subscribe()` inside the service.** When a service subscribes itself, it detaches the lifecycle from the caller, complicating cancellation, error propagation, and trace parent relationships.
 
-### 6.4. Không kết thúc span khi mới tạo Flux
+### 6.4. Do Not End the Span Immediately Upon Creating the `Flux`
 
-Một Flux là mô tả publisher; công việc có thể chỉ chạy khi có subscription và tiếp tục phát nhiều signal sau đó. Nếu bọc việc tạo Flux bằng Observation.observe() đồng bộ, Observation có thể dừng ngay khi publisher được trả về.
+A `Flux` describes a publisher; work may only run upon subscription and continue emitting signals afterward. Wrapping `Flux` creation in synchronous `Observation.observe()` may stop the `Observation` as soon as the publisher is returned.
 
-Ưu tiên instrumentation reactive-aware của framework. Nếu cần custom Observation cho một stream, phải gắn lifecycle vào subscription và terminal signal:
+Prefer framework reactive-aware instrumentation. If a custom `Observation` is needed for a stream, tie its lifecycle to subscription and terminal signals:
 
-- Start khi subscription bắt đầu.
-- Propagate context qua các operator.
-- Record error nếu stream lỗi.
-- Stop khi complete, error hoặc cancel.
-- Đảm bảo stop đúng một lần.
+- Start when subscription begins.
+- Propagate context across operators.
+- Record errors if the stream errors.
+- Stop on complete, error, or cancel.
+- Guarantee stop runs exactly once.
 
-Không giữ Observation.Scope mở trong suốt stream trên một thread; stream có thể chạy trên nhiều thread và kéo dài lâu.
+Do not hold an `Observation.Scope` open on one thread for the duration of a stream; streams can execute across multiple threads and run for a long time.
 
-### 6.5. subscribeOn và publishOn
+### 6.5. `subscribeOn` and `publishOn`
 
-| Operator | Tác động |
+| Operator | Impact |
 |---|---|
-| subscribeOn(scheduler) | Chuyển nơi subscription/source thực thi |
-| publishOn(scheduler) | Chuyển nơi các operator downstream xử lý signal |
-| flatMap(async publisher) | Có thể chạy nhiều nhánh đồng thời |
-| parallel/runOn | Phân phối xử lý trên nhiều worker |
+| `subscribeOn(scheduler)` | Shifts where subscription/source executes |
+| `publishOn(scheduler)` | Shifts where downstream operators process signals |
+| `flatMap(async publisher)` | Can run multiple branches concurrently |
+| `parallel`/`runOn` | Distributes processing across multiple workers |
 
-Khi thêm scheduler/operator, kiểm tra trace ID ở trước và sau ranh giới. Đừng giả định một thread duy nhất xử lý cả stream.
+When adding schedulers/operators, inspect Trace IDs before and after boundaries. Do not assume a single thread processes the entire stream.
 
-## 7. SDK streaming callback chạy trên thread nội bộ
+## 7. SDK Streaming Callbacks Running on Internal Threads
 
-Một số model/provider SDK không trả Flux trực tiếp. SDK có thể nhận callback:
+Some model/provider SDKs do not return a `Flux` directly. Instead, an SDK may accept callbacks:
 
-- onChunk khi có token/chunk.
-- onError khi stream lỗi.
-- onComplete khi kết thúc.
-- onCancel khi caller hủy hoặc connection đóng.
+- `onChunk` when a token/chunk arrives.
+- `onError` when the stream errors.
+- `onComplete` when finished.
+- `onCancel` when the caller cancels or the connection closes.
 
-SDK có thể gọi các callback trên thread do chính SDK quản lý. Context của request ban đầu không tự động có mặt trên những thread đó.
+The SDK may invoke these callbacks on threads managed by the SDK itself. The original request context is not automatically present on those threads.
 
-### 7.1. Capture context trước khi đăng ký callback
+### 7.1. Capture Context Before Registering Callbacks
 
-Ví dụ khái niệm với Micrometer Context Propagation:
+Conceptual example with Micrometer Context Propagation:
 
 ~~~java
 ContextSnapshot snapshot = snapshotFactory.captureAll();
@@ -471,24 +471,24 @@ Runnable onComplete = snapshot.wrap(this::finishStream);
 vendorSdk.startStream(request, onChunk, onError, onComplete);
 ~~~
 
-Đây là adapter pattern minh họa; kiểu callback và method startStream phụ thuộc SDK cụ thể. Capture snapshot trong khi parent Observation/trace context còn current. Mỗi callback được wrap để restore context trên thread SDK sử dụng.
+This is an illustrative adapter pattern; callback types and `startStream` signatures depend on the actual SDK. Capture the snapshot while the parent Observation/trace context is still current. Each callback is wrapped to restore context on the thread the SDK uses.
 
-### 7.2. Lifecycle của stream
+### 7.2. Stream Lifecycle
 
-Nếu tạo một Observation cha riêng cho SDK stream, cần:
+If creating a dedicated parent `Observation` for an SDK stream, you must:
 
-1. Tạo và start Observation trước khi khởi động SDK stream.
-2. Mở scope trên thread khởi tạo để capture đúng parent context.
-3. Capture ContextSnapshot trước khi gọi SDK.
-4. Wrap callback chunk/error/complete/cancel bằng snapshot.
-5. Ghi error/status theo policy, không đưa exception message nhạy cảm vào span.
-6. Stop Observation đúng một lần ở terminal callback.
-7. Xử lý trường hợp SDK từ chối request đồng bộ trước khi stream bắt đầu.
-8. Xử lý timeout/cancellation để Observation không bị treo vô hạn.
+1. Create and start the `Observation` before starting the SDK stream.
+2. Open scope on the initiating thread to capture the right parent context.
+3. Capture `ContextSnapshot` before invoking the SDK.
+4. Wrap chunk/error/complete/cancel callbacks with the snapshot.
+5. Record errors/status per policy without putting sensitive exception messages into spans.
+6. Stop the `Observation` exactly once in the terminal callback.
+7. Handle the case where the SDK rejects the request synchronously before the stream starts.
+8. Handle timeouts/cancellation so the `Observation` never hangs indefinitely.
 
-Nếu callback có thể chạy song song, đồng bộ việc cập nhật state và đảm bảo terminal event chỉ kết thúc span một lần. Có thể dùng AtomicBoolean hoặc một state machine phù hợp.
+If callbacks can execute concurrently, synchronize state updates and ensure terminal events end the span only once. An `AtomicBoolean` or a proper state machine can be used.
 
-### 7.3. Pseudocode lifecycle an toàn
+### 7.3. Safe Lifecycle Pseudocode
 
 ~~~java
 Observation streamObservation =
@@ -525,7 +525,7 @@ try (Observation.Scope scope = streamObservation.openScope()) {
     );
 }
 catch (RuntimeException startFailure) {
-    // Kết thúc Observation nếu SDK từ chối request trước terminal callback.
+    // End Observation if SDK rejects the request before terminal callback.
     streamObservation.lowCardinalityKeyValue(
             "outcome", "start_error");
     streamObservation.stop();
@@ -533,176 +533,176 @@ catch (RuntimeException startFailure) {
 }
 ~~~
 
-Đây là pseudocode để giải thích lifecycle; thay API callback và state handling theo SDK thật. Trong production, state terminal phải dùng chung cho start/error/complete/cancel. SDK có thể gọi callback đồng bộ ngay trong startStream, callback song song hoặc phát nhiều terminal signals; cần bảo vệ khỏi stop trùng và xử lý cancellation theo hợp đồng SDK.
+This is pseudocode to explain lifecycle management; replace callback APIs and state handling with your actual SDK. In production, terminal state must be shared across start/error/complete/cancel. An SDK may invoke callbacks synchronously inside `startStream`, run callbacks concurrently, or fire multiple terminal signals; guard against duplicate stops and handle cancellation per the SDK contract.
 
-### 7.4. Cancellation không phải success
+### 7.4. Cancellation Is Not Success
 
-Streaming có thể bị hủy khi:
+Streaming can be cancelled when:
 
-- Người dùng đóng kết nối.
-- Client timeout.
-- Server hủy subscription.
-- Model SDK bị cancel.
-- Backpressure hoặc downstream consumer dừng nhận.
+- The user closes the connection.
+- The client times out.
+- The server cancels the subscription.
+- The model SDK is cancelled.
+- Backpressure or downstream consumer stops requesting.
 
-Nếu bỏ qua cancellation, span có thể treo đến hết timeout hoặc bị stop như success dù stream chưa hoàn tất. Định nghĩa outcome hữu hạn như success/error/cancelled và bảo đảm terminal callback/cancel handler được nối với Observation lifecycle.
+If cancellation is ignored, a span may hang until timeout or stop as `success` even though the stream did not complete. Define bounded outcomes such as `success`/`error`/`cancelled` and ensure terminal callbacks/cancel handlers are wired to the `Observation` lifecycle.
 
-## 8. Message queue và tác vụ tách rời thời gian
+## 8. Message Queues and Time-Decoupled Tasks
 
-Không phải mọi tác vụ async đều nên giữ parent span mở cho tới khi worker hoàn thành.
+Not every async task should keep a parent span open until the worker completes.
 
-Ví dụ request RAG tạo job indexing chạy sau vài phút hoặc vài giờ. Khi đó:
+For example, a RAG request enqueues an indexing job that runs minutes or hours later. In that case:
 
-- Trace request có thể kết thúc sau khi job được enqueue.
-- Worker xử lý job ở thời điểm khác.
-- Quan hệ parent-child kéo dài quá lâu có thể không phù hợp retention/timeout của tracing backend.
+- The request trace can finish once the job is enqueued.
+- The worker processes the job at a later time.
+- A long-lived parent-child relationship may not fit tracing backend retention/timeouts.
 
-Trong trường hợp này, inject trace context vào message metadata theo propagator chuẩn. Khi consumer nhận message, có thể tạo consumer span mới và dùng span link tới context producer nếu semantics là công việc tách rời/asynchronous. W3C trace context không nên bị biến thành raw business payload.
+In this case, inject trace context into message metadata using a standard propagator. When the consumer receives the message, it can start a new consumer span and use a span link to the producer context when semantics represent decoupled/asynchronous work. W3C trace context should not be stuffed into raw business payloads.
 
-### 8.1. Parent-child hay span link?
+### 8.1. Parent-Child or Span Link?
 
-| Tình huống | Quan hệ thường phù hợp |
+| Scenario | Typically Appropriate Relationship |
 |---|---|
-| Task ngắn, được submit ngay trong request và là phần của request | Child span với parent context được propagate |
-| Message được xử lý độc lập sau thời gian dài | Consumer span mới có link tới producer context |
-| Batch gom nhiều message từ nhiều trace | Batch span có thể link tới nhiều producer contexts |
-| Scheduled job không bắt nguồn từ request cụ thể | Root span mới với job identity an toàn |
+| Short task submitted inside the request as part of handling the request | Child span with propagated parent context |
+| Message processed independently much later | New consumer span with a link to producer context |
+| Batch aggregating messages from many traces | Batch span linking to multiple producer contexts |
+| Scheduled job not originating from a specific request | New root span with safe job identity |
 
-Span links là khả năng của tracing API/SDK; cách biểu diễn qua Micrometer Observation phụ thuộc bridge và version. Nếu cần link, dùng API tracing implementation được hỗ trợ thay vì gán parent sai.
+Span links are a capability of the tracing API/SDK; how they are expressed through Micrometer Observation depends on the bridge and version. If links are needed, use a supported tracing implementation API rather than assigning a misleading parent.
 
-## 9. Chẩn đoán theo trace ID, parent ID và thread
+## 9. Diagnosing by Trace ID, Parent ID, and Thread
 
-### 9.1. Kiểm tra trước/sau ranh giới
+### 9.1. Checking Before/After Boundaries
 
-Tạo một fixture request và quan sát:
+Create a fixture request and observe:
 
-| Điểm kiểm tra | Trường cần so |
+| Checkpoint | Fields to Compare |
 |---|---|
-| HTTP entry | trace ID, span ID |
-| Trước submit | current trace ID, current span ID |
-| Executor task start | trace ID, parent span ID |
-| VectorStore call | trace ID, span ID, parent span |
-| Streaming callback | trace ID, parent span, callback thread |
-| Terminal signal | trace ID, span status, duration |
+| HTTP entry | Trace ID, Span ID |
+| Before submit | Current Trace ID, Current Span ID |
+| Executor task start | Trace ID, Parent Span ID |
+| VectorStore call | Trace ID, Span ID, Parent Span |
+| Streaming callback | Trace ID, Parent Span, callback thread |
+| Terminal signal | Trace ID, span status, duration |
 
-Không log raw prompt hoặc document. Có thể log opaque trace reference, operation name và thread name ở môi trường được kiểm soát.
+Do not log raw prompts or documents. You may log opaque trace references, operation names, and thread names in a controlled environment.
 
-### 9.2. Dùng W3C traceparent ở ranh giới service
+### 9.2. Using W3C `traceparent` at Service Boundaries
 
-Header có dạng tổng quát:
+The header has the general form:
 
 ~~~text
 traceparent: 00-<trace-id>-<parent-id>-<trace-flags>
 ~~~
 
-Trace ID và parent ID phải được inject/extract bởi propagator. Không tự nối chuỗi header bằng string manipulation nếu đã có tracing instrumentation của HTTP client/server.
+Trace ID and Parent ID must be injected/extracted by the propagator. Do not build header strings manually via string manipulation when HTTP client/server tracing instrumentation already exists.
 
-Nếu downstream trace ID khác, kiểm tra:
+If the downstream Trace ID differs, check:
 
-- Header có được gửi không?
-- Reverse proxy có xóa header không?
-- Client/server propagator có thống nhất W3C/B3 không?
-- Downstream có nhận và extract context không?
-- Có sampler hoặc instrumentation tạo root mới có chủ đích không?
+- Was the header sent?
+- Did a reverse proxy strip the header?
+- Do client/server propagators agree on W3C/B3?
+- Did downstream receive and extract the context?
+- Did a sampler or instrumentation intentionally start a new root?
 
-### 9.3. Thread name chỉ là manh mối
+### 9.3. Thread Names Are Only a Clue
 
-Thread name giúp thấy code đã chuyển executor, nhưng không chứng minh context bị mất. Có thread switch mà trace vẫn liền mạch nếu propagation hoạt động; có thể mất context ngay cả khi thread name không đổi nếu scope bị đóng quá sớm.
+Thread names show that code switched executors, but they do not prove context was lost. A trace can remain continuous across thread switches if propagation works; context can be lost even when the thread name stays the same if a scope was closed too early.
 
-## 10. Những lỗi lifecycle và cách xử lý
+## 10. Lifecycle Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Scope mở ở T1, đóng ở T2 | Context corruption hoặc close sai | Mở/đóng scope trong cùng thread |
-| Dùng commonPool không propagate | Span con thành root/mất parent | Truyền executor có TaskDecorator |
-| Capture snapshot sau khi parent scope đóng | Snapshot không chứa parent context | Capture khi context nguồn còn current |
-| Observation.observe() bọc việc tạo Future | Span kết thúc quá sớm | Stop theo Future completion/error/cancel |
-| Observation.observe() bọc việc tạo Flux | Span kết thúc trước subscription | Dùng reactive-aware instrumentation/lifecycle |
-| Callback SDK chạy trên thread riêng | Không thấy current span | Wrap callback bằng ContextSnapshot |
-| Không xử lý cancel | Span treo hoặc status sai | Kết nối cancellation với terminal lifecycle |
-| Callback terminal chạy hai lần | Stop/record outcome trùng | State machine/AtomicBoolean |
-| Dùng trace ID làm tag metric | Cardinality bùng nổ | Chỉ dùng trace ID trong trace/log correlation |
-| Async message xử lý rất muộn nhưng ép làm child | Trace parent kéo dài không hợp lý | Cân nhắc consumer span và span link |
+| Scope opened on T1, closed on T2 | Context corruption or invalid close | Open/close scope on the same thread |
+| Using `commonPool` without propagation | Child span becomes root/loses parent | Pass an executor with `TaskDecorator` |
+| Capturing snapshot after parent scope closed | Snapshot lacks parent context | Capture while source context is still current |
+| Wrapping `Future` creation in `Observation.observe()` | Span ends too early | Stop on `Future` completion/error/cancel |
+| Wrapping `Flux` creation in `Observation.observe()` | Span ends before subscription | Use reactive-aware instrumentation/lifecycle |
+| SDK callback runs on its own thread | Cannot see current span | Wrap callback with `ContextSnapshot` |
+| Ignoring cancel | Span hangs or gets wrong status | Connect cancellation to terminal lifecycle |
+| Terminal callback executes twice | Duplicate stop/outcome recorded | State machine/`AtomicBoolean` |
+| Using Trace ID as a metric tag | Cardinality explosion | Use Trace ID only for trace/log correlation |
+| Long-delayed async message forced as child | Unreasonably stretched parent trace | Consider consumer span and span link |
 
-## 11. Kiểm thử context propagation
+## 11. Testing Context Propagation
 
-Kiểm thử cần chứng minh mối quan hệ trace, không chỉ chứng minh Runnable chạy được.
+Tests must prove trace relationships, not merely that a `Runnable` executed.
 
-### 11.1. Ma trận test
+### 11.1. Test Matrix
 
-| Test case | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| Đồng bộ trong cùng thread | Span con có cùng Trace ID và parent đúng |
-| ThreadPoolTaskExecutor có TaskDecorator | Task thấy parent context |
-| CompletableFuture với executor tường minh | Async stage giữ trace context |
-| CompletableFuture commonPool | Test có thể phát hiện context bị mất nếu không được instrument |
-| @Async với ragExecutor | Method chạy async nhưng trace vẫn nối |
-| Reactor publishOn | Reactor Context và tracing context được phục hồi |
-| Spring AI ChatClient stream | Span bao trọn subscription/terminal lifecycle |
-| SDK callback thread | Chunk/error/complete thuộc đúng trace |
-| Cancellation | Observation kết thúc một lần với outcome cancelled |
-| Error callback | Error span gắn đúng trace và không lộ message |
-| Message consumer | Parent hoặc span link đúng semantics |
+| Synchronous on same thread | Child span has same Trace ID and right parent |
+| `ThreadPoolTaskExecutor` with `TaskDecorator` | Task sees parent context |
+| `CompletableFuture` with explicit executor | Async stage preserves trace context |
+| `CompletableFuture` `commonPool` | Test can detect lost context if uninstrumented |
+| `@Async` with `ragExecutor` | Method runs async while trace stays connected |
+| Reactor `publishOn` | Reactor Context and tracing context restored |
+| Spring AI `ChatClient` stream | Span covers subscription/terminal lifecycle |
+| SDK callback thread | Chunk/error/complete belong to the right trace |
+| Cancellation | Observation ends once with `cancelled` outcome |
+| Error callback | Error span attaches to right trace without leaking messages |
+| Message consumer | Parent or span link matches semantics |
 
-### 11.2. Assertions cần có
+### 11.2. Required Assertions
 
-- Root và child có cùng Trace ID khi quan hệ parent-child được mong đợi.
-- Child span có Parent Span ID trỏ tới span cha.
-- Child span không vô tình trở thành root.
-- Span kết thúc sau terminal signal, không kết thúc khi mới submit.
-- Error và cancellation được biểu diễn đúng.
-- Không có duplicate terminal stop.
-- Không rò raw prompt, document, token hoặc user data trong attributes.
-- Context của request trước không rò sang task kế tiếp trong thread pool.
+- Root and child share the same Trace ID when parent-child relationship is expected.
+- Child span has Parent Span ID pointing to the parent span.
+- Child span does not accidentally become a root span.
+- Span ends after the terminal signal, not immediately on submit.
+- Errors and cancellations are represented accurately.
+- No duplicate terminal stops occur.
+- No raw prompts, documents, tokens, or user data leak into attributes.
+- Context from a previous request does not leak to the next task on a thread pool thread.
 
-### 11.3. Integration test với in-memory exporter
+### 11.3. Integration Testing with an In-Memory Exporter
 
-Một test tracing thực tế có thể dùng OpenTelemetry SDK testing exporter hoặc test Collector:
+A practical tracing test can use the OpenTelemetry SDK testing exporter or a test Collector:
 
-1. Khởi tạo tracing bridge và SDK/exporter dành cho test.
-2. Cấu hình sampler giữ trace trong test.
-3. Gửi request fixture qua endpoint RAG.
-4. Chạy retrieval qua executor và model stream qua callback/Flux.
-5. Chờ terminal signal và flush exporter.
-6. Thu các spans từ in-memory exporter.
-7. Tìm root span và các span con theo Trace ID.
-8. Assert Parent Span ID, span names và thời điểm kết thúc.
-9. Lặp lại với error và cancellation.
-10. Kiểm tra context không rò giữa hai request chạy liên tiếp trên cùng worker thread.
+1. Initialize the tracing bridge and test SDK/exporter.
+2. Configure the sampler to keep traces during tests.
+3. Send a fixture request through the RAG endpoint.
+4. Run retrieval on the executor and model streaming via callback/`Flux`.
+5. Wait for the terminal signal and flush the exporter.
+6. Collect spans from the in-memory exporter.
+7. Locate root and child spans by Trace ID.
+8. Assert Parent Span ID, span names, and end timestamps.
+9. Repeat with error and cancellation cases.
+10. Verify context does not leak across two consecutive requests running on the same worker thread.
 
-API của in-memory exporter phụ thuộc OpenTelemetry SDK testing version. Dùng đúng artifact/version trong test scope và không mang test exporter vào production.
+The in-memory exporter API depends on the OpenTelemetry SDK testing version. Keep the artifact/version in `test` scope and never ship test exporters to production.
 
-## 12. Runbook khi trace bị tách
+## 12. Runbook When Traces Split
 
-1. **Tạo fixture:** một request RAG có trace reference ngẫu nhiên và dữ liệu tổng hợp.
-2. **Xác nhận root:** tìm root span ở HTTP entry và ghi trace ID/span ID.
-3. **Đánh dấu ranh giới:** trước submit, sau executor start, trước VectorStore, trước stream, trong callback và terminal.
-4. **Kiểm tra executor:** xác định thread pool thực tế, TaskDecorator và các stage có dùng commonPool không.
-5. **Kiểm tra context source:** snapshot được capture khi parent scope còn current hay không.
-6. **Kiểm tra async lifecycle:** Observation có bị stop khi Future/Flux mới được tạo không?
-7. **Kiểm tra Reactor:** phân biệt Reactor Context với ThreadLocal; xác minh automatic propagation/hook theo version.
-8. **Kiểm tra SDK callback:** callback chạy trên thread nào, có wrap snapshot không, terminal/cancel có được nối không.
-9. **Kiểm tra distributed boundary:** W3C/B3 headers có được inject/extract không?
-10. **Kiểm tra span relationships:** cùng Trace ID? Parent ID? Nếu task tách rời, có cần span link?
-11. **Kiểm tra lỗi và cleanup:** callback error/cancel, rejection, timeout, duplicate completion và context cleanup.
-12. **Thêm regression tests:** đồng bộ, executor, reactive, stream callback, cancellation và thread reuse.
+1. **Create a fixture:** a RAG request with a random trace reference and synthetic data.
+2. **Confirm the root:** locate the root span at HTTP entry and record Trace ID/Span ID.
+3. **Mark boundaries:** before submit, after executor start, before VectorStore, before stream, inside callbacks, and at terminal signal.
+4. **Check executors:** identify the actual thread pool, `TaskDecorator`, and whether any stages fall back to `commonPool`.
+5. **Check source context:** confirm whether the snapshot was captured while the parent scope was still current.
+6. **Check async lifecycle:** verify the Observation is not stopped right when the `Future`/`Flux` is created.
+7. **Check Reactor:** distinguish Reactor Context from `ThreadLocal`; verify automatic propagation/hooks per version.
+8. **Check SDK callbacks:** identify which thread callbacks run on, whether snapshots wrap them, and whether terminal/cancel signals are wired.
+9. **Check distributed boundaries:** verify W3C/B3 headers are injected/extracted.
+10. **Check span relationships:** same Trace ID? Parent ID? For decoupled tasks, is a span link needed?
+11. **Check errors and cleanup:** callback error/cancel, rejection, timeout, duplicate completion, and context cleanup.
+12. **Add regression tests:** cover sync, executor, reactive, stream callbacks, cancellation, and thread reuse.
 
-### 12.1. Chẩn đoán nhanh theo biểu hiện
+### 12.1. Quick Diagnosis by Symptom
 
-| Biểu hiện | Điểm bắt đầu |
+| Symptom | Starting Point |
 |---|---|
-| Trace ID đổi ngay khi vào executor | TaskDecorator/context snapshot |
-| Trace ID đúng nhưng root kết thúc quá sớm | Future/Flux lifecycle |
-| Chỉ mất trace sau publishOn | Reactor Context/ThreadLocal bridge |
-| Chỉ mất trace ở model stream callback | SDK callback context snapshot |
-| Trace nối đúng nhưng callback không có parent | Observation scope tại thời điểm callback |
-| Callback có trace nhưng stream không có terminal span | Completion/error/cancel lifecycle |
-| Request thứ hai nhận context request đầu | Cleanup ThreadLocal/context snapshot |
-| Message consumer tạo trace mới | Propagator/message metadata và span links |
+| Trace ID changes right upon entering executor | `TaskDecorator`/context snapshot |
+| Trace ID right, root finishes too early | `Future`/`Flux` lifecycle |
+| Trace lost only after `publishOn` | Reactor Context/`ThreadLocal` bridge |
+| Trace lost only in model stream callbacks | SDK callback context snapshot |
+| Trace connected, callback lacks expected parent | `Observation` scope at callback time |
+| Callback traced, stream missing terminal span | Completion/error/cancel lifecycle |
+| Second request inherits first request's context | `ThreadLocal`/context snapshot cleanup |
+| Message consumer creates a new trace | Propagator/message metadata and span links |
 
-## 13. Bảo mật và hiệu năng
+## 13. Security and Performance
 
-Context propagation có thể mang theo nhiều thông tin hơn Trace ID:
+Context propagation can carry more than just a Trace ID:
 
 - Security context.
 - Request metadata.
@@ -710,104 +710,104 @@ Context propagation có thể mang theo nhiều thông tin hơn Trace ID:
 - Tenant/user identifiers.
 - Observation attributes.
 
-Chỉ propagate dữ liệu được phép. Không lưu prompt, retrieved documents, credentials hoặc token trong ThreadLocal/baggage để “dễ debug”.
+Propagate only permitted data. Never store prompts, retrieved documents, credentials, or tokens in `ThreadLocal`/baggage for "easy debugging."
 
-Các snapshot và tracing scopes cũng có chi phí. Hãy:
+Snapshots and tracing scopes also carry overhead. You should:
 
-- Dùng executor có giới hạn concurrency/queue.
-- Tránh capture toàn bộ context không cần thiết.
-- Không tạo span cho từng token/chunk nếu số lượng quá lớn; dùng event/aggregate hoặc span theo operation.
-- Không log mỗi callback với payload.
-- Đảm bảo cancellation giải phóng tài nguyên.
-- Kiểm tra overhead khi bật automatic Reactor context propagation.
+- Use executors with bounded concurrency/queues.
+- Avoid capturing unnecessary full contexts.
+- Avoid creating a span for every token/chunk if counts are large; use events/aggregates or operation-level spans.
+- Avoid logging payloads on every callback.
+- Ensure cancellation frees resources.
+- Benchmark overhead when enabling automatic Reactor context propagation.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Cho rằng ThreadLocal tự đi theo executor.** Thread pool dùng thread khác và tái sử dụng thread.
-2. **Chỉ truyền Trace ID bằng biến.** Không khôi phục current span hoặc parent relationship.
-3. **Dùng CompletableFuture commonPool.** Executor mặc định có thể không được cấu hình propagation.
-4. **Bọc Future bằng Observation.observe() đồng bộ.** Span có thể kết thúc khi Future chưa hoàn tất.
-5. **Bọc việc tạo Flux bằng Observation đồng bộ.** Publisher có thể chạy sau khi scope đã đóng.
-6. **Giữ Observation.Scope mở qua thread switch.** Scope phải được mở/đóng đúng thread.
-7. **Capture snapshot sau khi rời parent scope.** Snapshot không còn parent context mong muốn.
-8. **Cho rằng Reactor Context chính là ThreadLocal.** Chúng có semantics và cơ chế propagation khác nhau.
-9. **Gọi subscribe() trong service rồi trả về void.** Lifecycle/cancel tách khỏi caller.
-10. **Bỏ qua callback error/complete/cancel.** Span có thể treo hoặc stop sai.
-11. **Không bảo vệ terminal callback khỏi chạy hai lần.** Dẫn đến stop/outcome trùng.
-12. **Tạo span con cho job chạy độc lập nhiều giờ.** Consumer span/link có thể phù hợp hơn.
-13. **Không kiểm tra thread reuse.** Context cũ có thể rò sang request kế tiếp.
-14. **Tạo span cho từng chunk/token mà không giới hạn.** Trace payload và storage tăng nhanh.
-15. **Đưa baggage nhạy cảm vào context.** Dữ liệu có thể lan qua nhiều service.
+1. **Assuming `ThreadLocal` automatically follows executors.** Thread pools use different threads and reuse threads.
+2. **Passing only a Trace ID variable.** That fails to restore the current span or parent relationship.
+3. **Using `CompletableFuture` `commonPool`.** The default executor may not be configured with propagation.
+4. **Wrapping a `Future` in synchronous `Observation.observe()`.** The span may finish before the `Future` completes.
+5. **Wrapping `Flux` creation in synchronous `Observation`.** The publisher may run after the scope has closed.
+6. **Keeping `Observation.Scope` open across a thread switch.** Scopes must be opened/closed on the same thread.
+7. **Capturing a snapshot after leaving the parent scope.** The snapshot no longer holds the desired parent context.
+8. **Assuming Reactor Context is `ThreadLocal`.** They have different semantics and propagation mechanisms.
+9. **Calling `subscribe()` inside a service and returning `void`.** Lifecycle/cancellation become detached from the caller.
+10. **Ignoring error/complete/cancel callbacks.** Spans may hang or stop with the wrong status.
+11. **Failing to guard terminal callbacks from running twice.** Leads to duplicate stops/outcomes.
+12. **Creating a child span for an independent job running hours later.** A consumer span/link may be more appropriate.
+13. **Failing to test thread reuse.** Stale context can leak into subsequent requests.
+14. **Creating unbounded per-chunk/per-token spans.** Trace payloads and storage grow rapidly.
+15. **Putting sensitive baggage into context.** Data can spread across many services.
 
-## 15. Bài thực hành tự luyện
+## 15. Self-Practice Exercise
 
-**Bối cảnh:** Một ứng dụng Spring AI trả lời RAG bằng streaming. Khi chạy đồng bộ, trace có đủ ChatClient, EmbeddingModel và VectorStore spans. Sau khi chuyển retrieval sang CompletableFuture và xử lý stream trên scheduler riêng, trace bị tách thành nhiều Trace ID.
+**Scenario:** A Spring AI application answers RAG queries via streaming. When running synchronously, traces include `ChatClient`, `EmbeddingModel`, and `VectorStore` spans. After moving retrieval to `CompletableFuture` and processing streams on a dedicated scheduler, traces split into multiple Trace IDs.
 
-Yêu cầu:
+Tasks:
 
-1. Ghi nhận Trace ID và Parent Span ID ở HTTP entry.
-2. Kiểm tra executor thực tế của CompletableFuture; loại bỏ commonPool khỏi đường cần propagation.
-3. Cấu hình ThreadPoolTaskExecutor với ContextPropagatingTaskDecorator.
-4. Thêm test chứng minh async stage giữ cùng Trace ID và parent relationship.
-5. Bật Reactor automatic context propagation trong môi trường test nếu version hỗ trợ.
-6. Thử publishOn/subscribeOn và xác minh context trước/sau scheduler.
-7. Trả Flux từ service, không tự subscribe nội bộ.
-8. Tạo SDK callback fixture phát chunk, error, completion và cancellation trên thread khác.
-9. Capture ContextSnapshot khi parent scope còn current và wrap callback.
-10. Đảm bảo Observation stream dừng ở terminal event, không dừng khi mới tạo Future/Flux.
-11. Chạy hai request liên tiếp trên cùng worker thread để phát hiện context leak.
-12. Nếu dùng message queue, quyết định parent-child hay span link theo thời gian xử lý.
-13. Kiểm tra trace payload không chứa raw prompt/document/token.
-14. Viết integration test với in-memory exporter cho sync, executor, Reactor và callback.
+1. Record Trace ID and Parent Span ID at HTTP entry.
+2. Inspect the actual executor used by `CompletableFuture`; remove `commonPool` from paths needing propagation.
+3. Configure `ThreadPoolTaskExecutor` with `ContextPropagatingTaskDecorator`.
+4. Add a test proving the async stage keeps the same Trace ID and parent relationship.
+5. Enable Reactor automatic context propagation in the test environment if supported by your version.
+6. Test `publishOn`/`subscribeOn` and verify context before/after the scheduler.
+7. Return `Flux` from the service instead of subscribing internally.
+8. Create an SDK callback fixture emitting chunks, errors, completion, and cancellation on another thread.
+9. Capture `ContextSnapshot` while the parent scope is current and wrap callbacks.
+10. Ensure the stream `Observation` stops on terminal events rather than when `Future`/`Flux` is created.
+11. Run two consecutive requests on the same worker thread to detect context leaks.
+12. If using a message queue, decide between parent-child and span links based on processing delay.
+13. Verify trace payloads contain no raw prompts/documents/tokens.
+14. Write integration tests with an in-memory exporter for sync, executor, Reactor, and callbacks.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-- Vì sao ThreadLocal không tự truyền sang thread của executor?
-- Observation.Scope khác Observation lifecycle như thế nào?
-- Vì sao không thể chuyển Scope từ thread submit sang thread thực thi?
-- TaskDecorator có tác dụng gì và giới hạn ở đâu?
-- Vì sao CompletableFuture không có executor có thể làm trace bị tách?
-- Reactor Context khác ThreadLocal như thế nào?
-- Vì sao Observation.observe() quanh việc tạo Flux có thể kết thúc quá sớm?
-- SDK callback chạy trên thread nội bộ cần được xử lý thế nào?
-- Khi nào nên dùng span link thay vì giữ parent span mở?
-- Những assertion nào chứng minh context không bị rò giữa hai request?
+- Why does `ThreadLocal` not automatically transfer to executor threads?
+- How does `Observation.Scope` differ from the `Observation` lifecycle?
+- Why cannot a `Scope` be transferred from the submitting thread to the execution thread?
+- What does `TaskDecorator` do, and what are its limitations?
+- Why can `CompletableFuture` without an explicit executor split traces?
+- How does Reactor Context differ from `ThreadLocal`?
+- Why can `Observation.observe()` around `Flux` creation finish too early?
+- How must SDK callbacks running on internal threads be handled?
+- When should you use a span link instead of keeping a parent span open?
+- Which assertions prove context does not leak between two requests?
 
-## 16. Checklist triển khai
+## 16. Deployment Checklist
 
-- [ ] Xác định mọi ranh giới đổi thread, executor, Reactor scheduler và SDK callback.
-- [ ] Phân biệt ThreadLocal, Observation scope, Reactor Context và distributed trace context.
-- [ ] Không chuyển Observation.Scope giữa các thread.
-- [ ] Capture context khi parent scope còn current.
-- [ ] Executor dùng TaskDecorator hoặc ContextSnapshot phù hợp.
-- [ ] CompletableFuture và @Async dùng executor đã cấu hình propagation.
-- [ ] Không dựa vào commonPool cho đường tracing quan trọng nếu chưa instrument.
-- [ ] Reactor Context Propagation được cấu hình theo version và kiểm thử sau publishOn/subscribeOn.
-- [ ] Spring AI streaming giữ lifecycle đến complete/error/cancel.
-- [ ] SDK callbacks được wrap bằng context snapshot khi chạy trên thread riêng.
-- [ ] Terminal callback chỉ stop Observation một lần.
-- [ ] Error/rejection/timeout/cancel đều có cleanup.
-- [ ] Message queue dùng parent hoặc span link theo semantics.
-- [ ] Context không chứa raw prompt, document, credentials hoặc baggage nhạy cảm.
-- [ ] Có test thread reuse để phát hiện context leak.
-- [ ] Có integration test kiểm tra Trace ID, Parent Span ID và span lifecycle.
+- [ ] Every thread switch, executor, Reactor scheduler, and SDK callback boundary is identified.
+- [ ] `ThreadLocal`, `Observation` scope, Reactor Context, and distributed trace context are clearly distinguished.
+- [ ] `Observation.Scope` is never transferred across threads.
+- [ ] Context is captured while the parent scope is still current.
+- [ ] Executors use an appropriate `TaskDecorator` or `ContextSnapshot`.
+- [ ] `CompletableFuture` and `@Async` use propagation-configured executors.
+- [ ] Critical traced paths do not rely on uninstrumented `commonPool`.
+- [ ] Reactor Context Propagation is configured per version and tested across `publishOn`/`subscribeOn`.
+- [ ] Spring AI streaming holds lifecycle until complete/error/cancel.
+- [ ] SDK callbacks are wrapped with context snapshots when running on dedicated threads.
+- [ ] Terminal callbacks stop the `Observation` exactly once.
+- [ ] Error/rejection/timeout/cancel paths all perform cleanup.
+- [ ] Message queues use parent or span links according to semantics.
+- [ ] Context contains no raw prompts, documents, credentials, or sensitive baggage.
+- [ ] Thread-reuse tests exist to detect context leaks.
+- [ ] Integration tests verify Trace ID, Parent Span ID, and span lifecycle.
 
-## Tổng kết
+## Summary
 
-Trace bị tách khi đổi thread hoặc dùng streaming thường xuất phát từ việc context gắn với ThreadLocal không được capture/restore, hoặc Observation kết thúc theo thời điểm method trả về thay vì thời điểm tác vụ bất đồng bộ hoàn tất. Reactor Context, ThreadLocal và distributed trace context có vai trò khác nhau; không thể thay thế lẫn nhau bằng cách copy một chuỗi Trace ID.
+Split traces across thread switches or streaming usually stem from `ThreadLocal`-bound context not being captured/restored, or an `Observation` ending when a method returns instead of when the async task completes. Reactor Context, `ThreadLocal`, and distributed trace context serve different roles and cannot be substituted for one another by copying a Trace ID string.
 
-Với executor, dùng TaskDecorator hoặc Micrometer ContextSnapshot để khôi phục context trong thread thực thi. Với CompletableFuture, chỉ định executor đã cấu hình propagation. Với Reactor/Spring AI streaming, giữ publisher lifecycle, cấu hình context propagation tương thích và trả Flux về caller. Với SDK callback, capture context trước khi đăng ký callback, wrap chunk/error/complete/cancel và stop Observation đúng một lần ở terminal event. Với message xử lý tách rời thời gian, cân nhắc consumer span và span link. Cuối cùng, kiểm thử Trace ID, Parent Span ID, cancellation và thread reuse để phát hiện lỗi propagation trước khi phát hành.
+For executors, use `TaskDecorator` or Micrometer `ContextSnapshot` to restore context on execution threads. For `CompletableFuture`, specify a propagation-configured executor. For Reactor/Spring AI streaming, preserve publisher lifecycle, configure compatible context propagation, and return `Flux` to the caller. For SDK callbacks, capture context before registering callbacks, wrap chunk/error/complete/cancel handlers, and stop the `Observation` exactly once at the terminal event. For time-decoupled messages, consider consumer spans and span links. Finally, test Trace ID, Parent Span ID, cancellation, and thread reuse to catch propagation bugs before release.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): ContextRegistry, ContextSnapshot và context propagation.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle và scope.
-- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/): tracing bridge, span và propagation.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): TaskExecutor, @Async và task decoration.
-- [Spring Framework — ContextPropagatingTaskDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): truyền context qua task execution.
-- [Project Reactor — Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): Reactor Context và subscriber context.
-- [Project Reactor — Context Propagation](https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html): tích hợp ThreadLocal với Reactor Context.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): Observation của ChatClient, ChatModel, EmbeddingModel và VectorStore.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): truyền trace context giữa service.
-- [OpenTelemetry — Span Links](https://opentelemetry.io/docs/concepts/signals/traces/#span-links): liên kết span cho công việc bất đồng bộ/tách rời.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): traceparent và tracestate.
+- [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): `ContextRegistry`, `ContextSnapshot`, and context propagation.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle and scope.
+- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/): tracing bridges, spans, and propagation.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `TaskExecutor`, `@Async`, and task decoration.
+- [Spring Framework — ContextPropagatingTaskDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): propagating context across task execution.
+- [Project Reactor — Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): Reactor Context and subscriber context.
+- [Project Reactor — Context Propagation](https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html): integrating `ThreadLocal` with Reactor Context.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): Observations for `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore`.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): propagating trace context between services.
+- [OpenTelemetry — Span Links](https://opentelemetry.io/docs/concepts/signals/traces/#span-links): linking spans for asynchronous/decoupled work.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent` and `tracestate`.

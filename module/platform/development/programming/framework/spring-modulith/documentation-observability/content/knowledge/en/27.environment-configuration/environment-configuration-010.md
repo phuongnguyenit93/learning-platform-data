@@ -1,43 +1,43 @@
-# Tránh bật dữ liệu debug nhạy cảm ở production
+# Avoiding Sensitive Debug Data in Production
 
-## 1. Vì sao observability có thể trở thành nguồn rò rỉ dữ liệu?
+## 1. Why Can Observability Become a Data Leak Vector?
 
-Spring Modulith hỗ trợ tổ chức ứng dụng Spring Boot thành các application module rõ ràng, sinh tài liệu **module graph**, kiểm chứng ranh giới và kết hợp với cơ chế quan sát để theo dõi tương tác giữa module. Trong quá trình phát triển, lập trình viên thường bật log chi tiết, Actuator, event tracing hoặc ghi lại toàn bộ payload để tìm lỗi. Nếu những thiết lập này đi vào production, dữ liệu vốn chỉ nên tồn tại trong hệ thống có thể bị ghi vào log, trace, metric, dashboard hoặc endpoint quản trị.
+Spring Modulith helps structure Spring Boot applications into clear application modules, generate **module graph** documentation, verify boundaries, and integrate observability to track inter-module interactions. During development, developers often turn on verbose logging, Actuator endpoints, event tracing, or full payload logging to troubleshoot bugs. If those settings reach production, data meant to stay inside the system can leak into logs, traces, metrics, dashboards, or management endpoints.
 
-Ví dụ, một hệ thống gồm các module `ordering`, `payment` và `notification` có thể phát sự kiện `PaymentAuthorized`. Nếu event chứa email khách hàng, mã giao dịch, nội dung thanh toán hoặc token xác thực, câu lệnh `log.debug("event={}", event)` có thể vô tình đưa toàn bộ dữ liệu đó đến kho log dùng chung. Một span trace gắn `customer.email` làm thuộc tính cũng đưa dữ liệu sang hệ thống theo dõi phân tán. Việc gửi trace ở tỷ lệ nhỏ hơn không làm dữ liệu đã gửi trở nên an toàn.
+For example, a system with `ordering`, `payment`, and `notification` modules may publish a `PaymentAuthorized` event. If the event holds a customer email, transaction ID, payment details, or authentication token, `log.debug("event={}", event)` can inadvertently ship all of it to a shared log store. A trace span attaching `customer.email` as an attribute likewise sends that data to a distributed tracing backend. Sampling traces at a lower rate does not make exported data safe.
 
-Mục tiêu của chủ đề **“Tránh bật dữ liệu debug nhạy cảm ở production”** trong phần **Cấu hình môi trường** là xác định ranh giới an toàn cho việc quan sát hệ thống thật. Cần trả lời ba câu hỏi trước khi bật một cơ chế debug:
+The goal of **"Avoiding Sensitive Debug Data in Production"** in the **Environment Configuration** chapter is to define safe boundaries for observing live systems. Answer three questions before enabling any debug mechanism:
 
-1. **Dữ liệu gì có thể xuất hiện?** Token, mật khẩu, dữ liệu cá nhân, payload event, header HTTP, thông tin kiến trúc, tên package hoặc thông tin cấu hình.
-2. **Ai có thể nhìn thấy nó và trong bao lâu?** Người truy cập endpoint, nhóm vận hành, bên nhận telemetry, công cụ phân tích, hệ thống lưu trữ, đối tác monitoring.
-3. **Có cách ít nhạy cảm hơn để chẩn đoán cùng vấn đề không?** Mã tương quan ngẫu nhiên, loại sự kiện, trạng thái xử lý, module nguồn/đích, latency, lỗi đã phân loại.
+1. **What data might appear?** Tokens, passwords, personal data, event payloads, HTTP headers, architectural details, package names, or configuration settings.
+2. **Who can view it and for how long?** Endpoint callers, operations teams, telemetry vendors, analytics tools, storage systems, and monitoring partners.
+3. **Is there a less sensitive way to diagnose the same issue?** Random correlation IDs, event types, processing statuses, source/target modules, latency, and categorized errors.
 
-Trong module học `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, cách làm phù hợp là **thu đủ tín hiệu để phát hiện lỗi kiến trúc và vận hành**, đồng thời hạn chế dữ liệu nhạy cảm trong module graph, Actuator, event metrics, tracing và context propagation.
+In the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` learning module, the right approach is **collecting enough signals to detect architectural and operational issues** while keeping sensitive data out of the module graph, Actuator, event metrics, tracing, and context propagation.
 
-## 2. Nhận diện bề mặt có thể lộ thông tin
+## 2. Identifying Information Disclosure Surfaces
 
-Không chỉ log mới gây rủi ro. Dữ liệu debug có thể rời khỏi ứng dụng theo nhiều đường:
+Logs are not the only risk. Debug data can leave the application through many channels:
 
-| Bề mặt | Dữ liệu có nguy cơ xuất hiện | Cách kiểm soát chính |
+| Surface | Potentially Exposed Data | Primary Controls |
 | --- | --- | --- |
-| Application log | Nội dung request, event, stack trace chứa tham số, token, ID cá nhân | Không ghi payload mặc định; giới hạn log level; lọc trước khi ghi |
-| HTTP access/request log | URL chứa query parameter, header xác thực, cookie, request body | Không ghi body/header nhạy cảm; thiết kế URL không chứa secret |
-| Actuator `env` / `configprops` | Tên và giá trị property, host, endpoint nội bộ, đôi khi thông tin bí mật | Không expose công khai; giữ giá trị bị ẩn; xác thực và phân quyền |
-| Actuator `heapdump` / `logfile` | Vùng nhớ đang chứa token/dữ liệu; log lịch sử | Không đưa ra cổng quản trị công khai; giới hạn người và thời gian truy cập |
-| Actuator `mappings` / `beans` / endpoint về module | Cấu trúc endpoint, Bean, package/module và dependency | Chỉ cho nhóm có nhu cầu; kiểm soát mạng và quyền |
-| Metric/tag | Email, orderId, requestId, đường dẫn URL động | Chỉ dùng nhãn có cardinality thấp và không nhạy cảm |
-| Trace/span/baggage | Tham số nghiệp vụ, user ID, tenant, credential, trace baggage lan qua dịch vụ | Chỉ gắn thuộc tính được phê duyệt; kiểm soát propagation/export |
-| Modulith event publication | Nội dung domain event và trạng thái công bố; dữ liệu trong registry | Payload tối thiểu, truy cập registry có kiểm soát, retention phù hợp |
-| Tài liệu module graph | Tên module, package, class, quan hệ phụ thuộc nội bộ | Lưu trong kho/tài liệu nội bộ; chỉ xuất bản khi đã review |
-| Debug snapshot/support bundle | Cấu hình, dump, log ghép từ nhiều nguồn | Làm sạch và hạn chế chia sẻ theo thời hạn |
+| Application logs | Request contents, events, stack traces containing arguments, tokens, personal IDs | Do not log payloads by default; cap log levels; scrub before writing |
+| HTTP access/request logs | URLs with query parameters, auth headers, cookies, request bodies | Never log sensitive bodies/headers; design URLs without secrets |
+| Actuator `env` / `configprops` | Property names and values, hosts, internal endpoints, occasionally secrets | Never expose publicly; keep values hidden; enforce auth and RBAC |
+| Actuator `heapdump` / `logfile` | Memory holding tokens/data; historical logs | Never expose on public management ports; restrict users and time windows |
+| Actuator `mappings` / `beans` / module endpoints | Endpoint layouts, Beans, packages/modules, and dependencies | Restrict to teams that need them; enforce network and access controls |
+| Metrics/tags | Emails, `orderId`, `requestId`, dynamic URL paths | Use only low-cardinality, non-sensitive labels |
+| Traces/spans/baggage | Business parameters, user IDs, tenants, credentials, trace baggage crossing services | Attach only approved attributes; control propagation and export |
+| Modulith event publication | Domain event payloads and publication statuses; registry records | Minimal payloads, controlled registry access, appropriate retention |
+| Module graph documentation | Module names, packages, classes, internal dependency edges | Store in internal repos/docs; publish externally only after review |
+| Debug snapshots/support bundles | Configs, dumps, and logs combined from multiple sources | Sanitize and time-bound sharing |
 
-Các rủi ro có hai lớp. **Bí mật vận hành** (secret, internal architecture, hostname) có thể hỗ trợ một cuộc tấn công; **dữ liệu khách hàng** có thể vi phạm cam kết bảo mật và làm tăng phạm vi xử lý sự cố. Không nên đánh đồng việc bảo vệ hai loại này với việc chỉ giảm số lượng log.
+Risks come in two layers. **Operational secrets** (secrets, internal architecture, hostnames) can aid an attack; **customer data** can violate security commitments and widen incident scope. Do not equate protecting both with merely reducing log volume.
 
-## 3. Đặt mặc định an toàn theo từng môi trường
+## 3. Setting Safe Defaults per Environment
 
-Tách rõ cấu hình local, test, staging và production. Production phải nhận một profile được khai báo tường minh khi triển khai, ví dụ `prod` qua biến môi trường `SPRING_PROFILES_ACTIVE=prod`.
+Keep `local`, `test`, `staging`, and `production` configurations cleanly separated. Production must receive an explicitly declared profile at deploy time, such as `prod` via `SPRING_PROFILES_ACTIVE=prod`.
 
-Ví dụ `application-prod.yml`:
+Example `application-prod.yml`:
 
 ~~~yaml
 spring:
@@ -68,34 +68,34 @@ management:
       probability: 0.05
 ~~~
 
-Ý nghĩa của mẫu:
+Purpose of this template:
 
-- Chỉ công bố HTTP Actuator `health` trong ví dụ cơ bản. Nếu cần `info`, `metrics` hoặc `prometheus`, phải đánh giá độc lập và giới hạn truy cập trước khi thêm vào allowlist.
-- Giữ `health.show-details: never` ở endpoint dùng cho kiểm tra liveness công khai; chỉ cần trạng thái tổng thể để hệ thống điều phối biết ứng dụng có đang sẵn sàng không.
-- Yêu cầu `env` và `configprops` không hiển thị giá trị property nếu các endpoint này được bật ở nơi khác. Tuy vậy, **ẩn giá trị không thay thế việc hạn chế exposure**.
-- Giữ mức log có thể vận hành mà không bật DEBUG/TRACE toàn cục.
-- Sampling trace minh họa ở mức 5%. Đây là biện pháp giảm khối lượng telemetry, **không phải biện pháp xóa dữ liệu nhạy cảm**.
+- Exposes only the `health` HTTP Actuator endpoint in the baseline example. Adding `info`, `metrics`, or `prometheus` requires independent evaluation and access restrictions before allowlisting.
+- Keeps `health.show-details: never` on endpoints used for public liveness checks; orchestrators only need aggregate status to know whether the app is ready.
+- Instructs `env` and `configprops` to hide property values if those endpoints are enabled elsewhere. Still, **hiding values does not replace restricting exposure**.
+- Maintains operational log visibility without enabling global DEBUG/TRACE.
+- Illustrates trace sampling at 5%. That reduces telemetry volume, **not sensitive data leakage**.
 
-Tùy phiên bản Spring Boot/Modulith, tên property và hành vi mặc định có thể khác. Khi nâng cấp framework, hãy xác minh cấu hình có hiệu lực tại runtime và kiểm tra giao diện quản trị thực sự được exposed, thay vì chỉ đọc YAML.
+Depending on Spring Boot/Modulith versions, property names and default behaviors can differ. When upgrading frameworks, verify effective runtime configuration and actually exposed management endpoints rather than just reading YAML.
 
-### Tránh đảo ngược ưu tiên cấu hình
+### Avoiding Configuration Precedence Reversals
 
-Spring Boot có nhiều nguồn property: file cấu hình, profile, biến môi trường, tham số dòng lệnh và nguồn cấu hình ngoài. Một biến được đưa vào pod/container hoặc lệnh startup có thể ghi đè giá trị trong `application-prod.yml`.
+Spring Boot reads multiple property sources: config files, profiles, environment variables, CLI flags, and external config sources. A variable injected into a pod/container or startup command can override `application-prod.yml`.
 
-Ví dụ deployment cần quản lý nhất quán:
+Example deployment requiring consistent management:
 
 ~~~text
 SPRING_PROFILES_ACTIVE=prod
 APP_RUNTIME_ENVIRONMENT=production
 ~~~
 
-`APP_RUNTIME_ENVIRONMENT` là biến ứng dụng tự quy định, có thể dùng làm tín hiệu kiểm tra độc lập để phát hiện pod chạy production nhưng quên bật profile. Không được mặc nhiên giả định Spring Boot hiểu biến này như một property bảo mật có sẵn.
+`APP_RUNTIME_ENVIRONMENT` is an application-defined variable usable as an independent check to catch production pods launched without the profile enabled. Never assume Spring Boot treats this variable as a built-in security property.
 
-Trong pipeline, kiểm tra **cấu hình hiệu lực sau khi khởi động**. Nếu deployment mở `/actuator/env` hoặc bật TRACE vì một override ngoài ý muốn, giá trị đúng trong Git không còn bảo đảm an toàn.
+In the pipeline, check **effective configuration after startup**. If a deployment opens `/actuator/env` or turns on TRACE due to an unintended override, correct defaults in Git no longer keep you safe.
 
-### Một guard kiểm tra profile
+### A Profile Sanity Guard
 
-Một hệ thống muốn phát hiện sai cấu hình khi khởi động có thể thêm guard minh họa:
+A system wanting to catch misconfiguration at startup can add an illustrative guard:
 
 ~~~java
 import org.springframework.boot.ApplicationArguments;
@@ -127,33 +127,33 @@ class ProductionProfileGuard implements ApplicationRunner {
 }
 ~~~
 
-Guard này chỉ minh họa một kiểm tra bổ sung. Nó cần cả tín hiệu `app.runtime.environment` độc lập và quy ước deployment rõ ràng; không thể bảo vệ trường hợp tất cả tín hiệu môi trường đều bị khai báo sai. Nên kết hợp với chính sách CI/CD hoặc kiểm tra cấu hình deployment trước rollout.
+This guard illustrates one extra check. It relies on an independent `app.runtime.environment` signal and clear deployment conventions; it cannot protect against every environment signal being misconfigured simultaneously. Combine it with CI/CD policies or pre-rollout deployment config checks.
 
-## 4. Không đưa cấu hình debug local vào production
+## 4. Keep Local Debug Settings Out of Production
 
-Các lựa chọn tiện lợi khi phát triển thường không phù hợp cho dữ liệu thật.
+Settings convenient during development are rarely suitable for live data.
 
-| Trong local/dev | Rủi ro khi dùng trên production | Phương án production |
+| In Local/Dev | Risk in Production | Production Alternative |
 | --- | --- | --- |
-| `logging.level.root=DEBUG` | Ghi quá nhiều tham số, dữ liệu thư viện và thông điệp lỗi | INFO/WARN; chọn logger hẹp và thời hạn khi xử lý sự cố |
-| `logging.level.org.springframework=TRACE` | Rất nhiều chi tiết request, bean, security hoặc integration | Chỉ bật có chọn lọc khi đã đánh giá dữ liệu phát ra |
-| `spring.mvc.log-request-details=true` | Có thể lộ dữ liệu request/header tùy đường xử lý và logger | Giữ tắt, thu telemetry theo field allowlist |
-| `spring.codec.log-request-details=true` | Có thể lộ thông tin request trên stack reactive | Giữ tắt ở hệ thống dữ liệu thật |
-| Logging toàn bộ HTTP body | Payload có thể có thông tin khách hàng hoặc credential | Chỉ ghi method, route mẫu, status, duration |
-| Expose `/actuator/*` | Mở đường đến dữ liệu vận hành và chức năng quản trị | Exposure allowlist, mạng riêng, phân quyền |
-| In event object bằng `toString()` | Phát tán mọi field có trong record/entity | Log loại sự kiện, outcome và mã tương quan an toàn |
-| Lưu toàn bộ trace attributes | Lộ định danh người dùng và dữ liệu nghiệp vụ qua exporter | Schema thuộc tính được review; loại PII/token |
-| Dump heap/stack tự động ra nơi chia sẻ | Có thể chứa secret và object nhạy cảm | Chỉ dùng trong phiên điều tra có phê duyệt và xử lý an toàn |
+| `logging.level.root=DEBUG` | Logs excessive parameters, library internals, and error details | `INFO`/`WARN`; narrow time-boxed loggers during incidents |
+| `logging.level.org.springframework=TRACE` | Heavy detail on requests, beans, security, or integrations | Enable selectively only after reviewing emitted data |
+| `spring.mvc.log-request-details=true` | May leak request data/headers depending on handler and logger | Keep disabled; collect telemetry via field allowlists |
+| `spring.codec.log-request-details=true` | May leak request info on reactive stacks | Keep disabled on systems with real data |
+| Logging full HTTP bodies | Payloads can carry customer data or credentials | Log only method, route template, status, and duration |
+| Exposing `/actuator/*` | Opens operational data and administrative capabilities | Exposure allowlist, private network, RBAC |
+| Printing event objects via `toString()` | Emits every field in records/entities | Log event type, outcome, and safe correlation ID |
+| Recording all trace attributes | Leaks user identifiers and business data via exporter | Reviewed attribute schema; strip PII/tokens |
+| Automated heap/stack dumps to shared storage | May contain secrets and sensitive objects | Use only in approved investigations with secure handling |
 
-Các property trên là ví dụ những **chế độ cần thận trọng**, không phải mọi property luôn ghi toàn bộ dữ liệu. Mức độ lộ phụ thuộc framework, logging configuration, filters và instrumentation thực tế. Kiểm chứng bằng request mẫu không nhạy cảm trong môi trường kiểm thử trước khi kết luận.
+These properties are examples of **settings requiring caution**, not guarantees that every property dumps everything in all cases. Exposure depends on framework version, logging config, filters, and instrumentation. Verify using non-sensitive sample requests in a test environment before drawing conclusions.
 
-## 5. Bảo vệ Actuator và endpoint chứa thông tin kiến trúc
+## 5. Protecting Actuator and Architecture-Exposing Endpoints
 
-Spring Boot Actuator giúp kiểm tra health, metrics và trạng thái hệ thống. Spring Modulith có thể bổ sung metadata về application modules khi module Actuator tương ứng được tích hợp. Các endpoint này hữu ích cho vận hành nhưng có thể làm lộ package name, cấu trúc Bean, endpoint nội bộ và quan hệ phụ thuộc.
+Spring Boot Actuator provides health, metrics, and system status. Spring Modulith can add metadata on application modules when its Actuator module is integrated. While valuable operationally, these endpoints can expose package names, Bean wiring, internal endpoints, and dependency graphs.
 
-### 5.1. Tư duy allowlist
+### 5.1. Allowlist Mindset
 
-Khởi đầu production bằng các endpoint thật sự cần:
+Start production with only strictly required endpoints:
 
 ~~~yaml
 management:
@@ -166,7 +166,7 @@ management:
       show-details: never
 ~~~
 
-Nếu monitoring server cần scrape Prometheus:
+If a monitoring server needs to scrape Prometheus:
 
 ~~~yaml
 management:
@@ -176,21 +176,21 @@ management:
         include: "health,prometheus"
 ~~~
 
-Khi thêm `prometheus`, cần bảo đảm endpoint này chỉ truy cập được từ mạng thu thập metrics hoặc qua cơ chế xác thực đã thiết kế; không chỉ thêm tên vào allowlist. Tương tự, thông tin `info`, `loggers`, `env`, `configprops`, `beans`, `mappings`, `heapdump`, `threaddump` và endpoint cấu trúc module chỉ nên khả dụng khi thực sự có nhu cầu và quyền tương ứng.
+When adding `prometheus`, ensure it is reachable only from the metrics collection network or through configured authentication—never merely add its name to the allowlist. Likewise, `info`, `loggers`, `env`, `configprops`, `beans`, `mappings`, `heapdump`, `threaddump`, and module-structure endpoints should be enabled only when genuinely required and authorized.
 
-Không dùng `include: "*"` trên cổng có thể truy cập từ Internet. Ngay cả khi một endpoint đã được Actuator khử một số giá trị mặc định, metadata, tên property và địa chỉ nội bộ vẫn có thể nhạy cảm.
+Never use `include: "*"` on an Internet-reachable port. Even when Actuator sanitizes certain defaults, metadata, property names, and internal addresses remain sensitive.
 
-### 5.2. Defense in depth: giới hạn mạng và quyền truy cập
+### 5.2. Defense in Depth: Network Limits and Access Control
 
-Đối với endpoint nội bộ, áp dụng nhiều lớp:
+For internal endpoints, apply layered controls:
 
-1. Giới hạn exposure ở ứng dụng.
-2. Đặt management interface/port trong mạng vận hành, không qua public ingress nếu không cần.
-3. Áp dụng xác thực và phân quyền vai trò; phân biệt quyền đọc telemetry với quyền thay đổi log level.
-4. Bảo đảm TLS, access log an toàn, audit và retention phù hợp.
-5. Kiểm tra gateway, ingress, service mesh và Spring Security thực tế; đừng suy ra rằng chỉ vì endpoint không có link trên UI thì nó không truy cập được.
+1. Restrict exposure inside the application.
+2. Place management interfaces/ports on an operations network, off public ingress when unnecessary.
+3. Enforce authentication and role-based authorization; separate read-only telemetry permissions from log-level mutation permissions.
+4. Ensure TLS, safe access logs, auditing, and appropriate retention.
+5. Test actual gateways, ingress rules, service meshes, and Spring Security; never assume an endpoint is unreachable simply because no UI links to it.
 
-Ví dụ minh họa security chain riêng cho các endpoint Actuator trong ứng dụng có Spring Security:
+Illustrative dedicated security chain for Actuator endpoints in an app using Spring Security:
 
 ~~~java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
@@ -212,14 +212,14 @@ SecurityFilterChain actuatorChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Đây là một đoạn cấu hình **tham khảo** đặt trong `@Configuration`, không phải cấu hình bảo mật hoàn chỉnh. Dự án phải có authentication provider, chain bảo vệ API ứng dụng, quy tắc CSRF/session phù hợp và cách cấp role `OPS` nhất quán. Nếu application tự định nghĩa `SecurityFilterChain`, hành vi bảo vệ Actuator mặc định có thể bị thay đổi; cần test đường đi thực tế.
+This is a **reference snippet** for a `@Configuration` class, not a complete security configuration. Your project still needs an authentication provider, an application API security chain, proper CSRF/session rules, and consistent `OPS` role assignment. Defining custom `SecurityFilterChain` beans can alter default Actuator security behavior; test actual routes.
 
-### 5.3. Dữ liệu của `env` và `configprops`
+### 5.3. Data in `env` and `configprops`
 
-Giá trị property có thể được khử nhạy cảm theo cấu hình và phiên bản framework. Tuy nhiên, không đưa secret vào output bằng cách bật:
+Property values may be sanitized depending on configuration and framework version. Never leak secrets into outputs by enabling:
 
 ~~~yaml
-# Chỉ là ví dụ cần tránh trong production
+# Example to avoid in production
 management:
   endpoint:
     env:
@@ -228,7 +228,7 @@ management:
       show-values: always
 ~~~
 
-Trong production, lựa chọn thận trọng:
+In production, take the cautious option:
 
 ~~~yaml
 management:
@@ -239,11 +239,11 @@ management:
       show-values: never
 ~~~
 
-Chỉ tắt hiển thị giá trị vẫn chưa đủ nếu endpoint bị expose không cần thiết. Tốt nhất là không đưa chúng vào danh sách HTTP endpoint có thể truy cập từ phía ngoài.
+Hiding values alone is not enough if endpoints are exposed unnecessarily. Best practice is omitting them from externally reachable HTTP endpoints altogether.
 
-### 5.4. Tách cổng quản trị khi phù hợp
+### 5.4. Separating the Management Port When Appropriate
 
-Một triển khai có thể cấu hình cổng Actuator riêng:
+Deployments can configure a dedicated Actuator port:
 
 ~~~yaml
 management:
@@ -251,24 +251,24 @@ management:
     port: 9090
 ~~~
 
-Cổng riêng **không mặc nhiên là cổng riêng tư**; vẫn cần quy tắc firewall, network policy, ingress và authentication. Với cấu hình riêng biệt phù hợp, có thể bind management server vào địa chỉ nội bộ; nếu chỉ bind loopback, monitoring ở bên ngoài pod/host có thể không truy cập được, nên phải thiết kế theo hạ tầng thật.
+A separate port **is not automatically private**; firewall rules, network policies, ingress rules, and authentication remain mandatory. Where appropriate, bind the management server to an internal address; binding solely to loopback may block off-host monitoring, so design according to actual infrastructure.
 
-## 6. Logging an toàn cho tương tác giữa application module
+## 6. Safe Logging for Inter-Module Interactions
 
-Trong Spring Modulith, cùng một yêu cầu người dùng có thể gọi nhiều module hoặc phát các domain event. Cách log thuận tiện như dưới đây có thể rất nguy hiểm:
+In Spring Modulith, a single user request can invoke multiple modules or publish domain events. Convenient logging like the lines below can be dangerous:
 
 ~~~java
-// KHÔNG NÊN trên production nếu event chứa dữ liệu nhạy cảm
+// AVOID in production if event contains sensitive data
 log.debug("Received event: {}", event);
 log.debug("Input payload: {}", request);
 log.debug("Authorization: {}", authorizationHeader);
 ~~~
 
-Nếu `event` hoặc `request` dùng record hoặc Lombok `@ToString`, chuỗi biểu diễn có thể bao gồm toàn bộ field. Một thay đổi thêm trường `customerEmail` hoặc `accessToken` cũng khiến log bị lộ mà không cần ai sửa câu lệnh log.
+If `event` or `request` is a record or uses Lombok `@ToString`, its string representation may dump every field. Adding a `customerEmail` or `accessToken` field later silently leaks data in logs without anyone touching the log statement.
 
-### 6.1. Chỉ log thuộc tính phục vụ chẩn đoán
+### 6.1. Log Only Diagnostic Attributes
 
-Giả sử hệ thống có sự kiện nghiệp vụ:
+Suppose the system has a business event:
 
 ~~~java
 package com.acme.shop.payment.events;
@@ -281,7 +281,7 @@ public record PaymentAuthorized(
 }
 ~~~
 
-Đừng dùng toàn bộ record làm message. Có thể log sự kiện theo loại, kết quả và thời gian xử lý; chỉ bổ sung một mã tương quan đã được tạo riêng cho telemetry, không mang thông tin khách hàng.
+Never use the entire record as a log message. Log the event by type, outcome, and duration, adding only a telemetry-specific correlation code carrying no customer details.
 
 ~~~java
 void handle(PaymentAuthorized event) {
@@ -304,18 +304,18 @@ void handle(PaymentAuthorized event) {
 }
 ~~~
 
-Đoạn code mang tính minh họa, giả định `process` thuộc module nghiệp vụ và `log` được khởi tạo. Không ghi nguyên văn exception message trước khi xem xét vì message cũng có thể chứa token, SQL fragment hoặc input từ người dùng. Nếu cần stack trace, nên giới hạn ở logger đã được đánh giá, có quyền xem chặt chẽ và kiểm tra khả năng chứa dữ liệu nhạy cảm.
+This snippet is illustrative, assuming `process` belongs to the business module and `log` is initialized. Never print verbatim exception messages before inspection, as messages can contain tokens, SQL fragments, or user input. When stack traces are needed, restrict them to vetted loggers with tight read access and review for sensitive payloads.
 
-### 6.2. Quy tắc redaction
+### 6.2. Redaction Rules
 
-Phân biệt hai chiến lược:
+Distinguish two strategies:
 
-- **Data minimization:** không tạo trường log/trace chứa dữ liệu nhạy cảm ngay từ đầu.
-- **Redaction/masking:** xử lý làm sạch khi vì lý do cụ thể phải xử lý dữ liệu có nguy cơ nhạy cảm.
+- **Data minimization:** avoid emitting log/trace fields containing sensitive data in the first place.
+- **Redaction/masking:** scrub values when handling potentially sensitive data is unavoidable for a specific reason.
 
-Ưu tiên loại bỏ dữ liệu ngay tại nơi tạo log. Masking chuỗi bằng regex có thể bỏ sót JSON lồng nhau, token lạ, URL encode hoặc exception message. Nên dùng allowlist các trường log được phép thay vì blacklist vài key thường gặp.
+Prefer omitting sensitive data at log creation sites. Regex masking can miss nested JSON, unfamiliar tokens, URL-encoded values, or exception messages. Use an allowlist of permitted log fields rather than a blocklist of a few common keys.
 
-Ví dụ bộ trường phù hợp cho một log định dạng JSON:
+Example safe field set for JSON logs:
 
 ~~~json
 {
@@ -328,11 +328,11 @@ Ví dụ bộ trường phù hợp cho một log định dạng JSON:
 }
 ~~~
 
-`trace_id` là mã tương quan do hệ thống tracing tạo ra, không phải email hoặc mã tài khoản. Đừng gắn thông tin khách hàng vào giá trị correlation ID. Kích thước, nguồn phát và retention của trace ID vẫn cần được quản lý.
+`trace_id` is a correlation identifier generated by tracing, not an email or account ID. Never embed customer info inside correlation IDs. Trace ID size, origin, and retention still require governance.
 
-### 6.3. Mức log đúng cho production
+### 6.3. Right Log Levels for Production
 
-Ví dụ:
+Example:
 
 ~~~yaml
 logging:
@@ -344,11 +344,11 @@ logging:
     org.springframework.web: WARN
 ~~~
 
-Điều chỉnh logger dựa vào loại sự cố cần chẩn đoán, không dựa trên cảm giác rằng “DEBUG sẽ giúp xem rõ hơn”. Bật `DEBUG`/`TRACE` trong một cuộc điều tra production cần được xem là **ngoại lệ có giới hạn thời gian**, được xác nhận phạm vi, người truy cập và khả năng lộ dữ liệu, sau đó tự trở về cấu hình an toàn.
+Tune loggers based on the incident category being diagnosed rather than a hunch that "DEBUG shows more." Enabling `DEBUG`/`TRACE` during a production investigation must be treated as a **time-bounded exception**, with scope, viewers, and leak potential approved, then reverted to safe defaults.
 
-## 7. Đảm bảo metric không chứa định danh nhạy cảm hoặc cardinality cao
+## 7. Keeping Sensitive Identifiers and High Cardinality Out of Metrics
 
-Trong hệ observability, metric thường gắn nhãn như `module`, `operation`, `outcome` hoặc `status`. Một metric ví dụ:
+In observability setups, metrics typically carry labels like `module`, `operation`, `outcome`, or `status`. Example metric:
 
 ~~~text
 modulith_module_operation_total{
@@ -358,9 +358,9 @@ modulith_module_operation_total{
 } 1840
 ~~~
 
-Đây là **tên minh họa**, không khẳng định Spring Modulith tự sinh đúng metric này. Điều quan trọng là nhãn có tập giá trị nhỏ, ổn định và hữu ích cho phân tích.
+This is an **illustrative name**, not a claim that Spring Modulith emits this exact metric automatically. What matters is keeping labels small, stable, and analytically useful.
 
-Không nên làm như sau:
+Avoid doing this:
 
 ~~~text
 module_calls_total{
@@ -370,23 +370,23 @@ module_calls_total{
 } 1
 ~~~
 
-Các trường này vừa chứa dữ liệu không cần thiết vừa tạo số lượng time series rất lớn. Một tag `orderId` có hàng triệu giá trị có thể tăng chi phí lưu trữ và ảnh hưởng hiệu năng hệ metrics.
+Those fields expose unnecessary data and create massive time-series counts. An `orderId` tag with millions of values inflates storage costs and degrades metrics backend performance.
 
-Bảng lựa chọn:
+Selection guide:
 
-| Nhãn thường phù hợp | Nhãn cần tránh |
+| Usually Suitable Labels | Labels to Avoid |
 | --- | --- |
 | `module=ordering` | `customerEmail=...` |
 | `operation=placeOrder` | `paymentToken=...` |
 | `outcome=success/failure` | `sessionId=...` |
-| `errorCategory=timeout/validation` | `exceptionMessage=<input người dùng>` |
+| `errorCategory=timeout/validation` | `exceptionMessage=<user input>` |
 | `integration=erp` | `rawUrl=/orders/<orderId>` |
 
-Dùng **route mẫu** như `/orders/{id}` khi cần thống kê HTTP, không ghi nguyên đường dẫn có định danh. Kiểm tra metric dimensions từ thư viện cũng như các tag thêm thủ công bằng `ObservationConvention`, `MeterFilter` hoặc instrumentation nội bộ.
+Use **route templates** such as `/orders/{id}` for HTTP stats instead of recording raw paths containing identifiers. Audit library-emitted dimensions as well as tags added via `ObservationConvention`, `MeterFilter`, or custom instrumentation.
 
-## 8. Tracing: giữ giá trị chẩn đoán mà không truyền PII
+## 8. Tracing: Preserving Diagnostic Value Without Leaking PII
 
-Tracing giúp nhìn thấy luồng gọi qua các module và dịch vụ:
+Tracing reveals call flows across modules and services:
 
 ~~~mermaid
 flowchart LR
@@ -397,9 +397,9 @@ flowchart LR
     E --> F["Telemetry exporter"]
 ~~~
 
-Sơ đồ chỉ minh họa một luồng. Trong thực tế, `notification listener` có thể xử lý bất đồng bộ thông qua event, và exporter thu telemetry từ nhiều tiến trình hoặc thread khác nhau.
+The diagram illustrates a single flow. In practice, `notification listener` may run asynchronously via events, and exporters collect telemetry from multiple processes or threads.
 
-Một span hữu ích có thể mang:
+A useful span might carry:
 
 ~~~text
 name: ordering.placeOrder
@@ -411,7 +411,7 @@ attributes:
 duration: 45 ms
 ~~~
 
-Không thêm:
+Never attach:
 
 ~~~text
 attributes:
@@ -421,38 +421,38 @@ attributes:
   event.payload: {...}
 ~~~
 
-Trace có thể được truyền đến hệ thống thứ ba và lưu lâu hơn dự kiến. Một thuộc tính không được xem là an toàn chỉ vì giao diện dashboard giới hạn quyền xem; dữ liệu đã được xuất qua mạng vẫn tồn tại ở nơi nhận.
+Traces can traverse third-party systems and persist longer than intended. An attribute is not safe merely because a dashboard UI restricts access; data sent over the network still sits at the destination.
 
-### 8.1. Sampling không phải bảo vệ bí mật
+### 8.1. Sampling Is Not Secret Protection
 
-`management.tracing.sampling.probability` giúp điều chỉnh tỷ lệ trace được ghi. Một request chứa secret vẫn có khả năng được chọn và gửi đi. Dù tỷ lệ bằng 1%, việc thêm token vào span vẫn là lỗi thiết kế.
+`management.tracing.sampling.probability` adjusts the fraction of recorded traces. Any request carrying a secret can still be sampled and exported. Even at 1%, putting a token on a span remains a design flaw.
 
-Các quyết định cần tách biệt:
+Separate these decisions:
 
-1. Có được phép thu loại dữ liệu này không?
-2. Có được phép xuất dữ liệu đó đến backend tracing không?
-3. Nếu có, tần suất và thời hạn lưu trữ là bao nhiêu?
+1. Is collecting this data type permitted?
+2. Is exporting it to the tracing backend permitted?
+3. If yes, at what frequency and retention period?
 
-Chỉ sau khi giải quyết hai câu hỏi đầu mới nên điều chỉnh sampling.
+Only after resolving the first two questions should you tune sampling.
 
-### 8.2. Baggage và context propagation
+### 8.2. Baggage and Context Propagation
 
-**Baggage** là dữ liệu ngữ cảnh có thể lan theo trace qua thread hoặc ranh giới dịch vụ tùy cấu hình. Nếu đưa email, user ID, tenant secret hoặc token vào baggage, giá trị đó có thể xuất hiện ở nhiều dịch vụ hoặc HTTP headers hơn phạm vi dự kiến.
+**Baggage** is contextual data that can propagate alongside traces across threads or service boundaries depending on configuration. Putting emails, user IDs, tenant secrets, or tokens into baggage can spread them into more services and HTTP headers than intended.
 
-Nên truyền các trường nghiệp vụ nhạy cảm qua cơ chế được thiết kế cho nghiệp vụ và xác thực. Với telemetry, dùng tập khóa nhỏ đã phê duyệt. Nếu thực sự cần tenant discriminator để debug, cân nhắc giá trị nhóm không định danh hoặc định danh đã được đánh giá theo chính sách; tránh tự động dùng raw tenant/customer ID.
+Pass sensitive business fields through mechanisms designed for business payloads and authentication. For telemetry, stick to a small allowlisted key set. If a tenant discriminator is genuinely needed for debugging, consider anonymized group codes or policy-vetted IDs; avoid raw tenant/customer IDs by default.
 
-Với listener bất đồng bộ, xác nhận việc chuyển tiếp `trace context` và `MDC`:
+For async listeners, verify `trace context` and `MDC` propagation:
 
-- Executor có thể cần cấu hình context propagation tùy stack Micrometer/Spring Boot/Modulith.
-- MDC gắn với thread cần được làm sạch đúng sau mỗi task để không trộn thông tin giữa request khác nhau.
-- Trace bị mất liên kết không có nghĩa event không được xử lý; cần phối hợp log outcome, event publication status và trace.
-- Không giải quyết lỗi mất context bằng cách tự sao chép toàn bộ request headers hoặc security context vào mọi event.
+- Executors may require context propagation configuration depending on your Micrometer/Spring Boot/Modulith stack.
+- Thread-bound MDC must be cleaned up properly after each task so context never bleeds across unrelated requests.
+- Broken trace linkage does not mean the event went unhandled; correlate outcome logs, event publication status, and traces together.
+- Never fix lost context by blindly copying all request headers or security contexts onto every event.
 
-## 9. Domain event và event publication: giới hạn nội dung được quan sát
+## 9. Domain Events and Event Publication: Bounding Observed Content
 
-Spring Modulith hỗ trợ mô hình tương tác giữa module bằng Spring application events và có cơ chế theo dõi event publication trong những cấu hình phù hợp. Mục tiêu của event publication registry là hỗ trợ độ tin cậy và xử lý publication; dữ liệu lưu trữ có thể gồm thông tin sự kiện, trạng thái, thời điểm và metadata tùy triển khai.
+Spring Modulith supports inter-module interaction via Spring application events and provides event publication tracking in compatible setups. The event publication registry supports reliability and publication processing; stored data can include event details, status, timestamps, and metadata depending on implementation.
 
-Một event có thể mang dữ liệu cần thiết cho nghiệp vụ, ví dụ:
+An event can carry essential business data, such as:
 
 ~~~java
 public record OrderPlaced(
@@ -461,24 +461,24 @@ public record OrderPlaced(
 }
 ~~~
 
-Khi consumer cần đọc thêm chi tiết, cân nhắc truy vấn qua API module hoặc thiết kế event contract tối thiểu. Không nhồi vào event những thông tin chỉ phục vụ debug như toàn bộ HTTP request, JWT hoặc bản sao database entity. Event được gửi qua nhiều listener thường có **phạm vi tiếp cận rộng hơn** lời gọi trực tiếp.
+When consumers need extra details, query through module APIs or design minimal event contracts. Never stuff debug-only artifacts like full HTTP requests, JWTs, or database entity copies into events. Events delivered to multiple listeners typically have a **wider blast radius** than direct method calls.
 
-Những điều cần kiểm tra khi bật observability cho event:
+Checklist when enabling event observability:
 
-| Câu hỏi | Kiểm soát đề xuất |
+| Question | Recommended Control |
 | --- | --- |
-| Event payload có chứa dữ liệu khách hàng không? | Chỉ đưa field phục vụ consumer, không log nguyên object |
-| Listener có in event trong exception không? | Dùng mã lỗi ổn định, xử lý exception message cẩn trọng |
-| Event registry có lưu payload không? | Kiểm tra schema, quyền truy cập DB, mã hóa/retention phù hợp |
-| Debug/replay có thể tải lại event không? | Hạn chế quyền và ghi audit với thao tác nhạy cảm |
-| Metric được gắn những tag nào? | Dùng loại event, module và outcome; tránh ID động |
-| Tracing có truyền context qua listener? | Chỉ giữ context cần thiết; kiểm tra propagation/cleanup |
+| Does the event payload hold customer data? | Include only fields needed by consumers; never log whole objects |
+| Do listeners print the event in exceptions? | Use stable error codes; handle exception messages carefully |
+| Does the event registry persist payloads? | Review schema, DB access controls, encryption, and retention |
+| Can debug/replay tools reload events? | Restrict permissions and audit sensitive actions |
+| Which tags are attached to metrics? | Use event type, module, and outcome; avoid dynamic IDs |
+| Does tracing propagate context across listeners? | Carry only necessary context; verify propagation and cleanup |
 
-Tùy công nghệ serialization và store, một payload an toàn để truyền nội bộ vẫn cần bảo vệ ở nơi lưu. Không dùng log hoặc trace làm kho lưu trữ thứ cấp cho event đầy đủ.
+Depending on serialization and store technology, a payload safe for in-process passing still needs protection at rest. Never use logs or traces as a secondary store for full event payloads.
 
-## 10. Module graph và tài liệu kiến trúc cũng cần kiểm soát truy cập
+## 10. Module Graphs and Architecture Docs Need Access Control Too
 
-Spring Modulith có thể dùng `ApplicationModules` và thành phần tài liệu để sinh sơ đồ phụ thuộc. Ví dụ:
+Spring Modulith can use `ApplicationModules` and documentation tooling to generate dependency diagrams. Example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -497,29 +497,29 @@ class ModuleDocumentationTest {
 }
 ~~~
 
-Ví dụ trên giả định dự án có class `ShopApplication` và dependency documentation phù hợp. Kết quả phụ thuộc phiên bản/thư mục output được cấu hình.
+This example assumes a `ShopApplication` class and appropriate documentation dependencies. Output depends on configured version and target directory.
 
-Module graph hữu ích để xem `ordering` có gọi `payment` qua API công khai hay không, có phụ thuộc vòng không, và cấu trúc sau refactor có đúng dự kiến. Tuy nhiên nó có thể tiết lộ:
+Module graphs help check whether `ordering` calls `payment` via its public API, whether cycles exist, and whether refactored structure matches design. However, they can disclose:
 
-- Tên module nghiệp vụ hoặc tích hợp nhạy cảm.
-- Package và class triển khai nội bộ.
-- Cạnh nối đến payment provider, legacy adapter hoặc thành phần nhận dữ liệu nhạy cảm.
-- Thông tin về miền nghiệp vụ và khả năng hệ thống.
+- Sensitive business or integration module names.
+- Internal implementation packages and classes.
+- Edges to payment providers, legacy adapters, or components handling sensitive data.
+- Insights into business domain structure and system capabilities.
 
-Vì vậy, nên sinh tài liệu trong CI/tài liệu nội bộ, phân quyền theo nhu cầu và review trước khi xuất bản ra tài liệu công khai. Không đưa module graph nguyên vẹn vào một endpoint không xác thực chỉ vì nó “không chứa mật khẩu”. Nếu phải chia sẻ ra ngoài, tạo phiên bản tóm lược chỉ gồm thành phần và phụ thuộc được phép công bố.
+Generate documentation inside CI/internal documentation stores, restrict access on a need-to-know basis, and review before publishing externally. Never expose the raw module graph on an unauthenticated endpoint just because "it contains no passwords." When external sharing is required, produce a redacted summary showing only approved components and dependencies.
 
-## 11. Cấu hình secret và biến môi trường
+## 11. Secret Configuration and Environment Variables
 
-Các giá trị như database password, API key, private key, signing secret, token hoặc credentials của telemetry exporter không nên nằm trực tiếp trong file cấu hình lưu chung:
+Values like database passwords, API keys, private keys, signing secrets, tokens, and telemetry exporter credentials must not sit directly in shared config files:
 
 ~~~yaml
-# KHÔNG NÊN: ví dụ cấu hình chứa secret thật trong Git
+# AVOID: example config containing a real secret in Git
 payment:
   gateway:
     api-key: "real-secret-here"
 ~~~
 
-Thay bằng cơ chế quản lý secret của môi trường triển khai hoặc injected environment variable:
+Replace them with your deployment environment's secret manager or injected environment variables:
 
 ~~~yaml
 payment:
@@ -527,155 +527,155 @@ payment:
     api-key: "${PAYMENT_GATEWAY_API_KEY}"
 ~~~
 
-Ví dụ trên chỉ giải quyết **nguồn cung cấp giá trị**, không bảo đảm giá trị không bị log hoặc xuất qua Actuator. Secret vẫn có trong bộ nhớ ứng dụng và có thể xuất hiện ở dump nếu không bảo vệ. Production cần kiểm tra role có quyền truy cập secret store, cơ chế rotation, phạm vi tài khoản và chính sách export logs/traces.
+This solves only **where the value comes from**, not whether the value gets logged or exposed via Actuator. Secrets still reside in process memory and can appear in dumps if unprotected. Production must verify secret store access roles, rotation mechanisms, account scopes, and log/trace export policies.
 
-Không ghi mã bí mật vào thông báo lỗi kiểm tra cấu hình:
+Never print secret values inside configuration validation error messages:
 
 ~~~java
-// Không ghi: "Invalid payment API key: " + suppliedKey
+// Do not log: "Invalid payment API key: " + suppliedKey
 throw new IllegalStateException(
         "Payment gateway credentials are unavailable or invalid");
 ~~~
 
-Nếu credential lỗi, ghi một mã lỗi không nhạy cảm và để hệ quản lý secret/audit xác định nguyên nhân kỹ thuật.
+When credentials fail, log a non-sensitive error code and rely on secret-management/audit logs to diagnose technical causes.
 
-## 12. Đặt quy trình bật debug tạm thời khi production có sự cố
+## 12. Establishing a Temporary Debug Procedure for Production Incidents
 
-Thỉnh thoảng, dữ liệu production là nơi duy nhất tái hiện được lỗi. Thay vì cố định DEBUG/TRACE, có thể dùng quy trình tăng mức quan sát có kiểm soát.
+Occasionally, production data is the only way to reproduce a bug. Instead of leaving DEBUG/TRACE permanently enabled, use a controlled observability escalation procedure.
 
-### 12.1. Trước khi bật
+### 12.1. Before Enabling
 
-1. Mô tả lỗi cần tìm: module, operation, khoảng thời gian và triệu chứng.
-2. Chọn logger hoặc observation hẹp nhất có thể cung cấp tín hiệu.
-3. Kiểm tra xem logger có ghi body, header, DTO, event payload hoặc exception message nhạy cảm không.
-4. Xác định ai có quyền bật và ai được xem kết quả, thời hạn áp dụng và nơi dữ liệu sẽ đi.
-5. Ưu tiên tạo thêm một metric an toàn hoặc log theo mã lỗi thay vì bật TRACE của cả framework.
+1. Describe the target issue: module, operation, time window, and symptoms.
+2. Pick the narrowest logger or observation capable of yielding the signal.
+3. Verify the logger does not print bodies, headers, DTOs, event payloads, or sensitive exception messages.
+4. Define who is authorized to enable it, who may view outputs, time bounds, and data destinations.
+5. Prefer adding a safe metric or error-code log instead of turning on framework-wide TRACE.
 
-### 12.2. Trong lúc bật
+### 12.2. While Enabled
 
-Giới hạn phạm vi theo instance/module nếu hạ tầng cho phép. Theo dõi dung lượng log và chi phí telemetry; xem mẫu output đã được làm sạch trong cửa sổ điều tra. Không copy log, dump hoặc trace chứa dữ liệu thật vào ticket/chats không có phân quyền phù hợp.
+Limit scope by instance/module where infrastructure allows. Watch log volume and telemetry costs; inspect scrubbed samples within the investigation window. Never paste logs, dumps, or traces containing real data into unprivileged tickets or chats.
 
-Nếu sử dụng endpoint `loggers` để thay đổi mức log lúc chạy, endpoint này phải có xác thực, audit và quyền cao hơn các endpoint chỉ đọc. Không expose rộng cho mọi người chỉ vì nó thuận tiện.
+If using the `loggers` endpoint to change log levels at runtime, require authentication, auditing, and stricter permissions than read-only endpoints. Never expose it broadly merely for convenience.
 
-### 12.3. Sau khi kết thúc
+### 12.3. After Resolution
 
-Khôi phục mức log chuẩn; kiểm tra cấu hình đã trở lại INFO/WARN và không có override ở deployment. Đánh giá dữ liệu đã thu, xóa/giới hạn quyền các hiện vật không cần thiết theo chính sách, và chuyển phát hiện thành kiểm thử hoặc telemetry an toàn lâu dài.
+Restore standard log levels; verify config is back to `INFO`/`WARN` with no lingering deployment overrides. Audit collected data, delete or restrict unnecessary artifacts per policy, and turn lessons learned into tests or permanently safe telemetry.
 
-Giải pháp có thể duy trì tốt nhất thường là **thêm log/metric có cấu trúc theo loại lỗi**, thay vì duy trì TRACE thường trực.
+The most maintainable long-term fix is usually **adding structured error-category logs/metrics** rather than keeping TRACE permanently active.
 
-## 13. Kiểm tra cấu hình hiệu lực trước khi mở traffic
+## 13. Verifying Effective Configuration Before Opening Traffic
 
-Chỉ review YAML không đủ: biến môi trường, tham số launch, Helm chart, ConfigMap hoặc policy của gateway có thể ghi đè. Hãy xác minh bản triển khai dự kiến bằng các thao tác có thể lặp lại.
+Reviewing YAML alone is not enough: environment variables, launch flags, Helm charts, ConfigMaps, or gateway policies can override settings. Verify the target deployment using repeatable checks.
 
-### 13.1. Kiểm tra Actuator từ đúng đường mạng
+### 13.1. Checking Actuator from the Appropriate Network Paths
 
-Một lệnh kiểm tra minh họa:
+Illustrative verification commands:
 
 ~~~bash
-# Địa chỉ này chỉ là ví dụ; phải thay bằng deployment cần kiểm tra.
+# This address is illustrative only; replace with the deployment under test.
 curl --silent --show-error --include "https://shop.example.test/actuator/health"
 curl --silent --show-error --include "https://shop.example.test/actuator/env"
 curl --silent --show-error --include "https://shop.example.test/actuator/heapdump"
 ~~~
 
-Ở public ingress, kỳ vọng `health` chỉ tiết lộ dữ liệu cho phép; `env` và `heapdump` không được truy cập thành công bởi người không có quyền. Với cấu hình chỉ expose health, các endpoint không expose thường không có route HTTP; tùy security/gateway, kết quả có thể khác nhau (404, 401 hoặc 403). Điều quan trọng là **không trả dữ liệu nhạy cảm**, đồng thời kiểm tra từ cả đường public và mạng quản trị nếu có.
+On public ingress, expect `health` to reveal only permitted data; `env` and `heapdump` must be inaccessible to unauthorized callers. When only `health` is exposed, unexposed endpoints generally have no HTTP route; depending on security/gateway layers, responses may vary (`404`, `401`, or `403`). What matters is **returning zero sensitive data**, tested from both public ingress and management networks where applicable.
 
-Đừng thử tải thật heapdump trên production chỉ để kiểm tra bảo mật; chỉ cần xác nhận người không có quyền không truy cập được endpoint, tránh tạo dump nhạy cảm không cần thiết.
+Do not download an actual heapdump in production merely to test security; confirming unauthorized requests are rejected suffices without generating unnecessary sensitive dumps.
 
-### 13.2. Kiểm tra telemetry thực tế
+### 13.2. Verifying Real Telemetry Output
 
-Tạo request kiểm thử bằng dữ liệu giả đã được phê duyệt, rồi kiểm tra log và trace xuất đi. Dùng một bộ giá trị mô phỏng dễ nhận diện, ví dụ email `qa-probe@example.test` và marker `TEST-SENSITIVE-MARKER`; chúng không phải dữ liệu cá nhân thật. Gửi qua workflow mẫu, sau đó tìm marker trong log, traces và metric labels.
+Send a test request using approved synthetic data, then inspect emitted logs and traces. Use easily recognizable mock values such as email `qa-probe@example.test` and marker `TEST-SENSITIVE-MARKER`; neither is real personal data. Run them through the sample workflow, then search logs, traces, and metric labels for the marker.
 
-Một kiểm thử hữu ích phải trả lời:
+A useful check answers:
 
-- Có xuất hiện body, header `Authorization`, cookie hay token trong log không?
-- `event.toString()` có in tất cả field của event không?
-- Span attributes hoặc baggage có mang email/mã khách hàng không?
-- Metric label có gắn ID động làm tăng cardinality không?
-- Module metadata/graph có bị công bố công khai không?
-- Một workflow bất đồng bộ có giữ được trace correlation mà không lan thông tin nhạy cảm không?
+- Did any body, `Authorization` header, cookie, or token appear in logs?
+- Did `event.toString()` print every field of the event?
+- Did span attributes or baggage carry customer emails or IDs?
+- Did metric labels attach dynamic IDs that inflate cardinality?
+- Was module metadata/graph exposed publicly?
+- Did an async workflow maintain trace correlation without spreading sensitive info?
 
-Một lần quét không tìm thấy marker là bằng chứng cục bộ, không chứng minh mọi đường đi đều an toàn. Cần chọn fixture đại diện cho lỗi, retry, exception và cả các listener hiếm khi chạy.
+One clean scan is local evidence, not proof that every code path is safe. Pick fixtures exercising errors, retries, exceptions, and rarely invoked listeners too.
 
-### 13.3. Kiểm tra cấu hình dưới CI
+### 13.3. Configuration Gates in CI
 
-Các cổng kiểm tra nên bao gồm:
+Verification gates should include:
 
-| Cổng | Điều kiện kiểm tra |
+| Gate | Check Condition |
 | --- | --- |
-| Profile | Deployment production bật đúng profile và guard khởi động |
-| Actuator | Danh sách endpoint exposed khớp allowlist đã duyệt |
-| Log level | Không có DEBUG/TRACE toàn cục hoặc override không được phê duyệt |
-| HTTP request logging | Không in header/body nhạy cảm |
-| Trace/metrics | Chỉ có trường cho phép, không có PII/secret trong attributes và tags |
-| Event publication | Payload/registry có phân quyền, retention và dữ liệu tối thiểu |
-| Module documentation | Tài liệu/graph chỉ xuất hiện trong phạm vi truy cập dự kiến |
-| Remote access | Public ingress, management network và role authorization đã được kiểm chứng |
-| Rollout | Có thể khôi phục cấu hình an toàn nếu phát hiện dữ liệu bị rò |
+| Profile | Production deployment enables the designated profile and startup guard |
+| Actuator | Exposed endpoint list matches the approved allowlist |
+| Log levels | No global DEBUG/TRACE or unapproved overrides |
+| HTTP request logging | No sensitive headers or bodies printed |
+| Traces/metrics | Only allowlisted fields present; no PII/secrets in attributes or tags |
+| Event publication | Payloads/registry enforce permissions, retention, and data minimization |
+| Module documentation | Docs/graphs accessible only within intended scope |
+| Remote access | Public ingress, management network, and role authorization verified |
+| Rollout | Safe config rollback path available if data leakage is detected |
 
-Với trường hợp chưa thể tự động hóa, ghi nhận ai kiểm tra, build nào được kiểm tra, đường mạng nào được dùng và kết quả quan sát.
+For checks not yet automated, record who verified, which build was tested, which network path was used, and observed results.
 
-## 14. Một tình huống thực tế: trace chứa email trong luồng thanh toán
+## 14. Real-World Scenario: Trace Contains Emails in a Payment Flow
 
-**Bối cảnh:** `ordering` tạo đơn và gọi `payment`. Khi thanh toán thành công, `payment` phát event để `notification` gửi email xác nhận. Sau một lần nâng cấp instrumentation, kỹ sư thêm `customer.email` làm span attribute để tìm request dễ hơn.
+**Context:** `ordering` creates an order and calls `payment`. On payment success, `payment` emits an event for `notification` to send a confirmation email. After an instrumentation update, an engineer adds `customer.email` as a span attribute to make requests easier to search.
 
-**Dấu hiệu:** dashboard tracing hiển thị email thật cho mọi request được sample; cùng một thuộc tính được export tới hệ thống quan sát tập trung. Bài kiểm tra module graph vẫn đạt vì phụ thuộc kiến trúc không có vấn đề.
+**Symptoms:** the tracing dashboard displays real customer emails on every sampled request; the same attribute is exported to centralized observability. Module graph tests still pass because architectural dependencies are valid.
 
-**Phân tích:** việc gắn email vào span là nguyên nhân. Giảm sampling chỉ làm ít trace chứa email hơn. Đổi `payment` từ module mở sang đóng cũng không xử lý được vì đây là lỗi dữ liệu telemetry, không phải lỗi module boundary.
+**Analysis:** attaching the email to the span is the root cause. Lowering sampling only reduces how many traces contain emails. Changing `payment` from an open to a closed module will not fix this either, because it is a telemetry data bug, not a module boundary bug.
 
-**Cách sửa:** loại thuộc tính `customer.email` khỏi instrumenter; dùng correlation ID ngẫu nhiên và tên module/operation/outcome. Đánh giá trace đã export theo chính sách dữ liệu, giới hạn quyền và retention; thêm bài kiểm tra với marker mô phỏng vào CI để giảm nguy cơ tái phạm. Kiểm tra cả event listener bất đồng bộ để chắc rằng baggage không tiếp tục chuyển email sang `notification`.
+**Fix:** remove `customer.email` from the instrumenter; use a random correlation ID plus module/operation/outcome names. Handle already-exported traces per data policy, tighten access/retention, and add a CI test with a synthetic marker to reduce recurrence risk. Also check async event listeners to ensure baggage does not keep forwarding the email into `notification`.
 
-Trường hợp này cho thấy **kiểm chứng kiến trúc** và **kiểm tra độ an toàn của dữ liệu quan sát** là hai trách nhiệm riêng cần được thực hiện cùng nhau.
+This case shows **architecture verification** and **telemetry data safety checks** are two distinct responsibilities that must be performed together.
 
-## 15. Nếu đã lỡ ghi dữ liệu nhạy cảm thì làm gì?
+## 15. What If Sensitive Data Was Already Recorded?
 
-Khi phát hiện secret, thông tin cá nhân hoặc payload nhạy cảm đã đi vào log/trace/metric, xử lý theo quy trình sự cố của tổ chức:
+When secrets, personal data, or sensitive payloads are found in logs, traces, or metrics, follow your organization's incident procedure:
 
-1. **Ngăn nguồn phát:** tắt logger/instrumentation gây rò, đưa deployment về cấu hình an toàn và chặn exporter/endpoint khi cần.
-2. **Khoanh vùng:** xác định thời gian, môi trường, loại dữ liệu, phạm vi hệ thống nhận (log shipper, object storage, APM, vendor), người có thể truy cập.
-3. **Thu hồi hoặc xoay secret:** credential/token đã xuất hiện cần được đánh giá khả năng bị lộ và rotate/revoke theo quy định, thay vì chỉ xóa dòng log.
-4. **Quản lý bản sao:** kiểm tra log index, trace backend, backup, support bundle và bản export; áp dụng xóa/retention theo chính sách và khả năng kỹ thuật.
-5. **Thông báo và điều tra:** chuyển đến bộ phận phụ trách bảo mật/quyền riêng tư theo quy trình; lưu bằng chứng ở nơi được kiểm soát.
-6. **Ngăn tái diễn:** thêm field allowlist, kiểm thử telemetry, kiểm tra profile/exposure và review thay đổi instrumentation.
+1. **Stop the source:** disable the leaking logger/instrumentation, roll deployment back to safe configuration, and block exporters/endpoints if necessary.
+2. **Scope the impact:** determine the timeframe, environment, data types, downstream systems (log shippers, object storage, APM, vendors), and potential viewers.
+3. **Revoke or rotate secrets:** evaluate any exposed credentials/tokens as compromised and rotate/revoke per policy rather than merely deleting log lines.
+4. **Handle copies:** inspect log indexes, trace backends, backups, support bundles, and exports; apply deletion/retention actions per policy and technical capability.
+5. **Notify and investigate:** escalate to security/privacy teams per procedure; store evidence in access-controlled locations.
+6. **Prevent recurrence:** enforce field allowlists, telemetry tests, profile/exposure checks, and reviews on instrumentation changes.
 
-Không dán chính dữ liệu bị lộ vào issue công khai hoặc channel mở trong lúc điều tra. Với token, tính nhạy cảm không biến mất ngay chỉ vì hệ thống đã bật masking về sau.
+Never paste leaked values into public issues or open chat channels during investigation. For tokens, sensitivity does not vanish simply because masking is turned on afterward.
 
-## 16. Bài thực hành
+## 16. Practice Lab
 
-Xây dựng ứng dụng Spring Boot modular monolith có module `catalog`, `ordering` và `notification`. Cho `ordering` phát một event chứa dữ liệu mô phỏng và `notification` xử lý event. Có thể sử dụng tracing/metrics trong môi trường test hoặc local, không cần dữ liệu khách hàng thật.
+Build a modular monolith Spring Boot app with `catalog`, `ordering`, and `notification` modules. Have `ordering` publish an event with synthetic data and `notification` handle it. Use tracing/metrics in test or local environments without real customer data.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo `application-prod.yml` chỉ expose `health`, ẩn health details và giữ log root INFO.
-2. Kiểm tra đường public đến `/actuator/health`, `/actuator/env`, `/actuator/beans` và metadata Modulith nếu có; ghi mã HTTP và thông tin thực sự nhận được.
-3. Thêm một field mô phỏng `TEST-SENSITIVE-MARKER` trong event; cố ý log toàn bộ event ở môi trường test để hiểu rủi ro, rồi thay bằng log theo loại sự kiện/outcome.
-4. Thiết lập trace với nhãn `module`, `operation` và `outcome`; xác nhận không gắn email, token, raw payload vào attributes hoặc baggage.
-5. Kiểm tra một listener bất đồng bộ: trace có liên kết đúng không? Có bị lẫn MDC của request khác không?
-6. Dùng `Documenter` tạo module graph; xác định artifact có phù hợp để công khai hay chỉ nên lưu trong tài liệu nội bộ.
-7. Tạo một kiểm thử smoke từ địa chỉ mô phỏng public ingress để bảo đảm Actuator sensitive endpoints không trả dữ liệu cho người chưa xác thực.
-8. Thử một biến môi trường ghi đè log level trong môi trường test, kiểm tra pipeline có phát hiện và ngăn áp dụng cấu hình đó vào production không.
+1. Create `application-prod.yml` exposing only `health`, hiding health details, and keeping root logging at `INFO`.
+2. Probe public paths to `/actuator/health`, `/actuator/env`, `/actuator/beans`, and Modulith metadata if available; record HTTP status codes and actual responses.
+3. Add a synthetic `TEST-SENSITIVE-MARKER` field to the event; intentionally log the full event in a test environment to see the risk, then replace it with event-type/outcome logging.
+4. Configure traces with `module`, `operation`, and `outcome` labels; confirm no emails, tokens, or raw payloads appear in attributes or baggage.
+5. Test an async listener: do traces link properly, and is MDC isolated from other requests?
+6. Use `Documenter` to generate the module graph; decide whether the artifact is suitable for public release or internal docs only.
+7. Write a smoke test from a simulated public ingress address verifying sensitive Actuator endpoints return no data to unauthenticated callers.
+8. Test overriding the log level via an environment variable in a test environment, and verify whether your pipeline detects and blocks applying that config to production.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Tại sao `management.tracing.sampling.probability=0.01` vẫn không bảo vệ được token nếu instrumentation gắn token vào span?
-- Vì sao `@NamedInterface` hoặc module đóng không tự bảo vệ event payload khỏi bị log?
-- Khi nào endpoint `health` có thể để công khai và nên ẩn những chi tiết nào?
-- Một metric có tag `orderId` gặp vấn đề gì ngoài rò dữ liệu?
-- Vì sao cần kiểm tra cả cấu hình trong Git và cấu hình hiệu lực sau deployment?
+- Why does `management.tracing.sampling.probability=0.01` still fail to protect a token if instrumentation attaches it to spans?
+- Why do `@NamedInterface` or closed modules not automatically protect event payloads from being logged?
+- When can the `health` endpoint be public, and which details should stay hidden?
+- Aside from data leakage, what problem does a metric with an `orderId` tag cause?
+- Why must you verify both configuration in Git and effective configuration after deployment?
 
-## 17. Checklist trước khi phát hành production
+## 17. Pre-Production Release Checklist
 
-- [ ] Deployment production bật profile được quy định, có kiểm tra chống sai profile.
-- [ ] Không có DEBUG/TRACE toàn cục hoặc request body/header logging chưa được duyệt.
-- [ ] Log, exception message, event output và listener chỉ ghi các trường an toàn, cần thiết.
-- [ ] Không đưa secret, email, token, raw URL động, payload vào metric tags hoặc span attributes.
-- [ ] Trace baggage và MDC được kiểm soát khi đi qua thread, event listener hoặc dịch vụ khác.
-- [ ] Sampling, telemetry exporter, retention và phân quyền dashboard được cấu hình theo chính sách.
-- [ ] Actuator chỉ expose các endpoint cần thiết và quản trị từ đường mạng/role phù hợp.
-- [ ] `env` / `configprops` không hiển thị property values nhạy cảm; `heapdump` và `logfile` không truy cập công khai.
-- [ ] Không có module graph, package metadata, tài liệu nội bộ bị xuất bản ngoài ý muốn.
-- [ ] Event publication registry, storage và retry/replay được kiểm soát quyền và dữ liệu lưu.
-- [ ] Đã chạy kiểm thử với marker dữ liệu giả để phát hiện rò rỉ vào log, trace và metric.
-- [ ] Có runbook bật debug tạm thời, rollback, xử lý sự cố dữ liệu và rotate secrets.
+- [ ] Production deployment enables the designated profile with a guard against profile mismatch.
+- [ ] No global DEBUG/TRACE or unapproved request body/header logging is active.
+- [ ] Logs, exception messages, event outputs, and listeners record only safe, necessary fields.
+- [ ] No secrets, emails, tokens, raw dynamic URLs, or payloads enter metric tags or span attributes.
+- [ ] Trace baggage and MDC are controlled across threads, event listeners, and external services.
+- [ ] Sampling, telemetry exporters, retention, and dashboard permissions match policy.
+- [ ] Actuator exposes only required endpoints, administered from authorized networks/roles.
+- [ ] `env` / `configprops` never display sensitive property values; `heapdump` and `logfile` are not publicly accessible.
+- [ ] No module graphs, package metadata, or internal docs are published unintentionally.
+- [ ] Event publication registry, storage, and retry/replay access and stored payloads are governed.
+- [ ] Tests with synthetic marker data have run to detect leaks into logs, traces, and metrics.
+- [ ] Runbooks exist for temporary debug escalation, rollback, data incidents, and secret rotation.
 
-**Tiêu chí xác nhận:** production vẫn phải cung cấp được tín hiệu về tình trạng module, lỗi event, độ trễ và luồng tương tác để vận hành, nhưng **không xuất dữ liệu nhạy cảm ra các kênh debug**. Cấu hình an toàn cần được kiểm tra trên deployment thực tế, đặc biệt khi thay đổi Spring Boot, Spring Modulith, Micrometer, Actuator, exporter hoặc hạ tầng thu thập telemetry.
+**Acceptance criteria:** production must still yield signals about module health, event failures, latency, and interaction flows for operations, yet **must not emit sensitive data onto debug channels**. Safe configuration must be verified on real deployments, especially whenever Spring Boot, Spring Modulith, Micrometer, Actuator, exporters, or telemetry collection infrastructure change.

@@ -1,125 +1,125 @@
-# Đánh giá module AMQP 1.0 mà không trộn cấu hình AMQP 0.9.1
+# Evaluating the AMQP 1.0 Module Without Mixing AMQP 0.9.1 Configuration
 
-Khi học tích hợp **RabbitMQ với Spring AMQP**, nhiều dự án bắt đầu bằng `RabbitTemplate`, `CachingConnectionFactory`, `@RabbitListener`, exchange, queue và binding theo giao thức **AMQP 0-9-1**. Sau đó nhóm phát triển nghe rằng RabbitMQ đã hỗ trợ **AMQP 1.0** và Spring có module mới. Một sai lầm dễ gặp là đổi dependency hoặc sửa vài property trong `application.yml` rồi mặc định rằng đây chỉ là phiên bản cao hơn của cùng giao thức.
+When learning **RabbitMQ integration with Spring AMQP**, many projects start with `RabbitTemplate`, `CachingConnectionFactory`, `@RabbitListener`, exchanges, queues, and bindings over **AMQP 0-9-1**. Later the team hears that RabbitMQ natively supports **AMQP 1.0** and Spring offers a new module. A common mistake is swapping a dependency or tweaking a few properties in `application.yml` and assuming AMQP 1.0 is merely a newer version of the same protocol.
 
-Thực tế, **AMQP 1.0 không phải bản nâng cấp tương thích wire của AMQP 0-9-1**. Hai giao thức có mô hình kết nối, vận chuyển, điều tiết lưu lượng và xác nhận delivery khác nhau. RabbitMQ có thể làm cầu nối thông điệp giữa những client dùng hai giao thức, nhưng **API, cấu hình, kiểu connection factory, settlement và những tính năng được broker hỗ trợ không tự tương đương**.
+In reality, **AMQP 1.0 is not a wire-compatible upgrade of AMQP 0-9-1**. The two protocols have different connection, transport, flow-control, and delivery-settlement models. RabbitMQ can bridge messages between clients speaking the two protocols, yet **APIs, configurations, connection factory types, settlement semantics, and broker-supported features are not automatically equivalent**.
 
-Bài thuộc chương **Nâng cấp và tương thích** của module **SPRING_AMQP**. Mục tiêu là đánh giá khi nào cần thử AMQP 1.0, cách chọn đúng module Spring, thiết kế thử nghiệm không trộn cấu hình với AMQP 0-9-1, và bảo vệ chất lượng vận hành bằng publisher outcomes, consumer settlement, retry, dead-letter, idempotency và quan sát hệ thống.
+This lesson belongs to the **Upgrades and Compatibility** chapter of the **SPRING_AMQP** module. The goal is to evaluate when to trial AMQP 1.0, select the right Spring module, design experiments without mixing configuration with AMQP 0-9-1, and protect operational quality via publisher outcomes, consumer settlement, retries, dead-lettering, idempotency, and observability.
 
-> **Kết luận cốt lõi:** đánh giá **từng tổ hợp** `RabbitMQ server version × Spring Boot version × Spring AMQP version × Java client × queue type × nghiệp vụ`. Cùng cổng 5672, cùng annotation `@RabbitListener` hoặc cùng lớp `org.springframework.amqp.core.Message` **không có nghĩa** hai protocol stacks có thể hoán đổi cấu hình.
+> **Core takeaway:** evaluate **each exact combination** of `RabbitMQ server version × Spring Boot version × Spring AMQP version × Java client × queue type × business workflow`. Sharing port 5672, the `@RabbitListener` annotation, or `org.springframework.amqp.core.Message` **does not mean** the two protocol stacks can swap configurations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác biệt căn bản giữa AMQP 1.0 và AMQP 0-9-1 ở **wire protocol**, mô hình gửi/nhận và xác nhận message.
-2. Nhận diện các stack Java: `spring-rabbit` cho RabbitMQ AMQP 0-9-1, `spring-rabbitmq-client` cho RabbitMQ AMQP 1.0 và stack AMQP 1.0 **broker-agnostic** khi phiên bản Spring hỗ trợ.
-3. Phân biệt `spring.rabbitmq.*`, `spring.amqp.rabbitmq.*` và `spring.amqp.*` theo đúng thế hệ Spring Boot/module.
-4. Phân biệt `org.springframework.amqp.rabbit.connection.ConnectionFactory` với `org.springframework.amqp.rabbitmq.client.AmqpConnectionFactory`, cùng các template/consumer tương ứng.
-5. Hiểu địa chỉ AMQP 1.0 RabbitMQ **v2** cho exchange, routing key và queue; không lẫn với các mẫu địa chỉ v1 đã bị deprecate.
-6. Đánh giá sự khác biệt giữa `basic.ack`/publisher confirms và AMQP 1.0 **settlement outcomes/flow control**.
-7. Thiết lập thử nghiệm inter-protocol producer/consumer mà vẫn bảo vệ JSON contract, headers, ordering, DLQ và idempotency.
-8. Xây compatibility matrix, quyết định migrate hay giữ nguyên, chiến lược canary/rollback và tiêu chí đo đạt trước production.
+1. Explain the fundamental differences between AMQP 1.0 and AMQP 0-9-1 in **wire protocol**, send/receive models, and message confirmation.
+2. Identify the Java stacks: `spring-rabbit` for RabbitMQ AMQP 0-9-1, `spring-rabbitmq-client` for RabbitMQ AMQP 1.0, and the **broker-agnostic** AMQP 1.0 stack where supported by your Spring version.
+3. Distinguish `spring.rabbitmq.*`, `spring.amqp.rabbitmq.*`, and `spring.amqp.*` per Spring Boot/module generation.
+4. Distinguish `org.springframework.amqp.rabbit.connection.ConnectionFactory` from `org.springframework.amqp.rabbitmq.client.AmqpConnectionFactory`, along with their matching templates and consumers.
+5. Understand RabbitMQ AMQP 1.0 **v2** addresses for exchanges, routing keys, and queues without mixing in deprecated v1 address patterns.
+6. Evaluate differences between `basic.ack`/publisher confirms and AMQP 1.0 **settlement outcomes/flow control**.
+7. Set up inter-protocol producer/consumer trials while protecting JSON contracts, headers, ordering, DLQs, and idempotency.
+8. Build a compatibility matrix, decide whether to migrate or stay, and define canary/rollback strategies and pre-production pass criteria.
 
-## 2. Hiểu đúng hai giao thức trước khi động vào dependency
+## 2. Understand Both Protocols Before Touching Dependencies
 
-### 2.1. AMQP 0-9-1 là gì?
+### 2.1. What Is AMQP 0-9-1?
 
-Trong RabbitMQ AMQP 0-9-1 truyền thống:
+In traditional RabbitMQ AMQP 0-9-1:
 
-- Producer gọi `basic.publish` tới một **exchange** với **routing key**.
-- Exchange dùng **binding** để route message tới một hay nhiều **queue**.
-- Consumer nhận `basic.deliver` và dùng `basic.ack`, `basic.nack`, `basic.reject` theo chính sách.
-- `basic.qos`/prefetch giới hạn số delivery chưa ACK.
-- `confirm.select`/publisher confirms cung cấp xác nhận phía broker đối với publish.
-- Mỗi TCP connection có thể chứa nhiều **AMQP channels**.
+- Producers issue `basic.publish` to an **exchange** with a **routing key**.
+- Exchanges use **bindings** to route messages to one or more **queues**.
+- Consumers receive `basic.deliver` and respond with `basic.ack`, `basic.nack`, or `basic.reject` per policy.
+- `basic.qos`/prefetch bounds the number of unacknowledged deliveries.
+- `confirm.select`/publisher confirms provide broker acknowledgements for publishes.
+- Each TCP connection can multiplex multiple **AMQP channels**.
 
-Spring AMQP hiện thực luồng này bằng `RabbitTemplate`, `RabbitAdmin`, `CachingConnectionFactory` và `SimpleMessageListenerContainer`/`DirectMessageListenerContainer`.
+Spring AMQP implements this flow using `RabbitTemplate`, `RabbitAdmin`, `CachingConnectionFactory`, and `SimpleMessageListenerContainer`/`DirectMessageListenerContainer`.
 
-### 2.2. AMQP 1.0 là gì?
+### 2.2. What Is AMQP 1.0?
 
-AMQP 1.0 tiêu chuẩn hóa **mô hình truyền message giữa peers** bằng các thực thể như:
+AMQP 1.0 standardizes **peer-to-peer message transfer** using entities such as:
 
-- **Connection**: kết nối protocol.
-- **Session**: ngữ cảnh giao tiếp trên connection.
-- **Link**: liên kết sender hoặc receiver gắn với source/target.
-- **Source/target address**: địa chỉ nguồn/đích do broker triển khai cách diễn giải.
-- **Flow/credit**: receiver cấp khả năng nhận delivery.
-- **Transfer**: vận chuyển message.
-- **Disposition/outcome/settlement**: trao đổi kết quả và hoàn tất delivery.
+- **Connection**: protocol-level connection.
+- **Session**: communication context over a connection.
+- **Link**: sender or receiver link attached to a source/target.
+- **Source/target address**: addresses interpreted by the broker implementation.
+- **Flow/credit**: receiver grants capacity to accept deliveries.
+- **Transfer**: transports the message.
+- **Disposition/outcome/settlement**: exchanges delivery state and finalizes settlement.
 
-AMQP 1.0 không yêu cầu mọi broker thực thi cùng một mô hình exchange–queue–binding. **RabbitMQ vẫn có exchange, queue, binding** bên trong, và diễn giải các AMQP 1.0 addresses thành tài nguyên của RabbitMQ.
+AMQP 1.0 does not require every broker to implement an exchange–queue–binding model. **RabbitMQ still uses exchanges, queues, and bindings** internally and maps AMQP 1.0 addresses onto RabbitMQ resources.
 
-### 2.3. Không chỉ là khác tên method
+### 2.3. More Than Different Method Names
 
-| Hạng mục | AMQP 0-9-1 | AMQP 1.0 |
-| --- | --- | --- |
+| Item | AMQP 0-9-1 | AMQP 1.0 |
+|---|---|---|
 | Wire protocol | AMQP 0-9-1 frames/methods | AMQP 1.0 frames/performatives |
-| Khả năng nối trực tiếp | Cần client 0-9-1 | Cần client 1.0 |
-| Mô hình gửi | `basic.publish(exchange,routingKey,properties,body)` | Sender link tới target/address, transfer message |
-| Mô hình nhận | `basic.consume(queue)` qua channel | Receiver link từ source/address, credit |
-| Xác nhận producer | Publisher confirms ACK/NACK; returns khi mandatory | Delivery outcome/settlement tương ứng; không dùng `basic.return` |
-| Phản hồi consumer | ACK/NACK/REJECT trên channel | `accepted`/`rejected`/`released`/`modified` theo khả năng hỗ trợ |
-| Điều tiết tải | Prefetch QoS, TCP backpressure | Link credit và flow control chi tiết |
+| Direct connectivity | Requires 0-9-1 client | Requires 1.0 client |
+| Send model | `basic.publish(exchange,routingKey,properties,body)` | Sender link to target/address, message transfer |
+| Receive model | `basic.consume(queue)` over channel | Receiver link from source/address, link credit |
+| Producer confirmation | Publisher confirms ACK/NACK; returns when mandatory | Corresponding delivery outcome/settlement; no `basic.return` |
+| Consumer response | ACK/NACK/REJECT on channel | `accepted`/`rejected`/`released`/`modified` per broker support |
+| Load throttling | Prefetch QoS, TCP backpressure | Granular link credit and flow control |
 | Metadata | Basic properties + headers | Header, properties, application-properties, annotations, body sections |
-| Transaction protocol | 0-9-1 tx hạn chế | Đặc tả có transactions nhưng **RabbitMQ 1.0 hiện không hỗ trợ** |
-| Quản lý topology | `queue.declare`/`exchange.declare`/`queue.bind` | RabbitMQ 1.0 management API hoặc provisioning độc lập |
-| Spring phổ biến | `RabbitTemplate`, `RabbitAdmin` | `RabbitAmqpTemplate`, `RabbitAmqpAdmin` (module RabbitMQ-specific) |
+| Protocol transactions | Limited 0-9-1 tx | Spec defines transactions, **yet RabbitMQ 1.0 currently does not support them** |
+| Topology management | `queue.declare`/`exchange.declare`/`queue.bind` | RabbitMQ 1.0 management API or external provisioning |
+| Typical Spring API | `RabbitTemplate`, `RabbitAdmin` | `RabbitAmqpTemplate`, `RabbitAmqpAdmin` (RabbitMQ-specific module) |
 
-**Ghi nhớ:** “đổi sang AMQP 1.0” không phải đổi `spring.rabbitmq.port` hay cast `RabbitTemplate` thành `RabbitAmqpTemplate`.
+**Remember:** "switching to AMQP 1.0" is not changing `spring.rabbitmq.port` or casting `RabbitTemplate` to `RabbitAmqpTemplate`.
 
-## 3. Kiểm tra phiên bản: broker, Java client, Spring AMQP và Boot
+## 3. Check Versions: Broker, Java Client, Spring AMQP, and Boot
 
-Khả năng chạy AMQP 1.0 phụ thuộc **cả bốn lớp**.
+Running AMQP 1.0 depends on **all four layers**.
 
-| Lớp | Điều kiện cần xác minh | Cảnh báo tương thích |
-| --- | --- | --- |
-| RabbitMQ broker | Phiên bản, feature flags, AMQP 1.0 support, auth, queue type | RabbitMQ **4.0+** tích hợp AMQP 1.0 **native**, không cần thêm plugin tương ứng |
-| RabbitMQ 3.x cũ | Cơ chế hỗ trợ AMQP 1.0 qua plugin và giới hạn lịch sử | Không áp dụng mặc định địa chỉ, behavior và management của 4.x |
-| RabbitMQ AMQP Java Client | `com.rabbitmq.client:amqp-client`, JDK, TLS/SASL, API | **Khác** `com.rabbitmq:amqp-client` truyền thống dùng cho 0-9-1 |
-| Spring AMQP | Module và branch đang chạy | `spring-rabbitmq-client` xuất hiện từ **Spring AMQP 4.0** |
-| Spring Boot | Dependency management và auto-configuration version | Boot 4.x có các AMQP styles/nhóm property riêng; Boot 3.x không tự có mọi auto-config mới |
-| Hạ tầng | Cluster, vhost, auth, metrics, ingress/proxy | Cùng port không chứng minh proxy/healthcheck cho cả hai protocol |
+| Layer | What to Verify | Compatibility Warning |
+|---|---|---|
+| RabbitMQ broker | Version, feature flags, AMQP 1.0 support, auth, queue types | RabbitMQ **4.0+** builds in **native** AMQP 1.0 without needing a separate plugin |
+| Older RabbitMQ 3.x | AMQP 1.0 via plugin with historical limitations | Do not assume 4.x addressing, behavior, and management apply by default |
+| RabbitMQ AMQP Java Client | `com.rabbitmq.client:amqp-client`, JDK, TLS/SASL, APIs | **Different** from traditional `com.rabbitmq:amqp-client` used for 0-9-1 |
+| Spring AMQP | Module and active branch | `spring-rabbitmq-client` appears starting in **Spring AMQP 4.0** |
+| Spring Boot | Dependency management and auto-configuration version | Boot 4.x has separate AMQP styles/property groups; Boot 3.x lacks the new auto-configs |
+| Infrastructure | Cluster, vhost, auth, metrics, ingress/proxies | Sharing a port does not prove proxies/healthchecks handle both protocols |
 
-RabbitMQ 4.x **vẫn hỗ trợ AMQP 0-9-1**. RabbitMQ khuyến nghị đánh giá AMQP 1.0 cho **ứng dụng mới**, nhưng đó không phải yêu cầu phải migrate tất cả producer/consumer 0-9-1 đang chạy tốt.
+RabbitMQ 4.x **continues to support AMQP 0-9-1**. RabbitMQ recommends evaluating AMQP 1.0 for **new applications**, not forcing every well-running 0-9-1 producer/consumer to migrate.
 
-### 3.1. Vì sao không “thêm dependency 1.0” vào Spring Boot cũ rồi hy vọng tự chạy?
+### 3.1. Why Can You Not Just "Add the 1.0 Dependency" to an Older Spring Boot App?
 
-Giả sử ứng dụng đang dùng Spring Boot 3.x, Spring AMQP 3.x, `spring-boot-starter-amqp` và `RabbitTemplate`. Việc thêm một artifact AMQP 1.0 mới vào build **không tự tạo** `RabbitAmqpTemplate`, `RabbitAmqpListenerContainerFactory` và các bean/configuration mới nếu bộ Spring Boot hiện tại chưa hỗ trợ. Còn nếu ép nâng riêng Spring AMQP major version mà không nâng các thành phần tương thích, có thể gặp lỗi classpath/API hoặc auto-configuration.
+Suppose an application uses Spring Boot 3.x, Spring AMQP 3.x, `spring-boot-starter-amqp`, and `RabbitTemplate`. Adding a new AMQP 1.0 artifact to the build **will not automatically create** `RabbitAmqpTemplate`, `RabbitAmqpListenerContainerFactory`, or new configs if your Boot generation lacks support. Conversely, forcing a Spring AMQP major version bump without upgrading compatible components causes classpath/API and auto-configuration failures.
 
-Trước khi thử, xác minh **BOM/dependency tree** và bảng tương thích chính thức; chỉ chọn các version mà Spring Boot/Framework/JDK hỗ trợ cùng nhau. Không dùng một phiên bản được nêu trong tài liệu mới nhất như cách “copy nguyên” vào project cũ.
+Before trying it, verify the **BOM/dependency tree** and official compatibility matrix; select only versions supported together across Spring Boot, Framework, and JDK. Never copy a snippet from the latest docs straight into an older project.
 
-### 3.2. RabbitMQ 4.x có thể xử lý hai protocol trên cùng cổng
+### 3.2. RabbitMQ 4.x Handles Both Protocols on the Same Port
 
-Trên RabbitMQ 4.0+, listener TCP mặc định thường ở **5672** có thể nhận cả hai protocol, tùy cấu hình. Sau TCP/TLS, client gửi **protocol header** để cho biết dùng AMQP 1.0 hay AMQP 0-9-1. Với AMQP 1.0, RabbitMQ yêu cầu SASL theo thiết kế của broker.
+On RabbitMQ 4.0+, the default TCP listener (usually **5672**) can accept both protocols depending on config. After TCP/TLS, the client sends a **protocol header** indicating AMQP 1.0 or AMQP 0-9-1. For AMQP 1.0, RabbitMQ requires SASL by design.
 
 ~~~mermaid
 flowchart TD
-    TCP["TCP/TLS đến RabbitMQ :5672"] --> H{"Protocol header"}
+    TCP["TCP/TLS to RabbitMQ :5672"] --> H{"Protocol header"}
     H -->|"AMQP 0-9-1"| P0["0-9-1 Connection + Channel"]
     H -->|"AMQP 1.0 + SASL"| P1["1.0 Connection + Session + Links"]
     P0 --> R["RabbitMQ exchanges / queues / bindings"]
     P1 --> R
 ~~~
 
-**Cùng host/port/credentials không có nghĩa cùng giao thức.** Cũng không phải cứ URI bắt đầu bằng `amqp://` thì hai client dùng chung một kiểu ConnectionFactory; phải kiểm tra **library thực thi**.
+**Same host/port/credentials does not mean same protocol.** Nor does a URI starting with `amqp://` mean two clients share the same `ConnectionFactory` type; check the **actual underlying library**.
 
-## 4. So sánh chính xác ba lựa chọn Spring khi đánh giá
+## 4. Accurately Comparing Three Spring Options During Evaluation
 
-Trong thế hệ Spring Boot 4.x có thể gặp **ba dòng tích hợp**:
+In the Spring Boot 4.x generation, you may encounter **three integration lines**:
 
-| Lựa chọn | Trọng tâm | API/Dependency | Trường hợp phù hợp |
-| --- | --- | --- | --- |
-| RabbitMQ AMQP 0-9-1 | Tương thích hệ thống RabbitMQ hiện hữu | `spring-rabbit`, `RabbitTemplate`; Boot 4.x starter 0-9-1 riêng | Đã có nhiều listener, listener advice/retry, RabbitMQ plugin 0-9-1 |
-| RabbitMQ AMQP 1.0 | Dùng RabbitMQ AMQP 1.0 native | `spring-rabbitmq-client`, `RabbitAmqpTemplate`, `RabbitAmqpListenerContainerFactory` | Thử tính năng 1.0 trên RabbitMQ, migration có kiểm soát |
-| Generic AMQP 1.0 | Tích hợp broker hỗ trợ chuẩn AMQP 1.0 | `spring-amqp-client` dựa trên Qpid ProtonJ2, API `AmqpClient`/`@AmqpListener` theo branch hỗ trợ | Portability đa broker là yêu cầu chính |
+| Option | Focus | API/Dependency | Best Fit |
+|---|---|---|---|
+| RabbitMQ AMQP 0-9-1 | Compatibility with existing RabbitMQ systems | `spring-rabbit`, `RabbitTemplate`; dedicated Boot 4.x 0-9-1 starter | Existing listeners, advice/retry chains, 0-9-1 RabbitMQ plugins |
+| RabbitMQ AMQP 1.0 | Native RabbitMQ AMQP 1.0 usage | `spring-rabbitmq-client`, `RabbitAmqpTemplate`, `RabbitAmqpListenerContainerFactory` | Trialing 1.0 features on RabbitMQ, controlled migrations |
+| Generic AMQP 1.0 | Integrating any AMQP 1.0-compliant broker | `spring-amqp-client` (Qpid ProtonJ2-based), `AmqpClient`/`@AmqpListener` where supported | Multi-broker portability as a primary requirement |
 
-**Không trộn lựa chọn thứ hai với thứ ba.** Cùng là AMQP 1.0 nhưng module RabbitMQ-specific dựa trên **RabbitMQ AMQP Java Client** và không cam kết chạy với broker AMQP 1.0 bất kỳ. Stack generic có API và đặc tính riêng, cần thử tính tương thích cho từng broker.
+**Do not mix the second and third options.** Both speak AMQP 1.0, yet the RabbitMQ-specific module uses the **RabbitMQ AMQP Java Client** and does not promise portability to arbitrary AMQP 1.0 brokers. The generic stack has its own APIs and traits requiring per-broker testing.
 
-### 4.1. Phân biệt artifact theo tọa độ Maven
+### 4.1. Distinguishing Artifacts by Maven Coordinates
 
 ~~~xml
-<!-- RabbitMQ AMQP 0-9-1 (Spring AMQP classic) -->
+<!-- RabbitMQ AMQP 0-9-1 (classic Spring AMQP) -->
 <dependency>
   <groupId>org.springframework.amqp</groupId>
   <artifactId>spring-rabbit</artifactId>
@@ -131,18 +131,18 @@ Trong thế hệ Spring Boot 4.x có thể gặp **ba dòng tích hợp**:
   <artifactId>spring-rabbitmq-client</artifactId>
 </dependency>
 
-<!-- Generic AMQP 1.0: chỉ khi branch hỗ trợ -->
+<!-- Generic AMQP 1.0: only when supported by branch -->
 <dependency>
   <groupId>org.springframework.amqp</groupId>
   <artifactId>spring-amqp-client</artifactId>
 </dependency>
 ~~~
 
-Các snippet trên là **danh tính module**, không có nghĩa phải đưa cả ba dependency vào cùng ứng dụng. Phiên bản nên theo **BOM tương thích** thay vì hard-code đồng loạt khác branch. Một phần dependency `spring-rabbit` có thể xuất hiện transitively trong stack 1.0 để tái sử dụng API/annotation; **sự hiện diện trên classpath không chứng minh chương trình đang mở connection AMQP 0-9-1**.
+These snippets show **module identities**, not advice to put all three dependencies in one app. Versions should come from a **compatible BOM** rather than hardcoding mismatched branches. Part of `spring-rabbit` may appear transitively in a 1.0 stack to reuse APIs/annotations; **its presence on the classpath does not prove the app opens AMQP 0-9-1 connections**.
 
-### 4.2. Spring Boot starters thay đổi theo thế hệ
+### 4.2. Spring Boot Starters Change Across Generations
 
-Theo tài liệu **Spring Boot 4.2**, lựa chọn starter được tách như sau:
+Per **Spring Boot 4.2** documentation, starter choices are separated as follows:
 
 ~~~text
 Generic AMQP 1.0      -> spring-boot-starter-amqp
@@ -150,18 +150,18 @@ RabbitMQ AMQP 1.0     -> spring-boot-starter-amqp-rabbitmq
 RabbitMQ AMQP 0-9-1   -> spring-boot-starter-rabbitmq
 ~~~
 
-Trong các ứng dụng **Spring Boot 3.x**, `spring-boot-starter-amqp` quen thuộc thường là **RabbitMQ AMQP 0-9-1**. Vì thế **tên starter giống nhau giữa hai major version có thể gây hiểu nhầm nghiêm trọng**.
+In **Spring Boot 3.x** applications, the familiar `spring-boot-starter-amqp` normally provides **RabbitMQ AMQP 0-9-1**. Thus **identical starter names across two major versions can cause severe confusion**.
 
-> Kiểm tra chính xác Spring Boot version/BOM trong dự án trước khi áp dụng ví dụ starter. Đừng dùng tài liệu Boot 4.x để suy luận về bean/auto-config của Boot 3.x.
+> Verify the exact Spring Boot version/BOM in your project before applying starter examples. Never use Boot 4.x docs to infer Boot 3.x beans or auto-configuration.
 
-## 5. Cách đặt cấu hình: ba namespace không hoán đổi
+## 5. Configuration: Three Non-Interchangeable Namespaces
 
-Đây là một trong những bước kiểm tra quan trọng nhất trong bài.
+This is one of the most important checks in this lesson.
 
 ### 5.1. RabbitMQ AMQP 0-9-1
 
 ~~~yaml
-# Ví dụ cho stack Spring Boot RabbitMQ AMQP 0-9-1.
+# Example for the Spring Boot RabbitMQ AMQP 0-9-1 stack.
 spring:
   rabbitmq:
     host: rabbitmq.internal
@@ -181,12 +181,12 @@ spring:
         prefetch: 20
 ~~~
 
-`spring.rabbitmq.*` phục vụ auto-config kiểu **0-9-1** khi stack tương ứng được bật. Thuộc tính `publisher-confirm-type`, `publisher-returns`, `listener.simple.prefetch` mang semantics 0-9-1.
+`spring.rabbitmq.*` configures **0-9-1** auto-configuration when that stack is active. `publisher-confirm-type`, `publisher-returns`, and `listener.simple.prefetch` carry 0-9-1 semantics.
 
-### 5.2. RabbitMQ AMQP 1.0 dedicated module
+### 5.2. RabbitMQ AMQP 1.0 Dedicated Module
 
 ~~~yaml
-# Ví dụ cho Spring Boot 4.x với RabbitMQ AMQP 1.0 starter.
+# Example for Spring Boot 4.x with the RabbitMQ AMQP 1.0 starter.
 spring:
   amqp:
     rabbitmq:
@@ -200,12 +200,12 @@ spring:
         default-receive-queue: orders.events.queue
 ~~~
 
-`spring.amqp.rabbitmq.*` dành cho cấu hình **RabbitMQ AMQP 1.0 dedicated stack** ở Spring Boot có hỗ trợ. Không bê `spring.rabbitmq.publisher-confirm-type` hay `spring.rabbitmq.listener.simple.*` sang đây và cho rằng chúng có cùng hiệu lực. Nếu dùng TLS ở Boot version hỗ trợ, kiểm tra `spring.amqp.rabbitmq.ssl.bundle` theo tài liệu cụ thể.
+`spring.amqp.rabbitmq.*` configures the **RabbitMQ AMQP 1.0 dedicated stack** on supported Spring Boot versions. Do not copy `spring.rabbitmq.publisher-confirm-type` or `spring.rabbitmq.listener.simple.*` here expecting identical effects. For TLS on supported Boot versions, check `spring.amqp.rabbitmq.ssl.bundle` per version docs.
 
-### 5.3. Generic AMQP 1.0 — namespace khác nữa
+### 5.3. Generic AMQP 1.0 — Yet Another Namespace
 
 ~~~yaml
-# Ví dụ cho generic AMQP 1.0 auto-configuration ở Boot 4.x.
+# Example for generic AMQP 1.0 auto-configuration in Boot 4.x.
 spring:
   amqp:
     host: generic-broker.internal
@@ -217,85 +217,85 @@ spring:
       completion-timeout: 500ms
 ~~~
 
-`spring.amqp.*` ở ví dụ trên **không phải** tên viết tắt của `spring.amqp.rabbitmq.*`. Cùng một broker có thể có nhiều stacks trong ứng dụng, nhưng cần **thiết kế bean, listener, configuration owners và dependency rõ ràng**; không dựa vào “binding magic” của những property tương tự tên.
+`spring.amqp.*` above is **not** a shorthand for `spring.amqp.rabbitmq.*`. One broker can serve multiple stacks from an app, but you need **explicit beans, listeners, configuration owners, and dependencies** rather than relying on "binding magic" across similar-looking property names.
 
-### 5.4. Bảng xác minh cấu hình
+### 5.4. Configuration Verification Table
 
-| Vấn đề | 0-9-1 | RabbitMQ 1.0 | Generic 1.0 |
-| --- | --- | --- | --- |
+| Aspect | 0-9-1 | RabbitMQ 1.0 | Generic 1.0 |
+|---|---|---|---|
 | Connection properties | `spring.rabbitmq.*` | `spring.amqp.rabbitmq.*` | `spring.amqp.*` |
 | Template | `RabbitTemplate` | `RabbitAmqpTemplate` | `AmqpClient` |
-| Listener annotation | `@RabbitListener` | `@RabbitListener` với factory 1.0 | `@AmqpListener` |
-| Connection factory | `rabbit.connection.ConnectionFactory` | `rabbitmq.client.AmqpConnectionFactory` | Factory của generic client |
-| Listener factory | `SimpleRabbitListenerContainerFactory` hoặc direct | `RabbitAmqpListenerContainerFactory` | `MethodAmqpMessageListenerContainerFactory` |
-| Publish confirmation | Correlated publisher confirms | Future/outcomes của 1.0 client | API completion/outcome tương ứng |
-| Prefetch/credit | `prefetch`/QoS | Receiver credit | API link credit của generic client |
+| Listener annotation | `@RabbitListener` | `@RabbitListener` with 1.0 factory | `@AmqpListener` |
+| Connection factory | `rabbit.connection.ConnectionFactory` | `rabbitmq.client.AmqpConnectionFactory` | Generic client factory |
+| Listener factory | `SimpleRabbitListenerContainerFactory` or direct | `RabbitAmqpListenerContainerFactory` | `MethodAmqpMessageListenerContainerFactory` |
+| Publish confirmation | Correlated publisher confirms | 1.0 client futures/outcomes | Corresponding completion/outcome API |
+| Prefetch/credit | `prefetch`/QoS | Receiver credit | Generic client link credit API |
 
-Từ “cùng annotation” chỉ là tầng API tái sử dụng; **bean factory cụ thể** mới quyết định protocol đang dùng.
+"Same annotation" is only an API reuse layer; the **concrete factory bean** determines which protocol runs.
 
-## 6. Địa chỉ RabbitMQ AMQP 1.0: v2 khác v1 và khác `basic.publish`
+## 6. RabbitMQ AMQP 1.0 Addresses: v2 Differs from v1 and from `basic.publish`
 
-Đặc tả AMQP 1.0 **không bắt buộc** một address phải đại diện exchange hay queue. RabbitMQ quy định cách diễn giải address để map vào mô hình exchange/queue/binding của chính nó.
+The AMQP 1.0 spec **does not force** addresses to represent exchanges or queues. RabbitMQ defines address conventions to map onto its own exchange/queue/binding model.
 
-Từ RabbitMQ 4.0, **address format v2** được khuyến nghị. Những chuỗi v1 như `/exchange/...` hoặc `/queue/...` là legacy/deprecated và có thể không còn được hỗ trợ trong phiên bản tương lai.
+Starting in RabbitMQ 4.0, **address format v2** is recommended. v1 strings like `/exchange/...` or `/queue/...` are legacy/deprecated and may lose support in future releases.
 
-### 6.1. Target address v2
+### 6.1. Target Address v2
 
-| Địa chỉ AMQP 1.0 trên RabbitMQ | Ý nghĩa |
-| --- | --- |
-| `/exchanges/orders.events.exchange/order.created` | Publish vào exchange với routing key |
-| `/exchanges/audit.fanout` | Publish vào exchange với routing key rỗng |
-| `/queues/orders.events.queue` | Publish trực tiếp tới queue qua default exchange |
-| `null target` + `message.to` | Cho phép chọn địa chỉ cho từng message trên cùng link theo chuẩn hỗ trợ |
+| RabbitMQ AMQP 1.0 Address | Meaning |
+|---|---|
+| `/exchanges/orders.events.exchange/order.created` | Publish to exchange with routing key |
+| `/exchanges/audit.fanout` | Publish to exchange with empty routing key |
+| `/queues/orders.events.queue` | Publish directly to queue via default exchange |
+| `null target` + `message.to` | Allows per-message addressing on one link where supported |
 
-Địa chỉ `/queues/myqueue` **yêu cầu queue tồn tại** và trong RabbitMQ cần permission phù hợp với default exchange `amq.default` cho thao tác gửi. Đừng mặc định format v2 sẽ âm thầm khai báo queue mới như một số format v1 trước đây.
+`/queues/myqueue` **requires the queue to exist**, and in RabbitMQ requires appropriate permissions on the default exchange `amq.default` for publishing. Never assume v2 format silently auto-creates queues like certain old v1 formats did.
 
-### 6.2. Source address v2
+### 6.2. Source Address v2
 
-Đọc message từ queue:
+Reading messages from a queue:
 
 ~~~text
 /queues/orders.events.queue
 ~~~
 
-Đây là **source của receiver link**, không phải địa chỉ publish tùy ý. Với RabbitMQ, ứng dụng vẫn cần khai báo/bảo đảm tồn tại exchange, queue và binding trước khi consume.
+This is a **receiver link source**, not an arbitrary publish address. On RabbitMQ, applications still need exchanges, queues, and bindings declared/present before consuming.
 
-### 6.3. Phải percent-encode thành phần đặc biệt
+### 6.3. Special Characters Must Be Percent-Encoded
 
-Nếu routing key chứa dấu `/`, không nối thẳng:
+If a routing key contains `/`, do not concatenate directly:
 
 ~~~text
-# Sai: dấu / làm phân tách các segment.
+# Wrong: / splits segments.
  /exchanges/amq.direct/orders/created
 
-# Đúng: slash nằm bên trong routing key, được encode.
+# Right: slash inside routing key is encoded.
  /exchanges/amq.direct/orders%2Fcreated
 ~~~
 
-Theo format v2, exchange names, queue names và routing keys trong address phải được **percent-encode theo RFC 3986**. Với tên đơn giản như `order.created`, không cần escape thêm.
+Under v2 format, exchange names, queue names, and routing keys inside addresses must be **RFC 3986 percent-encoded**. Simple names like `order.created` need no extra escaping.
 
-Khi dùng `RabbitAmqpTemplate` với overload nhận exchange/routing key, hãy để library tạo address nếu API hỗ trợ thay vì tự lắp chuỗi một cách mơ hồ.
+When calling `RabbitAmqpTemplate` overloads accepting exchange/routing key, let the library build the address where supported instead of assembling strings ambiguously by hand.
 
-## 7. Mô hình settlement: không bê `basic.ack` sang AMQP 1.0
+## 7. Settlement Models: Do Not Copy `basic.ack` into AMQP 1.0
 
-### 7.1. AMQP 0-9-1: ACK gắn với channel delivery
+### 7.1. AMQP 0-9-1: ACK Bound to Channel Delivery
 
-Một listener 0-9-1 chạy manual ACK có thể dùng `Channel.basicAck(deliveryTag,false)` sau DB commit. Delivery tag có phạm vi channel, không phải ID nghiệp vụ.
+A manual-ACK 0-9-1 listener calls `Channel.basicAck(deliveryTag,false)` after DB commit. Delivery tags are channel-scoped, not business IDs.
 
-Nếu channel chết sau DB commit trước ACK, broker có thể redeliver. Consumer phải có idempotency.
+If the channel dies after DB commit before ACK, the broker can redeliver. Consumers must be idempotent.
 
-### 7.2. AMQP 1.0: sender/receiver settlement và outcomes
+### 7.2. AMQP 1.0: Sender/Receiver Settlement and Outcomes
 
-AMQP 1.0 sử dụng **settlement** trên delivery. Những kết quả đáng chú ý gồm:
+AMQP 1.0 uses **settlement** on deliveries. Notable outcomes include:
 
-- `accepted`: phía nhận chấp nhận delivery theo semantics của link/broker.
-- `rejected`: phía nhận từ chối, có thể mang thông tin lỗi.
-- `released`: giao trả/release message theo semantics broker.
-- `modified`: mô tả trạng thái thay đổi, một số trường hợp dùng với requeue/dead-letter; **tùy queue type và hỗ trợ của RabbitMQ**.
+- `accepted`: receiver accepts the delivery per link/broker semantics.
+- `rejected`: receiver rejects, optionally with error details.
+- `released`: releases the message back per broker semantics.
+- `modified`: describes state modifications, sometimes used for requeuing/dead-lettering; **depends on queue type and RabbitMQ support**.
 
-`Sender settle mode`/`receiver settle mode` và cách client báo kết quả cần được hiểu trên **RabbitMQ AMQP Java Client** đang dùng. Không ép kết quả 1.0 thành đúng hai nút `basic.ack` / `basic.nack`.
+`Sender settle mode`/`receiver settle mode` and client outcome reporting must be understood for your exact **RabbitMQ AMQP Java Client**. Do not force 1.0 outcomes into a binary `basic.ack` / `basic.nack` mental model.
 
-### 7.3. Kết quả publish khác consumer business commit
+### 7.3. Publish Outcomes Differ from Consumer Business Commits
 
 ~~~mermaid
 sequenceDiagram
@@ -310,59 +310,59 @@ sequenceDiagram
     C-->>B: Settle accepted
 ~~~
 
-**Publisher outcome** cho biết kết quả chặng sender–broker theo semantics. **Receiver accepted/settled** là kết quả chặng broker–consumer. Không kết quả nào đơn độc chứng minh tất cả tác dụng nghiệp vụ bên ngoài đã đúng.
+**Publisher outcome** reports the sender–broker leg per semantics. **Receiver accepted/settled** reports the broker–consumer leg. Neither alone proves all external business side effects succeeded.
 
-Nếu producer mất outcome trước khi nhận, có thể phải retry cùng `eventId`. Nếu consumer commit trước khi settle rồi mất connection, có thể nhận lại. Những cửa sổ này vẫn cần outbox và idempotency — **thay protocol không tạo exactly-once business effects**.
+If a producer loses the outcome before receiving it, it may retry with the same `eventId`. If a consumer commits before settling and loses the connection, it may receive a redelivery. These windows still require outbox and idempotency — **changing protocols does not create exactly-once business effects**.
 
-## 8. Credit flow control khác prefetch QoS
+## 8. Credit Flow Control Differs from Prefetch QoS
 
-AMQP 0-9-1 RabbitMQ có `basic.qos`/prefetch để điều tiết delivery chưa ACK. Với AMQP 1.0, receiver điều khiển lượng delivery có thể nhận bằng **link credit**, broker có khả năng cung cấp flow control chi tiết.
+RabbitMQ AMQP 0-9-1 uses `basic.qos`/prefetch to throttle unacked deliveries. In AMQP 1.0, receivers regulate delivery capacity using **link credit**, allowing finer-grained broker flow control.
 
-Điểm thực hành:
+Practical guidelines:
 
-1. **Đừng** cấu hình `spring.rabbitmq.listener.simple.prefetch=20` rồi cho rằng nó điều tiết `RabbitAmqpListenerContainer`.
-2. Kiểm tra tùy chọn flow/batch/concurrency của listener factory **AMQP 1.0** trong phiên bản cụ thể.
-3. Đo **message outstanding, effective credit, handler processing rate, queue ready/age và memory**, không chỉ số consumer.
-4. Với downstream API bị throttling, credit không thay thế bulkhead/rate limiter và retry backoff.
-5. Khi thay queue type (classic/quorum/stream), kiểm tra semantics delivery và các tính năng 1.0 hỗ trợ.
+1. **Do not** set `spring.rabbitmq.listener.simple.prefetch=20` expecting it to throttle `RabbitAmqpListenerContainer`.
+2. Inspect the **AMQP 1.0** listener factory's flow/batch/concurrency options in your exact version.
+3. Measure **outstanding messages, effective credit, handler processing rate, queue ready/age, and memory**, not just consumer count.
+4. For throttled downstream APIs, credit does not replace bulkheads, rate limiters, or retry backoff.
+5. When switching queue types (classic/quorum/stream), verify delivery semantics and 1.0 feature support.
 
-RabbitMQ 1.0 hỗ trợ flow control phong phú hơn, nhưng **đừng coi mọi API trong tài liệu 0-9-1 có tên tương tự là cùng một “knob”**. Việc tăng credit quá mức có thể làm nhiều delivery bị giữ ở client, giống rủi ro prefetch quá lớn.
+RabbitMQ 1.0 offers richer flow control, yet **do not assume similarly named APIs in 0-9-1 docs are the same "knob"**. Over-provisioning credit buffers too many deliveries on the client, mirroring excessive prefetch risks.
 
-## 9. Chọn một đường đi thử nghiệm, không thay toàn bộ stack cùng lúc
+## 9. Pick One Trial Path Rather Than Swapping the Whole Stack at Once
 
-Trước khi viết code mới, nhóm phát triển nên chọn **một phạm vi canary nhỏ**: một producer 1.0 gửi vào exchange thử, một consumer 1.0 đọc queue thử, hoặc một chiều giao tiếp cross-protocol. Không chuyển toàn bộ producer và consumer đang chạy production trong một lần triển khai.
+Before writing new code, choose a **small canary scope**: one 1.0 producer publishing to a test exchange, one 1.0 consumer reading a test queue, or one cross-protocol direction. Never flip all production producers and consumers in one deployment.
 
-### 9.1. Ma trận cần ghi lại
+### 9.1. Matrix to Record
 
-| Hạng mục | Thông tin phải xác nhận |
-| --- | --- |
+| Item | Information to Confirm |
+|---|---|
 | Broker | RabbitMQ version, enabled features, node/cluster, vhost |
-| Client | RabbitMQ AMQP Java Client version, JDK và TLS/SASL |
-| Spring | Spring Boot, Spring Framework, Spring AMQP BOM/module |
-| Stack | 0-9-1, RabbitMQ-dedicated 1.0 hay generic 1.0 |
-| Topology | Exchanges, queues, bindings, routing keys, DLX và queue type |
-| Message | JSON schema, eventId, content type, headers, ordering |
+| Client | RabbitMQ AMQP Java Client version, JDK, and TLS/SASL |
+| Spring | Spring Boot, Spring Framework, Spring AMQP BOM/modules |
+| Stack | 0-9-1, RabbitMQ-dedicated 1.0, or generic 1.0 |
+| Topology | Exchanges, queues, bindings, routing keys, DLX, and queue types |
+| Message | JSON schema, `eventId`, content type, headers, ordering |
 | Reliability | Publisher outcomes, consumer settlement, retry/DLQ, outbox/inbox |
 | Performance | Goodput, p95/p99, credit/prefetch, memory/queue age |
-| Rollback | Cách tắt canary, ngăn replay trùng và khôi phục stack cũ |
+| Rollback | How to stop canary, prevent duplicate replay, and restore old stack |
 
-Một test connect thành công **chưa chứng minh** routing, schema, settlement hoặc business commit tương thích.
+A successful connect test **does not prove** routing, schemas, settlement, or business commits are compatible.
 
-## 10. Bean graph: tách ConnectionFactory, template và listener factory
+## 10. Bean Graph: Separating ConnectionFactory, Template, and Listener Factory
 
-| Vai trò | AMQP 0-9-1 | RabbitMQ AMQP 1.0 |
-| --- | --- | --- |
+| Role | AMQP 0-9-1 | RabbitMQ AMQP 1.0 |
+|---|---|---|
 | Connection factory | `org.springframework.amqp.rabbit.connection.ConnectionFactory` | `org.springframework.amqp.rabbitmq.client.AmqpConnectionFactory` |
 | Implementation | `CachingConnectionFactory` | `SingleAmqpConnectionFactory` + `Environment` |
 | Publisher | `RabbitTemplate` | `RabbitAmqpTemplate` |
 | Admin | `RabbitAdmin` | `RabbitAmqpAdmin` |
 | Listener container | `SimpleMessageListenerContainer`/`DirectMessageListenerContainer` | `RabbitAmqpListenerContainer` |
 | Listener factory | `SimpleRabbitListenerContainerFactory` | `RabbitAmqpListenerContainerFactory` |
-| Annotation | `@RabbitListener` | `@RabbitListener` với factory 1.0 |
+| Annotation | `@RabbitListener` | `@RabbitListener` with 1.0 factory |
 | Publish results | `CorrelationData`/publisher confirm/return | `CompletableFuture`/outcomes |
-| Connection lifetime | AMQP channel/cache semantics | AMQP sessions/links và Environment |
+| Connection lifetime | AMQP channel/cache semantics | AMQP sessions/links and `Environment` |
 
-Mặc dù một số Spring interfaces, message classes và annotation được **tái sử dụng** giữa hai module, **loại factory** mới thực sự quyết định giao thức.
+Even though certain Spring interfaces, message classes, and annotations are **reused** across modules, the **factory type** actually determines the protocol.
 
 ~~~mermaid
 flowchart LR
@@ -383,20 +383,20 @@ flowchart LR
   F1 --> BROKER
 ~~~
 
-### 10.1. Nguy cơ khi cả hai module nằm trong classpath
+### 10.1. Risks When Both Modules Share the Classpath
 
-- `spring-rabbit` có thể là **transitive dependency** của module 1.0 để tái sử dụng annotation và model; classpath có lớp 0-9-1 **không có nghĩa** runtime gửi theo 0-9-1.
-- `@RabbitListener` không tự chọn protocol dựa trên queue name. Factory của listener phải đúng.
-- Hai `AmqpAdmin` implementation có thể cùng cố khai báo exchange/queue với arguments khác nhau.
-- Một Bean `MessageConverter` dùng chung có thể encode JSON khác hợp đồng nếu thiếu kiểm tra.
-- Cùng một work queue nếu bị hai nhóm consumers đọc trong canary sẽ có **competing consumers**; đó không phải broadcast mirroring.
-- Nếu có hai `RabbitTemplate` hoặc Spring abstraction tương tự, không nên rely vào Bean name/default injection không rõ.
+- `spring-rabbit` may be a **transitive dependency** of the 1.0 module for annotation and model reuse; having 0-9-1 classes on the classpath **does not mean** runtime sends over 0-9-1.
+- `@RabbitListener` does not infer protocol from queue names. Each listener's factory must match.
+- Two `AmqpAdmin` implementations might both try declaring exchanges/queues with differing arguments.
+- A shared `MessageConverter` bean may encode JSON differently than expected if untested.
+- Having two consumer groups read the same work queue during canary creates **competing consumers**, not broadcast mirroring.
+- With two `RabbitTemplate` or Spring abstractions present, never rely on accidental bean names or default injection.
 
-**Khuyến nghị thử nghiệm:** đặt canary AMQP 1.0 trong **deployment riêng**. Khi thật sự cần dùng chung JVM, chỉ định rõ Bean name, `@Qualifier`, `containerFactory` và topology ownership; có integration test kiểm đếm consumers.
+**Testing recommendation:** run the AMQP 1.0 canary in a **separate deployment**. If sharing a JVM is unavoidable, explicitly set bean names, `@Qualifier`, `containerFactory`, and topology ownership, plus an integration test counting consumers.
 
-## 11. Ví dụ AMQP 0-9-1: xác định công cụ đang dùng
+## 11. AMQP 0-9-1 Example: Identifying Active Wiring
 
-Trong legacy Spring AMQP:
+In legacy Spring AMQP:
 
 ~~~java
 package com.example.protocols.legacy;
@@ -416,7 +416,7 @@ public class Rabbit091Configuration {
         var factory = new CachingConnectionFactory("rabbitmq.internal");
         factory.setPort(5672);
         factory.setVirtualHost("/orders");
-        // Bổ sung username/password/TLS từ secret store.
+        // Supply username/password/TLS from secret store.
         return factory;
     }
 
@@ -439,9 +439,9 @@ public class Rabbit091Configuration {
 }
 ~~~
 
-Đây là ví dụ **nhận diện Bean**, chưa phải cấu hình production (credentials, JSON converter, confirms/returns, retry, monitoring cần bổ sung). Khi sử dụng auto-configuration Spring Boot cho 0-9-1, không cần tự khai báo lại nếu Bean mặc định đáp ứng đúng nhu cầu.
+This is a **bean-identification** example, not production config (credentials, JSON converter, confirms/returns, retries, and monitoring must be added). When using Spring Boot auto-configuration for 0-9-1, do not redeclare these manually if defaults fit.
 
-Listener gắn đích danh factory:
+Listener explicitly bound to its factory:
 
 ~~~java
 @RabbitListener(
@@ -452,13 +452,13 @@ public void onEvent(String text) {
 }
 ~~~
 
-Đừng đưa listener này cùng lúc lên queue canary 1.0 rồi hy vọng broker phân phối **mỗi message cho cả hai**. Nếu hai consumer cùng queue, mỗi delivery thông thường đi tới **một** consumer.
+Do not point this listener at the 1.0 canary queue expecting the broker to deliver **every message to both**. When two consumers share a queue, each delivery normally goes to **one** consumer.
 
-## 12. Ví dụ RabbitMQ AMQP 1.0 trong Spring AMQP 4.x
+## 12. RabbitMQ AMQP 1.0 Example in Spring AMQP 4.x
 
-Spring AMQP 4.x `spring-rabbitmq-client` dựa trên `com.rabbitmq.client:amqp-client` và có `RabbitAmqpTemplate`, `RabbitAmqpAdmin` cùng `RabbitAmqpListenerContainerFactory`.
+Spring AMQP 4.x `spring-rabbitmq-client` builds on `com.rabbitmq.client:amqp-client` and provides `RabbitAmqpTemplate`, `RabbitAmqpAdmin`, and `RabbitAmqpListenerContainerFactory`.
 
-### 12.1. Bean riêng cho protocol 1.0
+### 12.1. Dedicated Beans for Protocol 1.0
 
 ~~~java
 package com.example.protocols.amqp10;
@@ -505,9 +505,9 @@ public class Rabbit10Configuration {
 }
 ~~~
 
-**Bối cảnh:** `Environment` phải được cung cấp bởi Spring Boot 4.x auto-configuration hoặc một Bean 1.0 chuyên biệt với credentials/TLS/vhost đúng. Đừng thêm những Bean này trùng với Bean tự động của Boot nếu không có mục đích cụ thể. Như mọi code phụ thuộc framework major version, cần compile/test trên tổ hợp đã khóa bằng BOM.
+**Context:** `Environment` must be provided by Spring Boot 4.x auto-configuration or a dedicated 1.0 bean with valid credentials/TLS/vhost. Do not add these beans alongside Boot's auto-configured ones without a specific reason. As with all major-version-dependent code, compile and test against your BOM-locked stack.
 
-### 12.2. Publisher 1.0 dùng future, không phải `CorrelationData`
+### 12.2. 1.0 Publishers Use Futures, Not `CorrelationData`
 
 ~~~java
 package com.example.protocols.amqp10;
@@ -535,9 +535,9 @@ public class Rabbit10SmokePublisher {
 }
 ~~~
 
-Đây là **smoke test String** để thử publish. `RabbitAmqpTemplate` mặc định sử dụng `SimpleMessageConverter` nếu không cấu hình converter khác; với DTO JSON cần message converter và schema test riêng. Future timeout có thể là kết quả **chưa rõ** — không khẳng định broker chắc chắn chưa nhận.
+This is a **String smoke test** for publishing. `RabbitAmqpTemplate` defaults to `SimpleMessageConverter` unless configured otherwise; JSON DTOs require dedicated converters and schema tests. Future timeouts represent an **unknown** outcome — never assume the broker definitely did not receive the message.
 
-### 12.3. Listener 1.0 vẫn có thể dùng `@RabbitListener`
+### 12.3. 1.0 Listeners Can Still Use `@RabbitListener`
 
 ~~~java
 package com.example.protocols.amqp10;
@@ -552,25 +552,25 @@ public class Rabbit10SmokeListener {
             queues = "orders.canary.queue",
             containerFactory = "rabbit10ListenerFactory")
     public void onEvent(String value) {
-        // Chỉ dùng queue test độc lập để kiểm chứng 1.0.
+        // Use an isolated test queue only to verify 1.0.
     }
 }
 ~~~
 
-`containerFactory="rabbit10ListenerFactory"` là điểm xác định stack; nếu cùng annotation nhưng dùng factory 0-9-1, listener không tự chuyển sang 1.0.
+`containerFactory="rabbit10ListenerFactory"` selects the stack; using the same annotation with a 0-9-1 factory will not switch the listener to 1.0.
 
-### 12.4. Boot 4.x auto-configuration so với cấu hình thủ công
+### 12.4. Boot 4.x Auto-Configuration vs. Manual Configuration
 
-Nếu đã dùng `spring-boot-starter-amqp-rabbitmq` đúng thế hệ Boot, ứng dụng có thể nhận `RabbitAmqpTemplate`/`RabbitAmqpAdmin` và default listener factory từ auto-config. Nên **chọn một mô hình**:
+When using `spring-boot-starter-amqp-rabbitmq` on the matching Boot generation, your app can receive `RabbitAmqpTemplate`/`RabbitAmqpAdmin` and a default listener factory from auto-config. **Pick one model**:
 
-- Dùng Boot auto-config, customize ở các hook được hỗ trợ.
-- Hoặc tự khai báo đầy đủ Bean, lifecycle, credentials và owner.
+- Use Boot auto-config and customize via supported hooks.
+- Or explicitly declare beans, lifecycles, credentials, and ownership yourself.
 
-Không chỉ thêm một `RabbitAmqpTemplate` custom rồi mặc định mọi property Boot sẽ tự động đi qua Bean do mình tự tạo. Cần kiểm tra đúng runtime bean và context startup.
+Do not simply add a custom `RabbitAmqpTemplate` and expect Boot properties to wire into your manual bean automatically. Verify actual runtime beans and context startup.
 
-## 13. Tách cấu hình bằng deployment/profile, không “bật cả hai cho chắc”
+## 13. Separate Configurations via Deployment/Profile, Not "Enable Both Just in Case"
 
-Một chiến lược an toàn cho giai đoạn đầu:
+A safe early-stage layout:
 
 ~~~text
 orders-consumer-091
@@ -588,26 +588,26 @@ orders-consumer-10-canary
   queue       = orders.canary.queue
 ~~~
 
-Mỗi deployment có **dependency và Bean graph riêng** sẽ dễ chẩn đoán hơn một JVM chứa cả hai trong giai đoạn thử nghiệm.
+Giving each deployment its own **dependencies and bean graph** is far easier to diagnose than running both inside one JVM during trials.
 
-### 13.1. Nếu bắt buộc chạy cả hai trong cùng JVM
+### 13.1. If Running Both in One JVM Is Unavoidable
 
-Hãy đặt luật:
+Enforce these rules:
 
-1. Mỗi stack có connection factory và template được đặt tên rõ ràng.
-2. `@RabbitListener(containerFactory = "...")` luôn chỉ định đúng factory.
-3. Không để hai Admin beans tự khai báo cùng một queue với arguments khác nhau.
-4. Chỉ cấu hình một owner cho các Bean `Exchange`/`Queue`/`Binding` nếu dùng chung topology.
-5. Dùng `@Qualifier` hoặc inject theo concrete type, không dựa vào tên biến tình cờ.
-6. Sử dụng `@Profile` hoặc feature flags để điều khiển listener startup có kiểm soát.
-7. Đặt metric/log label `protocol=amqp091` hoặc `protocol=amqp10`.
-8. Integration test xác minh số consumers trên từng queue và behavior khi shutdown/restart.
+1. Each stack has distinctly named connection factories and templates.
+2. `@RabbitListener(containerFactory = "...")` always specifies the exact factory.
+3. Never let two Admin beans declare the same queue with different arguments.
+4. Configure only one owner for `Exchange`/`Queue`/`Binding` beans when sharing topology.
+5. Use `@Qualifier` or inject by concrete type rather than relying on variable names.
+6. Use `@Profile` or feature flags to control listener startup cleanly.
+7. Tag metrics/logs with `protocol=amqp091` or `protocol=amqp10`.
+8. Write integration tests checking consumer counts per queue and shutdown/restart behavior.
 
-Dù cùng Java process, **đừng trộn** `spring.rabbitmq.listener.simple.prefetch` với listener factory 1.0. Namespace vẫn thuộc về stack tương ứng.
+Even inside one Java process, **never mix** `spring.rabbitmq.listener.simple.prefetch` with a 1.0 listener factory. Each namespace belongs strictly to its stack.
 
-## 14. Inter-protocol messaging: RabbitMQ làm trung gian chuyển đổi
+## 14. Inter-Protocol Messaging: RabbitMQ as a Translation Broker
 
-RabbitMQ có khả năng nhận một message qua AMQP 1.0 rồi giao cho consumer AMQP 0-9-1, hoặc ngược lại. Broker thực hiện **property conversion** khi cần; khi sender và receiver cùng dùng AMQP 1.0, broker có thể giữ định dạng message 1.0 nguyên bản theo queue type.
+RabbitMQ can accept a message via AMQP 1.0 and deliver it to an AMQP 0-9-1 consumer, or vice versa. The broker performs **property conversion** when needed; when both sender and receiver speak AMQP 1.0, the broker can preserve native 1.0 message formatting depending on queue type.
 
 ~~~mermaid
 sequenceDiagram
@@ -623,35 +623,35 @@ sequenceDiagram
     C-->>B: basic.ack
 ~~~
 
-**Khả năng truyền qua hai protocol không đảm bảo mọi metadata giữ nguyên tuyệt đối.** AMQP 0-9-1 basic properties/headers và AMQP 1.0 properties/application-properties/annotations khác nhau. Broker có các quy tắc chuyển đổi; một số kiểu dữ liệu và trường header có thể không có ánh xạ 1:1.
+**Cross-protocol delivery does not guarantee every piece of metadata stays intact.** AMQP 0-9-1 basic properties/headers and AMQP 1.0 properties/application-properties/annotations differ. The broker applies conversion rules, and some data types or header fields lack 1:1 mappings.
 
-### 14.1. Ma trận hợp đồng message hai chiều
+### 14.1. Bidirectional Message Contract Matrix
 
-| Trường | Trong 0-9-1 | Trong 1.0 | Cần kiểm tra |
-| --- | --- | --- | --- |
-| Message ID | `messageId` | `message-id` | Kiểu UUID/string và semantic có ổn định? |
-| Correlation | `correlationId` | `correlation-id` | Producer/consumer có hiểu cùng định dạng? |
-| Reply destination | `replyTo` | `reply-to` address | Địa chỉ có hợp lệ theo broker version? |
-| Media type | `contentType` | `content-type` | Có còn `application/json` không? |
-| Header mở rộng | AMQP table | Application properties/annotations | Type và names được chuyển thế nào? |
-| Routing context | Exchange/routing key | Target address hoặc message.to | Có vào đúng exchange/queue? |
-| Durability | Delivery mode/persistent | Durable header/queue semantics | Có giữ đúng bảo đảm sau crash? |
-| TTL/expiration | Message properties/policies | TTL fields và broker-specific policies | Deadline có bị đổi? |
-| Dead-letter history | `x-death` headers | Metadata broker sau chuyển đổi | DLQ có thông tin điều tra đủ không? |
-| Body | Bytes | Body section (data/value/sequence) | JSON object/string/binary có giữ đúng? |
+| Field | In 0-9-1 | In 1.0 | What to Verify |
+|---|---|---|---|
+| Message ID | `messageId` | `message-id` | Are UUID/string types and semantics preserved? |
+| Correlation | `correlationId` | `correlation-id` | Do producer/consumer parse the same format? |
+| Reply destination | `replyTo` | `reply-to` address | Is the address valid on your broker version? |
+| Media type | `contentType` | `content-type` | Does `application/json` stay intact? |
+| Extended headers | AMQP table | Application properties/annotations | How are types and names converted? |
+| Routing context | Exchange/routing key | Target address or `message.to` | Does it reach the intended exchange/queue? |
+| Durability | Delivery mode/persistent | Durable header/queue semantics | Are crash-survival guarantees preserved? |
+| TTL/expiration | Message properties/policies | TTL fields and broker-specific policies | Were deadlines altered? |
+| Dead-letter history | `x-death` headers | Converted broker metadata | Does the DLQ retain enough diagnostic info? |
+| Body | Bytes | Body section (data/value/sequence) | Are JSON objects/strings/binaries preserved? |
 
-Để chống phụ thuộc quá mức vào transport metadata, giữ **`eventId`, `eventType`, `schemaVersion` trong body envelope** nếu phù hợp nghiệp vụ. Không coi delivery tag, native message ID representation hay link ID là event ID duy nhất.
+To avoid over-relying on transport metadata, keep **`eventId`, `eventType`, and `schemaVersion` inside the body envelope** where appropriate. Never treat delivery tags, native message ID representations, or link IDs as the sole event ID.
 
-### 14.2. Hai bài thử đều cần thiết
+### 14.2. Both Test Directions Are Mandatory
 
 - `0-9-1 producer → 1.0 consumer`.
 - `1.0 producer → 0-9-1 consumer`.
 
-Kiểm tra cả **body bytes, content type, JSON shape, ID và business commit**. Một message được broker ACK/settle nhưng consumer không deserialize đúng vẫn là thất bại.
+Check **body bytes, content type, JSON shape, IDs, and business commits**. A message settled/ACKed by the broker that the consumer fails to deserialize is still a failure.
 
-## 15. Publisher confirms 0-9-1 không đồng nghĩa delivery outcomes 1.0
+## 15. 0-9-1 Publisher Confirms Are Not 1.0 Delivery Outcomes
 
-Một producer 0-9-1 có thể cấu hình:
+A 0-9-1 producer can configure:
 
 ~~~yaml
 spring:
@@ -662,26 +662,26 @@ spring:
       mandatory: true
 ~~~
 
-`CorrelationData` và publisher callbacks giúp quản lý confirm ACK/NACK; `mandatory` và returns hỗ trợ phát hiện unroutable message trong mô hình tương ứng.
+`CorrelationData` and publisher callbacks manage confirm ACK/NACK; `mandatory` and returns detect unroutable messages under that model.
 
-Đối với RabbitMQ AMQP 1.0, **sender nhận delivery outcomes/settlement**. Với target address v2 của RabbitMQ, nếu message không được route tới queue vì thiếu binding, broker có thể settle với **`released`**. `RabbitAmqpTemplate` đưa kết quả qua `CompletableFuture` và native client có callback/status riêng.
+In RabbitMQ AMQP 1.0, **the sender receives delivery outcomes/settlement**. With RabbitMQ v2 target addresses, if a message cannot route to any queue due to missing bindings, the broker can settle with **`released`**. `RabbitAmqpTemplate` surfaces outcomes via `CompletableFuture`, while the native client exposes callbacks/status.
 
-**Không** sao chép `publisher-confirm-type`, `publisher-returns` và `mandatory` sang `spring.amqp.rabbitmq.*` rồi cho rằng behavior 1.0 sẽ tương đương.
+**Never** copy `publisher-confirm-type`, `publisher-returns`, and `mandatory` into `spring.amqp.rabbitmq.*` assuming 1.0 behaves identically.
 
-### 15.1. Danh sách xác minh cho publisher 1.0
+### 15.1. Verification List for 1.0 Publishers
 
-1. Target address hoặc template exchange/routing key đúng.
-2. Exchange tồn tại, binding phù hợp, vhost/permissions đúng.
-3. Future/outcome được xử lý — không bỏ qua async failure.
-4. Unroutable/released được phân biệt với accepted.
-5. Message có `eventId` và source outbox bền vững.
-6. Timeout/disconnect trước outcome là **trạng thái chưa chắc chắn**, không mặc định chưa publish.
-7. Retry với cùng ID, consumer có idempotency.
-8. Dashboard thể hiện publisher acceptance, errors và outbox pending.
+1. Target address or template exchange/routing key is accurate.
+2. Exchange exists, bindings match, and vhost/permissions are valid.
+3. Future/outcome is handled — never ignore async failures.
+4. Unroutable/`released` is distinguished from `accepted`.
+5. Messages carry `eventId` backed by a durable outbox.
+6. Timeouts/disconnects before outcome are **unknown states**, never assumed unsent.
+7. Retries reuse the same ID, and consumers remain idempotent.
+8. Dashboards track publisher acceptances, errors, and pending outbox depth.
 
-### 15.2. Không để API business hiểu nhầm mức bảo đảm
+### 15.2. Prevent Business APIs from Misreading Guarantees
 
-Có thể che chi tiết protocol sau interface ứng dụng:
+You can hide protocol details behind an application interface:
 
 ~~~java
 package com.example.messaging.api;
@@ -694,13 +694,13 @@ public interface EventPublisher {
 }
 ~~~
 
-Interface chỉ là **hợp đồng nội bộ**. Implementation 0-9-1 phải thực sự đợi confirm và xử lý returns; implementation 1.0 phải diễn giải delivery outcomes đúng. Không chuyển “đã gọi method gửi” thành “đã được broker xác nhận”, và không đánh đồng “broker accepted” với “consumer DB committed”.
+The interface is only an **internal contract**. The 0-9-1 implementation must actually await confirms and check returns; the 1.0 implementation must interpret delivery outcomes accurately. Never turn "called send" into "broker confirmed", and never equate "broker accepted" with "consumer DB committed".
 
-## 16. Consumer settlement, retry và DLQ trong AMQP 1.0
+## 16. Consumer Settlement, Retry, and DLQ in AMQP 1.0
 
-AMQP 0-9-1 có `basic.ack`/`basic.nack`/`basic.reject`. Trong AMQP 1.0, message được **settle** với các outcomes. Spring AMQP 4.x dedicated module có `RabbitAmqpListenerContainer`; cấu hình `autoSettle=false` hỗ trợ manual settlement thông qua `AmqpAcknowledgment` hoặc native `Consumer.Context` khi sử dụng contract tương ứng.
+AMQP 0-9-1 has `basic.ack`/`basic.nack`/`basic.reject`. In AMQP 1.0, messages are **settled** with outcomes. Spring AMQP 4.x's dedicated module provides `RabbitAmqpListenerContainer`; setting `autoSettle=false` enables manual settlement via `AmqpAcknowledgment` or native `Consumer.Context` per contract.
 
-### 16.1. Ví dụ listener 1.0 manual settle sau commit
+### 16.1. Example 1.0 Listener with Manual Settlement After Commit
 
 ~~~java
 package com.example.protocols.amqp10;
@@ -726,62 +726,62 @@ public class OrdersCanaryListener {
             AmqpAcknowledgment acknowledgment) {
 
         service.applyOnce(payload);
-        // Business DB transaction phải commit trước khi settle.
+        // Business DB transaction must commit before settling.
         acknowledgment.acknowledge();
     }
 }
 ~~~
 
-`OrdersCanaryService` là service ví dụ cần triển khai. Đoạn này minh họa **manual settlement** trên RabbitMQ AMQP 1.0 theo API Spring AMQP 4.x. Nếu service ném exception, phải có error path và policy settle/requeue/discard được kiểm chứng để delivery không bị kẹt.
+`OrdersCanaryService` is an example service you implement. This illustrates **manual settlement** on RabbitMQ AMQP 1.0 per Spring AMQP 4.x APIs. If the service throws, ensure a tested error path and settle/requeue/discard policy exists so deliveries do not get stuck.
 
-### 16.2. Ma trận outcome và ý định nghiệp vụ
+### 16.2. Outcome vs. Business Intent Matrix
 
-| Điều kiện | Ý định | Cách xác minh |
-| --- | --- | --- |
-| Event hợp lệ, transaction commit | Accepted/settled | Không còn message outstanding, DB có marker |
-| DB lỗi transient | Retry với backoff | Không gây requeue storm |
-| Payload sai schema permanent | Reject/discard tới DLQ/quarantine | Message lỗi còn để triage |
-| Message đã commit trước đó | Bỏ qua side effect, settle success | Inbox unique constraint chặn trùng |
-| Mất connection sau DB commit trước settlement | Chịu redelivery | Cùng eventId không áp dụng effect lần hai |
-| Quorum queue yêu cầu modified outcome | Kiểm tra broker/queue type hỗ trợ | Không áp dụng assumption của classic/stream |
+| Condition | Intent | How to Verify |
+|---|---|---|
+| Valid event, transaction commits | Accepted/settled | Zero outstanding messages; DB has marker |
+| Transient DB error | Retry with backoff | No requeue storm |
+| Permanent schema mismatch | Reject/discard to DLQ/quarantine | Failed message retained for triage |
+| Event already committed earlier | Skip side effect; settle success | Inbox unique constraint blocks duplicate |
+| Connection lost after DB commit before settlement | Tolerate redelivery | Same `eventId` does not apply effect twice |
+| Quorum queue needs `modified` outcome | Check broker/queue type support | Do not apply classic/stream assumptions |
 
-Không mặc định `modified` có cùng tác dụng ở mọi loại queue: RabbitMQ hỗ trợ thay đổi message annotations trong một số trường hợp của **quorum queue**, không giống classic queue và stream.
+Never assume `modified` acts identically across all queue types: RabbitMQ supports modifying message annotations in specific **quorum queue** scenarios, unlike classic queues and streams.
 
-### 16.3. DLX và retry topology vẫn phải kiểm thử
+### 16.3. DLX and Retry Topology Still Require Testing
 
-AMQP 1.0 sender/receiver có thể dùng queue, DLX và binding hiện có của RabbitMQ, nhưng **đường từ exception đến broker outcome** khác listener 0-9-1. Cần thử:
+AMQP 1.0 senders/receivers can use existing RabbitMQ queues, DLXs, and bindings, yet **the path from exception to broker outcome** differs from 0-9-1 listeners. Test:
 
-- Exception ở method listener có được settle/requeue/discard theo policy không?
-- Permanent poison có đi vào terminal DLQ không?
-- Header/annotations dead-letter sau cross-protocol conversion còn hữu ích không?
-- Retry count/delivery limit đúng queue type/version không?
-- Có vòng requeue vô hạn khi downstream lỗi không?
-- Replay từ DLQ giữ `eventId` và idempotency không?
+- Do listener exceptions settle/requeue/discard according to policy?
+- Do permanent poison messages enter the terminal DLQ?
+- Do dead-letter headers/annotations remain useful after cross-protocol conversion?
+- Do retry counts/delivery limits match queue type/version?
+- Are infinite requeue loops prevented on downstream errors?
+- Do DLQ replays preserve `eventId` and idempotency?
 
-**Thay protocol không được làm thay đổi semantics xử lý lỗi một cách âm thầm.**
+**Changing protocols must never silently alter error-handling semantics.**
 
-## 17. Transactions: tránh giả định “1.0 mạnh hơn 0-9-1 ở mọi tính năng”
+## 17. Transactions: Avoid Assuming "1.0 Beats 0-9-1 in Every Feature"
 
-AMQP 1.0 **đặc tả** các thành phần liên quan transaction, nhưng **RabbitMQ AMQP 1.0 implementation hiện không hỗ trợ transactions** theo tài liệu RabbitMQ 4.x. RabbitMQ 0-9-1 có hỗ trợ transaction ở phạm vi giao thức/broker, dù các giao dịch này không biến DB và RabbitMQ thành một global transaction.
+The AMQP 1.0 **specification** defines transactional constructs, **yet RabbitMQ's AMQP 1.0 implementation currently does not support transactions** per RabbitMQ 4.x docs. RabbitMQ 0-9-1 supports protocol/broker-scoped transactions, though those do not turn DB and RabbitMQ into a single global transaction.
 
-Vì vậy:
+Therefore:
 
-- Đừng bê `channelTransacted=true` hay `RabbitTemplate` transaction configuration của 0-9-1 sang `RabbitAmqpTemplate` và chờ tương đương.
-- Đừng coi AMQP 1.0 có transaction như một bảo đảm exactly-once.
-- Không triển khai workload phụ thuộc 0-9-1 transactions trên 1.0 trước khi xác nhận giải pháp thay thế.
-- Với event source trong DB, dùng **transactional outbox** để giảm cửa sổ DB commit rồi chưa publish.
-- Với consumer, lưu **inbox marker và side effect trong cùng DB transaction** rồi settle/ACK sau commit.
-- Với tác dụng ngoài DB (payment, email), dùng idempotency key, trạng thái bền vững và reconciliation.
+- Never copy `channelTransacted=true` or 0-9-1 `RabbitTemplate` transaction settings to `RabbitAmqpTemplate` expecting equivalence.
+- Never treat AMQP 1.0 as providing transactional exactly-once guarantees.
+- Never migrate workloads relying on 0-9-1 transactions onto 1.0 before validating alternatives.
+- For DB-originated events, use a **transactional outbox** to close the gap between DB commit and publish.
+- For consumers, save the **inbox marker and side effect in the same DB transaction**, then settle/ACK after commit.
+- For external non-DB side effects (payments, emails), use idempotency keys, durable state, and reconciliation.
 
-### 17.1. Vì sao outbox vẫn cần?
+### 17.1. Why Is an Outbox Still Needed?
 
 ~~~mermaid
 sequenceDiagram
-    participant DB as Database nguồn
+    participant DB as Source Database
     participant P as Outbox relay (1.0)
     participant R as RabbitMQ
-    participant C as Consumer (1.0 hoặc 0-9-1)
-    participant D as Database đích
+    participant C as Consumer (1.0 or 0-9-1)
+    participant D as Target Database
 
     DB->>DB: Commit OrderPaid + outbox(E42)
     P->>R: Publish E42
@@ -791,22 +791,22 @@ sequenceDiagram
     C-->>R: Settle/ACK
 ~~~
 
-Có thể crash giữa bất kỳ cặp hành động nào. Outbox và idempotency **không biến toàn hệ thống thành một transaction duy nhất**, nhưng giúp giữ dữ liệu để replay an toàn và giảm mất/nhân đôi side effects.
+A crash can occur between any two steps. Outbox and idempotency **do not turn the whole system into one distributed transaction**, but they preserve state for safe replay and minimize lost or duplicated side effects.
 
-## 18. Topology management: ai tạo exchange, queue và binding?
+## 18. Topology Management: Who Creates Exchanges, Queues, and Bindings?
 
-Trên 0-9-1, `RabbitAdmin` thường khai báo các Bean `Exchange`, `Queue`, `Binding`. Trên RabbitMQ 1.0 dedicated module, `RabbitAmqpAdmin` hiện thực interface `AmqpAdmin`, dùng native management API của connection 1.0.
+On 0-9-1, `RabbitAdmin` typically declares `Exchange`, `Queue`, and `Binding` beans. In the dedicated RabbitMQ 1.0 module, `RabbitAmqpAdmin` implements `AmqpAdmin` using the 1.0 connection's native management API.
 
-### 18.1. Giữ một nguồn cấu hình topology
+### 18.1. Keep One Source of Topology Configuration
 
-Có thể chọn một trong hai đường:
+Choose one of two approaches:
 
-1. **Infrastructure/IaC provision** vhosts, permissions, queues, exchanges, bindings, policies và DLX.
-2. **Ứng dụng sở hữu declarables**, nhưng có một Admin được chỉ định rõ, versioned configuration và migration plan.
+1. **Infrastructure/IaC provisions** vhosts, permissions, queues, exchanges, bindings, policies, and DLXs.
+2. **Application owns declarables**, with one designated Admin, versioned config, and a migration plan.
 
-Không để hai Admin cùng cố khai báo queue với **type, TTL, DLX hoặc durability khác nhau**. Một queue đang tồn tại không thể đổi classic thành quorum chỉ bằng cách redeclare một Bean.
+Never let two Admins declare the same queue with **different types, TTLs, DLXs, or durability**. An existing queue cannot turn from classic into quorum just by redeclaring a bean.
 
-### 18.2. Code Spring topology có thể tái sử dụng có điều kiện
+### 18.2. Conditionally Reusable Spring Topology Code
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -834,16 +834,16 @@ Binding ordersBinding() {
 }
 ~~~
 
-Các Bean `Exchange`/`Queue`/`Binding` là **Spring AMQP core abstractions** có thể được các Admin tương ứng sử dụng; chính **admin implementation** xác định protocol dùng để quản trị broker. Phải kiểm tra initialization, resource recovery và quyền configure trong stack được chọn.
+`Exchange`/`Queue`/`Binding` beans are **Spring AMQP core abstractions** usable by the corresponding Admin; the **admin implementation** determines which protocol manages the broker. Verify initialization, resource recovery, and `configure` permissions in your chosen stack.
 
-### 18.3. Nếu RabbitMQ 1.0 address v2 yêu cầu queue sẵn có
+### 18.3. RabbitMQ 1.0 v2 Addresses Require Pre-Existing Queues
 
-Địa chỉ source `/queues/orders.canary.queue` yêu cầu queue tồn tại. Không coi “attach receiver link” là một lời hứa broker sẽ tự tạo queue như một vài address format v1 cũ. Hãy provision topology rõ ràng trước khi listener bắt đầu; kiểm tra negative path khi queue thiếu.
-## 19. JSON converter và schema: Spring abstractions được reuse nhưng wire vẫn khác
+Source address `/queues/orders.canary.queue` requires the queue to exist. Never treat "attaching a receiver link" as a promise that the broker will auto-create the queue like some legacy v1 formats. Provision topology explicitly before starting listeners and test the negative path when a queue is missing.
+## 19. JSON Converters and Schemas: Spring Abstractions Are Reused Yet the Wire Differs
 
-`RabbitAmqpTemplate` của Spring AMQP dedicated 1.0 có thể dùng những abstraction `org.springframework.amqp.core.Message`, `MessageProperties` và `MessageConverter` quen thuộc. Tuy nhiên, adapter bên trong vẫn chuyển sang native AMQP 1.0 message. **Không mặc định DTO producer 0-9-1 và consumer 1.0 luôn mapping giống nhau** chỉ vì cùng Spring `MessageConverter` interface.
+Spring AMQP's dedicated 1.0 `RabbitAmqpTemplate` can use familiar `org.springframework.amqp.core.Message`, `MessageProperties`, and `MessageConverter` abstractions. Internally, however, the adapter converts to/from native AMQP 1.0 messages. **Never assume 0-9-1 producers and 1.0 consumers map DTOs identically** just because they share Spring's `MessageConverter` interface.
 
-Một kế hoạch tương thích cần hợp đồng **độc lập với Java classpath**:
+A compatibility plan needs a **Java-classpath-independent** contract:
 
 ~~~json
 {
@@ -859,448 +859,448 @@ Một kế hoạch tương thích cần hợp đồng **độc lập với Java 
 }
 ~~~
 
-### 19.1. Contract test phải chạy trên cả bốn trường hợp
+### 19.1. Contract Tests Must Cover All Four Combinations
 
-| Producer | Consumer | Phải xác nhận |
-| --- | --- | --- |
-| 0-9-1 | 0-9-1 | Baseline hiện tại |
-| 0-9-1 | 1.0 | Consumer mới đọc được message lịch sử |
-| 1.0 | 0-9-1 | Producer mới vẫn tương thích consumer cũ |
-| 1.0 | 1.0 | Luồng đích mong muốn hoạt động |
+| Producer | Consumer | What to Confirm |
+|---|---|---|
+| 0-9-1 | 0-9-1 | Existing baseline |
+| 0-9-1 | 1.0 | New consumer reads historical messages |
+| 1.0 | 0-9-1 | New producer remains compatible with legacy consumers |
+| 1.0 | 1.0 | Target flow operates cleanly |
 
-Đừng chỉ test một hướng cross-protocol: các trường annotation, properties và body sections có thể được broker map khác nhau theo hướng chuyển.
+Never test only one cross-protocol direction: annotations, properties, and body sections may be mapped differently by the broker in each direction.
 
-### 19.2. `contentType`, Java class header và Jackson
+### 19.2. `contentType`, Java Class Headers, and Jackson
 
-- Cố định `content-type=application/json` theo hợp đồng, kiểm tra charset UTF-8.
-- Dùng `eventType`/`schemaVersion` ổn định thay vì để `__TypeId__` FQCN producer quyết định mọi consumer type.
-- Kiểm tra String JSON **đã serialize** có bị chuyển thành JSON **quoted string** khi truyền qua converter mới không.
-- Kiểm tra Java Time/`Instant`, UUID, BigDecimal, enum và null.
-- Nếu có polymorphic event, giới hạn subtype bằng allowlist; không mở `trustedPackages("*")` bừa bãi.
-- Giữ event ID trong payload để đối soát khi header mapping không bảo toàn type.
-- Dùng golden samples trong CI bao gồm message cũ nằm trong retry/DLQ.
+- Lock `content-type=application/json` in the contract and verify UTF-8 charset.
+- Use stable `eventType`/`schemaVersion` rather than letting producer `__TypeId__` FQCNs dictate every consumer type.
+- Check whether **already-serialized** JSON Strings get double-encoded as JSON **quoted strings** by a new converter.
+- Test Java Time/`Instant`, UUID, `BigDecimal`, enums, and nulls.
+- For polymorphic events, restrict subtypes with an allowlist; never open `trustedPackages("*")` indiscriminately.
+- Keep `eventId` in the payload for reconciliation when header mapping does not preserve types.
+- Include aged retry/DLQ payloads in CI golden samples.
 
-Một JSON converter chạy được với DTO đơn giản chưa đủ bảo đảm mọi header/property AMQP 0-9-1 có ánh xạ tương đương trong AMQP 1.0.
+A JSON converter working on a simple DTO does not guarantee every AMQP 0-9-1 header/property maps equivalently in AMQP 1.0.
 
-## 20. Observability: các dashboard 0-9-1 có thể không đo đúng 1.0
+## 20. Observability: 0-9-1 Dashboards May Not Measure 1.0 Accurately
 
-Các metric nên phân tầng:
+Layer your metrics:
 
-1. **Application outcomes:** publish accepted/rejected/unknown; business commits/s; handler errors; dedup; event age.
-2. **Broker health:** queue ready/unacked, consumer count, queue/node resource alarms, quorum leader health.
+1. **Application outcomes:** publish accepted/rejected/unknown; business commits/s; handler errors; dedups; event age.
+2. **Broker health:** queue ready/unacked, consumer counts, queue/node resource alarms, quorum leader health.
 3. **Protocol client:** connections, links, flow credits, settlement latency, recovery attempts, errors.
-4. **End-to-end:** source outbox pending, DLQ backlog, reconciliation mismatch và p95/p99.
+4. **End-to-end:** source outbox pending, DLQ backlog, reconciliation mismatches, and p95/p99.
 
-### 20.1. Không nhầm số liệu Management UI
+### 20.1. Do Not Misread Management UI Charts
 
-Theo tài liệu RabbitMQ 4.x, một số **message rate charts theo exchange/queue trong Management UI** vốn dành cho kết nối AMQP 0-9-1 **không phản ánh tương tự kết nối AMQP 1.0**. Vì thế việc migrate có thể khiến biểu đồ bạn quen nhìn thay đổi dù message vẫn chạy.
+Per RabbitMQ 4.x documentation, certain **exchange/queue message-rate charts in the Management UI** designed for AMQP 0-9-1 connections **do not reflect AMQP 1.0 connections the same way**. Migrating can alter familiar charts even while messages flow normally.
 
-**Không** đánh giá migration chỉ dựa vào một chart management UI. Dùng Prometheus metrics/broker instrumentation và metrics nghiệp vụ độc lập; kiểm tra exact exporter families và khả năng gắn label protocol/queue trong phiên bản đang dùng.
+**Never** judge a migration from a single Management UI chart. Use Prometheus metrics/broker instrumentation alongside independent business metrics, and verify exact exporter families and `protocol`/`queue` labeling in your version.
 
-### 20.2. Bộ metric ứng dụng gợi ý
+### 20.2. Suggested Application Metric Set
 
-| Metric do ứng dụng định nghĩa | Lý do |
-| --- | --- |
-| `app_amqp_publish_accepted_total` | Tổng publish accepted theo protocol |
-| `app_amqp_publish_released_total` | Phân biệt unroutable/released trên 1.0 |
-| `app_amqp_publish_unknown_total` | Timeout/connection lost trước outcome |
-| `app_amqp_handler_committed_total` | Goodput nghiệp vụ thực |
-| `app_amqp_handler_failed_total` | Loại lỗi schema/business/downstream |
+| Application-Defined Metric | Purpose |
+|---|---|
+| `app_amqp_publish_accepted_total` | Total accepted publishes by protocol |
+| `app_amqp_publish_released_total` | Distinguish unroutable/`released` on 1.0 |
+| `app_amqp_publish_unknown_total` | Timeouts/disconnects before outcome |
+| `app_amqp_handler_committed_total` | Real business goodput |
+| `app_amqp_handler_failed_total` | Schema/business/downstream error breakdown |
 | `app_amqp_event_age_seconds` | End-to-end latency |
-| `app_amqp_duplicate_suppressed_total` | Redelivery/replay duplicate được chặn |
-| `app_outbox_pending_events` | Event chưa có kết quả publish đáng tin cậy |
-| `app_amqp_dlq_oldest_age_seconds` | Message lỗi chưa được triage |
+| `app_amqp_duplicate_suppressed_total` | Redelivery/replay duplicates blocked |
+| `app_outbox_pending_events` | Events lacking a reliable publish outcome |
+| `app_amqp_dlq_oldest_age_seconds` | Untriaged failed messages |
 
-Tên `app_` là **quy ước mẫu**, không phải Spring Boot tự tạo sẵn. Nhãn nên gồm `service`, `protocol`, `queue`, `eventType`, `errorClass` nếu tập giá trị nhỏ và được quản lý. **Không gắn UUID eventId, payload hay exception message vào Prometheus labels.**
+The `app_` prefix is a **sample convention**, not auto-generated by Spring Boot. Labels should include `service`, `protocol`, `queue`, `eventType`, and `errorClass` when cardinality stays small and bounded. **Never put UUID `eventId`s, payloads, or exception messages into Prometheus labels.**
 
-### 20.3. Đọc đúng sự cố
+### 20.3. Diagnosing Incidents Accurately
 
-| Triệu chứng | Điều cần phân biệt |
-| --- | --- |
-| 1.0 connection open nhưng publish không tiến triển | Flow credits, target address, outcome, queue availability |
+| Symptom | What to Distinguish |
+|---|---|
+| 1.0 connection open yet publishes stall | Flow credits, target address, outcome, queue availability |
 | 1.0 future failed/released | Unroutable, authorization, broker rejection, library error |
-| 1.0 listener đã attach nhưng không có delivery | Source queue, credit, SAC active state, queue ready |
-| 0-9-1 consumer count giảm khi canary bật | Legacy listener bị disable hay message đang được competing consumer nhận? |
-| DLQ tăng sau migration | Converter/schema/settlement khác semantics cũ |
-| Queue ready=0 | Chưa đủ; outbox có thể dồn hoặc event bị unroutable |
+| 1.0 listener attached yet zero deliveries | Source queue, credit, SAC active state, queue ready |
+| 0-9-1 consumer count drops when canary starts | Legacy listener disabled vs. messages taken by competing consumer |
+| DLQ grows post-migration | Converter/schema/settlement differs from legacy semantics |
+| Queue ready=0 | Not sufficient; outbox may be backing up or publishes unroutable |
 
-Nếu phải rollback vì thiếu dashboard, hãy coi đó là **lỗ hổng quan sát**, không cố tuyên bố migration thành công dựa vào việc client không ném exception.
+If you must roll back due to blind dashboards, treat that as an **observability gap** rather than declaring migration success because clients threw no exceptions.
 
-## 21. Security: SASL, TLS, vhost và permissions
+## 21. Security: SASL, TLS, Vhost, and Permissions
 
-### 21.1. RabbitMQ AMQP 1.0 cần SASL
+### 21.1. RabbitMQ AMQP 1.0 Requires SASL
 
-Ở RabbitMQ 4.x, AMQP 1.0 yêu cầu **SASL** khi thiết lập connection. Các cơ chế/xác thực có thể bao gồm username/password, token hoặc chứng chỉ TLS theo cấu hình broker và plugin auth phù hợp.
+In RabbitMQ 4.x, AMQP 1.0 requires **SASL** during connection setup. Auth mechanisms can include username/password, tokens, or TLS certificates depending on broker config and auth plugins.
 
-Cần xác minh:
+Verify:
 
-- Broker có chấp nhận cơ chế SASL mà client chọn không?
-- TLS có được bật và certificate/hostname validation đúng không?
-- Virtual host được chỉ định đúng theo cấu hình của AMQP 1.0 client?
-- User có quyền **write** exchange và **read** queue cần dùng không?
-- Admin có quyền configure topology hay chỉ ứng dụng producer/consumer?
-- Các bên dùng secret mới có thể reconnect, không chỉ giữ connection cũ?
+- Does the broker accept the SASL mechanism selected by the client?
+- Is TLS enabled with valid certificate/hostname verification?
+- Is the virtual host configured properly for the AMQP 1.0 client?
+- Does the user hold **write** on exchanges and **read** on queues?
+- Does Admin hold topology `configure` permissions, or only runtime producer/consumer rights?
+- Can all parties reconnect with rotated secrets rather than relying on existing connections?
 
-Đối với AMQP 1.0 native client, cách chọn vhost/connection hostname có thể khác property `spring.rabbitmq.virtual-host` của 0-9-1. Nếu dùng Boot dedicated module, đọc chính xác `AmqpRabbitProperties`/connection customizer cho version đó; **không sao chép nguyên config vhost 0-9-1 sang 1.0**.
+With the native AMQP 1.0 client, vhost/connection hostname configuration can differ from 0-9-1's `spring.rabbitmq.virtual-host`. Check exact `AmqpRabbitProperties`/connection customizers for your Boot version; **do not blindly copy 0-9-1 vhost config to 1.0**.
 
-### 21.2. Tách secret không đồng nghĩa phải có user khác
+### 21.2. Separating Credentials Does Not Require Duplicate Users Everywhere
 
-Có thể dùng cùng RabbitMQ principal/vhost cho hai protocol nếu quyền và chính sách cho phép, nhưng trong canary nên cân nhắc **danh tính riêng** để:
+You can share a RabbitMQ principal/vhost across protocols if policy permits, yet for canaries consider a **dedicated identity** to:
 
-- Audit được AMQP 1.0 clients.
-- Hạn chế quyền chỉ tới canary exchange/queue.
-- Thu hồi canary không ảnh hưởng legacy consumer.
-- Xác định connection đang sử dụng stack nào.
-- Tránh một lỗi cấu hình admin xóa hoặc declare nhầm production topology.
+- Audit AMQP 1.0 clients separately.
+- Scope permissions strictly to canary exchanges/queues.
+- Revoke the canary without disrupting legacy consumers.
+- Identify which stack owns each open connection.
+- Prevent a misconfigured admin from deleting or redeclaring production topology.
 
-Dù dùng principal nào, không hard-code credentials hoặc tắt TLS hostname verification để “test dễ hơn”.
+Regardless of principal, never hardcode credentials or disable TLS hostname verification to "make testing easier".
 
-### 21.3. Cùng port không có nghĩa được phép xuyên firewall/proxy
+### 21.3. Same Port Does Not Guarantee Firewall/Proxy Passage
 
-Một số load balancer/proxy TCP có kiểm tra protocol hoặc idle timeouts. Test:
+Some TCP load balancers or proxies inspect protocols or enforce idle timeouts. Test:
 
-1. Kết nối 0-9-1 tới broker path hiện tại.
-2. Kết nối AMQP 1.0 + SASL trên cùng endpoint.
-3. TLS handshake và certificate validation.
-4. Kết nối qua load balancer, không chỉ trực tiếp một node.
-5. Reconnect/failover sau node restart.
-6. Theo dõi connection churn và identity/truststore rotation.
+1. 0-9-1 connections over the current broker path.
+2. AMQP 1.0 + SASL over the same endpoint.
+3. TLS handshakes and certificate validation.
+4. Connecting through the load balancer, not directly to one node.
+5. Reconnect/failover after node restarts.
+6. Connection churn and identity/truststore rotation.
 
-Cần giữ heartbeat/idle timeout tương thích giữa client và broker, không mặc định setting 0-9-1 `requested-heartbeat` có cùng tên và ý nghĩa trong AMQP 1.0 dedicated stack.
+Keep heartbeat/idle timeouts aligned between client and broker; never assume 0-9-1 `requested-heartbeat` has the exact same name and meaning in the dedicated AMQP 1.0 stack.
 
-## 22. Khi nào nên chọn AMQP 1.0, khi nào giữ 0-9-1?
+## 22. When to Choose AMQP 1.0 vs. Keeping 0-9-1
 
-Đánh giá phải dựa trên **lợi ích của use case** và **chi phí chuyển đổi**.
+Decisions must weigh **use-case benefits** against **migration cost**.
 
-| Điều kiện dự án | Hướng lựa chọn ban đầu |
-| --- | --- |
-| Ứng dụng mới, dùng RabbitMQ 4.x, cần flow control/feature 1.0 | Đánh giá AMQP 1.0 trước bằng spike/canary |
-| Ứng dụng cũ dùng `RabbitTemplate`, advice/retry/transaction 0-9-1 phức tạp | Giữ 0-9-1 cho tới khi có parity tests |
-| Cần chạy với nhiều broker AMQP 1.0 | Đánh giá **generic AMQP 1.0**, không mặc định RabbitMQ-specific module portable |
-| Cần 0-9-1 transactions hiện hữu | Không migrate cơ học; RabbitMQ AMQP 1.0 hiện không hỗ trợ transaction |
-| Cần một plugin/interceptor chỉ hỗ trợ 0-9-1 | Giữ 0-9-1 hoặc thay kiến trúc trước |
-| Need 1.0 stream filtering/credit behavior | Đánh giá trên queue type/version phù hợp |
-| Doanh nghiệp có RPO gần 0 và nhiều external side effects | Ưu tiên outbox/inbox/reconciliation bất kể protocol |
-| Không có khả năng test cross-protocol, rollback, metrics | Không nên migrate production ngay |
+| Project Condition | Initial Direction |
+|---|---|
+| New app on RabbitMQ 4.x needing 1.0 flow control/features | Evaluate AMQP 1.0 first via spike/canary |
+| Legacy app using `RabbitTemplate`, complex 0-9-1 advice/retry/transactions | Keep 0-9-1 until parity tests exist |
+| Must run across multiple AMQP 1.0 brokers | Evaluate **generic AMQP 1.0**; do not assume RabbitMQ-specific module is portable |
+| Relies on existing 0-9-1 transactions | Do not migrate mechanically; RabbitMQ AMQP 1.0 lacks transaction support |
+| Needs a plugin/interceptor only supported on 0-9-1 | Keep 0-9-1 or redesign architecture first |
+| Needs 1.0 stream filtering/credit behavior | Evaluate on matching queue type/version |
+| Near-zero RPO business with heavy external side effects | Prioritize outbox/inbox/reconciliation regardless of protocol |
+| Lacks cross-protocol tests, rollback, and metrics | Do not migrate production yet |
 
-**AMQP 1.0 có thể là lựa chọn tốt cho ứng dụng mới, nhưng điều đó không biến AMQP 0-9-1 thành “sai” trong ứng dụng đang vận hành.** Việc migrate chỉ đáng giá khi các chức năng thiết yếu đã được chứng minh tương thích.
+**AMQP 1.0 can be a great fit for new apps, which does not make AMQP 0-9-1 "wrong" for running systems.** Migrating is only worthwhile once every critical capability is proven compatible.
 
-### 22.1. Dựng scorecard thay vì tranh luận “phiên bản nào mới hơn?”
+### 22.1. Build a Scorecard Instead of Debating "Which Version Is Newer?"
 
-Dùng các tiêu chí có trọng số theo dự án:
+Use project-weighted criteria:
 
-| Tiêu chí | Câu hỏi đánh giá |
-| --- | --- |
-| Feature parity | Publish/consume, routing, RPC, TTL/DLX, batch, priorities, plugin hooks có đủ không? |
-| Reliability | Unknown outcome, redelivery, outbox/inbox, settle/retry có tương đương mục tiêu? |
-| Performance | Goodput/p95/p99 và tài nguyên dưới tải thật? |
-| Interoperability | Broker, producer/consumer đa ngôn ngữ, data conversion có đúng không? |
-| Operations | Metrics, traces, alarms, DR và DLQ replay ra sao? |
-| Security | SASL/TLS/vhost/permissions, type/header validation có an toàn không? |
-| Upgrade path | Java/Boot/Spring/RabbitMQ versions có được hỗ trợ đồng thời không? |
-| Rollback | Có thể quay về 0-9-1 mà không mất/nhân đôi event không? |
+| Criterion | Evaluation Question |
+|---|---|
+| Feature parity | Are publish/consume, routing, RPC, TTL/DLX, batching, priorities, and plugin hooks sufficient? |
+| Reliability | Do unknown outcomes, redelivery, outbox/inbox, and settle/retry meet targets? |
+| Performance | How do goodput, p95/p99, and resource usage hold up under real load? |
+| Interoperability | Are multi-language brokers/producers/consumers and data conversions accurate? |
+| Operations | How do metrics, traces, alarms, DR, and DLQ replays behave? |
+| Security | Are SASL/TLS/vhost/permissions and type/header validations secure? |
+| Upgrade path | Are Java/Boot/Spring/RabbitMQ versions jointly supported? |
+| Rollback | Can we revert to 0-9-1 without losing or duplicating events? |
 
-Hãy yêu cầu kết quả **PASS/FAIL/NOT TESTED** cho từng tiêu chí, kèm evidence, thay vì kết luận cảm tính.
+Require **PASS/FAIL/NOT TESTED** with evidence for each criterion instead of gut feelings.
 
-## 23. Kế hoạch canary từng pha và rollback
+## 23. Phased Canary and Rollback Plan
 
-Một quá trình migration điển hình:
+A typical migration flow:
 
-### Pha A — Inventory và ranh giới
+### Phase A — Inventory and Boundaries
 
-1. Liệt kê producer/consumer, các queue/exchange/binding thực tế.
-2. Ghi rõ Spring Boot/Spring AMQP/JDK/RabbitMQ versions.
-3. Phân loại nghiệp vụ phụ thuộc `RabbitTemplate` APIs, `Channel`, transaction hoặc RabbitAdmin.
-4. Ghi event schema/headers/version, DLQ topology và routing keys.
-5. Xác định SLA/SLO, RPO/RTO và owner của từng luồng.
+1. List producers/consumers and actual queues/exchanges/bindings.
+2. Record Spring Boot/Spring AMQP/JDK/RabbitMQ versions.
+3. Classify workflows relying on `RabbitTemplate` APIs, `Channel`, transactions, or `RabbitAdmin`.
+4. Document event schemas/headers/versions, DLQ topology, and routing keys.
+5. Define SLAs/SLOs, RPO/RTO, and owners for every flow.
 
-### Pha B — Spike độc lập
+### Phase B — Isolated Spike
 
-1. Dựng broker thử RabbitMQ 4.x có cấu hình gần production.
-2. Tạo queue/exchange/binding **tách biệt** cho AMQP 1.0.
-3. Tạo service dùng dedicated Spring AMQP 1.0 stack, cấu hình đúng namespace.
-4. Smoke test future/outcome và listener settlement.
-5. Test address v2, credentials/SASL/TLS, topology provisioning.
+1. Stand up a RabbitMQ 4.x test broker configured close to production.
+2. Create **isolated** exchanges/queues/bindings for AMQP 1.0.
+3. Build a service using the dedicated Spring AMQP 1.0 stack with the right namespace.
+4. Smoke-test publish futures/outcomes and listener settlement.
+5. Test v2 addresses, SASL/TLS credentials, and topology provisioning.
 
-### Pha C — Compatibility và failure injection
+### Phase C — Compatibility and Failure Injection
 
-1. Thử cả hai hướng cross-protocol.
-2. Verify JSON schema, metadata, event ID và reply-to nếu có RPC.
-3. Thử thiếu binding, auth fail, consumer crash, loss of outcome.
-4. Kiểm tra retry/DLQ và poison message.
-5. Đo publish acceptance, consumer commits và tail latency.
-6. Chứng minh outbox/idempotency hoạt động với duplicate/replay.
+1. Test both cross-protocol directions.
+2. Verify JSON schemas, metadata, event IDs, and `reply-to` if using RPC.
+3. Inject missing bindings, auth failures, consumer crashes, and lost outcomes.
+4. Test retries/DLQs and poison messages.
+5. Measure publish acceptances, consumer commits, and tail latency.
+6. Prove outbox/idempotency holds under duplicates and replays.
 
-### Pha D — Canary traffic thật có kiểm soát
+### Phase D — Controlled Real-Traffic Canary
 
-1. Dùng một nhóm sự kiện/tenant nhỏ có thể đối soát.
-2. Không để hai consumer cạnh tranh trên cùng queue nếu không có chủ đích.
-3. So sánh kết quả AMQP 1.0 với baseline 0-9-1.
-4. Theo dõi feature flags, queue age, resource alarms, confirm/settlement.
-5. Chạy trong khoảng đủ dài để có reconnect/rolling deploy và message lỗi.
-6. Có quyết định go/no-go với tiêu chí định lượng.
+1. Select a small, reconcilable subset of events/tenants.
+2. Never let two consumers compete on one queue unintentionally.
+3. Compare AMQP 1.0 metrics against the 0-9-1 baseline.
+4. Monitor feature flags, queue age, resource alarms, and confirms/settlement.
+5. Run long enough to cover reconnects, rolling deploys, and error payloads.
+6. Make a go/no-go decision against quantitative thresholds.
 
-### Pha E — Mở rộng và rollback
+### Phase E — Expansion and Rollback
 
-1. Nâng traffic theo các nấc đã định.
-2. Duy trì khả năng ngừng canary và chuyển producer/consumer về legacy path.
-3. Khi rollback, **không xóa** queue/metadata còn message chưa xử lý.
-4. Đối chiếu outbox và inbox theo event ID, xử lý event chưa có outcome.
-5. Replay có giới hạn khi có gap, giữ event ID gốc.
-6. Chỉ bỏ legacy path khi đủ retention/compatibility window và được owner phê duyệt.
+1. Ramp traffic in defined increments.
+2. Keep the ability to stop the canary and revert producers/consumers to the legacy path.
+3. On rollback, **never delete** queues/metadata holding unprocessed messages.
+4. Reconcile outbox and inbox by `eventId`, resolving events with missing outcomes.
+5. Replay boundedly when gaps exist, keeping original `eventId`s.
+6. Retire the legacy path only after retention/compatibility windows expire with owner sign-off.
 
-**Không rollback bằng cách purge queue hoặc đổi eventId hàng loạt.** Dòng message được bảo vệ trước khi flip route, và business side effect phải có bằng chứng không mất/trùng.
+**Never roll back by purging queues or regenerating `eventId`s en masse.** Protect the message stream before flipping routes, and verify zero lost/duplicated business side effects.
 
-## 24. Mười sáu kịch bản kiểm thử trước khi quyết định migrate
+## 24. Sixteen Verification Scenarios Before Deciding to Migrate
 
-Mọi test gây lỗi phải chạy trên **staging có vhost/queue riêng**, dùng event giả và có kiểm soát. Ghi lại source/target versions, protocol, message IDs, publish outcomes, settlement, DLQ và business commit.
+All fault-injection tests must run on **isolated staging vhosts/queues** using synthetic events under control. Record source/target versions, protocol, message IDs, publish outcomes, settlement, DLQ state, and business commits.
 
-### A. Kiểm tra protocol handshake
+### A. Protocol Handshake Check
 
-1. Dựng RabbitMQ 4.x với AMQP 0-9-1 và 1.0 native.
-2. Dùng client 0-9-1 gửi event thử và xác minh connection.
-3. Dùng AMQP 1.0 client mở connection mới tới cùng host/port.
-4. Xác minh broker nhận đúng protocol và SASL.
-5. So log connections/node health của hai bên.
+1. Stand up RabbitMQ 4.x with native AMQP 0-9-1 and 1.0.
+2. Send a test event with a 0-9-1 client and verify the connection.
+3. Open a new connection with an AMQP 1.0 client to the same host/port.
+4. Verify the broker recognizes the right protocol and SASL.
+5. Compare connection logs and node health across both.
 
-**Kỳ vọng:** cùng port không có nghĩa client/ConnectionFactory hoán đổi được.
+**Expected:** sharing a port does not make clients/`ConnectionFactory` beans interchangeable.
 
-### B. Sai namespace YAML
+### B. Wrong YAML Namespace
 
-1. Chạy một canary `spring-rabbitmq-client` đúng version.
-2. Cố tình chỉ đặt `spring.rabbitmq.*` mà bỏ `spring.amqp.rabbitmq.*` cần thiết.
-3. Quan sát client không nhận đúng connection settings hoặc dùng mặc định.
-4. Sửa đúng namespace và xác minh broker/vhost được chọn.
+1. Run a `spring-rabbitmq-client` canary on the right version.
+2. Intentionally configure only `spring.rabbitmq.*`, omitting `spring.amqp.rabbitmq.*`.
+3. Observe the client missing connection settings or falling back to defaults.
+4. Fix the namespace and verify the target broker/vhost is selected.
 
-**Kỳ vọng:** không “mượn” property 0-9-1 cho Bean 1.0.
+**Expected:** never "borrow" 0-9-1 properties for 1.0 beans.
 
-### C. Sai Bean listener factory
+### C. Wrong Listener Factory Bean
 
-1. Một ứng dụng thử có cả hai listener factories.
-2. Một `@RabbitListener` cố tình không chỉ `containerFactory`.
-3. Kiểm tra factory mặc định thực được chọn.
-4. Chỉ định rõ factory 1.0 cho canary và factory 0-9-1 cho legacy.
-5. Kiểm tra consumer count bằng broker instrumentation.
+1. Run a test app containing both listener factories.
+2. Leave `containerFactory` unset on one `@RabbitListener`.
+3. Inspect which default factory is actually picked.
+4. Explicitly set the 1.0 factory for the canary and the 0-9-1 factory for legacy.
+5. Verify consumer counts via broker instrumentation.
 
-**Kỳ vọng:** annotation giống nhau không làm stack tự phân biệt theo tên queue.
+**Expected:** identical annotations do not select stacks automatically by queue name.
 
-### D. Canary tranh delivery với legacy consumer
+### D. Canary Competing with Legacy Consumer
 
-1. Gắn hai listeners khác protocol vào **cùng một work queue test**.
-2. Gửi 20 event ID phân biệt.
-3. Ghi lại mỗi event được consumer nào nhận.
-4. Quan sát đó là competing consumers, không phải cả hai cùng nhận bản sao.
-5. Chuyển canary sang queue riêng, binding riêng và kiểm tra lại.
+1. Attach two cross-protocol listeners to **the same test work queue**.
+2. Send 20 distinct event IDs.
+3. Record which consumer receives each event.
+4. Observe competing-consumer behavior rather than both receiving copies.
+5. Move the canary to its own queue and binding and re-test.
 
-**Kỳ vọng:** không sử dụng chung queue như một cơ chế mirrored shadow traffic.
+**Expected:** never share one queue as a "shadow traffic mirror".
 
-### E. Address v2 so với legacy v1
+### E. v2 vs. Legacy v1 Addresses
 
-1. Test publisher AMQP 1.0 với `/exchanges/demo.direct/key`.
-2. Thử một địa chỉ kiểu v1 `/exchange/demo.direct/key` trên môi trường test.
-3. Ghi nhận behavior tùy deprecation policy/version.
-4. Chuyển sang v2 và cấu hình target rõ ràng.
-5. Xác minh DLQ/unroutable handling khi địa chỉ không hợp lệ.
+1. Test an AMQP 1.0 publisher with `/exchanges/demo.direct/key`.
+2. Try a v1-style address `/exchange/demo.direct/key` in a test environment.
+3. Record behavior per deprecation policy/version.
+4. Standardize on v2 and explicit targets.
+5. Verify DLQ/unroutable handling for invalid addresses.
 
-**Kỳ vọng:** không xây ứng dụng mới phụ thuộc address v1 bị deprecate.
+**Expected:** never build new apps depending on deprecated v1 addresses.
 
-### F. Routing key chứa dấu slash
+### F. Routing Key Containing a Slash
 
-1. Tạo binding với routing key `orders/created`.
-2. Gửi qua địa chỉ sai `/exchanges/demo.direct/orders/created`.
-3. So với địa chỉ đúng `/exchanges/demo.direct/orders%2Fcreated`.
-4. Kiểm tra broker routing và event ID.
-5. Đặt regression test percent-encoding.
+1. Create a binding with routing key `orders/created`.
+2. Publish to the wrong address `/exchanges/demo.direct/orders/created`.
+3. Compare against the right address `/exchanges/demo.direct/orders%2Fcreated`.
+4. Verify broker routing and event IDs.
+5. Add a percent-encoding regression test.
 
-**Kỳ vọng:** encode component, không nối chuỗi có `/` tùy tiện.
+**Expected:** encode components; never concatenate strings containing raw `/` arbitrarily.
 
-### G. Producer 0-9-1 → consumer 1.0
+### G. 0-9-1 Producer → 1.0 Consumer
 
-1. Producer legacy gửi JSON body với messageId và headers.
-2. Consumer canary 1.0 nhận từ queue thử.
-3. So bytes, content type, eventId, correlationId, schemaVersion.
-4. Commit một marker inbox với eventId.
-5. ACK/settle thành công, không tạo duplicate.
+1. Legacy producer sends a JSON body with `messageId` and headers.
+2. 1.0 canary consumer reads from the test queue.
+3. Compare bytes, content type, `eventId`, `correlationId`, and `schemaVersion`.
+4. Commit an inbox marker with `eventId`.
+5. ACK/settle cleanly without duplicates.
 
-**Kỳ vọng:** xác minh inter-protocol conversion chiều legacy → new.
+**Expected:** verify legacy → new inter-protocol conversion.
 
-### H. Producer 1.0 → consumer 0-9-1
+### H. 1.0 Producer → 0-9-1 Consumer
 
-1. Publisher 1.0 gửi JSON cùng contract.
-2. Consumer legacy 0-9-1 đọc queue thử.
-3. So body shape, Jackson DTO, basic properties và headers.
-4. Kiểm tra `@RabbitListener` handler commit và ACK.
-5. Đưa test vào CI trước khi tăng canary.
+1. 1.0 publisher sends JSON matching the contract.
+2. Legacy 0-9-1 consumer reads the test queue.
+3. Compare body shape, Jackson DTOs, basic properties, and headers.
+4. Verify `@RabbitListener` handler commit and ACK.
+5. Add the test to CI before expanding canary traffic.
 
-**Kỳ vọng:** tương thích hai chiều được chứng minh, không suy luận từ G.
+**Expected:** bidirectional compatibility proven directly, not inferred from G.
 
-### I. Publish vào exchange không có binding
+### I. Publishing to an Unbound Exchange
 
-1. Tạo exchange test không có binding tới queue đích.
-2. Publish bằng 0-9-1 với mandatory/returns.
-3. Publish bằng 1.0 với target address v2.
-4. Quan sát kết quả publisher confirm/return **so với** 1.0 outcome, chẳng hạn `released` theo RabbitMQ semantics.
-5. Đảm bảo outbox không coi unroutable là success.
+1. Create a test exchange with no binding to any target queue.
+2. Publish via 0-9-1 with mandatory/returns.
+3. Publish via 1.0 with a v2 target address.
+4. Compare 0-9-1 publisher confirm/return **against** 1.0 outcome (e.g., `released` per RabbitMQ semantics).
+5. Ensure the outbox never marks unroutable as success.
 
-**Kỳ vọng:** routing failure được xử lý đúng ở mỗi protocol stack.
+**Expected:** routing failures are handled properly in each protocol stack.
 
-### J. Outcome bị mất trước khi producer nhận
+### J. Outcome Lost Before Producer Receives It
 
-1. Ghi event E42 trong transactional outbox.
-2. Cho producer 1.0 gửi rồi giả lập mất connection trước completion.
-3. Không kết luận broker đã nhận hay chưa.
-4. Retry cùng eventId từ outbox.
-5. Xác minh consumer idempotent không áp dụng side effect hai lần.
+1. Record event E42 in the transactional outbox.
+2. Have the 1.0 producer send, then simulate a disconnect before completion.
+3. Do not assume whether the broker received it or not.
+4. Retry with the same `eventId` from the outbox.
+5. Verify the idempotent consumer does not apply side effects twice.
 
-**Kỳ vọng:** đổi giao thức không tạo được exactly-once publish hay exactly-once business effect.
+**Expected:** switching protocols does not yield exactly-once publishing or business effects.
 
-### K. Consumer DB commit trước khi settle
+### K. Consumer DB Commits Before Settlement
 
-1. Consumer 1.0 nhận E43, commit business DB + inbox.
-2. Mô phỏng mất connection trước settlement.
-3. Khôi phục consumer và cho message redeliver.
-4. Kiểm tra unique constraint chặn thực thi lần hai.
-5. Xác minh message được settle/ACK thành công sau duplicate detection.
+1. 1.0 consumer receives E43 and commits business DB + inbox.
+2. Simulate connection loss before settlement.
+3. Recover consumer and allow redelivery.
+4. Verify the unique constraint blocks a second execution.
+5. Verify the message settles/ACKs cleanly after duplicate detection.
 
-**Kỳ vọng:** idempotency còn đúng khi thay ACK 0-9-1 bằng settlement 1.0.
+**Expected:** idempotency holds when replacing 0-9-1 ACK with 1.0 settlement.
 
-### L. Poison message và terminal DLQ
+### L. Poison Messages and Terminal DLQ
 
-1. Gửi payload sai schema vào queue canary.
-2. Kiểm tra container error handler/settlement.
-3. Xác minh reject/discard theo chính sách được dùng thực.
-4. Kiểm tra terminal DLQ nhận được message với metadata cần điều tra.
-5. Replay có chọn lọc sau khi sửa lỗi, giữ eventId.
+1. Send a schema-invalid payload to the canary queue.
+2. Check the container error handler/settlement behavior.
+3. Verify reject/discard per configured policy.
+4. Verify the terminal DLQ receives the message with diagnostic metadata.
+5. Replay selectively after fixing, keeping `eventId`.
 
-**Kỳ vọng:** không tạo requeue storm hoặc drop âm thầm.
+**Expected:** no requeue storms or silent drops.
 
-### M. Tính năng transaction không còn tương đương
+### M. Non-Equivalent Transaction Features
 
-1. Liệt kê một use case legacy phụ thuộc `channelTransacted` hoặc RabbitMQ transaction.
-2. Xác minh RabbitMQ AMQP 1.0 không hỗ trợ protocol transactions trong version test.
-3. Thiết kế thay thế bằng outbox/inbox hoặc giữ use case đó ở 0-9-1.
-4. Thử crash giữa DB commit và broker publish.
-5. Đánh giá RPO/RTO và unknown outcome.
+1. List a legacy use case relying on `channelTransacted` or RabbitMQ transactions.
+2. Verify RabbitMQ AMQP 1.0 does not support protocol transactions in the tested version.
+3. Design an outbox/inbox alternative or keep that use case on 0-9-1.
+4. Inject a crash between DB commit and broker publish.
+5. Evaluate RPO/RTO and unknown outcomes.
 
-**Kỳ vọng:** không migrate một yêu cầu nghiệp vụ chưa có phương án thay thế.
+**Expected:** never migrate a business requirement without a replacement strategy.
 
-### N. Flow credit, prefetch và throughput
+### N. Flow Credit, Prefetch, and Throughput
 
-1. Giữ input và số pods cố định.
-2. Đo consumer 0-9-1 với prefetch đã biết.
-3. Đo consumer 1.0 với link credit/configuration được library hỗ trợ.
-4. So business commits/s, p95/p99, unacked/outstanding, memory và queue age.
-5. Giảm tải khi DB/API bắt đầu saturation.
+1. Hold input rate and pod counts constant.
+2. Benchmark the 0-9-1 consumer with known prefetch.
+3. Benchmark the 1.0 consumer with library-supported link credit/settings.
+4. Compare business commits/s, p95/p99, unacked/outstanding, memory, and queue age.
+5. Apply backpressure when DB/APIs saturate.
 
-**Kỳ vọng:** không coi prefetch và credit là cùng một thuộc tính có thể copy.
+**Expected:** do not treat prefetch and credit as identical copy-paste parameters.
 
-### O. Reconnect, failover và Single Active Consumer
+### O. Reconnect, Failover, and Single Active Consumer
 
-1. Dùng quorum queue canary theo cấu hình test.
-2. Chạy 1.0 consumer với monitoring links/active state.
-3. Mô phỏng node failover hoặc chuyển active consumer.
-4. Quan sát recovery và redelivery.
-5. Kiểm tra thứ tự và business idempotency.
+1. Use a canary quorum queue matching test config.
+2. Run a 1.0 consumer while monitoring links/active state.
+3. Simulate node failover or active-consumer handoff.
+4. Observe recovery and redelivery.
+5. Verify ordering and business idempotency.
 
-**Kỳ vọng:** recovery hoạt động trên client/server versions đã khóa, không dựa vào mô tả khái quát của AMQP 1.0.
+**Expected:** verify recovery on locked client/server versions rather than relying on generic AMQP 1.0 descriptions.
 
-### P. Rollback khi canary có dữ liệu chưa xử lý
+### P. Rollback When Canary Holds Unprocessed Data
 
-1. Cho canary nhận/đẩy một lượng event có eventId.
-2. Giả lập một tỷ lệ lỗi conversion/settlement.
-3. Dừng **đúng canary** mà không purge queue.
-4. Xác định event chưa accepted/settled; reconcile với inbox/outbox.
-5. Chuyển route về legacy theo runbook và replay có rate limit.
-6. Xác minh không mất hoặc lặp business side effects.
+1. Let the canary receive/publish a batch of events with `eventId`s.
+2. Inject a conversion/settlement error rate.
+3. Stop **only the canary** without purging queues.
+4. Identify unaccepted/unsettled events and reconcile with inbox/outbox.
+5. Revert routes to legacy per runbook and replay with rate limiting.
+6. Verify zero lost or duplicated business side effects.
 
-**Kỳ vọng:** rollback được kiểm chứng ở mức dữ liệu, không chỉ ở mức deploy.
+**Expected:** rollback verified at the data level, not only deployment status.
 
-## 25. Runbook chẩn đoán và những nhầm lẫn cần tránh
+## 25. Diagnostic Runbook and Pitfalls to Avoid
 
-### 25.1. Khi ứng dụng không kết nối được
+### 25.1. When the Application Cannot Connect
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. **Stack nào?** 0-9-1 hay 1.0? Module và concrete factory nào đang được inject?
-2. **Broker hỗ trợ không?** RabbitMQ version native 1.0 hay legacy plugin?
-3. **Đường kết nối:** TCP/TLS, proxy, protocol negotiation, SASL credentials.
-4. **Vhost/permissions:** write exchange, read queue, configure declarables.
-5. **Property namespace:** `spring.rabbitmq.*` hay `spring.amqp.rabbitmq.*`?
-6. **Environment/connection bean:** 1.0 native `Environment` có đúng connection settings không?
-7. **Logs:** không log secret; ghi protocol, cluster, vhost và exception category.
+1. **Which stack?** 0-9-1 or 1.0? Which module and concrete factory are injected?
+2. **Does the broker support it?** Native 1.0 RabbitMQ version or legacy plugin?
+3. **Connection path:** TCP/TLS, proxies, protocol negotiation, SASL credentials.
+4. **Vhost/permissions:** exchange `write`, queue `read`, declarable `configure`.
+5. **Property namespace:** `spring.rabbitmq.*` or `spring.amqp.rabbitmq.*`?
+6. **Environment/connection bean:** does the 1.0 native `Environment` hold valid connection settings?
+7. **Logs:** never log secrets; record protocol, cluster, vhost, and exception category.
 
-Một lỗi “connection refused” có thể là TCP, còn “protocol header rejected”/SASL auth failure là các tầng khác. Đừng chữa chúng bằng cách đổi `prefetch` hoặc `RabbitTemplate` confirm type.
+"Connection refused" is TCP-level, whereas "protocol header rejected" or SASL auth failures live at higher layers. Never try fixing them by tweaking `prefetch` or `RabbitTemplate` confirm types.
 
-### 25.2. Khi kết nối được nhưng không có message
+### 25.2. When Connected Yet No Messages Flow
 
-1. Kiểm tra target/source address v2 và percent-encoding.
-2. Kiểm tra exchange/queue/binding/permissions.
-3. Xem publish Future/outcome, không chỉ method invocation.
-4. Xem consumer credit/active state và số consumer.
-5. Kiểm tra cross-protocol body/metadata conversion.
-6. Xem DLQ và error handler; message có thể bị reject trước handler.
-7. Xem outbox pending/oldest age để biết event chưa publish.
-8. Xác minh business DB commits chứ không chỉ message count.
+1. Check v2 target/source addresses and percent-encoding.
+2. Check exchanges/queues/bindings/permissions.
+3. Inspect publish Futures/outcomes, not just method invocations.
+4. Inspect consumer credit/active state and consumer counts.
+5. Check cross-protocol body/metadata conversion.
+6. Inspect DLQs and error handlers; messages may be rejected pre-handler.
+7. Inspect outbox pending/oldest age to spot unpublished events.
+8. Verify business DB commits rather than message counts alone.
 
-### 25.3. Sai lầm phổ biến
+### 25.3. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
-| --- | --- | --- |
-| Nghĩ AMQP 1.0 là bản wire-upgrade của 0-9-1 | Dùng sai client/factory | Chọn stack theo protocol, test handshake |
-| Cùng port 5672 nên cùng cấu hình | Bean không đọc đúng property | Tách namespace và class |
-| Bê `spring.rabbitmq.listener.simple.prefetch` sang 1.0 | Không điều tiết credit như dự kiến | Dùng API/factory 1.0 |
-| Cho rằng `spring-boot-starter-amqp` luôn là 0-9-1 | Nhầm giữa Boot 3.x và Boot 4.x | Khóa Boot version và starter phù hợp |
-| Coi `spring-rabbitmq-client` là broker-agnostic | Không chạy với AMQP 1.0 broker khác | Chọn generic module khi portability là mục tiêu |
-| Thấy `spring-rabbit` transitively nên chạy 0-9-1 | Đánh giá sai runtime | Xem concrete Template/Factory/connection |
-| Chỉ thấy `@RabbitListener` rồi cho rằng protocol giống nhau | Listener bind sai factory | Khai báo factory rõ ràng |
-| Dùng address `/exchange/...` legacy v1 | Có thể bị deprecate/không còn hỗ trợ | Address v2 `/exchanges/...` |
-| Quên percent-encoding | Routing key có slash bị hiểu sai | Encode RFC 3986 |
-| Map confirm ACK sang accepted 1:1 | Bỏ qua unroutable/outcome khác | Test release/reject/unknown outcome |
-| Coi AMQP 1.0 transactions được RabbitMQ hỗ trợ | Sai feature parity | Kiểm tra limitations, dùng outbox/inbox |
-| Hai consumer dùng chung queue để “shadow” | Mất bản copy dùng so sánh | Tạo queue riêng/binding phù hợp |
-| Quên JSON type conversion | Handler fail trước business logic | Golden payloads, schema tests hai chiều |
-| Bỏ qua DLQ khi migrate | Poison message rơi mất hoặc lặp | Test settlement/DLX/terminal DLQ |
-| Đo mỗi UI publish rate | Bỏ sót 1.0 hoặc business errors | App metrics, queue metrics, trace/commit |
-| Rollback bằng purge hoặc ID mới | Mất dữ liệu hoặc duplicate effect | Outbox/inbox và reconciliation |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Thinking AMQP 1.0 is a wire-upgrade of 0-9-1 | Wrong client/factory used | Pick stack by protocol; test handshake |
+| Same port 5672 means same config | Beans miss properties | Separate namespaces and classes |
+| Copying `spring.rabbitmq.listener.simple.prefetch` to 1.0 | Does not throttle credit as expected | Use 1.0 APIs/factories |
+| Assuming `spring-boot-starter-amqp` is always 0-9-1 | Confusion between Boot 3.x and 4.x | Lock Boot version and exact starter |
+| Treating `spring-rabbitmq-client` as broker-agnostic | Fails on other AMQP 1.0 brokers | Pick generic module when portability is needed |
+| Seeing `spring-rabbit` transitively and assuming 0-9-1 runs | Misreads runtime behavior | Inspect concrete Template/Factory/connections |
+| Seeing `@RabbitListener` and assuming same protocol | Listener binds wrong factory | Declare factories explicitly |
+| Using legacy v1 `/exchange/...` addresses | Deprecated/unsupported | Use v2 `/exchanges/...` |
+| Forgetting percent-encoding | Routing keys with slashes misparsed | Encode per RFC 3986 |
+| Mapping confirm ACK 1:1 to `accepted` | Misses unroutable/other outcomes | Test `released`/`rejected`/unknown outcomes |
+| Assuming RabbitMQ supports AMQP 1.0 transactions | Broken feature parity | Check limits; use outbox/inbox |
+| Two consumers sharing one queue to "shadow" | Loses comparison copy | Use separate queues and bindings |
+| Overlooking JSON type conversion | Handler fails before business logic | Golden payloads; bidirectional schema tests |
+| Ignoring DLQ during migration | Poison messages drop or loop | Test settlement/DLX/terminal DLQ |
+| Measuring only UI publish rates | Misses 1.0 traffic or business errors | App metrics, queue metrics, traces/commits |
+| Rolling back via purge or new IDs | Data loss or duplicate effects | Outbox/inbox and reconciliation |
 
-### 25.4. Tiêu chí tạm dừng migration
+### 25.4. Migration Halt Criteria
 
-Dừng canary khi một trong các điều kiện xảy ra:
+Stop the canary if any of these occur:
 
-- Không thể xác minh broker acceptance và business commit của message.
-- Unroutable/outcome unknown không được ghi nhận có nguồn phát lại.
-- DLQ có message hợp lệ bị reject do schema mismatch.
-- Error/timeout p95/p99 vượt mức đã thỏa thuận.
-- Một feature quan trọng (transaction, plugin hook, stream behavior) chưa có parity.
-- Listener bị bind nhầm factory hoặc queue không mong muốn.
-- Không có đủ metrics để phân biệt broker lỗi với client lỗi.
-- Không thể rollback mà vẫn bảo toàn eventId và side effects.
+- Cannot verify broker acceptance and business commit for messages.
+- Unroutable or unknown outcomes are not captured with a replay source.
+- DLQ accumulates valid messages rejected due to schema mismatches.
+- Error/timeout p95/p99 exceeds agreed thresholds.
+- A critical feature (transactions, plugin hooks, stream behavior) lacks parity.
+- Listeners bind to the wrong factory or unintended queues.
+- Metrics cannot distinguish broker failures from client failures.
+- Rollback cannot preserve `eventId`s and avoid duplicate side effects.
 
-## 26. Checklist và kết luận
+## 26. Checklist and Conclusion
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Đã khóa RabbitMQ/JDK/Spring Boot/Spring AMQP/Java client versions tương thích.
-- [ ] Đã xác minh AMQP 1.0 native trên broker version và yêu cầu SASL/TLS.
-- [ ] Đã chọn **một** trong RabbitMQ-specific 1.0, generic 1.0 hoặc giữ 0-9-1.
-- [ ] Dependency/starter phù hợp với **đúng major version Spring Boot**.
-- [ ] `spring.rabbitmq.*` và `spring.amqp.rabbitmq.*` không bị dùng lẫn.
-- [ ] Connection factory, template, admin, listener factory được phân định theo protocol.
-- [ ] Không có listener canary vô tình cạnh tranh trên work queue production.
-- [ ] Topology exchanges/queues/bindings/permissions được provision đúng owner.
-- [ ] Address v2 và percent-encoding có integration test.
-- [ ] Cross-protocol message conversion được test cả hai chiều.
-- [ ] JSON content type, eventId, schemaVersion và type headers có hợp đồng.
-- [ ] Publisher accepted/released/rejected/unknown outcomes được xử lý theo API thực.
-- [ ] Settlement sau business commit, idempotency chống redelivery.
-- [ ] Retry hữu hạn, DLX/terminal DLQ có end-to-end test.
-- [ ] Tính năng 0-9-1 transactions/plugin hooks đã có phương án tương thích hoặc được giữ nguyên.
-- [ ] Flow credit/concurrency và downstream capacity đã benchmark.
-- [ ] Metrics 1.0 không phụ thuộc hoàn toàn vào chart Management UI của 0-9-1.
-- [ ] Có canary, rollback và reconciliation bằng eventId cùng owner phê duyệt.
-- [ ] Đã diễn tập mất outcome, consumer crash, poison message, failover và rollback.
+- [ ] Locked compatible RabbitMQ/JDK/Spring Boot/Spring AMQP/Java client versions.
+- [ ] Verified native AMQP 1.0 on broker version plus SASL/TLS requirements.
+- [ ] Selected **one** path: RabbitMQ-specific 1.0, generic 1.0, or stay on 0-9-1.
+- [ ] Dependencies/starters match the **exact Spring Boot major version**.
+- [ ] `spring.rabbitmq.*` and `spring.amqp.rabbitmq.*` are never mixed.
+- [ ] Connection factories, templates, admins, and listener factories isolated by protocol.
+- [ ] No canary listener accidentally competing on production work queues.
+- [ ] Exchanges/queues/bindings/permissions provisioned by the designated owner.
+- [ ] v2 addresses and percent-encoding covered by integration tests.
+- [ ] Cross-protocol message conversion tested in both directions.
+- [ ] JSON content type, `eventId`, `schemaVersion`, and type headers governed by contract.
+- [ ] Publisher `accepted`/`released`/`rejected`/unknown outcomes handled via real APIs.
+- [ ] Settlement occurs after business commit; idempotency guards redeliveries.
+- [ ] Bounded retries and DLX/terminal DLQ verified end-to-end.
+- [ ] 0-9-1 transaction/plugin hook features have compatible replacements or stay on 0-9-1.
+- [ ] Flow credit/concurrency and downstream capacity benchmarked.
+- [ ] 1.0 metrics do not depend solely on 0-9-1 Management UI charts.
+- [ ] Canary, rollback, and `eventId` reconciliation approved by owners.
+- [ ] Rehearsed lost outcomes, consumer crashes, poison messages, failover, and rollback.
 
-### Tài liệu chính thức để đối chiếu theo phiên bản
+### Official Documentation for Version Cross-Checking
 
 - [RabbitMQ — AMQP 1.0](https://www.rabbitmq.com/docs/amqp)
 - [RabbitMQ — Protocols](https://www.rabbitmq.com/docs/protocols)
@@ -1311,14 +1311,13 @@ Dừng canary khi một trong các điều kiện xảy ra:
 - [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
 - [RabbitMQ AMQP 1.0 Java Client](https://rabbitmq.github.io/rabbitmq-amqp-java-client/stable/htmlsingle/)
 
-### Tổng kết
+### Summary
 
-**AMQP 1.0 và AMQP 0-9-1 không phải hai phiên bản có thể thay thế bằng cách sửa một dòng cấu hình.** RabbitMQ 4.x có thể phục vụ cả hai, và Spring AMQP 4.x cung cấp module RabbitMQ 1.0 riêng, nhưng **ConnectionFactory, template, listener container, property namespace, flow control, publisher outcomes và settlement** phải được hiểu đúng theo từng stack. Cross-protocol messaging là khả năng hữu ích của RabbitMQ, song cần kiểm tra property mapping, JSON schema và routing/transaction semantics theo chiều dữ liệu thực tế.
+**AMQP 1.0 and AMQP 0-9-1 are not interchangeable via a one-line configuration edit.** RabbitMQ 4.x can serve both, and Spring AMQP 4.x provides a dedicated RabbitMQ 1.0 module, yet **`ConnectionFactory`, templates, listener containers, property namespaces, flow control, publisher outcomes, and settlement** must be understood accurately per stack. Cross-protocol messaging is a useful RabbitMQ capability, but property mappings, JSON schemas, and routing/transaction semantics must be tested along real data paths.
 
-Chiến lược an toàn là **khóa compatibility matrix → chọn canary tách biệt → thử cả hai chiều cross-protocol → đo outcome và business commit → kiểm tra retry/DLQ/idempotency → xác nhận hiệu năng/vận hành → rollout có rollback**.
+The safe strategy is **lock compatibility matrix → isolate canary → test both cross-protocol directions → measure outcomes and business commits → verify retry/DLQ/idempotency → validate performance/ops → roll out with rollback**.
 
-Trong **SPRING_AMQP**, câu hỏi quan trọng không phải “AMQP 1.0 mới hơn bao nhiêu?”, mà là **“Ta đã xác minh đúng module, đúng protocol và đúng hợp đồng dữ liệu, đồng thời chứng minh event vẫn được publish, xử lý và phục hồi đáng tin cậy khi có lỗi hay chưa?”**
-
+In **SPRING_AMQP**, the key question is not "How much newer is AMQP 1.0?", but **"Have we verified the exact module, protocol, and data contract while proving events still publish, process, and recover reliably under failure?"**
 
 
 

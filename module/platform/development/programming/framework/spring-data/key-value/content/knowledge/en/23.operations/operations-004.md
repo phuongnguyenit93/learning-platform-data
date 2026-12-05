@@ -1,51 +1,51 @@
-# Theo dõi số lượng phần tử, độ trễ và lỗi ở tầng ứng dụng
+# Monitoring Entity Counts, Latency, and Errors at the Application Layer
 
-Với Spring Data KeyValue, việc gọi repository thành công chưa đủ để biết ứng dụng đang vận hành ra sao. Tầng ứng dụng nên theo dõi ít nhất ba nhóm tín hiệu: **số lượng entity đang lưu**, **số lần gọi và độ trễ thao tác**, và **lỗi phát sinh khi truy cập dữ liệu**.
+With Spring Data KeyValue, simply calling a repository successfully is not enough to know how the application is operating. The application layer should monitor at least three groups of signals: **the number of stored entities**, **operation call counts and latency**, and **errors raised during data access**.
 
-Có thể thu thập các tín hiệu này bằng Micrometer tại ranh giới service/repository. Dùng Gauge để quan sát số phần tử, Counter để đếm thao tác và lỗi, Timer để đo thời gian thực thi. Với MapKeyValueAdapter, số liệu phản ánh Map trong bộ nhớ của tiến trình hiện tại; chúng không đại diện cho dữ liệu bền vững hoặc trạng thái của nhiều instance ứng dụng.
+You can collect these signals using Micrometer at the service/repository boundary. Use a Gauge to observe entry counts, a Counter to count operations and errors, and a Timer to measure execution duration. With MapKeyValueAdapter, metrics reflect the in-memory Map of the current process; they do not represent durable data or the state across multiple application instances.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chọn Gauge, Counter và Timer cho từng loại số liệu.
-- Theo dõi số entity theo keyspace bằng repository hoặc KeyValueOperations.
-- Đo số lần gọi và độ trễ của thao tác đọc/ghi.
-- Ghi nhận lỗi persistence và phân biệt chúng với kết quả nghiệp vụ như không tìm thấy.
-- Thiết kế metric tags có cardinality thấp.
-- Công bố metrics qua Spring Boot Actuator.
-- Hiểu chi phí của thao tác count và giới hạn của số liệu khi dùng MapKeyValueAdapter.
+- Choose between Gauge, Counter, and Timer for each metric type.
+- Track entity counts per keyspace via a repository or KeyValueOperations.
+- Measure call counts and latency for read/write operations.
+- Record persistence errors and distinguish them from business outcomes such as not found.
+- Design low-cardinality metric tags.
+- Expose metrics through Spring Boot Actuator.
+- Understand the cost of count operations and metric limitations when using MapKeyValueAdapter.
 
-## 1. Ba nhóm tín hiệu vận hành
+## 1. Three Operational Signal Groups
 
-| Tín hiệu | Câu hỏi cần trả lời | Micrometer instrument |
+| Signal | Question to answer | Micrometer instrument |
 |---|---|---|
-| Số lượng phần tử | Hiện có bao nhiêu entity trong keyspace? | Gauge |
-| Số lần gọi | Repository được gọi bao nhiêu lần, theo thao tác và kết quả? | Counter |
-| Độ trễ | Mỗi thao tác mất bao lâu và phân bố thời gian ra sao? | Timer |
-| Lỗi | Có bao nhiêu thao tác thất bại khi truy cập storage? | Counter |
+| Entity count | How many entities are currently in the keyspace? | Gauge |
+| Call count | How many times was the repository called, by operation and outcome? | Counter |
+| Latency | How long does each operation take and what is its time distribution? | Timer |
+| Errors | How many operations failed when accessing storage? | Counter |
 
-Một dashboard hữu ích thường kết hợp các tín hiệu này. Ví dụ, số lượng phần tử tăng nhanh nhưng latency cũng tăng có thể gợi ý chi phí quét hoặc sắp xếp tăng. Error counter tăng đột ngột có thể cho thấy storage hoặc mapping gặp vấn đề.
+A useful dashboard typically combines these signals. For example, a rapid rise in entity count accompanied by rising latency can suggest increasing scan or sort costs. A sudden spike in the error counter can indicate storage or mapping issues.
 
 ~~~mermaid
 flowchart TD
-    A["Service gọi repository"] --> B["Đo thời gian bằng Timer"]
-    B --> C["Thực thi KeyValue operation"]
-    C --> D{"Kết quả"}
-    D -->|"Thành công"| E["Counter operation / outcome"]
-    D -->|"Không tìm thấy"| F["Counter outcome=not_found"]
+    A["Service calls repository"] --> B["Measure duration with Timer"]
+    B --> C["Execute KeyValue operation"]
+    C --> D{"Outcome"}
+    D -->|"Success"| E["Counter operation / outcome"]
+    D -->|"Not found"| F["Counter outcome=not_found"]
     D -->|"Persistence exception"| G["Counter operation error"]
     E --> H["MeterRegistry"]
     F --> H
     G --> H
-    I["Repository count()"] --> J["Gauge số entity"]
+    I["Repository count()"] --> J["Entity count Gauge"]
     J --> H
     H --> K["Actuator / Prometheus"]
 ~~~
 
-## 2. Chuẩn bị Micrometer và Actuator
+## 2. Setting Up Micrometer and Actuator
 
-Nếu ứng dụng dùng Spring Boot, có thể thêm Actuator starter để cung cấp endpoint quan sát và Micrometer registry:
+If the application uses Spring Boot, you can add the Actuator starter to provide observability endpoints and a Micrometer registry:
 
 ~~~xml
 <dependency>
@@ -54,7 +54,7 @@ Nếu ứng dụng dùng Spring Boot, có thể thêm Actuator starter để cun
 </dependency>
 ~~~
 
-Nếu xuất metrics sang Prometheus, thêm registry tương ứng:
+If exporting metrics to Prometheus, add the corresponding registry:
 
 ~~~xml
 <dependency>
@@ -63,16 +63,16 @@ Nếu xuất metrics sang Prometheus, thêm registry tương ứng:
 </dependency>
 ~~~
 
-Nên để Spring Boot dependency management chọn phiên bản tương thích thay vì tự ghép các phiên bản Micrometer khác nhau.
+Let Spring Boot dependency management select compatible versions rather than manually mixing different Micrometer versions.
 
-Cấu hình endpoint trong môi trường phát triển:
+Endpoint configuration in a development environment:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,metrics,prometheus
 management.metrics.distribution.percentiles-histogram.keyvalue.operation.duration=true
 ~~~
 
-Endpoint metrics cho phép xem một metric cụ thể, ví dụ:
+The metrics endpoint lets you inspect a specific metric, for example:
 
 ~~~text
 GET /actuator/metrics/keyvalue.operations
@@ -80,13 +80,13 @@ GET /actuator/metrics/keyvalue.operation.duration
 GET /actuator/metrics/keyvalue.entries
 ~~~
 
-Endpoint Prometheus được cung cấp khi registry Prometheus có mặt và endpoint được expose. Trong môi trường triển khai, chỉ công bố endpoint quản trị qua mạng và cơ chế xác thực phù hợp; không mở metrics endpoint công khai tùy tiện.
+The Prometheus endpoint is provided when the Prometheus registry is present and the endpoint is exposed. In deployed environments, expose management endpoints only over appropriate networks and authentication mechanisms; never leave metrics endpoints open publicly without restriction.
 
-Nếu ứng dụng không dùng Spring Boot, có thể cấu hình MeterRegistry và registry exporter bằng Micrometer trực tiếp. Các ví dụ sau tập trung vào API Micrometer nên không phụ thuộc endpoint cụ thể.
+If the application does not use Spring Boot, you can configure MeterRegistry and a registry exporter directly with Micrometer. The following examples focus on the Micrometer API and therefore do not depend on a specific endpoint.
 
-## 3. Đếm số entity bằng Gauge
+## 3. Counting Entities with Gauge
 
-Gauge biểu diễn giá trị tại thời điểm được đọc. Với repository, có thể lấy số phần tử qua `count()`:
+A Gauge represents a value at the time it is read. With a repository, you can obtain the element count via `count()`:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -112,33 +112,33 @@ public class ProductMetricsConfiguration {
 }
 ~~~
 
-Gauge nhận repository bean và đọc `count()` khi registry lấy giá trị. Đối với MapKeyValueAdapter, count của keyspace Map thường có thể lấy từ kích thước Map. Với adapter khác, count có thể yêu cầu truy vấn hoặc quét dữ liệu.
+The Gauge takes the repository bean and reads `count()` whenever the registry polls its value. For MapKeyValueAdapter, the count of a keyspace Map can usually be obtained from the Map size. For other adapters, count may require a query or a data scan.
 
-### Vì sao dùng Gauge thay Counter?
+### Why Use Gauge Instead of Counter?
 
-Số lượng entity hiện có là giá trị trạng thái. Nó có thể tăng khi tạo mới, giảm khi xóa và thay đổi do thao tác từ nhiều nơi. Counter chỉ tăng, nên không thể biểu diễn trực tiếp số phần tử đang tồn tại.
+The current number of entities is a state value. It can increase on creation, decrease on deletion, and change from operations in multiple places. A Counter only increments, so it cannot directly represent the number of currently existing entries.
 
-Gauge phù hợp với câu hỏi “hiện tại có bao nhiêu”. Counter phù hợp với câu hỏi “đã có bao nhiêu lần thao tác xảy ra”.
+Gauge fits the question "how many are there right now?". Counter fits the question "how many times has this operation occurred?".
 
-### Cân nhắc chi phí count
+### Considering the Cost of count
 
-Không phải backend nào cũng có thao tác count rẻ. Nếu Gauge gọi một truy vấn count nặng mỗi lần scrape, việc thu thập metrics có thể tạo thêm tải cho storage.
+Not every backend has a cheap count operation. If a Gauge invokes an expensive count query on every scrape, collecting metrics can put extra load on storage.
 
-Có thể cân nhắc:
+You can consider:
 
-- Dùng count trực tiếp khi adapter cung cấp phép đếm rẻ và ổn định.
-- Lấy snapshot định kỳ nếu count tốn kém, đồng thời ghi rõ độ trễ cập nhật.
-- Duy trì số đếm theo sự kiện bằng AtomicLong khi mọi thay đổi đều đi qua cùng một nơi ghi.
+- Using count directly when the adapter provides a cheap and stable count operation.
+- Taking periodic snapshots if count is expensive, while documenting the update lag.
+- Maintaining an event-driven count with AtomicLong when all changes go through a single write path.
 
-Bộ đếm theo sự kiện có thể lệch nếu có writer khác, tiến trình khác hoặc lỗi giữa thao tác lưu và cập nhật counter. Với nhiều writer, Gauge lấy từ storage thường chính xác hơn nhưng có thể tốn chi phí hơn.
+An event-driven counter can drift if there are other writers, other processes, or failures between saving and updating the counter. With multiple writers, a Gauge read from storage is usually more accurate, though potentially more expensive.
 
-### Gauge không giữ mạnh object được đo
+### Gauge Does Not Hold a Strong Reference to the Measured Object
 
-Micrometer Gauge thường giữ tham chiếu yếu tới object nguồn. Trong ví dụ trên, ProductRepository là Spring bean nên được ApplicationContext giữ tham chiếu trong suốt vòng đời ứng dụng. Nếu tạo Gauge từ một object cục bộ rồi để object đó bị thu gom, Gauge có thể trả về giá trị không còn hữu ích.
+Micrometer Gauges usually hold a weak reference to the source object. In the example above, ProductRepository is a Spring bean and is therefore referenced by the ApplicationContext throughout the application lifecycle. If you create a Gauge from a local object and allow that object to be garbage-collected, the Gauge can start returning unhelpful values.
 
-## 4. Đếm số thao tác bằng Counter
+## 4. Counting Operations with Counter
 
-Counter phù hợp để đếm số lần gọi theo thao tác và kết quả. Có thể dùng các tag có tập giá trị giới hạn:
+A Counter is well suited for counting calls by operation and outcome. You can use tags with bounded value sets:
 
 ~~~java
 registry.counter(
@@ -148,28 +148,28 @@ registry.counter(
 ).increment();
 ~~~
 
-Một số giá trị outcome thường dùng:
+Common outcome values:
 
-- `success`: thao tác hoàn thành.
-- `found`: tìm thấy entity.
-- `not_found`: truy vấn hợp lệ nhưng không có entity.
-- `error`: thao tác thất bại do lỗi.
+- `success`: the operation completed.
+- `found`: the entity was found.
+- `not_found`: the query was valid, but no entity existed.
+- `error`: the operation failed due to an error.
 
-Không nên coi `not_found` là lỗi persistence. Với API tìm kiếm, không có kết quả có thể là tình huống nghiệp vụ bình thường.
+Do not treat `not_found` as a persistence error. For lookup APIs, an empty result can be a normal business scenario.
 
-Ví dụ tên metric:
+Example metric names:
 
-| Metric | Loại | Tags |
+| Metric | Type | Tags |
 |---|---|---|
 | `keyvalue.operations` | Counter | operation, outcome |
 | `keyvalue.operation.errors` | Counter | operation, error_type |
 | `keyvalue.entries` | Gauge | entity, keyspace |
 
-Counter trong Micrometer có thể được truy vấn qua registry; khi xuất Prometheus, tên metric có thể được chuẩn hóa và thêm hậu tố theo quy ước của exporter.
+Counters in Micrometer can be queried through the registry; when exported to Prometheus, metric names may be normalized and suffixed according to exporter conventions.
 
-## 5. Đo độ trễ bằng Timer
+## 5. Measuring Latency with Timer
 
-Timer đo thời gian thực thi và số lần ghi nhận. Nên dùng Timer cho thao tác repository thay vì tự tạo một Gauge thời gian hoặc chỉ ghi log duration.
+A Timer measures execution duration and recording counts. Use a Timer for repository operations rather than creating a duration Gauge or only logging durations.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -193,25 +193,25 @@ public Optional<Product> findById(String id) {
 }
 ~~~
 
-Ví dụ giả định service đã có hai field `MeterRegistry registry` và `ProductRepository products`. Timer được dừng trong `finally`, vì vậy cả kết quả tìm thấy, không tìm thấy và exception đều được ghi nhận với outcome tương ứng.
+The example assumes the service already has two fields: `MeterRegistry registry` and `ProductRepository products`. The Timer is stopped in `finally`, so found, not-found, and exception outcomes are all recorded with their corresponding outcome tag.
 
-Timer cung cấp các số liệu như số lần ghi nhận và tổng thời gian. Khi bật histogram hoặc percentile phù hợp, hệ thống metrics có thể hỗ trợ phân tích phân bố latency thay vì chỉ nhìn thời gian trung bình.
+Timer provides values such as recording count and total time. When appropriate histograms or percentiles are enabled, the metrics system can analyze latency distributions instead of looking only at averages.
 
-### Không chỉ nhìn giá trị trung bình
+### Do Not Look Only at Averages
 
-Một số request rất chậm có thể bị che khuất bởi nhiều request nhanh. Khi vận hành, cần quan sát thêm percentile như p95 hoặc p99 nếu registry được cấu hình histogram/percentile phù hợp.
+A few very slow requests can be hidden by many fast requests. In operations, also observe percentiles such as p95 or p99 if the registry is configured with appropriate histograms/percentiles.
 
-Ví dụ:
+For example:
 
-- p50 gần với độ trễ điển hình.
-- p95 cho biết 95% lần gọi hoàn thành không vượt quá ngưỡng đó.
-- p99 giúp phát hiện nhóm request chậm ở đuôi phân bố.
+- p50 is close to typical latency.
+- p95 indicates that 95% of calls completed within that threshold.
+- p99 helps detect slow requests in the tail of the distribution.
 
-Percentile phía client và histogram phía server có cách tính, chi phí và khả năng tổng hợp khác nhau. Với dashboard phân tán nhiều instance, histogram thường hữu ích hơn percentile được tính riêng ở từng instance.
+Client-side percentiles and server-side histograms differ in calculation, cost, and aggregatability. For multi-instance distributed dashboards, histograms are usually more useful than percentiles computed separately on each instance.
 
-## 6. Ghi nhận lỗi persistence
+## 6. Recording Persistence Errors
 
-Các lỗi truy cập storage thường được biểu diễn bằng Spring DAO exception hierarchy, chẳng hạn `DataAccessException`. Có thể tăng error counter rồi ném lại ngoại lệ để cơ chế xử lý lỗi chung tiếp tục hoạt động.
+Storage access errors are typically represented by Spring's DAO exception hierarchy, such as `DataAccessException`. You can increment the error counter and rethrow the exception so the common error-handling mechanism continues to work.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -228,17 +228,17 @@ private void recordPersistenceError(
 }
 ~~~
 
-Phân loại lỗi theo nhóm ổn định giúp dashboard không tạo quá nhiều time series. Có thể bổ sung nhóm timeout hoặc unavailable nếu adapter và exception translator của ứng dụng phân biệt được các trường hợp đó.
+Classifying errors into stable categories prevents dashboards from creating too many time series. You can add categories such as timeout or unavailable if your application's adapter and exception translator distinguish those cases.
 
-### Không biến mọi kết quả rỗng thành lỗi
+### Do Not Turn Every Empty Result into an Error
 
-Ví dụ `findById(id)` trả `Optional.empty()` là kết quả hợp lệ của thao tác đọc. Có thể ghi outcome `not_found`, nhưng không tăng error counter persistence.
+For instance, `findById(id)` returning `Optional.empty()` is a valid read outcome. You can record outcome `not_found`, but do not increment the persistence error counter.
 
-Tương tự, lỗi xác thực request như tên sản phẩm trống là lỗi đầu vào nghiệp vụ, không phải lỗi storage. Hãy đặt metric ở đúng ranh giới để không làm sai tỷ lệ lỗi của adapter.
+Similarly, request validation failures such as an empty product name are business input errors, not storage errors. Place metrics at the proper boundary so adapter error rates are not distorted.
 
-## 7. Kết hợp Gauge, Counter và Timer trong service
+## 7. Combining Gauge, Counter, and Timer in a Service
 
-Ví dụ service sau đo một thao tác tìm theo ID. Service nhận repository và MeterRegistry qua constructor:
+The following service example instruments a find-by-ID operation. The service receives the repository and MeterRegistry through its constructor:
 
 ~~~java
 import java.util.Optional;
@@ -299,39 +299,39 @@ public class ObservedProductService {
 }
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. Bắt đầu Timer trước khi gọi repository.
-2. Gọi `findById`.
-3. Ghi outcome là found hoặc not_found theo Optional.
-4. Nếu có DataAccessException, tăng error counter và ném lại lỗi.
-5. Trong finally, tăng operation counter và dừng Timer với outcome tương ứng.
+1. Start the Timer before calling the repository.
+2. Call `findById`.
+3. Record outcome as found or not_found based on the Optional.
+4. If a DataAccessException occurs, increment the error counter and rethrow the error.
+5. In finally, increment the operation counter and stop the Timer with the corresponding outcome.
 
-Nếu có RuntimeException không thuộc DataAccessException, Timer vẫn ghi outcome error trong finally; error counter ví dụ này chỉ đếm lỗi persistence đã được chuyển thành DataAccessException. Có thể bổ sung phân loại lỗi ứng dụng khác ở một metric riêng nếu cần.
+If a RuntimeException that is not a DataAccessException occurs, the Timer still records outcome error in finally; this example's error counter only counts persistence errors translated into DataAccessException. You can add another classification for application errors in a separate metric if needed.
 
-Để theo dõi các thao tác khác, áp dụng cùng mẫu cho `save`, `deleteById`, derived query hoặc lời gọi KeyValueOperations. Đặt tên operation cố định, ví dụ `save`, `delete_by_id`, `find_by_status`.
+To monitor other operations, apply the same pattern to `save`, `deleteById`, derived queries, or KeyValueOperations calls. Use fixed operation names such as `save`, `delete_by_id`, or `find_by_status`.
 
-## 8. Thiết kế metric tags có cardinality thấp
+## 8. Designing Low-Cardinality Metric Tags
 
-Tags giúp phân nhóm số liệu, nhưng mỗi tổ hợp tag tạo một time series riêng. Nếu tag nhận giá trị không giới hạn, số time series có thể tăng rất nhanh.
+Tags help group metrics, but each combination of tags creates a separate time series. If a tag takes unbounded values, the number of time series can grow very quickly.
 
-### Tags nên dùng
+### Tags to Use
 
 - `operation`: find_by_id, save, delete_by_id, count.
 - `outcome`: success, found, not_found, error.
 - `entity`: product, customer, order.
-- `error_type`: duplicate_key, data_access, timeout nếu phân loại được.
+- `error_type`: duplicate_key, data_access, timeout if distinguishable.
 
-### Tránh dùng làm tags
+### Tags to Avoid
 
-- ID entity hoặc key cụ thể.
-- Tên người dùng, email hoặc session ID.
-- Nội dung truy vấn hoặc từ khóa tìm kiếm.
-- Exception message đầy đủ.
-- URL có path variable hoặc request ID.
-- Giá trị filter tùy ý do client gửi lên.
+- Specific entity IDs or keys.
+- Usernames, emails, or session IDs.
+- Query text or search keywords.
+- Full exception messages.
+- URLs with path variables or request IDs.
+- Arbitrary client-supplied filter values.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ~~~java
 registry.counter(
@@ -341,11 +341,11 @@ registry.counter(
 ).increment();
 ~~~
 
-Nếu mỗi ID hoặc search text tạo một tag value mới, số series có thể bùng nổ. Những giá trị chi tiết cần điều tra nên nằm trong log có kiểm soát, không nằm trong metric labels.
+If every ID or search text creates a new tag value, series count can explode. Detailed values needed for investigation belong in controlled logs, not metric labels.
 
-## 9. Đưa metrics ra Actuator và Prometheus
+## 9. Exposing Metrics to Actuator and Prometheus
 
-Khi ứng dụng dùng Spring Boot Actuator, có thể truy vấn một metric bằng endpoint metrics:
+When an application uses Spring Boot Actuator, you can query a metric via the metrics endpoint:
 
 ~~~text
 GET /actuator/metrics/keyvalue.entries
@@ -353,15 +353,15 @@ GET /actuator/metrics/keyvalue.operations
 GET /actuator/metrics/keyvalue.operation.duration
 ~~~
 
-Endpoint metrics thường cho phép lọc theo tag, ví dụ operation hoặc outcome, tùy phiên bản Actuator và registry.
+The metrics endpoint generally supports filtering by tags such as operation or outcome, depending on the Actuator and registry versions.
 
-Nếu có Prometheus registry và expose endpoint, Prometheus có thể scrape:
+If the Prometheus registry is present and the endpoint is exposed, Prometheus can scrape:
 
 ~~~text
 GET /actuator/prometheus
 ~~~
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,metrics,prometheus
@@ -369,93 +369,92 @@ management.endpoint.health.show-details=when_authorized
 management.metrics.distribution.percentiles-histogram.keyvalue.operation.duration=true
 ~~~
 
-Đường dẫn endpoint, cơ chế xác thực và cấu hình exposure cần phù hợp với môi trường triển khai. Metrics endpoint có thể tiết lộ tên entity, lưu lượng hoặc lỗi nội bộ; hãy đặt nó trong mạng quản trị hoặc bảo vệ bằng security policy.
+Endpoint paths, authentication mechanisms, and exposure settings must suit the deployment environment. Metrics endpoints can reveal entity names, traffic volume, or internal errors; place them on a management network or protect them with a security policy.
 
-### Những biểu đồ nên có
+### Recommended Charts
 
-| Biểu đồ | Metric | Mục đích |
+| Chart | Metric | Purpose |
 |---|---|---|
-| Entity hiện tại | `keyvalue.entries` | Theo dõi quy mô keyspace |
-| Lưu lượng thao tác | `keyvalue.operations` | Nhận biết traffic tăng/giảm |
-| Latency p50/p95/p99 | `keyvalue.operation.duration` | Theo dõi trải nghiệm và tail latency |
-| Persistence errors | `keyvalue.operation.errors` | Phát hiện lỗi storage |
-| Error ratio | Errors / operations | So sánh tỷ lệ lỗi giữa các giai đoạn |
+| Current entities | `keyvalue.entries` | Track keyspace size |
+| Operation throughput | `keyvalue.operations` | Spot traffic increases/decreases |
+| Latency p50/p95/p99 | `keyvalue.operation.duration` | Monitor user experience and tail latency |
+| Persistence errors | `keyvalue.operation.errors` | Detect storage errors |
+| Error ratio | Errors / operations | Compare error rates across periods |
 
-Một dashboard nên cho phép lọc theo operation và entity, nhưng tránh tạo dashboard phụ thuộc vào ID hoặc giá trị request cụ thể.
+A dashboard should support filtering by operation and entity, while avoiding dashboards that depend on specific IDs or request values.
 
-## 10. Theo dõi ở service layer hay adapter layer?
+## 10. Monitoring at the Service Layer or Adapter Layer?
 
-Đặt metric tại service layer giúp đo thời gian mà ứng dụng thực sự trải qua khi thực hiện một use case. Số đo có thể bao gồm validation, orchestration và lời gọi repository nếu Timer bao quanh toàn bộ phương thức.
+Placing metrics at the service layer measures the time the application actually spends executing a use case. Measurements can include validation, orchestration, and repository calls if the Timer wraps the entire method.
 
-Ưu điểm:
+Advantages:
 
-- Gắn số liệu với thao tác nghiệp vụ.
-- Có thể phân biệt outcome found/not_found.
-- Dễ bổ sung tag operation và entity có cardinality thấp.
-- Không cần thay đổi adapter.
+- Ties metrics to business operations.
+- Can distinguish found/not_found outcomes.
+- Easy to add low-cardinality operation and entity tags.
+- Requires no changes to the adapter.
 
-Giới hạn:
+Limitations:
 
-- Chỉ các đường gọi đi qua service được instrument mới được đếm.
-- Một job hoặc service khác gọi repository trực tiếp có thể nằm ngoài metric.
-- Timer ở service bao gồm thời gian xử lý của service, không chỉ thời gian backend.
+- Only call paths going through instrumented services are counted.
+- A job or another service calling the repository directly may bypass metrics.
+- A service-level Timer includes service processing time, not just backend time.
 
-Nếu cần đo mọi thao tác ở tầng storage, có thể instrument adapter bằng decorator hoặc wrapper quanh KeyValueAdapter. Khi đó, metric phản ánh lời gọi adapter, nhưng không tự biết ngữ nghĩa nghiệp vụ như “sản phẩm không tồn tại”. Hai tầng có thể bổ sung cho nhau:
+If you need to measure every operation at the storage layer, you can instrument the adapter using a decorator or wrapper around KeyValueAdapter. In that case, metrics reflect adapter calls, though they do not inherently know business semantics like "product does not exist". Both layers can complement each other:
 
-| Vị trí | Đo tốt nhất |
+| Layer | Best measured |
 |---|---|
-| Service | Latency use case, outcome nghiệp vụ, thao tác mà người dùng yêu cầu |
-| Repository/adapter wrapper | Lưu lượng và lỗi ở tầng truy cập KeyValue |
-| Backend exporter | Chỉ số nội bộ của storage như connection, memory hoặc server latency |
+| Service | Use-case latency, business outcomes, user-requested operations |
+| Repository/adapter wrapper | Throughput and errors at the KeyValue access layer |
+| Backend exporter | Internal storage indicators such as connections, memory, or server latency |
 
-Không nên cộng số liệu service và adapter như hai lần gọi độc lập nếu chúng đang đo cùng một request. Đặt tên metric và dashboard rõ tầng đo.
+Do not sum service metrics and adapter metrics as if they were two independent calls when they measure the same request. Name metrics and dashboards clearly by measurement layer.
 
-## 11. Giới hạn khi dùng MapKeyValueAdapter
+## 11. Limitations When Using MapKeyValueAdapter
 
-MapKeyValueAdapter giữ dữ liệu trong bộ nhớ tiến trình. Điều này ảnh hưởng cách diễn giải metrics:
+MapKeyValueAdapter holds data in process memory. This affects how metrics are interpreted:
 
-- Gauge count chỉ phản ánh dữ liệu của adapter instance đang được đo.
-- Khi JVM dừng, Map mất dữ liệu; metric không phải bằng chứng về dữ liệu bền vững.
-- Nhiều application instance có Map riêng, không tự chia sẻ một số đếm toàn cụm.
-- Restart context có thể tạo Map mới với số phần tử bằng 0.
-- Count, query và sort có chi phí tùy adapter; không nên giả định mọi thao tác đều có chi phí hằng số.
+- The count Gauge reflects only the data of the adapter instance being measured.
+- When the JVM stops, the Map loses data; metrics are not proof of durable data.
+- Multiple application instances have separate Maps and do not automatically share a cluster-wide count.
+- Restarting the context can create a new Map with zero elements.
+- Count, query, and sort costs vary by adapter; do not assume every operation is constant-time.
 
-Nếu chạy nhiều instance, Prometheus có thể scrape từng instance riêng. Muốn biết tổng số entity toàn hệ thống, cần xác định rõ liệu dữ liệu được phân vùng, sao chép hay độc lập theo instance. Cộng các Gauge của Map cục bộ có thể đếm trùng hoặc không có ý nghĩa nếu các instance không chia sẻ cùng một tập dữ liệu.
+If running multiple instances, Prometheus can scrape each instance separately. To know the total number of entities across the system, clarify whether data is partitioned, replicated, or independent per instance. Summing Gauges of local Maps can double-count or be meaningless if instances do not share the same dataset.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-**Dùng Counter để biểu diễn số entity hiện tại.** Counter chỉ tăng; dùng Gauge cho số lượng đang tồn tại.
+**Using a Counter to represent current entity count.** Counters only increase; use a Gauge for current counts.
 
-**Gọi count quá thường xuyên trên backend đắt đỏ.** Gauge được scrape định kỳ; count có thể tạo tải. Đo chi phí và cân nhắc snapshot/caching.
+**Calling count too frequently on an expensive backend.** Gauges are scraped periodically; count can add load. Measure the cost and consider snapshots/caching.
 
-**Chỉ đo thời gian trung bình.** Tail latency có thể bị che khuất. Cấu hình histogram và theo dõi p95/p99 nếu cần.
+**Measuring only average duration.** Tail latency can be masked. Configure histograms and monitor p95/p99 when needed.
 
-**Coi not_found là persistence error.** Optional rỗng là kết quả nghiệp vụ hợp lệ; tách outcome khỏi error counter.
+**Treating not_found as a persistence error.** An empty Optional is a valid business result; separate outcomes from error counters.
 
-**Gắn entity ID vào metric tag.** Cardinality tăng không giới hạn. Đưa chi tiết vào log thay vì labels.
+**Putting entity IDs into metric tags.** Cardinality grows without bound. Put details in logs instead of labels.
 
-**Bắt exception rồi nuốt lỗi.** Metrics nên ghi nhận lỗi và ném lại để cơ chế xử lý lỗi tiếp tục hoạt động.
+**Catching and swallowing exceptions.** Metrics should record the error and rethrow so error handling continues to work.
 
-**Chỉ instrument một service nhưng nghĩ đã đo toàn bộ repository.** Các đường gọi bỏ qua service sẽ không được đo. Xác định rõ ranh giới instrument.
+**Instrumenting only one service and assuming the whole repository is measured.** Call paths bypassing that service will not be counted. Define instrumentation boundaries clearly.
 
-**Coi Map count là số liệu toàn cụm.** Mỗi instance có thể có Map riêng. Xác định phạm vi của gauge trước khi tổng hợp.
+**Treating Map count as a cluster-wide figure.** Each instance may have its own Map. Clarify Gauge scope before aggregating.
 
-**Dùng metric như log.** Metrics phù hợp cho xu hướng và thống kê; stack trace và ngữ cảnh chi tiết thuộc log/tracing.
+**Using metrics like logs.** Metrics are for trends and statistics; stack traces and detailed context belong in logs/tracing.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao số entity hiện tại nên được biểu diễn bằng Gauge?
-2. Counter khác Gauge ở điểm nào?
-3. Timer cung cấp những thông tin nào ngoài thời gian trung bình?
-4. Vì sao `Optional.empty()` không nên tự động tăng persistence error counter?
-5. Những tag nào có cardinality cao cần tránh?
-6. Vì sao count() trong Gauge có thể làm tăng tải storage?
-7. Service-level metric và adapter-level metric đo hai phạm vi nào?
-8. Vì sao Gauge của MapKeyValueAdapter không đại diện cho số entity bền vững toàn cụm?
+1. Why should current entity count be represented by a Gauge?
+2. How does a Counter differ from a Gauge?
+3. What information does a Timer provide beyond average duration?
+4. Why should `Optional.empty()` not automatically increment a persistence error counter?
+5. Which high-cardinality tags should be avoided?
+6. Why can `count()` inside a Gauge increase storage load?
+7. What two scopes do service-level metrics and adapter-level metrics measure?
+8. Why does a MapKeyValueAdapter Gauge not represent durable cluster-wide entity counts?
 
-**Gợi ý trả lời:** Gauge phản ánh giá trị trạng thái có thể tăng/giảm; Counter chỉ tăng theo sự kiện; Timer ghi số lần và tổng thời gian, có thể hỗ trợ histogram/percentile; not_found là outcome hợp lệ; tránh ID, email, query text và exception message; count có thể quét hoặc gọi backend; service đo use case còn adapter đo truy cập storage; Map là cục bộ theo instance và mất khi tiến trình dừng.
+**Answer hints:** Gauge reflects state values that can go up/down; Counter only increments per event; Timer records count and total time and can support histograms/percentiles; not_found is a valid outcome; avoid IDs, emails, query text, and exception messages; count may scan or call the backend; service measures use cases while adapter measures storage access; Map is local per instance and is lost when the process stops.
 
-## Kết luận
+## Conclusion
 
-Theo dõi vận hành Spring Data KeyValue ở tầng ứng dụng nên kết hợp Gauge cho số entity, Counter cho lưu lượng và lỗi, Timer cho độ trễ. Đặt metric quanh ranh giới service giúp hiểu kết quả nghiệp vụ, đồng thời phân loại not_found riêng với lỗi persistence. Hãy giữ tags có cardinality thấp, đánh giá chi phí count trên adapter thật và diễn giải số liệu MapKeyValueAdapter trong phạm vi bộ nhớ của từng tiến trình.
-
+Application-layer operational monitoring for Spring Data KeyValue should combine Gauges for entity counts, Counters for throughput and errors, and Timers for latency. Placing metrics around the service boundary clarifies business outcomes while keeping not_found separate from persistence errors. Keep tags low-cardinality, evaluate count costs on the real adapter, and interpret MapKeyValueAdapter figures within the memory scope of each individual process.

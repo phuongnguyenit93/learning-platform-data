@@ -1,28 +1,28 @@
-# Hệ thống cùng phục vụ trình duyệt và client máy–máy
+# Systems Serving Both Browsers and Machine-to-Machine Clients
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Tích hợp ứng dụng**, người học có thể:
+After completing this lesson in the **Application Integration** chapter, learners can:
 
-- Phân tích một hệ thống Spring Security đồng thời phục vụ **người dùng qua trình duyệt** và **client máy–máy (machine-to-machine, M2M)**, thay vì áp một chính sách HTTP/security duy nhất cho mọi request.
-- Chỉ ra khác biệt giữa **session cookie do browser tự gửi** và **OAuth2 Bearer access token được tác nhân M2M chủ động gắn**; xác định khi nào phải kiểm soát CSRF.
-- Thiết kế các vùng URL/security chain độc lập cho **trang/form/browser API** và **integration API**, tránh sai thứ tự matcher, authentication fallback và đường vòng phân quyền.
-- Tích hợp **form login, session fixation protection, CSRF token, logout** cho browser; **client credentials, token validation, scope, audience và quyền trên tài nguyên** cho M2M.
-- Cấu hình ví dụ cho cả **Spring Security Servlet/Spring MVC** (`HttpSecurity`/`SecurityFilterChain`) và **Reactive/WebFlux** (`ServerHttpSecurity`/`SecurityWebFilterChain`).
-- Phân biệt **CORS, SameSite, CSP, HSTS, HTTP firewall, TLS, proxy header** và **CSRF**; hiểu lớp nào bảo vệ client nào.
-- Xác định chính sách lỗi phù hợp: **redirect tới login** cho navigation HTML, nhưng **`401`/`403` với `WWW-Authenticate`** khi cần cho M2M.
-- Viết kiểm thử âm/dương chứng minh **cookie-only không xác thực được M2M API**, token Bearer không trở thành session của browser, và POST của browser thiếu/sai CSRF token không gây tác động.
-- Xử lý các ca triển khai có **load balancer, shared session store, gateway, OAuth issuer, mTLS, secret rotation và observability**.
-- Đề xuất checklist duy trì ranh giới bảo mật khi thêm endpoint, client hoặc phương thức xác thực mới.
+- Analyze a Spring Security system serving both **browser users** and **machine-to-machine (M2M) clients** simultaneously, rather than forcing a single HTTP/security policy onto every request.
+- Explain the difference between **ambient session cookies sent automatically by browsers** and **OAuth2 Bearer access tokens actively attached by M2M callers**; determine where CSRF enforcement is required.
+- Design isolated URL regions/security chains for **browser pages/forms/APIs** and **integration APIs**, avoiding matcher ordering errors, authentication fallbacks, and authorization bypasses.
+- Integrate **form login, session fixation protection, CSRF tokens, and logout** for browsers alongside **client credentials, token validation, scopes, audience, and resource-level authorization** for M2M.
+- Configure examples for both **Spring Security Servlet/Spring MVC** (`HttpSecurity`/`SecurityFilterChain`) and **Reactive/WebFlux** (`ServerHttpSecurity`/`SecurityWebFilterChain`).
+- Distinguish **CORS, SameSite, CSP, HSTS, HTTP firewall, TLS, proxy headers**, and **CSRF**; understand which layer protects which client.
+- Define appropriate error contracts: **login redirects** for HTML navigations versus **`401`/`403` with `WWW-Authenticate`** where appropriate for M2M.
+- Write negative/positive tests proving **cookie-only calls cannot authenticate M2M APIs**, Bearer tokens do not create browser sessions, and browser POSTs with missing/wrong CSRF tokens cause zero side effects.
+- Handle deployment scenarios involving **load balancers, shared session stores, gateways, OAuth issuers, mTLS, secret rotation, and observability**.
+- Apply a checklist to preserve security boundaries whenever introducing new endpoints, clients, or authentication mechanisms.
 
-## 1. Bài toán tích hợp: hai kiểu client, một ứng dụng
+## 1. The Integration Problem: Two Client Types, One Application
 
-Giả sử một nền tảng quản lý đơn hàng cần đáp ứng đồng thời:
+Suppose an order management platform must serve two audiences at once:
 
-1. **Nhân viên truy cập browser** để xem dashboard, chỉnh hồ sơ, duyệt đơn và đăng xuất. Luồng này dùng trang HTML SSR hoặc SPA và có thể dùng **session cookie**.
-2. **Hệ thống đối tác/worker định kỳ** gọi API để gửi trạng thái xử lý đơn. Nó không có người dùng trực tiếp trước màn hình, nên dùng **OAuth2 client credentials grant** để lấy access token, rồi gửi **`Authorization: Bearer ...`** khi gọi Resource Server.
+1. **Staff using browsers** to view dashboards, edit profiles, approve orders, and log out. This flow uses SSR HTML or an SPA and relies on **session cookies**.
+2. **Partner systems or scheduled workers** calling an API to report order processing states. With no interactive user at a screen, they use the **OAuth2 client credentials grant** to obtain an access token and send **`Authorization: Bearer ...`** to the Resource Server.
 
-Hai request nhìn giống HTTP nhưng khác nguồn credential:
+Two requests look like ordinary HTTP yet carry credentials from completely different sources:
 
 ~~~http
 POST /web/profile HTTP/1.1
@@ -30,7 +30,7 @@ Host: platform.example.com
 Cookie: JSESSIONID=browser-session
 Content-Type: application/x-www-form-urlencoded
 
-displayName=Alice&_csrf=token-cua-phien
+displayName=Alice&_csrf=session-token
 ~~~
 
 ~~~http
@@ -42,58 +42,58 @@ Content-Type: application/json
 {"externalJobId":"partner-42","state":"DONE"}
 ~~~
 
-Request thứ nhất dựa vào **ambient credential**: browser tự đính kèm cookie khi chính sách cookie cho phép. Request thứ hai dựa vào **credential do client M2M chủ động đặt** và Resource Server xác minh theo chính sách access token.
+The first request relies on an **ambient credential**: the browser attaches the cookie automatically when cookie policies allow. The second relies on an **explicitly client-attached credential** validated by the Resource Server per access token policy.
 
-Nếu cấu hình `csrf.disable()` toàn ứng dụng vì “API M2M không cần CSRF”, browser POST có thể mất phòng vệ. Nếu bật form login trên mọi endpoint, M2M có thể nhận **redirect 302 về trang login** thay vì lỗi `401` dễ xử lý. Nếu để API M2M chấp nhận `JSESSIONID`, một request cookie-only có thể qua authentication mặc dù thiết kế ban đầu đòi Bearer token.
+If you configure `csrf.disable()` globally because "M2M APIs don't need CSRF," browser POSTs lose protection. If you enable form login across every route, M2M callers may receive **302 redirects to `/login`** instead of machine-friendly `401` errors. And if the M2M API accepts `JSESSIONID`, cookie-only requests can pass authentication even though the design expects Bearer tokens.
 
-**Vấn đề trọng tâm:** Hệ thống không chỉ có hai client, mà có **hai mô hình đe dọa và hai hợp đồng xác thực** cùng tồn tại.
+**Core issue:** The system does not merely have two clients—it has **two distinct threat models and two authentication contracts** coexisting side by side.
 
-### 1.1. Sơ đồ phân vùng
+### 1.1. Partitioning Diagram
 
 ~~~mermaid
 flowchart LR
-    B[Trình duyệt của nhân viên] -->|HTTPS + session cookie + CSRF với POST| E[Public HTTPS edge]
+    B[Staff browser] -->|HTTPS + session cookie + CSRF on POST| E[Public HTTPS edge]
     M[Partner worker / CLI] -->|HTTPS + Bearer access token| E
     E -->|/web/**, /login, /logout| W[Browser security chain]
     E -->|/integrations/**| A[M2M resource-server chain]
     W --> S[(Session store)]
     A --> I[JWT decoder / Token introspection]
-    W --> D[Domain services và database]
+    W --> D[Domain services and database]
     A --> D
     M -->|client_credentials| AS[Authorization Server]
-    AS -->|Access token scoped cho API| M
+    AS -->|Access token scoped for API| M
 ~~~
 
-Sơ đồ minh họa **hai security chains trong cùng Spring application**. Chúng có thể được triển khai thành hai dịch vụ tách biệt nếu mức độ cách ly/hạ tầng yêu cầu; nguyên tắc credential và ranh giới browser–M2M không đổi.
+This diagram shows **two security chains inside one Spring application**. They can also be deployed as separate services if isolation or infrastructure demands it; the credential principles and browser–M2M boundary stay the same.
 
-Trong module **SPRING_SECURITY_HTTP_PROTECTION**, kiến trúc này là điểm giao của **CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session** trên cả Servlet lẫn Reactive. Không một lớp bảo vệ duy nhất giải quyết toàn bộ hệ thống.
+Within the **SPRING_SECURITY_HTTP_PROTECTION** module, this architecture sits at the intersection of **CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection** on both Servlet and Reactive. No single protection layer secures the whole system on its own.
 
-### 1.2. Xác định từng client trước khi viết cấu hình
+### 1.2. Profile Each Client Before Writing Configuration
 
-| Thuộc tính | Browser người dùng | M2M client |
+| Attribute | Browser user | M2M client |
 |---|---|---|
-| Chủ thể | Người dùng cuối với role/authority | Ứng dụng/dịch vụ/partner với client identity |
-| Credential thường gặp | `JSESSIONID` hoặc `SESSION` cookie | `Authorization: Bearer access_token` |
-| Ai gửi credential? | Browser **tự gắn cookie** theo policy | SDK/CLI/service **chủ động gắn header** |
-| Cấp credential | Form login, OIDC web login, BFF session | OAuth2 client credentials hoặc cơ chế workload identity tương ứng |
-| Chống CSRF | Quan trọng với unsafe requests dùng cookie | Thường không cần CSRF dạng cookie **nếu thực sự bearer-only** |
-| Khi chưa xác thực | HTML redirect login hoặc API `401` theo loại request | `401` kèm Bearer challenge khi phù hợp |
-| Khi thiếu quyền | Trang lỗi `403` hoặc response API | `403`; có thể kèm `insufficient_scope` |
-| Thời gian sống | Session timeout, login/logout, session fixation | Access token TTL, secret rotation, token revocation |
-| Browser CORS | Có nếu JS gọi khác origin | Không cần CORS cho client HTTP không chạy trong browser |
-| Phân quyền nghiệp vụ | User và tài nguyên của user/tenant | Client/service, scopes, partner/tenant resources |
+| Actor | End user with roles/authorities | Application/service/partner with client identity |
+| Typical credential | `JSESSIONID` or `SESSION` cookie | `Authorization: Bearer access_token` |
+| Who sends it? | Browser **attaches cookie automatically** per policy | SDK/CLI/service **explicitly sets header** |
+| Credential issuance | Form login, OIDC web login, BFF session | OAuth2 client credentials or equivalent workload identity |
+| CSRF protection | Essential on cookie-authenticated unsafe requests | Typically no cookie-style CSRF **when genuinely bearer-only** |
+| Unauthenticated response | HTML login redirect or API `401` depending on request type | `401` with Bearer challenge where appropriate |
+| Insufficient permission | `403` error page or API response | `403`; may include `insufficient_scope` |
+| Lifetime | Session timeout, login/logout, session fixation | Access token TTL, secret rotation, token revocation |
+| Browser CORS | Required if JS calls cross-origin | Unnecessary for non-browser HTTP clients |
+| Business authorization | User and user/tenant resources | Client/service, scopes, partner/tenant resources |
 
-### 1.3. Một session cookie không phải Bearer token
+### 1.3. A Session Cookie Is Not a Bearer Token
 
-**Session ID** chỉ giúp server tìm phiên và `SecurityContext` theo cấu hình. Không render session ID thành hidden field, không dùng làm CSRF token, không đưa nó vào header Bearer như một access token.
+A **Session ID** only lets the server look up a session and `SecurityContext` per configuration. Never render the session ID into a hidden form field, never use it as a CSRF token, and never send it inside an `Authorization: Bearer` header like an access token.
 
-Ngược lại, một JWT có chữ ký **đặt trong cookie HttpOnly** vẫn là **credential được browser tự gửi**, nên không trở thành mô hình bearer-only chỉ vì định dạng token là JWT hoặc API đặt stateless.
+Conversely, a signed JWT **stored in an `HttpOnly` cookie** remains an **ambient browser-sent credential**, so it does not become bearer-only simply because the token format is JWT or the API is marked stateless.
 
-## 2. Threat model: tại sao không dùng một quy tắc CSRF chung?
+## 2. Threat Model: Why One Global CSRF Rule Cannot Fit Both
 
-### 2.1. Browser có nguy cơ CSRF khi tự gửi cookie
+### 2.1. Browsers Face CSRF When Automatically Sending Cookies
 
-Giả sử nhân viên Alice đang đăng nhập `https://platform.example.com`. Nếu một trang khác khiến browser gửi:
+Suppose staff member Alice is logged into `https://platform.example.com`. If another page tricks her browser into submitting:
 
 ~~~http
 POST /web/profile HTTP/1.1
@@ -104,13 +104,13 @@ Content-Type: application/x-www-form-urlencoded
 displayName=AttackerChosen
 ~~~
 
-cookie có thể được tự gửi tùy SameSite/ngữ cảnh. Nếu server chấp nhận POST và không kiểm CSRF token, một hành động giả mạo có thể được thực hiện dưới phiên Alice.
+the cookie may be attached automatically depending on `SameSite` and site context. If the server processes the POST without verifying a CSRF token, a forged action executes under Alice's session.
 
-Tại `/web/**`, lớp CSRF nên yêu cầu **submitted token** từ form/header khớp **expected token** được repository quản lý theo phiên/ngữ cảnh.
+Under `/web/**`, the CSRF layer must require a **submitted token** from a form or header matching the **expected token** managed by the session-bound repository.
 
-### 2.2. M2M bearer-only có mô hình CSRF khác
+### 2.2. Bearer-Only M2M Has a Different CSRF Profile
 
-Một máy đối tác gửi:
+A partner machine sends:
 
 ~~~http
 POST /integrations/jobs HTTP/1.1
@@ -121,85 +121,85 @@ Content-Type: application/json
 {"externalJobId":"partner-42","state":"DONE"}
 ~~~
 
-Một website bên ngoài thông thường không biết `ACCESS_TOKEN_PARTNER_42` và không thể khiến browser tự lấy token của worker rồi thêm header đó.
+An ordinary external website does not know `ACCESS_TOKEN_PARTNER_42` and cannot make a browser automatically fetch the worker's token and inject that header.
 
-**Có thể miễn kiểm tra CSRF cho nhóm route này** nếu hệ thống đã chứng minh tất cả điều kiện:
+**CSRF checks may be exempted on this route group** once all of these are proven:
 
-- Route M2M **chỉ** chấp nhận Bearer access token do client đặt.
-- **Không** chấp nhận session cookie, JWT cookie, Basic auth tự gửi, client certificate của browser hoặc SSO gateway tự phục hồi phiên dưới cùng route.
-- Security chain có matcher rõ ràng và không có filter khác xử lý cookie trước/sau bằng cơ chế auth phụ.
-- Không có endpoint browser-auth như `/integrations/refresh` vô tình nằm trong vùng đã miễn CSRF.
-- Token bắt buộc có issuer/audience/scope/client identity đúng và được phân quyền theo resource.
-- Test **cookie-only request** bị từ chối, trong khi **Bearer hợp lệ** mới được phép.
+- M2M routes accept **only** client-placed Bearer access tokens.
+- They **reject** session cookies, JWT cookies, browser-cached Basic auth, browser client certificates, or SSO gateways restoring sessions on those routes.
+- The security chain has a strict matcher and no other filter performs secondary cookie authentication before or after it.
+- No browser-auth endpoint like `/integrations/refresh` accidentally lands inside the CSRF-exempt region.
+- Tokens strictly enforce issuer, audience, scope, client identity, and per-resource authorization.
+- Tests verify **cookie-only requests** fail while **valid Bearer requests** succeed.
 
-**Tắt CSRF không làm token Bearer an toàn hơn.** Rủi ro chính chuyển sang **đánh cắp token, replay, lộ client secret, sai issuer/audience/scope và object-level authorization**.
+**Disabling CSRF does not make Bearer tokens safer.** The primary threats shift to **token theft, replay, client secret leaks, wrong issuer/audience/scope, and broken object-level authorization**.
 
-### 2.3. Bảng kết hợp credential và cơ chế phù hợp
+### 2.3. Matrix Pairing Credentials and Appropriate Defenses
 
-| Request | Credential backend thực sự nhận | CSRF trên unsafe request? | Lý do |
+| Request | Credential backend actually accepts | CSRF on unsafe request? | Reason |
 |---|---|---|---|
-| Browser form POST | Session cookie | **Có** | Browser tự gửi cookie |
-| SPA cùng origin gọi browser API | Session cookie + JSON | **Có** | JSON không tự loại CSRF |
-| SPA cross-origin nhưng cùng site | Session cookie + CORS | **Có** | CORS không thay CSRF |
-| Browser gửi JWT qua cookie | JWT cookie HttpOnly | **Cần đánh giá và thường có** | Cookie vẫn ambient |
-| M2M dùng Bearer header duy nhất | Header do service chủ động gắn | **Thường không cần kiểu cookie** | Không có cookie/browser credential fallback |
-| SPA gọi bearer-only API | Bearer do JS chủ động gắn | **Có thể miễn nếu chứng minh bearer-only** | Không tự gửi access token từ JS memory |
-| M2M API cũng chấp nhận cookie | Bearer **hoặc** session cookie | **Không đủ điều kiện miễn chung** | Có đường ambient credential |
-| Browser→BFF→M2M API | Cookie browser→BFF, Bearer BFF→API | **Có tại BFF** | Upstream Bearer không loại CSRF tại browser entry |
-| Refresh endpoint dùng refresh cookie | Refresh token cookie | **Cần đánh giá riêng** | Cookie tự gửi, tác động đến token lifecycle |
-| API dùng HTTP Basic trên browser | Basic được browser nhớ/gửi trong một số ngữ cảnh | **Cần đánh giá** | Header Authorization không chứng minh client tự quyết định |
+| Browser form POST | Session cookie | **Yes** | Browser sends cookie automatically |
+| Same-origin SPA calling browser API | Session cookie + JSON | **Yes** | JSON does not prevent CSRF by itself |
+| Cross-origin yet same-site SPA | Session cookie + CORS | **Yes** | CORS does not replace CSRF |
+| Browser sending JWT in cookie | `HttpOnly` JWT cookie | **Needs evaluation and usually yes** | Cookie remains ambient |
+| M2M using Bearer header exclusively | Explicitly attached service header | **Usually no cookie-style CSRF needed** | Zero cookie/browser credential fallback |
+| SPA calling bearer-only API | JS-attached Bearer | **May exempt if bearer-only proven** | Access token in JS memory is not auto-sent |
+| M2M API also accepting cookies | Bearer **or** session cookie | **Not eligible for general exemption** | Ambient credential path exists |
+| Browser→BFF→M2M API | Cookie browser→BFF, Bearer BFF→API | **Yes at the BFF** | Downstream Bearer does not remove CSRF at browser entry |
+| Refresh endpoint using refresh cookie | Refresh token cookie | **Evaluate separately** | Ambient cookie affecting token lifecycle |
+| API using HTTP Basic in browsers | Basic cached/auto-sent in some contexts | **Needs evaluation** | `Authorization` header alone does not prove explicit client placement |
 
-### 2.4. CORS không thay CSRF hoặc authentication
+### 2.4. CORS Does Not Replace CSRF or Authentication
 
-**CORS** quyết định JavaScript ở origin ngoài có được browser cho phép đọc response và dùng một số kiểu request cross-origin hay không. Một HTML form có thể **gửi request** mà không cần được CORS cho phép đọc response.
+**CORS** controls whether JavaScript on an external origin is allowed by the browser to read responses and issue certain cross-origin requests. An HTML form can still **send a request** without CORS allowing the page to read the response.
 
-Nếu M2M là client HTTP server-to-server, **CORS của browser không bảo vệ API trước client đó**. Nếu kẻ tấn công có Bearer token bị lộ, họ có thể gọi API bằng cURL mà không cần Origin được CORS allowlist.
+When M2M callers are server-to-server HTTP clients, **browser CORS offers zero protection against them**. An attacker holding a leaked Bearer token can invoke the API with `curl` without any CORS-allowlisted `Origin`.
 
-### 2.5. XSS vẫn có thể vượt ý định của CSRF
+### 2.5. XSS Can Still Bypass CSRF Intent
 
-Một script độc hại thực thi **trong origin browser hợp lệ** có thể đọc CSRF token từ HTML/endpoint cho client hợp lệ rồi gọi endpoint dưới phiên người dùng. Vì vậy CSRF token không thay **output encoding, CSP, DOM sanitization, dependency hygiene và phân quyền theo resource**.
+Malicious script executing **inside the legitimate browser origin** can read CSRF tokens from HTML or token endpoints and call endpoints under the user's session. Thus, CSRF tokens do not replace **output encoding, CSP, DOM sanitization, dependency hygiene, and per-resource authorization**.
 
-## 3. Thiết kế URL contract để hai nhóm không chồng lấn
+## 3. Designing a Non-Overlapping URL Contract
 
-Bài sử dụng **hai vùng chức năng rõ ràng**:
+This lesson uses **two distinct functional zones**:
 
 | Public endpoint | Client | Authentication | CSRF policy |
 |---|---|---|---|
-| `GET /login` | Browser | Cho phép anonymous đọc trang login | Không yêu cầu token trên GET |
-| `POST /login` | Browser | Form authentication | **Bắt buộc CSRF** |
-| `GET /web/profile` | Browser | Session cookie | GET chỉ đọc |
-| `POST /web/profile` | Browser | Session cookie | **Bắt buộc CSRF** |
-| `POST /logout` | Browser | Session cookie | **Bắt buộc CSRF** |
-| `GET /assets/**` | Browser | Anonymous đọc asset | GET chỉ đọc |
-| `POST /integrations/jobs` | M2M | Chỉ OAuth Bearer token, `SCOPE_jobs:write` | Có thể miễn khi bearer-only được chứng minh |
-| `GET /integrations/jobs/{id}` | M2M | Chỉ OAuth Bearer token, `SCOPE_jobs:read` | GET chỉ đọc |
-| `GET /integrations/health` | Nội bộ theo policy | Không công khai mặc định | Tách health/actuator khỏi route nghiệp vụ |
-| `POST /web/api/profile` (nếu có SPA) | Browser JS | Cookie session | **Bắt buộc CSRF header** |
+| `GET /login` | Browser | Anonymous access to login page | No token required on GET |
+| `POST /login` | Browser | Form authentication | **CSRF required** |
+| `GET /web/profile` | Browser | Session cookie | Read-only GET |
+| `POST /web/profile` | Browser | Session cookie | **CSRF required** |
+| `POST /logout` | Browser | Session cookie | **CSRF required** |
+| `GET /assets/**` | Browser | Anonymous asset reads | Read-only GET |
+| `POST /integrations/jobs` | M2M | OAuth Bearer token only, `SCOPE_jobs:write` | May exempt once bearer-only proven |
+| `GET /integrations/jobs/{id}` | M2M | OAuth Bearer token only, `SCOPE_jobs:read` | Read-only GET |
+| `GET /integrations/health` | Internal per policy | Not public by default | Separate health/actuator from business routes |
+| `POST /web/api/profile` (if SPA exists) | Browser JS | Session cookie | **CSRF header required** |
 
-Không có quy tắc “API JSON là stateless” chỉ từ path tên `/api`. **Route và cách credential được chấp nhận** mới quyết định chính sách.
+There is no rule that "JSON APIs are stateless" simply because a path starts with `/api`. **Routes and accepted credentials** determine the security policy.
 
-### 3.1. Vì sao nên tách route thay vì cho cùng endpoint nhận hai auth kiểu?
+### 3.1. Why Separate Routes Instead of Dual-Auth on One Endpoint?
 
-Một controller `POST /orders` vừa nhận `JSESSIONID`, vừa nhận Bearer token làm khó:
+A single `POST /orders` controller accepting both `JSESSIONID` and Bearer tokens complicates:
 
-- Xác định **authentication nào thắng** nếu request gửi cả cookie và Bearer;
-- Truy nguyên lỗi 401/403 hay redirect;
-- Biết nơi nào CSRF phải được áp;
-- Đặt quota/audit cho user vs machine principal;
-- Giải thích quyền theo user hay client;
-- Đảm bảo Spring Security chain phù hợp với gateway/proxy rewrite.
+- Deciding **which authentication wins** if both cookie and Bearer arrive;
+- Debugging `401`/`403` vs. redirects;
+- Knowing where CSRF must apply;
+- Applying quotas and audit trails for human vs. machine principals;
+- Enforcing permissions by user vs. client;
+- Keeping Spring Security chains aligned with gateway/proxy rewrites.
 
-Một hệ thống có thể **cố ý** cho hai nhóm dùng chung endpoint, nhưng khi đó phải thiết kế **quy tắc lựa chọn credential và chống downgrade** rất rõ, có test cả kết hợp cookie+header. Trong bài này, tách `/web/**` và `/integrations/**` giúp thiết kế dễ kiểm chứng hơn.
+A system may **intentionally** share an endpoint across both groups, but only with explicit **credential precedence and anti-downgrade rules**, tested with combined cookie+header inputs. Here, splitting `/web/**` and `/integrations/**` makes boundaries far easier to verify.
 
-### 3.2. Đặt fail-closed cho URL ngoài thiết kế
+### 3.2. Fail Closed for Unexpected URLs
 
-Route **không thuộc `/integrations/**`** không nên tình cờ được Resource Server chain xử lý và miễn CSRF. Một fallback web chain có thể yêu cầu authentication hoặc một deny-all chain riêng cho những URL không công khai.
+Routes **outside `/integrations/**`** must never accidentally land in the Resource Server chain and lose CSRF protection. A fallback web chain can require authentication, or a dedicated deny-all chain can lock down non-public paths.
 
-**Sai lầm phổ biến:** Dùng `securityMatcher("/**")` ở chain M2M ưu tiên trước, rồi kỳ vọng chain browser ở phía sau vẫn được chạy. Trong Spring Security, **chỉ chain phù hợp đầu tiên được chọn** trên mỗi request; chain tiếp theo không được ghép thêm để “bù” CSRF.
+**Common mistake:** Putting `securityMatcher("/**")` on the higher-priority M2M chain and assuming the browser chain behind it will still run. In Spring Security, **only the first matching chain executes** per request; subsequent chains do not stack to "add back" CSRF.
 
-## 4. Luồng trình duyệt: session, form, CSRF và logout
+## 4. Browser Flow: Sessions, Forms, CSRF, and Logout
 
-### 4.1. Trình tự chuẩn
+### 4.1. Standard Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -210,47 +210,47 @@ sequenceDiagram
     participant C as Web Controller/Service
 
     B->>S: GET /login
-    S->>R: Tạo/tải token cho phiên ban đầu
+    S->>R: Create/load token for initial session
     S-->>B: HTML login form + CSRF token
-    U->>B: Điền username/password
+    U->>B: Enter username/password
     B->>S: POST /login + cookie + submitted CSRF
-    S->>R: Đối chiếu expected vs submitted
-    S->>S: Authentication, chống session fixation
-    S-->>B: Redirect + session cookie hiện hành
+    S->>R: Compare expected vs submitted
+    S->>S: Authenticate, session fixation protection
+    S-->>B: Redirect + active session cookie
     B->>S: GET /web/profile + cookie
-    S->>C: Đọc hồ sơ theo principal Alice
-    C-->>B: HTML form + CSRF token phù hợp
+    S->>C: Read profile for principal Alice
+    C-->>B: HTML form + valid CSRF token
     B->>S: POST /web/profile + cookie + token
     S->>R: CSRF validation
-    S->>C: Authorization, cập nhật có transaction
-    C-->>B: Redirect tới GET (PRG)
+    S->>C: Authorize, transactional update
+    C-->>B: Redirect to GET (PRG)
     B->>S: POST /logout + cookie + CSRF
-    S->>S: Logout và dọn phiên/authentication
-    S-->>B: Redirect login theo policy
+    S->>S: Log out and clear session/authentication
+    S-->>B: Redirect to login per policy
 ~~~
 
-Giữ ý nghĩa của method:
+Preserve HTTP method semantics:
 
-- **GET** chỉ đọc hoặc render form; không tạo ra tác động nghiệp vụ như xóa đơn/đăng xuất ngay.
-- **POST/PUT/PATCH/DELETE** xử lý thay đổi trạng thái và được CSRF filter kiểm tra theo matcher mặc định hoặc cấu hình.
-- **POST login** vẫn có thể yêu cầu CSRF dù user **chưa đăng nhập** (login CSRF).
-- **POST logout** cần token nếu ứng dụng dùng browser session; `GET /logout` có thể hiển thị xác nhận chứ không tự đăng xuất.
-- **Post/Redirect/Get (PRG)** giúp tránh resubmit do Refresh, nhưng **không thay CSRF hoặc idempotency key**.
+- **GET** only reads or renders forms; never trigger business mutations such as deleting orders or logging out immediately.
+- **POST/PUT/PATCH/DELETE** perform state changes and pass through the CSRF filter per default or explicit matchers.
+- **POST login** can still require CSRF even though the user is **not yet logged in** (login CSRF).
+- **POST logout** requires a token when using browser sessions; `GET /logout` may render a confirmation page without logging out automatically.
+- **Post/Redirect/Get (PRG)** prevents accidental resubmission on Refresh, **but does not replace CSRF or idempotency keys**.
 
-### 4.2. Session cookie và CSRF token không giống nhau
+### 4.2. Session Cookies and CSRF Tokens Are Not the Same
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque-random-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-- `JSESSIONID` là **credential tra phiên**, browser gửi tự động khi policy cho phép.
-- `HttpOnly` hạn chế JavaScript đọc session ID, **không ngăn browser gửi cookie**.
-- `SameSite=Lax/Strict` giảm nhiều ngữ cảnh cross-site nhưng không loại mọi trường hợp (đặc biệt same-site cross-origin); nó **không thay CSRF token**.
-- CSRF token có thể được đưa vào **hidden form field** hoặc custom HTTP header; không đưa session ID vào form.
+- `JSESSIONID` is the **session lookup credential**, sent automatically by the browser when policy permits.
+- `HttpOnly` keeps JavaScript from reading the session ID, **not from triggering browser cookie attachment**.
+- `SameSite=Lax/Strict` narrows cross-site contexts without eliminating all vectors (notably same-site cross-origin); it **never replaces CSRF tokens**.
+- CSRF tokens go in **hidden form fields** or custom HTTP headers; never embed the session ID in forms.
 
-### 4.3. Khi browser dùng SPA thay HTML form
+### 4.3. When Browsers Use an SPA Instead of HTML Forms
 
-Với `fetch("/web/api/profile", {...})` sử dụng session cookie, SPA cần chủ động gửi token:
+With `fetch("/web/api/profile", {...})` authenticated by a session cookie, the SPA must explicitly attach the token:
 
 ~~~javascript
 const response = await fetch("/web/api/profile", {
@@ -264,15 +264,15 @@ const response = await fetch("/web/api/profile", {
 });
 ~~~
 
-`csrfTokenFromApp` phải được cấp từ repository/request handler qua HTML, meta tag hoặc endpoint JSON phù hợp, **không tự đoán token**. Với Spring Security Servlet, biểu diễn token gửi cho form có thể **XOR-masked**; SPA/cookie raw token có thể cần handler riêng theo version. Không giải quyết mismatch bằng cách tắt CSRF ở cả hệ thống.
+`csrfTokenFromApp` must be obtained from the repository/request handler via HTML, a meta tag, or a proper JSON endpoint—**never guessed**. In Spring Security Servlet, rendered form tokens may be **XOR-masked**; SPA/cookie raw tokens may need a dedicated handler depending on version. Never resolve a mismatch by disabling CSRF system-wide.
 
-Nếu frontend khác origin, browser còn phải tuân theo **CORS** và `fetch.credentials`; việc có CORS không làm CSRF biến mất khi authentication dựa vào cookie.
+If the frontend runs on a different origin, the browser also enforces **CORS** and `fetch.credentials`; enabling CORS never eliminates CSRF when authentication relies on cookies.
 
-## 5. Luồng M2M: client credentials → access token → Resource Server
+## 5. M2M Flow: Client Credentials → Access Token → Resource Server
 
-### 5.1. Không có browser user trong grant này
+### 5.1. No Browser User in This Grant
 
-Trong OAuth 2.0 **client credentials grant**, một confidential client được Authorization Server xác thực và cấp access token để hoạt động theo **quyền của chính client**, không phải vì một nhân viên đang đăng nhập trang web.
+In OAuth 2.0's **client credentials grant**, a confidential client authenticates to the Authorization Server and receives an access token to act under the **client's own permissions**, not on behalf of a staff member sitting at a browser.
 
 ~~~mermaid
 sequenceDiagram
@@ -282,19 +282,19 @@ sequenceDiagram
     participant D as Job Service/Database
 
     M->>AS: POST token endpoint, grant_type=client_credentials
-    AS->>AS: Xác thực client, kiểm policy, audience và scopes
+    AS->>AS: Authenticate client, check policy, audience, scopes
     AS-->>M: access_token + expires_in + token_type Bearer
     M->>API: POST /integrations/jobs + Bearer token
-    API->>API: Xác minh issuer/signature/audience/expiry
-    API->>API: Kiểm tra SCOPE_jobs:write và client identity
-    API->>D: Authorization theo partner/job, validate và ghi
-    D-->>API: Kết quả
-    API-->>M: 2xx hoặc lỗi máy có thể xử lý
+    API->>API: Verify issuer/signature/audience/expiry
+    API->>API: Check SCOPE_jobs:write and client identity
+    API->>D: Partner/job authorization, validate and persist
+    D-->>API: Result
+    API-->>M: 2xx or machine-parseable error
 ~~~
 
-**Lưu ý:** Spring Security OAuth2 Resource Server chỉ **kiểm tra** access token được gửi vào API; nó không mặc định là **Authorization Server** và không tự sinh token từ client credentials. Authorization Server có thể là sản phẩm/dịch vụ riêng được tin cậy.
+**Note:** Spring Security OAuth2 Resource Server only **validates** incoming access tokens on the API; it is not an **Authorization Server** by default and does not mint tokens from client credentials. The Authorization Server is typically a separate trusted component or product.
 
-### 5.2. Ví dụ request đến token endpoint
+### 5.2. Example Request to the Token Endpoint
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -305,7 +305,7 @@ Authorization: Basic BASE64_OF_CLIENT_ID_AND_SECRET
 grant_type=client_credentials&scope=jobs%3Awrite
 ~~~
 
-Đây là **minh họa của một phương thức client authentication tại Authorization Server**; token endpoint cũng có thể yêu cầu private_key_jwt hoặc mTLS tùy provider. `Authorization: Basic` trong request **server→Authorization Server** không chứng minh một Resource API cho browser có thể miễn CSRF nếu nó chấp nhận Basic auth.
+This illustrates **one client authentication method at the Authorization Server**; token endpoints may also require `private_key_jwt` or mTLS depending on provider policy. Using `Authorization: Basic` on **server→Authorization Server** calls does not mean a browser-accessible Resource API accepting Basic auth can skip CSRF.
 
 Response:
 
@@ -318,9 +318,9 @@ Response:
 }
 ~~~
 
-Token format có thể là opaque hoặc JWT; **không suy ra** chỉ từ trường `access_token`. Token này phải được cấp với **audience** cho Resource API, scope tối thiểu và TTL phù hợp.
+The token format may be opaque or JWT; **do not assume one or the other** solely from the `access_token` field name. Tokens must carry the target Resource API's **audience**, least-privilege scopes, and an appropriate TTL.
 
-### 5.3. Partner worker chủ động thêm Bearer
+### 5.3. Partner Worker Explicitly Attaches Bearer
 
 ~~~http
 POST /integrations/jobs HTTP/1.1
@@ -332,65 +332,65 @@ Idempotency-Key: job-event-42
 {"externalJobId":"42","state":"DONE"}
 ~~~
 
-`Idempotency-Key` là một cơ chế ứng dụng tùy chọn để tránh tác động trùng khi client retry; nó **không phải CSRF token** và Resource Server không tự cung cấp đúng-once processing chỉ vì có header này.
+`Idempotency-Key` is an optional application pattern to prevent duplicate writes on client retries; it is **not a CSRF token**, and the Resource Server does not magically provide exactly-once processing just from the header's presence.
 
-Client M2M nên:
+M2M clients should:
 
-- Giữ **client credentials và access token** ở secret store/process memory theo chính sách, không hardcode vào repository;
-- Sử dụng HTTPS/TLS verification, không ghi Bearer token vào request/response logs;
-- Cache access token trong thời gian hợp lý, chủ động lấy token mới trước expiry theo policy;
-- Xử lý `401` (token không được chấp nhận), `403` (thiếu scope/permission), `429`/`503` theo backoff có giới hạn;
-- Không retry thao tác không idempotent mù quáng;
-- Bảo vệ quyền theo **client/partner/tenant** và object-level authorization.
+- Store **client credentials and access tokens** in a secret store or process memory per policy, never hardcoded in repositories;
+- Enforce HTTPS/TLS verification and never write Bearer tokens into request/response logs;
+- Cache access tokens responsibly and refresh proactively before expiration per policy;
+- Handle `401` (rejected token), `403` (missing scope/permission), and `429`/`503` with bounded backoff;
+- Never blindly retry non-idempotent operations;
+- Enforce **client/partner/tenant** permissions and object-level authorization server-side.
 
-### 5.4. Không gán M2M client thành user tùy tiện
+### 5.4. Never Treat an M2M Client as an Arbitrary End User
 
-Với grant type `client_credentials`, token có thể có claim `client_id`, `azp` hoặc `sub` tùy Authorization Server. Không **giả định `sub` luôn là user hoặc luôn bằng client_id`**. Resource Server nên:
+Under `client_credentials`, tokens may carry `client_id`, `azp`, or `sub` depending on the Authorization Server. Never **assume `sub` is always a human user or always equals `client_id`**. The Resource Server should:
 
-1. Xác minh token đến từ issuer tin cậy, dành cho audience đúng;
-2. Đọc client identity từ claim được provider bảo đảm qua cấu hình;
-3. Map client vào partner/service account được cấp quyền;
-4. Kiểm tra partner đó có quyền trên `externalJobId`/tenant hay không;
-5. Audit theo **client identity và tác động**, không tạo ra “người dùng Alice” nếu không có delegation hợp lệ.
+1. Verify the token came from a trusted issuer for the expected audience;
+2. Extract client identity from the provider-guaranteed claim per configuration;
+3. Map the client to its authorized partner/service account;
+4. Verify that partner owns or can access `externalJobId`/tenant;
+5. Audit by **client identity and action**, rather than inventing "user Alice" without a formal delegation flow.
 
-Khi M2M thật sự thực hiện hành động **thay mặt user**, cần một **mô hình delegation/token exchange** có bằng chứng quyền riêng, không tự thêm userId vào JSON rồi coi đó là danh tính.
+When M2M genuinely acts **on behalf of a user**, use a proper **delegation/token-exchange model** with verifiable user proof—never let JSON payloads pass a `userId` as an identity claim.
 
-## 6. Phân vùng bảo mật theo nguồn credential, không theo Content-Type
+## 6. Partition Security by Credential Source, Not by Content-Type
 
-Những suy luận sau **không đủ**:
+These heuristics are **insufficient**:
 
-- “Request có `Content-Type: application/json` nên không có CSRF.” Sai: browser vẫn có thể gửi cookie và server có thể nhận các request tương đương.
-- “JWT là stateless nên không có CSRF.” Sai nếu JWT được đặt trong cookie.
-- “M2M dùng `Authorization` nên không cần kiểm chứng token.” Sai: Bearer có thể hết hạn, bị đánh cắp, sai audience/scope.
-- “CORS đã khóa origin nên POST không thể bị giả mạo.” Sai: CORS không chặn tất cả HTTP requests hoặc non-browser clients.
-- “Có `SessionCreationPolicy.STATELESS` là chứng minh không có cookie fallback.” Chưa đủ nếu custom filter/gateway vẫn xác thực cookie.
-- “Một request có Bearer header thì được bỏ qua CSRF ở mọi route.” Sai nếu route browser vẫn có thể xác thực bằng cookie.
+- "The request uses `Content-Type: application/json`, so CSRF doesn't apply." False: browsers can still attach cookies and servers can accept equivalent requests.
+- "JWTs are stateless, so there is no CSRF." False whenever a JWT travels in a cookie.
+- "M2M sends `Authorization`, so token checks aren't needed." False: Bearer tokens can expire, leak, or carry wrong audience/scopes.
+- "CORS restricts origins, so POSTs cannot be forged." False: CORS does not block all HTTP requests or non-browser callers.
+- "Configuring `SessionCreationPolicy.STATELESS` proves there is no cookie fallback." Insufficient if custom filters or gateways still authenticate cookies.
+- "Any request with a Bearer header can skip CSRF on any route." False if browser routes still authenticate via cookies.
 
-**Nguyên tắc triển khai:** Tách theo `securityMatcher` và xác định rõ **một authentication entry point + credential contract** cho mỗi vùng, rồi kiểm thử toàn bộ trường hợp credential bị thiếu, sai, trùng hoặc rơi vào vùng khác.
+**Implementation principle:** Partition via `securityMatcher`, define **one explicit authentication entry point and credential contract** per zone, and test all missing, invalid, combined, and cross-zone credential combinations.
 
-## 7. Ma trận thiết kế trước khi code
+## 7. Design Matrix Before Writing Code
 
-| Thuộc tính | Browser chain | M2M Resource Server chain |
+| Property | Browser chain | M2M Resource Server chain |
 |---|---|---|
-| URL | `/login`, `/logout`, `/web/**`, `/assets/**` | `/integrations/**` |
-| Authentication | Form login hoặc browser SSO → session | OAuth2 Bearer access token |
-| Authentication storage | `HttpSession`/`WebSession` | Không lưu security context vào browser session |
-| CSRF | **Bật** với unsafe requests | Có thể **miễn** vì bearer-only đã chứng minh |
-| Form login/HTTP Basic | Form login có kiểm soát | Tắt form login và HTTP Basic |
-| JWT/opaque validation | Không mặc định là auth của browser | Issuer, signature/active, audience, timestamps, scopes |
-| Authorization | Role + quyền user/tenant | Scope + quyền client/partner/tenant |
-| Lỗi thiếu auth | Redirect login cho HTML hoặc 401 cho browser API | **401 Bearer** |
-| Lỗi thiếu quyền | `403`/UI error | **403**, có thể Bearer insufficient_scope |
-| CORS | Nếu SPA/browser JS khác origin | Thường không cần cho M2M HTTP clients |
-| Session cookie | `Secure; HttpOnly; SameSite` phù hợp | Không dùng để authenticate |
-| Audit | User identity + session context đã khử bí mật | Client identity + partner + token metadata đã khử bí mật |
-| Testing | GET form → POST token đúng/thiếu/sai → logout | Bearer hợp lệ/không/khác audience/scope; cookie-only fail |
+| URLs | `/login`, `/logout`, `/web/**`, `/assets/**` | `/integrations/**` |
+| Authentication | Form login or browser SSO → session | OAuth2 Bearer access token |
+| Authentication storage | `HttpSession`/`WebSession` | Never store security context in browser sessions |
+| CSRF | **Enabled** on unsafe requests | May be **exempted** once bearer-only is proven |
+| Form login / HTTP Basic | Controlled form login | Disable form login and HTTP Basic |
+| JWT / opaque validation | Not the browser auth mechanism by default | Issuer, signature/active, audience, timestamps, scopes |
+| Authorization | Roles + user/tenant permissions | Scopes + client/partner/tenant permissions |
+| Unauthenticated error | Login redirect for HTML or `401` for browser APIs | **`401` Bearer** |
+| Permission error | `403` / UI error | **`403`**, optionally Bearer `insufficient_scope` |
+| CORS | Only if cross-origin browser JS calls API | Usually unnecessary for M2M HTTP clients |
+| Session cookie | Appropriate `Secure; HttpOnly; SameSite` | Never used to authenticate |
+| Audit | Redacted user identity + session context | Redacted client identity + partner + token metadata |
+| Testing | GET form → POST valid/missing/wrong token → logout | Valid/invalid/wrong-audience/wrong-scope Bearer; cookie-only fails |
 
-## 8. Servlet/Spring MVC: hai SecurityFilterChain không chồng lấn
+## 8. Servlet/Spring MVC: Two Non-Overlapping SecurityFilterChains
 
-### 8.1. Dependency và giả thiết
+### 8.1. Dependencies and Assumptions
 
-Ví dụ dưới đây dùng Spring Boot với Servlet MVC và Spring Security hiện đại, với những nhóm dependency tương ứng:
+The example below uses Spring Boot with Servlet MVC and modern Spring Security, with corresponding dependency groups:
 
 ~~~text
 spring-boot-starter-web
@@ -401,15 +401,15 @@ spring-security-test                       (test scope)
 spring-boot-starter-test                   (test scope)
 ~~~
 
-Dùng version do Spring Boot BOM quản lý; tránh tự ghép các phiên bản Spring Security không tương thích. Ví dụ chưa cung cấp user store/password encoder thật; ứng dụng cần `UserDetailsService` hoặc authentication provider, cùng integration service và database của riêng nó.
+Use versions managed by the Spring Boot BOM; avoid mixing incompatible Spring Security artifacts manually. This example omits a real user store/password encoder; applications must configure a `UserDetailsService` or authentication provider plus their own integration service and database.
 
 **Security contract:**
 
-- `/integrations/**`: **M2M Resource Server** kiểm Bearer JWT, không chấp nhận form login/Basic/session cookie.
-- Các đường còn lại: **Browser chain** với form login, session cookie, CSRF cho unsafe request; route ngoài dự kiến phải có authentication/authorization hoặc deny theo policy.
-- Một request chỉ đi qua **chain đầu tiên có matcher phù hợp**, không chạy cả hai liên tiếp.
+- `/integrations/**`: **M2M Resource Server** validating Bearer JWTs; rejects form login, Basic auth, and session cookies.
+- Remaining paths: **Browser chain** with form login, session cookies, and CSRF on unsafe requests; unexpected routes require authentication or explicit denial per policy.
+- Each request enters **only the first chain whose matcher matches**, never both sequentially.
 
-### 8.2. Chain M2M ưu tiên cao và có phạm vi hẹp
+### 8.2. High-Priority, Narrowly Scoped M2M Chain
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -449,7 +449,7 @@ class ServletHybridSecurityConfig {
             .oauth2ResourceServer(oauth -> oauth
                 .jwt(Customizer.withDefaults()))
 
-            // Chỉ miễn khi chain này thật sự bearer-only.
+            // Exempt only because this chain is strictly bearer-only.
             .csrf(AbstractHttpConfigurer::disable)
 
             .build();
@@ -464,7 +464,7 @@ class ServletHybridSecurityConfig {
                     "/login", "/assets/**", "/css/**", "/error"
                 ).permitAll()
                 .requestMatchers("/web/**").authenticated()
-                // Không để URL mới tự động mở công khai.
+                // Do not leave new URLs open by accident.
                 .anyRequest().authenticated()
             )
             .formLogin(login -> login
@@ -476,38 +476,38 @@ class ServletHybridSecurityConfig {
                 .logoutUrl("/logout")
                 .logoutSuccessUrl("/login?logout")
             )
-            // CSRF bật cho browser POST/PUT/PATCH/DELETE.
+            // Keep CSRF enabled for browser POST/PUT/PATCH/DELETE.
             .csrf(Customizer.withDefaults())
             .build();
     }
 }
 ~~~
 
-**Ý nghĩa của từng quyết định:**
+**Rationale behind each choice:**
 
-1. `@Order(1)` + `securityMatcher("/integrations/**")` khiến M2M requests chọn chain Bearer-only trước.
-2. `/integrations/jobs` cần `SCOPE_jobs:write` cho POST; các method/path chưa dự kiến bị `denyAll()` thay vì chỉ cần Bearer bất kỳ.
-3. `SessionCreationPolicy.STATELESS` ngăn chain này dùng session để khôi phục/lưu SecurityContext giữa request. Điều kiện bearer-only còn cần **audit custom filters/gateway**, không chỉ thuộc tính này.
-4. `formLogin`, `httpBasic` và `logout` bị tắt ở **M2M chain** để tránh redirect/login/Basic auth hoặc logout endpoint lọt vào vùng integration.
-5. `oauth2ResourceServer(...jwt)` sử dụng `JwtDecoder` được cấu hình. Spring không tự phát JWT tại Resource Server.
-6. Chỉ M2M chain dùng `csrf(...disable)`; browser chain vẫn giữ CSRF. **Không copy disable vào browser chain**.
-7. Browser chain không có `securityMatcher` nên là **fallback** cho URL không thuộc M2M chain. Để public health/actuator hoặc static endpoints, cần matcher/management-port policy minh bạch và test.
-8. `.anyRequest().authenticated()` ở browser chain không thay authorization nghiệp vụ; controller/service vẫn cần kiểm tra user được thao tác trên resource cụ thể.
-9. Nếu app có thêm Servlet Filter custom chạy ngoài Spring Security hoặc reverse proxy tự xác thực cookie, vẫn phải đánh giá **đường credential được chấp nhận**.
+1. `@Order(1)` + `securityMatcher("/integrations/**")` ensures M2M requests match the Bearer-only chain first.
+2. `/integrations/jobs` requires `SCOPE_jobs:write` on POST; unexpected methods/paths hit `denyAll()` rather than accepting any valid Bearer token.
+3. `SessionCreationPolicy.STATELESS` prevents this chain from saving/restoring `SecurityContext` in sessions. Bearer-only guarantees still require **auditing custom filters and gateways**, not just this setting.
+4. `formLogin`, `httpBasic`, and `logout` are disabled on the **M2M chain** to avoid login redirects, Basic prompts, or logout endpoints bleeding into integration paths.
+5. `oauth2ResourceServer(...jwt)` uses the configured `JwtDecoder`. Spring never mints JWTs inside a Resource Server.
+6. Only the M2M chain calls `csrf(...disable)`; the browser chain keeps CSRF enabled. **Never copy `disable` into the browser chain.**
+7. The browser chain has no `securityMatcher`, acting as the **fallback** for URLs outside the M2M chain. If exposing health/actuator or static routes, apply explicit matchers/management-port policies and tests.
+8. `.anyRequest().authenticated()` on the browser chain does not replace business authorization; controllers/services must verify per-resource permissions.
+9. If custom Servlet filters run outside Spring Security or a reverse proxy validates cookies itself, you must still audit **every accepted credential path**.
 
-**Một lưu ý về chain order:** `requestMatchers` trong `authorizeHttpRequests` chỉ quyết định quyền **sau khi một chain đã được chọn**. Nó **không** thay `securityMatcher`. Đặt `@Order(2)` trước chain M2M và không giới hạn browser matcher có thể khiến request integration rơi vào form-login/session chain.
+**Chain-order warning:** `requestMatchers` inside `authorizeHttpRequests` only determines authorization **after a chain has been selected**—it **never** substitutes for `securityMatcher`. Placing `@Order(2)` ahead of the M2M chain without constraining the browser matcher would pull integration requests into the form-login/session chain.
 
-### 8.3. Không nên bật CORS chỉ vì có M2M
+### 8.3. Do Not Enable CORS Just Because You Have M2M
 
-Các client như batch worker, CLI và server-to-server HTTP library **không cần** CORS của browser để gọi Resource API. Mẫu M2M ở trên không bắt buộc bật `http.cors()`.
+Batch workers, CLIs, and server-to-server HTTP libraries **do not need** browser CORS to call a Resource API. The M2M chain above intentionally omits `http.cors()`.
 
-Nếu một **SPA thật sự** sẽ gọi `/integrations/**` bằng Bearer header từ origin khác, đó là một client browser bổ sung: cần CORS allowlist và preflight trên chain M2M, đồng thời kiểm soát token trong browser và XSS. Đừng bật `Access-Control-Allow-Origin: *` hay phản chiếu mọi Origin chỉ vì đối tác HTTP không gửi header Origin.
+If a **real browser SPA** also calls `/integrations/**` cross-origin with a Bearer header, that introduces a browser client: add a strict CORS allowlist and preflight support on the M2M chain while hardening browser token handling and XSS. Never turn on `Access-Control-Allow-Origin: *` or reflect arbitrary `Origin` headers simply because non-browser partners omit `Origin`.
 
-## 9. Cấu hình Resource Server JWT cho client M2M
+## 9. Configuring the JWT Resource Server for M2M Clients
 
-### 9.1. Issuer và khóa tin cậy
+### 9.1. Issuer and Trust Keys
 
-Một Spring Boot Resource Server có thể nhận issuer URI qua YAML:
+A Spring Boot Resource Server can read the issuer URI from YAML:
 
 ~~~yaml
 spring:
@@ -518,27 +518,27 @@ spring:
           issuer-uri: https://auth.example.com/realms/platform
 ~~~
 
-URI ở đây là ví dụ; phải thay bằng **issuer thật được quản trị**. Resource Server sẽ sử dụng `JwtDecoder` phù hợp để xác minh chữ ký theo khóa tin cậy của issuer và các điều kiện token mặc định/được cấu hình.
+This URI is illustrative; replace it with your **managed production issuer**. The Resource Server builds a `JwtDecoder` to verify signatures against the issuer's trusted keys and enforce default/configured token constraints.
 
-**Cần bổ sung audience validation cho Resource API** theo API/phiên bản đang dùng. Token có chữ ký hợp lệ nhưng được cấp cho **API khác** không được dùng để gọi `/integrations/jobs`.
+**Add audience validation for your Resource API** per your API/version. A validly signed token issued for a **different API** must never be accepted on `/integrations/jobs`.
 
-### 9.2. Những trường cần xác minh
+### 9.2. Claims and Checks to Enforce
 
-| Claim/kiểm chứng | Yêu cầu |
+| Claim / check | Requirement |
 |---|---|
-| `iss` | Issuer đúng Authorization Server đáng tin |
-| Signature/JWK/alg | Chữ ký hợp lệ; thuật toán/khóa đúng trust policy; key rotation |
-| `aud` | Chứa định danh **Resource API** của platform |
-| `exp` và `nbf` | Token còn hiệu lực trong cửa sổ thời gian phù hợp |
-| `scope` hoặc `scp` | Quyền được cấp cho đúng operation |
-| `client_id`/`azp`/`sub` | Xác định **client M2M** theo hợp đồng issuer, không giả định luôn là user |
-| Token type/use | Chỉ nhận access token phù hợp, không dùng OIDC ID token làm API token |
-| Tenant/partner binding | Client chỉ tác động tài nguyên được cấp quyền |
-| Revocation/policy | Đánh giá TTL, thu hồi, introspection nếu cần |
+| `iss` | Matches the trusted Authorization Server issuer |
+| Signature / JWK / `alg` | Valid signature; allowed algorithm/key per trust policy; supports key rotation |
+| `aud` | Contains the platform's **Resource API** identifier |
+| `exp` and `nbf` | Token is valid within an acceptable time window |
+| `scope` or `scp` | Grants permission for the requested operation |
+| `client_id`/`azp`/`sub` | Identifies the **M2M client** per issuer contract without assuming a human user |
+| Token type / use | Accept only proper access tokens; reject OIDC ID tokens |
+| Tenant / partner binding | Client may act only on its authorized resources |
+| Revocation / policy | Enforce appropriate TTLs, revocation, or introspection where needed |
 
-### 9.3. Tùy biến JwtDecoder với audience validator
+### 9.3. Customizing JwtDecoder with an Audience Validator
 
-Ví dụ nếu Resource Server được cấu hình bằng trusted JWK Set URL, kết hợp issuer/timestamps và audience validator:
+Example configuring a Resource Server with a trusted JWK Set URL, combining issuer/timestamp checks and an audience validator:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -577,7 +577,7 @@ class MachineJwtValidationConfig {
             return OAuth2TokenValidatorResult.failure(
                 new OAuth2Error(
                     "invalid_token",
-                    "Token không dành cho integration API",
+                    "Token is not intended for the integration API",
                     null));
         };
 
@@ -591,27 +591,27 @@ class MachineJwtValidationConfig {
 }
 ~~~
 
-Đây là **phương án tùy biến bean decoder**, không phải mã cần thêm nếu cấu hình audience validation bằng properties/API khác của phiên bản đang dùng đã đủ. Khi thêm bean `JwtDecoder`, cần hiểu nó có thể thay thế lựa chọn decoder do auto-configuration tạo; không cấu hình nhiều nguồn JWT cạnh tranh rồi đoán cái nào đang được dùng.
+This is a **custom bean option**, unnecessary if property-driven audience validation in your Spring version suffices. When defining a custom `JwtDecoder` bean, remember it overrides auto-configured decoders; never stack competing JWT configs and guess which wins.
 
-**Không hardcode issuer/JWKS trong project production**; đưa vào cấu hình môi trường tin cậy và kiểm soát thay đổi. Không tải khóa ký theo một URL `jku` hay `iss` do chính token chưa xác minh tự quyết định mà không có trusted allowlist; đó có thể gây token confusion hoặc SSRF.
+**Never hardcode issuers or JWKS URLs in production code**; load them from controlled environment configuration under change review. Never fetch signing keys from unverified `jku` or `iss` URLs inside incoming tokens without a trusted allowlist, as that enables token confusion or SSRF.
 
-### 9.4. SCOPE_* không thay phân quyền theo partner
+### 9.4. SCOPE_* Does Not Replace Partner-Level Authorization
 
-Spring Security Resource Server thường map scopes JWT từ các claim chuẩn như `scope`/`scp` thành authority dạng `SCOPE_jobs:write` tùy converter. Nhưng token có `jobs:write` không đồng nghĩa client được ghi trạng thái của **mọi job**.
+Spring Security Resource Server maps standard `scope`/`scp` claims to authorities like `SCOPE_jobs:write` depending on the converter. Yet holding `jobs:write` does not allow a client to update **every partner's jobs**.
 
-Service phải so:
+The service must verify:
 
-- Client identity đến từ **claim đã được issuer bảo đảm**;
-- Partner/tenant của job và client;
-- Loại operation client được quyền thực hiện;
-- Idempotency/ordering/tính nhất quán của event;
-- Quota, rate limit và audit trên danh tính M2M.
+- Client identity from an **issuer-guaranteed claim**;
+- Partner/tenant ownership of both job and client;
+- Permitted operations for that client;
+- Idempotency, ordering, and event consistency;
+- Quotas, rate limits, and M2M audit logging.
 
-Nếu issuer dùng claim scope riêng hoặc mapping khác, cần cấu hình `JwtAuthenticationConverter` theo hợp đồng issuer và **kiểm thử authority thực**.
+If the issuer uses a non-standard scope claim or format, configure `JwtAuthenticationConverter` per the issuer's contract and **test the resulting authorities**.
 
-### 9.5. Khi chọn opaque access token
+### 9.5. Choosing Opaque Access Tokens
 
-Một Authorization Server có thể phát **opaque token** thay vì JWT. Khi đó Resource Server sử dụng introspection và dữ liệu trả về từ Authorization Server:
+An Authorization Server may emit **opaque tokens** instead of JWTs. The Resource Server then uses introspection against the Authorization Server:
 
 ~~~yaml
 spring:
@@ -624,29 +624,29 @@ spring:
           client-secret: ${INTROSPECTION_CLIENT_SECRET}
 ~~~
 
-Trong M2M security chain, thay:
+In the M2M security chain, replace:
 
 ~~~java
 .oauth2ResourceServer(oauth -> oauth
     .jwt(Customizer.withDefaults()))
 ~~~
 
-bằng:
+with:
 
 ~~~java
 .oauth2ResourceServer(oauth -> oauth
     .opaqueToken(Customizer.withDefaults()))
 ~~~
 
-Đó là **hai lựa chọn khác nhau theo định dạng/hợp đồng token**. `client-secret` dùng cho introspection phải lấy từ secret manager/environment đúng cách, không lưu plaintext vào Git. Resource Server cần xác minh token `active`, thời hạn/scope/audience theo introspection contract, tránh cache stale revocation không kiểm soát.
+These are **two distinct configurations for different token contracts**. `client-secret` for introspection must come from a secret manager or secure environment, never plaintext in Git. The Resource Server must check `active`, lifetime, scope, and audience per the introspection contract without caching revoked tokens indefinitely.
 
-`Introspection` là cuộc gọi backend→Authorization Server, không phải CORS browser.
+`Introspection` is a backend→Authorization Server call, not browser CORS.
 
-## 10. Servlet browser: render form có CSRF token
+## 10. Servlet Browser: Rendering Forms with CSRF Tokens
 
-### 10.1. GET login tùy chỉnh
+### 10.1. Custom GET Login Controller
 
-Khi `formLogin(login -> login.loginPage("/login"))` được đặt, ứng dụng cần cung cấp trang GET login:
+When `formLogin(login -> login.loginPage("/login"))` is configured, the app must serve the GET login page:
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -662,9 +662,9 @@ class LoginController {
 }
 ~~~
 
-Không tạo `@PostMapping("/login")` cạnh tranh với `UsernamePasswordAuthenticationFilter` nếu dùng formLogin processing URL mặc định. Form login POST sẽ do Spring Security xử lý; `permitAll` không có nghĩa miễn CSRF.
+Do not create a competing `@PostMapping("/login")` alongside `UsernamePasswordAuthenticationFilter` when using default `formLogin` processing URLs. Spring Security processes the POST login; `permitAll` does not disable CSRF.
 
-### 10.2. Thymeleaf form login
+### 10.2. Thymeleaf Login Form
 
 ~~~html
 <!-- templates/auth/login.html -->
@@ -672,20 +672,20 @@ Không tạo `@PostMapping("/login")` cạnh tranh với `UsernamePasswordAuthen
 <html xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="UTF-8">
-  <title>Đăng nhập</title>
+  <title>Sign In</title>
 </head>
 <body>
-  <h1>Đăng nhập hệ thống</h1>
+  <h1>System Sign In</h1>
 
-  <p th:if="${param.error}">Tài khoản hoặc mật khẩu không hợp lệ.</p>
-  <p th:if="${param.logout}">Bạn đã đăng xuất.</p>
+  <p th:if="${param.error}">Invalid username or password.</p>
+  <p th:if="${param.logout}">You have been logged out.</p>
 
   <form action="/login" method="post">
-    <label for="username">Tài khoản</label>
+    <label for="username">Username</label>
     <input id="username" name="username"
            autocomplete="username" required>
 
-    <label for="password">Mật khẩu</label>
+    <label for="password">Password</label>
     <input id="password" name="password" type="password"
            autocomplete="current-password" required>
 
@@ -693,17 +693,17 @@ Không tạo `@PostMapping("/login")` cạnh tranh với `UsernamePasswordAuthen
            th:name="${_csrf.parameterName}"
            th:value="${_csrf.token}">
 
-    <button type="submit">Đăng nhập</button>
+    <button type="submit">Sign In</button>
   </form>
 </body>
 </html>
 ~~~
 
-`_csrf` là request attribute theo Spring Security MVC integration. Token khi render có thể được **XOR-masked**; không so sánh token HTML với raw expected token trong HttpSession theo cách đơn giản và không tự tạo token từ session ID.
+`_csrf` is a request attribute populated by Spring Security MVC integration. Rendered tokens may be **XOR-masked**; never compare the HTML value directly to the raw token in `HttpSession`, and never derive tokens from the session ID.
 
-Nếu sử dụng `th:action="@{/login}"` với Spring/Thymeleaf integration, CSRF hidden field **có thể được auto-insert** bởi request data value processor. Kiểm tra HTML cuối cùng để không gửi hai field `_csrf` trùng nhau. Khi ứng dụng deploy dưới context path `/portal`, URL cố định `/login` có thể sai; ưu tiên cơ chế URL theo context path và kiểm tra auto-insertion.
+When using `th:action="@{/login}"` with Spring/Thymeleaf integration, the CSRF hidden field **may be auto-inserted** by the request data value processor. Inspect the rendered HTML to avoid emitting duplicate `_csrf` fields. When deploying under a context path like `/portal`, hardcoded `/login` URLs break—prefer context-path-aware URLs while checking auto-insertion.
 
-### 10.3. Controller form hồ sơ của user
+### 10.3. User Profile Form Controller
 
 ~~~java
 import java.security.Principal;
@@ -741,13 +741,13 @@ class BrowserProfileController {
 }
 ~~~
 
-`BrowserProfileService` là **service giả định của ứng dụng**, cần validation, database, kiểm tra object-level authorization, transaction và audit. Không tin `username` do client tự đưa trong form để quyết định user; ví dụ lấy principal do SecurityContext xác thực.
+`BrowserProfileService` is a **hypothetical application service** needing validation, database persistence, object-level authorization, transactions, and auditing. Never trust a client-submitted `username` field to identify the user; this example uses the authenticated principal from `SecurityContext`.
 
-Trang `web/profile.html`:
+`web/profile.html` template:
 
 ~~~html
 <form action="/web/profile" method="post">
-  <label for="displayName">Tên hiển thị</label>
+  <label for="displayName">Display Name</label>
   <input id="displayName" name="displayName"
          th:value="${displayName}" required>
 
@@ -755,30 +755,30 @@ Trang `web/profile.html`:
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}">
 
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 
 <form action="/logout" method="post">
   <input type="hidden"
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}">
-  <button type="submit">Đăng xuất</button>
+  <button type="submit">Log Out</button>
 </form>
 ~~~
 
-**Bảo mật UI:** Dùng auto-escaping như `th:text`/escaped attributes, không render input người dùng bằng HTML không escape. Mọi thao tác ghi phải có xác nhận quyền trên server, không chỉ ẩn nút theo role trong template.
+**UI security:** Use auto-escaping constructs such as `th:text`/escaped attributes; never render untrusted input as raw HTML. Every write action must enforce authorization server-side rather than merely hiding buttons in templates.
 
-### 10.4. Session fixation, timeout và logout
+### 10.4. Session Fixation, Timeout, and Logout
 
-Một ứng dụng form login thường có cơ chế **session fixation protection** khi xác thực; session ID có thể đổi ở ranh giới login. CSRF token trước login cũng có thể bị xóa và cấp lại.
+A form-login app typically applies **session fixation protection** at login, rotating the session ID. Pre-login CSRF tokens may also be cleared and re-issued.
 
-Với nhiều tab, tab A logout còn tab B vẫn giữ form/token cũ: POST từ tab B có thể bị `401`/redirect hoặc `403` theo trạng thái phiên. Đây có thể là hành vi an toàn đúng; UI nên có đường reload/đăng nhập lại, **không tắt CSRF để phục vụ form cũ**.
+With multiple tabs, if tab A logs out while tab B retains a stale form/token, POSTs from tab B may receive `401`/redirect or `403` depending on session state. That is expected security behavior; provide UX to reload or re-authenticate rather than **disabling CSRF for stale forms**.
 
-Nếu dùng remember-me/OIDC/SSO, local logout chưa chắc thu hồi mọi phiên hoặc access token ở IdP/partner; xác định rõ logout scope theo kiến trúc.
+When using remember-me, OIDC, or SSO, local logout does not automatically revoke sessions or tokens at the IdP or partners; explicitly document logout scope in your architecture.
 
-## 11. Servlet controller M2M và object-level authorization
+## 11. Servlet M2M Controller and Object-Level Authorization
 
-M2M API có thể trả JSON thay vì view HTML. Mẫu controller dưới đây giả định token đã qua Bearer authentication trong chain `/integrations/**`:
+M2M APIs return JSON instead of HTML views. The sample controller below assumes the token already cleared Bearer authentication in `/integrations/**`:
 
 ~~~java
 import java.util.Map;
@@ -807,7 +807,7 @@ class PartnerJobApi {
             .getClaimAsString("client_id");
 
         if (clientId == null || clientId.isBlank()) {
-            // App yêu cầu claim theo hợp đồng issuer.
+            // Application requires the claim per issuer contract.
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
@@ -816,7 +816,7 @@ class PartnerJobApi {
             return ResponseEntity.badRequest().build();
         }
 
-        // Service kiểm tra mapping client -> partner -> job.
+        // Service enforces client -> partner -> job mapping.
         String receipt = jobs.applyIfAuthorized(
             clientId, input.externalJobId(), input.state());
 
@@ -826,15 +826,15 @@ class PartnerJobApi {
 }
 ~~~
 
-**Điều kiện:** `JwtAuthenticationToken` áp dụng khi M2M chain dùng JWT. Nếu chọn opaque token, principal/claims API khác: phải đọc client identity từ `OAuth2AuthenticatedPrincipal`/token introspection theo hợp đồng, không cast sang JWT.
+**Condition:** `JwtAuthenticationToken` applies when the M2M chain uses JWTs. With opaque tokens, the principal/claims API differs: read client identity from `OAuth2AuthenticatedPrincipal`/introspection attributes per contract instead of casting to JWT.
 
-**Quan trọng:** Ví dụ dùng claim `client_id` do **issuer bảo đảm và decoder đã xác minh**. Một số issuer dùng `azp`/`sub` cho client credentials; cần map rõ và test, không suy luận clientId từ JSON request.
+**Important:** This example reads `client_id` **guaranteed by the issuer and verified by the decoder**. Some issuers use `azp` or `sub` for client credentials; map and test explicitly rather than inferring `clientId` from the JSON request.
 
-`PartnerJobService` cần implement validation, partner isolation, replay/idempotency, trạng thái hợp lệ và audit. **Không tin clientId do request body gửi**, kể cả đã có access token hợp lệ.
+`PartnerJobService` must implement validation, partner isolation, replay/idempotency, state transitions, and auditing. **Never trust a `clientId` sent inside the request body**, even when the caller holds a valid access token.
 
-### 11.1. Máy không phải user của browser
+### 11.1. Machines Are Not Browser Users
 
-Trong `client_credentials` grant, không có danh tính Alice “đang thao tác màn hình” trừ khi giao thức delegation rõ ràng. Audit nên phân biệt:
+Under the `client_credentials` grant, there is no human "Alice at a screen" unless an explicit delegation protocol exists. Audit records should distinguish:
 
 ~~~text
 Actor type: MACHINE
@@ -846,7 +846,7 @@ Token scope: jobs:write
 Outcome: allowed/denied
 ~~~
 
-và:
+from:
 
 ~~~text
 Actor type: HUMAN
@@ -856,13 +856,13 @@ Operation: edit-profile
 Outcome: allowed/denied
 ~~~
 
-Không log access token/session ID thô và không đưa claims nhạy cảm vào telemetry không có kiểm soát.
+Never log raw access tokens or session IDs, and keep sensitive claims out of uncontrolled telemetry.
 
-## 12. M2M OAuth2 client: cách lấy access token đúng nơi
+## 12. M2M OAuth2 Client: Fetching Access Tokens Properly
 
-### 12.1. ClientRegistration nằm ở phía gọi API
+### 12.1. ClientRegistration Lives on the API Caller
 
-Trong một dịch vụ worker Java dùng Spring Security OAuth2 Client, cấu hình grant `client_credentials` có thể là:
+In a Java worker service using Spring Security OAuth2 Client, a `client_credentials` configuration looks like:
 
 ~~~yaml
 spring:
@@ -881,11 +881,11 @@ spring:
             token-uri: https://auth.example.com/oauth2/token
 ~~~
 
-**Đây là cấu hình của M2M client**, không phải cấu hình nhận Bearer token của Resource Server. Giá trị `PARTNER_CLIENT_SECRET` phải đến từ secret manager hoặc môi trường an toàn, không commit vào Git. Các ví dụ dùng placeholder `${...}` trong source tài liệu sẽ được thay bằng cấu hình biến môi trường thực tại project.
+**This configures the M2M caller**, not the Resource Server validating Bearer tokens. `PARTNER_CLIENT_SECRET` must come from a secret manager or secure environment, never committed to Git. `${...}` placeholders here represent environment variables wired in the actual project.
 
-### 12.2. Spring Security OAuth2AuthorizedClientManager cho service
+### 12.2. Spring Security OAuth2AuthorizedClientManager for Services
 
-Ví dụ với OAuth2 Client API không phụ thuộc Servlet request:
+Using the OAuth2 Client API independently of Servlet requests:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -920,9 +920,9 @@ class PartnerClientCredentialsConfig {
 }
 ~~~
 
-Đây là code dành cho **client worker Spring application**, cần thêm `spring-boot-starter-oauth2-client` hoặc dependency OAuth2 Client phù hợp, không phải bean cần nhét vào Resource Server chỉ để kiểm chứng token.
+This belongs in the **Spring worker client application** (requiring `spring-boot-starter-oauth2-client` or equivalent), not inside the Resource Server just to validate tokens.
 
-### 12.3. Lấy token và gửi HTTP request
+### 12.3. Acquiring a Token and Calling Over HTTP
 
 ~~~java
 import org.springframework.security.oauth2.client.OAuth2AuthorizeRequest;
@@ -948,7 +948,7 @@ class PartnerTokenSupplier {
 
         if (client == null || client.getAccessToken() == null) {
             throw new IllegalStateException(
-                "Không được cấp access token cho worker");
+                "No access token issued for worker");
         }
 
         return client.getAccessToken().getTokenValue();
@@ -956,9 +956,9 @@ class PartnerTokenSupplier {
 }
 ~~~
 
-`principal("partner-batch-service")` ở đây là **key quản lý authorized client của service**, không tự khẳng định đó là người dùng Alice. Client credential vẫn được xác thực bởi Authorization Server theo registration.
+`principal("partner-batch-service")` here is the **service's authorized-client storage key**, not an assertion of human user Alice. Client credentials are still verified by the Authorization Server per registration.
 
-Một lời gọi Java HTTP client minh họa:
+Illustrative Java HTTP client call:
 
 ~~~java
 import java.net.URI;
@@ -976,8 +976,8 @@ class PartnerApiCaller {
     }
 
     int sendJobState(String jobId) throws Exception {
-        // Mẫu đơn giản; ứng dụng thật dùng JSON serializer,
-        // input validation và idempotency key.
+        // Simplified example; real apps use a JSON serializer,
+        // input validation, and idempotency keys.
         String json = "{\"externalJobId\":\"" + jobId
             + "\",\"state\":\"DONE\"}";
 
@@ -997,43 +997,43 @@ class PartnerApiCaller {
 }
 ~~~
 
-**Lưu ý demo:** Không tự nối chuỗi JSON từ input bên ngoài trong production; dùng JSON serializer và validate dữ liệu. Với retry, network failure, token expiry và secret rotation, thêm policy/backoff/observability có kiểm soát. Tránh gửi Bearer token tới origin không tin cậy hoặc theo redirect bất ngờ.
+**Demo caveat:** Never concatenate JSON manually from external inputs in production; use a proper JSON serializer and validate inputs. Add bounded retry, backoff, and observability for network failures, token expiry, and secret rotation. Never send Bearer tokens to untrusted origins or follow unexpected redirects.
 
-### 12.4. Token lifecycle và retry
+### 12.4. Token Lifecycle and Retries
 
-| Tình huống | Hành động của M2M client |
+| Scenario | M2M client behavior |
 |---|---|
-| Token gần hết hạn | Xin/cấp token mới theo OAuth2 Client manager/provider policy |
-| Token invalid/expired, API 401 | Làm rõ lỗi issuer/token và làm mới tối đa theo policy, không loop vô hạn |
-| Không đủ scope, API 403 | Không lặp request với cùng quyền; sửa policy/cấp scope theo quy trình |
-| API trả 429/503 | Retry có backoff, jitter, retry budget và idempotency |
-| Kết nối timeout sau POST | Không biết server đã ghi hay chưa; dùng idempotency key nếu nghiệp vụ cần |
-| Client secret rotation | Quản lý secret ở store; deploy/rotate an toàn, tránh outage |
-| Access token bị lộ | Thu hồi/rotate theo provider, giảm scope/TTL, kiểm tra audit |
-| M2M không còn quyền của partner | Thu hồi mapping và kiểm tra resource authorization, không chỉ đợi JWT hết hạn |
+| Token nearing expiration | Acquire/refresh a fresh token via `OAuth2AuthorizedClientManager`/provider policy |
+| Invalid/expired token, API `401` | Inspect issuer/token error and refresh within bounded limits—no infinite loops |
+| Insufficient scope, API `403` | Do not retry with identical permissions; fix policy/grant scopes via process |
+| API returns `429`/`503` | Retry with backoff, jitter, retry budget, and idempotency |
+| Connection timeout after POST | Outcome unknown; rely on idempotency keys where business rules require |
+| Client secret rotation | Store secrets externally; rotate gracefully to avoid outages |
+| Leaked access token | Revoke/rotate per provider, tighten scopes/TTL, audit usage |
+| M2M loses partner access | Revoke mapping and enforce resource authorization immediately rather than waiting for JWT expiry |
 
-## 13. Reactive/WebFlux: hai SecurityWebFilterChain cùng một ứng dụng
+## 13. Reactive/WebFlux: Two SecurityWebFilterChains in One Application
 
-### 13.1. Đừng sao chép Servlet classes vào WebFlux
+### 13.1. Do Not Copy Servlet Classes into WebFlux
 
-Cùng một threat model browser/M2M, nhưng cơ chế thực thi có API khác:
+The browser/M2M threat model is identical, but the enforcement APIs differ:
 
-| Trách nhiệm | Servlet / Spring MVC | Reactive / Spring WebFlux |
+| Responsibility | Servlet / Spring MVC | Reactive / Spring WebFlux |
 |---|---|---|
 | Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Security builder | `HttpSecurity` | `ServerHttpSecurity` |
-| URL matcher chain | `securityMatcher(...)` | `securityMatcher(ServerWebExchangeMatcher)` |
+| Chain URL matcher | `securityMatcher(...)` | `securityMatcher(ServerWebExchangeMatcher)` |
 | Session | `HttpSession` | `WebSession` |
 | Session-based CSRF | `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` |
 | CSRF filter | `CsrfFilter` | `CsrfWebFilter` |
-| Authentication context persistence | Servlet `SecurityContextRepository` | Reactive `ServerSecurityContextRepository` |
+| Auth context persistence | Servlet `SecurityContextRepository` | Reactive `ServerSecurityContextRepository` |
 | JWT validator | `JwtDecoder` | `ReactiveJwtDecoder` |
 | Opaque validation | `OpaqueTokenIntrospector` | `ReactiveOpaqueTokenIntrospector` |
-| Test | `MockMvc` | `WebTestClient` |
+| Testing | `MockMvc` | `WebTestClient` |
 
-Trình duyệt vẫn tự gắn cookie cho đường browser và máy M2M vẫn tự đặt Bearer header. Dùng Reactor/Netty không tự loại CSRF, cũng không tự làm JWT audience validation.
+Browsers still attach cookies automatically on browser routes, and M2M callers still attach Bearer headers. Running on Reactor/Netty neither eliminates CSRF nor performs JWT audience validation automatically.
 
-### 13.2. M2M WebFilterChain: không lưu browser session
+### 13.2. M2M WebFilterChain: Never Persist Browser Sessions
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -1072,7 +1072,7 @@ class ReactiveHybridSecurityConfig {
             .logout(ServerHttpSecurity.LogoutSpec::disable)
             .oauth2ResourceServer(oauth -> oauth
                 .jwt(Customizer.withDefaults()))
-            // Chỉ trên đường M2M Bearer-only đã được chứng minh.
+            // Only on proven Bearer-only M2M routes.
             .csrf(ServerHttpSecurity.CsrfSpec::disable)
             .build();
     }
@@ -1095,19 +1095,19 @@ class ReactiveHybridSecurityConfig {
 }
 ~~~
 
-**Cần chú ý:**
+**Important points:**
 
-- Browser chain được đặt sau chain `/integrations/**` và giữ CSRF. Mọi WebSession cookie login chỉ được dùng cho browser route theo policy.
-- `NoOpServerSecurityContextRepository` không lưu M2M authentication vào WebSession; token được xác thực trên request hiện hành.
-- `oauth2ResourceServer().jwt()` cần `ReactiveJwtDecoder` tin cậy với issuer/audience/expiry/algorithm policy; properties không tự thay object-level authorization.
-- Không tự thêm `CookieServerCsrfTokenRepository` vào M2M chain. Nếu browser SPA dùng cookie repository cho `/web/api/**`, cần cấu hình request handler/raw token có chủ đích trong **browser chain**.
-- Nếu project có nhiều `SecurityWebFilterChain`, test @Order và matcher trên **URL thực tế sau proxy**. Route ngoài thiết kế không nên mở công khai.
-- Logout behavior với WebSession có thể khác Servlet. Nếu yêu cầu **invalidate toàn WebSession**, dùng handler/policy phù hợp (ví dụ `WebSessionServerLogoutHandler`) và xác minh sau logout; không mặc nhiên khẳng định logout luôn xóa mọi state.
-- Các class trong code là dành cho **WebFlux**, không đặt song song trong cùng ứng dụng chạy Servlet để rồi không rõ loại chain nào xử lý.
+- The browser chain sits after `/integrations/**` and keeps CSRF enabled. `WebSession` login cookies apply only to browser routes per policy.
+- `NoOpServerSecurityContextRepository` stops M2M authentication from persisting in `WebSession`; each token is validated on the current request.
+- `oauth2ResourceServer().jwt()` requires a trusted `ReactiveJwtDecoder` enforcing issuer, audience, expiry, and algorithms; YAML properties never replace object-level authorization.
+- Never attach `CookieServerCsrfTokenRepository` to the M2M chain. If a browser SPA uses a cookie repository for `/web/api/**`, configure its request handler/raw-token handling intentionally inside the **browser chain**.
+- With multiple `SecurityWebFilterChain`s, test `@Order` and matchers against **real post-proxy URLs** so unexpected routes never open publicly.
+- WebSession logout behavior can differ from Servlet. If policy requires **invalidating the entire `WebSession`**, configure an appropriate handler (such as `WebSessionServerLogoutHandler`) and verify post-logout access rather than assuming logout clears everything automatically.
+- These classes target **WebFlux**; never run them alongside Servlet `HttpSecurity` in the same app where chain resolution becomes ambiguous.
 
-### 13.3. JWT validation cho Reactive
+### 13.3. JWT Validation for Reactive
 
-Trong project WebFlux, có thể dùng issuer URI:
+In a WebFlux project, you can configure the issuer URI:
 
 ~~~yaml
 spring:
@@ -1118,13 +1118,13 @@ spring:
           issuer-uri: https://auth.example.com/realms/platform
 ~~~
 
-Nếu cần audience validator riêng, dùng `ReactiveJwtDecoder` và validator phù hợp, ví dụ `NimbusReactiveJwtDecoder` với trusted JWKS + `JwtValidators.createDefaultWithIssuer` và `OAuth2TokenValidator<Jwt>`. Khi tạo bean decoder tùy biến, phải biết nó thay/ghi đè auto configuration ở phạm vi nào.
+When custom audience validation is needed, configure a `ReactiveJwtDecoder` with appropriate validators—such as `NimbusReactiveJwtDecoder` using trusted JWKS plus `JwtValidators.createDefaultWithIssuer` and an `OAuth2TokenValidator<Jwt>`. Understand how custom decoder beans override auto-configuration.
 
-Nếu issuer phát opaque token, thay cấu hình JWT trong Resource Server chain bằng `opaqueToken(...)` cùng `ReactiveOpaqueTokenIntrospector` tin cậy; không giả định opaque token có ba phần JWT để parse.
+If the issuer emits opaque tokens, switch to `.opaqueToken(...)` with a trusted `ReactiveOpaqueTokenIntrospector`; never assume opaque tokens have three JWT parts.
 
-### 13.4. WebFlux form login GET: token reactive được resolve
+### 13.4. WebFlux Form Login GET: Resolving the Reactive Token
 
-Trong các cấu hình `CsrfWebFilter` phổ biến, exchange chứa `Mono<CsrfToken>`. GET login có thể đưa token đã resolve vào model:
+In standard `CsrfWebFilter` setups, the exchange carries `Mono<CsrfToken>`. GET login exposes the resolved token to the model:
 
 ~~~java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -1150,13 +1150,13 @@ class ReactiveLoginController {
 }
 ~~~
 
-Đây là ví dụ dựa trên exchange attribute do `CsrfWebFilter` cung cấp. Khi dùng custom handler hoặc Spring version khác, kiểm tra API để đảm bảo token được cấp cho template. **Không gọi `block()` trên publisher trong reactive controller**.
+This relies on the exchange attribute provided by `CsrfWebFilter`. If using a custom handler or different Spring version, verify the API supplying the token to templates. **Never call `block()` on the publisher inside a reactive controller.**
 
-Template có thể dùng hidden `_csrf` như Servlet; token vẫn phải thuộc đúng WebSession/request handler.
+Templates can render hidden `_csrf` fields just like Servlet; tokens remain bound to the active `WebSession` and request handler.
 
-### 13.5. WebFlux form GET và POST dùng WebSession
+### 13.5. WebFlux Form GET and POST Using WebSession
 
-Một service reactive giả định:
+Hypothetical reactive service:
 
 ~~~java
 interface ReactiveBrowserProfileService {
@@ -1166,7 +1166,7 @@ interface ReactiveBrowserProfileService {
 }
 ~~~
 
-Controller minh họa:
+Illustrative controller:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -1205,7 +1205,7 @@ class ReactiveBrowserProfileController {
 
     @PostMapping("/web/profile")
     Mono<String> update(ServerWebExchange exchange) {
-        // WebFlux xử lý form data qua ServerWebExchange.
+        // WebFlux reads form data through ServerWebExchange.
         return Mono.zip(
                 exchange.getPrincipal(),
                 exchange.getFormData())
@@ -1214,7 +1214,7 @@ class ReactiveBrowserProfileController {
 
                 if (name == null || name.isBlank()) {
                     return Mono.error(new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST, "Tên không hợp lệ"));
+                        HttpStatus.BAD_REQUEST, "Invalid name"));
                 }
 
                 return profiles.updateIfAuthorized(
@@ -1225,13 +1225,13 @@ class ReactiveBrowserProfileController {
 }
 ~~~
 
-Một chi tiết đáng lưu ý: với WebFlux, để đọc `application/x-www-form-urlencoded` body, `exchange.getFormData()` là API minh bạch cho request form; không sao chép mọi giả định `@RequestParam` từ Spring MVC sang WebFlux. CSRF web filter đã xác minh submitted token trước khi controller được gọi.
+Notable detail: in WebFlux, `exchange.getFormData()` cleanly reads `application/x-www-form-urlencoded` bodies without porting Spring MVC `@RequestParam` assumptions blindly. `CsrfWebFilter` validates the submitted token before the controller runs.
 
-`ReactiveBrowserProfileService` phải được triển khai bằng data access phù hợp; tránh gọi JDBC blocking trên event-loop. Phân quyền theo user/tenant vẫn ở service.
+`ReactiveBrowserProfileService` must use non-blocking data access rather than running blocking JDBC on the event loop; user/tenant authorization remains in the service layer.
 
-## 14. WebFlux M2M controller theo client identity
+## 14. WebFlux M2M Controller by Client Identity
 
-Với JWT Resource Server chain, WebFlux có thể lấy authenticated principal từ `ServerWebExchange`:
+In the JWT Resource Server chain, WebFlux extracts the authenticated principal from `ServerWebExchange`:
 
 ~~~java
 import java.util.Map;
@@ -1273,14 +1273,14 @@ class ReactivePartnerJobApi {
 
                 if (clientId == null || clientId.isBlank()) {
                     return Mono.error(new ResponseStatusException(
-                        HttpStatus.FORBIDDEN, "Client identity thiếu"));
+                        HttpStatus.FORBIDDEN, "Missing client identity"));
                 }
 
                 JobUpdate update = pair.getT2();
                 if (update.externalJobId() == null
                         || update.externalJobId().isBlank()) {
                     return Mono.error(new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST, "externalJobId bắt buộc"));
+                        HttpStatus.BAD_REQUEST, "externalJobId is required"));
                 }
 
                 return jobs.applyIfAuthorized(
@@ -1295,28 +1295,28 @@ class ReactivePartnerJobApi {
 }
 ~~~
 
-`ReactivePartnerJobService` giả định trả `Mono<String>`; cần validate state, partner/job ownership, idempotency và transactional semantics phù hợp. Với opaque token, kiểu authentication/principal khác: không cast cố định sang `JwtAuthenticationToken`.
+`ReactivePartnerJobService` is assumed to return `Mono<String>` while enforcing state validation, partner/job ownership, idempotency, and transactions. With opaque tokens, the principal type differs—never hardcode casts to `JwtAuthenticationToken`.
 
-**Tuyệt đối không dùng `clientId` do request JSON tự khai để bỏ qua claim đã được Authorization Server xác thực.** `client_id` có thể không phải tên claim của mọi issuer; thiết kế adapter rõ ràng nếu hỗ trợ nhiều issuer.
+**Never trust a self-reported `clientId` in the JSON payload over verified Authorization Server claims.** `client_id` may have different names across issuers; build an explicit adapter if supporting multiple issuers.
 
-## 15. Browser CORS, M2M và reverse proxy
+## 15. Browser CORS, M2M, and Reverse Proxies
 
-### 15.1. Có cần CORS cho M2M không?
+### 15.1. Does M2M Need CORS?
 
-**Không, nếu client là service/CLI/native HTTP library.** CORS là chính sách thực thi bởi browser khi JavaScript gọi tài nguyên khác origin. Server-to-server client có thể gọi API trực tiếp với Bearer header không chịu browser CORS.
+**No, if callers are services, CLIs, or native HTTP libraries.** CORS is enforced solely by browsers when JavaScript touches cross-origin resources. Server-to-server clients call APIs directly with Bearer headers without browser CORS.
 
-Nhưng nếu hệ thống cũng có SPA gọi **browser session API** ở origin khác:
+However, if the platform also has an SPA calling a **browser session API** from another origin:
 
 ~~~text
 SPA: https://spa.example.com
 Browser API: https://platform.example.com/web/api/profile
 ~~~
 
-thì browser API cần CORS allowlist, preflight, `credentials:"include"` và cookie policy phù hợp; **vẫn cần CSRF token** trên POST vì session cookie là credential tự gửi.
+then that browser API needs a CORS allowlist, preflight support, `credentials:"include"`, and aligned cookie attributes—**plus CSRF tokens** on POSTs because session cookies are ambient.
 
-CORS configuration không được khiến M2M route nhận thêm session cookie như một authentication method.
+CORS settings must never cause M2M routes to start accepting session cookies as authentication.
 
-### 15.2. Ví dụ Servlet CORS chỉ cho browser API (nếu cần)
+### 15.2. Example Servlet CORS Only for Browser APIs (When Needed)
 
 ~~~java
 import java.util.List;
@@ -1347,17 +1347,17 @@ class BrowserApiCorsConfig {
 }
 ~~~
 
-Để sử dụng nó, thêm `.cors(Customizer.withDefaults())` vào **browser chain** tương ứng, không nhất thiết vào M2M chain. Preflight phải được CORS xử lý trước yêu cầu session authentication. Nếu SPA/API khác site, phải đánh giá `SameSite=None; Secure` và **third-party cookie blocking**, không chỉ CORS.
+To activate it, wire `.cors(Customizer.withDefaults())` into the **browser chain**, not necessarily the M2M chain. Preflight must run before session authentication. If SPA and API are cross-site, evaluate `SameSite=None; Secure` and **third-party cookie blocking**, not just CORS.
 
-**Không** dùng `Access-Control-Allow-Origin: *` với `Access-Control-Allow-Credentials: true`. Không phản chiếu mọi Origin; server chỉ cho những frontend có kiểm soát được đọc response/CSRF token theo policy.
+**Never** combine `Access-Control-Allow-Origin: *` with `Access-Control-Allow-Credentials: true`, and never reflect arbitrary `Origin`s; only controlled frontends should read responses or CSRF tokens.
 
-### 15.3. Đối với SPA cùng origin, đơn giản hơn
+### 15.3. Simpler with a Same-Origin SPA
 
-Nếu HTML/assets và `/web/api/**` cùng `https://platform.example.com` qua reverse proxy, `fetch("/web/api/...")` thường **không cần CORS**, nhưng vẫn phải gửi CSRF token trong header khi POST dựa trên session cookie.
+If HTML/assets and `/web/api/**` share `https://platform.example.com` behind a reverse proxy, `fetch("/web/api/...")` usually **needs no CORS**, yet still requires CSRF tokens on session-cookie POSTs.
 
-M2M `/integrations/**` vẫn dùng Bearer token từ client chủ động gửi. Có thể có cùng hostname public nhưng **route, chain, credential** vẫn cần tách.
+M2M `/integrations/**` still uses client-placed Bearer tokens. Sharing a public hostname does not eliminate the need to **separate routes, chains, and credentials**.
 
-### 15.4. Reverse proxy phải giữ hợp đồng đường dẫn
+### 15.4. Reverse Proxies Must Preserve the Path Contract
 
 ~~~mermaid
 flowchart LR
@@ -1368,21 +1368,21 @@ flowchart LR
     P -->|/assets/**| S[Static assets]
 ~~~
 
-Khi triển khai Nginx/gateway:
+When configuring Nginx or a gateway:
 
-- Không tự rewrite `/integrations/jobs` thành `/jobs` nếu Spring matcher/route mong đợi `/integrations/**`.
-- Không thêm `Authorization` từ session cookie vào M2M path trừ khi gateway/BFF **đã được thiết kế và bảo vệ ranh giới browser**.
-- Không gỡ `Authorization` header do M2M gửi, không ghi raw token vào access logs.
-- Chỉ tin `Forwarded`/`X-Forwarded-*` từ proxy đáng tin cậy; không nhận trực tiếp spoofed host/scheme từ Internet.
-- Xác minh backend không bị truy cập thẳng qua cổng nội bộ từ Internet để bỏ qua TLS/WAF/gateway policy.
-- Nếu upstream route tách sang dịch vụ khác, giữ việc kiểm chứng access token/authorization tại Resource Server hoặc gateway đáng tin cậy theo kiến trúc; không tin request chỉ vì xuất phát từ mạng nội bộ.
-- Có thể áp **rate limit riêng** cho browser session và M2M client; phân biệt user/partner trong audit.
+- Never rewrite `/integrations/jobs` into `/jobs` if Spring matchers/routes expect `/integrations/**`.
+- Never inject `Authorization` from a session cookie onto M2M paths unless a gateway/BFF **explicitly secures the browser boundary**.
+- Never strip M2M `Authorization` headers, and never write raw tokens to access logs.
+- Trust `Forwarded`/`X-Forwarded-*` headers only from managed proxies; never accept spoofed hosts/schemes from the Internet.
+- Block direct public access to internal backend ports so TLS/WAF/gateway policies cannot be bypassed.
+- If upstream paths split across separate microservices, keep access token validation and authorization at the Resource Server or trusted gateway—never trust requests solely because they originate on an internal network.
+- Consider **separate rate limits** for browser sessions vs. M2M clients, distinguishing users and partners in audits.
 
-### 15.5. Một ví dụ Nginx URL routing giản lược
+### 15.5. Simplified Nginx URL Routing Example
 
 ~~~nginx
-# Chỉ minh họa định tuyến; production cần TLS, timeouts, WAF,
-# headers, logging policy và upstream health phù hợp.
+# Routing illustration only; production requires proper TLS, timeouts, WAF,
+# headers, logging policy, and upstream health checks.
 server {
     listen 443 ssl;
     server_name platform.example.com;
@@ -1418,27 +1418,27 @@ server {
 }
 ~~~
 
-**Đây không phải cấu hình proxy đầy đủ.** Mẫu `proxy_pass http://spring-platform:8080;` không có URI suffix giúp giữ đường dẫn public theo dạng minh họa. Nếu viết `proxy_pass .../;` trong `location /integrations/`, Nginx có thể **thay prefix** gây route/matcher lệch.
+**This is not a complete proxy config.** `proxy_pass http://spring-platform:8080;` without a trailing URI suffix preserves public paths as illustrated. Writing `proxy_pass .../;` inside `location /integrations/` causes Nginx to **strip/replace the prefix**, breaking routes and matchers.
 
-CORS preflight (nếu có) vẫn phải tới browser security configuration thích hợp, không bị redirect login. Việc proxy thêm/xóa Cookie/Authorization phải được kiểm tra theo từng nhóm route.
+Any CORS preflight must reach the right browser security configuration without hitting a login redirect. Verify how the proxy forwards or strips `Cookie` and `Authorization` per route group.
 
-## 16. Cookie, CSP, HSTS và HTTP firewall trong hệ thống hỗn hợp
+## 16. Cookies, CSP, HSTS, and HTTP Firewall in a Hybrid System
 
-### 16.1. Cookie phiên browser
+### 16.1. Browser Session Cookies
 
-Cookie session ví dụ:
+Sample session cookie:
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-- `Secure` yêu cầu HTTPS đúng giữa browser và edge.
-- `HttpOnly` giảm rủi ro JS đọc trực tiếp session ID nhưng browser vẫn tự gắn cookie.
-- `SameSite=Lax/Strict` giới hạn các ngữ cảnh cookie cross-site, **không thay CSRF**.
-- `Domain` host-only khi không có Domain phù hợp nếu chỉ một host cần cookie; không mở rộng tới mọi subdomain để “giải quyết” nhầm lỗi.
-- `Path` cần khớp URL public; không phải ranh giới authorization mạnh giữa các app cùng host.
+- `Secure` requires proper HTTPS between browsers and the edge.
+- `HttpOnly` mitigates JS reading the session ID directly, yet browsers still attach it automatically.
+- `SameSite=Lax/Strict` narrows cross-site cookie contexts **without replacing CSRF**.
+- Keep `Domain` host-only by omitting it when only one host needs the cookie; never broaden it across all subdomains as a quick fix.
+- `Path` should align with public URLs, though it is not a strong authorization boundary between apps on the same host.
 
-Nếu Servlet app dùng Spring Boot và tạo cookie bằng Servlet container, có thể cấu hình ví dụ:
+In a Spring Boot Servlet app issuing cookies via the Servlet container, configure e.g.:
 
 ~~~yaml
 server:
@@ -1450,127 +1450,127 @@ server:
         same-site: lax
 ~~~
 
-Nếu dùng Spring Session/custom serializer hoặc WebFlux WebSession, phải cấu hình **nơi thực sự phát cookie**, kiểm tra response `Set-Cookie` sau proxy.
+If using Spring Session, a custom serializer, or WebFlux `WebSession`, configure **the layer that actually issues the cookie** and inspect `Set-Cookie` behind the proxy.
 
-### 16.2. HSTS, HTTPS và TLS cho cả browser/M2M
+### 16.2. HSTS, HTTPS, and TLS for Both Browsers and M2M
 
-- Browser public host nên dùng HTTPS và có thể phát `Strict-Transport-Security` theo chính sách; `includeSubDomains`/preload chỉ khi toàn phạm vi host đã sẵn sàng.
-- M2M client phải **xác minh server certificate**. HSTS là chính sách browser, không phải bằng chứng mọi M2M HTTP library sẽ tuân theo HSTS.
-- Nếu client credentials hay Bearer token truyền qua HTTP, kẻ nghe lén có thể đánh cắp token; luôn dùng TLS.
-- Đối với partner nhạy cảm, xem xét **mTLS, DPoP hoặc sender-constrained token** phù hợp với Authorization Server; không tự tuyên bố token Bearer đã chống replay.
-- Reverse proxy terminate TLS cần chuyển scheme/host đúng và không lộ secrets trong logs.
+- Public browser hosts should serve HTTPS and emit `Strict-Transport-Security` per policy; use `includeSubDomains`/preload only when all subdomains in scope are HTTPS-ready.
+- M2M clients must **verify server certificates**. HSTS is a browser policy—never assume M2M HTTP libraries honor HSTS.
+- Transmitting client credentials or Bearer tokens over plain HTTP invites eavesdropping; always enforce TLS.
+- For sensitive partners, consider **mTLS, DPoP, or sender-constrained tokens** supported by your Authorization Server; never claim plain Bearer tokens resist replay.
+- Reverse proxies terminating TLS must forward accurate scheme/host headers and keep secrets out of logs.
 
-### 16.3. CSP và XSS thuộc phía browser
+### 16.3. CSP and XSS Belong on the Browser Side
 
-Nếu browser HTML do Spring/Thymeleaf render hoặc Nginx phục vụ, CSP cần nằm trên **HTML response đó**.
+Whether browser HTML is rendered by Spring/Thymeleaf or served by Nginx, CSP must appear on **that HTML response**.
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ~~~
 
-Ví dụ này là **định hướng**; chính sách production cần điều chỉnh theo tài nguyên frontend, nonce/hash/Trusted Types khi phù hợp. CSP không thay escaping/sanitization, session/CSRF hoặc quyền trên tài nguyên.
+This is a **baseline**; production CSP must match actual frontend assets and use nonces/hashes/Trusted Types where appropriate. CSP does not replace escaping/sanitization, session/CSRF protections, or resource authorization.
 
-Nếu SPA khác origin gọi browser API, CSP trên SPA cần `connect-src` cho API origin; API vẫn phải cấu hình CORS riêng. CSP chỉ có trên JSON M2M response **không tự bảo vệ HTML browser**.
+If a cross-origin SPA calls a browser API, SPA CSP needs `connect-src` for that API origin while the API enforces CORS. CSP on M2M JSON responses **never protects browser HTML**.
 
-### 16.4. Security headers của M2M API
+### 16.4. Security Headers on M2M APIs
 
-Một API JSON không trình bày HTML vẫn có các nghĩa vụ response:
+JSON APIs that do not render HTML still have response responsibilities:
 
-- `Cache-Control: no-store` hoặc policy private phù hợp với dữ liệu nhạy cảm;
-- `Content-Type: application/json` đúng và `X-Content-Type-Options: nosniff` khi phù hợp;
-- `WWW-Authenticate: Bearer ...` trong lỗi xác thực/quyền theo RFC 6750;
-- Hạn chế thông tin lỗi, không echo JWT/opaque token;
-- Không vô ý trả HTML login redirect cho worker;
-- Không để proxy/CDN cache response private và trộn dữ liệu giữa partners.
+- `Cache-Control: no-store` or an appropriate private policy for sensitive data;
+- Accurate `Content-Type: application/json` and `X-Content-Type-Options: nosniff` where appropriate;
+- `WWW-Authenticate: Bearer ...` on authentication/scope failures per RFC 6750;
+- Minimal error payloads that never echo JWTs or opaque tokens;
+- Never returning HTML login redirects to workers;
+- Never letting proxies/CDNs cache private responses and leak data across partners.
 
-Không xem CSP/X-Frame-Options trên JSON là thay thế cho JWT validation, issuer/audience/scope hay object-level authorization.
+Never treat CSP or `X-Frame-Options` on JSON responses as substitutes for JWT validation, issuer/audience/scope checks, or object-level authorization.
 
-### 16.5. HTTP firewall và chain matching
+### 16.5. HTTP Firewall and Chain Matching
 
-HTTP firewall giúp tránh một số request/path bất thường trước khi matcher xử lý. Proxy path rewrite, encoded slashes, semicolons, duplicate slashes hoặc host forwarding có thể khiến chain/endpoint bị chọn sai.
+The HTTP firewall rejects anomalous requests/paths before matchers evaluate them. Proxy path rewrites, encoded slashes, semicolons, duplicate slashes, or forwarded hosts can shift which chain or endpoint handles a request.
 
-**Đừng nới lỏng `StrictHttpFirewall` toàn cục** để sửa route client gửi sai. Hãy chuẩn hóa URL contract, kiểm tra phương thức/path được phép và thêm regression test cho request boundary.
+**Never relax `StrictHttpFirewall` globally** to patch malformed client URLs. Standardize the URL contract, validate allowed paths/methods, and add boundary regression tests.
 
-## 17. Nguyên tắc lỗi và observability của hai nhóm
+## 17. Error Contracts and Observability for Both Groups
 
-| Tình huống | Browser chain | M2M chain |
+| Scenario | Browser chain | M2M chain |
 |---|---|---|
-| Chưa đăng nhập | Redirect `/login` cho HTML, 401 cho browser API nếu được cấu hình | `401 Unauthorized` Bearer |
-| Auth hợp lệ nhưng thiếu quyền | `403` hoặc UI error | `403 Forbidden` |
-| CSRF thiếu/sai trên POST | Thường `403` và không side effect | Không kiểm CSRF ở chain bearer-only đã chứng minh |
-| JWT sai issuer/audience/expiry | Không dùng JWT làm browser auth trong ví dụ | `401` |
-| Token đủ scope nhưng sai partner/job | Kiểm quyền user nếu endpoint browser | `403`/`404` theo resource authorization |
-| CORS preflight | Phải xử lý trước auth nếu SPA khác origin | Không cần trừ khi M2M route cũng phục vụ browser |
-| Logout | POST với CSRF, dọn browser session | M2M không có browser logout; xoay/thu hồi token/secret theo OAuth |
-| Thông tin trong log | User/session metadata đã mask | Client ID/partner/correlation ID, không log Bearer |
+| Unauthenticated | Redirect `/login` for HTML; `401` for configured browser APIs | `401 Unauthorized` Bearer |
+| Authenticated, lacking permission | `403` or UI error | `403 Forbidden` |
+| Missing/wrong CSRF on POST | Typically `403`, zero side effects | CSRF skipped only on proven bearer-only chain |
+| Wrong JWT issuer/audience/expiry | JWT not used for browser auth in this example | `401` |
+| Valid scope, wrong partner/job | Enforce user permissions on browser endpoints | `403`/`404` per resource authorization |
+| CORS preflight | Handled before auth if SPA is cross-origin | Unneeded unless M2M routes also serve browsers |
+| Logout | POST with CSRF clearing browser session | No browser logout for M2M; rotate/revoke tokens/secrets per OAuth |
+| Log contents | Masked user/session metadata | Client ID/partner/correlation ID; never log Bearer |
 
-**Không** ghi toàn bộ `Cookie`, `Set-Cookie`, `Authorization`, `X-CSRF-TOKEN`, access token, refresh token hoặc client secret vào logs, tracing hay support tickets. Trường metadata hữu ích hơn là chain được chọn, method/path, principal type (HUMAN/MACHINE), authentication outcome, scope failure và request correlation ID.
+**Never** write raw `Cookie`, `Set-Cookie`, `Authorization`, `X-CSRF-TOKEN`, access tokens, refresh tokens, or client secrets into logs, traces, or support tickets. Log safe metadata instead: selected chain, method/path, principal type (`HUMAN`/`MACHINE`), auth outcome, scope failure, and correlation ID.
 
-## 18. Ma trận kiểm thử: chứng minh hai đường bảo mật không lẫn nhau
+## 18. Test Matrix: Proving Both Security Paths Stay Isolated
 
-### 18.1. Ca kiểm thử tối thiểu theo endpoint
+### 18.1. Minimum Per-Endpoint Test Cases
 
-| ID | Đường request | Credential và token | Kết quả kỳ vọng |
+| ID | Request path | Credentials and tokens | Expected outcome |
 |---|---|---|---|
-| **HY-01** | `GET /login` | Chưa xác thực | HTML login có CSRF token |
-| **HY-02** | `POST /login` | Credentials hợp lệ + CSRF token đúng | Login thành công theo policy |
-| **HY-03** | `POST /login` | Credentials hợp lệ nhưng thiếu/sai CSRF | Bị từ chối, không tạo phiên xác thực |
-| **HY-04** | `GET /web/profile` | Session browser hợp lệ | Trả trang đúng user, không đổi dữ liệu |
-| **HY-05** | `POST /web/profile` | Session browser + CSRF đúng | Qua CSRF, cập nhật nếu đủ quyền |
-| **HY-06** | `POST /web/profile` | Session browser nhưng thiếu CSRF | `403`, **không có side effect** |
-| **HY-07** | `POST /web/profile` | Session browser + CSRF sai | `403`, không có side effect |
-| **HY-08** | `POST /logout` | Session browser + CSRF đúng | Logout và bảo đảm session cũ không còn authenticated |
-| **HY-09** | `POST /logout` | Session browser nhưng thiếu CSRF | Bị từ chối, không logout |
-| **HY-10** | `POST /integrations/jobs` | Bearer JWT hợp lệ + scope write | Qua Resource Server, xử lý theo partner |
-| **HY-11** | `POST /integrations/jobs` | Không có Bearer | `401`, không tạo job |
-| **HY-12** | `POST /integrations/jobs` | **Chỉ có session cookie hợp lệ** của browser | **`401`/không được xác thực**, không tạo job |
-| **HY-13** | `POST /integrations/jobs` | Bearer hợp lệ **và** cookie browser bất kỳ | Quyền xác định theo Bearer client; không nâng quyền bằng session |
-| **HY-14** | `POST /integrations/jobs` | JWT sai signature/issuer/audience/expiry | `401`, không có side effect |
-| **HY-15** | `POST /integrations/jobs` | JWT đúng nhưng thiếu `jobs:write` | `403`, không tạo job |
-| **HY-16** | `POST /integrations/jobs` | JWT đủ scope, client không sở hữu job | `403`/`404` theo policy, không có side effect |
-| **HY-17** | `POST /web/profile` | Chỉ Bearer token M2M, **không session browser** | Không được nhận như user đã login |
-| **HY-18** | `GET /integrations/jobs/{id}` | Bearer đủ scope đọc, đúng partner | Trả dữ liệu được phép |
-| **HY-19** | `GET /integrations/jobs/{id}` | Bearer partner A, resource partner B | Từ chối, không lộ dữ liệu |
-| **HY-20** | Một route không khai báo | Cookie hoặc Bearer không đúng vùng | Không bị mở công khai/không rơi chain sai |
-| **HY-21** | `OPTIONS /web/api/**` nếu SPA khác origin | Preflight không có cookie | CORS được xử lý theo allowlist trước auth |
-| **HY-22** | `OPTIONS /integrations/**` từ browser | Chưa được cấp CORS nếu không có client-browser contract | Không hiểu CORS là authentication |
-| **HY-23** | M2M request sau rotation | Access token mới/old expired | Token cũ không hợp lệ, token mới đúng policy |
-| **HY-24** | Browser form mở lâu qua logout/login lại | CSRF token cũ + session đã thay | Từ chối an toàn, không ghi dữ liệu |
-| **HY-25** | Retry M2M POST với cùng idempotency key | Bearer hợp lệ, event lặp | Theo thiết kế idempotency, không ghi trùng |
-| **HY-26** | API qua reverse proxy | Public path/headers chuẩn | Chọn đúng chain, auth/CSRF policy giữ nguyên |
+| **HY-01** | `GET /login` | Unauthenticated | Login HTML contains CSRF token |
+| **HY-02** | `POST /login` | Valid credentials + valid CSRF token | Login succeeds per policy |
+| **HY-03** | `POST /login` | Valid credentials, missing/wrong CSRF | Rejected; no authenticated session created |
+| **HY-04** | `GET /web/profile` | Valid browser session | Renders user page, no data modified |
+| **HY-05** | `POST /web/profile` | Browser session + valid CSRF | Passes CSRF; updates if authorized |
+| **HY-06** | `POST /web/profile` | Browser session, missing CSRF | `403`, **zero side effects** |
+| **HY-07** | `POST /web/profile` | Browser session + wrong CSRF | `403`, zero side effects |
+| **HY-08** | `POST /logout` | Browser session + valid CSRF | Logs out; old session no longer authenticated |
+| **HY-09** | `POST /logout` | Browser session, missing CSRF | Rejected; stays logged in |
+| **HY-10** | `POST /integrations/jobs` | Valid Bearer JWT + write scope | Passes Resource Server; processed per partner |
+| **HY-11** | `POST /integrations/jobs` | No Bearer | `401`, no job created |
+| **HY-12** | `POST /integrations/jobs` | **Valid browser session cookie only** | **`401`/unauthenticated**, no job created |
+| **HY-13** | `POST /integrations/jobs` | Valid Bearer **and** any browser cookie | Permissions follow Bearer client; cookie never escalates |
+| **HY-14** | `POST /integrations/jobs` | JWT with wrong signature/issuer/audience/expiry | `401`, zero side effects |
+| **HY-15** | `POST /integrations/jobs` | Valid JWT missing `jobs:write` | `403`, no job created |
+| **HY-16** | `POST /integrations/jobs` | Valid-scope JWT, client does not own job | `403`/`404` per policy, zero side effects |
+| **HY-17** | `POST /web/profile` | M2M Bearer token only, **no browser session** | Not treated as logged-in browser user |
+| **HY-18** | `GET /integrations/jobs/{id}` | Bearer with read scope, matching partner | Returns permitted data |
+| **HY-19** | `GET /integrations/jobs/{id}` | Partner A Bearer targeting Partner B resource | Rejected; no data leaked |
+| **HY-20** | Undeclared route | Misrouted cookie or Bearer | Never publicly exposed or routed to wrong chain |
+| **HY-21** | `OPTIONS /web/api/**` (if cross-origin SPA) | Cookieless preflight | Handled per CORS allowlist before auth |
+| **HY-22** | `OPTIONS /integrations/**` from browser | No CORS if non-browser contract | Never confuse CORS with authentication |
+| **HY-23** | M2M call after rotation | Fresh vs. expired old token | Old token rejected; new token works per policy |
+| **HY-24** | Stale browser form across logout/re-login | Old CSRF token + changed session | Safely rejected; no data written |
+| **HY-25** | M2M POST retry with same idempotency key | Valid Bearer, duplicate event | Handled per idempotency design; no duplicate writes |
+| **HY-26** | API behind reverse proxy | Standard public paths/headers | Matches right chain; auth/CSRF policies intact |
 
-**Ca HY-12 và HY-17 là hai phép thử ranh giới cốt lõi.** Chúng bảo đảm không thể dùng session của browser để thực hiện quyền của machine và không thể dùng machine token như một login phiên người dùng.
+**HY-12 and HY-17 are the decisive boundary tests.** They guarantee browser sessions cannot exercise machine privileges and machine tokens cannot masquerade as logged-in browser users.
 
-### 18.2. Kết quả âm phải gồm side-effect assertion
+### 18.2. Negative Tests Must Assert Zero Side Effects
 
-Với những request bị từ chối, đừng dừng tại `401`/`403`.
-
-~~~text
-Trước: partnerJobs.count("partner-42") = 12
-Gửi POST /integrations/jobs với cookie browser, không Bearer
-HTTP: 401 theo M2M chain
-Sau: partnerJobs.count("partner-42") = 12
-Event: không có JobSubmitted
-Audit success: không có
-~~~
-
-Với browser:
+For rejected requests, never stop at asserting `401`/`403`:
 
 ~~~text
-Trước: profile(Alice).displayName = "Alice"
-Gửi POST /web/profile với session Alice, thiếu _csrf
-HTTP: 403 theo browser CSRF policy
-Sau: profile(Alice).displayName = "Alice"
-Event: không có ProfileChanged
+Before: partnerJobs.count("partner-42") = 12
+Send POST /integrations/jobs with browser cookie, no Bearer
+HTTP: 401 per M2M chain
+After: partnerJobs.count("partner-42") = 12
+Event: no JobSubmitted emitted
+Audit success: none
 ~~~
 
-Bộ kiểm thử nên dùng data fixture riêng cho từng test và kiểm tra DB/event store sau request; một filter không nên cho controller ghi dữ liệu rồi mới trả lỗi.
+For browsers:
 
-## 19. MockMvc: hai chain trong Servlet test
+~~~text
+Before: profile(Alice).displayName = "Alice"
+Send POST /web/profile under Alice's session, missing _csrf
+HTTP: 403 per browser CSRF policy
+After: profile(Alice).displayName = "Alice"
+Event: no ProfileChanged emitted
+~~~
 
-### 19.1. Positive M2M POST bằng `jwt()` test helper
+Use isolated test fixtures per test and verify database/event stores afterward; a filter must never let a controller write data before failing.
 
-`spring-security-test` cho phép tạo mock authenticated JWT principal cho `MockMvc`. Ví dụ dưới đây giả định `PartnerJobService` được cấu hình fake/test để chấp nhận job và trả receipt, controller `/integrations/jobs` trả `202 Accepted`.
+## 19. MockMvc: Testing Two Chains in Servlet
+
+### 19.1. Positive M2M POST Using the `jwt()` Test Helper
+
+`spring-security-test` lets you inject a mock authenticated JWT principal in `MockMvc`. The example below assumes `PartnerJobService` is backed by a test/fake stub accepting the job and returning a receipt, and `/integrations/jobs` returns `202 Accepted`.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1634,11 +1634,11 @@ class HybridMachineServletTests {
 }
 ~~~
 
-**Giới hạn quan trọng:** `with(jwt())` gắn mock JWT principal và authorities trong test; nó **không chạy cryptographic verification** của một access token thực qua JWKs/issuer/audience/expiry. Vì vậy bài test này chứng minh rule scope và khả năng route không yêu cầu CSRF, **chưa chứng minh JWT decoder được cấu hình đúng**.
+**Important limitation:** `with(jwt())` injects a mock JWT principal and authorities in tests; it **does not run cryptographic verification** of a real access token against JWKs, issuer, audience, or expiry. Thus, this proves scope rules and CSRF exemption on the route, **not that your JWT decoder is configured securely**.
 
-### 19.2. Cookie-only M2M phải bị từ chối
+### 19.2. Cookie-Only Calls to M2M Must Be Rejected
 
-Test đơn giản với cookie giả:
+Simple test with a fake cookie:
 
 ~~~java
 import jakarta.servlet.http.Cookie;
@@ -1656,9 +1656,9 @@ void randomSessionCookieDoesNotAuthenticateMachineApi()
 }
 ~~~
 
-Test này cần đặt **trong class có `MockMvc mvc`**. Nó chỉ kiểm tra **cookie giả** không được chấp nhận. Test quan trọng hơn phải dùng **browser session đã đăng nhập thật**.
+Place this inside a test class wired with `MockMvc mvc`. It proves a **fake** cookie does not authenticate the route, yet the stronger test uses a **real logged-in browser session**.
 
-Có thể mô phỏng một `HttpSession` chứa SecurityContext của browser để kiểm tra chính sách stateless:
+You can populate an `HttpSession` with a browser `SecurityContext` to verify the stateless policy:
 
 ~~~java
 import java.util.List;
@@ -1697,11 +1697,11 @@ void machineChainIgnoresBrowserSessionAuthentication()
 }
 ~~~
 
-Đây là **kiểm thử mô phỏng một valid SecurityContext**, không phải browser login/password end-to-end. Nó chỉ có ý nghĩa nếu `SecurityFilterChain` M2M thật sự hoạt động trong `MockMvc` và `SessionCreationPolicy.STATELESS` được áp.
+This simulates a **valid `SecurityContext`**, rather than full browser login/password E2E. It is meaningful only when the M2M `SecurityFilterChain` is active in `MockMvc` with `SessionCreationPolicy.STATELESS`.
 
-**Tầng tích hợp cần có:** Đăng nhập browser qua `POST /login` **thật** với user fixture, ghi nhận session cookie server cấp, rồi gọi `/integrations/jobs` chỉ bằng cookie đó và không Bearer. Request phải bị từ chối; kiểm tra cả dữ liệu nghiệp vụ.
+**Required integration layer:** Perform a **real** browser login via `POST /login` using a test user fixture, capture the server-issued session cookie, and call `/integrations/jobs` with only that cookie and no Bearer header. Confirm rejection and verify business data remains untouched.
 
-### 19.3. Browser POST thiếu/sai CSRF vẫn phải bị từ chối
+### 19.3. Browser POSTs Missing/Wrong CSRF Must Still Be Rejected
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1750,11 +1750,11 @@ class HybridBrowserServletTests {
 }
 ~~~
 
-`with(user("alice"))` là mock user, giúp tách lỗi CSRF khỏi việc chưa login. Helper `with(csrf())` không chứng minh HTML thực sự render token đúng hay cookie được browser lưu. Thêm test GET login/profile → lấy token HTML thật → POST cùng session để kiểm tra trọn vòng.
+`with(user("alice"))` supplies a mock user to separate CSRF checks from unauthenticated errors. `with(csrf())` does not prove HTML templates render tokens properly or browsers store cookies. Add full round-trip tests that GET the login/profile form, extract the real HTML token, and POST within the same session.
 
-### 19.4. Test Bearer không tự xác thực browser chain
+### 19.4. Testing That Bearer Does Not Authenticate the Browser Chain
 
-Với browser `/web/profile`, một request **chỉ có Bearer token M2M** nhưng không có session user nên **không được xem là đã login browser**:
+On `/web/profile`, a request carrying **only an M2M Bearer token** and no browser user session must **never be treated as a logged-in browser user**:
 
 ~~~text
 POST /web/profile
@@ -1763,31 +1763,31 @@ Content-Type: application/x-www-form-urlencoded
 
 displayName=Changed&_csrf=some-token
 
-Kỳ vọng:
-  - Không thực hiện cập nhật dưới quyền máy như user;
-  - Có thể bị redirect login/403 theo browser chain;
-  - Không tạo hoặc nâng cấp phiên browser từ machine token.
+Expected:
+  - Does not update profile under machine privileges as a human user;
+  - Redirects to login or returns 403 per browser chain;
+  - Never creates or upgrades a browser session from a machine token.
 ~~~
 
-Trong test thực, token chỉ dùng Bearer header, **không thêm `with(user())`**, tránh tự cấp principal vào request rồi kết luận sai.
+In real tests, pass only the Bearer header—**never add `with(user())`**, which would inject a principal and invalidate the negative test.
 
-### 19.5. Kiểm thử signed JWT thật để bao phủ decoder
+### 19.5. Testing Real Signed JWTs to Cover the Decoder
 
-Ngoài `with(jwt())`, cần có HTTP integration test:
+Alongside `with(jwt())`, include HTTP integration tests covering:
 
-- JWT được ký bởi **test issuer/JWKS** tương ứng trusted config;
-- Claim `iss` đúng/sai, `aud` đúng/sai, `exp` còn/hết hạn, `scope` đủ/thiếu;
-- Resource Server nhận **actual `Authorization: Bearer ...`**;
-- Token sai chữ ký/bị sửa phải `401`;
-- Token từ issuer khác không được chấp nhận dù chữ ký của một test key khác hợp lệ;
-- Token đúng issuer nhưng sai audience phải bị từ chối;
-- Token đã xác thực nhưng thiếu scope/partner permission phải `403` hoặc policy tương ứng.
+- JWTs signed by a **test issuer/JWKS** matching trusted configuration;
+- Valid/invalid `iss`, valid/invalid `aud`, active/expired `exp`, sufficient/missing `scope`;
+- Resource Server receiving a **real `Authorization: Bearer ...` header**;
+- Tampered or bad-signature tokens returning `401`;
+- Tokens from another issuer rejected even if validly signed by another test key;
+- Tokens from the right issuer yet wrong audience rejected;
+- Valid tokens lacking scope or partner ownership returning `403` (or matching policy).
 
-Có thể dùng test Authorization Server, token signer test, hoặc mock `JwtDecoder` để kiểm tra filter/response path. **Mock decoder không chứng minh chữ ký thực được kiểm tra**; chọn tầng test theo mục tiêu.
+You can use a test Authorization Server, a test token signer, or a stub `JwtDecoder` to exercise filter/response paths. **Stub decoders do not prove real signature verification**; choose the test layer matching your verification goal.
 
-## 20. Reactive WebTestClient: phân tách M2M và browser
+## 20. Reactive WebTestClient: Separating M2M and Browser Chains
 
-### 20.1. M2M request bằng `mockJwt()`
+### 20.1. M2M Requests with `mockJwt()`
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1857,9 +1857,9 @@ class HybridReactiveMachineTests {
 }
 ~~~
 
-Ví dụ giả định reactive M2M controller `/integrations/jobs` trả `202 Accepted` và fake service có kết quả phù hợp. `mockJwt()` không chứng minh `ReactiveJwtDecoder`/audience/issuer được dùng như production.
+This example assumes the reactive M2M controller `/integrations/jobs` returns `202 Accepted` with a fake/test service. `mockJwt()` does not verify production `ReactiveJwtDecoder`, audience, or issuer wiring.
 
-### 20.2. Browser WebSession POST phải giữ CSRF
+### 20.2. Browser WebSession POST Must Retain CSRF
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1907,116 +1907,116 @@ class HybridReactiveBrowserTests {
 }
 ~~~
 
-Để kiểm tra WebSession browser **thật**, cần GET trang login lấy token và cookie, POST login với đúng cookie/token, rồi gửi POST vào `/web/profile`. Nếu test chỉ `mockUser()`, nó không xác minh session fixation, login/logout hay cookie policy.
+To test a **real** browser `WebSession`, GET the login page to obtain token and cookie, POST login with that cookie and token, and then POST `/web/profile`. Using only `mockUser()` never tests session fixation, login/logout, or cookie policies.
 
-### 20.3. Reactive cookie-only M2M boundary
+### 20.3. Reactive Cookie-Only M2M Boundary
 
-Một test tích hợp thực tế:
+A realistic integration test:
 
 ~~~text
-1. Client A: GET /login -> cookie SESSION=A và CSRF token
-2. Client A: POST /login -> xác thực browser session A'
+1. Client A: GET /login -> Cookie SESSION=A and CSRF token
+2. Client A: POST /login -> authenticates browser session A'
 3. Client A: GET /web/profile -> confirm authenticated
-4. Client A: POST /integrations/jobs chỉ có Cookie: SESSION=A'
-   không Authorization header
-   -> 401, không tạo job
-5. Client B: POST /integrations/jobs với Bearer JWT hợp lệ
-   không cookie -> 202 theo quyền partner
-6. Client B: POST với JWT sai audience -> 401
-7. Client B: POST với JWT đúng thiếu scope -> 403
+4. Client A: POST /integrations/jobs with Cookie: SESSION=A' only,
+   no Authorization header
+   -> 401, no job created
+5. Client B: POST /integrations/jobs with valid Bearer JWT,
+   no cookie -> 202 per partner permissions
+6. Client B: POST with wrong-audience JWT -> 401
+7. Client B: POST with valid JWT lacking scope -> 403
 ~~~
 
-`WebTestClient` bind-to-context là HTTP test client, **không phải browser**; giữ cookie giữa các request cần được thực hiện tường minh. Muốn thử SameSite/browser auto-send hay CORS, dùng browser automation với public HTTPS origin thật.
+`WebTestClient` bound to the context is an HTTP test client, **not a browser**; preserve cookies across requests explicitly. To test `SameSite`, browser auto-sending, or CORS, use real browser automation against a public HTTPS origin.
 
-## 21. Integration end-to-end trên public endpoint
+## 21. End-to-End Integration on Public Endpoints
 
-### 21.1. Bài thử đồng thời hai client
+### 21.1. Simultaneous Dual-Client Test Run
 
-Trong môi trường được phép (dữ liệu giả, tài khoản test):
+In an authorized test environment (fixture data, test accounts):
 
-**Nhánh browser**
+**Browser branch**
 
-1. Mở `GET /login` và xác minh HTML form có CSRF token thực.
-2. Đăng nhập với test user, theo redirect và kiểm tra session cookie `Secure; HttpOnly; SameSite` phù hợp.
-3. GET `/web/profile` với session hiện hành, nhận form CSRF token sau login.
-4. POST cập nhật có token, kiểm tra PRG và dữ liệu thay đổi đúng.
-5. POST thiếu/sai token với cùng session, kiểm tra `403` và dữ liệu không đổi.
-6. POST logout hợp lệ; request sau logout phải không còn được xác thực.
-7. Mở form cũ từ tab khác rồi submit, kiểm tra server không chấp nhận token/phiên đã vô hiệu hóa.
+1. Open `GET /login` and verify the HTML form contains a real CSRF token.
+2. Log in with a test user, follow redirects, and inspect `Secure; HttpOnly; SameSite` on the session cookie.
+3. GET `/web/profile` with the active session and collect the post-login form CSRF token.
+4. POST an update with the token; confirm PRG and updated data.
+5. POST missing/wrong tokens under the same session; confirm `403` and unchanged data.
+6. POST valid logout; confirm subsequent requests are no longer authenticated.
+7. Submit an old form from another tab; confirm the server rejects invalidated tokens/sessions.
 
-**Nhánh M2M**
+**M2M branch**
 
-1. Worker test dùng client credentials xin access token từ test Authorization Server.
-2. Gọi `POST /integrations/jobs` bằng **Bearer header thật** và không cookie.
-3. Xác minh token issuer/audience/scope/partner identity hợp lệ và response theo hợp đồng.
-4. Thử thiếu Bearer, JWT bị sửa, hết hạn, sai audience, sai scope.
-5. Thử chỉ có **browser session cookie thật**; M2M không được xác thực.
-6. Thử Bearer hợp lệ kèm cookie browser không liên quan; quyền phải xác định theo machine token, không nâng quyền bằng cookie.
-7. Kiểm tra dữ liệu/event khi request bị từ chối.
-8. Thử key rotation và client credential rotation trong môi trường test theo chính sách provider.
+1. Test worker obtains an access token from the test Authorization Server via `client_credentials`.
+2. Call `POST /integrations/jobs` with a **real Bearer header** and no cookies.
+3. Verify issuer/audience/scope/partner identity and expected contract response.
+4. Test missing Bearer, tampered JWT, expired JWT, wrong audience, and insufficient scope.
+5. Test with **only a real browser session cookie**; M2M must not authenticate.
+6. Test valid Bearer paired with an unrelated browser cookie; permissions must come from the machine token without cookie escalation.
+7. Assert database/events remain unchanged on rejected calls.
+8. Exercise key rotation and client-credential rotation in test environments per provider policy.
 
-**Nhánh proxy/hạ tầng**
+**Proxy / infrastructure branch**
 
-1. Request qua **HTTPS public URL**, không chỉ localhost upstream.
-2. Kiểm tra route `/web/**` và `/integrations/**` được forward nguyên vẹn.
-3. Kiểm tra redirect login không xuất hiện với M2M 401.
-4. Kiểm tra `WWW-Authenticate`, `Cache-Control` và response errors đúng.
-5. Đảm bảo log/proxy không lưu raw `Authorization`, `Cookie`, `Set-Cookie` hoặc CSRF token.
-6. Khi scale nhiều node, browser session vẫn nhất quán; M2M JWT validation và JWKS rotation đồng nhất.
+1. Send traffic through the **public HTTPS URL**, not solely localhost upstream.
+2. Confirm `/web/**` and `/integrations/**` forward cleanly without path distortion.
+3. Confirm login redirects never fire on M2M `401` responses.
+4. Inspect `WWW-Authenticate`, `Cache-Control`, and error payloads.
+5. Confirm logs and proxies never store raw `Authorization`, `Cookie`, `Set-Cookie`, or CSRF tokens.
+6. Across multiple scaled nodes, verify browser sessions stay consistent and M2M JWT/JWKS validation handles rotation uniformly.
 
-### 21.2. Hai trạng thái không được lẫn lộn
+### 21.2. Two States That Must Never Cross
 
 ~~~text
-Browser đang login Alice:
-  GET /web/profile + cookie => qua browser chain
-  POST /integrations/jobs + cookie only => KHÔNG được authenticated
+Browser logged in as Alice:
+  GET /web/profile + cookie => matches browser chain
+  POST /integrations/jobs + cookie only => MUST NOT authenticate
 
-Partner worker đang có Bearer:
-  POST /integrations/jobs + Bearer => qua M2M chain
-  POST /web/profile + Bearer only => KHÔNG được thành user Alice
+Partner worker holding Bearer:
+  POST /integrations/jobs + Bearer => matches M2M chain
+  POST /web/profile + Bearer only => MUST NOT become user Alice
 ~~~
 
-**Đây là bài kiểm thử giá trị nhất** khi có hai hệ thống authentication trong cùng một ứng dụng.
+**This is the single highest-value verification** whenever two authentication systems coexist in one application.
 
-### 21.3. Tránh giả lập sai hành vi browser
+### 21.3. Avoid Mis-Simulating Browser Behavior
 
-- cURL có thể gửi cookie bằng tay kể cả khi `SameSite` khiến browser thật không gửi; phù hợp để kiểm tra **server-side chain**, không chứng minh browser policy.
-- `MockMvc` `with(user())` và `WebTestClient` `mockUser()` không chứng minh form login/session cookies thật.
-- `with(jwt())`/`mockJwt()` không xác minh cryptographic JWT signature và audience validator thật.
-- Browser automation không thể tự chứng minh token validation cryptographic nếu nó chỉ sử dụng một token do provider cấp; cần kết hợp HTTP integration/token issuer test.
-- Một status 401/403 là cần nhưng chưa đủ; nên kiểm tra **không có side effect** và **không lộ dữ liệu giữa partner/user**.
+- `curl` can manually send cookies even when `SameSite` would block them in browsers; great for testing **server chains**, not browser policy.
+- `MockMvc` `with(user())` and `WebTestClient` `mockUser()` never verify real form login or session cookies.
+- `with(jwt())`/`mockJwt()` never verify real cryptographic JWT signatures or audience validators.
+- Browser automation alone cannot prove cryptographic validation if it only passes valid provider tokens; pair it with HTTP integration/test-issuer signing tests.
+- A `401`/`403` status alone is not enough—assert **zero side effects** and **zero cross-partner/cross-user data leaks**.
 
-## 22. Các tình huống khó trong production
+## 22. Tricky Production Scenarios
 
-### 22.1. M2M token bị lộ nhưng không có CSRF
+### 22.1. Leaked M2M Token Without CSRF
 
-Bearer token là credential có thể bị dùng lại bởi ai sở hữu nó trong thời gian hiệu lực, trừ khi có sender-constraining phù hợp. Nếu token lộ qua logs/CI/chat, attacker có thể gọi Resource API **trực tiếp**, không cần browser CSRF.
+A Bearer token can be replayed by whoever holds it until it expires unless sender-constrained. If leaked in logs, CI output, or chat, an attacker calls the Resource API **directly** without needing browser CSRF.
 
-Biện pháp phòng vệ:
+Defenses:
 
-- Access token TTL ngắn, scopes/audience tối thiểu;
-- Client secret rotation, secret manager, tránh log token;
-- Rate limiting, anomaly detection và partner-level quota;
-- Token revocation/introspection khi cần;
-- mTLS/DPoP sender-constrained tokens với hỗ trợ đầy đủ từ issuer/resource server nếu yêu cầu cao.
+- Short access token TTLs, least-privilege scopes/audience;
+- Client secret rotation, secret managers, zero token logging;
+- Rate limiting, anomaly detection, and partner-level quotas;
+- Token revocation/introspection where applicable;
+- Sender-constrained tokens (mTLS/DPoP) supported end-to-end by issuer and resource server for high-sensitivity workloads.
 
-Không “bật CSRF token” lên M2M API rồi coi đó là đã khắc phục token theft; cần bảo vệ credential đúng nguyên nhân.
+Never "add a CSRF token" to an M2M API and treat that as fixing token theft; address credential protection at the root.
 
-### 22.2. Authentication fallback do SSO gateway
+### 22.2. Authentication Fallback Introduced by an SSO Gateway
 
-Giả sử gateway đứng trước Spring và làm:
+Suppose a gateway sits in front of Spring and does:
 
 ~~~text
-Browser mang SESSION cookie -> Gateway xác thực user
--> Gateway phát Authorization: Bearer <internal-token>
--> Spring /integrations/** nhận Bearer
+Browser sends SESSION cookie -> Gateway authenticates user
+-> Gateway injects Authorization: Bearer <internal-token>
+-> Spring /integrations/** receives Bearer
 ~~~
 
-Spring có thể chỉ thấy Bearer header, nhưng **điểm vào browser→gateway vẫn dùng cookie tự gửi**. Nếu gateway cho browser POST tới integrations path và tự nâng thành internal Bearer, việc miễn CSRF tại Resource Server **không đủ**.
+Spring sees only a Bearer header, yet the **browser→gateway edge still uses an ambient cookie**. If the gateway lets browser POSTs reach integration paths and upgrades cookies into internal Bearer tokens, exempting CSRF on the Resource Server is **not enough**.
 
-Cần chống CSRF hoặc khóa/route riêng tại browser-facing gateway/BFF. Nếu M2M route không dành cho browser, **không cho gateway chuyển browser session thành M2M credential**.
+Enforce CSRF or isolate/block routes at the browser-facing gateway/BFF. If M2M routes are not meant for browsers, **never allow the gateway to translate browser sessions into M2M credentials**.
 
-### 22.3. Nhiều node browser session nhưng M2M stateless
+### 22.3. Multi-Node Browser Sessions vs. Stateless M2M
 
 ~~~mermaid
 flowchart LR
@@ -2030,130 +2030,130 @@ flowchart LR
     C --> AS
 ~~~
 
-Browser chain cần session store/affinity nhất quán: nếu token CSRF và SecurityContext nằm ở node A mà POST đến node B không tìm thấy session, có thể trả `403`/redirect login ngẫu nhiên.
+The browser chain needs a consistent session store or session affinity: if the CSRF token and `SecurityContext` live on node A while a POST hits node B without finding the session, users get random `403`s or login redirects.
 
-M2M chain stateless không cần browser session store để authenticate nhưng cần decoder/JWKS cache/introspection tin cậy và khả năng xử lý key rotation trên các node. Không sửa lỗi session bằng `csrf.disable()`.
+The stateless M2M chain needs no browser session store for authentication, yet requires reliable decoders, JWKS caches/introspection, and consistent key rotation across nodes. Never work around session issues with `csrf.disable()`.
 
-### 22.4. Cookie session scope với cùng public host
+### 22.4. Session Cookie Scope on a Shared Public Host
 
-Nếu browser và M2M route cùng `platform.example.com`, browser có thể **tự gửi cookie** tới `/integrations/**` nếu `Path=/`. Điều này **không tự tạo CSRF** nếu M2M chain **kiên quyết bỏ qua cookie và chỉ nhận Bearer**.
+When browser and M2M routes share `platform.example.com`, browsers may **automatically send cookies** to `/integrations/**` if `Path=/`. This **does not create CSRF** as long as the M2M chain **strictly ignores cookies and authenticates only Bearer tokens**.
 
-Tuy nhiên, cookie vẫn được truyền ở HTTP request và có thể xuất hiện trong proxy logs nếu cấu hình kém. Có thể cân nhắc cookie `Path=/web` nếu toàn bộ browser authentication/login/logout đã được thiết kế phù hợp; **Path không phải ranh giới authorization** và có thể gây vấn đề với `/login`/`/logout`. Không chỉ sửa Path rồi bỏ test cookie-only fallback.
+Even so, the cookie still travels on HTTP requests and could leak into misconfigured proxy logs. You may consider `Path=/web` if all browser login/logout/auth flows fit cleanly—bearing in mind **`Path` is not an authorization boundary** and can break `/login` or `/logout`. Never rely on `Path` alone without running cookie-only fallback tests.
 
-### 22.5. Thêm một route mới làm thay đổi threat model
+### 22.5. A New Route Changes the Threat Model
 
-Một nhóm phát triển thêm:
+Suppose a team adds:
 
 ~~~text
 POST /integrations/oauth/refresh
 Cookie: REFRESH_TOKEN=...
 ~~~
 
-vào vùng M2M `/integrations/**` đã `csrf.disable()`. Đây là **thay đổi kiến trúc lớn**: endpoint mới dùng credential cookie tự gửi, không thỏa giả định bearer-only.
+inside the CSRF-exempt `/integrations/**` region. That is a **major architectural change**: the new endpoint accepts an ambient cookie credential and violates the bearer-only premise.
 
-Cần:
+Required actions:
 
-1. Chuyển route sang vùng browser/session riêng và bảo vệ CSRF, hoặc
-2. Thiết kế explicit origin/CSRF/refresh-token policy thích hợp và matcher riêng;
-3. Kiểm thử login/refresh lifecycle, cookie scope, SameSite, Origin/Fetch Metadata nếu dùng;
-4. Cập nhật threat model của mọi security chain.
+1. Move the route into a dedicated browser/session chain with CSRF protection, or
+2. Design explicit Origin/CSRF/refresh-token protections on a separate matcher;
+3. Test the full login/refresh lifecycle, cookie scope, `SameSite`, and Origin/Fetch Metadata if used;
+4. Update threat models for every security chain.
 
-Không được thừa kế `csrf.disable()` chỉ vì route mới có prefix `/integrations`.
+Never inherit `csrf.disable()` merely because a new endpoint starts with `/integrations`.
 
-## 23. Chẩn đoán lỗi khi browser và M2M dùng chung hệ thống
+## 23. Troubleshooting Hybrid Browser + M2M Systems
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Likely cause | How to investigate |
 |---|---|---|
-| M2M nhận `302 Location: /login` | Request rơi vào browser chain thay vì Resource Server chain | Kiểm tra `@Order`, `securityMatcher`, proxy path rewrite |
-| Browser POST `/web/profile` không cần CSRF vẫn thành công | CSRF bị tắt toàn app hoặc request đi qua M2M chain | Xem matcher/CSRF config và kiểm tra no-side-effects |
-| M2M chỉ gửi cookie browser mà vẫn cập nhật job | Có session auth fallback/gateway biến cookie thành Bearer | Audit toàn bộ authentication sources và chain; test valid cookie-only |
-| M2M không Bearer trả `403` thay vì `401` | Sai entry point/authorization chain hoặc request bị chặn ở lớp khác | Xem filter chain, exception, Bearer `WWW-Authenticate` |
-| Bearer hợp lệ nhưng trả `401` | JWT issuer/audience/signature/expiry/JWK không khớp, token malformed | Kiểm tra decoder/validator không log token thật |
-| Bearer hợp lệ nhưng trả `403` | Thiếu `SCOPE_jobs:write` hoặc client không được phép thao tác job | Kiểm tra authority mapping, clientId/partner ownership |
-| M2M gửi token JWT được ký đúng nhưng API khác vẫn chấp nhận | Chưa xác minh `aud`/token usage | Bổ sung audience validator và test wrong audience |
-| Browser đăng nhập xong liên tục quay về login | Session cookie không được lưu/gửi hoặc SecurityContext không persist | DevTools Cookie/Set-Cookie, Secure/SameSite/Path, session store |
-| Browser POST sau login `403` | CSRF token cũ bị invalidated hoặc form/header gửi sai | GET form/token mới trong session hiện hành; kiểm tra XOR masking |
-| Browser `GET /logout` làm logout ngay | Logout bị tùy chỉnh thành GET có side effect | Chuyển thành POST với CSRF hoặc trang xác nhận |
-| Browser nhiều tab POST form cũ `403` | Tab khác logout/login hoặc session expired | Cung cấp UX reload/re-login, không tắt CSRF |
-| M2M nhận HTML login thay vì JSON 401 | Form login/default entry point đang xử lý M2M | Tách chain, tắt formLogin ở M2M, kiểm tra path |
-| CORS preflight `OPTIONS` bị `401` | Authentication yêu cầu trước CORS hoặc route sai | CORS source/integration trước auth, preflight không cần Bearer |
-| CORS error dù M2M cURL thành công | M2M HTTP client không chịu browser CORS | Chỉ cấu hình CORS nếu có browser JS client thật |
-| JWT scope có `jobs:write` nhưng thiếu authority | Issuer dùng claim khác hoặc converter không map đúng | Kiểm tra claim `scope`/`scp` và `JwtAuthenticationConverter` |
-| Token client_credentials xuất hiện như user Alice | Sai mapping principal/delegation, dùng clientId như userId | Phân biệt MACHINE/HUMAN, ràng buộc partner rõ ràng |
-| 401/403 bị trả thành 200 HTML ở proxy | SPA fallback hoặc custom error page rewrite | Không rewrite integration API response thành index.html |
-| Token xuất hiện trong access logs/trace | Gateway bật logging headers hoặc client log debug | Redact `Authorization` và secrets, giảm retention |
-| Cookie phiên bị gửi tới `/integrations/**` | Cookie `Path=/` cùng host | Không sao nếu chain hoàn toàn bỏ qua; xác minh không auth fallback |
-| POST M2M bị xử lý hai lần khi retry timeout | Không có idempotency/retry policy | Dùng idempotency key, transaction/unique constraint |
-| Browser `403` ngẫu nhiên khi scale | Session/expected CSRF token không chia sẻ giữa nodes | Kiểm tra session store/sticky session, TTL và serializer |
-| M2M JWT `401` ngẫu nhiên khi rotate key | JWKS cache hoặc clock skew không nhất quán | Kiểm tra issuer metadata, key rotation, clocks và caches |
-| HTTP Basic M2M hoạt động ngoài ý muốn | Chain bật `httpBasic` hoặc gateway auth fallback | Tắt Basic ở bearer-only chain và test |
-| `GET /integrations/health` bị public | Route health/management policy mặc định quá rộng | Tách actuator/health, network access và security matcher |
-| M2M qua proxy 404 nhưng upstream chạy | Proxy strip prefix `/integrations`, chain mismatch | So public URI với URI backend nhận |
-| API web nhận Bearer token làm login user | Có jwt filter dùng chung browser route | Tách chain và test Bearer-only trên browser không nâng quyền |
-| Refresh endpoint cookie mới bị miễn CSRF | Đặt dưới matcher M2M quá rộng | Chuyển route/đánh giá lại ambient credential |
-| HSTS/CSP chỉ có trên API, không trên HTML | HTML được phục vụ bởi proxy/CDN khác Spring | Thêm header tại nơi phát tài liệu browser thực |
-| Browser bị clickjacking | Không có `frame-ancestors`/frame policy trên HTML | Áp CSP/headers thích hợp, không thay CSRF |
+| M2M receives `302 Location: /login` | Request hit browser chain instead of Resource Server chain | Check `@Order`, `securityMatcher`, and proxy path rewrites |
+| Browser POST `/web/profile` succeeds without CSRF | CSRF disabled globally or request matched M2M chain | Inspect matchers/CSRF config and check zero side effects |
+| M2M call with only browser cookie updates a job | Session auth fallback or gateway translating cookie to Bearer | Audit all auth sources and chains; run valid cookie-only test |
+| M2M without Bearer returns `403` instead of `401` | Wrong entry point, wrong chain, or blocked by another layer | Check filter chain, exception type, and Bearer `WWW-Authenticate` |
+| Valid Bearer returns `401` | Mismatched JWT issuer/audience/signature/expiry/JWK or malformed token | Inspect decoder/validator safely without logging raw tokens |
+| Valid Bearer returns `403` | Missing `SCOPE_jobs:write` or client lacks job ownership | Check authority mapping and clientId/partner ownership |
+| Validly signed JWT for another API is accepted | Missing `aud` check | Add audience validator and wrong-audience tests |
+| Browser loops back to login after signing in | Session cookie not saved/sent or `SecurityContext` not persisted | Inspect DevTools `Cookie`/`Set-Cookie`, `Secure`/`SameSite`/`Path`, session store |
+| First browser POST after login gets `403` | Pre-login CSRF token invalidated or wrong form/header value | Fetch fresh form/token in active session; check XOR masking |
+| Browser `GET /logout` logs out immediately | Logout customized to side-effecting GET | Switch to POST with CSRF or a confirmation page |
+| Old form in another browser tab returns `403` | Another tab logged out/in or session expired | Prompt reload/re-login instead of disabling CSRF |
+| M2M receives HTML login page instead of `401` JSON | Form login or default entry point handling M2M | Separate chains, disable `formLogin` on M2M, check path |
+| CORS preflight `OPTIONS` returns `401` | Authentication runs before CORS or wrong route matched | Wire CORS before auth; preflights carry no Bearer token |
+| CORS error despite `curl` M2M succeeding | Non-browser M2M clients ignore CORS | Configure CORS only if real browser JS clients call the route |
+| JWT contains `jobs:write` scope, yet authority is missing | Issuer uses a different claim or converter mapping differs | Inspect `scope`/`scp` claims and `JwtAuthenticationConverter` |
+| `client_credentials` token acts as human user Alice | Misconfigured principal/delegation mapping treating `clientId` as `userId` | Separate `MACHINE` vs. `HUMAN` actors and partner bindings |
+| Proxy turns `401`/`403` into `200` HTML | SPA fallback or custom error-page rewrite | Never rewrite integration API errors to `index.html` |
+| Tokens appear in access logs or traces | Gateway logs headers or client debug logging enabled | Redact `Authorization` and secrets; tighten log retention |
+| Browser session cookie travels to `/integrations/**` | Cookie uses `Path=/` on shared host | Harmless if M2M chain ignores cookies; verify zero auth fallback |
+| M2M POST executes twice on timeout retry | Missing idempotency or retry policy | Enforce idempotency keys, unique constraints, and transactions |
+| Browser gets intermittent `403`s when scaling | Session/expected CSRF token not shared across nodes | Check shared session store/sticky sessions, TTL, and serializer |
+| M2M JWT gets intermittent `401`s during key rotation | Stale JWKS cache or clock skew | Check issuer metadata, key rotation handling, clocks, and caches |
+| HTTP Basic works unexpectedly on M2M | Chain left `httpBasic` enabled or gateway fallback exists | Disable Basic on bearer-only chain and test |
+| `GET /integrations/health` is publicly exposed | Overly broad health/management route policy | Isolate actuator/health, network rules, and security matchers |
+| M2M gets `404` behind proxy yet works upstream | Proxy strips `/integrations` prefix, causing chain mismatch | Compare public URI against backend-received URI |
+| Web route accepts Bearer token as browser user login | Shared JWT filter attached to browser routes | Separate chains and test Bearer-only on browser routes |
+| New cookie refresh endpoint skips CSRF | Matched by overly broad M2M matcher | Move route and re-evaluate ambient credentials |
+| HSTS/CSP appears on API only, not HTML | HTML served by proxy/CDN outside Spring | Emit headers where browser HTML is actually served |
+| Browser vulnerable to clickjacking | Missing `frame-ancestors`/framing headers on HTML | Add CSP/framing headers (never as a CSRF substitute) |
 
-### 23.1. Quy trình chẩn đoán theo từng request
+### 23.1. Per-Request Diagnostic Sequence
 
 ~~~text
-Bước 1: Xác định HTTP method và URL sau proxy.
-Bước 2: Xác định SecurityFilterChain / SecurityWebFilterChain được chọn.
-Bước 3: Xác định credential thật:
-    - Cookie browser?
+Step 1: Identify HTTP method and post-proxy URL.
+Step 2: Identify which SecurityFilterChain / SecurityWebFilterChain matched.
+Step 3: Identify actual credentials sent:
+    - Browser cookie?
     - Bearer header?
-    - Cả hai?
-    - Không có?
-Bước 4: Xác định client mong đợi:
+    - Both?
+    - Neither?
+Step 4: Identify the expected client:
     - Browser HUMAN -> session + CSRF
     - M2M MACHINE -> Bearer + scope/partner
-Bước 5: Kiểm tra authentication kết quả:
-    - Thiếu/sai -> 401/redirect theo đúng contract
-    - Hợp lệ nhưng thiếu quyền -> 403/404 theo policy
-Bước 6: Với browser unsafe request, kiểm tra CSRF token
-        và repository/session tương ứng.
-Bước 7: Kiểm tra dữ liệu và event có bị thay đổi ngoài ý muốn không.
-Bước 8: Kiểm tra cookie/headers/proxy, sau đó regression hai chain.
+Step 5: Verify authentication outcome:
+    - Missing/invalid -> 401/redirect per contract
+    - Valid yet lacking permission -> 403/404 per policy
+Step 6: For unsafe browser requests, inspect CSRF token,
+        repository, and session state.
+Step 7: Confirm data and domain events suffered no unintended mutations.
+Step 8: Inspect cookies/headers/proxy, then run two-chain regression tests.
 ~~~
 
-**Không dùng riêng HTTP status để xác định nguyên nhân.** Một `403` có thể do CSRF, authorization hay gateway policy. Xem exception class, chain và request metadata đã được khử bí mật.
+**Never diagnose solely from an HTTP status code.** A `403` can come from CSRF, authorization, or a gateway rule. Inspect the exception class, matched chain, and secret-scrubbed metadata.
 
-## 24. Checklist triển khai an toàn
+## 24. Secure Implementation Checklist
 
-| Hạng mục | Điều kiện chấp nhận |
+| Item | Acceptance criterion |
 |---|---|
-| **Phân nhóm URL** | Browser và M2M có matcher rõ ràng, dễ audit |
-| **Thứ tự chain** | M2M matcher hẹp ở order ưu tiên; browser fallback bảo vệ URL khác |
-| **Browser auth** | Form/OIDC session được xác thực, chống session fixation |
-| **Browser CSRF** | Login/logout và mọi unsafe browser request được kiểm tra token |
-| **Browser cookie** | `Secure`, `HttpOnly`, `SameSite`, host/path đúng và HTTPS |
-| **Browser GET** | Không có side effect, kể cả GET logout |
-| **M2M auth** | Chỉ Bearer header ở integration chain; cookie-only không được nhận |
-| **M2M stateless** | Không dùng HttpSession/WebSession để khôi phục Resource Server authentication |
-| **JWT trust** | Signature, issuer, audience, `exp`/`nbf`/JWK và thuật toán được kiểm tra |
-| **Opaque trust** | Introspection từ nguồn đáng tin, active/audience/scope policy đúng |
-| **Client identity** | Map `client_id`/`sub` theo hợp đồng issuer; không giả làm human |
-| **Authorization** | Scope endpoint và partner/tenant/object-level permission |
-| **Client credentials** | Secret manager, rotation, không hardcode và không log |
-| **Token lifecycle** | TTL, refresh/re-acquire, key rotation và revocation policy rõ |
-| **Retry/idempotency** | Có backoff và idempotency theo nghiệp vụ M2M |
-| **CORS** | Chỉ áp khi có browser JS cross-origin, preflight không đòi credentials |
-| **CSP** | Đặt trên HTML browser thực, XSS/DOM sinks được kiểm soát |
-| **HSTS/TLS** | HTTPS công khai, M2M xác minh certificate |
-| **HTTP firewall** | URL/path policy không bị nới lỏng vô cớ |
-| **Reverse proxy** | Giữ route/method/header, chặn direct backend access |
-| **Session store** | Ổn định trên multi-node đối với browser |
-| **Response contract** | Browser redirect hợp lý; M2M 401/403/Bearer challenge |
-| **No sensitive logs** | Cookie, Authorization, CSRF token và secret đều được redact |
-| **Tests** | Browser CSRF + M2M token validation + hai chiều no-fallback |
-| **No side effects** | Mọi 401/403 không tạo transaction/event nghiệp vụ |
-| **Review thay đổi** | Thêm auth method/cookie/route bắt buộc đánh giá lại CSRF |
+| **URL partitioning** | Browser and M2M use clean, auditable matchers |
+| **Chain ordering** | Narrow M2M matcher at higher priority; browser fallback covers other URLs |
+| **Browser auth** | Form/OIDC session authenticated with session fixation protection |
+| **Browser CSRF** | Login, logout, and all unsafe browser requests validate tokens |
+| **Browser cookies** | `Secure`, `HttpOnly`, `SameSite`, right host/path over HTTPS |
+| **Browser GETs** | Zero side effects, including `GET /logout` |
+| **M2M auth** | Bearer header only on integration chain; cookie-only rejected |
+| **M2M statelessness** | Never use `HttpSession`/`WebSession` to restore Resource Server auth |
+| **JWT trust** | Signature, issuer, audience, `exp`/`nbf`/JWK, and algorithms validated |
+| **Opaque trust** | Trusted introspection enforcing active status, audience, and scopes |
+| **Client identity** | Map `client_id`/`sub` per issuer contract; never impersonate human users |
+| **Authorization** | Endpoint scopes plus partner/tenant/object-level permissions |
+| **Client credentials** | Secret manager, rotation, never hardcoded or logged |
+| **Token lifecycle** | Clear TTL, refresh/re-acquisition, key rotation, and revocation policies |
+| **Retry/idempotency** | Bounded backoff and idempotency keys per M2M semantics |
+| **CORS** | Enabled only when cross-origin browser JS exists; cookieless preflight |
+| **CSP** | Emitted on real browser HTML; XSS/DOM sinks controlled |
+| **HSTS/TLS** | Public HTTPS; M2M clients verify server certificates |
+| **HTTP firewall** | Path/URL rules never relaxed arbitrarily |
+| **Reverse proxy** | Preserves routes/methods/headers; blocks direct backend access |
+| **Session store** | Multi-node consistent for browser sessions |
+| **Response contracts** | Sensible browser redirects; M2M `401`/`403`/Bearer challenge |
+| **Zero secret logs** | `Cookie`, `Authorization`, CSRF tokens, and secrets redacted |
+| **Tests** | Browser CSRF + M2M token validation + two-way no-fallback checks |
+| **Zero side effects** | Every `401`/`403` creates zero domain transactions/events |
+| **Change review** | Adding auth methods, cookies, or routes triggers CSRF re-evaluation |
 
-## 25. Bài tập thực hành có hướng dẫn
+## 25. Guided Practice Exercises
 
-### Bài tập 1 — Vẽ ranh giới xác thực
+### Exercise 1 — Drawing the Authentication Boundary
 
-Một platform có:
+A platform exposes:
 
 ~~~text
 GET  /login
@@ -2164,143 +2164,143 @@ POST /integrations/report
 POST /integrations/token-refresh
 ~~~
 
-`/integrations/report` chỉ nhận Bearer access token của worker. `/integrations/token-refresh` lại dùng refresh cookie của browser.
+`/integrations/report` accepts only worker Bearer access tokens, while `/integrations/token-refresh` relies on a browser refresh cookie.
 
-**Câu hỏi:** Có thể viết `securityMatcher("/integrations/**").csrf(disable)` không?
+**Question:** Can you configure `securityMatcher("/integrations/**").csrf(disable)`?
 
-**Gợi ý đáp án:** Không nên áp chung khi refresh endpoint dựa vào cookie browser. Cần tách `/integrations/report` thành vùng bearer-only, còn refresh cookie sang vùng có anti-CSRF/Origin và token lifecycle rõ. Thiết kế matcher không được dựa chỉ vào tên prefix.
+**Suggested answer:** No—applying that broadly is unsafe while the refresh endpoint accepts a browser cookie. Keep `/integrations/report` in the bearer-only zone, and move the cookie-based refresh endpoint to a zone enforcing anti-CSRF/Origin checks and token lifecycle protections. Never base security matchers purely on path prefixes.
 
-### Bài tập 2 — Cookie browser có thể gọi M2M API?
+### Exercise 2 — Can a Browser Cookie Call the M2M API?
 
-Trình duyệt đã đăng nhập Alice, nhận `JSESSIONID` hợp lệ. Một script gửi `POST /integrations/jobs` không Bearer, browser tự gắn cookie.
+A browser is logged in as Alice with a valid `JSESSIONID`. A script sends `POST /integrations/jobs` without a Bearer header, and the browser attaches the cookie automatically.
 
-**Câu hỏi:** Điều gì phải xảy ra?
+**Question:** What must happen?
 
-**Gợi ý đáp án:** Integration chain không được xác thực Alice bằng session cookie; request phải bị từ chối, thường `401`, không ghi job. Nếu thành công, hệ thống có authentication fallback hoặc chọn sai chain; quyết định miễn CSRF chưa có cơ sở.
+**Suggested answer:** The integration chain must not authenticate Alice via the session cookie; the request must be rejected (typically `401`) with no job written. If it succeeds, the system has an authentication fallback or chain mismatch, invalidating any CSRF exemption.
 
-### Bài tập 3 — JWT sai audience nhưng đúng chữ ký
+### Exercise 3 — Validly Signed JWT with Wrong Audience
 
-Access token được issuer phát cho `inventory-api`, có `SCOPE_jobs:write`, signature hợp lệ. Client dùng token gọi `/integrations/jobs` của `platform-integration-api`.
+An access token issued by the Authorization Server for `inventory-api` carries `SCOPE_jobs:write` and a valid signature. A client sends it to `/integrations/jobs` on `platform-integration-api`.
 
-**Gợi ý đáp án:** Resource Server cần từ chối do `aud` không chứa target resource, thường trả `401`. Scope đúng không được phép vượt điều kiện audience. Thêm test JWT wrong audience bằng test issuer/decoder có validator thật.
+**Suggested answer:** The Resource Server must reject it because `aud` lacks the target resource, typically returning `401`. Having a valid scope never overrides audience constraints. Add wrong-audience tests using a test issuer/decoder with a real validator.
 
-### Bài tập 4 — Browser POST bị 403 sau login
+### Exercise 4 — Browser POST Gets 403 After Login
 
-User login thành công nhưng form được mở trước login vẫn gửi CSRF token cũ, server trả `403`.
+A user logs in successfully, yet a form opened prior to login submits the old CSRF token and gets `403`.
 
-**Gợi ý đáp án:** Xem vòng đời session/token; authentication có thể đổi session ID hoặc invalidate expected CSRF token. Tải lại form/token theo phiên mới; không tắt CSRF. Nếu nhiều node, kiểm tra session store.
+**Suggested answer:** Inspect session/token lifecycle: authentication can rotate the session ID or invalidate pre-login CSRF tokens. Reload the form/token for the new session rather than disabling CSRF. Across multiple nodes, verify session store consistency.
 
-### Bài tập 5 — M2M bị 302 HTML login
+### Exercise 5 — M2M Receives a 302 HTML Login Redirect
 
-Một worker gọi `POST /integrations/jobs` với Bearer hợp lệ nhưng nhận `302 /login`. Trước đó local test controller trực tiếp pass.
+A worker calls `POST /integrations/jobs` with a valid Bearer token yet receives `302 /login`, even though local direct controller tests passed.
 
-**Gợi ý đáp án:** Kiểm tra URL public/upstream và order/matcher; request có thể rơi vào browser chain hoặc proxy rewrite path. M2M endpoint cần Resource Server entry point chứ không dùng form login redirect.
+**Suggested answer:** Inspect public vs. upstream URLs, chain `@Order`, and `securityMatcher`; the request likely fell into the browser chain or a proxy rewrote the path. M2M endpoints need a Resource Server entry point, never form-login redirects.
 
-### Bài tập 6 — Đối tác thao tác nhầm job của tenant khác
+### Exercise 6 — Partner Modifies Another Tenant's Job
 
-Partner A có token hợp lệ với `jobs:write` nhưng dùng ID của job thuộc Partner B. Controller chỉ kiểm scope và lưu.
+Partner A holds a valid token with `jobs:write` and submits a job ID belonging to Partner B. The controller checks only the scope and saves.
 
-**Gợi ý đáp án:** Đây là lỗi **object-level authorization/tenant isolation**, không phải CSRF hay chữ ký JWT. Service cần ràng buộc client identity → partner → job, ngăn ghi và kiểm thử no-side-effects.
+**Suggested answer:** This is an **object-level authorization / tenant isolation** failure, not a CSRF or JWT signature issue. The service must bind `client identity → partner → job`, block the write, and have zero-side-effect tests.
 
-### Bài tập 7 — M2M retry và giao dịch lặp
+### Exercise 7 — M2M Retries and Duplicate Transactions
 
-Worker POST trạng thái job, không nhận được response do timeout và retry. Server đã xử lý request đầu nhưng tạo hai records khi nhận request hai.
+A worker POSTs a job state, hits a read timeout, and retries. The server already processed the first request and inserts a duplicate record on the second.
 
-**Gợi ý đáp án:** Thiết kế idempotency key, unique constraints, xử lý duplicate event và retry budget. CSRF token không giải quyết vấn đề idempotency.
+**Suggested answer:** Implement idempotency keys, unique constraints, duplicate-event handling, and retry budgets. CSRF tokens do not solve idempotency.
 
-### Bài tập 8 — OAuth2 client_credentials trong ứng dụng Spring
+### Exercise 8 — OAuth2 `client_credentials` in a Spring Service
 
-Viết service worker dùng `OAuth2AuthorizedClientManager` để lấy access token từ provider và gọi `POST /integrations/jobs`.
+Implement a worker service using `OAuth2AuthorizedClientManager` to fetch an access token from the provider and call `POST /integrations/jobs`.
 
-**Tiêu chí đạt:** Client secret đọc từ secret manager/config môi trường, token chỉ đặt trong Bearer header, HTTPS được xác minh, không log token, có policy expiry/401/403 và test provider/token response.
+**Acceptance criteria:** Client secret read from a secret manager/environment config, token placed solely in the Bearer header, HTTPS verified, tokens never logged, expiry/`401`/`403` policies handled, and provider/token responses tested.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-Assessment Questions
 
-**Câu 1.** Vì sao không nên tắt CSRF toàn ứng dụng khi có một M2M API dùng Bearer token?
+**Question 1.** Why shouldn't you disable CSRF application-wide simply because the system includes a Bearer-authenticated M2M API?
 
-**Đáp án:** Vì các route browser vẫn có thể xác thực bằng session cookie được browser tự gửi. Ngoại lệ CSRF cần được giới hạn cho route **thực sự bearer-only**, không áp lên login, logout, form POST hoặc refresh-cookie endpoints.
+**Answer:** Browser routes still authenticate via ambient session cookies automatically attached by browsers. CSRF exemptions must be isolated strictly to **genuinely bearer-only** routes—never login, logout, form POSTs, or cookie-refresh endpoints.
 
-**Câu 2.** `SecurityFilterChain` và `SecurityWebFilterChain` khác nhau thế nào?
+**Question 2.** How do `SecurityFilterChain` and `SecurityWebFilterChain` differ?
 
-**Đáp án:** Chúng thuộc hai stack: Servlet/Spring MVC dùng `HttpSecurity` và `SecurityFilterChain`; Reactive/WebFlux dùng `ServerHttpSecurity` và `SecurityWebFilterChain`. Cả hai đều chọn chain theo matcher, nhưng API/session/filter khác nhau.
+**Answer:** They belong to different stacks: Servlet/Spring MVC uses `HttpSecurity` and `SecurityFilterChain`, whereas Reactive/WebFlux uses `ServerHttpSecurity` and `SecurityWebFilterChain`. Both match chains by matcher, yet their APIs, sessions, and filters differ.
 
-**Câu 3.** Nếu hai chains match cùng request thì Spring Security ghép cả hai lại không?
+**Question 3.** If two chains match the same request, does Spring Security combine them?
 
-**Đáp án:** Không. Spring Security chọn **chain phù hợp đầu tiên** theo thứ tự áp dụng. Vì thế order và `securityMatcher` phải được thiết kế rõ; một browser chain quá rộng ở đầu có thể lấy mất M2M request.
+**Answer:** No. Spring Security selects the **first matching chain** in order. Hence `@Order` and `securityMatcher` must be designed carefully; an overly broad browser chain placed first can hijack M2M requests.
 
-**Câu 4.** Cookie `JSESSIONID` hợp lệ có thể xác thực được `/integrations/jobs` không?
+**Question 4.** Can a valid `JSESSIONID` cookie authenticate `/integrations/jobs`?
 
-**Đáp án:** Không, nếu thiết kế thật sự bearer-only. Phải test cookie-only không tạo authentication trong M2M chain. Nếu cookie được chấp nhận, cần loại fallback hoặc đánh giá CSRF ở đường browser.
+**Answer:** No, if the chain is genuinely bearer-only. Test that cookie-only requests create no authentication in the M2M chain; if cookies are accepted, either eliminate the fallback or protect the browser path with CSRF.
 
-**Câu 5.** Một JWT của partner có chữ ký hợp lệ và scope `jobs:write`. Vì sao vẫn cần kiểm tra `aud`?
+**Question 5.** A partner's JWT has a valid signature and `jobs:write` scope. Why must you still verify `aud`?
 
-**Đáp án:** Chữ ký chỉ chứng minh token phát từ nguồn ký tin cậy; audience xác định token dành cho Resource API nào. Không kiểm `aud` có thể cho token cấp cho API khác bị dùng sai.
+**Answer:** A valid signature only proves who signed the token; `aud` specifies which Resource API it was issued for. Without `aud` checks, tokens intended for another API can be replayed against yours.
 
-**Câu 6.** `client_credentials` grant đại diện cho ai?
+**Question 6.** Who does the `client_credentials` grant represent?
 
-**Đáp án:** Thường đại diện cho **client/dịch vụ** trong quyền được cấp cho client, không mặc nhiên đại diện cho một user đang dùng browser. Token claims cần được map thành machine client identity theo hợp đồng issuer.
+**Answer:** It typically represents the **client/service itself** acting under client-level permissions, not an interactive browser user. Token claims should map to a machine client identity per issuer contract.
 
-**Câu 7.** Có phải mọi `Authorization` header đều làm CSRF không còn liên quan?
+**Question 7.** Does every `Authorization` header make CSRF irrelevant?
 
-**Đáp án:** Không. Browser có thể tự gửi HTTP Basic credentials, gateway có thể chuyển cookie thành Bearer. Cần xác định ai gửi credential và server thực sự chấp nhận những loại nào.
+**Answer:** No. Browsers can cache and auto-send HTTP Basic credentials, and gateways can convert cookies into Bearer headers. Evaluate who attaches the credential and every credential type the server accepts.
 
-**Câu 8.** Một worker gọi API qua cURL nhưng browser CORS không allowlist origin worker. API có cần sửa CORS không?
+**Question 8.** A worker calls the API via `curl`, and browser CORS does not allowlist the worker's origin. Must the API change CORS?
 
-**Đáp án:** Không. cURL/server-to-server HTTP client không chịu CORS của browser. M2M dựa vào HTTPS, access token, scope và authorization, không dựa vào Origin header.
+**Answer:** No. `curl` and server-to-server HTTP clients are unaffected by browser CORS. M2M security relies on HTTPS, access tokens, scopes, and authorization, not `Origin` headers.
 
-**Câu 9.** Tại sao `with(jwt())` và `mockJwt()` chưa đủ kiểm thử chữ ký JWT?
+**Question 9.** Why aren't `with(jwt())` and `mockJwt()` sufficient to test JWT signature verification?
 
-**Đáp án:** Helper tạo mock authentication trong test, không đưa token thật qua decoder/issuer/JWKS. Cần HTTP integration với JWT test signer hoặc test decoder/validator thực để chứng minh validation.
+**Answer:** Those helpers inject mock authentication in tests without sending real tokens through the decoder, issuer metadata, or JWKS. Use HTTP integration with a test JWT signer or real decoder/validator tests to prove validation.
 
-**Câu 10.** Khi API nhận Bearer đúng và cookie của browser cùng lúc, quyền nên xác định thế nào?
+**Question 10.** If an API receives both a valid Bearer token and a browser cookie simultaneously, how should permissions be resolved?
 
-**Đáp án:** Trong vùng M2M bearer-only, quyền phải xác định theo **Bearer client identity**; cookie không được nâng quyền hoặc thay principal. Test kết hợp cả hai credential để phát hiện đường fallback/precedence không mong muốn.
+**Answer:** On a bearer-only M2M route, permissions must derive strictly from the **Bearer client identity**; the cookie must never escalate privileges or override the principal. Test combined-credential requests to detect unintended precedence or fallbacks.
 
-**Câu 11.** Có nên lưu access token/client secret trong application log khi chẩn đoán 401 không?
+**Question 11.** Should access tokens or client secrets be logged when diagnosing `401` errors?
 
-**Đáp án:** Không. Log chain, issuer/audience mismatch type, scope failure, request ID và outcome đã khử nhạy cảm; tránh log token/secret thô.
+**Answer:** No. Log the matched chain, issuer/audience mismatch category, scope failure, request ID, and redacted outcome—never raw tokens or secrets.
 
-**Câu 12.** Nếu browser và M2M cùng hostname public, có cần tách ứng dụng thành hai process để an toàn không?
+**Question 12.** If browsers and M2M share one public hostname, must you split the app into two processes to be secure?
 
-**Đáp án:** Không bắt buộc. Có thể tách bằng route/security chains với isolation được kiểm thử. Tách process/host có thể tăng defence-in-depth và giảm coupling, nhưng không tự sửa auth fallback/gateway/authorization sai.
+**Answer:** Not strictly required. Route/security-chain isolation with thorough boundary tests can secure a single deployment. Separate processes/hosts can add defense-in-depth and decoupling, yet do not automatically fix auth fallbacks, gateway translations, or broken authorization.
 
-**Câu 13.** Một POST của browser có session cookie nhưng không CSRF token bị 403. Có nên dùng session fixation protection để thay CSRF?
+**Question 13.** A browser POST with a session cookie and no CSRF token gets `403`. Can session fixation protection replace CSRF?
 
-**Đáp án:** Không. Session fixation protection giảm nguy cơ attacker cố định session ID trước login; CSRF token kiểm chứng unsafe request có cookie. Hai cơ chế bổ trợ, không thay thế nhau.
+**Answer:** No. Session fixation protection stops attackers from fixing a pre-login session ID; CSRF tokens verify unsafe requests carrying cookies. They complement rather than replace each other.
 
-**Câu 14.** Một M2M partner đã có `SCOPE_jobs:write`, vì sao vẫn không được ghi job của tenant khác?
+**Question 14.** An M2M partner already holds `SCOPE_jobs:write`; why can't it modify another tenant's job?
 
-**Đáp án:** Scope cho phép loại thao tác, không cho phép vượt object-level authorization. Server phải kiểm tra client/partner/tenant ownership cho từng job.
+**Answer:** Scopes authorize an operation type, not cross-tenant access. The server must enforce client/partner/tenant ownership on every job.
 
-**Câu 15.** Một redirect login HTML trả về M2M client thiếu Bearer có phải response hợp lý nhất không?
+**Question 15.** Is returning an HTML login redirect to an M2M caller missing a Bearer token reasonable?
 
-**Đáp án:** Không. M2M client thường cần `401 Unauthorized` cùng Bearer challenge theo policy; redirect HTML báo hiệu endpoint rơi vào sai chain hoặc entry point không phù hợp.
+**Answer:** No. M2M callers expect `401 Unauthorized` with a Bearer challenge per policy; an HTML redirect signals the request hit the wrong chain or entry point.
 
-## Kết luận
+## Conclusion
 
-Một hệ thống **cùng phục vụ trình duyệt và client máy–máy** không thể coi mọi request là một loại “web request” giống nhau. **Browser** thường có session cookie được tự gắn khi điều kiện cho phép, nên unsafe requests như login, cập nhật hồ sơ và logout phải được bảo vệ bằng CSRF token, đồng thời cần session fixation protection, cookie `Secure/HttpOnly/SameSite` và phân quyền theo user. **Client M2M** chủ động gắn `Authorization: Bearer` từ OAuth2 client credentials, cần JWT/opaque token validation, issuer/audience/expiry, scopes, client identity, object-level authorization, secret rotation và chống replay/abuse theo threat model.
+A system **serving both browsers and machine-to-machine clients** cannot treat every request as a uniform "web request." **Browsers** attach ambient session cookies automatically when policy allows, meaning unsafe actions like login, profile updates, and logout require CSRF tokens alongside session fixation protection, `Secure/HttpOnly/SameSite` cookies, and user authorization. **M2M clients** explicitly attach `Authorization: Bearer` tokens from OAuth2 client credentials, requiring JWT/opaque validation, issuer/audience/expiry checks, scopes, client identity mapping, object-level authorization, secret rotation, and replay/abuse protections.
 
-Trên **Spring Security Servlet**, hãy dùng `SecurityFilterChain`/`HttpSecurity` tách vùng `/integrations/**` với browser fallback; trên **Reactive/WebFlux**, dùng `SecurityWebFilterChain`/`ServerHttpSecurity` và WebSession/CSRF filter tương ứng. **Miễn CSRF chỉ nên giới hạn trong M2M bearer-only chain sau khi đã chứng minh không có cookie/Basic/gateway fallback**; web chain vẫn phải giữ CSRF.
+On **Spring Security Servlet**, use `SecurityFilterChain`/`HttpSecurity` to isolate `/integrations/**` from the browser fallback; on **Reactive/WebFlux**, use `SecurityWebFilterChain`/`ServerHttpSecurity` with `WebSession` and reactive CSRF/token equivalents. **Restrict CSRF exemptions strictly to M2M bearer-only chains after proving zero cookie/Basic/gateway fallbacks**; keep CSRF active on web chains.
 
-CORS, CSP, HSTS, HTTP firewall, reverse proxy và HTTPS là những lớp bổ sung: CORS có ích cho JavaScript browser khác origin, nhưng không giới hạn cURL/worker; CSP và output encoding giảm XSS trên HTML; HSTS/TLS bảo vệ kết nối; HTTP firewall và route matching giúp giữ chain chính xác.
+CORS, CSP, HSTS, HTTP firewall, reverse proxies, and HTTPS complement the architecture: CORS governs cross-origin browser JS rather than blocking `curl`/workers; CSP and output encoding mitigate XSS on HTML; HSTS/TLS protect transport; and HTTP firewalls plus clean route matching keep requests on the intended chain.
 
-**Bằng chứng quan trọng nhất là các ca kiểm thử ranh giới:** cookie session browser hợp lệ **không gọi được** M2M API khi thiếu Bearer; Bearer token M2M **không tự tạo** phiên user browser; request browser thiếu/sai CSRF **không ghi dữ liệu**; access token sai issuer/audience/scope/partner permission bị từ chối và không có side effects. Đó là cách áp dụng nhất quán các lớp phòng vệ của module **SPRING_SECURITY_HTTP_PROTECTION** khi hệ thống phục vụ nhiều loại client cùng lúc.
+**The strongest verification comes from boundary tests:** valid browser cookies **cannot call** M2M APIs without Bearer; M2M Bearer tokens **never establish** browser user sessions; browser requests with missing/wrong CSRF tokens **write no data**; and tokens with wrong issuer, audience, scope, or partner ownership are rejected with zero side effects. That is how the defense layers of **SPRING_SECURITY_HTTP_PROTECTION** integrate cohesively when serving multiple client classes at once.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Multiple HttpSecurity Instances (Servlet)](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html#_multiple_httpsecurity_instances): nhiều security chains và request matcher.
-- [Spring Security — OAuth2 Resource Server JWT (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): Bearer authentication, JWT decoder, claims và scope authorities.
+- [Spring Security — Multiple HttpSecurity Instances (Servlet)](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html#_multiple_httpsecurity_instances): multiple security chains and request matchers.
+- [Spring Security — OAuth2 Resource Server JWT (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): Bearer authentication, JWT decoders, claims, and scope authorities.
 - [Spring Security — OAuth2 Resource Server Opaque Tokens (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): token introspection.
-- [Spring Security — OAuth2 Resource Server JWT (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html): Reactive JWT validation và authentication.
+- [Spring Security — OAuth2 Resource Server JWT (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html): Reactive JWT validation and authentication.
 - [Spring Security — OAuth2 Resource Server Opaque Tokens (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/opaque-token.html): Reactive introspection.
-- [Spring Security — Servlet CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF token, form login/logout và HttpSession repositories.
-- [Spring Security — WebFlux CSRF Protection](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` và WebSession token.
-- [Spring Security — Servlet CORS Integration](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): CORS trước authentication.
+- [Spring Security — Servlet CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF tokens, form login/logout, and `HttpSession` repositories.
+- [Spring Security — WebFlux CSRF Protection](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` and `WebSession` tokens.
+- [Spring Security — Servlet CORS Integration](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): CORS before authentication.
 - [Spring Security — Reactive CORS Integration](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html): WebFlux CORS.
-- [Spring Security — Servlet HTTP Security Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): CSP, HSTS và browser headers.
-- [Spring Security — OAuth2 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): `OAuth2AuthorizedClientManager` và client credentials.
+- [Spring Security — Servlet HTTP Security Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): CSP, HSTS, and browser headers.
+- [Spring Security — OAuth2 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): `OAuth2AuthorizedClientManager` and client credentials.
 - [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): `client_credentials` grant.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): `Authorization: Bearer`, lỗi và bảo mật token.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT validation, audience và algorithm confusion.
-- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): threat model, synchronizer token, SameSite và defense in depth.
-- [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): Bearer, JWT, access control và vận hành API an toàn.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): `Authorization: Bearer`, errors, and token security.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT validation, audience, and algorithm confusion.
+- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): threat models, synchronizer tokens, `SameSite`, and defense in depth.
+- [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): Bearer, JWT, access control, and safe API operations.

@@ -1,67 +1,67 @@
-# Hợp đồng tương thích khi module thay đổi
+# Compatibility Contracts When Modules Change
 
-## 1. Đổi implementation không đồng nghĩa được đổi hợp đồng
+## 1. Changing an Implementation Does Not Mean Changing the Contract
 
-Module `orders` đang gọi `catalog.CatalogQuotes.quote("SKU-1", 2)` để lấy báo giá. Nhóm `catalog` muốn bổ sung báo giá khuyến mãi. Một cách sửa nhanh là đổi method `quote(...)` trả về DTO mới và bỏ exception cũ. Code mới có thể hợp lý ở phía `catalog`, nhưng những caller đang dựa vào API V1 sẽ gặp compile error, lỗi runtime hoặc—nguy hiểm hơn—nhận một kết quả có **cùng kiểu Java nhưng khác ý nghĩa**.
+The `orders` module calls `catalog.CatalogQuotes.quote("SKU-1", 2)` to retrieve a price quote. The `catalog` team wants to add promotional pricing. A quick edit is changing `quote(...)` to return a new DTO and removing the old exception. The new code may make sense on `catalog`'s side, yet callers relying on V1 APIs will hit compile errors, runtime failures, or—more dangerously—receive a result with the **same Java type but a different meaning**.
 
-Đây là bài toán **hợp đồng tương thích khi module thay đổi**: module cung cấp phải biết **những lời hứa nào đã được consumer sử dụng**, rồi kiểm chứng rằng thay đổi mới vẫn giữ lời hứa hoặc có phương án migration rõ ràng.
+This is the challenge of **compatibility contracts when modules change**: the providing module must know **which promises consumers already rely on**, and then verify that new changes preserve those promises or provide a clear migration path.
 
-Trong chương **Architectural contracts** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`, mục tiêu là bảo vệ ranh giới module bằng `ApplicationModules` và quy tắc phụ thuộc; dùng `@ApplicationModuleTest`, kiểm thử event, dữ liệu, tích hợp và quality gate CI để ngăn hồi quy. Bài này tập trung vào câu hỏi:
+In the **Architectural contracts** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`, the goal is guarding module boundaries with `ApplicationModules` and dependency rules, using `@ApplicationModuleTest`, event tests, data tests, integration tests, and CI quality gates to prevent regressions. This lesson focuses on the question:
 
-> Sau khi một module được refactor hoặc mở rộng, làm sao chứng minh **các module đang dùng nó vẫn hoạt động đúng**?
+> After a module is refactored or extended, how do we prove **the modules using it still work properly**?
 
-Một hợp đồng tương thích tốt phải được viết thành **các điều kiện kiểm thử được**, không chỉ một lời cam kết “đã giữ backward compatibility”.
+A strong compatibility contract must be expressed as **testable conditions**, not merely a verbal promise that "backward compatibility was kept."
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tương thích **nguồn Java**, **binary**, **ranh giới kiến trúc**, **hành vi**, **event**, **cấu hình** và **dữ liệu**.
-2. Thiết kế thay đổi **additive** không làm vỡ API V1 đang được dùng.
-3. Viết JUnit provider contract tests cho implementation thật và consumer tests cho assumptions của module gọi.
-4. Chạy selected cross-module test với `BootstrapMode.DIRECT_DEPENDENCIES` và kiểm chứng ranh giới bằng `ApplicationModules.verify()`.
-5. Phân loại breaking change, quyết định migration và đặt quality gate tương ứng trong CI.
+1. Distinguish **Java source**, **binary**, **architectural boundary**, **behavioral**, **event**, **configuration**, and **data** compatibility.
+2. Design **additive** changes that do not break existing V1 APIs in use.
+3. Write JUnit provider contract tests for real implementations and consumer tests for calling module assumptions.
+4. Run selected cross-module tests with `BootstrapMode.DIRECT_DEPENDENCIES` and verify boundaries via `ApplicationModules.verify()`.
+5. Classify breaking changes, decide migration paths, and place matching quality gates in CI.
 
-## 2. Tương thích là với ai, ở phạm vi nào?
+## 2. Compatible With Whom, and Within What Scope?
 
-Trong **modulith cùng repository**, các module thường compile và deploy cùng một ứng dụng. Điều này giúp compiler phát hiện nhiều thay đổi về API. Nhưng compiler **không** kiểm chứng các quy tắc nghiệp vụ; thêm nữa, event externalized hoặc database có thể được dùng bởi consumer/deployment bên ngoài.
+In a **single-repository modulith**, modules typically compile and deploy as one application. That lets the compiler catch many API changes. However, the compiler does **not** verify business rules; furthermore, externalized events or databases may be consumed by external consumers/deployments.
 
-| Trục tương thích | Ví dụ thay đổi | Công cụ kiểm chứng |
+| Compatibility Axis | Example Change | Verification Tool |
 | --- | --- | --- |
-| **Source compatibility** | Đổi tên method hoặc tham số làm caller không compile | Compile lại các module phụ thuộc, JUnit |
-| **Binary compatibility** | Thay constructor/method signature khi có JAR cũ đã compile | Binary API diff, test old client artifact nếu có |
-| **Architectural compatibility** | Chuyển public type vào `internal`, thêm vòng phụ thuộc | `ApplicationModules.verify()` |
-| **Behavioral compatibility** | SKU không tồn tại trước đây ném exception, nay trả `null` | Provider contract + consumer behavior tests |
-| **Data semantics** | `totalMinor` vẫn là `long` nhưng đổi đơn vị | Assertions giá trị cụ thể, integration tests |
-| **Event compatibility** | Đổi logical type, payload/schema version hoặc topic | Producer/consumer contract + broker tests |
-| **Configuration compatibility** | Đổi tên required property, thay default bật/tắt adapter | Binding/bootstrapping smoke tests |
-| **Persistence compatibility** | Đổi bảng, cột, unique constraint | DB migration/integration, expand–migrate–contract |
+| **Source compatibility** | Renaming a method or parameter breaks caller compilation | Recompile dependent modules, JUnit |
+| **Binary compatibility** | Changing constructor/method signatures when older compiled JARs exist | Binary API diff, testing old client artifacts if any |
+| **Architectural compatibility** | Moving a public type into `internal`, adding a dependency cycle | `ApplicationModules.verify()` |
+| **Behavioral compatibility** | Missing SKU used to throw an exception, now returns `null` | Provider contract + consumer behavior tests |
+| **Data semantics** | `totalMinor` stays `long` yet changes units | Concrete value assertions, integration tests |
+| **Event compatibility** | Changing logical type, payload/schema version, or topic | Producer/consumer contract + broker tests |
+| **Configuration compatibility** | Renaming a required property, changing default adapter toggle | Binding/bootstrapping smoke tests |
+| **Persistence compatibility** | Changing tables, columns, unique constraints | DB migration/integration, expand–migrate–contract |
 
-**Không có một test duy nhất bảo vệ được tất cả các trục.**
+**No single test protects every axis.**
 
-`ApplicationModules.verify()` phát hiện vi phạm cấu trúc module; nó không biết một số tiền đã bị đổi từ “đồng” sang “nghìn đồng”. `@ApplicationModuleTest` có thể dùng Mockito cho provider; khi đó nó không chạy implementation provider. Cần các bằng chứng bổ sung đúng tầng.
+`ApplicationModules.verify()` catches structural module violations; it does not know that an amount changed from "dong" to "thousands of dong." `@ApplicationModuleTest` may use Mockito for providers; in that case it never runs the provider implementation. Complementary evidence at the right layers is required.
 
-### Phân biệt “backward” và “forward”
+### Distinguishing "Backward" and "Forward"
 
-- **Backward compatibility:** consumer hiện có vẫn sử dụng được API/message do provider mới phát hành.
-- **Forward compatibility:** consumer mới đọc/hiểu được dữ liệu hoặc message từ phiên bản cũ, quan trọng với event replay và migration.
-- **Concurrent-version compatibility:** trong một khoảng chuyển tiếp, cả producer/consumer V1 và V2 phải cùng hoạt động.
+- **Backward compatibility:** existing consumers continue working with APIs/messages released by the new provider.
+- **Forward compatibility:** new consumers can read/understand data or messages from older versions, vital for event replay and migrations.
+- **Concurrent-version compatibility:** during a transition window, both V1 and V2 producers/consumers must work side by side.
 
-Với monolith cùng deploy, có thể migrate tất cả Java callers trong một commit. Nhưng **event trên broker, dữ liệu đã lưu và consumer deploy độc lập** không biến mất khi ứng dụng được build lại.
+In a co-deployed monolith, you can migrate all Java callers in a single commit. However, **events on brokers, persisted data, and independently deployed consumers** do not vanish when the application rebuilds.
 
-## 3. Case xuyên suốt: giữ V1 của catalog khi bổ sung V2
+## 3. Running Example: Keeping `catalog` V1 While Adding V2
 
-Ví dụ gồm hai application modules:
+The example contains two application modules:
 
 ```text
 src/main/java/com/example/shop/
 ├── ShopApplication.java
 ├── catalog/
-│   ├── CatalogQuotes.java             // API V1
-│   ├── PriceQuote.java                // DTO V1
-│   ├── UnknownSkuException.java       // Error V1
-│   ├── CatalogPromotions.java         // API mới
-│   ├── PromotionalQuote.java          // DTO mới
+│   ├── CatalogQuotes.java             // V1 API
+│   ├── PriceQuote.java                // V1 DTO
+│   ├── UnknownSkuException.java       // V1 Error
+│   ├── CatalogPromotions.java         // New API
+│   ├── PromotionalQuote.java          // New DTO
 │   └── internal/
 │       ├── PriceBook.java
 │       ├── InMemoryPriceBook.java
@@ -79,31 +79,31 @@ src/test/java/com/example/shop/
 └── orders/OrdersCatalogIntegrationTest.java
 ```
 
-Theo cách nhận diện package mặc định thông dụng của Spring Modulith, `catalog` và `orders` là hai module. `catalog.internal` là phần implementation riêng của `catalog`, dù có class Java `public` ở đó.
+Under standard default Spring Modulith package detection, `catalog` and `orders` are two modules. `catalog.internal` is private implementation of `catalog`, even if classes there are Java `public`.
 
 ```mermaid
 flowchart LR
     subgraph C["catalog · provider"]
         V1["CatalogQuotes + PriceQuote · V1"]
-        V2["CatalogPromotions + PromotionalQuote · API mới"]
+        V2["CatalogPromotions + PromotionalQuote · New API"]
         IMPL["internal.CatalogPricingService"]
         IMPL --> V1
         IMPL --> V2
     end
-    subgraph O["orders · consumer cũ"]
+    subgraph O["orders · legacy consumer"]
         CS["CheckoutService"]
     end
-    CS -->|"Tiếp tục dùng V1"| V1
-    NEW["Consumer mới"] -->|"Tự chọn dùng API mới"| V2
+    CS -->|"Continues using V1"| V1
+    NEW["New consumer"] -->|"Opts into new API"| V2
     T1["Provider contract test"] --> IMPL
     T2["Consumer module test"] --> CS
 ```
 
-**Chiến lược:** giữ nguyên signature, DTO và semantics của `CatalogQuotes` V1; công bố API mới riêng thay vì bắt mọi caller đổi ngay. Như vậy team có thể mở rộng chức năng và migrate từng consumer.
+**Strategy:** keep the signature, DTO, and semantics of `CatalogQuotes` V1 intact; expose a separate new API instead of forcing all callers to change immediately. That allows the team to expand capabilities and migrate consumers gradually.
 
-## 4. Hợp đồng V1 đã được công bố
+## 4. The Already-Published V1 Contract
 
-### 4.1. Interface công khai
+### 4.1. Public Interface
 
 ```java
 // src/main/java/com/example/shop/catalog/CatalogQuotes.java
@@ -114,7 +114,7 @@ public interface CatalogQuotes {
 }
 ```
 
-### 4.2. DTO có ngữ nghĩa ổn định
+### 4.2. DTO with Stable Semantics
 
 ```java
 // src/main/java/com/example/shop/catalog/PriceQuote.java
@@ -130,7 +130,7 @@ public record PriceQuote(
 }
 ```
 
-### 4.3. Exception cũng thuộc API
+### 4.3. Exceptions Also Belong to the API
 
 ```java
 // src/main/java/com/example/shop/catalog/UnknownSkuException.java
@@ -144,26 +144,26 @@ public class UnknownSkuException extends RuntimeException {
 }
 ```
 
-**Contract V1**:
+**V1 Contract**:
 
-| Tình huống | Provider cam kết |
+| Scenario | Provider Commitment |
 | --- | --- |
-| `quote("SKU-1", 2)` | Trả quote đúng SKU, quantity, currency và tổng tiền |
-| `SKU-1` giá 120000 VND/đơn vị | `unitPriceMinor=120000`, `totalMinor=240000` |
-| Quantity bằng 0 hoặc âm | Ném `IllegalArgumentException` |
-| SKU `null` hoặc blank | Ném `IllegalArgumentException` |
-| SKU không tồn tại | Ném `UnknownSkuException`; **không trả `null`** |
-| Tổng tiền vượt `long` | Fail rõ ràng, không âm thầm overflow |
-| Đơn vị dữ liệu | `totalMinor` là đơn vị tiền đã được hợp đồng quy định; ví dụ dùng VND |
-| Side effect | `quote` chỉ báo giá, không tạo order/charge payment |
+| `quote("SKU-1", 2)` | Returns quote with matching SKU, quantity, currency, and total |
+| `SKU-1` priced at 120000 VND/unit | `unitPriceMinor=120000`, `totalMinor=240000` |
+| Quantity `0` or negative | Throws `IllegalArgumentException` |
+| `null` or blank SKU | Throws `IllegalArgumentException` |
+| Missing SKU | Throws `UnknownSkuException`; **never returns `null`** |
+| Total exceeds `long` | Fails explicitly; never silently overflows |
+| Data unit | `totalMinor` is the contracted currency unit; example uses VND |
+| Side effects | `quote` only computes a quote; creates no orders / charges no payment |
 
-**Đó là những điều V2 không được âm thầm làm sai.** Ngay cả khi method signature không đổi, đổi exception hoặc đơn vị tiền vẫn là breaking behavioral change.
+**These are commitments V2 must never silently violate.** Even when method signatures stay unchanged, altering exceptions or currency units remains a breaking behavioral change.
 
-## 5. API mới: bổ sung thay vì sửa V1
+## 5. New API: Adding Rather Than Mutating V1
 
-Giả sử `catalog` muốn trả báo giá khuyến mãi giảm **10%**, làm tròn giảm giá xuống đơn vị nhỏ nhất.
+Suppose `catalog` wants to provide promotional quotes with a **10%** discount, rounding the discount down to the nearest minor unit.
 
-Tạo type mới thay vì thay đổi canonical constructor của `PriceQuote`:
+Create a new type rather than changing `PriceQuote`'s canonical constructor:
 
 ```java
 // src/main/java/com/example/shop/catalog/PromotionalQuote.java
@@ -177,7 +177,7 @@ public record PromotionalQuote(
 }
 ```
 
-Interface mới:
+New interface:
 
 ```java
 // src/main/java/com/example/shop/catalog/CatalogPromotions.java
@@ -189,11 +189,11 @@ public interface CatalogPromotions {
 }
 ```
 
-**V1 vẫn nguyên vẹn.** Một consumer mới có thể inject `CatalogPromotions`; consumer cũ tiếp tục inject `CatalogQuotes`.
+**V1 stays untouched.** New consumers can inject `CatalogPromotions`; legacy consumers keep injecting `CatalogQuotes`.
 
-### Vì sao không chỉ thêm một component vào record V1?
+### Why Not Just Add a Component to the V1 Record?
 
-Giả sử thay:
+Suppose you replaced it with:
 
 ```java
 public record PriceQuote(
@@ -207,24 +207,24 @@ public record PriceQuote(
 }
 ```
 
-Đây là thay đổi nguy hiểm vì:
+That change is hazardous because:
 
-- Code gọi constructor 5 tham số của record cũ không còn compile nếu không giữ overload tương thích.
-- Binary cũ gọi constructor 5 tham số có thể gặp `NoSuchMethodError` nếu constructor đó bị xóa.
-- `equals`, `hashCode`, `toString` và hình dạng dữ liệu record có thể đổi.
-- Serializer/consumer có thể nhận thêm field hoặc thay đổi required properties ngoài mong đợi.
+- Code invoking the old 5-argument record constructor stops compiling unless a compatible overload is kept.
+- Old binaries calling the 5-argument constructor can hit `NoSuchMethodError` if that constructor disappears.
+- `equals`, `hashCode`, `toString`, and record shape change.
+- Serializers/consumers may see unexpected extra fields or altered required properties.
 
-**Mẫu trong bài:** tạo `PromotionalQuote` mới, giữ `PriceQuote` V1 như cũ. Không dựa vào suy đoán “thêm field luôn tương thích”.
+**Pattern in this lesson:** create a new `PromotionalQuote`, leaving `PriceQuote` V1 unchanged. Never rely on the assumption that "adding a field is always compatible."
 
-### Vì sao không thêm abstract method thẳng vào V1 interface?
+### Why Not Add an Abstract Method Straight onto the V1 Interface?
 
-Thêm method abstract vào một interface có thể giữ một số thuộc tính binary linkage cho các class cũ, nhưng **implementer source** cần cung cấp method mới khi recompile; nếu client mới gọi method đó trên implementation cũ, có thể gặp `AbstractMethodError`. Một `default method` có implementation tương thích là lựa chọn khác trong một số tình huống, nhưng nó cũng phải có semantics đúng.
+Adding an abstract method to an interface might preserve some binary linkage for older classes, yet **source implementers** must supply the new method when recompiling; if a new client calls that method on an older implementation, `AbstractMethodError` can occur. A `default method` with a compatible implementation is an option in some cases, yet it too must maintain proper semantics.
 
-Tách interface mới giúp quyền chọn nâng cấp của consumer rõ ràng hơn và tránh yêu cầu implementation cũ phải hiểu chức năng mới ngay lập tức.
+Separating a new interface clarifies consumer opt-in and avoids forcing older implementations to understand new behavior immediately.
 
-## 6. Provider implementation thực thi đồng thời hai contract
+## 6. Provider Implementation Fulfilling Both Contracts Simultaneously
 
-Dùng nguồn giá in-memory để bài ví dụ tập trung vào compatibility, không phụ thuộc database.
+Use an in-memory price source so the example focuses on compatibility without database dependencies.
 
 ### 6.1. Internal PriceBook
 
@@ -264,9 +264,9 @@ class InMemoryPriceBook implements PriceBook {
 }
 ```
 
-`PriceBook` và `UnitPrice` thuộc internal package; không có module khác được phép import chúng làm API. Mã này là fixture minh họa; integration JPA sẽ được đánh giá riêng nếu production dùng DB.
+`PriceBook` and `UnitPrice` sit in an internal package; no other module may import them as APIs. This code is an illustrative fixture; JPA integration must be evaluated separately when production uses a database.
 
-### 6.2. Implementation giữ hành vi cũ và thêm hành vi mới
+### 6.2. Implementation Preserving Old Behavior and Adding New Behavior
 
 ```java
 // src/main/java/com/example/shop/catalog/internal/CatalogPricingService.java
@@ -328,8 +328,8 @@ class CatalogPricingService
 
         PriceQuote standard = quote(sku, quantity);
 
-        // Chính sách ví dụ: giảm 10%, làm tròn xuống
-        // đơn vị tiền nhỏ nhất.
+        // Example policy: 10% discount, rounded down
+        // to the smallest currency unit.
         long discount = standard.totalMinor() / 10L;
         long payable = standard.totalMinor() - discount;
 
@@ -339,17 +339,17 @@ class CatalogPricingService
 }
 ```
 
-Ba điểm đáng chú ý:
+Three notable points:
 
-1. `quote(...)` của V1 vẫn chạy implementation thật và giữ postconditions cũ.
-2. `quoteWithPromotion(...)` tái sử dụng quote V1 thay vì nhân bản logic tính tiền, sau đó áp dụng một chính sách mới có owner.
-3. Không thay đổi API nội bộ theo cách bắt `orders` import `PriceBook` hoặc implementation.
+1. V1's `quote(...)` still runs the real implementation and upholds its original postconditions.
+2. `quoteWithPromotion(...)` reuses V1 quoting instead of duplicating pricing logic, then applies a newly owned policy.
+3. No internal API changed in a way that forces `orders` to import `PriceBook` or implementations.
 
-Thay đổi **chưa được chứng minh tương thích** chỉ bằng code review. Chúng ta cần một regression test chạy cả hai API trong **cùng provider implementation**.
+Compatibility is **not proven** by code review alone. We need regression tests exercising both APIs on the **same provider implementation**.
 
-## 7. Provider compatibility tests: V1 phải tiếp tục đúng
+## 7. Provider Compatibility Tests: V1 Must Keep Working
 
-Đặt test ở package `com.example.shop.catalog` để `@ApplicationModuleTest` bootstrap module provider.
+Place the test in `com.example.shop.catalog` so `@ApplicationModuleTest` bootstraps the provider module.
 
 ```java
 // src/test/java/com/example/shop/catalog/CatalogCompatibilityContractTest.java
@@ -405,26 +405,26 @@ class CatalogCompatibilityContractTest {
         assertThat(offer.discountMinor()).isEqualTo(24000L);
         assertThat(offer.payableMinor()).isEqualTo(216000L);
 
-        // Một V2 call không được làm lệch hành vi V1.
+        // A V2 call must not skew V1 behavior.
         assertThat(legacyQuotes.quote("SKU-1", 2))
             .isEqualTo(offer.base());
     }
 }
 ```
 
-**Bằng chứng test này cung cấp:** bean thật `CatalogPricingService` tuân thủ contract V1 và V2, có kết quả giá trị cụ thể chứ không chỉ kiểm tra type. Hành vi “SKU không tồn tại ném exception” được giữ qua refactor.
+**Evidence provided by this test:** the real `CatalogPricingService` bean satisfies both V1 and V2 contracts, asserting concrete values rather than types alone. The behavior "missing SKU throws exception" is preserved across refactors.
 
-**Giới hạn:** `InMemoryPriceBook` không chứng minh JPA query, transaction, migration hoặc remote price source. Nếu module dùng DB thật trong production, cần persistence integration riêng. Test này cũng không chứng minh binary compatibility với client JAR đã biên dịch theo phiên bản cũ.
+**Limitations:** `InMemoryPriceBook` does not prove JPA queries, transactions, migrations, or remote price sources. If the module uses a real DB in production, a dedicated persistence integration test is needed. This test also does not prove binary compatibility with client JARs compiled against older versions.
 
-### 7.1. Tại sao kiểm tra giá trị cụ thể quan trọng?
+### 7.1. Why Do Concrete Value Assertions Matter?
 
-Nếu developer đổi `totalMinor` thành “đơn vị nghìn đồng” nhưng vẫn trả `long`, Java compiler và `ApplicationModules.verify()` đều có thể xanh. Test kỳ vọng **240000L** sẽ phát hiện thay đổi ngữ nghĩa, một loại breaking change nguy hiểm hơn compile error.
+If a developer changes `totalMinor` to "thousands of dong" while still returning `long`, both the Java compiler and `ApplicationModules.verify()` can pass. A test expecting **240000L** catches that semantic shift—a breaking change more dangerous than a compile error.
 
-## 8. Consumer contract test: module orders cũ vẫn hoạt động
+## 8. Consumer Contract Test: Legacy `orders` Module Keeps Working
 
-`orders` là consumer của API V1. Nó không biết `CatalogPromotions`.
+`orders` is a consumer of the V1 API. It knows nothing about `CatalogPromotions`.
 
-### 8.1. Các type công khai của caller
+### 8.1. Public Types of the Caller
 
 ```java
 // src/main/java/com/example/shop/orders/CheckoutReceipt.java
@@ -451,7 +451,7 @@ public record CheckoutAccepted(
 }
 ```
 
-Service thật của `orders`:
+Real service of `orders`:
 
 ```java
 // src/main/java/com/example/shop/orders/CheckoutService.java
@@ -496,9 +496,9 @@ public class CheckoutService {
 }
 ```
 
-Đây là một **use case tối giản không có database**, dùng để tập trung kiểm chứng tương thích. `CheckoutAccepted` nghĩa là luồng ví dụ chấp nhận checkout sau khi nhận quote, **không** có nghĩa đã thanh toán hoặc commit giao dịch thực. Production cần domain state và transaction riêng.
+This is a **minimal database-free use case** focused on verifying compatibility. `CheckoutAccepted` means the example flow accepted checkout after receiving a quote—**not** that payment completed or a real transaction committed. Production needs domain state and dedicated transactions.
 
-### 8.2. Test assumption ở phía caller
+### 8.2. Testing Caller-Side Assumptions
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersLegacyConsumerTest.java
@@ -570,17 +570,17 @@ class OrdersLegacyConsumerTest {
 }
 ```
 
-`@MockitoBean` là API từ Spring Framework 6.2+, dùng với stack Boot/Modulith tương thích; ở Spring Boot cũ có thể cần `@MockBean`. `@ApplicationModuleTest` được đặt tại package `orders`, vì vậy implementation của module `catalog` **không tự nằm trong context `STANDALONE`**; mock API công khai là chủ đích.
+`@MockitoBean` is a Spring Framework 6.2+ API used with compatible Boot/Modulith stacks; on older Spring Boot you may need `@MockBean`. `@ApplicationModuleTest` sits in package `orders`, so `catalog`'s implementation is **not loaded in `STANDALONE` context**; mocking the public API is intentional.
 
-**Điều được chứng minh:** code caller vẫn xử lý outcome và exception đã cam kết, phát/không phát event phù hợp.
+**What is proven:** caller code still handles committed outcomes and exceptions, publishing/suppressing events properly.
 
-**Điều chưa được chứng minh:** provider mới vẫn phát đúng outcome. Mock là dữ liệu do consumer định nghĩa; nếu provider đổi semantics mà stub chưa cập nhật, consumer test vẫn có thể xanh. Đó là lý do provider test ở phần trước **và** integration test ở phần sau cùng cần thiết.
+**What is not proven:** that the new provider still emits matching outcomes. Mocks reflect consumer-defined data; if the provider changed semantics while stubs stayed stale, consumer tests can still pass. That is why both the earlier provider test **and** the following integration test are required.
 
-## 9. Cross-module integration: thử caller với provider thật
+## 9. Cross-Module Integration: Exercising Real Caller with Real Provider
 
-Khi cả hai module thuộc cùng modulith và `orders` phụ thuộc trực tiếp `catalog`, có thể bootstrap chúng cùng lúc.
+When both modules reside in the same modulith and `orders` directly depends on `catalog`, they can be bootstrapped together.
 
-Đầu tiên khai báo dependency hợp lệ:
+First declare the permitted dependency:
 
 ```java
 // src/main/java/com/example/shop/orders/package-info.java
@@ -590,7 +590,7 @@ Khi cả hai module thuộc cùng modulith và `orders` phụ thuộc trực ti�
 package com.example.shop.orders;
 ```
 
-Test tích hợp nhỏ:
+Small integration test:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersCatalogIntegrationTest.java
@@ -623,28 +623,28 @@ class OrdersCatalogIntegrationTest {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `orders` trực tiếp import `CatalogQuotes` nên `catalog` là dependency được Spring Modulith nhận diện.
-- `DIRECT_DEPENDENCIES` chọn module test và các module phụ thuộc **trực tiếp**, không phải “toàn bộ ứng dụng”.
-- Không có `@MockitoBean CatalogQuotes`; service thật của `catalog` được gọi.
-- Test kiểm tra **wiring + semantics khi hai module cùng hoạt động**, không chỉ stubbing của caller.
+- `orders` directly imports `CatalogQuotes`, so `catalog` is a dependency recognized by Spring Modulith.
+- `DIRECT_DEPENDENCIES` selects the tested module and its **direct** dependencies, not "the entire application."
+- There is no `@MockitoBean CatalogQuotes`; `catalog`'s real service is called.
+- The test verifies **wiring + semantics when both modules run together**, not merely caller stubbing.
 
-Nếu provider production dùng JPA/Kafka/HTTP, test tích hợp phải cung cấp hạ tầng và fixture phù hợp. Đổi sang `ALL_DEPENDENCIES` để hết thiếu bean mà không biết dependency nào cần thiết **không phải** một chiến lược compatibility.
+If the production provider uses JPA/Kafka/HTTP, the integration test must provide appropriate infrastructure and fixtures. Switching to `ALL_DEPENDENCIES` just to stop missing beans without knowing which dependencies are required **is not** a compatibility strategy.
 
-### Vì sao cần ba bài kiểm khác nhau?
+### Why Are Three Separate Tests Needed?
 
-| Bài test | Provider thật? | Caller thật? | Điều chính được kiểm |
+| Test | Real Provider? | Real Caller? | Primary Focus |
 | --- | --- | --- | --- |
-| `CatalogCompatibilityContractTest` | Có | Không | V1 và V2 semantics của provider |
-| `OrdersLegacyConsumerTest` | Mock | Có | Assumptions, nhánh lỗi và event của caller |
-| `OrdersCatalogIntegrationTest` | Có | Có | Wiring và kết quả thực xuyên module |
+| `CatalogCompatibilityContractTest` | Yes | No | V1 and V2 provider semantics |
+| `OrdersLegacyConsumerTest` | Mock | Yes | Caller assumptions, error paths, and events |
+| `OrdersCatalogIntegrationTest` | Yes | Yes | Cross-module wiring and real outcomes |
 
-Một bộ tương thích đáng tin không chỉ là hai bộ mock đồng ý với nhau.
+A trustworthy compatibility suite is not just two sets of mocks agreeing with each other.
 
-## 10. Architecture compatibility: bảo vệ API công khai
+## 10. Architectural Compatibility: Protecting Public APIs
 
-`CatalogQuotes`, `PriceQuote` và `UnknownSkuException` được công bố tại base package của `catalog`. Implementation `CatalogPricingService` và `PriceBook` vẫn ở `catalog.internal`.
+`CatalogQuotes`, `PriceQuote`, and `UnknownSkuException` are exposed in `catalog`'s base package. `CatalogPricingService` and `PriceBook` remain in `catalog.internal`.
 
 Architecture test:
 
@@ -664,33 +664,33 @@ class ModuleArchitectureTest {
 }
 ```
 
-Nếu refactor chuyển `PriceQuote` vào `catalog.internal` rồi `orders` vẫn import kiểu đó, `ApplicationModules.verify()` có thể phát hiện quan hệ trái boundary ngay cả khi class Java được khai báo `public`.
+If a refactor moves `PriceQuote` into `catalog.internal` while `orders` still imports that type, `ApplicationModules.verify()` can detect the boundary violation even if the Java class is declared `public`.
 
-Nếu muốn công bố API ở subpackage `catalog.pricing`, hãy dùng `@NamedInterface` và cập nhật dependency như `catalog::pricing` **có chủ đích**, đồng thời migration import của consumer. Không công bố nguyên package `internal` chỉ để bỏ lỗi verify.
+If you want to expose an API in subpackage `catalog.pricing`, use `@NamedInterface`, intentionally update dependencies like `catalog::pricing`, and migrate consumer imports. Never expose the entire `internal` package merely to clear `verify()` errors.
 
-### Bảng hai mức tương thích
+### Two-Level Compatibility Table
 
-| Thay đổi | Compile caller | Architecture `verify()` |
+| Change | Caller Compile | Architecture `verify()` |
 | --- | --- | --- |
-| Đổi implementation nội bộ nhưng giữ public API | Thường PASS | Thường PASS |
-| Chuyển public API type sang internal và cập nhật import | Có thể PASS | Có thể FAIL |
-| Thêm caller import `catalog.internal.PriceBook` | Nếu type Java-visible có thể PASS | FAIL theo rule mặc định |
-| Thêm dependency ngược `catalog → orders` tạo cycle | Có thể PASS | FAIL nếu vi phạm cycle |
-| Thêm `CatalogPromotions` trong public API | PASS với caller cũ | PASS nếu graph vẫn đúng |
-| Đổi business rule “SKU thiếu trả null” | Có thể PASS | Có thể PASS; cần behavior tests |
+| Refactor internal implementation while keeping public API | Usually PASS | Usually PASS |
+| Move public API type to internal and update imports | May PASS | May FAIL |
+| Add caller import of `catalog.internal.PriceBook` | If Java-visible, may PASS | FAIL per default rules |
+| Add reverse dependency `catalog → orders` creating cycle | May PASS | FAIL on cycle violation |
+| Add `CatalogPromotions` in public API | PASS for old callers | PASS if graph remains valid |
+| Change business rule "missing SKU returns null" | May PASS | May PASS; behavioral tests required |
 
-Không dùng architectural compatibility như một lời bảo đảm cho business behavior.
+Never treat architectural compatibility as a guarantee of business behavior.
 
-## 11. Kiểm tra source và binary compatibility một cách thực tế
+## 11. Checking Source and Binary Compatibility Pragmatically
 
-Java source compatibility và binary compatibility khác nhau:
+Java source compatibility and binary compatibility differ:
 
-- **Source:** biên dịch lại `orders` với phiên bản mới của `catalog` có thành công không?
-- **Binary:** mã `orders` **đã compile trước đó** có liên kết/chạy được với JAR `catalog` mới không?
+- **Source:** does recompiling `orders` against the new `catalog` version succeed?
+- **Binary:** can **previously compiled** `orders` bytecode link and run against the new `catalog` JAR?
 
-Trong modulith cùng build/deploy, compile toàn repository là cổng quan trọng. Nếu tổ chức phát hành shared module JAR cho ứng dụng khác hoặc giữ binary cũ ở runtime, cần **binary API comparison hoặc test với old compiled consumer**, vì chỉ compile code mới không kiểm tra JAR cũ.
+In a single-build/single-deploy modulith, compiling the whole repository is a vital gate. If an organization distributes shared module JARs to other applications or keeps older binaries at runtime, **binary API diffing or tests against old compiled consumers** are needed, since compiling fresh source does not check older JARs.
 
-### 11.1. Ví dụ reflection khóa signature V1
+### 11.1. Reflection Example Locking V1 Signatures
 
 ```java
 // src/test/java/com/example/shop/catalog/CatalogApiShapeTest.java
@@ -721,34 +721,34 @@ class CatalogApiShapeTest {
 }
 ```
 
-Test reflection này khóa method và record constructor V1, nhưng **chưa phải binary compatibility proof đầy đủ**: nó không chạy consumer JAR cũ và không kiểm tra toàn bộ public ABI.
+This reflection test locks V1 method and record constructor shapes, yet **is not a full binary compatibility proof**: it does not execute old consumer JARs or check the entire public ABI.
 
-Công cụ binary diff như Revapi/japicmp hoặc một test fixture dùng **old compiled artifact** có thể bổ sung nếu module được phân phối riêng. Đừng áp dụng chính sách binary compatibility phức tạp cho mọi class internal không phải API.
+Binary diff tools like Revapi/japicmp or test fixtures using **old compiled artifacts** can supplement when modules are distributed separately. Do not enforce heavy binary compatibility policies on internal non-API classes.
 
-### 11.2. Phân loại thay đổi Java phổ biến
+### 11.2. Classifying Common Java Changes
 
-| Thay đổi | Đánh giá |
+| Change | Assessment |
 | --- | --- |
-| Refactor implementation private/package internal | Thường compatible nếu behavior và bean wiring không đổi |
-| Thêm interface/record công khai mới | Thường additive đối với caller cũ |
-| Xóa/đổi tên `CatalogQuotes.quote` | Breaking source và có thể breaking binary |
-| Đổi return type hoặc parameter types | Breaking với caller đang dùng |
-| Thêm component vào Java record V1 | Có thể đổi constructor, binary/API/serialization semantics |
-| Thêm abstract method vào interface cũ | Có thể phá source implementers; invoking trên old binary có thể gây `AbstractMethodError` |
-| Thêm default method vào interface | Có thể tương thích hơn, nhưng phải xét conflict/semantics |
-| Thay `UnknownSkuException` bằng `null` | Breaking behavior dù method signature giữ nguyên |
-| Thay total currency unit nhưng vẫn trả `long` | Breaking semantics mà compiler không phát hiện |
-| Thêm bean implementation cùng type trong Spring context | Có thể gây `NoUniqueBeanDefinitionException` lúc bootstrap |
+| Refactor private/package-internal implementation | Usually compatible if behavior and bean wiring stay intact |
+| Add a new public interface/record | Usually additive for existing callers |
+| Remove/rename `CatalogQuotes.quote` | Source-breaking and potentially binary-breaking |
+| Change return type or parameter types | Breaking for current callers |
+| Add a component to a V1 Java record | Can break constructors and binary/API/serialization semantics |
+| Add an abstract method to an old interface | Can break source implementers; invoking on old binaries can throw `AbstractMethodError` |
+| Add a default method to an interface | More compatible, though conflicts/semantics must be checked |
+| Replace `UnknownSkuException` with `null` | Behavioral break despite unchanged method signature |
+| Change total currency unit while still returning `long` | Semantic break invisible to the compiler |
+| Add another bean implementation of the same type in Spring context | Can cause `NoUniqueBeanDefinitionException` at bootstrap |
 
-“Additive” phải được đánh giá **theo consumer đang sử dụng**, không chỉ là số dòng code tăng.
+"Additive" must be judged **from the viewpoint of active consumers**, not merely by counting added lines of code.
 
-## 12. Event compatibility khi module phát sự kiện
+## 12. Event Compatibility When Modules Emit Events
 
-Trong ví dụ, `CheckoutService` publish `CheckoutAccepted` thuộc API của module `orders`. Nếu module `notifications` trong cùng JVM import record đó, sửa package/name/constructor sẽ ảnh hưởng Java compatibility.
+In the example, `CheckoutService` publishes `CheckoutAccepted` in `orders`'s API. If `notifications` in the same JVM imports that record, changing package/name/constructor breaks Java compatibility.
 
-Nếu event được **externalize sang Kafka**, ranh giới trở thành **logical type, schema version, key/topic và consumer contract**, không chỉ Java type.
+If the event is **externalized to Kafka**, the boundary becomes **logical type, schema version, key/topic, and consumer contract**, not just Java types.
 
-Ví dụ wire V1 đã được công bố:
+Published V1 wire example:
 
 ```json
 {
@@ -762,23 +762,23 @@ Ví dụ wire V1 đã được công bố:
 }
 ```
 
-### Khi đổi event cần giữ điều gì?
+### What Must Be Preserved When Changing Events?
 
-| Thay đổi | Rủi ro | Gate |
+| Change | Risk | Gate |
 | --- | --- | --- |
-| Đổi Java package nhưng giữ wire mapper | JVM consumer có thể phải migrate; external wire có thể vẫn giữ | Compile + architecture + mapper tests |
-| Đổi `type` literal | External dispatcher không nhận ra | Producer/consumer contract |
-| Đổi `totalMinor` thành `totalAmount` | JSON V1 consumer thiếu field | Schema compatibility |
-| Đổi integer minor unit sang decimal major unit | Breaking semantic dù consumer parse được | Contract example theo giá trị |
-| Thêm optional field | Có thể tương thích | Consumer cũ phải bỏ qua unknown field theo policy |
-| Đổi Kafka topic/key | Consumer subscription/ordering ảnh hưởng | Broker integration |
-| Thay điều kiện phát event | Consumer nghiệp vụ nhận khác thời điểm/sự kiện | `PublishedEvents` và transaction tests |
+| Rename Java package while keeping wire mapper | JVM consumers may need migration; external wire may stay intact | Compile + architecture + mapper tests |
+| Change `type` literal | External dispatchers fail to recognize | Producer/consumer contracts |
+| Rename `totalMinor` to `totalAmount` | JSON V1 consumers miss the field | Schema compatibility |
+| Change integer minor units to decimal major units | Semantically breaking even when consumers parse | Value-based contract examples |
+| Add optional field | Potentially compatible | Old consumers must ignore unknown fields per policy |
+| Change Kafka topic/key | Consumer subscriptions/ordering impacted | Broker integration |
+| Change event publish condition | Business consumers receive events at different times/states | `PublishedEvents` and transaction tests |
 
-Một **producer mapping test** nên kiểm tra type/version và cả giá trị business cụ thể. Ví dụ với Jackson:
+A **producer mapping test** should verify `type`/version and concrete business values. Example with Jackson:
 
 ```java
-// Phác thảo JUnit về payload đã serialize của wire V1.
-// wireJson phải là kết quả của production mapper/serializer.
+// JUnit sketch checking serialized payload of wire V1.
+// wireJson must come from the production mapper/serializer.
 com.fasterxml.jackson.databind.JsonNode root =
     objectMapper.readTree(wireJson);
 
@@ -791,46 +791,46 @@ assertThat(root.path("data")
     .isEqualTo(240000L);
 ```
 
-Đây là **fragment** vì `objectMapper` và `wireJson` do fixture/mapper thực của dự án cung cấp. Không được dùng một chuỗi JSON do test tự viết rồi tuyên bố đã kiểm tra producer. Phải chạy **mapper production**, và consumer tương thích cần chạy reader/validator thật trên golden fixture.
+This is a **fragment** because `objectMapper` and `wireJson` come from the project's real fixtures/mapper. Never handcraft a JSON string inside a test and claim you tested the producer. Run the **production mapper**, and compatibility-test consumers by running their real reader/validator against golden fixtures.
 
-**`PublishedEvents` chỉ chứng minh domain event được công bố trong Spring context**, không chứng minh Kafka broker đã nhận hoặc consumer ngoài JVM đã xử lý.
+**`PublishedEvents` only proves a domain event was published in the Spring context**; it does not prove the Kafka broker received it or out-of-JVM consumers handled it.
 
-## 13. Database compatibility: schema cũng có consumer
+## 13. Database Compatibility: Schemas Also Have Consumers
 
-Dù chỉ có một modulith, thay đổi schema của `catalog` có thể ảnh hưởng:
+Even within a single modulith, changing `catalog`'s schema can affect:
 
-- Code của `catalog` đang dùng entity/repository cũ.
-- Migration chạy theo nhiều giai đoạn rollout.
-- Job/report hoặc consumer ngoài được phép đọc dữ liệu.
-- Data đã lưu cần được chuyển đổi an toàn.
-- Test transactions, unique constraints và query semantics.
+- `catalog` code still using old entities/repositories.
+- Multi-stage rollout migrations.
+- Authorized jobs/reports or external readers.
+- Persisted historical data needing safe conversion.
+- Transaction tests, unique constraints, and query semantics.
 
-### Expand–migrate–contract
+### Expand–Migrate–Contract
 
-Ví dụ muốn thay cột `price_minor` thành `unit_price_minor`:
+Suppose you want to rename column `price_minor` to `unit_price_minor`:
 
-1. **Expand:** thêm cột mới và code đọc/ghi tương thích khi cần hỗ trợ trạng thái chuyển tiếp.
-2. **Migrate:** backfill dữ liệu và kiểm chứng row count, nullability, giá trị tiền.
-3. **Switch:** triển khai code mới, xác minh reader/writer và nghiệp vụ.
-4. **Contract:** chỉ xóa cột cũ khi mọi consumer/migration obligation đã kết thúc.
+1. **Expand:** add the new column and compatible read/write code while supporting transitional state.
+2. **Migrate:** backfill data and verify row counts, nullability, and monetary values.
+3. **Switch:** deploy new code, verifying readers/writers and business logic.
+4. **Contract:** remove the old column only after all consumer/migration obligations finish.
 
-Với **single-step deployment thực sự**, một migration nguyên tử có thể đủ. Nhưng không được giả định mọi consumer dữ liệu deploy cùng lúc.
+With a **genuine single-step deployment**, an atomic migration may suffice. Never assume every data consumer deploys simultaneously.
 
-### Test có ý nghĩa
+### Meaningful Tests
 
-- Schema migration từ **dữ liệu V1 thực** sang V2 giữ đúng giá và currency.
-- Entity/repository thật đọc/ghi đúng sau migration.
-- Unique constraint và transaction vẫn bảo vệ invariant.
-- Nếu có song song old/new app, chúng có thể đọc/ghi theo rollout contract.
-- Không dùng mock repository để khẳng định schema đã tương thích.
+- Schema migrations from **real V1 data** to V2 preserve prices and currency.
+- Real entities/repositories read/write properly after migration.
+- Unique constraints and transactions continue protecting invariants.
+- When old/new apps coexist, both read/write per the rollout contract.
+- Never mock repositories to claim a schema is compatible.
 
-Testcontainers/PostgreSQL là một lựa chọn để kiểm chứng SQL/dialect thực; `@ApplicationModuleTest` có thể giới hạn module nghiệp vụ nhưng **không tự tạo migration/fixture**.
+Testcontainers/PostgreSQL is a solid choice to verify real SQL/dialects; `@ApplicationModuleTest` scopes business modules yet **does not create migrations/fixtures automatically**.
 
-## 14. Configuration compatibility: không đổi required key tùy tiện
+## 14. Configuration Compatibility: Never Casually Rename Required Keys
 
-Một thay đổi có thể giữ Java API nhưng làm mọi môi trường cũ không bootstrap được.
+A change can preserve Java APIs while breaking bootstrap across every legacy environment.
 
-Ví dụ V1:
+V1 example:
 
 ```yaml
 catalog:
@@ -838,23 +838,23 @@ catalog:
     currency: VND
 ```
 
-V2 đổi khóa thành `catalog.pricing.default-currency` nhưng không hỗ trợ alias/migration. Với deployment chưa nâng config, context mới có thể fail hoặc dùng default sai.
+V2 renames the key to `catalog.pricing.default-currency` without alias/migration support. Deployments that have not updated config can fail startup or fall back to bad defaults.
 
-**Contract cấu hình cần nói rõ:**
+**Configuration contracts must state:**
 
-- Key cũ có còn được chấp nhận không?
-- Nếu cả key cũ và mới cùng tồn tại, precedence là gì?
-- Có default an toàn không, hay phải fail-fast?
-- Property type/unit có đổi không?
-- Profile/condition bật/tắt bean có thay đổi behavior?
-- Có ngày loại bỏ deprecated key rõ ràng không?
+- Is the legacy key still accepted?
+- If both old and new keys exist, what is the precedence?
+- Is there a safe default, or must startup fail-fast?
+- Did property types/units change?
+- Did bean toggle profiles/conditions change behavior?
+- Is there an explicit deprecation removal date for legacy keys?
 
-Dùng `ApplicationContextRunner` để kiểm tra bootstrap với **bộ property V1** và bộ property mới, gồm cả negative case. Nếu bật thêm Kafka adapter mặc định ở V2, thêm bean/producer integration gate; context load có thể xanh dù broker không reachable.
+Use `ApplicationContextRunner` to test bootstrapping with both **V1 property sets** and new property sets, including negative cases. If V2 enables a Kafka adapter by default, add bean/producer integration gates; context loading can pass even when the broker is unreachable.
 
-### Một compatibility test tối thiểu cho cấu hình
+### Minimal Configuration Compatibility Test
 
 ```java
-// Ý tưởng chạy cùng configuration binding thực của catalog.
+// Idea running alongside catalog's real configuration binding.
 runner.withPropertyValues(
     "catalog.pricing.currency=VND"
 ).run(context -> {
@@ -864,126 +864,126 @@ runner.withPropertyValues(
 });
 ```
 
-Đây là fragment; `runner` phải đăng ký **PricingProperties đã triển khai compatibility alias**. `PricingProperties` chưa thuộc ví dụ Java chính ở phần 3–9, nên không coi snippet này là một test chạy được nếu chưa bổ sung model/config thực của dự án.
+This is a fragment; `runner` must register **`PricingProperties` implementing compatibility aliases**. `PricingProperties` was not part of the main Java example in Sections 3–9, so do not treat this snippet as runnable without adding your project's real model/config.
 
-**Không chấp nhận** một property đổi semantics mà không có migration chỉ vì Java class vẫn compile.
+**Never accept** a property changing semantics without migration merely because Java classes still compile.
 
-## 15. Quy trình thay đổi: compatibility matrix trước, code sau
+## 15. Change Workflow: Compatibility Matrix First, Code Second
 
-Trước khi sửa `catalog`, người review lập change matrix:
+Before editing `catalog`, reviewers fill out a change matrix:
 
-| Câu hỏi | Ví dụ trả lời | Bằng chứng |
+| Question | Example Answer | Evidence |
 | --- | --- | --- |
-| API nào thuộc public contract? | `CatalogQuotes.quote` và `PriceQuote` | Module model/architecture test |
-| Ai đang sử dụng V1? | `orders`, có thể có consumer độc lập | Dependency graph, consumer inventory |
-| Thay đổi thuộc trục nào? | Behavioral và additive public API | Diff + contract card |
-| V1 có được giữ không? | Có: method/DTO/error unchanged | Provider regression tests |
-| API mới là gì? | `CatalogPromotions.quoteWithPromotion` | New provider test |
-| Caller cũ còn chạy đúng không? | Có với implementation mới | `OrdersCatalogIntegrationTest` |
-| Event/schema có đổi không? | Không trong ví dụ Java chính | Event/producer contract nếu externalized |
-| Config/DB có đổi không? | Không trong ví dụ in-memory | Binding/persistence gates nếu có |
-| Có cần version/migration không? | Không cho V1; consumer opt-in V2 | Review quyết định + CI |
+| Which APIs belong to the public contract? | `CatalogQuotes.quote` and `PriceQuote` | Module model/architecture test |
+| Who currently uses V1? | `orders`, plus possible standalone consumers | Dependency graph, consumer inventory |
+| Which compatibility axes change? | Behavioral and additive public API | Diff + contract card |
+| Is V1 preserved? | Yes: method/DTO/error unchanged | Provider regression tests |
+| What is the new API? | `CatalogPromotions.quoteWithPromotion` | New provider test |
+| Do old callers still work? | Yes against the new implementation | `OrdersCatalogIntegrationTest` |
+| Do events/schemas change? | No in the main Java example | Event/producer contracts if externalized |
+| Do config/DB change? | No in the in-memory example | Binding/persistence gates if applicable |
+| Is versioning/migration needed? | No for V1; consumers opt into V2 | Review decision + CI |
 
-**Quy tắc:** compatibility được đánh giá theo **hợp đồng consumer đã sử dụng**, không chỉ theo lớp provider đang sửa.
+**Rule:** compatibility is judged against **the contracts consumers actually use**, not merely the provider class being edited.
 
-### Một cây quyết định nhỏ
+### A Small Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Đề xuất đổi module provider"] --> B{"Đổi public API hoặc semantics?"}
-    B -->|Không| C["Chạy architecture + provider regression"]
-    B -->|Có| D{"Caller cũ vẫn được giữ hợp đồng?"}
-    D -->|Có| E["Thêm API mới; giữ V1 tests"]
-    D -->|Không| F["Breaking change: migration/version/rollout plan"]
-    C --> G["Cross-module test theo rủi ro"]
+    A["Propose change to provider module"] --> B{"Changes public API or semantics?"}
+    B -->|No| C["Run architecture + provider regression"]
+    B -->|Yes| D{"Can old callers keep their contract?"}
+    D -->|Yes| E["Add new API; keep V1 tests"]
+    D -->|No| F["Breaking change: migration/version/rollout plan"]
+    C --> G["Risk-based cross-module tests"]
     E --> G
-    F --> H["Đổi consumer có kiểm soát + compatibility gates"]
+    F --> H["Controlled consumer updates + compatibility gates"]
     H --> G
-    G --> I["CI và review owner"]
+    G --> I["CI and owner review"]
 ```
 
-## 16. Quality gate CI tập trung vào chống hồi quy tương thích
+## 16. CI Quality Gates Focused on Preventing Compatibility Regressions
 
-| Gate | Kiểm chứng | Điều kiện thất bại |
+| Gate | Verification | Failure Condition |
 | --- | --- | --- |
-| **Compile/source** | Compile toàn ứng dụng và caller modules | Consumer cũ không còn compile |
-| **Architecture** | `ApplicationModules.verify()` | Public/internal, allowed dependency, cycle vi phạm |
-| **Provider contract V1** | `CatalogCompatibilityContractTest` | DTO/error/semantics V1 đổi |
-| **Provider contract mới** | Test `CatalogPromotions` | New API không đúng lời hứa |
-| **Consumer module** | `OrdersLegacyConsumerTest` | Caller xử lý outcome, lỗi, event sai |
-| **Cross-module integration** | `OrdersCatalogIntegrationTest` | Caller thật + provider mới không còn hợp tác đúng |
-| **Binary API** | Diff old/new artifact nếu phân phối JAR | ABI break ngoài chính sách |
-| **Wire compatibility** | Golden fixtures, consumer reader | V1 event/schema bị phá |
-| **Config bootstrap** | Old/new property sets | App dùng config cũ không khởi động |
-| **Persistence migration** | DB test từ dữ liệu V1 | Schema/state không tương thích |
+| **Compile/source** | Compile entire app and caller modules | Legacy consumers fail to compile |
+| **Architecture** | `ApplicationModules.verify()` | Public/internal, allowed dependency, cycle violation |
+| **V1 provider contract** | `CatalogCompatibilityContractTest` | V1 DTO/error/semantics changed |
+| **New provider contract** | `CatalogPromotions` tests | New API breaks its promises |
+| **Consumer module** | `OrdersLegacyConsumerTest` | Caller mishandles outcomes, errors, or events |
+| **Cross-module integration** | `OrdersCatalogIntegrationTest` | Real caller + new provider fail to collaborate |
+| **Binary API** | Old/new artifact diff if distributing JARs | Off-policy ABI break |
+| **Wire compatibility** | Golden fixtures, consumer readers | V1 event/schema broken |
+| **Config bootstrap** | Old/new property sets | App with old config fails to boot |
+| **Persistence migration** | DB tests starting from V1 data | Incompatible schema/state |
 
-Không cần bật Kafka hay PostgreSQL cho test V1 API thuần trong ví dụ. Nhưng **khi thay event/schema/adapter/DB thật**, phải thêm đúng integration gate; việc test mock xanh không đủ để bỏ qua tầng đó.
+You do not need Kafka or PostgreSQL for pure V1 API tests in the example. However, **when changing real events/schemas/adapters/DBs**, add the matching integration gate; green mock tests are never enough to skip that layer.
 
-### Mutation checklist: lỗi nào khiến test nào đỏ?
+### Mutation Checklist: Which Mistake Turns Which Test Red?
 
-| Refactor sai | Gate bắt buộc đỏ |
+| Bad Refactor | Gate That Must Fail |
 | --- | --- |
-| `quote` đổi return type | Compile/API shape |
-| `PriceQuote` thêm component rồi xóa constructor cũ | Compile, API shape/binary diff |
-| `UnknownSkuException` đổi thành `null` | Provider V1 contract |
-| `totalMinor` bị chia 1000 | Provider semantic assertion + cross-module |
-| `orders` import `catalog.internal.PriceBook` | `ApplicationModules.verify()` |
-| `CatalogPricingService` không còn là bean | Provider bootstrap/integration |
-| `CatalogQuotes` có hai implementation không qualifier | Context bootstrap |
-| `CheckoutAccepted` phát ở nhánh lỗi | Consumer `PublishedEvents` test |
-| Wire V1 đổi `type` hoặc JSON field | Producer/consumer schema tests |
-| V2 xóa DB column khi old reader còn dùng | Migration compatibility test |
-| V2 đổi key required nhưng bỏ alias | Old-config bootstrap test |
+| Change `quote` return type | Compile/API shape |
+| Add component to `PriceQuote` and drop old constructor | Compile, API shape/binary diff |
+| Replace `UnknownSkuException` with `null` | V1 provider contract |
+| Divide `totalMinor` by 1000 | Provider semantic assertion + cross-module |
+| `orders` imports `catalog.internal.PriceBook` | `ApplicationModules.verify()` |
+| `CatalogPricingService` stops being a bean | Provider bootstrap/integration |
+| Two unqualified `CatalogQuotes` bean implementations | Context bootstrap |
+| `CheckoutAccepted` emitted on error branch | Consumer `PublishedEvents` test |
+| Wire V1 renames `type` or JSON field | Producer/consumer schema tests |
+| V2 drops DB column while old reader runs | Migration compatibility test |
+| V2 renames required key without alias | Old-config bootstrap test |
 
-Một test đáng tin có assertion đủ cụ thể để **đỏ khi hợp đồng bị vi phạm**; không chỉ assert “context loads”.
+A trustworthy test has assertions specific enough to **turn red when contracts break**, not merely asserting "context loads."
 
-## 17. Bài tập tình huống: phân loại ba thay đổi
+## 17. Case Study Exercises: Classifying Three Changes
 
-**Tình huống A:** `catalog` đổi thuật toán lưu giá trong `catalog.internal`, nhưng `CatalogQuotes`, `PriceQuote`, exception và kết quả quan sát được đều giữ nguyên.
+**Scenario A:** `catalog` changes its internal price lookup algorithm in `catalog.internal`, while `CatalogQuotes`, `PriceQuote`, exceptions, and observable outputs stay unchanged.
 
-Hướng xử lý: đây có thể là **implementation-compatible refactor**. Chạy provider V1 regression, architecture và integration persistence nếu kho giá thực tế thay đổi.
+Approach: this can be an **implementation-compatible refactor**. Run V1 provider regression, architecture tests, and persistence integration if the real price store changed.
 
-**Tình huống B:** developer thêm `discountMinor` vào `PriceQuote` V1 rồi bỏ constructor 5 tham số. Đơn hàng cũ không còn compile; old binary có thể gặp lỗi linkage.
+**Scenario B:** a developer adds `discountMinor` to V1 `PriceQuote` and drops the 5-argument constructor. Legacy orders no longer compile; old binaries risk linkage errors.
 
-Hướng xử lý: ưu tiên **DTO/API mới**, hoặc giữ constructor và mapping tương thích có test rõ; phân tích thêm serialization và semantics nếu DTO đã ra wire.
+Approach: prefer a **new DTO/API**, or retain compatible constructors/mappings with explicit tests; also analyze serialization and semantics if DTOs cross the wire.
 
-**Tình huống C:** method signature V1 vẫn giữ nhưng SKU không tồn tại nay trả `null`.
+**Scenario C:** the V1 method signature stays intact, yet missing SKUs now return `null`.
 
-Hướng xử lý: đây là **behavioral breaking change**. Provider contract phải đỏ; nếu thật sự cần hành vi mới, công bố API mới trả `Optional` hoặc result type, giữ lời hứa V1 trong giai đoạn migration.
+Approach: this is a **behavioral breaking change**. Provider contracts must fail; if new behavior is genuinely needed, expose a new API returning `Optional` or a result type while preserving V1 promises during migration.
 
-### Tự đánh giá
+### Self-Assessment
 
-1. **Vì sao Java compile xanh chưa đủ?** — Vì lỗi behavior, đơn vị dữ liệu, event schema hoặc runtime wiring vẫn có thể xảy ra.
-2. **Vì sao consumer test với mock chưa đủ?** — Vì mock phản ánh assumption cũ, không chạy implementation provider mới.
-3. **Tại sao phải chạy test provider và cross-module?** — Một bài kiểm lời hứa của provider, bài kia kiểm cộng tác thật với caller.
-4. **`ApplicationModules.verify()` kiểm gì?** — Ranh giới và quan hệ phụ thuộc giữa module theo mô hình Spring Modulith.
-5. **Khi nào cần binary compatibility gate?** — Khi có consumer/JAR đã compile trước không được rebuild hoặc thay cùng lúc.
-6. **Vì sao thêm field record có thể breaking?** — Canonical constructor/API và serialization có thể đổi.
-7. **Event externalized có tự version theo Java class không?** — Không; logical type/schema là hợp đồng riêng.
-8. **Đổi property bắt buộc có ảnh hưởng compatibility không?** — Có; deployment config cũ có thể không bootstrap được.
+1. **Why is green Java compilation not enough?** — Because behavioral bugs, data unit shifts, event schemas, or runtime wiring issues can still occur.
+2. **Why are consumer tests with mocks not enough?** — Mocks reflect stale assumptions and never execute the new provider implementation.
+3. **Why run both provider tests and cross-module tests?** — One verifies provider promises; the other verifies real collaboration with callers.
+4. **What does `ApplicationModules.verify()` check?** — Module boundaries and dependency relationships per the Spring Modulith model.
+5. **When is a binary compatibility gate needed?** — When pre-compiled consumer JARs are not rebuilt or deployed simultaneously.
+6. **Why can adding a record field be breaking?** — Canonical constructors/APIs and serialization can change.
+7. **Do externalized events automatically version with Java classes?** — No; logical types/schemas are separate contracts.
+8. **Does changing a required property affect compatibility?** — Yes; existing deployment configs may fail to bootstrap.
 
-## 18. Checklist trước khi merge thay đổi module
+## 18. Checklist Before Merging Module Changes
 
-- [ ] Có owner và danh sách consumer của API/event/config/data bị ảnh hưởng.
-- [ ] Đã phân loại thay đổi source/binary/architecture/behavior/wire/config/persistence.
-- [ ] V1 public interface, DTO và exception được giữ nguyên, hoặc có migration rõ.
-- [ ] Không thay đơn vị dữ liệu hoặc semantics mà chỉ dựa vào compile.
-- [ ] API mới có tên/type/owner rõ; không mở internal package tùy tiện.
-- [ ] Provider contract tests chạy **implementation thật** với positive và negative cases.
-- [ ] Consumer module tests xác nhận outcome và error handling đúng.
-- [ ] Selected integration test dùng provider thật thay vì chỉ Mockito stubs.
-- [ ] `ApplicationModules.verify()` chạy trong CI và không có dependency cycle.
-- [ ] Nếu có old binaries, đã đánh giá ABI và old-client compatibility.
-- [ ] Nếu event externalized đổi, có schema/golden fixtures và consumer migration.
-- [ ] Nếu cấu hình đổi, có bootstrap tests với bộ property cũ và mới.
-- [ ] Nếu DB đổi, có migration/integration trên dữ liệu V1 thực.
-- [ ] CI gate không bị bỏ qua chỉ để pass refactor.
-- [ ] Breaking change đã có version/rollout/rollback strategy và mốc bỏ V1.
+- [ ] Owner and consumer inventory exist for affected APIs/events/configs/data.
+- [ ] Changes are classified across source/binary/architecture/behavior/wire/config/persistence.
+- [ ] V1 public interfaces, DTOs, and exceptions remain intact, or a clear migration exists.
+- [ ] Data units and semantics are not changed silently under unchanged types.
+- [ ] New APIs have clear names/types/owners; internal packages are not casually opened.
+- [ ] Provider contract tests run **real implementations** with positive and negative cases.
+- [ ] Consumer module tests confirm proper outcomes and error handling.
+- [ ] Selected integration tests exercise the real provider rather than Mockito stubs alone.
+- [ ] `ApplicationModules.verify()` runs in CI with zero dependency cycles.
+- [ ] If old binaries exist, ABI and old-client compatibility were evaluated.
+- [ ] If externalized events changed, schemas/golden fixtures and consumer migrations exist.
+- [ ] If config changed, bootstrap tests cover both legacy and new property sets.
+- [ ] If DB changed, migration/integration tests run on real V1 data.
+- [ ] CI gates are never bypassed just to pass a refactor.
+- [ ] Breaking changes include versioning/rollout/rollback strategies and a V1 retirement milestone.
 
-## 19. Tổng kết
+## 19. Summary
 
-Khi một Spring Modulith module thay đổi, mục tiêu không phải đóng băng implementation. Mục tiêu là **cho phép implementation phát triển mà consumer tiếp tục dựa vào những lời hứa đã công bố**.
+When a Spring Modulith module changes, the goal is not freezing implementations. The goal is **letting implementations evolve while consumers keep relying on published promises**.
 
-Bài tập thực hành quan trọng nhất là giữ **`CatalogQuotes` V1** và tạo API mới **`CatalogPromotions`**, rồi kiểm chứng theo ba hướng: provider contract test, caller `@ApplicationModuleTest` và selected integration với `DIRECT_DEPENDENCIES`. Thêm `ApplicationModules.verify()` để chặn việc refactor vượt ranh giới.
+The core practical exercise is preserving **`CatalogQuotes` V1**, introducing the new **`CatalogPromotions`** API, and verifying along three axes: provider contract tests, caller `@ApplicationModuleTest`, and selected integration with `DIRECT_DEPENDENCIES`. Add `ApplicationModules.verify()` to block refactors that cross boundaries.
 
-**Ghi nhớ:** tương thích không chỉ là “biên dịch được”. Hãy bảo vệ **hình dạng API, hành vi, ý nghĩa dữ liệu và đường phụ thuộc** bằng Java/JUnit; khi module công bố event, đổi config hoặc migration DB, bổ sung những contract/integration gates đúng ranh giới. Đó là cách quality gate CI ngăn một thay đổi cục bộ trở thành hồi quy xuyên module.
+**Remember:** compatibility is more than "it compiles." Protect **API shapes, behavior, data semantics, and dependency paths** with Java/JUnit; whenever a module publishes events, alters configs, or migrates DBs, add contract/integration gates at those exact boundaries. That is how CI quality gates prevent local changes from becoming cross-module regressions.

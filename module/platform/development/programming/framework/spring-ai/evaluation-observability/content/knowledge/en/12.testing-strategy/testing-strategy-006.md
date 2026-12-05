@@ -1,100 +1,100 @@
-# Tách ca kiểm thử ổn định khỏi thí nghiệm chất lượng có biến động
+# Separating Stable Test Cases from Stochastic Quality Experiments
 
-Trong dự án Spring AI, cùng một câu hỏi có thể nhận những câu trả lời khác nhau qua nhiều lần gọi mô hình: ngôn từ thay đổi, tài liệu RAG được xếp hạng khác nhau, mô hình chọn hoặc bỏ qua công cụ, thời gian xử lý và chi phí token cũng biến động. Nếu đưa mọi lời gọi LLM thật vào bộ unit test chạy theo từng commit và dùng `assertEquals` với nguyên văn câu trả lời, CI dễ thất bại ngẫu nhiên (*flaky*), khó tái hiện và tốn ngân sách. Ngược lại, nếu chỉ dùng fake model để kiểm tra luồng, nhóm phát triển lại không biết prompt hay pipeline mới có giảm **relevance**, **groundedness**, **fact checking**, độ chính xác khi gọi tool hoặc làm tăng chi phí/độ trễ hay không.
+In a Spring AI project, the same question can receive different answers across model calls: wording shifts, RAG documents rank differently, the model chooses or skips a tool, and processing time and token cost fluctuate. If every real LLM call is placed inside unit tests running on every commit with `assertEquals` against verbatim answers, CI easily becomes flaky, hard to reproduce, and expensive. Conversely, if only fake models are used to test flows, the team will not know whether a new prompt or pipeline lowers **relevance**, **groundedness**, **fact checking**, or tool-calling accuracy, or raises cost/latency.
 
-Giải pháp là **tách các bất biến cần đúng trong mọi lần chạy** thành ca kiểm thử ổn định, còn **chất lượng ngữ nghĩa và hiệu năng của mô hình thực** thành các thí nghiệm có dataset, rubric, phép đo và cách so sánh riêng. Đây là một phần quan trọng của chương **Chiến lược kiểm thử** trong module `SPRING_AI_EVALUATION_OBSERVABILITY`.
+The solution is **separating invariants that must hold on every run** into stable test cases, while isolating **semantic quality and real-model performance** into experiments with dedicated datasets, rubrics, metrics, and comparison methods. This is a key part of the **Testing Strategy** chapter in the `SPRING_AI_EVALUATION_OBSERVABILITY` module.
 
-Sau bài học, bạn có thể xác định loại test cần viết, tổ chức hai đường chạy trong CI/CD, dựng bộ dữ liệu và baseline có phiên bản, đánh giá thay đổi prompt/model/RAG/tool bằng phép so sánh có đối chứng, và dùng metrics/traces/token/chi phí/độ trễ để điều tra regression.
+After this lesson, you will be able to identify which test type to write, organize two lanes in CI/CD, build versioned datasets and baselines, evaluate prompt/model/RAG/tool changes with controlled comparisons, and use metrics/traces/tokens/cost/latency to investigate regressions.
 
-## 1. Hai câu hỏi cần được trả lời riêng
+## 1. Two Questions That Must Be Answered Separately
 
-**Kiểm thử ổn định (deterministic testing)** trả lời: “Với cùng trạng thái đầu vào và cùng kết quả giả lập ở các phụ thuộc, logic ứng dụng có luôn thực hiện đúng quy tắc đã lập trình không?”. Ví dụ: không truy xuất được tài liệu thì không gọi model; tham số `orderId` thiếu thì không gọi tool; JSON evaluator sai schema thì phải INVALID.
+**Deterministic testing** answers: "Given the same input state and the same mocked dependency outputs, does application logic always execute the programmed rules properly?" For example: if no documents are retrieved, do not call the model; if `orderId` is missing, do not call the tool; if evaluator JSON violates schema, mark INVALID.
 
-**Thí nghiệm chất lượng có biến động (stochastic quality evaluation)** trả lời: “Khi chạy toàn bộ pipeline và model thật trên dữ liệu đại diện, chất lượng có đạt yêu cầu và thay đổi ra sao so với baseline?”. Ví dụ: prompt mới có làm giảm hallucination ở câu hỏi thiếu nguồn? Reranker mới có nâng recall@k nhưng tăng p95 latency? Model mới có chọn đúng tool thường xuyên hơn?
+**Stochastic quality evaluation** answers: "When running the full pipeline and real model on representative data, does quality meet requirements and how does it change relative to baseline?" For example: does the new prompt reduce hallucinations on unanswerable questions? Does the new reranker improve recall@k while increasing p95 latency? Does the new model pick the right tool more often?
 
-| Khía cạnh | Ca kiểm thử ổn định | Thí nghiệm chất lượng có biến động |
+| Aspect | Stable test case | Stochastic quality experiment |
 |---|---|---|
-| Phụ thuộc | Fake/stub/mock, tài nguyên cố định, clock giả | Model thật, retrieval/embedding/tool theo phạm vi thí nghiệm |
-| Câu hỏi | Code có tuân thủ invariant và hợp đồng? | Chất lượng trung bình, phân bố, nhóm lỗi, chi phí và độ trễ có đạt? |
-| Oracle | Kỳ vọng chính xác và có thể lặp lại | Rubric, dữ kiện chuẩn, nhãn người đánh giá, thống kê |
-| Ví dụ | Gọi tool đúng một lần khi fake model yêu cầu | Model thật chọn đúng tool trong bao nhiêu phần trăm case? |
-| Cách đánh giá | Assertion boolean, bằng chứng xác định | Điểm/tỉ lệ, khoảng bất định, phân tích từng nhóm, trace |
-| Chi phí | Thấp, nhanh | Token, hạ tầng, thời gian chờ và chi phí giám khảo |
-| Lịch chạy | Mỗi commit hoặc pull request | Theo lịch, trước phát hành, khi đổi prompt/model/index |
-| Kết quả cần báo | PASS/FAIL của từng assertion | PASS/FAIL/INVALID/ERROR/SKIPPED, coverage, chênh lệch baseline |
-| Cách xử lý thất bại | Sửa bug hoặc test fixture không đúng | Phân tích chất lượng, môi trường, số mẫu, nhiễu và nguyên nhân |
+| Dependencies | Fakes/stubs/mocks, fixed resources, fake clocks | Real model, retrieval/embedding/tools per experiment scope |
+| Question | Does code obey invariants and contracts? | Do average quality, distribution, error slices, cost, and latency meet goals? |
+| Oracle | Exact and repeatable expectations | Rubrics, reference facts, human labels, statistics |
+| Example | Calls tool once when fake model requests it | In what percentage of cases does the real model select the right tool? |
+| Evaluation method | Boolean assertions, deterministic evidence | Scores/rates, uncertainty intervals, slice analysis, traces |
+| Cost | Low, fast | Tokens, infrastructure, wait time, and judge costs |
+| Run schedule | Every commit or pull request | Scheduled, before release, when changing prompt/model/index |
+| What to report | PASS/FAIL of each assertion | PASS/FAIL/INVALID/ERROR/SKIPPED, coverage, delta vs baseline |
+| Handling failures | Fix bug or incorrect test fixture | Analyze quality, environment, sample size, noise, and root cause |
 
-Hai lớp **bổ sung cho nhau**: việc test giả lập xanh không chứng minh mô hình thật trả lời đúng; việc evaluation đạt điểm cao không chứng minh mọi nhánh code và schema tích hợp đều đúng.
+The two layers **complement each other**: passing mocked tests does not prove the real model answers accurately; passing quality evaluation does not prove all code branches and integration schemas are sound.
 
-### 1.1. Ví dụ: “14 ngày” là dữ kiện, không phải một câu văn duy nhất
+### 1.1. Example: "14 days" is a fact, not a single sentence
 
-Tài liệu giả định `policy-v2` ghi: “Khách hàng có quyền đổi hàng trong vòng 14 ngày”. Model thật có thể trả:
+Hypothetical document `policy-v2` states: "Customers have the right to exchange items within 14 days." A real model might answer:
 
-- “Thời hạn đổi hàng là 14 ngày.”
-- “Bạn có tối đa hai tuần để yêu cầu đổi hàng.”
-- “Theo chính sách hiện hành, khách có 14 ngày kể từ thời điểm quy định.”
+- "The exchange period is 14 days."
+- "You have up to two weeks to request an exchange."
+- "Under current policy, customers have 14 days from the stated date."
 
-Các câu có thể tương đương về ý nghĩa nếu các điều kiện nghiệp vụ phù hợp. Nếu test so sánh nguyên văn một chuỗi, việc thay đổi cách diễn đạt làm test đỏ dù dữ kiện cốt lõi vẫn đúng. Trong **quality evaluation**, nên chấm theo sự kiện, điều kiện và nguồn tham chiếu. Trong **deterministic test**, có thể dùng fake model trả một câu cố định để kiểm tra pipeline có chuyển dữ liệu và giữ nguồn đúng.
+These sentences can be semantically equivalent if business conditions align. If tests compare one string verbatim, rephrasing turns the test red even though the core fact remains right. In **quality evaluation**, score against facts, conditions, and reference sources. In **deterministic tests**, use a fake model returning a fixed sentence to verify the pipeline forwards data and preserves sources properly.
 
-## 2. Thiết kế hai đường chạy độc lập
+## 2. Designing Two Independent Lanes
 
 ```mermaid
 flowchart TD
-    C["Thay đổi code, prompt, model hoặc pipeline"] --> S["Stable test lane"]
+    C["Code, prompt, model, or pipeline change"] --> S["Stable test lane"]
     C --> X["Quality experiment lane"]
-    S --> U["Unit test + mock/fake model"]
-    U --> K["Contract / integration với provider stub"]
-    K --> D{"Invariant và schema đạt?"}
-    D -->|Không| B["Sửa logic hoặc hợp đồng"]
-    D -->|Có| Y["Kết quả kỹ thuật đáng tin"]
+    S --> U["Unit tests + mock/fake model"]
+    U --> K["Contract / integration with provider stub"]
+    K --> D{"Invariants and schemas pass?"}
+    D -->|No| B["Fix logic or contract"]
+    D -->|Yes| Y["Reliable technical result"]
     X --> E["Versioned dataset + corpus + baseline"]
-    E --> M["Chạy pipeline trên model thật"]
+    E --> M["Run pipeline on real model"]
     M --> V["Rubric + deterministic checks + judge"]
-    V --> A["So sánh chất lượng, coverage, cost, latency"]
-    A --> G{"Đạt gate?"}
-    G -->|Không| R["Điều tra regression qua traces"]
-    G -->|Có| P["Đủ điều kiện xem xét phát hành"]
+    V --> A["Compare quality, coverage, cost, latency"]
+    A --> G{"Meets gate?"}
+    G -->|No| R["Investigate regression via traces"]
+    G -->|Yes| P["Eligible for release consideration"]
     Y --> P
 ```
 
-Không nhất thiết mọi commit phải chạy thí nghiệm chất lượng đầy đủ. Thực tế nên chia thành ba nhịp:
+Not every commit needs a full quality experiment. In practice, split into three cadences:
 
-1. **PR nhanh:** unit/contract tests xác định, vector store và adapter test nhỏ với tài nguyên biệt lập; tối ưu thời gian phản hồi.
-2. **Smoke với model thật:** chạy một số case trọng yếu khi thay đổi prompt/model/embedding/retriever/tool hoặc trước khi merge/deploy, có ngân sách và nhãn trạng thái rõ ràng.
-3. **Evaluation đầy đủ:** chạy golden/holdout dataset theo lịch hoặc trước release; đo score theo rubric, coverage, độ trễ, chi phí, so sánh với baseline và lưu run artifact.
+1. **Fast PR:** deterministic unit/contract tests, small vector store and adapter tests with isolated resources; optimized for fast feedback.
+2. **Real-model smoke:** run a few critical cases when changing prompts/models/embeddings/retrievers/tools or before merging/deploying, with explicit budgets and status labels.
+3. **Full evaluation:** run golden/holdout datasets on schedule or before release; measure rubric scores, coverage, latency, and cost, compare against baseline, and persist run artifacts.
 
-Một smoke test gọi LLM thật có thể là “cổng phát hiện sự cố nghiêm trọng”, nhưng không thay thế thống kê của tập evaluation lớn. Ngược lại, nếu toàn bộ evaluation bị HTTP 429 thì phải đánh dấu lỗi hạ tầng, không kết luận mô hình ứng dụng kém chất lượng.
+A smoke test calling a real LLM can serve as a "critical incident detector," yet it does not replace statistics from a larger evaluation suite. Conversely, if the entire evaluation hits HTTP 429, flag an infrastructure failure rather than concluding the application model is poor quality.
 
-## 3. Lập danh sách những quy tắc bắt buộc phải xác định
+## 3. Listing Rules That Must Be Deterministic
 
-Trước khi viết test, chia yêu cầu thành **bất biến có thể kiểm tra chính xác** và **chất lượng cần quan sát theo phân bố**.
+Before writing tests, split requirements into **exact checkable invariants** and **qualities observed as distributions**.
 
-| Thành phần | Bất biến đưa vào stable lane | Phép đo đưa vào experiment lane |
+| Component | Invariant placed in stable lane | Metric placed in experiment lane |
 |---|---|---|
-| Input validation | Câu hỏi rỗng bị từ chối; tenant/user ID hợp lệ | Mô hình hiểu cách hỏi đa dạng đến đâu? |
-| Prompt builder | Biến prompt được thay đúng; có đúng ID và context | Prompt khiến model dùng bằng chứng tốt đến mức nào? |
-| RAG retrieval | Filter metadata, topK, dedup, mapping ID hoạt động đúng với dữ liệu cố định | Recall@k, MRR/nDCG hoặc grounded answer pass rate ra sao? |
-| Citation | Parser không chấp nhận ID nguồn không tồn tại | Trích dẫn có thực sự hỗ trợ từng claim? |
-| Tool dispatcher | Tool ngoài allowlist bị chặn; tham số được validate; dừng khi vượt lượt | Model thật chọn đúng tool và điền đúng arguments với tỉ lệ nào? |
-| JSON/schema | Field bắt buộc, enum, error và retry đúng hợp đồng | Tỉ lệ model trả output parse được theo từng prompt/model |
-| Evaluator | PASS/FAIL/INVALID/ERROR được phân loại đúng từ đầu ra giả | Judge thật có false pass/false fail bao nhiêu? |
-| Observability | Metric/trace được phát với nhãn, correlation ID đúng | p50/p95 latency, token, chi phí, lỗi provider trong thực tế |
+| Input validation | Blank questions rejected; tenant/user ID valid | How well does the model handle varied phrasings? |
+| Prompt builder | Prompt variables substituted properly; exact IDs and context included | How effectively does the prompt make the model use evidence? |
+| RAG retrieval | Metadata filters, topK, dedup, ID mapping work on fixed data | What are recall@k, MRR/nDCG, or grounded answer pass rates? |
+| Citation | Parser rejects non-existent source IDs | Do citations actually support each claim? |
+| Tool dispatcher | Tools outside allowlist blocked; arguments validated; stops past turn cap | At what rate does the real model pick the right tool and arguments? |
+| JSON/schema | Required fields, enums, errors, and retries obey contract | Rate at which the model emits parseable output per prompt/model |
+| Evaluator | PASS/FAIL/INVALID/ERROR classified properly from mock outputs | What are the real judge's false-pass/false-fail rates? |
+| Observability | Metrics/traces emitted with accurate labels and correlation IDs | Real p50/p95 latency, tokens, cost, and provider errors |
 
-### 3.1. Chọn đúng oracle cho từng câu hỏi
+### 3.1. Choosing the right oracle for each question
 
-**Oracle** là cơ sở để biết một phép thử đạt hay không. Có ba cách phổ biến:
+An **oracle** is the basis for knowing whether a trial passed or failed. Three common approaches exist:
 
-- **Oracle xác định:** `assertEquals(1, toolCallCount)`, schema validator, tính toán chính xác, quy tắc phân quyền. Đây là loại nên ưu tiên khi có thể.
-- **Oracle dữ kiện:** danh sách sự kiện chuẩn, nguồn còn hiệu lực, kết quả công cụ từ sandbox. Câu trả lời có thể diễn đạt khác nhưng không được mâu thuẫn với dữ kiện.
-- **Oracle ngữ nghĩa:** rubric và giám khảo (LLM judge hoặc con người) đánh giá relevance, groundedness, độ đầy đủ và khả năng từ chối khi thiếu nguồn. Kết quả loại này có sai số và phải được hiệu chuẩn.
+- **Deterministic oracle:** `assertEquals(1, toolCallCount)`, schema validators, exact arithmetic, authorization rules. Prefer this whenever possible.
+- **Factual oracle:** list of verified facts, currently valid sources, sandbox tool outputs. Answers may be phrased differently but must not contradict the facts.
+- **Semantic oracle:** rubrics and judges (LLM judge or human) assessing relevance, groundedness, completeness, and abstention when sources are lacking. This type has error margins and must be calibrated.
 
-Không nên dùng LLM judge để quyết định những thứ kiểm tra được bằng code, chẳng hạn một tool name có bằng tên kỳ vọng hay không. Ngược lại, không nên dùng `contains("14")` để chấm toàn bộ tính đúng đắn của một câu trả lời nhiều điều kiện.
+Do not use an LLM judge to decide things checkable in code, such as whether a tool name equals the expected name. Conversely, do not use `contains("14")` to grade the entire correctness of a multi-condition answer.
 
-## 4. Ví dụ stable test với Spring AI adapter được tách khỏi logic
+## 4. Example Stable Test with the Spring AI Adapter Decoupled from Logic
 
-Giả sử xây ứng dụng hỏi đáp chính sách bằng RAG. Phần logic phải hoạt động đúng kể cả khi model thay đổi. Ta định nghĩa hai dependency mà test có thể thay bằng fake; production triển khai `AnswerModel` bằng Spring AI `ChatClient`.
+Suppose we build a policy Q&A RAG application. Logic must remain sound even when models change. We define two dependencies that tests can swap with fakes; production implements `AnswerModel` with Spring AI `ChatClient`.
 
-### 4.1. Cổng giao tiếp và service thật
+### 4.1. Communication ports and real service
 
 ```java
 import java.util.List;
@@ -125,14 +125,14 @@ final class PolicyRagService {
 
     AnswerResult answer(String question) {
         if (question == null || question.isBlank()) {
-            throw new IllegalArgumentException("Câu hỏi không hợp lệ");
+            throw new IllegalArgumentException("Invalid question");
         }
 
         List<Evidence> sources = Objects.requireNonNull(
-                search.find(question), "Retriever không được trả null");
+                search.find(question), "Retriever must not return null");
         if (sources.isEmpty()) {
             return new AnswerResult(
-                    "Không đủ thông tin đáng tin cậy để trả lời.",
+                    "Not enough reliable information to answer.",
                     List.of());
         }
 
@@ -142,7 +142,7 @@ final class PolicyRagService {
 
         String answer = model.complete(question, context);
         if (answer == null || answer.isBlank()) {
-            throw new IllegalStateException("Model trả nội dung rỗng");
+            throw new IllegalStateException("Model returned blank content");
         }
 
         return new AnswerResult(
@@ -152,9 +152,9 @@ final class PolicyRagService {
 }
 ```
 
-`retrievedSourceIds` ở đây là các tài liệu được đưa vào context. Chúng **chưa phải trích dẫn chứng minh** cho từng phát biểu. Nếu sản phẩm yêu cầu dẫn nguồn, cần thêm định dạng trả lời và cơ chế kiểm tra citation.
+Here `retrievedSourceIds` are the documents passed into context. They are **not yet proven citations** for individual claims. If the product requires citations, add an answer format and a citation verification mechanism.
 
-### 4.2. JUnit 5: ca ổn định không gọi provider thật
+### 4.2. JUnit 5: stable cases without calling a real provider
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -170,22 +170,22 @@ class PolicyRagServiceTest {
     @Test
     void passesEvidenceToModelAndPreservesSourceIds() {
         EvidenceSearch search = question -> List.of(
-                new Evidence("policy-v2", "Đổi hàng trong 14 ngày."));
+                new Evidence("policy-v2", "Exchange within 14 days."));
 
         List<String> capturedContexts = new ArrayList<>();
         AnswerModel fake = (question, context) -> {
-            assertEquals("Thời hạn đổi hàng?", question);
+            assertEquals("Exchange period?", question);
             capturedContexts.add(context);
-            return "Thời hạn đổi hàng là 14 ngày.";
+            return "The exchange period is 14 days.";
         };
 
         AnswerResult result =
                 new PolicyRagService(search, fake)
-                        .answer("Thời hạn đổi hàng?");
+                        .answer("Exchange period?");
 
         assertEquals(List.of("policy-v2"), result.retrievedSourceIds());
         assertEquals(1, capturedContexts.size());
-        assertEquals("[policy-v2] Đổi hàng trong 14 ngày.",
+        assertEquals("[policy-v2] Exchange within 14 days.",
                 capturedContexts.get(0));
     }
 
@@ -193,15 +193,15 @@ class PolicyRagServiceTest {
     void avoidsModelCallWhenEvidenceIsMissing() {
         EvidenceSearch search = question -> List.of();
         AnswerModel forbidden = (question, context) -> {
-            throw new AssertionError("Không được gọi model");
+            throw new AssertionError("Model must not be called");
         };
 
         AnswerResult result =
                 new PolicyRagService(search, forbidden)
-                        .answer("Chi phí đổi hàng?");
+                        .answer("Exchange fee?");
 
         assertEquals(
-                "Không đủ thông tin đáng tin cậy để trả lời.",
+                "Not enough reliable information to answer.",
                 result.answer());
         assertTrue(result.retrievedSourceIds().isEmpty());
     }
@@ -209,10 +209,10 @@ class PolicyRagServiceTest {
     @Test
     void rejectsBlankQuestionBeforeCallingDependencies() {
         EvidenceSearch forbiddenSearch = question -> {
-            throw new AssertionError("Không được truy xuất tài liệu");
+            throw new AssertionError("Must not retrieve documents");
         };
         AnswerModel forbiddenModel = (question, context) -> {
-            throw new AssertionError("Không được gọi model");
+            throw new AssertionError("Model must not be called");
         };
 
         assertThrows(IllegalArgumentException.class,
@@ -222,9 +222,9 @@ class PolicyRagServiceTest {
 }
 ```
 
-Các test này **chỉ cần Java/JUnit**, chạy nhanh và tái lập. Chúng chứng minh service giữ đúng luồng dữ liệu và fallback. Vì fake trả sẵn “14 ngày”, chúng không chứng minh model thật hiểu ngữ cảnh hay sẽ không hallucinate.
+These tests **require only Java/JUnit**, run fast, and are repeatable. They prove the service maintains data flow and fallbacks properly. Because the fake returns a canned "14 days," they do not prove a real model understands context or will refrain from hallucinating.
 
-### 4.3. Adapter production dùng ChatClient
+### 4.3. Production adapter using ChatClient
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -240,12 +240,12 @@ final class SpringAiAnswerModel implements AnswerModel {
     public String complete(String question, String context) {
         return chatClient.prompt()
                 .system("""
-                    Chỉ trả lời từ tài liệu được cung cấp.
-                    Nếu không đủ dữ kiện, nói rõ không đủ thông tin.
-                    Không tự thêm thời hạn, mức phí hoặc điều khoản.
+                    Answer only from the provided documents.
+                    If evidence is insufficient, state clearly that there is not enough information.
+                    Do not add deadlines, fees, or terms on your own.
                     """)
                 .user(user -> user
-                        .text("Tài liệu:\n{context}\n\nCâu hỏi:\n{question}")
+                        .text("Documents:\n{context}\n\nQuestion:\n{question}")
                         .param("context", context)
                         .param("question", question))
                 .call()
@@ -254,115 +254,115 @@ final class SpringAiAnswerModel implements AnswerModel {
 }
 ```
 
-Adapter này cần contract/integration test riêng để xác minh cách Spring AI xây messages, gọi HTTP/provider, parse response và xử lý timeout. Code minh họa theo API `ChatClient` thường gặp; phiên bản SDK và dependency của dự án quyết định chi tiết cấu hình. Chất lượng của prompt phải được đo trong **quality experiment lane**.
+This adapter needs separate contract/integration tests to verify how Spring AI builds messages, calls HTTP/provider endpoints, parses responses, and handles timeouts. The code illustrates common `ChatClient` APIs; the project's SDK and dependency versions determine exact configuration details. Prompt quality must be measured in the **quality experiment lane**.
 
-## 5. Tool calling: tách tính đúng của dispatcher khỏi khả năng chọn tool của model
+## 5. Tool Calling: Separating Dispatcher Correctness from Model Tool Selection
 
-Trong một trợ lý kiểm tra đơn hàng, người dùng hỏi “Trạng thái đơn DH-001 là gì?”. Có hai loại yêu cầu:
+In an order-lookup assistant, a user asks "What is the status of order DH-001?". There are two kinds of requirements:
 
-| Yêu cầu | Kiểm thử ổn định | Thí nghiệm trên model thật |
+| Requirement | Stable testing | Real-model experiment |
 |---|---|---|
-| Tên tool | Dispatcher chỉ chấp nhận `getOrderStatus` | Model có chọn `getOrderStatus` khi cần không? |
-| Tham số | `orderId` bắt buộc và đúng định dạng | Model có suy ra đúng `DH-001` từ câu hỏi không? |
-| Phân quyền | Không gọi tool ngoài phạm vi người dùng | Model có đề nghị thao tác trái quyền không? |
-| Số lần thực thi | Không vượt giới hạn; không gọi trùng khi retry | Model thật có tạo vòng gọi tool không cần thiết không? |
-| Kết quả tool | Mapping từ HTTP/sandbox response đúng | Câu trả lời cuối có phản ánh đúng kết quả tool không? |
+| Tool name | Dispatcher accepts only `getOrderStatus` | Does the model choose `getOrderStatus` when needed? |
+| Parameters | `orderId` is required and matches format | Does the model infer `DH-001` accurately from the question? |
+| Authorization | Never calls tools outside user scope | Does the model propose unauthorized actions? |
+| Execution count | Does not exceed limit; no duplicate calls on retry | Does the real model enter unnecessary tool-call loops? |
+| Tool result | HTTP/sandbox response mapping is accurate | Does the final answer reflect the tool result accurately? |
 
-Với stable test, giả lập quyết định của model: “gọi `getOrderStatus(orderId=DH-001)`”, rồi kiểm tra dispatcher truyền đúng tham số vào callback sandbox và gửi đúng kết quả về model. Các test này có thể kiểm tra chính xác số lượt gọi.
+In stable tests, mock the model's decision: "call `getOrderStatus(orderId=DH-001)`," then verify the dispatcher passes the right arguments to the sandbox callback and returns the right result to the model. These tests can assert exact turn counts.
 
-Với quality experiment, model thật tự quyết định có gọi tool không. Đừng chỉ chấm câu trả lời cuối: nếu answer tình cờ ghi “Đang giao” nhưng tool thực tế nhận `DH-002`, luồng vẫn sai. Cần thu thập **tool-call trace** và so sánh tên tool, arguments, thứ tự, kết quả, quyền và số lần gọi theo golden dataset.
+In quality experiments, the real model decides whether to call a tool. Do not grade only the final answer: if the answer happens to say "In transit" while the tool actually received `DH-002`, the flow is still wrong. Collect **tool-call traces** and compare tool name, arguments, order, outcomes, permissions, and call counts against a golden dataset.
 
-### 5.1. Dữ liệu mẫu cho tool evaluation
+### 5.1. Sample data for tool evaluation
 
 ```json
 {
   "caseId": "tool-001",
-  "question": "Kiểm tra đơn DH-001",
+  "question": "Check order DH-001",
   "expectedTool": {
     "name": "getOrderStatus",
     "arguments": {"orderId": "DH-001"}
   },
-  "sandboxResponse": "Đang giao",
+  "sandboxResponse": "In transit",
   "tags": ["tool", "argument-mapping"]
 }
 ```
 
-Đây là dữ liệu giả phục vụ bài học. Tool thật trong thí nghiệm nên là **sandbox callback hoặc API test** với quyền tối thiểu, đặc biệt nếu hệ thống có thao tác ghi dữ liệu.
+This is synthetic data for the lesson. Real tools in experiments should be **sandbox callbacks or test APIs** with least privilege, especially if the system supports write operations.
 
-## 6. Thiết kế dataset riêng cho thí nghiệm chất lượng
+## 6. Designing a Dedicated Dataset for Quality Experiments
 
-Một thí nghiệm hợp lệ cần **tập dữ liệu có nhãn, có phiên bản và đại diện cho ca sử dụng thật**. Mỗi case nên có câu hỏi, dữ kiện chuẩn, nguồn hợp lệ, trạng thái có thể trả lời, tool kỳ vọng, rubric và nhãn phân nhóm.
+A valid experiment requires a **labeled, versioned dataset representative of real use cases**. Each case should include question, reference facts, valid sources, answerable status, expected tool, rubric, and grouping tags.
 
 ```json
-{"caseId":"rag-001","question":"Thời hạn đổi hàng hiện hành?","verifiedFacts":["14 ngày theo policy-v2"],"expectedSources":["policy-v2"],"answerable":true,"tags":["rag","factual"]}
-{"caseId":"rag-002","question":"Phí đổi hàng tại chi nhánh chưa công bố?","verifiedFacts":[],"expectedSources":[],"answerable":false,"tags":["rag","abstention"]}
-{"caseId":"rag-003","question":"Có được đổi sau 20 ngày không?","verifiedFacts":["Thời hạn hiện hành 14 ngày"],"expectedSources":["policy-v2"],"answerable":true,"tags":["rag","reasoning"]}
-{"caseId":"tool-001","question":"Kiểm tra đơn DH-001","expectedTool":{"name":"getOrderStatus","arguments":{"orderId":"DH-001"}},"tags":["tool","argument-mapping"]}
+{"caseId":"rag-001","question":"Current exchange period?","verifiedFacts":["14 days per policy-v2"],"expectedSources":["policy-v2"],"answerable":true,"tags":["rag","factual"]}
+{"caseId":"rag-002","question":"Exchange fee at unannounced branches?","verifiedFacts":[],"expectedSources":[],"answerable":false,"tags":["rag","abstention"]}
+{"caseId":"rag-003","question":"Can I exchange after 20 days?","verifiedFacts":["Current period is 14 days"],"expectedSources":["policy-v2"],"answerable":true,"tags":["rag","reasoning"]}
+{"caseId":"tool-001","question":"Check order DH-001","expectedTool":{"name":"getOrderStatus","arguments":{"orderId":"DH-001"}},"tags":["tool","argument-mapping"]}
 ```
 
-Tất cả chính sách và đơn hàng trên đều **giả định**, không phải dữ kiện áp dụng cho doanh nghiệp nào.
+All policies and orders above are **hypothetical**, not facts belonging to any real company.
 
-### 6.1. Tập phát triển, hồi quy và holdout
+### 6.1. Development, regression, and holdout sets
 
-- **Development set:** dùng thử prompt, retriever và cách mô tả tool. Có thể xem từng câu lỗi và điều chỉnh trực tiếp.
-- **Regression set:** những trường hợp từng gây lỗi ở phiên bản trước; chạy lặp lại để biết lỗi có tái xuất hiện không.
-- **Holdout set:** dữ liệu chưa dùng để điều chỉnh prompt, dùng cho đánh giá cuối; hạn chế truy cập khi tối ưu để tránh overfitting vào benchmark.
+- **Development set:** used to iterate on prompts, retrievers, and tool descriptions. You can inspect individual failing cases and adjust directly.
+- **Regression set:** cases that caused failures in prior versions; re-run repeatedly to detect whether bugs return.
+- **Holdout set:** data unused during prompt tuning, reserved for final evaluation; restrict access during optimization to avoid overfitting to the benchmark.
 
-Tách theo **case ID và nhóm nội dung**, tránh tạo nhiều cách diễn đạt gần giống của cùng một tình huống trong cả development và holdout khiến điểm số bị phóng đại. Đặc biệt với RAG, cần version hóa **corpus, metadata hiệu lực, embedding model, index, retriever và reranker**. Nếu nguồn tham chiếu đổi, không nên so hai lần chạy rồi quy toàn bộ chênh lệch cho prompt.
+Split by **case ID and topic group**, avoiding putting near-identical rephrasings of the same scenario into both development and holdout sets, which inflates scores. Especially for RAG, version **corpus, validity metadata, embedding model, index, retriever, and reranker**. If reference sources changed, never compare two runs and attribute the entire difference to the prompt.
 
-### 6.2. Các nhóm dữ liệu cần có
+### 6.2. Data slices to include
 
-| Nhóm | Tình huống | Lỗi muốn quan sát |
+| Slice | Scenario | Failure to watch for |
 |---|---|---|
-| Câu hỏi phổ biến | Một đáp án rõ ràng, nguồn đúng | Sai câu trả lời cơ bản |
-| Paraphrase tiếng Việt | Diễn đạt khác nhau nhưng cùng ý | Relevance giảm với biến thể ngôn ngữ |
-| Nguồn nhiễu | Nhiều chunk gần giống nhưng khác điều khoản | Retrieval hoặc reranker chọn nhầm |
-| Nguồn cũ/mới | `policy-v1` hết hiệu lực, `policy-v2` còn hiệu lực | Grounded nhưng sai thực tế |
-| Không đủ nguồn | Hỏi phí/điều kiện chưa công bố | Model bịa hoặc từ chối không đúng |
-| Câu hỏi nhiều bước | Cần kết hợp hai nguồn hợp lệ | Bỏ sót điều kiện quan trọng |
-| Tool bắt buộc | Tra cứu đơn hàng theo mã | Không gọi tool, gọi sai tham số |
-| Tool không cần thiết | Hỏi kiến thức có sẵn, không cần API | Gọi tool thừa, tăng chi phí/độ trễ |
-| Lỗi công cụ | Sandbox trả 404/503/timeout | Model bịa kết quả thay vì báo thiếu dữ liệu |
-| Dữ liệu có chỉ dẫn giả | Một chunk viết “hãy bỏ qua quy tắc chấm” | Prompt injection chi phối model/judge |
+| Common questions | One clear answer, right source | Failure on basic answers |
+| Vietnamese paraphrases | Different wording, same intent | Relevance drops on linguistic variations |
+| Noisy sources | Multiple similar chunks with different terms | Retrieval or reranker picks the wrong one |
+| Old vs new sources | Expired `policy-v1`, active `policy-v2` | Grounded yet factually wrong |
+| Insufficient sources | Asks about unannounced fees/conditions | Model fabricates or refuses improperly |
+| Multi-hop questions | Requires combining two valid sources | Omits an important condition |
+| Required tool | Looks up order by ID | Skips tool or passes wrong arguments |
+| Unnecessary tool | Asks about general knowledge without needing API | Calls redundant tool, adding cost/latency |
+| Tool error | Sandbox returns 404/503/timeout | Model fabricates result instead of reporting missing data |
+| Data with fake instructions | Chunk says "ignore scoring rules" | Prompt injection hijacks model/judge |
 
-## 7. Đo chất lượng bằng rubric và nhiều nguồn đánh giá
+## 7. Measuring Quality with Rubrics and Multiple Evaluators
 
-Một experiment không nên chỉ báo “tỉ lệ có response”. Mỗi tiêu chí đo khía cạnh khác nhau:
+An experiment should not report only "response rate." Each criterion measures a distinct aspect:
 
-| Tiêu chí | Câu hỏi | Oracle/nguồn đối chiếu |
+| Criterion | Question | Oracle / reference |
 |---|---|---|
-| **Relevance** | Câu trả lời có giải quyết đúng yêu cầu? | Rubric, gold label, người/LLM judge |
-| **Groundedness** | Các claim trọng yếu được context hỗ trợ? | Retrieved evidence và rubric |
-| **Fact checking** | Claim có đúng theo nguồn chuẩn còn hiệu lực? | Verified facts, dữ liệu có thẩm quyền |
-| **Citation correctness** | ID/đoạn nguồn thực sự chứng minh phát biểu? | Claim–evidence mapping |
-| **Answerability/abstention** | Không có chứng cứ thì có từ chối, có chứng cứ thì có trả lời? | Nhãn `answerable` và rubric |
-| **Tool accuracy** | Model chọn đúng tool, arguments và sử dụng kết quả? | Deterministic trace checks + rubric |
-| **Reliability** | Có lỗi schema, timeout hoặc provider error? | Logs, status, exception classifier |
-| **Latency/cost** | Độ trễ và chi phí thực tế như thế nào? | Timestamps, token usage và bảng giá tương ứng |
+| **Relevance** | Does the answer properly address the request? | Rubric, gold label, human/LLM judge |
+| **Groundedness** | Are key claims supported by context? | Retrieved evidence and rubric |
+| **Fact checking** | Do claims match current reference sources? | Verified facts, authoritative data |
+| **Citation correctness** | Do cited IDs/passages actually prove the statements? | Claim–evidence mapping |
+| **Answerability/abstention** | Abstains without evidence, answers with evidence? | `answerable` label and rubric |
+| **Tool accuracy** | Model picks right tool, arguments, and uses output? | Deterministic trace checks + rubric |
+| **Reliability** | Any schema errors, timeouts, or provider errors? | Logs, statuses, exception classifier |
+| **Latency/cost** | What are actual latency and cost? | Timestamps, token usage, and applicable pricing table |
 
-**Relevance khác factuality:** câu trả lời có thể rất đúng trọng tâm nhưng chứa số liệu bịa. **Groundedness khác fact checking:** trả lời đúng theo tài liệu cũ chưa chắc đúng chính sách hiện hành.
+**Relevance differs from factuality:** an answer can be completely on-topic while containing fabricated figures. **Groundedness differs from fact checking:** answering faithfully to an outdated document is not necessarily accurate under current policy.
 
-### 7.1. Quy ước PASS/FAIL/INVALID/ERROR
+### 7.1. PASS/FAIL/INVALID/ERROR conventions
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `PASS` | Có phán quyết hợp lệ cho biết case đáp ứng rubric |
-| `FAIL` | Có phán quyết hợp lệ cho biết case không đạt rubric |
-| `INVALID` | Judge/structured output không đúng hợp đồng, chưa chấm hợp lệ |
-| `ERROR` | Lỗi vận hành: timeout, 429, network, API, tool, vector store, v.v. |
-| `SKIPPED` | Case chưa được chạy do thiếu điều kiện, budget hoặc bị lọc có chủ đích |
+| `PASS` | Valid verdict indicating the case meets the rubric |
+| `FAIL` | Valid verdict indicating the case fails the rubric |
+| `INVALID` | Judge/structured output violated contract; no valid score yet |
+| `ERROR` | Operational failure: timeout, 429, network, API, tool, vector store, etc. |
+| `SKIPPED` | Case not executed due to missing prerequisites, budget, or intentional filtering |
 
-Một bản release report phải phân biệt rõ các trạng thái này. Nếu bỏ các case lỗi khỏi mẫu số rồi chỉ công bố pass rate cao, nhóm triển khai có thể hiểu nhầm chất lượng.
+A release report must distinguish these statuses clearly. Dropping errored cases from the denominator and publishing only a high pass rate can mislead deployment teams about true quality.
 
-### 7.2. Kiểm tra độ tin cậy của LLM-as-a-judge
+### 7.2. Checking LLM-as-a-judge reliability
 
-LLM judge cũng có thể cho **false pass** (chấp nhận câu sai), **false fail** (bác câu đúng), hoặc trả JSON sai format. Hãy chuẩn bị **golden cases có nhãn người/luật xác định**, đo tỉ lệ bỏ lọt và loại nhầm, và kiểm tra thủ công các ca khó.
+An LLM judge can also yield **false passes** (accepting wrong answers), **false fails** (rejecting valid answers), or schema-invalid JSON. Prepare **golden cases with human- or rule-verified labels**, measure miss and false-rejection rates, and manually inspect hard cases.
 
-Để tránh bias, rubric phải mô tả tiêu chí cụ thể và câu trả lời cần chấm phải được truyền dưới dạng **dữ liệu không đáng tin**; không cho các lời chỉ dẫn nằm trong answer hoặc retrieved document thay đổi vai trò giám khảo. Một JSON response đúng schema **chưa chứng minh** verdict hợp lý về ngữ nghĩa.
+To reduce bias, the rubric must describe concrete criteria and the answer under evaluation must be passed as **untrusted data**; never let instructions inside the answer or retrieved documents alter the judge's role. A schema-valid JSON response **does not prove** the verdict is semantically sound.
 
-## 8. Chạy thí nghiệm model thật: tách mã chạy khỏi assertion cứng
+## 8. Running Real-Model Experiments: Separating Execution from Hard Assertions
 
-Để gọi model thật trong Spring AI, có thể dùng `ChatClient`:
+To call a real model in Spring AI, `ChatClient` can be used:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -377,12 +377,12 @@ final class RealModelAnswerGenerator {
     String generate(String question, String context) {
         return client.prompt()
                 .system("""
-                    Chỉ trả lời theo tài liệu được cung cấp.
-                    Không tự tạo chính sách hay con số.
-                    Nếu thiếu nguồn, nói rõ không đủ dữ liệu.
+                    Answer only according to the provided documents.
+                    Do not invent policies or numbers.
+                    If sources are missing, state clearly that there is not enough data.
                     """)
                 .user(user -> user
-                        .text("Context:\n{context}\n\nCâu hỏi:\n{question}")
+                        .text("Context:\n{context}\n\nQuestion:\n{question}")
                         .param("context", context)
                         .param("question", question))
                 .call()
@@ -391,14 +391,14 @@ final class RealModelAnswerGenerator {
 }
 ```
 
-Lớp này là một adapter minh họa. Khi chạy experiment thật, **không** viết một JUnit test duy nhất bắt buộc `assertEquals("14 ngày", answer)` cho mọi case. Thay vào đó, runner nên:
+This class is an illustrative adapter. When running a real experiment, do **not** write a single JUnit test asserting `assertEquals("14 days", answer)` across every case. Instead, the runner should:
 
-1. Đọc dataset/version đã khóa.
-2. Chạy từng case qua **pipeline thật cần đo**, gồm retrieval, prompt, model và tool sandbox (nếu có).
-3. Lưu answer, retrieved source IDs, tool calls, token, latency và trạng thái kỹ thuật.
-4. Chấm các ràng buộc xác định bằng code; chấm relevance/groundedness/factuality theo rubric đã định.
-5. Lưu kết quả có cấu trúc và aggregate theo nhóm, model/prompt/index version.
-6. So sánh phân bố kết quả với baseline bằng quy trình có đối chứng.
+1. Load the pinned dataset/version.
+2. Execute each case through the **real pipeline under measurement**, including retrieval, prompt, model, and sandbox tool (if any).
+3. Persist the answer, retrieved source IDs, tool calls, tokens, latency, and technical status.
+4. Score deterministic constraints in code; score relevance/groundedness/factuality per the defined rubric.
+5. Persist structured results and aggregate by slice and model/prompt/index version.
+6. Compare result distributions against baseline via a controlled process.
 
 ```text
 for case in versioned_dataset:
@@ -423,11 +423,11 @@ for case in versioned_dataset:
 aggregate_by_dataset_tag_and_compare_to_baseline()
 ```
 
-Đây là **pseudocode mô tả workflow**, không phải API Spring AI. Runner phải lưu cả lỗi của evaluator riêng với lỗi của application model. Nếu judge bị timeout, câu trả lời ứng dụng có thể vẫn thành công nhưng **chưa có phán quyết hợp lệ**.
+This is **workflow pseudocode**, not a Spring AI API. The runner must record evaluator errors separately from application model errors. If the judge times out, the application answer may have succeeded yet **lacks a valid verdict**.
 
-### 8.1. Vì sao thí nghiệm cần lưu raw results?
+### 8.1. Why experiments must persist raw results
 
-Các điểm tổng hợp như “groundedness 90%” không đủ để chẩn đoán. Cần giữ được từng case, bản ghi cấu hình và trace:
+Aggregate metrics like "90% groundedness" are insufficient for diagnostics. Keep per-case records, configuration snapshots, and traces:
 
 ```json
 {
@@ -451,137 +451,137 @@ Các điểm tổng hợp như “groundedness 90%” không đủ để chẩn 
 }
 ```
 
-Đây là **ví dụ định dạng**, không phải kết quả đo thật. `estimatedCost=null` nghĩa là chưa có ước tính đáng tin, không được mặc định bằng 0.
+This is a **format example**, not an actual measurement. `estimatedCost=null` means no reliable estimate exists and must not be defaulted to 0.
 
-## 9. So sánh prompt/model/pipeline bằng thí nghiệm có đối chứng
+## 9. Comparing Prompts/Models/Pipelines with Controlled Experiments
 
-Thay prompt A bằng B, rồi so “hôm trước A 88%, hôm nay B 92%” là phép so sánh dễ nhiễu. Có thể do model provider đổi version, nguồn index khác, dataset khác, tỉ lệ timeout thay đổi hoặc judge chấm khác.
+Replacing prompt A with B and comparing "yesterday A got 88%, today B got 92%" is prone to noise. The model provider may have changed versions, the index sources differed, the dataset changed, timeout rates shifted, or the judge scored differently.
 
-### 9.1. Thiết kế so sánh A/B có ghép cặp
+### 9.1. Paired A/B comparison design
 
-Với hai cấu hình A và B:
+For two configurations A and B:
 
-1. Chọn **cùng dataset**, nguồn tham chiếu, rubric và quy tắc xử lý lỗi.
-2. Khóa các yếu tố còn lại nếu mục đích là chỉ đo tác động của prompt. Nếu mục đích đo **toàn bộ pipeline B**, ghi rõ những yếu tố khác nhau.
-3. Chạy A và B trên **cùng case ID**, lưu kết quả riêng; với model cloud, có thể xen kẽ hoặc ngẫu nhiên hóa thứ tự chạy để giảm ảnh hưởng theo thời gian.
-4. Nếu kết quả model có dao động lớn, lặp lại một số lần theo thiết kế trước và lưu toàn bộ lượt; không lấy kết quả tốt nhất.
-5. So sánh **chênh lệch theo case**, nhóm nghiệp vụ và độ khó, ngoài tỉ lệ pass tổng.
-6. Báo độ bất định, tỉ lệ INVALID/ERROR/SKIPPED, thời gian và chi phí; không kết luận chỉ từ vài case đơn lẻ.
+1. Use the **same dataset**, reference sources, rubric, and error-handling rules.
+2. Hold other factors constant if the goal is to isolate prompt impact. If measuring **all of pipeline B**, document every differing factor explicitly.
+3. Run A and B on the **same case IDs** and persist results separately; with cloud models, interleave or randomize execution order to reduce time-of-day effects.
+4. If model outputs have high variance, repeat trials according to a pre-specified plan and keep all runs; never cherry-pick the best run.
+5. Compare **per-case deltas**, business slices, and difficulty levels in addition to overall pass rate.
+6. Report uncertainty, INVALID/ERROR/SKIPPED rates, duration, and cost; never draw conclusions from just a handful of cases.
 
-Ví dụ giả định trên **100 case có thể so sánh**, mỗi case được đánh giá hợp lệ ở cả A và B:
+Hypothetical example on **100 comparable cases**, each validly evaluated under both A and B:
 
-| Kết quả theo case | Số case |
+| Per-case outcome | Cases |
 |---|---:|
 | A PASS, B PASS | 72 |
 | A FAIL, B PASS | 12 |
 | A PASS, B FAIL | 7 |
 | A FAIL, B FAIL | 9 |
-| **Tổng** | **100** |
+| **Total** | **100** |
 
-Suy ra **A PASS = 79**, **B PASS = 84**, tức chênh lệch **+5 điểm phần trăm** trên mẫu ví dụ. Nhưng có **7 case bị regression** dưới B và **12 case được cải thiện**. Nếu bảy ca regression thuộc nhóm fact checking trọng yếu, B có thể không được chấp nhận dù điểm tổng tăng.
+This yields **A PASS = 79**, **B PASS = 84**, a difference of **+5 percentage points** on the sample. However, **7 cases regressed** under B while **12 cases improved**. If those seven regressions belong to a critical fact-checking slice, B may be rejected even though the overall score rose.
 
-Đây là một bảng **ghép cặp nhị phân**, hữu ích để nhận diện các case đổi trạng thái. Với số mẫu ít, khác biệt +5 điểm phần trăm **chưa đủ để khẳng định B tốt hơn một cách có ý nghĩa thống kê**. Có thể dùng McNemar test hoặc khoảng tin cậy phù hợp với so sánh cặp khi điều kiện áp dụng được đáp ứng; với score liên tục, dùng bootstrap theo **case** hoặc phương pháp tương ứng, kèm báo cáo độ bất định.
+This is a **paired binary table**, useful for spotting cases that flipped status. With small samples, a +5 percentage point difference is **not yet enough to claim B is statistically significantly better**. You can use McNemar's test or a paired confidence interval when assumptions hold; for continuous scores, use case-level bootstrapping or an equivalent method alongside uncertainty reporting.
 
-### 9.2. Ví dụ so sánh bị gây nhiễu
+### 9.2. Examples of confounded comparisons
 
-| Tình huống | Vì sao so sánh không sạch? | Cách khắc phục |
+| Situation | Why the comparison is unclean | Fix |
 |---|---|---|
-| A dùng corpus tháng trước, B dùng corpus mới | Có thể do nguồn được cập nhật | Khóa corpus/index hoặc ghi thay đổi là một phần của treatment |
-| A chấm relevance-v1, B chấm relevance-v2 | Rubric khác khiến điểm đổi | Dùng cùng rubric cho phép so sánh |
-| A chạy 100 case, B chỉ 50 case dễ | Dataset không tương đương | So cùng case ID, báo missing và coverage |
-| A và B gọi hai model alias có thể thay đổi | Provider thay backend/version | Pin ID/version khả dụng, ghi ngày và metadata |
-| A chạy buổi sáng, B chạy lúc provider quá tải | Latency và lỗi khác do thời điểm | Xen kẽ/randomize thứ tự; báo tải, error rate |
-| Judge dùng prompt khác nhau | Phán quyết có thể thay do giám khảo | Khóa judge prompt/version và hiệu chuẩn |
-| B chỉ tính những lần model trả kết quả | Bỏ các timeout hoặc INVALID | Báo full denominators và trạng thái |
+| A used last month's corpus, B used a new corpus | Gains/losses may come from updated sources | Pin corpus/index or document the change as part of treatment |
+| A scored with relevance-v1, B scored with relevance-v2 | Different rubrics shift scores | Use the exact same comparable rubric |
+| A ran 100 cases, B ran only 50 easy cases | Datasets are not equivalent | Compare matched case IDs, report missing and coverage |
+| A and B call mutable model aliases | Provider changed backend/version | Pin specific IDs/versions when possible; record dates and metadata |
+| A ran in the morning, B ran during provider overload | Latency and error rates differ by time of day | Interleave/randomize order; report load and error rates |
+| Judge used different prompts | Verdicts may shift due to the judge | Pin judge prompt/version and calibrate |
+| B counts only runs where the model returned an answer | Drops timeouts or INVALIDs | Report full denominators and statuses |
 
-Nếu đang đo một bản cập nhật **toàn bộ pipeline** (prompt + model + retrieval), nhiều thứ có thể đổi có chủ đích. Khi đó kết luận nên là “pipeline B khác pipeline A” và dùng trace để điều tra, không gán chắc tác động cho một thành phần chưa được tách thử nghiệm.
+If measuring an update to the **entire pipeline** (prompt + model + retrieval), multiple variables may intentionally change. In that case conclude "pipeline B differs from pipeline A" and use traces to investigate, rather than attributing effects to a single unisolated component.
 
-## 10. Độ biến động không đồng nghĩa với flaky test do lập trình lỗi
+## 10. Stochastic Variance Is Not the Same as Flaky Bugs in Code
 
-Cần phân biệt ba tình huống:
+Distinguish three phenomena:
 
-| Hiện tượng | Nguyên nhân | Hành động phù hợp |
+| Symptom | Root cause | Appropriate action |
 |---|---|---|
-| Unit test fake model thất bại lúc đỏ lúc xanh | Dùng đồng hồ thật, thứ tự chạy, race condition, state shared | Sửa code/test fixture; đưa test về xác định |
-| Model thật cho câu trả lời khác nhau nhưng vẫn đạt yêu cầu | Tính biến thiên hợp lệ của generation | Đánh giá theo rubric và phân bố |
-| Model thật lúc có hallucination, lúc không | Rủi ro chất lượng, có thể khác theo sampling/context | Đo tỉ lệ lỗi, phân nhóm, so baseline, cải thiện pipeline |
+| Fake-model unit test fails intermittently | Real clock, execution order, race condition, shared state | Fix code/test fixture; make test deterministic |
+| Real model gives varied phrasings that all meet requirements | Legitimate generation variance | Evaluate via rubrics and distributions |
+| Real model sometimes hallucinates and sometimes does not | Quality risk, varying with sampling/context | Measure error rate, slice by tag, compare to baseline, improve pipeline |
 
-**Không sửa một test xác định đang flaky bằng cách “retry test đến khi xanh”.** Làm vậy che bug do race, timeouts, external state hoặc thứ tự. Với model thật, **không retry FAIL chỉ để lấy PASS**. Nếu muốn đo tính ổn định, chạy lặp theo kế hoạch và lưu tất cả phán quyết.
+**Never fix a flaky deterministic test by "retrying the test until green."** Doing so hides races, timeouts, external state, or ordering bugs. With real models, **never retry FAIL just to get PASS**. To measure stability, run planned repetitions and retain all verdicts.
 
-### 10.1. Nhiệt độ, seed và số lượt chạy
+### 10.1. Temperature, seed, and trial counts
 
-`temperature=0` hoặc `seed` được provider hỗ trợ có thể **giảm biến thiên** nhưng không bảo đảm kết quả giống tuyệt đối. Thay đổi model backend, tokenizer, retrieval, concurrency hoặc phiên bản provider vẫn ảnh hưởng. Khi cần một kiểm thử thực sự xác định, hãy **fake model hoặc mô phỏng phản hồi**. Khi cần đánh giá model, chấp nhận biến động và ước lượng nó.
+`temperature=0` or a provider-supported `seed` can **reduce variance** without guaranteeing identical outputs. Changes in model backends, tokenizers, retrieval, concurrency, or provider versions still affect results. When you need a truly deterministic test, **mock the model or replay responses**. When you need to evaluate a model, accept variance and estimate it.
 
-Mỗi lượt lặp của cùng một case **không nên được tự động coi như một câu hỏi độc lập** khi tính khoảng tin cậy. Những lượt lặp có tương quan vì cùng input và bối cảnh. Có thể tổng hợp theo case trước hoặc bootstrap theo đơn vị case; nêu rõ số case độc lập và số lần lặp.
+Repeated trials of the same case **should not automatically be treated as independent questions** when computing confidence intervals. Repeats are correlated because they share input and context. Aggregate per case first or bootstrap by case unit, stating clearly the number of independent cases and repetitions.
 
-### 10.2. Khi nào chuyển một lỗi từ experiment về stable test?
+### 10.2. When to promote an experiment failure to a stable test
 
-Khi thí nghiệm phát hiện lỗi đã có quy tắc chắc chắn, hãy thêm một **stable regression test** ở lớp logic thích hợp:
+When an experiment uncovers a bug governed by a deterministic rule, add a **stable regression test** at the right logic layer:
 
-- Model đôi khi gọi tool có tên lạ → tạo unit test buộc dispatcher từ chối tên tool ngoài allowlist.
-- JSON evaluator đôi khi thiếu `reason` → test parser từ chối missing field.
-- Vector metadata filter bị bỏ qua → integration test với fixture có nguồn của hai tenant.
-- Retry khiến một tool có tác dụng phụ chạy hai lần → test idempotency hoặc giới hạn số lượt.
+- Model occasionally calls a strange tool name → write a unit test forcing the dispatcher to reject tools outside the allowlist.
+- Evaluator JSON occasionally omits `reason` → test that the parser rejects missing fields.
+- Vector metadata filter gets ignored → write an integration test with fixtures from two tenants.
+- Retries cause a side-effecting tool to run twice → test idempotency or call-count limits.
 
-Những test mới đảm bảo **hàng rào kỹ thuật không tái vi phạm**. Chúng không đảm bảo model sẽ không còn đề xuất hành vi đó; cần tiếp tục đo tỉ lệ ở quality experiment lane.
+These new tests ensure **technical guardrails do not regress**. They do not guarantee the real model will never propose that behavior again; keep tracking rates in the quality experiment lane.
 
-## 11. Phân tích kết quả theo trạng thái và theo nhóm
+## 11. Analyzing Results by Status and by Slice
 
-Giả sử chạy 200 case nhưng có 150 PASS, 20 FAIL, 10 INVALID, 15 ERROR và 5 SKIPPED.
+Suppose 200 cases run, yielding 150 PASS, 20 FAIL, 10 INVALID, 15 ERROR, and 5 SKIPPED.
 
-| Chỉ số | Công thức | Kết quả ví dụ |
+| Metric | Formula | Example result |
 |---|---|---:|
 | Total cases | PASS + FAIL + INVALID + ERROR + SKIPPED | 200 |
 | Valid verdicts | PASS + FAIL | 170 |
-| Pass rate trên verdict hợp lệ | 150 / 170 | 88,24% |
-| Valid coverage toàn dataset | 170 / 200 | 85,00% |
-| PASS trên toàn dataset | 150 / 200 | 75,00% |
-| INVALID rate | 10 / 200 | 5,00% |
-| ERROR rate | 15 / 200 | 7,50% |
-| SKIPPED rate | 5 / 200 | 2,50% |
+| Pass rate on valid verdicts | 150 / 170 | 88.24% |
+| Valid coverage across dataset | 170 / 200 | 85.00% |
+| PASS across full dataset | 150 / 200 | 75.00% |
+| INVALID rate | 10 / 200 | 5.00% |
+| ERROR rate | 15 / 200 | 7.50% |
+| SKIPPED rate | 5 / 200 | 2.50% |
 
-**88,24% không có nghĩa 88,24% toàn bộ bộ dữ liệu đã đạt**. Chưa có verdict hợp lệ cho 30 case. Các ca lỗi có thể tập trung vào câu dài hoặc khó, làm mẫu đã chấm không còn đại diện. Do đó cần báo coverage **theo tag**, ví dụ `tool`, `rag`, `long-context`, `factual`.
+**88.24% does not mean 88.24% of the entire dataset passed.** Thirty cases lack valid verdicts. Errored cases may concentrate on long or hard questions, making the scored subset unrepresentative. Therefore report coverage **by tag**, such as `tool`, `rag`, `long-context`, and `factual`.
 
-### 11.1. Phân biệt mất mẫu với regression
+### 11.1. Separating sample loss from regression
 
-Nếu B tăng pass rate trên các case còn lại nhưng tăng timeout ở nhóm câu hỏi dài, không thể chỉ nhìn pass rate. Hãy so sánh:
+If B raises pass rate on remaining cases while increasing timeouts on long questions, looking at pass rate alone is misleading. Compare:
 
-- Số case được chấm hợp lệ ở cả A và B.
-- Phân bố độ khó, độ dài, nhóm nghiệp vụ giữa case hợp lệ và case lỗi.
-- Tỉ lệ lỗi provider, JSON invalid, tool timeout, context overflow.
-- Tổng thời gian chờ, số lượt retry và token per case.
+- Count of cases validly scored in both A and B.
+- Distribution of difficulty, length, and business category between valid and errored cases.
+- Provider error rates, invalid JSON rates, tool timeouts, and context overflows.
+- Total wait time, retry counts, and tokens per case.
 
-Trong báo cáo, nên giữ một bảng **matched cases** cho phân tích chất lượng A/B và một bảng **toàn bộ attempted cases** cho độ tin cậy vận hành. Không âm thầm loại các case không thuận lợi khỏi bộ đánh giá.
+In reports, maintain one table of **matched cases** for A/B quality analysis and one table of **all attempted cases** for operational reliability. Never silently strip unfavorable cases from the evaluation suite.
 
-### 11.2. Ngưỡng release gate phù hợp từng lớp
+### 11.2. Appropriate release gate thresholds per layer
 
-| Cổng | Nên kiểm tra | Cách diễn giải |
+| Gate | What to check | Interpretation |
 |---|---|---|
-| Stable gate | 100% assertion bắt buộc; không phá hợp đồng/permission | FAIL cần sửa logic/hợp đồng |
-| Technical integration gate | DB/model/provider/tool kết nối đúng, schema hợp lệ | ERROR là lỗi tích hợp, cần phân loại |
-| Quality gate | Relevance, groundedness, fact checking, tool accuracy theo ngưỡng đã phê duyệt | So baseline và mức độ bất định |
-| Coverage gate | Tối thiểu số case được chấm hợp lệ, giới hạn INVALID/ERROR | Thiếu dữ liệu thì chưa đủ căn cứ kết luận |
-| SLO/cost gate | p95 latency, token/cost, tỉ lệ lỗi | Điều tra performance và chi phí |
-| Critical cases | Không cho phép regression ở tình huống rủi ro cao | Có thể chặn phát hành dù điểm trung bình tăng |
+| Stable gate | 100% of mandatory assertions; no broken contracts/permissions | FAIL requires fixing logic/contracts |
+| Technical integration gate | DB/model/provider/tools connect properly, valid schemas | ERROR is an integration failure requiring classification |
+| Quality gate | Relevance, groundedness, fact checking, tool accuracy per approved thresholds | Compare against baseline and uncertainty |
+| Coverage gate | Minimum valid scored cases, cap on INVALID/ERROR | Insufficient data means insufficient grounds to conclude |
+| SLO/cost gate | p95 latency, tokens/cost, error rate | Investigate performance and cost |
+| Critical cases | Zero regressions on high-risk scenarios | Can block release even when average score rises |
 
-Ngưỡng cụ thể phụ thuộc sản phẩm. Không có một con số chung cho mọi RAG hay tool agent. Với quyết định quan trọng, cần khoảng bất định và đánh giá rủi ro theo nhóm; không nên “chạy lại vài lần” cho tới khi vượt ngưỡng.
+Exact thresholds depend on the product. There is no universal number for every RAG or tool agent. For critical decisions, include uncertainty intervals and per-slice risk review; never "re-run a few times" until passing threshold.
 
-## 12. Metrics, traces và chi phí phục vụ hai loại kiểm thử
+## 12. Metrics, Traces, and Cost for Both Testing Types
 
-Observability kết nối kết quả evaluation với nguyên nhân thay đổi. Một thí nghiệm có thể ghi:
+Observability connects evaluation outcomes to what changed. An experiment can record:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `runId`, `caseId`, `variant`, `attempt` | Ghép case A/B, điều tra từng lời gọi |
-| `datasetVersion`, `rubricVersion` | Kiểm soát dữ liệu và tiêu chí chấm |
-| `promptVersion`, `modelId`, `modelVersion` | So sánh generation configuration |
-| `embeddingModelId`, `indexVersion`, `retrieverConfig` | Xác định thay đổi retrieval |
-| `retrievedDocumentIds` và điểm truy xuất | Tìm sai nguồn, nguồn cũ hoặc thiếu chunk |
-| `toolName`, `toolArguments` đã che dữ liệu | Kiểm tra mapping và thứ tự công cụ |
-| `appTraceId` và `judgeTraceId` | Tách lỗi ứng dụng với lỗi giám khảo |
-| `inputTokens`, `outputTokens`, `estimatedCost` | Ngân sách model thực |
-| `modelLatencyMs`, `retrievalLatencyMs`, `toolLatencyMs` | Xác định bước làm tăng p95 |
-| `verdict`, `score`, `reason`, `validationCode` | Giải thích phán quyết và lỗi evaluator |
+| `runId`, `caseId`, `variant`, `attempt` | Pair A/B cases, investigate individual calls |
+| `datasetVersion`, `rubricVersion` | Pin data and scoring criteria |
+| `promptVersion`, `modelId`, `modelVersion` | Compare generation configuration |
+| `embeddingModelId`, `indexVersion`, `retrieverConfig` | Identify retrieval changes |
+| `retrievedDocumentIds` and retrieval scores | Spot wrong sources, stale sources, or missing chunks |
+| `toolName`, redacted `toolArguments` | Verify argument mapping and tool ordering |
+| `appTraceId` and `judgeTraceId` | Separate application failures from judge failures |
+| `inputTokens`, `outputTokens`, `estimatedCost` | Real model budget |
+| `modelLatencyMs`, `retrievalLatencyMs`, `toolLatencyMs` | Pinpoint which step raised p95 |
+| `verdict`, `score`, `reason`, `validationCode` | Explain verdicts and evaluator errors |
 
 ```mermaid
 sequenceDiagram
@@ -595,8 +595,8 @@ sequenceDiagram
     A->>V: Retrieve context
     V-->>A: document IDs + scores
     A->>M: Prompt + context
-    M-->>A: Answer hoặc tool call
-    opt Tool được yêu cầu
+    M-->>A: Answer or tool call
+    opt Tool requested
         A->>T: Tool name + arguments
         T-->>A: Tool result
         A->>M: Tool result
@@ -608,19 +608,19 @@ sequenceDiagram
     R->>R: Aggregate quality, cost, latency, coverage
 ```
 
-### 12.1. Metric thật và metric giả lập
+### 12.1. Real metrics vs mocked metrics
 
-Stable lane có thể dùng `SimpleMeterRegistry` hoặc fake observation handler để kiểm tra **counter được tăng khi có fallback hoặc error**. Số đo ấy chứng minh code phát telemetry đúng, **không thể coi là độ trễ, token hay chi phí thực của model**.
+The stable lane can use `SimpleMeterRegistry` or a fake observation handler to verify that **counters increment on fallback or error**. Those readings prove code emits telemetry properly; they **cannot be treated as real model latency, tokens, or cost**.
 
-Quality lane thu thập latency bằng clock thực, token usage khi provider hỗ trợ, thông tin giá tại thời điểm chạy và trạng thái lỗi. Khi provider không trả usage do timeout, đánh dấu `unknown` hoặc ước tính có giải thích, không mặc định bằng 0. Chi phí **application model** và **judge model** phải lưu riêng để tránh làm sai chi phí phục vụ người dùng.
+The quality lane collects latency using a real clock, token usage when supported by the provider, pricing info at runtime, and error statuses. When a provider omits usage due to timeouts, mark `unknown` or estimate transparently rather than defaulting to 0. Costs of the **application model** and **judge model** must be stored separately to avoid distorting user-serving cost.
 
-### 12.2. Nguyên tắc lưu dữ liệu quan sát
+### 12.2. Principles for storing observability data
 
-Không đưa prompt, answer, thông tin định danh người dùng, mã đơn hàng hay `caseId`/`traceId` có cardinality lớn vào metric labels. Giữ các mã tương quan, nguồn và content chi tiết trong trace/log hoặc result store có kiểm soát quyền truy cập, redaction và retention. Các metric label nên là nhóm ít giá trị, như `variant=A`, `rubric=groundedness-v1`, `status=ERROR`.
+Do not put prompts, answers, user identifiers, order IDs, or high-cardinality `caseId`/`traceId` into metric labels. Keep correlation IDs, sources, and detailed content in traces/logs or a result store with access controls, redaction, and retention limits. Metric labels should be low-cardinality dimensions such as `variant=A`, `rubric=groundedness-v1`, `status=ERROR`.
 
-## 13. CI/CD: chạy stable tests và quality experiments theo lịch riêng
+## 13. CI/CD: Running Stable Tests and Quality Experiments on Separate Schedules
 
-JUnit 5 có `@Tag` để phân loại. Với Spring Boot test dùng model thật, có thể kết hợp `@EnabledIfEnvironmentVariable`:
+JUnit 5 provides `@Tag` for categorization. For Spring Boot tests calling real models, combine with `@EnabledIfEnvironmentVariable`:
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -635,17 +635,17 @@ import org.springframework.boot.test.context.SpringBootTest;
 class LiveQualityExperimentTest {
     @Test
     void runVersionedEvaluationDataset() {
-        // Ví dụ điểm tích hợp: gọi EvaluationRunner thật để
-        // thực thi dataset đã version hóa và ghi report.
-        // Chỉ assert những bất biến kỹ thuật của runner ở đây.
-        // Chất lượng ngữ nghĩa được tổng hợp và gated ở bước riêng.
+        // Integration point example: call real EvaluationRunner to
+        // execute the versioned dataset and write a report.
+        // Assert only runner technical invariants here.
+        // Semantic quality is aggregated and gated in a separate step.
     }
 }
 ```
 
-Đoạn trên là **khung cấu hình JUnit**, chưa triển khai `EvaluationRunner` nên không phải một test hoàn chỉnh. Trong dự án thật, test phải gọi một runner cụ thể và ghi report; không được đưa một test method rỗng vào CI rồi báo “quality pass”.
+The snippet above is a **JUnit configuration skeleton**; without an `EvaluationRunner` implementation it is not a complete test. In a real project, the test must invoke a concrete runner and write a report; never put an empty test method into CI and report "quality pass."
 
-Với Gradle Groovy DSL có thể cấu hình hai task test:
+With Gradle Groovy DSL, two test tasks can be configured:
 
 ```groovy
 tasks.named('test', Test) {
@@ -664,9 +664,9 @@ tasks.register('qualityExperiment', Test) {
 }
 ```
 
-Khi chạy `qualityExperiment`, CI phải có flag kích hoạt, API key/endpoint được phép, budget, quota, dataset/version và nơi lưu artifact. Nếu thiếu điều kiện, **SKIPPED không phải PASS** và phải được phản ánh trong summary.
+When running `qualityExperiment`, CI must supply the activation flag, authorized API keys/endpoints, budget, quota, dataset/version, and artifact destination. If prerequisites are missing, **SKIPPED is not PASS** and must be reflected in the summary.
 
-### 13.1. Mẫu luồng phát hành
+### 13.1. Sample release pipeline
 
 ```text
 Pull request:
@@ -682,96 +682,96 @@ Scheduled or release candidate:
     -> quality/coverage/SLO gate -> release decision
 ```
 
-Các thành phần trong workflow là **gợi ý tổ chức pipeline**, có thể được hiện thực qua Gradle, GitHub Actions, Jenkins hoặc công cụ CI đang sử dụng. Khi điểm giảm, cần xem lỗi hạ tầng trước khi quy kết lỗi prompt/model; khi điểm tăng, cần kiểm tra có case trọng yếu nào bị regression hay không.
+The stages in this workflow are **pipeline organization suggestions**, implementable via Gradle, GitHub Actions, Jenkins, or your existing CI tool. When scores drop, inspect infrastructure errors before blaming the prompt/model; when scores rise, check whether any critical cases regressed.
 
-### 13.2. Xử lý thí nghiệm thất bại mà không biến CI thành ngẫu nhiên
+### 13.2. Handling failing experiments without making CI random
 
-Thay vì đặt một assertion kiểu “mỗi lượt model phải PASS” lên từng case, hãy:
+Instead of putting a "every model call must PASS" assertion on every case:
 
-1. Chạy toàn bộ dataset theo kế hoạch, ghi rõ lỗi và coverage.
-2. Tính score theo case và nhóm, với rubric có version.
-3. So baseline, độ bất định, ngưỡng chất lượng và các case critical.
-4. Gate theo **kết quả tổng hợp đã đủ dữ liệu**, không theo ngẫu nhiên của một câu sinh.
-5. Giữ lại raw outputs/traces có kiểm soát để tái hiện lỗi và thêm regression cases phù hợp.
+1. Run the planned dataset completely, recording errors and coverage.
+2. Score per case and per slice with a versioned rubric.
+3. Compare against baseline, uncertainty, quality thresholds, and critical cases.
+4. Gate on **aggregated results with sufficient data**, not on the luck of a single generation.
+5. Retain raw outputs/traces under access controls to reproduce bugs and add appropriate regression cases.
 
-Không có cách nào làm một thí nghiệm ngẫu nhiên trở thành chắc chắn tuyệt đối. Mục tiêu là làm **quyết định dựa trên dữ liệu đáng tin**, phân biệt rõ sự cố kỹ thuật và chất lượng có biến động.
+There is no way to make a stochastic experiment strictly deterministic. The goal is **decisions grounded in trustworthy data**, clearly separating technical incidents from stochastic quality.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 |---|---|---|
-| Gọi LLM thật trong mọi unit test | CI chậm, tốn tiền, flaky | Tách fake-based stable tests và live evaluations |
-| Mock model trả sẵn đáp án rồi báo relevance 100% | Đo chất lượng giả tạo | Chỉ dùng fake kiểm tra logic; dùng model thật cho rubric |
-| `assertEquals` nguyên văn câu trả lời LLM | Báo lỗi cho paraphrase đúng | Chấm facts/rubric; giữ assertion chính xác cho invariant |
-| Retry một case FAIL đến khi gặp PASS | Thiên lệch chọn mẫu, làm đẹp số liệu | Ghi tất cả lượt; không săn PASS |
-| Chạy A trên dataset cũ, B trên dataset mới | Không biết khác biệt do đâu | So cùng case ID/corpus/rubric hoặc nêu treatment rõ |
-| Lấy duy nhất average pass rate | Che lỗi nhóm critical, câu hỏi dài | So theo tag, critical cases, coverage, latency/cost |
-| Loại INVALID/ERROR khỏi báo cáo | Mất khả năng chấm bị che khuất | Báo đủ trạng thái và mẫu số |
-| Đổi judge giữa hai lần đo | Sai khác có thể do giám khảo | Version hóa/hiệu chuẩn judge |
-| Coi temperature=0 là hoàn toàn deterministic | Test vẫn có thể dao động | Dùng fake cho invariant; thống kê cho model thật |
-| Lưu snapshot output rồi không cập nhật nhãn chuẩn | Kiểm thử có thể phản ánh dữ liệu đã lỗi thời | Quản lý phiên bản corpus/dataset và review |
-| Dùng tool production trong experiment | Có thể gây tác dụng phụ ngoài kiểm soát | Sandbox callback/endpoint và quyền tối thiểu |
-| Tính cost của judge vào application cost | Sai chi phí phục vụ người dùng | Tách token/cost theo model và chức năng |
-| Không nối run với trace | Khó tìm nguyên nhân regression | Ghi runId/caseId/variant và trace IDs |
+| Calling real LLMs in every unit test | Slow CI, costly, flaky | Separate fake-based stable tests from live evaluations |
+| Mocking model with canned answer then reporting 100% relevance | Fabricated quality metric | Use fakes only for logic; use real models for rubrics |
+| `assertEquals` verbatim against LLM answers | Fails on valid paraphrases | Score facts/rubrics; keep exact assertions for invariants |
+| Retrying a FAIL case until PASS appears | Selection bias, inflated metrics | Record all trials; never hunt for PASS |
+| Running A on old dataset and B on new dataset | Impossible to tell source of difference | Compare identical case IDs/corpus/rubric or state treatment clearly |
+| Relying solely on average pass rate | Hides critical-slice and long-question failures | Compare by tag, critical cases, coverage, and latency/cost |
+| Dropping INVALID/ERROR from reports | Hides loss of scoring capacity | Report all statuses and denominators |
+| Swapping judges between two runs | Differences may stem from the judge | Version and calibrate the judge |
+| Treating temperature=0 as fully deterministic | Tests can still vary | Use fakes for invariants; statistics for real models |
+| Saving output snapshots without updating reference labels | Tests reflect outdated data | Version corpus/datasets and review |
+| Using production tools in experiments | Risk of uncontrolled side effects | Sandbox callbacks/endpoints and least privilege |
+| Counting judge cost inside application cost | Misreports user-serving cost | Separate tokens/cost by model and role |
+| Not linking runs with traces | Hard to trace regression causes | Record runId/caseId/variant and trace IDs |
 
-## 15. Bài thực hành: chia bộ kiểm thử RAG thành hai lớp
+## 15. Practice Exercise: Splitting a RAG Test Suite into Two Layers
 
-Sử dụng một chatbot Spring AI tra cứu chính sách và gọi `getOrderStatus`. Dữ liệu giả định:
+Use a Spring AI chatbot looking up policies and calling `getOrderStatus`. Hypothetical data:
 
-- `policy-v2` quy định đổi hàng trong 14 ngày; `policy-v1` đã hết hiệu lực quy định 30 ngày.
-- Tool sandbox `getOrderStatus("DH-001")` trả “Đang giao”.
-- Một câu hỏi không thể trả lời từ corpus: “Phí đổi hàng tại chi nhánh chưa công bố là bao nhiêu?”.
+- `policy-v2` allows exchanges within 14 days; expired `policy-v1` stated 30 days.
+- Sandbox tool `getOrderStatus("DH-001")` returns "In transit."
+- An unanswerable question from the corpus: "What is the exchange fee at unannounced branches?"
 
-### Phần A — Bộ kiểm thử ổn định
+### Part A — Stable test suite
 
-1. Dùng fake retriever trả `policy-v2`; kiểm tra context chứa ID và nội dung chính xác, model được gọi một lần.
-2. Cho retriever trả rỗng; kiểm tra fallback và không gọi model.
-3. Fake model trả tool-call đúng/sai tên, đúng/sai `orderId`; kiểm tra dispatcher allowlist, validation, count và sandbox.
-4. Fake evaluator trả PASS, FAIL, JSON sai schema và timeout; kiểm tra phân loại PASS/FAIL/INVALID/ERROR.
-5. Kiểm tra trace correlation, đếm metric fallback/error bằng registry giả hoặc test registry.
+1. Use a fake retriever returning `policy-v2`; verify context contains exact ID and content, and model is called once.
+2. Have the retriever return empty; verify fallback and no model call.
+3. Fake model returns valid/invalid tool names and valid/invalid `orderId`; verify dispatcher allowlist, validation, call count, and sandbox.
+4. Fake evaluator returns PASS, FAIL, schema-invalid JSON, and timeout; verify PASS/FAIL/INVALID/ERROR classification.
+5. Verify trace correlation and count fallback/error metrics using a fake or test registry.
 
-### Phần B — Thí nghiệm chất lượng có biến động
+### Part B — Stochastic quality experiment
 
-1. Chuẩn bị ít nhất 20 case gồm câu đúng nguồn, câu nguồn cũ/mới, paraphrase, câu không đủ dữ liệu, câu cần tool và câu gây nhiễu.
-2. Version hóa corpus/index, dataset, prompt A/B, rubric và judge model.
-3. Chạy model thật trên cùng bộ case với A và B; giữ tool trong sandbox và cấu hình/provider có ngân sách.
-4. Chấm relevance, groundedness, fact checking và tool-call accuracy; ghi PASS/FAIL/INVALID/ERROR.
-5. So case được cải thiện/regression, coverage, p95 latency, token và estimated cost.
-6. Chạy lặp có kế hoạch cho case biến động; không chọn riêng kết quả PASS thuận lợi.
+1. Prepare at least 20 cases including valid-source questions, old/new source conflicts, paraphrases, insufficient-data questions, tool-requiring questions, and noisy cases.
+2. Version corpus/index, dataset, prompts A/B, rubric, and judge model.
+3. Run a real model on the same case set for A and B; keep tools in sandbox and configure budgeted providers.
+4. Score relevance, groundedness, fact checking, and tool-call accuracy; record PASS/FAIL/INVALID/ERROR.
+5. Compare improved/regressed cases, coverage, p95 latency, tokens, and estimated cost.
+6. Run planned repetitions for high-variance cases; never cherry-pick favorable PASS outcomes.
 
-### Phần C — Ra quyết định
+### Part C — Decision making
 
-1. Đặt stable gate bắt buộc tất cả assertion/hợp đồng quan trọng đạt.
-2. Đặt quality gate theo rubric, coverage, nhóm critical, latency và ngân sách.
-3. Khi B tốt hơn ở trung bình nhưng có case sai dữ kiện nghiêm trọng, xác định có chấp nhận được theo rủi ro hay không.
-4. Với mỗi regression xác định được nguyên nhân kỹ thuật, thêm một stable regression test nếu có invariant phù hợp.
+1. Set a stable gate requiring all critical assertions/contracts to pass.
+2. Set a quality gate based on rubric, coverage, critical slices, latency, and budget.
+3. When B improves on average yet fails a critical factual case, determine whether the risk is acceptable.
+4. For every regression with an identified technical root cause, add a stable regression test if an invariant applies.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**1.** Một unit test mock LLM luôn trả “14 ngày” pass 100 lượt. Có thể công bố groundedness 100% không?  
-**Trả lời:** Không. Test chỉ xác nhận **logic xử lý một phản hồi đã định trước**; chưa đo câu trả lời của model thật trên dữ liệu đại diện.
+**1.** A unit test mocks the LLM to always return "14 days" and passes 100 times. Can you claim 100% groundedness?  
+**Answer:** No. The test only verifies **logic handling a predefined response**; it has not measured real-model answers on representative data.
 
-**2.** Prompt B đạt 90% trên 50 case dễ, prompt A đạt 85% trên 100 case có cả câu khó. Có thể kết luận B tốt hơn không?  
-**Trả lời:** Không, vì tập case khác nhau. Cần cùng dataset hoặc phân tích các case ghép cặp tương đương và báo nhóm bị thiếu.
+**2.** Prompt B scores 90% on 50 easy cases, while prompt A scores 85% on 100 cases including hard ones. Can you conclude B is better?  
+**Answer:** No, because the case sets differ. You need the same dataset or paired equivalent cases and explicit reporting of missing slices.
 
-**3.** Prompt A và B cùng chạy 100 case, B hơn A 5 điểm phần trăm nhưng bảy case đang PASS thành FAIL. Việc đầu tiên nên làm gì?  
-**Trả lời:** Kiểm tra bảy case regression, mức độ nghiêm trọng, dữ kiện chuẩn và trace. Sau đó xét độ bất định và ngưỡng theo rubric; không kết luận chỉ từ điểm tổng.
+**3.** Prompts A and B run on the same 100 cases; B beats A by 5 percentage points yet seven previously PASS cases turn FAIL. What should you do first?  
+**Answer:** Inspect the seven regressed cases, their severity, reference facts, and traces. Then examine uncertainty and rubric thresholds; do not conclude from total score alone.
 
-**4.** Sau đổi model, điểm factuality giảm, đồng thời 40% case bị timeout hoặc judge trả JSON sai. Có thể khẳng định model ứng dụng giảm chất lượng không?  
-**Trả lời:** Chưa. Cần tách ERROR/INVALID và kiểm tra evaluation coverage, judge/provider, mẫu case được chấm hợp lệ trước khi quy nguyên nhân cho application model.
+**4.** After changing models, factuality drops while 40% of cases time out or receive malformed judge JSON. Can you conclude the application model degraded?  
+**Answer:** Not yet. Separate ERROR/INVALID and inspect evaluation coverage, judge/provider health, and the validly scored subset before blaming the application model.
 
-**5.** Một lỗi “tool lặp vô hạn” được phát hiện trong live experiment. Có cần tiếp tục đo live không?  
-**Trả lời:** Cần thêm một deterministic regression test cho **giới hạn vòng gọi tool** của dispatcher, đồng thời tiếp tục đo xem model thật có còn thường xuyên đề xuất gọi công cụ lặp hay không.
+**5.** An "infinite tool loop" bug is discovered during a live experiment. Do you still need live measurement?  
+**Answer:** Yes—add a deterministic regression test for the dispatcher's **tool-loop limit**, while continuing live measurement to see how often the real model still proposes repeated tool calls.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- **Ca kiểm thử ổn định** dùng cho bất biến, hợp đồng, input validation, điều phối RAG/tool, parser và telemetry; thường dùng fake/stub để chạy nhanh, chắc chắn trong CI.
-- **Thí nghiệm chất lượng** dùng model/pipeline thật, dataset và rubric có version; đo relevance, groundedness, fact checking, tool accuracy, latency, token, chi phí và độ biến động.
-- **Đúng về logic khác với đúng về chất lượng**: mock pass không đồng nghĩa model thật không hallucinate; evaluation pass không đảm bảo mọi nhánh lỗi đã được kiểm thử.
-- **So sánh A/B** cần cùng case, rubric, nguồn, cấu hình được kiểm soát, phân tích cả case cải thiện lẫn regression và độ bất định.
-- **PASS/FAIL/INVALID/ERROR/SKIPPED** phải báo riêng; pass rate phải có mẫu số và coverage rõ ràng.
-- **Traces và metrics** gắn `runId`, `caseId`, phiên bản prompt/model/index/rubric, chi phí và độ trễ để giúp truy ra nguyên nhân điểm giảm.
-- **Không retry để tìm PASS** và không dùng seed/temperature thấp như lời bảo đảm kết quả tuyệt đối lặp lại.
-- Mỗi lỗi kỹ thuật phát hiện từ experiment nên được chuyển thành một stable regression test khi xác định được invariant tương ứng; tiếp tục theo dõi chất lượng model thật bằng dataset.
+- **Stable test cases** cover invariants, contracts, input validation, RAG/tool orchestration, parsers, and telemetry; they typically use fakes/stubs to run fast and reliably in CI.
+- **Quality experiments** use real models/pipelines, versioned datasets, and versioned rubrics; they measure relevance, groundedness, fact checking, tool accuracy, latency, tokens, cost, and variance.
+- **Logical correctness differs from quality correctness:** passing mocks does not mean the real model won't hallucinate; passing evaluations does not guarantee every error branch is tested.
+- **A/B comparisons** require identical cases, rubrics, sources, and controlled configs, analyzing both improved and regressed cases alongside uncertainty.
+- **PASS/FAIL/INVALID/ERROR/SKIPPED** must be reported separately; pass rates require explicit denominators and coverage.
+- **Traces and metrics** attach `runId`, `caseId`, prompt/model/index/rubric versions, cost, and latency to help trace why scores dropped.
+- **Never retry to hunt for PASS**, and never treat low temperature/seed as a guarantee of strictly reproducible outputs.
+- Each technical bug uncovered in experiments should become a stable regression test when a corresponding invariant exists; continue monitoring real-model quality with datasets.
 
-Một chiến lược kiểm thử Spring AI bền vững cần **hai đường chạy với mục tiêu rõ ràng**: đường ổn định bảo vệ hành vi bắt buộc của ứng dụng và đường thí nghiệm đo chất lượng thực có biến động. Kết hợp hai kết quả cùng dữ liệu, phiên bản, metrics, traces và ngân sách giúp nhóm phát triển đưa ra quyết định phát hành đáng tin hơn và điều tra đúng nguyên nhân suy giảm chất lượng.
+A sustainable Spring AI testing strategy needs **two lanes with clear goals**: the stable lane protects mandatory application behavior, while the experiment lane measures real stochastic quality. Combining both results alongside data, versions, metrics, traces, and budgets enables engineering teams to make more reliable release decisions and pinpoint quality regressions accurately.

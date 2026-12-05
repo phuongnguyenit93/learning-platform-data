@@ -1,209 +1,209 @@
-# ImagePrompt và cách diễn đạt yêu cầu hình ảnh
+# ImagePrompt and How to Phrase Image Requests
 
-Kết quả sinh ảnh phụ thuộc nhiều vào cách mô tả nội dung cần tạo. Một yêu cầu như “tạo ảnh sản phẩm đẹp” để lại quá nhiều quyết định cho mô hình: sản phẩm nằm ở đâu, góc nhìn nào, nền ra sao, ánh sáng thế nào, phong cách gì và ảnh sẽ dùng ở đâu. Một ImagePrompt tốt mô tả rõ chủ thể, hành động hoặc trạng thái, bối cảnh, bố cục, phong cách, ánh sáng, màu sắc và các giới hạn quan trọng. Khi các yếu tố này nhất quán, mô hình có nhiều căn cứ hơn để tạo hình ảnh gần với mục tiêu của ứng dụng.
+Image generation results depend heavily on how the desired content is described. A request like "create a nice product photo" leaves too many decisions to the model: where the product sits, what viewing angle, what background, what lighting, what style, and where the image will be used. A good ImagePrompt clearly describes the subject, action or state, setting, composition, style, lighting, colors, and important constraints. When these elements are consistent, the model has much stronger grounding to produce an image close to the application's goal.
 
-Trong Spring AI, ImagePrompt đóng gói chỉ dẫn văn bản và tùy chọn của một yêu cầu sinh ảnh. Ứng dụng gửi nó đến ImageModel và nhận ImageResponse. Đây là API chuyên cho tác vụ tạo ảnh; Prompt của ChatModel dùng cho hội thoại văn bản hoặc đa phương thức và không thay thế ImagePrompt khi gọi image generation model.
+In Spring AI, ImagePrompt encapsulates the text instructions and options for an image generation request. The application sends it to ImageModel and receives an ImageResponse. This is a dedicated API for image creation tasks; ChatModel's Prompt is for text or multimodal conversations and does not replace ImagePrompt when calling an image generation model.
 
-## 1. ImagePrompt nằm ở đâu trong Spring AI?
+## 1. Where Does ImagePrompt Fit in Spring AI?
 
-Spring AI cung cấp một abstraction riêng cho mô hình sinh ảnh:
+Spring AI provides a dedicated abstraction for image generation models:
 
-- ImageModel: interface thực hiện lời gọi sinh ảnh.
-- ImagePrompt: request chứa các chỉ dẫn hình ảnh và tùy chọn.
-- ImageMessage: một đoạn chỉ dẫn văn bản, có thể có trọng số nếu model hỗ trợ.
-- ImageOptions: các tùy chọn chung như model, số ảnh, chiều rộng, chiều cao và định dạng phản hồi.
-- ImageResponse: phản hồi có thể chứa nhiều kết quả ảnh và metadata.
-- ImageGeneration: một kết quả sinh ảnh cụ thể.
-- Image: dữ liệu ảnh đầu ra, thường có URL hoặc chuỗi Base64 tùy provider và response format.
+- ImageModel: the interface that executes image generation calls.
+- ImagePrompt: the request containing image instructions and options.
+- ImageMessage: a text instruction segment, which may have a weight if supported by the model.
+- ImageOptions: common options such as model, number of images, width, height, and response format.
+- ImageResponse: the response that may contain multiple image results and metadata.
+- ImageGeneration: a specific generated image result.
+- Image: the output image data, typically having a URL or Base64 string depending on the provider and response format.
 
 ~~~mermaid
 flowchart TD
-    A["Mô tả yêu cầu hình ảnh"] --> B["ImagePrompt"]
+    A["Image request description"] --> B["ImagePrompt"]
     C["ImageOptions"] --> B
     B --> D["ImageModel.call"]
     D --> E["Provider / image generation model"]
     E --> F["ImageResponse"]
     F --> G["ImageGeneration"]
-    G --> H["Image: URL hoặc Base64"]
+    G --> H["Image: URL or Base64"]
     F --> I["Response metadata"]
 ~~~
 
-Trong Spring AI 1.1.x, ImageModel có phương thức call(ImagePrompt) trả về ImageResponse. ImagePrompt có thể được tạo từ một chuỗi chỉ dẫn, một ImageMessage, hoặc danh sách ImageMessage, kèm ImageOptions nếu cần. Chi tiết API và tên builder có thể thay đổi giữa các phiên bản Spring AI; ví dụ mã trong bài ưu tiên dạng API phổ biến của dòng 1.x và ghi chú nơi có khác biệt.
+In Spring AI 1.1.x, ImageModel has a call(ImagePrompt) method that returns an ImageResponse. An ImagePrompt can be created from an instruction string, a single ImageMessage, or a list of ImageMessage objects, along with ImageOptions if needed. API details and builder names may change across Spring AI versions; code examples in this article prioritize the common 1.x API style and note where differences exist.
 
-## 2. Một yêu cầu hình ảnh tốt cần trả lời điều gì?
+## 2. What Should a Good Image Request Answer?
 
-Trước khi viết prompt, hãy xác định ảnh được dùng để làm gì và người xem cần nhìn thấy điều gì. Có thể chia yêu cầu thành các thành phần:
+Before writing a prompt, identify what the image will be used for and what the viewer needs to see. You can break the request down into the following components:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 |---|---|---|
-| Chủ thể (subject) | Đối tượng chính là gì? | Một chiếc bình giữ nhiệt bằng thép không gỉ |
-| Đặc điểm nhận dạng | Chi tiết nào phải xuất hiện chính xác? | Thân màu xanh navy, nắp đen, quai xách nhỏ |
-| Hành động/trạng thái | Chủ thể đang làm gì hoặc ở trạng thái nào? | Đặt đứng trên mặt bàn, hơi nước nhẹ phía trên |
-| Bối cảnh (setting) | Ảnh diễn ra ở đâu? | Bàn gỗ sáng trong căn bếp tối giản |
-| Bố cục (composition) | Chủ thể nằm ở đâu, chiếm bao nhiêu khung hình? | Sản phẩm ở một phần ba bên phải, chừa khoảng trống bên trái |
-| Góc nhìn (viewpoint) | Máy ảnh nhìn từ đâu? | Góc ba phần tư ngang tầm mắt |
-| Ánh sáng (lighting) | Ánh sáng đến từ đâu và có đặc tính gì? | Ánh sáng cửa sổ mềm từ bên trái |
-| Màu sắc (palette) | Tông màu chính là gì? | Xanh navy, kem và gỗ sáng |
-| Phong cách (style/medium) | Hình ảnh trông như thế nào? | Ảnh quảng cáo sản phẩm chân thực, phong cách studio |
-| Mục đích sử dụng | Ảnh sẽ xuất hiện ở đâu? | Banner trang chủ thương mại điện tử |
-| Ràng buộc | Điều gì cần tránh hoặc phải giữ? | Không có người, không watermark, không thêm logo giả |
+| Subject | What is the main object? | A stainless steel insulated bottle |
+| Identifying features | Which details must appear accurately? | Navy blue body, black lid, small carrying loop |
+| Action/state | What is the subject doing or in what state? | Standing upright on a tabletop, light steam rising above |
+| Setting | Where does the scene take place? | Light wood table in a minimalist kitchen |
+| Composition | Where is the subject placed, how much frame does it fill? | Product in the right third, leaving empty space on the left |
+| Viewpoint | Where is the camera looking from? | Eye-level three-quarter angle |
+| Lighting | Where does the light come from and what is its quality? | Soft window light from the left |
+| Palette | What are the main color tones? | Navy blue, cream, and light wood |
+| Style/medium | What does the image look like? | Realistic product advertising photo, studio style |
+| Intended use | Where will the image appear? | E-commerce homepage banner |
+| Constraints | What should be avoided or preserved? | No people, no watermark, no fake logos added |
 
-Không phải prompt nào cũng cần đủ mọi mục. Ảnh minh họa ý tưởng có thể chỉ cần chủ thể, bối cảnh và phong cách. Ảnh sản phẩm hoặc banner quảng cáo thường cần thêm bố cục, tỷ lệ khung hình, màu thương hiệu và khoảng trống cho nội dung giao diện.
+Not every prompt needs every item. A concept illustration might only need subject, setting, and style. Product photos or promotional banners often also need composition, aspect ratio, brand colors, and negative space for UI elements.
 
-## 3. Công thức diễn đạt prompt theo thứ tự
+## 3. Structured Prompt Formula
 
-Một cấu trúc dễ dùng là:
+An easy-to-use structure is:
 
-1. **Chủ thể chính:** nêu đối tượng cụ thể, tránh danh từ quá chung.
-2. **Đặc điểm quan trọng:** chất liệu, hình dáng, màu sắc, số lượng và chi tiết nhận dạng.
-3. **Hành động hoặc trạng thái:** mô tả chủ thể đang làm gì.
-4. **Bối cảnh:** mô tả môi trường và các vật thể phụ cần có.
-5. **Bố cục và góc nhìn:** xác định vị trí chủ thể, khoảng trống, cỡ cảnh và góc camera.
-6. **Phong cách và chất liệu hình ảnh:** ảnh chụp, minh họa vector, tranh màu nước, 3D render hoặc phong cách khác.
-7. **Ánh sáng và màu sắc:** hướng sáng, độ tương phản và bảng màu.
-8. **Mục đích và ràng buộc:** tỷ lệ khung hình, nơi sử dụng và các yếu tố cần tránh.
+1. **Main subject:** state the specific object, avoiding overly generic nouns.
+2. **Important attributes:** material, shape, color, quantity, and identifying details.
+3. **Action or state:** describe what the subject is doing.
+4. **Setting:** describe the environment and any required secondary objects.
+5. **Composition and viewpoint:** specify subject placement, negative space, shot size, and camera angle.
+6. **Style and visual medium:** photograph, vector illustration, watercolor painting, 3D render, or another style.
+7. **Lighting and colors:** light direction, contrast, and color palette.
+8. **Purpose and constraints:** aspect ratio, where it will be used, and elements to avoid.
 
-Ví dụ mẫu:
-
-~~~text
-Tạo một [loại hình ảnh] về [chủ thể và đặc điểm].
-Chủ thể đang [hành động/trạng thái] trong [bối cảnh].
-Bố cục: [vị trí chủ thể, góc nhìn, khoảng trống].
-Phong cách: [medium/style].
-Ánh sáng: [nguồn sáng, độ mềm, hướng sáng].
-Bảng màu: [các màu chủ đạo].
-Mục đích sử dụng: [banner, ảnh sản phẩm, minh họa bài viết...].
-Ràng buộc: [chi tiết bắt buộc và yếu tố cần tránh].
-~~~
-
-Thứ tự này giúp mô hình nhận diện thông tin quan trọng trước, sau đó mới xử lý phong cách và chi tiết phụ. Không nên thêm nhiều tính từ đồng nghĩa nếu chúng không làm rõ kết quả cần tạo.
-
-## 4. Chuyển yêu cầu mơ hồ thành mô tả cụ thể
-
-So sánh hai cách viết:
-
-**Mơ hồ**
+Template example:
 
 ~~~text
-Tạo ảnh một chiếc đồng hồ đẹp, hiện đại và sang trọng.
+Create a [image type] of [subject and attributes].
+The subject is [action/state] in [setting].
+Composition: [subject placement, viewpoint, negative space].
+Style: [medium/style].
+Lighting: [light source, softness, direction].
+Color palette: [dominant colors].
+Intended use: [banner, product photo, article illustration...].
+Constraints: [required details and elements to avoid].
 ~~~
 
-**Cụ thể hơn**
+This order helps the model recognize the most important information first, then handle style and secondary details. Avoid piling up synonymous adjectives if they do not clarify the desired output.
+
+## 4. Turning Vague Requests into Specific Descriptions
+
+Compare two ways of writing:
+
+**Vague**
 
 ~~~text
-Tạo ảnh quảng cáo sản phẩm cho một chiếc đồng hồ đeo tay tối giản.
-Mặt đồng hồ tròn màu trắng ngà, vỏ thép bạc mảnh, dây da nâu sẫm,
-ba kim thanh mảnh và không có chữ số lớn.
-Đồng hồ được đặt nghiêng nhẹ trên khối đá màu kem.
-Chụp cận cảnh ở góc ba phần tư, sản phẩm nằm giữa khung hình.
-Ánh sáng studio mềm từ phía trên bên trái, bóng đổ nhẹ.
-Phong cách ảnh sản phẩm cao cấp, chân thực, bảng màu kem và nâu.
-Nền sạch, không có người, không watermark, không thêm chữ.
+Create a photo of a nice, modern, and luxurious watch.
 ~~~
 
-Phiên bản thứ hai giúp mô hình biết chính xác đối tượng, chất liệu, góc nhìn, ánh sáng và các yếu tố không mong muốn. Tuy vậy, prompt chi tiết không bảo đảm mọi đặc điểm sẽ được tái hiện chính xác tuyệt đối; cần xem và đánh giá ảnh đầu ra.
-
-## 5. Ví dụ theo mục đích sử dụng
-
-### 5.1. Ảnh sản phẩm cho cửa hàng trực tuyến
+**More Specific**
 
 ~~~text
-Ảnh chụp sản phẩm cho trang thương mại điện tử: một chiếc loa Bluetooth
-hình trụ nhỏ, vỏ vải màu xám than, hai đầu bo tròn và dây đeo ngắn màu đen.
-Đặt loa đứng trên mặt bàn trắng mờ, nền studio xám rất nhạt.
-Góc chụp ba phần tư ngang tầm mắt, toàn bộ sản phẩm nằm trong khung hình.
-Ánh sáng tản đều, bóng đổ mềm ở dưới sản phẩm.
-Phong cách ảnh catalog chân thực, sạch, không có đạo cụ gây chú ý.
-Không thêm nhãn hiệu, chữ, watermark hoặc phụ kiện không được mô tả.
+Create a product advertising photo for a minimalist wristwatch.
+Round ivory-white dial, thin silver steel case, dark brown leather strap,
+three slender hands, and no oversized numerals.
+The watch is resting slightly tilted on a cream-colored stone block.
+Close-up shot at a three-quarter angle, product centered in the frame.
+Soft studio lighting from the upper left, gentle cast shadow.
+High-end realistic product photography style, cream and brown palette.
+Clean background, no people, no watermark, no added text.
 ~~~
 
-### 5.2. Banner trang chủ
+The second version tells the model the exact object, materials, viewing angle, lighting, and unwanted elements. However, a detailed prompt does not guarantee every trait will be reproduced with absolute precision; you must inspect and evaluate the output image.
+
+## 5. Examples by Use Case
+
+### 5.1. Product Photo for an Online Store
 
 ~~~text
-Tạo banner ngang cho cửa hàng bán đồ dùng ngoài trời.
-Chủ thể là một chiếc ba lô trekking màu xanh rêu đặt trên tảng đá
-ở tiền cảnh; phía sau là dãy núi mờ trong buổi sáng sớm.
-Đặt ba lô ở một phần ba bên phải, chừa vùng trời và nền tối giản
-ở nửa bên trái để giao diện có thể đặt tiêu đề.
-Ánh sáng bình minh ấm, sương nhẹ, phong cách ảnh quảng cáo du lịch chân thực.
-Bảng màu xanh rêu, xanh xám và vàng nhạt.
-Không hiển thị chữ, logo hoặc watermark.
+E-commerce product photograph: a small cylindrical Bluetooth speaker,
+charcoal gray fabric cover, rounded top and bottom edges, and a short black strap.
+Speaker standing upright on a matte white tabletop, very light gray studio backdrop.
+Eye-level three-quarter angle, entire product visible within the frame.
+Evenly diffused lighting, soft shadow underneath the product.
+Clean, realistic catalog photography style, no distracting props.
+No brand labels, text, watermarks, or undescribed accessories added.
 ~~~
 
-### 5.3. Minh họa bài viết kỹ thuật
+### 5.2. Homepage Banner
 
 ~~~text
-Minh họa biên tập về kiến trúc ứng dụng AI.
-Một kỹ sư đang quan sát sơ đồ các khối dịch vụ trừu tượng trên màn hình,
-không có chữ đọc được trong sơ đồ.
-Bố cục phẳng, các khối có khoảng cách rõ ràng, đường nối đơn giản.
-Phong cách vector editorial hiện đại, hình học gọn, ít chi tiết.
-Bảng màu xanh lam, tím nhạt và nền trắng.
-Tỷ lệ ngang, phù hợp làm ảnh đầu bài viết.
-Không dùng logo thương hiệu hoặc watermark.
+Create a horizontal banner for an outdoor gear store.
+Subject is a moss-green trekking backpack resting on a rock
+in the foreground; misty mountain ranges in the early morning behind.
+Place the backpack in the right third, leaving sky and minimal background
+on the left half so the UI can place a headline.
+Warm sunrise light, light mist, realistic travel advertising photo style.
+Palette of moss green, slate blue, and pale gold.
+Do not display text, logos, or watermarks.
 ~~~
 
-### 5.4. Ảnh phong cách đời sống
+### 5.3. Technical Article Illustration
 
 ~~~text
-Ảnh phong cách đời sống về một người đang đọc sách bên cửa sổ
-trong quán cà phê yên tĩnh vào buổi sáng.
-Khung hình trung cảnh, nhân vật nhìn nghiêng, gương mặt không chiếm
-toàn bộ ảnh; bàn gỗ và tách cà phê xuất hiện nhẹ ở tiền cảnh.
-Ánh sáng tự nhiên dịu từ cửa sổ, tông màu ấm và độ tương phản thấp.
-Phong cách ảnh tài liệu đời thường, tự nhiên, không tạo dáng quá mức.
-Không có chữ hoặc watermark.
+Editorial illustration of AI application architecture.
+An engineer observing a diagram of abstract service blocks on a screen,
+with no readable text inside the diagram.
+Flat layout, clearly spaced blocks, simple connecting lines.
+Modern editorial vector style, clean geometry, minimal detail.
+Blue, light purple, and white background color palette.
+Horizontal aspect ratio, suitable as an article header image.
+Do not use brand logos or watermarks.
 ~~~
 
-## 6. Diễn đạt bố cục, góc nhìn và khoảng trống
-
-Những từ như “đẹp”, “cân đối” hoặc “chuyên nghiệp” thường chưa đủ để điều khiển bố cục. Hãy dùng mô tả không gian cụ thể:
-
-- **Vị trí:** ở giữa, lệch trái, một phần ba bên phải, gần mép dưới.
-- **Cỡ cảnh:** toàn cảnh, trung cảnh, cận cảnh, macro.
-- **Góc nhìn:** ngang tầm mắt, từ trên xuống, góc thấp, góc ba phần tư.
-- **Khoảng trống:** vùng nền trống bên trái để đặt tiêu đề; khoảng thở phía trên chủ thể.
-- **Quan hệ kích thước:** chủ thể chiếm khoảng một nửa chiều cao khung hình; đạo cụ nhỏ hơn và ở hậu cảnh.
-- **Chiều sâu:** tiền cảnh rõ, hậu cảnh mờ nhẹ; các lớp không gian tách biệt.
-
-Ví dụ, thay vì “đặt sản phẩm đẹp trên nền”, hãy viết:
+### 5.4. Lifestyle Photo
 
 ~~~text
-Sản phẩm nằm ở nửa phải khung hình, chiếm khoảng 45% chiều rộng.
-Giữ nửa trái đơn giản với nền sáng và khoảng trống đủ lớn cho tiêu đề.
-Góc chụp ba phần tư từ hơi cao xuống; sản phẩm sắc nét, hậu cảnh mờ nhẹ.
+Lifestyle photograph of a person reading a book by a window
+in a quiet coffee shop in the morning.
+Medium shot, subject viewed in profile, face not filling
+the entire image; wooden table and coffee cup softly visible in the foreground.
+Soft natural window light, warm tones, and low contrast.
+Candid, natural documentary photography style, not overly posed.
+No text or watermarks.
 ~~~
 
-Tỷ lệ khung hình và kích thước pixel thường được cấu hình bằng ImageOptions, không chỉ bằng câu chữ. Prompt mô tả bố cục mong muốn; options xác định kích thước đầu ra mà provider hỗ trợ.
+## 6. Describing Composition, Viewpoint, and Negative Space
 
-## 7. Mô tả phong cách, ánh sáng và màu sắc
+Words like "nice", "balanced", or "professional" are usually not enough to control composition. Use specific spatial descriptions:
 
-Phong cách nên được diễn đạt bằng một hướng thẩm mỹ chính, tránh trộn các phong cách đối lập trong cùng một yêu cầu.
+- **Placement:** centered, offset left, right third, near the bottom edge.
+- **Shot size:** wide shot, medium shot, close-up, macro.
+- **Viewpoint:** eye-level, top-down, low angle, three-quarter angle.
+- **Negative space:** empty background area on the left for a headline; breathing room above the subject.
+- **Scale relationship:** subject occupies about half the frame height; smaller props in the background.
+- **Depth:** sharp foreground, softly blurred background; distinct spatial layers.
 
-| Nhóm | Ví dụ từ khóa | Khi dùng |
+For example, instead of "place the product nicely on a background", write:
+
+~~~text
+The product is positioned in the right half of the frame, occupying about 45% of the width.
+Keep the left half simple with a light background and enough empty space for a headline.
+Three-quarter angle slightly from above; product in sharp focus, background softly blurred.
+~~~
+
+Aspect ratio and pixel dimensions are typically configured using ImageOptions, not just wording. The prompt describes the desired composition; options specify the output dimensions supported by the provider.
+
+## 7. Describing Style, Lighting, and Colors
+
+Style should be expressed with one primary aesthetic direction, avoiding mixing conflicting styles in the same request.
+
+| Category | Example Keywords | When to Use |
 |---|---|---|
-| Ảnh chụp | product photography, editorial photography, documentary | Sản phẩm, đời sống, con người |
-| Minh họa | flat vector, editorial illustration, line art | Bài viết, infographic nền, tài liệu |
-| Hội họa | watercolor, oil painting, gouache | Tranh minh họa và nội dung nghệ thuật |
-| 3D | clay render, low-poly 3D, photorealistic 3D render | Hình khối, biểu tượng và cảnh giả lập |
-| Ánh sáng | softbox, rim light, golden hour, diffused daylight | Kiểm soát độ mềm và hướng sáng |
-| Màu sắc | muted earth tones, pastel palette, monochrome | Giữ tính nhất quán của bộ ảnh |
+| Photography | product photography, editorial photography, documentary | Products, lifestyle, people |
+| Illustration | flat vector, editorial illustration, line art | Articles, infographic backgrounds, docs |
+| Painting | watercolor, oil painting, gouache | Illustrative artwork and artistic content |
+| 3D | clay render, low-poly 3D, photorealistic 3D render | Shapes, icons, and simulated scenes |
+| Lighting | softbox, rim light, golden hour, diffused daylight | Controlling softness and light direction |
+| Color | muted earth tones, pastel palette, monochrome | Maintaining visual consistency across a set |
 
-Một prompt có thể dùng thuật ngữ tiếng Anh nếu model hoặc provider phản hồi tốt hơn với thuật ngữ đó. Tuy nhiên, không có quy tắc rằng mọi model đều hiểu tiếng Anh tốt hơn tiếng Việt. Hãy thử với model thực tế và giữ ngôn ngữ ổn định trong cùng một bộ đánh giá.
+A prompt can use English terminology if the model or provider responds better to those terms. However, there is no rule that every model understands English better than Vietnamese. Test with the actual model and keep the language consistent within the same evaluation set.
 
-## 8. Viết ràng buộc và negative prompt
+## 8. Writing Constraints and Negative Prompts
 
-Ràng buộc nên nêu điều cần giữ hoặc điều cần tránh bằng ngôn ngữ rõ ràng:
+Constraints should state what to keep or avoid in clear language:
 
-- “Chỉ có một sản phẩm trong khung hình.”
-- “Không thêm người hoặc vật thể phụ.”
-- “Không có chữ, watermark hoặc logo giả.”
-- “Giữ nền trơn, không có họa tiết.”
-- “Không cắt mất phần đỉnh hoặc chân sản phẩm.”
+- "Only one product in the frame."
+- "Do not add people or extra objects."
+- "No text, watermarks, or fake logos."
+- "Keep the background plain, without patterns."
+- "Do not crop off the top or base of the product."
 
-Một số model hỗ trợ negative prompt riêng; một số model khác chỉ nhận một chuỗi chỉ dẫn tổng thể. Vì vậy, không nên mặc định rằng mọi provider đều có trường negativePrompt.
+Some models support a dedicated negative prompt; others only accept a single overall instruction string. Therefore, do not assume every provider exposes a negativePrompt field.
 
-Spring AI có ImageMessage với text và weight. Với model hỗ trợ trọng số, có thể truyền các chỉ dẫn tích cực hoặc tiêu cực bằng những message có weight khác nhau:
+Spring AI provides ImageMessage with text and weight. For models that support weights, positive or negative instructions can be passed via messages with different weights:
 
 ~~~java
 import java.util.List;
@@ -221,13 +221,13 @@ ImagePrompt prompt = new ImagePrompt(List.of(
 ));
 ~~~
 
-Đoạn mã trên minh họa cơ chế weight ở cấp ImageMessage; ý nghĩa và mức hỗ trợ phụ thuộc model. Một provider có thể bỏ qua trọng số hoặc không hỗ trợ cách diễn đạt negative theo dạng này. Với provider chỉ nhận một prompt string, hãy diễn đạt ràng buộc trực tiếp trong mô tả và kiểm tra tài liệu của model.
+The code snippet above illustrates the weight mechanism at the ImageMessage level; semantics and level of support depend on the model. A provider may ignore weights or not support negative phrasing in this form. For providers that only accept a single prompt string, express constraints directly in the description and check the model's documentation.
 
-Không nên đưa một danh sách quá dài các yếu tố “không được có”. Hãy ưu tiên một vài lỗi quan trọng nhất; các ràng buộc ít liên quan có thể làm prompt khó hiểu hoặc xung đột với mục tiêu chính.
+Do not include an overly long list of "must not have" items. Prioritize a few of the most critical defects; marginally relevant constraints can make the prompt confusing or conflict with the primary goal.
 
-## 9. Tạo ImagePrompt trong Spring AI
+## 9. Creating an ImagePrompt in Spring AI
 
-Với Maven, thêm starter của provider và quản lý phiên bản bằng Spring AI BOM tương thích với Spring Boot của dự án. Ví dụ dùng OpenAI:
+With Maven, add the provider starter and manage versions using the Spring AI BOM compatible with your project's Spring Boot version. Example using OpenAI:
 
 ~~~xml
 <dependency>
@@ -236,7 +236,7 @@ Với Maven, thêm starter của provider và quản lý phiên bản bằng Spr
 </dependency>
 ~~~
 
-API key nên được cấu hình qua biến môi trường hoặc secret manager như phần tiếp theo. Khi provider starter được cấu hình, Spring Boot có thể tự tạo bean ImageModel. Service chỉ cần inject interface này:
+The API key should be configured via environment variables or a secret manager as shown in the next section. Once the provider starter is configured, Spring Boot can auto-create the ImageModel bean. The service only needs to inject this interface:
 
 ~~~java
 package com.example.ai.image;
@@ -262,9 +262,9 @@ public class ProductImageService {
 }
 ~~~
 
-ImagePrompt(String instructions) là cách đơn giản để gửi một mô tả văn bản. Khi cần tùy chọn kích thước, số lượng ảnh hoặc model cụ thể, truyền thêm ImageOptions vào constructor.
+ImagePrompt(String instructions) is the simple way to send a text description. When you need size, image count, or specific model options, pass ImageOptions to the constructor as well.
 
-Ví dụ với tùy chọn riêng của OpenAI trong Spring AI 1.1.x:
+Example with OpenAI-specific options in Spring AI 1.1.x:
 
 ~~~java
 import org.springframework.ai.image.ImagePrompt;
@@ -288,11 +288,11 @@ ImagePrompt prompt = new ImagePrompt(
 ImageResponse response = imageModel.call(prompt);
 ~~~
 
-Trong dòng Spring AI 1.1.x, builder của một số options provider dùng tên phương thức N(1); API 2.x có thể dùng n(1) và các thuộc tính khác. Hãy đối chiếu phiên bản starter/BOM đang sử dụng. Các giá trị quality, width, height, số ảnh và model được hỗ trợ khác nhau giữa provider và model; ví dụ trên không phải cấu hình dùng chung cho mọi image model. Riêng quality hd trong ví dụ chỉ hợp lệ với những model/provider có hỗ trợ mức chất lượng đó.
+In the Spring AI 1.1.x line, builders for some provider options use the method name N(1); the 2.x API may use n(1) and different properties. Check the exact starter/BOM version in use. Supported values for quality, width, height, image count, and model vary across providers and models; the example above is not a universal configuration for all image models. Specifically, the hd quality in the example is only valid for models/providers that support that quality level.
 
-## 10. Cấu hình provider và ImageOptions
+## 10. Configuring the Provider and ImageOptions
 
-Với OpenAI starter, API key nên được lấy từ biến môi trường hoặc secret manager. Ví dụ cấu hình:
+With the OpenAI starter, the API key should be read from an environment variable or secret manager. Configuration example:
 
 ~~~yaml
 spring:
@@ -305,24 +305,24 @@ spring:
           n: 1
 ~~~
 
-Artifact starter và property prefix có thể thay đổi giữa các phiên bản Spring AI. Dòng 1.0/1.1 dùng OpenAI starter với nhóm property spring.ai.openai.image; dòng mới hơn có thêm cấu hình chọn model image ở cấp cao hơn để hỗ trợ nhiều model. Hãy dùng dependency management và hướng dẫn đúng phiên bản.
+Starter artifacts and property prefixes may vary across Spring AI versions. The 1.0/1.1 line uses the OpenAI starter with the spring.ai.openai.image property group; newer lines add higher-level image model selection configuration to support multiple models. Follow the dependency management and guide for your exact version.
 
-Các options phổ biến:
+Common options:
 
-| Option | Ý nghĩa | Lưu ý |
+| Option | Meaning | Notes |
 |---|---|---|
-| model | Model sinh ảnh | Model phải được provider hỗ trợ và có quyền sử dụng |
-| n | Số ảnh muốn sinh | Có giới hạn theo model; một số model chỉ hỗ trợ một ảnh mỗi request |
-| width, height | Kích thước ảnh theo pixel | Kích thước hợp lệ phụ thuộc model |
-| responseFormat | Cách nhận kết quả, ví dụ URL hoặc Base64 | Không phải provider nào cũng hỗ trợ cùng định dạng |
-| quality | Chất lượng hoặc mức chi tiết | Thường là option riêng của provider/model |
-| style | Phong cách do provider định nghĩa | Không phải tên phong cách tự do; cần dùng giá trị hợp lệ |
+| model | Image generation model | The model must be supported by the provider and authorized for use |
+| n | Number of images to generate | Subject to model limits; some models only support one image per request |
+| width, height | Image dimensions in pixels | Valid dimensions depend on the model |
+| responseFormat | How results are returned, e.g. URL or Base64 | Not every provider supports the same formats |
+| quality | Quality or detail level | Usually a provider/model-specific option |
+| style | Provider-defined style | Not a free-form style name; must use valid values |
 
-ImageOptions chứa các thuộc tính chung có tính di động giữa provider. Các implementation cụ thể như OpenAiImageOptions hoặc StabilityAiImageOptions bổ sung option riêng. Nếu dùng option đặc thù, service sẽ phụ thuộc vào provider nhiều hơn và việc chuyển provider có thể cần điều chỉnh code.
+ImageOptions holds common properties portable across providers. Specific implementations like OpenAiImageOptions or StabilityAiImageOptions add provider-specific options. Using provider-specific options increases coupling to that provider, and switching providers may require code changes.
 
-## 11. Đọc ImageResponse và lấy ảnh đầu ra
+## 11. Reading ImageResponse and Extracting Output Images
 
-ImageResponse có thể chứa nhiều ImageGeneration. getResult() lấy kết quả đầu tiên; getResults() trả danh sách kết quả. Mỗi ImageGeneration chứa một Image và metadata riêng.
+ImageResponse can contain multiple ImageGeneration objects. getResult() retrieves the first result; getResults() returns the list of results. Each ImageGeneration contains an Image and its own metadata.
 
 ~~~java
 import java.util.List;
@@ -344,68 +344,68 @@ List<Image> images = response.getResults().stream()
 for (Image image : images) {
     String url = image.getUrl();
     String base64 = image.getB64Json();
-    // Chọn cách lưu hoặc phân phối ảnh theo response format.
+    // Choose how to store or distribute the image based on the response format.
 }
 ~~~
 
-getUrl() hoặc getB64Json() có thể null tùy response format và provider. Kiểm tra trường thực sự có mặt trước khi sử dụng. Nếu provider trả URL tạm thời, cần tải và lưu ảnh vào storage do ứng dụng quản lý trước khi URL hết hạn. Nếu trả Base64, giải mã an toàn, kiểm tra kích thước và MIME type trước khi ghi file.
+getUrl() or getB64Json() may be null depending on the response format and provider. Check which field is actually populated before using it. If the provider returns a temporary URL, download and store the image in application-managed storage before the URL expires. If Base64 is returned, decode it safely, checking size and MIME type before writing to a file.
 
-Không nên trả thẳng Base64 rất lớn trong JSON API nếu client có thể nhận ảnh qua URL có kiểm soát. Với ảnh nhạy cảm hoặc cần quyền truy cập, dùng storage private và URL có chữ ký/thời hạn phù hợp thay vì URL công khai không giới hạn.
+Avoid returning huge Base64 strings directly in JSON APIs if clients can receive images via controlled URLs. For sensitive or access-restricted images, use private storage and appropriately scoped signed/expiring URLs rather than unrestricted public URLs.
 
-## 12. Cách cải tiến prompt theo vòng lặp
+## 12. Iteratively Refining Prompts
 
-Prompt đầu tiên hiếm khi đạt chính xác mọi yêu cầu. Hãy đánh giá ảnh theo tiêu chí đã xác định và sửa một nhóm yếu tố mỗi lần:
+The first prompt rarely hits every requirement precisely. Evaluate the image against defined criteria and adjust one group of factors at a time:
 
-1. **Kiểm tra chủ thể:** có đúng đối tượng, số lượng và đặc điểm nhận dạng không?
-2. **Kiểm tra bố cục:** chủ thể có đúng vị trí, kích thước và khoảng trống không?
-3. **Kiểm tra phong cách:** ảnh có đúng loại hình ảnh và mục đích sử dụng không?
-4. **Kiểm tra ánh sáng/màu sắc:** có gần với bảng màu và cảm giác mong muốn không?
-5. **Kiểm tra ràng buộc:** có xuất hiện chữ giả, watermark, vật thể thừa hoặc chi tiết sai không?
-6. **Sửa prompt:** thêm mô tả cụ thể cho lỗi quan trọng nhất và chạy lại.
+1. **Check the subject:** are the object, quantity, and identifying features accurate?
+2. **Check the composition:** are subject placement, scale, and negative space right?
+3. **Check the style:** does the image match the intended medium and use case?
+4. **Check lighting/color:** is it close to the desired palette and mood?
+5. **Check constraints:** are there fake text, watermarks, extra objects, or incorrect details?
+6. **Refine the prompt:** add specific descriptions for the most important defect and rerun.
 
-Ví dụ:
+Example:
 
-| Lần thử | Quan sát | Điều chỉnh |
+| Attempt | Observation | Adjustment |
 |---|---|---|
-| 1 | Sản phẩm đúng nhưng nằm giữa ảnh | Nêu rõ “đặt ở một phần ba bên phải” |
-| 2 | Vị trí đúng nhưng nền quá rối | Giảm số đạo cụ và mô tả nền trơn |
-| 3 | Nền phù hợp nhưng ánh sáng quá gắt | Yêu cầu ánh sáng tản mềm và bóng đổ nhẹ |
+| 1 | Product is accurate but centered in the image | Specify "placed in the right third" |
+| 2 | Placement is right but background is too busy | Reduce props and describe a plain background |
+| 3 | Background works but lighting is too harsh | Request soft diffused light and gentle shadows |
 
-Không nên thay đồng thời chủ thể, phong cách, góc nhìn, màu sắc và options vì khó biết thay đổi nào cải thiện kết quả. Nếu provider hỗ trợ seed, có thể dùng nó để so sánh biến thể trong cùng điều kiện; seed không phải tùy chọn portable của mọi ImageModel và không bảo đảm tái tạo tuyệt đối giữa các phiên bản model.
+Do not change subject, style, viewpoint, colors, and options all at once, as it makes it hard to know which change improved the result. If the provider supports a seed, you can use it to compare variations under the same conditions; seed is not a portable option across all ImageModels and does not guarantee exact reproduction across model versions.
 
-## 13. Những giới hạn cần tính đến
+## 13. Limitations to Keep in Mind
 
-**Chữ trong ảnh:** model có thể viết sai chính tả, sai ký tự hoặc tạo chữ khó đọc. Nếu ảnh cần tiêu đề, giá bán, thông số hoặc nội dung pháp lý chính xác, nên sinh ảnh nền trước rồi đặt chữ bằng công cụ đồ họa hoặc giao diện của ứng dụng.
+**Text in images:** models may misspell words, distort characters, or generate illegible text. If the image requires exact titles, prices, specifications, or legal notices, generate the background image first and overlay text using graphics tools or the application UI.
 
-**Logo và nhận diện sản phẩm:** model có thể diễn giải sai logo, nhãn hiệu hoặc chi tiết thiết kế. Nếu cần hình ảnh sản phẩm chính xác, hãy dùng quy trình có ảnh tham chiếu hoặc compositing phù hợp với khả năng provider; không coi mô tả văn bản là bằng chứng về độ trung thực của sản phẩm.
+**Logos and product branding:** models may misinterpret logos, trademarks, or design details. If accurate product visuals are required, use a workflow with reference images or compositing suited to the provider's capabilities; do not treat text descriptions as guarantees of product fidelity.
 
-**Chi tiết nhỏ:** ngón tay, phụ kiện, số lượng vật thể, chữ trên nhãn và các chi tiết lặp có thể bị sai. Hãy kiểm tra ảnh đầu ra trước khi đưa lên website hoặc dùng trong tài liệu chính thức.
+**Fine details:** fingers, accessories, object counts, label text, and repeated patterns can be rendered inaccurately. Inspect output images before publishing to a website or using them in official materials.
 
-**Tính nhất quán giữa nhiều ảnh:** cùng một prompt không bảo đảm cùng nhân vật, màu sắc hoặc góc chụp qua nhiều lần gọi. Với bộ ảnh cần đồng nhất, hãy duy trì prompt nền, bảng màu, mô tả nhân vật/sản phẩm và dùng các tính năng tham chiếu hoặc seed nếu provider hỗ trợ.
+**Cross-image consistency:** the same prompt does not guarantee the exact same character, color tone, or camera angle across multiple calls. For cohesive image sets, keep the base prompt, color palette, and character/product description consistent, and use reference or seed features if the provider supports them.
 
-## 14. An toàn dữ liệu và quyền sử dụng
+## 14. Data Safety and Usage Rights
 
-- Không đưa thông tin cá nhân, tài liệu nội bộ hoặc hình ảnh khách hàng vào prompt nếu chưa có căn cứ và quyền xử lý phù hợp.
-- Không ghi API key, URL chứa token hoặc Base64 ảnh nhạy cảm vào log.
-- Kiểm tra quyền sử dụng thương hiệu, logo, hình ảnh tham chiếu và nội dung do người dùng tải lên.
-- Đưa ảnh sinh ra qua bước kiểm duyệt và review phù hợp trước khi xuất bản, đặc biệt với nội dung quảng cáo hoặc ảnh mô tả sản phẩm.
-- Lưu model, prompt version, options và thời điểm sinh nếu cần truy nguyên; tránh lưu dữ liệu đầu vào nhạy cảm không cần thiết.
+- Do not include personal data, internal documents, or customer photos in prompts without proper legal basis and authorization.
+- Do not log API keys, URLs containing tokens, or sensitive Base64 image data.
+- Verify usage rights for trademarks, logos, reference images, and user-uploaded content.
+- Route generated images through appropriate moderation and review before publishing, especially for advertising or product-depicting visuals.
+- Store model, prompt version, options, and generation timestamp if traceability is needed; avoid storing unnecessary sensitive input data.
 
-Prompt chỉ mô tả mục tiêu hình ảnh. Nó không thay thế việc xác thực quyền sử dụng dữ liệu, kiểm duyệt nội dung hoặc review chất lượng đầu ra.
+A prompt only describes the visual goal. It does not replace verifying data usage rights, content moderation, or output quality review.
 
-## 15. Kiểm thử prompt và luồng sinh ảnh
+## 15. Testing Prompts and the Image Generation Flow
 
-Không nên chỉ kiểm tra xem API có trả về một object hay không. Có thể chia kiểm thử thành các lớp:
+Do not test only whether the API returns an object. Testing can be divided into layers:
 
-| Lớp | Điều cần xác minh | Cách kiểm tra |
+| Layer | What to Verify | How to Test |
 |---|---|---|
-| Prompt construction | Mô tả có chủ thể, bố cục và ràng buộc cần thiết | Unit test hàm tạo prompt hoặc template |
-| Options | Model, số ảnh, kích thước và format được đặt đúng | Unit test cấu hình options |
-| Provider integration | Credential, endpoint và model hoạt động | Integration test có kiểm soát |
-| Response handling | Có kết quả, URL/Base64 được xử lý đúng | Unit test với ImageResponse mẫu |
-| Visual quality | Ảnh đáp ứng mục tiêu nội dung và bố cục | Review thủ công hoặc bộ tiêu chí đánh giá |
+| Prompt construction | Description includes required subject, composition, and constraints | Unit test prompt builder function or template |
+| Options | Model, image count, dimensions, and format are set properly | Unit test options configuration |
+| Provider integration | Credentials, endpoint, and model work | Controlled integration test |
+| Response handling | Results exist, URL/Base64 handled properly | Unit test with sample ImageResponse |
+| Visual quality | Image meets content and layout goals | Manual review or evaluation criteria set |
 
-Ví dụ tách việc tạo mô tả thành hàm để kiểm thử:
+Example of extracting prompt creation into a testable method:
 
 ~~~java
 public final class ProductImagePromptFactory {
@@ -432,35 +432,35 @@ public final class ProductImagePromptFactory {
 }
 ~~~
 
-Unit test có thể xác minh prompt chứa đúng các thành phần bắt buộc và từ chối dữ liệu rỗng. Integration test với provider thật có thể phát sinh chi phí; hãy gắn tag riêng, giới hạn số ảnh và chạy có chủ đích. Đánh giá chất lượng nên dùng rubric như độ đúng chủ thể, bố cục, phong cách, màu sắc và số lỗi hình ảnh, thay vì chỉ so sánh file ảnh bằng hash.
+Unit tests can verify that the prompt includes all required components and rejects blank inputs. Integration tests against a real provider can incur costs; tag them separately, limit image counts, and run them intentionally. Quality evaluation should use a rubric such as subject accuracy, composition, style, color, and defect count, rather than comparing image files by hash.
 
-## 16. Lỗi thường gặp
+## 16. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ảnh không đúng chủ thể | Prompt dùng từ chung hoặc có nhiều chủ thể cạnh tranh | Nêu rõ chủ thể chính và đặc điểm nhận dạng |
-| Bố cục không như mong muốn | Chỉ mô tả phong cách mà không nêu vị trí/góc nhìn | Dùng mô tả vị trí, cỡ cảnh và khoảng trống |
-| Xuất hiện chữ giả | Model tự thêm ký tự hoặc nhãn | Nêu rõ không có chữ; thêm chữ chính xác bằng code sau khi sinh |
-| Negative prompt không có tác dụng | Provider/model không hỗ trợ negative weight hoặc negative field | Kiểm tra khả năng provider và chuyển ràng buộc vào prompt chính |
-| Kích thước bị từ chối | Width/height không nằm trong tập được hỗ trợ | Kiểm tra model và tài liệu options |
-| Không có URL hoặc Base64 | Response format khác hoặc provider trả định dạng khác | Kiểm tra cả hai trường và metadata |
-| URL ảnh không còn truy cập | URL do provider cấp có thời hạn | Tải và lưu ảnh vào storage của ứng dụng sớm |
-| Nhiều ảnh không đồng nhất | Mỗi lần sinh có biến thiên tự nhiên | Chuẩn hóa prompt, options và dùng reference/seed nếu hỗ trợ |
+| Image has wrong subject | Prompt uses generic terms or has competing subjects | Explicitly state main subject and identifying traits |
+| Undesired composition | Only style is described without placement/viewpoint | Specify placement, shot size, and negative space |
+| Fake text appears | Model spontaneously adds characters or labels | Explicitly forbid text; overlay exact text via code afterward |
+| Negative prompt has no effect | Provider/model lacks negative weight or negative field support | Check provider capabilities and move constraints into main prompt |
+| Dimensions rejected | Width/height outside supported set | Check model and options documentation |
+| Neither URL nor Base64 present | Different response format or provider returns another format | Inspect both fields and metadata |
+| Image URL no longer accessible | Provider-issued URL expired | Download and store image in application storage promptly |
+| Multiple images inconsistent | Natural variation on each generation | Standardize prompt, options, and use reference/seed if supported |
 
-## 17. Checklist trước khi gửi ImagePrompt
+## 17. Pre-Send ImagePrompt Checklist
 
-- [ ] Xác định mục đích sử dụng và người xem ảnh.
-- [ ] Mô tả chủ thể và các đặc điểm nhận dạng quan trọng.
-- [ ] Nêu hành động/trạng thái và bối cảnh.
-- [ ] Xác định bố cục, góc nhìn, cỡ cảnh và khoảng trống.
-- [ ] Chọn một hướng phong cách, ánh sáng và bảng màu nhất quán.
-- [ ] Nêu rõ các ràng buộc quan trọng; kiểm tra model có hỗ trợ negative prompt hay không.
-- [ ] Cấu hình model, số ảnh, kích thước và response format bằng ImageOptions.
-- [ ] Xác minh provider/model hỗ trợ các options đã chọn.
-- [ ] Kiểm tra ImageResponse, URL/Base64 và lưu trữ ảnh an toàn.
-- [ ] Review chất lượng, nội dung và quyền sử dụng trước khi xuất bản.
+- [ ] Identify intended use and audience for the image.
+- [ ] Describe the subject and key identifying features.
+- [ ] Specify action/state and setting.
+- [ ] Define composition, viewpoint, shot size, and negative space.
+- [ ] Choose one consistent style, lighting, and color palette direction.
+- [ ] Clearly state key constraints; verify whether the model supports negative prompts.
+- [ ] Configure model, image count, dimensions, and response format using ImageOptions.
+- [ ] Verify the provider/model supports the selected options.
+- [ ] Inspect ImageResponse, URL/Base64, and store images securely.
+- [ ] Review quality, content, and usage rights before publishing.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Image Model API](https://docs.spring.io/spring-ai/reference/api/imageclient.html)
 - [Spring AI 1.1.x API — ImagePrompt](https://docs.spring.io/spring-ai/docs/1.1.x/api/org/springframework/ai/image/ImagePrompt.html)

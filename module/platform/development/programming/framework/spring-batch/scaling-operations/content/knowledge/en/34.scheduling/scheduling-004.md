@@ -1,28 +1,28 @@
-# Launcher cho Job phân tán trong Spring Batch
+# Launcher for Distributed Jobs in Spring Batch
 
-> **Chương:** Scheduling
+> **Chapter:** Scheduling
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán; đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và lựa chọn kiến trúc theo tài nguyên thực tế.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for high-volume data workloads via multi-threaded steps, parallel steps, partitioning, and distributed processing; measuring bottlenecks, guaranteeing thread safety, handling retry/restart, operating jobs, and choosing architectures based on real resources.
 
-Một job có 12 partition không có nghĩa phải khởi chạy 12 `JobExecution`. Trong thiết kế phổ biến, **scheduler kích hoạt một manager job**, còn các step của job phân chia công việc cho nhiều worker. Nếu nhiều instance ứng dụng cùng chạy lịch, hoặc `JobLauncher` được cấu hình bất đồng bộ nhưng ứng dụng hiểu nhầm trạng thái trả về, hệ thống có thể tạo các lượt chạy ngoài ý muốn, tranh chấp `JobRepository` và xử lý trùng dữ liệu.
+A job with 12 partitions does not mean launching 12 `JobExecution`s. In the standard design, **the scheduler triggers one manager job**, and the job's steps distribute work to multiple workers. If multiple application instances run the schedule concurrently, or `JobLauncher` is configured asynchronously while the application misinterprets the returned status, the system can create unintended runs, contend on `JobRepository`, and double-process data.
 
-**Launcher cho Job phân tán** là cách thiết kế ranh giới từ **lịch chạy → quyết định có được chạy → tạo JobExecution → manager điều phối worker → theo dõi → stop/restart**. Cần tách bạch launcher, scheduler, repository và worker; không cố giải quyết mọi chuyện bằng một `@Scheduled` hoặc tăng thread pool.
+**A launcher for distributed jobs** is about designing the boundary from **schedule → run-eligibility decision → JobExecution creation → manager coordinating workers → monitoring → stop/restart**. Keep the launcher, scheduler, repository, and workers cleanly separated; do not try to solve everything with a single `@Scheduled` annotation or a larger thread pool.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò khác nhau của `JobLauncher`, `TaskExecutorJobLauncher`, `JobRepository`, `JobOperator`, scheduler, manager step và remote worker.
-2. Thiết kế `JobParameters` với **identifying parameters** ổn định để nhận diện đúng `JobInstance` và ngăn launch trùng theo một kỳ dữ liệu.
-3. Viết mã khởi chạy job từ `@Scheduled`/external trigger; phân biệt **launcher đồng bộ và bất đồng bộ** mà không coi lệnh `run(...)` trả về là job đã hoàn tất.
-4. Phân tích khi **hai scheduler replicas** cùng kích hoạt, cách phối hợp bằng cơ chế scheduler/leader lock và rào chắn của `JobRepository`.
-5. Chọn mô hình điều phối **local partitioning, remote partitioning và remote chunking**; biết worker nào cần nhận `StepExecution`/chunk và nơi nào thực sự gọi launcher.
-6. Xử lý duplicate triggers, failed starts, stop/restart, execution không rõ trạng thái, kết quả đã commit nhưng reply bị mất; bảo đảm idempotency.
-7. Thiết lập metric, log, runbook và bài test concurrency/fault injection cho job phân tán.
+1. Explain the distinct roles of `JobLauncher`, `TaskExecutorJobLauncher`, `JobRepository`, `JobOperator`, scheduler, manager step, and remote worker.
+2. Design `JobParameters` with stable **identifying parameters** to recognize the right `JobInstance` and prevent duplicate launches for a data period.
+3. Write code to launch jobs from `@Scheduled`/external triggers; distinguish **synchronous vs. asynchronous launchers** without treating `run(...)` returning as job completion.
+4. Analyze what happens when **two scheduler replicas** fire simultaneously, and coordinate via scheduler/leader locks alongside `JobRepository` guardrails.
+5. Choose among **local partitioning, remote partitioning, and remote chunking**; know which workers receive `StepExecution`/chunks and where the launcher is actually called.
+6. Handle duplicate triggers, failed starts, stop/restart, unknown execution states, and committed-but-lost-reply outcomes while ensuring idempotency.
+7. Set up metrics, logs, runbooks, and concurrency/fault-injection tests for distributed jobs.
 
-## 1. Kiến trúc tổng thể: scheduler không phải worker
+## 1. Overall Architecture: The Scheduler Is Not the Worker
 
-Ví dụ job nhập 6 triệu giao dịch mỗi đêm. Một scheduler gửi yêu cầu chạy `ordersImportJob` với bộ tham số xác định kỳ dữ liệu; manager tạo partition, rồi worker xử lý từng range.
+Suppose a job imports 6 million transactions every night. A scheduler submits a request to run `ordersImportJob` with parameters identifying the data period; the manager creates partitions, and workers process each range.
 
 ~~~mermaid
 flowchart TB
@@ -44,26 +44,26 @@ flowchart TB
     R --> O["JobExplorer / JobOperator / Monitoring"]
 ~~~
 
-Sơ đồ thể hiện **mô hình logic**, không phải mọi hệ thống đều có một broker. Local partitioning có thể dùng `TaskExecutorPartitionHandler` mà không cần middleware; remote partitioning thường truyền yêu cầu và kết quả qua messaging.
+This diagram shows a **logical model**; not every system uses a broker. Local partitioning can use `TaskExecutorPartitionHandler` without middleware; remote partitioning usually exchanges requests and results over messaging.
 
-### Ai chịu trách nhiệm việc gì?
+### Who Is Responsible for What?
 
-| Thành phần | Trách nhiệm | Không nên làm |
+| Component | Responsibility | Should Not Do |
 | --- | --- | --- |
-| **Scheduler** | Xác định khi nào cần chạy, lịch timezone, misfire/backfill | Tự sửa metadata để ép job thành công |
-| **Launch coordinator** | Xây `JobParameters` ổn định, xác thực input, ghi nhận yêu cầu | Tạo identifying UUID mới cho mỗi retry cùng kỳ |
-| **JobLauncher** | Gọi `JobRepository` để tạo/chạy `JobExecution` | Đóng vai trò broker phân phối từng business item |
-| **JobRepository** | Lưu `JobInstance`, `JobExecution`, `StepExecution`, status, checkpoint | Đảm bảo tất cả HTTP/email side effects exactly-once |
-| **Manager job/step** | Điều phối flow, partition plan, worker executions | Bị khởi động một `JobInstance` mới cho từng partition không cần thiết |
-| **Worker** | Đọc/xử lý/ghi phần dữ liệu được giao | Sinh tự do JobInstance mới cho cùng phần việc |
-| **JobExplorer** | Đọc metadata để điều tra/truy vấn trạng thái | Trở thành khóa phân tán atomic khi chỉ làm check-then-launch |
-| **JobOperator** | Thao tác vận hành như stop/restart theo API hỗ trợ | Thay thế toàn bộ quản lý approval, input snapshot và idempotency |
+| **Scheduler** | Decide when to run, timezone schedules, misfires/backfill | Manually edit metadata to force a job to succeed |
+| **Launch coordinator** | Build stable `JobParameters`, validate inputs, record requests | Mint a new identifying UUID for every retry of the same period |
+| **JobLauncher** | Call `JobRepository` to create/launch a `JobExecution` | Act as a broker distributing individual business items |
+| **JobRepository** | Persist `JobInstance`, `JobExecution`, `StepExecution`, status, checkpoints | Guarantee all HTTP/email side effects are exactly-once |
+| **Manager job/step** | Coordinate flow, partition plan, worker executions | Launch an unnecessary new `JobInstance` per partition |
+| **Worker** | Read/process/write its assigned data slice | Freely spawn new `JobInstance`s for the same work |
+| **JobExplorer** | Read metadata to inspect/query status | Serve as an atomic distributed lock via check-then-launch |
+| **JobOperator** | Operational actions like stop/restart via supported APIs | Replace approvals, input snapshot management, and idempotency |
 
-Điểm nhấn: **JobLauncher là điểm vào của một job execution**, còn parallelism được điều khiển bởi step/flow/partition handler, executor và broker ở tầng sau.
+Key point: **`JobLauncher` is the entry point for a single job execution**, whereas parallelism is controlled downstream by steps, flows, partition handlers, executors, and brokers.
 
-## 2. Job, JobInstance và JobExecution: ba identity khác nhau
+## 2. Job, JobInstance, and JobExecution: Three Distinct Identities
 
-Giả sử mỗi ngày nhập dữ liệu của ngày hôm trước:
+Suppose each day imports the previous day's data:
 
 ~~~text
 jobName         = ordersImportJob
@@ -71,7 +71,7 @@ businessDate    = 2026-11-25
 sourceVersion   = orders-2026-11-25-v1
 ~~~
 
-Theo Spring Batch, `JobInstance` được xác định bởi **job name + tập identifying JobParameters**.
+In Spring Batch, a `JobInstance` is identified by **job name + the set of identifying JobParameters**.
 
 ~~~text
 JobInstance #100
@@ -80,55 +80,55 @@ JobInstance #100
     sourceVersion = orders-2026-11-25-v1
 
   JobExecution #501   FAILED
-  JobExecution #502   COMPLETED (restart của cùng JobInstance)
+  JobExecution #502   COMPLETED (restart of the same JobInstance)
 ~~~
 
-Nếu scheduler chạy lần nữa với **cùng bộ identifying parameters**:
+If the scheduler fires again with **the exact same identifying parameters**:
 
-- Nếu execution tương ứng còn chạy: framework có thể ném `JobExecutionAlreadyRunningException`.
-- Nếu instance đã hoàn tất: có thể ném `JobInstanceAlreadyCompleteException`.
-- Nếu lần trước `FAILED` và job restartable: một execution mới có thể được tạo cho **cùng JobInstance**, theo chính sách cho phép.
-- Nếu job/step không restartable hoặc trạng thái không phù hợp: có thể nhận `JobRestartException` hoặc lỗi khởi chạy liên quan.
+- If the corresponding execution is still running: the framework can throw `JobExecutionAlreadyRunningException`.
+- If the instance is already complete: it can throw `JobInstanceAlreadyCompleteException`.
+- If the previous run `FAILED` and the job is restartable: a new execution can be created for **the same JobInstance**, if policy permits.
+- If the job/step is non-restartable or in an invalid state: `JobRestartException` or a related launch error may be thrown.
 
-**Không** coi một lần scheduler tick là một `JobInstance` khác. Lặp trigger có thể là yêu cầu trùng, và không phải lúc nào cũng nên tự biến thành một lượt chạy mới.
+**Do not** treat every scheduler tick as a different `JobInstance`. Repeated triggers may be duplicate requests and should not automatically turn into fresh runs.
 
-### Tại sao `run.id` hoặc timestamp mới có thể nguy hiểm?
+### Why Can a New `run.id` or Timestamp Be Dangerous?
 
 ~~~java
-// Anti-pattern cho bài toán đúng một lần theo businessDate:
+// Anti-pattern for an exactly-once-per-businessDate requirement:
 new JobParametersBuilder()
         .addString("businessDate", businessDate, true)
         .addLong("run.id", System.currentTimeMillis(), true)
         .toJobParameters();
 ~~~
 
-Tham số `run.id` **identifying** đổi sau mỗi trigger khiến Spring Batch xem đó là **JobInstance khác**, dù input cùng kỳ. Việc làm này có thể phù hợp với những job chạy lặp độc lập có chủ đích, nhưng **không phù hợp** nếu yêu cầu “mỗi ngày một logical import” và dữ liệu đích không cho phép thực thi hai lần.
+An **identifying** `run.id` that changes on every trigger causes Spring Batch to treat it as a **different JobInstance**, even for the exact same period input. This works for jobs intentionally meant to run repeatedly and independently, but it is **wrong** when the rule is "one logical import per day" and the target store cannot tolerate double execution.
 
-### Identifying và non-identifying parameters
+### Identifying vs. Non-Identifying Parameters
 
-| Tham số | Vai trò đề xuất | Ghi chú |
+| Parameter | Suggested Role | Notes |
 | --- | --- | --- |
-| `businessDate` | Identifying | Một kỳ dữ liệu cụ thể |
-| `sourceVersion` | Identifying **nếu** một snapshot là một đơn vị công việc riêng | Phải cố định trước start/restart |
-| `tenantGroup` | Identifying khi tạo job độc lập theo nhóm tenant | Cần namespace rõ |
+| `businessDate` | Identifying | A specific data period |
+| `sourceVersion` | Identifying **if** one snapshot is a distinct unit of work | Must stay fixed across start/restart |
+| `tenantGroup` | Identifying when isolating jobs per tenant group | Needs clear namespacing |
 | `triggeredBy` | Non-identifying | SCHEDULER / OPERATOR / API |
-| `requestId` | Thường non-identifying | Dùng correlation, không mở JobInstance mới vô tình |
-| `requestedAt` | Non-identifying nếu dùng để audit | Không thay đổi semantics của business input |
-| `attemptId` | Không nên dùng làm identifying cho cùng logical run | Attempt đã được phản ánh bởi `JobExecution` |
+| `requestId` | Usually non-identifying | For correlation, avoiding accidental new `JobInstance`s |
+| `requestedAt` | Non-identifying if used for auditing | Does not alter business input semantics |
+| `attemptId` | Should not be identifying for the same logical run | Attempts are already modeled by `JobExecution` |
 
-**Lưu ý về input thay đổi:** Nếu thêm `sourceVersion` vào identifying parameters nhưng mỗi lần trigger lại tạo snapshot version mới, vô tình có thể khởi chạy **hai JobInstance cho cùng businessDate**. Cần **cơ chế seal/đăng ký snapshot duy nhất theo kỳ** ở tầng nghiệp vụ hoặc policy rõ cho phép nhiều phiên bản.
+**Note on mutable inputs:** If you include `sourceVersion` in identifying parameters but generate a new snapshot version on every trigger, you can accidentally launch **two JobInstances for the same businessDate**. You need a **business-layer mechanism to seal/register one snapshot per period** or an explicit policy allowing multiple versions.
 
-## 3. Launcher đồng bộ và bất đồng bộ
+## 3. Synchronous vs. Asynchronous Launchers
 
-Với Spring Batch 5.x, `TaskExecutorJobLauncher` được cấu hình với `JobRepository` và một `TaskExecutor`. Executor quyết định việc thực thi job có diễn ra ngay trên thread gọi hay được giao sang thread khác.
+In Spring Batch 5.x, `TaskExecutorJobLauncher` is configured with a `JobRepository` and a `TaskExecutor`. The executor determines whether job execution runs immediately on the calling thread or is handed off to another thread.
 
-| Cách chạy | Hành vi của lời gọi `run(job, params)` | Điều scheduler/API cần hiểu |
+| Run Mode | Behavior of `run(job, params)` | What Scheduler/API Must Understand |
 | --- | --- | --- |
-| **Đồng bộ** (ví dụ `SyncTaskExecutor`) | Thread gọi chờ job thực thi tới điểm hoàn tất/kết thúc | Có thể nhận `JobExecution` terminal, nhưng vẫn kiểm tra status/exit code |
-| **Bất đồng bộ** (thread pool) | Lời gọi có thể trả về khi job **vừa được đăng ký/khởi phát**, chưa chạy xong | Không tự trả HTTP “đã hoàn thành”; monitor `JobRepository` |
-| **Bị từ chối scheduling** | Executor có thể reject hoặc việc dispatch lỗi | Phải điều tra `JobExecution` đã được tạo/chưa được chạy và tránh tạo trùng |
+| **Synchronous** (e.g., `SyncTaskExecutor`) | Calling thread blocks until job reaches completion/termination | May return a terminal `JobExecution`, yet still check status/exit code |
+| **Asynchronous** (thread pool) | Call may return as soon as the job is **registered/dispatched**, before completion | Never immediately return HTTP "completed"; monitor `JobRepository` |
+| **Scheduling rejected** | Executor may reject or dispatch may fail | Must inspect whether a `JobExecution` was created/unstarted and avoid duplicates |
 
-### Một launcher bất đồng bộ cấu hình minh họa
+### Illustrative Asynchronous Launcher Configuration
 
 ~~~java
 import org.springframework.batch.core.launch.JobLauncher;
@@ -161,29 +161,29 @@ JobLauncher asynchronousJobLauncher(
 }
 ~~~
 
-Đây là **mẫu cho Spring Batch 5.x**, không phải yêu cầu phải thay bean launcher mặc định của mọi dự án. Spring Boot có thể tự cấu hình `JobLauncher`; nếu tạo thêm bean launcher, hãy dùng `@Qualifier` hoặc tách rõ tên để tránh injection mơ hồ. Khi dùng `@EnableBatchProcessing` với Spring Boot, cần hiểu việc auto-configuration có thể thay đổi; đừng lắp chồng hai cấu hình launcher không kiểm soát.
+This is a **Spring Batch 5.x sample**, not a mandate to replace the default launcher bean in every project. Spring Boot can auto-configure a `JobLauncher`; if you define an additional launcher bean, use `@Qualifier` or distinct naming to avoid ambiguous injection. When combining `@EnableBatchProcessing` with Spring Boot, understand how auto-configuration changes; never stack two launcher configurations unintentionally.
 
-**Quan trọng:** Executor của `JobLauncher` chỉ quyết định **job được khởi phát trên thread nào**. Nó không tự tạo 8 partition workers hoặc làm `ItemReader` thread-safe. Concurrency của manager/partition handler/broker cần cấu hình và capacity riêng.
+**Important:** `JobLauncher`'s executor only decides **which thread starts the job**. It does not create 8 partition workers or make an `ItemReader` thread-safe. Concurrency for managers, partition handlers, and brokers requires separate configuration and capacity planning.
 
-### Khi nào chọn launcher đồng bộ?
+### When to Choose a Synchronous Launcher
 
-- Batch job chạy từ một command/container riêng, tiến trình **chờ kết quả** rồi thoát với exit code thích hợp.
-- Đơn vị schedule ngoài (như Kubernetes CronJob) cần biết container process đã hoàn thành hay thất bại.
-- Vận hành ưu tiên quy trình rõ, số job chạy đồng thời thấp và lifetime của process phù hợp.
+- The batch job runs in a dedicated command/container where the process **waits for the result** and exits with an appropriate exit code.
+- An external scheduler (such as Kubernetes CronJob) needs the container exit status to reflect job success or failure.
+- Operations prefers a simple flow with low concurrent job count and a process lifetime matching the job.
 
-### Khi nào chọn launcher bất đồng bộ?
+### When to Choose an Asynchronous Launcher
 
-- Một API nhận yêu cầu khởi chạy và trả response nhanh với **execution ID**, tiếp tục theo dõi bằng endpoint khác.
-- Scheduler thread không nên bị block hàng giờ.
-- Có cơ chế monitor/restart, giới hạn launch queue, graceful shutdown và xử lý executor rejection.
+- An API receives a launch request and responds quickly with an **execution ID**, while clients track progress via another endpoint.
+- Scheduler threads must not be blocked for hours.
+- Monitoring/restart, launch-queue bounds, graceful shutdown, and executor rejection handling are in place.
 
-**Không** chọn async chỉ để “scale dữ liệu”: tốc độ xử lý 6 triệu item phụ thuộc partitioning, reader/writer, DB/CPU/broker, không phải việc `run(...)` trả về sớm.
+**Do not** pick async just to "scale data": processing speed for 6 million items depends on partitioning, readers/writers, DB/CPU/brokers—not on `run(...)` returning early.
 
-## 4. Ví dụ @Scheduled kích hoạt một manager job
+## 4. Example: `@Scheduled` Triggering a Manager Job
 
-Một service Spring có thể dùng `@Scheduled` để chạy job mỗi ngày lúc 01:00 theo timezone nghiệp vụ. Trong ví dụ, `businessDate` là **ngày hôm trước**, chỉ nhằm minh họa kỳ đối soát.
+A Spring service can use `@Scheduled` to trigger a job daily at 01:00 in the business timezone. In this example, `businessDate` is **yesterday**, purely to illustrate a reconciliation period.
 
-### 4.1. Bật scheduler và tránh job tự chạy ngoài ý muốn
+### 4.1. Enabling the Scheduler and Preventing Unintended Auto-Run
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -195,7 +195,7 @@ public class SchedulingConfiguration {
 }
 ~~~
 
-Với Spring Boot đã auto-launch các `Job` khi startup trong cấu hình tương ứng, thường đặt:
+With Spring Boot configurations that auto-launch `Job` beans on startup, typically configure:
 
 ~~~yaml
 spring:
@@ -204,9 +204,9 @@ spring:
       enabled: false
 ~~~
 
-Đây là cấu hình **khi muốn chỉ khởi chạy theo scheduler/API chủ động**; phải kiểm tra Spring Boot version và bootstrap thực tế. Không nên vô tình chạy job lúc application startup rồi lại chạy qua cron cùng kỳ.
+This setting is **for when jobs should only start via explicit scheduler/API triggers**; verify your Spring Boot version and actual bootstrap setup. Avoid accidentally running the job on startup and then again via cron for the same period.
 
-### 4.2. Dựng parameters có identity ổn định
+### 4.2. Building Parameters with Stable Identity
 
 ~~~java
 import java.time.LocalDate;
@@ -283,13 +283,13 @@ public final class DailyImportSchedule {
             log.error("event=job_launch_rejected "
                     + "businessDate={} reason={}",
                     businessDate, e.getClass().getSimpleName(), e);
-            // Có alert/ticket ở hệ thống vận hành thực tế.
+            // Emit alert/ticket in a real production system.
         }
     }
 }
 ~~~
 
-`SealedSnapshotResolver` là interface ứng dụng **chưa triển khai trong snippet**, ví dụ:
+`SealedSnapshotResolver` is an application interface **left unimplemented in the snippet**, for example:
 
 ~~~java
 public interface SealedSnapshotResolver {
@@ -297,32 +297,32 @@ public interface SealedSnapshotResolver {
 }
 ~~~
 
-Mục đích là lấy **đúng một phiên bản input đã chốt**, dùng lại khi scheduler lặp hoặc job restart. Trong Java, đặt các public top-level types vào các file riêng. Ví dụ dùng `LocalDate.now(...)` cho dễ đọc; production nên inject `Clock` để kiểm thử thời điểm đổi ngày/DST, xử lý ngày lễ và backfill.
+Its purpose is to retrieve **one finalized input version**, reused across duplicate triggers or job restarts. In Java, place public top-level types in their own files. The example uses `LocalDate.now(...)` for readability; production code should inject a `Clock` to test date rollovers/DST, holidays, and backfill.
 
-**Không tự nuốt mọi lỗi:** Các exception trùng launch có thể được coi là **idempotent trigger** nếu đúng job/parameters; lỗi cấu hình/validator/JobRepository cần báo sự cố. Một exception runtime hoặc scheduler unavailable cũng cần alert, retry trigger có kiểm soát và đối chiếu repository.
+**Do not swallow all errors:** Duplicate-launch exceptions can be treated as **idempotent triggers** when job and parameters match; configuration, validator, or `JobRepository` errors require incident alerting. Runtime exceptions or scheduler outages also require alerting, bounded trigger retries, and repository reconciliation.
 
-### Một điều dễ nhầm
+### A Common Misconception
 
-Trong mã trên, log event `job_launch_submitted` **không có nghĩa job đã COMPLETED** khi launcher chạy bất đồng bộ. Nó chỉ ghi nhận `JobExecution` có ID và trạng thái lúc trả về. Phải đọc status terminal từ `JobRepository` hoặc callback/monitor riêng để xác định hoàn tất.
+In the code above, logging `job_launch_submitted` **does not mean the job is COMPLETED** when using an async launcher. It only records the `JobExecution` ID and initial status at return time. You must read terminal status from `JobRepository` or a dedicated callback/monitor to confirm completion.
 
-## 5. Hai scheduler replicas: check-then-launch chưa đủ
+## 5. Two Scheduler Replicas: Check-Then-Launch Is Not Enough
 
-Giả sử ứng dụng có ba replicas, mỗi replica đều có `@Scheduled`:
+Suppose the application runs three replicas, each with `@Scheduled`:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Scheduler pod A
     participant B as Scheduler pod B
     participant R as Shared JobRepository
-    A->>R: Đọc: chưa thấy execution active
-    B->>R: Đọc: chưa thấy execution active
+    A->>R: Read: no active execution seen
+    B->>R: Read: no active execution seen
     A->>R: JobLauncher.run(job, same parameters)
     B->>R: JobLauncher.run(job, same parameters)
-    R-->>A: Một request được xử lý theo repository policy
-    R-->>B: Request còn lại bị chặn/nhận lỗi duplicate hoặc trạng thái liên quan
+    R-->>A: One request proceeds per repository policy
+    R-->>B: Other request is blocked / gets duplicate or related state error
 ~~~
 
-Hai replica có thể **cùng đọc “chưa chạy”** trước khi một replica tạo metadata. Vì thế:
+Two replicas can **both read "not running"** before either writes metadata. Thus:
 
 ~~~java
 // Anti-pattern: TOCTOU race (time-of-check to time-of-use).
@@ -331,33 +331,33 @@ if (jobExplorer.findRunningJobExecutions("ordersImportJob").isEmpty()) {
 }
 ~~~
 
-Đoạn `JobExplorer` chỉ là query trạng thái, **không phải thao tác claim atomic**. Dùng nó cho dashboard/guardrail phụ, không dùng riêng nó như distributed lock.
+`JobExplorer` is only a status query, **not an atomic claim operation**. Use it for dashboards or secondary guardrails, never by itself as a distributed lock.
 
-### Rào chắn nào nên phối hợp?
+### Which Guardrails Should Work Together?
 
-| Lớp | Công dụng | Giới hạn |
+| Layer | Purpose | Limitation |
 | --- | --- | --- |
-| Scheduler cluster lock / leader election | Giảm duplicate triggers, có một coordinator phát lịch | Phải xử lý lease expiry, failover và manual trigger |
-| `JobRepository` dùng chung + identifying parameters đúng | Bảo vệ identity và trạng thái `JobInstance/JobExecution` trong phạm vi DB/framework | Không tự dedupe side effects ở DB/API khác |
-| Business run registry có unique key theo kỳ | Chốt một source snapshot và quyền launch/backfill | Cần thiết kế atomic claim/state transitions |
-| Worker business idempotency | Ngăn tác dụng ghi trùng khi replay hoặc hai managers lỗi | Phải đặt tại nơi thực hiện side effect |
-| Monitoring/reconciliation | Phát hiện launch bị kẹt, job thất bại và effect không rõ | Không thay transaction/idempotency |
+| Scheduler cluster lock / leader election | Reduces duplicate triggers; designates one schedule coordinator | Must handle lease expiry, failover, and manual triggers |
+| Shared `JobRepository` + proper identifying parameters | Protects `JobInstance`/`JobExecution` identity and state within the DB/framework | Does not deduplicate side effects in external DBs/APIs |
+| Business run registry with per-period unique key | Seals one source snapshot and launch/backfill authority | Requires atomic claims and state transitions |
+| Worker business idempotency | Prevents duplicate writes on replay or dual-manager errors | Must live at the exact site of the side effect |
+| Monitoring/reconciliation | Detects stuck launches, failed jobs, and unknown effects | Does not replace transactions or idempotency |
 
-**Nguyên tắc:** Tránh trigger trùng ở scheduler để tiết kiệm tài nguyên, dùng repository bảo vệ danh tính Batch, và dùng business idempotency cho kết quả cuối cùng. Không nên kỳ vọng một tầng thay thế hoàn toàn các tầng khác.
+**Principle:** Prevent duplicate triggers at the scheduler to save resources, use the repository to protect Batch identity, and use business idempotency for final correctness. Never expect one layer to replace all others.
 
-### Các lựa chọn scheduler phổ biến
+### Common Scheduler Choices
 
-- Một **instance scheduler riêng** chạy cố định, các worker replicas không bật lịch.
-- **Quartz clustering** nếu đã có Quartz và một shared JobStore được cấu hình đúng.
-- **Leader election/distributed lock** với TTL/fencing/health check phù hợp.
-- **Kubernetes CronJob** tạo Job/Pod theo lịch, kết hợp `concurrencyPolicy` như `Forbid` hoặc `Replace` theo yêu cầu.
-- External orchestration (Airflow, enterprise scheduler, Argo Workflows…) gửi yêu cầu qua API hoặc command launcher.
+- A **dedicated single scheduler instance**, with scheduling disabled on worker replicas.
+- **Quartz clustering** if Quartz is already adopted with a properly configured shared JobStore.
+- **Leader election/distributed lock** with appropriate TTL, fencing, and health checks.
+- **Kubernetes CronJob** spawning scheduled Jobs/Pods with `concurrencyPolicy` such as `Forbid` or `Replace` as needed.
+- External orchestration (Airflow, enterprise scheduler, Argo Workflows, etc.) invoking an API or command launcher.
 
-`concurrencyPolicy: Forbid` của **một Kubernetes CronJob** giúp ngăn các Job đang chạy **của cùng CronJob resource** chồng lên nhau theo semantics controller; nó không chặn người vận hành chạy command thủ công, hai CronJob resources khác nhau hoặc một scheduler ngoài cùng kích hoạt logical job. Vẫn cần identifying parameters và repository.
+`concurrencyPolicy: Forbid` on **one Kubernetes CronJob** prevents active Jobs **of that same CronJob resource** from overlapping under controller semantics; it does not block manual commands, two distinct CronJob resources, or an external scheduler triggering the same logical job. Identifying parameters and `JobRepository` are still essential.
 
-## 6. Ví dụ Kubernetes CronJob kích hoạt manager
+## 6. Example: Kubernetes CronJob Triggering a Manager
 
-Nếu muốn **một process Batch riêng cho mỗi lịch**, một CronJob có thể tạo container chạy launcher đồng bộ, thay vì ba long-lived web replicas đều mang `@Scheduled`.
+If you want **a dedicated Batch process per schedule**, a CronJob can spawn a container running a synchronous launcher instead of running `@Scheduled` across three long-lived web replicas.
 
 ~~~yaml
 apiVersion: batch/v1
@@ -389,22 +389,22 @@ spec:
                       key: jdbc-url
 ~~~
 
-**Đây là deployment minh họa**, image, command entrypoint, custom flag `app.batch.run-once` và secret phải được ứng dụng triển khai. Tham số `spring.batch.job.enabled=false` không tự làm job chạy: cần một `ApplicationRunner`/command handler riêng khi `app.batch.run-once=true` để gọi `JobLauncher` đồng bộ, rồi thoát với **process exit code phản ánh BatchStatus/ExitStatus**. Nếu process thoát `0` ngay sau khi enqueue launcher async, CronJob có thể báo thành công dù manager job chưa hoàn thành.
+**This is an illustrative deployment**; the image, entrypoint, custom `app.batch.run-once` flag, and secrets must be implemented by your application. Setting `spring.batch.job.enabled=false` does not launch a job by itself: you need a custom `ApplicationRunner`/command handler for `app.batch.run-once=true` that invokes `JobLauncher` synchronously and exits with a **process exit code reflecting `BatchStatus`/`ExitStatus`**. If the process exits `0` right after enqueuing an async launcher, CronJob may report success before the manager job finishes.
 
-### Những điểm không được bỏ qua
+### Points That Must Not Be Overlooked
 
-1. Hỗ trợ `spec.timeZone` phụ thuộc version Kubernetes/controller; cần xác nhận ở cluster thực tế.
-2. `Forbid` giúp tránh overlap của lịch cùng CronJob nhưng có thể **bỏ lỡ lịch** khi lần trước kéo dài. Cần policy backfill/misfire.
-3. `Replace` có thể dừng pod cũ trước khi job cũ cleanup; việc dừng là **cơ chế container**, chưa chắc worker từ xa đã ngừng hoặc transaction đã được hủy.
-4. `backoffLimit` và pod retry có thể tạo lại process launcher; cùng identifying parameters phải tránh sinh JobInstance trùng ngoài ý muốn.
-5. Source snapshot và businessDate phải được tính/đăng ký theo kỳ **nghiệp vụ**, không chỉ dựa vào ngày thực tế lúc pod cuối cùng khởi chạy.
-6. Database metadata dùng chung phải sẵn sàng và đủ capacity cho manager/worker.
+1. Support for `spec.timeZone` depends on your Kubernetes/controller version; verify on the real cluster.
+2. `Forbid` prevents overlap within the same CronJob, but can **miss scheduled runs** when a prior run overruns. Define a backfill/misfire policy.
+3. `Replace` can terminate the old pod before cleanup completes; stopping is **container-level**, and remote workers or transactions may not stop immediately.
+4. `backoffLimit` and pod retries can re-run the launcher process; identical identifying parameters must prevent accidental duplicate `JobInstance`s.
+5. Source snapshots and `businessDate` must be computed/registered by **business period**, not blindly from the wall-clock date when the final retry pod starts.
+6. The shared metadata database must be reachable and sized for manager/worker load.
 
-Không copy manifest này vào production mà chưa có ứng dụng launcher/monitor hoàn chỉnh, RBAC, secret management, resources, termination grace, probes, retry/backfill và retention policy.
+Never copy this manifest into production without a complete launcher/monitor app, RBAC, secret management, resource limits, termination grace period, probes, retry/backfill, and retention policies.
 
-## 7. JobLauncher bất đồng bộ: trạng thái trả về chỉ là điểm bắt đầu
+## 7. Asynchronous JobLauncher: The Returned Status Is Only the Starting Point
 
-Một API ví dụ:
+An example API:
 
 ~~~text
 POST /batch/orders-import
@@ -414,7 +414,7 @@ POST /batch/orders-import
 }
 ~~~
 
-Sau khi validate/authorize trigger và gọi `JobLauncher.run(...)`, API có thể trả:
+After validating/authorizing the trigger and calling `JobLauncher.run(...)`, the API can respond:
 
 ~~~json
 {
@@ -425,9 +425,9 @@ Sau khi validate/authorize trigger và gọi `JobLauncher.run(...)`, API có th�
 }
 ~~~
 
-Đây là **contract API do ứng dụng thiết kế**, không phải REST endpoint built-in của Spring Batch. Response “accepted” có nghĩa đã **ghi nhận yêu cầu/chuyển cho launcher**, **không** có nghĩa các worker đã commit toàn bộ output.
+This is an **application-defined API contract**, not a built-in Spring Batch REST endpoint. Returning "accepted" means **the request was recorded/handed to the launcher**, **not** that workers have committed all outputs.
 
-### Sau đó monitor thế nào?
+### How to Monitor Afterward
 
 ~~~text
 Client / scheduler
@@ -436,15 +436,15 @@ Client / scheduler
     |
     +-- GET /batch/job-executions/502
           |
-          +-- STARTING/STARTED/STOPPING (chưa terminal)
-          +-- COMPLETED / FAILED / STOPPED / ABANDONED (cần diễn giải)
+          +-- STARTING/STARTED/STOPPING (non-terminal)
+          +-- COMPLETED / FAILED / STOPPED / ABANDONED (requires interpretation)
 ~~~
 
-Endpoint `GET` trong sơ đồ cũng là **API ứng dụng**. Bên trong có thể dùng `JobExplorer`/metadata hoặc các API vận hành tương ứng để đọc `JobExecution`, `StepExecution` và timestamps.
+The `GET` endpoint in the diagram is also an **application API**. Internally it can use `JobExplorer`/metadata or corresponding operational APIs to read `JobExecution`, `StepExecution`, and timestamps.
 
-### Trạng thái chưa terminal không phải lỗi
+### A Non-Terminal Status Is Not an Error
 
-Không dùng:
+Do not write:
 
 ~~~java
 JobExecution execution = launcher.run(job, params);
@@ -453,22 +453,22 @@ if (execution.getStatus() != BatchStatus.COMPLETED) {
 }
 ~~~
 
-Với launcher async, `getStatus()` ngay sau `run(...)` có thể đang `STARTING`/`STARTED`. Cần chờ thông qua cơ chế monitor có timeout hợp lý, callback/event hoặc công cụ orchestrator. **Không busy-loop** truy vấn DB mỗi vài mili giây; dùng polling interval/backoff và tránh làm nóng `JobRepository`.
+With an async launcher, `getStatus()` right after `run(...)` may be `STARTING`/`STARTED`. Wait via a monitoring mechanism with sensible timeouts, callbacks/events, or an orchestrator. **Do not busy-loop** querying the DB every few milliseconds; use polling intervals/backoff to avoid overloading `JobRepository`.
 
-### Cảnh báo executor rejection và orphaned execution
+### Alerts for Executor Rejection and Orphaned Executions
 
-Nếu queue của launcher đã đầy hoặc process bị kill ngay sau khi tạo metadata, có thể xuất hiện execution chưa đạt terminal status. Cần:
+If the launcher queue fills up or the process is killed right after writing metadata, executions can remain non-terminal. You must:
 
-- Quan sát queue size và rejection của executor.
-- Có runbook xác định `JobExecution` còn thực sự chạy không bằng process/pod/heartbeat và `JobRepository`.
-- Không gọi `run(...)` với một identifying UUID mới để “né” execution cũ chưa rõ.
-- Khôi phục theo cơ chế stop/restart/bảo trì metadata **được hỗ trợ**, sau khi xác nhận worker cũ đã dừng và side effects được đối soát.
+- Monitor executor queue depth and rejections.
+- Maintain a runbook to verify whether a `JobExecution` is genuinely still running via processes/pods/heartbeats and `JobRepository`.
+- Never call `run(...)` with a new identifying UUID to "bypass" an unknown prior execution.
+- Recover via **supported** stop/restart/metadata maintenance procedures after confirming old workers stopped and side effects are reconciled.
 
-## 8. Launch một manager job, không launch mọi partition
+## 8. Launch One Manager Job, Not One Job per Partition
 
-### 8.1. Local partitioning
+### 8.1. Local Partitioning
 
-Trong local partitioning, manager step chia công việc qua `Partitioner` rồi dùng `TaskExecutorPartitionHandler` để worker steps chạy trong các threads cùng JVM.
+In local partitioning, a manager step splits work via a `Partitioner` and uses `TaskExecutorPartitionHandler` to run worker steps on threads inside the same JVM.
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -493,22 +493,22 @@ Step ordersManagerStep(
 }
 ~~~
 
-Đoạn mã minh họa **Spring Batch 5.x**, cần các bean `ordersPartitioner`/`ordersWorkerStep`/`partitionExecutor` thật. Chỉ có **một manager JobExecution** cho lần launch đó; manager step điều phối nhiều `StepExecution` worker.
+This snippet illustrates **Spring Batch 5.x** and requires real `ordersPartitioner`/`ordersWorkerStep`/`partitionExecutor` beans. There is only **one manager JobExecution** for that launch; the manager step orchestrates multiple worker `StepExecution`s.
 
-### Vì sao không dùng launcher pool làm partition pool?
+### Why Not Reuse the Launcher Pool as the Partition Pool?
 
 ~~~text
-TaskExecutorJobLauncher pool  -> số JobExecutions có thể bắt đầu đồng thời
-TaskExecutorPartitionHandler  -> số worker StepExecutions trong một manager job
-Multi-threaded step executor -> số chunk tasks của một StepExecution
-Broker consumer concurrency  -> số remote messages đang được xử lý
+TaskExecutorJobLauncher pool  -> how many JobExecutions can start concurrently
+TaskExecutorPartitionHandler  -> how many worker StepExecutions run in one manager job
+Multi-threaded step executor -> how many chunk tasks run in one StepExecution
+Broker consumer concurrency  -> how many remote messages are processed concurrently
 ~~~
 
-Bốn mức concurrency có thể độc lập. Nếu không phân biệt, bạn có thể tăng cả bốn pool cùng lúc, làm cạn DB connection, `JobRepository` pool và API downstream.
+These four concurrency levels can be independent. Failing to distinguish them can lead to raising all four pools simultaneously, exhausting DB connections, the `JobRepository` pool, and downstream APIs.
 
-### 8.2. Remote partitioning
+### 8.2. Remote Partitioning
 
-Trong remote partitioning, manager gửi **worker step execution requests** qua middleware, remote worker ở process khác thực thi worker step và cập nhật/đáp ứng theo cơ chế tích hợp.
+In remote partitioning, the manager dispatches **worker step execution requests** over middleware; remote workers in separate processes execute the worker step and update/reply per the integration setup.
 
 ~~~mermaid
 sequenceDiagram
@@ -519,77 +519,77 @@ sequenceDiagram
     participant Q as Broker/Middleware
     participant W as Remote Worker
     S->>L: Trigger ordersImportJob(businessDate)
-    L->>R: Tạo JobExecution
-    L->>M: Thực thi manager step
-    M->>R: Tạo/tra worker StepExecutions
+    L->>R: Create JobExecution
+    L->>M: Execute manager step
+    M->>R: Create/lookup worker StepExecutions
     M->>Q: Dispatch worker request
     Q->>W: Deliver partition request
-    W->>R: Đọc/cập nhật worker execution metadata
+    W->>R: Read/update worker execution metadata
     W->>W: Reader / Processor / Writer
-    W->>R: Ghi checkpoint và status
-    W-->>Q: Reply/notification theo adapter
+    W->>R: Write checkpoint and status
+    W-->>Q: Reply/notification per adapter
     Q-->>M: Correlated result
 ~~~
 
-**Không** biến worker thành chương trình gọi `JobLauncher.run(ordersImportJob, ...)` cho mỗi partition. Worker thường được điều phối bởi remote partitioning integration với **StepExecution identity** và `ExecutionContext` riêng; framework/adapter hỗ trợ đường thực thi worker step. Việc gọi một JobLauncher mới ở worker làm mất mô hình một manager job/metadata thống nhất và có thể tạo các JobInstance thừa.
+**Do not** turn workers into programs calling `JobLauncher.run(ordersImportJob, ...)` for each partition. Workers are normally coordinated by remote partitioning integration using their own **`StepExecution` identity** and `ExecutionContext`; the framework/adapter drives worker step execution. Invoking a fresh `JobLauncher` inside a worker breaks the unified manager job/metadata model and can spawn redundant `JobInstance`s.
 
-**Phụ thuộc version/adapter:** Chi tiết request/reply, persistence, headers, timeout và cách manager nhận kết quả khác nhau giữa Spring Batch Integration/Spring Integration/Kafka/AMQP. Không suy ngược mọi thiết kế về một lớp message cố định nếu chưa kiểm tra bản thư viện và middleware đang dùng.
+**Version/adapter dependency:** Exact request/reply details, persistence, headers, timeouts, and how the manager collects results vary across Spring Batch Integration, Spring Integration, Kafka, and AMQP. Never assume a single fixed message layout without checking your exact library and middleware versions.
 
-### 8.3. Remote chunking
+### 8.3. Remote Chunking
 
-Trong remote chunking, manager thường đọc input/chia **chunk requests** rồi gửi worker; worker xử lý/ghi chunk và trả **replies**.
+In remote chunking, the manager typically reads inputs/splits **chunk requests** and sends them to workers; workers process/write chunks and send **replies**.
 
-| Mô hình | Manager đảm nhiệm | Worker nhận | Điểm launch |
+| Model | Manager Responsibilities | Worker Receives | Launch Point |
 | --- | --- | --- | --- |
-| Local partitioning | Chia partitions, quản lý worker steps trong JVM | `StepExecution` theo range/file | Launcher chạy manager job |
-| Remote partitioning | Chia partitions và gửi worker step requests | Worker `StepExecution`/ExecutionContext | Launcher chạy manager job |
-| Remote chunking | Reader/chia chunk, gửi request và theo dõi replies | Chunk items cần process/write | Launcher chạy manager job |
+| Local partitioning | Splits partitions, manages worker steps inside JVM | `StepExecution` per range/file | Launcher runs manager job |
+| Remote partitioning | Splits partitions and dispatches worker step requests | Worker `StepExecution`/`ExecutionContext` | Launcher runs manager job |
+| Remote chunking | Reads/chunks items, sends requests, tracks replies | Chunk items to process/write | Launcher runs manager job |
 
-Với remote chunking, đừng nhầm `ChunkRequest` với `JobParameters` hoặc tạo `JobExecution` cho mỗi chunk. Worker nhận chunk cũng không nên tạo identifying timestamp mới để “giữ job chạy”.
+With remote chunking, never confuse `ChunkRequest` with `JobParameters` or create a `JobExecution` per chunk. Workers receiving chunks must also never generate a new identifying timestamp to "keep the job running".
 
-## 9. JobRepository phải là nguồn metadata thống nhất
+## 9. JobRepository Must Be the Unified Metadata Source
 
-Để điều phối phân tán an toàn, các manager/worker cần hiểu **cùng lịch sử JobInstance/JobExecution/StepExecution** theo kiến trúc được triển khai.
+For safe distributed orchestration, managers and workers must see **the same `JobInstance`/`JobExecution`/`StepExecution` history** according to the deployed architecture.
 
-### Các điều kiện quan trọng
+### Key Requirements
 
-- Metadata database được quản lý bền vững, có schema phù hợp Spring Batch version và transaction manager.
-- Những thành phần cần dùng chung repository phải trỏ **đúng cùng logical repository**, không mỗi pod tự dùng một H2 in-memory.
-- Identifying `JobParameters` phải ổn định và chuẩn hóa: timezone, tenant/source version, kiểu dữ liệu, tên parameter.
-- Job name và step names không thay tùy tiện nếu còn các JobInstances cần restart.
-- Partition key → input range/file/snapshot được giữ ổn định trên restart.
-- Repository database được cấp đủ connection/IO capacity khi nhiều workers cập nhật checkpoint.
-- Bảo vệ secrets, quyền ghi metadata và quy trình backup/restore phù hợp.
+- The metadata database is persistent, with schema matching your Spring Batch version and transaction manager.
+- Components that must share state point to **the exact same logical repository**—not an isolated H2 in-memory DB per pod.
+- Identifying `JobParameters` are stable and normalized: timezone, tenant/source version, data types, parameter names.
+- Job names and step names are not arbitrarily renamed while restartable `JobInstance`s remain.
+- Partition key → input range/file/snapshot mappings stay deterministic across restarts.
+- The repository database has enough connection/I/O capacity when many workers update checkpoints simultaneously.
+- Secrets, metadata write privileges, and backup/restore procedures are properly secured.
 
-### Isolation của JobRepository không thay isolation writer
+### JobRepository Isolation Does Not Replace Writer Isolation
 
-Spring Batch có cơ chế isolation khi **tạo JobInstance/JobExecution** để phối hợp các concurrent launches. Cấu hình này khác với isolation của **transaction chunk** đọc/ghi business data; `SERIALIZABLE` ở phần tạo metadata không biến mọi business query thành serializable hoặc chống side effects ngoài DB.
+Spring Batch uses transaction isolation when **creating `JobInstance`/`JobExecution`** to coordinate concurrent launches. This setting is separate from the isolation of **chunk transactions** reading/writing business data; `SERIALIZABLE` on metadata creation does not make business queries serializable or guard external non-DB side effects.
 
-Nếu repository và business database nằm trên **hai datasource khác nhau**, checkpoint và business commit **không tự atomic**. Khi commit business thành công nhưng metadata chưa ghi nhận, restart có thể replay item. Phải có business idempotency/unique key và reconciliation.
+If the repository and business database reside on **two different datasources**, checkpoints and business commits are **not automatically atomic**. If business data commits while metadata fails to record it, restart can replay items. Business idempotency/unique keys and reconciliation are mandatory.
 
-### Không dùng `JobExplorer` như distributed mutex
+### Do Not Use `JobExplorer` as a Distributed Mutex
 
-`JobExplorer` đọc metadata, giúp xem trạng thái. Một request `findRunningJobExecutions(...)` là **ảnh chụp tại lúc truy vấn**; giữa “check” và “launch”, pod khác có thể bắt đầu job.
+`JobExplorer` reads metadata for visibility. A call to `findRunningJobExecutions(...)` is a **point-in-time snapshot**; between "check" and "launch", another pod may start the job.
 
-Rào chắn cuối của Batch vẫn là thao tác tạo execution của `JobRepository` có transaction/identity đúng. Nếu hệ thống cần **policy cao hơn** (một job cho mỗi tenant/kỳ trên nhiều công cụ trigger), cần thêm run registry/atomic claim bên nghiệp vụ.
+Batch's final guardrail remains `JobRepository`'s atomic execution-creation transaction with consistent identity. If the system needs a **stricter policy** (one job per tenant/period across multiple trigger tools), add a business run registry with atomic claims.
 
-## 10. Xử lý đồng thời hai trigger cùng một kỳ
+## 10. Handling Two Concurrent Triggers for the Same Period
 
-Giả sử pod A và pod B cùng gọi `launcher.run(job, sameParams)`.
+Suppose Pod A and Pod B simultaneously call `launcher.run(job, sameParams)`.
 
-### Expected behavior
+### Expected Behavior
 
-1. Cả hai gửi cùng tên job và **same identifying parameters**.
-2. Repository phân xử việc tạo/tiếp tục execution theo constraints/transaction và trạng thái instance.
-3. Một request được chấp nhận, request khác có thể nhận lỗi **already running/complete/restart related**; hành vi cụ thể phụ thuộc timing và trạng thái.
-4. Coordinator log event `duplicate_trigger`, đối chiếu existing execution và không tự tạo identifying timestamp mới.
-5. Operator vẫn có thể xem job nào thực sự chạy thông qua repository.
+1. Both pass the same job name and **same identifying parameters**.
+2. The repository arbitrates creation/continuation via DB constraints, transactions, and instance state.
+3. One request is accepted; the other receives an **already running/complete/restart-related** error—exact behavior depends on timing and state.
+4. The coordinator logs `duplicate_trigger`, correlates the existing execution, and never invents a new identifying timestamp.
+5. Operators can still inspect which job actually ran via the repository.
 
-### Không chắc chắn ở ranh giới network
+### Uncertainty at Network Boundaries
 
-Client gọi launcher/API quản lý từ xa, request timeout. Client **không biết** phía manager đã tạo execution chưa. Nếu retry cùng identifying parameters, repository có cơ hội nhận ra instance đã tồn tại; nếu sinh key mới, hệ thống có thể chạy dữ liệu cùng kỳ hai lần.
+A remote client calls the launcher/management API and the request times out. The client **does not know** whether the manager created the execution. Retrying with the same identifying parameters lets the repository recognize an existing instance; generating a new key risks running the same period's data twice.
 
-Khi cần bảo đảm request idempotency ở **API trước launcher**, thêm:
+When request idempotency is needed at **the API layer before the launcher**, add:
 
 ~~~text
 requestId (stable per logical launch request)
@@ -601,62 +601,62 @@ request registry (unique requestId -> jobInstance/execution)
 JobLauncher.run(job, stable identifying parameters)
 ~~~
 
-Request registry cần transaction/unique constraint và state machine; không chỉ cache RAM. Nhưng **requestId cũng không nhất thiết là JobInstance identity**: hai request khác ID cùng yêu cầu chạy kỳ 2026-11-25 vẫn nên trỏ về **cùng logical job instance**, theo hợp đồng.
+The request registry needs transactions, unique constraints, and a state machine—not just an in-memory cache. Still, **`requestId` does not have to be the `JobInstance` identity**: two distinct request IDs both requesting period `2026-11-25` should still map to **the same logical job instance** per contract.
 
-## 11. Retry launch khác retry một chunk
+## 11. Retrying a Launch vs. Retrying a Chunk
 
-| Hành động | Điều được thực thi lại | Ai kiểm soát |
+| Action | What Is Re-Executed | Controlled By |
 | --- | --- | --- |
-| Retry API launch sau timeout | Yêu cầu khởi động job | Coordinator/repository |
-| `JobLauncher.run(job, sameParams)` sau failure | Có thể tạo một JobExecution mới của JobInstance cũ nếu restartable | Spring Batch JobRepository |
-| `JobOperator.restart(executionId)` | Restart execution theo ID đã thất bại/dừng theo policy | JobOperator/JobRepository |
-| Retry một item/chunk | Item/chunk transaction và business operations | Fault-tolerant step |
-| Remote broker redelivery | Worker partition request hoặc chunk request | Middleware/worker |
+| Retry API launch after timeout | Job launch request | Coordinator/repository |
+| `JobLauncher.run(job, sameParams)` after failure | May create a new `JobExecution` on the old `JobInstance` if restartable | Spring Batch `JobRepository` |
+| `JobOperator.restart(executionId)` | Restarts the failed/stopped execution by ID per policy | `JobOperator`/`JobRepository` |
+| Retry an item/chunk | Item/chunk transaction and business operations | Fault-tolerant step |
+| Remote broker redelivery | Worker partition request or chunk request | Middleware/worker |
 
-Không lấy `retryLimit(3)` của step làm số lần scheduler được phép launch. Không dùng `RunIdIncrementer` để “restart” cùng logical work khi semantics kỳ/snapshot phải giữ nguyên.
+Do not treat a step's `retryLimit(3)` as the scheduler's launch retry count. Never use `RunIdIncrementer` to "restart" the same logical work when period/snapshot semantics must stay intact.
 
-### Khi nào cần chọn tự động restart?
+### When Should Auto-Restart Be Allowed?
 
-- Lỗi temporary và dữ liệu đầu vào đã **sealed**, có checkpoint/idempotency phù hợp.
-- Operator đã có policy cho phép retry theo số lần, backoff, thời gian và loại lỗi.
-- Worker cũ được xác minh không còn tiếp tục gây side effects ngoài transaction.
-- `FAILED/STOPPED` execution còn restartable theo framework.
+- The failure is transient, input data is **sealed**, and checkpoints/idempotency are in place.
+- Operators have defined an explicit retry policy covering attempt count, backoff, window, and allowed exception types.
+- Old workers are verified to no longer produce side effects outside transactions.
+- The `FAILED`/`STOPPED` execution is restartable per framework rules.
 
-Với thanh toán, ghi sổ hoặc external API trả timeout, **không auto-restart mù** khi chưa đối soát trạng thái `UNKNOWN`. Một lần launch mới không tự hoàn tác hoặc dedupe được tác dụng phụ đã xảy ra.
+For payments, ledger postings, or timed-out external APIs, **never blindly auto-restart** before reconciling `UNKNOWN` states. A fresh launch does not automatically undo or deduplicate side effects that already occurred.
 
-## 12. Stop và restart Job phân tán
+## 12. Stopping and Restarting Distributed Jobs
 
-`JobOperator` cung cấp các thao tác vận hành stop/restart theo API của Spring Batch; `JobExplorer` có thể được dùng để xem trạng thái và metadata.
+`JobOperator` provides stop/restart operational actions via Spring Batch's API; `JobExplorer` can inspect status and metadata.
 
-### Luồng stop an toàn
+### Safe Stop Flow
 
 ~~~mermaid
 flowchart TD
-    O["Operator yêu cầu stop"] --> P["JobOperator.stop(executionId)"]
-    P --> M["Manager/JobRepository ghi nhận yêu cầu STOPPING"]
-    M --> W["Workers kiểm tra stop theo lifecycle"]
-    W --> C["Hoàn tất/rollback tại boundary an toàn"]
-    C --> S["STOPPED khi hệ thống xác nhận"]
-    S --> R{"Được phép restart?"}
-    R -- "Có" --> N["Restart cùng JobInstance"]
-    R -- "Không" --> X["Điều tra + reconcile trước"]
+    O["Operator requests stop"] --> P["JobOperator.stop(executionId)"]
+    P --> M["Manager/JobRepository records STOPPING request"]
+    M --> W["Workers check stop signal along lifecycle"]
+    W --> C["Commit/rollback at safe boundary"]
+    C --> S["STOPPED once system confirms"]
+    S --> R{"Allowed to restart?"}
+    R -- "Yes" --> N["Restart same JobInstance"]
+    R -- "No" --> X["Investigate + reconcile first"]
 ~~~
 
-Đây là **hành vi mục tiêu**, không phải cam kết một lệnh `stop` chấm dứt tức thì mọi thread/process. Spring Batch stop thường mang tính **cooperative**: một worker bị treo trong I/O, remote worker mất liên lạc hoặc một container đang crash có thể chưa chuyển trạng thái ngay.
+This is the **target behavior**, not a guarantee that `stop` halts every thread or process immediately. Spring Batch stopping is **cooperative**: a worker blocked on I/O, a disconnected remote worker, or a crashing container may delay state transitions.
 
-### Rủi ro khi “restart” bằng kill pod
+### Risks of "Restarting" by Killing Pods
 
-Kill manager pod không đồng nghĩa:
+Killing the manager pod does **not** guarantee:
 
-- Các remote workers đã dừng.
-- Transaction bên ngoài đã rollback.
-- `JobRepository` kịp ghi status terminal.
-- Broker sẽ không giao lại request cũ.
-- Input snapshot, partition mapping hoặc business dedupe vẫn còn hợp lệ.
+- Remote workers have stopped.
+- External transactions rolled back.
+- `JobRepository` flushed a terminal status.
+- The broker will not redeliver old requests.
+- Input snapshots, partition mappings, or business deduplication remain valid.
 
-Với hệ thống phân tán, cần quy trình xác minh `JobExecution`/`StepExecution`, tình trạng worker/broker và business effects. Nếu metadata kẹt ở `STARTED` do hard crash, không sửa trực tiếp các bảng `BATCH_*` theo cảm tính; xử lý bằng runbook/version-supported operations và kiểm toán trước restart.
+In distributed systems, verify `JobExecution`/`StepExecution`, worker/broker state, and business side effects. If metadata is stuck `STARTED` after a hard crash, never edit `BATCH_*` tables ad hoc; follow a version-supported runbook/tooling and audit before restarting.
 
-### Restart cùng JobInstance
+### Restarting the Same JobInstance
 
 ~~~text
 JobInstance:
@@ -666,24 +666,24 @@ JobInstance:
 Execution #501: FAILED
 Execution #502: COMPLETED after restart
 
-partition-0000: đã COMPLETED ở #501 -> có thể được giữ trạng thái completed
-partition-0001: FAILED ở #501 -> cần chạy lại theo checkpoint
-partition-0002: COMPLETED ở #501 -> không cần làm lại
+partition-0000: already COMPLETED in #501 -> may stay completed
+partition-0001: FAILED in #501 -> must rerun from checkpoint
+partition-0002: COMPLETED in #501 -> no need to redo
 ~~~
 
-Đây là kết quả **dự kiến khi partitioning/restart được cấu hình đúng**, không phải đảm bảo tuyệt đối cho mọi custom splitter hoặc khi input plan thay đổi. Phải giữ mapping logical partition name → input range/file ổn định.
+This is the **expected outcome when partitioning/restart is properly configured**, not an absolute guarantee for arbitrary custom splitters or changing input plans. Keep logical partition name → input range/file mappings stable.
 
-## 13. Thiết kế idempotency khi remote worker bị giao lại
+## 13. Designing Idempotency When Remote Workers Redeliver
 
-Một launcher chỉ quyết định **JobInstance identity**. Nó không thể ngăn mọi duplicate business operation phát sinh khi:
+A launcher only establishes **`JobInstance` identity**. It cannot prevent duplicate business operations when:
 
-- Chunk transaction đã commit, manager mất reply.
-- Broker redeliver cùng request.
-- Remote worker cũ vẫn chạy sau timeout nhưng manager khởi động worker mới.
-- Job restart và reader đọc lại item kể từ checkpoint cũ.
-- Hai partitions bị overlap do partitioner chia sai.
+- A chunk transaction commits, but the manager loses the reply.
+- The broker redelivers the same request.
+- An old remote worker keeps running after timeout while the manager starts a new worker.
+- The job restarts and the reader re-reads items from the last checkpoint.
+- Two partitions overlap due to a buggy partitioner.
 
-### Ba mức identity thường cần
+### Three Identity Levels Typically Required
 
 ~~~text
 JobInstance identity:
@@ -696,12 +696,12 @@ Business operation identity:
   (tenantId, operationId)
 ~~~
 
-**Không dùng `StepExecutionId` làm business operation ID**: execution ID có thể thay khi restart, còn việc ghi tiền/ledger vẫn là **cùng operation**.
+**Never use `StepExecutionId` as a business operation ID**: execution IDs change on restart, whereas a financial posting or ledger write represents **the same operation**.
 
-### Ví dụ chống ghi trùng tại đích
+### Example: Preventing Duplicate Writes at the Destination
 
 ~~~sql
--- PostgreSQL: unique business key độc lập JobExecutionId.
+-- PostgreSQL: unique business key independent of JobExecutionId.
 CREATE TABLE imported_order (
     tenant_id       VARCHAR(80)  NOT NULL,
     operation_id    VARCHAR(160) NOT NULL,
@@ -713,27 +713,27 @@ CREATE TABLE imported_order (
 );
 ~~~
 
-Khi worker retry/restart, writer phải dùng **cùng operation ID**. Nếu key đã tồn tại, xác minh payload/semantics tương đương và xem đó là replay hợp lệ; nếu payload khác, báo conflict/quarantine chứ không âm thầm `ON CONFLICT DO NOTHING` cho mọi lỗi.
+When a worker retries or restarts, the writer must emit **the same operation ID**. If the key already exists, verify payload/semantic equivalence and treat it as a valid replay; if payloads differ, raise a conflict/quarantine rather than blindly running `ON CONFLICT DO NOTHING` for all errors.
 
-**Với HTTP/broker side effects:** Database unique key tại worker **không đủ** để bảo vệ API bên ngoài nếu một request đã gửi trước khi transaction rollback. Dùng provider-side idempotency key, transactional outbox/inbox, durable operation intent và reconciliation theo thiết kế.
+**For HTTP/broker side effects:** A DB unique key on the worker **is not enough** to protect external APIs if a request was sent before transaction rollback. Use provider-side idempotency keys, transactional outbox/inbox tables, durable operation intents, and reconciliation by design.
 
-## 14. Scheduler backfill, missed run và overlap qua ngày
+## 14. Scheduler Backfill, Missed Runs, and Cross-Day Overlap
 
-Một job mất 5 giờ trong khi lịch chạy mỗi 4 giờ. Nếu scheduler không có overlap policy, có thể có **hai JobInstances khác kỳ** cùng chạy, tranh chấp DB/CPU và gây cập nhật thứ tự sai.
+A job takes 5 hours while scheduled every 4 hours. Without an overlap policy, **two `JobInstance`s for different periods** can run concurrently, contending on DB/CPU and producing out-of-order updates.
 
-### Ba chính sách khác nhau
+### Three Distinct Policies
 
-| Chính sách | Ý nghĩa | Cần quyết định thêm |
+| Policy | Meaning | Additional Decisions Needed |
 | --- | --- | --- |
-| **Skip when active** | Nếu job đang chạy, bỏ lịch mới | Kỳ bị bỏ sẽ backfill hay vĩnh viễn không chạy? |
-| **Queue/coalesce** | Ghi pending run, chạy lần lượt | Queue bền vững, thứ tự theo business date, giới hạn backlog |
-| **Allow overlap** | Cho phép nhiều ngày/kỳ xử lý song song | Snapshot, isolation, resource quota và cross-period business conflicts |
+| **Skip when active** | Drop new trigger if job is running | Will the skipped period be backfilled or permanently skipped? |
+| **Queue/coalesce** | Record pending run and execute sequentially | Durable queue, business-date ordering, backlog cap |
+| **Allow overlap** | Permit multiple days/periods to run concurrently | Snapshots, isolation, resource quotas, cross-period business conflicts |
 
-Một scheduler lock chỉ chống **trùng cùng lịch** không nhất thiết chặn một JobInstance cho hôm trước đang chạy và một JobInstance khác cho hôm nay bắt đầu. Nếu đầu vào hoặc tài nguyên đích phụ thuộc thứ tự, cần **business run coordinator**.
+A scheduler lock that only blocks **duplicate launches of the same schedule** does not necessarily stop yesterday's running `JobInstance` from overlapping with today's new `JobInstance`. If inputs or destination resources depend on ordering, you need a **business run coordinator**.
 
-### Backfill phải explicit
+### Backfill Must Be Explicit
 
-Thay vì đổi clock hệ thống hoặc tạo identifying UUID:
+Instead of shifting the system clock or generating an identifying UUID:
 
 ~~~text
 Request backfill:
@@ -743,45 +743,45 @@ Request backfill:
   triggeredBy=OPERATOR (non-identifying)
 ~~~
 
-Nếu instance ngày 20 đã `COMPLETED` nhưng muốn xử lý **dữ liệu đã chỉnh sửa**, cần policy riêng cho reprocessing/new snapshot và business idempotency, không đơn giản dùng `JobLauncher.run` với timestamp khác để lách status `COMPLETED`.
+If day 20's instance is already `COMPLETED` and you need to process **corrected data**, establish an explicit policy for reprocessing/new snapshots and business idempotency—never simply call `JobLauncher.run` with a different timestamp to bypass `COMPLETED`.
 
-### Timezone, DST và lịch ngày
+### Timezone, DST, and Business Calendars
 
-Scheduler có thể chạy theo timezone cụ thể, còn timestamp log lưu UTC; business date cần được chốt theo **timezone nghiệp vụ**. Trong ví dụ Việt Nam, `Asia/Ho_Chi_Minh` không có chuyển DST theo quy tắc hiện hành, nhưng kiến trúc đa quốc gia có thể gặp giờ bị lặp hoặc bị bỏ qua khi đổi DST.
+The scheduler may run in a specific timezone while log timestamps use UTC; `businessDate` must be fixed in the **business timezone**. In our Vietnam example, `Asia/Ho_Chi_Minh` currently has no DST transitions, but multi-country architectures face skipped or repeated hours during DST changes.
 
-Nên tách `scheduledFireTime` và `businessDate`, có cách xác định **ngày dữ liệu chuẩn** khi trigger trễ/missed run. Khi cần tính lại lịch lịch sử, không suy business date từ `LocalDate.now()` của một pod chạy muộn mà không có quy tắc.
+Separate `scheduledFireTime` from `businessDate`, with clear rules to determine the **canonical data date** for late or missed triggers. When backfilling historical schedules, never infer `businessDate` from a late pod's `LocalDate.now()` without explicit rules.
 
-## 15. Điều phối nhiều manager jobs và tài nguyên
+## 15. Coordinating Multiple Manager Jobs and Shared Resources
 
-Đôi khi một scheduler chạy nhiều jobs/flows độc lập: `importOrdersJob`, `enrichCustomersJob` và `publishReportJob`. Chúng có thể chia sẻ business database và downstream API.
+Sometimes a scheduler runs multiple independent jobs/flows: `importOrdersJob`, `enrichCustomersJob`, and `publishReportJob`. They may share the business database and downstream APIs.
 
-### Resource budget
+### Resource Budget
 
 ~~~text
-Số manager jobs đang active
-  × số partition worker/manager
-  × số chunk threads/worker
-  × số connections và external requests/worker
+Active manager jobs
+  × partition workers per manager
+  × chunk threads per worker
+  × DB connections and external requests per worker
 
-→ tổng tải có thể vượt DB pool/broker/API quota.
+→ aggregate load can exceed DB pool, broker, or API quotas.
 ~~~
 
-Công thức chỉ là **mô tả nguy cơ nhân concurrency**, không phải số connections chính xác. Reader có thể giữ cursor connection riêng, JobRepository có datasource riêng, worker có HTTP pool riêng.
+This formula illustrates **concurrency multiplication risk**, not exact connection math. Readers may hold dedicated cursor connections, `JobRepository` may have its own datasource, and workers may maintain separate HTTP pools.
 
-### Kiểm soát từ launcher xuống worker
+### Controlling Concurrency from Launcher Down to Workers
 
-1. Giới hạn **số JobExecutions active** nếu chạy nhiều kỳ/job.
-2. Chọn `gridSize` và worker concurrency theo benchmark thực tế.
-3. Giới hạn chunk threads nếu worker step multi-threaded.
-4. Đặt pool size, timeout, backpressure và rate limit phù hợp downstream.
-5. Giữ metadata repository đủ capacity; không dùng nó như hàng đợi xử lý toàn bộ business messages.
-6. Theo dõi latency, retry/rollback, queue lag và business throughput.
+1. Cap **active `JobExecution`s** across periods and jobs.
+2. Size `gridSize` and worker concurrency from real benchmarks.
+3. Cap chunk threads if worker steps are multi-threaded.
+4. Set pool sizes, timeouts, backpressure, and rate limits aligned with downstream capacity.
+5. Keep metadata repository capacity healthy; do not use it as a queue for all business messages.
+6. Monitor latency, retries/rollbacks, queue lag, and business throughput.
 
-**Không tăng `TaskExecutorJobLauncher` pool để xử lý vấn đề DB bottleneck.** Launcher chỉ cho phép nhiều JobExecutions cùng chạy; nếu database đã bão hòa, throughput có thể giảm.
+**Never enlarge the `TaskExecutorJobLauncher` pool to fix a DB bottleneck.** The launcher pool only lets more `JobExecution`s start concurrently; if the database is already saturated, throughput may drop.
 
-## 16. Log, metrics và tracing qua manager/worker
+## 16. Logs, Metrics, and Tracing Across Manager and Workers
 
-Một launch request nên tạo được đường truy vết:
+A launch request should establish a clear trace path:
 
 ~~~text
 scheduler trigger
@@ -789,63 +789,63 @@ scheduler trigger
   -> JobInstanceId + JobExecutionId
   -> managerStep/partitionName
   -> worker StepExecutionId
-  -> message correlationId (nếu remote)
+  -> message correlationId (if remote)
   -> business operation ID
 ~~~
 
-| Event | Trường đáng có | Thời điểm ghi |
+| Event | Useful Fields | When Recorded |
 | --- | --- | --- |
-| `job_launch_requested` | jobName, businessDate, sourceVersion, triggerSource | Nhận trigger |
-| `job_launch_accepted` | JobExecutionId, JobInstanceId, status | Repository đã ghi nhận |
-| `job_launch_duplicate` | identifying parameters, existing execution nếu xác minh được | Trigger bị chặn/coalesce |
-| `job_started` | JobExecutionId, start time | Job thực sự bắt đầu |
-| `partition_dispatched` | partitionName, worker step, correlationId | Manager gửi work |
-| `partition_finished` | StepExecutionId, status, read/write/skip/rollback counters | Worker kết thúc |
-| `job_finished` | JobExecutionId, BatchStatus, ExitStatus, duration | Job terminal |
-| `job_restart_requested` | prior execution ID, reason, operator | Trước restart |
-| `external_effect_unknown` | business operation key, reason code | Cần reconciliation |
+| `job_launch_requested` | jobName, businessDate, sourceVersion, triggerSource | On trigger receipt |
+| `job_launch_accepted` | JobExecutionId, JobInstanceId, status | After repository accepts |
+| `job_launch_duplicate` | identifying parameters, existing execution if identified | Trigger blocked/coalesced |
+| `job_started` | JobExecutionId, start time | Job actually starts |
+| `partition_dispatched` | partitionName, worker step, correlationId | Manager dispatches work |
+| `partition_finished` | StepExecutionId, status, read/write/skip/rollback counters | Worker completes |
+| `job_finished` | JobExecutionId, BatchStatus, ExitStatus, duration | Job reaches terminal state |
+| `job_restart_requested` | prior execution ID, reason, operator | Before restart |
+| `external_effect_unknown` | business operation key, reason code | Requires reconciliation |
 
-**Một log `job_launch_accepted` không có nghĩa `job_finished(COMPLETED)`.** Nếu manager crash, event kết thúc có thể không được ghi; dùng `JobRepository` và giám sát process/worker/broker để xác định thực tế.
+**A `job_launch_accepted` log does not mean `job_finished(COMPLETED)`.** If the manager crashes, the finish event may never be logged; inspect `JobRepository` and process/worker/broker telemetry to verify real state.
 
-### Metrics nên có
+### Recommended Metrics
 
-- Job launches requested/accepted/duplicate/rejected theo job.
-- Running/failed/completed JobExecutions và Job duration.
+- Job launches requested/accepted/duplicate/rejected by job.
+- Running/failed/completed `JobExecution`s and job duration.
 - Active partitions, partition skew, worker queue/consumer lag.
-- Step read/write/skip/rollback và chunk commit rate.
-- JobRepository connection pool và create/update latency.
+- Step read/write/skip/rollback counts and chunk commit rate.
+- `JobRepository` connection pool usage and create/update latency.
 - Scheduler drift/misfire/backfill queue depth.
-- Business input expected, output unique, pending/unknown và reconciliation mismatches.
+- Expected business inputs, unique outputs, pending/unknown items, and reconciliation mismatches.
 
-Không gắn `JobExecutionId`, source IDs hoặc partitionNames không giới hạn làm nhãn metric dài hạn vì cardinality cao. Đưa identity chi tiết vào structured logs/audit có retention và quyền truy cập phù hợp.
+Do not put unbounded `JobExecutionId`, source IDs, or `partitionName`s into long-term metric labels due to high cardinality. Put granular identities into structured logs/audit records with appropriate retention and access controls.
 
-## 17. Health, readiness và graceful shutdown
+## 17. Health, Readiness, and Graceful Shutdown
 
-### Manager readiness
+### Manager Readiness
 
-Một pod scheduler nhận trigger khi `JobRepository` không kết nối được có thể thất bại trước khi tạo execution. Cần health/readiness và retry trigger có kiểm soát, nhưng **không** phát hiện outage bằng cách tạo identifying ID mới mỗi lần.
+A scheduler pod receiving a trigger while `JobRepository` is unreachable may fail before creating an execution. Implement health/readiness checks and bounded trigger retries—**never** work around outages by minting new identifying IDs on each attempt.
 
-### Worker readiness
+### Worker Readiness
 
-Worker remote chỉ nên nhận work khi có đủ kết nối tới metadata repository, broker và business DB theo kiến trúc. Nếu một dependency mất kết nối giữa chừng, cần timeout/backoff, rollback và trạng thái `FAILED/UNKNOWN` phù hợp.
+Remote workers should accept work only when connected to the metadata repository, broker, and business DB required by the architecture. If a dependency drops mid-run, apply timeouts/backoff, roll back safely, and record `FAILED`/`UNKNOWN` as appropriate.
 
-### Graceful shutdown
+### Graceful Shutdown
 
-Khi scale down hoặc rolling deploy:
+During scale-down or rolling deployments:
 
-1. Ngừng nhận **trigger/work mới**.
-2. Dừng dispatch với cơ chế scheduler/leader thích hợp.
-3. Cho in-flight chunk commit/rollback tại boundary an toàn.
-4. Chờ/báo cáo completion của worker và cập nhật metadata khi có thể.
-5. Nếu timeout vượt grace period, ghi nhận nguy cơ execution đang dở; operator reconcile trước restart.
+1. Stop accepting **new triggers/work**.
+2. Pause dispatch via the appropriate scheduler/leader mechanism.
+3. Let in-flight chunks commit or roll back at safe boundaries.
+4. Wait for/report worker completion and update metadata where possible.
+5. If grace period expires, flag the risk of an in-flight execution so operators reconcile before restarting.
 
-Kill container hoặc mất broker reply không đồng nghĩa transaction/HTTP effects đã rollback. Lệnh stop của Spring Batch mang tính cooperative; cần kiểm chứng toàn bộ remote workers thực sự ngừng.
+Killing containers or losing broker replies does not imply transactions or HTTP effects rolled back. Spring Batch stop is cooperative; verify that all remote workers actually stopped.
 
-## 18. Kiểm thử launcher và lịch phân tán
+## 18. Testing Launchers and Distributed Schedules
 
-### 18.1. Unit test identifying JobParameters
+### 18.1. Unit Testing Identifying JobParameters
 
-Nên tách việc tạo JobParameters thành hàm thuần được test độc lập:
+Extract `JobParameters` construction into a pure function that can be tested independently:
 
 ~~~java
 import java.time.LocalDate;
@@ -869,156 +869,156 @@ public final class ImportJobParametersFactory {
 }
 ~~~
 
-Test kỳ vọng hai triggers `SCHEDULER` và `OPERATOR` của **cùng ngày/snapshot** có **cùng identifying values**, dù `triggeredBy` khác. Không chỉ assert `JobParameters.equals(...)` toàn bộ nếu non-identifying field thay đổi; xác minh **identity được Spring Batch sử dụng** theo semantics của identifying parameters.
+Tests should assert that `SCHEDULER` and `OPERATOR` triggers for **the same date/snapshot** produce **identical identifying values**, even though `triggeredBy` differs. Do not merely assert full `JobParameters.equals(...)` if non-identifying fields differ; verify the **identity Spring Batch actually uses** per identifying parameter semantics.
 
-### 18.2. Integration test: cùng JobInstance được launch trùng
+### 18.2. Integration Test: Duplicate Launch of the Same JobInstance
 
-Với `JobRepository` dùng database thật:
+Against a real database `JobRepository`:
 
-1. Tạo một job có step chờ latch để bảo đảm execution đầu **chưa kết thúc**.
-2. Dùng hai threads hoặc hai processes gọi `JobLauncher.run(job, same identifying parameters)` gần đồng thời.
-3. Assert repository **không có hai active executions hợp lệ cho cùng một JobInstance** theo contract/framework cấu hình.
-4. Ghi nhận request còn lại bị reject/duplicate hoặc trạng thái tương ứng, không tự thay tham số để ép chạy.
-5. Giải phóng latch, xác minh metadata final và không tạo duplicate business output.
+1. Create a test job whose step blocks on a latch so the first execution **stays active**.
+2. Have two threads or processes call `JobLauncher.run(job, same identifying parameters)` nearly simultaneously.
+3. Assert the repository **never holds two valid active executions for the same `JobInstance`** per configured framework contract.
+4. Verify the other request receives a rejection/duplicate or corresponding status without mutating parameters to force execution.
+5. Release the latch, verify final metadata, and confirm no duplicate business output was written.
 
-Test cần DB và transaction manager giống môi trường production; test chỉ dùng in-memory Map hoặc một singleton `synchronized` **không chứng minh** an toàn across pods.
+The test must use a DB and transaction manager matching production; tests using only an in-memory Map or a singleton `synchronized` block **do not prove** multi-pod safety.
 
-### 18.3. Test async launcher
+### 18.3. Testing the Async Launcher
 
 ~~~text
 Given:
-  Job có step chờ tín hiệu từ test.
+  Job has a step waiting on a test signal.
 When:
-  launcher async nhận run(job, params).
+  Async launcher receives run(job, params).
 Then:
-  run(...) trả về JobExecution đã có ID.
-  JobExecution ngay lúc trả về không bắt buộc COMPLETED.
-  Sau khi giải phóng tín hiệu, monitor thấy status terminal.
+  run(...) returns a JobExecution with an assigned ID.
+  JobExecution immediately on return is not necessarily COMPLETED.
+  After releasing the signal, monitoring observes terminal status.
 ~~~
 
-Kiểm thử executor bị reject/queue full, process shutdown sớm và JobRepository còn execution chưa terminal. Mục tiêu không phải assert mọi lần async đều đúng trạng thái `STARTING` vì timing thread pool khác nhau.
+Test executor rejection/queue full, early process shutdown, and non-terminal executions remaining in `JobRepository`. Do not assert `STARTING` on every async run, as thread-pool scheduling timing varies.
 
-### 18.4. Test launcher đồng bộ + process exit
+### 18.4. Testing Synchronous Launcher + Process Exit
 
-Một CronJob runner cần:
+A CronJob runner must map:
 
-- `BatchStatus.COMPLETED` và exit code nghiệp vụ thành công → process exit code 0.
-- `FAILED`/không đạt publish gate → process exit code khác 0.
-- `STOPPED` hoặc trạng thái chưa xác nhận → không tự báo thành công.
-- Job launcher exception xảy ra trước execution → log/alert và exit code phù hợp.
+- `BatchStatus.COMPLETED` and passing business exit gate → process exit code 0.
+- `FAILED` / failed publish gate → non-zero process exit code.
+- `STOPPED` or unconfirmed state → must not report success.
+- `JobLauncher` exception before execution → log/alert and non-zero exit code.
 
-Test phải chờ job **thực sự terminal**, không chỉ chờ `run(...)` trả về trong launcher async.
+Tests must wait until the job is **truly terminal**, not merely until `run(...)` returns on an async launcher.
 
-### 18.5. Test restart và JobParameters
+### 18.5. Testing Restarts and JobParameters
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Launch lần đầu cùng ngày/snapshot | Tạo JobInstance/JobExecution hợp lệ |
-| Trigger trùng khi instance đang chạy | Không tự tạo logical work trùng |
-| Trigger trùng sau `COMPLETED` | Không chạy lại như một JobInstance mới ngoài policy |
-| Execution `FAILED`, restart được duyệt | Execution mới thuộc **cùng JobInstance** |
-| Backfill kỳ cũ | Nhận đúng businessDate/sourceVersion cũ |
-| Snapshot đổi cho cùng businessDate | Bị chặn hoặc tạo versioned run theo policy rõ |
-| `JobExecutionId` mới sau restart | Partition names và business operation keys vẫn ổn định |
-| Worker partition đã `COMPLETED` | Không tự chạy lại nếu restart policy giữ completed work |
-| Manager reply timeout | Không suy rằng worker chưa commit |
-| Kill manager pod | Runbook phát hiện workers/metadata còn dở |
-| Worker cũ vẫn active sau failover | Claim/fencing/idempotency không tạo effect trùng |
-| Remote broker redelivery | Request correlation và business output an toàn |
-| JobRepository outage | Không tạo JobInstance ngoài repository bằng workaround nguy hiểm |
-| DB pool thiếu/đối tác 429 | Backpressure và alert, không tăng launch pool mù |
+| First launch for date/snapshot | Creates valid `JobInstance`/`JobExecution` |
+| Duplicate trigger while instance runs | Does not spawn duplicate logical work |
+| Duplicate trigger after `COMPLETED` | Does not rerun as a new `JobInstance` outside policy |
+| `FAILED` execution with approved restart | New execution belongs to **the same `JobInstance`** |
+| Historical backfill | Uses exact historical `businessDate`/`sourceVersion` |
+| Snapshot changes for same `businessDate` | Blocked or creates a versioned run per explicit policy |
+| New `JobExecutionId` after restart | Partition names and business operation keys remain stable |
+| Worker partition already `COMPLETED` | Does not rerun when restart policy preserves completed work |
+| Manager reply timeout | Never assumes worker did not commit |
+| Manager pod killed | Runbook detects unfinished workers/metadata |
+| Old worker stays active after failover | Claim/fencing/idempotency prevent duplicate effects |
+| Remote broker redelivery | Request correlation and business output stay safe |
+| `JobRepository` outage | Does not create off-repository `JobInstance` via unsafe workarounds |
+| DB pool shortage / partner 429 | Backpressure and alerts, never blindly enlarging launch pool |
 
-### 18.6. Test partition concurrency và tập dữ liệu
+### 18.6. Testing Partition Concurrency and Datasets
 
-Với 4–8 partitions có input manifest cố định:
+With 4–8 partitions over a fixed input manifest:
 
-- Kiểm tra range/file/tenant của từng partition **không overlap** ngoài chủ đích.
-- Tổng union của partition inputs khớp source snapshot.
-- Các worker có `StepExecution` và `ExecutionContext` riêng.
-- Một worker `FAILED` rồi restart giữ logical partition name/input version.
-- Business output không nhân đôi khi replay chunk/request.
-- Sau khi job terminal, đối soát read/write/skip cùng **unique business keys**, không chỉ cộng counters.
+- Verify partition ranges/files/tenants **never overlap** unintentionally.
+- Verify the union of partition inputs matches the source snapshot.
+- Confirm workers maintain separate `StepExecution` and `ExecutionContext` entries.
+- Fail one worker, restart, and verify logical partition names/input versions are preserved.
+- Verify business outputs are not duplicated on chunk/request replay.
+- Once terminal, reconcile read/write/skip counts along with **unique business keys**, not counters alone.
 
-## 19. Runbook: job bị kích hoạt hai lần hoặc không hoàn tất
+## 19. Runbook: Job Triggered Twice or Incomplete
 
-1. **Xác định business period:** Job name, businessDate, sourceVersion, tenant group và identifying parameters.
-2. **Tra JobRepository:** Có bao nhiêu `JobInstance` cho logical work? Các `JobExecution` mang trạng thái nào?
-3. **Tìm nguồn trigger:** Pod `@Scheduled` nào, CronJob/Quartz/API/manual invocation nào đã gửi yêu cầu?
-4. **Phân biệt duplicate với restart:** Có cùng identifying parameters hay một tham số `run.id`/timestamp bị tạo mới?
-5. **Kiểm tra manager:** JobExecution có thực sự bắt đầu không, partition plan nào đã dispatch?
-6. **Kiểm tra workers:** `StepExecution` status, heartbeat, in-flight tasks, broker redelivery và reply correlation.
-7. **Đánh giá side effects:** Business ledger/unique operation keys, output snapshot, transactions và external API có trạng thái `UNKNOWN` nào?
-8. **Dừng cấp thêm work nếu cần:** Ngăn scheduler duplicate, giữ nguyên input seal; tránh kill workers không kiểm soát.
-9. **Khắc phục dependency:** JobRepository, broker, DB pool, API downstream, cấu hình versions và schema.
-10. **Khôi phục đúng cách:** Stop/restart thông qua các API/tool được hỗ trợ sau khi xác minh trạng thái cũ, không thêm identifying UUID để né lỗi.
-11. **Đối soát trước publish:** Mọi source key có outcome hợp lệ, không double effect, không mất/quarantine bị bỏ quên.
-12. **Cập nhật phòng ngừa:** Sửa scheduler leader/concurrency policy, thêm test simultaneous launch, restart, async rejection, redelivery và backfill.
+1. **Identify the business period:** job name, `businessDate`, `sourceVersion`, tenant group, and identifying parameters.
+2. **Query `JobRepository`:** How many `JobInstance`s exist for this logical work? What statuses do their `JobExecution`s hold?
+3. **Trace trigger sources:** Which `@Scheduled` pod, CronJob, Quartz trigger, API call, or manual launch submitted requests?
+4. **Distinguish duplicate from restart:** Did triggers share identifying parameters, or was a fresh `run.id`/timestamp generated?
+5. **Inspect manager:** Did `JobExecution` actually start, and which partition plan was dispatched?
+6. **Inspect workers:** `StepExecution` statuses, heartbeats, in-flight tasks, broker redeliveries, and reply correlation.
+7. **Assess side effects:** Business ledger/unique operation keys, output snapshots, transactions, and any external APIs in `UNKNOWN` state.
+8. **Halt further dispatch if needed:** Suppress duplicate scheduler triggers, keep input seal intact; avoid uncontrolled worker kills.
+9. **Fix dependencies:** `JobRepository`, broker, DB pool, downstream APIs, config versions, and schemas.
+10. **Recover properly:** Stop/restart via supported APIs/tools after verifying old state—never mint an identifying UUID to dodge errors.
+11. **Reconcile before publishing:** Every source key has a valid outcome, no double effects, and no lost/ignored quarantine records.
+12. **Prevent recurrence:** Fix scheduler leader/concurrency policy and add tests for simultaneous launches, restarts, async rejections, redelivery, and backfill.
 
-### Những điều tuyệt đối không nên làm
+### Things You Must Never Do
 
-- Mỗi worker gọi `JobLauncher.run(...)` với identifying timestamp riêng để “đánh dấu partition”.
-- Dùng `JobExplorer.findRunningJobExecutions(...)` làm distributed lock duy nhất.
-- Coi launcher async trả về là `COMPLETED`.
-- Tăng launch executor pool để bù database lock contention.
-- Mở JobInstance mới sau timeout mà không kiểm tra metadata của request cũ.
-- Tự cập nhật `BATCH_JOB_EXECUTION` thành `COMPLETED` cho đẹp dashboard.
-- Gọi thanh toán hoặc ghi ledger lần nữa bằng operation ID mới khi restart.
+- Have each worker call `JobLauncher.run(...)` with its own identifying timestamp to "mark a partition".
+- Use `JobExplorer.findRunningJobExecutions(...)` as the sole distributed lock.
+- Treat an async launcher return as `COMPLETED`.
+- Increase the launch executor pool to compensate for database lock contention.
+- Open a new `JobInstance` after a timeout without checking prior request metadata.
+- Manually update `BATCH_JOB_EXECUTION` to `COMPLETED` to make dashboards look green.
+- Re-send payments or ledger entries under a new operation ID on restart.
 
-## 20. Lựa chọn kiến trúc theo bối cảnh
+## 20. Choosing an Architecture by Context
 
-| Bối cảnh | Lựa chọn launch thường phù hợp | Lưu ý |
+| Context | Typical Suitable Launch Pattern | Notes |
 | --- | --- | --- |
-| Batch nhỏ, chạy độc lập trong một container | External scheduler + launcher đồng bộ | Exit code phản ánh job terminal |
-| Web/API nhận yêu cầu launch | Launcher bất đồng bộ + execution ID + monitor | Authorization, rate limit, không báo thành công sớm |
-| Nhiều app replicas đều có lịch | Chỉ một scheduler leader hoặc clustered scheduling | Repository/idempotency vẫn bắt buộc |
-| Partition local trên một JVM | Một manager JobExecution + local partition handler | Executor partition ≠ executor launcher |
-| Worker trên nhiều pods/JVM | Một manager launch + remote partitioning/messaging | Shared metadata, correlation, worker liveness |
-| Manager đọc/chia chunk, worker xử lý từ xa | Một manager launch + remote chunking | Broker redelivery và per-item idempotency |
-| Kỳ dữ liệu có thể backfill | Stable businessDate/sourceVersion và run registry | Không dùng random identifying run ID cho replay |
-| External effects có thể chưa rõ | Durable intent/outbox/reconciliation | Stop/restart chỉ khi outcome có bằng chứng |
+| Small standalone batch in one container | External scheduler + synchronous launcher | Process exit code reflects terminal job state |
+| Web/API accepting launch requests | Async launcher + execution ID + monitor | Authorization, rate limits, no premature success |
+| Multiple app replicas with schedules | Single scheduler leader or clustered scheduling | Repository and idempotency still required |
+| Local partitions in one JVM | Single manager `JobExecution` + local partition handler | Partition executor ≠ launcher executor |
+| Workers across multiple pods/JVMs | Single manager launch + remote partitioning/messaging | Shared metadata, correlation, worker liveness |
+| Manager reads/chunks, workers process remotely | Single manager launch + remote chunking | Broker redelivery and per-item idempotency |
+| Periods supporting backfill | Stable `businessDate`/`sourceVersion` + run registry | Never use random identifying run IDs for replay |
+| External effects may be uncertain | Durable intent/outbox/reconciliation | Stop/restart only with evidence-backed outcomes |
 
-### Quy tắc chọn nhanh
+### Quick Selection Rule
 
-**Một logical input snapshot → một JobInstance.** Scheduler có thể gửi nhiều trigger, job có thể có nhiều `JobExecution` khi restart, và manager có thể điều phối nhiều worker `StepExecution`. **Đừng nhầm ba cấp identity này.**
+**One logical input snapshot → one `JobInstance`.** The scheduler may emit multiple triggers, the job may have multiple `JobExecution`s across restarts, and the manager may orchestrate many worker `StepExecution`s. **Never confuse these three identity levels.**
 
-## 21. Bài tập tình huống
+## 21. Case Study Exercise
 
-Hệ thống xử lý 12 triệu records mỗi đêm bằng Spring Batch remote partitioning. Có ba pods ứng dụng đều bật `@Scheduled(cron="0 0 1 * * *")`, JobLauncher dùng thread pool async. Mỗi lần launch thêm `run.id=System.currentTimeMillis()` làm **identifying parameter**. Manager chia 16 partitions, worker ghi vào một database khác với `JobRepository` và phát sự kiện Kafka trực tiếp trong writer.
+A system processes 12 million records nightly using Spring Batch remote partitioning. Three application pods all enable `@Scheduled(cron="0 0 1 * * *")`, with `JobLauncher` backed by an async thread pool. Each launch adds `run.id=System.currentTimeMillis()` as an **identifying parameter**. The manager splits 16 partitions, and workers write to a different database from `JobRepository` while publishing Kafka events directly inside the writer.
 
-Đến 01:00:
+At 01:00:
 
-- Ba pods cùng gửi trigger cho một `businessDate`.
-- Scheduler thấy `JobLauncher.run(...)` trả về nhanh và log “Import completed”.
-- Có nhiều JobInstances cùng xử lý một source snapshot.
-- Một manager chết sau khi worker đã ghi dữ liệu nhưng trước khi nhận reply.
-- Một operator restart bằng `run.id` mới; database đích có duplicate rows và downstream nhận duplicate events.
+- All three pods fire triggers for the same `businessDate`.
+- The scheduler sees `JobLauncher.run(...)` return quickly and logs "Import completed".
+- Multiple `JobInstance`s process the exact same source snapshot simultaneously.
+- A manager dies after workers committed data but before receiving replies.
+- An operator restarts using a new `run.id`; the target database ends up with duplicate rows and downstream receives duplicate events.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao có thể sinh nhiều JobInstances dù dữ liệu cùng kỳ?
-2. Vì sao `JobLauncher.run(...)` trả về nhanh không chứng minh job hoàn tất?
-3. Nên thiết kế identifying `JobParameters` và source snapshot registration như thế nào?
-4. Ba pods cần phối hợp scheduler ra sao? Tại sao chỉ thêm một `if (no active jobs)` không đủ?
-5. Manager và remote workers cần chia sẻ những metadata nào?
-6. Sau khi manager chết, có thể khẳng định worker chưa commit không? Vì sao?
-7. Cần thay writer/Kafka path ra sao để hạn chế duplicate effects?
-8. Khi muốn restart đúng kỳ, nên thao tác với JobInstance/JobExecution nào?
-9. Bạn sẽ thêm những alerts/test nào để phát hiện sự cố trước production?
+1. Why could multiple `JobInstance`s be created even though the data is for the same period?
+2. Why does `JobLauncher.run(...)` returning quickly not prove the job completed?
+3. How should identifying `JobParameters` and source snapshot registration be designed?
+4. How should the three pods coordinate scheduling? Why is simply adding `if (no active jobs)` insufficient?
+5. What metadata must the manager and remote workers share?
+6. After the manager crashes, can you assume workers did not commit? Why or why not?
+7. How must the writer/Kafka path be changed to prevent duplicate effects?
+8. When restarting the period properly, which `JobInstance`/`JobExecution` should you operate on?
+9. Which alerts and tests would you add to catch these failures before production?
 
-**Định hướng trả lời:** Mỗi timestamp identifying tạo một JobInstance mới, khiến repository không nhận diện đó là cùng logical input. Dùng `businessDate` và `sourceVersion` đã seal làm identity ổn định, scheduler cluster/leader chống trigger lặp nhưng vẫn dùng `JobRepository` và business idempotency. Launcher async chỉ xác nhận execution được tạo/dispatch, phải monitor terminal status. Manager tạo worker `StepExecution`/ExecutionContext, không gọi JobLauncher ở từng worker. Timeout/reply loss có thể xảy ra sau commit; cần unique business operation key, outbox/inbox hoặc provider idempotency, đối soát trước restart. Restart cùng JobInstance theo policy, không thêm run ID mới. Test multi-replica launch, async state, executor rejection, partition redelivery, manager crash, broker duplicate và business reconciliation.
+**Answer guidance:** Every identifying timestamp creates a new `JobInstance`, preventing the repository from recognizing the same logical input. Use `businessDate` and a sealed `sourceVersion` as stable identity, and use cluster/leader scheduling to curb duplicate triggers while keeping `JobRepository` and business idempotency. An async launcher only confirms execution creation/dispatch; monitor terminal status. The manager creates worker `StepExecution`/`ExecutionContext`s rather than calling `JobLauncher` per worker. Timeouts/lost replies can occur after commit; enforce unique business operation keys, outbox/inbox or provider idempotency, and reconcile before restarting. Restart the same `JobInstance` per policy without minting a new run ID. Test multi-replica launches, async states, executor rejection, partition redelivery, manager crashes, broker duplicates, and business reconciliation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Running a Job](https://docs.spring.io/spring-batch/reference/job/running.html): `JobLauncher`, JobParameters và vận hành việc chạy job.
-- [Spring Batch Reference — Job Parameters](https://docs.spring.io/spring-batch/reference/job/running.html#jobparameters): identifying parameters và JobInstance.
-- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): repository và transaction khi tạo executions.
-- [Spring Batch Reference — JobOperator](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): các chức năng vận hành/metadata liên quan.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, partitioning và xử lý từ xa.
-- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking, remote partitioning và middleware.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint, completed steps và restart.
-- [Spring Batch API — TaskExecutorJobLauncher](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/support/TaskExecutorJobLauncher.html): launcher với executor.
-- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Scheduled`, cron và `TaskExecutor`.
-- [Kubernetes Documentation — CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): timezone, concurrencyPolicy, missed schedules và job retries.
-- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction scopes và commit boundaries.
+- [Spring Batch Reference — Running a Job](https://docs.spring.io/spring-batch/reference/job/running.html): `JobLauncher`, `JobParameters`, and running jobs.
+- [Spring Batch Reference — Job Parameters](https://docs.spring.io/spring-batch/reference/job/running.html#jobparameters): identifying parameters and `JobInstance`.
+- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): repository and transactions when creating executions.
+- [Spring Batch Reference — JobOperator](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): related operational/metadata capabilities.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and remote processing.
+- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking, remote partitioning, and middleware.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints, completed steps, and restart.
+- [Spring Batch API — TaskExecutorJobLauncher](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/support/TaskExecutorJobLauncher.html): launcher with executor.
+- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Scheduled`, cron, and `TaskExecutor`.
+- [Kubernetes Documentation — CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): timezone, `concurrencyPolicy`, missed schedules, and job retries.
+- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction scopes and commit boundaries.
 
-> **Ghi nhớ:** **Scheduler kích hoạt logical job; JobLauncher tạo JobExecution; manager step điều phối worker.** JobInstance phải có identifying parameters **ổn định theo kỳ/snapshot**, launcher async chỉ báo **đã khởi phát**, và nhiều replicas cần phối hợp trigger mà không làm mất rào chắn của `JobRepository`. Khi workload phân tán, restart và broker redelivery vẫn có thể lặp item: cần **checkpoint đúng, business idempotency, đối soát và quan sát đầy đủ** thay vì tạo JobInstance mới để né lỗi.
+> **Key Takeaway:** **The scheduler triggers the logical job; `JobLauncher` creates the `JobExecution`; the manager step coordinates workers.** A `JobInstance` must have **stable identifying parameters per period/snapshot**, an async launcher only reports **launch accepted**, and multiple replicas must coordinate triggers without bypassing `JobRepository` guardrails. For distributed workloads, restarts and broker redelivery can still replay items: rely on **accurate checkpoints, business idempotency, reconciliation, and full observability** instead of minting new `JobInstance`s to dodge errors.

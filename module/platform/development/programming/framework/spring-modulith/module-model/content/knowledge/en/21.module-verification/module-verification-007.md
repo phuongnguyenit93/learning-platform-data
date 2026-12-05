@@ -1,39 +1,39 @@
-# `throwIfPresent()` và thời điểm làm pipeline thất bại
+# `throwIfPresent()` and When to Fail the Pipeline
 
-Spring Modulith có thể phát hiện nhiều vi phạm kiến trúc trong cùng một lần kiểm tra. Để kiểm soát cách xử lý kết quả, API cung cấp `ApplicationModules.detectViolations()` và kiểu kết quả `Violations`. Phương thức `throwIfPresent()` ném chính đối tượng `Violations` nếu vẫn còn ít nhất một vi phạm.
+Spring Modulith can detect multiple architectural violations in a single check. To control how results are handled, the API provides `ApplicationModules.detectViolations()` and the `Violations` result type. The `throwIfPresent()` method throws the `Violations` object itself if at least one violation remains.
 
-Điểm quan trọng là phát hiện vi phạm và làm build thất bại là hai bước riêng. `detectViolations()` thu thập kết quả; `filter()` cho phép giữ lại những vi phạm cần xử lý; `throwIfPresent()` biến kết quả còn lại thành exception. Khi lời gọi này nằm trong một bài test được CI thực thi và exception không bị nuốt, test thất bại và pipeline có thể dừng trước khi đóng gói hoặc triển khai artifact.
+The key distinction is that detecting violations and failing the build are two separate steps. `detectViolations()` collects results; `filter()` lets you retain the violations to act on; `throwIfPresent()` turns remaining results into an exception. When this call sits inside a test executed by CI and the exception is not swallowed, the test fails and the pipeline can stop before packaging or deploying artifacts.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `ApplicationModules.detectViolations()` và `Violations.throwIfPresent()`.
-- Phân biệt `verify()` với `detectViolations()`.
-- Đọc danh sách thông báo bằng `getMessages()` và kiểm tra kết quả bằng `hasViolations()`.
-- Dùng `filter()` để áp dụng ngoại lệ chuyển đổi có kiểm soát.
-- Đặt kiểm tra kiến trúc ở đúng giai đoạn để pull request hoặc CI thất bại khi còn vi phạm.
-- Phân biệt chế độ báo cáo, chế độ chặn build và kiểm tra lúc ứng dụng khởi động.
-- Tránh vô tình làm pipeline xanh bằng cách bắt hoặc bỏ qua exception.
+- Explain the roles of `ApplicationModules.detectViolations()` and `Violations.throwIfPresent()`.
+- Distinguish `verify()` from `detectViolations()`.
+- Read the list of messages with `getMessages()` and check results with `hasViolations()`.
+- Use `filter()` to apply controlled transition exceptions.
+- Place architectural checks at the right stage so pull requests or CI fail when violations remain.
+- Distinguish report-only mode, build-blocking gate mode, and application startup verification.
+- Avoid accidentally turning the pipeline green by catching or ignoring exceptions.
 
-## Kết quả kiểm tra kiến trúc được biểu diễn như thế nào?
+## How Are Architectural Verification Results Represented?
 
-`ApplicationModules` mô hình hóa các application module và thực hiện những kiểm tra kiến trúc được cấu hình. Các quy tắc mặc định bao gồm:
+`ApplicationModules` models application modules and executes the configured architectural checks. Default rules include:
 
-- Đồ thị dependency giữa các module không có chu trình.
-- Module chỉ truy cập type của module khác thông qua package API được công bố; truy cập package nội bộ bị từ chối, trừ trường hợp module mở.
-- Nếu khai báo `allowedDependencies`, module chỉ được phụ thuộc vào những module hoặc named interface được cho phép.
-- Nếu jMolecules ArchUnit có trên classpath, các quy tắc kiến trúc bổ sung tương ứng cũng có thể được thực hiện.
+- The dependency graph between modules has no cycles.
+- Modules only access types of other modules through exposed API packages; internal package access is rejected, except for open modules.
+- If `allowedDependencies` is declared, a module may only depend on the permitted modules or named interfaces.
+- If jMolecules ArchUnit is on the classpath, the corresponding additional architectural rules may also run.
 
-Khi phát hiện vi phạm, Spring Modulith cần cung cấp thông tin để nhóm xác định module, package hoặc dependency gây ra vấn đề. API có hai cách sử dụng chính:
+When violations are detected, Spring Modulith needs to provide details so the team can identify the module, package, or dependency causing the problem. The API has two main usage patterns:
 
 ```java
 ApplicationModules.of(Application.class).verify();
 ```
 
-`verify()` thực hiện các kiểm tra và ném exception nếu phát hiện vi phạm. Đây là cách ngắn gọn khi mọi vi phạm đều phải làm test thất bại.
+`verify()` runs checks and throws an exception if violations are detected. This is the concise form when every violation must fail the test.
 
-Khi cần xem, lọc hoặc xử lý kết quả trước khi quyết định thất bại, dùng:
+When you need to inspect, filter, or process results before deciding to fail, use:
 
 ```java
 var violations = ApplicationModules.of(Application.class)
@@ -42,48 +42,48 @@ var violations = ApplicationModules.of(Application.class)
 violations.throwIfPresent();
 ```
 
-`detectViolations()` trả về một đối tượng `Violations`, kể cả khi không có vi phạm. Đối tượng này chứa các lỗi kiến trúc đã phát hiện và cho phép xử lý kết quả trước khi ném exception.
+`detectViolations()` returns a `Violations` object even when no violations exist. This object holds detected architectural errors and lets you process the results before throwing an exception.
 
-## `throwIfPresent()` thực hiện điều gì?
+## What Does `throwIfPresent()` Do?
 
-`Violations` là một kiểu kết quả kế thừa `RuntimeException`. Nó vừa lưu tập vi phạm, vừa có thể được ném ra như một exception. Phương thức:
+`Violations` is a result type extending `RuntimeException`. It both stores the violation set and can be thrown as an exception. The method:
 
 ```java
 violations.throwIfPresent();
 ```
 
-có hành vi:
+behaves as follows:
 
-- Nếu không có vi phạm, phương thức kết thúc bình thường.
-- Nếu còn ít nhất một vi phạm, phương thức ném chính đối tượng `Violations`.
-- Exception mang thông tin tổng hợp để test framework và log hiển thị nguyên nhân thất bại.
+- If there are no violations, the method completes normally.
+- If at least one violation remains, the method throws the `Violations` object itself.
+- The exception carries aggregated details so test frameworks and logs display the failure cause.
 
-Vì đây là unchecked exception, không cần khai báo `throws` trong chữ ký method. Tuy nhiên, nếu lời gọi nằm trong test, exception cần được để lan ra ngoài để JUnit đánh dấu test thất bại.
+Because this is an unchecked exception, no `throws` clause is needed in the method signature. However, if the call is inside a test, the exception must propagate out so JUnit marks the test as failed.
 
-## Phân biệt `verify()` và `detectViolations()`
+## Distinguishing `verify()` and `detectViolations()`
 
-Hai phương thức đều chạy các quy tắc verification nhưng phục vụ hai kiểu điều khiển khác nhau:
+Both methods run verification rules, yet serve two different control styles:
 
-| API | Kết quả | Hành vi khi có vi phạm | Khi phù hợp |
+| API | Return value | Behavior on violation | When appropriate |
 |---|---|---|---|
-| `verify()` | Trả về `ApplicationModules` nếu thành công | Ném exception ngay | Mọi vi phạm đều phải chặn |
-| `detectViolations()` | Trả về `Violations` | Không tự ném chỉ vì phát hiện; caller quyết định | Cần xem thông báo, lọc hoặc báo cáo |
-| `Violations.throwIfPresent()` | `void` | Ném `Violations` nếu kết quả còn vi phạm | Chốt quyết định fail sau khi xử lý |
+| `verify()` | Returns `ApplicationModules` on success | Throws an exception immediately | Every violation must block |
+| `detectViolations()` | Returns `Violations` | Does not throw on detection alone; caller decides | Need to inspect messages, filter, or report |
+| `Violations.throwIfPresent()` | `void` | Throws `Violations` if violations remain | Finalize the fail decision after processing |
 
-Một điểm khác biệt trong API là `verify()` chỉ thực hiện các verification nếu chúng chưa được chạy trước đó trên instance tương ứng. `detectViolations()` luôn thực hiện lại các verification mỗi lần được gọi. Điều này hữu ích khi cần chủ động lấy kết quả mới trong một luồng xử lý.
+One API difference is that `verify()` only runs verifications if they have not previously run on that instance. `detectViolations()` always re-runs verifications every time it is called. This is useful when you need fresh results in a processing flow.
 
-Nếu không cần lọc hoặc thu thập kết quả riêng, `verify()` là lựa chọn đơn giản. `detectViolations()` kết hợp `throwIfPresent()` hữu ích khi nhóm cần kiểm soát chính xác vi phạm nào được chấp nhận tạm thời trước khi quyết định fail.
+If you do not need custom filtering or result collection, `verify()` is the simpler choice. `detectViolations()` paired with `throwIfPresent()` is useful when the team needs precise control over which violations are temporarily accepted before deciding to fail.
 
-## Đọc thông báo trước khi làm test thất bại
+## Reading Messages Before Failing the Test
 
-`Violations` cung cấp các phương thức để kiểm tra kết quả:
+`Violations` provides methods to inspect results:
 
-- `hasViolations()` trả về `true` nếu còn vi phạm.
-- `getMessages()` trả về danh sách thông báo của tất cả vi phạm.
-- `getMessage()` trả về thông báo tổng hợp của exception.
-- `filter(Predicate<Violation>)` tạo một `Violations` mới chỉ chứa những vi phạm thỏa predicate.
+- `hasViolations()` returns `true` if violations remain.
+- `getMessages()` returns the list of messages for all violations.
+- `getMessage()` returns the aggregated exception message.
+- `filter(Predicate<Violation>)` creates a new `Violations` containing only violations matching the predicate.
 
-Ví dụ, in toàn bộ thông báo trước khi ném exception:
+For example, printing all messages before throwing:
 
 ```java
 var violations = ApplicationModules.of(Application.class)
@@ -96,15 +96,15 @@ if (violations.hasViolations()) {
 violations.throwIfPresent();
 ```
 
-Đoạn code này vẫn làm test thất bại nếu có vi phạm. Việc in thông báo chỉ giúp log CI thể hiện rõ nguyên nhân; nó không thay đổi quyết định chặn build.
+This snippet still fails the test when violations exist. Printing messages only helps CI logs display causes clearly; it does not alter the build-blocking decision.
 
-Nếu cần báo cáo nhưng chưa muốn chặn, có thể chỉ gọi `detectViolations()` và xuất `getMessages()` ra log hoặc report mà chưa gọi `throwIfPresent()`. Cần ghi rõ đây là chế độ quan sát; pipeline vẫn có thể xanh dù kiến trúc còn vi phạm.
+If you need reporting without blocking yet, you can call `detectViolations()` and output `getMessages()` to logs or reports without calling `throwIfPresent()`. Document clearly that this is observation mode; the pipeline can still pass even while architectural violations exist.
 
-## Lọc vi phạm trong giai đoạn chuyển đổi
+## Filtering Violations During Migration
 
-Trong một codebase cũ, nhóm có thể cần thời gian xử lý một số dependency đã tồn tại. `filter()` cho phép giữ lại các vi phạm cần tiếp tục làm test thất bại và loại khỏi kết quả những ngoại lệ đã được chấp nhận tạm thời.
+In a legacy codebase, a team may need time to resolve existing dependencies. `filter()` lets you keep the violations that should still fail the test while excluding temporarily approved exceptions from the result.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 var violations = ApplicationModules.of(Application.class)
@@ -116,15 +116,15 @@ var violations = ApplicationModules.of(Application.class)
 violations.throwIfPresent();
 ```
 
-Predicate trên giữ lại các vi phạm không chứa thông điệp ngoại lệ đã định danh. Nếu chỉ còn các vi phạm thuộc diện được chấp nhận tạm thời, `throwIfPresent()` kết thúc bình thường. Những vi phạm khác vẫn làm test thất bại.
+The predicate above keeps violations that do not contain the designated exception message. If only temporarily accepted violations remain, `throwIfPresent()` completes normally. Other violations still fail the test.
 
-Đây là cơ chế chuyển đổi, không phải cách bỏ qua kiểm tra lâu dài. Lọc dựa trên nội dung thông báo có thể nhạy với thay đổi câu chữ giữa các phiên bản. Hãy giới hạn điều kiện thật hẹp, ghi lý do, người phụ trách và thời hạn gỡ bỏ. Không lọc theo từ khóa rộng như tên package chung hoặc tên module vì có thể che cả lỗi mới.
+This is a transitional mechanism, not a way to ignore checks permanently. Message-based filtering can be sensitive to wording changes across versions. Keep the condition very narrow, and record the reason, owner, and removal deadline. Do not filter on broad keywords such as generic package names or module names, as that can mask new errors.
 
-Khi có thể, hãy sửa boundary và xóa ngoại lệ sớm. Nếu nhóm không thể giải thích chính xác một vi phạm được lọc đại diện cho điều gì, không nên đưa nó vào allowlist.
+Whenever possible, fix the boundary and remove the exception early. If the team cannot explain exactly what a filtered violation represents, do not put it into the allowlist.
 
-## Đặt `throwIfPresent()` trong bài test kiến trúc
+## Placing `throwIfPresent()` in an Architecture Test
 
-Một cách phổ biến là tạo test riêng cho cấu trúc module:
+A common approach is creating a dedicated test for module structure:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -141,9 +141,9 @@ class ModuleVerificationTests {
 }
 ```
 
-Khi không có vi phạm, test kết thúc thành công. Khi còn vi phạm, `throwIfPresent()` ném `Violations`; JUnit ghi nhận test thất bại và build tool trả về mã thoát khác 0 nếu test task được thực thi.
+When there are no violations, the test passes. When violations remain, `throwIfPresent()` throws `Violations`; JUnit records the test failure and the build tool returns a non-zero exit code if the test task executes.
 
-Nếu không cần xử lý kết quả, test có thể ngắn hơn:
+If no custom result handling is needed, the test can be shorter:
 
 ```java
 @Test
@@ -152,54 +152,54 @@ void verifiesModuleStructure() {
 }
 ```
 
-Hai cách đều phù hợp để đặt hàng rào kiến trúc trong CI. Chọn cách thứ nhất khi cần lọc ngoại lệ hoặc in thông báo có chủ đích; chọn cách thứ hai khi toàn bộ vi phạm đều phải bị từ chối.
+Both approaches work well for establishing an architectural gate in CI. Choose the first when you need to filter exceptions or intentionally print messages; choose the second when every violation must be rejected.
 
-## Thời điểm nào nên làm pipeline thất bại?
+## When Should the Pipeline Fail?
 
-Với kiểm tra boundary giữa các module, thời điểm phù hợp thường là giai đoạn test/verification của pull request, trước khi artifact được phát hành hoặc triển khai.
+For checking boundaries between modules, the right place is usually the test/verification stage of a pull request, before artifacts are published or deployed.
 
 ```mermaid
 flowchart LR
-    Compile[Compile] --> Tests[Unit và integration tests]
+    Compile[Compile] --> Tests[Unit and integration tests]
     Tests --> Architecture[Module verification]
     Architecture --> Package[Package artifact]
     Package --> Publish[Publish]
     Publish --> Deploy[Deploy]
 ```
 
-Trong thực tế, bài test kiến trúc có thể chạy cùng test suite ở bước `Tests`. Sơ đồ nhấn mạnh vị trí logic của gate: CI cần chạy test trước khi cho phép các bước phát hành tiếp tục.
+In practice, the architecture test can run alongside the test suite in the `Tests` step. The diagram highlights the logical position of the gate: CI must run tests before allowing release steps to proceed.
 
-Ví dụ với Gradle:
+Example with Gradle:
 
 ```bash
 ./gradlew check
 ```
 
-Với Java plugin tiêu chuẩn, task `check` phụ thuộc vào `test` và các verification task được cấu hình. Đảm bảo test kiến trúc nằm trong source set/task được chạy bởi `check`.
+With the standard Java plugin, the `check` task depends on `test` and configured verification tasks. Ensure the architecture test resides in a source set/task executed by `check`.
 
-Ví dụ với Maven:
+Example with Maven:
 
 ```bash
 mvn verify
 ```
 
-Lifecycle `verify` đi qua các phase trước đó, trong đó có `test`. Hãy kiểm tra cấu hình Surefire/Failsafe và profile để chắc chắn bài test kiến trúc không bị bỏ qua.
+The `verify` lifecycle passes through preceding phases, including `test`. Check Surefire/Failsafe and profile configurations to be sure the architecture test is not skipped.
 
-Pipeline chỉ thất bại nếu tất cả điều kiện sau được thỏa mãn:
+The pipeline only fails if all of the following conditions hold:
 
-1. Bài test chứa lời gọi `verify()` hoặc `throwIfPresent()` thực sự được chạy.
-2. Kết quả còn ít nhất một vi phạm sau khi áp dụng filter.
-3. Exception không bị bắt rồi bỏ qua.
-4. Build task hoặc CI job coi test thất bại là lỗi chặn, không cấu hình cho phép failure.
-5. Các bước package, publish và deploy phụ thuộc vào job verification thành công.
+1. The test containing `verify()` or `throwIfPresent()` actually runs.
+2. At least one violation remains after applying any filter.
+3. The exception is not caught and ignored.
+4. The build task or CI job treats test failures as blocking errors rather than allowing failure.
+5. Package, publish, and deploy steps depend on the verification job succeeding.
 
-Nếu test được đánh dấu disabled, task bị skip, profile không chạy test hoặc CI cho phép job failure, vi phạm có thể không chặn được pipeline dù code test đã đúng.
+If a test is disabled, a task is skipped, a profile omits tests, or CI allows the job to fail, violations may fail to block the pipeline even though the test code is correct.
 
-## Ví dụ: phân biệt report-only và blocking gate
+## Example: Distinguishing Report-Only from a Blocking Gate
 
-Giả sử nhóm đang chuyển module `orders` và `inventory` sang dependency một chiều. Nhóm muốn ghi nhận mọi vi phạm trong vài pull request đầu để ước lượng công việc, sau đó chuyển sang chế độ chặn.
+Suppose a team is migrating `orders` and `inventory` to a one-way dependency. The team wants to record all violations during the first few pull requests to estimate effort, then switch to blocking mode.
 
-**Giai đoạn báo cáo:**
+**Reporting phase:**
 
 ```java
 @Test
@@ -211,9 +211,9 @@ void reportsCurrentArchitectureViolations() {
 }
 ```
 
-Test này không thất bại chỉ vì có vi phạm, vì không gọi `throwIfPresent()` và không có assertion yêu cầu kết quả rỗng. Nó phù hợp để khảo sát hiện trạng nhưng không phải gate.
+This test does not fail just because violations exist, because it neither calls `throwIfPresent()` nor asserts an empty result. It is suitable for surveying current state, not for acting as a gate.
 
-**Giai đoạn chặn:**
+**Blocking phase:**
 
 ```java
 @Test
@@ -224,13 +224,13 @@ void blocksNewArchitectureViolations() {
 }
 ```
 
-Khi chuyển sang gate, mọi vi phạm còn lại đều làm test thất bại. Nếu cần giữ một baseline tạm thời, chỉ lọc đúng các vi phạm đã được review và theo dõi riêng số lượng còn lại.
+Once switched to a gate, all remaining violations fail the test. If a temporary baseline is needed, filter only the reviewed violations and track the remaining count separately.
 
-Không nên viết test chỉ kiểm tra rằng `detectViolations()` trả về một object khác `null`. API luôn trả về `Violations`; assertion đó không chứng minh kiến trúc hợp lệ.
+Do not write a test that only checks `detectViolations()` returns a non-`null` object. The API always returns `Violations`; that assertion does not prove the architecture is valid.
 
-## Đừng nuốt exception
+## Do Not Swallow the Exception
 
-Đoạn code sau làm mất tác dụng chặn pipeline:
+The following code defeats pipeline blocking:
 
 ```java
 try {
@@ -239,39 +239,39 @@ try {
         .throwIfPresent();
 } catch (RuntimeException exception) {
     System.err.println(exception.getMessage());
-    // Test tiếp tục và có thể thành công.
+    // Test continues and may pass.
 }
 ```
 
-Nếu mục tiêu là làm test thất bại, không bắt exception rồi chỉ ghi log. Nếu cần bổ sung thông tin, hãy ghi log trước khi gọi `throwIfPresent()` hoặc ném lại exception sau khi xử lý.
+If the goal is to fail the test, do not catch the exception just to log it. If you need extra logging, log before calling `throwIfPresent()` or rethrow the exception after handling.
 
-Một trường hợp khác là dùng `assertThrows(Violations.class, …)` trong bài test gate. Assertion này có ý nghĩa khi đang kiểm thử chính hành vi phát hiện vi phạm; nhưng trong test bảo vệ kiến trúc của ứng dụng, nó sẽ đánh dấu test thành công khi có vi phạm. Hãy chọn assertion theo mục đích của test.
+Another case is using `assertThrows(Violations.class, …)` inside a gate test. That assertion makes sense when testing violation-detection behavior itself; however, inside an application architecture guard test, it would mark the test as passing when violations occur. Choose assertions according to the test's intent.
 
-## Kiểm tra lúc ứng dụng khởi động có thay thế CI gate không?
+## Does Startup Verification Replace the CI Gate?
 
-Spring Modulith có hỗ trợ runtime verification qua artifact `spring-modulith-runtime`. Cấu hình `spring.modulith.runtime.verification-enabled` có thể bật việc xác minh khi ứng dụng khởi động ở những phiên bản hỗ trợ.
+Spring Modulith supports runtime verification through the `spring-modulith-runtime` artifact. Setting `spring.modulith.runtime.verification-enabled` can enable verification at application startup on supported versions.
 
-Kiểm tra lúc khởi động giúp phát hiện cấu trúc sai trong môi trường chạy, nhưng không thay thế bài test kiến trúc trong CI. Nếu chỉ chờ ứng dụng khởi động ở staging hoặc production mới phát hiện vi phạm, nhóm đã để lỗi đi qua các bước build và phát hành trước đó.
+Startup verification helps detect structural issues in a runtime environment, but it does not replace architecture tests in CI. Waiting until an application starts in staging or production to catch violations lets errors pass through earlier build and release steps.
 
-Hãy dùng CI test làm gate chính. Runtime verification là lớp bảo vệ bổ sung khi phù hợp với cấu hình và phiên bản Spring Modulith của ứng dụng.
+Use CI tests as the primary gate. Runtime verification is an additional safeguard when appropriate for your application's configuration and Spring Modulith version.
 
-## Checklist thiết kế gate kiến trúc
+## Checklist for Designing an Architecture Gate
 
-Trước khi yêu cầu pipeline chặn khi có vi phạm, hãy kiểm tra:
+Before requiring the pipeline to block on violations, verify:
 
-- [ ] Test dùng đúng `Application.class` hoặc package root của ứng dụng.
-- [ ] Test sử dụng cùng module detection và metadata với ứng dụng.
-- [ ] Nếu dùng `detectViolations()`, kết quả được xử lý rõ ràng.
-- [ ] `throwIfPresent()` được gọi sau bước filter và không bị catch rồi bỏ qua.
-- [ ] Mọi ngoại lệ tạm thời có lý do, phạm vi, owner và điều kiện gỡ bỏ.
-- [ ] Task test kiến trúc được nối vào `check`, `verify` hoặc job CI bắt buộc.
-- [ ] CI không skip test và không cho phép job verification thất bại.
-- [ ] Package, publish và deploy chỉ chạy sau khi gate thành công.
-- [ ] Log hiển thị đủ thông báo để người phát triển xác định vi phạm.
+- [ ] The test uses the exact `Application.class` or root package of the application.
+- [ ] The test uses the same module detection and metadata as the application.
+- [ ] If using `detectViolations()`, results are handled explicitly.
+- [ ] `throwIfPresent()` is called after any filter step and is never caught and ignored.
+- [ ] Every temporary exception has a reason, scope, owner, and removal condition.
+- [ ] The architecture test task is wired into `check`, `verify`, or a required CI job.
+- [ ] CI does not skip tests and does not allow the verification job to fail.
+- [ ] Package, publish, and deploy run only after the gate succeeds.
+- [ ] Logs show enough messages for developers to pinpoint violations.
 
-## Bài tập tự đánh giá
+## Self-Assessment Exercise
 
-Một dự án có test sau:
+A project has the following test:
 
 ```java
 @Test
@@ -283,17 +283,17 @@ void checksModules() {
 }
 ```
 
-Pipeline vẫn xanh dù log có ba vi phạm. Nhóm muốn chỉ bỏ qua một dependency legacy đã được chấp nhận trong thời gian chuyển đổi, còn hai vi phạm mới phải làm pull request thất bại.
+The pipeline still passes even though the log shows three violations. The team wants to ignore only one approved legacy dependency during migration, while the two new violations must fail the pull request.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao test hiện tại không thất bại dù `detectViolations()` tìm thấy ba vi phạm?
-2. Phương thức nào biến các vi phạm còn lại thành exception?
-3. `filter()` cần giữ lại những vi phạm nào để chỉ bỏ qua dependency legacy?
-4. Vì sao không nên lọc theo một từ khóa package quá rộng?
-5. Cần cấu hình điều gì trong Gradle/Maven và CI để test thực sự chặn bước package hoặc deploy?
+1. Why does the current test not fail even though `detectViolations()` finds three violations?
+2. Which method turns the remaining violations into an exception?
+3. Which violations should `filter()` retain to ignore only the legacy dependency?
+4. Why should you avoid filtering on an overly broad package keyword?
+5. What needs to be configured in Gradle/Maven and CI so the test genuinely blocks package or deploy steps?
 
-Một cách triển khai minh họa:
+An illustrative implementation:
 
 ```java
 @Test
@@ -307,13 +307,13 @@ void blocksAllViolationsExceptApprovedLegacyDependency() {
 }
 ```
 
-Predicate giữ lại hai vi phạm không khớp ngoại lệ, vì vậy `throwIfPresent()` ném exception và test thất bại. Khi dependency legacy được sửa, xóa điều kiện lọc để gate kiểm tra toàn bộ kiến trúc.
+The predicate retains the two violations that do not match the exception, so `throwIfPresent()` throws an exception and the test fails. Once the legacy dependency is fixed, remove the filter condition so the gate verifies the entire architecture.
 
-## Kết luận
+## Conclusion
 
-`detectViolations()` thu thập kết quả verification; `filter()` cho phép giới hạn tập vi phạm còn hiệu lực; `throwIfPresent()` ném `Violations` khi kết quả vẫn không rỗng. Đặt lời gọi này trong test được CI bắt buộc chạy để làm pull request thất bại trước khi đóng gói hoặc triển khai. Nếu chỉ báo cáo mà không ném exception, pipeline sẽ không tự động bị chặn. Hãy giới hạn mọi ngoại lệ chuyển đổi, không nuốt exception và giữ gate kiến trúc trong quy trình build thường xuyên.
+`detectViolations()` collects verification results; `filter()` narrows the active violation set; `throwIfPresent()` throws `Violations` when the result remains non-empty. Place this call in a test enforced by CI to fail pull requests before packaging or deployment. Reporting without throwing will not automatically block the pipeline. Keep migration exceptions tightly scoped, never swallow exceptions, and maintain the architectural gate in your regular build workflow.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith API — `ApplicationModules`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

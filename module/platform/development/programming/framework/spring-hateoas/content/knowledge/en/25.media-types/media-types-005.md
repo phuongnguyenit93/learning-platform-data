@@ -1,26 +1,26 @@
 # HAL media type
 
-HAL (Hypertext Application Language) là định dạng JSON dành cho representation của tài nguyên có liên kết hypermedia. Media type của HAL JSON là `application/hal+json`. Khi REST API trả response với media type này, client biết payload tuân theo quy ước HAL: liên kết nằm trong `_links` và tài nguyên liên quan có thể được nhúng trong `_embedded`.
+HAL (Hypertext Application Language) is a JSON format for representations of resources with hypermedia links. The media type of HAL JSON is `application/hal+json`. When a REST API returns a response with this media type, the client knows the payload follows HAL conventions: links are placed in `_links` and related resources can be embedded in `_embedded`.
 
-Trong Spring HATEOAS, các kiểu `RepresentationModel`, `EntityModel`, `CollectionModel` và `PagedModel` cung cấp mô hình dữ liệu để framework serialize thành HAL. Media type được chọn qua HTTP content negotiation, thường dựa trên header `Accept` của client. Hiểu rõ `application/hal+json` giúp bạn cấu hình endpoint, kiểm thử response và phân biệt HAL với JSON thông thường hoặc HAL-FORMS.
+In Spring HATEOAS, `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel` provide the data models for the framework to serialize into HAL. The media type is selected via HTTP content negotiation, usually based on the client's `Accept` header. Understanding `application/hal+json` helps you configure endpoints, test responses, and distinguish HAL from plain JSON or HAL-FORMS.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của media type `application/hal+json`.
-- Phân biệt `Content-Type` và `Accept` khi trao đổi HAL.
-- Nhận diện cấu trúc HAL gồm content, `_links` và `_embedded`.
-- Dùng các model của Spring HATEOAS để tạo response HAL.
-- Bật hỗ trợ HAL trong Spring Boot hoặc cấu hình Spring MVC thủ công.
-- Kiểm tra content negotiation và response bằng MockMvc.
-- Phân biệt HAL JSON với `application/json` và HAL-FORMS.
+- Explain the role of the `application/hal+json` media type.
+- Distinguish `Content-Type` and `Accept` when exchanging HAL.
+- Recognize HAL structure consisting of content, `_links`, and `_embedded`.
+- Use Spring HATEOAS models to create HAL responses.
+- Enable HAL support in Spring Boot or manual Spring MVC configuration.
+- Verify content negotiation and responses with MockMvc.
+- Distinguish HAL JSON from `application/json` and HAL-FORMS.
 
-## Media type là gì?
+## What is a media type?
 
-Media type cho biết định dạng của phần nội dung HTTP. Header `Content-Type` mô tả định dạng body đang được gửi; header `Accept` cho biết client muốn nhận những định dạng nào.
+A media type indicates the format of HTTP content. The `Content-Type` header describes the format of the body being sent; the `Accept` header tells which formats the client wants to receive.
 
-Ví dụ client yêu cầu một đơn hàng dưới dạng HAL:
+Example of a client requesting an order in HAL format:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -28,7 +28,7 @@ Host: api.example.test
 Accept: application/hal+json
 ```
 
-Nếu server hỗ trợ định dạng đó, response có thể là:
+If the server supports that format, the response can be:
 
 ```http
 HTTP/1.1 200 OK
@@ -45,27 +45,27 @@ Content-Type: application/hal+json
 }
 ```
 
-Client dùng `Accept` để thương lượng định dạng mong muốn. Server dùng `Content-Type` để xác nhận định dạng thực tế của response. Hai header này có vai trò khác nhau:
+The client uses `Accept` to negotiate the desired format. The server uses `Content-Type` to confirm the actual format of the response. These two headers have different roles:
 
-| Header | Hướng trao đổi | Ý nghĩa |
+| Header | Exchange direction | Meaning |
 |---|---|---|
-| `Accept` | Client gửi tới server | Client chấp nhận hoặc ưu tiên media type nào |
-| `Content-Type` | Server gửi về client | Body response đang được biểu diễn theo media type nào |
-| `Content-Type` trong request | Client gửi tới server | Body request đang dùng định dạng nào |
+| `Accept` | Client to server | Which media types the client accepts or prefers |
+| `Content-Type` | Server to client | Which media type the response body is represented in |
+| `Content-Type` in request | Client to server | Which format the request body uses |
 
-Với request có JSON body, client có thể gửi `Content-Type: application/json` trong khi yêu cầu response HAL bằng `Accept: application/hal+json`. Định dạng request và response được thương lượng độc lập.
+For requests with a JSON body, the client can send `Content-Type: application/json` while requesting a HAL response with `Accept: application/hal+json`. Request and response formats are negotiated independently.
 
 ## application/hal+json
 
-`application/hal+json` là media type cho HAL được biểu diễn bằng JSON. Nó cho biết payload sử dụng các quy ước HAL, chứ không chỉ là một object JSON tùy ý.
+`application/hal+json` is the media type for HAL represented in JSON. It indicates that the payload uses HAL conventions, not just an arbitrary JSON object.
 
-Một representation HAL thường có:
+A HAL representation typically has:
 
-- Các thuộc tính content của tài nguyên, ví dụ `id`, `status`, `total`.
-- `_links` chứa các link object được nhóm theo relation.
-- `_embedded` chứa representation của tài nguyên liên quan được nhúng inline.
+- Resource content properties, such as `id`, `status`, `total`.
+- `_links` containing link objects grouped by relation.
+- `_embedded` containing representations of related resources embedded inline.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -89,24 +89,24 @@ Ví dụ:
 }
 ```
 
-`_links` và `_embedded` là các thành phần đặc trưng của HAL. Những trường như `id`, `status`, `total` và `name` do API định nghĩa. HAL không bắt buộc mọi API phải có cùng một schema nghiệp vụ.
+`_links` and `_embedded` are characteristic components of HAL. Fields such as `id`, `status`, `total`, and `name` are defined by the API. HAL does not require every API to share the same business schema.
 
-### Link object trong HAL
+### Link objects in HAL
 
-Một link object có `href` là URI đích và có thể chứa các thuộc tính mô tả bổ sung:
+A link object has `href` as the target URI and may contain additional descriptive attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `href` | URI đích của liên kết |
-| `templated` | Cho biết `href` là URI template cần được mở rộng |
-| `type` | Media type dự kiến của tài nguyên đích |
-| `deprecation` | URI tới thông tin về việc relation hoặc link bị deprecated |
-| `name` | Tên phân biệt một link trong cùng relation |
-| `profile` | URI profile mô tả thêm representation hoặc liên kết |
-| `title` | Tiêu đề dễ đọc cho người dùng |
-| `hreflang` | Ngôn ngữ của tài nguyên đích nếu có |
+| `href` | Target URI of the link |
+| `templated` | Indicates that `href` is a URI template requiring expansion |
+| `type` | Expected media type of the target resource |
+| `deprecation` | URI to information about the relation or link being deprecated |
+| `name` | Name distinguishing a link within the same relation |
+| `profile` | Profile URI describing additional representation or link details |
+| `title` | Human-readable title |
+| `hreflang` | Language of the target resource, if applicable |
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -120,13 +120,13 @@ Ví dụ:
 }
 ```
 
-Khi có nhiều link cùng relation, HAL cho phép biểu diễn relation đó bằng một link object hoặc một mảng link object. Client nên xử lý theo cấu trúc HAL thay vì giả định mỗi relation luôn chỉ có một URI.
+When multiple links share the same relation, HAL allows representing that relation either as a single link object or as an array of link objects. Clients should process according to HAL structure rather than assuming each relation always has only one URI.
 
-### Relation và CURIE
+### Relations and CURIEs
 
-Tên key trong `_links` là link relation. Với relation chuẩn đã đăng ký, có thể dùng tên ngắn như `self`, `next` hoặc `related`. Với relation mở rộng riêng của API, nên định danh bằng URI để tránh xung đột ngữ nghĩa giữa các hệ thống.
+Key names in `_links` are link relations. For standard registered relations, short names like `self`, `next`, or `related` can be used. For custom API extension relations, identify them with URIs to avoid semantic conflicts across systems.
 
-HAL hỗ trợ CURIE (Compact URI) để biểu diễn URI relation dài bằng tên rút gọn. Ví dụ:
+HAL supports CURIEs (Compact URIs) to represent long relation URIs with shortened names. Example:
 
 ```json
 {
@@ -148,36 +148,36 @@ HAL hỗ trợ CURIE (Compact URI) để biểu diễn URI relation dài bằng 
 }
 ```
 
-Client có thể mở rộng `ea:cancel` theo CURIE đã khai báo để xác định URI relation tương ứng. Prefix và URI template của CURIE là một phần hợp đồng API; không thay đổi chúng tùy tiện nếu client đang sử dụng.
+Clients can expand `ea:cancel` using the declared CURIE to determine the corresponding relation URI. The CURIE prefix and URI template are part of the API contract; do not change them arbitrarily if clients depend on them.
 
-## Phân biệt HAL JSON với JSON thông thường
+## Distinguishing HAL JSON from plain JSON
 
-`application/json` chỉ xác định body là JSON. Nó không yêu cầu cấu trúc hypermedia cụ thể. `application/hal+json` cũng là JSON, nhưng bổ sung quy ước HAL cho link và embedded resource.
+`application/json` only specifies that the body is JSON. It does not mandate any specific hypermedia structure. `application/hal+json` is also JSON, but adds HAL conventions for links and embedded resources.
 
-| Tiêu chí | `application/json` | `application/hal+json` |
+| Criterion | `application/json` | `application/hal+json` |
 |---|---|---|
-| Định dạng cú pháp | JSON | JSON |
-| Cấu trúc `_links` | Không được quy định | Thành phần chuẩn của HAL |
-| Cấu trúc `_embedded` | Không được quy định | Thành phần chuẩn của HAL |
-| Relation và link object | Do ứng dụng tự định nghĩa | Theo quy ước HAL |
-| Khám phá tài nguyên | Phụ thuộc schema hoặc tài liệu riêng | Client có thể theo link và relation |
-| Mục đích | Trao đổi dữ liệu JSON nói chung | Trao đổi representation JSON có hypermedia |
+| Syntax format | JSON | JSON |
+| `_links` structure | Not specified | Standard HAL component |
+| `_embedded` structure | Not specified | Standard HAL component |
+| Relations and link objects | Application-defined | Follows HAL conventions |
+| Resource discovery | Depends on separate schema or docs | Client can follow links and relations |
+| Purpose | General JSON data exchange | Exchanging hypermedia-enabled JSON representations |
 
-Không phải cứ response JSON có trường `_links` là tự động trở thành HAL. Server cần khai báo và serialize theo hợp đồng HAL, đồng thời gửi media type tương ứng.
+A JSON response having a `_links` field does not automatically become HAL. The server must declare and serialize per the HAL contract while sending the corresponding media type.
 
-## Spring HATEOAS và media type HAL
+## Spring HATEOAS and the HAL media type
 
-Spring HATEOAS cung cấp hạ tầng để chuyển các representation model thành HAL JSON. Một số kiểu thường gặp:
+Spring HATEOAS provides the infrastructure to convert representation models into HAL JSON. Some common types:
 
-| Kiểu model | Vai trò |
+| Model type | Role |
 |---|---|
-| `RepresentationModel<T>` | Lớp cơ sở cho model có thể mang link |
-| `EntityModel<T>` | Bọc content của một tài nguyên cùng các link |
-| `CollectionModel<T>` | Biểu diễn tập hợp tài nguyên cùng link cấp collection |
-| `PagedModel<T>` | Biểu diễn tập hợp có metadata phân trang và link điều hướng |
-| `Link` | Biểu diễn một liên kết hypermedia |
+| `RepresentationModel<T>` | Base class for models that can carry links |
+| `EntityModel<T>` | Wraps a single resource's content along with links |
+| `CollectionModel<T>` | Represents a collection of resources along with collection-level links |
+| `PagedModel<T>` | Represents a collection with pagination metadata and navigation links |
+| `Link` | Represents a hypermedia link |
 
-Spring HATEOAS cung cấp hằng `MediaTypes.HAL_JSON` để tham chiếu media type HAL trong code và kiểm thử:
+Spring HATEOAS provides the constant `MediaTypes.HAL_JSON` to reference the HAL media type in code and tests:
 
 ```java
 import org.springframework.hateoas.MediaTypes;
@@ -185,11 +185,11 @@ import org.springframework.hateoas.MediaTypes;
 var halJson = MediaTypes.HAL_JSON;
 ```
 
-Giá trị tương ứng là `application/hal+json`. Dùng hằng này giúp tránh lặp chuỗi media type trong các test hoặc cấu hình Java.
+The corresponding value is `application/hal+json`. Using this constant avoids repeating raw media type strings across Java tests or configurations.
 
-## Thêm dependency
+## Adding dependencies
 
-Với ứng dụng Spring Boot dùng Spring MVC, thêm starter Spring HATEOAS:
+For a Spring Boot application using Spring MVC, add the Spring HATEOAS starter:
 
 ```groovy
 dependencies {
@@ -198,13 +198,13 @@ dependencies {
 }
 ```
 
-Starter HATEOAS kéo các thành phần cần thiết để xây dựng hypermedia model và tích hợp với Spring MVC. Hãy để Spring Boot quản lý phiên bản dependency thông qua dependency management của dự án; không tự ghép phiên bản Spring HATEOAS khác với phiên bản Spring Boot nếu chưa kiểm tra ma trận tương thích.
+The HATEOAS starter pulls in the components needed to build hypermedia models and integrate with Spring MVC. Let Spring Boot manage dependency versions through the project's dependency management; do not manually mix a Spring HATEOAS version different from your Spring Boot version without checking the compatibility matrix.
 
-Trong ứng dụng Spring Boot thông thường, auto-configuration của starter đã đăng ký các thành phần hypermedia cần thiết. Không cần thêm `@EnableHypermediaSupport` chỉ để bật HAL trong trường hợp này.
+In a typical Spring Boot application, the starter's auto-configuration already registers the necessary hypermedia components. You do not need to add `@EnableHypermediaSupport` just to enable HAL in this case.
 
-### Cấu hình Spring MVC thủ công
+### Manual Spring MVC configuration
 
-Nếu ứng dụng không dùng auto-configuration của Spring Boot, có thể bật HAL bằng `@EnableHypermediaSupport`:
+If the application does not use Spring Boot auto-configuration, HAL can be enabled with `@EnableHypermediaSupport`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -217,13 +217,13 @@ class HypermediaConfiguration {
 }
 ```
 
-Annotation này đăng ký hạ tầng hypermedia cho định dạng đã chọn, bao gồm khả năng serialize representation model thành HAL. Khi dùng cấu hình tự quản lý, cần bảo đảm message converter của Spring MVC có thể xử lý media type HAL.
+This annotation registers hypermedia infrastructure for the selected format, including serialization of representation models into HAL. When using self-managed configuration, ensure Spring MVC message converters can handle the HAL media type.
 
-Không nên bật cấu hình thủ công một cách máy móc trong ứng dụng Spring Boot đã auto-configure. Cấu hình hypermedia thủ công có thể thay đổi cách Spring HATEOAS tích hợp với Jackson và ObjectMapper của Boot. Hãy chọn một cơ chế cấu hình nhất quán với cách ứng dụng khởi tạo context.
+Do not enable manual configuration mechanically in a Spring Boot application that already uses auto-configuration. Manual hypermedia configuration can alter how Spring HATEOAS integrates with Boot's Jackson and `ObjectMapper`. Choose a single configuration mechanism consistent with how the application initializes its context.
 
-## Tạo response HAL với EntityModel
+## Creating HAL responses with EntityModel
 
-`EntityModel<T>` bọc dữ liệu của một tài nguyên và danh sách link. Khi được serialize bằng HAL converter, các link được đặt trong `_links`, còn content nằm ở cấp gốc representation.
+`EntityModel<T>` wraps a resource's data and list of links. When serialized by the HAL converter, links are placed in `_links` while content sits at the root level of the representation.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -264,7 +264,7 @@ class OrderController {
 }
 ```
 
-Khi client gửi `Accept: application/hal+json`, response có thể có cấu trúc:
+When a client sends `Accept: application/hal+json`, the response may have the structure:
 
 ```json
 {
@@ -279,11 +279,11 @@ Khi client gửi `Accept: application/hal+json`, response có thể có cấu tr
 }
 ```
 
-URI cụ thể được tạo từ request và mapping của controller. Ví dụ trên dùng `linkTo(methodOn(...))`, vì vậy không phải tự ghép chuỗi `"/orders/"` với ID.
+The exact URI is generated from the request and controller mapping. The example above uses `linkTo(methodOn(...))`, avoiding manual concatenation of `"/orders/"` with the ID.
 
-## Tạo response HAL cho collection
+## Creating HAL responses for collections
 
-`CollectionModel<T>` biểu diễn tập hợp tài nguyên. Spring HATEOAS dùng relation collection để đặt các phần tử trong `_embedded`.
+`CollectionModel<T>` represents a collection of resources. Spring HATEOAS uses the collection relation to place items under `_embedded`.
 
 ```java
 import java.util.List;
@@ -325,7 +325,7 @@ class OrderCollectionController {
 }
 ```
 
-Với `@Relation` trên `OrderView`, collection relation được công bố là `orders`, nên response HAL có thể chứa:
+With `@Relation` on `OrderView`, the collection relation is declared as `orders`, so the HAL response may contain:
 
 ```json
 {
@@ -346,13 +346,13 @@ Với `@Relation` trên `OrderView`, collection relation được công bố là
 }
 ```
 
-Nếu collection rỗng, cách biểu diễn `_embedded` có thể phụ thuộc model và cấu hình relation. Khi hợp đồng cần thể hiện rõ một collection rỗng, hãy kiểm thử response thực tế và chọn cách tạo model giữ relation mong muốn.
+If the collection is empty, how `_embedded` is represented can depend on the model and relation configuration. When the contract needs to represent an empty collection explicitly, test the actual response and choose a model creation approach that preserves the desired relation.
 
-## Content negotiation trong controller
+## Content negotiation in controllers
 
-Spring MVC sử dụng `Accept` của request và các media type mà message converter hỗ trợ để chọn representation. Nếu controller trả về `EntityModel` hoặc `CollectionModel` và ứng dụng đã bật HAL, client có thể yêu cầu HAL qua `Accept`.
+Spring MVC uses the request's `Accept` header and the media types supported by message converters to select a representation. If a controller returns `EntityModel` or `CollectionModel` and the application has HAL enabled, the client can request HAL via `Accept`.
 
-Ví dụ dùng `curl`:
+Example using `curl`:
 
 ```bash
 curl -i \
@@ -360,9 +360,9 @@ curl -i \
   http://localhost:8080/orders/42
 ```
 
-Response thành công cần có `Content-Type` tương thích với `application/hal+json`. Nếu client yêu cầu media type mà endpoint không hỗ trợ, server có thể trả `406 Not Acceptable`.
+A successful response should have a `Content-Type` compatible with `application/hal+json`. If the client requests a media type the endpoint does not support, the server may return `406 Not Acceptable`.
 
-Có thể giới hạn định dạng mà endpoint công bố bằng `produces`:
+You can restrict the format exposed by an endpoint using `produces`:
 
 ```java
 @GetMapping(
@@ -370,27 +370,27 @@ Có thể giới hạn định dạng mà endpoint công bố bằng `produces`:
     produces = "application/hal+json"
 )
 EntityModel<OrderView> one(@PathVariable long id) {
-    // Tạo EntityModel như ví dụ trước.
+    // Create EntityModel as in the previous example.
 }
 ```
 
-Khai báo `produces` hữu ích khi endpoint chỉ cung cấp HAL. Nếu API hỗ trợ nhiều representation, hãy cấu hình content negotiation có chủ đích và kiểm thử từng media type. Tránh khai báo một media type ở controller nhưng không có converter tương ứng trong application context.
+Declaring `produces` is useful when an endpoint only provides HAL. If the API supports multiple representations, intentionally configure content negotiation and test each media type. Avoid declaring a media type on a controller without having the matching converter in the application context.
 
-### Accept có nhiều lựa chọn
+### Accept with multiple choices
 
-Client có thể gửi nhiều media type cùng chất lượng ưu tiên:
+A client can send multiple media types with priority weights:
 
 ```http
 Accept: application/hal+json, application/json;q=0.8
 ```
 
-Server sẽ chọn representation phù hợp nhất trong các định dạng mà endpoint và converter hỗ trợ. Thứ tự và quality factor (`q`) giúp client thể hiện ưu tiên; chúng không thể khiến server hỗ trợ một media type mà ứng dụng chưa cấu hình.
+The server will choose the best matching representation among the formats supported by the endpoint and converters. Ordering and quality factors (`q`) help the client express preferences; they cannot make the server support a media type the application has not configured.
 
-Khi cùng một URI trả các representation khác nhau theo `Accept`, cache trung gian cần biết response phụ thuộc header này. Hãy bảo đảm cơ chế content negotiation và cache phát ra `Vary: Accept` phù hợp để tránh dùng nhầm representation đã cache.
+When the same URI returns different representations based on `Accept`, intermediate caches need to know which header the response depends on. Ensure content negotiation and caching mechanisms emit an appropriate `Vary: Accept` to avoid serving the wrong cached representation.
 
-## Kiểm thử media type HAL bằng MockMvc
+## Testing the HAL media type with MockMvc
 
-Kiểm thử endpoint nên xác nhận status, `Content-Type`, content và link. Ví dụ:
+Endpoint tests should verify status, `Content-Type`, content, and links. Example:
 
 ```java
 import static org.mockito.BDDMockito.given;
@@ -429,50 +429,50 @@ class OrderHalMediaTypeTest {
 }
 ```
 
-Với Spring Boot starter HATEOAS, test slice thường nhận cấu hình hypermedia từ auto-configuration phù hợp. Nếu test dùng cấu hình MVC thủ công, hãy import cấu hình có `@EnableHypermediaSupport(type = HypermediaType.HAL)`. Không nên vừa bật cấu hình thủ công vừa dựa vào auto-configuration mà không kiểm tra tác động lên Jackson.
+With the Spring Boot HATEOAS starter, test slices usually receive hypermedia configuration from the appropriate auto-configuration. If tests use manual MVC configuration, import the configuration with `@EnableHypermediaSupport(type = HypermediaType.HAL)`. Do not simultaneously enable manual configuration and rely on auto-configuration without checking the impact on Jackson.
 
-Nên có thêm các kiểm thử:
+Additional tests to include:
 
-- `Accept: application/hal+json` trả response có `Content-Type` tương ứng.
-- Response có `_links.self` và relation nghiệp vụ cần thiết.
-- Collection được serialize dưới `_embedded` với collection relation đúng.
-- `Accept` không được hỗ trợ trả `406 Not Acceptable` nếu endpoint giới hạn media type.
-- Request có body dùng `Content-Type` đúng với định dạng input, độc lập với `Accept` response.
-- Cache header phù hợp khi cùng URI có nhiều representation theo `Accept`.
+- `Accept: application/hal+json` returns a response with the corresponding `Content-Type`.
+- The response includes `_links.self` and required domain relations.
+- Collections are serialized under `_embedded` with the proper collection relation.
+- Unsupported `Accept` returns `406 Not Acceptable` if the endpoint restricts media types.
+- Requests with bodies use `Content-Type` matching the input format, independent of response `Accept`.
+- Appropriate cache headers when the same URI has multiple representations by `Accept`.
 
-## Phân biệt HAL và HAL-FORMS
+## Distinguishing HAL and HAL-FORMS
 
-HAL và HAL-FORMS đều dựa trên JSON và có thể sử dụng cấu trúc link/embedded tương tự, nhưng là hai media type khác nhau với mục tiêu khác nhau:
+Both HAL and HAL-FORMS are JSON-based and can use similar link/embedded structures, yet they are two distinct media types with different goals:
 
-| Tiêu chí | HAL | HAL-FORMS |
+| Criterion | HAL | HAL-FORMS |
 |---|---|---|
 | Media type | `application/hal+json` | `application/prs.hal-forms+json` |
-| Liên kết | `_links` | `_links` |
-| Tài nguyên nhúng | `_embedded` | `_embedded` |
-| Mô tả thao tác/form | Không có cấu trúc template form chuẩn | `_templates` |
-| HTTP method và input properties | Không được mô tả đầy đủ trong HAL JSON | Có thể mô tả qua template |
-| Dùng khi | Client cần khám phá và điều hướng tài nguyên | Client cần khám phá thêm cách gửi thao tác và dữ liệu đầu vào |
+| Links | `_links` | `_links` |
+| Embedded resources | `_embedded` | `_embedded` |
+| Action/form descriptions | No standard form template structure | `_templates` |
+| HTTP methods and input properties | Not fully described in HAL JSON | Can be described via templates |
+| Use when | Client needs to discover and navigate resources | Client also needs to discover how to submit actions and input data |
 
-Trong Spring HATEOAS, affordance có thể được gắn vào `Link`. Khi client thương lượng HAL-FORMS, metadata affordance có thể được serialize thành `_templates`. Nếu client yêu cầu HAL JSON, nó nhận biểu diễn HAL tương ứng; không nên giả định `_templates` của HAL-FORMS sẽ xuất hiện trong mọi response HAL.
+In Spring HATEOAS, affordances can be attached to a `Link`. When a client negotiates HAL-FORMS, affordance metadata can be serialized into `_templates`. If the client requests HAL JSON, it receives the corresponding HAL representation; do not assume HAL-FORMS `_templates` will appear in every HAL response.
 
-## Lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Trả JSON có `_links` nhưng khai báo `application/json` | Client không biết response cam kết theo HAL | Dùng media type `application/hal+json` khi response tuân theo HAL |
-| Nhầm `Accept` với `Content-Type` | Content negotiation hoặc request body sai | Dùng `Accept` cho định dạng response, `Content-Type` cho body đang gửi |
-| Chỉ thêm starter nhưng trả DTO thuần | Response không có link hypermedia | Trả `EntityModel`, `CollectionModel` hoặc model HATEOAS phù hợp |
-| Bật `@EnableHypermediaSupport` trùng với cấu hình Boot mà không kiểm tra | Cấu hình Jackson hoặc message converter có thể thay đổi | Dùng auto-configuration Boot hoặc cấu hình thủ công nhất quán |
-| Ép `produces` nhưng không đăng ký converter | Request có thể nhận `406 Not Acceptable` | Bảo đảm HAL converter và hypermedia configuration được đăng ký |
-| Nghĩ HAL và HAL-FORMS là cùng media type | Client mong đợi `_templates` trong response HAL JSON | Dùng đúng `Accept` và media type cho khả năng cần thiết |
-| Bỏ qua `Vary: Accept` khi cache nhiều representation | Cache có thể trả nhầm định dạng cho client | Cấu hình cache theo header thương lượng |
-| Giả định mọi relation đều có một link | Client bỏ sót các link cùng relation | Xử lý cả link object và mảng link object theo HAL |
+| Returning JSON with `_links` while declaring `application/json` | Client does not know the response commits to HAL | Use the `application/hal+json` media type when the response follows HAL |
+| Confusing `Accept` with `Content-Type` | Broken content negotiation or request body handling | Use `Accept` for response format, `Content-Type` for the body being sent |
+| Adding the starter only while returning plain DTOs | Response lacks hypermedia links | Return `EntityModel`, `CollectionModel`, or an appropriate HATEOAS model |
+| Enabling `@EnableHypermediaSupport` alongside Boot configuration without checking | Jackson or message converter configuration may change | Use Boot auto-configuration or consistent manual configuration |
+| Forcing `produces` without registering a converter | Requests may receive `406 Not Acceptable` | Ensure the HAL converter and hypermedia configuration are registered |
+| Thinking HAL and HAL-FORMS are the same media type | Client expects `_templates` in a HAL JSON response | Use the right `Accept` and media type for the required capability |
+| Omitting `Vary: Accept` when caching multiple representations | Cache may serve the wrong format to clients | Configure cache keys per negotiated headers |
+| Assuming every relation has a single link | Client misses links under the same relation | Handle both single link objects and arrays of link objects per HAL |
 
-## Ghi nhớ
+## Summary
 
-`application/hal+json` là media type cho representation JSON tuân theo HAL. Client yêu cầu định dạng bằng `Accept`; server xác nhận representation thực tế bằng `Content-Type`. Trong Spring HATEOAS, `EntityModel`, `CollectionModel` và `PagedModel` giúp tạo response có `_links` và `_embedded`; `MediaTypes.HAL_JSON` cung cấp hằng media type để dùng trong code và test. Spring Boot thường tự cấu hình HAL qua starter HATEOAS, còn ứng dụng Spring MVC tự quản lý có thể bật `@EnableHypermediaSupport(type = HypermediaType.HAL)`. HAL tập trung vào điều hướng tài nguyên; khi cần mô tả form và thao tác, hãy thương lượng media type HAL-FORMS riêng.
+`application/hal+json` is the media type for JSON representations adhering to HAL. Clients request the format using `Accept`; servers confirm the actual representation using `Content-Type`. In Spring HATEOAS, `EntityModel`, `CollectionModel`, and `PagedModel` help create responses with `_links` and `_embedded`; `MediaTypes.HAL_JSON` provides a media type constant for use in code and tests. Spring Boot usually auto-configures HAL via the HATEOAS starter, while self-managed Spring MVC applications can enable `@EnableHypermediaSupport(type = HypermediaType.HAL)`. HAL focuses on resource navigation; when form and action descriptions are needed, negotiate the HAL-FORMS media type separately.
 
-## Tài liệu tham khảo
+## References
 
 - [HAL specification](https://stateless.group/hal_specification.html)
 - [Spring HATEOAS – HAL](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal)

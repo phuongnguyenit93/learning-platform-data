@@ -1,54 +1,54 @@
-# Bean trong module mục tiêu và bean bên ngoài
+# Beans in the Target Module vs. Beans Outside It
 
-## 1. Vì sao cần phân biệt hai nhóm bean?
+## 1. Why Distinguish Between These Two Groups of Beans?
 
-Khi kiểm thử bằng `@ApplicationModuleTest`, một câu hỏi quan trọng hơn “Spring Boot có khởi động được không?” là **bean nào thực sự nằm trong `ApplicationContext` của bài kiểm thử và bean đó đến từ đâu?** Phân biệt được bean thuộc module mục tiêu, bean của module khác và bean hạ tầng sẽ giúp ta phát hiện phụ thuộc ẩn, lựa chọn đúng phạm vi kiểm thử và tránh để một bài module test vô tình trở thành kiểm thử toàn ứng dụng.
+When testing with `@ApplicationModuleTest`, a more important question than “Does Spring Boot start?” is **which beans are actually present in the test's `ApplicationContext` and where did each bean come from?** Distinguishing beans belonging to the target module from beans of other modules and infrastructure beans helps uncover hidden dependencies, select the right test scope, and avoid accidentally turning a module test into a full-application test.
 
-Trong Spring Modulith, **module ứng dụng** (application module) là một đơn vị kiến trúc được nhận diện từ cấu trúc package và cấu hình module. **Spring bean** là một đối tượng do IoC container quản lý. Hai khái niệm có liên hệ nhưng không đồng nhất:
+In Spring Modulith, an **application module** is an architectural unit identified from package structure and module configuration. A **Spring bean** is an object managed by the IoC container. The two concepts are related but not identical:
 
-- Một module có thể chứa nhiều bean, nhưng cũng có các lớp thông thường như record, enum, entity, event và value object **không phải bean**.
-- Một `ApplicationContext` cho module test có thể chứa bean từ module mục tiêu cùng với bean hạ tầng do Spring Boot, Spring Framework hoặc cấu hình kiểm thử đăng ký.
-- Bean từ module khác chỉ được đưa vào phạm vi bootstrap khi cấu hình cho phép hoặc được thêm vào qua cơ chế cấu hình/test. Không nên suy từ việc class có trên classpath rằng Spring đã đăng ký nó thành bean.
+- A module can contain many beans, yet also contain plain classes such as records, enums, entities, events, and value objects that are **not beans**.
+- An `ApplicationContext` for a module test can contain beans from the target module along with infrastructure beans registered by Spring Boot, Spring Framework, or test configuration.
+- Beans from another module are only brought into the bootstrap scope when configuration allows it or when explicitly added via configuration/test mechanisms. Do not infer from a class being on the classpath that Spring registered it as a bean.
 
-Trong module học **SPRING_MODULITH_VERIFICATION_TESTING**, hiểu rõ nguồn gốc bean là nền tảng để thực hành `@ApplicationModuleTest`, kiểm thử dữ liệu/sự kiện và ghép kết quả với `ApplicationModules.verify()` thành quality gate CI bảo vệ ranh giới kiến trúc.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** learning module, understanding bean origins is foundational for practicing `@ApplicationModuleTest`, testing data/events, and combining the results with `ApplicationModules.verify()` as a CI quality gate protecting architectural boundaries.
 
-## 2. Nhìn vào cấu trúc module trước khi nhìn vào context
+## 2. Look at the Module Structure Before Looking at the Context
 
-Giả sử ứng dụng bán hàng có package gốc `com.example.shop`:
+Suppose a shop application has the root package `com.example.shop`:
 
 ```text
 com.example.shop
 ├── ShopApplication.java                 // @SpringBootApplication
-├── orders/                              // module orders: module mục tiêu
+├── orders/                              // orders module: target module
 │   ├── OrderApplicationService.java     // @Service
 │   ├── OrderNumberGenerator.java        // @Component
-│   ├── OrderPlaced.java                 // record sự kiện, không phải bean
-│   └── OrderConfiguration.java          // @Configuration, cung cấp @Bean
-├── inventory/                           // module inventory: module khác
+│   ├── OrderPlaced.java                 // event record, not a bean
+│   └── OrderConfiguration.java          // @Configuration, provides @Bean
+├── inventory/                           // inventory module: another module
 │   ├── ProductCatalog.java              // public API (interface)
-│   └── DatabaseProductCatalog.java      // @Service triển khai API
-└── notifications/                       // module notifications: module khác
+│   └── DatabaseProductCatalog.java      // @Service implementing the API
+└── notifications/                       // notifications module: another module
     └── OrderPlacedListener.java         // @ApplicationModuleListener
 
 src/test/java/com/example/shop/orders/
 └── OrdersModuleTest.java                // @ApplicationModuleTest
 ```
 
-Với cách nhận diện module theo các package con trực tiếp của package gốc, `orders`, `inventory` và `notifications` là ba module ứng dụng. Vì `OrdersModuleTest` ở package `com.example.shop.orders`, **`orders` là module mục tiêu**. Giả sử mã trong `orders` tham chiếu API của `inventory`, đồ thị phụ thuộc kiến trúc có thể biểu diễn:
+With modules recognized as direct sub-packages of the root package, `orders`, `inventory`, and `notifications` are three application modules. Because `OrdersModuleTest` resides in `com.example.shop.orders`, **`orders` is the target module**. Assuming code in `orders` references `inventory`'s API, the architectural dependency graph can be represented as:
 
 ```mermaid
 flowchart LR
-    O[orders] -->|sử dụng ProductCatalog| I[inventory]
-    N[notifications] -.->|nhận OrderPlaced| O
+    O[orders] -->|uses ProductCatalog| I[inventory]
+    N[notifications] -.->|receives OrderPlaced| O
 ```
 
-Mũi tên liền thể hiện phụ thuộc code từ `orders` đến `inventory`. Mũi tên nét đứt diễn tả ý tưởng xử lý sự kiện ở `notifications`, **không hàm ý rằng `notifications` được nạp vào context của một bài test `orders`**. Một event có thể đi qua nhiều module ở runtime nhưng phạm vi bootstrap của bài test vẫn cần được quyết định rõ ràng.
+The solid arrow represents a code dependency from `orders` to `inventory`. The dashed arrow depicts the concept of event handling in `notifications`, **not implying that `notifications` is loaded into the context of an `orders` test**. An event may cross multiple modules at runtime, yet the test's bootstrap scope still needs to be chosen explicitly.
 
-## 3. Bean thuộc module mục tiêu
+## 3. Beans Belonging to the Target Module
 
-Ở chế độ mặc định `STANDALONE`, Spring Modulith hướng việc bootstrap vào **module chứa lớp test**. Những thành phần Spring của `orders` có thể được đăng ký thông qua các cơ chế thông thường: `@Component`, `@Service`, `@Repository`, bean được khai báo từ `@Configuration`/`@Bean`, hoặc các cơ chế đăng ký tương thích với cấu hình hiện hành. Thực tế bean nào có mặt vẫn tùy thuộc điều kiện, profile, auto-configuration, component scanning và các dependency cần thiết để bean khởi tạo thành công.
+In the default `STANDALONE` mode, Spring Modulith scopes bootstrapping to **the module containing the test class**. Spring components in `orders` can be registered through standard mechanisms: `@Component`, `@Service`, `@Repository`, beans declared via `@Configuration`/`@Bean`, or other registration mechanisms compatible with the active configuration. Which beans are actually present still depends on conditions, profiles, auto-configuration, component scanning, and the dependencies required for each bean to initialize successfully.
 
-Ví dụ một bean thuần nội bộ:
+Example of a purely internal bean:
 
 ```java
 package com.example.shop.orders;
@@ -64,7 +64,7 @@ class OrderNumberGenerator {
 }
 ```
 
-Và một cấu hình do module `orders` sở hữu:
+And a configuration owned by the `orders` module:
 
 ```java
 package com.example.shop.orders;
@@ -83,64 +83,64 @@ class OrderConfiguration {
 }
 ```
 
-`OrderNumberGenerator` là bean vì có `@Component`. `Clock` là bean vì được tạo bởi `@Bean` trong cấu hình thuộc `orders`. **Bản thân `Clock` thuộc thư viện Java, không có package `orders`; quyền sở hữu bean được xác định từ cấu hình đăng ký nó**, chứ không thể suy đơn giản từ package của kiểu đối tượng trả về.
+`OrderNumberGenerator` is a bean because it carries `@Component`. `Clock` is a bean because it is created by a `@Bean` method in a configuration belonging to `orders`. **`Clock` itself belongs to the Java standard library, not the `orders` package; bean ownership is determined by the configuration that registers it**, rather than inferred purely from the package of the returned object type.
 
-Ngược lại, một `record OrderPlaced(String orderId)` chỉ là kiểu dữ liệu và **không tự trở thành bean**. Khi được phát ra dưới dạng application event, record đó vẫn là đối tượng sự kiện, không cần Spring quản lý như singleton bean.
+Conversely, a `record OrderPlaced(String orderId)` is just a data type and **does not automatically become a bean**. When published as an application event, that record remains an event instance and does not need to be managed by Spring as a singleton bean.
 
-Đừng hiểu `STANDALONE` thành “mọi lớp trong package đều được tạo”. Spring chỉ tạo những bean thỏa các điều kiện đăng ký của IoC container; một entity JPA, một POJO hay interface thường không có bean chỉ vì chúng nằm trong package module.
+Do not misinterpret `STANDALONE` as “every class in the package is instantiated”. Spring only instantiates beans that satisfy IoC container registration criteria; a JPA entity, a POJO, or a plain interface does not get a bean simply by sitting in the module package.
 
-## 4. Bean bên ngoài module mục tiêu có những loại nào?
+## 4. What Categories of Beans Exist Outside the Target Module?
 
-Nhóm “bên ngoài” cần chia nhỏ trước khi quyết định có phải lỗi ranh giới hay không:
+The “outside” group should be broken down before concluding there is a boundary violation:
 
-| Loại bean | Ví dụ | Vì sao có thể xuất hiện trong module test? |
+| Bean category | Example | Why can it appear in a module test? |
 | --- | --- | --- |
-| Bean nghiệp vụ thuộc **module khác** | `DatabaseProductCatalog` của `inventory` | Được đưa vào khi mở rộng `BootstrapMode` thích hợp, hoặc được đăng ký rõ ràng qua cấu hình bổ sung. |
-| Bean **hạ tầng framework** | `ApplicationContext`, transaction infrastructure, các bean auto-configuration của Boot | Là hạ tầng Spring/Test cần cho phần ứng dụng được kiểm thử; không nhất thiết thuộc một application module nghiệp vụ. |
-| Bean do **test cung cấp** | Mock `ProductCatalog`, bean của `@TestConfiguration` | Có mặt vì bài test chủ động tạo hoặc thay thế cộng tác viên để cô lập hành vi. |
-| Bean của **cấu hình bên ngoài phạm vi mong đợi** | Bean do `@Import` thủ công hoặc cấu hình quét quá rộng | Có thể xuất hiện ngoài ý định và cần kiểm tra lại lựa chọn cấu hình. |
+| Business beans belonging to **another module** | `DatabaseProductCatalog` from `inventory` | Included when expanding `BootstrapMode` appropriately, or explicitly registered via additional configuration. |
+| **Framework infrastructure** beans | `ApplicationContext`, transaction infrastructure, Boot auto-configuration beans | Spring/Test infrastructure needed by the application slice under test; does not necessarily belong to a business application module. |
+| **Test-provided** beans | Mock `ProductCatalog`, `@TestConfiguration` beans | Present because the test actively creates or substitutes collaborators to isolate behavior. |
+| Beans from **configurations outside the intended scope** | Beans from manual `@Import` or overly broad scanning config | May appear unintentionally and require reviewing configuration choices. |
 
-Vì vậy, kết luận “context chứa bean có class ngoài package `orders` nên module test bị hỏng” là **quá vội**. Một `DataSource` hoặc `Clock` được tạo từ cấu hình thích hợp không giống với việc nạp toàn bộ service nghiệp vụ của module `inventory`.
+Therefore, concluding that “the context contains a bean whose class is outside the `orders` package, so the module test is broken” is **premature**. A `DataSource` or `Clock` created by an appropriate configuration is not the same as loading all business services of the `inventory` module.
 
-Đồng thời, việc `orders` *được phép* phụ thuộc `inventory` theo quy tắc kiến trúc không có nghĩa mọi test `orders` **tự động** phải nạp bean thật của `inventory`. Quyền phụ thuộc ở mức thiết kế và việc nạp bean ở runtime là hai quyết định khác nhau.
+At the same time, `orders` being *allowed* to depend on `inventory` by architectural rules does not mean every `orders` test **automatically** loads real `inventory` beans. Design-time dependency permission and runtime bean loading are two separate decisions.
 
-## 5. `BootstrapMode` quyết định module nghiệp vụ nào được nạp
+## 5. `BootstrapMode` Determines Which Business Modules Are Loaded
 
-`@ApplicationModuleTest` hỗ trợ ba chế độ bootstrap:
+`@ApplicationModuleTest` supports three bootstrap modes:
 
-| Chế độ | Các module ứng dụng được chọn khi test `orders` | Tác động đối với bean bên ngoài |
+| Mode | Application modules selected when testing `orders` | Impact on external beans |
 | --- | --- | --- |
-| `STANDALONE` (mặc định) | `orders` | Bean nghiệp vụ do `inventory` hoặc `notifications` sở hữu không tự được nạp chỉ vì tồn tại trên classpath. |
-| `DIRECT_DEPENDENCIES` | `orders` và các module mà `orders` phụ thuộc trực tiếp | Có thể bao gồm `inventory` nếu `orders → inventory`; không đồng nghĩa nạp cả ứng dụng. |
-| `ALL_DEPENDENCIES` | `orders` và mọi module nó phụ thuộc trực tiếp/gián tiếp | Phù hợp khi cần một chuỗi cộng tác viên thật xuyên nhiều module; vẫn không bao gồm module không nằm trong tập phụ thuộc đã chọn. |
+| `STANDALONE` (default) | `orders` | Business beans owned by `inventory` or `notifications` are not automatically loaded just because they exist on the classpath. |
+| `DIRECT_DEPENDENCIES` | `orders` and modules `orders` directly depends on | May include `inventory` if `orders → inventory`; does not mean loading the entire application. |
+| `ALL_DEPENDENCIES` | `orders` and all modules it depends on directly/transitively | Suitable when a real multi-module collaborator chain is needed; still excludes modules outside the selected dependency set. |
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
-// Chỉ các bean nghiệp vụ của module orders được chọn.
+// Only business beans of the orders module are selected.
 @ApplicationModuleTest
 class OrdersIsolatedTest {
 }
 
-// Bao gồm orders và các module orders sử dụng trực tiếp.
+// Includes orders and modules that orders directly uses.
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrdersWithInventoryTest {
 }
 
-// Bao gồm cả chuỗi phụ thuộc bắc cầu của orders.
+// Includes the full transitive dependency chain of orders.
 @ApplicationModuleTest(mode = BootstrapMode.ALL_DEPENDENCIES)
 class OrdersWithTransitiveDependenciesTest {
 }
 ```
 
-Đây là ba khai báo minh họa **phạm vi bootstrap**, chưa phải test nghiệp vụ hoàn chỉnh. Khái niệm *dependency* ở đây là quan hệ giữa **application module** được Spring Modulith phân tích, không phải thuật toán Spring tùy ý lần theo mọi constructor rồi mở rộng context đến khi hết thiếu bean.
+These are three declarations illustrating **bootstrap scope**, not complete business tests yet. Here, *dependency* means a relationship between **application modules** analyzed by Spring Modulith—not an arbitrary Spring algorithm walking every constructor and expanding the context until no beans are missing.
 
-Đặc biệt lưu ý chiều phụ thuộc: nếu `notifications` lắng nghe event từ `orders`, điều đó không mặc định khiến `notifications` trở thành một **module phụ thuộc của `orders`**. Muốn kiểm thử listener thật, cần một phạm vi integration test có nạp listener hoặc một bài module test riêng trong `notifications`.
+Pay special attention to dependency direction: if `notifications` listens to events from `orders`, that does not make `notifications` a **dependency of `orders`** by default. To test the real listener, you need an integration test scope that loads the listener or a separate module test inside `notifications`.
 
-## 6. Ví dụ: Service của module mục tiêu cần bean từ module khác
+## 6. Example: A Target Module Service Requires a Bean from Another Module
 
-Giả sử module `inventory` công bố API như sau:
+Suppose the `inventory` module exposes the following API:
 
 ```java
 package com.example.shop.inventory;
@@ -150,7 +150,7 @@ public interface ProductCatalog {
 }
 ```
 
-Module `orders` sử dụng API đó qua constructor injection:
+The `orders` module uses that API via constructor injection:
 
 ```java
 package com.example.shop.orders;
@@ -176,13 +176,13 @@ class OrderApplicationService {
 }
 ```
 
-Giả sử `inventory` có implementation `@Service` tên `DatabaseProductCatalog`. Trong `STANDALONE`, bean `OrderApplicationService` có thể được chọn nhưng implementation thuộc `inventory` lại không. Khi không có bean thay thế nào cho `ProductCatalog`, Spring sẽ không thỏa được constructor của `OrderApplicationService`, thường dẫn tới `UnsatisfiedDependencyException` trong giai đoạn khởi động context, **trước lúc chạy assertion**.
+Suppose `inventory` has a `@Service` implementation named `DatabaseProductCatalog`. Under `STANDALONE`, the `OrderApplicationService` bean may be selected while the `inventory` implementation is not. Without a replacement bean for `ProductCatalog`, Spring cannot satisfy the `OrderApplicationService` constructor, typically throwing `UnsatisfiedDependencyException` during context startup, **before any assertions execute**.
 
-Lỗi này không nhất thiết có nghĩa thiết kế phụ thuộc là sai: nó thường chỉ ra rằng **bài kiểm thử đang cần quyết định rõ cách xử lý ranh giới module**.
+This failure does not necessarily mean the dependency design is wrong; it usually indicates that **the test needs an explicit decision on how to handle the module boundary**.
 
-### Cách A — Dùng test double cho API bên ngoài khi kiểm thử `orders`
+### Option A — Use a Test Double for the External API When Testing `orders`
 
-Ví dụ sau áp dụng với các phiên bản Spring Framework hỗ trợ `@MockitoBean` (Spring Framework 6.2 trở lên); các dự án Spring Boot cũ hơn thường dùng `@MockBean`:
+The following example applies to Spring Framework versions supporting `@MockitoBean` (Spring Framework 6.2+); older Spring Boot projects typically use `@MockBean`:
 
 ```java
 package com.example.shop.orders;
@@ -224,18 +224,18 @@ class OrdersModuleTest {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `orders` vẫn là module ứng dụng được bootstrap ở chế độ mặc định.
-2. Bean `OrderApplicationService` là đối tượng thật cần kiểm thử.
-3. `ProductCatalog` là **bean mock nằm trong context test**, nhưng mock đó không có nghĩa implementation thật `DatabaseProductCatalog` của `inventory` đã được nạp.
-4. Assertion kiểm chứng quy tắc xử lý đơn hàng trong điều kiện cụ thể, không đòi hỏi database hay module `inventory` thật.
+1. `orders` remains the application module bootstrapped in default mode.
+2. The `OrderApplicationService` bean is the real object under test.
+3. `ProductCatalog` is a **mock bean inside the test context**, which does not mean `inventory`'s real `DatabaseProductCatalog` implementation was loaded.
+4. Assertions verify order-processing rules under specific conditions without requiring a real database or the `inventory` module.
 
-Đây là lựa chọn phù hợp khi mục đích là kiểm thử **hành vi của module mục tiêu tại ranh giới**. Mock phải mô phỏng những trường hợp có ý nghĩa, tránh chỉ xác nhận test đã được gọi mà không kiểm chứng kết quả.
+This is the right choice when the goal is to test **target module behavior at the boundary**. Mocks should simulate meaningful cases rather than merely verifying interactions without checking outcomes.
 
-### Cách B — Dùng bean thật của module phụ thuộc khi kiểm thử tích hợp
+### Option B — Use Real Beans from Dependent Modules for Integration Testing
 
-Nếu mục tiêu là kiểm chứng `OrderApplicationService` tương tác với implementation của `ProductCatalog`, có thể mở rộng phạm vi:
+If the goal is to verify that `OrderApplicationService` interacts with the real `ProductCatalog` implementation, you can expand the scope:
 
 ```java
 package com.example.shop.orders;
@@ -253,17 +253,17 @@ class OrdersInventoryIntegrationTest {
 
     @Test
     void integratesWithInventory() {
-        // Chuẩn bị dữ liệu inventory bằng fixture/repository/test setup.
-        // Sau đó thực thi orders.place(...) và kiểm tra kết quả thật.
+        // Prepare inventory data via fixture/repository/test setup.
+        // Then execute orders.place(...) and verify the real outcome.
     }
 }
 ```
 
-Ví dụ trên có ý nghĩa khi `inventory` thực sự là module phụ thuộc trực tiếp đã được Spring Modulith nhận diện và cấu hình hạ tầng test đủ để các bean trong đó khởi tạo. Nếu `DatabaseProductCatalog` truy cập JPA repository, cần cả DataSource, schema và dữ liệu kiểm thử phù hợp. Dùng `DIRECT_DEPENDENCIES` **không tự chuẩn bị database hoặc fixture**. Phương thức `@Test` ở đây là khung minh họa; bài tích hợp thực tế phải có assertion và chuẩn bị dữ liệu cụ thể.
+The snippet above makes sense when `inventory` is actually a direct dependency recognized by Spring Modulith and the test infrastructure is configured sufficiently for its beans to initialize. If `DatabaseProductCatalog` accesses a JPA repository, you also need a DataSource, schema, and appropriate test data. Using `DIRECT_DEPENDENCIES` **does not automatically set up a database or fixtures**. The `@Test` method here is an illustrative skeleton; a real integration test must include concrete assertions and data preparation.
 
-## 7. Cách quan sát bean thực tế trong `ApplicationContext`
+## 7. How to Observe Actual Beans in `ApplicationContext`
 
-Không cần đoán thành phần nào đã được nạp. Có thể tiêm `ApplicationContext` và hỏi Spring về bean theo kiểu:
+You don't need to guess which components were loaded. You can inject `ApplicationContext` and query Spring for beans by type:
 
 ```java
 package com.example.shop.orders;
@@ -293,39 +293,39 @@ class OrdersBeanInventoryTest {
 }
 ```
 
-Đối với ví dụ `OrderApplicationService` cần `ProductCatalog`, phải cung cấp mock hoặc mở rộng chế độ bootstrap **trước khi** context có thể khởi động; một assertion trong `@Test` không giúp xử lý lỗi thiếu bean xảy ra trước đó.
+For the `OrderApplicationService` example requiring `ProductCatalog`, you must supply a mock or expand the bootstrap mode **before** the context can start; an assertion inside `@Test` cannot prevent a missing-bean failure that happens earlier.
 
-Khi kiểm tra cụ thể một collaborator, đừng chỉ dùng `containsBean("productCatalog")` rồi kết luận implementation thật đã hiện diện. Bean đó có thể là mock/test double. Cần xác minh nguồn cấu hình và, nếu có mock, có thể dùng `org.mockito.Mockito.mockingDetails(bean).isMock()` để phân biệt. Tương tự, `context.getBeanDefinitionNames().length` chỉ phản ánh tổng bean, **không phải số module**: con số này thường tăng vì auto-configuration hoặc Spring Test.
+When checking a specific collaborator, do not call `containsBean("productCatalog")` alone and conclude the real implementation is present. That bean might be a mock/test double. Verify its configuration source and, when mocks may be present, use `org.mockito.Mockito.mockingDetails(bean).isMock()` to tell them apart. Similarly, `context.getBeanDefinitionNames().length` only reflects the total bean count, **not the number of modules**: that number typically grows due to auto-configuration or Spring Test.
 
-Những điều cần ghi nhận khi đọc log và kiểm tra context:
+Things to check when reading logs and inspecting the context:
 
-| Quan sát | Câu hỏi cần đặt |
+| Observation | Question to ask |
 | --- | --- |
-| Có bean nghiệp vụ `orders` | Bean được chọn từ component scan, `@Bean` hay import nào? Các profile/conditional có đang bật không? |
-| Không có bean `inventory` | Context đang `STANDALONE` hay `inventory` chưa được nhận diện là phụ thuộc của `orders`? |
-| Có `ProductCatalog` nhưng logic tích hợp không chạy | Bean là mock hay implementation thật? Có cấu hình override ở test không? |
-| Có `DataSource` hoặc transaction manager | Đây là hạ tầng test/framework; database/transaction được cấu hình ra sao? |
-| Có service ngoài phạm vi dự định | `@Import`, `@TestConfiguration`, component scanning hoặc bootstrap mode có mở rộng phạm vi không? |
+| Business beans from `orders` are present | Was the bean picked up via component scan, `@Bean`, or an import? Are relevant profiles/conditionals enabled? |
+| `inventory` beans are absent | Is the context in `STANDALONE`, or has `inventory` not been recognized as a dependency of `orders`? |
+| `ProductCatalog` exists, but integration logic does not run | Is the bean a mock or the real implementation? Is there a test override configuration? |
+| `DataSource` or transaction manager is present | This is test/framework infrastructure; how are the database and transactions configured? |
+| A service outside the intended scope is present | Did `@Import`, `@TestConfiguration`, component scanning, or the bootstrap mode widen the scope? |
 
-## 8. Các tình huống dễ nhầm khi kiểm thử sự kiện, dữ liệu và tích hợp
+## 8. Common Pitfalls When Testing Events, Data, and Integration
 
-### Sự kiện được phát ra nhưng listener ở module khác không chạy
+### Event Is Published, Yet a Listener in Another Module Does Not Run
 
-`OrderPlaced` chỉ là payload của event. Nếu một bean thuộc `orders` dùng `ApplicationEventPublisher` để phát sự kiện, module test có thể kiểm tra **việc phát sự kiện** bằng các tiện ích trong Spring Modulith Test, chẳng hạn `PublishedEvents`. Tuy nhiên, listener `OrderPlacedListener` của `notifications` chỉ thực thi khi **bean listener đã được đăng ký trong context** (và các điều kiện giao dịch/xử lý sự kiện thỏa mãn). Một event đi qua context không tự động làm xuất hiện listener ở module chưa được bootstrap.
+`OrderPlaced` is just the event payload. If a bean in `orders` uses `ApplicationEventPublisher` to publish an event, a module test can verify **event publication** using Spring Modulith Test utilities such as `PublishedEvents`. However, `notifications`'s `OrderPlacedListener` only executes if **the listener bean is registered in the context** (and transaction/event-processing conditions are met). An event passing through the context does not automatically materialize listeners from un-bootstrapped modules.
 
-Vì vậy, có thể tách hai cấp kiểm thử: một module test xác nhận `orders` phát `OrderPlaced` đúng dữ liệu; một integration test có listener thật để xác nhận tác động ở `notifications`. Cách tách này giúp định vị lỗi là do nguồn phát, cấu hình listener hay tương tác liên module.
+Therefore, you can separate two test levels: a module test confirming `orders` publishes `OrderPlaced` with the right data; and an integration test with the real listener to confirm the side effect in `notifications`. This separation helps pinpoint whether a failure stems from the publisher, listener configuration, or cross-module interaction.
 
-### Module test có JPA repository nhưng database chưa sẵn sàng
+### Module Test Has a JPA Repository, Yet the Database Is Not Ready
 
-Repository của `orders` có thể được tạo thành bean khi cấu hình Spring Data tương ứng hoạt động. Nhưng **bean repository tồn tại** không đồng nghĩa database đã được seed đúng, migration đã chạy hay từng test được cô lập dữ liệu. Profile test, Testcontainers, schema, transaction và cách dọn dữ liệu cần được cấu hình có chủ đích. Nếu chỉ kiểm thử quy tắc tính toán độc lập với lưu trữ, không cần mở rộng context để buộc kéo theo database thật.
+An `orders` repository can be instantiated as a bean when the corresponding Spring Data configuration is active. Yet **the repository bean existing** does not mean the database is seeded properly, migrations have run, or tests are data-isolated. Test profiles, Testcontainers, schema, transactions, and cleanup strategies must be configured deliberately. If you are only testing calculation rules independent of persistence, avoid expanding the context just to force a real database.
 
-### Bean ngoài xuất hiện qua cấu hình kiểm thử
+### External Beans Appear via Test Configuration
 
-`@TestConfiguration` hoặc `@Import` có thể cố ý cung cấp fake clock, fake gateway hoặc bean phục vụ test. Chúng hữu ích để kiểm soát điều kiện kiểm thử, nhưng nếu import cả một configuration của module khác, bài test có thể phụ thuộc nhiều thành phần hơn dự kiến. Sau khi thêm test configuration, cần xem lại mục tiêu của bài test và lý do từng bean bên ngoài được đưa vào.
+`@TestConfiguration` or `@Import` may intentionally provide a fake clock, fake gateway, or test helper beans. These are useful for controlling test conditions, but importing an entire configuration class from another module can pull in more components than intended. After adding a test configuration, review the test's objective and why each external bean is included.
 
-## 9. Context khởi động thành công chưa đủ chứng minh kiến trúc đúng
+## 9. Successful Context Startup Is Not Enough to Prove Architecture
 
-Một module test có thể chạy xanh vì đã mock mọi cộng tác viên, trong khi code thực tế lại có phụ thuộc trái quy tắc vào nội bộ module khác. Ngược lại, `ApplicationModules.verify()` có thể xác nhận các ranh giới kiến trúc hợp lệ nhưng không biết DataSource hay bean test đang cấu hình sai. Hai tầng kiểm chứng giải quyết **hai vấn đề khác nhau**:
+A module test can pass because all collaborators were mocked, while production code actually holds an illegal dependency on another module's internals. Conversely, `ApplicationModules.verify()` can confirm valid architectural boundaries without knowing whether a DataSource or test bean is misconfigured. The two verification layers solve **two different problems**:
 
 ```java
 import com.example.shop.ShopApplication;
@@ -341,46 +341,46 @@ class ApplicationArchitectureTest {
 }
 ```
 
-| Tầng kiểm chứng | Chứng minh điều gì? | Không tự chứng minh điều gì? |
+| Verification layer | What does it prove? | What does it NOT prove by itself? |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Các phụ thuộc giữa module tuân thủ ranh giới và quy tắc được mô hình Spring Modulith áp dụng. | Spring bean khởi tạo được, kết nối dữ liệu hoạt động, event listener xử lý đúng. |
-| `@ApplicationModuleTest` ở `STANDALONE` | Module mục tiêu có thể bootstrap với cộng tác viên test cần thiết; hành vi nội bộ đúng theo assertion. | Bean thật của module phụ thuộc và toàn bộ luồng tích hợp đều chạy đúng. |
-| Module test mở rộng hoặc bài integration test | Wiring và hành vi qua những module có mặt trong context, theo tình huống kiểm thử cụ thể. | Mọi phụ thuộc tĩnh của tất cả module đều tuân thủ quy tắc kiến trúc. |
+| `ApplicationModules.verify()` | Module dependencies comply with the boundaries and rules enforced by the Spring Modulith model. | That Spring beans instantiate cleanly, data connections work, or event listeners handle events properly. |
+| `@ApplicationModuleTest` in `STANDALONE` | The target module can bootstrap with the required test collaborators; internal behavior matches assertions. | That real beans from dependent modules or full integration flows execute correctly. |
+| Expanded module test or integration test | Wiring and behavior across the modules present in the context for specific test scenarios. | That static dependencies across all modules comply with architectural rules. |
 
-Trong CI, nên chạy một bài kiểm tra kiến trúc cùng các module test có assertion nghiệp vụ và các kiểm thử tích hợp thiết yếu. Khi CI báo lỗi `ApplicationModules.verify()`, tập trung vào quan hệ phụ thuộc giữa module; khi báo `UnsatisfiedDependencyException` ở module test, kiểm tra **nguồn gốc bean và phạm vi bootstrap**; khi assertion xử lý dữ liệu/sự kiện thất bại, kiểm tra fixture, transaction và listener có mặt trong context hay không.
+In CI, run an architecture test alongside module tests with business assertions and essential integration tests. When CI reports an `ApplicationModules.verify()` failure, focus on inter-module dependency relationships; when a module test reports `UnsatisfiedDependencyException`, inspect **bean origin and bootstrap scope**; when data/event assertions fail, check fixtures, transactions, and whether listeners are present in the context.
 
-## 10. Quy trình xử lý sự cố thiếu hoặc thừa bean
+## 10. Troubleshooting Workflow for Missing or Extra Beans
 
-1. **Định vị module mục tiêu:** xác nhận package của test và cách ứng dụng định nghĩa application module.
-2. **Kiểm tra bootstrap mode:** đọc `@ApplicationModuleTest` xem đang chọn `STANDALONE`, `DIRECT_DEPENDENCIES` hay `ALL_DEPENDENCIES`.
-3. **Phân loại bean cần tìm:** nó thuộc module mục tiêu, module phụ thuộc, Spring Boot infrastructure hay cấu hình riêng của test?
-4. **Xem constructor và nguyên nhân lỗi gốc:** bean thiếu là một API module khác, bean hạ tầng hay chỉ thiếu fixture/cấu hình?
-5. **Chọn cách xử lý có chủ đích:** giữ context cô lập với mock, nạp module phụ thuộc thật, hoặc bổ sung hạ tầng test. Tránh mở rộng toàn bộ ứng dụng chỉ để lấp một lỗi chưa được phân tích.
-6. **Khẳng định bằng assertion:** kiểm thử hành vi của bean thật, xác minh mock được cấu hình, kiểm tra sự kiện hoặc tác động dữ liệu khi cần.
-7. **Kiểm tra lại ranh giới bằng `ApplicationModules.verify()`:** một cách xử lý lỗi Spring context không được âm thầm hợp thức hóa phụ thuộc code sai kiến trúc.
+1. **Locate the target module:** confirm the test package and how the application defines application modules.
+2. **Check the bootstrap mode:** inspect `@ApplicationModuleTest` to see if it uses `STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES`.
+3. **Classify the bean in question:** does it belong to the target module, a dependent module, Spring Boot infrastructure, or test-specific configuration?
+4. **Inspect the constructor and root cause:** is the missing bean another module's API, an infrastructure bean, or simply missing a fixture/configuration?
+5. **Choose a deliberate resolution:** keep the context isolated with a mock, load real dependent modules, or add test infrastructure. Avoid expanding the entire application just to mask an unanalyzed failure.
+6. **Confirm with assertions:** test the real bean's behavior, verify mock setup, and assert events or data side effects where needed.
+7. **Re-verify boundaries with `ApplicationModules.verify()`:** fixing a Spring context error must never silently legitimize architecturally invalid code dependencies.
 
-### Bảng ngộ nhận thường gặp
+### Common Misconceptions Table
 
-| Ngộ nhận | Hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Class nằm trong module nên chắc chắn có bean.” | Chỉ những class/đối tượng được Spring đăng ký theo cấu hình tương ứng mới là bean. |
-| “Class ở ngoài module tức là bean sai ranh giới.” | Bean hạ tầng và bean test có thể hợp lệ; cần xét **nguồn đăng ký và mục đích**. |
-| “Có bean `ProductCatalog` nghĩa là `inventory` đã được nạp.” | Bean đó có thể là mock chỉ tồn tại trong test. |
-| “`DIRECT_DEPENDENCIES` luôn giải quyết mọi `UnsatisfiedDependencyException`.” | Chỉ thêm module phụ thuộc trực tiếp; lỗi có thể đến từ phụ thuộc bắc cầu, thiếu cấu hình hoặc hạ tầng. |
-| “Listener ở module khác sẽ luôn nhận event.” | Bean listener phải nằm trong context và thỏa điều kiện xử lý. |
-| “Module test khởi động được thì kiến trúc đã hợp lệ.” | Cần phép kiểm chứng quy tắc riêng bằng `ApplicationModules.verify()`. |
+| “A class resides in the module, so it definitely has a bean.” | Only classes/objects registered by Spring under active configuration become beans. |
+| “A class outside the module means a boundary-violating bean.” | Infrastructure and test beans can be valid; inspect **registration source and purpose**. |
+| “Having a `ProductCatalog` bean means `inventory` was loaded.” | That bean could be a mock that exists only for the test. |
+| “`DIRECT_DEPENDENCIES` always resolves every `UnsatisfiedDependencyException`.” | It only adds direct dependent modules; failures can come from transitive dependencies, missing configuration, or infrastructure. |
+| “Listeners in other modules will always receive events.” | The listener bean must be present in the context and satisfy handling conditions. |
+| “If the module test boots, the architecture is valid.” | You need dedicated rule verification with `ApplicationModules.verify()`. |
 
-## 11. Câu hỏi tự luyện
+## 11. Self-Practice Questions
 
-Xét ứng dụng mẫu: `orders` sử dụng API `ProductCatalog` từ `inventory`; `notifications` xử lý event `OrderPlaced` từ `orders`; `orders` có `OrderNumberGenerator` và một `@Bean Clock` trong `OrderConfiguration`.
+Consider the sample application: `orders` uses the `ProductCatalog` API from `inventory`; `notifications` handles the `OrderPlaced` event from `orders`; `orders` has `OrderNumberGenerator` and a `@Bean Clock` in `OrderConfiguration`.
 
-1. Khi test `orders` ở `STANDALONE`, bean `OrderNumberGenerator` và `Clock` có thể có mặt không? Vì sao?
-2. `OrderPlaced` là một record không có annotation Spring. Nó có phải bean của context không?
-3. Nếu `OrderApplicationService` yêu cầu `ProductCatalog` qua constructor nhưng `inventory` không được bootstrap, điều gì xảy ra khi thiếu mock?
-4. Khi cung cấp `@MockitoBean ProductCatalog`, có thể kết luận implementation thật từ `inventory` đã xuất hiện không?
-5. Cần loại bài kiểm thử nào để xác nhận `notifications` thật sự xử lý event? `ApplicationModules.verify()` có thay thế được bài đó không?
-6. Vì sao một context có `DataSource` không đủ để kết luận module test đã nạp toàn bộ ứng dụng?
+1. When testing `orders` in `STANDALONE`, can `OrderNumberGenerator` and `Clock` beans be present? Why?
+2. `OrderPlaced` is a record without Spring annotations. Is it a bean in the context?
+3. If `OrderApplicationService` requires `ProductCatalog` via constructor injection but `inventory` is not bootstrapped, what happens when no mock is provided?
+4. When providing `@MockitoBean ProductCatalog`, can you conclude that the real implementation from `inventory` appeared?
+5. What kind of test is needed to confirm `notifications` actually handles the event? Can `ApplicationModules.verify()` replace that test?
+6. Why is having a `DataSource` in the context insufficient to conclude that the module test loaded the entire application?
 
-**Gợi ý đáp án:** (1) Có nếu Spring đăng ký các bean tương ứng và dependency/conditional cho phép, vì `OrderNumberGenerator` và `OrderConfiguration` thuộc module mục tiêu; (2) không, record chỉ là kiểu dữ liệu/sự kiện; (3) thường lỗi khởi động context do thiếu dependency; (4) không, đó là bean mock trong test; (5) cần test với listener thật nằm trong context, phép kiểm tra kiến trúc không thay assertion hành vi; (6) `DataSource` là bean hạ tầng có thể được Boot cấu hình phục vụ module được chọn.
+**Suggested answers:** (1) Yes, if Spring registers those beans and dependencies/conditionals allow, because `OrderNumberGenerator` and `OrderConfiguration` belong to the target module; (2) no, a record is just a data/event type; (3) typically a context startup failure due to a missing dependency; (4) no, it is a test mock bean; (5) a test with the real listener in the context—architecture verification does not replace behavioral assertions; (6) `DataSource` is an infrastructure bean that Boot can configure to serve the selected module.
 
-**Ghi nhớ:** khi đánh giá một bean trong `@ApplicationModuleTest`, luôn hỏi ba điều: **bean do ai sở hữu/đăng ký, module nào đang được bootstrap và bài kiểm thử muốn kiểm chứng ranh giới nào?** Trả lời được ba câu hỏi này sẽ giúp chọn mock, bean thật và quality gate đúng mục đích, tránh cả việc kiểm thử quá cô lập lẫn việc vô tình kéo toàn bộ phụ thuộc vào một module test.
+**Takeaway:** Whenever evaluating a bean in `@ApplicationModuleTest`, always ask three questions: **who owns/registers the bean, which modules are being bootstrapped, and which boundary is the test meant to verify?** Answering these three questions helps you choose mocks, real beans, and quality gates purposefully, avoiding both overly isolated tests and accidentally dragging all dependencies into a single module test.

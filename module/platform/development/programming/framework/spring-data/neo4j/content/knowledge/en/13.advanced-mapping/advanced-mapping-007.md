@@ -1,14 +1,14 @@
-# @ReadOnlyProperty trên relationship và ranh giới dữ liệu được ghi
+# @ReadOnlyProperty on Relationships and Write Boundaries
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một entity Spring Data Neo4j (SDN) có thể ánh xạ nhiều relationship để đọc graph. Tuy nhiên, không phải relationship nào ứng dụng đọc cũng được phép hoặc cần cập nhật khi gọi `save()`. Có những liên kết do dịch vụ khác quản lý, được đồng bộ từ hệ thống bên ngoài, hoặc chỉ được hiển thị như dữ liệu tham chiếu.
+A Spring Data Neo4j (SDN) entity can map many relationships for reading the graph. However, not every relationship read by the application is allowed or meant to be updated when calling `save()`. Some links are managed by another service, synchronized from an external system, or displayed purely as reference data.
 
-SDN cung cấp `@ReadOnlyProperty` để đánh dấu một property chỉ được đọc từ Neo4j mà không được ghi thông qua quá trình lưu entity. Annotation này có thể áp dụng cho trường ánh xạ relationship. Bài học giải thích cách dùng, phạm vi tác động, sự khác nhau giữa read-only và hướng relationship, và cách thiết kế ranh giới ghi giữa entity mapping, Cypher tùy chỉnh và transaction.
+SDN provides `@ReadOnlyProperty` to mark a property as read-only from Neo4j so it is not written during entity persistence. This annotation can be applied to relationship-mapped fields. This lesson explains how to use it, its scope of impact, the difference between read-only semantics and relationship direction, and how to design write boundaries across entity mapping, custom Cypher, and transactions.
 
-## 1. Vì sao cần relationship chỉ đọc?
+## 1. Why Are Read-Only Relationships Needed?
 
-Giả sử hệ thống bán hàng có các liên kết sau:
+Suppose a retail system has the following links:
 
 ```mermaid
 graph LR
@@ -17,17 +17,17 @@ graph LR
     C -->|RECOMMENDED| R[Product]
 ```
 
-Ứng dụng có thể quản lý việc tạo đơn hàng và theo dõi sản phẩm, trong khi danh sách sản phẩm được đề xuất do một dịch vụ gợi ý cập nhật. Khi mở hồ sơ khách hàng, màn hình vẫn cần đọc cả ba loại liên kết.
+The application may manage order creation and product following, while the recommended product list is updated by a recommendation service. When opening a customer profile, the screen still needs to read all three link types.
 
-Nếu tất cả relationship đều được ánh xạ như những trường có thể ghi, một lần lưu entity có thể đưa các relationship đó vào phạm vi đồng bộ của SDN. Điều này không phù hợp nếu một phần graph thuộc quyền quản lý của một quy trình khác.
+If every relationship is mapped as a writable field, saving the entity can pull those relationships into SDN's synchronization scope. That is inappropriate when part of the graph is owned by another process.
 
-Ví dụ, service hồ sơ chỉ cần đọc danh sách gợi ý để hiển thị. Service này không nên vô tình tạo lại hoặc xóa các relationship `RECOMMENDED` khi cập nhật tên khách hàng. Đánh dấu relationship đó bằng `@ReadOnlyProperty` giúp thể hiện rõ ranh giới này trong mô hình persistence.
+For example, the profile service only needs to read recommendations for display. It should not accidentally recreate or delete `RECOMMENDED` relationships when updating a customer's name. Annotating that relationship with `@ReadOnlyProperty` makes this boundary explicit in the persistence model.
 
-Một property chỉ đọc vẫn có thể được nạp từ graph để ứng dụng sử dụng. Annotation tác động đến việc ghi property qua SDN; nó không xóa relationship khỏi Neo4j và cũng không ngăn Cypher truy vấn relationship đó.
+A read-only property can still be loaded from the graph for application use. The annotation affects property writes through SDN; it does not delete the relationship from Neo4j and does not prevent Cypher from querying it.
 
-## 2. Cú pháp @ReadOnlyProperty với relationship
+## 2. @ReadOnlyProperty Syntax with Relationships
 
-`@ReadOnlyProperty` thuộc package `org.springframework.data.annotation`. Khi đặt cùng `@Relationship`, trường relationship được đọc khi SDN nạp entity nhưng không được ghi khi entity được lưu.
+`@ReadOnlyProperty` belongs to the `org.springframework.data.annotation` package. When placed alongside `@Relationship`, the relationship field is read when SDN loads the entity but is not written when the entity is saved.
 
 ```java
 import java.util.LinkedHashSet;
@@ -54,50 +54,50 @@ public class Customer {
     @Relationship(type = "RECOMMENDED", direction = Direction.OUTGOING)
     private Set<Product> recommendations = new LinkedHashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `orders` là relationship thông thường. SDN có thể dùng dữ liệu trường này khi ghi aggregate.
-- `recommendations` được nạp để hiển thị nhưng bị loại khỏi quá trình ghi property qua entity mapping.
-- `Direction.OUTGOING` mô tả chiều cạnh từ `Customer` đến `Product`.
-- `@ReadOnlyProperty` xác định rằng trường relationship không được SDN ghi.
+- `orders` is a regular relationship. SDN can use this field's data when persisting the aggregate.
+- `recommendations` is loaded for display but excluded from property writes through entity mapping.
+- `Direction.OUTGOING` describes the edge direction from `Customer` to `Product`.
+- `@ReadOnlyProperty` specifies that the relationship field is not written by SDN.
 
-Khi truy vấn và nạp `Customer`, SDN vẫn có thể đi theo `RECOMMENDED` để dựng collection `recommendations`. Nếu ứng dụng thay đổi collection đó rồi gọi `customerRepository.save(customer)`, thay đổi trong trường read-only không được dùng để tạo, cập nhật hoặc xóa relationship thông qua mapping của trường này.
+When querying and loading `Customer`, SDN can still traverse `RECOMMENDED` to populate the `recommendations` collection. If the application modifies that collection and calls `customerRepository.save(customer)`, changes to the read-only field are not used to create, update, or delete relationships through this field's mapping.
 
-Có thêm một điểm cần lưu ý: node đích chỉ xuất hiện trong collection relationship read-only sẽ không được persist theo collection đó. Nếu node đích được tham chiếu qua một relationship writable khác hoặc được lưu bằng một thao tác độc lập, nó vẫn có thể được persist qua đường ghi đó. Vì vậy, read-only áp dụng cho property relationship và không phải lệnh lưu các node đích đi kèm.
+There is an additional detail to note: target nodes that appear only inside a read-only relationship collection are not persisted via that collection. If a target node is referenced through another writable relationship or saved by a standalone operation, it can still be persisted through that write path. Thus, read-only applies to the relationship property rather than acting as a save command for associated target nodes.
 
-Tên và kiểu relationship phải khớp với graph hiện có. `@ReadOnlyProperty` không tự tạo relationship; nó chỉ điều khiển cách SDN xử lý property đã được ánh xạ.
+The relationship name and type must match the existing graph. `@ReadOnlyProperty` does not create relationships on its own; it only controls how SDN handles the mapped property.
 
-## 3. Read-only và direction giải quyết hai vấn đề khác nhau
+## 3. Read-Only and Direction Solve Two Different Problems
 
-Hai cấu hình thường bị nhầm lẫn:
+Two configurations are often confused:
 
-- `Direction.OUTGOING` hoặc `Direction.INCOMING` cho biết relationship được định hướng thế nào so với node hiện tại.
-- `@ReadOnlyProperty` cho biết SDN có ghi property đó khi lưu entity hay không.
+- `Direction.OUTGOING` or `Direction.INCOMING` specifies how a relationship is oriented relative to the current node.
+- `@ReadOnlyProperty` specifies whether SDN writes that property when saving the entity.
 
-Ví dụ graph có cạnh:
+For example, suppose the graph has the edge:
 
 ```cypher
 (:Customer)-[:RECOMMENDED]->(:Product)
 ```
 
-Nếu entity gốc là `Customer`, relationship được ánh xạ theo hướng `OUTGOING`. Nếu entity gốc là `Product`, cùng cạnh đó có thể được nhìn từ phía node đích bằng hướng `INCOMING`.
+If the root entity is `Customer`, the relationship is mapped in the `OUTGOING` direction. If the root entity is `Product`, the same edge can be viewed from the target node's side using `INCOMING`.
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `@Relationship(direction = OUTGOING)` | Ánh xạ cạnh đi từ node hiện tại; có thể tham gia ghi theo mapping |
-| `@Relationship(direction = INCOMING)` | Ánh xạ cạnh đi vào node hiện tại; có thể tham gia ghi theo mapping |
-| `@ReadOnlyProperty` kết hợp `OUTGOING` | Đọc cạnh đi ra, bỏ qua property này khi ghi |
-| `@ReadOnlyProperty` kết hợp `INCOMING` | Đọc cạnh đi vào, bỏ qua property này khi ghi |
+| `@Relationship(direction = OUTGOING)` | Maps edges leaving the current node; can participate in mapping writes |
+| `@Relationship(direction = INCOMING)` | Maps edges entering the current node; can participate in mapping writes |
+| `@ReadOnlyProperty` combined with `OUTGOING` | Reads outgoing edges, skips this property on write |
+| `@ReadOnlyProperty` combined with `INCOMING` | Reads incoming edges, skips this property on write |
 
-Vì vậy, không thể dùng `INCOMING` như một cách thay thế cho read-only. Một relationship incoming vẫn có thể thuộc phạm vi ghi của entity nếu mapping được cấu hình như property có thể ghi. Khi mục tiêu là đọc nhưng không ghi, hãy biểu đạt mục tiêu đó bằng `@ReadOnlyProperty`.
+Therefore, you cannot use `INCOMING` as a substitute for read-only. An incoming relationship can still fall within an entity's write scope if the mapping is configured as a writable property. When the goal is to read without writing, express that goal with `@ReadOnlyProperty`.
 
-## 4. Ví dụ ranh giới ghi trong ứng dụng
+## 4. Application Write Boundary Example
 
-Giả sử dịch vụ gợi ý cập nhật các sản phẩm được đề xuất cho khách hàng. Service hồ sơ chỉ đọc danh sách này và cập nhật tên hiển thị.
+Suppose the recommendation service updates recommended products for customers. The profile service only reads that list and updates the display name.
 
 ```java
 @Service
@@ -117,16 +117,16 @@ public class CustomerProfileService {
 
         customer.setName(newName);
 
-        // recommendations là @ReadOnlyProperty:
-        // thay đổi trường này không được ghi qua entity mapping.
+        // recommendations is @ReadOnlyProperty:
+        // changes to this field are not persisted via entity mapping.
         customerRepository.save(customer);
     }
 }
 ```
 
-Trong trường hợp này, `name` là dữ liệu do service hồ sơ quản lý. `recommendations` chỉ phục vụ đọc. Việc gọi `save()` không biến danh sách gợi ý thành dữ liệu do service hồ sơ sở hữu.
+In this case, `name` is data managed by the profile service. `recommendations` is purely for reading. Calling `save()` does not turn the recommendation list into data owned by the profile service.
 
-Nếu dịch vụ gợi ý cần cập nhật relationship `RECOMMENDED`, hãy đặt thao tác đó trong repository hoặc thành phần truy cập dữ liệu dành cho quy trình gợi ý. Ví dụ Cypher:
+If the recommendation service needs to update `RECOMMENDED` relationships, place that operation in a repository or data access component dedicated to the recommendation workflow. Cypher example:
 
 ```cypher
 MATCH (c:Customer {id: $customerId})
@@ -134,29 +134,29 @@ MATCH (p:Product {id: $productId})
 MERGE (c)-[:RECOMMENDED]->(p)
 ```
 
-Câu lệnh trên là một đường ghi tường minh cho relationship. Nó có thể được gọi từ một service khác có transaction phù hợp. Annotation `@ReadOnlyProperty` trên entity `Customer` không chặn câu lệnh Cypher này, bởi Cypher đang thao tác trực tiếp với graph chứ không ghi property thông qua entity mapping.
+The statement above is an explicit write path for the relationship. It can be invoked from another service with an appropriate transaction. The `@ReadOnlyProperty` annotation on the `Customer` entity does not block this Cypher statement, because Cypher operates directly on the graph rather than writing properties via entity mapping.
 
-## 5. Ranh giới của @ReadOnlyProperty
+## 5. Boundaries of @ReadOnlyProperty
 
-Cần hiểu chính xác annotation bảo vệ điều gì và không bảo vệ điều gì.
+It is important to understand precisely what the annotation protects and what it does not.
 
-**Annotation có tác dụng với thao tác lưu entity qua mapping của SDN.** Property được đánh dấu vẫn có thể được đọc khi SDN hydrate entity. Khi SDN ghi entity, property này không tham gia vào quá trình ghi của entity mapping.
+**The annotation applies to entity save operations through SDN mapping.** The annotated property can still be read when SDN hydrates the entity. When SDN writes the entity, this property does not participate in entity-mapping writes.
 
-**Annotation không phải ràng buộc bảo mật ở database.** Nó không ngăn người dùng có quyền truy cập Neo4j chạy Cypher `CREATE`, `MERGE`, `SET` hoặc `DELETE`. Nó cũng không ngăn một repository khác, một ứng dụng khác hoặc một quy trình đồng bộ khác thay đổi relationship.
+**The annotation is not a database security constraint.** It does not prevent users with Neo4j access from running Cypher `CREATE`, `MERGE`, `SET`, or `DELETE`. Nor does it prevent another repository, another application, or another synchronization process from modifying the relationship.
 
-Phạm vi read-only gắn với property được đánh dấu. Nếu cùng một relationship còn được ánh xạ qua một property writable khác, thao tác lưu qua property kia vẫn có thể ghi relationship đó. Vì vậy, hãy kiểm tra toàn bộ các đường ánh xạ tới cùng loại cạnh, nhất là khi mô hình khai báo relationship ở cả hai phía.
+The read-only scope is tied to the annotated property. If the same relationship is also mapped via another writable property, saving through that other property can still write the relationship. Therefore, inspect all mapping paths targeting the same edge type, especially when a model declares relationships on both sides.
 
-**Annotation không biến object Java thành immutable.** Collection trong bộ nhớ vẫn có thể bị thay đổi nếu được khai báo mutable. Tuy nhiên, các thay đổi đó không được ghi qua property đã đánh dấu read-only. Nếu ứng dụng cần tránh hiểu nhầm, có thể cung cấp API chỉ đọc cho collection hoặc không công khai setter.
+**The annotation does not make the Java object immutable.** The in-memory collection can still be mutated if declared mutable. However, those changes are not persisted through the read-only annotated property. If the application should prevent misunderstandings, expose a read-only collection view or omit the setter.
 
-**Annotation không thay thế transaction.** Nó không xác định ranh giới nguyên tử giữa nhiều thao tác. Nếu một nghiệp vụ cập nhật node và một relationship writable cần thành công hoặc thất bại cùng nhau, hãy dùng transaction ở tầng service.
+**The annotation does not replace transactions.** It does not define atomic boundaries across multiple operations. If a business operation updating a node and a writable relationship must succeed or fail together, use a transaction at the service layer.
 
-**Annotation không thay thế quyền truy cập.** Nếu một dịch vụ tuyệt đối không được phép ghi một loại relationship, hãy áp dụng phân quyền ở tầng ứng dụng, credential/database role hoặc kiến trúc dịch vụ phù hợp. Không dùng annotation làm cơ chế kiểm soát truy cập.
+**The annotation does not replace access control.** If a service must strictly never write a certain relationship type, enforce authorization at the application layer, via database credentials/roles, or through service architecture. Do not use the annotation as an access control mechanism.
 
-Những phân biệt này đặc biệt quan trọng khi nhiều bounded context cùng dùng một graph. Mỗi dịch vụ nên biết dữ liệu nào nó sở hữu, dữ liệu nào chỉ đọc và nơi nào là điểm ghi chính thức.
+These distinctions are especially important when multiple bounded contexts share one graph. Each service should know which data it owns, which data is read-only, and where the authoritative write points live.
 
-## 6. Dùng @ReadOnlyProperty cho relationship properties
+## 6. Using @ReadOnlyProperty for Relationship Properties
 
-Một relationship có thể được ánh xạ thành lớp riêng bằng `@RelationshipProperties`. Khi toàn bộ relationship chỉ phục vụ đọc, có thể đánh dấu trường relationship trong entity gốc là read-only:
+A relationship can be mapped to a dedicated class using `@RelationshipProperties`. When the entire relationship is read-only, you can annotate the relationship field on the root entity as read-only:
 
 ```java
 @Node("Customer")
@@ -169,7 +169,7 @@ public class Customer {
     @Relationship(type = "MEMBER_OF", direction = Direction.OUTGOING)
     private Set<Membership> memberships = new LinkedHashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 @RelationshipProperties
@@ -185,21 +185,21 @@ public class Membership {
     @TargetNode
     private Group group;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-`Membership` giúp ứng dụng đọc thuộc tính của relationship như `role` và `joinedAt`. Vì trường `memberships` được đánh dấu `@ReadOnlyProperty`, SDN không dùng collection này để ghi các relationship khi lưu `Customer`.
+`Membership` lets the application read relationship properties such as `role` and `joinedAt`. Because `memberships` is annotated with `@ReadOnlyProperty`, SDN does not use this collection to write relationships when saving `Customer`.
 
-Đây là lựa chọn phù hợp khi quan hệ thành viên được quản lý bởi một dịch vụ khác nhưng ứng dụng hiện tại cần hiển thị vai trò và ngày tham gia. Nếu ứng dụng cần cập nhật vai trò, hãy thực hiện bằng một luồng ghi có chủ đích, chẳng hạn một custom Cypher query hoặc một service sở hữu quan hệ đó.
+This is an appropriate choice when membership relationships are managed by another service while the current application needs to display the role and join date. If the application needs to update a role, perform it through a deliberate write flow, such as a custom Cypher query or a service that owns that relationship.
 
-Nếu chỉ một thuộc tính trên node hoặc relationship cần được đọc nhưng không ghi, hãy xác định đúng property cần đánh dấu. Phạm vi annotation là property được gắn; không nên suy ra rằng mọi thuộc tính khác của entity hoặc mọi relationship khác cũng trở thành read-only.
+If only a single property on a node or relationship needs to be read without being written, identify the exact property to annotate. The annotation's scope is the annotated property; do not assume all other entity properties or relationships automatically become read-only.
 
-## 7. Chọn entity mapping hay custom query cho dữ liệu chỉ đọc
+## 7. Choosing Entity Mapping vs. Custom Queries for Read-Only Data
 
-Không phải màn hình đọc nào cũng cần hydrate một entity graph đầy đủ. Nếu chỉ cần một số trường của node và relationship, projection hoặc DTO thường là lựa chọn đơn giản hơn.
+Not every read screen needs to hydrate a full entity graph. When only a few fields from nodes and relationships are needed, a projection or DTO is often a simpler choice.
 
-Ví dụ, màn hình chỉ cần tên khách hàng, tên sản phẩm gợi ý và thời điểm gợi ý:
+For example, a screen needs only the customer name, recommended product name, and recommendation timestamp:
 
 ```java
 public interface RecommendationView {
@@ -209,7 +209,7 @@ public interface RecommendationView {
 }
 ```
 
-Repository có thể truy vấn trực tiếp:
+The repository can query directly:
 
 ```java
 public interface CustomerRepository
@@ -226,22 +226,22 @@ public interface CustomerRepository
 }
 ```
 
-Projection chỉ chứa dữ liệu màn hình cần dùng. Truy vấn này không yêu cầu entity `Customer` phải có trường `recommendations`. Nó cũng không phụ thuộc vào `@ReadOnlyProperty`, vì kết quả được ánh xạ trực tiếp vào projection.
+The projection contains only the data the screen uses. This query does not require the `Customer` entity to have a `recommendations` field. Nor does it depend on `@ReadOnlyProperty`, since results are mapped directly into the projection.
 
-Chọn theo nhu cầu:
+Choose based on your needs:
 
-| Nhu cầu | Phương án |
+| Need | Approach |
 |---|---|
-| Cần domain entity và collection relationship để điều hướng | Entity mapping với `@Relationship` |
-| Cần đọc relationship nhưng không muốn `save()` ghi nó | `@ReadOnlyProperty` trên trường relationship |
-| Chỉ cần vài thuộc tính để hiển thị hoặc báo cáo | Custom query với projection/DTO |
-| Cần cập nhật relationship theo quy tắc nghiệp vụ riêng | Custom Cypher trong service/repository có ranh giới transaction rõ ràng |
+| Need domain entities and relationship collections for traversal | Entity mapping with `@Relationship` |
+| Need to read a relationship without `save()` writing it | `@ReadOnlyProperty` on the relationship field |
+| Need only a few attributes for display or reporting | Custom query with projection/DTO |
+| Need to update relationships by custom business rules | Custom Cypher in a service/repository with clear transaction boundaries |
 
-## 8. Kiểm thử hành vi đọc và ghi
+## 8. Testing Read and Write Behavior
 
-Một kiểm thử tốt cần xác nhận cả hai nửa của hợp đồng: relationship được đọc vào entity và thay đổi ở trường read-only không bị ghi lại thông qua `save()`.
+A good test should verify both halves of the contract: the relationship is read into the entity, and mutations to the read-only field are not written back via `save()`.
 
-Ví dụ kịch bản integration test:
+Example integration test scenario:
 
 ```java
 @DataNeo4jTest
@@ -255,55 +255,55 @@ class CustomerReadOnlyRelationshipTest {
 
     @Test
     void shouldReadButNotWriteRecommendations() {
-        // Tạo Customer, Product và relationship RECOMMENDED.
-        // Đọc Customer qua repository.
-        // Xác nhận recommendations có Product mong đợi.
-        // Thay đổi collection recommendations trong object.
-        // Gọi save(customer).
-        // Dùng Cypher độc lập để xác nhận relationship trong graph
-        // vẫn giữ nguyên như trước khi save.
+        // Create Customer, Product, and RECOMMENDED relationship.
+        // Read Customer via repository.
+        // Verify recommendations contains the expected Product.
+        // Mutate the recommendations collection on the object.
+        // Call save(customer).
+        // Use independent Cypher to verify the relationship in the graph
+        // remains unchanged from before save.
     }
 }
 ```
 
-Có thể dùng `Neo4jClient` hoặc một repository test query để xác nhận trạng thái graph. Không nên chỉ kiểm tra collection trong object Java sau khi gọi `save()`, vì object vẫn giữ dữ liệu trong bộ nhớ; điều cần kiểm tra là relationship đã lưu trong Neo4j.
+You can use `Neo4jClient` or a repository test query to verify graph state. Do not check only the collection on the Java object after calling `save()`, because the object still holds in-memory data; what must be verified is the relationship persisted in Neo4j.
 
-Nên bổ sung các trường hợp:
+Additional cases to include:
 
-1. Entity có một relationship read-only và một relationship writable.
-2. Lưu thay đổi thuộc tính node không làm mất relationship read-only.
-3. Thay đổi collection read-only không tạo hoặc xóa cạnh.
-4. Relationship được cập nhật qua custom Cypher vẫn thay đổi được.
-5. Relationship properties chỉ đọc được nạp với đầy đủ thuộc tính cần dùng.
-6. Một transaction rollback sẽ hoàn tác các thao tác ghi thuộc phạm vi transaction đó.
+1. An entity with one read-only relationship and one writable relationship.
+2. Saving a node property change does not drop the read-only relationship.
+3. Mutating the read-only collection neither creates nor deletes edges.
+4. A relationship updated via custom Cypher can still be modified.
+5. Read-only relationship properties load with all required attributes.
+6. A transaction rollback reverts write operations within that transaction's scope.
 
-Khi có nhiều service hoặc nhiều transaction cùng cập nhật graph, hãy kiểm thử các quy trình ghi độc lập để xác nhận ranh giới sở hữu dữ liệu không bị vi phạm.
+When multiple services or concurrent transactions update the graph, test independent write workflows to verify data ownership boundaries are respected.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nghĩ `INCOMING` đồng nghĩa với read-only | Relationship vẫn có thể thuộc phạm vi ghi của mapping | Dùng `@ReadOnlyProperty` nếu cần chỉ đọc |
-| Nghĩ read-only relationship sẽ không được nạp | Ứng dụng thiếu dữ liệu để hiển thị | Annotation vẫn cho phép đọc property |
-| Thay đổi collection read-only rồi kỳ vọng `save()` cập nhật graph | Thay đổi trong bộ nhớ không được ghi qua mapping đó | Dùng luồng ghi tường minh cho relationship |
-| Dùng annotation như một cơ chế phân quyền | Cypher hoặc ứng dụng khác vẫn có thể ghi graph | Kiểm soát quyền tại database và tầng ứng dụng |
-| Dùng entity đầy đủ cho báo cáo nhỏ | Nạp object graph và relationship không cần thiết | Dùng projection hoặc DTO |
-| Không kiểm thử trạng thái graph sau save | Không phát hiện relationship bị ghi sai qua mapping khác | Đọc lại trực tiếp từ Neo4j sau thao tác |
-| Đánh dấu read-only mọi trường mà không xác định chủ sở hữu | Luồng ghi nghiệp vụ trở nên khó hiểu | Xác định rõ dịch vụ sở hữu từng node và relationship |
+| Assuming `INCOMING` means read-only | Relationship can still fall inside the mapping write scope | Use `@ReadOnlyProperty` when read-only behavior is needed |
+| Assuming a read-only relationship will not be loaded | Application lacks data for display | The annotation still allows reading the property |
+| Mutating a read-only collection expecting `save()` to update the graph | In-memory changes are not written via that mapping | Use an explicit write flow for the relationship |
+| Using the annotation as an authorization mechanism | Cypher or other apps can still write to the graph | Enforce permissions at the database and application layers |
+| Using full entities for small reports | Loads unnecessary object graphs and relationships | Use projections or DTOs |
+| Not verifying graph state after save | Fails to catch relationships accidentally written via another mapping | Re-read directly from Neo4j after operations |
+| Marking every field read-only without defining ownership | Business write flows become unclear | Clearly identify the owning service for each node and relationship |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. `@ReadOnlyProperty` có làm relationship biến mất khỏi kết quả đọc entity không?
-2. Sự khác nhau giữa `Direction.INCOMING` và `@ReadOnlyProperty` là gì?
-3. Khi gọi `save()` trên entity có trường relationship read-only, SDN xử lý trường đó thế nào?
-4. Annotation có ngăn một câu lệnh Cypher độc lập tạo hoặc xóa relationship không?
-5. Khi relationship có thuộc tính riêng nhưng chỉ cần đọc, có thể kết hợp `@RelationshipProperties` với `@ReadOnlyProperty` như thế nào?
-6. Vì sao một projection có thể phù hợp hơn entity mapping cho màn hình báo cáo?
-7. Cần kiểm tra điều gì trong integration test để chứng minh relationship chỉ được đọc?
+1. Does `@ReadOnlyProperty` cause a relationship to disappear from entity read results?
+2. What is the difference between `Direction.INCOMING` and `@ReadOnlyProperty`?
+3. When calling `save()` on an entity with a read-only relationship field, how does SDN handle that field?
+4. Does the annotation prevent a standalone Cypher statement from creating or deleting the relationship?
+5. When a relationship has its own properties but should only be read, how can `@RelationshipProperties` be combined with `@ReadOnlyProperty`?
+6. Why can a projection be more suitable than entity mapping for a reporting screen?
+7. What must be verified in an integration test to prove a relationship is read-only?
 
-Hãy tạo một `Customer` có relationship `PLACED` writable và `RECOMMENDED` read-only. Nạp entity, thay đổi cả hai collection rồi gọi `save()`. Đọc graph trực tiếp bằng Cypher để xác định relationship nào được đồng bộ theo entity mapping. Cuối cùng dùng một custom query có transaction để cập nhật `RECOMMENDED` và xác nhận annotation không chặn luồng ghi độc lập đó.
+Create a `Customer` with a writable `PLACED` relationship and a read-only `RECOMMENDED` relationship. Load the entity, modify both collections, and call `save()`. Query the graph directly with Cypher to determine which relationship is synchronized by entity mapping. Finally, use a transactional custom query to update `RECOMMENDED` and confirm the annotation does not block that independent write path.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Object Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping.html)
 - [Spring Data Commons — ReadOnlyProperty](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/ReadOnlyProperty.html)

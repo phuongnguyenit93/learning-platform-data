@@ -1,22 +1,22 @@
-# Tách cấu hình khỏi image và tránh nhúng Secret
+# Separating configuration from the image and avoiding embedded Secrets
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Đóng gói ứng dụng** của **SPRING_CLOUD_KUBERNETES**, một bản phát hành cần trả lời được hai câu hỏi: image chứa những gì, và Pod nhận cấu hình ở đâu khi chạy?
+In the **Application Packaging** chapter of **SPRING_CLOUD_KUBERNETES**, a release needs to answer two questions: what does the image contain, and where does the Pod receive configuration at runtime?
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giữ cùng một image khi chuyển ứng dụng Spring từ môi trường thử nghiệm sang production.
-- Phân loại cấu hình thông thường, thông tin nhạy cảm và dữ liệu chỉ cần trong quá trình build.
-- Nạp ConfigMap và Secret bằng volume, biến môi trường hoặc tính năng cấu hình của Spring Cloud Kubernetes.
-- Tránh đưa mật khẩu vào JAR, Dockerfile, layer image, build context và đầu ra chẩn đoán.
-- Chọn cách cập nhật cấu hình có kiểm soát, với quyền RBAC tương ứng cơ chế thực sự sử dụng.
+- Keep the exact same image when promoting a Spring application from test environments to production.
+- Classify standard configuration, sensitive information, and build-time-only data.
+- Load ConfigMaps and Secrets via volumes, environment variables, or Spring Cloud Kubernetes configuration features.
+- Avoid putting passwords into JARs, Dockerfiles, image layers, build contexts, and diagnostic outputs.
+- Choose a controlled configuration update approach with RBAC permissions matching the mechanism actually used.
 
-Bài thực hành dùng `catalog-service`, một dịch vụ Spring Boot đọc URL của dịch vụ đối tác và token truy cập. Các tên image, namespace và token minh họa đều cần được thay bằng giá trị của môi trường thực hành. Không có Secret thật trong tài liệu.
+The hands-on exercise uses `catalog-service`, a Spring Boot service reading a partner service URL and an access token. All illustrative image names, namespaces, and tokens must be replaced with values from your practice environment. There are no real Secrets in this document.
 
-## 1. Image là sản phẩm phần mềm; cấu hình là đầu vào lúc chạy
+## 1. The image is a software artifact; configuration is a runtime input
 
-Giả sử nhóm tạo ba image:
+Suppose a team builds three images:
 
 ```text
 catalog-service:1.8.0-dev
@@ -24,71 +24,71 @@ catalog-service:1.8.0-staging
 catalog-service:1.8.0-prod
 ```
 
-Nếu mỗi lần build chép một `application-prod.yml` khác nhau vào JAR, image production không còn đúng sản phẩm đã được kiểm thử ở staging. Việc thay URL cũng đòi hỏi chạy lại chuỗi build. Nếu tệp đó có token, người được quyền tải image có thể nhận luôn thông tin truy cập hệ thống đối tác.
+If each build copies a different `application-prod.yml` into the JAR, the production image is no longer the exact artifact tested in staging. Changing a URL also requires re-running the build pipeline. If that file contains a token, anyone authorized to pull the image also gains access credentials to the partner system.
 
-Thiết kế mong muốn:
+Desired design:
 
 ```text
                          + ConfigMap dev     + Secret dev
                          |
-Cùng một image digest ---+ ConfigMap staging + Secret staging
+Same image digest -------+ ConfigMap staging + Secret staging
                          |
                          + ConfigMap prod    + Secret prod
 ```
 
-Một lần triển khai nên được nhận diện bằng bộ thông tin:
+A deployment should be identified by the set of metadata:
 
 ```text
-image digest + phiên bản cấu hình + tham chiếu phiên bản Secret
+image digest + configuration version + Secret version reference
 ```
 
-Image digest mô tả chính xác nội dung image. Tên phiên bản cấu hình và Secret cho biết Pod nhận bộ đầu vào nào. Chỉ ghi lại tag `1.8.0` là chưa đủ nếu tag có thể bị trỏ sang image khác hoặc Secret cùng tên đã được cập nhật.
+The image digest precisely describes the image contents. The configuration and Secret version names indicate which input set the Pod receives. Recording only the `1.8.0` tag is insufficient if the tag can be reassigned to another image or a same-named Secret was updated.
 
-Không phải mọi cấu hình đều phải đưa ra ngoài. Giá trị mặc định an toàn như cổng HTTP, tên ứng dụng, giới hạn phân trang và lựa chọn log cơ bản có thể nằm trong JAR. Token, private key và mật khẩu production không được xem là giá trị mặc định.
+Not every piece of configuration must be externalized. Safe defaults like HTTP port, application name, pagination limits, and basic logging choices can reside in the JAR. Production tokens, private keys, and passwords must never be treated as defaults.
 
-## 2. Đặt đúng dữ liệu vào đúng nơi
+## 2. Putting the right data in the right place
 
-| Loại dữ liệu | Ví dụ | Nơi phù hợp | Điều cần tránh |
+| Data category | Example | Appropriate place | What to avoid |
 | --- | --- | --- | --- |
-| Mã và thư viện | Controller, dependency, migration không chứa mật khẩu | JAR và image | Build riêng chỉ để đổi môi trường |
-| Mặc định an toàn | Cổng 8080, timeout cơ sở | `application.yml` trong JAR | Mặc định cho phép bỏ qua xác thực |
-| Cấu hình theo môi trường | URL đối tác, mức log, timeout | ConfigMap hoặc biến môi trường | Ghi mật khẩu trong URL |
-| Thông tin nhạy cảm lúc chạy | API token, mật khẩu DB, private key | Secret hoặc hệ thống quản lý bí mật | Đưa giá trị thật vào Git, JAR, image |
-| Thông tin nhạy cảm khi build | Token tải thư viện từ kho riêng | Secret của CI, BuildKit secret mount | Truyền qua Docker `ARG` hoặc `ENV` |
-| Tham chiếu không nhạy cảm | Tên ConfigMap, tên Secret, đường dẫn mount | Deployment và cấu hình triển khai | Nhầm tên Secret với giá trị Secret |
+| Code and libraries | Controllers, dependencies, password-free migrations | JAR and image | Separate builds just to switch environments |
+| Safe defaults | Port 8080, baseline timeouts | `application.yml` inside JAR | Defaults that bypass authentication |
+| Environment configuration | Partner URL, log levels, timeouts | ConfigMap or environment variables | Embedding passwords inside URLs |
+| Runtime sensitive data | API tokens, DB passwords, private keys | Secret or secret management system | Putting real values in Git, JAR, or image |
+| Build-time sensitive data | Token to pull libraries from private repo | CI secrets, BuildKit secret mount | Passing via Docker `ARG` or `ENV` |
+| Non-sensitive references | ConfigMap name, Secret name, mount paths | Deployment and deployment config | Confusing a Secret name with the Secret value |
 
-ConfigMap dành cho dữ liệu không bí mật. Đối với dữ liệu nhạy cảm, dùng Secret và thiết lập kiểm soát truy cập thích hợp; đổi tên khóa thành `password` trong ConfigMap không tạo thêm lớp bảo vệ. Xem [khái niệm ConfigMap của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/).
+ConfigMaps are for non-secret data. For sensitive data, use Secrets and set up proper access control; renaming a key to `password` inside a ConfigMap adds no protection. See [Kubernetes ConfigMap concepts](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Secret có thể biểu diễn dữ liệu bằng Base64; Base64 không phải mã hóa bảo mật. Bảo vệ dữ liệu lưu trữ, quyền truy cập và bản sao lưu vẫn là trách nhiệm của nền tảng. Xem [cơ chế Secret của Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/).
+Secrets may encode data in Base64; Base64 is not security encryption. Protecting stored data, access permissions, and backups remains the platform's responsibility. See [Kubernetes Secret mechanism](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-## 3. Chọn cơ chế đưa cấu hình vào ứng dụng
+## 3. Choosing how configuration enters the application
 
-| Cơ chế | Phù hợp khi | Ứng dụng cần gọi Kubernetes API? | Cách tiếp nhận thay đổi trong bài này |
+| Mechanism | Suitable when | App needs to call Kubernetes API? | How changes are picked up in this lesson |
 | --- | --- | --- | --- |
-| `configMapKeyRef`, `secretKeyRef` | Ít khóa, ánh xạ rõ ràng | Không | Tạo Pod mới |
-| ConfigMap volume chứa YAML | Nhiều cấu hình có cấu trúc | Không | Tạo Pod mới để Spring đọc lại |
-| Secret volume và `configtree:` | Muốn cung cấp từng khóa bằng tệp | Không | Tạo Pod mới hoặc thiết kế nạp lại riêng |
-| Spring Cloud Kubernetes Config/Secrets qua API | Cần nguồn cấu hình Kubernetes trong Spring | Có, với đường đọc qua API | Phụ thuộc cơ chế refresh đã cấu hình |
-| Configuration Watcher | Có yêu cầu cập nhật mà không khởi động lại | Watcher cần quyền API | Phải thiết kế cả thông báo và hành vi refresh |
+| `configMapKeyRef`, `secretKeyRef` | Few keys, explicit mapping | No | Create new Pod |
+| ConfigMap volume with YAML | Many structured settings | No | Create new Pod so Spring reloads |
+| Secret volume and `configtree:` | Want each key provided as a file | No | Create new Pod or design custom reload |
+| Spring Cloud Kubernetes Config/Secrets via API | Need Kubernetes config sources in Spring | Yes, for the API read path | Depends on configured refresh mechanism |
+| Configuration Watcher | Need updates without restarting | Watcher needs API permissions | Must design both notification and refresh behavior |
 
-Trong thực hành bên dưới, chọn **ConfigMap volume + Secret volume + Spring Boot Config Data**. Cách này giúp quan sát ranh giới image/cấu hình mà không phải cấp thêm quyền API cho tiến trình ứng dụng.
+In the practice below, choose **ConfigMap volume + Secret volume + Spring Boot Config Data**. This approach lets you observe the image/configuration boundary without granting extra API permissions to the application process.
 
-Spring Cloud Kubernetes còn cung cấp DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher. Những tính năng đó giải quyết các nhu cầu khác nhau; việc chạy trên Kubernetes hoặc dùng một ConfigMap không tự tạo ra nhu cầu bật tất cả chúng.
+Spring Cloud Kubernetes also provides DiscoveryClient, Spring Cloud LoadBalancer, and Configuration Watcher. Those features address different needs; running on Kubernetes or using a ConfigMap does not automatically create a need to enable all of them.
 
-## 4. Chuẩn bị ứng dụng Spring Boot
+## 4. Preparing the Spring Boot application
 
-### 4.1. Giả định của ví dụ
+### 4.1. Example assumptions
 
-Ứng dụng có:
+The application has:
 
-- Java 21 và phiên bản Spring Boot tương thích; hỗ trợ Config Data và `configtree:`, có từ Spring Boot 2.4.
-- Web starter, Actuator và validation starter.
-- Lớp `@SpringBootApplication` trong package `com.example.catalog` hoặc package cha của các lớp bên dưới.
-- Một executable JAR sau đóng gói tại `target/catalog-service.jar`.
+- Java 21 and a compatible Spring Boot version; Config Data and `configtree:` are supported since Spring Boot 2.4.
+- Web starter, Actuator, and validation starter.
+- A `@SpringBootApplication` class in package `com.example.catalog` or a parent package of the classes below.
+- An executable JAR after packaging at `target/catalog-service.jar`.
 
-Ví dụ không cần starter đọc cấu hình Kubernetes qua API. Nếu ứng dụng hiện có các starter Spring Cloud Kubernetes, rà soát và tắt hoặc loại bỏ những tích hợp API không dùng theo đúng phiên bản đang chạy. Không giả định rằng bỏ một RoleBinding sẽ tự vô hiệu hóa auto-configuration.
+The example does not need a starter that reads Kubernetes configuration via the API. If the application currently has Spring Cloud Kubernetes starters, review and disable or remove unused API integrations according to the version running. Do not assume removing a RoleBinding automatically disables auto-configuration.
 
-Trong `application.yml` đóng gói cùng ứng dụng chỉ giữ mặc định an toàn:
+In `application.yml` packaged with the application, keep only safe defaults:
 
 ```yaml
 spring:
@@ -113,11 +113,11 @@ management:
       show-details: never
 ```
 
-Không khai báo token mặc định và không thêm token giả vào profile production để ứng dụng “khởi động cho qua”.
+Do not declare a default token and do not add a dummy token to a production profile just so the application "starts cleanly."
 
-### 4.2. Ràng buộc và kiểm tra cấu hình bắt buộc
+### 4.2. Binding and validating required configuration
 
-Tạo lớp thuộc package mà ứng dụng quét được:
+Create a class in a package scanned by the application:
 
 ```java
 package com.example.catalog;
@@ -170,7 +170,7 @@ public class PartnerProperties {
 }
 ```
 
-Đăng ký bằng một lớp cấu hình:
+Register it with a configuration class:
 
 ```java
 package com.example.catalog;
@@ -184,54 +184,54 @@ public class PartnerConfiguration {
 }
 ```
 
-Thiếu `partner.api-token` hoặc có giá trị rỗng khiến validation không thành công. Đây là lỗi cấu hình cần sửa trước khi nhận traffic.
+Missing `partner.api-token` or an empty value causes validation to fail. This is a configuration error to fix before receiving traffic.
 
-Ví dụ dùng lớp thường và không sinh `toString()` chứa toàn bộ thuộc tính. Không log đối tượng này hoặc giá trị token. Với thông tin nhạy cảm, cũng cần rà soát thông báo lỗi binding/validation để tránh đưa giá trị bị từ chối vào log; thông báo lỗi chỉ nên nêu tên thuộc tính và nguyên nhân.
+The example uses a regular class and does not generate a `toString()` containing all properties. Do not log this object or the token value. For sensitive information, also review binding/validation error messages to avoid logging rejected values; error messages should state only the property name and reason.
 
-### 4.3. Import tệp YAML và configuration tree
+### 4.3. Importing YAML files and configuration trees
 
-Deployment sẽ truyền:
+The Deployment will pass:
 
 ```text
 SPRING_CONFIG_IMPORT=file:/etc/catalog/config/application.yml,configtree:/etc/catalog/secrets/
 ```
 
-Hai nguồn có cấu trúc khác nhau:
+The two sources have different structures:
 
 ```text
 /etc/catalog/config/application.yml
-    -> một tài liệu YAML
+    -> a YAML document
 
 /etc/catalog/secrets/partner.api-token
-    -> nội dung tệp trở thành giá trị partner.api-token
+    -> file content becomes the value of partner.api-token
 ```
 
-Spring Boot hỗ trợ import tệp và `configtree:`; tên tệp có dấu chấm ánh xạ thành tên thuộc tính. Giữ dấu `/` cuối đường dẫn configuration tree. Ví dụ cố ý không dùng `optional:` vì cấu hình cần thiết phải tồn tại. Xem [Externalized Configuration của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.configtree).
+Spring Boot supports file imports and `configtree:`; filenames containing dots map to property names. Keep the trailing `/` on the configuration tree path. The example intentionally omits `optional:` because required configuration must exist. See [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.configtree).
 
-Lưu ý thứ tự ghi đè: biến môi trường và đối số dòng lệnh có thể ghi đè config data. Nếu tồn tại `PARTNER_APITOKEN` hoặc `--partner.api-token=...`, giá trị mà bean nhận có thể không đến từ Secret volume. Với quy tắc bind biến môi trường của Spring Boot, dấu gạch ngang bị loại bỏ: `partner.api-token` tương ứng `PARTNER_APITOKEN`.
+Note override precedence: environment variables and command-line arguments can override config data. If `PARTNER_APITOKEN` or `--partner.api-token=...` exists, the value received by the bean might not come from the Secret volume. Under Spring Boot's environment variable binding rules, dashes are stripped: `partner.api-token` maps to `PARTNER_APITOKEN`.
 
-## 5. Đóng image mà không mang theo cấu hình môi trường
+## 5. Building the image without carrying environment configuration
 
-### 5.1. Dockerfile chỉ chép artifact cần thiết
+### 5.1. Dockerfile copying only the required artifact
 
-Một Dockerfile minh họa:
+An illustrative Dockerfile:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
-
+ 
 WORKDIR /app
 COPY --chown=10001:10001 target/catalog-service.jar /app/app.jar
-
+ 
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Tag base image được dùng cho dễ đọc; quy trình phát hành nên ghim digest của base image đã được nhóm kiểm tra. Image của ứng dụng cũng cần được triển khai bằng digest thực tế.
+The base image tag is used for readability; release pipelines should pin the digest of a base image verified by the team. The application image should also be deployed by its actual digest.
 
-Dockerfile không có mật khẩu, `SPRING_PROFILES_ACTIVE=prod`, bản sao `.env` hay lệnh chép thư mục cấu hình production. UID chạy ứng dụng khác root; thư mục `/app` chỉ cần đọc JAR, không cần quyền ghi.
+The Dockerfile has no passwords, `SPRING_PROFILES_ACTIVE=prod`, copies of `.env`, or commands copying production config folders. The application runs under a non-root UID; `/app` only needs read access to the JAR, not write permission.
 
-Một `.dockerignore` theo danh sách cho phép cho ví dụ này:
+An allowlist-style `.dockerignore` for this example:
 
 ```dockerignore
 **
@@ -242,50 +242,50 @@ target/**
 !target/catalog-service.jar
 ```
 
-Chỉ JAR được phép đi vào ngữ cảnh build để thực hiện `COPY`. Khi cần tệp khác, bổ sung có chủ đích. Cơ chế `.dockerignore` được giải thích trong [tài liệu build context của Docker](https://docs.docker.com/build/concepts/context/#dockerignore-files).
+Only the JAR is allowed into the build context for `COPY`. When other files are needed, add them deliberately. The `.dockerignore` mechanism is explained in [Docker build context documentation](https://docs.docker.com/build/concepts/context/#dockerignore-files).
 
-**Giới hạn quan trọng:** nếu JAR đã chứa `BOOT-INF/classes/application-prod.yml` với mật khẩu, `.dockerignore` không loại bỏ được mật khẩu nằm bên trong JAR. Cần kiểm tra tài nguyên ứng dụng trước đóng gói và quét artifact sau đóng gói.
+**Important limitation:** if the JAR already contains `BOOT-INF/classes/application-prod.yml` with a password, `.dockerignore` cannot remove a password inside the JAR. Inspect application resources before packaging and scan artifacts after packaging.
 
-### 5.2. Vì sao “chép rồi xóa” vẫn nguy hiểm?
+### 5.2. Why "copy then delete" is still dangerous
 
-Đây là mẫu không được sử dụng:
+This is a pattern you must not use:
 
 ```dockerfile
-# Sai: nội dung nhạy cảm đã đi vào một layer.
+# Wrong: sensitive content already entered a layer.
 COPY production.env /app/production.env
 RUN rm /app/production.env
 ```
 
-Xóa tệp ở layer sau không xóa nội dung đã có trong layer trước. Tương tự, dùng multi-stage build không làm mọi dữ liệu ở builder tự động an toàn: cache, log, output build hoặc artifact được chép sang stage cuối vẫn có thể mang dữ liệu nhạy cảm.
+Deleting a file in a later layer does not erase content already present in an earlier layer. Similarly, using a multi-stage build does not automatically make everything in the builder safe: caches, logs, build outputs, or artifacts copied to the final stage can still carry sensitive data.
 
-Phải ngăn Secret đi vào đầu vào không cần thiết ngay từ đầu. Nếu một thông tin truy cập thật đã xuất hiện trong image hoặc Git, xóa tệp ở commit mới là chưa đủ; cần thu hồi hoặc xoay thông tin đó và xử lý các bản lưu theo quy trình của nhóm.
+Prevent Secrets from entering unnecessary inputs from the start. If a real credential has already appeared in an image or Git, deleting the file in a new commit is not enough; revoke or rotate that credential and handle retained copies according to your team's procedure.
 
-### 5.3. Phân biệt Secret khi build với Secret lúc chạy
+### 5.3. Distinguishing build-time Secrets from runtime Secrets
 
-Token tải dependency từ kho Maven riêng chỉ phục vụ build. Token gọi dịch vụ đối tác chỉ phục vụ ứng dụng lúc chạy. Không dùng chung chúng và không đưa token runtime vào pipeline đóng image.
+A token to download dependencies from a private Maven repository is only for building. A token to call a partner service is only for the running application. Do not share them and do not inject runtime tokens into the image packaging pipeline.
 
-Khi bắt buộc xác thực trong Docker build, dùng BuildKit secret mount. Đoạn sau là phần riêng của một builder stage Maven, không phải bổ sung vào Dockerfile runtime ở trên:
+When authentication is required during a Docker build, use a BuildKit secret mount. The snippet below belongs to a separate Maven builder stage, not an addition to the runtime Dockerfile above:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
-# Giả định builder stage đã có Maven, pom.xml và mã nguồn.
+# Assumes the builder stage already has Maven, pom.xml, and source code.
 RUN --mount=type=secret,id=maven_settings,required=true \
     mvn -s /run/secrets/maven_settings -B -DskipTests package
 ```
 
-Lệnh cung cấp tệp từ kho bí mật của CI:
+Command supplying the file from CI's secret store:
 
 ```bash
 docker build --secret id=maven_settings,src=/secure/ci/maven-settings.xml .
 ```
 
-Đường dẫn trên là ví dụ; không commit tệp đó vào repository. Secret mount chỉ cấp dữ liệu cho bước build cần dùng, nhưng lệnh build vẫn có thể làm lộ nếu tự in hoặc chép nội dung ra artifact. Docker khuyến nghị secret mount thay cho `ARG`/`ENV` chứa thông tin nhạy cảm trong [Build secrets](https://docs.docker.com/build/building/secrets/).
+The path above is an example; do not commit that file to the repository. A secret mount only exposes data to the build step that needs it, though the build command can still leak it if it prints it or copies content into an artifact. Docker recommends secret mounts over `ARG`/`ENV` containing sensitive data in [Build secrets](https://docs.docker.com/build/building/secrets/).
 
-## 6. Triển khai ConfigMap và Secret bên ngoài image
+## 6. Deploying ConfigMap and Secret outside the image
 
-### 6.1. Tạo namespace và ConfigMap
+### 6.1. Creating the namespace and ConfigMap
 
-Lưu manifest sau thành `catalog-config.yml` trong môi trường thực hành:
+Save the following manifest as `catalog-config.yml` in the practice environment:
 
 ```yaml
 apiVersion: v1
@@ -306,34 +306,34 @@ data:
       timeout: 3s
 ```
 
-Miền `example` là địa chỉ minh họa, không phải dịch vụ để gửi yêu cầu thật. Nếu triển khai thêm luồng gọi đối tác, thay bằng endpoint thử nghiệm do bạn kiểm soát.
+The `example` domain is an illustrative address, not a service for sending real requests. If implementing a live partner call flow, replace it with a test endpoint you control.
 
-`immutable: true` được chọn để cấu hình v1 không thay đổi ngoài ý muốn. Khi cần timeout mới, tạo `catalog-config-v2` rồi đổi tham chiếu trong Deployment.
+`immutable: true` is chosen so v1 configuration does not change unintentionally. When a new timeout is needed, create `catalog-config-v2` and update the reference in the Deployment.
 
-Áp dụng:
+Apply:
 
 ```bash
 kubectl apply -f catalog-config.yml
 ```
 
-### 6.2. Cấp Secret mà không đưa giá trị thật vào manifest Git
+### 6.2. Providing a Secret without putting real values in Git manifests
 
-Trong môi trường thật, hệ thống quản lý bí mật hoặc pipeline được cấp quyền nên tạo Secret. Trong lab, ví dụ giả định tệp `/secure/lab/partner-token` đã được cấp bên ngoài thư mục mã nguồn, có quyền đọc phù hợp và không nằm trong build context.
+In a real environment, a secret management system or an authorized pipeline should create the Secret. In the lab, the example assumes `/secure/lab/partner-token` was provisioned outside the source directory, with proper read permissions and outside the build context.
 
-Nội dung tệp là token duy nhất, không có dòng xuống hàng thừa. Không truyền token thật qua `--from-literal=...` trong shell có lưu lịch sử hoặc log CI.
+The file contains a single token with no trailing newline. Do not pass real tokens via `--from-literal=...` in shells that store command history or CI logs.
 
 ```bash
 kubectl -n catalog-lab create secret generic catalog-partner-v1 \
   --from-file=partner.api-token=/secure/lab/partner-token
 ```
 
-Lệnh tạo Secret mới; nếu tên đã tồn tại, dùng tên phiên bản mới theo quy trình triển khai. Không dùng `-o yaml` để xuất giá trị Secret vào log.
+The command creates a new Secret; if the name already exists, use a new versioned name per your deployment workflow. Do not use `-o yaml` to output Secret values into logs.
 
-Việc dùng `--from-file` giảm khả năng đặt token trong câu lệnh, nhưng không thay thế kiểm soát tệp nguồn, quyền của người tạo Secret và bảo vệ máy chạy lệnh. Tệp ví dụ phải được quản lý và dọn theo quy trình lưu trữ bí mật của môi trường.
+Using `--from-file` reduces the chance of putting tokens on the command line, but does not replace controls over the source file, permissions of the Secret creator, and protection of the host running the command. The example file must be managed and cleaned up per the environment's secret storage policy.
 
-### 6.3. Mount vào Deployment
+### 6.3. Mounting into the Deployment
 
-Lưu manifest sau thành `catalog-deployment.yml`. Trước khi áp dụng, thay `registry.example.com/catalog-service@sha256:REPLACE_WITH_REAL_DIGEST` bằng image đã build và push; đây là placeholder, không phải image có thể chạy.
+Save the following manifest as `catalog-deployment.yml`. Before applying, replace `registry.example.com/catalog-service@sha256:REPLACE_WITH_REAL_DIGEST` with your built and pushed image; this is a placeholder, not a runnable image.
 
 ```yaml
 apiVersion: v1
@@ -432,11 +432,11 @@ spec:
             sizeLimit: 128Mi
 ```
 
-Hai volume dữ liệu đều chỉ đọc. `/tmp` có volume riêng để ứng dụng vẫn có chỗ ghi tạm khi root filesystem chỉ đọc. `fsGroup` giúp UID không phải root đọc Secret theo nhóm; cần xác minh chính sách quyền file với môi trường triển khai.
+Both data volumes are read-only. `/tmp` has a dedicated volume so the application still has temporary write space when the root filesystem is read-only. `fsGroup` lets the non-root UID read the Secret by group; verify file permission policies with your deployment environment.
 
-Mount cả thư mục, không dùng `subPath`. Kubernetes có thể cập nhật nội dung volume theo thời gian nếu dùng tài nguyên cho phép sửa, nhưng mount bằng `subPath` không nhận cập nhật tự động của Secret. Xem [Secret dưới dạng tệp trong Pod](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
+Mount the whole directory rather than using `subPath`. Kubernetes can update volume contents over time when using mutable resources, whereas `subPath` mounts do not receive automatic Secret updates. See [Secrets as files in a Pod](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
 
-Probe dùng các endpoint sức khỏe của Actuator. Nếu có Spring Security, cấu hình quyền để kubelet truy cập được đúng các endpoint probe; không mở toàn bộ Actuator. Xem [các endpoint Actuator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+Probes use Actuator health endpoints. If using Spring Security, configure permissions so kubelet can access the exact probe endpoints; do not open all of Actuator. See [Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
 ```bash
 kubectl apply -f catalog-deployment.yml
@@ -444,27 +444,27 @@ kubectl -n catalog-lab rollout status deployment/catalog-service --timeout=180s
 kubectl -n catalog-lab get pods -l app=catalog-service
 ```
 
-Nếu image nằm trong registry riêng, cấu hình `imagePullSecrets` phù hợp. Secret dùng để kubelet kéo image là một nhu cầu khác với token runtime của ứng dụng.
+If the image lives in a private registry, configure `imagePullSecrets` appropriately. A Secret used by kubelet to pull images is a different concern from the application's runtime token.
 
-## 7. Quyền đọc Secret: phân biệt tiến trình ứng dụng và nền tảng
+## 7. Secret read permissions: distinguishing application process from platform
 
-Deployment trên không tạo Role hoặc RoleBinding cho `catalog-runtime`. Tiến trình Spring chỉ đọc các tệp được mount và không nhận ServiceAccount token. Việc kubelet chuẩn bị volume không đòi hỏi cấp quyền `get secrets` cho ServiceAccount của ứng dụng.
+The Deployment above creates no Role or RoleBinding for `catalog-runtime`. The Spring process only reads mounted files and receives no ServiceAccount token. Having kubelet prepare the volume does not require granting `get secrets` permission to the application's ServiceAccount.
 
-Điều đó không có nghĩa Secret không còn rủi ro. Người có quyền tạo Pod trong namespace có thể có khả năng tạo Pod mount Secret ở namespace đó. Vì vậy, quyền tạo workload, quyền thực thi lệnh trong container và quyền đọc Secret phải được đánh giá cùng nhau. Xem [thực hành bảo vệ Secret của Kubernetes](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+That does not mean the Secret has no risk. Anyone authorized to create Pods in the namespace may be able to create a Pod that mounts Secrets in that namespace. Therefore, workload creation permissions, container exec permissions, and Secret read permissions must be evaluated together. See [Kubernetes Secrets good practices](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Khi chọn **Spring Cloud Kubernetes đọc qua API**, thiết kế thay đổi:
+When choosing **Spring Cloud Kubernetes reading via API**, the design changes:
 
-1. Xác định ứng dụng hoặc controller nào thực hiện lời gọi.
-2. Chọn đúng namespace và tên tài nguyên cần đọc.
-3. Cấp quyền phù hợp thao tác thực tế, kiểm tra xem client dùng `get`, `list` hay `watch`.
-4. Chỉ cấp quyền Secret nếu thật sự cần tính năng này.
-5. Không dùng `cluster-admin` để giải quyết lỗi cấu hình.
+1. Identify which application or controller makes the call.
+2. Select the exact namespace and resource names to read.
+3. Grant permissions matching actual operations, checking whether the client uses `get`, `list`, or `watch`.
+4. Grant Secret permissions only if this feature is genuinely required.
+5. Do not use `cluster-admin` to work around configuration errors.
 
-Spring Cloud Kubernetes có `ConfigMap PropertySource` và `Secrets PropertySource`. Đường đọc Secret qua API cần chủ động bật; tài liệu cũng khuyến nghị dùng volume và giới hạn quyền khi cần API. Xem [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) và [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
+Spring Cloud Kubernetes has `ConfigMap PropertySource` and `Secrets PropertySource`. The API-based Secret reading path must be actively enabled; the documentation also recommends using volumes and restricting permissions when the API is needed. See [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) and [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
 
-Đối với đường API, hãy dùng tài liệu đúng phiên bản Spring Boot, Spring Cloud release train và Spring Cloud Kubernetes đã chọn. Không chép cấu hình bootstrap hoặc reload của một phiên bản bất kỳ rồi giả định hành vi giống nhau.
+For the API path, use documentation matching the exact Spring Boot, Spring Cloud release train, and Spring Cloud Kubernetes versions you selected. Do not copy bootstrap or reload configs from an arbitrary version and assume identical behavior.
 
-Có thể nhờ tài khoản vận hành được phép impersonate kiểm tra quyền của ServiceAccount:
+An operator permitted to impersonate can test ServiceAccount permissions:
 
 ```bash
 kubectl auth can-i get secrets \
@@ -472,62 +472,62 @@ kubectl auth can-i get secrets \
   -n catalog-lab
 ```
 
-Với thiết kế lab, kết quả mong muốn là `no`. Lỗi bị từ chối impersonation phản ánh quyền của người chạy lệnh, không chứng minh ServiceAccount có hay không có quyền đọc Secret.
+With the lab design, the expected result is `no`. An impersonation-denied error reflects the permissions of the user running the command, not whether the ServiceAccount can read Secrets.
 
-## 8. Thay cấu hình hoặc xoay Secret mà không build lại image
+## 8. Changing configuration or rotating Secrets without rebuilding the image
 
-### 8.1. Dữ liệu thay đổi không đồng nghĩa bean thay đổi
+### 8.1. Data changing does not mean beans change
 
-Phân biệt bốn thời điểm:
+Distinguish four moments:
 
 ```text
-Tài nguyên Kubernetes thay đổi
+Kubernetes resource changes
         |
         v
-Tệp trong Pod được cập nhật
+File inside Pod is updated
         |
         v
-Spring nạp lại giá trị vào Environment/bean
+Spring reloads values into Environment/beans
         |
         v
-Client đang chạy thực sự sử dụng giá trị mới
+Running client actually uses the new value
 ```
 
-Biến môi trường đã cấp cho một container không tự đổi khi nguồn ConfigMap/Secret đổi. Volume có thể nhận thay đổi sau độ trễ; Spring Boot vẫn không tự refresh bean chỉ vì một tệp đã đổi.
+Environment variables already passed to a container do not update when the ConfigMap/Secret source changes. Volumes can receive changes after a delay; Spring Boot still does not automatically refresh beans just because a file changed.
 
-Ngay cả khi đã refresh thuộc tính, một HTTP client đã sao chép token vào interceptor hoặc một connection pool đã mở cũng có thể tiếp tục giữ trạng thái cũ. Vì vậy, cần kiểm chứng hành vi của tài nguyên sử dụng cấu hình, không chỉ kiểm tra tệp.
+Even after properties are refreshed, an HTTP client that copied the token into an interceptor or an already-open connection pool may continue holding stale state. Therefore, verify the behavior of the component using the configuration, not just the file.
 
-### 8.2. Chiến lược chính của bài: phiên bản mới và rollout
+### 8.2. Primary strategy of this lesson: new versions and rollout
 
-Ví dụ đổi timeout từ `3s` sang `5s`:
+Example changing timeout from `3s` to `5s`:
 
-1. Tạo `catalog-config-v2` chứa YAML mới; có thể tiếp tục dùng `immutable: true`.
-2. Đổi `volumes[].configMap.name` trong Deployment thành `catalog-config-v2`.
-3. Đổi annotation `example.com/config-version` thành `"v2"`.
-4. Áp dụng Deployment và chờ rollout; giữ nguyên image digest.
-5. Xác nhận Pod mới khỏe và hành vi sử dụng timeout mới.
+1. Create `catalog-config-v2` with the new YAML; you can continue using `immutable: true`.
+2. Change `volumes[].configMap.name` in the Deployment to `catalog-config-v2`.
+3. Update annotation `example.com/config-version` to `"v2"`.
+4. Apply the Deployment and wait for rollout; keep the same image digest.
+5. Confirm new Pods are healthy and behavior uses the new timeout.
 
-Thay đổi Pod template tạo rollout. Annotation chỉ ghi dấu phiên bản; Kubernetes không tự tính checksum cho nội dung ConfigMap. Nếu pipeline dùng annotation checksum, pipeline hoặc công cụ template phải tự tính và cập nhật nó.
+Modifying the Pod template triggers a rollout. Annotations only record the version; Kubernetes does not automatically compute a checksum for ConfigMap contents. If a pipeline uses a checksum annotation, the pipeline or templating tool must compute and update it itself.
 
-Xoay token theo cùng nguyên tắc: tạo `catalog-partner-v2`, đổi tham chiếu Secret và annotation, rollout, xác nhận kết nối dùng token mới, rồi mới thu hồi token cũ. Nếu hệ thống đối tác hỗ trợ hai token cùng có hiệu lực, dùng khoảng chuyển tiếp để Pod cũ và mới cùng hoạt động trong rolling update.
+Rotate tokens by the same principle: create `catalog-partner-v2`, update the Secret reference and annotation, roll out, confirm connections use the new token, and only then revoke the old token. If the partner system supports two concurrently valid tokens, use an overlap window so old and new Pods both work during the rolling update.
 
-Rollback phải chọn lại **cả bộ tham chiếu** tương thích. Đưa Deployment về Secret cũ không có tác dụng nếu token cũ đã bị thu hồi; khi đó cần khôi phục khả năng truy cập bằng thông tin còn hợp lệ. Giữ lại ConfigMap/Secret phiên bản cũ trong cửa sổ rollback theo chính sách, thay vì xóa ngay sau rollout.
+Rollback must re-select **the entire compatible reference set**. Reverting the Deployment to the old Secret will not work if the old token was already revoked; in that case, restore access using still-valid credentials. Retain old ConfigMap/Secret versions during the rollback window per policy instead of deleting them immediately after rollout.
 
-Nếu buộc sửa tài nguyên cùng tên, cần chủ động tạo Pod mới, chẳng hạn `kubectl rollout restart`. Với `catalog-config-v1` bất biến trong lab, phải tạo tài nguyên tên mới; không thể sửa trực tiếp phần `data`.
+If forced to edit a resource in place with the same name, actively recreate Pods, such as via `kubectl rollout restart`. With the immutable `catalog-config-v1` in the lab, you must create a newly named resource; `data` cannot be edited directly.
 
-### 8.3. Khi nào dùng Configuration Watcher?
+### 8.3. When to use Configuration Watcher?
 
-Configuration Watcher có thể hỗ trợ gửi tín hiệu refresh cho ứng dụng Spring Cloud. Nó không biến mọi bean hoặc client thành đối tượng tự cập nhật; vẫn phải thiết kế quyền, cách gọi refresh hoặc Bus và kiểm tra hành vi sau refresh. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can help send refresh signals to Spring Cloud applications. It does not turn every bean or client into a self-updating object; you must still design permissions, how refresh or Bus is invoked, and test post-refresh behavior. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Cân nhắc Watcher khi thời gian thay đổi cấu hình là yêu cầu vận hành cụ thể, rollout gây chi phí đáng kể và nhóm đã kiểm thử refresh cho từng loại thuộc tính. Bảo vệ đường refresh như một thao tác quản trị. Mô hình một controller theo dõi tài nguyên cũng cần RBAC riêng cho controller; không sao chép quyền đó sang mọi ứng dụng.
+Consider Watcher when configuration change latency is a specific operational requirement, rollouts carry significant cost, and the team has tested refresh across every property type. Protect the refresh endpoint as an administrative operation. A model with a controller watching resources also needs its own RBAC for the controller; do not copy those permissions to every application.
 
-Đối với token hoặc cấu hình khởi tạo client, phiên bản hóa và rollout thường dễ quan sát hơn. Quyết định cuối cùng dựa trên yêu cầu cập nhật và hành vi ứng dụng, không dựa vào việc thư viện đã có sẵn tính năng reload.
+For tokens or client-initialization configs, versioning and rollout are usually easier to reason about. Base the final decision on update requirements and application behavior, not on the fact that a library includes a reload feature.
 
-## 9. Xác minh mà không in Secret
+## 9. Verifying without printing Secrets
 
-### 9.1. Kiểm tra image và trạng thái triển khai
+### 9.1. Checking image and deployment state
 
-Các lệnh sau chỉ đọc thông tin cần thiết:
+The following commands read only necessary information:
 
 ```bash
 kubectl -n catalog-lab get deployment catalog-service \
@@ -542,62 +542,62 @@ kubectl -n catalog-lab get secret catalog-partner-v1 \
 kubectl -n catalog-lab rollout status deployment/catalog-service --timeout=180s
 ```
 
-So sánh image digest trước và sau thay cấu hình: digest phải giữ nguyên nếu chỉ đổi ConfigMap hoặc Secret. Đối chiếu tên tài nguyên với phiên bản đã duyệt, rồi kiểm tra hành vi không nhạy cảm như timeout hoặc kết quả xác thực qua một yêu cầu thử được phép.
+Compare the image digest before and after changing configuration: the digest must stay the same if only changing the ConfigMap or Secret. Match resource names against approved versions, then test non-sensitive behavior such as timeouts or authentication outcome via an authorized test request.
 
-Để xem probe trong lab:
+To inspect probes in the lab:
 
 ```bash
 kubectl -n catalog-lab port-forward deployment/catalog-service 8080:8080
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 curl -fsS http://localhost:8080/actuator/health/readiness
 ```
 
-Kết quả sức khỏe thành công chứng minh ứng dụng đáp ứng probe, không chứng minh token có hiệu lực tại dịch vụ đối tác. Chỉ một phép thử tương tác phù hợp mới kiểm chứng được điều đó.
+A successful health check proves the application satisfies probes, not that the token is valid at the partner service. Only a suitable interactive test verifies that.
 
-### 9.2. Kiểm tra artifact và đường rò rỉ
+### 9.2. Inspecting artifacts and leak paths
 
-Trong quy trình đóng gói, kiểm tra:
+During the packaging process, check:
 
-- Danh sách tài nguyên trong JAR, nhất là `application-*.yml`, `.env`, keystore và private key không được phép phát hành.
-- Secret scanning trên nguồn, artifact và các layer image bằng công cụ đã được nhóm chọn.
-- Log build và log khởi động để tránh nội dung cấu hình, header `Authorization` hoặc phản hồi chứa token.
-- Build context, cache và artifact trung gian theo chính sách lưu giữ.
+- Resource listings inside the JAR, especially `application-*.yml`, `.env`, keystores, and private keys that must not be released.
+- Secret scanning across source, artifacts, and image layers using tools selected by the team.
+- Build logs and startup logs to avoid config contents, `Authorization` headers, or responses containing tokens.
+- Build contexts, caches, and intermediate artifacts per retention policy.
 
-`docker history` và `docker inspect` có thể giúp phát hiện lệnh build hoặc biến môi trường bất thường, nhưng không chứng minh image sạch Secret. Khi đang điều tra image nghi rò rỉ, đầu ra của chúng cũng có thể chứa dữ liệu nhạy cảm; không đưa nguyên văn lên hệ thống log chung.
+`docker history` and `docker inspect` can help spot abnormal build commands or environment variables, but do not prove an image is clean of Secrets. When investigating an image suspected of leaks, their output can also contain sensitive data; do not paste it verbatim into shared logging systems.
 
-Không dùng `printenv`, `cat /etc/catalog/secrets/partner.api-token`, `kubectl get secret -o yaml` hoặc mở `/actuator/env` để chứng minh ứng dụng “đã nhận token”. Nếu cần log chẩn đoán, chỉ ghi mã phiên bản Secret do pipeline gán, tên thuộc tính bị thiếu hoặc kết quả xác thực đã được làm sạch.
+Do not use `printenv`, `cat /etc/catalog/secrets/partner.api-token`, `kubectl get secret -o yaml`, or expose `/actuator/env` to prove the application "received the token." If diagnostic logs are needed, log only the pipeline-assigned Secret version identifier, missing property name, or sanitized authentication outcome.
 
-## 10. Lỗi thường gặp và hướng xử lý
+## 10. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| Pod không khởi tạo được container vì volume | Secret/ConfigMap sai tên, khác namespace hoặc thiếu khóa trong `items` | Đối chiếu tham chiếu và tên khóa; xem event trong phạm vi được phép |
-| Ứng dụng báo thiếu `partner.api-token` | Import sai, thiếu tệp hoặc nội dung rỗng | Kiểm tra đường mount, tên tệp và nguồn cấp Secret; không in nội dung |
-| Tệp tồn tại nhưng Java không đọc được | UID/GID và mode không phù hợp | Đối chiếu `runAsUser`, `fsGroup`, mode và chính sách volume |
-| Cấu hình ngoài không có hiệu lực | Thuộc tính bị environment/command line ghi đè | Tìm nguồn khai báo trùng; thống nhất một nguồn sở hữu mỗi khóa |
-| Tệp đổi nhưng ứng dụng dùng giá trị cũ | Chưa nạp lại Spring hoặc client giữ bản sao | Rollout hoặc thiết kế refresh đã được kiểm chứng |
-| Ứng dụng báo 403 khi đọc Kubernetes API | Starter/API loader đang hoạt động nhưng thiếu quyền | Xác định có cần API không, rồi tắt tích hợp thừa hoặc cấp quyền hẹp |
-| Rollout xong nhưng gọi đối tác thất bại | Token sai, hết hạn, sai endpoint hoặc mạng không tới | Kiểm tra phiên bản đầu vào và phép thử kết nối có kiểm soát |
-| Readiness tốt dù token đã hết hạn | Probe mặc định không kiểm tra xác thực đối tác | Phân biệt sức khỏe tiến trình với sức khỏe tích hợp; bổ sung quan sát phù hợp |
-| Token bị phát hiện trong image cũ | Đã đưa vào JAR, layer hoặc metadata | Thu hồi token, build lại từ đầu vào sạch và xử lý bản image/cache liên quan |
+| Pod fails to create container due to volume | Wrong Secret/ConfigMap name, different namespace, or missing key in `items` | Verify references and key names; view events within permitted scope |
+| App reports missing `partner.api-token` | Wrong import, missing file, or empty content | Check mount path, filename, and Secret source; do not print contents |
+| File exists but Java cannot read it | Mismatched UID/GID and mode | Check `runAsUser`, `fsGroup`, mode, and volume policy |
+| External configuration has no effect | Property overridden by environment/command line | Find duplicate declarations; standardize one owner per key |
+| File changed but app uses old value | Spring not reloaded or client caches a copy | Rollout or use a verified refresh design |
+| App reports 403 reading Kubernetes API | Active starter/API loader lacks permission | Decide whether API is needed, then disable excess integration or grant narrow permissions |
+| Rollout finishes but partner calls fail | Wrong/expired token, wrong endpoint, or unreachable network | Check input versions and controlled connectivity test |
+| Readiness succeeds despite expired token | Default probe does not check partner authentication | Separate process health from integration health; add appropriate observability |
+| Token discovered in old image | Baked into JAR, layer, or metadata | Revoke token, rebuild from clean inputs, and purge affected images/caches |
 
-Không đưa tình trạng dịch vụ đối tác vào liveness một cách máy móc: lỗi bên ngoài có thể làm toàn bộ Pod bị khởi động lại mà không giải quyết được nguyên nhân. Hãy chọn tín hiệu readiness và cảnh báo theo yêu cầu phục vụ thực tế.
+Do not mechanically put partner service status into liveness: external outages can restart all Pods without fixing the root cause. Choose readiness signals and alerts based on actual serving requirements.
 
-## 11. Bài thực hành củng cố
+## 11. Reinforcement exercise
 
-Thực hiện trong namespace lab và chỉ dùng thông tin thử nghiệm:
+Perform in the lab namespace using test data only:
 
-1. Build một image không có token; ghi lại digest.
-2. Cấp `catalog-config-v1` và `catalog-partner-v1` ngoài image; triển khai bằng digest đó.
-3. Xác nhận rollout và probe, rồi kiểm tra ứng dụng gọi được endpoint thử nghiệm nếu đã cài luồng tích hợp.
-4. Tạo ConfigMap v2 với timeout khác, đổi Deployment và chứng minh image digest không thay đổi.
-5. Tạo Secret v2 và thử quy trình chuyển token có khoảng chồng lấp trước khi thu hồi v1.
-6. Thử tham chiếu một Secret không tồn tại; xác định lỗi ở khâu chuẩn bị volume thay vì sửa Dockerfile.
-7. Thử Secret tồn tại nhưng token rỗng; quan sát lỗi validation khi Spring khởi động, không in giá trị.
-8. Ghi lại bộ phiên bản dùng cho rollback và giải thích điều gì xảy ra nếu token cũ đã bị thu hồi.
+1. Build an image without any token; record the digest.
+2. Provide `catalog-config-v1` and `catalog-partner-v1` outside the image; deploy using that digest.
+3. Confirm rollout and probes, then verify the app can call a test endpoint if an integration flow is implemented.
+4. Create ConfigMap v2 with a different timeout, update the Deployment, and prove the image digest does not change.
+5. Create Secret v2 and practice a token rotation workflow with an overlap window before revoking v1.
+6. Try referencing a non-existent Secret; identify the error at volume preparation rather than editing the Dockerfile.
+7. Try an existing Secret with an empty token; observe the Spring startup validation error without printing the value.
+8. Record the version set used for rollback and explain what happens if the old token was already revoked.
 
-Bài làm đạt yêu cầu khi bạn chứng minh được cấu hình thay đổi độc lập với image, ứng dụng dừng khi thiếu thông tin bắt buộc, và đường cấp Secret không đi qua artifact đóng gói hoặc log chẩn đoán.
+The exercise is complete when you can demonstrate configuration changes independently of the image, the application fails fast when required data is missing, and the Secret delivery path never passes through packaged artifacts or diagnostic logs.

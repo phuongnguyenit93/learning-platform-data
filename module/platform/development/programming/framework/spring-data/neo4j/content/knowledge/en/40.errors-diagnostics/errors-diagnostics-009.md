@@ -1,41 +1,41 @@
-# Optimistic locking, vi phạm constraint và deadlock
+# Optimistic Locking, Constraint Violations, and Deadlocks
 
-Khi nhiều request cùng cập nhật một graph Neo4j, ứng dụng có thể gặp ba nhóm lỗi khác nhau: **optimistic locking conflict**, **constraint violation** và **deadlock**. Cả ba đều có thể khiến một thao tác ghi thất bại, nhưng nguyên nhân và cách xử lý không giống nhau.
+When multiple requests update a Neo4j graph concurrently, an application can encounter three distinct failure categories: **optimistic locking conflicts**, **constraint violations**, and **deadlocks**. All three can cause a write operation to fail, yet their causes and resolutions differ.
 
-Spring Data Neo4j (SDN) hỗ trợ optimistic locking qua `@Version`. Neo4j thực thi uniqueness và các constraint khác ở cấp database. Transaction engine phát hiện deadlock khi các transaction giữ lock theo thứ tự xung đột và hủy một transaction để giải phóng tình trạng chờ vòng tròn. Muốn chẩn đoán đúng, cần nhận diện loại lỗi trước khi quyết định tải lại dữ liệu, trả conflict cho client hay retry transaction.
+Spring Data Neo4j (SDN) supports optimistic locking via `@Version`. Neo4j enforces uniqueness and other constraints at the database level. The transaction engine detects deadlocks when transactions hold locks in conflicting orders and aborts one transaction to break the circular wait. Accurate diagnosis requires identifying the error category before deciding whether to reload data, return a conflict to the client, or retry the transaction.
 
-## 1. Phân biệt ba nhóm lỗi
+## 1. Distinguishing the Three Error Categories
 
-| Nhóm lỗi | Nguyên nhân | Ví dụ | Hướng xử lý thường dùng |
+| Error category | Cause | Example | Common handling |
 |---|---|---|---|
-| Optimistic locking conflict | Entity đã bị transaction khác cập nhật sau khi request hiện tại đọc nó | Hai người cùng sửa một `Person` với cùng version | Đọc lại dữ liệu, hợp nhất thay đổi hoặc trả conflict để người dùng xử lý |
-| Constraint violation | Dữ liệu ghi vi phạm quy tắc schema của Neo4j | Hai node `Person` có cùng email đã được khai báo unique | Kiểm tra dữ liệu đầu vào, trả lỗi nghiệp vụ; không retry cùng payload |
-| Deadlock | Các transaction đồng thời giữ lock và chờ tài nguyên của nhau theo thứ tự khác nhau | Transaction A cập nhật node X rồi Y; transaction B cập nhật Y rồi X | Để một transaction thất bại, giảm tranh chấp và cân nhắc retry toàn bộ transaction với giới hạn |
+| Optimistic locking conflict | Entity was updated by another transaction after the current request read it | Two users concurrently edit the same `Person` with the same version | Reload data, merge changes, or return a conflict for user resolution |
+| Constraint violation | Written data violates a Neo4j schema rule | Two `Person` nodes share an email declared as unique | Validate input data, return a business error; do not retry the same payload |
+| Deadlock | Concurrent transactions hold locks and wait for each other's resources in opposing orders | Transaction A updates node X then Y; Transaction B updates Y then X | Let one transaction fail, reduce contention, and consider bounded full-transaction retries |
 
-Không nên gom mọi lỗi ghi thành “database bận”. Optimistic locking thường biểu thị dữ liệu đã thay đổi so với lúc đọc; constraint violation biểu thị dữ liệu không hợp lệ theo schema; deadlock là xung đột đồng thời trong việc lấy lock.
+Do not lump every write failure into "database busy." Optimistic locking indicates data changed since it was read; constraint violations indicate schema-invalid data; deadlocks represent concurrent lock-acquisition conflicts.
 
-## 2. Vì sao cần kiểm soát cập nhật đồng thời?
+## 2. Why Is Concurrent Update Control Needed?
 
-Giả sử hai request cùng đọc một node `Person`:
+Suppose two requests concurrently read the same `Person` node:
 
 ```text
 Request A                         Request B
 ---------                         ---------
-Đọc name = "An"                  Đọc name = "An"
-Đọc version = 4                  Đọc version = 4
-Đổi name thành "Anh"             Đổi name thành "Annie"
-Ghi thành công, version = 5
-                                  Cố ghi dựa trên version = 4
-                                  Phát hiện dữ liệu đã đổi
+Read name = "An"                  Read name = "An"
+Read version = 4                  Read version = 4
+Change name to "Anh"              Change name to "Annie"
+Write succeeds, version = 5
+                                  Attempts write based on version = 4
+                                  Detects data has changed
 ```
 
-Nếu không có cơ chế phát hiện xung đột, request B có thể ghi đè thay đổi của A dù B được xây dựng từ dữ liệu cũ. Đây là lost update.
+Without conflict detection, Request B would overwrite A's change even though B was built from stale data. This is a lost update.
 
-Optimistic locking giả định xung đột không xảy ra thường xuyên. Nó cho phép nhiều request đọc đồng thời, sau đó kiểm tra version tại thời điểm ghi. Nếu version đã thay đổi, thao tác ghi bị từ chối thay vì âm thầm ghi đè.
+Optimistic locking assumes conflicts are infrequent. It permits concurrent reads and validates the version at write time. If the version has changed, the write is rejected instead of silently overwriting.
 
-## 3. Bật optimistic locking bằng @Version
+## 3. Enabling Optimistic Locking with @Version
 
-SDN dùng annotation `org.springframework.data.annotation.Version` trên entity node:
+SDN uses `org.springframework.data.annotation.Version` on node entities:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -75,15 +75,15 @@ public class Person {
 }
 ```
 
-Với entity dùng ID do ứng dụng cấp, `Long version` có giá trị `null` trên object mới. SDN dùng version để nhận diện entity mới, sau đó quản lý giá trị version khi lưu. Dùng wrapper `Long` để trạng thái chưa có version được biểu diễn bằng `null`; kiểu primitive `long` luôn có giá trị mặc định `0` và không biểu diễn được trạng thái này theo cùng cách. Không tự tăng version trong service.
+For entities with application-assigned IDs, `Long version` starts as `null` on a new object. SDN uses version to detect a new entity and then manages the version value upon saving. Use the `Long` wrapper so the unversioned state is represented as `null`; primitive `long` always defaults to `0` and cannot represent this state the same way. Do not increment version manually in the service.
 
-Khi đọc entity đã tồn tại, SDN hydrate cả version. Khi lưu thay đổi, SDN kiểm tra version đã đọc có còn khớp với trạng thái trong database hay không. Nếu một transaction khác đã cập nhật node, lần ghi dựa trên version cũ không thể hoàn tất như một cập nhật bình thường.
+When reading an existing entity, SDN hydrates the version as well. When saving changes, SDN checks whether the read version still matches the database state. If another transaction updated the node, a write based on the stale version cannot succeed as a normal update.
 
-`@Version` không phải uniqueness constraint. Nó kiểm soát cập nhật cạnh tranh cho entity; constraint như `IS UNIQUE` bảo vệ quy tắc dữ liệu trước mọi client ghi vào Neo4j.
+`@Version` is not a uniqueness constraint. It controls concurrent updates on an entity; constraints like `IS UNIQUE` enforce data rules across every client writing to Neo4j.
 
-## 4. Cập nhật entity qua repository
+## 4. Updating Entities Through a Repository
 
-Repository có thể dùng `save` như các thao tác thông thường:
+Repositories can use `save` like standard operations:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -92,7 +92,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Service đọc entity, thay đổi property rồi lưu lại:
+The service loads the entity, mutates properties, and saves it back:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -118,20 +118,20 @@ public class PersonService {
 }
 ```
 
-`PersonNotFoundException` là exception nghiệp vụ do ứng dụng định nghĩa. SDN quản lý version trong quá trình mapping và persistence; service không cần tự viết câu lệnh tăng version cho thao tác repository thông thường.
+`PersonNotFoundException` is an application-defined business exception. SDN manages version during mapping and persistence; the service does not need to write version-increment statements for standard repository operations.
 
-## 5. Điều gì xảy ra khi version đã cũ?
+## 5. What Happens When the Version Is Stale?
 
-Giả sử cả hai transaction đọc entity ở version `4`:
+Suppose both transactions read the entity at version `4`:
 
-1. Transaction A đổi tên và lưu thành công. Version được tăng lên `5`.
-2. Transaction B vẫn giữ object có version `4`.
-3. Khi B lưu, SDN phát hiện version trong database không còn là `4`.
-4. SDN báo optimistic locking failure thay vì ghi đè dữ liệu của A.
+1. Transaction A renames and saves successfully. Version increments to `5`.
+2. Transaction B still holds the object with version `4`.
+3. When B saves, SDN detects the database version is no longer `4`.
+4. SDN reports an optimistic locking failure instead of overwriting A's data.
 
-Ở tầng Spring Data, lỗi thường được biểu diễn bằng `OptimisticLockingFailureException` thuộc `org.springframework.dao`. Đây là lỗi thuộc nhóm `ConcurrencyFailureException`.
+At the Spring Data layer, this error is typically represented by `OptimisticLockingFailureException` in `org.springframework.dao`. It belongs to the `ConcurrencyFailureException` hierarchy.
 
-Ví dụ xử lý ở API boundary:
+Example handling at the API boundary:
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -148,34 +148,34 @@ public class ApiExceptionHandler {
     public ApiError handleOptimisticLocking(OptimisticLockingFailureException exception) {
         return new ApiError(
             "CONCURRENT_UPDATE",
-            "Dữ liệu đã được cập nhật bởi một thao tác khác. Hãy tải lại và thử lại."
+            "The data was updated by another operation. Please reload and try again."
         );
     }
 }
 ```
 
-`ApiError` là response DTO do ứng dụng định nghĩa. HTTP `409 Conflict` phù hợp khi client cần biết thao tác không thể áp dụng lên phiên bản dữ liệu hiện tại.
+`ApiError` is an application-defined response DTO. HTTP `409 Conflict` is appropriate when the client needs to know the operation cannot be applied to the current version of the data.
 
-## 6. Nên làm gì sau optimistic locking failure?
+## 6. What Should Happen After an Optimistic Locking Failure?
 
-Không nên bắt `OptimisticLockingFailureException` rồi lưu lại chính object cũ. Object đó vẫn mang version đã lỗi thời, nên lần save tiếp theo có thể tiếp tục thất bại hoặc làm mất thay đổi của request khác nếu ứng dụng bỏ qua version.
+Do not catch `OptimisticLockingFailureException` and re-save the same stale object. That object still carries the outdated version, so subsequent saves will keep failing or drop another request's changes if the application bypasses version checks.
 
-Chọn cách xử lý theo nghiệp vụ:
+Choose handling based on business semantics:
 
-- **Trả conflict:** phù hợp với biểu mẫu chỉnh sửa, nơi người dùng cần xem dữ liệu mới nhất và quyết định hợp nhất.
-- **Đọc lại và áp dụng lại command:** phù hợp với thay đổi độc lập có thể tính lại an toàn từ trạng thái mới nhất.
-- **Hợp nhất có quy tắc:** phù hợp khi hai request thay đổi các field khác nhau và nghiệp vụ định nghĩa rõ cách kết hợp.
-- **Bỏ thao tác:** phù hợp khi yêu cầu đã lỗi thời hoặc không còn cần thiết.
+- **Return conflict:** Appropriate for edit forms where the user needs to view the latest data and decide how to merge.
+- **Reload and reapply the command:** Appropriate for independent modifications that can be safely recomputed from the latest state.
+- **Rule-based merge:** Appropriate when two requests modify disjoint fields and business rules explicitly define how to combine them.
+- **Discard the operation:** Appropriate when the request is obsolete or no longer needed.
 
-Ví dụ, nếu command chỉ tăng bộ đếm và nghiệp vụ cho phép cộng dồn, có thể đọc lại giá trị mới nhất rồi áp dụng phép tăng. Nếu command thay thế toàn bộ tên hoặc địa chỉ do người dùng nhập, không được tự động ghi đè dữ liệu mới nhất mà không có quyết định hợp nhất.
+For example, if a command simply increments a counter and business rules permit accumulation, reload the latest value and apply the increment. If a command overwrites an entire user-entered name or address, never silently overwrite the latest data without a merge decision.
 
-Optimistic locking failure không đồng nghĩa database hỏng. Nó là tín hiệu rằng dữ liệu đã thay đổi kể từ lần đọc mà request dựa vào.
+An optimistic locking failure does not mean the database is broken. It signals that data changed since the read the request relied upon.
 
-## 7. Custom Cypher không tự động áp dụng @Version
+## 7. Custom Cypher Does Not Automatically Apply @Version
 
-`@Version` được SDN áp dụng trong entity mapping và các thao tác persistence được framework quản lý. Một câu Cypher tự viết qua `@Query`, `Neo4jClient` hoặc Neo4j Driver không tự động được SDN thêm điều kiện version hay tăng version.
+`@Version` is applied by SDN during entity mapping and framework-managed persistence operations. Hand-written Cypher via `@Query`, `Neo4jClient`, or the Neo4j Driver does not automatically get version predicates or version increments added by SDN.
 
-Nếu cần optimistic concurrency cho custom Cypher, hãy kiểm tra version tường minh:
+If optimistic concurrency is needed for custom Cypher, check and increment the version explicitly:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -185,13 +185,13 @@ SET p.name = $newName,
 RETURN p;
 ```
 
-Nếu version không khớp, query không trả node. Ứng dụng có thể ánh xạ kết quả rỗng thành conflict. Cần bảo đảm mọi đường ghi vào entity này cùng tuân theo một quy ước version; nếu một luồng cập nhật property nhưng không tăng version, các luồng optimistic locking khác có thể không phát hiện thay đổi đó.
+If the version mismatches, the query returns no node. The application can map an empty result to a conflict. Ensure all write paths to this entity follow the same version convention; if one path updates properties without incrementing version, other optimistic-locking paths will fail to detect the change.
 
-Với query có nhiều bước, nên thực hiện kiểm tra và cập nhật trong cùng transaction. Nếu query chỉ trả kết quả rỗng, cần phân biệt entity không tồn tại với entity tồn tại nhưng version không khớp; có thể dùng một query bổ sung trong cùng transaction hoặc trả một trạng thái kết quả tường minh.
+For multi-step queries, perform the check and update inside the same transaction. When a query returns empty, distinguish between a missing entity and an entity whose version mismatched; use an additional lookup in the same transaction or return an explicit status result.
 
-## 8. Constraint violation là lỗi dữ liệu theo schema
+## 8. Constraint Violations Are Schema-Level Data Errors
 
-Constraint được Neo4j thực thi ở cấp database. Ví dụ, nếu email của mỗi `Person` phải duy nhất:
+Constraints are enforced by Neo4j at the database level. For example, if each `Person`'s email must be unique:
 
 ```cypher
 CREATE CONSTRAINT person_email_unique IF NOT EXISTS
@@ -199,19 +199,19 @@ FOR (p:Person)
 REQUIRE p.email IS UNIQUE;
 ```
 
-Khi hai transaction cùng cố tạo hoặc cập nhật node để có cùng email, Neo4j chỉ cho phép trạng thái cuối cùng thỏa mãn constraint. Một thao tác vi phạm sẽ thất bại.
+When two transactions concurrently try to create or update nodes with the same email, Neo4j only allows a final state satisfying the constraint. The violating operation fails.
 
-Constraint violation khác optimistic locking:
+Constraint violations differ from optimistic locking:
 
-- Optimistic locking kiểm tra entity có còn ở version mà caller đã đọc không.
-- Uniqueness constraint kiểm tra giá trị property có trùng với node khác trong phạm vi label không.
-- Hai request có thể đọc hai entity ở version hoàn toàn khác nhau nhưng vẫn xung đột vì cùng đặt một email.
+- Optimistic locking checks whether an entity is still at the version the caller read.
+- Uniqueness constraints check whether a property value collides with another node under the same label.
+- Two requests can read two completely different entities at completely different versions and still conflict by assigning the same email.
 
-Ví dụ, hai tài khoản `P-101` và `P-202` có version riêng. Cả hai đều có thể được cập nhật thành `same@example.com`; version của từng node không ngăn được email trùng. Uniqueness constraint mới là cơ chế bảo vệ đúng quy tắc này.
+For example, two accounts `P-101` and `P-202` have separate versions. Both could be updated to `same@example.com`; individual node versions cannot prevent duplicate emails. A uniqueness constraint is the right mechanism to enforce that rule.
 
-## 9. Phân biệt uniqueness, existence và node key constraint
+## 9. Distinguishing Uniqueness, Existence, and Node Key Constraints
 
-Một uniqueness constraint không tự bắt buộc property phải tồn tại. Nếu `email` vừa bắt buộc vừa duy nhất, cần chọn constraint phù hợp với phiên bản và edition Neo4j:
+A uniqueness constraint does not automatically require a property to exist. If `email` must be both required and unique, select constraints compatible with your Neo4j version and edition:
 
 ```cypher
 CREATE CONSTRAINT person_email_unique IF NOT EXISTS
@@ -227,7 +227,7 @@ FOR (p:Person)
 REQUIRE p.email IS NOT NULL;
 ```
 
-Node key constraint kết hợp sự tồn tại và tính duy nhất của một hoặc nhiều property:
+A node key constraint combines existence and uniqueness across one or more properties:
 
 ```cypher
 CREATE CONSTRAINT person_email_key IF NOT EXISTS
@@ -235,26 +235,26 @@ FOR (p:Person)
 REQUIRE (p.email) IS NODE KEY;
 ```
 
-Property existence và node key constraint có yêu cầu hỗ trợ theo edition Neo4j. Hãy kiểm tra edition/version của database trước khi dùng. Trong mọi trường hợp, validation ở service giúp trả lỗi thân thiện nhưng không thay thế constraint database khi dữ liệu có thể được ghi từ nhiều client.
+Property existence and node key constraints have Neo4j edition support requirements. Check your database edition/version before using them. In all cases, service-layer validation helps return user-friendly errors, but does not replace database constraints when multiple clients can write data.
 
-## 10. Xử lý lỗi khi tạo hoặc cập nhật vi phạm constraint
+## 10. Handling Errors When Creates or Updates Violate Constraints
 
-Với repository và template, lỗi từ Neo4j thường được dịch sang hệ thống exception truy cập dữ liệu của Spring. Constraint violation có thể xuất hiện dưới dạng `DataIntegrityViolationException` hoặc exception Spring Data/Driver có cause tương ứng, tùy đường gọi và phiên bản.
+With repositories and templates, errors from Neo4j are typically translated into Spring's data access exception hierarchy. Constraint violations may surface as `DataIntegrityViolationException` or a Spring Data/Driver exception with a corresponding cause, depending on the call path and version.
 
-Ở API boundary, có thể chuyển lỗi vi phạm uniqueness đã xác định thành `409 Conflict` hoặc `422 Unprocessable Entity`, tùy hợp đồng API. Không nên bắt mọi `DataIntegrityViolationException` rồi trả thông báo “email đã tồn tại”, vì lỗi có thể đến từ constraint khác.
+At the API boundary, a confirmed uniqueness violation can map to `409 Conflict` or `422 Unprocessable Entity`, depending on the API contract. Do not catch every `DataIntegrityViolationException` and always reply "email already exists," because the failure might come from a different constraint.
 
-Để chẩn đoán, cần ghi nhận:
+For diagnostics, record:
 
-- Spring exception class ở ngoài cùng.
-- Root cause và Neo4j error code nếu có.
-- Tên constraint hoặc label/property được nhắc trong thông báo lỗi.
-- Operation đang chạy và correlation/request ID.
+- The outermost Spring exception class.
+- The root cause and Neo4j error code, if present.
+- The constraint name or label/property mentioned in the error message.
+- The running operation and correlation/request ID.
 
-Không trả nguyên stack trace, query nội bộ hoặc thông tin kết nối database cho client. Chuyển lỗi thành mã nghiệp vụ rõ ràng sau khi đã xác định đúng constraint.
+Never expose raw stack traces, internal queries, or database connection details to clients. Translate errors into clear business codes once the specific constraint is identified.
 
-## 11. Kiểm tra dữ liệu cũ trước khi tạo constraint
+## 11. Checking Legacy Data Before Creating Constraints
 
-Nếu database đã có dữ liệu, lệnh tạo uniqueness constraint có thể thất bại khi tồn tại duplicate. Tìm các email trùng trước:
+If the database already holds data, creating a uniqueness constraint can fail if duplicates exist. Find duplicate emails first:
 
 ```cypher
 MATCH (p:Person)
@@ -265,7 +265,7 @@ RETURN email, occurrences
 ORDER BY occurrences DESC;
 ```
 
-Kiểm tra node chưa có email:
+Check for nodes missing an email:
 
 ```cypher
 MATCH (p:Person)
@@ -273,54 +273,54 @@ WHERE p.email IS NULL
 RETURN count(p) AS peopleWithoutEmail;
 ```
 
-Xử lý duplicate theo quy tắc nghiệp vụ trước khi tạo constraint. Không xóa node trùng một cách tự động nếu chúng có relationship hoặc dữ liệu phụ thuộc cần hợp nhất.
+Resolve duplicates according to business rules before creating the constraint. Do not blindly delete duplicate nodes if they carry relationships or dependent data that must be merged.
 
-Sau khi tạo constraint, kiểm tra schema:
+After creating the constraint, verify the schema:
 
 ```cypher
 SHOW CONSTRAINTS;
 ```
 
-Quản lý thay đổi constraint bằng migration có phiên bản để các môi trường development, test và production có schema nhất quán.
+Manage constraint changes with versioned migrations so development, test, and production environments maintain consistent schemas.
 
-## 12. Deadlock trong Neo4j là gì?
+## 12. What Is a Deadlock in Neo4j?
 
-Neo4j dùng lock để điều phối các transaction đồng thời cập nhật graph. Deadlock có thể xảy ra khi transaction này giữ lock mà transaction khác cần, đồng thời transaction thứ hai lại giữ lock mà transaction thứ nhất đang chờ.
+Neo4j uses locks to coordinate concurrent transactions updating the graph. A deadlock occurs when one transaction holds a lock needed by another, while the second transaction holds a lock the first is waiting for.
 
-Ví dụ hai transaction cập nhật hai node theo thứ tự ngược nhau:
+Example of two transactions updating two nodes in opposite orders:
 
 ```text
 Transaction A                    Transaction B
 --------------                    --------------
-Lấy lock node X                   Lấy lock node Y
-Yêu cầu lock node Y               Yêu cầu lock node X
-Chờ B nhả Y                       Chờ A nhả X
+Acquire lock on node X            Acquire lock on node Y
+Request lock on node Y            Request lock on node X
+Wait for B to release Y           Wait for A to release X
              \\                  /
               \---- Deadlock ---/
 ```
 
-Neo4j phát hiện vòng chờ và hủy một transaction để giải phóng deadlock. Transaction còn lại có thể tiếp tục khi lock cần thiết được giải phóng. Ứng dụng phải xử lý transaction bị hủy như một lần thực thi thất bại.
+Neo4j detects the wait cycle and aborts one transaction to break the deadlock. The remaining transaction can proceed once the required lock is released. The application must handle the aborted transaction as a failed execution.
 
-Deadlock không giống lock timeout. Deadlock là vòng chờ được phát hiện; timeout là transaction chờ quá thời hạn cấu hình. Cả hai có thể làm transaction thất bại, nhưng cách chẩn đoán dựa trên error code và log sẽ khác nhau.
+A deadlock is not the same as a lock timeout. A deadlock is a detected cycle; a timeout occurs when a transaction waits longer than a configured limit. Both can fail a transaction, but diagnosis from error codes and logs differs.
 
-## 13. Nguyên nhân deadlock thường gặp
+## 13. Common Causes of Deadlocks
 
-Một số tình huống dễ tạo tranh chấp:
+Several patterns easily create lock contention:
 
-- Hai transaction cập nhật cùng một tập node hoặc relationship theo thứ tự khác nhau.
-- Nhiều request đồng thời chuyển trạng thái các entity có liên kết chéo.
-- Transaction ghi quá lâu, giữ lock trong thời gian dài.
-- Một thao tác nghiệp vụ mở rộng cập nhật nhiều node không có thứ tự nhất quán.
-- Nhiều worker xử lý các batch có phần tử giao nhau.
-- Query `MERGE`, `SET`, `DELETE` hoặc thao tác relationship tạo cạnh tranh trên cùng vùng graph.
+- Two transactions update the same set of nodes or relationships in different orders.
+- Multiple concurrent requests transition cross-linked entities.
+- Write transactions run too long, holding locks for extended periods.
+- A broad business operation updates many nodes without a deterministic ordering.
+- Multiple workers process batches with overlapping elements.
+- `MERGE`, `SET`, `DELETE`, or relationship operations contend on the same graph region.
 
-Không phải cứ có nhiều request cùng đọc một node là deadlock. Deadlock thường liên quan đến các thao tác cần lock và thứ tự chiếm giữ lock. Một transaction chỉ đọc thường không tạo cùng kiểu xung đột ghi như hai transaction sửa graph.
+Multiple requests merely reading the same node do not cause deadlocks. Deadlocks involve lock-acquiring operations and lock acquisition order. Read-only transactions typically do not create the same write conflicts as two transactions mutating the graph.
 
-## 14. Thiết kế thứ tự cập nhật nhất quán
+## 14. Designing a Consistent Update Order
 
-Nếu một nghiệp vụ phải cập nhật nhiều node, hãy xác định một thứ tự ổn định và dùng cùng thứ tự trong mọi luồng.
+If a business operation must update multiple nodes, establish a deterministic order and use the same order across all code paths.
 
-Ví dụ, quy ước luôn xử lý node theo `personId` tăng dần:
+For example, standardize on processing nodes in ascending `personId` order:
 
 ```java
 import java.util.List;
@@ -335,66 +335,66 @@ for (String personId : orderedIds) {
 }
 ```
 
-Ví dụ trên chỉ minh họa quy tắc sắp thứ tự ID trước khi cập nhật; `updatePersonInCurrentTransaction` là thao tác persistence do ứng dụng định nghĩa và phải tham gia cùng transaction hiện tại. Khi các luồng dùng cùng thứ tự, khả năng lấy lock theo thứ tự ngược nhau giảm đi.
+This example only illustrates ordering IDs before updating; `updatePersonInCurrentTransaction` is an application-defined persistence operation that must participate in the current transaction. When paths share the same ordering, the chance of acquiring locks in opposing orders drops.
 
-Với batch, sắp xếp khóa trước khi xử lý và chia batch thành kích thước hợp lý. Không giữ transaction mở trong lúc gọi HTTP, gửi email hoặc chờ thao tác I/O bên ngoài nếu không cần thiết.
+For batches, sort keys before processing and choose reasonable batch sizes. Never keep a transaction open while making HTTP calls, sending emails, or waiting on external I/O unnecessarily.
 
-## 15. Giảm thời gian giữ lock
+## 15. Reducing Lock Hold Duration
 
-Để giảm xác suất deadlock và lock contention:
+To lower deadlock probability and lock contention:
 
-1. Giữ transaction ngắn, chỉ bao quanh thao tác cần tính nguyên tử.
-2. Đọc và validate dữ liệu trước khi bắt đầu phần ghi nếu quy trình nghiệp vụ cho phép.
-3. Chỉ cập nhật node/relationship thực sự cần thay đổi.
-4. Tránh tải graph lớn rồi ghi lại toàn bộ khi chỉ cần đổi một property.
-5. Chia batch ghi lớn thành batch nhỏ có ranh giới transaction rõ ràng.
-6. Dùng index/constraint để tìm node gốc hiệu quả, tránh query quét quá nhiều dữ liệu.
-7. Duy trì thứ tự cập nhật nhất quán giữa các code path.
-8. Theo dõi transaction dài và truy vấn có số lượng DB hits bất thường.
+1. Keep transactions short, wrapping only operations that require atomicity.
+2. Read and validate data before starting the write phase if business flow allows.
+3. Update only nodes/relationships that actually need changes.
+4. Avoid loading large graphs and rewriting everything when only one property needs to change.
+5. Split large write batches into smaller batches with clear transaction boundaries.
+6. Use indexes/constraints to locate root nodes efficiently, avoiding queries that scan excessive data.
+7. Maintain consistent update ordering across code paths.
+8. Monitor long-running transactions and queries with abnormally high DB hits.
 
-Không chia một nghiệp vụ thành nhiều transaction nhỏ nếu điều đó làm mất tính nguyên tử mà nghiệp vụ yêu cầu. Cần cân bằng giữa phạm vi transaction, số lock và tính đúng đắn của dữ liệu.
+Do not split a business operation into multiple tiny transactions if doing so breaks required atomicity. Balance transaction scope, lock count, and data correctness.
 
-## 16. Nhận diện deadlock qua Neo4j error code
+## 16. Recognizing Deadlocks via Neo4j Error Codes
 
-Neo4j Driver trả mã lỗi theo phân loại lỗi của Neo4j. Deadlock thường có mã:
+The Neo4j Driver returns error codes following Neo4j's error classification. Deadlocks typically carry the code:
 
 ```text
 Neo.TransientError.Transaction.DeadlockDetected
 ```
 
-Tiền tố `TransientError` cho biết lỗi thuộc nhóm có thể tạm thời và một lần thực thi khác có thể thành công. Khi SDN sử dụng Spring transaction abstraction, lỗi có thể được bọc trong exception của Spring; hãy kiểm tra root cause và Neo4j error code thay vì chỉ dựa vào class ngoài cùng.
+The `TransientError` prefix indicates the failure is potentially temporary and another execution may succeed. When SDN uses Spring's transaction abstraction, the error may be wrapped in a Spring exception; inspect the root cause and Neo4j error code instead of relying solely on the outermost class.
 
-Phân biệt một số dấu hiệu:
+Distinguishing symptoms:
 
-| Dấu hiệu | Ý nghĩa | Hướng xử lý |
+| Symptom | Meaning | Handling |
 |---|---|---|
-| `OptimisticLockingFailureException` | Entity version không còn khớp | Reload/merge hoặc trả conflict |
-| `Neo.TransientError.Transaction.DeadlockDetected` | Transaction bị hủy do deadlock | Điều chỉnh lock order, giảm transaction duration; retry có giới hạn nếu an toàn |
-| `Neo.ClientError.Schema.ConstraintValidationFailed` | Ghi dữ liệu vi phạm constraint | Sửa dữ liệu hoặc xử lý xung đột nghiệp vụ; không retry cùng payload |
-| Constraint violation error code | Dữ liệu vi phạm schema | Sửa input hoặc xử lý duplicate; không retry cùng payload |
-| Connection/availability error | Driver không liên lạc được với server hoặc cụm | Kiểm tra connectivity, availability và retry theo chính sách transient phù hợp |
+| `OptimisticLockingFailureException` | Entity version no longer matches | Reload/merge or return conflict |
+| `Neo.TransientError.Transaction.DeadlockDetected` | Transaction aborted due to deadlock | Align lock order, shorten transactions; bounded retry if safe |
+| `Neo.ClientError.Schema.ConstraintValidationFailed` | Write violated a constraint | Fix data or handle business conflict; do not retry same payload |
+| Constraint violation error code | Data violates schema | Fix input or handle duplicate; do not retry same payload |
+| Connection/availability error | Driver cannot reach server or cluster | Check connectivity, availability, and retry under suitable transient policy |
 
-Log nên có request ID, transaction/business operation, entity ID liên quan và error code. Không ghi mật khẩu, token hoặc dữ liệu cá nhân nhạy cảm vào log.
+Logs should include request ID, transaction/business operation, relevant entity IDs, and error code. Never log passwords, tokens, or sensitive personal data.
 
-## 17. Khi nào nên retry?
+## 17. When Should You Retry?
 
-Retry phù hợp với lỗi transient có khả năng biến mất khi thực thi lại, ví dụ một transaction bị hủy do deadlock. Retry không phải cách sửa mọi lỗi ghi.
+Retries suit transient errors likely to resolve on re-execution, such as a transaction aborted by a deadlock. Retrying is not a cure-all for write failures.
 
-| Loại lỗi | Retry nguyên payload? | Lý do |
+| Error type | Retry the same payload? | Reason |
 |---|---|---|
-| Deadlock transient | Có thể, với giới hạn và backoff | Transaction bị hủy; lần thực thi mới có thể lấy lock theo trạng thái khác |
-| Optimistic locking conflict | Không nên retry nguyên entity cũ | Version vẫn cũ; cần đọc lại và hợp nhất hoặc trả conflict |
-| Unique constraint violation | Không | Dữ liệu vẫn vi phạm cùng quy tắc nếu gửi lại y nguyên |
-| Validation/business rule error | Không | Đầu vào hoặc trạng thái nghiệp vụ cần được sửa |
-| Network timeout với kết quả commit không xác định | Chỉ với idempotency strategy | Client có thể không biết transaction đã commit hay chưa |
+| Transient deadlock | Possibly, with limits and backoff | Transaction was aborted; a fresh run may acquire locks under different timing |
+| Optimistic locking conflict | Do not retry the same stale entity | Version is still stale; reload and merge or return conflict |
+| Unique constraint violation | No | Identical data will violate the exact same rule again |
+| Validation/business rule error | No | Input or business state needs fixing |
+| Network timeout with unknown commit outcome | Only with an idempotency strategy | Client cannot tell whether the transaction already committed |
 
-Neo4j Java Driver có managed transaction functions như `executeRead` và `executeWrite`, có cơ chế retry một số lỗi transient. Tuy nhiên, không được suy ra rằng mọi method Spring `@Transactional` của SDN sẽ tự retry toàn bộ service method. Nếu cần retry ở tầng Spring, phải cấu hình cơ chế retry riêng và đặt nó bên ngoài transaction boundary để mỗi lần thử mở một transaction mới.
+The Neo4j Java Driver provides managed transaction functions such as `executeRead` and `executeWrite` that retry certain transient errors. However, do not infer that every SDN Spring `@Transactional` method automatically retries the whole service method. If Spring-level retries are needed, configure a dedicated retry mechanism outside the transaction boundary so each attempt opens a fresh transaction.
 
-## 18. Retry toàn bộ transaction, không retry giữa chừng
+## 18. Retry the Entire Transaction, Never Mid-Transaction
 
-Khi transaction đã bị deadlock và rollback, không tiếp tục dùng transaction/session state của lần thử thất bại. Retry phải gọi lại toàn bộ đơn vị công việc trong một transaction mới.
+Once a transaction has deadlocked and rolled back, do not reuse transaction/session state from the failed attempt. Retries must invoke the full unit of work in a new transaction.
 
-Một cấu trúc phù hợp là đặt retry ở facade và transaction ở một bean khác:
+A clean structure places retry on a facade and the transaction on a separate bean:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -419,7 +419,7 @@ public class PersonWriteTransaction {
 }
 ```
 
-Facade không mở transaction bao quanh retry:
+The facade does not open a transaction around the retry loop:
 
 ```java
 import org.springframework.dao.TransientDataAccessException;
@@ -448,9 +448,9 @@ public class PersonCommandFacade {
 }
 ```
 
-Ví dụ này giả định ứng dụng đã cấu hình `RetryTemplate` với số lần thử nhỏ, backoff và retry policy chỉ nhận diện các exception transient đã xác minh. `PersonWriteTransaction` là bean riêng nên mỗi lần gọi đi qua transaction proxy. Không đặt `@Transactional` trên facade, nếu không các lần thử có thể cùng tham gia một transaction bên ngoài.
+This example assumes the application configured `RetryTemplate` with a small attempt count, backoff, and a retry policy matching verified transient exceptions. `PersonWriteTransaction` is a separate bean so every call passes through the transaction proxy. Do not annotate the facade with `@Transactional`, otherwise attempts would share a single outer transaction.
 
-Ví dụ cấu hình cơ bản với Spring Retry 2.x:
+Basic configuration example with Spring Retry 2.x:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -472,96 +472,96 @@ public class RetryConfiguration {
 }
 ```
 
-Đây là cấu hình minh họa cho ứng dụng đã thêm dependency Spring Retry. Trong production, thay điều kiện retry tổng quát bằng policy kiểm tra root cause/error code để chỉ retry deadlock hoặc các lỗi transient mà nghiệp vụ cho phép. Số lần thử trong `maxAttempts` bao gồm lần gọi đầu tiên.
+This is an illustrative configuration for an application with the Spring Retry dependency added. In production, replace the broad retry condition with a policy inspecting the root cause/error code so only deadlocks or business-approved transient errors are retried. The attempt count in `maxAttempts` includes the initial invocation.
 
-Không retry tất cả `TransientDataAccessException` một cách mù quáng nếu nhóm exception đó còn chứa lỗi không phù hợp. Trong production, nên lọc theo root cause/error code, giới hạn số lần thử, thêm exponential backoff và jitter, đồng thời ghi log số lần retry.
+Do not blindly retry every `TransientDataAccessException` if that hierarchy includes unsuitable errors. In production, filter by root cause/error code, cap attempts, add exponential backoff and jitter, and log retry counts.
 
-## 19. Retry phải an toàn với side effect
+## 19. Retries Must Be Safe with Side Effects
 
-Một transaction có thể bị rollback nhưng side effect ngoài Neo4j vẫn đã xảy ra. Ví dụ service gửi email rồi mới ghi graph; nếu transaction ghi gặp deadlock và retry, email có thể được gửi hai lần.
+A transaction may roll back while external side effects outside Neo4j have already occurred. For example, a service sends an email and then writes to the graph; if the write transaction deadlocks and retries, the email could be sent twice.
 
-Để retry an toàn:
+To make retries safe:
 
-- Đưa side effect ra sau commit bằng transaction event phù hợp hoặc outbox pattern.
-- Dùng idempotency key cho request có thể được gửi lại.
-- Đảm bảo command có thể áp dụng lại mà không tạo bản ghi hoặc quan hệ trùng.
-- Không tạo ID mới cho mỗi lần retry nếu nghiệp vụ cần nhận diện cùng một yêu cầu.
-- Chỉ retry khi biết transaction trước đã rollback hoặc có cách xác định kết quả commit.
+- Defer side effects until after commit via appropriate transaction events or the outbox pattern.
+- Use idempotency keys for requests that may be replayed.
+- Ensure commands can be reapplied without creating duplicate records or relationships.
+- Do not generate a fresh ID on each retry if business rules need to recognize the same request.
+- Retry only when you know the prior transaction rolled back or you have a way to verify commit outcome.
 
-Đặc biệt, timeout kết nối sau khi gửi commit có thể để lại kết quả không xác định từ góc nhìn client. Không tự động gửi lại một lệnh tạo dữ liệu không idempotent nếu chưa có idempotency key hoặc bước kiểm tra trạng thái.
+In particular, a connection timeout after sending commit can leave an unknown outcome from the client's perspective. Do not automatically resend a non-idempotent creation command without an idempotency key or state check.
 
-## 20. Kiểm thử optimistic locking
+## 20. Testing Optimistic Locking
 
-Integration test cần dùng hai transaction độc lập để chứng minh một object cũ không thể ghi đè thay đổi mới. Ý tưởng kiểm thử:
+Integration tests must use two independent transactions to prove a stale object cannot overwrite newer changes. Test outline:
 
-1. Tạo `Person` và lưu để có version ban đầu.
-2. Trong transaction A, đọc entity và giữ object cùng version.
-3. Trong transaction B, đọc cùng entity, cập nhật và commit.
-4. Quay lại A, thay đổi object cũ và cố lưu.
-5. Xác nhận SDN phát sinh `OptimisticLockingFailureException`.
-6. Đọc lại từ transaction mới và xác nhận giá trị của B vẫn được giữ.
+1. Create `Person` and save to obtain the initial version.
+2. In Transaction A, load the entity and retain the object with its version.
+3. In Transaction B, load the same entity, update, and commit.
+4. Return to A, modify the stale object, and attempt to save.
+5. Verify SDN throws `OptimisticLockingFailureException`.
+6. Read again in a fresh transaction and verify B's value was preserved.
 
-Không đặt toàn bộ test trong một transaction duy nhất nếu mục tiêu là mô phỏng hai transaction cạnh tranh. Có thể dùng hai Spring-managed service bean hoặc hai transaction boundary độc lập để kiểm soát thứ tự đọc/ghi.
+Do not place the whole test inside a single transaction if the goal is simulating two competing transactions. Use two Spring-managed service beans or two independent transaction boundaries to control read/write ordering.
 
-## 21. Kiểm thử constraint violation
+## 21. Testing Constraint Violations
 
-Integration test cho uniqueness constraint nên xác nhận database từ chối duplicate:
+Integration tests for uniqueness constraints should verify the database rejects duplicates:
 
-1. Tạo constraint trong database test hoặc dùng schema đã migrate.
-2. Lưu một `Person` có email cụ thể.
-3. Cố lưu `Person` khác với cùng email.
-4. Xác nhận thao tác thứ hai thất bại với lỗi constraint tương ứng.
-5. Đọc lại database và xác nhận chỉ có một node thỏa mãn email đó.
-6. Cleanup dữ liệu theo ID duy nhất sau test.
+1. Create the constraint in the test database or use the migrated schema.
+2. Save a `Person` with a specific email.
+3. Attempt to save another `Person` with the same email.
+4. Verify the second operation fails with the corresponding constraint error.
+5. Query the database and verify only one node holds that email.
+6. Clean up test data by unique ID afterward.
 
-Không chỉ kiểm tra service validation. Constraint test cần thực sự gửi thao tác ghi tới Neo4j để chứng minh database đang bảo vệ dữ liệu.
+Do not test only service-layer validation. Constraint tests must actually send write operations to Neo4j to prove the database enforces data protection.
 
-## 22. Kiểm thử và tái hiện deadlock
+## 22. Testing and Reproducing Deadlocks
 
-Deadlock là lỗi đồng thời, nên test cần nhiều transaction chạy song song trên cùng tập tài nguyên. Một kịch bản kiểm thử có thể:
+Deadlocks are concurrency bugs, so tests need multiple transactions running concurrently on the same resources. A test scenario can:
 
-1. Tạo hai node A và B.
-2. Cho transaction thứ nhất cập nhật A rồi B.
-3. Cho transaction thứ hai cập nhật B rồi A.
-4. Dùng latch/barrier để đồng bộ thời điểm hai transaction đã lấy lock đầu tiên trước khi yêu cầu lock thứ hai.
-5. Ghi nhận error code và xác nhận một transaction bị hủy.
-6. Chạy lại cùng nghiệp vụ với thứ tự lock thống nhất và quan sát deadlock giảm hoặc biến mất.
+1. Create two nodes A and B.
+2. Have the first transaction update A then B.
+3. Have the second transaction update B then A.
+4. Use a latch/barrier to synchronize both transactions after acquiring their first lock before requesting the second lock.
+5. Capture the error code and confirm one transaction is aborted.
+6. Re-run the same operation with a unified lock order and observe deadlocks decrease or disappear.
 
-Deadlock test có thể phụ thuộc timing và cấu hình server. Nên dùng integration environment cô lập, timeout hợp lý và đồng bộ bằng latch thay vì dựa vào `Thread.sleep()` để tạo race condition. Không chạy test stress nặng trên database dùng chung với developer khác.
+Deadlock tests can depend on timing and server settings. Use an isolated integration environment, reasonable timeouts, and latches rather than relying on `Thread.sleep()` to induce race conditions. Do not run heavy stress tests against a database shared with other developers.
 
-## 23. Bảng chẩn đoán nhanh
+## 23. Quick Diagnostic Table
 
-| Triệu chứng | Kiểm tra đầu tiên | Cách xử lý |
+| Symptom | First check | Resolution |
 |---|---|---|
-| Save entity báo optimistic locking failure | Entity có `@Version`? Object được đọc từ lúc nào? | Đọc lại, hợp nhất command hoặc trả HTTP 409 |
-| Hai entity khác nhau không có version nhưng email trùng | Có uniqueness constraint trên label/property không? | Tạo constraint và validate đầu vào |
-| Tạo constraint thất bại khi deploy | Dữ liệu hiện tại có duplicate hoặc property thiếu không? | Truy vấn dữ liệu vi phạm và làm sạch trước migration |
-| Neo4j báo `DeadlockDetected` | Các transaction có cập nhật cùng node/relationship theo thứ tự khác nhau? | Chuẩn hóa lock order, rút ngắn transaction, retry có giới hạn |
-| Retry vẫn thất bại liên tục | Retry policy có nhận lỗi không transient? Backoff có đủ? | Lọc error code, giảm contention và giới hạn retry |
-| Dữ liệu bị tạo trùng sau retry | Command không idempotent hoặc mỗi lần thử sinh ID mới | Dùng idempotency key và stable business ID |
-| Custom Cypher không phát hiện version cũ | Query có điều kiện version và tăng version không? | Thêm compare-and-set tường minh hoặc dùng entity persistence API |
-| Test không tái hiện xung đột | Các thao tác có thực sự chạy trong transaction độc lập và đồng thời? | Dùng hai transaction/session và barrier đồng bộ |
+| Saving entity reports optimistic locking failure | Does entity have `@Version`? When was the object read? | Reload, merge command, or return HTTP 409 |
+| Two distinct entities without version conflict share duplicate email | Is there a uniqueness constraint on label/property? | Create constraint and validate inputs |
+| Constraint creation fails on deployment | Does existing data contain duplicates or missing properties? | Query violating data and clean up before migration |
+| Neo4j reports `DeadlockDetected` | Do transactions update the same nodes/relationships in different orders? | Standardize lock order, shorten transactions, bounded retry |
+| Retries continue failing repeatedly | Is retry policy catching non-transient errors? Is backoff sufficient? | Filter error codes, reduce contention, cap retries |
+| Duplicate data created after retry | Non-idempotent command or new ID generated per attempt | Use idempotency keys and stable business IDs |
+| Custom Cypher misses stale versions | Does the query check and increment version? | Add explicit compare-and-set or use entity persistence APIs |
+| Test fails to reproduce conflict | Are operations truly running in independent concurrent transactions? | Use two transactions/sessions and a synchronization barrier |
 
-## 24. Quy trình xử lý optimistic locking, constraint và deadlock
+## 24. Process for Handling Optimistic Locking, Constraints, and Deadlocks
 
-1. Ghi nhận exception class, root cause và Neo4j error code.
-2. Phân loại lỗi là optimistic locking, constraint violation, deadlock hay lỗi kết nối khác.
-3. Với optimistic locking, đọc lại entity và quyết định hợp nhất hay trả conflict; không lưu lại object version cũ.
-4. Với constraint violation, xác định constraint/label/property và kiểm tra dữ liệu đầu vào; không retry cùng payload.
-5. Với deadlock, kiểm tra các transaction đang ghi vào cùng vùng graph và thứ tự lấy lock.
-6. Rút ngắn transaction, chuẩn hóa thứ tự cập nhật và chia batch hợp lý.
-7. Chỉ retry lỗi transient đã xác minh; retry toàn bộ transaction trong transaction mới với backoff và số lần giới hạn.
-8. Bảo đảm command idempotent và side effect ngoài database không bị lặp.
-9. Kiểm thử riêng version conflict, duplicate constraint và deadlock trên Neo4j integration environment.
-10. Theo dõi tỷ lệ conflict, constraint error, deadlock và số lần retry để điều chỉnh thiết kế.
+1. Record the exception class, root cause, and Neo4j error code.
+2. Classify the failure as optimistic locking, constraint violation, deadlock, or another connectivity error.
+3. For optimistic locking, reload the entity and decide whether to merge or return a conflict; do not re-save the stale-version object.
+4. For constraint violations, identify the constraint/label/property and check input data; do not retry the same payload.
+5. For deadlocks, inspect concurrent transactions writing to the same graph region and their lock acquisition order.
+6. Shorten transactions, standardize update order, and size batches appropriately.
+7. Retry only verified transient errors; retry the entire transaction in a fresh transaction with backoff and bounded attempts.
+8. Ensure commands are idempotent and external side effects are not duplicated.
+9. Test version conflicts, duplicate constraints, and deadlocks separately in a Neo4j integration environment.
+10. Monitor conflict rates, constraint errors, deadlocks, and retry counts to refine design.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-`@Version` của Spring Data Neo4j bảo vệ entity khỏi lost update bằng optimistic locking. Khi entity đã thay đổi kể từ lần đọc, SDN báo `OptimisticLockingFailureException`; ứng dụng cần đọc lại, hợp nhất hoặc trả conflict thay vì ghi lại object cũ. Custom Cypher không tự động áp dụng version check, nên phải tự kiểm tra và tăng version nếu muốn giữ cùng quy tắc.
+Spring Data Neo4j's `@Version` protects entities from lost updates via optimistic locking. When an entity has changed since it was read, SDN reports `OptimisticLockingFailureException`; the application must reload, merge, or return a conflict instead of overwriting with the stale object. Custom Cypher does not apply version checks automatically, so you must explicitly compare and increment version if you want the same guarantee.
 
-Constraint như `IS UNIQUE`, property existence hoặc node key được Neo4j thực thi ở cấp database. Constraint violation là lỗi dữ liệu theo schema, không phải lỗi version và thường không thể giải quyết bằng retry nguyên payload. Deadlock xảy ra khi transaction cạnh tranh lock theo thứ tự xung đột; Neo4j phát hiện và hủy một transaction. Hãy rút ngắn transaction, cập nhật tài nguyên theo thứ tự ổn định và chỉ retry lỗi transient đã xác minh bằng một transaction mới, có backoff, giới hạn và idempotency. Phân loại đúng ba nhóm lỗi giúp bảo vệ dữ liệu đồng thời và tránh biến một lỗi nghiệp vụ thành vòng retry vô hạn.
+Constraints such as `IS UNIQUE`, property existence, or node keys are enforced by Neo4j at the database level. A constraint violation is a schema data error, not a version conflict, and generally cannot be solved by retrying the exact payload. Deadlocks occur when transactions contend for locks in conflicting orders; Neo4j detects them and aborts one transaction. Keep transactions short, update resources in a deterministic order, and retry only verified transient errors in a fresh transaction with backoff, bounds, and idempotency. Classifying these three error groups properly protects concurrent data and avoids turning business errors into infinite retry loops.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Optimistic locking](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html#mapping-optimistic-locking)
 - [Neo4j Operations Manual – Locking](https://neo4j.com/docs/operations-manual/current/database-internals/concurrent-data-access/)

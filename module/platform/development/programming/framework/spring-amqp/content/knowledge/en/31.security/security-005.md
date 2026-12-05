@@ -1,78 +1,78 @@
-# Quản lý mật khẩu, chứng chỉ và bí mật theo môi trường
+# Managing Passwords, Certificates, and Secrets per Environment
 
-Một ứng dụng **Spring AMQP** có thể gửi message bằng `RabbitTemplate` và nhận bằng `@RabbitListener` rất ổn định ở môi trường phát triển, nhưng liên tục mất kết nối khi đưa lên staging hoặc production. Nguyên nhân không nhất thiết nằm ở exchange, queue, binding hay listener: tài khoản RabbitMQ không đúng vhost, mật khẩu đã được xoay vòng, chứng chỉ TLS hết hạn, CA chưa được tin cậy, hoặc tên máy chủ không khớp chứng chỉ đều có thể khiến kết nối không được thiết lập.
+A **Spring AMQP** application may send messages with `RabbitTemplate` and receive them with `@RabbitListener` quite reliably in development, yet drop connections repeatedly once deployed to staging or production. The cause does not necessarily lie in exchanges, queues, bindings, or listeners: a RabbitMQ account targeting the wrong vhost, a rotated password, an expired TLS certificate, an untrusted CA, or a hostname mismatch against the certificate can all prevent connections from being established.
 
-Nguy hiểm hơn, việc khắc phục tạm thời bằng cách **ghi mật khẩu vào `application.yml`**, dùng chung tài khoản `guest`, hoặc **tắt xác minh chứng chỉ** có thể khiến hệ thống hoạt động trở lại nhưng mở ra nguy cơ lộ dữ liệu, bị giả mạo broker hay chiếm quyền publish/consume.
+More dangerously, applying temporary workarounds such as **writing passwords into `application.yml`**, sharing the `guest` account, or **disabling certificate verification** may get the system running again while opening risks of data leakage, broker spoofing, or unauthorized publish/consume access.
 
-Bài thuộc chương **Bảo mật** của module **SPRING_AMQP**, tập trung vào **quản lý mật khẩu, chứng chỉ và bí mật theo môi trường**. Phạm vi là kết nối RabbitMQ qua Spring Boot/Spring AMQP, quản trị danh tính, phân quyền, TLS/mTLS, vòng đời secret và cách kiểm chứng để luồng bất đồng bộ vẫn đáng tin cậy khi chuyển môi trường hoặc thay đổi thông tin xác thực.
+This lesson belongs to the **Security** chapter of the **SPRING_AMQP** module and focuses on **managing passwords, certificates, and secrets per environment**. The scope covers connecting to RabbitMQ via Spring Boot/Spring AMQP, identity management, authorization, TLS/mTLS, secret lifecycles, and verification practices so asynchronous flows remain reliable across environment transitions and credential changes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **authentication**, **authorization**, **mã hóa kết nối TLS** và **bảo vệ dữ liệu nghiệp vụ**.
-- Cấu hình `spring.rabbitmq.*` mà không ghi mật khẩu hay private key vào Git, image hoặc log.
-- Chọn giữa biến môi trường, secret được mount thành file, `configtree:` và secret manager theo từng môi trường.
-- Thiết lập TLS một chiều hoặc mTLS với **CA trust**, **certificate**, **private key**, **hostname verification** và `SslBundle`.
-- Áp dụng RabbitMQ **vhost và permission theo vai trò**, tách tài khoản publisher/consumer/admin.
-- Lập quy trình **xoay vòng mật khẩu, chứng chỉ, CA** có kiểm tra kết nối, độ trễ publish, consumer recovery và khả năng khôi phục.
+- Distinguish **authentication**, **authorization**, **TLS connection encryption**, and **business data protection**.
+- Configure `spring.rabbitmq.*` without writing passwords or private keys into Git, container images, or logs.
+- Choose among environment variables, file-mounted secrets, `configtree:`, and secret managers per environment.
+- Set up one-way TLS or mTLS with **CA trust**, **certificates**, **private keys**, **hostname verification**, and `SslBundle`.
+- Apply RabbitMQ **vhosts and role-based permissions**, separating publisher, consumer, and admin accounts.
+- Design a **password, certificate, and CA rotation** procedure that verifies connectivity, publish latency, consumer recovery, and rollback capability.
 
-## 1. Phân biệt bốn lớp bảo vệ
+## 1. Distinguishing Four Protection Layers
 
-Một kết nối RabbitMQ an toàn không thể đánh giá chỉ bằng câu hỏi “có mật khẩu không?”.
+A secure RabbitMQ connection cannot be evaluated solely by asking "does it have a password?".
 
-| Lớp bảo vệ | Câu hỏi | Cơ chế thường dùng | Nếu thiếu |
+| Protection layer | Question | Common mechanisms | If missing |
 | --- | --- | --- | --- |
-| **Authentication** | Ứng dụng này là ai? | Username/password, xác thực X.509 với cơ chế `EXTERNAL` khi được cấu hình | Người không được phép có thể mạo danh ứng dụng |
-| **Authorization** | Tài khoản được làm gì, ở vhost nào? | RabbitMQ vhost, `configure/write/read` permissions, topic permissions | Consumer có thể publish/xóa topology ngoài nhiệm vụ |
-| **Transport security** | Kết nối tới đúng broker và có bị nghe lén không? | TLS, trust CA, xác minh certificate và hostname; mTLS khi cần | Mật khẩu và payload có nguy cơ bị lộ hoặc gửi tới broker giả mạo |
-| **Data/application security** | Payload, log và dữ liệu lưu trữ được bảo vệ thế nào? | Không nhét secret vào message, kiểm soát schema, mã hóa dữ liệu nhạy cảm, disk encryption, retention | Dù TLS an toàn, dữ liệu vẫn có thể lộ ở DB, log, DLQ hoặc disk |
+| **Authentication** | Who is this application? | Username/password, X.509 authentication via `EXTERNAL` when configured | Unauthorized actors can impersonate the application |
+| **Authorization** | What can the account do, and in which vhost? | RabbitMQ vhosts, `configure/write/read` permissions, topic permissions | Consumers could publish or delete topology outside their responsibility |
+| **Transport security** | Is it connecting to the real broker, and is traffic protected from eavesdropping? | TLS, CA trust, certificate and hostname verification; mTLS when needed | Passwords and payloads risk exposure or delivery to a spoofed broker |
+| **Data/application security** | How are payloads, logs, and stored data protected? | Keeping secrets out of messages, schema validation, encrypting sensitive data, disk encryption, retention | Even with safe TLS, data can leak in DBs, logs, DLQs, or on disk |
 
-**TLS một chiều** thường có nghĩa client **xác minh broker**, trong khi client vẫn dùng username/password để đăng nhập vào RabbitMQ. **mTLS** bổ sung chứng chỉ client để broker xác minh danh tính kết nối ở tầng TLS. Tuy nhiên, **mTLS không tự động thay username/password**: chỉ khi RabbitMQ và client cùng cấu hình cơ chế SASL `EXTERNAL`/x.509 authentication phù hợp thì chứng chỉ mới có thể đóng vai trò danh tính đăng nhập thay cho mật khẩu.
+**One-way TLS** usually means the client **verifies the broker**, while still using username/password to log into RabbitMQ. **mTLS** adds a client certificate so the broker verifies the connection's identity at the TLS layer. However, **mTLS does not automatically replace username/password**: only when both RabbitMQ and the client configure a compatible SASL `EXTERNAL`/X.509 authentication mechanism can the certificate serve as the login identity instead of a password.
 
 ```mermaid
 flowchart LR
-    A["Spring AMQP app<br/>RabbitTemplate / @RabbitListener"] -->|"TLS: chứng minh broker<br/>và mã hóa kết nối"| B["RabbitMQ"]
-    A -->|"Username/password<br/>hoặc EXTERNAL nếu bật"| C["Authentication"]
+    A["Spring AMQP app<br/>RabbitTemplate / @RabbitListener"] -->|"TLS: verify broker<br/>and encrypt connection"| B["RabbitMQ"]
+    A -->|"Username/password<br/>or EXTERNAL if enabled"| C["Authentication"]
     C --> D["Authorization<br/>vhost + configure/write/read"]
     D --> E["Exchange / Queue / Binding"]
     E --> F["Business processing<br/>DB + ACK + retry"]
-    S["Secret manager / mounted secrets"] -.->|"Cấp thông tin xác thực<br/>và CA/client key"| A
+    S["Secret manager / mounted secrets"] -.->|"Provides credentials<br/>and CA/client key"| A
 ```
 
-Các cơ chế xác nhận giao nhận `publisher confirm`, `publisher return` và consumer `ack/nack` không thay thế authentication hay TLS. Ngược lại, một connection đã xác thực thành công cũng **không đảm bảo message được định tuyến hoặc nghiệp vụ đã commit**.
+Delivery confirmation mechanisms like `publisher confirm`, `publisher return`, and consumer `ack/nack` do not replace authentication or TLS. Conversely, a successfully authenticated connection **does not guarantee a message was routed or business state committed**.
 
-## 2. Tách cấu hình theo môi trường, không sao chép secret
+## 2. Separating Configuration by Environment, Without Copying Secrets
 
-Ứng dụng thường có ít nhất ba môi trường:
+An application typically has at least three environments:
 
-| Thành phần | Development | Staging | Production |
+| Component | Development | Staging | Production |
 | --- | --- | --- | --- |
-| RabbitMQ | Broker cục bộ hoặc sandbox cô lập | Cluster/môi trường kiểm thử giống production | Cluster production có giám sát và SLA |
-| Tài khoản | User riêng cho dev | Service account riêng cho staging | Service account riêng từng ứng dụng/vai trò |
+| RabbitMQ | Local broker or isolated sandbox | Production-like test cluster/environment | Monitored production cluster with SLAs |
+| Accounts | Dedicated dev user | Dedicated staging service accounts | Dedicated service accounts per app/role |
 | Vhost | `orders-dev` | `orders-staging` | `orders-prod` |
-| TLS | CA nội bộ hoặc CA dev được tin cậy; cổng plaintext chỉ ở loopback thật sự cô lập | TLS bắt buộc, xác minh đầy đủ | TLS bắt buộc, xác minh đầy đủ; mTLS nếu yêu cầu |
-| Nguồn secret | Secret cục bộ không commit | Secret manager/volume bảo vệ | Secret manager, cơ chế cấp phát/audit và rotation |
-| Quyền | Hạn chế theo nhu cầu test | Gần production nhưng **không chung credential** | Least privilege, chia quyền publish/consume/admin |
-| Rotation | Tập dượt được | Thử trước các thay đổi thật | Quy trình thay đổi có canary, rollback và kiểm tra |
+| TLS | Internal CA or trusted dev CA; plaintext ports only on truly isolated loopback | Mandatory TLS, full verification | Mandatory TLS, full verification; mTLS if required |
+| Secret source | Uncommitted local secrets | Secret manager / protected volumes | Secret manager, provisioned access/auditing and rotation |
+| Permissions | Restricted to test needs | Mirrors production, **never shares credentials** | Least privilege, split publish/consume/admin permissions |
+| Rotation | Practicable | Rehearse real changes first | Change workflow with canary, rollback, and checks |
 
-**Không dùng một mật khẩu cho cả ba môi trường.** Nếu một máy lập trình hoặc CI job bị lộ credential dev, credential đó không được phép truy cập production. Tương tự, không cấp chung private key/certificate client cho các namespace, ứng dụng hoặc nhóm có vòng đời khác nhau.
+**Never share one password across all three environments.** If a developer laptop or CI job leaks dev credentials, those credentials must never grant access to production. Similarly, never share client private keys/certificates across namespaces, applications, or teams with separate lifecycles.
 
-### 2.1. Những gì được lưu trong mã nguồn
+### 2.1. What Belongs in Source Control
 
-Trong Git có thể lưu **cấu hình không nhạy cảm**: hostname, vhost logic, tên SSL bundle, tên biến môi trường, timeout, retry/backoff, tên queue/exchange/binding. Không commit:
+Git may store **non-sensitive configuration**: hostnames, logical vhosts, SSL bundle names, environment variable names, timeouts, retry/backoff settings, and queue/exchange/binding names. Never commit:
 
-- Username/password thật trong `application.yml`, `application-prod.yml`, `docker-compose.yml`, Helm values hay file `.env` được track.
-- Client **private key**, file PKCS#12/JKS có private key, keystore password, access token, API key của secret manager.
-- Connection URI có chứa `amqp://user:password@host` hoặc `amqps://user:password@host`.
-- File debug, crash dump hoặc log in nội dung `Environment`/`ConnectionFactory` mà có thể chứa secret.
+- Real usernames/passwords in `application.yml`, `application-prod.yml`, `docker-compose.yml`, Helm values, or tracked `.env` files.
+- Client **private keys**, PKCS#12/JKS files containing private keys, keystore passwords, access tokens, or secret manager API keys.
+- Connection URIs containing `amqp://user:password@host` or `amqps://user:password@host`.
+- Debug files, crash dumps, or logs printing `Environment`/`ConnectionFactory` details that might expose secrets.
 
-**CA certificate công khai không giống private key.** Một CA certificate phục vụ xác minh server thông thường có thể được phân phối qua cấu hình hoặc hệ thống trust store, nhưng vẫn phải quản lý nguồn CA đáng tin cậy để tránh bị thay thế trái phép. Client certificate là phần **public** của danh tính mTLS; **private key tương ứng phải được giữ bí mật**.
+**Public CA certificates are not the same as private keys.** A CA certificate used for standard server verification can be distributed via config or trust store infrastructure, though the trusted CA source must still be governed to prevent unauthorized substitution. The client certificate is the **public** part of an mTLS identity; **its matching private key must stay secret**.
 
-## 3. Spring Boot: đọc credential từ cấu hình ngoài
+## 3. Spring Boot: Reading Credentials from External Configuration
 
-Với Spring Boot dùng `spring-boot-starter-amqp` và RabbitMQ **AMQP 0-9-1**, các thuộc tính phổ biến nằm dưới `spring.rabbitmq.*`. Một cấu hình cơ sở **không có secret thật**:
+For Spring Boot using `spring-boot-starter-amqp` and RabbitMQ **AMQP 0-9-1**, common properties live under `spring.rabbitmq.*`. A baseline config **containing no real secrets**:
 
 ```yaml
-# application.yml — có thể đưa vào Git
+# application.yml — safe to commit to Git
 spring:
   rabbitmq:
     host: ${RABBITMQ_HOST}
@@ -86,30 +86,30 @@ spring:
       validate-server-certificate: true
 ```
 
-`${RABBITMQ_PASSWORD}` là **placeholder** mà Spring giải quyết tại runtime, không phải mật khẩu. Không đặt giá trị mặc định kiểu `${RABBITMQ_PASSWORD:admin123}` cho secret; khi secret thiếu, nên để ứng dụng **khởi động thất bại rõ ràng** thay vì kết nối bằng một mật khẩu yếu bất ngờ.
+`${RABBITMQ_PASSWORD}` is a **placeholder** resolved by Spring at runtime, not a password. Never provide fallback defaults like `${RABBITMQ_PASSWORD:admin123}` for secrets; when a secret is missing, the application should **fail startup clearly** rather than connecting with an unexpectedly weak password.
 
-Spring Boot hỗ trợ relaxed binding, ví dụ biến môi trường `SPRING_RABBITMQ_PASSWORD` có thể ánh xạ trực tiếp vào thuộc tính `spring.rabbitmq.password`. Nếu dùng biến riêng `RABBITMQ_PASSWORD` thì tham chiếu tường minh bằng placeholder như trên.
+Spring Boot supports relaxed binding—for example, an environment variable `SPRING_RABBITMQ_PASSWORD` maps directly to `spring.rabbitmq.password`. If using a custom variable like `RABBITMQ_PASSWORD`, reference it explicitly with a placeholder as shown above.
 
-**Biến môi trường là bước tiến so với hardcode, nhưng chưa phải nơi lưu secret lý tưởng cho mọi hệ thống.** Giá trị có thể bị lộ qua quyền xem process/container, bản chụp chẩn đoán, thao tác debug hoặc công cụ vận hành. Khi môi trường hỗ trợ secret volume/secret manager, dùng nguồn được cấp phát với ACL/RBAC chặt chẽ.
+**Environment variables improve on hardcoding, yet are not ideal secret storage for every system.** Values can be exposed through process/container inspection permissions, diagnostic snapshots, debugging, or ops tooling. Where the platform supports secret volumes/secret managers, source secrets under strict ACL/RBAC.
 
-### 3.1. Không nhét credential vào connection URI
+### 3.1. Never Embed Credentials in Connection URIs
 
-Tránh:
+Avoid:
 
 ```yaml
-# KHÔNG LÀM: URL chứa mật khẩu ngay trong file cấu hình.
+# DO NOT DO THIS: URL embeds the password directly in the config file.
 spring:
   rabbitmq:
     addresses: "amqps://orders-api:real-password@rabbitmq.prod.example:5671"
 ```
 
-Thay vào đó, tách host/port (hoặc URI **không có userinfo**) khỏi username/password. URI có credential dễ xuất hiện nguyên văn trong log, tracing, dashboard, báo cáo lỗi hoặc bản sao cấu hình.
+Instead, separate host/port (or URIs **without userinfo**) from username/password. URIs with credentials easily appear verbatim in logs, tracing, dashboards, error reports, or config dumps.
 
-Nếu khai báo cả `addresses` lẫn `host/port`, Spring Boot ưu tiên `addresses` cho đích kết nối; cần thống nhất cách cấu hình, tránh tưởng ứng dụng dùng hostname trong `host` nhưng thực ra vẫn kết nối tới URI khác.
+If both `addresses` and `host/port` are declared, Spring Boot prioritizes `addresses` for connection targets; keep configuration consistent so you do not think the app uses the hostname in `host` while it actually connects to another URI.
 
-### 3.2. RabbitTemplate và @RabbitListener dùng cùng nguồn credential
+### 3.2. `RabbitTemplate` and `@RabbitListener` Sharing the Same Credential Source
 
-Khi Boot tạo `CachingConnectionFactory` từ các thuộc tính trên, `RabbitTemplate`, listener container và `RabbitAdmin` có thể sử dụng connection factory đó:
+When Boot creates `CachingConnectionFactory` from the properties above, `RabbitTemplate`, listener containers, and `RabbitAdmin` can use that connection factory:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -138,32 +138,32 @@ public class SecureOrderMessaging {
 class SecureOrderListener {
     @RabbitListener(queues = "orders.jobs")
     public void handle(String payload) {
-        // Gọi service nghiệp vụ: transaction, idempotency, retry...
+        // Call business service: transaction, idempotency, retry...
     }
 }
 ```
 
-**Không truyền password vào constructor của mỗi publisher/listener** và không ghi password vào message header. Cấu hình kết nối nên được quản lý tập trung. Đoạn code chỉ minh họa việc dùng chung connection factory; topology `orders.events`/`orders.jobs` và binding phải được khai báo trước hoặc tạo bởi thành phần có đủ quyền.
+**Do not pass passwords into the constructor of each publisher/listener** and do not put passwords in message headers. Connection configuration should be managed centrally. This code only illustrates sharing the connection factory; the `orders.events`/`orders.jobs` topology and bindings must be declared ahead of time or created by a component with sufficient privileges.
 
-## 4. Dùng secret được mount thành file và Spring configtree
+## 4. Using File-Mounted Secrets and Spring `configtree`
 
-Khi Docker/Kubernetes hoặc secret manager đưa thông tin bí mật vào một volume, Spring Boot có thể đọc từng file như một property qua `spring.config.import=configtree:...`.
+When Docker/Kubernetes or a secret manager mounts secrets into a volume, Spring Boot can read each file as a property via `spring.config.import=configtree:...`.
 
-Ví dụ một workload được mount vào thư mục:
+Suppose a workload has directories mounted:
 
 ```text
 /run/secrets/rabbitmq/
-  spring.rabbitmq.username  # nội dung: tên service account
-  spring.rabbitmq.password  # nội dung: password thật, KHÔNG đưa vào Git
+  spring.rabbitmq.username  # content: service account name
+  spring.rabbitmq.password  # content: real password, NEVER put in Git
 
 /run/certs/rabbitmq/
-  ca.pem                    # CA xác thực RabbitMQ server
+  ca.pem                    # CA verifying the RabbitMQ server
 ```
 
-Khi tên file là `spring.rabbitmq.username` và `spring.rabbitmq.password`, chúng được ánh xạ thành đúng hai thuộc tính tương ứng:
+When filenames are `spring.rabbitmq.username` and `spring.rabbitmq.password`, they map directly to those exact properties:
 
 ```yaml
-# application-prod.yml — chỉ chứa đường dẫn
+# application-prod.yml — contains paths only
 spring:
   config:
     import: "configtree:/run/secrets/rabbitmq/"
@@ -183,36 +183,36 @@ spring:
             certificate: "file:/run/certs/rabbitmq/ca.pem"
 ```
 
-Chọn **`configtree:` không có `optional:`** khi secret mount là yêu cầu bắt buộc. Nếu mount thiếu, startup cần báo lỗi; dùng `optional:configtree:` chỉ khi thực sự có đường dự phòng được thiết kế và kiểm soát.
+Choose **`configtree:` without `optional:`** when the secret mount is mandatory. If the mount is missing, startup should fail; use `optional:configtree:` only when a controlled fallback path has genuinely been designed.
 
-**Không lưu hai bộ thông tin xác thực mâu thuẫn** giữa biến môi trường, configtree và file profile rồi mặc định đoán nguồn nào thắng. Spring Boot có thứ tự ưu tiên nguồn cấu hình (*property source precedence*); kiểm tra nguồn thực tế được bind vào connection factory mà **không in giá trị secret**.
+**Never maintain two conflicting credential sets** across environment variables, configtree, and profile files while guessing which one wins. Spring Boot follows a defined property source precedence; inspect which source binds into the connection factory **without printing secret values**.
 
-Tệp secret cần quyền truy cập tối thiểu theo UID/GID của ứng dụng, container security context và RBAC của platform. **Kubernetes Secret được mã hóa base64 trong manifest không đồng nghĩa đã được mã hóa an toàn**; bảo vệ secret ở rest, quyền truy cập API, lưu trữ GitOps và quyền mount là trách nhiệm riêng.
+Secret files need minimal permissions scoped to the application's UID/GID, container security context, and platform RBAC. **A base64-encoded Kubernetes Secret in a manifest does not mean it is securely encrypted**; encryption at rest, API access control, GitOps storage, and mount permissions are separate responsibilities.
 
-### Khi nào dùng secret manager?
+### When to Use a Secret Manager?
 
-Với môi trường lớn, có thể dùng Vault, AWS Secrets Manager, Azure Key Vault, Google Secret Manager hoặc hệ thống quản lý bí mật nội bộ để cấp/luân chuyển secret. Tùy tích hợp, dữ liệu có thể được inject qua volume, môi trường runtime, sidecar hoặc Spring Config integration.
+In larger environments, Vault, AWS Secrets Manager, Azure Key Vault, Google Secret Manager, or an internal secret manager can issue/rotate secrets. Depending on integration, values can be injected via volumes, runtime environment, sidecars, or Spring Config integrations.
 
-Đánh giá theo: **quyền truy cập theo workload identity**, audit, version, TTL/expiry, rotation, mã hóa, network và hành vi khi dịch vụ cấp secret tạm không sẵn sàng. Không yêu cầu ứng dụng gọi secret manager mỗi lần xử lý message nếu có thể cấp phát/cached credential an toàn tại vòng đời connection.
+Evaluate based on: **workload-identity access**, auditing, versioning, TTL/expiry, rotation, encryption, network isolation, and behavior during temporary secret-service outages. Avoid making the application call the secret manager on every message when credentials can be securely provisioned/cached for the connection lifecycle.
 
-## 5. TLS: trust broker certificate, không chỉ bật cổng 5671
+## 5. TLS: Trust the Broker Certificate, Not Just Port 5671
 
-AMQP 0-9-1 không mã hóa mặc định khi dùng kết nối plaintext (thường là **5672**). Kết nối TLS trực tiếp thường sử dụng **5671**, nhưng cổng thực tế do vận hành cấu hình; một port number tự nó không chứng minh đã bật TLS.
+AMQP 0-9-1 is unencrypted by default on plaintext connections (usually **5672**). Direct TLS connections commonly use **5671**, though the actual port is configured by operations; a port number alone does not prove TLS is active.
 
-Trong **server-authenticated TLS**, RabbitMQ trình certificate chain và Spring client kiểm tra:
+In **server-authenticated TLS**, RabbitMQ presents its certificate chain and the Spring client checks:
 
-1. Chuỗi chứng chỉ có kết thúc tại CA mà ứng dụng tin cậy không?
-2. Chứng chỉ còn hiệu lực, đúng mục đích (EKU) và không bị từ chối theo chính sách TLS không?
-3. **Hostname** mà ứng dụng kết nối có khớp một mục trong **Subject Alternative Name (SAN)** của chứng chỉ không?
-4. Phiên bản TLS và cipher suite hai bên có tương thích không?
+1. Does the certificate chain terminate at a CA the application trusts?
+2. Is the certificate within its validity dates, valid for its purpose (EKU), and compliant with TLS policy?
+3. Does the **hostname** the application connects to match an entry in the certificate's **Subject Alternative Name (SAN)**?
+4. Are TLS protocol versions and cipher suites compatible on both sides?
 
-Nếu ứng dụng kết nối tới `rabbitmq.prod.example` nhưng chứng chỉ chỉ có `DNS:rabbitmq.internal`, việc CA được tin cậy **chưa đủ**; hostname verification phải từ chối kết nối.
+If the app connects to `rabbitmq.prod.example` while the certificate only lists `DNS:rabbitmq.internal`, trusting the CA **is not enough**; hostname verification must reject the connection.
 
-**Không dùng những “cách sửa” sau trong production:** `verify-hostname=false`, `validate-server-certificate=false`, TrustManager chấp nhận mọi chứng chỉ, hoặc tắt TLS để tránh lỗi handshake. Cách đúng là dùng tên DNS đúng, cấp lại chứng chỉ đúng SAN và phân phối CA hợp lệ.
+**Never use these "fixes" in production:** `verify-hostname=false`, `validate-server-certificate=false`, a trust-all `TrustManager`, or disabling TLS to bypass handshake failures. The proper fix is using the right DNS name, reissuing the cert with the proper SAN, and distributing the valid CA.
 
-### 5.1. SslBundle PEM cho TLS một chiều
+### 5.1. PEM `SslBundle` for One-Way TLS
 
-Với Spring Boot hỗ trợ SSL bundles, ví dụ dùng `spring.rabbitmq.ssl.bundle` và nguồn CA dưới `spring.ssl.bundle.pem`:
+With Spring Boot supporting SSL bundles, an example using `spring.rabbitmq.ssl.bundle` and a CA source under `spring.ssl.bundle.pem`:
 
 ```yaml
 spring:
@@ -234,16 +234,16 @@ spring:
             certificate: "file:/run/certs/rabbitmq/ca-chain.pem"
 ```
 
-Trong cấu hình này, **truststore** chứa CA/chain được tin cậy để xác minh **broker**. Nó không chứa private key của client và **không bật mTLS**. Tên `rabbitmq-client-trust` chỉ là tên bundle logic; đường dẫn phải tồn tại, được cấp quyền đọc cho service và chứa chứng chỉ phù hợp.
+In this setup, the **truststore** contains the trusted CA/chain used to verify the **broker**. It does not hold any client private key and **does not enable mTLS**. `rabbitmq-client-trust` is just a logical bundle name; the file path must exist, be readable by the service, and contain the right certificates.
 
-**SSL bundle là tính năng phụ thuộc phiên bản Spring Boot**; hãy xác minh `spring.rabbitmq.ssl.bundle` được hỗ trợ trong version chạy thực tế, đặc biệt nếu nâng cấp từ ứng dụng Boot cũ.
+**SSL bundles are a Spring Boot version-dependent feature**; confirm `spring.rabbitmq.ssl.bundle` is supported in your running Boot version, especially when upgrading from older Boot releases.
 
-### 5.2. Cách thay thế: truststore JKS/PKCS12
+### 5.2. Alternative: JKS/PKCS12 Truststore
 
-Nếu tổ chức quản lý trust material bằng Java KeyStore, có thể cấu hình qua các property trực tiếp thay vì SSL bundle:
+If the organization manages trust material as Java KeyStores, you can configure direct properties instead of an SSL bundle:
 
 ```yaml
-# Cách thay thế SSL bundle, KHÔNG trộn hai cấu hình một cách tùy tiện.
+# Alternative to SSL bundle; DO NOT mix both configurations arbitrarily.
 spring:
   rabbitmq:
     host: rabbitmq.prod.example
@@ -257,17 +257,17 @@ spring:
       validate-server-certificate: true
 ```
 
-**Password của truststore** bảo vệ truy cập file container, không phải mật khẩu đăng nhập RabbitMQ. Nó cũng phải lấy từ nguồn bí mật; không đặt cùng file keystore được đưa lên Git. Nếu bundle đã được sử dụng, nên giữ một chiến lược cấu hình TLS nhất quán và kiểm chứng bằng integration test.
+The **truststore password** protects access to the container file, not RabbitMQ login. It must also come from a secret source—never place it alongside a keystore file committed to Git. If bundles are already adopted, keep one consistent TLS configuration strategy and verify with integration tests.
 
-## 6. mTLS: chứng chỉ client và danh tính RabbitMQ là hai việc
+## 6. mTLS: Client Certificates and RabbitMQ Identity Are Separate Concerns
 
-Với **mutual TLS (mTLS)**:
+With **mutual TLS (mTLS)**:
 
-- Client xác minh **certificate của broker** dựa trên CA/hostname.
-- Broker yêu cầu và xác minh **certificate của client** dựa trên CA tin cậy.
-- Client cần **client certificate + private key** tương ứng, được phép truy cập đúng ứng dụng.
+- The client verifies the **broker's certificate** by CA and hostname.
+- The broker requests and verifies the **client's certificate** against trusted CAs.
+- The client needs a matching **client certificate + private key**, restricted to the right application.
 
-Thêm `keystore` vào bundle để client có thể trình chứng chỉ:
+Add a `keystore` to the bundle so the client can present its certificate:
 
 ```yaml
 spring:
@@ -292,67 +292,67 @@ spring:
             private-key: "file:/run/secrets/rabbitmq/client.key"
 ```
 
-Ví dụ **vẫn dùng username/password** để authenticate ở tầng AMQP. Chứng chỉ client là bước kiểm tra danh tính kết nối ở tầng TLS; broker phải cấu hình yêu cầu/xác minh client certificate (ví dụ `verify_peer` và `fail_if_no_peer_cert`), chứ không phải client tự khai báo mTLS là đủ.
+This example **still uses username/password** to authenticate at the AMQP layer. The client certificate validates connection identity at the TLS layer; the broker must be configured to request/verify client certificates (e.g., `verify_peer` and `fail_if_no_peer_cert`), since client-side configuration alone is insufficient.
 
-Nếu muốn **chỉ xác thực bằng x.509 thay cho password**, RabbitMQ cần bật và cấu hình plugin `rabbitmq_auth_mechanism_ssl`, cơ chế `EXTERNAL`, quy tắc ánh xạ danh tính chứng chỉ sang RabbitMQ user và permissions tương ứng; phía Java client cũng phải dùng SASL EXTERNAL. **Không xóa `username/password` trong YAML rồi mặc định mTLS sẽ tự đăng nhập được.**
+If you want **X.509-only authentication instead of passwords**, RabbitMQ must enable and configure the `rabbitmq_auth_mechanism_ssl` plugin, the `EXTERNAL` mechanism, mapping rules from certificate identity to RabbitMQ users, and matching permissions; the Java client must also use SASL `EXTERNAL`. **Do not remove `username/password` from YAML and assume mTLS automatically logs in.**
 
-### 6.1. Các thành phần chứng chỉ và vòng đời
+### 6.1. Certificate Artifacts and Lifecycles
 
-| Thành phần | Chứa gì? | Nằm ở đâu? | Cần giữ bí mật? |
+| Artifact | Contains | Lives where | Keep secret? |
 | --- | --- | --- | --- |
-| `server.crt` và chain | Public certificate của broker | Broker, phân phối khi handshake | Không phải secret; phải bảo đảm tính xác thực |
-| `server.key` | Private key của broker | Broker/secret manager | **Có, bảo vệ chặt** |
-| `ca.pem` / truststore | CA dùng xác minh broker hoặc client | Client/broker theo vai trò | Public nhưng phải bảo vệ tính toàn vẹn |
-| `client.crt` | Public certificate của ứng dụng | Client, trình trong mTLS | Không phải secret; gắn với định danh |
-| `client.key` | Private key của ứng dụng | Secret mount/client key store | **Có, bảo vệ chặt** |
-| `client.p12` | Có thể chứa certificate và private key | Client secret store | **Có**, cả file và password |
-| `username/password` | AMQP identity | Broker auth backend và nguồn secret của client | **Có**, không đưa vào log/Git |
+| `server.crt` and chain | Broker public certificate | Broker, sent during handshake | Not secret; must ensure authenticity |
+| `server.key` | Broker private key | Broker/secret manager | **Yes, strictly protected** |
+| `ca.pem` / truststore | CAs for verifying broker or client | Client/broker per role | Public, but must protect integrity |
+| `client.crt` | Application public certificate | Client, presented in mTLS | Not secret; bound to identity |
+| `client.key` | Application private key | Secret mount/client key store | **Yes, strictly protected** |
+| `client.p12` | May hold certificate and private key | Client secret store | **Yes**, both file and password |
+| `username/password` | AMQP identity | Broker auth backend and client secret source | **Yes**, never put in logs/Git |
 
-Đừng đánh đồng **certificate hết hạn** với **mật khẩu sai**. Đây là các lớp xác thực khác nhau, có biểu hiện lỗi và quy trình xoay vòng khác nhau.
+Do not confuse an **expired certificate** with a **wrong password**. They belong to different security layers with distinct error symptoms and rotation procedures.
 
-## 7. RabbitMQ: vhost và least privilege
+## 7. RabbitMQ: Vhosts and Least Privilege
 
-Trong RabbitMQ, user có quyền trên **vhost cụ thể** và ba nhóm resource permission:
+In RabbitMQ, a user holds permissions on **specific vhosts** across three resource permission groups:
 
-- **`configure`:** tạo/đổi/xóa hoặc khai báo các resource phù hợp.
-- **`write`:** publish tới exchange/resource được phép.
-- **`read`:** consume từ queue/resource được phép.
+- **`configure`:** create/alter/delete or declare eligible resources.
+- **`write`:** publish to permitted exchanges/resources.
+- **`read`:** consume from permitted queues/resources.
 
-Một người dùng có quyền truy cập vhost **không mặc nhiên có tất cả các quyền**. Regex được broker dùng để so khớp **tên resource**, không phải mọi logic business event. Topic exchange có thể cần thêm **topic permissions** nếu áp dụng kiểm soát routing key.
+Access to a vhost **does not grant all permissions by default**. Regexes are matched by the broker against **resource names**, not arbitrary business event logic. Topic exchanges may additionally require **topic permissions** if routing-key restrictions are enforced.
 
-Giả sử platform **đã tạo** vhost `orders-prod`, exchange `orders.events`, queue `orders.jobs` và binding. Hai service account được cấp quyền tối thiểu:
+Suppose the platform **already created** vhost `orders-prod`, exchange `orders.events`, queue `orders.jobs`, and their binding. Two service accounts receive least-privilege permissions:
 
 ```bash
-# Minh họa lệnh quản trị, chạy bởi operator có quyền.
-# User orders-api chỉ được publish vào exchange orders.events.
+# Illustrative admin commands, run by an authorized operator.
+# User orders-api may only publish to exchange orders.events.
 rabbitmqctl set_permissions -p orders-prod orders-api \
   '^$' '^orders\.events$' '^$'
 
-# User orders-worker chỉ được consume từ queue orders.jobs.
+# User orders-worker may only consume from queue orders.jobs.
 rabbitmqctl set_permissions -p orders-prod orders-worker \
   '^$' '^$' '^orders\.jobs$'
 ```
 
-**`^$`** ở đây là regex không khớp tên resource thông thường, dùng để không cấp nhóm quyền đó. Những user này **không có quyền tự tạo queue/binding**; topology do operator/IaC hoặc một principal provision riêng quản lý.
+Here **`^$`** is a regex that matches no normal resource name, used to deny that permission group. These users **cannot create queues/bindings themselves**; topology is managed by operators/IaC or a dedicated provisioning principal.
 
-Quyền cần được thiết kế theo **các operation thực sự dùng**. Nếu ứng dụng sử dụng `RabbitAdmin` tự declare exchange/queue/binding ở startup, nó sẽ cần quyền bổ sung phù hợp; khi đó phải quyết định có đáng đánh đổi least privilege hay không. Với production, thường tách **topology provisioning** khỏi **data-plane producer/consumer**.
+Permissions must match **actual operations used**. If an application uses `RabbitAdmin` to auto-declare exchanges/queues/bindings at startup, it needs corresponding extra permissions; you must decide whether that trade-off against least privilege is acceptable. In production, **topology provisioning** is usually separated from **data-plane producers/consumers**.
 
-### 7.1. Tách quyền theo vai trò
+### 7.1. Role-Based Permission Separation
 
-| Danh tính | Quyền thường cần | Không nên cấp mặc định |
+| Identity | Typically needed permissions | Should not be granted by default |
 | --- | --- | --- |
-| `orders-api` | Publish đúng exchange trong vhost riêng | Đọc mọi queue, xóa queue, administrator tag |
-| `orders-worker` | Consume đúng queue, có thể publish kết quả tới exchange cụ thể nếu nghiệp vụ cần | Quyền cấu hình toàn vhost |
-| `orders-topology-deployer` | Declare/change topology trong phạm vi được quản lý | Dùng làm credential cho runtime message handler |
-| `monitoring` | Quyền xem metrics/management theo backend và tags cần thiết | Publish tùy ý hoặc đọc payload mọi queue |
+| `orders-api` | Publish to exact exchange in dedicated vhost | Read any queue, delete queues, `administrator` tag |
+| `orders-worker` | Consume exact queue; optionally publish results to a specific exchange if needed | Vhost-wide configure permissions |
+| `orders-topology-deployer` | Declare/modify topology within managed scope | Used as runtime message-handler credentials |
+| `monitoring` | View metrics/management via appropriate backend and tags | Arbitrary publishing or reading payloads from all queues |
 
-**Không dùng `guest/guest` trong production.** RabbitMQ mặc định hạn chế user `guest` chỉ kết nối từ loopback; mở khóa kết nối remote cho tài khoản này, nhất là với mật khẩu mặc định, là thực hành không an toàn. Tạo service user riêng và lưu secret an toàn.
+**Do not use `guest/guest` in production.** RabbitMQ restricts the `guest` user to loopback connections by default; enabling remote access for that default account—especially with its default password—is unsafe. Create dedicated service users and store secrets securely.
 
-## 8. Các profile Spring Boot và mô hình deploy
+## 8. Spring Boot Profiles and Deployment Models
 
-Mục tiêu là **cùng một artifact ứng dụng** có thể chạy ở dev/staging/prod nhờ external configuration, không phải build ra các JAR chứa ba bộ secret.
+The goal is for **the same application artifact** to run across dev/staging/prod via externalized configuration, rather than building separate JARs baking in three sets of secrets.
 
-Ví dụ cách chia **cấu hình không nhạy cảm**:
+Example of separating **non-sensitive configuration**:
 
 ```yaml
 # application-dev.yml
@@ -390,104 +390,104 @@ spring:
       bundle: rabbitmq-prod-ca
 ```
 
-Mỗi profile cần nguồn CA và credential **riêng**, được inject lúc deploy. Các bundle `rabbitmq-dev-ca`, `rabbitmq-staging-ca`, `rabbitmq-prod-ca` phải được khai báo bằng cấu hình runtime hoặc file profile phù hợp; đoạn trên là **phần cấu hình đích kết nối**, không phải bộ cấu hình chạy hoàn chỉnh.
+Each profile needs a **separate** CA source and credential set injected at deploy time. The `rabbitmq-dev-ca`, `rabbitmq-staging-ca`, and `rabbitmq-prod-ca` bundles must be declared via runtime configuration or appropriate profile files; the snippets above show **connection target properties**, not a complete runnable config.
 
-Khi chạy:
+When running:
 
 ```bash
-# Ví dụ chọn profile; không truyền password qua tham số dòng lệnh.
+# Example selecting profile; never pass passwords via CLI arguments.
 java -jar app.jar --spring.profiles.active=staging
 ```
 
-**Không cho dev/staging kết nối production bằng cách chỉ đổi profile thủ công** nếu không có kiểm soát quyền. Có thể bổ sung network policies, RBAC, workload identity, secret policy và quy trình phát hành để một service staging không bao giờ được cấp credential production.
+**Never allow dev/staging to connect to production simply by switching a profile manually** without access controls. Enforce network policies, RBAC, workload identity, secret policies, and release gates so a staging service can never obtain production credentials.
 
-### Những lớp bảo vệ bổ sung
+### Additional Defense Layers
 
-- **Network:** broker chỉ mở cổng cần thiết trong mạng được kiểm soát; TLS không thay thế firewall/NetworkPolicy.
-- **Secrets:** secret chỉ mount vào đúng workload; không đưa vào image layer, build args, CI artifact, Helm values public hoặc test snapshot.
-- **Observability:** redact password/token/key trong log, Spring Actuator config endpoints, APM, exception handling và công cụ support.
-- **Broker:** kiểm soát management UI/API, vhost, user tags và audit log tách biệt với quyền AMQP.
-- **Message:** nếu payload chứa PII/financial data, áp dụng chính sách data classification và retention/DLQ phù hợp; TLS không mã hóa message “end-to-end” khi broker đã giải mã kết nối.
+- **Network:** expose only required broker ports on controlled networks; TLS does not replace firewalls/NetworkPolicies.
+- **Secrets:** mount secrets only into the target workload; keep them out of image layers, build args, CI artifacts, public Helm values, or test snapshots.
+- **Observability:** redact passwords/tokens/keys from logs, Spring Actuator config endpoints, APM, exception traces, and support tools.
+- **Broker:** govern Management UI/API, vhosts, user tags, and audit logs separately from AMQP permissions.
+- **Messages:** if payloads carry PII or financial data, apply data classification and retention/DLQ policies; TLS does not encrypt messages "end-to-end" once the broker decrypts the connection.
 
-## 9. Xoay vòng mật khẩu: tránh cắt kết nối đồng loạt
+## 9. Password Rotation: Avoiding Fleet-Wide Disconnects
 
-Giả sử `orders-api` đang dùng mật khẩu cũ. Việc đổi mật khẩu trên broker rồi mới deploy ứng dụng có thể làm **kết nối mới bị từ chối**. Kết nối AMQP đã xác thực trước đó có thể còn mở và hoạt động, khiến lỗi chỉ bộc lộ khi broker restart hoặc listener reconnect.
+Suppose `orders-api` currently uses an old password. Changing the password on the broker before deploying the application can cause **new connections to be rejected**. Previously authenticated AMQP connections may remain open and working, hiding the failure until a broker restart or listener reconnect.
 
-**Không mặc định rằng sửa secret file/biến môi trường sẽ làm `CachingConnectionFactory` dùng mật khẩu mới ngay lập tức.** Tùy cách binding, bean, lifecycle và client implementation, credential có thể được đọc từ startup hoặc connection factory đã lưu giá trị. Phải có **restart/refresh/reconnect có kiểm soát**, và kiểm thử hành vi cụ thể.
+**Never assume updating a secret file or environment variable immediately causes `CachingConnectionFactory` to use the new password.** Depending on property binding, bean lifecycle, and client implementation, credentials may be read only at startup or cached by the connection factory. You must have a **controlled restart/refresh/reconnect procedure**, and test the exact behavior.
 
-### Quy trình khuyến nghị khi dùng username/password
+### Recommended Workflow for Username/Password
 
-1. **Kiểm kê phạm vi:** xác định các app, instance, connection và vhost dùng credential cũ; biết publisher/consumer nào bị ảnh hưởng.
-2. **Tạo credential mới:** nếu backend không hỗ trợ hai password đồng thời cho một user, tạo **service user mới** với quyền tương đương và giới hạn phù hợp để có giai đoạn song song.
-3. **Cấp secret mới:** đưa credential vào secret manager/volume của đúng môi trường; không in giá trị vào log, CI output hoặc câu lệnh chứa literal password.
-4. **Triển khai canary/rolling:** cho một phần instance lấy secret mới, thiết lập TLS/authentication và kiểm tra subscribe/publish bằng quyền thực tế.
-5. **Quan sát luồng:** connection errors, consumer count, outbox pending, publisher confirm/return, queue depth, DLQ, p95/p99 latency và số redelivery.
-6. **Chuyển hết instance:** restart hoặc làm mới connection theo quy trình được kiểm chứng; bảo đảm old credential không còn được ứng dụng dùng.
-7. **Thu hồi credential cũ:** khóa/xóa user cũ, kiểm tra và **đóng các connection cũ nếu cần thu hồi truy cập ngay**, đồng thời ghi nhận audit.
-8. **Đóng thay đổi:** đối soát business event/outbox và xác minh không mất message hay tạo side effect trùng do recovery.
+1. **Inventory scope:** identify all apps, instances, connections, and vhosts using the old credential; know which publishers/consumers are affected.
+2. **Create new credential:** if the backend does not support two simultaneous passwords for one user, create a **new service user** with equivalent least-privilege permissions to allow an overlap window.
+3. **Provision new secret:** place the credential into the right environment's secret manager/volume; never print it in logs, CI output, or commands containing literal passwords.
+4. **Canary/rolling rollout:** let a subset of instances pick up the new secret, establish TLS/authentication, and verify actual publish/subscribe permissions.
+5. **Observe traffic:** watch connection errors, consumer count, outbox pending, publisher confirms/returns, queue depth, DLQ, p95/p99 latency, and redeliveries.
+6. **Roll out all instances:** restart or refresh connections following the verified procedure; ensure the old credential is no longer in use.
+7. **Revoke old credential:** disable/delete the old user, inspect and **close stale connections if immediate revocation is required**, and record an audit entry.
+8. **Close the change:** reconcile business events/outbox and verify zero message loss or duplicate side effects from recovery.
 
-**Không sửa một user đang chạy đồng thời trên hàng trăm instance rồi hy vọng mọi connection tự cập nhật.** Kế hoạch có **hai danh tính trong giai đoạn chuyển tiếp** thường giảm rủi ro hơn, nhưng cần xác định quyền và thời hạn tồn tại của danh tính cũ, tránh quên thu hồi.
+**Do not edit a single live user across hundreds of instances simultaneously and hope every connection updates itself.** A **two-identity overlap** plan reduces risk, provided you enforce scope and lifetime limits on the old identity and remember to revoke it.
 
-### 9.1. Quan hệ với độ tin cậy message
+### 9.1. Relationship to Message Reliability
 
-Rotation có thể làm ngắt channel đang publish hoặc consume:
+Rotation can interrupt channels mid-publish or mid-consume:
 
-- Producer mất kết nối trước publisher confirm: **không chắc message đã vào broker hay chưa**. Dùng transactional outbox, retry cùng event ID và consumer idempotent.
-- Consumer đã commit DB nhưng connection mất trước `basicAck`: broker có thể redeliver message khi subscription phục hồi; cần khóa idempotency.
-- Listener không có quyền đọc queue sau rotation: app “sống” nhưng nghiệp vụ đứng lại; cần readiness/alert ở mức subscriber.
-- Credential mới có quyền publish thiếu exchange: kết nối login thành công nhưng publish bị từ chối; test quyền thực tế, không chỉ test TCP handshake.
+- Producer loses connection before publisher confirm: **uncertain whether the broker accepted the message**. Use a transactional outbox, retries with the same event ID, and idempotent consumers.
+- Consumer commits DB transaction but connection drops before `basicAck`: the broker may redeliver when the subscription recovers; an idempotency key is required.
+- Listener lacks `read` permission on the queue after rotation: the app looks "alive" while business processing stalls; monitor readiness/alerts at subscriber level.
+- New credential lacks publish permission on the exchange: login succeeds yet publishing fails; test actual operations, not just TCP/TLS handshakes.
 
-Rotation chỉ thành công khi **danh tính mới hoạt động đúng với exchange/queue/binding nghiệp vụ**, không phải chỉ khi TLS connect được.
+Rotation succeeds only when **the new identity works against real business exchanges/queues/bindings**, not merely when TLS connects.
 
-## 10. Xoay vòng chứng chỉ TLS, mTLS và CA
+## 10. Rotating TLS, mTLS Certificates, and CAs
 
-Thông thường có ba loại vòng đời riêng:
+There are typically three distinct lifecycles:
 
-| Thành phần đang xoay | Ai sở hữu? | Rủi ro nếu làm sai |
+| Rotating artifact | Owner | Risk if done wrong |
 | --- | --- | --- |
-| Broker **server certificate** | Nhóm vận hành RabbitMQ/PKI | Client không tin server hoặc SAN không khớp |
-| Client **certificate/private key** cho mTLS | Platform hoặc service team | Broker từ chối client cert; mất private key gây rủi ro chiếm danh tính |
-| **CA/root/intermediate** | PKI/security team | Hàng loạt client/broker mất trust khi cert mới được ký bởi CA chưa phân phối |
+| Broker **server certificate** | RabbitMQ/PKI ops team | Clients do not trust server or SAN mismatches |
+| Client **certificate/private key** for mTLS | Platform or service team | Broker rejects client cert; leaked private key risks identity theft |
+| **CA/root/intermediate** | PKI/security team | Broad client/broker outages when new certs are signed by an undistributed CA |
 
-### 10.1. Thứ tự thay CA an toàn
+### 10.1. Safe CA Rotation Order
 
-1. Phân phối **trust bundle chứa CA cũ và mới** đến các client đủ điều kiện, đúng môi trường.
-2. Xác minh các client vẫn kết nối được broker hiện tại, không tắt hostname verification.
-3. Thay broker certificate bằng chứng chỉ ký bởi CA mới, có SAN/eku/thời hạn phù hợp.
-4. Xác minh instance mới kết nối và instance đang chạy reconnect được.
-5. Sau giai đoạn quan sát, loại CA cũ khỏi truststore nếu không còn được dùng.
+1. Distribute a **trust bundle containing both old and new CAs** to eligible clients in the target environment.
+2. Verify clients still connect to the current broker without disabling hostname verification.
+3. Replace the broker certificate with one signed by the new CA, with valid SAN/EKU/validity window.
+4. Verify new instances connect and running instances reconnect cleanly.
+5. After an observation window, remove the old CA from truststores once no longer used.
 
-Với **mTLS client certificate**, chiều trust còn lại cũng cần được cập nhật: broker phải tin CA mới **trước** khi client trình certificate ký bởi CA đó. Nếu dự kiến xoay cả hai chiều, lập thứ tự cụ thể và kiểm thử trên staging.
+For **mTLS client certificates**, the opposite trust direction also needs updating: the broker must trust the new CA **before** clients present certificates signed by it. When rotating both directions, plan an explicit sequence and rehearse on staging.
 
-**Không giả định chỉ cần thay file `ca.pem` hoặc `client.key` trên volume là mọi connection đang mở tự reload.** TLS handshake tạo trạng thái phiên kết nối; service có thể cần rolling restart hoặc SSL-context reload được phiên bản/framework hỗ trợ rõ ràng. Kiểm chứng bằng một **connection mới** sau thay đổi, không chỉ nhìn heartbeat trên connection cũ.
+**Never assume replacing `ca.pem` or `client.key` on a volume automatically reloads all open connections.** TLS handshakes establish session state; services may require a rolling restart or explicit framework/version-supported SSL-context reload. Verify with a **new connection** after the change, not just heartbeats on an existing connection.
 
-### 10.2. Theo dõi thời hạn và bảo vệ private key
+### 10.2. Tracking Expiration and Protecting Private Keys
 
-- Cảnh báo trước khi certificate/CA hết hạn theo cửa sổ đủ dài cho quy trình phát hành.
-- Theo dõi certificate chain, SAN, EKU, issuer và trạng thái thu hồi theo chính sách PKI.
-- Hạn chế mount private key với chế độ đọc tối thiểu, tránh sao chép sang logs/artifacts hoặc chia sẻ giữa nhiều workload.
-- Tập dượt mất một certificate, đổi CA và rollback trong môi trường kiểm thử.
-- Xử lý **rò rỉ private key** như một sự cố an ninh: thu hồi/cấp lại, cập nhật trust/authorization và đối soát truy cập.
+- Alert ahead of certificate/CA expiration with enough lead time for your issuance process.
+- Track certificate chains, SANs, EKUs, issuers, and revocation status per PKI policy.
+- Mount private keys read-only with minimal permissions; avoid copying them to logs/artifacts or sharing across workloads.
+- Rehearse certificate loss, CA rollover, and rollback in a test environment.
+- Treat **private key compromise** as a security incident: revoke/reissue, update trust/authorization, and audit access.
 
-## 11. Chẩn đoán lỗi: mật khẩu hay chứng chỉ?
+## 11. Troubleshooting Errors: Password or Certificate?
 
-| Dấu hiệu | Tầng lỗi khả dĩ | Điều nên kiểm tra |
+| Symptom | Likely failure layer | What to check |
 | --- | --- | --- |
-| `SSLHandshakeException` / `PKIX path building failed` | TLS trust | CA trong truststore có ký certificate broker không, chain/intermediate có đầy đủ không? |
-| `No subject alternative DNS name matching...` | TLS hostname | Hostname cấu hình và SAN của broker certificate có khớp không? |
-| `certificate expired` / `unknown_ca` / `bad_certificate` | TLS certificate | Thời hạn, issuer, EKU, broker/client CA và mTLS requirement |
-| `ACCESS_REFUSED - Login was refused` | AMQP authentication | Username/password, vhost, guest loopback restriction, auth backend |
-| Login thành công, declare/publish/consume bị `ACCESS_REFUSED` | RabbitMQ authorization | `configure/write/read` permissions, topology owner, topic permissions |
-| Connection TLS ổn nhưng `@RabbitListener` không nhận message | Subscription/topology | Queue, binding, routing key, consumer count, quyền `read` và listener startup |
-| Sau rotation chỉ một số pod lỗi | Secret propagation/lifecycle | Pod nào dùng secret version nào, connection cũ hay mới, rollout status |
-| Publisher confirm timeout tăng, outbox tồn đọng | Sự cố kết nối, broker hoặc publish | Không kết luận chỉ là lỗi auth; kiểm tra connection, flow control, disk, quorum |
+| `SSLHandshakeException` / `PKIX path building failed` | TLS trust | Did the CA in truststore sign the broker cert; is the intermediate chain complete? |
+| `No subject alternative DNS name matching...` | TLS hostname | Do the configured hostname and broker certificate SAN match? |
+| `certificate expired` / `unknown_ca` / `bad_certificate` | TLS certificate | Validity window, issuer, EKU, broker/client CAs, and mTLS requirements |
+| `ACCESS_REFUSED - Login was refused` | AMQP authentication | Username/password, vhost, `guest` loopback restriction, auth backend |
+| Login succeeds; declare/publish/consume hits `ACCESS_REFUSED` | RabbitMQ authorization | `configure/write/read` permissions, topology owner, topic permissions |
+| TLS connection is healthy yet `@RabbitListener` gets no messages | Subscription/topology | Queue, binding, routing key, consumer count, `read` permission, listener startup |
+| Only some pods fail after rotation | Secret propagation/lifecycle | Which pods hold which secret version, old vs. new connections, rollout status |
+| Publisher confirm timeouts spike, outbox backs up | Connection, broker, or publish fault | Don't assume it's only auth; check connections, flow control, disk, quorum |
 
-### 11.1. Kiểm tra handshake mà không lộ secret
+### 11.1. Inspecting Handshakes Without Leaking Secrets
 
-Trong môi trường được phép, có thể dùng OpenSSL để kiểm tra chứng chỉ broker **mà không cần truyền password**:
+In an authorized environment, you can use OpenSSL to inspect the broker certificate **without passing any password**:
 
 ```bash
-# Chỉ chạy ở môi trường được phép, dùng CA phù hợp.
+# Run only in authorized environments using the appropriate CA.
 openssl s_client \
   -connect rabbitmq.staging.example:5671 \
   -servername rabbitmq.staging.example \
@@ -495,109 +495,109 @@ openssl s_client \
   -verify_return_error
 ```
 
-Đây là kiểm tra **TLS certificate/chain**, không phải một phép thử đầy đủ quyền publish/consume của RabbitMQ. Với TLS đúng, vẫn cần một phép thử ứng dụng thực tế bằng tài khoản có scope tối thiểu.
+This checks the **TLS certificate/chain**, not full RabbitMQ publish/consume permissions. Even with valid TLS, run a real application-level test using a least-privilege account.
 
-**Không dùng `curl -v`, debug wire logging hoặc in `ConnectionFactory`/**`Environment` một cách tùy tiện khi chúng có thể làm lộ Authorization/connection URI/secret. Khi chia sẻ log để hỗ trợ, phải redact giá trị nhạy cảm và chỉ giữ error code, host logic, vhost, certificate metadata an toàn.
+**Do not carelessly use `curl -v`, wire debug logging, or dump `ConnectionFactory`/`Environment`** when they could expose Authorization headers, connection URIs, or secrets. When sharing logs for support, redact sensitive values and retain only error codes, logical hosts, vhosts, and safe certificate metadata.
 
-## 12. Thực hành: một cấu hình, ba môi trường
+## 12. Hands-On Practice: One Configuration, Three Environments
 
-Hãy dùng một service Spring Boot nhỏ có `RabbitTemplate` publish `order.created` và `@RabbitListener` đọc `orders.jobs`. Chuẩn bị ba vhost hoặc broker test tách biệt và các secret **giả lập**, không sử dụng secret production để học.
+Use a small Spring Boot service where `RabbitTemplate` publishes `order.created` and `@RabbitListener` reads `orders.jobs`. Prepare three isolated vhosts or test brokers and **dummy** secrets—never use production secrets for learning.
 
-1. **Tách secret khỏi source:** loại mọi giá trị password thật khỏi `application.yml`, dùng placeholder hoặc `configtree:`. Quét repository/history/CI artifacts theo quy trình nội bộ; nếu phát hiện secret bị commit, phải **rotate** chứ không chỉ xóa dòng.
-2. **Dev với CA nội bộ:** cấp broker certificate có SAN khớp hostname dev, cấu hình trust bundle; kết nối TLS và publish/consume thành công.
-3. **Test sai CA:** thay CA trust bằng một CA không ký broker certificate trong môi trường test. Kỳ vọng TLS handshake bị từ chối; **không** sửa bằng cách tắt xác minh.
-4. **Test sai hostname:** kết nối tới tên DNS không nằm trong SAN. Kỳ vọng hostname verification thất bại; sửa DNS/certificate.
-5. **Test sai password:** dùng credential test không hợp lệ. Kỳ vọng auth bị từ chối; phân biệt rõ với `SSLHandshakeException`.
-6. **Test quyền tối thiểu:** dùng tài khoản producer publish đúng exchange nhưng không được consume queue; tài khoản consumer đọc queue nhưng không được tạo/xóa queue. Kiểm tra broker audit/connection logs.
-7. **Test mất secret mount:** bỏ mount hoặc thiếu file `spring.rabbitmq.password`. Kiểm tra service thất bại sớm thay vì tự fallback vào tài khoản `guest`.
-8. **Test rotation có chuyển tiếp:** tạo user mới, deploy một instance dùng credential mới, publish/consume message thử, rồi chuyển các instance còn lại trước khi thu hồi user cũ.
-9. **Test mTLS (nếu triển khai):** dùng certificate client hợp lệ và certificate từ CA không được broker tin. Phân biệt mTLS handshake với SASL `EXTERNAL`.
-10. **Test recovery:** ngắt một connection ngay sau khi DB commit nhưng trước consumer ack. Kiểm tra redelivery, idempotency, backlog/outbox và log/metrics trong quá trình khôi phục.
+1. **Remove secrets from source:** strip any real passwords from `application.yml`, using placeholders or `configtree:`. Scan repo/history/CI artifacts per internal policy; if a committed secret is found, **rotate** it rather than just deleting the line.
+2. **Dev with internal CA:** issue a broker certificate with a SAN matching the dev hostname, configure the trust bundle; verify TLS connection and publish/consume succeed.
+3. **Test wrong CA:** swap the trust CA for one that did not sign the broker cert in the test environment. Expect the TLS handshake to be rejected; **do not** fix by disabling verification.
+4. **Test wrong hostname:** connect using a DNS name not present in the SAN. Expect hostname verification to fail; fix DNS/certificate.
+5. **Test wrong password:** use invalid test credentials. Expect auth rejection; distinguish it clearly from `SSLHandshakeException`.
+6. **Test least privilege:** verify the producer account can publish to the target exchange but cannot consume queues; verify the consumer account can read the queue but cannot create/delete queues. Inspect broker audit/connection logs.
+7. **Test missing secret mount:** remove the mount or omit `spring.rabbitmq.password`. Confirm the service fails fast instead of silently falling back to `guest`.
+8. **Test overlap rotation:** create a new user, deploy one instance with new credentials, test publish/consume, then migrate remaining instances before revoking the old user.
+9. **Test mTLS (if deployed):** test both a valid client certificate and one from a CA untrusted by the broker. Distinguish mTLS handshake from SASL `EXTERNAL`.
+10. **Test recovery:** kill a connection right after DB commit but before consumer ack. Verify redelivery, idempotency, backlog/outbox behavior, and logs/metrics during recovery.
 
-**Tiêu chí đạt:** ứng dụng không chứa secret trong artifact/log; không kết nối được khi CA hoặc hostname không hợp lệ; tài khoản chỉ có đúng quyền được cấp; rotation không gây mất message hoặc xử lý nghiệp vụ trùng; staging/prod không dùng chung danh tính.
+**Pass criteria:** no secrets appear in artifacts or logs; invalid CAs or hostnames cannot connect; accounts have only their granted permissions; rotation causes zero lost messages or duplicate business side effects; staging and prod share no identities.
 
-## 13. Giám sát bảo mật và độ tin cậy khi thay secret
+## 13. Security and Reliability Monitoring During Secret Changes
 
-Không nên chỉ theo dõi `rabbitmq_connection_open`. Một connection TLS thành công chưa có nghĩa mọi listener đều đã subscribe và producer đã được phân quyền publish vào exchange.
+Do not monitor `rabbitmq_connection_open` alone. A successful TLS connection does not mean all listeners are subscribed or that producers are authorized to publish to exchanges.
 
-| Lớp | Chỉ báo nên theo dõi | Hành động nếu bất thường |
+| Layer | Indicators to watch | Action if abnormal |
 | --- | --- | --- |
-| Secret lifecycle | Thời hạn password/token/cert, version đã deploy, số workload còn dùng version cũ | Chuẩn bị rotation, khoanh vùng rollout |
-| TLS | Handshake failures, certificate validation/hostname errors, cert gần hết hạn | Kiểm tra CA, SAN, clock, TLS config |
-| Authentication | Login failures theo service/vhost, attempts bất thường | Phân biệt deploy sai credential với tấn công |
-| Authorization | Permission denied khi publish/consume/declare | Điều chỉnh permission **tối thiểu**, không cấp `.*` toàn vhost cho tiện |
-| Publisher | Confirm ACK/NACK/unknown, returned message, outbox age | Đảm bảo event không bị mất khi kết nối bị ảnh hưởng |
-| Consumer | Consumer count, redelivery, unacked, listener restarts, DLQ | Đo khả năng đọc queue và ngăn duplicate |
-| Nghiệp vụ | Số event chưa hoàn tất theo SLA, idempotency hits, thiếu kết quả | Xác minh end-to-end reliability |
+| Secret lifecycle | Password/token/cert expiration, deployed version, workloads still on old version | Prepare rotation, isolate rollout |
+| TLS | Handshake failures, certificate/hostname validation errors, expiring certs | Inspect CA, SAN, clock, TLS config |
+| Authentication | Login failures by service/vhost, unusual attempts | Distinguish misdeployed credentials from attacks |
+| Authorization | Permission denied on publish/consume/declare | Fix **least-privilege** permissions; don't grant vhost-wide `.*` for convenience |
+| Publisher | Confirm ACK/NACK/unknown, returned messages, outbox age | Ensure events are not lost during connection disruption |
+| Consumer | Consumer count, redeliveries, unacked, listener restarts, DLQ | Measure queue drain capacity and duplicate prevention |
+| Business | Unfinished events breaching SLA, idempotency hits, missing results | Verify end-to-end reliability |
 
-Không gắn **password, token, private key hoặc toàn bộ certificate PEM** làm metric label. Có thể gắn tên service, môi trường, vhost logic và **secret version không nhạy cảm** theo chính sách tổ chức, nhưng phải tránh tạo label có cardinality cao hoặc làm lộ thông tin nội bộ không cần thiết.
+Never attach **passwords, tokens, private keys, or full PEM certificates** as metric labels. You may attach service name, environment, logical vhost, and **non-sensitive secret versions** per policy, while avoiding high-cardinality labels or unnecessary internal exposure.
 
-### Readiness khác liveness
+### Readiness vs. Liveness
 
-- **Liveness:** tiến trình còn hoạt động và có thể tiếp tục vận hành hay không?
-- **Readiness:** instance có đủ điều kiện tiếp nhận/sản xuất công việc theo vai trò hay không (kết nối đã xác thực, consumer đang subscribe, quyền cần thiết khả dụng)?
+- **Liveness:** is the process still running and capable of continuing?
+- **Readiness:** is the instance eligible to accept/produce work for its role (authenticated connection, active consumer subscription, required permissions working)?
 
-Nếu rotation làm listener mất quyền `read`, process có thể vẫn “live” nhưng **không ready để xử lý message**. Thiết kế health checks theo vai trò; tránh ép liveness thất bại liên tục chỉ vì một dependency tạm chập chờn, gây restart loop.
+If rotation revokes a listener's `read` permission, the process may remain "live" yet **not ready to process messages**. Design role-appropriate health checks; avoid failing liveness continuously for transient dependency hiccups, which triggers restart loops.
 
-## 14. Tình huống thực tế và quyết định phù hợp
+## 14. Real-World Scenarios and Sound Decisions
 
-### Tình huống A: mật khẩu nằm trong Git từ nhiều tuần trước
+### Scenario A: A Password Was Committed to Git Weeks Ago
 
-Xóa password khỏi commit mới **không xóa nó khỏi Git history, cache, image và bản clone đã tồn tại**. Phải coi secret đã bị lộ, **rotate hoặc thu hồi**, tìm nơi từng được sử dụng, điều tra audit log, sửa pipeline để tránh tái diễn, rồi mới cân nhắc xử lý lịch sử repository theo chính sách.
+Removing the password in a new commit **does not erase it from Git history, caches, images, or existing clones**. Treat the secret as compromised: **rotate or revoke** it, find everywhere it was used, inspect audit logs, fix pipelines to prevent recurrence, and then handle repository history cleanup per policy.
 
-### Tình huống B: certificate broker hết hạn trong đêm
+### Scenario B: Broker Certificate Expires Overnight
 
-Mọi instance mở connection mới sẽ có nguy cơ handshake thất bại; các connection cũ có thể vẫn đang chạy cho đến khi cần reconnect. Không tắt xác minh để “sống qua đêm”. Thay certificate hợp lệ, kiểm tra SAN/chain, kiểm thử kết nối mới và theo dõi quá trình phục hồi listener/outbox.
+Every instance opening a new connection risks handshake failure; existing connections may stay up until they need to reconnect. Never disable verification "to survive the night". Deploy a valid certificate, verify SAN/chain, test a new connection, and monitor listener/outbox recovery.
 
-### Tình huống C: staging dùng chung credential production
+### Scenario C: Staging Shares Production Credentials
 
-Đây là lỗi phân tách môi trường. Tạo danh tính và vhost riêng, cấp permission tối thiểu, triển khai lại từ secret manager đúng namespace, thu hồi credential đã dùng chung và đối soát truy cập. Không dựa chỉ vào profile `staging` trong mã nguồn để ngăn một credential có quyền production.
+This is an environment-isolation failure. Create separate identities and vhosts, grant least-privilege permissions, redeploy from the right namespace's secret manager, revoke the shared credential, and audit access. Never rely solely on a `staging` profile in code to restrict a credential that holds production permissions.
 
-### Tình huống D: đã bật mTLS nhưng vẫn đăng nhập sai mật khẩu
+### Scenario D: mTLS Is Enabled Yet Wrong-Password Errors Still Appear
 
-TLS handshake có thể thành công vì broker chấp nhận client certificate, trong khi RabbitMQ vẫn yêu cầu username/password theo cơ chế SASL đang cấu hình. Cần quyết định rõ: giữ **mTLS + password** hai lớp, hay bật **x.509/EXTERNAL authentication** đúng quy trình. Không nhầm “chứng chỉ đã được chấp nhận” với “đã được phép consume queue”.
+The TLS handshake can succeed because the broker accepts the client certificate, while RabbitMQ still requires username/password under its active SASL mechanism. Decide explicitly: keep two-layer **mTLS + password**, or properly enable **X.509/EXTERNAL authentication**. Never confuse "client cert accepted" with "authorized to consume queue".
 
-### Tình huống E: xoay mật khẩu xong queue backlog tăng nhanh
+### Scenario E: Queue Backlog Spikes Right After Password Rotation
 
-Kiểm tra consumer mới có subscribe thật không, tài khoản mới có quyền `read` không, credential mount ở pod nào, và liệu `@RabbitListener` có bị retry liên tục. Khi phục hồi có thể có redelivery; idempotency và DLQ/retry cần hoạt động. Mật khẩu đã đổi thành công ở secret manager chưa phải kết thúc sự cố.
+Check whether new consumers actually subscribed, whether the new account has `read` permission, which secret version each pod mounted, and whether `@RabbitListener` is stuck in retries. Recovery may trigger redeliveries; idempotency and DLQ/retries must work. Changing a password in the secret manager does not mean the incident is over.
 
-## 15. Checklist trước khi đưa lên production
+## 15. Pre-Production Checklist
 
-| Câu hỏi kiểm tra | Tiêu chí đạt |
+| Check question | Pass criterion |
 | --- | --- |
-| Secret có trong source/JAR/image/CI output không? | **Không**; chỉ có reference đến nguồn secret |
-| Mỗi môi trường có user/vhost/cert riêng không? | Có, quyền không chồng lấn không cần thiết |
-| TLS có xác minh CA và hostname không? | Có, không bật trust-all hoặc `verify-hostname=false` |
-| Client certificate/private key có được quản lý riêng? | Có, mount quyền hạn chế, rotation/revocation được kiểm thử |
-| User runtime có quyền tối thiểu không? | Đúng `configure/write/read` theo operation; topology-admin tách riêng nếu phù hợp |
-| Khi secret không có thì app làm gì? | Fail fast hoặc báo readiness không đạt; không fallback credential yếu |
-| Credential/cert đổi thì connection đang chạy ra sao? | Có kế hoạch refresh/rolling restart đã thử nghiệm |
-| Rotation ảnh hưởng publisher/consumer thế nào? | Theo dõi confirm, outbox, consumer count, redelivery và kết quả nghiệp vụ |
-| Có cách thu hồi quyền khẩn cấp không? | Có, kể cả kết nối cũ nếu cần |
-| Secret có rò trong log, metrics, message, DLQ không? | Có kiểm tra và cơ chế redact/retention |
+| Are secrets present in source/JAR/image/CI output? | **No**; only references to the secret source |
+| Does each environment have separate users/vhosts/certs? | Yes, with no unnecessary overlapping permissions |
+| Does TLS verify CA and hostname? | Yes, no trust-all or `verify-hostname=false` |
+| Are client certificates/private keys managed separately? | Yes, restricted mounts, tested rotation/revocation |
+| Do runtime users follow least privilege? | Exact `configure/write/read` per operation; topology-admin separated if applicable |
+| What happens when a secret is missing? | Fail fast or mark unready; no fallback to weak credentials |
+| How do active connections react to credential/cert changes? | Tested refresh/rolling restart plan |
+| How does rotation impact publishers/consumers? | Monitor confirms, outbox, consumer count, redeliveries, and business outcomes |
+| Is emergency revocation possible? | Yes, including terminating old connections if needed |
+| Could secrets leak in logs, metrics, messages, or DLQs? | Verified with redaction and retention controls |
 
-**Nguyên tắc tổng kết:** tách **secret** khỏi **cấu hình không nhạy cảm**, tách **danh tính giữa môi trường/vai trò**, xác minh **broker bằng TLS đúng chuẩn**, và xem **rotation là một lần thay đổi hạ tầng có ảnh hưởng đến dòng message**. Bảo mật tốt và độ tin cậy giao nhận phải được kiểm chứng cùng nhau, không tách thành hai việc độc lập.
+**Summary principle:** separate **secrets** from **non-sensitive configuration**, separate **identities across environments and roles**, verify the **broker with proper TLS**, and treat **rotation as an infrastructure change affecting message flow**. Security and delivery reliability must be verified together, never as two disconnected tasks.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao `spring.rabbitmq.password=...` trong một file `application-prod.yml` được commit vào Git là rủi ro ngay cả khi repository là private?
-2. Phân biệt vai trò **truststore**, **client keystore**, **server certificate** và **private key** trong kết nối TLS/mTLS.
-3. Bật TLS với CA đúng nhưng không xác minh hostname có thể tạo ra rủi ro gì?
-4. Vì sao mTLS với client certificate chưa tự động thay thế username/password của RabbitMQ?
-5. `configure`, `write`, `read` permissions áp dụng ra sao cho một publisher chỉ gửi vào exchange và consumer chỉ đọc từ queue?
-6. `configtree:/run/secrets/rabbitmq/` khác gì với đặt secret trong biến môi trường? Trong trường hợp nào import thiếu file nên làm startup thất bại?
-7. Vì sao đổi password trên secret manager chưa chắc làm connection đang mở sử dụng mật khẩu mới?
-8. Nếu cần xoay CA ký certificate của broker, nên cập nhật truststore client trước hay thay server certificate trước?
-9. Sau rotation, publisher mất kết nối trước confirm và consumer mất kết nối trước ACK. Hai trạng thái bất định khác nhau là gì? Hệ thống cần cơ chế nào để tránh mất/lặp nghiệp vụ?
-10. Một service staging kết nối production thành công nhưng không thể consume queue: có thể là lỗi authentication, authorization hay topology? Làm sao phân loại mà không log password?
+1. Why is `spring.rabbitmq.password=...` inside an `application-prod.yml` committed to Git a risk even in a private repository?
+2. Distinguish the roles of **truststore**, **client keystore**, **server certificate**, and **private key** in TLS/mTLS connections.
+3. What risk arises if TLS is enabled with the right CA but hostname verification is disabled?
+4. Why does mTLS with a client certificate not automatically replace RabbitMQ username/password login?
+5. How do `configure`, `write`, and `read` permissions apply to a producer that only sends to an exchange and a consumer that only reads from a queue?
+6. How does `configtree:/run/secrets/rabbitmq/` differ from placing secrets in environment variables? When should a missing imported file fail startup?
+7. Why might rotating a password in the secret manager not immediately cause an open connection to use the new password?
+8. When rotating the CA that signs the broker's certificate, should client truststores be updated first or the server certificate replaced first?
+9. After rotation, a producer loses connection before confirm and a consumer loses connection before ACK. What are the two uncertain states, and what mechanisms prevent lost or duplicated business effects?
+10. A staging service connects to production successfully yet cannot consume a queue: could this be authentication, authorization, or topology? How do you classify it without logging passwords?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): `spring.rabbitmq.*` và cấu hình client RabbitMQ.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.ssl.enabled`, `bundle`, `verify-hostname`, `trust-store` và các property liên quan.
-- [Spring Boot — SSL Bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html): cấu hình CA trust và client certificate/key từ PEM/JKS/PKCS12.
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): placeholder, cấu hình theo môi trường và `configtree:` cho secret files.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): `spring.rabbitmq.*` and RabbitMQ client configuration.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.ssl.enabled`, `bundle`, `verify-hostname`, `trust-store`, and related properties.
+- [Spring Boot — SSL Bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html): configuring CA trust and client certificates/keys from PEM/JKS/PKCS12.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): placeholders, per-environment configuration, and `configtree:` for secret files.
 - [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): TLS/mTLS, certificate verification, server/client certificates.
-- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): users, vhosts, permission regex, topic permission và quản lý quyền.
-- [RabbitMQ — Credentials and Passwords](https://www.rabbitmq.com/docs/passwords): password management, authentication bằng certificate.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ảnh hưởng khi connection mất giữa publish/confirm và xử lý/ack.
+- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): users, vhosts, permission regexes, topic permissions, and access management.
+- [RabbitMQ — Credentials and Passwords](https://www.rabbitmq.com/docs/passwords): password management and certificate authentication.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): impact of connection drops between publish/confirm and processing/ack.

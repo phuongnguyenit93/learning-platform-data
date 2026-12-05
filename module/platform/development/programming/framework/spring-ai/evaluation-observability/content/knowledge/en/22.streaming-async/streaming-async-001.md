@@ -1,106 +1,106 @@
-# Vòng đời observation từ subscription đến hoàn tất hoặc hủy trong Spring AI
+# Observation Lifecycle from Subscription to Completion or Cancellation in Spring AI
 
-> **Chương:** Streaming và bất đồng bộ  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — học đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking, kiểm thử RAG và tool calling; đồng thời theo dõi metrics, traces, token, chi phí và độ trễ để phát hiện suy giảm chất lượng giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** Streaming and Asynchronous Processing  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — learn to evaluate Spring AI application quality using datasets, relevance criteria, fact checking, RAG testing, and tool calling; and monitor metrics, traces, tokens, cost, and latency to detect quality regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả đúng sự khác biệt giữa **tạo publisher**, **đăng ký subscription**, **phát phần dữ liệu đầu tiên** và **kết thúc subscription** khi Spring AI trả dữ liệu streaming.
-2. Phân biệt ba đường kết thúc `ON_COMPLETE`, `ON_ERROR` và `CANCEL` của Reactor, hiểu vì sao đo observation chỉ ở `doOnComplete` sẽ bỏ sót request.
-3. Đặt điểm `start` và `stop` của Micrometer `Observation` tương ứng một subscription, kể cả khi người dùng ngắt kết nối hoặc downstream hủy stream.
-4. Đo time to first chunk, tổng thời gian stream, số chunks, trạng thái kết thúc; phân biệt các số liệu này với **token usage thật, thời gian provider, TTFT phía client** và chi phí.
-5. Viết phép thử với Reactor `StepVerifier` cho complete/error/cancel, suy luận tác động của `retry`, `timeout`, `take`, backpressure, hot/cold publisher và reactive context propagation.
-6. Kết hợp dữ liệu streaming với traces, metrics, prompt/model/pipeline version và phép đánh giá RAG để khoanh vùng lỗi giữa retrieval, sinh nội dung và hạ tầng.
+1. Accurately describe the difference between **creating a publisher**, **registering a subscription**, **emitting the first data chunk**, and **ending a subscription** when Spring AI returns streaming data.
+2. Distinguish Reactor's three termination paths `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`, and understand why observing only `doOnComplete` misses requests.
+3. Place Micrometer `Observation` `start` and `stop` points corresponding to a single subscription, even when the user disconnects or downstream cancels the stream.
+4. Measure time to first chunk, total stream duration, chunk count, and termination status; distinguish these measurements from **actual token usage, provider duration, client-side TTFT**, and cost.
+5. Write tests with Reactor `StepVerifier` for complete/error/cancel, and reason about the impact of `retry`, `timeout`, `take`, backpressure, hot/cold publishers, and reactive context propagation.
+6. Combine streaming data with traces, metrics, prompt/model/pipeline versions, and RAG evaluations to isolate faults across retrieval, content generation, and infrastructure.
 
-## 1. Từ một lời gọi API đến nhiều tín hiệu bất đồng bộ
+## 1. From One API Call to Multiple Asynchronous Signals
 
-Trong ứng dụng đồng bộ, thao tác `ChatModel.call(...)` thường trả về một kết quả hoặc ném lỗi. Lời gọi streaming, ví dụ một số phiên bản Spring AI cung cấp `ChatClient.prompt().user(...).stream().content()`, thường trả một `Flux<String>`. **Việc nhận được `Flux` chưa có nghĩa model đã sinh xong hoặc request đã được gửi đến provider.**
+In synchronous applications, an operation like `ChatModel.call(...)` typically returns a single result or throws an exception. A streaming call—for example, some Spring AI versions provide `ChatClient.prompt().user(...).stream().content()`—typically returns a `Flux<String>`. **Receiving a `Flux` does not mean the model has finished generating or even that a request has been sent to the provider.**
 
-Với một publisher kiểu *cold*, quy trình thông thường:
+With a *cold* publisher, the typical flow is:
 
 ```mermaid
 flowchart TD
-    A["Tạo Flux / assembly"] --> B["subscribe()"]
+    A["Create Flux / assembly"] --> B["subscribe()"]
     B --> C["onSubscribe(Subscription)"]
     C --> D["request(n) / backpressure"]
-    D --> E["onNext(chunk) 0..N lần"]
-    E --> F{"Đường kết thúc"}
+    D --> E["onNext(chunk) 0..N times"]
+    E --> F{"Termination path"}
     F -->|onComplete| G["ON_COMPLETE"]
     F -->|onError| H["ON_ERROR"]
     F -->|cancel| I["CANCEL"]
-    G --> J["doFinally: ghi outcome, stop observation"]
+    G --> J["doFinally: record outcome, stop observation"]
     H --> J
     I --> J
 ```
 
-Các tín hiệu `onComplete` và `onError` là tín hiệu terminal từ publisher đến subscriber; `cancel()` là thao tác từ subscriber gửi ngược lên `Subscription` để chấm dứt nhu cầu nhận dữ liệu. **Cancel không phải một sự kiện `onComplete` bình thường.**
+The `onComplete` and `onError` signals are terminal signals from the publisher to the subscriber; `cancel()` is an operation sent upstream from the subscriber to the `Subscription` to stop receiving data. **Cancel is not a normal `onComplete` event.**
 
-Trong Reactor, `Flux.doFinally(...)` nhận `SignalType` khi kết thúc bởi complete, error hoặc cancel. Đây là điểm tổng hợp phù hợp khi cần kết thúc một observation dù client đã rời đi.
+In Reactor, `Flux.doFinally(...)` receives a `SignalType` when terminating via complete, error, or cancel. This is the appropriate aggregation point when an observation needs to be stopped even if the client has disconnected.
 
-### Một dòng thời gian minh họa
+### An Illustrative Timeline
 
 ```text
-t=0 ms      Service dựng Flux và trả về cho HTTP layer
-t=12 ms     HTTP layer subscribe -> bắt đầu observation của subscription
-t=20 ms     Bắt đầu kết nối/provider call
-t=180 ms    onNext("Quy")
-t=201 ms    onNext(" định")
+t=0 ms      Service builds Flux and returns it to the HTTP layer
+t=12 ms     HTTP layer subscribes -> starts the subscription observation
+t=20 ms     Connection/provider call starts
+t=180 ms    onNext("Pol")
+t=201 ms    onNext("icy")
 t=240 ms    onNext(" ...")
 t=430 ms    onComplete -> doFinally(ON_COMPLETE) -> stop observation
 ```
 
-Trong ví dụ này:
+In this example:
 
-- **Thời gian dựng Flux:** không phải thời gian sinh, không nên tự gán thành latency của model.
-- **Subscription duration:** khoảng từ t=12 đến t=430, xấp xỉ 418 ms.
-- **Time to first non-empty chunk:** khoảng từ t=12 đến t=180, xấp xỉ 168 ms.
-- **Số chunk:** 3 lần phát dữ liệu có nội dung, **không đồng nghĩa** 3 tokens.
-- **Outcome:** completed; nếu client rời đi ở t=260 thì outcome tại điểm downstream có thể là cancelled và không có `onComplete`.
+- **Flux assembly time:** not generation time, and should not be attributed as model latency.
+- **Subscription duration:** roughly from t=12 to t=430, approximately 418 ms.
+- **Time to first non-empty chunk:** roughly from t=12 to t=180, approximately 168 ms.
+- **Chunk count:** 3 non-empty data emissions, **not synonymous** with 3 tokens.
+- **Outcome:** completed; if the client disconnects at t=260, the outcome at the downstream point may be cancelled with no `onComplete`.
 
-Các con số trên chỉ minh họa, không phản ánh latency mặc định của Spring AI hay một provider cụ thể.
+The numbers above are illustrative only and do not reflect the default latency of Spring AI or any specific provider.
 
-## 2. Chọn đơn vị đo: request, attempt hay subscription?
+## 2. Choosing the Measurement Unit: Request, Attempt, or Subscription?
 
-Một HTTP request không nhất thiết tương ứng chính xác một subscription:
+One HTTP request does not necessarily correspond to exactly one subscription:
 
-| Đơn vị | Ví dụ | Ý nghĩa chẩn đoán |
+| Unit | Example | Diagnostic Meaning |
 | --- | --- | --- |
-| **Request người dùng** | Một lần nhấn “Gửi” trong UI | End-to-end latency, kết quả mà người dùng nhận được |
-| **Subscription** | Một subscriber đăng ký vào `Flux` | Đường complete/error/cancel thực sự quan sát ở ranh giới này |
-| **Model attempt** | Một lần kết nối/call provider | Usage, lỗi provider, retry, chi phí phát sinh |
-| **Tool attempt** | Gọi retrieval, SQL, HTTP API hay tool | Lỗi/thời gian riêng của nguồn dữ liệu |
-| **RAG pipeline run** | Retrieval → rerank → context → generation | Chất lượng câu trả lời và hành trình bằng chứng |
+| **User request** | A "Send" click in the UI | End-to-end latency, the result the user receives |
+| **Subscription** | A subscriber registering on a `Flux` | Complete/error/cancel paths are actually observed at this boundary |
+| **Model attempt** | A connection/call to the provider | Usage, provider errors, retries, incurred cost |
+| **Tool attempt** | Calling retrieval, SQL, HTTP API, or tool | Latency/errors specific to the data source |
+| **RAG pipeline run** | Retrieval → rerank → context → generation | Answer quality and evidence lineage |
 
-Ví dụ một request có `retry(2)`: lần gọi đầu lỗi, lần thứ hai lỗi, lần thứ ba thành công. Tùy vị trí gắn instrumentation, ta có thể quan sát **ba subscription/attempt upstream** và **một request cuối hoàn tất**. Nếu gộp cả ba thành “một lần thành công không có lỗi”, dashboard sẽ che mất provider error rate và chi phí retry.
+For example, a request with `retry(2)`: the first call fails, the second fails, and the third succeeds. Depending on where instrumentation is attached, you might observe **three upstream subscriptions/attempts** and **one final completed request**. If all three are collapsed into "one error-free success", dashboards will hide the provider error rate and retry cost.
 
-### Quy tắc định danh
+### Identifier Conventions
 
-Nên có:
+You should include:
 
-- `request_id`: liên kết toàn bộ công việc cho một yêu cầu của người dùng.
-- `call_id` hoặc `model_call_id`: một lần gọi model cụ thể.
-- `attempt_id` hoặc `attempt_number`: một lượt thử khi retry.
-- `subscription_id`: nếu có nhiều subscriber, multicast hoặc replay cần phân biệt.
-- `trace_id`: định danh của trace phân tán khi có tracing.
+- `request_id`: links all work for a single user request.
+- `call_id` or `model_call_id`: one specific model call.
+- `attempt_id` or `attempt_number`: one retry attempt.
+- `subscription_id`: when multiple subscribers, multicasting, or replay need to be distinguished.
+- `trace_id`: distributed trace identifier when tracing is enabled.
 
-Đừng đưa các ID duy nhất này làm **metric tags** (cardinality rất cao). Có thể lưu chúng trong trace/log hoặc kho audit có phân quyền; metric labels chỉ nên dùng `outcome`, nhóm pipeline, model family hoặc những giá trị hữu hạn khác.
+Do not put these unique IDs into **metric tags** (very high cardinality). You can store them in traces/logs or access-controlled audit stores; metric labels should only use `outcome`, pipeline group, model family, or other bounded values.
 
-## 3. Vì sao không nên start observation lúc tạo Flux?
+## 3. Why Not Start the Observation When Creating the Flux?
 
-Phần lớn publisher Reactor có tính lazy: dựng chuỗi operator chưa chạy đến logic tạo dữ liệu. Đoạn sau **không có subscription**:
+Most Reactor publishers are lazy: building the operator chain has not yet executed the data-producing logic. The snippet below has **no subscription**:
 
 ```java
-Flux<String> stream = Flux.just("xin ", "chào");
-// Chưa gọi subscribe, chưa có onNext, chưa hoàn tất.
+Flux<String> stream = Flux.just("hello ", "world");
+// subscribe has not been called yet, no onNext, not completed.
 ```
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
-// KHÔNG NÊN: Observation bắt đầu khi service method được gọi
-// nhưng có thể không có ai subscribe vào Flux.
+// DO NOT DO THIS: Observation starts when the service method is called
+// even though no one may ever subscribe to the Flux.
 Observation observation = Observation
         .createNotStarted("app.ai.stream", observationRegistry)
         .start();
@@ -108,59 +108,59 @@ return chatClient.prompt().user(question).stream().content()
         .doOnComplete(observation::stop);
 ```
 
-Các vấn đề:
+The problems:
 
-1. Nếu caller **không subscribe**, observation đã start nhưng không stop.
-2. Nếu caller **cancel**, `doOnComplete` không được gọi.
-3. Nếu publisher **onError**, `doOnComplete` không được gọi.
-4. Nếu có **nhiều subscription**, các subscriber dùng chung một `observation`; việc stop có thể bị gọi sai hoặc không thể phân biệt từng lượt.
+1. If the caller **never subscribes**, the observation is started and never stopped.
+2. If the caller **cancels**, `doOnComplete` is not invoked.
+3. If the publisher signals **onError**, `doOnComplete` is not invoked.
+4. If there are **multiple subscriptions**, subscribers share a single `observation`; `stop` may be called incorrectly or individual runs cannot be distinguished.
 
-Đúng hướng là tạo observation trong `Flux.defer(...)` (hoặc tại hook subscription có quản lý trạng thái tương đương), và kết thúc ở `doFinally(...)` **thuộc chính subscription ấy**.
+The right approach is to create the observation inside `Flux.defer(...)` (or at an equivalent subscription lifecycle hook with managed state), and end it in `doFinally(...)` **belonging to that same subscription**.
 
-### Khi nào đặt observation ở request thay vì subscription?
+### When to Place an Observation at the Request Rather Than the Subscription?
 
-Không phải mọi phép đo đều nên start tại subscribe. Một observation **HTTP end-to-end** có thể bắt đầu từ khi server nhận request để bao gồm authentication, xây dữ liệu và serialization. Một observation **stream subscription** start tại subscribe để đo vòng đời một luồng cụ thể. Cả hai có thể tồn tại và tạo span cha–con nếu được cấu hình tracing đúng.
+Not every measurement should start at subscribe. An **end-to-end HTTP** observation can start when the server receives the request to include authentication, payload construction, and serialization. A **stream subscription** observation starts at subscribe to measure the lifecycle of a specific stream. Both can coexist and form parent–child spans when tracing is properly configured.
 
-Đừng đổi tên hai phép đo này thành cùng một `request_duration` rồi cộng/trừ một cách tùy ý. Chúng có thời điểm bắt đầu, phạm vi và điều kiện kết thúc khác nhau.
+Do not rename both measurements to the same `request_duration` and arbitrarily add or subtract them. They have different start times, scopes, and termination conditions.
 
-## 4. Các terminal signal: complete, error, cancel
+## 4. Terminal Signals: Complete, Error, Cancel
 
-| Tín hiệu tại `doFinally` | Thường phát sinh khi | Nên ghi outcome | Điều không thể suy ra |
+| Signal in `doFinally` | Typically Occurs When | Outcome to Record | What Cannot Be Inferred |
 | --- | --- | --- | --- |
-| `SignalType.ON_COMPLETE` | Publisher gửi `onComplete`, model stream đi đến kết thúc bình thường tại ranh giới đo | `completed` | Người dùng đã nhìn thấy toàn bộ nội dung trên màn hình |
-| `SignalType.ON_ERROR` | Publisher báo lỗi, chẳng hạn provider timeout hoặc payload lỗi | `error`, thêm loại lỗi được phép ghi | Provider chắc chắn không tính phí phần đã sinh |
-| `SignalType.CANCEL` | Subscriber hủy vì client disconnect, `take`, timeout downstream, điều hướng UI hoặc shutdown | `cancelled` | Provider đã ngay lập tức dừng xử lý hoặc đã hoàn trả usage |
+| `SignalType.ON_COMPLETE` | Publisher sends `onComplete`, model stream reaches normal end at the measurement boundary | `completed` | That the user has seen all content on screen |
+| `SignalType.ON_ERROR` | Publisher signals an error, such as provider timeout or malformed payload | `error`, plus allowed error category | That the provider definitely did not bill for already-generated output |
+| `SignalType.CANCEL` | Subscriber cancels due to client disconnect, `take`, downstream timeout, UI navigation, or shutdown | `cancelled` | That the provider immediately stopped processing or refunded usage |
 
-Đặt observation tại **upstream** hay **downstream** của các operator có thể tạo kết quả khác:
+Placing an observation **upstream** or **downstream** of operators can yield different results:
 
 ```text
 upstream source ---- [doFinally(A)] ---- timeout ---- [doFinally(B)] ---- subscriber
 
-Nếu timeout phát lỗi:
-  A có thể thấy CANCEL do timeout hủy upstream.
-  B có thể thấy ON_ERROR vì timeout biến im lặng thành TimeoutException.
+If timeout emits an error:
+  A may see CANCEL because timeout cancels upstream.
+  B may see ON_ERROR because timeout turns silence into TimeoutException.
 ```
 
-Vì vậy, báo cáo không nên chỉ có “stream outcome” không kèm **điểm đo**. Có thể lưu `subscription_outcome` cho layer đang quan sát, `provider_attempt_outcome` và `http_delivery_outcome` riêng.
+Therefore, reports should not state only "stream outcome" without the **measurement point**. You can record `subscription_outcome` for the observed layer, `provider_attempt_outcome`, and `http_delivery_outcome` separately.
 
-### Sự khác nhau giữa các hook Reactor
+### Differences Between Reactor Hooks
 
-| Hook | Có ích để | Hạn chế |
+| Hook | Useful For | Limitations |
 | --- | --- | --- |
-| `doOnSubscribe` | Biết subscription được thiết lập | Không bắt mọi cách terminal |
-| `doOnRequest` | Quan sát demand/backpressure | Số lượng demand không phải số chunks đã gửi |
-| `doOnNext` | Đếm chunks, ghi thời điểm chunk đầu tiên | Không được gọi nếu publisher không phát dữ liệu |
-| `doOnComplete` | Biết stream hoàn tất bình thường | Không chạy khi error/cancel |
-| `doOnError` | Ghi lỗi và phân loại ngoại lệ | Không chạy khi cancel thuần |
-| `doOnCancel` | Biết cancellation được yêu cầu | Không thay thế đo completion/error |
-| `doFinally` | Tổng hợp complete/error/cancel và cleanup | Cần hiểu vị trí operator, được gọi sau terminal/cancel |
-| `doOnTerminate` | Quan sát completion hoặc error | **Không bao quát cancellation** |
+| `doOnSubscribe` | Knowing a subscription was established | Does not capture any terminal path |
+| `doOnRequest` | Observing demand/backpressure | Demand count is not the number of chunks sent |
+| `doOnNext` | Counting chunks, recording first-chunk timestamp | Not invoked if the publisher emits no items |
+| `doOnComplete` | Knowing the stream completed normally | Does not run on error/cancel |
+| `doOnError` | Recording errors and classifying exceptions | Does not run on pure cancel |
+| `doOnCancel` | Knowing cancellation was requested | Does not replace completion/error measurement |
+| `doFinally` | Aggregating complete/error/cancel and cleanup | Requires understanding operator placement; runs after terminal/cancel |
+| `doOnTerminate` | Observing completion or error | **Does not cover cancellation** |
 
-Muốn thu đầy đủ outcome, thường dùng `doOnError` ghi chi tiết lỗi và `doFinally` để thống kê/stop. Không chỉ dựa vào `doOnTerminate`.
+To capture complete outcomes, you typically use `doOnError` to record error details and `doFinally` to aggregate stats/stop. Do not rely solely on `doOnTerminate`.
 
-## 5. Ví dụ Spring AI + Micrometer: một observation cho mỗi subscription
+## 5. Spring AI + Micrometer Example: One Observation per Subscription
 
-Ví dụ Java 17+ sử dụng những khái niệm API phổ biến: Spring AI `ChatClient`, Project Reactor `Flux`, Micrometer `ObservationRegistry` và `MeterRegistry`. **Chữ ký Spring AI và thư viện quan sát cần được đối chiếu với phiên bản dependencies của dự án khi triển khai.** Đoạn mã minh họa cách **bao vòng đời subscription**, không giả định tên span mặc định của Spring AI.
+This Java 17+ example uses common API concepts: Spring AI `ChatClient`, Project Reactor `Flux`, Micrometer `ObservationRegistry`, and `MeterRegistry`. **Exact Spring AI and observability library signatures should be verified against your project's dependency versions when implementing.** The snippet illustrates how to **wrap the subscription lifecycle**, without assuming Spring AI's default span names.
 
 ```java
 import java.time.Duration;
@@ -192,8 +192,8 @@ public final class ObservedAiStreamingService {
     }
 
     public Flux<String> answerStream(String question) {
-        // Mỗi subscriber sẽ đi vào supplier của defer riêng.
-        // Không tạo/start Observation bên ngoài defer.
+        // Each subscriber enters the defer supplier independently.
+        // Do not create/start Observation outside defer.
         return Flux.defer(() -> {
             Observation observation = Observation
                     .createNotStarted("app.ai.stream.subscription",
@@ -207,8 +207,8 @@ public final class ObservedAiStreamingService {
 
             Flux<String> source;
             try {
-                // Đặt việc dựng upstream trong defer để lỗi đồng bộ
-                // được biểu diễn bằng onError và đi qua doFinally.
+                // Place upstream assembly inside defer so synchronous exceptions
+                // are represented as onError and pass through doFinally.
                 source = chatClient.prompt()
                         .user(question)
                         .stream()
@@ -268,7 +268,7 @@ public final class ObservedAiStreamingService {
                                     .register(meterRegistry)
                                     .increment();
                         } finally {
-                            // Kể cả khi ghi metric gặp lỗi, vẫn stop.
+                            // Still stop even if metric recording throws an error.
                             observation.stop();
                         }
                     });
@@ -277,36 +277,36 @@ public final class ObservedAiStreamingService {
 }
 ```
 
-### Đọc chính xác ý nghĩa của ví dụ
+### Reading the Example Accurately
 
-1. `Flux.defer` tạo **một observation riêng cho mỗi subscription**; nếu không ai đăng ký, phương thức `answerStream` chỉ trả publisher, chưa start observation.
-2. `doFinally` stop observation khi **completed, error hoặc cancelled**. Không lấy `doOnComplete` làm nơi cleanup duy nhất.
-3. `doOnError(observation::error)` ghi ngoại lệ vào observation tại điểm đo; nó **không nuốt lỗi**. Lỗi vẫn được truyền xuống subscriber trừ khi phía dưới có operator thay đổi nó.
-4. `first_chunk` đo **thời gian đến chunk có nội dung đầu tiên quan sát được ở service**, không phải chính xác TTFT/token đầu tiên ở provider hay thời điểm browser thực sự hiển thị.
-5. `emittedChunks` là **số phần tử `onNext` không rỗng**, không phải số tokens. Một chuỗi `"xin chào"` có thể gồm nhiều tokens và một token có thể bị phân thành nhiều chunks ở tầng transport.
-6. `duration` tính từ khi supplier `defer` chạy đến termination tại ranh giới đo, có thể bao gồm bước dựng prompt/advisor nếu những bước đó được thực hiện lúc subscribe; không nhất thiết bao gồm thời gian HTTP request đã chờ trước subscription.
-7. Khi có `retry` bên ngoài method này, mỗi attempt mới có thể tạo thêm subscription và observation. Hãy đo số attempt riêng, không gọi số observation là số lượt người dùng bấm gửi.
+1. `Flux.defer` creates **a separate observation for each subscription**; if no one subscribes, `answerStream` only returns a publisher without starting an observation.
+2. `doFinally` stops the observation on **completed, error, or cancelled**. Do not rely on `doOnComplete` as the sole cleanup location.
+3. `doOnError(observation::error)` records the exception on the observation at the measurement point; it **does not swallow the error**. The error still propagates downstream unless a downstream operator alters it.
+4. `first_chunk` measures **time to the first non-empty chunk observed in the service**, not the exact TTFT/first token at the provider or the moment the browser actually renders it.
+5. `emittedChunks` is the **count of non-empty `onNext` items**, not the token count. A string such as `"hello world"` may consist of multiple tokens, and a single token may be split across multiple transport chunks.
+6. `duration` is measured from when the `defer` supplier runs until termination at the measurement boundary, which may include prompt/advisor construction if those steps execute at subscribe time; it does not necessarily include the time the HTTP request waited before subscription.
+7. When `retry` wraps this method externally, each new attempt may create an additional subscription and observation. Count attempts separately rather than reporting the observation count as the number of user submissions.
 
-**Giới hạn của mã:** Đây là ví dụ instrumentation, chưa xử lý lưu metadata audit, retry policy, lỗi của exporter, log phân quyền hoặc tích hợp tracing parent–child qua các thread. Trong production nên tái sử dụng/cấu hình meter để tránh tạo lại builder trên từng chunk và thử độ chính xác khi pipeline chạy thực. Các mã dùng `ObservationRegistry` và `MeterRegistry`; muốn metric/trace xuất hiện cần cấu hình handler, registry và exporter phù hợp.
+**Code limitations:** This is an instrumentation example and does not yet handle storing audit metadata, retry policies, exporter failures, access-controlled logging, or parent–child trace integration across threads. In production, reuse/pre-configure meters to avoid rebuilding builders on every chunk and verify accuracy against an actual running pipeline. The code uses `ObservationRegistry` and `MeterRegistry`; for metrics/traces to be exported, appropriate handlers, registries, and exporters must be configured.
 
-### Vì sao không giữ `Observation.Scope` mở xuyên stream?
+### Why Not Keep `Observation.Scope` Open Across the Stream?
 
-Với xử lý bất đồng bộ, các tín hiệu `onNext`, `onError`, `doFinally` có thể chạy ở **các thread khác nhau**. Không nên làm:
+With asynchronous processing, `onNext`, `onError`, and `doFinally` signals can run on **different threads**. You should not do this:
 
 ```java
-// Tránh pattern này: Scope có thể được mở trên thread A,
-// rồi đóng trong doFinally chạy trên thread B.
+// Avoid this pattern: Scope may be opened on thread A,
+// then closed in doFinally running on thread B.
 Observation.Scope scope = observation.openScope();
 return flux.doFinally(signal -> scope.close());
 ```
 
-`Observation.Scope` thường gắn với context/thread đang hoạt động. Mở và đóng scope trên các thread khác nhau có thể tạo **trace sai**, rò rỉ hoặc làm mất context. Cần sử dụng cơ chế **Reactor Context + Micrometer Context Propagation** tương thích phiên bản đang chạy nếu muốn observation/span cha được gắn đúng qua asynchronous boundaries.
+`Observation.Scope` is typically bound to the active thread/context. Opening and closing a scope on different threads can produce **incorrect traces**, leaks, or lost context. Use a **Reactor Context + Micrometer Context Propagation** mechanism compatible with your runtime versions if you want parent observations/spans to stay attached across asynchronous boundaries.
 
-## 6. Reactive Context, span cha–con và tính bất đồng bộ
+## 6. Reactive Context, Parent–Child Spans, and Asynchrony
 
-Observation cho biết phạm vi công việc đang đo; còn **trace propagation** quyết định những span phát sinh từ retrieval, model call, tool call có thuộc cùng trace hay không.
+An observation defines the scope of work being measured; **trace propagation** determines whether spans emitted by retrieval, model calls, and tool calls belong to the same trace.
 
-Một request có thể có cấu trúc mong muốn:
+A request may have the following desired structure:
 
 ```text
 HTTP request span
@@ -318,15 +318,15 @@ HTTP request span
               └── stream chunks / termination
 ```
 
-Nếu chỉ `Observation.start()` trong `Flux.defer` mà **không truyền parent observation qua reactive context**, observation vẫn có thể ghi metric, nhưng không thể mặc định child spans nằm trong đúng parent. Tùy Micrometer, Reactor, Spring Boot và cấu hình instrument, cần kiểm tra:
+If you only call `Observation.start()` inside `Flux.defer` **without propagating the parent observation through the reactive context**, the observation can still record metrics, but child spans will not automatically attach to the right parent. Depending on Micrometer, Reactor, Spring Boot, and instrument configuration, check:
 
-- Context được đặt khi xử lý request ở đâu (`Reactor Context` hay thread-local)?
-- Có tích hợp `io.micrometer:context-propagation` và cấu hình bridge phù hợp không?
-- Có bật cơ chế automatic context propagation nếu phiên bản Reactor hỗ trợ và dự án chủ động chọn không?
-- `publishOn`, `subscribeOn`, `flatMap`, `parallel` hoặc scheduler tùy biến có làm mất context ở một nhánh không?
-- Lời gọi model và retrieval có tạo span con **đúng trace ID** khi phát sinh trên thread khác không?
+- Where is the context set during request handling (`Reactor Context` or thread-local)?
+- Is `io.micrometer:context-propagation` included and configured with the appropriate bridge?
+- Is automatic context propagation enabled if supported by your Reactor version and explicitly opted into by the project?
+- Do `publishOn`, `subscribeOn`, `flatMap`, `parallel`, or custom schedulers drop context on any branch?
+- Do model and retrieval calls create child spans with the **correct trace ID** when executed on another thread?
 
-Một ví dụ dùng `Reactor Context` cho thông tin correlation **không nhạy cảm**:
+An example using `Reactor Context` for **non-sensitive** correlation info:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -334,110 +334,110 @@ import reactor.core.publisher.Flux;
 Flux<String> instrumented = Flux.deferContextual(context -> {
     String correlation = context.getOrDefault(
             "requestCorrelation", "not-provided");
-    // Có thể liên kết correlation với event/log có phân quyền.
-    // Không dùng correlation biến thiên làm metric tag.
+    // Correlation can be linked to access-controlled events/logs.
+    // Do not use high-cardinality correlation values as metric tags.
     return service.answerStream(question);
 }).contextWrite(ctx -> ctx.put("requestCorrelation", "req-demo"));
 ```
 
-Ví dụ trên chỉ minh họa **cơ chế Reactor Context**, chưa tự động chuyển `requestCorrelation` thành active tracing scope. Mã `Hooks.enableAutomaticContextPropagation()` (nếu dự án/phiên bản hỗ trợ) là một tùy chọn toàn cục cần kiểm thử và đặt tại bootstrap phù hợp, không gọi tùy tiện bên trong từng request.
+The example above only illustrates the **Reactor Context mechanism** and does not automatically turn `requestCorrelation` into an active tracing scope. Calling `Hooks.enableAutomaticContextPropagation()` (if supported by your project/version) is a global option that must be tested and placed in an appropriate bootstrap location, not called arbitrarily inside individual requests.
 
-### Kiểm chứng trace thực tế
+### Verifying Traces in Practice
 
-Với một trace kiểm thử, kiểm tra:
+For a test trace, verify:
 
-1. HTTP/request span và stream subscription span có quan hệ cha–con đúng không?
-2. Span retrieval và model call có tương ứng với **đúng subscription/call ID**?
-3. Khi cancel, span còn mở mãi hay được kết thúc?
-4. Retry có tạo các spans attempts riêng và vẫn liên kết với request không?
-5. Sau scheduler switch, có spans mồ côi hoặc request ID bị lấy nhầm từ thread khác không?
+1. Do the HTTP/request span and stream subscription span have the correct parent–child relationship?
+2. Do retrieval and model call spans correspond to the **correct subscription/call ID**?
+3. When cancelled, are spans properly closed instead of left open indefinitely?
+4. Do retries create separate attempt spans that remain linked to the request?
+5. After scheduler switches, are there orphan spans or request IDs leaked from another thread?
 
-Không đủ để kiểm tra “có một trace ID xuất hiện ở console”; cần xem cấu trúc trace và lifecycle.
+Checking that "a trace ID appears in the console" is not enough; inspect the trace structure and lifecycle.
 
-## 7. Đo time to first chunk, tổng thời gian và chi phí
+## 7. Measuring Time to First Chunk, Total Duration, and Cost
 
-Streaming tạo nhiều mốc thời gian; nên đặt tên metric mô tả **đúng ranh giới**.
+Streaming produces multiple timestamps; metric names should describe **exact boundaries**.
 
-| Số đo | Bắt đầu → kết thúc | Dùng để | Lưu ý |
+| Measurement | Start → End | Used For | Notes |
 | --- | --- | --- | --- |
-| **Time to first non-empty chunk (TTFC)** | Subscription → `onNext` đầu có nội dung | Khả năng phản hồi bước đầu của service | Chưa chắc là token đầu hoặc bytes đến client |
-| **Time to first token (TTFT)** | Ranh giới provider đã định → token đầu được provider báo | Phản hồi đầu của model | Không thể suy ra chỉ từ `Flux<String>` chunks |
-| **End-to-end streaming latency** | HTTP request received → client nhận kết thúc | Trải nghiệm toàn bộ request | Phải đo thêm ở client/transport nếu muốn thời điểm nhận cuối |
-| **Subscription duration** | Bắt đầu subscription → complete/error/cancel | Vòng đời reactive stream | Cancel thường có thời lượng ngắn nhưng chưa phản ánh chi phí provider |
-| **Time between chunks** | `onNext` trước → `onNext` sau | Phát hiện gián đoạn hoặc buffering | Backpressure và transport có thể ảnh hưởng |
-| **Output token usage** | Số tokens theo provider/report | Phí và mức tiêu thụ tài nguyên | Không thay bằng count chunks hoặc độ dài ký tự |
-| **Estimated cost/request** | Tính theo usage và bảng giá/version | So sánh pipeline/model | Streaming bị hủy có thể thiếu usage cuối |
+| **Time to first non-empty chunk (TTFC)** | Subscription → first non-empty `onNext` | Initial responsiveness of the service | Not guaranteed to be the first token or bytes reaching the client |
+| **Time to first token (TTFT)** | Defined provider boundary → first token reported by provider | Initial responsiveness of the model | Cannot be inferred solely from `Flux<String>` chunks |
+| **End-to-end streaming latency** | HTTP request received → client receives end of stream | Full request experience | Must also be measured at client/transport for final receipt time |
+| **Subscription duration** | Subscription start → complete/error/cancel | Reactive stream lifecycle | Cancelled runs often have short durations that do not reflect provider cost |
+| **Time between chunks** | Previous `onNext` → next `onNext` | Detecting stalls or buffering | Backpressure and transport can affect this |
+| **Output token usage** | Token count per provider/report | Billing and resource consumption | Do not substitute chunk count or character length |
+| **Estimated cost/request** | Computed from usage and price table/version | Comparing pipelines/models | Cancelled streams may lack final usage |
 
-### Không trộn các nhóm dữ liệu
+### Do Not Mix Data Categories
 
-Một lần stream có thể phát 20 chunks và 120 output tokens; `chunks=20` không phải `output_tokens=20`. Khi dùng `ChatClient...stream().content()`, thường chỉ nhận nội dung đã cắt metadata ở mức ứng dụng. Nếu cần usage, hãy dùng API trả stream `ChatResponse` (khi phiên bản/provider hỗ trợ), response metadata hoặc dữ liệu tính phí mà provider cung cấp; **không giả định metadata xuất hiện trên mọi chunk**.
+A single stream might emit 20 chunks and 120 output tokens; `chunks=20` is not `output_tokens=20`. When using `ChatClient...stream().content()`, you usually receive only text content with application-level metadata stripped. If you need usage, use the API returning a stream of `ChatResponse` (when supported by your version/provider), response metadata, or provider billing data; **do not assume metadata appears on every chunk**.
 
-Nếu stream bị cancel ở giữa, provider có thể đã xử lý thêm tokens nhưng không trả usage cuối. Báo **usage unavailable/partial** hoặc ước tính có nhãn rõ ràng; không tự gán cost = 0.
+If a stream is cancelled mid-flight, the provider may have already processed additional tokens without returning final usage. Report **usage unavailable/partial** or a clearly labeled estimate; do not default cost to 0.
 
-### Đọc p95 cho đúng
+### Reading p95 Correctly
 
-Giả sử 1.000 subscriptions có:
+Suppose 1,000 subscriptions have:
 
-| Outcome | Số lượng | Tỷ lệ |
+| Outcome | Count | Share |
 | --- | ---: | ---: |
 | `completed` | 700 | 70% |
 | `cancelled` | 220 | 22% |
 | `error` | 80 | 8% |
 
-Nếu chỉ lấy p95 duration của **700 completed** thì con số này mô tả độ trễ các stream hoàn tất, **không** đại diện 1.000 subscriptions. Một stream bị hủy sau 40 ms có thể làm duration trung bình trông tốt hơn nhưng người dùng thực chất không nhận được câu trả lời. Nên báo p50/p95 theo outcome, error/cancel rate và tỷ lệ hoàn tất.
+If you take the p95 duration of only the **700 completed** runs, that number describes the latency of completed streams, **not** all 1,000 subscriptions. A stream cancelled after 40 ms can make average duration look better while the user actually received no answer. Report p50/p95 broken down by outcome, along with error/cancel rates and completion rate.
 
-Không mặc định mọi cancellation là trải nghiệm xấu: người dùng có thể chủ động dừng vì đã thấy đủ thông tin, hoặc ứng dụng cố ý dùng `take(1)` để lấy bản cập nhật đầu tiên. Muốn kết luận chất lượng UX phải có bối cảnh hành vi và ranh giới đo.
+Do not assume every cancellation represents a bad experience: users may intentionally stop once they have seen enough information, or the application may intentionally use `take(1)` to fetch the first update. Concluding UX quality requires behavioral context and clear measurement boundaries.
 
-## 8. Cancellation và backpressure trong thực tế
+## 8. Cancellation and Backpressure in Practice
 
-### 8.1. Những nguyên nhân phổ biến khiến stream bị hủy
+### 8.1. Common Causes of Stream Cancellation
 
-- Người dùng nhấn **Dừng sinh**, đóng trang hoặc điều hướng sang trang khác.
-- Kết nối HTTP/SSE/WebSocket ngắt; server hủy subscription upstream khi phát hiện disconnect.
-- Downstream gọi `take(1)`, `next()` hoặc `takeUntil(...)` sau khi có đủ dữ liệu.
-- `timeout(...)` phát tín hiệu lỗi cho downstream và hủy upstream.
-- Hủy do shutdown, timeout ở gateway, reverse proxy hoặc policy của ứng dụng.
+- The user clicks **Stop generating**, closes the page, or navigates to another route.
+- The HTTP/SSE/WebSocket connection drops; the server cancels the upstream subscription upon detecting disconnect.
+- Downstream calls `take(1)`, `next()`, or `takeUntil(...)` after receiving enough data.
+- `timeout(...)` emits an error downstream and cancels upstream.
+- Cancellation due to shutdown, gateway timeout, reverse proxy, or application policy.
 
-Tại một lớp, các nguyên nhân khác nhau có thể đều xuất hiện dưới `CANCEL`. Không suy ra “user clicked stop” từ `SignalType.CANCEL`; nếu cần phân loại, ghi thêm **reason** từ HTTP/UI/tool layer khi có nguồn đáng tin.
+At a single layer, different causes may all show up as `CANCEL`. Do not infer "user clicked stop" from `SignalType.CANCEL`; if classification is needed, record an additional **reason** from a trusted HTTP/UI/tool layer.
 
-### 8.2. Backpressure không phải lỗi
+### 8.2. Backpressure Is Not an Error
 
-Reactive Streams cho phép subscriber gọi `request(n)` để điều tiết số phần tử muốn nhận. Khi downstream chậm, các publisher hỗ trợ backpressure có thể điều chỉnh lượng dữ liệu gửi. Tuy nhiên, không phải mọi transport/model provider đều hỗ trợ tạm dừng việc sinh token tương ứng với downstream demand.
+Reactive Streams allows subscribers to call `request(n)` to regulate how many items they wish to receive. When downstream is slow, backpressure-aware publishers can pace data delivery. However, not every transport or model provider supports pausing token generation in lockstep with downstream demand.
 
-Có thể quan sát demand:
+You can observe demand:
 
 ```java
 Flux<String> observed = source
         .doOnRequest(n -> {
-            // Có thể ghi demand theo nhóm, không tạo metric
-            // cardinality cao cho mọi giá trị n của từng request.
+            // Demand can be recorded in buckets; do not create high-cardinality
+            // metrics for every raw n value on every request.
         })
         .doOnCancel(() -> {
-            // Cancellation được yêu cầu; tổng hợp outcome ở doFinally.
+            // Cancellation requested; aggregate outcome in doFinally.
         })
         .doFinally(signal -> {
             // ON_COMPLETE / ON_ERROR / CANCEL.
         });
 ```
 
-Đừng `collectList()` hoặc `blockLast()` trong đường xử lý HTTP streaming chỉ để lấy nội dung tổng hợp cho evaluation: điều này có thể làm mất lợi ích streaming, giữ dữ liệu lớn trong RAM hoặc block event-loop nếu dùng sai ngữ cảnh.
+Do not call `collectList()` or `blockLast()` inside an HTTP streaming path just to obtain aggregated text for evaluation: doing so defeats streaming benefits, buffers large payloads in memory, or blocks the event loop if used in the wrong context.
 
-### 8.3. Luồng bị hủy trước và sau chunk đầu tiên
+### 8.3. Streams Cancelled Before and After the First Chunk
 
-| Kịch bản | Chunks đã phát | TTFC có giá trị? | Outcome |
+| Scenario | Emitted Chunks | Valid TTFC? | Outcome |
 | --- | ---: | --- | --- |
-| Model trả hết nội dung | Nhiều | Có | completed |
-| Model kết thúc nhưng không phát chunk | 0 | Không; nên báo N/A | completed |
-| Client cancel ngay | 0 | Không; nên báo N/A | cancelled |
-| Client cancel khi đã nhận một phần | Nhiều | Có | cancelled |
-| Provider lỗi trước chunk đầu | 0 | Không; nên báo N/A | error |
-| Provider lỗi sau vài chunks | Nhiều | Có | error |
+| Model returns full content | Many | Yes | completed |
+| Model completes without emitting a chunk | 0 | No; report N/A | completed |
+| Client cancels immediately | 0 | No; report N/A | cancelled |
+| Client cancels after receiving partial output | Many | Yes | cancelled |
+| Provider fails before first chunk | 0 | No; report N/A | error |
+| Provider fails after a few chunks | Many | Yes | error |
 
-Từ bảng có thể thấy **không có TTFC** không đồng nghĩa model chậm: nó có thể hoàn tất rỗng, lỗi hoặc bị hủy trước khi phát chunk. Khi đo quality/usage, luôn gắn TTFC với outcome.
+The table shows that **missing TTFC** does not automatically mean the model was slow: it could have completed empty, errored, or been cancelled before emitting a chunk. When measuring quality/usage, always pair TTFC with the outcome.
 
-## 9. Retry, timeout và fallback thay đổi ý nghĩa của outcome
+## 9. Retry, Timeout, and Fallback Change What Outcome Means
 
-Các operator có thể chuyển đổi đường kết thúc:
+Operators can transform termination paths:
 
 ```java
 Flux<String> withTimeoutAndRetry = service.answerStream(question)
@@ -445,29 +445,29 @@ Flux<String> withTimeoutAndRetry = service.answerStream(question)
         .retry(2);
 ```
 
-Với cấu hình đó:
+With this configuration:
 
-1. `retry(2)` có thể subscribe lại nguồn tối đa hai lần **sau lần đầu thất bại**, tức tối đa ba attempts.
-2. `timeout` phát `TimeoutException` cho phía downstream khi quá hạn; đồng thời hủy subscription upstream.
-3. Observation **bên trong** `answerStream` có thể nhìn thấy `CANCEL` khi timeout hủy upstream, trong khi subscriber cuối nhìn thấy `ON_ERROR` nếu hết retry.
-4. Nếu retry sau khi đã gửi vài chunks cho client, người dùng có thể nhận **nội dung lặp** hoặc câu trả lời đổi hướng. Không tự áp dụng retry cho toàn bộ stream đã phát dữ liệu mà không có chiến lược phát lại/khử trùng.
-5. Các attempts có thể phát sinh **token và chi phí riêng**, kể cả khi chỉ attempt cuối tạo câu trả lời thành công.
+1. `retry(2)` can re-subscribe to the source up to two times **after the initial failure**, meaning up to three attempts total.
+2. `timeout` emits a `TimeoutException` downstream when exceeded while cancelling the upstream subscription.
+3. An observation **inside** `answerStream` may see `CANCEL` when `timeout` cancels upstream, while the final subscriber sees `ON_ERROR` if retries are exhausted.
+4. If a retry occurs after chunks have already been sent to the client, the user may receive **duplicated content** or an answer that abruptly switches direction. Do not blindly apply retry to an already-emitting stream without a replay/deduplication strategy.
+5. Separate attempts can incur **separate tokens and costs**, even when only the final attempt produces a successful answer.
 
-Đây là một **ví dụ về cơ chế** và không phải cấu hình retry được khuyên dùng cho mọi ứng dụng. Với provider non-idempotent hoặc tool gây side effect, retry còn có thể thực thi lệnh nhiều lần; cần đặt retry ở mức và điều kiện lỗi đã được thẩm định.
+This is a **mechanism illustration** and not a recommended retry configuration for every application. With non-idempotent providers or side-effecting tools, retries can execute actions multiple times; place retries at a validated level and under vetted error conditions.
 
-### Ví dụ fallback làm thay đổi outcome
+### Example of Fallback Changing the Outcome
 
 ```java
 Flux<String> visible = service.answerStream(question)
         .onErrorResume(ex ->
-                Flux.just("Hiện chưa thể tạo câu trả lời."));
+                Flux.just("Unable to generate an answer right now."));
 ```
 
-Ở boundary của `answerStream`, attempt gốc có thể **ON_ERROR**. Ở boundary `visible` sau `onErrorResume`, subscriber nhận thông báo fallback rồi **ON_COMPLETE**. Cả hai đều là quan sát đúng **ở hai ranh giới khác nhau**. Nếu dashboard chỉ đếm completed cuối cùng, lỗi provider sẽ bị che khuất.
+At the `answerStream` boundary, the original attempt may end with **ON_ERROR**. At the `visible` boundary after `onErrorResume`, the subscriber receives the fallback message followed by **ON_COMPLETE**. Both are accurate observations **at two different boundaries**. If a dashboard only counts final completed streams, provider failures will be masked.
 
-## 10. Kết hợp với RAG, tool calling và quality evaluation
+## 10. Combining with RAG, Tool Calling, and Quality Evaluation
 
-Một request streaming RAG có thể thực hiện retrieval và tool calls trước khi phát chunk đầu tiên, hoặc có nhiều lượt model call. Vì vậy TTFC lớn không mặc định do model chậm.
+A streaming RAG request may execute retrieval and tool calls before emitting the first chunk, or perform multiple model call turns. Therefore, a large TTFC is not by default caused by a slow model.
 
 ```text
 request req-500
@@ -475,8 +475,8 @@ request req-500
   rerank                65 ms
   context_assembly      22 ms
   model attempt         subscribe
-    first nonempty chunk sau 210 ms
-    12 chunks đã phát
+    first nonempty chunk after 210 ms
+    12 chunks emitted
     client disconnect
     doFinally(CANCEL)
   evaluation
@@ -484,29 +484,29 @@ request req-500
     full_answer_quality = NOT_JUDGED
 ```
 
-Nếu yêu cầu chất lượng RAG, cần phân biệt:
+For RAG quality requirements, distinguish:
 
-- **Retrieval quality:** nguồn đã truy xuất có liên quan/đủ bằng chứng theo `Recall@K`, `Precision@K` và golden labels không?
-- **Final prompt evidence:** chunks/đoạn nào thực sự được chèn vào prompt của **lượt model call đã stream**?
-- **Partial answer:** những claims đã phát trước cancel có grounded/citation đúng không? Điều này chỉ chấm được nếu có đủ snapshot phần đã phát và rubric.
-- **Final answer:** chỉ có khi hoàn tất; không được dùng câu trả lời **chưa sinh xong** để đánh giá completeness như một câu trả lời hoàn chỉnh.
-- **Tool calling:** tool error, retry, nguồn trả về và model call sau tool phải có `call_id`/`tool_call_id` riêng.
+- **Retrieval quality:** are the retrieved sources relevant and sufficient according to `Recall@K`, `Precision@K`, and golden labels?
+- **Final prompt evidence:** which chunks/passages were actually inserted into the prompt of the **streaming model call turn**?
+- **Partial answer:** are the claims emitted prior to cancellation grounded/properly cited? This can only be scored if a sufficient snapshot of the emitted text and an appropriate rubric are available.
+- **Final answer:** exists only upon completion; an **incomplete** answer must not be scored for completeness as if it were a finished answer.
+- **Tool calling:** tool errors, retries, returned sources, and post-tool model calls must have distinct `call_id`/`tool_call_id` values.
 
-### Phân loại kết quả evaluation khi stream chưa hoàn tất
+### Classifying Evaluation Results When a Stream Is Incomplete
 
-| Outcome | Có thể chấm gì? | Không nên chấm như thế nào? |
+| Outcome | What Can Be Scored? | What Should Not Be Scored This Way? |
 | --- | --- | --- |
-| completed | Full answer correctness, completeness, groundedness, citation support | Không mặc định tốt chỉ vì hoàn tất |
-| cancelled sau nhiều chunks | Partial-claim groundedness, độ dài đã phát, cancel reason nếu có | Không gán “full answer incomplete” cho lỗi model nếu người dùng cố ý dừng |
-| cancelled trước chunk đầu | Pipeline/transport outcome và latency đến cancel | Không gán điểm answer relevance = 0 vì chưa có answer |
-| error sau nội dung một phần | Partial-claim correctness, failure stage, retry attempts | Không đánh đồng với từ chối hợp lý do thiếu evidence |
-| error trước chunk đầu | Provider/retrieval/tool failures và availability | Không tự chấm factual correctness |
+| completed | Full answer correctness, completeness, groundedness, citation support | Do not assume quality is good just because it completed |
+| cancelled after several chunks | Partial-claim groundedness, emitted length, cancel reason if available | Do not blame the model for "full answer incomplete" if the user intentionally stopped |
+| cancelled before first chunk | Pipeline/transport outcome and latency to cancel | Do not assign answer relevance = 0 when no answer existed |
+| error after partial content | Partial-claim correctness, failure stage, retry attempts | Do not equate with a valid refusal due to missing evidence |
+| error before first chunk | Provider/retrieval/tool failures and availability | Do not auto-score factual correctness |
 
-Khi chấm câu trả lời stream, cần có sự kiện **finalization** (hoặc xác nhận kết thúc hoàn chỉnh) để biết văn bản đã đủ. Nối mọi chunks rồi tự giả định thành một câu trả lời đầy đủ sẽ làm sai metric trên các request bị cancel/error.
+When scoring streaming answers, you need a **finalization** event (or confirmation of full completion) to know the text is complete. Concatenating all chunks and assuming they form a complete answer will distort metrics on cancelled/errored requests.
 
-## 11. Kiểm thử vòng đời với Reactor StepVerifier
+## 11. Testing the Lifecycle with Reactor StepVerifier
 
-Để kiểm tra instrumentation mà không gọi LLM thật, trước hết dùng publisher giả xác định được hoàn tất, lỗi và hủy. Phần sau dùng Reactor Test (`reactor-test`), JUnit 5 và `SignalType`.
+To test instrumentation without calling a real LLM, first use deterministic fake publishers for completion, error, and cancellation. The snippet below uses Reactor Test (`reactor-test`), JUnit 5, and `SignalType`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -577,34 +577,34 @@ public class StreamingLifecycleSignalsTest {
 }
 ```
 
-**Vì sao có `CountDownLatch`?** `doFinally` có thể chạy sau khi terminal signal được chuyển downstream; một test xác minh StepVerifier rồi đọc `AtomicReference` ngay đôi khi có race. Latch làm kết quả test ổn định hơn. Timeout 1 giây trong test chỉ là giới hạn chờ callback nội bộ, có thể điều chỉnh theo môi trường kiểm thử; không phải SLA của ứng dụng.
+**Why `CountDownLatch`?** `doFinally` can run after the terminal signal is delivered downstream; a test that verifies with `StepVerifier` and immediately reads `AtomicReference` can occasionally race. The latch makes test results deterministic. The 1-second timeout in the test is only an internal callback wait limit adjustable to the test environment; it is not an application SLA.
 
-### Các ca kiểm thử bổ sung
+### Additional Test Cases
 
-| Test | Publisher/operator | Kỳ vọng |
+| Test | Publisher/Operator | Expectation |
 | --- | --- | --- |
-| Không subscribe | Dựng publisher nhưng không gọi `subscribe` | Observation chưa start; không có termination metric |
-| Một subscriber completed | `Flux.just("a","b")` | Một observation started/stopped, outcome completed |
-| Hai subscribers cold | Subscribe hai lần `Flux.defer(...)` | Hai observation độc lập |
-| Hủy trước chunk đầu | `Flux.never()` + `thenCancel` | cancelled, chunk count 0, không có TTFC |
-| Hủy sau chunk | `Flux.just("a","b").take(1)` | Upstream có thể thấy CANCEL; downstream có thể completed |
-| Lỗi sau chunk đầu | `Flux.concat(Flux.just("a"), Flux.error(...))` | error; có partial chunks |
-| Fallback sau error | `onErrorResume` | Phân biệt upstream error và downstream completed |
-| Timeout | `timeout` với thời gian ảo | Downstream error, upstream cancel; không đợi thời gian thật |
-| Retry | `retry(2)` với publisher lỗi vài lần rồi thành công | Attempts được đếm riêng, request cuối có thể completed |
-| Thay scheduler | `publishOn`, `subscribeOn` | Không mất trace parent/correlation và không stop scope sai thread |
-| Streaming rỗng | `Flux.empty()` | completed, không có TTFC |
-| Client disconnect | Test HTTP integration/WebFlux | Cancellation lan đến upstream, observation kết thúc |
+| No subscribe | Build publisher without calling `subscribe` | Observation has not started; no termination metric |
+| Single completed subscriber | `Flux.just("a","b")` | One observation started/stopped, outcome completed |
+| Two cold subscribers | Subscribe twice to `Flux.defer(...)` | Two independent observations |
+| Cancel before first chunk | `Flux.never()` + `thenCancel` | cancelled, chunk count 0, no TTFC |
+| Cancel after chunk | `Flux.just("a","b").take(1)` | Upstream may see CANCEL; downstream may see completed |
+| Error after first chunk | `Flux.concat(Flux.just("a"), Flux.error(...))` | error; partial chunks present |
+| Fallback after error | `onErrorResume` | Distinguish upstream error and downstream completed |
+| Timeout | `timeout` with virtual time | Downstream error, upstream cancel; no real-time waiting |
+| Retry | `retry(2)` with publisher failing a few times then succeeding | Attempts counted separately, final request may complete |
+| Scheduler switch | `publishOn`, `subscribeOn` | Parent trace/correlation preserved and scope not closed on wrong thread |
+| Empty stream | `Flux.empty()` | completed, no TTFC |
+| Client disconnect | HTTP/WebFlux integration test | Cancellation propagates upstream, observation terminates |
 
-Trong Reactor Test, `StepVerifier.withVirtualTime(...)` giúp mô phỏng delay/timeout mà không phải chờ đồng hồ thật, nhưng các scheduler và publisher trong test phải được tạo đúng bên trong supplier để dùng thời gian ảo. Đừng dùng thời gian ảo để đánh giá latency provider thực tế.
+In Reactor Test, `StepVerifier.withVirtualTime(...)` helps simulate delays/timeouts without waiting on a wall clock, provided schedulers and publishers in the test are created inside the supplier so they use virtual time. Do not use virtual time to evaluate real provider latency.
 
-### Kiểm thử stream observation độc lập với API provider
+### Testing Stream Observations Independently of Provider APIs
 
-Có thể tạo một interface nội bộ trả `Flux<String>` hoặc một fake `ChatClient`/adapter để ép ba kết thúc khác nhau. Test số lần `Observation.start/stop` và kết quả `MeterRegistry` theo subscription, bao gồm retry. Việc test mỗi operator riêng lẻ không tự chứng minh Micrometer exporter đã gửi span đúng; cần thêm một test integration với registry/tracing handler thực.
+You can define an internal interface returning `Flux<String>` or a fake `ChatClient`/adapter to force all three termination modes. Assert `Observation.start/stop` counts and `MeterRegistry` outputs per subscription, including retries. Testing operators individually does not prove that the Micrometer exporter sends spans properly; add an integration test with a real registry/tracing handler.
 
-## 12. Streaming HTTP/SSE: observation kết thúc tại đâu?
+## 12. HTTP/SSE Streaming: Where Does the Observation End?
 
-Trong ứng dụng Spring WebFlux, controller có thể trả `Flux` dưới dạng Server-Sent Events (SSE). Ví dụ ở mức minh họa:
+In a Spring WebFlux application, a controller can return a `Flux` as Server-Sent Events (SSE). Illustrative example:
 
 ```java
 import org.springframework.http.MediaType;
@@ -636,22 +636,22 @@ public class StreamingAnswerController {
 }
 ```
 
-Spring WebFlux sẽ subscribe vào publisher khi xử lý response theo cơ chế reactive của framework. Khi client ngắt kết nối, cancellation **thường** được truyền upstream, nhưng thời điểm phát hiện phụ thuộc server, proxy, socket và cấu hình buffer; test integration cần xác minh thật. `doFinally(CANCEL)` ở service cho biết subscriber upstream đã hủy, **không xác nhận từng chunk đã đến browser**.
+Spring WebFlux subscribes to the publisher when handling the response according to the framework's reactive model. When the client disconnects, cancellation **typically** propagates upstream, though detection timing depends on server, proxy, socket, and buffer settings; integration tests should verify actual behavior. `doFinally(CANCEL)` in the service indicates that the upstream subscriber cancelled, **not whether each chunk reached the browser**.
 
-POST SSE cần client hỗ trợ đọc response stream (chẳng hạn Fetch API); `EventSource` gốc của trình duyệt thường dùng GET. Với câu hỏi có dữ liệu riêng tư, POST giúp tránh đặt nguyên văn câu hỏi vào URL; vẫn cần cơ chế xác thực, quyền truy cập và bảo vệ payload.
+POST SSE requires a client capable of reading streaming responses (such as the Fetch API); native browser `EventSource` typically uses GET. For questions containing private data, POST avoids putting raw question text in the URL; authentication, authorization, and payload protection are still required.
 
-### Hai loại thời gian kết thúc
+### Two Kinds of Completion Time
 
-1. **Upstream stream finalized:** service thấy complete/error/cancel và dừng observation.
-2. **HTTP delivery finalized:** server/client kết thúc việc truyền đến người dùng, có thể chậm hơn, thất bại riêng hoặc buffer.
+1. **Upstream stream finalized:** the service observes complete/error/cancel and stops the observation.
+2. **HTTP delivery finalized:** server/client finishes delivering bytes to the user, which may lag behind, fail independently, or be buffered.
 
-Để đánh giá trải nghiệm, cần đối chiếu thêm số liệu transport/client chứ không coi `doFinally(ON_COMPLETE)` của service là bằng chứng chắc chắn người dùng đã đọc đủ nội dung.
+To evaluate user experience, cross-reference transport/client telemetry rather than treating the service's `doFinally(ON_COMPLETE)` as conclusive proof that the user read the entire response.
 
-## 13. Quan sát streaming và regression giữa các phiên bản
+## 13. Streaming Observability and Regressions Across Versions
 
-Khi thay prompt, model hoặc pipeline RAG, không chỉ so tốc độ phát chunk. Cùng bộ test và yêu cầu, một cấu hình có thể có TTFC thấp nhưng tăng lỗi/cancel hoặc làm câu trả lời kém chính xác hơn.
+When changing prompts, models, or the RAG pipeline, do not compare chunk emission speed alone. On the same test suite and requirements, one configuration might achieve lower TTFC while increasing errors/cancellations or degrading answer accuracy.
 
-Một bản ghi per-subscription gợi ý:
+A suggested per-subscription record:
 
 ```json
 {
@@ -680,85 +680,85 @@ Một bản ghi per-subscription gợi ý:
 }
 ```
 
-Đây là **schema và số liệu minh họa**, không phải event mặc định Spring AI tự phát. Các trường `request_id`, `call_id` có thể nằm ở trace/audit thay vì metric labels. Nếu partial answer chứa dữ liệu nhạy cảm, không ghi raw chunks vào span attributes; lưu tham chiếu đến kho được phân quyền và mã hóa nếu cần phân tích.
+This is an **illustrative schema and sample data**, not a default event emitted automatically by Spring AI. Fields like `request_id` and `call_id` can live in traces/audit logs rather than metric labels. If partial answers contain sensitive data, do not store raw chunks in span attributes; store a reference to an access-controlled, encrypted store if analysis is required.
 
-| Chỉ số cùng bộ test (giả định) | Bản A | Bản B | Câu hỏi điều tra |
+| Metric on Same Test Suite (Hypothetical) | Version A | Version B | Investigation Question |
 | --- | ---: | ---: | --- |
-| Completion rate | 94% | 88% | B có nhiều cancel/error hơn vì sao? |
-| Cancellation rate | 3% | 7% | Có thay UI, timeout hoặc cách đo không? |
-| Error rate | 3% | 5% | Provider/tool lỗi hay operator biến lỗi? |
-| p95 TTFC của streams có chunk | 420 ms | 310 ms | B phản hồi đầu nhanh hơn, nhưng trên cùng population không? |
-| p95 subscription duration của completed | 2,0 s | 2,5 s | B mất thời gian hoàn tất lâu hơn |
-| Grounded answer rate trên completed | 0,89 | 0,86 | Chất lượng nội dung có giảm không? |
-| Cost per successful answer | 0,012 USD | 0,016 USD | Retry/reranker/usage tăng ở bước nào? |
+| Completion rate | 94% | 88% | Why does B have more cancellations/errors? |
+| Cancellation rate | 3% | 7% | Did UI, timeout, or measurement change? |
+| Error rate | 3% | 5% | Provider/tool error or operator-transformed error? |
+| p95 TTFC of streams with chunks | 420 ms | 310 ms | B responds faster initially, but on the same population? |
+| p95 subscription duration of completed | 2.0 s | 2.5 s | B takes longer to finish |
+| Grounded answer rate on completed | 0.89 | 0.86 | Did content quality degrade? |
+| Cost per successful answer | 0.012 USD | 0.016 USD | Which step increased retries/reranker/usage? |
 
-Không kết luận chỉ từ bảng tổng hợp. Có thể B phát chunk đầu nhanh hơn nhưng người dùng nhận ít câu trả lời hoàn chỉnh hơn; cần đối chiếu lỗi theo stage, client cancellations, provider attempts và dữ liệu chất lượng. `Grounded answer rate` chỉ trên completed có thể bị **thiên lệch chọn mẫu** nếu nhiều câu khó bị hủy và loại khỏi bộ chấm.
+Do not draw conclusions from the summary table alone. Version B might emit the first chunk faster yet deliver fewer complete answers to users; correlate errors by stage, client cancellations, provider attempts, and quality data. `Grounded answer rate` on completed streams alone may suffer from **selection bias** if harder questions are cancelled and excluded from evaluation.
 
-### Quy trình đối chiếu có kiểm soát
+### Controlled Comparison Workflow
 
-1. Cố định `dataset`, corpus, truy vấn, quyền, prompt và model nếu chỉ thử transport/streaming.
-2. Ghi `publisher boundary`, subscription/attempt IDs, terminal reason, thời gian chunk đầu, thời gian đến terminal và số chunks.
-3. Đo provider/tool calls, input/output tokens, retries và chi phí ở tầng chúng thực sự được báo cáo.
-4. Chỉ chấm **full answer** trên kết quả hoàn chỉnh; định nghĩa phép chấm partial riêng.
-5. Tách completed/cancelled/error khi báo latency và quality, bao gồm tỷ lệ thiếu usage.
-6. Dùng cùng quy tắc instrumentation và version judge khi so các phiên bản pipeline/model/prompt.
-7. Duyệt các case có outcome đổi từ completed sang cancelled/error, đặc biệt khi đổi timeout, buffer và cơ chế reconnect.
+1. Fix `dataset`, corpus, queries, permissions, prompt, and model if testing transport/streaming changes alone.
+2. Record `publisher boundary`, subscription/attempt IDs, terminal reason, time to first chunk, time to terminal, and chunk count.
+3. Measure provider/tool calls, input/output tokens, retries, and cost at the layer where they are actually reported.
+4. Score **full answers** only on completed outputs; define partial evaluation separately.
+5. Separate completed/cancelled/error when reporting latency and quality, including the rate of missing usage.
+6. Use consistent instrumentation rules and judge versions when comparing pipeline/model/prompt versions.
+7. Inspect cases whose outcome shifted from completed to cancelled/error, especially after changing timeouts, buffers, or reconnect behavior.
 
-## 14. Những lỗi instrumentation cần tránh
+## 14. Instrumentation Mistakes to Avoid
 
-| Lỗi triển khai | Hậu quả | Cách khắc phục |
+| Implementation Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Start observation khi tạo publisher | Stream không subscribe vẫn tạo observation treo | Start trong `Flux.defer` hoặc subscription lifecycle hook |
-| Stop chỉ ở `doOnComplete` | Error/cancel không đóng observation | Dùng `doFinally` cho cleanup |
-| Ghi một observation dùng chung cho nhiều subscribers | Trộn latency, outcome và spans | Tạo state riêng cho mỗi subscription |
-| Mở Scope ở thread A và đóng ở thread B | Context rò/sai parent span | Dùng Reactor context propagation tương thích |
-| Coi `ON_COMPLETE` nghĩa là “client đã đọc hết” | Overstate trải nghiệm | Đo transport/client riêng |
-| Coi `CANCEL` luôn là lỗi provider | Chẩn đoán sai | Ghi boundary, downstream reason và policy timeout |
-| Gộp retry attempts vào một outcome success | Che provider errors, cost và latency | Đo từng attempt và request-level outcome |
-| Coi số chunks là số tokens | Ước tính chi phí sai | Dùng provider usage, trạng thái missing/partial |
-| Chấm partial answer như full answer | Completeness bị đánh giá sai | Tách partial quality và full quality |
-| Đưa request ID, raw chunks vào metric labels | Cardinality cao, rò dữ liệu | Labels cardinality thấp, evidence ở kho có quyền |
-| Quên test cold/hot/`share`/`cache` | Số subscriptions không giống số provider calls | Công bố semantics của publisher và điểm đo |
+| Starting observation on publisher creation | Unsubscribed streams leave dangling observations | Start inside `Flux.defer` or subscription lifecycle hook |
+| Stopping only in `doOnComplete` | Error/cancel fails to close the observation | Use `doFinally` for cleanup |
+| Sharing one observation across subscribers | Mixes latency, outcomes, and spans | Create separate state per subscription |
+| Opening Scope on thread A and closing on thread B | Context leak or wrong parent span | Use compatible Reactor context propagation |
+| Treating `ON_COMPLETE` as "client read everything" | Overstates user experience | Measure transport/client separately |
+| Treating `CANCEL` as always a provider fault | Misdiagnosis | Record boundary, downstream reason, and timeout policy |
+| Collapsing retry attempts into one success outcome | Hides provider errors, cost, and latency | Measure each attempt and request-level outcome |
+| Treating chunk count as token count | Wrong cost estimates | Use provider usage and missing/partial status |
+| Scoring partial answers as full answers | Misjudges completeness | Separate partial quality and full quality |
+| Putting request IDs or raw chunks in metric labels | High cardinality, data leakage | Use low-cardinality labels; keep evidence in access-controlled store |
+| Forgetting to test cold/hot/`share`/`cache` | Subscription count diverges from provider call count | Document publisher semantics and measurement point |
 
-### Hot publisher và chia sẻ subscription
+### Hot Publishers and Shared Subscriptions
 
-Với `share()`, nhiều người đăng ký có thể nhận dữ liệu từ **một upstream subscription**; với `cache()`, subscriber đến sau có thể nhận dữ liệu phát lại mà không tạo provider call mới. Nếu observation đặt trước hoặc sau `share/cache`, số lượt quan sát và thời gian có thể rất khác.
+With `share()`, multiple subscribers can receive items from **one upstream subscription**; with `cache()`, late subscribers may receive replayed items without triggering a new provider call. Whether an observation sits before or after `share/cache` dramatically changes observed counts and durations.
 
-Vì vậy cần hỏi: **“Đang đo subscriber của UI, upstream provider call hay cả hai?”**. Đặt instrumentation ở ranh giới phù hợp và kiểm tra bằng test có nhiều subscribers.
+Therefore ask: **"Are we measuring the UI subscriber, the upstream provider call, or both?"** Place instrumentation at the appropriate boundary and verify with multi-subscriber tests.
 
-## 15. Bài thực hành
+## 15. Practice Exercise
 
-Giả sử một endpoint Spring AI streaming trả lời câu hỏi về chính sách. Ba lần chạy giả định:
+Suppose a Spring AI streaming endpoint answers policy questions. Three hypothetical runs:
 
-| Lượt | Sự kiện | Thông tin bổ sung |
+| Run | Events | Additional Info |
 | --- | --- | --- |
-| **A** | Subscribe tại 0 ms, chunk đầu 150 ms, hoàn tất ở 1.200 ms | 25 chunks, có usage provider |
-| **B** | Subscribe tại 0 ms, chunk đầu 210 ms, client cancel ở 600 ms | 8 chunks, không có usage cuối |
-| **C** | Subscribe tại 0 ms, provider lỗi ở 800 ms, không phát chunk | Lỗi network, chưa có answer |
+| **A** | Subscribed at 0 ms, first chunk at 150 ms, completed at 1,200 ms | 25 chunks, provider usage present |
+| **B** | Subscribed at 0 ms, first chunk at 210 ms, client cancelled at 600 ms | 8 chunks, no final usage |
+| **C** | Subscribed at 0 ms, provider errored at 800 ms, no chunks emitted | Network error, no answer |
 
-**Yêu cầu:**
+**Questions:**
 
-1. Cho biết `doFinally` nhận `SignalType` nào ở A, B, C.
-2. Tính TTFC và subscription duration của mỗi lượt; khi nào TTFC là `N/A`?
-3. Vì sao không được chấm B là “câu trả lời thiếu nội dung” theo cùng rubric completeness của A?
-4. Nếu ở B client bị timeout nhưng upstream observation thấy `CANCEL`, downstream có thể thấy tín hiệu gì?
-5. Nếu hệ thống triển khai `retry(2)` cho C, cần ghi thêm những gì?
-6. Nêu ba cách test vòng đời và hai loại telemetry phải liên kết để tìm nguyên nhân một đợt tăng cancellation.
+1. What `SignalType` does `doFinally` receive for A, B, and C?
+2. Compute TTFC and subscription duration for each run; when is TTFC `N/A`?
+3. Why must B not be scored as "answer missing content" using the same completeness rubric as A?
+4. If in B the client timed out while the upstream observation saw `CANCEL`, what signal might downstream observe?
+5. If the system implements `retry(2)` for C, what additional data should be recorded?
+6. Name three ways to test the lifecycle and two types of telemetry that must be linked to diagnose a spike in cancellations.
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. A là `ON_COMPLETE`; B là `CANCEL`; C là `ON_ERROR` **tại ranh giới subscription của bảng**.
-2. A: TTFC 150 ms, duration 1.200 ms. B: TTFC 210 ms, duration 600 ms. C: TTFC **N/A** do chưa có chunk, duration 800 ms.
-3. B chưa phát một câu trả lời cuối; completeness full answer không áp dụng theo cùng nghĩa. Có thể kiểm tra groundedness của những claim đã phát nếu giữ được snapshot partial và rubric tương ứng.
-4. Nếu operator `timeout` phía downstream phát `TimeoutException`, downstream có thể `ON_ERROR` trong khi upstream bị hủy và thấy `CANCEL`.
-5. Ghi `attempt_number`, từng terminal signal, lỗi, subscription duration, usage/chi phí nếu có, dữ liệu đã phát, và request-level outcome; tránh replay nội dung gây lặp ở client.
-6. Test `Flux.just` + complete, `Flux.error` + error, `Flux.never` + cancel bằng `StepVerifier`; bổ sung integration test client disconnect và timeout. Liên kết **trace theo stage/attempt** với **metrics outcome, latency và retry**, rồi đối chiếu chất lượng trên completed/partial.
+1. A is `ON_COMPLETE`; B is `CANCEL`; C is `ON_ERROR` **at the subscription boundary shown in the table**.
+2. A: TTFC 150 ms, duration 1,200 ms. B: TTFC 210 ms, duration 600 ms. C: TTFC **N/A** because no chunk was emitted, duration 800 ms.
+3. B never emitted a final answer; full-answer completeness does not apply in the same sense. You can evaluate groundedness of the already-emitted claims if a partial snapshot and matching rubric are retained.
+4. If a downstream `timeout` operator emits `TimeoutException`, downstream may see `ON_ERROR` while upstream is cancelled and sees `CANCEL`.
+5. Record `attempt_number`, each terminal signal, errors, subscription duration, usage/cost if available, emitted output, and the request-level outcome; avoid replaying content that causes duplicates on the client.
+6. Test `Flux.just` + complete, `Flux.error` + error, and `Flux.never` + cancel with `StepVerifier`; add integration tests for client disconnect and timeout. Link **per-stage/per-attempt traces** with **outcome, latency, and retry metrics**, then compare quality across completed and partial runs.
 
-## Ghi nhớ
+## Takeaways
 
-- **Publisher chưa phải execution:** stream kiểu cold chỉ khởi chạy khi subscribe; start observation theo subscription, không theo lúc dựng `Flux`.
-- **Complete/error/cancel là ba đường kết thúc khác nhau:** dùng `doFinally` để đóng observation trong cả ba; `doOnComplete` không đủ.
-- **Mỗi ranh giới có ý nghĩa riêng:** provider attempt, Reactor subscription, HTTP delivery và request người dùng có thể mang outcome khác nhau, đặc biệt khi timeout/retry/fallback.
-- **Không giữ thread-local Scope xuyên các asynchronous boundaries:** kiểm tra Micrometer–Reactor context propagation và quan hệ parent–child spans.
-- **Đo đúng số liệu:** TTFC khác TTFT, chunks khác tokens; cancellation không bảo đảm cost bằng 0; tách p95 và quality theo outcome.
-- **Gắn streaming với evaluation:** chỉ chấm full answer khi hoàn tất, đánh giá partial riêng và liên kết trace, prompt/model/corpus version, RAG evidence, token, chi phí và độ trễ để tìm nguồn gốc suy giảm.
+- **A publisher is not execution:** cold streams only start running upon subscription; start observations per subscription, not at `Flux` assembly time.
+- **Complete/error/cancel are three distinct termination paths:** use `doFinally` to close observations in all three; `doOnComplete` is insufficient.
+- **Each boundary has its own meaning:** provider attempt, Reactor subscription, HTTP delivery, and user request can have different outcomes, especially with timeout/retry/fallback.
+- **Do not hold a thread-local Scope across asynchronous boundaries:** verify Micrometer–Reactor context propagation and parent–child span relationships.
+- **Measure the right quantities:** TTFC differs from TTFT, chunks differ from tokens; cancellation does not guarantee zero cost; break down p95 and quality by outcome.
+- **Connect streaming with evaluation:** score full answers only upon completion, evaluate partial answers separately, and link traces, prompt/model/corpus versions, RAG evidence, tokens, cost, and latency to pinpoint the source of regressions.

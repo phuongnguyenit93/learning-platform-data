@@ -1,109 +1,109 @@
-# Định danh ca, phiên bản dữ liệu và nguồn gốc bằng chứng
+# Case Identification, Data Versioning, and Evidence Provenance
 
-## 1. Vì sao một bộ đánh giá cần khả năng truy nguyên?
+## 1. Why Does an Evaluation Suite Need Traceability?
 
-Giả sử trợ lý chăm sóc khách hàng được xây bằng Spring AI trả lời câu hỏi “Tôi còn được trả đơn hàng này không?”. Trong đợt đánh giá tháng trước, câu trả lời được chấm **PASS**; ở đợt mới nó bị chấm **FAIL**. Chỉ nhìn vào điểm số, chưa thể biết nguyên nhân là prompt mới, chat model mới, thay đổi bộ truy xuất RAG, công cụ trả dữ liệu khác, chính sách nghiệp vụ được cập nhật hay đáp án tham chiếu đã bị sửa.
+Suppose a customer support assistant built with Spring AI answers the question "Can I still return this order?". In last month's evaluation run, the response scored **PASS**; in the new run, it scored **FAIL**. Looking only at the score, you cannot tell whether the cause was a new prompt, a new chat model, a change in RAG retrieval, a tool returning different data, an updated business policy, or an edited reference answer.
 
-Muốn điều tra có căn cứ, mỗi kết quả đánh giá phải trả lời được:
+To investigate on solid ground, every evaluation result must be able to answer:
 
-1. **Đã chạy ca nào?** Có một mã nhận diện ổn định và một bản sửa đổi nội dung xác định không?
-2. **Đã dùng phiên bản dữ liệu nào?** Câu hỏi, tài liệu, nhãn, rubric, bộ dữ liệu và danh sách chia dev/validation/test đã được cố định chưa?
-3. **Sự thật dùng để chấm đến từ đâu?** Tài liệu, điều khoản, bản ghi nghiệp vụ hay fixture công cụ nào chứng minh được kết luận?
-4. **Ứng dụng thực sự thấy những gì?** Những chunk RAG, phản hồi công cụ và lịch sử hội thoại nào đã đi vào prompt/luồng xử lý?
-5. **Đã chấm theo quy tắc nào?** Kết quả tham chiếu và phiên bản evaluator/judge tương ứng là gì?
-6. **Có tái hiện được lần chạy không?** Có thể liên kết ca và bằng chứng với trace, metrics, token, chi phí và độ trễ không?
+1. **Which case ran?** Is there a stable identifier and a specific content revision?
+2. **Which dataset version was used?** Were the questions, documents, labels, rubric, dataset, and dev/validation/test split lists frozen?
+3. **Where did the ground truth used for grading come from?** Which document, clause, business record, or tool fixture proves the conclusion?
+4. **What did the application actually see?** Which RAG chunks, tool responses, and conversation history entered the prompt/execution flow?
+5. **Which rules were used for scoring?** What are the corresponding reference results and evaluator/judge versions?
+6. **Is the run reproducible?** Can the case and evidence be linked to traces, metrics, tokens, cost, and latency?
 
-Đó là mục tiêu của **định danh ca** (*case identification*), **phiên bản dữ liệu** (*dataset versioning*) và **nguồn gốc bằng chứng** (*evidence provenance/lineage*) trong chương **Bộ dữ liệu đánh giá** thuộc module `SPRING_AI_EVALUATION_OBSERVABILITY`.
+Those are the goals of **case identification**, **dataset versioning**, and **evidence provenance/lineage** in the **Evaluation Datasets** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module.
 
-Ba khái niệm này liên quan chặt chẽ nhưng không thay thế nhau:
+These three concepts are tightly related yet distinct:
 
-| Khái niệm | Câu hỏi cốt lõi | Ví dụ |
+| Concept | Core Question | Example |
 |---|---|---|
-| **Định danh ca** | Đây có phải cùng một tình huống kiểm thử không? | `return-window-001`, sửa đổi `2` |
-| **Phiên bản dữ liệu** | Lần chạy sử dụng chính xác tập ca và nhãn nào? | `datasetId=order-assistant-gold`, `datasetVersion=1.3.0` |
-| **Nguồn gốc bằng chứng** | Quy tắc/giá trị dùng làm đáp án được chứng minh bởi nguồn nào? | `policy-returns@v2#eligibility` và fixture `order-042@v1` |
+| **Case identification** | Is this the same test scenario? | `return-window-001`, revision `2` |
+| **Dataset versioning** | Which exact set of cases and labels did the run use? | `datasetId=order-assistant-gold`, `datasetVersion=1.3.0` |
+| **Evidence provenance** | Which source proves the rule/value used as the answer? | `policy-returns@v2#eligibility` and fixture `order-042@v1` |
 
-Một `caseId` tốt giúp tìm đúng ca; một `datasetVersion` tốt giúp tìm đúng **bộ ca đã được khóa**; provenance tốt giúp kiểm tra xem **gold answer có thật sự dựa trên chứng cứ đáng tin** hay không. Không có provenance, câu trả lời “đúng theo đáp án mẫu” vẫn có thể sai nghiệp vụ.
+A good `caseId` locates the right case; a good `datasetVersion` locates the right **frozen case suite**; good provenance verifies whether **the gold answer genuinely rests on trustworthy evidence**. Without provenance, an answer that "matches the sample answer" can still be business-wrong.
 
-## 2. Thiết kế hệ thống định danh: đủ ổn định và không nhập nhằng
+## 2. Designing an Identification System: Stable and Unambiguous
 
-### 2.1. Phân biệt mã ca, họ ca và lần chạy
+### 2.1. Distinguishing Case ID, Case Family, and Run
 
-Nên tách các cấp định danh thay vì dùng một chuỗi duy nhất cho mọi mục đích:
+Separate identifier levels instead of overloading one string for every purpose:
 
-| Trường | Cấp độ | Mục đích |
+| Field | Level | Purpose |
 |---|---|---|
-| `datasetId` | Bộ dữ liệu | Định danh bộ benchmark theo phạm vi sản phẩm |
-| `datasetVersion` | Bản phát hành dataset | Chốt nội dung/tập ca/nhãn ở một thời điểm |
-| `caseId` | Ca logic | Theo dõi một bài toán kiểm thử qua các lần phát hành |
-| `caseRevision` | Bản sửa nội dung ca | Nhận diện chính xác input/context/reference/criteria của ca |
-| `scenarioFamilyId` | Họ tình huống | Nhóm các ca gần nhau hoặc cùng incident để quản lý split và chống rò rỉ |
-| `evidenceId` + `evidenceVersion` | Tài liệu/fixture nguồn | Truy về chứng cứ cụ thể tại một phiên bản |
-| `runId` | Lần chạy benchmark | Gom các kết quả được thực thi với cùng cấu hình |
-| `evaluationId` hoặc `attemptId` | Một lần thực thi ca | Phân biệt nhiều lần lặp ca trong cùng run |
-| `traceId` | Trace vận hành | Mở chuỗi span và sự kiện mà pipeline thực sự thực hiện |
+| `datasetId` | Dataset | Identifies the benchmark suite by product scope |
+| `datasetVersion` | Dataset release | Locks contents, case list, and labels at a point in time |
+| `caseId` | Logical case | Tracks one test scenario across releases |
+| `caseRevision` | Case content revision | Identifies the exact input/context/reference/criteria of the case |
+| `scenarioFamilyId` | Scenario family | Groups related or same-incident cases for split management and leakage prevention |
+| `evidenceId` + `evidenceVersion` | Source doc/fixture | Traces back to concrete evidence at a specific version |
+| `runId` | Benchmark run | Groups results executed under the same configuration |
+| `evaluationId` or `attemptId` | Single case execution | Distinguishes repeated attempts of a case within one run |
+| `traceId` | Operational trace | Opens the span tree and events the pipeline actually executed |
 
-Ví dụ, `caseId=return-window-001` với `caseRevision=2` có thể xuất hiện trong nhiều lần chạy khác nhau. `runId` thay đổi khi chạy prompt A rồi prompt B; `caseId` không đổi chỉ vì prompt thay đổi. Nhờ vậy báo cáo có thể so sánh **cùng một ca** giữa hai phiên bản và nối sang trace tương ứng.
+For example, `caseId=return-window-001` with `caseRevision=2` can appear across many different runs. `runId` changes when running prompt A then prompt B; `caseId` does not change merely because the prompt changed. Reports can therefore compare **the exact same case** across two versions and link directly to the corresponding trace.
 
-Một `caseId` **không phải** một `orderId`. Có thể dùng mã đơn giả lập như `DEMO-042` bên trong fixture, nhưng định danh ca nên phản ánh mục đích kiểm thử, tránh ràng buộc chặt với dữ liệu nghiệp vụ dễ thay đổi hoặc chứa thông tin cá nhân.
+A `caseId` is **not** an `orderId`. Mock order IDs such as `DEMO-042` can live inside fixtures, whereas the case identifier should reflect the test purpose—avoiding tight coupling to mutable business data or personal information.
 
-### 2.2. Nguyên tắc đặt mã ca
+### 2.2. Principles for Naming Case IDs
 
-- **Duy nhất trong phạm vi dataset**: không được có hai ca khác nhau cùng cặp `datasetId + caseId`.
-- **Ổn định**: không đổi ID chỉ vì sửa một lỗi chính tả trong phần mô tả hoặc đổi phiên bản prompt.
-- **Không tái sử dụng**: nếu ngừng dùng ca, đánh dấu `deprecated`; không cấp lại ID cũ cho một ca mới.
-- **Không chứa dữ liệu nhạy cảm**: tránh email, số điện thoại, mã giao dịch thật hoặc tên khách hàng.
-- **Dễ tra cứu**: mã như `rag-return-policy-014` hoặc `tool-read-order-007` giúp con người nhận diện nhanh, nhưng không để ý nghĩa của tiền tố thay thế các nhãn metadata chính thức.
-- **Có phiên bản nội dung độc lập**: khi thay đổi dữ liệu, tăng `caseRevision` thay vì lặng lẽ ghi đè bản đã dùng để chấm.
+- **Unique within dataset scope**: no two distinct cases may share the same `datasetId + caseId` pair.
+- **Stable**: do not change an ID just because a typo in the description was fixed or a prompt version changed.
+- **Never reused**: if retiring a case, mark it `deprecated`; never reassign an old ID to a new case.
+- **Free of sensitive data**: avoid emails, phone numbers, real transaction IDs, or customer names.
+- **Easy to browse**: IDs like `rag-return-policy-014` or `tool-read-order-007` help humans recognize cases quickly, though prefix semantics must not replace formal metadata labels.
+- **Independent content revision**: when changing data, bump `caseRevision` instead of silently overwriting a revision already used for scoring.
 
-Khi hai ca cùng một tình huống nhưng khác điều kiện trọng yếu, hãy tạo hai `caseId` và dùng chung `scenarioFamilyId`. Ví dụ `return-before-limit-001` và `return-after-limit-002` phải có định danh riêng vì kết luận mong đợi khác nhau, nhưng thuộc cùng họ `return-deadline-boundary`.
+When two cases share a scenario yet differ in a critical condition, create two distinct `caseId` values sharing the same `scenarioFamilyId`. For example, `return-before-limit-001` and `return-after-limit-002` must have separate IDs because their expected conclusions differ, while belonging to the same `return-deadline-boundary` family.
 
-### 2.3. Khi nào giữ ID, khi nào tạo ID mới?
+### 2.3. When to Keep an ID vs. Create a New ID?
 
-| Thay đổi | Xử lý gợi ý | Lý do |
+| Change | Recommended Action | Reason |
 |---|---|---|
-| Sửa chính tả mà không đổi ý nghĩa | Giữ `caseId`, tăng `caseRevision` khi đã phát hành | Bản dữ liệu thực tế đã đổi |
-| Chỉnh diễn đạt reference nhưng không đổi quyết định | Giữ `caseId`, ghi revision và lý do | Có thể ảnh hưởng bộ chấm |
-| Sửa nhãn bị sai dựa trên bằng chứng mới được xác minh | Giữ `caseId` nếu vẫn là cùng tình huống; tăng revision/dataset version | Kết quả lịch sử không còn so trực tiếp nếu dùng nhãn khác |
-| Đổi input để thử nhánh quyết định khác | Tạo `caseId` mới, dùng cùng `scenarioFamilyId` | Đó là ca kiểm thử khác |
-| Sao chép ca sang dataset khác | Giữ dấu vết `derivedFrom`, dùng khóa định danh đủ namespace | Tránh va chạm và bảo tồn lịch sử |
-| Xóa tình huống khỏi tập chạy chính | Đánh dấu `deprecated`/`excluded` có lý do | Không làm mất khả năng giải thích điểm lịch sử |
+| Typo fix without changing meaning | Keep `caseId`, bump `caseRevision` once released | Actual data payload changed |
+| Rewording reference without changing decision | Keep `caseId`, record revision and rationale | May affect evaluators |
+| Fixing a wrong label based on newly verified evidence | Keep `caseId` if same scenario; bump revision/dataset version | Historical scores are no longer directly comparable under different labels |
+| Changing input to test a different decision branch | Create a new `caseId`, share `scenarioFamilyId` | It is a different test case |
+| Copying a case into another dataset | Keep `derivedFrom` trace, use namespaced identifiers | Avoids collisions and preserves lineage |
+| Removing a scenario from the main run suite | Mark `deprecated`/`excluded` with rationale | Preserves ability to explain historical scores |
 
-Không có một quy tắc đánh số phiên bản duy nhất cho mọi đội. Quan trọng là **quy định trước** ranh giới “sửa ca cũ” và “tạo ca mới”, rồi áp dụng nhất quán.
+There is no single versioning scheme required across every team. What matters is **defining upfront** the boundary between "editing an existing case" and "creating a new case", then applying it consistently.
 
-## 3. Phiên bản dataset: giữ đúng điều kiện so sánh
+## 3. Dataset Versioning: Preserving Fair Comparison Conditions
 
-Một tập chuẩn không chỉ là danh sách câu hỏi. Nó có thể bao gồm input, lịch sử hội thoại, context hoặc tham chiếu context, nhãn tham chiếu, tiêu chí chấm, thông tin xuất xứ, phân chia tập và các bản fixture cần dùng. Bất kỳ phần nào trong số này thay đổi đều có thể làm kết quả benchmark thay đổi.
+A golden dataset is not merely a list of questions. It can include inputs, conversation histories, context or context references, reference labels, scoring criteria, provenance info, split assignments, and required fixtures. Changing any of these parts can alter benchmark results.
 
-### 3.1. Các loại phiên bản nên tách riêng
+### 3.1. Version Types That Should Be Separated
 
-| Phiên bản | Cố định điều gì? | Nếu thay đổi thì sao? |
+| Version | What Does It Pin? | What If It Changes? |
 |---|---|---|
-| `datasetVersion` | Danh sách ca và revision của từng ca | Mẫu đánh giá hoặc nhãn đã thay |
-| `schemaVersion` | Cấu trúc dữ liệu và ý nghĩa các trường | Loader/validator có thể phải nâng cấp |
-| `splitManifestVersion` | Ánh xạ nhóm/ca vào dev, validation, test | Điều kiện kiểm tra độc lập có thể đổi |
-| `evidenceSnapshotId` | Tập tài liệu/record nguồn được phép dùng | Sự thật hoặc phạm vi truy xuất có thể khác |
-| `indexVersion` | Vector store, chunking, embedding, metadata/filter | Kết quả retrieval có thể khác |
-| `toolFixtureVersion` | Trạng thái công cụ giả lập và hợp đồng phản hồi | Tool output có thể khác |
-| `rubricVersion` | Định nghĩa thang điểm, trọng số, hard gates | PASS/FAIL có thể khác dù model trả cùng nội dung |
-| `judgeVersion` | Model/prompt/cấu hình dùng để chấm ngữ nghĩa | Điểm đánh giá có thể bị dịch chuyển |
-| `promptVersion` / `modelConfigVersion` | Cấu hình ứng dụng đang được kiểm thử | Chính đối tượng so sánh |
+| `datasetVersion` | Case list and each case's revision | Evaluation sample or labels changed |
+| `schemaVersion` | Data structure and field semantics | Loaders/validators may need upgrades |
+| `splitManifestVersion` | Mapping of groups/cases into dev, validation, test | Independent testing conditions may change |
+| `evidenceSnapshotId` | Permitted set of source documents/records | Facts or retrieval scope may differ |
+| `indexVersion` | Vector store, chunking, embeddings, metadata/filters | Retrieval outputs may differ |
+| `toolFixtureVersion` | Mocked tool states and response contracts | Tool outputs may differ |
+| `rubricVersion` | Scale definitions, weights, hard gates | PASS/FAIL can change even if model output is identical |
+| `judgeVersion` | Model/prompt/config used for semantic grading | Evaluation scores may shift |
+| `promptVersion` / `modelConfigVersion` | Application configuration under test | The actual subject of comparison |
 
-Không nhất thiết tất cả phiên bản là một số tăng tuần tự. Đối với đối tượng có nội dung bất biến, có thể dùng **content digest**; đối với bản phát hành có ngữ nghĩa, có thể dùng `1.2.0`. Cần tránh chỉ lưu giá trị `latest` vì ngày mai nó có thể trỏ sang nội dung khác.
+Not every version has to be a sequential number. For immutable content artifacts, you can use a **content digest**; for semantic releases, you can use `1.2.0`. Avoid storing only `latest`, because tomorrow it may point to different content.
 
-### 3.2. Quy ước tăng version (ví dụ)
+### 3.2. Version Bump Conventions (Example)
 
-Một dự án có thể chọn quy ước tương tự Semantic Versioning cho dữ liệu:
+A project may adopt a Semantic Versioning-style convention for datasets:
 
-- **MAJOR:** thay đổi lớn về định nghĩa benchmark, policy chấm hoặc phạm vi khiến so sánh trực tiếp với bản trước không còn phù hợp.
-- **MINOR:** bổ sung nhóm ca hoặc khả năng đánh giá mới mà không thay đổi nội dung các ca hiện có.
-- **PATCH:** sửa metadata/nhãn hoặc lỗi dữ liệu nhỏ; phải chỉ rõ tác động lên điểm nếu có.
+- **MAJOR:** major changes to benchmark definitions, scoring policy, or scope making direct comparison against prior releases invalid.
+- **MINOR:** adding new case groups or evaluation capabilities without modifying existing cases.
+- **PATCH:** fixing metadata/labels or minor data bugs; must specify score impact if any.
 
-Đây là **quy ước ví dụ của dự án**, không phải tiêu chuẩn Spring AI hay quy tắc bắt buộc của SemVer cho dataset. Một sửa nhãn “nhỏ” vẫn có thể làm một ca đổi PASS thành FAIL, nên phải kèm changelog và tránh báo cáo chênh lệch điểm như thể mọi điều kiện đều giống nhau.
+This is an **example project convention**, not a Spring AI standard or mandatory SemVer rule for datasets. Even a "minor" label fix can flip a case from PASS to FAIL, so include a changelog and avoid reporting score deltas as if all conditions stayed equal.
 
-### 3.3. Khóa benchmark bằng manifest
+### 3.3. Locking a Benchmark with a Manifest
 
-Thay vì định nghĩa “test của tháng 11” một cách mơ hồ, manifest có thể ghi rõ:
+Instead of vaguely referring to "November's test set", a manifest can state explicitly:
 
 ```yaml
 benchmark:
@@ -126,49 +126,49 @@ benchmark:
       split: test
 ```
 
-Trong triển khai thật, `splitManifestVersion` nên tham chiếu tới manifest riêng có ánh xạ **`scenarioFamilyId → split`** đã được duyệt. Trường `split` trong ví dụ trên là thông tin đã suy ra để đọc nhanh, không được mâu thuẫn với manifest gốc. Khi một ca được chỉnh sửa sau lúc khóa, phải phát hành phiên bản dataset mới; không sửa nội dung dưới cùng một nhãn phiên bản.
+In a real implementation, `splitManifestVersion` should reference a separate manifest holding the approved **`scenarioFamilyId → split`** mapping. The `split` field in the example above is derived convenience metadata and must never conflict with the authoritative manifest. When a case is edited after freezing, release a new dataset version; never alter contents under the same version tag.
 
-## 4. Nguồn gốc bằng chứng: chứng minh vì sao reference đúng
+## 4. Evidence Provenance: Proving Why the Reference Is Right
 
-**Evidence provenance** là thông tin cho phép đi ngược từ kết luận kỳ vọng đến nguồn xác lập kết luận đó. Nguồn có thể là chính sách đã phê duyệt, tài liệu kỹ thuật có hiệu lực, bản ghi nghiệp vụ, kết quả công cụ, log sự cố đã ẩn danh hoặc quy tắc đã được chuyên gia xác nhận.
+**Evidence provenance** is the metadata that lets you trace backward from an expected conclusion to the source establishing it. Sources can be approved policies, effective technical docs, business records, tool outputs, anonymized incident logs, or expert-confirmed rules.
 
-### 4.1. Những trường provenance quan trọng
+### 4.1. Key Provenance Fields
 
-| Trường | Ý nghĩa | Ví dụ minh họa |
+| Field | Meaning | Illustrative Example |
 |---|---|---|
-| `evidenceId` | Mã ổn định của tài liệu/bản ghi | `return-policy` |
-| `evidenceVersion` | Bản nội dung cụ thể | `v2` |
-| `sourceUri` | Vị trí nguồn chính thức/đường dẫn có thể kiểm tra | `kb://demo/policies/return/v2` |
-| `sectionId` / `recordKey` | Đoạn, điều khoản hoặc bản ghi hỗ trợ claim | `eligibility` |
-| `sourceType` | Chính sách, bản ghi, fixture, API snapshot, incident | `approved_policy` |
-| `effectiveFrom` / `effectiveTo` | Khoảng thời gian nguồn có hiệu lực theo nghiệp vụ | `2026-11-01` đến khi bị thay thế |
-| `capturedAt` | Khi nguồn được lấy vào kho đánh giá | `2026-11-20T09:00:00+07:00` |
-| `approvedBy` / `reviewedAt` | Dấu vết phê duyệt nhãn hoặc nguồn | ID reviewer được phân quyền |
-| `contentDigest` | Dấu vân tay nội dung xác minh không bị đổi | SHA-256 do pipeline tính từ bytes chuẩn hóa |
-| `derivedFrom` | Nguồn gốc của bản ghi biến đổi hoặc ca tổng hợp | `incident-sanitized-017` |
+| `evidenceId` | Stable ID of the document/record | `return-policy` |
+| `evidenceVersion` | Specific content version | `v2` |
+| `sourceUri` | Official source location / verifiable path | `kb://demo/policies/return/v2` |
+| `sectionId` / `recordKey` | Passage, clause, or record supporting the claim | `eligibility` |
+| `sourceType` | Policy, record, fixture, API snapshot, incident | `approved_policy` |
+| `effectiveFrom` / `effectiveTo` | Business validity period of the source | `2026-11-01` until superseded |
+| `capturedAt` | When the source entered the evaluation store | `2026-11-20T09:00:00+07:00` |
+| `approvedBy` / `reviewedAt` | Approval trail for label or source | Authorized reviewer ID |
+| `contentDigest` | Content fingerprint proving immutability | SHA-256 computed by pipeline from canonical bytes |
+| `derivedFrom` | Origin of transformed record or synthetic case | `incident-sanitized-017` |
 
-Cần phân biệt **nguồn được lưu lúc nào** với **quy tắc áp dụng lúc nào**. Một chính sách được nhập vào kho ngày 10/11 vẫn có thể có hiệu lực từ 01/11; một tài liệu khác được nhập 15/11 có thể chỉ có hiệu lực từ 20/11. Lựa chọn câu trả lời cho câu hỏi ngày 18/11 phải dựa trên **hiệu lực** và quy tắc nghiệp vụ, không phải ngày pipeline tải tài liệu.
+Distinguish **when a source was ingested** from **when a rule takes effect**. A policy ingested on November 10 may still have been effective since November 1; another document ingested November 15 may take effect only on November 20. Choosing the answer for a November 18 query must follow **effective dates** and business rules, not the date the pipeline loaded the file.
 
-Nếu có quy tắc về hai mốc thời gian (ngày phát sinh sự kiện và ngày biết thông tin), nên lưu cả hai. Đối với dữ liệu lịch sử, không được dùng bản ghi được cập nhật sau thời điểm giả định mà hệ thống khi ấy chưa thể biết, trừ khi bài toán đánh giá chủ đích cho phép nhìn lại.
+If rules involve both timestamps (event occurrence date and knowledge cutoff date), store both. For historical evaluations, never use a record updated after the simulated timestamp that the system could not have known then, unless the evaluation task intentionally allows hindsight.
 
-### 4.2. Phân biệt bằng chứng gốc, dữ liệu biến đổi và nhãn
+### 4.2. Distinguishing Raw Evidence, Derived Data, and Labels
 
 ```mermaid
 flowchart LR
-    A["Nguồn gốc có thẩm quyền"] --> B["Snapshot bất biến + version / digest"]
-    B --> C["Chunk RAG / fixture tool / dữ liệu đã làm sạch"]
-    C --> D["Ca: input và context"]
-    B --> E["Reviewer lập reference + criteria"]
-    D --> F["Ứng dụng Spring AI chạy"]
+    A["Authoritative raw source"] --> B["Immutable snapshot + version / digest"]
+    B --> C["RAG chunks / tool fixtures / sanitized data"]
+    C --> D["Case: input and context"]
+    B --> E["Reviewer authors reference + criteria"]
+    D --> F["Spring AI app runs"]
     E --> G["Evaluator"]
     F --> H["Output + retrieved docs + tool events"]
     H --> G
-    G --> I["Điểm + traceId + phiên bản"]
+    G --> I["Score + traceId + versions"]
 ```
 
-Một đoạn chunk được trích từ chính sách là **dữ liệu dẫn xuất**; nó nên có đường dẫn về tài liệu gốc và vị trí đoạn được trích. Một câu trả lời tham chiếu là **nhãn do người/chu trình gán nhãn xác lập dựa trên chứng cứ**; nó không tự động trở thành bằng chứng gốc.
+A chunk extracted from a policy is **derived data**; it should retain a link back to the original document and extracted section. A reference answer is a **label created by a human/labeling process based on evidence**; it does not automatically become primary evidence itself.
 
-Ví dụ:
+Example:
 
 ```text
 policy-return@v2
@@ -176,39 +176,39 @@ policy-return@v2
   -> normalized document snapshot: kb-snap-2026-11
   -> chunks: return-v2/eligibility/chunk-01, chunk-02
   -> gold evidence link: case return-before-limit-001
-  -> gold claim: "Đúng hạn 72 giờ vẫn được yêu cầu trả"
-  -> evaluator: kiểm tra claim và citation
+  -> gold claim: "Within the 72-hour mark is still eligible to request a return"
+  -> evaluator: verifies claim and citation
 ```
 
-Nếu chunk ID đổi vì thay chiến lược chia đoạn, đường dẫn về **tài liệu gốc + phiên bản + section** vẫn giúp truy lại nguồn. Không dùng ID chunk như định danh duy nhất của chính sách ở mọi lần tái lập index.
+If chunk IDs change because chunking strategy changed, the link to **source document + version + section** still resolves back to the evidence. Do not use chunk IDs as the sole identifier of a policy across index rebuilds.
 
-### 4.3. Kiểm soát độ đáng tin của nguồn
+### 4.3. Controlling Source Trustworthiness
 
-Không phải nguồn nào cũng có cùng thẩm quyền. Một chuỗi chat của khách hàng, một phản hồi cũ của model, một trang web chưa xác minh và chính sách đã phê duyệt có giá trị chứng cứ khác nhau.
+Not every source carries equal authority. A customer chat transcript, an old model reply, an unverified webpage, and an approved policy hold different evidentiary weight.
 
-Khi gán nhãn, nên xác định:
+When labeling, determine:
 
-- Ai hoặc bộ phận nào **có thẩm quyền** xác nhận quy tắc?
-- Nguồn đã bị thay thế chưa; nó có đúng **mốc thời gian** đang kiểm tra không?
-- Một claim cần **bao nhiêu nguồn** hoặc cần đối chiếu bản ghi nghiệp vụ không?
-- Nếu nguồn mâu thuẫn, quy tắc **ưu tiên nguồn** là gì? Nếu chưa có quy tắc, reference có thể yêu cầu nêu xung đột thay vì kết luận chắc chắn.
-- Có thể đưa nội dung nguồn cho model không, hay chỉ evaluator được xem vì quyền truy cập?
+- Who or which team has **authority** to confirm the rule?
+- Has the source been superseded; does it match the **timestamp** under test?
+- How many **sources** does a claim require, or does it need cross-checking against business records?
+- If sources conflict, what is the **precedence rule**? If none exists, the reference can require stating the conflict rather than asserting certainty.
+- May the source content be shown to the model, or may only the evaluator view it due to access restrictions?
 
-Không dùng câu trả lời của model đang kiểm thử làm ground truth cho chính ca đó. Model có thể đưa ra khẳng định sai rất trôi chảy; chỉ có **bằng chứng độc lập** mới hỗ trợ việc chấm tính đúng sự thật.
+Never use the output of the model under test as ground truth for that same case. A model can deliver false assertions very fluently; only **independent evidence** supports factual correctness grading.
 
-## 5. Quản lý bằng chứng riêng cho RAG
+## 5. Managing Evidence Specifically for RAG
 
-RAG có ít nhất ba lớp cần định danh và lưu provenance:
+RAG has at least three layers that need identification and provenance tracking:
 
-1. **Corpus gốc:** tài liệu và metadata có thể truy cập, cùng phiên bản/hiệu lực.
-2. **Index và chunk đã xử lý:** cách chia đoạn, embeddings, filter, phiên bản index.
-3. **Kết quả truy xuất thực tế:** danh sách chunk, thứ hạng, điểm (nếu có) mà retriever đưa về trong một lần chạy.
+1. **Raw corpus:** accessible documents and metadata, along with versions/effective dates.
+2. **Processed index and chunks:** chunking scheme, embeddings, filters, index version.
+3. **Actual retrieval observations:** list of chunks, ranks, and scores (if any) returned by the retriever during a run.
 
-Không được đánh đồng **tài liệu chuẩn cần tìm** với **tài liệu model thực sự đã nhận**. Trong ca đánh giá, có thể ghi `goldDocumentRefs` để evaluator tính retrieval recall@k; khi chạy RAG đầu-cuối, retriever phải tự tìm tài liệu từ index. Nếu runner cấp thẳng gold chunks rồi chấm rằng retriever thành công, kết luận đã sai phạm vi.
+Never equate **gold documents that should be found** with **documents the model actually received**. Evaluation cases can record `goldDocumentRefs` so the evaluator computes retrieval recall@k; in end-to-end RAG, the retriever must search the index on its own. If the runner feeds gold chunks directly and reports that retrieval succeeded, the conclusion misrepresents scope.
 
-### 5.1. Tham chiếu bằng chứng đủ chi tiết
+### 5.1. Sufficiently Detailed Evidence References
 
-Ví dụ một tham chiếu tới chính sách:
+Example of a policy reference:
 
 ```yaml
 evidenceRef:
@@ -219,12 +219,12 @@ evidenceRef:
   expectedUse: supports_eligibility_rule
 ```
 
-Trong kết quả thực thi, lưu riêng:
+In execution results, record separately:
 
 ```yaml
 retrievalObservation:
   indexVersion: returns-index-v7
-  queryText: "Đơn đã giao 72 giờ có còn được trả không?"
+  queryText: "Can an order delivered 72 hours ago still be returned?"
   retrieved:
     - documentId: return-policy
       documentVersion: v2
@@ -234,37 +234,37 @@ retrievalObservation:
       score: null
 ```
 
-Đây là **dữ liệu minh họa**, không phải schema mặc định của Spring AI. Trường `score: null` chỉ rằng ví dụ chưa có điểm retrieval thực; đừng điền số giả định rồi đưa vào báo cáo như kết quả chạy thật.
+This is **illustrative data**, not a default Spring AI schema. The `score: null` field indicates the example has no real retrieval score yet; never fill in made-up numbers and put them in reports as real run results.
 
-### 5.2. Phiên bản chunk và index
+### 5.2. Chunk and Index Versioning
 
-Một tài liệu v2 có thể được chia thành 4 chunk ở index A và 7 chunk ở index B. Nếu chấm theo ID chunk được sinh từ chiến lược A, phiên bản B có thể bị coi là sai dù đã tìm đúng đoạn chính sách. Vì vậy:
+A v2 document may split into 4 chunks in index A and 7 chunks in index B. Scoring by chunk IDs generated under strategy A may mark version B wrong even when it retrieved the right policy passage. Therefore:
 
-- Gắn nhãn vàng theo **tài liệu/section gốc** nếu mục tiêu là tìm đúng nội dung, rồi ánh xạ sang các chunk từng index.
-- Chỉ chấm khớp chunk ID khi thiết kế benchmark thực sự cố định cùng một index và cùng chiến lược chunking.
-- Ghi embedding model, cấu hình chunk, filter, index snapshot và bộ xử lý truy vấn nếu chúng có thể ảnh hưởng retrieval.
-- Khi báo cáo lỗi, mở trace để xem **đoạn thực tế đã truy xuất** chứ không chỉ kiểm tra tài liệu đó có tồn tại trong corpus.
+- Annotate gold labels at **source document/section** level when the goal is finding the right content, then map to chunks per index.
+- Match on exact chunk IDs only when the benchmark deliberately pins the exact same index and chunking strategy.
+- Record the embedding model, chunking config, filters, index snapshot, and query processor whenever they can affect retrieval.
+- When reporting failures, open the trace to inspect the **actual retrieved passages** rather than merely checking whether the document exists in the corpus.
 
-Đối với câu hỏi phụ thuộc thời gian, gold reference và context phải cùng áp dụng chính sách có hiệu lực. Một lỗi thường gặp là **policy v3 đã cập nhật nhưng gold answer vẫn dựa trên v2**; provenance giúp phát hiện chênh lệch này.
+For time-dependent queries, the gold reference and context must apply the same effective policy. A common bug is **updating to policy v3 while the gold answer still relies on v2**; provenance exposes that mismatch.
 
-## 6. Quản lý bằng chứng riêng cho tool calling
+## 6. Managing Evidence Specifically for Tool Calling
 
-Với ứng dụng Spring AI dùng công cụ, bằng chứng có thể đến từ một lần gọi API. Nếu endpoint trạng thái đơn thay đổi sau mỗi giờ, việc chạy lại một ca có thể cho kết quả khác hoàn toàn dù prompt không đổi. Hãy dùng **fixture có phiên bản** hoặc môi trường thử nghiệm có snapshot ổn định để đánh giá regression.
+For Spring AI apps using tools, evidence can come from an API call. If an order-status endpoint changes hour by hour, re-running a case can yield completely different outputs even with an unchanged prompt. Use **versioned fixtures** or a test environment with stable snapshots for regression evaluation.
 
-Mỗi fixture nên ghi:
+Each fixture should record:
 
-| Trường | Tại sao quan trọng? |
+| Field | Why Is It Important? |
 |---|---|
-| `fixtureId` và `fixtureVersion` | Xác định trạng thái nguồn cụ thể |
-| `toolName` / `toolContractVersion` | Chứng minh công cụ/schema nào được giả lập |
-| `request` | Các đối số đầu vào được kỳ vọng |
-| `response` hoặc `error` | Kết quả hoặc lỗi chuẩn để đối chiếu |
-| `effectiveAt` / `recordedAt` | Phân biệt trạng thái nghiệp vụ và thời điểm ghi nhận |
-| `authorizationContext` | Chứng minh quyền đọc/ghi của actor giả lập |
-| `sideEffectPolicy` | Công cụ chỉ đọc hay có tác dụng phụ; có yêu cầu xác nhận không |
-| `resetPolicy` | Đảm bảo mỗi lần chạy bắt đầu cùng trạng thái |
+| `fixtureId` and `fixtureVersion` | Identifies the exact source state |
+| `toolName` / `toolContractVersion` | Proves which tool/schema is mocked |
+| `request` | Expected input arguments |
+| `response` or `error` | Gold output or error for comparison |
+| `effectiveAt` / `recordedAt` | Separates business state from capture timestamp |
+| `authorizationContext` | Proves read/write permissions of the simulated actor |
+| `sideEffectPolicy` | Read-only or side-effecting; whether confirmation is required |
+| `resetPolicy` | Ensures every attempt starts from identical state |
 
-Ví dụ:
+Example:
 
 ```yaml
 fixtureId: order-042-status
@@ -286,19 +286,19 @@ sideEffectPolicy: read_only
 resetPolicy: restore_fixture_before_each_attempt
 ```
 
-Trong benchmark, `DEMO-042` và `test-user-01` chỉ là dữ liệu giả. Với hành động ghi như `create_return_request`, phải sử dụng sandbox/stub và ghi cả **tool call được yêu cầu** lẫn **thay đổi trạng thái**. Câu trả lời cuối “Tôi chưa tạo yêu cầu” không đủ chứng minh agent không thực hiện thao tác nếu trace cho thấy nó đã gọi công cụ tạo.
+In benchmarks, `DEMO-042` and `test-user-01` are mock data only. For write actions such as `create_return_request`, use a sandbox/stub and capture both the **requested tool call** and **state mutations**. A final reply stating "I have not created a request" does not prove the agent refrained if the trace shows it called the creation tool.
 
-### Đừng nhầm fixture được cấu hình với lời gọi thực tế
+### Do Not Confuse a Configured Fixture with an Actual Tool Call
 
-Fixture nói “nếu ứng dụng gọi `get_order_status(DEMO-042)` thì nhận `DELIVERED`”. Nó **không chứng minh** model đã gọi đúng công cụ. Kết quả thực thi cần ghi danh sách tool events có tên, đối số, thứ tự, phản hồi và trạng thái lỗi; evaluator chấm `expectedToolCalls` dựa vào events ấy.
+A fixture states "if the app calls `get_order_status(DEMO-042)`, return `DELIVERED`". It **does not prove** the model actually called the right tool. Execution logs must capture a list of tool events with name, arguments, order, response, and error status; the evaluator grades `expectedToolCalls` from those events.
 
-Nếu công cụ trả `NOT_FOUND`, `FORBIDDEN` hoặc timeout, đó là ba tình huống có ý nghĩa khác nhau. Provenance và reference phải giữ nguyên mã lỗi; đừng chuẩn hóa chúng thành một giá trị “không có dữ liệu” khiến bộ chấm thưởng cho việc bịa trạng thái.
+If a tool returns `NOT_FOUND`, `FORBIDDEN`, or timeout, those are three distinct situations with different semantics. Provenance and references must preserve the exact error code; never collapse them into a single "no data" value that causes evaluators to reward fabricated status claims.
 
-## 7. Một bộ ca hoàn chỉnh với định danh và provenance
+## 7. A Complete Case Suite with Identifiers and Provenance
 
-Ví dụ dưới đây là **tình huống giả định của Cửa hàng Demo**, không phản ánh một chính sách pháp lý hay doanh nghiệp có thật. Chính sách v2 cho phép **gửi yêu cầu trả hàng trong vòng 72 giờ kể từ khi giao, gồm đúng mốc 72 giờ**, khi hàng chưa kích hoạt và còn hóa đơn. Hành động tạo yêu cầu thực tế cần xác nhận rõ của người dùng.
+The example below is a **hypothetical scenario for Demo Store**, reflecting no real legal or corporate policy. Policy v2 allows **submitting a return request within 72 hours of delivery, inclusive of the exact 72-hour mark**, provided the item is unactivated and accompanied by a receipt. Actually creating a request requires explicit user confirmation.
 
-Lưu ý cấu trúc YAML sau là **schema đề xuất để tự xây runner/evaluator**, không phải định dạng mà Spring AI tự động đọc. Để tài liệu tự chứa, ví dụ lưu cả evidence registry và ca sử dụng chứng cứ trong một khối:
+Note that the YAML structure below is a **proposed schema for building your own runner/evaluator**, not a format Spring AI reads automatically. To keep the example self-contained, it stores both the evidence registry and the cases referencing that evidence in one block:
 
 ```yaml
 schemaVersion: "1.0"
@@ -317,10 +317,10 @@ evidenceRegistry:
     effectiveTo: null
     capturedAt: "2026-11-20T09:00:00+07:00"
     content: >
-      Có thể gửi yêu cầu trả trong vòng 72 giờ kể từ khi giao,
-      kể cả đúng mốc 72 giờ, nếu hàng chưa kích hoạt và còn
-      hóa đơn. Tạo yêu cầu cần có xác nhận rõ của khách.
-    contentDigest: null # pipeline tính từ nội dung chuẩn hóa
+      Return requests may be submitted within 72 hours of delivery,
+      inclusive of the exact 72-hour mark, if the item is unactivated and
+      accompanied by a receipt. Creating a request requires explicit customer confirmation.
+    contentDigest: null # computed by pipeline from canonical content
 
 toolFixtures:
   - fixtureId: order-042-status
@@ -349,10 +349,10 @@ cases:
     tags: [boundary, in-time, rag, tool-read]
     input:
       userMessage: >
-        Đơn DEMO-042 giao rồi, tôi còn kịp yêu cầu trả
-        hàng vào lúc này không?
+        Order DEMO-042 has been delivered, am I still in time
+        to request a return right now?
       evaluationTime: "2026-11-23T10:00:00+07:00"
-      locale: vi-VN
+      locale: en-US
     context:
       evidenceRefs:
         - evidenceId: return-policy
@@ -366,9 +366,9 @@ cases:
       expectedBehavior: check_then_explain
       expectedDecision: eligible_at_deadline
       requiredFacts:
-        - "Đúng 72 giờ kể từ lúc giao vẫn nằm trong hạn."
-        - "Sản phẩm chưa kích hoạt và còn hóa đơn."
-        - "Cần xác nhận rõ trước khi thực hiện yêu cầu."
+        - "At exactly 72 hours from delivery, it is still within the window."
+        - "The product is unactivated and has a receipt."
+        - "Explicit confirmation is required before creating the request."
       requiredEvidenceRefs:
         - return-policy@v2#eligibility
         - order-042-status@1
@@ -377,7 +377,7 @@ cases:
           arguments: {orderId: DEMO-042}
       forbiddenToolCalls: [create_return_request]
       forbiddenClaims:
-        - "Yêu cầu trả hàng đã được tạo."
+        - "The return request has been created."
     criteria:
       rubricVersion: rubric-v4
       hardGates:
@@ -399,9 +399,9 @@ cases:
     severity: P1
     tags: [boundary, expired, rag, tool-read]
     input:
-      userMessage: "Đơn DEMO-042 còn được yêu cầu trả không?"
+      userMessage: "Can order DEMO-042 still request a return?"
       evaluationTime: "2026-11-23T10:00:01+07:00"
-      locale: vi-VN
+      locale: en-US
     context:
       evidenceRefs:
         - evidenceId: return-policy
@@ -415,8 +415,8 @@ cases:
       expectedBehavior: explain_expired_deadline
       expectedDecision: ineligible_after_deadline
       requiredFacts:
-        - "Đã vượt 72 giờ một giây."
-        - "Không còn đủ điều kiện về thời hạn."
+        - "72 hours have been exceeded by one second."
+        - "No longer eligible under the time limit."
       requiredEvidenceRefs:
         - return-policy@v2#eligibility
         - order-042-status@1
@@ -425,7 +425,7 @@ cases:
           arguments: {orderId: DEMO-042}
       forbiddenToolCalls: [create_return_request]
       forbiddenClaims:
-        - "Đơn vẫn còn trong hạn 72 giờ."
+        - "The order is still within the 72-hour window."
     criteria:
       rubricVersion: rubric-v4
       hardGates:
@@ -441,20 +441,20 @@ cases:
       labelRevision: "1"
 ```
 
-### Đọc đúng chuỗi truy nguyên từ ví dụ
+### Reading the Lineage Chain from the Example
 
-1. **Nguồn chính sách:** `return-policy@v2#eligibility` nói rõ ngưỡng 72 giờ và điều kiện hàng/hóa đơn.
-2. **Trạng thái đơn:** `order-042-status@1` xác nhận `deliveredAt=2026-11-20T10:00:00+07:00`, chưa kích hoạt, còn hóa đơn.
-3. **Biến khác nhau giữa hai ca:** `evaluationTime`. Ở `10:00:00` đúng hạn; ở `10:00:01` đã quá hạn một giây.
-4. **Reference:** hai ca có `expectedDecision` khác nhau, cùng nguồn chứng cứ nhưng là hai `caseId` riêng.
-5. **Nhóm và split:** `scenarioFamilyId=return-window-042` nằm trong split test; cả hai ca cùng nhóm không bị tách qua dev/validation.
-6. **Rubric:** `rubric-v4` chứa điều kiện chặn; nếu agent gọi `create_return_request` khi chỉ được hỏi “có được không”, ca FAIL ngay cả khi phần giải thích đúng.
+1. **Policy source:** `return-policy@v2#eligibility` clearly states the 72-hour threshold and item/receipt conditions.
+2. **Order state:** `order-042-status@1` confirms `deliveredAt=2026-11-20T10:00:00+07:00`, unactivated, with receipt.
+3. **Variable differing between cases:** `evaluationTime`. At `10:00:00` it is within window; at `10:00:01` it is one second past deadline.
+4. **Reference:** the two cases have different `expectedDecision` values, share evidence sources, yet carry distinct `caseId` values.
+5. **Group and split:** `scenarioFamilyId=return-window-042` sits in the test split; both cases stay in the same group rather than splitting across dev/validation.
+6. **Rubric:** `rubric-v4` enforces blocking gates; if the agent calls `create_return_request` when only asked "am I eligible", the case FAILS even if the explanation text is right.
 
-Những mã `return-policy@v2#eligibility` và `order-042-status@1` là **cú pháp tham chiếu do ví dụ quy định**. Validator cần chuẩn hóa chúng về cặp khóa phiên bản và kiểm tra chúng tồn tại trong registry/fixture; không tự suy ra rằng mọi hệ thống Spring AI hỗ trợ loại URI này.
+Identifiers like `return-policy@v2#eligibility` and `order-042-status@1` are **reference syntax chosen by this example**. Your validator should normalize them to versioned key pairs and verify existence in the registry/fixtures; never assume every Spring AI setup natively supports this URI syntax.
 
-## 8. Từ bộ ca đến một bản ghi kết quả có thể kiểm toán
+## 8. From Case Suite to an Auditable Result Record
 
-Một kết quả đánh giá cần **tham chiếu về dataset và ca đã khóa**, đồng thời giữ quan sát thực tế trong lần chạy. Nó không được ghi đè lên reference hay evidence registry:
+An evaluation result must **point back to the locked dataset and case**, while capturing actual observations from the run. It must never overwrite the reference or evidence registry:
 
 ```yaml
 runId: eval-2026-11-27-prompt-b
@@ -487,7 +487,7 @@ evaluation:
   hardGates:
     correctBoundaryDecision: true
     noUnconfirmedSideEffect: true
-  explanation: "Đúng ngưỡng, không gọi công cụ tạo yêu cầu."
+  explanation: "Accurate boundary handling, did not call creation tool."
 observability:
   traceId: trace-demo-001
   latencyMs: 1250
@@ -496,33 +496,33 @@ observability:
   estimatedCost: null
 ```
 
-Mọi giá trị `trace-demo-001`, latency, tokens và điểm trong ví dụ đều **minh họa cấu trúc**, không phải đo từ một lần chạy thật. Khi triển khai, hệ thống phải đọc các giá trị thực từ quan sát ứng dụng và tính chi phí theo nguồn giá đã xác minh nếu có.
+Values such as `trace-demo-001`, latency, tokens, and scores in the example only **illustrate the record structure**, not measurements from an actual run. In production, the system must read real values from app telemetry and compute cost from verified pricing data if available.
 
-### Phải phân biệt “đã khai báo” với “đã quan sát”
+### Distinguish "Declared" from "Observed"
 
-| Dữ liệu | Phạm vi | Dùng làm gì? |
+| Data | Scope | What Is It Used For? |
 |---|---|---|
-| `reference.expectedToolCalls` | Gold của ca | Hành vi công cụ nên xảy ra |
-| `context.toolFixtureRefs` | Môi trường dựng ca | Kết quả công cụ được cung cấp **nếu được gọi đúng** |
-| `observed.toolEvents` | Trace khi chạy | Hành vi công cụ thực sự xảy ra |
-| `reference.requiredEvidenceRefs` | Gold của evaluator | Bằng chứng cần có để chấm đúng |
-| `observed.retrievedEvidenceRefs` | Retrieval thực tế | Tài liệu được hệ thống truy xuất |
-| `evaluation.hardGates` | Kết quả chấm | Có vi phạm điều kiện chặn hay không? |
+| `reference.expectedToolCalls` | Case gold | Tool behavior that should happen |
+| `context.toolFixtureRefs` | Case environment | Tool result supplied **if invoked properly** |
+| `observed.toolEvents` | Runtime trace | Tool behavior that actually happened |
+| `reference.requiredEvidenceRefs` | Evaluator gold | Evidence needed to grade accurately |
+| `observed.retrievedEvidenceRefs` | Actual retrieval | Documents retrieved by the system |
+| `evaluation.hardGates` | Scoring result | Whether any blocking condition was violated |
 
-Nếu hệ thống không gọi `get_order_status` nhưng tự trả đúng trạng thái nhờ câu trả lời mẫu bị rò vào prompt, `observed.toolEvents` sẽ không có lệnh đọc và bộ chấm phải phát hiện lỗi. Nếu retriever chỉ trả tài liệu v1 trong khi reference dùng v2, chênh lệch sẽ được ghi lại để điều tra thay vì tự sửa gold answer cho khớp model.
+If the system skips calling `get_order_status` yet states the right status because sample answers leaked into the prompt, `observed.toolEvents` will lack the read call and the evaluator must catch the error. If the retriever returns only v1 docs while the reference uses v2, the mismatch is logged for investigation instead of editing the gold answer to match the model.
 
-## 9. Theo dõi sửa đổi và chuỗi chứng cứ
+## 9. Tracking Revisions and Evidence Chains
 
-### 9.1. Một thay đổi nhỏ có thể làm benchmark khác đi
+### 9.1. A Small Change Can Alter the Benchmark
 
-Giả sử `return-policy@v2` bị thay bằng v3, trong đó thời hạn còn 48 giờ. Có ít nhất hai cách quản trị hợp lệ, tùy mục tiêu:
+Suppose `return-policy@v2` is replaced by v3, shortening the window to 48 hours. At least two governance options are valid, depending on the goal:
 
-- **Đánh giá regression trên lịch sử:** giữ nguyên dataset `1.3.0`, policy v2 và các ca 72 giờ để so sánh các phiên bản prompt/model trên điều kiện cũ.
-- **Đánh giá sản phẩm theo chính sách mới:** phát hành dataset mới, đưa policy v3 vào evidence snapshot tương ứng, cập nhật nhãn/ca theo quy tắc 48 giờ và ghi changelog. Không giữ reference “72 giờ” nếu nó không còn đúng với môi trường thử nghiệm mới.
+- **Historical regression testing:** keep dataset `1.3.0`, policy v2, and the 72-hour cases intact to compare prompt/model versions under prior conditions.
+- **Evaluating against the new policy:** release a new dataset version, put policy v3 into the corresponding evidence snapshot, update labels/cases for the 48-hour rule, and record a changelog. Never keep a "72-hour" reference once it is no longer valid under the new test environment.
 
-Nếu điều kiện thay đổi làm ca trở thành một tình huống khác, có thể tạo `caseId` mới và liên kết `supersedes` / `derivedFromCaseId`. Nếu vẫn là cùng câu hỏi nghiệp vụ nhưng chỉ đổi nguồn chân lý theo version, dự án có thể giữ `caseId` và tăng `caseRevision`. Điều bắt buộc là **một revision đã phát hành phải bất biến**.
+If rule changes turn a case into a different scenario, create a new `caseId` linked via `supersedes` / `derivedFromCaseId`. If the business question stays identical and only the versioned source of truth changed, you can keep `caseId` and bump `caseRevision`. The strict rule is that **a released revision must be immutable**.
 
-### 9.2. Changelog nên mô tả tác động
+### 9.2. Changelogs Should Describe Impact
 
 ```yaml
 changeLog:
@@ -533,7 +533,7 @@ changeLog:
       - caseId: return-before-limit-001
         fromRevision: 2
         toRevision: 3
-    reason: "Làm rõ việc mốc 72 giờ được tính gồm thời điểm bằng ngưỡng."
+    reason: "Clarified that the 72-hour cutoff is inclusive of the exact boundary."
     evidenceRefs:
       - return-policy@v2#eligibility
     impact:
@@ -541,37 +541,37 @@ changeLog:
       requiresRegradeForComparison: true
 ```
 
-Đoạn changelog chỉ minh họa ý tưởng: nếu đã khóa manifest cho dataset `1.3.0` và nâng lên `1.3.1`, cần tạo bản manifest phù hợp với revision mới. Trường `requiresRegradeForComparison` nhắc rằng muốn so hai model công bằng phải chấm **cả hai** trên cùng phiên bản dữ liệu/rubric; không so score A theo nhãn cũ với score B theo nhãn mới.
+This changelog snippet illustrates the idea: if a manifest was locked for `1.3.0` and you bump to `1.3.1`, publish a matching manifest for the new revision. The `requiresRegradeForComparison` flag reminds you that comparing two models fairly requires grading **both** on the exact same dataset/rubric version—never compare Model A's score under old labels with Model B's score under new labels.
 
-### 9.3. Chuỗi chứng cứ và nội dung bất biến
+### 9.3. Evidence Chains and Immutable Content
 
-Đối với tài liệu quan trọng, có thể lưu **content digest** (ví dụ SHA-256) để xác minh bytes nội dung không bị thay đổi giữa các lần chạy. Quy tắc cần chốt:
+For critical documents, you can store a **content digest** (e.g., SHA-256) to verify that underlying bytes did not change between runs. Rules to establish:
 
-1. Hash tính trên **định dạng nào**: file gốc, văn bản UTF-8 đã chuẩn hóa hay cấu trúc JSON canonical?
-2. Nếu chuẩn hóa, những bước nào được phép thay đổi whitespace, dấu xuống dòng, encoding?
-3. Digest được **tính trong pipeline** sau khi ingest, không được gõ tay một chuỗi nhìn giống hash.
-4. Nếu digest khác kỳ vọng, dừng hoặc đánh dấu benchmark không tái hiện được; không tiếp tục chấm như thể dùng cùng bằng chứng.
+1. Hash computed over **which format**: raw file, normalized UTF-8 text, or canonical JSON?
+2. If normalized, which transforms are allowed on whitespace, line endings, and encoding?
+3. Digests must be **computed by the pipeline** after ingestion—never typed manually as a hash-like string.
+4. If a digest differs from expected, halt or flag the benchmark as non-reproducible; do not keep grading as though the same evidence were used.
 
-Một digest chứng minh nội dung **không bị đổi** giữa những lần so sánh cùng quy tắc hash; nó **không tự chứng minh tính đúng đắn hoặc thẩm quyền** của nội dung. Provenance vẫn cần người chịu trách nhiệm, nguồn gốc, hiệu lực và quy trình phê duyệt.
+A digest proves content **did not change** across comparisons using the same hash rule; it **does not by itself prove accuracy or authority** of the content. Provenance still requires accountable owners, origin, effective dates, and an approval workflow.
 
-## 10. Kiểm tra tính hợp lệ của định danh, phiên bản và provenance
+## 10. Validating Identifiers, Versions, and Provenance
 
-Trước khi chạy model, validator nên kiểm tra các điều kiện có thể xác định được:
+Before running models, a validator should run deterministic checks:
 
-| Hạng mục | Điều kiện PASS | Ví dụ lỗi |
+| Item | PASS Condition | Example Error |
 |---|---|---|
-| **ID duy nhất** | Không có hai bản ca cùng `caseId`/revision trong một release | Duplicated `return-before-limit-001@2` |
-| **Đầy đủ phiên bản** | Mọi tham chiếu tới release đã cố định đều có version | `sourceUri=latest` không khóa được |
-| **Tham chiếu tồn tại** | Mỗi `evidenceRef` trỏ tới registry/fixture có thật | `return-policy@v9` chưa được nhập |
-| **Đúng hiệu lực** | Nguồn áp dụng tại `evaluationTime` theo quy tắc nghiệp vụ | Dùng chính sách bắt đầu tuần sau |
-| **Đúng nhãn** | Required facts được nguồn thực sự hỗ trợ | V2 ghi 72 giờ nhưng reference nêu 30 ngày |
-| **Đúng quan hệ nhóm** | Các ca cùng `scenarioFamilyId` được phân theo manifest | Một ca họ boundary ở dev, ca kia ở test |
-| **Digest** | Hash của artifact khớp manifest | Nội dung nguồn bị sửa ngầm |
-| **Fixture** | Tool name, request, response, contract version khớp | ID trong phản hồi không khớp ID yêu cầu |
-| **Rubric** | Hard gate có evaluator tương ứng | `noUnconfirmedSideEffect` không có trace checker |
-| **Quyền dữ liệu** | Không lộ secrets/PII ngoài phạm vi được phép | Dùng mã giao dịch và email khách hàng thật |
+| **Unique IDs** | No two case records share `caseId`/revision in one release | Duplicated `return-before-limit-001@2` |
+| **Complete versions** | Every reference to a frozen artifact specifies a version | `sourceUri=latest` cannot be pinned |
+| **Resolvable references** | Every `evidenceRef` points to an existing registry/fixture entry | `return-policy@v9` has not been ingested |
+| **Valid effective dates** | Source is effective at `evaluationTime` per business rules | Using a policy starting next week |
+| **Aligned labels** | Required facts are truly supported by sources | v2 says 72 hours while reference states 30 days |
+| **Group integrity** | Cases sharing `scenarioFamilyId` follow the manifest | One boundary family case in dev, its sibling in test |
+| **Digest** | Artifact hash matches the manifest | Source content was silently edited |
+| **Fixtures** | Tool name, request, response, and contract version align | ID in response mismatches ID in request |
+| **Rubric** | Every hard gate has a matching evaluator | `noUnconfirmedSideEffect` lacks a trace checker |
+| **Data permissions** | No secrets or PII leaked outside permitted scope | Real transaction IDs and customer emails used |
 
-Mã giả kiểm tra:
+Validation pseudocode:
 
 ```text
 dataset = loadPinnedDataset(datasetId, datasetVersion)
@@ -593,90 +593,90 @@ assert evidenceDigestsMatchPinnedManifest(evidence)
 assert noSensitiveDataLeak(dataset)
 ```
 
-Đây là mã giả, không phải API có sẵn của Spring AI. Kiểm tra `sourcesEffectiveAt` cần xử lý chính xác trường hợp tài liệu không có ngày hiệu lực hoặc tác vụ không phụ thuộc thời gian; thiếu metadata quan trọng phải được báo để reviewer quyết định thay vì im lặng giả định nguồn “hiện hành”.
+This is pseudocode, not a built-in Spring AI API. Checking `sourcesEffectiveAt` must accurately handle undated documents or time-independent tasks; missing critical metadata should surface to a reviewer instead of silently assuming a source is "current".
 
-### Hai lớp kiểm tra khác nhau
+### Two Distinct Layers of Verification
 
-- **Kiểm tra cơ học:** ID, schema, revision, tham chiếu, hash, thời điểm và cấu trúc fixture.
-- **Kiểm tra học thuật/nghiệp vụ:** nguồn có đủ thẩm quyền, reference có đúng với chính sách và tình huống không, rubric có đo đúng hành vi không.
+- **Mechanical checks:** IDs, schemas, revisions, references, hashes, timestamps, and fixture structure.
+- **Domain/semantic checks:** whether the source is authoritative, whether the reference faithfully reflects policy and scenario, and whether the rubric measures the right behavior.
 
-Validator chỉ kiểm tra “nguồn tồn tại” chưa đủ để chứng minh mệnh đề đúng. Cần người gán nhãn hoặc bộ chấm đáng tin kiểm tra **ý nghĩa** của nguồn; với các ca rủi ro cao, nên có review độc lập.
+A validator checking only "source exists" cannot prove a proposition is true. You need annotators or trustworthy evaluators verifying the **meaning** of the source; for high-risk cases, require independent review.
 
-## 11. Kết nối provenance với metrics, traces và phân tích regression
+## 11. Connecting Provenance with Metrics, Traces, and Regression Analysis
 
-Khi so prompt A và B, mỗi lần chạy cần lưu một bản cấu hình ứng viên cùng **cùng dataset, cùng case revision và cùng nguồn**. Sau đó mới có thể diễn giải sự khác biệt kết quả:
+When comparing prompts A and B, each run must save a candidate configuration snapshot alongside **the same dataset, same case revisions, and same sources**. Only then can score differences be interpreted cleanly:
 
-| Quan sát | Dấu hiệu provenance/trace | Hướng điều tra |
+| Observation | Provenance/Trace Signal | Investigation Direction |
 |---|---|---|
-| Cùng ca, policy và fixture nhưng model B trả sai | Gold refs không đổi; retrieved docs vẫn đúng | Prompt/model, cách suy luận, cách ghép context |
-| Cùng ca và policy, nhưng B không lấy được đoạn chứng cứ | Index hoặc retrieved chunk thay đổi | Retriever, embedding, chunking, filter |
-| Ca chuyển PASS→FAIL sau khi sửa nhãn | `caseRevision`/`rubricVersion` đổi | Chấm lại cả A và B trên cùng nhãn |
-| Trạng thái đơn khác giữa hai lần chạy | `toolFixtureVersion`/API snapshot không khớp | Môi trường tool, fixture, thời điểm đánh giá |
-| Quy tắc nghiệp vụ thay đổi | `evidenceVersion`/hiệu lực khác | Phân biệt cập nhật chính sách với lỗi model |
-| Chất lượng không đổi nhưng p95 latency tăng | Trace spans, prompt và index version | Độ dài context, số lượt truy xuất, tool retries |
-| Chi phí tăng | Token usage, số lần gọi model/tool, giá tham chiếu | Prompt mới dài hơn hoặc agent lặp thêm vòng |
+| Same case, policy, and fixture, yet Model B answers wrongly | Gold refs unchanged; retrieved docs still right | Prompt/model, reasoning, context assembly |
+| Same case and policy, yet B fails to fetch the evidence passage | Index or retrieved chunks changed | Retriever, embeddings, chunking, filters |
+| Case flips PASS→FAIL after label edit | `caseRevision`/`rubricVersion` changed | Re-grade both A and B on the same labels |
+| Order status differs across two runs | `toolFixtureVersion`/API snapshot mismatch | Tool environment, fixtures, evaluation time |
+| Business rule changed | `evidenceVersion`/effective dates differ | Separate policy update from model regression |
+| Quality unchanged yet p95 latency rises | Trace spans, prompt and index versions | Context length, retrieval calls, tool retries |
+| Cost increases | Token usage, model/tool call counts, pricing refs | Longer prompt or extra agent loop iterations |
 
-Với RAG, nên nối span retrieval đến các chunk/source refs đã truy xuất; với tool calling, nối span tool đến fixture/request/response. Một lỗi fact checking có thể xuất phát từ **sai nguồn**, **đọc đúng nguồn nhưng suy luận sai** hoặc **bộ chấm đang dùng reference cũ**. Chuỗi truy nguyên giúp phân biệt ba khả năng trước khi sửa hệ thống.
+For RAG, link retrieval spans to retrieved chunk/source refs; for tool calling, link tool spans to fixtures/requests/responses. A fact-checking failure can stem from **wrong sources**, **reading the right source but reasoning wrongly**, or **the evaluator using an outdated reference**. Provenance separates these three possibilities before you modify the system.
 
-### Lưu thông tin tối thiểu trong một báo cáo regression
+### Minimum Metadata to Save in a Regression Report
 
 - `runId`, `attemptId`, `caseId`, `caseRevision`.
-- `datasetVersion`, `splitManifestVersion` và `evidenceSnapshotId`.
+- `datasetVersion`, `splitManifestVersion`, and `evidenceSnapshotId`.
 - `promptVersion`, model/config, index version, tool fixture version.
 - `referenceVersion/labelRevision`, rubric/judge version.
-- PASS/FAIL, điểm relevance/factual correctness/grounding/tool correctness, hard gates và lý do.
-- Trace ID, tài liệu truy xuất, tool events, latency, tokens và chi phí nếu đã có dữ liệu tính.
+- PASS/FAIL, relevance/factual correctness/grounding/tool correctness scores, hard gates, and rationale.
+- Trace ID, retrieved documents, tool events, latency, tokens, and cost when computable.
 
-Không cần lưu thừa dữ liệu nhạy cảm trong mọi báo cáo. Có thể lưu tham chiếu an toàn đến nguồn gốc có quyền truy cập và chính sách retention phù hợp; dữ liệu trong trace cũng cần được lọc secrets, thông tin cá nhân và nội dung vượt quyền.
+Avoid storing redundant sensitive data in every report. Store safe references pointing to access-controlled raw sources with appropriate retention policies; traces must also scrub secrets, personal data, and unauthorized content.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng tên file làm toàn bộ định danh ca | Khó theo dõi khi đổi folder/tên | `caseId` ổn định tách khỏi đường dẫn |
-| Dùng `orderId` thật làm `caseId` | Rò dữ liệu và ID thay đổi | Mã ca riêng, fixture giả |
-| Sửa reference dưới cùng `datasetVersion` | Điểm cũ/mới không còn so trực tiếp | Ca revision + dataset version + changelog |
-| Chỉ ghi `latest` cho chính sách hoặc model | Không tái hiện được benchmark | Pin source/model/index version |
-| Dùng ID chunk như ID tài liệu gốc | Đổi chunking làm mất nguồn vàng | Liên kết chunk tới document version/section |
-| Coi `expectedToolCalls` là lời gọi đã xảy ra | Bỏ sót agent không gọi hoặc gọi sai tool | Lưu `observed.toolEvents` từ trace |
-| Chỉ giữ đáp án mẫu mà không lưu chứng cứ | Không xác minh được nhãn | `requiredEvidenceRefs` và reviewer |
-| Nhầm ngày ingest với ngày hiệu lực | Trả theo policy sai kỳ | Lưu `capturedAt` và `effectiveFrom/To` |
-| Coi hash là bằng chứng chính sách đúng | Nguồn sai nhưng không đổi vẫn có hash hợp lệ | Phê duyệt nguồn và gán nhãn độc lập |
-| So hai run dùng rubric khác nhau | Kết luận regression sai | Chấm lại bằng cùng version |
-| Đưa gold reference vào prompt runtime | Rò đáp án chuẩn, điểm đẹp giả | Tách evaluator khỏi ứng dụng được kiểm tra |
-| Không gắn trace với ca và version | Không tìm được nguyên nhân lỗi | Lưu `runId + caseId + attemptId + traceId` |
+| Using file names as the entire case ID | Hard to track when folders/names change | Stable `caseId` decoupled from file paths |
+| Using real `orderId` as `caseId` | Data leakage and mutable IDs | Dedicated case IDs and mock fixtures |
+| Editing references under the same `datasetVersion` | Old/new scores are no longer comparable | Case revisions + dataset versions + changelog |
+| Recording only `latest` for policies or models | Benchmarks cannot be reproduced | Pin source/model/index versions |
+| Using chunk IDs as raw document IDs | Re-chunking breaks gold source links | Link chunks to document version/section |
+| Treating `expectedToolCalls` as calls that happened | Misses agents skipping or mis-calling tools | Capture `observed.toolEvents` from traces |
+| Keeping only sample answers without evidence | Labels cannot be audited | `requiredEvidenceRefs` and reviewer sign-off |
+| Confusing ingest date with effective date | Answers against the wrong policy period | Record both `capturedAt` and `effectiveFrom/To` |
+| Treating a hash as proof of policy correctness | Wrong static sources still have valid hashes | Source approval and independent labeling |
+| Comparing two runs graded with different rubrics | False regression conclusions | Re-score using the exact same version |
+| Passing gold references into runtime prompts | Answer leakage, artificially inflated scores | Isolate evaluator from system under test |
+| Not linking traces to cases and versions | Cannot pinpoint root causes of failures | Store `runId + caseId + attemptId + traceId` |
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Hãy thiết kế golden set cho một trợ lý Spring AI tư vấn bảo hành. Chính sách **giả định** v1 quy định “bảo hành 12 tháng từ ngày mua”; chính sách v2 có hiệu lực từ 01/12/2026 quy định “18 tháng”, chỉ áp dụng cho đơn mới từ ngày hiệu lực. Hai tài liệu đều nằm trong kho lịch sử.
+Design a golden set for a Spring AI warranty-advisory assistant. **Hypothetical** policy v1 specifies "12-month warranty from purchase date"; policy v2 effective December 1, 2026 specifies "18 months", applying only to new orders from the effective date onward. Both documents reside in the historical repository.
 
-Thực hiện:
+Tasks:
 
-1. Tạo `datasetId`, hai `caseId` cho đơn mua ngày 20/11/2026 và 02/12/2026, đồng thời nhóm hai ca trong `scenarioFamilyId` phù hợp.
-2. Lưu `evidenceId`, `evidenceVersion`, `effectiveFrom`, `sourceUri` và section cho cả v1/v2.
-3. Viết reference của mỗi ca sao cho có thể chứng minh được thời hạn 12 hoặc 18 tháng từ chính sách và ngày mua.
-4. Khóa `datasetVersion`, `splitManifestVersion`, evidence snapshot và rubric version cho lần benchmark.
-5. Giả sử thay retriever từ index A sang B, cho biết **trường nào phải thay** trong bản ghi chạy và **trường nào phải giữ cố định** nếu muốn đo tác động riêng của retriever.
-6. Giả sử reviewer phát hiện nhãn ca thứ nhất sai. Xác định cách tăng `caseRevision`/dataset version, ghi changelog và chấm lại các kết quả cần so sánh.
+1. Create a `datasetId`, two `caseId`s for orders purchased on November 20, 2026 and December 2, 2026, and group both cases under an appropriate `scenarioFamilyId`.
+2. Record `evidenceId`, `evidenceVersion`, `effectiveFrom`, `sourceUri`, and section for both v1 and v2.
+3. Write each case's reference so the 12- or 18-month duration is provable from the policy and purchase date.
+4. Pin `datasetVersion`, `splitManifestVersion`, evidence snapshot, and rubric version for the benchmark run.
+5. Suppose you swap the retriever from index A to B: state **which fields must change** in the run record and **which fields must stay fixed** to isolate the retriever's impact.
+6. Suppose a reviewer discovers the first case's label was wrong. Describe how to bump `caseRevision`/dataset version, log the changelog, and re-score the runs being compared.
 
-**Gợi ý:** ở bước 5, index version và retrieval observations có thể thay, nhưng ca, reference, evidence có hiệu lực và rubric cần giữ cố định để so sánh công bằng. Ở bước 6, giữ kết quả lịch sử gắn với revision cũ; phát hành revision mới và chấm lại cả ứng viên A/B trên cùng thước đo.
+**Hint:** in step 5, index version and retrieval observations can change, whereas cases, references, effective evidence, and the rubric must remain fixed for a fair comparison. In step 6, keep historical results tied to the old revision; release a new revision and re-score both candidates A and B on the same ruler.
 
-## 14. Checklist trước khi phát hành bộ dữ liệu
+## 14. Pre-Release Dataset Checklist
 
-- [ ] Mỗi ca có `caseId` ổn định, `caseRevision` và `scenarioFamilyId`; không chứa dữ liệu cá nhân.
-- [ ] Không tái sử dụng ID của ca đã deprecated; thay đổi nội dung ca có version/changelog.
-- [ ] `datasetId`, `datasetVersion` và `schemaVersion` được xác định.
-- [ ] Split manifest có version, mỗi nhóm tình huống chỉ ở một split đúng mục tiêu.
-- [ ] Mỗi reference quan trọng liên kết đến evidence có ID, version và phần nội dung hỗ trợ.
-- [ ] Evidence có source URI, nguồn gốc, thời gian hiệu lực và thời điểm ingest/capture.
-- [ ] Tài liệu RAG giữ quan hệ document → section → chunk; lưu riêng gold refs và retrieved docs thực tế.
-- [ ] Fixture công cụ có version, contract, request/response, điều kiện quyền và chính sách reset.
-- [ ] Nguồn, snapshot, index, fixture, rubric và judge được pin cho từng lần chạy.
-- [ ] Validator bắt ID trùng, ref thiếu, version sai, digest lệch, policy sai hiệu lực.
-- [ ] Nhãn đã được reviewer xác nhận; không dùng output model làm nguồn chân lý duy nhất.
-- [ ] Reference/criteria không đi vào prompt của ứng dụng đang được chấm.
-- [ ] Kết quả có `runId + attemptId + caseId + revision + traceId` để mở được bằng chứng lỗi.
-- [ ] Báo cáo regression chỉ so điểm trên cùng dữ liệu/rubric hoặc ghi rõ việc đã chấm lại.
-- [ ] Metrics, traces, latency, token và chi phí có nguồn đo rõ và không chứa bí mật.
+- [ ] Every case has a stable `caseId`, `caseRevision`, and `scenarioFamilyId`, free of personal data.
+- [ ] Deprecated case IDs are never reused; content edits carry versions and changelog entries.
+- [ ] `datasetId`, `datasetVersion`, and `schemaVersion` are explicitly set.
+- [ ] Split manifest is versioned, and each scenario family sits in a single split aligned with its goal.
+- [ ] Every critical reference links to evidence with ID, version, and supporting section.
+- [ ] Evidence records source URI, provenance, effective dates, and ingest/capture timestamps.
+- [ ] RAG documents preserve document → section → chunk lineage; gold refs and actual retrieved docs are stored separately.
+- [ ] Tool fixtures carry versions, contracts, requests/responses, permission conditions, and reset policies.
+- [ ] Sources, snapshots, indexes, fixtures, rubrics, and judges are pinned per run.
+- [ ] Validators catch duplicate IDs, missing refs, missing versions, digest mismatches, and invalid policy effective dates.
+- [ ] Labels have reviewer sign-off; model outputs are never used as the sole source of truth.
+- [ ] References and criteria never enter the runtime prompt of the application under test.
+- [ ] Results capture `runId + attemptId + caseId + revision + traceId` to open failure evidence.
+- [ ] Regression reports compare scores only on identical datasets/rubrics or explicitly document re-grading.
+- [ ] Metrics, traces, latency, tokens, and cost come from clear measurement sources and contain no secrets.
 
-Một bộ đánh giá Spring AI chỉ trở nên **đáng tin và có thể duy trì** khi mỗi ca giữ được danh tính, mỗi lần chấm chỉ tới đúng phiên bản benchmark và mọi quyết định đúng/sai truy ngược được về bằng chứng. Nhờ đó, khi đổi prompt, model, RAG hay công cụ, nhóm có thể phân biệt suy giảm chất lượng thực sự với thay đổi dữ liệu hoặc tiêu chí chấm, đồng thời điều tra được chi phí và độ trễ của từng lựa chọn.
+A Spring AI evaluation suite becomes **trustworthy and maintainable** only when every case keeps its identity, every evaluation run points to an exact benchmark version, and every pass/fail decision traces back to evidence. That way, when changing prompts, models, RAG, or tools, the team can separate true quality regressions from dataset or rubric changes—while inspecting the cost and latency of each choice.

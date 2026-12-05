@@ -1,49 +1,49 @@
-# Lựa chọn CAS, thao tác sub-document hoặc giao dịch theo ràng buộc trong Spring Data Couchbase
+# Choosing CAS, Sub-Document Operations, or Transactions by Constraint in Spring Data Couchbase
 
-## 1. Bài toán thiết kế: cùng là cập nhật dữ liệu, nhưng cần ba mức bảo vệ khác nhau
+## 1. The Design Problem: All Three Write Data, Yet Each Needs a Different Protection Level
 
-Trong một hệ thống đào tạo dùng Spring Data Couchbase, có ba yêu cầu tưởng giống nhau:
+In a training platform built on Spring Data Couchbase, three seemingly similar requirements arise:
 
-1. **Sửa tiêu đề khóa học** mà không ghi đè bản cập nhật của quản trị viên khác.
-2. **Tăng số lượt xem khóa học** từ nhiều request mà không cần đọc và thay toàn bộ JSON.
-3. **Giữ một chỗ học và tạo bản ghi đăng ký** sao cho không xảy ra tình trạng đã trừ chỗ nhưng chưa có enrollment.
+1. **Edit a course title** without overwriting another administrator's update.
+2. **Increment a course's view count** across many requests without reading and replacing the entire JSON body.
+3. **Reserve a seat and create an enrollment record** so you never end up with a deducted seat and no enrollment.
 
-Cả ba đều ghi dữ liệu Couchbase, nhưng các ràng buộc về đồng thời và nguyên tử khác nhau. Vì vậy không nên chọn một API duy nhất cho mọi thao tác.
+All three write to Couchbase, yet their concurrency and atomicity constraints differ. You should not reach for one single API for every mutation.
 
-| Yêu cầu | Ranh giới cần bảo vệ | Lựa chọn thường hợp lý |
+| Requirement | Boundary to Protect | Usually Appropriate Choice |
 | --- | --- | --- |
-| Sửa đúng phiên bản đã đọc của **một document** | Phiên bản document ở mutation | **CAS** / Spring Data `@Version` |
-| Cập nhật một path hoặc nhiều path **trong cùng document**, tránh ghi toàn body | Atomic mutation ở mức document/path | **Sub-document operations**, kèm CAS nếu cần điều kiện phiên bản |
-| Một thao tác nghiệp vụ cần thay đổi **nhiều document** cùng commit | Ranh giới transaction nhiều document | **Couchbase transactions** |
-| Tăng bộ đếm không phụ thuộc snapshot | Phép tăng nguyên tử trên một giá trị | **Sub-document counter** hoặc KV counter phù hợp |
-| Trừ tồn kho phải không âm | Đọc và kiểm tra điều kiện trước khi ghi | **CAS + tính lại**, hoặc transaction khi đi kèm bản ghi khác |
-| Gửi email sau cập nhật database | Side effect ngoài Couchbase | **Outbox/idempotency**, không được giải quyết chỉ bằng CAS hay transaction |
+| Edit the exact read version of **one document** | Document version at mutation | **CAS** / Spring Data `@Version` |
+| Update one or more paths **within the same document**, avoiding full-body writes | Document/path-level atomic mutation | **Sub-document operations**, paired with CAS if version preconditions apply |
+| A business operation must mutate **multiple documents** in one commit | Multi-document transaction boundary | **Couchbase transactions** |
+| Increment a counter independent of snapshot checks | Atomic increment on a single value | **Sub-document counter** or appropriate KV counter |
+| Deduct inventory that must remain non-negative | Read and validate preconditions before write | **CAS + recomputation**, or transaction when paired with other records |
+| Send an email after database update | Side effect outside Couchbase | **Outbox/idempotency**, never solved by CAS or transactions alone |
 
-**Nguyên tắc quan trọng:** CAS, sub-document và transaction **không phải ba mức “mạnh dần” của cùng một tính năng**. Chúng giải quyết những chiều khác nhau:
+**Core principle:** CAS, sub-document operations, and transactions **are not three "progressively stronger" tiers of the same feature**. They address orthogonal dimensions:
 
-- **CAS** là một điều kiện phiên bản tại một mutation.
-- **Sub-document** là cách đọc/ghi một phần document với tính nguyên tử của thao tác trên document đó.
-- **Transaction** là cách phối hợp các thay đổi có tính nguyên tử trên nhiều document trong phạm vi được hỗ trợ.
+- **CAS** is a version precondition on a single mutation.
+- **Sub-document** reads/writes part of a document with single-document operation atomicity.
+- **Transactions** coordinate atomic changes across multiple documents within supported boundaries.
 
-Chúng có thể **kết hợp**. Một lệnh `mutateIn` có thể mang CAS; một transaction có thể đọc rồi thay đổi nhiều document; và một workflow transaction vẫn cần idempotency để chống request bị phát lại.
+They can **combine**. A `mutateIn` command can carry CAS; a transaction can read and modify multiple documents; and a transactional workflow still needs idempotency to guard against replayed requests.
 
-### Mục tiêu bài học
+### Lesson Goals
 
-Sau bài, người học có thể xác định ràng buộc nghiệp vụ và chọn API phù hợp; triển khai ví dụ bằng `CouchbaseRepository`, `CouchbaseTemplate` và Couchbase Java SDK; hiểu giới hạn của atomic sub-document counter; sử dụng transaction khi bất biến liên document đòi hỏi; thiết kế retry, idempotency, TTL/durability và kiểm thử đồng thời trước production.
+By the end of this lesson, you will be able to identify business constraints and choose the right API; implement examples with `CouchbaseRepository`, `CouchbaseTemplate`, and the Couchbase Java SDK; understand the limits of atomic sub-document counters; apply transactions when cross-document invariants require them; and design retries, idempotency, TTL/durability, and concurrency tests for production.
 
-## 2. Xác định ràng buộc trước khi chọn công nghệ
+## 2. Identify Constraints Before Picking Technology
 
-Trước khi hỏi “nên dùng CAS hay transaction?”, hãy trả lời bảy câu hỏi:
+Before asking "should I use CAS or a transaction?", answer seven questions:
 
-1. **Có bao nhiêu document cần thay đổi?** Một document hay nhiều document?
-2. **Bất biến nghiệp vụ nằm ở đâu?** Trong một field, nhiều field của một document, hay trên nhiều document?
-3. **Thao tác là phép biến đổi nào?** Tăng/giảm, đặt giá trị, sửa path, chuyển state hay tạo/xóa resource?
-4. **Có phải dựa trên bản người dùng đã xem?** Nếu có, cần điều kiện phiên bản từ client, không chỉ đọc mới ở server.
-5. **Mỗi lần request chỉ được áp dụng một lần logic?** Nếu có, cần operation ID/idempotency.
-6. **Khả năng tranh chấp và độ trễ ra sao?** Hot key với hàng nghìn writer hay form được sửa thỉnh thoảng?
-7. **Có side effect ngoài Couchbase?** Email, payment, message broker hay object storage?
+1. **How many documents must change?** One document or multiple documents?
+2. **Where do the business invariants live?** In one field, across multiple fields of one document, or across multiple documents?
+3. **What kind of transformation is it?** Increment/decrement, set a value, patch a path, transition state, or create/delete a resource?
+4. **Must it honor a snapshot the user viewed?** If yes, require a client version precondition rather than simply reading latest on the server.
+5. **Must each request apply logically at most once?** If yes, require an operation ID / idempotency.
+6. **What are the contention and latency characteristics?** A hot key hammered by thousands of writers or an occasional edit form?
+7. **Are there side effects outside Couchbase?** Email, payment, message broker, or object storage?
 
-Ví dụ document sức chứa:
+Example capacity document:
 
 ```text
 Bucket:      learning
@@ -60,70 +60,70 @@ ID:          course-capacity::acme::java-101
   "remainingSeats": 2,
   "reservedSeats": 0,
   "pageViews": 120,
-  "title": "Java căn bản"
+  "title": "Java Fundamentals"
 }
 ```
 
-Các thao tác cần thiết:
+Required operations:
 
-- Tăng `pageViews` từ 120 lên 121: không cần tải `title` và `remainingSeats` để ghi lại toàn bộ.
-- Đặt `title = "Java cơ bản"` khi admin đang sửa: có thể cần `@Version` và `If-Match`.
-- Đặt một chỗ: phải kiểm tra `status == OPEN` và `remainingSeats >= 1`.
-- Đặt chỗ và tạo `enrollment::acme::reg-17`: bất biến nằm trên **hai document**.
-- Gửi email xác nhận đăng ký: nằm **ngoài database**, cần cơ chế phát event và chống lặp riêng.
+- Increment `pageViews` from 120 to 121: no need to load `title` and `remainingSeats` just to rewrite the whole document.
+- Set `title = "Java Basics"` while an admin is editing: likely needs `@Version` and `If-Match`.
+- Reserve one seat: must verify `status == OPEN` and `remainingSeats >= 1`.
+- Reserve a seat and create `enrollment::acme::reg-17`: the invariant spans **two documents**.
+- Send a registration confirmation email: lives **outside the database**, needing separate event dispatch and deduplication.
 
-Không được chọn sub-document counter chỉ vì phép giảm số học ngắn gọn nếu nghiệp vụ yêu cầu không overbooking.
+Never pick a sub-document counter solely because arithmetic decrement looks concise if the business forbids overbooking.
 
-## 3. Cây quyết định lựa chọn
+## 3. Selection Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Có một command cần ghi Couchbase"] --> B{"Cần atomic commit trên nhiều document?"}
-    B -->|Có| T["Cân nhắc Couchbase transaction + idempotency"]
-    B -->|Không| C{"Chỉ thay đổi path/giá trị trong một document?"}
-    C -->|Có| D{"Thao tác có phụ thuộc một điều kiện đọc trước?"}
-    D -->|Không| E["Sub-document atomic mutation/counter"]
-    D -->|Có| F["Đọc cùng phiên bản + kiểm tra + mutateIn có CAS"]
-    C -->|Không| G{"Cần bảo vệ snapshot đã xem?"}
-    G -->|Có| H["CAS/@Version, có thể kết hợp HTTP If-Match"]
-    G -->|Không| I["Xem xét update theo trạng thái mới nhất hoặc overwrite có chủ đích"]
-    F --> J["Conflict -> revalidate hoặc báo lỗi"]
+    A["Have a command writing to Couchbase"] --> B{"Need atomic commit across multiple documents?"}
+    B -->|Yes| T["Consider Couchbase transaction + idempotency"]
+    B -->|No| C{"Change only paths/values in one document?"}
+    C -->|Yes| D{"Does operation depend on a pre-read condition?"}
+    D -->|No| E["Sub-document atomic mutation/counter"]
+    D -->|Yes| F["Read same version + validate + mutateIn with CAS"]
+    C -->|No| G{"Need to protect viewed snapshot?"}
+    G -->|Yes| H["CAS/@Version, optionally paired with HTTP If-Match"]
+    G -->|No| I["Consider update on latest state or intentional overwrite"]
+    F --> J["Conflict -> revalidate or report error"]
     H --> J
-    T --> K["Chỉ thao tác DB thuộc transaction; side effect dùng outbox"]
+    T --> K["Only DB ops join transaction; external side effects use outbox"]
 ```
 
-Cây trên đưa ra **điểm khởi đầu**, không thay việc đánh giá workload và tính năng được hỗ trợ trong phiên bản Couchbase/Spring Data/SDK đang dùng.
+This tree offers a **starting point**, not a substitute for evaluating your actual workload and the supported features of your Couchbase, Spring Data, and SDK versions.
 
-### 3.1. Bảng so sánh theo tính chất
+### 3.1. Property Comparison Table
 
-| Tiêu chí | CAS + whole-document replace | Sub-document mutation | Couchbase transaction |
+| Criterion | CAS + Whole-Document Replace | Sub-Document Mutation | Couchbase Transaction |
 | --- | --- | --- | --- |
-| Phạm vi chính | Một document | Một document, một/nhiều path | Nhiều document |
-| Đọc full body trước mutation | Thường có cho RMW | Không bắt buộc với counter/patch đơn giản | Tùy logic và thao tác |
-| Có thể kèm CAS | Có | Có, ở API hỗ trợ option | Transaction tự quản lý ranh giới và conflict |
-| Atomic sửa nhiều path trong cùng document | Có nếu replace toàn body thành công | Có với một request multi-spec hợp lệ | Có, nhưng thường không cần transaction cho chỉ một document |
-| Bảo vệ stale snapshot tự động | Khi **thực sự gửi CAS** | Chỉ khi dùng CAS hoặc phép atomic tự có semantics phù hợp | Theo contract transaction |
-| Điều kiện kiểm tra nhiều document | Không | Không | Có thể phối hợp nếu mọi thao tác cần thiết tham gia transaction |
-| Ghi JSON full body | Có | Không nhất thiết | Tùy mutation |
-| Rủi ro retry trùng nghiệp vụ | Có | Có | Vẫn có ở ranh giới request/side effect |
-| Chi phí ở hot key | CAS conflict có thể cao | Counter/patch có thể phù hợp hơn | Transaction contention/overhead có thể cao |
-| Thay thế idempotency? | Không | Không | Không |
-| Thay thế TTL/durability policy? | Không | Không | Không |
+| Primary scope | One document | One document, one or more paths | Multiple documents |
+| Read full body before mutation | Typically yes for RMW | Not required for simple counters/patches | Depends on logic and operations |
+| Can include CAS | Yes | Yes, on APIs supporting the option | Transaction manages boundaries and conflicts itself |
+| Atomically edit multiple paths in one document | Yes if full-body replace succeeds | Yes within one valid multi-spec request | Yes, though usually overkill for one document |
+| Automatic stale-snapshot protection | When **CAS is actually passed** | Only when CAS is passed or atomic op semantics match | Per transaction contract |
+| Cross-document condition checks | No | No | Can coordinate if all required ops join the transaction |
+| Writes full JSON body | Yes | Not necessarily | Depends on mutations |
+| Risk of duplicate business retries | Yes | Yes | Still exists at request/side-effect boundaries |
+| Cost on hot keys | CAS conflicts can be high | Counters/patches may fit better | Transaction contention/overhead can be high |
+| Replaces idempotency? | No | No | No |
+| Replaces TTL/durability policies? | No | No | No |
 
-## 4. Hiểu CAS: điều kiện phiên bản, không phải khóa lâu dài
+## 4. Understanding CAS: A Version Precondition, Not a Long-Lived Lock
 
-Couchbase lưu một token **CAS (Compare-And-Swap)** cho phiên bản document. Khi GET, SDK trả body và CAS tương ứng. Ở mutation có điều kiện, server so CAS mà caller gửi với CAS hiện hành.
+Couchbase stores a **CAS (Compare-And-Swap)** token per document version. On `GET`, the SDK returns the body and matching CAS. On a conditional mutation, the server compares the caller's CAS with the current CAS.
 
 ```text
 GET K -> body v0, CAS=c0
 REPLACE K, body v1, CAS=c0
         |
-        +-- vẫn c0 --> thành công, nhận CAS=c1
+        +-- still c0 --> success, receives CAS=c1
         |
-        +-- đã đổi  --> CAS mismatch, không ghi đè bản mới
+        +-- changed  --> CAS mismatch, newer version not overwritten
 ```
 
-CAS là token opaque 64 bit: **không tự tăng `cas+1`, không coi là số thứ tự nghiệp vụ hoặc timestamp**. Nó gắn với document ở đúng bucket/scope/collection. CAS của key A không dùng để ghi key B.
+CAS is a 64-bit opaque token: **never increment `cas+1`, treat it as a business sequence, or treat it as a timestamp**. It belongs to a document inside a specific bucket/scope/collection. Key A's CAS cannot write key B.
 
 ```mermaid
 sequenceDiagram
@@ -131,29 +131,29 @@ sequenceDiagram
     participant B as Admin B
     participant C as Couchbase
     A->>C: GET course K
-    C-->>A: title=Java căn bản, CAS c0
+    C-->>A: title=Java Fundamentals, CAS c0
     B->>C: GET course K
-    C-->>B: title=Java căn bản, CAS c0
-    A->>C: REPLACE title=Java cơ bản, CAS c0
+    C-->>B: title=Java Fundamentals, CAS c0
+    A->>C: REPLACE title=Java Basics, CAS c0
     C-->>A: OK, CAS c1
-    B->>C: REPLACE title=Java nâng cao, CAS c0
+    B->>C: REPLACE title=Java Advanced, CAS c0
     C-->>B: CAS mismatch
-    Note over B,C: B không ghi đè thay đổi của A
+    Note over B,C: B does not overwrite A's change
 ```
 
-**CAS không giữ document đứng yên sau GET**. Mọi writer có thể ghi giữa lần đọc và lúc sửa. CAS chỉ giúp mutation cuối nhận biết snapshot đã stale.
+**CAS does not freeze the document after `GET`.** Any writer can write between read and edit. CAS simply ensures the final mutation detects a stale snapshot.
 
-### 4.1. CAS không tự bảo toàn nghiệp vụ
+### 4.1. CAS Does Not Enforce Business Rules by Itself
 
-Nếu code tính `remainingSeats - 7` từ giá trị 2, CAS vẫn có thể khớp và mutation không bị lỗi phiên bản, nhưng tồn kho thành -5 — sai quy tắc nghiệp vụ. Phải kiểm tra `remainingSeats >= requested` **trước** khi ghi, và sau conflict phải kiểm tra lại trên bản mới.
+If code computes `remainingSeats - 7` from `2`, CAS can still match and succeed without a version error, leaving stock at `-5` — violating business rules. Check `remainingSeats >= requested` **before** writing, and recheck on the fresh version after a conflict.
 
-### 4.2. CAS khác commit của nhiều document
+### 4.2. CAS Differs from Multi-Document Commits
 
-Một mutation CAS trên K không đảm bảo mutation trên K2 đã thành công. Hai lần `save` độc lập không tạo transaction, dù cả hai entity đều có `@Version`.
+A CAS mutation on `K` does not ensure a mutation on `K2` succeeded. Two separate `save` calls do not form a transaction, even if both entities carry `@Version`.
 
-## 5. Spring Data Couchbase: entity versioned dùng CAS
+## 5. Spring Data Couchbase: Versioned Entity Using CAS
 
-Tạo entity cho ví dụ:
+Create the example entity:
 
 ```java
 import java.time.Instant;
@@ -178,14 +178,14 @@ public class CourseCapacityDocument {
     private Instant updatedAt;
 
     protected CourseCapacityDocument() {
-        // Dành cho Spring Data mapping.
+        // For Spring Data mapping.
     }
 
     public CourseCapacityDocument(
             String id, String tenantId, String courseCode,
             String title, int seats) {
         if (seats < 0) {
-            throw new IllegalArgumentException("Số chỗ phải >= 0");
+            throw new IllegalArgumentException("Seats must be >= 0");
         }
         this.id = id;
         this.tenantId = tenantId;
@@ -204,7 +204,7 @@ public class CourseCapacityDocument {
 
     public void rename(String nextTitle) {
         if (nextTitle == null || nextTitle.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.title = nextTitle;
         this.updatedAt = Instant.now();
@@ -212,13 +212,13 @@ public class CourseCapacityDocument {
 
     public void reserve(int units) {
         if (units <= 0) {
-            throw new IllegalArgumentException("Số chỗ yêu cầu phải dương");
+            throw new IllegalArgumentException("Requested seats must be positive");
         }
         if (!"OPEN".equals(status)) {
-            throw new IllegalStateException("Khóa học đã đóng đăng ký");
+            throw new IllegalStateException("Course registration is closed");
         }
         if (remainingSeats < units) {
-            throw new IllegalStateException("Không đủ chỗ");
+            throw new IllegalStateException("Not enough seats");
         }
         remainingSeats -= units;
         updatedAt = Instant.now();
@@ -226,14 +226,14 @@ public class CourseCapacityDocument {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `@Version` từ **`org.springframework.data.annotation.Version`**, không phải annotation JPA.
-- Field `Long version` được mapping vào CAS khi dùng đường Spring Data Couchbase hỗ trợ.
-- CAS là metadata, **không phải field JSON `version` mà SDK tự kiểm tra**.
-- Entity mới có version null không phải snapshot của document đã tồn tại.
-- Một entity đã được đọc đúng mapping có version hiện hành dùng cho optimistic save.
-- Không cho phép client tự tăng, gán hoặc reset version nhằm né conflict.
+- `@Version` comes from **`org.springframework.data.annotation.Version`**, not JPA.
+- `Long version` maps to CAS when using supported Spring Data Couchbase paths.
+- CAS is metadata, **not a JSON `version` field inspected automatically by the SDK**.
+- A new entity with null version is not a snapshot of an existing document.
+- An entity read via supported mapping carries the current version for optimistic `save`.
+- Never let clients increment, assign, or clear `version` to dodge conflicts.
 
 Repository:
 
@@ -245,7 +245,7 @@ public interface CourseCapacityRepository
 }
 ```
 
-### 5.1. Sửa một document bằng Repository
+### 5.1. Editing One Document with a Repository
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -264,40 +264,40 @@ public final class CourseEditorService {
 
         current.rename(title);
 
-        // Nếu entity đã stale, save có thể phát sinh
-        // OptimisticLockingFailureException theo Spring Data.
+        // If the entity is stale, save may throw
+        // OptimisticLockingFailureException per Spring Data.
         return repository.save(current);
     }
 }
 ```
 
-Trên đường mapping versioned, `save` sử dụng CAS từ entity để bảo vệ update. Trong app thật, ID phải được ủy quyền với tenant và kiểm soát đúng collection.
+Along a versioned mapping path, `save` uses the entity's CAS to protect the update. In real applications, the ID must be tenant-authorized and mapped to the right collection.
 
-### 5.2. Khi nào Repository save là lựa chọn tốt?
+### 5.2. When Is Repository `save` a Good Choice?
 
-- Aggregate đơn giản, thường được tải và lưu qua Spring Data.
-- Cần domain method, validation và mapping Java rõ ràng.
-- Muốn dùng optimistic locking từ `@Version`.
-- Cần cập nhật nhiều field của **một document** như một trạng thái đầy đủ.
+- Simple aggregates normally loaded and persisted via Spring Data.
+- Clear Java domain methods, validation, and object mapping are valuable.
+- You want `@Version`-backed optimistic locking.
+- Multiple fields of **one document** update together as a complete state.
 
-Nhược điểm khi chỉ tăng một field nhỏ: đọc và ghi toàn body có thể không cần thiết; một sub-document mutation phù hợp có thể giảm lượng dữ liệu truyền và tránh ghi đè field không liên quan.
+Drawback when merely incrementing a small field: reading and rewriting the whole body can be unnecessary; an appropriate sub-document mutation can cut transfer size and avoid clobbering unrelated fields.
 
-### 5.3. Không tự dựng entity mới từ DTO rồi gọi save
+### 5.3. Never Construct a New Entity from a DTO and Call `save`
 
 ```java
-// Anti-pattern: id trùng nhưng version null.
+// Anti-pattern: matching ID yet null version.
 CourseCapacityDocument detached = new CourseCapacityDocument(
     "course-capacity::acme::java-101",
-    "acme", "java-101", "Java nâng cao", 2);
+    "acme", "java-101", "Java Advanced", 2);
 
 repository.save(detached);
 ```
 
-Entity này không mang CAS của document đã đọc. Với đường save versioned, version null/0 thường đi vào nhánh **insert** và có thể bị lỗi trùng key, không phải một update an toàn. Đừng dùng upsert mù để che lỗi.
+This entity lacks the CAS of the read document. On a versioned `save` path, `null`/`0` routes to **insert** and can fail with a duplicate-key error — it is not a safe update. Never hide that error behind a blind `upsert`.
 
-## 6. SDK KV: compare-and-replace trực tiếp
+## 6. KV SDK: Direct Compare-and-Replace
 
-Với Java SDK, có thể viết optimistic update rõ ràng:
+With the Java SDK, write optimistic updates explicitly:
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -317,7 +317,7 @@ public final class CourseKvEditor {
 
     public long renameOnce(String key, String title) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
 
         GetResult observed = collection.get(key);
@@ -334,37 +334,37 @@ public final class CourseKvEditor {
 }
 ```
 
-`GetResult.cas()` phải đi cùng body đã được kiểm tra. Nếu SDK thay body từ lần GET cũ nhưng lấy CAS từ lần GET mới, nó có thể được server chấp nhận và ghi đè dữ liệu mới — một anti-pattern nguy hiểm.
+`GetResult.cas()` must come from the exact body validated. If the SDK edits a body from an older `GET` while attaching CAS from a newer `GET`, the server accepts it and overwrites newer data — a dangerous anti-pattern.
 
-### 6.1. Không có CAS thì sao?
+### 6.1. What Happens Without CAS?
 
 ```java
 collection.replace(key, staleJsonBody);
 collection.upsert(key, staleJsonBody);
 ```
 
-Hai thao tác trên, khi không truyền điều kiện CAS, **không bảo vệ stale snapshot**. `replace` yêu cầu document tồn tại, còn `upsert` có thể tạo hoặc ghi đè; đây là các hợp đồng khác update-if-version-matches.
+Without a CAS option, neither **protects stale snapshots**. `replace` requires the document to exist, while `upsert` can create or overwrite; both are different contracts from update-if-version-matches.
 
-### 6.2. Chọn CAS khi business rule phải được đánh giá trên một snapshot
+### 6.2. Choosing CAS When Business Rules Must Be Evaluated on a Snapshot
 
-Với việc giữ chỗ:
+For seat reservations:
 
 ```java
 public long reserveOnce(String key, int requested) {
     if (requested <= 0) {
-        throw new IllegalArgumentException("requested phải dương");
+        throw new IllegalArgumentException("requested must be positive");
     }
 
     GetResult observed = collection.get(key);
     JsonObject body = observed.contentAsObject();
 
     if (!"OPEN".equals(body.getString("status"))) {
-        throw new IllegalStateException("Đã đóng đăng ký");
+        throw new IllegalStateException("Registration is closed");
     }
 
     int remaining = body.getInt("remainingSeats");
     if (remaining < requested) {
-        throw new IllegalStateException("Không đủ chỗ");
+        throw new IllegalStateException("Not enough seats");
     }
 
     body.put("remainingSeats", remaining - requested);
@@ -375,25 +375,25 @@ public long reserveOnce(String key, int requested) {
 }
 ```
 
-Method giả định nằm trong service có trường `collection`. Nếu writer khác xen vào, SDK có thể ném `CasMismatchException`. Với command cho phép retry, phải **đọc lại, kiểm tra lại điều kiện và tính lại**, không chỉ gửi lại body stale.
+This method assumes it sits inside a service holding `collection`. If another writer intervenes, the SDK throws `CasMismatchException`. For commands permitting retries, **re-read, recheck preconditions, and recompute** — never resend the stale body.
 
-### 6.3. CAS có thể tạo conflict dù hai worker sửa field khác nhau
+### 6.3. CAS Can Trigger Conflicts Even When Two Workers Edit Different Fields
 
-Một worker chỉ đổi title, worker khác chỉ tăng pageViews nhưng đều dùng whole-document replace. Dù các field có vẻ độc lập, CAS của **toàn document** thay đổi sau bất kỳ mutation nào, khiến một worker bị conflict.
+One worker edits only `title` while another increments `pageViews`, yet both use whole-document `replace`. Even though the fields seem unrelated, the **entire document's** CAS changes on any mutation, causing one worker to conflict.
 
-Đây là lý do sub-document operations đáng cân nhắc cho các field được cập nhật thường xuyên, **nhưng phải phân biệt tính nguyên tử path với kiểm tra business invariant**.
+That is why sub-document operations are worth considering for frequently updated fields — **while distinguishing path atomicity from business-invariant validation**.
 
-## 7. Sub-document operations là gì?
+## 7. What Are Sub-Document Operations?
 
-Couchbase Java SDK hỗ trợ thao tác **một hoặc nhiều path trong JSON document** mà không cần client phải đọc/ghi toàn bộ body:
+The Couchbase Java SDK lets you operate on **one or more paths inside a JSON document** without transferring or rewriting the entire body:
 
-- `lookupIn`: đọc path được chỉ định.
-- `mutateIn`: thực hiện các thao tác như `upsert`, `replace`, `insert`, `remove`, `increment` trên path.
-- Một request `mutateIn` có nhiều specs được thực thi như một **mutation nguyên tử trên một document** trong phạm vi API hỗ trợ: không để lại nửa chừng các path của cùng request khi một spec thất bại.
+- `lookupIn`: reads specific paths.
+- `mutateIn`: applies operations such as `upsert`, `replace`, `insert`, `remove`, and `increment` on paths.
+- A single `mutateIn` request with multiple specs executes as one **atomic mutation on one document** within supported API scope: if one spec fails, the other paths in that request are not left half-applied.
 
-Đây là tính nguyên tử của một thao tác trên **một document**, không phải transaction trên nhiều key.
+This atomicity applies to one operation on **a single document**, not a multi-key transaction.
 
-### 7.1. Ví dụ tăng `pageViews` không cần whole-document replace
+### 7.1. Example: Incrementing `pageViews` Without Whole-Document Replace
 
 ```java
 import java.util.List;
@@ -418,32 +418,32 @@ public final class ViewCounterService {
 }
 ```
 
-Ở đây thao tác increment trên path số được thực hiện tại server. Hai request đồng thời tăng cùng path không nhất thiết phải đọc giá trị cũ ở client rồi whole-document replace.
+Here the numeric path increment executes on the server. Two concurrent requests incrementing the same path do not need to read the old count on the client and perform a whole-document replace.
 
-**Nhưng:** nếu client/network gửi lại cùng một event “view” sau timeout, phép tăng có thể bị thực hiện hai lần. Tính nguyên tử của counter **không tạo idempotency**.
+**However:** if a client or network resends the same "view" event after a timeout, the increment executes twice. Counter atomicity **does not provide idempotency**.
 
-### 7.2. Điều kiện cần kiểm tra cho counter
+### 7.2. Preconditions to Check for Counters
 
-- Path `pageViews` có tồn tại và có kiểu số phù hợp không?
-- Nếu path thiếu/sai kiểu, SDK trả loại lỗi sub-document nào?
-- Quy tắc tạo giá trị khởi đầu và migration schema là gì?
-- Có giới hạn/overflow cần kiểm soát không?
-- Có yêu cầu chống event trùng không?
-- TTL/expiry có cần được giữ sau mutation không?
-- Các writer khác có thay toàn body và làm mất counter vừa tăng không?
+- Does `pageViews` exist with the expected numeric type?
+- If the path is missing or mistyped, which sub-document exception does the SDK raise?
+- What are the initial-value and schema-migration rules?
+- Are there bounds or overflow concerns?
+- Must duplicate events be deduplicated?
+- Must TTL/expiry be preserved after the mutation?
+- Might another writer replace the entire body and wipe out the incremented counter?
 
-Không suy diễn một phép increment đơn giản đã bảo vệ toàn bộ aggregate khỏi một worker khác dùng `replace` không CAS.
+Never assume a simple increment protects the whole aggregate against another worker calling `replace` without CAS.
 
-## 8. Sub-document có CAS: cập nhật phần nhỏ nhưng vẫn bảo vệ điều kiện
+## 8. Sub-Document with CAS: Small Partial Updates That Still Protect Preconditions
 
-Nếu việc thay đổi các path phụ thuộc vào một điều kiện đã đọc, ta có thể:
+When path updates depend on a pre-read condition, you can:
 
-1. GET snapshot và CAS.
-2. Kiểm tra điều kiện trên snapshot.
-3. Gửi **một `mutateIn` chứa nhiều path operations**, kèm CAS của snapshot đó.
-4. Nếu CAS mismatch, đọc lại rồi kiểm tra lại theo policy.
+1. `GET` the snapshot and CAS.
+2. Check preconditions on the snapshot.
+3. Send **one `mutateIn` containing multiple path operations**, paired with that snapshot's CAS.
+4. On CAS mismatch, re-read and recheck per policy.
 
-Ví dụ đặt một chỗ và cập nhật audit field trong **cùng document**:
+Example reserving a seat and updating an audit field in **the same document**:
 
 ```java
 import java.util.List;
@@ -466,19 +466,19 @@ public final class CapacitySubdocService {
             String key, int requested, String authorizedActor) {
 
         if (requested <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
 
         GetResult observed = collection.get(key);
         JsonObject body = observed.contentAsObject();
 
         if (!"OPEN".equals(body.getString("status"))) {
-            throw new IllegalStateException("Đã đóng đăng ký");
+            throw new IllegalStateException("Registration is closed");
         }
 
         int remaining = body.getInt("remainingSeats");
         if (remaining < requested) {
-            throw new IllegalStateException("Không đủ chỗ");
+            throw new IllegalStateException("Not enough seats");
         }
 
         MutateInResult result = collection.mutateIn(
@@ -496,15 +496,15 @@ public final class CapacitySubdocService {
 }
 ```
 
-Ý nghĩa:
+How it works:
 
-- Hai path được thay đổi trong **một mutation nguyên tử** trên document K.
-- `remainingSeats` được tính từ body đã đọc và đã được kiểm tra.
-- CAS đặt vào chính `mutateIn`, chặn writer thay đổi document sau GET.
-- Một CAS conflict có thể khiến service phải đọc lại và tính toán lại toàn chu trình.
-- Điều kiện nghiệp vụ vẫn do application thực hiện, không phải `mutateIn` tự hiểu “không được âm”.
+- Both paths update in **one atomic mutation** on document `K`.
+- `remainingSeats` is calculated from the read and validated body.
+- CAS is attached directly to `mutateIn`, blocking writers that modified the document after `GET`.
+- A CAS conflict makes the service re-read and recompute the full cycle.
+- Business rules are still enforced by the application — `mutateIn` does not know "must not go negative".
 
-### 8.1. Tại sao không chỉ gọi `increment("remainingSeats", -1)`?
+### 8.1. Why Not Simply Call `increment("remainingSeats", -1)`?
 
 ```java
 collection.mutateIn(
@@ -512,20 +512,20 @@ collection.mutateIn(
     List.of(MutateInSpec.increment("remainingSeats", -1)));
 ```
 
-Phép trừ nguyên tử này có thể tránh **lost increment/decrement** trên riêng field số. Nhưng nếu remainingSeats ban đầu bằng 0, phép trừ vẫn có thể đưa nó xuống -1 theo semantics giá trị số; nó **không tự hiểu luật “không được bán quá chỗ”**.
+This atomic subtraction prevents **lost increments/decrements** on that numeric field alone. Yet if `remainingSeats` starts at `0`, subtracting still drives it to `-1` per arithmetic semantics; it **does not know "do not oversell seats"**.
 
-Nếu điều kiện cần kiểm tra là:
+When the required rule is:
 
 ```text
 status == OPEN
 remainingSeats >= requested
 ```
 
-thì phải có cơ chế điều kiện đáng tin cậy như đọc/kiểm tra rồi `mutateIn(cas)`, hoặc một thiết kế transaction/atomic predicate được kiểm chứng khác. Đừng đánh đồng **atomic arithmetic** với **atomic check-and-act**.
+you need a reliable conditional mechanism such as read/validate then `mutateIn(cas)`, or another verified transaction/atomic-predicate design. Never confuse **atomic arithmetic** with **atomic check-and-act**.
 
-### 8.2. Multi-spec atomic không phải cross-document transaction
+### 8.2. Multi-Spec Atomicity Is Not a Cross-Document Transaction
 
-Nếu một `mutateIn` có:
+A `mutateIn` containing:
 
 ```java
 List.of(
@@ -534,23 +534,23 @@ List.of(
 );
 ```
 
-thì hai spec có thể được áp dụng nguyên tử **trên một document**. Không thể thêm một spec để tạo `enrollment::acme::reg-17` ở document khác vào cùng atomic operation này.
+applies both specs atomically **on one document**. You cannot add a spec to insert `enrollment::acme::reg-17` in a different document into this atomic operation.
 
-### 8.3. Khi nào sub-document đơn giản hơn CAS whole-body?
+### 8.3. When Is Sub-Document Simpler Than Whole-Body CAS?
 
-- Tăng pageViews hoặc một bộ đếm với semantics phù hợp.
-- Thay một path không phụ thuộc trạng thái của các path khác.
-- Cập nhật hai/ba field thuộc cùng document trong một mutation.
-- Tránh client tải/serialize JSON lớn.
-- Giảm va chạm do các writer chỉ cần atomic path operation thay vì đọc rồi replace toàn body.
+- Incrementing `pageViews` or counters with suitable semantics.
+- Changing one path independent of other paths' state.
+- Updating two or three fields in the same document in one mutation.
+- Avoiding transferring/serializing large JSON documents on the client.
+- Reducing collisions where writers only need atomic path operations rather than full-body read-and-replace.
 
-Không chọn chỉ dựa trên kích thước payload: phải kiểm tra tính đúng của business rule, concurrency với các writer khác, expiry và idempotency.
+Never choose based on payload size alone: verify business-rule correctness, interactions with other writers, expiry, and idempotency.
 
-## 9. Cả CAS và sub-document đều có thể tranh chấp toàn document
+## 9. Both CAS and Sub-Document Contend at the Whole-Document Level
 
-Một hiểu lầm: “Sub-document chỉ sửa path A nên không liên quan phiên bản của path B.”
+A common misconception: "Sub-document only touches path A, so it doesn't affect path B's version."
 
-Thực tế, mutation sub-document vẫn thay đổi **phiên bản document**. Nếu một Repository giữ CAS c0 rồi worker SDK dùng `mutateIn` thay path `pageViews`, CAS có thể đổi sang c1; Repository save theo c0 sau đó bị optimistic conflict. Đây thường là **hành vi đúng**: Spring Data không ghi đè snapshot đã cũ.
+In reality, a sub-document mutation still changes the **document's version**. If a Repository holds CAS `c0` and an SDK worker uses `mutateIn` on `pageViews`, CAS advances to `c1`; the Repository's subsequent `save` with `c0` hits an optimistic conflict. Usually that is **the right behavior**: Spring Data refuses to overwrite from a stale snapshot.
 
 ```mermaid
 sequenceDiagram
@@ -563,90 +563,90 @@ sequenceDiagram
     C-->>S: OK, CAS c1
     R->>C: save whole entity, CAS c0
     C-->>R: Optimistic conflict
-    Note over R,C: Mutation subdoc cũng làm CAS của K thay đổi
+    Note over R,C: Subdoc mutation also changes K's CAS
 ```
 
-### 9.1. Hai writer sub-document không CAS có luôn an toàn?
+### 9.1. Are Two Unguarded Sub-Document Writers Always Safe?
 
-Không. Điều đó phụ thuộc vào **phép biến đổi**:
+No. It depends on the **transformation**:
 
-- Hai phép tăng trên cùng counter có thể được server thực hiện nguyên tử và tích lũy được cả hai.
-- Hai phép `upsert("title", ...)` vẫn có thể last-write-wins.
-- Một phép đổi trạng thái CLOSED và một phép trừ chỗ không bảo vệ bất biến nếu không có điều kiện chung.
-- Một worker whole-document replace không CAS vẫn có thể ghi đè thay đổi sub-document trước đó.
+- Two increments on the same counter execute atomically on the server and both accumulate.
+- Two `upsert("title", ...)` calls still behave as last-write-wins.
+- One writer setting `status = CLOSED` and another deducting seats do not protect invariants without a shared guard.
+- A whole-document `replace` without CAS from another worker can still wipe out prior sub-document edits.
 
-Do vậy, “sub-document” không đồng nghĩa “mọi cập nhật đồng thời đều an toàn”.
+Thus, "sub-document" does not automatically mean "all concurrent updates are safe".
 
-## 10. Phân biệt atomic counter với snapshot-based arithmetic
+## 10. Distinguishing Atomic Counters from Snapshot-Based Arithmetic
 
-Xét hai phép toán:
+Compare two operations:
 
-**Phép 1:**
+**Operation 1:**
 
 ```text
 pageViews := pageViews + 1
 ```
 
-Nếu mỗi sự kiện độc lập, phép cộng có thể được biểu diễn bằng counter atomic. Không cần biết số cũ để tính ra số mới ở client.
+When events are independent, addition can use an atomic counter. The client never needs the old value to compute the new value.
 
-**Phép 2:**
+**Operation 2:**
 
 ```text
-nếu remainingSeats >= requested và status=OPEN
+if remainingSeats >= requested and status=OPEN
     remainingSeats := remainingSeats - requested
-ngược lại từ chối
+else reject
 ```
 
-Ở đây kết quả phụ thuộc **điều kiện trên nhiều field**. Một phép increment âm không tự bảo vệ điều kiện đó.
+Here the outcome depends on **conditions across multiple fields**. A negative increment does not guard those conditions.
 
-| Đặc tính | pageViews | remainingSeats |
+| Property | `pageViews` | `remainingSeats` |
 | --- | --- | --- |
-| Có thể tăng/giảm vô điều kiện? | Thường có theo nghiệp vụ đo lường | Không |
-| Có guard từ field khác? | Thường không | `status=OPEN` |
-| Có giới hạn không âm? | Không trong ví dụ | Có |
-| Cần idempotency nếu event phát lại? | Có nếu muốn mỗi lượt xem chỉ đếm một lần | Có với mỗi lần đặt chỗ |
-| Chỉ subdoc counter đủ? | Có thể | Không nếu thiếu guard |
-| CAS+revalidate phù hợp? | Có thể nhưng không cần cho phép cộng đơn giản | Có |
+| Can increment/decrement unconditionally? | Usually yes for analytics | No |
+| Guarded by another field? | Usually no | `status=OPEN` |
+| Non-negative bound? | Not in this example | Yes |
+| Needs idempotency on event replay? | Yes if counting each view once | Yes for every reservation |
+| Subdoc counter alone sufficient? | Potentially | No without guards |
+| CAS + revalidation appropriate? | Possible, though unnecessary for simple counts | Yes |
 
-Một **KV binary counter** cũng có thể là lựa chọn cho bộ đếm độc lập, nhưng đó là kiểu lưu và API khác JSON sub-document. Không thay ngầm sang binary counter nếu còn cần document JSON với các field business khác.
+A **KV binary counter** is another option for standalone counters, though it uses a different storage format and API from JSON sub-documents. Never quietly switch to binary counters if you still need a JSON document with other business fields.
 
-## 11. So sánh hiệu năng và contention
+## 11. Comparing Performance and Contention
 
-CAS RMW thường có ít nhất một GET và một mutation. Sub-document update đơn giản có thể chỉ cần một mutation; transaction thường có thêm metadata/phối hợp và yêu cầu retry theo cơ chế transaction.
+CAS RMW typically requires at least one `GET` and one mutation. A simple sub-document update can require only one mutation; transactions add coordination metadata and follow transaction retry mechanics.
 
-Nhưng **ít round-trip hơn không bảo đảm hệ thống đúng hơn**.
+Yet **fewer round-trips never guarantee a more accurate system**.
 
-| Tình huống | Rủi ro chi phí | Cách đánh giá |
+| Scenario | Cost Risk | How to Evaluate |
 | --- | --- | --- |
-| Whole-document replace một JSON lớn | Chuyển nhiều byte và serialize body | Sub-document nếu semantics phù hợp |
-| Nhiều writer cùng giữ CAS một key | CAS mismatch, retry storm | Giảm read-write window, subdoc counter hoặc serialize command |
-| Multi-spec subdocument | Mỗi spec có path/type constraints | Test atomicity khi một spec lỗi |
-| Transaction liên document | Overhead phối hợp, conflict, retry | Chỉ dùng khi invariant cần cross-document commit |
-| Workflow qua email/payment | Transaction DB không bao trùm side effect | Outbox, saga, idempotency |
-| Batch nhiều document | Partial success và dữ liệu stale | Chunk nhỏ hoặc transaction khi cần atomic |
+| Whole-document replace on large JSON | Transfers many bytes and body serialization | Sub-document if semantics fit |
+| Many writers holding CAS on one key | CAS mismatches, retry storms | Shorten read–write window, subdoc counter, or serialize commands |
+| Multi-spec sub-document | Each spec has path/type constraints | Test atomicity when one spec fails |
+| Cross-document transaction | Coordination overhead, conflicts, retries | Use only when invariants require cross-document commit |
+| Workflow with email/payment | DB transactions do not cover external effects | Outbox, saga, idempotency |
+| Multi-document batch | Partial success and stale data | Small chunks or transactions when atomicity is needed |
 
-### 11.1. Đừng so latency chỉ bằng số lệnh
+### 11.1. Do Not Compare Latency by Command Count Alone
 
-Để chọn phương án, đo cả:
+When choosing an approach, also measure:
 
-- P50/P95/P99 latency và tỷ lệ timeout.
-- Số document mỗi transaction/mutation.
-- Tỷ lệ CAS mismatch hoặc transaction conflict.
-- Byte read/write và chi phí query/index.
-- Số lượt retry trung bình.
-- Hot key và thời gian giữa read và write.
-- Tính đúng nghiệp vụ trong test đồng thời.
-- Chi phí cleanup/reconciliation khi có partial failure.
+- P50/P95/P99 latency and timeout rates.
+- Documents per transaction/mutation.
+- CAS mismatch or transaction conflict rates.
+- Bytes read/written and query/index overhead.
+- Average retry counts.
+- Hot keys and hold time between read and write.
+- Business correctness under concurrent tests.
+- Cleanup/reconciliation cost after partial failures.
 
-Nếu một design sub-document nhanh hơn nhưng gây overbooking, đó là design sai chứ không phải tối ưu.
+If a sub-document design is faster yet allows overbooking, it is a broken design — not an optimization.
 
-## 12. Khi cần transaction: một command cập nhật nhiều document
+## 12. When You Need Transactions: One Command Updating Multiple Documents
 
-Giả sử một lần đăng ký khóa học cần **đồng thời**:
+Suppose course registration must **simultaneously**:
 
-1. Giảm `remainingSeats` của document capacity.
-2. Tạo document enrollment với ID ổn định.
-3. Có thể ghi thêm một outbox event để worker gửi email sau commit.
+1. Decrement `remainingSeats` in the capacity document.
+2. Create an enrollment document with a deterministic ID.
+3. Optionally record an outbox event so a worker sends an email after commit.
 
 ```text
 capacity::acme::java-101
@@ -654,21 +654,21 @@ enrollment::acme::reg-17
 outbox::acme::reg-17
 ```
 
-Với CAS chỉ trên capacity, có thể xảy ra:
+With CAS on `capacity` alone, the following can occur:
 
 ```text
-T0: CAS replace capacity thành công, seats 2 -> 1
-T1: SDK insert enrollment thất bại
-T2: Hệ thống đã trừ chỗ nhưng enrollment chưa có
+T0: CAS replace capacity succeeds, seats 2 -> 1
+T1: SDK insert enrollment fails
+T2: System deducted seat while enrollment is missing
 ```
 
-CAS của một document **không bao trùm** mutation trên document khác. Một sub-document operation cũng chỉ cập nhật các path của **một key**.
+One document's CAS **never spans** mutations on another document. A sub-document operation likewise updates paths on **only one key**.
 
-Khi bất biến cần hai hoặc ba document cùng commit, cân nhắc **Couchbase distributed ACID transactions**.
+When an invariant requires two or three documents to commit together, consider **Couchbase distributed ACID transactions**.
 
-### 12.1. Cấu trúc transaction minh họa bằng Java SDK
+### 12.1. Illustrative Transaction Structure Using the Java SDK
 
-Ví dụ minh họa cho Couchbase Java SDK giao dịch, giả định các collection đã được cấu hình và tham gia transaction trong phạm vi được hỗ trợ:
+Illustrative synchronous Couchbase Java SDK transaction example, assuming collections are configured and participate in transactions within supported scope:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -695,22 +695,22 @@ public final class EnrollmentTransactionService {
             String trustedTenantId,
             String learnerId) {
 
-        // enrollmentId/operationId được xác định ổn định bên ngoài.
+        // enrollmentId/operationId is deterministically assigned externally.
         cluster.transactions().run(ctx -> {
             var observed = ctx.get(capacities, capacityId);
             JsonObject capacity = observed.contentAsObject();
 
             if (!trustedTenantId.equals(
                     capacity.getString("tenantId"))) {
-                throw new SecurityException("Sai tenant");
+                throw new SecurityException("Wrong tenant");
             }
             if (!"OPEN".equals(capacity.getString("status"))) {
-                throw new IllegalStateException("Đã đóng đăng ký");
+                throw new IllegalStateException("Registration is closed");
             }
 
             int remaining = capacity.getInt("remainingSeats");
             if (remaining < 1) {
-                throw new IllegalStateException("Không đủ chỗ");
+                throw new IllegalStateException("Not enough seats");
             }
 
             capacity.put("remainingSeats", remaining - 1);
@@ -727,35 +727,35 @@ public final class EnrollmentTransactionService {
 }
 ```
 
-**Giới hạn của snippet:** đây là ví dụ transaction đồng bộ để giải thích ranh giới atomicity; cần xác minh method/exception và cấu hình theo SDK đang dùng, transaction metadata/ATR, durability và phạm vi collection trên cluster thật. Nó chưa xử lý trường hợp enrollment đã tồn tại do request cũ được replay; cần đối soát/idempotency trước khi quyết định tạo mới.
+**Scope of this snippet:** this is a synchronous transaction illustration explaining atomicity boundaries; verify methods, exceptions, configuration, transaction metadata/ATR, durability, and collection support for your actual SDK and cluster. It does not yet handle an enrollment already existing from a replayed request; add reconciliation/idempotency before deciding to create a new record.
 
-Khi transaction commit thành công, các thay đổi tham gia transaction được cam kết cùng nhau theo hợp đồng transaction, thay vì “đã trừ chỗ nhưng insert enrollment fail” của hai mutation rời rạc.
+When the transaction commits, participating changes commit together under transaction semantics instead of leaving "seat deducted while enrollment insert failed" as two separate mutations can.
 
-### 12.2. Transaction callback có thể chạy lại
+### 12.2. Transaction Callbacks Can Re-Execute
 
-Trong cơ chế transaction có hỗ trợ retry khi conflict/transient error, callback có thể được thực thi nhiều lần. Vì vậy:
+Under transaction retry handling for conflicts or transient errors, the callback may run multiple times. Therefore:
 
-- **Không gửi email bên trong callback.**
-- **Không gọi payment gateway bên trong callback** trừ khi có thiết kế idempotency riêng.
-- **Không sinh một enrollment ID mới trong mỗi lần callback** cho cùng logical request.
-- **Không ghi vào hệ thống ngoài transaction một cách vô điều kiện**.
-- Kiểm tra lại mọi bất biến dựa trên document trong transaction attempt hiện hành.
+- **Never send emails inside the callback.**
+- **Never call payment gateways inside the callback** unless backed by explicit idempotency.
+- **Never generate a fresh enrollment ID inside each callback execution** for the same logical request.
+- **Never perform unconditional writes to external systems**.
+- Revalidate all invariants from documents read inside the current transaction attempt.
 
-Operation ID nên ổn định ngay từ trước khi vào transaction, ví dụ `enrollment::acme::reg-17`; nhưng key ổn định **không tự trả về kết quả cũ khi request retry**. Cần phân biệt duplicate do request trước thành công với một request khác tranh cùng key.
+Assign a stable operation ID before entering the transaction (e.g., `enrollment::acme::reg-17`); yet a stable key **does not automatically return prior results when a request retries**. Distinguish a duplicate from an earlier successful request from another request colliding on the same key.
 
-### 12.3. Transaction không biến mọi lệnh thành transaction-aware
+### 12.3. Transactions Do Not Make Arbitrary Calls Transaction-Aware
 
-Một lệnh như:
+A call like:
 
 ```java
 collection.upsert(key, body);
 ```
 
-được gọi tùy tiện bên trong hoặc xung quanh transaction callback **không tự tham gia** transaction. Các thao tác cần atomic phải dùng đúng API transaction/context hoặc transaction manager thực sự hỗ trợ. Không gắn `@Transactional` của một stack khác rồi mặc định các lệnh SDK được bao trùm.
+invoked casually inside or around a transaction callback **does not join** the transaction. Operations requiring atomicity must use the proper transaction context/API or a supported transaction manager. Never attach `@Transactional` from another stack and assume arbitrary SDK calls are covered.
 
-### 12.4. Transaction không bao trùm hệ thống ngoài
+### 12.4. Transactions Do Not Cover External Systems
 
-Nếu sau commit cần:
+If post-commit work needs to:
 
 ```text
 send email
@@ -764,23 +764,23 @@ charge payment
 delete object in storage
 ```
 
-thì transaction Couchbase không tự commit/rollback cùng các hệ thống đó. Một **outbox record** nằm trong transaction có thể giúp worker xử lý sau commit, kết hợp downstream idempotency và retry có kiểm soát.
+a Couchbase transaction cannot commit or roll back alongside those external systems. An **outbox record** written inside the transaction lets an external worker process side effects post-commit using downstream idempotency and controlled retries.
 
-## 13. Transaction so với CAS khi một document duy nhất
+## 13. Transactions vs. CAS on a Single Document
 
-Dùng transaction cho một document đơn giản có thể tăng overhead mà không tạo giá trị tương xứng.
+Using a transaction for a single simple document adds overhead without proportional benefit.
 
-Ví dụ đổi title:
+For example, changing a title:
 
 ```text
 GET K
-Kiểm tra version/permission
-REPLACE K nếu CAS khớp
+Check version/permission
+REPLACE K if CAS matches
 ```
 
-CAS hoặc Repository `@Version` thường biểu đạt rõ ràng hơn một transaction chỉ để đổi title.
+CAS or Repository `@Version` expresses intent far more cleanly than a transaction just to change a title.
 
-Với multi-field update trong **cùng document**:
+For multi-field updates inside **the same document**:
 
 ```text
 remainingSeats -= 1
@@ -788,25 +788,25 @@ reservedSeats += 1
 updatedBy = admin
 ```
 
-một request `mutateIn` multi-spec có CAS có thể đủ nếu các bất biến đều nằm trong document và được kiểm tra đúng. Không cần transaction đa document chỉ vì sửa **ba field**.
+a multi-spec `mutateIn` with CAS suffices if all invariants reside inside that document and are properly validated. You do not need a multi-document transaction just to edit **three fields**.
 
-Tuy nhiên, nếu còn phải tạo enrollment hoặc kiểm tra điều kiện trên document khác, ranh giới nghiệp vụ đã rộng hơn một document.
+However, if you must also create an enrollment or check conditions on another document, the business boundary now spans multiple documents.
 
-### 13.1. Transaction không miễn trừ thiết kế dữ liệu
+### 13.1. Transactions Do Not Excuse Poor Data Design
 
-Một transaction giúp phối hợp commit, nhưng dữ liệu vẫn phải có invariant chính xác:
+A transaction coordinates commits, yet data must still enforce proper invariants:
 
-- Không trừ chỗ nếu lớp CLOSED.
-- Không tạo hai enrollment cùng logical operation.
-- Không vượt quyền tenant.
-- Không dùng key sai scope/collection.
-- Không để side effect chạy trong callback retry.
+- Never deduct seats when `CLOSED`.
+- Never create two enrollments for one logical operation.
+- Never bypass tenant isolation.
+- Never target the wrong scope/collection.
+- Never place external side effects inside retriable callbacks.
 
-Cần đánh giá isolation và collision behavior theo phiên bản Couchbase thực tế. Đừng coi transaction là giải pháp thay thế thiết kế domain hoặc idempotency.
+Evaluate isolation and conflict behavior for your actual Couchbase version. Never treat transactions as a substitute for domain modeling or idempotency.
 
-## 14. Lịch trình cạnh tranh: chọn sai cơ chế gây overbooking
+## 14. Concurrent Schedules: Picking the Wrong Mechanism Causes Overbooking
 
-Xét document lớp chỉ còn một chỗ:
+Consider a class with one seat left:
 
 ```text
 K: course-capacity::acme::java-101
@@ -815,9 +815,9 @@ remainingSeats: 1
 CAS: c0
 ```
 
-Hai request A và B cùng đăng ký một chỗ.
+Requests A and B both register for one seat.
 
-### 14.1. Chỉ dùng sub-document decrement không guard
+### 14.1. Unguarded Sub-Document Decrement Alone
 
 ```mermaid
 sequenceDiagram
@@ -828,12 +828,12 @@ sequenceDiagram
     C-->>A: OK, remainingSeats=0
     B->>C: mutateIn increment(remainingSeats, -1)
     C-->>B: OK, remainingSeats=-1
-    Note over A,B: Hai phép giảm nguyên tử nhưng vi phạm ràng buộc >=0
+    Note over A,B: Two atomic decrements yet violating >=0 constraint
 ```
 
-Hai mutation đều nguyên tử về số học. Tuy vậy, kết quả âm vì **không ai bảo vệ điều kiện remainingSeats >= requested**. Đây là ví dụ cho thấy atomic mutation không đồng nghĩa atomic business decision.
+Both mutations are arithmetically atomic. Yet the result goes negative because **nothing guarded `remainingSeats >= requested`**. This proves an atomic mutation is not an atomic business decision.
 
-### 14.2. Dùng GET + CAS + revalidate
+### 14.2. Using `GET` + CAS + Revalidation
 
 ```mermaid
 sequenceDiagram
@@ -850,12 +850,12 @@ sequenceDiagram
     C-->>B: CAS mismatch
     B->>C: GET K (retry full cycle)
     C-->>B: seats=0, CAS c1
-    B-->>B: Từ chối: không đủ chỗ
+    B-->>B: Reject: not enough seats
 ```
 
-Kết quả: không overbooking. Nhưng nếu việc đăng ký còn yêu cầu tạo document enrollment, CAS ở capacity vẫn **chưa đủ để đảm bảo hai document cùng commit**.
+Result: no overbooking. Yet if registration must also create an enrollment document, CAS on `capacity` alone **still cannot guarantee both documents commit together**.
 
-### 14.3. Transaction: capacity và enrollment cùng commit
+### 14.3. Transaction: `capacity` and `enrollment` Commit Together
 
 ```mermaid
 sequenceDiagram
@@ -865,79 +865,79 @@ sequenceDiagram
     A->>T: reserve(operationId=reg-17)
     T->>C: get(capacity)
     C-->>T: seats=1
-    T->>T: kiểm tra OPEN và seats>=1
+    T->>T: check OPEN and seats>=1
     T->>C: stage replace(capacity, seats=0)
     T->>C: stage insert(enrollment::reg-17)
     T->>C: commit transaction
-    C-->>T: Commit hoặc lỗi/conflict theo contract
-    T-->>A: Kết quả logical operation
+    C-->>T: Commit or error/conflict per contract
+    T-->>A: Logical operation result
 ```
 
-Trong transaction, các thao tác tham gia được phối hợp theo ranh giới commit. Client vẫn cần đối soát nếu không rõ response sau commit, đồng thời cần tránh phát lại cùng business operation.
+Inside a transaction, participating operations coordinate within one commit boundary. The client must still reconcile if a post-commit response is lost, and avoid replaying the same business operation.
 
-## 15. Chọn công nghệ khi có nhiều writer dùng Repository, Template và SDK
+## 15. Choosing Technology When Multiple Writers Use Repository, Template, and SDK
 
-Một ứng dụng thực tế có thể có:
+A real application may have:
 
-- Service A dùng `CouchbaseRepository.save(entity)`.
-- Job B dùng `CouchbaseTemplate.save(entity)`.
-- Service C dùng SDK `collection.mutateIn(...)`.
-- Service D chạy SQL++ UPDATE.
+- Service A using `CouchbaseRepository.save(entity)`.
+- Job B using `CouchbaseTemplate.save(entity)`.
+- Service C using SDK `collection.mutateIn(...)`.
+- Service D executing SQL++ `UPDATE`.
 
-Dù mỗi SDK subdoc mutation chỉ sửa một path, nó vẫn thay đổi CAS document. Một Repository đang giữ snapshot cũ sẽ có thể gặp optimistic locking conflict khi save.
+Even though an SDK subdoc mutation touches only one path, it changes the document's CAS. A Repository holding an older snapshot will hit an optimistic locking conflict on `save`.
 
-### 15.1. CAS của toàn document không chia theo path
+### 15.1. Document-Wide CAS Is Not Partitioned by Path
 
 ```text
 T0 Repository GET K -> body v0, CAS c0
 T1 SDK mutateIn(pageViews += 1) -> CAS c1
-T2 Repository SAVE K với @Version c0 -> conflict
+T2 Repository SAVE K with @Version c0 -> conflict
 ```
 
-Đây là hành vi đúng: Repository không ghi đè counter mới bằng body snapshot cũ. Nếu Repository tắt CAS hoặc SDK upsert body cũ sau đó, counter có thể bị mất.
+This behavior is correct: the Repository refuses to overwrite the newer counter using an old body snapshot. If the Repository disabled CAS or the SDK upserted an old body later, the counter update could be lost.
 
-### 15.2. Template có nhiều đường operation
+### 15.2. Template Has Many Operational Paths
 
-Một thao tác `CouchbaseTemplate.save(entity)` với `@Version` có thể đi qua entity mapping và optimistic locking. Nhưng không mặc định các overload fluent insert/upsert/replace/remove hoặc custom SQL++ của Template có cùng semantics. Cần xác minh:
+A `CouchbaseTemplate.save(entity)` on a `@Version` entity may run through entity mapping and optimistic locking. Never assume Template's fluent insert/upsert/replace/remove overloads or custom SQL++ calls share the same semantics. Verify:
 
-| Đường ghi | Câu hỏi kiểm tra |
+| Write Path | Verification Questions |
 | --- | --- |
-| Repository save versioned entity | Entity giữ CAS và method áp dụng CAS chưa? |
-| Template save versioned entity | Overload và converter sử dụng `@Version` như mong muốn chưa? |
-| SDK `replace(cas)` | CAS thuộc đúng GET/body đã kiểm tra chưa? |
-| SDK `mutateIn` | Có cần CAS không? Spec nào atomic, predicate nào được kiểm tra? |
-| SDK `upsert` | Đây có thực sự là overwrite có chủ đích không? |
-| SQL++ UPDATE | Có điều kiện nghiệp vụ/phiên bản và affected-row policy không? |
+| Repository `save` versioned entity | Does entity hold CAS and does the method enforce CAS? |
+| Template `save` versioned entity | Do the overload and converter enforce `@Version` as expected? |
+| SDK `replace(cas)` | Does CAS match the exact `GET`/body validated? |
+| SDK `mutateIn` | Is CAS required? Which specs are atomic and which predicates were checked? |
+| SDK `upsert` | Is this genuinely an intentional overwrite? |
+| SQL++ `UPDATE` | Does it enforce business/version predicates and an affected-row policy? |
 
-Nên có một **mutation contract** cho mỗi command quan trọng, không chỉ một lời tuyên bố “ứng dụng có optimistic locking”.
+Maintain an explicit **mutation contract** for every critical command rather than a blanket claim that "the app has optimistic locking".
 
-### 15.3. Cần kiểm tra body/type metadata
+### 15.3. Inspect Body and Type Metadata
 
-SDK raw replace toàn document có thể làm mất:
+A raw SDK whole-document `replace` can strip:
 
-- Field domain mà SDK không biết.
-- Metadata kiểu entity của Spring Data theo cấu hình mapping.
-- Timestamp, auditing field, versioning business riêng.
-- Giá trị TTL khi phương thức/options ảnh hưởng expiry.
+- Domain fields unknown to the SDK writer.
+- Spring Data entity-type metadata per mapping configuration.
+- Timestamps, audit fields, and custom business version fields.
+- TTL values when options/methods alter expiry.
 
-Sub-document operation giữ các path khác nguyên vẹn theo semantics, nhưng vẫn có thể thay đổi path mà domain rule không cho phép. CAS bảo vệ phiên bản, **không xác nhận mọi field của JSON hợp lệ**.
+Sub-document operations keep untouched paths intact by design, yet can still mutate a path in violation of domain rules. CAS protects versions — **it does not validate every JSON field**.
 
-## 16. Xử lý conflict và retry tùy theo lựa chọn
+## 16. Handling Conflicts and Retries According to Your Choice
 
-CAS mismatch, lỗi path sub-document và transaction conflict không giống nhau:
+CAS mismatches, sub-document path errors, and transaction conflicts differ:
 
-| Loại lỗi | Nguyên nhân điển hình | Quyết định |
+| Error Type | Typical Cause | Decision |
 | --- | --- | --- |
-| Spring `OptimisticLockingFailureException` | Entity version stale | Đọc lại hoặc trả conflict |
-| SDK `CasMismatchException` | CAS của mutation stale | Đọc/kiểm tra/tính lại nếu command cho phép |
-| Sub-document path không tồn tại | Sai schema/path, cần migration hoặc default | Không retry CAS mù |
-| Sub-document type mismatch | Path không phải kiểu mong đợi | Điều tra dữ liệu/schema |
-| Sub-document path đã tồn tại khi insert | Vi phạm điều kiện tạo path | Xử lý duplicate/path rule |
-| Transaction conflict/abort | Các attempt tranh chấp hoặc điều kiện khác | Retry theo contract transaction |
-| Timeout không rõ commit | Request có thể đã áp dụng | Reconciliation/idempotency |
-| Domain invariant không hợp lệ | Không đủ chỗ, trạng thái CLOSED | Từ chối nghiệp vụ, không retry để ép thành công |
+| Spring `OptimisticLockingFailureException` | Entity version is stale | Re-read or return conflict |
+| SDK `CasMismatchException` | Mutation CAS is stale | Re-read/recheck/recompute if command permits |
+| Sub-document path not found | Schema/path mismatch; needs migration or default | Never blindly CAS-retry |
+| Sub-document type mismatch | Path holds unexpected JSON type | Investigate data/schema |
+| Sub-document path already exists on insert | Path-creation constraint violated | Handle duplicate/path rule |
+| Transaction conflict/abort | Contending attempts or transaction conditions | Retry per transaction contract |
+| Ambiguous-commit timeout | Request may already have applied | Reconcile / check idempotency |
+| Domain invariant violated | Out of seats, `CLOSED` status | Reject on business grounds; never retry to force success |
 
-### 16.1. Retry CAS phải làm lại toàn bộ chu trình
+### 16.1. CAS Retries Must Redo the Full Cycle
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -951,7 +951,7 @@ public CourseCapacityDocument reserveWithBoundedRetry(
         CourseCapacityDocument current =
             repository.findById(authorizedId).orElseThrow();
 
-        // Kiểm tra lại OPEN và số chỗ ở MỖI lượt.
+        // Recheck OPEN and seat count on EVERY attempt.
         current.reserve(units);
 
         try {
@@ -960,41 +960,41 @@ public CourseCapacityDocument reserveWithBoundedRetry(
             if (attempt == maxAttempts) {
                 throw conflict;
             }
-            // Production: backoff, jitter và deadline.
+            // Production: backoff, jitter, and deadline.
         }
     }
-    throw new IllegalStateException("Không thể tới nhánh này");
+    throw new IllegalStateException("Unreachable branch");
 }
 ```
 
-Đoạn method giả định nằm trong service có trường `repository`. Mẫu retry chỉ phù hợp khi logical command được phép áp dụng lại trên trạng thái mới. Không xử lý timeout không rõ commit bằng cùng nhánh retry này.
+This method assumes it lives in a service with a `repository` field. This retry pattern fits only when the logical command is allowed to reapply onto newer state. Never route ambiguous-commit timeouts through this same retry branch.
 
-### 16.2. Retry subdoc increment có thể lặp business effect
+### 16.2. Retrying Subdoc Increments Can Repeat Business Effects
 
-Giả sử `increment(pageViews, 1)` đã thành công nhưng client mất response. Client gửi lại request; server có thể tăng thêm một lần. Tính nguyên tử ở lần tăng đầu **không biết lần tăng thứ hai là phát lại**.
+Suppose `increment(pageViews, 1)` succeeded, yet the client lost the response. The client resends the request, and the server increments again. Atomicity on the first increment **cannot tell that the second increment is a replay**.
 
-Nếu thống kê được phép *at-least-once*, có thể chấp nhận. Nếu mỗi event chỉ được tính một lần, cần event ID/idempotency hoặc thiết kế counter aggregation phù hợp.
+If *at-least-once* analytics suffices, that may be acceptable. If each event must count strictly once, add event IDs / idempotency or a suitable counter-aggregation design.
 
-### 16.3. Transaction retry callback có thể tái thực thi logic
+### 16.3. Transaction Retry Callbacks Can Re-Execute Logic
 
-Một transaction có thể cần chạy lại attempt khi gặp lỗi có thể retry, tùy SDK. Đặt hành vi ngoài Couchbase (email/payment/event) trong callback có thể gây tác dụng kép. Thay vào đó, ghi outbox record trong transaction rồi xử lý riêng sau commit.
+A transaction may re-run its attempt callback on retriable errors per SDK rules. Placing non-Couchbase actions (email/payment/event) inside the callback risks double execution. Instead, write an outbox record inside the transaction and dispatch afterward.
 
-### 16.4. Khi nào dừng retry?
+### 16.4. When to Stop Retrying?
 
-- Điều kiện nghiệp vụ đã không còn đúng.
-- Hết số lượt thử hoặc tổng thời gian.
-- Lỗi không retryable như permission, bad input, sai schema.
-- Client yêu cầu giữ đúng phiên bản đã xem bằng `If-Match`.
-- Không rõ mutation trước đã commit và chưa đối soát operation ID.
+- Business preconditions no longer hold.
+- Attempt limit or overall time budget is exhausted.
+- Non-retriable error such as permissions, bad input, or wrong schema.
+- Client requested exact viewed-version protection via `If-Match`.
+- Unclear whether a prior mutation committed and the operation ID has not been reconciled.
 
-## 17. HTTP ETag/If-Match: CAS của snapshot người dùng đã xem
+## 17. HTTP `ETag`/`If-Match`: CAS of the Snapshot the User Viewed
 
-Một API chỉnh sửa title phải phân biệt hai phiên bản:
+A title-editing API must distinguish two versions:
 
-- **Phiên bản người dùng đã xem** khi mở form.
-- **Phiên bản server vừa GET** lúc nhận PUT/PATCH.
+- **The version the user saw** when opening the form.
+- **The version the server just fetched** when receiving PUT/PATCH.
 
-Nếu server chỉ GET mới lúc ghi, dù CAS hợp lệ, nó vẫn có thể ghi đè nội dung từ form cũ mà user chưa nhận thấy người khác sửa.
+If the server simply `GET`s fresh at write time, even with valid CAS, it can overwrite content from an old form unaware that someone else edited the course.
 
 ```http
 GET /api/courses/java-101
@@ -1002,43 +1002,43 @@ HTTP/1.1 200 OK
 ETag: "opaque-version"
 Content-Type: application/json
 
-{"title":"Java căn bản"}
+{"title":"Java Fundamentals"}
 ```
 
-Client gửi:
+The client sends:
 
 ```http
 PATCH /api/courses/java-101
 If-Match: "opaque-version"
 Content-Type: application/json
 
-{"title":"Java nâng cao"}
+{"title":"Java Advanced"}
 ```
 
-Quy trình:
+Workflow:
 
-1. Xác thực, xác định tenant/resource.
-2. Parse strong ETag từ client theo hợp đồng.
-3. GET entity và CAS hiện hành.
-4. So token client với version hiện hành.
-5. Nếu khác: trả `412 Precondition Failed`, không tự ghi đè.
-6. Nếu khớp: áp dụng domain change.
-7. Ghi có CAS để chặn writer chen vào **sau khi so ETag**.
-8. Nếu CAS mismatch tại bước 7, trả 412 theo hợp đồng conditional update.
+1. Authenticate and resolve tenant/resource.
+2. Parse the strong ETag from the client per contract.
+3. `GET` current entity and CAS.
+4. Compare client token with current version.
+5. On mismatch: return `412 Precondition Failed`; never overwrite silently.
+6. On match: apply the domain change.
+7. Save with CAS to block writers intervening **after the ETag check**.
+8. If CAS mismatches at step 7, return `412` under the conditional-update contract.
 
-Nếu endpoint bắt buộc `If-Match` mà client không gửi, có thể trả `428 Precondition Required`. Với command không có HTTP precondition, CAS conflict có thể được biểu diễn bằng `409 Conflict`.
+If the endpoint requires `If-Match` and the client omits it, return `428 Precondition Required`. For commands without an HTTP precondition, CAS conflicts typically map to `409 Conflict`.
 
-**ETag không phải authorization token.** CAS 64 bit nên được mã hóa thành chuỗi opaque để tránh mất chính xác khi đi qua JavaScript Number.
+**ETag is not an authorization token.** Encode 64-bit CAS as an opaque string to prevent precision loss through JavaScript Numbers.
 
-### 17.1. Có nên dùng transaction cho một PATCH UI?
+### 17.1. Should a UI PATCH Use a Transaction?
 
-Thông thường không cần nếu chỉ sửa một document, vì CAS/`@Version` đã bảo vệ snapshot theo yêu cầu. Nếu PATCH phải đồng thời sửa các document liên quan và giữ một bất biến chung, transaction mới có thể cần thiết.
+Usually unnecessary when modifying one document, because CAS/`@Version` already protects the requested snapshot. Only if the PATCH must mutate related documents simultaneously under a shared invariant does a transaction become necessary.
 
-## 18. Reactive API: lựa chọn vẫn như blocking
+## 18. Reactive API: Design Choices Remain Identical to Blocking
 
-Reactive thay đổi mô hình I/O và cách xử lý lỗi, nhưng không thay đổi ranh giới nguyên tử.
+Reactive programming changes the I/O model and error propagation, not atomicity boundaries.
 
-### 18.1. Reactive Repository có `@Version`
+### 18.1. Reactive Repository with `@Version`
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -1060,7 +1060,7 @@ public final class ReactiveCapacityService {
 
         return repository.findById(id)
             .switchIfEmpty(Mono.error(
-                new IllegalStateException("Không thấy capacity")))
+                new IllegalStateException("Capacity not found")))
             .flatMap(current -> {
                 current.reserve(units);
                 return repository.save(current);
@@ -1069,9 +1069,9 @@ public final class ReactiveCapacityService {
 }
 ```
 
-Publisher có thể phát `OptimisticLockingFailureException` khi CAS stale.
+The publisher emits `OptimisticLockingFailureException` when CAS is stale.
 
-### 18.2. Reactive SDK sub-document
+### 18.2. Reactive SDK Sub-Document
 
 ```java
 import java.util.List;
@@ -1095,9 +1095,9 @@ public final class ReactiveCounterService {
 }
 ```
 
-Ví dụ này phù hợp cho một phép tăng không cần check snapshot. Nếu cần `status=OPEN` và `remainingSeats>=1`, không dùng y nguyên mà thiếu điều kiện CAS.
+This example fits an increment requiring no snapshot check. If you need `status=OPEN` and `remainingSeats>=1`, do not use it verbatim without CAS preconditions.
 
-### 18.3. Retry đúng phạm vi trong Reactor
+### 18.3. Proper Retry Scope in Reactor
 
 ```java
 import java.time.Duration;
@@ -1117,17 +1117,17 @@ public Mono<CourseCapacityDocument> reserveWithRetry(
 }
 ```
 
-Method giả định nằm trong service có `reserveOnce`. Retry nằm ngoài GET–validate–save nên resubscribe toàn chu trình. Không chỉ retry `save(staleEntity)`.
+This assumes it sits in a service with `reserveOnce`. Retry wraps outside `GET–validate–save`, resubscribing the full cycle. Never retry only `save(staleEntity)`.
 
-Cũng không được dùng `retryWhen` để phát lại mutation sau timeout không rõ commit mà không có idempotency/reconciliation.
+Nor should you use `retryWhen` to replay mutations after ambiguous-commit timeouts without idempotency/reconciliation.
 
-### 18.4. Transaction reactive
+### 18.4. Reactive Transactions
 
-Nếu SDK/stack cung cấp API transaction reactive, các thao tác phải dùng **đúng transaction-aware context**, không trộn publisher hoặc KV call ngoài transaction và mặc định nó cùng commit. Chọn API transaction phù hợp phiên bản, kiểm thử retry callback/side effect như với blocking.
+If your SDK/stack offers a reactive transaction API, every operation must use **the transaction-aware context** — never mix out-of-context publishers or KV calls assuming they commit together. Pick the transaction API suited to your version, and test retried callbacks and side effects just as with blocking code.
 
-## 19. SQL++ UPDATE và query consistency không thay thế CAS
+## 19. SQL++ `UPDATE` and Query Consistency Do Not Replace CAS
 
-Couchbase hỗ trợ SQL++ để tìm document theo field và index, hoặc thực hiện mutation:
+Couchbase supports SQL++ to search documents via fields and indexes, or execute mutations:
 
 ```sql
 UPDATE `learning`.`training`.`capacity` AS c
@@ -1136,9 +1136,9 @@ WHERE c.tenantId = $tenantId
   AND c.courseCode = $courseCode;
 ```
 
-Annotation `@Version` trên Java entity không tự chèn một CAS condition vào câu UPDATE do ứng dụng tự viết. Nếu SQL++ writer sửa document, các Repository entity đã đọc trước đó có thể trở nên stale; nhưng SQL++ writer vẫn cần concurrency policy riêng.
+`@Version` on a Java entity never injects a CAS condition into application-written `UPDATE` statements. If a SQL++ writer modifies a document, previously loaded Repository entities become stale; meanwhile, the SQL++ writer still needs its own concurrency policy.
 
-### 19.1. Query chỉ tìm ứng viên, không khóa trạng thái
+### 19.1. Queries Find Candidates Only — They Do Not Lock State
 
 ```sql
 SELECT RAW META(c).id
@@ -1148,68 +1148,68 @@ WHERE c.tenantId = $tenantId
   AND c.remainingSeats > 0;
 ```
 
-Kết quả chỉ là candidate. Từ khi query trả ID đến lúc service cập nhật, trạng thái có thể đã đổi. Nên KV GET để đọc body + CAS gần thời điểm ghi, rồi kiểm tra lại điều kiện.
+Results are candidates only. Between returning IDs and updating, state can change. Perform a KV `GET` close to write time for body + CAS, then revalidate preconditions.
 
-`QueryScanConsistency.REQUEST_PLUS` giúp giải quyết một số nhu cầu visibility qua index, nhưng **không khóa document sau query** và không tạo transaction.
+`QueryScanConsistency.REQUEST_PLUS` addresses index visibility needs, yet **never locks documents after the query** and never creates a transaction.
 
-### 19.2. SQL++ conditional mutation cần kiểm chứng riêng
+### 19.2. Conditional SQL++ Mutations Must Be Verified Separately
 
-Nếu muốn cập nhật theo điều kiện SQL++, phải hiểu rõ semantics của query, index consistency, số document được tác động, concurrency predicate và quy trình retry của phiên bản Couchbase đang chạy. Không tự suy luận rằng một câu UPDATE với `WHERE remainingSeats > 0` có cùng semantics với bất kỳ workflow transaction nào liên quan enrollment.
+To mutate conditionally via SQL++, understand query semantics, index consistency, affected document counts, concurrency predicates, and retry behavior in your exact Couchbase version. Never assume `UPDATE ... WHERE remainingSeats > 0` matches the semantics of a transactional enrollment workflow.
 
-Khi chỉ biết một document ID và cần optimistic locking, đường KV + CAS thường dễ diễn giải và kiểm thử hơn.
+When you know a single document ID and want optimistic locking, KV + CAS is usually clearer to reason about and test.
 
-## 20. TTL, expiry và durability là trục quyết định độc lập
+## 20. TTL, Expiry, and Durability Are Orthogonal Decision Axes
 
-Một document có thể có TTL. Sau GET nhưng trước mutation:
+Documents can carry TTLs. Between `GET` and mutation:
 
 ```text
-T0 GET K -> CAS c0, expiry sắp đến
-T1 TTL hết hạn, document không còn
-T2 REPLACE K (CAS c0) -> not found hoặc lỗi theo API
+T0 GET K -> CAS c0, expiry approaching
+T1 TTL expires, document gone
+T2 REPLACE K (CAS c0) -> not found or error per API
 ```
 
-Không tự reset `@Version` thành null để insert lại trừ khi business cho phép tạo một lifecycle mới.
+Never reset `@Version` to null to re-insert unless business rules authorize creating a new lifecycle.
 
-### 20.1. Preserve expiry
+### 20.1. Preserve Expiry
 
-Tùy SDK operation và options, một mutation có thể đặt lại hoặc thay đổi expiry. Khi nghiệp vụ cần giữ TTL:
+Depending on the SDK operation and options, mutations may reset or alter expiry. When business policy requires keeping TTL:
 
-- Kiểm tra tùy chọn preserve expiry trên `replace`/`mutateIn`.
-- Đối chiếu semantics Spring Data mapping và template.
-- Test mutation gần thời điểm hết hạn.
-- Xác định transaction có cần duy trì expiry như một phần business rule không.
+- Check preserve-expiry options on `replace` and `mutateIn`.
+- Verify Spring Data mapping and template semantics.
+- Test mutations near expiration time.
+- Determine whether transactions must preserve expiry as a business rule.
 
-CAS đúng **không chứng minh TTL đúng**.
+Valid CAS **does not guarantee accurate TTL**.
 
 ### 20.2. Durability
 
-Durability là mức xác nhận dữ liệu được lưu/nhân bản theo yêu cầu, độc lập với CAS và sub-document path atomicity. Khi thao tác liên quan thanh toán, enrollment hoặc dữ liệu lâu dài, cần chọn durability theo khả năng cluster và API thực tế.
+Durability governs replication/persistence guarantees independently of CAS and sub-document path atomicity. For payments, enrollments, or durable records, pick durability settings matching cluster capacity and actual API support.
 
-Một CAS match không đồng nghĩa mọi replica đã xác nhận mutation; một transaction cũng phải có cấu hình durability phù hợp, chứ không phải miễn phí mọi đảm bảo.
+A CAS match does not mean replicas acknowledged the mutation; transactions also require explicit durability configuration rather than granting free guarantees.
 
-### 20.3. Delete và tạo lại cùng key
+### 20.3. Delete and Recreate Under the Same Key
 
-Nếu K bị xóa rồi tạo mới cùng ID, business identity có thể khác dù key trùng. Một request cũ không được phép dùng CAS cũ hoặc tự upsert để “tiếp tục cập nhật” lifecycle mới. Event đến muộn có thể cần tombstone, operation ID hoặc state machine.
+If `K` is deleted and recreated under the same ID, business identity may differ despite the identical key. Stale requests must never use an old CAS or silent `upsert` to keep mutating a new lifecycle. Late events may need tombstones, operation IDs, or a state machine.
 
-## 21. Idempotency và ambiguous commit: cả ba giải pháp đều cần
+## 21. Idempotency and Ambiguous Commits: Needed by All Three Options
 
-Một request có thể thành công ở Couchbase nhưng client không nhận được response. Tình huống này có thể xảy ra với CAS replace, sub-document mutation hoặc transaction commit.
+A request can succeed on Couchbase while the client misses the response. This happens with CAS `replace`, sub-document mutations, and transaction commits alike:
 
 ```text
 Client -> Couchbase: mutation
-Couchbase: có thể commit thành công
-Network: mất response
-Client: timeout và không biết kết quả
+Couchbase: may commit successfully
+Network: response lost
+Client: timeout with unknown result
 ```
 
-Nếu client gửi lại:
+If the client resends:
 
-- **CAS replace**: CAS cũ có thể mismatch, nhưng không đủ chứng minh ai đã thay document.
-- **Subdoc increment**: có thể tăng thêm lần nữa.
-- **Transaction**: có thể gặp duplicate enrollment ID hoặc trạng thái đã đổi; cần xác minh logical outcome.
-- **Email/payment**: có thể bị thực hiện hai lần nếu không có idempotency.
+- **CAS replace:** old CAS may mismatch, yet does not prove who changed the document.
+- **Subdoc increment:** may increment a second time.
+- **Transaction:** may hit duplicate enrollment ID or changed state; logical outcome must be verified.
+- **Email/payment:** may fire twice without idempotency.
 
-### 21.1. Operation ID phải ổn định
+### 21.1. Operation IDs Must Be Stable
 
 ```text
 operationId  = register-2026-00017
@@ -1217,15 +1217,15 @@ capacityId   = course-capacity::acme::java-101
 enrollmentId = enrollment::acme::register-2026-00017
 ```
 
-Operation ID giúp truy cứu một logical registration qua các lần gửi lại. Nhưng việc dùng ID ổn định chỉ là một phần: server vẫn cần ghi nhận trạng thái/kết quả của operation và đối soát trước khi phát lại side effect.
+An operation ID lets you look up a logical registration across retries. Stable IDs alone are only half the story: the server must still persist operation state/results and reconcile before replaying side effects.
 
-### 21.2. Outbox và event downstream
+### 21.2. Outbox and Downstream Events
 
-Một transaction có thể ghi `outbox::...` cùng với enrollment, rồi worker bên ngoài phát email/event dựa trên outbox. Worker phải hỗ trợ retry và chống xử lý trùng. Không gửi email trực tiếp trong callback transaction có thể retry.
+A transaction can write `outbox::...` alongside the enrollment so an external worker dispatches emails/events post-commit. The worker must tolerate retries and deduplicate. Never send emails directly inside a retriable transaction callback.
 
-## 22. Kiểm thử CAS: hai snapshot và một stale write
+## 22. Testing CAS: Two Snapshots and One Stale Write
 
-Một integration test phải tạo hai bản đọc **trước khi writer đầu tiên lưu**.
+An integration test must take both reads **before the first writer saves**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1233,14 +1233,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.OptimisticLockingFailureException;
 
 class CapacityCasIntegrationTest {
-    // Fixture test thật cần inject repository, tạo key sạch, cleanup.
+    // Real test fixture must inject repository, seed clean key, and clean up.
     private CourseCapacityRepository repository;
 
     @Test
     void staleSaveCannotOverrideCurrentState() {
         String id = "capacity::test::cas-001";
         repository.save(new CourseCapacityDocument(
-            id, "test", "cas-001", "Java căn bản", 2));
+            id, "test", "cas-001", "Java Fundamentals", 2));
 
         CourseCapacityDocument a =
             repository.findById(id).orElseThrow();
@@ -1252,7 +1252,7 @@ class CapacityCasIntegrationTest {
         a.reserve(1);
         repository.save(a);
 
-        b.rename("Java nâng cao");
+        b.rename("Java Advanced");
 
         assertThrows(
             OptimisticLockingFailureException.class,
@@ -1261,27 +1261,27 @@ class CapacityCasIntegrationTest {
         CourseCapacityDocument latest =
             repository.findById(id).orElseThrow();
         assertEquals(1, latest.getRemainingSeats());
-        assertEquals("Java căn bản", latest.getTitle());
+        assertEquals("Java Fundamentals", latest.getTitle());
     }
 }
 ```
 
-Đây là khung test, cần collection test riêng. Assert **trạng thái cuối** chứ không chỉ exception. Đừng dựa vào CAS tăng đúng 1; CAS là opaque.
+This is a test skeleton requiring an isolated test collection. Assert **final state**, not just exceptions. Never assert CAS incremented by `1`; CAS is opaque.
 
-### 22.1. Test cho sub-document atomic multi-spec
+### 22.1. Tests for Atomic Multi-Spec Sub-Document Operations
 
-Một bộ test riêng nên:
+A separate test suite should:
 
-1. Tạo document với `remainingSeats=2`, `updatedBy` hợp lệ.
-2. GET body + CAS c0.
-3. `mutateIn` gồm hai spec có CAS c0; kiểm tra cả hai path cùng đổi.
-4. Đưa một spec với path/type sai để quan sát toàn mutation thất bại; không có nửa cập nhật.
-5. Cho writer khác đổi CAS trước mutation; kiểm tra stale CAS không thay đổi path.
-6. Kiểm tra expiry khi dùng policy preserve expiry.
-7. Gửi hai increment đồng thời; xác minh counter tăng đủ hai lần nếu không timeout/replay.
-8. Test yêu cầu giảm từ remainingSeats=0: **domain validation phải từ chối**, không thể trông cậy decrement atomic tự kiểm tra.
+1. Seed a document with `remainingSeats=2` and valid `updatedBy`.
+2. `GET` body + CAS `c0`.
+3. Run `mutateIn` with two specs and CAS `c0`; verify both paths changed together.
+4. Include a spec with an invalid path/type to observe the entire mutation failing with zero partial updates.
+5. Have another writer advance CAS before mutation; verify stale CAS changes zero paths.
+6. Verify expiry when using a preserve-expiry policy.
+7. Send two concurrent increments; verify the counter increments twice absent timeouts/replays.
+8. Test decrementing from `remainingSeats=0`: **domain validation must reject**; never rely on atomic decrement to self-check.
 
-### 22.2. Test minh họa sub-document CAS race
+### 22.2. Illustrative Sub-Document CAS Race Test
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1300,11 +1300,11 @@ class SubdocCasIntegrationTest {
     @Test
     void staleSubdocMutationMustBeRejected() {
         String key = "capacity::test::subdoc-race-001";
-        // Fixture thực tế tạo document với pageViews=0.
+        // Real fixture seeds document with pageViews=0.
 
         var oldRead = capacityCollection.get(key);
 
-        // Writer khác tăng counter và làm CAS của K thay đổi.
+        // Another writer increments counter and changes K's CAS.
         capacityCollection.mutateIn(
             key, List.of(MutateInSpec.increment("pageViews", 1)));
 
@@ -1318,56 +1318,56 @@ class SubdocCasIntegrationTest {
 }
 ```
 
-Test này cần setup document và cleanup riêng; không chạy độc lập như đang trình bày. Mục tiêu là chứng minh `mutateIn` có CAS cũng có thể bảo vệ stale snapshot ở mức document.
+This test needs setup and cleanup fixtures; it is not runnable standalone as shown. It proves `mutateIn` with CAS protects stale snapshots at the document level too.
 
-### 22.3. Test transaction: atomic enrollment
+### 22.3. Transaction Tests: Atomic Enrollment
 
-Các ca quan trọng:
+Key cases:
 
-- Capacity còn 2: transaction trừ 1 và insert enrollment thành công.
-- Capacity còn 0: transaction không tạo enrollment và không làm âm.
-- Transaction insert enrollment thất bại (duplicate/business condition): capacity không bị trừ dở theo contract.
-- Hai transaction đồng thời tranh chỗ cuối: không có hai enrollment hợp lệ cho cùng một chỗ.
-- Retry cùng operation ID: không tạo thêm enrollment/trừ thêm chỗ.
-- Callback được chạy lại: không gửi email/payment hai lần.
-- Transaction bị lỗi/timeout không rõ kết quả: server đối soát operation record.
-- Một SDK KV call ngoài transaction xen vào: test xem hợp đồng data visibility/consistency của cluster xử lý ra sao.
-- Transaction nhiều collection: kiểm tra cấu hình, quyền và giới hạn thực tế.
+- Capacity is 2: transaction deducts 1 and inserts enrollment cleanly.
+- Capacity is 0: transaction neither creates an enrollment nor goes negative.
+- Enrollment insert fails (duplicate/business rule): capacity is not left half-deducted per contract.
+- Two concurrent transactions compete for the last seat: never two valid enrollments for one seat.
+- Retry with same operation ID: neither creates a second enrollment nor deducts twice.
+- Callback re-runs: never sends email or charges payment twice.
+- Transaction fails/times out with unknown outcome: server reconciles operation record.
+- An out-of-transaction KV SDK call interleaves: verify how cluster data visibility/consistency behaves.
+- Cross-collection transaction: verify actual configuration, permissions, and limits.
 
-**Test correctness dưới concurrency là bắt buộc**. Một unit test mock transaction context không đủ chứng minh commit nhiều document có tính nguyên tử.
+**Correctness tests under concurrency are mandatory.** Unit tests mocking transaction contexts cannot prove multi-document commits are atomic.
 
-## 23. Ma trận lựa chọn qua các use case
+## 23. Use-Case Selection Matrix
 
-| Use case | Lựa chọn ưu tiên | Lý do | Bẫy cần tránh |
+| Use Case | Preferred Choice | Why | Pitfall to Avoid |
 | --- | --- | --- | --- |
-| Đổi title Course | Repository `@Version` hoặc SDK CAS | Một document, cần tránh stale overwrite | Không bỏ If-Match của UI |
-| Tăng pageViews | Subdoc increment | Phép cộng atomic trên một field | Replay có thể tăng kép |
-| Ghi `lastViewedAt` | Subdoc upsert theo policy | Sửa một path | Có thể last-write-wins, cần xác định chính sách |
-| Đóng đăng ký và cập nhật `updatedBy` | Multi-spec subdoc + CAS hoặc entity save | Các field cùng document | Không để writer chen giữa check và mutation |
-| Trừ chỗ khi còn đủ | CAS + revalidate | Guard status và giới hạn | Subdoc decrement mù có thể âm |
-| Trừ chỗ + tạo enrollment | Transaction | Hai document phải cùng commit | Transaction không giải quyết request replay |
-| Xóa course khi còn enrollment khác | Transaction hoặc state machine có điều phối | Bất biến liên document | CAS course không bảo vệ enrollment được tạo mới |
-| Đồng bộ metadata batch | CAS/conditional patch theo policy | Nhiều writer cạnh tranh | Upsert body cũ làm mất field |
-| User sửa form từ hôm trước | If-Match + CAS | Bảo vệ phiên bản user đã xem | Không auto retry với CAS mới |
-| Cập nhật một bộ đếm cực nóng | Counter/subdoc hoặc mô hình phân mảnh | Giảm RMW contention | Kiểm tra idempotency/overflow |
-| Gửi xác nhận học phí | Transaction DB + outbox/downstream dedupe | DB và side effect ngoài khác ranh giới | Không email trong callback retry |
+| Edit Course title | Repository `@Version` or SDK CAS | Single document; prevent stale overwrites | Do not drop UI `If-Match` |
+| Increment `pageViews` | Subdoc increment | Atomic addition on one field | Replays can double-count |
+| Record `lastViewedAt` | Subdoc `upsert` per policy | Updates one path | Can be last-write-wins; define policy |
+| Close registration + update `updatedBy` | Multi-spec subdoc + CAS or entity `save` | Fields in one document | Do not let writers slip between check and mutation |
+| Deduct seat if available | CAS + revalidation | Guards status and non-negative bound | Blind subdoc decrement can go negative |
+| Deduct seat + create enrollment | Transaction | Two documents must commit together | Transactions do not solve request replays |
+| Delete course while checking enrollments | Transaction or coordinated state machine | Cross-document invariant | Course CAS does not guard new enrollments |
+| Batch metadata sync | CAS / conditional patch per policy | Multiple contending writers | Upserting old body drops fields |
+| User edits yesterday's form | `If-Match` + CAS | Protects viewed version | Never auto-retry with fresh CAS |
+| Extremely hot counter | Counter/subdoc or sharded model | Cuts RMW contention | Check idempotency/overflow |
+| Send tuition confirmation | DB transaction + outbox/downstream dedupe | DB and external effects have different boundaries | Never email inside retriable callback |
 
-## 24. Quan sát vận hành và hiệu năng
+## 24. Operational Observability and Performance
 
-Những metrics nên thu thập:
+Metrics to collect:
 
-- Tỷ lệ `OptimisticLockingFailureException` và `CasMismatchException`.
-- Số lỗi sub-document path-not-found/type mismatch.
-- Số transaction conflict, abort, retry và timeout.
-- P50/P95/P99 của CAS RMW, subdoc mutation và transaction.
-- Read-to-write window.
+- Rates of `OptimisticLockingFailureException` and `CasMismatchException`.
+- Sub-document path-not-found and type-mismatch error counts.
+- Transaction conflicts, aborts, retries, and timeouts.
+- P50/P95/P99 latency for CAS RMW, subdoc mutations, and transactions.
+- Read-to-write window duration.
 - Hot key distribution.
-- Tỷ lệ lệnh upsert/replace không CAS trên collection nhạy cảm.
-- Tỷ lệ replay/idempotency hit và reconciliation success.
-- Các lỗi TTL/not-found gần thời gian expiry.
-- Bất biến nghiệp vụ: số chỗ không âm, enrollment không trùng, không mất field.
+- Rate of unguarded `upsert`/`replace` writes on sensitive collections.
+- Replay / idempotency hit rates and reconciliation success rates.
+- TTL/not-found errors near expiration time.
+- Business invariants: non-negative seats, zero duplicate enrollments, zero dropped fields.
 
-Ví dụ log an toàn:
+Safe logging example:
 
 ```text
 event=capacity_mutation
@@ -1378,28 +1378,28 @@ attempt=2
 outcome=CAS_MISMATCH
 ```
 
-Không log payload chứa PII hoặc credential. CAS có thể được log trong môi trường nội bộ theo chính sách, nhưng không dùng giá trị CAS làm số đếm hay timestamp. Khi conflict cao, tìm hot key, writer không CAS và read-write window trước khi tăng số retry.
+Never log payloads with PII or credentials. CAS can be logged internally per policy, yet never treat CAS values as counters or timestamps. When conflicts spike, look for hot keys, non-CAS writers, and wide read–write windows before raising retry counts.
 
-## 25. Chẩn đoán khi chọn phương án sai
+## 25. Troubleshooting Wrong Choices
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng điều tra |
+| Symptom | Common Cause | Investigation Path |
 | --- | --- | --- |
-| Số chỗ âm dù mutation atomic | Subdoc decrement thiếu guard | Kiểm tra domain invariant và CAS/transaction |
-| Repository liên tục optimistic conflict sau counter increment | CAS của document đổi bởi subdoc writer | Xem tần suất counter, tách document nếu cần |
-| SDK upsert không báo lỗi nhưng mất thay đổi | Không có CAS | Thống nhất policy update-if-version |
-| MutateIn thất bại vì path/type | JSON schema không như code giả định | Inspect dữ liệu test/contract mapping |
-| Đã trừ capacity nhưng chưa có enrollment | Hai mutation độc lập, không có transaction | Transaction/workflow bù trừ |
-| Email gửi hai lần | Side effect trong callback/retry | Outbox và idempotency |
-| If-Match cũ vẫn ghi thành công | Server bỏ token user hoặc ghi lại với CAS mới | Kiểm tra conditional API |
-| Không tìm thấy document sau GET | TTL/xóa hoặc sai keyspace | Kiểm tra lifecycle và collection |
-| Transaction retry gây đổi UUID nhiều lần | Sinh ID trong callback | Cấp stable operation ID trước transaction |
-| Query thấy OPEN nhưng mutation thất bại | Index visibility/race hoặc CAS conflict | Revalidate khi KV GET, không bỏ CAS |
-| Giữ TTL không đúng sau update | Option/semantics của mutation | Test preserve expiry |
-| Transaction chạy nhưng KV ngoài vẫn ghi riêng | Không dùng transaction-aware API | Sửa phạm vi transaction và integration test |
+| Negative seats despite atomic mutation | Unguarded subdoc decrement | Check domain invariants and CAS/transactions |
+| Repository constantly hits optimistic conflicts after counter increments | Document CAS changed by subdoc writer | Check counter frequency; split document if needed |
+| SDK `upsert` succeeds silently yet loses edits | No CAS | Unify update-if-version policy |
+| `MutateIn` fails with path/type error | JSON schema differs from code assumptions | Inspect test data and mapping contracts |
+| Capacity deducted without enrollment | Two independent mutations, no transaction | Transaction or compensating workflow |
+| Email sent twice | Side effect inside callback/retry | Outbox and idempotency |
+| Stale `If-Match` still succeeds | Server ignored client token or swapped to new CAS | Audit conditional API |
+| Document missing after `GET` | TTL/delete or wrong keyspace | Check lifecycle and collection |
+| Transaction retry generates multiple UUIDs | ID generated inside callback | Assign stable operation ID before transaction |
+| Query sees `OPEN` yet mutation fails | Index lag/race or CAS conflict | Revalidate on KV `GET`; keep CAS |
+| TTL altered unexpectedly after update | Mutation options/semantics | Test preserve expiry |
+| Transaction runs yet external KV writes separately | Non-transaction-aware API used | Fix transaction scope and integration test |
 
-## 26. Bài tập tình huống: thiết kế đăng ký lớp học
+## 26. Case Study Exercise: Designing Class Registration
 
-Ứng dụng có:
+The application has:
 
 ```text
 capacity::acme::spring-data-couchbase
@@ -1407,74 +1407,74 @@ capacity::acme::spring-data-couchbase
   remainingSeats=1
   pageViews=500
 
-enrollment::acme::reg-101  (chưa có)
-enrollment::acme::reg-102  (chưa có)
+enrollment::acme::reg-101  (not created yet)
+enrollment::acme::reg-102  (not created yet)
 ```
 
-Request A (reg-101) và B (reg-102) cùng đăng ký chỗ cuối; cùng lúc request C tăng pageViews và admin D đổi title.
+Requests A (`reg-101`) and B (`reg-102`) both register for the last seat; concurrently request C increments `pageViews` and Admin D edits `title`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nên dùng cơ chế nào cho C tăng `pageViews`? Nó có bảo đảm không đếm trùng khi client retry không?
-2. A và B có thể chỉ gọi `MutateInSpec.increment("remainingSeats",-1)` không? Vì sao?
-3. Nếu chỉ giữ capacity trong một document và chưa tạo enrollment, CAS + revalidate ngăn overbooking thế nào?
-4. Khi phải tạo enrollment cùng commit, nên chọn gì?
-5. Nếu transaction A đã commit nhưng response mất, làm sao request replay xác định operation đã hoàn thành?
-6. Nếu admin D sửa từ form cũ, cần điều kiện nào ngoài CAS lấy ở server lúc PUT?
-7. Nếu SDK subdoc increment pageViews giữa GET và save của Repository, điều gì xảy ra với CAS?
-8. Nếu worker SDK replace body cũ không CAS sau transaction, điều gì có thể bị mất?
-9. Khi sửa cả `remainingSeats` và `updatedBy` trong cùng document, một multi-spec `mutateIn` có CAS hữu ích ra sao?
-10. Nếu TTL của document capacity có thể hết giữa read và mutation, cần policy thế nào?
-11. Nêu ít nhất ba integration tests chứng minh không trừ chỗ hai lần và không tạo enrollment trùng.
-12. Vì sao gửi email ngay trong transaction callback là nguy hiểm?
+1. Which mechanism should C use to increment `pageViews`? Does it prevent double-counting on client retries?
+2. May A and B simply call `MutateInSpec.increment("remainingSeats", -1)`? Why or why not?
+3. If capacity lives alone in one document without creating an enrollment yet, how do CAS + revalidation prevent overbooking?
+4. When an enrollment must be created in the same commit, what should you choose?
+5. If transaction A committed yet the response was lost, how does a replayed request determine the operation already finished?
+6. If Admin D submits edits from an old form, what precondition is needed beyond server-fetched CAS at PUT time?
+7. If SDK subdoc increments `pageViews` between Repository's `GET` and `save`, what happens to CAS?
+8. If an SDK worker replaces an old body without CAS after the transaction, what can be lost?
+9. When editing both `remainingSeats` and `updatedBy` in the same document, how does a CAS-checked multi-spec `mutateIn` help?
+10. If the capacity document's TTL can expire between read and mutation, what policy is needed?
+11. Name at least three integration tests proving seats are never double-deducted and enrollments are never duplicated.
+12. Why is sending emails directly inside a transaction callback dangerous?
 
-**Gợi ý:** pageViews phù hợp atomic counter khi chấp nhận semantics đếm event; remainingSeats cần guard không âm. CAS bảo vệ một document, transaction cần cho capacity+enrollment. Stable operation ID/outbox hỗ trợ retry, If-Match bảo vệ phiên bản đã xem, và CAS của document đổi sau subdoc mutation. Kiểm thử concurrency phải assert trạng thái cuối, không chỉ assert exception.
+**Hints:** `pageViews` fits an atomic counter if event-counting semantics allow; `remainingSeats` requires a non-negative guard. CAS protects one document; a transaction is needed for capacity + enrollment. Stable operation IDs and outboxes support retries, `If-Match` protects viewed versions, and document CAS changes after subdoc mutations. Concurrency tests must assert final state, not just exceptions.
 
-## 27. Checklist quyết định trước production
+## 27. Pre-Production Decision Checklist
 
-1. Đã mô tả rõ bất biến nghiệp vụ cần bảo vệ?
-2. Bất biến nằm ở một path, một document hay nhiều document?
-3. Thao tác là increment/decrement, patch path, replace body hay insert/delete?
-4. Chỉ sửa một document thì đã cân nhắc CAS hoặc sub-document trước khi dùng transaction?
-5. Atomic counter có thật sự đủ, hay cần điều kiện không âm/trạng thái?
-6. Multi-spec sub-document có đảm bảo atomicity trong cùng document theo API đang dùng?
-7. Nếu dùng `mutateIn` sau một lần GET/validate, CAS có được truyền vào mutation không?
-8. Nếu dùng Repository, `@Version` đúng package và được mapping từ CAS thật?
-9. Nếu dùng Template, overload có optimistic locking đã được integration test?
-10. Nếu dùng SDK, body/CAS thuộc cùng snapshot và không có upsert mù?
-11. Với nhiều writer, có thống nhất concurrency contract cho từng operation?
-12. CAS có thực sự được áp dụng ở mutation cuối, không chỉ được kiểm tra trước?
-13. Nếu form người dùng mở lâu, API có strong ETag/If-Match?
-14. Retry CAS có đọc lại, kiểm tra lại và tính lại nghiệp vụ?
-15. Retry subdoc counter có tránh lặp logical event khi timeout?
-16. Transaction callback có thể retry và không chứa side effect ngoài DB?
-17. Operation ID/idempotency key có ổn định qua retry?
-18. Transaction thực sự bao trùm mọi document cần atomic commit?
-19. Có dùng API transaction-aware, không trộn KV ngoài context?
-20. Có transaction/workflow cho enrollment, order, payment state hoặc tombstone liên document?
-21. Nếu có email/payment, đã có outbox/compensation và downstream idempotency?
-22. TTL/preserve expiry đã được kiểm tra cho đường mutation?
-23. Durability được cấu hình theo SLA và cluster thực tế?
-24. Không tự reset CAS để “cứu” một document expired/stale?
-25. SQL++ UPDATE writer có policy concurrency riêng, không giả định kế thừa `@Version`?
-26. Reactive retry bao quanh toàn luồng cần đọc lại, không chỉ save stale entity?
-27. Có test hai snapshot gây CAS conflict đúng cách?
-28. Có test subdoc atomic multi-spec, schema/path errors và giá trị không âm?
-29. Có test transaction commit/abort, duplicate request và outcome timeout?
-30. Có test Repository/Template/SDK cùng ghi và không làm mất metadata?
-31. Có metrics latency, hot key, retries, error classes và business invariant?
-32. Có ghi mutation contract để người viết service mới chọn đúng API?
+1. Have you clearly specified the business invariant to protect?
+2. Does the invariant span one path, one document, or multiple documents?
+3. Is the operation an increment/decrement, path patch, full-body replace, or insert/delete?
+4. When editing one document, did you evaluate CAS or sub-document ops before reaching for transactions?
+5. Is an atomic counter truly sufficient, or are non-negative/status guards needed?
+6. Does multi-spec sub-document guarantee single-document atomicity in your API?
+7. When calling `mutateIn` after `GET`/validation, is CAS passed into the mutation?
+8. When using Repositories, is `@Version` from the right package and mapped from real CAS?
+9. When using Templates, have optimistic-locking overloads been verified by integration tests?
+10. When using the SDK, do body and CAS come from the same snapshot with no blind `upsert`?
+11. With multiple writers, is a consistent concurrency contract agreed for every operation?
+12. Is CAS actually enforced at the final mutation rather than only checked beforehand?
+13. For long-open UI forms, does the API enforce strong `ETag`/`If-Match`?
+14. Do CAS retries re-read, recheck, and recompute business logic?
+15. Do subdoc counter retries avoid repeating logical events on timeouts?
+16. Are transaction callbacks safe to re-run with zero external side effects?
+17. Are operation IDs / idempotency keys stable across retries?
+18. Does the transaction truly encompass every document needing atomic commit?
+19. Do all transactional calls use the transaction-aware API rather than mixing out-of-context KV calls?
+20. Are transactions/workflows in place for enrollments, orders, payment states, or cross-document tombstones?
+21. For emails/payments, are outboxes, compensation, and downstream idempotency in place?
+22. Have TTL and preserve-expiry semantics been verified on each mutation path?
+23. Is durability configured per SLAs and actual cluster topology?
+24. Do you avoid resetting CAS to "rescue" an expired or stale document?
+25. Do SQL++ `UPDATE` writers have their own concurrency policy rather than assuming `@Version` applies?
+26. Do reactive retries wrap the full re-read cycle rather than only saving a stale entity?
+27. Are there tests with two snapshots triggering CAS conflicts properly?
+28. Are multi-spec subdoc atomicity, schema/path errors, and non-negative values tested?
+29. Are transaction commits/aborts, duplicate requests, and ambiguous timeouts tested?
+30. Are mixed Repository/Template/SDK writes tested without losing metadata?
+31. Are metrics tracking latency, hot keys, retries, error classes, and business invariants?
+32. Are mutation contracts documented so new service authors pick the right API?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): ánh xạ entity, `@Version`, repository, template, transaction và reactive operations.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): get, replace, CAS, mutation options và lỗi SDK.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, multi-spec, path mutation và counters.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction context, commit, retry và giới hạn.
-- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): SQL++ SELECT/UPDATE và semantics query.
-- [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): error signal, retry và resubscription.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ETag, If-Match, 409/412 và conditional requests.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): entity mapping, `@Version`, repositories, templates, transactions, and reactive operations.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `replace`, CAS, mutation options, and SDK exceptions.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, multi-spec operations, path mutations, and counters.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction context, commits, retries, and limitations.
+- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): SQL++ `SELECT`/`UPDATE` and query semantics.
+- [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): error signals, retries, and resubscription.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `ETag`, `If-Match`, `409`/`412`, and conditional requests.
 
-## Kết luận
+## Conclusion
 
-**Chọn CAS, sub-document hay transaction theo ranh giới bất biến, không theo thói quen sử dụng API.** Với một document cần tránh stale overwrite, dùng CAS/`@Version` và kiểm tra lại nghiệp vụ; với các field/path trong cùng document, sub-document mutation giúp giảm whole-body update và có thể kết hợp CAS; với các thay đổi cần cùng commit trên nhiều document, dùng Couchbase transaction phù hợp. Một phép counter atomic không tự đảm bảo sức chứa không âm; một transaction không tự đảm bảo request chỉ được thực thi một lần; và CAS không bảo vệ side effect ngoài Couchbase. Trước production, phải thống nhất policy giữa Repository, Template và SDK, kiểm tra TTL/durability, xử lý ambiguous timeout/idempotency và **chứng minh tính đúng bằng integration test cạnh tranh trên dữ liệu thật**.
+**Choose CAS, sub-document operations, or transactions according to invariant boundaries, not API habit.** For a single document needing stale-overwrite protection, use CAS/`@Version` with business revalidation; for paths within one document, sub-document mutations reduce whole-body writes and can pair with CAS; for changes that must commit together across multiple documents, use Couchbase transactions. An atomic counter does not automatically guarantee non-negative capacity; a transaction does not automatically make a request execute once; and CAS does not protect external side effects outside Couchbase. Before production, align policies across Repository, Template, and SDK, verify TTL/durability, handle ambiguous timeouts and idempotency, and **prove correctness with concurrent integration tests on real data**.

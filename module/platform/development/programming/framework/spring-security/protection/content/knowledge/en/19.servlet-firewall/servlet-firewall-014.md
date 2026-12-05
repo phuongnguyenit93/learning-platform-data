@@ -1,10 +1,10 @@
-# Ranh giới giữa request firewall, WAF và kiểm tra dữ liệu nghiệp vụ
+# Boundaries Between Request Firewall, WAF, and Business Data Validation
 
-## 1. Ba lớp bảo vệ nhìn cùng một request nhưng đặt câu hỏi khác nhau
+## 1. Three Defense Layers Looking at the Same Request but Asking Different Questions
 
-Trong chương **Firewall trên Servlet** thuộc module **SPRING_SECURITY_HTTP_PROTECTION**, chúng ta xây dựng hệ thống phòng vệ HTTP và trình duyệt với Spring Security: từ kiểm tra request, CSRF, CORS, response security headers, CSP, HSTS đến bảo vệ session. Các thành phần ấy chỉ có hiệu quả khi xác định đúng **ranh giới trách nhiệm**.
+In the **Servlet Firewall** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, we build HTTP and browser defenses with Spring Security: from request inspection, CSRF, CORS, response security headers, CSP, and HSTS to session protection. These components are effective only when **responsibility boundaries** are defined accurately.
 
-Giả sử khách hàng gọi API chuyển tiền:
+Suppose a customer calls a money transfer API:
 
 ```http
 POST /api/transfers HTTP/1.1
@@ -20,47 +20,47 @@ Cookie: JSESSIONID=example
 }
 ```
 
-Ba câu hỏi quan trọng, hoàn toàn không thay thế cho nhau:
+Three critical questions, completely non-interchangeable:
 
-1. **Web Application Firewall (WAF):** lưu lượng có trông giống một pattern tấn công, vi phạm một chính sách edge hay vượt giới hạn tổng quát không?
-2. **Request firewall của Spring Security:** hình thức HTTP request mà Servlet trình bày có phù hợp với các ràng buộc về đường dẫn, HTTP method, tên host và các ký tự/representation mà security matcher có thể diễn giải an toàn không?
-3. **Kiểm tra dữ liệu và quyền nghiệp vụ:** số tiền có hợp lệ, tài khoản nguồn có thuộc người dùng, có đủ hạn mức, trạng thái giao dịch cho phép và giao dịch có được thực hiện đúng một lần không?
+1. **Web Application Firewall (WAF):** does the traffic resemble an attack pattern, violate an edge policy, or exceed a general limit?
+2. **Spring Security's request firewall:** does the HTTP request representation presented by the Servlet conform to the constraints on paths, HTTP methods, hostnames, and characters/representations that security matchers can safely interpret?
+3. **Data validation and business authorization:** is the amount valid, does the source account belong to the user, is the quota sufficient, does the transaction state allow it, and is the transaction executed exactly once?
 
-Một request chứa JSON hợp lệ, đi qua WAF và `StrictHttpFirewall` vẫn **có thể là một giao dịch gian lận**, vì ứng dụng chưa hề xác minh người gọi có quyền sử dụng `sourceAccountId=17`.
+A request containing valid JSON that passes both the WAF and `StrictHttpFirewall` can still **be a fraudulent transaction**, because the application has not yet verified whether the caller is authorized to use `sourceAccountId=17`.
 
-**Nguyên tắc xuyên suốt:** *WAF không thay request firewall; request firewall không thay validation, authentication hay authorization; validation không thay kiểm tra quyền trên dữ liệu thực.*
+**Guiding principle:** *A WAF does not replace a request firewall; a request firewall does not replace validation, authentication, or authorization; validation does not replace authorization checks on real data.*
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Vẽ đường đi request từ client, CDN/WAF, proxy, HTTP parser, `FilterChainProxy` tới service/storage.
-2. Mô tả rõ `StrictHttpFirewall` kiểm tra những gì và **không** kiểm tra những gì.
-3. Nêu khả năng, giới hạn, false positives và bypass paths của WAF.
-4. Phân biệt **syntax validation**, **semantic/business validation**, **authentication**, **function-level authorization** và **object-level authorization**.
-5. Chọn đúng lớp xử lý các trường hợp URL không chuẩn, header đáng ngờ, JSON sai schema, SQL injection, XSS, BOLA/IDOR, CSRF, CORS và workflow abuse.
-6. Chẩn đoán nguyên nhân thực của HTTP 400/401/403/404/413/429/431/5xx, kể cả các lỗi bị từ chối trước Java.
-7. Viết ví dụ Java Spring Security Servlet và Bean Validation, kết hợp service-level authorization.
-8. Thiết kế bộ test unit, MockMvc, HTTP server và staging qua WAF với cả positive/negative cases.
-9. Quản lý WAF exception/virtual patch mà không hạ mức phòng vệ nội bộ.
-10. Đối chiếu Servlet với Reactive/WebFlux khi áp các cùng nguyên tắc.
+1. Trace a request path from the client, CDN/WAF, proxy, HTTP parser, and `FilterChainProxy` to services and storage.
+2. Clearly describe what `StrictHttpFirewall` checks and what it **does not** check.
+3. State the capabilities, limitations, false positives, and bypass paths of a WAF.
+4. Distinguish **syntax validation**, **semantic/business validation**, **authentication**, **function-level authorization**, and **object-level authorization**.
+5. Choose the right layer to handle non-standard URLs, suspicious headers, malformed JSON schemas, SQL injection, XSS, BOLA/IDOR, CSRF, CORS, and workflow abuse.
+6. Diagnose the real root cause of HTTP 400/401/403/404/413/429/431/5xx responses, including errors rejected before reaching Java.
+7. Write Java Spring Security Servlet and Bean Validation examples combined with service-level authorization.
+8. Design unit tests, MockMvc tests, HTTP server tests, and staging tests through a WAF with both positive and negative cases.
+9. Manage WAF exceptions and virtual patches without lowering internal defenses.
+10. Contrast Servlet with Reactive/WebFlux when applying the same principles.
 
-## 2. Bức tranh end-to-end và các trust boundaries
+## 2. End-to-End Picture and Trust Boundaries
 
-Trong một deployment thường gặp:
+In a typical deployment:
 
 ```mermaid
 flowchart TD
     A["Client / browser / API consumer"] --> B["DNS + TLS termination"]
     B --> C["CDN / reverse proxy / WAF"]
-    C --> D["Upstream HTTP proxy hoặc load balancer"]
+    C --> D["Upstream HTTP proxy or load balancer"]
     D --> E["Servlet container HTTP parser"]
     E --> F["HttpServletRequest"]
     F --> G["DelegatingFilterProxy"]
     G --> H["FilterChainProxy → StrictHttpFirewall"]
-    H --> I{"Request được firewall chấp nhận?"}
-    I -->|Không| RJ["RequestRejectedException → Handler"]
-    I -->|Có| S["SecurityFilterChain"]
+    H --> I{"Request accepted by firewall?"}
+    I -->|No| RJ["RequestRejectedException → Handler"]
+    I -->|Yes| S["SecurityFilterChain"]
     S --> SEC["CORS / CSRF / Authentication / Authorization"]
     SEC --> MVC["Spring MVC / parsing / DTO binding"]
     MVC --> VAL["Bean Validation / field contracts"]
@@ -69,127 +69,127 @@ flowchart TD
     DB --> OUT["Response"]
     C --> EDGE["WAF block / rate limit / challenge"]
     E --> PARSER["Parser reject / size error"]
-    EDGE --> RESP["Response do edge tạo"]
+    EDGE --> RESP["Response generated by edge"]
     PARSER --> RESP
     RJ --> RESP
 ```
 
-Đây là sơ đồ **một topology tham khảo**: có hệ thống triển khai WAF như embedded module, service mesh proxy hoặc managed cloud service; một số requests còn đi qua internal queues, WebSockets và gRPC. Không được mặc định mọi deployment có WAF, hoặc WAF luôn thấy request cùng representation mà Servlet nhận.
+This diagram shows **one reference topology**: some systems deploy a WAF as an embedded module, a service mesh proxy, or a managed cloud service; some requests also pass through internal queues, WebSockets, and gRPC. Never assume every deployment has a WAF, or that the WAF always sees the exact same request representation that the Servlet receives.
 
-### 2.1. Ai quyết định trước ai?
+### 2.1. Who Decides Before Whom?
 
-| Tầng | Dữ liệu thường nhìn thấy | Cơ chế | Khi bị từ chối |
+| Layer | Data typically visible | Mechanism | On rejection |
 | --- | --- | --- | --- |
-| Client/browser | URL, headers, body tự tạo | Kiểm tra giao diện, same-origin browser policies | Có thể không gửi request. |
-| TLS/HTTP edge | SNI, IP, Host, raw hoặc parsed HTTP | Virtual host, certificate, TLS/protocol policy | Connection error/4xx trước backend. |
-| WAF/reverse proxy | Method, URL, headers, body theo năng lực parser WAF | Rules/signatures/anomaly scoring, rate limit, bot policy | Block/challenge/log theo policy. |
-| Servlet HTTP parser | HTTP request line/frames, headers, body framing | Kiểm tra syntax, size, encoding, protocol | 4xx từ container, chưa vào Spring. |
-| `StrictHttpFirewall` | `HttpServletRequest` sau parser | Method/path/hostname và một số header/parameter predicates | `RequestRejectedException`. |
-| Security filters | Identity, session, CSRF, CORS, route | Authentication và authorization | 401/403/redirect/preflight error. |
-| MVC/DTO validation | Giá trị đã parse theo controller contract | Kiểu, format, required fields, range, list length | Thường 400/422 theo API contract. |
-| Service/domain | Principal, record thật, trạng thái hệ thống | Ownership, hạn mức, invariant, transaction rules | Deny/409/422/403 tùy semantics. |
-| Storage/output | Query, object/blob, response representation | Parameterized queries, storage isolation, output encoding | Không có quyền vẫn phải chặn trước sink. |
+| Client/browser | Self-constructed URL, headers, body | UI validation, same-origin browser policies | May not send the request. |
+| TLS/HTTP edge | SNI, IP, Host, raw or parsed HTTP | Virtual host, certificate, TLS/protocol policy | Connection error/4xx before backend. |
+| WAF/reverse proxy | Method, URL, headers, body per WAF parser capability | Rules/signatures/anomaly scoring, rate limit, bot policy | Block/challenge/log per policy. |
+| Servlet HTTP parser | HTTP request line/frames, headers, body framing | Syntax, size, encoding, protocol checks | 4xx from container, before entering Spring. |
+| `StrictHttpFirewall` | `HttpServletRequest` after parser | Method/path/hostname and certain header/parameter predicates | `RequestRejectedException`. |
+| Security filters | Identity, session, CSRF, CORS, route | Authentication and authorization | 401/403/redirect/preflight error. |
+| MVC/DTO validation | Values parsed per controller contract | Types, formats, required fields, ranges, list lengths | Typically 400/422 per API contract. |
+| Service/domain | Principal, actual record, system state | Ownership, quotas, invariants, transaction rules | Deny/409/422/403 depending on semantics. |
+| Storage/output | Query, object/blob, response representation | Parameterized queries, storage isolation, output encoding | Unauthorized access must still be blocked before the sink. |
 
-**Định hướng chẩn đoán:** nếu không hề có backend request log, đừng tìm `RequestRejectedException` bằng mọi giá. Nếu service trả dữ liệu của tenant khác, thêm WAF rule chỉ là giảm nhẹ ngoài rìa, không thay sửa authorization logic.
+**Diagnostic guidance:** if there is no backend request log at all, do not hunt blindly for a `RequestRejectedException`. If a service returns another tenant's data, adding a WAF rule is only perimeter mitigation and does not replace fixing the authorization logic.
 
-### 2.2. Mỗi lớp chỉ có thể kiểm tra thông tin nó thật sự có
+### 2.2. Each Layer Can Only Inspect the Information It Actually Has
 
-Một WAF trước authentication thường không biết principal đã được backend xác thực thành ai. `StrictHttpFirewall` không biết giá trị `amount=250000` có vượt hạn mức của user không. Bean Validation biết `amount` dương, nhưng không biết account đang bị khóa nếu chưa tra domain state. `@PreAuthorize` theo role biết có quyền gọi function, nhưng không tự chứng minh một record ID thuộc người gọi.
+A WAF before authentication usually does not know which principal the backend has authenticated. `StrictHttpFirewall` does not know whether `amount=250000` exceeds a user's quota. Bean Validation knows `amount` is positive, but does not know whether an account is frozen without querying domain state. Role-based `@PreAuthorize` knows the user may invoke a function, but does not by itself prove that a record ID belongs to the caller.
 
-Vì vậy thiết kế phải dựa trên **thông tin và quyết định thực có ở đúng điểm kiểm tra**, không dựa vào tên gọi “firewall” hoặc “validation” chung chung.
+Therefore, design must be based on the **actual information and decisions available at the right enforcement point**, not on generic labels like "firewall" or "validation".
 
-## 3. HTTP parser và reverse proxy: lớp nền thường bị bỏ sót
+## 3. HTTP Parser and Reverse Proxy: The Often-Overlooked Foundation
 
-Trước khi Java nhận `HttpServletRequest`, HTTP server phải phân tích request line, Host/authority, headers, body framing và các giới hạn tài nguyên.
+Before Java receives an `HttpServletRequest`, the HTTP server must parse the request line, Host/authority, headers, body framing, and resource limits.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /api/files/a%2Fb HTTP/1.1
 Host: app.example.test
 ```
 
-Có thể xảy ra các kết quả khác nhau:
+Different outcomes can happen:
 
-- HTTP client giữ nguyên `%2F` hoặc tự chuẩn hóa URL trước khi gửi.
-- CDN/proxy từ chối encoded separator.
-- Proxy chuyển path nguyên văn hoặc đã decode/normalize.
-- Servlet container từ chối request trước Spring Security.
-- `StrictHttpFirewall` thấy URL và từ chối.
-- Nếu đã nới firewall, Spring MVC matcher có thể diễn giải path khác business code.
+- The HTTP client preserves `%2F` or normalizes the URL before sending.
+- The CDN/proxy rejects the encoded separator.
+- The proxy forwards the path verbatim or after decoding/normalizing it.
+- The Servlet container rejects the request before Spring Security.
+- `StrictHttpFirewall` sees the URL and rejects it.
+- If the firewall is relaxed, the Spring MVC matcher might interpret the path differently from business code.
 
-**Không một test MockMvc đơn lẻ chứng minh được chuỗi xử lý qua từng hop.**
+**No single MockMvc test proves the processing chain across every hop.**
 
-### 3.1. Parser là nơi đặt byte limits và framing safeguards
+### 3.1. The Parser Is Where Byte Limits and Framing Safeguards Belong
 
-Những cấu hình thường cần ở HTTP server/edge:
+Configurations typically needed at the HTTP server/edge:
 
-- Kích thước request line, URI, header block và số lượng headers.
+- Request line, URI, header block sizes, and maximum number of headers.
 - HTTP/2 header-list size, stream/concurrency limits.
 - Body size, upload size, form parameter count.
-- Timeouts, connection limits và backpressure.
-- Chặn Host/authority malformed, invalid HTTP method syntax.
-- Quy tắc xử lý `Content-Length`, `Transfer-Encoding` và HTTP framing bất thường.
-- Trusted proxy/forwarded-header handling.
+- Timeouts, connection limits, and backpressure.
+- Blocking malformed Host/authority and invalid HTTP method syntax.
+- Rules for handling `Content-Length`, `Transfer-Encoding`, and abnormal HTTP framing.
+- Trusted proxy and forwarded-header handling.
 
-`setAllowedHeaderValues(Predicate<String>)` hoặc `setAllowedParameterValues(Predicate<String>)` của `StrictHttpFirewall` không phải cách chính để giới hạn **raw HTTP byte size**. Chúng nhận Java `String` sau parser và có thể được áp khi code truy cập request fields.
+`StrictHttpFirewall`'s `setAllowedHeaderValues(Predicate<String>)` or `setAllowedParameterValues(Predicate<String>)` are not the primary way to limit **raw HTTP byte size**. They receive Java `String` values after the parser and may be applied when code accesses request fields.
 
-### 3.2. Request smuggling không được giải quyết bằng regex ở controller
+### 3.2. Request Smuggling Is Not Solved by Regex in a Controller
 
-Nếu proxy và backend HTTP parsers không thống nhất ranh giới request body, vấn đề có thể xảy ra **trước khi** Java tạo `HttpServletRequest`. Một custom Servlet validator không thể sửa framing của kết nối đã bị parser diễn giải sai.
+If proxy and backend HTTP parsers disagree on request body boundaries, the issue can happen **before** Java even creates an `HttpServletRequest`. A custom Servlet validator cannot fix connection framing that a parser has already misinterpreted.
 
-Cần cập nhật proxy/container, kiểm soát HTTP protocol normalization, áp network isolation, và kiểm thử được cấp phép tại gateway. `StrictHttpFirewall` bổ sung một lớp phòng vệ sau parser, không thay parser.
+You must update proxies/containers, control HTTP protocol normalization, apply network isolation, and perform authorized testing at the gateway. `StrictHttpFirewall` adds a post-parser defense layer; it does not replace the parser.
 
-### 3.3. Không tin client-supplied forwarded headers
+### 3.3. Never Trust Client-Supplied Forwarded Headers
 
-`Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto` và `X-Forwarded-For` có thể giúp backend biết request public ban đầu nhưng **client Internet cũng có thể tự gửi chúng**.
+`Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, and `X-Forwarded-For` can help the backend know the original public request, but **Internet clients can send them themselves**.
 
-Ingress phải strip/overwrite dữ liệu untrusted và chỉ backend mới được xử lý forwarded fields từ trusted hops. Nếu WAF sử dụng một client IP khác backend rate limiter do sai cấu hình proxy trust, kẻ tấn công có thể bị kiểm soát không nhất quán.
+Ingress must strip or overwrite untrusted data, and only the backend should process forwarded fields from trusted hops. If the WAF uses a different client IP than the backend rate limiter due to misconfigured proxy trust, attackers can be controlled inconsistently.
 
-## 4. WAF là gì và nên chịu trách nhiệm đến đâu?
+## 4. What Is a WAF and How Much Responsibility Should It Carry?
 
-**Web Application Firewall (WAF)** là lớp kiểm tra traffic HTTP theo các chính sách và tín hiệu tấn công, thường đặt trước ứng dụng. Tùy sản phẩm, WAF có thể hoạt động theo:
+A **Web Application Firewall (WAF)** is a layer that inspects HTTP traffic against policies and attack signals, typically placed in front of the application. Depending on the product, a WAF can operate via:
 
-- Signature/rule matching cho mẫu phổ biến như SQLi, XSS, scanner traffic.
-- **Anomaly scoring**: nhiều tín hiệu nhỏ cộng thành mức chặn.
-- Virtual patching: rule tạm thời giảm lưu lượng khai thác một lỗ hổng chưa kịp sửa ở app.
-- Rate limiting, bot mitigation, IP/reputation/geographic controls.
-- API schema/positive security policies ở một số giải pháp.
-- Request size, header/body inspection và phương án challenge/block/log.
-- Thống kê, sự kiện và correlation ID ở edge.
+- Signature/rule matching for common patterns such as SQLi, XSS, and scanner traffic.
+- **Anomaly scoring**: multiple minor signals add up to a blocking threshold.
+- Virtual patching: temporary rules to reduce exploitation traffic for an unpatched app vulnerability.
+- Rate limiting, bot mitigation, and IP/reputation/geographic controls.
+- API schema or positive security policies in some solutions.
+- Request size, header/body inspection, and challenge/block/log actions.
+- Edge metrics, events, and correlation IDs.
 
-**Không WAF nào mặc nhiên hiểu trọn vẹn trạng thái nghiệp vụ của mọi service.** Một WAF có thể có tích hợp API schema hoặc identity context, nhưng không được suy tính năng đó tồn tại/chính xác nếu chưa được triển khai và kiểm thử.
+**No WAF inherently understands the full business state of every service.** A WAF might integrate API schema or identity context, but never assume such a capability exists or is accurate unless deployed and tested.
 
-### 4.1. Ví dụ các tín hiệu WAF thường xem
+### 4.1. Examples of Signals a WAF Commonly Inspects
 
 ```text
-GET /products?q=...              Query chứa pattern nghi SQLi
-POST /api/login                  Lưu lượng credential stuffing tăng cao
-GET /.git/config                 Scanner tìm file cấu hình
-POST /api/files                  Body hoặc file metadata có pattern nguy hiểm
-GET /api/orders?limit=1000000    Có thể bị API schema/rate policy chặn
+GET /products?q=...              Query contains suspected SQLi pattern
+POST /api/login                  Spike in credential stuffing traffic
+GET /.git/config                 Scanner probing for configuration files
+POST /api/files                  Body or file metadata has dangerous pattern
+GET /api/orders?limit=1000000    May be blocked by API schema/rate policy
 ```
 
-WAF có thể nhận diện những dấu hiệu này, nhưng **một string giống SQL syntax trong field ghi chú chưa chắc là SQL injection**. Một backend dùng prepared statements có thể xử lý ký tự dấu nháy hoàn toàn an toàn, còn WAF rule quá rộng lại chặn người dùng hợp lệ.
+A WAF can detect these indicators, yet **a SQL-like string in a notes field is not necessarily SQL injection**. A backend using prepared statements can handle quote characters completely safely, while an overly broad WAF rule blocks legitimate users.
 
-### 4.2. WAF nhìn thấy bao nhiêu phần của request?
+### 4.2. How Much of the Request Does the WAF See?
 
-Phụ thuộc topology và policy:
+This depends on topology and policy:
 
-- TLS có được giải mã tại WAF không?
-- WAF có hỗ trợ HTTP/1.1, HTTP/2, HTTP/3 ở đường traffic thực không?
-- Request body có được inspect đầy đủ không, hay chỉ một số bytes đầu?
-- JSON, XML, multipart, form data có được parser nhận diện không?
-- WAF có bỏ qua streaming, WebSocket upgrade hoặc endpoint ngoại lệ không?
-- Có đường private/backend direct nào bypass WAF không?
-- WAF inspection/response ở report-only hay blocking mode?
-- Quy tắc có chạy trên cả inbound và outbound traffic không?
+- Is TLS terminated/decrypted at the WAF?
+- Does the WAF support HTTP/1.1, HTTP/2, and HTTP/3 on actual traffic paths?
+- Is the request body inspected in full, or only the first N bytes?
+- Are JSON, XML, multipart, and form data recognized by its parser?
+- Does the WAF skip streaming, WebSocket upgrades, or exempted endpoints?
+- Is there any private/direct backend path that bypasses the WAF?
+- Is WAF inspection/response in report-only or blocking mode?
+- Do rules run on both inbound and outbound traffic?
 
-**Cần xác minh coverage bằng cấu hình và kiểm thử**, không tự suy rằng WAF đã quét 100% JSON/file bytes trên mọi endpoint.
+**Verify coverage through configuration and testing**; never assume the WAF scans 100% of JSON/file bytes on every endpoint.
 
-### 4.3. WAF không phải API authentication/authorization provider
+### 4.3. A WAF Is Not an API Authentication/Authorization Provider
 
-Một request:
+A request:
 
 ```http
 GET /api/orders/987 HTTP/1.1
@@ -197,19 +197,19 @@ Host: api.example.test
 Authorization: Bearer valid-token-of-user-B
 ```
 
-có thể không có ký tự bất thường hay pattern tấn công nào. Nếu order 987 thuộc user A, WAF không thể thay service kiểm tra ownership với principal B. Đây là ví dụ **Broken Object Level Authorization (BOLA/IDOR)**, không phải lỗi định dạng HTTP.
+may have no abnormal characters or attack patterns at all. If order 987 belongs to user A, the WAF cannot replace the service in checking ownership against principal B. This is an example of **Broken Object Level Authorization (BOLA/IDOR)**, not an HTTP formatting error.
 
-### 4.4. WAF chặn được không đồng nghĩa ứng dụng đã an toàn
+### 4.4. A WAF Blocking Payloads Does Not Mean the Application Is Secure
 
-Một WAF rule có thể chặn một payload SQLi phổ biến, nhưng nếu ứng dụng tiếp tục nối input vào SQL, một biến thể không khớp rule có thể khai thác cùng lỗi. Phải sửa **query construction** bằng prepared statements và giới hạn quyền DB.
+A WAF rule may block a common SQLi payload, but if the application still concatenates input into SQL, a variant that misses the rule can exploit the same flaw. You must fix **query construction** with prepared statements and least-privilege DB permissions.
 
-Tương tự, WAF có thể nhận diện nhiều mẫu XSS nhưng không thay **contextual output encoding** và CSP; có thể chặn một vài path traversal patterns nhưng không thay safe storage path mapping; có thể chống rate spike nhưng không thay transaction idempotency và business rate limits.
+Similarly, a WAF may catch many XSS patterns but does not replace **contextual output encoding** and CSP; it may block some path traversal patterns but does not replace safe storage path mapping; it may absorb rate spikes but does not replace transaction idempotency and business rate limits.
 
-## 5. `StrictHttpFirewall` nhìn request dưới góc khác WAF
+## 5. `StrictHttpFirewall` Views the Request Differently From a WAF
 
-`StrictHttpFirewall` thuộc `org.springframework.security.web.firewall` và được `FilterChainProxy` áp trước chọn `SecurityFilterChain` ở Servlet stack. Mục tiêu chính là giảm ambiguity trong **cách security matching diễn giải request**, từ chối những representations đáng ngờ.
+`StrictHttpFirewall` belongs to `org.springframework.security.web.firewall` and is applied by `FilterChainProxy` before selecting a `SecurityFilterChain` in the Servlet stack. Its main purpose is to reduce ambiguity in **how security matchers interpret requests**, rejecting suspicious representations.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.security.web.firewall.StrictHttpFirewall;
@@ -217,61 +217,61 @@ import org.springframework.security.web.firewall.StrictHttpFirewall;
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 ```
 
-Không cần tự tạo bean riêng nếu mặc định đã phù hợp. `StrictHttpFirewall` được Spring Security dùng theo cấu hình Servlet hiện đại trừ khi đã thay thế.
+You do not need to define a separate bean if defaults already fit. `StrictHttpFirewall` is used by default in modern Spring Security Servlet configurations unless replaced.
 
-### 5.1. Những lớp kiểm tra tiêu biểu
+### 5.1. Typical Check Categories
 
-| Rule family | Ví dụ | Ý nghĩa |
+| Rule family | Example | Significance |
 | --- | --- | --- |
-| HTTP method allowlist | TRACE không nằm trong default methods | Giảm HTTP verb tampering/XST surface. |
-| Path normalization | `/public/../admin` | Tránh security matcher hiểu khác handler. |
-| Semicolon | `/secure;mode=1/reports` | Mặc định từ chối path parameters mơ hồ. |
-| Encoded slash | `/files/a%2Fb` | Tránh encoded separator ambiguity. |
-| Encoded backslash/percent/period | `%5C`, `%25`, `%2E` | Giảm parser/decoder mismatch. |
-| Duplicate slash | `/admin//reports` | Tránh nhiều path representations. |
-| Hostname predicate | `request.getServerName()` | Có thể giới hạn hosts theo deployment. |
-| Header name/value predicates | Control chars/Unicode properties | Kiểm soát ký tự của headers khi getter đọc. |
-| Parameter name/value predicates | Name control chars; custom value policy | Mặc định value predicate khá rộng; không thay field validation. |
-| Response header safeguard | Newline trong response header | Giảm response splitting qua firewall response wrapper. |
+| HTTP method allowlist | `TRACE` is not in default methods | Reduces HTTP verb tampering/XST surface. |
+| Path normalization | `/public/../admin` | Prevents security matchers from interpreting paths differently from handlers. |
+| Semicolon | `/secure;mode=1/reports` | Rejects ambiguous path parameters by default. |
+| Encoded slash | `/files/a%2Fb` | Prevents encoded separator ambiguity. |
+| Encoded backslash/percent/period | `%5C`, `%25`, `%2E` | Reduces parser/decoder mismatches. |
+| Duplicate slash | `/admin//reports` | Prevents multiple path representations. |
+| Hostname predicate | `request.getServerName()` | Can restrict hosts per deployment. |
+| Header name/value predicates | Control chars/Unicode properties | Controls header characters when getters read them. |
+| Parameter name/value predicates | Name control chars; custom value policy | Default value predicate is permissive; does not replace field validation. |
+| Response header safeguard | Newlines in response headers | Reduces response splitting via the firewall response wrapper. |
 
-**Caveat theo version:** Spring Security Javadoc/source cần được đối chiếu với dependency triển khai. Một số setter/default blocklists và chi tiết decoded/encoded URL phụ thuộc phiên bản. Không viết unit test dựa trên một behavior tưởng tượng.
+**Version caveat:** Spring Security Javadoc/source should be checked against the deployed dependency version. Certain setters, default blocklists, and decoded/encoded URL details depend on version. Never write unit tests based on assumed behavior.
 
-### 5.2. HTTP firewall không phải WAF signatures engine
+### 5.2. An HTTP Firewall Is Not a WAF Signature Engine
 
-`StrictHttpFirewall` mặc định không có module “SQLi detection” cho mọi JSON body hoặc “XSS score” cho từng parameter value. Nó cũng không có thông tin domain như số dư, customer tier hay trạng thái tài khoản.
+By default, `StrictHttpFirewall` has no "SQLi detection" module for arbitrary JSON bodies or "XSS score" for each parameter value. Nor does it have domain context such as account balances, customer tiers, or account status.
 
-Đừng tự đặt hàng trăm regex nhận diện payload SQLi/XSS vào global `setAllowedParameterValues` rồi nghĩ đã xây WAF. Cách đó dễ false positive, bỏ sót JSON/file bodies và không sửa lỗi tại sink.
+Do not stuff hundreds of SQLi/XSS payload regexes into global `setAllowedParameterValues` and think you built a WAF. That approach causes false positives, misses JSON/file bodies, and fails to fix vulnerabilities at the sink.
 
-### 5.3. Mặc định parameter values không được validation theo nghiệp vụ
+### 5.3. Default Parameter Values Are Not Business-Validated
 
-Trong những phiên bản Spring Security hiện đại:
+In modern Spring Security versions:
 
-- `ALLOWED_PARAMETER_NAMES` thường loại ký tự điều khiển và Unicode chưa được định nghĩa.
-- `ALLOWED_PARAMETER_VALUES` mặc định tương ứng **predicate cho phép mọi value** ở cấp firewall.
-- Header name/value predicates có defaults khác và **không được đồng nhất với parameter value**.
+- `ALLOWED_PARAMETER_NAMES` typically excludes control characters and undefined Unicode characters.
+- `ALLOWED_PARAMETER_VALUES` by default corresponds to **a predicate allowing every value** at the firewall level.
+- Header name/value predicates have different defaults and **must not be conflated with parameter values**.
 
-Một `message` nhiều dòng trong form có thể hoàn toàn hợp lệ. Một `amount=-100` có thể được firewall chấp nhận như chuỗi nhưng phải bị validation nghiệp vụ từ chối.
+A multiline `message` in a form can be completely valid. An `amount=-100` may be accepted by the firewall as a string but must be rejected by business validation.
 
-### 5.4. Nhiều checks trên header/parameter xảy ra khi đọc
+### 5.4. Many Header/Parameter Checks Happen on Read
 
-`FirewalledRequest` có thể áp header/parameter predicates trong `getHeader`, `getHeaders`, `getParameter`, `getParameterMap` và các enumeration getters. Chỉ gọi `getFirewalledRequest(...)` thành công không chứng minh mọi header/parameter đã được kiểm tra.
+`FirewalledRequest` may apply header/parameter predicates inside `getHeader`, `getHeaders`, `getParameter`, `getParameterMap`, and enumeration getters. Simply having `getFirewalledRequest(...)` return without throwing does not prove every header/parameter was checked.
 
-Khác với WAF body inspection, Servlet request firewall **không nhất thiết chủ động duyệt toàn bộ dữ liệu**. Khi kiểm thử predicate custom, cần gọi đúng getters.
+Unlike WAF body inspection, the Servlet request firewall **does not necessarily scan all data eagerly**. When testing custom predicates, invoke the actual getters.
 
-### 5.5. Request firewall không thay route authorization
+### 5.5. Request Firewall Does Not Replace Route Authorization
 
-Giả sử:
+Suppose:
 
 ```text
 /api/admin/** → hasRole("ADMIN")
 /api/**       → authenticated
 ```
 
-`StrictHttpFirewall` giúp giảm ambiguity của URL trước matching, nhưng cấu hình `SecurityFilterChain` và method/resource authorization vẫn phải bảo đảm USER không vào admin. Request `/api/admin/reports` hoàn toàn chuẩn có thể vượt firewall rồi bị từ chối `403`; đây là hành vi đúng.
+`StrictHttpFirewall` reduces URL ambiguity before matching, but `SecurityFilterChain` configuration and method/resource authorization must still ensure a `USER` cannot reach admin endpoints. A well-formed request to `/api/admin/reports` passes the firewall and is then denied with `403`; this is the expected behavior.
 
-## 6. Kiểm tra dữ liệu nghiệp vụ có nhiều cấp độ
+## 6. Business Data Validation Has Multiple Levels
 
-Khi API nhận:
+When an API receives:
 
 ```json
 {
@@ -282,147 +282,147 @@ Khi API nhận:
 }
 ```
 
-không thể dùng một boolean `isValid(request)` duy nhất cho mọi tầng. Ít nhất cần:
+you cannot use a single boolean `isValid(request)` for all layers. At minimum, you need:
 
-1. **Parsing:** body là JSON đúng syntax, size/nesting/charset hợp lệ.
-2. **Structural/schema validation:** fields bắt buộc có mặt, types đúng, không có fields không cho phép theo contract.
-3. **Field validation:** amount dương, currency là enum, ID đúng dạng, lengths/counts trong giới hạn.
-4. **Cross-field validation:** nguồn và đích khác nhau, tổ hợp currency/amount hợp lệ.
-5. **Authentication:** ai đang yêu cầu hành động?
-6. **Function authorization:** người này có quyền gọi tính năng chuyển tiền không?
-7. **Object authorization:** có quyền giao dịch từ account 17 không? Có quyền dùng tài khoản đích theo chính sách không?
-8. **Domain invariants:** source active, balance đủ, limit/ngày còn đủ, không bị khóa/risk hold.
-9. **Concurrency/idempotency:** không double-spend, retry không tạo giao dịch trùng.
-10. **Output/sink safety:** query DB an toàn, log không lộ dữ liệu nhạy cảm, response không tiết lộ record của tenant khác.
+1. **Parsing:** the body is syntactically valid JSON within size/nesting/charset limits.
+2. **Structural/schema validation:** required fields are present, types match, and disallowed fields are rejected per contract.
+3. **Field validation:** amount is positive, currency is a valid enum, IDs are properly formatted, lengths/counts are within bounds.
+4. **Cross-field validation:** source and target differ, currency/amount combination is valid.
+5. **Authentication:** who is requesting the action?
+6. **Function authorization:** is this caller permitted to invoke the transfer capability?
+7. **Object authorization:** are they allowed to debit account 17? Are they allowed to use the target account per policy?
+8. **Domain invariants:** source account is active, balance is sufficient, daily/per-transaction limits remain, no freeze or risk hold.
+9. **Concurrency/idempotency:** no double-spend; retries do not create duplicate transactions.
+10. **Output/sink safety:** DB queries are safe, logs do not leak sensitive data, responses do not expose another tenant's records.
 
-WAF có thể giảm bớt một số lưu lượng xấu ở ngoài nhưng **các quyết định trên phải có chủ sở hữu rõ trong ứng dụng và domain**.
+A WAF can filter out some malicious traffic outside, but **these decisions must have clear owners inside the application and domain**.
 
-### 6.1. Syntax hợp lệ không có nghĩa semantics hợp lệ
+### 6.1. Valid Syntax Does Not Mean Valid Semantics
 
-`amount=250000` có thể là số nguyên hợp lệ nhưng vượt hạn mức. `startDate=2026-12-01` và `endDate=2026-11-30` đều là ngày hợp lệ nhưng khoảng thời gian sai. `currency=VND` có thể là enum hợp lệ nhưng account đích không hỗ trợ VND.
+`amount=250000` can be a valid integer yet exceed a limit. `startDate=2026-12-01` and `endDate=2026-11-30` are both valid dates, yet the range is invalid. `currency=VND` can be a valid enum value yet unsupported by the destination account.
 
-Những quyết định này phụ thuộc context của business service; không đưa vào WAF signature hoặc URL firewall.
+These decisions depend on business service context; do not put them into WAF signatures or a URL firewall.
 
-### 6.2. Object-level authorization khác validation
+### 6.2. Object-Level Authorization Is Different From Validation
 
-Một account ID `17` có thể là ID đã tồn tại, nhưng user hiện tại không có quyền thao tác. Đây là vấn đề **BOLA/IDOR** nếu service cho phép đọc/sửa resource đó chỉ dựa trên input ID.
+An account ID `17` may be an existing ID, yet the current user has no right to act on it. This is a **BOLA/IDOR** vulnerability if the service allows reading or modifying that resource based solely on the input ID.
 
-Đừng nhầm:
+Do not confuse them:
 
 ```text
-@Positive accountId         → valid format
-accountRepository.exists(id) → record tồn tại
-accessPolicy.canDebit(user,id) → user có quyền ghi nợ
+@Positive accountId            → valid format
+accountRepository.exists(id)   → record exists
+accessPolicy.canDebit(user,id) → user has debit permission
 ```
 
-Cả ba là câu hỏi riêng. Trong mọi API nhận object reference từ path, query, header hoặc body, phải kiểm tra quyền trên **object thật** và action được yêu cầu.
+All three are distinct questions. In every API taking object references from path, query, header, or body, verify permissions on the **actual object** and requested action.
 
-### 6.3. Input validation không thay output encoding/SQL parameterization
+### 6.3. Input Validation Does Not Replace Output Encoding or SQL Parameterization
 
-Dù `name` có định dạng được chấp nhận, ứng dụng vẫn phải dùng:
+Even if `name` passes format validation, the application must still use:
 
-- Prepared statements hoặc ORM parameter binding cho SQL values.
-- Context-specific escaping cho HTML/attribute/JavaScript/URL output.
-- An toàn khi xử lý command execution hoặc external services.
-- XML/JSON parser security và schema theo ngữ cảnh.
-- Safe storage mapping khi truy cập file.
+- Prepared statements or ORM parameter binding for SQL values.
+- Context-specific escaping for HTML/attribute/JavaScript/URL output.
+- Safe handling for command execution or external services.
+- Context-appropriate XML/JSON parser security and schemas.
+- Safe storage mapping when accessing files.
 
-Cấm tất cả dấu nháy trong tên người dùng để "ngăn SQL injection" vừa phá dữ liệu hợp lệ vừa không chứng minh queries an toàn.
+Banning all quotes in usernames to "prevent SQL injection" both breaks valid data and fails to prove queries are safe.
 
-## 7. Ma trận phân công trách nhiệm theo tình huống
+## 7. Responsibility Allocation Matrix by Scenario
 
-| Tình huống | Lớp chính chịu trách nhiệm | Lớp hỗ trợ |
+| Scenario | Primary responsible layer | Supporting layer |
 | --- | --- | --- |
-| HTTP/2 frame/framing malformed | HTTP parser / proxy | WAF nếu có protocol policy phù hợp. |
-| URI traversal `/../` chưa chuẩn hóa | `StrictHttpFirewall` hoặc parser/edge | WAF path anomaly rule. |
-| Encoded slash giữa path segments | Parser + `StrictHttpFirewall` | WAF, hợp đồng URI của API. |
-| TRACE ngoài methods cho phép | HTTP server/`StrictHttpFirewall` | WAF method policy. |
+| Malformed HTTP/2 frames/framing | HTTP parser / proxy | WAF if suitable protocol policy is enabled. |
+| Unnormalized URI traversal `/../` | `StrictHttpFirewall` or parser/edge | WAF path anomaly rule. |
+| Encoded slash between path segments | Parser + `StrictHttpFirewall` | WAF, API URI contract. |
+| `TRACE` outside allowed methods | HTTP server/`StrictHttpFirewall` | WAF method policy. |
 | Host/forwarded-header spoofing | Ingress + trusted proxy config | Strict host predicate, canonical URL policy. |
-| SQLi pattern trong query | Prepared statements **bắt buộc** tại sink | WAF anomaly/signature, schema validation. |
-| XSS trong user comment | Output encoding/safe rendering | CSP, WAF pattern rules, input limits. |
-| JSON thiếu `sourceAccountId` | DTO/schema + Bean Validation | WAF schema policy nếu có. |
-| Amount âm hoặc quá lớn | Field/domain validation | WAF API schema/rate policies. |
-| Account thuộc người khác | Object-level authorization | Authentication và method security. |
-| Giao dịch vượt hạn mức | Domain service/invariants | Rate limiting/fraud controls. |
-| Cookie-session POST thiếu CSRF | `CsrfFilter` | SameSite, Origin defenses theo threat model. |
-| Browser origin không được phép | CORS config | WAF origin anomaly monitoring. |
+| SQLi pattern in query | **Mandatory** prepared statements at sink | WAF anomaly/signature, schema validation. |
+| XSS in user comment | Output encoding/safe rendering | CSP, WAF pattern rules, input limits. |
+| JSON missing `sourceAccountId` | DTO/schema + Bean Validation | WAF schema policy if present. |
+| Negative or excessive amount | Field/domain validation | WAF API schema/rate policies. |
+| Account belonging to someone else | Object-level authorization | Authentication and method security. |
+| Transaction exceeding quota | Domain service/invariants | Rate limiting/fraud controls. |
+| Cookie-session POST missing CSRF | `CsrfFilter` | SameSite, Origin defenses per threat model. |
+| Disallowed browser origin | CORS config | WAF origin anomaly monitoring. |
 | Excessive login requests | Rate limiter/identity controls | WAF/bot mitigation. |
-| Oversized request body | Edge/container size limits | MVC validation sau parsing. |
-| JSON cực sâu | JSON parser nesting limits | WAF body inspection limits. |
-| File có malware | File handling/scanning service | WAF/upload restrictions. |
+| Oversized request body | Edge/container size limits | Post-parsing MVC validation. |
+| Deeply nested JSON | JSON parser nesting limits | WAF body inspection limits. |
+| File containing malware | File handling/scanning service | WAF/upload restrictions. |
 | Malicious redirect target | Redirect URI allowlist + domain logic | WAF URL pattern checks. |
-| CSP/HSTS thiếu trên response | Response header writer/edge owner | Kiểm thử qua public HTTPS. |
-| Secret/token lộ trong logs | Logging/data governance | WAF redaction/config. |
-| User vượt tenant boundary | Service-level authorization + tenant isolation | Security filter role checks. |
+| Missing CSP/HSTS on response | Response header writer/edge owner | Test over public HTTPS. |
+| Secrets/tokens leaked in logs | Logging/data governance | WAF redaction/config. |
+| Cross-tenant access by user | Service-level authorization + tenant isolation | Security filter role checks. |
 
-### 7.1. “Lớp hỗ trợ” không được nâng thành nguồn sự thật
+### 7.1. "Supporting Layers" Must Not Be Promoted to Source of Truth
 
-Một WAF báo request "allow" không phải security attestation. Một firewall báo request "accepted" không phải authorization. Một DTO có `@Valid` không chứng minh ownership. Một `hasRole("USER")` không chứng minh user này sở hữu record cụ thể.
+A WAF saying "allow" is not a security attestation. A firewall marking a request "accepted" is not authorization. A DTO with `@Valid` does not prove ownership. Having `hasRole("USER")` does not prove this user owns a specific record.
 
-**Rule thực dụng:** điều kiện liên quan **trạng thái và quyền nghiệp vụ** phải được kiểm tra tại nơi ứng dụng biết dữ liệu và principal đáng tin.
+**Pragmatic rule:** conditions involving **business state and permissions** must be checked where the application has trustworthy data and principal context.
 
-## 8. Ví dụ A — URL mơ hồ: WAF, parser và StrictHttpFirewall
+## 8. Example A — Ambiguous URLs: WAF, Parser, and StrictHttpFirewall
 
-Yêu cầu:
+Request:
 
 ```http
 GET /public/../admin/reports HTTP/1.1
 Host: app.example.test
 ```
 
-Các tầng có thể phản ứng:
+How layers may react:
 
-- WAF chặn path traversal pattern.
-- Gateway normalize path thành `/admin/reports`.
-- HTTP server từ chối URI chưa chuẩn.
-- `StrictHttpFirewall` từ chối vì path không được normalize.
-- Nếu request đã được normalized ở edge, Spring Security phải enforce authorization cho **path mà backend thực thấy**.
+- The WAF blocks the path traversal pattern.
+- The gateway normalizes the path to `/admin/reports`.
+- The HTTP server rejects the unnormalized URI.
+- `StrictHttpFirewall` rejects it because the path is unnormalized.
+- If the request was already normalized at the edge, Spring Security must enforce authorization for the **path the backend actually sees**.
 
-Điểm nguy hiểm nhất không chỉ là request có `..`; mà là **security matcher xét representation khác với handler/resource**.
+The greatest danger is not merely `..` appearing in a request; it is **security matchers inspecting a different representation than handlers/resources**.
 
-### 8.1. Không nên tự sửa path sau khi security đã quyết định
+### 8.1. Do Not Re-Decode or Re-Normalize Paths After Security Decisions
 
 ```java
-// ANTI-PATTERN: tự decode/normalize URI sau security matching.
+// ANTI-PATTERN: manually decoding/normalizing URI after security matching.
 String path = request.getRequestURI();
 String decodedAgain = java.net.URLDecoder.decode(
     path, java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-`URLDecoder` dùng form semantics (`+` có thể thành space), không phải cách parse mọi URI path. Nếu service dùng `decodedAgain` để chọn tài nguyên khác identity đã được authorize, có thể tạo lỗi permission.
+`URLDecoder` uses form semantics (`+` can turn into a space), not proper URI path parsing. If a service uses `decodedAgain` to select a different resource than the one authorized, it can create a permission flaw.
 
-Giữ `StrictHttpFirewall` mặc định, chọn parser/matcher nhất quán và thực hiện resource authorization tại service. Nếu client cần URL chứa `/` trong ID, cân nhắc dùng opaque ID hoặc query/body field thay vì nới encoded slash toàn app.
+Keep `StrictHttpFirewall` at defaults, use consistent parsers/matchers, and perform resource authorization in the service. If clients need `/` inside an ID, consider opaque IDs or a query/body field instead of relaxing encoded slashes app-wide.
 
-### 8.2. WAF không đồng nhất với `StrictHttpFirewall`
+### 8.2. The WAF Is Not Identical to `StrictHttpFirewall`
 
-WAF có thể normalize/inspect URL theo policy riêng rồi gửi upstream một URI khác. `StrictHttpFirewall` chỉ nhìn representation mà Servlet container cung cấp **sau các tầng trước**. Nếu WAF/edge đã biến đổi URL, Spring không thể suy raw bytes client ban đầu.
+A WAF may normalize/inspect a URL under its own policy and send a different URI upstream. `StrictHttpFirewall` sees only the representation provided by the Servlet container **after upstream hops**. If the WAF/edge transformed the URL, Spring cannot reconstruct the client's original raw bytes.
 
-Muốn biết tầng nào chặn, cần logs có correlation IDs và test qua public ingress, không chỉ JUnit tạo request mock.
+To determine which layer blocked a request, use logs with correlation IDs and test through public ingress—not only JUnit mock requests.
 
-## 9. Ví dụ B — SQL injection: nơi sửa bắt buộc là data access
+## 9. Example B — SQL Injection: Data Access Is the Mandatory Fix Point
 
-Một API tìm kiếm nhận:
+A search API receives:
 
 ```http
 GET /api/products?q=phone HTTP/1.1
 Host: api.example.test
 ```
 
-Một client có thể gửi dấu nháy, keyword hoặc chuỗi mã hóa bất thường trong `q`. WAF có thể phát hiện một số signatures SQLi nhưng nhiều input chứa dấu nháy là hợp lệ.
+A client might send quotes, keywords, or unusual encoded strings in `q`. A WAF can detect some SQLi signatures, yet many inputs containing quotes are legitimate.
 
-### 9.1. Code sai
+### 9.1. Broken Code
 
 ```java
-// ANTI-PATTERN: input bị nối vào câu SQL.
+// ANTI-PATTERN: input concatenated into SQL statement.
 String sql = "SELECT * FROM product WHERE name = '"
     + q + "'";
 
-// Không nên giao raw SQL như vậy cho JDBC.
+// Never pass raw SQL constructed like this to JDBC.
 ```
 
-Bỏ hết dấu nháy khỏi `q` không giải quyết tận gốc. Một biến thể không khớp sanitizer vẫn có thể làm lệch truy vấn.
+Stripping all quotes from `q` does not solve the root cause. Variants that evade the sanitizer can still subvert the query.
 
-### 9.2. Code với parameter binding
+### 9.2. Code With Parameter Binding
 
 ```java
 import java.util.List;
@@ -446,13 +446,13 @@ class ProductSearchRepository {
 }
 ```
 
-`JdbcTemplate` truyền `name` như **bind parameter**, không làm nó thành SQL syntax. Vẫn cần application-level length limits, resource access và query plans phù hợp; ví dụ chỉ minh họa sink.
+`JdbcTemplate` passes `name` as a **bind parameter**, preventing it from becoming SQL syntax. Application-level length limits, resource access checks, and proper query plans are still needed; this example illustrates only the sink.
 
-**Vai trò WAF:** virtual patch/signature có thể giảm nguy cơ trong thời gian chờ release; sau fix vẫn giữ monitoring phù hợp. Không coi WAF block log là proof code đã hết SQLi.
+**WAF role:** virtual patches/signatures can reduce risk while awaiting a release; keep appropriate monitoring even after fixing. Never treat a WAF block log as proof that code is free of SQLi.
 
-### 9.3. Dynamic column names không dùng bind parameter như values
+### 9.3. Dynamic Column Names Cannot Use Bind Parameters Like Values
 
-Nếu user chọn `sort=price`, SQL identifier/`ORDER BY` thường cần **allowlist từ server**:
+If a user picks `sort=price`, SQL identifiers / `ORDER BY` usually require a **server-side allowlist**:
 
 ```java
 String orderBy = switch (sort) {
@@ -462,43 +462,43 @@ String orderBy = switch (sort) {
 };
 ```
 
-Sau đó chỉ nối **tên cột hằng do server chọn**, không nối raw `sort` từ client. Đây là validation theo domain/query design, không phải chức năng của `StrictHttpFirewall`.
+Then concatenate only the **server-selected constant column name**, never raw `sort` from the client. This is domain/query-design validation, not the job of `StrictHttpFirewall`.
 
-## 10. Ví dụ C — XSS: WAF hỗ trợ, output encoding là trách nhiệm gốc
+## 10. Example C — XSS: WAF Assists, Output Encoding Is the Root Responsibility
 
-User nhập:
+User input:
 
 ```text
 Comment: I use <code> and quotes when teaching HTTP.
 ```
 
-Một WAF rule chặn mọi dấu `<` hoặc dấu nháy sẽ làm hỏng nhu cầu nhập nội dung kỹ thuật, nhưng vẫn không bảo đảm mọi XSS vector bị loại.
+A WAF rule blocking all `<` characters or quotes breaks legitimate technical content entry while still failing to guarantee all XSS vectors are eliminated.
 
-### 10.1. Tránh nối raw input vào HTML
+### 10.1. Avoid Concatenating Raw Input Into HTML
 
 ```java
-// ANTI-PATTERN: không phản chiếu raw user input như HTML tin cậy.
+// ANTI-PATTERN: never reflect raw user input as trusted HTML.
 String html = "<div>" + comment + "</div>";
 ```
 
-Thay bằng template engine tự escape hoặc encoding **đúng output context**. Dữ liệu đi vào HTML text, HTML attribute, JavaScript, CSS hoặc URL có escape rules khác nhau.
+Use an auto-escaping template engine or **context-appropriate encoding** instead. Data placed into HTML text, HTML attributes, JavaScript, CSS, or URLs each have different escaping rules.
 
-### 10.2. CSP là lớp phòng vệ bổ sung
+### 10.2. CSP Is a Defense-in-Depth Layer
 
-`Content-Security-Policy` có thể hạn chế nguồn script và các hành vi trình duyệt. Một CSP tốt làm giảm hậu quả của một số injection, nhưng không thay contextual encoding hoặc tránh DOM-based XSS trong client code.
+`Content-Security-Policy` can restrict script sources and browser behaviors. A strong CSP reduces the impact of certain injections, but does not replace contextual encoding or prevent DOM-based XSS in client code.
 
-WAF, `StrictHttpFirewall`, server-side validation, output encoding và CSP cần được hiểu là **các lớp khác chức năng**, không phải các module thay nhau khi một layer bị tắt.
+The WAF, `StrictHttpFirewall`, server-side validation, output encoding, and CSP must be understood as **layers with different functions**, not interchangeable modules when one layer is turned off.
 
-## 11. Ví dụ D — BOLA/IDOR: request “sạch” vẫn có thể trái quyền
+## 11. Example D — BOLA/IDOR: A "Clean" Request Can Still Be Unauthorized
 
-Hai account trong hệ thống:
+Two accounts in the system:
 
 ```text
 User A: account 17
 User B: account 53
 ```
 
-User B gửi một request có JWT hợp lệ:
+User B sends a request with a valid JWT:
 
 ```http
 GET /api/accounts/17/balance HTTP/1.1
@@ -506,24 +506,24 @@ Host: api.example.test
 Authorization: Bearer user-B-token
 ```
 
-Không có URI malformed, không có WAF signature, không có JSON sai schema. WAF và `StrictHttpFirewall` có thể hoàn toàn chấp nhận request.
+There is no malformed URI, no WAF signature match, and no schema-invalid JSON. Both the WAF and `StrictHttpFirewall` will happily allow the request through.
 
-Nếu controller dùng `accountId=17` để tra balance mà không kiểm tra owner, đây là **Broken Object Level Authorization**. OWASP API Security khuyến nghị xác minh quyền trên mỗi object/function nhận ID từ client.
+If the controller uses `accountId=17` to fetch the balance without checking ownership, this is **Broken Object Level Authorization**. OWASP API Security recommends verifying permissions on every object/function accepting client-supplied IDs.
 
-### 11.1. Anti-pattern
+### 11.1. Anti-Pattern
 
 ```java
-// ANTI-PATTERN: chỉ xác thực user, không xác thực quyền xem account.
+// ANTI-PATTERN: authenticates the user, does not authorize viewing the account.
 @GetMapping("/api/accounts/{accountId}/balance")
 BigDecimal balance(@PathVariable long accountId) {
     return accountRepository.findBalance(accountId);
 }
 ```
 
-### 11.2. Thiết kế đúng theo resource thực
+### 11.2. Proper Design Around the Actual Resource
 
 ```java
-// PSEUDOCODE: Account, repository và policy do ứng dụng định nghĩa.
+// PSEUDOCODE: Account, repository, and policy are defined by the application.
 Account account = accountRepository.requireById(accountId);
 
 accountAccessPolicy.requireCanRead(
@@ -532,72 +532,72 @@ accountAccessPolicy.requireCanRead(
 return balanceService.balanceOf(account);
 ```
 
-Đặt quyền trên record thực, không chỉ trên path prefix hoặc sự tồn tại của ID. Với multi-tenant data, cần ràng buộc principal/tenant/resource và tránh cross-tenant cache leaks.
+Enforce permissions on the actual record, not merely on a path prefix or ID existence. For multi-tenant data, bind principal/tenant/resource together and avoid cross-tenant cache leaks.
 
-### 11.3. Vì sao WAF rule “không cho ID 17” là sai lớp?
+### 11.3. Why a WAF Rule "Block ID 17" Is the Wrong Layer
 
-Account ownership thay đổi theo user, session, quyền delegation và domain state. WAF thường không có nguồn sự thật cập nhật cho từng record. Một block list ID ở edge vừa dễ sai vừa không thay kiểm tra quyền trong service.
+Account ownership changes by user, session, delegation permissions, and domain state. A WAF normally lacks an up-to-date source of truth per record. An edge ID blocklist is error-prone and cannot replace service-level permission checks.
 
-## 12. Ví dụ E — Business logic: đúng syntax nhưng sai quy trình
+## 12. Example E — Business Logic: Valid Syntax, Invalid Workflow
 
-Đặt hàng, hoàn tiền, chuyển tiền, cấp voucher, thay đổi địa chỉ giao hàng thường có **state machine** và giới hạn nghiệp vụ:
+Ordering, refunds, transfers, voucher issuance, and shipping address changes usually have a **state machine** and business constraints:
 
 ```text
 Order.CREATED → Order.PAID → Order.SHIPPED → Order.DELIVERED
                                   |
-                                  └→ Refund theo điều kiện
+                                  └→ Conditional Refund
 ```
 
-Một request `POST /refunds` có JSON hợp lệ và user đã login vẫn phải kiểm tra:
+A `POST /refunds` request with valid JSON and a logged-in user must still verify:
 
-- Order có tồn tại và thuộc user/tenant không?
-- Đã thanh toán và còn trong thời hạn refund không?
-- Giá trị refund có vượt khoản còn lại không?
-- Có request refund trùng hoặc replay không?
-- Có workflow approval/anti-fraud nào phải qua không?
-- Transaction atomicity và concurrency locking ra sao?
+- Does the order exist and belong to the user/tenant?
+- Has it been paid and is it still within the refund window?
+- Does the refund amount exceed the remaining refundable balance?
+- Is this a duplicate or replayed refund request?
+- Are there approval or anti-fraud workflows required?
+- How are transaction atomicity and concurrency locking handled?
 
-WAF rate limits có thể giảm abuse, nhưng không biết refund amount còn lại và không thực thi business state transitions. `StrictHttpFirewall` cũng không.
+WAF rate limits can reduce abuse, but do not know remaining refundable amounts and do not enforce business state transitions. Neither does `StrictHttpFirewall`.
 
-### 12.1. Retry và idempotency
+### 12.1. Retries and Idempotency
 
-Nếu client retry `POST` sau timeout, service cần idempotency key/transaction handling khi domain yêu cầu. WAF không thể tự quyết định hai POST với body giống nhau có nên tạo hai giao dịch hay một giao dịch; request có thể đại diện các nghiệp vụ khác nhau.
+If a client retries a `POST` after a timeout, the service needs idempotency keys/transaction handling when required by the domain. A WAF cannot decide whether two POSTs with identical bodies should create two transactions or one; requests can represent distinct business operations.
 
-### 12.2. Không tin UI/client-side validation
+### 12.2. Do Not Trust UI/Client-Side Validation
 
-Browser form có thể disable một nút hoặc kiểm tra số tiền, nhưng client có thể gửi HTTP trực tiếp. Mọi invariant bảo mật/pháp lý/tiền tệ phải được xác minh tại server trong transaction phù hợp.
+A browser form may disable a button or check an amount, yet clients can send HTTP requests directly. Every security, regulatory, and monetary invariant must be verified on the server within an appropriate transaction.
 
-## 13. Dữ liệu JSON, form, headers, cookies và files không đi qua cùng validator
+## 13. JSON, Forms, Headers, Cookies, and Files Do Not Pass Through the Same Validator
 
-| Dữ liệu | Nơi parse | Nơi validate | Firewall/WAF nhìn gì? |
+| Data | Where parsed | Where validated | What does Firewall/WAF see? |
 | --- | --- | --- | --- |
-| Query string | Servlet parameter parser / Spring MVC | `@RequestParam`, field schema/service | WAF có thể inspect query; Strict parameter name/value predicates khi đọc. |
-| Form-urlencoded | Servlet form parser / MVC binder | DTO, `@ModelAttribute`, Bean Validation | WAF có thể parse body; Strict predicates không thay form validation. |
-| JSON body | Jackson/HTTP message converter | `@RequestBody @Valid`, JSON schema, service | WAF tùy body inspector; Strict parameter predicates **không kiểm tra JSON fields**. |
-| Multipart text field | Multipart resolver / Servlet | Field validation | WAF/body parser khả năng giới hạn; không đồng nhất JSON. |
-| Multipart file bytes | Multipart parser/stream | File validation, content scanning, size/type/stored name | WAF có thể inspect một phần; Strict predicate không quét file bytes. |
-| HTTP headers | Servlet HTTP parser / framework | Trusted proxy checks, auth/CORS/custom header validation | WAF inspect tùy policy; Strict header name/value predicates. |
-| Cookies | HTTP server/Spring Security session | Session integrity/cookie attributes | WAF có thể inspect; Strict không xác thực session token. |
-| Path variables | Container+Spring MVC router | Type/ID validation và resource authorization | WAF và Strict có URL/path checks; không biết ownership. |
-| WebSocket frames | Upgrade+protocol handler | Message schema/auth per operation | WAF có thể chỉ inspect handshake, tùy sản phẩm. |
+| Query string | Servlet parameter parser / Spring MVC | `@RequestParam`, field schema/service | WAF may inspect query; Strict parameter name/value predicates on read. |
+| Form-urlencoded | Servlet form parser / MVC binder | DTO, `@ModelAttribute`, Bean Validation | WAF may parse body; Strict predicates do not replace form validation. |
+| JSON body | Jackson/HTTP message converter | `@RequestBody @Valid`, JSON schema, service | WAF depends on body inspector; Strict parameter predicates **do not inspect JSON fields**. |
+| Multipart text field | Multipart resolver / Servlet | Field validation | WAF/body parser capabilities are limited; inconsistent with JSON. |
+| Multipart file bytes | Multipart parser/stream | File validation, content scanning, size/type/stored name | WAF may inspect partially; Strict predicates do not scan file bytes. |
+| HTTP headers | Servlet HTTP parser / framework | Trusted proxy checks, auth/CORS/custom header validation | WAF inspects per policy; Strict header name/value predicates. |
+| Cookies | HTTP server/Spring Security session | Session integrity/cookie attributes | WAF may inspect; Strict does not validate session tokens. |
+| Path variables | Container + Spring MVC router | Type/ID validation and resource authorization | WAF and Strict have URL/path checks; unaware of ownership. |
+| WebSocket frames | Upgrade + protocol handler | Message schema/auth per operation | WAF may inspect only the handshake, depending on product. |
 
-### 13.1. “WAF đã quét JSON” cần bằng chứng cấu hình
+### 13.1. "The WAF Scanned JSON" Requires Configuration Evidence
 
-Một WAF trước backend có thể inspect request body trong giới hạn bytes/size cụ thể; khi body lớn, behavior có thể là block/ignore/truncate theo cấu hình. Không tự suy JSON nested fields hoặc file streams đã được parse và validate đầy đủ.
+A WAF in front of the backend may inspect request bodies only up to a specific byte/size limit; for larger bodies, behavior may be block, ignore, or truncate depending on configuration. Never assume nested JSON fields or file streams were fully parsed and validated.
 
-### 13.2. Schema validation và unknown fields
+### 13.2. Schema Validation and Unknown Fields
 
-Một DTO có các properties `amount` và `currency` không mặc định có nghĩa serializer **luôn từ chối unknown JSON properties**. Hành vi phụ thuộc Jackson/JSON converter config. Với API cần contract chặt, định nghĩa rõ policy cho required, null, unknown và nested properties; test theo runtime thực.
+Having a DTO with `amount` and `currency` properties does not mean the serializer **always rejects unknown JSON properties** by default. Behavior depends on Jackson/JSON converter configuration. For strict API contracts, explicitly define policies for required, null, unknown, and nested properties, and test against the real runtime.
 
-### 13.3. Mass assignment
+### 13.3. Mass Assignment
 
-Đừng bind request trực tiếp vào entity có fields như `isAdmin`, `ownerId`, `balance` hoặc `status`. Đặt DTO chỉ chứa fields client được sửa, rồi mapping explicit sang domain object với server-owned fields lấy từ principal/state.
+Never bind requests directly to entities containing fields like `isAdmin`, `ownerId`, `balance`, or `status`. Define a DTO containing only client-editable fields, then explicitly map them to the domain object while setting server-owned fields from the principal/state.
 
-## 14. Một thiết kế Spring MVC + Bean Validation thực tế
+## 14. A Practical Spring MVC + Bean Validation Design
 
-Ví dụ API tạo chuyển tiền với field validation. Các types domain/repositories bên dưới là **mẫu minh họa**, không phải project hoàn chỉnh.
+Example API for creating a transfer with field validation. The domain/repository types below are **illustrative stubs**, not a complete project.
 
-### 14.1. DTO chỉ chứa dữ liệu client được phép cung cấp
+### 14.1. DTO Containing Only Client-Allowed Fields
 
 ```java
 import java.math.BigDecimal;
@@ -619,15 +619,15 @@ record TransferRequest(
 ) {}
 ```
 
-Các constraints giúp kiểm tra:
+These constraints verify:
 
-- IDs bắt buộc và dương.
-- Amount bắt buộc, dương theo decimal rule và giới hạn chữ số.
-- Currency không rỗng, giới hạn độ dài.
+- IDs are required and positive.
+- Amount is required, positive per decimal rule, and bounded in digits.
+- Currency is non-blank and bounded in length.
 
-Chúng **chưa kiểm tra** currency có thuộc `VND`/`USD` theo product contract, source khác target, người gọi có quyền hay balance đủ.
+They **do not yet check** whether currency is in `VND`/`USD` per product contract, source differs from target, the caller is authorized, or the balance is sufficient.
 
-### 14.2. Controller nhận DTO đã validation
+### 14.2. Controller Receiving the Validated DTO
 
 ```java
 import jakarta.validation.Valid;
@@ -659,12 +659,12 @@ class TransferController {
 }
 ```
 
-`TransferService` và `TransferReceipt` do ứng dụng định nghĩa. `202 Accepted` là **status minh họa** nếu hệ thống xử lý bất đồng bộ; với giao dịch xử lý đồng bộ, API contract có thể chọn status khác. Đừng gắn cứng status trong sản phẩm nếu response semantics chưa được đặc tả.
+`TransferService` and `TransferReceipt` are application-defined. `202 Accepted` is an **illustrative status** if processed asynchronously; for synchronous transfers, the API contract may choose another status. Never hardcode a status in production when response semantics are unspecified.
 
-### 14.3. Service phải kiểm tra state và ownership
+### 14.3. Service Must Check State and Ownership
 
 ```java
-// PSEUDOCODE: không phải implementation banking production.
+// PSEUDOCODE: not a production banking implementation.
 @Transactional
 public TransferReceipt transfer(
         Authentication auth, TransferRequest dto) {
@@ -687,41 +687,41 @@ public TransferReceipt transfer(
     limitPolicy.requireWithinLimits(auth, source, dto.amount());
     balancePolicy.requireSufficientFunds(source, dto.amount());
 
-    // Idempotency, anti-fraud và transaction boundaries
-    // phải được thiết kế theo nghiệp vụ thực.
+    // Idempotency, anti-fraud, and transaction boundaries
+    // must be designed according to real business requirements.
     return transferLedger.post(source, target, dto.amount());
 }
 ```
 
-Đoạn pseudocode thể hiện **đặt quyết định tại nơi có quyền, state và dữ liệu thực**. Một hệ thống tài chính cần còn nhiều điều kiện như regulatory limits, transaction integrity, outbox/idempotency, fraud detection và concurrency controls; không xem đây là implementation hoàn chỉnh.
+This pseudocode demonstrates **placing decisions where permissions, state, and real data live**. A financial system also needs regulatory limits, transaction integrity, outbox/idempotency, fraud detection, and concurrency controls; do not treat this as a complete implementation.
 
-### 14.4. Method security hỗ trợ nhưng không thay object checks
+### 14.4. Method Security Supports but Does Not Replace Object Checks
 
 ```java
 @PreAuthorize("hasAuthority('transfer:create')")
 public TransferReceipt transfer(
         Authentication authentication, TransferRequest request) {
-    // Vẫn phải xác minh quyền debit sourceAccountId thực.
+    // Still must verify permission to debit the actual sourceAccountId.
 }
 ```
 
-`@EnableMethodSecurity` cần được bật khi dùng `@PreAuthorize`. Có authority `transfer:create` chỉ xác minh **function-level permission**, không chứng minh user có quyền trên account cụ thể.
+`@EnableMethodSecurity` must be enabled when using `@PreAuthorize`. Having the `transfer:create` authority only verifies **function-level permission**; it does not prove the user is authorized on a specific account.
 
-### 14.5. Exception mapping cần phân biệt lỗi
+### 14.5. Exception Mapping Must Distinguish Failure Classes
 
-- JSON parse error hoặc thiếu field: thường `400 Bad Request`.
-- Không đăng nhập/credentials sai: `401` hoặc login redirect theo auth mechanism.
-- Không có quyền với source account: `403` hoặc `404` che sự tồn tại tùy policy.
-- Domain conflict/idempotency: `409 Conflict` nếu hợp đồng API xác định.
-- Input semantic invalid: `400` hoặc `422` tùy API contract.
-- HTTP firewall rejection: thường `400` từ `RequestRejectedHandler`, có thể trước MVC.
-- WAF block: response do edge quyết định, có thể không tới Java.
+- JSON parse error or missing field: typically `400 Bad Request`.
+- Unauthenticated or invalid credentials: `401` or login redirect depending on auth mechanism.
+- Unauthorized for source account: `403`, or `404` to conceal existence per policy.
+- Domain conflict/idempotency: `409 Conflict` if defined by the API contract.
+- Semantically invalid input: `400` or `422` per API contract.
+- HTTP firewall rejection: typically `400` from `RequestRejectedHandler`, potentially before MVC.
+- WAF block: response decided by the edge; may never reach Java.
 
-Không tạo `@ControllerAdvice` bắt mọi exception rồi trả `200`/cùng một body. Clients và monitoring cần phân biệt class lỗi đúng.
+Do not create a `@ControllerAdvice` that catches all exceptions and returns `200` or an identical body. Clients and monitoring need to distinguish error classes accurately.
 
-## 15. Cấu hình Spring Security Servlet và vị trí `HttpFirewall`
+## 15. Spring Security Servlet Configuration and `HttpFirewall` Placement
 
-Một security chain mẫu bảo vệ API:
+A sample security chain protecting an API:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -752,11 +752,11 @@ class HttpProtectionSecurityConfig {
 }
 ```
 
-Đây là ví dụ auth với HTTP Basic để đơn giản. Production phải lựa chọn session/token/OAuth mechanisms đúng threat model, TLS, CORS/CSRF và session configuration theo hệ thống.
+This uses HTTP Basic for simplicity. Production must select session/token/OAuth mechanisms, TLS, CORS/CSRF, and session configurations matching the system's threat model.
 
-**Không tắt CSRF vô điều kiện**: nếu API dùng cookie-session và browser có thể gửi state-changing requests, Spring Security CSRF protection thường cần thiết. Nếu API stateless chỉ dùng Authorization header, hãy đánh giá CSRF theo credential delivery model thực, không chỉ theo endpoint tên `/api/**`.
+**Never disable CSRF unconditionally**: if an API uses cookie-based sessions and browsers can send state-changing requests, Spring Security CSRF protection is generally necessary. If a stateless API uses only the `Authorization` header, evaluate CSRF based on the actual credential delivery model—not merely because the path starts with `/api/**`.
 
-### 15.1. `WebSecurityCustomizer` chỉ khi cần custom firewall
+### 15.1. `WebSecurityCustomizer` Only When Customizing the Firewall
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -774,158 +774,158 @@ class FirewallPolicyConfiguration {
 }
 ```
 
-`StrictHttpFirewall` mặc định thường đã có; ví dụ cho thấy **nơi đăng ký** nếu phải tùy chỉnh. Không tạo đồng thời nhiều firewall instances/configurations khiến runtime không rõ dùng policy nào. Một setter như `setAllowSemicolon(true)` thay chính sách **instance dùng chung ở `FilterChainProxy`**, không tự scope chỉ một controller hoặc security chain.
+The default `StrictHttpFirewall` is usually already active; this example shows **where to register one** if customization is required. Avoid defining multiple competing firewall instances/configurations that make runtime policy ambiguous. A setter like `setAllowSemicolon(true)` modifies the **shared instance in `FilterChainProxy`**, not a single controller or security chain.
 
-### 15.2. CORS và CSRF chạy ở security chain, không thay firewall
+### 15.2. CORS and CSRF Run in the Security Chain, Not in Place of the Firewall
 
-- CORS quyết định browser context nào có thể đọc response và preflight ra sao.
-- CSRF bảo vệ state-changing requests khi browser credentials có thể được tự gửi.
-- Authentication xác định principal.
-- Authorization quyết định function/resource access.
-- `StrictHttpFirewall` kiểm tra request representation và path matching consistency.
+- CORS decides which browser contexts can read responses and how preflights work.
+- CSRF protects state-changing requests when browser credentials may be sent automatically.
+- Authentication identifies the principal.
+- Authorization decides function/resource access.
+- `StrictHttpFirewall` validates request representation and path-matching consistency.
 
-Các lớp nên được test **độc lập và cùng nhau**.
+Layers should be tested **both independently and together**.
 
-## 16. WAF anomaly scoring và false positives
+## 16. WAF Anomaly Scoring and False Positives
 
-WAF rule có thể nhìn thấy một pattern nghi vấn, nhưng dữ liệu thật có thể hợp lệ:
+A WAF rule may see a suspicious pattern even when real data is legitimate:
 
 ```http
 POST /api/comments HTTP/1.1
 Content-Type: application/json
 
 {
-  "text": "Cú pháp SELECT * FROM table được dùng trong ví dụ SQL."
+  "text": "The SELECT * FROM table syntax is used in SQL examples."
 }
 ```
 
-Nếu WAF chặn vì thấy `SELECT`, đây có thể là false positive — nhất là website học lập trình hoặc một công cụ ghi chú kỹ thuật.
+If the WAF blocks this because it sees `SELECT`, that may be a false positive—especially on a programming education site or technical note-taking tool.
 
-### 16.1. Phân biệt ba kết quả
+### 16.1. Distinguishing Three Outcomes
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 | --- | --- | --- |
-| True positive | Request vi phạm rule và có nguy cơ thực. | Giữ block, xác minh application có phòng vệ gốc. |
-| False positive | Request hợp lệ bị chặn vì rule quá rộng. | Điều chỉnh WAF theo trường/route/điều kiện nhỏ nhất. |
-| False negative | Request nguy hiểm lọt WAF. | Sửa app flaw, cải tiến detection; đừng chỉ tăng rule mù quáng. |
+| True positive | Request violates a rule and poses real risk. | Keep blocking; verify the application has root defense. |
+| False positive | Legitimate request blocked because rule is too broad. | Tune the WAF with the narrowest field/route/condition scope. |
+| False negative | Dangerous request slips past the WAF. | Fix the app flaw, improve detection; do not blindly pile on rules. |
 
-Không đánh giá chất lượng WAF chỉ bằng số request bị chặn; rule chặn quá rộng có thể gây outage và làm người dùng không thể gửi dữ liệu hợp lệ.
+Never measure WAF quality solely by the count of blocked requests; overly broad blocking rules cause outages and prevent valid user submissions.
 
-### 16.2. Tuning đúng nghĩa có phạm vi
+### 16.2. Proper Tuning Is Scoped
 
-Ví dụ một endpoint `/api/comments` cho phép nhiều chữ và dấu câu. Nếu rule SQLi tạo false positive:
+For example, an `/api/comments` endpoint allows rich prose and punctuation. If an SQLi rule triggers a false positive:
 
-1. Kiểm tra event logs đã redacted và request contract.
-2. Xác định đúng rule ID và field bị inspect.
-3. Xác định field `text` là free-form content, không phải dynamic SQL.
-4. Sửa application nếu vẫn có lỗi SQL construction.
-5. Tạo exception theo **rule + field + route** nếu WAF hỗ trợ; không tắt toàn bộ SQLi protection cho mọi API.
-6. Test negative SQLi input trên các endpoints thật sự nhận SQL-sensitive fields.
-7. Theo dõi false-positive rate và review exception định kỳ.
+1. Check redacted event logs and the request contract.
+2. Identify the exact rule ID and inspected field.
+3. Confirm the `text` field is free-form content, not dynamic SQL.
+4. Fix the application if SQL construction is still unsafe.
+5. Add an exception scoped to **rule + field + route** if supported by the WAF; never disable SQLi protection across all APIs.
+6. Test negative SQLi inputs on endpoints that actually handle SQL-sensitive fields.
+7. Monitor the false-positive rate and review exceptions periodically.
 
-Đừng dùng `SecRuleEngine Off` hoặc tương đương cho toàn site chỉ vì một form nhập dấu nháy. Tùy sản phẩm WAF, cú pháp exemption khác nhau; phải dùng tài liệu sản phẩm và review thực tế.
+Never apply `SecRuleEngine Off` or an equivalent site-wide disable just because one form accepts quotes. Exemption syntax varies by WAF product; consult product documentation and review carefully.
 
-### 16.3. WAF managed rules và virtual patch có vòng đời
+### 16.3. WAF Managed Rules and Virtual Patches Have a Lifecycle
 
-Một rule tạm chặn exploit đang có thể cần sau khi phát hiện CVE mới, nhưng **code/config fix là đích đến**. Virtual patch cần owner, expiration/retest, coverage analysis và rollback, không để mãi như giải pháp duy nhất.
+A temporary rule blocking an active exploit may be necessary when a new CVE emerges, but **a code/config fix is the goal**. Virtual patches need an owner, expiration/retest date, coverage analysis, and rollback plan—never left forever as the sole fix.
 
-Nếu một WAF rule bắt buộc phải tắt, hãy chứng minh application vẫn có parameter binding, output encoding, resource authorization và tests chứng minh invariant tương ứng.
+If a WAF rule must be disabled, prove that the application still enforces parameter binding, output encoding, resource authorization, and tests verifying the corresponding invariants.
 
-## 17. Khi WAF và backend không thấy cùng một request
+## 17. When the WAF and Backend Do Not See the Same Request
 
-### 17.1. URL decoding ở mỗi hop
+### 17.1. URL Decoding at Each Hop
 
-`%252F` có thể thành `%2F` sau decode một lần, và `/` sau lần thứ hai. Nếu WAF inspect một representation còn backend hoặc service decode thêm, có thể tạo chênh lệch.
+`%252F` can become `%2F` after one decode, and `/` after a second decode. If the WAF inspects one representation while the backend or service decodes further, discrepancies arise.
 
-Đừng tự gọi `URLDecoder.decode` nhiều lần trên path sau security matching. Kiểm tra raw query/body, parsed Servlet path và handler resource identity tại từng tầng.
+Never call `URLDecoder.decode` repeatedly on paths after security matching. Inspect the raw query/body, parsed Servlet path, and handler resource identity at every layer.
 
-### 17.2. HTTP request headers và duplicates
+### 17.2. HTTP Request Headers and Duplicates
 
-Một số headers có thể xuất hiện nhiều lần. HTTP parser/WAF có thể gộp hoặc reject theo semantics riêng; một application gọi `getHeader` thường chỉ thấy một giá trị.
+Some headers can appear multiple times. An HTTP parser or WAF may fold or reject them per its own semantics; an application calling `getHeader` usually sees only one value.
 
-Đặc biệt `Host`, `Content-Length`, `Transfer-Encoding`, `Authorization`, `Forwarded` không được xử lý bằng một rule “lấy giá trị đầu là được”. Dùng parser chuẩn và trusted proxy config, tránh framing/identity ambiguity.
+In particular, `Host`, `Content-Length`, `Transfer-Encoding`, `Authorization`, and `Forwarded` must not be handled by a naive "just take the first value" rule. Use standard parsers and trusted proxy configs to avoid framing/identity ambiguity.
 
-### 17.3. JSON body normalization và duplicate keys
+### 17.3. JSON Body Normalization and Duplicate Keys
 
-`{"role":"USER","role":"ADMIN"}` là JSON có duplicate member names. Hành vi của parsers khác nhau có thể chọn first/last hoặc từ chối tùy configuration; WAF parser và Jackson backend có thể diễn giải không giống nhau.
+`{"role":"USER","role":"ADMIN"}` is JSON with duplicate member names. Different parsers may pick the first, pick the last, or reject depending on configuration; the WAF parser and backend Jackson may interpret it differently.
 
-Với các field nhạy cảm, phải có schema/parser configuration và tests **từ edge tới service**. Không lấy WAF JSON inspector làm nguồn sự thật cho authorization.
+For sensitive fields, enforce schema/parser configuration and run tests **from edge to service**. Never use the WAF JSON inspector as the authorization source of truth.
 
-### 17.4. Multipart boundaries
+### 17.4. Multipart Boundaries
 
-WAF có thể không parse mọi file bytes, hoặc chỉ inspect phần đầu body. Servlet MultipartResolver có giới hạn size và file handling khác. Ứng dụng vẫn phải xác minh media type dựa trên content nếu cần, giữ upload ngoài web root, validate extension/name, limits, malware scanning theo risk profile, và phân quyền đọc/ghi file.
+A WAF may not parse all file bytes, or may inspect only the beginning of the body. Servlet `MultipartResolver` has different size limits and file handling. The application must still verify content-based media types when needed, store uploads outside the web root, validate extensions/names, enforce limits, scan for malware per risk profile, and restrict file read/write permissions.
 
-### 17.5. Giao thức/traffic ngoài WAF
+### 17.5. Protocols and Traffic Outside the WAF
 
-Internal service-to-service traffic, scheduled jobs, message queues, Kafka consumers, DB triggers, gRPC endpoints hoặc WebSocket messages có thể không đi qua HTTP WAF. **Domain service và data validation vẫn phải bảo vệ mọi entry point**, không chỉ REST controller public.
+Internal service-to-service traffic, scheduled jobs, message queues, Kafka consumers, DB triggers, gRPC endpoints, or WebSocket messages may never traverse an HTTP WAF. **Domain services and data validation must protect every entry point**, not only public REST controllers.
 
-## 18. WAF bypass: direct-to-origin và luồng nội bộ
+## 18. WAF Bypass: Direct-to-Origin and Internal Flows
 
-Giả sử public topology:
+Suppose the public topology is:
 
 ```text
 Internet → CDN/WAF → Gateway → Spring Boot backend
 ```
 
-Nếu backend có public IP/port mà client gọi trực tiếp được, WAF rules bị bypass mà `StrictHttpFirewall` và business security vẫn phải tự bảo vệ request.
+If the backend has a public IP/port that clients can reach directly, WAF rules are bypassed, and `StrictHttpFirewall` plus business security must still defend the request on their own.
 
-### 18.1. Những biện pháp cần có
+### 18.1. Required Safeguards
 
-- Chặn direct-to-origin ở network/firewall/security groups.
-- Chỉ cho ingress/trusted proxies truy cập backend listener.
-- Xác thực service-to-service qua mTLS/identity khi phù hợp.
-- Hạn chế management/actuator endpoints.
-- Ràng buộc trusted forwarded headers, Host/SNI, routing.
-- Không có “secret header” thuần client-supplied làm biện pháp duy nhất.
-- Tự bảo vệ authorization tại backend kể cả khi WAF offline/bị bypass.
+- Block direct-to-origin at network/firewall/security groups.
+- Allow only ingress/trusted proxies to reach backend listeners.
+- Authenticate service-to-service traffic via mTLS/identity where appropriate.
+- Restrict management/actuator endpoints.
+- Enforce trusted forwarded headers, Host/SNI, and routing.
+- Do not rely on a purely client-supplied "secret header" as the sole control.
+- Enforce backend authorization even when the WAF is offline or bypassed.
 
-### 18.2. WAF outage: fail-open hay fail-closed?
+### 18.2. WAF Outage: Fail-Open or Fail-Closed?
 
-Không có câu trả lời chung cho mọi service. Cần định nghĩa:
+There is no universal answer for every service. You must define:
 
-- Nếu WAF không sẵn sàng, traffic bị block hay có fallback không?
-- Quy trình incident/manual override có được phê duyệt không?
-- Đường fallback có bị giới hạn theo service/host/time không?
-- Có alert và audit trail khi policy chuyển chế độ không?
-- Backend vẫn có parser limits, `StrictHttpFirewall` và auth không?
+- If the WAF is unavailable, is traffic blocked or allowed through a fallback?
+- Is an incident/manual override process approved?
+- Is the fallback path scoped by service/host/duration?
+- Are alerts and an audit trail emitted when policy mode changes?
+- Does the backend still enforce parser limits, `StrictHttpFirewall`, and auth?
 
-Đối với dữ liệu đặc biệt nhạy cảm, việc fail-open không có safeguards có thể không được chấp nhận. Nhưng fail-closed trên dịch vụ thiết yếu có thể gây outage lớn; lựa chọn là một **risk/availability decision của tổ chức**, không phải do `StrictHttpFirewall` tự quyết định.
+For highly sensitive data, fail-open without safeguards may be unacceptable. Yet fail-closed on a critical service can cause a major outage; this choice is an **organizational risk/availability decision**, not something `StrictHttpFirewall` decides automatically.
 
-## 19. Không trộn WAF rate limiting với hạn mức nghiệp vụ
+## 19. Do Not Conflate WAF Rate Limiting With Business Quotas
 
-Ví dụ user được phép tạo tối đa 5 yêu cầu chuyển tiền/ngày; WAF cho 100 requests/phút/IP. Hai giới hạn độc lập:
+For example, a user may create at most 5 transfers per day; the WAF allows 100 requests per minute per IP. These two limits are independent:
 
-- **Edge rate limit:** giảm volumetric abuse, bot traffic, tài nguyên gateway.
-- **Identity-aware rate limit:** hạn chế theo account/token/user sau xác thực.
-- **Business quota:** giới hạn số giao dịch, số tiền, voucher use, refund frequency.
-- **Transaction idempotency:** chống duplicate operations do retries/races.
+- **Edge rate limit:** mitigates volumetric abuse, bot traffic, and gateway resource exhaustion.
+- **Identity-aware rate limit:** throttles per account/token/user after authentication.
+- **Business quota:** limits transaction counts, monetary amounts, voucher uses, and refund frequency.
+- **Transaction idempotency:** prevents duplicate operations from retries/races.
 
-Không dùng địa chỉ IP từ `X-Forwarded-For` do client tự khai báo làm khóa bảo mật nếu trust proxy chưa đúng. Với NAT/mobile networks, rate limits chỉ theo IP cũng có thể làm nhiều người dùng hợp lệ bị ảnh hưởng.
+Never use a client-supplied IP from `X-Forwarded-For` as a security key if proxy trust is not configured properly. With NAT or mobile networks, IP-only rate limits can also affect many legitimate users.
 
-## 20. Những mã HTTP thường làm đội ngũ nhầm nguyên nhân
+## 20. HTTP Status Codes Whose Causes Teams Frequently Misattribute
 
-| Quan sát | Có thể từ tầng nào | Không nên kết luận |
+| Observation | Possible source layer | What NOT to conclude |
 | --- | --- | --- |
-| HTTP `400` không có backend log | Edge WAF/HTTP parser | Không mặc định do Spring firewall. |
-| HTTP `400` với `RequestRejectedException` | `StrictHttpFirewall`/`FilterChainProxy` | Không tự suy business DTO sai. |
-| HTTP `400` từ MVC binding | JSON parser/Bean Validation | Không tự chỉnh WAF rule nếu API contract sai. |
-| HTTP `401` | Authentication entry point | Không phải dấu hiệu method/path malformed. |
-| HTTP `403` | CSRF/authorization/WAF tùy policy | Phải xác định layer bằng event/correlation. |
-| HTTP `404` | Routing hoặc deliberate resource hiding | Không chứng minh resource không tồn tại với mọi principal. |
-| HTTP `405` | MVC method mapping | Khác firewall method allowlist từ chối `TRACE`/custom method. |
-| HTTP `409` | Domain conflict/idempotency | WAF không thể giải quyết business state. |
-| HTTP `413` | Request body too large | Thường parser/gateway limits, không phải Bean Validation length rule. |
-| HTTP `429` | Rate limit edge/app | Cần biết key là IP, principal hay API key. |
-| HTTP `431` | Request header fields too large | Không liên quan mọi JSON/form values. |
-| HTTP `5xx` | Backend/proxy failure | Không tự quy là WAF attack. |
-| CORS error trong browser | CORS response/preflight, có thể bị block trước app | JavaScript không đọc được response không có nghĩa backend không trả lỗi. |
-| Thiếu CSP/HSTS trên WAF block page | Error được tạo trước header writer của app | Cần owner response security headers ở edge. |
+| HTTP `400` with no backend log | Edge WAF/HTTP parser | Do not assume it is Spring firewall. |
+| HTTP `400` with `RequestRejectedException` | `StrictHttpFirewall`/`FilterChainProxy` | Do not assume the business DTO is invalid. |
+| HTTP `400` from MVC binding | JSON parser/Bean Validation | Do not tweak WAF rules when the API contract failed. |
+| HTTP `401` | Authentication entry point | Not a sign of malformed method/path. |
+| HTTP `403` | CSRF/authorization/WAF per policy | Identify the layer using events/correlation. |
+| HTTP `404` | Routing or deliberate resource hiding | Does not prove the resource does not exist for all principals. |
+| HTTP `405` | MVC method mapping | Distinct from firewall method allowlist rejecting `TRACE`/custom methods. |
+| HTTP `409` | Domain conflict/idempotency | WAF cannot resolve business state. |
+| HTTP `413` | Request body too large | Usually parser/gateway limits, not a Bean Validation length rule. |
+| HTTP `429` | Edge/app rate limit | Identify whether the key is IP, principal, or API key. |
+| HTTP `431` | Request header fields too large | Unrelated to JSON/form body values. |
+| HTTP `5xx` | Backend/proxy failure | Do not automatically classify as a WAF attack. |
+| Browser CORS error | CORS response/preflight, possibly blocked before app | JavaScript failing to read a response does not mean the backend failed to respond. |
+| Missing CSP/HSTS on WAF block page | Error generated before the app's header writer | Need an owner for response security headers at the edge. |
 
-**Không dùng status code làm bằng chứng duy nhất về lớp từ chối.** Dùng source của response, WAF event ID, gateway request ID và backend traces với logs bảo vệ dữ liệu.
+**Never use status code alone as proof of which layer rejected the request.** Use response origin, WAF event IDs, gateway request IDs, and backend traces with privacy-safe logs.
 
-## 21. Kiểm thử unit: `StrictHttpFirewall` với request mock
+## 21. Unit Testing: `StrictHttpFirewall` With Mock Requests
 
-Dùng JUnit 5 và Spring Test để chứng minh request firewall, không cần kết nối WAF.
+Use JUnit 5 and Spring Test to verify the request firewall without connecting to a WAF.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -970,22 +970,22 @@ class FirewallBoundaryUnitTest {
                 request("GET", "/api/accounts/17")));
 
         safe.reset();
-        // Không có authentication, ownership hay DB access ở test này!
+        // No authentication, ownership, or DB access in this test!
     }
 }
 ```
 
-### 21.1. Test nói được điều gì?
+### 21.1. What Does This Test Prove?
 
-- Firewall từ chối path/method không phù hợp trên mock Servlet request.
-- Firewall cho `/api/accounts/17` qua **không chứng minh** user có quyền xem account 17.
-- Test chưa đi qua HTTP parser hoặc WAF. Để chứng minh HTTP status cuối, phải có `FilterChainProxy`/handler hoặc real HTTP server.
+- The firewall rejects invalid paths/methods on a mock Servlet request.
+- The firewall letting `/api/accounts/17` through **does not prove** the user is allowed to view account 17.
+- The test does not pass through an HTTP parser or WAF. To verify the final HTTP status, include `FilterChainProxy`/handlers or a real HTTP server.
 
-### 21.2. Chú ý constructor mock
+### 21.2. Mind the Mock Constructor
 
-Dùng `new MockHttpServletRequest("GET", path)` và `setServletPath` phù hợp. Một mock không có HTTP method hợp lệ có thể bị từ chối do method, làm test URL sai mục tiêu.
+Use `new MockHttpServletRequest("GET", path)` and set `setServletPath` appropriately. A mock lacking a valid HTTP method may be rejected for the method, testing URL handling for the wrong reason.
 
-### 21.3. Test parameter value mặc định
+### 21.3. Testing the Default Parameter Value Predicate
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1002,11 +1002,11 @@ void defaultParameterValuePredicateDoesNotEnforceBusinessRange() {
 }
 ```
 
-Method bổ sung cho class `FirewallBoundaryUnitTest`. Test chứng minh giá trị `-100000000` không bị default parameter value predicate coi là business error; Bean Validation/service chịu trách nhiệm với amount.
+Add this method to `FirewallBoundaryUnitTest`. The test demonstrates that `-100000000` is not treated as a business error by the default parameter value predicate; Bean Validation and the service are responsible for `amount`.
 
-## 22. Unit test DTO: validation độc lập WAF/firewall
+## 22. DTO Unit Testing: Validation Independent of WAF/Firewall
 
-Để thử constraints của `TransferRequest` mà không cần HTTP:
+To test `TransferRequest` constraints without HTTP:
 
 ```java
 import java.math.BigDecimal;
@@ -1039,28 +1039,28 @@ class TransferDtoValidationTest {
             17L, 53L, new BigDecimal("250000.00"), "VND");
 
         assertTrue(validator.validate(valid).isEmpty());
-        // Không chứng minh source 17 thuộc người dùng hiện tại!
+        // Does not prove source 17 belongs to the current user!
     }
 }
 ```
 
-Test dùng Jakarta Bean Validation provider từ dependencies của ứng dụng (ví dụ Hibernate Validator). Đây là **validation cấp DTO**, chưa test JSON parsing hay owner authorization.
+The test uses the Jakarta Bean Validation provider from the application's dependencies (e.g., Hibernate Validator). This is **DTO-level validation**, not JSON parsing or owner authorization testing.
 
-### 22.1. Kiểm tra semantic constraints riêng
+### 22.1. Test Semantic Constraints Separately
 
-Hai account IDs đều hợp lệ về kiểu nhưng bằng nhau; `currency="XYZ"` có ba ký tự và không blank nhưng có thể không nằm trong domain enum. Phải bổ sung domain validation tests cho source!=target, supported currency, state và limit.
+Both account IDs can be valid in type yet equal; `currency="XYZ"` has three characters and is non-blank yet may not be in the domain enum. Add domain validation tests for `source != target`, supported currencies, account state, and limits.
 
-### 22.2. Không biến Bean Validation thành quyền sở hữu
+### 22.2. Do Not Turn Bean Validation Into Ownership Enforcement
 
-`@NotNull`, `@Positive` và `@Size` không thể xác thực principal có quyền rút tiền. Có thể viết custom Bean Validation constraint có truy cập dữ liệu, nhưng không nên che logic domain authorization trong validator mơ hồ; đặt kiểm tra quyền ở service/policy dễ audit và transactional consistency hơn.
+`@NotNull`, `@Positive`, and `@Size` cannot verify whether the principal is allowed to withdraw funds. While custom Bean Validation constraints can access data, burying domain authorization logic inside opaque validators makes auditing and transactional consistency harder; enforce permissions in services/policies.
 
-## 23. Unit test object-level authorization: negative tests quan trọng hơn
+## 23. Object-Level Authorization Unit Testing: Negative Tests Matter Most
 
-Một test cốt lõi:
+A core test:
 
 ```java
-// PSEUDOCODE dùng fixtures của dự án:
-// account17 thuộc Alice; account53 thuộc Bob.
+// PSEUDOCODE using project fixtures:
+// account17 belongs to Alice; account53 belongs to Bob.
 
 @Test
 void bobCannotDebitAlicesAccount() {
@@ -1079,31 +1079,31 @@ void bobCannotDebitAlicesAccount() {
 }
 ```
 
-Các hàm `loginAs`, `balanceOf`, `newLedgerEntriesFor` là **fixtures mô tả**, phải được dự án triển khai. Điều quan trọng: assertion không chỉ xem response `403`, mà còn chứng minh **không có side effects**.
+`loginAs`, `balanceOf`, and `newLedgerEntriesFor` are **illustrative fixtures** that the project must implement. Crucially, assertions check not only for denial/`403`, but also prove **zero side effects**.
 
-### 23.1. BOLA swap test
+### 23.1. BOLA Swap Test
 
-Tạo hai users và hai records cùng loại, rồi đổi IDs giữa sessions:
+Create two users and two records of the same type, then swap IDs across sessions:
 
-| Principal | Record | Kỳ vọng |
+| Principal | Record | Expectation |
 | --- | --- | --- |
-| Alice | Alice account | Được phép theo scope/action phù hợp. |
-| Alice | Bob account | Từ chối, không side effect. |
-| Bob | Bob account | Được phép theo scope/action phù hợp. |
-| Bob | Alice account | Từ chối. |
-| Anonymous | Bất kỳ private account | Authentication required. |
+| Alice | Alice account | Allowed per appropriate scope/action. |
+| Alice | Bob account | Denied, zero side effects. |
+| Bob | Bob account | Allowed per appropriate scope/action. |
+| Bob | Alice account | Denied. |
+| Anonymous | Any private account | Authentication required. |
 
-Lặp cho GET/POST/PATCH/DELETE tùy domain. Một GET có ownership check không chứng minh PATCH cũng có check.
+Repeat for GET/POST/PATCH/DELETE depending on the domain. Having an ownership check on GET does not prove PATCH has one too.
 
-### 23.2. Concurrency test
+### 23.2. Concurrency Tests
 
-Với tiền, điểm thưởng hoặc inventory, cần test đồng thời hai requests không vượt số dư/hạn mức. WAF rate limit hoặc validation `amount > 0` không thay locking, transaction isolation hoặc idempotency constraints.
+For money, loyalty points, or inventory, test concurrent requests to ensure balances/limits cannot be overspent. A WAF rate limit or `amount > 0` validation does not replace locking, transaction isolation, or idempotency constraints.
 
-## 24. MockMvc: test Spring Security chain, binding, CSRF
+## 24. MockMvc: Testing the Spring Security Chain, Binding, and CSRF
 
-Một Servlet integration test phù hợp cần context thực có `SecurityFilterChain`, controller, DTO validator và mocked/domain service được kiểm soát. Những ví dụ sau minh họa **test design**; phải điều chỉnh security mechanism/fixtures của dự án.
+A proper Servlet integration test requires a real context containing `SecurityFilterChain`, controllers, DTO validators, and controlled mocks/domain services. The examples below illustrate **test design**; adapt them to your project's security mechanisms and fixtures.
 
-### 24.1. Đường đi JSON không hợp lệ
+### 24.1. Invalid JSON Path
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1160,16 +1160,16 @@ class TransferMvcBoundaryTest {
 }
 ```
 
-Đây là example với cookie/session-style CSRF enabled và `spring-security-test`; nếu application dùng stateless bearer-token API/CSRF policy khác, expectation phải dựa trên threat model thực. Nếu service được gọi khi DTO hợp lệ, test cần mock/fixture chặt để tránh kết nối DB/thực hiện giao dịch thật.
+This example assumes cookie/session-style CSRF enabled with `spring-security-test`; if the application uses a stateless bearer-token API or a different CSRF policy, base expectations on the actual threat model. If the service is invoked when the DTO is valid, tighten mocks/fixtures to avoid hitting real DBs or executing real transfers.
 
-### 24.2. Vì sao tách hai tests?
+### 24.2. Why Split Into Two Tests?
 
-- Test negative amount có `csrf()` để request không bị CSRF chặn **trước khi** tới Bean Validation.
-- Test missing CSRF dùng amount hợp lệ để cô lập behavior của `CsrfFilter`.
+- The negative-amount test includes `csrf()` so CSRF does not reject the request **before** it reaches Bean Validation.
+- The missing-CSRF test uses a valid amount to isolate `CsrfFilter` behavior.
 
-Nếu gửi negative amount mà thiếu CSRF, nhận `403` **không chứng minh** DTO validator đã chạy. Đây là lỗi test design phổ biến.
+Sending a negative amount without CSRF and receiving `403` **does not prove** the DTO validator ran. That is a common test design mistake.
 
-### 24.3. Kiểm tra quyền method/function
+### 24.3. Checking Method/Function Authorization
 
 ```java
 @Test
@@ -1190,13 +1190,13 @@ void userWithoutTransferAuthorityIsDenied() throws Exception {
 }
 ```
 
-Chỉ kiểm tra **function-level authority**, không thay BOLA tests ở service. Phải giữ fallback deny-all và không dùng `permitAll` cho protected operations chỉ để test nhanh.
+This only checks **function-level authority** and does not replace BOLA tests in the service. Keep the deny-all fallback and never switch protected operations to `permitAll` just to make tests pass quickly.
 
-## 25. HTTP integration: WAF/edge và Servlet khác mock như thế nào?
+## 25. HTTP Integration: How WAF/Edge and Servlet Differ From Mocks
 
-Để kiểm chứng ranh giới WAF, HTTP parser và request firewall, phải có một staging environment **do bạn sở hữu hoặc có quyền kiểm thử**, cùng loại proxy/HTTP server như production.
+To verify boundaries across the WAF, HTTP parser, and request firewall, you need a staging environment **that you own or are authorized to test**, running the same proxy/HTTP server types as production.
 
-### 25.1. Baseline endpoint hợp lệ
+### 25.1. Valid Endpoint Baseline
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -1206,12 +1206,12 @@ curl -sS -D - -o /dev/null \
   'https://staging.example.test/api/products?q=phone'
 ```
 
-Đầu tiên xác minh ingress routing, TLS/Host, backend request ID và response headers cơ bản.
+First verify ingress routing, TLS/Host, backend request IDs, and basic response headers.
 
-### 25.2. Semicolon hoặc encoded slash
+### 25.2. Semicolons or Encoded Slashes
 
 ```bash
-# Chỉ dùng staging/có quyền; request là ca kiểm thử policy.
+# Use only in staging/with authorization; requests are policy test cases.
 curl -sS -D - -o /dev/null \
   'https://staging.example.test/secure;mode=test'
 
@@ -1219,76 +1219,76 @@ curl -sS -D - -o /dev/null \
   'https://staging.example.test/files/a%2Fb'
 ```
 
-Một `400` có thể do WAF, gateway, Servlet container hoặc `StrictHttpFirewall`. Dùng event IDs và backend logs để xác định, không tự động nới firewall khi nhận `400`.
+A `400` may originate from the WAF, gateway, Servlet container, or `StrictHttpFirewall`. Use event IDs and backend logs to identify the source instead of automatically relaxing the firewall when seeing `400`.
 
-### 25.3. Tránh chạy load/fuzzing tùy tiện
+### 25.3. Avoid Arbitrary Load Testing or Fuzzing
 
-Không gửi hàng nghìn malformed requests vào production hoặc endpoints không thuộc quyền kiểm thử. Dùng một số ít cases có mục tiêu, test accounts và giới hạn tốc độ theo phạm vi được phê duyệt. Thử nghiệm load/rate-limit cần phối hợp vận hành vì có thể kích hoạt WAF ban/reputation, tốn phí hoặc ảnh hưởng người dùng.
+Do not send thousands of malformed requests to production or unauthorized endpoints. Use a small set of targeted cases, test accounts, and rate limits within approved scope. Load/rate-limit testing requires coordination with operations because it can trigger WAF bans/reputation penalties, incur costs, or affect users.
 
-### 25.4. Đối chiếu representation qua ba hop
+### 25.4. Comparing Representations Across Three Hops
 
-Ghi nhận trong môi trường test:
+Record in your test environment:
 
 ```text
 Client request-target / host / method
-   -> WAF event và action (ALLOW, BLOCK, CHALLENGE, LOG)
-   -> gateway upstream URL/headers đã sanitize
+   -> WAF event and action (ALLOW, BLOCK, CHALLENGE, LOG)
+   -> sanitized gateway upstream URL/headers
    -> Servlet requestURI/contextPath/servletPath/pathInfo
    -> Spring Security rejected/selected chain
-   -> MVC handler và domain validation result
+   -> MVC handler and domain validation result
 ```
 
-Không log full Authorization/Cookie, CSRF token, body chứa PII hoặc raw malformed input không escape. Dùng correlation ID đáng tin, redaction và sampling.
+Never log full `Authorization`/`Cookie` values, CSRF tokens, bodies containing PII, or unescaped raw malformed input. Use reliable correlation IDs, redaction, and sampling.
 
-## 26. Ma trận kiểm thử hồi quy đầy đủ
+## 26. Comprehensive Regression Testing Matrix
 
-| Case | Edge/WAF | Request firewall | Validation/Auth/Business | Kỳ vọng |
+| Case | Edge/WAF | Request firewall | Validation/Auth/Business | Expected result |
 | --- | --- | --- | --- | --- |
-| GET `/health` hợp lệ | Chấp nhận | Chấp nhận | Cho phép công khai | 2xx. |
-| TRACE `/health` | Có thể chặn | Strict mặc định từ chối | Không vào controller | 4xx, xác định layer. |
-| `/public/../admin` | Có thể chặn/normalize | Từ chối nếu tới strict chưa chuẩn hóa | Admin vẫn bảo vệ | Không bypass. |
-| Encoded slash `%2F` | Theo WAF parser | Default strict từ chối | Không xử lý file sai | Không bypass. |
-| JSON amount âm | Có thể allow | Chấp nhận URL/method | Bean Validation từ chối | 400/contract error. |
-| JSON thiếu source ID | Có thể allow | Chấp nhận | Required validation từ chối | 400. |
-| JSON amount dương, account khác owner | Có thể allow | Chấp nhận | Resource authorization từ chối | 403/404 theo policy, không side effect. |
-| Currency ba ký tự nhưng unsupported | Có thể allow | Chấp nhận | Domain policy từ chối | API validation error. |
-| POST session thiếu CSRF | Có thể allow | Chấp nhận | CSRF từ chối | 403. |
-| POST user không scope | Có thể allow | Chấp nhận | Function authorization từ chối | 403. |
-| User B đọc record A | Có thể allow | Chấp nhận | BOLA check từ chối | Không lộ dữ liệu. |
-| Input chứa apostrophe hợp lệ | Có thể false-positive | Thường không cấm | Query bind và output escape | Không SQLi, WAF tuning có scope. |
-| Free-form code snippet | Có thể false-positive | Value được parse | Field length/schema + output encoding | Chấp nhận nếu contract cho phép. |
-| Oversized body | Edge/container chặn | Có thể không chạy | Không được parse quá giới hạn | 413/khác theo server. |
-| Duplicate sensitive JSON key | WAF parser tùy rule | Không parse JSON | JSON parser/schema reject theo config | Không diễn giải mơ hồ. |
-| Origin không được phép | WAF có thể allow | Chấp nhận path | CORS policy từ chối | Browser không đọc được. |
-| Unknown Host | Ingress virtual host chặn | Host predicate nếu cấu hình | Không đến business | Không route nhầm. |
-| Legacy path hợp lệ | WAF allow theo scope | Cấu hình có chủ đích | Auth/validator áp dụng | Pass có kiểm soát. |
-| Direct backend bypass WAF | Network policy chặn | Vẫn bảo vệ nếu nhận | Auth/validation không thay | Không có WAF single point of trust. |
-| Retry chuyển tiền trùng | Có thể allow | Chấp nhận | Idempotency/business rule xử lý | Không double charge. |
-| WAF 403 block page | WAF chặn | Không chạy | Không chạy | Response do edge; không suy CSRF. |
-| App 403 không có WAF event | WAF allow | Chấp nhận | Auth/CSRF deny | Không sửa WAF vô cớ. |
-| Security headers trên 4xx | Edge tùy config | Chain có thể chưa chạy | Error owner rõ ràng | CSP/HSTS theo chính sách public response. |
+| Valid GET `/health` | Accepts | Accepts | Publicly permitted | 2xx. |
+| TRACE `/health` | May block | Strict rejects by default | Does not enter controller | 4xx, identify layer. |
+| `/public/../admin` | May block/normalize | Rejects if unnormalized reaches strict | Admin remains protected | No bypass. |
+| Encoded slash `%2F` | Per WAF parser | Default strict rejects | No wrong file handling | No bypass. |
+| JSON negative amount | May allow | Accepts URL/method | Bean Validation rejects | 400/contract error. |
+| JSON missing source ID | May allow | Accepts | Required validation rejects | 400. |
+| JSON positive amount, different owner | May allow | Accepts | Resource authorization denies | 403/404 per policy, no side effects. |
+| Three-char unsupported currency | May allow | Accepts | Domain policy rejects | API validation error. |
+| Session POST missing CSRF | May allow | Accepts | CSRF denies | 403. |
+| POST by user lacking scope | May allow | Accepts | Function authorization denies | 403. |
+| User B reading record A | May allow | Accepts | BOLA check denies | No data leaked. |
+| Input containing valid apostrophe | Possible false positive | Generally allowed | Query bind and output escape | No SQLi, scoped WAF tuning. |
+| Free-form code snippet | Possible false positive | Value parsed | Field length/schema + output encoding | Accepted if contract allows. |
+| Oversized body | Edge/container blocks | May not run | Never parsed past limit | 413/server-specific status. |
+| Duplicate sensitive JSON key | WAF parser per rule | Does not parse JSON | JSON parser/schema rejects per config | No ambiguous interpretation. |
+| Disallowed origin | WAF may allow | Accepts path | CORS policy denies | Browser cannot read response. |
+| Unknown Host | Ingress virtual host blocks | Host predicate if configured | Does not reach business logic | No misrouting. |
+| Valid legacy path | WAF allows in scope | Intentional config | Auth/validators apply | Controlled pass. |
+| Direct backend bypassing WAF | Network policy blocks | Still protects if received | Auth/validation unchanged | No single point of WAF trust. |
+| Duplicate transfer retry | May allow | Accepts | Idempotency/business rule handles | No double charge. |
+| WAF 403 block page | WAF blocks | Does not run | Does not run | Edge-generated response; do not assume CSRF. |
+| App 403 with no WAF event | WAF allows | Accepts | Auth/CSRF denies | Do not tweak WAF without cause. |
+| Security headers on 4xx | Edge per config | Chain may not have run | Clear error owner | CSP/HSTS per public response policy. |
 
-### 26.1. Không chỉ xác nhận HTTP status
+### 26.1. Verify More Than Just HTTP Status
 
-Trong test các giao dịch và quyền, hãy kiểm:
+When testing transactions and permissions, verify:
 
-- Controller/service có bị gọi không.
-- DB ledger/balance có thay đổi không.
-- Principal và tenant/resource được chọn đúng không.
-- Có chứa dữ liệu nhạy cảm trong response/log không.
-- CORS và cookie attributes có thay đổi không.
-- WAF event là block hay chỉ log/challenge.
-- HTTP error được sinh tại edge hay backend.
+- Whether the controller/service was invoked.
+- Whether the DB ledger/balance changed.
+- Whether the principal and tenant/resource were resolved accurately.
+- Whether sensitive data appeared in responses or logs.
+- Whether CORS and cookie attributes changed.
+- Whether the WAF event was a block or only log/challenge.
+- Whether the HTTP error was generated at the edge or the backend.
 
-Một `403` ở edge không chứng minh service có object authorization đúng; một `200` ở service có thể vẫn là sai quyền nếu trả nhầm record.
+A `403` at the edge does not prove the service has correct object authorization; a `200` from the service can still be an authorization bug if it returned the wrong record.
 
-## 27. Quan sát, logging, WAF telemetry và incident triage
+## 27. Observability, Logging, WAF Telemetry, and Incident Triage
 
-### 27.1. Correlation IDs xuyên suốt các lớp
+### 27.1. Correlation IDs Across Layers
 
-Một hệ thống vận hành nên có correlation IDs do trusted edge/server tạo hoặc validate, được chuyển qua WAF/gateway/backend theo policy. Chú ý không mặc định tin mọi `X-Request-Id` do client gửi.
+An operational system should use correlation IDs generated or validated by a trusted edge/server and propagated across the WAF, gateway, and backend per policy. Be careful never to trust arbitrary client-sent `X-Request-Id` headers by default.
 
-Bộ sự kiện tối thiểu có thể ghi:
+A minimal event schema to log:
 
 ```text
 timestamp
@@ -1303,63 +1303,63 @@ security_outcome: authn_failed / access_denied / allowed
 application_validation_class: schema / range / domain
 ```
 
-Không cần log full raw request body/URL để phân loại tất cả các events.
+You do not need to log full raw request bodies/URLs to classify every event.
 
-### 27.2. Low-cardinality metrics
+### 27.2. Low-Cardinality Metrics
 
-Các labels như `waf_rule_id=...` hoặc `event=firewall_rejected` có thể dùng nếu tập giá trị được kiểm soát. **Không** gắn raw URI/query/user-agent/token/exception text làm metric tags vô giới hạn.
+Labels like `waf_rule_id=...` or `event=firewall_rejected` can be used when the value set is bounded. **Do not** attach raw URIs, queries, user-agents, tokens, or exception text as unbounded metric tags.
 
-### 27.3. Những dữ liệu không nên ghi nguyên văn
+### 27.3. Data That Should Never Be Logged Verbatim
 
-- `Authorization`, API keys, session Cookie, CSRF tokens.
-- Password reset/OAuth codes và signed URLs.
-- Thông tin tài chính, PII, raw account numbers.
-- Raw CRLF/control chars gây log injection.
-- Full file upload bytes hoặc multipart bodies.
-- WAF request samples khi chưa có retention/redaction policy.
+- `Authorization` headers, API keys, session Cookies, CSRF tokens.
+- Password reset/OAuth codes and signed URLs.
+- Financial details, PII, raw account numbers.
+- Raw CRLF/control characters causing log injection.
+- Full file upload bytes or multipart bodies.
+- WAF request samples without retention/redaction policies.
 
-WAF event logging cũng có rủi ro privacy; cấu hình retention, access controls và redaction theo tổ chức.
+WAF event logging also carries privacy risk; configure retention, access controls, and redaction according to organizational policy.
 
-### 27.4. Khi WAF báo tấn công nhưng app không có event
+### 27.4. When the WAF Reports an Attack but the App Has No Event
 
-Có thể WAF đã chặn **trước backend**. Đây là behavior hợp lệ. Đừng cố bắt mọi WAF block bằng `@ControllerAdvice` hoặc `RequestRejectedHandler` của Spring Security; chúng không được gọi khi request chưa vào Java.
+The WAF may have blocked the request **before reaching the backend**. That is valid behavior. Do not try to catch every WAF block via Spring Security's `@ControllerAdvice` or `RequestRejectedHandler`; they are never invoked when the request never enters Java.
 
-## 28. Sơ đồ quyết định: request lỗi nên sửa ở đâu?
+## 28. Decision Flowchart: Where Should a Failing Request Be Fixed?
 
 ```mermaid
 flowchart TD
-    A["User thấy request bị lỗi"] --> B{"Có tới backend không?"}
-    B -->|Không| C["Kiểm tra TLS/WAF/gateway/HTTP parser"]
-    B -->|Có| D{"Có RequestRejectedException?"}
-    D -->|Có| E["Kiểm tra StrictHttpFirewall path/method/host/predicates"]
-    D -->|Không| F{"Có auth/CSRF/CORS denial?"}
-    F -->|Có| G["Authentication / authorization / CSRF / CORS policy"]
-    F -->|Không| H{"Có MVC parse/validation error?"}
-    H -->|Có| I["DTO/Bean Validation/schema/limits"]
-    H -->|Không| J["Service/domain resource permission và invariant"]
-    C --> K["Sửa tại owner đúng tầng; test qua public gateway"]
+    A["User sees request failing"] --> B{"Did it reach the backend?"}
+    B -->|No| C["Check TLS / WAF / gateway / HTTP parser"]
+    B -->|Yes| D{"Is there a RequestRejectedException?"}
+    D -->|Yes| E["Check StrictHttpFirewall path / method / host / predicates"]
+    D -->|No| F{"Is there an auth / CSRF / CORS denial?"}
+    F -->|Yes| G["Authentication / authorization / CSRF / CORS policy"]
+    F -->|No| H{"Is there an MVC parse / validation error?"}
+    H -->|Yes| I["DTO / Bean Validation / schema / limits"]
+    H -->|No| J["Service / domain resource permissions and invariants"]
+    C --> K["Fix at the proper layer owner; test via public gateway"]
     E --> K
     G --> K
     I --> K
     J --> K
 ```
 
-### 28.1. Nguyên tắc sửa ở lớp thấp nhất có thông tin đủ
+### 28.1. Principle: Fix at the Lowest Layer With Sufficient Information
 
 - HTTP parser/ingress: request framing, malformed headers, size limits.
-- WAF: signature/anomaly rule, bot/rate policy, managed exception.
-- `StrictHttpFirewall`: accept/reject URI/method/host representation.
-- MVC: parsing, types, required fields, field schema.
+- WAF: signature/anomaly rules, bot/rate policies, managed exceptions.
+- `StrictHttpFirewall`: accepting/rejecting URI/method/host representations.
+- MVC: parsing, types, required fields, field schemas.
 - Domain/service: principal, ownership, state, quotas, transactions.
 - Response/browser: CSP/HSTS/SameSite/output encoding.
 
-Không tạo một “fix” ở tầng khác chỉ vì tầng đó dễ sửa cấu hình nhất.
+Never put a "fix" in another layer simply because that layer's config is easier to change.
 
-## 29. Reactive/WebFlux: phạm vi khác nhưng nguyên tắc không đổi
+## 29. Reactive/WebFlux: Different Scope, Same Principles
 
-Dịch vụ **SPRING_SECURITY_HTTP_PROTECTION** dạy cả Servlet và Reactive. Nhưng `StrictHttpFirewall` trong bài là API **Servlet**, không thể đưa nguyên vào `ServerWebExchange`.
+The **SPRING_SECURITY_HTTP_PROTECTION** module covers both Servlet and Reactive. However, `StrictHttpFirewall` in this lesson is a **Servlet** API and cannot be dropped directly onto `ServerWebExchange`.
 
-| Mục đích | Servlet | Reactive/WebFlux |
+| Purpose | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
 | Request | `HttpServletRequest` | `ServerWebExchange`/`ServerHttpRequest` |
 | Security chain dispatcher | `FilterChainProxy` | `WebFilterChainProxy` |
@@ -1368,185 +1368,185 @@ Dịch vụ **SPRING_SECURITY_HTTP_PROTECTION** dạy cả Servlet và Reactive.
 | Filters | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Handler/controller | Spring MVC | Spring WebFlux |
 | DTO validation | MVC Bean Validation | WebFlux validation |
-| Real HTTP parser | Tomcat/Jetty/Undertow | Reactor Netty hoặc Reactive server khác |
+| Real HTTP parser | Tomcat/Jetty/Undertow | Reactor Netty or other Reactive server |
 | Test | MockMvc/Servlet HTTP integration | WebTestClient/Reactive HTTP integration |
 
-### 29.1. Reactive parser cũng nằm trước security
+### 29.1. Reactive Parsers Also Sit Before Security
 
-Reactor Netty/other HTTP parsers có thể từ chối malformed requests trước `WebFilterChainProxy`. Một WebTestClient mock exchange không thể chứng minh WAF/gateway handling hoặc HTTP framing trên wire.
+Reactor Netty and other HTTP parsers can reject malformed requests before `WebFilterChainProxy`. A `WebTestClient` mock exchange cannot prove WAF/gateway handling or HTTP framing on the wire.
 
-### 29.2. Đừng chuyển `HttpFirewall` decorator sang Reactive
+### 29.2. Do Not Port `HttpFirewall` Decorators Directly to Reactive
 
-Nếu service WebFlux cần policy semicolon/host, đọc Javadoc của `StrictServerWebExchangeFirewall` và các API đăng ký firewall Reactive theo version. Không sao chép code `HttpServletRequest.getServletPath()` hoặc `FirewalledRequest.reset()` sang Reactive; hai stack có vòng đời request khác nhau.
+If a WebFlux service needs semicolon/host policies, consult the Javadoc for `StrictServerWebExchangeFirewall` and version-appropriate Reactive firewall registration APIs. Do not copy `HttpServletRequest.getServletPath()` or `FirewalledRequest.reset()` code into Reactive; the two stacks have different request lifecycles.
 
-### 29.3. Service authorization vẫn phải thống nhất
+### 29.3. Service Authorization Must Still Be Consistent
 
-Dù endpoint được triển khai bằng MVC hay WebFlux, object ownership và transaction invariants nên ở service/domain layer hoặc policy layer được cả hai entry points áp dụng. Điều này cũng bảo vệ luồng nội bộ không qua WAF.
+Whether endpoints use MVC or WebFlux, object ownership and transaction invariants should live in the service/domain layer or a policy layer enforced across both entry points. This also protects internal flows that bypass the WAF.
 
-## 30. Bài tập tình huống và đáp án định hướng
+## 30. Case Scenarios and Guidance
 
-### Tình huống 1 — WAF cho qua, API lộ order của người khác
+### Scenario 1 — WAF Lets It Through, API Leaks Another User's Order
 
-User B gọi `GET /api/orders/17` với token hợp lệ và nhận order của A.
+User B calls `GET /api/orders/17` with a valid token and receives user A's order.
 
-**Định hướng:** BOLA. Sửa service/object-level authorization; WAF và `StrictHttpFirewall` không chứng minh ownership.
+**Guidance:** BOLA. Fix service/object-level authorization; the WAF and `StrictHttpFirewall` do not prove ownership.
 
-### Tình huống 2 — Encoded slash nhận HTTP 400
+### Scenario 2 — Encoded Slash Gets HTTP 400
 
-Request `/files/a%2Fb` bị 400. Team đề xuất tắt WAF vì cho rằng WAF phá API.
+Request `/files/a%2Fb` gets 400. The team proposes disabling the WAF, assuming the WAF broke the API.
 
-**Định hướng:** xác định tầng: client/edge/parser/Strict. Ưu tiên sửa URL contract/opaque ID; không bật hàng loạt firewall relaxations.
+**Guidance:** identify the layer: client/edge/parser/Strict. Prefer fixing the URL contract or using opaque IDs; avoid blanket firewall relaxations.
 
-### Tình huống 3 — Sản phẩm cho user nhập code SQL
+### Scenario 3 — Product Allows Users to Enter SQL Code
 
-WAF chặn comment có `SELECT * FROM`, dù app dùng prepared statement.
+The WAF blocks comments containing `SELECT * FROM`, even though the app uses prepared statements.
 
-**Định hướng:** đánh giá false positive, tuning đúng field/route/rule, giữ validation/output encoding; không disable WAF toàn site.
+**Guidance:** evaluate false positives, tune precisely by field/route/rule, keep validation/output encoding; never disable the WAF site-wide.
 
-### Tình huống 4 — JSON amount âm
+### Scenario 4 — Negative Amount in JSON
 
-WAF và Strict cho request qua nhưng Bean Validation trả `400`.
+The WAF and Strict let the request through, but Bean Validation returns `400`.
 
-**Định hướng:** behavior đúng. Amount là field-level business validation, không phải URL firewall.
+**Guidance:** expected behavior. `amount` is field-level business validation, not a URL firewall concern.
 
-### Tình huống 5 — Amount dương nhưng vượt hạn mức
+### Scenario 5 — Positive Amount Exceeding Quota
 
-Bean Validation pass, service từ chối.
+Bean Validation passes, and the service rejects it.
 
-**Định hướng:** business/domain invariant. Một số validation cần trạng thái account và lịch sử giao dịch, không thể đặt trong static DTO annotations.
+**Guidance:** business/domain invariant. Some validations require account state and transaction history, which cannot live in static DTO annotations.
 
-### Tình huống 6 — POST bằng session thiếu CSRF
+### Scenario 6 — Session-Based POST Missing CSRF
 
-WAF allow, Strict accept, Spring Security trả `403`.
+The WAF allows it, Strict accepts it, and Spring Security returns `403`.
 
-**Định hướng:** kiểm tra `CsrfFilter`, không tắt CSRF hoặc thêm WAF bypass.
+**Guidance:** check `CsrfFilter`; do not disable CSRF or add a WAF bypass.
 
-### Tình huống 7 — WAF block page thiếu HSTS
+### Scenario 7 — WAF Block Page Missing HSTS
 
-Browser thấy `403` do WAF nhưng không có HSTS do Spring header writer thường thêm.
+The browser sees `403` from the WAF without the HSTS header that Spring's header writer normally adds.
 
-**Định hướng:** response sinh ở edge trước Java. Thiết kế owner HSTS/TLS response policy tại WAF/ingress.
+**Guidance:** the response was generated at the edge before Java. Assign ownership of HSTS/TLS response policies at the WAF/ingress.
 
-### Tình huống 8 — Direct-to-origin vẫn truy cập được
+### Scenario 8 — Direct-to-Origin Is Still Reachable
 
-Public WAF block một request, nhưng client gọi thẳng backend port lại được.
+The public WAF blocks a request, yet calling the backend port directly succeeds.
 
-**Định hướng:** vá network isolation, trusted proxy policy; backend vẫn phải có Strict/auth/validation. Không coi WAF là boundary duy nhất.
+**Guidance:** fix network isolation and trusted proxy policies; the backend must still keep Strict/auth/validation enabled. Never treat the WAF as the sole boundary.
 
-### Tình huống 9 — Admin route không có fallback deny-all
+### Scenario 9 — Admin Route Missing Deny-All Fallback
 
-Security chain `/api/**` dùng authenticated, `/admin/**` cần admin nhưng một URL bất thường chọn nhầm chain.
+The `/api/**` security chain requires authenticated, `/admin/**` requires admin, yet an unusual URL selects the wrong chain.
 
-**Định hướng:** giữ strict URL handling, matcher nhất quán, deny-by-default fallback, method/resource authorization và regression negative tests.
+**Guidance:** keep strict URL handling, consistent matchers, deny-by-default fallback, method/resource authorization, and negative regression tests.
 
-### Tình huống 10 — Một JSON key xuất hiện hai lần
+### Scenario 10 — A JSON Key Appears Twice
 
-WAF đọc giá trị đầu còn Jackson backend nhận giá trị sau.
+The WAF reads the first value while backend Jackson accepts the last value.
 
-**Định hướng:** parser discrepancy. Thiết kế reject duplicate sensitive keys và test real gateway+backend; không chỉ thêm WAF regex.
+**Guidance:** parser discrepancy. Reject duplicate sensitive keys and test real gateway + backend together; do not rely solely on adding a WAF regex.
 
-### Tình huống 11 — Header Forwarded do client tự gửi
+### Scenario 11 — Client-Supplied Forwarded Header
 
-Client giả mạo `X-Forwarded-Host` và backend tạo reset link sai host.
+A client spoofs `X-Forwarded-Host` and the backend generates a password reset link with the wrong host.
 
-**Định hướng:** sanitize forwarded headers ở trusted ingress, canonical URL server-controlled, host validation; WAF không tự chứng minh header trusted.
+**Guidance:** sanitize forwarded headers at trusted ingress, use server-controlled canonical URLs, and validate hosts; a WAF does not automatically certify headers as trusted.
 
-### Tình huống 12 — Dữ liệu hợp lệ nhưng SQL bị nối chuỗi
+### Scenario 12 — Valid Data Breaks String-Concatenated SQL
 
-Team định cấm dấu nháy trong query và tăng WAF SQLi sensitivity.
+The team plans to ban quotes in queries and raise WAF SQLi sensitivity.
 
-**Định hướng:** chuyển sang prepared statements, schema validation phù hợp; WAF chỉ hỗ trợ/virtual patch.
+**Guidance:** migrate to prepared statements and appropriate schema validation; the WAF only assists or acts as a virtual patch.
 
-### Tình huống 13 — File upload qua WAF không bị chặn
+### Scenario 13 — File Upload Passes WAF Unblocked
 
-Ứng dụng nhận file malware nhưng WAF không có deep file scanning.
+The app receives a malware-laden file because the WAF lacks deep file scanning.
 
-**Định hướng:** WAF inspection có giới hạn; dùng file validation, sandbox/scanning theo risk, safe storage, ownership và download authorization.
+**Guidance:** WAF inspection has limits; use file validation, sandboxing/scanning per risk, safe storage, ownership checks, and download authorization.
 
-### Tình huống 14 — Giao dịch được gửi lại hai lần
+### Scenario 14 — Transaction Submitted Twice
 
-Hai POST hợp lệ làm người dùng bị trừ tiền hai lần.
+Two valid POSTs debit the user twice.
 
-**Định hướng:** idempotency và transaction concurrency ở service/domain, không thể chỉ dùng rate limit IP.
+**Guidance:** handle idempotency and transaction concurrency in the service/domain; IP rate limiting alone is insufficient.
 
-### Tình huống 15 — WAF có false positives sau release
+### Scenario 15 — WAF False Positives After a Release
 
-Một rule mới chặn 20% comments chứa dấu câu.
+A new rule blocks 20% of comments containing punctuation.
 
-**Định hướng:** rollback/tune rule đúng scope, xác minh app-level defenses, có feature owner và regression corpus.
+**Guidance:** roll back or tune the rule within proper scope, verify app-level defenses, assign a feature owner, and maintain a regression corpus.
 
-### Tình huống 16 — HTTP 429 tăng nhưng không có WAF events
+### Scenario 16 — HTTP 429 Spikes With No WAF Events
 
-Ứng dụng có rate limiter identity-aware sau authentication.
+The application has an identity-aware rate limiter after authentication.
 
-**Định hướng:** 429 có thể do app. Dùng logs phân lớp, không chỉ xem WAF dashboard.
+**Guidance:** 429 can come from the app. Use layered logs rather than looking only at the WAF dashboard.
 
-### Tình huống 17 — WebFlux service không dùng `StrictHttpFirewall`
+### Scenario 17 — WebFlux Service Does Not Use `StrictHttpFirewall`
 
-Team nghĩ phải đăng ký Servlet firewall bean để WebFlux có phòng vệ.
+The team thinks they need to register a Servlet firewall bean to protect WebFlux.
 
-**Định hướng:** dùng `ServerWebExchangeFirewall`/`StrictServerWebExchangeFirewall` và API Reactive đúng version; test WebTestClient và server thật.
+**Guidance:** use `ServerWebExchangeFirewall`/`StrictServerWebExchangeFirewall` and version-appropriate Reactive APIs; test with `WebTestClient` and a real server.
 
-### Tình huống 18 — Container trả 413 trước controller
+### Scenario 18 — Container Returns 413 Before Controller
 
-JSON body rất lớn và Bean Validation không chạy.
+A huge JSON body fails and Bean Validation does not run.
 
-**Định hướng:** parser/body limit cố ý chặn trước binding; không cần validator chạy để bảo vệ tài nguyên.
+**Guidance:** parser/body limits intentionally block before binding; the validator does not need to run to protect resources.
 
-### Tình huống 19 — Unauthorized PATCH cùng record
+### Scenario 19 — Unauthorized PATCH on the Same Record
 
-GET kiểm tra ownership, PATCH chỉ kiểm tra role USER rồi sửa record của người khác.
+GET checks ownership, while PATCH checks only the `USER` role and modifies another user's record.
 
-**Định hướng:** BOLA/BFLA phân biệt; mọi operation trên object phải có quyền đúng action. Test GET/PATCH/DELETE riêng.
+**Guidance:** distinguish BOLA/BFLA; every operation on an object must authorize the specific action. Test GET/PATCH/DELETE individually.
 
-### Tình huống 20 — Một WAF rule được coi là fix vĩnh viễn
+### Scenario 20 — A WAF Rule Treated as a Permanent Fix
 
-Lỗ hổng SQLi ở app chưa sửa vì WAF đang chặn nhiều payload.
+An SQLi flaw in the app goes unpatched because the WAF currently blocks many payloads.
 
-**Định hướng:** virtual patch chỉ giảm nguy cơ. Ưu tiên sửa code ở query sink, test công khai và review vòng đời WAF rule.
+**Guidance:** virtual patches only reduce risk. Prioritize fixing the code at the query sink, test thoroughly, and review the WAF rule lifecycle.
 
-## 31. Checklist production
+## 31. Production Checklist
 
-1. **Ghi rõ topology thực tế**, không mặc định WAF luôn có mặt/trên mọi đường.
-2. **Xác định ai sở hữu HTTP parser, WAF, `HttpFirewall`, DTO validation và service authorization**.
-3. **Giữ `StrictHttpFirewall` strict** trừ khi có use case và security review rõ ràng.
-4. **Không dùng WAF như chứng nhận request được an toàn**.
-5. **Không dùng firewall acceptance thay quyền người dùng trên object**.
-6. **Không đặt business rules ở WAF signatures hoặc global parameter predicates**.
-7. **Sửa SQLi bằng prepared statements**, không chỉ regex block keywords.
-8. **Sửa XSS bằng contextual output encoding**, phối hợp CSP phù hợp.
-9. **Thiết kế DTO chỉ chứa client-editable fields**, tránh mass assignment.
-10. **Phân biệt syntax, field, cross-field, domain và stateful validations**.
-11. **Enforce function-level authorization và object-level authorization riêng**.
-12. **Test swap IDs giữa users/tenants** cho mọi operation nhạy cảm.
-13. **Bảo vệ CSRF khi browser cookie credentials có thể bị lợi dụng**, không nhầm với CORS.
-14. **Giới hạn request sizes/counts/nesting ở edge/parser**, trước khi parse vào bộ nhớ.
-15. **Cấu hình trusted forwarded headers đúng**, không tin client X-Forwarded-*.
-16. **Không cho direct-to-origin bypass WAF** ngoài đường được phê duyệt.
-17. **Kiểm chứng WAF có inspect đúng protocols, JSON, multipart, traffic paths thực**.
-18. **Đặt WAF exceptions theo route/field/rule nhỏ nhất và có expiration**.
-19. **Kiểm tra false positives và false negatives** với corpus đầu vào hợp lệ/không hợp lệ.
-20. **Không tự decode URI nhiều lần sau authorization**, tránh parser mismatch.
-21. **Giữ deny-by-default fallback security chain và service-level permissions**.
-22. **Thiết kế idempotency, rate limits và transaction invariants theo nghiệp vụ**.
-23. **Tách unit firewall, DTO validation, resource authorization, MockMvc và real HTTP tests**.
-24. **Bảo đảm test negative cases không làm thay đổi storage/ledger**.
-25. **Không suy HTTP 400/403/429 cho riêng một tầng nếu thiếu correlation evidence**.
-26. **Thiết lập response CSP/HSTS/cookie policies tại tầng tạo response phù hợp**.
-27. **Ghi log có redaction, escaping, low-cardinality labels và retention controls**.
-28. **Giữ WAF virtual patches có owner, runbook, ngày review và kế hoạch sửa app**.
-29. **Kiểm thử sau upgrade gateway, Spring Security, Servlet server và JSON parser**.
-30. **Áp cùng domain authorization cho REST, WebFlux, jobs và internal event handlers**.
-31. **Chuẩn bị rollback khi WAF rule hoặc custom firewall mở rộng surface ngoài dự kiến**.
-32. **Đánh giá an toàn theo tài nguyên/thao tác thật, không theo số request đã bị chặn**.
+1. **Document the actual topology**; never assume a WAF is always present or on every traffic path.
+2. **Assign clear owners for the HTTP parser, WAF, `HttpFirewall`, DTO validation, and service authorization**.
+3. **Keep `StrictHttpFirewall` strict** unless there is a clear use case and security review.
+4. **Never treat WAF acceptance as proof that a request is safe**.
+5. **Never equate firewall acceptance with user permissions on an object**.
+6. **Do not place business rules in WAF signatures or global parameter predicates**.
+7. **Fix SQLi with prepared statements**, not merely keyword-blocking regexes.
+8. **Fix XSS with contextual output encoding**, paired with an appropriate CSP.
+9. **Design DTOs to contain only client-editable fields**, preventing mass assignment.
+10. **Separate syntax, field, cross-field, domain, and stateful validations**.
+11. **Enforce function-level authorization and object-level authorization separately**.
+12. **Test ID swapping across users/tenants** for every sensitive operation.
+13. **Protect against CSRF when browser cookie credentials can be abused**; do not confuse it with CORS.
+14. **Enforce request size/count/nesting limits at the edge/parser** before buffering into memory.
+15. **Configure trusted forwarded headers properly**; never trust client `X-Forwarded-*`.
+16. **Prevent direct-to-origin WAF bypass** outside approved paths.
+17. **Verify the WAF actually inspects production protocols, JSON, multipart, and real traffic paths**.
+18. **Scope WAF exceptions to the narrowest route/field/rule with an expiration**.
+19. **Test both false positives and false negatives** using valid and invalid input corpora.
+20. **Never re-decode URIs repeatedly after authorization** to avoid parser mismatches.
+21. **Maintain deny-by-default fallback security chains and service-level permissions**.
+22. **Design idempotency, rate limits, and transaction invariants around business logic**.
+23. **Separate firewall unit tests, DTO validation tests, resource authorization tests, MockMvc tests, and real HTTP tests**.
+24. **Ensure negative test cases cause no changes to storage/ledgers**.
+25. **Never attribute HTTP 400/403/429 to a single layer without correlation evidence**.
+26. **Configure response CSP/HSTS/cookie policies at the layer generating the response**.
+27. **Log with redaction, escaping, low-cardinality labels, and retention controls**.
+28. **Track WAF virtual patches with an owner, runbook, review date, and app fix plan**.
+29. **Re-test after upgrading gateways, Spring Security, Servlet servers, and JSON parsers**.
+30. **Enforce the same domain authorization across REST, WebFlux, jobs, and internal event handlers**.
+31. **Prepare rollback plans when a WAF rule or custom firewall widens attack surface unexpectedly**.
+32. **Measure security by actual resources and operations protected**, not by the number of blocked requests.
 
-## 32. Kết luận
+## 32. Conclusion
 
-**WAF** là lớp giảm thiểu tấn công tổng quát ở hạ tầng HTTP, có thể dựa trên signatures, anomaly scores, body inspection và rate/bot policies. **`StrictHttpFirewall`** là guard ở Servlet security boundary, tập trung bảo đảm request representation đủ nhất quán và từ chối các hình thức HTTP đáng ngờ trước hoặc trong security processing. **Validation và authorization của ứng dụng** xác định dữ liệu có đúng schema, nghiệp vụ có hợp lệ và principal có quyền thao tác trên resource thật hay không.
+A **WAF** is a general-purpose attack mitigation layer in HTTP infrastructure, capable of relying on signatures, anomaly scores, body inspection, and rate/bot policies. **`StrictHttpFirewall`** is a guard at the Servlet security boundary, focused on ensuring request representations are consistent enough and rejecting suspicious HTTP forms before or during security processing. **Application validation and authorization** determine whether data matches schemas, satisfies business rules, and whether the principal has permission to act on the real resource.
 
-Không chọn giữa ba lớp như thể chỉ được bật một. Hãy để từng lớp làm tốt việc của nó, đồng thời dùng negative tests để chứng minh **một lớp chấp nhận request không vô hiệu quyết định bảo mật của lớp khác**. Đặc biệt, WAF block rules không thể thay sửa lỗ hổng code, còn một request đã vượt firewall vẫn cần kiểm tra quyền trên mọi object và transaction.
+Do not choose among the three layers as if only one could be enabled. Let each layer do its job well, while using negative tests to prove that **one layer accepting a request never overrides another layer's security decision**. Above all, WAF blocking rules cannot replace fixing code vulnerabilities, and a request that clears the firewall still requires authorization checks on every object and transaction.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
 - [Spring Security Javadoc — StrictHttpFirewall](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/StrictHttpFirewall.html)
@@ -1572,4 +1572,3 @@ Không chọn giữa ba lớp như thể chỉ được bật một. Hãy để 
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)
 - [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112)
 - [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113)
-

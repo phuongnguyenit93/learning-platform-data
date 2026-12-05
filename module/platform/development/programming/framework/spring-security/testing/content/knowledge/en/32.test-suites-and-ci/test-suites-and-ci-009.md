@@ -1,50 +1,50 @@
-# Dữ liệu ngẫu nhiên có thể tái hiện và kiểm soát thời gian
+# Reproducible Random Data and Controlling Time
 
-Trong chương **Bộ kiểm thử và CI** của module **SPRING_SECURITY_TESTING**, bộ test không chỉ cần phát hiện lỗi xác thực hoặc phân quyền; nó còn phải **tái hiện được thất bại** trên máy lập trình viên và CI. Hai nguồn gây test chập chờn (*flaky test*) là dữ liệu sinh ngẫu nhiên không lưu seed và các phép so sánh thời gian phụ thuộc đồng hồ thật. Ví dụ, một JWT được tạo sát thời điểm hết hạn có thể hợp lệ ở máy cục bộ nhưng bị từ chối trên CI; một tenant ID tạo ngẫu nhiên có thể tình cờ trùng fixture khác; hoặc bài test tạo subject mới mỗi lần nhưng không lưu dữ liệu cần để chạy lại.
+In the **Test Suites and CI** chapter of the **SPRING_SECURITY_TESTING** module, the test suite must not only catch authentication or authorization bugs; it must also **reproduce failures** on developer machines and in CI. Two major sources of *flaky tests* are unseeded random data generation and time comparisons tied to the real wall clock. For example, a JWT generated right near its expiration timestamp may pass locally yet be rejected in CI; a randomly generated tenant ID may collide with another fixture; or a test may create a fresh subject every run without logging the data needed to replay it.
 
-Trong Spring Security Test, các fixture như `@WithMockUser`, `jwt()`, `opaqueToken()`, `oidcLogin()` trên Servlet/MockMvc hay `mockJwt()`, `mockOpaqueToken()`, `mockOidcLogin()` trên Reactive/WebTestClient giúp kiểm tra hành vi **sau xác thực**. Để chúng đáng tin cậy, cần dữ liệu có thể tái tạo, thời gian được kiểm soát, ma trận ca được phép/bị từ chối rõ ràng và kết quả không phụ thuộc thứ tự chạy test. Khi mục tiêu là kiểm tra decoder, introspection hoặc OIDC callback thật, phải bổ sung token ký bằng khóa test/provider stub; một mock principal không thay thế việc xác thực thật.
+In Spring Security Test, fixtures such as `@WithMockUser`, `jwt()`, `opaqueToken()`, and `oidcLogin()` on Servlet/MockMvc or `mockJwt()`, `mockOpaqueToken()`, and `mockOidcLogin()` on Reactive/WebTestClient verify **post-authentication** behavior. To keep them reliable, you need reproducible data, controlled time, explicit allow/deny case matrices, and outcomes independent of test execution order. When the goal is testing a real decoder, introspection, or OIDC callback, you must add tokens signed with test keys or provider stubs; a mock principal never replaces real authentication.
 
-## 1. Những dạng không ổn định cần loại bỏ
+## 1. Forms of instability to eliminate
 
-| Dấu hiệu | Nguyên nhân tiềm ẩn | Hậu quả đối với test bảo mật |
+| Symptom | Potential cause | Impact on security tests |
 | --- | --- | --- |
-| Test thất bại một lần rồi không tái hiện được | `new Random()` không cố định seed, `UUID.randomUUID()` dùng trong dữ liệu cần replay | Không biết principal, tenant và resource ID của lần lỗi |
-| JWT gần hết hạn lúc request tới filter | Dùng `Instant.now()` nhiều lần và không xét clock skew | Kết quả 200/401 thay đổi theo tốc độ máy, tải CI |
-| Test dùng ngày/giờ hệ thống | `LocalDate.now()` và default timezone | Quy tắc hạn dùng đổi kết quả theo múi giờ hoặc thời điểm chạy |
-| Kiểm thử async bằng `Thread.sleep(...)` | Scheduler/CPU/GC không có thời hạn cố định | Test thành công hoặc thất bại do timing, không do quyền |
-| Test được phép lúc chạy riêng, thất bại khi chạy song song | Dùng cùng seed và cùng khóa/ID DB cho nhiều test | Va chạm dữ liệu, rò `SecurityContext` hoặc dirty fixture |
-| CI báo lỗi nhưng thiếu thông tin | Không xuất seed, case ID, clock, timezone | Không có cách chạy lại tình huống trước đó |
-| Kiểm tra JWT expired bằng `mockJwt()` | Mock đưa authentication đã được xác thực vào context | Không chứng minh `JwtDecoder` kiểm tra `exp`/`nbf` |
+| Test fails once and cannot be reproduced | Unseeded `new Random()`, `UUID.randomUUID()` used in data needing replay | Cannot tell which principal, tenant, and resource ID failed |
+| JWT expires right as request hits filter | Calling `Instant.now()` repeatedly without accounting for clock skew | 200/401 flips with machine speed and CI load |
+| Test uses system date/time | `LocalDate.now()` and default timezone | Expiration rules change outcomes by timezone or time of day |
+| Testing async behavior with `Thread.sleep(...)` | Scheduler/CPU/GC lack fixed deadlines | Tests pass or fail on timing rather than permissions |
+| Test passes alone, fails in parallel | Reusing the same seed and same DB keys/IDs across tests | Data collisions, leaked `SecurityContext`, or dirty fixtures |
+| CI reports failure without enough info | Seed, case ID, clock, or timezone not logged | No way to replay the previous scenario |
+| Testing expired JWT with `mockJwt()` | Mock injects an already-authenticated principal into context | Fails to prove `JwtDecoder` enforces `exp`/`nbf` |
 
-**Mục tiêu không phải loại bỏ tất cả sự ngẫu nhiên.** Mục tiêu là để mỗi biến ngẫu nhiên **có nguồn seed rõ ràng** và mỗi quy tắc thời gian **có mốc tham chiếu được kiểm soát**. Cần phân biệt dữ liệu ngẫu nhiên cho fixture với tính ngẫu nhiên **mang yêu cầu bảo mật mật mã**: tuyệt đối không dùng `java.util.Random` hoặc `SplittableRandom` để tạo secret, session token hoặc key phục vụ triển khai thực.
+**The goal is not eliminating all randomness.** The goal is for every random variable to have **an explicit seed source** and every time rule to have **a controlled reference point**. Distinguish random fixture data from **cryptographically security-critical randomness**: never use `java.util.Random` or `SplittableRandom` to generate real secrets, session tokens, or production keys.
 
-## 2. Mô hình một test có thể tái hiện
+## 2. Model of a reproducible test
 
-Một test tái hiện được thường có bốn phần:
+A reproducible test typically has four parts:
 
 ```text
-Test case (ID cố định)
+Test case (fixed ID)
     |
-    +--> Seed cố định hoặc được ghi lại
+    +--> Fixed or logged seed
     |       +--> subject, resource ID, tenant, status fixture
     |
-    +--> Clock/ZoneId cố định
-    |       +--> nbf, exp, thời hạn nghiệp vụ, ranh giới ngày
+    +--> Fixed Clock/ZoneId
+    |       +--> nbf, exp, business window, date boundary
     |
-    +--> Security mechanism đúng
+    +--> Right security mechanism
     |       +--> jwt(), opaqueToken(), oidcLogin(), mockJwt() ...
     |
-    +--> Assertion độc lập
-            +--> HTTP 200/401/403 và body chính xác
-            +--> Quyền và tenant chính xác
-            +--> Không có dữ liệu/tác dụng phụ trái phép
+    +--> Independent assertions
+            +--> Exact HTTP 200/401/403 and body
+            +--> Exact authority and tenant
+            +--> Zero unauthorized data/side effects
 ```
 
-Thông tin đủ để tái chạy một ca thất bại thường là **test class, test method/case ID, seed, clock instant, timezone, phiên bản cấu hình security** và trạng thái fixture đầu vào. Không bao giờ ghi client secret, private key, Bearer token thật hoặc thông tin người dùng thật để đổi lấy khả năng tái hiện.
+Information sufficient to replay a failing case usually consists of **test class, test method/case ID, seed, clock instant, timezone, security config version**, and input fixture state. Never log client secrets, private keys, real Bearer tokens, or real user data in exchange for reproducibility.
 
-## 3. Sinh fixture ngẫu nhiên bằng seed rõ ràng
+## 3. Generating random fixtures with an explicit seed
 
-Trong Java, `SplittableRandom` phù hợp để sinh dữ liệu giả có tính **quyết định** (*deterministic*) khi được khởi tạo cùng seed và các lời gọi xảy ra cùng thứ tự. Ví dụ một factory cho fixture người dùng:
+In Java, `SplittableRandom` is well-suited for generating **deterministic** dummy data when initialized with the same seed and invoked in the same order. Example factory for user fixtures:
 
 ```java
 import java.util.SplittableRandom;
@@ -73,7 +73,7 @@ final class SecurityFixtures {
 }
 ```
 
-Với cùng seed và cùng phiên bản thuật toán/mã fixture, `new SecurityFixtures(17L).next()` tạo cùng ba giá trị qua mỗi lần chạy. Các tên/ID trong ví dụ **không phải** credential, mật khẩu hay token. Nếu bộ test cần hai tenant khác nhau, tạo ID phân biệt có chủ đích, thay vì hy vọng hai số ngẫu nhiên không trùng:
+With the same seed and the same algorithm/fixture code version, `new SecurityFixtures(17L).next()` yields the exact same three values on every run. The names/IDs in this example are **not** credentials, passwords, or tokens. If a suite needs two distinct tenants, construct intentionally distinct IDs rather than hoping two random draws do not collide:
 
 ```java
 SecurityFixture base = new SecurityFixtures(17L).next();
@@ -83,9 +83,9 @@ String forbiddenTenant = base.tenantId() + "-other";
 assertNotEquals(allowedTenant, forbiddenTenant);
 ```
 
-Nếu yêu cầu sự kiện phải **không trùng trong database** khi nhiều job CI cùng chạy, seed cố định **không bảo đảm tính duy nhất toàn hệ thống**. Hãy cô lập schema/database của từng job, namespace fixture theo test case, hoặc cleanup theo khóa thuộc riêng test. Đừng để việc “tái hiện được” biến thành va chạm khi chạy song song.
+If events must be **unique in a database** across concurrent CI jobs, a fixed seed **does not guarantee global uniqueness**. Isolate each job's schema/database, namespace fixtures per test case, or clean up by test-owned keys. Never let "reproducibility" turn into collisions under parallel runs.
 
-### Lấy seed từ JVM property và in ra khi thất bại
+### Reading the seed from a JVM property and printing it on failure
 
 ```java
 @Test
@@ -102,24 +102,24 @@ void sameSeedReproducesPrincipalAndResource(TestReporter reporter) {
 }
 ```
 
-`TestReporter` là parameter injection của JUnit Jupiter. `Long.getLong("test.seed", 910_007L)` đọc **system property** (không phải environment variable) và lấy giá trị mặc định nếu property chưa được cấu hình. Chú ý cú pháp: `Long.getLong` không dùng để đọc một chuỗi số tùy ý như `Long.parseLong`; nó lấy property theo **tên key**.
+`TestReporter` is a JUnit Jupiter injected parameter. `Long.getLong("test.seed", 910_007L)` reads a **system property** (not an environment variable) and falls back to the default when unset. Watch the syntax: `Long.getLong` does not parse an arbitrary numeric string like `Long.parseLong`; it looks up a property by **key name**.
 
-Đối với các bài test quan trọng, hãy ghi thêm seed trong **assertion message** hoặc thông tin report CI. Nếu test fail trong một lượt chạy không có property, dùng đúng seed đã log để chạy lại trên máy cục bộ. **Không cần dump toàn bộ JWT hoặc thông tin đăng nhập** để xác minh seed.
+For critical tests, also include the seed in the **assertion message** or CI report metadata. If a test fails in a run without a custom property, pass the logged seed to replay it locally. **There is no need to dump full JWTs or credentials** to verify a seed.
 
-## 4. Tránh phụ thuộc vào thứ tự sinh và thứ tự chạy test
+## 4. Avoiding dependence on generation order and test order
 
-Một seed cố định có thể vẫn cho kết quả không ổn định nếu nhiều test chia sẻ **cùng instance mutable `Random`**: test A gọi `nextInt()` trước hay sau test B sẽ thay đổi dữ liệu đầu vào. Việc chạy parallel cũng làm thứ tự tiêu thụ khác nhau.
+A fixed seed can still produce unstable results if multiple tests share **the same mutable `Random` instance**: whether test A calls `nextInt()` before or after test B alters the inputs. Parallel execution also changes consumption order.
 
-**Sai:** dùng một generator global chia sẻ:
+**Wrong:** sharing a global generator:
 
 ```java
 static final SplittableRandom GLOBAL_RANDOM = new SplittableRandom(17L);
 
-// Hai test cùng gọi GLOBAL_RANDOM.nextInt().
-// Kết quả mỗi test phụ thuộc vào thứ tự các lời gọi.
+// Two tests both call GLOBAL_RANDOM.nextInt().
+// Each test's inputs depend on call order.
 ```
 
-**Đúng:** tạo generator mới **trong từng ca kiểm thử** hoặc gán seed riêng cho mỗi case:
+**Right:** create a new generator **inside each test case** or assign a per-case seed:
 
 ```java
 @ParameterizedTest(name = "seed={0}")
@@ -133,15 +133,15 @@ void fixtureShapeDoesNotDependOnPreviousTests(long caseSeed) {
 }
 ```
 
-Khi dùng property-based testing hoặc fuzzing, mỗi thất bại cần lưu **seed, dữ liệu đã thu nhỏ (*shrunk counterexample*) và các tham số case**. Khi muốn fuzz nhiều vòng, có thể dẫn xuất seed riêng từ seed của run và index cố định của ca test; tránh dựa vào thứ tự chạy hoặc một biến đếm toàn cục. Dữ liệu fuzz phải tôn trọng ràng buộc cần thiết của domain, ví dụ ID đúng định dạng, thời gian hợp lệ, tenant đúng/sai có chủ đích, authority phân biệt rõ.
+When using property-based testing or fuzzing, each failure must log **the seed, the *shrunk counterexample*, and case parameters**. When running multiple fuzz iterations, derive per-case seeds from the run seed and a fixed case index rather than relying on execution order or a global counter. Fuzz inputs must respect domain constraints, such as valid ID formats, valid timestamps, intentionally matching/mismatching tenants, and distinct authorities.
 
-**Quan trọng về mật mã:** thuật toán PRNG có seed xác định phù hợp cho *identifier fixture*. Nó **không** phù hợp để tạo password thực, CSRF secret, OAuth2 state/nonce cho production hoặc private key mật mã cần bảo vệ. Với test chữ ký, dùng khóa riêng chỉ dành cho test và không dùng lại trên môi trường triển khai; nếu test cần kiểm chứng độ ngẫu nhiên bảo mật, thực hiện bằng `SecureRandom` và assertion theo hợp đồng mật mã, không ép sản phẩm tạo secret dự đoán được.
+**Cryptographic note:** seeded deterministic PRNGs fit *identifier fixtures*. They are **not** suitable for generating real passwords, CSRF secrets, production OAuth2 state/nonces, or cryptographic private keys requiring protection. For signature tests, use dedicated test-only keys never reused in deployed environments; if a test must verify cryptographic randomness, use `SecureRandom` and assert against the cryptographic contract rather than forcing the product to produce predictable secrets.
 
-## 5. Kiểm soát thời gian bằng `Clock` thay vì gọi `Instant.now()` tùy tiện
+## 5. Controlling time with `Clock` instead of calling `Instant.now()` arbitrarily
 
-Giả sử hệ thống có quyền truy cập tài liệu trong khoảng `[notBefore, expiresAt)`: được phép tại chính `notBefore` và **không còn hợp lệ từ đúng `expiresAt`**. Việc liên tục gọi `Instant.now()` trong service làm test phải chờ đồng hồ hoặc chọn thời điểm may rủi.
+Suppose the system grants document access over the interval `[notBefore, expiresAt)`: allowed at `notBefore` itself and **no longer valid starting at `expiresAt`**. Calling `Instant.now()` directly inside services forces tests to wait on the clock or gamble on timing.
 
-Nên tiêm `java.time.Clock` vào logic nghiệp vụ:
+Inject `java.time.Clock` into business logic:
 
 ```java
 import java.time.Clock;
@@ -161,7 +161,7 @@ final class AccessWindowPolicy {
 }
 ```
 
-Với `Clock.fixed(...)`, test kiểm tra chính xác các thời điểm biên:
+With `Clock.fixed(...)`, tests verify exact boundary instants:
 
 ```java
 @Test
@@ -185,11 +185,11 @@ void timeWindowHasDeterministicBoundaries() {
 }
 ```
 
-Không cần `Thread.sleep(...)`, không phụ thuộc thời gian CI chạy, và phép thử **bắt được lỗi `<=` so với `<`** ở mốc hết hạn. Đây là ưu điểm lớn nhất của kiểm soát thời gian: khả năng kiểm tra **ranh giới pháp lý/nghiệp vụ** thay vì chọn các thời điểm cách nhau tùy ý.
+No `Thread.sleep(...)`, no dependence on when CI runs, and the check **catches `<=` vs. `<` off-by-one bugs** right at expiration. That is the greatest benefit of controlling time: testing **legal/business boundaries** instead of picking arbitrary well-separated timestamps.
 
-### Đưa Clock vào Spring application context
+### Providing `Clock` in the Spring application context
 
-Ở ứng dụng thật:
+In the real application:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -201,7 +201,7 @@ class AppClockConfiguration {
 }
 ```
 
-Khi cần clock cố định trong bộ test tích hợp:
+When a fixed clock is needed in integration tests:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -217,43 +217,43 @@ class FrozenClockTestConfiguration {
 }
 ```
 
-Với `@SpringBootTest`, import cấu hình test (chẳng hạn `@Import(FrozenClockTestConfiguration.class)`) và đảm bảo code nghiệp vụ nhận `Clock` qua constructor. Bean `@Primary` là một **bean riêng ưu tiên tiêm**, không sửa đồng hồ hệ thống. Nếu ứng dụng tự dùng `Instant.now()` thay vì injected clock, cấu hình trên **không điều khiển** các lời gọi đó. Không dùng `TimeZone.setDefault(...)` hoặc thay đổi JVM/global state giữa các test song song để mô phỏng thời gian.
+With `@SpringBootTest`, import the test configuration (e.g., `@Import(FrozenClockTestConfiguration.class)`) and ensure business code receives `Clock` via constructor injection. The `@Primary` bean is an **injection-preferred bean**, not a system clock override. If the application calls `Instant.now()` directly instead of the injected clock, the configuration above **does not control** those calls. Never call `TimeZone.setDefault(...)` or mutate JVM/global state across parallel tests to simulate time.
 
-## 6. Định nghĩa rõ thời hạn bảo mật và clock skew
+## 6. Defining security expirations and clock skew clearly
 
-Quy tắc thời gian dễ bị nhầm lẫn:
+Time rules are easy to confuse:
 
-| Trường dữ liệu | Ý nghĩa thường gặp | Kiểm tra nên thực hiện |
+| Field | Typical meaning | Verification to perform |
 | --- | --- | --- |
-| `nbf` (*not before*) | Token không được chấp nhận trước thời điểm này | Trước ranh giới bị từ chối, tại/sau ranh giới theo validator và skew |
-| `exp` (*expires at*) | Sau thời điểm hết hạn token không còn hợp lệ | Test hết hạn cách đủ xa khỏi skew; kiểm tra mốc biên nếu clock được kiểm soát |
-| `iat` (*issued at*) | Thời điểm token được phát hành | Xác nhận policy thời gian phù hợp, không tự suy ra mọi issuer đều có cùng skew |
-| Thời hạn session | Session idle/absolute timeout | Thiết lập expiry và đồng hồ/clock ở đúng session store |
-| Thời hạn nghiệp vụ | Tenant contract, invite, signed URL, one-time action | Tiêm `Clock` vào service/policy, test hai phía của ranh giới |
-| Timestamp của database | `CURRENT_TIMESTAMP`, trigger hoặc default trong SQL | Kiểm soát/quan sát đồng hồ **database**, không mặc định là JVM Clock |
+| `nbf` (*not before*) | Token must not be accepted before this instant | Rejected before boundary; at/after boundary per validator and skew |
+| `exp` (*expires at*) | Token is invalid after expiration | Test expired tokens well outside skew; test exact boundary if clock is controlled |
+| `iat` (*issued at*) | Instant the token was issued | Verify matching time policy; do not assume every issuer uses the same skew |
+| Session timeout | Session idle/absolute timeout | Configure expiry and clock on the actual session store |
+| Business window | Tenant contract, invite, signed URL, one-time action | Inject `Clock` into service/policy; test both sides of the boundary |
+| Database timestamp | `CURRENT_TIMESTAMP`, triggers, or SQL defaults | Control/observe the **database** clock; do not assume it matches the JVM Clock |
 
-Spring Security thường có **clock skew/leeway** khi xác minh JWT/OIDC. Điều này không có nghĩa ta được bỏ qua ranh giới. Cần phân biệt:
+Spring Security typically applies **clock skew/leeway** when validating JWT/OIDC tokens. That does not mean you can ignore boundaries. Distinguish:
 
-1. **Business Clock:** clock được tiêm vào service/application policy của bạn.
-2. **Token Validator Clock:** clock thực tế được `JwtDecoder`/`JwtTimestampValidator` hoặc OIDC decoder/validator sử dụng.
-3. **Database Clock:** thời gian của DB server khi SQL/trigger tính expiration.
-4. **Scheduler/Virtual Clock:** thời gian điều khiển `Mono.delay` và các toán tử Reactor.
+1. **Business Clock:** the clock injected into your service/application policies.
+2. **Token Validator Clock:** the actual clock read by `JwtDecoder`/`JwtTimestampValidator` or OIDC decoders/validators.
+3. **Database Clock:** the DB server's time when SQL/triggers compute expiration.
+4. **Scheduler/Virtual Clock:** the time driving `Mono.delay` and Reactor operators.
 
-Điều khiển `Clock.fixed(...)` cho service **không tự động** điều khiển đồng hồ của JWT validator, database hoặc Reactor scheduler. Với test decoder JWT thực tế, cấu hình validator/clock theo khả năng phiên bản Spring Security đang dùng; hoặc dùng token được ký bằng khóa test có `nbf`/`exp` cách xa mốc thời gian hiện tại và skew cho các test thành công/thất bại. Kiểm tra audience (`aud`) cũng cần validator/chính sách audience **được cấu hình thực sự**, vì không phải mọi decoder mặc định đều bắt buộc kiểm tra audience của ứng dụng. Nếu test sát đúng biên thời gian, phải kiểm soát **chính clock mà validator đang đọc**; không dùng `mockJwt()` rồi suy luận validator đã được kiểm tra.
+Setting `Clock.fixed(...)` for a service **does not automatically** control the clock of the JWT validator, database, or Reactor scheduler. For real JWT decoder tests, configure the validator/clock per your Spring Security version's capabilities, or use test-key-signed tokens whose `nbf`/`exp` sit safely beyond current time and skew for allow/deny cases. Audience (`aud`) checks also require an **actually configured** audience validator/policy, since not every default decoder enforces the application's audience automatically. If testing right at the exact boundary, control **the exact clock the validator reads**; never use `mockJwt()` and claim the validator was tested.
 
-## 7. MockMvc: fixture có seed, clock cố định và kiểm tra quyền
+## 7. MockMvc: seeded fixtures, fixed clock, and permission checks
 
-Giả sử API Servlet `GET /api/leases/{id}` cho phép principal JWT có authority `SCOPE_leases.read` đọc lease thuộc đúng tenant, miễn lease chưa hết hạn. Một hợp đồng minh họa:
+Suppose Servlet API `GET /api/leases/{id}` lets a JWT principal with authority `SCOPE_leases.read` read a lease belonging to the matching tenant, provided the lease has not expired. An illustrative contract:
 
-| Trường hợp | HTTP | Dữ liệu lease |
+| Case | HTTP | Lease data |
 | --- | --- | --- |
-| Anonymous | 401 với bearer entry point | Không tiết lộ dữ liệu |
-| JWT giả đã xác thực nhưng thiếu authority | 403 | Không tiết lộ dữ liệu |
-| Có authority nhưng tenant sai | 404 theo policy tránh lộ ID | Không tiết lộ dữ liệu tenant khác |
-| Đúng tenant nhưng lease hết hạn | 410 theo hợp đồng minh họa | Không trả nội dung đã hết hạn |
-| Đúng tenant, đủ quyền, chưa hết hạn | 200 | Trả lease ID và tenant chính xác |
+| Anonymous | 401 with bearer entry point | Discloses no data |
+| Simulated authenticated JWT lacking authority | 403 | Discloses no data |
+| Has authority but wrong tenant | 404 per ID-hiding policy | Discloses no other tenant's data |
+| Right tenant but lease expired | 410 per illustrative contract | Returns no expired content |
+| Right tenant, sufficient authority, unexpired | 200 | Returns exact lease ID and tenant |
 
-Endpoint có thể triển khai bằng `@AuthenticationPrincipal Jwt` cùng repository/tầng service được bảo vệ:
+The endpoint can be implemented using `@AuthenticationPrincipal Jwt` with a protected repository/service layer:
 
 ```java
 record Lease(String id, String tenantId, Instant expiresAt) {}
@@ -292,9 +292,9 @@ class LeaseController {
 }
 ```
 
-Đây là ví dụ tập trung vào **contract**; bộ test tích hợp phải cung cấp `LeaseRegistry` (repository/in-memory fixture phù hợp), cấu hình `SecurityFilterChain` cho resource server JWT, bật `@EnableMethodSecurity`, và cố định `Clock` như mục 5. Điều kiện authority được kiểm tra bởi **method security**, trong khi claim tenant và thời hạn được kiểm tra bởi controller. Test chỉ kiểm chứng method security khi gọi controller/service qua Spring bean proxy.
+This example focuses on **the contract**; integration tests must supply `LeaseRegistry` (appropriate repository/in-memory fixture), configure the JWT resource server `SecurityFilterChain`, enable `@EnableMethodSecurity`, and fix `Clock` as in section 5. The authority check is enforced by **method security**, while the tenant claim and expiration are enforced by the controller. Tests only verify method security when invoking the controller/service through a Spring bean proxy.
 
-Một ca được phép trong MockMvc:
+An allow case in MockMvc:
 
 ```java
 @Test
@@ -319,14 +319,14 @@ void seededLeaseCanBeReadByMatchingTenant() throws Exception {
 }
 ```
 
-Ví dụ giả định `leasesForTest.save(...)` là cổng seed fixture mà lớp test cung cấp và `Clock` của ứng dụng cố định tại `2026-06-01T10:00:00Z`. Dữ liệu phải được setup/cleanup độc lập cho từng test; việc chọn ID ngẫu nhiên có seed không thay thế cleanup. `jwt()` của `SecurityMockMvcRequestPostProcessors` tạo authentication JWT giả, **không kiểm tra signature hoặc expiration**.
+The example assumes `leasesForTest.save(...)` is a fixture-seeding hook provided by the test class and the application `Clock` is fixed at `2026-06-01T10:00:00Z`. Data must be set up and cleaned up independently per test; picking seeded random IDs does not replace cleanup. `jwt()` from `SecurityMockMvcRequestPostProcessors` creates a simulated JWT authentication and **does not check signatures or expiration**.
 
-### Ca âm tính với cùng seed
+### Negative cases with the same seed
 
-Chạy lại **cùng fixture** nhưng đổi **một điều kiện**:
+Replay **the same fixture** while changing **one condition**:
 
 ```java
-// Thiếu quyền: người dùng đã xác thực, scope không đủ.
+// Insufficient authority: authenticated user, wrong scope.
 mvc.perform(get("/api/leases/{id}", fixture.documentId())
         .with(jwt().jwt(token -> token
             .subject(fixture.subject())
@@ -335,7 +335,7 @@ mvc.perform(get("/api/leases/{id}", fixture.documentId())
                 "SCOPE_profile.read"))))
     .andExpect(status().isForbidden());
 
-// Đủ quyền nhưng tenant khác: không truy cập chéo tenant.
+// Sufficient authority but different tenant: no cross-tenant access.
 mvc.perform(get("/api/leases/{id}", fixture.documentId())
         .with(jwt().jwt(token -> token
             .subject(fixture.subject())
@@ -345,11 +345,11 @@ mvc.perform(get("/api/leases/{id}", fixture.documentId())
     .andExpect(status().isNotFound());
 ```
 
-Các đoạn trên nằm trong test đã seed lease và có biến `fixture`. Nếu dùng `@WithMockUser` thay `jwt()` trong controller nhận `Jwt`, principal sai kiểu; test không còn chứng minh claim JWT/tenant. Nếu quyền được xác định bởi mapper từ JWT `scope`, việc gọi `.authorities(...)` chỉ kiểm tra **rule sau khi cấp quyền**, không chứng minh mapper; thêm test riêng cho converter/decoder.
+These snippets belong in a test that already seeded the lease and holds `fixture`. Using `@WithMockUser` instead of `jwt()` on a controller injecting `Jwt` supplies the wrong principal type; the test would no longer verify JWT/tenant claims. If authorities are derived by a mapper from the JWT `scope` claim, calling `.authorities(...)` only tests **the rule after granting authorities**, not the mapper; add dedicated tests for the converter/decoder.
 
-## 8. Mock JWT và token có thời hạn thực sự: hai bài test khác nhau
+## 8. Mock JWTs vs. real expiring tokens: two distinct tests
 
-Khi một test gọi:
+When a test calls:
 
 ```java
 mvc.perform(get("/api/leases/fixture-id")
@@ -357,28 +357,28 @@ mvc.perform(get("/api/leases/fixture-id")
             .claim("exp", Instant.parse("2020-01-01T00:00:00Z")))));
 ```
 
-đó **không phải** test khẳng định JWT hết hạn bị từ chối: `jwt()` đã cài sẵn authentication vào request, bỏ qua bước giải mã/xác minh chữ ký, thời hạn, issuer và audience. Với WebFlux, `mockJwt()` có giới hạn tương tự. Một test đúng về token validation phải gửi:
+that is **not** a test proving expired JWTs are rejected: `jwt()` pre-populates authentication on the request, skipping decoding and verification of signatures, expiration, issuer, and audience. In WebFlux, `mockJwt()` has the exact same limitation. A real token-validation test must send:
 
 ```http
 GET /api/leases/fixture-id HTTP/1.1
 Authorization: Bearer <signed-jwt-from-test-key>
 ```
 
-Phần `<signed-jwt-from-test-key>` chỉ là placeholder, **không phải giá trị token có thể dùng ngay**. Bộ test cần tạo JWS được ký bằng **private key test**, cung cấp public key test cho `JwtDecoder` và để Spring Security chạy validator của phiên bản đang dùng. Chuẩn bị ba nhóm:
+`<signed-jwt-from-test-key>` is only a placeholder, **not a usable token literal**. The suite must construct a JWS signed with a **test private key**, provide the matching test public key to `JwtDecoder`, and let Spring Security run the active version's validators. Prepare three groups:
 
-- JWT hợp lệ với `iss`, `aud`, `nbf`, `exp` và chữ ký đúng; yêu cầu được phép nếu có authority và tenant phù hợp.
-- JWT hết hạn hoặc chưa có hiệu lực, nằm **ngoài clock skew**; bị từ chối ở tầng xác thực, thường 401.
-- JWT sai chữ ký, issuer hoặc audience; bị từ chối, không bao giờ vào nhánh trả dữ liệu bảo vệ.
+- Valid JWT with accurate `iss`, `aud`, `nbf`, `exp`, and signature; request allowed when authority and tenant match.
+- Expired or not-yet-valid JWT **outside clock skew**; rejected at the authentication layer, typically 401.
+- JWT with wrong signature, issuer, or audience; rejected and never reaching protected data branches.
 
-Với mock principal, test dữ liệu/tầng quyền dễ tái hiện. Với token ký thật, test xác thực phải cố định hoặc kiểm soát đúng clock của decoder, để lỗi không phụ thuộc máy CI chạy nhanh hay chậm. Đừng giảm mức kiểm tra bảo mật chỉ để loại bỏ flaky test.
+With a mock principal, data/permission-layer tests are easy to reproduce. With real signed tokens, authentication tests must fix or control the decoder's clock so failures never depend on fast or slow CI runners. Never relax security checks just to eliminate flaky tests.
 
-Tương tự, `opaqueToken()`/`mockOpaqueToken()` không kiểm tra introspection HTTP; `oidcLogin()`/`mockOidcLogin()` không kiểm tra nonce, token exchange, issuer hoặc chữ ký ID token. Khi test thời hạn session, token hoặc OIDC, chọn **đúng tầng** và dùng stub phù hợp.
+Likewise, `opaqueToken()`/`mockOpaqueToken()` do not exercise HTTP introspection; `oidcLogin()`/`mockOidcLogin()` do not verify nonce, token exchange, issuer, or ID token signatures. When testing session timeouts, tokens, or OIDC, pick **the right layer** and use appropriate stubs.
 
-## 9. Reactive: `StepVerifier.withVirtualTime` để không đợi đồng hồ thật
+## 9. Reactive: `StepVerifier.withVirtualTime` to avoid waiting on real clocks
 
-Trong WebFlux, nhiều tác vụ tạo `Mono` hoặc `Flux` có delay, retry/backoff, expiry window hoặc timeout. Nếu test chờ `Mono.delay(Duration.ofMinutes(10))` bằng thời gian thực thì sẽ rất chậm; nếu dùng `Thread.sleep` ngắn rồi đoán kết quả, test không ổn định.
+In WebFlux, many operations create `Mono` or `Flux` pipelines with delays, retries/backoffs, expiry windows, or timeouts. Waiting on `Mono.delay(Duration.ofMinutes(10))` in wall-clock time makes tests painfully slow; using short `Thread.sleep` guesses makes tests unstable.
 
-Reactor Test hỗ trợ **virtual time**:
+Reactor Test supports **virtual time**:
 
 ```java
 @Test
@@ -394,13 +394,13 @@ void delayedPublisherCompletesWithoutTenRealMinutes() {
 }
 ```
 
-Điểm quan trọng: phải **tạo publisher bên trong supplier** của `withVirtualTime(...)` để các toán tử dùng scheduler thích hợp có thể được điều khiển. Nếu publisher/scheduler đã được khởi tạo trước khi virtual scheduler được cài, test có thể vẫn đợi thời gian thật.
+Key detail: you must **instantiate the publisher inside the `withVirtualTime(...)` supplier** so operators using virtualizable schedulers are controlled. If the publisher or scheduler was already initialized before the virtual scheduler was installed, the test may still wait in real time.
 
-### Đừng nhầm virtual scheduler với `Clock` của business policy
+### Do not confuse the virtual scheduler with the business policy `Clock`
 
-`StepVerifier.withVirtualTime` điều khiển scheduler của **những toán tử Reactor dùng scheduler được ảo hóa**; nó không thay đổi `Instant.now()`, `Clock.systemUTC()`, timestamp của database hay clock của JWT decoder. Một service kiểm tra `expiresAt` bằng `Clock` tiêm vào vẫn cần `Clock.fixed`. Nếu service vừa dùng `Mono.delay` vừa gọi `Clock.instant()`, bộ test phải kiểm soát **cả hai nguồn thời gian** hoặc thiết kế lại để dùng một abstraction thời gian thống nhất.
+`StepVerifier.withVirtualTime` controls schedulers for **Reactor operators using virtualized schedulers**; it does not change `Instant.now()`, `Clock.systemUTC()`, database timestamps, or the JWT decoder's clock. A service checking `expiresAt` with an injected `Clock` still needs `Clock.fixed`. If a service combines `Mono.delay` with `Clock.instant()`, the test suite must control **both time sources** or refactor to a unified time abstraction.
 
-Với API WebFlux đã cấu hình `SecurityWebFilterChain`, request test nên xác nhận cả response và dữ liệu:
+With a WebFlux API configured with `SecurityWebFilterChain`, request tests should assert both response status and body:
 
 ```java
 webTestClient.mutateWith(mockJwt()
@@ -416,38 +416,38 @@ webTestClient.mutateWith(mockJwt()
     .jsonPath("$.id").isEqualTo(fixture.documentId());
 ```
 
-Đoạn này thuộc test WebFlux có endpoint hợp đồng tương tự `LeaseController`, `fixture` đã seed và `WebTestClient` bind vào application context có `springSecurity()` hoặc được Spring Boot test cấu hình sẵn. Nếu gọi server qua `bindToServer()`, các mock configurer phía test không tự truyền authentication qua socket: gửi JWT fixture thực qua Bearer header để kiểm tra server.
+This snippet belongs in a WebFlux test with a contract matching `LeaseController`, a seeded `fixture`, and a `WebTestClient` bound to an application context with `springSecurity()` or Spring Boot test auto-configuration. When calling a server via `bindToServer()`, client-side mock configurers do not transmit authentication over the socket: send a real fixture JWT in the Bearer header to verify the server.
 
-Test publisher trong service có method security cần `@EnableReactiveMethodSecurity` và có `Authentication` trong `ReactiveSecurityContextHolder` khi subscribe. Một `Mono` chỉ được tạo mà không subscribe thì chưa chứng minh phần bảo vệ có thực thi; dùng `StepVerifier` để kiểm tra `onNext`, `onComplete` hoặc `onError(AccessDeniedException)` và side effects.
+Testing a service publisher with method security requires `@EnableReactiveMethodSecurity` and `Authentication` inside `ReactiveSecurityContextHolder` at subscription time. Simply constructing a `Mono` without subscribing does not prove security enforcement ran; use `StepVerifier` to assert `onNext`, `onComplete`, or `onError(AccessDeniedException)` and side effects.
 
-## 10. Không dùng sleep hoặc đồng hồ thật để kiểm tra async/security
+## 10. Avoid sleep or wall-clock time for async/security checks
 
-Một số kỹ thuật chờ có thể tái hiện:
+Reproducible waiting techniques:
 
-| Công việc | Nên dùng | Tránh |
+| Task | Prefer | Avoid |
 | --- | --- | --- |
-| Spring MVC `Callable`/`DeferredResult` | `request().asyncStarted()` rồi `asyncDispatch(...)` và assert kết quả cuối | Chỉ assert bắt đầu async hoặc `Thread.sleep` |
-| `CompletableFuture` | `get(timeout, unit)` và assert value/exception | Kiểm tra `future != null` hoặc `isDone()` tức thời |
-| `Mono`/`Flux` hữu hạn | `StepVerifier.expectNext(...).verifyComplete()` | Chỉ `assertNotNull(publisher)` |
-| Reactor delay/backoff | `StepVerifier.withVirtualTime(...)` | Đợi hàng giây/phút bằng đồng hồ thật |
-| Worker chờ tín hiệu | `CountDownLatch`, `Sinks.One`, controlled executor có timeout | `Thread.sleep(100)` phụ thuộc scheduler |
-| JWT decoder `exp/nbf` | Clock của validator/test token ngoài skew | Mock JWT rồi tuyên bố đã test decoder |
+| Spring MVC `Callable`/`DeferredResult` | `request().asyncStarted()` then `asyncDispatch(...)` and assert final result | Asserting only async start or `Thread.sleep` |
+| `CompletableFuture` | `get(timeout, unit)` and assert value/exception | Checking `future != null` or immediate `isDone()` |
+| Finite `Mono`/`Flux` | `StepVerifier.expectNext(...).verifyComplete()` | Only `assertNotNull(publisher)` |
+| Reactor delay/backoff | `StepVerifier.withVirtualTime(...)` | Waiting real seconds/minutes on wall clock |
+| Worker awaiting signal | `CountDownLatch`, `Sinks.One`, controlled executor with timeout | Scheduler-dependent `Thread.sleep(100)` |
+| JWT decoder `exp/nbf` | Validator clock/test tokens outside skew | Mocking JWT and claiming the decoder was tested |
 
-Giới hạn chờ **hữu hạn** vẫn quan trọng ngay cả khi dữ liệu và Clock đã cố định. Ví dụ test có thể dùng `future.get(3, TimeUnit.SECONDS)` cho một tác vụ fixture ngắn, hoặc `StepVerifier.verify(Duration.ofSeconds(5))` cho stream hữu hạn. Giới hạn là **bảo vệ khỏi test bị treo**, không phải mốc để chứng minh quy tắc expiration. Trong CI chậm, tăng timeout hợp lý nhưng không thay thế bằng retry test vô hạn để che lỗi.
+**Finite** wait bounds remain essential even with deterministic data and Clocks. For instance, a test can use `future.get(3, TimeUnit.SECONDS)` for a short fixture task, or `StepVerifier.verify(Duration.ofSeconds(5))` for a finite stream. The bound **guards against hung tests**, not to prove expiration rules. On slow CI runners, raise timeouts reasonably rather than hiding bugs with infinite test retries.
 
-## 11. Timezone, DST, locale và clock của database
+## 11. Timezones, DST, locales, and database clocks
 
-Một timestamp `Instant` biểu diễn thời điểm tuyệt đối, khác với `LocalDateTime` không gắn múi giờ. Các lỗi thường gặp là so sánh thời điểm hết hạn bằng `LocalDateTime.now()` trên máy CI có timezone khác, hoặc chuyển `2026-03-29 02:30` trong vùng có DST dù giờ đó có thể không tồn tại.
+An `Instant` timestamp represents an absolute point in time, unlike a zone-less `LocalDateTime`. Common bugs include comparing expiration with `LocalDateTime.now()` on a CI machine in a different timezone, or converting `2026-03-29 02:30` in a DST region where that local time may not exist.
 
-**Nguyên tắc thực hành:**
+**Practical principles:**
 
-1. Lưu thời điểm bảo mật như `exp`, `nbf`, created-at, expires-at bằng `Instant` hoặc kiểu có offset/timezone rõ ràng.
-2. Sử dụng `Clock.systemUTC()` ở runtime khi phù hợp; trong test, tạo `Clock.fixed(instant, ZoneOffset.UTC)` để không phụ thuộc timezone máy.
-3. Nếu yêu cầu nghiệp vụ dựa trên **ngày của địa phương**, tính `LocalDate.now(clock.withZone(zone))` với `ZoneId` được lựa chọn tường minh, chẳng hạn múi giờ của tenant; test riêng trường hợp chuyển ngày/DST.
-4. Khi database dùng `CURRENT_TIMESTAMP`, trigger hay TTL server-side, `Clock.fixed` của Java **không điều khiển** đồng hồ database; phải xác định chính thời gian mà câu SQL sử dụng và kiểm tra tại tầng DB nếu cần.
-5. Không gọi `TimeZone.setDefault(...)` trong một test chạy song song với test khác; đây là JVM global state dễ tạo lỗi do thứ tự chạy.
+1. Store security timestamps such as `exp`, `nbf`, created-at, and expires-at as `Instant` or types with an explicit offset/timezone.
+2. Use `Clock.systemUTC()` at runtime where suitable; in tests, create `Clock.fixed(instant, ZoneOffset.UTC)` to stay independent of machine timezone.
+3. If business rules depend on **local calendar date**, compute `LocalDate.now(clock.withZone(zone))` with an explicitly chosen `ZoneId`, such as the tenant's timezone; add dedicated tests for day/DST transitions.
+4. When the database uses `CURRENT_TIMESTAMP`, triggers, or server-side TTL, Java's `Clock.fixed` **does not control** the database clock; check the exact clock read by SQL and test at the DB layer if required.
+5. Never call `TimeZone.setDefault(...)` in a test running concurrently with other tests; it is JVM-global state prone to order-dependent bugs.
 
-Ví dụ chính sách “hết hạn cuối ngày theo timezone tenant” có thể tách độc lập:
+Example of an isolated "expires at end of day in tenant timezone" policy:
 
 ```java
 boolean expiresAfterToday(
@@ -457,11 +457,11 @@ boolean expiresAfterToday(
 }
 ```
 
-Hãy thử `today == endDate` và `today == endDate.plusDays(1)` với fixed Clock. Nếu ngày kết thúc được hiểu là hết hạn **tại đầu ngày hôm sau**, xác định rõ việc dùng phép so sánh ngày và tránh trộn `LocalDateTime` thiếu timezone vào dữ liệu token.
+Test `today == endDate` and `today == endDate.plusDays(1)` with a fixed Clock. If the end date means expiring **at the start of the next day**, specify date comparison semantics explicitly and avoid mixing zone-less `LocalDateTime` into token data.
 
-## 12. CI: truyền seed và môi trường kiểm thử rõ ràng
+## 12. CI: passing seeds and test environments explicitly
 
-Với dự án dùng Gradle, có thể **chuyển JVM system property** từ lệnh Gradle sang JVM chạy test. Ví dụ Kotlin DSL cho task test:
+In Gradle projects, you can **forward JVM system properties** from the Gradle command to the test JVM. Kotlin DSL example on the test task:
 
 ```kotlin
 tasks.withType<Test>().configureEach {
@@ -474,26 +474,26 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Chạy với seed mặc định hoặc seed của ca từng thất bại:
+Run with the default seed or the seed from a failed run:
 
 ```bash
 ./gradlew test -Dtest.seed=910007
 ./gradlew test -Dtest.seed=314159
 ```
 
-Trên Windows có thể dùng `.\gradlew.bat test -Dtest.seed=314159`. Đoạn Gradle là **mẫu cấu hình trong tài liệu**, không phải chỉ thị phải chỉnh build hiện tại của module. Nếu dự án dùng Maven/JUnit launcher khác, bảo đảm property được chuyển vào **test JVM thực sự**, không chỉ JVM của công cụ build.
+On Windows you can use `.\gradlew.bat test -Dtest.seed=314159`. The Gradle snippet is a **documentation template**, not an instruction to modify the module's current build. If the project uses Maven or another JUnit launcher, ensure the property is passed to the **actual test JVM**, not solely the build tool's JVM.
 
-Trên CI, cần lưu ít nhất:
+In CI, record at minimum:
 
-- Tên bài test thất bại và case ID.
-- Seed được sử dụng hoặc danh sách seed đã thử.
-- Mốc `Clock` và `ZoneId` được tiêm vào policy liên quan.
-- Loại database/test container (nếu dùng), phiên bản JDK và dependency framework ở mức cần tái hiện.
-- HTTP status, assertion thất bại và loại exception **đã loại bỏ bí mật nhạy cảm**.
+- Failing test name and case ID.
+- Seed used or list of seeds tried.
+- `Clock` instant and `ZoneId` injected into relevant policies.
+- Database/test container type (if used), JDK version, and framework dependency versions needed to reproduce.
+- HTTP status, failing assertion, and exception type **with sensitive secrets scrubbed**.
 
-Nếu chạy nhiều seed trong pipeline, nên có một tập **regression seeds cố định** chạy ở mọi pull request, thêm một tập seed fuzz theo lịch/nhánh riêng, và lưu lại seed khi thất bại. Đừng coi chạy lại test nhiều lần đến khi xanh là “sửa flaky test”; khi test fail, seed phải dẫn tới cùng điều kiện để tìm nguyên nhân.
+When running multiple seeds in a pipeline, keep a fixed set of **regression seeds** running on every pull request, add a scheduled/separate-branch fuzz seed set, and preserve failing seeds. Never treat re-running a test until green as "fixing a flaky test"; when a test fails, the seed must reproduce the exact same conditions to pinpoint root cause.
 
-### Ví dụ ma trận trên CI
+### Example CI matrix
 
 ```text
 PR gate:
@@ -503,76 +503,76 @@ PR gate:
   - Database isolated per worker
 
 Nightly:
-  - Property-based/fuzz seeds, lưu seed khi lỗi
-  - Token validation với khóa test và issuer test
-  - Stress/concurrency tests được cô lập
+  - Property-based/fuzz seeds, saving seeds on failure
+  - Token validation with test keys and test issuers
+  - Isolated stress/concurrency tests
 
 Failure report:
   - class + method + case index
   - seed + fixed instant + zone
-  - status/exception và trạng thái dữ liệu không nhạy cảm
+  - status/exception and non-sensitive data state
 ```
 
-## 13. Các ca âm tính phải thay đổi một yếu tố ở mỗi lần kiểm tra
+## 13. Negative cases must change one factor per check
 
-Với cùng principal/resource ID lấy từ seed, cùng clock và cùng trạng thái database, hãy tạo ma trận:
+Using the same seeded principal/resource ID, the same clock, and the same database state, construct a matrix:
 
-| Ca kiểm thử | Thay đổi có chủ đích | Kỳ vọng |
+| Test case | Intentional change | Expectation |
 | --- | --- | --- |
-| Happy path | Authority đúng, tenant đúng, thời điểm nằm trong hạn | 200 và body/side effect đúng |
-| Anonymous | Bỏ xác thực | 401 với Bearer/Basic entry point; không lộ dữ liệu |
-| Thiếu authority | Giữ subject/tenant nhưng đổi `SCOPE_leases.read` thành scope khác | 403; không truy cập tài nguyên |
-| Sai tenant | Giữ scope và subject, đổi `tenant_id` | 404/403 theo policy, không lộ dữ liệu tenant khác |
-| Claim tenant thiếu/sai kiểu | Giữ các phần còn lại | Bị từ chối theo contract |
-| Business expiry vừa trước biên | Fixed Clock = `expiresAt - 1ns` | Được phép nếu business rule định nghĩa khoảng mở bên phải |
-| Business expiry đúng tại biên | Fixed Clock = `expiresAt` | Hết hạn theo contract `[start, end)` |
-| JWT decoder từ chối token hết hạn | **Không dùng mock**; gửi JWT ký test với exp ngoài skew | Authentication fail, thường HTTP 401 |
-| Token sai issuer/audience/chữ ký | Không dùng mock; token fixture đi qua decoder | Authentication fail, không gọi business logic |
-| Opaque token không còn active | Introspection stub `active:false`, không dùng `mockOpaqueToken()` | Không xác thực, không có side effect |
-| OIDC nonce không khớp | Provider stub/Authorization Code flow, không dùng `mockOidcLogin()` | Không tạo phiên OIDC thành công |
+| Happy path | Right authority, right tenant, within window | 200 and accurate body/side effects |
+| Anonymous | Drop authentication | 401 with Bearer/Basic entry point; no data leaked |
+| Insufficient authority | Keep subject/tenant, change `SCOPE_leases.read` to another scope | 403; resource not accessed |
+| Wrong tenant | Keep scope and subject, change `tenant_id` | 404/403 per policy, no cross-tenant data leaked |
+| Missing/wrong-type tenant claim | Keep remaining fields | Rejected per contract |
+| Business expiry just before boundary | Fixed Clock = `expiresAt - 1ns` | Allowed when business rule defines a half-open interval |
+| Business expiry right at boundary | Fixed Clock = `expiresAt` | Expired under `[start, end)` contract |
+| JWT decoder rejects expired token | **No mock**; send test-signed JWT with exp past skew | Authentication failure, typically HTTP 401 |
+| Token with wrong issuer/audience/signature | No mock; token fixture passes through decoder | Authentication failure, business logic not invoked |
+| Inactive opaque token | Introspection stub `active:false`, not `mockOpaqueToken()` | Unauthenticated, zero side effects |
+| OIDC nonce mismatch | Provider stub/Authorization Code flow, not `mockOidcLogin()` | OIDC session not established |
 
-**Một thay đổi mỗi ca** giúp phân biệt: nếu vừa thay seed, đổi tenant, đổi authority và đổi thời gian, một lỗi 403/401 có thể do nhiều nguyên nhân và không chứng minh điều kiện được nhắm đến. Ở nhóm integration có database, kiểm tra thêm dữ liệu không bị thay đổi đối với request bị từ chối.
+**One change per case** preserves diagnostic power: if you simultaneously alter seed, tenant, authority, and time, a 403/401 could stem from multiple causes and proves none of the targeted conditions. In database-backed integration tests, also verify no data changed on denied requests.
 
-## 14. Các lỗi khó phát hiện khi test song song
+## 14. Subtle bugs under parallel testing
 
-| Lỗi | Cách khắc phục |
+| Bug | Fix |
 | --- | --- |
-| Cùng fixed ID ở hai test tạo unique constraint violation | Mỗi test dùng schema riêng/namespace fixture; cleanup theo khóa sở hữu |
-| Cùng generator bị dùng ở nhiều thread | Tạo generator riêng trên từng test/case; seed tách biệt |
-| Test thay đổi `Clock` singleton mutable trong một context được cache | Ưu tiên Clock bất biến/test context riêng, hoặc fixture clock được reset và không dùng song song |
-| Test thay đổi default timezone/locale JVM | Tiêm `ZoneId`/`Clock` hoặc cô lập JVM, không sửa global state khi chạy parallel |
-| Dùng transaction rollback của test để nghĩ request HTTP thật đã rollback | Phân biệt transaction phía test/server; kiểm tra DB sau commit/rollback với session độc lập |
-| Rò `SecurityContextHolder` thread-local qua worker pool | Dùng cơ chế propagation và cleanup đúng, test hai user khác nhau |
-| Reactor virtual scheduler bị cài/giữ từ test trước | Tạo publisher trong supplier và dọn/reset scheduler theo quy trình của Reactor Test |
-| Retry test đến khi pass | Ghi seed, clock, fixture, tìm root cause; không chấp nhận flaky test trong security gate |
+| Same fixed ID in two tests triggers unique constraint violation | Give each test its own schema/fixture namespace; clean up by owner key |
+| Same generator shared across threads | Instantiate a dedicated generator per test/case; separate seeds |
+| Test mutates a singleton `Clock` inside a cached context | Prefer immutable Clocks/separate test contexts, or reset fixture clock without parallel access |
+| Test mutates JVM default timezone/locale | Inject `ZoneId`/`Clock` or isolate JVMs; never mutate global state in parallel |
+| Assuming test transaction rollback rolled back real HTTP requests | Distinguish test vs. server transactions; verify DB post-commit/rollback with an independent session |
+| `SecurityContextHolder` ThreadLocal leaks across worker pools | Use proper propagation and cleanup; test with two distinct users |
+| Reactor virtual scheduler left installed from previous test | Construct publishers inside supplier and reset scheduler per Reactor Test workflow |
+| Retrying tests until pass | Log seed, clock, and fixture, then fix root cause; never accept flaky tests in security gates |
 
-Mục tiêu là **tính quyết định ở tầng dữ liệu và thời gian** đồng thời vẫn kiểm tra bất biến an toàn dưới concurrency. Các race condition thật cần những bài test riêng với barrier/latch, Testcontainers hoặc đồng bộ có chủ đích; chỉ cố định seed không loại trừ mọi race condition.
+The goal is **determinism in data and time** while still verifying safety invariants under concurrency. Real race conditions require dedicated tests with barriers/latches, Testcontainers, or explicit synchronization; fixing seeds alone does not eliminate concurrency races.
 
-## 15. Bài thực hành: tái hiện lỗi 401/403 và expiry trên CI
+## 15. Practice exercise: reproducing 401/403 and expiry in CI
 
-Tạo một API bảo vệ tài liệu hoặc lease: `GET /api/leases/{id}` với `SCOPE_leases.read` và `tenant_id`, cùng một rule hạn dùng `expiresAt`. Dữ liệu thuộc một test database/registry cô lập.
+Build an API protecting documents or leases: `GET /api/leases/{id}` with `SCOPE_leases.read` and `tenant_id`, plus an `expiresAt` expiration rule. Data lives in an isolated test database/registry.
 
-1. **Baseline:** dùng seed `910007` tạo subject, tenant và document ID. Ghi seed vào report, tạo lease còn hạn dưới `Clock.fixed(2026-06-01T10:00:00Z)`.
-2. **Được phép:** dùng MockMvc `jwt()` (hoặc WebTestClient `mockJwt()`), authority đúng và tenant đúng; assert status 200, subject/ID/tenant đúng với fixture.
-3. **Thiếu quyền:** chỉ đổi authority sang `SCOPE_profile.read`; assert 403 và không có dữ liệu nào bị tiết lộ.
-4. **Sai tenant:** giữ authority nhưng đổi tenant; assert 403/404 theo policy, không truy cập dữ liệu tenant khác.
-5. **Ranh giới thời gian:** tạo hai test clock `expiresAt.minusNanos(1)` và `expiresAt`. Test thứ nhất được phép, test thứ hai bị từ chối/hết hạn. Không sử dụng `sleep`.
-6. **Tái hiện theo seed:** chạy lại test với `-Dtest.seed=910007`; đổi sang một seed khác, bảo đảm các bất biến quyền và thời gian vẫn đúng.
-7. **Reactive:** thêm một `Mono.delay` và `StepVerifier.withVirtualTime`; kiểm tra kết quả được phát và hoàn tất mà không đợi thời gian thật.
-8. **JWT thật:** viết test tích hợp riêng tạo JWT được ký bằng khóa test và có `exp` vượt qua clock skew; xác nhận token hết hạn bị 401 **không dùng `jwt()`/`mockJwt()`**.
-9. **Thử CI parallel:** chạy các case trên cùng CI job với nhiều worker/test JVM; nếu va chạm ID, sửa fixture isolation thay vì bỏ seed.
-10. **Kiểm tra khả năng chẩn đoán:** cố ý làm một ca fail, xác nhận báo cáo cho phép tái chạy đúng class/method/seed/clock mà không tiết lộ bí mật.
+1. **Baseline:** use seed `910007` to generate subject, tenant, and document ID. Record the seed in the report and create an unexpired lease under `Clock.fixed(2026-06-01T10:00:00Z)`.
+2. **Allowed:** use MockMvc `jwt()` (or WebTestClient `mockJwt()`) with the right authority and tenant; assert status 200 and subject/ID/tenant matching the fixture.
+3. **Insufficient authority:** change only the authority to `SCOPE_profile.read`; assert 403 and zero data disclosed.
+4. **Wrong tenant:** keep the authority but change the tenant; assert 403/404 per policy with no cross-tenant access.
+5. **Time boundary:** write two clock tests for `expiresAt.minusNanos(1)` and `expiresAt`. The first is allowed; the second is rejected/expired. Do not use `sleep`.
+6. **Seed replay:** re-run with `-Dtest.seed=910007`; switch to another seed and confirm permission and time invariants still hold.
+7. **Reactive:** add a `Mono.delay` and `StepVerifier.withVirtualTime`; verify the result emits and completes without waiting wall-clock time.
+8. **Real JWT:** write a separate integration test creating a JWT signed with a test key and `exp` past clock skew; verify the expired token returns 401 **without using `jwt()`/`mockJwt()`**.
+9. **Parallel CI test:** run the cases in a CI job with multiple workers/test JVMs; if IDs collide, fix fixture isolation instead of removing the seed.
+10. **Diagnosability check:** intentionally break one case and confirm the report lets you replay the exact class/method/seed/clock without exposing secrets.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Mọi fixture ngẫu nhiên quan trọng dùng seed xác định, tái hiện được và **ghi seed khi test lỗi**.
-- Không có test nào phụ thuộc vào thứ tự tiêu thụ generator dùng chung hoặc dữ liệu còn lại của lần chạy trước.
-- Logic thời hạn nghiệp vụ dùng `Clock` có thể tiêm vào và kiểm tra chính xác thời điểm biên.
-- Không nhầm `Clock.fixed` của service, Reactor virtual time, clock của JWT decoder và clock của database.
-- Có cả test được phép và bị từ chối (401/403, tenant sai, expiry), không chỉ test 200.
-- Các test mock principal được phân biệt rõ với token/OIDC/introspection validation thật.
-- CI có thể chạy lại seed thất bại và không đưa credential, key hay token triển khai vào fixture/log.
+- Every important random fixture uses a deterministic, reproducible seed and **logs the seed on failure**.
+- No test depends on consumption order of a shared generator or leftover state from prior runs.
+- Business expiration logic uses an injectable `Clock` and verifies exact boundary instants.
+- Never confuse service `Clock.fixed`, Reactor virtual time, the JWT decoder clock, and the database clock.
+- Include both allow and deny tests (401/403, wrong tenant, expiry), not just 200 tests.
+- Mock-principal tests are cleanly separated from real token/OIDC/introspection validation.
+- CI can replay a failing seed and never puts deployed credentials, keys, or tokens into fixtures/logs.
 
-## Ghi nhớ
+## Remember
 
-**Dữ liệu ngẫu nhiên hữu ích cho coverage, nhưng phải có seed để tái hiện; thời gian hữu ích cho bảo mật, nhưng phải được kiểm soát đúng nơi nó được đọc.** Trong **SPRING_SECURITY_TESTING**, tạo fixture bằng PRNG có seed riêng cho từng case, kiểm tra quyền và tenant với cả nhánh được phép/bị từ chối, dùng `Clock.fixed` cho hạn dùng nghiệp vụ và `StepVerifier.withVirtualTime` cho các toán tử Reactor cần scheduler. Không dùng mock JWT/OAuth2/OIDC để khẳng định thời hạn, chữ ký hoặc issuer đã được validator thật xác minh. Khi CI thất bại, class/method, seed, thời điểm, timezone và dữ liệu fixture không nhạy cảm phải đủ để tái chạy; không được đổi tính đúng đắn của bảo vệ HTTP lấy một bộ test chỉ “thỉnh thoảng xanh”.
+**Random data helps coverage only when seeded for replay; time helps security only when controlled right where it is read.** In **SPRING_SECURITY_TESTING**, build fixtures with per-case seeded PRNGs, verify authorities and tenants with both allow/deny branches, use `Clock.fixed` for business expirations, and use `StepVerifier.withVirtualTime` for scheduler-based Reactor operators. Never use mock JWT/OAuth2/OIDC to claim real validators checked expiration, signatures, or issuers. When CI fails, class/method, seed, instant, timezone, and non-sensitive fixture data must be enough to replay it; never trade the correctness of HTTP protection for a suite that is only "occasionally green".

@@ -1,28 +1,28 @@
-# Optional, collection rỗng và lỗi kết quả không duy nhất
+# Optional, Empty Collections, and Non-Unique Result Errors
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một phương thức repository có thể tìm thấy không có bản ghi, đúng một bản ghi hoặc nhiều bản ghi. Kiểu trả về của phương thức cần thể hiện đúng số lượng kết quả mà nghiệp vụ mong đợi. Với Spring Data Neo4j (SDN), `Optional<T>` phù hợp khi truy vấn có thể trả về không hoặc một entity; `List<T>` và các kiểu collection phù hợp khi truy vấn có thể trả về nhiều entity.
+A repository method may find zero records, exactly one record, or multiple records. The method's return type should reflect the result cardinality expected by the business logic. With Spring Data Neo4j (SDN), `Optional<T>` fits when a query can return zero or one entity; `List<T>` and collection types fit when a query can return multiple entities.
 
-Nếu khai báo `Optional<T>` nhưng truy vấn trả về nhiều kết quả, Spring Data báo lỗi kích thước kết quả không hợp lệ thay vì tự chọn một entity. Bài học này giải thích cách chọn kiểu trả về, xử lý trường hợp không tìm thấy dữ liệu, phân biệt collection rỗng với Optional rỗng, nhận diện nguyên nhân trả về nhiều dòng và sửa truy vấn hoặc ràng buộc dữ liệu cho đúng.
+If you declare `Optional<T>` but the query returns multiple results, Spring Data throws an incorrect result size exception rather than picking one entity arbitrarily. This lesson explains how to choose return types, handle missing data, distinguish empty collections from empty `Optional`s, identify why multiple rows are returned, and fix queries or data constraints properly.
 
-## 1. Ba trường hợp về số lượng kết quả
+## 1. Three Cases of Result Cardinality
 
-Giả sử ứng dụng quản lý khách hàng và sản phẩm. Khi tìm khách hàng theo email, nghiệp vụ thường kỳ vọng tối đa một khách hàng. Khi tìm khách hàng theo trạng thái, truy vấn có thể trả về nhiều người.
+Suppose an application manages customers and products. When looking up a customer by email, business logic usually expects at most one customer. When looking up customers by status, the query may return many people.
 
-| Số lượng kết quả | Kiểu trả về phù hợp | Ý nghĩa |
+| Result count | Appropriate return type | Meaning |
 |---|---|---|
-| 0 hoặc 1 entity | `Optional<Customer>` | Có thể không tìm thấy; nếu có thì có một entity |
-| 0 đến nhiều entity | `List<Customer>` hoặc collection phù hợp | Không tìm thấy thì collection rỗng |
-| Bắt buộc phải có đúng một entity | `Customer` kèm xử lý trường hợp không tồn tại | Không có kết quả hoặc có nhiều kết quả đều cần được xử lý theo hợp đồng |
+| 0 or 1 entity | `Optional<Customer>` | May not be found; if found, there is one entity |
+| 0 to many entities | `List<Customer>` or an appropriate collection | Empty collection when none are found |
+| Exactly one entity required | `Customer` with handling for the not-found case | Both zero results and multiple results must be handled per contract |
 
-Với repository kế thừa `Neo4jRepository`, phương thức `findById(id)` đã trả về `Optional<T>`. Đây là cách biểu diễn chuẩn cho thao tác tìm theo ID: node có thể tồn tại hoặc không tồn tại.
+With a repository extending `Neo4jRepository`, `findById(id)` already returns `Optional<T>`. This is the standard representation for lookup by ID: the node may or may not exist.
 
-Không nên chọn kiểu trả về chỉ dựa trên việc dữ liệu hiện tại tình cờ có một kết quả. Hãy chọn theo quy tắc nghiệp vụ và bảo đảm dữ liệu được ràng buộc phù hợp.
+Do not choose a return type merely because the current dataset happens to have one matching row. Choose according to business rules and ensure the data is constrained appropriately.
 
-## 2. Dùng Optional khi truy vấn có tối đa một kết quả
+## 2. Using Optional When a Query Has At Most One Result
 
-Ví dụ, mỗi khách hàng có email duy nhất. Repository có thể khai báo:
+For example, each customer has a unique email. The repository can declare:
 
 ```java
 public interface CustomerRepository
@@ -32,37 +32,37 @@ public interface CustomerRepository
 }
 ```
 
-Khi gọi phương thức, Spring Data trả về:
+When the method is called, Spring Data returns:
 
-- `Optional.of(customer)` nếu tìm thấy đúng một khách hàng.
-- `Optional.empty()` nếu không tìm thấy khách hàng.
-- Ném lỗi kích thước kết quả nếu truy vấn trả về nhiều hơn một khách hàng.
+- `Optional.of(customer)` if exactly one customer is found.
+- `Optional.empty()` if no customer is found.
+- A result-size exception if the query returns more than one customer.
 
-Có thể xử lý kết quả bằng các API của `Optional`:
+You can process the result using `Optional` APIs:
 
 ```java
 Optional<Customer> result = customerRepository.findByEmail(email);
 
 if (result.isPresent()) {
     Customer customer = result.get();
-    // Xử lý khách hàng đã tìm thấy.
+    // Process the found customer.
 }
 ```
 
-Trong code nghiệp vụ, có thể dùng `orElseThrow` để thể hiện rõ trường hợp bắt buộc phải có dữ liệu:
+In business code, you can use `orElseThrow` to make required data explicit:
 
 ```java
 Customer customer = customerRepository.findByEmail(email)
         .orElseThrow(() -> new CustomerNotFoundException(email));
 ```
 
-Nếu không tìm thấy khách hàng là tình huống bình thường, hãy giữ kết quả ở dạng `Optional` và xử lý nhánh đó theo nghiệp vụ. Không gọi `get()` khi chưa kiểm tra hoặc chưa xác định được cách xử lý trường hợp rỗng, vì điều đó có thể dẫn đến `NoSuchElementException`.
+If not finding a customer is a normal case, keep the result as an `Optional` and handle that branch according to business logic. Do not call `get()` without checking or defining how the empty case is handled, as that can throw `NoSuchElementException`.
 
-`Optional` biểu diễn sự có mặt hoặc vắng mặt của một giá trị. Nó không có nghĩa rằng Spring Data sẽ tự chọn một kết quả nếu database trả về nhiều entity.
+`Optional` represents the presence or absence of a single value. It does not mean Spring Data will automatically pick one result if the database returns multiple entities.
 
-## 3. Dùng collection khi truy vấn có thể trả về nhiều entity
+## 3. Using Collections When a Query Can Return Multiple Entities
 
-Một truy vấn tìm khách hàng theo trạng thái có thể trả về không, một hoặc nhiều khách hàng. Khai báo kiểu collection:
+A query finding customers by status can return zero, one, or many customers. Declare a collection type:
 
 ```java
 public interface CustomerRepository
@@ -72,60 +72,60 @@ public interface CustomerRepository
 }
 ```
 
-Nếu không có khách hàng phù hợp, phương thức trả về danh sách rỗng. Nếu có nhiều khách hàng, danh sách chứa các entity tương ứng.
+If no customer matches, the method returns an empty list. If multiple customers match, the list contains the corresponding entities.
 
 ```java
 List<Customer> activeCustomers =
         customerRepository.findAllByStatus("ACTIVE");
 
 if (activeCustomers.isEmpty()) {
-    // Chưa có khách hàng ACTIVE.
+    // No ACTIVE customers yet.
 } else {
     activeCustomers.forEach(this::processCustomer);
 }
 ```
 
-Với kiểu trả về collection, không cần bọc thêm bằng `Optional`. Một danh sách rỗng đã thể hiện rằng truy vấn không tìm thấy phần tử nào:
+With a collection return type, there is no need to wrap it in `Optional`. An empty list already expresses that the query found no elements:
 
 ```java
-// Nên dùng
+// Recommended
 List<Customer> findAllByStatus(String status);
 
-// Tránh dùng nếu chỉ để biểu diễn trường hợp không có phần tử
+// Avoid using if only to represent the empty-result case
 Optional<List<Customer>> findAllByStatus(String status);
 ```
 
-`Optional<List<T>>` thường không thêm ý nghĩa hữu ích: truy vấn collection không có kết quả đã có thể trả về collection rỗng. Việc bọc thêm Optional tạo hai trạng thái rỗng khác nhau (Optional rỗng và List rỗng) mà tầng gọi phải xử lý, trong khi nghiệp vụ chỉ cần biết danh sách có phần tử hay không.
+`Optional<List<T>>` rarely adds useful meaning: a collection query with no results can already return an empty collection. Wrapping it in `Optional` creates two distinct empty states (an empty `Optional` and an empty `List`) that callers have to handle, whereas business logic only needs to know whether the list has elements.
 
-Nếu truy vấn có thể trả về nhiều kết quả, đừng khai báo `Optional<T>` chỉ vì giao diện hiện tại chỉ hiển thị một phần tử. Hãy dùng collection hoặc thay đổi truy vấn theo quy tắc chọn một kết quả được xác định rõ.
+If a query can return multiple results, do not declare `Optional<T>` just because the current UI only displays one item. Use a collection or modify the query with a clearly defined single-result selection rule.
 
-## 4. Khi nào Spring Data báo lỗi kết quả không duy nhất?
+## 4. When Does Spring Data Throw a Non-Unique Result Error?
 
-Giả sử repository khai báo:
+Suppose a repository declares:
 
 ```java
 Optional<Customer> findByCity(String city);
 ```
 
-Nhưng trong dữ liệu có nhiều khách hàng cùng sống ở một thành phố. Truy vấn trả về nhiều entity, trong khi kiểu trả về chỉ cho phép không hoặc một kết quả. Spring Data sẽ ném `IncorrectResultSizeDataAccessException`.
+However, the data has multiple customers living in the same city. The query returns multiple entities, while the return type allows at most zero or one result. Spring Data throws `IncorrectResultSizeDataAccessException`.
 
-Lỗi này cho biết hợp đồng của phương thức không khớp với số lượng dòng mà truy vấn trả về. Nó không có nghĩa Neo4j không thể tìm dữ liệu, cũng không phải lỗi chuyển đổi thuộc tính.
+This error indicates that the method's contract does not match the number of rows returned by the query. It does not mean Neo4j failed to find data, nor is it a property conversion error.
 
-Ví dụ tình huống:
+Example scenario:
 
 | Email | City | Customer |
 |---|---|---|
-| an@example.com | Hà Nội | An |
-| binh@example.com | Hà Nội | Bình |
-| chi@example.com | Đà Nẵng | Chi |
+| an@example.com | Hanoi | An |
+| binh@example.com | Hanoi | Binh |
+| chi@example.com | Da Nang | Chi |
 
-Với truy vấn theo `city = "Hà Nội"`, kết quả đúng là hai khách hàng. Kiểu trả về phù hợp là `List<Customer>`, không phải `Optional<Customer>`.
+With a query for `city = "Hanoi"`, the true result is two customers. The appropriate return type is `List<Customer>`, not `Optional<Customer>`.
 
-Nếu nghiệp vụ thực sự yêu cầu một khách hàng theo email, hãy bảo đảm email duy nhất và dùng phương thức tìm theo email. Không đổi kiểu trả về thành Optional cho một thuộc tính có thể trùng chỉ để làm API ngắn hơn.
+If business logic truly requires one customer by email, enforce email uniqueness and use the email lookup method. Do not change the return type to `Optional` for a property that can have duplicates just to shorten the API.
 
-## 5. Bảo đảm tính duy nhất ở tầng dữ liệu
+## 5. Enforcing Uniqueness at the Data Layer
 
-Một phương thức repository trả về `Optional<Customer>` theo email chỉ đúng khi dữ liệu có tối đa một khách hàng cho email đó. Có thể tạo uniqueness constraint trong Neo4j:
+A repository method returning `Optional<Customer>` by email is only valid when data has at most one customer for that email. You can create a uniqueness constraint in Neo4j:
 
 ```cypher
 CREATE CONSTRAINT customer_email_unique IF NOT EXISTS
@@ -133,9 +133,9 @@ FOR (c:Customer)
 REQUIRE c.email IS UNIQUE;
 ```
 
-Constraint giúp Neo4j từ chối việc tạo hoặc cập nhật node vi phạm tính duy nhất. Đây là lớp bảo vệ dữ liệu ngay cả khi nhiều ứng dụng hoặc request đồng thời ghi vào database.
+The constraint ensures Neo4j rejects creating or updating nodes that violate uniqueness. This protects data integrity even when multiple applications or concurrent requests write to the database.
 
-Trong entity, email có thể được ánh xạ như một property thông thường:
+In the entity, email can be mapped as a regular property:
 
 ```java
 @Node("Customer")
@@ -148,19 +148,19 @@ public class Customer {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Cần lưu ý rằng uniqueness constraint áp dụng cho giá trị property theo phạm vi label và property được khai báo. Nếu email có thể vắng mặt, hãy xác định rõ chính sách nghiệp vụ cho giá trị null/rỗng; constraint duy nhất không tự động thay thế kiểm tra dữ liệu đầu vào.
+Note that a uniqueness constraint applies to property values within the declared label and property scope. If email can be absent, define a clear business policy for null/empty values; a uniqueness constraint does not automatically replace input validation.
 
-Trước khi thêm constraint vào database đã có dữ liệu, cần kiểm tra và xử lý các giá trị trùng. Nếu dữ liệu hiện tại vi phạm, Neo4j sẽ không tạo được constraint.
+Before adding a constraint to a database that already has data, inspect and clean up any duplicate values. If existing data violates it, Neo4j will fail to create the constraint.
 
-## 6. Nhiều dòng có thể đến từ nhiều relationship
+## 6. Multiple Rows Can Come from Multiple Relationships
 
-Không phải lúc nào nhiều record cũng có nghĩa có nhiều node khác nhau. Một custom Cypher query có thể khớp nhiều relationship hoặc nhiều path dẫn đến cùng node.
+Multiple records do not always mean multiple distinct nodes. A custom Cypher query can match multiple relationships or multiple paths leading to the same node.
 
-Ví dụ, một khách hàng có thể có nhiều relationship tham gia nhóm. Truy vấn:
+For example, one customer might have multiple group-membership relationships. Query:
 
 ```cypher
 MATCH (c:Customer)-[:MEMBER_OF]->(g:Group)
@@ -168,9 +168,9 @@ WHERE g.name = $groupName
 RETURN c
 ```
 
-Nếu cùng một khách hàng có nhiều relationship phù hợp, Cypher có thể trả node `c` ở nhiều dòng. Nếu repository mong đợi một khách hàng duy nhất, cần xác định liệu đó là các node khác nhau hay chỉ là cùng node được tìm thấy qua nhiều đường khớp.
+If the same customer has multiple matching relationships, Cypher can return node `c` across multiple rows. If the repository expects a unique customer, determine whether those are different nodes or simply the same node reached via multiple matching paths.
 
-Nếu mục tiêu là lấy các khách hàng duy nhất, có thể khử trùng node trong Cypher:
+If the goal is to retrieve unique customers, you can deduplicate nodes in Cypher:
 
 ```cypher
 MATCH (c:Customer)-[:MEMBER_OF]->(g:Group)
@@ -178,7 +178,7 @@ WHERE g.name = $groupName
 RETURN DISTINCT c
 ```
 
-Và repository có thể khai báo:
+And the repository can declare:
 
 ```java
 @Query("MATCH (c:Customer)-[:MEMBER_OF]->(g:Group) " +
@@ -188,13 +188,13 @@ List<Customer> findDistinctCustomersByGroupName(
         @Param("groupName") String groupName);
 ```
 
-`DISTINCT c` loại bỏ những dòng lặp cùng node khách hàng. Nhưng nếu có nhiều khách hàng khác nhau cùng thỏa điều kiện, kết quả vẫn có nhiều phần tử. Khi đó, nếu dùng `Optional<Customer>`, lỗi kích thước kết quả vẫn đúng và cần được giải quyết bằng quy tắc nghiệp vụ hoặc kiểu trả về phù hợp.
+`DISTINCT c` removes duplicate rows for the same customer node. However, if multiple distinct customers satisfy the condition, the result still has multiple elements. In that case, using `Optional<Customer>` will still trigger a result-size error and must be resolved via business rules or an appropriate return type.
 
-Khi cần giữ thông tin của từng relationship, không nên chỉ trả `DISTINCT c` rồi bỏ mất dữ liệu cạnh. Hãy trả về và gom riêng node, relationship hoặc projection theo mục đích sử dụng.
+When you need to preserve information from each relationship, do not just return `DISTINCT c` and discard edge data. Return and group nodes, relationships, or projections separately according to your use case.
 
-## 7. Nếu nghiệp vụ chỉ cần một kết quả trong nhiều kết quả
+## 7. When Business Logic Only Needs One Result Among Many
 
-Đôi khi nghiệp vụ có quy tắc chọn một bản ghi trong nhiều bản ghi, ví dụ đơn hàng mới nhất của khách hàng. Khi đó, hãy diễn đạt tiêu chí chọn trong truy vấn thay vì dựa vào thứ tự tình cờ của database.
+Sometimes business logic has a rule for selecting one record among many, such as a customer's latest order. In that case, express the selection criteria in the query instead of relying on incidental database ordering.
 
 ```cypher
 MATCH (c:Customer {id: $customerId})-[:PLACED]->(o:Order)
@@ -203,7 +203,7 @@ ORDER BY o.createdAt DESC, o.id DESC
 LIMIT 1
 ```
 
-Repository có thể trả về một `Optional<Order>` vì truy vấn đã giới hạn tối đa một dòng:
+The repository can return an `Optional<Order>` because the query limits the output to at most one row:
 
 ```java
 @Query("MATCH (c:Customer {id: $customerId})-[:PLACED]->(o:Order) " +
@@ -214,11 +214,11 @@ Optional<Order> findLatestOrder(
         @Param("customerId") String customerId);
 ```
 
-Thứ tự phụ thứ hai giúp kết quả ổn định khi nhiều đơn hàng có cùng thời điểm. Chọn một bản ghi bằng `ORDER BY` và `LIMIT` chỉ phù hợp khi nghiệp vụ thực sự chấp nhận quy tắc đó. Không dùng `LIMIT 1` để che dữ liệu trùng ở trường cần duy nhất như email; trường hợp đó cần ràng buộc dữ liệu và xử lý vi phạm.
+The secondary sort key keeps results deterministic when multiple orders share the same timestamp. Selecting one record via `ORDER BY` and `LIMIT` is only valid when the business genuinely accepts that rule. Do not use `LIMIT 1` to mask duplicate data on a field that should be unique such as email; that scenario requires data constraints and violation handling.
 
-## 8. Xử lý kết quả trong service
+## 8. Handling Results in Services
 
-Service nên giữ rõ ý nghĩa của từng kiểu trả về. Ví dụ:
+Services should preserve the clear semantics of each return type. Example:
 
 ```java
 @Service
@@ -241,24 +241,24 @@ public class CustomerService {
 }
 ```
 
-Phương thức đầu tiên thể hiện rằng email được kỳ vọng duy nhất và khách hàng phải tồn tại. Phương thức thứ hai thể hiện rằng truy vấn có thể trả về nhiều khách hàng và danh sách rỗng là kết quả hợp lệ.
+The first method expresses that email is expected to be unique and the customer must exist. The second method expresses that the query can return multiple customers and an empty list is a valid outcome.
 
-Không nên bắt `IncorrectResultSizeDataAccessException` rồi trả về phần tử đầu tiên nếu chưa có quy tắc chọn rõ ràng. Cách đó che giấu lỗi chất lượng dữ liệu hoặc lỗi thiết kế truy vấn. Hãy sửa nguyên nhân ở constraint, query hoặc kiểu trả về.
+Do not catch `IncorrectResultSizeDataAccessException` and return the first element unless there is a clearly defined selection rule. That hides data-quality bugs or query-design flaws. Fix the root cause in the constraint, query, or return type.
 
-## 9. Kiểm thử ba trường hợp cardinality
+## 9. Testing the Three Cardinality Cases
 
-Khi kiểm thử repository, cần tạo dữ liệu bao phủ các trường hợp 0, 1 và nhiều kết quả.
+When testing repositories, create test data covering 0, 1, and multiple results.
 
-| Trường hợp | Dữ liệu kiểm thử | Kỳ vọng |
+| Case | Test data | Expectation |
 |---|---|---|
-| Không có kết quả với Optional | Email không tồn tại | `Optional.empty()` |
-| Có đúng một kết quả với Optional | Một khách hàng có email đó | `Optional.of(customer)` |
-| Có nhiều kết quả với collection | Nhiều khách hàng cùng trạng thái | Danh sách có đủ các khách hàng |
-| Không có kết quả với collection | Không có khách hàng ở trạng thái đó | Danh sách rỗng |
-| Nhiều kết quả với Optional | Nhiều khách hàng cùng giá trị được truy vấn | `IncorrectResultSizeDataAccessException` |
-| Nhiều path đến cùng node | Một khách hàng khớp nhiều relationship | `DISTINCT` trả node duy nhất nếu đó là mục tiêu |
+| No result with Optional | Non-existent email | `Optional.empty()` |
+| Exactly one result with Optional | One customer with that email | `Optional.of(customer)` |
+| Multiple results with collection | Multiple customers with the same status | List containing all matching customers |
+| No result with collection | No customer in that status | Empty list |
+| Multiple results with Optional | Multiple customers matching the queried value | `IncorrectResultSizeDataAccessException` |
+| Multiple paths to the same node | One customer matching multiple relationships | `DISTINCT` returns the unique node if that is the goal |
 
-Ví dụ unit hoặc integration test với AssertJ:
+Unit or integration test example with AssertJ:
 
 ```java
 @Test
@@ -274,46 +274,46 @@ void shouldReturnEmptyListWhenNoCustomerHasStatus() {
 }
 ```
 
-Kiểm thử lỗi nhiều kết quả nên dùng dữ liệu cho phép nhiều node có cùng giá trị được tìm kiếm. Nếu đã bật uniqueness constraint cho email, database sẽ từ chối dữ liệu trùng trước khi repository query được gọi; hãy kiểm tra constraint ở một test riêng và dùng một thuộc tính không duy nhất để kiểm thử lỗi cardinality.
+Tests for multi-result errors should use data that allows multiple nodes to share the queried value. If a uniqueness constraint is already enabled for email, the database will reject duplicate data before the repository query is called; test the constraint in a separate test and use a non-unique property to test cardinality errors.
 
-Ví dụ kiểm thử ngoại lệ:
+Exception test example:
 
 ```java
 @Test
 void shouldFailWhenOptionalQueryReturnsMultipleCustomers() {
-    assertThatThrownBy(() -> customerRepository.findByCity("Hà Nội"))
+    assertThatThrownBy(() -> customerRepository.findByCity("Hanoi"))
             .isInstanceOf(IncorrectResultSizeDataAccessException.class);
 }
 ```
 
-Kiểm thử này giả định `findByCity` được khai báo trả về `Optional<Customer>` và dữ liệu test có ít nhất hai khách hàng ở Hà Nội. Nếu phương thức được khai báo trả về `List<Customer>`, kết quả nhiều dòng là hợp lệ và không nên kỳ vọng ngoại lệ này.
+This test assumes `findByCity` is declared to return `Optional<Customer>` and test data contains at least two customers in Hanoi. If the method is declared to return `List<Customer>`, multiple rows are valid and this exception should not be expected.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 |---|---|---|
-| Dùng `Optional<T>` cho truy vấn có thể trả nhiều node | Hợp đồng kết quả chỉ cho phép tối đa một entity | Dùng collection hoặc xác định quy tắc chọn một kết quả |
-| Dùng `Optional<List<T>>` cho truy vấn collection | Tạo hai cách biểu diễn không có dữ liệu | Trả `List<T>` và dùng danh sách rỗng |
-| Gọi `Optional.get()` khi chưa kiểm tra | Có thể ném `NoSuchElementException` | Dùng `orElseThrow`, `ifPresent` hoặc kiểm tra rỗng |
-| Cho rằng Optional tự loại bỏ bản ghi trùng | Optional không khử trùng kết quả query | Dùng `DISTINCT` nếu trùng cùng node hoặc sửa điều kiện truy vấn |
-| Dùng Optional cho thuộc tính không duy nhất | Nhiều node khác nhau cùng thỏa điều kiện | Dùng collection hoặc bổ sung uniqueness constraint nếu nghiệp vụ yêu cầu duy nhất |
-| Dùng `LIMIT 1` để che lỗi dữ liệu | Kết quả được chọn có thể không ổn định và che vi phạm duy nhất | Chỉ giới hạn khi có tiêu chí chọn rõ ràng |
-| Chỉ kiểm thử trường hợp tìm thấy một bản ghi | Không phát hiện hành vi rỗng hoặc nhiều kết quả | Kiểm thử đủ 0, 1 và nhiều kết quả |
+| Using `Optional<T>` for a query that can return multiple nodes | The result contract allows at most one entity | Use a collection or define a single-result selection rule |
+| Using `Optional<List<T>>` for a collection query | Creates two ways to represent missing data | Return `List<T>` and use an empty list |
+| Calling `Optional.get()` without checking | Can throw `NoSuchElementException` | Use `orElseThrow`, `ifPresent`, or check for emptiness |
+| Assuming `Optional` deduplicates records automatically | `Optional` does not deduplicate query results | Use `DISTINCT` if duplicates are the same node, or fix query filters |
+| Using `Optional` on a non-unique property | Multiple distinct nodes satisfy the predicate | Use a collection or add a uniqueness constraint if business rules require uniqueness |
+| Using `LIMIT 1` to hide data bugs | Chosen result may be unstable and masks uniqueness violations | Limit only when there is an explicit selection criterion |
+| Only testing the single-match case | Misses empty or multi-result behavior | Test 0, 1, and multiple results thoroughly |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Khi nào nên khai báo phương thức repository trả về `Optional<Customer>`?
-2. Nếu truy vấn collection không tìm thấy dữ liệu, Spring Data trả về giá trị nào?
-3. Vì sao `Optional<List<Customer>>` thường không cần thiết?
-4. `IncorrectResultSizeDataAccessException` xuất hiện trong trường hợp nào?
-5. Nếu Cypher trả cùng một node qua nhiều relationship, có thể dùng từ khóa nào để khử trùng node?
-6. Vì sao `DISTINCT` không bảo đảm truy vấn Optional chỉ có một kết quả khi nhiều node khác nhau cùng thỏa điều kiện?
-7. Khi nào nên dùng `ORDER BY` và `LIMIT 1`?
-8. Vì sao uniqueness constraint vẫn cần thiết dù repository đã trả về Optional?
+1. When should a repository method be declared to return `Optional<Customer>`?
+2. If a collection query finds no data, what value does Spring Data return?
+3. Why is `Optional<List<Customer>>` usually unnecessary?
+4. When does `IncorrectResultSizeDataAccessException` occur?
+5. If Cypher returns the same node across multiple relationships, which keyword can deduplicate the node?
+6. Why does `DISTINCT` not guarantee an `Optional` query returns only one result when multiple distinct nodes satisfy the condition?
+7. When should you use `ORDER BY` and `LIMIT 1`?
+8. Why is a uniqueness constraint still needed even when the repository already returns `Optional`?
 
-Hãy tạo hai repository method: một phương thức tìm khách hàng theo email trả về `Optional<Customer>`, và một phương thức tìm theo trạng thái trả về `List<Customer>`. Kiểm thử trường hợp không có dữ liệu, có một kết quả và nhiều kết quả. Sau đó thử khai báo một phương thức Optional theo thành phố có nhiều khách hàng để quan sát lỗi kích thước kết quả, rồi sửa bằng collection hoặc quy tắc chọn một kết quả rõ ràng.
+Create two repository methods: one that looks up a customer by email returning `Optional<Customer>`, and one that searches by status returning `List<Customer>`. Test the zero-result, single-result, and multi-result cases. Then try declaring an `Optional` method by city where multiple customers exist to observe the result-size exception, and fix it with a collection or an explicit single-result selection rule.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Commons — Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html)
 - [Spring Data Neo4j — Repository support](https://docs.spring.io/spring-data/neo4j/reference/repositories.html)

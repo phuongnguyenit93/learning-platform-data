@@ -1,24 +1,24 @@
-# Operation ở trạng thái in progress quá lâu hoặc không tìm thấy
+# Operation Stuck In Progress Too Long or Not Found
 
-Khi platform gửi yêu cầu provision, update, deprovision, bind hoặc unbind bất đồng bộ, service broker có thể trả kết quả tiếp nhận trước khi provider hoàn tất công việc. Platform sau đó truy vấn endpoint last_operation để biết operation còn chạy, đã thành công hay thất bại. Nếu broker liên tục trả in progress, platform có thể tiếp tục polling đến khi hết thời gian cho phép. Nếu endpoint trả 404 hoặc broker báo không tìm thấy operation, platform có thể hiểu nhầm rằng tài nguyên không tồn tại hoặc thao tác chưa từng được tạo.
+When the platform sends an asynchronous provision, update, deprovision, bind, or unbind request, a service broker can return an accepted response before the provider finishes the work. The platform then polls the `last_operation` endpoint to learn whether the operation is still running, has succeeded, or has failed. If the broker keeps returning `in progress`, the platform may keep polling until its allowed timeout expires. If the endpoint returns 404 or the broker reports the operation cannot be found, the platform may mistakenly conclude that the resource does not exist or the operation was never created.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, đây là nhóm sự cố cần điều tra từ đầu đến cuối: request OSB, operation record, outbox/queue, worker, provider và trạng thái mà platform đang lưu. Một operation bị treo không nhất thiết là provider đang chạy lâu; worker có thể đã chết, lease có thể hết hạn, event có thể chưa được publish hoặc kết quả provider đã hoàn tất nhưng broker chưa cập nhật database. Tương tự, “operation không tìm thấy” có thể do sai instance ID, sai operation token, dữ liệu bị xóa quá sớm, đọc nhầm database hoặc broker không lưu trạng thái trước khi trả 202 Accepted.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, this category of incidents requires end-to-end investigation: the OSB request, operation record, outbox/queue, worker, provider, and the state stored by the platform. A stuck operation does not necessarily mean the provider is taking a long time; the worker may have died, the lease may have expired, the event may not have been published, or the provider finished while the broker failed to update the database. Likewise, "operation not found" can stem from a wrong instance ID, wrong operation token, prematurely deleted data, reading the wrong database, or the broker failing to persist state before returning `202 Accepted`.
 
-Bài học này trình bày cách đọc hợp đồng polling của Open Service Broker API (OSB API), xác định endpoint và định danh đúng, phân biệt 404 với 410 Gone, điều tra operation đang chạy quá lâu, xử lý record bị mất và phục hồi an toàn. Các ví dụ dùng Spring Cloud Open Service Broker, Reactor và một kho trạng thái bền vững.
+This lesson covers how to read the Open Service Broker API (OSB API) polling contract, identify the exact endpoint and identifiers, distinguish 404 from `410 Gone`, investigate long-running operations, handle lost records, and recover safely. Examples use Spring Cloud Open Service Broker, Reactor, and a durable state store.
 
-## 1. Hiểu luồng asynchronous operation
+## 1. Understanding the Asynchronous Operation Flow
 
-Một operation bất đồng bộ thường có các bước:
+An asynchronous operation typically follows these steps:
 
-1. Platform gửi request đến broker.
-2. Broker xác thực request, kiểm tra idempotency và ghi nhận operation.
-3. Broker trả 202 Accepted nếu request có accepts_incomplete=true và công việc chưa hoàn tất.
-4. Platform gọi endpoint last_operation theo chu kỳ.
-5. Broker đọc trạng thái operation đã lưu và trả in progress, succeeded hoặc failed.
-6. Worker tiếp tục gọi provider, cập nhật tiến độ và ghi kết quả cuối.
-7. Platform dừng polling khi nhận succeeded hoặc failed.
+1. The platform sends a request to the broker.
+2. The broker authenticates the request, checks idempotency, and records the operation.
+3. The broker returns `202 Accepted` if the request includes `accepts_incomplete=true` and work is not yet complete.
+4. The platform periodically polls the `last_operation` endpoint.
+5. The broker reads the stored operation state and returns `in progress`, `succeeded`, or `failed`.
+6. The worker continues calling the provider, updates progress, and writes the final outcome.
+7. The platform stops polling upon receiving `succeeded` or `failed`.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -46,28 +46,28 @@ sequenceDiagram
     B-->>P: 200 state=succeeded
 ~~~
 
-Điểm quan trọng là platform và broker có hai góc nhìn:
+The key insight is that the platform and broker maintain two separate views:
 
-- Platform lưu service instance/binding và operation token mà broker trả về.
-- Broker lưu operation state, provider reference và kết quả thực tế.
+- The platform stores the service instance/binding and the operation token returned by the broker.
+- The broker stores the operation state, provider reference, and actual outcome.
 
-Hai phía phải liên kết được cùng một operation qua instance ID, binding ID và operation token. Nếu broker chỉ giữ trạng thái trong bộ nhớ của Pod hoặc thread xử lý request, lần polling tiếp theo có thể đến một replica khác và không tìm thấy dữ liệu.
+Both sides must correlate the same operation via instance ID, binding ID, and operation token. If the broker holds state only in Pod memory or on the request thread, the next poll may hit a different replica and fail to find the data.
 
-## 2. Xác định đúng endpoint đang được polling
+## 2. Identifying the Exact Endpoint Being Polled
 
-OSB API có endpoint riêng cho service instance và service binding.
+The OSB API defines separate endpoints for service instances and service bindings.
 
-| Loại operation | Endpoint last_operation |
+| Operation Type | `last_operation` Endpoint |
 |---|---|
-| Provision instance | GET /v2/service_instances/{instance_id}/last_operation |
-| Update instance | GET /v2/service_instances/{instance_id}/last_operation |
-| Deprovision instance | GET /v2/service_instances/{instance_id}/last_operation |
-| Create binding | GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation |
-| Delete binding | GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation |
+| Provision instance | `GET /v2/service_instances/{instance_id}/last_operation` |
+| Update instance | `GET /v2/service_instances/{instance_id}/last_operation` |
+| Deprovision instance | `GET /v2/service_instances/{instance_id}/last_operation` |
+| Create binding | `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation` |
+| Delete binding | `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation` |
 
-Không dùng endpoint instance để truy vấn trạng thái binding. Với binding, cả instance ID và binding ID đều phải đúng.
+Do not use the instance endpoint to query binding status. For bindings, both the instance ID and binding ID must be accurate.
 
-Ví dụ request last operation của instance:
+Example instance `last_operation` request:
 
 ~~~http
 GET /v2/service_instances/inst-8d31/last_operation?service_id=svc-postgres&plan_id=plan-standard&operation=provision-8d31
@@ -76,185 +76,185 @@ X-Broker-API-Request-Identity: req-5c12
 Authorization: Basic ...
 ~~~
 
-Ví dụ request last operation của binding:
+Example binding `last_operation` request:
 
 ~~~http
 GET /v2/service_instances/inst-8d31/service_bindings/bind-2a17/last_operation?service_id=svc-postgres&plan_id=plan-standard&operation=bind-2a17
 X-Broker-API-Version: 2.17
 ~~~
 
-Các ID trong ví dụ chỉ là dữ liệu minh họa. Khi điều tra, lấy URL thật từ access log đã được làm sạch hoặc trace của broker/platform. Không copy Authorization header hoặc credentials vào ticket.
+The IDs in these examples are illustrative data. During investigation, retrieve the real URL from sanitized access logs or broker/platform traces. Never copy `Authorization` headers or credentials into tickets.
 
-## 3. Các trường trong request cần đối chiếu
+## 3. Request Fields to Cross-Check
 
-Request last_operation có thể chứa các query parameter sau:
+A `last_operation` request may carry the following query parameters:
 
-| Trường | Ý nghĩa | Điểm cần kiểm tra |
+| Field | Meaning | What to Check |
 |---|---|---|
-| instance_id | ID service instance trong path | Có đúng ID mà broker đã ghi khi provision không |
-| binding_id | ID binding trong path binding endpoint | Có đúng binding của instance đó không |
-| service_id | ID service offering | Có khớp catalog/instance record không |
-| plan_id | ID service plan | Với update đổi plan, platform gửi plan ID trước update |
-| operation | Token do broker trả về trong response async | Có được lưu và percent-encode/decode nhất quán không |
-| X-Broker-API-Version | Phiên bản OSB API | Broker có hỗ trợ phiên bản platform gửi không |
-| X-Broker-API-Request-Identity | Định danh request nếu platform hỗ trợ | Dùng liên kết log và trace |
+| `instance_id` | Service instance ID in the path | Matches the ID recorded by the broker during provisioning |
+| `binding_id` | Binding ID in the binding endpoint path | Matches the exact binding of that instance |
+| `service_id` | Service offering ID | Matches the catalog/instance record |
+| `plan_id` | Service plan ID | For plan-changing updates, the platform sends the pre-update plan ID |
+| `operation` | Token returned by the broker in the async response | Stored and percent-encoded/decoded consistently |
+| `X-Broker-API-Version` | OSB API version | Supported by the broker |
+| `X-Broker-API-Request-Identity` | Request identity if supported by the platform | Used to correlate logs and traces |
 
-Một lỗi phổ biến là broker tạo operation token mới ở mỗi lần retry provision. OSB yêu cầu nếu response bất đồng bộ có trường operation, platform phải gửi lại chính giá trị đó khi polling. Token phải ổn định cho cùng operation.
+A common bug is generating a new operation token on every provision retry. OSB requires that if an async response contains an `operation` field, the platform must send that exact value back when polling. The token must remain stable for the same operation.
 
-Đối với update đổi plan, OSB quy định plan_id trong request last_operation là ID plan trước khi update. Nếu broker chỉ tra cứu theo plan mới, lookup có thể thất bại dù operation record vẫn tồn tại.
+For plan-changing updates, OSB specifies that `plan_id` in the `last_operation` request is the plan ID prior to the update. If the broker only queries by the new plan, the lookup can fail even though the operation record exists.
 
-### Percent-encoding của operation
+### Percent-Encoding of `operation`
 
-Nếu operation token chứa ký tự đặc biệt, platform gửi nó dưới dạng percent-encoded query parameter. Broker phải dùng giá trị đã được HTTP framework giải mã theo đúng một lần. Không tự decode lần thứ hai hoặc so sánh chuỗi đã encode với chuỗi lưu trong database.
+If the operation token contains special characters, the platform sends it as a percent-encoded query parameter. The broker must use the value decoded once by the HTTP framework. Do not decode it a second time or compare the encoded string against the string stored in the database.
 
-Ưu tiên operation token chỉ dùng ký tự unreserved như chữ, số, dấu gạch ngang và dấu gạch dưới. Điều này giảm lỗi khi đi qua proxy, router và query parser.
+Prefer operation tokens consisting only of unreserved characters such as letters, digits, hyphens, and underscores. This reduces errors across proxies, routers, and query parsers.
 
-## 4. Hợp đồng response của last_operation
+## 4. The `last_operation` Response Contract
 
-Khi truy vấn last_operation hợp lệ, broker trả HTTP 200 OK cùng JSON có state. OSB định nghĩa ba giá trị:
+When a `last_operation` query is valid, the broker returns HTTP `200 OK` with JSON containing `state`. OSB defines three values:
 
-| State | Ý nghĩa | Platform |
+| State | Meaning | Platform |
 |---|---|---|
-| in progress | Operation chưa kết thúc | Tiếp tục polling |
-| succeeded | Operation hoàn tất thành công | Dừng polling |
-| failed | Operation thất bại | Dừng polling |
+| `in progress` | Operation has not finished | Keep polling |
+| `succeeded` | Operation completed successfully | Stop polling |
+| `failed` | Operation failed | Stop polling |
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "state": "in progress",
-  "description": "Đang tạo database và cấu hình quyền truy cập."
+  "description": "Creating database and configuring access permissions."
 }
 ~~~
 
-Ví dụ kết thúc thành công:
+Successful completion example:
 
 ~~~json
 {
   "state": "succeeded",
-  "description": "Service instance đã sẵn sàng."
+  "description": "Service instance is ready."
 }
 ~~~
 
-Ví dụ thất bại:
+Failure example:
 
 ~~~json
 {
   "state": "failed",
-  "description": "Provider không thể hoàn tất thao tác."
+  "description": "Provider could not complete the operation."
 }
 ~~~
 
-Không tự tạo state như pending, running, completed hoặc error trong response OSB nếu không được framework ánh xạ về ba giá trị hợp lệ. Các trạng thái chi tiết hơn có thể tồn tại nội bộ, nhưng response phải dùng đúng enum của giao thức.
+Do not invent states such as `pending`, `running`, `completed`, or `error` in OSB responses unless mapped by the framework to the three valid values. More granular states can exist internally, but responses must use the exact protocol enum.
 
-Với update hoặc deprovision thất bại, response có thể cần thêm:
+For failed updates or deprovisions, the response may also need:
 
-- instance_usable: cho biết instance còn sử dụng được hay không.
-- update_repeatable: chỉ dành cho lỗi update, cho biết có thể lặp lại cùng update hay không.
+- `instance_usable`: indicates whether the instance is still usable.
+- `update_repeatable`: only for update failures, indicates whether the same update can be repeated.
 
-Không gửi hai field này cho lỗi operation khác. Giá trị phải phản ánh trạng thái thực tế của tài nguyên, không chỉ dựa vào exception class.
+Do not send these two fields for other operation errors. Their values must reflect the real state of the resource rather than relying solely on an exception class.
 
-## 5. Phân biệt 200, 400, 404 và 410 Gone
+## 5. Distinguishing 200, 400, 404, and 410 Gone
 
-Một trong những nguyên nhân khiến platform polling mãi hoặc xóa nhầm metadata là broker trả sai HTTP status.
+One reason platforms poll indefinitely or mistakenly delete metadata is that the broker returns the wrong HTTP status.
 
-| HTTP status | Ngữ nghĩa của OSB last_operation | Cách xử lý |
+| HTTP Status | OSB `last_operation` Semantics | Handling |
 |---|---|---|
-| 200 OK | Đọc và trả được trạng thái operation | Body phải có state hợp lệ |
-| 400 Bad Request | Request malformed hoặc thiếu dữ liệu bắt buộc | Kiểm tra URL, query parameter và API request |
-| 404 Not Found | Service instance hoặc service binding được truy vấn không tồn tại | Kiểm tra resource ID và record |
-| 410 Gone | Chỉ phù hợp với asynchronous delete khi broker xác nhận resource đã gone | Platform coi việc xóa là thành công và quên resource |
-| 5xx hoặc status khác | Lỗi hoặc response không hợp lệ theo contract | Platform có thể tiếp tục polling đến giới hạn |
+| `200 OK` | Successfully read and returned operation state | Body must contain a valid `state` |
+| `400 Bad Request` | Malformed request or missing required data | Check URL, query parameters, and API request |
+| `404 Not Found` | Queried service instance or service binding does not exist | Check resource IDs and records |
+| `410 Gone` | Appropriate only for asynchronous delete when broker confirms the resource is gone | Platform treats deletion as succeeded and forgets the resource |
+| `5xx` or other status | Error or contract-violating response | Platform may keep polling up to its limit |
 
-### Không dùng 404 chỉ vì không tìm thấy operation token
+### Do Not Return 404 Merely Because the Operation Token Was Not Found
 
-404 của endpoint instance last_operation có nghĩa service instance đang được truy vấn không tồn tại. Với endpoint binding last_operation, 404 có nghĩa binding được truy vấn không tồn tại.
+A 404 on the instance `last_operation` endpoint means the queried service instance does not exist. On the binding `last_operation` endpoint, 404 means the queried binding does not exist.
 
-OSB không định nghĩa 404 là “operation ID không tồn tại trong bảng operation”. Nếu instance vẫn tồn tại nhưng lookup theo operation token bị lỗi, cần điều tra correlation và state store. Không chuyển lỗi lookup nội bộ thành 404 một cách máy móc.
+OSB does not define 404 as "the operation ID is missing from the operation table." If the instance still exists but looking up the operation token fails, investigate correlation and the state store. Do not mechanically convert internal lookup failures into 404.
 
-### 410 Gone chỉ dành cho delete bất đồng bộ
+### `410 Gone` Is Only for Asynchronous Delete
 
-410 Gone phù hợp khi broker đã xác nhận resource được deprovision hoặc binding đã được xóa và platform đang tiếp tục poll kết quả delete. Platform phải xem 410 là thành công và xóa metadata resource tương ứng.
+`410 Gone` is appropriate when the broker has confirmed the resource was deprovisioned or the binding was deleted and the platform continues polling the delete result. The platform must treat 410 as success and delete the corresponding resource metadata.
 
-Không trả 410 cho provision hoặc update đang chạy. Không trả 410 cho deprovision chỉ vì broker mất operation record hoặc provider timeout. Nếu resource vẫn có thể tồn tại, broker phải giữ trạng thái để tiếp tục reconcile.
+Do not return 410 for an in-flight provision or update. Do not return 410 for a deprovision simply because the broker lost the operation record or the provider timed out. If the resource may still exist, the broker must preserve state to continue reconciling.
 
-### Giữ tombstone cho delete
+### Keeping a Tombstone for Delete
 
-Khi deprovision thành công, broker có thể cần xóa record instance chính để hoàn tất cleanup. Tuy nhiên, nếu xóa luôn operation record trước khi platform poll lần cuối, request last_operation có thể trả 404.
+When deprovision succeeds, the broker may need to delete the main instance record to finish cleanup. However, if it deletes the operation record before the platform's final poll, `last_operation` may return 404.
 
-Giải pháp là giữ tombstone hoặc bản ghi terminal đủ lâu. Tombstone chứa instance ID, operation ID, operation type, terminal state và thời điểm hoàn tất. Khi resource provider đã chắc chắn bị xóa, broker có thể trả succeeded hoặc 410 theo thiết kế và contract. Sau retention, dữ liệu mới được dọn theo policy.
+The solution is to keep a tombstone or terminal record long enough. The tombstone holds the instance ID, operation ID, operation type, terminal state, and completion timestamp. Once the provider resource is definitely deleted, the broker can return `succeeded` or `410` per design and contract. After the retention period, data is purged per policy.
 
-## 6. Vì sao operation bị in progress quá lâu?
+## 6. Why Does an Operation Stay `in progress` Too Long?
 
-Có nhiều nguyên nhân khác nhau. Không nên bắt đầu bằng việc tăng polling frequency hoặc gửi lại provision.
+There are many distinct causes. Do not begin by increasing polling frequency or resending the provision request.
 
-| Nhóm nguyên nhân | Dấu hiệu | Nơi kiểm tra |
+| Cause Group | Symptom | Where to Check |
 |---|---|---|
-| Provider thực sự xử lý lâu | Provider operation vẫn running và có tiến độ | Provider API/console |
-| Worker không chạy | Operation có state IN_PROGRESS nhưng heartbeat không đổi | Deployment, scheduler, queue consumer |
-| Event chưa publish | Outbox còn unpublished | Outbox publisher và transaction |
-| Message bị dead-letter | Queue có message lỗi hoặc hết retry | Queue/DLQ |
-| Worker bị mất lease | Lease hết hạn nhưng không có worker nhận lại | Lease table, lock và recovery scheduler |
-| Provider timeout không xác định | Broker không biết side effect đã xảy ra chưa | Provider request ID và reconciliation |
-| Kết quả không được persist | Provider thành công nhưng operation row vẫn in progress | Database transaction và worker logs |
-| Đọc dữ liệu cũ | Database primary đã terminal nhưng API vẫn thấy in progress | Read replica, cache và transaction isolation |
-| Sai correlation | Platform poll token khác token operation record | Response 202 và query operation |
-| Operation bị khóa | Worker khác giữ lock hoặc operation mutation xung đột | Lock/lease và concurrency policy |
-| Dependency không khả dụng | Database, secret manager hoặc provider lỗi | Connection pool, timeout và health |
+| Provider genuinely slow | Provider operation is still running and progressing | Provider API/console |
+| Worker not running | Operation state is `IN_PROGRESS` while heartbeat does not advance | Deployment, scheduler, queue consumer |
+| Event not published | Outbox still has unpublished entries | Outbox publisher and transaction |
+| Message dead-lettered | Queue has failed or retry-exhausted messages | Queue/DLQ |
+| Worker lost lease | Lease expired without another worker reclaiming | Lease table, locks, and recovery scheduler |
+| Indeterminate provider timeout | Broker does not know if side effects happened | Provider request ID and reconciliation |
+| Result not persisted | Provider succeeded but operation row stays `in progress` | Database transactions and worker logs |
+| Stale read | Primary DB is terminal but API still sees `in progress` | Read replicas, caches, and transaction isolation |
+| Wrong correlation | Platform polls a different token than the operation record | 202 response and operation query |
+| Operation locked | Another worker holds the lock or operation mutations conflict | Lock/lease and concurrency policy |
+| Dependency unavailable | Database, secret manager, or provider failing | Connection pools, timeouts, and health |
 
-Hãy phân biệt **operation chậm có tiến triển** với **operation không còn tiến triển**. Hai trường hợp cần hướng xử lý khác nhau.
+Distinguish **a slow operation making progress** from **an operation making no progress**. The two cases require different responses.
 
-## 7. Bắt đầu điều tra bằng một mốc thời gian
+## 7. Starting the Investigation with a Timeline
 
-Thu thập một timeline duy nhất cho operation:
+Assemble a single timeline for the operation:
 
-1. Thời điểm platform gửi request provision/update/delete/bind/unbind.
-2. Thời điểm broker nhận request và tạo operation record.
-3. Thời điểm broker commit operation và outbox.
-4. Thời điểm broker trả 202 Accepted.
-5. Thời điểm worker claim operation.
-6. Thời điểm gọi provider và nhận provider request/operation ID.
-7. Các heartbeat hoặc progress update.
-8. Thời điểm provider báo terminal.
-9. Thời điểm broker ghi terminal state.
-10. Các lần platform gọi last_operation và response tương ứng.
+1. Timestamp when the platform sent the provision/update/delete/bind/unbind request.
+2. Timestamp when the broker received the request and created the operation record.
+3. Timestamp when the broker committed the operation and outbox.
+4. Timestamp when the broker returned `202 Accepted`.
+5. Timestamp when the worker claimed the operation.
+6. Timestamp when the provider was called and provider request/operation ID received.
+7. Heartbeats or progress updates.
+8. Timestamp when the provider reported terminal state.
+9. Timestamp when the broker wrote the terminal state.
+10. Each platform `last_operation` poll and corresponding response.
 
-Dùng các ID để liên kết:
+Use these IDs to correlate:
 
-- service instance ID.
-- binding ID nếu có.
-- broker operation ID.
-- operation token trả cho platform.
-- provider operation/request ID.
-- correlation ID.
-- X-Broker-API-Request-Identity nếu platform gửi.
+- Service instance ID.
+- Binding ID, if applicable.
+- Broker operation ID.
+- Operation token returned to the platform.
+- Provider operation/request ID.
+- Correlation ID.
+- `X-Broker-API-Request-Identity` if sent by the platform.
 
-Đồng bộ thời gian giữa broker, database, worker và provider bằng NTP. Nếu timestamp lệch nhiều, log có thể khiến operator kết luận nhầm rằng worker chạy trước khi request được nhận hoặc provider đã kết thúc sau khi platform hết timeout.
+Synchronize clocks across broker, database, worker, and provider with NTP. If timestamps drift significantly, logs can mislead operators into thinking a worker ran before the request arrived or the provider finished after the platform timed out.
 
-Không ghi credentials hoặc request body nhạy cảm trong timeline. Chỉ dùng opaque reference và metadata được phép.
+Do not record credentials or sensitive request bodies in the timeline. Use only opaque references and permitted metadata.
 
-## 8. Quy trình chẩn đoán operation in progress
+## 8. Workflow for Diagnosing an `in progress` Operation
 
-Thực hiện theo thứ tự để tránh thay đổi state khi chưa hiểu nguyên nhân.
+Follow these steps in order to avoid mutating state before understanding the root cause.
 
-### Bước 1: Xác nhận request đầu tiên có thật sự asynchronous
+### Step 1: Confirm the Initial Request Was Truly Asynchronous
 
-Kiểm tra response của operation tạo ra lần polling:
+Inspect the response of the operation that initiated polling:
 
-- Có phải HTTP 202 Accepted không?
-- Request có accepts_incomplete=true không?
-- Response có operation token không?
-- Token có được lưu trong platform và broker không?
-- Instance ID/binding ID có khớp không?
+- Was it HTTP `202 Accepted`?
+- Did the request include `accepts_incomplete=true`?
+- Did the response include an operation token?
+- Was the token stored by both the platform and the broker?
+- Do the instance ID/binding ID match?
 
-Theo OSB, nếu broker không thể hoàn tất đồng bộ và request không có accepts_incomplete=true, broker phải trả 422 Unprocessable Entity với error AsyncRequired. Không trả 202 cho một request không cho phép async.
+Per OSB, if the broker cannot complete synchronously and the request lacks `accepts_incomplete=true`, the broker must return `422 Unprocessable Entity` with error `AsyncRequired`. Do not return 202 for a request that does not allow async.
 
-### Bước 2: Gọi last_operation trực tiếp bằng đúng thông tin
+### Step 2: Call `last_operation` Directly with Exact Details
 
-Trong môi trường được phép, dùng HTTP client hoặc curl để kiểm tra cùng endpoint, query và API version. Không ghi password trực tiếp vào shell history; dùng secret injection hoặc client có credential store.
+In an authorized environment, use an HTTP client or `curl` to test the exact endpoint, query, and API version. Do not put passwords directly in shell history; use secret injection or a client with a credential store.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl -i \
@@ -263,175 +263,175 @@ curl -i \
   "https://broker.example.com/v2/service_instances/inst-8d31/last_operation?service_id=svc-postgres&plan_id=plan-standard&operation=provision-8d31"
 ~~~
 
-Trong production, tránh bật shell tracing và tránh in biến chứa secret. Lệnh trên minh họa cách gọi; endpoint, API version và authentication phải khớp platform thực tế.
+In production, avoid enabling shell tracing or printing variables containing secrets. The command above illustrates how to call it; endpoint, API version, and authentication must match your real platform.
 
-Ghi nhận:
+Record:
 - HTTP status.
-- state trong JSON.
-- description.
-- Retry-After nếu có.
-- request identity/correlation reference.
-- response time.
+- `state` in JSON.
+- `description`.
+- `Retry-After` if present.
+- Request identity/correlation reference.
+- Response time.
 
-Nếu request trực tiếp trả succeeded nhưng platform vẫn báo in progress, kiểm tra cache, polling request khác instance ID hoặc platform đang dùng operation token cũ.
+If the direct call returns `succeeded` while the platform still reports `in progress`, check caching, whether the platform polls a different instance ID, or whether the platform is using an older operation token.
 
-### Bước 3: Kiểm tra operation record
+### Step 3: Inspect the Operation Record
 
-Tra cứu operation bằng instance ID và operation token. Kiểm tra:
+Look up the operation by instance ID and operation token. Check:
 
-- Có record không?
-- operation type có đúng không?
-- State hiện tại là gì?
-- started_at và updated_at có hợp lý không?
-- heartbeat gần nhất là lúc nào?
-- attempt_count có tăng không?
-- lease_owner và lease_until có hợp lệ không?
-- provider_operation_id đã được ghi chưa?
-- terminal result đã commit chưa?
+- Does the record exist?
+- Is the `operation_type` right?
+- What is the current state?
+- Are `started_at` and `updated_at` reasonable?
+- When was the most recent heartbeat?
+- Is `attempt_count` incrementing?
+- Are `lease_owner` and `lease_until` valid?
+- Has `provider_operation_id` been recorded?
+- Has the terminal result been committed?
 
-Nếu state IN_PROGRESS nhưng updated_at cũ hơn ngưỡng lease/heartbeat, đánh dấu operation cần phục hồi. Không tự đổi thành SUCCEEDED chỉ vì đã hết timeout.
+If state is `IN_PROGRESS` yet `updated_at` is older than the lease/heartbeat threshold, flag the operation for recovery. Do not flip it to `SUCCEEDED` just because a timeout elapsed.
 
-### Bước 4: Kiểm tra outbox và queue
+### Step 4: Inspect the Outbox and Queue
 
-Nếu broker dùng transactional outbox:
+If the broker uses a transactional outbox:
 
-- Có event cho operation không?
-- Event đã được publish chưa?
-- Publisher có lỗi serialization hoặc authentication không?
-- Message có nằm trong queue đúng không?
-- Có bị dead-letter không?
-- Consumer group có active worker không?
-- Message có bị redeliver liên tục không?
+- Does an event exist for the operation?
+- Has the event been published?
+- Does the publisher have serialization or authentication errors?
+- Is the message in the right queue?
+- Was it dead-lettered?
+- Does the consumer group have active workers?
+- Is the message being continuously redelivered?
 
-Nếu event chưa publish, khôi phục publisher theo cơ chế retry. Nếu message dead-letter, đọc error category và quyết định replay sau khi sửa nguyên nhân. Không xóa message hoặc operation record để làm sạch dashboard.
+If the event is unpublished, recover the publisher via its retry mechanism. If the message is dead-lettered, read the error category and replay only after fixing the root cause. Do not delete messages or operation records just to clean up dashboards.
 
-### Bước 5: Kiểm tra worker
+### Step 5: Inspect the Worker
 
-Xác nhận worker có nhận operation và tiến triển:
+Confirm whether a worker picked up the operation and is making progress:
 
-- Worker replica có healthy không?
-- Scheduler có bị disable do profile hoặc cấu hình không?
-- Lease có bị giữ bởi process đã chết không?
-- Worker có exception trước khi gọi provider không?
-- Có connection pool exhaustion không?
-- Thread/Reactive pipeline có bị block không?
-- Worker có retry vô hạn mà không cập nhật attempt/next_attempt_at không?
+- Are worker replicas healthy?
+- Is the scheduler disabled by a profile or configuration?
+- Is the lease held by a dead process?
+- Did the worker throw an exception before calling the provider?
+- Is there connection pool exhaustion?
+- Is a thread or reactive pipeline blocked?
+- Is the worker retrying infinitely without updating `attempt`/`next_attempt_at`?
 
-Với nhiều worker replica, kiểm tra cơ chế claim có atomic không. Hai worker không được thực hiện cùng side effect đồng thời chỉ vì lease hoặc lock được quản lý sai.
+With multiple worker replicas, check whether the claim mechanism is atomic. Two workers must not execute the same side effect concurrently because of mismanaged leases or locks.
 
-### Bước 6: Kiểm tra provider
+### Step 6: Inspect the Provider
 
-Tra cứu provider bằng external operation ID hoặc idempotency key:
+Query the provider using the external operation ID or idempotency key:
 
-- Provider chưa nhận request?
-- Provider đang chạy?
-- Provider đã thành công nhưng response bị mất?
-- Provider đã thất bại?
-- Resource đã tồn tại nhưng broker chưa lưu ID?
-- Provider đang rate-limit hoặc chờ quota?
-- Provider operation đã bị hủy thủ công?
+- Has the provider not received the request?
+- Is the provider still running?
+- Did the provider succeed while the response was lost?
+- Did the provider fail?
+- Does the resource already exist while the broker failed to save the ID?
+- Is the provider rate-limiting or waiting on quota?
+- Was the provider operation manually canceled?
 
-Nếu provider trả kết quả terminal nhưng broker chưa cập nhật, phục hồi từ kết quả đã xác minh. Nếu provider không xác định được kết quả, giữ state UNKNOWN/RECONCILIATION_REQUIRED và tiếp tục đối soát.
+If the provider reports a terminal result that the broker has not recorded, recover from the verified outcome. If the provider cannot determine the outcome, keep state as `UNKNOWN`/`RECONCILIATION_REQUIRED` and continue reconciling.
 
-### Bước 7: Đối chiếu với platform
+### Step 7: Reconcile with the Platform
 
-Cuối cùng so sánh response broker với trạng thái platform:
-- Platform đang poll đúng instance/binding?
-- Query operation có giống response ban đầu?
-- Có request retry tạo operation mới không?
-- Platform có dừng polling do hết maximum polling duration?
-- Có proxy/cache trả response cũ?
-- Có nhiều platform consumer dùng cùng broker và cùng resource ID không?
+Finally compare broker responses with platform state:
+- Is the platform polling the right instance/binding?
+- Does the `operation` query match the initial response?
+- Did a retry request create a new operation?
+- Did the platform stop polling because its maximum polling duration expired?
+- Is a proxy/cache serving a stale response?
+- Are multiple platform consumers sharing the same broker and the same resource ID?
 
-Không kết luận broker lỗi chỉ từ dòng “operation in progress” trên UI platform. Cần xem request và response last_operation thực tế.
+Do not conclude the broker is broken solely from an "operation in progress" line in the platform UI. Inspect actual `last_operation` requests and responses.
 
-## 9. Chẩn đoán operation không tìm thấy
+## 9. Diagnosing "Operation Not Found"
 
-“Không tìm thấy operation” thường xuất hiện ở một trong các tầng:
+"Operation not found" usually happens at one of these layers:
 
-1. Platform không tìm thấy service instance/binding.
-2. Broker không tìm thấy instance/binding trong database.
-3. Broker có instance nhưng không tìm thấy operation tương ứng.
-4. Worker không tìm thấy queue message.
-5. Provider không tìm thấy external operation.
-6. Một replica đọc sai database hoặc dữ liệu chưa được commit.
+1. The platform cannot find the service instance/binding.
+2. The broker cannot find the instance/binding in its database.
+3. The broker has the instance but cannot find the corresponding operation.
+4. The worker cannot find the queue message.
+5. The provider cannot find the external operation.
+6. A replica reads the wrong database or uncommitted data.
 
-Phân loại trước khi xử lý:
+Classify before acting:
 
-| Dấu hiệu | Khả năng | Hướng kiểm tra |
+| Symptom | Likely Cause | Where to Check |
 |---|---|---|
-| HTTP 404 từ instance last_operation | Instance không có trong broker hoặc sai ID | Instance store, tenant scope, path |
-| HTTP 404 từ binding last_operation | Binding không tồn tại | Binding store, instance ID và binding ID |
-| Instance tồn tại nhưng operation token lookup rỗng | Token mismatch, record bị xóa hoặc lưu sai | Response 202, query operation và retention |
-| Operation record có nhưng queue message không có | Outbox publish lỗi hoặc message đã ack | Outbox, queue, worker audit |
-| Queue message có nhưng provider operation không có | Worker chưa gọi provider hoặc request bị reject trước side effect | Worker logs và provider request logs |
-| Provider resource có nhưng broker không có instance | Side effect xảy ra trước khi state commit hoặc restore dữ liệu bị lệch | Provider tags/reference và reconciliation |
-| Chỉ một replica báo not found | Cấu hình datasource/schema hoặc cache khác nhau | Pod environment, DB endpoint, cache |
-| Sau deprovision mới xuất hiện 404 | Xóa operation record quá sớm | Tombstone và retention |
+| HTTP 404 from instance `last_operation` | Instance missing in broker or wrong ID | Instance store, tenant scope, path |
+| HTTP 404 from binding `last_operation` | Binding does not exist | Binding store, instance ID, and binding ID |
+| Instance exists but operation token lookup is empty | Token mismatch, deleted record, or mis-saved | 202 response, `operation` query, and retention |
+| Operation record exists but queue message is missing | Outbox publish failed or message already acked | Outbox, queue, worker audit |
+| Queue message exists but provider operation is missing | Worker has not called provider or request rejected before side effect | Worker logs and provider request logs |
+| Provider resource exists but broker lacks instance | Side effect happened before state commit or skewed data restore | Provider tags/references and reconciliation |
+| Only one replica reports not found | Divergent datasource/schema or cache config | Pod environment, DB endpoint, cache |
+| 404 appears only after deprovision | Operation record deleted too early | Tombstone and retention |
 
-### Kiểm tra instance ID và binding ID
+### Checking Instance ID and Binding ID
 
-ID trong path là giá trị platform đã gửi trong request provision/bind. Broker phải lưu nguyên định danh đó và dùng cùng quy tắc chuẩn hóa ở tất cả endpoint.
+The IDs in the path are the values the platform sent in the provision/bind request. The broker must store those identifiers verbatim and apply consistent normalization across all endpoints.
 
-Không:
-- lower-case ID nếu OSB/platform không quy định.
-- trim hoặc biến đổi ID tùy tiện.
-- dùng tên service instance thay cho ID.
-- tìm binding chỉ bằng binding ID mà bỏ qua instance ID và tenant/platform scope.
-- decode URL path nhiều lần.
+Do not:
+- Lowercase IDs unless OSB/platform specifies it.
+- Arbitrarily trim or transform IDs.
+- Use the service instance name in place of its ID.
+- Look up a binding by binding ID alone while ignoring instance ID and tenant/platform scope.
+- URL-decode paths multiple times.
 
-Nếu broker có nhiều platform, có thể cần namespace theo platform hoặc tenant. Cùng một ID có thể không được giả định duy nhất giữa các integration nếu broker tự đặt phạm vi định danh. Dữ liệu lookup phải áp dụng đúng scope đã lưu khi tạo instance.
+If a broker serves multiple platforms, namespacing by platform or tenant may be necessary. The same ID cannot be assumed unique across integrations if the broker scopes identifiers itself. Lookups must apply the exact scope saved when creating the instance.
 
-### Kiểm tra operation token
+### Checking the Operation Token
 
-Khi broker trả operation trong response async, token đó phải được lưu bền vững và dùng lại cho request retry cùng operation. Không tạo token ngẫu nhiên mới ở mỗi lần platform gửi lại PUT/DELETE.
+When the broker returns `operation` in an async response, that token must be persisted durably and reused for retries of the same operation. Do not generate a new random token each time the platform resends `PUT`/`DELETE`.
 
-Nếu query có operation:
-- so sánh sau khi framework đã parse URL.
-- không so sánh với chuỗi đã percent-encode.
-- kiểm tra token thuộc đúng instance và operation type.
-- không để operation token của instance khác truy cập record.
-- không dùng token làm bí mật hoặc cơ chế authorization.
+If the query contains `operation`:
+- Compare after the framework parses the URL.
+- Do not compare against the percent-encoded string.
+- Verify the token belongs to the right instance and operation type.
+- Prevent an operation token from another instance from accessing the record.
+- Do not treat the token as a secret or authorization mechanism.
 
-Nếu instance tồn tại nhưng token không khớp, đó là lỗi tương quan operation cần điều tra. Không trả 404 chỉ vì truy vấn token không tìm thấy.
+If the instance exists but the token mismatches, that is an operation correlation bug to investigate. Do not return 404 merely because the token query missed.
 
-## 10. Trường hợp instance đang provision nhưng endpoint khác trả 404
+## 10. Instance Provisioning While Another Endpoint Returns 404
 
-OSB có endpoint GET service instance khi catalog khai báo instances_retrievable=true. Endpoint fetch instance có thể trả 404 khi instance chưa tồn tại hoặc provision vẫn đang in progress. Điều này khác với endpoint last_operation.
+OSB defines a `GET` service instance endpoint when the catalog declares `instances_retrievable=true`. The fetch instance endpoint may return 404 when the instance does not yet exist or provisioning is still in progress. This differs from the `last_operation` endpoint.
 
-Phân biệt:
+Distinguish:
 
-| Endpoint | 404 có nghĩa |
+| Endpoint | Meaning of 404 |
 |---|---|
-| GET /v2/service_instances/{id} | Instance không tồn tại hoặc provision còn đang in progress |
-| GET /v2/service_instances/{id}/last_operation | Instance được poll không tồn tại |
-| GET /v2/service_instances/{id}/service_bindings/{binding_id}/last_operation | Binding được poll không tồn tại |
+| `GET /v2/service_instances/{id}` | Instance does not exist or provision is still in progress |
+| `GET /v2/service_instances/{id}/last_operation` | Polled instance does not exist |
+| `GET /v2/service_instances/{id}/service_bindings/{binding_id}/last_operation` | Polled binding does not exist |
 
-Nếu UI hoặc log chỉ ghi “404”, hãy lấy request path đầy đủ đã làm sạch trước khi kết luận. Một 404 từ fetch instance trong lúc provision có thể là hành vi theo contract; 404 từ last_operation có thể khiến platform không nhận được trạng thái cần thiết.
+If the UI or logs only say "404," retrieve the full sanitized request path before drawing conclusions. A 404 from fetch instance during provisioning can be contract-compliant behavior; a 404 from `last_operation` can prevent the platform from receiving needed status.
 
-## 11. State store và thứ tự commit
+## 11. State Store and Commit Ordering
 
-Một nguyên nhân quan trọng của operation không tìm thấy là broker trả 202 trước khi dữ liệu được commit.
+A primary cause of "operation not found" is the broker returning 202 before data is committed.
 
-Thứ tự sai:
+Wrong order:
 
-1. Nhận request.
-2. Trả 202.
-3. Tạo operation record bất đồng bộ.
-4. Database insert thất bại hoặc Pod restart.
-5. Platform poll và không tìm thấy operation.
+1. Receive request.
+2. Return 202.
+3. Create operation record asynchronously.
+4. Database insert fails or Pod restarts.
+5. Platform polls and cannot find the operation.
 
-Thứ tự đúng:
+Right order:
 
-1. Xác thực request và kiểm tra idempotency.
-2. Tạo instance/binding record ở trạng thái phù hợp.
-3. Tạo operation record với token ổn định.
-4. Ghi outbox event trong cùng transaction.
+1. Authenticate request and check idempotency.
+2. Create instance/binding record in the appropriate state.
+3. Create operation record with a stable token.
+4. Write outbox event in the same transaction.
 5. Commit transaction.
-6. Trả 202 Accepted cùng operation token.
-7. Publisher/worker thực thi công việc.
+6. Return `202 Accepted` with the operation token.
+7. Publisher/worker executes the work.
 
-Mẫu bảng operation minh họa:
+Illustrative operation table schema:
 
 ~~~sql
 CREATE TABLE broker_operation (
@@ -453,11 +453,11 @@ CREATE TABLE broker_operation (
 );
 ~~~
 
-Đây là schema minh họa. Cần bổ sung index, foreign key, unique constraint và tenant/platform scope phù hợp. Có thể đặt unique constraint trên operation token trong phạm vi broker, hoặc trên cặp instance ID + operation token nếu thiết kế cho phép nhiều platform.
+This is an illustrative schema. Add appropriate indexes, foreign keys, unique constraints, and tenant/platform scoping. A unique constraint can be placed on `operation_token` across the broker, or on `(instance_id, operation_token)` if the design spans multiple platforms.
 
-### Outbox phải được commit cùng operation
+### Outbox Must Be Committed with the Operation
 
-Nếu operation row được commit nhưng event không được publish, worker không chạy và platform thấy in progress mãi. Transactional outbox giải quyết khoảng trống giữa ghi database và publish message:
+If the operation row commits while the event fails to publish, no worker runs and the platform sees `in progress` forever. A transactional outbox bridges the gap between database writes and message publishing:
 
 ~~~sql
 CREATE TABLE broker_outbox (
@@ -470,71 +470,71 @@ CREATE TABLE broker_outbox (
 );
 ~~~
 
-Publisher đọc event chưa publish, gửi queue và đánh dấu published. Nếu publisher crash sau khi gửi nhưng trước khi đánh dấu, event có thể được gửi lại; worker phải idempotent.
+The publisher reads unpublished events, sends them to the queue, and marks them published. If the publisher crashes after sending but before marking, the event may be redelivered; workers must be idempotent.
 
-## 12. Kiểm tra worker lease và heartbeat
+## 12. Checking Worker Leases and Heartbeats
 
-Worker có thể chết sau khi claim operation. Nếu không có lease, operation có thể bị kẹt ở RUNNING mãi vì hệ thống nghĩ vẫn có worker sở hữu.
+A worker can die after claiming an operation. Without a lease, the operation can remain stuck in `RUNNING` indefinitely because the system assumes a worker still owns it.
 
-Một lease nên có:
-- worker ID.
-- lease_until.
-- heartbeat_at.
-- attempt_count.
-- trạng thái claim.
-- fencing/version token nếu cần ngăn worker cũ ghi đè worker mới.
+A lease should include:
+- Worker ID.
+- `lease_until`.
+- `heartbeat_at`.
+- `attempt_count`.
+- Claim status.
+- Fencing/version token if needed to stop an old worker from overwriting a new worker.
 
-Quy trình recovery:
+Recovery procedure:
 
-1. Tìm operation ở trạng thái RUNNING nhưng lease đã hết hạn.
-2. Kiểm tra worker owner còn sống hay không.
-3. Tra cứu provider để biết side effect đã xảy ra chưa.
-4. Nếu chưa thực hiện, claim lại operation và retry bằng cùng idempotency key.
-5. Nếu provider đang chạy, cập nhật provider operation reference và tiếp tục poll.
-6. Nếu provider đã thành công, ghi terminal result.
-7. Nếu provider đã thất bại, phân loại lỗi và quyết định retry/compensation.
+1. Find operations in `RUNNING` state with expired leases.
+2. Check whether the owner worker is still alive.
+3. Query the provider to see whether side effects occurred.
+4. If not executed, re-claim the operation and retry with the same idempotency key.
+5. If the provider is still running, update the provider operation reference and continue polling.
+6. If the provider succeeded, record the terminal result.
+7. If the provider failed, classify the error and decide on retry/compensation.
 
-Không reclaim lease chỉ dựa vào thời gian nếu provider request vẫn đang chạy và không idempotent. Worker cũ có thể vẫn tiếp tục sau network partition; fencing token hoặc compare-and-set giúp ngăn nó ghi state cũ sau khi worker mới đã nhận quyền.
+Do not reclaim a lease purely based on elapsed time if the provider request may still be running and is non-idempotent. The old worker could resume after a network partition; a fencing token or compare-and-set prevents it from writing stale state after a new worker takes over.
 
-## 13. Phân biệt timeout của từng lớp
+## 13. Distinguishing Timeouts Across Layers
 
-Một operation có thể bị ảnh hưởng bởi nhiều timeout:
+An operation can be affected by multiple timeouts:
 
-| Timeout | Ý nghĩa | Nếu quá ngắn |
+| Timeout | Meaning | If Too Short |
 |---|---|---|
-| Platform request timeout | Thời gian chờ response provision/update/delete | Platform retry trong khi broker vẫn đang xử lý |
-| Reverse proxy timeout | Thời gian proxy giữ HTTP request | Response bị cắt dù broker có thể đã trả |
-| Provider connect timeout | Thời gian thiết lập kết nối | Lỗi kết nối sớm |
-| Provider read timeout | Thời gian chờ response provider | Unknown outcome nếu provider đã thực hiện side effect |
-| Worker step timeout | Giới hạn một bước workflow | Step có thể bị retry khi chưa biết kết quả |
-| Operation deadline | Thời gian tối đa workflow được phép chạy | Operation cần chuyển sang terminal/repair policy |
-| Platform polling duration | Thời gian platform tiếp tục polling | Platform ngừng polling và coi operation thất bại |
+| Platform request timeout | Wait time for provision/update/delete response | Platform retries while the broker is still processing |
+| Reverse proxy timeout | Time the proxy keeps an HTTP request open | Response is cut off even though the broker may have replied |
+| Provider connect timeout | Time to establish connection | Early connection failures |
+| Provider read timeout | Wait time for provider response | Unknown outcome if provider already performed side effects |
+| Worker step timeout | Limit for a single workflow step | Step may be retried before knowing the outcome |
+| Operation deadline | Maximum time workflow is allowed to run | Operation must transition to terminal/repair policy |
+| Platform polling duration | How long the platform keeps polling | Platform stops polling and treats operation as failed |
 
-Không tăng tất cả timeout cùng lúc. Xác định lớp nào hết hạn trước và liệu provider có side effect hay chưa.
+Do not raise all timeouts simultaneously. Identify which layer expires first and whether the provider produced side effects.
 
-Với operation dài, dùng asynchronous OSB để trả 202 sớm. Request HTTP đầu tiên không nên chờ toàn bộ thời gian provider. Worker tiếp tục chạy; platform poll last_operation theo chu kỳ.
+For long operations, use asynchronous OSB to return 202 early. The initial HTTP request should not block for the entire provider duration. The worker continues executing while the platform polls `last_operation` periodically.
 
-## 14. Polling interval và maximum polling duration
+## 14. Polling Interval and Maximum Polling Duration
 
-OSB cho phép response last_operation có header Retry-After để hướng dẫn platform thời gian chờ trước lần poll kế tiếp. Header này giúp giảm request polling quá dày khi provider xử lý lâu.
+OSB allows a `last_operation` response to include a `Retry-After` header to guide how long the platform waits before the next poll. This header helps reduce excessive polling when the provider is slow.
 
-Catalog của service plan có thể công bố maximum_polling_duration, tính bằng giây. Platform có thể sử dụng giá trị này cùng giới hạn riêng của nó. Nếu maximum polling duration của platform hoặc plan đạt tới, platform SHOULD dừng polling và operation state được xem là failed theo spec.
+A service plan catalog can publish `maximum_polling_duration`, in seconds. The platform may use this value alongside its own limits. If the platform's or plan's maximum polling duration is reached, the platform SHOULD stop polling and the operation state is considered failed per spec.
 
-Broker nên:
-- Chọn duration phù hợp với đặc tính provider.
-- Không để operation in progress vượt thời hạn mà không có quyết định phục hồi.
-- Gửi Retry-After hợp lý khi cần.
-- Cập nhật progress description khi có thay đổi thực sự.
-- Đưa operation quá hạn sang timeout/reconciliation/manual repair policy.
-- Không dùng polling interval quá ngắn như cách tạo thêm tải lên database.
+The broker should:
+- Choose durations suited to the provider's characteristics.
+- Not allow operations to stay `in progress` past deadlines without a recovery decision.
+- Send an appropriate `Retry-After` when needed.
+- Update the progress `description` when meaningful progress occurs.
+- Transition overdue operations to a timeout/reconciliation/manual-repair policy.
+- Avoid ultra-short polling intervals that create extra load on the database.
 
-Không giả định mọi platform dùng cùng polling interval hoặc cùng maximum duration. Đối chiếu giá trị catalog, platform config và log thực tế.
+Do not assume every platform uses the same polling interval or maximum duration. Cross-check catalog values, platform configuration, and actual logs.
 
-## 15. Cách triển khai getLastOperation trong Spring Cloud Open Service Broker
+## 15. Implementing `getLastOperation` in Spring Cloud Open Service Broker
 
-Nếu broker hỗ trợ asynchronous create, update hoặc delete service instance, cần triển khai getLastOperation trong ServiceInstanceService. Nếu hỗ trợ asynchronous create/delete binding, triển khai getLastOperation trong ServiceInstanceBindingService.
+If the broker supports asynchronous create, update, or delete of service instances, implement `getLastOperation` in `ServiceInstanceService`. If it supports asynchronous create/delete of bindings, implement `getLastOperation` in `ServiceInstanceBindingService`.
 
-Spring Cloud Open Service Broker dùng Reactor Mono cho API reactive. Ví dụ skeleton cho service instance:
+Spring Cloud Open Service Broker uses Reactor `Mono` for its reactive API. Example skeleton for a service instance:
 
 ~~~java
 @Service
@@ -601,315 +601,315 @@ public class BrokerServiceInstanceService
 }
 ~~~
 
-Đây là skeleton minh họa. OperationStore và BrokerOperationState là abstraction nội bộ. Trong triển khai thật, khi không tìm thấy operation phải phân biệt:
-- Instance không tồn tại.
-- Instance tồn tại nhưng operation token không khớp.
-- Operation record đã được archive.
-- Instance đang được deprovision và có tombstone.
-- Dữ liệu state store đang không khả dụng.
+This is an illustrative skeleton. `OperationStore` and `BrokerOperationState` are internal abstractions. In a real implementation, when an operation is not found, distinguish:
+- Instance does not exist.
+- Instance exists but operation token mismatches.
+- Operation record has been archived.
+- Instance is being deprovisioned and has a tombstone.
+- State store is unavailable.
 
-Không dùng một nhánh empty chung để trả 404 cho mọi trường hợp.
+Do not use a single empty branch to return 404 for all cases.
 
-Với binding, implement getLastOperation(GetLastServiceBindingOperationRequest) trong ServiceInstanceBindingService và trả GetLastServiceBindingOperationResponse với ba state tương ứng. Lookup phải dùng cả instance ID và binding ID.
+For bindings, implement `getLastOperation(GetLastServiceBindingOperationRequest)` in `ServiceInstanceBindingService` and return `GetLastServiceBindingOperationResponse` with the three corresponding states. Lookups must use both instance ID and binding ID.
 
-### Không subscribe thủ công trong getLastOperation
+### Do Not Manually Subscribe Inside `getLastOperation`
 
-Phương thức chỉ đọc trạng thái đã lưu và trả Mono. Không gọi subscribe() hoặc khởi chạy provider workflow mới trong mỗi lần polling. Platform có thể gọi endpoint nhiều lần; polling phải nhẹ, idempotent và không tạo side effect.
+The method only reads stored state and returns a `Mono`. Do not call `subscribe()` or launch a new provider workflow on each poll. The platform may call the endpoint many times; polling must be lightweight, idempotent, and free of side effects.
 
-## 16. Ví dụ trạng thái nội bộ và ánh xạ ra OSB
+## 16. Internal States and Mapping to OSB
 
-Broker có thể dùng nhiều trạng thái nội bộ hơn ba state của OSB:
+A broker can maintain more internal states than the three OSB states:
 
-| State nội bộ | State trả platform | Ý nghĩa |
+| Internal State | State Returned to Platform | Meaning |
 |---|---|---|
-| ACCEPTED | in progress | Đã ghi nhận request |
-| QUEUED | in progress | Đang chờ worker |
-| RUNNING | in progress | Worker đang thực hiện |
-| WAITING_PROVIDER | in progress | Provider đang xử lý |
-| RETRY_WAIT | in progress | Chờ retry có giới hạn |
-| RECONCILIATION_REQUIRED | in progress | Cần xác định side effect |
-| COMPENSATING | in progress | Đang thu hồi side effect sau lỗi |
-| SUCCEEDED | succeeded | Operation hoàn tất |
-| FAILED | failed | Operation thất bại theo kết quả đã xác định |
-| NEEDS_MANUAL_REPAIR | failed | Operation không thể tiếp tục tự động, đã bàn giao vận hành |
+| `ACCEPTED` | `in progress` | Request recorded |
+| `QUEUED` | `in progress` | Waiting for a worker |
+| `RUNNING` | `in progress` | Worker executing |
+| `WAITING_PROVIDER` | `in progress` | Provider processing |
+| `RETRY_WAIT` | `in progress` | Waiting for bounded retry |
+| `RECONCILIATION_REQUIRED` | `in progress` | Need to determine side effects |
+| `COMPENSATING` | `in progress` | Rolling back side effects after failure |
+| `SUCCEEDED` | `succeeded` | Operation complete |
+| `FAILED` | `failed` | Operation failed with confirmed outcome |
+| `NEEDS_MANUAL_REPAIR` | `failed` | Operation cannot continue automatically; handed off to operations |
 
-NEEDS_MANUAL_REPAIR không phải state OSB. Nếu broker trả failed, cần mô tả rõ rằng thao tác không thành công và cung cấp support reference. Cleanup nội bộ có thể tiếp tục bằng một workflow riêng được theo dõi, nhưng không giữ platform polling in progress vô thời hạn.
+`NEEDS_MANUAL_REPAIR` is not an OSB state. If the broker returns `failed`, clearly describe that the operation did not succeed and include a support reference. Internal cleanup can continue via a separate tracked workflow without keeping platform polling `in progress` indefinitely.
 
-Không ánh xạ UNKNOWN thành succeeded. Khi provider chưa xác định kết quả, tiếp tục reconciliation trong giới hạn operation deadline.
+Do not map `UNKNOWN` to `succeeded`. When the provider outcome is still undetermined, keep reconciling within the operation deadline.
 
-## 17. Xử lý async retry và idempotency
+## 17. Handling Async Retries and Idempotency
 
-Platform có thể gửi lại request ban đầu do mất response, timeout hoặc retry ở tầng HTTP. Broker phải nhận ra request lặp và trả lại cùng operation đang chạy.
+The platform may resend the initial request due to lost responses, timeouts, or HTTP-layer retries. The broker must recognize duplicate requests and return the same in-flight operation.
 
-Đối với provision:
-- Dùng instance ID và request fingerprint để xác định request lặp.
-- Lưu operation token ổn định.
-- Nếu instance chưa provision xong, request PUT gửi lại phải trả 202 Accepted với cùng operation.
-- Không trả 200 OK chỉ vì instance record đã được tạo trong database trong khi provider chưa sẵn sàng.
-- Nếu cùng instance ID nhưng attributes khác, xử lý conflict theo OSB.
+For provisioning:
+- Use instance ID and request fingerprint to detect duplicate requests.
+- Persist a stable operation token.
+- If the instance has not finished provisioning, a resent `PUT` request must return `202 Accepted` with the same operation.
+- Do not return `200 OK` merely because the instance record was created in the database while the provider is not yet ready.
+- If the same instance ID has conflicting attributes, handle conflict per OSB.
 
-Đối với binding:
-- Dùng cặp instance ID và binding ID để xác định binding.
-- Lưu operation token và trạng thái binding.
-- Nếu create binding bất đồng bộ, platform poll binding last_operation.
-- Không tạo credentials mới mỗi lần retry cùng một binding request.
+For bindings:
+- Use the `(instance_id, binding_id)` pair to identify the binding.
+- Persist the operation token and binding state.
+- If binding creation is asynchronous, the platform polls binding `last_operation`.
+- Do not generate new credentials on each retry of the same binding request.
 
-Đối với update/deprovision:
-- Serialize mutation trên cùng resource nếu broker không hỗ trợ concurrency.
-- Trả ConcurrencyError theo OSB khi request xung đột.
-- Không cho worker cũ ghi đè kết quả operation mới hơn.
+For updates/deprovisions:
+- Serialize mutations on the same resource if the broker does not support concurrency.
+- Return `ConcurrencyError` per OSB when requests conflict.
+- Prevent stale workers from overwriting newer operation results.
 
-Một idempotency key ổn định có thể được tạo từ operation ID và step key. Không sinh key mới ở mỗi lần retry.
+A stable idempotency key can be built from operation ID and step key. Do not generate a new key on every retry.
 
-## 18. Khôi phục khi operation record thực sự bị mất
+## 18. Recovering When an Operation Record Is Truly Lost
 
-Nếu instance còn tồn tại nhưng operation record bị mất, không được tạo lại tài nguyên ngay. Thực hiện reconciliation:
+If an instance exists while its operation record is lost, do not recreate the resource immediately. Reconcile instead:
 
-1. Dừng các request mutation mới trên instance nếu trạng thái chưa rõ.
-2. Tra cứu provider theo external reference, instance tag hoặc idempotency key.
-3. Kiểm tra audit/outbox/event history và backup state store.
-4. Xác định operation đã hoàn tất, đang chạy hay chưa từng được thực hiện.
-5. Khôi phục operation record từ dữ liệu có thẩm quyền nếu có.
-6. Nếu không thể khôi phục chính xác, tạo recovery operation mới có liên kết đến operation cũ và ghi audit.
-7. Chỉ tiếp tục retry hoặc compensation sau khi xác minh ownership và side effect.
+1. Pause new mutation requests on the instance if its state is unclear.
+2. Query the provider by external reference, instance tag, or idempotency key.
+3. Inspect audit/outbox/event history and state store backups.
+4. Determine whether the operation completed, is running, or never ran.
+5. Restore the operation record from authoritative data if available.
+6. If exact recovery is not possible, create a new recovery operation linked to the old one and write an audit entry.
+7. Only proceed with retries or compensation after verifying ownership and side effects.
 
-Không tạo operation token giả để làm platform ngừng polling nếu không có bằng chứng về kết quả. Nếu operation không thể xác định trong thời hạn, chuyển sang failure/recovery policy rõ ràng và thông báo cho operator.
+Do not fabricate an operation token just to make the platform stop polling without evidence of the outcome. If the operation cannot be determined within the deadline, transition to an explicit failure/recovery policy and alert operators.
 
-### Khôi phục record đã xóa nhầm
+### Recovering Accidentally Deleted Records
 
-Nếu database có point-in-time recovery hoặc backup, có thể trích xuất đúng record cần phục hồi. Không restore toàn bộ database production chỉ để lấy một operation row nếu việc đó sẽ ghi đè thay đổi mới. Dùng quy trình restore vào môi trường tạm, đối chiếu rồi merge record theo khóa và version.
+If the database supports point-in-time recovery or backups, extract the exact record needing recovery. Do not restore the entire production database just to recover one operation row if doing so would overwrite newer changes. Restore into a temporary environment, verify, and merge the record by key and version.
 
-Nếu có audit log hoặc event store, có thể dựng lại state từ các event đã commit. Event replay phải idempotent và có checkpoint để không chạy lại side effect provider.
+If audit logs or an event store exist, state can be reconstructed from committed events. Event replay must be idempotent and checkpointed so provider side effects are not re-executed.
 
-## 19. Deprovision bị mất record và orphan resource
+## 19. Deprovision Missing Record and Orphan Resources
 
-Một tình huống đặc biệt là delete service instance đã bắt đầu, broker xóa record instance rồi platform vẫn poll last_operation. Nếu broker không giữ tombstone, endpoint có thể trả 404 và platform không biết delete đã hoàn tất hay chưa.
+A special case occurs when service instance deletion begins, the broker deletes the instance record, and the platform continues polling `last_operation`. If the broker did not retain a tombstone, the endpoint may return 404 and the platform cannot tell whether deletion completed.
 
-Cách xử lý:
-- Chỉ xóa instance record chính sau khi provider resource được xác nhận đã xóa.
-- Giữ operation/tombstone để phục vụ last_operation.
-- Nếu tài nguyên đã gone và operation là asynchronous delete, có thể trả 410 Gone theo OSB.
-- Nếu provider chưa xác nhận xóa, tiếp tục trả in progress hoặc failed theo state thực.
-- Reconcile orphan resources bằng external reference và ownership metadata.
+Handling:
+- Delete the main instance record only after the provider resource is confirmed deleted.
+- Keep the operation/tombstone to serve `last_operation`.
+- If the resource is already gone and the operation is an asynchronous delete, you may return `410 Gone` per OSB.
+- If the provider has not confirmed deletion, keep returning `in progress` or `failed` according to actual state.
+- Reconcile orphan resources via external references and ownership metadata.
 
-Với asynchronous provision thất bại, platform có thể cần orphan mitigation. Broker cần lưu đủ thông tin provider resource để xác định và thu hồi tài nguyên đã tạo một phần. Không xóa operation history ngay khi trả failed.
+For failed asynchronous provisions, the platform may require orphan mitigation. The broker must retain enough provider resource details to locate and clean up partially created resources. Do not delete operation history immediately upon returning `failed`.
 
-## 20. Cache và read replica có thể làm state cũ
+## 20. Caches and Read Replicas Serving Stale State
 
-Nếu API Pod đọc operation từ read replica hoặc cache, nó có thể thấy IN_PROGRESS dù primary database đã lưu SUCCEEDED.
+If an API Pod reads operations from a read replica or cache, it may see `IN_PROGRESS` even after the primary database saved `SUCCEEDED`.
 
-Kiểm tra:
-- Query last_operation có đọc primary hay read replica?
-- Cache key có bao gồm instance ID và operation token?
-- Cache TTL có dài hơn polling interval không?
-- Worker update có invalidate cache không?
-- Transaction isolation có giữ snapshot cũ?
-- Replica lag có vượt thời gian bình thường không?
+Check:
+- Does the `last_operation` query read from the primary or a read replica?
+- Does the cache key include both instance ID and operation token?
+- Is the cache TTL longer than the polling interval?
+- Do worker updates invalidate the cache?
+- Is transaction isolation holding an old snapshot?
+- Is replica lag exceeding normal bounds?
 
-last_operation thường cần dữ liệu trạng thái mới nhất. Tránh cache response in progress lâu. Nếu dùng cache, TTL phải ngắn và invalidation phải được kiểm thử. Với terminal state, giữ dữ liệu bền vững trong operation store thay vì phụ thuộc cache.
+`last_operation` usually needs the freshest state data. Avoid caching `in progress` responses for long. If caching is used, keep TTL short and test invalidation. For terminal states, rely on durable storage in the operation store rather than cache retention.
 
-Không dùng sticky session để che lỗi đọc replica. Request kế tiếp có thể đến Pod khác; tất cả replica phải đọc được cùng state có thẩm quyền.
+Do not use sticky sessions to mask replica read errors. The next request may land on another Pod; every replica must be able to read the same authoritative state.
 
-## 21. Quan sát operation để phát hiện sớm
+## 21. Observing Operations for Early Detection
 
-Metric hữu ích:
+Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| broker_operation_in_progress | Số operation đang chạy theo type |
-| broker_operation_age_seconds | Tuổi operation hiện tại |
-| broker_operation_last_progress_age_seconds | Thời gian từ lần progress gần nhất |
-| broker_operation_not_found_total | Số lần lookup không tìm thấy resource/operation |
-| broker_operation_timeout_total | Số operation vượt deadline |
-| broker_worker_lease_expired_total | Số lease hết hạn |
-| broker_outbox_unpublished | Event chưa publish |
-| broker_queue_lag_seconds | Độ trễ xử lý queue |
-| broker_provider_operation_age_seconds | Tuổi provider operation |
-| broker_last_operation_latency | Thời gian phản hồi polling |
+| `broker_operation_in_progress` | Running operations by type |
+| `broker_operation_age_seconds` | Age of active operations |
+| `broker_operation_last_progress_age_seconds` | Time since the latest progress update |
+| `broker_operation_not_found_total` | Lookups that failed to find resource/operation |
+| `broker_operation_timeout_total` | Operations exceeding deadline |
+| `broker_worker_lease_expired_total` | Expired leases |
+| `broker_outbox_unpublished` | Unpublished outbox events |
+| `broker_queue_lag_seconds` | Queue processing lag |
+| `broker_provider_operation_age_seconds` | Age of provider operations |
+| `broker_last_operation_latency` | Polling response latency |
 
-Alert nên dựa trên tuổi operation và thiếu heartbeat, không chỉ dựa trên tổng số operation in progress. Một operation provider chạy 15 phút có thể bình thường với plan lớn; một operation 2 phút không có heartbeat có thể đáng điều tra.
+Alerts should trigger on operation age and missing heartbeats, not just total `in progress` counts. A 15-minute provider operation may be normal for a large plan, whereas a 2-minute operation with no heartbeat warrants investigation.
 
-Log mỗi transition:
-- operation ID.
-- instance/binding ID đã được bảo vệ.
-- operation token dạng opaque hoặc hash nếu phù hợp.
-- state trước và sau.
-- worker ID.
-- provider operation ID an toàn.
-- attempt count.
-- thời gian và error category.
+Log every transition:
+- Operation ID.
+- Protected instance/binding ID.
+- Opaque or hashed operation token if appropriate.
+- Previous and new states.
+- Worker ID.
+- Safe provider operation ID.
+- Attempt count.
+- Duration and error category.
 
-Không log credentials, Authorization header, request body hoặc secret.
+Do not log credentials, `Authorization` headers, request bodies, or secrets.
 
-## 22. Các kịch bản troubleshooting thường gặp
+## 22. Common Troubleshooting Scenarios
 
-### Kịch bản A: Operation in progress, worker không hoạt động
+### Scenario A: Operation `in progress`, Worker Not Active
 
-Dấu hiệu:
-- operation state RUNNING.
-- heartbeat không đổi.
-- queue không còn message hoặc message đã dead-letter.
-- không có provider operation ID.
+Symptoms:
+- Operation state `RUNNING`.
+- Heartbeat does not advance.
+- Queue has no message or message is dead-lettered.
+- No provider operation ID.
 
-Cách xử lý:
-1. Kiểm tra worker deployment/scheduler.
-2. Kiểm tra outbox publish status.
-3. Kiểm tra lease hết hạn.
-4. Claim lại operation bằng recovery worker.
-5. Dùng cùng idempotency key.
-6. Ghi audit cho lần phục hồi.
+Handling:
+1. Check worker deployment/scheduler.
+2. Check outbox publish status.
+3. Check expired leases.
+4. Re-claim the operation with a recovery worker.
+5. Use the same idempotency key.
+6. Record an audit entry for the recovery.
 
-Không sửa state trực tiếp thành SUCCEEDED.
+Do not edit state directly to `SUCCEEDED`.
 
-### Kịch bản B: Provider thành công nhưng broker vẫn in progress
+### Scenario B: Provider Succeeded, Broker Still `in progress`
 
-Dấu hiệu:
-- provider resource tồn tại.
-- provider operation terminal success.
-- operation database vẫn RUNNING.
+Symptoms:
+- Provider resource exists.
+- Provider operation reached terminal success.
+- Database operation remains `RUNNING`.
 
-Cách xử lý:
-1. Xác minh provider resource thuộc đúng instance/operation.
-2. Lấy external resource ID và provider operation result.
-3. Chạy recovery handler để ghi kết quả vào state store.
-4. Commit terminal state.
-5. Kiểm tra endpoint last_operation trả succeeded.
-6. Kiểm tra platform đã dừng polling.
+Handling:
+1. Verify the provider resource belongs to the right instance/operation.
+2. Retrieve the external resource ID and provider operation result.
+3. Run the recovery handler to persist the result to the state store.
+4. Commit the terminal state.
+5. Verify the `last_operation` endpoint returns `succeeded`.
+6. Verify the platform stopped polling.
 
-Không gọi create lần nữa.
+Do not call create again.
 
-### Kịch bản C: Platform poll operation token khác broker
+### Scenario C: Platform Polls a Different Operation Token Than the Broker
 
-Dấu hiệu:
-- response 202 có token A.
-- query last_operation có operation B.
-- instance vẫn tồn tại.
+Symptoms:
+- 202 response returned token A.
+- `last_operation` query sends `operation=B`.
+- Instance still exists.
 
-Cách xử lý:
-1. Kiểm tra serialization response.
-2. Kiểm tra URL encoding/decoding.
-3. Kiểm tra proxy có rewrite query không.
-4. Kiểm tra retry tạo token mới không.
-5. Sửa mapping để token ổn định.
-6. Không trả 404 cho instance đang tồn tại chỉ vì token mismatch.
+Handling:
+1. Check response serialization.
+2. Check URL encoding/decoding.
+3. Check whether a proxy rewrites query strings.
+4. Check whether retries generate a new token.
+5. Fix mapping so tokens remain stable.
+6. Do not return 404 for an existing instance solely due to token mismatch.
 
-### Kịch bản D: Deprovision đã xóa provider nhưng platform nhận 404
+### Scenario D: Deprovision Deleted Provider Resource, Platform Receives 404
 
-Dấu hiệu:
-- provider xác nhận resource đã xóa.
-- instance row đã bị xóa.
-- operation row cũng bị xóa.
-- platform vẫn poll last_operation.
+Symptoms:
+- Provider confirms the resource was deleted.
+- Instance row was deleted.
+- Operation row was also deleted.
+- Platform still polls `last_operation`.
 
-Cách xử lý:
-1. Khôi phục bằng tombstone nếu còn audit.
-2. Xác nhận delete đã hoàn tất.
-3. Trả terminal state hoặc 410 Gone theo OSB semantics.
-4. Thiết lập retention để không xóa operation quá sớm.
-5. Bổ sung test polling sau deprovision.
+Handling:
+1. Restore via tombstone if audit logs remain.
+2. Confirm deletion completed.
+3. Return terminal state or `410 Gone` per OSB semantics.
+4. Configure retention so operations are not deleted prematurely.
+5. Add tests for polling after deprovision.
 
-### Kịch bản E: Một Pod trả in progress, Pod khác trả not found
+### Scenario E: One Pod Returns `in progress`, Another Returns `not found`
 
-Dấu hiệu:
-- cùng request, kết quả khác theo Pod.
-- cấu hình datasource hoặc cache không đồng nhất.
+Symptoms:
+- Same request gives different results depending on Pod.
+- Divergent datasource or cache configuration.
 
-Cách xử lý:
-1. So sánh env/config của các Pod.
-2. Kiểm tra database/schema/tenant routing.
-3. Kiểm tra cache và read replica.
-4. Bảo đảm tất cả replica dùng cùng state store.
-5. Kiểm tra migration đã chạy trên schema đúng.
-6. Không dùng sticky session làm giải pháp lâu dài.
+Handling:
+1. Compare Pod environment variables/configuration.
+2. Check database/schema/tenant routing.
+3. Check caches and read replicas.
+4. Ensure all replicas point to the same state store.
+5. Confirm migrations ran against the right schema.
+6. Do not use sticky sessions as a long-term fix.
 
-## 23. Quy trình phục hồi an toàn
+## 23. Safe Recovery Procedure
 
-Khi operation bị treo hoặc không tìm thấy, hãy áp dụng thứ tự:
+When an operation is stuck or not found, follow this order:
 
-1. Thu thập instance ID, binding ID, operation token, correlation ID và provider reference.
-2. Xác nhận endpoint, query parameter và OSB API version.
-3. Đọc operation store trên nguồn dữ liệu có thẩm quyền.
-4. Kiểm tra outbox, queue, worker lease và heartbeat.
-5. Tra cứu provider để xác định side effect.
-6. Chọn retry, reconcile, compensation hoặc manual repair.
-7. Ghi state transition và audit.
-8. Gọi last_operation và xác nhận response đúng contract.
-9. Kiểm tra platform dừng polling khi nhận terminal state.
-10. Giữ terminal record/tombstone theo retention.
+1. Collect instance ID, binding ID, operation token, correlation ID, and provider reference.
+2. Confirm endpoint, query parameters, and OSB API version.
+3. Read the operation store from the authoritative data source.
+4. Inspect outbox, queue, worker lease, and heartbeat.
+5. Query the provider to determine side effects.
+6. Choose retry, reconcile, compensation, or manual repair.
+7. Record the state transition and audit log.
+8. Call `last_operation` and verify the response follows the contract.
+9. Verify the platform stops polling upon receiving the terminal state.
+10. Retain terminal records/tombstones per retention policy.
 
-Không:
-- Xóa operation row để dừng cảnh báo.
-- Trả succeeded chỉ để platform ngừng polling.
-- Trả 410 khi provider resource có thể vẫn tồn tại.
-- Trả 404 chỉ vì operation token lookup bị lỗi.
-- Gửi lại create/delete khi kết quả provider chưa xác định.
-- Sửa database bằng SQL không có audit hoặc không qua recovery procedure.
+Do not:
+- Delete operation rows to silence alerts.
+- Return `succeeded` just to make the platform stop polling.
+- Return 410 when the provider resource may still exist.
+- Return 404 solely because operation token lookup failed.
+- Re-send create/delete when the provider outcome is undetermined.
+- Modify the database via raw SQL without audit trails or outside the recovery procedure.
 
-Nếu phải thao tác thủ công, ghi người thực hiện, thời điểm, bằng chứng provider và kết quả. Sau manual repair, cập nhật broker state để worker không tiếp tục xử lý một operation đã được giải quyết.
+If manual intervention is necessary, record the actor, timestamp, provider evidence, and outcome. After manual repair, update broker state so workers do not keep processing an already-resolved operation.
 
-## 24. Kiểm thử để ngăn lỗi tái diễn
+## 24. Testing to Prevent Recurrence
 
-Dùng integration test với provider stub và state store thật hoặc Testcontainers để mô phỏng:
+Use integration tests with a provider stub and a real state store or Testcontainers to simulate:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Provision async, worker chạy bình thường | 202, polling in progress rồi succeeded |
-| Worker chưa nhận event | Operation vẫn queued; publisher/worker phục hồi |
-| Worker crash sau claim | Lease hết hạn và operation được claim lại |
-| Provider timeout sau side effect | State unknown; reconcile trước retry |
-| Provider thành công, DB update lỗi | Recovery ghi terminal state mà không tạo resource trùng |
-| Operation token có ký tự đặc biệt | Query được decode và đối chiếu đúng |
-| Operation token mismatch, instance tồn tại | Không trả 404 sai ngữ nghĩa |
-| Instance không tồn tại | Instance last_operation trả 404 |
-| Binding không tồn tại | Binding last_operation trả 404 |
-| Async delete đã xác nhận resource gone | Có thể trả 410 theo contract |
-| Create/update bị poll quá hạn | Deadline policy tạo terminal/recovery state |
-| Update đổi plan | Poll lookup dùng plan ID trước update |
-| Hai request mutation đồng thời | Concurrency được serialize hoặc trả ConcurrencyError |
-| Nhiều broker replica | Replica bất kỳ đọc cùng state |
-| Terminal state được poll lại | Kết quả vẫn được trả trong retention |
-| Cache chứa state cũ | Invalidation/TTL không che terminal state |
-| Pod restart giữa operation | Worker phục hồi từ durable state |
+| Async provision, worker runs normally | 202, polls `in progress` then `succeeded` |
+| Worker has not received event | Operation stays queued; publisher/worker recovers |
+| Worker crashes after claiming | Lease expires and operation is re-claimed |
+| Provider times out after side effect | State unknown; reconciles before retry |
+| Provider succeeds, DB update fails | Recovery writes terminal state without duplicating resources |
+| Operation token with special characters | Query decoded and matched accurately |
+| Operation token mismatch, instance exists | Does not return semantically wrong 404 |
+| Instance does not exist | Instance `last_operation` returns 404 |
+| Binding does not exist | Binding `last_operation` returns 404 |
+| Async delete confirmed resource gone | May return 410 per contract |
+| Create/update polled past deadline | Deadline policy produces terminal/recovery state |
+| Plan-changing update | Poll lookup uses pre-update plan ID |
+| Two concurrent mutation requests | Concurrency serialized or returns `ConcurrencyError` |
+| Multiple broker replicas | Any replica reads the same state |
+| Terminal state polled again | Result continues to be served within retention |
+| Cache holds stale state | Invalidation/TTL does not hide terminal state |
+| Pod restarts mid-operation | Worker recovers from durable state |
 
-Ngoài kiểm thử tự động, cần chạy một kịch bản end-to-end qua platform thật hoặc test client tương thích OSB. Xác nhận platform dừng polling sau succeeded/failed và xử lý 410 đúng cho delete.
+Beyond automated tests, run an end-to-end scenario through a real platform or OSB-compliant test client. Confirm the platform stops polling after `succeeded`/`failed` and handles 410 properly for deletes.
 
-## 25. Những lỗi thường gặp
+## 25. Common Mistakes
 
-**Trả 202 trước khi commit operation record.** Platform poll ngay nhưng broker chưa có dữ liệu. Commit instance, operation và outbox trước response.
+**Returning 202 before committing the operation record.** The platform polls immediately while the broker has no data yet. Commit instance, operation, and outbox before responding.
 
-**Sinh operation token mới ở mỗi retry.** Platform poll token cũ và broker không tìm thấy. Giữ token ổn định cho cùng operation.
+**Generating a new operation token on every retry.** The platform polls the old token and the broker cannot find it. Keep tokens stable per operation.
 
-**Giữ state trong memory.** Request polling tới Pod khác sẽ không thấy operation. Dùng database/queue bền vững.
+**Keeping state in memory.** Polling requests hitting another Pod will not see the operation. Use a durable database/queue.
 
-**Trả in progress dù worker đã chết.** Không có heartbeat hoặc recovery. Dùng lease và scheduler phục hồi.
+**Returning `in progress` even though the worker died.** No heartbeats or recovery exist. Use leases and a recovery scheduler.
 
-**Coi 404 là operation ID không tồn tại.** 404 của last_operation biểu thị instance/binding không tồn tại. Phân biệt resource lookup và operation correlation.
+**Treating 404 as "operation ID does not exist."** A `last_operation` 404 indicates the instance/binding does not exist. Separate resource lookup from operation correlation.
 
-**Xóa record ngay sau deprovision.** Platform còn poll và nhận 404. Giữ tombstone hoặc terminal operation record.
+**Deleting records immediately after deprovision.** The platform polls and gets 404. Retain a tombstone or terminal operation record.
 
-**Dùng 410 cho timeout.** 410 có thể khiến platform quên resource dù provider còn tồn tại. Chỉ dùng khi delete đã được xác nhận.
+**Using 410 for timeouts.** 410 can cause the platform to forget a resource while the provider still holds it. Use 410 only when deletion is confirmed.
 
-**Để last_operation đọc replica chậm.** Platform thấy state cũ. Đọc từ nguồn nhất quán hoặc kiểm soát replica lag/cache.
+**Letting `last_operation` read a lagging replica.** The platform sees stale state. Read from a consistent source or control replica lag/caching.
 
-**Không lưu plan ID trước update.** Polling update đổi plan có thể lookup sai context. Lưu old plan và new plan trong operation record.
+**Not storing the pre-update plan ID.** Polling a plan-changing update may miss lookup context. Store both old plan and new plan on the operation record.
 
-**Polling quá dày.** Gây tải database và broker. Dùng Retry-After và polling duration phù hợp.
+**Polling too aggressively.** Overloads the database and broker. Use appropriate `Retry-After` and polling durations.
 
-**Retry provider trước khi reconcile.** Có thể tạo resource trùng hoặc xóa nhầm. Kiểm tra external operation trước.
+**Retrying the provider before reconciling.** Can create duplicate resources or delete the wrong thing. Check the external operation first.
 
-**Không giữ terminal state.** Platform có thể poll lại nhưng broker không còn kết quả. Áp dụng retention và tombstone.
+**Not retaining terminal state.** The platform may poll again after the broker purged the result. Apply retention and tombstones.
 
-## 26. Nguyên tắc triển khai trong Spring Cloud Service Broker
+## 26. Implementation Principles in Spring Cloud Service Broker
 
-Với Spring Cloud Open Service Broker, triển khai getLastOperation trong ServiceInstanceService nếu create/update/delete có thể bất đồng bộ; triển khai method tương ứng trong ServiceInstanceBindingService nếu create/delete binding có thể bất đồng bộ. Method này chỉ đọc trạng thái đã lưu và trả Mono response; không khởi chạy lại provider operation.
+With Spring Cloud Open Service Broker, implement `getLastOperation` in `ServiceInstanceService` if create/update/delete can be asynchronous; implement the corresponding method in `ServiceInstanceBindingService` if create/delete binding can be asynchronous. This method only reads persisted state and returns a `Mono` response; it must not re-launch provider operations.
 
-Trước khi trả 202, commit instance/binding state, operation token và outbox event. Worker claim operation bằng lease, gọi provider với idempotency key ổn định, lưu external reference và cập nhật heartbeat/progress. Các replica API phải dùng chung state store và đọc trạng thái mới nhất.
+Before returning 202, commit instance/binding state, the operation token, and the outbox event. Workers claim operations with leases, call the provider with stable idempotency keys, persist external references, and update heartbeats/progress. All API replicas must share the same state store and read up-to-date state.
 
-Khi platform poll, đối chiếu đúng instance ID, binding ID, service ID, plan ID và operation token. Trả 200 với state in progress, succeeded hoặc failed. Dùng 404 khi instance/binding thật sự không tồn tại; chỉ dùng 410 Gone cho asynchronous delete đã xác nhận resource gone. Giữ terminal record/tombstone đủ lâu để platform poll lại.
+When the platform polls, correlate the exact instance ID, binding ID, service ID, plan ID, and operation token. Return 200 with state `in progress`, `succeeded`, or `failed`. Use 404 only when the instance/binding genuinely does not exist; use `410 Gone` only for asynchronous deletes where the resource is confirmed gone. Keep terminal records/tombstones long enough for repeated platform polls.
 
-Khi operation vượt thời gian dự kiến, điều tra worker, queue, lease, provider và state store trước khi retry hoặc sửa dữ liệu. Phân biệt operation đang tiến triển với operation mất worker, và phân biệt operation token mismatch với resource not found. Một quy trình recovery có reconciliation, idempotency, audit và deadline rõ ràng sẽ giúp broker tránh tạo tài nguyên trùng, không làm mất operation và giữ trạng thái platform nhất quán với provider.
+When an operation exceeds expected duration, investigate workers, queues, leases, the provider, and the state store before retrying or modifying data. Distinguish an actively progressing operation from a workerless operation, and distinguish an operation token mismatch from resource-not-found. A recovery workflow combining reconciliation, idempotency, auditing, and explicit deadlines keeps the broker from duplicating resources, losing operations, or drifting from provider state.
 
-## Tài liệu tham khảo
+## References
 
 - [Open Service Broker API Specification – Polling Last Operation for Service Instances and Bindings](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#polling-last-operation-for-service-instances)
 - [Open Service Broker API Specification – Polling Interval and Duration](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#polling-interval-and-duration)
@@ -917,4 +917,3 @@ Khi operation vượt thời gian dự kiến, điều tra worker, queue, lease,
 - [Spring Cloud Open Service Broker Reference 4.4.1 – Service Instances](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#service-instances)
 - [Spring Cloud Open Service Broker API – ServiceInstanceService](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/ServiceInstanceService.html)
 - [Spring Cloud Open Service Broker API – ServiceInstanceBindingService](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/ServiceInstanceBindingService.html)
-

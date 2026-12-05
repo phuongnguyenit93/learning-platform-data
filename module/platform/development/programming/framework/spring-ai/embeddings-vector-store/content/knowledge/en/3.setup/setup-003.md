@@ -1,80 +1,80 @@
-# Chọn starter cho mô hình embeddings và kho vector
+# Choose Starters for Embedding Models and Vector Stores
 
-Một ứng dụng Spring AI tìm kiếm ngữ nghĩa thường cần hai nhóm thành phần: mô hình tạo embedding và nơi lưu trữ, truy xuất vector. Spring AI cung cấp starter riêng cho từng nhóm để Spring Boot tự cấu hình các bean cần thiết. Chọn đúng starter giúp ứng dụng khởi động với cấu hình nhất quán và dễ thay đổi nhà cung cấp khi nhu cầu phát triển.
+A semantic search application in Spring AI typically needs two groups of components: an embedding model and a place to store and retrieve vectors. Spring AI provides dedicated starters for each group so Spring Boot can auto-configure the required beans. Choosing the right starter helps the application start with a consistent configuration and makes it easy to swap providers as requirements evolve.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, mục tiêu là tạo embedding cho nội dung, lưu vector cùng tài liệu và metadata, sau đó tìm tài liệu theo mức tương đồng ngữ nghĩa. Vì vậy, cần chọn một starter cho embedding model và một starter cho vector store. Ví dụ dưới đây dùng OpenAI làm dịch vụ embedding và PostgreSQL với extension PGvector làm kho vector; nếu hệ thống dùng nhà cung cấp khác, thay starter mô hình tương ứng và giữ nguyên nguyên tắc tương thích.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, the goal is to generate embeddings for content, store vectors alongside documents and metadata, and then search documents by semantic similarity. Therefore, you need to choose one starter for the embedding model and one starter for the vector store. The examples below use OpenAI as the embedding service and PostgreSQL with the PGvector extension as the vector store; if your system uses another provider, swap the corresponding model starter while keeping the same compatibility principles.
 
-## 1. Hiểu vai trò của từng starter
+## 1. Understand the Role of Each Starter
 
-Spring AI chia tích hợp theo chức năng. Starter của mô hình cung cấp **EmbeddingModel** để chuyển văn bản thành vector. Starter của vector store cung cấp **VectorStore** để thêm tài liệu, lưu vector và tìm các tài liệu gần với truy vấn.
+Spring AI organizes integrations by responsibility. The model starter provides **EmbeddingModel** to convert text into vectors. The vector store starter provides **VectorStore** to add documents, store vectors, and find documents close to a query.
 
-| Nhóm | Vai trò trong ứng dụng | Ví dụ starter |
+| Group | Role in the Application | Example Starter |
 |---|---|---|
-| Embedding model | Tạo vector từ nội dung và câu truy vấn | **spring-ai-starter-model-openai** |
-| Embedding model chạy cục bộ | Tạo vector bằng dịch vụ mô hình cục bộ | **spring-ai-starter-model-ollama** |
-| Vector store | Lưu vector, nội dung và metadata; thực hiện tìm kiếm tương đồng | **spring-ai-starter-vector-store-pgvector** |
+| Embedding model | Generates vectors from content and query strings | **spring-ai-starter-model-openai** |
+| Local embedding model | Generates vectors using a local model service | **spring-ai-starter-model-ollama** |
+| Vector store | Stores vectors, content, and metadata; performs similarity search | **spring-ai-starter-vector-store-pgvector** |
 
-Hai nhóm này giải quyết hai trách nhiệm khác nhau. Một embedding model không tự cung cấp kho lưu vector bền vững. Ngược lại, một vector store không tự quyết định mô hình ngôn ngữ nào sẽ biến văn bản thành vector; nó cần một **EmbeddingModel** tương thích để tạo vector cho dữ liệu mới và cho truy vấn.
+These two groups address distinct responsibilities. An embedding model does not provide durable vector storage on its own. Conversely, a vector store does not decide by itself which language model turns text into vectors; it needs a compatible **EmbeddingModel** to compute vectors for new data and for queries.
 
-Với cấu hình phổ biến dùng PostgreSQL, lựa chọn ban đầu có thể là:
+For a common setup using PostgreSQL, a solid starting choice is:
 
-- **spring-ai-starter-model-openai** để tạo embedding qua API OpenAI.
-- **spring-ai-starter-vector-store-pgvector** để lưu và tìm vector trong PostgreSQL thông qua PGvector.
+- **spring-ai-starter-model-openai** to generate embeddings via the OpenAI API.
+- **spring-ai-starter-vector-store-pgvector** to store and search vectors in PostgreSQL through PGvector.
 
-Nếu tổ chức cần chạy mô hình trong mạng nội bộ hoặc trên máy chủ riêng, có thể cân nhắc starter của Ollama hoặc nhà cung cấp phù hợp. Hãy kiểm tra danh sách starter trong đúng phiên bản Spring AI mà dự án sử dụng; tên artifact và cách cấu hình có thể thay đổi giữa các dòng phát hành.
+If your organization needs to run models on an internal network or private servers, consider the Ollama starter or another suitable provider. Verify the starter list in the exact Spring AI version your project uses; artifact names and configuration properties may change across release lines.
 
-## 2. Chọn embedding model trước khi chọn cấu hình vector
+## 2. Choose the Embedding Model Before Choosing the Vector Configuration
 
-Starter chỉ cung cấp tích hợp kỹ thuật. Việc chọn mô hình cần dựa trên dữ liệu và yêu cầu của ứng dụng.
+The starter only provides the technical integration. Selecting a model must be driven by your data and application requirements.
 
-### 2.1. Ngôn ngữ và loại dữ liệu
+### 2.1. Language and Data Type
 
-Kiểm tra mô hình có xử lý tốt ngôn ngữ mà người dùng và tài liệu sử dụng hay không. Nếu kho tri thức chủ yếu là tiếng Việt, cần thử các câu hỏi tiếng Việt có dấu, cách viết tắt, tên sản phẩm và thuật ngữ chuyên ngành. Một mô hình có kết quả tốt trên dữ liệu tiếng Anh chưa chắc giữ chất lượng tương tự với dữ liệu tiếng Việt.
+Check whether the model handles the languages used by your users and documents well. If your knowledge base is primarily in Vietnamese, test Vietnamese queries with diacritics, abbreviations, product names, and domain terminology. A model that performs well on English data may not maintain the same quality on Vietnamese data.
 
-Đầu vào cũng ảnh hưởng đến lựa chọn. Tài liệu văn bản thuần, mô tả sản phẩm, đoạn hội thoại và nội dung được trích xuất từ PDF có đặc điểm khác nhau. Nên tạo một tập mẫu đại diện trước khi quyết định mô hình.
+Input format also affects the choice. Plain text documents, product descriptions, conversation transcripts, and text extracted from PDFs have different characteristics. Build a representative sample set before deciding on a model.
 
-### 2.2. Chất lượng, độ trễ và chi phí
+### 2.2. Quality, Latency, and Cost
 
-Đánh giá ít nhất các yếu tố sau:
+Evaluate at least the following factors:
 
-- Chất lượng truy xuất trên tập câu hỏi thực tế, chẳng hạn tài liệu đúng có xuất hiện trong top-k hay không.
-- Độ trễ khi tạo embedding cho một đoạn và khi xử lý theo lô.
-- Giới hạn tốc độ, kích thước đầu vào và khả năng xử lý đồng thời của dịch vụ.
-- Chi phí theo số token, số lần gọi hoặc tài nguyên máy chủ.
-- Yêu cầu về vị trí lưu dữ liệu, quyền riêng tư, kiểm soát truy cập và khả năng vận hành ngoại tuyến.
+- Retrieval quality on real queries—for instance, whether the right document appears in the top-k results.
+- Latency when generating an embedding for a single chunk and when processing batches.
+- Rate limits, input size limits, and concurrency capabilities of the service.
+- Cost per token, per request, or in server resources.
+- Requirements around data residency, privacy, access control, and offline operation.
 
-Mô hình chạy qua API có thể giảm công sức vận hành hạ tầng mô hình, nhưng phụ thuộc mạng, giới hạn dịch vụ và chi phí sử dụng. Mô hình chạy cục bộ có thể giúp kiểm soát môi trường và dữ liệu tốt hơn, nhưng tổ chức phải quản lý tài nguyên tính toán, cập nhật mô hình, giám sát và mở rộng năng lực phục vụ.
+API-hosted models can reduce model infrastructure operations overhead, but they depend on network connectivity, service limits, and usage costs. Locally hosted models can give better control over the environment and data, but the organization must manage compute resources, model updates, monitoring, and capacity scaling.
 
-### 2.3. Số chiều và khả năng tương thích
+### 2.3. Dimensions and Compatibility
 
-Mỗi embedding model tạo vector có số chiều xác định theo cấu hình. Vector store phải được cấu hình để nhận đúng số chiều đó. Ví dụ, **text-embedding-3-small** thường tạo vector 1536 chiều theo cấu hình mặc định; hãy xác nhận số chiều thực tế nếu ứng dụng thay đổi tùy chọn của mô hình.
+Every embedding model produces vectors with a configured number of dimensions. The vector store must be configured to accept that exact dimension count. For example, **text-embedding-3-small** commonly produces 1536-dimensional vectors by default; verify the actual dimension count if your application overrides model options.
 
-Không ghép vector của hai mô hình khác nhau vào cùng một không gian tìm kiếm chỉ vì chúng có cùng số chiều. Mỗi mô hình học một không gian biểu diễn riêng. Khi thay mô hình hoặc thay cấu hình số chiều, cần đánh giá lại và thường phải tạo lại embedding cho toàn bộ dữ liệu đã lưu.
+Do not mix vectors from two different models into the same search space merely because they share the same number of dimensions. Each model learns its own representation space. When changing the model or changing the dimension configuration, re-evaluate and typically re-generate embeddings for all stored data.
 
-## 3. Chọn vector store phù hợp
+## 3. Choose the Right Vector Store
 
-Vector store cần đáp ứng cách ứng dụng nạp dữ liệu, lọc metadata, tìm kiếm và vận hành.
+The vector store must satisfy how your application ingests data, filters metadata, runs searches, and operates in production.
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Questions to Answer |
 |---|---|
-| Hạ tầng hiện có | Ứng dụng đã vận hành PostgreSQL hay cần một dịch vụ mới? |
-| Quy mô | Có bao nhiêu tài liệu và vector, tốc độ tăng trưởng dự kiến là bao nhiêu? |
-| Tìm kiếm | Cần tìm gần đúng, tìm chính xác, tìm kiếm lai hay kết hợp nhiều điều kiện? |
-| Metadata | Có cần lọc theo tenant, loại tài liệu, ngôn ngữ, thời gian hoặc quyền truy cập không? |
-| Vận hành | Ai quản lý sao lưu, phục hồi, cập nhật, chỉ mục và giám sát? |
-| Chi phí | Tổng chi phí lưu trữ, tài nguyên, truy vấn và vận hành là bao nhiêu? |
+| Existing infrastructure | Is the application already running PostgreSQL, or does it require a new service? |
+| Scale | How many documents and vectors are there, and what is the expected growth rate? |
+| Search | Do you need approximate search, exact search, hybrid search, or multi-condition combinations? |
+| Metadata | Do you need filtering by tenant, document type, language, timestamp, or access permissions? |
+| Operations | Who manages backups, recovery, upgrades, indexing, and monitoring? |
+| Cost | What is the total cost of storage, compute resources, queries, and operations? |
 
-PGvector là lựa chọn hợp lý khi hệ thống đã sử dụng PostgreSQL và muốn lưu vector cùng dữ liệu quan hệ trong một nền tảng. PostgreSQL cung cấp transaction, công cụ quản trị và các khả năng lọc dữ liệu quen thuộc; extension PGvector bổ sung kiểu vector, phép đo khoảng cách và các loại chỉ mục hỗ trợ tìm kiếm gần đúng.
+PGvector is a reasonable choice when the system already uses PostgreSQL and wants to store vectors alongside relational data in one platform. PostgreSQL provides transactions, administrative tooling, and familiar filtering capabilities; the PGvector extension adds the vector data type, distance metrics, and index types supporting approximate nearest neighbor search.
 
-Nếu tải tìm kiếm vector rất lớn, yêu cầu phân tán chuyên biệt hoặc cần khả năng vận hành mà PostgreSQL hiện tại không đáp ứng, hãy đánh giá thêm các vector store chuyên dụng. Quyết định nên dựa trên benchmark và yêu cầu vận hành thực tế, không chỉ dựa vào số lượng tính năng trong tài liệu sản phẩm.
+If vector search load is very high, requires specialized distributed architecture, or needs operational capabilities that your current PostgreSQL setup cannot meet, evaluate dedicated vector stores as well. Base the decision on benchmarks and real operational requirements rather than just feature checklists in product documentation.
 
-## 4. Quản lý phiên bản Spring AI và dependency
+## 4. Manage Spring AI Versions and Dependencies
 
-Các dependency Spring AI cần cùng một dòng phiên bản tương thích với phiên bản Spring Boot của dự án. Dùng Spring AI BOM để quản lý phiên bản các artifact, thay vì gán phiên bản riêng lẻ cho từng starter. BOM giúp tránh việc vô tình ghép các module Spring AI khác dòng phát hành.
+Spring AI dependencies need to share a single release line compatible with the project's Spring Boot version. Use the Spring AI BOM to manage artifact versions instead of assigning individual versions to each starter. The BOM prevents accidentally mixing Spring AI modules from different release lines.
 
-### 4.1. Khai báo với Maven
+### 4.1. Declaring with Maven
 
-Thêm BOM vào **dependencyManagement**, thay **SPRING_AI_VERSION** bằng phiên bản Spring AI đã chọn và tương thích với Spring Boot trong dự án:
+Add the BOM to **dependencyManagement**, replacing **SPRING_AI_VERSION** with the Spring AI version you selected that is compatible with Spring Boot in your project:
 
 ~~~xml
 <dependencyManagement>
@@ -90,7 +90,7 @@ Thêm BOM vào **dependencyManagement**, thay **SPRING_AI_VERSION** bằng phiê
 </dependencyManagement>
 ~~~
 
-Sau đó khai báo các starter cần dùng:
+Then declare the starters you need:
 
 ~~~xml
 <dependencies>
@@ -117,11 +117,11 @@ Sau đó khai báo các starter cần dùng:
 </dependencies>
 ~~~
 
-**spring-boot-starter-jdbc** cung cấp hạ tầng JDBC và cấu hình **DataSource** của Spring Boot. PostgreSQL JDBC driver cho phép ứng dụng kết nối cơ sở dữ liệu. Nếu dự án đã có starter JDBC hoặc JPA và driver PostgreSQL qua dependency khác, kiểm tra dependency hiện tại trước khi thêm để tránh khai báo trùng không cần thiết.
+**spring-boot-starter-jdbc** provides Spring Boot's JDBC infrastructure and **DataSource** configuration. The PostgreSQL JDBC driver allows the application to connect to the database. If the project already includes the JDBC or JPA starter and the PostgreSQL driver through another dependency, inspect existing dependencies before adding these to avoid unnecessary duplication.
 
-### 4.2. Khai báo với Gradle
+### 4.2. Declaring with Gradle
 
-Với Gradle, có thể import cùng BOM rồi khai báo hai starter:
+With Gradle, you can import the same BOM and declare the starters:
 
 ~~~groovy
 dependencies {
@@ -135,11 +135,11 @@ dependencies {
 }
 ~~~
 
-Khai báo biến **springAiVersion** trong cấu hình Gradle hoặc version catalog theo quy ước của dự án. Dùng một phiên bản thống nhất cho BOM và kiểm tra ma trận tương thích Spring Boot trước khi nâng cấp.
+Declare the **springAiVersion** variable in your Gradle build configuration or version catalog according to project conventions. Use one unified version for the BOM and check the Spring Boot compatibility matrix before upgrading.
 
-### 4.3. Khi thay nhà cung cấp embedding
+### 4.3. When Switching Embedding Providers
 
-Nếu dùng Ollama thay cho OpenAI, thay starter mô hình bằng:
+If using Ollama instead of OpenAI, replace the model starter with:
 
 ~~~xml
 <dependency>
@@ -148,15 +148,15 @@ Nếu dùng Ollama thay cho OpenAI, thay starter mô hình bằng:
 </dependency>
 ~~~
 
-Giữ starter PGvector nếu vẫn dùng PostgreSQL làm kho vector. Đồng thời cập nhật cấu hình kết nối và tên mô hình theo nhà cung cấp mới. Không cần thêm nhiều starter mô hình nếu ứng dụng chỉ sử dụng một nhà cung cấp embedding.
+Keep the PGvector starter if you still use PostgreSQL as the vector store. Also update connection settings and the model name for the new provider. Do not add multiple model starters if the application only uses a single embedding provider.
 
-Khi thật sự cần nhiều embedding model, ví dụ mô hình riêng cho tiếng Việt và mô hình cho một loại dữ liệu khác, cần cấu hình rõ bean nào phục vụ từng luồng. Kiểm tra việc tự cấu hình bean và cơ chế chọn bean của phiên bản Spring AI đang dùng để tránh lỗi có nhiều **EmbeddingModel** cùng phù hợp.
+When you genuinely need multiple embedding models—for example, a dedicated model for Vietnamese and another model for a different kind of data—explicitly configure which bean serves each flow. Check bean auto-configuration and bean selection mechanisms in your Spring AI version to avoid errors caused by multiple matching **EmbeddingModel** beans.
 
-## 5. Cấu hình ứng dụng
+## 5. Application Configuration
 
-Sau khi thêm dependency, cấu hình thông tin xác thực của nhà cung cấp embedding, kết nối PostgreSQL và tham số vector store.
+After adding dependencies, configure authentication credentials for the embedding provider, the PostgreSQL connection, and vector store parameters.
 
-Ví dụ dưới đây dùng OpenAI cùng PGvector:
+The example below uses OpenAI with PGvector:
 
 ~~~yaml
 spring:
@@ -178,34 +178,34 @@ spring:
         initialize-schema: true
 ~~~
 
-Đặt khóa API trong biến môi trường **SPRING_AI_OPENAI_APIKEY**; đặt mật khẩu PostgreSQL trong **SPRING_DATASOURCE_PASSWORD**. Tên biến API key tuân theo quy tắc ánh xạ biến môi trường của Spring Boot, trong đó dấu gạch nối trong tên thuộc tính được loại bỏ. Không commit khóa API hoặc mật khẩu thật vào Git, file cấu hình chia sẻ hay log.
+Put the API key in the **SPRING_AI_OPENAI_APIKEY** environment variable; put the PostgreSQL password in **SPRING_DATASOURCE_PASSWORD**. The API key variable name follows Spring Boot's environment variable binding rules, where hyphens in property names are stripped. Never commit real API keys or passwords to Git, shared config files, or logs.
 
-Một số lưu ý khi đọc cấu hình:
+A few notes when reading the configuration:
 
-- **spring.ai.openai.embedding.options.model** chọn mô hình embedding của nhà cung cấp OpenAI.
-- **spring.ai.vectorstore.pgvector.dimensions** phải khớp số chiều vector thực tế mà mô hình tạo ra.
-- **distance-type** chọn phép đo dùng khi tìm kiếm. Chọn phép đo phù hợp với cách mô hình được huấn luyện và cách vector được chuẩn hóa.
-- **index-type** chọn loại chỉ mục vector. HNSW là một lựa chọn phổ biến cho tìm kiếm gần đúng; cần đo hiệu năng và chất lượng trên dữ liệu thật trước khi chốt.
-- **initialize-schema** yêu cầu Spring AI khởi tạo cấu trúc lưu trữ khi ứng dụng khởi động. Chỉ nên bật thuận tiện này trong môi trường phát triển hoặc thử nghiệm nếu chính sách vận hành cho phép.
+- **spring.ai.openai.embedding.options.model** selects the OpenAI embedding model.
+- **spring.ai.vectorstore.pgvector.dimensions** must match the actual vector dimension count produced by the model.
+- **distance-type** selects the distance metric used during search. Choose a metric aligned with how the model was trained and whether vectors are normalized.
+- **index-type** selects the vector index type. HNSW is a common choice for approximate search; benchmark performance and recall on real data before finalizing.
+- **initialize-schema** instructs Spring AI to initialize the storage schema when the application starts. Enable this convenience setting only in development or testing environments if operational policy allows.
 
-Tên thuộc tính và tùy chọn có thể khác giữa các phiên bản Spring AI. Đối chiếu cấu hình với tài liệu của đúng phiên bản đã được BOM quản lý, đặc biệt khi nâng cấp.
+Property names and options can differ across Spring AI versions. Cross-check configuration against the documentation of the exact version managed by your BOM, especially during upgrades.
 
-## 6. Chuẩn bị PostgreSQL và PGvector
+## 6. Prepare PostgreSQL and PGvector
 
-Starter PGvector không thay thế việc chuẩn bị hạ tầng cơ sở dữ liệu. Môi trường chạy cần có:
+The PGvector starter does not replace preparing the database infrastructure. The runtime environment requires:
 
-1. Một máy chủ PostgreSQL có phiên bản tương thích với phiên bản PGvector được sử dụng.
-2. Extension PGvector đã được cài đặt trên máy chủ và được bật trong database đích.
-3. Một database và tài khoản ứng dụng có quyền kết nối, tạo hoặc sử dụng schema và thực hiện các thao tác dữ liệu cần thiết.
-4. Kết nối JDBC được cấu hình đúng trong Spring Boot.
+1. A PostgreSQL server version compatible with the PGvector version in use.
+2. The PGvector extension installed on the server and enabled in the target database.
+3. A database and an application user with permissions to connect, create or use the schema, and perform necessary data operations.
+4. A JDBC connection properly configured in Spring Boot.
 
-Trong môi trường phát triển, có thể dùng Docker để khởi chạy PostgreSQL image đã tích hợp PGvector. Với môi trường dùng chung hoặc production, cần thống nhất cách cài extension, quản lý schema, cấp quyền, sao lưu và phục hồi với nhóm vận hành cơ sở dữ liệu.
+In development environments, you can use Docker to run a PostgreSQL image that bundles PGvector. In shared or production environments, align with the database operations team on extension installation, schema management, privilege grants, backups, and recovery.
 
-Không nên phụ thuộc vào việc ứng dụng tự tạo cấu trúc bảng trong mỗi lần triển khai production. Hãy quản lý thay đổi schema bằng công cụ migration và quy trình triển khai của dự án. Việc bật **initialize-schema** trong production cần được cân nhắc theo quyền database và chính sách quản lý thay đổi.
+Do not rely on the application auto-creating table structures on every production deployment. Manage schema changes through migration tools and your project's deployment pipeline. Enabling **initialize-schema** in production should be carefully weighed against database permissions and change-management policies.
 
-## 7. Kiểm tra các bean được tự cấu hình
+## 7. Verify Auto-Configured Beans
 
-Khi các starter và cấu hình hợp lệ, Spring Boot có thể tự cấu hình **EmbeddingModel** và **VectorStore**. Ứng dụng có thể inject các abstraction này vào service:
+When starters and configuration are valid, Spring Boot can auto-configure **EmbeddingModel** and **VectorStore**. The application can inject these abstractions into a service:
 
 ~~~java
 @Service
@@ -236,42 +236,42 @@ public class KnowledgeSearchService {
 }
 ~~~
 
-Đoạn mã minh họa việc inject abstraction; dự án cần các import và dependency tương ứng. Trong một ứng dụng thực tế, không nhất thiết phải gọi **EmbeddingModel** trực tiếp trong mọi service. **VectorStore** có thể dùng embedding model đã được cấu hình để tạo vector khi thêm tài liệu và khi tìm kiếm. Giữ một luồng tạo embedding thống nhất giúp tránh trường hợp tài liệu được lưu bằng một mô hình nhưng truy vấn lại được mã hóa bằng mô hình khác.
+The snippet illustrates injecting the abstractions; the project needs the corresponding imports and dependencies. In a real application, you do not necessarily have to call **EmbeddingModel** directly in every service. **VectorStore** can use the configured embedding model to compute vectors when adding documents and when searching. Keeping a single unified embedding generation flow prevents documents from being stored with one model while queries are encoded with another.
 
-Sau khi ứng dụng khởi động, kiểm tra lần lượt:
+After the application starts, check in order:
 
-- **EmbeddingModel** được tạo và có thể xử lý một chuỗi thử nghiệm.
-- **VectorStore** được tạo và kết nối được tới database.
-- Một tài liệu thử nghiệm có thể được thêm vào kho.
-- Một truy vấn có thể tìm lại tài liệu phù hợp.
-- Metadata và điều kiện lọc hoạt động đúng với dữ liệu thử nghiệm.
+- **EmbeddingModel** is created and can process a test string.
+- **VectorStore** is created and can connect to the database.
+- A test document can be added to the store.
+- A query can retrieve the matching document.
+- Metadata and filter conditions work as expected against test data.
 
-Không chỉ kiểm tra ứng dụng khởi động thành công. Lỗi kết nối database hoặc lỗi gọi API embedding có thể chỉ xuất hiện khi thực hiện thao tác đầu tiên.
+Do not stop at verifying that the application starts successfully. Database connection errors or embedding API errors may only surface when the first operation runs.
 
-## 8. Lỗi cấu hình thường gặp
+## 8. Common Configuration Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không có bean **EmbeddingModel** | Thiếu starter mô hình, cấu hình sai hoặc auto-configuration không được kích hoạt | Kiểm tra dependency, điều kiện cấu hình và log khởi động |
-| Không có bean **VectorStore** | Thiếu starter vector store hoặc thiếu cấu hình backend | Kiểm tra starter PGvector, DataSource và thuộc tính vector store |
-| Gọi API embedding bị từ chối | Khóa API thiếu, sai hoặc không có quyền | Kiểm tra biến môi trường và quyền của khóa, tránh ghi giá trị bí mật vào log |
-| Không kết nối được PostgreSQL | URL, tài khoản, mật khẩu, driver hoặc mạng không đúng | Kiểm tra JDBC URL, driver, quyền truy cập và trạng thái database |
-| Lỗi số chiều vector | Cấu hình dimensions không khớp vector do mô hình trả về | Xác nhận model, tùy chọn dimensions và schema của vector store |
-| Không khởi tạo được cấu trúc PGvector | Extension chưa được cài hoặc tài khoản thiếu quyền | Kiểm tra extension, schema và quyền database |
-| Có nhiều bean embedding model | Đưa nhiều starter mô hình vào classpath hoặc tự khai báo nhiều bean | Chọn bean rõ ràng bằng cấu hình phù hợp hoặc giới hạn provider cần dùng |
+| No **EmbeddingModel** bean | Missing model starter, misconfiguration, or auto-configuration not activated | Check dependencies, configuration conditions, and startup logs |
+| No **VectorStore** bean | Missing vector store starter or missing backend configuration | Check PGvector starter, DataSource, and vector store properties |
+| Embedding API call rejected | Missing, invalid, or unauthorized API key | Check environment variables and key permissions; avoid logging secrets |
+| Cannot connect to PostgreSQL | Incorrect URL, username, password, driver, or network issue | Check JDBC URL, driver, access permissions, and database status |
+| Vector dimension mismatch error | `dimensions` setting does not match vectors returned by the model | Verify the model, `dimensions` option, and vector store schema |
+| Cannot initialize PGvector structure | Extension not installed or user lacks privileges | Check extension, schema, and database privileges |
+| Multiple embedding model beans found | Multiple model starters on classpath or multiple custom beans declared | Select a bean explicitly via appropriate configuration or restrict active providers |
 
-Khi gặp lỗi, hãy xác định lỗi thuộc lớp mô hình, lớp lưu trữ hay lớp kết nối trước khi thay đổi dependency. Thêm nhiều starter cùng lúc có thể làm tăng số cấu hình tự động và khiến nguyên nhân lỗi khó xác định hơn.
+When errors occur, determine whether the issue belongs to the model layer, storage layer, or connection layer before changing dependencies. Adding multiple starters at once increases active auto-configurations and makes the root cause harder to isolate.
 
-## 9. Quy trình chọn starter cho một dự án mới
+## 9. Starter Selection Workflow for a New Project
 
-Có thể thực hiện theo thứ tự sau:
+You can follow this sequence:
 
-1. Xác định nguồn embedding: dịch vụ đám mây hay mô hình chạy cục bộ; kiểm tra ngôn ngữ, chất lượng, độ trễ, giới hạn và chi phí.
-2. Xác định kho vector: chọn PGvector nếu PostgreSQL đáp ứng quy mô và yêu cầu vận hành; nếu không, đánh giá các backend khác.
-3. Chọn đúng một starter mô hình cho luồng chính và một starter vector store cho backend đã chọn.
-4. Import Spring AI BOM tương thích với Spring Boot và để BOM quản lý phiên bản các starter.
-5. Cấu hình khóa truy cập, DataSource, số chiều vector và phép đo tương đồng.
-6. Khởi tạo môi trường phát triển, thêm một số tài liệu mẫu và thử truy vấn.
-7. Đánh giá chất lượng top-k, độ trễ, khả năng lọc metadata và chi phí trước khi đưa cấu hình vào production.
+1. Determine the embedding source: cloud service or locally hosted model; check language support, quality, latency, limits, and cost.
+2. Determine the vector store: choose PGvector if PostgreSQL meets scale and operational requirements; otherwise evaluate other backends.
+3. Choose exactly one model starter for the primary flow and one vector store starter for the chosen backend.
+4. Import the Spring AI BOM compatible with Spring Boot and let the BOM manage starter versions.
+5. Configure access keys, DataSource, vector dimensions, and similarity distance metric.
+6. Set up the development environment, add sample documents, and run test queries.
+7. Evaluate top-k quality, latency, metadata filtering, and cost before promoting the configuration to production.
 
-Đối với ứng dụng dùng OpenAI và PostgreSQL, cặp starter **spring-ai-starter-model-openai** cùng **spring-ai-starter-vector-store-pgvector** là điểm khởi đầu rõ ràng. Khi thay nhà cung cấp embedding, thay starter mô hình và cấu hình tương ứng; khi thay kho vector, thay starter vector store và cấu hình backend. Trong cả hai trường hợp, phải bảo đảm vector của tài liệu và vector truy vấn thuộc cùng một không gian embedding, đồng thời kiểm tra lại chất lượng truy xuất sau thay đổi.
+For applications using OpenAI and PostgreSQL, the **spring-ai-starter-model-openai** and **spring-ai-starter-vector-store-pgvector** pair is a clear starting point. When changing embedding providers, replace the model starter and corresponding configuration; when changing vector stores, replace the vector store starter and backend configuration. In both cases, ensure document vectors and query vectors belong to the same embedding space, and re-verify retrieval quality after the change.

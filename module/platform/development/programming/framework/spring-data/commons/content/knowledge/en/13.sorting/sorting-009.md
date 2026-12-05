@@ -1,42 +1,42 @@
-# Đánh giá index và chi phí sắp xếp trên store thực tế
+# Evaluating Indexes and Sorting Cost on the Actual Store
 
-Trong chương **Sắp xếp** của Spring Data Commons (`SPRING_DATA_COMMONS`), `Sort` biểu đạt thứ tự mà ứng dụng cần. Nó không tự tạo index, chọn execution plan hoặc bảo đảm truy vấn chỉ đọc đúng số bản ghi được trả về.
+In the **Sorting** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), `Sort` expresses the ordering the application needs. It does not create indexes, select an execution plan, or guarantee that a query reads only the exact number of returned records.
 
-Muốn đánh giá hiệu năng, cần đi từ hợp đồng repository xuống truy vấn thật của module, sau đó quan sát kế hoạch và số liệu tại store. Bài này dùng PostgreSQL và MongoDB làm hai ví dụ cụ thể; cú pháp index và công cụ đo của chúng không phải API dùng chung cho mọi Spring Data module.
+To evaluate performance, trace from the repository contract down to the module's actual query, then inspect the plan and metrics in the store. This lesson uses PostgreSQL and MongoDB as two concrete examples; their index syntax and measurement tools are not shared APIs across all Spring Data modules.
 
-## 1. Đánh giá cả truy vấn, không chỉ tên thuộc tính sort
+## 1. Evaluate the whole query, not just the sort property name
 
-Một truy vấn cần được nhìn qua ít nhất năm thành phần:
+A query must be examined across at least five components:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Điều kiện lọc | Những thuộc tính nào được so sánh bằng, theo khoảng hoặc bằng biểu thức? |
-| Thứ tự | Sort theo thuộc tính nào, theo thứ tự ưu tiên và hướng nào? |
-| Giới hạn và vị trí | Lấy bao nhiêu phần tử, ở đầu hay tại một offset sâu? |
-| Dữ liệu trả về | Lấy toàn bộ entity/document hay chỉ một số trường? |
-| Phân bố dữ liệu | Có bao nhiêu bản ghi khớp, và giá trị lọc phân bố đều hay lệch mạnh? |
+| Filter conditions | Which properties are compared by equality, range, or expression? |
+| Ordering | Which properties are sorted, in what priority order and direction? |
+| Limit and offset | How many items are fetched, at the beginning or at a deep offset? |
+| Returned data | Fetching full entities/documents or only a subset of fields? |
+| Data distribution | How many records match, and are filter values evenly distributed or heavily skewed? |
 
-Một index trên riêng `createdAt` có thể cung cấp thứ tự theo thời gian nhưng vẫn phải đi qua nhiều bản ghi của tenant khác để tìm đủ kết quả.
+An index on `createdAt` alone may provide chronological ordering yet still have to scan through many records of other tenants to gather enough results.
 
-Ngược lại, một index lọc tenant hiệu quả chưa chắc trả dữ liệu theo thứ tự thời gian mong muốn.
+Conversely, an effective tenant-filtering index may not return data in the desired chronological order.
 
-Vì vậy, câu hỏi cần trả lời là:
+Therefore, the question to answer is:
 
-> Với điều kiện và kích thước kết quả này, store đã đọc bao nhiêu dữ liệu, sort bao nhiêu dữ liệu và tốn những tài nguyên nào?
+> Given these filter conditions and result size, how much data did the store read, how much data did it sort, and what resources did it consume?
 
-## 2. Bắt đầu từ một hợp đồng repository cụ thể
+## 2. Start from a concrete repository contract
 
-Giả sử `Ticket` có các thuộc tính:
+Suppose `Ticket` has the following properties:
 
-| Thuộc tính Java | Kiểu | Vai trò |
+| Java property | Type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất. |
-| `tenantId` | `String` | Tổ chức sở hữu ticket. |
-| `status` | `TicketStatus` | Trạng thái, ví dụ OPEN. |
-| `createdAt` | `Instant` | Thời điểm tạo. |
-| `title` | `String` | Nội dung ngắn cần hiển thị. |
+| `id` | `Long` | Unique identifier. |
+| `tenantId` | `String` | Organization owning the ticket. |
+| `status` | `TicketStatus` | Status, e.g., OPEN. |
+| `createdAt` | `Instant` | Creation timestamp. |
+| `title` | `String` | Short content to display. |
 
-Trong ví dụ, ID và thời điểm tạo không null, mapping và kết nối đã được cấu hình đúng theo module.
+In this example, ID and creation timestamp are non-null, and mapping and connectivity are configured properly per the module.
 
 ```java
 import java.util.List;
@@ -54,7 +54,7 @@ public interface TicketRepository extends CrudRepository<Ticket, Long> {
 }
 ```
 
-Phía gọi:
+Caller side:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -72,7 +72,7 @@ List<Ticket> tickets = repository.findByTenantIdAndStatus(
 );
 ```
 
-Với một mapping SQL giả định, truy vấn dữ liệu có thể tương đương về ngữ nghĩa:
+Under an assumed SQL mapping, the data query can be semantically equivalent to:
 
 ```sql
 SELECT id, tenant_id, status, created_at, title
@@ -83,11 +83,11 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-Đây là SQL minh họa, không phải lời khẳng định mọi module sẽ sinh đúng chuỗi đó. Khi đo thực tế, cần lấy câu lệnh và giá trị tham số mà ứng dụng thực sự sử dụng, gồm cả join, conversion và các điều kiện bổ sung nếu có.
+This is illustrative SQL, not a claim that every module generates that exact string. When measuring in practice, capture the statement and parameter values the application actually executes, including any joins, conversions, and additional conditions.
 
-## 3. Index ghép cần phù hợp với điều kiện lọc và thứ tự
+## 3. Composite indexes must align with filter conditions and ordering
 
-Với query PostgreSQL ở trên, một ứng viên B-tree để đánh giá là:
+For the PostgreSQL query above, a B-tree candidate to evaluate is:
 
 ```sql
 CREATE INDEX idx_ticket_tenant_status_created_id
@@ -99,38 +99,38 @@ ON ticket (
 );
 ```
 
-Lý do xem xét ứng viên này:
+Reasons to consider this candidate:
 
-1. Query cố định tenant bằng một giá trị.
-2. Query cố định trạng thái bằng một giá trị.
-3. Trong nhóm đó, cần thời điểm giảm dần rồi ID giảm dần.
-4. Chỉ cần một số kết quả đầu tiên.
+1. The query fixes tenant to a single value.
+2. The query fixes status to a single value.
+3. Within that group, it needs timestamp descending then ID descending.
+4. Only a small number of leading results are needed.
 
-Index có thể tạo cơ hội tìm đúng nhóm rồi đọc theo thứ tự, thay vì lấy toàn bộ tập khớp rồi sort riêng.
+The index can provide the opportunity to locate the exact group and read in order, instead of fetching the entire matching set and sorting separately.
 
-PostgreSQL có thể dùng index phù hợp để cung cấp ORDER BY, đặc biệt có lợi với LIMIT nhỏ. Planner vẫn cân nhắc phương án scan và sort theo chi phí. Xem [PostgreSQL — Indexes and ORDER BY](https://www.postgresql.org/docs/current/indexes-ordering.html).
+PostgreSQL can use a suitable index to satisfy ORDER BY, which is especially beneficial with a small LIMIT. The planner still weighs scan-and-sort alternatives by cost. See [PostgreSQL — Indexes and ORDER BY](https://www.postgresql.org/docs/current/indexes-ordering.html).
 
-### Cùng index nhưng query khác cần được đánh giá lại
+### The same index with different queries must be re-evaluated
 
-| Biến thể | Điểm cần xem xét |
+| Variant | Point to consider |
 | --- | --- |
-| Tenant và status đều cố định, sort createdAt DESC, id DESC | Phù hợp với cấu trúc ứng viên đã nêu. |
-| Chỉ cố định tenant, sort toàn bộ theo createdAt | Status chưa cố định tạo các nhóm trung gian; không tự suy ra đã đáp ứng thứ tự toàn cục. |
-| Cố định tenant/status, sort createdAt DESC, id ASC | Hướng của tiêu chí ID thay đổi, cần xem lại khả năng cung cấp thứ tự. |
-| Cố định tenant/status, sort title | Ứng viên ban đầu không được thiết kế cho thứ tự title. |
-| Cố định tenant/status, thêm điều kiện khác | Điều kiện bổ sung có thể làm store đọc rồi loại nhiều bản ghi hơn. |
+| Both tenant and status fixed, sort createdAt DESC, id DESC | Matches the stated candidate structure. |
+| Only tenant fixed, sort everything by createdAt | Unfixed status creates intermediate groups; do not assume global order is satisfied. |
+| Tenant/status fixed, sort createdAt DESC, id ASC | Direction of the ID criterion changed; re-check ordering support. |
+| Tenant/status fixed, sort title | Initial candidate was not designed for title ordering. |
+| Tenant/status fixed, additional filter added | Extra condition may cause the store to read and discard more records. |
 
-Trong PostgreSQL, index B-tree nhiều cột có thể được sử dụng trong nhiều dạng điều kiện, nhưng mức hiệu quả phụ thuộc các cột dẫn đầu, ràng buộc và tối ưu của phiên bản. Không dùng quy tắc tuyệt đối “thiếu cột đầu thì index không bao giờ được dùng”. Xem [PostgreSQL — Multicolumn Indexes](https://www.postgresql.org/docs/current/indexes-multicolumn.html).
+In PostgreSQL, multi-column B-tree indexes can be used under various condition shapes, though effectiveness depends on leading columns, constraints, and version optimizations. Do not apply an absolute rule that "without the leading column, the index is never used." See [PostgreSQL — Multicolumn Indexes](https://www.postgresql.org/docs/current/indexes-multicolumn.html).
 
-### Đảo chiều không đáp ứng mọi tổ hợp hướng
+### Reverse scanning does not satisfy every direction combination
 
-Sau khi các cột equality đã được cố định, đọc ngược một thứ tự `createdAt DESC, id DESC` tương ứng với việc đảo cả hai hướng.
+Once equality columns are fixed, scanning `createdAt DESC, id DESC` backwards corresponds to flipping both directions.
 
-Nó không tự tạo `createdAt DESC, id ASC`. Với tổ hợp hướng hỗn hợp, cần kiểm tra cấu trúc index và plan của chính query đó.
+It does not automatically produce `createdAt DESC, id ASC`. For mixed-direction combinations, check the index structure and the plan of that exact query.
 
-## 4. Đọc EXPLAIN và EXPLAIN ANALYZE trong PostgreSQL
+## 4. Reading EXPLAIN and EXPLAIN ANALYZE in PostgreSQL
 
-Để quan sát kế hoạch mà planner chọn:
+To inspect the plan chosen by the planner:
 
 ```sql
 EXPLAIN
@@ -142,7 +142,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-Để có số liệu thực thi của SELECT, dùng:
+To obtain actual execution metrics for a SELECT, use:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -154,89 +154,89 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-`ANALYZE` ở lệnh EXPLAIN này thực thi SELECT để lấy số liệu; nó không chỉ hiển thị dự đoán.
+`ANALYZE` in this EXPLAIN command executes the SELECT to collect metrics; it does not just display estimates.
 
-Hai hình dạng có thể gặp dưới đây là **sơ đồ minh họa**, không phải kết quả benchmark đã đo.
+The two plan shapes below are **illustrative diagrams**, not measured benchmark output.
 
-Phương án đọc rồi sort:
+Scan-then-sort plan:
 
 ```text
 Limit
   -> Sort
        Sort Key: created_at DESC, id DESC
        -> Seq Scan on ticket
-            Filter: tenant_id và status
+            Filter: tenant_id and status
 ```
 
-Phương án đọc theo index phù hợp:
+Aligned index-scan plan:
 
 ```text
 Limit
   -> Index Scan using idx_ticket_tenant_status_created_id
-       Index Cond: tenant_id và status
+       Index Cond: tenant_id and status
 ```
 
-Không có node Sort riêng có thể là một tín hiệu tốt cho mục tiêu này, nhưng vẫn phải xem lượng dữ liệu index scan đi qua.
+Absence of a separate Sort node can be a positive signal for this goal, yet you must still examine how much data the index scan traverses.
 
-Những thông tin cần đọc cùng nhau:
+Details to read together:
 
-| Thông tin | Cách sử dụng |
+| Detail | How to use it |
 | --- | --- |
-| Estimated rows và actual rows | Đối chiếu dự đoán với lượng dữ liệu thực tế. |
-| Loops | Đọc cùng số hàng và thời gian của node; không bỏ qua việc node chạy nhiều lần. |
-| Index Cond và Filter | Phân biệt điều kiện dùng để truy cập index với phần còn phải lọc. |
-| Rows Removed by Filter | Nhận diện lượng công việc đọc rồi loại. |
-| Sort Method, Memory hoặc Disk | Xem sort diễn ra trong bộ nhớ hay có dùng đĩa. |
-| Buffers | Xem hoạt động truy cập buffer và mức đọc dữ liệu. |
-| Execution Time | Đo thời gian thực thi phía server trong ngữ cảnh lần đo. |
+| Estimated rows and actual rows | Compare planner estimates against actual data volume. |
+| Loops | Read alongside row counts and node timings; do not overlook nodes executing multiple times. |
+| Index Cond and Filter | Distinguish conditions used to access the index from remaining post-filtering. |
+| Rows Removed by Filter | Identify read-and-discard work. |
+| Sort Method, Memory or Disk | Check whether sorting runs in memory or spills to disk. |
+| Buffers | Inspect buffer access activity and data read volume. |
+| Execution Time | Measure server-side execution time in the test context. |
 
-Cost của planner không phải số mili giây. Chi phí node cha cũng bao gồm phần công việc của node con; không cộng mọi cost trong cây như các khoản độc lập. Xem [PostgreSQL — Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html).
+Planner costs are not milliseconds. A parent node's cost also includes the work of its child nodes; do not sum every cost in the tree as independent expenses. See [PostgreSQL — Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html).
 
-Thời gian server cũng không bao gồm toàn bộ thời gian service, mapping entity, truyền dữ liệu và xử lý ở client.
+Server time also excludes service overhead, entity mapping, data transfer, and client-side processing.
 
-## 5. LIMIT nhỏ không bảo đảm lượng công việc nhỏ
+## 5. A small LIMIT does not guarantee a small amount of work
 
-Với `LIMIT 50`, store chỉ phải trả tối đa 50 hàng, nhưng có thể phải xét rất nhiều hàng để xác định 50 hàng đúng thứ tự.
+With `LIMIT 50`, the store only needs to return at most 50 rows, yet it may have to inspect a great many rows to determine the 50 rows in the right order.
 
-### Sort sau khi lọc
+### Sorting after filtering
 
-Nếu không đọc được theo thứ tự từ index, query có thể cần:
+If data cannot be read in order from an index, the query may need to:
 
 ```text
-Đọc dữ liệu
-  -> giữ các hàng khớp điều kiện
-  -> xác định các hàng đứng đầu theo thứ tự
-  -> trả tối đa 50 hàng
+Read data
+  -> keep rows matching conditions
+  -> determine top rows by order
+  -> return at most 50 rows
 ```
 
-Một thuật toán top-N có thể giảm lượng dữ liệu cần giữ so với sort toàn bộ, nhưng vẫn có thể phải xét toàn bộ đầu vào liên quan.
+A top-N sort algorithm can reduce the memory retained compared to sorting everything, yet it may still have to scan all qualifying input rows.
 
-Nếu sort phải dùng dữ liệu tạm trên đĩa, chi phí I/O có thể tăng. Khi thấy dấu hiệu này, cần xem lượng đầu vào, độ rộng hàng và index trước khi chỉ nghĩ tới tăng bộ nhớ.
+If sorting must spill temporary data to disk, I/O cost can climb. When seeing this symptom, examine input volume, row width, and indexes before thinking only about increasing memory.
 
-### Đọc theo thứ tự từ index
+### Reading in order from an index
 
-Index phù hợp có thể cho phép dừng sớm khi đã lấy đủ kết quả. Tuy nhiên, những yếu tố như điều kiện lọc bổ sung hoặc truy cập dữ liệu bảng vẫn ảnh hưởng số bước thực tế.
+An aligned index can enable early stopping once enough results are gathered. However, factors like additional filter predicates or table-heap lookups still affect actual step counts.
 
-Do đó, không đặt kỳ vọng rằng mọi plan dùng index với LIMIT 50 đều chỉ xét chính xác 50 entry.
+Therefore, do not expect every index-backed plan with LIMIT 50 to examine strictly 50 entries.
 
-### Offset sâu
+### Deep offsets
 
-Với PostgreSQL:
+In PostgreSQL:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 LIMIT 50 OFFSET 100000;
 ```
 
-phần bị bỏ qua vẫn phải được tính trong server. Một index cung cấp thứ tự không tự xóa chi phí đi qua vị trí offset sâu. Xem [PostgreSQL — LIMIT and OFFSET](https://www.postgresql.org/docs/current/queries-limit.html).
+skipped rows must still be processed inside the server. An index providing order does not eliminate the cost of walking past a deep offset. See [PostgreSQL — LIMIT and OFFSET](https://www.postgresql.org/docs/current/queries-limit.html).
 
-Nếu use case chủ yếu đi tiếp theo thứ tự, có thể cân nhắc range/keyset/scrolling được module hỗ trợ. Khi đổi cơ chế, phải giữ đủ các khóa sort, cách xử lý null và hợp đồng điều hướng.
+If the use case mainly steps forward in order, consider range/keyset/scrolling mechanisms supported by the module. When changing mechanisms, preserve all sort keys, null handling, and the navigation contract.
 
-## 6. Biểu thức, collation và null ordering phải được tính vào index
+## 6. Expressions, collation, and null ordering must be factored into indexes
 
-Tên Java `displayName` có thể được module chuyển thành cột hoặc field vật lý khác. Nếu query áp dụng ignoreCase bằng `lower(display_name)`, index trên giá trị thô `display_name` không tự được xem là tương đương với index trên biểu thức đó.
+The Java name `displayName` can be mapped by the module to a different physical column or field. If a query applies ignoreCase using `lower(display_name)`, an index on raw `display_name` values is not automatically equivalent to an index on that expression.
 
-Ví dụ PostgreSQL riêng cho một bảng customer:
+PostgreSQL-specific example for a customer table:
 
 ```sql
 SELECT id, display_name
@@ -246,7 +246,7 @@ ORDER BY lower(display_name) ASC NULLS LAST,
          id ASC;
 ```
 
-Một ứng viên để đánh giá:
+A candidate to evaluate:
 
 ```sql
 CREATE INDEX idx_customer_region_lower_name_id
@@ -257,41 +257,41 @@ ON customer (
 );
 ```
 
-Index biểu thức giúp lưu kết quả biểu thức cần truy cập, nhưng cũng có chi phí duy trì biểu thức khi dữ liệu được ghi. Xem [PostgreSQL — Indexes on Expressions](https://www.postgresql.org/docs/current/indexes-expressional.html).
+An expression index stores the evaluated expression values needed for access, while also carrying maintenance cost to compute the expression on writes. See [PostgreSQL — Indexes on Expressions](https://www.postgresql.org/docs/current/indexes-expressional.html).
 
-Khi so khớp query với index, cần xem:
+When matching queries to indexes, check:
 
-- Biểu thức thực tế là lower, upper hay một biểu thức khác.
-- Collation có tương thích không.
-- Hướng từng khóa và vị trí null có phù hợp không.
-- Kiểu dữ liệu hoặc phép conversion có làm thay đổi biểu thức không.
+- Whether the actual expression is lower, upper, or something else.
+- Whether collation is compatible.
+- Whether each key's direction and null placement match.
+- Whether data types or type conversions alter the expression.
 
-Không thiết kế index chỉ từ đối tượng Sort rồi bỏ qua query đã được module chuyển đổi.
+Do not design indexes solely from the `Sort` object while ignoring the query translated by the module.
 
-Một lỗi “tùy chọn sort chưa được hỗ trợ” cũng khác với một query hợp lệ nhưng chậm. Nếu module chưa chuyển được hint, thêm index không sửa được thiếu hụt ở bước tạo query.
+An "unsupported sort option" error also differs from a valid yet slow query. If the module cannot translate a hint, adding an index will not fix a gap in query generation.
 
-## 7. Covering index và partial index cần điều kiện phù hợp
+## 7. Covering indexes and partial indexes require suitable conditions
 
-Các phương án dưới đây là những ứng viên riêng để cân nhắc theo workload, không phải yêu cầu tạo tất cả cùng lúc.
+The options below are specific candidates to weigh against the workload, not a checklist to create all at once.
 
-### Covering và index-only scan
+### Covering and index-only scans
 
-Query trả toàn bộ entity có thể cần nhiều cột ngoài khóa lọc/sort. Trong PostgreSQL, một covering index có thể bổ sung payload bằng `INCLUDE`, chẳng hạn title nếu đó là trường cần đọc thường xuyên.
+A query returning full entities may need many columns beyond the filter/sort keys. In PostgreSQL, a covering index can include payload columns via `INCLUDE`, such as title if that is a frequently read field.
 
-Tuy nhiên:
+However:
 
-- Những cột query cần phải có trong index để có khả năng đáp ứng bằng index-only scan.
-- Việc tránh đọc heap còn phụ thuộc visibility map.
-- Tên node `Index Only Scan` không đồng nghĩa số heap fetch luôn bằng không.
-- Payload rộng làm index lớn hơn và tăng chi phí duy trì.
+- Columns needed by the query must be present in the index for an index-only scan to be possible.
+- Avoiding heap reads also depends on the visibility map.
+- An `Index Only Scan` node name does not mean heap fetches are always zero.
+- Wide payloads make the index larger and increase maintenance cost.
 
-Xem [PostgreSQL — Index-Only Scans and Covering Indexes](https://www.postgresql.org/docs/current/indexes-index-only-scans.html).
+See [PostgreSQL — Index-Only Scans and Covering Indexes](https://www.postgresql.org/docs/current/indexes-index-only-scans.html).
 
-Projection phù hợp có thể giảm dữ liệu cần lấy và mapping. Cần xem danh sách cột thật sự được query, thay vì chỉ suy từ tên DTO hoặc interface projection.
+Appropriate projections can reduce data retrieval and mapping work. Inspect the list of columns actually queried, rather than inferring solely from DTO or interface projection names.
 
-### Partial index cho một tập dữ liệu được truy vấn nhiều
+### Partial indexes for a heavily queried subset
 
-Nếu workload chủ yếu đọc ticket OPEN, có thể đánh giá ứng viên:
+If the workload mainly reads OPEN tickets, you can evaluate this candidate:
 
 ```sql
 CREATE INDEX idx_ticket_open_tenant_created_id
@@ -303,19 +303,19 @@ ON ticket (
 WHERE status = 'OPEN';
 ```
 
-Ứng viên chỉ chứa phần dữ liệu thỏa predicate. Để dùng được, planner phải nhận ra điều kiện query bao hàm predicate của index.
+This candidate contains only the subset of data matching the predicate. To use it, the planner must recognize that the query's conditions imply the index's predicate.
 
-Điểm quan trọng với repository là query thường được tham số hóa. Một plan với trạng thái là tham số chưa biết có thể không chứng minh được rằng query luôn thỏa `status = 'OPEN'`.
+An important detail with repositories is that queries are usually parameterized. A plan where status is an unknown bind parameter may not be able to prove the query always satisfies `status = 'OPEN'`.
 
-Vì vậy, hãy kiểm tra dạng truy vấn và hành vi prepared plan giống ứng dụng, không chỉ một bản SQL đã thay mọi tham số bằng literal. Xem [PostgreSQL — Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html).
+Therefore, test query shapes and prepared-plan behavior resembling the real application, not only SQL where every parameter was replaced with a literal. See [PostgreSQL — Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html).
 
-Nếu tỷ lệ ticket OPEN hoặc dạng truy vấn thay đổi mạnh, lợi ích của ứng viên này cũng cần được đánh giá lại.
+If the ratio of OPEN tickets or query shapes changes sharply, the value of this candidate must also be re-evaluated.
 
-## 8. Một ví dụ tương ứng trên MongoDB
+## 8. A corresponding example on MongoDB
 
-Giả sử collection `ticket` dùng field `tenantId`, `status`, `createdAt`, và định danh vật lý `_id`. Trạng thái trong ví dụ được lưu dưới dạng chuỗi.
+Suppose the `ticket` collection uses fields `tenantId`, `status`, `createdAt`, and physical identifier `_id`. Status in this example is stored as a string.
 
-Ứng viên compound index:
+Compound index candidate:
 
 ```javascript
 db.ticket.createIndex({
@@ -326,7 +326,7 @@ db.ticket.createIndex({
 });
 ```
 
-Query để quan sát:
+Query to inspect:
 
 ```javascript
 db.ticket.find({
@@ -341,121 +341,121 @@ db.ticket.find({
 .explain("executionStats");
 ```
 
-Tên field trong câu lệnh store cần khớp mapping thực tế. Không mặc định một thuộc tính Java tên `id` cũng được lưu thành field vật lý tên `id`.
+Field names in store commands must match actual mappings. Do not assume a Java property named `id` is stored under a physical field named `id`.
 
-MongoDB có thể sử dụng compound index để cung cấp thứ tự nếu các khóa và điều kiện tương thích; với một tập khóa sort nằm sau các khóa prefix, cần xét các điều kiện equality trên prefix. Xem [MongoDB — Use Indexes to Sort Query Results](https://www.mongodb.com/docs/manual/tutorial/sort-results-with-indexes/).
+MongoDB can use a compound index to provide ordering if keys and predicates align; for sort keys following prefix keys, consider equality conditions on the prefix. See [MongoDB — Use Indexes to Sort Query Results](https://www.mongodb.com/docs/manual/tutorial/sort-results-with-indexes/).
 
-### Dùng ESR như một hướng đánh giá
+### Using ESR as an evaluation guideline
 
-Equality–Sort–Range là một guideline khi sắp khóa index. Nếu ưu tiên tránh sort riêng, phần Sort thường được xét trước Range; với điều kiện range rất chọn lọc, một phương án khác có thể có lợi hơn.
+Equality–Sort–Range is a guideline for ordering index keys. When prioritizing avoiding an in-memory sort stage, Sort keys are usually considered before Range keys; for very selective range predicates, another arrangement may perform better.
 
-Không dùng guideline như một chứng minh rằng một index sẽ tối ưu trong mọi phân bố dữ liệu. Xem [MongoDB — ESR Guideline](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/).
+Do not treat the guideline as proof that an index will be optimal across every data distribution. See [MongoDB — ESR Guideline](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/).
 
-### Đọc số liệu executionStats
+### Reading executionStats metrics
 
-| Trường hoặc dấu hiệu | Ý nghĩa cần xem |
+| Field or indicator | Meaning to check |
 | --- | --- |
-| `nReturned` | Số document được trả về. |
-| `totalKeysExamined` | Số entry index được xét. |
-| `totalDocsExamined` | Số lượt xét document, không phải chỉ số document được trả. |
-| Stage scan | Store đang đọc collection, index hay một dạng truy cập khác. |
-| Stage sort | Có còn bước sort riêng hoặc dấu hiệu spill tương ứng không. |
+| `nReturned` | Number of documents returned. |
+| `totalKeysExamined` | Number of index entries scanned. |
+| `totalDocsExamined` | Number of document inspections, not just returned document count. |
+| Scan stage | Whether the store is scanning the collection, an index, or another access path. |
+| Sort stage | Whether a separate sort stage or corresponding spill indicator remains. |
 
-Cây plan và tên/vị trí chi tiết có thể khác theo query engine và phiên bản. `explain` cũng có cách xử lý plan cache riêng, nên thời gian explain không phải bản sao tuyệt đối của mọi lần gọi ứng dụng. Xem [MongoDB — Explain Results](https://www.mongodb.com/docs/manual/reference/explain-results/).
+Plan trees and exact stage names/placements may vary by query engine and version. `explain` also interacts with the plan cache in its own way, so explain timing is not an exact replica of every application call. See [MongoDB — Explain Results](https://www.mongodb.com/docs/manual/reference/explain-results/).
 
-Chỉ thấy `IXSCAN` chưa đủ để kết luận tốt. Nếu số keys/documents được xét rất lớn so với kết quả cần lấy, vẫn còn công việc cần phân tích.
+Seeing `IXSCAN` alone is not enough to conclude the plan is good. If examined keys/documents are huge relative to the needed results, there is still work to analyze.
 
-## 9. Tính cả chi phí ngoài query dữ liệu
+## 9. Account for costs beyond the data query
 
-Một endpoint hiển thị 50 phần tử có thể phát sinh nhiều công việc hơn một SELECT hoặc một find.
+An endpoint displaying 50 items can incur more work than a single SELECT or find.
 
-### Page và truy vấn đếm
+### Page and count queries
 
-`Page<T>` có hợp đồng tổng số phần tử, nên có thể cần thêm truy vấn đếm. Query đếm có mục tiêu khác với query ORDER BY/LIMIT và có thể có plan khác.
+`Page<T>` carries a total-element contract, so it may trigger an additional count query. A count query has a different goal than an ORDER BY/LIMIT query and can take a different plan.
 
-Khi đo, tách:
+When measuring, separate:
 
 ```text
-Thời gian query dữ liệu.
-Thời gian lấy tổng số, nếu được thực hiện.
-Thời gian mapping và xử lý phía ứng dụng.
+Data query time.
+Count retrieval time, if executed.
+Application-side mapping and processing time.
 ```
 
-`Slice<T>` không yêu cầu tổng số như Page và có thể phù hợp khi giao diện chỉ cần biết còn phần tiếp theo. Đổi kiểu kết quả cần dựa trên hợp đồng sản phẩm, không chỉ dựa trên mong muốn làm một số đo nhỏ hơn.
+`Slice<T>` does not require a total count like Page and can fit when the UI only needs to know whether more items follow. Changing return types should be driven by the product contract, not merely by wanting a smaller benchmark number.
 
-### Join, projection và tải dữ liệu liên quan
+### Joins, projections, and loading related data
 
-Sort theo một đường dẫn lồng nhau có thể tạo thêm join hoặc công việc khác theo module. Số hàng trung gian sau join có thể lớn hơn số entity cuối cùng.
+Sorting along a nested path can introduce joins or extra module-specific work. Intermediate row counts after a join can exceed the final entity count.
 
-Query nhanh tại store nhưng service chậm còn có thể liên quan đến:
+A fast store query with a slow service can also stem from:
 
-- Lấy nhiều cột hoặc document quá rộng.
-- Mapping nhiều đối tượng.
-- Các lần tải quan hệ hoặc query bổ sung.
-- Truyền dữ liệu và serialization.
+- Fetching too many columns or overly wide documents.
+- Mapping large object graphs.
+- Relationship fetches or N+1 follow-up queries.
+- Network transfer and serialization.
 
-Không quy toàn bộ độ trễ cho node Sort nếu số liệu không chỉ ra điều đó.
+Do not blame all latency on the Sort node if metrics do not point there.
 
-## 10. Index có chi phí ghi và bảo trì
+## 10. Indexes carry write and maintenance costs
 
-Một index giúp đọc tốt hơn vẫn làm tăng dữ liệu phải duy trì.
+An index that speeds up reads still increases the data that must be maintained.
 
-| Chi phí | Cách đánh giá trong workload |
+| Cost | How to evaluate in the workload |
 | --- | --- |
-| Dung lượng | Kích thước index và phần dữ liệu bị lặp lại. |
-| Insert/update/delete | Thông lượng và độ trễ ghi trước/sau khi có index. |
-| Cache | Những phần index/dữ liệu nào còn thường trú trong bộ nhớ. |
-| Bảo trì | Công việc thống kê, dọn dẹp hoặc xây lại theo store và vận hành. |
-| Tính chuyên biệt | Bao nhiêu query thật sự hưởng lợi từ index đó. |
+| Storage size | Index size and duplicated payload data. |
+| Insert/update/delete | Write throughput and latency before/after adding the index. |
+| Cache | Which portions of indexes/data stay resident in memory. |
+| Maintenance | Statistics, vacuuming/compaction, or rebuild tasks per store and operations. |
+| Specialization | How many queries genuinely benefit from that index. |
 
-Với ứng viên chứa status, thay đổi trạng thái là một phần workload cần đo. Với partial index OPEN, thay đổi vào hoặc ra khỏi tập OPEN cũng ảnh hưởng việc duy trì index.
+For a candidate containing status, status transitions are part of the workload to measure. For a partial OPEN index, transitions into or out of the OPEN set also affect index maintenance.
 
-Một covering index có payload lớn không miễn phí. Một tập index cho mọi tổ hợp sort có thể làm chi phí ghi tăng nhanh.
+A covering index with a large payload is not free. An index suite covering every possible sort permutation can quickly drive up write overhead.
 
-Nên ưu tiên các kiểu truy vấn quan trọng và thường gặp, đồng thời xem các index có chức năng chồng lấp. Không kết luận một index thừa chỉ vì hai tên cột nhìn gần giống nhau; hướng sort, predicate, collation và payload có thể khác.
+Prioritize critical and frequent query patterns, while reviewing indexes with overlapping functionality. Do not declare an index redundant merely because two column lists look similar; sort directions, predicates, collations, and payloads may differ.
 
-## 11. Thiết kế phép so sánh có thể giải thích được
+## 11. Designing an explainable comparison
 
-Một quy trình đánh giá hữu ích gồm:
+A useful evaluation workflow consists of:
 
-1. **Chốt workload:** điều kiện, tham số, hướng sort, page size, offset và dữ liệu trả về.
-2. **Ghi nhận baseline:** plan, số dữ liệu được xét, sort, thời gian query và thời gian ứng dụng.
-3. **Đề xuất một thay đổi có lý do:** index ghép, biểu thức, projection hoặc cơ chế phân trang.
-4. **So sánh trên dữ liệu tương ứng:** giữ nguyên điều kiện cần so sánh, chỉ rõ cache và mức đồng thời.
-5. **Đo cả đọc và ghi:** tránh chuyển một nút thắt sang phần khác mà không ghi nhận.
-6. **Kiểm tra tính đúng:** thứ tự, điều kiện và kết quả phân trang phải giữ hợp đồng.
-7. **Ghi lại phạm vi kết luận:** phiên bản store/module, loại query và phân bố dữ liệu đã thử.
+1. **Lock down the workload:** filters, parameters, sort directions, page size, offset, and returned data.
+2. **Record the baseline:** plan, examined data counts, sort behavior, query time, and application time.
+3. **Propose one reasoned change:** composite index, expression, projection, or pagination mechanism.
+4. **Compare on representative data:** hold comparison conditions constant, noting cache state and concurrency level.
+5. **Measure both reads and writes:** avoid shifting a bottleneck elsewhere unrecorded.
+6. **Verify correctness:** ordering, filters, and paginated results must preserve the contract.
+7. **Document the scope of conclusions:** store/module version, query type, and tested data distribution.
 
-Các nhóm tham số nên đại diện cho dữ liệu lệch:
+Parameter groups should represent skewed data:
 
-| Nhóm | Mục đích |
+| Group | Purpose |
 | --- | --- |
-| Tenant có nhiều ticket OPEN | Kiểm tra tập khớp lớn. |
-| Tenant có ít ticket OPEN | Kiểm tra truy vấn chọn lọc. |
-| Trạng thái phổ biến và hiếm | Quan sát ảnh hưởng của phân bố dữ liệu. |
-| Trang đầu và offset sâu | Phân biệt hiệu quả của limit với chi phí đi tới vị trí. |
-| Điều kiện không có kết quả | Kiểm tra lượng công việc khi không thể dừng sớm nhờ đủ kết quả. |
-| Truy vấn có sort khác hoặc biểu thức | Xác định giới hạn của index đang đề xuất. |
+| Tenant with many OPEN tickets | Test large matching sets. |
+| Tenant with few OPEN tickets | Test selective queries. |
+| Common and rare statuses | Observe the effect of data distribution. |
+| First page and deep offset | Distinguish limit efficiency from offset traversal cost. |
+| Conditions with zero results | Check work performed when early stop via enough results cannot trigger. |
+| Queries with different sorts or expressions | Identify limits of the proposed index. |
 
-Đo nhiều lượt và phân biệt cache lạnh/ấm thay vì kết luận từ một lần chạy. Khi có nhiều request đồng thời, cần xem độ trễ phân vị phù hợp và mức tài nguyên, không chỉ giá trị trung bình của một query đơn lẻ.
+Measure across multiple runs and distinguish cold vs. warm cache instead of concluding from a single run. Under concurrent requests, inspect appropriate latency percentiles and resource utilization, not just the mean of a single isolated query.
 
-Nếu estimated rows lệch lớn so với actual rows, xem lại thống kê và phân bố dữ liệu trước khi ép planner dùng một index như cách sửa mặc định.
+If estimated rows diverge sharply from actual rows, examine statistics and data distribution before forcing the planner to use an index as a default fix.
 
-## 12. Những kết luận dễ sai
+## 12. Easy-to-make wrong conclusions
 
-| Kết luận vội | Cách đọc bằng chứng đầy đủ hơn |
+| Hasty conclusion | More complete reading of evidence |
 | --- | --- |
-| Có index trên field sort nên query chắc nhanh. | Cần xét filter, thứ tự khóa, hướng, biểu thức và lượng dữ liệu đọc. |
-| Plan dùng index nên đã tối ưu. | Xem cả keys/rows examined, filter, heap fetch và độ trễ. |
-| Có node Sort nghĩa là plan sai. | Scan rồi sort có thể rẻ hơn với một tập dữ liệu hoặc tỷ lệ khớp cụ thể. |
-| LIMIT 50 nghĩa là chỉ đọc 50 bản ghi. | Store có thể phải xét nhiều đầu vào để chọn được 50 kết quả. |
-| Sort trong Java sau khi lấy trang là tương đương. | Chỉ sắp lại phần đã lấy, không sửa thứ tự của toàn bộ tập. |
-| SQL literal nhanh nên repository tham số hóa cũng giống hệt. | Cần kiểm tra cách lập plan và tham số thực tế. |
-| Một index cải thiện đọc thì nên giữ bất kể workload. | Cần cân đối chi phí ghi, dung lượng và mức sử dụng. |
+| There is an index on the sort field so the query must be fast. | Must evaluate filters, key order, directions, expressions, and data scanned. |
+| The plan uses an index so it is optimal. | Check keys/rows examined, post-filtering, heap fetches, and latency. |
+| A Sort node means the plan is wrong. | Scan-then-sort can be cheaper for certain datasets or match ratios. |
+| LIMIT 50 means only 50 records are read. | The store may have to inspect many inputs to pick 50 results. |
+| Sorting in Java after fetching a page is equivalent. | Only reorders the already-fetched slice, not the full dataset's order. |
+| Literal SQL is fast so parameterized repository queries behave identically. | Check actual plan generation and bind parameters. |
+| An index that improves reads should always be kept regardless of workload. | Balance against write cost, storage size, and actual usage. |
 
-## 13. Thực hành đánh giá ứng viên index
+## 13. Practicing index candidate evaluation
 
-Với query ticket của bài, hãy xem ba ứng viên mang tính khái niệm:
+For the lesson's ticket query, examine three conceptual candidates:
 
 ```text
 A: created_at DESC, id DESC
@@ -465,18 +465,18 @@ B: tenant_id, status, created_at DESC, id DESC
 C: tenant_id, status
 ```
 
-Dự đoán trước khi xem plan:
+Predict before checking the plan:
 
-- A có thể cung cấp thứ tự nhưng phải xét điều kiện tenant/status trong quá trình tìm kết quả.
-- B được thiết kế cho hai điều kiện equality rồi thứ tự của query chính.
-- C hỗ trợ tìm nhóm khớp nhưng chưa trực tiếp cung cấp thứ tự thời gian/ID cần lấy.
+- A can supply ordering but must evaluate tenant/status conditions while searching for results.
+- B is tailored to the two equality conditions followed by the primary query's ordering.
+- C helps locate the matching group yet does not directly supply the required timestamp/ID ordering.
 
-Sau đó kiểm tra trên store phù hợp:
+Then verify on the appropriate store:
 
-1. Query nào còn bước sort riêng?
-2. Mỗi phương án xét bao nhiêu hàng hoặc key trước khi trả kết quả?
-3. Tenant nhỏ và tenant lớn có cùng plan không?
-4. Offset sâu làm thay đổi mức công việc thế nào?
-5. Tác động tới ghi và dung lượng có tương xứng lợi ích đọc không?
+1. Which queries still have a separate sort step?
+2. How many rows or keys does each option examine before returning results?
+3. Do small tenants and large tenants get the same plan?
+4. How does a deep offset change the amount of work?
+5. Is the write and storage impact commensurate with the read benefit?
 
-Không cần chốt trước rằng B luôn thắng. Kết quả đánh giá phải gắn với truy vấn thật, phân bố dữ liệu và bằng chứng thực thi, đồng thời giữ đúng hợp đồng Sort mà ứng dụng đã công bố.
+There is no need to assume upfront that B always wins. Evaluation conclusions must stay grounded in the real query, data distribution, and execution evidence, while preserving the Sort contract published by the application.

@@ -1,95 +1,95 @@
-# Cấu hình độ bền trên entity và cho từng thao tác trong Spring Data Couchbase
+# Entity-Level and Per-Operation Durability Configuration in Spring Data Couchbase
 
-> **Chương:** Độ bền ghi  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++; vận dụng thiết kế bucket/scope/collection, TTL, CAS, giao dịch và API reactive để bảo đảm hiệu năng, nhất quán và khả năng vận hành.
+> **Chapter:** Write Durability  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++; applying bucket/scope/collection design, TTL, CAS, transactions, and reactive APIs to ensure performance, consistency, and operability.
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định ba nơi ảnh hưởng đến durability của một ghi: **annotation trên entity**, **tùy chọn của từng mutation** và **minimum durability của bucket**.
-2. Khai báo `@Document(durabilityLevel = ...)`, `@Durability` và `durabilityExpression` trong Spring Data Couchbase.
-3. Dùng fluent API `CouchbaseTemplate.withDurability(...)` để đặt mức khác cho một thao tác riêng.
-4. Dùng `InsertOptions`, `ReplaceOptions`, `UpsertOptions` trong Couchbase Java SDK khi cần kiểm soát trực tiếp.
-5. Giải thích vì sao entity annotation không tự ảnh hưởng đến lệnh SDK thuần và không phải là thuộc tính lưu trong JSON.
-6. Phân biệt durability với CAS/`@Version`, TTL, SQL++ scan consistency và transaction.
-7. Xử lý lỗi durability, timeout có kết quả không chắc chắn và retry bằng idempotency.
-8. Kiểm thử, đo độ trễ và kiểm tra level thực sự được áp dụng trong production.
+1. Identify the three places affecting a write's durability: **entity annotations**, **per-mutation options**, and **bucket minimum durability**.
+2. Declare `@Document(durabilityLevel = ...)`, `@Durability`, and `durabilityExpression` in Spring Data Couchbase.
+3. Use the fluent `CouchbaseTemplate.withDurability(...)` API to set a different level for a specific operation.
+4. Use `InsertOptions`, `ReplaceOptions`, and `UpsertOptions` in the Couchbase Java SDK when direct control is needed.
+5. Explain why entity annotations do not automatically affect raw SDK commands and are not properties stored in JSON.
+6. Distinguish durability from CAS/`@Version`, TTL, SQL++ scan consistency, and transactions.
+7. Handle durability errors, timeouts with uncertain outcomes, and retries via idempotency.
+8. Test, measure latency, and verify the actual level applied in production.
 
-## 2. Bài toán: cùng OrderDocument nhưng không phải ghi nào cũng giống nhau
+## 2. Problem: Same OrderDocument, Yet Not All Writes Are Equal
 
-Giả sử `commerce.sales.orders` là collection của một hệ thống bán hàng.
+Suppose `commerce.sales.orders` is a collection in an e-commerce system.
 
 ~~~json
 {
   "tenantId": "42",
   "status": "NEW",
   "total": 1490000,
-  "note": "Giao giờ hành chính"
+  "note": "Deliver during business hours"
 }
 ~~~
 
-Các API có nhu cầu khác nhau:
+Different APIs have different needs:
 
-| API | Mutation | Điều cần xác nhận |
+| API | Mutation | What needs confirmation |
 |---|---|---|
-| `POST /orders` | Tạo order | Không tạo trùng, mức bền theo RPO |
-| `PATCH /orders/{id}/note` | Sửa ghi chú | Chống ghi đè ngoài ý muốn, latency hợp lý |
-| `POST /orders/{id}/pay` | Xác nhận PAID | Business transition hợp lệ, chống lost update, durability phù hợp |
-| `DELETE /orders/{id}` | Xóa theo policy | Xử lý lỗi và idempotency khi response thất lạc |
-| `GET /orders?status=PAID` | SQL++ | Độ mới của chỉ mục, **không phải durability** |
+| `POST /orders` | Create order | No duplicate creation, durability level per RPO |
+| `PATCH /orders/{id}/note` | Edit note | Prevent unintended overwrites, reasonable latency |
+| `POST /orders/{id}/pay` | Confirm PAID | Valid business transition, prevent lost update, appropriate durability |
+| `DELETE /orders/{id}` | Delete per policy | Error handling and idempotency when response is lost |
+| `GET /orders?status=PAID` | SQL++ | Index freshness, **not durability** |
 
-Có thể chọn **mức mặc định trên entity** cho phần lớn thao tác, rồi **override** tại điểm ghi quan trọng. Nếu bucket có minimum durability, policy tại server vẫn được áp dụng.
+You can pick a **default level on the entity** for most operations, then **override** it at critical write points. If the bucket has a minimum durability, the server-side policy is still enforced.
 
-Thiết kế không chỉ là chọn một enum mạnh nhất; cần rõ **operation nào**, **yêu cầu mất dữ liệu nào**, **timeout nào** và **quy tắc retry nào**.
+Design is not just picking the strongest enum; you must clarify **which operations**, **what data-loss requirements**, **which timeouts**, and **which retry rules**.
 
-## 3. Ba tầng cấu hình durability
+## 3. Three Configuration Layers for Durability
 
 ~~~mermaid
 flowchart TD
-    A["Metadata entity<br/>@Document hoặc @Durability"]
-    B["Mutation cụ thể<br/>Template.withDurability hoặc SDK Options"]
-    C["Minimum durability trên bucket<br/>nếu phiên bản và loại bucket hỗ trợ"]
+    A["Entity metadata<br/>@Document or @Durability"]
+    B["Specific mutation<br/>Template.withDurability or SDK Options"]
+    C["Minimum durability on bucket<br/>if version and bucket type support it"]
     D["Couchbase Data Service<br/>durable write protocol"]
-    A -->|"Default cho đường Spring Data"| B
-    B -->|"Yêu cầu của client"| C
-    C -->|"Mức hiệu lực"| D
+    A -->|"Default for Spring Data path"| B
+    B -->|"Client request"| C
+    C -->|"Effective level"| D
 ~~~
 
-| Tầng | Đặt tại đâu? | Áp dụng tới đâu? |
+| Layer | Where is it set? | What does it apply to? |
 |---|---|---|
-| **Entity** | `@Document`/`@Durability` của Spring Data | Các mutation dùng metadata mapping của entity |
-| **Từng thao tác** | Fluent `CouchbaseTemplate` hoặc SDK `*.durability(...)` | Chính operation được gọi, không phải mọi ghi trong service |
-| **Bucket minimum** | Cấu hình Couchbase Server/Capella | Toàn bộ mutation của bucket theo semantics của policy |
+| **Entity** | Spring Data `@Document`/`@Durability` | Mutations using the entity's mapping metadata |
+| **Per-operation** | Fluent `CouchbaseTemplate` or SDK `*.durability(...)` | The specific operation invoked, not all writes in the service |
+| **Bucket minimum** | Couchbase Server/Capella configuration | All mutations in the bucket per policy semantics |
 
-Spring Data template có thể dùng durability từ entity như mặc định; `withDurability(...)` cho phép chọn mức cụ thể ở call site. Bucket minimum là yêu cầu phía server, không bị một lời gọi client yếu hơn bỏ qua. Với các phiên bản hiện đại được hỗ trợ, tài liệu Couchbase mô tả rằng **mức mạnh hơn giữa client và bucket** được thực thi.
+Spring Data templates can use durability from the entity as a default; `withDurability(...)` lets you choose a specific level at the call site. Bucket minimum is a server-side requirement that cannot be bypassed by a weaker client call. On modern supported versions, Couchbase documentation notes that **the stronger level between client and bucket** is enforced.
 
-Sơ đồ trên là sơ đồ **lựa chọn yêu cầu**, không phải ba mutation nối tiếp. Server thực thi durable-write protocol tương ứng với level hiệu lực.
+The diagram above shows **request resolution**, not three sequential mutations. The server executes the durable-write protocol corresponding to the effective level.
 
-## 4. Nhắc lại các giá trị DurabilityLevel
+## 4. Recap of DurabilityLevel Values
 
-Couchbase Java SDK dùng enum trong package:
+The Couchbase Java SDK uses the enum in package:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
 ~~~
 
-Các giá trị phổ biến: `NONE`, `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, `PERSIST_TO_MAJORITY`.
+Common values: `NONE`, `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, `PERSIST_TO_MAJORITY`.
 
-| Level | Yêu cầu xác nhận cốt lõi | Điều không được tự suy ra |
+| Level | Core acknowledgment requirement | What should not be assumed |
 |---|---|---|
-| `NONE` | Không đặt yêu cầu synchronous durability bổ sung từ client | Các replica đã nhận hoặc đã persist |
-| `MAJORITY` | Mutation được xác nhận bởi majority bản dữ liệu liên quan | Active đã persist |
-| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Majority **và** persistence tại active | Mọi replica đều đã persist |
-| `PERSIST_TO_MAJORITY` | Persistence trên majority bản liên quan | Backup và mọi failure domain đều đã có dữ liệu |
+| `NONE` | No additional synchronous durability requested by client | Replicas received or persisted |
+| `MAJORITY` | Mutation acknowledged by a majority of relevant data copies | Active persisted |
+| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Majority **and** persistence on active | Every replica persisted |
+| `PERSIST_TO_MAJORITY` | Persistence on a majority of relevant copies | Backups and all failure domains have the data |
 
-Trong Couchbase, mỗi document được ánh xạ đến một **vBucket**. vBucket có một active trên Data node và có thể có replica trên node khác. Durability yêu cầu mức xác nhận theo những bản liên quan, **không phải** chờ tất cả node của cluster.
+In Couchbase, each document maps to a **vBucket**. A vBucket has one active on a Data node and may have replicas on other nodes. Durability requires acknowledgment across those relevant copies, **not** waiting for every node in the cluster.
 
-**Replication** và **persistence** khác nhau: một replica đã nhận mutation trong bộ nhớ chưa chắc đã persist. Với level yêu cầu persistence, loại bucket/storage engine phải hỗ trợ.
+**Replication** and **persistence** are different: a replica receiving a mutation in memory has not necessarily persisted it. For levels requiring persistence, the bucket type/storage engine must support it.
 
-## 5. Khai báo mặc định bằng @Document
+## 5. Declaring Defaults with @Document
 
-Spring Data Couchbase các phiên bản hiện đại hỗ trợ thuộc tính `durabilityLevel` của `@Document`:
+Modern versions of Spring Data Couchbase support the `durabilityLevel` attribute on `@Document`:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -114,21 +114,21 @@ public class OrderDocument {
     private String status;
     private Long total;
 
-    // Constructors, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Cách hiểu chính xác:
+Accurate interpretation:
 
-- `@Document` đánh dấu đối tượng được mapping thành Couchbase document.
-- `durabilityLevel` là **mức mặc định của các thao tác mutation qua Spring Data mapping** cho entity này.
-- `@Scope` và `@Collection` xác định keyspace; bucket thường nằm ở cấu hình kết nối.
-- `@Id` là document ID.
-- `@Version` dùng CAS/optimistic locking, **không phải durability level**.
+- `@Document` marks the object to be mapped as a Couchbase document.
+- `durabilityLevel` is the **default level for mutation operations via Spring Data mapping** for this entity.
+- `@Scope` and `@Collection` identify the keyspace; the bucket usually resides in connection configuration.
+- `@Id` is the document ID.
+- `@Version` uses CAS/optimistic locking, **not durability level**.
 
-Giá trị annotation là metadata của class ở phía Java. Nó không tự ghi một field `durabilityLevel` vào JSON body và không tự thay đổi policy của bucket.
+The annotation value is Java-side class metadata. It does not automatically write a `durabilityLevel` field into the JSON body, nor does it alter bucket policy.
 
-### 5.1. Repository sử dụng annotation
+### 5.1. Repositories using the annotation
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -142,27 +142,27 @@ public interface OrderRepository
 OrderDocument saved = orderRepository.save(order);
 ~~~
 
-Khi repository dùng đường mapping của Spring Data cho `OrderDocument`, mức trong annotation được framework dùng làm mặc định theo API hỗ trợ.
+When the repository uses Spring Data's mapping path for `OrderDocument`, the level on the annotation is used as the default by the framework per supported APIs.
 
-Nhưng chỉ nhìn `save(order)` chưa thể kết luận mức thực sự được server áp dụng. Cần xem phiên bản, entity được nhận diện đúng không, có override ở tầng khác không và bucket minimum là gì.
+However, looking at `save(order)` alone does not let you conclude the actual level applied by the server. You must check the version, whether the entity is recognized properly, whether another layer overrides it, and what the bucket minimum is.
 
-### 5.2. Annotation không quyết định loại mutation
+### 5.2. Annotations do not determine mutation type
 
-`save` có thể dùng insert, replace hoặc upsert tùy metadata `@Version`, trạng thái entity và ngữ cảnh transaction. Việc đặt `MAJORITY` không khiến `upsert` trở thành `insert-only` hoặc tự phát hiện duplicate nghiệp vụ.
+`save` may use insert, replace, or upsert depending on `@Version` metadata, entity state, and transaction context. Setting `MAJORITY` does not make `upsert` behave as `insert-only` or automatically detect business duplicates.
 
-Cần kiểm tra **semantics thao tác ghi** riêng với **mức xác nhận ghi**.
+Check **write operation semantics** separately from **write acknowledgment level**.
 
-## 6. Annotation @Durability và quan hệ với @Document
+## 6. The @Durability Annotation and Its Relationship to @Document
 
-Spring Data Couchbase cũng cung cấp annotation:
+Spring Data Couchbase also provides the annotation:
 
 ~~~java
 import org.springframework.data.couchbase.core.mapping.Durability;
 ~~~
 
-Trong những phiên bản hỗ trợ, `@Durability` có `durabilityLevel` và `durabilityExpression`; `@Document` cung cấp các thuộc tính alias tương ứng.
+In supported versions, `@Durability` has `durabilityLevel` and `durabilityExpression`; `@Document` provides corresponding alias attributes.
 
-Ví dụ cách khai báo riêng:
+Standalone declaration example:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -172,22 +172,22 @@ import org.springframework.data.couchbase.core.mapping.Durability;
 @Document
 @Durability(durabilityLevel = DurabilityLevel.MAJORITY)
 public class AuditEventDocument {
-    // @Id, các trường và accessors...
+    // @Id, fields, and accessors...
 }
 ~~~
 
-Trong code base thông thường, có thể ưu tiên `@Document(durabilityLevel = ...)` để hợp đồng dễ nhìn. Không cấu hình các annotation cùng loại với các giá trị mâu thuẫn rồi hy vọng Spring Data tự tổng hợp theo một quy tắc chưa được xác minh.
+In a typical codebase, `@Document(durabilityLevel = ...)` may be preferred so the contract is easy to see. Do not configure annotations of the same kind with conflicting values and expect Spring Data to merge them by an unverified rule.
 
-### 6.1. Chú ý package
+### 6.1. Pay attention to packages
 
-- `org.springframework.data.couchbase.core.mapping.Durability` là **annotation Spring Data**.
-- `com.couchbase.client.core.msg.kv.DurabilityLevel` là **enum SDK**.
+- `org.springframework.data.couchbase.core.mapping.Durability` is a **Spring Data annotation**.
+- `com.couchbase.client.core.msg.kv.DurabilityLevel` is an **SDK enum**.
 
-Một entity có `@Durability` không khiến lệnh `Collection.insert(id, JsonObject)` từ SDK tự đọc metadata của Spring; SDK trực tiếp dùng các option riêng.
+An entity annotated with `@Durability` does not make `Collection.insert(id, JsonObject)` from the raw SDK read Spring's metadata; the direct SDK uses its own options.
 
-## 7. Cấu hình từ property source bằng durabilityExpression
+## 7. Configuring from a Property Source with durabilityExpression
 
-Khi muốn cùng code nhưng khác mức ở môi trường chạy, có thể dùng `durabilityExpression`.
+When you want the same code with different levels per runtime environment, you can use `durabilityExpression`.
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -201,11 +201,11 @@ public class OrderDocument {
 
     private String status;
 
-    // Các trường/accessors khác...
+    // Other fields/accessors...
 }
 ~~~
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 app:
@@ -213,37 +213,37 @@ app:
     order-durability: MAJORITY
 ~~~
 
-Giá trị property có thể được cấu hình qua profile hoặc secret/configuration management theo quy trình.
+The property value can be configured via profiles or secret/configuration management workflows.
 
-**Giới hạn từ Javadoc Spring Data Couchbase:**
+**Limitations from Spring Data Couchbase Javadoc:**
 
-- `durabilityExpression` hỗ trợ **Spring property placeholder resolution** theo `PropertyResolver`.
-- **Không hỗ trợ SpEL** cho thuộc tính này.
-- Chỉ được cấu hình **một trong hai**: `durabilityLevel` hoặc `durabilityExpression`.
-- Một property thiếu hoặc sai định dạng enum có thể khiến cấu hình invalid; cần test khởi động và ghi thực.
+- `durabilityExpression` supports **Spring property placeholder resolution** via `PropertyResolver`.
+- **SpEL is not supported** for this attribute.
+- Configure **only one of**: `durabilityLevel` or `durabilityExpression`.
+- A missing or malformed enum property can cause invalid configuration; test startup and actual writes.
 
-Đúng: `"${app.couchbase.order-durability}"`. Không nên thử dùng một biểu thức `"#{someBean.choose(order)}"` để lựa chọn theo từng entity instance — đó không phải API tính per-request durability.
+Correct: `"${app.couchbase.order-durability}"`. Do not try to use an expression like `"#{someBean.choose(order)}"` to choose per entity instance—that is not a per-request durability API.
 
-### 7.1. Dynamic cấu hình khác dynamic theo request
+### 7.1. Dynamic configuration vs. dynamic per-request
 
-Property source giúp tách giá trị giữa các môi trường/triển khai. Nó **không phải** cơ chế tự động nâng mức khi `order.status` chuyển thành `PAID`. Muốn chọn theo use case, dùng per-operation option hoặc thiết kế entity/keyspace phù hợp.
+Property sources separate values across environments/deployments. It is **not** a mechanism that automatically raises the level when `order.status` transitions to `PAID`. To select per use case, use per-operation options or appropriate entity/keyspace design.
 
-## 8. Repository save có giới hạn gì khi muốn override?
+## 8. Limitations of Repository save When Overriding
 
-`CouchbaseRepository.save(entity)` không có tham số `DurabilityLevel` ngay trong chữ ký gọi thông thường. Nếu chỉ cần một default thống nhất, annotation là cách gọn.
+`CouchbaseRepository.save(entity)` does not take a `DurabilityLevel` parameter in its standard call signature. If you only need a uniform default, an annotation is concise.
 
-Nếu một endpoint quan trọng cần mức khác default, các lựa chọn thực tế là:
+If a critical endpoint needs a level different from the default, practical choices are:
 
-1. Sử dụng fluent `CouchbaseTemplate` để đặt `withDurability(...)` cho operation.
-2. Dùng reactive template tương ứng nếu ứng dụng dùng Reactor.
-3. Dùng Java SDK mutation options khi cần metadata/semantics thấp hơn.
-4. Thiết kế keyspace/policy khác nếu yêu cầu của hai loại dữ liệu khác biệt lớn.
+1. Use fluent `CouchbaseTemplate` to set `withDurability(...)` for the operation.
+2. Use the corresponding reactive template if the application uses Reactor.
+3. Use Java SDK mutation options when lower-level metadata/semantics are required.
+4. Design separate keyspaces/policies if the requirements of two data types differ significantly.
 
-Không cố đặt `@Durability` lên **một method tùy ý** rồi suy rằng Spring Data sẽ thay mức theo từng lời gọi: cần kiểm tra target và cơ chế của annotation. `@Durability` được thiết kế cho type/annotation type, không phải bất kỳ service method nào.
+Do not try placing `@Durability` on **an arbitrary method** and assume Spring Data will switch levels per call: check the annotation's target and mechanism. `@Durability` is designed for types/annotation types, not arbitrary service methods.
 
-## 9. Per-operation với CouchbaseTemplate
+## 9. Per-Operation with CouchbaseTemplate
 
-Fluent template API cung cấp `withDurability(...)`:
+The fluent template API provides `withDurability(...)`:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -266,9 +266,9 @@ public class OrderWriter {
 }
 ~~~
 
-Mẫu `upsertById(Entity.class).withDurability(level).one(entity)` là cách thể hiện mức riêng cho **một thao tác** ở Spring Data Couchbase. Theo tài liệu template, nếu không override, default durability từ `@Document` được sử dụng.
+The pattern `upsertById(Entity.class).withDurability(level).one(entity)` expresses a specific level for **one operation** in Spring Data Couchbase. According to template documentation, if not overridden, the default durability from `@Document` is used.
 
-### 9.1. Với insert-only
+### 9.1. With insert-only
 
 ~~~java
 OrderDocument created = template
@@ -277,51 +277,51 @@ OrderDocument created = template
         .one(order);
 ~~~
 
-`insertById` hướng tới tạo mới và từ chối ID trùng theo semantics thao tác. `upsertById` có thể thay document đang tồn tại; đừng dùng upsert vô điều kiện cho API cần chống duplicate.
+`insertById` targets creation and rejects duplicate IDs per operation semantics. `upsertById` can replace an existing document; do not use unconditional upsert for APIs needing duplicate prevention.
 
-### 9.2. Với replace/update
+### 9.2. With replace/update
 
-Các API fluent `replaceById`, `removeById`, `mutateInById` có thể hỗ trợ `withDurability(...)` theo Spring Data version. Khi thay một entity đã có `@Version`, còn phải kiểm tra CAS và cách framework áp dụng optimistic locking.
+Fluent APIs `replaceById`, `removeById`, and `mutateInById` may support `withDurability(...)` depending on the Spring Data version. When replacing an entity that has `@Version`, you must also check CAS and how the framework applies optimistic locking.
 
-Không có gì trong `withDurability(PERSIST_TO_MAJORITY)` tự kiểm tra phép chuyển trạng thái `NEW → PAID` là hợp lệ. **Durability, CAS và business rule** là ba vấn đề độc lập.
+Nothing in `withDurability(PERSIST_TO_MAJORITY)` checks whether the `NEW → PAID` state transition is valid. **Durability, CAS, and business rules** are three independent concerns.
 
-### 9.3. Scope của override
+### 9.3. Scope of an override
 
-Một override không thay đổi annotation trên class và không áp sang lần gọi repository tiếp theo. Nếu muốn bảo vệ toàn bộ workload, đánh giá entity default hoặc bucket minimum cùng DBA/SRE.
+An override does not change the class annotation and does not carry over to the next repository call. If you want to protect the entire workload, evaluate entity defaults or bucket minimum with DBA/SRE.
 
-## 10. Ma trận chọn default và override
+## 10. Matrix for Choosing Defaults and Overrides
 
-| Trường hợp | Default entity | Override cần cân nhắc |
+| Case | Entity default | Override to consider |
 |---|---|---|
-| Đơn nháp có thể tái tạo | Theo RPO của loại đơn | Có thể không cần |
-| Xác nhận PAID quan trọng | `MAJORITY` nếu phù hợp toàn entity | `PERSIST_TO_MAJORITY` hoặc mức khác sau đánh giá |
-| Ghi chú/tags | Theo hợp đồng entity | Chỉ khi có SLA riêng |
-| Audit event | Có thể dùng entity/keyspace riêng | Khi từng event có mức rủi ro khác |
-| Session/cache tạm | Theo chi phí mất dữ liệu thấp hơn | Không mặc định dùng mức mạnh nhất |
+| Regenerable draft order | Per order type's RPO | Likely unnecessary |
+| Critical PAID confirmation | `MAJORITY` if suitable for whole entity | `PERSIST_TO_MAJORITY` or another level after evaluation |
+| Notes/tags | Per entity contract | Only if a separate SLA exists |
+| Audit events | Can use separate entity/keyspace | When individual events have different risk levels |
+| Temporary session/cache | Per lower data-loss cost | Do not default to the strongest level |
 
-Đây là ví dụ để ra quyết định, không phải quy định mọi thanh toán phải sử dụng một mức cố định. Cần nêu rõ **failure scenario, RPO, latency SLO, backup và khả năng retry**.
+These are examples for decision-making, not a rule that all payments must use one fixed level. Explicitly state **failure scenarios, RPO, latency SLOs, backups, and retryability**.
 
-### 10.1. Entity default phù hợp khi
+### 10.1. Entity defaults work well when
 
-- Các mutation của entity có giá trị và RPO tương tự.
-- Muốn giảm lặp cấu hình giữa nhiều repository.
-- Đã test framework version áp dụng annotation đúng.
-- Có review để phát hiện đường SDK trực tiếp bỏ qua metadata.
+- Mutations on the entity share similar value and RPO.
+- You want to reduce repeated configuration across multiple repositories.
+- You have tested that the framework version applies the annotation properly.
+- Reviews catch any direct SDK paths that bypass metadata.
 
-### 10.2. Per-operation phù hợp khi
+### 10.2. Per-operation overrides work well when
 
-- Chỉ một số sự kiện quan trọng cần chờ mức mạnh hơn.
-- Muốn đọc call site là biết hợp đồng độ bền.
-- Có monitoring và retry policy riêng cho từng endpoint.
-- Bucket minimum không áp thêm yêu cầu ngoài dự kiến.
+- Only a few critical events need to wait for a stronger level.
+- You want reading the call site to make the durability contract obvious.
+- Different endpoints have separate monitoring and retry policies.
+- Bucket minimum does not impose unexpected extra requirements.
 
-## 11. Java SDK: mutation options trực tiếp
+## 11. Java SDK: Direct Mutation Options
 
-Couchbase Java SDK 3.x có `InsertOptions`, `ReplaceOptions`, `UpsertOptions` và các option tương ứng với những mutation khác.
+Couchbase Java SDK 3.x has `InsertOptions`, `ReplaceOptions`, `UpsertOptions`, and corresponding options for other mutations.
 
-Giả sử `orders` là `com.couchbase.client.java.Collection` đã nối đến `commerce.sales.orders`.
+Assume `orders` is a `com.couchbase.client.java.Collection` connected to `commerce.sales.orders`.
 
-### 11.1. Insert cùng durability
+### 11.1. Insert with durability
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -341,9 +341,9 @@ var inserted = orders.insert(
 );
 ~~~
 
-Đây là mutation **create-only**; nếu ID trùng sẽ có lỗi. Việc dùng durability không tự bổ sung idempotency key, nên vẫn cần thiết kế ID ổn định.
+This is a **create-only** mutation; duplicate IDs raise an error. Using durability does not automatically add an idempotency key, so a stable ID design is still required.
 
-### 11.2. Replace cùng CAS
+### 11.2. Replace with CAS
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -360,11 +360,11 @@ var saved = orders.replace(
 );
 ~~~
 
-- `cas(old.cas())` tránh replace dựa trên phiên bản đã bị thay đổi.
-- `durability(...)` yêu cầu điều kiện majority và active persistence.
-- Business logic vẫn phải kiểm tra trạng thái `NEW` có được chuyển `PAID` không.
+- `cas(old.cas())` prevents replacing based on a version that has already changed.
+- `durability(...)` requires majority and active persistence conditions.
+- Business logic must still verify whether `NEW` is allowed to transition to `PAID`.
 
-### 11.3. Upsert với mức khác
+### 11.3. Upsert with a different level
 
 ~~~java
 import static com.couchbase.client.java.kv.UpsertOptions.upsertOptions;
@@ -376,9 +376,9 @@ orders.upsert(
 );
 ~~~
 
-Upsert không tương đương insert-only. Nếu thao tác phải tránh ghi đè dữ liệu đã có, dùng operation và CAS phù hợp.
+Upsert is not equivalent to insert-only. If the operation must avoid overwriting existing data, use the appropriate operation and CAS.
 
-### 11.4. Xóa cũng là mutation
+### 11.4. Delete is also a mutation
 
 ~~~java
 import static com.couchbase.client.java.kv.RemoveOptions.removeOptions;
@@ -389,11 +389,11 @@ orders.remove(
 );
 ~~~
 
-Không coi remove không cần độ bền chỉ vì không có body mới; việc xóa được xác nhận và tồn tại sau failure cũng là yêu cầu dữ liệu.
+Do not assume remove needs no durability just because there is no new body; confirming a deletion and ensuring it survives failures is also a data requirement.
 
-## 12. Annotation không tự ảnh hưởng Java SDK trực tiếp
+## 12. Annotations Do Not Affect Direct Java SDK Calls
 
-Xét:
+Consider:
 
 ~~~java
 @Document(durabilityLevel = DurabilityLevel.PERSIST_TO_MAJORITY)
@@ -402,65 +402,65 @@ public class OrderDocument {
 }
 ~~~
 
-Và một lời gọi khác:
+And another call:
 
 ~~~java
-// Dùng Couchbase Java SDK Collection, body là JsonObject.
+// Using Couchbase Java SDK Collection with a JsonObject body.
 orders.insert(id, jsonBody);
 ~~~
 
-Lời gọi SDK thuần **không đọc** annotation của class `OrderDocument`. Nó được chi phối bởi mutation options gửi đi, default SDK/server và minimum bucket.
+The raw SDK call **does not read** annotations on `OrderDocument`. It is governed by the mutation options passed, SDK/server defaults, and bucket minimum.
 
-Nếu ứng dụng trộn repository với SDK trực tiếp:
+If the application mixes repositories with direct SDK calls:
 
-1. Đảm bảo cùng bucket/scope/collection và document ID.
-2. Đảm bảo body JSON đúng mapping conventions, kể cả field discriminator như `_class` nếu có.
-3. Xác định đường nào dùng CAS/expiry.
-4. Test requested durability của từng đường.
-5. Tránh hai writer dùng hai cơ chế serialize khác nhau dẫn đến mất field hoặc đọc repository không match.
+1. Ensure the same bucket/scope/collection and document ID.
+2. Ensure the JSON body matches mapping conventions, including discriminator fields such as `_class` if present.
+3. Determine which path manages CAS/expiry.
+4. Test requested durability for each path.
+5. Avoid two writers using different serialization mechanisms, which can cause lost fields or mismatched repository reads.
 
-## 13. Minimum durability của bucket
+## 13. Bucket Minimum Durability
 
-Couchbase Server/Capella những phiên bản được hỗ trợ có thể áp dụng **minimum durability** ở cấp bucket.
+Supported Couchbase Server/Capella versions can enforce **minimum durability** at the bucket level.
 
 ~~~text
 Bucket commerce: minimum MAJORITY
 OrderDocument: default MAJORITY
 
-Thao tác A: repository.save -> entity default
-Thao tác B: template.withDurability(PERSIST_TO_MAJORITY)
-Thao tác C: SDK upsert(...NONE)
+Operation A: repository.save -> entity default
+Operation B: template.withDurability(PERSIST_TO_MAJORITY)
+Operation C: SDK upsert(...NONE)
 ~~~
 
-Ở server, policy minimum vẫn ràng buộc. Client không thể dùng `NONE` để bảo đảm rằng một ghi được ack yếu hơn mức bucket đặt.
+On the server, the minimum policy still binds. A client cannot pass `NONE` to guarantee that a write is acked more weakly than the bucket setting.
 
-| Entity default | Override ở operation | Bucket minimum | Điều cần hiểu |
+| Entity default | Operation override | Bucket minimum | What to understand |
 |---|---|---|---|
-| `MAJORITY` | Không có | Không đặt riêng | Dùng default Spring Data nếu mapping path |
-| `MAJORITY` | `PERSIST_TO_MAJORITY` | `MAJORITY` | Operation yêu cầu mạnh hơn |
-| `PERSIST_TO_MAJORITY` | `MAJORITY` | `MAJORITY` | Override được chọn; cần review có được phép hạ so với default hay không |
-| `NONE` | Không có | `MAJORITY` | Server policy áp mức tối thiểu |
-| `MAJORITY` | `NONE` | `PERSIST_TO_MAJORITY` | Không được kết luận hiệu lực là NONE |
+| `MAJORITY` | None | Not separately set | Uses Spring Data default if via mapping path |
+| `MAJORITY` | `PERSIST_TO_MAJORITY` | `MAJORITY` | Operation requests a stronger level |
+| `PERSIST_TO_MAJORITY` | `MAJORITY` | `MAJORITY` | Override is selected; review whether downgrading below default is permitted |
+| `NONE` | None | `MAJORITY` | Server policy enforces minimum level |
+| `MAJORITY` | `NONE` | `PERSIST_TO_MAJORITY` | Must not conclude effective level is NONE |
 
-Đây là bảng đánh giá logic. Luôn kiểm tra khả năng hỗ trợ và hành vi thực tế của phiên bản, bucket type và SDK.
+This is a logical evaluation table. Always verify support and actual behavior for your version, bucket type, and SDK.
 
-### 13.1. Vì sao policy bucket có thể gây tác động lớn?
+### 13.1. Why can bucket policy have a wide impact?
 
-Một bucket có thể chứa nhiều collection do nhiều service sử dụng. Nâng minimum durability làm thay đổi chi phí của **mọi mutation bị ảnh hưởng**, không chỉ một endpoint thanh toán.
+A bucket may contain multiple collections used by multiple services. Raising minimum durability changes the cost of **every affected mutation**, not just one checkout endpoint.
 
-Trước khi đổi:
+Before changing it:
 
-- Liệt kê các service và mutation rate.
-- Kiểm tra replica availability và storage engine.
-- Đo write p95/p99, error rate và throughput.
-- Xác định RPO nghiệp vụ.
-- Có rollout/rollback và thông báo cho các nhóm sở hữu workload.
+- List services and mutation rates.
+- Check replica availability and storage engine.
+- Measure write p95/p99, error rates, and throughput.
+- Clarify business RPO.
+- Have a rollout/rollback plan and notify workload owners.
 
-## 14. Các cấu hình legacy persistTo/replicateTo
+## 14. Legacy persistTo/replicateTo Configurations
 
-Javadoc của `@Document` cũng đề cập `persistTo` và `replicateTo` trong các hệ thống đời cũ. Chúng liên quan mô hình xác nhận theo số bản với **client-verified durability**.
+The `@Document` Javadoc also mentions `persistTo` and `replicateTo` from legacy systems. These relate to a replica-count acknowledgment model with **client-verified durability**.
 
-Trong các server hiện đại hỗ trợ Sync Writes, tài liệu Spring Data định hướng sử dụng `durabilityLevel()`. Không đồng nhất hai cách cấu hình:
+On modern servers supporting Sync Writes, Spring Data documentation guides users toward `durabilityLevel()`. Do not conflate the two configuration models:
 
 ~~~text
 Legacy:
@@ -470,42 +470,42 @@ Modern:
   durabilityLevel / durabilityExpression
 ~~~
 
-Khi nâng cấp project cũ:
+When upgrading an older project:
 
-1. Xác định Spring Data, SDK và server version.
-2. Đối chiếu code/annotation cũ với cơ chế server-enforced durability.
-3. Không chỉ đổi tên property rồi giả định timeout/visibility behavior vẫn giống.
-4. Test trên môi trường hỗ trợ và có rollback.
-5. Không dùng đồng thời các option mâu thuẫn nếu API không xác định semantics mong muốn.
+1. Identify Spring Data, SDK, and server versions.
+2. Map legacy code/annotations to server-enforced durability mechanisms.
+3. Do not merely rename properties and assume timeout/visibility behavior stays identical.
+4. Test on a supported environment with rollback ready.
+5. Do not combine conflicting options if the API does not define the desired semantics.
 
-Với ứng dụng mới, ưu tiên lựa chọn **synchronous durability theo `DurabilityLevel`** khi có thể dùng với loại bucket và server được hỗ trợ.
+For new applications, prefer **synchronous durability via `DurabilityLevel`** when supported by the bucket type and server.
 
-## 15. CAS và `@Version` khác DurabilityLevel
+## 15. CAS and `@Version` Differ from DurabilityLevel
 
-Một document có thể được sửa bởi hai request:
+A document can be edited by two requests:
 
 ~~~text
 T0: order.status = NEW, CAS = V1
-T1: A đọc V1, dự tính PAID
-T2: B đọc V1, dự tính CANCELLED
-T3: A replace với CAS V1 -> thành công, CAS V2
-T4: B replace với CAS V1 -> CAS mismatch
+T1: A reads V1, plans PAID
+T2: B reads V1, plans CANCELLED
+T3: A replaces with CAS V1 -> success, CAS V2
+T4: B replaces with CAS V1 -> CAS mismatch
 ~~~
 
-`@Version`/CAS giúp tránh lost update khi code kiểm tra phiên bản. Durability giúp một mutation **đã được chấp nhận** đạt điều kiện xác nhận replica/persistence. Không mức nào tự kiểm tra rằng chuyển trạng thái `NEW → PAID` đúng business rule.
+`@Version`/CAS helps prevent lost updates when code checks the version. Durability helps an **accepted** mutation satisfy replica/persistence acknowledgment conditions. Neither automatically validates that the `NEW → PAID` transition satisfies business rules.
 
-| Cơ chế | Giải quyết | Không thay thế |
+| Mechanism | Solves | Does NOT replace |
 |---|---|---|
-| `@Version` / CAS | Cập nhật cạnh tranh trên một document | Replication/persistence |
-| `DurabilityLevel` | Điều kiện xác nhận mutation | CAS và validation |
-| `insert` + ID ổn định | Tránh create-only trùng ID | Durability |
-| Couchbase Transactions | Atomicity nhóm mutation đa document | Backup/side effect ngoài |
+| `@Version` / CAS | Concurrent updates on a single document | Replication/persistence |
+| `DurabilityLevel` | Mutation acknowledgment conditions | CAS and validation |
+| `insert` + stable ID | Preventing duplicate IDs on create-only | Durability |
+| Couchbase Transactions | Atomicity for a group of multi-document mutations | Backups/external side effects |
 
-Khi CAS conflict, cần **đọc lại document và tính lại business rule**, không chỉ retry cùng body và CAS mới. Durability cao không sửa được invariant nghiệp vụ sai.
+On a CAS conflict, you must **re-read the document and re-evaluate business rules**, rather than blindly retrying the same body with the new CAS. High durability cannot fix broken business invariants.
 
-## 16. TTL/expiry vẫn độc lập
+## 16. TTL/Expiry Remains Independent
 
-Một session có thể được ghi với `MAJORITY` nhưng hết hạn sau 30 phút. TTL là metadata vòng đời, không phải mức durability.
+A session can be written with `MAJORITY` yet still expire after 30 minutes. TTL is lifecycle metadata, not a durability level.
 
 ~~~java
 import java.time.Duration;
@@ -520,26 +520,26 @@ sessions.upsert(
 );
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- `expiry(...)`: document hết hạn khi nào.
-- `preserveExpiry`/`touch` khi được hỗ trợ: giữ hoặc thay đổi hạn.
-- `durability(...)`: điều kiện ghi được xác nhận.
-- `@Version`/CAS: bảo vệ ghi theo phiên bản.
-- Backup/restore: phục hồi sau lỗi ngoài phạm vi replica.
+- `expiry(...)`: when the document expires.
+- `preserveExpiry`/`touch` when supported: keeps or modifies expiration.
+- `durability(...)`: write acknowledgment condition.
+- `@Version`/CAS: version-based write protection.
+- Backup/restore: recovery after failures beyond replica scope.
 
-Một đường Spring Data mapping có thể quản lý TTL khác đường SDK JSON. Hãy kiểm tra **expiry metadata thực tế** khi trộn hai cách ghi, không suy ra chỉ từ trường JSON `expiresAt`.
+A Spring Data mapping path may manage TTL differently from an SDK JSON path. Verify **actual expiry metadata** when mixing both write paths, rather than inferring solely from a JSON `expiresAt` field.
 
-## 17. Độ mới SQL++/GSI không phải độ bền ghi
+## 17. SQL++/GSI Freshness Is Not Write Durability
 
 ~~~text
-T0: insert order::1001 với PERSIST_TO_MAJORITY -> thành công
-T1: SQL++ WHERE status = "PAID" -> chưa thấy đơn
-T2: Index Service bắt kịp mutation
-T3: Query sau đó thấy đơn
+T0: insert order::1001 with PERSIST_TO_MAJORITY -> success
+T1: SQL++ WHERE status = "PAID" -> order not visible yet
+T2: Index Service catches up with mutation
+T3: Subsequent query sees the order
 ~~~
 
-GSI có thể được cập nhật bất đồng bộ. Một mutation đã bền theo level không làm chỉ mục SQL++ bắt kịp ngay.
+GSI can be updated asynchronously. A mutation durable at a given level does not make SQL++ indexes catch up immediately.
 
 ~~~sql
 SELECT META(o).id AS id, o.status
@@ -548,18 +548,18 @@ WHERE o.tenantId = "42"
   AND o.status = "PAID";
 ~~~
 
-| Nhu cầu | Cơ chế đúng |
+| Need | Right mechanism |
 |---|---|
-| Đã biết ID | KV `get(id)` hoặc repository `findById` |
-| Danh sách chấp nhận cập nhật trễ | SQL++ `not_bounded` |
-| Đợi index bắt kịp mutation trước query | `request_plus` |
-| Đợi một hoặc vài mutation đã biết | `consistentWith(MutationState)` |
+| ID already known | KV `get(id)` or repository `findById` |
+| List tolerates delayed updates | SQL++ `not_bounded` |
+| Wait for index to catch up to mutations before query | `request_plus` |
+| Wait for one or a few known mutations | `consistentWith(MutationState)` |
 
-Không bật durability mạnh để sửa index lag; cũng không dùng `request_plus` để biến một mutation thành persist-on-majority.
+Do not enable strong durability to fix index lag; nor use `request_plus` to turn a mutation into persist-on-majority.
 
-## 18. Reactive template và SDK
+## 18. Reactive Template and SDK
 
-Spring Data Couchbase reactive template có fluent API tương tự ở các phiên bản hỗ trợ:
+The Spring Data Couchbase reactive template provides a similar fluent API on supported versions:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -582,7 +582,7 @@ public class ReactiveOrderWriter {
 }
 ~~~
 
-Reactive Java SDK trực tiếp cũng truyền options:
+The direct Reactive Java SDK also accepts options:
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -595,17 +595,17 @@ Mono<MutationResult> write = orders.reactive().insert(
 );
 ~~~
 
-Hai đường ghi có thể khác ở mapping JSON, CAS và TTL. Reactive không thay đổi server-enforced durability.
+The two write paths may differ in JSON mapping, CAS, and TTL. Reactive execution does not change server-enforced durability.
 
 ### 18.1. Retry/resubscribe
 
-`retryWhen` có thể subscribe lại publisher ghi dữ liệu. Nếu server đã commit lần đầu nhưng response thất lạc, lần subscribe tiếp có thể gây duplicate hoặc CAS conflict.
+`retryWhen` can re-subscribe to the write publisher. If the server committed the first attempt yet the response was lost, the next subscription can cause duplicates or CAS conflicts.
 
-Cần ID ổn định, retry giới hạn, timeout rõ ràng, idempotency, reconciliation và concurrency limit. Backpressure giúp quản lý tải, **không** tự tạo durability hoặc transaction.
+You need stable IDs, bounded retries, clear deadlines, idempotency, reconciliation, and concurrency limits. Backpressure helps manage load—it does **not** automatically provide durability or transactions.
 
-## 19. Transaction nhiều document có cấu hình riêng
+## 19. Multi-Document Transactions Have Separate Configuration
 
-Giả sử workflow cần:
+Suppose a workflow needs:
 
 ~~~text
 - insert order::1001
@@ -613,43 +613,43 @@ Giả sử workflow cần:
 - insert payment-record::1001
 ~~~
 
-Ba mutation riêng, dù đều `PERSIST_TO_MAJORITY`, **không phải một transaction**. Nếu mutation thứ ba lỗi, hai thay đổi đầu vẫn có thể tồn tại.
+Three separate mutations, even if all use `PERSIST_TO_MAJORITY`, **are not a transaction**. If the third mutation fails, the first two changes may still remain.
 
-Couchbase Transactions có API/cấu hình durability, timeout, isolation và retry riêng theo phiên bản. Không tự suy ra transaction lấy “mức mạnh nhất” bằng cách đọc các `@Document` khác nhau.
+Couchbase Transactions have their own durability, timeout, isolation, and retry APIs/configurations per version. Do not assume a transaction picks the "strongest level" by reading different `@Document` annotations.
 
-Khi dùng transaction:
+When using transactions:
 
-1. Xác nhận transaction manager/SDK Transactions API thực tế.
-2. Kiểm tra mutation nào nằm trong boundary.
-3. Đối chiếu transaction durability và minimum bucket.
-4. Xử lý retry/conflict; callback có thể chạy lại.
-5. Không gọi payment gateway, gửi email hoặc publish event không idempotent trong callback.
-6. Dùng saga/outbox/idempotency cho side effect ngoài Couchbase khi phù hợp.
+1. Confirm the actual transaction manager/SDK Transactions API.
+2. Check which mutations fall inside the boundary.
+3. Cross-check transaction durability and bucket minimum.
+4. Handle retries/conflicts; the callback may execute again.
+5. Do not call payment gateways, send emails, or publish non-idempotent events inside the callback.
+6. Use saga/outbox/idempotency for side effects outside Couchbase as appropriate.
 
-Durability không thay thế atomicity nhiều document, cũng không biến hệ thống ngoài thành một phần transaction.
+Durability does not replace multi-document atomicity, nor does it make external systems part of the transaction.
 
-## 20. Exception và timeout ở hai tầng API
+## 20. Exceptions and Timeouts at Two API Layers
 
-Spring Data có thể dịch lỗi qua hệ `DataAccessException`; SDK trực tiếp có hệ exception riêng. Do đó cần kiểm tra loại lỗi nhận tại abstraction đang dùng, không giả định catch SDK exception hoạt động giống nhau mọi nơi.
+Spring Data may translate errors via the `DataAccessException` hierarchy; the direct SDK has its own exception hierarchy. Therefore, check the error types received at the abstraction you use, rather than assuming catching SDK exceptions works identically everywhere.
 
-| Outcome | Ý nghĩa | Hướng xử lý |
+| Outcome | Meaning | Handling |
 |---|---|---|
-| Success | Mutation hoàn tất theo contract/level hiệu lực | Tiếp tục workflow |
-| Duplicate khi insert | ID đã tồn tại | Đối chiếu idempotency, không đổi ID tùy tiện |
-| CAS mismatch | Bản đọc cũ | Đọc lại và kiểm tra chuyển trạng thái |
-| Durability impossible/unavailable | Level hoặc cluster không đáp ứng | Kiểm tra bucket/replica, báo DBA/SRE |
-| Timeout/ambiguous | Có thể đã commit nhưng response bị mất | Readback theo ID, reconciliation |
-| SQL++ chưa thấy ghi | GSI chưa theo kịp hoặc query sai | Kiểm tra KV, index và scan consistency |
+| Success | Mutation completed per contract/effective level | Continue workflow |
+| Duplicate on insert | ID already exists | Reconcile idempotency; do not arbitrarily change ID |
+| CAS mismatch | Stale read | Re-read and check state transition |
+| Durability impossible/unavailable | Level or cluster cannot satisfy | Check bucket/replicas, notify DBA/SRE |
+| Timeout/ambiguous | May have committed while response was lost | Read back by ID, reconciliation |
+| SQL++ doesn't see write | GSI hasn't caught up or wrong query | Check KV, index, and scan consistency |
 
-Không được mặc định timeout đồng nghĩa mutation thất bại. Đồng thời, không được tự coi một lỗi durability là thành công nếu chưa có bằng chứng xác nhận.
+Never assume timeout equals failed mutation. Equally, never treat a durability error as success without verifying confirmation evidence.
 
-### 20.1. Không tự hạ level
+### 20.1. Do not auto-downgrade levels
 
-Nếu write yêu cầu `PERSIST_TO_MAJORITY` nhưng không thể hoàn tất, retry ngay bằng `NONE` có thể làm thay đổi RPO của nghiệp vụ. Đây là quyết định phải được chấp nhận theo policy, không phải nhánh xử lý lỗi mặc định.
+If a write requires `PERSIST_TO_MAJORITY` and cannot complete, immediately retrying with `NONE` can alter business RPO. This must be an explicit policy-approved decision, not a default error-handling branch.
 
-## 21. Ambiguous outcome và idempotency
+## 21. Ambiguous Outcomes and Idempotency
 
-Một response có thể mất sau khi server commit:
+A response can be lost after the server commits:
 
 ~~~mermaid
 sequenceDiagram
@@ -658,93 +658,93 @@ sequenceDiagram
     participant A as Active vBucket
     participant R as Replica
     App->>SDK: INSERT + MAJORITY
-    SDK->>A: Mutation KV
+    SDK->>A: KV Mutation
     A->>R: Replicate/confirm
-    R-->>A: Đạt điều kiện
-    Note over A,R: Mutation có thể đã commit
-    A--xSDK: Response mất do mạng
+    R-->>A: Condition satisfied
+    Note over A,R: Mutation may have committed
+    A--xSDK: Response lost over network
     SDK-->>App: Timeout / ambiguous outcome
 ~~~
 
-Nếu API nhận timeout rồi tạo ID khác để retry, có thể sinh hai đơn cho một checkout dù mutation đầu rất bền.
+If the API catches a timeout and generates a new ID to retry, it can create two orders for one checkout even when the first mutation was very durable.
 
 ~~~text
 POST /checkout
 Idempotency-Key: checkout-abc
 Order ID: tenant::42::checkout::checkout-abc
 
-Mọi lần retry cùng checkout đều dùng lại Order ID.
+All retries of the same checkout reuse the Order ID.
 ~~~
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request + idempotency key"]
-    B["Tạo document ID ổn định"]
-    C["INSERT với durability đã chọn"]
+    A["Receive request + idempotency key"]
+    B["Create stable document ID"]
+    C["INSERT with chosen durability"]
     D{"Outcome?"}
     S["Success"]
-    E["Duplicate -> đọc và đối chiếu payload"]
-    X["Ambiguous -> kiểm tra trạng thái theo ID"]
-    H{"Document khớp request?"}
-    Y["Trả kết quả đã có"]
-    N["Retry có giới hạn hoặc reconciliation"]
+    E["Duplicate -> read and reconcile payload"]
+    X["Ambiguous -> check state by ID"]
+    H{"Document matches request?"}
+    Y["Return existing result"]
+    N["Bounded retry or reconciliation"]
     A --> B --> C --> D
     D -->|"Success"| S
     D -->|"Duplicate"| E
     D -->|"Ambiguous"| X
     E --> H
     X --> H
-    H -->|"Có"| Y
-    H -->|"Không/chưa rõ"| N
+    H -->|"Yes"| Y
+    H -->|"No/unclear"| N
 ~~~
 
-Ngoài ID ổn định cần kiểm tra **fingerprint của business request**, vì hai payload khác nhau không thể chia sẻ idempotency key mà vẫn được chấp nhận vô điều kiện.
+Besides a stable ID, verify the **fingerprint of the business request**, because two different payloads must not share an idempotency key and be unconditionally accepted.
 
-Nếu thao tác có charge bên ngoài Couchbase, cần idempotency ở payment gateway; durability của database không tự bảo đảm external charge đúng một lần.
+If the operation involves a charge outside Couchbase, idempotency is needed at the payment gateway; database durability does not automatically ensure an external charge happens only once.
 
-## 22. Version, bucket type và replica
+## 22. Versions, Bucket Types, and Replicas
 
-Code hợp lệ vẫn có thể không chạy nếu môi trường không hỗ trợ level đã chọn.
+Valid code may still fail to run if the environment does not support the chosen level.
 
-| Lớp | Cần kiểm tra |
+| Layer | What to verify |
 |---|---|
-| Spring Data | Annotation và template fluent API của phiên bản hiện tại |
-| Java SDK | Overload/options của mutation đang dùng |
-| Couchbase Server | Tính năng synchronous durability và protocol được hỗ trợ |
-| Bucket type | Persistence capability nếu level yêu cầu lưu bền |
-| Storage engine | Hỗ trợ level tương ứng |
-| Replica topology | Số bản/khả năng đáp ứng majority |
-| Bucket minimum | Policy phía server có mạnh hơn không |
-| Capella/self-managed | Deployment options, region/tier, quyền cấu hình |
-| Mạng/TLS/RBAC | App có kết nối và quyền ghi đúng collection không |
+| Spring Data | Annotations and fluent template API in the current version |
+| Java SDK | Overloads/options of the mutations used |
+| Couchbase Server | Synchronous durability feature and supported protocol |
+| Bucket type | Persistence capability if the level requires storage persistence |
+| Storage engine | Support for the corresponding level |
+| Replica topology | Copy count/ability to satisfy majority |
+| Bucket minimum | Whether server-side policy is stronger |
+| Capella/self-managed | Deployment options, region/tier, configuration permissions |
+| Network/TLS/RBAC | Can the app connect and write to the right collection? |
 
-**Không có annotation nào tự tăng số replica hoặc biến bucket không hỗ trợ persistence thành bucket có thể persist.**
+**No annotation automatically increases replica count or turns a non-persistent bucket into one that can persist.**
 
-Khi đổi Spring Data, SDK hoặc server version, kiểm thử lại entity metadata, template overrides, exception translation, bucket minimum và performance trước khi rollout.
+When changing Spring Data, SDK, or server versions, re-test entity metadata, template overrides, exception translation, bucket minimum, and performance before rollout.
 
-## 23. Hiệu năng: default và override dựa trên số đo
+## 23. Performance: Defaults and Overrides Based on Measurements
 
-Durability cao có thể tăng thời gian chờ replication/persistence. Đo:
+Higher durability can increase wait time for replication/persistence. Measure:
 
-- KV mutation latency p50/p95/p99 theo endpoint.
-- Requested durability, timeout và ambiguous outcome count.
+- KV mutation latency p50/p95/p99 per endpoint.
+- Requested durability, timeouts, and ambiguous outcome counts.
 - Replica health, disk I/O, network, failover/rebalance.
-- Throughput và số request in-flight.
-- Retry rate, CAS conflict, duplicate và reconciliation backlog.
-- Business SLO, không chỉ thời gian database.
+- Throughput and in-flight requests.
+- Retry rate, CAS conflicts, duplicates, and reconciliation backlog.
+- Business SLOs, not just database time.
 
-### 23.1. Benchmark công bằng
+### 23.1. Fair benchmarking
 
-Khi so `@Document(MAJORITY)` với `withDurability(PERSIST_TO_MAJORITY)`:
+When comparing `@Document(MAJORITY)` with `withDurability(PERSIST_TO_MAJORITY)`:
 
-1. Giữ cùng keyspace và kích thước document.
-2. Dùng workload insert/replace và concurrency tương đương.
-3. Đo p95/p99, throughput, timeout, không chỉ latency trung bình.
-4. Kiểm tra resource bottleneck trên Data/replica/storage/network.
-5. Thử failure scenario có kiểm soát ở test cluster.
-6. Đánh giá kết quả cùng RPO, không chỉ chọn giá trị nhanh hơn.
+1. Keep the same keyspace and document sizes.
+2. Use comparable insert/replace workloads and concurrency.
+3. Measure p95/p99, throughput, and timeouts, not only average latency.
+4. Check resource bottlenecks on Data/replicas/storage/network.
+5. Run controlled failure scenarios on a test cluster.
+6. Evaluate results alongside RPO, rather than merely choosing the faster value.
 
-## 24. Thiết kế minh họa: entity default và override
+## 24. Illustrative Design: Entity Default and Override
 
 Entity:
 
@@ -806,134 +806,133 @@ public class CriticalOrderWriter {
 }
 ~~~
 
-**Giới hạn:** mẫu trên chỉ minh họa chọn durability. `upsert` không tự chống duplicate hay kiểm tra chuyển trạng thái. Trong production, dùng `insert` cho create-once, CAS/replace cho read-modify-write, transaction cho invariant nhiều document và idempotency cho retry.
+**Limitation:** the pattern above only illustrates choosing durability. `upsert` does not prevent duplicates or validate state transitions on its own. In production, use `insert` for create-once, CAS/replace for read-modify-write, transactions for multi-document invariants, and idempotency for retries.
 
-Một contract rõ ràng:
+A clear contract:
 
 ~~~text
 createDraft:
-  - ID ổn định / insert-only
+  - stable ID / insert-only
   - entity default MAJORITY
-  - duplicate -> đối chiếu idempotency
+  - duplicate -> reconcile idempotency
 
 recordPayment:
-  - xác minh trạng thái hợp lệ
-  - CAS hoặc transaction nếu cần
-  - durability override theo RPO
+  - verify valid state transition
+  - CAS or transaction if needed
+  - durability override per RPO
   - ambiguous -> reconciliation
 
 listPaid:
-  - SQL++ và GSI
-  - scan consistency theo SLA
-  - không lấy query freshness làm bằng chứng durability
+  - SQL++ and GSI
+  - scan consistency per SLA
+  - do not use query freshness as durability proof
 ~~~
 
-## 25. Kiểm thử default, override và minimum
+## 25. Testing Defaults, Overrides, and Minimums
 
-| Test | Cần xác minh |
+| Test | What to verify |
 |---|---|
-| Annotation | `@Document` có level đúng |
-| Repository save | Mapping path dùng default đúng |
-| `durabilityExpression` | Property resolve, không set trùng level/expression |
-| Template override | `withDurability` có hiệu lực trên operation |
-| SDK bypass | SDK không tự đọc annotation entity |
-| Bucket minimum | Client không bypass policy với `NONE` |
-| CAS conflict | Hai writer không ghi đè |
-| Replica unavailable | Durability báo lỗi/timeout phù hợp |
-| Ambiguous response | Retry không tạo duplicate |
-| Reactive resubscribe | Idempotency và deadline được giữ |
-| SQL++ | Không dùng GSI freshness thay kiểm chứng write durability |
+| Annotation | `@Document` has the right level |
+| Repository save | Mapping path uses the right default |
+| `durabilityExpression` | Property resolves; level and expression are not both set |
+| Template override | `withDurability` takes effect on the operation |
+| SDK bypass | SDK does not read entity annotations automatically |
+| Bucket minimum | Client cannot bypass policy with `NONE` |
+| CAS conflict | Two writers do not overwrite each other |
+| Replica unavailable | Durability reports appropriate error/timeout |
+| Ambiguous response | Retries do not create duplicates |
+| Reactive resubscribe | Idempotency and deadlines are preserved |
+| SQL++ | Do not substitute GSI freshness for write durability verification |
 
-### 25.1. Unit test annotation chưa đủ
+### 25.1. Unit testing annotations is not enough
 
-Đọc annotation bằng reflection chỉ chứng minh class có metadata. Nó không chứng minh server nhận level, replica đáp ứng quorum hoặc đường SDK khác cũng đã áp dụng.
+Reading annotations via reflection only proves the class carries metadata. It does not prove the server accepts the level, replicas meet quorum, or other SDK paths apply it.
 
-Cần integration test trên môi trường tương thích và failure drill trên test cluster được phép. Không hard failover production chỉ để test một bài học.
+Integration tests on a compatible environment and failure drills on an authorized test cluster are required. Never hard-failover production just to test a lesson.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Vì sao sai |
+| Mistake | Why it is wrong |
 |---|---|
-| `@Version` đã là durability | CAS chỉ xử lý concurrency |
-| Annotation tự áp cho SDK JSON write | SDK không đọc Spring metadata |
-| `withDurability` thay annotation class | Override chỉ cho operation |
-| `durabilityExpression` dùng SpEL | API dùng property placeholder |
-| Client `NONE` bỏ qua bucket minimum | Server vẫn áp policy |
-| `save` trả entity chứng minh persist majority | Cần xác định effective level |
-| Durability làm SQL++ lập tức thấy document | GSI cập nhật bất đồng bộ |
-| Timeout luôn có nghĩa chưa ghi | Response có thể mất sau commit |
-| Retry bằng ID mới an toàn | Có thể tạo duplicate |
-| Mức cao nhất làm backup không cần thiết | Backup giải quyết khôi phục ngoài replica |
-| Reactive làm write bền hơn | Server protocol không đổi |
-| Transaction tự lấy level từ từng entity | Có transaction config riêng |
+| `@Version` already provides durability | CAS only handles concurrency |
+| Annotation automatically applies to SDK JSON writes | SDK does not read Spring metadata |
+| `withDurability` changes class annotation | Override is per-operation only |
+| `durabilityExpression` uses SpEL | API uses property placeholders |
+| Client `NONE` bypasses bucket minimum | Server still enforces policy |
+| `save` returning entity proves persist majority | Effective level must be verified |
+| Durability makes SQL++ see documents immediately | GSI updates asynchronously |
+| Timeout always means not written | Response can be lost after commit |
+| Retrying with a new ID is safe | Can create duplicates |
+| Highest level makes backups unnecessary | Backups solve recovery beyond replicas |
+| Reactive makes writes more durable | Server protocol does not change |
+| Transactions automatically pick levels from each entity | Transactions have separate config |
 
-## 27. Bài tập và checklist
+## 27. Exercises and Checklist
 
-### Bài tập A — entity annotation
+### Exercise A — Entity annotation
 
-Viết `OrderDocument` có `@Document(durabilityLevel = MAJORITY)`, `@Version` và keyspace `sales.orders`. Giải thích hai annotation bảo vệ những rủi ro nào.
+Write `OrderDocument` with `@Document(durabilityLevel = MAJORITY)`, `@Version`, and keyspace `sales.orders`. Explain which risks each annotation protects against.
 
-### Bài tập B — property source
+### Exercise B — Property source
 
-Thay mức hard-code bằng `durabilityExpression = "${app.couchbase.order-durability}"`. Giải thích vì sao không dùng SpEL và không set cả expression lẫn level.
+Replace the hard-coded level with `durabilityExpression = "${app.couchbase.order-durability}"`. Explain why SpEL is not used and why both expression and level must not be set together.
 
-### Bài tập C — per-operation
+### Exercise C — Per-operation
 
-Dùng `CouchbaseTemplate.upsertById(...).withDurability(PERSIST_TO_MAJORITY)`. Phân biệt với default entity và minimum bucket.
+Use `CouchbaseTemplate.upsertById(...).withDurability(PERSIST_TO_MAJORITY)`. Contrast it with entity default and bucket minimum.
 
-### Bài tập D — create-once
+### Exercise D — Create-once
 
-Vì sao `insertById`/`insert` phù hợp hơn upsert không điều kiện khi API nhận idempotency key? Durability có ngăn duplicate không?
+Why is `insertById`/`insert` better suited than unconditional upsert when an API receives an idempotency key? Does durability prevent duplicates?
 
-### Bài tập E — repository và SDK
+### Exercise E — Repository and SDK
 
-Repository dùng entity default `MAJORITY` nhưng import job gọi SDK `upsert` không có options. Xác định những tầng ảnh hưởng mức thực tế và cách test.
+A repository uses entity default `MAJORITY`, yet an import job calls SDK `upsert` with no options. Identify the layers affecting the actual level and how to test.
 
-### Bài tập F — CAS
+### Exercise F — CAS
 
-Hai request cùng chuyển `NEW → PAID` và `NEW → CANCELLED`. Đặt `PERSIST_TO_MAJORITY` có giải quyết lost update không? Thiết kế retry đúng.
+Two requests concurrently transition `NEW → PAID` and `NEW → CANCELLED`. Does setting `PERSIST_TO_MAJORITY` solve lost updates? Design the proper retry.
 
-### Bài tập G — bucket minimum
+### Exercise G — Bucket minimum
 
-Bucket đặt minimum `MAJORITY`, client gửi `NONE`. Có thể kết luận operation success chỉ sau active ack không?
+A bucket sets minimum `MAJORITY`, and the client sends `NONE`. Can you conclude an operation succeeded right after active ack?
 
-### Bài tập H — reactive retry
+### Exercise H — Reactive retry
 
-`retryWhen` chạy lại mutation đã commit nhưng response mất. Trình bày ID ổn định, phân loại exception và reconciliation.
+`retryWhen` re-runs a mutation that committed while its response was lost. Present stable IDs, exception classification, and reconciliation.
 
-### Bài tập I — consistency
+### Exercise I — Consistency
 
-Order ghi bền thành công nhưng SQL++ theo `status` chưa thấy. Vì sao và chọn KV/`request_plus`/MutationState khi nào?
+An order writes durably with success, yet SQL++ by `status` does not see it yet. Why, and when do you choose KV/`request_plus`/MutationState?
 
-### Checklist trước production
+### Pre-production checklist
 
-- [ ] Kiểm tra Spring Data, SDK và server version.
-- [ ] Đặt entity default khi phù hợp; override operation đặc biệt có review.
-- [ ] Không đặt đồng thời `durabilityLevel` và `durabilityExpression`.
-- [ ] Không dùng SpEL trong durabilityExpression.
-- [ ] Kiểm tra SDK direct writes có bỏ qua annotation không.
-- [ ] Đối chiếu minimum bucket, loại bucket và replica topology.
-- [ ] Dùng CAS/`@Version` cho update cạnh tranh.
-- [ ] Tách durability khỏi TTL, SQL++ freshness, transaction và backup.
-- [ ] Có idempotency cho retry/ambiguous outcome.
-- [ ] Giới hạn reactive retry, concurrency và deadline.
-- [ ] Đo write p95/p99, timeout, ambiguous count và server health.
-- [ ] Có integration tests và rollout/rollback plan.
+- [ ] Verify Spring Data, SDK, and server versions.
+- [ ] Set entity defaults where appropriate; review per-operation overrides.
+- [ ] Do not set both `durabilityLevel` and `durabilityExpression`.
+- [ ] Do not use SpEL in `durabilityExpression`.
+- [ ] Check whether direct SDK writes bypass annotations.
+- [ ] Cross-check bucket minimum, bucket type, and replica topology.
+- [ ] Use CAS/`@Version` for concurrent updates.
+- [ ] Separate durability from TTL, SQL++ freshness, transactions, and backups.
+- [ ] Implement idempotency for retries/ambiguous outcomes.
+- [ ] Bound reactive retries, concurrency, and deadlines.
+- [ ] Measure write p95/p99, timeouts, ambiguous counts, and server health.
+- [ ] Have integration tests and a rollout/rollback plan.
 
-## 28. Tổng kết
+## 28. Summary
 
-Spring Data Couchbase hỗ trợ đặt durability mặc định trên entity qua `@Document(durabilityLevel = ...)` hoặc `@Durability`. `durabilityExpression` dùng Spring property sources; còn `CouchbaseTemplate.withDurability(...)` và Couchbase Java SDK mutation options cho phép chọn **mức riêng cho từng thao tác**.
+Spring Data Couchbase supports setting default durability on entities via `@Document(durabilityLevel = ...)` or `@Durability`. `durabilityExpression` uses Spring property sources; `CouchbaseTemplate.withDurability(...)` and Couchbase Java SDK mutation options allow selecting **a separate level per operation**.
 
-Cần phân biệt **entity metadata**, **per-operation options** và **minimum durability của bucket**. SDK thuần không tự đọc Spring annotation; tùy chọn client không thể bỏ qua minimum của server. Đồng thời CAS, TTL, SQL++ scan consistency, transaction, backup và idempotency giải quyết các mục tiêu khác.
+Distinguish **entity metadata**, **per-operation options**, and **bucket minimum durability**. The raw SDK does not read Spring annotations automatically; client options cannot bypass the server's minimum. Likewise, CAS, TTL, SQL++ scan consistency, transactions, backups, and idempotency solve different goals.
 
-Thiết kế tốt cần nêu rõ **mức xác nhận, loại lỗi chịu đựng, RPO, latency SLO và hành vi khi kết quả ghi không xác định**. Hãy kiểm chứng bằng integration test, telemetry và failure drill có kiểm soát, không suy diễn từ mỗi lời gọi `save` thành công.
+Good design must explicitly define **acknowledgment level, tolerated failure types, RPO, latency SLOs, and behavior when the write outcome is undetermined**. Verify with integration tests, telemetry, and controlled failure drills, rather than inferring from every successful `save` call.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/template.html): fluent `withDurability` và default từ entity.
+- [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/template.html): fluent `withDurability` and entity defaults.
 - [Spring Data Couchbase — Javadoc @Document](https://docs.spring.io/spring-data/couchbase/reference/5.5/api/java/org/springframework/data/couchbase/core/mapping/Document.html): `durabilityLevel`, `durabilityExpression`.
-- [Spring Data Couchbase — Javadoc @Durability](https://docs.spring.io/spring-data/couchbase/docs/5.5.x/api/org/springframework/data/couchbase/core/mapping/Durability.html): property placeholder và API annotation.
-- [Couchbase Java SDK — Data Modelling, Durability, and Consistency](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): synchronous durability và bucket policy.
+- [Spring Data Couchbase — Javadoc @Durability](https://docs.spring.io/spring-data/couchbase/docs/5.5.x/api/org/springframework/data/couchbase/core/mapping/Durability.html): property placeholders and annotation API.
+- [Couchbase Java SDK — Data Modelling, Durability, and Consistency](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): synchronous durability and bucket policies.
 
-Đối chiếu tài liệu với **phiên bản Spring Data, SDK, server và loại bucket thực tế** trước khi đưa ví dụ vào ứng dụng.
-
+Cross-check documentation against your **actual Spring Data, SDK, server versions, and bucket type** before applying examples to an application.

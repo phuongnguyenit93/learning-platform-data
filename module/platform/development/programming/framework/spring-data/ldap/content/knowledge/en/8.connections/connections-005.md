@@ -1,14 +1,14 @@
-# Truyền thuộc tính môi trường cho JNDI
+# Passing Environment Properties to JNDI
 
-Khi ứng dụng **Spring Data LDAP** truy cập một LDAP directory, thao tác thường đi qua nhiều tầng: repository hoặc **LdapTemplate** của Spring, **ContextSource** quản lý context, rồi đến **JNDI LDAP provider** trong JDK. JNDI cần biết sẽ kết nối tới máy chủ nào, xác thực ra sao, có giới hạn thời gian chờ hay không, cách xử lý referral và những thuộc tính LDAP nào phải đọc dưới dạng nhị phân. Các thiết lập đó được chuyển tới provider dưới dạng **JNDI environment properties**.
+When a **Spring Data LDAP** application accesses an LDAP directory, operations typically pass through several layers: Spring's repository or **LdapTemplate**, the **ContextSource** managing contexts, and then the JDK's **JNDI LDAP provider**. JNDI needs to know which server to connect to, how to authenticate, whether timeouts apply, how to handle referrals, and which LDAP attributes must be read in binary form. These settings are passed to the provider as **JNDI environment properties**.
 
-Bài học thuộc chương **Kết nối** và tập trung vào việc truyền đúng các thuộc tính môi trường từ **Java**, **Spring LDAP** và **Spring Boot**. Người học sẽ biết phân biệt thuộc tính chuẩn của JNDI với thuộc tính riêng của LDAP provider, cấu hình **LdapContextSource**, bảo vệ mật khẩu bind, kiểm chứng timeout, đọc thuộc tính nhị phân như **objectGUID** của Active Directory, chẩn đoán lỗi khi cấu hình không có hiệu lực và xác minh bằng integration test.
+This lesson belongs to the **Connections** chapter and focuses on properly passing environment properties from **Java**, **Spring LDAP**, and **Spring Boot**. Learners will distinguish standard JNDI properties from LDAP provider-specific properties, configure **LdapContextSource**, protect bind passwords, verify timeouts, read binary attributes such as Active Directory's **objectGUID**, troubleshoot cases where configuration has no effect, and verify with integration tests.
 
-> **Ý chính:** Một thuộc tính môi trường JNDI là cấu hình cho **client/provider**, không phải attribute của một LDAP entry. Việc khai báo một key trong environment không tạo ra **DN, objectClass**, dữ liệu người dùng hoặc quyền **ACL** trên server.
+> **Key idea:** A JNDI environment property is a **client/provider** setting, not an attribute of an LDAP entry. Declaring a key in the environment does not create a **DN, objectClass**, user data, or **ACL** permissions on the server.
 
-## 1. JNDI environment nằm ở đâu trong Spring Data LDAP?
+## 1. Where Does the JNDI Environment Sit in Spring Data LDAP?
 
-**JNDI (Java Naming and Directory Interface)** là API Java dùng để truy cập các dịch vụ naming và directory. Khi làm việc với LDAP, provider mặc định của JDK dùng thông tin environment để tạo **DirContext/LdapContext** và thực hiện các thao tác như **search**, **lookup**, **bind**, **modify**, **add** và **delete**.
+**JNDI (Java Naming and Directory Interface)** is the Java API for accessing naming and directory services. When working with LDAP, the JDK's default provider uses environment information to create a **DirContext/LdapContext** and perform operations such as **search**, **lookup**, **bind**, **modify**, **add**, and **delete**.
 
 ~~~mermaid
 flowchart TB
@@ -17,24 +17,24 @@ flowchart TB
   B --> C
   C --> D["ContextSource: LdapContextSource"]
   E["JNDI environment: URL, auth, timeout, referral, binary attrs"] --> D
-  D --> F["JNDI provider của JDK"]
+  D --> F["JDK JNDI provider"]
   F --> G[("LDAP server: schema, DN, ACL, entry")]
-  H["Spring Boot: spring.ldap.* + base-environment"] -. "Cấu hình bean" .-> D
+  H["Spring Boot: spring.ldap.* + base-environment"] -. "Bean configuration" .-> D
 ~~~
 
-| Thành phần | Chịu trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| **Spring Data LDAP Repository** | Ánh xạ entry vào domain object, hỗ trợ phương thức repository | **findByUid(...)**, **save(...)** |
-| **LdapTemplate** | Gửi truy vấn hoặc thao tác LDAP với các API linh hoạt | **search(...)**, **modifyAttributes(...)** |
-| **ContextSource** | Cấp context theo base DN, endpoint và thông tin xác thực | **LdapContextSource** |
-| **JNDI environment** | Cấu hình cách client/provider thiết lập và sử dụng context | **java.naming.provider.url**, **com.sun.jndi.ldap.read.timeout** |
-| **LDAP server** | Xác thực bind, thực thi truy vấn theo schema/ACL, trả entry | OpenLDAP, Active Directory |
+| **Spring Data LDAP Repository** | Maps entries to domain objects, supports repository methods | **findByUid(...)**, **save(...)** |
+| **LdapTemplate** | Sends LDAP queries or operations with flexible APIs | **search(...)**, **modifyAttributes(...)** |
+| **ContextSource** | Provides contexts based on base DN, endpoint, and credentials | **LdapContextSource** |
+| **JNDI environment** | Configures how the client/provider sets up and uses contexts | **java.naming.provider.url**, **com.sun.jndi.ldap.read.timeout** |
+| **LDAP server** | Authenticates bind, executes queries per schema/ACL, returns entries | OpenLDAP, Active Directory |
 
-Sơ đồ này giúp tránh một hiểu lầm: **LdapRepository không có bộ thuộc tính mạng tách biệt với mọi cấu hình khác**. Khi repository và LdapTemplate dùng chung ContextSource/JNDI provider, những thuộc tính môi trường mà ContextSource chuyển vào JNDI thường tác động đến cả hai.
+This diagram helps avoid a common misconception: **LdapRepository does not have a network property set isolated from all other configuration**. When repositories and `LdapTemplate` share the same `ContextSource`/JNDI provider, the environment properties passed by `ContextSource` to JNDI typically affect both.
 
-## 2. Environment của InitialDirContext là gì?
+## 2. What Is the InitialDirContext Environment?
 
-JNDI dùng một tập cặp **tên thuộc tính → giá trị** khi khởi tạo context. API thường gặp là:
+JNDI uses a set of **property name → value** pairs when initializing a context. A typical API pattern is:
 
 ~~~java
 import java.util.Hashtable;
@@ -60,62 +60,62 @@ try {
 }
 ~~~
 
-Đoạn mã minh họa cách truyền environment; trong ví dụ chạy thật sẽ cần chính sách **bind**, CA/truststore, kiểm tra TLS và xử lý lỗi phù hợp. Mỗi thuộc tính có **ngữ nghĩa riêng**, và kiểu giá trị được provider chấp nhận có thể khác nhau.
+This snippet illustrates how to pass the environment; a production-ready example also needs a **bind** policy, CA/truststore, TLS verification, and proper error handling. Each property has **its own semantics**, and the value types accepted by the provider may vary.
 
-### 2.1. Nhóm thuộc tính JNDI chuẩn
+### 2.1. Standard JNDI Properties Group
 
-Các key này được định nghĩa bằng hằng số trong **javax.naming.Context**:
+These keys are defined as constants in **javax.naming.Context**:
 
-| Hằng số Java | Giá trị key | Ý nghĩa |
+| Java Constant | Key String | Meaning |
 | --- | --- | --- |
-| **Context.INITIAL_CONTEXT_FACTORY** | **java.naming.factory.initial** | Chọn initial context factory, với LDAP provider JDK thường là **com.sun.jndi.ldap.LdapCtxFactory** |
-| **Context.PROVIDER_URL** | **java.naming.provider.url** | Địa chỉ dịch vụ LDAP, ví dụ **ldaps://ldap.lab.example:636** |
-| **Context.SECURITY_AUTHENTICATION** | **java.naming.security.authentication** | Cơ chế xác thực, ví dụ **simple** hoặc SASL mechanism được hỗ trợ |
-| **Context.SECURITY_PRINCIPAL** | **java.naming.security.principal** | Danh tính để bind, thường là DN của tài khoản dịch vụ |
-| **Context.SECURITY_CREDENTIALS** | **java.naming.security.credentials** | Thông tin xác thực; không được log hoặc commit vào source |
-| **Context.REFERRAL** | **java.naming.referral** | Chính sách xử lý LDAP referral: **follow**, **throw**, **ignore** |
-| **Context.SECURITY_PROTOCOL** | **java.naming.security.protocol** | Thuộc tính bảo mật theo JNDI provider; không thay thế cấu hình TLS/truststore một cách tùy tiện |
+| **Context.INITIAL_CONTEXT_FACTORY** | **java.naming.factory.initial** | Selects the initial context factory; for the JDK LDAP provider it is usually **com.sun.jndi.ldap.LdapCtxFactory** |
+| **Context.PROVIDER_URL** | **java.naming.provider.url** | LDAP service address, e.g. **ldaps://ldap.lab.example:636** |
+| **Context.SECURITY_AUTHENTICATION** | **java.naming.security.authentication** | Authentication mechanism, e.g. **simple** or a supported SASL mechanism |
+| **Context.SECURITY_PRINCIPAL** | **java.naming.security.principal** | Bind identity, usually the DN of a service account |
+| **Context.SECURITY_CREDENTIALS** | **java.naming.security.credentials** | Credentials; must never be logged or committed to source |
+| **Context.REFERRAL** | **java.naming.referral** | Policy for handling LDAP referrals: **follow**, **throw**, **ignore** |
+| **Context.SECURITY_PROTOCOL** | **java.naming.security.protocol** | Security property per JNDI provider; does not arbitrarily replace TLS/truststore configuration |
 
-**javax.naming** vẫn là package của JNDI trong JDK hiện đại, kể cả khi dự án Spring dùng những package **jakarta.*** ở các tầng khác. JNDI thuộc module Java **java.naming**, không phải dependency Maven phải cài riêng.
+**javax.naming** remains the JNDI package in modern JDKs, even when a Spring project uses **jakarta.*** packages in other layers. JNDI belongs to the Java **java.naming** module, not a separate Maven dependency you install.
 
-### 2.2. Nhóm thuộc tính riêng của LDAP provider JDK
+### 2.2. JDK LDAP Provider-Specific Properties Group
 
-Đây không phải các hằng số trong Context, mà là tên key provider-specific:
+These are not constants in `Context`, but provider-specific key names:
 
-| Key | Giá trị ví dụ | Mục đích |
+| Key | Example Value | Purpose |
 | --- | --- | --- |
-| **com.sun.jndi.ldap.connect.timeout** | **"3000"** | Giới hạn chờ mở kết nối TCP; có thể ảnh hưởng việc chờ mượn kết nối từ native JNDI pool |
-| **com.sun.jndi.ldap.read.timeout** | **"5000"** | Giới hạn chờ phản hồi LDAP |
-| **java.naming.ldap.attributes.binary** | **"objectGUID objectSid"** | Yêu cầu nhận các attribute này dưới dạng **byte[]** từ provider |
-| **com.sun.jndi.ldap.connect.pool** | **"true"** | Yêu cầu native LDAP connection pooling trong điều kiện được provider hỗ trợ |
+| **com.sun.jndi.ldap.connect.timeout** | **"3000"** | Limits waiting to open TCP; can affect waiting to borrow a connection from the native JNDI pool |
+| **com.sun.jndi.ldap.read.timeout** | **"5000"** | Limits waiting for an LDAP response |
+| **java.naming.ldap.attributes.binary** | **"objectGUID objectSid"** | Requests these attributes to be returned as **byte[]** from the provider |
+| **com.sun.jndi.ldap.connect.pool** | **"true"** | Requests native LDAP connection pooling when supported by the provider |
 
-Các giá trị timeout ở đây tính bằng **mili giây** và truyền dạng **chuỗi số**; không truyền **"3s"** hoặc **"PT3S"** với hai key timeout này. Tránh áp dụng pooling mặc định nếu ứng dụng có **StartTLS**, thay đổi trạng thái xác thực hoặc yêu cầu bảo mật đặc biệt; cần hiểu điều kiện tương thích của provider và kiểm thử cụ thể.
+The timeout values here are in **milliseconds** and passed as **numeric strings**; do not pass **"3s"** or **"PT3S"** for these two timeout keys. Avoid enabling pooling by default if the application uses **StartTLS**, alters authentication state, or has special security requirements; understand provider compatibility conditions and test thoroughly.
 
-**Tính di động:** key **com.sun.jndi.ldap.*** phản ánh cách hoạt động của LDAP provider JDK, không phải một phần của LDAP protocol. Nếu ứng dụng chuyển sang LDAP SDK khác, có thể cần cấu hình tương đương bằng API riêng của SDK đó.
+**Portability:** keys under **com.sun.jndi.ldap.*** reflect the behavior of the JDK's LDAP provider, not part of the LDAP protocol. If the application switches to another LDAP SDK, equivalent configuration may need to use that SDK's own API.
 
-## 3. Phân biệt JNDI environment, Spring config và thuộc tính LDAP entry
+## 3. Distinguishing JNDI Environment, Spring Config, and LDAP Entry Attributes
 
-Ba loại “thuộc tính” dưới đây thường dễ bị lẫn:
+The three kinds of "properties" below are frequently confused:
 
-| Loại | Nơi xuất hiện | Ví dụ | Chức năng |
+| Kind | Where It Appears | Example | Function |
 | --- | --- | --- | --- |
-| **Environment JNDI** | Hashtable hoặc ContextSource base environment | **com.sun.jndi.ldap.read.timeout** | Điều chỉnh hành vi client/provider |
-| **Spring application properties** | application.yml / application.properties | **spring.ldap.urls**, **spring.ldap.base** | Cấu hình bean do Spring Boot quản lý |
-| **LDAP entry attributes** | Dữ liệu directory theo DN và objectClass | **uid**, **cn**, **sn**, **mail**, **member** | Là thông tin nghiệp vụ được LDAP server lưu và trả về |
+| **JNDI Environment** | Hashtable or ContextSource base environment | **com.sun.jndi.ldap.read.timeout** | Tunes client/provider behavior |
+| **Spring application properties** | application.yml / application.properties | **spring.ldap.urls**, **spring.ldap.base** | Configures Spring Boot-managed beans |
+| **LDAP entry attributes** | Directory data by DN and objectClass | **uid**, **cn**, **sn**, **mail**, **member** | Business data stored and returned by the LDAP server |
 
-Ví dụ, thêm:
+For example, adding:
 
 ~~~text
 com.sun.jndi.ldap.read.timeout = 5000
 ~~~
 
-chỉ tác động đến việc chờ phản hồi. Nó **không thêm** thuộc tính **read.timeout** vào một LDAP entry. Ngược lại, thêm **@Attribute(name = "mail")** vào Java entity không làm thay đổi thuộc tính môi trường của ContextSource.
+only affects waiting for responses. It **does not add** a **read.timeout** attribute to an LDAP entry. Conversely, adding **@Attribute(name = "mail")** to a Java entity does not alter the environment properties of `ContextSource`.
 
-Phân biệt này đặc biệt quan trọng khi làm CRUD: cấu hình timeout có thể giúp kết nối thất bại sớm, nhưng các thao tác **save** vẫn phải tuân theo **schema**, **DN**, **objectClass** và **ACL** trên directory server.
+This distinction matters especially for CRUD: configuring timeouts helps connections fail fast, while **save** operations must still conform to **schema**, **DN**, **objectClass**, and **ACLs** on the directory server.
 
-## 4. Khởi tạo JNDI trực tiếp với môi trường đầy đủ
+## 4. Initializing JNDI Directly with a Full Environment
 
-Ví dụ một chương trình Java thực hiện search người dùng với **simple bind qua LDAPS**, đặt timeout, referral policy và filter có tham số:
+Example of a Java program performing a user search with **simple bind over LDAPS**, setting timeouts, referral policy, and a parameterized filter:
 
 ~~~java
 import java.util.Hashtable;
@@ -188,22 +188,22 @@ public final class JndiEnvironmentExample {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. **Context.INITIAL_CONTEXT_FACTORY** xác định cách khởi tạo context. Đừng dùng một factory của provider khác khi ý định là LDAP provider trong JDK.
-2. **Context.PROVIDER_URL** dùng endpoint **ldaps://**. Máy chủ và chứng chỉ phải hợp lệ với truststore JVM; JNDI environment không tự cài đặt CA tin cậy.
-3. **SECURITY_PRINCIPAL** là DN dùng để bind; **SECURITY_CREDENTIALS** được lấy từ biến môi trường, không hardcode hoặc log.
-4. **connect.timeout** và **read.timeout** giới hạn hai giai đoạn khác nhau, không phải deadline tổng của toàn bộ thao tác.
-5. **Context.REFERRAL = "throw"** yêu cầu chương trình tự nhận biết referral qua exception thay vì tự đi theo server khác; xử lý thực tế phụ thuộc provider và kết quả server.
-6. **controls.setTimeLimit(...)** đặt **search time limit**, khác hai timeout trên.
-7. **(uid={0})** với filter arguments giúp provider escape input theo cú pháp LDAP filter, an toàn hơn ghép chuỗi tùy ý.
-8. Đóng **NamingEnumeration** và **DirContext** trong **finally**, kể cả khi xảy ra lỗi mạng hoặc LDAP exception.
+1. **Context.INITIAL_CONTEXT_FACTORY** selects how the context is initialized. Do not use a factory from another provider when targeting the JDK's LDAP provider.
+2. **Context.PROVIDER_URL** uses an **ldaps://** endpoint. The server and certificate must be valid against the JVM truststore; the JNDI environment does not install trusted CAs on its own.
+3. **SECURITY_PRINCIPAL** is the DN used to bind; **SECURITY_CREDENTIALS** is read from an environment variable, never hardcoded or logged.
+4. **connect.timeout** and **read.timeout** bound two different phases, not a total deadline for the entire operation.
+5. **Context.REFERRAL = "throw"** tells the program to handle referrals via exceptions instead of automatically following another server; actual handling depends on the provider and server response.
+6. **controls.setTimeLimit(...)** sets the **search time limit**, distinct from the two timeouts above.
+7. **(uid={0})** with filter arguments lets the provider escape input according to LDAP filter syntax, safer than arbitrary string concatenation.
+8. Close **NamingEnumeration** and **DirContext** in **finally**, even when network errors or LDAP exceptions occur.
 
-**Không sử dụng mẫu simple bind qua ldap:// không mã hóa trên mạng thực.** Nếu tổ chức dùng StartTLS thay vì LDAPS, phải thực hiện StartTLS và xác minh TLS đúng trình tự trước khi gửi mật khẩu.
+**Never use simple bind over unencrypted ldap:// on a real network.** If an organization uses StartTLS instead of LDAPS, StartTLS and TLS verification must be completed in the proper order before sending passwords.
 
-## 5. Spring LDAP: chuyển environment qua LdapContextSource
+## 5. Spring LDAP: Passing Environment via LdapContextSource
 
-Phần lớn ứng dụng Spring Data LDAP không trực tiếp tạo **InitialDirContext** ở mỗi request. Chúng dùng **LdapContextSource** làm nguồn context chung. Để truyền thuộc tính bổ sung tới JNDI provider, Spring LDAP cung cấp phương thức **setBaseEnvironmentProperties(...)**.
+Most Spring Data LDAP applications do not directly instantiate **InitialDirContext** on every request. They use **LdapContextSource** as a shared context source. To pass additional properties to the JNDI provider, Spring LDAP provides **setBaseEnvironmentProperties(...)**.
 
 ~~~java
 import java.util.HashMap;
@@ -244,7 +244,7 @@ public class DirectoryLdapConfiguration {
 }
 ~~~
 
-Ví dụ có cấu hình riêng cho bean trên (dùng **thay thế** auto-configuration LDAP tương ứng):
+Example dedicated configuration for the bean above (used **instead of** the corresponding LDAP auto-configuration):
 
 ~~~yaml
 directory:
@@ -255,26 +255,26 @@ directory:
     bind-password: "${LDAP_BIND_PASSWORD}"
 ~~~
 
-Spring quản lý lifecycle bean và thực hiện bước khởi tạo cần thiết của **LdapContextSource**. Nếu dùng bean như một đối tượng tạo thủ công ngoài Spring, phải tự thực hiện quá trình khởi tạo mà API yêu cầu.
+Spring manages the bean lifecycle and executes the required initialization steps of **LdapContextSource**. If you use the object manually outside Spring, you must invoke the initialization step required by the API yourself.
 
-### 5.1. Vì sao dùng setBaseEnvironmentProperties?
+### 5.1. Why Use setBaseEnvironmentProperties?
 
-Spring LDAP xây dựng context với thông tin endpoint, base DN, tài khoản bind và các thuộc tính nền. **setBaseEnvironmentProperties** cho phép cung cấp thêm thuộc tính tới JNDI LDAP provider mà không phải tự tạo Hashtable lặp lại ở từng service.
+Spring LDAP constructs contexts with endpoint details, base DN, bind account, and core settings. **setBaseEnvironmentProperties** allows supplying additional properties to the JNDI LDAP provider without repeatedly constructing a `Hashtable` in every service.
 
-Không cần đặt lại tất cả thông tin xác thực vào map này nếu đã gọi **setUserDn(...)** và **setPassword(...)**. Đặc biệt, tránh cấu hình **SECURITY_CREDENTIALS** ở nhiều nơi rồi không rõ giá trị nào được áp dụng.
+You do not need to duplicate all authentication fields in this map if **setUserDn(...)** and **setPassword(...)** are already called. In particular, avoid configuring **SECURITY_CREDENTIALS** in multiple places where it becomes unclear which value takes effect.
 
-**Chú ý:** Nếu ứng dụng Spring Boot đang tự tạo bean **LdapContextSource** hoặc sử dụng nhiều ContextSource, cần xác định rõ repository và template dùng bean nào. Việc thêm timeout vào **một** bean không tự truyền nó tới mọi context khác.
+**Note:** If a Spring Boot application defines a custom **LdapContextSource** bean or uses multiple `ContextSource` beans, verify explicitly which bean repositories and templates use. Adding timeouts to **one** bean does not propagate them to other contexts.
 
-### 5.2. ContextSource base và tên DN tương đối
+### 5.2. ContextSource Base and Relative DNs
 
-Giả sử:
+Suppose:
 
 ~~~text
 LdapContextSource base = dc=lab,dc=example
 LDAP entry DN          = uid=linh,ou=people,dc=lab,dc=example
 ~~~
 
-Trong **LdapTemplate**, base tìm kiếm có thể là:
+In **LdapTemplate**, the search base can be:
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -282,11 +282,11 @@ import static org.springframework.ldap.query.LdapQueryBuilder.query;
 query().base("ou=people").where("uid").is("linh");
 ~~~
 
-Nhưng khi dùng **DirContext.search(...)** trực tiếp trên **InitialDirContext** được tạo bằng URL mà không đặt base chung, lệnh thường cần DN đầy đủ **ou=people,dc=lab,dc=example**. Nhầm hai cơ chế có thể tạo **DN lặp suffix**, dẫn tới **noSuchObject (32)**; đó không phải lỗi do timeout hay do thuộc tính môi trường bị bỏ qua.
+However, when calling **DirContext.search(...)** directly on an **InitialDirContext** created from a URL without setting a common base, the call generally requires the full DN **ou=people,dc=lab,dc=example**. Confusing the two mechanisms can produce a **DN with a duplicated suffix**, leading to **noSuchObject (32)**; that is not a timeout bug or an ignored environment property.
 
 ## 6. Spring Boot: spring.ldap.base-environment
 
-Với **Spring Boot** có starter LDAP phù hợp, các thuộc tính bổ sung của JNDI có thể truyền qua **spring.ldap.base-environment**. Ví dụ hoàn chỉnh:
+With **Spring Boot** and the appropriate LDAP starter, additional JNDI properties can be passed via **spring.ldap.base-environment**. Complete example:
 
 ~~~yaml
 spring:
@@ -302,11 +302,11 @@ spring:
       "[java.naming.referral]": "throw"
 ~~~
 
-Trong ví dụ, **spring.ldap.urls**, **base**, **username**, **password** là cấu hình Spring Boot dành cho nguồn LDAP; **base-environment** chứa các key bổ sung của JNDI.
+In this example, **spring.ldap.urls**, **base**, **username**, and **password** are Spring Boot's configuration for the LDAP source; **base-environment** holds extra JNDI keys.
 
-**Vì sao key có dấu ngoặc vuông và được đặt trong dấu nháy?** Cơ chế binding từ YAML sang **Map** của Spring Boot có quy tắc xử lý tên key. Với tên có dấu chấm như **com.sun.jndi.ldap.read.timeout**, cú pháp **"[...]"** giúp giữ nguyên key khi binding, tránh việc đổi/diễn giải sai tên thuộc tính vốn phải khớp chính xác với JNDI provider.
+**Why do keys have square brackets and quotes?** Spring Boot's YAML-to-**Map** binding rules process key names. For dotted names like **com.sun.jndi.ldap.read.timeout**, the **"[...]"** syntax preserves the exact key during binding, avoiding splitting or misinterpreting a property name that must match the JNDI provider verbatim.
 
-### 6.1. Tương đương với application.properties
+### 6.1. Equivalent in application.properties
 
 ~~~properties
 spring.ldap.urls=ldaps://ldap.lab.example:636
@@ -318,54 +318,54 @@ spring.ldap.base-environment.[com.sun.jndi.ldap.read.timeout]=5000
 spring.ldap.base-environment.[java.naming.referral]=throw
 ~~~
 
-Không áp dụng cùng lúc cấu hình bean tùy biến ở phần 5 và auto-configuration ở phần này mà không biết bean nào thực sự được dùng. **Một nguồn cấu hình nhất quán** giúp tránh các lỗi “đã chỉnh file nhưng timeout không thay đổi”.
+Do not apply both the custom bean configuration from section 5 and auto-configuration from this section at the same time without knowing which bean is actually active. **A single consistent configuration source** avoids "edited the file but timeout did not change" bugs.
 
-### 6.2. Map property không phải Duration
+### 6.2. Map Property Is Not a Duration
 
-Các giá trị trong **base-environment** được truyền cho JNDI provider. Ví dụ:
+Values inside **base-environment** are passed directly to the JNDI provider. For example:
 
 ~~~text
 "3000" = 3000 milliseconds
 "5000" = 5000 milliseconds
 ~~~
 
-Không thay bằng **3s**, **5s** hay đối tượng **Duration** mà không kiểm tra provider. Khác với một số property thời gian của Spring Boot, hai key **com.sun.jndi.ldap.connect.timeout** và **com.sun.jndi.ldap.read.timeout** được JNDI LDAP provider xử lý như chuỗi số mili giây.
+Do not substitute **3s**, **5s**, or a **Duration** object without checking provider support. Unlike some Spring Boot duration properties, **com.sun.jndi.ldap.connect.timeout** and **com.sun.jndi.ldap.read.timeout** are parsed by the JNDI LDAP provider as numeric millisecond strings.
 
-### 6.3. Profile và override cấu hình
+### 6.3. Profiles and Configuration Overrides
 
-Ở hệ thống có **dev/staging/prod**, các property có thể đến từ:
+In systems with **dev/staging/prod**, properties may come from:
 
-- File **application.yml** hoặc **application-{profile}.yml**.
-- Biến môi trường, command-line argument hoặc hệ thống cấp secret.
-- Cấu hình Spring Boot của một module hoặc bean tự khai báo.
+- **application.yml** or **application-{profile}.yml**.
+- Environment variables, command-line arguments, or a secret delivery system.
+- Spring Boot configuration from a module or a custom-declared bean.
 
-Khi config không có hiệu lực, hãy kiểm tra profile đang chạy, property source được ưu tiên và ContextSource thật được inject, **không in ra toàn bộ configuration environment** vì có thể chứa mật khẩu bind.
+When configuration does not take effect, check the active profile, the winning property source, and the actual injected `ContextSource`, and **never print the entire configuration environment**, because it may contain bind passwords.
 
-## 7. Điều chỉnh referral bằng Context.REFERRAL
+## 7. Controlling Referrals with Context.REFERRAL
 
-LDAP **referral** là thông tin từ server gợi ý client tìm entry ở LDAP server/naming context khác. Chúng thường xuất hiện trong directory có nhiều naming context hoặc phân chia cây.
+An LDAP **referral** is information from a server suggesting that the client look up an entry on another LDAP server or naming context. They commonly appear in directories with multiple naming contexts or partitioned trees.
 
 ~~~text
 LDAP server A
-  └── Trả referral tới LDAP server B
-          └── Entry mà ứng dụng cần
+  └── Returns referral to LDAP server B
+          └── Entry the application needs
 ~~~
 
-JNDI provider nhận **Context.REFERRAL**:
+The JNDI provider accepts **Context.REFERRAL**:
 
-| Giá trị | Ý nghĩa khái quát | Cần chú ý |
+| Value | General Meaning | What to Watch Out For |
 | --- | --- | --- |
-| **follow** | Provider có thể tự theo referral | Có thể phát sinh kết nối sang endpoint khác; phải cân nhắc xác thực, TLS, timeout và trust |
-| **throw** | Trả referral cho ứng dụng xử lý, thường qua **ReferralException** | Thích hợp nếu muốn kiểm soát rõ việc chuyển endpoint |
-| **ignore** | Không tự theo referral theo cấu hình provider | Có thể dẫn tới **PartialResultException** hoặc hành vi khác tùy server/provider |
+| **follow** | Provider may automatically follow the referral | May open connections to another endpoint; must evaluate auth, TLS, timeouts, and trust |
+| **throw** | Surfaces the referral to the application, typically via **ReferralException** | Appropriate when you want explicit control over endpoint redirection |
+| **ignore** | Does not follow referrals automatically per provider setting | May result in **PartialResultException** or other server/provider-dependent behavior |
 
-Ví dụ:
+Example:
 
 ~~~java
 environment.put(Context.REFERRAL, "throw");
 ~~~
 
-Hoặc qua Spring Boot:
+Or via Spring Boot:
 
 ~~~yaml
 spring:
@@ -374,25 +374,25 @@ spring:
       "[java.naming.referral]": "throw"
 ~~~
 
-**Không bật follow tùy tiện** trong hệ thống đa domain. Cần xác định server đích có đáng tin cậy không, chứng chỉ của nó có hợp lệ không, thông tin bind có được sử dụng hoặc chuyển tiếp như thế nào và có nguy cơ truy vấn vượt vùng dữ liệu được phép hay không. Một lần bind thành công vào server A không bảo đảm user có quyền trên server B.
+**Do not blindly enable `follow`** in multi-domain environments. Verify whether the target server is trustworthy, whether its certificate is valid, how bind credentials are used or forwarded, and whether there is a risk of querying beyond authorized data boundaries. A successful bind to server A does not guarantee the user has permissions on server B.
 
-### 7.1. Referral không tương đương search scope
+### 7.1. Referral Is Not Equivalent to Search Scope
 
-**SearchScope.SUBTREE** mở rộng phạm vi trong cây từ base DN theo ngữ nghĩa search; nó không bảo đảm tự tìm trên mọi server hoặc mọi naming context. Nếu dữ liệu ở nơi được referral sang server khác, ứng dụng vẫn cần chính sách referral phù hợp.
+**SearchScope.SUBTREE** expands the search scope within the tree from the base DN according to search semantics; it does not guarantee automatically searching across every server or every naming context. If data resides behind a referral to another server, the application still needs an appropriate referral policy.
 
-## 8. Yêu cầu thuộc tính nhị phân đúng kiểu Java
+## 8. Requesting Binary Attributes with the Right Java Type
 
-Một số LDAP attributes chứa dữ liệu nhị phân như **jpegPhoto** hoặc **objectGUID** của **Active Directory**. Nếu provider chuyển dữ liệu thành String, mã Java có thể làm hỏng bytes hoặc gặp lỗi cast.
+Some LDAP attributes contain binary data such as **jpegPhoto** or **Active Directory's objectGUID**. If the provider converts the data to a `String`, Java code can corrupt the bytes or hit a cast failure.
 
-Với JNDI LDAP provider, thuộc tính:
+For the JNDI LDAP provider, the property:
 
 ~~~text
 java.naming.ldap.attributes.binary = objectGUID objectSid
 ~~~
 
-chỉ định danh sách thuộc tính cần được nhận dưới dạng **byte[]** (các tên phân tách bằng dấu cách).
+specifies the space-separated list of attribute names to return as **`byte[]`**.
 
-Ví dụ cho ứng dụng Spring Boot kết nối AD:
+Example for a Spring Boot application connecting to AD:
 
 ~~~yaml
 spring:
@@ -406,13 +406,13 @@ spring:
       "[com.sun.jndi.ldap.read.timeout]": "5000"
 ~~~
 
-Khi JNDI trả về kết quả:
+When JNDI returns the result:
 
 ~~~java
 import javax.naming.directory.Attribute;
 import javax.naming.directory.Attributes;
 
-// 'attributes' lấy từ SearchResult.getAttributes().
+// 'attributes' comes from SearchResult.getAttributes().
 Attribute objectGuid = attributes.get("objectGUID");
 if (objectGuid == null) {
     throw new IllegalStateException("objectGUID not returned");
@@ -423,70 +423,70 @@ if (!(value instanceof byte[] guidBytes) || guidBytes.length != 16) {
     throw new IllegalStateException("objectGUID must be 16 bytes");
 }
 
-// 'guidBytes' là byte[] trong định dạng binary của Active Directory.
+// 'guidBytes' is a byte[] in Active Directory's binary format.
 ~~~
 
-Với **entryUUID** do OpenLDAP hỗ trợ RFC 4530, kết quả thường được đọc là **chuỗi UUID** nếu đã yêu cầu operational attribute đó. Không lấy converter byte của AD để áp dụng cho mọi identifier LDAP. Chú ý **objectGUID của AD có cách sắp byte riêng**: trước khi tạo **java.util.UUID** dạng văn bản, cần chuyển ba trường đầu theo little-endian, không đọc toàn bộ 16 byte như UUID big-endian.
+With **entryUUID** supported by OpenLDAP under RFC 4530, the result is typically read as a **UUID string** once that operational attribute is requested. Do not apply an AD byte converter indiscriminately to every LDAP identifier. Note that **AD's objectGUID uses a specific byte layout**: before creating a textual **java.util.UUID**, the first three fields must be converted from little-endian rather than reading all 16 bytes as a big-endian UUID.
 
-**Không thêm objectGUID vào một file LDIF OpenLDAP thông thường** rồi hy vọng server hỗ trợ schema đó. Tên attribute, syntax và operational data khác nhau giữa các directory server.
+**Do not add `objectGUID` into a regular OpenLDAP LDIF file** expecting the server to support that schema. Attribute names, syntax, and operational data differ across directory servers.
 
-### 8.1. Tham số binary và filter không phải một
+### 8.1. Binary Parameter and Search Filter Are Not the Same
 
-**java.naming.ldap.attributes.binary** điều chỉnh cách client **trả giá trị attribute** về Java. Nó không tự viết filter đúng cho objectGUID. Nếu cần tìm theo GUID, phải mã hóa **16 byte theo định dạng AD** và dùng JNDI filter arguments **byte[]** hoặc biểu diễn octet-escaped chuẩn RFC 4515.
+**java.naming.ldap.attributes.binary** controls how the client **returns attribute values** to Java. It does not automatically format a search filter for `objectGUID`. If you need to search by GUID, encode the **16 bytes in AD format** and use JNDI **`byte[]`** filter arguments or RFC 4515 octet-escaped notation.
 
-Do đó, trong môi trường AD, hai việc cần kiểm tra riêng là: **SearchResult nhận objectGUID dạng byte[]** và **filter tìm theo GUID được mã hóa đúng**.
+Therefore, in an AD environment, two separate things must be tested: **SearchResult receiving `objectGUID` as `byte[]`** and **filters querying by GUID being properly encoded**.
 
-## 9. Timeout: environment có tác động tới nhiều giai đoạn
+## 9. Timeouts: The Environment Affects Multiple Phases
 
-Đặt hai key:
+Setting these two keys:
 
 ~~~java
 env.put("com.sun.jndi.ldap.connect.timeout", "3000");
 env.put("com.sun.jndi.ldap.read.timeout", "5000");
 ~~~
 
-không có nghĩa mỗi lần repository tìm người dùng hoàn tất trong đúng 5 giây. Cần phân biệt:
+does not mean every repository user lookup finishes within exactly 5 seconds. Distinguish:
 
 ~~~mermaid
 sequenceDiagram
   participant App as Spring/JNDI client
   participant Net as TCP/TLS
   participant Ldap as LDAP server
-  App->>Net: Kết nối TCP
+  App->>Net: TCP connect
   Note over App,Net: Connect timeout
   Net-->>App: Connected
   App->>Ldap: BindRequest
-  Note over App,Ldap: Read timeout trong khi chờ BindResponse
+  Note over App,Ldap: Read timeout while waiting for BindResponse
   Ldap-->>App: BindResponse
   App->>Ldap: SearchRequest
-  Note over App,Ldap: Read timeout khi chờ LDAP response
+  Note over App,Ldap: Read timeout while waiting for LDAP response
   Ldap-->>App: SearchResultEntry / Done
 ~~~
 
-| Cơ chế | Định dạng | Điều gì được giới hạn? |
+| Mechanism | Format | What Is Bounded? |
 | --- | --- | --- |
-| **connect.timeout** | Chuỗi mili giây | Thời gian chờ mở TCP; một số tình huống chờ native pool |
-| **read.timeout** | Chuỗi mili giây | Thời gian chờ LDAP response từ provider |
-| **SearchControls.setTimeLimit** | Số nguyên mili giây | Giới hạn một lần LDAP Search ở tầng search API/provider |
-| **Timeout ở HTTP/job** | Tùy framework | Deadline tổng của tác vụ theo chính sách ứng dụng |
+| **connect.timeout** | Millisecond string | Wait time to open TCP; some native pool wait scenarios |
+| **read.timeout** | Millisecond string | Wait time for an LDAP response from the provider |
+| **SearchControls.setTimeLimit** | Millisecond integer | Bounds a single LDAP Search at the search API/provider layer |
+| **HTTP/job timeout** | Framework-dependent | Overall task deadline per application policy |
 
-Ví dụ **SearchControls.setTimeLimit(4000)** không phải một JNDI environment property. Nó được đặt trên đối tượng điều khiển tìm kiếm, chỉ tác động tới thao tác search đang sử dụng SearchControls đó.
+For example, **SearchControls.setTimeLimit(4000)** is not a JNDI environment property. It is set on the search controls object and affects only the search operation using those `SearchControls`.
 
-**Lưu ý:** Có thể có nhiều LDAP response trên một search, nhiều URL dự phòng, DNS/TLS và connection pool. Các timeout này không phải một deadline tổng cộng; đo thời gian thực tế và áp dụng giới hạn cấp ứng dụng khi có SLA.
+**Note:** A single search may involve multiple LDAP responses, multiple backup URLs, DNS/TLS, and connection pooling. These timeouts do not form a single cumulative deadline; measure actual duration and enforce application-level bounds when SLAs apply.
 
-## 10. Native connection pooling: không nhầm property
+## 10. Native Connection Pooling: Do Not Confuse Properties
 
-JNDI provider có cơ chế native LDAP connection pooling. Khi dùng, cần phân biệt:
+The JNDI provider has a native LDAP connection pooling mechanism. When using it, distinguish:
 
-| Thuộc tính | Phạm vi | Vai trò |
+| Property | Scope | Role |
 | --- | --- | --- |
-| **com.sun.jndi.ldap.connect.pool** | Property trên JNDI context | Yêu cầu context sử dụng native pooling nếu đủ điều kiện |
-| **com.sun.jndi.ldap.connect.pool.maxsize** | JVM system property của provider | Giới hạn số kết nối trong pool theo cấu hình |
-| **com.sun.jndi.ldap.connect.pool.prefsize** | JVM system property | Số kết nối ưu tiên trong pool |
-| **com.sun.jndi.ldap.connect.pool.timeout** | JVM system property | Thời gian idle trước khi pool có thể giải phóng connection |
-| **com.sun.jndi.ldap.connect.timeout** | JNDI environment | Giới hạn mở TCP và một số tình huống chờ pool |
+| **com.sun.jndi.ldap.connect.pool** | Property on JNDI context | Requests that the context use native pooling if eligible |
+| **com.sun.jndi.ldap.connect.pool.maxsize** | Provider JVM system property | Caps the number of connections in the pool per configuration |
+| **com.sun.jndi.ldap.connect.pool.prefsize** | JVM system property | Preferred number of connections in the pool |
+| **com.sun.jndi.ldap.connect.pool.timeout** | JVM system property | Idle duration before the pool may release a connection |
+| **com.sun.jndi.ldap.connect.timeout** | JNDI environment | Limits TCP open and certain pool-wait scenarios |
 
-Một số thuộc tính cấu hình pool được đọc như **JVM system properties**, **không phải** key mà chỉ cần bỏ vào **spring.ldap.base-environment**. Ví dụ khởi chạy JVM:
+Several pool configuration settings are read as **JVM system properties**, **not** keys you simply drop into **spring.ldap.base-environment**. Example JVM launch:
 
 ~~~bash
 java -Dcom.sun.jndi.ldap.connect.pool.maxsize=20 \
@@ -494,17 +494,17 @@ java -Dcom.sun.jndi.ldap.connect.pool.maxsize=20 \
      -jar application.jar
 ~~~
 
-Chỉ dùng giá trị này như ví dụ cú pháp; sizing pool phải được tính theo tải và giới hạn directory thực tế. **Không dùng native pooling chỉ vì có nhiều request** nếu chưa xem điều kiện hỗ trợ **TLS/StartTLS**, bind identity và các cơ chế quản lý context.
+Use these values only as syntax examples; pool sizing must be calculated from actual workload and directory limits. **Do not enable native pooling merely because request volume is high** without checking compatibility with **TLS/StartTLS**, bind identities, and context lifecycle management.
 
-### 10.1. StartTLS và pooling
+### 10.1. StartTLS and Pooling
 
-**StartTLS** nâng cấp một kết nối LDAP thường lên TLS; nó có thể thay đổi trạng thái socket và bảo mật của context. Native JNDI pooling không nhất thiết theo dõi các thay đổi này để tái sử dụng an toàn. Theo hướng dẫn provider của Oracle, cần tránh pooling context mà trạng thái bảo mật bị thay đổi theo cách provider không thể quản lý.
+**StartTLS** upgrades a plain LDAP connection to TLS; it can alter the socket and security state of a context. Native JNDI pooling does not necessarily track these state changes for safe reuse. Per Oracle's provider guide, avoid pooling contexts whose security state changes in ways the provider cannot manage.
 
-Nếu dùng **LDAPS**, **StartTLS**, custom socket factory hoặc SASL, hãy xem tài liệu JDK và Spring LDAP đúng phiên bản, thử lifecycle của context trong integration test và xác minh certificate/hostname. Không bật native pooling bằng một thuộc tính rồi mặc định mọi mode xác thực đều tương thích.
+If using **LDAPS**, **StartTLS**, custom socket factories, or SASL, consult the JDK and Spring LDAP docs for your exact version, test the context lifecycle in integration tests, and verify certificate/hostname validation. Never enable native pooling with a single property and assume every authentication mode is compatible.
 
-## 11. Repository và LdapTemplate nhận environment từ đâu?
+## 11. Where Do Repositories and LdapTemplate Get Their Environment?
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import javax.naming.Name;
@@ -529,7 +529,7 @@ public class DirectoryPerson {
     @Attribute(name = "sn")
     private String surname;
 
-    // Constructors và getters/setters được lược bỏ.
+    // Constructors and getters/setters omitted.
 }
 ~~~
 
@@ -545,30 +545,30 @@ public interface PersonRepository
 }
 ~~~
 
-Khi service gọi:
+When a service calls:
 
 ~~~java
 Optional<DirectoryPerson> result =
     personRepository.findByUid("linh");
 ~~~
 
-đường đi thông thường là **repository → Spring LDAP → ContextSource → JNDI**. Nếu ContextSource đã nhận **read timeout** hoặc **referral policy**, những yêu cầu repository gửi qua context đó cũng chịu ảnh hưởng của cấu hình client tương ứng.
+the typical path is **repository → Spring LDAP → ContextSource → JNDI**. If `ContextSource` received a **read timeout** or **referral policy**, repository requests sent through that context are also governed by those corresponding client settings.
 
-Điều cần ghi nhớ:
+Points to remember:
 
-- **@Id** trong Spring LDAP ODM đại diện cho **DN** của entry, không phải UUID hoặc số tự tăng.
-- **@Entry(base = "ou=people")** chỉ định nhánh tương đối với **ContextSource base**, không định nghĩa một môi trường JNDI mới.
-- **@Attribute(name = "uid")** ánh xạ attribute của entry sang Java field, **không** điều khiển JNDI bind hay timeout.
-- Nếu **PersonRepository** và **LdapTemplate** được cung cấp từ các ContextSource khác nhau, có thể xuất hiện sự khác biệt về endpoint, bind DN, ACL, timeout và referral.
-- Một bean repository được khởi tạo thành công **không chứng minh** LDAP server có thể truy cập. Kết nối thực có thể chỉ được mở khi thao tác đầu tiên chạy.
+- **@Id** in Spring LDAP ODM represents the entry's **DN**, not a UUID or auto-incrementing integer.
+- **@Entry(base = "ou=people")** specifies the branch relative to **ContextSource base**, and does not define a new JNDI environment.
+- **@Attribute(name = "uid")** maps an entry attribute to a Java field; it **does not** control JNDI bind or timeouts.
+- If **PersonRepository** and **LdapTemplate** are backed by different `ContextSource` beans, differences in endpoint, bind DN, ACLs, timeouts, and referrals may occur.
+- A repository bean initializing successfully **does not prove** the LDAP server is reachable. The real connection may only be opened when the first operation runs.
 
-## 12. Thử xác minh environment thực sự có hiệu lực
+## 12. Verifying That the Environment Actually Takes Effect
 
-Khi một property không tác động đến ứng dụng, nên kiểm tra từ lớp **Spring configuration** xuống **LDAP request** thay vì tăng giá trị một cách ngẫu nhiên.
+When a property does not affect the application, trace from the **Spring configuration** layer down to the **LDAP request** instead of randomly increasing values.
 
-### 12.1. Kiểm tra những property không nhạy cảm
+### 12.1. Inspecting Non-Sensitive Properties
 
-Trong integration test với **ContextSource** đã cấu hình và LDAP server hoạt động, có thể kiểm tra environment của context được tạo:
+In an integration test with a configured **ContextSource** and running LDAP server, you can inspect the environment of the created context:
 
 ~~~java
 import java.util.Hashtable;
@@ -576,7 +576,7 @@ import javax.naming.directory.DirContext;
 import org.springframework.ldap.core.ContextSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-// Trong method @Test có 'contextSource' được inject.
+// Inside a @Test method with 'contextSource' injected.
 DirContext context = contextSource.getReadOnlyContext();
 try {
     Hashtable<?, ?> env = context.getEnvironment();
@@ -589,13 +589,13 @@ try {
 }
 ~~~
 
-**Không log nguyên Hashtable của getEnvironment()**, vì nó có thể chứa **SECURITY_CREDENTIALS** hoặc thông tin xác thực khác. Khi kiểm tra, chỉ đọc những key đã được phép công bố và không chuyển giá trị environment vào HTTP response.
+**Do not log the entire `getEnvironment()` Hashtable**, as it may contain **SECURITY_CREDENTIALS** or other sensitive credentials. During inspection, read only explicitly allowed keys and never expose environment values in HTTP responses.
 
-Việc environment có đúng key là **điều kiện cấu hình**, chưa chứng minh provider thực sự giới hạn một lần TCP connect hoặc LDAP read đúng thời gian. Muốn kiểm chứng hành vi timeout, phải có tình huống mạng/server bị trì hoãn có kiểm soát.
+Having the right keys in the environment is a **configuration precondition**, not proof that the provider actually enforces TCP connect or LDAP read timeouts at runtime. To verify timeout behavior, you need a controlled network/server delay scenario.
 
-### 12.2. Mẫu kiểm thử tích hợp một thao tác truy vấn
+### 12.2. Integration Test Pattern for a Query Operation
 
-Với **LdapTemplate** nhận cùng ContextSource:
+With **LdapTemplate** using the same `ContextSource`:
 
 ~~~java
 import java.util.List;
@@ -622,66 +622,66 @@ public class PersonLookup {
 }
 ~~~
 
-Nếu **ldapsearch** với đúng bind identity tìm thấy người dùng, còn template trả lỗi **noSuchObject (32)**, hãy so sánh **ContextSource base**, DN tương đối và endpoint, không vội cho rằng read timeout đang gây lỗi.
+If **ldapsearch** with the same bind identity finds the user while the template throws **noSuchObject (32)**, compare **ContextSource base**, relative DNs, and the endpoint rather than assuming read timeout is causing the error.
 
-### 12.3. Ma trận kiểm thử environment
+### 12.3. Environment Test Matrix
 
-| Tình huống | Điều khiển trong lab | Kết quả mong đợi |
+| Scenario | Lab Control | Expected Outcome |
 | --- | --- | --- |
-| ContextSource hoạt động | Directory có một entry giả và bind DN hợp lệ | Query trả đúng dữ liệu |
-| Chờ TCP connect | Proxy mạng mô phỏng kết nối không hoàn tất | Connect timeout được quan sát theo provider |
-| Chờ BindResponse | LDAP test double nhận TCP nhưng không trả bind | Read timeout hoặc lỗi liên lạc phù hợp |
-| Bind được nhưng SearchResponse chậm | Server/proxy trì hoãn phản hồi | Read timeout hoặc search time limit |
-| Referral | Server lab trả referral tới server khác | Chính sách **throw/follow/ignore** thể hiện đúng trong kết quả |
-| AD objectGUID | Server AD test trả objectGUID | Nhận **byte[16]** khi binary property được áp dụng |
-| Invalid credentials | Mật khẩu bind cố ý sai | Lỗi xác thực, không bị biến thành kết quả rỗng |
-| Sai search base | Query OU không tồn tại | noSuchObject/NameNotFoundException phù hợp |
-| ACL hạn chế | Bind bằng reader thiếu quyền | Không đọc được thuộc tính theo chính sách, không dùng admin để che lỗi |
-| Nhiều ContextSource | Repository/template dùng bean khác nhau | Test phát hiện chênh lệch cấu hình/endpoint |
+| ContextSource healthy | Directory has a sample entry and valid bind DN | Query returns expected data |
+| Waiting on TCP connect | Network proxy simulates an incomplete connection | Connect timeout observed per provider behavior |
+| Waiting on BindResponse | LDAP test double accepts TCP without returning bind | Read timeout or appropriate communication error |
+| Bind succeeds but SearchResponse slow | Server/proxy delays response | Read timeout or search time limit |
+| Referral | Lab server returns referral to another server | **throw/follow/ignore** policy reflected accurately in outcome |
+| AD objectGUID | Test AD server returns objectGUID | Received as **`byte[16]`** when binary property is applied |
+| Invalid credentials | Intentionally wrong bind password | Authentication error, not turned into an empty result |
+| Wrong search base | Query non-existent OU | Appropriate `noSuchObject`/`NameNotFoundException` |
+| Restricted ACL | Bind with under-privileged reader | Attributes withheld per policy; do not mask with admin |
+| Multiple ContextSources | Repository/template use different beans | Test catches configuration/endpoint divergence |
 
-Với timeout, **một IP không sử dụng không bảo đảm gây timeout**: có thể trả lỗi **No route to host** hoặc **Connection refused** ngay. Muốn phép đo ổn định, dùng **test proxy/fault injector** có thể trì hoãn một giai đoạn cụ thể.
+For timeouts, **an unused IP does not guarantee a timeout**: it may immediately return **No route to host** or **Connection refused**. For deterministic measurements, use a **test proxy/fault injector** capable of delaying a specific stage.
 
-## 13. Lỗi thường gặp khi truyền environment
+## 13. Common Pitfalls When Passing Environment Properties
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Đặt timeout nhưng vẫn đợi rất lâu | Property nằm sai bean hoặc không được chuyển vào JNDI; lần chờ là DNS/TLS/nhiều URL | Kiểm tra profile, ContextSource, provider và thí nghiệm có kiểm soát |
-| **Connect timeout** không giới hạn toàn request | Nó chỉ liên quan giai đoạn kết nối, không phải deadline tổng | Đặt chính sách deadline cấp API/job riêng |
-| Dùng **3s** nhưng không thấy hiệu lực | JNDI provider cần chuỗi số mili giây | Dùng **"3000"** |
-| Key có dấu chấm bị thay đổi khi Spring binding | Không dùng cú pháp bracket cho map key trong YAML/properties | Dùng **"[com.sun.jndi.ldap.read.timeout]"** |
-| Repository timeout khác LdapTemplate | Hai bean dùng ContextSource khác nhau | Rà soát dependency injection/auto-config |
-| **objectGUID** gây **ClassCastException** | Provider trả sai kiểu hoặc attribute chưa requested | Cấu hình **java.naming.ldap.attributes.binary**, kiểm tra byte[] |
-| Referral gây lỗi ngoài ý muốn | Policy follow/throw/ignore không đúng yêu cầu | Xem topology và hành vi provider, không tự theo endpoint lạ |
-| Pool không tuân theo maxsize trong environment | Pool maxsize là JVM system property | Đặt tại JVM và thử nghiệm với native JNDI pool |
-| Bind thất bại khi đổi TLS | Truststore/certificate/StartTLS chưa đúng | Kiểm tra TLS; không tắt xác minh |
-| Tìm kiếm rỗng dù bind thành công | Base DN, scope, filter, schema, ACL hoặc directory khác | So sánh LDAP search cùng danh tính trước khi đổi environment |
-| Mật khẩu xuất hiện trong log | In toàn bộ environment hoặc cấu hình | Chỉ log whitelist, che credentials |
-| Save sau timeout không rõ kết quả | Server có thể đã xử lý request nhưng response bị mất | Đối chiếu trạng thái và idempotency trước khi retry |
+| Timeout set yet still waits very long | Property on wrong bean or not passed to JNDI; delay is in DNS/TLS/multiple URLs | Check profile, `ContextSource`, provider, and run controlled tests |
+| **Connect timeout** does not bound full request | It only governs the connection phase, not an overall deadline | Set a separate API/job-level deadline policy |
+| Used **3s** with no effect | JNDI provider expects a numeric millisecond string | Use **"3000"** |
+| Dotted key altered during Spring binding | Missing bracket syntax for map keys in YAML/properties | Use **"[com.sun.jndi.ldap.read.timeout]"** |
+| Repository timeout differs from LdapTemplate | Two beans use different `ContextSource` instances | Review dependency injection / auto-config |
+| **objectGUID** causes **ClassCastException** | Provider returned wrong type or attribute not requested | Configure **java.naming.ldap.attributes.binary**, check `byte[]` |
+| Referral causes unexpected failures | `follow`/`throw`/`ignore` policy mismatches requirements | Review topology and provider behavior; do not follow unknown endpoints |
+| Pool ignores `maxsize` in environment | Pool `maxsize` is a JVM system property | Set on JVM and test with native JNDI pool |
+| Bind fails when switching TLS | Misconfigured truststore/certificate/StartTLS | Check TLS; do not disable verification |
+| Search returns empty despite successful bind | Base DN, scope, filter, schema, ACL, or different directory | Cross-check with an LDAP search using the same identity before altering environment |
+| Password appears in logs | Printing full environment or configuration | Log only an allowlist, mask credentials |
+| Save after timeout has uncertain result | Server may have processed request while response was lost | Reconcile state and verify idempotency before retrying |
 
-Một lỗi **CommunicationException** không có nghĩa chắc chắn phải tăng connect timeout. Nó có thể xuất hiện từ network failure, read timeout, TLS hoặc một giai đoạn liên lạc khác. Hãy đọc **cause chain** và thu thập các metric của kết nối, bind và search.
+A **CommunicationException** does not automatically mean you should raise connect timeout. It can stem from network failures, read timeouts, TLS, or another communication stage. Inspect the **cause chain** and collect metrics across connect, bind, and search.
 
-## 14. Bảo mật và vận hành với JNDI environment
+## 14. Security and Operations with JNDI Environment
 
-Environment có thể chứa các bí mật quan trọng. Cần áp dụng các nguyên tắc:
+The environment can hold critical secrets. Follow these principles:
 
-1. **Secret:** chỉ cấp **SECURITY_CREDENTIALS** từ biến môi trường, secret manager hoặc một nguồn được bảo vệ; không hardcode password trong Java, LDIF hay repo.
-2. **TLS:** dùng **LDAPS/StartTLS**, xác minh CA và tên máy chủ; không tắt TLS validation để “sửa” lỗi LDAP.
-3. **Least privilege:** dùng bind DN có quyền search/read vừa đủ, tách tài khoản đọc và ghi nếu nghiệp vụ yêu cầu.
-4. **Referral:** chỉ cho phép theo referral sang những server được tổ chức chấp thuận; xem xét nguy cơ lộ credentials.
-5. **Filter escaping:** dùng **LdapQueryBuilder** hoặc JNDI filter arguments thay vì nối chuỗi từ input người dùng.
-6. **DN escaping:** sử dụng **LdapName/Rdn** khi dựng DN từ dữ liệu động; filter escaping không thay thế DN escaping.
-7. **Giới hạn tài nguyên:** đặt connect/read timeout, search time/size limit, base/search scope hợp lý và theo dõi pool.
-8. **Observability:** chỉ ghi endpoint, mã lỗi, loại exception, thời gian, request ID và key environment đã được phép ghi; không dump toàn bộ context hoặc attributes nhạy cảm.
+1. **Secrets:** supply **SECURITY_CREDENTIALS** only from environment variables, a secret manager, or a protected source; never hardcode passwords in Java, LDIF, or repositories.
+2. **TLS:** use **LDAPS/StartTLS**, verify CA and hostname; never disable TLS validation to "fix" LDAP errors.
+3. **Least privilege:** use a bind DN with minimal search/read permissions; separate read and write accounts if business needs require it.
+4. **Referrals:** allow following referrals only to organization-approved servers; evaluate credential exposure risks.
+5. **Filter escaping:** use **LdapQueryBuilder** or JNDI filter arguments instead of concatenating strings from user input.
+6. **DN escaping:** use **LdapName/Rdn** when constructing DNs from dynamic data; filter escaping does not replace DN escaping.
+7. **Resource limits:** set sensible connect/read timeouts, search time/size limits, base/search scope, and monitor pools.
+8. **Observability:** log only endpoints, error codes, exception types, timings, request IDs, and explicitly permitted environment keys; never dump the full context or sensitive attributes.
 
-### 14.1. TLS truststore không thuộc LDAP entry schema
+### 14.1. TLS Truststore Does Not Belong to LDAP Entry Schema
 
-Đối với JDK, truststore/certificate thường được kiểm soát bằng **JSSE configuration** của JVM, chẳng hạn các hệ thống sử dụng system properties **javax.net.ssl.trustStore** và **javax.net.ssl.trustStorePassword** hoặc custom SSL context đã được thẩm định.
+For the JDK, truststores/certificates are typically controlled by the JVM's **JSSE configuration**, such as systems using **javax.net.ssl.trustStore** and **javax.net.ssl.trustStorePassword** system properties or a vetted custom SSL context.
 
-Không coi các property này là **LDAP attributes** hoặc mặc nhiên thêm chúng vào **spring.ldap.base-environment** rồi mong JSSE áp dụng. Khi sử dụng custom socket factory hoặc StartTLS, cách cài đặt TLS có thể khác; cần dùng API phù hợp, kiểm thử hostname/certificate verification và tránh tiết lộ thông tin truststore.
+Do not treat these properties as **LDAP attributes** or blindly add them to **spring.ldap.base-environment** expecting JSSE to pick them up. When using custom socket factories or StartTLS, TLS setup may differ; use the appropriate APIs, test hostname/certificate verification, and avoid exposing truststore details.
 
-## 15. Quy trình thực hành đầy đủ
+## 15. Complete Hands-on Walkthrough
 
-Giả sử directory lab:
+Suppose a lab directory has:
 
 ~~~text
 dc=lab,dc=example
@@ -691,7 +691,7 @@ dc=lab,dc=example
     └── uid=reader
 ~~~
 
-Trong nhánh people có entry tương ứng:
+Under `people`, there is the corresponding entry:
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=lab,dc=example
@@ -705,20 +705,20 @@ sn: Nguyen
 mail: linh@lab.example
 ~~~
 
-Để hoàn thành bài thực hành:
+To complete the lab:
 
-1. **Chuẩn bị LDAP server lab** có suffix, các OU và tài khoản reader, với TLS hợp lệ.
-2. **Chọn một con đường cấu hình:** Spring Boot **spring.ldap.base-environment** hoặc tự tạo **LdapContextSource**; không sao chép cả hai theo cách tạo bean mơ hồ.
-3. **Đặt connect/read timeout** 3000/5000 ms; bảo đảm key là chuỗi đúng và môi trường chạy nhận chúng.
-4. **Chạy ldapsearch** dưới chính bind identity ứng dụng để xác nhận DN/filter/ACL/dữ liệu trước khi chẩn đoán Java.
-5. **Dùng LdapTemplate** đọc **uid=linh** từ **ou=people** bằng filter query builder.
-6. **Ghi nhận kết quả và duration**, không in password, DN nhạy cảm hoặc mọi giá trị môi trường.
-7. **Đổi referral policy** trong lab có referral thực, xác minh sự khác biệt và quyền đi tới server khác.
-8. **Trên AD test**, yêu cầu objectGUID và kiểm tra bytes nếu bài học có cả backend AD.
-9. **Kiểm thử fault injection** cho TCP stall và LDAP response stall; đối chiếu với timeout.
-10. **Khôi phục cấu hình lab** và giữ test tự động để phát hiện thay đổi khi nâng cấp JDK/Spring.
+1. **Prepare a lab LDAP server** with the suffix, OUs, and reader account, with valid TLS.
+2. **Choose one configuration path:** Spring Boot **spring.ldap.base-environment** or a custom **LdapContextSource**; do not copy both in a way that creates ambiguous beans.
+3. **Set connect/read timeouts** to 3000/5000 ms; ensure the keys are exact strings and the runtime picks them up.
+4. **Run ldapsearch** under the application's exact bind identity to confirm DN/filter/ACL/data before diagnosing Java code.
+5. **Use LdapTemplate** to read **uid=linh** from **ou=people** with the query filter builder.
+6. **Record results and duration**, without printing passwords, sensitive DNs, or full environment values.
+7. **Change the referral policy** in a lab with real referrals, verifying the behavioral difference and authorization to access the target server.
+8. **On a test AD**, request `objectGUID` and inspect bytes if your setup includes an AD backend.
+9. **Test with fault injection** for TCP stalls and LDAP response stalls; verify against timeouts.
+10. **Restore lab settings** and retain automated tests to catch regressions when upgrading JDK/Spring.
 
-Để xem dữ liệu từ terminal:
+To inspect data from the terminal:
 
 ~~~bash
 ldapsearch -LLL -x -H 'ldaps://ldap.lab.example:636' \
@@ -727,38 +727,38 @@ ldapsearch -LLL -x -H 'ldaps://ldap.lab.example:636' \
   '(uid=linh)' dn uid cn mail
 ~~~
 
-Lệnh này dùng **OpenLDAP client**, không dùng JNDI provider nên **không thể tự chứng minh** các key **com.sun.jndi.ldap.*** có hiệu lực trong JVM. Nó chỉ cung cấp đối chứng về endpoint, bind identity, base DN, filter và dữ liệu/ACL.
+This command uses the **OpenLDAP client**, not the JNDI provider, so it **cannot prove on its own** that **com.sun.jndi.ldap.*** keys are active inside the JVM. It only provides a baseline check for endpoint, bind identity, base DN, filter, and data/ACLs.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-1. Thuộc tính môi trường JNDI khác thuộc tính của LDAP entry như **uid**, **cn**, **member** ở điểm nào?
-2. **Context.PROVIDER_URL** và **spring.ldap.urls** có liên hệ gì, và hai tên thuộc về tầng nào?
-3. Vì sao nên đưa các key bổ sung vào **LdapContextSource.setBaseEnvironmentProperties(...)** thay vì tạo Hashtable riêng tại mỗi service?
-4. **spring.ldap.base-environment** và **spring.ldap.base** khác nhau như thế nào?
-5. Vì sao key **"[com.sun.jndi.ldap.connect.timeout]"** được bọc bằng dấu ngoặc vuông trong YAML?
-6. **connect timeout**, **read timeout** và **SearchControls.setTimeLimit** khác nhau ở đâu?
-7. **Context.REFERRAL=follow** có những rủi ro bảo mật/vận hành nào?
-8. Làm thế nào yêu cầu JNDI trả **objectGUID** dạng **byte[]** và vì sao không được cast thành String tùy ý?
-9. Tại sao các thuộc tính **com.sun.jndi.ldap.connect.pool.maxsize** không thể được xem như một map key thông thường của mỗi LDAP context?
-10. Nếu repository hoạt động bình thường nhưng LdapTemplate timeout, bạn sẽ kiểm tra điều gì ở ContextSource?
-11. Có thể xác minh mọi timeout chỉ bằng cách kiểm tra getEnvironment() không? Vì sao?
-12. Vì sao khi retry một thao tác LDAP Modify sau read timeout cần xác định kết quả trên server trước?
+1. How does a JNDI environment property differ from LDAP entry attributes like **uid**, **cn**, and **member**?
+2. How are **Context.PROVIDER_URL** and **spring.ldap.urls** related, and which layer does each belong to?
+3. Why should extra keys be placed in **LdapContextSource.setBaseEnvironmentProperties(...)** rather than building a separate `Hashtable` in every service?
+4. How do **spring.ldap.base-environment** and **spring.ldap.base** differ?
+5. Why is the key **"[com.sun.jndi.ldap.connect.timeout]"** wrapped in square brackets in YAML?
+6. How do **connect timeout**, **read timeout**, and **SearchControls.setTimeLimit** differ?
+7. What security/operational risks come with **Context.REFERRAL=follow**?
+8. How do you instruct JNDI to return **objectGUID** as **`byte[]`**, and why should it not be cast directly to `String`?
+9. Why cannot **com.sun.jndi.ldap.connect.pool.maxsize** be treated as a per-context map key?
+10. If a repository works normally yet `LdapTemplate` times out, what would you inspect on `ContextSource`?
+11. Can you verify every timeout solely by inspecting `getEnvironment()`? Why or why not?
+12. Why must you determine the server outcome before retrying an LDAP Modify after a read timeout?
 
-## 17. Ghi nhớ và tài liệu đối chiếu
+## 17. Key Takeaways and Reference Docs
 
-**Ghi nhớ:** JNDI environment truyền các tham số để **LDAP client/provider** kết nối, xác thực và truy vấn directory. Với JNDI trực tiếp, cung cấp thuộc tính vào **Hashtable** khi tạo **InitialDirContext**. Với Spring LDAP, đưa các key bổ sung vào **LdapContextSource.setBaseEnvironmentProperties(...)**. Với Spring Boot, ưu tiên **spring.ldap.base-environment** khi dùng auto-configuration.
+**Key takeaway:** The JNDI environment passes parameters for the **LDAP client/provider** to connect, authenticate, and query the directory. With direct JNDI, supply properties in a **Hashtable** when creating **InitialDirContext**. With Spring LDAP, put extra keys into **LdapContextSource.setBaseEnvironmentProperties(...)**. With Spring Boot, prefer **spring.ldap.base-environment** when using auto-configuration.
 
-Hãy tách bạch **JNDI standard properties** như **java.naming.provider.url**, **java.naming.security.principal**, **java.naming.referral** khỏi **provider-specific properties** như **com.sun.jndi.ldap.connect.timeout**, **com.sun.jndi.ldap.read.timeout**, **java.naming.ldap.attributes.binary**. Đừng nhầm các key này với **DN, objectClass, LDAP filter** hoặc attribute của entry. Kiểm tra tính hiệu lực qua integration test thực tế, giữ bí mật credentials, bảo vệ TLS và chỉ cấp quyền LDAP cần thiết.
+Keep **JNDI standard properties** such as **java.naming.provider.url**, **java.naming.security.principal**, and **java.naming.referral** distinct from **provider-specific properties** such as **com.sun.jndi.ldap.connect.timeout**, **com.sun.jndi.ldap.read.timeout**, and **java.naming.ldap.attributes.binary**. Do not confuse these keys with **DNs, objectClasses, LDAP filters**, or entry attributes. Verify effectiveness through real integration tests, keep credentials secret, protect TLS, and grant only the minimum required LDAP permissions.
 
-Tài liệu để đọc thêm:
+Further reading:
 
-- [Oracle JNDI — Context API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/Context.html): các thuộc tính environment chuẩn như factory, provider URL, authentication và referral.
-- [Oracle JNDI — InitialDirContext](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/InitialDirContext.html): tạo context với environment.
-- [Oracle JNDI LDAP Service Provider](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap.html): connect/read timeout, referral, binary attrs và các thuộc tính riêng.
-- [Oracle JNDI LDAP Connection Pooling](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/pool.html): điều kiện, system properties và vòng đời pool.
-- [Spring LDAP — Reference](https://docs.spring.io/spring-ldap/reference/): ContextSource, LdapTemplate và truy vấn LDAP.
+- [Oracle JNDI — Context API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/Context.html): standard environment properties such as factory, provider URL, authentication, and referrals.
+- [Oracle JNDI — InitialDirContext](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/InitialDirContext.html): creating contexts with an environment.
+- [Oracle JNDI LDAP Service Provider](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap.html): connect/read timeouts, referrals, binary attributes, and provider-specific properties.
+- [Oracle JNDI LDAP Connection Pooling](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/pool.html): conditions, system properties, and pool lifecycle.
+- [Spring LDAP — Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, and LDAP queries.
 - [Spring LDAP — AbstractContextSource API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): **setBaseEnvironmentProperties**.
-- [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): **spring.ldap.base-environment** và các LDAP connection properties.
-- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): mapping DN/entry và repository.
-- [RFC 4511 — LDAPv3](https://www.rfc-editor.org/rfc/rfc4511.html): các thao tác bind, search, modify và LDAP result codes.
-- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): cú pháp và escaping filter.
+- [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): **spring.ldap.base-environment** and LDAP connection properties.
+- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): DN/entry mapping and repositories.
+- [RFC 4511 — LDAPv3](https://www.rfc-editor.org/rfc/rfc4511.html): bind, search, modify operations, and LDAP result codes.
+- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): filter syntax and escaping.

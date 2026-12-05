@@ -1,48 +1,48 @@
-# Chỉ công khai các phương thức cần cho nghiệp vụ
+# Exposing Only the Methods Required by Business Logic
 
-Một repository interface vừa là điểm tích hợp với Spring Data vừa là tập thao tác mà mã gọi được phép sử dụng ở mức kiểu Java. Nếu kế thừa một interface có đầy đủ CRUD chỉ để dùng một phương thức đọc, repository cũng công khai nhiều thao tác ghi, xóa hoặc truy xuất toàn bộ dữ liệu mà nghiệp vụ hiện tại chưa cần.
+A repository interface serves both as an integration point with Spring Data and as the set of operations callers are allowed to invoke at the Java type level. Extending an interface with full CRUD just to use a single read method also exposes many write, delete, or unbounded retrieval operations that the current business logic does not yet need.
 
-Spring Data Commons cho phép chọn một hợp đồng nhỏ hơn: bắt đầu từ marker interface `Repository`, khai báo những phương thức cần thiết, hoặc định nghĩa base interface dùng chung có phạm vi rõ ràng. Mục tiêu là làm cho API thể hiện đúng nhu cầu, giảm thao tác vô tình được sử dụng và giúp thay đổi hợp đồng có chủ đích.
+Spring Data Commons lets you choose a smaller contract: start from the `Repository` marker interface, declare the needed methods, or define a shared base interface with a clear scope. The goal is to make the API reflect actual needs, reduce accidental usage of unintended operations, and make contract changes deliberate.
 
-Bài học thuộc chương **Giao diện repository**, tập trung vào cách thu hẹp bề mặt phương thức mà vẫn sử dụng được hạ tầng repository của module Spring Data phù hợp. API hẹp là một công cụ thiết kế; quyền truy cập, giao dịch và ràng buộc dữ liệu vẫn cần được thực hiện ở các tầng chịu trách nhiệm tương ứng.
+This lesson belongs to the **Repository Interfaces** chapter, focusing on narrowing the method surface while still leveraging the repository infrastructure of the appropriate Spring Data module. A narrow API is a design tool; access control, transactions, and data constraints still need to be enforced in their respective responsible layers.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao kế thừa một interface repository cũng là quyết định công khai một tập thao tác.
-- Dùng `Repository<T, ID>` để chọn phương thức CRUD thay vì nhận toàn bộ CRUD.
-- Phân biệt phương thức base repository, derived query và thao tác cần implementation riêng.
-- Thiết kế base interface với `@NoRepositoryBean` mà không mở rộng quyền thao tác ngoài ý muốn.
-- Lựa chọn kiểu trả về và ranh giới service theo nhu cầu đọc, ghi của nghiệp vụ.
-- Nhận ra giới hạn của một repository được gọi là “chỉ đọc”.
+- Explain why extending a repository interface is also a decision to expose a set of operations.
+- Use `Repository<T, ID>` to selectively declare CRUD methods instead of inheriting full CRUD.
+- Distinguish base repository methods, derived queries, and operations requiring custom implementations.
+- Design a base interface with `@NoRepositoryBean` without unintentionally widening operation access.
+- Choose return types and service boundaries according to business read and write requirements.
+- Recognize the limits of an interface called a "read-only" repository.
 
-## 2. Bắt đầu từ những gì mã gọi thực sự cần
+## 2. Start from What Callers Actually Need
 
-Giả sử ứng dụng quản lý khách hàng có ba nơi dùng dữ liệu:
+Suppose a customer management application has three data consumers:
 
-| Nơi sử dụng | Nhu cầu | Chưa cần |
+| Consumer | Needs | Does not need yet |
 | --- | --- | --- |
-| Màn hình tra cứu | Tìm theo ID, tìm theo trạng thái có phân trang | Lưu, xóa và đọc mọi khách hàng không giới hạn |
-| Tiến trình nhập khách hàng | Lưu khách hàng và đọc lại khi cần | Xóa toàn bộ dữ liệu |
-| Nghiệp vụ tạm ngưng khách hàng | Kiểm tra trạng thái, ghi lý do và cập nhật theo quy tắc | Cho bên gọi tự sửa mọi thuộc tính qua một API ghi tổng quát |
+| Lookup screen | Find by ID, find by status with pagination | Saving, deleting, or reading all customers without limits |
+| Customer import job | Save customers and read back when needed | Deleting all data |
+| Customer suspension workflow | Check status, record reason, and update by rules | Letting callers freely edit every property via a general write API |
 
-Nếu tất cả nhận cùng một repository đầy đủ CRUD, chữ ký dependency không thể hiện được sự khác biệt này. Một lớp chỉ phục vụ tra cứu vẫn có thể gọi `deleteAll()` nếu kiểu repository được inject công khai phương thức đó.
+If all three receive the same full-CRUD repository, the dependency signature cannot express this difference. A class dedicated solely to lookup could still call `deleteAll()` if the injected repository type exposes that method.
 
-Thay vì bắt đầu bằng câu hỏi “interface nào có nhiều phương thức tiện nhất?”, hãy lập danh sách thao tác cần cho từng bên dùng. Sau đó mới chọn interface và cách lắp ghép phù hợp.
+Instead of starting with the question "Which interface has the most convenient methods?", list the operations needed for each consumer. Only then choose the appropriate interface and composition approach.
 
-Một API nhỏ có các lợi ích cụ thể:
+A small API brings concrete benefits:
 
-- Người đọc nhận ra vai trò của dependency nhanh hơn.
-- IDE chỉ gợi ý những thao tác nằm trong hợp đồng đã chọn.
-- Việc thêm thao tác ghi hoặc xóa tạo thành thay đổi cần được xem xét.
-- Mã gọi ít phụ thuộc vào những khả năng không dùng của store module.
+- Readers recognize the dependency's role faster.
+- The IDE suggests only operations within the chosen contract.
+- Adding a write or delete operation becomes a deliberate, reviewable change.
+- Callers depend less on unused capabilities of the store module.
 
-API nhỏ vẫn cần đáp ứng đủ nghiệp vụ. Không nên giấu một phương thức hợp lệ rồi khiến service phải dựng lại một thao tác phức tạp, kém hiệu quả hoặc sai về cạnh tranh chỉ để giữ số phương thức thấp.
+A small API must still satisfy business requirements cleanly. Do not hide a legitimate method and force the service to reconstruct a complex, inefficient, or concurrency-unsafe operation just to keep the method count low.
 
-## 3. Kế thừa đồng nghĩa nhận các phương thức công khai
+## 3. Extending Means Inheriting Exposed Methods
 
-Xét khai báo:
+Consider the declaration:
 
 ```java
 import java.util.UUID;
@@ -54,21 +54,21 @@ public interface CustomerRepository
 }
 ```
 
-Dù thân interface rỗng, hợp đồng không rỗng. Nó kế thừa các thao tác của `CrudRepository`, bao gồm lưu, đọc, đếm và xóa theo API tương ứng.
+Even though the interface body is empty, the contract is not empty. It inherits the operations of `CrudRepository`, including saving, reading, counting, and deleting per the corresponding API.
 
-Đặt tên interface là `CustomerReadRepository` cũng không thay đổi các phương thức được kế thừa. Tương tự, viết chú thích “chỉ sử dụng để đọc” không ngăn mã gọi sử dụng phương thức ghi đã có trong kiểu Java.
+Naming the interface `CustomerReadRepository` does not change the inherited methods either. Similarly, writing a comment "for reading only" does not prevent callers from calling write methods present on the Java type.
 
-Nếu kế thừa một interface đặc thù store như `JpaRepository`, tập phương thức còn có thể bao gồm các thao tác gắn với công nghệ đó, chẳng hạn flush hoặc thao tác batch tương ứng. Những phương thức này hữu ích khi có nhu cầu, nhưng cũng trở thành một phần dependency mà mã gọi nhìn thấy.
+If you extend a store-specific interface such as `JpaRepository`, the method set may also include technology-specific operations such as flushing or corresponding batch operations. Those methods are useful when needed, yet they also become part of the dependency visible to callers.
 
-Trong Java, không thể loại bỏ một phương thức public được kế thừa bằng cách khai báo lại nó với mức truy cập hẹp hơn. Muốn không công khai phương thức đó trong hợp đồng, cần chọn lại quan hệ kế thừa hoặc đưa một interface khác ra cho bên sử dụng.
+In Java, you cannot remove an inherited public method by redeclaring it with narrower visibility. To exclude a method from the contract, change the inheritance relationship or expose a different interface to the consumer.
 
-## 4. Dùng marker `Repository` để chọn phương thức
+## 4. Using the `Repository` Marker to Select Methods
 
-### 4.1. `Repository` định danh kiểu miền và kiểu ID
+### 4.1. `Repository` Identifies the Domain Type and ID Type
 
-`Repository<T, ID>` là marker interface nền tảng. Nó không tự khai báo toàn bộ các phương thức CRUD.
+`Repository<T, ID>` is the foundational marker interface. It does not declare all CRUD methods itself.
 
-Vì vậy, có thể bắt đầu từ `Repository` rồi khai báo đúng tập phương thức cần dùng:
+Therefore, you can start from `Repository` and declare only the exact set of methods needed:
 
 ```java
 import java.util.Optional;
@@ -83,19 +83,19 @@ public interface CustomerLookupRepository
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `Customer` là kiểu miền được module đang dùng mapping phù hợp.
-- `UUID` là kiểu định danh của mô hình.
-- Bên gọi nhìn thấy `findById` nhưng không nhận thêm `save` hoặc `deleteAll` từ `CrudRepository`.
+- `Customer` is the domain type appropriately mapped by the module in use.
+- `UUID` is the model's identifier type.
+- Callers see `findById` without receiving `save` or `deleteAll` from `CrudRepository`.
 
-Khi repository được module phù hợp phát hiện và tạo proxy, phương thức có chữ ký tương ứng với thao tác base repository được định tuyến tới implementation thích hợp. Đây là cơ chế chọn phương thức, không phải yêu cầu người dùng tự viết lại mọi thao tác CRUD.
+When the repository is discovered and proxied by the appropriate module, a method whose signature matches a base repository operation is routed to the appropriate implementation. This is a method-selection mechanism, not a requirement that you manually re-implement every CRUD operation.
 
-Commons cung cấp hợp đồng chung; repository factory, mapping và khả năng thực thi vẫn thuộc module tích hợp store. Chỉ có marker interface trên classpath chưa tự tạo ra một kho dữ liệu.
+Commons provides the shared contract; the repository factory, mapping, and execution capability still belong to the store integration module. Simply having the marker interface on the classpath does not create a data store.
 
-### 4.2. Sao chép chữ ký có chủ đích
+### 4.2. Copying Signatures Deliberately
 
-Nếu nghiệp vụ nhập khách hàng cần lưu và tìm theo ID:
+If the customer import workflow needs to save and look up by ID:
 
 ```java
 import java.util.Optional;
@@ -112,39 +112,39 @@ public interface CustomerImportRepository
 }
 ```
 
-Chữ ký generic của `save` thể hiện hình dạng hợp đồng CRUD tương ứng. Khi chọn phương thức, nên đối chiếu chữ ký của interface Commons đang sử dụng, gồm generic, tham số và kiểu trả về.
+The generic signature of `save` reflects the shape of the corresponding CRUD contract. When selecting methods, match the signatures of the Commons interface in use, including generics, parameters, and return types.
 
-Không cần sao chép mọi phương thức để “phòng khi dùng đến”. Nếu sau này thật sự cần `saveAll`, hãy thêm cùng với nhu cầu, cách xử lý lỗi và phạm vi thao tác được xác định rõ.
+There is no need to copy every method "just in case." If `saveAll` is genuinely needed later, add it together with clearly defined requirements, error handling, and operational scope.
 
-Với thao tác lưu, mã gọi nên sử dụng giá trị trả về theo hợp đồng:
+For save operations, callers should use the returned value per the contract:
 
 ```java
 Customer persisted = importRepository.save(customer);
 ```
 
-Việc chỉ công khai một phương thức `save` không làm cho insert, update, merge hay nhận diện thực thể mới giống nhau trên mọi store. Nó thu hẹp API ở mức thao tác, còn semantics lưu cụ thể vẫn cần xem theo module.
+Exposing only a single `save` method does not make insert, update, merge, or new-entity detection identical across every store. It narrows the API at the operation level, while specific save semantics still depend on the module.
 
-### 4.3. Không đổi tên CRUD rồi mặc định được định tuyến như cũ
+### 4.3. Do Not Rename a CRUD Method and Assume It Routes the Same Way
 
-Khai báo một phương thức có tên nghiệp vụ như:
+Declaring a method with a business name such as:
 
 ```java
 Customer register(Customer customer);
 ```
 
-không tự biến nó thành bí danh của `save`. Nếu phương thức nằm trong repository, Spring Data phải có cách xác định implementation hoặc truy vấn tương ứng. Nếu không có cơ chế phù hợp, việc tạo hoặc gọi repository có thể thất bại.
+does not automatically make it an alias for `save`. If the method sits on the repository, Spring Data must have a way to resolve the corresponding implementation or query. Without a matching mechanism, repository creation or invocation may fail.
 
-Muốn có thao tác `register`, có thể:
+To provide a `register` operation, you can:
 
-- Viết service nghiệp vụ gọi repository đã chọn.
-- Cung cấp repository fragment và implementation theo cơ chế module hỗ trợ.
-- Sử dụng cách khai báo truy vấn hoặc implementation thích hợp nếu thao tác thực sự thuộc tầng repository.
+- Write a business service that calls the selected repository.
+- Provide a repository fragment and implementation using the mechanism supported by the module.
+- Use an appropriate query declaration or custom implementation if the operation truly belongs in the repository layer.
 
-Tên mang ý nghĩa nghiệp vụ có giá trị khi đi cùng hành vi được triển khai rõ ràng.
+Business-meaningful names have value when paired with clearly implemented behavior.
 
-## 5. Kết hợp phương thức base với derived query cần thiết
+## 5. Combining Base Methods with Needed Derived Queries
 
-Giả sử mô hình `Customer` có các thuộc tính `id`, `name`, `status`; `CustomerStatus` biểu diễn trạng thái. Màn hình tra cứu cần ID và tên:
+Suppose the `Customer` model has properties `id`, `name`, and `status`; `CustomerStatus` represents the status. The lookup screen needs the ID and name:
 
 ```java
 import java.util.UUID;
@@ -155,7 +155,7 @@ public interface CustomerSummary {
 }
 ```
 
-Repository có thể khai báo:
+The repository can declare:
 
 ```java
 import java.util.Optional;
@@ -176,34 +176,34 @@ public interface CustomerLookupRepository
 }
 ```
 
-Ví dụ giả định module hỗ trợ derived query, kiểu projection và phân trang tương ứng. Interface lúc này có hai loại phương thức:
+This example assumes the module supports the corresponding derived query, projection type, and pagination. The interface now has two kinds of methods:
 
-| Phương thức | Cách xác định hành vi |
+| Method | How behavior is resolved |
 | --- | --- |
-| `findById` | Chữ ký base repository tương ứng, dùng metadata định danh |
-| `findByStatus` | Derived query theo thuộc tính miền, với kiểu trả về được module hỗ trợ |
+| `findById` | Corresponding base repository signature, using identifier metadata |
+| `findByStatus` | Derived query on domain property, with a module-supported return type |
 
-`findById` là một tên phương thức dành cho thao tác định danh của repository. Không nên suy ra nó luôn truy vấn một thuộc tính thông thường chỉ vì thuộc tính đó có tên `id`; metadata ID mới là căn cứ của thao tác định danh.
+`findById` is a reserved method name for the repository's identifier operation. Do not assume it always queries an ordinary property simply named `id`; ID metadata is the basis for the identifier operation.
 
-`findByStatus` dựa vào quy ước truy vấn và mô hình miền. Nó không trở thành hợp lệ chỉ vì phương thức có thể biên dịch về mặt Java. Module phải nhận diện thuộc tính, toán tử và kiểu trả về tương ứng.
+`findByStatus` relies on query conventions and the domain model. It does not become valid merely because the method compiles in Java. The module must recognize the property, operator, and return type.
 
-### 5.1. Phân trang giúp định hình truy cập nhưng cần quy tắc đầu vào
+### 5.1. Pagination Shapes Access but Requires Input Rules
 
-Chọn `Pageable` thay vì công khai `findAll()` không có tham số giúp diễn đạt nhu cầu đọc theo trang. Tuy nhiên, `Pageable` có thể biểu diễn cả yêu cầu không phân trang trong các trường hợp API hỗ trợ.
+Choosing `Pageable` instead of exposing an unparameterized `findAll()` expresses the need to read in pages. However, `Pageable` can also represent an unpaged request where the API supports it.
 
-Nếu nghiệp vụ yêu cầu bắt buộc phân trang, service hoặc ranh giới API phải kiểm tra yêu cầu, giới hạn kích thước và các trường được phép sắp xếp. Không suy ra mọi lời gọi sẽ bị giới hạn chỉ vì chữ ký có `Pageable`.
+If business rules mandate pagination, the service or API boundary must validate the request, cap page sizes, and restrict allowed sort fields. Do not assume every call will be bounded just because the signature accepts `Pageable`.
 
-Ngoài ra, `Page` cung cấp thông tin tổng số. Nếu giao diện chỉ cần biết còn dữ liệu tiếp theo hay không, có thể cân nhắc `Slice` khi module hỗ trợ và hợp đồng nghiệp vụ phù hợp.
+Additionally, `Page` provides total count information. If the UI only needs to know whether more data follows, consider `Slice` when the module supports it and the business contract fits.
 
-### 5.2. Projection thu hẹp dữ liệu trả về, không cấp quyền truy cập
+### 5.2. Projections Narrow Returned Data, Not Access Permissions
 
-`CustomerSummary` giúp nơi gọi chỉ làm việc với ID và tên theo hình dạng đã chọn. Nó cũng tránh đưa toàn bộ mô hình persistence vào một màn hình chỉ cần ít dữ liệu.
+`CustomerSummary` lets callers work only with ID and name in the chosen shape. It also avoids exposing the full persistence model to a screen that needs little data.
 
-Nhưng projection không tự quyết định người dùng được xem khách hàng nào. Điều kiện phạm vi dữ liệu và quyền truy cập vẫn cần được thực hiện. Khả năng tối ưu lượng dữ liệu thực sự đọc cũng phụ thuộc projection, truy vấn và module.
+However, projections do not decide which customers a user is allowed to view. Data scope filters and access control still must be enforced. How well the actual read data volume is optimized also depends on the projection, query, and module.
 
-## 6. Base interface dùng chung cần nhỏ và ổn định
+## 6. Shared Base Interfaces Should Be Small and Stable
 
-Nếu nhiều repository chỉ cần tra cứu theo ID, có thể định nghĩa một base interface:
+If multiple repositories only need lookup by ID, you can define a base interface:
 
 ```java
 import java.util.Optional;
@@ -217,7 +217,7 @@ public interface LookupRepository<T, ID> extends Repository<T, ID> {
 }
 ```
 
-Repository cụ thể kế thừa nó:
+A concrete repository extends it:
 
 ```java
 import java.util.UUID;
@@ -234,22 +234,22 @@ public interface CustomerLookupRepository
 }
 ```
 
-`@NoRepositoryBean` cho biết interface trung gian không phải đích để tạo repository bean trực tiếp. Các repository cụ thể mới gắn kiểu miền và ID cần thiết cho từng trường hợp.
+`@NoRepositoryBean` tells the infrastructure that this intermediate interface is not a target for creating a repository bean directly. Concrete repositories bind the domain and ID types needed for each case.
 
-Base interface là nơi có ảnh hưởng rộng. Thêm `deleteAll` vào một base chung có thể công khai xóa toàn bộ ở mọi repository con, kể cả những nơi chỉ phục vụ tra cứu.
+A base interface has broad impact. Adding `deleteAll` to a shared base can expose bulk deletion on every child repository, including those meant solely for lookup.
 
-Trước khi thêm một phương thức vào base, cần trả lời:
+Before adding a method to a base interface, answer:
 
-1. Tất cả repository con có thật sự cần nó không?
-2. Nó có cùng ý nghĩa ở mọi miền sử dụng không?
-3. Các module store liên quan có hỗ trợ hợp đồng đó không?
-4. Việc mở rộng API có làm sai vai trò của một nhóm repository hiện có không?
+1. Do all child repositories genuinely need it?
+2. Does it have the same meaning across every domain that uses it?
+3. Do the relevant store modules support that contract?
+4. Does widening the API distort the role of an existing group of repositories?
 
-Không cần có một base khổng lồ chứa mọi tiện ích của hệ thống. Có thể giữ một base đọc nhỏ, còn thao tác ghi hoặc truy vấn đặc thù nằm ở repository phù hợp.
+There is no need for a giant base containing every utility in the system. Keep a small read base, and place write operations or specialized queries on the appropriate repositories.
 
-## 7. Dùng `@RepositoryDefinition` khi cần một cách khai báo khác
+## 7. Using `@RepositoryDefinition` When Another Declaration Style Is Needed
 
-Spring Data cũng có annotation định nghĩa domain và ID mà không yêu cầu interface kế thừa trực tiếp marker `Repository`:
+Spring Data also provides an annotation defining the domain and ID without requiring the interface to directly extend the `Repository` marker:
 
 ```java
 import java.util.Optional;
@@ -263,51 +263,51 @@ public interface CustomerQueries {
 }
 ```
 
-Cách này có thể hữu ích khi muốn giữ quan hệ kế thừa của interface theo thiết kế riêng. Các phương thức vẫn cần được repository factory diễn giải theo cơ chế tương ứng.
+This approach can be useful when you want to keep the interface's inheritance hierarchy aligned with your own design. The methods still must be interpreted by the repository factory under the corresponding mechanism.
 
-Đây là một lựa chọn khai báo, không phải cách tạo quyền truy cập khác với repository thông thường. Nó cũng không tự cung cấp implementation cho mọi phương thức tùy ý trong interface.
+This is a declaration choice, not a way to establish different access permissions from a standard repository. Nor does it automatically provide implementations for arbitrary methods on the interface.
 
-Trong một nhóm phát triển, nên chọn cách khai báo nhất quán và có lý do. Kế thừa marker thường thể hiện domain và ID trực tiếp qua generic; annotation thể hiện chúng qua metadata.
+Within a development team, choose a consistent declaration style with clear rationale. Extending the marker typically expresses domain and ID directly via generics; the annotation expresses them via metadata.
 
-## 8. Phân biệt API đọc hẹp với tính chỉ đọc thực tế
+## 8. Distinguishing a Narrow Read API from Actual Read-Only Behavior
 
-Cụm từ “repository chỉ đọc” có thể chỉ nhiều điều khác nhau:
+The phrase "read-only repository" can mean several different things:
 
-| Mức | Ý nghĩa | Cơ chế cần xem |
+| Level | Meaning | Mechanism to examine |
 | --- | --- | --- |
-| API Java | Interface không công khai phương thức ghi | Quan hệ kế thừa và các phương thức khai báo |
-| Dữ liệu trả về | Bên gọi không nhận đối tượng có thể dễ dàng sửa trạng thái persistence | DTO, projection, mô hình bất biến và cách mapping |
-| Giao dịch | Thao tác tham gia ranh giới giao dịch được cấu hình cho việc đọc | Module, transaction manager và thuộc tính giao dịch |
-| Quyền runtime | Chủ thể không được phép thực hiện thao tác ghi | Phân quyền ứng dụng và quyền của tài khoản truy cập dữ liệu |
-| Bất biến nghiệp vụ | Không có đường ghi nào làm sai quy tắc miền | Service, ràng buộc dữ liệu và kiểm soát cạnh tranh |
+| Java API | The interface exposes no write methods | Inheritance hierarchy and declared methods |
+| Returned data | Callers do not receive objects whose persistence state can be mutated easily | DTOs, projections, immutable models, and mapping |
+| Transaction | Operations join a transaction boundary configured for reading | Module, transaction manager, and transaction attributes |
+| Runtime permissions | The principal is not allowed to perform write operations | Application authorization and data-access account privileges |
+| Business invariants | No write path violates domain rules | Services, data constraints, and concurrency control |
 
-### 8.1. Không có `save` chưa chắc không có thay đổi dữ liệu
+### 8.1. Absence of `save` Does Not Guarantee No Data Changes
 
-Nếu phương thức trả về một entity được quản lý trong persistence context của JPA, sửa entity trong một giao dịch phù hợp có thể được ghi thông qua dirty checking mà không có lời gọi `save` trực tiếp ở lớp đó.
+If a method returns an entity managed within a JPA persistence context, modifying the entity inside a suitable transaction can be persisted via dirty checking without a direct `save` call in that layer.
 
-Đây là hành vi của công nghệ tích hợp, không phải đặc tính chung của mọi store. Nó cho thấy vì sao chỉ đếm phương thức ghi trên interface chưa đủ để kết luận một luồng thực thi không thể thay đổi dữ liệu.
+This is behavior of the integrated technology, not a universal property of every store. It shows why merely counting write methods on an interface is not enough to conclude an execution flow cannot modify data.
 
-Nếu màn hình chỉ cần dữ liệu hiển thị, DTO hoặc projection phù hợp có thể giúp ranh giới rõ hơn. Cần đánh giá cụ thể kiểu trả về thay vì chỉ đổi tên repository.
+If a screen only needs display data, suitable DTOs or projections can make the boundary clearer. Evaluate the concrete return type rather than simply renaming the repository.
 
-### 8.2. `readOnly = true` không phải một quyền cấm ghi phổ quát
+### 8.2. `readOnly = true` Is Not a Universal Write Prohibition
 
-Trong những công nghệ có hỗ trợ, thuộc tính giao dịch read-only có thể ảnh hưởng tối ưu hoặc cách quản lý giao dịch. Nó không phải một bảo đảm chung rằng mọi lệnh ghi sẽ bị từ chối trên mọi store, driver và cấu hình.
+In technologies that support it, a read-only transaction attribute can affect optimizations or how transactions are managed. It is not a universal guarantee that every write command will be rejected across all stores, drivers, and configurations.
 
-Nếu yêu cầu thật sự là không cho ghi, phải chọn cơ chế thực thi tương ứng, chẳng hạn phân quyền ở ứng dụng hoặc quyền tài khoản dữ liệu phù hợp. Repository hẹp đóng góp vào thiết kế nhưng không thay thế những cơ chế đó.
+If the requirement is genuinely to forbid writes, select an enforcement mechanism such as application-level authorization or appropriate data-account privileges. A narrow repository contributes to the design but does not replace those mechanisms.
 
-### 8.3. Không kế thừa CRUD vẫn có thể khai báo thao tác ghi
+### 8.3. Not Extending CRUD Still Allows Declaring Write Operations
 
-Một interface chỉ kế thừa `Repository` vẫn có thể khai báo derived delete hoặc một truy vấn cập nhật nếu module hỗ trợ. Marker không phân loại interface thành “chỉ đọc”.
+An interface extending only `Repository` can still declare a derived delete or an update query if the module supports it. The marker does not classify the interface as "read-only."
 
-Muốn đánh giá API, hãy đọc cả phương thức được khai báo, phương thức kế thừa, fragment và default method. Một tên interface hoặc một annotation không tự mô tả đầy đủ các đường ghi.
+To evaluate an API, inspect declared methods, inherited methods, fragments, and default methods alike. Neither an interface name nor an annotation by itself fully describes all write paths.
 
-## 9. Đưa thao tác nghiệp vụ vào ranh giới phù hợp
+## 9. Placing Business Operations in the Right Boundary
 
-### 9.1. `save` là thao tác persistence tổng quát
+### 9.1. `save` Is a General Persistence Operation
 
-Một service gọi `save(customer)` có thể ghi nhiều trạng thái khác nhau tùy đối tượng đưa vào. Nếu nghiệp vụ chỉ cho phép “tạm ngưng khách hàng với lý do”, đưa `save` trực tiếp tới mọi bên gọi có thể làm hợp đồng rộng hơn nhu cầu.
+A service calling `save(customer)` can persist arbitrary states depending on the object passed in. If business rules only allow "suspending a customer with a reason," handing `save` directly to every caller makes the contract wider than necessary.
 
-Có thể công bố một interface ứng dụng:
+You can expose an application interface:
 
 ```java
 import java.util.UUID;
@@ -317,35 +317,35 @@ public interface CustomerSuspension {
 }
 ```
 
-Interface này không kế thừa `Repository` và không phải yêu cầu Spring Data tự suy diễn thao tác `suspend`. Một service implementation phải thực hiện quy tắc:
+This interface does not extend `Repository` and does not ask Spring Data to infer a `suspend` operation. A service implementation enforces the rules:
 
 ```text
-Nhận yêu cầu tạm ngưng
-    -> xác thực đầu vào và chủ thể
-    -> đọc khách hàng trong phạm vi được phép
-    -> kiểm tra trạng thái hiện tại
-    -> áp dụng quy tắc chuyển trạng thái và lý do
-    -> lưu bằng repository nội bộ
-    -> trả kết quả theo hợp đồng ứng dụng
+Receive suspension request
+    -> validate input and principal
+    -> read customer within permitted scope
+    -> check current state
+    -> apply state transition rules and reason
+    -> save via internal repository
+    -> return result per application contract
 ```
 
-Ranh giới giao dịch và cách xử lý cập nhật cạnh tranh cần được chọn theo store và nghiệp vụ. Chỉ đổi một phương thức thành tên nghiệp vụ không tự tạo tính nguyên tử.
+Transaction boundaries and concurrent update handling must be chosen according to the store and business requirements. Merely giving a method a business name does not create atomicity.
 
-### 9.2. Repository fragment dành cho hành vi persistence cần mở rộng
+### 9.2. Repository Fragments Are for Persistence Behavior Needing Extension
 
-Nếu cần thao tác cập nhật đặc thù ở tầng persistence, có thể dùng fragment và implementation phù hợp. Ví dụ, một cập nhật có điều kiện phiên bản hoặc một truy vấn chuyên biệt có thể cần API store mà derived query không biểu đạt được.
+If a specialized update operation is needed in the persistence layer, use a fragment and appropriate implementation. For example, a version-conditional update or a specialized query may need store APIs that derived queries cannot express.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- Service điều phối quy tắc và nhiều thao tác nghiệp vụ.
-- Repository fragment triển khai hành vi truy cập dữ liệu được mở rộng.
-- Derived query diễn đạt truy vấn theo quy ước mà module hỗ trợ.
+- Services orchestrate rules and multiple business operations.
+- Repository fragments implement extended data-access behavior.
+- Derived queries express convention-based queries supported by the module.
 
-Chọn đúng nơi giúp interface rõ nghĩa hơn. Không gom toàn bộ workflow, gửi thông báo và gọi hệ thống ngoài vào một repository chỉ để bên gọi có một phương thức duy nhất.
+Choosing the right place keeps interfaces clearer. Do not pack an entire workflow, notifications, and external system calls into a repository just so callers have a single method.
 
-## 10. Chỉ đưa một góc nhìn hẹp ra cho bên đọc
+## 10. Exposing Only a Narrow View to Readers
 
-Có trường hợp một repository nội bộ phải có cả đọc và ghi, nhưng một nhóm bên gọi chỉ cần đọc. Có thể định nghĩa một interface trung gian không tạo bean riêng:
+Sometimes an internal repository must support both reads and writes, while one group of callers only needs reads. You can define an intermediate interface without creating a separate bean:
 
 ```java
 import java.util.Optional;
@@ -362,7 +362,7 @@ public interface CustomerReadOperations
 }
 ```
 
-Repository cụ thể bổ sung thao tác ghi:
+The concrete repository adds write operations:
 
 ```java
 public interface CustomerPersistenceRepository
@@ -372,21 +372,21 @@ public interface CustomerPersistenceRepository
 }
 ```
 
-Một thành phần chỉ đọc phụ thuộc `CustomerReadOperations`; một thành phần thực sự cần ghi có thể phụ thuộc `CustomerPersistenceRepository`.
+A read-only component depends on `CustomerReadOperations`; a component that genuinely needs writes can depend on `CustomerPersistenceRepository`.
 
-Cách này thu hẹp những gì bên đọc nhìn thấy ở mức kiểu Java, trong khi bean cụ thể vẫn có khả năng ghi. Nó phù hợp khi giới hạn API cho từng nơi dùng là mục tiêu thiết kế.
+This narrows what readers see at the Java type level while the concrete bean retains write capability. It fits when restricting the API per call site is the design objective.
 
-Cần xác định phạm vi repository scanning và bean injection rõ ràng. `@NoRepositoryBean` ở interface trung gian tránh yêu cầu tạo bean trực tiếp cho nó. Nếu có nhiều bean phù hợp cùng kiểu đọc, phải giải quyết việc lựa chọn bean theo cấu hình ứng dụng.
+Define repository scanning scope and bean injection clearly. `@NoRepositoryBean` on the intermediate interface avoids requesting a direct bean for it. If multiple beans match the same read type, resolve bean selection according to your application configuration.
 
-Bên đọc vẫn không nên tìm cách ép kiểu sang repository rộng hơn để gọi ghi. Nếu nghiệp vụ cần thao tác mới, hãy sửa hợp đồng hoặc đi qua service thích hợp thay vì vòng qua ranh giới đã chọn.
+Readers should still avoid casting to the wider repository to perform writes. If business logic needs a new operation, update the contract or route through an appropriate service rather than bypassing the chosen boundary.
 
-## 11. Phạm vi dữ liệu cũng là một phần của hợp đồng
+## 11. Data Scope Is Also Part of the Contract
 
-Thu hẹp danh sách phương thức mới chỉ trả lời “được làm thao tác nào”. Nghiệp vụ còn cần trả lời “được làm trên dữ liệu nào”.
+Narrowing the method list only answers "which operations are permitted." Business logic also must answer "on which data."
 
-Ví dụ, hệ thống có nhiều tổ chức. Một phương thức `findById` không mang tham số tổ chức trong chữ ký. Nếu yêu cầu là chỉ tra cứu trong tổ chức hiện tại, có thể cần một truy vấn có phạm vi hoặc service thực hiện điều kiện tương ứng.
+For example, a multi-organization system has a `findById` method with no organization parameter in its signature. If lookups must be restricted to the current organization, a scoped query or a service enforcing the condition may be required.
 
-Giả sử mô hình có thêm thuộc tính `organizationId`, một khai báo có thể là:
+Assuming the model adds an `organizationId` property, a declaration might be:
 
 ```java
 Optional<CustomerSummary> findByOrganizationIdAndId(
@@ -394,130 +394,130 @@ Optional<CustomerSummary> findByOrganizationIdAndId(
         UUID id);
 ```
 
-Module phải hỗ trợ derived query và projection tương ứng. Ngoài ra, ứng dụng cần quyết định nguồn `organizationId` tin cậy. Nhận một UUID tổ chức từ request mà không kiểm tra không tự thực hiện phân quyền.
+The module must support the corresponding derived query and projection. Additionally, the application must decide a trusted source for `organizationId`. Accepting an organization UUID from a request without verification does not enforce authorization.
 
-Điều này cũng áp dụng cho trạng thái soft-delete, quyền sở hữu hoặc dữ liệu đã lưu trữ. Một phương thức càng sát phạm vi sử dụng càng dễ đọc, nhưng ràng buộc runtime phải được thực hiện đầy đủ.
+The same applies to soft-delete state, ownership, or archived data. The closer a method aligns with its usage scope, the easier it is to read, while runtime constraints must still be enforced completely.
 
-## 12. Các cách thu hẹp dễ gây hiểu nhầm
+## 12. Misleading Ways to Narrow an Interface
 
-### 12.1. Kế thừa CRUD rồi ghi đè để ném exception
+### 12.1. Extending CRUD and Overriding to Throw Exceptions
 
-Một default method ném `UnsupportedOperationException` cho `deleteAll` không xóa phương thức khỏi API. Mã gọi vẫn nhìn thấy nó và chỉ thất bại lúc thực thi.
+A default method throwing `UnsupportedOperationException` for `deleteAll` does not remove the method from the API. Callers still see it and only fail at runtime.
 
-Ngoài ra, những đường xóa hoặc ghi khác vẫn có thể còn được kế thừa. Nếu mục tiêu là không công khai CRUD rộng, chọn lại interface thường thể hiện ý định rõ hơn.
+Furthermore, other delete or write paths may still remain inherited. If the goal is not to expose broad CRUD, re-selecting the interface usually expresses intent more clearly.
 
-### 12.2. Ẩn phương thức HTTP rồi coi như không còn phương thức Java
+### 12.2. Hiding HTTP Methods and Treating the Java Method as Gone
 
-Khi ứng dụng dùng cơ chế đưa repository ra HTTP, cấu hình không export một phương thức có thể thay đổi HTTP API. Nó không loại bỏ phương thức đó khỏi interface Java của repository.
+When an application uses a mechanism to expose repositories over HTTP, configuring a method not to be exported can alter the HTTP API. It does not remove that method from the repository's Java interface.
 
-Ngược lại, interface hẹp cũng chưa thay thế xác thực, phân quyền và cấu hình HTTP. Cần đánh giá từng ranh giới theo nơi thực sự sử dụng nó.
+Conversely, a narrow interface does not replace authentication, authorization, or HTTP configuration. Evaluate each boundary at the point where it is actually used.
 
-### 12.3. Chỉ dựa vào package hoặc tên interface
+### 12.3. Relying Solely on Package or Interface Names
 
-Package và tên tốt giúp định hướng người bảo trì. Nhưng một interface public đã kế thừa `deleteAll` vẫn công khai phương thức đó với mã có thể truy cập kiểu.
+Good packages and names guide maintainers. Yet a public interface extending `deleteAll` still exposes that method to any code with access to the type.
 
-Nếu cần kiểm soát dependency giữa các module ứng dụng, hãy dùng cấu trúc module, phạm vi truy cập và ranh giới service phù hợp. Đừng đặt toàn bộ trách nhiệm này lên tên repository.
+If you need to control dependencies between application modules, use module structure, visibility modifiers, and service boundaries appropriately. Do not place all of that responsibility on the repository's name.
 
-### 12.4. Tạo quá nhiều interface không có khác biệt thực tế
+### 12.4. Creating Too Many Interfaces with No Practical Difference
 
-Không cần tạo một interface cho từng lời gọi nếu tất cả có cùng nhóm người dùng và cùng hợp đồng ổn định. Sự phân tách có giá trị khi phản ánh vai trò, phạm vi hoặc trách nhiệm khác nhau.
+There is no need to create a separate interface per call site if all share the same consumer group and the same stable contract. Separation is valuable when it reflects distinct roles, scopes, or responsibilities.
 
-Nếu một thành phần thật sự cần toàn bộ CRUD và điều đó phù hợp thiết kế, kế thừa interface CRUD là lựa chọn hợp lệ. Nguyên tắc là công khai đủ cho nhu cầu đã xác định.
+If a component genuinely needs full CRUD and that fits the design, extending a CRUD interface is a valid choice. The principle is to expose enough for the identified need.
 
-## 13. Quy trình thu hẹp một repository đang tồn tại
+## 13. Process for Narrowing an Existing Repository
 
-### Bước 1: Lập bảng nơi dùng và thao tác
+### Step 1: Inventory Consumers and Operations
 
-Ghi những thành phần đang gọi repository, phương thức thực sự được gọi và nhu cầu nghiệp vụ tương ứng. Phân biệt đọc phục vụ màn hình, ghi nghiệp vụ và thao tác quản trị dữ liệu.
+Record which components call the repository, which methods are actually invoked, and the corresponding business needs. Distinguish display reads, business writes, and administrative data operations.
 
-### Bước 2: Chọn ranh giới
+### Step 2: Choose the Boundary
 
-Có thể chọn một trong các cách:
+Choose among these options:
 
-| Nhu cầu | Cách phù hợp để cân nhắc |
+| Need | Suitable approach to consider |
 | --- | --- |
-| Chỉ cần vài phương thức repository chuẩn | Kế thừa `Repository` và khai báo chọn lọc |
-| Nhiều repository cùng có nhu cầu đọc nhỏ | Base interface với `@NoRepositoryBean` |
-| Một bean persistence rộng nhưng nhiều loại bên dùng | Interface đọc hẹp cho bên chỉ đọc |
-| Thao tác có quy tắc chuyển trạng thái | Service hoặc application interface theo nghiệp vụ |
-| Truy cập dữ liệu đặc thù không có sẵn | Repository fragment và implementation |
-| Thực sự cần đầy đủ CRUD | Giữ interface CRUD phù hợp |
+| Need only a few standard repository methods | Extend `Repository` and declare selectively |
+| Multiple repositories share a small read need | Base interface with `@NoRepositoryBean` |
+| One broad persistence bean with different consumer types | Narrow read interface for read-only consumers |
+| Operation with state-transition rules | Business service or application interface |
+| Specialized data access not available out of the box | Repository fragment and implementation |
+| Genuinely need full CRUD | Keep an appropriate CRUD interface |
 
-### Bước 3: Giữ đúng các chữ ký cần định tuyến
+### Step 3: Preserve Exact Signatures That Need Routing
 
-Đối chiếu phương thức chuẩn với API của Commons đang dùng. Với derived query, kiểm tra thuộc tính miền, toán tử và kiểu trả về. Với phương thức custom, cung cấp implementation hoặc cơ chế truy vấn tương ứng.
+Match standard methods against the Commons API in use. For derived queries, check domain properties, operators, and return types. For custom methods, supply an implementation or corresponding query mechanism.
 
-### Bước 4: Đổi dependency của nơi dùng
+### Step 4: Update Consumer Dependencies
 
-Một lớp chỉ cần đọc nên nhận kiểu đọc. Một controller có thao tác nghiệp vụ nên nhận service thích hợp thay vì repository ghi tổng quát khi nghiệp vụ yêu cầu điều phối.
+A class that only needs reads should accept the read type. A controller performing a business action should accept an appropriate service instead of a general write repository when business logic requires orchestration.
 
-Các lỗi biên dịch xuất hiện sau khi thu hẹp giúp chỉ ra nơi còn phụ thuộc thao tác bị bỏ. Cần xem lại nhu cầu ở đó; không tự động thêm toàn bộ CRUD trở lại để hết lỗi.
+Compilation errors appearing after narrowing point out where callers still depend on removed operations. Review the need at those sites; do not automatically restore full CRUD just to make errors disappear.
 
-### Bước 5: Kiểm tra hành vi có ý nghĩa
+### Step 5: Verify Meaningful Behavior
 
-Xác nhận module vẫn tạo được repository; các phương thức chuẩn được định tuyến; derived query và projection chạy đúng trên store; service vẫn giữ quy tắc và ranh giới giao dịch cần thiết.
+Confirm the module still creates the repository; standard methods route properly; derived queries and projections run correctly on the store; and services preserve required rules and transaction boundaries.
 
-Với phạm vi dữ liệu, cần có trường hợp không tìm thấy hoặc dữ liệu ngoài phạm vi. Với thao tác ghi có điều kiện, cần kiểm tra trạng thái không hợp lệ hoặc xung đột nếu nghiệp vụ yêu cầu.
+For data scoping, test cases for not-found or out-of-scope data. For conditional writes, test invalid state or conflict cases if business rules require them.
 
-Kiểm tra chỉ nhìn cấu trúc interface không chứng minh truy vấn và mapping hoạt động. Ngược lại, kiểm tra trên store không thay thế việc đánh giá tập phương thức mà bên gọi được nhìn thấy.
+Inspecting only interface structure does not prove queries and mappings work. Conversely, running against the store does not replace reviewing the method surface exposed to callers.
 
-## 14. Tình huống thực hành
+## 14. Practice Scenario
 
-Ban đầu ứng dụng có một `CustomerRepository extends CrudRepository<Customer, UUID>` được dùng trực tiếp ở màn hình tra cứu, tiến trình nhập và service tạm ngưng khách hàng.
+Initially, an application has a `CustomerRepository extends CrudRepository<Customer, UUID>` used directly by the lookup screen, the import job, and the customer suspension service.
 
-Phân tích thiết kế mới:
+Analyze the redesigned layout:
 
-| Thành phần | Hợp đồng nên nhận | Lý do |
+| Component | Contract it should receive | Reason |
 | --- | --- | --- |
-| Màn hình tra cứu | Interface đọc, hoặc service tra cứu trả DTO | Chỉ cần truy vấn trong phạm vi và phân trang |
-| Tiến trình nhập | Repository hoặc adapter có thao tác lưu cần thiết | Công khai đúng khả năng nhập dữ liệu |
-| Nơi gọi tạm ngưng | `CustomerSuspension` | Yêu cầu là chuyển trạng thái có quy tắc, không phải ghi thực thể tùy ý |
-| Implementation của service tạm ngưng | Repository nội bộ có đọc và ghi thích hợp | Có đủ khả năng thực hiện nghiệp vụ và kiểm soát cạnh tranh |
+| Lookup screen | Read interface, or lookup service returning DTOs | Only needs scoped queries and pagination |
+| Import job | Repository or adapter with needed save operations | Exposes exact data-import capability |
+| Suspension caller | `CustomerSuspension` | Requirement is a rule-driven state transition, not arbitrary entity saving |
+| Suspension service implementation | Internal repository with appropriate reads and writes | Has sufficient capability to execute business logic and concurrency checks |
 
-Có thể dùng một repository nội bộ và các ranh giới hẹp phía trên, hoặc tách repository theo cấu hình module nếu thật sự phù hợp. Không cần mặc định mỗi vai trò tạo một repository bean độc lập cho cùng domain.
+You can use one internal repository with narrow views above it, or split repositories per module configuration if truly appropriate. You do not have to create an independent repository bean per role for the same domain by default.
 
-Điều cần đánh giá là bên gọi được công khai khả năng nào, bean nào thực thi thao tác và các quy tắc được bảo đảm ở đâu. Số lượng interface không phải thước đo duy nhất của chất lượng thiết kế.
+What matters is which capabilities are exposed to callers, which bean executes the operations, and where rules are enforced. Interface count alone is not the sole measure of design quality.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-### Câu 1
+### Question 1
 
-Một interface tên `ReadOnlyCustomerRepository` kế thừa `CrudRepository`. Bên gọi có nhìn thấy `deleteAll` không?
+An interface named `ReadOnlyCustomerRepository` extends `CrudRepository`. Can callers see `deleteAll`?
 
-**Gợi ý trả lời:** Có. Tên interface không thay đổi hợp đồng được kế thừa. Muốn không công khai phương thức đó, cần thay quan hệ kế thừa hoặc đưa ra một kiểu hẹp hơn.
+**Suggested answer:** Yes. The interface name does not alter the inherited contract. To avoid exposing that method, change the inheritance relationship or present a narrower type.
 
-### Câu 2
+### Question 2
 
-Chỉ khai báo `Optional<Customer> findById(UUID id)` trên interface kế thừa `Repository` có đồng nghĩa phải tự viết implementation không?
+Does declaring only `Optional<Customer> findById(UUID id)` on an interface extending `Repository` mean you must write the implementation yourself?
 
-**Gợi ý trả lời:** Không nhất thiết. Phương thức có chữ ký base repository tương ứng có thể được định tuyến tới implementation của module khi repository được cấu hình hợp lệ. Commons một mình chưa cung cấp store để thực thi.
+**Suggested answer:** Not necessarily. A method with the matching base repository signature can be routed to the module's implementation when the repository is properly configured. Commons alone does not provide a store for execution.
 
-### Câu 3
+### Question 3
 
-Thêm `Customer register(Customer customer)` vào interface có tự tạo bí danh cho `save` không?
+Does adding `Customer register(Customer customer)` to an interface automatically create an alias for `save`?
 
-**Gợi ý trả lời:** Không. Cần cơ chế truy vấn hoặc implementation phù hợp. Nếu `register` là workflow nghiệp vụ, service thường là ranh giới cần xem xét.
+**Suggested answer:** No. It needs an appropriate query mechanism or implementation. If `register` is a business workflow, a service is usually the boundary to consider.
 
-### Câu 4
+### Question 4
 
-Tại sao không nên thêm `deleteAll` vào base interface chỉ vì một repository con cần nó?
+Why shouldn't `deleteAll` be added to a base interface just because one child repository needs it?
 
-**Gợi ý trả lời:** Phương thức sẽ được công khai qua mọi repository kế thừa base. Hãy đặt nó ở hợp đồng thật sự cần thao tác đó hoặc một ranh giới quản trị phù hợp.
+**Suggested answer:** The method would be exposed across every repository extending that base. Place it in the contract that genuinely needs the operation or an appropriate administrative boundary.
 
-### Câu 5
+### Question 5
 
-Một repository không có `save` trả về entity JPA. Có đủ căn cứ kết luận service không thể làm thay đổi dữ liệu không?
+A repository without `save` returns a JPA entity. Is that enough basis to conclude the service cannot modify data?
 
-**Gợi ý trả lời:** Chưa đủ. Entity có thể được quản lý và thay đổi có thể được ghi qua dirty checking trong ngữ cảnh phù hợp. Cần xem kiểu trả về, ranh giới giao dịch và cơ chế thực thi.
+**Suggested answer:** Not enough. The entity may be managed, and changes can be persisted via dirty checking in an appropriate context. Examine the return type, transaction boundaries, and execution mechanism.
 
-### Câu 6
+### Question 6
 
-Một phương thức nhận `Pageable` có tự ngăn mọi lần đọc không giới hạn không?
+Does a method accepting `Pageable` automatically prevent all unbounded reads?
 
-**Gợi ý trả lời:** Không. Phải xác định có cho phép unpaged hay không và kiểm tra kích thước trang ở ranh giới phù hợp. Khả năng phân trang còn phụ thuộc module và truy vấn.
+**Suggested answer:** No. You must decide whether unpaged requests are allowed and validate page size at an appropriate boundary. Pagination support also depends on the module and query.
 
-### Câu 7
+### Question 7
 
-Đánh dấu một phương thức không export qua HTTP có làm mất phương thức đó khỏi repository Java không?
+Does marking a method as not exported over HTTP remove that method from the Java repository?
 
-**Gợi ý trả lời:** Không. HTTP export và tập phương thức Java là hai ranh giới khác nhau. Phải thiết kế và kiểm soát từng ranh giới theo nhu cầu sử dụng.
+**Suggested answer:** No. HTTP export and the Java method surface are two separate boundaries. Design and control each boundary according to its usage.

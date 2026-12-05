@@ -1,47 +1,47 @@
-# Tách listener khỏi service trong Spring Modulith Application Events
+# Separating Listeners from Services in Spring Modulith Application Events
 
-## 1. Vấn đề thiết kế: listener không nên trở thành service nghiệp vụ
+## 1. Design problem: a listener should not become a business service
 
-Trong **Spring Modulith**, các application module có thể giao tiếp bằng event để giảm phụ thuộc trực tiếp và giữ ranh giới nghiệp vụ rõ ràng. Module phát công bố một sự thật như `OrderPlaced`; module nhận tự quyết định cách phản ứng. Một cách triển khai quen thuộc là viết toàn bộ logic vào phương thức gắn `@EventListener` hoặc `@ApplicationModuleListener`.
+In **Spring Modulith**, application modules can communicate via events to reduce direct coupling and keep business boundaries clear. The publishing module emits a fact such as `OrderPlaced`; the receiving module decides how to react. A common initial approach is writing all logic directly inside the method annotated with `@EventListener` or `@ApplicationModuleListener`.
 
-Cách đó ban đầu có vẻ nhanh, nhưng khi chức năng mở rộng, listener dễ biến thành một “service thứ hai”: vừa đọc dữ liệu, kiểm tra quy tắc, thao tác repository, gọi API ngoài, thực hiện retry, log, xử lý lỗi và quyết định trạng thái. Khi đó khó kiểm thử từng trách nhiệm, tái sử dụng nghiệp vụ và giải thích vì sao module lại xử lý như vậy.
+That feels fast at first, yet as features grow, the listener easily turns into a "second service": querying data, checking business rules, calling repositories, invoking external APIs, retrying, logging, handling errors, and deciding state. It then becomes hard to test each responsibility independently, reuse business logic, and explain why the module behaves the way it does.
 
-Bài học **“Tách listener khỏi service”** thuộc chương **“Listener và subscriber”** của **SPRING_MODULITH_APPLICATION_EVENTS** hướng đến cách chia trách nhiệm:
+This lesson **"Separating Listeners from Services"** in the **"Listeners and subscribers"** chapter of **SPRING_MODULITH_APPLICATION_EVENTS** targets a clean division of responsibilities:
 
-- **Listener:** điểm tiếp nhận sự kiện, thích nghi hợp đồng event sang một lời gọi nghiệp vụ thuộc module nhận, chuyển tiếp lỗi và bổ sung ngữ cảnh quan sát tối thiểu.
-- **Application service/use-case service:** thực hiện ca sử dụng của module nhận, phối hợp domain model, repository, transaction và chính sách idempotency.
-- **Domain model/domain service:** bảo vệ invariant và các quy tắc nghiệp vụ cốt lõi.
-- **Infrastructure adapter:** gửi email, gọi HTTP, lưu persistence, giao tiếp broker và những thao tác hạ tầng.
+- **Listener:** event entry point that adapts the event contract into a business call in the receiving module, propagates errors, and adds minimal observability context.
+- **Application service / use-case service:** executes a use case owned by the receiving module, coordinating the domain model, repositories, transactions, and idempotency policies.
+- **Domain model / domain service:** protects invariants and core business rules.
+- **Infrastructure adapter:** sends emails, makes HTTP calls, handles persistence, talks to brokers, and performs infrastructure work.
 
-Cách chia trên không có nghĩa mỗi class phải chỉ có một dòng. Mục tiêu là **làm rõ quyền sở hữu hành vi**, không chỉ dời hàng trăm dòng từ listener sang một class có tên `SomethingService`.
+This separation does not mean every class must have only one line. The goal is **clarifying behavior ownership**, not merely moving hundreds of lines from a listener into a class named `SomethingService`.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể phân biệt **listener mỏng** với **service xử lý nghiệp vụ**, tổ chức package theo ranh giới Spring Modulith, chọn transaction và điểm xử lý after-commit, thiết kế lỗi/retry/idempotency, kiểm thử listener và service độc lập, rồi đánh giá khi nào nên hoặc không nên tách thêm lớp.
+After this lesson, you will be able to distinguish a **thin listener** from a **business-handling service**, organize packages along Spring Modulith boundaries, choose transactions and after-commit execution points, design error handling/retries/idempotency, test listeners and services independently, and evaluate when separating classes further is or is not worthwhile.
 
-## 2. Listener và service khác nhau ở đâu?
+## 2. How do listeners and services differ?
 
-| Góc nhìn | Listener / subscriber | Application service |
+| Perspective | Listener / subscriber | Application service |
 |---|---|---|
-| Vai trò chính | Tiếp nhận event từ hạ tầng Spring và chuyển thành yêu cầu có ý nghĩa cho module | Thực thi một use case do module sở hữu |
-| Input điển hình | `OrderPlaced`, `PaymentCaptured`, `StockReserved` | `ScheduleOrderConfirmation`, `ReserveStock`, `RecordPayment` |
-| Phụ thuộc nên có | Public event contract, một hoặc ít use-case interface, logger/metric | Domain model, repository, policy, các adapter cần thiết |
-| Quy tắc nghiệp vụ | Rất ít; chỉ kiểm tra hợp đồng đầu vào cần thiết hoặc chọn tuyến xử lý | Sở hữu rule, transaction và quyết định trạng thái |
-| Chống trùng | Truyền định danh/correlation cần thiết | Thực thi idempotency nguyên tử và kiểm tra trạng thái |
-| Xử lý exception | Không che lỗi cần phục hồi; đưa lỗi ra cho cơ chế quản lý publication | Phân loại lỗi, rollback, thực thi quy tắc về retry hoặc kết quả nghiệp vụ |
-| Kiểm thử | Event đến có gọi đúng use case với tham số đúng? | Use case có đạt invariant và side effect đúng trong các tình huống? |
-| Mức phụ thuộc vào Spring event API | Có thể phụ thuộc annotation Spring | Không cần phụ thuộc annotation event; có thể gọi từ adapter khác |
+| Primary role | Receives events from Spring infrastructure and translates them into a meaningful request for the module | Executes a use case owned by the module |
+| Typical input | `OrderPlaced`, `PaymentCaptured`, `StockReserved` | `ScheduleOrderConfirmation`, `ReserveStock`, `RecordPayment` |
+| Expected dependencies | Public event contract, one or a few use-case interfaces, logger/metrics | Domain model, repositories, policies, required adapters |
+| Business rules | Minimal; only necessary input contract checks or routing | Owns rules, transactions, and state decisions |
+| Deduplication | Forwards required identifiers/correlation | Enforces atomic idempotency and state checks |
+| Exception handling | Does not hide recoverable errors; surfaces them to publication management | Classifies errors, rolls back, applies retry rules or domain outcomes |
+| Testing | Does an incoming event call the right use case with the right arguments? | Does the use case uphold invariants and side effects across scenarios? |
+| Coupling to Spring event API | Can depend on Spring annotations | Needs no event annotations; callable from other adapters |
 
-Listener chính là **adapter đầu vào** của module. Ở góc nhìn hexagonal architecture, một event từ module khác là một kênh kích hoạt use case, tương tự như HTTP controller hoặc scheduled job. Các kênh đầu vào có thể cùng gọi use-case service nhưng vẫn giữ semantics khác nhau.
+A listener is an **inbound adapter** of the module. From a hexagonal architecture perspective, an event from another module is one trigger for a use case, just like an HTTP controller or a scheduled job. Multiple inbound channels can invoke the same use-case service while preserving their distinct semantics.
 
-**Không bắt buộc mọi listener đều gọi service.** Một subscriber cực kỳ đơn giản chỉ tăng bộ đếm kỹ thuật không có quy tắc nghiệp vụ có thể xử lý trực tiếp, nếu cách làm đó vẫn dễ hiểu và không che lỗi. Tuy nhiên, với side effect nghiệp vụ, thao tác dữ liệu hoặc hành vi cần kiểm thử, tách service thường có lợi.
+**Not every listener is required to call a service.** A trivial subscriber that only increments a technical counter with no business rules can handle it directly, provided it stays readable and does not swallow errors. For business side effects, data mutations, or testable behavior, however, extracting a service usually pays off.
 
-## 3. Ví dụ phản mẫu: listener ôm toàn bộ trách nhiệm
+## 3. Anti-pattern example: a listener taking on every responsibility
 
-Xét chức năng gửi email “đã tiếp nhận đơn” trong module `notifications`.
+Consider sending an "order received" email in the `notifications` module.
 
 ```java
-// Phản mẫu rút gọn để thảo luận, chưa phải code production.
+// Condensed anti-pattern for discussion, not production code.
 @Component
 class OrderNotificationListener {
 
@@ -74,21 +74,21 @@ class OrderNotificationListener {
 }
 ```
 
-Những vấn đề cần nhận diện:
+Issues to recognize:
 
-1. **Trách nhiệm lẫn lộn:** Event adapter biết cách tra khách, áp dụng chính sách nhận thông báo, kiểm tra trùng, gửi email và lưu trạng thái.
-2. **Khó tái sử dụng:** Nếu một HTTP endpoint hoặc scheduled job cần lập kế hoạch gửi email, logic bị buộc vào annotation listener.
-3. **Coupling tới nội bộ module khác:** Nếu `CustomerRepository` thuộc module `customers`, việc import repository nội bộ sẽ vi phạm ranh giới thiết kế; cần public query contract hoặc dữ liệu theo đúng quyền truy cập.
-4. **Race condition:** `existsByOrderId()` rồi `save()` không bảo đảm duy nhất khi hai listener chạy đồng thời.
-5. **Khoảng lỗi hệ thống ngoài:** Email có thể đã được gửi nhưng tiến trình chết trước khi `notifications.save(...)`; replay có thể gửi lần nữa.
-6. **Khó kiểm thử:** Muốn test việc map event sang nghiệp vụ lại phải mock database, policy và mail client.
-7. **Lỗi không rõ semantics:** Một `return` khi opted out có phải hoàn tất publication hợp lệ? Cần quyết định và ghi nhận theo nghiệp vụ.
+1. **Mixed responsibilities:** The event adapter knows how to look up customers, apply notification consent policies, check duplicates, send emails, and persist state.
+2. **Hard to reuse:** If an HTTP endpoint or scheduled job also needs to schedule confirmation emails, the logic is locked inside an event-listener annotation.
+3. **Coupling to another module's internals:** If `CustomerRepository` belongs to `customers`, importing an internal repository violates design boundaries; use a public query contract or properly authorized data.
+4. **Race condition:** `existsByOrderId()` followed by `save()` does not guarantee uniqueness when two listeners run concurrently.
+5. **External-system failure window:** The email may be sent yet the process crashes before `notifications.save(...)`; replay can send it again.
+6. **Hard to test:** Testing event-to-business mapping forces mocking the database, policies, and mail client.
+7. **Unclear failure semantics:** Is returning early on `optedOut` a valid publication completion? Decide and record this explicitly by business rules.
 
-Tách listener khỏi service **không tự giải quyết** tất cả lỗi trên, nhưng tạo một ranh giới để xử lý chúng đúng nơi.
+Separating the listener from the service **does not automatically fix** all of these issues, yet it creates the right boundary to solve each one in the right place.
 
-## 4. Kiến trúc mục tiêu: listener mỏng, service sở hữu use case
+## 4. Target architecture: thin listener, service owns the use case
 
-Ví dụ cấu trúc theo package root của Spring Boot:
+Example layout under the Spring Boot root package:
 
 ```text
 com.example.shop
@@ -101,14 +101,14 @@ com.example.shop
 └── notifications
     └── internal
         ├── OrderNotificationListener.java # Event adapter
-        ├── ScheduleConfirmation.java      # Input use case
+        ├── ScheduleConfirmation.java      # Use-case input
         ├── ConfirmationService.java       # Application service
         ├── NotificationJob.java           # Domain/persistence model
         ├── NotificationJobRepository.java # Outbound persistence port
-        └── MailDeliveryAdapter.java       # Adapter hệ thống ngoài
+        └── MailDeliveryAdapter.java       # External system adapter
 ```
 
-Ở ví dụ này, `orders` và `notifications` là hai application module; lớp `OrderPlaced` ở package công khai của `orders`, còn các thành phần triển khai của notifications nằm dưới `notifications.internal`.
+In this example, `orders` and `notifications` are two application modules; `OrderPlaced` lives in `orders`'s public package, while notifications's implementation components sit under `notifications.internal`.
 
 ```mermaid
 flowchart LR
@@ -117,7 +117,7 @@ flowchart LR
       B --> C["OrderPlaced (public event)"]
     end
     subgraph Notifications["notifications module"]
-      D["OrderNotificationListener (adapter)"] --> E["ScheduleConfirmation (command nội bộ)"]
+      D["OrderNotificationListener (adapter)"] --> E["ScheduleConfirmation (internal command)"]
       E --> F["ConfirmationService (use case)"]
       F --> G["NotificationJobRepository"]
       F --> H["NotificationPolicy"]
@@ -128,16 +128,16 @@ flowchart LR
     J --> K["Email provider"]
 ```
 
-**Hai ranh giới quan trọng:**
+**Two vital boundaries:**
 
-- **Giữa các module:** `notifications` chỉ biết `orders.OrderPlaced`; nó không cần gọi `orders.internal.OrderRepository`.
-- **Bên trong module nhận:** Listener chỉ dịch event sang command nội bộ. Service và domain model quyết định ca sử dụng; adapter email/database triển khai chi tiết kỹ thuật.
+- **Between modules:** `notifications` knows only `orders.OrderPlaced`; it never needs to call `orders.internal.OrderRepository`.
+- **Inside the receiving module:** The listener merely translates the event into an internal command. The service and domain model govern the use case; email/database adapters handle technical details.
 
-Cùng một service có thể được gọi qua nhiều adapter mà không phải sao chép logic. Nhưng không mở public API cho service chỉ để “dùng chung ở mọi nơi” nếu đó là nghiệp vụ riêng của module.
+The same service can be called through multiple adapters without duplicating logic. Still, never make a service public API just to "reuse everywhere" if it represents private module logic.
 
-## 5. Thiết kế event contract đủ ổn định
+## 5. Designing a sufficiently stable event contract
 
-Event nên mô tả một **fact đã xảy ra**, không mô tả chi tiết cách consumer phải xử lý. Ví dụ:
+An event should describe a **fact that occurred**, not detailed instructions for how a consumer must handle it. Example:
 
 ```java
 // orders/OrderPlaced.java
@@ -159,21 +159,21 @@ public record OrderPlaced(
 }
 ```
 
-Giải thích:
+Explanation:
 
-| Field | Ý nghĩa | Listener được làm gì? |
+| Field | Meaning | What may the listener do? |
 |---|---|---|
-| `eventId` | Nhận diện một lần xảy ra của fact | Chuyển tiếp cho service để trace hoặc khử trùng theo fact |
-| `orderId` | Đơn hàng đã được đặt | Dùng làm khóa use case thuộc notifications |
-| `occurredAt` | Thời điểm fact được tạo theo quy ước publisher | Phục vụ quan sát, business cutoff nếu chính sách yêu cầu |
+| `eventId` | Identifies one occurrence of the fact | Forward to the service for tracing or fact-level deduplication |
+| `orderId` | The placed order | Use as the use-case key inside notifications |
+| `occurredAt` | Timestamp when the fact was created per publisher rules | Use for observability or business cutoffs if policy requires |
 
-Không cần nhét email khách, toàn bộ JPA entity, access token hoặc chi tiết thanh toán vào event chỉ để listener dễ gửi thư. Nếu service nhận cần dữ liệu bổ sung, hãy dùng **public API có kiểm soát** hoặc một snapshot hợp lý đã được chủ sở hữu dữ liệu xác định.
+Do not stuff customer emails, entire JPA entities, access tokens, or payment details into the event just to make emailing easier for the listener. If the receiving service needs extra data, use a **controlled public API** or an appropriate snapshot defined by the data owner.
 
-**Đừng suy diễn quá mức:** `OrderPlaced` nghĩa là đơn đã được đặt theo contract của `orders`; nó không tự khẳng định thanh toán đã capture hoặc kho đã giữ hàng. Confirmation service chỉ nên gửi thông điệp đúng với fact này.
+**Do not over-infer:** `OrderPlaced` means the order was placed per `orders`'s contract; it does not assert that payment was captured or stock was reserved. The confirmation service must send messaging matching that exact fact.
 
-## 6. Bước 1: publisher chỉ biết sự thật nghiệp vụ
+## 6. Step 1: the publisher knows only the business fact
 
-Ví dụ publisher bên module `orders`:
+Example publisher in the `orders` module:
 
 ```java
 // orders/internal/OrderService.java
@@ -217,15 +217,15 @@ public class OrderService {
 }
 ```
 
-`OrderRepository`, `Order` và `PlaceOrderCommand` là các kiểu giả định; ứng dụng thật cần định nghĩa domain, bean `Clock`, datasource và transaction manager. Mã minh họa tập trung vào **điểm phát event**, không phải toàn bộ ví dụ chạy độc lập.
+`OrderRepository`, `Order`, and `PlaceOrderCommand` are assumed types; a real application must define the domain, `Clock` bean, datasource, and transaction manager. The snippet focuses on **the event emission point**, not a full standalone runnable example.
 
-**Không inject `ConfirmationService` vào `OrderService`** chỉ để “gửi email ngay sau tạo đơn”. Publisher không nên biết module nào cần dùng fact. Các listener độc lập quyết định phản ứng.
+**Never inject `ConfirmationService` into `OrderService`** just to "send email right after creating an order". The publisher should not know which modules consume the fact. Independent listeners decide how to react.
 
-Lưu ý: `publishEvent(...)` chạy trong transaction đang mở; **không đồng nghĩa dữ liệu đã commit**. Để thực thi side effect chỉ sau khi fact đã bền vững, listener nhận cần sử dụng semantics after-commit phù hợp.
+Note: `publishEvent(...)` runs inside the open transaction; **it does not mean data has committed**. To execute side effects only after the fact is durable, receiving listeners must use appropriate after-commit semantics.
 
-## 7. Bước 2: listener chỉ làm adapter event → use case
+## 7. Step 2: the listener acts purely as an event → use-case adapter
 
-Tạo command nội bộ của module notifications:
+Create an internal command in the notifications module:
 
 ```java
 // notifications/internal/ScheduleConfirmation.java
@@ -245,7 +245,7 @@ record ScheduleConfirmation(
 }
 ```
 
-Listener nhận event rồi chuyển thành lệnh để service xử lý:
+The listener receives the event and converts it into a command for the service to handle:
 
 ```java
 // notifications/internal/OrderNotificationListener.java
@@ -274,36 +274,36 @@ class OrderNotificationListener {
 }
 ```
 
-Listener này **không quyết định người nhận**, **không chọn template email**, **không thao tác repository** và **không gọi mail provider**. Nó biết hai contract: `OrderPlaced` của module phát và `ScheduleConfirmation` của use case nội bộ.
+This listener **does not decide recipients**, **does not pick email templates**, **does not touch repositories**, and **does not call the mail provider**. It knows only two contracts: `OrderPlaced` from the publishing module and `ScheduleConfirmation` for the internal use case.
 
-Lợi ích:
+Benefits:
 
-- Nếu tên hoặc payload event đổi, lớp adapter là điểm tập trung cập nhật mapping.
-- Nếu logic gửi thông báo đổi, service được sửa mà không phải đụng event subscription.
-- Các bài test dùng event fixture để xác minh mapping, không cần khởi tạo database.
-- Logic service có thể được gọi từ scheduled job hoặc controller trong cùng module mà không phụ thuộc Spring event annotations.
+- If the event's name or payload changes, the adapter is the single place to update mapping.
+- If notification logic changes, the service changes without touching event subscriptions.
+- Tests use event fixtures to verify mapping without booting a database.
+- Service logic can be invoked from a scheduled job or controller in the same module without depending on Spring event annotations.
 
-### 7.1. Listener có cần validate event?
+### 7.1. Should the listener validate the event?
 
-Nên phân biệt hai trường hợp:
+Distinguish two cases:
 
-1. **Validation của hợp đồng kỹ thuật:** Những trường thực sự bắt buộc khác null, event type phù hợp. Tốt nhất event constructor/serializer bảo đảm; listener có thể fail fast cho payload không hợp lệ.
-2. **Quyết định nghiệp vụ:** Một đơn có nên nhận email, đã gửi chưa, đang ở trạng thái nào, quyền nhận thông báo ra sao. Các quy tắc này thuộc service/domain của module notifications.
+1. **Technical contract validation:** truly required fields are non-null, event type matches. Ideally the event constructor/serializer enforces this; the listener can fail fast on invalid payloads.
+2. **Business decisions:** whether an order should receive an email, whether one was sent, current state, and notification consent. These rules belong in the notifications module's service/domain.
 
-Không viết logic nghiệp vụ lớn trong listener dưới nhãn “validation”. Việc kiểm tra `event.orderId() != null` là guard kỹ thuật; việc kiểm tra `customer.optedOut()` là chính sách nghiệp vụ.
+Never put heavy business logic in the listener under the label "validation". Checking `event.orderId() != null` is a technical guard; checking `customer.optedOut()` is a business policy.
 
-### 7.2. Có nên chuyển thẳng event vào service?
+### 7.2. Should you pass the event straight into the service?
 
-Có thể viết `confirmations.schedule(event)` nếu sự kiện chính là input phù hợp và phụ thuộc đó có chủ đích. Nhưng khi application service nhận trực tiếp `OrderPlaced`, nó sẽ biết contract của module phát. Một command nội bộ giúp tách:
+You can write `confirmations.schedule(event)` if the event itself is a suitable input and that dependency is intentional. However, when the application service takes `OrderPlaced` directly, it couples to the publishing module's contract. An internal command separates:
 
 - **External module contract:** `OrderPlaced`.
 - **Internal use-case input:** `ScheduleConfirmation`.
 
-Với dự án nhỏ, lớp mapping thêm có thể chưa đáng giá; quyết định dựa vào rủi ro event schema thay đổi, số kênh input và nhu cầu test. Điều quan trọng hơn là **service không phụ thuộc vào API sự kiện Spring**.
+In small projects, an extra mapping class might not be worth it; decide based on schema-change risk, number of input channels, and testing needs. More important is that **the service does not depend on Spring's event APIs**.
 
-## 8. Bước 3: service sở hữu hành vi và trạng thái
+## 8. Step 3: the service owns behavior and state
 
-Trong ví dụ đáng tin cậy hơn, listener **không gửi email ngay** mà yêu cầu service **lập một notification job bền vững**. Sau đó delivery worker có thể gửi, thử lại và đối soát theo SLA riêng.
+In a more reliable design, the listener **does not send email immediately**; it asks the service to **persist a durable notification job**. A delivery worker can then send, retry, and reconcile under its own SLA.
 
 ```java
 // notifications/internal/ConfirmationService.java
@@ -329,7 +329,7 @@ class ConfirmationService {
     @Transactional
     public void schedule(ScheduleConfirmation command) {
         if (!policy.isConfirmationAllowed(command.orderId())) {
-            // Chỉ dùng nếu "không gửi" là kết quả nghiệp vụ hợp lệ.
+            // Use only if "do not send" is a valid business outcome.
             return;
         }
 
@@ -342,47 +342,47 @@ class ConfirmationService {
 }
 ```
 
-Các kiểu `NotificationJobRepository`, `NotificationPolicy` và `NotificationType` là API/kiểu minh họa của chính module notifications. Phương thức `insertIfAbsent` là **hợp đồng ứng dụng tự triển khai** bằng thao tác atomic hoặc ràng buộc unique của database; không phải method có sẵn trong Spring Data.
+`NotificationJobRepository`, `NotificationPolicy`, and `NotificationType` are illustrative APIs/types of the notifications module itself. `insertIfAbsent` is an **application-implemented contract** using atomic operations or database unique constraints—not a built-in Spring Data method.
 
-Ở đây, service quyết định:
+Here, the service decides:
 
-- Có được phép lập job xác nhận cho đơn này không?
-- Lưu job theo loại thông báo nào?
-- Làm sao tạo job **một lần** khi cùng event được giao lại?
-- Ghi nhận kết quả thế nào nếu business không muốn gửi?
+- Is scheduling a confirmation job permitted for this order?
+- Which notification type should the job record?
+- How is the job created **once** when the same event is redelivered?
+- How is the outcome recorded if business rules choose not to send?
 
-Listener không cần biết các quy tắc đó. Test service tập trung vào chính chúng.
+The listener knows none of those rules. Service tests focus directly on them.
 
-### 8.1. Thế nào là “thành công” của listener?
+### 8.1. What counts as listener "success"?
 
-Trong thiết kế này, listener hoàn tất khi **confirmation job đã được tạo bền vững hoặc business quyết định hợp lệ rằng không cần tạo**. Nó **không cam kết email đã tới hòm thư**.
+In this design, the listener succeeds when **the confirmation job is durably persisted or business rules validly decide no job is needed**. It **does not promise the email reached an inbox**.
 
-Đó là một lựa chọn hợp đồng có chủ đích:
+That is an intentional contract choice:
 
-| Hành động | Điểm xác nhận thành công |
+| Action | Success confirmation point |
 |---|---|
-| `OrderPlaced` được publish | Module orders đã tạo fact theo transaction của mình |
-| `OrderNotificationListener` xử lý thành công | Notifications đã lập job hoặc quyết định bỏ qua đúng nghiệp vụ |
-| Delivery worker hoàn thành | Email provider đã chấp nhận/gửi theo định nghĩa của hệ thống |
-| Khách thực sự đọc email | Không thể suy ra từ việc publication listener hoàn thành |
+| `OrderPlaced` published | The orders module created the fact inside its transaction |
+| `OrderNotificationListener` succeeds | Notifications scheduled the job or skipped per business rules |
+| Delivery worker finishes | The email provider accepted/sent per system definition |
+| Customer actually reads email | Cannot be inferred from listener publication completion |
 
-Nếu nghiệp vụ yêu cầu publication không được đánh dấu hoàn thành trước khi nhà cung cấp email tiếp nhận, có thể chọn cách xử lý trực tiếp trong service và để lỗi lan ra listener. Đánh đổi là listener lâu hơn, khó kiểm soát side effect ngoài database và sự cố provider ảnh hưởng publication backlog. Không có một cách luôn đúng; cần xác định SLA và điểm xác nhận.
+If business rules require that a publication is not marked complete until the email provider accepts it, handle delivery directly in the service and let errors propagate to the listener. The trade-off is slower listeners, harder control over non-database side effects, and provider outages piling up publication backlogs. No single pattern fits every case; define SLAs and confirmation points explicitly.
 
-### 8.2. Giữ invariant trong domain/service, không chỉ “dời code”
+### 8.2. Keep invariants in the domain/service, don't just "move code"
 
-Chuyển cùng một khối `if (!exists)... save... send...` từ listener sang service chưa đủ. Cần **sửa vấn đề concurrency và idempotency**:
+Simply moving the same `if (!exists)... save... send...` block from the listener into a service is not enough. Fix **concurrency and idempotency**:
 
-- Dùng unique constraint hoặc UPSERT để nhiều consumer không tạo hai job giống nhau.
-- Truy vấn data ownership qua API phù hợp, không import repository nội bộ module khác.
-- Phân loại lỗi tạm thời và vĩnh viễn.
-- Xác định khi nào skip là hợp lệ và khi nào phải báo lỗi.
-- Bảo vệ transaction của service và không giả định hệ thống email ngoài cùng tham gia transaction.
+- Use unique constraints or UPSERT so concurrent consumers cannot create duplicate jobs.
+- Query data ownership through proper APIs rather than importing another module's internal repository.
+- Classify transient versus permanent failures.
+- Define when skipping is valid versus when an error must be raised.
+- Protect the service transaction and never assume external email systems join the transaction.
 
-Đó mới là lợi ích kiến trúc của service sở hữu use case.
+That is the real architectural payoff of having a service own the use case.
 
-## 9. Ràng buộc database để bảo vệ idempotency
+## 9. Database constraints to protect idempotency
 
-Giả sử mỗi đơn chỉ được có một job `ORDER_RECEIVED`. Có thể dùng schema ví dụ:
+Suppose each order may have only one `ORDER_RECEIVED` job. An example schema:
 
 ```sql
 CREATE TABLE notification_jobs (
@@ -396,29 +396,29 @@ CREATE TABLE notification_jobs (
 );
 ```
 
-`(order_id, notification_type)` là khóa phù hợp với **quy tắc “mỗi đơn, mỗi loại thông báo một lần”**, không phải quy tắc chung cho mọi domain. Nếu một đơn có thể gửi nhiều thông báo “nhắc thanh toán” hợp lệ, phải chọn khóa khác, chẳng hạn notification request ID.
+`(order_id, notification_type)` fits **a "once per order, per notification type" rule**, not a universal rule across all domains. If an order can legitimately send multiple "payment reminder" notifications, choose another key such as a notification request ID.
 
-Hai mức idempotency cần phân biệt:
+Distinguish two levels of idempotency:
 
-- **Publication idempotency:** Một event `eventId=A` có thể được giao lại cho listener do crash/retry.
-- **Business idempotency:** Có thể có hai event khác nhau cùng dẫn đến yêu cầu gửi một email `ORDER_RECEIVED` cho cùng đơn. Ràng buộc business key mới bảo vệ quy tắc này.
+- **Publication idempotency:** An event `eventId=A` can be redelivered to the listener after a crash or retry.
+- **Business idempotency:** Two distinct events might both trigger an `ORDER_RECEIVED` email for the same order. Only a business-key constraint enforces this rule.
 
-Phản mẫu dễ gặp:
+Common anti-pattern:
 
 ```java
-// KHÔNG đủ an toàn khi hai listener chạy đồng thời.
+// NOT safe enough when two listeners run concurrently.
 if (!jobs.existsByOrderIdAndType(orderId, type)) {
     jobs.save(new NotificationJob(orderId, type));
 }
 ```
 
-Hai transaction có thể cùng thấy “chưa có” rồi cùng insert. Nếu business cần chính xác một job, database phải có **ràng buộc unique phù hợp**; service triển khai insert-if-absent và xử lý duplicate key theo cách nhất quán với database sử dụng.
+Two transactions can both observe "not found" and both insert. If the business rule demands at most one job, the database must enforce an **appropriate unique constraint**; the service implements insert-if-absent and handles duplicate keys consistently with the database engine.
 
-**Chú ý:** Bắt lỗi unique constraint rồi tiếp tục ghi trong cùng transaction có thể không an toàn trên một số DB (transaction đã ở trạng thái lỗi). Có thể dùng câu lệnh UPSERT phù hợp hoặc cơ chế giao dịch được thiết kế rõ ràng. Đừng coi một đoạn try/catch là bằng chứng idempotency nguyên tử.
+**Caution:** Catching a unique-constraint exception and continuing to write inside the same transaction can be unsafe on some databases (the transaction is already marked aborted). Use an appropriate UPSERT statement or an explicitly designed transaction boundary. Never treat a `try/catch` block as proof of atomic idempotency.
 
-## 10. Cách phân chia transaction giữa publisher, listener và service
+## 10. Splitting transactions across publisher, listener, and service
 
-Trong Spring Modulith, `@ApplicationModuleListener` là annotation tiện ích cho xử lý event sau commit, bất đồng bộ và transaction riêng theo semantics được release hỗ trợ. Cần hiểu rõ **transaction nào** đang mở, không chỉ nhìn số lượng annotation.
+In Spring Modulith, `@ApplicationModuleListener` is a convenience annotation for post-commit, asynchronous, dedicated-transaction event handling per the semantics supported by your release. Understand **which transaction** is active rather than just counting annotations.
 
 ```mermaid
 sequenceDiagram
@@ -427,46 +427,46 @@ sequenceDiagram
     participant E as Event infrastructure
     participant L as NotificationListener
     participant S as ConfirmationService
-    O->>DB: Lưu đơn trong TX_A
+    O->>DB: Save order in TX_A
     O->>E: publishEvent(OrderPlaced)
     O->>DB: COMMIT TX_A
-    E-->>L: AFTER_COMMIT, chạy async
+    E-->>L: AFTER_COMMIT, runs async
     L->>S: schedule(command)
-    S->>DB: Insert job trong TX_B
+    S->>DB: Insert job in TX_B
     DB-->>S: COMMIT TX_B
-    S-->>L: Hoàn thành
-    Note over E,L: Publication có thể được đánh dấu hoàn thành
+    S-->>L: Complete
+    Note over E,L: Publication can be marked complete
 ```
 
-Sơ đồ mô tả **hai transaction logic**. Thực thi cụ thể phụ thuộc vào AOP, transaction manager và cấu hình listener. Với `@ApplicationModuleListener` trong cấu hình được hỗ trợ, annotation thường thiết lập một transaction độc lập cho listener; phương thức service có `@Transactional` với propagation mặc định `REQUIRED` có thể tham gia transaction đang hoạt động đó.
+The diagram shows **two logical transactions**. Exact execution depends on AOP, the transaction manager, and listener configuration. With `@ApplicationModuleListener` in a supported setup, the annotation establishes an independent transaction for the listener; a service method annotated with `@Transactional` using default `REQUIRED` propagation joins that active transaction.
 
-Không nên tự gắn `REQUIRES_NEW` lên mọi service chỉ vì listener bất đồng bộ. Việc mở thêm transaction lồng nhau có thể làm service commit xong nhưng listener về sau thất bại theo cách khó giải thích.
+Avoid putting `REQUIRES_NEW` on every service just because the listener is async. Opening extra nested transactions can let the service commit while the listener later fails in confusing ways.
 
-### 10.1. Quy tắc transaction cần nhớ
+### 10.1. Transaction rules to remember
 
-1. `OrderService.placeOrder` có transaction nghiệp vụ của orders.
-2. `publishEvent` có thể được gọi **trước khi TX_A commit**.
-3. Listener sau commit chỉ phản ứng sau khi TX_A thành công, không xử lý cho rollback.
-4. TX_B của notifications chỉ bảo vệ dữ liệu của module nhận; nó **không rollback TX_A**.
-5. Side effect ngoài database (SMTP, API thanh toán, HTTP provider) không tự tham gia TX_B.
-6. Nếu service gọi một method `@Transactional` của chính class qua `this`, proxy Spring có thể không áp dụng annotation; nên review đường gọi thật.
-7. Nếu event được publish **ngoài transaction**, `@TransactionalEventListener` mặc định thường không chạy trừ khi cấu hình fallback phù hợp.
+1. `OrderService.placeOrder` runs in orders's business transaction.
+2. `publishEvent` may be called **before TX_A commits**.
+3. Post-commit listeners react only after TX_A succeeds, not on rollback.
+4. Notifications's TX_B protects only the receiving module's data; it **never rolls back TX_A**.
+5. Non-database side effects (SMTP, payment APIs, HTTP providers) do not join TX_B.
+6. If a service calls its own `@Transactional` method via `this`, Spring proxies may not apply the annotation; review actual call paths.
+7. If an event is published **outside a transaction**, default `@TransactionalEventListener` does not run unless appropriate fallback is configured.
 
-### 10.2. Có cần `@Transactional` trên cả listener và service?
+### 10.2. Should `@Transactional` be on both the listener and the service?
 
-Không phải cứ có nhiều annotation là an toàn hơn. Có thể:
+More annotations are not automatically safer. You can:
 
-- Dùng `@ApplicationModuleListener` cho ranh giới listener và `@Transactional` trên service để thể hiện use case độc lập.
-- Để service chịu trách nhiệm transaction nếu adapter khác gọi nó và transaction của listener không phù hợp; phải test propagation thực tế.
-- Tránh code phụ thuộc ngầm vào thứ tự commit của service và publication registry; test integration mới xác nhận được hành vi với hạ tầng persistence thật.
+- Use `@ApplicationModuleListener` for the listener boundary and `@Transactional` on the service to express an independent use case.
+- Let the service own the transaction if other adapters call it and the listener's transaction does not fit; test actual propagation.
+- Avoid code implicitly depending on commit order between the service and the publication registry; integration tests confirm real persistence behavior.
 
-Nếu muốn tái sử dụng service từ HTTP controller, việc tự định nghĩa transaction ở service thường làm rõ hơn hợp đồng use case. Khi dự án có nhiều datasource hoặc nhiều transaction manager, cần chọn manager/propagation chính xác.
+When reusing a service from an HTTP controller, defining the transaction at the service clarifies the use-case contract. With multiple datasources or transaction managers, specify the exact manager and propagation.
 
-## 11. Exception phải đi qua đúng ranh giới
+## 11. Exceptions must cross the right boundaries
 
-Khi có publication registry, một mục tiêu quan trọng là **hạ tầng biết listener chưa hoàn thành**. Vì thế listener không nên nuốt lỗi của service rồi trả về bình thường trong khi tác vụ đáng lẽ phải phục hồi.
+With a publication registry, a core goal is **letting infrastructure know when a listener has not finished**. Therefore, listeners must not swallow service errors and return normally when work should be recovered.
 
-### 11.1. Phản mẫu: log xong coi như thành công
+### 11.1. Anti-pattern: log and pretend it succeeded
 
 ```java
 @ApplicationModuleListener
@@ -477,14 +477,14 @@ void on(OrderPlaced event) {
         ));
     } catch (RuntimeException ex) {
         log.error("Scheduling failed", ex);
-        // Không ném lại: caller có thể coi listener thành công.
+        // Not rethrowing: caller may treat the listener as succeeded.
     }
 }
 ```
 
-Cơ chế completion có thể đánh dấu publication đã xử lý dù không có job nào được lập. Với chức năng quan trọng, việc này có thể biến lỗi tạm thời thành mất công việc lâu dài.
+Completion tracking may mark the publication processed even though no job was created. For critical flows, this turns a transient failure into silent permanent data loss.
 
-### 11.2. Cách tốt hơn: giữ tín hiệu thất bại
+### 11.2. Better approach: preserve the failure signal
 
 ```java
 @ApplicationModuleListener
@@ -504,43 +504,43 @@ void on(OrderPlaced event) {
 }
 ```
 
-Ví dụ giả định listener đã có logger. **Cần bảo vệ log**: exception có thể chứa dữ liệu cá nhân hoặc thông tin bên ngoài; tránh ghi toàn bộ event/credentials. Nếu chỉ cần ghi trạng thái, có thể cho exception tự lan lên mà không catch ở listener.
+The example assumes the listener already has a logger. **Protect logs:** exceptions may contain personal data or external details; avoid dumping full events or credentials. If only status logging is needed, let exceptions propagate naturally without catching them in the listener.
 
-### 11.3. Bỏ qua hợp lệ khác với nuốt lỗi
+### 11.3. Valid skipping differs from swallowing errors
 
-Nếu service quyết định “khách không đăng ký email xác nhận” và đó là kết quả nghiệp vụ hợp lệ, có thể ghi nhận quyết định rồi kết thúc bình thường. Trường hợp này không phải “lỗi cần retry”.
+If the service determines "customer did not opt into confirmation emails" as a valid business outcome, record that decision and return normally. That is not a "retryable error".
 
-Nếu service không tìm thấy dữ liệu do replication lag hoặc hệ thống customers đang lỗi, kết thúc bình thường có thể là **mất notification**. Cần phân loại:
+If the service cannot find data due to replication lag or a customers-service outage, returning normally risks **losing notifications**. Classify outcomes clearly:
 
-| Kết quả | Listener/service nên làm gì? | Ý nghĩa publication |
+| Outcome | What should listener/service do? | Publication meaning |
 |---|---|---|
-| Job được tạo thành công | Trả về bình thường | Listener hoàn thành bước lập job |
-| Job đã tồn tại với cùng business key | Trả về bình thường sau xác minh phù hợp | Duplicate được xử lý đúng |
-| Chính sách nghiệp vụ chủ đích không gửi | Ghi nhận/giải thích quyết định rồi trả về | Hoàn thành hợp lệ |
-| Lỗi database tạm thời | Ném lỗi để phục hồi có kiểm soát | Chưa hoàn thành |
-| Event contract không còn tương thích | Ghi nhận lỗi, cảnh báo, không che exception | Cần sửa code/migration |
-| Remote provider timeout, không biết kết quả | Truy vấn/đối soát trước khi thử lại | Không tự kết luận thất bại hoàn toàn |
+| Job created successfully | Return normally | Listener completed the scheduling step |
+| Job already exists for same business key | Return normally after proper verification | Duplicate handled safely |
+| Business policy intentionally skips | Log/record decision and return | Valid completion |
+| Temporary database failure | Throw error for controlled recovery | Incomplete |
+| Event contract incompatible | Log error, alert, do not hide exception | Requires code fix/migration |
+| Remote provider timeout, unknown outcome | Query/reconcile before retrying | Do not blindly assume total failure |
 
-**Không retry vô hạn** với lỗi contract hay dữ liệu cố định sai. Event publication registry cho phép nhận diện publication chưa hoàn thành khi có persistence phù hợp, nhưng chiến lược resubmit/retry cần được thiết kế riêng theo release và ứng dụng.
+**Never retry infinitely** on contract mismatches or permanently invalid data. The event publication registry detects incomplete publications when suitable persistence is configured, while resubmission/retry strategies must be tailored to your release and application.
 
-## 12. Tách service lập job khỏi service thực hiện delivery khi nào?
+## 12. When to separate the job-scheduling service from the delivery service?
 
-Mẫu “listener → schedule service → durable job → delivery worker” giảm thời gian xử lý listener và tách thất bại của provider khỏi transaction nghiệp vụ. Nó cũng làm rõ **khi nào listener được xem là hoàn thành**.
+The "listener → schedule service → durable job → delivery worker" pattern shortens listener execution time and isolates provider failures from business transactions. It also clarifies **when the listener is considered complete**.
 
-Hai phương án thông dụng:
+Two common options:
 
-| Phương án | Listener gọi | Điểm completion | Ưu điểm | Rủi ro/đánh đổi |
+| Option | Listener calls | Completion point | Pros | Risks / trade-offs |
 |---|---|---|---|---|
-| **A. Thực thi side effect trong service** | `sendConfirmation` | Service trả về sau nỗ lực gửi | Ít lớp và bảng hơn; phản hồi trực tiếp lỗi provider | Lâu, provider lỗi gây backlog; khó nguyên tử với registry |
-| **B. Lập job bền vững** | `scheduleConfirmation` | Job đã commit | Listener nhanh; tách SLA và retry của delivery | Thêm job table/worker; “đã xử lý event” chưa phải “email đã gửi” |
+| **A. Execute side effect in service** | `sendConfirmation` | Service returns after send attempt | Fewer classes and tables; immediate provider errors | Slower; provider outages build backlog; hard to make atomic with registry |
+| **B. Schedule durable job** | `scheduleConfirmation` | Job committed | Fast listener; separates delivery SLA and retries | Extra job table/worker; "event handled" does not mean "email sent" |
 
-Chọn B nếu side effect chậm, có nhiều retry riêng, cần đối soát hoặc workload lớn. Chọn A nếu use case đơn giản, chi phí vận hành job riêng không đáng và kết quả xử lý được bảo vệ bằng idempotency thích hợp.
+Choose B when side effects are slow, have independent retries, need reconciliation, or face high volume. Choose A when the use case is simple, running a separate job infrastructure is unjustified, and outcomes are protected by proper idempotency.
 
-Với các tác vụ cần trạng thái đồng bộ quan trọng như xác nhận thanh toán để quyết định đơn có được đặt hay không, đừng biến chúng thành listener sau commit chỉ vì muốn tách lớp. **Yêu cầu nhất quán nghiệp vụ quyết định ranh giới**, không phải tên annotation.
+For tasks requiring critical synchronous state—such as authorizing payment to decide if an order can be placed—never turn them into post-commit listeners just for layering purity. **Business consistency requirements dictate boundaries**, not annotation names.
 
-### 12.1. Delivery worker cũng cần service/adapter rõ trách nhiệm
+### 12.1. Delivery workers also need clean service/adapter responsibilities
 
-Nếu dùng job table:
+When using a job table:
 
 ```text
 OrderNotificationListener
@@ -561,59 +561,59 @@ DeliveryService
 MailProviderAdapter
 ```
 
-Worker nhận công việc đến hạn, không nên tự chứa toàn bộ chính sách gửi email. Delivery service quyết định trạng thái gửi, retry, idempotency key và hành vi khi provider trả kết quả không chắc chắn. Mail adapter chỉ hiện thực API provider.
+The worker polls due jobs without embedding all email policies inside itself. `DeliveryService` governs delivery states, retries, idempotency keys, and ambiguous provider responses. `MailProviderAdapter` merely implements the provider API.
 
-**Không coi job table là phép màu exactly-once.** Sau khi provider đã gửi email mà tiến trình chết trước khi đánh dấu job đã gửi, vẫn có khả năng thử lại. Cần idempotency của bên nhận, cơ chế xác nhận trạng thái hoặc xử lý trùng chấp nhận được theo nghiệp vụ.
+**Do not treat a job table as an exactly-once silver bullet.** If the provider sends the email and the process crashes before marking the job sent, a retry can still happen. Use provider-side idempotency, status checks, or business-acceptable duplicate handling.
 
-## 13. Event publication registry vẫn cần khi đã tách service
+## 13. The event publication registry still matters after separating services
 
-Spring Modulith có cơ chế **event publication registry** để theo dõi việc phân phối sự kiện cho những listener tương ứng. Với starter/persistence thích hợp, publication chưa hoàn thành có thể được lưu và xem xét khôi phục khi listener lỗi.
+Spring Modulith provides the **event publication registry** to track event delivery to matching listeners. With an appropriate starter/persistence setup, incomplete publications are stored and reviewed for recovery when listeners fail.
 
-Tách listener khỏi service không làm registry vô dụng. Ngược lại, nó giúp **định nghĩa trạng thái completion rõ ràng**.
+Separating listeners from services does not make the registry redundant. On the contrary, it helps **define a crisp completion boundary**.
 
 ```mermaid
 flowchart TD
-    A["Event OrderPlaced"] --> B["Publication đến NotificationListener"]
-    B --> C["Listener gọi ConfirmationService"]
-    C --> D{"schedule(...) thành công?"}
-    D -->|"Có"| E["Job PENDING đã commit"]
-    E --> F["Listener return bình thường"]
-    F --> G["Publication hoàn thành"]
-    D -->|"Không"| H["Ném exception"]
-    H --> I["Publication chưa hoàn thành"]
-    I --> J["Điều tra + resubmit khi phù hợp"]
+    A["Event OrderPlaced"] --> B["Publication to NotificationListener"]
+    B --> C["Listener calls ConfirmationService"]
+    C --> D{"schedule(...) succeeds?"}
+    D -->|"Yes"| E["PENDING job committed"]
+    E --> F["Listener returns normally"]
+    F --> G["Publication completes"]
+    D -->|"No"| H["Throws exception"]
+    H --> I["Publication incomplete"]
+    I --> J["Investigate + resubmit as appropriate"]
     J --> C
 ```
 
-**Điều phải kiểm tra theo phiên bản:** loại listener nào được registry theo dõi, dữ liệu serialization, transaction khi ghi publication, API query publication chưa hoàn thành, cách replay/resubmit, retention và cleanup.
+**Verify per version:** which listener types the registry tracks, serialization format, publication-write transactions, APIs for querying incomplete publications, replay/resubmission, retention, and cleanup.
 
-### 13.1. Một event có nhiều listener
+### 13.1. One event with multiple listeners
 
-Giả sử `OrderPlaced` được cả notifications và inventory xử lý. Nếu notifications thất bại nhưng inventory thành công, publication nên được theo dõi **theo từng listener**, không gộp logic “toàn bộ event đã thất bại” rồi chạy lại mọi side effect.
+Suppose `OrderPlaced` is handled by both notifications and inventory. If notifications fails while inventory succeeds, publications must be tracked **per listener**, rather than marking "the whole event failed" and rerunning all side effects.
 
-| Event | Consumer | Tác vụ | Kết quả |
+| Event | Consumer | Task | Outcome |
 |---|---|---|---|
-| `OrderPlaced(A)` | `notifications` | Lập job xác nhận | Tạm thời thất bại |
-| `OrderPlaced(A)` | `inventory` | Yêu cầu giữ hàng | Hoàn thành |
-| `OrderPlaced(A)` | `analytics` | Cập nhật số liệu | Hoàn thành |
+| `OrderPlaced(A)` | `notifications` | Schedule confirmation job | Transient failure |
+| `OrderPlaced(A)` | `inventory` | Request stock reservation | Completed |
+| `OrderPlaced(A)` | `analytics` | Update metrics | Completed |
 
-Trạng thái trong bảng chỉ là cách diễn giải, không phải schema hay enum chính thức của Spring Modulith.
+The statuses in the table are explanatory labels, not official Spring Modulith schemas or enums.
 
-### 13.2. Tách service không có nghĩa tự động retry
+### 13.2. Separating services does not mean automatic retries
 
-Có registry là có cơ sở lưu và truy xuất publication; **không đồng nghĩa đã có lịch retry phù hợp**. Cần thiết kế:
+Having a registry gives you storage and querying of publications; **it does not mean an appropriate retry schedule exists**. Design explicitly:
 
-- Lỗi nào được resubmit?
-- Sau bao lâu? Có backoff và giới hạn lần thử không?
-- Nếu listener luôn fail với event cũ, ai quyết định migration/skip?
-- Có cơ chế cảnh báo publication quá tuổi/SLA không?
-- Nếu đã lập job nhưng registry chưa kịp đánh dấu hoàn tất, replay có an toàn không?
+- Which errors are eligible for resubmission?
+- After how long? Is there backoff and a max attempt limit?
+- If a listener consistently fails on an old event, who decides migration/skipping?
+- Are there alerts for aged/SLA-breached publications?
+- If a job was already scheduled before the registry marked completion, is replay safe?
 
-Câu trả lời phải dựa vào service idempotent, cơ chế persistence và chính sách vận hành, không chỉ annotation listener.
+Answers depend on idempotent services, persistence mechanics, and operational policies, not just listener annotations.
 
-## 14. Kiểm thử listener tách biệt: event → command
+## 14. Testing the isolated listener: event → command
 
-Vì listener mỏng, có thể unit test mà không cần Spring context, database hoặc provider. Test đặt cùng package để gọi method package-private.
+Because the listener is thin, you can unit test it without a Spring context, database, or external provider. Place the test in the same package to call the package-private method.
 
 ```java
 // src/test/java/com/example/shop/notifications/internal/OrderNotificationListenerTest.java
@@ -652,11 +652,11 @@ class OrderNotificationListenerTest {
 }
 ```
 
-Test này bảo vệ **mapping contract** giữa public event và use case. Nó không chứng minh after-commit, listener async đã chạy hay registry đánh dấu publication; những việc đó cần integration test riêng.
+This test protects the **mapping contract** between the public event and the use case. It does not prove after-commit behavior, async listener invocation, or registry completion tracking; those require separate integration tests.
 
-Nếu listener có logic quy tắc nghiệp vụ, test này sẽ ngày càng phải mock repository, API ngoài và policy. Đó là tín hiệu để đưa logic vào service/domain phù hợp.
+If the listener accumulates business rules, this test starts needing mocks for repositories, external APIs, and policies. That is a clear signal to move that logic into the appropriate service or domain model.
 
-### 14.1. Test listener không che exception
+### 14.1. Testing that the listener does not hide exceptions
 
 ```java
 package com.example.shop.notifications.internal;
@@ -690,26 +690,26 @@ class OrderNotificationFailureTest {
 }
 ```
 
-Test không cần starter Modulith vì nó gọi method trực tiếp; **chưa bảo đảm** registry ghi nhận lỗi trên môi trường thật. Ngoài ra, không dùng một test throw exception để suy ra service đã rollback giao dịch; test transaction phải quan sát database/transaction manager thật.
+This test needs no Modulith starter because it calls the method directly; it **does not prove** the registry records failures in a real runtime. Likewise, never infer transaction rollback from a thrown exception test alone; transaction tests must observe the real database and transaction manager.
 
-## 15. Kiểm thử service: business rule và tính duy nhất
+## 15. Testing the service: business rules and uniqueness
 
-Service cần được kiểm thử theo kết quả nghiệp vụ. Với ví dụ lập job, ít nhất có các tình huống:
+The service must be tested against business outcomes. For job scheduling, cover at least these scenarios:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Nhận command hợp lệ, đủ điều kiện gửi | Tạo một job `ORDER_RECEIVED` |
-| Nhận lại cùng event | Vẫn chỉ có một job |
-| Nhận event khác cùng đơn, cùng loại notification | Không tạo job thứ hai nếu business quy định một lần |
-| Policy không cho gửi | Không lập job; kết quả bỏ qua có chủ đích |
-| Database tạm thời lỗi | Transaction rollback; exception được truyền ra |
-| Hai thread đồng thời tạo cùng business key | Unique constraint bảo vệ, kết quả idempotent |
+| Valid command, eligible to send | Creates one `ORDER_RECEIVED` job |
+| Same event received again | Still only one job exists |
+| Different event for same order and notification type | No second job created if business rules dictate once |
+| Policy forbids sending | No job created; intentionally skipped |
+| Transient database error | Transaction rolls back; exception propagates |
+| Two threads concurrently create same business key | Unique constraint protects, outcome is idempotent |
 
-Có thể kiểm tra mức repository/domain bằng một integration test với database tương ứng. Ví dụ phương thức kiểm tra contract:
+Verify repository/domain guarantees with an integration test against the actual database. Example contract test structure:
 
 ```java
-// Khung test minh họa, đặt trong @SpringBootTest / @DataJpaTest
-// phù hợp với repository, schema và transaction thực tế.
+// Illustrative test skeleton, placed in @SpringBootTest / @DataJpaTest
+// matching actual repository, schema, and transactions.
 @Test
 void duplicateCommandCreatesSingleNotificationJob() {
     UUID orderId = UUID.randomUUID();
@@ -726,18 +726,18 @@ void duplicateCommandCreatesSingleNotificationJob() {
 }
 ```
 
-Code này chỉ là **khung kiểm thử**; `jobs.countByOrderAndType` và cơ chế atomic insert cần triển khai. Dùng hai source event ID khác nhau cố ý để kiểm tra **business idempotency**, không chỉ dedup cùng một bản sao event.
+This code is only a **test skeleton**; `jobs.countByOrderAndType` and atomic insertion must be implemented. Using two distinct source event IDs intentionally tests **business idempotency**, not just deduplicating copies of the same event.
 
-Đừng chỉ mock `jobs.insertIfAbsent(...)` rồi khẳng định đã kiểm thử race condition. Muốn chứng minh tính nguyên tử, cần test trên database và đặc tả concurrency/unique constraint thực tế.
+Never mock `jobs.insertIfAbsent(...)` and claim race conditions were tested. Proving atomicity requires testing against a real database with real concurrency and unique constraints.
 
-## 16. Kiểm thử tích hợp Spring Modulith và transaction
+## 16. Spring Modulith and transaction integration testing
 
-Unit test listener + service chưa chứng minh event thực sự được Spring phát và nhận sau commit. Cần thêm test ở mức module hoặc application.
+Unit testing the listener and service separately does not prove Spring actually emits and delivers events after commit. Add module-level or application-level tests.
 
-### 16.1. Test publisher bằng `PublishedEvents`
+### 16.1. Testing the publisher with `PublishedEvents`
 
 ```java
-// Ví dụ minh họa đặt trong package phù hợp với visibility của use case.
+// Illustrative example placed in a package matching use-case visibility.
 package com.example.shop.orders.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -766,23 +766,23 @@ class OrderPublisherModuleTest {
 }
 ```
 
-`OrderFixtures` và domain types là thành phần giả định của dự án. `PublishedEvents` xác nhận **publisher đã phát event**, không đồng nghĩa transaction đã commit hoặc listener đã xử lý thành công.
+`OrderFixtures` and domain types are assumed project components. `PublishedEvents` proves **the publisher emitted the event**, not that the transaction committed or listeners succeeded.
 
-### 16.2. Test after-commit và rollback thực tế
+### 16.2. Testing real after-commit and rollback behavior
 
-Với listener `@ApplicationModuleListener` hoặc `@TransactionalEventListener(phase = AFTER_COMMIT)`, nên kiểm thử:
+For `@ApplicationModuleListener` or `@TransactionalEventListener(phase = AFTER_COMMIT)`, test:
 
-- **Commit:** TX của orders thành công; notifications nhận fact và lập job.
-- **Rollback:** publisher đã gọi `publishEvent` trong TX nhưng TX rollback; không lập job.
-- **Consumer lỗi:** job DB không commit; publication vẫn được nhận diện chưa hoàn thành nếu registry persistence đã được cấu hình.
-- **Replay:** xử lý lại cùng event không tạo job trùng.
+- **Commit:** orders TX succeeds; notifications receives the fact and schedules a job.
+- **Rollback:** publisher called `publishEvent` inside TX yet TX rolled back; no job is scheduled.
+- **Consumer failure:** job DB does not commit; publication remains detectable as incomplete if registry persistence is configured.
+- **Replay:** reprocessing the same event creates no duplicate job.
 
-Một test method có `@Transactional` trong Spring Test thường rollback ở cuối, nên không thể tự suy ra listener after-commit đã chạy. Hãy commit giao dịch thật bằng `TransactionTemplate` hoặc công cụ test phù hợp, rồi chờ **điều kiện có timeout** khi listener async; tránh `Thread.sleep(...)` cố định.
+A test method annotated with `@Transactional` in Spring Test normally rolls back at the end, so it cannot prove an after-commit listener ran. Commit a real transaction using `TransactionTemplate` or suitable test helpers, then wait on a **bounded-timeout condition** for async listeners; avoid fixed `Thread.sleep(...)`.
 
-Ví dụ khung integration test:
+Example integration test skeleton:
 
 ```java
-// Đoạn minh họa trong @SpringBootTest đã cấu hình:
+// Illustrative snippet inside a configured @SpringBootTest:
 // @Autowired TransactionTemplate transactions;
 // @Autowired ApplicationEventPublisher events;
 // @Autowired NotificationJobRepository jobs;
@@ -805,24 +805,24 @@ void rollbackDoesNotScheduleConfirmation() {
 }
 ```
 
-Đoạn này không tự chạy độc lập nếu chưa có database, fixture, Spring context và transaction manager. Để test rằng **after-commit listener đã được đăng ký**, hãy bổ sung test commit và chờ job xuất hiện trong khoảng timeout hợp lý. Test rollback có kết quả job bằng 0 cũng phải kiểm tra listener thực sự có khả năng nhận event trong nhánh commit; nếu không, test có thể PASS giả vì listener chưa được đăng ký.
+This snippet will not run standalone without a database, fixtures, Spring context, and transaction manager. To prove **the after-commit listener is actually registered**, pair it with a commit test waiting for the job within a reasonable timeout. Otherwise, a rollback test asserting zero jobs can pass falsely simply because the listener was never registered.
 
-### 16.3. Kiểm thử registry và lỗi phục hồi
+### 16.3. Testing the registry and failure recovery
 
-Với starter persistence registry phù hợp release hiện tại, thiết lập test riêng:
+With a persistence registry starter matching your current release, write dedicated tests:
 
-1. Commit `OrderPlaced` thực tế.
-2. Cho `ConfirmationService.schedule(...)` ném lỗi sau khi listener bắt đầu.
-3. Xác nhận publication của notifications **chưa hoàn thành**, qua API/query phù hợp phiên bản.
-4. Sửa nguyên nhân, kích hoạt resubmission đã cấu hình.
-5. Xác nhận một job hợp lệ được tạo, listener hoàn tất và publication chuyển trạng thái phù hợp.
-6. Thử replay cùng event hoặc mô phỏng crash sau commit job nhưng trước completion; job không bị nhân đôi.
+1. Commit a real `OrderPlaced`.
+2. Make `ConfirmationService.schedule(...)` throw after the listener starts.
+3. Confirm notifications's publication is **incomplete** via the version-appropriate API/query.
+4. Fix the fault and trigger configured resubmission.
+5. Confirm one valid job is created, the listener completes, and publication status transitions accordingly.
+6. Replay the same event or simulate a crash after job commit but before completion; verify the job is not duplicated.
 
-Không hardcode method registry không biết chính xác; API lưu publication, resubmit và trạng thái thay đổi theo phiên bản/starter. Cần kiểm thử đúng hạ tầng đang chạy, không coi ví dụ mô tả thành API chính thức.
+Do not hardcode guessed registry methods; publication storage APIs, resubmission, and status names vary by version/starter. Test against your actual runtime infrastructure rather than treating illustrative descriptions as official APIs.
 
-## 17. Kiểm thử ranh giới module, không chỉ listener
+## 17. Testing module boundaries, not just listeners
 
-Tách listener khỏi service thường đi cùng mục tiêu bảo vệ package boundary của Spring Modulith. Kiểm thử kiến trúc:
+Separating listeners from services goes hand in hand with protecting Spring Modulith package boundaries. Architecture test:
 
 ```java
 package com.example.shop;
@@ -839,56 +839,56 @@ class ModuleArchitectureTests {
 }
 ```
 
-Nếu module notifications import `orders.internal.OrderRepository`, cần xem lại public API của orders; một listener mỏng nhưng service đi vòng sang repository nội bộ module khác vẫn là vi phạm thiết kế.
+If notifications imports `orders.internal.OrderRepository`, revisit orders's public API; a thin listener whose service reaches around into another module's internal repository is still a design violation.
 
-**Lưu ý:** `ApplicationModules.verify()` kiểm tra các ràng buộc kiến trúc mà Modulith hỗ trợ theo cấu hình, không kiểm tra rằng listener đã đủ mỏng, service idempotent hay email đã được gửi đúng một lần. Kiến trúc và hành vi runtime cần các nhóm test riêng.
+**Note:** `ApplicationModules.verify()` checks architectural constraints supported by Modulith under configuration, not whether a listener is thin enough, a service is idempotent, or an email was sent once. Architecture and runtime behavior need separate test suites.
 
-## 18. Khi nào không nên tách listener và service quá mức?
+## 18. When should you NOT over-separate listeners and services?
 
-Một thiết kế nhiều lớp không tự động tốt hơn. Những trường hợp cần cân nhắc:
+More layers are not automatically better. Consider these cases:
 
-| Tình huống | Cách tiếp cận gợi ý |
+| Situation | Suggested approach |
 |---|---|
-| Listener chỉ ghi metric kỹ thuật đơn giản và không có invariant | Có thể xử lý trực tiếp, giữ rõ ranh giới observability |
-| Listener có một lời gọi repository không mang chính sách nghiệp vụ | Tách nếu sẽ mở rộng hoặc có yêu cầu test/retry; tránh lớp wrapper vô nghĩa |
-| Một use case có thể gọi qua HTTP/event/schedule | Nên có service/use case chung, mỗi adapter mỏng |
-| Service chỉ chuyển tiếp thêm một service khác | Review xem abstraction có làm rõ hợp đồng hay chỉ tăng độ sâu |
-| Logic nghiệp vụ thuộc aggregate | Đặt rule vào domain model thay vì đẩy hết sang application service |
-| Cần orchestration nhiều module với timeout/compensation | Có thể cần process manager/workflow orchestration rõ; một listener lớn không phù hợp |
-| Quy tắc đòi kết quả đồng bộ trước commit | Không thay bằng after-commit event để thỏa mãn mẫu thiết kế |
+| Listener only records a simple technical metric with no invariants | Handle directly while keeping observability boundaries clear |
+| Listener makes a single repository call with no business policy | Extract if it will grow or needs test/retry separation; avoid meaningless wrapper classes |
+| A use case can be invoked via HTTP, events, and schedules | Share one service/use case with thin adapters for each channel |
+| A service merely delegates unchanged to another service | Review whether the abstraction clarifies a contract or just adds depth |
+| Business logic belongs to an aggregate | Place rules in the domain model instead of dumping everything into an application service |
+| Multi-module orchestration needs timeouts/compensation | Consider an explicit process manager/workflow orchestration rather than one giant listener |
+| Rules require synchronous pre-commit results | Never replace with after-commit events just to satisfy a layering pattern |
 
-Một service có tên `EventHandlingService` nhưng chứa logic của mọi event không hẳn là tách tốt. Hãy tổ chức theo **business capability/use case**, ví dụ `ConfirmationService`, `StockReservationService`, `PaymentReconciliationService`.
+A class named `EventHandlingService` holding logic for every event is not clean separation. Organize by **business capability / use case**, such as `ConfirmationService`, `StockReservationService`, and `PaymentReconciliationService`.
 
-### 18.1. Tránh lớp “god service” mới
+### 18.1. Avoid creating a new "god service"
 
-Nếu listener mỏng nhưng `NotificationService` có 40 method từ render template, lập lịch, gửi SMS, gửi email, quản lý consent và cập nhật dashboard, trách nhiệm vẫn bị trộn. Có thể tách theo capability và rule thực tế:
+If the listener is thin yet `NotificationService` has 40 methods covering template rendering, scheduling, SMS sending, email sending, consent management, and dashboard updates, responsibilities are still tangled. Split by real capabilities and change drivers:
 
-- `ConfirmationService`: quyết định có tạo confirmation job.
-- `NotificationPolicy`: quy tắc cho phép gửi theo loại thông báo.
-- `DeliveryService`: điều phối gửi và trạng thái delivery.
-- `MailProviderAdapter`: tích hợp dịch vụ email cụ thể.
+- `ConfirmationService`: decides whether to create a confirmation job.
+- `NotificationPolicy`: rules permitting sending per notification type.
+- `DeliveryService`: coordinates sending and delivery states.
+- `MailProviderAdapter`: integrates with the concrete email provider.
 
-Không cần tạo tất cả class trên từ ngày đầu; chỉ tách khi lý do thay đổi hoặc kiểm thử yêu cầu.
+You do not need all of those classes on day one; split only when change drivers or testing demands justify it.
 
-## 19. Observability: biết listener hoàn thành đến đâu
+## 19. Observability: knowing how far a listener progressed
 
-Sau khi tách các giai đoạn, cần metric/log phản ánh **đúng điểm xác nhận**. Một log “listener xử lý thành công” không đồng nghĩa email được gửi tới người dùng.
+Once stages are separated, logs and metrics must reflect **the true confirmation point**. A log saying "listener succeeded" does not mean an email reached the customer.
 
-| Mốc | Tín hiệu cần có | Cách diễn giải |
+| Milestone | Signal needed | Interpretation |
 |---|---|---|
-| Publisher công bố event | `eventType`, `eventId`, module nguồn | Event được tạo; chưa chắc commit |
-| Publication đã commit và sẵn sàng | Trạng thái publication theo registry | Fact đã được ghi nhận cho listener |
-| Listener bắt đầu | Listener ID, event ID, trace/correlation ID | Hạ tầng bắt đầu adapter |
-| Service lập job | `jobId`, loại notification, business key được phép | Bước schedule thành công |
-| Publication listener hoàn thành | Mark completed của registry | Không còn cần resubmit bước adapter theo contract |
-| Delivery worker gửi | Provider request ID, trạng thái gửi | Tiến trình gửi email độc lập |
-| Publication/job thất bại | Error code, attempt, tuổi backlog | Cần phân loại và phục hồi |
+| Publisher emits event | `eventType`, `eventId`, source module | Event created; not yet guaranteed committed |
+| Publication committed and ready | Registry publication status | Fact persisted for the listener |
+| Listener starts | Listener ID, event ID, trace/correlation ID | Infrastructure started the adapter |
+| Service schedules job | `jobId`, notification type, permitted business key | Scheduling step succeeded |
+| Listener publication completes | Registry completion marker | Adapter step no longer needs resubmission per contract |
+| Delivery worker sends | Provider request ID, delivery status | Independent email-sending pipeline |
+| Publication/job fails | Error code, attempt count, backlog age | Needs triage and recovery |
 
-### 19.1. Không lộ dữ liệu nhạy cảm khi log
+### 19.1. Do not leak sensitive data in logs
 
-Đừng log toàn bộ record/event nếu có thể chứa dữ liệu cá nhân. Dù `OrderPlaced` chỉ chứa ID, chúng vẫn có thể liên kết tới khách hàng. Ưu tiên allowlist các trường được phép và kiểm soát quyền xem log. Không ghi access token, email đầy đủ, số thẻ hoặc payload của hệ thống ngoài vào exception message.
+Never log entire records/events if they can hold personal data. Even if `OrderPlaced` only holds IDs, those IDs can still link to customers. Prefer allowlisting safe fields and controlling log access. Never put access tokens, full emails, card numbers, or external payloads into exception messages.
 
-Log có thể đặt ở listener adapter:
+Logging inside the listener adapter:
 
 ```java
 @ApplicationModuleListener
@@ -901,56 +901,56 @@ void on(OrderPlaced event) {
 }
 ```
 
-Nếu thêm logging lỗi, đừng catch exception rồi nuốt. Với xử lý async, trace context có thể cần cấu hình propagation qua thread; không giả định MDC tự truyền trong mọi executor.
+If adding error logging, never catch and swallow exceptions. With async processing, trace context propagation across threads may require explicit configuration; never assume MDC automatically carries across every executor.
 
-### 19.2. Theo dõi backlog theo ý nghĩa nghiệp vụ
+### 19.2. Tracking backlogs by business meaning
 
-Có thể có **hai backlog** độc lập: publication chưa lập được job và job đã lập nhưng chưa gửi email. Nếu chỉ xem registry, ứng dụng có thể hiển thị “mọi publication hoàn thành” dù delivery worker đang lỗi suốt hai ngày.
+There can be **two independent backlogs**: publications that have not yet scheduled a job, and scheduled jobs that have not yet sent emails. Looking only at the registry can falsely show "all publications completed" while the delivery worker has been failing for two days.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Publication chưa hoàn thành theo listener; tuổi bản ghi lâu nhất.
-- Tỷ lệ lỗi/resubmission của adapter.
-- Số job `PENDING`/`FAILED`; độ tuổi job.
-- Thời gian từ `OrderPlaced` đến `JOB_SCHEDULED` và tới `EMAIL_ACCEPTED`.
-- Lỗi provider theo nhóm nguyên nhân, không gộp mọi lỗi thành một loại.
-- Số business key bị trùng/duplicate bị chặn để phát hiện retry bất thường.
+- Incomplete publications per listener; oldest record age.
+- Adapter failure and resubmission rates.
+- Count of `PENDING`/`FAILED` jobs; job age.
+- Latency from `OrderPlaced` to `JOB_SCHEDULED` and to `EMAIL_ACCEPTED`.
+- Provider errors grouped by root cause instead of collapsing all failures into one bucket.
+- Duplicate business keys blocked, to spot abnormal retry storms.
 
-Đặt cảnh báo theo SLA của từng giai đoạn, không chỉ theo tổng số event.
+Set alerts against each stage's SLA rather than only total event counts.
 
-## 20. Checklist refactor listener đang quá tải
+## 20. Checklist for refactoring an overloaded listener
 
-Hãy dùng các bước sau khi đưa một listener lớn về thiết kế dễ bảo trì:
+Follow these steps when bringing a bloated listener into a maintainable design:
 
-1. **Xác định fact:** Event đến khẳng định điều gì đã xảy ra? Không biến `OrderPlaced` thành command “gửi email”.
-2. **Đánh dấu trách nhiệm:** Dòng nào chỉ adapter, dòng nào là rule nghiệp vụ, persistence, integration, logging?
-3. **Xác định owner:** Mỗi rule thuộc module/domain nào? Có truy cập repository nội bộ module khác không?
-4. **Chọn use-case contract:** Service nhận command có tên nghiệp vụ, đủ dữ liệu tối thiểu.
-5. **Chuyển logic và sửa invariant:** Đưa business rule vào service/domain; thêm unique constraint/idempotency cần thiết.
-6. **Chọn completion point:** Listener kết thúc khi job được lập hay khi side effect hoàn tất?
-7. **Định nghĩa transaction:** Test commit/rollback và propagation giữa listener/service.
-8. **Giữ lỗi phục hồi được:** Exception thích hợp phải lan ra; không nuốt lỗi vì “event đã publish rồi”.
-9. **Tách test:** Listener mapping test, service business test, integration commit/retry/replay test.
-10. **Bổ sung observability:** Theo dõi cả publication backlog và side-effect backlog.
-11. **Review đơn giản hóa:** Không tạo lớp wrapper hoặc event mới không mang ý nghĩa nghiệp vụ.
+1. **Identify the fact:** What does the incoming event assert happened? Never turn `OrderPlaced` into a "send email" command.
+2. **Tag responsibilities:** Which lines are adapter glue, business rules, persistence, integration, and logging?
+3. **Identify owners:** Which module/domain owns each rule? Is another module's internal repository being accessed?
+4. **Define the use-case contract:** The service accepts a business-named command carrying the minimum needed data.
+5. **Move logic and fix invariants:** Move business rules into service/domain; add required unique constraints and idempotency.
+6. **Pick the completion point:** Does the listener finish when the job is scheduled or when the side effect finishes?
+7. **Define transactions:** Test commit/rollback and propagation between listener and service.
+8. **Keep failures recoverable:** Propagate recoverable exceptions; never swallow failures because "the event was already published".
+9. **Separate tests:** Listener mapping tests, service business tests, and integration commit/retry/replay tests.
+10. **Add observability:** Track both publication backlogs and side-effect backlogs.
+11. **Simplify in review:** Avoid meaningless wrappers or events with no business meaning.
 
-### Bảng nhận diện trước/sau
+### Before/after recognition table
 
-| Trước refactor | Sau refactor mong muốn |
+| Before refactoring | Desired after refactoring |
 |---|---|
-| Listener import repository từ module orders | Listener chỉ import public `OrderPlaced` |
-| Listener quyết định consent/template | ConfirmationService/Policy quyết định |
-| Listener gọi SMTP và lưu job trong cùng khối dài | Service/adapter có ranh giới dữ liệu và side effect rõ |
-| Check exists rồi insert | Insert-if-absent nguyên tử và business unique |
-| Catch mọi exception rồi log | Lỗi phục hồi được lan ra; skip nghiệp vụ có chủ đích |
-| Test listener cần chạy cả database/email | Unit test listener chỉ mock service |
-| “Event complete” bị hiểu là “email delivered” | Completion point và delivery state được định nghĩa riêng |
+| Listener imports repositories from orders | Listener imports only public `OrderPlaced` |
+| Listener decides consent/templates | `ConfirmationService`/`Policy` decides |
+| Listener calls SMTP and saves job in one long block | Service/adapter have clean data and side-effect boundaries |
+| Check exists then insert | Atomic insert-if-absent and business uniqueness |
+| Catch all exceptions and log | Recoverable errors propagate; intentional business skips |
+| Listener tests require full DB/email stack | Listener unit test mocks only the service |
+| "Event complete" misread as "email delivered" | Completion point and delivery status defined separately |
 
-## 21. Bài tập thực hành
+## 21. Practice exercises
 
-### Bài tập 1 — Tách một listener xử lý nhiều trách nhiệm
+### Exercise 1 — Splitting a multi-responsibility listener
 
-Cho listener giả định:
+Given an assumed listener:
 
 ```java
 @ApplicationModuleListener
@@ -966,40 +966,39 @@ void on(PaymentCaptured event) {
 }
 ```
 
-Hãy phân loại phần **event adapter**, **invoice business rule**, **PDF rendering**, **email delivery**, **data ownership**. Đề xuất listener mỏng gọi use-case `IssueInvoiceAfterPayment` hoặc `ScheduleInvoiceDelivery`, xác định khi nào việc dùng API công khai của module thanh toán/khách hàng là phù hợp.
+Classify the **event adapter**, **invoice business rules**, **PDF rendering**, **email delivery**, and **data ownership** parts. Propose a thin listener calling `IssueInvoiceAfterPayment` or `ScheduleInvoiceDelivery`, and determine when using public APIs of the payment/customer modules is appropriate.
 
-Đặc biệt giải thích vì sao check `!invoice.sent()` chưa đủ chống gửi trùng nếu process chết sau khi mail provider đã chấp nhận email.
+Specifically explain why checking `!invoice.sent()` is insufficient against duplicate sending if the process crashes after the mail provider accepts the email.
 
-### Bài tập 2 — So sánh hai completion point
+### Exercise 2 — Comparing two completion points
 
-Một đội có hai lựa chọn:
+A team has two options:
 
-**A.** Listener gọi thẳng service gửi SMS và kết thúc sau khi API provider trả thành công.
+**A.** The listener calls the SMS-sending service directly and completes after the provider API returns success.
 
-**B.** Listener gọi service lập SMS job bền vững; worker gửi SMS sau.
+**B.** The listener calls a service persisting a durable SMS job; a worker sends the SMS later.
 
-Hãy ghi bảng so sánh: độ trễ listener, registry backlog, job backlog, restart/recovery, idempotency và SLA. Khi nào listener được phép báo hoàn thành? Trường hợp nào vẫn có nguy cơ gửi SMS trùng?
+Create a comparison table covering: listener latency, registry backlog, job backlog, restart/recovery, idempotency, and SLA. When may the listener report completion? In which scenario does duplicate SMS risk still remain?
 
-### Bài tập 3 — Thiết kế bộ test theo lớp
+### Exercise 3 — Designing a layered test suite
 
-Với `OrderNotificationListener` và `ConfirmationService` ở bài này, viết kế hoạch ít nhất sáu test:
+For `OrderNotificationListener` and `ConfirmationService` in this lesson, plan at least six tests:
 
-- Mapping của event sang command.
-- Lỗi service được listener truyền lên.
-- Service tạo job một lần theo business key.
-- Service không tạo job khi policy từ chối hợp lệ.
-- Publisher rollback không tạo side effect sau commit.
-- Replay publication sau lỗi vẫn chỉ có một notification job.
+- Mapping the event to a command.
+- Service errors propagated by the listener.
+- Service creates a job once per business key.
+- Service creates no job when policy validly declines.
+- Publisher rollback produces no post-commit side effects.
+- Replaying a publication after failure leaves only one notification job.
 
-Đánh dấu test nào là unit và test nào phải chạy với database/Spring context thật.
+Mark which tests are unit tests and which must run with a real database/Spring context.
 
-### Bài tập 4 — Review module boundary
+### Exercise 4 — Reviewing module boundaries
 
-Một implementation đã tách listener khỏi service nhưng `ConfirmationService` inject `com.example.shop.orders.internal.OrderRepository` để lấy email. Hãy giải thích tại sao thiết kế vẫn chưa đúng ranh giới Spring Modulith. Đề xuất event payload tối thiểu, public read API theo mục đích hoặc một notification job với snapshot có kiểm soát. Bảo đảm không truyền dữ liệu nhạy cảm không cần thiết.
+An implementation separated the listener from the service, yet `ConfirmationService` injects `com.example.shop.orders.internal.OrderRepository` to fetch an email. Explain why the design still violates Spring Modulith boundaries. Propose a minimal event payload, a purpose-built public read API, or a notification job with a controlled snapshot—without passing unnecessary sensitive data.
 
-## 22. Tóm tắt trọng tâm
+## 22. Key takeaways
 
-**Tách listener khỏi service** nghĩa là tách **cơ chế tiếp nhận application event** khỏi **quyết định và xử lý nghiệp vụ**. Listener nhận `OrderPlaced`, chuyển sang một use case của module notifications rồi để service/domain bảo vệ invariant, transaction và idempotency. Publisher chỉ phát fact, không biết listener nào sẽ phản ứng.
+**Separating listeners from services** means separating **application event reception mechanics** from **business decisions and processing**. The listener receives `OrderPlaced`, delegates to a use case in the notifications module, and lets the service/domain enforce invariants, transactions, and idempotency. Publishers only emit facts without knowing which listeners react.
 
-Trong Spring Modulith, `@ApplicationModuleListener` giúp diễn đạt xử lý hậu commit giữa các module, nhưng không thay thế thiết kế lỗi: publisher có thể đã commit trong khi listener thất bại, publication có thể được replay, và side effect ngoài database không tự chính xác một lần. Định nghĩa rõ **điểm hoàn thành**, giữ exception cần phục hồi, cấu hình registry/retry phù hợp, chống trùng và test cả từng lớp lẫn giao dịch thật sẽ giúp hệ thống giảm phụ thuộc **mà vẫn đáng tin cậy và dễ bảo trì**.
-
+In Spring Modulith, `@ApplicationModuleListener` expresses cross-module post-commit handling, yet it does not replace failure design: publishers can commit while listeners fail, publications can be replayed, and external side effects are not automatically exactly-once. Clearly defining the **completion point**, propagating recoverable exceptions, configuring an appropriate registry/retry strategy, enforcing deduplication, and testing both individual layers and real transactions keeps the system decoupled **while remaining reliable and maintainable**.

@@ -1,85 +1,85 @@
-# Trusted packages, type headers và phòng tránh giải tuần tự không an toàn
+# Trusted Packages, Type Headers, and Preventing Unsafe Deserialization
 
-## 1. Vấn đề bảo mật nằm ở đâu trong luồng Spring AMQP?
+## 1. Where Does the Security Issue Lie in a Spring AMQP Flow?
 
-Trong chương **Bảo mật** của module **SPRING_AMQP**, ứng dụng sử dụng RabbitMQ qua `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding để vận chuyển dữ liệu bất đồng bộ. Một message không chỉ có **body**; nó còn mang **properties/headers** như `contentType`, `messageId`, `correlationId` và các metadata mô tả kiểu Java.
+In the **Security** chapter of the **SPRING_AMQP** module, applications use RabbitMQ through `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings to transport asynchronous data. A message does not contain only a **body**; it also carries **properties/headers** such as `contentType`, `messageId`, `correlationId`, and metadata describing Java types.
 
-Khi một consumer chuyển bytes nhận từ RabbitMQ thành object Java, có hai câu hỏi độc lập:
+When a consumer converts bytes received from RabbitMQ into a Java object, there are two independent questions:
 
-1. **Payload có hợp lệ theo contract nghiệp vụ không?** Chẳng hạn event `OrderPlacedV1` có `orderId`, `eventId` và `total` hợp lệ.
-2. **Ai được quyền quyết định class Java nào sẽ được tạo ra?** Một producer hoặc tác nhân có quyền publish message có thể sửa `__TypeId__`, thậm chí gửi dữ liệu định dạng Java serialized object thay cho JSON.
+1. **Is the payload valid against the business contract?** For example, does event `OrderPlacedV1` have valid `orderId`, `eventId`, and `total`?
+2. **Who has the authority to decide which Java class gets instantiated?** A producer or any actor with publish rights can alter `__TypeId__`, or even send a Java-serialized object instead of JSON.
 
-Nếu consumer **tin hoàn toàn metadata từ message** và giải tuần tự tùy ý, nó có thể tạo ra các kiểu không được mong muốn, phát sinh lỗi khi resolve class, kích hoạt logic không an toàn trong thư viện có mặt trên classpath hoặc chịu các kiểu tấn công tài nguyên như payload quá lớn. Rủi ro cao hơn khi queue nhận dữ liệu từ bên thứ ba, hệ thống bị xâm nhập, tài khoản RabbitMQ dùng chung hoặc có một publisher phát message lỗi.
+If a consumer **blindly trusts metadata from the message** and deserializes arbitrarily, it may instantiate unexpected types, fail during class resolution, trigger unsafe logic in libraries present on the classpath, or suffer resource attacks such as oversized payloads. Risk is higher when queues accept data from third parties, compromised systems, shared RabbitMQ accounts, or a misbehaving publisher.
 
-Vì vậy, **đừng coi message nhận từ broker là dữ liệu đáng tin chỉ vì đường truyền dùng TLS**. TLS bảo vệ kênh, không biến tất cả publisher trên kênh đó thành nguồn được phép chọn class Java.
+Therefore, **never treat messages received from the broker as trusted data solely because the transport uses TLS**. TLS protects the channel; it does not make every publisher on that channel authorized to pick Java classes.
 
-Bài học làm rõ ba lớp bảo vệ:
+This lesson clarifies three layers of defense:
 
-- **Trusted packages** của Jackson JSON type mapper: hạn chế các package/class được phép dùng khi **resolve kiểu Java từ type headers**.
-- **Kiểm soát type headers và định dạng message:** quyết định khi nào `__TypeId__` được sử dụng và khi nào listener chỉ nhận DTO cố định.
-- **Chặn Java native deserialization nguy hiểm:** không tự chuyển body có `contentType=application/x-java-serialized-object` thành object; nếu thật sự bắt buộc thì dùng allow-list và phân vùng nguồn tin cậy.
+- **Trusted packages** on the Jackson JSON type mapper: restricting which packages/classes are allowed when **resolving Java types from type headers**.
+- **Controlling type headers and message formats:** deciding when `__TypeId__` is used and when listeners only accept a fixed DTO.
+- **Blocking dangerous Java native deserialization:** never automatically converting bodies with `contentType=application/x-java-serialized-object` into objects; if truly mandatory, use an allow-list and strict source isolation.
 
-Đây là các biện pháp **bổ trợ nhau**, không cái nào tự thay thế xác thực publisher, phân quyền vhost, xác minh dữ liệu nghiệp vụ, retry/DLQ và cập nhật dependency.
+These measures **complement one another**; none of them alone replaces publisher authentication, vhost authorization, business validation, retry/DLQ, or dependency updates.
 
-## 2. Message đi qua những bước chuyển đổi nào?
+## 2. Which Conversion Steps Does a Message Pass Through?
 
 ```mermaid
 flowchart LR
     P["Publisher<br/>RabbitTemplate"] --> M["AMQP Message<br/>body + properties + headers"]
     M --> B["RabbitMQ<br/>exchange → binding → queue"]
-    B --> C["MessageConverter<br/>kiểm tra contentType/type headers"]
+    B --> C["MessageConverter<br/>checks contentType/type headers"]
     C --> D["Java DTO<br/>@RabbitListener"]
     D --> V["Validation / Business rules"]
     V --> DB[("Database / API")]
-    C -->|Không hợp lệ| E["Conversion error<br/>reject / DLQ theo chính sách"]
-    V -->|Không hợp lệ| E
+    C -->|Invalid| E["Conversion error<br/>reject / DLQ per policy"]
+    V -->|Invalid| E
 ```
 
-**Hai pha cần phân biệt trong Spring AMQP:**
+**Two phases to distinguish in Spring AMQP:**
 
-- `MessageConverter` ở lớp AMQP chuyển bytes và properties thành Java object (ví dụ `Jackson2JsonMessageConverter` với Jackson 2 hoặc `JacksonJsonMessageConverter` với Jackson 3).
-- Khi gọi method `@RabbitListener`, hạ tầng annotation còn có bước chuyển đổi tham số của Spring Messaging nếu cần. Một converter được khai báo cho `RabbitTemplate` **chưa chắc** đã được gắn cho listener container tương ứng.
+- `MessageConverter` at the AMQP layer turns bytes and properties into a Java object (for example, `Jackson2JsonMessageConverter` with Jackson 2 or `JacksonJsonMessageConverter` with Jackson 3).
+- When invoking a `@RabbitListener` method, the annotation infrastructure also performs Spring Messaging parameter conversion if needed. A converter declared for `RabbitTemplate` is **not guaranteed** to be wired into the corresponding listener container.
 
-Do đó, cấu hình converter phải được áp dụng đúng vào **cả phía gửi/nhận có liên quan**, hoặc dùng một shared bean qua auto-configuration đã được kiểm chứng.
+Hence converter configuration must be explicitly applied to **both relevant sending and receiving sides**, or shared via verified auto-configuration.
 
-### 2.1. Một AMQP message JSON điển hình
+### 2.1. A Typical JSON AMQP Message
 
 ```text
 routing key: orders.placed
 contentType: application/json
-messageId: 8f4d...               (định danh event logic)
+messageId: 8f4d...               (logical event identifier)
 headers:
   __TypeId__: com.example.orders.events.OrderPlacedV1
 body:
   {"eventId":"8f4d...","orderId":"ORD-42","total":125000}
 ```
 
-Trong ví dụ này, `__TypeId__` **không phải lệnh từ RabbitMQ bắt JVM tạo class đó**. Đây là header do Spring converter hoặc publisher khác có thể tạo, và **consumer** quyết định có dùng nó hay không.
+In this example, `__TypeId__` **is not a command from RabbitMQ forcing the JVM to instantiate that class**. It is a header that a Spring converter or another publisher can produce, and **the consumer** decides whether to use it.
 
-Nếu thay header thành:
+If the header is changed to:
 
 ```text
 __TypeId__: com.otherapp.internal.UnexpectedObject
 ```
 
-consumer không nên tự động resolve class ngoài tập DTO được cấp phép, ngay cả khi JSON body có vẻ hợp lệ. Thực tế an toàn hơn là consumer **biết trước kiểu DTO được chấp nhận** theo queue và event contract.
+the consumer must not automatically resolve classes outside the permitted DTO set, even if the JSON body looks valid. A safer practice is for the consumer to **know the accepted DTO type ahead of time** per queue and event contract.
 
-## 3. Các type headers mà Jackson converter sử dụng
+## 3. Type Headers Used by the Jackson Converter
 
-Các tên header mặc định thường xuất hiện khi Spring AMQP mã hóa kiểu:
+Default header names that typically appear when Spring AMQP encodes type information:
 
-| Header | Ý nghĩa | Rủi ro nếu tin trực tiếp |
+| Header | Meaning | Risk if trusted directly |
 | --- | --- | --- |
-| `__TypeId__` | Class/alias của object hoặc phần tử chính | Publisher có thể gợi ý một class Java bất ngờ |
-| `__ContentTypeId__` | Kiểu phần tử của collection | Một `List<?>` có thể chứa phần tử thuộc class không được phép |
-| `__KeyTypeId__` | Kiểu key trong map | Có thể tạo key type lạ hoặc làm sai mapping |
-| `contentType` | Kiểu nội dung wire, như `application/json` | Publisher có thể gắn sai để kích hoạt converter ngoài dự kiến |
-| `contentEncoding` hoặc charset của `contentType` | Hướng dẫn giải mã bytes thành text | Giá trị sai làm parse thất bại hoặc lệch schema |
-| `messageId`/`correlationId` | Định danh/tracing hoặc request-reply | Không phải thẩm quyền để chọn Java class |
+| `__TypeId__` | Class/alias of the main object or element | Publisher can suggest an unexpected Java class |
+| `__ContentTypeId__` | Element type of a collection | A `List<?>` could contain elements of an unpermitted class |
+| `__KeyTypeId__` | Key type in a map | Could create unexpected key types or break mapping |
+| `contentType` | Wire content type, such as `application/json` | Publisher can spoof it to trigger an unintended converter |
+| `contentEncoding` or `contentType` charset | Hints how to decode bytes into text | Wrong values break parsing or skew schema handling |
+| `messageId`/`correlationId` | Correlation/tracing or request-reply | Not authority to select a Java class |
 
-Các header `__TypeId__` liên quan đến **Jackson mapping của Spring AMQP**, không phải quy tắc bắt buộc của AMQP 0.9.1. Producer viết bằng Go, Node.js hoặc Python có thể hoàn toàn không gửi các header đó. Vì vậy, dùng **tên Java class như một phần của protocol contract giữa các service** thường gây coupling và khó nâng cấp package.
+The `__TypeId__` headers belong to **Spring AMQP's Jackson mapping**, not mandatory AMQP 0-9-1 rules. Producers written in Go, Node.js, or Python may not emit those headers at all. Using **Java class names as part of the cross-service protocol contract** also creates tight coupling and makes package refactoring painful.
 
-Một hướng bền vững hơn là **event name + schema version**:
+A more durable approach is **event name + schema version**:
 
 ```json
 {
@@ -91,13 +91,13 @@ Một hướng bền vững hơn là **event name + schema version**:
 }
 ```
 
-`eventType` và `schemaVersion` là dữ liệu nghiệp vụ cần được **so khớp theo allow-list tường minh** với một DTO; chúng không được phép làm tham số cho `Class.forName(...)`.
+`eventType` and `schemaVersion` are business data that must be **matched against an explicit allow-list** to pick a DTO; they must never be passed into `Class.forName(...)`.
 
-## 4. Trusted packages bảo vệ chính xác điều gì?
+## 4. What Exactly Do Trusted Packages Protect?
 
-Spring AMQP cung cấp `DefaultJackson2JavaTypeMapper` (nhánh dùng Jackson 2) hoặc `DefaultJacksonJavaTypeMapper` (nhánh Jackson 3) để suy ra Java type từ thông tin trong `MessageProperties`.
+Spring AMQP provides `DefaultJackson2JavaTypeMapper` (Jackson 2 branch) or `DefaultJacksonJavaTypeMapper` (Jackson 3 branch) to infer a Java type from information in `MessageProperties`.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```java
 mapper.setTrustedPackages(
@@ -107,33 +107,33 @@ mapper.setTrustedPackages(
 );
 ```
 
-Khi cần **resolve class theo type headers**, mapper chỉ chấp nhận class phù hợp với package đã tin cậy, thay vì tùy ý tải class trong mọi package.
+When **resolving a class from type headers**, the mapper only accepts classes matching the trusted packages instead of loading classes from arbitrary packages.
 
-**Không dùng**:
+**Do not use**:
 
 ```java
-mapper.setTrustedPackages("*");  // Trust tất cả package: không nên dùng cho queue không đáng tin
+mapper.setTrustedPackages("*");  // Trust all packages: unsafe for untrusted queues
 ```
 
-Dấu `*` là cơ chế “tin tất cả” để tương thích trong một số kịch bản đặc biệt, không phải một giá trị tăng bảo mật.
+The `*` wildcard is a "trust everything" compatibility switch for special scenarios, not a security-enhancing setting.
 
-### 4.1. Trusted packages không phải tường lửa toàn năng
+### 4.1. Trusted Packages Are Not an All-Purpose Firewall
 
-| Hành vi | Trusted packages có chặn không? |
+| Behavior | Does trusted packages block it? |
 | --- | --- |
-| `__TypeId__` chỉ tới class nằm ngoài allow-list | **Có thể chặn tại bước resolve class từ headers** |
-| Publisher gửi JSON có `orderId` giả mạo nhưng dùng DTO hợp lệ | **Không**; cần xác thực nguồn và validate nghiệp vụ |
-| Payload cực lớn gây tiêu thụ bộ nhớ khi parse | **Không**; cần giới hạn size và depth |
-| Jackson `ObjectMapper` bật default typing/`@JsonTypeInfo` nguy hiểm trong **JSON body** | **Không bảo vệ toàn bộ**; cấu hình polymorphic deserialization là lớp khác |
-| Java native serialized object được giải mã bằng `SimpleMessageConverter` | **Không**; cần `allowedListPatterns` hoặc không dùng Java serialization |
-| Quản trị viên/broker hoặc tài khoản publisher bị xâm nhập | **Không**; cần network isolation, TLS, least privilege, audit |
-| Gửi lặp một event hợp lệ để cộng tiền hai lần | **Không**; cần idempotent consumer/inbox |
+| `__TypeId__` points to a class outside the allow-list | **Can block at header-to-class resolution** |
+| Publisher sends JSON with a forged `orderId` using a valid DTO | **No**; requires source authentication and business validation |
+| Huge payload causes memory exhaustion while parsing | **No**; requires size and depth limits |
+| Jackson `ObjectMapper` has unsafe default typing / `@JsonTypeInfo` inside **JSON body** | **Does not fully protect**; polymorphic deserialization is a separate layer |
+| Java native serialized object decoded by `SimpleMessageConverter` | **No**; requires `allowedListPatterns` or disabling Java serialization |
+| Compromised broker admin or publisher account | **No**; requires network isolation, TLS, least privilege, and auditing |
+| Replaying a valid event to credit an account twice | **No**; requires idempotent consumer/inbox |
 
-**Tùy phiên bản và constructor, giá trị mặc định trusted packages cần được xác minh bằng tài liệu/Javadoc của bản đang chạy.** Tài liệu reference mô tả giới hạn `java.lang`/`java.util`, trong khi có Javadoc constructor ghi nhận chế độ tin rộng hơn. Để tránh phụ thuộc khác biệt mặc định, **khai báo tập package được phép một cách tường minh** và viết test xác nhận class lạ bị từ chối.
+**Depending on version and constructor, default trusted packages must be verified in the docs/Javadoc of your exact version.** Reference docs describe defaults limited to `java.lang`/`java.util`, while certain constructor Javadocs note broader trust modes. To avoid relying on default differences, **declare the allowed package set explicitly** and write tests confirming unknown classes are rejected.
 
-### 4.2. Đừng mở rộng allow-list thành toàn bộ ứng dụng
+### 4.2. Do Not Widen the Allow-List to the Entire Application
 
-Cho phép cả `com.example.*` hoặc một package chứa entity/domain/internal infrastructure có thể không cần thiết. Nên tách DTO wire vào package nhỏ, chẳng hạn:
+Allowing all of `com.example.*` or packages holding entities/domain/internal infrastructure is unnecessary. Isolate wire DTOs into a small dedicated package, such as:
 
 ```text
 com.example.orders.messaging.dto
@@ -142,11 +142,11 @@ com.example.orders.messaging.dto
     PaymentCapturedV1
 ```
 
-Chỉ cho phép package này; không cho phép `com.example.orders.internal`, `com.example.orders.persistence` hay package chứa các object có side effect trong lifecycle. Dù DTO của bạn vô hại, một allow-list hẹp vẫn giảm vùng class có thể bị chọn ngoài ý muốn.
+Permit only this package; exclude `com.example.orders.internal`, `com.example.orders.persistence`, or packages with objects carrying lifecycle side effects. Even if your DTOs are harmless, a narrow allow-list shrinks the surface of classes that can be selected unexpectedly.
 
-## 5. TypePrecedence: INFERRED và TYPE_ID
+## 5. `TypePrecedence`: `INFERRED` vs. `TYPE_ID`
 
-Khi listener viết:
+When a listener is written as:
 
 ```java
 @RabbitListener(queues = "orders.placed.q")
@@ -155,47 +155,47 @@ public void onMessage(OrderPlacedV1 event) {
 }
 ```
 
-Spring AMQP có thể **suy luận kiểu `OrderPlacedV1` từ chữ ký method** rồi đưa thông tin này vào `MessageProperties.inferredArgumentType`.
+Spring AMQP can **infer the `OrderPlacedV1` type from the method signature** and place that info in `MessageProperties.inferredArgumentType`.
 
-Hai cách ưu tiên type:
+Two type precedence modes:
 
-| Chế độ | Quy tắc chính | Tác động bảo mật |
+| Mode | Main rule | Security impact |
 | --- | --- | --- |
-| `INFERRED` (thường là mặc định) | Nếu có kiểu tham số cụ thể được suy luận hợp lệ, ưu tiên kiểu đó hơn `__TypeId__` của publisher | Giảm phụ thuộc vào header mà sender tự chọn |
-| `TYPE_ID` | Ưu tiên kiểu được công bố trong type headers | Cần trust-list/alias mapping và validation chặt vì sender có nhiều ảnh hưởng hơn |
+| `INFERRED` (usually default) | If a valid concrete parameter type is inferred, prefer it over the publisher's `__TypeId__` | Reduces reliance on sender-chosen headers |
+| `TYPE_ID` | Prefer the type declared in type headers | Requires strict trust-list/alias mapping and validation since sender has more influence |
 
-**Ngoại lệ quan trọng:** mặc định inferred type chỉ thắng inbound header khi parameter type **cụ thể**, hoặc là kiểu được hạ tầng xử lý trong `java.util`. Nếu method nhận interface, abstract class, hoặc kiểu trong container không được suy luận đủ rõ, mapper có thể quay về sử dụng `__TypeId__` và các header liên quan.
+**Important exception:** by default, inferred type wins over inbound headers only when the parameter type is **concrete** (or a handled `java.util` container type). If the method takes an interface, abstract class, or container whose element type is not inferred clearly enough, the mapper may fall back to `__TypeId__` and related headers.
 
-Ví dụ:
+Example:
 
 ```java
-// Thích hợp khi mỗi queue mang một schema/DTO cụ thể
+// Suitable when each queue carries a concrete schema/DTO
 @RabbitListener(queues = "orders.placed.q")
 void onPlaced(OrderPlacedV1 event) { ... }
 
-// Cần thiết kế mapping đa hình; không tự tin type headers của publisher
+// Needs explicit polymorphic mapping; do not blindly trust publisher type headers
 @RabbitListener(queues = "orders.events.q")
 void onAnyOrderEvent(OrderEvent event) { ... } // interface OrderEvent
 ```
 
-Nếu nhận nhiều event type, ưu tiên **eventType + schemaVersion + một bảng ánh xạ tường minh**, hoặc các handler riêng đã xác thực contract, thay vì bật `TYPE_ID` và tin mọi tên class.
+When receiving multiple event types, prefer **eventType + schemaVersion + an explicit lookup table**, or separate contract-validated handlers, rather than enabling `TYPE_ID` and trusting arbitrary class names.
 
-### 5.1. Khi nào TYPE_ID có thể cần?
+### 5.1. When Might `TYPE_ID` Be Needed?
 
-Có trường hợp một listener nhận lớp base nhưng payload thực sự là subclass của nó. Lúc này nếu inferred concrete base class thắng, thông tin subclass có thể bị mất. Khi chuyển sang `TYPE_ID`:
+Sometimes a listener accepts a base class while the actual payload is a subclass. If the inferred concrete base class takes precedence, subclass information could be lost. When switching to `TYPE_ID`:
 
-- Chỉ chấp nhận một tập type alias/class có kiểm soát.
-- Không bật trust `*` chỉ để làm lỗi biến mất.
-- Test các lớp không được phép, cả `__ContentTypeId__` và `__KeyTypeId__`.
-- Kiểm tra Jackson polymorphism ở JSON body nếu DTO có `@JsonTypeInfo`.
+- Accept only a controlled set of type aliases/classes.
+- Never enable `*` trust just to make errors go away.
+- Test disallowed classes across `__TypeId__`, `__ContentTypeId__`, and `__KeyTypeId__`.
+- Audit Jackson polymorphism in the JSON body if DTOs use `@JsonTypeInfo`.
 
-**TypePrecedence là quy tắc chọn kiểu, không phải authentication hay authorization.** Một header nói `OrderPlacedV1` không chứng minh publisher được quyền tạo đơn hàng.
+**`TypePrecedence` is a type-selection rule, not authentication or authorization.** A header claiming `OrderPlacedV1` does not prove the publisher is authorized to create orders.
 
-## 6. Ví dụ an toàn với Spring AMQP 3.x (Jackson 2)
+## 6. Safe Example with Spring AMQP 3.x (Jackson 2)
 
-Phần này dùng Spring AMQP **3.x**, Java 17+, Jackson 2 (`com.fasterxml.jackson`) và `spring-boot-starter-amqp` theo thế hệ Boot tương thích. Với Spring AMQP **4.x**, sử dụng các class Jackson 3 ở phần 7.
+This section uses Spring AMQP **3.x**, Java 17+, Jackson 2 (`com.fasterxml.jackson`), and the matching Boot `spring-boot-starter-amqp`. For Spring AMQP **4.x**, use the Jackson 3 classes in Section 7.
 
-### 6.1. DTO chỉ chứa dữ liệu
+### 6.1. Data-Only DTO
 
 ```java
 package com.example.orders.messaging.dto;
@@ -209,9 +209,9 @@ public record OrderPlacedV1(
 ) {}
 ```
 
-DTO nên đơn giản: không chứa code thực thi trong constructor/setter, không tự gọi database hoặc API, và không nhúng class name vào field do bên ngoài có thể sửa. Sau khi parse, **validate** `eventId`/`orderId`, `total` và các invariant trước khi ghi DB.
+DTOs should stay simple: no executable side effects in constructors/setters, no direct database or API calls, and no class-name fields editable by external senders. After parsing, **validate** `eventId`/`orderId`, `total`, and invariants before writing to the DB.
 
-### 6.2. Converter Jackson 2 với allow-list tường minh
+### 6.2. Jackson 2 Converter with an Explicit Allow-List
 
 ```java
 package com.example.orders.messaging.config;
@@ -246,8 +246,8 @@ public class SafeJsonMessagingConfig {
                 new Jackson2JsonMessageConverter();
         converter.setJavaTypeMapper(typeMapper);
 
-        // Khi không có contentType hoặc là application/octet-stream,
-        // không mặc định coi bytes là JSON.
+        // When contentType is missing or application/octet-stream,
+        // do not assume bytes are JSON by default.
         converter.setAssumeSupportedContentType(false);
         return converter;
     }
@@ -277,15 +277,15 @@ public class SafeJsonMessagingConfig {
 }
 ```
 
-**Điểm cần hiểu chính xác:**
+**Points to understand precisely:**
 
-1. `setTrustedPackages(...)` giới hạn package khi mapper cần resolve class từ type headers; không phải validation của toàn bộ nội dung JSON.
-2. `TypePrecedence.INFERRED` giúp listener nhận DTO cụ thể không phải chọn class bằng `__TypeId__` từ publisher.
-3. `setAssumeSupportedContentType(false)` khiến converter **không tự coi** `application/octet-stream` hoặc thiếu content type là JSON. Với content type không hỗ trợ, converter có thể trả lại `byte[]`; không được hiểu rằng method này tự động reject mọi message sai content type. Khi cần bắt buộc `application/json`, kiểm tra ở **đường vào trước bước chuyển đổi** như phần 8.
-4. Shared converter được gắn rõ cho cả `RabbitTemplate` và listener factory. Nếu dùng Boot autoconfiguration, cần xác minh Bean converter và những template/container tự động có nhận bean đó hay không.
-5. Không đặt mapper `TYPE_ID` và không mở trusted package `*` chỉ để message từ một publisher không tương thích ngừng báo lỗi; cần sửa contract/schemas đúng cách.
+1. `setTrustedPackages(...)` restricts packages when the mapper needs to resolve a class from type headers; it is not full validation of the entire JSON payload.
+2. `TypePrecedence.INFERRED` lets a listener receiving a concrete DTO avoid picking the class via the publisher's `__TypeId__`.
+3. `setAssumeSupportedContentType(false)` stops the converter from **assuming** `application/octet-stream` or a missing content type is JSON. For unsupported content types, the converter may return `byte[]`; do not assume this method automatically rejects every wrong content type. When `application/json` must be enforced, check at the **entry point before conversion** as shown in Section 8.
+4. The shared converter is explicitly wired to both `RabbitTemplate` and the listener factory. If relying on Boot auto-configuration, verify whether the converter bean is actually picked up by auto-configured templates and containers.
+5. Never set mapper precedence to `TYPE_ID` or widen trusted packages to `*` just to silence errors from an incompatible publisher; fix the contract/schemas properly.
 
-### 6.3. Queue, DLX và publisher
+### 6.3. Queues, DLX, and Publisher
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -367,9 +367,9 @@ class OrderEventPublisher {
 }
 ```
 
-Jackson converter thường đặt `contentType=application/json` và thêm type metadata tương ứng khi publish object. **Không coi việc producer gửi `__TypeId__` là bằng chứng xác thực về class.** Kiểu được chấp nhận do consumer contract quyết định.
+The Jackson converter normally sets `contentType=application/json` and adds corresponding type metadata when publishing objects. **Never treat a producer sending `__TypeId__` as authentication of the class.** Accepted types are decided by the consumer's contract.
 
-### 6.4. Listener nhận DTO cụ thể
+### 6.4. Listener Receiving a Concrete DTO
 
 ```java
 import com.example.orders.messaging.dto.OrderPlacedV1;
@@ -398,21 +398,21 @@ class SafeOrderListener {
                     "Invalid OrderPlacedV1 business contract");
         }
 
-        // Phương thức ghi DB dùng idempotency key theo event/order.
+        // Method persists to DB using an idempotency key per event/order.
         orderService.applyOnce(event);
     }
 }
 ```
 
-Ở đây `OrderService` là service nghiệp vụ của dự án, cần lưu ID và tác dụng vào database một cách nguyên tử. Listener đồng bộ hoàn tất thành công thì container `AUTO` có thể ack; khi parse/validate thất bại, cần reject/nack đúng chính sách.
+Here `OrderService` is the project's business service that atomically records the event ID and applies database effects. When the synchronous listener returns cleanly, the `AUTO` container can ack; when parsing/validation fails, reject/nack according to policy.
 
-**Chú ý thời điểm conversion lỗi:** nếu type header trỏ tới class không được phép và mapper thực sự cần resolve header đó, lỗi thường xảy ra **trước khi method `onOrderPlaced` được gọi**. `try/catch` nằm trong method listener sẽ **không bắt được lỗi của MessageConverter trước invocation**. Cần cấu hình error handler của container, DLX/DLQ và kiểm tra hành vi thực tế theo version.
+**Watch when conversion errors occur:** if a type header points to a disallowed class and the mapper resolves that header, the failure happens **before `onOrderPlaced` is invoked**. A `try/catch` inside the listener method **will not catch pre-invocation `MessageConverter` errors**. Configure the container error handler and DLX/DLQ, and verify exact behavior for your version.
 
-Một số lỗi conversion được `ConditionalRejectingErrorHandler` xem là lỗi fatal và reject không requeue; đừng mặc định **mọi exception** đều tự tới DLQ. Phải khai báo DLX, phân loại lỗi và kiểm tra message đi đúng nhánh.
+Some conversion errors are treated as fatal by `ConditionalRejectingErrorHandler` and rejected without requeuing; never assume **every exception** automatically lands in a DLQ. Declare the DLX, classify errors, and verify messages follow the intended branch.
 
-## 7. Phiên bản 4.x: Jackson 3 và tên class mới
+## 7. Version 4.x: Jackson 3 and New Class Names
 
-Spring AMQP **4.0** giới thiệu converter dựa trên **Jackson 3**:
+Spring AMQP **4.0** introduces converters built on **Jackson 3**:
 
 | Spring AMQP 3.x (Jackson 2) | Spring AMQP 4.x (Jackson 3) |
 | --- | --- |
@@ -421,9 +421,9 @@ Spring AMQP **4.0** giới thiệu converter dựa trên **Jackson 3**:
 | `Jackson2JavaTypeMapper.TypePrecedence` | `JacksonJavaTypeMapper.TypePrecedence` |
 | `com.fasterxml.jackson.databind.*` | `tools.jackson.databind.*` |
 
-Một số lớp cũ còn được đánh dấu deprecated-for-removal trong 4.0, nhưng mã mới nên dùng API Jackson 3 thay vì trộn các mapper từ hai thế hệ.
+Some legacy classes are marked deprecated-for-removal in 4.0, so new code should use the Jackson 3 APIs instead of mixing mappers from two generations.
 
-Ví dụ bean converter tương đương trên **Spring AMQP 4.0+**:
+Equivalent converter bean on **Spring AMQP 4.0+**:
 
 ```java
 import org.springframework.amqp.support.converter.DefaultJacksonJavaTypeMapper;
@@ -453,15 +453,15 @@ JacksonJsonMessageConverter secureJackson3Converter() {
 }
 ```
 
-Bean này là **phương án thay thế** `safeJsonConverter()` ở phần 6.2, không phải một converter thứ hai cần dùng đồng thời. Áp dụng vào `RabbitTemplate` và listener factory cùng loại. Khi nâng cấp cần xác nhận dependency Jackson, cấu hình `ObjectMapper` và các module custom serializer/deserializer vì Jackson 3 có namespace khác.
+This bean is a **replacement** for `safeJsonConverter()` in Section 6.2, not a second converter to run concurrently. Wire it to matching `RabbitTemplate` and listener factories. When upgrading, check Jackson dependencies, `ObjectMapper` setup, and custom serializer/deserializer modules because Jackson 3 uses a different package namespace.
 
-**Đừng suy luận chế độ trusted packages mặc định chỉ từ constructor hoặc bài blog về version khác.** Cấu hình hẹp như ví dụ và viết unit test về header không được phép là cách dễ kiểm chứng hơn.
+**Do not deduce default trusted-package behavior solely from a constructor or a blog post about another version.** Explicit narrow configuration like the example plus unit tests for disallowed headers are much easier to verify.
 
-## 8. Mô hình an toàn hơn: nhận bytes, xác thực envelope, parse vào DTO cố định
+## 8. A Safer Pattern: Receive Bytes, Validate Envelope, Parse into Fixed DTO
 
-Với nguồn ít tin cậy, queue có nhiều publisher hoặc yêu cầu chặn nghiêm ngặt các header, cách rõ nhất là **không dùng type headers để quyết định Java class**. Listener nhận raw `org.springframework.amqp.core.Message` rồi parse JSON thành **một DTO cụ thể đã được chọn trước theo queue/contract**.
+For lower-trust sources, multi-publisher queues, or strict header enforcement, the clearest approach is **never using type headers to pick Java classes**. The listener receives a raw `org.springframework.amqp.core.Message` and parses JSON into **one fixed DTO chosen beforehand by queue/contract**.
 
-Ví dụ này dùng Jackson 2 (Spring Boot 3.x) để minh họa ý tưởng; với Jackson 3, thay bằng `tools.jackson.databind.json.JsonMapper` và các exception tương ứng.
+This example uses Jackson 2 (Spring Boot 3.x) to illustrate the pattern; with Jackson 3, substitute `tools.jackson.databind.json.JsonMapper` and corresponding exceptions.
 
 ```java
 import com.example.orders.messaging.dto.OrderPlacedV1;
@@ -477,8 +477,8 @@ class StrictJsonOrderListener {
 
     private static final int MAX_BODY_BYTES = 64 * 1024;
 
-    // Mapper dành riêng cho DTO message;
-    // KHÔNG kích hoạt default typing theo tên class trong payload.
+    // Dedicated mapper for message DTOs;
+    // DO NOT enable default typing from class names in payloads.
     private final ObjectMapper mapper = new ObjectMapper();
     private final OrderService orderService;
 
@@ -522,28 +522,28 @@ class StrictJsonOrderListener {
                     "Invalid event fields");
         }
 
-        // Chỉ một DTO cụ thể được parse, không dùng __TypeId__.
+        // Only one concrete DTO is parsed, ignoring __TypeId__.
         orderService.applyOnce(event);
     }
 }
 ```
 
-**Chỉ dùng một listener trong hai phương án**: `SafeOrderListener` của phần 6 và `StrictJsonOrderListener` ở phần 8 là **hai cách thay thế nhau**. Nếu chạy đồng thời trên cùng queue, RabbitMQ sẽ phân phối message cạnh tranh, không phải cùng message đi qua hai lớp kiểm tra.
+**Use only one of the two listener options**: `SafeOrderListener` in Section 6 and `StrictJsonOrderListener` in Section 8 are **alternatives**. Running both on the same queue makes RabbitMQ compete-deliver messages between them rather than passing each message through two checks.
 
-Lợi ích của kiểu raw-parse:
+Benefits of raw parsing:
 
-- Bỏ qua `__TypeId__`, `__ContentTypeId__`, `__KeyTypeId__` khi chọn DTO.
-- Kiểm soát `contentType` trước khi parse; không vô tình nhận bytes của Java serialization.
-- Có thể chặn body quá lớn trước khi Jackson cấp phát nhiều object.
-- Dễ kiểm tra schemaVersion, tenant, signature và identity trước khi thực hiện nghiệp vụ.
+- Ignores `__TypeId__`, `__ContentTypeId__`, and `__KeyTypeId__` when choosing the DTO.
+- Enforces `contentType` prior to parsing; never accidentally accepts Java-serialized bytes.
+- Rejects oversized bodies before Jackson allocates large object graphs.
+- Makes it straightforward to validate `schemaVersion`, tenant, signatures, and identity before business logic runs.
 
-**Giới hạn:** kiểm tra body size tại listener không thay thế giới hạn **message size tại broker/gateway**, vì bytes đã được broker chuyển tới JVM. Ngoài byte size cần giới hạn độ sâu JSON, kích thước chuỗi/mảng, số trường, và tránh default typing/polymorphic deserialization không kiểm soát. Đối với multi-tenant, tenantId trong body/header không tự là chứng chỉ nguồn; cần xác thực và ủy quyền theo identity của publisher.
+**Limitations:** body size checks in the listener do not replace **broker/gateway message size limits**, because the bytes have already been delivered to the JVM. Beyond byte length, constrain JSON nesting depth, string/array sizes, and field counts, and avoid uncontrolled default typing or polymorphic deserialization. For multi-tenant systems, a `tenantId` in the body/header is not proof of origin; authenticate and authorize based on publisher identity.
 
-## 9. Trường hợp cần nhiều event type: alias mapping thay cho Java FQCN
+## 9. When Multiple Event Types Are Needed: Alias Mapping Instead of Java FQCNs
 
-Một số hệ thống dùng một queue cho nhiều event. Khi đó có thể dùng schema registry hoặc **type aliases tường minh** thay cho tên class Java trần trong header.
+Some systems share one queue across multiple events. In that case, use a schema registry or **explicit type aliases** instead of raw Java class names in headers.
 
-Ví dụ mapping:
+Example mapping:
 
 ```text
 Header contract:
@@ -555,7 +555,7 @@ Server-side mapping:
   ("order.cancelled", 1) -> OrderCancelledV1.class
 ```
 
-Cấu trúc pseudocode an toàn:
+Safe pseudocode structure:
 
 ```java
 switch (eventType + ":" + schemaVersion) {
@@ -565,9 +565,9 @@ switch (eventType + ":" + schemaVersion) {
 }
 ```
 
-Giá trị từ publisher chỉ được **so khớp** với các khóa đã biết, không ghép thành tên class hoặc truyền vào `Class.forName`.
+Values from the publisher are **matched only against known keys**, never concatenated into class names or passed to `Class.forName`.
 
-Spring AMQP còn hỗ trợ `setIdClassMapping(Map<String, Class<?>>)` trên type mapper (hoặc `DefaultClassMapper`), dùng alias như `orderPlacedV1` thay cho FQCN ở `__TypeId__`. Ví dụ trên Spring AMQP 3.x:
+Spring AMQP also supports `setIdClassMapping(Map<String, Class<?>>)` on type mappers (or `DefaultClassMapper`), using aliases like `orderPlacedV1` instead of FQCNs in `__TypeId__`. Example on Spring AMQP 3.x:
 
 ```java
 DefaultJackson2JavaTypeMapper mapper =
@@ -588,26 +588,26 @@ mapper.setIdClassMapping(
 );
 ```
 
-**Lưu ý bảo mật:** alias mapping và trusted packages không mặc nhiên biến một mapper tổng quát thành **chỉ-cho-phép-đúng-hai-type** trong mọi nhánh xử lý. Một số mapper vẫn có cơ chế nhận Java FQCN hoặc fallback từ inferred types. Nếu yêu cầu **allow-list chính xác từng event**, hãy tự kiểm tra alias trước khi chọn DTO như phần raw-parse, hoặc triển khai type mapper custom **từ chối mọi ID không có trong bảng mapping**.
+**Security note:** alias mapping and trusted packages do not automatically turn a general-purpose mapper into **strictly-only-these-two-types** in every code path. Some mappers still accept Java FQCNs or fall back to inferred types. If an **exact per-event allow-list** is required, inspect the alias yourself before selecting the DTO as in raw parsing, or implement a custom type mapper that **rejects any ID missing from the mapping table**.
 
-Đừng cho rằng `setIdClassMapping` tự kiểm chứng quyền của producer gửi event đó. Publisher A có thể gửi alias hợp lệ nhưng **không được phép** phát sự kiện tương ứng; authorization phải tách riêng.
+Do not assume `setIdClassMapping` verifies whether a producer is authorized to emit that event. Publisher A could send a valid alias it is **not permitted** to emit; authorization must be handled separately.
 
-## 10. Rủi ro riêng: Java native serialization
+## 10. Separate Risk: Java Native Serialization
 
-`SimpleMessageConverter` — converter mặc định thường gặp khi không cấu hình khác — hỗ trợ:
+`SimpleMessageConverter`—the common default converter when none is configured—supports:
 
-- `text/*`: chuyển bytes thành `String`.
-- `application/octet-stream` hoặc kiểu khác: thường giữ `byte[]`.
-- `application/x-java-serialized-object`: có thể thực hiện **Java native deserialization** nếu cơ chế security filter cho phép.
-- Khi gửi một object implement `Serializable`: có thể tự phát ra Java-serialized payload.
+- `text/*`: converts bytes to `String`.
+- `application/octet-stream` or other types: usually leaves `byte[]`.
+- `application/x-java-serialized-object`: can perform **Java native deserialization** if security filters allow.
+- When sending an object implementing `Serializable`: can automatically produce a Java-serialized payload.
 
-Java native serialization có lịch sử rủi ro liên quan **gadget chains** nếu dữ liệu đến từ nguồn không được tin cậy. **Đừng dùng Java object serialization làm định dạng message công khai hoặc liên service**. Dùng JSON với DTO cố định, Protobuf hoặc schema có kiểm soát sẽ tốt hơn cho tính tương thích và phân tách code.
+Java native serialization has a long history of **gadget chain** risks when input comes from untrusted sources. **Never use Java object serialization as a public or cross-service message format.** Using JSON with fixed DTOs, Protobuf, or governed schemas is far better for compatibility and code isolation.
 
-### 10.1. Allowed list cho Java serialization khác trusted packages của JSON
+### 10.1. Allowed List for Java Serialization Differs from JSON Trusted Packages
 
-Spring AMQP có interface `AllowedListDeserializingMessageConverter` và thuộc tính `allowedListPatterns` để giới hạn class có thể được giải tuần tự bởi `SimpleMessageConverter` hoặc `SerializerMessageConverter`.
+Spring AMQP provides `AllowedListDeserializingMessageConverter` and `allowedListPatterns` to constrain classes deserializable by `SimpleMessageConverter` or `SerializerMessageConverter`.
 
-Ví dụ **chỉ nếu hệ thống legacy buộc phải đọc Java serialized object trong phạm vi hoàn toàn tin cậy**:
+Example **only if a legacy system is forced to read Java-serialized objects in a fully trusted scope**:
 
 ```java
 import org.springframework.amqp.support.converter.SimpleMessageConverter;
@@ -622,99 +622,99 @@ legacyConverter.setAllowedListPatterns(java.util.List.of(
 ));
 ```
 
-Lưu ý:
+Notes:
 
-1. **Đây không phải cấu hình được đề nghị cho message đến từ nguồn không tin cậy**. Ngay cả khi có allow-list, việc giữ Java serialization vẫn gây coupling và có thể còn rủi ro tùy lớp được cho phép.
-2. Mẫu allow-list cho Java deserialization **không giống** danh sách package của Jackson. Đừng nghĩ một `setTrustedPackages` bên JSON sẽ chặn nội dung `application/x-java-serialized-object` ở `SimpleMessageConverter`.
-3. Tài liệu Spring AMQP hiện hành ghi **allow-list mặc định trống, không class nào được cho phép**; hành vi thực tế ở **các phiên bản cũ** từng khác. Phải kiểm tra bản đang chạy và có regression test, không suy đoán mặc định.
-4. Tránh bật biến `SPRING_AMQP_DESERIALIZATION_TRUST_ALL` hoặc system property `spring.amqp.deserialization.trust.all=true` trong production. Chúng mở rộng việc tin tưởng vào Java deserialization và làm suy yếu phòng vệ.
-5. Nếu ứng dụng **không cần Java serialized payload**, chặn `contentType=application/x-java-serialized-object` từ lúc ingress và dùng converter chỉ hỗ trợ format hợp đồng.
+1. **This is not a recommended setup for messages from untrusted sources.** Even with an allow-list, retaining Java serialization creates tight coupling and potential risks depending on allowed classes.
+2. Allow-list patterns for Java deserialization **are not the same** as Jackson's trusted packages list. Never assume `setTrustedPackages` on the JSON mapper blocks `application/x-java-serialized-object` in `SimpleMessageConverter`.
+3. Current Spring AMQP documentation states the **allow-list defaults to empty, allowing no classes**; actual behavior in **older versions** used to differ. Verify your running version and add regression tests rather than guessing defaults.
+4. Avoid enabling `SPRING_AMQP_DESERIALIZATION_TRUST_ALL` or system property `spring.amqp.deserialization.trust.all=true` in production. They broaden trust in Java deserialization and weaken defenses.
+5. If the application **does not need Java-serialized payloads**, block `contentType=application/x-java-serialized-object` at ingress and use a converter supporting only contracted formats.
 
-### 10.2. ContentTypeDelegatingMessageConverter cần kiểm tra fallback
+### 10.2. `ContentTypeDelegatingMessageConverter` Requires Checking Fallbacks
 
-`ContentTypeDelegatingMessageConverter` có thể chọn converter theo `contentType`. Nếu không có delegate phù hợp, hành vi mặc định có thể **fallback sang `SimpleMessageConverter`**. Đây là điểm dễ bị bỏ qua: một người nghĩ “chỉ cấu hình JSON” nhưng message gắn content type khác lại đi qua nhánh hỗ trợ Java serialization.
+`ContentTypeDelegatingMessageConverter` selects a converter by `contentType`. When no matching delegate exists, default behavior may **fall back to `SimpleMessageConverter`**. This is easy to overlook: someone thinks "we only configured JSON", yet a message with a different content type routes into a branch supporting Java serialization.
 
-Với queue chỉ dành cho `application/json`, hãy:
+For queues restricted to `application/json`:
 
-- Định nghĩa chính sách chấp nhận content type **trước conversion** nếu cần strict mode.
-- Không cho delegate ngoài dự kiến dùng Java native deserialization.
-- Dùng raw `Message` + explicit JSON DTO hoặc converter custom từ chối unsupported type.
-- Kiểm thử `null`, thiếu content type, `application/octet-stream`, `application/x-java-serialized-object` và MIME type không biết.
+- Define a content-type acceptance policy **before conversion** if strict mode is needed.
+- Never allow unexpected delegates to use Java native deserialization.
+- Use raw `Message` + explicit JSON DTOs or a custom converter that rejects unsupported types.
+- Test `null`, missing content type, `application/octet-stream`, `application/x-java-serialized-object`, and unknown MIME types.
 
-**Đặt `setAssumeSupportedContentType(false)` trên Jackson converter không hoàn toàn tương đương với “strict reject”.** Khi type không khớp, converter có thể trả `byte[]` để tầng sau xử lý; cần kiểm soát toàn bộ pipeline.
+**Setting `setAssumeSupportedContentType(false)` on the Jackson converter is not fully equivalent to a "strict reject".** When the type does not match, the converter may return `byte[]` for downstream handling; control the entire pipeline.
 
-## 11. Jackson polymorphism: lớp tấn công không nằm trong __TypeId__
+## 11. Jackson Polymorphism: An Attack Surface Outside `__TypeId__`
 
-Một đối tượng JSON có thể chứa metadata kiểu ngay trong body khi ứng dụng bật Jackson polymorphism, ví dụ `@JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)` hoặc global default typing. Trong trường hợp đó, loại class được chọn có thể đến từ **JSON body**, không phải header Spring `__TypeId__`.
+A JSON object can carry type metadata directly inside the body when Jackson polymorphism is enabled, such as `@JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)` or global default typing. In that case, the selected class can come from the **JSON body**, not the Spring `__TypeId__` header.
 
-Vì vậy:
+Therefore:
 
-- Không bật `ObjectMapper.activateDefaultTyping(...)` với policy rộng trên payload không tin cậy.
-- Nếu bắt buộc dùng đa hình, hạn chế subtype bằng `PolymorphicTypeValidator` / explicit `@JsonSubTypes` và test từng subtype được phép; kiểm tra API theo Jackson 2/3.
-- DTO inbound nên chỉ biểu diễn dữ liệu đơn giản, không chứa hành vi ngoài cần thiết.
-- Không dùng `@JsonTypeInfo(use = Id.CLASS)` một cách mặc định trong contract công khai, vì làm rò tên class Java và tăng coupling.
-- Luôn cập nhật Jackson và các dependency parser; trusted packages không vá được mọi lỗ hổng trong thư viện.
+- Never enable `ObjectMapper.activateDefaultTyping(...)` with a permissive policy on untrusted payloads.
+- If polymorphism is strictly required, restrict subtypes with `PolymorphicTypeValidator` / explicit `@JsonSubTypes` and test every allowed subtype; verify APIs per Jackson 2/3.
+- Inbound DTOs should represent plain data only, without unnecessary behavior.
+- Avoid `@JsonTypeInfo(use = Id.CLASS)` by default in public contracts, as it leaks Java class names and increases coupling.
+- Keep Jackson and parser dependencies up to date; trusted packages cannot patch library-level vulnerabilities.
 
-**Ranh giới bảo vệ khác nhau:**
+**Distinct defense boundaries:**
 
 ```text
 AMQP headers __TypeId__
     -> Spring DefaultJackson...JavaTypeMapper + trustedPackages
 
-JSON body với polymorphic type metadata
+JSON body with polymorphic type metadata
     -> Jackson ObjectMapper + PolymorphicTypeValidator / explicit subtype mapping
 
 Java native serialized bytes
     -> SimpleMessageConverter / SerializerMessageConverter + allowedListPatterns
 ```
 
-Ba cơ chế này **không thể dùng thay thế cho nhau**.
+These three mechanisms **cannot substitute for one another**.
 
-## 12. Retry, dead-letter và log khi gặp message đáng ngờ
+## 12. Retries, Dead-Lettering, and Logging on Suspicious Messages
 
-Không để dữ liệu không thể chuyển đổi tạo **vòng lặp requeue vô hạn**. Đối với JSON sai schema, class không được trust, kích thước quá lớn hoặc content type không cho phép:
+Never let unconvertible data cause an **infinite requeue loop**. For malformed JSON, untrusted classes, oversized bodies, or disallowed content types:
 
-1. Ghi metric `message_conversion_rejected_total` theo **queue, lý do đã chuẩn hóa và schemaVersion**.
-2. Log correlation/event ID và nguyên nhân ở mức đủ điều tra; tránh in body nguyên bản, secret hoặc toàn bộ type header không kiểm soát.
-3. Reject không requeue khi lỗi không thể tự khắc phục; nếu queue có DLX/DLQ thì message có thể chuyển đến khu vực cách ly để kiểm tra.
-4. Với lỗi DB/API tạm thời, dùng retry giới hạn và backoff; không gộp lỗi nghiệp vụ với lỗi parse/type.
-5. Kiểm soát quyền đọc DLQ, tuổi lưu, cách replay và trách nhiệm xử lý, vì DLQ cũng có thể chứa payload nhạy cảm/độc hại.
+1. Record metric `message_conversion_rejected_total` tagged by **queue, normalized reason, and schemaVersion**.
+2. Log correlation/event IDs and causes with enough detail to investigate; avoid logging raw bodies, secrets, or unvalidated raw type headers.
+3. Reject without requeuing for non-recoverable errors; if the queue has a DLX/DLQ, messages move to quarantine for inspection.
+4. For transient DB/API errors, use bounded retries with backoff; never lump business errors together with parse/type failures.
+5. Govern DLQ read access, retention age, replay procedures, and ownership, since DLQs can hold sensitive or malicious payloads.
 
-Spring AMQP thường dùng `ConditionalRejectingErrorHandler` trong listener container; các lỗi conversion nghiêm trọng có thể được phân loại là fatal và không requeue. Tuy nhiên, việc một exception có được phân loại như vậy, có đi vào DLQ hay không còn phụ thuộc **version, error handler, `defaultRequeueRejected` và DLX thực tế**. Bài học không giả định tất cả lỗi conversion đều có một kết quả mặc định như nhau.
+Spring AMQP commonly uses `ConditionalRejectingErrorHandler` in listener containers; severe conversion errors can be classified as fatal and not requeued. However, whether an exception is classified that way or lands in a DLQ depends on **version, error handler, `defaultRequeueRejected`, and actual DLX config**. Do not assume all conversion errors share one default outcome.
 
-### 12.1. Đừng xử lý DLQ bằng bộ giải tuần tự rộng hơn
+### 12.1. Never Inspect DLQs with a Broader Deserializer
 
-Nếu DLQ chứa message bị từ chối vì `__TypeId__` nguy hiểm, một công cụ replay tự động dùng `trustedPackages("*")` để “đọc cho dễ” có thể trở thành điểm tấn công thứ hai.
+If a DLQ holds a message rejected for a dangerous `__TypeId__`, an automated replay tool configured with `trustedPackages("*")` "for easy reading" can become a second attack vector.
 
-Workflow an toàn:
+Safe workflow:
 
-- Lưu/hiển thị payload như **bytes hoặc text đã escape**, không giải tuần tự thành class tùy ý.
-- Chỉ cho phép người có quyền duyệt loại message và đích replay.
-- Nếu replay, phát lại sau khi sửa hợp đồng/sanitization và vẫn giữ event ID để consumer xử lý lặp an toàn.
-- Tách hẳn quyền publish tới queue nhạy cảm khỏi quyền chỉ đọc metrics.
+- Store/display payloads as **bytes or escaped text**, never deserializing into arbitrary classes.
+- Allow only authorized operators to review message types and replay targets.
+- When replaying, republish only after fixing contracts/sanitizing and keep the event ID so consumers handle duplicates safely.
+- Separate permission to publish to sensitive queues from read-only metrics access.
 
-## 13. Bộ kiểm thử bảo mật cần chạy
+## 13. Security Test Suite to Execute
 
-Các bài test dưới đây nên chạy trong môi trường cô lập, tạo các message JSON/headers lành tính nhưng **mô phỏng metadata không tin cậy**; không cần sử dụng gadget payload hay khai thác thực tế.
+Run the following tests in an isolated environment using benign JSON/headers that **simulate untrusted metadata**; there is no need for real gadget payloads or live exploits.
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| JSON hợp lệ, type header khớp DTO được phép | Chuyển đổi thành công, validation và nghiệp vụ chạy |
-| JSON hợp lệ, `__TypeId__` là class ngoài package cho phép | Khi mapper đọc header, phải từ chối; không tạo object lạ |
-| JSON hợp lệ, `__TypeId__` giả nhưng listener nhận DTO cụ thể `INFERRED` | Listener có thể dùng DTO inferred; phải xác minh đã không lấy class từ header |
-| Listener nhận interface/abstract với header không tin cậy | Không fallback sang class tùy ý |
-| List/Map có `__ContentTypeId__`/`__KeyTypeId__` ngoài allow-list | Từ chối khi type mapper sử dụng các header đó |
-| Thiếu `contentType` hoặc `application/octet-stream` | Theo chính sách strict phải không xử lý như JSON hợp lệ |
-| `application/x-java-serialized-object` từ publisher lạ | Bị chặn hoặc Java deserializer an toàn từ chối |
-| JSON cực lớn / nhiều phần tử / nested quá sâu | Bị chặn bởi giới hạn phù hợp; không gây memory pressure quá mức |
-| JSON hợp lệ nhưng `total < 0` | Từ chối do validation nghiệp vụ, không commit |
-| Cùng event hợp lệ bị gửi lại sau reconnect | Consumer idempotent không tạo side effect trùng |
-| Lỗi conversion trước method listener | Container error handler và DLQ hoạt động như đã cấu hình |
-| Metadata giả mạo `eventType` hoặc tenantId | Bị chặn bởi allow-list schema và authorization, không chỉ class mapping |
+| Valid JSON, type header matches permitted DTO | Conversion succeeds; validation and business logic run |
+| Valid JSON, `__TypeId__` names a class outside trusted packages | When mapper reads the header, it rejects; no unexpected object is created |
+| Valid JSON, spoofed `__TypeId__`, listener takes concrete `INFERRED` DTO | Listener uses inferred DTO; verify header class was not instantiated |
+| Listener takes interface/abstract type with untrusted header | Does not fall back to an arbitrary class |
+| List/Map with `__ContentTypeId__`/`__KeyTypeId__` outside allow-list | Rejected when type mapper resolves those headers |
+| Missing `contentType` or `application/octet-stream` | Under strict policy, not processed as valid JSON |
+| `application/x-java-serialized-object` from unknown publisher | Blocked or rejected by safe Java deserializer |
+| Huge JSON / excessive elements / overly deep nesting | Blocked by configured limits without excessive memory pressure |
+| Valid JSON with `total < 0` | Rejected by business validation without committing |
+| Same valid event re-sent after reconnect | Idempotent consumer prevents duplicate side effects |
+| Pre-invocation conversion error before listener method | Container error handler and DLQ behave as configured |
+| Spoofed `eventType` or `tenantId` metadata | Blocked by schema allow-list and authorization, not just class mapping |
 
-### 13.1. Unit test tập trung vào mapper Spring AMQP 3.x
+### 13.1. Unit Test Focused on the Spring AMQP 3.x Mapper
 
-Ví dụ dưới đây **không dùng listener có inferredArgumentType**, để kiểm tra rõ ràng trường hợp mapper phải resolve type header:
+The example below **does not use a listener with `inferredArgumentType`**, specifically to test the case where the mapper must resolve the type header:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -754,56 +754,56 @@ class TrustedTypeHeadersTest {
 }
 ```
 
-Test này kiểm tra một tình huống **resolve header**. Trong project, nên bổ sung assertion cụ thể cho exception type và message theo phiên bản library đang dùng. Nếu listener method nhận một DTO concrete và dùng `INFERRED`, type header có thể không được dùng; **không được lấy kết quả test kiểu đó để kết luận trusted packages đã bị vô hiệu hóa**.
+This test exercises a **header-resolution** scenario. In a real project, add specific assertions on exception type and message for your library version. If a listener method takes a concrete DTO and uses `INFERRED`, the type header might not be consulted; **never conclude from that kind of test that trusted packages are disabled**.
 
-### 13.2. Kiểm thử tích hợp với RabbitMQ
+### 13.2. Integration Testing with RabbitMQ
 
-1. Bật RabbitMQ test container, topology queue + DLQ như phần 6.
-2. Gửi một event JSON đúng schema qua `RabbitTemplate`, chờ được xử lý.
-3. Gửi lại cùng event ID; kiểm tra idempotency.
-4. Gửi message với header type lạ, content type sai và body quá cỡ; quan sát container error handler.
-5. Xác minh message lỗi không được commit nghiệp vụ, được reject đúng nhánh và có thể xuất hiện ở DLQ khi DLX đã cấu hình.
-6. Gửi burst message độc hại dạng invalid JSON để kiểm tra heap, log rate và không bị redelivery storm.
-7. Lặp lại trên version Spring AMQP mục tiêu (3.x hay 4.x), vì converter và default có thể thay đổi khi nâng cấp.
+1. Start a RabbitMQ test container with the queue + DLQ topology from Section 6.
+2. Send a schema-valid JSON event via `RabbitTemplate` and wait for processing.
+3. Resend the same event ID; verify idempotency.
+4. Send messages with an unknown type header, wrong content type, and oversized body; observe the container error handler.
+5. Confirm invalid messages are not business-committed, are rejected along the right branch, and appear in the DLQ when DLX is configured.
+6. Send a burst of invalid JSON payloads to check heap usage, log rate, and absence of redelivery storms.
+7. Repeat on your target Spring AMQP version (3.x or 4.x), since converters and defaults can change across upgrades.
 
-Không xem các tình huống này là **đã được chạy** chỉ vì bài có mã kiểm thử. Phải thực thi và lưu kết quả trong pipeline QA riêng.
+Never treat these scenarios as **already executed** simply because test code appears in the lesson. Execute them and store results in a dedicated QA pipeline.
 
-## 14. Phòng vệ nhiều lớp ở mức broker và hệ thống
+## 14. Defense in Depth at Broker and System Level
 
-Trusted packages là một chốt bảo vệ **bên trong JVM**. Một hệ thống messaging đáng tin cậy còn cần:
+Trusted packages are a safeguard **inside the JVM**. A reliable messaging system also needs:
 
-- **Virtual host và permission tối thiểu:** publisher chỉ có quyền write vào exchange cần thiết; consumer chỉ có quyền read từ queue; quyền configure topology giao cho admin/deployment riêng khi có thể.
-- **TLS và quản lý credential:** bảo vệ đường truyền và rotation secret; tránh dùng tài khoản `guest`/credential chung từ bên ngoài.
-- **Network segmentation:** chỉ cho các service được phép kết nối tới broker/port cụ thể; giới hạn đường vào Management UI.
-- **Message size, quotas và resource limits:** giới hạn payload ở producer, broker và consumer; theo dõi queue depth, disk/memory alarms, prefetch, concurrent consumers.
-- **Schema version và validation:** reject message có enum/field/giá trị sai; giữ tương thích schema nhưng không chấp nhận mọi object.
-- **Dependency hygiene:** cập nhật Spring AMQP, Jackson, Java và thư viện serialization; kiểm tra CVE, SBOM và chính sách cập nhật.
-- **Publisher confirms, consumer ack, retry/DLQ, idempotency:** bảo đảm độ tin cậy đầu-cuối; một message JSON đã qua type mapper vẫn có thể bị phát lại.
-- **Observability:** số lần header bị từ chối, conversion errors, invalid schema, DLQ depth, tỷ lệ retry và p99 latency; không đưa raw payload/type header tùy ý vào metric label vì cardinality/log injection.
+- **Virtual hosts and least-privilege permissions:** producers only get `write` on needed exchanges; consumers only get `read` from their queues; topology `configure` goes to separate admin/deployment workflows when possible.
+- **TLS and credential management:** protect the transport and rotate secrets; avoid `guest` or shared external credentials.
+- **Network segmentation:** allow only authorized services to reach broker ports; restrict Management UI access.
+- **Message size, quotas, and resource limits:** enforce payload limits across producer, broker, and consumer; monitor queue depth, disk/memory alarms, prefetch, and concurrent consumers.
+- **Schema versions and validation:** reject invalid enums/fields/values; keep schema compatibility without accepting arbitrary objects.
+- **Dependency hygiene:** keep Spring AMQP, Jackson, Java, and serialization libraries updated; track CVEs, SBOMs, and patch policies.
+- **Publisher confirms, consumer acks, retry/DLQ, idempotency:** ensure end-to-end reliability; even a JSON message passing the type mapper can be redelivered.
+- **Observability:** track rejected headers, conversion errors, invalid schemas, DLQ depth, retry rate, and p99 latency; never put raw payloads or arbitrary type headers into metric labels due to cardinality and log-injection risks.
 
-## 15. Checklist áp dụng khi thiết kế consumer
+## 15. Consumer Design Checklist
 
-1. **Nguồn dữ liệu là ai?** Những publisher nào được phép gửi đến exchange/queue, có phân quyền RabbitMQ đủ hẹp không?
-2. **Wire format là gì?** JSON/Protobuf/Avro; có tuyệt đối tránh Java native serialized object không?
-3. **Consumer có biết trước DTO không?** Nếu biết, dùng concrete `@RabbitListener` parameter + `INFERRED`, hoặc raw bytes + explicit DTO.
-4. **Có dùng `__TypeId__` không?** Nếu cần, đặt `trustedPackages` thật hẹp và mapping alias/allow-list; không dùng trust `*`.
-5. **Content type sai sẽ ra sao?** Đã kiểm thử thiếu content type, `application/octet-stream` và serialized object chưa?
-6. **Có Jackson polymorphism không?** Nếu có, đã giới hạn subtype/default typing riêng, không chỉ dựa vào type headers chưa?
-7. **Java serialized payload có thể xuất hiện không?** Nếu bắt buộc, `allowedListPatterns` và version behavior đã kiểm thử chưa?
-8. **Kích thước message và cấu trúc JSON được giới hạn chưa?** Broker size limit, DTO validation, JSON parser depth, số phần tử?
-9. **Conversion lỗi trước method xử lý thế nào?** Đã xác minh error handler, requeue policy và DLQ trên môi trường thật chưa?
-10. **Có bảo đảm độ tin cậy đầu-cuối không?** Publisher confirm, consumer ack, retry có backoff và idempotency sau redelivery?
-11. **Khi nâng Spring AMQP 3.x → 4.x?** Đã chuyển đúng Jackson 2 → Jackson 3 converter/mapper và chạy regression test type headers?
-12. **Logging có an toàn không?** Không in payload nhạy cảm, secret hoặc raw type header không escape; không ghi eventId vào metric label có cardinality cao.
+1. **Who is the data source?** Which publishers are permitted to send to the exchange/queue, and are RabbitMQ permissions sufficiently narrow?
+2. **What is the wire format?** JSON/Protobuf/Avro; are Java native serialized objects strictly avoided?
+3. **Does the consumer know the DTO beforehand?** If so, use a concrete `@RabbitListener` parameter + `INFERRED`, or raw bytes + explicit DTO.
+4. **Is `__TypeId__` used?** If required, keep `trustedPackages` very narrow with alias/allow-list mapping; never use `*`.
+5. **What happens on wrong content types?** Have missing content type, `application/octet-stream`, and serialized objects been tested?
+6. **Is Jackson polymorphism used?** If so, are subtypes/default typing constrained separately rather than relying only on type headers?
+7. **Could Java-serialized payloads appear?** If mandatory, are `allowedListPatterns` and version behavior tested?
+8. **Are message sizes and JSON structure bounded?** Broker size limits, DTO validation, JSON parser depth, and element counts?
+9. **How are pre-invocation conversion errors handled?** Have the error handler, requeue policy, and DLQ been verified in a real environment?
+10. **Is end-to-end reliability assured?** Publisher confirms, consumer acks, retries with backoff, and idempotency after redelivery?
+11. **Upgrading Spring AMQP 3.x → 4.x?** Did you switch properly from Jackson 2 to Jackson 3 converters/mappers and re-run type-header regression tests?
+12. **Is logging safe?** No sensitive payloads, secrets, or unescaped raw type headers logged; no `eventId` in high-cardinality metric labels?
 
-**Kết luận:** `trustedPackages` giới hạn lớp Java mà Spring AMQP JSON type mapper được phép chọn từ type headers; `TypePrecedence.INFERRED` và DTO cụ thể giúp giảm phụ thuộc vào metadata của publisher; nhưng không bảo vệ mọi đường giải tuần tự. **Không nhận Java native serialization từ nguồn không tin cậy, không cho Jackson default typing rộng, kiểm tra schema/size/nguồn gửi và đưa message không hợp lệ vào quy trình reject/DLQ có kiểm soát.** Đây là lớp nền bảo mật cần đi cùng định tuyến, xác nhận giao nhận, retry và quan sát để xử lý bất đồng bộ an toàn trên RabbitMQ.
+**Conclusion:** `trustedPackages` restricts which Java classes Spring AMQP's JSON type mapper may select from type headers; `TypePrecedence.INFERRED` and concrete DTOs reduce reliance on publisher metadata, but do not cover every deserialization path. **Do not accept Java native serialization from untrusted sources, do not enable broad Jackson default typing, validate schemas/sizes/origins, and route invalid messages through controlled reject/DLQ handling.** This security foundation works alongside routing, delivery confirmations, retries, and observability for safe asynchronous processing on RabbitMQ.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SimpleMessageConverter`, `JacksonJsonMessageConverter`, trusted packages, `TypePrecedence`, `allowedListPatterns` và Java deserialization.
-- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): `Jackson2JsonMessageConverter`, quy tắc inferred type và type headers trước Jackson 3.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SimpleMessageConverter`, `JacksonJsonMessageConverter`, trusted packages, `TypePrecedence`, `allowedListPatterns`, and Java deserialization.
+- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): `Jackson2JsonMessageConverter`, inferred type rules, and type headers before Jackson 3.
 - [Spring AMQP 3.2 API — DefaultJackson2JavaTypeMapper](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/support/converter/DefaultJackson2JavaTypeMapper.html): `setTrustedPackages`, `setTypePrecedence`, `setIdClassMapping`.
-- [Spring AMQP 4.0 API — DefaultJacksonJavaTypeMapper](https://docs.spring.io/spring-amqp/docs/4.0.0-M4/api/org/springframework/amqp/support/converter/DefaultJacksonJavaTypeMapper.html): Jackson 3 type mapper và các lựa chọn tin cậy package.
-- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): hai bước conversion trong `@RabbitListener` và cách gắn converter cho listener factory.
-- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): user/vhost/permissions, xác thực và kiểm soát ai được publish/consume.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): chuyển message bị reject không requeue sang DLX/DLQ.
+- [Spring AMQP 4.0 API — DefaultJacksonJavaTypeMapper](https://docs.spring.io/spring-amqp/docs/4.0.0-M4/api/org/springframework/amqp/support/converter/DefaultJacksonJavaTypeMapper.html): Jackson 3 type mapper and package trust options.
+- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): two-step conversion in `@RabbitListener` and wiring converters into listener factories.
+- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): users/vhosts/permissions, authentication, and controlling who may publish/consume.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): routing non-requeued rejected messages to a DLX/DLQ.

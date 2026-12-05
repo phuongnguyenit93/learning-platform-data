@@ -1,72 +1,72 @@
-# Thay đổi dependency, starter và tên thuộc tính cấu hình giữa các dòng Boot
+# Changes to Dependencies, Starters, and Configuration Property Names Across Boot Releases
 
-Khi nâng cấp Spring Boot, cấu hình Spring Session có thể thay đổi ở ba lớp riêng: dependency dùng để đưa repository vào classpath, starter giúp Spring Boot tự cấu hình repository, và tên property dùng để kết nối Redis hoặc tùy chỉnh session. Một ứng dụng nâng từ Boot 2.7 lên 3.x rồi 4.x có thể vẫn biên dịch được nhưng không còn kết nối đúng Redis nếu giữ nguyên prefix cũ; hoặc có thể khởi động với repository khác dự kiến nếu nhiều module session cùng có trên classpath.
+When upgrading Spring Boot, Spring Session configuration can change at three separate layers: the dependency used to bring the repository onto the classpath, the starter that helps Spring Boot auto-configure the repository, and the property names used to connect to Redis or customize the session. An application upgraded from Boot 2.7 to 3.x and then 4.x may still compile yet fail to connect to the right Redis instance if old prefixes are kept; or it may start up with a different repository than intended if multiple session modules are on the classpath simultaneously.
 
-Spring Session quản lý `HttpSession`/`WebSession` qua repository như Redis hoặc JDBC. Spring Boot cung cấp dependency management và auto-configuration để đăng ký repository, filter hoặc WebSession integration. Vì thế, khi nâng cấp phải đồng bộ phiên bản Boot, Spring Framework, Spring Session, Spring Data và các starter liên quan; đồng thời xác minh cấu hình thực tế sau khi ứng dụng khởi động.
+Spring Session manages `HttpSession`/`WebSession` via repositories such as Redis or JDBC. Spring Boot provides dependency management and auto-configuration to register the repository, filter, or WebSession integration. Therefore, when upgrading, you must align the versions of Boot, Spring Framework, Spring Session, Spring Data, and related starters; and at the same time verify the actual configuration after the application starts.
 
-## 1. Bốn lớp cần phân biệt khi nâng cấp
+## 1. Four Layers to Distinguish When Upgrading
 
-### 1.1. Spring Boot version
+### 1.1. Spring Boot Version
 
-Spring Boot BOM quản lý một tập hợp phiên bản tương thích của Spring Framework, Spring Data, Spring Security, Spring Session và thư viện hạ tầng. Nâng Boot thường kéo theo nhiều phiên bản transitive thay đổi, kể cả khi `pom.xml` hoặc `build.gradle` không khai báo trực tiếp chúng.
+The Spring Boot BOM manages a compatible set of versions for Spring Framework, Spring Data, Spring Security, Spring Session, and infrastructure libraries. Upgrading Boot often changes many transitive versions, even when `pom.xml` or `build.gradle` does not declare them directly.
 
-Không nên nâng riêng `spring-session-data-redis` lên một major mới trong khi giữ Spring Boot cũ chỉ để sửa một lỗi. Nếu cần override phiên bản, phải xác minh ma trận tương thích và lý do cụ thể.
+You should not upgrade `spring-session-data-redis` alone to a new major version while keeping an old Spring Boot just to fix a single bug. If a version override is necessary, verify the compatibility matrix and the specific justification.
 
-### 1.2. Spring Session module
+### 1.2. Spring Session Module
 
-Các module phổ biến gồm:
+Common modules include:
 
-| Module | Vai trò |
+| Module | Role |
 |---|---|
-| `spring-session-core` | API và abstraction session cốt lõi |
-| `spring-session-data-redis` | Repository session dựa trên Redis, gồm hỗ trợ Servlet và reactive theo cấu hình |
-| `spring-session-jdbc` | Repository session dựa trên JDBC cho ứng dụng Servlet |
-| `spring-session-hazelcast` | Repository session dựa trên Hazelcast |
+| `spring-session-core` | Core session APIs and abstractions |
+| `spring-session-data-redis` | Redis-backed session repository, supporting Servlet and reactive depending on configuration |
+| `spring-session-jdbc` | JDBC-backed session repository for Servlet applications |
+| `spring-session-hazelcast` | Hazelcast-backed session repository |
 
-Tên artifact module `spring-session-data-redis` vẫn được dùng trong cấu hình dependency trực tiếp. Spring Boot 4 bổ sung starter ở namespace `org.springframework.boot` để gom module và auto-configuration cho từng store.
+The module artifact name `spring-session-data-redis` is still used in direct dependency declarations. Spring Boot 4 adds starters under the `org.springframework.boot` namespace to bundle the module and auto-configuration for each store.
 
-### 1.3. Spring Boot starter
+### 1.3. Spring Boot Starter
 
-Starter là dependency tổng hợp do Spring Boot cung cấp. Nó giúp kéo đúng module và kích hoạt auto-configuration. Starter không phải tên khác của repository và cũng không phải phiên bản của Spring Session.
+A starter is a composite dependency provided by Spring Boot. It pulls in the right modules and enables auto-configuration. A starter is not another name for the repository and is not a version of Spring Session.
 
-Các dòng Boot cũ thường dùng module Spring Session trực tiếp, kết hợp starter Redis/JDBC của Boot nếu ứng dụng chưa có hạ tầng đó. Boot 4 có starter riêng cho Spring Session Redis và JDBC.
+Older Boot generations typically use the Spring Session module directly, combined with Boot's Redis/JDBC starter if the application does not already have that infrastructure. Boot 4 provides dedicated starters for Spring Session Redis and JDBC.
 
-### 1.4. Configuration properties
+### 1.4. Configuration Properties
 
-Property của Spring Session và property kết nối Redis thuộc hai nhóm khác nhau:
+Spring Session properties and Redis connection properties belong to two different groups:
 
-- `spring.session...`: cấu hình repository, namespace, timeout, flush/save mode và schema session.
-- `spring.redis...` hoặc `spring.data.redis...`: cấu hình kết nối Redis như host, port, password, TLS và timeout.
+- `spring.session...`: configures the repository, namespace, timeout, flush/save mode, and session schema.
+- `spring.redis...` or `spring.data.redis...`: configures the Redis connection such as host, port, password, TLS, and timeout.
 
-Khi một prefix thay đổi, không được suy ra prefix còn lại cũng thay đổi theo cùng quy tắc. Cần kiểm tra từng nhóm riêng.
+When one prefix changes, do not assume the other prefix changes by the same rule. Check each group separately.
 
-## 2. Bản đồ thay đổi giữa Boot 2.x, 3.x và 4.x
+## 2. Map of Changes Across Boot 2.x, 3.x, and 4.x
 
-### 2.1. Bảng tổng hợp
+### 2.1. Summary Table
 
-| Dòng Spring Boot | Dependency/starter Redis thường gặp | Redis connection properties | Spring Session Redis properties | Nền tảng chính |
+| Spring Boot Line | Typical Redis Dependency/Starter | Redis Connection Properties | Spring Session Redis Properties | Core Platform |
 |---|---|---|---|---|
-| Boot 2.x (ví dụ 2.7) | `org.springframework.session:spring-session-data-redis`; thường đi cùng `spring-boot-starter-data-redis` nếu cần auto-config Redis client | `spring.redis.*` | `spring.session.redis.*` | Spring Framework 5.x, Servlet `javax.*` |
-| Boot 3.x (ví dụ 3.5) | `org.springframework.session:spring-session-data-redis`; dùng Redis starter của Boot khi cần hạ tầng connection factory | `spring.data.redis.*` | `spring.session.redis.*` | Spring Framework 6.x, Servlet `jakarta.*` |
+| Boot 2.x (e.g. 2.7) | `org.springframework.session:spring-session-data-redis`; often paired with `spring-boot-starter-data-redis` if Redis client auto-config is needed | `spring.redis.*` | `spring.session.redis.*` | Spring Framework 5.x, Servlet `javax.*` |
+| Boot 3.x (e.g. 3.5) | `org.springframework.session:spring-session-data-redis`; use Boot's Redis starter when connection factory infrastructure is needed | `spring.data.redis.*` | `spring.session.redis.*` | Spring Framework 6.x, Servlet `jakarta.*` |
 | Boot 4.x | `org.springframework.boot:spring-boot-starter-session-data-redis` | `spring.data.redis.*` | `spring.session.data.redis.*` | Spring Framework 7.x, Jakarta EE 11, Servlet 6.1 |
 
-Với JDBC, Boot 2.x/3.x thường dùng `org.springframework.session:spring-session-jdbc` cùng `spring-boot-starter-jdbc` hoặc starter JPA đã có sẵn. Boot 4 có `org.springframework.boot:spring-boot-starter-session-jdbc`.
+For JDBC, Boot 2.x/3.x typically use `org.springframework.session:spring-session-jdbc` alongside `spring-boot-starter-jdbc` or an existing JPA starter. Boot 4 provides `org.springframework.boot:spring-boot-starter-session-jdbc`.
 
-Đây là bản đồ cho các dòng phổ biến, không thay thế metadata của minor/patch release cụ thể. Trước khi sửa dependency, kiểm tra tài liệu đúng phiên bản Boot và Spring Session đang dùng.
+This is a map for common release lines and does not replace the metadata of a specific minor/patch release. Before modifying dependencies, consult the documentation for the exact Boot and Spring Session versions in use.
 
-### 2.2. Ba thay đổi quan trọng cần nhớ
+### 2.2. Three Key Changes to Remember
 
-1. **Boot 3.0:** Redis connection properties chuyển từ `spring.redis.*` sang `spring.data.redis.*`.
-2. **Boot 4.0:** Spring Session Redis properties chuyển từ `spring.session.redis.*` sang `spring.session.data.redis.*`.
-3. **Boot 4:** Có starter chuyên biệt `spring-boot-starter-session-data-redis` và `spring-boot-starter-session-jdbc`; auto-configuration từ starter thay cho việc phải tự thêm `@Enable*HttpSession` trong cấu hình thông thường.
+1. **Boot 3.0:** Redis connection properties moved from `spring.redis.*` to `spring.data.redis.*`.
+2. **Boot 4.0:** Spring Session Redis properties moved from `spring.session.redis.*` to `spring.session.data.redis.*`.
+3. **Boot 4:** Dedicated starters `spring-boot-starter-session-data-redis` and `spring-boot-starter-session-jdbc` are available; auto-configuration from the starter replaces manually adding `@Enable*HttpSession` in standard configurations.
 
-Không gộp hai lần đổi prefix thành một thay đổi duy nhất. Khi chuyển Boot 2.7 lên Boot 3.5, Redis connection prefix đổi nhưng Spring Session Redis prefix vẫn là `spring.session.redis`. Khi chuyển Boot 3.5 lên Boot 4, cả prefix Spring Session Redis đổi tiếp.
+Do not merge two separate prefix changes into a single change. When moving from Boot 2.7 to Boot 3.5, the Redis connection prefix changes while the Spring Session Redis prefix remains `spring.session.redis`. When moving from Boot 3.5 to Boot 4, the Spring Session Redis prefix also changes.
 
-## 3. Dependency trên Boot 2.x và 3.x
+## 3. Dependencies on Boot 2.x and 3.x
 
-### 3.1. Redis với module Spring Session trực tiếp
+### 3.1. Redis with the Spring Session Module Directly
 
-Trong các dòng Boot trước Boot 4, dependency module Spring Session thường được khai báo trực tiếp:
+In Boot lines prior to Boot 4, the Spring Session module dependency is typically declared directly:
 
 ```xml
 <dependencies>
@@ -82,11 +82,11 @@ Trong các dòng Boot trước Boot 4, dependency module Spring Session thườn
 </dependencies>
 ```
 
-Nếu ứng dụng đã có Redis starter do một thành phần khác cung cấp, không thêm dependency trùng lặp. Spring Session module cung cấp repository; Redis starter của Boot cung cấp cấu hình client và `RedisConnectionFactory` theo auto-configuration. Kiểm tra dependency tree để xác nhận cả hai lớp cần thiết đã có.
+If the application already has a Redis starter provided by another component, do not add a duplicate dependency. The Spring Session module provides the repository; Boot's Redis starter provides client configuration and `RedisConnectionFactory` via auto-configuration. Inspect the dependency tree to confirm both required layers are present.
 
-Trong một số guide Boot/Spring Session cũ, ví dụ chỉ khai báo `spring-session-data-redis` vì ứng dụng mẫu đã có Redis infrastructure. Hãy đọc toàn bộ dependency hiện hữu trước khi thêm starter.
+In some older Boot/Spring Session guides, examples only declare `spring-session-data-redis` because the sample application already had Redis infrastructure. Read all existing dependencies before adding a starter.
 
-### 3.2. JDBC với module Spring Session trực tiếp
+### 3.2. JDBC with the Spring Session Module Directly
 
 ```xml
 <dependencies>
@@ -102,11 +102,11 @@ Trong một số guide Boot/Spring Session cũ, ví dụ chỉ khai báo `spring
 </dependencies>
 ```
 
-Nếu ứng dụng đã dùng `spring-boot-starter-data-jpa`, nó thường đã mang theo hạ tầng JDBC cần thiết. Không thêm starter JDBC chỉ vì thấy ví dụ có nó; xác minh `DataSource`, transaction manager và schema session đang được cấu hình.
+If the application already uses `spring-boot-starter-data-jpa`, it usually already brings in the necessary JDBC infrastructure. Do not add the JDBC starter just because an example shows it; verify that `DataSource`, transaction manager, and the session schema are configured.
 
-### 3.3. Không tự đặt version module Spring Session khi dùng Boot BOM
+### 3.3. Do Not Manually Pin Spring Session Module Versions When Using the Boot BOM
 
-Khi dự án dùng `spring-boot-starter-parent` hoặc import `spring-boot-dependencies`, thường để Boot quản lý version của `spring-session-data-redis` và `spring-session-jdbc`:
+When a project uses `spring-boot-starter-parent` or imports `spring-boot-dependencies`, normally let Boot manage the versions of `spring-session-data-redis` and `spring-session-jdbc`:
 
 ```xml
 <dependency>
@@ -115,11 +115,11 @@ Khi dự án dùng `spring-boot-starter-parent` hoặc import `spring-boot-depen
 </dependency>
 ```
 
-Không gắn version riêng nếu không có quyết định override có kiểm soát. Version Spring Session không tương thích với Spring Framework/Spring Data mà Boot quản lý có thể gây lỗi khởi động, `NoSuchMethodError`, `ClassNotFoundException` hoặc lỗi serialization chỉ xuất hiện khi có request.
+Do not attach a separate version without a controlled override decision. A Spring Session version incompatible with the Spring Framework/Spring Data versions managed by Boot can cause startup failures, `NoSuchMethodError`, `ClassNotFoundException`, or serialization errors that only appear when requests arrive.
 
-### 3.4. Gradle và dependency constraints
+### 3.4. Gradle and Dependency Constraints
 
-Với Gradle, khai báo module tương tự:
+With Gradle, declare the modules similarly:
 
 ```kotlin
 dependencies {
@@ -128,13 +128,13 @@ dependencies {
 }
 ```
 
-Nếu dùng Spring Boot Gradle plugin và dependency management, không cần khai báo version cho các dependency do BOM quản lý. Nếu dự án dùng version catalog hoặc platform riêng, kiểm tra catalog không ghi đè version Spring Session/Redis khác với Boot BOM.
+If using the Spring Boot Gradle plugin and dependency management, there is no need to declare versions for BOM-managed dependencies. If the project uses a version catalog or custom platform, check that the catalog does not override Spring Session/Redis versions away from the Boot BOM.
 
-## 4. Starter mới trên Spring Boot 4
+## 4. New Starters in Spring Boot 4
 
-### 4.1. Redis starter
+### 4.1. Redis Starter
 
-Boot 4 cung cấp starter riêng cho Spring Session Redis:
+Boot 4 provides a dedicated starter for Spring Session Redis:
 
 ```xml
 <dependency>
@@ -151,9 +151,9 @@ dependencies {
 }
 ```
 
-Starter giúp Boot tự cấu hình Spring Session Redis và Redis infrastructure theo convention. Với Servlet application, auto-configuration đăng ký repository/filter. Với reactive application, starter hỗ trợ Redis-backed `WebSession` theo cấu hình reactive tương ứng.
+The starter enables Boot to auto-configure Spring Session Redis and Redis infrastructure by convention. For Servlet applications, auto-configuration registers the repository/filter. For reactive applications, the starter supports Redis-backed `WebSession` per the corresponding reactive configuration.
 
-### 4.2. JDBC starter
+### 4.2. JDBC Starter
 
 ```xml
 <dependency>
@@ -162,30 +162,30 @@ Starter giúp Boot tự cấu hình Spring Session Redis và Redis infrastructur
 </dependency>
 ```
 
-Starter JDBC gom phần tích hợp Spring Session JDBC với auto-configuration. Ứng dụng vẫn cần cấu hình database connection, schema/migration và quyền database phù hợp.
+The JDBC starter bundles Spring Session JDBC integration with auto-configuration. The application still needs database connection settings, schema/migrations, and appropriate database permissions.
 
-### 4.3. Không trộn starter mới và module cũ một cách tùy tiện
+### 4.3. Do Not Mix New Starters and Old Modules Arbitrarily
 
-Khi chuyển Boot 4, nếu đã dùng `spring-boot-starter-session-data-redis`, không giữ thêm một khai báo `spring-session-data-redis` độc lập cùng version override nếu không có lý do. Starter mới đã chọn module phù hợp; khai báo lặp có thể làm dependency graph khó kiểm soát.
+When moving to Boot 4, if you already use `spring-boot-starter-session-data-redis`, do not also keep an independent `spring-session-data-redis` declaration with a version override without good reason. The new starter already selects the appropriate module; duplicate declarations can make the dependency graph harder to control.
 
-Không thêm cả Redis và JDBC starter nếu ứng dụng chỉ cần một repository. Nếu có nhiều implementation trên classpath, auto-configuration có thể chọn store theo thứ tự ưu tiên của phiên bản Boot. Hãy làm rõ store chủ đích và kiểm tra bean repository thực tế.
+Do not add both the Redis and JDBC starters if the application only needs one repository. If multiple implementations are on the classpath, auto-configuration may pick a store based on the Boot version's precedence order. Make the intended store explicit and inspect the actual repository bean.
 
-### 4.4. Khi cần cấu hình thủ công
+### 4.4. When Manual Configuration Is Needed
 
-Boot 4 cho phép dùng module Spring Session trực tiếp thay vì starter và tự điều khiển cấu hình bằng annotation như `@EnableRedisHttpSession` hoặc `@EnableJdbcHttpSession` cho Servlet. Khi khai báo annotation, auto-configuration tương ứng sẽ back off.
+Boot 4 allows using the Spring Session module directly instead of the starter and controlling configuration yourself via annotations such as `@EnableRedisHttpSession` or `@EnableJdbcHttpSession` for Servlet. When the annotation is declared, the corresponding auto-configuration backs off.
 
-Chọn một cách cấu hình nhất quán:
+Choose one consistent configuration approach:
 
-- Starter Boot + auto-configuration + properties.
-- Module Spring Session trực tiếp + annotation/bean cấu hình thủ công.
+- Boot starter + auto-configuration + properties.
+- Direct Spring Session module + manual configuration annotations/beans.
 
-Không vừa bật starter auto-config vừa tạo cấu hình annotation/repository thủ công trùng chức năng mà không hiểu điều kiện back-off.
+Do not simultaneously enable starter auto-configuration and create overlapping manual annotation/repository configurations without understanding the back-off conditions.
 
-## 5. Thay đổi prefix Redis connection
+## 5. Redis Connection Prefix Changes
 
 ### 5.1. Boot 2.x
 
-Ví dụ cấu hình Redis connection trên Boot 2.7:
+Example Redis connection configuration on Boot 2.7:
 
 ```yaml
 spring:
@@ -195,9 +195,9 @@ spring:
     password: ${REDIS_PASSWORD}
 ```
 
-### 5.2. Boot 3.x và Boot 4.x
+### 5.2. Boot 3.x and Boot 4.x
 
-Từ Boot 3.0, prefix Redis connection chuyển sang `spring.data.redis`:
+Starting with Boot 3.0, the Redis connection prefix moved to `spring.data.redis`:
 
 ```yaml
 spring:
@@ -208,26 +208,26 @@ spring:
       password: ${REDIS_PASSWORD}
 ```
 
-Các thuộc tính như database index, username, SSL, Sentinel, Cluster, timeout và URL cũng nằm dưới `spring.data.redis.*` theo metadata của phiên bản.
+Properties such as database index, username, SSL, Sentinel, Cluster, timeout, and URL also sit under `spring.data.redis.*` per the version's metadata.
 
-### 5.3. Kiểm tra biến môi trường
+### 5.3. Checking Environment Variables
 
-Spring Boot relaxed binding ánh xạ property sang biến môi trường. Vì vậy, khi nâng Boot 2 lên Boot 3/4, đổi tên biến tương ứng:
+Spring Boot relaxed binding maps properties to environment variables. Therefore, when upgrading Boot 2 to Boot 3/4, rename the corresponding variables:
 
-| Property | Biến môi trường |
+| Property | Environment Variable |
 |---|---|
 | `spring.redis.host` | `SPRING_REDIS_HOST` |
 | `spring.data.redis.host` | `SPRING_DATA_REDIS_HOST` |
 | `spring.session.redis.namespace` | `SPRING_SESSION_REDIS_NAMESPACE` |
 | `spring.session.data.redis.namespace` | `SPRING_SESSION_DATA_REDIS_NAMESPACE` |
 
-Nếu manifest Kubernetes, Helm chart, Docker Compose, secret store hoặc pipeline CI vẫn đặt biến cũ, file YAML mới có thể đúng nhưng ứng dụng vẫn kết nối sai host hoặc dùng giá trị mặc định. Tìm cả tên property và tên biến môi trường trong cấu hình triển khai.
+If Kubernetes manifests, Helm charts, Docker Compose files, secret stores, or CI pipelines still set old variables, the new YAML file may look right while the application still connects to the wrong host or falls back to defaults. Search for both property names and environment variable names in deployment configs.
 
-## 6. Thay đổi prefix Spring Session Redis ở Boot 4
+## 6. Spring Session Redis Prefix Changes in Boot 4
 
-### 6.1. Boot 2.x và 3.x
+### 6.1. Boot 2.x and 3.x
 
-Ví dụ namespace và flush mode:
+Example namespace and flush mode:
 
 ```yaml
 spring:
@@ -238,11 +238,11 @@ spring:
       save-mode: on-set-attribute
 ```
 
-Các property Redis session phổ biến của Boot 3.5 vẫn có prefix `spring.session.redis`, gồm namespace, repository type, flush mode, save mode và configure action.
+Common Redis session properties in Boot 3.5 still have the `spring.session.redis` prefix, including namespace, repository type, flush mode, save mode, and configure action.
 
 ### 6.2. Boot 4.x
 
-Trong Boot 4, nhóm property này được đổi để phản ánh việc Spring Session sử dụng Spring Data Redis:
+In Boot 4, this property group changed to reflect that Spring Session uses Spring Data Redis:
 
 ```yaml
 spring:
@@ -254,18 +254,18 @@ spring:
         save-mode: on-set-attribute
 ```
 
-Đổi prefix `spring.session.redis` thành `spring.session.data.redis`. Không thay đổi tên các leaf property nếu metadata Boot 4 vẫn giữ nguyên; kiểm tra tài liệu property của minor release mục tiêu.
+Change the prefix `spring.session.redis` to `spring.session.data.redis`. Do not rename the leaf properties if Boot 4 metadata keeps them unchanged; check the property documentation of your target minor release.
 
-### 6.3. Các property không đổi prefix theo cùng cách
+### 6.3. Properties That Do Not Change Prefix the Same Way
 
-`spring.session.timeout` vẫn là property cấp chung. Các property JDBC như `spring.session.jdbc.table-name`, `spring.session.jdbc.initialize-schema` và `spring.session.jdbc.cleanup-cron` tiếp tục nằm dưới `spring.session.jdbc` trong Boot 4. Không tự chuyển chúng thành `spring.session.data.jdbc`.
+`spring.session.timeout` remains a top-level session property. JDBC properties such as `spring.session.jdbc.table-name`, `spring.session.jdbc.initialize-schema`, and `spring.session.jdbc.cleanup-cron` continue to live under `spring.session.jdbc` in Boot 4. Do not arbitrarily move them to `spring.session.data.jdbc`.
 
-### 6.4. Bảng mapping chi tiết
+### 6.4. Detailed Mapping Table
 
-| Ý nghĩa | Boot 2.x/3.x | Boot 4.x |
+| Meaning | Boot 2.x/3.x | Boot 4.x |
 |---|---|---|
-| Redis host | `spring.redis.host` (Boot 2) hoặc `spring.data.redis.host` (Boot 3) | `spring.data.redis.host` |
-| Redis port | `spring.redis.port` (Boot 2) hoặc `spring.data.redis.port` (Boot 3) | `spring.data.redis.port` |
+| Redis host | `spring.redis.host` (Boot 2) or `spring.data.redis.host` (Boot 3) | `spring.data.redis.host` |
+| Redis port | `spring.redis.port` (Boot 2) or `spring.data.redis.port` (Boot 3) | `spring.data.redis.port` |
 | Session Redis namespace | `spring.session.redis.namespace` | `spring.session.data.redis.namespace` |
 | Session Redis flush mode | `spring.session.redis.flush-mode` | `spring.session.data.redis.flush-mode` |
 | Session Redis save mode | `spring.session.redis.save-mode` | `spring.session.data.redis.save-mode` |
@@ -273,11 +273,11 @@ spring:
 | Session timeout | `spring.session.timeout` | `spring.session.timeout` |
 | JDBC table | `spring.session.jdbc.table-name` | `spring.session.jdbc.table-name` |
 
-## 7. Auto-configuration và lựa chọn repository
+## 7. Auto-Configuration and Repository Selection
 
 ### 7.1. Boot 2.x
 
-Boot 2 cung cấp auto-configuration Spring Session và property `spring.session.store-type` để chọn store. Trong các ứng dụng có nhiều module session trên classpath, khai báo store type rõ ràng giúp tránh chọn nhầm. Ví dụ:
+Boot 2 provides Spring Session auto-configuration and the `spring.session.store-type` property to select the store. In applications with multiple session modules on the classpath, declaring the store type explicitly helps avoid selecting the wrong one. For example:
 
 ```yaml
 spring:
@@ -285,40 +285,40 @@ spring:
     store-type: redis
 ```
 
-Với Redis, auto-configuration tạo `springSessionRepositoryFilter`, thay thế cách lưu `HttpSession` cục bộ của Servlet container bằng repository Spring Session.
+With Redis, auto-configuration creates `springSessionRepositoryFilter`, replacing the Servlet container's local `HttpSession` storage with the Spring Session repository.
 
 ### 7.2. Boot 3.x
 
-Boot 3 tiếp tục hỗ trợ auto-configuration Servlet và reactive. Các tài liệu Boot 3.x mới mô tả việc chọn repository dựa trên module có trên classpath; khi nhiều store cùng hiện diện, thứ tự ưu tiên phụ thuộc phiên bản Boot. Ví dụ tài liệu Boot 3.5 nêu Redis trước JDBC, sau đó Hazelcast và MongoDB.
+Boot 3 continues to support Servlet and reactive auto-configuration. Newer Boot 3.x documentation describes selecting the repository based on modules on the classpath; when multiple stores are present, precedence depends on the Boot version. For example, Boot 3.5 documentation lists Redis before JDBC, followed by Hazelcast and MongoDB.
 
-Do hành vi và property có thể khác giữa các minor release, hãy kiểm tra tài liệu đúng phiên bản thay vì giả định cấu hình `spring.session.store-type` của ứng dụng cũ vẫn là lựa chọn tốt nhất. Cách đơn giản nhất là chỉ đưa module của store thực sự dùng vào classpath.
+Because behavior and properties can vary across minor releases, check the exact version's documentation rather than assuming the old application's `spring.session.store-type` setting is still the best approach. The simplest approach is to include only the module for the store actually used on the classpath.
 
 ### 7.3. Boot 4.x
 
-Boot 4 có starter riêng cho từng store được hỗ trợ. Với Servlet, Redis và JDBC có starter tương ứng; auto-configuration thay cho `@Enable*HttpSession` trong cấu hình thông thường. Reactive có Redis-backed WebSession qua Redis session starter.
+Boot 4 provides dedicated starters for each supported store. For Servlet, Redis and JDBC have corresponding starters; auto-configuration replaces `@Enable*HttpSession` in standard setups. Reactive provides Redis-backed WebSession through the Redis session starter.
 
-Nếu cần kiểm soát chi tiết, dùng module Spring Session trực tiếp và annotation cấu hình; khi đó Boot auto-configuration tương ứng sẽ back off.
+If fine-grained control is needed, use the Spring Session module directly with configuration annotations; Boot's corresponding auto-configuration will back off.
 
-### 7.4. Kiểm tra repository thực tế
+### 7.4. Verifying the Actual Repository
 
-Sau khi nâng cấp, xác minh:
+After upgrading, verify:
 
-- Có đúng một `SessionRepository`/`ReactiveSessionRepository` được chọn cho ứng dụng.
-- Filter `springSessionRepositoryFilter` có được đăng ký cho Servlet request không.
-- Redis namespace hoặc JDBC table/schema đúng môi trường.
-- Cookie session name/domain/path giữ nguyên nếu đó là yêu cầu tương thích.
-- Không có cấu hình annotation tạo repository thứ hai.
-- Session có thể được tạo, đọc lại, cập nhật, invalidate và hết hạn.
+- Exactly one `SessionRepository`/`ReactiveSessionRepository` is selected for the application.
+- The `springSessionRepositoryFilter` filter is registered for Servlet requests.
+- The Redis namespace or JDBC table/schema matches the environment.
+- The session cookie name/domain/path remains unchanged if compatibility requires it.
+- No annotation configuration creates a second repository.
+- Sessions can be created, read back, updated, invalidated, and expired.
 
-Không kết luận repository đã hoạt động chỉ vì Spring ApplicationContext khởi động thành công. Một số lỗi kết nối hoặc serialization chỉ xuất hiện khi request đầu tiên truy cập session.
+Do not conclude the repository is working simply because the Spring ApplicationContext starts up successfully. Some connection or serialization errors only surface when the first request accesses the session.
 
-## 8. Chuyển đổi Servlet `javax` sang `jakarta`
+## 8. Migrating Servlet `javax` to `jakarta`
 
-### 8.1. Ranh giới Boot 2 và Boot 3
+### 8.1. The Boot 2 and Boot 3 Boundary
 
-Boot 3 chuyển sang Jakarta EE 10, Spring Framework 6 và Servlet 6.0. Các API Java EE cũ đổi package từ `javax.*` sang `jakarta.*`. Vì vậy, mã tùy chỉnh tích hợp Servlet/Spring Session cần cập nhật import.
+Boot 3 moved to Jakarta EE 10, Spring Framework 6, and Servlet 6.0. Legacy Java EE APIs changed packages from `javax.*` to `jakarta.*`. Therefore, custom code integrating Servlet/Spring Session needs updated imports.
 
-Ví dụ:
+For example:
 
 ```java
 // Boot 2.x
@@ -327,67 +327,67 @@ import javax.servlet.http.HttpSession;
 ```
 
 ```java
-// Boot 3.x và 4.x
+// Boot 3.x and 4.x
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpSession;
 ```
 
-Không giữ đồng thời cả `javax.servlet-api` và `jakarta.servlet-api` như một cách sửa nhanh. Hai kiểu này không tương thích nhị phân. Dependency cũ có thể kéo `javax.servlet` vào classpath và gây lỗi khi khởi động hoặc deploy.
+Do not keep both `javax.servlet-api` and `jakarta.servlet-api` simultaneously as a quick fix. The two types are not binary compatible. Old dependencies can pull `javax.servlet` onto the classpath and cause errors at startup or deployment.
 
-### 8.2. Boot 4 tiếp tục nâng baseline
+### 8.2. Boot 4 Raises the Baseline Further
 
-Boot 4 yêu cầu Spring Framework 7 và Jakarta EE 11 với Servlet 6.1 baseline. Ngoài package `jakarta`, cần kiểm tra tương thích của servlet container, filter, security integration, thư viện kiểm thử và customizer.
+Boot 4 requires Spring Framework 7 and Jakarta EE 11 with a Servlet 6.1 baseline. Beyond the `jakarta` package, verify compatibility of the servlet container, filters, security integration, testing libraries, and customizers.
 
-### 8.3. Tìm dependency còn dùng `javax`
+### 8.3. Finding Dependencies Still Using `javax`
 
-Sau khi nâng, rà soát:
+After upgrading, audit:
 
-- Import `javax.servlet.*` trong source.
-- Dependency `javax.servlet:javax.servlet-api`.
-- Filter/listener tự viết.
-- Thư viện bên thứ ba tích hợp Servlet.
-- Test fixture và mock request/response.
+- `javax.servlet.*` imports in source code.
+- `javax.servlet:javax.servlet-api` dependencies.
+- Custom filters and listeners.
+- Third-party libraries integrating with Servlet.
+- Test fixtures and mock requests/responses.
 
-Không thay hàng loạt mọi `javax.*` thành `jakarta.*`: một số package Java SE như `javax.crypto`, `javax.net` hoặc `javax.sql` không thuộc Jakarta EE và không được đổi.
+Do not blindly replace every `javax.*` with `jakarta.*`: some Java SE packages such as `javax.crypto`, `javax.net`, or `javax.sql` do not belong to Jakarta EE and must not be changed.
 
-## 9. Quy trình nâng cấp theo từng chặng
+## 9. Phased Upgrade Procedure
 
-### 9.1. Nâng Boot 2.7 lên Boot 3.x
+### 9.1. Upgrading Boot 2.7 to Boot 3.x
 
-Nên chia thành các bước nhỏ:
+Break the work into small steps:
 
-1. Nâng ứng dụng lên bản patch mới nhất của Boot 2.7 trước khi bắt đầu.
-2. Xác nhận Spring Session module được Boot BOM quản lý, không có version override ngoài ý muốn.
-3. Nâng Boot lên 3.x và Java tối thiểu 17.
-4. Chuyển các dependency Servlet từ `javax` sang `jakarta`.
-5. Đổi Redis connection prefix từ `spring.redis` sang `spring.data.redis`.
-6. Giữ Spring Session Redis prefix theo dòng Boot 3, thường là `spring.session.redis`.
-7. Rà soát Spring Security 6 và các filter/session strategy tùy chỉnh.
-8. Kiểm tra schema JDBC, Redis serialization và cookie/session ID.
-9. Chạy integration test với Redis/JDBC thật.
+1. Upgrade the application to the latest patch release of Boot 2.7 before starting.
+2. Confirm Spring Session modules are managed by the Boot BOM, with no unintended version overrides.
+3. Upgrade Boot to 3.x and Java to at least 17.
+4. Migrate Servlet dependencies from `javax` to `jakarta`.
+5. Change the Redis connection prefix from `spring.redis` to `spring.data.redis`.
+6. Keep the Spring Session Redis prefix per the Boot 3 line, typically `spring.session.redis`.
+7. Audit Spring Security 6 and any custom filters or session strategies.
+8. Verify JDBC schema, Redis serialization, and cookie/session IDs.
+9. Run integration tests against real Redis/JDBC.
 
-### 9.2. Nâng Boot 3.x lên Boot 4.x
+### 9.2. Upgrading Boot 3.x to Boot 4.x
 
-1. Nâng ứng dụng lên minor/patch mới nhất của dòng Boot 3 được chọn làm điểm xuất phát.
-2. Đọc Boot 4 migration guide và review dependency management diff.
-3. Xác nhận Java, Spring Framework 7, Jakarta EE 11 và Servlet container đáp ứng baseline.
-4. Thay module Spring Session trực tiếp bằng Boot 4 session starter nếu chọn auto-configuration.
-5. Đổi Redis session prefix từ `spring.session.redis` sang `spring.session.data.redis`.
-6. Giữ Redis connection prefix `spring.data.redis`.
-7. Kiểm tra `spring.session.jdbc.*` và `spring.session.timeout` theo metadata mới.
-8. Bỏ annotation cấu hình session thủ công nếu chuyển sang starter auto-configuration; hoặc giữ module trực tiếp và quản lý annotation nhất quán.
-9. Kiểm tra serializer, schema, session cookie và khả năng đọc session cũ trong giai đoạn rollout.
-10. Chạy test startup, integration, security, timeout, logout và nhiều instance.
+1. Upgrade the application to the latest minor/patch of the Boot 3 line chosen as the starting point.
+2. Read the Boot 4 migration guide and review the dependency management diff.
+3. Confirm Java, Spring Framework 7, Jakarta EE 11, and the Servlet container meet the baseline.
+4. Replace the direct Spring Session module with the Boot 4 session starter if choosing auto-configuration.
+5. Change the Redis session prefix from `spring.session.redis` to `spring.session.data.redis`.
+6. Keep the Redis connection prefix `spring.data.redis`.
+7. Check `spring.session.jdbc.*` and `spring.session.timeout` against the new metadata.
+8. Remove manual session configuration annotations if switching to starter auto-configuration; or keep the direct module and manage annotations consistently.
+9. Check serializers, schemas, session cookies, and the ability to read old sessions during rollout.
+10. Run startup, integration, security, timeout, logout, and multi-instance tests.
 
-### 9.3. Không nâng nhiều major cùng lúc nếu chưa có điểm kiểm soát
+### 9.3. Do Not Upgrade Multiple Majors at Once Without Checkpoints
 
-Nếu vừa nâng Boot, Spring Session, Spring Security, Redis major, database driver và serializer trong một thay đổi, khi lỗi xảy ra rất khó xác định nguyên nhân. Chia thay đổi thành các mốc có thể build/test độc lập, lưu dependency tree trước và sau, và giữ khả năng rollback.
+If you upgrade Boot, Spring Session, Spring Security, Redis major version, database driver, and serializer in a single change, pinpointing the cause when an error occurs becomes very difficult. Split changes into independently buildable and testable milestones, save dependency trees before and after, and preserve rollback capability.
 
-## 10. Dùng Properties Migrator đúng cách
+## 10. Using Properties Migrator Properly
 
-### 10.1. Mục đích
+### 10.1. Purpose
 
-Spring Boot cung cấp `spring-boot-properties-migrator` để phát hiện property đã đổi tên hoặc bị loại bỏ. Migrator có thể in cảnh báo và tạm thời ánh xạ một số property trong runtime để hỗ trợ chuyển đổi.
+Spring Boot provides `spring-boot-properties-migrator` to detect renamed or removed properties. The migrator can print warnings and temporarily map some properties at runtime to assist migration.
 
 Maven:
 
@@ -405,26 +405,26 @@ Gradle:
 runtimeOnly("org.springframework.boot:spring-boot-properties-migrator")
 ```
 
-### 10.2. Không giữ migrator lâu dài
+### 10.2. Do Not Keep the Migrator Long-Term
 
-Migrator là công cụ chuyển tiếp, không phải lớp tương thích cấu hình lâu dài. Sau khi đã đổi property, xóa dependency migrator và chạy lại toàn bộ test. Nếu giữ nó, cấu hình sai có thể tiếp tục hoạt động tạm thời và bị bỏ sót khi triển khai ở môi trường khác.
+The migrator is a transitional tool, not a long-term configuration compatibility layer. Once properties have been updated, remove the migrator dependency and re-run the entire test suite. Leaving it in place allows misconfigured properties to keep working temporarily and go unnoticed when deploying to other environments.
 
-### 10.3. Migrator không thay thế migration dependency
+### 10.3. The Migrator Does Not Replace Dependency Migration
 
-Properties Migrator không tự sửa:
+Properties Migrator does not automatically fix:
 
-- Dependency artifact sai.
-- Spring Session/Spring Framework version không tương thích.
-- Import `javax` còn sót.
-- Schema JDBC chưa được nâng.
-- Redis serializer không đọc được session cũ.
-- Custom `@Configuration` tạo repository trùng lặp.
+- Wrong dependency artifacts.
+- Incompatible Spring Session/Spring Framework versions.
+- Remaining `javax` imports.
+- Unmigrated JDBC schemas.
+- Redis serializers unable to read old sessions.
+- Custom `@Configuration` creating duplicate repositories.
 
-Hãy xem log migrator như danh sách cần xử lý, không phải xác nhận ứng dụng đã nâng cấp xong.
+Treat migrator logs as a checklist of items to fix, not confirmation that the application upgrade is complete.
 
-## 11. Ví dụ cấu hình qua ba dòng Boot
+## 11. Configuration Examples Across Three Boot Lines
 
-### 11.1. Boot 2.7 với Redis
+### 11.1. Boot 2.7 with Redis
 
 ```yaml
 spring:
@@ -439,7 +439,7 @@ spring:
     port: 6379
 ```
 
-### 11.2. Boot 3.5 với Redis
+### 11.2. Boot 3.5 with Redis
 
 ```yaml
 spring:
@@ -454,9 +454,9 @@ spring:
       port: 6379
 ```
 
-Trong Boot 3.x, xác minh cách chọn store nếu nhiều module repository có mặt trên classpath. Tài liệu Boot 3.5 mô tả lựa chọn auto-configuration theo thứ tự ưu tiên; tránh thêm các module không dùng.
+In Boot 3.x, verify how the store is selected if multiple repository modules are on the classpath. Boot 3.5 documentation describes auto-configuration selection by precedence order; avoid adding unused modules.
 
-### 11.3. Boot 4.2 với Redis starter
+### 11.3. Boot 4.2 with Redis Starter
 
 Dependency:
 
@@ -483,21 +483,21 @@ spring:
       port: 6379
 ```
 
-Các ví dụ minh họa khác biệt prefix. Với từng minor release, kiểm tra property metadata và lựa chọn `flush-mode`, `save-mode`, repository type theo nhu cầu. Không copy cấu hình Boot 2 vào Boot 4 rồi chỉ đổi một prefix.
+These examples illustrate the prefix differences. For each minor release, check property metadata and select `flush-mode`, `save-mode`, and repository type as needed. Do not copy a Boot 2 configuration into Boot 4 and change only a single prefix.
 
-## 12. Những điểm cần kiểm tra khi chuyển JDBC
+## 12. What to Check When Migrating JDBC
 
-### 12.1. Dependency
+### 12.1. Dependencies
 
-Boot 2.x/3.x thường dùng `spring-session-jdbc` trực tiếp cùng `spring-boot-starter-jdbc` hoặc JPA. Boot 4 cung cấp `spring-boot-starter-session-jdbc`.
+Boot 2.x/3.x typically use `spring-session-jdbc` directly alongside `spring-boot-starter-jdbc` or JPA. Boot 4 provides `spring-boot-starter-session-jdbc`.
 
-### 12.2. Schema và migration
+### 12.2. Schema and Migration
 
-Kiểm tra schema `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`, index, kiểu cột timestamp, độ dài session ID và quyền DDL/DML. Không để auto schema initialization ghi đè dữ liệu production. Với production, dùng Flyway/Liquibase hoặc migration đã review.
+Check the `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES` schemas, indexes, timestamp column types, session ID length, and DDL/DML permissions. Do not let automatic schema initialization overwrite production data. For production, use Flyway/Liquibase or reviewed migrations.
 
-### 12.3. Property JDBC
+### 12.3. JDBC Properties
 
-Các property như:
+Properties such as:
 
 ```yaml
 spring:
@@ -508,35 +508,35 @@ spring:
       cleanup-cron: "0 * * * * *"
 ```
 
-vẫn thuộc `spring.session.jdbc` trong các dòng Boot hiện hành. Giá trị `initialize-schema` cần theo môi trường và phiên bản; ví dụ `never` phù hợp khi schema được quản lý bằng migration riêng. Kiểm tra metadata Boot mục tiêu trước khi dùng.
+remain under `spring.session.jdbc` in current Boot lines. The `initialize-schema` value should match the environment and version; for example, `never` is suitable when the schema is managed by a separate migration tool. Check target Boot metadata before using.
 
-### 12.4. Kiểm tra transaction và connection pool
+### 12.4. Verifying Transactions and Connection Pools
 
-Sau nâng cấp, đo query latency, cleanup job, connection pool và transaction. Driver/database version có thể thay đổi theo Boot BOM; không kết luận vấn đề là Spring Session nếu dependency driver hoặc SQL dialect đã đổi.
+After upgrading, measure query latency, the cleanup job, connection pools, and transactions. Driver/database versions may change with the Boot BOM; do not blame Spring Session if the underlying driver dependency or SQL dialect changed.
 
-## 13. Kiểm tra dependency graph
+## 13. Inspecting the Dependency Graph
 
 ### 13.1. Maven
 
-Xem dependency tree trước và sau nâng cấp:
+Inspect the dependency tree before and after upgrading:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.session,org.springframework.data,org.springframework.boot,javax.servlet,jakarta.servlet
 ```
 
-Kiểm tra effective POM:
+Inspect the effective POM:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Tìm:
+Look for:
 
-- Nhiều version `spring-session-core` hoặc `spring-session-data-redis`.
-- Spring Data Redis không cùng dòng với Boot BOM.
-- `javax.servlet-api` còn xuất hiện trong Boot 3/4.
-- Cả starter session mới và module cũ cùng bị pin version khác nhau.
-- Dependency Redis client trùng hoặc xung đột giữa Lettuce/Jedis.
+- Multiple versions of `spring-session-core` or `spring-session-data-redis`.
+- Spring Data Redis not matching the Boot BOM line.
+- `javax.servlet-api` still appearing in Boot 3/4.
+- Both the new session starter and the old module pinned to different versions.
+- Duplicate or conflicting Redis client dependencies between Lettuce/Jedis.
 
 ### 13.2. Gradle
 
@@ -546,79 +546,79 @@ Tìm:
 ./gradlew dependencyInsight --dependency spring-session-data-redis --configuration runtimeClasspath
 ```
 
-Kiểm tra version được chọn cuối cùng, không chỉ dependency khai báo trực tiếp. Version conflict resolution có thể chọn một bản ngoài ý muốn do plugin, platform hoặc dependency transitive.
+Inspect the final resolved version, not just directly declared dependencies. Version conflict resolution can select an unintended version due to plugins, platforms, or transitive dependencies.
 
-### 13.3. Kiểm tra dependency quản lý bởi Boot
+### 13.3. Checking Boot-Managed Dependencies
 
-Nếu dự án import nhiều BOM, thứ tự platform có thể ảnh hưởng version. Spring Cloud release train cũng phải tương thích với dòng Boot. Không import Spring Session BOM hoặc Spring Data BOM riêng nếu Boot BOM đã quản lý và không có quyết định override rõ ràng.
+If the project imports multiple BOMs, platform order can affect resolved versions. The Spring Cloud release train must also be compatible with the Boot line. Do not import a separate Spring Session BOM or Spring Data BOM if the Boot BOM already manages them and there is no explicit override decision.
 
-## 14. Kiểm thử sau khi đổi dependency và property
+## 14. Testing After Changing Dependencies and Properties
 
-### 14.1. Kiểm tra startup và auto-configuration
+### 14.1. Startup and Auto-Configuration Checks
 
-Khởi động application context trong profile tương ứng và xác minh repository/filter được tạo. Khi cần, bật condition evaluation report (`--debug`) để hiểu auto-configuration nào match hoặc back off. Không dựa vào việc ứng dụng không ném exception để kết luận đúng store đã được chọn.
+Start the application context in the appropriate profile and verify that the repository/filter is created. When needed, enable the condition evaluation report (`--debug`) to see which auto-configurations matched or backed off. Do not rely solely on the absence of startup exceptions to conclude the right store was selected.
 
-### 14.2. Kiểm thử vòng đời session
+### 14.2. Session Lifecycle Testing
 
-Với Redis hoặc JDBC test store riêng:
+With a dedicated test Redis or JDBC store:
 
-1. Tạo session qua HTTP.
-2. Lấy cookie `SESSION`.
-3. Gửi request tiếp theo với cookie đó và xác minh attribute được khôi phục.
-4. Cập nhật attribute và xác minh thay đổi được lưu.
-5. Logout/invalidate và xác minh session cũ không còn được nạp.
-6. Chờ idle timeout và xác minh session hết hạn.
+1. Create a session over HTTP.
+2. Capture the `SESSION` cookie.
+3. Send a subsequent request with that cookie and verify attributes are restored.
+4. Update an attribute and verify the change is persisted.
+5. Logout/invalidate and verify the old session is no longer loaded.
+6. Wait for the idle timeout and verify the session expires.
 
-### 14.3. Kiểm thử nhiều instance
+### 14.3. Multi-Instance Testing
 
-Chạy hai node cùng repository/namespace/schema. Tạo session ở node A rồi gửi cookie sang node B. Xác minh B đọc được session. Đây là cách phát hiện cấu hình namespace, serializer hoặc repository bị lệch giữa các node sau rollout.
+Run two nodes sharing the same repository/namespace/schema. Create a session on node A and send the cookie to node B. Verify B can read the session. This detects namespace, serializer, or repository mismatches across nodes after rollout.
 
-### 14.4. Kiểm thử cookie và Security
+### 14.4. Cookie and Security Testing
 
-Xác minh cookie name, domain, path, Secure, HttpOnly và SameSite không đổi ngoài chủ ý. Kiểm tra Spring Security session fixation strategy, concurrent session control, logout handler và CSRF. Nâng Boot có thể kéo theo Spring Security major mới, vì vậy test session không nên chỉ dừng ở repository.
+Verify that cookie name, domain, path, `Secure`, `HttpOnly`, and `SameSite` do not change unintentionally. Test the Spring Security session fixation strategy, concurrent session control, logout handler, and CSRF. Upgrading Boot may bring a new Spring Security major version, so session tests should not stop at the repository layer.
 
-### 14.5. Kiểm thử tương thích dữ liệu cũ
+### 14.5. Backward Data Compatibility Testing
 
-Nếu rollout rolling deployment, node phiên bản mới có thể phải đọc session do node cũ ghi và ngược lại. Kiểm tra serializer, class name, DTO/attribute version và SecurityContext. Nếu không bảo đảm tương thích, cần kế hoạch buộc đăng nhập lại hoặc migrate session có kiểm soát.
+During a rolling deployment, new-version nodes may need to read sessions written by old nodes and vice versa. Check serializers, class names, DTO/attribute versions, and `SecurityContext`. If compatibility cannot be guaranteed, plan for forced re-login or controlled session migration.
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Boot 3 không kết nối Redis | Vẫn dùng `spring.redis.*` | Chuyển Redis connection config sang `spring.data.redis.*` |
-| Boot 4 dùng namespace mặc định thay vì namespace cũ | Vẫn dùng `spring.session.redis.namespace` | Đổi sang `spring.session.data.redis.namespace` |
-| Boot 4 không tự cấu hình session | Dependency cũ không đúng starter hoặc auto-config bị exclude | Dùng session starter phù hợp hoặc cấu hình module/annotation thủ công |
-| JDBC được chọn dù muốn Redis | Nhiều store module cùng có trên classpath hoặc starter không rõ | Loại dependency không dùng và xác minh auto-configuration selection |
-| Hai `SessionRepositoryFilter` hoặc bean session trùng | Vừa dùng starter vừa bật `@Enable*HttpSession`/cấu hình tay | Chọn một cơ chế cấu hình và kiểm tra back-off |
-| `ClassNotFoundException: javax.servlet...` | Dependency Servlet cũ còn trong Boot 3/4 | Cập nhật thư viện sang Jakarta-compatible và loại API cũ |
-| `NoSuchMethodError` trong Spring Session/Data | Tự pin version không khớp Boot BOM | Bỏ override hoặc chọn ma trận version tương thích |
-| Session mất sau deploy | Namespace/cookie/serializer khác nhau giữa các node | Đồng bộ cấu hình hoặc có kế hoạch migration/reauthentication |
-| Property migrator báo property cũ | Cấu hình chưa chuyển hết | Sửa file YAML, env var, Helm/CI rồi gỡ migrator |
-| Test pass nhưng production dùng Redis khác | Profile/env var override host/namespace | Kiểm tra effective configuration trong môi trường triển khai |
-| Redis client conflict | Trộn Lettuce/Jedis hoặc nhiều version | Kiểm tra dependency tree và chỉ chọn client dự kiến |
-| Schema JDBC lỗi sau nâng cấp | Driver/schema/index không tương thích | Chạy migration được review và integration test với DB mục tiêu |
+| Boot 3 fails to connect to Redis | Still using `spring.redis.*` | Move Redis connection config to `spring.data.redis.*` |
+| Boot 4 uses default namespace instead of old namespace | Still using `spring.session.redis.namespace` | Change to `spring.session.data.redis.namespace` |
+| Boot 4 does not auto-configure session | Old dependency instead of starter or auto-config excluded | Use the appropriate session starter or configure module/annotations manually |
+| JDBC selected when Redis was intended | Multiple store modules on classpath or unclear starter | Remove unused dependencies and verify auto-configuration selection |
+| Two `SessionRepositoryFilter` or duplicate session beans | Mixing starter with `@Enable*HttpSession`/manual config | Pick one configuration mechanism and check back-off |
+| `ClassNotFoundException: javax.servlet...` | Legacy Servlet dependency still present in Boot 3/4 | Update library to a Jakarta-compatible version and remove old APIs |
+| `NoSuchMethodError` in Spring Session/Data | Manually pinning versions mismatched with Boot BOM | Remove override or choose a compatible version matrix |
+| Sessions lost after deploy | Mismatched namespace/cookie/serializer across nodes | Synchronize configuration or plan migration/reauthentication |
+| Properties migrator warns about old properties | Configuration not fully migrated | Update YAML files, env vars, Helm/CI, then remove migrator |
+| Tests pass but production uses different Redis | Profile/env var overrides host/namespace | Check effective configuration in the deployment environment |
+| Redis client conflict | Mixing Lettuce/Jedis or multiple versions | Check dependency tree and keep only the intended client |
+| JDBC schema errors after upgrade | Incompatible driver/schema/index | Run reviewed migrations and integration tests against target DB |
 
-## 16. Checklist nâng cấp
+## 16. Upgrade Checklist
 
-- [ ] Ghi lại Boot, Spring Framework, Spring Session, Spring Security và Spring Data version hiện tại.
-- [ ] Xác nhận Boot BOM quản lý dependency; loại bỏ version override không cần thiết.
-- [ ] Chọn đúng dependency module/starter cho Redis hoặc JDBC theo dòng Boot.
-- [ ] Kiểm tra Redis client starter và `RedisConnectionFactory` có mặt đúng cách.
-- [ ] Đổi `spring.redis.*` thành `spring.data.redis.*` khi chuyển từ Boot 2 sang Boot 3+.
-- [ ] Đổi `spring.session.redis.*` thành `spring.session.data.redis.*` khi chuyển từ Boot 3 sang Boot 4.
-- [ ] Giữ `spring.session.jdbc.*` và `spring.session.timeout` theo metadata phiên bản.
-- [ ] Cập nhật biến môi trường, Helm, Kubernetes, Docker Compose và pipeline CI.
-- [ ] Chuyển `javax.servlet` sang `jakarta.servlet` khi nâng Boot 3+.
-- [ ] Kiểm tra Jakarta EE/Servlet baseline và container khi nâng Boot 4.
-- [ ] Không kết hợp starter auto-config với annotation/repository thủ công trùng chức năng.
-- [ ] Kiểm tra repository thực tế, filter, namespace, schema và cookie.
-- [ ] Chạy integration test Redis/JDBC, security, timeout, logout và multi-node.
-- [ ] Kiểm tra session serialization và rolling deployment compatibility.
-- [ ] Dùng Properties Migrator tạm thời nếu cần rồi gỡ bỏ.
+- [ ] Record current Boot, Spring Framework, Spring Session, Spring Security, and Spring Data versions.
+- [ ] Confirm Boot BOM manages dependencies; remove unnecessary version overrides.
+- [ ] Choose the right dependency module/starter for Redis or JDBC per the Boot line.
+- [ ] Verify the Redis client starter and `RedisConnectionFactory` are properly present.
+- [ ] Rename `spring.redis.*` to `spring.data.redis.*` when moving from Boot 2 to Boot 3+.
+- [ ] Rename `spring.session.redis.*` to `spring.session.data.redis.*` when moving from Boot 3 to Boot 4.
+- [ ] Keep `spring.session.jdbc.*` and `spring.session.timeout` aligned with version metadata.
+- [ ] Update environment variables, Helm, Kubernetes, Docker Compose, and CI pipelines.
+- [ ] Migrate `javax.servlet` to `jakarta.servlet` when upgrading to Boot 3+.
+- [ ] Verify Jakarta EE/Servlet baseline and container when upgrading to Boot 4.
+- [ ] Avoid combining starter auto-config with overlapping manual annotations/repositories.
+- [ ] Inspect the actual repository, filter, namespace, schema, and cookies.
+- [ ] Run Redis/JDBC, security, timeout, logout, and multi-node integration tests.
+- [ ] Test session serialization and rolling deployment compatibility.
+- [ ] Use Properties Migrator temporarily if needed, then remove it.
 
-Khi nâng Spring Session theo các dòng Boot, hãy thay dependency, starter và property như ba phần của cùng một thay đổi có kiểm soát. Boot 2 dùng `spring.redis.*` và `spring.session.redis.*`; Boot 3 chuyển Redis connection sang `spring.data.redis.*` nhưng Spring Session Redis vẫn dùng `spring.session.redis.*`; Boot 4 chuyển tiếp Spring Session Redis sang `spring.session.data.redis.*` và cung cấp starter session chuyên biệt. Sau mỗi bước, kiểm tra dependency graph, auto-configuration, repository thực tế và khả năng đọc lại session qua HTTP trên Redis/JDBC dùng chung.
+When upgrading Spring Session across Boot generations, treat dependencies, starters, and properties as three parts of a single controlled change. Boot 2 uses `spring.redis.*` and `spring.session.redis.*`; Boot 3 moves Redis connection properties to `spring.data.redis.*` while Spring Session Redis stays on `spring.session.redis.*`; Boot 4 moves Spring Session Redis further to `spring.session.data.redis.*` and provides dedicated session starters. After each step, verify the dependency graph, auto-configuration, actual repository, and ability to read sessions back over HTTP against shared Redis/JDBC.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot 2.7 — Spring Session Guide](https://docs.spring.io/spring-session/docs/2.7/guides/boot-redis.html)
 - [Spring Boot 3.0 Migration Guide — Redis Properties](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.0-Migration-Guide)

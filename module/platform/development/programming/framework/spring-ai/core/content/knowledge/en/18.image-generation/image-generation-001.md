@@ -1,33 +1,33 @@
-# ImageModel và phạm vi tác vụ sinh ảnh
+# ImageModel and Image Generation Task Scope
 
-Spring AI cung cấp abstraction `ImageModel` để ứng dụng Spring Boot gửi yêu cầu sinh ảnh tới một model/provider và nhận kết quả qua `ImageResponse`. Cách tiếp cận này tương tự việc dùng `ChatModel` cho hội thoại: ứng dụng làm việc với API chung của Spring AI, còn adapter của provider đảm nhiệm chi tiết kết nối, xác thực và định dạng request.
+Spring AI provides the `ImageModel` abstraction so a Spring Boot application can send image generation requests to a model/provider and receive results via `ImageResponse`. This approach is similar to using `ChatModel` for conversations: the application works with Spring AI's common API, while the provider adapter handles connection, authentication, and request formatting details.
 
-Tuy nhiên, cần xác định đúng phạm vi của `ImageModel`. Sinh ảnh từ mô tả văn bản (text-to-image) khác với việc yêu cầu model hiểu một ảnh có sẵn (image understanding), chỉnh sửa ảnh, tạo biến thể, xóa nền hoặc nâng độ phân giải. Những tác vụ này có thể dùng API hoặc model khác nhau; không nên giả định mọi provider triển khai cùng một tập khả năng chỉ vì chúng có API tạo ảnh.
+However, it is important to properly define the scope of `ImageModel`. Generating images from a text description (text-to-image) differs from asking a model to understand an existing image (image understanding), edit images, create variations, remove backgrounds, or upscale resolution. These tasks may use different APIs or models; you should not assume every provider implements the same set of capabilities just because they have an image creation API.
 
-Bài học này giới thiệu vai trò của `ImageModel`, cấu trúc `ImagePrompt` và `ImageResponse`, cách chọn provider và options, cách xử lý kết quả ảnh, cùng các giới hạn về chi phí, bảo mật, vận hành và kiểm thử.
+This lesson introduces the role of `ImageModel`, the structure of `ImagePrompt` and `ImageResponse`, how to choose providers and options, how to process image results, as well as cost, security, operational, and testing boundaries.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `ImageModel` trong kiến trúc Spring AI.
-- Phân biệt sinh ảnh với chat đa phương thức và các tác vụ chỉnh sửa ảnh.
-- Mô tả luồng `ImagePrompt` → `ImageModel` → `ImageResponse`.
-- Inject và gọi `ImageModel` trong ứng dụng Spring Boot.
-- Hiểu vị trí của `ImageOptions` và các khác biệt theo provider.
-- Xử lý URL ảnh hoặc dữ liệu ảnh dạng Base64 do provider trả về.
-- Thiết kế giới hạn kích thước, số lượng, chi phí và thời gian xử lý.
-- Kiểm thử luồng sinh ảnh mà không phụ thuộc vào một ảnh đầu ra cố định.
+- Explain the role of `ImageModel` in the Spring AI architecture.
+- Distinguish image generation from multimodal chat and image editing tasks.
+- Describe the `ImagePrompt` → `ImageModel` → `ImageResponse` flow.
+- Inject and invoke `ImageModel` in a Spring Boot application.
+- Understand the role of `ImageOptions` and provider-specific differences.
+- Handle image URLs or Base64 image data returned by a provider.
+- Design limits for dimensions, quantity, cost, and processing time.
+- Test the image generation flow without relying on a fixed output image.
 
-## 1. `ImageModel` là gì?
+## 1. What is `ImageModel`?
 
-`ImageModel` là abstraction của Spring AI dành cho tác vụ sinh ảnh. Ứng dụng cung cấp một `ImagePrompt`, model xử lý yêu cầu và trả về `ImageResponse`. Response có thể chứa một hoặc nhiều kết quả sinh ảnh, tùy model, options và khả năng của provider.
+`ImageModel` is Spring AI's abstraction for image generation tasks. The application provides an `ImagePrompt`, the model processes the request, and returns an `ImageResponse`. The response may contain one or more generated image results, depending on the model, options, and provider capabilities.
 
-Luồng khái quát:
+Overview flow:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Spring Boot] --> B[ImagePrompt]
+    A[Spring Boot Application] --> B[ImagePrompt]
     B --> C[ImageOptions]
     B --> D[ImageModel]
     D --> E[Provider adapter]
@@ -35,75 +35,75 @@ flowchart TD
     F --> G[ImageResponse]
     G --> H[ImageGeneration]
     H --> I[Image output]
-    I --> J[Kiểm tra và lưu ảnh]
+    I --> J[Validate and store image]
 ```
 
-Các thành phần chính:
+Key components:
 
-- **`ImagePrompt`**: mô tả yêu cầu sinh ảnh và có thể mang các tùy chọn cho lần gọi.
-- **`ImageOptions`**: biểu diễn các tham số sinh ảnh mà abstraction hoặc provider adapter hỗ trợ.
-- **`ImageModel`**: giao diện gọi model sinh ảnh.
-- **`ImageResponse`**: response tổng thể, thường chứa metadata và danh sách kết quả.
-- **`ImageGeneration`**: một kết quả sinh ảnh trong response.
-- **`Image`**: dữ liệu đầu ra của một kết quả, có thể là URL, dữ liệu Base64 hoặc dạng biểu diễn được adapter hỗ trợ.
+- **`ImagePrompt`**: describes the image generation request and may carry options for the call.
+- **`ImageOptions`**: represents the image generation parameters supported by the abstraction or provider adapter.
+- **`ImageModel`**: the interface for calling the image generation model.
+- **`ImageResponse`**: the overall response, typically containing metadata and a list of results.
+- **`ImageGeneration`**: a single generated image result within the response.
+- **`Image`**: the output data of a single result, which can be a URL, Base64 data, or a representation supported by the adapter.
 
-Tên phương thức cụ thể và các trường có sẵn phụ thuộc phiên bản Spring AI và provider starter. Khi triển khai, hãy đối chiếu API của phiên bản dependency trong dự án và tài liệu của provider được chọn.
+Specific method names and available fields depend on the Spring AI version and provider starter. During implementation, check the API of the dependency version in your project and the documentation of the selected provider.
 
-### `ImageModel` trong hệ thống Spring AI
+### `ImageModel` in the Spring AI Ecosystem
 
-Spring AI có nhiều abstraction cho các loại tác vụ khác nhau:
+Spring AI provides multiple abstractions for different types of tasks:
 
-| Abstraction | Mục đích chính | Ví dụ |
+| Abstraction | Primary Purpose | Examples |
 |---|---|---|
-| `ChatModel` | Sinh nội dung hội thoại hoặc văn bản | Hỏi đáp, tóm tắt, phân loại |
-| `ImageModel` | Sinh ảnh | Tạo ảnh minh họa từ mô tả |
-| Embedding model | Chuyển nội dung thành vector | Tìm kiếm ngữ nghĩa, RAG |
-| Model/adapter đa phương thức | Nhận hoặc xử lý nhiều loại nội dung | Hỏi đáp dựa trên ảnh, âm thanh hoặc media |
+| `ChatModel` | Generate conversational or text content | Q&A, summarization, classification |
+| `ImageModel` | Generate images | Creating illustrations from descriptions |
+| Embedding model | Convert content into vectors | Semantic search, RAG |
+| Multimodal model/adapter | Accept or process multiple content types | Q&A based on images, audio, or media |
 
-Không nên dùng `ChatModel` và `ImageModel` thay thế cho nhau. Một model chat có thể hiểu ảnh đầu vào nhưng không có khả năng tạo ảnh; một image generation model có thể tạo ảnh nhưng không trả lời câu hỏi về ảnh đầu vào.
+`ChatModel` and `ImageModel` should not be used interchangeably. A chat model may understand input images but lack the capability to generate images; an image generation model can create images but cannot answer questions about input images.
 
-## 2. Phạm vi tác vụ sinh ảnh
+## 2. Image Generation Task Scope
 
 ### Text-to-image
 
-Đây là tác vụ cốt lõi của `ImageModel`: ứng dụng gửi mô tả bằng văn bản để model tạo ảnh mới.
+This is the core task of `ImageModel`: the application sends a text description for the model to generate a new image.
 
-Ví dụ yêu cầu:
+Example request:
 
-> Tạo ảnh minh họa một quán cà phê nhỏ trong con phố nhiều cây xanh vào buổi sáng, phong cách ảnh chụp tự nhiên, bố cục ngang, không có chữ hoặc logo.
+> Create an illustration of a small coffee shop on a tree-lined street in the morning, natural photography style, horizontal layout, without any text or logos.
 
-Prompt nên mô tả đối tượng chính, bối cảnh, bố cục, ánh sáng, phong cách và những yếu tố cần tránh. Các thuộc tính như tỷ lệ khung hình, kích thước hoặc chất lượng có thể được đặt trong options nếu provider hỗ trợ.
+A prompt should describe the main subject, setting, composition, lighting, style, and elements to avoid. Properties such as aspect ratio, dimensions, or quality can be set in options if the provider supports them.
 
 ### Image understanding
 
-Image understanding là tác vụ đưa ảnh có sẵn vào model để nhận diện, mô tả, so sánh hoặc trả lời câu hỏi về ảnh. Đây thường là luồng chat đa phương thức, trong đó ảnh được gửi trong message tới model có khả năng vision.
+Image understanding is the task of passing an existing image into a model to recognize, describe, compare, or answer questions about the image. This is typically a multimodal chat flow, where the image is sent in a message to a vision-capable model.
 
-Ví dụ: “Đọc nhãn sản phẩm trong ảnh và cho biết ngày hết hạn.” Tác vụ này cần model có khả năng nhận ảnh đầu vào; chỉ inject `ImageModel` không làm được việc đó.
+Example: "Read the product label in the image and state the expiration date." This task requires a model capable of accepting image inputs; simply injecting `ImageModel` cannot perform this task.
 
-### Image editing và image variation
+### Image editing and image variation
 
-Chỉnh sửa ảnh, tạo biến thể từ ảnh tham chiếu, inpainting, outpainting hoặc thay đổi một vùng ảnh thường cần endpoint, input media và options riêng. Một số provider có hỗ trợ các chức năng này, một số chỉ hỗ trợ sinh ảnh mới từ văn bản.
+Editing images, creating variations from a reference image, inpainting, outpainting, or modifying a region of an image usually requires separate endpoints, input media, and options. Some providers support these features, while others only support generating new images from text.
 
-Không giả định interface sinh ảnh tổng quát bao phủ mọi API chỉnh sửa. Hãy kiểm tra provider adapter đang dùng có abstraction tương ứng hay cần tích hợp API riêng.
+Do not assume a general image generation interface covers all editing APIs. Verify whether the provider adapter you are using has a corresponding abstraction or requires integrating a dedicated API.
 
-### Các tác vụ hình ảnh khác
+### Other Image Tasks
 
-Những tác vụ như upscale, xóa nền, nén, đổi định dạng, crop, OCR hoặc kiểm duyệt ảnh có thể do dịch vụ chuyên biệt hoặc thư viện xử lý ảnh đảm nhiệm. Chúng không tự động thuộc phạm vi của `ImageModel`.
+Tasks such as upscaling, background removal, compression, format conversion, cropping, OCR, or image moderation may be handled by specialized services or image processing libraries. They do not automatically fall within the scope of `ImageModel`.
 
-### Bảng phân loại tác vụ
+### Task Classification Table
 
-| Tác vụ | Đầu vào | Đầu ra | Thành phần thường phù hợp |
+| Task | Input | Output | Typically Appropriate Component |
 |---|---|---|---|
-| Sinh ảnh mới | Mô tả văn bản | Ảnh được tạo | `ImageModel` |
-| Hiểu ảnh | Ảnh + câu hỏi | Văn bản/structured response | `ChatModel` có hỗ trợ vision hoặc model đa phương thức |
-| Chỉnh sửa ảnh | Ảnh gốc + chỉ dẫn/vùng sửa | Ảnh đã chỉnh sửa | API/model image editing của provider |
-| Tạo biến thể | Ảnh tham chiếu + yêu cầu | Một hoặc nhiều ảnh biến thể | API/model variation nếu được hỗ trợ |
-| OCR | Ảnh tài liệu | Văn bản/trường dữ liệu | OCR service hoặc model vision phù hợp |
-| Upscale/xóa nền | Ảnh | Ảnh đã xử lý | Dịch vụ xử lý ảnh chuyên biệt |
+| Generate new image | Text description | Generated image | `ImageModel` |
+| Image understanding | Image + question | Text/structured response | Vision-capable `ChatModel` or multimodal model |
+| Image editing | Original image + instructions/edit region | Edited image | Provider's image editing API/model |
+| Image variation | Reference image + request | One or more variation images | Variation API/model if supported |
+| OCR | Document image | Text/data fields | OCR service or appropriate vision model |
+| Upscale/background removal | Image | Processed image | Specialized image processing service |
 
-## 3. Tạo yêu cầu bằng `ImagePrompt`
+## 3. Creating Requests with `ImagePrompt`
 
-`ImagePrompt` đóng gói mô tả sinh ảnh và có thể chứa `ImageOptions`. Với trường hợp đơn giản, ứng dụng chỉ cần tạo prompt từ một chuỗi mô tả rồi gọi model.
+`ImagePrompt` encapsulates the image generation description and can contain `ImageOptions`. For simple cases, the application only needs to create a prompt from a description string and call the model.
 
 ```java
 ImagePrompt prompt = new ImagePrompt(
@@ -113,49 +113,49 @@ ImagePrompt prompt = new ImagePrompt(
 ImageResponse response = imageModel.call(prompt);
 ```
 
-Đây là dạng gọi cơ bản của `ImageModel`. Trong ứng dụng thực tế, mô tả thường được xây dựng từ request đã được kiểm tra và policy của sản phẩm. Không nên chuyển nguyên văn mọi trường người dùng nhập vào prompt nếu chúng có thể chứa dữ liệu nhạy cảm hoặc nội dung không được phép.
+This is the basic invocation form of `ImageModel`. In a real application, the description is typically constructed from a validated request and product policy. You should not pass every user-entered field verbatim into the prompt if it could contain sensitive data or disallowed content.
 
-### Thiết kế prompt sinh ảnh
+### Designing Image Generation Prompts
 
-Một prompt hữu ích thường nêu rõ:
+A useful prompt typically specifies:
 
-1. **Chủ thể**: người, vật thể, sản phẩm hoặc cảnh quan cần xuất hiện.
-2. **Bối cảnh**: địa điểm, thời gian, môi trường và hoạt động.
-3. **Bố cục**: góc nhìn, vị trí chủ thể, khoảng trống và tỷ lệ khung hình mong muốn.
-4. **Ánh sáng và màu sắc**: ánh sáng tự nhiên, tương phản, bảng màu.
-5. **Phong cách**: ảnh chụp, minh họa, 3D, poster hoặc phong cách thiết kế phù hợp.
-6. **Ràng buộc**: nội dung cần tránh, chi tiết cần giữ và yêu cầu không xuất hiện chữ/logo nếu cần.
+1. **Subject**: the person, object, product, or scenery to appear.
+2. **Setting**: location, time, environment, and activity.
+3. **Composition**: viewing angle, subject placement, negative space, and desired aspect ratio.
+4. **Lighting and colors**: natural light, contrast, color palette.
+5. **Style**: photography, illustration, 3D, poster, or appropriate design style.
+6. **Constraints**: content to avoid, details to preserve, and requirements to exclude text/logos if needed.
 
-Không phải provider nào cũng hỗ trợ negative prompt hoặc mọi thuộc tính phong cách theo cùng cách. Nếu API không có option riêng, yêu cầu đó có thể được mô tả bằng văn bản trong prompt; kết quả vẫn phụ thuộc khả năng model.
+Not every provider supports negative prompts or all style attributes in the same way. If the API does not have a dedicated option, that requirement can be described as text in the prompt; the result still depends on the model's capabilities.
 
-### Prompt không phải cấu hình kỹ thuật
+### Prompts Are Not Technical Configuration
 
-Mô tả nội dung ảnh thuộc `ImagePrompt`. API key, endpoint, timeout và thông tin kết nối thuộc cấu hình provider. Kích thước, số lượng ảnh, quality hoặc style có thể là `ImageOptions` nếu adapter hỗ trợ. Tách các nhóm này giúp thay provider mà không phải trộn thông tin kết nối vào nội dung prompt.
+Image content descriptions belong in `ImagePrompt`. API keys, endpoints, timeouts, and connection details belong in provider configuration. Dimensions, image count, quality, or style can be in `ImageOptions` if supported by the adapter. Separating these groups allows switching providers without mixing connection details into prompt content.
 
-## 4. `ImageOptions` và các tham số sinh ảnh
+## 4. `ImageOptions` and Image Generation Parameters
 
-`ImageOptions` biểu diễn những tùy chọn áp dụng cho lần sinh ảnh. Các provider có thể hỗ trợ một tập tham số khác nhau. Những thuộc tính thường gặp trong các API sinh ảnh gồm:
+`ImageOptions` represents the options applied to an image generation call. Providers may support different sets of parameters. Common properties in image generation APIs include:
 
-- Model hoặc model identifier.
-- Số lượng ảnh cần tạo (`n`).
-- Chiều rộng và chiều cao.
-- Chất lượng hoặc mức chi tiết.
-- Style hoặc chế độ sinh.
-- Định dạng response, ví dụ URL hoặc Base64 nếu provider hỗ trợ.
+- Model or model identifier.
+- Number of images to generate (`n`).
+- Width and height.
+- Quality or detail level.
+- Style or generation mode.
+- Response format, such as URL or Base64 if supported by the provider.
 
-Không phải mọi thuộc tính trên đều là option chung được mọi adapter hỗ trợ. Một số option chỉ có trong lớp options riêng của provider. Hãy dùng đúng builder/type mà starter cung cấp và kiểm tra tài liệu phiên bản đang dùng.
+Not all of the above properties are common options supported by every adapter. Some options only exist in provider-specific options classes. Use the exact builder/type provided by the starter and check the documentation for the version in use.
 
-### Chọn options theo use case
+### Choosing Options by Use Case
 
-| Nhu cầu | Điều cần cân nhắc |
+| Need | Considerations |
 |---|---|
-| Ảnh thumbnail | Kích thước nhỏ, thời gian và chi phí thấp |
-| Ảnh sản phẩm | Kích thước đủ chi tiết, nền và bố cục nhất quán |
-| Banner | Tỷ lệ khung hình phù hợp layout, vùng trống cho nội dung giao diện |
-| Nhiều phương án | Số lượng ảnh, quota và chi phí của từng lần sinh |
-| Ảnh cần lưu trữ | Chọn response format và quy trình tải/lưu phù hợp |
+| Thumbnail image | Small dimensions, low latency and cost |
+| Product image | Sufficiently detailed dimensions, consistent background and composition |
+| Banner | Aspect ratio fitting the layout, empty space for UI content |
+| Multiple options | Number of images, quota, and cost per generation |
+| Images requiring storage | Choose appropriate response format and download/storage workflow |
 
-Nếu provider hỗ trợ các option tương ứng, có thể tạo một object options và truyền cùng `ImagePrompt`. Ví dụ minh họa dưới đây dùng kiểu builder provider-specific; tên lớp và phương thức phải được thay bằng API thực tế của starter đang sử dụng:
+If the provider supports the corresponding options, you can create an options object and pass it along with `ImagePrompt`. The illustrative example below uses a provider-specific builder style; class and method names must be replaced with the actual API of the starter in use:
 
 ```java
 ImageOptions options = providerImageOptionsBuilder()
@@ -169,15 +169,15 @@ ImagePrompt prompt = new ImagePrompt(description, options);
 ImageResponse response = imageModel.call(prompt);
 ```
 
-`providerImageOptionsBuilder()` trong đoạn code là tên minh họa, không phải API chung của Spring AI. Mục đích là cho thấy options được tạo theo khả năng của provider và gắn vào prompt trước khi gọi model. Không sao chép nguyên tên builder này vào dự án.
+`providerImageOptionsBuilder()` in the snippet is an illustrative name, not a common Spring AI API. The intent is to show that options are constructed according to the provider's capabilities and attached to the prompt before calling the model. Do not copy this exact builder name into a project.
 
-### Không cho client tùy ý tăng tài nguyên
+### Do Not Allow Clients to Arbitrarily Increase Resources
 
-Backend nên đặt giới hạn cho số ảnh, chiều rộng, chiều cao, model và quality. Không để request công khai truyền tùy ý số lượng ảnh hoặc kích thước lớn vì có thể làm tăng chi phí, thời gian chờ và tải hệ thống. Hãy ánh xạ lựa chọn sản phẩm sang các cấu hình đã được phê duyệt.
+The backend should enforce limits on image count, width, height, model, and quality. Do not allow public requests to pass arbitrary image counts or large dimensions, as this can increase cost, latency, and system load. Map product selections to pre-approved configurations.
 
-## 5. Gọi `ImageModel` trong Spring Boot
+## 5. Calling `ImageModel` in Spring Boot
 
-Khi provider starter đã được thêm và cấu hình, Spring AI có thể auto-configure bean `ImageModel` nếu provider hỗ trợ image generation. Service nhận bean qua constructor injection:
+Once the provider starter has been added and configured, Spring AI can auto-configure an `ImageModel` bean if the provider supports image generation. A service receives the bean via constructor injection:
 
 ```java
 @Service
@@ -199,21 +199,21 @@ public class ImageGenerationService {
 }
 ```
 
-Đây là ví dụ tối giản để minh họa dependency injection và lời gọi. Trong ứng dụng thật, service nên kiểm tra độ dài prompt, policy nội dung, options được phép và giới hạn số request đồng thời. Controller nên chuyển request vào use case/service thay vì tự gọi provider.
+This is a minimal example to illustrate dependency injection and invocation. In a real application, the service should validate prompt length, content policy, allowed options, and concurrent request limits. Controllers should delegate requests to a use case/service rather than calling the provider directly.
 
-### Nhiều image model hoặc provider
+### Multiple Image Models or Providers
 
-Nếu ứng dụng cấu hình nhiều `ImageModel`, dùng `@Qualifier` hoặc cấu hình bean rõ ràng để chọn model phù hợp. Không dựa vào thứ tự khởi tạo bean. Việc chọn provider/model nên do backend quyết định theo tác vụ hoặc môi trường, không nhận tên bean hay endpoint tùy ý từ người dùng.
+If the application configures multiple `ImageModel` beans, use `@Qualifier` or explicit bean configuration to select the appropriate model. Do not rely on bean initialization order. Provider/model selection should be decided by the backend based on task or environment, without accepting arbitrary bean names or endpoints from users.
 
-### Cấu hình provider
+### Provider Configuration
 
-API key, base URL, region, timeout và model mặc định thường được cấu hình trong namespace của provider starter hoặc qua biến môi trường/secret manager. Không ghi key vào source code, YAML được commit hoặc prompt. Tên property cụ thể phụ thuộc starter và phiên bản Spring AI; cần đối chiếu tài liệu tương ứng.
+API keys, base URLs, regions, timeouts, and default models are typically configured under the provider starter's namespace or via environment variables/a secret manager. Do not hard-code keys in source code, committed YAML files, or prompts. Exact property names depend on the starter and Spring AI version; verify against the corresponding documentation.
 
-## 6. Đọc `ImageResponse` và kết quả sinh ảnh
+## 6. Reading `ImageResponse` and Image Generation Results
 
-`ImageResponse` đại diện cho kết quả tổng thể của lần gọi. Một response có thể chứa nhiều `ImageGeneration`. Mỗi generation có output ảnh cùng metadata mà provider adapter hỗ trợ.
+`ImageResponse` represents the overall result of the call. A response can contain multiple `ImageGeneration` instances. Each generation has an image output along with metadata supported by the provider adapter.
 
-Ví dụ lấy kết quả đầu tiên theo API phổ biến:
+Example of retrieving the first result using the common API:
 
 ```java
 ImageResponse response = imageModel.call(prompt);
@@ -228,39 +228,39 @@ String imageUrl = image.getUrl();
 String imageBase64 = image.getB64Json();
 ```
 
-Các phương thức `getResult()`, `getOutput()`, `getUrl()` và `getB64Json()` thể hiện API thường gặp trong Spring AI image response. Response format và trường nào có giá trị phụ thuộc provider; URL và Base64 có thể không đồng thời có mặt. Cần kiểm tra null và xử lý theo format đã yêu cầu.
+The `getResult()`, `getOutput()`, `getUrl()`, and `getB64Json()` methods reflect the common API in Spring AI image responses. The response format and which fields are populated depend on the provider; URL and Base64 may not be present simultaneously. Always check for null and handle according to the requested format.
 
-Nếu yêu cầu nhiều ảnh, hãy đọc danh sách results của response theo API phiên bản đang dùng thay vì chỉ lấy kết quả đầu tiên. Không giả định provider luôn trả đủ số ảnh yêu cầu; ứng dụng phải kiểm tra số lượng thực tế.
+If multiple images are requested, read the list of results from the response according to the API of the version in use rather than only taking the first result. Do not assume the provider always returns the exact requested number of images; the application must check the actual count.
 
-### URL ảnh
+### Image URLs
 
-Một số provider trả URL để ứng dụng tải hoặc hiển thị ảnh. URL có thể có thời hạn, yêu cầu quyền truy cập hoặc phụ thuộc chính sách lưu trữ của provider. Không nên xem URL trả về là địa chỉ lưu trữ lâu dài nếu provider không cam kết điều đó.
+Some providers return a URL for the application to download or display the image. URLs may expire, require access permissions, or depend on the provider's retention policy. Do not treat returned URLs as permanent storage addresses unless the provider guarantees it.
 
-Nếu cần lưu ảnh bền vững, backend có thể tải nội dung từ URL sau khi kiểm tra scheme, host và chính sách mạng, rồi lưu vào object storage do ứng dụng quản lý. Không tải URL tùy ý do người dùng cung cấp; cần phòng chống SSRF và giới hạn kích thước/tốc độ tải.
+If persistent image storage is needed, the backend can download the content from the URL after validating the scheme, host, and network policy, then store it in application-managed object storage. Do not download arbitrary user-provided URLs; protect against SSRF and enforce download size/rate limits.
 
-### Base64 image data
+### Base64 Image Data
 
-Một số provider trả dữ liệu ảnh dạng Base64. Backend có thể giải mã thành byte array rồi lưu vào object storage hoặc chuyển cho thành phần xử lý ảnh. Base64 làm dữ liệu lớn hơn dạng nhị phân và có thể tiêu thụ nhiều bộ nhớ nếu giữ nhiều ảnh trong RAM.
+Some providers return image data in Base64 format. The backend can decode it into a byte array and then store it in object storage or pass it to an image processing component. Base64 increases data size compared to binary format and can consume significant memory if many images are held in RAM.
 
-Hãy kiểm tra kích thước dữ liệu trước và sau decode, xác định MIME type bằng dữ liệu thực tế hoặc metadata đáng tin cậy, đồng thời giới hạn kích thước tối đa. Không tin phần mở rộng file hoặc content type do client tự khai báo.
+Validate data size before and after decoding, determine the MIME type from actual data or trusted metadata, and enforce a maximum size limit. Do not trust file extensions or content types declared by the client.
 
-### Lưu trữ và phân phối ảnh
+### Storing and Distributing Images
 
-Một luồng lưu trữ điển hình:
+A typical storage flow:
 
-1. Nhận `ImageResponse` và kiểm tra có output hợp lệ.
-2. Xác định output là URL hay dữ liệu Base64 theo response thực tế.
-3. Lấy byte ảnh qua đường dẫn được phép và có giới hạn.
-4. Kiểm tra MIME type, kích thước, định dạng và nội dung theo policy.
-5. Ghi ảnh vào object storage hoặc kho media của ứng dụng.
-6. Lưu metadata như model, prompt version, kích thước, thời điểm và trạng thái kiểm duyệt.
-7. Trả URL nội bộ hoặc signed URL cho frontend theo quyền truy cập.
+1. Receive `ImageResponse` and verify it has a valid output.
+2. Determine whether the output is a URL or Base64 data based on the actual response.
+3. Fetch image bytes via an allowed and bounded path.
+4. Validate MIME type, dimensions, format, and content according to policy.
+5. Write the image to object storage or the application's media store.
+6. Save metadata such as model, prompt version, dimensions, timestamp, and moderation status.
+7. Return an internal URL or signed URL to the frontend based on access permissions.
 
-Không lưu API key hoặc prompt có dữ liệu nhạy cảm trong metadata ảnh. Nếu ảnh riêng tư, không phát URL công khai không thời hạn.
+Do not store API keys or prompts containing sensitive data in image metadata. If the image is private, do not issue non-expiring public URLs.
 
-## 7. Thiết kế API ứng dụng cho chức năng sinh ảnh
+## 7. Designing Application APIs for Image Generation
 
-Không nên để controller công khai toàn bộ option của provider. Có thể định nghĩa request nghiệp vụ:
+Do not let controllers expose all provider options publicly. You can define a business request:
 
 ```java
 public record ImageGenerationRequest(
@@ -275,129 +275,129 @@ public enum ImagePurpose {
 }
 ```
 
-Backend ánh xạ `ImagePurpose` sang options được cho phép. Ví dụ, `THUMBNAIL` có thể dùng kích thước nhỏ, `BANNER` dùng tỷ lệ ngang và `PRODUCT_VISUAL` dùng preset riêng. Các preset cần phù hợp model/provider đã chọn.
+The backend maps `ImagePurpose` to allowed options. For example, `THUMBNAIL` may use small dimensions, `BANNER` a horizontal aspect ratio, and `PRODUCT_VISUAL` a dedicated preset. Presets must match the selected model/provider.
 
-Response ứng dụng nên chứa dữ liệu mà frontend cần, chẳng hạn media ID, URL nội bộ, trạng thái xử lý và thông tin kích thước. Không nhất thiết trả toàn bộ `ImageResponse` hoặc URL gốc của provider ra API công khai.
+The application response should contain data needed by the frontend, such as media ID, internal URL, processing status, and dimension info. It is not necessary to return the entire `ImageResponse` or the provider's raw URL to a public API.
 
-Với tác vụ sinh ảnh lâu, có thể dùng mô hình job bất đồng bộ: tạo job ID, xử lý ở worker, lưu trạng thái `PENDING/COMPLETED/FAILED`, rồi để frontend truy vấn trạng thái. Cách này phù hợp khi thời gian provider không ổn định hoặc request đồng bộ dễ vượt timeout của HTTP gateway.
+For long-running image generation tasks, an asynchronous job pattern can be used: create a job ID, process in a worker, persist `PENDING/COMPLETED/FAILED` status, and let the frontend poll for status. This approach works well when provider latency is unpredictable or synchronous requests risk hitting HTTP gateway timeouts.
 
-## 8. Giới hạn, chi phí và hiệu năng
+## 8. Limits, Cost, and Performance
 
-Chi phí sinh ảnh thường phụ thuộc model, kích thước, chất lượng, số lượng ảnh và chính sách giá của provider. Nó không nhất thiết được tính giống token usage của chat model. Một prompt ngắn vẫn có thể tạo ảnh có chi phí đáng kể.
+Image generation cost typically depends on the model, dimensions, quality, image count, and provider pricing policy. It is not necessarily billed the same way as chat model token usage. Even a short prompt can generate an image with significant cost.
 
-Các kiểm soát nên có:
+Recommended controls:
 
-- Giới hạn số ảnh mỗi request.
-- Giới hạn kích thước và preset chất lượng.
-- Áp dụng rate limit theo người dùng/tenant và quota theo ngày hoặc tháng.
-- Đặt timeout hợp lý và giới hạn số generation đồng thời.
-- Theo dõi latency, số ảnh trả về, lỗi và chi phí ước tính.
-- Có cơ chế idempotency nếu client có thể gửi lại request khi timeout.
-- Cân nhắc cache theo prompt đã chuẩn hóa, model, options và phiên bản policy nếu nghiệp vụ cho phép.
+- Limit the number of images per request.
+- Restrict dimensions and quality presets.
+- Apply per-user/tenant rate limits and daily or monthly quotas.
+- Set reasonable timeouts and limit concurrent generations.
+- Monitor latency, returned image count, errors, and estimated cost.
+- Implement idempotency if clients may retry requests on timeout.
+- Consider caching by normalized prompt, model, options, and policy version if business rules permit.
 
-Ảnh sinh ra có tính không tất định. Cùng prompt và options có thể tạo ra ảnh khác nhau giữa các lần gọi, tùy model/provider. Cache cần dựa trên khóa request có chủ đích; không giả định kết quả sẽ tự tái tạo giống hệt.
+Generated images are non-deterministic. The same prompt and options may produce different images across calls, depending on the model/provider. Caching must rely on an intentional request key; do not assume results will automatically reproduce identically.
 
-## 9. Bảo mật và kiểm soát nội dung
+## 9. Security and Content Control
 
-Sinh ảnh có thể tạo nội dung không phù hợp với mục tiêu sản phẩm hoặc vi phạm chính sách nội dung. Ứng dụng cần kiểm tra prompt đầu vào và kết quả theo yêu cầu của sản phẩm, provider và quy định áp dụng.
+Image generation can produce content unsuitable for product goals or violating content policies. The application must validate input prompts and outputs according to product, provider, and applicable regulatory requirements.
 
-Các nguyên tắc cơ bản:
+Core principles:
 
-- Xác thực người dùng và kiểm tra quyền sử dụng tính năng trước khi gọi model.
-- Không đưa API key, thông tin bí mật hoặc dữ liệu cá nhân không cần thiết vào prompt.
-- Giới hạn độ dài prompt và các tham số tài nguyên.
-- Áp dụng moderation hoặc bộ lọc nội dung phù hợp trước/sau khi sinh ảnh.
-- Kiểm tra output trước khi lưu hoặc phân phối.
-- Không tin URL do model trả về mà chưa kiểm tra host, scheme và kích thước khi tải.
-- Lưu ảnh riêng tư với quyền truy cập phù hợp; dùng signed URL có thời hạn khi cần.
-- Không ghi prompt đầy đủ hoặc dữ liệu nhạy cảm vào log mặc định.
+- Authenticate users and verify feature permissions before calling the model.
+- Do not include API keys, secrets, or unnecessary personal data in prompts.
+- Limit prompt length and resource parameters.
+- Apply appropriate moderation or content filtering before and after image generation.
+- Inspect outputs before saving or distributing.
+- Do not trust model-returned URLs without validating host, scheme, and size when downloading.
+- Store private images with appropriate access controls; use expiring signed URLs when needed.
+- Do not log full prompts or sensitive data in default logs.
 
-Nếu sản phẩm cho phép người dùng tạo ảnh từ ảnh tham chiếu, cần xác minh quyền sử dụng ảnh và dữ liệu người xuất hiện trong ảnh theo chính sách của sản phẩm. Việc provider chấp nhận request không thay thế trách nhiệm kiểm soát dữ liệu của ứng dụng.
+If the product allows users to generate images from reference images, verify usage rights for the image and individuals appearing in it per product policy. A provider accepting a request does not replace the application's data governance responsibility.
 
-## 10. Xử lý lỗi từ ImageModel/provider
+## 10. Handling Errors from ImageModel/Provider
 
-Các lỗi có thể xảy ra ở nhiều giai đoạn:
+Errors can occur at several stages:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Authentication failure | API key thiếu/sai hoặc không có quyền | Kiểm tra secret, project và quyền model |
-| Model not found | Model ID hoặc deployment name sai | Xác minh model được provider cấp quyền |
-| Invalid option | Kích thước, quality hoặc tham số không được hỗ trợ | Dùng preset hợp lệ theo adapter/model |
-| Rate limit/quota | Vượt giới hạn request hoặc ngân sách | Backoff có giới hạn, quota và rate control |
-| Timeout | Provider xử lý lâu hoặc mạng không ổn định | Kiểm tra timeout, trạng thái job và retry policy |
-| Empty response | Provider không trả ảnh hoặc adapter không ánh xạ output | Kiểm tra response và request ID |
-| Download failure | URL hết hạn, không truy cập được hoặc bị chặn | Kiểm tra quyền, host allowlist và thời hạn URL |
-| Invalid image data | Base64 lỗi, MIME type hoặc dữ liệu không hợp lệ | Từ chối output và ghi nhận lỗi đã lọc |
+| Authentication failure | Missing/invalid API key or insufficient permissions | Check secret, project, and model permissions |
+| Model not found | Incorrect model ID or deployment name | Verify the model is authorized by the provider |
+| Invalid option | Unsupported dimensions, quality, or parameter | Use valid presets per adapter/model |
+| Rate limit/quota | Request limit or budget exceeded | Bounded backoff, quota, and rate control |
+| Timeout | Slow provider processing or unstable network | Check timeouts, job status, and retry policy |
+| Empty response | Provider returned no image or adapter failed to map output | Inspect response and request ID |
+| Download failure | Expired URL, inaccessible, or blocked | Check permissions, host allowlist, and URL expiration |
+| Invalid image data | Corrupted Base64, invalid MIME type, or invalid data | Reject output and log sanitized error |
 
-Chỉ retry lỗi có khả năng hồi phục và phải giới hạn số lần. Retry một request sinh ảnh có thể tạo thêm ảnh mới và phát sinh chi phí. Nếu client không nhận được response do timeout, cần idempotency hoặc trạng thái job để tránh tạo trùng ngoài ý muốn.
+Only retry recoverable errors and enforce a bounded retry count. Retrying an image generation request can create additional new images and incur extra cost. If the client does not receive a response due to a timeout, use idempotency or job status tracking to avoid unintended duplicate generations.
 
-Không bắt mọi exception rồi trả URL rỗng hoặc ảnh mặc định mà không thể hiện trạng thái lỗi. Hãy chuẩn hóa lỗi ở tầng service và trả trạng thái phù hợp cho caller.
+Do not catch all exceptions and return an empty URL or a default image without indicating an error state. Normalize errors at the service layer and return an appropriate status to the caller.
 
-## 11. Kiểm thử ImageModel
+## 11. Testing ImageModel
 
-### Unit test với mock `ImageModel`
+### Unit Testing with a Mock `ImageModel`
 
-Mock `ImageModel` để kiểm tra service:
+Mock `ImageModel` to test the service:
 
-- Từ chối prompt rỗng hoặc quá dài.
-- Chọn đúng preset options theo mục đích.
-- Gọi model đúng số lần.
-- Xử lý response không có kết quả.
-- Xử lý URL/Base64 thiếu hoặc dữ liệu không hợp lệ.
-- Không retry vô hạn khi lỗi cấu hình hoặc lỗi nội dung.
+- Reject blank or overly long prompts.
+- Select the correct options preset based on purpose.
+- Invoke the model the expected number of times.
+- Handle responses with no results.
+- Handle missing URL/Base64 or invalid data.
+- Do not retry infinitely on configuration or content errors.
 
-### Kiểm thử response mapping
+### Testing Response Mapping
 
-Tạo response mẫu với URL, Base64, danh sách nhiều ảnh và metadata thiếu. Xác nhận adapter/service xử lý từng dạng đúng, không giả định mọi provider trả cùng trường.
+Create sample responses with URLs, Base64, lists of multiple images, and missing metadata. Verify that the adapter/service handles each form properly without assuming every provider returns the same fields.
 
-### Integration test với provider
+### Integration Testing with a Provider
 
-Dùng credential test và prompt tổng hợp, giới hạn số ảnh và kích thước để kiểm soát chi phí. Xác nhận model được gọi, output có thể đọc/giải mã và MIME type hợp lệ. Không so sánh pixel với một ảnh cố định vì image generation không tất định.
+Use test credentials and synthetic prompts, limiting image count and dimensions to control cost. Verify that the model is invoked, output can be read/decoded, and the MIME type is valid. Do not compare pixels against a fixed image because image generation is non-deterministic.
 
-### Đánh giá chất lượng ảnh
+### Evaluating Image Quality
 
-Đánh giá chất lượng cần rubric phù hợp use case, ví dụ:
+Quality evaluation requires a rubric suited to the use case, for example:
 
-- Có đúng chủ thể và bối cảnh không?
-- Bố cục, tỷ lệ và vùng trống có đáp ứng giao diện không?
-- Có xuất hiện chữ/logo ngoài ý muốn không?
-- Ảnh có lỗi hình học hoặc chi tiết bất thường không?
-- Nội dung có đáp ứng yêu cầu thương hiệu và policy không?
+- Are the subject and setting accurate?
+- Do composition, aspect ratio, and negative space meet UI requirements?
+- Is there unintended text or logos?
+- Does the image have geometric artifacts or abnormal details?
+- Does the content meet brand and policy requirements?
 
-Có thể dùng đánh giá thủ công hoặc pipeline evaluation chuyên biệt. Không nên coi một lần sinh thành công về mặt HTTP là bằng chứng ảnh đạt chất lượng sản phẩm.
+Manual review or a dedicated evaluation pipeline can be used. Do not treat an HTTP-level successful generation as proof that the image meets product quality standards.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `ImageModel` để hỏi về ảnh đầu vào | Chọn sai abstraction | Dùng chat model có hỗ trợ vision hoặc model phù hợp |
-| Giả định `ImageModel` hỗ trợ chỉnh sửa/variation | API hoặc capability không tồn tại ở adapter | Kiểm tra capability và API riêng của provider |
-| Hard-code provider API key trong code | Lộ bí mật | Dùng secret manager/biến môi trường |
-| Cho client tự chọn kích thước và số ảnh | Chi phí và tải tăng ngoài kiểm soát | Ánh xạ sang preset và quota backend |
-| Lưu URL provider như URL vĩnh viễn | Ảnh có thể hết hạn hoặc mất quyền truy cập | Tải/lưu vào kho media của ứng dụng |
-| Tin URL output và tải không kiểm tra | Nguy cơ SSRF hoặc tải file không an toàn | Allowlist host, scheme, size và timeout |
-| Giữ nhiều ảnh Base64 trong RAM | Tăng memory pressure | Giới hạn kích thước và lưu object storage |
-| Retry mọi lỗi sinh ảnh | Tạo ảnh trùng và tăng phí | Retry có điều kiện, idempotency và job status |
-| Test bằng so sánh ảnh pixel cố định | Test dễ thất bại do output không tất định | Kiểm tra format/metadata và đánh giá theo rubric |
+| Using `ImageModel` to ask about input images | Wrong abstraction chosen | Use a vision-capable chat model or suitable model |
+| Assuming `ImageModel` supports editing/variations | API or capability does not exist in adapter | Check provider capabilities and dedicated APIs |
+| Hard-coding provider API keys in code | Secret exposure | Use a secret manager/environment variables |
+| Letting clients freely choose dimensions and image count | Uncontrolled cost and load spikes | Map to backend presets and quotas |
+| Storing provider URLs as permanent URLs | Images may expire or lose access | Download/store in the application's media store |
+| Trusting output URLs and downloading without validation | SSRF risk or unsafe file download | Allowlist host, scheme, size, and timeout |
+| Holding many Base64 images in RAM | Increased memory pressure | Enforce size limits and store in object storage |
+| Retrying all image generation errors | Duplicate images created and increased cost | Conditional retry, idempotency, and job status |
+| Testing by comparing fixed image pixels | Flaky tests due to non-deterministic output | Verify format/metadata and evaluate against a rubric |
 
-## 13. Quy trình triển khai chức năng sinh ảnh
+## 13. Image Generation Implementation Workflow
 
-Khi xây dựng tính năng sinh ảnh bằng Spring AI, có thể thực hiện theo thứ tự:
+When building an image generation feature with Spring AI, you can follow this sequence:
 
-1. Xác định use case là text-to-image hay một tác vụ ảnh khác.
-2. Chọn provider/model có hỗ trợ đúng capability cần dùng.
-3. Cấu hình API key, endpoint và model qua cơ chế cấu hình an toàn.
-4. Thiết kế hợp đồng request của ứng dụng và preset options được phép.
-5. Kiểm tra prompt, quyền người dùng và policy nội dung.
-6. Tạo `ImagePrompt` và gọi `ImageModel` qua service được inject.
-7. Kiểm tra `ImageResponse`, số lượng kết quả và dạng output thực tế.
-8. Tải hoặc giải mã ảnh với giới hạn kích thước, rồi lưu vào kho media phù hợp.
-9. Trả media ID/URL có kiểm soát cho frontend.
-10. Theo dõi latency, lỗi, số ảnh và chi phí; thiết lập quota và retry policy.
-11. Kiểm thử unit, integration và chất lượng ảnh trên các trường hợp đại diện.
+1. Determine whether the use case is text-to-image or another image task.
+2. Select a provider/model that supports the exact capability needed.
+3. Configure API keys, endpoints, and models via secure configuration mechanisms.
+4. Design the application request contract and allowed options presets.
+5. Validate prompts, user permissions, and content policies.
+6. Create `ImagePrompt` and call `ImageModel` through an injected service.
+7. Inspect `ImageResponse`, result count, and actual output format.
+8. Download or decode the image with size limits, then save to an appropriate media store.
+9. Return a controlled media ID/URL to the frontend.
+10. Monitor latency, errors, image count, and cost; configure quotas and retry policies.
+11. Run unit, integration, and image quality tests on representative cases.
 
-## Kết luận
+## Conclusion
 
-`ImageModel` là abstraction Spring AI dành cho tác vụ sinh ảnh. Ứng dụng tạo `ImagePrompt`, gắn `ImageOptions` phù hợp nếu cần, gọi model và nhận `ImageResponse` chứa các kết quả sinh ảnh. Abstraction này giúp giảm phụ thuộc vào API riêng của provider, nhưng khả năng thực tế vẫn phụ thuộc model, adapter và phiên bản đang dùng.
+`ImageModel` is Spring AI's abstraction for image generation tasks. The application builds an `ImagePrompt`, attaches appropriate `ImageOptions` if needed, invokes the model, and receives an `ImageResponse` containing the generated image results. This abstraction reduces coupling to provider-specific APIs, though actual capabilities still depend on the model, adapter, and version in use.
 
-Hãy phân biệt text-to-image với image understanding và image editing; chọn provider theo capability thật sự cần; giới hạn options, số lượng, chi phí và concurrency; xử lý URL/Base64 an toàn; rồi kiểm tra output trước khi lưu hoặc phân phối. Sinh ảnh thành công ở tầng API mới chỉ là bước đầu — ứng dụng vẫn phải bảo đảm ảnh đáp ứng chất lượng, quyền sử dụng và chính sách nội dung của sản phẩm.
+Distinguish text-to-image from image understanding and image editing; choose providers based on truly needed capabilities; limit options, quantity, cost, and concurrency; handle URLs/Base64 safely; and validate outputs before storing or distributing them. A successful API-level image generation is only the first step — the application must still ensure the image meets product quality, usage rights, and content policy requirements.

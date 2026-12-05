@@ -1,32 +1,32 @@
-# Phạm vi API sub-document của Template theo phiên bản sử dụng
+# Version-Dependent Scope of the Template Sub-document API
 
-## 1. Câu hỏi đúng không phải “Couchbase có Sub-document không?”
+## 1. The Right Question Is Not “Does Couchbase Have Sub-document?”
 
-Trong module **SPRING_DATA_COUCHBASE**, tầng dữ liệu được xây dựng bằng Spring Data với document mapping, repository, `CouchbaseTemplate`, SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive. Couchbase Server và Java SDK có hỗ trợ Sub-document, nhưng điều đó **không đồng nghĩa** mọi phiên bản `CouchbaseTemplate` đều cung cấp toàn bộ API `lookupIn`/`mutateIn` của SDK.
+In the **SPRING_DATA_COUCHBASE** module, the data layer is built with Spring Data using document mapping, repositories, `CouchbaseTemplate`, SQL++, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs. Couchbase Server and the Java SDK support Sub-document, yet that **does not mean** every version of `CouchbaseTemplate` exposes the SDK's entire `lookupIn`/`mutateIn` API.
 
-Đây là điểm cần kiểm chứng theo **phiên bản thực tế**:
+This point must be verified against **the actual version in use**:
 
-- Couchbase **Java SDK** cung cấp các phương thức KV `Collection.lookupIn(...)` và `Collection.mutateIn(...)` với những spec đọc/ghi phong phú.
-- Spring Data Couchbase **5.1 trở lên**, theo tài liệu/Javadoc của các dòng hiện có, cung cấp fluent API `mutateInById(Class<T>)` ở `CouchbaseTemplate` và `ReactiveCouchbaseTemplate`.
-- Tài liệu Spring Data Couchbase 5.5 và 6.2 mô tả tầng Template hỗ trợ **bốn loại Sub-document mutation**: `insert`, `upsert`, `replace`, `remove`.
-- Không nên tự giả định có fluent method `lookupInById(...)`, `withArrayAppendPaths(...)` hoặc `withIncrementPaths(...)` của Template chỉ vì SDK có khả năng tương đương.
-- Với lookup, counter, array, XATTR hoặc tùy chọn chuyên biệt không được bản Spring Data đang dùng expose, có thể gọi **Java SDK Collection** một cách có kiểm soát.
+- The Couchbase **Java SDK** provides the KV methods `Collection.lookupIn(...)` and `Collection.mutateIn(...)` with a rich set of read/write specs.
+- Spring Data Couchbase **5.1 and newer**, per available documentation/Javadoc, provides the fluent `mutateInById(Class<T>)` API on `CouchbaseTemplate` and `ReactiveCouchbaseTemplate`.
+- Spring Data Couchbase 5.5 and 6.2 documentation describes Template support for **four Sub-document mutation types**: `insert`, `upsert`, `replace`, `remove`.
+- Do not assume Template has fluent methods like `lookupInById(...)`, `withArrayAppendPaths(...)`, or `withIncrementPaths(...)` merely because the SDK has equivalent capabilities.
+- For lookups, counters, arrays, XATTRs, or specialized options not exposed by your Spring Data version, you can invoke the **Java SDK Collection** in a controlled manner.
 
-Bài này giải thích cách chọn giữa Template và SDK **theo dependency đã khóa**, tránh hai sai lầm đối lập: “Template không có bất kỳ Sub-document API nào” và “Template có đủ mọi Sub-document operation của SDK”.
+This lesson explains how to choose between Template and SDK **based on locked-in dependencies**, avoiding two opposite mistakes: “Template has no Sub-document API at all” and “Template exposes every SDK Sub-document operation.”
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **đúng version** Spring Data Couchbase và Java SDK đang chạy, không dựa vào câu trả lời chung chung trên mạng.
-2. Đọc tài liệu/Javadoc đúng version để nhận diện `mutateInById`, phương thức fluent, cách kết thúc `one(entity)` và reactive `Mono<T>`.
-3. Sử dụng các mutation paths `withInsertPaths`, `withUpsertPaths`, `withReplacePaths`, `withRemovePaths` đúng ngữ cảnh.
-4. Hiểu giới hạn của Template so với `LookupInSpec`/`MutateInSpec` ở Java SDK.
-5. Chọn API phù hợp với ánh xạ entity, `@Field`, `@Version`, custom conversion, CAS, TTL và collection routing.
-6. Thiết kế một adapter kết hợp Template và SDK mà không phá business invariant, transaction hoặc reactive flow.
-7. Viết test và checklist nâng cấp để phát hiện thay đổi signature/behavior giữa các phiên bản.
+1. Identify the **exact running versions** of Spring Data Couchbase and Java SDK rather than relying on generic online answers.
+2. Read version-matched documentation/Javadoc to identify `mutateInById`, fluent methods, `one(entity)` termination, and reactive `Mono<T>`.
+3. Use `withInsertPaths`, `withUpsertPaths`, `withReplacePaths`, and `withRemovePaths` in the right context.
+4. Understand Template limitations compared to `LookupInSpec`/`MutateInSpec` in the Java SDK.
+5. Choose the right API for entity mapping, `@Field`, `@Version`, custom conversions, CAS, TTL, and collection routing.
+6. Design an adapter combining Template and SDK without breaking business invariants, transactions, or reactive flows.
+7. Write tests and an upgrade checklist to catch signature/behavior changes across versions.
 
-## 2. Phân biệt ba lớp API
+## 2. Distinguishing Three API Layers
 
 ```mermaid
 flowchart TD
@@ -41,31 +41,31 @@ flowchart TD
     D --> H["lookupIn / mutateIn (full SDK specs)"]
 ```
 
-| Lớp | Đầu vào thường dùng | Điểm mạnh | Giới hạn cần kiểm tra |
+| Layer | Typical Inputs | Strengths | Limits to Verify |
 | --- | --- | --- | --- |
-| `CouchbaseRepository` | Entity, ID, query method | Ánh xạ aggregate và repository conventions | Không xem repository là giao diện Sub-document tổng quát. |
-| `CouchbaseTemplate` | Entity type, entity value, fluent options | Mapping entity và KV/query operations linh hoạt | Chỉ các mutation paths được phiên bản API công bố; không mặc nhiên có `lookupIn`. |
-| `ReactiveCouchbaseTemplate` | Entity type, entity value, Reactor publisher | Ghép nghiệp vụ không chặn trong reactive stack | Phạm vi fluent mutation cũng cần kiểm chứng; publisher phải được subscribe. |
-| Java SDK `Collection` | Document key, JSON path/spec, options | Truy cập đầy đủ KV Sub-document operations | Không tự chạy Spring Data mapping, callbacks, validation hay custom converters. |
-| SQL++ qua template/SDK | Query predicate và JSON fields | Tìm/sửa theo điều kiện trên nhiều documents | Khác mô hình KV path; có query planning, GSI và consistency riêng. |
+| `CouchbaseRepository` | Entity, ID, query methods | Aggregate mapping and repository conventions | Do not treat repositories as a general Sub-document interface. |
+| `CouchbaseTemplate` | Entity type, entity value, fluent options | Entity mapping and flexible KV/query operations | Only mutation paths published by that API version; do not assume `lookupIn` exists. |
+| `ReactiveCouchbaseTemplate` | Entity type, entity value, Reactor publishers | Non-blocking composition in a reactive stack | Fluent mutation scope still needs verification; publishers must be subscribed. |
+| Java SDK `Collection` | Document key, JSON path/spec, options | Full access to KV Sub-document operations | Does not run Spring Data mapping, callbacks, validation, or custom converters. |
+| SQL++ via template/SDK | Query predicate and JSON fields | Conditional find/modify across many documents | Different from KV path model; has its own query planning, GSI, and consistency. |
 
-Đặc biệt, `CouchbaseTemplate` không phải một tên gọi khác của `com.couchbase.client.java.Collection`. Hai abstraction có mục đích khác nhau và có thể cùng tồn tại trong một ứng dụng.
+In particular, `CouchbaseTemplate` is not just another name for `com.couchbase.client.java.Collection`. The two abstractions serve different purposes and can coexist in the same application.
 
-## 3. Kiểm tra phiên bản trước khi viết code
+## 3. Checking Versions Before Writing Code
 
-### 3.1. Ba thành phần version khác nhau
+### 3.1. Three Distinct Version Components
 
-Cần xác định riêng:
+Verify each separately:
 
-1. **Spring Data Couchbase**: quyết định class, interface và fluent methods của `CouchbaseTemplate`.
-2. **Couchbase Java SDK**: quyết định `Collection.lookupIn`/`mutateIn`, loại specs, options, exceptions và asynchronous/reactive interfaces.
-3. **Couchbase Server**: quyết định khả năng server thực thi từng tính năng (ví dụ một số kiểu replica sub-document lookup yêu cầu version server đủ mới).
+1. **Spring Data Couchbase**: determines the classes, interfaces, and fluent methods on `CouchbaseTemplate`.
+2. **Couchbase Java SDK**: determines `Collection.lookupIn`/`mutateIn`, spec types, options, exceptions, and async/reactive interfaces.
+3. **Couchbase Server**: determines whether the cluster supports a feature (for instance, certain replica sub-document lookup variants require a newer server version).
 
-Một ví dụ sử dụng Java SDK 3.x không chứng minh ứng dụng Spring Data 4.x có fluent `mutateInById`. Ngược lại, nâng Spring Data không tự đổi version Couchbase Server trên cluster.
+An example using Java SDK 3.x does not prove a Spring Data 4.x application has fluent `mutateInById`. Conversely, upgrading Spring Data does not upgrade Couchbase Server on the cluster.
 
-### 3.2. Spring Boot có thể quản lý phiên bản thay cho khai báo trực tiếp
+### 3.2. Spring Boot May Manage Versions Instead of Direct Declarations
 
-Khi dự án dùng Spring Boot dependency management hoặc BOM, version thực tế có thể **khác** version tác giả nghĩ do không khai báo số trong dependency. Ví dụ khai báo:
+When a project uses Spring Boot dependency management or a BOM, the resolved version may **differ** from what an author expects because no version number appears in the dependency declaration. Example declaration:
 
 ```xml
 <dependency>
@@ -74,81 +74,81 @@ Khi dự án dùng Spring Boot dependency management hoặc BOM, version thực 
 </dependency>
 ```
 
-Đoạn XML này không cho biết trực tiếp version Spring Data Couchbase. Phải kiểm tra resolved dependencies/lockfile thực tế.
+This XML snippet does not directly tell you the Spring Data Couchbase version. You must inspect resolved dependencies or lockfiles.
 
-Với Maven, chạy trong **dự án học hoặc môi trường development**:
+With Maven, run in your **learning project or development environment**:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.data:spring-data-couchbase
 mvn dependency:tree -Dincludes=com.couchbase.client:java-client
 ```
 
-Với Gradle (tên configuration có thể phụ thuộc dự án):
+With Gradle (configuration names depend on the project):
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-data-couchbase --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency java-client --configuration runtimeClasspath
 ```
 
-Đây là **lệnh hướng dẫn cho người học**, không phải yêu cầu bài viết tự chạy build. Kết quả cần đối chiếu với Javadoc của version **đã resolve**, không phải trang "current" có thể chuyển sang version mới.
+These are **commands for learners to run**, not a requirement for this lesson to execute builds. Compare the output against the Javadoc of the **resolved** version, rather than a "current" doc page that may reflect a newer release.
 
-### 3.3. Ma trận theo tài liệu API
+### 3.3. API Matrix According to Documentation
 
-| Version / nguồn kiểm chứng | `mutateInById` ở Template | `lookupIn` trực tiếp trên Template | Cách làm |
+| Version / Verification Source | `mutateInById` on Template | Direct `lookupIn` on Template | Recommended Practice |
 | --- | --- | --- | --- |
-| Spring Data Couchbase trước 5.1 | Chưa dựa vào signature `mutateInById` xuất hiện từ 5.1 | Không giả định | Kiểm tra Javadoc đúng version; dùng SDK nếu cần Sub-document. |
-| Spring Data Couchbase 5.1+ | `ExecutableMutateInByIdOperation` và bản reactive được đánh dấu `Since: 5.1` | Không thuộc API được phần Sub-document Template hiện hành mô tả | Dùng fluent mutation paths nếu chúng đáp ứng nhu cầu. |
-| Tài liệu Spring Data Couchbase 5.5 | Có ví dụ `mutateInById` và bốn operation `insert/upsert/replace/remove` | Không có ví dụ Template `lookupInById` | Dùng SDK cho `lookupIn` và array/counter. |
-| Tài liệu Spring Data Couchbase 6.2 | Tiếp tục mô tả `mutateInById`/bốn mutation paths | Không quảng bá fluent lookup trên Template | Kiểm chứng interface/Javadoc trước khi dùng API ngoài phạm vi. |
-| Couchbase Java SDK 3.x tương thích | `Collection.mutateIn(...)` là **SDK API**, độc lập với tên Template | `Collection.lookupIn(...)` là SDK API | Dùng trực tiếp khi cần tính năng cấp KV đầy đủ. |
+| Spring Data Couchbase prior to 5.1 | Do not rely on `mutateInById` signature introduced in 5.1 | Do not assume | Check version-specific Javadoc; use the SDK for Sub-document. |
+| Spring Data Couchbase 5.1+ | `ExecutableMutateInByIdOperation` and its reactive counterpart marked `Since: 5.1` | Not part of the currently documented Template Sub-document API | Use fluent mutation paths when they cover your needs. |
+| Spring Data Couchbase 5.5 docs | Shows `mutateInById` and four operations `insert/upsert/replace/remove` | No Template `lookupInById` example | Use SDK for `lookupIn` and array/counter specs. |
+| Spring Data Couchbase 6.2 docs | Continues describing `mutateInById` / four mutation paths | Does not advertise fluent lookup on Template | Check interfaces/Javadoc before using out-of-scope APIs. |
+| Compatible Couchbase Java SDK 3.x | `Collection.mutateIn(...)` is an **SDK API**, independent of Template naming | `Collection.lookupIn(...)` is an SDK API | Call directly when full KV capabilities are needed. |
 
-**Giới hạn hiểu biết:** Module đang học không cung cấp version resolved trong đề bài này. Vì vậy bài không khẳng định dự án cụ thể đang chạy 5.5, 6.1 hay 6.2. Trên hệ thống thật, version hiện tại phải được lấy từ dependency resolution/Javadoc chứ không suy từ tên module.
+**Scope disclaimer:** This module does not specify a pinned resolved version in the prompt. Therefore, this lesson does not claim a specific project runs 5.5, 6.1, or 6.2. On real systems, obtain the active version from dependency resolution/Javadoc rather than inferring from module names.
 
-## 4. API Template có gì từ Spring Data Couchbase 5.1?
+## 4. What Does the Template API Provide Starting in Spring Data Couchbase 5.1?
 
-Javadoc của `ExecutableMutateInByIdOperation` ghi `Since: 5.1`. Phương thức mở đầu:
+The Javadoc for `ExecutableMutateInByIdOperation` states `Since: 5.1`. The entry method:
 
 ```java
 couchbaseTemplate.mutateInById(UserDocument.class)
 ```
 
-trả một fluent operation để tiếp tục thêm path, scope/collection và options, rồi kết thúc bằng `one(entity)` hoặc `all(entities)`.
+returns a fluent operation where you add paths, scope/collection, and options, ending with `one(entity)` or `all(entities)`.
 
-Các fluent methods cần biết:
+Fluent methods to know:
 
-| Phương thức | Ý nghĩa theo hợp đồng |
+| Method | Contract Meaning |
 | --- | --- |
-| `mutateInById(Class<T>)` | Bắt đầu một mutation KV cho entity type `T`. |
-| `withInsertPaths(String...)` | Thêm các property paths sẽ insert. |
-| `withUpsertPaths(String...)` | Thêm các property paths sẽ upsert. |
-| `withReplacePaths(String...)` | Thêm các property paths sẽ replace. |
-| `withRemovePaths(String...)` | Thêm các property paths sẽ remove. |
-| `withCasProvided()` | Yêu cầu truyền CAS từ entity/`@Version` khi mutation. |
-| `inScope(String)` | Chọn scope nếu API/version cho phép. |
-| `inCollection(String)` | Chọn collection đích theo fluent routing. |
-| `withDurability(...)` | Chọn durability policy theo overload được hỗ trợ. |
-| `withExpiry(Duration)` | Chọn expiry policy theo method hiện có. |
-| `withOptions(MutateInOptions)` | Truyền SDK mutate options theo API đã xác minh. |
-| `one(T)` | Thực thi với một entity có ID. |
-| `all(Collection<? extends T>)` | Xử lý một tập entity theo contract API; không coi là transaction đa document. |
+| `mutateInById(Class<T>)` | Starts a KV mutation for entity type `T`. |
+| `withInsertPaths(String...)` | Adds property paths to insert. |
+| `withUpsertPaths(String...)` | Adds property paths to upsert. |
+| `withReplacePaths(String...)` | Adds property paths to replace. |
+| `withRemovePaths(String...)` | Adds property paths to remove. |
+| `withCasProvided()` | Requests passing CAS from entity/`@Version` during mutation. |
+| `inScope(String)` | Selects scope when permitted by API/version. |
+| `inCollection(String)` | Selects target collection via fluent routing. |
+| `withDurability(...)` | Selects durability policy per supported overload. |
+| `withExpiry(Duration)` | Selects expiry policy per available method. |
+| `withOptions(MutateInOptions)` | Passes SDK mutate options per verified API. |
+| `one(T)` | Executes against a single entity with an ID. |
+| `all(Collection<? extends T>)` | Processes a collection of entities per API contract; not a multi-document transaction. |
 
-Đây là **method surface** được mô tả ở Javadoc tương ứng, không phải lời khẳng định mọi overload/dạng chaining đều giống nhau giữa các phiên bản. Một số method trả type trung gian trong fluent chain, nên cần kiểm tra chữ ký thực khi đổi thứ tự.
+This is the **method surface** described in the corresponding Javadoc, not a guarantee that every overload or chaining order stays identical across versions. Some methods return intermediate fluent types, so check actual signatures when changing call order.
 
-### 4.1. Bốn operation được tài liệu Template mô tả
+### 4.1. Four Operations Described in Template Documentation
 
-- **Insert path**: chỉ thêm khi path chưa tồn tại.
-- **Upsert path**: tạo hoặc ghi đè giá trị tại path theo điều kiện JSON tree hợp lệ.
-- **Replace path**: chỉ thay path đã tồn tại.
-- **Remove path**: xóa path được chỉ định.
+- **Insert path**: adds only when the path does not yet exist.
+- **Upsert path**: creates or overwrites the value at the path under a valid JSON tree.
+- **Replace path**: modifies only a path that already exists.
+- **Remove path**: deletes the specified path.
 
-Không nhầm `withUpsertPaths("address.city")` với `upsertById(UserDocument.class).one(user)`:
+Do not confuse `withUpsertPaths("address.city")` with `upsertById(UserDocument.class).one(user)`:
 
-- Câu đầu có ý định sửa **đường dẫn con**.
-- Câu thứ hai có ý định upsert **document** bằng entity mapping.
+- The first intends to modify **a sub-path**.
+- The second intends to upsert **the entire document** via entity mapping.
 
-## 5. Ví dụ thực tế: cập nhật địa chỉ qua `CouchbaseTemplate`
+## 5. Practical Example: Updating an Address via `CouchbaseTemplate`
 
-Một entity tối giản:
+A minimal entity:
 
 ```java
 package com.example.users;
@@ -185,7 +185,7 @@ public class UserDocument {
 }
 ```
 
-`Address` là một Java bean đơn giản:
+`Address` is a plain Java bean:
 
 ```java
 package com.example.users;
@@ -206,7 +206,7 @@ public class Address {
 }
 ```
 
-Document JSON tương ứng (minh họa):
+Corresponding JSON document (illustrative):
 
 ```json
 {
@@ -221,9 +221,9 @@ Document JSON tương ứng (minh họa):
 }
 ```
 
-Document key `user::42` nằm ngoài JSON body.
+Document key `user::42` lives outside the JSON body.
 
-### 5.1. Upsert một path mà không gửi toàn bộ body
+### 5.1. Upserting a Path Without Sending the Entire Body
 
 ```java
 UserDocument patch = new UserDocument();
@@ -233,17 +233,17 @@ Address newAddress = new Address();
 newAddress.setCity("Ha Noi");
 patch.setAddress(newAddress);
 
-// couchbaseTemplate: bean Spring Data đã inject.
+// couchbaseTemplate: injected Spring Data bean.
 couchbaseTemplate.mutateInById(UserDocument.class)
     .withUpsertPaths("address.city")
     .one(patch);
 ```
 
-Kết quả mong muốn: chỉ `address.city` đổi thành `"Ha Noi"`; `address.street` và `preferences.locale` không bị thay đổi vì chúng không có trong danh sách mutation paths. **Phải kiểm chứng raw JSON trong integration test** trước khi dựa vào điều này với các custom converters/nested mapping phức tạp.
+Expected outcome: only `address.city` changes to `"Ha Noi"`; `address.street` and `preferences.locale` stay unchanged because they are not listed in the mutation paths. **Verify the raw JSON in an integration test** before relying on this with custom converters or complex nested mappings.
 
-Ví dụ không sử dụng SDK `MutateInSpec.upsert(...)`. Giá trị được lấy từ entity `patch` và được Spring Data xử lý theo đường template của version tương ứng.
+This example does not use SDK `MutateInSpec.upsert(...)`. The value is extracted from the `patch` entity and processed along Spring Data's Template path for the running version.
 
-### 5.2. Dùng `withReplacePaths` khi field bắt buộc phải tồn tại
+### 5.2. Using `withReplacePaths` When the Field Must Exist
 
 ```java
 couchbaseTemplate.mutateInById(UserDocument.class)
@@ -251,11 +251,11 @@ couchbaseTemplate.mutateInById(UserDocument.class)
     .one(patch);
 ```
 
-`replace` khác `upsert`: nếu path chưa có, thao tác không được âm thầm tạo field mới. Đây là lựa chọn tốt khi ứng dụng muốn phát hiện document sai schema.
+`replace` differs from `upsert`: if the path is absent, the operation does not silently create a new field. This is a good choice when the application wants to catch schema-invalid documents.
 
-### 5.3. Insert path mới và remove path cũ
+### 5.3. Inserting a New Path and Removing an Old Path
 
-Ví dụ riêng biệt:
+Separate examples:
 
 ```java
 couchbaseTemplate.mutateInById(UserDocument.class)
@@ -263,7 +263,7 @@ couchbaseTemplate.mutateInById(UserDocument.class)
     .one(patch);
 ```
 
-Để xóa:
+To remove:
 
 ```java
 couchbaseTemplate.mutateInById(UserDocument.class)
@@ -271,11 +271,11 @@ couchbaseTemplate.mutateInById(UserDocument.class)
     .one(patch);
 ```
 
-Điều kiện của `insert`: path chưa tồn tại và entity mang value muốn insert. Điều kiện của `remove`: path phù hợp tồn tại trong document. Không dùng một `patch` thiếu property/value rồi kỳ vọng mọi field tự được điền từ server.
+Precondition for `insert`: the path does not yet exist and the entity carries the value to insert. Precondition for `remove`: the matching path exists in the document. Do not pass a `patch` missing properties/values expecting the server to fill in defaults.
 
-## 6. Nhiều mutation paths trong một lần gọi Template
+## 6. Multiple Mutation Paths in a Single Template Call
 
-Javadoc và reference guide cho phép chain nhiều loại path:
+Javadoc and the reference guide allow chaining multiple path types:
 
 ```java
 couchbaseTemplate.mutateInById(UserDocument.class)
@@ -284,7 +284,7 @@ couchbaseTemplate.mutateInById(UserDocument.class)
     .one(patch);
 ```
 
-Lưu ý trong ví dụ này, `patch.address.street` cần có value nếu `withReplacePaths("address.street")` được áp dụng; mẫu từ mục 5 mới chỉ gán `city`. Bổ sung street trước khi thực thi:
+Note that in this snippet, `patch.address.street` needs a value if `withReplacePaths("address.street")` is applied; the example in Section 5 only set `city`. Populate `street` before executing:
 
 ```java
 patch.getAddress().setStreet("Ba Dinh");
@@ -294,19 +294,19 @@ couchbaseTemplate.mutateInById(UserDocument.class)
     .one(patch);
 ```
 
-Khi các specs được gửi trong **một** `mutateIn` KV, Couchbase thực hiện mutation atomic ở cấp **một document**. Nếu một spec không hợp lệ và toàn request thất bại, không được ghi nhận những path khác đã commit thành công riêng lẻ.
+When specs are sent in **one** KV `mutateIn`, Couchbase performs an atomic mutation at the **single-document** level. If one spec is invalid and the request fails, none of the other paths commit individually.
 
-**Đừng nhầm** `all(List.of(user1,user2))` với giao dịch atomic xuyên nhiều documents. Đó là API xử lý nhiều entities theo contract; nếu nghiệp vụ yêu cầu "hai documents cùng thành công hoặc cùng thất bại", phải thiết kế transaction hoặc reconciliation riêng.
+**Do not confuse** `all(List.of(user1,user2))` with an atomic transaction across multiple documents. It is an API for processing multiple entities per contract; if business rules require "two documents succeed together or fail together," design a transaction or dedicated reconciliation.
 
-### 6.1. Không thao tác trái ngược trên cùng path tùy tiện
+### 6.1. Avoid Conflicting Operations on the Same Path
 
-Một chain chứa cả `withRemovePaths("address.city")` và `withReplacePaths("address.city")` dễ gây lỗi/thứ tự khó hiểu. Trong migration, chia rõ schema và chuỗi thao tác; chỉ tổ hợp nhiều specs khi chúng không xung đột và hành vi đã được test trên version SDK/server thực tế.
+Chaining both `withRemovePaths("address.city")` and `withReplacePaths("address.city")` invites errors or confusing ordering behavior. In migrations, separate schemas and operation steps cleanly; combine specs only when non-conflicting and tested on your actual SDK/server version.
 
-## 7. Reactive Template có API tương ứng
+## 7. Reactive Template Has a Matching API
 
-Javadoc của `ReactiveMutateInByIdOperation` cũng ghi `Since: 5.1`. `ReactiveCouchbaseTemplate.mutateInById(Class<T>)` trả operation theo phong cách reactive.
+The Javadoc for `ReactiveMutateInByIdOperation` also notes `Since: 5.1`. `ReactiveCouchbaseTemplate.mutateInById(Class<T>)` returns a reactive-style operation.
 
-Ví dụ:
+Example:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -324,11 +324,11 @@ Mono<UserDocument> changed =
         .one(patch);
 ```
 
-Phương thức kết thúc `one(T)` của reactive fluent operation trả `Mono<T>` theo Javadoc. Publisher có thể emit một object sau khi mutation hoàn thành; **không suy rằng đây là một lần đọc lại toàn bộ document từ server**. Nếu cần kiểm tra field khác sau mutation, hãy dùng một thao tác đọc riêng.
+The terminating `one(T)` method on the reactive fluent operation returns `Mono<T>` per Javadoc. The publisher emits an object once the mutation completes; **do not assume this performs a full re-read of the document from the server**. If you need to inspect other fields after the mutation, run a separate read operation.
 
-### 7.1. Test một mutation reactive
+### 7.1. Testing a Reactive Mutation
 
-Với `reactor-test`:
+With `reactor-test`:
 
 ```java
 import reactor.test.StepVerifier;
@@ -338,19 +338,19 @@ StepVerifier.create(changed)
     .verifyComplete();
 ```
 
-Đây chỉ là kiểm tra completion. Cần thêm readback raw JSON hoặc repository find để xác nhận field được cập nhật đúng và field không liên quan vẫn giữ nguyên.
+This only checks completion. Add a raw JSON readback or repository find to confirm the target field updated accurately and unrelated fields remained untouched.
 
-### 7.2. Không biến reactive thành blocking
+### 7.2. Do Not Turn Reactive into Blocking
 
-Không gọi `changed.block()` trong event-loop WebFlux production để lấy kết quả. Hãy compose `Mono`, xử lý error signal và timeout; không gọi blocking `couchbaseTemplate` từ reactive controller khi `reactiveCouchbaseTemplate`/SDK reactive đáp ứng nhu cầu.
+Never call `changed.block()` on a production WebFlux event loop to extract a result. Compose the `Mono`, handle error signals and timeouts, and avoid calling blocking `couchbaseTemplate` from reactive controllers when `reactiveCouchbaseTemplate` or the reactive SDK fits the job.
 
-Tuy nhiên, `ReactiveCouchbaseTemplate` không tự cung cấp các SDK specs không được fluent API công bố. **Reactive** nói về mô hình thực thi I/O; không đồng nghĩa **mở rộng bộ operations**.
+However, `ReactiveCouchbaseTemplate` does not expose extra SDK specs omitted from the fluent API. **Reactive** describes the I/O execution model; it does not mean **expanding the operation set**.
 
-## 8. Template có `lookupInById` không?
+## 8. Does Template Have `lookupInById`?
 
-Cần trả lời bằng cách kiểm tra **Javadoc cho đúng phiên bản**. Với các tài liệu 5.5 và 6.2 dùng trong bài này, phần Sub-document Template giới hạn ở **mutation**; trong method surface đang được mô tả không có fluent `lookupInById(Class<T>)` tương ứng.
+Answer this by checking **version-matched Javadoc**. In the 5.5 and 6.2 documentation referenced here, Template Sub-document support is limited to **mutations**; no matching fluent `lookupInById(Class<T>)` appears in the documented method surface.
 
-Vì vậy, khi chỉ muốn lấy vài JSON fields theo key, đường rõ ràng là Java SDK:
+Therefore, when you only want to fetch a few JSON fields by key, the clear path is the Java SDK:
 
 ```java
 import java.util.List;
@@ -358,7 +358,7 @@ import com.couchbase.client.java.Collection;
 import com.couchbase.client.java.kv.LookupInResult;
 import com.couchbase.client.java.kv.LookupInSpec;
 
-// users là SDK Collection shop.app.users, không phải java.util.Collection.
+// users is the shop.app.users SDK Collection, not java.util.Collection.
 LookupInResult result = users.lookupIn(
     "user::42",
     List.of(
@@ -371,7 +371,7 @@ String city = result.contentAs(0, String.class);
 boolean hasPostalCode = result.exists(1);
 ```
 
-Nếu chỉ cần một entity hợp lệ đầy đủ, Template:
+When you actually want a full valid entity, use Template:
 
 ```java
 UserDocument user = couchbaseTemplate
@@ -379,46 +379,46 @@ UserDocument user = couchbaseTemplate
     .one("user::42");
 ```
 
-Nhưng `findById` của Template không phải Sub-document `lookupIn`. Nó có ý định materialize entity, có thể cần body nhiều field. **Không tuyên bố rằng một projection/findByQuery đồng nghĩa KV subdoc lookup**: Query service, index và kết quả mapping có semantics khác.
+However, Template's `findById` is not Sub-document `lookupIn`. It intends to materialize the entity, which may fetch a body with many fields. **Never claim that a projection or `findByQuery` equals a KV subdoc lookup**: Query service, indexes, and mapping results have different semantics.
 
-### 8.1. Vì sao không tự tạo tên method từ SDK?
+### 8.1. Why Not Invent Method Names from the SDK?
 
-Không viết code như:
+Do not write code like:
 
 ```java
-// Minh họa API KHÔNG được xác nhận trong Spring Data Template:
+// Illustration of an UNVERIFIED API in Spring Data Template:
 // couchbaseTemplate.lookupInById(UserDocument.class)
 //     .withGetPaths("address.city")
 //     .one("user::42");
 ```
 
-Đó chỉ là sự tưởng tượng từ `mutateInById`, không phải bằng chứng API tồn tại. Nếu code không compile, hãy kiểm tra Javadoc/resolved version, không tự gắn thêm dependency khác để chữa một phương thức không được thiết kế.
+That is merely guessing by analogy with `mutateInById`, not proof the API exists. If code fails to compile, check the actual dependency tree and matching Javadoc rather than adding random dependencies to patch around a nonexistent method.
 
-## 9. Phần còn lại của Sub-document API nằm ở SDK
+## 9. The Rest of the Sub-document API Lives in the SDK
 
-Java SDK có phạm vi rộng hơn bốn mutation paths của Template:
+The Java SDK covers a broader surface than Template's four mutation paths:
 
-| Nhu cầu | Template documented API (5.5/6.2) | Java SDK |
+| Need | Template Documented API (5.5/6.2) | Java SDK |
 | --- | --- | --- |
 | Insert JSON path | `withInsertPaths(...)` | `MutateInSpec.insert(...)` |
 | Upsert JSON path | `withUpsertPaths(...)` | `MutateInSpec.upsert(...)` |
 | Replace JSON path | `withReplacePaths(...)` | `MutateInSpec.replace(...)` |
 | Remove JSON path | `withRemovePaths(...)` | `MutateInSpec.remove(...)` |
-| Đọc một phần JSON | Không có fluent lookup trong phần Template được mô tả | `LookupInSpec.get(...)` |
-| Kiểm tra path tồn tại | Không có fluent exists subdoc được mô tả | `LookupInSpec.exists(...)` |
-| Đếm phần tử array/object | Không có fluent count subdoc được mô tả | `LookupInSpec.count(...)` |
-| Tăng/giảm counter bên trong body | Không được liệt kê là Template path operation | `MutateInSpec.increment/decrement(...)` |
-| Append/prepend/chèn vào array | Không được liệt kê là Template path operation | `MutateInSpec.arrayAppend/arrayPrepend/arrayInsert(...)` |
-| Thêm phần tử primitive không trùng | Không được liệt kê | `MutateInSpec.arrayAddUnique(...)` |
-| XATTR flags và thao tác SDK chuyên biệt | Không giả định có fluent tương ứng | SDK specs với options/xattr được hỗ trợ |
-| CAS khi mutation | `withCasProvided()` | `MutateInOptions.cas(cas)` |
-| Expiry/durability tùy chỉnh | Fluent `withExpiry/withDurability/withOptions` tùy version | SDK `MutateInOptions` |
+| Partial JSON read | No fluent lookup in documented Template section | `LookupInSpec.get(...)` |
+| Check path existence | No fluent subdoc exists documented | `LookupInSpec.exists(...)` |
+| Count array/object elements | No fluent subdoc count documented | `LookupInSpec.count(...)` |
+| Increment/decrement counter in body | Not listed as a Template path operation | `MutateInSpec.increment/decrement(...)` |
+| Append/prepend/insert into array | Not listed as a Template path operation | `MutateInSpec.arrayAppend/arrayPrepend/arrayInsert(...)` |
+| Add unique primitive element | Not listed | `MutateInSpec.arrayAddUnique(...)` |
+| XATTR flags and specialized SDK ops | Do not assume fluent equivalents | SDK specs with supported options/xattr |
+| CAS on mutation | `withCasProvided()` | `MutateInOptions.cas(cas)` |
+| Custom expiry/durability | Fluent `withExpiry/withDurability/withOptions` per version | SDK `MutateInOptions` |
 
-Không dùng ma trận này như lời tuyên bố "Template sẽ không bao giờ có operation khác". Nó là **hình ảnh tại các phiên bản đã kiểm chứng**. Khi nâng cấp, tài liệu đúng dependency vẫn là nguồn quyết định.
+Do not read this matrix as a claim that "Template will never gain other operations." It is **a snapshot of verified versions**. When upgrading, the documentation matching your exact dependency remains the source of truth.
 
-## 10. Ví dụ Java SDK cho một thao tác Template chưa hỗ trợ trực tiếp
+## 10. Java SDK Examples for Operations Template Does Not Directly Support
 
-### 10.1. Đọc vài paths
+### 10.1. Reading a Few Paths
 
 ```java
 import java.util.List;
@@ -437,9 +437,9 @@ String city = result.contentAs(0, String.class);
 int tagCount = result.contentAs(1, Integer.class);
 ```
 
-Đây là thao tác KV theo document ID, không cần SQL++ hoặc GSI index.
+This is a KV operation by document ID, requiring no SQL++ or GSI index.
 
-### 10.2. Tăng một counter bên trong document
+### 10.2. Incrementing a Counter Inside a Document
 
 ```java
 import com.couchbase.client.java.kv.MutateInResult;
@@ -456,9 +456,9 @@ long currentViews = changed.contentAs(0, Long.class);
 long updatedCas = changed.cas();
 ```
 
-Counter tăng tại server; không phải đọc bằng Java, cộng một rồi ghi lại body. Phép increment không tự bảo vệ bất biến như "balance tiền không được âm", không mở transaction đa document hay tự tạo audit event nghiệp vụ.
+The counter increments on the server instead of reading in Java, adding one, and writing back the body. Incrementing does not automatically protect invariants like "monetary balance must stay non-negative," open a multi-document transaction, or emit business audit events.
 
-### 10.3. Append một phần tử vào array
+### 10.3. Appending an Element to an Array
 
 ```java
 users.mutateIn(
@@ -470,9 +470,9 @@ users.mutateIn(
 );
 ```
 
-Trong Couchbase Java SDK 3.x, các thao tác append/prepend/insert array có dạng nhận `List<?>` values. Chú ý `List.of("vip")` thay vì tự đoán một overload nhận scalar string. Với array duplicate, cần quyết định riêng có dùng `arrayAddUnique` hay domain validation.
+In Couchbase Java SDK 3.x, array append/prepend/insert methods take `List<?>` values. Notice `List.of("vip")` rather than assuming an overload taking a scalar string. For array duplicates, decide separately between `arrayAddUnique` and domain validation.
 
-### 10.4. Reactive SDK lookup
+### 10.4. Reactive SDK Lookup
 
 ```java
 import reactor.core.publisher.Mono;
@@ -487,13 +487,13 @@ Mono<String> cityMono = users.reactive()
     .map(r -> r.contentAs(0, String.class));
 ```
 
-`Collection.reactive().lookupIn` khác `ReactiveCouchbaseTemplate.mutateInById`: cả hai có thể dùng Reactor, nhưng **đầu vào, mapping và capabilities** không giống nhau.
+`Collection.reactive().lookupIn` differs from `ReactiveCouchbaseTemplate.mutateInById`: both may use Reactor, yet **their inputs, mapping, and capabilities** are different.
 
-## 11. Lấy Java SDK Collection từ cấu hình Spring
+## 11. Obtaining the Java SDK Collection from Spring Configuration
 
-Spring Data Template được xây trên Couchbase SDK. Tài liệu Spring Data hướng dẫn có thể đi xuống SDK trực tiếp qua bean được expose bởi `AbstractCouchbaseConfiguration`/client factory.
+Spring Data Template is built on top of the Couchbase SDK. Spring Data documentation explains how to drop down to the SDK directly through beans exposed by `AbstractCouchbaseConfiguration` or the client factory.
 
-Một cách minh họa khi ứng dụng quản lý `Cluster` bean:
+Illustrative pattern when the application manages a `Cluster` bean:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -510,38 +510,38 @@ public final class UserSubdocGateway {
 }
 ```
 
-Không tạo kết nối mới hay đóng `Cluster` trong mỗi phương thức service. Trong dự án thực tế có thể inject `CouchbaseClientFactory` hoặc SDK Collection đã được cấu hình thay vì mở đường mới. Cách lấy bean phải theo **Spring configuration version** đang dùng và routing policy của ứng dụng.
+Never open or close a `Cluster` connection inside every service method. In real projects, inject `CouchbaseClientFactory` or a pre-configured SDK `Collection` bean rather than opening a separate path. Bean retrieval must match your **Spring configuration version** and the application's routing policy.
 
-### 11.1. Đừng trộn nhầm scope/collection
+### 11.1. Never Mix Up Scopes or Collections
 
-Nếu repository `UserDocument` được cấu hình sang `shop.app.users` còn SDK Collection trỏ `shop._default.users`, hai đường có thể sửa/đọc **hai bộ dữ liệu khác nhau** dù key giống nhau.
+If the `UserDocument` repository is configured for `shop.app.users` while the SDK `Collection` points to `shop._default.users`, the two paths will read/modify **two different datasets** even with identical keys.
 
-Khi chuyển giữa Template và SDK, test:
+When mixing Template and SDK, verify:
 
-- Bucket, scope, collection có giống nhau không?
-- Document ID được ánh xạ ra key nào?
-- Field JSON thực tế là `address.city` hay `address.city_name`?
-- Có khác môi trường/stage/tenant không?
-- RBAC có cấp quyền đúng trên collection không?
+- Are bucket, scope, and collection identical?
+- Which key does the document ID map to?
+- Is the actual JSON field `address.city` or `address.city_name`?
+- Is there any environment/stage/tenant mismatch?
+- Does RBAC grant the required permissions on that collection?
 
-Một adapter nên nhận cấu hình routing từ cùng nguồn quản lý, tránh hard-code bất nhất giữa service.
+An adapter should obtain routing configuration from the same managed source to avoid inconsistencies across services.
 
-## 12. Property paths của Template và raw paths của SDK
+## 12. Template Property Paths vs. Raw SDK Paths
 
-Javadoc `withUpsertPaths(String...)` mô tả đầu vào là **property paths**. Spring Data dùng thông tin entity type để thực thi mutation. Trong khi đó, Java SDK `MutateInSpec` dùng **JSON path theo body lưu trữ**.
+The Javadoc for `withUpsertPaths(String...)` describes the arguments as **property paths**. Spring Data uses entity type metadata to execute the mutation. Meanwhile, Java SDK `MutateInSpec` uses **stored JSON paths**.
 
-Giả sử Java entity:
+Suppose a Java entity declares:
 
 ```java
 public class Address {
     @org.springframework.data.couchbase.core.mapping.Field("city_name")
     private String city;
 
-    // Accessors của ứng dụng...
+    // Application accessors...
 }
 ```
 
-JSON trên server có thể là:
+The server JSON may look like:
 
 ```json
 {
@@ -551,30 +551,30 @@ JSON trên server có thể là:
 }
 ```
 
-Khi xây code:
+When writing code:
 
-- Với **Template**, dùng property paths theo contract và kiểm chứng cơ chế mapping của version (đừng tự kết luận path nào được nhận khi có annotation/converter phức tạp).
-- Với **SDK raw**, path phải là `address.city_name` nếu field JSON thực sự tên như vậy.
-- Với **SQL++**, predicate/index cũng nhắm tới `address.city_name` trong JSON thực.
+- With **Template**, use property paths per contract and verify how your version maps them (never guess which path is accepted when complex annotations/converters are involved).
+- With **raw SDK**, the path must be `address.city_name` if that is the actual JSON field name.
+- With **SQL++**, predicates and indexes must also target `address.city_name` in the actual JSON.
 
-Điểm thực hành quan trọng: tạo integration test gửi Template mutation, đọc **raw body bằng SDK**, xác nhận tên field và kiểu giá trị. Không chỉ test `repository.findById` vì cùng converter đọc/ghi có thể che giấu một sai lệch storage contract.
+Important practice: write an integration test that sends a Template mutation, reads **the raw body via the SDK**, and verifies field names and value types. Do not test only with `repository.findById`, because using the same read/write converter can hide a storage-contract mismatch.
 
-### 12.1. Custom conversion có thể đổi cả cấu trúc lưu trữ
+### 12.1. Custom Conversions Can Change the Entire Storage Structure
 
-Nếu `Money` được converter thành string `"1999|USD"`, đường `order.total.amountMinor` không còn là nested JSON path hợp lệ. Một `withReplacePaths("total.amountMinor")` hoặc `MutateInSpec.replace("total.amountMinor",...)` có thể lỗi.
+If a converter serializes `Money` as string `"1999|USD"`, then `order.total.amountMinor` is no longer a valid nested JSON path. Calling `withReplacePaths("total.amountMinor")` or `MutateInSpec.replace("total.amountMinor",...)` will fail.
 
-Đây là schema/representation conflict, không phải lỗi Sub-document API. Giải pháp: chốt contract JSON, dùng DTO/mapper tường minh, và đảm bảo Template/SDK/SQL++ cùng hiểu biểu diễn đó.
+That is a schema/representation conflict, not a Sub-document API bug. Solution: lock down the JSON contract, use explicit DTOs/mappers, and ensure Template, SDK, and SQL++ agree on that representation.
 
-## 13. CAS ở Template khác CAS trực tiếp ở SDK như thế nào?
+## 13. How Does CAS on Template Differ from Direct CAS on the SDK?
 
-### 13.1. `withCasProvided()` ở Template
+### 13.1. `withCasProvided()` on Template
 
-Theo reference guide, Template mutation **không gửi CAS theo mặc định**. Nếu muốn bảo vệ phiên bản đã đọc:
+Per the reference guide, Template mutations **do not send CAS by default**. To protect a previously read version:
 
 ```java
 UserDocument patch = new UserDocument();
 patch.setId("user::42");
-patch.setVersion(previousCas); // @Version field mang CAS đã đọc trước
+patch.setVersion(previousCas); // @Version field holding the previously read CAS
 patch.setAddress(newAddress);
 
 couchbaseTemplate.mutateInById(UserDocument.class)
@@ -583,9 +583,9 @@ couchbaseTemplate.mutateInById(UserDocument.class)
     .one(patch);
 ```
 
-`previousCas` cần đến từ một lần đọc thật của cùng document. Không tự đặt `0L` hoặc dùng `schema_version` làm CAS. Khi một writer khác sửa document giữa read và mutate, có thể xảy ra CAS conflict.
+`previousCas` must come from an actual read of the same document. Never hard-code `0L` or pass `schema_version` as CAS. When another writer modifies the document between read and mutate, a CAS conflict occurs.
 
-### 13.2. `MutateInOptions.cas(cas)` ở SDK
+### 13.2. `MutateInOptions.cas(cas)` on the SDK
 
 ```java
 import com.couchbase.client.java.kv.MutateInOptions;
@@ -600,25 +600,25 @@ users.mutateIn(
 );
 ```
 
-Đường SDK nhận CAS trực tiếp trong options. Nó không biết Java entity có `@Version` hay không; giá trị CAS phải do application cung cấp.
+The SDK path accepts CAS directly in options. It has no awareness of `@Version` on Java entities; the application must supply the CAS value.
 
-### 13.3. Vì sao cần CAS trong hệ thống kết hợp?
+### 13.3. Why Is CAS Needed in a Mixed System?
 
-Giả sử:
+Suppose:
 
-1. Request A đọc một `UserDocument` thành entity có `@Version`.
-2. Request B dùng SDK `mutateIn` chỉnh `stats.views`.
-3. Request A `save` entity cũ.
+1. Request A reads a `UserDocument` into an entity with `@Version`.
+2. Request B uses SDK `mutateIn` to update `stats.views`.
+3. Request A calls `save` on the stale entity.
 
-Nếu optimistic locking đúng, bước 3 có thể bị từ chối vì CAS document đã đổi. Nếu app ghi full body không dùng CAS, request A có thể ghi đè thay đổi B.
+If optimistic locking is configured properly, step 3 is rejected because the document's CAS changed. If the app performs a full-body write without CAS, Request A can overwrite Request B's change.
 
-CAS thuộc **document**, không thuộc riêng path. Một thay đổi field khác cũng có thể làm CAS mismatch; retry phải đọc lại và tái đánh giá domain intent. Với counter tăng độc lập, mutation tại server thường có thể giảm rủi ro read-modify-write mà không nhất thiết cần CAS ở mỗi lần tăng.
+CAS belongs to **the document**, not an individual path. A change to another field also causes a CAS mismatch; retries must re-read and re-evaluate domain intent. For independent counter increments, server-side mutations typically reduce read-modify-write risk without needing CAS on every increment.
 
-## 14. TTL/expiry và durability không được suy từ đường API
+## 14. TTL/Expiry and Durability Cannot Be Inferred from API Layer
 
-Template có fluent `withExpiry(Duration)` và `withDurability(...)` trong các version đã nêu; SDK có `MutateInOptions` tương ứng.
+Template provides fluent `withExpiry(Duration)` and `withDurability(...)` in the documented versions; the SDK provides matching `MutateInOptions`.
 
-Ví dụ ý định đặt expiry qua Template:
+Example setting expiry via Template:
 
 ```java
 import java.time.Duration;
@@ -629,57 +629,57 @@ couchbaseTemplate.mutateInById(UserDocument.class)
     .one(patch);
 ```
 
-**Chỉ dùng khi nghiệp vụ thực sự cần thay expiry.** Nếu mục tiêu là bảo toàn expiry đã có, cần kiểm tra API/`MutateInOptions` phù hợp trong version đang dùng (chẳng hạn cơ chế preserve expiry ở SDK) rồi test thực tế. Không mặc định một lần `mutateIn` luôn giữ hoặc luôn reset TTL ở mọi cấu hình.
+**Use only when business logic genuinely intends to change expiry.** If the goal is preserving existing expiry, verify the appropriate API/`MutateInOptions` in your running version (such as the SDK's preserve-expiry option) and test it directly. Never assume `mutateIn` always preserves or always resets TTL across every configuration.
 
-Durability là mức đảm bảo ghi đã được lưu/replicate, khác với:
+Durability specifies how strongly writes are persisted/replicated, which differs from:
 
-- **Atomicity:** các specs của một `mutateIn` thành công/thất bại cùng nhau trên một document.
-- **CAS:** ngăn thao tác dựa trên snapshot cũ ghi khi document đã thay đổi.
-- **SQL++ query consistency:** mức mà GSI/index query có thể quan sát mutation.
-- **Transactions:** cơ chế phối hợp nhiều documents khi cần invariant mạnh.
+- **Atomicity:** specs in a single `mutateIn` succeed or fail together on one document.
+- **CAS:** prevents stale-snapshot writes when the document has changed.
+- **SQL++ query consistency:** when GSI/index queries observe the mutation.
+- **Transactions:** coordinating multiple documents when strong cross-document invariants are required.
 
-Không thiết kế một abstraction "patch" rồi tuyên bố nó tự giải quyết cả bốn bài toán trên.
+Do not design a "patch" abstraction and claim it automatically solves all four concerns.
 
-## 15. Java SDK có thể có Sub-document feature mà Template không expose
+## 15. The Java SDK May Have Sub-document Features Template Does Not Expose
 
-Các khác biệt phổ biến:
+Common differences:
 
-### 15.1. `lookupIn` chỉ đọc một phần
+### 15.1. Partial-Only `lookupIn`
 
-SDK cho phép `get`, `exists`, `count` trên nhiều path trong một KV request. Nếu chỉ cần field và không muốn đọc body đầy đủ, gọi SDK hoặc thiết kế một adapter read-only dùng SDK. Không gọi Template `findById` rồi tuyên bố đã tối ưu payload theo path.
+The SDK supports `get`, `exists`, and `count` across multiple paths in one KV request. If you only need certain fields without fetching the full body, call the SDK or wrap it in a read-only SDK adapter. Do not call Template `findById` and claim you optimized path-level payload size.
 
-### 15.2. Counter
+### 15.2. Counters
 
-SDK `increment` thao tác trực tiếp tại server. Nếu dùng Template `findById` → `entity.setViews(entity.getViews()+1)` → `save`, đó là **một chiến lược khác**: phải quản lý CAS để tránh lost update. Không tự tạo `withIncrementPaths` chỉ vì API Template có `withUpsertPaths`.
+SDK `increment` executes directly on the server. Using Template `findById` → `entity.setViews(entity.getViews()+1)` → `save` is **a different strategy**: you must manage CAS to avoid lost updates. Never invent `withIncrementPaths` just because Template has `withUpsertPaths`.
 
-### 15.3. Array operations
+### 15.3. Array Operations
 
-SDK `arrayAppend/arrayPrepend/arrayInsert/arrayAddUnique` có semantics riêng cho array, path và index. Template `withReplacePaths("tags")` có thể ghi lại **toàn array field**, nhưng không tương đương với server-side append atomic vào cuối array mà không gửi toàn array.
+SDK `arrayAppend/arrayPrepend/arrayInsert/arrayAddUnique` have dedicated semantics for arrays, paths, and indexes. Template `withReplacePaths("tags")` can rewrite **the entire array field**, which is not equivalent to an atomic server-side append without sending the full array.
 
-### 15.4. XATTR và các flags đặc biệt
+### 15.4. XATTRs and Specialized Flags
 
-SDK specs có thể hỗ trợ `xattr()` và options phục vụ XATTR. Không giả định Template path method tự chuyển sang XATTR khi path bắt đầu bằng một tên gợi ý `metadata`. XATTR là vùng dữ liệu khác với JSON body; cần bảo mật và version compatibility riêng.
+SDK specs can support `xattr()` and XATTR-specific options. Never assume a Template path method switches to XATTRs just because a path starts with a name like `metadata`. XATTRs occupy a separate region from the JSON body and carry distinct security and version-compatibility requirements.
 
-### 15.5. Replica lookup
+### 15.5. Replica Lookups
 
-Couchbase Java SDK hỗ trợ Sub-document replica reads ở các version server nhất định (ví dụ từ Couchbase Server 7.6). Đây là **SDK capability có điều kiện server**; không phải vì có `ReactiveCouchbaseTemplate` mà tự suy có `lookupInAnyReplica` ở fluent Template.
+The Couchbase Java SDK supports Sub-document replica reads on certain server versions (for example, Couchbase Server 7.6+). This is a **server-conditional SDK capability**; having `ReactiveCouchbaseTemplate` does not imply fluent `lookupInAnyReplica` exists on Template.
 
-## 16. Một mẫu thiết kế adapter tránh phụ thuộc nhầm API
+## 16. An Adapter Pattern to Avoid Depending on the Wrong API
 
-Một cách tổ chức:
+One clean structure:
 
 ```text
 UserService
   |
   +-- UserRepository / CouchbaseTemplate
-  |     -> đọc/ghi full entity hoặc Template mutateInById
+  |     -> read/write full entity or Template mutateInById
   |
   +-- UserSubdocumentGateway
         -> SDK Collection.lookupIn/mutateIn
         -> JSON path whitelist, CAS, error translation
 ```
 
-Interface domain không nên expose mọi chi tiết Java SDK:
+The domain interface should not leak raw Java SDK details:
 
 ```java
 public interface UserPatchPort {
@@ -691,18 +691,18 @@ public interface UserPatchPort {
 }
 ```
 
-Một adapter có thể chọn:
+An adapter can choose:
 
-- `readDisplayName` → SDK `lookupIn` vì Template chưa có fluent lookup theo path trong bản được mô tả.
-- `replaceCity` → Template `mutateInById` nếu entity mapping và converter phù hợp; hoặc SDK nếu cần raw path/options.
+- `readDisplayName` → SDK `lookupIn` since Template does not document a fluent path lookup in the covered versions.
+- `replaceCity` → Template `mutateInById` if entity mapping and converters align; or SDK when raw paths/options are needed.
 - `incrementViews` → SDK `MutateInSpec.increment`.
-- Nếu chuyển cả aggregate/phải chạy domain validation: repository/template full entity với concurrency control.
+- If the operation spans the whole aggregate or requires domain validation: repository/template full entity with concurrency control.
 
-Từ góc nhìn service, tất cả là **typed operations** thay vì cho controller truyền path tự do. Adapter giúp thay đổi implementation sau khi nâng version mà không thay đổi business logic.
+From the service's viewpoint, everything is **typed operations** rather than letting controllers pass arbitrary paths. An adapter lets you swap implementations after version upgrades without altering business logic.
 
-## 17. Ví dụ adapter đọc SDK, ghi Template
+## 17. Example Adapter: SDK Reads, Template Writes
 
-Ví dụ minh họa trong một ứng dụng Spring đã inject đúng beans:
+Illustrative example in a Spring application with injected beans:
 
 ```java
 import java.util.List;
@@ -749,27 +749,27 @@ public final class UserPartialStore {
 }
 ```
 
-Giới hạn của ví dụ:
+Limitations of this example:
 
-- `users` và Template phải truy cập cùng bucket/scope/collection.
-- `UserDocument`, `Address` theo ví dụ ở mục 5.
-- `profile.display_name` chỉ hợp lệ nếu body thực có path đó, không phải thuộc tính đã được định nghĩa trong `UserDocument` tối giản; cần mô hình đầy đủ hoặc fixture phù hợp.
-- `changeAddressCity` chưa có CAS/authorization/audit; chỉ phù hợp khi business chấp nhận mutation trực tiếp theo một field.
-- Nếu muốn CAS, cần lấy phiên bản hiện tại và thêm `withCasProvided()` như mục 13.
-- Nếu deployment dùng reactive stack, phải sử dụng adapter không chặn.
+- `users` and Template must access the exact same bucket/scope/collection.
+- `UserDocument` and `Address` follow Section 5.
+- `profile.display_name` is valid only if the actual body contains that path, even though it was omitted from the minimal `UserDocument` class; use the complete model or matching fixture.
+- `changeAddressCity` lacks CAS, authorization, and auditing; it fits only when business rules allow direct single-field mutation.
+- If CAS is needed, read the current version and add `withCasProvided()` as shown in Section 13.
+- In a reactive deployment, use a non-blocking adapter.
 
-Đối với các ứng dụng yêu cầu business invariant phức tạp, hãy xây persistence adapter riêng có khả năng validate trước mutation thay vì để mọi use case tự chọn path và options.
+For applications with complex business invariants, build a dedicated persistence adapter that validates before mutating rather than letting every use case pick arbitrary paths and options.
 
-## 18. Tối thiểu phải kiểm thử các biến thể API theo version
+## 18. At Minimum, Test Version-Specific API Variants
 
-Một API xuất hiện trong Javadoc không có nghĩa mọi mẫu code trên mạng đều compile trong dự án. Cần kiểm chứng **hai tầng**:
+An API appearing in Javadoc does not guarantee every snippet online compiles in your project. Verify **two layers**:
 
-1. **Compile-time:** phương thức, parameter type, return type và thứ tự fluent chain tồn tại trong resolved dependencies.
-2. **Runtime:** JSON path, converter, CAS, TTL, collection routing và behavior của SDK/server đúng với contract.
+1. **Compile-time:** method names, parameter types, return types, and fluent chain order exist in your resolved dependencies.
+2. **Runtime:** JSON paths, converters, CAS, TTL, collection routing, and SDK/server behavior match the contract.
 
-### 18.1. Compile-time smoke test
+### 18.1. Compile-Time Smoke Test
 
-Với version 5.1+ đã được kiểm chứng:
+For verified 5.1+ versions:
 
 ```java
 void compileTemplateMutation(
@@ -782,7 +782,7 @@ void compileTemplateMutation(
 }
 ```
 
-Với reactive:
+Reactive counterpart:
 
 ```java
 Mono<UserDocument> compileReactiveMutation(
@@ -795,66 +795,66 @@ Mono<UserDocument> compileReactiveMutation(
 }
 ```
 
-Đây là minh họa method bodies; class/test phải thêm imports đúng và cấu hình beans tương ứng. Nếu compile không thấy method, đầu tiên phải đọc actual dependency tree và đúng Javadoc, không thay thế bằng reflection hoặc tạo extension mơ hồ che API không tương thích.
+These show method bodies only; test classes need proper imports and bean setup. If a method fails to compile, inspect the actual dependency tree and matching Javadoc first instead of introducing reflection or vague wrappers hiding incompatible APIs.
 
-### 18.2. Không dùng runtime reflection để đoán nghiệp vụ
+### 18.2. Do Not Use Runtime Reflection to Guess Business Behavior
 
-Có thể xem method signatures qua IDE/Javadoc/bytecode, nhưng không thiết kế code production kiểu “nếu có `mutateInById` thì gọi reflection, nếu không có thì âm thầm full save” mà không kiểm chứng schema. Hai đường ghi có semantics CAS, callbacks và payload khác nhau; fallback không được biến đổi tính đúng nghiệp vụ.
+You can inspect method signatures via IDE/Javadoc/bytecode, yet never design production code like “if `mutateInById` exists, call via reflection; otherwise silently full-save” without verifying schema behavior. The two write paths differ in CAS semantics, callbacks, and payloads; a fallback must never alter business correctness.
 
-### 18.3. Contract test với raw JSON
+### 18.3. Contract Tests Against Raw JSON
 
-Test phải xác minh:
+Tests should confirm:
 
-- Chỉ field `address.city` đổi khi Template `withUpsertPaths` hoặc `withReplacePaths`.
-- `address.street` và các field không thuộc patch giữ nguyên.
-- JSON field name/shape khớp `@Field` và custom conversions.
-- `_class`/type alias, schema version và required fields không bị mất.
-- SDK `lookupIn` đọc lại đúng field vừa ghi.
-- Entity repository đọc lại được document sau raw SDK mutation.
+- Only `address.city` changes under Template `withUpsertPaths` or `withReplacePaths`.
+- `address.street` and non-patched fields stay intact.
+- JSON field names/shapes match `@Field` and custom conversions.
+- `_class`/type alias, schema version, and required fields are not lost.
+- SDK `lookupIn` reads back the updated field accurately.
+- Entity repositories can still load the document after raw SDK mutations.
 
-## 19. Xử lý dữ liệu sai và lỗi phát sinh
+## 19. Handling Invalid Data and Runtime Errors
 
-| Tình huống | Lớp dễ phát hiện | Cách xử lý |
+| Scenario | Layer Most Likely to Surface It | How to Handle |
 | --- | --- | --- |
-| Entity `patch` thiếu `@Id` | Template | Validate ID trước khi `one(entity)`. |
-| Document key không tồn tại | Template/SDK KV | Phân biệt not found với tạo document mới có chủ đích. |
-| `replace` path thiếu | KV subdoc | Fail fast, kiểm kê schema V1/V2. |
-| `insert` path đã có | KV subdoc | Không tự upsert lại nếu uniqueness có ý nghĩa. |
-| Parent sai JSON type | KV subdoc | Migration/validation, không tạo object tùy tiện. |
-| `@Field` đổi tên nhưng SDK path cũ | SDK raw/SQL++ | Hợp đồng JSON, test đường đọc/ghi. |
-| Template converter ghi string, SDK mong object | Cả hai | Thống nhất representation hoặc dùng mapper tường minh. |
-| `@Version` stale | Template với CAS | Đọc lại/tái đánh giá nghiệp vụ, retry có giới hạn. |
-| TTL thay đổi ngoài ý định | Cả hai | Set expiry/preserveExpiry policy phù hợp và test metadata. |
-| GSI query chưa thấy mutation KV | SQL++ | Xem query consistency, không quy ngay lỗi cho mapping. |
-| `lookupIn` path MISSING/NULL | SDK | Tách exists, nullability và JSON type. |
-| Reactive publisher không được subscribe | Reactive API | Xác minh completion/error signal. |
-| Timeout sau array append | SDK KV | Xác minh kết quả/idempotency trước retry. |
+| `patch` entity missing `@Id` | Template | Validate ID before calling `one(entity)`. |
+| Document key does not exist | Template / SDK KV | Distinguish not found from intentional document creation. |
+| `replace` path missing | KV subdoc | Fail fast; audit V1/V2 schema. |
+| `insert` path already exists | KV subdoc | Do not fall back to upsert if uniqueness matters. |
+| Parent has wrong JSON type | KV subdoc | Migration/validation; never overwrite arbitrarily to force an object. |
+| `@Field` renamed while SDK path stays old | Raw SDK / SQL++ | Enforce JSON contract; test both read/write paths. |
+| Template converter writes string; SDK expects object | Both | Standardize representation or use an explicit mapper. |
+| Stale `@Version` | Template with CAS | Re-read/re-evaluate rules; bounded retry. |
+| Unintended TTL change | Both | Configure expiry/`preserveExpiry` policy and test metadata. |
+| GSI query misses KV mutation | SQL++ | Check query consistency before blaming mapping. |
+| `lookupIn` path MISSING/NULL | SDK | Separate existence, nullability, and JSON type. |
+| Reactive publisher not subscribed | Reactive API | Subscribe and verify completion/error signals. |
+| Timeout after array append | SDK KV | Verify outcome/idempotency before retrying. |
 
-Spring Data Couchbase hỗ trợ chuyển exception sang hierarchy `DataAccessException` trong nhiều đường truy cập; SDK raw có exception classes và error context riêng. Không gom mọi lỗi thành `RuntimeException` rồi chuyển qua `upsert`: sẽ che mất nguyên nhân CAS conflict, permissions hoặc data corruption.
+Spring Data Couchbase translates exceptions into the `DataAccessException` hierarchy across many paths; raw SDK calls have their own exception classes and error contexts. Never catch all errors as `RuntimeException` and fall back to `upsert`: that hides CAS conflicts, authorization failures, and data corruption.
 
-## 20. Tối ưu hiệu năng và tránh hiểu sai "partial" operation
+## 20. Optimizing Performance and Avoiding Misconceptions About "Partial" Operations
 
-Lý do chính để dùng sub-document là giảm payload khi chỉ sửa/đọc một phần nhỏ. Nhưng không có bảo đảm rằng mọi Template `mutateInById` đều nhanh hơn mọi SDK `replace` hoặc repository `save` trong mọi workload.
+The main reason to use sub-document is reducing payload when reading or editing a small slice. Yet there is no guarantee every Template `mutateInById` beats every SDK `replace` or repository `save` on every workload.
 
-Cần đo:
+Measure:
 
-- Kích thước document và tỷ lệ field cần sửa.
-- Số Sub-document specs/path; Java SDK Sub-document có giới hạn số specs theo protocol/version (ví dụ tối đa 16 trong một request).
-- Số lượt KV round trips; một `lookupIn` rồi một `mutateIn` là hai request.
-- Chi phí mapping Java, serialize JSON, callbacks và validation.
-- CAS conflict/retry khi document nóng.
-- Durability và TTL policy.
-- GSI maintenance nếu field thay đổi có index.
-- Query consistency khi kiểm tra kết quả bằng SQL++.
-- p50/p95/p99 latency và băng thông dưới tải đồng thời.
+- Document size and fraction of fields edited.
+- Number of Sub-document specs/paths; Java SDK Sub-document enforces protocol/version limits (e.g., max 16 per request).
+- Number of KV round trips; one `lookupIn` followed by one `mutateIn` is two requests.
+- Java mapping, JSON serialization, callback, and validation costs.
+- CAS conflicts/retries on hot documents.
+- Durability and TTL policies.
+- GSI maintenance if modified fields are indexed.
+- Query consistency when verifying results via SQL++.
+- p50/p95/p99 latency and bandwidth under concurrent load.
 
-Nếu logic cần đọc đủ 90% document, chạy domain methods phức tạp và kiểm tra nhiều invariant, full entity mapping có thể đơn giản và đáng tin cậy hơn. Nếu chỉ tăng counter theo key, SDK server-side increment thường phù hợp hơn vòng get → cộng trong Java → save.
+If business logic must inspect 90% of a document, run complex domain methods, and validate numerous invariants, full entity mapping may be simpler and safer. If you only increment a counter by key, an SDK server-side increment is usually better than get → increment in Java → save.
 
-## 21. Kiểm thử thực hành: Template, SDK và reactive
+## 21. Practical Testing: Template, SDK, and Reactive
 
-### 21.1. Fixture JSON dùng chung
+### 21.1. Shared JSON Fixture
 
-Trong test collection cô lập, tạo:
+In an isolated test collection, create:
 
 ```json
 {
@@ -871,11 +871,11 @@ Trong test collection cô lập, tạo:
 }
 ```
 
-Key: `user::test::004`. Không dùng test này trên collection production.
+Key: `user::test::004`. Never run this test against a production collection.
 
-### 21.2. Template mutation đúng một path
+### 21.2. Template Mutation of Exactly One Path
 
-Tạo entity `patch` với ID `user::test::004`, `address.city = "Ha Noi"`; gọi:
+Create entity `patch` with ID `user::test::004`, `address.city = "Ha Noi"`; call:
 
 ```java
 couchbaseTemplate.mutateInById(UserDocument.class)
@@ -883,7 +883,7 @@ couchbaseTemplate.mutateInById(UserDocument.class)
     .one(patch);
 ```
 
-Đọc raw body bằng SDK:
+Read raw body via the SDK:
 
 ```java
 var body = users.get("user::test::004")
@@ -896,9 +896,9 @@ assert "Hai Chau".equals(
     body.getObject("address").getString("street"));
 ```
 
-Đây là ví dụ trong test method; cần setup collection, cleanup và imports. Nếu có custom converters, bổ sung assert kiểu/nesting chính xác.
+This is an example inside a test method; add collection setup, cleanup, and imports. If custom converters are used, add exact type/nesting assertions.
 
-### 21.3. SDK lookup và counter
+### 21.3. SDK Lookup and Counter
 
 ```java
 var before = users.lookupIn(
@@ -921,7 +921,7 @@ long newViews = changed.contentAs(0, Long.class);
 assert newViews == oldViews + 1;
 ```
 
-### 21.4. Reactive Template mutation
+### 21.4. Reactive Template Mutation
 
 ```java
 Mono<UserDocument> mutation =
@@ -935,124 +935,123 @@ StepVerifier.create(mutation)
     .verifyComplete();
 ```
 
-Sau khi publisher hoàn thành, đọc raw JSON để bảo đảm mutation thực sự sửa path, không làm mất dữ liệu.
+After the publisher completes, read the raw JSON to confirm the mutation updated the path without losing other data.
 
-### 21.5. Trường hợp negative test
+### 21.5. Negative Test Cases
 
-- `withReplacePaths("address.postal_code")` khi field chưa tồn tại: kỳ vọng fail.
-- `withInsertPaths("address.city")` khi field đã tồn tại: kỳ vọng fail.
-- `withCasProvided()` với CAS cũ: kỳ vọng conflict.
-- Dùng wrong scope/collection: phân biệt document missing với query sai.
-- `@Field("city_name")` nhưng SDK dùng `address.city`: phát hiện contract mismatch.
-- Dùng raw SDK array append rồi đọc entity: xác minh kiểu array và required fields không bị phá.
-- Reactive `Mono` có lỗi path: kiểm tra `onError`/`StepVerifier`.
-- SQL++ ngay sau KV mutation: kiểm tra scan consistency trước khi quy lỗi cho converter.
+- `withReplacePaths("address.postal_code")` when field is absent: expect failure.
+- `withInsertPaths("address.city")` when field already exists: expect failure.
+- `withCasProvided()` with stale CAS: expect conflict.
+- Wrong scope/collection: distinguish missing document from misrouted target.
+- `@Field("city_name")` while SDK uses `address.city`: catch contract mismatch.
+- Raw SDK array append followed by entity read: confirm array types and required fields remain valid.
+- Reactive `Mono` with path error: verify `onError`/`StepVerifier`.
+- SQL++ immediately after KV mutation: verify scan consistency before blaming converters.
 
-## 22. Quy trình nâng cấp phiên bản mà không vỡ API
+## 22. Version Upgrade Workflow Without Breaking APIs
 
-Một kế hoạch nâng Spring Boot/Spring Data Couchbase:
+A plan for upgrading Spring Boot / Spring Data Couchbase:
 
-1. **Đóng băng hợp đồng dữ liệu:** JSON path, ID, collection, CAS, TTL, type hints và format.
-2. **Xác nhận resolved versions:** Spring Data Couchbase, Java SDK và server.
-3. **Kiểm tra Javadoc đúng version:** `ExecutableMutateInByIdOperation`, `ReactiveMutateInByIdOperation`, fluent paths, options, return type.
-4. **Kiểm tra API chưa được hỗ trợ:** không viết code dùng `lookupInById`/array/counter tại Template nếu không tìm thấy trong Javadoc.
-5. **Compile smoke tests:** Template, Reactive Template và SDK adapters.
-6. **Integration tests với server:** actual JSON path, CAS, TTL, durability, exception mapping, scope/collection routing.
-7. **Kiểm tra read-after-write:** KV và SQL++ GSI với consistency phù hợp.
-8. **Chạy canary/benchmark:** độ trễ và tỷ lệ lỗi trước/sau nâng version.
-9. **Chuẩn bị rollback:** code cũ có đọc được document mới không, schema có đổi không.
-10. **Dọn compatibility code** khi toàn bộ producer/consumer đã chuyển và kiểm chứng.
+1. **Freeze the data contract:** JSON paths, IDs, collections, CAS, TTL, type hints, and formats.
+2. **Confirm resolved versions:** Spring Data Couchbase, Java SDK, and server.
+3. **Check version-matched Javadoc:** `ExecutableMutateInByIdOperation`, `ReactiveMutateInByIdOperation`, fluent paths, options, return types.
+4. **Check unsupported APIs:** do not write Template `lookupInById`/array/counter calls if absent from the Javadoc.
+5. **Compile smoke tests:** Template, Reactive Template, and SDK adapters.
+6. **Integration tests against server:** actual JSON paths, CAS, TTL, durability, exception mapping, scope/collection routing.
+7. **Check read-after-write:** KV and SQL++ GSI with appropriate consistency.
+8. **Run canary/benchmark:** latency and error rates before/after upgrade.
+9. **Prepare rollback:** verify old code can read new documents and whether schemas changed.
+10. **Clean up compatibility code** once all producers/consumers have migrated and been verified.
 
-**Đừng** xem nâng version framework là lý do tự chuyển toàn bộ operations sang Template. Giữ SDK khi nó cung cấp capability cần thiết và đường mapping/validation đã được adapter bảo vệ.
+**Do not** treat a framework upgrade as a reason to force all operations into Template. Keep the SDK wherever it provides required capabilities and the adapter already guards mapping/validation.
 
-## 23. Các hiểu lầm cần tránh
+## 23. Misconceptions to Avoid
 
-| Hiểu lầm | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| "Spring Data Couchbase không hỗ trợ sub-document." | Các dòng từ 5.1 có documented `mutateInById` cho bốn mutation paths; không phải toàn bộ SDK subdoc. |
-| "Có `mutateInById` thì chắc cũng có `lookupInById`." | Không suy tên API; tra Javadoc đúng version. |
-| "Template luôn hỗ trợ increment và append array." | Các capability đó thuộc Java SDK; chỉ dùng ở Template nếu version công bố API tương ứng. |
-| "Template `withUpsertPaths` giống `upsertById`." | Một cái sửa path, một cái làm upsert document. |
-| "Template method nhận document key + raw JSON value giống SDK." | Fluent Template nhận entity type/`one(entity)`, SDK nhận key/spec/value. |
-| "Property Java và JSON path luôn giống nhau." | `@Field` và custom converters có thể thay tên/shape. |
-| "Spring Data sẽ gọi auditing callback cho mọi SDK `mutateIn`." | Raw SDK bypasses Spring Data entity pipeline. |
-| "Template mặc định gửi CAS của `@Version` khi patch." | Tài liệu mô tả `withCasProvided()` để yêu cầu CAS; mặc định không cung cấp. |
-| "`all(entities)` là transaction toàn bộ entities." | Không tự đảm bảo atomicity nhiều documents. |
-| "Đọc bằng SQL++ giống `lookupIn` KV." | Query service/GSI khác KV Sub-document lookup. |
-| "Reactive Template có hết tính năng SDK." | Reactive thay đổi execution model, không tự mở rộng method surface. |
-| "Chạy một ví dụ ở dependency mới chứng minh code trên dependency cũ sẽ compile." | Version của ứng dụng và tài liệu phải trùng khớp. |
+| "Spring Data Couchbase does not support sub-document." | Versions from 5.1+ document `mutateInById` for four mutation paths, though not the full SDK subdoc API. |
+| "If `mutateInById` exists, `lookupInById` must exist too." | Never guess API names; check version-matched Javadoc. |
+| "Template always supports increment and array append." | Those capabilities belong to the Java SDK; use them on Template only if your version publishes corresponding APIs. |
+| "Template `withUpsertPaths` is the same as `upsertById`." | One modifies paths; the other upserts the full document. |
+| "Template methods take a document key + raw JSON value like the SDK." | Fluent Template takes entity type/`one(entity)`; the SDK takes key/spec/value. |
+| "Java property names and JSON paths are always identical." | `@Field` and custom converters can alter names and shapes. |
+| "Spring Data runs auditing callbacks for every SDK `mutateIn`." | Raw SDK calls bypass the Spring Data entity pipeline. |
+| "Template sends `@Version` CAS by default on patches." | Documentation specifies `withCasProvided()` to send CAS; it is not provided by default. |
+| "`all(entities)` is a transaction across all entities." | It does not guarantee multi-document atomicity. |
+| "Reading via SQL++ is identical to KV `lookupIn`." | Query service/GSI differs from KV Sub-document lookup. |
+| "Reactive Template includes every SDK feature." | Reactive changes the execution model, not the available method surface. |
+| "Running an example on a newer dependency proves code compiles on an older one." | Application version and documentation version must match. |
 
-## 24. Bài thực hành
+## 24. Hands-on Exercises
 
-### Bài 1 — Xác minh dependency và Javadoc
+### Exercise 1 — Verify Dependencies and Javadoc
 
-Trong dự án mẫu, tìm version `spring-data-couchbase`/`java-client` thực sự được resolve, mở Javadoc đúng version. Lập bảng có/không có `mutateInById`, `withInsertPaths`, `withUpsertPaths`, `withCasProvided` và `lookupIn` trên SDK `Collection`. Không suy kết quả từ bản "current".
+In a sample project, find the actual resolved `spring-data-couchbase`/`java-client` versions and open the matching Javadoc. Build a table showing presence/absence of `mutateInById`, `withInsertPaths`, `withUpsertPaths`, `withCasProvided`, and `lookupIn` on the SDK `Collection`. Do not infer answers from the "current" doc link.
 
-### Bài 2 — Template sửa một field
+### Exercise 2 — Template Single-Field Update
 
-Tạo entity `UserDocument` với `address.city` và `address.street`. Ghi document đầy đủ qua repository, sau đó dùng `couchbaseTemplate.mutateInById` sửa duy nhất city. Đọc raw JSON và xác minh street giữ nguyên.
+Create a `UserDocument` entity with `address.city` and `address.street`. Save the full document via repository, then use `couchbaseTemplate.mutateInById` to update only `city`. Read raw JSON and confirm `street` remained untouched.
 
-### Bài 3 — Insert/replace/remove và lỗi kỳ vọng
+### Exercise 3 — Insert/Replace/Remove and Expected Errors
 
-Dùng `withInsertPaths` để tạo field mới, dùng lại khi field đã tồn tại, rồi dùng `withReplacePaths` và `withRemovePaths`. Ghi nhận kiểu lỗi theo version đang chạy; giải thích khi nào chọn insert hay upsert.
+Use `withInsertPaths` to add a new field, call it again when the field already exists, then test `withReplacePaths` and `withRemovePaths`. Record the error types on your running version and explain when to choose insert vs. upsert.
 
-### Bài 4 — Template CAS
+### Exercise 4 — Template CAS
 
-Đọc entity cùng `@Version`, để một client khác sửa document, rồi dùng `withCasProvided()` trên entity stale. Quan sát conflict, đọc lại và xét lại điều kiện nghiệp vụ. So sánh với SDK `MutateInOptions.cas(...)`.
+Read an entity with `@Version`, let another client update the document, then run `withCasProvided()` on the stale entity. Observe the conflict, re-read, and re-evaluate business preconditions. Compare with SDK `MutateInOptions.cas(...)`.
 
-### Bài 5 — SDK lookup/counter/array
+### Exercise 5 — SDK Lookup/Counter/Array
 
-Viết adapter SDK đọc `address.city`, tăng `stats.views` và append `tags`. Giải thích vì sao các spec đó không được thay thế bằng một fluent method Template tưởng tượng.
+Write an SDK adapter that reads `address.city`, increments `stats.views`, and appends to `tags`. Explain why those specs cannot be replaced by an imagined fluent Template method.
 
-### Bài 6 — Reactive và collection routing
+### Exercise 6 — Reactive and Collection Routing
 
-Tạo hai test paths: một dùng `ReactiveCouchbaseTemplate.mutateInById` và một dùng `Collection.reactive().lookupIn`. Dùng `StepVerifier` và test completion/error. Cố tình chọn sai collection trên một adapter để thấy khác biệt khi đọc theo key.
+Create two test paths: one using `ReactiveCouchbaseTemplate.mutateInById` and one using `Collection.reactive().lookupIn`. Use `StepVerifier` and test both completion and errors. Intentionally misconfigure the collection on one adapter to observe the difference during key reads.
 
-### Bài 7 — Nâng cấp/rollback
+### Exercise 7 — Upgrade/Rollback
 
-Giả định ứng dụng đang dùng một Spring Data version không có method `mutateInById` theo Javadoc của version đó. Xây adapter dựa trên SDK để vẫn có Sub-document, sau đó thử version 5.1+ và quyết định có nên chuyển một số mutation sang Template không. Giữ nguyên JSON contract và các test CAS/TTL trước/sau.
+Assume an application uses a Spring Data version whose Javadoc lacks `mutateInById`. Build an SDK-based adapter so Sub-document still works, then test upgrading to 5.1+ and decide whether some mutations should move to Template. Keep the JSON contract and CAS/TTL tests identical before and after.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao không thể suy API của `CouchbaseTemplate` từ API của Couchbase Java SDK?
-2. `ExecutableMutateInByIdOperation` được Javadoc đánh dấu `Since` phiên bản nào?
-3. Bốn loại Sub-document mutation được Template reference guide mô tả là gì?
-4. `mutateInById(Class<T>)` nhận Java entity type hay JSON key?
-5. Vì sao `one(patch)` cần có entity ID?
-6. `withUpsertPaths` khác `upsertById` ở phạm vi thay đổi nào?
-7. `withInsertPaths` và `withReplacePaths` khác gì khi field tồn tại?
-8. `withRemovePaths` có đồng nghĩa đặt field thành JSON null không?
-9. Một chain nhiều mutation paths trên cùng document có atomicity không?
-10. `all(List.of(user1,user2))` có tự tạo multi-document transaction không?
-11. Vì sao `withCasProvided()` quan trọng khi update phụ thuộc snapshot?
-12. CAS nằm ở `@Version` hay `schema_version`?
-13. Vì sao SDK `MutateInOptions.cas(cas)` không tự lấy CAS từ Spring entity?
-14. Template có documented fluent `lookupInById` trong dòng tài liệu 5.5/6.2 không?
-15. Khi nào nên dùng `LookupInSpec.exists/count` thay vì đọc whole entity?
-16. Vì sao `MutateInSpec.increment` và `arrayAppend` không thể được thay thế tùy tiện bằng field `replace`?
-17. Java property name và JSON field name có thể khác vì những cơ chế nào?
-18. Vì sao raw SDK `mutateIn` không tự gọi auditing callbacks của Spring Data?
-19. `Mono<T>` từ Reactive Template cần được xác minh như thế nào?
-20. Vì sao không được block trên event-loop WebFlux?
-21. TTL, durability, CAS và SQL++ query consistency khác nhau ra sao?
-22. Nếu SQL++ không thấy document ngay sau SDK mutation, phải kiểm tra gì?
-23. Spring Boot BOM có thể ảnh hưởng version thực tế như thế nào?
-24. Những test nào cần chạy trước khi đổi version của Spring Data?
-25. Trong trường hợp nào nên giữ SDK adapter thay vì chuyển sang Template?
+1. Why can you not infer `CouchbaseTemplate`'s API from the Couchbase Java SDK's API?
+2. Which version is `ExecutableMutateInByIdOperation` marked `Since` in Javadoc?
+3. What are the four Sub-document mutation types described in the Template reference guide?
+4. Does `mutateInById(Class<T>)` accept a Java entity class or a JSON key?
+5. Why must `one(patch)` carry an entity ID?
+6. How does `withUpsertPaths` differ from `upsertById` in scope of change?
+7. How do `withInsertPaths` and `withReplacePaths` differ when a field exists?
+8. Is `withRemovePaths` equivalent to setting the field to JSON null?
+9. Is a chain of multiple mutation paths on the same document atomic?
+10. Does `all(List.of(user1,user2))` automatically create a multi-document transaction?
+11. Why is `withCasProvided()` important when an update depends on a snapshot?
+12. Does CAS live in `@Version` or `schema_version`?
+13. Why does SDK `MutateInOptions.cas(cas)` not automatically read CAS from a Spring entity?
+14. Does Template document a fluent `lookupInById` in the 5.5/6.2 documentation?
+15. When should you use `LookupInSpec.exists/count` instead of reading the whole entity?
+16. Why can `MutateInSpec.increment` and `arrayAppend` not be arbitrarily replaced by field `replace`?
+17. Which mechanisms can cause Java property names and JSON field names to differ?
+18. Why does raw SDK `mutateIn` not automatically trigger Spring Data auditing callbacks?
+19. How should a `Mono<T>` from Reactive Template be verified?
+20. Why must you never block on a WebFlux event-loop thread?
+21. How do TTL, durability, CAS, and SQL++ query consistency differ?
+22. If SQL++ does not see a document immediately after an SDK mutation, what should you check?
+23. How can a Spring Boot BOM affect the actual resolved version?
+24. Which tests should run before changing the Spring Data version?
+25. When should you keep an SDK adapter instead of switching to Template?
 
-## 25. Tài liệu tham khảo và cách tự xác minh
+## 25. References and Self-Verification Guide
 
-- [Spring Data Couchbase — Template & direct operations (current)](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): fluent Template, `mutateInById`, bốn mutation path operations, CAS và exception translation.
-- [Spring Data Couchbase — Template & direct operations (5.5)](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/template.html): kiểm tra API theo một dòng release cụ thể.
-- [Spring Data Couchbase — CouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/CouchbaseTemplate.html): phương thức `mutateInById`, API mappings và operations.
+- [Spring Data Couchbase — Template & direct operations (current)](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): fluent Template, `mutateInById`, four mutation path operations, CAS, and exception translation.
+- [Spring Data Couchbase — Template & direct operations (5.5)](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/template.html): checking APIs for a specific release line.
+- [Spring Data Couchbase — CouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/CouchbaseTemplate.html): `mutateInById` methods, API mappings, and operations.
 - [Spring Data Couchbase — ExecutableMutateInByIdOperation](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ExecutableMutateInByIdOperation.html): `Since: 5.1`, fluent operation.
 - [Spring Data Couchbase — MutateInByIdWithPaths](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ExecutableMutateInByIdOperation.MutateInByIdWithPaths.html): `withInsertPaths`, `withUpsertPaths`, `withReplacePaths`, `withRemovePaths`, `withCasProvided`.
 - [Spring Data Couchbase — ReactiveCouchbaseTemplate](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ReactiveCouchbaseTemplate.html): reactive `mutateInById`.
-- [Spring Data Couchbase — ReactiveMutateInByIdOperation](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ReactiveMutateInByIdOperation.html): fluent reactive và return type.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, array/counter, replica, XATTR, CAS và error behavior.
-- [Couchbase Java SDK — Collection API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Collection.html): chữ ký SDK `lookupIn/mutateIn`.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version` và mapping metadata.
-- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): chỉ mục theo JSON path.
+- [Spring Data Couchbase — ReactiveMutateInByIdOperation](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ReactiveMutateInByIdOperation.html): reactive fluent API and return type.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, arrays/counters, replicas, XATTRs, CAS, and error behavior.
+- [Couchbase Java SDK — Collection API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Collection.html): SDK `lookupIn/mutateIn` signatures.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version`, and mapping metadata.
+- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): indexes on JSON paths.
 
-> **Kết luận:** **Template hỗ trợ một tập con Sub-document có phụ thuộc phiên bản.** Với Spring Data Couchbase từ 5.1, `mutateInById` được tài liệu hóa cho `insert/upsert/replace/remove` và CAS tùy chọn; với `lookupIn`, counter, array hoặc các SDK specs khác, hãy dùng `Collection` khi Template version hiện tại không cung cấp API tương ứng. Mọi quyết định phải dựa trên **resolved dependencies + Javadoc cùng version + integration tests trên raw JSON**, đồng thời bảo vệ routing, CAS, TTL và tính đúng nghiệp vụ.
-
+> **Conclusion:** **Template supports a version-dependent subset of Sub-document.** Starting in Spring Data Couchbase 5.1, `mutateInById` is documented for `insert/upsert/replace/remove` and optional CAS; for `lookupIn`, counters, arrays, or other SDK specs, use `Collection` when your Template version does not expose the needed API. Every decision should rest on **resolved dependencies + version-matched Javadoc + integration tests against raw JSON**, while protecting routing, CAS, TTL, and business correctness.

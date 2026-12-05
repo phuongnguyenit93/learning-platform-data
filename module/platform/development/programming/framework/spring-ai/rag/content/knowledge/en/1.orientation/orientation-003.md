@@ -1,254 +1,254 @@
-# Các khái niệm: tài liệu, đoạn văn, embedding, retriever và ngữ cảnh
+# Core Concepts: Document, Chunk, Embedding, Retriever, and Context
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), mô hình ngôn ngữ trả lời câu hỏi dựa trên thông tin được truy xuất từ một kho tri thức. Spring AI cung cấp các thành phần để kết nối quá trình đọc tài liệu, chia nhỏ văn bản, tạo embedding, lưu trữ vector và đưa kết quả truy xuất vào lời nhắc gửi cho mô hình.
+In a Retrieval-Augmented Generation (RAG) application, a language model answers questions based on information retrieved from a knowledge base. Spring AI provides components to connect document reading, text splitting, embedding generation, vector storage, and injecting retrieved results into prompts sent to the model.
 
-Trong module **SPRING_AI_RAG**, năm khái niệm tài liệu, đoạn văn, embedding, retriever và ngữ cảnh tạo thành nền tảng để xây dựng pipeline đó. Chúng liên kết với nhau nhưng đảm nhiệm những vai trò khác nhau. Hiểu đúng vai trò của từng thành phần giúp ta xác định lỗi nằm ở bước nạp dữ liệu, tìm kiếm hay tạo câu trả lời.
+In the **SPRING_AI_RAG** module, five concepts—document, chunk, embedding, retriever, and context—form the foundation for building that pipeline. They connect to one another while serving distinct responsibilities. Understanding each component's role helps pinpoint whether an error occurs during ingestion, search, or answer generation.
 
-## 1. Nhìn toàn bộ luồng RAG
+## 1. Looking at the End-to-End RAG Flow
 
-RAG thường có hai luồng xử lý liên kết với nhau:
+RAG typically consists of two interconnected processing flows:
 
-- **Nạp tri thức (ingestion):** lấy dữ liệu từ nguồn, chuẩn hóa thành tài liệu, chia tài liệu thành các đoạn, tạo embedding và lưu các đoạn cùng metadata vào vector store.
-- **Trả lời câu hỏi (retrieval và generation):** nhận câu hỏi, tìm những đoạn liên quan, chọn lọc và sắp xếp chúng, tạo ngữ cảnh rồi gửi câu hỏi cùng ngữ cảnh cho mô hình ngôn ngữ.
+- **Knowledge ingestion:** fetching data from sources, normalizing it into documents, splitting documents into chunks, generating embeddings, and storing chunks with metadata in a vector store.
+- **Question answering (retrieval and generation):** receiving a question, finding relevant chunks, filtering and ordering them, constructing context, and sending the question along with the context to the language model.
 
-Có thể hình dung luồng tổng quát như sau:
+The overall flow can be visualized as follows:
 
 ~~~text
-LUỒNG NẠP DỮ LIỆU
-Tệp / cơ sở dữ liệu / nguồn nội bộ
+DATA INGESTION FLOW
+Files / databases / internal sources
         |
         v
-Đọc và chuẩn hóa thành Document
+Read and normalize into Document
         |
         v
-Chia Document thành các Chunk
+Split Document into Chunks
         |
         v
-Embedding cho từng Chunk
+Generate embedding for each Chunk
         |
         v
-Vector Store: vector + nội dung + metadata
+Vector Store: vector + content + metadata
 
 
-LUỒNG TRẢ LỜI
-Câu hỏi của người dùng
+QUERY ANSWERING FLOW
+User question
         |
         v
-Tìm kiếm qua Retriever
+Search via Retriever
         |
         v
-Các Chunk phù hợp được truy xuất
+Matching Chunks retrieved
         |
         v
-Lọc, xếp hạng và ghép thành Context
+Filter, rank, and assemble into Context
         |
         v
-Câu hỏi + Context + chỉ dẫn
+Question + Context + instructions
         |
         v
-Mô hình ngôn ngữ tạo câu trả lời
+Language model generates answer
 ~~~
 
-Luồng nạp dữ liệu thường chạy trước khi có câu hỏi và có thể chạy lại khi tri thức thay đổi. Luồng trả lời chạy mỗi khi người dùng đặt câu hỏi. Việc tách hai luồng giúp hệ thống không phải đọc và embedding lại toàn bộ tài liệu cho mỗi yêu cầu.
+The ingestion flow usually runs before questions are asked and can be re-run when knowledge changes. The answering flow runs each time a user asks a question. Separating these two flows prevents the system from having to re-read and re-embed all documents on every request.
 
-## 2. Tài liệu (Document)
+## 2. Document
 
-**Tài liệu** là đơn vị biểu diễn nội dung được đưa vào pipeline RAG. Nguồn ban đầu có thể là PDF, DOCX, trang web, bản ghi cơ sở dữ liệu, nội dung wiki hoặc dữ liệu từ một hệ thống nghiệp vụ. Mỗi nguồn có cấu trúc và cách trích xuất riêng, nhưng pipeline cần chuẩn hóa chúng về một dạng có thể xử lý thống nhất.
+A **Document** is the unit representing content fed into a RAG pipeline. Original sources may be PDFs, DOCX files, web pages, database records, wiki content, or data from a business system. Each source has its own structure and extraction method, yet the pipeline must normalize them into a uniform, processable representation.
 
-Trong Spring AI, **Document** là một cấu trúc dữ liệu chứa nội dung văn bản và metadata đi kèm. Có thể xem nó như một bản ghi tri thức đã được chuẩn hóa, chứ không nhất thiết là toàn bộ tệp gốc. Một Document thường cần ba nhóm thông tin:
+In Spring AI, **Document** is a data structure holding text content and accompanying metadata. Think of it as a normalized knowledge record, not necessarily the entire original file. A Document typically needs three groups of information:
 
-- **Định danh:** ID để phân biệt và quản lý bản ghi.
-- **Nội dung:** văn bản được trích xuất và chuẩn hóa.
-- **Metadata:** thông tin mô tả nguồn và ngữ cảnh của nội dung, chẳng hạn tên tệp, trang, tiêu đề, thời điểm cập nhật, nhóm quyền truy cập hoặc mã khách hàng.
+- **Identifier:** an ID to distinguish and manage the record.
+- **Content:** extracted and normalized text.
+- **Metadata:** information describing the content's origin and context, such as filename, page, heading, update timestamp, access group, or customer ID.
 
-Ví dụ một tài liệu được trích xuất từ sổ tay nhân viên:
+Example of a document extracted from an employee handbook:
 
 ~~~yaml
 id: handbook-leave-page-12
 text: >
-  Nhân viên cần gửi yêu cầu nghỉ phép cho quản lý trực tiếp
-  và chờ phê duyệt trước ngày nghỉ.
+  Employees must submit a leave request to their direct manager
+  and wait for approval before the leave date.
 metadata:
   source: employee-handbook.pdf
   page: 12
-  section: Nghỉ phép
+  section: Leave
   documentVersion: "2026-03"
   accessGroup: employees
 ~~~
 
-Phần nội dung được dùng để tạo embedding và làm bằng chứng khi trả lời. Metadata hỗ trợ lọc kết quả, xác định nguồn, kiểm tra phiên bản và áp dụng quyền truy cập. Ví dụ, khi người dùng chỉ được xem tài liệu thuộc nhóm của mình, hệ thống có thể dùng metadata để giới hạn tập kết quả trước khi đưa chúng vào ngữ cảnh.
+The content is used to generate embeddings and serve as evidence when answering. Metadata supports result filtering, source identification, version checking, and access-control enforcement. For instance, when a user may only view documents belonging to their group, the system can use metadata to restrict the result set before placing it into context.
 
-Cần phân biệt **tài liệu nguồn** với **Document trong pipeline**. Một tệp PDF có thể chứa nhiều trang, bảng và hình ảnh; sau khi đọc, hệ thống có thể tạo một hoặc nhiều Document từ tệp đó. Cách ánh xạ phụ thuộc vào bộ đọc và cấu trúc dữ liệu nguồn. Điều quan trọng là giữ được thông tin nguồn để có thể truy vết nội dung đã được dùng.
+You must distinguish between a **source document** and a **Document in the pipeline**. A PDF file may contain multiple pages, tables, and images; after reading it, the system may create one or more Documents from that file. The mapping depends on the reader and source structure. What matters is preserving source information so used content can be traced back.
 
-## 3. Đoạn văn (Chunk)
+## 3. Chunk
 
-**Chunk** là một phần nhỏ được tách ra từ tài liệu để hệ thống lập chỉ mục và truy xuất ở mức chi tiết hơn. Nếu đưa cả một tài liệu dài vào tìm kiếm như một đơn vị duy nhất, kết quả có thể quá rộng: câu hỏi chỉ cần một điều khoản nhưng hệ thống lại trả về cả tập tài liệu nhiều trang.
+A **Chunk** is a smaller segment split out of a document so the system can index and retrieve at finer granularity. Searching an entire long document as a single unit can produce overly broad results: a question might need just one clause, yet the system returns a multi-page file.
 
-Chia nhỏ giúp hệ thống tìm đúng phần có liên quan, giảm lượng văn bản phải đưa vào prompt và giữ câu trả lời tập trung. Mỗi chunk thường được biểu diễn bằng một Document mới, có nội dung riêng và kế thừa metadata cần thiết từ tài liệu nguồn.
+Chunking helps the system locate the right relevant section, reduces the volume of text placed into the prompt, and keeps answers focused. Each chunk is typically represented by a new Document with its own content, inheriting necessary metadata from the source document.
 
-Ví dụ, một quy định nghỉ phép có thể được chia thành:
+For example, a leave policy could be split into:
 
-| Chunk | Nội dung chính | Metadata cần giữ |
+| Chunk | Main Content | Metadata to Preserve |
 |---|---|---|
-| Chunk 1 | Điều kiện được hưởng ngày nghỉ | Tệp nguồn, mục 2 |
-| Chunk 2 | Cách gửi yêu cầu và quy trình phê duyệt | Tệp nguồn, mục 3 |
-| Chunk 3 | Cách xử lý ngày nghỉ chưa sử dụng | Tệp nguồn, mục 4 |
+| Chunk 1 | Eligibility conditions for leave days | Source file, section 2 |
+| Chunk 2 | How to submit requests and approval workflow | Source file, section 3 |
+| Chunk 3 | Handling unused leave days | Source file, section 4 |
 
-Khi người dùng hỏi “Tôi phải gửi yêu cầu nghỉ phép trước bao lâu?”, hệ thống có cơ hội truy xuất Chunk 2 thay vì trả về toàn bộ quy định.
+When a user asks “How far in advance must I submit a leave request?”, the system has the opportunity to retrieve Chunk 2 instead of returning the entire policy.
 
-### Chọn kích thước và cách chia
+### Choosing Chunk Size and Splitting Strategy
 
-Kích thước chunk ảnh hưởng trực tiếp đến khả năng truy xuất:
+Chunk size directly impacts retrieval quality:
 
-- **Chunk quá lớn:** chứa nhiều chủ đề, làm embedding kém tập trung và đưa nhiều nội dung thừa vào ngữ cảnh.
-- **Chunk quá nhỏ:** có thể tách rời điều kiện, ngoại lệ hoặc phần giải thích cần thiết để hiểu một quy định.
-- **Chunk có phần chồng lấn (overlap):** giữ lại một phần nội dung ở ranh giới giữa hai chunk để giảm nguy cơ mất ý khi câu hoặc đoạn bị cắt. Overlap quá lớn lại làm tăng dữ liệu trùng lặp và chi phí embedding.
+- **Chunk too large:** spans multiple topics, making embeddings unfocused and injecting excessive irrelevant text into context.
+- **Chunk too small:** can sever conditions, exceptions, or explanations required to understand a rule.
+- **Overlapping chunks (overlap):** retains a portion of content at the boundary between adjacent chunks to reduce meaning loss when sentences or paragraphs are cut. Excessive overlap, however, increases duplicate data and embedding costs.
 
-Không có một kích thước phù hợp cho mọi loại dữ liệu. Tài liệu hướng dẫn có tiêu đề và đoạn văn rõ ràng nên ưu tiên chia theo cấu trúc đó. Bảng biểu, danh sách, mã nguồn và điều khoản pháp lý cần cách xử lý giữ được quan hệ giữa các dòng hoặc các mục. Khi chọn kích thước, nên cân nhắc giới hạn token của mô hình embedding và mô hình sinh, độ dài câu trả lời mong muốn, cũng như chất lượng truy xuất trên bộ câu hỏi mẫu.
+There is no single size suitable for all data types. User guides with clear headings and paragraphs should prioritize splitting along that structure. Tables, lists, source code, and legal clauses require handling that preserves relationships across rows or items. When choosing size, consider token limits of the embedding and generative models, expected answer length, and retrieval quality on a sample question set.
 
-Độ dài token thường hữu ích hơn số ký tự vì mô hình xử lý văn bản theo token. Một chunk ngắn theo số ký tự vẫn có thể có cấu trúc token khác nhau tùy ngôn ngữ và nội dung.
+Token length is usually more useful than character count because models process text in tokens. A chunk that is short by character count may still vary in token count depending on language and content.
 
-### Metadata của chunk
+### Chunk Metadata
 
-Mỗi chunk nên giữ đủ metadata để truy ngược về nguồn và hỗ trợ lọc. Ví dụ:
+Each chunk should keep enough metadata to trace back to its source and support filtering. For example:
 
 ~~~yaml
 source: employee-handbook.pdf
 page: 12
-section: Quy trình nghỉ phép
+section: Leave Process
 chunkIndex: 4
 documentVersion: "2026-03"
 accessGroup: employees
 ~~~
 
-Nếu bỏ metadata trong lúc chia nhỏ, hệ thống có thể tìm được nội dung đúng nhưng không xác định được nội dung đến từ trang nào, phiên bản nào hoặc người dùng nào được phép xem. Với tài liệu có cập nhật, nên có chiến lược nhận diện phiên bản và loại bỏ hoặc thay thế các chunk cũ để tránh truy xuất tri thức lỗi thời.
+If metadata is dropped during splitting, the system might find the right text yet fail to identify which page, version, or authorized user group it belongs to. For evolving documents, establish a strategy to identify versions and remove or replace stale chunks so outdated knowledge is not retrieved.
 
 ## 4. Embedding
 
-**Embedding** là biểu diễn một đoạn văn bản thành một vector số trong không gian nhiều chiều. Mô hình embedding chuyển văn bản thành dãy số sao cho những nội dung có ý nghĩa gần nhau thường có vị trí gần nhau theo một thước đo tương đồng nhất định.
+An **Embedding** is a representation of a text passage as a numeric vector in a multi-dimensional space. An embedding model transforms text into a sequence of numbers such that passages with similar meanings tend to sit close together under a specific similarity metric.
 
-Ví dụ, hai câu “Cách xin nghỉ phép” và “Quy trình gửi yêu cầu nghỉ” dùng từ khác nhau nhưng có thể mang ý nghĩa gần nhau. Embedding giúp hệ thống tìm được mối liên hệ ngữ nghĩa này, kể cả khi câu hỏi không lặp lại chính xác từ ngữ trong tài liệu.
+For example, the two phrases “How to apply for leave” and “Process for submitting a time-off request” use different words yet carry similar meanings. Embeddings allow the system to capture this semantic relationship even when the question does not repeat the exact wording in the document.
 
 ~~~text
-Văn bản
-  "Nhân viên gửi yêu cầu nghỉ phép cho quản lý"
+Text
+  "Employees submit a leave request to their manager"
                  |
                  v
-          Mô hình embedding
+           Embedding model
                  |
                  v
 Vector
   [0.12, -0.08, 0.31, ..., 0.04]
 ~~~
 
-Các con số trong ví dụ chỉ minh họa cấu trúc vector, không phải kết quả của một mô hình cụ thể. Số chiều, phân bố giá trị và chất lượng biểu diễn phụ thuộc vào mô hình embedding được chọn.
+The numbers in the example merely illustrate vector structure, not the output of a specific model. Dimensionality, value distribution, and representation quality depend on the chosen embedding model.
 
-### Embedding được dùng ở hai phía
+### Embeddings Are Used on Both Sides
 
-Trong RAG dùng tìm kiếm vector, hệ thống tạo embedding cho từng chunk khi nạp dữ liệu và tạo embedding cho câu hỏi khi truy vấn. Hai loại vector này phải nằm trong cùng không gian biểu diễn để phép so sánh có ý nghĩa. Vì vậy, cần dùng mô hình tương thích và quản lý phiên bản mô hình nhất quán giữa lúc lập chỉ mục và lúc truy vấn.
+In vector-search RAG, the system generates an embedding for each chunk during data ingestion and generates an embedding for the question at query time. Both vectors must reside in the same representation space for comparison to be meaningful. Therefore, you must use compatible models and manage model versions consistently between indexing and querying.
 
-Vector store thường lưu vector cùng nội dung và metadata của chunk. Khi có câu hỏi, hệ thống so sánh vector câu hỏi với các vector đã lưu, rồi trả về những bản ghi có độ tương đồng phù hợp.
+A vector store typically stores the vector alongside the chunk's content and metadata. When a question arrives, the system compares the query vector against stored vectors and returns records with matching similarity.
 
-Embedding **không phải** bản tóm tắt của tài liệu và cũng không thay thế nội dung gốc. Vector hỗ trợ tìm kiếm; văn bản của chunk mới là phần thường được đưa vào ngữ cảnh để mô hình ngôn ngữ đọc và sử dụng làm căn cứ trả lời.
+An embedding is **not** a summary of the document and does not replace the original content. Vectors assist search; the chunk's text is what typically enters the context for the language model to read and use as grounding for its answer.
 
-Một số giới hạn cần lưu ý:
+Several limitations to keep in mind:
 
-- Hai nội dung có vẻ giống nhau về từ ngữ chưa chắc giống nhau về ý nghĩa trong nghiệp vụ.
-- Embedding có thể không biểu diễn tốt mã định danh, số hợp đồng, chuỗi chính xác hoặc các điều kiện logic phức tạp. Các trường hợp này có thể cần tìm kiếm từ khóa hoặc bộ lọc metadata bổ sung.
-- Thay mô hình embedding có thể làm thay đổi không gian vector. Khi đó cần đánh giá khả năng tương thích và thường phải tạo lại embedding cho dữ liệu đã lập chỉ mục.
-- Vector có chi phí lưu trữ và tính toán. Kích thước vector, số chunk và tần suất cập nhật đều ảnh hưởng đến chi phí vận hành.
+- Two passages that appear similar in wording do not necessarily share the same business meaning.
+- Embeddings may poorly represent identifiers, contract numbers, exact strings, or complex logical conditions. These cases may require supplementary keyword search or metadata filters.
+- Changing the embedding model can alter the vector space. When that happens, evaluate compatibility and typically re-embed already indexed data.
+- Vectors incur storage and compute costs. Vector dimensions, chunk count, and update frequency all affect operational cost.
 
 ## 5. Retriever
 
-**Retriever** là thành phần nhận câu hỏi hoặc truy vấn và tìm các đoạn tri thức có khả năng liên quan để cung cấp cho bước tạo câu trả lời. Retriever chịu trách nhiệm lấy bằng chứng từ kho dữ liệu; nó không phải mô hình tạo câu trả lời cuối cùng.
+A **Retriever** is the component that takes a question or query and finds potentially relevant knowledge passages to supply to the answer-generation step. The retriever is responsible for fetching evidence from the data store; it is not the model that produces the final answer.
 
-Với tìm kiếm vector, retriever thường thực hiện các bước:
+With vector search, a retriever typically executes these steps:
 
-1. Nhận câu hỏi và tạo embedding truy vấn.
-2. Tìm các vector gần với vector truy vấn trong vector store.
-3. Áp dụng điều kiện lọc, chẳng hạn loại tài liệu, phiên bản hoặc nhóm quyền truy cập.
-4. Trả về một tập chunk phù hợp cùng nội dung và metadata.
+1. Receives the question and generates a query embedding.
+2. Searches for vectors close to the query vector in the vector store.
+3. Applies filtering conditions, such as document type, version, or access-control group.
+4. Returns a set of matching chunks along with their content and metadata.
 
-Trong Spring AI, **VectorStore** cung cấp khả năng thêm tài liệu và tìm kiếm tương đồng. Kiến trúc ứng dụng có thể gọi chức năng tìm kiếm của VectorStore trực tiếp hoặc đặt nó sau một thành phần điều phối truy xuất. Tùy phiên bản và cách tích hợp, Spring AI còn cho phép kết nối truy xuất với luồng hội thoại thông qua các advisor hoặc cơ chế retrieval augmentation.
+In Spring AI, **VectorStore** provides document ingestion and similarity search capabilities. Application architecture may invoke VectorStore's search functionality directly or place it behind a retrieval orchestration component. Depending on the version and integration approach, Spring AI also lets you connect retrieval into conversation flows through advisors or retrieval augmentation mechanisms.
 
-### Những lựa chọn ảnh hưởng đến kết quả truy xuất
+### Choices That Affect Retrieval Results
 
-- **Top K:** giới hạn số lượng kết quả được lấy về. K quá thấp có thể bỏ sót bằng chứng; K quá cao làm tăng nội dung thừa và chi phí token.
-- **Ngưỡng tương đồng:** loại kết quả có điểm phù hợp thấp. Ngưỡng cần được hiệu chỉnh bằng dữ liệu đánh giá, vì điểm số không phải xác suất đúng.
-- **Metadata filter:** giới hạn phạm vi tìm kiếm theo tenant, quyền truy cập, loại tài liệu hoặc phiên bản. Đây là một phần quan trọng của kiểm soát truy cập.
-- **Hybrid search:** kết hợp tìm kiếm ngữ nghĩa với tìm kiếm từ khóa để xử lý tốt hơn các truy vấn chứa mã, tên riêng hoặc thuật ngữ chính xác.
-- **Reranking:** đánh giá lại tập kết quả ban đầu bằng một mô hình hoặc bộ chấm điểm khác để đưa các đoạn hữu ích lên trước.
+- **Top K:** limits the number of results returned. Too low a K can miss evidence; too high a K increases irrelevant content and token cost.
+- **Similarity threshold:** filters out results with low match scores. Thresholds must be calibrated with evaluation data, because similarity scores are not probabilities of correctness.
+- **Metadata filter:** restricts search scope by tenant, access permissions, document type, or version. This is a critical part of access control.
+- **Hybrid search:** combines semantic search with keyword search to better handle queries containing codes, proper names, or exact terminology.
+- **Reranking:** re-scores the initial result set using another model or scorer to promote the most useful passages to the top.
 
-Retriever tốt cần cân bằng giữa độ bao phủ và độ chính xác. Nếu lấy thiếu, mô hình không có đủ bằng chứng. Nếu lấy quá nhiều, ngữ cảnh bị nhiễu và có thể khiến mô hình chú ý đến phần không liên quan.
+A good retriever balances recall and precision. If too little is fetched, the model lacks sufficient evidence. If too much is fetched, the context becomes noisy and may draw the model's attention to irrelevant material.
 
-## 6. Ngữ cảnh (Context)
+## 6. Context
 
-**Ngữ cảnh** là phần thông tin được chuẩn bị và gửi cùng câu hỏi cho mô hình ngôn ngữ tại thời điểm tạo câu trả lời. Trong RAG, ngữ cảnh thường bao gồm các chunk được retriever chọn, thông tin nguồn của chúng và chỉ dẫn về cách sử dụng bằng chứng.
+**Context** is the information prepared and sent alongside the question to the language model at answer-generation time. In RAG, context typically consists of the chunks selected by the retriever, their source metadata, and instructions on how to use the evidence.
 
-Ngữ cảnh có thể được ghép từ nhiều thành phần:
+Context can be assembled from several elements:
 
-- Chỉ dẫn hệ thống về vai trò, phạm vi và cách trả lời.
-- Câu hỏi hiện tại của người dùng.
-- Các chunk truy xuất được, kèm tên nguồn, trang hoặc đường dẫn tham chiếu.
-- Lịch sử hội thoại cần thiết để hiểu đại từ hoặc yêu cầu nối tiếp.
+- System instructions defining role, scope, and response rules.
+- The user's current question.
+- Retrieved chunks, accompanied by source name, page, or reference path.
+- Conversation history needed to resolve pronouns or follow-up requests.
 
-Cần phân biệt **ngữ cảnh truy xuất** với **lịch sử hội thoại**. Lịch sử hội thoại cho biết người dùng và hệ thống đã trao đổi điều gì. Ngữ cảnh truy xuất cung cấp bằng chứng từ kho tri thức. Một ứng dụng có thể sử dụng cả hai, nhưng không nên mặc định mọi nội dung trong lịch sử đều là sự thật đã được xác minh.
+Distinguish **retrieved context** from **conversation history**. Conversation history records what the user and system have exchanged. Retrieved context supplies evidence from the knowledge base. An application may use both, but should not assume everything in conversation history is verified fact.
 
-Ví dụ, với câu hỏi “Tôi cần gửi yêu cầu nghỉ phép như thế nào?”, retriever tìm được hai chunk: một chunk mô tả nơi gửi yêu cầu và một chunk mô tả bước phê duyệt. Bộ dựng ngữ cảnh có thể đưa nội dung và thông tin nguồn vào prompt theo cấu trúc:
+For example, given the question “How do I submit a leave request?”, the retriever finds two chunks: one describing where to submit the request and another describing the approval step. The context builder can format content and source info into the prompt using this structure:
 
 ~~~text
-CÂU HỎI
-Tôi cần gửi yêu cầu nghỉ phép như thế nào?
+QUESTION
+How do I submit a leave request?
 
-TÀI LIỆU THAM KHẢO
-[Nguồn 1: employee-handbook.pdf, trang 12, mục Quy trình]
-Nhân viên gửi yêu cầu nghỉ phép cho quản lý trực tiếp.
+REFERENCE DOCUMENTS
+[Source 1: employee-handbook.pdf, page 12, section Process]
+Employees submit leave requests to their direct manager.
 
-[Nguồn 2: employee-handbook.pdf, trang 13, mục Phê duyệt]
-Yêu cầu cần được quản lý phê duyệt trước ngày nghỉ.
+[Source 2: employee-handbook.pdf, page 13, section Approval]
+Requests must be approved by the manager prior to the leave date.
 
-YÊU CẦU TRẢ LỜI
-Trả lời dựa trên tài liệu tham khảo.
-Nếu tài liệu không cung cấp đủ thông tin, hãy nói rõ phần chưa có căn cứ.
-Nêu nguồn tương ứng để người đọc kiểm tra.
+RESPONSE INSTRUCTIONS
+Answer based on the reference documents.
+If the documents do not provide enough information, clearly state what lacks evidence.
+Cite the corresponding sources so the reader can verify them.
 ~~~
 
-Mô hình có thể dựa vào ngữ cảnh để diễn đạt câu trả lời. Tuy nhiên, việc đưa tài liệu vào prompt không tự động bảo đảm câu trả lời chính xác. Chunk có thể không liên quan, nội dung có thể lỗi thời, hoặc mô hình có thể diễn giải sai. Vì vậy, hệ thống cần đánh giá chất lượng truy xuất và chất lượng câu trả lời riêng biệt.
+The model can rely on context to formulate the answer. However, putting documents into a prompt does not automatically guarantee an accurate response. Chunks may be irrelevant, content may be outdated, or the model may misinterpret them. Thus, the system must evaluate retrieval quality and answer quality separately.
 
-### Giới hạn ngữ cảnh
+### Context Limits
 
-Mỗi mô hình có giới hạn token đầu vào. Nếu ghép quá nhiều chunk, prompt có thể vượt giới hạn hoặc chiếm phần lớn ngân sách token, làm tăng độ trễ và chi phí. Bộ dựng ngữ cảnh nên:
+Every model has an input token limit. Packing too many chunks can exceed the limit or consume most of the token budget, increasing latency and cost. A context builder should:
 
-- Loại bỏ kết quả trùng lặp hoặc gần như trùng lặp.
-- Ưu tiên đoạn có liên quan và có nguồn đáng tin cậy.
-- Giữ đủ phần điều kiện, ngoại lệ và định nghĩa cần thiết để không làm sai ý.
-- Đặt giới hạn số chunk hoặc ngân sách token.
-- Giữ thông tin nguồn để hỗ trợ dẫn chứng và kiểm tra sau này.
+- Deduplicate identical or near-duplicate results.
+- Prioritize relevant passages from authoritative sources.
+- Retain necessary conditions, exceptions, and definitions so meaning is not distorted.
+- Enforce a chunk count cap or token budget.
+- Preserve source metadata to support citations and subsequent auditing.
 
-Nếu tài liệu truy xuất không chứa câu trả lời, ứng dụng nên hướng dẫn mô hình nêu rõ thiếu bằng chứng hoặc yêu cầu người dùng bổ sung thông tin. Không nên ép mô hình suy đoán để lấp khoảng trống.
+If retrieved documents do not contain the answer, the application should instruct the model to clearly report insufficient evidence or ask the user for additional details. Do not force the model to speculate to fill gaps.
 
-## 7. Kết nối các khái niệm trong Spring AI
+## 7. Connecting Concepts in Spring AI
 
-Có thể ánh xạ các khái niệm vào những vai trò thường gặp trong Spring AI như sau:
+These concepts map to common roles in Spring AI as follows:
 
-| Khái niệm | Vai trò trong pipeline | Thành phần hoặc dữ liệu liên quan trong Spring AI |
+| Concept | Role in Pipeline | Related Spring AI Component or Data |
 |---|---|---|
-| Tài liệu | Biểu diễn nội dung đã đọc và metadata | Document; các bộ đọc tài liệu |
-| Đoạn văn | Đơn vị nội dung nhỏ dùng lập chỉ mục và truy xuất | Document sau bước chia nhỏ; bộ tách văn bản |
-| Embedding | Chuyển văn bản thành vector | EmbeddingModel |
-| Lưu trữ vector | Lưu vector, nội dung và metadata; tìm kiếm tương đồng | VectorStore |
-| Retriever | Điều phối việc tìm các đoạn liên quan | Chức năng tìm kiếm của VectorStore và thành phần truy xuất trong kiến trúc ứng dụng |
-| Ngữ cảnh | Cung cấp bằng chứng cho mô hình sinh | Prompt, advisor hoặc cơ chế retrieval augmentation |
+| Document | Represents read content and metadata | Document; document readers |
+| Chunk | Smaller content unit for indexing and retrieval | Document after splitting; text splitters |
+| Embedding | Converts text to vector | EmbeddingModel |
+| Vector storage | Stores vectors, content, and metadata; performs similarity search | VectorStore |
+| Retriever | Orchestrates finding relevant passages | VectorStore search capabilities and retrieval components in application architecture |
+| Context | Supplies evidence to the generative model | Prompt, advisors, or retrieval augmentation mechanisms |
 
-Ví dụ dưới đây mô tả luồng ở mức khái niệm. Đây là mã giả để làm rõ quan hệ giữa các thành phần; cách khởi tạo và tên API cụ thể cần đối chiếu với phiên bản Spring AI mà dự án sử dụng.
+The example below illustrates the flow conceptually. This is pseudocode to clarify relationships between components; verify exact initialization and API names against the Spring AI version your project uses.
 
 ~~~java
-// Nạp dữ liệu
+// Data ingestion
 List<Document> sourceDocuments = documentReader.read();
 List<Document> chunks = textSplitter.split(sourceDocuments);
 vectorStore.add(chunks);
 
-// Truy xuất khi có câu hỏi
+// Retrieval when a question arrives
 SearchRequest request = SearchRequest.builder()
     .query(userQuestion)
     .topK(5)
@@ -256,38 +256,38 @@ SearchRequest request = SearchRequest.builder()
 
 List<Document> relevantChunks = vectorStore.similaritySearch(request);
 
-// Chuẩn bị context từ nội dung và metadata của các chunk.
-// Sau đó gửi câu hỏi cùng context cho ChatModel.
+// Prepare context from chunk content and metadata.
+// Then send the question along with context to ChatModel.
 String context = contextBuilder.build(relevantChunks);
 String answer = answerGenerator.generate(userQuestion, context);
 ~~~
 
-Trong một tích hợp thực tế, VectorStore thường phối hợp với EmbeddingModel đã được cấu hình để tạo và tìm vector. Thành phần dựng prompt cần quyết định cách định dạng nội dung, đưa nguồn vào câu trả lời và xử lý trường hợp không tìm thấy bằng chứng. Việc phân chia trách nhiệm rõ ràng giúp thay thế bộ đọc, mô hình embedding hoặc vector store mà không phải viết lại toàn bộ logic hỏi đáp.
+In a real integration, VectorStore typically coordinates with a configured EmbeddingModel to generate and search vectors. The prompt-building component must decide how to format content, embed sources into answers, and handle cases where no evidence is found. Clear separation of responsibilities lets you swap out readers, embedding models, or vector stores without rewriting the entire Q&A logic.
 
-## 8. Ví dụ xuyên suốt: hỏi đáp từ quy định nội bộ
+## 8. End-to-End Example: Q&A from Internal Regulations
 
-Giả sử ứng dụng lưu trữ quy định nghỉ phép của doanh nghiệp và người dùng hỏi: “Yêu cầu nghỉ phép có cần được duyệt trước ngày nghỉ không?”
+Suppose an application stores an enterprise's leave policy and a user asks: “Does a leave request need to be approved before the leave date?”
 
-1. **Tài liệu:** bộ đọc lấy nội dung từ tệp quy định và tạo Document chứa văn bản cùng metadata về tên tệp, phiên bản và số trang.
-2. **Chunk:** bộ chia tách điều khoản về cách gửi yêu cầu và phê duyệt thành một hoặc nhiều chunk. Mỗi chunk giữ metadata nguồn.
-3. **Embedding:** mô hình embedding chuyển nội dung các chunk thành vector và vector store lưu chúng cùng dữ liệu liên quan.
-4. **Retriever:** câu hỏi được chuyển thành vector truy vấn. Retriever tìm các chunk gần nghĩa, có thể kết hợp bộ lọc để chỉ tìm trong phiên bản quy định đang có hiệu lực và tài liệu người dùng được phép xem.
-5. **Context:** ứng dụng chọn các chunk phù hợp, ghép nội dung với số trang và tên nguồn, rồi đặt câu hỏi cùng chỉ dẫn trả lời vào prompt.
-6. **Mô hình ngôn ngữ:** mô hình tạo câu trả lời dựa trên bằng chứng đã cung cấp. Ứng dụng hiển thị nguồn để người dùng kiểm tra.
+1. **Document:** the reader extracts content from the policy file and creates a Document holding text alongside metadata for filename, version, and page number.
+2. **Chunk:** the splitter divides the clauses on request submission and approval into one or more chunks. Each chunk retains source metadata.
+3. **Embedding:** the embedding model converts each chunk's text into a vector, and the vector store saves them along with associated data.
+4. **Retriever:** the question is converted into a query vector. The retriever searches for semantically close chunks, potentially applying filters to search only within the currently effective policy version and documents the user is permitted to view.
+5. **Context:** the application selects matching chunks, pairs content with page numbers and source names, and places the question and response instructions into the prompt.
+6. **Language model:** the model generates an answer grounded in the provided evidence. The application displays sources for user verification.
 
-Nếu câu trả lời sai, cần xác định sai lệch xuất hiện ở đâu. Tài liệu có thể được trích xuất thiếu; chunk có thể bị cắt mất câu chứa điều kiện; embedding có thể không phù hợp với truy vấn; retriever có thể chọn nhầm phiên bản; hoặc prompt có thể bỏ qua phần ngoại lệ. Chỉ nhìn vào câu trả lời cuối cùng sẽ khó xác định nguyên nhân.
+If an answer is wrong, you must determine where the discrepancy arose. The document may have been partially extracted; a chunk may have cut off a conditional sentence; the embedding may suit the query poorly; the retriever may have selected the wrong version; or the prompt may have omitted an exception clause. Looking solely at the final answer makes root-cause analysis difficult.
 
-## 9. Những điểm cần kiểm tra khi thiết kế
+## 9. Design Checkpoints
 
-| Dấu hiệu quan sát | Thành phần nên kiểm tra | Hướng xử lý |
+| Observed Symptom | Component to Inspect | Remediation Direction |
 |---|---|---|
-| Tìm thấy đoạn nói về chủ đề gần đúng nhưng thiếu điều khoản cần thiết | Chunk và retriever | Kiểm tra ranh giới chunk, overlap, top K và cách xếp hạng |
-| Truy vấn có mã hoặc tên chính xác nhưng kết quả kém | Embedding và retriever | Bổ sung tìm kiếm từ khóa hoặc hybrid search |
-| Kết quả đến từ tài liệu cũ | Document, metadata và bộ lọc | Quản lý phiên bản, trạng thái hiệu lực và quy trình cập nhật chỉ mục |
-| Câu trả lời không thể dẫn về tài liệu nguồn | Metadata và context builder | Giữ định danh, trang, tiêu đề hoặc URL nguồn trong suốt pipeline |
-| Người dùng nhận được nội dung ngoài quyền truy cập | Retriever và bộ lọc metadata | Áp dụng quyền truy cập ở phía truy xuất trước khi tạo context |
-| Prompt quá dài hoặc chi phí tăng | Chunk và context builder | Điều chỉnh kích thước chunk, số kết quả, loại bỏ trùng lặp và giới hạn token |
+| Found passages on roughly the right topic but missing required clauses | Chunk and retriever | Check chunk boundaries, overlap, top K, and ranking strategy |
+| Queries with exact codes or names perform poorly | Embedding and retriever | Add keyword search or hybrid search |
+| Results come from outdated documents | Document, metadata, and filters | Manage versioning, effective status, and index update workflows |
+| Answers cannot be traced back to source documents | Metadata and context builder | Preserve source IDs, pages, titles, or URLs throughout the pipeline |
+| Users receive content outside their access permissions | Retriever and metadata filters | Enforce access control on the retrieval side before building context |
+| Prompts are too long or costs are rising | Chunk and context builder | Tune chunk size, result count, deduplicate, and enforce token budgets |
 
-Khi đánh giá hệ thống, nên lưu lại câu hỏi, các chunk đã truy xuất, điểm tìm kiếm nếu có, metadata nguồn, phiên bản embedding và nội dung context cuối cùng. Những dữ liệu này giúp tái hiện một lần truy vấn, tìm nguyên nhân khi câu trả lời sai và đo lường thay đổi sau khi điều chỉnh pipeline. Cần tránh ghi log dữ liệu nhạy cảm hoặc toàn bộ nội dung tài liệu nếu chính sách bảo vệ dữ liệu không cho phép.
+When evaluating the system, log the question, retrieved chunks, search scores if available, source metadata, embedding model version, and final context content. This data enables reproducing a query, diagnosing wrong answers, and measuring changes after pipeline adjustments. Avoid logging sensitive data or full document contents if data protection policies prohibit it.
 
-Khi đã nắm được năm khái niệm và mối liên hệ của chúng, người học có thể đọc một pipeline Spring AI RAG và lần theo đường đi của dữ liệu: từ tài liệu nguồn, qua các chunk và vector, đến những bằng chứng được đưa vào context để mô hình tạo câu trả lời.
+Once you understand these five concepts and their relationships, you can read a Spring AI RAG pipeline and trace the data path: from source documents, through chunks and vectors, to the evidence placed in context for the model to generate an answer.

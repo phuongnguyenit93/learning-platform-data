@@ -1,16 +1,16 @@
-# Phụ thuộc qua annotation và metadata
+# Dependencies via Annotations and Metadata
 
-Một class Java có thể **không khai báo trường, tham số hay kiểu trả về** thuộc module khác nhưng vẫn tạo ra phụ thuộc kiến trúc thông qua annotation. Chẳng hạn, một cấu hình trong module `orders` viết `@Import(InventoryPersistenceConfiguration.class)` sẽ tham chiếu trực tiếp đến kiểu nằm trong module `inventory`. Ngay cả khi class cấu hình chưa được Spring khởi tạo, tham chiếu đến `InventoryPersistenceConfiguration.class` đã nằm trong metadata của mã Java đã biên dịch.
+A Java class may **declare no fields, parameters, or return types** from another module and still create an architectural dependency through annotations. For example, a configuration class in the `orders` module written with `@Import(InventoryPersistenceConfiguration.class)` directly references a type inside the `inventory` module. Even if the configuration class has not been instantiated by Spring, the reference to `InventoryPersistenceConfiguration.class` is already embedded in the metadata of the compiled Java bytecode.
 
-Ngược lại, `@Qualifier("inventoryService")` hoặc `@Table(name = "inventory_stock")` chỉ chứa **giá trị chuỗi**. Chúng có thể thể hiện sự ghép nối ở runtime, nhưng không tự tạo ra cạnh phụ thuộc *theo kiểu Java* đến module `inventory` chỉ vì chuỗi có chữ “inventory”.
+By contrast, `@Qualifier("inventoryService")` or `@Table(name = "inventory_stock")` only contains **string values**. They may express runtime coupling, but they do not by themselves create a *Java-type* dependency edge to the `inventory` module simply because the string contains the word "inventory".
 
-Bài học thuộc chương **Dependency rules**, trong phạm vi `SPRING_MODULITH_VERIFICATION_TESTING`: kiểm chứng ranh giới Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc, kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate CI để ngăn thay đổi phá vỡ kiến trúc. Trọng tâm ở đây là **đọc đúng phụ thuộc hình thành qua annotation/metadata**, phân biệt các quy tắc do Spring Modulith khai báo với quan hệ phụ thuộc thực sự trong mã.
+This lesson belongs to the **Dependency rules** chapter within the scope of `SPRING_MODULITH_VERIFICATION_TESTING`: verifying Spring Modulith boundaries with `ApplicationModules` and dependency rules, combined with `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent architecture-breaking changes. The focus here is **accurately reading dependencies formed via annotations/metadata**, distinguishing policy declarations in Spring Modulith from actual dependencies in code.
 
-## 1. Vì sao annotation cũng có thể tạo ra phụ thuộc?
+## 1. Why Can Annotations Also Create Dependencies?
 
-Annotation là một kiểu Java đặc biệt. Khi một class A sử dụng annotation do module B định nghĩa, A đã phải biết **kiểu annotation** của B. Ngoài tên annotation, các thuộc tính annotation còn có thể chứa những giá trị như `SomeClass.class`, enum, annotation lồng nhau hoặc mảng `Class<?>[]`. Các giá trị kiểu `Class` có thể tạo thêm tham chiếu đến lớp được chỉ ra.
+An annotation is a special kind of Java type. When a class A uses an annotation defined by module B, A already has to know B's **annotation type**. Beyond the annotation name itself, annotation attributes can also hold values such as `SomeClass.class`, enums, nested annotations, or `Class<?>[]` arrays. `Class`-typed values can create additional references to the specified classes.
 
-Giả sử ứng dụng được tổ chức theo cách phát hiện module mặc định:
+Suppose the application is organized according to default module detection:
 
 ```text
 com.example.shop
@@ -29,33 +29,33 @@ com.example.shop
         └── InventoryPersistenceConfiguration.java
 ```
 
-`orders` và `inventory` là hai *application module*. Các package `inventory.events` và `inventory.internal` là package con của module `inventory`, không tự trở thành application module ngang hàng. Với module đóng thông thường, package gốc `inventory` là API mặc định; package con chỉ được dùng từ module khác nếu được công bố theo cơ chế phù hợp, chẳng hạn *named interface*.
+`orders` and `inventory` are two *application modules*. The packages `inventory.events` and `inventory.internal` are sub-packages of the `inventory` module; they do not automatically become sibling application modules. Under the typical closed-module model, the `inventory` root package is the default API; sub-packages may only be used from other modules if exposed via an appropriate mechanism, such as a *named interface*.
 
-Nếu class nằm trong `orders` có annotation chứa tham chiếu kiểu do `inventory` sở hữu, cạnh có hướng là:
+If a class inside `orders` carries an annotation containing a type reference owned by `inventory`, the directed edge is:
 
 ```mermaid
 flowchart LR
-    O[Module orders] -->|annotation hoặc giá trị kiểu| I[Module inventory]
+    O[Module orders] -->|annotation or type value| I[Module inventory]
 ```
 
-**Hướng mũi tên luôn đi từ nơi chứa khai báo/tham chiếu đến nơi sở hữu kiểu được tham chiếu**, không phụ thuộc annotation đó có làm bean chạy ở runtime hay không.
+**The arrow always points from the site containing the declaration/reference to the owner of the referenced type**, regardless of whether that annotation causes a bean to run at runtime.
 
-## 2. Ba hình thức tham chiếu thường gặp
+## 2. Three Common Forms of Reference
 
-| Trường hợp trong module `orders` | Điều được tham chiếu | Có cạnh kiểu `orders → inventory`? |
+| Case in module `orders` | What is referenced | Is there a type edge `orders → inventory`? |
 | --- | --- | --- |
-| `@InventoryFeature`, với `InventoryFeature` do `inventory` định nghĩa | Kiểu annotation của B | **Có** |
-| `@Import(InventoryPersistenceConfiguration.class)` | Giá trị `Class` thuộc B | **Có** |
-| `@ConditionalOnClass(InventoryFeature.class)` | Giá trị `Class` thuộc B | **Có** |
-| `@Qualifier("inventoryService")` | Chuỗi tên bean, annotation thuộc thư viện Spring | **Không suy ra được cạnh đến inventory từ annotation này** |
-| `@ConditionalOnClass(name = "com.example.shop.inventory.InventoryFeature")` | Tên class ở dạng chuỗi | **Không có tham chiếu kiểu tĩnh đến InventoryFeature chỉ từ giá trị chuỗi** |
-| `@Table(name = "inventory_stock")` | Tên bảng ở dạng chuỗi | **Không có cạnh kiểu trực tiếp đến inventory chỉ từ tên bảng** |
+| `@InventoryFeature`, where `InventoryFeature` is defined by `inventory` | B's annotation type | **Yes** |
+| `@Import(InventoryPersistenceConfiguration.class)` | A `Class` value belonging to B | **Yes** |
+| `@ConditionalOnClass(InventoryFeature.class)` | A `Class` value belonging to B | **Yes** |
+| `@Qualifier("inventoryService")` | Bean name string; annotation from Spring library | **Cannot infer an edge to inventory from this annotation** |
+| `@ConditionalOnClass(name = "com.example.shop.inventory.InventoryFeature")` | Class name as a string | **No static type reference to InventoryFeature from the string value alone** |
+| `@Table(name = "inventory_stock")` | Table name as a string | **No direct type edge to inventory from the table name alone** |
 
-Cột cuối nói về **tham chiếu kiểu thấy được từ chính annotation đang xét**. Một class vẫn có thể tạo cùng cạnh ở trường, tham số, kiểu trả về, kế thừa, lời gọi hoặc những khai báo khác. Cũng cần phân biệt “có cạnh” với “cạnh hợp lệ”: Spring Modulith còn kiểm tra API mà B cho phép sử dụng, chu trình và `allowedDependencies`.
+The final column refers to **type references visible from the annotation under consideration itself**. A class may still create the same edge via fields, parameters, return types, inheritance, calls, or other declarations. Also distinguish "having an edge" from "valid edge": Spring Modulith also checks the API B allows to be used, cycles, and `allowedDependencies`.
 
-### 2.1. Dùng annotation do module B định nghĩa
+### 2.1. Using an Annotation Defined by Module B
 
-Module `inventory` công bố một annotation tại package gốc:
+The `inventory` module exposes an annotation in its root package:
 
 ```java
 // inventory/InventoryFeature.java
@@ -71,7 +71,7 @@ import java.lang.annotation.Target;
 public @interface InventoryFeature {}
 ```
 
-Module `orders` sử dụng annotation đó:
+The `orders` module uses that annotation:
 
 ```java
 // orders/internal/InventoryAwareOrderService.java
@@ -83,13 +83,13 @@ import com.example.shop.inventory.InventoryFeature;
 class InventoryAwareOrderService {}
 ```
 
-Đây là **phụ thuộc kiểu** `orders → inventory`, dù `InventoryAwareOrderService` không gọi phương thức nào và annotation chỉ là dấu đánh dấu. Trong ví dụ, `InventoryFeature` thuộc API mặc định của B nên việc dùng nó có thể hợp lệ nếu chính sách phụ thuộc cho phép.
+This is a **type dependency** `orders → inventory`, even though `InventoryAwareOrderService` calls no methods and the annotation is purely a marker. In this example, `InventoryFeature` belongs to B's default API, so using it may be valid if the dependency policy permits it.
 
-Nếu thay bằng annotation ở `inventory.internal`, A sẽ tham chiếu trực tiếp vào phần nội bộ của B. `public` trong Java chỉ liên quan khả năng truy cập ở mức ngôn ngữ; nó không tự biến một kiểu thuộc package nội bộ thành API Spring Modulith.
+If you replace it with an annotation in `inventory.internal`, A directly references B's internals. `public` in Java only governs language-level accessibility; it does not automatically turn a type in an internal package into a Spring Modulith API.
 
-### 2.2. Annotation thuộc thư viện chung nhưng giá trị trỏ tới B
+### 2.2. Framework Annotation Whose Value Points to B
 
-Một annotation của framework **không tự tạo cạnh đến module nghiệp vụ B**. Tuy nhiên, giá trị kiểu được truyền vào annotation đó có thể tạo cạnh:
+A framework annotation **does not by itself create an edge to business module B**. However, the type value passed into that annotation can create an edge:
 
 ```java
 // orders/internal/OrdersConfiguration.java
@@ -104,22 +104,22 @@ import org.springframework.context.annotation.Import;
 class OrdersConfiguration {}
 ```
 
-Ở đây:
+Here:
 
-1. `@Configuration` và `@Import` đều là kiểu của Spring Framework, không thuộc module `inventory`.
-2. Giá trị `InventoryPersistenceConfiguration.class` **là tham chiếu đến class của `inventory`**.
-3. Vì class đích nằm trong `inventory.internal`, cấu hình này vượt API của module B nếu package đó không được công bố.
+1. `@Configuration` and `@Import` are both Spring Framework types, not part of the `inventory` module.
+2. The value `InventoryPersistenceConfiguration.class` **is a reference to a class in `inventory`**.
+3. Because the target class resides in `inventory.internal`, this configuration crosses module B's API if that package is not exposed.
 
-Điểm dễ bỏ sót là class `OrdersConfiguration` **không có field, constructor hay method nhận kiểu B**. Nếu chỉ tìm theo chữ ký phương thức, phụ thuộc do annotation tạo ra sẽ bị bỏ qua.
+What is easy to miss is that `OrdersConfiguration` **has no field, constructor, or method accepting a type from B**. If you only inspect method signatures, the dependency created by the annotation will be overlooked.
 
-Đây cũng là vấn đề thiết kế: module `orders` đang gắn chặt vào cấu hình persistence nội bộ của `inventory`. Cách phù hợp thường là để module `inventory` tự sở hữu cấu hình lưu trữ và công bố hợp đồng nghiệp vụ cần thiết cho `orders`, rồi để Spring inject qua hợp đồng đó.
+This is also a design issue: the `orders` module is tightly coupling itself to `inventory`'s internal persistence configuration. The proper approach is usually for the `inventory` module to own its persistence configuration itself and expose the required business contract for `orders`, letting Spring inject via that contract.
 
-### 2.3. Annotation có nhiều giá trị kiểu hoặc kiểu lồng nhau
+### 2.3. Annotations with Multiple Type Values or Nested Types
 
-Ví dụ với `@EntityScan`:
+Example with `@EntityScan`:
 
 ```java
-// Ví dụ minh họa riêng trong module orders
+// Standalone illustrative example inside the orders module
 @org.springframework.boot.autoconfigure.domain.EntityScan(
     basePackageClasses = {
         com.example.shop.inventory.internal.InventoryEntity.class
@@ -128,16 +128,16 @@ Ví dụ với `@EntityScan`:
 class OrdersJpaConfiguration {}
 ```
 
-`basePackageClasses` có kiểu `Class<?>[]`; mỗi phần tử như `InventoryEntity.class` là một tham chiếu kiểu. Giá trị nằm trong mảng annotation không làm mất phụ thuộc.
+`basePackageClasses` has type `Class<?>[]`; each element like `InventoryEntity.class` is a type reference. Being nested inside an annotation array does not eliminate the dependency.
 
-Tương tự, khi annotation dùng enum, annotation con hoặc nhiều lớp trong `@Import({A.class, B.class})`, cần xem kiểu được khai báo trong các giá trị đó thuộc module nào. Việc một giá trị xuất hiện sâu trong metadata không có nghĩa nó vô hình trước phân tích bytecode.
+Similarly, when an annotation uses an enum, nested annotations, or multiple classes in `@Import({A.class, B.class})`, check which module owns the types declared in those values. A value appearing deep inside metadata does not mean it is invisible to bytecode analysis.
 
-## 3. Metadata chuỗi không tương đương tham chiếu kiểu Java
+## 3. String Metadata Is Not Equivalent to Java Type References
 
-Xét hai biến thể có ý định cấu hình gần giống nhau:
+Consider two variants with nearly identical configuration intent:
 
 ```java
-// Tham chiếu lớp thực sự trong annotation
+// Actual class reference in the annotation
 @org.springframework.boot.autoconfigure.condition.ConditionalOnClass(
     value = com.example.shop.inventory.InventoryFeature.class
 )
@@ -145,28 +145,28 @@ class TypedCondition {}
 ```
 
 ```java
-// Tên lớp dưới dạng chuỗi
+// Class name as a string
 @org.springframework.boot.autoconfigure.condition.ConditionalOnClass(
     name = "com.example.shop.inventory.InventoryFeature"
 )
 class NamedCondition {}
 ```
 
-Biến thể thứ nhất chứa kiểu `InventoryFeature` ngay trong giá trị annotation. Biến thể thứ hai chứa tên lớp ở dạng chuỗi. **Không nên coi chuỗi là một cạnh phụ thuộc kiểu tĩnh** chỉ vì giá trị của nó trông giống tên package.
+The first variant embeds the `InventoryFeature` type directly in the annotation value. The second variant holds the class name as a string. **A string should not be treated as a static type dependency edge** merely because its value looks like a package name.
 
-Tuy nhiên, cả hai có thể ảnh hưởng đến cách Spring khởi tạo bean. `name = "... "` không phải “mẹo” để hợp thức hóa việc A cấu hình sâu vào nội bộ B. Khi dùng chuỗi, rủi ro còn là lỗi chính tả hoặc tên class thay đổi mà trình biên dịch không cảnh báo.
+However, both can affect how Spring instantiates beans. `name = "..."` is not a "trick" to legitimize A reaching deep into B's internals. Using strings also carries the risk of typos or class renames without compiler warnings.
 
-Các ví dụ tương tự:
+Similar examples:
 
-- `@Qualifier("inventoryService")`: chỉ định tên/qualifier bean, không chứng minh lớp chứa annotation có tham chiếu đến kiểu của module `inventory`.
-- `@Table(name = "inventory_stock")` hoặc `@Query("select ...")`: metadata liên quan cơ sở dữ liệu có thể tạo phụ thuộc dữ liệu thật, nhưng không nhất thiết xuất hiện như cạnh **kiểu Java** giữa hai application module.
-- `@RequestMapping("/inventory/stock")`: khai báo route bằng chuỗi không tự cho biết class HTTP handler thuộc module nào hoặc có dùng kiểu API của module `inventory` hay không.
+- `@Qualifier("inventoryService")`: specifies a bean name/qualifier; does not prove the annotated class has a type reference to the `inventory` module.
+- `@Table(name = "inventory_stock")` or `@Query("select ...")`: database-related metadata may create real data coupling, but does not necessarily appear as a **Java type** edge between two application modules.
+- `@RequestMapping("/inventory/stock")`: declaring a route via string does not by itself indicate which module owns the HTTP handler class or whether it uses an API type from the `inventory` module.
 
-**Giới hạn quan trọng:** `ApplicationModules.verify()` được dùng để kiểm chứng các quan hệ cấu trúc Java mà Spring Modulith/ArchUnit nhìn thấy. Nó không chứng minh mọi chuỗi cấu hình, đường dẫn HTTP, tên topic, câu truy vấn, reflection hoặc truy cập chéo bảng dữ liệu đều tuân thủ ranh giới nghiệp vụ. Các trường hợp đó cần kiểm thử tích hợp và quy tắc bổ sung nếu dự án muốn kiểm soát.
+**Important limitation:** `ApplicationModules.verify()` is used to verify Java structural relationships visible to Spring Modulith/ArchUnit. It does not prove that every configuration string, HTTP path, topic name, query, reflection call, or cross-table database access respects business boundaries. Those cases require integration tests and additional rules if the project wants to enforce them.
 
-## 4. Meta-annotation: lần theo nơi thực sự chứa tham chiếu
+## 4. Meta-Annotations: Tracing Where the Reference Actually Lives
 
-Spring thường dùng *composed annotation*: một annotation được định nghĩa bằng những annotation khác. Giả sử module `common` (một application module giả định) khai báo:
+Spring frequently uses *composed annotations*: an annotation defined using other annotations. Suppose a `common` module (a hypothetical application module) declares:
 
 ```java
 // common/EnableInventoryPersistence.java
@@ -185,7 +185,7 @@ import java.lang.annotation.Target;
 public @interface EnableInventoryPersistence {}
 ```
 
-Sau đó `orders` dùng:
+Then `orders` uses:
 
 ```java
 // orders/internal/OrdersConfiguration.java
@@ -197,27 +197,27 @@ import com.example.shop.common.EnableInventoryPersistence;
 class OrdersConfiguration {}
 ```
 
-Hãy phân biệt:
+Distinguish the two:
 
-- Trong **mã `orders`**, tham chiếu trực tiếp từ `@EnableInventoryPersistence` là đến kiểu annotation thuộc `common`.
-- Trong **mã khai báo annotation ở `common`**, `@Import(InventoryPersistenceConfiguration.class)` tạo tham chiếu trực tiếp `common → inventory`.
-- Khi Spring xử lý meta-annotation, cơ chế runtime có thể kéo cấu hình `inventory` vào ứng dụng. Đây là tác động runtime cần kiểm tra thêm.
+- In **`orders` code**, the direct reference from `@EnableInventoryPersistence` is to the annotation type belonging to `common`.
+- In **the annotation declaration in `common`**, `@Import(InventoryPersistenceConfiguration.class)` creates a direct reference `common → inventory`.
+- When Spring processes the meta-annotation, the runtime mechanism can pull `inventory`'s configuration into the application. That is a runtime effect requiring additional verification.
 
 ```mermaid
 flowchart LR
-    O[orders] -->|dùng @EnableInventoryPersistence| C[common]
+    O[orders] -->|uses @EnableInventoryPersistence| C[common]
     C -->|@Import class token| I[inventory]
 ```
 
-Đồ thị trên mô tả **các nơi khai báo phụ thuộc kiểu**; không được tự suy diễn có **cạnh trực tiếp** `orders → inventory` chỉ vì annotation trung gian sau đó tải cấu hình ở runtime. Mỗi cạnh cụ thể phải được xác minh từ mã đã biên dịch và cách bộ phân tích nhận diện module.
+The graph above depicts **where type dependencies are declared**; you must not automatically infer a **direct edge** `orders → inventory` just because an intermediate annotation later loads configuration at runtime. Each specific edge must be verified from the compiled code and how the analyzer detects modules.
 
-Meta-annotation cũng lý giải vì sao một annotation “trông vô hại” có thể tạo hiệu ứng framework phức tạp. Khi review, hãy đọc **định nghĩa annotation** nếu nó là annotation do dự án sở hữu, không chỉ nhìn dòng sử dụng.
+Meta-annotations also explain why a "harmless-looking" annotation can trigger complex framework effects. During review, inspect the **annotation definition** if it is project-owned, rather than looking only at the usage line.
 
-## 5. Đừng nhầm annotation khai báo quy tắc với cạnh phụ thuộc thực tế
+## 5. Do Not Confuse Policy Annotations with Actual Dependency Edges
 
-Spring Modulith dùng metadata để **mô tả ranh giới**, nhưng các khai báo đó không tự tạo quan hệ dùng API nghiệp vụ.
+Spring Modulith uses metadata to **describe boundaries**, but those declarations do not by themselves create a business API usage relationship.
 
-### 5.1. `@ApplicationModule(allowedDependencies = ...)` là chính sách
+### 5.1. `@ApplicationModule(allowedDependencies = ...)` Is a Policy
 
 ```java
 // orders/package-info.java
@@ -227,13 +227,13 @@ Spring Modulith dùng metadata để **mô tả ranh giới**, nhưng các khai 
 package com.example.shop.orders;
 ```
 
-Ý nghĩa: nếu mã trong `orders` thực sự tham chiếu đến application module khác, các cạnh phải thỏa tập module được phép, ví dụ `inventory`, và vẫn phải tôn trọng API công bố của module đích. Giá trị `"inventory"` chỉ là **định danh module trong quy tắc**. Bản thân giá trị chuỗi này không tạo cạnh thực tế `orders → inventory`.
+Meaning: if code in `orders` actually references another application module, the edges must satisfy the allowed module set, such as `inventory`, and must still respect the target module's exposed API. The value `"inventory"` is only a **module identifier in the policy**. That string value itself does not create an actual `orders → inventory` edge.
 
-Vì vậy, một cấu hình cho phép `inventory` vẫn có thể hợp lệ dù hiện tại `orders` chưa dùng bất kỳ kiểu nào từ `inventory`. Ngược lại, nếu `orders` import lớp nội bộ của `inventory`, việc nêu `"inventory"` trong `allowedDependencies` không tự hợp thức hóa truy cập vào phần nội bộ.
+Thus, a configuration permitting `inventory` can still be valid even if `orders` currently uses no types from `inventory`. Conversely, if `orders` imports an internal class of `inventory`, listing `"inventory"` in `allowedDependencies` does not legitimize accessing internals.
 
-### 5.2. `@NamedInterface` công bố một phần API
+### 5.2. `@NamedInterface` Exposes a Subset of the API
 
-Nếu module `inventory` muốn công bố riêng các kiểu sự kiện ở `inventory.events`:
+If the `inventory` module wants to selectively expose event types in `inventory.events`:
 
 ```java
 // inventory/events/package-info.java
@@ -241,7 +241,7 @@ Nếu module `inventory` muốn công bố riêng các kiểu sự kiện ở `i
 package com.example.shop.inventory.events;
 ```
 
-Module `orders` có thể giới hạn phụ thuộc đến phần API này:
+The `orders` module can restrict its dependency to this part of the API:
 
 ```java
 // orders/package-info.java
@@ -251,9 +251,9 @@ Module `orders` có thể giới hạn phụ thuộc đến phần API này:
 package com.example.shop.orders;
 ```
 
-`inventory::events` là cú pháp chỉ **named interface `events` của module `inventory`**. Đây là cách viết hợp đồng phụ thuộc được phép; nếu chưa có mã sử dụng kiểu từ `inventory.events` thì chưa có cạnh phụ thuộc thực tế vì riêng chuỗi đó.
+`inventory::events` is the syntax designating **the `events` named interface of module `inventory`**. This expresses the permitted dependency contract; if no code uses a type from `inventory.events` yet, no actual dependency edge exists solely from that string.
 
-Để hình thành cạnh, `orders` có thể có listener:
+To form an edge, `orders` might have a listener:
 
 ```java
 // inventory/events/StockAdjusted.java
@@ -274,16 +274,16 @@ import org.springframework.stereotype.Component;
 class StockChangeHandler {
     @EventListener
     void on(StockAdjusted event) {
-        // Phản ứng với thay đổi tồn kho.
+        // React to inventory change.
     }
 }
 ```
 
-Ở đây, **tham số `StockAdjusted`** tạo cạnh `orders → inventory` và đối chiếu được với `inventory::events`. `@EventListener` thuộc thư viện Spring; riêng việc dùng annotation đó không tạo cạnh đến `inventory`. Ngược lại, dòng sự kiện ở runtime có thể đi từ `inventory` (nơi phát) sang `orders` (nơi nhận). **Hướng truyền sự kiện và hướng tham chiếu kiểu không nhất thiết trùng nhau.**
+Here, **the `StockAdjusted` parameter** creates the `orders → inventory` edge and matches against `inventory::events`. `@EventListener` comes from Spring; using that annotation alone does not create an edge to `inventory`. Conversely, the runtime event flow goes from `inventory` (publisher) to `orders` (consumer). **Event flow direction and type reference direction do not necessarily match.**
 
-### 5.3. `@ApplicationModuleTest` định phạm vi bài kiểm thử
+### 5.3. `@ApplicationModuleTest` Scopes a Test
 
-Ví dụ một bài kiểm thử đặt trong package thuộc module `orders`:
+Example of a test placed in a package belonging to the `orders` module:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersModuleTests.java
@@ -298,39 +298,39 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 class OrdersModuleTests {
     @Test
     void startsWithDirectDependencies() {
-        // Bổ sung assertion kiểm thử nghiệp vụ/wiring khi cần.
+        // Add business/wiring assertions as needed.
     }
 }
 ```
 
-Metadata `DIRECT_DEPENDENCIES` yêu cầu test context khởi tạo thêm những module phụ thuộc trực tiếp theo mô hình Spring Modulith. Annotation này **không có nghĩa bản thân mã sản xuất của `orders` vừa có thêm cạnh đến một module tên là “direct dependencies”**. Class test thuộc phạm vi kiểm thử; không nên suy luận đồ thị phụ thuộc mã ứng dụng chỉ bằng annotation được đặt trong `src/test/java`.
+The `DIRECT_DEPENDENCIES` metadata instructs the test context to also bootstrap direct dependency modules according to the Spring Modulith model. This annotation **does not mean `orders`'s production code itself just gained an edge to a module named "direct dependencies"**. The test class belongs to test scope; never infer the application code's dependency graph solely from an annotation placed under `src/test/java`.
 
-Kiểm thử module có thể xác nhận Spring wiring, sự kiện, giao dịch hoặc tương tác cơ sở dữ liệu theo setup test, nhưng mục tiêu khác với kiểm chứng cấu trúc bằng `ApplicationModules.verify()`.
+Module tests can confirm Spring wiring, events, transactions, or database interactions under the test setup, but their purpose differs from structural verification via `ApplicationModules.verify()`.
 
-## 6. Cơ chế phát hiện và giới hạn của phân tích bytecode
+## 6. Detection Mechanics and Limits of Bytecode Analysis
 
-Trong Java, annotation có chính sách giữ lại metadata (*retention*):
+In Java, annotations have a metadata retention policy (*retention*):
 
-| Retention | Điều xảy ra khi biên dịch | Lưu ý khi kiểm chứng |
+| Retention | What happens at compile time | Verification note |
 | --- | --- | --- |
-| `RetentionPolicy.RUNTIME` | Metadata có trong `.class` và có thể đọc qua reflection | Spring thường cần mức này để xử lý annotation ở runtime; bộ phân tích bytecode cũng có thể đọc |
-| `RetentionPolicy.CLASS` | Metadata có trong `.class`, không bắt buộc hiện diện qua reflection runtime | Công cụ đọc bytecode vẫn có thể xem thông tin được lưu |
-| `RetentionPolicy.SOURCE` | Metadata annotation không được giữ trong `.class` | Không nên khẳng định kiểm chứng chỉ đọc bytecode sẽ thấy trực tiếp annotation này |
+| `RetentionPolicy.RUNTIME` | Metadata is present in `.class` and readable via reflection | Spring typically needs this level to process annotations at runtime; bytecode analyzers can read it too |
+| `RetentionPolicy.CLASS` | Metadata is present in `.class`, not guaranteed to be exposed via runtime reflection | Bytecode-reading tools can still inspect the stored information |
+| `RetentionPolicy.SOURCE` | Annotation metadata is not retained in `.class` | Do not assume a bytecode-only verifier will directly see this annotation |
 
-Spring Modulith sử dụng cơ chế phân tích cấu trúc dựa trên ArchUnit cho nhiều quy tắc xác minh. Những quan hệ có dấu vết trong bytecode, chẳng hạn kiểu annotation được giữ lại và các giá trị `Class`, là nguồn dữ liệu quan trọng. Tuy nhiên, **khả năng phát hiện chính xác từng kiểu metadata còn phụ thuộc vào bytecode sinh ra, phạm vi class được import và phiên bản thư viện**.
+Spring Modulith uses an ArchUnit-based structural analysis engine for many verification rules. Relationships leaving traces in bytecode, such as retained annotation types and `Class` values, are important data sources. However, **accurate detection of each kind of metadata also depends on the generated bytecode, the scope of imported classes, and the library version**.
 
-Một số tình huống cần chú ý:
+Several cases to watch out for:
 
-1. **Annotation processor** có thể tạo ra class hoặc wiring bổ sung. Đồ thị kiểm chứng phải chạy trên bản biên dịch chứa các lớp cần phân tích, đồng thời hiểu đâu là mã nguồn do công cụ sinh.
-2. **Chuỗi tên class, cấu hình XML/YAML, reflection và dynamic proxies** có thể tạo tác động runtime không thể suy ra đầy đủ từ những phụ thuộc kiểu Java tĩnh.
-3. **Meta-annotation** có thể kéo cấu hình thông qua một annotation khác; cần xem module sở hữu từng annotation và class được tham chiếu, thay vì suy từ hành vi runtime ra một cạnh Java trực tiếp.
-4. **Annotation trong mã kiểm thử** có thể không nằm trong phạm vi class ứng dụng mà `ApplicationModules.of(...)` phân tích theo cấu hình mặc định.
+1. **Annotation processors** can generate additional classes or wiring. Verification must run against the compiled output containing the classes to analyze, while understanding which code was tool-generated.
+2. **Class-name strings, XML/YAML configuration, reflection, and dynamic proxies** can cause runtime effects that cannot be fully deduced from static Java type dependencies.
+3. **Meta-annotations** can pull in configuration through another annotation; inspect which module owns each annotation and referenced class, rather than inferring a direct Java edge from runtime behavior.
+4. **Annotations in test code** may lie outside the application class scope analyzed by `ApplicationModules.of(...)` under default settings.
 
-Do đó, khi phát hiện một trường hợp đáng nghi, hãy đọc thông báo vi phạm thực tế của `verify()` và đối chiếu vị trí phụ thuộc trong source/bytecode. Nếu cần khẳng định công cụ bắt được một trường hợp khó như annotation ở mức `SOURCE` hoặc metadata do processor sinh ra, hãy bổ sung một bài kiểm chứng nhỏ với đúng phiên bản thư viện của dự án.
+Therefore, when encountering a suspicious case, read the actual violation message from `verify()` and cross-check the dependency location in source/bytecode. If you need to be certain the tool catches a tricky case such as a `SOURCE`-retention annotation or processor-generated metadata, add a small verification test using your project's exact library version.
 
-## 7. Kiểm chứng ranh giới với `ApplicationModules.verify()`
+## 7. Verifying Boundaries with `ApplicationModules.verify()`
 
-Đặt một bài test JUnit trong module ứng dụng:
+Place a JUnit test in the application module root:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -348,84 +348,84 @@ class ModularityTests {
 }
 ```
 
-`verify()` đánh giá các quy tắc kiến trúc áp dụng, bao gồm:
+`verify()` evaluates the applicable architectural rules, including:
 
-- Phụ thuộc giữa các application module không tạo chu trình.
-- Module không truy cập vào phần nội bộ của module khác ngoài API đã công bố.
-- Những module có khai báo `allowedDependencies` phải tuân thủ tập phụ thuộc được phép.
+- Dependencies between application modules do not form cycles.
+- Modules do not access internals of other modules outside published APIs.
+- Modules declaring `allowedDependencies` adhere to their permitted dependency set.
 
-Giả sử `orders` có `allowedDependencies = "inventory::events"` và ai đó thêm:
+Suppose `orders` has `allowedDependencies = "inventory::events"` and someone adds:
 
 ```java
-// Trong một class của orders
+// In a class belonging to orders
 @org.springframework.context.annotation.Import(
     com.example.shop.inventory.internal.InventoryPersistenceConfiguration.class
 )
 class AccidentalInventoryImport {}
 ```
 
-Cạnh `orders → inventory` ở đây nhắc tới **package nội bộ**, không phải named interface `events`. Bộ kiểm chứng cấu trúc có cơ sở để báo vi phạm ranh giới, dù class chưa bao giờ được gọi trong một bài test nghiệp vụ.
+The `orders → inventory` edge here touches an **internal package**, not the `events` named interface. The structural verifier has grounds to report a boundary violation, even if the class is never invoked in a business test.
 
-Một luồng quality gate CI hữu ích:
+A useful CI quality gate flow:
 
 ```text
 Commit / Pull request
     ↓
-Compile mã Java, bao gồm mã được sinh nếu có
+Compile Java code, including generated code if any
     ↓
-Chạy JUnit ModularityTests → ApplicationModules.verify()
+Run JUnit ModularityTests → ApplicationModules.verify()
     ↓
-Chạy unit test, @ApplicationModuleTest và integration test liên quan
+Run relevant unit tests, @ApplicationModuleTest, and integration tests
     ↓
-Chỉ cho merge khi các bước bắt buộc đều PASS
+Allow merge only when all required steps PASS
 ```
 
-Không cần cấu hình CI đặc biệt cho riêng `verify()` nếu nó đã là một JUnit test được task test của dự án thu thập. Nhưng phải bảo đảm job CI thực sự chạy lớp test này; chỉ gọi lệnh build bỏ qua test sẽ không tạo quality gate kiến trúc.
+No special CI configuration is needed specifically for `verify()` if it is already a JUnit test picked up by the project's test task. However, make sure the CI job actually runs this test class; running a build command that skips tests will not provide an architectural quality gate.
 
-## 8. Review annotation và metadata trong một pull request
+## 8. Reviewing Annotations and Metadata in a Pull Request
 
-Khi một thay đổi thêm annotation hoặc sửa giá trị annotation, có thể dùng bảng kiểm sau:
+When a change adds an annotation or modifies annotation values, you can use the following checklist:
 
-| Câu hỏi | Mục đích |
+| Question | Purpose |
 | --- | --- |
-| **Annotation này do package/module nào định nghĩa?** | Tìm phụ thuộc đến kiểu annotation ở module khác |
-| **Thuộc tính có chứa `SomeType.class`, enum hoặc annotation lồng nhau không?** | Tìm phụ thuộc kiểu thông qua giá trị metadata |
-| **Có chỉ dùng chuỗi tên class, bean, bảng, route, topic không?** | Phân biệt rủi ro runtime với cạnh kiểu tĩnh |
-| **Kiểu được tham chiếu có thuộc API/named interface của module đích không?** | Phát hiện truy cập package nội bộ |
-| **`allowedDependencies` cho phép module/interface đó không?** | Đối chiếu với chính sách kiến trúc |
-| **Annotation có meta-annotation hoặc processor sinh mã không?** | Xem nơi khác có tạo thêm tham chiếu hoặc hành vi runtime |
-| **Có thể phát sinh vòng A → B → A không?** | Kiểm tra hướng phụ thuộc sau thay đổi |
-| **Đã chạy test cấu trúc và test tích hợp tương ứng chưa?** | Ngăn vi phạm kiến trúc lẫn lỗi runtime |
+| **Which package/module defines this annotation?** | Find dependencies on annotation types in other modules |
+| **Do attributes contain `SomeType.class`, enums, or nested annotations?** | Find type dependencies through metadata values |
+| **Are only strings used for class, bean, table, route, or topic names?** | Distinguish runtime risks from static type edges |
+| **Does the referenced type belong to an API/named interface of the target module?** | Detect access to internal packages |
+| **Does `allowedDependencies` permit that module/interface?** | Cross-check against architectural policy |
+| **Does the annotation involve meta-annotations or code-generating processors?** | Check whether references or runtime behavior are introduced elsewhere |
+| **Could a cycle A → B → A arise?** | Verify dependency direction after the change |
+| **Have both structural tests and corresponding integration tests been run?** | Prevent both architectural violations and runtime failures |
 
-Khi cần sửa, nên **đưa hợp đồng cần dùng vào API công khai** của module đích, **công bố named interface** khi đúng mục đích, hoặc **chuyển quyền sở hữu cấu hình** về module thực sự quản lý tài nguyên. Tránh chuyển tên class sang chuỗi chỉ để che việc tham chiếu package nội bộ: lối làm đó có thể khiến `verify()` không nhìn thấy cạnh kiểu tĩnh, nhưng tính ghép nối thực tế và rủi ro hồi quy vẫn tồn tại.
+When a fix is needed, **move the required contract into the target module's public API**, **expose a named interface** when appropriate, or **transfer configuration ownership** to the module that actually manages the resource. Avoid turning class names into strings just to hide references to internal packages: doing so may prevent `verify()` from seeing a static type edge, while actual coupling and regression risk remain.
 
-## 9. Bài tập nhận diện nhanh
+## 9. Quick Identification Exercise
 
-Giả sử:
+Suppose:
 
-- `inventory.api.InventoryEvent` thuộc named interface `inventory::api`.
-- `inventory.internal.InventoryEntity` là lớp nội bộ chưa được công bố.
-- `orders` chỉ khai báo `allowedDependencies = "inventory::api"`.
-- Các annotation Spring trong ví dụ đều đến từ thư viện ngoài những application module của ứng dụng.
+- `inventory.api.InventoryEvent` belongs to the named interface `inventory::api`.
+- `inventory.internal.InventoryEntity` is an unexposed internal class.
+- `orders` only declares `allowedDependencies = "inventory::api"`.
+- Spring annotations in the example come from external libraries outside the application's application modules.
 
-Hãy phân tích từng khai báo trong một class thuộc `orders`:
+Analyze each declaration in a class belonging to `orders`:
 
-| Khai báo | Nhận xét |
+| Declaration | Assessment |
 | --- | --- |
-| `@EventListener` trên method có tham số `InventoryEvent` | **Có** cạnh `orders → inventory` do **tham số method**, có thể hợp lệ theo `inventory::api` |
-| `@Import(InventoryEntity.class)` | **Có** cạnh qua giá trị annotation, **vi phạm** ranh giới nội bộ |
-| `@ConditionalOnClass(name = "com.example.shop.inventory.internal.InventoryEntity")` | **Không suy ra cạnh kiểu trực tiếp** chỉ từ chuỗi; có rủi ro coupling runtime |
-| `@Qualifier("inventoryEntityManager")` | Không đủ căn cứ kết luận có cạnh kiểu đến module `inventory` |
-| `@ApplicationModule(allowedDependencies = "inventory::api")` | Là **chính sách** cho phép; tự nó chưa chứng minh có cạnh phụ thuộc thực tế |
-| `@InventoryFeature`, nếu annotation này nằm ở package gốc `inventory` | **Có** cạnh đến kiểu annotation; có thể vi phạm danh sách chỉ cho phép `inventory::api` |
+| `@EventListener` on a method with parameter `InventoryEvent` | **Has** an `orders → inventory` edge due to **the method parameter**; can be valid under `inventory::api` |
+| `@Import(InventoryEntity.class)` | **Has** an edge via the annotation value; **violates** internal boundaries |
+| `@ConditionalOnClass(name = "com.example.shop.inventory.internal.InventoryEntity")` | **Does not infer a direct type edge** from the string alone; carries runtime coupling risk |
+| `@Qualifier("inventoryEntityManager")` | Insufficient basis to conclude a type edge to the `inventory` module |
+| `@ApplicationModule(allowedDependencies = "inventory::api")` | An allow **policy**; by itself does not prove an actual dependency edge exists |
+| `@InventoryFeature`, if this annotation lives in the `inventory` root package | **Has** an edge to the annotation type; may violate the list that only permits `inventory::api` |
 
-**Tình huống suy luận:** Một developer xóa tham số `InventoryEvent` khỏi method listener nhưng vẫn giữ `@Import(InventoryEntity.class)`. Đã hết phụ thuộc `orders → inventory` chưa? **Chưa.** Giá trị `Class` trong `@Import` vẫn giữ cạnh kiểu từ `orders` đến `inventory`, và kiểu được tham chiếu vẫn thuộc phần nội bộ bị cấm.
+**Inference scenario:** A developer removes the `InventoryEvent` parameter from the listener method while keeping `@Import(InventoryEntity.class)`. Is the `orders → inventory` dependency gone? **No.** The `Class` value inside `@Import` still maintains a type edge from `orders` to `inventory`, and the referenced type still belongs to forbidden internals.
 
-**Điểm cốt lõi:** Annotation là mã Java có kiểu và metadata, vì vậy nó có thể tạo phụ thuộc kiến trúc ngay cả khi không xuất hiện ở field hay method signature. Nhưng **chuỗi metadata và các khai báo chính sách** không được đồng nhất với cạnh phụ thuộc kiểu thực tế. Nhận diện ba trường hợp này giúp đọc kết quả `ApplicationModules.verify()` đúng, thiết kế ranh giới module rõ và đặt quality gate hiệu quả trong CI.
+**Key takeaway:** Annotations are Java code with types and metadata, so they can create architectural dependencies even when absent from fields or method signatures. However, **string metadata and policy declarations** must not be conflated with actual type dependency edges. Recognizing these three cases helps you interpret `ApplicationModules.verify()` results accurately, design clear module boundaries, and set up effective quality gates in CI.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Fundamentals: Application Modules, Named Interfaces và Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals: Application Modules, Named Interfaces, and Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [ArchUnit User Guide — Dependencies and Dependency Rules](https://www.archunit.org/userguide/html/000_Index.html)

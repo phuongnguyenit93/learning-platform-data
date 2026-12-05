@@ -1,95 +1,95 @@
-# FluentCassandraOperations và chọn thao tác theo kiểu entity
+# FluentCassandraOperations and Choosing Operations by Entity Type
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi làm việc với **Spring Data Cassandra**, lập trình viên thường bắt đầu bằng `CassandraRepository` hoặc các phương thức trực tiếp của `CassandraTemplate` như `select`, `insert`, `update` và `delete`. Ngoài ra, Spring Data còn cung cấp phong cách **fluent operations**: bắt đầu từ **loại entity**, sau đó bổ sung điều kiện, dữ liệu hoặc tùy chọn cho thao tác.
+When working with **Spring Data Cassandra**, developers often start with `CassandraRepository` or direct `CassandraTemplate` methods such as `select`, `insert`, `update`, and `delete`. In addition, Spring Data provides a **fluent operations** style: starting from the **entity type**, then adding conditions, payloads, or options for the operation.
 
-Bài học thuộc chương **CassandraTemplate** của module `SPRING_DATA_CASSANDRA`. Trọng tâm không chỉ là cú pháp gọi method, mà là trả lời câu hỏi quan trọng: **khi một ứng dụng có nhiều entity và nhiều bảng được thiết kế theo truy vấn, nên bắt đầu fluent operation bằng kiểu nào và hệ quả của lựa chọn đó là gì?**
+This lesson belongs to the **CassandraTemplate** chapter of the `SPRING_DATA_CASSANDRA` module. The focus is not merely method chaining syntax, but answering a key question: **when an application has multiple entities and multiple query-driven tables, which type should a fluent operation start with, and what are the consequences of that choice?**
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `FluentCassandraOperations` và mối liên hệ với `CassandraTemplate`.
-- Hiểu bước `query(Entity.class)`, `insert(Entity.class)`, `update(Entity.class)` hoặc `delete(Entity.class)` thiết lập **ngữ cảnh mapping** cho thao tác.
-- Phân biệt **domain/entity type**, **kiểu kết quả hoặc projection**, **bảng CQL** và **kiểu dữ liệu của tham số**.
-- Viết truy vấn fluent có điều kiện khóa phân vùng rõ ràng; nhận diện khi nào các kiểu entity khác nhau phải tương ứng các bảng khác nhau.
-- Xem xét ghi, cập nhật, xóa, paging, consistency và mapping khi dùng fluent API thay vì repository.
-- Tránh lỗi chọn sai entity, thiếu khóa, lẫn lộn cập nhật một phần với lưu toàn bộ entity, hoặc mong đợi fluent API hỗ trợ truy vấn kiểu quan hệ.
+- Explain the role of `FluentCassandraOperations` and its relationship with `CassandraTemplate`.
+- Understand how `query(Entity.class)`, `insert(Entity.class)`, `update(Entity.class)`, or `delete(Entity.class)` establishes the **mapping context** for an operation.
+- Distinguish **domain/entity type**, **result or projection type**, **CQL table**, and **parameter value type**.
+- Write fluent queries with explicit partition key conditions; recognize when different entity types must map to different tables.
+- Evaluate inserts, updates, deletes, paging, consistency, and mapping when using the fluent API instead of repositories.
+- Avoid picking the wrong entity, missing keys, confusing partial updates with full-entity saves, or expecting the fluent API to support relational queries.
 
-## 1. FluentCassandraOperations là gì?
+## 1. What Is FluentCassandraOperations?
 
-`FluentCassandraOperations` là giao diện API ở tầng **Spring Data Cassandra** mô tả cách xây dựng một thao tác truy cập dữ liệu từng bước. Cách sử dụng thường bắt đầu bằng một thao tác và một kiểu Java:
+`FluentCassandraOperations` is a **Spring Data Cassandra** API interface describing how to build a data access operation step by step. Usage typically begins with an operation and a Java type:
 
 ```text
 FluentCassandraOperations
     .query(Entity.class)
-       -> khai báo điều kiện -> thực thi đọc
+       -> declare conditions -> execute read
 
     .insert(Entity.class)
-       -> cung cấp entity -> thực thi ghi
+       -> supply entity -> execute write
 
     .update(Entity.class)
-       -> chọn dữ liệu / điều kiện -> thực thi cập nhật
+       -> select data / conditions -> execute update
 
     .delete(Entity.class)
-       -> khai báo điều kiện -> thực thi xóa
+       -> declare conditions -> execute delete
 ```
 
-**`CassandraTemplate`** là thành phần cung cấp thao tác dữ liệu trong ứng dụng Spring Data Cassandra và, ở các phiên bản hỗ trợ fluent API, có thể được dùng qua giao diện `FluentCassandraOperations`. Trên thực tế, các API fluent được xây dựng để phối hợp với mapping metadata, conversions và cơ chế thực thi CQL của Spring Data.
+**`CassandraTemplate`** provides data operations in Spring Data Cassandra applications and, in versions supporting the fluent API, can be used via the `FluentCassandraOperations` interface. In practice, fluent APIs work alongside Spring Data's mapping metadata, conversions, and CQL execution engine.
 
-Khác với việc tự ghép CQL từ chuỗi, fluent API giúp làm rõ **đối tượng truy cập** và các bước tạo query. Nhưng điều đó **không làm thay đổi giới hạn của Apache Cassandra**: `WHERE` vẫn phải phù hợp partition key và clustering columns, không tự có `JOIN`, không tự phân phối một truy vấn chưa xác định partition một cách miễn phí.
+Unlike concatenating CQL strings manually, the fluent API clarifies **the target type being accessed** and the query-building steps. However, it **does not change Apache Cassandra's constraints**: `WHERE` must still align with partition keys and clustering columns, there are no automatic `JOIN`s, and unpartitioned queries are never distributed for free.
 
-### Đối chiếu ba phong cách
+### Comparing the Styles
 
-| Cách truy cập | Ví dụ về ý định | Đặc điểm |
+| Access Style | Example Intent | Characteristics |
 | --- | --- | --- |
-| **Repository** | `repository.findById(id)` | Ít boilerplate, phù hợp đường truy cập phổ biến được đóng gói thành interface. |
-| **CassandraTemplate trực tiếp** | `template.select(query, Entity.class)` | Thể hiện thao tác và query trong một lệnh gọi rõ ràng. |
-| **FluentCassandraOperations** | `template.query(Entity.class).matching(query).all()` | Dễ đọc như một chuỗi bước; khởi đầu bằng entity type và tinh chỉnh trước khi thực thi. |
-| **Java Driver/CQL trực tiếp** | `session.execute(boundStatement)` | Kiểm soát CQL/driver chi tiết hơn, đổi lại cần tự quản lý câu lệnh và mapping khi không dùng Spring Data. |
+| **Repository** | `repository.findById(id)` | Minimal boilerplate; suited for common access paths encapsulated in an interface. |
+| **Direct CassandraTemplate** | `template.select(query, Entity.class)` | Expresses operation and query in one explicit call. |
+| **FluentCassandraOperations** | `template.query(Entity.class).matching(query).all()` | Reads like a chain of steps; starts with the entity type and refines before execution. |
+| **Direct Java Driver / CQL** | `session.execute(boundStatement)` | Finer control over CQL/driver, at the cost of managing statements and mapping manually outside Spring Data. |
 
-Không có lựa chọn nào **luôn nhanh hơn** các lựa chọn khác. Hiệu năng phụ thuộc chủ yếu vào câu CQL thực tế, bảng, partition key, số hàng, kích thước dữ liệu, consistency level, driver và workload.
+No option is **always faster** than the others. Performance depends primarily on the actual CQL, table, partition key, row count, payload size, consistency level, driver settings, and workload.
 
-## 2. Vì sao phải chọn kiểu entity ngay đầu thao tác?
+## 2. Why Must You Choose the Entity Type at the Start of an Operation?
 
-Trong một ứng dụng Cassandra, một thực thể nghiệp vụ có thể xuất hiện ở **nhiều bảng CQL**. Mỗi bảng phục vụ một cách đọc khác nhau:
+In a Cassandra application, a single business concept may appear in **multiple CQL tables**, each serving a different read pattern:
 
-- Bảng `orders_by_id` để tìm đơn theo `order_id`.
-- Bảng `orders_by_customer_month` để liệt kê đơn theo `customer_id` và tháng.
-- Bảng `order_lines_by_order` để lấy các dòng hàng theo `order_id`.
+- `orders_by_id` to look up an order by `order_id`.
+- `orders_by_customer_month` to list orders by `customer_id` and month.
+- `order_lines_by_order` to fetch line items by `order_id`.
 
-Mặc dù cùng liên quan đến “đơn hàng”, ba bảng có **partition key, clustering columns và cấu trúc hàng khác nhau**. Không nên tạo một entity duy nhất rồi mong Spring Data Cassandra tự thực hiện `JOIN` giữa chúng.
+Even though all relate to "orders," the three tables have **different partition keys, clustering columns, and row structures**. Never create a single entity and expect Spring Data Cassandra to `JOIN` across them automatically.
 
-Khi gọi:
+When calling:
 
 ```java
 template.query(OrderByCustomerMonth.class)
 ```
 
-bạn đang nói với Spring Data: **lấy metadata mapping của loại `OrderByCustomerMonth` làm ngữ cảnh cho truy vấn**. Nó bao gồm thông tin như:
+you are telling Spring Data: **use the mapping metadata of `OrderByCustomerMonth` as the context for this query**. That includes:
 
-1. Tên bảng từ `@Table` hoặc quy ước naming.
-2. Cột nào tương ứng với các property Java.
-3. Khóa chính được ánh xạ như thế nào.
-4. Converter/custom conversions nào áp dụng khi materialize kết quả.
+1. The table name from `@Table` or naming conventions.
+2. Which columns map to Java properties.
+3. How the primary key is mapped.
+4. Which converters/custom conversions apply when materializing results.
 
-Lựa chọn một class khác có thể khiến query được xây cho **bảng khác, cột khác và kiểu kết quả khác**. Đó là lý do bước chọn entity type không phải một tham số trang trí.
+Picking a different class can cause the query to target **a different table, different columns, and a different result type**. That is why choosing the entity type is not a decorative parameter.
 
-### Phân biệt bốn loại “type”
+### Distinguishing Four Kinds of "Type"
 
-| Loại | Ví dụ | Trách nhiệm |
+| Kind | Example | Responsibility |
 | --- | --- | --- |
-| **Entity/domain type** | `OrderByCustomerMonth.class` | Xác định metadata bảng và ánh xạ đối tượng được thao tác. |
-| **ID type** | `OrderSummaryKey` | Đại diện khóa chính của entity, thường dùng với repository. |
-| **Result/projection type** | `OrderCard` | Cách ứng dụng muốn nhận dữ liệu hiển thị; có thể chỉ gồm vài cột. |
-| **Parameter value type** | `UUID`, `LocalDate`, `String` | Kiểu Java được bind vào điều kiện CQL. |
+| **Entity/domain type** | `OrderByCustomerMonth.class` | Identifies table metadata and mapping for the manipulated object. |
+| **ID type** | `OrderSummaryKey` | Represents the entity's primary key, commonly used with repositories. |
+| **Result/projection type** | `OrderCard` | Shape the application wants to receive for display; may include only a few columns. |
+| **Parameter value type** | `UUID`, `LocalDate`, `String` | Java types bound into CQL conditions. |
 
-**Chọn kiểu hiển thị không tương đương chọn bảng.** Một DTO không có mapping của bảng sẽ không tự thay thế entity ở vị trí bắt đầu fluent query. Nếu phiên bản API cho phép ánh xạ/projection kết quả, đó là bước riêng và cần được kiểm chứng đúng với API đang dùng.
+**Choosing a display type is not the same as choosing a table.** A DTO lacking table mapping cannot substitute for the entity at the start of a fluent query. If your API version supports result projection/mapping, that is a separate step and must be verified against the exact API in use.
 
-## 3. Ví dụ xuyên suốt: danh sách đơn của khách hàng theo tháng
+## 3. Running Example: Customer Orders by Month
 
-Giả sử một tenant có nhiều khách hàng, mỗi khách hàng có nhiều đơn. API cần hiển thị **20 đơn mới nhất của một khách trong một tháng**, rồi xem chi tiết một đơn cụ thể.
+Suppose a tenant has many customers, and each customer has many orders. The API must show **the 20 most recent orders for a customer in a given month**, then inspect details of a specific order.
 
-Để minh họa cách chọn entity, dùng hai bảng độc lập:
+To illustrate entity selection, use two independent tables:
 
 ```sql
 CREATE TABLE orders_by_id (
@@ -114,16 +114,16 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id ASC);
 ```
 
-Các lựa chọn khóa là **một thiết kế minh họa**:
+These key choices are **an illustrative design**:
 
-- Bảng `orders_by_id` phục vụ tìm theo tenant và order ID, mỗi cặp định danh một partition.
-- Bảng `orders_by_customer_month` nhóm danh sách theo `(tenant_id, customer_id, order_month)`, rồi sắp `placed_at DESC` trong partition.
-- `order_id` là clustering column thứ hai của bảng danh sách để phân biệt các đơn có cùng timestamp.
-- Việc lưu trùng thông tin như `order_status` và `total_cents` là **denormalization theo truy vấn**; ứng dụng cần đồng bộ dữ liệu ở hai bảng.
+- `orders_by_id` serves lookups by tenant and order ID, each pair identifying one partition.
+- `orders_by_customer_month` groups lists by `(tenant_id, customer_id, order_month)` and orders rows by `placed_at DESC` within the partition.
+- `order_id` is the second clustering column in the list table to distinguish orders with identical timestamps.
+- Duplicating fields such as `order_status` and `total_cents` is **query-driven denormalization**; the application must synchronize data across both tables.
 
-### Hai mẫu truy vấn có đường đi khác nhau
+### Two Query Patterns with Different Access Paths
 
-Lấy chi tiết đơn:
+Fetch order details:
 
 ```sql
 SELECT *
@@ -132,7 +132,7 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND order_id = 22222222-2222-4222-8222-222222222222;
 ```
 
-Lấy danh sách tháng:
+Fetch monthly list:
 
 ```sql
 SELECT placed_at, order_id, order_status, total_cents
@@ -143,13 +143,13 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 20;
 ```
 
-Vì các request biết những khóa khác nhau, **không nên dùng một kiểu entity cho cả hai chỉ vì đều là đơn hàng**. Hãy ánh xạ mỗi bảng vào một entity phù hợp, rồi chọn đúng entity khi gọi fluent operations.
+Because the two requests know different keys, **do not reuse a single entity type for both just because both represent orders**. Map each table to its own entity, then pick the matching entity when calling fluent operations.
 
-## 4. Ánh xạ entity theo từng bảng
+## 4. Mapping Entities per Table
 
-### 4.1. Entity tìm đơn theo ID
+### 4.1. Entity for Lookup by ID
 
-Bảng `orders_by_id` có partition key tổng hợp gồm `tenant_id` và `order_id`. Spring Data có thể mô hình hóa bằng lớp khóa:
+`orders_by_id` has a composite partition key consisting of `tenant_id` and `order_id`. Spring Data can model this with a key class:
 
 ```java
 import java.io.Serializable;
@@ -206,9 +206,9 @@ public class OrderById {
 }
 ```
 
-### 4.2. Entity cho danh sách khách/tháng
+### 4.2. Entity for Customer/Month Listing
 
-Bảng danh sách có **ba thành phần partition key** và **hai clustering columns**:
+The list table has **three partition key components** and **two clustering columns**:
 
 ```java
 import java.io.Serializable;
@@ -270,13 +270,13 @@ public class OrderByCustomerMonth {
 }
 ```
 
-Đây là **các khung mapping phục vụ học tập**; cần bổ sung constructor và accessors phù hợp để biên dịch/khởi tạo entity trong dự án thật. Các tên bảng và khóa chính phải khớp schema CQL đang chạy.
+These are **learning-oriented mapping skeletons**; add constructors and accessors needed to compile/instantiate entities in a real project. Table names and primary keys must match the live CQL schema.
 
-Điểm quan trọng là entity `OrderById` và `OrderByCustomerMonth` không chỉ khác tên class; chúng có **identity và cách truy cập dữ liệu khác nhau**.
+Crucially, `OrderById` and `OrderByCustomerMonth` differ in more than class names: they have **different identities and data access paths**.
 
-## 5. Fluent query: chọn entity trước, thêm điều kiện sau
+## 5. Fluent Query: Pick the Entity First, Add Conditions Second
 
-Trong API có hỗ trợ fluent query, một mẫu sử dụng thường thấy là:
+In APIs supporting fluent queries, a common pattern is:
 
 ```java
 import java.util.List;
@@ -310,83 +310,83 @@ public final class OrderListReader {
 }
 ```
 
-**Đường đi của truy vấn**:
+**Execution path of the query**:
 
-1. `OrderByCustomerMonth.class` xác định entity/bảng được truy vấn.
-2. `Query` chứa các tiêu chí định vị partition `tenant_id`, `customer_id` và `order_month`.
-3. `limit(20)` giới hạn số hàng được yêu cầu.
-4. `matching(query)` đưa điều kiện vào chuỗi fluent.
-5. `all()` là thao tác kết thúc, yêu cầu thực thi và trả về danh sách entity.
+1. `OrderByCustomerMonth.class` identifies the queried entity/table.
+2. `Query` holds the criteria locating the `(tenant_id, customer_id, order_month)` partition.
+3. `limit(20)` caps the requested row count.
+4. `matching(query)` supplies the conditions to the fluent chain.
+5. `all()` is the terminal operation, executing the query and returning the entity list.
 
-Lưu ý: các lớp và chữ ký method trong ví dụ mô tả **phong cách API phổ biến**; khi triển khai, kiểm tra module và phiên bản Spring Data Cassandra cụ thể để điều chỉnh imports, kiểu trả về và khả năng cấu hình query. Đây không phải hướng dẫn khẳng định mọi phiên bản đều có toàn bộ overload giống nhau.
+Note: the classes and method signatures in this example illustrate **a common API style**; when implementing, verify your specific Spring Data Cassandra module and version to adjust imports, return types, and query options. Do not assume every version exposes identical overloads.
 
-### Vì sao query này hợp lý với Cassandra?
+### Why Does This Query Fit Cassandra?
 
-Trước khi nhìn vào Java, hãy đối chiếu:
+Before reading the Java code, check the alignment:
 
 ```text
-Partition key trong schema:
+Partition key in schema:
   (tenant_id, customer_id, order_month)
 
-Điều kiện của API:
+API conditions:
   tenant_id      = ?
   customer_id    = ?
   order_month    = ?
 
-=> Có đủ partition key.
-=> Trả các hàng trong một partition theo clustering order.
-=> LIMIT 20 giới hạn kết quả mong muốn.
+=> Complete partition key provided.
+=> Returns rows within one partition in clustering order.
+=> LIMIT 20 caps the desired result set.
 ```
 
-Fluent API không tự hoàn thiện khóa còn thiếu. Nếu bỏ `order_month`, ứng dụng không thể giả định query sẽ tự đọc toàn bộ các tháng hoặc nối kết quả theo thời gian. Muốn hiển thị danh sách xuyên tháng, cần truy vấn nhiều bucket hoặc một bảng phục vụ truy vấn khác.
+The fluent API does not fill in missing keys automatically. If `order_month` is omitted, the application cannot assume the query will read across all months or stitch results chronologically. To display cross-month history, query multiple buckets or design another query-specific table.
 
-### Query trực tiếp qua CassandraTemplate tương đương
+### Equivalent Direct Query via CassandraTemplate
 
-Giữ nguyên `Query` ở ví dụ trên, có thể gọi phương thức template dạng truyền trực tiếp đối tượng query và class entity:
+Keeping the `Query` from above, you can call the template method that accepts the query and entity class directly:
 
 ```java
 List<OrderByCustomerMonth> rows =
         cassandraTemplate.select(query, OrderByCustomerMonth.class);
 ```
 
-Từ góc nhìn truy cập Cassandra, lựa chọn fluent hay phương thức trực tiếp chỉ thay đổi **cách biểu đạt ở tầng Java**. Câu hỏi quan trọng vẫn là: **đúng bảng? đúng partition key? giới hạn và tải phù hợp?**
+From a Cassandra access perspective, choosing fluent versus direct methods only changes **the Java expression style**. The critical questions remain: **right table? complete partition key? appropriate limits and load?**
 
-## 6. Chọn sai entity type gây những vấn đề gì?
+## 6. What Goes Wrong When You Pick the Wrong Entity Type?
 
-Giả sử lập trình viên viết:
+Suppose a developer writes:
 
 ```java
-// Sai ý định: đang cần danh sách đơn theo khách/tháng.
+// Wrong intent: we need the customer/month order list.
 fluent.query(OrderById.class).matching(monthQuery).all();
 ```
 
-Trong ví dụ, `OrderById.class` map tới `orders_by_id` với partition key `(tenant_id, order_id)`. `monthQuery` lại chứa `customer_id` và `order_month` để phục vụ `orders_by_customer_month`.
+In this example, `OrderById.class` maps to `orders_by_id` with partition key `(tenant_id, order_id)`. Meanwhile, `monthQuery` contains `customer_id` and `order_month` meant for `orders_by_customer_month`.
 
-Hậu quả có thể gồm:
+Consequences can include:
 
-- CQL được tạo cho bảng không có cột được dùng trong điều kiện, dẫn đến lỗi “unknown column”.
-- Điều kiện không chỉ rõ partition key của bảng đã chọn, khiến CQL không hợp lệ cho mô hình đó.
-- Nếu tên cột vô tình trùng, truy vấn vẫn không diễn đạt đúng luồng nghiệp vụ.
-- Việc đọc về sai kiểu entity có thể gặp lỗi mapping hoặc tạo đối tượng không đầy đủ.
+- Generated CQL targets a table lacking columns used in the predicates, causing an "unknown column" error.
+- Conditions fail to specify the chosen table's partition key, making the CQL invalid for that model.
+- Even if column names happen to overlap, the query does not express the intended business flow.
+- Materializing into the wrong entity type can cause mapping errors or partially populated objects.
 
-**Thay `OrderByCustomerMonth.class` bằng `OrderById.class` không phải cách chuyển kết quả thành một DTO.** Đây là thay đổi ngữ cảnh bảng truy cập.
+**Replacing `OrderByCustomerMonth.class` with `OrderById.class` is not a way to project results into a DTO.** It switches the target table context entirely.
 
-### Quy tắc chọn entity theo request
+### Rule for Choosing the Entity per Request
 
-| Request | Những khóa request biết | Entity nên dùng | Bảng CQL |
+| Request | Keys Known by Request | Entity to Use | CQL Table |
 | --- | --- | --- | --- |
-| Xem đơn theo mã | `tenant_id` + `order_id` | `OrderById` | `orders_by_id` |
-| 20 đơn của khách trong tháng | `tenant_id` + `customer_id` + `order_month` | `OrderByCustomerMonth` | `orders_by_customer_month` |
-| Tất cả dòng hàng của một đơn | `tenant_id` + `order_id` | Entity riêng cho các dòng hàng | `order_lines_by_order` nếu được thiết kế |
-| Tìm đơn theo trạng thái toàn tenant | `tenant_id` + `status` | Cần một cách nhìn/bảng phù hợp hoặc thiết kế khác | Không tự suy ra từ hai bảng hiện có |
+| View order by ID | `tenant_id` + `order_id` | `OrderById` | `orders_by_id` |
+| Customer's 20 orders in a month | `tenant_id` + `customer_id` + `order_month` | `OrderByCustomerMonth` | `orders_by_customer_month` |
+| All line items of an order | `tenant_id` + `order_id` | Separate entity for line items | `order_lines_by_order` if designed |
+| Find orders by status across tenant | `tenant_id` + `status` | Needs a dedicated view/table or different design | Cannot be inferred from the two existing tables |
 
-Việc chọn class bắt đầu từ **mẫu truy vấn và schema**, không chỉ từ tên nghiệp vụ.
+Class selection starts from **the query pattern and schema**, not just the domain name.
 
-## 7. Kiểu entity và kiểu kết quả không phải một
+## 7. Entity Type and Result Type Are Not the Same
 
-Giao diện danh sách đơn thường chỉ cần `order_id`, `placed_at`, `order_status` và `total_cents`. Nó không cần đọc toàn bộ metadata của entity và không cần các dòng hàng.
+An order list UI often only needs `order_id`, `placed_at`, `order_status`, and `total_cents`. It does not need full entity metadata or line items.
 
-Một DTO có thể được định nghĩa:
+A DTO can be defined as:
 
 ```java
 import java.time.Instant;
@@ -400,25 +400,25 @@ public record OrderCard(
 }
 ```
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **Entity nguồn** cho biết truy vấn phải đi đến bảng nào.
-- **Projection/result type** quyết định ứng dụng muốn nhận dữ liệu theo cấu trúc nào, nếu API phiên bản đang dùng hỗ trợ mapping ấy.
-- **Danh sách cột SELECT** quyết định lượng dữ liệu được yêu cầu từ Cassandra; có thể giúp giảm payload.
+- **Source entity** tells the query which table to target.
+- **Projection/result type** dictates what shape the application receives data in, if supported by your API version.
+- **`SELECT` column list** governs how much data is requested from Cassandra and can reduce payload size.
 
-Một số phiên bản Spring Data cung cấp các tùy chọn fluent để định hình loại kết quả hoặc trường cần đọc, chẳng hạn các thao tác kiểu `as(...)` hoặc projection tương ứng. **Đừng mặc định `query(OrderCard.class)` là truy vấn đúng bảng `orders_by_customer_month`**, vì `OrderCard` ở đây không được khai báo là persistent entity có mapping CQL.
+Some Spring Data versions offer fluent options to shape the result type or projected fields, such as `as(...)` or corresponding projections. **Do not assume `query(OrderCard.class)` queries `orders_by_customer_month`**, because `OrderCard` here is not declared as a persistent entity with CQL mapping.
 
-Nếu công cụ đang dùng không hỗ trợ projection mong muốn, có thể:
+If your version lacks the desired projection support, you can:
 
-1. Query entity theo đúng bảng rồi ánh xạ sang DTO ở service.
-2. Dùng truy vấn CQL chọn đúng cột, sau đó map kết quả theo API phù hợp.
-3. Định nghĩa một entity riêng phù hợp với cấu trúc bảng khi đây là đường đọc chính.
+1. Query the table's entity and map to a DTO in the service.
+2. Run a CQL query selecting the exact columns and map results via the appropriate API.
+3. Define a dedicated entity matching the table layout when it is a primary read path.
 
-**Chi phí đọc:** chỉ chuyển entity thành DTO *sau khi đã tải toàn bộ cột* không làm giảm network. Khi cần tối ưu, phải chọn đúng các cột ngay từ CQL hoặc cấu hình projection ở tầng truy vấn.
+**Read cost:** converting an entity into a DTO *after loading every column* does not save network bandwidth. When optimization is needed, select only the required columns in CQL or configure query-level projection.
 
-## 8. Fluent insert: chọn kiểu entity cần ghi
+## 8. Fluent Insert: Choosing the Target Entity Type to Write
 
-Ở chiều ghi, ý tưởng fluent là tương tự:
+On the write side, the fluent concept is similar:
 
 ```text
 insert(OrderByCustomerMonth.class)
@@ -426,18 +426,18 @@ insert(OrderByCustomerMonth.class)
     -> execute
 ```
 
-Tùy phiên bản, tên các bước kết thúc và overload có thể khác nhau. Ví dụ minh họa cách gọi:
+Depending on the version, terminal step names and overloads vary. Illustrative call pattern:
 
 ```java
-// Mẫu fluent insert minh họa; kiểm tra API phiên bản thực tế.
+// Illustrative fluent insert pattern; verify your actual version's API.
 fluent.insert(OrderByCustomerMonth.class)
         .using(orderSummary)
         .execute();
 ```
 
-Trong đó `orderSummary` là instance của `OrderByCustomerMonth` đã có **đủ toàn bộ giá trị khóa chính**, gồm cả `tenant_id`, `customer_id`, `order_month`, `placed_at` và `order_id`.
+Here `orderSummary` is an `OrderByCustomerMonth` instance holding **all primary key values**, including `tenant_id`, `customer_id`, `order_month`, `placed_at`, and `order_id`.
 
-Ở mức CQL, một câu ghi danh sách có thể là:
+At the CQL level, a list-table insert looks like:
 
 ```sql
 INSERT INTO orders_by_customer_month (
@@ -454,57 +454,57 @@ INSERT INTO orders_by_customer_month (
 );
 ```
 
-Nhớ rằng:
+Remember:
 
-- Chọn `OrderByCustomerMonth.class` cho biết bảng **danh sách** cần ghi.
-- Ghi vào bảng danh sách **không tự tạo** hàng ở `orders_by_id`.
-- Cần đường ghi nghiệp vụ để giữ hai cách nhìn nhất quán theo mục tiêu của ứng dụng.
-- CQL `INSERT` có ngữ nghĩa upsert theo primary key; không giả định cứ gọi insert là sẽ từ chối khóa đã tồn tại.
-- Các tùy chọn TTL hoặc timestamp, nếu cần, phải dùng đúng khả năng của API/driver phiên bản tương ứng và hiểu hậu quả đối với dữ liệu đã ghi.
+- Choosing `OrderByCustomerMonth.class` targets the **list** table.
+- Writing to the list table **does not automatically create** a row in `orders_by_id`.
+- You need an application write flow to keep both views consistent according to product goals.
+- CQL `INSERT` has upsert semantics by primary key; do not assume calling insert rejects an existing key.
+- TTL or timestamp options, when needed, must match your API/driver version capabilities and account for their impact on stored data.
 
-### Đừng dùng sai class khi ghi cùng một đơn vào hai bảng
+### Do Not Pass the Wrong Class When Writing the Same Order to Two Tables
 
-Một nghiệp vụ tạo đơn có thể cần:
+Order creation may require:
 
 ```text
-Tạo đơn hàng
+Create order
     |
-    +--> OrderById         -> orders_by_id
+    +--> OrderById            -> orders_by_id
     |
     +--> OrderByCustomerMonth -> orders_by_customer_month
 ```
 
-Hai entity **khác kiểu và khác khóa chính**, mặc dù cùng `order_id`. Một số trường có thể trùng nhau, nhưng không nên kỳ vọng chuyển một instance `OrderById` sang thao tác `insert(OrderByCustomerMonth.class)` là đủ để Spring Data tự biết cách đổi hình dạng của entity.
+The two entities have **different types and different primary keys**, even though they share `order_id`. Some fields overlap, yet you should not expect passing an `OrderById` instance to `insert(OrderByCustomerMonth.class)` to reshape the entity automatically.
 
-Service nên dựng từng entity từ một mô hình nghiệp vụ chung, với các quy tắc chính xác về tháng, thời gian tạo và trạng thái. Việc thử lại phải dùng **định danh ổn định** và cơ chế phát hiện/khôi phục ghi thiếu giữa hai bảng.
+The service should build each entity from a shared domain model using consistent rules for month bucketing, creation timestamp, and status. Retries must use **stable identifiers** and a mechanism to detect/recover partial writes between the two tables.
 
-## 9. Fluent update: nên sửa toàn entity hay sửa đúng cột?
+## 9. Fluent Update: Whole Entity or Targeted Columns?
 
-Khi thay đổi trạng thái từ `CREATED` sang `SHIPPED`, chỉ một số cột cần thay đổi. Vì thế cần phân biệt:
+When transitioning status from `CREATED` to `SHIPPED`, only specific columns need to change. Distinguish:
 
-- **Lưu entity** bằng repository/template: framework có thể tạo thao tác ghi theo dữ liệu entity và cấu hình mapping.
-- **Cập nhật từng cột bằng query + update definition**: chỉ chỉ định trường cần sửa và khóa xác định hàng.
+- **Saving an entity** via repository/template: the framework may generate a write statement based on entity state and mapping settings.
+- **Updating specific columns via query + update definition**: specifies only the modified fields and the key locating the row.
 
-Ý tưởng fluent update có dạng:
+Conceptual fluent update flow:
 
 ```text
 update(OrderByCustomerMonth.class)
-    -> matching(query có khóa cần thiết)
-    -> apply(thay đổi order_status)
-    -> thực thi
+    -> matching(query with required keys)
+    -> apply(order_status change)
+    -> execute
 ```
 
-Một cách biểu diễn có thể gặp ở các API fluent tương thích:
+A pattern found in compatible fluent APIs:
 
 ```java
-// Minh họa ý tưởng update theo điều kiện; kiểm tra chữ ký phiên bản.
+// Illustrates conditional update concept; check version signatures.
 fluent.update(OrderByCustomerMonth.class)
         .matching(fullPrimaryKeyQuery)
         .apply(Update.update("order_status", "SHIPPED"))
         .all();
 ```
 
-Ví dụ CQL tương ứng:
+Corresponding CQL example:
 
 ```sql
 UPDATE orders_by_customer_month
@@ -516,45 +516,45 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND order_id = 22222222-2222-4222-8222-222222222222;
 ```
 
-Để cập nhật chính xác **một hàng** trong bảng này, đã chỉ ra:
+To update **exactly one row** in this table, we specified:
 
-1. Toàn bộ partition key: `tenant_id`, `customer_id`, `order_month`.
-2. Toàn bộ clustering key: `placed_at`, `order_id`.
-3. Cột regular cần sửa: `order_status`.
+1. The full partition key: `tenant_id`, `customer_id`, `order_month`.
+2. The full clustering key: `placed_at`, `order_id`.
+3. The regular column to modify: `order_status`.
 
-Không đưa primary key vào phần `SET` để “đổi khóa” cho một hàng. Trong Cassandra, đổi partition key hoặc clustering key cần thiết kế việc **ghi ở khóa mới và xóa ở khóa cũ**.
+Never put primary key columns in `SET` to "change a row's key." In Cassandra, changing a partition key or clustering key requires **inserting under the new key and deleting under the old key**.
 
-### Vì sao cập nhật theo entity có thể nguy hiểm khi DTO thiếu field?
+### Why Can Entity-Based Updates Be Dangerous When a DTO Omits Fields?
 
-Nếu API chỉ gửi `orderId` và trạng thái mới, rồi dựng một entity với các regular columns khác bằng `null` và gọi `save()`, hành vi ghi cột `null` có thể không phù hợp ý định “chỉ đổi trạng thái”. Trong Cassandra, việc ghi giá trị `null` cho regular column có thể tạo tác dụng xóa/tombstone tùy thao tác.
+If an API sends only `orderId` and a new status, and you construct an entity with other regular columns left as `null` and call `save()`, writing `null` columns may conflict with the intent of "change only the status." In Cassandra, writing `null` to a regular column can act as a deletion/tombstone depending on the operation.
 
-Vì vậy, khi ứng dụng chỉ muốn sửa một cột:
+Therefore, when the application only intends to edit one column:
 
-- Dùng lệnh cập nhật mục tiêu hoặc API update có điều kiện rõ ràng.
-- Cung cấp đầy đủ khóa để không tạo/xóa nhầm phạm vi dữ liệu.
-- Kiểm tra hành vi `null`, ghi không có giá trị và TTL theo phiên bản đang dùng.
-- Đừng nhầm việc “đã có entity class” với việc “mọi field của entity phải ghi lại mỗi lần”.
+- Use a targeted update statement or an explicit update API with conditions.
+- Supply the complete key so you do not accidentally create or delete the wrong data scope.
+- Verify `null`, unset, and TTL behaviors in your specific version.
+- Do not equate "having an entity class" with "rewriting every entity field every time."
 
-## 10. Fluent delete: khóa nào định danh bản ghi bị xóa?
+## 10. Fluent Delete: Which Key Identifies the Deleted Record?
 
-Với fluent delete, ý tưởng tương tự:
+With fluent delete, the idea is similar:
 
 ```text
 delete(OrderByCustomerMonth.class)
     -> matching(fullPrimaryKeyQuery)
-    -> thực thi xóa
+    -> execute delete
 ```
 
-Ví dụ mô tả:
+Illustrative snippet:
 
 ```java
-// Minh họa fluent delete; API cụ thể có thể khác theo phiên bản.
+// Illustrates fluent delete; exact API may vary by version.
 fluent.delete(OrderByCustomerMonth.class)
         .matching(fullPrimaryKeyQuery)
         .all();
 ```
 
-CQL tương ứng để xóa một hàng danh sách:
+Corresponding CQL to delete a single list row:
 
 ```sql
 DELETE FROM orders_by_customer_month
@@ -565,66 +565,66 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND order_id = 22222222-2222-4222-8222-222222222222;
 ```
 
-Nếu một lệnh CQL xóa **chỉ với partition key**, phạm vi tác động có thể là **toàn bộ partition**, không phải một hàng. Đó là điểm cần kiểm tra cẩn thận khi viết fluent delete theo `Query`.
+If a CQL delete specifies **only the partition key**, its blast radius can be the **entire partition**, not a single row. Verify this carefully when writing a fluent delete with `Query`.
 
-### Không có cascade giữa các bảng
+### No Cross-Table Cascades
 
-Xóa ở `orders_by_customer_month` không tự xóa ở `orders_by_id`; ngược lại cũng vậy. Nếu nghiệp vụ hủy hoặc xóa đơn:
+Deleting from `orders_by_customer_month` does not automatically delete from `orders_by_id`, and vice versa. When business logic cancels or deletes an order:
 
-1. Xác định những cách nhìn dữ liệu cần sửa/xóa.
-2. Xác định khóa đầy đủ ở từng bảng.
-3. Điều phối các thay đổi và xử lý khi một thao tác thất bại.
-4. Cân nhắc **soft delete** hoặc trạng thái nghiệp vụ trước khi dọn dữ liệu vật lý.
+1. Identify all views that must be updated or deleted.
+2. Determine the complete key for each table.
+3. Coordinate mutations and handle partial failures.
+4. Consider **soft deletes** or business status flags before physical deletion.
 
-Cassandra lưu dấu xóa (*tombstone*) để quản lý xóa phân tán. Xóa quá nhiều trên partition lớn có thể ảnh hưởng truy vấn đọc và compaction. Fluent API **không biến DELETE thành thao tác dọn dữ liệu miễn phí**.
+Cassandra writes deletion markers (*tombstones*) to coordinate distributed deletes. Heavy deletes on large partitions impact read queries and compaction. The fluent API **does not turn DELETE into a free cleanup operation**.
 
-## 11. Những trường hợp không nên dùng fluent API như một lớp che CQL
+## 11. Cases Where the Fluent API Should Not Mask CQL Realities
 
-Fluent API có cú pháp dễ đọc, nhưng không làm các thao tác sau tự nhiên hợp lệ hoặc hiệu quả:
+The fluent API offers readable syntax, yet it does not make the following operations valid or efficient:
 
 ```sql
--- Bảng orders_by_customer_month định tuyến theo
+-- orders_by_customer_month routes by
 -- (tenant_id, customer_id, order_month).
 
--- Không thể suy ra đây là truy vấn phù hợp chỉ vì order_id có giá trị:
+-- Do not assume this is a valid query just because order_id has a value:
 -- SELECT * FROM orders_by_customer_month WHERE order_id = ...;
 
--- Không nên xóa theo một regular column tùy ý:
+-- Do not delete by an arbitrary regular column:
 -- DELETE FROM orders_by_customer_month WHERE order_status = 'CANCELLED';
 
--- Không thể mặc định sắp xếp mọi đơn qua mọi tháng
--- bằng ORDER BY đặt trên toàn bộ bảng.
+-- Do not expect global sorting across all months
+-- via an ORDER BY across the entire table.
 ```
 
-**`Criteria` trong Java không phải query planner của SQL.** Một điều kiện có cú pháp hợp lệ ở tầng Java vẫn có thể dẫn đến CQL không được Cassandra hỗ trợ vì thiếu partition key, điều kiện clustering không đúng thứ tự hoặc truy cập phạm vi không phù hợp.
+**Java `Criteria` is not a SQL query planner.** A syntactically valid Java condition can still emit CQL rejected by Cassandra due to a missing partition key, out-of-order clustering conditions, or invalid range predicates.
 
-Khi xây query:
+When building queries:
 
-| Câu hỏi | Cách tự kiểm tra |
+| Question | How to Self-Check |
 | --- | --- |
-| Đã chọn đúng `Entity.class` chưa? | Đối chiếu `@Table` với schema và request. |
-| Điều kiện có **đủ partition key** không? | Đọc `PRIMARY KEY ((...))` của bảng CQL. |
-| Có cần clustering columns để xác định một hàng? | Đặc biệt quan trọng với update/delete. |
-| Có đang cố tìm theo regular column không? | Cân nhắc cách nhìn/bảng theo truy vấn hoặc cơ chế index phù hợp. |
-| Kết quả có thể rất lớn không? | Thiết kế limit, page size, paging state và API trả dữ liệu. |
-| Có cần dữ liệu từ hai bảng không? | Điều phối tại service; không mong fluent API tự JOIN. |
+| Did you choose the right `Entity.class`? | Cross-check `@Table` with the schema and request. |
+| Do the conditions cover the **complete partition key**? | Inspect `PRIMARY KEY ((...))` on the CQL table. |
+| Are clustering columns needed to pinpoint one row? | Especially critical for updates and deletes. |
+| Are you trying to filter by a regular column? | Consider a query-specific table/view or appropriate indexing. |
+| Could the result set be very large? | Design limits, page size, paging state, and response APIs. |
+| Is data needed from two tables? | Coordinate in the service; do not expect the fluent API to JOIN. |
 
-## 12. Paging và LIMIT trong fluent query
+## 12. Paging and LIMIT in Fluent Queries
 
-Một kết quả truy vấn 20 đơn trong một partition có thể đơn giản. Nhưng nếu UI cho cuộn lịch sử nhiều trang, ứng dụng phải phân biệt:
+Fetching 20 orders in one partition is simple. When the UI scrolls across many pages of history, the application must distinguish:
 
-- **CQL `LIMIT`:** giới hạn số hàng trả về từ một câu truy vấn trong phạm vi điều kiện.
-- **Driver page size:** cách driver nhận các trang kết quả từ Cassandra.
-- **Paging state/cursor:** thông tin để tiếp tục lấy trang trong cùng kiểu truy vấn.
-- **OFFSET:** khái niệm phổ biến ở SQL nhưng không phải giải pháp Cassandra để nhảy đến trang thứ 1.000.
+- **CQL `LIMIT`:** caps total rows returned by a single query within its conditions.
+- **Driver page size:** controls how the driver fetches result chunks from Cassandra.
+- **Paging state / cursor:** token used to resume reading pages in the same query.
+- **OFFSET:** a common SQL concept, not Cassandra's solution for jumping to page 1,000.
 
-Fluent API có thể cho phép truyền các tùy chọn phân trang thông qua `Query` hoặc cấu hình thực thi tương ứng, tùy phiên bản. Tuy nhiên, **khả năng paging không phụ thuộc vào việc bắt đầu bằng `query(Entity.class)`**.
+Depending on version, the fluent API may accept paging options via `Query` or execution configuration. Still, **paging capability does not stem from starting with `query(Entity.class)`**.
 
-Nếu danh sách đơn được chia theo `order_month`, một paging state của tháng 11 **không tự tiếp tục** sang tháng 10. Để hiển thị lịch sử xuyên tháng, service cần biết bucket nào sẽ truy cập tiếp, quản lý thứ tự và cursor hợp lý.
+If orders are bucketed by `order_month`, a November paging state **does not automatically continue** into October. To display cross-month history, the service must know which bucket to query next, maintain ordering, and manage cursors accordingly.
 
-### Mẹo thiết kế API cho màn hình danh sách
+### API Design Tip for List Screens
 
-Thay vì cung cấp `page=1000&size=20` như một API SQL truyền thống, có thể thiết kế theo cursor và key:
+Instead of exposing `page=1000&size=20` like a traditional SQL API, design around cursors and keys:
 
 ```text
 GET /tenants/{tenantId}/customers/{customerId}/orders
@@ -633,45 +633,45 @@ GET /tenants/{tenantId}/customers/{customerId}/orders
     &cursor=<opaque-token>
 ```
 
-Cursor nên là token mờ đục đối với client, do server xây dựng và xác thực theo cấu trúc được phép. Không để client tự sửa paging state hoặc ghép input tùy ý thành CQL. Khi dữ liệu thay đổi giữa các trang, cần xác định cách xử lý trùng/lệch kết quả theo yêu cầu trải nghiệm; paging không tạo một snapshot bất biến.
+The cursor should be an opaque token to clients, built and validated by the server against allowed structures. Never let clients tamper with paging state or inject arbitrary strings into CQL. When data changes between pages, define how duplicates or shifts are handled for UX; paging does not create an immutable snapshot.
 
-## 13. Consistency level, timeout và prepared queries
+## 13. Consistency Level, Timeouts, and Prepared Queries
 
-Trong Cassandra, consistency level của một request ảnh hưởng số replica cần phản hồi theo replication và topology. Ví dụ `LOCAL_QUORUM` có ngữ nghĩa khác `ONE`, và lựa chọn tác động đến độ trễ/khả dụng.
+In Cassandra, a request's consistency level determines how many replicas must respond given replication and topology. For example, `LOCAL_QUORUM` has different semantics than `ONE`, trading off latency versus availability.
 
-Điều quan trọng với fluent operations:
+Key rules for fluent operations:
 
-1. **Không suy ra consistency từ tên phương thức.** `query(...).all()` hay `delete(...).all()` không nói thao tác đang chạy ở level nào.
-2. Kiểm tra cấu hình driver/session và các tùy chọn query/statement được phiên bản Spring Data hỗ trợ.
-3. Đặt timeout hợp lý; phân biệt query timeout, driver timeout và yêu cầu HTTP timeout.
-4. Với request cần tối ưu, kiểm tra cách dùng prepared statements và bind parameters.
-5. Khi định nghĩa retry, phải phân biệt thao tác ghi có thể lặp lại an toàn với thao tác counter, update điều kiện hoặc workflow có tác dụng phụ.
+1. **Never infer consistency from method names.** `query(...).all()` or `delete(...).all()` says nothing about the active consistency level.
+2. Inspect driver/session configuration and query/statement options supported by your Spring Data version.
+3. Set sensible timeouts; distinguish query timeouts, driver timeouts, and HTTP request timeouts.
+4. For hot paths, verify how prepared statements and parameter binding are used.
+5. When designing retries, separate safely repeatable idempotent writes from counters, conditional updates, or side-effecting workflows.
 
-Ví dụ, khi cả `orders_by_id` và `orders_by_customer_month` được cập nhật cho một đơn, **tăng consistency level không biến hai lần ghi thành một transaction ACID có isolation trên hai partition**. Đường ghi vẫn cần idempotency, kiểm tra lỗi giữa chừng và đối soát.
+For example, when both `orders_by_id` and `orders_by_customer_month` are updated for an order, **raising the consistency level does not turn two writes into an isolated cross-partition ACID transaction**. The write path still needs idempotency, mid-flight error handling, and reconciliation.
 
-### Khi nào cần CqlSession trực tiếp?
+### When Do You Need Direct CqlSession?
 
-Nếu yêu cầu điều khiển một tính năng CQL/driver mà API fluent của phiên bản hiện tại không diễn đạt rõ, cân nhắc:
+If you need a CQL/driver capability not clearly exposed by your version's fluent API, consider:
 
-- Dùng một overload của `CassandraTemplate` có hỗ trợ tùy chọn đó.
-- Dùng prepared CQL với `CqlSession` cho truy vấn đặc thù.
-- Chỉ viết adapter nhỏ, có kiểm thử và binding tham số, thay vì trộn raw CQL vào mọi service.
+- Using a `CassandraTemplate` overload that supports the option.
+- Using prepared CQL with `CqlSession` for specialized queries.
+- Keeping raw CQL inside small, tested adapters with proper parameter binding instead of scattering raw CQL across services.
 
-Việc đi xuống tầng thấp hơn không làm mất yêu cầu thiết kế partition key; nó chỉ giúp bạn kiểm soát đường thực thi cụ thể.
+Dropping to a lower layer does not remove partition key design requirements; it simply gives you explicit control over the execution path.
 
-## 14. Fluent API và custom conversions
+## 14. Fluent API and Custom Conversions
 
-Giả sử entity có trường `Price` là value object, còn CQL `total_cents` được lưu dưới dạng `bigint`. Nếu dùng custom conversions, metadata mapping và converter phải nhất quán với kiểu thực của cột.
+Suppose an entity holds a `Price` value object while CQL `total_cents` is stored as `bigint`. When using custom conversions, mapping metadata and converters must match actual column types.
 
 ```text
 OrderByCustomerMonth (Java entity)
         |
         v
 CassandraMappingContext
-        |  xác định @Table, @PrimaryKey, @Column
+        |  resolves @Table, @PrimaryKey, @Column
         v
 MappingCassandraConverter (+ CassandraCustomConversions)
-        |  biến Java value object thành kiểu có thể bind
+        |  converts Java value object to bindable type
         v
 CassandraTemplate / FluentCassandraOperations
         |
@@ -679,118 +679,118 @@ CassandraTemplate / FluentCassandraOperations
 CqlSession -> Cassandra
 ```
 
-Chọn `OrderByCustomerMonth.class` bảo đảm đúng **ngữ cảnh metadata**, nhưng không bảo đảm:
+Picking `OrderByCustomerMonth.class` ensures the right **metadata context**, yet does not automatically guarantee:
 
-- Converter cho `Price` đã được đăng ký.
-- Giá trị không bị mất scale hoặc tràn số khi chuyển sang `long`.
-- Các field khóa luôn có giá trị ổn định.
-- Dữ liệu cũ tương thích với converter mới.
+- A converter for `Price` is registered.
+- Values do not lose scale or overflow when converted to `long`.
+- Key fields always hold stable values.
+- Legacy data remains compatible with a new converter.
 
-Khi dùng một DTO làm kết quả, phải xác nhận cơ chế projection/mapping thực tế có thể tạo DTO từ các cột đã lấy. Một vài property có thể null vì dữ liệu lịch sử thiếu cột; không nên che bằng giá trị mặc định khi nghiệp vụ cần phân biệt thiếu dữ liệu.
+When using a DTO as the result type, verify the actual projection/mapping mechanism can instantiate the DTO from fetched columns. Some properties may be null because historical rows lack columns; do not mask missing data with defaults when business rules distinguish absence.
 
-## 15. Chẩn đoán lỗi chọn entity và tạo thao tác
+## 15. Diagnosing Entity Selection and Operation Errors
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common Cause | How to Verify |
 | --- | --- | --- |
-| Query báo không tìm thấy bảng | Chọn nhầm entity có `@Table` khác hoặc keyspace không đúng. | Kiểm tra mapping và schema thực. |
-| CQL báo cột không tồn tại | Điều kiện được viết cho bảng khác hoặc tên cột mapping sai. | Đối chiếu query sinh ra với CQL schema. |
-| Query thiếu partition key | API chỉ biết một phần khóa hoặc chọn sai bảng. | Đọc toàn bộ `PRIMARY KEY` của bảng. |
-| Trả về entity thiếu thông tin | Chỉ chọn một số cột nhưng lại yêu cầu materialize entity đầy đủ. | Kiểm tra projection và các field bắt buộc. |
-| `insert` ghi vào bảng khác dự kiến | Dùng class có mapping khác hoặc đổi table context không chủ ý. | Kiểm tra `@Table` và entity được truyền vào. |
-| `update`/`delete` ảnh hưởng nhiều hàng | Query chỉ định partition nhưng không định danh hàng mong muốn. | Kiểm tra clustering key và phạm vi CQL. |
-| Lỗi chuyển kiểu hoặc `null` | Converter thiếu, kiểu Java/CQL không tương thích. | Kiểm tra `CassandraCustomConversions` và round-trip. |
-| Kết quả phân trang thiếu hoặc lặp | Cursor không gắn đúng query/bucket hoặc dữ liệu thay đổi giữa trang. | Kiểm tra paging state, sort order và nguồn dữ liệu. |
-| Truy vấn chậm dù fluent chain ngắn | Partition lớn/nóng, tombstone, payload nặng, fan-out. | Đo p95/p99 latency, số hàng đọc và phân bố tải. |
+| Query reports table not found | Picked an entity with a different `@Table` or wrong keyspace | Inspect mapping and actual schema |
+| CQL reports unknown column | Conditions written for another table or wrong column mapping | Compare generated query against CQL schema |
+| Query missing partition key | API knows only partial keys or selected the wrong table | Read the full `PRIMARY KEY` of the table |
+| Returned entity missing fields | Selected only a subset of columns while materializing full entity | Check projection and required fields |
+| `insert` wrote to unexpected table | Used a class with different mapping or unintended table context | Verify `@Table` and passed entity |
+| `update`/`delete` affected many rows | Query specified partition without identifying the target row | Verify clustering keys and CQL scope |
+| Type conversion error or unexpected `null` | Missing converter or Java/CQL type mismatch | Inspect `CassandraCustomConversions` and round-trip tests |
+| Paginated results missing or duplicated | Cursor mismatched query/bucket or data mutated between pages | Inspect paging state, sort order, and data source |
+| Slow query despite short fluent chain | Large/hot partition, tombstones, heavy payload, fan-out | Measure p95/p99 latency, rows scanned, and load skew |
 
-### Cách debug có trình tự
+### Systematic Debugging Steps
 
-1. **Viết CQL dự kiến trước:** bảng nào, cột nào, `WHERE` có đủ partition key?
-2. **Kiểm tra entity:** `@Table`, khóa chính và các cột cần đọc/ghi có chính xác không?
-3. **Kiểm tra fluent chain:** bước khởi tạo đang dùng class nào? Các điều kiện và giá trị bind là gì?
-4. **Kiểm tra mapping/conversion:** property Java có được đọc/ghi đúng kiểu không?
-5. **Kiểm tra đường thực thi:** query thực hiện trên keyspace nào, với timeout/consistency/page size nào?
-6. **Kiểm tra workload:** partition có quá lớn, thường bị truy cập đồng thời hoặc chứa nhiều tombstone không?
+1. **Write the expected CQL first:** which table, which columns, does `WHERE` cover the full partition key?
+2. **Inspect the entity:** are `@Table`, primary key, and read/write columns accurate?
+3. **Inspect the fluent chain:** which class starts the chain? What are the predicates and bound values?
+4. **Inspect mapping/conversions:** are Java properties read and written with matching types?
+5. **Inspect execution path:** which keyspace, timeout, consistency, and page size are active?
+6. **Inspect workload:** is the partition oversized, heavily contended concurrently, or full of tombstones?
 
-Đừng sửa một lỗi CQL thiếu partition key bằng cách đổi ngẫu nhiên `Entity.class` hoặc thêm `ALLOW FILTERING`. Hãy quay về thiết kế bảng theo truy vấn.
+Never fix a missing-partition-key CQL error by randomly swapping `Entity.class` or adding `ALLOW FILTERING`. Return to query-driven table design.
 
-## 16. Kiểm thử thao tác theo entity type
+## 16. Testing Entity-Typed Operations
 
-Khi hai entity phục vụ hai bảng của một nghiệp vụ, test nên xác nhận **đường truy cập và kết quả thực**, không chỉ cú pháp Java hợp lệ.
+When two entities serve two tables for one business domain, tests should validate **access paths and actual results**, not merely valid Java syntax.
 
-### Những trường hợp tối thiểu
+### Minimum Test Cases
 
-| Ca kiểm thử | Điều muốn xác nhận |
+| Test Case | What to Verify |
 | --- | --- |
-| Fluent query với `OrderByCustomerMonth.class` | Trả hàng theo đúng tenant/khách/tháng và thứ tự mong muốn. |
-| Cùng điều kiện nhưng dùng `OrderById.class` | Không bị hiểu lầm là cách lấy danh sách; lỗi được nhận diện đúng nguyên nhân. |
-| Insert summary | Ghi vào bảng `orders_by_customer_month` với đủ khóa và giá trị. |
-| Insert detail | Ghi vào `orders_by_id`, không phụ thuộc việc summary đã có hay chưa. |
-| Update status của một hàng danh sách | Chỉ cập nhật hàng có đủ primary key, không thay đổi khóa. |
-| Delete một summary row | Không xóa toàn bộ partition khách/tháng. |
-| Read projection/DTO | Các trường cần hiển thị được ánh xạ đúng và không tải cột ngoài nhu cầu nếu đã tối ưu query. |
-| Pagination | Cursor tiếp tục đúng điều kiện, page size và thứ tự. |
-| Chuyển đổi kiểu custom | Ghi/đọc lại không mất thông tin và xử lý null phù hợp. |
-| Ghi một phần giữa hai bảng | Có cơ chế retry/đối soát để bảo đảm trải nghiệm nghiệp vụ. |
+| Fluent query with `OrderByCustomerMonth.class` | Returns rows for the right tenant/customer/month in expected order |
+| Same conditions using `OrderById.class` | Not mistaken for a list query; error clearly reflects the mismatch |
+| Insert summary | Writes to `orders_by_customer_month` with complete keys and values |
+| Insert detail | Writes to `orders_by_id` independently of whether summary exists |
+| Update status of a list row | Updates only the row matching the full primary key without altering keys |
+| Delete one summary row | Does not delete the entire customer/month partition |
+| Read projection/DTO | Display fields map accurately without loading excess columns if optimized |
+| Pagination | Cursor resumes matching conditions, page size, and ordering |
+| Custom type conversion | Round-trip read/write preserves values and handles nulls properly |
+| Partial failure across two tables | Retry/reconciliation mechanisms preserve business experience |
 
-### Unit test hay integration test?
+### Unit Tests or Integration Tests?
 
-Unit test có thể kiểm tra cách tạo `Query` và chọn entity ở service. Nhưng cần **integration test với Cassandra thực hoặc môi trường test tương đương** để biết:
+Unit tests can verify `Query` construction and entity selection in services. However, you need **integration tests against real Cassandra or an equivalent test environment** to verify:
 
-- CQL do Spring Data tạo ra có hợp lệ không.
-- Mapping class và khóa có khớp schema thật không.
-- Converter có được áp dụng khi đọc/ghi không.
-- Các thao tác update/delete có đúng phạm vi mong muốn không.
-- Tính năng phân trang hoạt động thế nào với dữ liệu đủ lớn.
+- Whether Spring Data generates valid CQL.
+- Whether class and key mappings match the actual schema.
+- Whether converters run properly on reads and writes.
+- Whether update/delete operations target the intended scope.
+- How pagination behaves with realistic data volumes.
 
-Ví dụ dữ liệu có ít hàng trong cùng một partition không thể thay thế thử tải với nhiều khách, nhiều tháng hoặc hot partitions.
+Sample data with just a few rows in one partition cannot substitute for load testing across many customers, multiple months, or hot partitions.
 
-## 17. Quy tắc chọn API trong ứng dụng thực tế
+## 17. API Selection Guide in Real Applications
 
-Khi thiết kế tầng truy cập Spring Data Cassandra, có thể dùng bảng quyết định sau:
+When designing a Spring Data Cassandra access layer, use this decision table:
 
-| Nhu cầu | Hướng tiếp cận | Lý do |
+| Need | Approach | Reason |
 | --- | --- | --- |
-| CRUD một bảng với khóa chính ổn định | Repository | Ngắn gọn, domain-specific interface rõ. |
-| Query linh hoạt nhưng vẫn đúng một entity/bảng | FluentCassandraOperations | Bước chọn class, matching và thực thi dễ đọc. |
-| Thao tác tương tự nhưng muốn gọi method ngắn gọn | CassandraTemplate trực tiếp | Đơn giản khi đã có `Query` và class entity. |
-| Tùy chọn CQL/driver chuyên biệt | CassandraTemplate overload hoặc CqlSession | Kiểm soát chi tiết hơn khi cần và phiên bản hỗ trợ. |
-| Ghi vào nhiều bảng theo cùng nghiệp vụ | Service điều phối các repository/template | Mỗi bảng có khóa riêng; cần idempotency và xử lý thất bại từng phần. |
-| Xem danh sách theo khóa khác với bảng hiện tại | Thiết kế bảng theo truy vấn mới | Không phải vấn đề chọn fluent hay repository. |
+| Single-table CRUD with stable primary key | Repository | Concise, clear domain-specific interface |
+| Flexible queries cleanly targeting one entity/table | FluentCassandraOperations | Readable class selection, matching, and execution chain |
+| Similar operations preferring a concise single call | Direct CassandraTemplate | Straightforward when `Query` and entity class are ready |
+| Specialized CQL/driver options | CassandraTemplate overloads or CqlSession | Finer control when needed and supported by version |
+| Writing multiple tables for one business flow | Service coordinating repositories/templates | Each table has its own key; needs idempotency and partial-failure handling |
+| Listing by keys unsupported by current table | Design a new query-driven table | Not solvable by picking fluent vs. repository |
 
-**Quy tắc ngắn gọn:** trước khi chọn method, hãy chọn **mẫu truy vấn**; trước khi chọn entity type, hãy chọn **bảng CQL** phục vụ mẫu truy vấn ấy; sau đó mới quyết định dùng fluent, template trực tiếp hay repository.
+**Short rule:** before picking a method, pick the **query pattern**; before picking an entity type, pick the **CQL table** serving that query pattern; only then choose fluent, direct template, or repository.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — Chọn đúng entity.** Ứng dụng có `OrderById` map đến `orders_by_id` và `OrderByCustomerMonth` map đến `orders_by_customer_month`. API có `tenantId`, `customerId`, `orderMonth` và cần 20 đơn mới nhất. Nên bắt đầu fluent query bằng class nào?
+**Exercise 1 — Choosing the right entity.** An app has `OrderById` mapped to `orders_by_id` and `OrderByCustomerMonth` mapped to `orders_by_customer_month`. The API has `tenantId`, `customerId`, and `orderMonth` and needs the 20 newest orders. Which class should start the fluent query?
 
-**Gợi ý:** `OrderByCustomerMonth.class`, vì bảng đó có partition key tương ứng với ba giá trị mà API biết. Không chọn `OrderById.class` chỉ vì cả hai đều đại diện đơn hàng.
+**Hint:** `OrderByCustomerMonth.class`, because that table's partition key matches the three values known by the API. Do not choose `OrderById.class` just because both represent orders.
 
-**Bài 2 — Tìm sai khóa.** Một lập trình viên dùng `fluent.query(OrderByCustomerMonth.class)` nhưng chỉ lọc `order_id`. Vì sao không thể kỳ vọng query hiệu quả?
+**Exercise 2 — Querying with the wrong key.** A developer uses `fluent.query(OrderByCustomerMonth.class)` filtering only on `order_id`. Why can't this query be efficient?
 
-**Gợi ý:** `order_id` là clustering column, không phải toàn bộ partition key; Cassandra cần định vị partition qua `tenant_id`, `customer_id` và `order_month`.
+**Hint:** `order_id` is a clustering column, not the full partition key; Cassandra needs `tenant_id`, `customer_id`, and `order_month` to locate the partition.
 
-**Bài 3 — DTO khác entity.** UI muốn trả `OrderCard` nhưng bảng được map bởi `OrderByCustomerMonth`. Có nên đổi phần bắt đầu thành `query(OrderCard.class)` không?
+**Exercise 3 — DTO vs. entity.** The UI wants `OrderCard` returned, while the table is mapped by `OrderByCustomerMonth`. Should you start with `query(OrderCard.class)`?
 
-**Gợi ý:** Không nên nếu `OrderCard` chỉ là DTO. Tiếp tục chọn entity nguồn đúng bảng, rồi dùng projection/mapping kết quả theo cơ chế được phiên bản hiện tại hỗ trợ.
+**Hint:** No, if `OrderCard` is only a DTO. Keep selecting the source entity matching the table, then use result projection/mapping supported by your version.
 
-**Bài 4 — Cập nhật trạng thái.** Tại sao một query chỉ biết `tenant_id`, `customer_id` và `order_month` không đủ để nói “cập nhật đúng một đơn” trong bảng danh sách?
+**Exercise 4 — Updating status.** Why is a query knowing only `tenant_id`, `customer_id`, and `order_month` insufficient to "update a single order" in the list table?
 
-**Gợi ý:** Ba giá trị chỉ xác định partition, bên trong còn nhiều đơn phân biệt bằng `placed_at` và `order_id`. Cần đủ khóa cho hàng mục tiêu và một câu update hợp lệ với quy tắc CQL.
+**Hint:** Those three values identify only the partition, which can hold many orders distinguished by `placed_at` and `order_id`. You need the full key of the target row and an update conforming to CQL rules.
 
-**Bài 5 — Ghi hai cách nhìn.** Fluent insert vào `OrderById` đã thành công. Có thể mặc định danh sách theo khách sẽ thấy đơn đó không?
+**Exercise 5 — Writing two views.** A fluent insert into `OrderById` succeeded. Can you assume the customer order list will automatically show that order?
 
-**Gợi ý:** Không. Bảng danh sách là cách nhìn khác, cần được ghi và duy trì đồng bộ bởi đường ghi nghiệp vụ.
+**Hint:** No. The list table is a separate view that must be written and kept in sync by the business write path.
 
-**Bài 6 — Paging.** Người dùng xem danh sách đơn tháng 11 và kéo xuống tháng 10. Paging state của query tháng 11 có tự đại diện cho query tháng 10 không?
+**Exercise 6 — Paging.** A user views November orders and scrolls down to October. Does the November query's paging state automatically continue into October?
 
-**Gợi ý:** Không. Các bucket tháng là partition khác nhau; ứng dụng phải điều phối các truy vấn và quản lý cursor tương ứng.
+**Hint:** No. Monthly buckets are separate partitions; the application must coordinate separate queries and manage cursors accordingly.
 
-**Bài 7 — Hiệu năng.** Thay `repository.findBy...` bằng `fluent.query(...).matching(...).all()` có tự giải quyết hot partition không?
+**Exercise 7 — Performance.** Does replacing `repository.findBy...` with `fluent.query(...).matching(...).all()` automatically fix a hot partition?
 
-**Gợi ý:** Không. Cả hai đi đến bảng CQL với cùng mô hình partition; cần điều chỉnh thiết kế khóa, bucket/shard, cửa sổ truy vấn hoặc cách đọc/ghi khi workload đòi hỏi.
+**Hint:** No. Both hit the same CQL table with the same partition model; you must adjust key design, bucketing/sharding, query windows, or read/write patterns when workload demands it.
 
-## Tổng kết
+## Summary
 
-`FluentCassandraOperations` cho phép diễn đạt truy cập Cassandra theo chuỗi bước, thường khởi đầu bằng **kiểu entity**: truy vấn, thêm, sửa hoặc xóa. Kiểu entity được chọn quyết định **ngữ cảnh mapping** và, thông qua `@Table`, bảng CQL mà thao tác hướng đến. Điều kiện `Query`, projection kết quả và giá trị tham số là những thành phần khác, không được đánh đồng với lựa chọn entity nguồn.
+`FluentCassandraOperations` lets you express Cassandra access as a chain of steps, usually starting with the **entity type**: query, insert, update, or delete. The chosen entity type determines the **mapping context** and, via `@Table`, which CQL table the operation targets. `Query` conditions, result projections, and parameter values are separate concepts and must not be conflated with selecting the source entity.
 
-Trong hệ thống Spring Data Cassandra, hãy luôn chọn bảng theo truy vấn trước, xác định chính xác partition key và clustering columns, rồi dùng API fluent khi nó làm mã rõ hơn. Dù gọi qua `CassandraTemplate`, repository hay CQL trực tiếp, ứng dụng vẫn phải kiểm soát **consistency, paging, denormalization, ghi/xóa theo khóa và hiệu năng của mô hình dữ liệu phân tán**.
+In Spring Data Cassandra systems, always choose the table around the query first, verify exact partition keys and clustering columns, and use the fluent API when it makes code clearer. Whether invoked via `CassandraTemplate`, repositories, or direct CQL, the application must still govern **consistency, paging, denormalization, keyed writes/deletes, and distributed data model performance**.

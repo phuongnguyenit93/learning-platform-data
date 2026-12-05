@@ -1,24 +1,24 @@
-# DirectBootstrap và lựa chọn cấu hình trực tiếp khi kiểm thử Spring Modulith
+# DirectBootstrap and Selecting Direct Configuration When Testing Spring Modulith
 
-## 1. Đặt vấn đề: cần điều khiển điều gì khi bootstrap?
+## 1. Setting the Stage: What Needs to Be Controlled During Bootstrap?
 
-Một ứng dụng Spring Modulith có thể chứa các module `order`, `inventory`, `catalog`, `payment` và `notification`. Khi chạy kiểm thử tích hợp cho `order`, ta cần quyết định **module nào là đối tượng kiểm thử**, **có nạp những module phụ thuộc nào**, và **Spring Boot sử dụng cấu hình ứng dụng nào**. Các lựa chọn này ảnh hưởng trực tiếp đến bean được tạo trong `ApplicationContext`, sự thành công của dependency injection và phạm vi lỗi mà bài kiểm thử có thể phát hiện.
+A Spring Modulith application may contain modules like `order`, `inventory`, `catalog`, `payment`, and `notification`. When running integration tests for `order`, we must decide **which module is the test target**, **which dependent modules to load**, and **which application configuration Spring Boot should use**. These choices directly affect the beans created in `ApplicationContext`, the success of dependency injection, and the scope of defects the test can catch.
 
-Đề bài sử dụng tên **DirectBootstrap** để nói về việc lựa chọn cấu hình bootstrap một cách trực tiếp. Cần hiểu chính xác tên gọi: trong API công khai của Spring Modulith, **không có annotation hay `BootstrapMode` chuẩn tên `@DirectBootstrap` hoặc `DirectBootstrap`**. Cách cấu hình được Spring Modulith hỗ trợ là `@ApplicationModuleTest` cùng các thuộc tính như `mode`, `module`, `classes` và `extraIncludes`. Khi muốn nạp **các phụ thuộc trực tiếp** của module mục tiêu, giá trị enum chính xác là `BootstrapMode.DIRECT_DEPENDENCIES`.
+The topic uses the term **DirectBootstrap** to refer to selecting bootstrap configuration directly. It is important to be precise about naming: in Spring Modulith's public API, **there is no standard annotation or `BootstrapMode` named `@DirectBootstrap` or `DirectBootstrap`**. The configuration supported by Spring Modulith is `@ApplicationModuleTest` with attributes such as `mode`, `module`, `classes`, and `extraIncludes`. When you want to load **direct dependencies** of the target module, the exact enum constant is `BootstrapMode.DIRECT_DEPENDENCIES`.
 
-Trong chương **ApplicationModuleTest** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**, khả năng lựa chọn này phục vụ mục tiêu kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, kiểm thử module, event và cơ sở dữ liệu; từ đó thiết lập quality gate trong CI để phát hiện phụ thuộc sai hoặc hồi quy.
+In the **ApplicationModuleTest** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** module, this selection capability supports verifying architectural boundaries with `ApplicationModules`, testing modules, events, and databases, and setting up CI quality gates to detect invalid dependencies or regressions.
 
-Sau bài này, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-- Phân biệt **chọn module mục tiêu**, **chọn chế độ nạp phụ thuộc** và **chỉ định lớp cấu hình Spring Boot**.
-- Viết bài test với `BootstrapMode.DIRECT_DEPENDENCIES` để kiểm tra một module cùng các module nó phụ thuộc trực tiếp.
-- Sử dụng `module` và `classes` khi lớp test đặt ngoài package của application module.
-- Chọn `@MockitoBean`, `extraIncludes` hoặc một test cấu hình bổ sung khi có nhu cầu cụ thể.
-- Chẩn đoán lỗi thiếu bean và kiểm chứng phạm vi bootstrap bằng log, assertion cùng `ApplicationModules.verify()`.
+- Distinguish **selecting the target module**, **choosing the dependency loading mode**, and **specifying the Spring Boot configuration class**.
+- Write tests with `BootstrapMode.DIRECT_DEPENDENCIES` to test a module together with its direct dependencies.
+- Use `module` and `classes` when the test class sits outside an application module's package.
+- Choose `@MockitoBean`, `extraIncludes`, or an additional test configuration for specific needs.
+- Diagnose missing bean errors and verify bootstrap scope using logs, assertions, and `ApplicationModules.verify()`.
 
-## 2. Mô hình tư duy: bốn quyết định khác nhau
+## 2. Mental Model: Four Distinct Decisions
 
-Giả sử ứng dụng có đồ thị phụ thuộc như sau:
+Suppose the application has the following dependency graph:
 
 ```mermaid
 flowchart LR
@@ -28,32 +28,32 @@ flowchart LR
     N[notification] --> O
 ```
 
-Mũi tên `A → B` có nghĩa **A phụ thuộc vào B**. `order` phụ thuộc trực tiếp `inventory` và `payment`; `catalog` là phụ thuộc bắc cầu của `order` qua `inventory`. Ngược lại, `notification` phụ thuộc vào `order`, vì thế không phải dependency của `order`.
+The arrow `A → B` means **A depends on B**. `order` directly depends on `inventory` and `payment`; `catalog` is a transitive dependency of `order` through `inventory`. Conversely, `notification` depends on `order`, so it is not a dependency of `order`.
 
-Khi tổ chức một module test, hãy tách bốn quyết định:
+When organizing a module test, separate four decisions:
 
-| Quyết định | Cơ chế | Câu hỏi trả lời |
+| Decision | Mechanism | Question answered |
 | --- | --- | --- |
-| **Module mục tiêu** | Package của lớp test; hoặc `module = "order"` | Bài test thuộc module nghiệp vụ nào? |
-| **Độ sâu dependency** | `mode = BootstrapMode.…` | Cần nạp riêng module đó, phụ thuộc trực tiếp hay toàn bộ cây phụ thuộc? |
-| **Module bổ sung cụ thể** | `extraIncludes = { "..." }` | Có module nào không nằm trong tập do `mode` chọn nhưng kịch bản cần nạp không? |
-| **Cấu hình Spring Boot** | `classes = ShopApplication.class`, profile và test configuration khi cần | Spring Boot phải dùng cấu hình gốc và hạ tầng test nào? |
+| **Target module** | Test class package; or `module = "order"` | Which business module does this test belong to? |
+| **Dependency depth** | `mode = BootstrapMode.…` | Should only the module load, direct dependencies, or the entire dependency tree? |
+| **Specific extra modules** | `extraIncludes = { "..." }` | Is there a module outside the `mode`-selected set that the scenario needs? |
+| **Spring Boot configuration** | `classes = ShopApplication.class`, profiles, and test configuration as needed | Which root configuration and test infrastructure should Spring Boot use? |
 
-Các lựa chọn này có thể kết hợp nhưng **không thay thế nhau**. Chẳng hạn `classes = ShopApplication.class` chỉ định điểm vào cấu hình Spring Boot; nó không nói rằng tất cả bean thuộc mọi module đều phải được đưa vào context của module test.
+These options can be combined, yet **they do not replace one another**. For example, `classes = ShopApplication.class` specifies the Spring Boot configuration entry point; it does not mean every bean from every module is included in the module test context.
 
-## 3. `DIRECT_DEPENDENCIES`: cách trực tiếp nạp dependency gần nhất
+## 3. `DIRECT_DEPENDENCIES`: Directly Loading Nearest Dependencies
 
-Spring Modulith cung cấp ba chế độ bootstrap:
+Spring Modulith provides three bootstrap modes:
 
-| Giá trị | Với test thuộc `order` trong đồ thị trên | Ý nghĩa |
+| Value | For a test in `order` on the graph above | Meaning |
 | --- | --- | --- |
-| `STANDALONE` *(mặc định)* | `order` | Chỉ module mục tiêu |
-| `DIRECT_DEPENDENCIES` | `order`, `inventory`, `payment` | Mục tiêu và các module mà nó phụ thuộc **trực tiếp** |
-| `ALL_DEPENDENCIES` | `order`, `inventory`, `payment`, `catalog` | Mục tiêu và toàn bộ cây dependency **đi ra từ nó** |
+| `STANDALONE` *(default)* | `order` | Target module only |
+| `DIRECT_DEPENDENCIES` | `order`, `inventory`, `payment` | Target and modules it **directly** depends on |
+| `ALL_DEPENDENCIES` | `order`, `inventory`, `payment`, `catalog` | Target and the entire **outgoing** dependency tree |
 
-Không mode nào trong ba mode trên tự thêm `notification`, vì `notification → order` là chiều phụ thuộc ngược. Bảng mô tả tập **application module**; Spring Boot có thể vẫn tạo các bean hạ tầng, auto-configuration và bean do cấu hình test cung cấp.
+None of these three modes automatically includes `notification`, because `notification → order` goes in the reverse direction. The table lists **application modules**; Spring Boot may still instantiate infrastructure, auto-configuration, and test-configuration beans.
 
-Để chọn chế độ nạp phụ thuộc trực tiếp:
+To select direct dependency loading:
 
 ```java
 package com.example.shop.order;
@@ -63,23 +63,23 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrderInventoryIntegrationTests {
-    // Chạy các @Test với bean thật của order và dependency trực tiếp của order.
+    // Runs @Test methods with real beans from order and order's direct dependencies.
 }
 ```
 
-Thuộc tính `value` là alias của `mode`, nên một số dự án có thể viết gọn `@ApplicationModuleTest(BootstrapMode.DIRECT_DEPENDENCIES)`. Dùng `mode = ...` giúp mục đích dễ đọc hơn. Không khai báo `value` và `mode` với hai giá trị mâu thuẫn.
+The `value` attribute is an alias for `mode`, so some projects write the shorthand `@ApplicationModuleTest(BootstrapMode.DIRECT_DEPENDENCIES)`. Using `mode = ...` makes the intent easier to read. Do not declare both `value` and `mode` with conflicting values.
 
-### Vì sao `DIRECT_DEPENDENCIES` hữu ích?
+### Why is `DIRECT_DEPENDENCIES` useful?
 
-Mode này có ích khi bài test cần **implementation thật** của một API công khai thuộc module liền kề. Ví dụ một service trong `order` gọi `InventoryAvailability` của `inventory`: bài test có thể xác minh hợp đồng giữa hai module mà vẫn không khởi tạo toàn bộ hệ thống.
+This mode helps when a test needs the **real implementation** of a public API from an adjacent module. For example, an `order` service calls `InventoryAvailability` in `inventory`: the test verifies the contract between both modules without initializing the entire system.
 
-Tuy nhiên, nếu bean `inventory` lại bắt buộc inject bean ở `catalog`, `DIRECT_DEPENDENCIES` không tự đưa `catalog` vào. Lúc đó context có thể thiếu bean dù quan hệ module hợp lệ. Cần cân nhắc mock phụ thuộc sâu, chọn `ALL_DEPENDENCIES` khi có mục tiêu tích hợp qua cả cây, hoặc chia kịch bản kiểm thử hợp lý.
+However, if the `inventory` bean in turn requires injecting a bean from `catalog`, `DIRECT_DEPENDENCIES` does not automatically bring `catalog` in. The context may then fail with a missing bean even when the module relationship is valid. Consider mocking deep dependencies, choosing `ALL_DEPENDENCIES` when testing across the full tree, or splitting test scenarios cleanly.
 
-## 4. Ví dụ đầy đủ: `order` dùng bean thật từ `inventory`
+## 4. Complete Example: `order` Using a Real Bean from `inventory`
 
-Ví dụ này cố tình tối giản để tập trung vào **bootstrap trực tiếp**. Trong dự án thực, tồn kho thường đọc từ database và có giao dịch; ở đây dùng implementation in-memory để tách lỗi bootstrap khỏi lỗi hạ tầng.
+This example is intentionally minimal to focus on **direct bootstrapping**. In a real project, inventory typically reads from a database within transactions; here an in-memory implementation separates bootstrap issues from infrastructure issues.
 
-### 4.1. Cấu trúc mã nguồn
+### 4.1. Source code structure
 
 ```text
 src/
@@ -96,7 +96,7 @@ src/
         └── CheckoutStandaloneTests.java
 ```
 
-Đặt lớp cấu hình ở package gốc của ứng dụng:
+Place the configuration class in the root application package:
 
 ```java
 package com.example.shop;
@@ -112,7 +112,7 @@ public class ShopApplication {
 }
 ```
 
-Dự án cần Spring Boot Test/JUnit Jupiter, AssertJ và starter kiểm thử của Spring Modulith. Với Maven, thêm dependency và quản lý phiên bản bằng BOM phù hợp:
+The project requires Spring Boot Test / JUnit Jupiter, AssertJ, and Spring Modulith's test starter. With Maven, add the dependency and manage versions with a matching BOM:
 
 ```xml
 <dependency>
@@ -122,7 +122,7 @@ Dự án cần Spring Boot Test/JUnit Jupiter, AssertJ và starter kiểm thử 
 </dependency>
 ```
 
-### 4.2. API công khai của module `inventory`
+### 4.2. Public API of the `inventory` module
 
 File `src/main/java/com/example/shop/inventory/InventoryAvailability.java`:
 
@@ -146,15 +146,15 @@ public class InventoryAvailabilityService implements InventoryAvailability {
 
     @Override
     public boolean available(String sku) {
-        // Chỉ để minh họa kiểm thử bootstrap; không phải logic tồn kho thực tế.
+        // Only for illustrating bootstrap testing; not real inventory logic.
         return "SKU-READY".equals(sku);
     }
 }
 ```
 
-Interface `InventoryAvailability` nằm ở package gốc của module `inventory`, tức là bề mặt API mặc định của module trong cách tổ chức thông thường. Nếu ứng dụng định nghĩa named interface hoặc chiến lược module khác, quy tắc truy cập sẽ theo cấu hình thực tế.
+The `InventoryAvailability` interface resides in the root package of `inventory`, which is the module's default API surface under standard organization. If an application defines named interfaces or a different module strategy, access rules follow the actual configuration.
 
-### 4.3. Bean của module `order` phụ thuộc vào API đó
+### 4.3. `order` module bean depending on that API
 
 File `src/main/java/com/example/shop/order/CheckoutService.java`:
 
@@ -179,9 +179,9 @@ public class CheckoutService {
 }
 ```
 
-Vì `CheckoutService` tham chiếu API `InventoryAvailability`, mô hình `ApplicationModules` có thể nhận diện quan hệ `order → inventory`. Ở `STANDALONE`, implementation bean ở `inventory` không được nạp theo component scanning thông thường; còn ở `DIRECT_DEPENDENCIES`, nó thuộc tập module cần bootstrap.
+Because `CheckoutService` references the `InventoryAvailability` API, the `ApplicationModules` model recognizes the `order → inventory` relationship. Under `STANDALONE`, the implementation bean in `inventory` is not loaded via normal component scanning; under `DIRECT_DEPENDENCIES`, it belongs to the bootstrapped module set.
 
-### 4.4. Test trực tiếp với implementation thật của `inventory`
+### 4.4. Testing directly against the real `inventory` implementation
 
 File `src/test/java/com/example/shop/order/CheckoutDirectDependenciesTests.java`:
 
@@ -208,13 +208,13 @@ class CheckoutDirectDependenciesTests {
 }
 ```
 
-Đây là một bài **module integration test**, vì `CheckoutService` thật của `order` gọi implementation thật của `inventory`. Nếu lỗi wiring giữa hai module hoặc logic của `InventoryAvailabilityService` thay đổi làm sai kết quả, test có thể thất bại.
+This is a **module integration test**, because `order`'s real `CheckoutService` invokes `inventory`'s real implementation. If wiring between the two modules breaks or `InventoryAvailabilityService`'s logic changes and alters results, the test will fail.
 
-Ví dụ chạy được theo nguyên tắc bootstrap trên khi dự án sử dụng phiên bản Spring Boot/Spring Modulith tương thích, không có cấu hình khác gây lỗi và không phát sinh dependency hạ tầng ngoài ví dụ. Nó không chứng minh các trường hợp tồn kho phức tạp, transaction hoặc tích hợp database.
+This example runs under the bootstrap principles above when the project uses compatible Spring Boot / Spring Modulith versions, has no conflicting configuration, and introduces no external infrastructure dependencies beyond the example. It does not validate complex inventory edge cases, transactions, or database integration.
 
-## 5. So sánh với cấu hình `STANDALONE` và mock dependency
+## 5. Comparing with `STANDALONE` Configuration and Mocking Dependencies
 
-Trong cùng ứng dụng, nếu ta muốn kiểm tra riêng quyết định của `order` khi `inventory` báo còn hàng, có thể giữ `STANDALONE` và thay API ngoài module bằng mock. Với Spring Framework 6.2+ và stack Spring Boot tương ứng:
+In the same application, if we want to test `order`'s decision logic in isolation when `inventory` reports availability, we can keep `STANDALONE` and replace the external module API with a mock. With Spring Framework 6.2+ and the corresponding Spring Boot stack:
 
 ```java
 package com.example.shop.order;
@@ -229,7 +229,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-@ApplicationModuleTest // Mặc định: STANDALONE
+@ApplicationModuleTest // Default: STANDALONE
 class CheckoutStandaloneTests {
 
     @MockitoBean InventoryAvailability inventory;
@@ -245,25 +245,25 @@ class CheckoutStandaloneTests {
 }
 ```
 
-Test này chạy với bean thật `CheckoutService` nhưng dùng bean mock cho `InventoryAvailability`. Nó xác nhận cách `order` **gọi API** và xử lý kết quả đã cho, không khẳng định implementation của `inventory` hoạt động đúng. `@MockitoBean` thuộc Spring Test phiên bản mới; với Spring Boot cũ có thể sử dụng `@MockBean` nếu phiên bản đó hỗ trợ.
+This test runs with the real `CheckoutService` bean but uses a mock bean for `InventoryAvailability`. It verifies how `order` **calls the API** and handles given return values, without asserting that `inventory`'s implementation works correctly. `@MockitoBean` belongs to newer Spring Test versions; on older Spring Boot versions you can use `@MockBean` if supported.
 
-| Điều cần chứng minh | Cấu hình phù hợp | Vì sao? |
+| What you want to prove | Suitable configuration | Why? |
 | --- | --- | --- |
-| Hành vi của `order` với các kết quả tồn kho giả lập | `STANDALONE` + `@MockitoBean` | Kiểm soát dữ liệu đầu vào của dependency, giảm phạm vi khởi tạo |
-| `order` gọi được implementation thật của `inventory` | `DIRECT_DEPENDENCIES` | Cần bean thật của dependency trực tiếp |
-| Luồng `order → inventory → catalog` với tất cả bean thật | Cân nhắc `ALL_DEPENDENCIES` | Có thể cần dependency bắc cầu |
-| Listener ở `notification` nhận event của `order` | `extraIncludes` hoặc bài test tích hợp riêng | `notification` là module phụ thuộc **vào** `order`, không thuộc cây dependency của `order` |
+| `order` behavior under simulated inventory responses | `STANDALONE` + `@MockitoBean` | Controls dependency inputs and minimizes startup scope |
+| `order` works with the real `inventory` implementation | `DIRECT_DEPENDENCIES` | Requires real beans from the direct dependency |
+| `order → inventory → catalog` flow with all real beans | Consider `ALL_DEPENDENCIES` | May require transitive dependencies |
+| Listener in `notification` receives `order` event | `extraIncludes` or a dedicated integration test | `notification` depends **on** `order`, so it is not in `order`'s dependency tree |
 
-Chọn mode dựa trên điều đang được assert. Một `UnsatisfiedDependencyException` khi chạy `STANDALONE` không bắt buộc phải được giải quyết bằng `ALL_DEPENDENCIES`.
+Choose the mode based on what is being asserted. An `UnsatisfiedDependencyException` in `STANDALONE` does not automatically mean you must switch to `ALL_DEPENDENCIES`.
 
-## 6. Chỉ định trực tiếp `module` và `classes` khi test đặt ở ngoài module
+## 6. Explicitly Specifying `module` and `classes` When Tests Live Outside a Module
 
-Nếu test đặt trong `com.example.shop.order`, Spring Modulith mặc định chọn module mục tiêu theo package. Nhưng một số dự án tổ chức test chung tại `com.example.integrationtests`, nằm **ngoài** nhánh package của application module. Từ **Spring Modulith 1.3**, `@ApplicationModuleTest` hỗ trợ hai thuộc tính hữu ích:
+If tests are placed in `com.example.shop.order`, Spring Modulith resolves the target module from the package by default. However, some projects group shared tests under `com.example.integrationtests`, **outside** the application module package hierarchy. Starting in **Spring Modulith 1.3**, `@ApplicationModuleTest` supports two helpful attributes:
 
-- **`module`:** tên **logic** của application module cần bootstrap, ví dụ `order`.
-- **`classes`:** alias của `SpringBootTest.classes`, dùng để chỉ định lớp cấu hình Spring Boot, ví dụ `ShopApplication.class`, khi việc tìm cấu hình tự động theo package không phù hợp.
+- **`module`:** the **logical** name of the application module to bootstrap, such as `order`.
+- **`classes`:** an alias for `SpringBootTest.classes`, used to specify the Spring Boot configuration class, such as `ShopApplication.class`, when package-based auto-discovery does not apply.
 
-Ví dụ lớp test ngoài package ứng dụng:
+Example of a test class outside the application package tree:
 
 ```text
 src/test/java/com/example/integrationtests/
@@ -298,19 +298,19 @@ class CheckoutExplicitConfigurationTests {
 }
 ```
 
-Mỗi thuộc tính có vai trò riêng:
+Each attribute has a distinct role:
 
-1. `module = "order"` chọn **module đích**, vì package `com.example.integrationtests` không nằm trong module `order`.
-2. `classes = ShopApplication.class` chỉ định **cấu hình Spring Boot gốc** để Spring Test tạo context.
-3. `mode = BootstrapMode.DIRECT_DEPENDENCIES` thêm `inventory` vào phạm vi module được nạp cùng `order`.
+1. `module = "order"` selects the **target module**, because package `com.example.integrationtests` is not inside the `order` module.
+2. `classes = ShopApplication.class` specifies the **root Spring Boot configuration** so Spring Test can build the context.
+3. `mode = BootstrapMode.DIRECT_DEPENDENCIES` adds `inventory` to the set of modules loaded with `order`.
 
-**Không nhầm `classes` với `module`.** Cung cấp `ShopApplication.class` cho Spring Boot không có nghĩa module mục tiêu tự trở thành toàn bộ ứng dụng. Ngược lại, ghi `module = "order"` không thay thế nhu cầu chỉ định lớp cấu hình khi Spring Boot không thể tìm được lớp `@SpringBootApplication` theo vị trí của test.
+**Do not confuse `classes` with `module`.** Passing `ShopApplication.class` to Spring Boot does not turn the target module into the entire application. Conversely, setting `module = "order"` does not remove the need to specify the configuration class when Spring Boot cannot find `@SpringBootApplication` from the test's location.
 
-Khi test đã nằm trong package module và Spring Boot tìm được cấu hình gốc theo quy tắc thông thường, cấu hình tường minh có thể dư thừa. Hãy ưu tiên cấu hình tối giản rồi chỉ bổ sung thuộc tính cần thiết.
+When a test already lives in the module package and Spring Boot locates the root configuration normally, explicit configuration can be redundant. Prefer minimal configuration and add attributes only when needed.
 
-## 7. `extraIncludes` và `@Import`: bổ sung phần cần thiết một cách có chủ đích
+## 7. `extraIncludes` and `@Import`: Deliberately Adding What Is Needed
 
-`extraIncludes` nhận tên logic của một hoặc nhiều application module cần được nạp thêm, **không phụ thuộc vào `mode`**. Ví dụ `notification` chỉ phụ thuộc **ngược** vào `order`; muốn đưa module này vào một bài test phát/nhận sự kiện, có thể khai báo:
+`extraIncludes` accepts the logical names of one or more application modules to load additionally, **regardless of `mode`**. For example, `notification` only depends **back** on `order`; to include it in an event publish/consume test, declare:
 
 ```java
 package com.example.shop.order;
@@ -323,13 +323,13 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
     extraIncludes = "notification"
 )
 class OrderNotificationIntegrationTests {
-    // Các @Test kiểm tra xử lý event cần cả order và notification.
+    // @Test methods verifying event handling needing both order and notification.
 }
 ```
 
-Đoạn trên minh họa việc chọn phạm vi: ứng dụng thực tế phải có module `notification`, listener hợp lệ và cấu hình xử lý event phù hợp. `extraIncludes` không chứng minh listener đã hoàn thành tác vụ; cần assertion về kết quả và có thể dùng `Scenario` để đợi xử lý bất đồng bộ.
+This snippet illustrates scope selection: a real application must have the `notification` module, valid listeners, and appropriate event-processing configuration. `extraIncludes` does not prove a listener completed its work; assert the outcome and consider `Scenario` when waiting for asynchronous processing.
 
-Trong khi đó, **`@Import`** là cơ chế Spring để đưa một *configuration/bean cụ thể* vào context, chứ không phải lệnh yêu cầu Spring Modulith nạp nguyên application module. Ví dụ nếu module test cần một adapter giả lập trong môi trường test, có thể định nghĩa rõ cấu hình:
+Meanwhile, **`@Import`** is Spring's mechanism to bring a *specific configuration/bean* into the context, rather than instructing Spring Modulith to load an entire application module. For example, if a module test needs a stub adapter in the test environment, define an explicit configuration:
 
 ```java
 package com.example.shop.order;
@@ -371,24 +371,24 @@ class CheckoutWithTestConfigurationTests {
 }
 ```
 
-Đây là một cách cung cấp **fake bean** do test quản lý, phù hợp khi cần hành vi ổn định. Vì `@Import` có thể thêm bean ngoài giới hạn quét, nên chỉ dùng khi hiểu rõ nó thay đổi context ra sao. Nếu chỉ muốn thay một dependency với các kết quả khác nhau theo từng testcase, `@MockitoBean` thường gọn hơn.
+This is one way to provide a test-managed **fake bean**, suitable when stable deterministic behavior is needed. Because `@Import` can add beans outside scanning limits, use it only when you understand how it alters the context. If you simply need to vary dependency responses per test case, `@MockitoBean` is usually more concise.
 
-## 8. Những cấu hình trực tiếp khác và tác động của chúng
+## 8. Other Direct Configurations and Their Effects
 
-Các annotation Spring Test dưới đây thường được kết hợp với `@ApplicationModuleTest`, nhưng mỗi annotation giải quyết một loại cấu hình khác nhau:
+The Spring Test annotations below are frequently combined with `@ApplicationModuleTest`, each addressing a different aspect of configuration:
 
-| Cấu hình | Vai trò | Có chọn module mục tiêu hoặc dependency không? |
+| Configuration | Role | Does it select the target module or dependencies? |
 | --- | --- | --- |
-| `@ActiveProfiles("test")` | Chọn profile chứa property/bean dành cho test | Không; profile có thể ảnh hưởng bean được tạo |
-| `@TestPropertySource` | Cung cấp hoặc ghi đè property test | Không; property có thể ảnh hưởng auto-configuration |
-| `@Import(TestConfig.class)` | Bổ sung bean/cấu hình cụ thể | Không trực tiếp; nhưng có thể làm context chứa bean ngoài module |
-| `@MockitoBean` | Thay/cung cấp bean mock | Không; chỉ thay dependency cần cô lập |
-| `classes = ShopApplication.class` | Chỉ định lớp cấu hình Spring Boot | Không tự mở rộng tập application module |
-| `module = "order"` | Chọn module mục tiêu tường minh | Có, dành cho test ngoài package module |
-| `mode = DIRECT_DEPENDENCIES` | Nạp các module phụ thuộc trực tiếp | Có, mở rộng phạm vi dependency |
-| `extraIncludes = "notification"` | Nạp module cụ thể theo tên logic | Có, thêm module được chỉ định |
+| `@ActiveProfiles("test")` | Selects profiles holding test properties/beans | No; profiles can influence which beans are created |
+| `@TestPropertySource` | Supplies or overrides test properties | No; properties can influence auto-configuration |
+| `@Import(TestConfig.class)` | Adds specific beans/configurations | Not directly; can introduce out-of-module beans into context |
+| `@MockitoBean` | Replaces/supplies mock beans | No; only replaces a dependency that needs isolation |
+| `classes = ShopApplication.class` | Specifies Spring Boot configuration class | Does not widen the application module set by itself |
+| `module = "order"` | Explicitly selects target module | Yes, for tests outside module packages |
+| `mode = DIRECT_DEPENDENCIES` | Loads direct dependency modules | Yes, widens dependency scope |
+| `extraIncludes = "notification"` | Loads a specific module by logical name | Yes, adds the specified module |
 
-Ví dụ dùng profile và property trong một bài module test:
+Example using profiles and properties in a module test:
 
 ```java
 package com.example.shop.order;
@@ -401,41 +401,41 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = "app.checkout.strict-validation=true")
 @ApplicationModuleTest
 class CheckoutWithPropertiesTests {
-    // Chỉ mang ý nghĩa khi ứng dụng đọc property app.checkout.strict-validation.
+    // Meaningful only if the application reads app.checkout.strict-validation.
 }
 ```
 
-Việc chỉ định property không tự biến giá trị đó thành assertion. Cần thêm `@Test` thực sự xác nhận nhánh hành vi chịu ảnh hưởng của property. Nếu bài test dùng repository hoặc transaction, cũng phải chuẩn bị datasource, migration và dữ liệu riêng; không có lựa chọn `mode` nào tự cung cấp database.
+Setting a property does not turn that value into an assertion. Add `@Test` methods that actually verify the behavioral branch affected by the property. If the test uses repositories or transactions, you must also supply a datasource, migrations, and data; no `mode` setting automatically provides a database.
 
-## 9. Chẩn đoán lỗi cấu hình trực tiếp
+## 9. Diagnosing Direct Configuration Errors
 
-Khi context không khởi tạo được, cần đọc **nguyên nhân gốc** trong exception chain để phân biệt lỗi kiến trúc, lỗi bean và lỗi hạ tầng.
+When the context fails to initialize, inspect the **root cause** in the exception chain to separate architectural errors, bean errors, and infrastructure errors.
 
-| Triệu chứng | Nguyên nhân có thể | Hành động kiểm tra |
+| Symptom | Possible cause | Verification step |
 | --- | --- | --- |
-| Không xác định được module | Test ở ngoài package module, `module` rỗng hoặc ghi sai tên logic | Đặt test trong package module hoặc khai báo `module` đúng (Spring Modulith 1.3+) |
-| Không tìm thấy cấu hình Spring Boot | Lớp test ở package ngoài phạm vi dò cấu hình mặc định | Thêm `classes = ShopApplication.class` hoặc đặt test đúng package |
-| `UnsatisfiedDependencyException` ở `STANDALONE` | Bean cần inject nằm ngoài module mục tiêu | Mock/fake API ngoài module hoặc dùng mode rộng hơn nếu cần tích hợp thật |
-| `DIRECT_DEPENDENCIES` vẫn thiếu bean | Dependency nằm trong module bắc cầu hoặc auto-configuration không đáp ứng | Xem đồ thị phụ thuộc, chọn fake cho tầng sâu hoặc `ALL_DEPENDENCIES` khi có mục tiêu rõ |
-| Test nạp module không mong đợi | `extraIncludes`, `@Import`, `@ComponentScan` hoặc test configuration thêm bean | Kiểm tra cấu hình được áp dụng; giảm phạm vi nếu cần |
-| Test thất bại do JPA/schema/datasource | Thiếu database, migration hoặc cấu hình transaction | Chuẩn bị hạ tầng test, cô lập dữ liệu; không đổi mode để che lỗi cấu hình |
-| `ApplicationModules.verify()` báo lỗi | Mã nguồn phụ thuộc vào API nội bộ/module không được phép | Sửa ranh giới module hoặc quan hệ dependency đúng thiết kế |
+| Unable to resolve module | Test is outside module packages, `module` is empty, or logical name is misspelled | Place test in module package or set the exact `module` (Spring Modulith 1.3+) |
+| Spring Boot configuration not found | Test class is outside default configuration discovery scope | Add `classes = ShopApplication.class` or place test in the right package |
+| `UnsatisfiedDependencyException` in `STANDALONE` | Required bean lives outside the target module | Mock/fake the external API or use a wider mode if real integration is needed |
+| `DIRECT_DEPENDENCIES` still misses a bean | Dependency is in a transitive module or unmet auto-configuration | Inspect dependency graph; fake deeper layers or use `ALL_DEPENDENCIES` with clear intent |
+| Test loads unexpected modules | `extraIncludes`, `@Import`, `@ComponentScan`, or test configuration adds beans | Inspect active configurations; narrow scope if needed |
+| Test fails on JPA/schema/datasource | Missing database, migrations, or transaction configuration | Set up test infrastructure and isolate data; do not change mode to hide config errors |
+| `ApplicationModules.verify()` reports an error | Source code depends on unexposed internal API/module | Fix module boundaries or dependency relationships per architecture design |
 
-Để quan sát bootstrap, có thể bật:
+To observe bootstrapping, you can enable:
 
 ```properties
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Log Spring Modulith giúp xác nhận module mục tiêu, mode và các module được chọn; định dạng log có thể thay đổi theo phiên bản. Với bài test có `ApplicationContext` được inject, có thể kiểm tra kiểu bean cụ thể bằng `context.getBeansOfType(InventoryAvailability.class)`, nhưng đừng dựa vào tổng số bean để đánh giá ranh giới vì Spring Boot có thể tự cấu hình thêm nhiều bean hạ tầng.
+Spring Modulith logs confirm the target module, mode, and selected modules; log formatting may vary across versions. In tests with an injected `ApplicationContext`, you can check specific bean types using `context.getBeansOfType(InventoryAvailability.class)`, though avoid judging boundaries by total bean count because Spring Boot auto-configures many infrastructure beans.
 
-## 10. Kết hợp với sự kiện, database và quality gate CI
+## 10. Combining with Events, Databases, and CI Quality Gates
 
-**Sự kiện:** Khi muốn kiểm tra module `order` phát một event, dùng `PublishedEvents` trong bài test `STANDALONE` có thể là đủ. Nếu muốn kiểm tra listener thuộc `notification` đã nhận và xử lý event, cần nạp listener cùng module của nó qua cấu hình tích hợp phù hợp, rồi assert trạng thái hoặc dùng API `Scenario` cho xử lý bất đồng bộ. Phân biệt rõ việc **phát event** với việc **xử lý event thành công**.
+**Events:** To test that `order` emits an event, using `PublishedEvents` in a `STANDALONE` test may suffice. To verify that a listener in `notification` receives and handles the event, load the listener's module using an appropriate integration configuration, then assert resulting state or use the `Scenario` API for asynchronous processing. Clearly separate **publishing an event** from **successfully handling an event**.
 
-**Cơ sở dữ liệu:** Khi dùng implementation thật của `inventory`, một repository có thể yêu cầu datasource, transaction manager, schema và dữ liệu. `DIRECT_DEPENDENCIES` chỉ điều chỉnh phạm vi application module; việc kết nối database phải được thiết lập theo môi trường test (chẳng hạn H2 hoặc Testcontainers tùy yêu cầu tương thích). Với listener chạy transaction khác, không giả định mọi side effect sẽ rollback cùng transaction của test.
+**Databases:** When using the real `inventory` implementation, a repository may require a datasource, transaction manager, schema, and data. `DIRECT_DEPENDENCIES` only scopes application modules; database connectivity must match the test environment (e.g., H2 or Testcontainers depending on compatibility needs). For listeners running in separate transactions, do not assume all side effects roll back with the test's transaction.
 
-**Kiến trúc:** Một lần bootstrap thành công không thay thế xác minh cấu trúc phụ thuộc. Đặt một bài kiểm tra tường minh:
+**Architecture:** A single successful bootstrap does not replace structural dependency verification. Add an explicit test:
 
 ```java
 package com.example.shop;
@@ -452,23 +452,23 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` phát hiện các phụ thuộc vi phạm ranh giới module. `@ApplicationModuleTest` cũng có `verifyAutomatically = true` theo mặc định ở API hiện hành, nhưng test kiến trúc tường minh giúp CI có một quality gate dễ nhận diện ngay cả khi pipeline chỉ chọn một phần integration test.
+`ApplicationModules.verify()` detects dependencies violating module boundaries. `@ApplicationModuleTest` also defaults to `verifyAutomatically = true` in current APIs, yet an explicit architecture test gives CI an unmistakable quality gate even when a pipeline runs only a subset of integration tests.
 
-Một quy trình CI hợp lý nên chạy bài xác minh kiến trúc, các bài `STANDALONE` với assertion nghiệp vụ, một số bài `DIRECT_DEPENDENCIES` kiểm tra hợp đồng giữa module, rồi các bài tích hợp dữ liệu/event cần hạ tầng riêng. Dự án Maven/Gradle có thể chạy các bài JUnit trong stage test nếu đã cấu hình đúng dependency và runner.
+A sound CI workflow should run architecture verification, `STANDALONE` tests with business assertions, targeted `DIRECT_DEPENDENCIES` tests checking inter-module contracts, and data/event integration tests requiring dedicated infrastructure. Maven/Gradle projects can run these JUnit tests in the test stage when dependencies and runners are configured properly.
 
-## 11. Bài tập và câu hỏi tự kiểm tra
+## 11. Exercises and Self-Check Questions
 
-1. Với đồ thị `order → inventory → catalog`, `order → payment`, `notification → order`, liệt kê module được nạp khi bài test nằm trong `order` chạy ở từng `BootstrapMode`. Tại sao `notification` vắng mặt ở `ALL_DEPENDENCIES`?
-2. Viết một `CheckoutService` sử dụng API công khai `InventoryAvailability` và một bài test `DIRECT_DEPENDENCIES` dùng implementation thật. Khi nào nên thay bằng test `STANDALONE` + `@MockitoBean`?
-3. Chuyển lớp test sang package `com.example.integrationtests`: giải thích tác dụng khác nhau của `module = "order"` và `classes = ShopApplication.class`.
-4. Thêm `extraIncludes = "notification"` vào test thuộc `order`. Tại sao không nên dùng thuộc tính này chỉ để bỏ qua lỗi phụ thuộc sai kiến trúc?
-5. Tạo fake bean qua `@TestConfiguration` và `@Import`; so sánh với mock qua `@MockitoBean` về khả năng điều khiển dữ liệu và hành vi.
-6. Thêm repository dùng database vào module `inventory`, rồi mô tả cách phân biệt lỗi bootstrap module và lỗi datasource/schema.
-7. Cố tình gọi vào package `internal` không công khai của module khác. Chạy `ApplicationModules.verify()` và giải thích vì sao thay `mode` không giải quyết được vi phạm.
+1. Given `order → inventory → catalog`, `order → payment`, `notification → order`, list the loaded modules when a test in `order` runs under each `BootstrapMode`. Why is `notification` absent in `ALL_DEPENDENCIES`?
+2. Write a `CheckoutService` using the public `InventoryAvailability` API and a `DIRECT_DEPENDENCIES` test using the real implementation. When should it be replaced by `STANDALONE` + `@MockitoBean`?
+3. Move the test class to `com.example.integrationtests`: explain the distinct roles of `module = "order"` and `classes = ShopApplication.class`.
+4. Add `extraIncludes = "notification"` to a test in `order`. Why shouldn't this attribute be used merely to bypass an illegal architectural dependency error?
+5. Create a fake bean via `@TestConfiguration` and `@Import`; compare it with mocking via `@MockitoBean` in terms of controlling data and behavior.
+6. Add a database-backed repository to `inventory`, then describe how to distinguish module bootstrap errors from datasource/schema errors.
+7. Intentionally call into an unexposed `internal` package of another module. Run `ApplicationModules.verify()` and explain why changing `mode` does not fix the violation.
 
-**Ghi nhớ:** “DirectBootstrap” trong tiêu đề là cách diễn đạt về **chọn cấu hình bootstrap trực tiếp**, không phải tên API chuẩn. Trong Spring Modulith, chọn `BootstrapMode.DIRECT_DEPENDENCIES` khi cần module mục tiêu và dependency trực tiếp; dùng `module`/`classes` khi cần chỉ định tường minh module đích và cấu hình Spring Boot; dùng `extraIncludes`, mock hoặc test configuration một cách có chủ đích. Kết hợp kiểm thử hành vi, xác minh ranh giới `ApplicationModules` và quality gate CI để kiểm soát phụ thuộc, sự kiện và hồi quy.
+**Takeaway:** "DirectBootstrap" in the title refers to **selecting bootstrap configuration directly**, not a standard API name. In Spring Modulith, choose `BootstrapMode.DIRECT_DEPENDENCIES` when you need the target module and its direct dependencies; use `module`/`classes` when explicitly specifying the target module and Spring Boot configuration; use `extraIncludes`, mocks, or test configuration deliberately. Combine behavioral testing, `ApplicationModules` boundary verification, and CI quality gates to control dependencies, events, and regressions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith API — `ApplicationModuleTest` (`mode`, `module`, `classes`, `extraIncludes`)](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)

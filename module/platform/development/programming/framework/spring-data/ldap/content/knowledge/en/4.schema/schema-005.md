@@ -1,37 +1,37 @@
-# Kiểu dữ liệu, cú pháp thuộc tính và matching rule
+# Data Types, Attribute Syntaxes, and Matching Rules
 
-> **Chương:** Schema  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP, ánh xạ entry phân cấp sang Java entity và thao tác với `LdapRepository` hoặc `LdapTemplate`.
+> **Chapter:** Schema  
+> **Module:** SPRING_DATA_LDAP — accessing an LDAP directory service through Spring Data LDAP, mapping hierarchical entries to Java entities, and operating with `LdapRepository` or `LdapTemplate`.
 
-Một LDAP entry chứa các cặp *thuộc tính – giá trị*, nhưng directory server không xem tất cả giá trị là những chuỗi ký tự có thể so sánh tùy ý. Mỗi **attribute type** được schema mô tả bằng tên/OID, **syntax** (cú pháp giá trị), các **matching rule** (quy tắc so khớp), giới hạn số giá trị và một số quy tắc khác. Những thông tin này quyết định server chấp nhận gì khi Add/Modify và diễn giải filter ra sao khi Search.
+An LDAP entry contains *attribute–value* pairs, yet the directory server does not treat all values as plain character strings that can be compared arbitrarily. Every **attribute type** is described in the schema by its name/OID, **syntax** (value format), **matching rules** (comparison rules), cardinality limits, and other rules. These definitions determine what the server accepts during Add/Modify and how it evaluates filters during Search.
 
-Ví dụ, giá trị `uidNumber: 42` có cú pháp số nguyên; dùng phép so sánh chuỗi để kết luận `"10" > "2"` sẽ sai nếu yêu cầu là so sánh số. Giá trị `createTimestamp: 20261126120000Z` biểu diễn thời điểm, không phải một chuỗi tự do. Một thuộc tính lưu DN thành viên nhóm phải áp dụng quy tắc so khớp DN thay vì so sánh văn bản thô. Và dữ liệu `jpegPhoto` là các octet, không phải `String` UTF-8 bất kỳ.
+For example, `uidNumber: 42` has Integer syntax; using string comparison to conclude `"10" > "2"` is wrong when numeric comparison is required. `createTimestamp: 20261126120000Z` represents a point in time, not an arbitrary free-form string. An attribute storing group member DNs must apply DN matching rules rather than raw text comparison. And `jpegPhoto` data consists of octets, not an arbitrary UTF-8 `String`.
 
-Khi lập trình Spring Data LDAP, hiểu syntax và matching rule giúp bạn **thiết kế entity đúng kiểu**, **xây filter an toàn**, **giải thích kết quả tìm kiếm** và **xử lý lỗi schema** thay vì cố sửa mã Java theo suy đoán.
+When programming with Spring Data LDAP, understanding syntaxes and matching rules helps you **design entities with the right types**, **build safe filters**, **interpret search results**, and **handle schema errors** instead of modifying Java code by guesswork.
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **attribute type**, **LDAP syntax**, **matching rule**, **objectClass** và **giá trị Java**.
-2. Đọc các thành phần `SYNTAX`, `EQUALITY`, `ORDERING`, `SUBSTR` và `SINGLE-VALUE` trong định nghĩa attribute type.
-3. Hiểu một số syntax phổ biến: Directory String, Integer, Boolean, Generalized Time, Distinguished Name và Octet String.
-4. Giải thích vì sao `caseIgnoreMatch`, `integerMatch` hoặc `distinguishedNameMatch` cho kết quả khác nhau.
-5. Xây LDAP filter bằng API Spring LDAP mà không ghép trực tiếp dữ liệu đầu vào.
-6. Chuyển các giá trị JNDI thành kiểu Java thích hợp, kiểm tra trường bắt buộc và dữ liệu nhiều giá trị.
-7. Thiết kế kiểm thử xác nhận matching semantics trên directory server thật, không chỉ dựa vào unit test Java.
+1. Distinguish **attribute type**, **LDAP syntax**, **matching rule**, **objectClass**, and **Java value**.
+2. Read the `SYNTAX`, `EQUALITY`, `ORDERING`, `SUBSTR`, and `SINGLE-VALUE` clauses in an attribute type definition.
+3. Understand common syntaxes: Directory String, Integer, Boolean, Generalized Time, Distinguished Name, and Octet String.
+4. Explain why `caseIgnoreMatch`, `integerMatch`, or `distinguishedNameMatch` yield different results.
+5. Build LDAP filters using Spring LDAP APIs without directly concatenating input data.
+6. Convert JNDI values into appropriate Java types and validate required fields and multivalued data.
+7. Design tests that verify matching semantics on a real directory server rather than relying solely on Java unit tests.
 
-## 2. Năm tầng định nghĩa dữ liệu cần phân biệt
+## 2. Five Data Definition Layers to Distinguish
 
-| Tầng | Quyết định điều gì? | Ví dụ |
+| Layer | What does it govern? | Example |
 |---|---|---|
-| **Attribute type** | Thuộc tính có tên/OID nào; được so khớp và giới hạn giá trị ra sao | `cn`, `uidNumber`, `member` |
-| **LDAP syntax** | Kiểu giá trị hợp lệ và cách diễn giải giá trị ở phía directory | Directory String, Integer, Distinguished Name |
-| **Matching rule** | Cách server xác định bằng nhau, thứ tự hoặc substring | `caseIgnoreMatch`, `integerMatch` |
-| **Object class** | Attribute nào bắt buộc (MUST) hoặc được phép (MAY) trên entry | `person` yêu cầu `cn` và `sn` |
-| **Java mapping** | Đối tượng JNDI/ODM thể hiện và chuyển giá trị trong ứng dụng | `String`, `byte[]`, `List<String>` |
+| **Attribute type** | Attribute name/OID; how it is matched and value constraints | `cn`, `uidNumber`, `member` |
+| **LDAP syntax** | Valid value format and how the directory interprets values | Directory String, Integer, Distinguished Name |
+| **Matching rule** | How the server determines equality, ordering, or substring matches | `caseIgnoreMatch`, `integerMatch` |
+| **Object class** | Which attributes are required (MUST) or allowed (MAY) on an entry | `person` requires `cn` and `sn` |
+| **Java mapping** | JNDI/ODM objects representing and converting values in the application | `String`, `byte[]`, `List<String>` |
 
-Xét entry minh họa:
+Consider this illustrative entry:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -45,16 +45,16 @@ sn: Tran
 mail: lan@example.org
 ~~~
 
-- `inetOrgPerson` là một **object class**, thuộc chuỗi kế thừa structural `top → person → organizationalPerson → inetOrgPerson`.
-- `uid`, `cn`, `sn` và `mail` là **attribute type**.
-- Các thuộc tính đó có những **syntax/matching rule** được schema định nghĩa, không do kiểu field Java quyết định.
-- `@Attribute(name = "mail") private String email;` là **ánh xạ ODM** trong Spring Data LDAP; khai báo này không tự thay đổi schema directory.
+- `inetOrgPerson` is an **object class**, belonging to the structural inheritance chain `top → person → organizationalPerson → inetOrgPerson`.
+- `uid`, `cn`, `sn`, and `mail` are **attribute types**.
+- Those attributes have **syntaxes/matching rules** defined by the schema, not dictated by Java field types.
+- `@Attribute(name = "mail") private String email;` is an **ODM mapping** in Spring Data LDAP; this declaration does not automatically alter the directory schema.
 
-**Kết luận:** thêm một field Java hoặc đặt `@Attribute` không khiến server tự hiểu một attribute type mới. Mọi thao tác ghi vẫn phải thỏa schema đang được directory thực thi.
+**Conclusion:** adding a Java field or placing `@Attribute` does not make the server understand a new attribute type. Every write operation must still satisfy the schema enforced by the directory.
 
-## 3. Đọc định nghĩa attribute type trong LDAP schema
+## 3. Reading an Attribute Type Definition in an LDAP Schema
 
-Một định nghĩa attribute type thường có các thành phần như:
+An attribute type definition typically contains clauses such as:
 
 ~~~text
 ( 1.3.6.1.4.1.99999.1.1
@@ -66,200 +66,200 @@ Một định nghĩa attribute type thường có các thành phần như:
   SINGLE-VALUE )
 ~~~
 
-**Đây là ví dụ thiết kế, không phải schema chuẩn hay OID đã được cấp phát để đưa vào production.** Nếu thực sự tạo schema extension, tổ chức phải sử dụng OID thuộc nhánh đã được cấp cho mình và kiểm tra cú pháp của server đích.
+**This is a design example, not a standard schema or an allocated OID for production.** If you actually create a schema extension, your organization must use an OID under its assigned branch and verify the target server's syntax.
 
-| Thành phần | Ý nghĩa | Trong ví dụ |
+| Component | Meaning | In this example |
 |---|---|---|
-| OID đầu tiên | Định danh duy nhất cho attribute type | `1.3.6.1.4.1.99999.1.1` (giả định) |
-| `NAME` | Tên tiện dùng trong LDIF/filter/API | `appStaffLevel` |
-| `DESC` | Mô tả ngắn | Employee level |
-| `SUP` | Attribute type cha, nếu có kế thừa từ một attribute type khác | Không khai báo trong ví dụ |
-| `EQUALITY` | Matching rule cho phép so bằng | `integerMatch` |
-| `ORDERING` | Matching rule cho so thứ tự | `integerOrderingMatch` |
-| `SUBSTR` | Matching rule cho substring | Không định nghĩa |
-| `SYNTAX` | Syntax OID và giới hạn dạng giá trị | OID của Integer |
-| `SINGLE-VALUE` | Giới hạn thuộc tính tối đa một giá trị | Có |
-| `NO-USER-MODIFICATION` | Thuộc tính không được sửa bằng thao tác người dùng thông thường | Không có ở ví dụ |
+| Leading OID | Unique identifier for the attribute type | `1.3.6.1.4.1.99999.1.1` (hypothetical) |
+| `NAME` | Convenient name used in LDIF/filters/APIs | `appStaffLevel` |
+| `DESC` | Short description | Employee level |
+| `SUP` | Parent attribute type, if inheriting from another attribute type | Not declared in example |
+| `EQUALITY` | Matching rule enabling equality comparison | `integerMatch` |
+| `ORDERING` | Matching rule enabling ordering comparison | `integerOrderingMatch` |
+| `SUBSTR` | Matching rule for substring matching | Not defined |
+| `SYNTAX` | Syntax OID and value format constraints | Integer OID |
+| `SINGLE-VALUE` | Limits the attribute to at most one value | Present |
+| `NO-USER-MODIFICATION` | Attribute cannot be modified by ordinary user operations | Absent in example |
 
-Những từ khóa `EQUALITY`, `ORDERING` và `SUBSTR` mô tả ba cách so khớp khác nhau. Một attribute **không bắt buộc có đủ cả ba**: `appStaffLevel` là số nguyên nên định nghĩa ở trên hỗ trợ equality và ordering nhưng không định nghĩa substring.
+The keywords `EQUALITY`, `ORDERING`, and `SUBSTR` describe three distinct matching modes. An attribute **does not have to define all three**: `appStaffLevel` is an integer, so the definition above supports equality and ordering without defining substring matching.
 
-Ví dụ tìm `appStaffLevel >= 5` chỉ có ý nghĩa khi entry được phép chứa attribute này và server có matching rule thích hợp. **Chỉ thêm `attributeTypes` chưa đủ để entry có thể dùng attribute**: còn cần object class hoặc quy tắc schema cho phép thuộc tính đó.
+For example, searching `appStaffLevel >= 5` only makes sense when the entry is allowed to contain this attribute and the server has the corresponding matching rules. **Adding `attributeTypes` alone is not enough for an entry to use the attribute**: an object class or schema rule must also allow it.
 
-### Kế thừa của attribute type khác kế thừa object class
+### Attribute Type Inheritance Differs from Object Class Inheritance
 
-LDAP cho phép attribute type có `SUP` để kế thừa đặc điểm từ một attribute type cha; đây là quan hệ **riêng** với việc `inetOrgPerson SUP organizationalPerson`. Không nhầm hai cơ chế:
+LDAP allows an attribute type to have `SUP` to inherit characteristics from a parent attribute type; this is a **separate** relationship from `inetOrgPerson SUP organizationalPerson`. Do not confuse the two mechanisms:
 
-- Kế thừa **object class** xác định tập thuộc tính MUST/MAY được phép trên entry.
-- Kế thừa **attribute type** liên quan tới định nghĩa và thuộc tính của một loại giá trị; mỗi attribute type vẫn có định danh riêng.
+- **Object class** inheritance determines the set of MUST/MAY attributes allowed on an entry.
+- **Attribute type** inheritance relates to the definition and properties of a value type; each attribute type still has its own identifier.
 
-Nếu attribute type đang được định nghĩa bởi nhánh schema cụ thể, cần đọc các ràng buộc đã được kế thừa và quy tắc đăng ký của directory. Không được suy rằng mỗi attribute type trong directory đều có một lớp cha.
+If an attribute type is defined under a specific schema branch, inspect the inherited constraints and the directory's registration rules. Do not assume every attribute type in a directory has a parent attribute type.
 
-## 4. LDAP syntax: server chấp nhận những loại giá trị nào?
+## 4. LDAP Syntax: What Value Types Does the Server Accept?
 
-LDAP syntax mô tả cách diễn giải giá trị của attribute. Bảng dưới liệt kê **các syntax phổ biến**, không phải toàn bộ syntax được LDAP hỗ trợ:
+LDAP syntax describes how an attribute value is interpreted. The table below lists **common syntaxes**, not every syntax supported by LDAP:
 
-| Syntax | OID syntax LDAP | Ví dụ attribute | Kiểu thường thấy qua JNDI |
+| Syntax | LDAP Syntax OID | Example Attributes | Typical Type via JNDI |
 |---|---|---|---|
-| Directory String | `1.3.6.1.4.1.1466.115.121.1.15` | `cn`, `sn`, `mail` (theo định nghĩa thuộc tính thực tế) | `String` |
-| Integer | `1.3.6.1.4.1.1466.115.121.1.27` | `uidNumber` trong schema POSIX | Thường `String`; ứng dụng tự parse |
-| Boolean | `1.3.6.1.4.1.1466.115.121.1.7` | Một số attribute logic trong schema hỗ trợ | Thường `String` |
-| Generalized Time | `1.3.6.1.4.1.1466.115.121.1.24` | `createTimestamp`, `modifyTimestamp` | Thường `String` |
-| Distinguished Name | `1.3.6.1.4.1.1466.115.121.1.12` | `member` của `groupOfNames` | Thường chuỗi DN |
-| Octet String | `1.3.6.1.4.1.1466.115.121.1.40` | `jpegPhoto` và thuộc tính nhị phân phù hợp | `byte[]` khi provider nhận diện binary |
+| Directory String | `1.3.6.1.4.1.1466.115.121.1.15` | `cn`, `sn`, `mail` (per actual attribute definition) | `String` |
+| Integer | `1.3.6.1.4.1.1466.115.121.1.27` | `uidNumber` in POSIX schema | Usually `String`; parsed by the application |
+| Boolean | `1.3.6.1.4.1.1466.115.121.1.7` | Boolean attributes in supporting schemas | Usually `String` |
+| Generalized Time | `1.3.6.1.4.1.1466.115.121.1.24` | `createTimestamp`, `modifyTimestamp` | Usually `String` |
+| Distinguished Name | `1.3.6.1.4.1.1466.115.121.1.12` | `member` of `groupOfNames` | Usually DN string |
+| Octet String | `1.3.6.1.4.1.1466.115.121.1.40` | `jpegPhoto` and applicable binary attributes | `byte[]` when provider recognizes binary |
 
-Các OID này **xác định syntax**, không phải OID của attribute type. Ví dụ một attribute tùy chỉnh có thể tham chiếu syntax Integer OID; điều đó **không** làm nó trở thành `uidNumber`.
+These OIDs **identify syntaxes**, not attribute type OIDs. For example, a custom attribute may reference the Integer syntax OID; that **does not** make it `uidNumber`.
 
-**Đặc biệt:** syntax LDAP và kiểu Java do JNDI trả về là hai lớp khác nhau. Một giá trị biểu diễn số nguyên trong LDAP có thể vẫn được trả về dưới dạng `String`; việc chuyển thành `int` hay `long` là chính sách của mapper Java.
+**In particular:** LDAP syntax and the Java type returned by JNDI are two different layers. A value representing an integer in LDAP may still be returned as a `String`; converting it to `int` or `long` is a Java mapper decision.
 
 ### 4.1. Directory String
 
-Directory String biểu diễn văn bản Unicode theo cú pháp LDAP. Một attribute type dùng Directory String có thể lựa chọn quy tắc so khớp bỏ qua hoa/thường hoặc phân biệt hoa/thường.
+Directory String represents Unicode text according to LDAP syntax. An attribute type using Directory String can choose a case-insensitive or case-sensitive matching rule.
 
-Ví dụ:
+Example:
 
 ~~~ldif
 cn: Tran Thi Lan
-description: Nhan vien phong ky thuat
+description: Engineering department employee
 ~~~
 
-Không có quy tắc “mọi Directory String đều so sánh không phân biệt hoa/thường”: hành vi phụ thuộc `EQUALITY` và `SUBSTR` được định nghĩa cho **attribute type cụ thể**.
+There is no rule that “all Directory Strings compare case-insensitively”: behavior depends on the `EQUALITY` and `SUBSTR` rules defined for the **specific attribute type**.
 
 ### 4.2. Integer
 
-Integer biểu diễn giá trị số nguyên theo syntax LDAP, nhưng **không tự tương ứng với Java `Integer`**.
+Integer represents an integer value in LDAP syntax, yet it **does not automatically map to Java `Integer`**.
 
-Ví dụ trong một schema POSIX có `uidNumber`:
+Example in a POSIX schema with `uidNumber`:
 
 ~~~ldif
 uidNumber: 10042
 ~~~
 
-Khi map, nên parse có kiểm tra giới hạn, không ép trực tiếp đối tượng JNDI thành `Integer`. So thứ tự số phải dựa vào matching rule của LDAP, không dùng `String.compareTo(...)`.
+When mapping, parse with range checks rather than casting the JNDI object directly to `Integer`. Numeric ordering comparisons must rely on LDAP matching rules, not `String.compareTo(...)`.
 
 ### 4.3. Boolean
 
-Giá trị Boolean theo LDAP có dạng ký tự được chuẩn hóa bởi syntax và matching rule (điển hình `TRUE`/`FALSE`). Không tự giả định server chấp nhận mọi cách viết mà Java có thể parse.
+LDAP Boolean values have a standardized character form governed by syntax and matching rules (typically `TRUE`/`FALSE`). Do not assume the server accepts every spelling that Java can parse.
 
 ~~~text
 TRUE
 FALSE
 ~~~
 
-Một phép thử trên directory thực tế sẽ cho biết những biến thể nào được syntax validator của server chấp nhận. Không dùng `Boolean.parseBoolean(...)` một cách âm thầm nếu ứng dụng cần phát hiện giá trị bất hợp lệ, vì phương thức đó trả `false` cho nhiều chuỗi không phải `true`.
+Testing against the actual directory will show which variants the server's syntax validator accepts. Do not silently use `Boolean.parseBoolean(...)` if the application needs to detect invalid values, since that method returns `false` for many strings other than `true`.
 
 ### 4.4. Generalized Time
 
-Syntax này biểu diễn mốc thời gian; một dạng thường gặp:
+This syntax represents a timestamp; a common form is:
 
 ~~~text
 20261126143000Z
 ~~~
 
-LDAP Generalized Time có quy tắc cú pháp và diễn giải offset/độ chính xác riêng. Một giá trị thời gian không phải chuỗi `yyyy-MM-dd` thông thường, cũng không tự động được JNDI chuyển thành `java.time.Instant`. Thuộc tính `createTimestamp` thường là **operational attribute** do directory server quản lý, không phải trường để client tự ghi.
+LDAP Generalized Time has its own syntax rules and offset/precision semantics. A timestamp value is not an ordinary `yyyy-MM-dd` string, nor is it automatically converted by JNDI into `java.time.Instant`. Attributes like `createTimestamp` are typically **operational attributes** managed by the directory server, not fields for clients to write directly.
 
 ### 4.5. Distinguished Name
 
-Một giá trị DN mô tả danh tính/vị trí entry trong Directory Information Tree:
+A DN value describes an entry's identity/position in the Directory Information Tree:
 
 ~~~ldif
 member: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Server dùng syntax và matching rule DN để diễn giải thành phần tên phù hợp với schema. Không thể coi giá trị này tương đương một chuỗi ký tự bất kỳ; trong Java, khi cần thao tác DN, dùng `LdapName` hoặc `LdapNameBuilder` thay vì cắt chuỗi theo dấu phẩy.
+The server uses DN syntax and matching rules to interpret name components in accordance with the schema. It cannot be treated as an arbitrary string; in Java, when manipulating DNs, use `LdapName` or `LdapNameBuilder` instead of splitting strings on commas.
 
-### 4.6. Octet String và binary
+### 4.6. Octet String and Binary Data
 
-Một giá trị `jpegPhoto` thường chứa bytes của ảnh, không phải văn bản. Khi đọc qua JNDI, provider có thể trả `byte[]`; nếu provider không tự nhận diện một attribute tùy chỉnh là binary, cần cấu hình xử lý kiểu theo tài liệu JNDI/server.
+A `jpegPhoto` value usually holds image bytes, not text. When read via JNDI, the provider may return `byte[]`; if the provider does not automatically recognize a custom attribute as binary, configure type handling per JNDI/server documentation.
 
-Không sử dụng `toString()` để đổi `byte[]` thành ảnh hoặc text. Với LDIF, dữ liệu không thể in trực tiếp thường được biểu diễn qua Base64 với cú pháp `::`; điều đó là **cách biểu diễn trong LDIF**, không phải một matching rule của LDAP.
+Do not use `toString()` to convert `byte[]` into an image or text. In LDIF, non-printable data is often Base64-encoded using `::` syntax; that is an **LDIF representation convention**, not an LDAP matching rule.
 
-## 5. Matching rule là gì?
+## 5. What Is a Matching Rule?
 
-**Matching rule** là một quy tắc server dùng để kiểm tra quan hệ giữa *assertion value* trong filter và giá trị thực của attribute. Nó còn có thể quy định các bước chuẩn hóa để hai biểu diễn khác nhau được xem là khớp.
+A **matching rule** is a server rule used to evaluate the relationship between an *assertion value* in a filter and an attribute's actual value. It may also specify normalization steps so that two different representations are considered equal.
 
-Ba loại phổ biến trong định nghĩa attribute type:
+Three common clauses in an attribute type definition:
 
-| Rule tại attribute type | Phép tìm kiếm thường gắn với nó | Ví dụ |
+| Rule in attribute type | Search operation typically associated with it | Example |
 |---|---|---|
-| `EQUALITY` | Filter equality `(uid=lan)` | So khớp hai giá trị theo nghĩa bằng nhau |
-| `ORDERING` | Filter `(uidNumber>=1000)`, `(uidNumber<=2000)` | Xác định thứ tự theo syntax/rule |
-| `SUBSTR` | Filter `(cn=*Lan*)` | So khớp một phần chuỗi nếu được hỗ trợ |
+| `EQUALITY` | Equality filter `(uid=lan)` | Compares two values for equality |
+| `ORDERING` | Filters `(uidNumber>=1000)`, `(uidNumber<=2000)` | Determines order per syntax/rule |
+| `SUBSTR` | Filter `(cn=*Lan*)` | Matches partial strings if supported |
 
-Còn có **approximate matching** `~=` và **extensible matching** `:=`; hành vi và mức hỗ trợ có thể phụ thuộc vào server/matching rule cụ thể. Không coi approximate search là chức năng bảo đảm có sẵn hoặc giống nhau giữa OpenLDAP, Active Directory và các directory khác.
+There are also **approximate matching** `~=` and **extensible matching** `:=`; behavior and support levels depend on the specific server and matching rule. Do not treat approximate search as guaranteed to exist or behave identically across OpenLDAP, Active Directory, and other directories.
 
-Một syntax có thể có nhiều matching rule phù hợp. Ví dụ Directory String có thể được so với `caseIgnoreMatch` hoặc `caseExactMatch`; chỉ nhìn thấy syntax Directory String **không đủ** để biết filter equality sẽ phân biệt chữ hoa hay không.
+One syntax can have multiple compatible matching rules. For example, Directory String can be matched with `caseIgnoreMatch` or `caseExactMatch`; seeing only the Directory String syntax **is not enough** to know whether an equality filter will be case-sensitive.
 
-### Matching rule áp dụng ở đâu?
+### Where Are Matching Rules Applied?
 
 ~~~mermaid
 flowchart TD
-    A["Attribute type trong schema"] --> B["SYNTAX: giá trị hợp lệ"]
-    A --> C["EQUALITY: so bằng"]
-    A --> D["ORDERING: so thứ tự"]
-    A --> E["SUBSTR: so chuỗi con"]
+    A["Attribute type in schema"] --> B["SYNTAX: valid values"]
+    A --> C["EQUALITY: equality matching"]
+    A --> D["ORDERING: ordering comparison"]
+    A --> E["SUBSTR: substring matching"]
     F["SearchRequest: base + scope + filter"] --> G["Directory server"]
     B --> G
     C --> G
     D --> G
     E --> G
-    G --> H["Các entry khớp và được ACL cho phép"]
+    G --> H["Matching entries permitted by ACLs"]
 ~~~
 
-Matching rule là **một phần của schema và khả năng server**. Spring Data LDAP không thể đổi ngữ nghĩa so khớp của `cn` chỉ bằng cách khai báo `String` hay `StringPath` trong Java.
+Matching rules are **part of the schema and server capabilities**. Spring Data LDAP cannot alter the matching semantics of `cn` merely by declaring `String` or `StringPath` in Java.
 
-## 6. Các matching rule phổ biến và cách đọc đúng
+## 6. Common Matching Rules and How to Read Them Correctly
 
-| Rule | Ngữ nghĩa chính | Ứng dụng điển hình |
+| Rule | Primary Semantics | Typical Use |
 |---|---|---|
-| `caseIgnoreMatch` | So chuỗi không phân biệt hoa/thường theo chuẩn hóa của rule | Nhiều thuộc tính tên |
-| `caseExactMatch` | So chuỗi có phân biệt hoa/thường theo rule | Một số mã định danh cần phân biệt chữ hoa |
-| `caseIgnoreSubstringsMatch` | Substring không phân biệt hoa/thường theo rule | Tìm tên chứa từ khóa |
-| `caseExactSubstringsMatch` | Substring với phân biệt hoa/thường theo rule | Trường cần phân biệt chữ hoa |
-| `integerMatch` | So bằng theo giá trị số nguyên | Attribute syntax Integer |
-| `integerOrderingMatch` | So thứ tự số nguyên | Ngưỡng số, cấp bậc, số thứ tự |
-| `booleanMatch` | So Boolean | Attribute cú pháp Boolean |
-| `generalizedTimeMatch` | So thời điểm theo cú pháp Generalized Time | Thuộc tính thời gian |
-| `generalizedTimeOrderingMatch` | So thứ tự thời gian | Tìm trước/sau thời điểm |
-| `distinguishedNameMatch` | So DN theo cú pháp và matching rules DN | Tham chiếu thành viên nhóm |
-| `octetStringMatch` | So chuỗi byte | Một số thuộc tính binary |
+| `caseIgnoreMatch` | Case-insensitive string match per rule normalization | Many name attributes |
+| `caseExactMatch` | Case-sensitive string match per rule | Certain identifiers requiring case sensitivity |
+| `caseIgnoreSubstringsMatch` | Case-insensitive substring match per rule | Searching names containing keywords |
+| `caseExactSubstringsMatch` | Case-sensitive substring match per rule | Fields requiring case sensitivity |
+| `integerMatch` | Integer value equality match | Integer syntax attributes |
+| `integerOrderingMatch` | Integer ordering comparison | Numeric thresholds, levels, sequence numbers |
+| `booleanMatch` | Boolean equality match | Boolean syntax attributes |
+| `generalizedTimeMatch` | Timestamp equality per Generalized Time syntax | Time attributes |
+| `generalizedTimeOrderingMatch` | Timestamp ordering comparison | Finding before/after a timestamp |
+| `distinguishedNameMatch` | DN comparison per DN syntax and matching rules | Group member references |
+| `octetStringMatch` | Byte-sequence comparison | Certain binary attributes |
 
-Đây là các quy tắc được định nghĩa trong bộ chuẩn LDAP; **không phải mọi attribute type đều dùng mọi rule**. Phải đọc `attributeTypes` của directory để biết một trường cụ thể hỗ trợ cách so nào.
+These rules are defined in LDAP standards; **not every attribute type uses every rule**. You must read the directory's `attributeTypes` to know which comparisons a specific field supports.
 
-### 6.1. caseIgnoreMatch không đồng nghĩa String.equalsIgnoreCase
+### 6.1. caseIgnoreMatch Is Not Equivalent to String.equalsIgnoreCase
 
-Ví dụ một server có `cn` được định nghĩa với equality rule `caseIgnoreMatch`:
+Suppose a server defines `cn` with the equality rule `caseIgnoreMatch`:
 
 ~~~ldif
 cn: Tran Thi Lan
 ~~~
 
-Filter:
+The filter:
 
 ~~~text
 (cn=tran thi lan)
 ~~~
 
-có thể khớp với entry dù cách viết chữ hoa khác nhau, tùy schema và cách server thực hiện rule. Tuy nhiên, không mô phỏng hành vi LDAP bằng `String.equalsIgnoreCase` rồi kỳ vọng luôn tương đương. Matching rule LDAP còn có các quy tắc chuẩn hóa ký tự và khoảng trắng theo chuẩn; cách xử lý Unicode và giá trị được server triển khai có thể khác phép so sánh Java đơn giản.
+may match the entry despite differing letter case, depending on the schema and server implementation of the rule. However, do not simulate LDAP behavior using `String.equalsIgnoreCase` and expect it to always match identically. LDAP matching rules also define standard character and whitespace normalization; server Unicode and value handling can differ from simple Java comparison.
 
-**Không suy từ “case insensitive” rằng mọi dấu câu, dấu tiếng Việt hoặc khoảng trắng đều bị bỏ qua.** Những thay đổi đó phải được kiểm thử dựa trên rule và server cụ thể.
+**Do not infer from “case insensitive” that all punctuation, diacritics, or whitespace are ignored.** Such variations must be tested against the specific rule and server.
 
 ### 6.2. caseExactMatch
 
-Nếu một attribute dùng `caseExactMatch`, các biến thể khác hoa/thường có thể không khớp. Điều này hữu ích với một số mã định danh, nhưng không biến giá trị thành khoá có tính duy nhất tuyệt đối trên toàn DIT. Quy tắc unique constraint và ranh giới DN là chuyện khác.
+If an attribute uses `caseExactMatch`, case variants may not match. This is useful for certain identifiers, though it does not turn the value into a globally unique key across the entire DIT. Uniqueness constraints and DN boundaries are separate concerns.
 
-### 6.3. integerMatch và integerOrderingMatch
+### 6.3. integerMatch and integerOrderingMatch
 
-Với một attribute số:
+With a numeric attribute:
 
 ~~~text
 uidNumber: 10042
 ~~~
 
-Filter `(uidNumber>=1000)` dựa trên **ordering matching rule**, không so sánh lexicographic như chuỗi Java. Nếu attribute type không có ordering rule thích hợp hoặc server không hỗ trợ phép so đó, filter có thể không cho kết quả mong muốn và cần kiểm tra diagnostic result từ server.
+The filter `(uidNumber>=1000)` relies on an **ordering matching rule**, not lexicographic comparison like Java strings. If the attribute type lacks an appropriate ordering rule or the server does not support that comparison, the filter may not return expected results, and you should check the server's diagnostic result.
 
 ### 6.4. distinguishedNameMatch
 
-Với nhóm:
+With a group:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -269,25 +269,25 @@ cn: developers
 member: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Thuộc tính `member` tham chiếu DN. Phép lọc bằng DN không đơn giản là so hai chuỗi byte: server áp dụng syntax và matching rule DN. Khi ứng dụng dựng DN phải escape RDN hợp lệ; khi người dùng đổi DN, directory không mặc nhiên cập nhật mọi thuộc tính `member` trừ khi có cơ chế quản lý tham chiếu được cấu hình.
+The `member` attribute references a DN. Filtering by DN is not simply comparing two byte strings: the server applies DN syntax and matching rules. When constructing DNs, the application must escape RDNs properly; when a user's DN changes, the directory does not automatically update all `member` attributes unless a reference management mechanism is configured.
 
 ### 6.5. generalizedTimeOrderingMatch
 
-Phép so khoảng thời gian chỉ chính xác khi server hỗ trợ matching rule phù hợp và giá trị assertion hợp lệ với syntax. Nếu `createTimestamp` được trả về dưới dạng chuỗi, hãy parse nó thành thời điểm thực trong Java khi cần tính toán; không chỉ so `String.compareTo(...)` trên hai biểu diễn có timezone khác nhau.
+Time-range comparisons are only accurate when the server supports the appropriate matching rule and the assertion value conforms to the syntax. If `createTimestamp` is returned as a string, parse it into a real instant in Java when performing calculations; do not rely solely on `String.compareTo(...)` across representations with different timezones.
 
-## 7. Syntax khác kiểu Java và khác định dạng hiển thị
+## 7. Syntax Differs from Java Types and Display Formats
 
-Cần nhìn qua ba tầng:
+Look across three layers:
 
 ~~~text
-LDAP trên mạng: giá trị theo ASN.1/BER và cú pháp LDAP
+LDAP over the wire: values encoded in ASN.1/BER per LDAP syntax
       ↓
-JNDI provider: String, byte[] hoặc kiểu mà provider cung cấp
+JNDI provider: String, byte[], or provider-supplied type
       ↓
-Ứng dụng Java: String / Integer / Instant / LdapName / DTO
+Java application: String / Integer / Instant / LdapName / DTO
 ~~~
 
-Ví dụ mapper đơn giản đọc chuỗi LDAP và chuyển sang số:
+Example of a simple mapper reading an LDAP string and converting to a number:
 
 ~~~java
 import javax.naming.NamingException;
@@ -326,11 +326,11 @@ public final class LdapValueReaders {
 }
 ~~~
 
-Ví dụ yêu cầu `Integer`-like syntax nhưng vẫn kiểm tra `String` vì đó là kiểu JNDI provider thường trả. Nếu dữ liệu có giá trị vượt phạm vi `int`, cân nhắc `long` hoặc `BigInteger` theo yêu cầu nghiệp vụ.
+This example expects `Integer`-like syntax yet still checks for `String` because that is what JNDI providers commonly return. If values can exceed `int` range, consider `long` or `BigInteger` according to business requirements.
 
-### Chuyển Generalized Time sang Instant
+### Converting Generalized Time to Instant
 
-Với một định dạng cụ thể `yyyyMMddHHmmssZ` (trong đó `Z` là ký hiệu UTC trong LDAP), có thể parse bằng formatter được định nghĩa rõ:
+For a specific format `yyyyMMddHHmmssZ` (where `Z` denotes UTC in LDAP), you can parse using an explicitly defined formatter:
 
 ~~~java
 import java.time.Instant;
@@ -352,9 +352,9 @@ public final class LdapTimeReaders {
 }
 ~~~
 
-Đây là parser cho **một dạng Generalized Time hẹp** với giây và timezone ký hiệu `Z`. LDAP Generalized Time cho phép các dạng khác (ví dụ offset và phần giây) theo quy chuẩn; parser production phải lựa chọn hoặc hỗ trợ rõ những dạng mà directory trả về. Tránh giả vờ rằng mọi giá trị `Generalized Time` đều có thể parse bằng formatter trên.
+This parser handles **a narrow Generalized Time form** with seconds and the `Z` timezone indicator. LDAP Generalized Time permits other forms (such as offsets and fractional seconds) per the standard; production parsers must select or explicitly support the formats returned by the directory. Avoid assuming every `Generalized Time` value can be parsed by the formatter above.
 
-### Chuyển DN sang đối tượng tên LDAP
+### Converting a DN to an LDAP Name Object
 
 ~~~java
 import javax.naming.InvalidNameException;
@@ -366,22 +366,22 @@ public static LdapName parseMemberDn(String ldapValue)
 }
 ~~~
 
-Đoạn trên là một phương thức minh họa, cần đặt vào class utility trong dự án. `LdapName` hỗ trợ thao tác với các thành phần DN thay vì xử lý bằng `split(",")`, vốn dễ sai khi RDN chứa dấu phẩy đã escape hoặc tên nhiều thành phần.
+The snippet above is an illustrative method to place in a project utility class. `LdapName` handles DN components properly instead of using `split(",")`, which breaks easily when an RDN contains escaped commas or multi-valued components.
 
-**Cẩn trọng:** parse DN đúng cú pháp **không** xác nhận DN đó nằm trong OU được phép, entry tồn tại hay người gọi được quyền truy cập. Đó là các kiểm tra riêng.
+**Caution:** parsing a syntactically valid DN **does not** confirm that the DN is in an allowed OU, that the entry exists, or that the caller has access permissions. Those are separate checks.
 
-## 8. Attribute đơn trị và đa trị
+## 8. Single-Valued and Multivalued Attributes
 
-Một attribute type có thể có `SINGLE-VALUE`. Khi được khai báo, server kỳ vọng entry có tối đa một giá trị cho attribute đó. Nếu không có `SINGLE-VALUE`, attribute có thể có nhiều giá trị, nhưng object class/schema/policy khác vẫn có thể đặt thêm giới hạn.
+An attribute type may specify `SINGLE-VALUE`. When declared, the server expects the entry to have at most one value for that attribute. Without `SINGLE-VALUE`, the attribute can hold multiple values, though object classes, schemas, or other policies may still impose additional limits.
 
-Ví dụ LDAP nhiều giá trị:
+Multivalued LDAP example:
 
 ~~~ldif
 telephoneNumber: +84 28 1234 5678
 telephoneNumber: +84 90 111 2222
 ~~~
 
-Trong JNDI:
+In JNDI:
 
 ~~~java
 Attribute phones = attrs.get("telephoneNumber");
@@ -390,7 +390,7 @@ if (phones != null) {
     try {
         while (values.hasMore()) {
             Object value = values.next();
-            // Kiểm tra kiểu và xử lý từng giá trị.
+            // Check type and process each value.
         }
     } finally {
         values.close();
@@ -398,31 +398,31 @@ if (phones != null) {
 }
 ~~~
 
-Đoạn minh họa giả định `attrs` là một đối tượng `Attributes` đã được khai báo và import `Attribute`/`NamingEnumeration`. Không dùng `attr.get()` rồi coi đó là “giá trị đầu tiên” có thứ tự nghiệp vụ; giá trị thuộc tính đa trị của LDAP thông thường là **tập giá trị không thứ tự**.
+This example assumes `attrs` is a declared `Attributes` object and `Attribute`/`NamingEnumeration` are imported. Do not call `attr.get()` and treat it as a business-ordered “first value”; multivalued LDAP attribute values are typically an **unordered set**.
 
-**Syntax và cardinality là hai yêu cầu khác nhau:** hai số điện thoại có thể dùng cùng syntax Directory String/Telephone Number nhưng số phần tử của attribute được quyết định bởi định nghĩa attribute type và các ràng buộc khác.
+**Syntax and cardinality are two distinct requirements:** two phone numbers may use the same Directory String/Telephone Number syntax, while the number of elements on the attribute is governed by the attribute type definition and other constraints.
 
-## 9. LDAP filter: dùng matching rule đúng ý nghĩa
+## 9. LDAP Filters: Using Matching Rules with the Right Intent
 
-LDAP filter có một số dạng cơ bản:
+LDAP filters have several basic forms:
 
-| Filter | Ý nghĩa | Điều kiện thực sự |
+| Filter | Meaning | Actual Condition |
 |---|---|---|
-| `(uid=lan)` | Equality | Dùng equality matching rule của `uid` |
-| `(uid=*)` | Presence | Kiểm tra attribute hiện diện, không tìm chuỗi ký tự `*` |
-| `(cn=*Lan*)` | Substring | Cần substring matching rule phù hợp |
-| `(uidNumber>=1000)` | Greater-or-equal | Cần ordering matching rule |
-| `(uidNumber<=2000)` | Less-or-equal | Cần ordering matching rule |
-| `(cn~=Lan)` | Approximate match | Phụ thuộc rule/server; không bảo đảm tương đương substring |
-| `(&(objectClass=inetOrgPerson)(uid=lan))` | AND | Cả hai điều kiện phải khớp |
-| `(|(uid=lan)(uid=binh))` | OR | Một trong hai điều kiện khớp |
-| `(!(uid=lan))` | NOT | Phủ định theo ngữ nghĩa filter LDAP |
+| `(uid=lan)` | Equality | Uses `uid`'s equality matching rule |
+| `(uid=*)` | Presence | Checks whether the attribute is present, not searching for literal `*` |
+| `(cn=*Lan*)` | Substring | Requires a compatible substring matching rule |
+| `(uidNumber>=1000)` | Greater-or-equal | Requires an ordering matching rule |
+| `(uidNumber<=2000)` | Less-or-equal | Requires an ordering matching rule |
+| `(cn~=Lan)` | Approximate match | Depends on rule/server; not guaranteed equivalent to substring |
+| `(&(objectClass=inetOrgPerson)(uid=lan))` | AND | Both conditions must match |
+| `(|(uid=lan)(uid=binh))` | OR | Either condition matches |
+| `(!(uid=lan))` | NOT | Negation per LDAP filter semantics |
 
-Dấu `*` trong `(cn=*Lan*)` là **ký tự điều khiển filter substring**, không phải ký tự phải xuất hiện trong giá trị `cn`. Nếu cần tìm dấu sao theo nghĩa literal, phải escape nó theo cú pháp LDAP filter, hoặc để framework xử lý giá trị assertion.
+The `*` in `(cn=*Lan*)` is a **substring filter wildcard character**, not a literal character that must appear in `cn`. If you need to search for a literal asterisk, escape it per LDAP filter syntax or let the framework handle assertion values.
 
-### LDAP filter escaping khác DN escaping
+### LDAP Filter Escaping Differs from DN Escaping
 
-Theo RFC 4515, các ký tự trong **giá trị filter** cần escape khi dùng biểu diễn filter chuỗi:
+Per RFC 4515, characters inside a **filter value** must be escaped when using string filter representation:
 
 ~~~text
 *       -> \2a
@@ -432,37 +432,37 @@ Theo RFC 4515, các ký tự trong **giá trị filter** cần escape khi dùng 
 NUL     -> \00
 ~~~
 
-Ví dụ muốn tìm UID có dấu sao literal:
+For example, to search for a UID containing a literal asterisk:
 
 ~~~text
 (uid=lan\2a)
 ~~~
 
-Filter trên khác với `(uid=lan*)` (substring). Đồng thời, dấu phẩy và dấu bằng trong DN phải được escape theo **cú pháp DN** (RFC 4514), chứ không áp dụng nguyên quy tắc escaping filter.
+This filter differs from `(uid=lan*)` (substring). Meanwhile, commas and equals signs in a DN must be escaped according to **DN syntax** (RFC 4514), rather than applying filter escaping rules directly.
 
-Không tự nối:
+Never concatenate directly:
 
 ~~~java
 String unsafeFilter = "(uid=" + userInput + ")";
 ~~~
 
-Nếu user nhập `*`, ngoặc hoặc dấu backslash, filter có thể bị thay đổi ý nghĩa hoặc trở nên không hợp lệ. Hãy dùng API Spring LDAP xây filter từ giá trị do người dùng cung cấp.
+If the user enters `*`, parentheses, or backslashes, the filter's meaning can be altered or become invalid. Use Spring LDAP's API to build filters from user-supplied values.
 
-### Extensible matching
+### Extensible Matching
 
-LDAP còn có filter dạng extensible match:
+LDAP also supports extensible match filters:
 
 ~~~text
 (attribute:matchingRuleOID:=assertionValue)
 ~~~
 
-Một số dạng có thể dùng tên/OID matching rule và cờ `:dn` để xem xét thành phần DN theo ngữ nghĩa filter tương ứng. Việc có thể sử dụng extensible matching cụ thể còn phụ thuộc schema và khả năng server; **không đưa một matching rule OID bất kỳ vào filter rồi giả định mọi server đều hỗ trợ**.
+Certain forms can specify a matching rule name/OID and the `:dn` flag to include DN components under the corresponding filter semantics. Whether a specific extensible match can be used depends on the schema and server capabilities; **do not hardcode an arbitrary matching rule OID into a filter and assume every server supports it**.
 
-Trong Spring Data LDAP, nếu không có yêu cầu thực sự, hãy dùng filter equality, substring, presence và ordering được schema hỗ trợ qua builder thay vì tự xây extensible filter phức tạp.
+In Spring Data LDAP, unless there is a concrete requirement, use schema-supported equality, substring, presence, and ordering filters via the builder instead of handcrafting complex extensible filters.
 
-## 10. Spring LDAP: tạo filter an toàn bằng LdapQueryBuilder
+## 10. Spring LDAP: Building Safe Filters with LdapQueryBuilder
 
-Ví dụ tìm user có `uid` khớp chính xác theo matching rule của attribute:
+Example of finding users whose `uid` matches exactly per the attribute's matching rule:
 
 ~~~java
 import java.util.List;
@@ -499,19 +499,19 @@ public final class PersonDirectorySearch {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `base("ou=people")` là search base tương đối khi `ContextSource` đã cấu hình `spring.ldap.base=dc=example,dc=org`.
-- `searchScope(SearchScope.SUBTREE)` cho phép tìm người dùng trong OU con nếu mô hình dữ liệu yêu cầu.
-- `attributes("cn")` yêu cầu trả thuộc tính cần dùng, tránh lấy không cần thiết.
-- `.and("uid").is(uid)` dùng API builder thay vì nối chuỗi giá trị của client.
-- Equality semantics của `uid` vẫn do **matching rule trên LDAP server** quyết định.
+- `base("ou=people")` is a relative search base when `ContextSource` is configured with `spring.ldap.base=dc=example,dc=org`.
+- `searchScope(SearchScope.SUBTREE)` allows finding users in child OUs if the data model requires it.
+- `attributes("cn")` requests only the needed attribute, avoiding unnecessary retrieval.
+- `.and("uid").is(uid)` uses the builder API instead of concatenating client-supplied strings.
+- Equality semantics for `uid` are still governed by the **matching rule on the LDAP server**.
 
-Mapper trên cố ý ngắn gọn để tập trung vào filter; một ứng dụng production phải kiểm tra `attrs.get("cn")` có thể `null`, số giá trị và kiểu trả về. `cn` có thể bị ẩn bởi ACL hoặc không xuất hiện trong projection của truy vấn khác.
+The mapper above is intentionally concise to focus on the filter; a production application must check whether `attrs.get("cn")` is `null`, verify value count, and check the return type. `cn` might be hidden by ACLs or omitted in another query's projection.
 
-### Querydsl hoặc repository có thay matching rule không?
+### Does Querydsl or a Repository Change Matching Rules?
 
-Không. Ví dụ:
+No. For example:
 
 ~~~java
 public interface DirectoryPersonRepository
@@ -521,15 +521,15 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Phương thức `findByUid(...)` tạo điều kiện dựa trên mapping Java và LDAP. Nó không biến `uid` thành một attribute so sánh bằng `String.equals` trên client. Spring Data LDAP vẫn gửi truy vấn tương ứng để **server** áp dụng schema, matching rule và ACL.
+The `findByUid(...)` method builds a condition based on Java and LDAP mappings. It does not turn `uid` into an attribute compared via `String.equals` on the client. Spring Data LDAP still sends the corresponding query for the **server** to enforce schema, matching rules, and ACLs.
 
-Tương tự, nếu dùng Querydsl, Q-type giúp kiểm tra tên/kiểu thuộc tính tại compile-time, không xác định matching semantics của LDAP attribute. Không mặc nhiên áp dụng mọi phép toán Querydsl của JPA/SQL cho LDAP; cần xác nhận tập thao tác mà Spring Data LDAP hỗ trợ.
+Similarly, if using Querydsl, Q-types provide compile-time checks on property names/types; they do not define the matching semantics of LDAP attributes. Do not assume every JPA/SQL Querydsl operation applies to LDAP; verify the set of operations supported by Spring Data LDAP.
 
-## 11. Khi thiếu matching rule hoặc dùng phép so không phù hợp
+## 11. When a Matching Rule Is Missing or an Inappropriate Comparison Is Used
 
-Không phải attribute type nào cũng khai báo `ORDERING` và `SUBSTR`. Nếu một attribute chỉ có `EQUALITY`, ứng dụng không được kỳ vọng filter `>=` hoặc substring luôn có ngữ nghĩa hữu ích.
+Not every attribute type declares `ORDERING` and `SUBSTR`. If an attribute only has `EQUALITY`, the application must not expect `>=` or substring filters to have useful semantics.
 
-Ví dụ schema giả định:
+Hypothetical schema example:
 
 ~~~text
 ( 1.3.6.1.4.1.99999.1.2
@@ -539,32 +539,32 @@ Ví dụ schema giả định:
   SINGLE-VALUE )
 ~~~
 
-Tính năng trong ví dụ:
+Capabilities in this example:
 
-- `EQUALITY octetStringMatch`: server có cách so bằng bytes phù hợp.
-- Không có `ORDERING`: không tự dùng `(appOpaqueToken>=...)`.
-- Không có `SUBSTR`: không xem substring search là được hỗ trợ.
-- Attribute là nhị phân: không ép tùy tiện thành `String` rồi tạo filter.
+- `EQUALITY octetStringMatch`: the server has an appropriate byte-comparison equality rule.
+- No `ORDERING`: do not assume `(appOpaqueToken>=...)` works.
+- No `SUBSTR`: do not assume substring search is supported.
+- Binary attribute: do not arbitrarily cast to `String` to construct filters.
 
-Khi phép so không được định nghĩa hoặc assertion không phù hợp, server có thể trả **kết quả không khớp** theo logic đánh giá filter hoặc lỗi như `inappropriateMatching (18)`, tùy loại thao tác và cách triển khai. Không coi kết quả rỗng tự động là “attribute không tồn tại”.
+When a comparison is undefined or an assertion is incompatible, the server may return **no match** per filter evaluation logic or an error such as `inappropriateMatching (18)`, depending on the operation and implementation. Do not automatically treat an empty result as “attribute does not exist.”
 
-### Không dùng matching rule để kiểm tra duy nhất
+### Do Not Use Matching Rules to Enforce Uniqueness
 
-`caseIgnoreMatch` xác định cách so bằng, nhưng không tự tạo một unique index hoặc quy tắc “mọi UID là duy nhất toàn cây”. Hai entry dưới các OU khác nhau vẫn có thể có `uid=lan`. Việc xác định ranh giới duy nhất thuộc DN, DIT, chính sách directory hoặc nghiệp vụ.
+`caseIgnoreMatch` defines equality comparison, not a unique index or rule that “every UID is unique across the tree.” Two entries under different OUs can still both have `uid=lan`. Defining uniqueness boundaries belongs to DNs, DIT design, directory policies, or business logic.
 
-## 12. Đọc schema thực tế từ subschemaSubentry
+## 12. Reading the Actual Schema from subschemaSubentry
 
-Để biết thuộc tính đang dùng có syntax và matching rule nào, hãy đọc **schema directory đang chạy**, không chỉ suy từ tên field.
+To know which syntax and matching rules an attribute uses, read the **running directory schema** rather than guessing from field names.
 
-Quy trình:
+Procedure:
 
-1. Kết nối tới directory qua LDAPS/StartTLS với tài khoản có quyền đọc schema theo chính sách.
-2. Chọn entry thuộc vùng dữ liệu cần nghiên cứu và đọc `subschemaSubentry` của nó.
-3. Lấy DN được trả về rồi truy vấn subschema entry đó với scope `base`.
-4. Đọc `attributeTypes` và `objectClasses`; tra định nghĩa cho các attribute/entry đang dùng.
-5. Ghi lại OID syntax, EQUALITY, ORDERING, SUBSTR, SINGLE-VALUE, các lớp cho phép dùng thuộc tính và sự khác biệt theo server.
+1. Connect to the directory over LDAPS/StartTLS using an account authorized to read the schema per policy.
+2. Pick an entry in the target data region and read its `subschemaSubentry`.
+3. Use the returned DN to query that subschema entry with scope `base`.
+4. Read `attributeTypes` and `objectClasses`; look up the definitions for the attributes/entries in use.
+5. Record the syntax OID, EQUALITY, ORDERING, SUBSTR, SINGLE-VALUE, classes allowing the attribute, and server-specific differences.
 
-Ví dụ lệnh LDAP read-only:
+Example read-only LDAP command:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -575,7 +575,7 @@ ldapsearch -LLL -x \
   -s base "(objectClass=*)" subschemaSubentry
 ~~~
 
-Sau khi nhận DN của subschema entry, ví dụ server trả `cn=schema`:
+After receiving the subschema entry DN, for instance if the server returns `cn=schema`:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -586,11 +586,11 @@ ldapsearch -LLL -x \
   -s base "(objectClass=*)" attributeTypes objectClasses
 ~~~
 
-**`cn=schema` chỉ là ví dụ.** Cần thay bằng DN thực nhận từ `subschemaSubentry`. Một directory có thể giới hạn quyền đọc schema, có nhiều subschema hoặc sử dụng cách quản trị schema khác. Không sửa schema production trực tiếp từ ứng dụng để làm filter “chạy được”.
+**`cn=schema` is only an example.** Replace it with the actual DN returned from `subschemaSubentry`. A directory may restrict schema read access, have multiple subschemas, or use another schema administration mechanism. Never edit a production schema directly from an application just to make a filter “work.”
 
-### Giải thích một dòng attributeTypes
+### Interpreting an `attributeTypes` Line
 
-Giả sử một bản ghi định nghĩa thuộc tính có dạng:
+Suppose an attribute definition record reads:
 
 ~~~text
 ( 1.3.6.1.4.1.99999.1.1
@@ -601,21 +601,21 @@ Giả sử một bản ghi định nghĩa thuộc tính có dạng:
   SINGLE-VALUE )
 ~~~
 
-Ứng dụng có thể suy ra:
+The application can deduce:
 
-- Giá trị phải hợp cú pháp Integer của server.
-- Filter equality có ngữ nghĩa so số bằng nhau.
-- Filter `>=` và `<=` có ordering rule phù hợp.
-- Không nên viết substring filter vì không có SUBSTR.
-- DTO Java phải tính đến trường hợp attribute không hiện diện và lỗi chuyển đổi, dù `SINGLE-VALUE` ngăn có nhiều giá trị tại server.
+- Values must conform to the server's Integer syntax.
+- Equality filters have numeric equality semantics.
+- `>=` and `<=` filters have a compatible ordering rule.
+- Substring filters should not be written because SUBSTR is absent.
+- The Java DTO must account for an absent attribute and conversion errors, even though `SINGLE-VALUE` prevents multiple values on the server.
 
-Đây là điểm xuất phát để thiết kế mapping, không thay thế kiểm thử thực tế với server.
+This is a starting point for mapping design, not a replacement for real testing against the server.
 
-## 13. Khi nào cần định nghĩa attribute type tùy chỉnh?
+## 13. When Should You Define a Custom Attribute Type?
 
-Trong đa số bài toán nhân sự, nên ưu tiên attribute type và object class tiêu chuẩn có sẵn. Chỉ định nghĩa schema extension khi dữ liệu nghiệp vụ không có cách biểu diễn phù hợp, và tổ chức có quy trình quản trị OID/schema rõ ràng.
+In most HR/identity use cases, prefer existing standard attribute types and object classes. Only define a schema extension when business data has no suitable standard representation and the organization has a clear OID/schema governance process.
 
-Ví dụ thuộc tính `appStaffLevel` và auxiliary class **minh họa**:
+**Illustrative** example of `appStaffLevel` and an auxiliary class:
 
 ~~~text
 ( 1.3.6.1.4.1.99999.1.1
@@ -633,15 +633,15 @@ Ví dụ thuộc tính `appStaffLevel` và auxiliary class **minh họa**:
   MAY ( appStaffLevel ) )
 ~~~
 
-Để sử dụng thật:
+To use it in practice:
 
-1. Đăng ký và quản lý OID thuộc quyền của tổ chức; **không dùng nhánh OID giả định này** trên production.
-2. Đưa định nghĩa attribute type và object class vào quy trình thay đổi schema phù hợp directory server.
-3. Xác minh auxiliary class được phép áp dụng cho structural class người dùng theo schema/DIT content rule của server.
-4. Bổ sung `objectClass: appStaffMetadata` cho entry phù hợp và gán giá trị `appStaffLevel` theo quy tắc.
-5. Kiểm thử Add/Modify/Search và ordering; chuẩn bị migration/rollback trước khi thay đổi dữ liệu thật.
+1. Register and manage an OID owned by your organization; **do not use this hypothetical OID branch** in production.
+2. Submit the attribute type and object class definitions through the directory server's schema change workflow.
+3. Verify that the auxiliary class is permitted on user structural classes per the server's schema/DIT content rules.
+4. Add `objectClass: appStaffMetadata` to target entries and assign `appStaffLevel` values per the rules.
+5. Test Add/Modify/Search and ordering; prepare migration/rollback plans before touching live data.
 
-Entry minh họa **chỉ hợp lệ nếu schema extension đã được cài đặt và được server cho phép**:
+The illustrative entry is **only valid if the schema extension has been installed and permitted by the server**:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -656,33 +656,33 @@ sn: Tran
 appStaffLevel: 5
 ~~~
 
-Không cố thêm field `@Attribute(name = "appStaffLevel")` trong Java rồi kỳ vọng server tự chấp nhận một attribute type chưa được khai báo.
+Do not add an `@Attribute(name = "appStaffLevel")` field in Java expecting the server to accept an undeclared attribute type automatically.
 
-## 14. Lỗi thường gặp do syntax và matching rule
+## 14. Common Errors Caused by Syntax and Matching Rules
 
-| Mã LDAP / hiện tượng | Ý nghĩa có thể | Cách chẩn đoán |
+| LDAP Code / Symptom | Possible Meaning | How to Diagnose |
 |---|---|---|
-| `undefinedAttributeType (17)` | Server không biết attribute type được dùng | Tra `attributeTypes`, tên/OID và schema |
-| `invalidAttributeSyntax (21)` | Giá trị không phù hợp cú pháp attribute | Kiểm tra syntax và assertion/value |
-| `inappropriateMatching (18)` | Matching rule không phù hợp cho thao tác/thuộc tính | Kiểm tra EQUALITY/ORDERING/SUBSTR và rule server hỗ trợ |
-| `constraintViolation (19)` | Vi phạm ràng buộc như cardinality hoặc policy khác | Kiểm tra SINGLE-VALUE, kích thước và constraint |
-| `objectClassViolation (65)` | Thuộc tính không được object class cho phép hoặc thiếu MUST | Tra chuỗi objectClass và MUST/MAY |
-| `invalidDNSyntax (34)` | DN/RDN không hợp cú pháp | Dùng parser/builder DN đúng chuẩn |
-| Filter trả rỗng bất ngờ | Base/scope sai, attribute bị ACL ẩn, rule khác dự kiến | Xem search base, quyền và schema |
-| Filter substring rất chậm | Truy vấn rộng, index không phù hợp, biểu thức tốn tài nguyên | Thu hẹp base, tối ưu filter/index |
-| `ClassCastException` trong Java | Mapper giả định `String` với binary `byte[]` | Kiểm tra kiểu JNDI và syntax |
-| `NumberFormatException` | Parse sai kiểu/range số | Chuyển đổi có kiểm tra theo định dạng server trả |
+| `undefinedAttributeType (17)` | Server does not recognize the attribute type used | Check `attributeTypes`, name/OID, and schema |
+| `invalidAttributeSyntax (21)` | Value does not fit attribute syntax | Check syntax and assertion/value |
+| `inappropriateMatching (18)` | Matching rule is unsuitable for the operation/attribute | Check EQUALITY/ORDERING/SUBSTR and server-supported rules |
+| `constraintViolation (19)` | Violation of a constraint such as cardinality or other policy | Check SINGLE-VALUE, size, and constraints |
+| `objectClassViolation (65)` | Attribute not permitted by object classes or missing MUST | Trace objectClass chain and MUST/MAY |
+| `invalidDNSyntax (34)` | DN/RDN is syntactically invalid | Use a standard DN parser/builder |
+| Filter unexpectedly returns empty | Wrong base/scope, attribute hidden by ACL, different rule than expected | Check search base, permissions, and schema |
+| Substring filter is very slow | Broad query, missing/unsuitable index, expensive expression | Narrow base, optimize filter/indexes |
+| `ClassCastException` in Java | Mapper assumed `String` for binary `byte[]` | Check JNDI type and syntax |
+| `NumberFormatException` | Parsed wrong numeric type/range | Convert with validation matching server output format |
 
-Không giả định **mỗi lỗi luôn có một mã duy nhất** trên mọi LDAP server. Chẩn đoán phụ thuộc tính năng, thao tác cụ thể và cách server thực thi schema.
+Do not assume **every error always produces one identical code** across all LDAP servers. Diagnosis depends on features, the specific operation, and how the server enforces schema.
 
-### Ví dụ sai kiểu dù Java compile thành công
+### Example of a Type Error Even When Java Compiles
 
 ~~~java
-// Không đảm bảo đúng: JNDI LDAP không bắt buộc trả Integer.
+// Not guaranteed to work: JNDI LDAP is not required to return Integer.
 Integer number = (Integer) attrs.get("uidNumber").get();
 ~~~
 
-Sửa theo hướng:
+Fix toward:
 
 ~~~java
 Object raw = attrs.get("uidNumber").get();
@@ -692,17 +692,17 @@ if (!(raw instanceof String text)) {
 int number = Integer.parseInt(text);
 ~~~
 
-Trước hai đoạn trên, phải bảo đảm `attrs.get("uidNumber")` khác null và có số giá trị hợp lệ. Nếu provider trả `byte[]` do cấu hình, cần nhánh xử lý riêng thay vì ép mù.
+Before either snippet, ensure `attrs.get("uidNumber")` is non-null and has a valid value count. If the provider returns `byte[]` due to configuration, handle that branch explicitly instead of blindly casting.
 
-### Ví dụ lọc bằng Java sau khi tải dữ liệu quá rộng
+### Example of Filtering in Java After Loading Too Much Data
 
-Một sai lầm khác là tải tất cả entry dưới `dc=example,dc=org` rồi dùng `String.toLowerCase()` và so sánh trong Java. Cách này vừa có thể làm sai LDAP matching semantics, vừa tăng truyền dữ liệu, vượt ranh giới tenant/OU và tạo nguy cơ lộ thông tin. Nên để **directory server** thực hiện filter được xây an toàn, trong search base và ACL phù hợp.
+Another mistake is loading every entry under `dc=example,dc=org` and then calling `String.toLowerCase()` to compare in Java. That can distort LDAP matching semantics, increase data transfer, cross tenant/OU boundaries, and introduce data-exposure risks. Let the **directory server** execute safely constructed filters within the proper search base and ACLs.
 
-## 15. Hiệu năng: matching rule, index và phạm vi tìm kiếm
+## 15. Performance: Matching Rules, Indexes, and Search Scope
 
-Matching rule xác định cách so khớp; **index** quyết định server có thể thực hiện phép tìm kiếm hiệu quả đến mức nào. Hai yếu tố liên quan nhưng không đồng nhất.
+Matching rules define how comparisons work; **indexes** determine how efficiently the server can execute searches. The two concepts are related but not identical.
 
-Ví dụ:
+Examples:
 
 ~~~text
 (uid=lan)
@@ -710,46 +710,46 @@ Ví dụ:
 (uidNumber>=1000)
 ~~~
 
-- Equality filter theo `uid` có thể được hưởng lợi từ equality index nếu server hỗ trợ và cấu hình phù hợp.
-- Substring filter có wildcard đầu hoặc giữa thường đắt hơn và phụ thuộc substring index.
-- Ordering filter trên attribute có rule phù hợp vẫn có thể tốn tài nguyên nếu không có index hữu ích hoặc base quá rộng.
+- Equality filters on `uid` can benefit from an equality index if supported and configured on the server.
+- Substring filters with leading or middle wildcards are typically more expensive and depend on substring indexes.
+- Ordering filters on an attribute with a compatible rule can still be costly without a useful index or with an overly broad base.
 
-Một số thực hành:
+Practical guidelines:
 
-1. Chọn **search base nhỏ nhất** vẫn bao phủ kết quả hợp lệ; không tìm xuyên nhiều OU/tenant không liên quan.
-2. Đặt `SearchScope.ONELEVEL` hoặc `SUBTREE` theo cấu trúc DIT thật.
-3. Kết hợp filter objectClass và các thuộc tính cần thiết; escape giá trị từ client.
-4. Chỉ yêu cầu thuộc tính cần trả bằng `attributes(...)` trong `LdapQueryBuilder`.
-5. Đặt count/time limit thích hợp, theo dõi latency và lỗi LDAP server.
-6. Phối hợp với quản trị directory để kiểm tra index và log search thực tế; không dựa trên suy đoán kiểu SQL.
-7. Với truy vấn trả kết quả lớn, nghiên cứu phân trang LDAP theo khả năng server và Spring LDAP; count limit không phải cơ chế tự động tải hết dữ liệu.
+1. Choose the **smallest search base** that still covers valid results; avoid searching across unrelated OUs/tenants.
+2. Set `SearchScope.ONELEVEL` or `SUBTREE` according to the actual DIT structure.
+3. Combine `objectClass` filters with required attributes; escape client-supplied values.
+4. Request only needed attributes using `attributes(...)` in `LdapQueryBuilder`.
+5. Configure appropriate count/time limits, and monitor latency and LDAP server errors.
+6. Coordinate with directory administrators to inspect indexes and actual search logs; do not rely on SQL-style assumptions.
+7. For queries returning large result sets, investigate LDAP paging per server and Spring LDAP capabilities; a count limit is not an automatic pagination mechanism.
 
-Cùng một filter có thể cho hiệu năng và tập kết quả khác nhau khi chạy với tài khoản bind có ACL khác nhau hoặc trên server có cấu hình/schema khác nhau.
+The same filter can yield different performance and result sets when run under a bind account with different ACLs or against a server with different configuration/schema.
 
-## 16. Kiểm thử xác minh syntax và matching rule
+## 16. Testing to Verify Syntaxes and Matching Rules
 
-Unit test Java có thể xác minh mapper, parser hoặc code xây filter, nhưng **không chứng minh được directory server áp dụng đúng matching rule**. Cần integration test với một LDAP directory độc lập, schema đủ và dữ liệu fixture phù hợp.
+Java unit tests can verify mappers, parsers, or filter-building code, but **cannot prove that the directory server applies the expected matching rules**. You need integration tests against an isolated LDAP directory with sufficient schema and realistic fixture data.
 
-### Ma trận kiểm thử gợi ý
+### Suggested Test Matrix
 
-| Kiểm thử | Cách bố trí | Điều cần xác nhận |
+| Test | Setup | What to Verify |
 |---|---|---|
-| Equality không phân biệt hoa/thường | Entry có `cn: Tran Thi Lan` | Filter case variant khớp theo rule của `cn` |
-| Equality phân biệt hoa/thường | Attribute test có `caseExactMatch` | Khác chữ hoa cho kết quả theo đúng schema |
-| Integer ordering | Attribute tùy chỉnh Integer hoặc `uidNumber` theo schema POSIX | `>=`/`<=` dựa trên giá trị số, không phải thứ tự chuỗi |
-| Syntax sai | Thử Add/Modify Integer bằng chuỗi không hợp lệ | Server từ chối với lỗi schema/syntax phù hợp |
-| Single-value | Thử ghi hai giá trị vào attribute `SINGLE-VALUE` | Server từ chối theo chính sách/schema |
-| Substring | Attribute có SUBSTR rule | Filter `*Lan*` hoạt động theo rule |
-| Không có SUBSTR | Attribute test chỉ có EQUALITY | Không giả định substring trả kết quả |
-| DN matching | Nhóm có `member` | So khớp DN phù hợp; kiểm tra cách server chuẩn hóa |
-| Generalized Time | Attribute thời gian hợp lệ | Ordering theo thời điểm khi được schema hỗ trợ |
-| Binary | Entry có attribute nhị phân | Mapper giữ `byte[]` và không biến thành text |
-| Filter escaping | Client gửi ký tự `*` hoặc dấu ngoặc | Không làm thay đổi cấu trúc filter ngoài ý định |
-| ACL và projection | Cùng entry với hai tài khoản/quyền khác nhau | Không nhầm thuộc tính không thấy với không tồn tại |
+| Case-insensitive equality | Entry has `cn: Tran Thi Lan` | Case-variant filter matches per `cn`'s rule |
+| Case-sensitive equality | Test attribute with `caseExactMatch` | Differing case behaves per schema |
+| Integer ordering | Integer custom attribute or `uidNumber` per POSIX schema | `>=`/`<=` follows numeric value, not string order |
+| Invalid syntax | Attempt Add/Modify Integer with invalid string | Server rejects with appropriate schema/syntax error |
+| Single-value | Attempt writing two values to a `SINGLE-VALUE` attribute | Server rejects per policy/schema |
+| Substring | Attribute with SUBSTR rule | `*Lan*` filter works per rule |
+| No SUBSTR | Test attribute with EQUALITY only | Do not assume substring returns matches |
+| DN matching | Group with `member` | Matches DNs properly; check server normalization |
+| Generalized Time | Valid time attribute | Chronological ordering when supported by schema |
+| Binary | Entry with binary attribute | Mapper preserves `byte[]` without converting to text |
+| Filter escaping | Client sends `*` or parentheses | Does not alter filter structure unintentionally |
+| ACLs and projection | Same entry under two accounts/permissions | Do not confuse hidden attributes with nonexistent ones |
 
-### Integration test qua LdapTemplate
+### Integration Test via LdapTemplate
 
-Một ví dụ kiểm thử truy vấn equality trực tiếp qua Spring LDAP:
+An example testing an equality query directly through Spring LDAP:
 
 ~~~java
 import java.util.List;
@@ -789,9 +789,9 @@ class LdapMatchingRuleIntegrationTest {
 }
 ~~~
 
-Test giả định fixture `cn: Tran Thi Lan`, `uid: lan`, `ContextSource` có base DN đúng và directory dùng matching rule với semantics phù hợp cho `cn`. Đây là **test tích hợp thật**, không phải unit test: kết quả còn phụ thuộc server, ACL, schema và dữ liệu đã nạp. Không chạy thử Add/Modify cố tình sai syntax trên production directory.
+This test assumes fixture `cn: Tran Thi Lan`, `uid: lan`, a `ContextSource` with the proper base DN, and a directory using a matching rule with appropriate semantics for `cn`. This is a **real integration test**, not a unit test: results also depend on the server, ACLs, schema, and loaded data. Never test intentional syntax errors via Add/Modify on a production directory.
 
-### Truy vấn chẩn đoán bằng ldapsearch
+### Diagnostic Query with ldapsearch
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -802,56 +802,56 @@ ldapsearch -LLL -x \
   -s sub "(cn=tran thi lan)" dn cn
 ~~~
 
-Lệnh này giúp so sánh trực tiếp server search với truy vấn Spring LDAP. `-W` hỏi mật khẩu tương tác, tránh để password trong shell history. LDAP URL, DN và tổ chức OU ở ví dụ là giả định, cần điều chỉnh cho directory test. Khi so kết quả, bảo đảm dùng **cùng bind identity, base, scope và filter**.
+This command lets you compare server search behavior directly against the Spring LDAP query. `-W` prompts for the password interactively to keep passwords out of shell history. The LDAP URL, DN, and OU structure in the example are hypothetical and must be adjusted for your test directory. When comparing results, ensure you use the **exact same bind identity, base, scope, and filter**.
 
-## 17. Những hiểu lầm thường gặp
+## 17. Common Misconceptions
 
-- **“LDAP attribute nào cũng là String.”** Không. Syntax có số, boolean, thời gian, DN và dữ liệu nhị phân; JNDI mapping cũng cần kiểm tra kiểu thực tế.
-- **“JNDI trả `String` nghĩa là syntax của attribute là Directory String.”** Không. Nhiều giá trị Integer và Generalized Time cũng có thể được provider trả dưới dạng chuỗi.
-- **“Directory String luôn bỏ qua hoa/thường.”** Không. Equality rule của attribute quyết định.
-- **“`caseIgnoreMatch` giống hệt `String.equalsIgnoreCase()`.”** Không. LDAP có cách chuẩn hóa và xử lý ký tự riêng.
-- **“Có `SYNTAX Integer` là filter `>=` chắc chắn hoạt động.”** Không. Phải có ordering rule tương thích và server hỗ trợ.
-- **“SUBSTR là thao tác Java `contains()`.”** Không. Server thực thi substring theo matching rule/normalization.
-- **“`SINGLE-VALUE` là cùng khái niệm `MUST`.”** Không. SINGLE-VALUE giới hạn số phần tử; MUST yêu cầu thuộc tính hiện diện theo object class.
-- **“Matching rule quyết định quyền truy cập.”** Không. ACL là lớp riêng.
-- **“Escape DN bằng quy tắc filter.”** Không. RFC 4514 và RFC 4515 có cú pháp khác nhau.
-- **“`findByUid` trong repository bảo đảm UID duy nhất toàn directory.”** Không. DN/search base và chính sách duy nhất cần được thiết kế.
-- **“Gắn `@Attribute` trong Java là tạo attribute type mới.”** Không. Schema do directory quản lý.
-- **“Unit test dùng BasicAttributes thay thế được schema test.”** Không. `BasicAttributes` là đối tượng Java; nó không thực thi matching rule/schema của LDAP server.
+- **“Every LDAP attribute is a String.”** No. Syntaxes include integers, booleans, timestamps, DNs, and binary data; JNDI mappings must also check actual types.
+- **“JNDI returning `String` means the attribute syntax is Directory String.”** No. Many Integer and Generalized Time values are also returned as strings by the provider.
+- **“Directory String is always case-insensitive.”** No. The attribute's equality rule decides.
+- **“`caseIgnoreMatch` is identical to `String.equalsIgnoreCase()`.”** No. LDAP has its own normalization and character-handling rules.
+- **“Having `SYNTAX Integer` guarantees `>=` filters work.”** No. A compatible ordering rule and server support are required.
+- **“SUBSTR is Java `contains()`.”** No. The server executes substring matching according to matching rules and normalization.
+- **“`SINGLE-VALUE` is the same concept as `MUST`.”** No. SINGLE-VALUE limits element count; MUST requires the attribute to be present per object class.
+- **“Matching rules determine access permissions.”** No. ACLs are a separate layer.
+- **“Escape DNs using filter rules.”** No. RFC 4514 and RFC 4515 have different escaping syntaxes.
+- **“`findByUid` in a repository guarantees UID uniqueness across the entire directory.”** No. DNs/search bases and uniqueness policies must be designed explicitly.
+- **“Adding `@Attribute` in Java creates a new attribute type.”** No. The schema is managed by the directory.
+- **“Unit tests using BasicAttributes replace schema tests.”** No. `BasicAttributes` is a Java object; it does not enforce an LDAP server's matching rules or schema.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercise
 
-**Bối cảnh:** ứng dụng Spring Data LDAP lưu người dùng dưới `ou=people,dc=example,dc=org`. Nhóm cần tìm người dùng theo `cn`, thống kê theo `uidNumber` nếu có schema POSIX, và nghiên cứu một thuộc tính tùy chỉnh `appStaffLevel`.
+**Context:** A Spring Data LDAP application stores users under `ou=people,dc=example,dc=org`. The team needs to search users by `cn`, aggregate statistics by `uidNumber` if a POSIX schema is available, and evaluate a custom attribute `appStaffLevel`.
 
-Thực hiện:
+Tasks:
 
-1. Từ `subschemaSubentry`, tìm định nghĩa `cn`, `uid`, `member` và một attribute số đang có trên server. Ghi OID, SYNTAX, EQUALITY, ORDERING, SUBSTR.
-2. So sánh kết quả `(cn=Tran Thi Lan)`, `(cn=tran thi lan)` và `(cn=*Lan*)` trên directory test, giải thích từng matching rule.
-3. Tạo một entry `inetOrgPerson` hợp lệ với `cn`, `sn`, `uid`; thêm một thuộc tính optional chỉ khi schema cho phép.
-4. Nếu server có schema POSIX, tạo fixture `uidNumber` hợp lệ và thử filter ordering; so sánh với kết quả so sánh chuỗi Java để thấy sự khác biệt.
-5. Viết mapper kiểm tra kiểu JNDI trước khi parse số hoặc DN.
-6. Kiểm tra `member` của một group và parse DN bằng `LdapName` thay vì `split(",")`.
-7. Thử query có UID chứa ký tự dấu sao literal; dùng builder và so sánh với việc ghép filter thô.
-8. Nếu có môi trường schema test do quản trị viên cấp, thử định nghĩa `appStaffLevel` như ví dụ với **OID hợp lệ thuộc tổ chức** và auxiliary class cho phép, rồi chạy truy vấn ordering.
-9. Thử thêm hai giá trị vào một attribute SINGLE-VALUE ở directory test và ghi nhận phản hồi.
-10. Viết integration test Spring LDAP xác minh equality và ordering, cùng kiểm thử ACL/search base cho những thuộc tính nhạy cảm.
-11. Giải thích vì sao `@Entry` và `@Attribute` không thay thế schema checking hay matching rule trên server.
+1. From `subschemaSubentry`, locate the definitions of `cn`, `uid`, `member`, and a numeric attribute present on the server. Record their OID, SYNTAX, EQUALITY, ORDERING, and SUBSTR.
+2. Compare the results of `(cn=Tran Thi Lan)`, `(cn=tran thi lan)`, and `(cn=*Lan*)` on a test directory, explaining each matching rule.
+3. Create a valid `inetOrgPerson` entry with `cn`, `sn`, and `uid`; add an optional attribute only when permitted by the schema.
+4. If the server has a POSIX schema, create valid `uidNumber` fixtures and test ordering filters; compare with Java string comparison results to see the difference.
+5. Write a mapper that validates JNDI types before parsing numbers or DNs.
+6. Inspect a group's `member` values and parse DNs using `LdapName` instead of `split(",")`.
+7. Test a query with a UID containing a literal asterisk; use the builder and compare it with raw filter string concatenation.
+8. If an administrator provides a schema test environment, try defining `appStaffLevel` as in the example using a **valid organization-owned OID** and a permitted auxiliary class, then run ordering queries.
+9. Try adding two values to a `SINGLE-VALUE` attribute on the test directory and observe the response.
+10. Write a Spring LDAP integration test verifying equality and ordering, along with ACL/search base checks for sensitive attributes.
+11. Explain why `@Entry` and `@Attribute` do not replace server-side schema checking or matching rules.
 
-**Tiêu chí hoàn thành:** người học phân biệt đúng các tầng schema, đọc được định nghĩa attribute type, chọn phép so phù hợp với matching rule, xử lý đúng kiểu Java và kiểm chứng bằng LDAP server thật.
+**Completion criteria:** you can distinguish schema layers accurately, read attribute type definitions, choose comparisons aligned with matching rules, handle Java types safely, and verify behavior against a real LDAP server.
 
-## 19. Tổng kết và tài liệu tham khảo
+## 19. Summary and References
 
-Đối với mỗi LDAP attribute, cần trả lời ba câu hỏi riêng: **giá trị có syntax nào; server so khớp bằng matching rule nào; entry có được phép mang thuộc tính đó không?** Syntax ảnh hưởng tới dữ liệu hợp lệ, matching rule quyết định semantics tìm kiếm, object class và các ràng buộc schema quyết định tập thuộc tính; ACL quyết định quyền đọc/ghi.
+For every LDAP attribute, answer three separate questions: **what syntax do its values have; what matching rules does the server use to compare them; and is the entry allowed to carry that attribute?** Syntax affects valid values, matching rules govern search semantics, object classes and schema constraints govern the allowed attribute set, and ACLs govern read/write permissions.
 
-Trong Spring Data LDAP, `LdapRepository`, `LdapTemplate` và ODM ánh xạ dữ liệu sang Java nhưng **không thay thế** syntax/matching rule của directory. Hãy xem `attributeTypes` thực tế khi có nghi ngờ; dựng filter qua API an toàn, parse giá trị JNDI có kiểm tra, giữ ranh giới DN và thử bằng directory test độc lập.
+In Spring Data LDAP, `LdapRepository`, `LdapTemplate`, and ODM map data to Java, but **do not replace** the directory's syntaxes and matching rules. Inspect actual `attributeTypes` when in doubt; construct filters through safe APIs, parse JNDI values defensively, respect DN boundaries, and verify against an isolated test directory.
 
-Nguồn tham khảo:
+References:
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): `attributeTypes`, `SYNTAX`, `EQUALITY`, `ORDERING`, `SUBSTR`, `SINGLE-VALUE` và `subschemaSubentry`.
-- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): Directory String, Integer, Generalized Time, Distinguished Name, các matching rule tiêu chuẩn.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp filter, presence, substring, extensible matching và escaping.
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): attribute types thông dụng như `cn`, `sn`, `uid`, `member`.
-- [RFC 2798 — inetOrgPerson](https://www.rfc-editor.org/rfc/rfc2798): object class người dùng và các thuộc tính mở rộng.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ánh xạ ODM, repository và giới hạn thao tác truy vấn.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `LdapQueryBuilder`, mapping JNDI và truy vấn an toàn.
-- [Java SE — javax.naming.directory.Attributes](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attributes.html): API đọc attribute JNDI.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): `attributeTypes`, `SYNTAX`, `EQUALITY`, `ORDERING`, `SUBSTR`, `SINGLE-VALUE`, and `subschemaSubentry`.
+- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): Directory String, Integer, Generalized Time, Distinguished Name, and standard matching rules.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax, presence, substring, extensible matching, and escaping.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): common attribute types such as `cn`, `sn`, `uid`, and `member`.
+- [RFC 2798 — inetOrgPerson](https://www.rfc-editor.org/rfc/rfc2798): user object class and extended attributes.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM mapping, repositories, and query operation limits.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `LdapQueryBuilder`, JNDI mapping, and safe querying.
+- [Java SE — javax.naming.directory.Attributes](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attributes.html): JNDI attribute reading API.

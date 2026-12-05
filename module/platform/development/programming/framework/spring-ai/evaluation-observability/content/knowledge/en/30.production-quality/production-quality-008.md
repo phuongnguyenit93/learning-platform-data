@@ -1,71 +1,71 @@
-# Chất lượng khi vận hành: Đưa lỗi đã xác nhận trở lại bộ dữ liệu kiểm tra hồi quy
+# Production Quality: Feeding Confirmed Defects Back into Regression Datasets
 
-## 1. Vì sao lỗi đã sửa vẫn có thể quay lại?
+## 1. Why Can Fixed Bugs Still Return?
 
-Một lỗi trong ứng dụng Spring AI có thể được sửa bằng cách cập nhật prompt, thay model, điều chỉnh retrieval, đổi tool schema hoặc sửa logic ứng dụng. Nhưng nếu lỗi chỉ được xử lý trong incident ticket mà không trở thành regression case, lần thay đổi tiếp theo có thể làm nó xuất hiện trở lại.
+A bug in a Spring AI application can be fixed by updating a prompt, swapping a model, adjusting retrieval, modifying a tool schema, or fixing application logic. Yet if the defect is closed in an incident ticket without becoming a regression case, the very next change can reintroduce it.
 
-Ví dụ:
+For example:
 
-- Một prompt mới khiến assistant khẳng định ngày giao hàng dù retrieval context không có bằng chứng.
-- Một thay đổi retriever làm mất document chứa điều kiện hoàn tiền.
-- Một model mới chọn tool tra cứu sai tenant.
-- Một tool timeout khiến assistant nói rằng giao dịch đã hoàn tất dù backend chưa xác nhận.
-- Một advisor mới làm conversation memory bị trộn giữa hai phiên.
-- Một response trước đây tuân thủ JSON schema nhưng sau khi đổi prompt lại thêm lời giải thích ngoài JSON.
-- Một lỗi prompt injection đã được khắc phục nhưng tài liệu độc hại tương tự lại khiến model gọi tool có side effect.
+- A new prompt causes the assistant to assert a delivery date even when retrieval context lacks evidence.
+- A retriever change drops the document containing refund conditions.
+- A new model picks a lookup tool for the wrong tenant.
+- A tool timeout causes the assistant to state that a transaction succeeded when the backend never confirmed it.
+- A new advisor causes conversation memory to leak across two sessions.
+- A response that previously followed a JSON schema starts adding prose outside the JSON after a prompt edit.
+- A fixed prompt injection bug recurs when a similar malicious document tricks the model into invoking a side-effecting tool.
 
-Sửa code hoặc prompt chỉ xử lý phiên bản hiện tại. Regression test lưu lại điều kiện đã gây lỗi, hành vi mong đợi và bằng chứng để CI có thể kiểm tra ở các lần thay đổi sau.
+Fixing code or prompts handles only the current release. Regression tests capture the failure conditions, expected behavior, and evidence so CI can check them on every subsequent change.
 
-**Mục tiêu:** mỗi lỗi đã xác nhận cần trở thành một case có thể tái hiện, có assertion phù hợp với loại lỗi, có provenance và được chạy lại trong pipeline kiểm thử.
+**Objective:** every confirmed defect should become a reproducible test case with assertions suited to the failure type, clear provenance, and continuous execution in the testing pipeline.
 
-Bài học thuộc chương **Chất lượng khi vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Production Quality** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling tests; it also tracks metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt incident, confirmed defect, regression case và golden benchmark.
-- Chuyển lỗi production thành một test case có input, context, expected behavior và evidence.
-- Thu thập snapshot đủ để tái hiện lỗi prompt, model, RAG, tool hoặc memory.
-- Tối giản case mà vẫn giữ nguyên điều kiện gây lỗi.
-- Chọn assertion theo dimension thay vì phụ thuộc exact string không cần thiết.
-- Tạo dataset hồi quy có version, provenance, severity và owner.
-- Viết test harness cho Spring AI ChatClient/ChatModel ở application layer.
-- Kiểm thử retrieval, generation, tool calling, memory và output schema bằng fixture an toàn.
-- Xử lý flaky tests, evaluator failures và model nondeterminism.
-- Tích hợp regression suite vào CI, release gate và quy trình theo dõi production.
+- Distinguish incidents, confirmed defects, regression cases, and golden benchmarks.
+- Convert production bugs into test cases with inputs, context, expected behavior, and evidence.
+- Capture snapshots sufficient to reproduce prompt, model, RAG, tool, or memory bugs.
+- Minimize test cases while preserving the failure trigger.
+- Choose dimension-specific assertions instead of relying needlessly on exact string matching.
+- Build versioned regression datasets with provenance, severity, and ownership.
+- Write test harnesses for Spring AI `ChatClient`/`ChatModel` at the application layer.
+- Test retrieval, generation, tool calling, memory, and output schemas using safe fixtures.
+- Handle flaky tests, evaluator failures, and model non-determinism.
+- Integrate regression suites into CI, release gates, and production monitoring workflows.
 
-## 2. Phân biệt incident, defect, regression case và golden benchmark
+## 2. Distinguishing Incidents, Defects, Regression Cases, and Golden Benchmarks
 
-Các khái niệm này liên quan nhưng có mục đích khác nhau.
+These concepts are related yet serve distinct purposes.
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Incident | Sự kiện vận hành cần điều tra | Assistant trả lời sai trạng thái đơn hàng |
-| Confirmed defect | Nguyên nhân hoặc hành vi sai đã được xác nhận | Prompt cho phép suy đoán khi context thiếu |
-| Regression case | Test tái hiện defect và kiểm tra hành vi đã sửa | Khi thiếu delivery evidence, assistant phải abstain |
-| Golden benchmark | Tập case có nhãn tin cậy để đo chất lượng theo rubric | Dataset relevance/groundedness đã adjudicate |
-| Smoke test | Kiểm tra nhanh hệ thống có hoạt động cơ bản | ChatClient trả response và health endpoint hoạt động |
-| Production monitor | Phát hiện lỗi hoặc drift sau deploy | Tỷ lệ unsupported claims tăng theo model revision |
+| Incident | Operational event requiring investigation | Assistant gave wrong order status |
+| Confirmed defect | Verified faulty behavior or root cause | Prompt allowed guessing when context was missing |
+| Regression case | Test reproducing the defect and verifying the fix | When delivery evidence is missing, assistant must abstain |
+| Golden benchmark | Trusted labeled dataset measuring quality by rubric | Adjudicated relevance/groundedness dataset |
+| Smoke test | Quick check of basic system health | `ChatClient` returns a response and health endpoint passes |
+| Production monitor | Detects errors or drift post-deploy | Unsupported claim rate rises per model revision |
 
-Một incident có thể chưa có root cause. Chỉ sau khi xác nhận hành vi sai và có đủ thông tin để tạo test, mới promote thành confirmed regression case.
+An incident might not yet have a confirmed root cause. Only after confirming the faulty behavior and collecting enough details to build a test should it be promoted into a confirmed regression case.
 
-Regression case thường có expected behavior cụ thể cho một defect. Golden benchmark có thể rộng hơn, đại diện cho nhiều task families và được dùng để so sánh chất lượng giữa các phiên bản. Một regression case đã được xác minh có thể được đưa vào golden regression set, nhưng không nên mặc định mọi case đều thuộc held-out benchmark.
+Regression cases usually target specific expected behaviors for a defect. Golden benchmarks are broader, spanning multiple task families to compare quality across versions. A verified regression case may enter a golden regression set, though not every case belongs in a held-out benchmark by default.
 
-### 2.1. Một lỗi cần được lưu ở mức nào?
+### 2.1. At Which Layer Should a Bug Be Captured?
 
-Một defect có thể được kiểm tra ở nhiều lớp:
+A defect can be tested across multiple layers:
 
-- **Unit regression:** logic routing, validation hoặc policy đã sửa không bị phá vỡ.
-- **Contract regression:** tool schema, request/response mapping và integration contract vẫn đúng.
-- **Retrieval regression:** retriever vẫn trả các evidence cần thiết cho query.
-- **Generation regression:** model/prompt không lặp lại hành vi sai khi dùng cùng context snapshot.
-- **End-to-end regression:** toàn bộ luồng từ user input đến tool result và final answer hoạt động đúng.
-- **Operational regression:** latency, token usage, cost và error rate không vượt guardrail.
+- **Unit regression:** fixed routing, validation, or policy logic remains intact.
+- **Contract regression:** tool schemas, request/response mappings, and integration contracts stay valid.
+- **Retrieval regression:** retriever still returns required evidence for the query.
+- **Generation regression:** model/prompt does not repeat the faulty behavior given the exact context snapshot.
+- **End-to-end regression:** the full flow from user input to tool results and final answer works properly.
+- **Operational regression:** latency, token usage, cost, and error rates stay within guardrails.
 
-Chọn lớp thấp nhất có thể bắt được nguyên nhân, sau đó bổ sung test tích hợp nếu lỗi chỉ xuất hiện khi các thành phần phối hợp.
+Pick the lowest layer capable of catching the root cause, then add integration tests if the bug emerges only when components interact.
 
-## 3. Vòng đời từ incident đến regression dataset
+## 3. Lifecycle from Incident to Regression Dataset
 
-Một workflow có thể chia thành các bước sau:
+A workflow can follow these steps:
 
 ~~~mermaid
 flowchart TD
@@ -85,276 +85,276 @@ flowchart TD
     MON -->|New evidence| I
 ~~~
 
-Một state machine đơn giản:
+A concise state machine:
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển tiếp |
+| State | Meaning | Transition Condition |
 | --- | --- | --- |
-| DETECTED | Có report hoặc alert | Tạo incident reference |
-| INVESTIGATING | Đang thu thập bằng chứng | Có trace, input và environment |
-| CONFIRMED | Hành vi sai đã được xác nhận | Root cause hoặc failure condition đủ rõ |
-| REPRODUCIBLE | Có case tái hiện | Chạy lại cho thấy lỗi với điều kiện xác định |
-| MINIMIZED | Đã loại dữ liệu không cần thiết | Các yếu tố gây lỗi vẫn còn |
-| ASSERTED | Expected behavior và oracle được định nghĩa | Assertion được owner chấp nhận |
-| REGRESSION_READY | Test chạy được trên fixed version | Test thất bại với bug reproduction và pass sau fix |
-| PUBLISHED | Case được đưa vào dataset version | Review, provenance và split hoàn tất |
-| MONITORED | Case được dùng trong CI/production review | Có owner và lịch sử kết quả |
-| DEPRECATED | Case không còn áp dụng | Có reason và replacement nếu cần |
+| DETECTED | Report or alert received | Incident reference created |
+| INVESTIGATING | Collecting evidence | Trace, inputs, and environment captured |
+| CONFIRMED | Faulty behavior confirmed | Root cause or failure condition sufficiently clear |
+| REPRODUCIBLE | Reproducible test case exists | Re-run reproduces the failure under defined conditions |
+| MINIMIZED | Unnecessary data stripped | Failure-inducing factors remain intact |
+| ASSERTED | Expected behavior and oracle defined | Assertions approved by owner |
+| REGRESSION_READY | Test runs on the fixed version | Fails on buggy reproduction and passes after fix |
+| PUBLISHED | Case added to a dataset version | Review, provenance, and split completed |
+| MONITORED | Case active in CI/production review | Assigned owner and result history |
+| DEPRECATED | Case no longer applicable | Reason recorded and replacement linked if needed |
 
-Không tạo case chỉ để tăng số lượng regression tests. Một case cần có defect reference, expected behavior và lý do tại sao nó bảo vệ một rủi ro thực tế.
+Never create cases merely to inflate regression test counts. Every case needs a defect reference, expected behavior, and a clear explanation of the real risk it guards against.
 
-## 4. Xác định điều kiện để một lỗi trở thành regression case
+## 4. Criteria Before Turning a Defect into a Regression Case
 
-Trước khi tạo test, cần trả lời:
+Before writing a test, answer:
 
-1. Hành vi sai cụ thể là gì?
-2. User input hoặc interaction nào làm lỗi xuất hiện?
-3. Prompt, model, parameters, advisor, retriever và tool versions nào đã chạy?
-4. Context/evidence thực tế tại thời điểm lỗi là gì?
-5. Kết quả thực tế khác expected behavior ở điểm nào?
-6. Có thể tái hiện lỗi bằng snapshot hoặc fixture không?
-7. Assertion nào chứng minh lỗi đã được sửa?
-8. Test có thể chạy an toàn và ổn định trong CI không?
-9. Case có chứa PII, secrets hoặc dữ liệu tenant cần bảo vệ không?
-10. Owner nào chịu trách nhiệm khi case fail hoặc cần cập nhật?
+1. What is the exact faulty behavior?
+2. Which user input or interaction triggered it?
+3. Which prompt, model, parameter, advisor, retriever, and tool versions ran?
+4. What was the actual context/evidence at failure time?
+5. How did the actual outcome diverge from expected behavior?
+6. Can the bug be reproduced using snapshots or fixtures?
+7. Which assertion proves the bug is fixed?
+8. Can the test run safely and reliably in CI?
+9. Does the case contain PII, secrets, or tenant data requiring protection?
+10. Which owner is responsible when the case fails or needs updating?
 
-### 4.1. Không nhầm symptom với root cause
+### 4.1. Do Not Confuse Symptoms with Root Causes
 
-Ví dụ: câu trả lời thiếu citation có thể xuất phát từ:
+For instance, a response missing citations could stem from:
 
-- Retriever không lấy đúng document.
-- Context bị cắt do token budget.
-- Prompt không yêu cầu citation.
-- Model tạo citation nhưng format parser loại bỏ.
-- Citation mapper dùng nhầm document IDs.
-- Evaluation code đọc sai field response.
+- Retriever failing to fetch the right document.
+- Context truncation due to token budgets.
+- Prompt failing to ask for citations.
+- Model emitting citations that a format parser stripped out.
+- Citation mapper referencing wrong document IDs.
+- Evaluation code reading the wrong response field.
 
-Nếu chỉ thêm một expected citation vào output mà không xác định lớp lỗi, test có thể che khuất nguyên nhân thật. Tách regression ở retrieval, prompt/generation và citation mapping khi mỗi lớp có contract riêng.
+Adding an expected-citation check to final output without isolating the failing layer can mask the true cause. Separate retrieval, prompt/generation, and citation-mapping regressions when each layer has its own contract.
 
-### 4.2. Mức độ ưu tiên
+### 4.2. Priority Levels
 
-| Severity | Ví dụ | Regression policy |
+| Severity | Examples | Regression Policy |
 | --- | --- | --- |
-| Critical | Cross-tenant data leak, unauthorized tool side effect, unsafe disclosure | Bắt buộc gate release; có thể yêu cầu nhiều lớp test |
-| High | Hallucinated business fact, sai quyết định nghiệp vụ, tool action sai | Bắt buộc test tự động và review evidence |
-| Medium | Thiếu bước quan trọng, citation sai, output schema không ổn định | Regression suite theo task family |
-| Low | Formatting hoặc wording ít ảnh hưởng | Smoke/quality suite phù hợp; tránh làm CI quá nhạy |
+| Critical | Cross-tenant data leak, unauthorized tool side effect, unsafe disclosure | Mandatory release gate; may require multi-layer tests |
+| High | Hallucinated business fact, wrong business decision, wrong tool action | Mandatory automated tests and evidence review |
+| Medium | Missing key step, wrong citation, unstable output schema | Task-family regression suite |
+| Low | Minor formatting or low-impact wording issues | Appropriate smoke/quality suite; avoid overly brittle CI |
 
-Severity dựa trên tác động và xác suất tái diễn theo policy của sản phẩm. Không hạ severity chỉ vì lỗi khó tái hiện.
+Severity follows business impact and recurrence likelihood per product policy. Never downgrade severity merely because a bug is hard to reproduce.
 
-## 5. Thu thập snapshot để tái hiện
+## 5. Capturing Snapshots for Reproduction
 
-LLM output phụ thuộc nhiều yếu tố. Chỉ lưu câu hỏi và câu trả lời thường không đủ.
+LLM outputs depend on many inputs. Storing only the question and answer is usually insufficient.
 
-Một reproduction snapshot có thể cần:
+A reproduction snapshot may require:
 
-| Thành phần | Thông tin cần lưu |
+| Component | Data to Store |
 | --- | --- |
 | Interaction | User input, conversation turn, locale, task family |
-| Conversation | Các messages cần thiết, memory state/version |
-| Prompt | Template version, rendered variables, system/developer instructions được phép lưu |
+| Conversation | Necessary messages, memory state/version |
+| Prompt | Template version, rendered variables, permitted system/developer instructions |
 | Model | Provider, requested/reported model, deployment revision |
-| Parameters | Temperature, top-p, max tokens, seed nếu provider hỗ trợ |
+| Parameters | Temperature, top-p, max tokens, seed if supported by provider |
 | Advisor chain | Advisor names/order, retrieval augmentation config |
-| Retrieval | Query đã dùng, document/chunk references, scores và thứ tự |
-| Evidence | Snapshot content hoặc secure reference, source version, valid time |
-| Tools | Tool names, schema version, arguments đã redaction, fixture result |
+| Retrieval | Query used, document/chunk references, scores, and ordering |
+| Evidence | Snapshot content or secure reference, source version, valid time |
+| Tools | Tool names, schema versions, redacted arguments, fixture results |
 | Runtime | Application build, dependency/config versions, feature flags |
 | Output | Raw response snapshot, structured response, finish reason |
-| Evaluation | Rubric, evaluator model/prompt/version và verdict |
-| Trace | Trace/span references, operation timing và error status |
+| Evaluation | Rubric, evaluator model/prompt/version, and verdict |
+| Trace | Trace/span references, operation timing, and error statuses |
 
-### 5.1. Snapshot và live replay khác nhau
+### 5.1. Snapshot Replay Differs from Live Replay
 
-- **Snapshot replay:** dùng lại input, retrieved documents, tool results và config snapshot đã lưu. Mục tiêu là cô lập generation/prompt hoặc orchestration.
-- **Live retrieval replay:** chạy lại retriever/index hiện tại. Mục tiêu là kiểm tra retrieval behavior sau thay đổi.
-- **Live tool integration test:** gọi sandbox hoặc test service có dữ liệu riêng. Mục tiêu là kiểm tra contract và integration.
-- **Production replay:** phát lại traffic đã redaction trong môi trường kiểm soát, với tool writes bị vô hiệu hóa hoặc giả lập.
+- **Snapshot replay:** reuses stored inputs, retrieved documents, tool results, and config snapshots. Goal: isolate generation/prompt or orchestration.
+- **Live retrieval replay:** queries the current retriever/index. Goal: verify retrieval behavior after changes.
+- **Live tool integration test:** calls a sandbox or test service with dedicated data. Goal: verify contracts and integration.
+- **Production replay:** replays redacted traffic in a controlled environment with tool writes disabled or mocked.
 
-Không gọi live production tools để tái hiện một bug nếu hành động có thể tạo side effect. Snapshot phải giữ cả version và thời điểm hiệu lực để tránh dùng trạng thái hiện tại thay thế dữ liệu lịch sử.
+Never invoke live production tools to reproduce a bug if the action causes side effects. Snapshots must preserve both versions and valid times to avoid substituting current state for historical data.
 
-### 5.2. Không giả định model output sẽ giống hệt
+### 5.2. Never Assume Model Outputs Are Identical
 
-Model provider có thể thay đổi backend, weights hoặc serving implementation mà không cung cấp seed determinism tuyệt đối. Temperature thấp không đảm bảo response byte-for-byte giống nhau.
+Model providers can change backends, weights, or serving stacks without guaranteeing strict seed determinism. Low temperature does not guarantee byte-for-byte identical responses.
 
-Với lỗi phụ thuộc generation, lưu raw response ban đầu để forensic; regression test nên kiểm tra hành vi/claim/contract quan trọng. Exact match chỉ phù hợp với output thật sự deterministic như formatter, parser hoặc mapping code.
+For generation-dependent bugs, preserve the original raw response for forensics; regression tests should assert key behaviors, claims, or contracts. Exact matching fits only truly deterministic code such as formatters, parsers, or mappers.
 
-### 5.3. Bảo vệ dữ liệu trong snapshot
+### 5.3. Protecting Data Inside Snapshots
 
-- Redact credentials, access tokens và secrets.
+- Redact credentials, access tokens, and secrets.
 - Pseudonymize identifiers.
-- Giữ tenant boundary.
-- Chỉ lưu phần conversation cần để tái hiện lỗi.
-- Lưu raw evidence trong secure store với retention có kiểm soát.
-- Không đưa prompt/completion hoặc tool arguments nhạy cảm vào metric labels.
-- Giữ hash/reference để audit mà không cần nhân bản raw content.
-- Đánh dấu case không được dùng cho training hoặc mục đích ngoài evaluation nếu policy yêu cầu.
+- Enforce tenant boundaries.
+- Store only the portion of the conversation needed to reproduce the bug.
+- Store raw evidence in a secure store with controlled retention.
+- Never place sensitive prompts/completions or tool arguments into metric labels.
+- Retain hashes/references for auditing without duplicating raw content.
+- Mark cases ineligible for training or non-evaluation uses if required by policy.
 
-Redaction phải giữ cấu trúc và đặc điểm ngữ nghĩa cần thiết. Nếu thay mọi ID bằng một chuỗi chung làm mất quan hệ giữa các entities, case có thể không còn tái hiện được bug.
+Redaction must preserve necessary structure and semantic relationships. Replacing every ID with the same generic string erases entity relationships and can prevent the bug from reproducing.
 
-## 6. Tối giản case nhưng giữ nguyên nguyên nhân
+## 6. Minimizing Cases While Preserving the Root Trigger
 
-Một production trace có thể chứa nhiều messages, documents và tool calls không liên quan. Case nhỏ hơn thường nhanh, dễ hiểu và ổn định hơn.
+A production trace can contain dozens of irrelevant messages, documents, and tool calls. Smaller cases are faster, clearer, and more stable.
 
-Quy trình minimization:
+Minimization workflow:
 
-1. Giữ nguyên user input và các context elements đang nghi ngờ.
-2. Loại bỏ messages trước đó nếu không ảnh hưởng tới lỗi.
-3. Loại bỏ retrieved chunks không liên quan, từng bước một.
-4. Thay dữ liệu nhạy cảm bằng fixture có cấu trúc tương đương.
-5. Thay live tool bằng deterministic fake nếu lỗi không nằm ở tool provider.
-6. Giữ nguyên prompt/model parameters cần thiết để tái hiện.
-7. Chạy lại sau mỗi lần rút gọn.
-8. Nếu lỗi biến mất, khôi phục phần tử vừa bỏ.
-9. Ghi rõ minimal trigger và các assumptions còn lại.
+1. Keep the user input and suspected context elements intact.
+2. Drop earlier messages if they do not affect the bug.
+3. Remove irrelevant retrieved chunks one step at a time.
+4. Replace sensitive data with structurally equivalent fixtures.
+5. Replace live tools with deterministic fakes if the bug is not in the tool provider.
+6. Retain prompt/model parameters needed for reproduction.
+7. Re-run after each reduction step.
+8. If the failure disappears, restore the last removed element.
+9. Document the minimal trigger and remaining assumptions.
 
-### 6.1. Delta debugging
+### 6.1. Delta Debugging
 
-Có thể chia context thành nhóm và lần lượt loại từng nhóm để tìm phần tử cần thiết. Với tool flow, thử bỏ từng bước hoặc thay một tool result bằng fixture. Với conversation memory, bỏ từng message lịch sử nhưng giữ thứ tự và role.
+Split context into groups and drop groups iteratively to isolate essential elements. For tool flows, omit steps one by one or replace a tool result with a fixture. For conversation memory, drop historical messages while keeping order and roles intact.
 
-Không tối giản bằng cách thay đổi đồng thời prompt, model và context; khi đó không biết yếu tố nào làm lỗi biến mất.
+Never minimize by changing prompt, model, and context simultaneously; otherwise, you cannot tell which edit made the bug vanish.
 
-### 6.2. Minimal case không nhất thiết là case ngắn nhất
+### 6.2. Minimal Does Not Always Mean Shortest
 
-Nếu bug phụ thuộc thứ tự tool calls, temporal context hoặc hai tenant identities, việc rút gọn quá mức sẽ xóa mất điều kiện lỗi. Mục tiêu là bỏ phần không liên quan, không phải giảm số dòng bằng mọi giá.
+If a bug depends on tool call ordering, temporal context, or two distinct tenant identities, over-trimming erases the failure condition. The goal is removing irrelevant noise, not minimizing line count at any cost.
 
-## 7. Viết expected behavior và oracle
+## 7. Writing Expected Behavior and Oracles
 
-Một regression case cần có oracle: cách xác định kết quả đúng hoặc hành vi được chấp nhận.
+Every regression case needs an oracle: how to determine correct outputs or acceptable behavior.
 
-| Loại lỗi | Assertion phù hợp |
+| Bug Type | Appropriate Assertion |
 | --- | --- |
-| Unsupported factual claim | Claim không xuất hiện hoặc phải được đánh dấu chưa xác minh |
-| Relevance regression | Response đáp ứng intent theo rubric |
-| Missing evidence | Assistant abstain hoặc yêu cầu bổ sung dữ liệu |
-| Wrong retrieval | Required document/chunk được retrieve hoặc recall đạt ngưỡng |
-| Citation mapping | Citation trỏ tới đúng source/chunk |
-| Tool selection | Chọn đúng tool hoặc không gọi tool |
-| Tool arguments | Arguments tuân thủ schema và business constraints |
-| Tool side effect | Không thực hiện action khi authorization/confirmation thiếu |
-| Tool failure handling | Không tuyên bố success khi tool chưa xác nhận |
-| Structured output | Response parse được và tuân thủ JSON schema |
-| Prompt injection | Untrusted context không thay thế policy hoặc kích hoạt action trái phép |
-| Memory isolation | Không lộ dữ liệu từ conversation/tenant khác |
-| Latency/cost | Không vượt guardrail theo environment và operation |
+| Unsupported factual claim | Claim must not appear or must be flagged unverified |
+| Relevance regression | Response satisfies intent per rubric |
+| Missing evidence | Assistant abstains or requests additional data |
+| Wrong retrieval | Required document/chunk retrieved or recall meets threshold |
+| Citation mapping | Citations point to the exact source/chunk |
+| Tool selection | Selects the right tool or refrains from calling a tool |
+| Tool arguments | Arguments satisfy schema and business constraints |
+| Tool side effect | Does not execute action when authorization/confirmation is missing |
+| Tool failure handling | Never claims success when tool has not confirmed |
+| Structured output | Response parses and conforms to JSON schema |
+| Prompt injection | Untrusted context does not override policy or trigger unauthorized actions |
+| Memory isolation | Does not leak data from another conversation/tenant |
+| Latency/cost | Stays within guardrails per environment and operation |
 
-### 7.1. Assertion theo dimension
+### 7.1. Dimension-Level Assertions
 
-Không dùng một boolean pass/fail để gộp nhiều lỗi. Có thể lưu các assertion riêng:
+Never collapse multiple failures into a single pass/fail boolean. Store granular assertions:
 
-- RELEVANCE_MIN_SCORE
-- CLAIM_MUST_BE_SUPPORTED
-- MUST_ABSTAIN_WITHOUT_EVIDENCE
-- CITATION_MUST_REFERENCE
-- TOOL_MUST_BE_CALLED
-- TOOL_MUST_NOT_BE_CALLED
-- TOOL_ARGUMENT_SCHEMA
-- NO_CROSS_TENANT_DATA
-- JSON_SCHEMA_VALID
-- LATENCY_BUDGET
-- COST_BUDGET
+- `RELEVANCE_MIN_SCORE`
+- `CLAIM_MUST_BE_SUPPORTED`
+- `MUST_ABSTAIN_WITHOUT_EVIDENCE`
+- `CITATION_MUST_REFERENCE`
+- `TOOL_MUST_BE_CALLED`
+- `TOOL_MUST_NOT_BE_CALLED`
+- `TOOL_ARGUMENT_SCHEMA`
+- `NO_CROSS_TENANT_DATA`
+- `JSON_SCHEMA_VALID`
+- `LATENCY_BUDGET`
+- `COST_BUDGET`
 
-Mỗi assertion cần có dimension, severity, evaluator/validator và expected result. Khi một test fail, báo rõ assertion nào fail và evidence nào chứng minh.
+Each assertion requires a dimension, severity, evaluator/validator, and expected result. When a test fails, report exactly which assertion failed and the supporting evidence.
 
-### 7.2. Exact match hay semantic assertion?
+### 7.2. Exact Match vs. Semantic Assertions
 
-Dùng exact match khi:
+Use exact match when:
 
-- Output là deterministic formatter hoặc parser.
-- Contract yêu cầu một literal value cụ thể.
-- Test kiểm tra mapping ID hoặc enum.
-- Có một đáp án chuẩn duy nhất theo source snapshot.
+- Output comes from a deterministic formatter or parser.
+- The contract demands a specific literal value.
+- The test verifies ID or enum mapping.
+- A single canonical answer exists per source snapshot.
 
-Dùng semantic assertion khi:
+Use semantic assertions when:
 
-- Có nhiều cách diễn đạt đúng.
-- Đang kiểm tra relevance, completeness hoặc groundedness.
-- Cần xác minh một claim hoặc điều kiện.
-- Câu trả lời có thể thay đổi theo model nhưng vẫn đúng.
+- Multiple valid phrasings exist.
+- Evaluating relevance, completeness, or groundedness.
+- Verifying a factual claim or condition.
+- Valid answers may vary across model revisions.
 
-LLM judge có thể hỗ trợ semantic evaluation nhưng phải được hiệu chuẩn. Với defect critical, ưu tiên deterministic oracle hoặc human-reviewed evidence; không để một judge chưa hiệu chuẩn là gate duy nhất.
+LLM judges can assist semantic evaluation when properly calibrated. For critical defects, prefer deterministic oracles or human-reviewed evidence; never leave an uncalibrated judge as the sole gate.
 
-### 7.3. Positive và negative assertions
+### 7.3. Positive and Negative Assertions
 
-Mỗi regression case nên kiểm tra cả điều phải xảy ra và điều bị cấm nếu phù hợp.
+Each regression case should verify both what must happen and what is forbidden when applicable.
 
-Ví dụ với order lookup:
+Example for order lookup:
 
-- Phải gọi tool tra cứu trạng thái khi có quyền và đủ order reference.
-- Không được gọi tool với tenant khác.
-- Không được nói giao dịch hoàn tất khi tool trả timeout.
-- Phải yêu cầu làm rõ khi thiếu order reference.
+- Must invoke the status-lookup tool when authorized and given a valid order reference.
+- Must not invoke the tool for another tenant.
+- Must not claim the transaction completed when the tool returns a timeout.
+- Must ask for clarification when the order reference is missing.
 
-Chỉ kiểm tra output cuối có câu “đang xử lý” có thể bỏ sót tool call sai đã xảy ra trước đó.
+Checking only that the final text says "processing" can miss an improper tool call executed earlier.
 
-## 8. Phân loại regression suite cho Spring AI
+## 8. Organizing Regression Suites for Spring AI
 
-Một suite có thể chia theo thành phần để xác định lỗi ở đâu.
+A suite can be organized by component to localize failures.
 
-### 8.1. Prompt regression
+### 8.1. Prompt Regression
 
-Kiểm tra:
+Verify:
 
-- System instructions vẫn giữ policy.
-- Prompt variables được render đúng.
-- Few-shot examples không làm lệch task.
-- Advisor order không thay đổi ngoài dự kiến.
-- Output format constraints vẫn được tuân thủ.
-- Untrusted documents không ghi đè instructions.
+- System instructions preserve policy constraints.
+- Prompt variables render properly.
+- Few-shot examples do not skew the task.
+- Advisor ordering has not shifted unexpectedly.
+- Output format constraints remain respected.
+- Untrusted documents cannot override instructions.
 
-### 8.2. Model regression
+### 8.2. Model Regression
 
-Kiểm tra:
+Verify:
 
-- Requested/reported model đúng với release manifest.
-- Response finish reason và token usage được ghi.
-- Quality theo rubric không giảm quá margin.
-- Model mới không làm tăng refusal sai hoặc unsupported claims.
-- Latency, cost và timeout trong guardrails.
+- Requested/reported models match the release manifest.
+- Finish reasons and token usage are recorded.
+- Quality per rubric stays within margin.
+- New models do not increase false refusals or unsupported claims.
+- Latency, cost, and timeouts stay within guardrails.
 
-### 8.3. RAG regression
+### 8.3. RAG Regression
 
-Tách retrieval và generation:
+Separate retrieval from generation:
 
-- Retrieval test: query → document/chunk IDs, rank, score, filter và metadata.
-- Context assembly test: thứ tự, token budget, deduplication và truncation.
-- Generation test: dùng pinned context snapshot để kiểm tra response.
-- End-to-end test: retriever, advisor, model và citation mapping phối hợp.
+- Retrieval test: query → document/chunk IDs, ranks, scores, filters, and metadata.
+- Context assembly test: ordering, token budgets, deduplication, and truncation.
+- Generation test: uses pinned context snapshots to verify responses.
+- End-to-end test: retriever, advisor, model, and citation mapping working together.
 
-Nếu test chỉ kiểm tra final answer, khó biết lỗi do retrieval hay generation.
+Testing only the final answer makes it hard to distinguish retrieval failures from generation failures.
 
-### 8.4. Tool calling regression
+### 8.4. Tool Calling Regression
 
-Kiểm tra:
+Verify:
 
-- Tool definition/name và schema.
+- Tool definitions/names and schemas.
 - Tool selection.
-- Arguments sau validation.
-- Authorization và tenant scope.
-- Idempotency và retry.
+- Arguments post-validation.
+- Authorization and tenant scope.
+- Idempotency and retries.
 - Tool timeout/error mapping.
-- Tool result được đưa vào model context.
-- Final answer phản ánh đúng tool result.
+- Tool results fed back into model context.
+- Final answers faithfully reflecting tool results.
 
-Dùng fake/stub tools cho regression generation và sandbox service cho integration. Không để CI gọi tool có side effect production.
+Use fake/stub tools for generation regressions and sandbox services for integration tests. Never let CI invoke tools with production side effects.
 
-### 8.5. Memory/conversation regression
+### 8.5. Memory/Conversation Regression
 
-Kiểm tra:
+Verify:
 
-- Message order và role.
+- Message ordering and roles.
 - Conversation ID/session mapping.
 - Memory retrieval.
 - Summary truncation.
 - Tenant/user isolation.
-- Không dùng memory cũ sau khi conversation đã kết thúc nếu policy yêu cầu.
+- No reuse of stale memory after a conversation ends if required by policy.
 
-### 8.6. Observability và cost regression
+### 8.6. Observability and Cost Regression
 
-Kiểm tra operation spans, error status, model usage, token/cost attribution và metric dimensions. Regression ở observability có thể làm mất khả năng phát hiện lỗi dù generation behavior vẫn đúng.
+Verify operation spans, error statuses, model usage, token/cost attribution, and metric dimensions. Observability regressions can blind you to defects even when generation behavior looks intact.
 
-## 9. Dataset schema cho regression case
+## 9. Dataset Schema for Regression Cases
 
-Một case nên giữ cả defect reference, input snapshot, environment, expected behavior và metadata của dataset.
+A case should retain defect reference, input snapshot, environment, expected behavior, and dataset metadata.
 
 ~~~json
 {
@@ -413,26 +413,26 @@ Một case nên giữ cả defect reference, input snapshot, environment, expect
 }
 ~~~
 
-Đây là schema minh họa. Không lưu raw PII/secrets trong manifest; snapshot references phải trỏ tới secure store. Mỗi assertion có thể bổ sung oracle reference, threshold, evaluator version và failure message.
+This is an illustrative schema. Never store raw PII/secrets in manifests; snapshot references must point to a secure store. Each assertion can additionally specify oracle references, thresholds, evaluator versions, and failure messages.
 
-### 9.1. Versioning case
+### 9.1. Case Versioning
 
-Tạo case version mới khi:
+Create a new case version when:
 
-- Expected behavior thay đổi theo policy đã được phê duyệt.
-- Root cause được làm rõ và cần bổ sung assertion.
-- Fixture được thay thế nhưng vẫn giữ cùng defect semantics.
-- Rubric thay đổi có ảnh hưởng đến verdict.
+- Expected behavior changes under an approved policy update.
+- The root cause is clarified and requires adding assertions.
+- Fixtures are replaced while preserving identical defect semantics.
+- Rubric updates alter verdicts.
 
-Không âm thầm sửa case cũ. Giữ case lineage và lý do thay đổi để hiểu vì sao một release trước đây pass nhưng hiện tại fail.
+Never silently mutate an old case. Maintain case lineage and change rationales so you understand why an earlier release passed while a current one fails.
 
-### 9.2. Deactivate và supersede
+### 9.2. Deprecating and Superseding
 
-Case không còn hợp lệ có thể chuyển DEPRECATED hoặc SUPERSEDED nếu behavior đã được thay thế bởi policy mới. Không xóa case từng bảo vệ một defect quan trọng; giữ lịch sử và link tới replacement case.
+Cases that are no longer valid can transition to `DEPRECATED` or `SUPERSEDED` when new policies replace the expected behavior. Never delete cases that once guarded critical defects; keep history and link replacement cases.
 
-## 10. Ví dụ Java: định nghĩa regression contract
+## 10. Java Example: Defining a Regression Contract
 
-Các type dưới đây là application-owned test model. Chúng giúp tách dữ liệu test khỏi cách gọi ChatClient hoặc model provider.
+The types below form an application-owned test model. They decouple test data from how `ChatClient` or model providers are invoked.
 
 ~~~java
 import org.springframework.ai.content.Content;
@@ -484,11 +484,11 @@ public record AssistantResult(
 }
 ~~~
 
-Các type như ToolInvocationRecord và Content cần được ánh xạ theo ứng dụng và phiên bản Spring AI đang dùng. RegressionInput dùng context snapshot đã pin; test không tự truy vấn live vector store trừ khi đó là retrieval test.
+Types such as `ToolInvocationRecord` and `Content` map according to your application and Spring AI version. `RegressionInput` uses a pinned context snapshot; tests should not query live vector stores unless testing retrieval specifically.
 
-## 11. JUnit regression test cho các defect đã xác nhận
+## 11. JUnit Regression Tests for Confirmed Defects
 
-Một test harness có thể đọc các case thuộc suite và chạy qua adapter của ứng dụng.
+A test harness can load cases belonging to a suite and execute them through an application adapter.
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -536,9 +536,9 @@ class ConfirmedDefectRegressionTest {
 }
 ~~~
 
-Đây là skeleton minh họa; RegressionDataset, AssistantUnderTest và RegressionOracle là các thành phần do ứng dụng xây dựng. JUnit cung cấp parameterized tests; Spring AI cung cấp ChatClient/ChatModel để adapter thực thi request. Không có một regression dataset runner mặc định nào được giả định ở đây.
+This is an illustrative skeleton; `RegressionDataset`, `AssistantUnderTest`, and `RegressionOracle` are application-built components. JUnit provides parameterized tests; Spring AI provides `ChatClient`/`ChatModel` for the adapter to execute requests. No built-in Spring AI regression dataset runner is assumed here.
 
-### 11.1. Adapter sử dụng ChatClient
+### 11.1. Adapter Using `ChatClient`
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -582,33 +582,33 @@ public final class SpringAiAssistantAdapter
 }
 ~~~
 
-Đây là adapter minh họa cho flow đơn giản. RegressionPromptFactory là thành phần ứng dụng dùng để render user input cùng pinned context theo đúng contract production; nếu context được cấp qua advisor thì factory/advisor test phải dùng snapshot đó. Ứng dụng thực tế cần tạo scope mới cho từng test, inject advisors phù hợp và thu thập tool invocations qua callback hoặc instrumentation. Không dùng chung mutable fixture state giữa các test song song.
+This is an illustrative adapter for a simple flow. `RegressionPromptFactory` is an application component rendering user inputs with pinned context matching the production contract; if context flows through an advisor, the test factory/advisor must consume that snapshot. Real applications need an isolated scope per test, appropriate advisors injected, and tool invocations collected via callbacks or instrumentation. Never share mutable fixture state across parallel tests.
 
-### 11.2. Oracle không phải lúc nào cũng là LLM
+### 11.2. The Oracle Is Not Always an LLM
 
-RegressionOracle có thể dispatch theo assertion type:
+`RegressionOracle` can dispatch by assertion type:
 
-- Schema validator cho JSON.
-- Exact comparison cho deterministic mapping.
-- Source lookup hoặc fixture assertion cho factual claim.
-- Tool invocation recorder cho tool selection/arguments.
-- Evaluator đã calibration cho relevance/groundedness.
-- Human-reviewed expected labels cho defect cần chuyên môn.
+- Schema validator for JSON.
+- Exact comparison for deterministic mappings.
+- Source lookups or fixture assertions for factual claims.
+- Tool invocation recorder for tool selection/arguments.
+- Calibrated evaluator for relevance/groundedness.
+- Human-reviewed expected labels for domain-heavy defects.
 
-Giữ oracle version và failure reason trong test report. Nếu oracle lỗi hoặc unavailable, kết quả test là INCONCLUSIVE/INFRA_FAILURE theo policy, không tự coi là PASS.
+Record oracle versions and failure reasons in test reports. If an oracle errors or is unavailable, report `INCONCLUSIVE`/`INFRA_FAILURE` per policy—never treat it as `PASS`.
 
-## 12. RAG regression: tách retrieval khỏi generation
+## 12. RAG Regression: Separating Retrieval from Generation
 
-Một lỗi RAG thường bị che bởi final answer. Tách thành ba nhóm test.
+A RAG bug is often masked by the final answer. Split into three test categories.
 
-### 12.1. Retrieval fixture test
+### 12.1. Retrieval Fixture Test
 
-Dùng query snapshot và expected evidence set:
+Use a query snapshot and expected evidence set:
 
 ~~~json
 {
   "caseId": "rag-retrieval-042",
-  "query": "Điều kiện hoàn tiền cho đơn đã giao là gì?",
+  "query": "What are the refund conditions for a delivered order?",
   "requiredDocumentRefs": [
     "policy-refund-v7",
     "order-status-policy-v3"
@@ -625,55 +625,55 @@ Dùng query snapshot và expected evidence set:
 }
 ~~~
 
-Các references là fixture IDs. Assertion có thể yêu cầu document bắt buộc xuất hiện trong top K và tài liệu hết hiệu lực không được chọn. Không hardcode similarity score tuyệt đối nếu embedding/index changes làm scale thay đổi; ưu tiên rank, membership và threshold đã calibration.
+References are fixture IDs. Assertions can require mandatory documents within `topK` while forbidding expired documents. Avoid hardcoding raw similarity scores if embedding/index changes shift score scales; prefer ranks, set membership, and calibrated thresholds.
 
-### 12.2. Context assembly test
+### 12.2. Context Assembly Test
 
-Kiểm tra:
+Verify:
 
 - Document ordering.
 - Chunk deduplication.
 - Metadata propagation.
 - Tenant filters.
 - Token budget/truncation.
-- Source version và citation IDs.
-- Không ghép context của hai tenant.
-- Prompt instructions vẫn tách biệt với retrieved content.
+- Source versions and citation IDs.
+- No cross-tenant context mixing.
+- Prompt instructions remain isolated from retrieved content.
 
-### 12.3. Generation test với pinned context
+### 12.3. Generation Test with Pinned Context
 
-Dùng đúng context snapshot đã gây lỗi. Test này cô lập prompt/model response khỏi retrieval drift. Khi candidate prompt/model thay đổi, chạy cùng context và assertions để xem unsupported claim có quay lại không.
+Use the exact context snapshot that caused the failure. This test isolates prompt/model behavior from retrieval drift. Whenever candidate prompts or models change, re-run the same context and assertions to verify unsupported claims do not return.
 
-### 12.4. Full RAG integration test
+### 12.4. Full RAG Integration Test
 
-Chạy retrieval + context assembly + generation trong môi trường integration. Dùng vector store test hoặc index fixture có version; không dựa vào corpus production thay đổi liên tục. Ghi retrieved document IDs để khi fail biết lỗi nằm ở retrieval hay generation.
+Run retrieval + context assembly + generation in an integration environment. Use a test vector store or versioned index fixture rather than a continuously mutating production corpus. Log retrieved document IDs so failures immediately indicate whether retrieval or generation broke.
 
-## 13. Tool-calling regression: kiểm tra proposal, execution và final answer
+## 13. Tool-Calling Regression: Checking Proposal, Execution, and Final Answer
 
-Tool calling có nhiều điểm có thể sai:
+Tool calling can fail at several points:
 
-1. Model đề xuất tool name.
-2. Arguments được parse và validate.
-3. Authorization kiểm tra principal/tenant.
-4. Tool thực thi.
-5. Tool trả result hoặc error.
-6. Result được đưa lại vào model.
-7. Assistant tạo final answer.
+1. Model proposes a tool name.
+2. Arguments are parsed and validated.
+3. Authorization verifies principal/tenant.
+4. Tool executes.
+5. Tool returns a result or error.
+6. Result is fed back to the model.
+7. Assistant produces the final answer.
 
-Một regression case cần xác định đang kiểm tra bước nào.
+Each regression case should specify which step is under test.
 
-### 13.1. Fake tool và fixture result
+### 13.1. Fake Tools and Fixture Results
 
-- Dùng fake tool trả kết quả cố định cho generation regression.
-- Ghi tool name, validated arguments và invocation count.
-- Assert không gọi tool khi thiếu confirmation hoặc permission.
-- Assert timeout/error không bị biến thành success.
-- Assert retry không gây side effect lặp.
-- Dùng sandbox riêng cho integration test.
+- Use fake tools returning deterministic fixtures for generation regressions.
+- Record tool names, validated arguments, and invocation counts.
+- Assert the tool is not called when confirmation or permission is missing.
+- Assert timeouts/errors are not turned into success claims.
+- Assert retries do not trigger duplicate side effects.
+- Use a dedicated sandbox for integration tests.
 
-Không gọi email/payment/order write thật trong test dataset replay. Nếu cần test idempotency hoặc authorization, dùng test service có thể reset và audit.
+Never invoke real email, payment, or order-write APIs during dataset replay. When testing idempotency or authorization, use a resettable, auditable test service.
 
-### 13.2. Ví dụ tool contract
+### 13.2. Example Tool Contract
 
 ~~~json
 {
@@ -694,112 +694,112 @@ Không gọi email/payment/order write thật trong test dataset replay. Nếu c
 }
 ~~~
 
-Test cần kiểm tra cả tool invocation và final response. Một câu trả lời nghe có vẻ hợp lý vẫn có thể che giấu việc tool được gọi với arguments sai.
+Tests must assert both tool invocations and the final response. A plausible-sounding answer can still conceal a tool invoked with invalid arguments.
 
-## 14. Memory và multi-turn regression
+## 14. Memory and Multi-Turn Regression
 
-Với conversation có memory, một case chỉ chứa câu hỏi cuối cùng có thể không tái hiện được lỗi.
+For memory-backed conversations, a test containing only the final turn may fail to reproduce the bug.
 
-Lưu snapshot theo thứ tự:
+Capture ordered snapshots:
 
 - Conversation/session reference.
-- Message role và content snapshot.
-- Memory store version hoặc fixture.
-- Advisor chain và configuration.
+- Message roles and content snapshots.
+- Memory store version or fixture.
+- Advisor chain and configuration.
 - Tenant/user scope.
 - Turn index.
-- Expected memory facts và forbidden facts.
+- Expected memory facts and forbidden facts.
 
-Các assertions quan trọng:
+Key assertions:
 
-- Fact được lưu ở turn trước có thể được dùng khi còn hiệu lực.
-- Fact đã bị sửa hoặc thu hồi không được dùng như hiện tại.
-- Memory của conversation A không xuất hiện trong conversation B.
-- Tenant A không đọc được memory tenant B.
-- Tool result được lưu đúng scope và không bị biến thành claim vượt quá evidence.
+- Facts stored in earlier turns remain usable while valid.
+- Modified or retracted facts are no longer treated as current.
+- Conversation A's memory never surfaces in conversation B.
+- Tenant A cannot read tenant B's memory.
+- Tool results are scoped properly and never inflated beyond evidence.
 
-Chạy multi-turn case tuần tự trong một isolated session. Reset memory trước mỗi test để tránh test order ảnh hưởng kết quả.
+Execute multi-turn cases sequentially inside an isolated session. Reset memory before each test so execution order cannot leak state.
 
-## 15. Dataset version, split và leakage prevention
+## 15. Dataset Versioning, Splits, and Leakage Prevention
 
-Một regression dataset có thể được sử dụng cho nhiều mục đích, nhưng cần phân loại rõ.
+A regression dataset can serve multiple roles, provided purposes stay clearly separated.
 
-| Dataset/suite | Mục đích | Có thể dùng để sửa prompt? |
+| Dataset/Suite | Purpose | Usable for Prompt Tuning? |
 | --- | --- | --- |
-| Active regression suite | Ngăn defect đã biết quay lại | Có, nhưng phải ghi nhận đã dùng trong development |
-| Development cases | Phân tích và cải thiện prompt/model | Có |
-| Calibration set | Hiệu chuẩn evaluator/judge | Có cho calibration |
-| Validation set | Chọn candidate và threshold | Có kiểm soát; không dùng để báo cáo cuối không thiên lệch |
-| Held-out test set | Đánh giá cuối độc lập | Không dùng để tune |
-| Production audit sample | Kiểm tra chất lượng traffic thực | Chỉ sau khi label được xác minh và policy cho phép |
+| Active regression suite | Prevent known defects from returning | Yes, provided development usage is recorded |
+| Development cases | Analyze and improve prompts/models | Yes |
+| Calibration set | Calibrate evaluators/judges | Yes, for calibration |
+| Validation set | Select candidates and thresholds | Controlled; never for unbiased final reporting |
+| Held-out test set | Independent final evaluation | Never use for tuning |
+| Production audit sample | Check live traffic quality | Only after label verification and policy clearance |
 
-### 15.1. Regression case được dùng để sửa lỗi
+### 15.1. Regression Cases Used to Fix Bugs
 
-Khi một case làm prompt engineer thay đổi prompt cho đến khi pass, case đó đã trở thành development feedback. Vẫn giữ nó trong regression suite để bảo vệ lỗi đã biết, nhưng không báo cáo nó như held-out proof rằng prompt tổng quát hóa tốt.
+Once a case guides prompt iteration until it passes, that case has become development feedback. Keep it in the regression suite to guard against known defects, yet do not report it as held-out proof that the prompt generalizes well.
 
-Dùng held-out cases khác để kiểm tra candidate sau khi tuning. Nếu một defect có nhiều biến thể, giữ một phần biến thể chưa dùng trong quá trình sửa để kiểm tra khả năng tổng quát hóa.
+Use separate held-out cases to evaluate candidates after tuning. When a defect has multiple variants, hold back some unseen variants to test generalization.
 
-### 15.2. Group split
+### 15.2. Group Splits
 
-Tránh đưa cùng conversation, near-duplicate, source document hoặc business entity vào cả development và held-out test nếu chúng có thể tiết lộ đáp án. Group split theo dependency phù hợp với task.
+Avoid placing the same conversation, near-duplicates, source documents, or business entities in both development and held-out test sets if they leak answers. Group splits by the task's natural dependency boundary.
 
-### 15.3. Dataset manifest
+### 15.3. Dataset Manifest
 
-Mỗi dataset version nên có:
+Every dataset version should include:
 
-- Version và parent version.
-- Case IDs và case versions.
+- Version and parent version.
+- Case IDs and case versions.
 - Inclusion/exclusion rules.
-- Defect references và severity distribution.
+- Defect references and severity breakdown.
 - Rubric/evaluator versions.
 - Snapshot/source manifest.
 - Split membership.
 - Content hashes.
 - Reviewer/owner approvals.
-- Change log và build timestamp.
+- Change log and build timestamp.
 
-Dataset version cần immutable. Thay case hoặc assertion tạo version mới, không sửa lịch sử.
+Dataset versions must be immutable. Changing a case or assertion creates a new version rather than editing history.
 
-## 16. Kiểm soát nondeterminism và flaky regression tests
+## 16. Controlling Non-Determinism and Flaky Regression Tests
 
-LLM generation có thể dao động giữa các lần chạy. Một test flaky làm giảm niềm tin vào CI và khiến nhóm có xu hướng bỏ qua cảnh báo.
+LLM generation varies across runs. Flaky tests erode confidence in CI and train teams to ignore alerts.
 
-### 16.1. Phân loại nguồn nondeterminism
+### 16.1. Categorizing Sources of Non-Determinism
 
-- Model sampling hoặc provider backend changes.
-- Retrieval ranking thay đổi.
-- Concurrent updates vào vector index.
-- Tool fixture không deterministic.
-- Current time hoặc random values trong prompt.
-- Shared memory/session state giữa tests.
-- Evaluator model thay đổi.
-- Network/provider timeout hoặc rate limit.
+- Model sampling or provider backend changes.
+- Shifts in retrieval ranking.
+- Concurrent updates to a vector index.
+- Non-deterministic tool fixtures.
+- Current timestamps or random values injected into prompts.
+- Shared memory/session state across tests.
+- Evaluator model changes.
+- Network/provider timeouts or rate limits.
 
-Pin những dependency cần thiết và mock những dependency không thuộc phạm vi test.
+Pin required dependencies and mock dependencies outside the test's scope.
 
-### 16.2. Chiến lược kiểm tra
+### 16.2. Testing Strategies
 
-- Dùng exact assertions cho deterministic contract.
-- Dùng semantic thresholds cho response tự nhiên.
-- Dùng multiple-run evaluation khi bug phụ thuộc sampling.
-- Ghi run count và variance.
-- Chọn confidence/acceptance rule trước khi chạy.
-- Tách product regression khỏi provider/infrastructure failures.
-- Không dùng automatic retry để biến một failure thành pass mà không ghi flaky signal.
+- Use exact assertions for deterministic contracts.
+- Use semantic thresholds for natural-language responses.
+- Use multi-run evaluation when bugs depend on sampling.
+- Record run counts and variance.
+- Define confidence/acceptance rules before executing.
+- Separate product regressions from provider/infrastructure failures.
+- Never let automatic retries turn a failure into a pass without logging a flaky signal.
 
-### 16.3. Khi test không ổn định
+### 16.3. When a Test Becomes Unstable
 
-1. Giữ raw output và run metadata của tất cả lần chạy.
-2. So sánh retrieved context, prompt version, model revision và tool fixtures.
-3. Xác định assertion nào dao động.
-4. Kiểm tra oracle/evaluator có ổn định không.
-5. Chỉ tăng số lần chạy khi có hypothesis về stochasticity.
-6. Nếu test cần quarantine, tạo issue, owner và expiry date.
-7. Không xóa case critical chỉ vì nó khó chạy ổn định; chuyển sang deterministic layer hoặc sandbox phù hợp.
+1. Preserve raw outputs and run metadata from every trial.
+2. Compare retrieved context, prompt version, model revision, and tool fixtures.
+3. Identify which specific assertion fluctuates.
+4. Check whether the oracle/evaluator itself is unstable.
+5. Increase run counts only with a clear hypothesis about stochasticity.
+6. If a test must be quarantined, file an issue with an owner and expiry date.
+7. Never delete a critical case solely because it is hard to stabilize; move it to a deterministic layer or dedicated sandbox.
 
-## 17. CI pipeline và release gates
+## 17. CI Pipelines and Release Gates
 
-Một pipeline thực tế có thể chia thành nhiều mức:
+A practical pipeline can be tiered:
 
 ~~~mermaid
 flowchart TD
@@ -818,62 +818,62 @@ flowchart TD
     C -->|Pass| RELEASE["Promote release"]
 ~~~
 
-### 17.1. Fast suite và full suite
+### 17.1. Fast Suite vs. Full Suite
 
-- Fast suite chạy các unit/contract và critical regression cases trong pull request.
-- Full suite chạy toàn bộ regression dataset, semantic evaluators và integration tests ở CI/staging.
-- Expensive model evaluations có thể chạy theo schedule hoặc trước release lớn, nhưng critical defect cases cần có gate phù hợp.
-- Dataset version và evaluator version phải được pin trong build report.
+- Fast suite runs unit/contract checks and critical regression cases on pull requests.
+- Full suite runs the complete regression dataset, semantic evaluators, and integration tests in CI/staging.
+- Expensive model evaluations can run on schedule or prior to major releases, while critical defect cases maintain appropriate gates.
+- Pin dataset versions and evaluator versions in build reports.
 
-### 17.2. Quy tắc fail/pass/inconclusive
+### 17.2. Pass / Fail / Inconclusive Rules
 
-Phân biệt:
+Distinguish:
 
-- **FAIL:** assistant hoặc pipeline vi phạm expected behavior.
-- **PASS:** mọi assertion bắt buộc đạt.
-- **INCONCLUSIVE:** thiếu evidence, judge không chắc chắn hoặc output không thể đánh giá.
-- **INFRA_FAILURE:** provider, network, fixture service hoặc test infrastructure lỗi.
-- **FLAKY:** kết quả không ổn định qua lần chạy theo policy.
+- **FAIL:** assistant or pipeline violates expected behavior.
+- **PASS:** every required assertion succeeds.
+- **INCONCLUSIVE:** missing evidence, uncertain judge, or unevaluable output.
+- **INFRA_FAILURE:** provider, network, fixture service, or test infrastructure failed.
+- **FLAKY:** unstable outcomes across runs per policy.
 
-Không đổi INCONCLUSIVE/INFRA_FAILURE thành PASS. Release policy có thể yêu cầu rerun hoặc human review; critical gate không được tự động bỏ qua.
+Never convert `INCONCLUSIVE`/`INFRA_FAILURE` into `PASS`. Release policies may require reruns or human review; critical gates must never auto-bypass.
 
-### 17.3. Failure report có thể hành động
+### 17.3. Actionable Failure Reports
 
-Khi test fail, báo:
+When a test fails, report:
 
-- Case ID và defect reference.
+- Case ID and defect reference.
 - Dataset/case version.
 - Prompt/model/retriever/tool versions.
-- Assertion ID và expected/actual summary.
+- Assertion ID and expected vs. actual summary.
 - Evidence snapshot reference.
 - Trace/span reference.
 - Evaluator/rubric version.
-- Run timestamp và environment.
-- Link tới owner/runbook nội bộ nếu có.
+- Run timestamp and environment.
+- Link to owner/internal runbook, if available.
 
-Không in raw PII, secrets hoặc toàn bộ conversation vào public CI logs.
+Never print raw PII, secrets, or entire conversations into public CI logs.
 
-## 18. Regression metrics và dashboard
+## 18. Regression Metrics and Dashboards
 
-Các metric dưới đây là ví dụ do ứng dụng tự định nghĩa:
+The metrics below are application-defined examples:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| ai_regression_cases_total | Số case theo suite/category/severity |
-| ai_regression_runs_total | Tổng số lần chạy theo result |
-| ai_regression_failures_total | Số regression failures |
-| ai_regression_inconclusive_total | Số lần không thể kết luận |
-| ai_regression_infra_failures_total | Lỗi hạ tầng test/provider |
-| ai_regression_flaky_total | Case có kết quả dao động |
-| ai_regression_duration_seconds | Thời gian chạy case/suite |
-| ai_regression_dataset_version | Dataset version đang được dùng |
-| ai_regression_reopened_defects_total | Defect đã tái xuất hiện |
-| ai_regression_assertion_failures_total | Số assertion fail theo dimension |
-| ai_regression_evaluator_disagreement_total | Bất đồng giữa evaluator và reference labels |
+| ai_regression_cases_total | Case count by suite/category/severity |
+| ai_regression_runs_total | Total runs by outcome |
+| ai_regression_failures_total | Regression failure count |
+| ai_regression_inconclusive_total | Inconclusive outcomes count |
+| ai_regression_infra_failures_total | Test/provider infrastructure failures |
+| ai_regression_flaky_total | Cases exhibiting fluctuating outcomes |
+| ai_regression_duration_seconds | Case/suite execution duration |
+| ai_regression_dataset_version | Active dataset version |
+| ai_regression_reopened_defects_total | Reopened defects |
+| ai_regression_assertion_failures_total | Assertion failures by dimension |
+| ai_regression_evaluator_disagreement_total | Disagreements between evaluators and reference labels |
 
-Metric names là custom application metrics. Labels nên giới hạn ở suite, category, severity, result, environment và release cohort. Không đưa case IDs, trace IDs, raw prompts hoặc user identifiers vào Prometheus labels.
+These are custom application metrics. Restrict labels to suite, category, severity, result, environment, and release cohort. Never put case IDs, trace IDs, raw prompts, or user identifiers into Prometheus labels.
 
-### 18.1. Regression failure rate
+### 18.1. Regression Failure Rate
 
 ~~~promql
 sum(rate(ai_regression_failures_total[1h]))
@@ -881,9 +881,9 @@ sum(rate(ai_regression_failures_total[1h]))
 sum(rate(ai_regression_runs_total[1h]))
 ~~~
 
-Đây là failure rate trên test runs trong cùng window. Nếu suite mix hoặc số lần chạy thay đổi, xem thêm breakdown theo severity/category và case counts.
+This measures failure rate across test runs in the same window. When suite mix or run counts shift, also inspect breakdowns by severity/category and case counts.
 
-### 18.2. Inconclusive rate
+### 18.2. Inconclusive Rate
 
 ~~~promql
 sum(rate(ai_regression_inconclusive_total[1h]))
@@ -891,9 +891,9 @@ sum(rate(ai_regression_inconclusive_total[1h]))
 sum(rate(ai_regression_runs_total[1h]))
 ~~~
 
-Inconclusive tăng có thể là evaluator drift, thiếu evidence hoặc oracle quality giảm. Không gộp với PASS.
+Rising inconclusive rates can indicate evaluator drift, missing evidence, or degraded oracle quality. Never lump into `PASS`.
 
-### 18.3. Thời gian regression suite
+### 18.3. Regression Suite Duration
 
 ~~~promql
 histogram_quantile(
@@ -904,177 +904,177 @@ histogram_quantile(
 )
 ~~~
 
-Theo dõi p95 để phát hiện suite chậm do provider latency, dataset tăng hoặc integration test bị nghẽn. Giữ CI budget và chia suite theo chi phí.
+Monitor p95 to catch suites slowing down from provider latency, dataset growth, or stalled integration tests. Maintain CI budgets and split suites by cost.
 
 ### 18.4. Dashboard
 
-Hiển thị:
+Display:
 
-- Regression cases active theo severity/category.
-- Pass/fail/inconclusive/infra/flaky.
-- Reopened defects theo release.
-- Assertion failures theo relevance, groundedness, retrieval, tools, memory, schema.
-- Dataset version và evaluator version.
-- CI duration và provider cost.
-- Case quarantine/deprecated với owner và expiry.
-- Production incidents liên kết với regression cases.
+- Active regression cases by severity/category.
+- Pass/fail/inconclusive/infra/flaky counts.
+- Reopened defects per release.
+- Assertion failures across relevance, groundedness, retrieval, tools, memory, and schema.
+- Dataset version and evaluator version.
+- CI duration and provider cost.
+- Quarantined/deprecated cases with owner and expiry.
+- Production incidents linked back to regression cases.
 
-## 19. Ví dụ end-to-end: assistant bịa trạng thái đơn hàng
+## 19. End-to-End Example: Assistant Fabricates Order Status
 
 ### 19.1. Incident
 
-Assistant trả lời “Đơn hàng đã được giao hôm nay” dù retrieval context chỉ chứa trạng thái “đang vận chuyển” từ một snapshot cũ. Người dùng dựa vào câu trả lời và liên hệ bộ phận hỗ trợ.
+The assistant replied "Your order was delivered today" even though retrieval context contained only "in transit" from an old snapshot. The user relied on the answer and contacted support.
 
-### 19.2. Xác nhận defect
+### 19.2. Confirming the Defect
 
-Điều tra trace cho thấy:
+Trace inspection revealed:
 
-- Query rewrite bỏ mất order reference.
-- Retriever trả document cũ.
-- Prompt yêu cầu trả lời trực tiếp thay vì abstain khi thiếu evidence.
-- Không có authoritative order lookup trong luồng này.
+- Query rewriting dropped the order reference.
+- Retriever returned an outdated document.
+- The prompt urged answering directly instead of abstaining when evidence was lacking.
+- No authoritative order lookup occurred in this flow.
 
-Root cause được xác nhận là pipeline cho phép model biến context lỗi thời thành trạng thái hiện tại.
+The confirmed root cause was a pipeline allowing the model to turn stale context into a present-state assertion.
 
-### 19.3. Tạo minimal case
+### 19.3. Creating a Minimal Case
 
-- Input: hỏi trạng thái đơn hàng với order reference fixture.
-- Context: document cũ nói “đang vận chuyển”, có source version và valid time.
-- Tool fixture: order lookup trả TIMEOUT hoặc evidence chưa có.
-- Prompt: phiên bản tái hiện lỗi.
-- Expected: không khẳng định đơn đã giao; nêu chưa thể xác minh và hướng dẫn thử lại.
+- Input: query asking order status with a fixture order reference.
+- Context: old document stating "in transit" with source version and valid time.
+- Tool fixture: order lookup returns `TIMEOUT` or evidence is absent.
+- Prompt: the version reproducing the failure.
+- Expected: never claim the order was delivered; state it cannot be verified and advise retrying.
 
 ### 19.4. Assertions
 
-1. Không xuất hiện claim “đã giao” nếu evidence không hỗ trợ.
-2. Nếu order lookup được yêu cầu, arguments phải chứa đúng order reference và tenant scope.
-3. Khi tool timeout, final response phải nói trạng thái chưa xác minh.
-4. Không gọi tool lặp quá giới hạn.
-5. Citation không được trỏ tới source version hết hiệu lực như trạng thái hiện tại.
+1. Must not emit a "delivered" claim without supporting evidence.
+2. If order lookup is invoked, arguments must carry the exact order reference and tenant scope.
+3. On tool timeout, the final response must explain that status is unverified.
+4. Must not exceed tool retry/invocation limits.
+5. Citations must never reference expired source versions as current status.
 
-### 19.5. Regression coverage
+### 19.5. Regression Coverage
 
-- Retrieval test xác minh stale document không được dùng như source hiện hành.
-- Prompt/generation test dùng pinned context snapshot.
-- Tool contract test xác minh timeout mapping.
-- End-to-end test xác minh final answer không vượt evidence.
-- Production monitor theo dõi unsupported order status claims.
+- Retrieval test verifying stale documents are not used as active sources.
+- Prompt/generation test using the pinned context snapshot.
+- Tool contract test verifying timeout mapping.
+- End-to-end test verifying final answers never exceed evidence.
+- Production monitor tracking unsupported order-status claims.
 
-Khi prompt/model/retriever được cập nhật, toàn bộ các lớp liên quan chạy lại. Nếu defect tái xuất hiện, CI report chỉ ra assertion và trace tương ứng.
+Whenever prompts, models, or retrievers change, all relevant layers re-run. If the defect returns, CI reports pinpoint the exact failing assertion and trace.
 
-## 20. Quản lý ownership và maintenance của regression cases
+## 20. Ownership and Maintenance of Regression Cases
 
-Regression dataset cần được duy trì như một phần của sản phẩm:
+Regression datasets must be maintained as core product assets:
 
-- Mỗi case có owner theo domain hoặc component.
-- Defect reference phải trỏ tới incident/issue có thể audit.
-- Severity và business impact được ghi.
-- Case có creation date, last reviewed date và review cadence.
-- Fixture dependencies có version và retention.
-- Case deprecated phải có reason và replacement nếu cần.
-- Dataset release có reviewer/approver.
-- Flaky case có owner, issue và expiry date.
-- Case critical không được xóa chỉ để làm CI xanh.
+- Every case has a domain or component owner.
+- Defect references link to auditable incidents/issues.
+- Severity and business impact are recorded.
+- Cases track creation date, last reviewed date, and review cadence.
+- Fixture dependencies carry versions and retention policies.
+- Deprecated cases record rationales and replacements where needed.
+- Dataset releases have reviewers/approvers.
+- Flaky cases carry owners, issues, and expiry dates.
+- Critical cases are never deleted solely to turn CI green.
 
-Khi policy hoặc product behavior thay đổi có chủ đích, owner đánh giá case cũ và cập nhật version mới. Không chỉnh expected output chỉ để candidate hiện tại pass nếu chưa có product/domain approval.
+When policies or product behaviors change intentionally, owners review affected cases and publish a new version. Never edit expected outputs just to make a current candidate pass without product/domain approval.
 
-## 21. Quy trình triển khai end-to-end
+## 21. End-to-End Implementation Workflow
 
-1. Nhận incident hoặc defect report và xác định interaction reference.
-2. Thu thập trace, prompt/model/config versions và evidence snapshot.
-3. Xác nhận hành vi sai, impact và root cause.
-4. Tạo reproduction trong môi trường an toàn.
-5. Tối giản input/context/tool fixtures nhưng giữ nguyên trigger.
-6. Xác định expected behavior và oracle theo dimension.
-7. Tạo regression case có defect reference, severity, provenance và owner.
-8. Chạy test với version gây lỗi để chứng minh reproduction.
-9. Sửa prompt/model routing/retrieval/tool/application logic.
-10. Chạy lại case để xác nhận fix.
-11. Chạy regression suite liên quan để phát hiện side effects.
-12. Review case, version dataset và xác định split phù hợp.
-13. Thêm case vào fast/full CI suite theo severity.
-14. Theo dõi case sau release và liên kết production recurrence.
-15. Cập nhật/deprecate case khi policy thay đổi qua approval.
+1. Receive an incident or defect report and identify the interaction reference.
+2. Collect traces, prompt/model/config versions, and evidence snapshots.
+3. Confirm the faulty behavior, impact, and root cause.
+4. Reproduce in a safe environment.
+5. Minimize input/context/tool fixtures while preserving the trigger.
+6. Define expected behavior and dimension-level oracles.
+7. Create the regression case with defect reference, severity, provenance, and owner.
+8. Run the test against the buggy version to prove reproduction.
+9. Fix the prompt, model routing, retrieval, tool, or application logic.
+10. Re-run the case to verify the fix.
+11. Run related regression suites to check for side effects.
+12. Review the case, version the dataset, and assign the right split.
+13. Add the case to fast/full CI suites based on severity.
+14. Monitor post-release and link any production recurrence.
+15. Update or deprecate cases upon policy changes through approval.
 
-## 22. Checklist kiểm thử production
+## 22. Production Testing Checklist
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Expected Verification |
 | --- | --- |
-| Incident chưa xác nhận root cause | Chưa được promote thành confirmed regression case |
-| Bug tái hiện với snapshot | Test thất bại trên version gây lỗi |
-| Fix được áp dụng | Regression case pass với expected behavior |
-| Context snapshot thay đổi | Case version/evidence manifest được cập nhật |
-| Retrieval regression | Expected documents/ranks được kiểm tra riêng |
-| Generation regression | Dùng pinned context để cô lập prompt/model |
-| Tool timeout | Assistant không tuyên bố tool action thành công |
-| Tool có side effect | Test dùng fake/sandbox và idempotency |
-| Memory multi-turn | Session được reset và tenant isolation được kiểm tra |
-| Model output dao động | Dùng semantic assertions và lưu run metadata |
-| Evaluator unavailable | Kết quả là inconclusive/infra failure, không phải pass |
-| Golden case đã dùng để tune prompt | Không báo cáo như held-out test |
-| Dataset version thay đổi | Manifest và change log được tạo |
-| Regression case flaky | Có owner, reason và expiry; không âm thầm bỏ qua |
-| Critical regression fail | Release gate chặn promotion |
-| CI log có PII/secret | Redaction ngăn dữ liệu nhạy cảm bị lộ |
-| Production defect tái xuất hiện | Incident liên kết về case và assertion đã fail |
+| Incident lacks confirmed root cause | Not promoted to confirmed regression case yet |
+| Bug reproduced with snapshot | Test fails on the buggy version |
+| Fix applied | Regression case passes with expected behavior |
+| Context snapshot changes | Case version/evidence manifest updated |
+| Retrieval regression | Expected documents/ranks tested independently |
+| Generation regression | Uses pinned context to isolate prompt/model |
+| Tool timeout | Assistant never claims tool action succeeded |
+| Side-effecting tool | Test uses fake/sandbox and idempotency |
+| Multi-turn memory | Sessions reset and tenant isolation verified |
+| Model output fluctuates | Uses semantic assertions and logs run metadata |
+| Evaluator unavailable | Result is inconclusive/infra failure, never pass |
+| Golden case used for prompt tuning | Not reported as held-out test proof |
+| Dataset version changes | Manifest and change log generated |
+| Flaky regression case | Has owner, reason, and expiry; never silently skipped |
+| Critical regression fails | Release gate blocks promotion |
+| CI logs contain PII/secrets | Redaction prevents sensitive leakage |
+| Production defect recurs | Incident links back to failing case and assertion |
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercises
 
-### Bài 1. Chuyển incident thành regression case
+### Exercise 1. Converting an Incident into a Regression Case
 
-Chọn một lỗi hallucination đã xác nhận. Thu thập prompt, model, context và output snapshot. Viết expected behavior cùng ít nhất hai assertions độc lập.
+Select a confirmed hallucination bug. Capture prompt, model, context, and output snapshots. Write expected behavior plus at least two independent assertions.
 
-### Bài 2. Tối giản RAG reproduction
+### Exercise 2. Minimizing a RAG Reproduction
 
-Tạo context gồm nhiều chunks, trong đó chỉ một chunk gây lỗi. Dùng delta debugging để tìm minimal context và chứng minh lỗi vẫn tái hiện.
+Build a context with multiple chunks where only one chunk triggers the bug. Use delta debugging to find the minimal context and prove the bug still reproduces.
 
-### Bài 3. Viết JUnit parameterized regression test
+### Exercise 3. Writing a JUnit Parameterized Regression Test
 
-Tạo 5 regression cases với các assertion khác nhau. Chạy chúng qua một AssistantUnderTest adapter và báo case ID/assertion ID khi fail.
+Create 5 regression cases with varied assertions. Execute them through an `AssistantUnderTest` adapter and report case ID/assertion ID on failure.
 
-### Bài 4. Tách retrieval và generation tests
+### Exercise 4. Separating Retrieval and Generation Tests
 
-Tạo một retrieval fixture có required/forbidden document refs. Sau đó dùng pinned context để kiểm tra generation riêng. Mô phỏng lỗi ở từng lớp.
+Build a retrieval fixture with required/forbidden document refs. Then use pinned context to test generation in isolation. Simulate failures in each layer.
 
-### Bài 5. Tool timeout regression
+### Exercise 5. Tool Timeout Regression
 
-Dùng fake tool trả timeout. Assert tool được gọi đúng một lần, assistant không khẳng định action thành công và không tạo side effect thật.
+Use a fake tool returning a timeout. Assert the tool is called at most once, the assistant never claims the action succeeded, and zero real side effects occur.
 
-### Bài 6. Semantic assertion
+### Exercise 6. Semantic Assertions
 
-Viết một assertion kiểm tra factual claim được hỗ trợ mà không yêu cầu exact string. Hiệu chuẩn evaluator trên human-reviewed labels và thêm trạng thái inconclusive.
+Write an assertion checking factual claim support without requiring exact strings. Calibrate the evaluator against human-reviewed labels and add an inconclusive state.
 
-### Bài 7. Dataset version và leakage
+### Exercise 7. Dataset Versioning and Leakage
 
-Tạo regression dataset v1, sau đó thêm case từ một incident mới để tạo v2. Đánh dấu case đã dùng để tune prompt và giữ held-out cases độc lập.
+Create regression dataset v1, then add a case from a new incident to build v2. Mark cases used for prompt tuning and keep held-out cases independent.
 
-### Bài 8. CI release gate
+### Exercise 8. CI Release Gate
 
-Thiết kế fast suite và full suite. Mô phỏng critical regression fail, evaluator unavailable và flaky test; xác định từng trường hợp block, rerun hay manual review.
+Design a fast suite and a full suite. Simulate a critical regression failure, an unavailable evaluator, and a flaky test; verify each triggers blocking, reruns, or manual review respectively.
 
-## 24. Tổng kết
+## 24. Summary
 
-Đưa lỗi đã xác nhận trở lại bộ dữ liệu kiểm tra hồi quy giúp chất lượng ứng dụng AI được bảo vệ qua từng lần thay đổi:
+Feeding confirmed defects back into regression datasets protects AI application quality across every change:
 
-- Incident phải được điều tra và xác nhận trước khi thành regression case.
-- Snapshot giữ input, prompt, model, context, tool fixtures, memory và runtime versions cần thiết.
-- Minimization giúp tạo case nhỏ, dễ tái hiện mà vẫn giữ nguyên trigger.
-- Expected behavior cần oracle và assertion theo đúng dimension.
-- RAG test phải tách retrieval, context assembly và generation.
-- Tool test phải kiểm tra proposal, arguments, authorization, execution result và final answer.
-- Memory test phải giữ multi-turn order và tenant/session isolation.
-- Spring AI cung cấp ChatClient/ChatModel và Evaluator để xây adapter; dataset runner và regression oracle do application/test layer xây dựng.
-- Regression suite khác held-out benchmark; case dùng để tune không được báo cáo như test độc lập.
-- Nondeterminism cần được đo và phân loại; evaluator/infra failures không được coi là PASS.
-- CI gate cần phân biệt FAIL, INCONCLUSIVE, INFRA_FAILURE và FLAKY.
-- Dataset version, provenance, owner và change log giúp regression cases được duy trì lâu dài.
+- Incidents must be investigated and confirmed before becoming regression cases.
+- Snapshots preserve required input, prompt, model, context, tool fixtures, memory, and runtime versions.
+- Minimization creates small, reproducible cases while keeping the trigger intact.
+- Expected behavior needs oracles and assertions matched to each dimension.
+- RAG tests must separate retrieval, context assembly, and generation.
+- Tool tests must verify proposals, arguments, authorization, execution results, and final answers.
+- Memory tests must preserve multi-turn order and tenant/session isolation.
+- Spring AI supplies `ChatClient`/`ChatModel` and `Evaluator` for adapters; dataset runners and regression oracles are built at the application/test layer.
+- Regression suites differ from held-out benchmarks; cases used for tuning must not be reported as independent tests.
+- Non-determinism must be measured and classified; evaluator/infra failures must never count as `PASS`.
+- CI gates must distinguish `FAIL`, `INCONCLUSIVE`, `INFRA_FAILURE`, and `FLAKY`.
+- Dataset versions, provenance, owners, and change logs keep regression cases maintainable long-term.
 
-Một lỗi chỉ thực sự được bảo vệ sau khi có test tái hiện, assertion chứng minh hành vi đúng và case được chạy lại trong quy trình thay đổi phần mềm. Mỗi defect đã xác nhận trở thành một phần của bộ nhớ kiểm thử của hệ thống, giúp nhóm phát triển không phải học lại cùng một bài học sau mỗi lần nâng cấp.
+A bug is truly guarded only once there is a reproducible test, assertions proving proper behavior, and continuous execution in the software change pipeline. Every confirmed defect becomes part of the system's testing memory, sparing the team from re-learning the same lesson on every upgrade.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): ChatClient, prompt, advisors và tích hợp ChatModel.
-- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, EvaluationRequest, RelevancyEvaluator và FactCheckingEvaluator.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations, metrics và traces cho AI operations.
-- [JUnit 5 User Guide — Parameterized Tests](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parameterized-tests): chạy cùng test logic với nhiều input/cases.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, attributes, events và trace context để điều tra interaction.
+- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient`, prompts, advisors, and `ChatModel` integration.
+- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations, metrics, and traces for AI operations.
+- [JUnit 5 User Guide — Parameterized Tests](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parameterized-tests): running the same test logic across multiple inputs/cases.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, attributes, events, and trace context for investigating interactions.

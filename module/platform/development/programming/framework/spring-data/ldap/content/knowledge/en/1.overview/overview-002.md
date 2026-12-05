@@ -1,48 +1,48 @@
-# LDAP là gì và vì sao ứng dụng cần truy cập dịch vụ thư mục
+# What is LDAP and Why Do Applications Need to Access a Directory Service?
 
-Khi một tổ chức có hàng nghìn nhân viên, thiết bị, nhóm và ứng dụng, câu hỏi “**người dùng này là ai, thuộc bộ phận nào, thuộc nhóm nào và tìm thông tin của họ ở đâu?**” xuất hiện trong nhiều hệ thống. Mỗi ứng dụng tự lưu bản sao riêng của danh bạ sẽ nhanh chóng gặp vấn đề: dữ liệu không nhất quán, cập nhật chậm, khó quản lý tài khoản nghỉ việc và khó áp dụng quy tắc truy cập chung.
+When an organization has thousands of employees, devices, groups, and applications, the question "**who is this user, which department do they belong to, which groups are they in, and where can their information be found?**" arises across many systems. If each application maintains its own copy of the directory, problems quickly appear: inconsistent data, slow updates, difficulty managing departing accounts, and difficulty enforcing shared access rules.
 
-**LDAP (Lightweight Directory Access Protocol)** là một giao thức chuẩn để **truy cập và quản lý thông tin trong dịch vụ thư mục**. Ứng dụng dùng LDAP để tìm entry, đọc thuộc tính, kiểm tra một số thông tin định danh và, khi được cấp quyền, tạo hoặc cập nhật dữ liệu trong directory. Trong Java, **Spring Data LDAP** giúp thực hiện các thao tác đó qua `LdapRepository`, `LdapTemplate` và cơ chế ánh xạ entry LDAP thành đối tượng Java.
+**LDAP (Lightweight Directory Access Protocol)** is a standard protocol for **accessing and managing information in a directory service**. Applications use LDAP to find entries, read attributes, verify certain identity details, and, when granted permissions, create or update data in the directory. In Java, **Spring Data LDAP** helps perform these operations via `LdapRepository`, `LdapTemplate`, and a mechanism for mapping LDAP entries to Java objects.
 
-Bài **Tổng quan** này làm rõ LDAP phục vụ bài toán nào, dữ liệu thư mục khác cơ sở dữ liệu thông thường ở điểm nào, và tại sao ứng dụng Spring cần kết nối đến directory. Những chủ đề chuyên sâu như DN, `objectClass`, schema, filter, CRUD, TLS và kiểm thử sẽ được giới thiệu qua ví dụ đủ để hiểu toàn cảnh.
+This **Overview** lesson clarifies what problems LDAP solves, how directory data differs from a typical database, and why Spring applications need to connect to a directory. Deeper topics such as DNs, `objectClass`, schemas, filters, CRUD, TLS, and testing are introduced through examples sufficient to understand the big picture.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đúng bản chất của LDAP và phân biệt **giao thức**, **directory server** và **Spring Data LDAP**.
-2. Đọc một cây thư mục đơn giản, hiểu entry, DN, RDN, attribute, `objectClass` và schema.
-3. Nêu các thao tác LDAP chính: bind, search, compare, add, modify, delete và modify DN.
-4. Chỉ ra các tình huống ứng dụng cần truy cập directory, cũng như khi nào một cơ sở dữ liệu nghiệp vụ phù hợp hơn.
-5. Mô tả luồng Spring Boot → `LdapTemplate`/repository → LDAP server và những điểm cần bảo mật, kiểm thử.
+1. Accurately explain the nature of LDAP and distinguish between the **protocol**, the **directory server**, and **Spring Data LDAP**.
+2. Read a simple directory tree and understand entries, DNs, RDNs, attributes, `objectClass`, and schemas.
+3. State the core LDAP operations: bind, search, compare, add, modify, delete, and modify DN.
+4. Identify scenarios where applications need to access a directory, as well as when a transactional business database is more appropriate.
+5. Describe the flow Spring Boot → `LdapTemplate`/repository → LDAP server, along with key security and testing considerations.
 
-## 2. LDAP là giao thức, directory là dịch vụ lưu dữ liệu
+## 2. LDAP Is the Protocol; the Directory Is the Data Storage Service
 
-Trong thuật ngữ kỹ thuật, cần tách ba khái niệm:
+In technical terminology, three concepts should be kept distinct:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **LDAP** | Giao thức mà client dùng để giao tiếp với máy chủ thư mục: xác thực bind, tìm kiếm và thay đổi entry. | LDAPv3, yêu cầu `SearchRequest`. |
-| **Directory server/service** | Hệ thống lưu cây entry, thực hiện schema và ACL, xử lý yêu cầu LDAP. | OpenLDAP, 389 Directory Server, Microsoft Active Directory Domain Services. |
-| **Spring Data LDAP** | Thư viện Java trừu tượng hóa việc truy cập entry LDAP thành template/repository và ánh xạ object. | `LdapTemplate`, `LdapRepository`, `@Entry`. |
+| **LDAP** | The protocol clients use to communicate with a directory server: bind authentication, searching, and modifying entries. | LDAPv3, `SearchRequest` request. |
+| **Directory server/service** | The system that stores the entry tree, enforces schemas and ACLs, and processes LDAP requests. | OpenLDAP, 389 Directory Server, Microsoft Active Directory Domain Services. |
+| **Spring Data LDAP** | A Java library that abstracts LDAP entry access into templates/repositories and object mapping. | `LdapTemplate`, `LdapRepository`, `@Entry`. |
 
-Nói “lưu dữ liệu **trong LDAP**” là cách nói tắt thường gặp; chính xác hơn là dữ liệu nằm **trong một directory server có giao diện LDAP**. LDAP không định nghĩa một sản phẩm cụ thể và cũng không bắt mọi triển khai phải hỗ trợ cùng schema, thuộc tính hoặc quy tắc phân quyền.
+Saying "store data **in LDAP**" is a common shorthand; more accurately, data resides **in a directory server with an LDAP interface**. LDAP does not define a specific product, nor does it require every implementation to support the same schemas, attributes, or authorization rules.
 
-Directory tối ưu cho những dữ liệu **được tra cứu nhiều, thay đổi tương đối ít và có cấu trúc phân cấp**: danh bạ người dùng, nhóm, đơn vị tổ chức, thông tin thiết bị, tài khoản dịch vụ, một số thuộc tính định danh. Nó đặc biệt hữu ích khi nhiều ứng dụng cần dùng chung nguồn thông tin.
+Directories are optimized for data that is **frequently looked up, relatively infrequently changed, and hierarchically structured**: user directories, groups, organizational units, device information, service accounts, and certain identity attributes. It is especially useful when multiple applications need to share a common source of information.
 
-Ví dụ, cùng một tài khoản nhân viên có thể được ứng dụng danh bạ, công cụ nội bộ, cổng quản trị và dịch vụ đăng nhập tra cứu qua directory thay vì mỗi ứng dụng tự tạo một bản sao thiếu đồng bộ.
+For example, the same employee account can be looked up via the directory by a directory app, internal tools, an admin portal, and a login service instead of each application creating its own out-of-sync copy.
 
-### LDAP không đồng nghĩa với dịch vụ đăng nhập
+### LDAP Is Not Synonymous with a Login Service
 
-LDAP có thao tác **bind**, có thể được sử dụng để kiểm tra thông tin xác thực. Tuy nhiên, một directory cũng có thể chỉ là **nguồn dữ liệu** mà ứng dụng truy vấn bằng tài khoản dịch vụ. Ngược lại, một hệ thống đăng nhập hiện đại có thể sử dụng OpenID Connect, SAML hoặc các phương thức khác thay vì cho ứng dụng truy cập LDAP trực tiếp.
+LDAP includes a **bind** operation, which can be used to verify credentials. However, a directory can also simply be a **data source** queried by an application using a service account. Conversely, a modern login system might use OpenID Connect, SAML, or other mechanisms instead of letting applications access LDAP directly.
 
-Khả năng **tìm thấy entry người dùng** không chứng minh người gửi request là chủ sở hữu của entry đó. Và **bind thành công** chưa có nghĩa là được phép gọi mọi API nghiệp vụ: ứng dụng vẫn cần kiểm tra phân quyền.
+Being able to **find a user entry** does not prove the request sender owns that entry. And a **successful bind** does not automatically mean the caller is allowed to invoke every business API: the application still needs to check authorization.
 
-## 3. Mô hình dữ liệu: cây thư mục thay vì bảng quan hệ
+## 3. Data Model: A Directory Tree Instead of Relational Tables
 
-Một directory chứa nhiều **entry**, sắp xếp theo cấu trúc cây gọi là **Directory Information Tree (DIT)**. Mỗi entry có một tên định danh phân biệt (**Distinguished Name – DN**) và một tập thuộc tính.
+A directory contains many **entries**, arranged in a tree structure called the **Directory Information Tree (DIT)**. Each entry has a **Distinguished Name (DN)** and a set of attributes.
 
-Ví dụ directory giả định của công ty:
+Example of a hypothetical company directory:
 
 ~~~text
 dc=example,dc=org
@@ -56,43 +56,43 @@ dc=example,dc=org
     └── cn=directory-reader
 ~~~
 
-Hình vẽ viết ngắn tên ở từng nút. DN **đầy đủ** của nhân viên Lan là:
+The diagram shows shortened names at each node. The **full** DN of employee Lan is:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Ý nghĩa các phần:
+Meaning of each part:
 
-- `dc=example,dc=org`: gốc directory ứng với tên miền ví dụ; `dc` là *domain component*.
-- `ou=people`: nhánh đơn vị tổ chức (*organizational unit*) chứa người dùng.
-- `uid=lan`: *relative distinguished name* (RDN) của entry Lan, tương đối với entry cha.
-- Dấu phẩy trong DN ghép RDN theo hướng từ **entry cụ thể nhất** tới **gốc**.
+- `dc=example,dc=org`: the directory root corresponding to the example domain; `dc` stands for *domain component*.
+- `ou=people`: the *organizational unit* branch containing users.
+- `uid=lan`: the *relative distinguished name* (RDN) of Lan's entry, relative to its parent entry.
+- Commas in a DN join RDNs from the **most specific entry** toward the **root**.
 
-Mỗi entry có DN duy nhất trong không gian đặt tên liên quan. **`uid` không tự động duy nhất trong toàn directory** nếu schema/quy định tổ chức không bảo đảm điều đó; DN mới là đường dẫn định danh. Khi di chuyển entry sang nhánh khác hoặc đổi RDN, DN đầy đủ có thể thay đổi.
+Each entry has a unique DN within its relevant namespace. **`uid` is not automatically unique across the entire directory** unless the schema or organizational rules enforce it; the DN is the actual unique identifier path. Moving an entry to another branch or changing its RDN can change its full DN.
 
-### Entry, attribute và giá trị
+### Entries, Attributes, and Values
 
-Một entry người dùng có thể chứa:
+A user entry might contain:
 
-| Attribute | Giá trị ví dụ | Ý nghĩa |
+| Attribute | Example Value | Meaning |
 | --- | --- | --- |
-| `uid` | `lan` | Tên định danh ứng dụng thường dùng để tra cứu. |
-| `cn` | `Lan Nguyen` | Tên hiển thị (*common name*). |
-| `sn` | `Nguyen` | Họ (*surname*). |
-| `mail` | `lan@example.org` | Địa chỉ email. |
-| `ou` | `Engineering` | Bộ phận; việc có lưu trên entry hay không tùy schema. |
-| `objectClass` | `top`, `person`, `organizationalPerson`, `inetOrgPerson` | Các lớp schema mà entry tuân thủ. |
+| `uid` | `lan` | Identifier name applications commonly use for lookups. |
+| `cn` | `Lan Nguyen` | Display name (*common name*). |
+| `sn` | `Nguyen` | Family name (*surname*). |
+| `mail` | `lan@example.org` | Email address. |
+| `ou` | `Engineering` | Department; whether it is stored on the entry depends on the schema. |
+| `objectClass` | `top`, `person`, `organizationalPerson`, `inetOrgPerson` | Schema classes that the entry conforms to. |
 
-LDAP hỗ trợ cả thuộc tính **một giá trị** và **nhiều giá trị**, tùy định nghĩa schema. Ví dụ một entry có thể có nhiều `telephoneNumber` hoặc nhiều giá trị cho một thuộc tính nhóm. Không nên suy từ tên attribute rằng mọi directory đều dùng cùng cú pháp hoặc ràng buộc.
+LDAP supports both **single-valued** and **multi-valued** attributes, depending on schema definitions. For instance, an entry may have multiple `telephoneNumber` values or multiple values for a group attribute. Do not infer from an attribute's name that every directory uses the same syntax or constraints.
 
-### `objectClass` và schema quyết định entry hợp lệ
+### `objectClass` and Schema Determine Valid Entries
 
-Trong directory, **schema** định nghĩa các loại attribute, cú pháp giá trị, quy tắc so khớp và các `objectClass`. Mỗi `objectClass` xác định tập thuộc tính bắt buộc (*MUST*) và tùy chọn (*MAY*), có thể kế thừa từ lớp khác. Một lớp có thể là *structural*, *auxiliary* hoặc *abstract* theo mô hình schema LDAP.
+In a directory, the **schema** defines attribute types, value syntaxes, matching rules, and `objectClass` definitions. Each `objectClass` specifies required (*MUST*) and optional (*MAY*) attributes and can inherit from another class. A class can be *structural*, *auxiliary*, or *abstract* under the LDAP schema model.
 
-Với `inetOrgPerson`, các lớp trong chuỗi kế thừa thường gồm `top`, `person`, `organizationalPerson` và `inetOrgPerson`. Thuộc tính `cn` và `sn` là những yêu cầu cơ bản của `person`; các thuộc tính như `uid`, `mail` có thể dùng theo schema của triển khai. Không phải mọi entry đăng nhập đều dùng `inetOrgPerson`; Active Directory có mô hình class/attribute riêng.
+For `inetOrgPerson`, the classes in the inheritance chain typically include `top`, `person`, `organizationalPerson`, and `inetOrgPerson`. The `cn` and `sn` attributes are basic requirements of `person`; attributes like `uid` and `mail` may be used depending on the deployment's schema. Not every login entry uses `inetOrgPerson`; Active Directory has its own class/attribute model.
 
-Ví dụ một entry biểu diễn bằng **LDIF (LDAP Data Interchange Format)**:
+Example of an entry represented in **LDIF (LDAP Data Interchange Format)**:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -106,33 +106,33 @@ sn: Nguyen
 mail: lan@example.org
 ~~~
 
-LDIF là **định dạng trao đổi dữ liệu dạng văn bản**, không phải giao thức truy vấn. Khi nhập LDIF vào directory thật, entry cha phải tồn tại, schema phải phù hợp và tài khoản kết nối phải có quyền tạo entry. Dữ liệu trên chỉ là minh họa, không phải thông tin của người dùng thật.
+LDIF is a **text-based data interchange format**, not a query protocol. When importing LDIF into a real directory, the parent entry must exist, the schema must match, and the connecting account must have permission to create entries. The data above is purely illustrative, not real user information.
 
-## 4. Các thao tác LDAP giải quyết bài toán gì?
+## 4. What Problems Do LDAP Operations Solve?
 
-Ứng dụng tương tác với directory bằng các thao tác ở mức giao thức, sau đó server áp dụng schema và quy tắc truy cập.
+Applications interact with a directory using protocol-level operations, after which the server enforces schemas and access rules.
 
-| Thao tác | Mục đích | Ví dụ nghiệp vụ |
+| Operation | Purpose | Business Example |
 | --- | --- | --- |
-| **Bind** | Thiết lập danh tính xác thực trên kết nối LDAP. | Tài khoản dịch vụ đăng nhập để tra cứu; thử bind bằng DN người dùng để xác minh mật khẩu. |
-| **Search** | Tìm entry trong một nhánh với bộ lọc và chọn thuộc tính cần nhận. | Tìm `uid=lan` trong `ou=people` và lấy `cn`, `mail`. |
-| **Compare** | Hỏi server một thuộc tính có khớp với giá trị đưa vào hay không. | Kiểm tra một điều kiện so khớp được server hỗ trợ. |
-| **Add** | Tạo entry mới dưới một DN. | Cấp phát hồ sơ nhân viên mới. |
-| **Modify** | Thêm/xóa/thay thế giá trị thuộc tính trên entry. | Cập nhật tên hiển thị hoặc số điện thoại. |
-| **Delete** | Xóa entry, tùy các ràng buộc server. | Xóa entry thử nghiệm khi không còn sử dụng. |
-| **Modify DN** | Đổi RDN và/hoặc di chuyển entry theo khả năng server. | Thay đổi nhánh quản lý của một entry. |
+| **Bind** | Establishes an authenticated identity on the LDAP connection. | A service account logs in to perform lookups; attempting a bind with a user's DN to verify a password. |
+| **Search** | Finds entries in a branch using a filter and selects attributes to return. | Find `uid=lan` in `ou=people` and retrieve `cn`, `mail`. |
+| **Compare** | Asks the server whether an attribute matches a given value. | Check a matching condition supported by the server. |
+| **Add** | Creates a new entry under a DN. | Provision a new employee profile. |
+| **Modify** | Adds/deletes/replaces attribute values on an entry. | Update a display name or phone number. |
+| **Delete** | Deletes an entry, subject to server constraints. | Remove a test entry when no longer needed. |
+| **Modify DN** | Changes the RDN and/or moves an entry depending on server capabilities. | Change the managing branch of an entry. |
 
-Trong ứng dụng Spring Data LDAP, các thao tác **read/search** và **CRUD** xuất hiện qua API repository hoặc `LdapTemplate`. Không phải ứng dụng nào cũng nên có quyền ghi; nhiều trường hợp chỉ cần tài khoản đọc giới hạn là đủ.
+In a Spring Data LDAP application, **read/search** and **CRUD** operations appear via repository APIs or `LdapTemplate`. Not every application should have write permissions; in many cases, a restricted read-only account is sufficient.
 
-### Search được xác định bởi ba yếu tố
+### A Search Is Defined by Three Factors
 
-Một truy vấn LDAP không đơn giản là “SELECT từ bảng”. Nó có ít nhất ba yếu tố quan trọng:
+An LDAP query is not simply "SELECT from a table". It has at least three key factors:
 
-1. **Search base DN:** bắt đầu tìm ở nhánh nào, ví dụ `ou=people,dc=example,dc=org`.
-2. **Search scope:** chỉ entry gốc (`base`), các entry con ngay dưới (`one-level`), hoặc cả cây con (`subtree`).
-3. **Search filter:** điều kiện so khớp thuộc tính, ví dụ `(uid=lan)` hoặc `(&(objectClass=inetOrgPerson)(ou=Engineering))`.
+1. **Search base DN:** which branch to start searching from, e.g., `ou=people,dc=example,dc=org`.
+2. **Search scope:** only the base entry (`base`), immediate child entries (`one-level`), or the entire subtree (`subtree`).
+3. **Search filter:** attribute matching criteria, e.g., `(uid=lan)` or `(&(objectClass=inetOrgPerson)(ou=Engineering))`.
 
-Có thể giới hạn những thuộc tính trả về (chỉ lấy `cn`, `mail`) và giới hạn số kết quả/thời gian. Search scope và filter quyết định tính đúng đắn cũng như hiệu năng, nhất là khi tổ chức có hàng trăm nghìn entry.
+You can limit which attributes are returned (fetching only `cn`, `mail`) and set result-size or time limits. Search scope and filters determine both correctness and performance, especially when an organization has hundreds of thousands of entries.
 
 ~~~text
 Base:   ou=people,dc=example,dc=org
@@ -141,67 +141,67 @@ Filter: (&(objectClass=inetOrgPerson)(uid=lan))
 Return: dn, cn, mail
 ~~~
 
-Filter LDAP có cú pháp riêng: `&` là AND, `|` là OR, `!` là NOT. Ví dụ `(uid=*)` tìm entry có thuộc tính `uid`; đó không phải truy vấn tìm giá trị `uid` bằng ký tự “*”. Với dữ liệu người dùng nhập, phải **escape giá trị filter** theo quy tắc LDAP để tránh thay đổi nghĩa của truy vấn.
+LDAP filters have their own syntax: `&` is AND, `|` is OR, `!` is NOT. For example, `(uid=*)` finds entries that have the `uid` attribute; it is not a query looking for a `uid` value equal to the literal character "*". With user-supplied input, you must **escape filter values** according to LDAP rules to avoid altering the meaning of the query.
 
-## 5. Vì sao ứng dụng cần truy cập dịch vụ thư mục?
+## 5. Why Do Applications Need to Access a Directory Service?
 
-### 5.1. Danh bạ tập trung, dữ liệu nhất quán hơn
+### 5.1. Centralized Directory, More Consistent Data
 
-Một ứng dụng nội bộ cần hiển thị thông tin liên hệ cho đồng nghiệp. Thay vì tự yêu cầu nhân viên nhập lại họ tên, email, bộ phận và trạng thái tài khoản, ứng dụng có thể tra cứu entry trong directory.
+An internal application needs to display colleague contact information. Instead of asking employees to re-enter their full name, email, department, and account status, the application can look up the entry in the directory.
 
-**Tình huống:** Khi nhân viên chuyển từ Engineering sang Support, thay đổi được cập nhật tại nguồn quản lý directory; các ứng dụng tra cứu sau đó có thể thấy giá trị mới theo chính sách đồng bộ/đọc của hệ thống. Thực tế, nguồn dữ liệu gốc có thể là HRIS, directory là bản sao đồng bộ hoặc một dịch vụ trung gian. Không mặc định rằng LDAP luôn là nguồn chân lý cuối cùng của mọi thuộc tính.
+**Scenario:** When an employee transfers from Engineering to Support, the change is updated at the directory's management source; lookup applications can then see the new value according to the system's sync/read policy. In practice, the original source of truth may be an HRIS, with the directory serving as a synchronized replica or an intermediary service. Do not assume LDAP is always the ultimate source of truth for every attribute.
 
-### 5.2. Tra cứu nhóm và thành viên để hỗ trợ phân quyền
+### 5.2. Group and Membership Lookups for Authorization
 
-Ứng dụng có thể cần biết người dùng thuộc nhóm nào, ví dụ `cn=developers` hoặc `cn=hr-readers`. Directory có thể lưu quan hệ nhóm–thành viên bằng các thuộc tính như `member`, `uniqueMember` hoặc cơ chế đặc thù của server.
+An application may need to know which groups a user belongs to, such as `cn=developers` or `cn=hr-readers`. A directory may store group–member relationships using attributes such as `member`, `uniqueMember`, or server-specific mechanisms.
 
-Việc tìm thấy membership **chỉ cung cấp thông tin đầu vào cho chính sách phân quyền**. Ứng dụng phải ánh xạ group tới authority/role và kiểm tra thao tác tương ứng; không nên coi cứ tồn tại nhóm là được toàn quyền. Với Active Directory, nested group và cách tính membership có thể đòi hỏi cơ chế truy vấn riêng.
+Finding membership **only provides input for authorization policies**. The application must map groups to authorities/roles and enforce permissions on the corresponding operations; do not treat mere group membership as full access. With Active Directory, nested groups and membership evaluation may require specialized query mechanisms.
 
-### 5.3. Hỗ trợ xác thực khi thiết kế hệ thống đăng nhập
+### 5.3. Supporting Authentication When Designing Login Systems
 
-Một số hệ thống dùng **LDAP bind authentication**: tìm DN của người dùng theo tên đăng nhập, thử bind bằng mật khẩu do người dùng cung cấp, và để directory quyết định credential có hợp lệ hay không. Một số kiến trúc khác sử dụng identity provider trung tâm giao tiếp với directory; ứng dụng nhận token qua OpenID Connect thay vì trực tiếp biết mật khẩu LDAP.
+Some systems use **LDAP bind authentication**: find the user's DN by username, attempt a bind with the password provided by the user, and let the directory decide whether the credentials are valid. Other architectures use a central identity provider communicating with the directory; the application receives tokens via OpenID Connect instead of directly handling LDAP passwords.
 
-**Điều cần nhớ:** Spring Data LDAP chủ yếu xử lý **truy cập entry**. Nếu muốn bảo vệ endpoint HTTP, quản lý phiên đăng nhập, tạo principal và kiểm tra role, dùng cơ chế xác thực/phân quyền phù hợp của **Spring Security**. Query `findByUid("lan")` chỉ cho biết entry tồn tại, không xác thực người gửi request.
+**Key takeaway:** Spring Data LDAP primarily handles **entry access**. If you need to protect HTTP endpoints, manage login sessions, create principals, and check roles, use the appropriate authentication/authorization mechanisms of **Spring Security**. A query like `findByUid("lan")` only tells you the entry exists—it does not authenticate the request caller.
 
-### 5.4. Cấp phát, cập nhật và quản lý vòng đời tài khoản
+### 5.4. Provisioning, Updating, and Account Lifecycle Management
 
-Công cụ quản trị có thể tạo entry khi có nhân viên mới, cập nhật thuộc tính, quản lý trạng thái hoặc nhóm, và xóa hoặc vô hiệu hóa tài khoản khi người dùng nghỉ việc. Những thao tác này thường cần:
+Admin tools can create entries when new employees join, update attributes, manage status or groups, and delete or disable accounts when users leave. These operations typically require:
 
-- Quy trình phê duyệt, kiểm tra dữ liệu và audit.
-- Quyền ghi LDAP được cấp rất hẹp, phù hợp với đúng nhánh và loại thao tác.
-- Kiểm tra schema và ràng buộc của directory.
-- Chiến lược xử lý lỗi và đồng bộ giữa directory với hệ thống nguồn.
+- Approval workflows, data validation, and auditing.
+- Narrowly scoped LDAP write permissions matching the exact branches and operation types.
+- Validation against directory schemas and constraints.
+- Error-handling and synchronization strategies between the directory and source systems.
 
-Không nên mở quyền CRUD chung cho mọi người dùng chỉ vì repository cung cấp phương thức `save` hoặc `delete`.
+Do not open up broad CRUD permissions to all users merely because a repository exposes `save` or `delete` methods.
 
-### 5.5. Tích hợp những hệ thống có directory sẵn
+### 5.5. Integrating Systems with an Existing Directory
 
-Nhiều doanh nghiệp dùng directory lâu năm để quản lý danh tính, thiết bị và nhóm. Khi xây ứng dụng Java mới, LDAP là một cách tích hợp trực tiếp với cấu trúc hiện hữu thay vì tạo hệ thống tài khoản song song. Khả năng tương tác này là một lý do thực tế để chọn Spring Data LDAP cho các ứng dụng quản trị và tra cứu.
+Many enterprises have long used a directory to manage identities, devices, and groups. When building a new Java application, LDAP provides a direct way to integrate with the existing structure rather than creating a parallel account system. This interoperability is a practical reason to choose Spring Data LDAP for administration and lookup applications.
 
-## 6. LDAP khác cơ sở dữ liệu quan hệ như thế nào?
+## 6. How Does LDAP Differ from a Relational Database?
 
-LDAP directory và cơ sở dữ liệu quan hệ đều có thể lưu thông tin, nhưng được thiết kế với những kỳ vọng sử dụng khác nhau.
+Both an LDAP directory and a relational database can store information, but they are designed with different usage expectations.
 
-| Tiêu chí | Directory qua LDAP | Cơ sở dữ liệu quan hệ |
+| Criterion | Directory via LDAP | Relational Database |
 | --- | --- | --- |
-| Mô hình | Entry trong cây DN, thuộc tính theo schema LDAP. | Bảng, hàng, cột và quan hệ khóa. |
-| Truy vấn | Search base, scope, filter LDAP, danh sách thuộc tính. | SQL, join, aggregate, transaction. |
-| Trường hợp điển hình | Danh bạ, người dùng, nhóm, tra cứu định danh. | Đơn hàng, thanh toán, giao dịch, báo cáo, dữ liệu nghiệp vụ. |
-| Thay đổi | Có Add/Modify/Delete nhưng nhiều hệ thống chủ yếu phục vụ đọc. | Thường hỗ trợ nghiệp vụ ghi và giao dịch phức tạp. |
-| Tính nhất quán và transaction | Phụ thuộc triển khai LDAP, replication và thao tác; không mặc định có transaction đa entry kiểu RDBMS. | Thường có transaction ACID theo khả năng cơ sở dữ liệu. |
-| Phân quyền | ACL server trên entry/attribute cộng chính sách ứng dụng. | Quyền database trên schema/table/row cộng chính sách ứng dụng. |
+| Model | Entries in a DN tree, attributes following an LDAP schema. | Tables, rows, columns, and key relationships. |
+| Querying | Search base, scope, LDAP filter, attribute list. | SQL, joins, aggregates, transactions. |
+| Typical use cases | Directories, users, groups, identity lookups. | Orders, payments, transactions, reports, business data. |
+| Writes | Supports Add/Modify/Delete, though many systems are primarily read-heavy. | Typically supports write-intensive workflows and complex transactions. |
+| Consistency and transactions | Depends on LDAP implementation, replication, and operation; no default RDBMS-style multi-entry transactions. | Typically provides ACID transactions according to database capabilities. |
+| Access control | Server ACLs on entries/attributes plus application policies. | Database privileges on schemas/tables/rows plus application policies. |
 
-Ví dụ, dữ liệu `uid=lan` và nhóm `developers` là ứng viên hợp lý để tra cứu trong directory. Nhưng **đơn hàng, giỏ hàng, lịch sử giao dịch và báo cáo tổng hợp** thường nên ở database nghiệp vụ. Không dùng LDAP làm nơi lưu mọi dữ liệu chỉ vì ứng dụng đã có kết nối LDAP.
+For example, data like `uid=lan` and the `developers` group are reasonable candidates for directory lookups. However, **orders, shopping carts, transaction histories, and summary reports** generally belong in a business database. Do not use LDAP to store all data just because the application already has an LDAP connection.
 
-Một kiến trúc thực tế có thể sử dụng **LDAP cho danh tính/danh bạ**, **Spring Security cho truy cập API**, và **PostgreSQL/MySQL cho dữ liệu nghiệp vụ**. Một số hệ thống còn dùng cache hoặc service trung gian; khi đó phải quy định rõ thời gian làm mới và cách xử lý dữ liệu cũ.
+A practical architecture might use **LDAP for identities/directories**, **Spring Security for API access**, and **PostgreSQL/MySQL for business data**. Some systems also add caches or intermediary services; in that case, refresh intervals and stale-data handling must be clearly defined.
 
-## 7. Spring Data LDAP giúp gì cho ứng dụng Java?
+## 7. How Does Spring Data LDAP Help Java Applications?
 
-Không có lớp trừu tượng, ứng dụng Java có thể làm việc trực tiếp với **JNDI** và các API LDAP mức thấp: tạo connection/context, xây filter, tìm entry rồi đọc attribute. Spring LDAP cung cấp `LdapTemplate` để giảm phần mã lặp; Spring Data LDAP bổ sung mô hình **entity + repository** để truy cập entry gần với cách lập trình Spring Data.
+Without an abstraction layer, a Java application would work directly with **JNDI** and low-level LDAP APIs: creating connections/contexts, building filters, searching for entries, and reading attributes. Spring LDAP provides `LdapTemplate` to reduce boilerplate; Spring Data LDAP adds an **entity + repository** model so entry access mirrors standard Spring Data programming.
 
 ~~~mermaid
 flowchart LR
-    A["Controller / Service Java"] --> B["Spring Data LDAP: LdapRepository"]
+    A["Java Controller / Service"] --> B["Spring Data LDAP: LdapRepository"]
     A --> C["Spring LDAP: LdapTemplate"]
     B --> D["LdapContextSource"]
     C --> D
@@ -209,11 +209,11 @@ flowchart LR
     E --> F["DIT: users, groups, devices"]
 ~~~
 
-Trong sơ đồ, `LdapContextSource` quản lý thông tin kết nối: URL, base DN và danh tính bind. Repository và template là **hai cách truy cập dữ liệu cùng giao thức LDAP**; cái nào phù hợp tùy bài toán.
+In this diagram, `LdapContextSource` manages connection details: URL, base DN, and bind identity. Repositories and templates are **two ways to access data over the same LDAP protocol**; which one fits best depends on the problem.
 
-### 7.1. Cấu hình kết nối trong Spring Boot
+### 7.1. Connection Configuration in Spring Boot
 
-Thêm starter vào dự án Spring Boot (ví dụ Gradle Kotlin DSL):
+Add the starter to your Spring Boot project (for example, Gradle Kotlin DSL):
 
 ~~~kotlin
 dependencies {
@@ -221,7 +221,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -232,19 +232,19 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Ba nhóm giá trị quyết định kết nối:
+Three groups of settings determine the connection:
 
-- **URL:** `ldaps://ldap.example.org:636` chỉ tới máy chủ, giao thức và cổng.
-- **Base DN:** `dc=example,dc=org` là gốc mặc định cho DN tương đối khi ứng dụng thao tác.
-- **Bind DN và mật khẩu:** thông tin của tài khoản dịch vụ, ví dụ `cn=directory-reader,ou=services,dc=example,dc=org`, dùng để truy vấn các entry mà ACL cho phép.
+- **URL:** `ldaps://ldap.example.org:636` points to the host, protocol, and port.
+- **Base DN:** `dc=example,dc=org` is the default root for relative DNs when the application performs operations.
+- **Bind DN and password:** credentials of the service account, e.g., `cn=directory-reader,ou=services,dc=example,dc=org`, used to query entries permitted by ACLs.
 
-Tham số `LDAP_BIND_PASSWORD` phải được cấp từ môi trường triển khai hoặc secret manager, không lưu mật khẩu thật trong Git. Ví dụ chỉ hoạt động khi server, schema, tài khoản và quyền tương ứng đã được chuẩn bị.
+The `LDAP_BIND_PASSWORD` parameter must be supplied from the deployment environment or a secret manager; never store real passwords in Git. The example only works when the corresponding server, schema, account, and permissions have been prepared.
 
-**Lưu ý:** URL `ldaps://` sử dụng TLS ngay khi kết nối; URL `ldap://` đơn thuần không đảm bảo mã hóa. StartTLS trên `ldap://` cần chiến lược kết nối/nâng cấp TLS riêng, không tự xuất hiện chỉ nhờ đặt URL.
+**Note:** An `ldaps://` URL uses TLS immediately upon connecting; a plain `ldap://` URL does not guarantee encryption. StartTLS over `ldap://` requires a separate connection/TLS-upgrade strategy and does not activate automatically merely from setting the URL.
 
-### 7.2. Ánh xạ entry LDAP thành Java object
+### 7.2. Mapping an LDAP Entry to a Java Object
 
-Giả sử directory chứa các entry `inetOrgPerson` dưới `ou=people`, có `uid`, `cn`, `sn`. Entity đơn giản:
+Suppose the directory contains `inetOrgPerson` entries under `ou=people`, with `uid`, `cn`, and `sn`. A simple entity:
 
 ~~~java
 import javax.naming.Name;
@@ -276,16 +276,16 @@ public class PersonEntry {
 }
 ~~~
 
-**Đọc ý nghĩa:**
+**Understanding the annotations:**
 
-- `@Entry` cho biết class tương ứng với loại entry nào và nằm dưới nhánh tương đối nào.
-- `@Id` được khai báo bằng `org.springframework.ldap.odm.annotations.Id` trên thuộc tính DN kiểu `javax.naming.Name`, không phải annotation JPA.
-- `@Attribute` ánh xạ attribute LDAP với field Java.
-- Nếu `spring.ldap.base=dc=example,dc=org`, `@Entry(base = "ou=people")` định vị nhánh `ou=people,dc=example,dc=org`.
+- `@Entry` indicates which entry type the class corresponds to and under which relative branch it resides.
+- `@Id` is declared using `org.springframework.ldap.odm.annotations.Id` on a DN field of type `javax.naming.Name`, not the JPA annotation.
+- `@Attribute` maps an LDAP attribute to a Java field.
+- If `spring.ldap.base=dc=example,dc=org`, `@Entry(base = "ou=people")` targets the `ou=people,dc=example,dc=org` branch.
 
-Entity phải phù hợp schema thực của directory. Đối với Active Directory, không nên mặc định một entry user có đầy đủ object class và thuộc tính theo ví dụ `inetOrgPerson` trên.
+The entity must match the actual directory schema. For Active Directory, do not assume a user entry has all the object classes and attributes shown in the `inetOrgPerson` example above.
 
-### 7.3. Tra cứu bằng repository
+### 7.3. Looking Up Data with a Repository
 
 ~~~java
 import java.util.Optional;
@@ -296,7 +296,7 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Trong service:
+In a service:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -316,11 +316,11 @@ public class PeopleDirectoryService {
 }
 ~~~
 
-Ứng dụng có thể gọi `displayNameOf("lan")` để lấy tên hiển thị. Tìm thấy entry **không có nghĩa** người gọi đã chứng minh danh tính `lan`. Nếu kết quả được đưa ra API, phải kiểm tra authentication/authorization ở tầng ứng dụng phù hợp trước khi cho phép đọc.
+The application can call `displayNameOf("lan")` to retrieve the display name. Finding an entry **does not mean** the caller has proven the identity `lan`. If the result is exposed over an API, authentication/authorization must be checked at the appropriate application layer before allowing reads.
 
-### 7.4. Truy vấn linh hoạt bằng `LdapTemplate`
+### 7.4. Flexible Queries with `LdapTemplate`
 
-Khi cần chỉ rõ filter và phạm vi tìm kiếm, `LdapTemplate` cho phép điều khiển truy vấn:
+When you need explicit control over filters and search scope, `LdapTemplate` lets you fine-tune the query:
 
 ~~~java
 import java.util.List;
@@ -352,19 +352,19 @@ public class PeopleSearchService {
 }
 ~~~
 
-`where("uid").is(uid)` xây filter và xử lý escape giá trị phù hợp. Tránh ghép trực tiếp đầu vào không tin cậy thành `"(uid=" + uid + ")"` vì có thể gây **LDAP filter injection**. Khi xây DN từ giá trị động, dùng API DN như `LdapNameBuilder` để escape RDN; escaping cho **filter** và escaping cho **DN** là hai vấn đề khác nhau.
+`where("uid").is(uid)` builds the filter and handles escaping values appropriately. Avoid directly concatenating untrusted input into `"(uid=" + uid + ")"`, as this can cause **LDAP filter injection**. When building DNs from dynamic values, use a DN API such as `LdapNameBuilder` to escape RDNs; escaping for **filters** and escaping for **DNs** are two separate concerns.
 
-Repository phù hợp CRUD/truy vấn phổ biến theo mô hình entity; `LdapTemplate` linh hoạt hơn với những truy vấn cần tùy biến. Cả hai đều phải tuân theo schema, base DN, ACL, filter và các giới hạn của server.
+Repositories fit common CRUD/queries based on an entity model; `LdapTemplate` offers greater flexibility for customized queries. Both must obey server schemas, base DNs, ACLs, filters, and operational limits.
 
-## 8. Tài khoản kết nối, xác thực người dùng và quyền truy cập
+## 8. Connection Accounts, User Authentication, and Access Permissions
 
-Mô hình phổ biến sử dụng **tài khoản dịch vụ chỉ đọc** cho các truy vấn dữ liệu:
+A common pattern uses a **read-only service account** for data queries:
 
 ~~~text
-Client HTTP
+HTTP Client
     |
     v
-Ứng dụng Spring (kiểm tra quyền request)
+Spring Application (checks request authorization)
     |
     +-- Repository / LdapTemplate
           |
@@ -372,28 +372,28 @@ Client HTTP
           |
           +-- search: ou=people,dc=example,dc=org
                 |
-                +-- LDAP server kiểm tra ACL của tài khoản đang bind
+                +-- LDAP server checks ACLs of the bound account
 ~~~
 
-LDAP server kiểm tra quyền thao tác theo **danh tính đang bind**. Một user `lan` đã đăng nhập ứng dụng **không tự động** khiến mọi thao tác repository chạy bằng DN của `lan`. Trong hệ thống thực, phải bảo vệ cả hai lớp:
+The LDAP server enforces operation permissions based on the **currently bound identity**. Having a user `lan` logged into the application **does not automatically** cause repository operations to execute under `lan`'s DN. In a real system, both layers must be protected:
 
-1. **Phân quyền tại ứng dụng:** người gọi HTTP được phép xem/sửa thông tin nào?
-2. **ACL tại directory:** tài khoản LDAP trên kết nối được phép đọc/sửa entry và attribute nào?
+1. **Application-level authorization:** which data is the HTTP caller allowed to view or edit?
+2. **Directory-level ACLs:** which entries and attributes is the LDAP connection account allowed to read or modify?
 
-Nếu cần LDAP để kiểm tra mật khẩu người dùng, kiến trúc thường sử dụng thành phần xác thực phù hợp như **Spring Security LDAP authentication**. Không tự đọc `userPassword` rồi so sánh bằng chuỗi; nhiều server không cho đọc thuộc tính này và có chính sách lưu mật khẩu/khóa tài khoản riêng.
+If LDAP is needed to verify user passwords, architectures typically use a dedicated authentication component such as **Spring Security LDAP authentication**. Never read `userPassword` yourself and compare strings; many servers forbid reading this attribute and enforce their own password storage and account-lockout policies.
 
-### Thực hành an toàn ngay từ đầu
+### Secure Practices from the Start
 
-- **Mã hóa giao tiếp:** ưu tiên LDAPS với chứng chỉ hợp lệ hoặc StartTLS được cấu hình tường minh; xác minh hostname và tin cậy CA phù hợp.
-- **Quản lý secret:** dùng biến môi trường/secret manager, giới hạn quyền đọc; không ghi mật khẩu vào log, file ví dụ commit hay tham số lệnh chứa password.
-- **Quyền tối thiểu:** chỉ cấp cho tài khoản dịch vụ những thao tác, nhánh và thuộc tính cần thiết; cân nhắc tài khoản riêng cho đọc và ghi.
-- **Query an toàn:** dùng query builder và API dựng DN, tránh nối trực tiếp chuỗi filter/DN từ input không tin cậy.
-- **Kiểm soát tải:** xác định search base hẹp, giới hạn kết quả/thời gian, dùng phân trang hoặc API phù hợp khi cần đọc tập dữ liệu lớn.
-- **Bảo vệ dữ liệu cá nhân:** chỉ trả về thuộc tính cần thiết cho nghiệp vụ, kiểm tra quyền ở API/service, không mặc định mọi attribute directory đều công khai.
+- **Encrypt communication:** prefer LDAPS with valid certificates or explicitly configured StartTLS; verify hostnames and trust the appropriate CAs.
+- **Manage secrets:** use environment variables or a secret manager and restrict read access; never write passwords into logs, committed example files, or command-line arguments containing passwords.
+- **Least privilege:** grant the service account only the operations, branches, and attributes it needs; consider separate accounts for reading and writing.
+- **Safe queries:** use query builders and DN-building APIs, and avoid concatenating filter/DN strings directly from untrusted input.
+- **Control load:** specify narrow search bases, limit result counts and timeouts, and use paging or appropriate APIs when reading large datasets.
+- **Protect personal data:** return only attributes required by business logic, enforce authorization in APIs/services, and never assume every directory attribute is public.
 
-## 9. Kiểm chứng directory độc lập trước khi viết code
+## 9. Verifying the Directory Independently Before Writing Code
 
-Để xác minh môi trường, có thể dùng tiện ích dòng lệnh `ldapsearch` của OpenLDAP client. Ví dụ với directory thử nghiệm:
+To verify the environment, you can use the OpenLDAP client command-line utility `ldapsearch`. Example against a test directory:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -403,14 +403,14 @@ ldapsearch -LLL -x \
   "(&(objectClass=inetOrgPerson)(uid=lan))" dn uid cn mail
 ~~~
 
-Ý nghĩa:
+Explanation:
 
-- `-H` đặt URL server; `-D` cung cấp bind DN của tài khoản dịch vụ.
-- `-W` yêu cầu nhập mật khẩu qua prompt; tránh đưa mật khẩu trực tiếp vào command.
-- `-b` chọn search base; `-s sub` tìm toàn bộ cây con.
-- Tham số filter giới hạn kết quả; phần cuối yêu cầu server trả các attribute `dn`, `uid`, `cn`, `mail` khi được phép.
+- `-H` sets the server URL; `-D` provides the bind DN of the service account.
+- `-W` prompts for the password interactively; avoid placing passwords directly on the command line.
+- `-b` selects the search base; `-s sub` searches the entire subtree.
+- The filter argument narrows results; the trailing list asks the server to return `dn`, `uid`, `cn`, and `mail` if permitted.
 
-Nếu kết quả tìm thấy:
+If the output finds:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -419,35 +419,35 @@ cn: Lan Nguyen
 mail: lan@example.org
 ~~~
 
-thì bạn đã chứng minh **tài khoản dịch vụ truy cập được entry đó với base/filter đã chọn**. Đây **chưa phải** kiểm chứng mật khẩu đăng nhập của `lan` và cũng chưa chứng minh Spring Security cho phép một người gọi API xem dữ liệu.
+then you have proven **the service account can access that entry with the chosen base and filter**. This **is not yet** verification of `lan`'s login password, nor does it prove Spring Security allows an API caller to view the data.
 
-Để thử truy vấn một cách an toàn, dùng directory thử nghiệm có quyền rõ ràng. Tránh chạy Add/Modify/Delete trên directory tổ chức nếu không có quy trình phê duyệt và dữ liệu thử nghiệm độc lập.
+To test queries safely, use a test directory with clear permissions. Avoid running Add/Modify/Delete against an organizational directory without an approval process and isolated test data.
 
-### Những lỗi đầu tiên nên kiểm tra
+### First Errors to Check
 
-| Triệu chứng | Khả năng cần xem xét | Kiểm tra ưu tiên |
+| Symptom | Possibilities to Check | Priority Inspection |
 | --- | --- | --- |
-| Không kết nối được | Sai host, cổng, DNS, firewall hoặc server ngừng hoạt động. | URL/cổng LDAP, kết nối mạng. |
-| `SSLHandshakeException` | Truststore/CA, chứng chỉ máy chủ hoặc hostname không hợp lệ. | Cấu hình TLS và kho CA của JVM. |
-| LDAP result code `49` | Bind DN, mật khẩu, chính sách tài khoản. | Bind độc lập bằng `ldapsearch -W`. |
-| LDAP result code `32` | Base DN hoặc DN đích không tồn tại/không đúng nhánh. | Xác minh cây DN, base tương đối. |
-| LDAP result code `50` | Danh tính bind không đủ quyền. | ACL của server trên nhánh/attribute/thao tác. |
-| Query hợp lệ nhưng rỗng | Search base, scope, filter, schema hoặc ACL ẩn dữ liệu. | Dùng cùng base/filter với `ldapsearch`; kiểm tra thuộc tính. |
-| Dữ liệu Java thiếu field | Tên attribute sai, ACL ẩn thuộc tính hoặc ánh xạ entity không khớp schema. | Đọc kết quả LDIF và cấu hình `@Attribute`. |
+| Unable to connect | Wrong host, port, DNS, firewall, or server down. | LDAP URL/port, network connectivity. |
+| `SSLHandshakeException` | Truststore/CA, server certificate, or invalid hostname. | TLS configuration and JVM CA truststore. |
+| LDAP result code `49` | Bind DN, password, or account policy. | Test bind independently with `ldapsearch -W`. |
+| LDAP result code `32` | Base DN or target DN does not exist or wrong branch. | Verify DN tree and relative base. |
+| LDAP result code `50` | Bound identity lacks sufficient permissions. | Server ACLs on branch/attribute/operation. |
+| Valid query returns empty | Search base, scope, filter, schema, or ACL hiding data. | Run the same base/filter with `ldapsearch`; check attributes. |
+| Java object missing fields | Wrong attribute name, ACL hiding attributes, or entity mapping mismatching schema. | Inspect LDIF output and `@Attribute` annotations. |
 
-LDAP có nhiều triển khai và chính sách khác nhau; cùng một sự cố có thể xuất hiện với thông báo lỗi không hoàn toàn giống nhau. Việc `ldapsearch` thành công cũng chưa đảm bảo JVM đã tin cậy cùng chứng chỉ LDAP, vì hai công cụ có thể sử dụng kho trust khác nhau.
+LDAP implementations and policies vary; the same issue may produce slightly different error messages. Moreover, `ldapsearch` succeeding does not guarantee the JVM trusts the same LDAP certificate, since the two tools may use different truststores.
 
-## 10. Khi nào nên và không nên cho ứng dụng kết nối LDAP trực tiếp?
+## 10. When Should and Shouldn't an Application Connect Directly to LDAP?
 
-**Nên cân nhắc truy cập LDAP trực tiếp khi:** ứng dụng nội bộ cần đọc các entry, attribute hoặc nhóm từ directory sẵn có; cần quy trình quản trị entry được cấp quyền rõ ràng; hoặc muốn tích hợp repository Java để tìm kiếm theo DN và filter LDAP.
+**Consider direct LDAP access when:** an internal application needs to read entries, attributes, or groups from an existing directory; well-authorized entry administration workflows are needed; or you want Java repositories to search by DN and LDAP filters.
 
-**Nên cân nhắc một service trung gian hoặc hệ thống khác khi:** ứng dụng công khai không được phép kết nối trực tiếp mạng nội bộ, có nhiều nguồn directory cần hợp nhất, phải áp dụng quy tắc dữ liệu phức tạp, hoặc chỉ cần “đăng nhập một lần” mà identity provider đã hỗ trợ OIDC/SAML. Với dữ liệu giao dịch cần quan hệ nhiều bảng, join và transaction, cơ sở dữ liệu nghiệp vụ thường phù hợp hơn.
+**Consider an intermediary service or another system when:** a public-facing application is not allowed to connect directly to the internal network, multiple directory sources must be merged, complex data rules must be applied, or you only need "single sign-on" where an identity provider already supports OIDC/SAML. For transactional data requiring multi-table relationships, joins, and transactions, a business database is usually a better fit.
 
-Truy cập trực tiếp đồng nghĩa ứng dụng phải quản lý cấu hình kết nối, timeout, secret, TLS, ACL và việc thay đổi schema của directory. Một API trung gian có thể tập trung những trách nhiệm đó, nhưng cũng cần thiết kế phân quyền và độ tin cậy riêng.
+Direct access means the application must manage connection configuration, timeouts, secrets, TLS, ACLs, and directory schema changes. An intermediary API can centralize those responsibilities, though it also requires its own authorization and reliability design.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercise
 
-Một công ty có directory dưới `dc=company,dc=internal`, gồm ba nhánh:
+A company has a directory under `dc=company,dc=internal`, consisting of three branches:
 
 ~~~text
 ou=staff,dc=company,dc=internal
@@ -455,33 +455,33 @@ ou=teams,dc=company,dc=internal
 ou=services,dc=company,dc=internal
 ~~~
 
-Ứng dụng nội bộ muốn hiển thị tên/email nhân viên, tra cứu thành viên nhóm, đồng thời cho quản trị viên cập nhật số điện thoại. Tài khoản dịch vụ `cn=directory-reader,ou=services,dc=company,dc=internal` chỉ có quyền đọc.
+An internal application wants to display employee names/emails, look up group members, and allow administrators to update phone numbers. The service account `cn=directory-reader,ou=services,dc=company,dc=internal` only has read permissions.
 
-1. Nêu ba lý do ứng dụng này có thể dùng LDAP thay vì lưu danh bạ riêng.
-2. Với entry `uid=an` dưới `ou=staff`, hãy viết DN đầy đủ và chọn search base để tìm entry đó.
-3. Nếu dùng `spring.ldap.base=dc=company,dc=internal`, trong `LdapQueryBuilder.query().base(...)` nên truyền giá trị gì để tìm nhân viên?
-4. Tài khoản `directory-reader` có thể dùng cho chức năng quản trị sửa số điện thoại không? Cần những điều kiện nào?
-5. Nếu repository tìm thấy entry `uid=an`, có thể kết luận người gọi HTTP đã xác thực là `an` không? Giải thích.
-6. Nếu người dùng nhập `uid` chứa ký tự đặc biệt trong LDAP filter, API cần xây truy vấn thế nào?
+1. Give three reasons why this application can use LDAP instead of storing its own contact directory.
+2. For entry `uid=an` under `ou=staff`, write the full DN and choose a search base to find that entry.
+3. If using `spring.ldap.base=dc=company,dc=internal`, what value should be passed to `LdapQueryBuilder.query().base(...)` to search for employees?
+4. Can the `directory-reader` account be used for the admin feature to update phone numbers? What conditions are required?
+5. If the repository finds entry `uid=an`, can we conclude that the HTTP caller is authenticated as `an`? Explain.
+6. If a user enters a `uid` containing special characters in an LDAP filter, how should the API construct the query?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. Có nguồn danh bạ tập trung, tái sử dụng dữ liệu giữa nhiều ứng dụng, có thể dùng dữ liệu nhóm/đơn vị tổ chức hiện có.
-2. DN `uid=an,ou=staff,dc=company,dc=internal`; base search có thể là `ou=staff,dc=company,dc=internal` với scope phù hợp.
-3. Truyền base tương đối `ou=staff`, vì `dc=company,dc=internal` đã được cấu hình ở `spring.ldap.base`.
-4. Chưa đủ: tài khoản chỉ đọc không thể thực hiện ghi. Cần luồng nghiệp vụ được phân quyền ở ứng dụng và một danh tính kết nối được LDAP server cấp ACL ghi đúng phạm vi, cộng kiểm tra schema, audit.
-5. Không. Truy vấn chỉ xác nhận dữ liệu tồn tại; xác thực người gọi phải diễn ra qua cơ chế đăng nhập độc lập.
-6. Sử dụng query builder như `where("uid").is(uid)` để escape giá trị filter; không nối chuỗi filter từ input.
+1. It provides a centralized directory source, enables data reuse across multiple applications, and leverages existing group/organizational unit data.
+2. DN `uid=an,ou=staff,dc=company,dc=internal`; the search base can be `ou=staff,dc=company,dc=internal` with an appropriate scope.
+3. Pass the relative base `ou=staff`, because `dc=company,dc=internal` is already configured in `spring.ldap.base`.
+4. Not sufficient: a read-only account cannot perform writes. You need an authorized business workflow in the application and a connection identity granted appropriately scoped write ACLs by the LDAP server, plus schema validation and auditing.
+5. No. The query only confirms that the data exists; authenticating the caller must happen through an independent login mechanism.
+6. Use a query builder such as `where("uid").is(uid)` to escape filter values; never concatenate filter strings from input.
 
-## 12. Tổng kết kiến thức
+## 12. Knowledge Summary
 
-LDAP là **giao thức chuẩn để truy cập directory có cấu trúc phân cấp**. Ứng dụng cần LDAP khi muốn tra cứu hoặc quản lý những thông tin dùng chung như người dùng, nhóm và thuộc tính định danh từ một dịch vụ thư mục.
+LDAP is a **standard protocol for accessing a hierarchically structured directory**. Applications need LDAP when looking up or managing shared information such as users, groups, and identity attributes from a directory service.
 
-Nắm vững **entry → DN/RDN → attribute/objectClass/schema → bind/search/CRUD → base DN/filter/ACL** sẽ giúp bạn hiểu các thao tác thực tế. **Spring Data LDAP** cung cấp repository và template để đưa các thao tác đó vào ứng dụng Java; còn **Spring Security** đảm nhiệm xác thực/phân quyền HTTP khi bài toán yêu cầu.
+Mastering **entry → DN/RDN → attribute/objectClass/schema → bind/search/CRUD → base DN/filter/ACL** will help you understand practical operations. **Spring Data LDAP** provides repositories and templates to bring those operations into Java applications, while **Spring Security** handles HTTP authentication and authorization when required.
 
-Trước khi viết repository, hãy xác nhận directory đang dùng, nhánh DN cần truy cập, schema thực tế, danh tính bind, quyền ACL, kết nối TLS và mục đích dữ liệu. Đó là nền tảng để xây ứng dụng Spring Data LDAP đúng và an toàn.
+Before writing a repository, confirm the directory being used, the DN branches to access, the actual schema, bind identity, ACL permissions, TLS connection, and data purpose. That is the foundation for building correct and secure Spring Data LDAP applications.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511)
 - [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512)

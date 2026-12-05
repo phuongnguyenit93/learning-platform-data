@@ -1,64 +1,64 @@
-# Kiểm soát dashboard_url, route_service_url và địa chỉ đầu vào
+# Controlling dashboard_url, route_service_url, and Input Addresses
 
-Service broker thường phải trao đổi URL và địa chỉ mạng với nền tảng cloud. Khi provision service instance, broker có thể trả dashboard_url để người dùng mở trang quản trị dịch vụ. Khi tạo route binding, broker có thể trả route_service_url để nền tảng định tuyến request qua route service. Request từ platform hoặc consumer cũng có thể mang hostname, route, endpoint hay địa chỉ IP làm tham số cấu hình.
+A service broker frequently exchanges URLs and network addresses with the cloud platform. When provisioning a service instance, the broker may return `dashboard_url` so users can open the service management console. When creating a route binding, the broker may return `route_service_url` so the platform routes requests through a route service. Requests from the platform or consumers may also carry hostnames, routes, endpoints, or IP addresses as configuration parameters.
 
-Những giá trị này ảnh hưởng trực tiếp đến ranh giới mạng. Một URL do caller kiểm soát có thể khiến broker truy cập dịch vụ nội bộ, cloud metadata endpoint hoặc một host ngoài dự kiến (SSRF). Một URL broker trả ra nhưng được ghép từ input không tin cậy có thể tạo open redirect, trỏ người dùng đến domain giả hoặc làm lộ token. Vì vậy, module SPRING_CLOUD_SERVICE_BROKER cần kiểm soát cả nguồn dữ liệu, cách chuẩn hóa, policy cho phép, cách kết nối và nội dung response.
+These values directly affect network boundaries. A caller-controlled URL can cause the broker to access internal services, cloud metadata endpoints, or unintended hosts (SSRF). A URL returned by the broker that was assembled from untrusted input can create an open redirect, send users to a spoofed domain, or leak tokens. Therefore, the `SPRING_CLOUD_SERVICE_BROKER` module must control data sources, canonicalization, allow policies, outbound connections, and response contents.
 
-## 1. Phân biệt URL đầu ra và địa chỉ đầu vào
+## 1. Distinguishing Output URLs from Input Addresses
 
-Không phải mọi trường URL trong OSB có cùng nguồn hoặc cùng mục đích:
+Not every URL field in OSB shares the same origin or purpose:
 
-| Giá trị | Hướng dữ liệu | Mục đích | Rủi ro chính |
+| Value | Data Direction | Purpose | Primary Risk |
 |---|---|---|---|
-| dashboard_url | Broker trả cho platform trong response provision | Mở dashboard quản trị service instance | Open redirect, host giả, lộ token hoặc thông tin tenant |
-| route_service_url | Broker trả trong response route service binding theo contract tương ứng | Cho platform/router biết endpoint route service | Endpoint giả, endpoint không thể truy cập, TLS/auth sai, SSRF nếu broker tự kiểm tra URL |
-| bind_resource.route | Platform gửi trong request route binding | Route mà platform muốn gắn với route service | Route giả, host/port không hợp lệ, dữ liệu tenant khác |
-| Endpoint/hostname trong parameters | Consumer hoặc platform gửi trong request | Cấu hình đích mà service broker hoặc backend có thể kết nối | SSRF, truy cập mạng nội bộ, DNS rebinding |
-| URL do broker cấu hình | Cấu hình triển khai đáng tin cậy | Base URL cho dashboard hoặc route service | Sai cấu hình, domain takeover, certificate không hợp lệ |
+| `dashboard_url` | Broker returns to platform in provision response | Opens the service instance management dashboard | Open redirect, spoofed host, token or tenant information leak |
+| `route_service_url` | Broker returns in route service binding response per contract | Tells the platform/router the route service endpoint | Spoofed endpoint, unreachable endpoint, broken TLS/auth, SSRF if broker probes URLs |
+| `bind_resource.route` | Platform sends in route binding request | Route the platform wants bound to the route service | Spoofed route, invalid host/port, cross-tenant data |
+| Endpoint/hostname in parameters | Consumer or platform sends in request | Configures target that the service broker or backend may connect to | SSRF, internal network access, DNS rebinding |
+| Broker-configured URL | Trusted deployment configuration | Base URL for dashboard or route service | Misconfiguration, domain takeover, invalid certificate |
 
-dashboard_url và route_service_url thường là URL do broker công bố. Chúng không nên được lấy nguyên văn từ một trường tùy ý trong request. Ngược lại, route hoặc endpoint do platform/consumer gửi là dữ liệu đầu vào; phải xác minh trước khi dùng làm đích kết nối hoặc đưa vào backend configuration.
+`dashboard_url` and `route_service_url` are URLs published by the broker. They must never be taken verbatim from an arbitrary field in the request. Conversely, a route or endpoint sent by the platform/consumer is input data; it must be verified before being used as a connection target or placed into backend configuration.
 
-Chỉ parse một URL không có nghĩa URL đó an toàn. URL có thể hợp lệ về cú pháp nhưng vẫn trỏ tới loopback, private network, link-local, metadata service, host của tenant khác hoặc một domain giả mạo.
+Merely parsing a URL does not mean it is safe. A syntactically valid URL can still point to loopback, a private network, link-local, a metadata service, another tenant's host, or a spoofed domain.
 
-## 2. Rủi ro khi xử lý URL và địa chỉ
+## 2. Risks When Handling URLs and Addresses
 
 ### Server-Side Request Forgery (SSRF)
 
-SSRF xảy ra khi broker hoặc thành phần backend lấy địa chỉ do caller kiểm soát rồi chủ động gửi HTTP request hoặc mở kết nối tới địa chỉ đó. Kẻ tấn công có thể thử:
+SSRF occurs when the broker or a backend component takes a caller-controlled address and actively sends an HTTP request or opens a connection to that address. Attackers may attempt:
 
-- http://127.0.0.1:8080/admin để truy cập dịch vụ chỉ lắng nghe trên loopback.
-- Địa chỉ link-local của cloud metadata service.
-- Địa chỉ private trong VPC hoặc mạng Kubernetes mà broker có quyền truy cập.
-- Một hostname công khai có DNS thay đổi sau khi broker kiểm tra.
-- URL redirect từ một host được phép sang host nội bộ.
+- `http://127.0.0.1:8080/admin` to reach services listening only on loopback.
+- Link-local addresses of cloud metadata services.
+- Private addresses inside a VPC or Kubernetes network reachable by the broker.
+- A public hostname whose DNS record changes after the broker validates it.
+- A URL redirecting from an allowed host to an internal host.
 
-Không phải cứ nhận một hostname là đã có SSRF. Rủi ro xuất hiện khi broker hoặc một thành phần mà broker điều khiển thực hiện kết nối tới hostname đó. Tuy nhiên, địa chỉ vẫn cần validation nếu được lưu, truyền cho worker, ghi vào cấu hình backend hoặc trả cho platform.
+Simply receiving a hostname does not by itself create SSRF. The risk arises when the broker or a component controlled by the broker connects to that hostname. Still, the address needs validation whenever it is stored, passed to a worker, written into backend configuration, or returned to the platform.
 
-### Open redirect và URL giả mạo
+### Open Redirects and Spoofed URLs
 
-Nếu dashboard_url được ghép từ tham số do caller gửi, kẻ tấn công có thể khiến platform hiển thị link dẫn tới domain giả. Người dùng có thể tin rằng mình đang mở dashboard của broker nhưng thực tế bị chuyển sang website phishing.
+If `dashboard_url` is assembled from caller-supplied parameters, an attacker can make the platform display a link leading to a fake domain. Users may believe they are opening the broker dashboard while actually being sent to a phishing website.
 
-Một dạng lỗi thường gặp là nhận returnUrl, redirect, host hoặc domain từ request rồi dùng trực tiếp trong URL response. Chỉ kiểm tra chuỗi bắt đầu bằng https:// là chưa đủ; domain vẫn có thể không thuộc broker.
+A common mistake is reading `returnUrl`, `redirect`, `host`, or `domain` from the request and placing it directly into the response URL. Simply checking that a string starts with `https://` is insufficient; the domain may still not belong to the broker.
 
-### Rò rỉ thông tin qua URL
+### Information Leakage via URLs
 
-URL có thể bị ghi vào access log, browser history, reverse proxy, trace hoặc referrer. Không đặt password, API key, access token hoặc secret trong query string hay fragment của dashboard_url/route_service_url. Nếu cần token truy cập dashboard, ưu tiên luồng xác thực riêng hoặc signed link có phạm vi và thời hạn ngắn theo policy.
+URLs can be recorded in access logs, browser history, reverse proxies, traces, or referrers. Never place passwords, API keys, access tokens, or secrets in the query string or fragment of `dashboard_url`/`route_service_url`. If dashboard access requires a token, prefer a dedicated authentication flow or a tightly scoped, short-lived signed link per policy.
 
-### DNS rebinding và redirect chain
+### DNS Rebinding and Redirect Chains
 
-Một hostname có thể phân giải thành IP công khai khi kiểm tra, sau đó phân giải thành IP nội bộ khi client thực hiện kết nối. Đây là DNS rebinding. Tương tự, một URL ban đầu trỏ đến host được cho phép có thể trả redirect đến host bị cấm. Chỉ kiểm tra hostname ban đầu không đủ nếu broker theo redirect hoặc phân giải DNS lại khi kết nối.
+A hostname may resolve to a public IP during validation and then resolve to an internal IP when the client actually connects. This is DNS rebinding. Likewise, a URL initially pointing to an allowed host may return a redirect to a forbidden host. Checking only the initial hostname is insufficient if the broker follows redirects or re-resolves DNS when connecting.
 
-## 3. Chính sách cho dashboard_url
+## 3. Policy for dashboard_url
 
-dashboard_url là đường dẫn người dùng hoặc platform dùng để mở giao diện dashboard của một service instance. Broker nên tạo URL từ cấu hình tin cậy:
+`dashboard_url` is the path users or platforms use to open the dashboard UI for a service instance. The broker should construct the URL from trusted configuration:
 
-- Base URL được cấu hình bởi operator, ví dụ https://console.example.com.
-- Path được tạo từ route cố định của ứng dụng.
-- Instance identifier được encode như một path segment.
-- Tenant context được lấy từ state đã xác minh, không lấy từ query string tùy ý.
-- Không chèn credentials hoặc token lâu dài vào URL.
+- Base URL configured by the operator, e.g., `https://console.example.com`.
+- Path built from fixed application routes.
+- Instance identifier encoded as a single path segment.
+- Tenant context taken from verified state, not an arbitrary query string.
+- No credentials or long-lived tokens embedded in the URL.
 
-Ví dụ tạo URL:
+Example URL construction:
 
 ~~~java
 URI dashboardUri = UriComponentsBuilder
@@ -69,111 +69,111 @@ URI dashboardUri = UriComponentsBuilder
         .toUri();
 ~~~
 
-dashboardBaseUrl phải đến từ cấu hình triển khai được kiểm soát, không phải từ request provision. instanceId phải được xác thực theo định dạng và encode đúng như một path segment; không nối chuỗi thủ công vì giá trị chứa /, ?, # hoặc ký tự điều khiển có thể thay đổi cấu trúc URL.
+`dashboardBaseUrl` must come from controlled deployment configuration, not from the provision request. `instanceId` must be format-validated and properly encoded as a path segment; never concatenate strings manually because characters like `/`, `?`, `#`, or control characters can alter URL structure.
 
-Trước khi trả URL, kiểm tra:
+Before returning the URL, verify:
 
-1. Scheme là https trong môi trường production, trừ trường hợp triển khai nội bộ có policy rõ ràng.
-2. Host thuộc allowlist domain dashboard đã cấu hình.
-3. Không có user-info dạng user:password@host.
-4. Port là port được cho phép.
-5. Path nằm trong namespace dashboard dự kiến.
-6. Query chỉ chứa tham số không nhạy cảm và đã được kiểm soát.
-7. Không có fragment hoặc redirect parameter do caller tùy ý đặt.
+1. Scheme is `https` in production, except in internal deployments with an explicit policy.
+2. Host belongs to the configured dashboard domain allowlist.
+3. No user-info (`user:password@host`) is present.
+4. Port is an allowed port.
+5. Path lies within the expected dashboard namespace.
+6. Query contains only controlled, non-sensitive parameters.
+7. No caller-supplied fragment or redirect parameter is present.
 
-Nếu dashboard dùng domain riêng theo tenant, ánh xạ tenant sang domain phải được lấy từ registry/configuration tin cậy. Không lấy tenantDomain trong parameters để tạo host. Nếu có custom domain, cần xác minh ownership và trạng thái domain trước khi đưa nó vào response.
+If the dashboard uses per-tenant custom domains, the tenant-to-domain mapping must come from a trusted registry/configuration. Never take `tenantDomain` from `parameters` to construct the host. If custom domains exist, verify ownership and domain status before returning them in responses.
 
-Không dùng URL rút gọn hoặc redirector công cộng làm lớp trung gian cho dashboard. Nếu dashboard cần chuyển tiếp đến trang khác, đích chuyển hướng phải được xác định ở server từ instance/tenant state và vẫn áp dụng allowlist.
+Never use URL shorteners or public redirectors as an intermediary for the dashboard. If the dashboard must redirect to another page, determine the destination server-side from instance/tenant state and apply the allowlist.
 
-## 4. Chính sách cho route_service_url
+## 4. Policy for route_service_url
 
-route_service_url là endpoint route service broker công bố trong response binding tương ứng để nền tảng/router biết nơi chuyển request. Nó phải trỏ đến route service do broker quản lý hoặc một endpoint đã được operator phê duyệt.
+`route_service_url` is the route service endpoint advertised by the broker in the corresponding binding response so the platform/router knows where to forward requests. It must point to a broker-managed route service or an operator-approved endpoint.
 
-Các yêu cầu quan trọng:
+Key requirements:
 
-- Host và port đến từ cấu hình deployment hoặc service registry tin cậy.
-- Endpoint có thể được platform/router truy cập theo topology mạng đã thiết kế.
-- Dùng HTTPS/TLS; certificate phải hợp lệ với hostname mà platform kết nối.
-- Xác thực giữa router/platform và route service bằng cơ chế được hỗ trợ, không dựa vào một URL bí mật duy nhất.
-- Không đưa token dài hạn, password hoặc private key vào query string.
-- Không trả địa chỉ loopback hoặc hostname chỉ phân giải được trong container broker nếu router không thể truy cập.
-- Không lấy URL từ parameters hoặc header do consumer gửi rồi trả nguyên vào response.
+- Host and port come from trusted deployment configuration or service registry.
+- The endpoint is reachable by the platform/router per the designed network topology.
+- Use HTTPS/TLS; the certificate must be valid for the hostname the platform connects to.
+- Authenticate between router/platform and route service with a supported mechanism rather than relying on a secret URL alone.
+- Never put long-lived tokens, passwords, or private keys in query strings.
+- Never return loopback addresses or hostnames resolvable only inside the broker container if the router cannot reach them.
+- Never take a URL from consumer-supplied parameters or headers and echo it directly into the response.
 
-Route service thường nằm trong một mạng hoặc namespace khác với broker. Một endpoint hợp lệ từ góc nhìn process broker có thể không thể truy cập từ router; ngược lại, endpoint có thể truy cập từ router nhưng không nên được broker gọi trực tiếp. Cần xác định rõ thành phần nào là client của URL và kiểm tra reachability trong đúng network path.
+The route service often lives in a different network or namespace from the broker. An endpoint valid from the broker process's perspective may be unreachable from the router; conversely, an endpoint reachable from the router should not necessarily be called directly by the broker. Clearly identify which component is the client of the URL and verify reachability along that exact network path.
 
-Nếu route service chạy nhiều replica hoặc có ingress riêng, hãy công bố một stable service endpoint/load balancer thay vì pod IP hoặc địa chỉ tạm thời. Không trả địa chỉ IP nội bộ của một pod nếu platform cần endpoint ổn định.
+If the route service runs multiple replicas or sits behind a dedicated ingress, advertise a stable service endpoint/load balancer rather than a pod IP or ephemeral address. Never return a single pod's internal IP when the platform needs a stable endpoint.
 
-## 5. Kiểm tra địa chỉ đầu vào
+## 5. Validating Input Addresses
 
-Địa chỉ đầu vào có thể là hostname, IP, URI hoặc route tùy theo service plan. Trước khi dùng, broker phải biết chính xác loại dữ liệu được chấp nhận. Tránh một field chung tên endpoint mà lúc thì chứa URL, lúc chứa hostname, lúc chứa host:port.
+Input addresses may be hostnames, IPs, URIs, or routes depending on the service plan. Before using them, the broker must know the exact expected data type. Avoid a single generic `endpoint` field that sometimes holds a URL, sometimes a hostname, and sometimes `host:port`.
 
-Một schema rõ ràng có thể tách:
+A clean schema can separate them:
 
-| Field | Kiểu | Ví dụ | Kiểm tra |
+| Field | Type | Example | Validation |
 |---|---|---|---|
-| endpointHost | Hostname hoặc IP | db.customer.example | Host syntax, domain policy, IP/CIDR policy |
-| endpointPort | Integer | 5432 | Trong phạm vi port hợp lệ và allowlist |
-| endpointScheme | Enum | https | Chỉ nhận scheme được hỗ trợ |
-| route | Route/hostname theo contract | orders.apps.example.net | Validate domain và quyền sở hữu route |
-| callbackUrl | Absolute URI | https://hooks.example.net/events | URI policy, host allowlist và SSRF protection |
+| `endpointHost` | Hostname or IP | `db.customer.example` | Host syntax, domain policy, IP/CIDR policy |
+| `endpointPort` | Integer | `5432` | Valid port range and allowlist |
+| `endpointScheme` | Enum | `https` | Accept only supported schemes |
+| `route` | Contract route/hostname | `orders.apps.example.net` | Validate domain and route ownership |
+| `callbackUrl` | Absolute URI | `https://hooks.example.net/events` | URI policy, host allowlist, and SSRF protection |
 
-Không tự động chuyển một chuỗi không rõ định dạng thành URL bằng cách thêm https://. Việc này có thể làm một input sai schema trở thành đích kết nối hợp lệ ngoài dự kiến.
+Never auto-convert an ambiguous string into a URL by prepending `https://`. Doing so can turn a schema-invalid input into an unintended valid connection target.
 
-### Kiểm tra hostname
+### Validating Hostnames
 
-Hostname nên được chuẩn hóa trước khi so sánh:
+Hostnames should be canonicalized before comparison:
 
-- Bỏ dấu chấm cuối nếu policy coi FQDN có trailing dot và không có trailing dot là cùng hostname.
-- Chuyển IDN sang ASCII bằng quy trình IDNA nhất quán trước khi so sánh allowlist.
-- So sánh hostname theo quy tắc DNS không phân biệt hoa thường.
-- Không dùng kiểm tra endsWith("example.com") đơn giản; evil-example.com hoặc example.com.attacker.test có thể vượt qua logic sai.
-- Nếu cho phép subdomain, kiểm tra ranh giới label, ví dụ hostname bằng example.com hoặc kết thúc bằng .example.com.
-- Từ chối wildcard hoặc ký tự điều khiển nếu schema không hỗ trợ chúng.
+- Strip trailing dots if policy treats FQDNs with and without trailing dots as identical.
+- Convert IDNs to ASCII using consistent IDNA normalization before allowlist matching.
+- Compare hostnames using case-insensitive DNS rules.
+- Never rely on naive `endsWith("example.com")` checks; `evil-example.com` or `example.com.attacker.test` can bypass flawed logic.
+- If subdomains are allowed, check label boundaries—for example, hostname equals `example.com` or ends with `.example.com`.
+- Reject wildcards or control characters if the schema does not support them.
 
-### Kiểm tra IP và port
+### Validating IPs and Ports
 
-Nếu input cho phép IP literal:
+If inputs permit IP literals:
 
-- Parse IPv4 và IPv6 bằng parser chuẩn, không dựa vào regex đơn giản.
-- Kiểm tra CIDR theo policy của service/tenant.
-- Xử lý IPv4-mapped IPv6 và dạng biểu diễn IPv6 khác nhau.
-- Từ chối zone identifier IPv6 nếu không có use case được phê duyệt.
-- Kiểm tra port theo allowlist của dịch vụ; không cho phép mọi port chỉ vì nằm trong khoảng 1–65535.
-- Xem xét loopback, unspecified, link-local, multicast, broadcast, reserved và các dải private theo topology.
+- Parse IPv4 and IPv6 using a standard parser, not simple regexes.
+- Check CIDR blocks against service/tenant policy.
+- Handle IPv4-mapped IPv6 and alternative IPv6 representations.
+- Reject IPv6 zone identifiers unless an approved use case requires them.
+- Check ports against the service allowlist; do not permit every port merely because it lies in 1–65535.
+- Account for loopback, unspecified, link-local, multicast, broadcast, reserved, and private ranges per topology.
 
-Không dùng duy nhất InetAddress.isSiteLocalAddress() làm SSRF defense. Cần policy IP/CIDR đầy đủ và kiểm soát egress ở network layer. Private IP không phải lúc nào cũng sai: service broker có thể hợp lệ khi kết nối database nội bộ trong VPC. Chỉ cho phép dải private cụ thể nếu service/tenant được ủy quyền, không mở toàn bộ private ranges một cách mặc định.
+Never rely solely on `InetAddress.isSiteLocalAddress()` as SSRF defense. Full IP/CIDR policies and network-layer egress controls are required. Private IPs are not always wrong: a service broker may legitimately connect to an internal VPC database. Allow specific private ranges only when authorized for the service/tenant; never open all private ranges by default.
 
-## 6. Chống SSRF khi broker phải kết nối đến địa chỉ đầu vào
+## 6. Preventing SSRF When the Broker Must Connect to Input Addresses
 
-Nếu broker thực hiện health check, webhook validation, import, proxy hoặc kết nối tới endpoint do caller cung cấp, áp dụng nhiều lớp bảo vệ:
+If the broker performs health checks, webhook validation, imports, proxying, or connects to caller-provided endpoints, apply defense in depth:
 
-1. **Schema validation:** chỉ nhận loại địa chỉ mà use case cần; từ chối URL có user-info hoặc scheme không hỗ trợ.
-2. **Allowlist:** ưu tiên domain, port hoặc CIDR đã được operator/tenant đăng ký và xác minh.
-3. **DNS validation:** phân giải hostname và kiểm tra tất cả địa chỉ trả về; không chấp nhận hostname có bất kỳ kết quả không phù hợp với policy.
-4. **Connection pinning:** bảo đảm client kết nối tới IP đã được kiểm tra hoặc dùng egress proxy có policy; tránh kiểm tra một IP rồi để client tự phân giải lại một IP khác.
-5. **Redirect policy:** tắt tự động follow redirect, hoặc xác minh lại scheme/host/IP/port ở mọi hop.
-6. **Network egress:** chặn truy cập metadata endpoint, control plane, loopback và mạng quản trị không cần thiết ở firewall, security group hoặc egress gateway.
-7. **Timeout và giới hạn:** giới hạn connect/read timeout, response size, số redirect, số lần retry và tổng thời gian.
-8. **Audit:** ghi host đã chuẩn hóa, policy decision và correlation ID; không ghi credential hoặc full URL chứa secret.
+1. **Schema validation:** Accept only the address format required by the use case; reject URLs with user-info or unsupported schemes.
+2. **Allowlist:** Prefer domains, ports, or CIDRs registered and verified by the operator/tenant.
+3. **DNS validation:** Resolve the hostname and check every returned address; reject any hostname with even one address violating policy.
+4. **Connection pinning:** Ensure the client connects to the validated IP or use an egress proxy enforcing policy; avoid validating one IP and letting the client re-resolve a different IP.
+5. **Redirect policy:** Disable automatic redirect following, or re-verify scheme/host/IP/port on every hop.
+6. **Network egress:** Block access to metadata endpoints, control planes, loopback, and unnecessary management networks via firewalls, security groups, or an egress gateway.
+7. **Timeouts and limits:** Bound connect/read timeouts, response size, redirect count, retry count, and total duration.
+8. **Auditing:** Log the normalized host, policy decision, and correlation ID; never log credentials or full URLs containing secrets.
 
-DNS validation cần được thực hiện gần thời điểm kết nối. Nếu client tự resolve lại hostname sau khi broker kiểm tra, DNS rebinding vẫn có thể xảy ra. Một cách mạnh hơn là dùng HTTP client/egress proxy có khả năng kiểm soát DNS resolution và IP đích thực tế. Không tự viết socket client hoặc DNS parser nếu có thư viện và network control đã được kiểm chứng.
+Perform DNS validation close to connection time. If the client re-resolves the hostname after broker validation, DNS rebinding can still occur. A stronger approach is using an HTTP client or egress proxy that controls DNS resolution and the actual destination IP. Do not write custom socket clients or DNS parsers when proven libraries and network controls exist.
 
-Nếu URL chỉ được lưu và chuyển cho một backend khác, backend đó cũng phải áp dụng policy. Validation ở broker không đủ nếu worker hoặc provider adapter phân giải hostname lại ở thời điểm sau.
+If a URL is merely stored and forwarded to another backend, that backend must also enforce the policy. Validation inside the broker is insufficient if a worker or provider adapter resolves the hostname later.
 
-## 7. Chống open redirect và host header injection
+## 7. Preventing Open Redirects and Host Header Injection
 
-Không dùng trực tiếp Host, X-Forwarded-Host hoặc Forwarded từ request để tạo dashboard_url hay route_service_url, trừ khi reverse proxy tin cậy đã xác thực và chuẩn hóa chúng theo cấu hình rõ ràng.
+Never use `Host`, `X-Forwarded-Host`, or `Forwarded` directly from requests to build `dashboard_url` or `route_service_url`, unless a trusted reverse proxy has validated and normalized them under explicit configuration.
 
-Một số nguyên tắc:
+Key principles:
 
-- Cấu hình trusted proxy và danh sách proxy được phép gửi forwarded headers.
-- Không tin X-Forwarded-Host từ internet client trực tiếp.
-- Tạo URL tuyệt đối từ base URL đã cấu hình, không dựa vào Host header tùy ý.
-- Nếu hỗ trợ redirect parameter, chỉ chấp nhận relative path trong namespace nội bộ hoặc host nằm trong allowlist.
-- Không cho phép URL dạng //attacker.example, backslash bất thường hoặc scheme-relative reference.
-- Kiểm tra sau canonicalization để tránh bypass bằng percent-encoding, dấu chấm hoặc ký tự Unicode.
+- Configure trusted proxies and the list of proxies permitted to send forwarded headers.
+- Never trust `X-Forwarded-Host` directly from Internet clients.
+- Construct absolute URLs from configured base URLs rather than arbitrary `Host` headers.
+- If redirect parameters are supported, accept only relative paths within the internal namespace or allowlisted hosts.
+- Reject URLs such as `//attacker.example`, anomalous backslashes, or scheme-relative references.
+- Validate after canonicalization to prevent bypasses via percent-encoding, dots, or Unicode characters.
 
-Ví dụ logic không an toàn:
+Example of unsafe logic:
 
 ~~~java
 String dashboardUrl =
@@ -181,13 +181,13 @@ String dashboardUrl =
                 + "/instances/" + instanceId;
 ~~~
 
-Host header có thể bị caller kiểm soát nếu request đi qua proxy chưa được cấu hình tin cậy. Hãy lấy dashboardBaseUrl từ application configuration hoặc service registry đã xác minh.
+The `Host` header can be caller-controlled if requests pass through an untrusted proxy. Obtain `dashboardBaseUrl` from application configuration or a verified service registry.
 
-## 8. Canonicalization và parsing URI
+## 8. Canonicalization and URI Parsing
 
-Không validate URL bằng regex đơn lẻ. Parser URI giúp tách scheme, authority, host, port, path, query và fragment để policy kiểm tra từng thành phần.
+Never validate URLs with a single regex. A URI parser separates scheme, authority, host, port, path, query, and fragment so policy can inspect each component.
 
-Một ví dụ kiểm tra cơ bản:
+Basic validation example:
 
 ~~~java
 public URI validateDashboardUrl(URI uri, Set<String> allowedHosts) {
@@ -214,13 +214,13 @@ public URI validateDashboardUrl(URI uri, Set<String> allowedHosts) {
 }
 ~~~
 
-Đây chỉ là ví dụ cho URL dashboard với allowlist host chính xác. Ứng dụng thực tế cần xử lý URI malformed, IDN, trailing dot, IPv6 literal, path policy, query policy, encoded separators và default port trước khi so sánh. Với endpoint do caller gửi để broker kết nối, cần thêm DNS/IP/redirect/egress checks ở phần trước; đoạn code trên không phải một SSRF defense hoàn chỉnh.
+This is only an example for a dashboard URL with an exact host allowlist. Production applications must handle malformed URIs, IDNs, trailing dots, IPv6 literals, path policies, query policies, encoded separators, and default ports before comparing. For caller-supplied endpoints that the broker connects to, also add the DNS/IP/redirect/egress checks covered earlier; the snippet above is not a complete SSRF defense.
 
-Canonicalization phải được áp dụng nhất quán ở bước validate, lưu trữ, so sánh allowlist và kết nối. Không validate chuỗi đã decode nhưng sau đó gửi chuỗi gốc cho client khác parse theo quy tắc khác. Tránh decode nhiều lần hoặc encode path segment thủ công gây double-decoding.
+Apply canonicalization consistently across validation, storage, allowlist matching, and connection establishment. Never validate a decoded string and then pass the raw string to another client that parses it under different rules. Avoid repeated decoding or manual path segment encoding that causes double-decoding.
 
-## 9. Xây dựng response URL an toàn trong Spring
+## 9. Building Safe Response URLs in Spring
 
-Một factory có thể nhận base URL từ cấu hình và instance state đã xác minh:
+A factory can receive the base URL from configuration and verified instance state:
 
 ~~~java
 @Component
@@ -242,9 +242,9 @@ public class DashboardUrlFactory {
 }
 ~~~
 
-dashboardBaseUri được bind từ application configuration. validateConfiguredBase là hàm kiểm tra cấu hình cần được triển khai theo allowlist và scheme policy. Cấu hình phải được xác thực khi ứng dụng khởi động để lỗi URL không xuất hiện giữa một request provision.
+`dashboardBaseUri` is bound from application configuration. `validateConfiguredBase` is a configuration validator implemented according to the allowlist and scheme policy. Validate configuration at startup so URL errors do not surface mid-provision.
 
-Response mapper chỉ nhận URI đã được factory tạo:
+The response mapper receives only the URI created by the factory:
 
 ~~~java
 return CreateServiceInstanceResponse.builder()
@@ -252,107 +252,107 @@ return CreateServiceInstanceResponse.builder()
         .build();
 ~~~
 
-Đây là ví dụ theo kiểu builder của Spring Cloud Open Service Broker; chữ ký model cần khớp phiên bản dependency. Không để response mapper nhận một URL tùy ý từ parameters rồi tự quyết định độ tin cậy.
+This illustrates the Spring Cloud Open Service Broker builder style; model signatures must match your dependency version. Never let the response mapper accept an arbitrary URL from `parameters` and judge its trustworthiness ad hoc.
 
-## 10. Bảo vệ route và địa chỉ do platform gửi
+## 10. Protecting Platform-Supplied Routes and Addresses
 
-Với route binding, platform có thể gửi route trong bind_resource. Broker nên kiểm tra route theo contract của nền tảng tích hợp:
+For route bindings, the platform can send `route` inside `bind_resource`. The broker should validate routes against the integration platform's contract:
 
-- Route phải có dạng hợp lệ và thuộc domain/zone mà platform quản lý.
-- Nếu route gắn với application hoặc tenant, xác minh caller có quyền bind route đó.
-- Không chấp nhận route chứa scheme, user-info, path hoặc port nếu schema chỉ cho phép hostname.
-- Không cho phép route của tenant khác hoặc domain không được đăng ký.
-- Không tự truy cập route để kiểm tra sống nếu chưa có SSRF policy.
-- Lưu route đã chuẩn hóa và liên kết với binding ID để unbind/reconcile chính xác.
+- The route must be validly formatted and belong to a domain/zone managed by the platform.
+- If the route is associated with an application or tenant, verify the caller is authorized to bind that route.
+- Reject routes containing schemes, user-info, paths, or ports if the schema permits only hostnames.
+- Reject routes belonging to another tenant or unregistered domains.
+- Never probe the route for liveness without an SSRF policy in place.
+- Persist the normalized route linked to the binding ID for accurate unbinding/reconciliation.
 
-Cloud Foundry, Kubernetes ingress và các nền tảng khác có mô hình route/host khác nhau. Đừng áp dụng một regex hostname chung cho mọi platform. Đặt validation sau một platform-specific adapter: adapter chuyển request platform thành ValidatedRoute nội bộ; domain service chỉ nhận kiểu đã được xác minh.
+Cloud Foundry, Kubernetes ingress, and other platforms use different route/host models. Do not apply a single generic hostname regex to all platforms. Place validation behind a platform-specific adapter: the adapter converts the platform request into an internal `ValidatedRoute`; domain services accept only that verified type.
 
-Nếu service broker cho phép endpoint bên ngoài làm parameters, cần có policy riêng theo service plan. Ví dụ, một plan chỉ cho phép database endpoint thuộc private CIDR của tenant; plan khác chỉ cho phép hostname đã đăng ký trong endpoint registry. Không cho mọi plan tự do kết nối tới bất kỳ host nào.
+If the service broker accepts external endpoints as parameters, define per-service-plan policies. For example, one plan may allow only database endpoints within the tenant's private CIDR; another plan may allow only hostnames registered in an endpoint registry. Never let every plan freely connect to arbitrary hosts.
 
-## 11. Phân tách validation, authorization và network policy
+## 11. Separating Validation, Authorization, and Network Policy
 
-Ba bước này giải quyết các câu hỏi khác nhau:
+These three steps answer different questions:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Syntax/schema validation | Giá trị có đúng định dạng không? | Hostname hợp lệ, port là integer |
-| Authorization/policy | Caller có quyền sử dụng địa chỉ này không? | Tenant chỉ được dùng endpoint đã đăng ký |
-| Network enforcement | Kết nối thực tế có thể đi tới đâu? | Egress firewall chặn metadata và control-plane network |
+| Syntax/schema validation | Is the value properly formatted? | Valid hostname, integer port |
+| Authorization/policy | Is the caller allowed to use this address? | Tenant may use only registered endpoints |
+| Network enforcement | Where can actual connections reach? | Egress firewall blocks metadata and control-plane networks |
 
-Một URL có thể hợp lệ về cú pháp nhưng caller không có quyền sử dụng. Một URL được policy cho phép vẫn có thể bị DNS rebinding hoặc redirect dẫn đến IP không an toàn. Một policy đúng trong code vẫn cần network egress controls để giới hạn tác động nếu code có lỗi.
+A URL may be syntactically valid yet unauthorized for the caller. A policy-approved URL can still lead to an unsafe IP via DNS rebinding or redirects. Even a correct policy in code still needs network egress controls to limit blast radius if code has a bug.
 
-Không coi validation là thay thế cho authorization. Không coi authorization là thay thế cho egress firewall. Các lớp cần bổ trợ nhau.
+Never treat validation as a substitute for authorization. Never treat authorization as a substitute for an egress firewall. The layers must reinforce one another.
 
-## 12. Quản lý secret và dữ liệu nhạy cảm trong URL
+## 12. Managing Secrets and Sensitive Data in URLs
 
-URL thường xuất hiện trong log, trace, metrics, error report, browser history và hệ thống monitoring. Vì vậy:
+URLs regularly appear in logs, traces, metrics, error reports, browser histories, and monitoring tools. Therefore:
 
-- Không đặt password, access token, API key hoặc private key trong URL.
-- Không ghi full callback URL nếu query có thể chứa token.
-- Redact query parameters nhạy cảm trước khi log, nhưng tốt nhất là không cho secret đi vào URL ngay từ đầu.
-- Không đưa signed dashboard URL vào metric label hoặc audit event dài hạn.
-- Nếu signed link là bắt buộc, đặt TTL ngắn, scope đúng instance/tenant, audience cụ thể và có thể revoke.
-- Không dùng instance ID đơn thuần như secret để cấp quyền truy cập dashboard.
-- Không trả URL nội bộ có thông tin topology hoặc tên service account.
+- Never put passwords, access tokens, API keys, or private keys in URLs.
+- Never log full callback URLs if query parameters may contain tokens.
+- Redact sensitive query parameters before logging, though keeping secrets out of URLs entirely is best.
+- Never put signed dashboard URLs into metric labels or long-term audit events.
+- If signed links are unavoidable, enforce short TTLs, tight instance/tenant scope, explicit audience, and revocation support.
+- Never use an instance ID alone as a secret granting dashboard access.
+- Never return internal URLs revealing topology details or service account names.
 
-Nếu dashboard_url chỉ giúp điều hướng đến trang đăng nhập, để dashboard tự xác thực người dùng theo SSO/OIDC hoặc cơ chế nền tảng. Nếu cần deep link có token, token phải ngắn hạn và chỉ cấp quyền tối thiểu; không tái sử dụng broker API credential.
+If `dashboard_url` simply navigates to a login page, let the dashboard authenticate users via SSO/OIDC or the platform mechanism. If a tokenized deep link is necessary, the token must be short-lived and least-privileged; never reuse broker API credentials.
 
-## 13. Xử lý lỗi và phản hồi an toàn
+## 13. Error Handling and Safe Responses
 
-Khi địa chỉ không hợp lệ hoặc không được phép, trả lỗi validation/policy theo mapping của OSB và framework. Không trả chi tiết mạng nội bộ hoặc kết quả DNS đầy đủ cho caller.
+When an address is invalid or disallowed, return validation/policy errors mapped per OSB and framework conventions. Never return internal network details or full DNS resolution results to the caller.
 
-| Tình huống | Hành vi |
+| Situation | Behavior |
 |---|---|
-| URL sai cú pháp hoặc scheme không hỗ trợ | Từ chối validation |
-| Host không thuộc allowlist | Từ chối policy, không kết nối |
-| Host phân giải đến IP bị cấm | Từ chối SSRF policy |
-| DNS không phân giải được | Từ chối hoặc trả lỗi dependency phù hợp; không fallback sang địa chỉ tùy ý |
-| Redirect sang host khác | Dừng hoặc xác minh lại toàn bộ policy trước mỗi hop |
-| TLS certificate không hợp lệ | Không bỏ qua xác minh certificate |
-| Dashboard base URL cấu hình sai | Fail fast khi khởi động hoặc không công bố dashboard URL |
-| Route service endpoint không thể truy cập từ router | Không công bố endpoint chưa sẵn sàng; sửa topology/health trước |
+| Malformed URL or unsupported scheme | Reject at validation |
+| Host not on allowlist | Reject by policy without connecting |
+| Host resolves to forbidden IP | Reject by SSRF policy |
+| DNS fails to resolve | Reject or return appropriate dependency error; never fall back to an arbitrary address |
+| Redirect to another host | Stop or re-verify the entire policy before every hop |
+| Invalid TLS certificate | Never bypass certificate verification |
+| Misconfigured dashboard base URL | Fail fast at startup or omit advertising dashboard URL |
+| Route service endpoint unreachable from router | Do not advertise an unready endpoint; fix topology/health first |
 
-Không trả lỗi chi tiết như IP nội bộ bị chặn bởi firewall rule nào cho caller. Dùng thông báo công khai ngắn và ghi chi tiết policy decision trong log nội bộ có kiểm soát.
+Never return detailed internal errors such as which firewall rule blocked an internal IP to the caller. Return concise public messages and record policy decision details in access-controlled internal logs.
 
-## 14. Kiểm thử URL policy và SSRF
+## 14. Testing URL Policies and SSRF Controls
 
-Kiểm thử cần bao phủ parser, policy và đường kết nối thực tế:
+Testing must cover parsers, policies, and real outbound connection paths:
 
-| Nhóm | Input/tình huống | Kết quả mong đợi |
+| Group | Input/Scenario | Expected Result |
 |---|---|---|
-| Scheme | http://host khi chỉ cho HTTPS | Từ chối |
-| Authority | URL có user:pass@host | Từ chối |
-| Host allowlist | console.example.com | Chấp nhận nếu cấu hình cho phép |
-| Host giả | console.example.com.attacker.test | Từ chối |
-| Suffix bypass | evil-example.com | Từ chối |
-| Local address | Loopback, link-local, metadata IP | Từ chối nếu không có policy đặc biệt được phê duyệt |
-| Private endpoint | Private CIDR đã đăng ký cho tenant | Chỉ chấp nhận đúng plan/tenant policy |
-| IPv6 | IPv6 literal, IPv4-mapped IPv6, zone ID | Chuẩn hóa và áp dụng CIDR policy |
-| DNS rebinding | DNS đổi từ public sang private | Kết nối vẫn bị chặn bởi pinning/egress policy |
-| Redirect | Host allowlisted trả 302 sang host cấm | Không follow hoặc từ chối hop mới |
-| Encoded path | %2f, %5c, %2e%2e và double encoding | Không vượt path namespace |
-| Host header | Host hoặc forwarded header do client giả mạo | Không ảnh hưởng dashboard base URL |
-| Secret leakage | Token trong query, log hoặc error | Secret không được phát tán |
-| Route ownership | Route thuộc tenant khác | Từ chối authorization |
-| Reachability | Router không thể truy cập route_service_url | Không công bố endpoint sai topology |
+| Scheme | `http://host` when only HTTPS is allowed | Rejected |
+| Authority | URL containing `user:pass@host` | Rejected |
+| Host allowlist | `console.example.com` | Accepted if permitted by configuration |
+| Spoofed host | `console.example.com.attacker.test` | Rejected |
+| Suffix bypass | `evil-example.com` | Rejected |
+| Local addresses | Loopback, link-local, metadata IP | Rejected unless covered by an explicitly approved policy |
+| Private endpoints | Private CIDR registered for tenant | Accepted only when matching plan/tenant policy |
+| IPv6 | IPv6 literals, IPv4-mapped IPv6, zone IDs | Canonicalized and checked against CIDR policy |
+| DNS rebinding | DNS flips from public to private | Connection still blocked by pinning/egress policy |
+| Redirect | Allowlisted host returns 302 to forbidden host | Not followed or new hop rejected |
+| Encoded paths | `%2f`, `%5c`, `%2e%2e`, and double encoding | Cannot escape path namespace |
+| Host header | Spoofed `Host` or forwarded header from client | Does not alter dashboard base URL |
+| Secret leakage | Token in query, logs, or errors | Secret is not leaked |
+| Route ownership | Route owned by another tenant | Rejected by authorization |
+| Reachability | Router cannot reach `route_service_url` | Misconfigured topology endpoint not advertised |
 
-Unit test cho URI parser không đủ để chứng minh chống SSRF. Cần integration test với DNS giả lập, HTTP server redirect, IPv4/IPv6 test network và egress policy ở môi trường triển khai. Không dùng endpoint metadata thật trong test; mô phỏng địa chỉ bằng test fixture hoặc network sandbox.
+Unit tests for URI parsers alone do not prove SSRF protection. Include integration tests with simulated DNS, redirecting HTTP servers, IPv4/IPv6 test networks, and deployment-level egress policies. Never hit real metadata endpoints in tests; simulate addresses with test fixtures or network sandboxes.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-- Lấy dashboard_url từ request parameters hoặc Host header.
-- Trả route_service_url từ URL do consumer cung cấp.
-- Chỉ kiểm tra chuỗi bắt đầu bằng https://.
-- Dùng regex đơn giản thay cho URI parser và domain boundary checks.
-- Cho phép mọi private IP hoặc port vì service broker cần kết nối mạng nội bộ.
-- Kiểm tra DNS một lần rồi để HTTP client tự resolve lại.
-- Tự động follow redirect mà không kiểm tra host/IP mới.
-- Bỏ qua TLS certificate error để kết nối cho được.
-- Đưa token hoặc password vào query string.
-- Chỉ kiểm tra route syntax mà không kiểm tra tenant ownership.
-- Dùng một policy hostname chung cho Cloud Foundry, Kubernetes và mọi service plan.
-- Nghĩ rằng validation trong broker đủ thay thế egress firewall.
+- Taking `dashboard_url` from request parameters or the `Host` header.
+- Returning `route_service_url` from a consumer-provided URL.
+- Checking only whether a string starts with `https://`.
+- Using simple regexes instead of URI parsers and domain boundary checks.
+- Allowing all private IPs or ports simply because the service broker connects to internal networks.
+- Validating DNS once and letting the HTTP client re-resolve it later.
+- Automatically following redirects without validating the new host/IP.
+- Ignoring TLS certificate errors just to make connections succeed.
+- Putting tokens or passwords into query strings.
+- Checking only route syntax without checking tenant ownership.
+- Using one generic hostname policy across Cloud Foundry, Kubernetes, and every service plan.
+- Assuming validation inside the broker replaces an egress firewall.
 
-## Kết luận
+## Conclusion
 
-dashboard_url và route_service_url là các URL broker công bố, nên được tạo từ cấu hình hoặc service registry tin cậy và kiểm tra scheme, host, port, path cùng dữ liệu nhạy cảm trước khi trả. Route, hostname và endpoint do platform/consumer gửi là input không tin cậy; phải được parse, chuẩn hóa, kiểm tra quyền và áp dụng policy mạng trước khi broker hoặc worker kết nối tới chúng. Chống SSRF cần allowlist, kiểm tra DNS/IP, kiểm soát redirect, connection pinning và egress firewall; chống open redirect cần tránh tin Host header và URL do caller cung cấp. Kết hợp validation theo platform, authorization theo tenant, TLS và kiểm thử các trường hợp DNS/redirect giúp service broker Spring Cloud công bố endpoint ổn định mà không mở đường truy cập vào mạng nội bộ hoặc làm lộ dữ liệu khách hàng.
+`dashboard_url` and `route_service_url` are broker-published URLs, so they must be built from trusted configuration or a service registry and checked for scheme, host, port, path, and sensitive data before being returned. Routes, hostnames, and endpoints sent by platforms or consumers are untrusted inputs; they must be parsed, canonicalized, authorized, and subjected to network policy before the broker or workers connect to them. SSRF prevention requires allowlists, DNS/IP checks, redirect controls, connection pinning, and egress firewalls; open redirect prevention requires never trusting `Host` headers or caller-supplied URLs. Combining per-platform validation, tenant authorization, TLS, and tests covering DNS/redirect edge cases enables a Spring Cloud service broker to publish stable endpoints without opening access to internal networks or exposing customer data.

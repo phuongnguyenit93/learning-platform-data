@@ -1,12 +1,12 @@
-# Theo link đến item
+# Following Links to Items
 
-Một API quản lý đơn hàng có thể trả về collection gồm nhiều đơn hàng. Mỗi phần tử trong collection là một representation riêng và có thể có URI canonical để client đọc chi tiết. Client cần biết URI của item được chọn mà không tự ghép `/api/orders/{id}` từ ID trong JSON. Với hypermedia, collection trả link `self` cho từng item; client chọn item phù hợp rồi theo chính link đó.
+An order management API can return a collection containing many orders. Each element in the collection is a separate representation and can have a canonical URI for the client to read its details. The client needs to know the URI of the selected item without manually constructing `/api/orders/{id}` from an ID in JSON. With hypermedia, the collection returns a `self` link for each item; the client selects the appropriate item and follows that link.
 
-Trong HAL, collection thường biểu diễn item trong `_embedded`. Mỗi item có thể mang `_links.self` trỏ đến representation riêng của nó. Cần phân biệt link `self` ở cấp collection với link `self` ở từng item: một link trỏ đến toàn bộ collection, link còn lại trỏ đến một item cụ thể. Spring HATEOAS hỗ trợ xây dựng các link này ở server và cung cấp `Traverson` để client đi qua các relation trong response.
+In HAL, collections typically represent items under `_embedded`. Each item can carry `_links.self` pointing to its own representation. It is important to distinguish the collection-level `self` link from each item's `self` link: one points to the entire collection, while the other points to a specific item. Spring HATEOAS supports building these links on the server and provides `Traverson` for the client to follow relations in responses.
 
-## Từ collection đến item
+## From Collection to Item
 
-Giả sử client bắt đầu ở API root, theo relation `orders` đến collection, sau đó chọn một đơn hàng và theo link `self` của item:
+Suppose the client starts at the API root, follows the `orders` relation to the collection, then selects an order and follows the item's `self` link:
 
 ```text
 API root
@@ -20,19 +20,19 @@ Orders collection
 Order item
 ```
 
-Mỗi bước sử dụng một link được server công bố. Client không cần biết route của item hoặc quy tắc tạo URI từ ID.
+Each step uses a link published by the server. The client does not need to know the item route or the rule for constructing URIs from IDs.
 
-Quá trình này thường có ba thao tác HTTP GET:
+This flow typically involves three HTTP GET operations:
 
-1. GET API root để khám phá link `orders`.
-2. GET collection để nhận các item được nhúng và link của từng item.
-3. GET `href` của item được chọn để lấy representation chi tiết.
+1. GET the API root to discover the `orders` link.
+2. GET the collection to receive the embedded items and each item's link.
+3. GET the `href` of the selected item to retrieve its detailed representation.
 
-Nếu client đã có collection response, bước đầu tiên có thể được bỏ qua. Nếu collection nhúng đầy đủ dữ liệu cần thiết và client không cần representation canonical, client có thể sử dụng trực tiếp embedded item mà không cần GET thêm.
+If the client already has the collection response, the first step can be skipped. If the collection embeds all required data and the client does not need the canonical representation, the client can use the embedded item directly without making an additional GET request.
 
-## Phân biệt self link của collection và item
+## Distinguishing Collection and Item Self Links
 
-Một HAL collection có thể trông như sau:
+A HAL collection can look like this:
 
 ```json
 {
@@ -66,29 +66,29 @@ Một HAL collection có thể trông như sau:
 }
 ```
 
-Hai cấp link có ý nghĩa khác nhau:
+The two link levels have different meanings:
 
-| Vị trí | Target | Mục đích |
+| Location | Target | Purpose |
 | --- | --- | --- |
-| `$._links.self` | Collection `/api/orders` | Nhận diện collection hiện tại và truy vấn đã thực hiện. |
-| `$._embedded.orders[0]._links.self` | Item `ord-1042` | Điều hướng đến representation riêng của đơn hàng đầu tiên. |
-| `$._embedded.orders[1]._links.self` | Item `ord-1043` | Điều hướng đến representation riêng của đơn hàng thứ hai. |
+| `$._links.self` | Collection `/api/orders` | Identifies the current collection and the executed query. |
+| `$._embedded.orders[0]._links.self` | Item `ord-1042` | Navigates to the individual representation of the first order. |
+| `$._embedded.orders[1]._links.self` | Item `ord-1043` | Navigates to the individual representation of the second order. |
 
-Relation `self` luôn được hiểu theo context chứa link. `self` ở cấp collection trỏ đến collection; `self` bên trong embedded item trỏ đến item. Không lấy `$._links.self` của collection rồi xem đó là URI của một phần tử.
+The `self` relation is always interpreted relative to the context containing the link. `self` at the collection level points to the collection; `self` inside an embedded item points to that item. Do not take `$._links.self` of the collection and treat it as the URI of an element.
 
-## Vì sao item cần self link?
+## Why Do Items Need a Self Link?
 
-Embedded item có thể chứa một số field đủ để hiển thị danh sách, nhưng chưa chắc chứa mọi dữ liệu cần cho màn hình chi tiết hoặc thao tác tiếp theo. Self link cung cấp URI canonical để client lấy representation đầy đủ.
+An embedded item may contain a subset of fields sufficient for rendering a list, without necessarily containing every piece of data needed for a detail screen or subsequent operations. The self link provides the canonical URI for the client to fetch the full representation.
 
-Self link của item cũng tách client khỏi cách server định tuyến. Server có thể chuyển item từ `/api/orders/ord-1042` sang `/commerce/purchases/ord-1042`; client vẫn theo `href` mới từ collection response.
+An item's self link also decouples the client from server routing. The server can move an item from `/api/orders/ord-1042` to `/commerce/purchases/ord-1042`; the client simply follows the new `href` from the collection response.
 
-Nếu server chỉ trả ID mà không có link item, client phải tự suy ra route. Khi đó API đang buộc client phụ thuộc vào cấu trúc URI và không cung cấp đủ thông tin hypermedia để điều hướng đến item.
+If the server only returns an ID without an item link, the client has to infer the route itself. In that case, the API forces the client to depend on URI structure and fails to provide enough hypermedia information to navigate to the item.
 
-## Tạo item representation bằng Spring HATEOAS
+## Creating Item Representations with Spring HATEOAS
 
-Ở server, dùng `EntityModel<T>` để bọc dữ liệu của một item cùng link. `RepresentationModelAssembler` giúp áp dụng cùng quy tắc cho mọi item trong collection.
+On the server, use `EntityModel<T>` to wrap an item's data together with links. `RepresentationModelAssembler` helps apply the same rule to every item in a collection.
 
-Ví dụ DTO cho đơn hàng:
+Example DTO for an order:
 
 ```java
 import java.util.UUID;
@@ -104,9 +104,9 @@ public record OrderView(UUID id, String status) {
 }
 ```
 
-`collectionRelation = "orders"` xác định tên relation trong `_embedded` khi serialize collection. Việc khai báo rõ relation giúp API không phụ thuộc vào quy tắc pluralization mặc định của kiểu Java.
+`collectionRelation = "orders"` defines the relation name inside `_embedded` when serializing a collection. Explicitly declaring the relation keeps the API independent of default pluralization rules for Java types.
 
-Assembler thêm self link cho từng item:
+The assembler adds a self link to each item:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -131,9 +131,9 @@ class OrderModelAssembler
 }
 ```
 
-`methodOn(...)` ghi nhận method mapping và tham số path variable để tạo URI. Nó không gọi controller hoặc service. Mỗi item được chuyển thành `EntityModel<OrderView>` với `self` link trỏ đến endpoint đọc item.
+`methodOn(...)` records the method mapping and path variable arguments to construct the URI. It does not invoke the controller or service. Each item is converted into an `EntityModel<OrderView>` with a `self` link pointing to the single-item read endpoint.
 
-Controller công bố collection và item endpoint:
+The controller exposes the collection and item endpoints:
 
 ```java
 import java.util.UUID;
@@ -173,11 +173,11 @@ class OrderController {
 }
 ```
 
-`toCollectionModel(...)` áp dụng assembler cho từng phần tử. Link `self` được thêm vào collection model sau khi các item đã có self link riêng. Endpoint `one(...)` trả cùng kiểu item representation mà link của từng phần tử trỏ đến.
+`toCollectionModel(...)` applies the assembler to each element. The `self` link is added to the collection model after the items already have their own self links. The `one(...)` endpoint returns the same item representation type that each element's link points to.
 
-## HAL response sau khi serialize
+## HAL Response After Serialization
 
-Với `Accept: application/hal+json`, Spring HATEOAS serialize collection model thành HAL. Kết quả có thể có dạng:
+With `Accept: application/hal+json`, Spring HATEOAS serializes the collection model into HAL. The result can look like this:
 
 ```json
 {
@@ -202,15 +202,15 @@ Với `Accept: application/hal+json`, Spring HATEOAS serialize collection model 
 }
 ```
 
-Điểm quan trọng là mỗi embedded item có link riêng. `CollectionModel` chỉ bọc collection và các link cấp collection; các phần tử là `EntityModel` nên mang được link của chính chúng.
+The key point is that each embedded item has its own link. `CollectionModel` only wraps the collection and collection-level links; the elements are `EntityModel` instances and therefore carry their own links.
 
-Nếu collection chỉ chứa POJO như `CollectionModel<OrderView>` thay vì `CollectionModel<EntityModel<OrderView>>`, item có thể không có self link. Nếu client cần điều hướng từ collection đến item, hãy bảo đảm mỗi item được enrich bằng link hoặc representation cung cấp một quan hệ item tương đương đã được tài liệu hóa.
+If the collection only contains POJOs such as `CollectionModel<OrderView>` instead of `CollectionModel<EntityModel<OrderView>>`, items may not have self links. If the client needs to navigate from the collection to an item, ensure every item is enriched with a link or the representation provides an equivalent documented item relation.
 
-## Đọc item link bằng Traverson
+## Reading Item Links with Traverson
 
-Spring HATEOAS cung cấp `Traverson` để client khám phá và theo link theo relation. `Traverson` nhận URI bắt đầu và media type mà client muốn dùng. Với HAL, chọn `MediaTypes.HAL_JSON`.
+Spring HATEOAS provides `Traverson` for clients to discover and follow links by relation. `Traverson` takes a starting URI and the media types the client wants to use. For HAL, choose `MediaTypes.HAL_JSON`.
 
-Ví dụ đi từ API root đến item đầu tiên trong embedded collection:
+Example of navigating from the API root to the first item in an embedded collection:
 
 ```java
 import java.net.URI;
@@ -233,20 +233,20 @@ EntityModel<OrderView> firstOrder = traverson
     .toObject(itemType);
 ```
 
-Các bước thực hiện:
+Steps executed:
 
-1. `Traverson` gửi GET đến URI root và yêu cầu HAL JSON.
-2. `.follow("orders")` tìm link có relation `orders` trong root response và GET collection.
-3. `.follow("$._embedded.orders[0]._links.self.href")` dùng JSONPath để lấy `href` self của embedded item đầu tiên rồi GET item đó.
-4. `.toObject(itemType)` chuyển representation cuối cùng thành `EntityModel<OrderView>`.
+1. `Traverson` sends a GET request to the root URI requesting HAL JSON.
+2. `.follow("orders")` finds the link with the `orders` relation in the root response and GETs the collection.
+3. `.follow("$._embedded.orders[0]._links.self.href")` uses JSONPath to extract the `self` `href` of the first embedded item and GETs that item.
+4. `.toObject(itemType)` converts the final representation into `EntityModel<OrderView>`.
 
-`follow(...)` có thể nhận relation name hoặc biểu thức JSONPath bắt đầu bằng `$`. Mỗi hop cần đọc representation trước để tìm link cho hop kế tiếp; do đó chuỗi trên thực hiện một request cho mỗi bước điều hướng.
+`follow(...)` can accept a relation name or a JSONPath expression starting with `$`. Each hop needs to read the previous representation to find the link for the next hop; therefore, the chain above executes one request per navigation step.
 
-Ví dụ dùng index `[0]` chỉ để minh họa cách lấy item đầu tiên. Ứng dụng thực tế nên chọn item theo dữ liệu hoặc tiêu chí nghiệp vụ, không mặc định phần tử đầu tiên luôn là item người dùng cần.
+The example uses index `[0]` only to illustrate retrieving the first item. Real applications should select items based on data or business criteria, rather than assuming the first element is always the one the user wants.
 
-## Lấy link trước, tải item sau
+## Fetching the Link First, Loading the Item Later
 
-Đôi khi client chỉ cần biết URI của item để hiển thị liên kết, hoặc muốn quyết định thời điểm tải chi tiết. `Traverson.TraversalBuilder.asLink()` trả về link được tìm thấy ở relation cuối cùng mà không cần lấy representation của target cuối cùng.
+Sometimes the client only needs to know the item's URI to render a link, or wants to decide when to load the details. `Traverson.TraversalBuilder.asLink()` returns the link found at the last relation without fetching the representation of the final target.
 
 ```java
 import org.springframework.hateoas.Link;
@@ -259,20 +259,20 @@ Link firstOrderLink = traverson
 String itemUri = firstOrderLink.getHref();
 ```
 
-Nếu cần representation của item, dùng `.toObject(...)` như ví dụ trước. Nếu chỉ cần link, `.asLink()` tránh GET cuối cùng. `asTemplatedLink()` có thể được dùng khi cần lấy URI template chưa mở rộng.
+If you need the item's representation, use `.toObject(...)` as in the previous example. If you only need the link, `.asLink()` avoids the final GET. `asTemplatedLink()` can be used when you need to retrieve an unexpanded URI template.
 
-## Chọn item theo dữ liệu, không theo vị trí
+## Selecting Items by Data, Not Position
 
-Index trong JSONPath phù hợp cho ví dụ đơn giản, nhưng không phải cách chọn item bền vững. Thứ tự collection có thể thay đổi theo sort, filter hoặc dữ liệu mới.
+An index in JSONPath is suitable for simple examples, but it is not a durable way to select items. Collection ordering can change due to sorting, filtering, or new data.
 
-Trong ứng dụng thực tế:
+In a real application:
 
-1. Theo link collection để lấy `CollectionModel`.
-2. Chọn embedded item theo thuộc tính nghiệp vụ mà client đang hiển thị hoặc theo kết quả tìm kiếm.
-3. Đọc `self` link từ `EntityModel` đã chọn.
-4. Gửi GET đến `href` đó bằng HTTP client đã cấu hình để đọc HAL.
+1. Follow the collection link to fetch `CollectionModel`.
+2. Select the embedded item based on a business attribute the client is displaying or from search results.
+3. Read the `self` link from the selected `EntityModel`.
+4. Send a GET request to that `href` using an HTTP client configured to read HAL.
 
-Ví dụ đọc collection bằng `Traverson`:
+Example of reading a collection with `Traverson`:
 
 ```java
 import org.springframework.core.ParameterizedTypeReference;
@@ -291,18 +291,18 @@ CollectionModel<EntityModel<OrderView>> orders = traverson
 EntityModel<OrderView> selected = orders.getContent().stream()
     .filter(item -> item.getContent().id().equals(selectedOrderId))
     .findFirst()
-    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng"));
+    .orElseThrow(() -> new IllegalArgumentException("Order not found"));
 
 Link itemLink = selected.getRequiredLink(IanaLinkRelations.SELF);
 ```
 
-Đoạn code minh họa việc chọn item đã được nhúng trong collection và lấy self link. `selectedOrderId` là ID client muốn chọn. Khi cần tải representation chi tiết, gửi GET đến `itemLink.getHref()` bằng `RestTemplate` hoặc HTTP client được cấu hình hypermedia phù hợp.
+This snippet illustrates selecting an item embedded in the collection and retrieving its self link. `selectedOrderId` is the ID the client wants to select. When you need to load the detailed representation, send a GET request to `itemLink.getHref()` using `RestTemplate` or an appropriately hypermedia-configured HTTP client.
 
-Không tạo lại URI bằng `selected.getContent().id()`; ID chỉ dùng để chọn item, còn `href` là địa chỉ điều hướng do server cung cấp.
+Do not reconstruct the URI using `selected.getContent().id()`; the ID is only for identifying the item, whereas `href` is the navigation address provided by the server.
 
-## Dùng LinkDiscoverer khi đã có response body
+## Using LinkDiscoverer When You Already Have the Response Body
 
-Nếu client đã nhận raw HAL JSON từ một HTTP client khác, có thể dùng `LinkDiscoverer` để tìm link theo relation thay vì tự đọc cấu trúc JSON:
+If the client has already received raw HAL JSON from another HTTP client, you can use `LinkDiscoverer` to locate links by relation instead of parsing the JSON structure manually:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -314,13 +314,13 @@ LinkDiscoverer discoverer = new HalLinkDiscoverer();
 Link collectionLink = discoverer.findLinkWithRel("orders", rootJson);
 ```
 
-`LinkDiscoverer` tìm link theo relation trong representation. Để tìm self link của một item, client cần trích xuất representation của item đã chọn hoặc deserialize collection thành `CollectionModel<EntityModel<OrderView>>`, sau đó đọc link từ model tương ứng.
+`LinkDiscoverer` searches for links by relation in a representation. To locate the self link of an item, the client needs to extract the representation of the selected item or deserialize the collection into `CollectionModel<EntityModel<OrderView>>`, then read the link from the corresponding model.
 
-`Traverson` mặc định đăng ký `HalLinkDiscoverer`. Nếu API dùng media type hypermedia khác, client cần link discoverer và message converter phù hợp với định dạng đó.
+`Traverson` registers `HalLinkDiscoverer` by default. If the API uses another hypermedia media type, the client needs a link discoverer and message converter compatible with that format.
 
-## URI của item có thể là relative URI
+## Item URIs Can Be Relative URIs
 
-`href` không nhất thiết luôn là absolute URI. Server có thể trả link tương đối, ví dụ:
+An `href` does not always have to be an absolute URI. The server can return a relative link, for example:
 
 ```json
 {
@@ -332,26 +332,26 @@ Link collectionLink = discoverer.findLinkWithRel("orders", rootJson);
 }
 ```
 
-Client cần giải quyết relative reference dựa trên URI của representation chứa link theo quy tắc URI, không nối chuỗi với base URL một cách thủ công. `Traverson` và các link-aware client xử lý việc điều hướng từ URI được khám phá. Nếu tự viết client, dùng URI resolution như `baseUri.resolve(relativeHref)` và bảo đảm base URI là URI thực tế của response chứa link.
+The client should resolve relative references against the URI of the representation containing the link according to URI resolution rules, rather than concatenating strings with a base URL manually. `Traverson` and link-aware clients handle navigation from discovered URIs. If writing a client manually, use URI resolution such as `baseUri.resolve(relativeHref)` and ensure `baseUri` is the actual URI of the response containing the link.
 
-Không giả định item luôn nằm dưới path của collection. Link có thể trỏ đến host khác, route khác hoặc resource được cung cấp bởi một service khác. Client cần áp dụng chính sách tin cậy và xác thực phù hợp trước khi gửi thông tin nhạy cảm đến target đó.
+Do not assume an item always resides under the collection's path. A link may point to another host, another route, or a resource served by a different service. The client must apply appropriate trust and authentication policies before sending sensitive information to that target.
 
-## Theo link đến item trong collection có phân trang
+## Following Links to Items in Paginated Collections
 
-Một collection có phân trang chỉ nhúng item của trang hiện tại. Nếu item người dùng cần không nằm trong page đang xem, client cần dùng link `next`, `prev`, `first`, `last` hoặc search link mà server công bố.
+A paginated collection only embeds items for the current page. If the item the user needs is not on the current page, the client must use `next`, `prev`, `first`, `last`, or search links published by the server.
 
-Không tự tăng `page` hoặc ghép `?page=2` nếu response đã cung cấp link điều hướng. Client theo `next.href`, nhận page mới rồi tiếp tục tìm item. Nếu cần tìm một item theo mã hoặc thuộc tính, nên dùng search template hoặc filter link để giảm số page phải duyệt.
+Do not manually increment `page` or append `?page=2` when the response already provides navigation links. The client follows `next.href`, receives the new page, and continues searching for the item. If you need to locate an item by code or attribute, use a search template or filter link to reduce the number of pages to traverse.
 
-Pagination và item traversal là hai cấp điều hướng:
+Pagination and item traversal are two distinct navigation levels:
 
-- Page links điều hướng giữa các phần của collection.
-- Item self links điều hướng từ collection đến representation riêng của từng item.
+- Page links navigate between slices of the collection.
+- Item self links navigate from the collection to an individual item's representation.
 
-Không dùng `next` như link đến item kế tiếp trong collection. `next` trỏ đến page kế tiếp, còn self link bên trong embedded item trỏ đến item cụ thể.
+Do not treat `next` as a link to the next item in the collection. `next` points to the next page, whereas the self link inside an embedded item points to a specific item.
 
-## Truyền header và xác thực khi follow link
+## Passing Headers and Authentication When Following Links
 
-Nếu API yêu cầu bearer token, `Traverson.TraversalBuilder.withHeaders(...)` có thể cung cấp header cho các request trong traversal:
+If the API requires a bearer token, `Traverson.TraversalBuilder.withHeaders(...)` can supply headers for the requests in the traversal:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -366,28 +366,28 @@ EntityModel<OrderView> firstOrder = traverson
     .toObject(itemType);
 ```
 
-Header được dùng cho các request trong traversal. Nếu link chuyển sang host hoặc origin khác, không chuyển tiếp bearer token hoặc cookie một cách mù quáng. Client cần kiểm tra target origin và áp dụng chính sách credential phù hợp.
+Headers are applied to the requests in the traversal. If a link transitions to a different host or origin, do not blindly forward bearer tokens or cookies. The client should check the target origin and apply an appropriate credential policy.
 
-Link không cấp quyền truy cập. Server vẫn phải xác thực và phân quyền tại endpoint item, kể cả khi self link được công bố trong collection. Một item có thể biến mất hoặc trở nên không thể truy cập sau khi collection được trả về.
+A link does not grant access permission. The server must still authenticate and authorize requests at the item endpoint, even when the self link was published in the collection. An item may disappear or become inaccessible after the collection is returned.
 
-## Xử lý lỗi khi theo item link
+## Error Handling When Following Item Links
 
-Giữa lúc client đọc collection và lúc client follow self link, trạng thái dữ liệu có thể thay đổi. Một số tình huống:
+Between the moment the client reads the collection and the moment it follows the self link, the data state can change. Common scenarios:
 
-| HTTP status | Tình huống có thể gặp | Cách xử lý phía client |
+| HTTP status | Possible scenario | Client-side handling |
 | --- | --- | --- |
-| `401 Unauthorized` | Token thiếu, hết hạn hoặc không hợp lệ. | Làm mới/xác thực lại theo cơ chế bảo mật của ứng dụng. |
-| `403 Forbidden` | User không còn quyền đọc item. | Hiển thị trạng thái phù hợp; không thử dựng URI khác để vượt quyền. |
-| `404 Not Found` | Item đã bị xóa hoặc link đã cũ. | Cập nhật collection hoặc thông báo item không còn tồn tại. |
-| `410 Gone` | Resource đã bị loại bỏ có chủ đích. | Dừng follow link cũ và cập nhật trạng thái phía client. |
-| `406 Not Acceptable` | Client yêu cầu media type mà endpoint không hỗ trợ. | Gửi `Accept` phù hợp với API. |
-| `429 Too Many Requests` | Client follow quá nhanh hoặc vượt rate limit. | Tuân thủ `Retry-After` nếu server gửi và áp dụng backoff. |
+| `401 Unauthorized` | Token missing, expired, or invalid. | Refresh or re-authenticate using the application's security mechanism. |
+| `403 Forbidden` | User no longer has permission to read the item. | Display an appropriate state; do not try to construct alternative URIs to bypass permissions. |
+| `404 Not Found` | Item was deleted or the link is stale. | Refresh the collection or inform the user that the item no longer exists. |
+| `410 Gone` | Resource was intentionally removed. | Stop following the old link and update client-side state. |
+| `406 Not Acceptable` | Client requested a media type unsupported by the endpoint. | Send an `Accept` header compatible with the API. |
+| `429 Too Many Requests` | Client is following links too quickly or exceeded rate limits. | Honor `Retry-After` if provided by the server and apply backoff. |
 
-GET là thao tác an toàn và idempotent theo semantics HTTP, nhưng client vẫn cần giới hạn retry và tránh tạo vòng lặp traversal. Không tự động retry vô hạn khi link lỗi hoặc response không hợp lệ.
+GET is safe and idempotent according to HTTP semantics, but the client still needs to cap retries and avoid traversal loops. Do not retry indefinitely when a link fails or a response is invalid.
 
-## Kiểm thử item link ở server
+## Testing Item Links on the Server
 
-Kiểm thử collection response để xác nhận từng embedded item có self link trỏ đúng item endpoint:
+Test the collection response to verify that each embedded item has a self link pointing to the proper item endpoint:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -404,7 +404,7 @@ mockMvc.perform(get("/api/orders").accept(MediaTypes.HAL_JSON))
         .value(endsWith("/api/orders/ord-1042")));
 ```
 
-Test này phân biệt rõ collection self link và item self link. Cần có test riêng cho endpoint item để xác nhận URI đó trả representation đúng:
+This test clearly distinguishes the collection self link from the item self link. A separate test is needed for the item endpoint to confirm that URI returns the right representation:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -420,9 +420,9 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-## Kiểm thử traversal từ client
+## Testing Traversal from the Client
 
-Một integration test có thể chạy ứng dụng trên cổng ngẫu nhiên, tạo `Traverson` với URI root rồi theo link đến item:
+An integration test can start the application on a random port, create `Traverson` with the root URI, and follow links to the item:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -451,36 +451,36 @@ assertThat(item.getContent().id()).isEqualTo(expectedOrderId);
 assertThat(item.hasLink(IanaLinkRelations.SELF)).isTrue();
 ```
 
-Test này xác minh client thật sự khám phá collection relation và item self link, thay vì chỉ kiểm tra một URI được ghép sẵn. Dữ liệu test cần bảo đảm item đầu tiên có ID đã biết; nếu thứ tự collection không ổn định, hãy cố định sort hoặc dùng filter để chọn item.
+This test verifies that the client truly discovers the collection relation and item self link, rather than testing a manually assembled URI. Test data must ensure the first item has a known ID; if collection ordering is unstable, enforce a deterministic sort or use a filter to select the item.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 | --- | --- | --- |
-| Chỉ trả ID trong embedded item | Client phải tự tạo URI item. | Thêm self link cho từng item representation. |
-| Dùng self link cấp collection để tải item | Client nhận collection thay vì một item. | Đọc `self` nằm bên trong embedded item đã chọn. |
-| Dùng `CollectionModel<OrderView>` khi cần item links | Embedded item có thể không mang link riêng. | Dùng `CollectionModel<EntityModel<OrderView>>` hoặc representation item có link. |
-| Chọn item bằng index cố định trong ứng dụng thật | Thứ tự thay đổi có thể khiến client mở nhầm item. | Chọn theo dữ liệu, filter hoặc search rồi theo self link. |
-| Tự ghép `/orders/{id}` | Client phụ thuộc vào route và cấu trúc ID. | Dùng `href` được server công bố. |
-| Nhầm `next` với item kế tiếp | Client chuyển sang page khác thay vì item cần xem. | Dùng page relation cho collection và item self link cho item. |
-| Giả định embedded item là representation đầy đủ | Client có thể thiếu dữ liệu hoặc affordance. | Theo self link khi cần representation canonical/chi tiết. |
-| Gửi credential đến mọi host trong link | Có thể làm lộ token hoặc cookie. | Kiểm tra origin và chính sách credential trước khi follow. |
-| Nghĩ link đảm bảo item vẫn tồn tại hoặc được phép đọc | Request có thể trả 403/404/410. | Xử lý lỗi và authorization như mọi HTTP request. |
+| Returning only IDs in embedded items | Client has to build item URIs manually. | Add a self link to each item representation. |
+| Using the collection-level self link to load an item | Client receives the collection instead of a single item. | Read `self` inside the selected embedded item. |
+| Using `CollectionModel<OrderView>` when item links are needed | Embedded items may not carry their own links. | Use `CollectionModel<EntityModel<OrderView>>` or an item representation with links. |
+| Selecting items by fixed index in a real app | Changing order can cause the client to open the wrong item. | Select by data, filter, or search, then follow its self link. |
+| Manually concatenating `/orders/{id}` | Client becomes coupled to routes and ID structure. | Use the `href` published by the server. |
+| Confusing `next` with the next item | Client switches to another page instead of the desired item. | Use page relations for the collection and item self links for items. |
+| Assuming embedded items are always full representations | Client may miss fields or affordances. | Follow the self link when the canonical/detailed representation is needed. |
+| Sending credentials to any host found in a link | Can leak tokens or cookies. | Validate target origin and credential policy before following. |
+| Thinking a link guarantees the item still exists or is readable | Requests can return 403/404/410. | Handle errors and authorization like any HTTP request. |
 
-## Ghi nhớ
+## Summary
 
-- Collection self link trỏ đến collection; self link trong embedded item trỏ đến item.
-- HAL đặt các item nhúng dưới `_embedded`; mỗi item cần link riêng nếu client phải điều hướng đến nó.
-- Dùng `EntityModel<T>` cho item và `CollectionModel<EntityModel<T>>` cho collection có item links.
-- `RepresentationModelAssembler` giúp tạo self link nhất quán cho từng item.
-- `Traverson.follow(...)` theo relation hoặc JSONPath; `.toObject(...)` lấy representation cuối cùng.
-- `.asLink()` lấy link cuối cùng khi client chỉ cần URI mà chưa cần tải item.
-- Chọn item theo dữ liệu hoặc search/filter; index chỉ phù hợp ví dụ minh họa.
-- Theo page links để duyệt collection phân trang và theo item self link để đọc item.
-- Dùng `href` thay vì dựng route từ ID; xử lý relative URI và credential cẩn thận.
-- Kiểm thử cả HAL response phía server và traversal thực tế phía client.
+- The collection self link points to the collection; the self link inside an embedded item points to that item.
+- HAL places embedded items under `_embedded`; each item needs its own link if clients are expected to navigate to it.
+- Use `EntityModel<T>` for items and `CollectionModel<EntityModel<T>>` for collections with item links.
+- `RepresentationModelAssembler` helps generate consistent self links for every item.
+- `Traverson.follow(...)` follows relations or JSONPath; `.toObject(...)` fetches the final representation.
+- `.asLink()` retrieves the final link when the client only needs the URI without loading the item yet.
+- Select items by data or search/filter; indices are only suitable for illustrative examples.
+- Follow page links to navigate paginated collections and item self links to read items.
+- Use `href` instead of constructing routes from IDs; handle relative URIs and credentials carefully.
+- Test both server-side HAL responses and actual client-side traversal.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Client-side Support / Traverson](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client.traverson)
 - [Spring HATEOAS Reference Documentation – Representation Models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)
